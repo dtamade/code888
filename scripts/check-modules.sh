@@ -25,6 +25,13 @@
 #   7. session 单源收敛（W2）—— index 低层禁直连门面（只许 session.core）；
 #      消息轨写侧仅 runtime + session.core 定义 + checkpoint 内部（server/tui/cli
 #      新增直写即红）；TUI 全局搜索禁直调 index 全量表（经门面 TrySessionFindBrief）
+# 结构债计数口径（R27 T7 书面；三项均按「命中行数」计：含注释行、一行算一条；
+# 只减不增，改口径先改本块与下方守卫阈值；命令在仓库根实跑）：
+#   src COMPAT      = grep -rn "COMPAT" src/*.pas | wc -l   （R27 实测：17）
+#   src REMOVAL_IN  = grep -rn "REMOVAL_IN" src | wc -l     （R27 实测：113；
+#                     与 docs/tui/CONTRACT.md §10「REMOVAL_IN 分布表」同式）
+#   tools.pas 兼容转发 = grep -c "deprecated 'use " src/code888.tools.pas
+#                     （R27 实测：28；N2 守卫冻结上限同值）
 # 用法: scripts/check-modules.sh [repo-root]  (默认取脚本所在目录的上级)
 set -u
 
@@ -107,17 +114,17 @@ proto_denied() {
 # view(21)：blockrender/dirty/input/layout/modal/render/render.row/review/scroll/
 #   scrollback.*(7)/selection/terminal/tree/tree.nav/tree.tokens
 # session(10)：session/session.*(9)
-# feature(25)：mermaid/mermaid.*(6)/syntax/complete/slash/motion/statusproc/
+# feature(23)：mermaid/mermaid.*(6)/syntax/complete/slash/motion/statusproc/
 #   theme/img/link/keybinds/escape/clipimage/filepane（image 伴生，归 feature；
-#   filepane 为 FM 文件面纯单元，归 feature）+ editor.plan/undo/doc/highlight/
-#   paste/filestate（E-EDITOR 家族 6；filestate = E2-T1 编辑状态机装配面）
-#   （udssnap 走下方单列分支，不计入本 25）
+#   filepane 为 FM 文件面纯单元，归 feature）+ editor.doc/highlight/
+#   paste/filestate（E-EDITOR 家族 4；filestate = E2-T1 编辑状态机装配面）
+#   （udssnap 走下方单列分支，不计入本 23）
 tui_dom() {
   case "$1" in
     code888.tui.app|code888.tui.app.status|code888.tui.app.view|code888.tui.loop|code888.tui.loop.services|code888.tui.port|code888.tui.facade|code888.tui.launch|code888.tui.launch.policy|code888.tui.runtimeport|code888.tui.runtimeport.cells|code888.tui.foldpersist|code888.tui.memo|code888.tui.memostore) echo core ;;
     code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.modal|code888.tui.render|code888.tui.render.row|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens) echo view ;;
     code888.tui.session|code888.tui.session.*) echo session ;;
-    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.editor.plan|code888.tui.editor.undo|code888.tui.editor.doc|code888.tui.editor.highlight|code888.tui.editor.paste|code888.tui.editor.filestate) echo feature ;;
+    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.editor.doc|code888.tui.editor.highlight|code888.tui.editor.paste|code888.tui.editor.filestate) echo feature ;;
     # D2 L1 UDS 快照订阅客户端面：tui 域内唯一允许 uses server.* 的例外
     #（见 docs/tui/tests/focused-gate.md TC-DEP-003 L1 注记；只读使用
     # server.udsrpc/discover/rpc/client，不改 server 行为）
@@ -162,7 +169,7 @@ tui_denied() {
       return 1 ;;
   esac
   case "$unit" in
-    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.settings|code888.tui.udssnap|code888.tui.editor.plan|code888.tui.editor.undo|code888.tui.editor.doc|code888.tui.editor.highlight|code888.tui.editor.paste|code888.tui.editor.filestate)
+    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.settings|code888.tui.udssnap|code888.tui.editor.doc|code888.tui.editor.highlight|code888.tui.editor.paste|code888.tui.editor.filestate)
       case "$dep" in code888.tui.session|code888.tui.session.*) return 0 ;; esac
       case "$dep" in code888.tui.app|code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 0 ;; esac
       return 1 ;;
@@ -886,5 +893,29 @@ if [ "$t7_bare_n" -gt "$T7_BARE_MAX" ]; then
 fi
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= $T7_BARE_MAX)"
+fi
+
+# T7 结构卫生：editor 家族纯面深用守护（E2-EDITOR 结构闭环；docs/remediation.md
+# T7 章「禁 workspace.git 实现/深引 runtime/provider http」+ A7 判据
+# `grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出）。
+# 判据：editor.* 任一单元经 deps()（注释/字面量剥离后全限度归一化）出现
+#   code888.workspace.git / code888.provider* / code888.runtime* 即红——
+#   编辑面为零 IO 纯面（读写走窄口，编辑体经 core widget.input_editor）。
+editor_deep=$(for f in "$SRC"/code888.tui.editor.*.pas; do
+  [ -e "$f" ] || continue
+  unit=$(basename "$f" .pas)
+  for dep in $(deps "$f"); do
+    case "$dep" in
+      code888.workspace.git|code888.provider|code888.provider.*|code888.runtime|code888.runtime.*)
+        echo "src/$unit -> $dep" ;;
+    esac
+  done
+done | head -5)
+if [ -n "$editor_deep" ]; then
+  printf '%s\n' "$editor_deep" | while IFS= read -r line; do echo "T7-EDITOR-DEEP: $line（编辑家族纯面深依赖 workspace.git/provider/runtime；读写走窄口，见 docs/remediation.md T7）"; done
+  fail=1
+fi
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)"
 fi
 exit "$fail"

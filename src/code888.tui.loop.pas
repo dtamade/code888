@@ -1076,8 +1076,9 @@ begin
       end;
     evPaste:
       begin
-        { U3 启动消毒：窗内噪声前缀剥离后粘余部；窗外/非噪声原样。 }
-        FSession.PasteToComposer(
+        { U3 启动消毒：窗内噪声前缀剥离后粘余部；窗外/非噪声原样。
+          R27：去处路由单点在会话（编辑页在场进编辑页，否则 composer）。 }
+        FSession.PasteTerminalText(
           LoopStartupPasteFiltered(Terminal.PasteText, FStartupMs, ElapsedMs));
       end;
     evResize:

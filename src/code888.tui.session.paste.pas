@@ -55,8 +55,11 @@ type
       **必须成对**——本单元是「写完编辑器一律回同步 composer 态」这条
       约定的执行点，单写编辑器会把镜像留在旧值上。 }
     procedure Clear;
-    { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器 }
-    procedure PasteText(const AText: string);
+    { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器。
+      R27 更名（原 PasteText）：编辑页在场时由会话路由到编辑页
+      （`TEditorPageCtl.PasteText`），本方法只走 composer 端——名字标来源不标
+      去处，避免与编辑页粘贴入口同名歧义。 }
+    procedure PasteTerminalText(const AText: string);
     { 刀 58：系统剪贴板位图直粘（Ctrl+V） }
     procedure TryPasteClipboardImage;
     { t13q：Ctrl+V 的真身——**先文本、再图片**。键位只有一个，判据也只有
@@ -81,7 +84,7 @@ type
     FCopy: TCopyTextFn;
     FNote: TStatusNoteFn;
 
-    { t13q：把外部文本贴进编辑器（体积上限判定在此，与 PasteText 共用）。 }
+    { t13q：把外部文本贴进编辑器（体积上限判定在此，与 PasteTerminalText 共用）。 }
     procedure PasteExternalText(const AText: string);
   end;
 
@@ -131,7 +134,7 @@ begin
   SyncComposer;
 end;
 
-procedure TPasteCtl.PasteText(const AText: string);
+procedure TPasteCtl.PasteTerminalText(const AText: string);
 var
   LPath: string;
   LNext: Integer;

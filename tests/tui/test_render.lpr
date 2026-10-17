@@ -931,6 +931,49 @@ begin
   CheckTrue(ColorEquals(B.Bg, A.Fg), 'invert bg takes fg');
 end;
 
+{ R27：tab 显示单源——render.row 把 #9 展开为 CODE888_TUI_TAB_WIDTH(4) 列
+  空格；列映射与 selection.RowDisplayCol 同口径；含 tab 段选区反色覆盖
+  整 4 列；文本保原始 #9 字节（展开只发生在 cell 写入）。 }
+procedure TestTabDisplaySingleSource;
+var
+  B: TBuffer;
+  V: TScrollbackViewLine;
+  Cols: TColMapArray;
+  A: TStyle;
+  Syn: array of TColor;
+  LText: AnsiString;
+begin
+  LText := 'a'#9'b';
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, 2), CELL_EMPTY);
+  A := Default(TStyle);
+  Syn := nil;
+  V := Default(TScrollbackViewLine);
+  V.Text := LText;
+  Cols := nil;
+  RenderRow(B, 0, V, A, Syn, Cols);
+  CheckEqual('a', CellGlyphAsString(B.CellAt(0, 0)^), 'col0 = a');
+  CheckEqual(' ', CellGlyphAsString(B.CellAt(1, 0)^), 'tab col1 = space');
+  CheckEqual(' ', CellGlyphAsString(B.CellAt(4, 0)^), 'tab col4 = space');
+  CheckEqual('b', CellGlyphAsString(B.CellAt(5, 0)^), 'col5 = b (after 4-col tab)');
+  CheckEqual(1, Cols[1], 'byte1 -> col1 (tab start)');
+  CheckEqual(5, Cols[2], 'byte2 -> col5');
+  CheckEqual(6, Cols[3], 'end -> col6');
+  CheckEqual(5, RowDisplayCol(LText, 2), 'map agrees with RowDisplayCol');
+  CheckEqual(6, RowDisplayCol(LText, 3), 'end agrees');
+  { 选区 (1,5) 即整 tab → 列 1..4 反色、列 5 正常 }
+  SetLength(V.SelRuns, 1);
+  V.SelRuns[0].ColFrom := 1;
+  V.SelRuns[0].ColTo := 5;
+  A.Fg := RgbColor(1, 2, 3);
+  A.Bg := RgbColor(4, 5, 6);
+  RenderRow(B, 1, V, A, Syn, Cols);
+  CheckTrue(ColorEquals(B.CellAt(1, 1)^.Bg, A.Fg), 'tab run inverted col1');
+  CheckTrue(ColorEquals(B.CellAt(4, 1)^.Bg, A.Fg), 'tab run inverted col4');
+  CheckTrue(ColorEquals(B.CellAt(5, 1)^.Bg, A.Bg), 'col5 outside run');
+  CheckEqual('b', CellGlyphAsString(B.CellAt(5, 1)^), 'b intact after run');
+  B.Free;
+end;
+
 { t04 单入口内聚：Render 规范形每行每帧选区哈希恰一次（比较与回填复用）；
   未命中帧与命中帧均成立；命中帧零重写 }
 procedure TestSingleEntryHashOnce;
@@ -1293,6 +1336,7 @@ begin
   T.Test('single entry hash once (t04)', @TestSingleEntryHashOnce);
   T.Test('half lru hit evict (T2 C3)', @TestHalfLru);
   T.Test('invert single source (T2 C5)', @TestInvertSingleSource);
+  T.Test('tab display single source (R27)', @TestTabDisplaySingleSource);
   { t13h 补一条真覆盖洞：TestSyntaxColoring 一直只声明、从未注册进 T.Test
     —— 整条「围栏 → tokenize → 分色」渲染链**零活门测**，所以滚进代码块中段
     语法高亮整块消失这件事没人发现。两条一起注册。 }

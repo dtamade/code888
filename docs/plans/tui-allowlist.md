@@ -84,3 +84,7 @@
 - `feature` 增补：`code888.tui.settings`（U4 设置注册表，feature 域纯单元，供 view/modal 消费）
 - `feature` 增补：`code888.tui.filepane`（FM 文件面薄适配，feature 域纯单元：模型 + 装配，零通用树库；供 session.frame/panel 消费，渲染经 core `widget.file_tree`）
 - `feature` 增补：`code888.tui.editor.filestate`（E2-T1 编辑状态机装配面，feature 域纯单元：打开裁决/归一/行表纯函数 + buffer(core `IInputEditor`)/脏态机(`editor.doc`)/升级面(`editor.highlight`) 三件套装配，零 I/O 零线程；供 session.editor 编辑页控制与 loop 高亮泵直取消费）
+- `feature` 增补：`code888.tui.editor.doc`（E-EDITOR E-T1 编辑产品面纯判据：打开门 + 脏态机 + 外部回退，含 EOL/BOM 往返面；实测 uses 仅 `code888.version`，零 I/O）
+- `feature` 增补：`code888.tui.editor.highlight`（E-EDITOR2 E-T2 两阶段高亮装配纯面：首屏 `tui.syntax.TokenizeLine` + 文档域异步升级；实测 uses `code888.version` + `code888.tui.syntax` + core `tui.widget.input_editor`/`tui.widget.syntax`）
+- `feature` 增补：`code888.tui.editor.paste`（E-EDITOR E-T4 大粘贴占位纯面：阈值 + 占位构造 + 提交展开；实测 uses 仅 `code888.version`，零 I/O）
+- T7 深用守卫（`check-modules.sh` 失败码 `T7-EDITOR-DEEP`）：`tui.editor.*` 家族禁 `workspace.git`/`provider.*`/`runtime.*` 深依赖，R27 实测零命中已锁死；判据 `grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出（见 `docs/remediation.md` T7「禁 workspace.git 实现/深引 runtime/provider http」）

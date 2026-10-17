@@ -323,6 +323,9 @@ begin
   end;
 end;
 
+{ 上界：入表会话 ≤32——唯一生产路 src/code888.tui.loop.pas:1030 →
+  src/code888.tui.session.tree.pas:206 → ListRecent 终裁 32
+  （src/code888.tui.runtimeport.cells.pas:568-569「先滤后帽」）；插入排序 O(n²)，n≤32 有界。 }
 procedure TreeSort(var A: TTreeSessionArray);
 var
   I, J: Integer;

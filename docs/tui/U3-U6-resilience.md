@@ -26,7 +26,8 @@ CSI/X10/XT 噪声表（`LoopIsNoiseSeq`，小表三行）：
 → `HandleEvent` 的 `evPaste` 分支经 `LoopStartupPasteFiltered`
 （`src/code888.tui.loop.pas`，与单测同源）判窗 + 判噪声
 → 首 3 字节命中 `LoopIsNoiseSeq`（X10 `ESC [ M` / SGR-mouse `ESC [ <`
-前缀）时剥离该 3 字节、余部 `PasteToComposer`；窗外
+前缀）时剥离该 3 字节、余部经 `PasteTerminalText` 落位（R27 起路由单点在
+会话：编辑页在场进页 buffer，否则 composer）；窗外
 （`ElapsedMs - FStartupMs > 1500ms`）或非噪声或短串（`< 3` 字节）
 原样粘贴、零行为变化。
 - 首键：`OnInit` 同步清 `FStartupKeyDone := False`

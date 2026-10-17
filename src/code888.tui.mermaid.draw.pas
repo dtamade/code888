@@ -881,6 +881,9 @@ end;
   span = 母线列上垂直段行区间；LR/RL 母线为底部水平行、
   span = 母线行上水平段列区间。G.Edges[E].BusSlot 写入槽位
   （非反向边 = -1）；返回母线层数（0 = 无反向边）。 }
+{ 上界：反向边数 ≤ 边数 ≤ kMermaidMaxEdges = 512（src/code888.version.pas:94；
+  解析 add-edge 封顶 src/code888.tui.mermaid.render.pas:723 等，四解析器同形）；
+  插入排序 O(L²) + 逐层贪心比对 O(L²)，L≤512 帽内不换算法。 }
 function AssignBackLanes(var G: TMermaidGraph): Integer;
 var
   LSpans: array of TBackSpan;

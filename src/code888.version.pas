@@ -163,6 +163,12 @@ const
   CODE888_TUI_MEMO_VERSION = 1;
   CODE888_TUI_MEMO_MAX_BYTES = 65536;
   CODE888_TUI_MEMO_MAX_COUNT = 1000;
+  { R27 tab 显示宽单源（显示列）：渲染期把 #9 展开为 4 空格并记 4 列
+    （render.row.RenderRow 绘制、selection.RowDisplayStep 宽度步进）；
+    缓冲与文件保原始 #9 字节（文件编辑器往返保真）。
+    锚 grok-build textarea tab_width=4（与 scrollback appearance 同值）；
+    拒 codex 三口径并存（composer 1 列 / diff 4 列 / transcript 8 列制表位）。 }
+  CODE888_TUI_TAB_WIDTH = 4;
   // TUI 循环与渲染几何（复用单源：流式 16ms / 倒计时 250ms / mermaid 列距 3 / 行距 2 / 序列间隙 2 / 内边 1 / token 千分位 1K/1M/1B/1T，锚 EVENTLOOP + LAYOUT + S42）
   CODE888_TUI_TICK_STREAM_MS = 16;
   CODE888_TUI_TICK_RETRY_MS = 250;
@@ -294,16 +300,16 @@ const
   CODE888_TUI_FILE_PREVIEW_MAX_ROWS = 32;
   CODE888_TUI_FILE_PREVIEW_MAX_BYTES = 32768;
   CODE888_TUI_FILE_FLATTEN_MAX = 100000;
-  // E-EDITOR 文件编辑与高亮配额（复用单源：editor.doc 打开门 + editor.highlight
-  // 双帽 + editor.paste 占位阈 + editor.undo 深度共用；高亮三帽锚 codex
-  // MAX_HIGHLIGHT_BYTES/LINES/LINE_BYTES；undo 深度锚 grok 100；改值先改 pin，
+  // E-EDITOR 文件编辑与高亮配额（复用单源：editor.doc/filestate 打开与粘贴帽
+  // + editor.highlight 双帽 + editor.paste 占位阈；高亮三帽锚 codex
+  // MAX_HIGHLIGHT_BYTES/LINES/LINE_BYTES；撤销史上下限由 core IInputEditor
+  // 自持（UNDO_MAX/UNDO_MAX_BYTES），不作 app 常量；改值先改 pin，
   // 见 version CONTRACT §5）
   CODE888_TUI_FILE_MAX_BYTES = 1024 * 1024;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = 512 * 1024;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES = 10000;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES = 4096;
   CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES = 4096;
-  CODE888_TUI_UNDO_MAX_DEPTH = 100;
   // E2-T1 高亮泵分片步长（复用单源：loop tick 每拍推进的 clean 前沿行数；
   // T2 收敛为时间预算；改值先改 pin，见 version CONTRACT §5）
   CODE888_TUI_EDIT_HIGHLIGHT_SLICE = 64;

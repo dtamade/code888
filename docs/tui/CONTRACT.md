@@ -1874,8 +1874,9 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 ## E1. 文件编辑装配（E-EDITOR2 W1a T1 落地；E-EDITOR 编辑器面接进产品）
 
-> 范围：`editor.plan/undo/doc/highlight/paste` + `syntax` 此前只在门测/探针被驱动
-> （`src/` 零生产调用者，E2-6 R17 侦察证），本节冻结其产品面装配：**右栏文件窗承载
+> 范围：`editor.doc/highlight/paste` + `syntax` 此前只在门测/探针被驱动
+> （`src/` 零生产调用者，E2-6 R17 侦察证；`editor.plan/undo` 已按 R27 退役：src 零消费，
+> 能力归 core `IInputEditor` EditSpan/Undo/Redo），本节冻结其产品面装配：**右栏文件窗承载
 > 编辑页、写入经 runtime 窄口、render 消费升级 token、loop tick 分片泵推进 clean 前沿**。
 > 本节签名即冻结面，改签名先改本节（`docs/design-conventions` §6.2 权威序：
 > 模块 CONTRACT > §0/§7/bridge > ROADMAP > ARCHITECTURE > README/focused-gate）。
@@ -1987,9 +1988,13 @@ function EditorSourceTailEmpty(const AText: string): Boolean;
 
 ```pascal
     constructor Create;
-    { AText 已归一；**caps 在内部裁**（行表建好即判，调用方不再预扫全文自行切分）：
-      不建升级面的条件 = caps（字节 ∧ 逻辑行数）不满足 ∨ 语言无 core 现货 }
-    function Open(const APath, AText: string; ALang: TLangId): Boolean;
+    { AText 已归一；保存形状（R27）由调用方在归一**前**采集并随开记录：
+      AEol = 首个现存行尾（`FileEolOf`；缺省 feLf 保持既有调用零漂移），
+      AHasBom = UTF-8 BOM 在场（`FileStripBom` 探测位）。**caps 在内部裁**
+      （行表建好即判，调用方不再预扫全文自行切分）：不建升级面的条件 =
+      caps（字节 ∧ 逻辑行数）不满足 ∨ 语言无 core 现货 }
+    function Open(const APath, AText: string; ALang: TLangId;
+      AEol: TFileEol = feLf; AHasBom: Boolean = False): Boolean;
     procedure Close;
     function IsOpen: Boolean;
     function PathText: string;
@@ -2005,6 +2010,16 @@ function EditorSourceTailEmpty(const AText: string): Boolean;
     function Highlight: TEditorHighlight;
     function HasUpgrade: Boolean;            { 升级面在场（caps ∧ 语言现货） }
     function KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
+    { R27 可见行窗：每行**绝对起始字节**（= core 行表 starts[i]；空文本亦保有
+      一行 [0]），返回实际填充行数（≤ ACount）；直读行表 O(窗行数)。供选区
+      投影与光标字节→显示列换算取数（行体文本仍走 `LineText`）。 }
+    function LineWindow(ATop, ACount: Integer;
+      var AStartBytes: array of Integer): Integer;
+    { R27 编辑页粘贴（evPaste 路由的编辑页端）：文件域帽
+      (`CODE888_TUI_FILE_MAX_BYTES`，与打开同帽) 内插入 caret 处——替换选区 =
+      core 单撤销步；超帽**拒绝**不截断（False，页脚行文由调用方落）；空串
+      零副作用；内容变更统一走 `NoteEdited` 单入口。 }
+    function PasteAtCaret(const AText: string): Boolean;
     procedure ClampTop(AVisibleRows: Integer);
     function TopRow: Integer;
     { 保存生命周期 }
@@ -2082,6 +2097,12 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   `TuiEditorLineTokens`/`RenderRow` + 光标块 + 页脚提示）。判定：与
   `code888.tui.session.filepane` / `session.view.panel` 同形——`session.*` 子面，
   计入 §31 窄口口径（本单元零 I/O、零 port 依赖，只吃会话装配投喂的数据）。
+- **粘贴路由单点（R27）**：`evPaste` → `TuiSession.PasteTerminalText`（**改名**：
+  原 `PasteToComposer`；loop 只报「终端粘贴」事实，不判去处）——编辑页在场 →
+  `TEditorPageCtl.PasteText`（`TEditorFile.PasteAtCaret` 文件域帽拒绝不截断 +
+  页脚 `EditorPasteOverCapNote`；成功粘贴只清自身行文，归一/保存失败等别类 note
+  不动）；否则 composer 原路（`TPasteCtl.PasteTerminalText`，64K 帽拒绝不截断，
+  行为不变）。composer 路观测面 `CopyHint`/note 语义零漂移。
 - loop 侧：`EffectToPort` 增三分支（上表）。`OnTick` 增高亮泵（每拍）：
 
 ```pascal
@@ -2111,10 +2132,40 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 
 ### E1.6 语义、配额与后续项
 
-- **打开**：BOM（`EF BB BF`）剥离 + `CRLF/CR → LF` 归一（`EditorTextNormalize`）；
-  保存写 LF。**BOM/CRLF 保真不在 T1**（列为后续项，见 §E2-6）。
+- **打开（R27 起保存形状回写）**：先采集保存形状（`editor.doc` 纯面：`FileEolOf`
+  记**首个现存行尾**、`FileStripBom` 记 UTF-8 BOM 在场——必须在归一前取，归一后
+  不可逆），再 `EditorTextNormalize` 剥 BOM + `CRLF/CR → LF` 归一；内存编辑模型恒
+  LF（编辑模型不动）。**保存**经 `SaveBegin` 按记录回写：`FileEolEncode`（LF 缓冲
+  的每个 #10 → 目标行尾；feCrLf 加长、feCr 等长、feLf 零改写）+ `FileApplyBom`
+  （恰前置一个 BOM）。行尾口径 = **首现胜出**（无任何行尾 → feLf；孤立 CR 也算一种
+  行尾；借 codex apply-patch `LineEnding{Lf,CrLf,Cr}` 首现语义）；混行尾文件保存
+  统一为首现行尾（非多数票）。归一 note 只在真的发生剥 BOM/CRLF/CR 收敛时显示
+  （纯 LF 且无 BOM 不误报）。
+- **真文件读面注（R27 探查）**：桥面 `ReadFileText` → core `FsReadFileText` 已先剥
+  UTF-8 BOM（并做 UTF-16→UTF-8 转码），故真盘面 BOM 在场事实需读面新增探测位才能
+  上传（列为后续项）；行尾（core 读面原样保留 CRLF/CR）回写端到端生效。
 - **打开门**：`FileOpenCheck` 判据不变（> 1MiB 拒 / 含 NUL 拒 / 非 UTF-8 拒）；
   读面超帽由桥**前置**判（不读入内存），TUI 侧 verdict 与 `fovOverCap` 同口径。
+- **光标/选区字节坐标（R27）**：core 加性面 `CaretByte` + `SelectionSpan(out
+  SelStart, out SelEnd)`（半开区间 [start, end)，UTF-8 字节偏移，与 `CaretByte`
+  同坐标系；无选区时 start = end = CaretByte；反向锚点归一为最小零宽）归 core
+  worktree 分支 `task/code888-w2a-hotpath-20261016` head `d5743101c8`（合 core
+  main 走 landing lane，**未落**）。编辑页渲染：页头光标行取 `CursorRowCol`
+  （行 = 行表口径，与宽度模型无关），**列一律由 `CaretByte` − 行首字节经
+  `RowDisplayCol` 换算**（core 列口径与 tab 显示宽不同源，不再取用）。
+- **tab 显示宽单源（R27）**：`CODE888_TUI_TAB_WIDTH = 4`（`code888.version`）；
+  tab 展开唯一实现在渲染面（`selection.RowDisplayStep` 步进 + `render.row`
+  写入）；`scrollback.viewport` 的 `TabWidth/ExpandTabs` 随本刀退场（显示面不
+  留第二套 tab 口径；门测迁 `test_selection`/`test_render`）。
+- **选区渲染投影（R27）**：帧内一次 `SelectionSpan`（字节跨度）∩ 每行行体（行尾
+  换行符不算行体）→ 显示列区间（`RowDisplayCol` 单源）→ `RenderRow` SelRuns 按
+  **行底反色**绘制。行底：光标行 = `ThemeStyleSelection`（Fg=Text、Bg=Selection），
+  其余行 = `ThemeStyleText`；光标块 = 该格字素整显示宽反色（tab → 4 空格整块；
+  行尾 → 1 空格）。纯文本行底色 = 格默认（core `CellApplyStyle` 只覆盖 Set 值，
+  unset 留 `CELL_EMPTY` 默认色）——R27 渲染腿按此口径断言。
+- **空文件行窗（R27 修）**：`LineWindow` 直读 core 行表 starts（O(窗行数)），
+  空文本亦给一行 [0]；**不再经 `LineRangeOf`**——它对零行体（空文本）给 False，
+  旧实现会把空文件正文窗清空（打开空文件无正文行/无光标块，R27 前缺陷）。
 - **高亮（W2a 换）**：caps = 字节 512KiB ∧ **逻辑行数** 10000，口径
   `EditorLogicalLineCount`（caret 行数 − 尾部空行；空文 ⇒ 0 行）。行数单位与三仓
   同判：codex `MAX_HIGHLIGHT_LINES` 按 `code.lines().count()`（并有专门的
@@ -2142,7 +2193,8 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   落地（两侧枚举同名值 tkKeyword/tkString/tkComment/tkNumber 双域共存；该函数体
   两侧全限定，不靠 uses 序消歧）。
 - **保存时延归属（R25 起：写盘移出 TUI 线程）**：生命周期推进（`SaveBegin` 单次
-  `Content` 读，**不重建行表/不重灌高亮**）仍在 TUI 线程，写盘（`WriteAtomic`：临时件
+  `Content` 读 + 按记录的行尾/BOM 纯面编码（R27；O(n) 纯函数），**不重建行表/不重灌
+  高亮**）仍在 TUI 线程，写盘（`WriteAtomic`：临时件
   写满 → 文件 fsync → rename → 目录 fsync，core `platform.fs.copy`）改由 loop 保存
   作业线程（`TLoopSaveJob`，`nextpas.core.tui.task`，单飞）执行；TUI 线程每拍只
   `Poll` 非阻塞取交付。10k/243 780B 实测（探针 `probes/e2t1_editor_perf_probe.lpr`，
@@ -2163,6 +2215,22 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   （前沿内 = 升级面真分词、前沿外 = 首屏回落、cap 外不触发）+
   **caps 逻辑行数腿（W2a 收口新增）**：10000 行以 LF 收尾（行表 10001 行）必在
   行帽内并建成升级面、泵收敛到末行；再加一行（逻辑 10001）必出帽不建面。
+- **保存形状腿（R27 新增）**：`file eol detect`（首个行尾胜出 / 无行尾缺省 LF /
+  孤立 CR 识别）+ `file eol encode + bom apply`（feCrLf 加长、feCr 等长、feLf 与
+  无 #10 零改写、BOM 恰一个）+ `filestate save shape roundtrip`（CRLF 无编辑
+  byte-exact / CRLF+插入全 CRLF 无裸 LF / BOM 恰一 / BOM+CRLF 组合 / LF 不变 /
+  孤立 CR 往返 / 无行尾与空文缺省 LF / 混行尾首现统一）+ 装配腿
+  `editor page save shape assembly`（`TEditorPageCtl.Open` 归一前采集 → 归一 note
+  → `SaveBegin` 回写 byte-exact；纯 LF 不误报 note）。
+- **R27 语义腿（新增）**：`filestate line window`（空文本一行 [0] / 行首字节绝对
+  坐标 / 越界止 / 计数 0 空 / CJK 行首字节）+ `filestate paste at caret`（帽内插入 /
+  选区替换单撤销步 / 超帽拒绝不截断 / 帽边界恰满接受 / 空粘零副作用）+
+  `editor page paste note`（页脚拒绝行文、成功清自身、别类 note 不动）+
+  `filestate caret bytes + grapheme`（右移按字素 ByteLen / tab 1 字节 / 往返 0 /
+  ctrl+a 全跨 / shift 扩选）+ `editor page render caret/tab/selection`（tab 4 列块 /
+  光标行 = 选区底、非光标行 = 文本底 / 光标块反色 / 选区 run 反色 / ctrl+a 两行
+  各自反色）+ `loop editor save fail keeps bytes`（装配链：失败旗 + buffer
+  byte-exact + 状态行/页脚双落行文 + 页仍在场）。
 - 装配腿：`TFakeRuntimePort` 注入 → `Enter` 发 `efFileOpen` → loop 分支回灌 → 会话编辑态
   在场 + 树页只读语义不变（预览零 effect 回归腿仍绿）。
 - **增量改面腿（W2a 新增）**：光标移动不置脏（`EditSpan.Gen` 不动）→ 行内插字 /

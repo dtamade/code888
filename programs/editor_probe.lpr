@@ -4,7 +4,8 @@ program editor_probe;
 
   Drives the REAL shipped editor units on a REAL file (no mocks, no printf
   theater): open gate -> first-paint tokens -> doc upgrade tokens ->
-  plan edit -> undo -> dirty machine -> save temp copy -> re-read verify.
+  buffer edit + undo (core IInputEditor) -> dirty machine -> save temp copy
+  -> re-read verify.
   Prints one computed summary line; PTY scenes assert on its real values.
 
   Usage: editor_probe <pas-file>
@@ -20,9 +21,8 @@ uses
   nextpas.core.text.lineindex,
   nextpas.core.text.utf8,
   nextpas.core.tui.widget.syntax,
+  nextpas.core.tui.widget.input_editor,
   code888.tui.syntax,
-  code888.tui.editor.plan,
-  code888.tui.editor.undo,
   code888.tui.editor.doc,
   code888.tui.editor.highlight;
 
@@ -42,11 +42,7 @@ var
   LVerdict: TFileOpenVerdict;
   LDoc: TFileDoc;
   LStarted: Boolean;
-  LPlan: TEditPlan;
-  LDelta: TEditDelta;
-  LOut: TEditPlanOutcome;
-  LErr: TEditPlanError;
-  LU: TUndoStack;
+  LEd: IInputEditor;
   LH: TEditorHighlight;
   LLang: TLangId;
   LL0: TTuiTokenArray;
@@ -136,21 +132,28 @@ begin
     LSrc.Free;                         { 行指针归提供者所有：其晚于高亮面释放 }
   end;
 
-  { plan edit: replace first 'procedure' with 'function' }
+  { buffer edit: replace first 'procedure' with 'function' on the live core
+    IInputEditor（整文替换 = 单撤销步），Undo/Redo 往返自证 }
   LPos := System.Pos('procedure', LText);
   if LPos > 0 then
   begin
-    LPlan := EditPlanForReplace(LPos - 1, 9, 'procedure', 'function', -1, 11, 1);
-    if not EditPlanApply(LPlan, LText, 11, 1, 0, LNew, LDelta, LOut, LErr) then
+    LNew := System.Copy(LText, 1, LPos - 1) + 'function' +
+      System.Copy(LText, LPos + 9, System.Length(LText));
+    LEd := TInputEditor.New;
+    LEd.ReplaceContent(LText, 0);
+    LEd.ReplaceContent(LNew, 0);
+    LEd.Undo;
+    LDepth := 1;                     { 一步撤销即回编辑前文本 }
+    if LEd.Content <> LText then
+      LOk := False;
+    LEd.Redo;
+    if LEd.Content <> LNew then
       LOk := False;
   end
   else
     LOk := False;
 
-  { undo + dirty machine }
-  UndoInit(LU);
-  UndoPush(LU, LNew, 0, emkReplace, False, False);
-  LDepth := UndoDepth(LU);
+  { dirty machine }
   LDoc := FileDocClean;
   LDoc := FileDirtyMark(LDoc);
   LDoc := FileSaveBegin(LDoc, LStarted);

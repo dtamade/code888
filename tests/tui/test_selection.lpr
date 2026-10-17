@@ -287,6 +287,67 @@ begin
   CheckFalse(SelContains(S, PositionMake(3, 3)), 'below');
 end;
 
+{ R27：显示宽度步进单源（tab = CODE888_TUI_TAB_WIDTH = 4 列）。
+  'a'#9'b' 布局：a=字节0/列0；tab=字节1/列1..4；b=字节2/列5。 }
+procedure TestRowDisplayStepTab;
+var
+  B, W: Integer;
+begin
+  CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 0, B, W), 'step a ok');
+  CheckEqual(1, B, 'a = 1 byte');
+  CheckEqual(1, W, 'a = 1 col');
+  CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 1, B, W), 'step tab ok');
+  CheckEqual(1, B, 'tab = 1 byte');
+  CheckEqual(4, W, 'tab = 4 cols (CODE888_TUI_TAB_WIDTH)');
+  CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 2, B, W), 'step b ok');
+  CheckEqual(1, B, 'b = 1 byte');
+  CheckEqual(1, W, 'b = 1 col');
+  CheckFalse(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 3, B, W), 'past end -> False');
+  CheckFalse(RowDisplayStep(PAnsiChar('a'#9'b'), 3, -1, B, W), 'negative -> False');
+  { 非 tab 仍走 core 字素宽度模型：'中' = 3 字节 2 列 }
+  CheckTrue(RowDisplayStep(PAnsiChar('中'), 3, 0, B, W), 'wide step ok');
+  CheckEqual(3, B, 'wide = 3 bytes');
+  CheckEqual(2, W, 'wide = 2 cols');
+  { RowDisplayCol 按步进累加（= render.row 列映射同口径） }
+  CheckEqual(0, RowDisplayCol('a'#9'b', 0), 'col @byte0');
+  CheckEqual(1, RowDisplayCol('a'#9'b', 1), 'col @tab start');
+  CheckEqual(5, RowDisplayCol('a'#9'b', 2), 'col @b = 5');
+  CheckEqual(6, RowDisplayCol('a'#9'b', 3), 'col @end = 6');
+  CheckEqual(6, RowDisplayCol('a'#9'b', 99), 'overflow clamps to end');
+end;
+
+{ R27：tab 行字节↔列三件换算与渲染同口径。
+  'a'#9'bcd'：a=字节0/列0；tab=字节1/列1..4；bcd=字节2..4/列5..7。 }
+procedure TestTabByteColMapping;
+var
+  S: TTextSelection;
+  Lines: array of string;
+  LTab: AnsiString;
+begin
+  { 起点：列落 tab 内部 → 向下取整到 tab 首字节（半单位不当起点） }
+  CheckEqual(1, BytePosForCol('a'#9'bcd', 4), 'col4 inside tab -> tab byte');
+  CheckEqual(2, BytePosForCol('a'#9'bcd', 5), 'col5 -> b');
+  CheckEqual(3, BytePosForCol('a'#9'bcd', 6), 'col6 -> c');
+  CheckEqual(5, BytePosForCol('a'#9'bcd', 9), 'overflow -> tail');
+  { 逆映射 }
+  CheckEqual(1, ColForBytePos('a'#9'b', 1), 'tab start col = 1');
+  CheckEqual(5, ColForBytePos('a'#9'b', 2), 'b col = 5');
+  CheckEqual(6, ColForBytePos('a'#9'b', 3), 'end col = 6');
+  { 尾端：列落 tab 内部 → 向上取整到 tab 之后（整单位入选） }
+  CheckEqual(2, BytePosAfterCol('a'#9'b', 2), 'inside tab rounds up past tab');
+  CheckEqual(2, BytePosAfterCol('a'#9'b', 5), 'clean boundary at b');
+  CheckEqual(3, BytePosAfterCol('a'#9'b', 6), 'after b');
+  { 整 tab 选区导出原文 #9（选区按列算，剪贴板保原始字节） }
+  SetLength(Lines, 1);
+  Lines[0] := 'a'#9'bcd';
+  S := Default(TTextSelection);
+  S.Mode := smWordSelect;
+  SelBegin(S, PositionMake(1, 0));
+  SelExtend(S, PositionMake(4, 0));
+  LTab := #9;
+  CheckEqual(LTab, SelText(Lines, S), 'tab selection exports raw #9');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui selection (M13 S13)');
   T.Test('begin/extend/clear (M13 S13)', @TestBeginExtendClear);
@@ -299,6 +360,8 @@ begin
   T.Test('byte/col round trip (t13k)', @TestByteColRoundTrip);
   T.Test('byte pos after col (t13k)', @TestBytePosAfterCol);
   T.Test('sel text wide end (t13k)', @TestSelTextWideEnd);
+  T.Test('row display step tab (R27)', @TestRowDisplayStepTab);
+  T.Test('tab byte/col mapping (R27)', @TestTabByteColMapping);
 
   if not T.Run then
     Halt(1);
