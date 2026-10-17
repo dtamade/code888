@@ -903,5 +903,5 @@
   - 卫生门：`make check-modules` rc=0 / `make check-duplication` rc=0 / `make docs-check` rc=0（`light_binaries=67 / ttest_entries=3053`、`gen-test-count: PASS`、相对链接 OK）。
 - 结论：g3c 达成——死带以「并帽」消灭（可开面必有升级面，字节维）；行维 10000 逻辑行帽保留；成本有界性以泵语义（每拍 O(SLICE)、`MaxLines` 限步、状态稳定短路）与 band 顶档实测双证。三仓对照：借 grok 帽=护栏/降级不失败/逻辑行口径；拒抄 2MiB（文件帽独立门不搭车）。披露：band 档帧 p50 1.189→1.925ms（视口行从纯文本投影翻为 token 投影的行为差，属升级面在场所致、非缺陷；合计仍为预算三成）。
 - 文档同步：`docs/tui/CONTRACT.md` §E1.6、`docs/version/CONTRACT.md` §6、`docs/version/tests/focused-gate.md` §2、`docs/plans/ROADMAP.md` §8、`docs/remediation.md`（T5 g3c 回写 + 待执行刷新）、本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中 → 无需更新。
-- 提交：待回填（记录提交后补行：代码批 + 记录批 hash 与文件数）。
+- 提交：代码批 `3eecf806`（9 文件，+34/−16）+ 记录批 `44dd3d86`（3 文件，+30/−1）+ 回填批（本行）。
 - 下一步：g4 真链基准与阈值（保存同步真链 2 尺寸 + 阈值 + bench-tui/bench-check）→ g6 PTY×2 + smoke×2 → g7 收尾（E2-4 九步 + P1..P13 矩阵 + FULL=1）。
