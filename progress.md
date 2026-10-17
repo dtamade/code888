@@ -11620,3 +11620,15 @@
 - 结论：两起假红均根因坐实并双面收敛（harness 相位谓词 + 产品节拍同步），无掩盖；全量发布门 RC=0 全绿；core 记录已刷新。
 - 下一步：R837 = 安全合 main（ff-only）+ main 侧扩大验证（test-tui 31 套件 + docs-check + check-modules + version/help 双跑）→ 清理本 worktree 与 /tmp 草稿（分支删除待用户确认）。
 
+## R837 合入本地 main（R836 全刀落地）+ main 侧全量发布门复验 + 清理
+
+- 时间：开始 2026-10-17 15:05（R836 收尾后），结束 2026-10-17 16:25。
+- 目标：用户指令「最终验收之后 安全合并到 本地 main 并清理当前 worktree」——ff-only 合入 + main 侧扩大范围验证（以 main 侧实跑为准）+ 证据归档 + 清理与状态报告。
+- 改动/落地：`git merge --ff-only landing/r634-r833-convergence-20261016` → `更新 9e7d5400..7935ed86`（Fast-forward，29 文件 +2200/−145；12 提交 = R836 §1 良性行过滤 / test-tui 嵌套显式目标 / 文档口径 / 相位谓词 / 状态命令有界收尾 / smoke 预算 / spin-load / 输入→节拍同步 / 相位谓词同步 / core-record / 验收记录）；main 侧证据归档 `build/logs/round-836-*` 71 件（worktree 逐字节一致拷贝，md5sum 比对零差异）。
+- 门（main 侧实跑，唯一权威）：`NEXTPAS_CORE=/home/dtamade/.cache/core-accept-20261017/core FULL=1 make release-check` **MAIN_RELEASE_CHECK_RC=0**（START 15:10:15 HEAD=7935ed86 → END 16:00:23，WALL=3008s；round-836-main-release-check.log，14960 行）——test-full 内 **67 套件 3204 通过 / 0 失败 / 6 跳过**（awk 逐行合计与套件表一致；67 条套件汇总行与 worktree 侧 accept2 逐条相同，diff 空；6=test_http DEFERRED 1–6 环境门控既有良性）+ gen-test-count PASS ×2（light_binaries=67 / ttest_entries=3211）+ bench-check 5 包全断言通过（3 条 WARN 行与 accept2 同构：1 条 accept-pool reap 咨询注记 + config.Reload.3layer 2190µs ≤ 紧门3440 的 WARN 标注行 + 汇总行）+ smoke-tui 30 PHASE 全过（含此前两红 round8.3 / round8.4a/b）+ idle-cpu 0.000%（PERF 4.2 门，min of 2）+ server-e2e 17 项 + 全绿汇总 + stress-setmeta nprocs=8 per=20 total=160 lost=0 meta_version=160 + check-cancel-feeder PASS + 发布门 §1–§7 全 ok（entry build warning-free / version 双跑一致 / help 双跑一致 52 行 / check-modules / docs-check / install-path 冒烟 / PREFIX+DESTDIR stage + package payload 版本一致 / package 可复现逐字节一致 sha256 de846a1e… / core 树干净 / core worktree list 稳定 42 entries 只读）+ install DESTDIR 双跑 + package 复现二次核验。
+- 启动一致性（main 侧自查）：`version` ×2 逐字节一致（code888 0.1.0 (phase6)）；`--help` ×2 逐字节一致（原始 53 行 / 3700B；门内以 `$(...)` 计数为 52 行）。
+- 清理：本 worktree `git worktree remove` RC=0（移除前三查：`git status --porcelain` 为空、HEAD 7935ed86 与 main 同点、日志已逐字节归档）；/tmp 本会话草稿删除（含 r837-draft / repo-compare-tick）；`~/.cache/gotmp` code888-* 1h 前 1750 目录删除（余 142，均在近 1h 窗口）；disk-alerter monitor 已自然结束（无告警输出）；磁盘空闲 11G→14G。会话 shell 的 cwd 随 worktree 移除失效，已用空目录重建同路径恢复工具链（该空目录在收尾时 rmdir 清掉，不作残留）。**只读列出待用户定夺**：worktree `2026-10-16-92154031`（分支同名 @ a12f7f48，R31 线）、`subagent-01a143ef-af22-75e2-80d7-5a0a6fcffe70`（detached afeee3a1，未并入 main/landing——需人工判断）、分支 audit/r9-layer-audit / gw-series-20261014 / j2-wip-20261014 / x8-remediation-20261014、landing 分支（tip 7935ed86 == main 已完全合入，删除待用户确认）；core 侧 `/home/dtamade/.cache/core-accept-20261017` 为共享 core 仓 linked worktree，按 AGENTS.md#7 保留（清理需用户授权且涉及共享仓元数据）。
+- 16 维结论（PASS/FAIL/BLOCKED）：全部 PASS，无 FAIL、无 BLOCKED（逐项实测证据见本轮报告；核心依据 = main 侧 FULL 门 RC=0 + 67/3204/0/6 + §1–§7 + 启动双跑 + 归档比对）。
+- 结论：main 侧全量发布门 RC=0 全绿，与 worktree 侧 accept2 逐项一致（67 套件汇总行 diff 空）；ff-only 合入无冲突；清理完成；判定本次工作完成。遗留（非阻塞）：test_daemon 高负载 flake 稳健化、bench WARN 咨询线复核入候选池；其它 worktree/分支处置待用户定夺。
+- 下一步：无（用户目标达成）。
+
