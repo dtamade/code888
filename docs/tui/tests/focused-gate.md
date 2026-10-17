@@ -342,7 +342,7 @@
 | 后台升级任务 job_id/path/theme/gen/lang 变化 | stale 升级丢弃（`test_editor` 五校验腿；队列 latest-wins） |
 | 一期语言矩阵（diff/shell/json/yaml/toml/pascal/python + markdown 围栏） | toml 对位 `TTomlHighlighter` 升级；yaml 不借 toml 引擎留首屏（错位裁决书面行在 `editor.highlight.EditorHighlighterFor`）；首屏与升级对同一行判键一致（`test_syntax` toml/yaml 边界腿 + `test_editor` 裁决腿） |
 | 跨行块注释 | 首屏逐行无状态（近似）；升级在连续 clean 区间内保 `TLineState`（`test_syntax` 无状态腿 + `test_editor` 跨行块腿） |
-| 指针2跳 | 本行 → CONTRACT §4.2/E1 + `docs/remediation.md` E-EDITOR 章 → `test_editor.lpr` 17 腿 |
+| 指针2跳 | 本行 → CONTRACT §4.2/E1 + `docs/remediation.md` E-EDITOR 章 → `test_editor.lpr` 37 腿 |
 
 **TC-D27-009-S41**：折叠持久化·会话桶（S41）
 
