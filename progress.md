@@ -11631,4 +11631,5 @@
 - 16 维结论（PASS/FAIL/BLOCKED）：全部 PASS，无 FAIL、无 BLOCKED（逐项实测证据见本轮报告；核心依据 = main 侧 FULL 门 RC=0 + 67/3204/0/6 + §1–§7 + 启动双跑 + 归档比对）。
 - 结论：main 侧全量发布门 RC=0 全绿，与 worktree 侧 accept2 逐项一致（67 套件汇总行 diff 空）；ff-only 合入无冲突；清理完成；判定本次工作完成。遗留（非阻塞）：test_daemon 高负载 flake 稳健化、bench WARN 咨询线复核入候选池；其它 worktree/分支处置待用户定夺。
 - 下一步：无（用户目标达成）。
+- 补记（16:14，验收后证据完整性修补）：R834 引用过的 `round-835-tui-nested-suites.log` 当年写在 gotmp 草稿侧，本轮磁盘清理后不在盘上（引用悬空）；已在 main 侧原位复跑显式目标 `make test-tui-nested`（NEXTPAS_CORE=.cache/core-accept-20261017/core）→ **TUI-NESTED-RC:0，27 套件 839 通过 / 0 失败 / 0 跳过**，日志留档 `build/logs/round-837-main-tui-nested-suites.log`（同时独立复现 FULL 门内嵌套段）。另：`make <绝对路径>/build/bin/test_layout` 现只构二进制（R836 起嵌套跑由显式 `test-tui-nested` 承担），用相对路径会报「没有规则可制作目标」。
 
