@@ -6,6 +6,8 @@
 
 全量 32 轮约需 280s（2026-09-09 实测 234s/28 轮）：外层 timeout 不得低于 340s，
 120s 必在 round8.2 附近被杀（exit 124），属 harness 上限不足，非产品挂起。
+退出预算（见 _EXIT_BUDGET_S）22s 只对真挂轮生效（正常轮毫秒级退出），
+故外层 timeout 至少留 340s + 1×22s = 362s 余量。
 
 在 PTY 里启动 `code888 tui`（默认 fake provider，零网络），
 验证端到端闭环：
@@ -139,6 +141,22 @@ def render_screen(data: bytes) -> list:
 # 上限内仍不成立则照常写入——真故障由后续断言报红，不被这里掩盖。
 _PHASE_WAIT_TIMEOUT = 10.0   # 自相位计划时刻起的最长等待（秒）
 
+# --- 退出预算（刀 26）-----------------------------------------------------
+# 恢复终端 → exit 之间是产品自己的收尾段；它自己的收敛预算比 harness 旧预算
+# 长得多：
+#   · bridge Destroy 的有界 join = 10s（kDestroyJoinTimeoutNs；超时记因后继续
+#     等 worker 收束才释放 runtime，见 runtimeport Destroy 注释）
+#   · 状态命令执行超时 = 10s（CODE888_STATUS_CMD_TIMEOUT_MS；退出时
+#     TStatusCmdRunner.Destroy 等它在飞命令收尾）
+# 两条腿先后发生即在最坏情况下把「还原序列已打印、进程仍在」拉长到 ~20s。
+# 旧预算（idle_after + 2×2s 探针）短于产品自己的收敛窗口，会在产品收敛途中
+# SIGKILL（2026-10-17 06:2x FULL 门 round8.1 假红即此形态：终屏输出以完整
+# 还原序列结尾、进程在探针窗口后仍存活）；刀 10 记载的同类 flake（同轮零复现
+# 45+30 轮）同属此预算口径。此预算只兜底慢收敛：子进程退出后 waitpid 立即
+# 返回，快路径零额外开销；只有超预算才判红。
+_EXIT_BUDGET_S = 22.0        # 恢复终端后等待 exit 的总预算（10s join + 10s 状态命令 + 余量）
+_PROBE_WAIT_S = 2.0          # 单次探针（重发 /quit、再 Ctrl+C）各自的等待窗口
+
 
 def _screen_text(data: bytes) -> str:
     return "\n".join(render_screen(data))
@@ -150,6 +168,41 @@ def _phase_wait_ok(wait, data: bytes) -> bool:
         return True
     txt = _screen_text(data)
     return bool(wait(txt)) if callable(wait) else (wait in txt)
+
+
+def _await_exit(pid: int, fd: int, data: bytes, budget: float):
+    """等子进程退出（最多 budget 秒），期间持续排空 PTY。
+
+    返回 (reaped_pid, status, data)；0 = 预算内未退出。
+    排空是必须的：harness 不读时 PTY 输出缓冲（~64KB）写满会把产品卡在
+    write 上——那是 harness 造出来的挂起，不是产品的挂起。
+    """
+    start = time.time()
+    while True:
+        try:
+            p, st = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return -1, 0, data      # 已被回收（照旧口径视为已退出）
+        if p != 0:
+            return p, st, data
+        if time.time() - start >= budget:
+            return 0, 0, data
+        r = []
+        try:
+            import select as _sel
+
+            r, _, _ = _sel.select([fd], [], [], 0.05)
+        except (OSError, ValueError):
+            time.sleep(0.05)
+        if r:
+            try:
+                d = os.read(fd, 65536)
+            except OSError:
+                d = b""
+            if d:
+                data, _tr = _buf_append(data, d)
+            else:
+                time.sleep(0.05)    # EOF：从端已关（子进程退出或关 fd），继续等 waitpid
 
 
 def run_tui(
@@ -217,6 +270,10 @@ def run_tui(
         p, st = os.waitpid(pid, os.WNOHANG)
     except ChildProcessError:
         p, st = -1, 0
+    if p == 0 and expect_exit:
+        # 刀 26: 先让产品跑完自己的收敛窗口（见 _EXIT_BUDGET_S 注释），期间
+        #   排空 PTY——退出即返回，毫秒级收尾的正常轮零额外开销。
+        p, st, data = _await_exit(pid, fd, data, _EXIT_BUDGET_S)
     if p == 0:
         # 刀 10: quit 探针——黑盒 FAIL 无证据,先重发 /quit(容忍偶发输入
         #   吞帧/慢收尾),再 Ctrl+C;仍无退出 → dump 末屏 + 输出尾再 kill。
@@ -227,15 +284,8 @@ def run_tui(
                     os.write(fd, probe)
                 except OSError:
                     pass
-                deadline = time.time() + 2.0
-                while time.time() < deadline:
-                    try:
-                        p, st = os.waitpid(pid, os.WNOHANG)
-                    except ChildProcessError:
-                        p, st = -1, 0
-                    if p != 0:
-                        break
-                    time.sleep(0.05)
+                # 探针窗口同样排空（同上：不排空会自造写阻塞）
+                p, st, data = _await_exit(pid, fd, data, _PROBE_WAIT_S)
                 if p != 0:
                     break
         if p == 0:
@@ -243,8 +293,10 @@ def run_tui(
             if expect_exit:
                 raise SystemExit(
                     "FAIL: tui did not exit on /quit "
-                    "(quit/ctrl-c probes failed)\n"
-                    "--- last screen ---\n" +
+                    "(quit/ctrl-c probes failed; waited %.1fs exit "
+                    "budget + %g s probes)\n"
+                    "--- last screen ---\n" %
+                    (_EXIT_BUDGET_S, _PROBE_WAIT_S) +
                     "\n".join(render_screen(data)[-15:]) + "\n"
                     "--- output tail ---\n" +
                     data[-1500:].decode("utf-8", "replace")
