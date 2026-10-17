@@ -924,5 +924,5 @@
   - 卫生门（提交前）：`make docs-check` / `check-modules` / `check-duplication` 三绿；`git diff -- benchmarks/bench-slow-thresholds.txt` 空（旧阈零改）。
 - 结论：g4 达成——三行有真链语义 + 数字阈 + t18b 硬门（只增不改）；探针复测双绿；口径订正三处落盘。余 T5 度量 g6（PTY×2 + smoke×2 + §4.4 五轮中位数）。
 - 文档同步：见上「改动」+ `docs/remediation.md`（T5 g4 回写块 + 待执行 R29 刷新）+ `docs/plans/ROADMAP.md` §8 + 本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中 → 无需更新。
-- 提交：代码批 `TBD-A` + 记录批 `TBD-B` + 回填批（本行）。
+- 提交：代码批 `9f2922a0`（5 文件，+214/−13）+ 记录批 `c0474095`（3 文件，+29/−1）+ 回填批（本行）。
 - 下一步：g6 PTY 三场景 ×2 + `make smoke-tui` ×2 + PERFORMANCE §4.4 五轮中位数回写 → g7 收尾（E2-4 九步 + P1..P13 矩阵 + FULL=1）。
