@@ -853,3 +853,34 @@
 - 文档同步：`docs/plans/ROADMAP.md` §8（补 R21 行 + R20 行 PENDING 落定 + 本 R26 行）、`docs/remediation.md`（§T7 下「W2b T7 首切落码回写（R26）」块 + §E2-6 执行状态 W2b 条 + 「待执行」行口径刷新 + 附录 E2-A 重跑句更新）、本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide/` 零命中（结构卫生/门禁面无用户可见描述）→ 无需更新。
 - 提交：见下（`docs: R26 记录…`）。
 - 下一步：t-g5（T4 语义 + T7 余项）→ g3c 帽带裁决 → g4 真链基准与阈值 → g6 度量/启动（PTY×2 + smoke×2）→ g7 收尾（E2-4 九步 + 覆盖矩阵 + FULL=1）。
+
+## R27 编辑页语义腿（T4：光标/选区/粘贴/文件语义 + T7 余项：P7 折叠/计数口径/排序帽/退役）
+
+- 时间：开始 2026-10-17 04:5x 前后（既有腿基线 `r27-editor-baseline` 05:30）；语义落码与红绿迭代 05:0x–06:45（结构债红绿 05:37–05:51、文件形腿 06:03、退役 06:19–06:45、尾批语义腿随后）；全量门 07:1x–07:34；文档回写与记录 07:35–08:0x；提交 08:0x。（本机 CST=UTC+8）
+- 目标：把 §T4「光标选区文件语义」（P9/P10/P11）与 §T7 余项（P7/P13）从裁决推进到落码——core 加性读面（`CaretByte`/`SelectionSpan`）消费、tab 显示宽单源、选区渲染投影、CRLF/BOM 往返、粘贴路由单点与文件帽、grapheme 语义；P7 渲染键双实现折叠、结构债计数口径、插入排序帽书面、规则 20 引用同步、`editor.plan/undo` 退役判定。
+- 改动（app 33 文件 1475+/849−；core 加性面 1 提交在 core worktree、未合 main）：
+  - core（`task/code888-w2a-hotpath-20261016` 第 6 提交 `d5743101c8`，加性无破坏）：`CaretByte`（接口 `input_editor.pas:118` / 实现 `:280`）+ `SelectionSpan(out ASelStart, ASelEnd)`（`:122` / `:281`）——UTF-8 字节偏移、半开 `[SelStart, SelEnd)`、无选区时两值 = `CaretByte`、反向锚归一为 min-width-zero。
+  - `editor.filestate.pas`：`LineWindow`（可见行窗直读行首表 O(窗行数)；**修空文件行窗清空真缺陷**——旧路 `LineRangeOf` 对零行体返回 False；空文本保持一行 [0]）；`PasteAtCaret`（文件域帽 `CODE888_TUI_FILE_MAX_BYTES` 内 caret 处插入；替换选区 = core 单撤销步；超帽拒绝不截断；空串零副作用；内容变更统一 `NoteEdited` 单入口）；`Open` 扩 `AEol`/`AHasBom` + `SaveBegin` 编码往返。
+  - `editor.doc.pas`：`FileEolOf`/`FileStripBom`/`FileEolEncode`/`FileApplyBom`（CRLF/BOM 剥离与回写往返；零 I/O 纯面）。
+  - `session.editor.pas`：页选区渲染投影（帧内一次 `SelectionSpan` ∩ 行体 → SelRuns 按行底反色；光标行 `ThemeStyleSelection`、余行 `ThemeStyleText`；光标块整字素宽反色；纯文本行底 = `CELL_EMPTY` 默认色——`CellApplyStyle` 对 unset 字段不覆写已实测）；页头「行,列」= `CursorRowCol` 取行 + `CaretByte − 行首字节` 经 `RowDisplayCol` 换算取列；`PasteText` + `EditorPasteOverCapNote` 页脚行文。
+  - `session.paste.pas`：`PasteTerminalText` 更名（原 `PasteToComposer`）；`session.pas`：`TuiSession.PasteTerminalText` 路由单点（编辑页在场 → 编辑页；否则 composer 原路 64K 帽）；`loop.pas`：`evPaste` 只发「终端粘贴」事实。
+  - `selection.pas`：`RowDisplayStep`/`RowDisplayCol`（tab 显示宽单源 `CODE888_TUI_TAB_WIDTH=4`）；`render.row.pas` 同源消费；`scrollback.viewport/layout`：`TabWidth`/`ExpandTabs` 退场（显示宽唯一来源）。
+  - `version.pas`：删 `CODE888_TUI_UNDO_MAX_DEPTH`（全仓 grep 零引用后删；撤销史上限由 core `IInputEditor` 双帽自持）；`CODE888_TUI_TAB_WIDTH=4` 落盘 + pin（`editor file caps pins (R27)`，`test_version` 21 条）。
+  - 退役：`editor.plan.pas`/`editor.undo.pas` 删除（零生产引用判定；`editor.paste.pas` 保留）；`check-modules.sh` 家族计数同步（E-EDITOR 6→4、feature 25→23、allowlist）；`Makefile`（test_selection 独立规则 + editor-probe 注释）、`bench_tui.lpr`（30 行）、`programs/editor_probe.lpr` 随退役同步。
+  - T7 余项：`render.pas` P7 双键合一（`PaintContentRow` = 行缓存判据 + 哈希取值 + tokenize + WriteRow + 回填唯一实现；`DoRender` 只留逐帧编排、单调用点）+ `check-duplication` **规则 21** 守护（DoRender 体禁内联缓存比较/`RowTextEquals`/`SelRunsHash`；`PaintContentRow(` 恰 3 现）；`check-modules.sh` 结构债计数口径（COMPAT=17 / REMOVAL_IN=113 / tools.pas 兼容转发=28 ≤ N2，三项只减不增）；`sessiontree.pas`（:328 排序帽 n≤32）、`mermaid.draw.pas`（:886 L≤512）书面；规则 20 E-G→E-T 引用重写；新 **T7-EDITOR-DEEP** 守卫（编辑家族纯面：禁 workspace.git/provider/runtime 深依赖，实测零命中）。
+  - 测试：`test_editor` 37 腿（+10 R27：eol detect / eol encode+bom / save shape roundtrip / save shape assembly / line window / paste at caret / paste note / caret bytes+grapheme / render caret·tab·selection / save fail keeps bytes；−6 plan·undo 退役）；`test_session` +1（`paste to terminal: editor page route (R27)`，composer 腿更名 `paste to terminal: composer route (S38+)`）；`test_selection` +2（`row display step tab`/`tab byte/col mapping`）；`test_render` +1（`tab display single source`）；`test_version` +1；`test_scrollback` 随 `TabWidth/ExpandTabs` 退场调整（腿数不变）。
+- 验证（命令 → 通过/失败/跳过）：
+  - `build/bin/test_editor` → **37 passed / 0 failed / 0 skipped**（`build/logs/r27-test-editor-final.log`）。红→绿迭代：空文件行窗腿首红（`lw empty window one row: expected 1, actual 0`，真产品缺陷暴露）→ 修复后绿；粘贴腿首版期望修正（caret 于字节 2 → `'XYQab'`）；渲染腿按单元格级拆分重写（Fg/Bg 分明断言，`CellApplyStyle` unset 不覆写口径）。
+  - `build/bin/test_session` **235/0/0**、`build/bin/test_version` **21/0/0**（`r27-test-session.log`/`r27-test-version.log`）。
+  - `make test-tui`（`NEXTPAS_CORE` = core worktree `d5743101c8`）→ **31 套件 1015 通过 / 0 失败 / 0 跳过 rc=0**（R25 基线 1006 → +9 = editor +4 净 / session +1 / selection +2 / render +1 / version +1；`build/logs/r27-test-tui.log`）。
+  - `make check-modules` **rc=0**（尾行含 `T7 bare System.* converged` + `T7 editor family pure` 新句）；`make check-duplication` **rc=0**（规则 21 在列）；`make docs-check` **rc=0**（`ttest_entries=3053`、`gen-test-count: PASS`、相对链接 OK）。日志 `build/logs/r27-check-{modules,duplication,docs-check}-final.log`。
+  - 退役回归：bench `t18b` 四门 PASS（`DELTA_10K`/`COMPLETE_2000`/`SELHASH 200/200`/`VIEWPORT_200R` 各 ≤ 阈；`r27-retire-bench-tui.log`）；`editor_probe` `PROBE_RC=0`（`probe=ok open=ok lines=16 first_tokens=22 upgrade_tokens=1 undo_depth=1`；`r27-retire-editor-probe.log`）。
+  - 中间态披露：`r27-editor-post`（06:03）37/0/0 为首批 4 文件形腿；`r27-retire-test-editor-baseline`（06:19）37/0/0、`after`（06:26）**31/0/0** 为退役切削中间态；最终 37/0/0 为尾批 6 腿补齐后的两批合计数（+10/−6 净 +4）。
+- 结论：
+  - §T4 达成：光标/选区字节坐标（core 加性读面，UTF-8 字节半开区间）app 侧全消费；tab 显示宽单源（`viewport.TabWidth`/`ExpandTabs` 双源退场）；选区渲染投影（行底反色 + 光标行/余行样式分离 + 整字素光标块）；CRLF/BOM 开放往返；粘贴路由单点 + 文件帽拒绝不截断；空文件行窗真缺陷修复（修法 = 直读行首表，不再经 `LineRangeOf`）。
+  - §T7 余项达成：P7 键合一（单一实现 + 单调用点 + 规则 21 守护）；三计数口径入 check-modules（只减不增）；排序帽书面（≤32 / ≤512）；规则 20 引用同步；plan/undo 退役（零引用判定 + 家族计数/allowlist/Makefile/bench/probe 同步）；`T7-EDITOR-DEEP` 深用守卫在位。
+  - core 第 6 提交（`d5743101c8`）**未合 core main**（落地走 landing lane；core 跟随口径 = 只记 rev、追最新 main）。
+  - 遗留：g3c 帽带裁决（512KiB–1MiB vs grok-build 2MiB）；g4 真链基准与阈值；g6 PTY×2 + smoke×2；g7 收尾（E2-4 九步 + P1..P13 矩阵）。
+- 文档同步：`docs/tui/CONTRACT.md` §E1.3（`LineWindow`/`PasteAtCaret` 文档注释）、§E1.5（粘贴路由单点）、§E1.6（光标/选区字节坐标、tab 单源、选区渲染投影、空文件行窗 + 保存形往返）、§E1.7（R27 六腿）；`docs/plans/tui-allowlist.md`（+4：editor.doc/highlight/paste + T7 深用守卫）；`docs/tui/notify-ruling.md`（`TabWidth/ExpandTabs` 退场）；`docs/tui/U3-U6-resilience.md`（粘贴路由）；`docs/version/CONTRACT.md` + `docs/version/tests/focused-gate.md`（21 条 pin 同步）；`docs/plans/ROADMAP.md` §8、`docs/remediation.md`（W2c/W2d 回写 + 待执行刷新）、本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中（`rg "编辑器|粘贴|editor|paste"` 无匹配）→ 无需更新。
+- 提交：见下（`feat(tui): …（R27）` + `docs: R27 记录…`）。
+- 下一步：g3c 帽带裁决（512KiB–1MiB 带 vs grok-build 2MiB）→ g4 真链基准与阈值 → g6 度量/启动（PTY×2 + smoke×2）→ g7 收尾（E2-4 九步 + 覆盖矩阵 + FULL=1）。
