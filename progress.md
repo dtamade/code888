@@ -882,5 +882,5 @@
   - core 第 6 提交（`d5743101c8`）**未合 core main**（落地走 landing lane；core 跟随口径 = 只记 rev、追最新 main）。
   - 遗留：g3c 帽带裁决（512KiB–1MiB vs grok-build 2MiB）；g4 真链基准与阈值；g6 PTY×2 + smoke×2；g7 收尾（E2-4 九步 + P1..P13 矩阵）。
 - 文档同步：`docs/tui/CONTRACT.md` §E1.3（`LineWindow`/`PasteAtCaret` 文档注释）、§E1.5（粘贴路由单点）、§E1.6（光标/选区字节坐标、tab 单源、选区渲染投影、空文件行窗 + 保存形往返）、§E1.7（R27 六腿）；`docs/plans/tui-allowlist.md`（+4：editor.doc/highlight/paste + T7 深用守卫）；`docs/tui/notify-ruling.md`（`TabWidth/ExpandTabs` 退场）；`docs/tui/U3-U6-resilience.md`（粘贴路由）；`docs/version/CONTRACT.md` + `docs/version/tests/focused-gate.md`（21 条 pin 同步）；`docs/plans/ROADMAP.md` §8、`docs/remediation.md`（W2c/W2d 回写 + 待执行刷新）、本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中（`rg "编辑器|粘贴|editor|paste"` 无匹配）→ 无需更新。
-- 提交：见下（`feat(tui): …（R27）` + `docs: R27 记录…`）。
+- 提交：`4d03d104`（33 文件 1475+/849−：src 16 改 + 2 删 / tests 6 / scripts 2 / bench·probe·Makefile 3 / 实现文档 6）+ `72c79ae4`（3 文件 60+/3−：ROADMAP/remediation/progress）。
 - 下一步：g3c 帽带裁决（512KiB–1MiB 带 vs grok-build 2MiB）→ g4 真链基准与阈值 → g6 度量/启动（PTY×2 + smoke×2）→ g7 收尾（E2-4 九步 + 覆盖矩阵 + FULL=1）。
