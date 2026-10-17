@@ -926,3 +926,23 @@
 - 文档同步：见上「改动」+ `docs/remediation.md`（T5 g4 回写块 + 待执行 R29 刷新）+ `docs/plans/ROADMAP.md` §8 + 本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中 → 无需更新。
 - 提交：代码批 `9f2922a0`（5 文件，+214/−13）+ 记录批 `c0474095`（3 文件，+29/−1）+ 回填批（本行）。
 - 下一步：g6 PTY 三场景 ×2 + `make smoke-tui` ×2 + PERFORMANCE §4.4 五轮中位数回写 → g7 收尾（E2-4 九步 + P1..P13 矩阵 + FULL=1）。
+
+## R30 g6 PTY 双闸 + smoke ×2 + §4.4 五轮中位数回写（E-T5 度量收口）
+
+- 时间：开始 2026-10-17 09:45（R29 收口提交后接续）；实测 09:48–10:03（PTY 双闸 → smoke ×2 → dist 探针构建 → 延迟量测）；记录与提交 10:0x–10:2x。（本机 CST=UTC+8）
+- 目标：g6 —— PTY 场景双闸复核（断言 + 快照逐字节）+ `smoke-tui` ×2 + PERFORMANCE §4.4 五轮中位数回写（编辑器三场景 + 机器指纹）。
+- 改动（1 新脚本 + 1 Makefile + 3 文档；src 零改，core 零改）：
+  - 新增 `e2e/pty_scene_latency.py`（单源量测脚本；场景 yaml 直读 + tmux 轮询捕获；`--rounds/--scene/--timeout-ms/--json`）。
+  - `Makefile`：新目标 `pty-latency`；计数注释订正两处（K15 场景库 45→59 = 56 tmux + 3 pty-smoke；快照门 45→56）。
+  - 文档：`docs/tui/PERFORMANCE.md` §4.4 新行（三场景中位数 + 指纹 + 脚本指针）；`docs/tui/pty-harness-ruling.md` 落点补脚本行；`docs/plans/ROADMAP.md` §8 R30 行。
+- 验证（命令 → 通过/失败/跳过）：
+  - `make check-tui-pty` → rc=0，56 PASS（+3 SKIP pty-smoke）。（`build/logs/r30-pty-scenes.log`）
+  - `make check-tui-snapshots` → rc=0，56 PASS（+3 SKIP），快照零漂移。（`build/logs/r30-pty-snapshots.log`）
+  - `FULL=1 make smoke-tui` ×2 → rc=0 / rc=0（各 30 PHASE 轮 + SMOKE OK 全轮清单）。（`r30-smoke-1.log` / `r30-smoke-2.log`）
+  - `make editor-probe FPC_MODE="-MObjFPC -Sh -O2 -Xs -XX" LIB_DIR=/tmp/r30-libdist BIN_DIR=/tmp/r30-bindist` → rc=0（231786 行编译；dist 探针 sha256 89e181ce…）。（`r30-probe-dist-build.log`）
+  - `make pty-latency`（dist 二进制 staging）→ rc=0，3 场景 ×5 轮全命中；中位数 51.96 / 50.50 / 51.56ms（指纹块含 core/fpc/tmux/loadavg）。（`r30-pty-latency.log`；dev 二进制已还原）
+  - 卫生门（提交前）：`make docs-check` rc=0（gen-test-count PASS + 相对链接全 OK）/ `make check-modules` rc=0（261 单元依赖方向 + RTL 干净 + 单源收敛）/ `make check-duplication` rc=0。（`build/logs/r30-hygiene.log`）
+- 结论：g6 达成 —— PTY 双闸 56/56 零漂移 + smoke 双跑绿 + §4.4 编辑器三场景数字回写（dist 级、5 轮中位数、机器留痕）；完整 App 六场景 live 输入与 grok 对端如实留 `[未验证]`。余 T8 门测基准收尾。
+- 文档同步：见上「改动」+ `docs/remediation.md`（T5 g6 回写块 + 待执行 R30 刷新）+ 本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中 → 无需更新。
+- 提交：代码批 `TBD-A` + 记录批 `TBD-B` + 回填批（本行）。
+- 下一步：g7 收尾（E2-4 九步 + P1..P13 矩阵 + `FULL=1 make test` 全量）→ 用户待决项清单。
