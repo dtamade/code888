@@ -218,6 +218,19 @@
   t18b 四门全 PASS；20 iters 行；机器指纹 core `297a6fd5`（main 在途，主仓 pin `8d8d9d96` 不变，取数口径见 §4.1b 基座注）+
   fpc 3.3.1 + 44 核 + 64GB + tmux 3.5a（证据 goal scratch `g26-bench-tui-80ms.log` + `g26-fingerprint.txt`）。
   完整 App 全链路 grok-build 端到端数：仍**`[未验证]`**（未达 5 轮，不列数字；方法见本节上）。
+- **E-T5 g6 回写（2026-10-17；编辑器三场景端到端 ×5 轮；编辑器进程链端，非完整 App 帧循环）**：
+  `e2e/pty_scene_latency.py`（R30 新增单源脚本；`make pty-latency`）实跑
+  `tests/tui/pty/editor-{open-first-paint,plan-undo,upgrade-save}.yaml` —— 同机 +
+  120×40 + 真 tmux 3.5a + dist 级二进制（`-MObjFPC -Sh -O2 -Xs -XX`，
+  `build/bin/editor_probe` sha256 `89e181ce…`）：注入（场景命令下发）→ 命中
+  （`capture-pane` 含全部断言，≈首帧稳定）差值为单轮延迟，5 轮中位数：
+  `editor-open-first-paint 51.96ms`（50.87–81.05）/ `editor-plan-undo 50.50ms`
+  （49.63–53.34）/ `editor-upgrade-save 51.56ms`（51.05–54.03）；机器指纹
+  core `d5743101c8`（w2a worktree）+ fpc 3.3.1 + 44 核 + 64GB + loadavg 15.59
+  （共享机）＋证据 `build/logs/r30-pty-latency.log`。完整 App 全链路六场景
+  （live 输入注入）与 grok-build 对端数：仍 **`[未验证]`**（六场景 yaml 为
+  断言式无输入序列，live 时序面归 `smoke_tui.py`；两侧同条件 harness 另刀，
+  未达 5 轮不列数字）。
 
 ## 5. 里程碑顺序（M13 切片）
 
