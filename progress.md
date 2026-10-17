@@ -944,5 +944,5 @@
   - 卫生门（提交前）：`make docs-check` rc=0（gen-test-count PASS + 相对链接全 OK）/ `make check-modules` rc=0（261 单元依赖方向 + RTL 干净 + 单源收敛）/ `make check-duplication` rc=0。（`build/logs/r30-hygiene.log`）
 - 结论：g6 达成 —— PTY 双闸 56/56 零漂移 + smoke 双跑绿 + §4.4 编辑器三场景数字回写（dist 级、5 轮中位数、机器留痕）；完整 App 六场景 live 输入与 grok 对端如实留 `[未验证]`。余 T8 门测基准收尾。
 - 文档同步：见上「改动」+ `docs/remediation.md`（T5 g6 回写块 + 待执行 R30 刷新）+ 本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中 → 无需更新。
-- 提交：代码批 `TBD-A` + 记录批 `TBD-B` + 回填批（本行）。
+- 提交：代码批 `3e86c551`（4 文件，+190/−2）+ 记录批 `a40521a4`（3 文件，+28/−1）+ 回填批（本行）。
 - 下一步：g7 收尾（E2-4 九步 + P1..P13 矩阵 + `FULL=1 make test` 全量）→ 用户待决项清单。
