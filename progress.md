@@ -965,5 +965,5 @@
   - 卫生门（提交前）：`make docs-check` 复跑（记录批落盘后）。
 - 结论：九步全绿 + 覆盖矩阵勾选无遗漏 → E-EDITOR2 执行完毕。不另立 `findings.md`（单源纪律；§E2-6 R31 块即汇总主源）。余用户待决项：core landing（lane 6 提交未合 core main，须 landing lane）/ worktree 处置（只报不动）。
 - 文档同步：见上「改动」。`docs/user-guide.md` 零命中 → 无需更新。
-- 提交：记录批 `TBD-R31-A`（3 文件）+ CHANGELOG 批 `TBD-R31-B`（1 文件）+ 回填批（本行）。
+- 提交：记录批 `ecb0fc39`（3 文件）+ CHANGELOG 批 `f3843a50`（1 文件）+ 回填批（本行）。
 - 下一步：等待用户决定（core landing / worktree 删除）；本目标暂停于「用户待决」。
