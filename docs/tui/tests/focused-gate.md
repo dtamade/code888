@@ -548,5 +548,7 @@
 >
 > **R836 结构调整（2026-10-17，合流树）**：原内嵌于 `$(BIN_DIR)/test_layout` 文件目标配方的 27 个嵌套套件提升为显式文件规则 + 汇总目标 `test-tui-nested`（`test-tui` 直接依赖）——修复「暖缓存下文件目标不重建 → 嵌套整段跳过」的覆盖面不稳定；同步修复 `.PHONY` 续行缺陷（原第 66 行 tab 开头且上一行无 `\`，被 make 判为 .PHONY 的 recipe 而失效，涉及 `test-tui`/`test`/`test-full`/`release-check`/`install`/`package` 等名）。现 `make test-tui` 每次确定性执行 **31 个二进制套件**（4 lane + 27 嵌套；`layout_rect_probe`/`fork_picker_probe`/`editor_probe` 仅编译，前二者经 `check-tui-pty` 真跑）。2026-10-17 合流树实跑 **31 套件 1012/0/0**（0 失败 0 跳过，2:08 total；`test_loop` 103、`test_tui_session` 234、`test_tui_theme` 86、`test_scrollback` 45、`test_sessiontree` 46、`test_tui_mermaid` 39、`test_app` 31、`test_editor` 29、`test_tree` 29、`test_foldpersist` 29；见 round-836-tui-31.log）。
 >
+> **R836 有界退出与 harness 预算（2026-10-17）**：`smoke_tui.py` 的 `run_tui` 退出预算原先结构性地短于产品自身收敛窗口（idle 3s + 2s + 2s ≈ 7s，而 bridge Destroy 10s join 与状态命令 10s 超时可先后发生）⇒ 正常退出但仍在收尾的进程会被 harness 自己 SIGKILL 并报「did not exit on /quit」。修正：`_EXIT_BUDGET_S=22.0`（10s join + 10s 状态命令 + 余量）+ `_PROBE_WAIT_S=2.0`，并把固定睡眠改为 `_await_exit`（`waitpid` 轮询**同时持续排空 PTY**——不读走输出可能把产品堵在 `write`，即 harness 自造挂起）；外层 CI timeout ≥340s（docstring）。产品侧同根因缺陷同步收口：`TStatusCmdRunner.Destroy` 无上限 join → `Shutdown(kStatusDetachJoinMs=500ms)` 有界收尾 + 让渡记因（见 tui CONTRACT §47.63），新 e2e `e2e/status_quit_bounded.py`（A 控制 td=0.01s 无记因；B 在飞 td=0.51s 记因在场，修复前 8.70s）+ `test_statusproc` 26/0/0。
+>
 
 本文件作为 tui 模块的 focused gate 测试规范。所有 P0 用例必须通过后方可进入下一阶段；D27 产品面可与 Phase 6 实现同步达标（建议 P6a→P6b，见[归档 UX 附录](../../archive/tui/DESIGN-FROM-GROK.md) §5）。

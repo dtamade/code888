@@ -1957,6 +1957,28 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（src 单文件 runtimeport + tests 单文件 loop + tui CONTRACT §47.62 + focused-gate R757 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）。
 - 门测：`test_loop` 97/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
 
+## 47.63 R836 有界收尾（在飞状态命令不拖退出；2026-10-17；§47.62 后追加，只增不改旧节）
+
+> 来源：R834/R835 验收轮 `FULL=1 make release-check` 首跑红点（smoke-tui round8.1
+> 「tui did not exit on /quit」）的根因收敛。独立 PTY 探针复现并归因：`status_line_command`
+> 在飞时退出，还原序列已打印而进程静默挂在收尾——`sleep 20` → 还原后 td=8.70s，
+> 对照组 `sleep 0` → td=0.01s（同机同轮，唯一变量为命令时长）；坐实 `TStatusCmdRunner.Destroy`
+> 旧实现 `FThread.Wait` 无上限（worker 在飞命令最长 `kStatusCmdTimeoutMs=10s`）。
+> 三仓对照（取证 2026-10-17）：grok-build `crates/codegen/xai-grok-pager/src/app/status_line/command.rs`
+> 以 `kill_on_drop(true)` + 进程组 drop 守卫（`fn drop` 内 `group.kill()`）收尾——退出既不等待
+> 在飞脚本也不泄漏进程树；codex `status_indicator_widget.rs` / opencode `dialog-status.tsx`
+> 无用户 command 型状态行（无可借面）→ code888 取「有界等待 + 有界让渡」：等待上限
+> `kStatusDetachJoinMs=500ms`，绝不为等一条纯呈现用命令阻塞退出，且不复制 grok 的
+> drop-即杀（statusproc 的 kill 面归 `StatusCmdExecute` 自身的 10s 超时杀组，本刀不动执行面）。
+
+- 语义：`Shutdown(ATimeoutMs)`（`Destroy` 唯一调用点；门测直驱同源）＝置停 + 唤醒槽补发 token + `platform_thread_timedjoin`；两腿：
+  - 收敛腿（worker 阻塞在唤醒槽 / 刚跑完）：毫秒级 join 成功，句柄清零（同 core `platform_thread_wait` 口径）、`FThreadUp=False`、`Detached=False`，`Destroy` 续走 `inherited`（对象正常释放）；
+  - 让渡腿（在飞命令超限）：`Detached=True` + `platform_thread_detach`（线程退出时由内核回收）+ 句柄清零 + `WriteLn(StdErr, StatusDetachNoteText)`；**对象不释放**（worker 仍在引用 `FMu`/`FWake`/`Self`，释放即 UAF），此后 `Destroy` 为 no-op（`FDetached` 卫），内存随进程退出回收；worker 收尾后凭补发 token 看见 `FStop` 自行退出（线程不滞留）。与 bridge `kDestroyJoinTimeoutNs` 记因后继续等待同风格，区别是本处可安全让渡（状态行为纯呈现数据：无落盘、无会话协作面）。
+- 单源文案：`StatusDetachNoteText`（数字由 `kStatusDetachJoinMs` 经 `IntToStr` 格式，常量与文案永不漂移；门测全串 + 常量双钉住）。
+- 门测直驱面：`SetExecProc(TStatusExecProc)` 注入 worker 侧执行（生产＝`StatusCmdExecute` 真进程）；`Detached` 只读标记。
+- 落点：tui 单模块（src 单文件 statusproc + tests 单文件 statusproc + `e2e/status_quit_bounded.py` + tui CONTRACT §47.63 + focused-gate R836 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）＋ smoke harness 退出预算修正（`scripts/smoke_tui.py`，见 focused-gate R836 注记）。
+- 门测：`test_statusproc` 25→**26**/0/0（+1 `R836 bounded shutdown/detach`：在飞腿 False+Detached+预算下界+远小于 10s 上限+放行后结果仍交付；收敛腿 True+未让渡+对象正常释放；文案与常量同源钉住）+ `e2e/status_quit_bounded.py` PASS（A 控制 td=0.01s 无记因；B 在飞 td=0.51s 且记因在场，对照修复前 8.70s）+ `make code888` 绿 + `FULL=1 make release-check` 绿。
+
 ---
 
 ## E1. 文件编辑装配（E-EDITOR2 W1a T1 落地；E-EDITOR 编辑器面接进产品）

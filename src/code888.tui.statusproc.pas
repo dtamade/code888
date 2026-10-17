@@ -45,10 +45,22 @@ const
   kStatusExitPrefix = 'exit ';
   kStatusFailedText = 'failed';
 
+  { R836 有界收尾：Destroy 对 worker 的 join 上限。worker 阻塞在唤醒槽或
+    刚跑完时毫秒级收敛；在飞命令（最长 kStatusCmdTimeoutMs=10s）超限即有界
+    让渡——对象不释放（worker 仍在用 FMu/FWake/Self）、句柄分离由内核在退出
+    时回收、记因打印 StdErr，进程退出即整体回收。改此值即门测红（文案同源）。 }
+  kStatusDetachJoinMs = 500;
+
 type
   { 启动钩子——生产=SpawnRealRun（线程槽）；测试注入假启动后手动 FinishRun。
     ACmd 为配置原文；shell 组合在执行层做，注入面只看命令串。 }
   TRunProc = procedure(const ACmd: string) of object;
+
+  { R836 worker 侧执行注入（生产=StatusCmdExecute 真进程）；门测用可控阻塞
+    制造「在飞命令」验证有界收尾，不依赖外部进程时序。 }
+  TStatusExecProc = procedure(const ACmd, ARoot: string;
+    out AText, AErr: string; ACols, ARows: Integer;
+    const APayload: string) of object;
 
   TStatusCmdRunner = class
   private
@@ -77,6 +89,8 @@ type
     FCols: Integer;
     FRows: Integer;
     FRunProc: TRunProc;
+    FExecProc: TStatusExecProc;
+    FDetached: Boolean;
     procedure AbsorbLocked(const ANowSec: Double);
     procedure SpawnRealRun;
   public
@@ -87,6 +101,14 @@ type
     procedure UpdateViewport(ACols, ARows: Integer);
     { 注入启动钩子（不调 = 生产线程路径） }
     procedure SetRunProc(AProc: TRunProc);
+    { R836 注入 worker 侧执行（不调 = 生产 StatusCmdExecute 真进程）；门测专用 }
+    procedure SetExecProc(AProc: TStatusExecProc);
+    { 有界收尾（Destroy 唯一调用点，门测直驱同源）：置停 + 限时等 worker。
+      True=已收敛（对象可正常释放）；False=限时内未收敛，对象已置 Detached
+      并有界让渡（此后 Destroy 为 no-op，内存随进程退出回收）。 }
+    function Shutdown(ATimeoutMs: Int64): Boolean;
+    { 有界让渡标记（Shutdown 返回 False 后恒 True） }
+    function Detached: Boolean;
     { loop tick 泵：吸收完成结果 + 到期见闲发起。AActive=False（slmOff 或
       items 无 slCommand）时不发起——隐藏≠继续烧进程 }
     procedure Pump(const ANowSec: Double; AActive: Boolean);
@@ -174,6 +196,10 @@ function StatusTimedOutText: string; inline;
 function StatusKilledBySignalText: string; inline;
 function StatusExitText(Acode: Integer): string;
 function StatusFailedText: string; inline;
+
+{ R836 有界让渡单源文案（Shutdown/Destroy 超时唯一消费点；数字由
+  kStatusDetachJoinMs 经 IntToStr 格式，常量与文案永不漂移；门测全串钉住）。 }
+function StatusDetachNoteText: string;
 
 type
   { T11 — status leaf 契约：Raw（serde 层装配入参）→ Resolved（纯文本结果）两层书面化。
@@ -465,6 +491,13 @@ begin
   Result := kStatusFailedText;
 end;
 
+function StatusDetachNoteText: string;
+begin
+  Result := 'status_detach_timeout_' + IntToStr(kStatusDetachJoinMs) + 'ms: ' +
+    'status command worker did not exit in ' + IntToStr(kStatusDetachJoinMs) +
+    'ms, detached (reclaimed at exit)';
+end;
+
 function StatusResolve(const ARaw: TStatusRaw; AAvail: Integer): TStatusResolved;
 var
   LBody: string;
@@ -593,18 +626,51 @@ end;
 
 destructor TStatusCmdRunner.Destroy;
 begin
+  { 有界让渡后为 no-op：worker 可能仍在收尾，绝不释放其仍在引用的对象 }
+  if FDetached then
+    Exit;
+  if not Shutdown(kStatusDetachJoinMs) then
+    Exit;
+  inherited Destroy;
+end;
+
+function TStatusCmdRunner.Shutdown(ATimeoutMs: Int64): Boolean;
+var
+  LRet: Pointer;
+begin
+  if FDetached then
+    Exit(False);
   FMu.Acquire;
   try
     FStop := True;
   finally
     FMu.Release;
   end;
-  if FThreadUp then
+  if not FThreadUp then
+    Exit(True);
+  { 唤醒槽补发 token：worker 阻塞在 Receive 时立刻醒来看见 FStop 退出；
+    在飞时 token 排队，本轮收尾后走同一路径退出（线程不滞留）。 }
+  FWake.TrySend(1);
+  Result := platform_thread_timedjoin(FThread.Handle, ATimeoutMs, LRet) = 0;
+  if Result then
   begin
-    FWake.TrySend(1);
-    FThread.Wait;
+    { 已 join：句柄已回收（同 core platform_thread_wait 口径），线程不再存活 }
+    FThread.Handle := nil;
+    FThreadUp := False;
+    Exit;
   end;
-  inherited Destroy;
+  { 限时内未收敛（在飞命令最长 kStatusCmdTimeoutMs）：对象不释放——worker
+    仍在用 FMu/FWake/Self；句柄分离，线程退出时由内核回收。记因打印供
+    终端/CI 观测（与 bridge destroy 记因同风格，见 runtimeport）。 }
+  FDetached := True;
+  platform_thread_detach(FThread.Handle);
+  FThread.Handle := nil;
+  WriteLn(StdErr, StatusDetachNoteText);
+end;
+
+function TStatusCmdRunner.Detached: Boolean;
+begin
+  Result := FDetached;
 end;
 
 procedure TStatusCmdRunner.Configure(const ACmd, ARoot: string;
@@ -637,6 +703,16 @@ begin
   FMu.Acquire;
   try
     FRunProc := AProc;
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TStatusCmdRunner.SetExecProc(AProc: TStatusExecProc);
+begin
+  FMu.Acquire;
+  try
+    FExecProc := AProc;
   finally
     FMu.Release;
   end;
@@ -765,6 +841,7 @@ var
   T, E: string;
   LCmd, LRoot, LPayload: string;
   LCols, LRows: Integer;
+  LExec: TStatusExecProc;
   Stop: Boolean;
 begin
   Result := nil;
@@ -778,6 +855,7 @@ begin
       LCols := R.FWorkerCols;
       LRows := R.FWorkerRows;
       LPayload := R.FWorkerPayload;
+      LExec := R.FExecProc;
     finally
       R.FMu.Release;
     end;
@@ -785,7 +863,12 @@ begin
       Break;
     T := '';
     E := '';
-    if StatusCmdExecute(LCmd, LRoot, T, E, LCols, LRows, LPayload) then
+    if LExec <> nil then
+    begin
+      LExec(LCmd, LRoot, T, E, LCols, LRows, LPayload);
+      R.FinishRun(T, E);
+    end
+    else if StatusCmdExecute(LCmd, LRoot, T, E, LCols, LRows, LPayload) then
       R.FinishRun(T, E)
     else
       R.FinishRun('', 'failed');

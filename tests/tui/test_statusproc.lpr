@@ -5,6 +5,7 @@ uses
   nextpas.core.thread.init,
   nextpas.core.fs,
   nextpas.core.base,
+  nextpas.core.sync,
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.test,
@@ -23,6 +24,24 @@ type
     R: TStatusCmdRunner;
     procedure Start(const ACmd: string);
   end;
+
+  { R836 门测 worker 侧慢执行：进入即握手、阻塞等放行——与生产「命令跑到
+    超时上限」等价的在飞场景；放行后仍自交付结果（让渡腿不吞结果）。 }
+  TSlowExec = class
+    Entered: ISemaphore;
+    ReleaseGate: ISemaphore;
+    procedure Exec(const ACmd, ARoot: string; out AText, AErr: string;
+      ACols, ARows: Integer; const APayload: string);
+  end;
+
+procedure TSlowExec.Exec(const ACmd, ARoot: string; out AText, AErr: string;
+  ACols, ARows: Integer; const APayload: string);
+begin
+  Entered.Release;
+  ReleaseGate.Acquire;
+  AText := 'slow-ok';
+  AErr := '';
+end;
 
 var
   GFake: TFakeStarter;
@@ -750,6 +769,87 @@ begin
   CheckEqual(StatusExitText(3), SErr, 'true-path exit-code leg equal');
 end;
 
+{ R836：有界收尾——修复 e2e 实测的退出慢（旧 FThread.Wait 无上限：在飞命令
+  会阻塞到 kStatusCmdTimeoutMs=10s）。两腿：(a) 在飞 → 限时让渡（False +
+  Detached，耗时 >= 预算且远小于 10s 上限；放行后结果仍交付）；(b) 空闲
+  worker → 预算内收敛（True + 未让渡）且对象可正常释放；文案与常量同源。 }
+procedure TestBoundedShutdownDetach;
+var
+  R: TStatusCmdRunner;
+  Slow: TSlowExec;
+  LStart: TInstant;
+  LMs: Int64;
+  S: string;
+  I: Integer;
+  Ok: Boolean;
+begin
+  CheckEqual(Int64(500), Int64(kStatusDetachJoinMs), 'detach budget pinned (500ms)');
+  CheckEqual('status_detach_timeout_500ms: status command worker did not exit in 500ms, detached (reclaimed at exit)',
+    StatusDetachNoteText, 'detach note whole-pinned');
+
+  { (a) 在飞腿：worker 进入慢执行不返回 → 预算超时 → 有界让渡 }
+  Slow := TSlowExec.Create;
+  Slow.Entered := Semaphore(0);
+  Slow.ReleaseGate := Semaphore(0);
+  R := TStatusCmdRunner.Create;
+  try
+    R.SetExecProc(@Slow.Exec);
+    R.Configure('slow', GetTempDir, 3600);
+    R.Pump(0, True);
+    CheckTrue(Slow.Entered.TryAcquireTimeout(TDuration.FromMilliseconds(5000)),
+      'worker entered in-flight exec');
+    LStart := TInstant.Now;
+    Ok := R.Shutdown(300);
+    LMs := TInstant.Now.DurationSince(LStart).AsMilliseconds;
+    CheckTrue(not Ok, 'in-flight: bounded shutdown reports timeout');
+    CheckTrue(R.Detached, 'in-flight: detach flagged');
+    CheckTrue(LMs >= 300, 'in-flight: budget honored');
+    CheckTrue(LMs < 5000, 'in-flight: bounded far below 10s command cap');
+    { 放行：worker 收尾（结果仍交付），再凭 Shutdown 补发 token 看见 FStop 退出 }
+    Slow.ReleaseGate.Release;
+    S := '';
+    for I := 1 to 5000 do
+    begin
+      R.Pump(0.016 * I, True);
+      if R.ConsumeDisplay(S) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    end;
+    CheckEqual('slow-ok', S, 'detached leg still delivers result');
+  finally
+    R.Free;   { Detached → no-op：对象有意不释放（worker 收尾期仍在引用） }
+    Slow.Free;  { Exec 已返回（结果已交付），worker 不再引用 }
+  end;
+
+  { (b) 收敛腿：worker 空闲（阻塞在唤醒槽）→ 预算内 join + 正常释放 }
+  Slow := TSlowExec.Create;
+  Slow.Entered := Semaphore(0);
+  Slow.ReleaseGate := Semaphore(1);   { 免阻塞：本腿 Exec 立即返回 }
+  R := TStatusCmdRunner.Create;
+  R.SetExecProc(@Slow.Exec);
+  R.Configure('fast', GetTempDir, 3600);
+  R.Pump(0, True);
+  CheckTrue(Slow.Entered.TryAcquireTimeout(TDuration.FromMilliseconds(5000)),
+    'worker entered fast exec');
+  S := '';
+  for I := 1 to 5000 do
+  begin
+    R.Pump(0.016 * I, True);
+    if R.ConsumeDisplay(S) then
+      Break;
+    TSleep.ForDuration(TDuration.FromMilliseconds(1));
+  end;
+  CheckEqual('slow-ok', S, 'fast leg delivered');
+  LStart := TInstant.Now;
+  Ok := R.Shutdown(kStatusDetachJoinMs);
+  LMs := TInstant.Now.DurationSince(LStart).AsMilliseconds;
+  CheckTrue(Ok, 'idle worker converges within budget');
+  CheckTrue(not R.Detached, 'converge leg: no detach');
+  CheckTrue(LMs < 2000, 'converge leg bounded');
+  R.Free;    { 正常释放腿（FThreadUp 已清，Destroy 直通 inherited） }
+  Slow.Free;
+end;
+
 begin
   GFake := TFakeStarter.Create;
   T := TTestSuite.Create('code888.tui.statusproc (K103)');
@@ -779,6 +879,7 @@ begin
   T.Test('refresh trigger + keep-last (G18)', @TestStatusRefreshKeep);
   T.Test('real script limits 64KiB (G18)', @TestRealScriptLimits);
   T.Test('P2-128 exec text single-source', @TestStatusExecTextSingleSource);
+  T.Test('R836 bounded shutdown/detach', @TestBoundedShutdownDetach);
   if not T.Run then
     Halt(1);
 end.
