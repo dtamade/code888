@@ -90,5 +90,9 @@ origin=https://github.com/dtamade/nextPas.git
 # （40 套件 2235 通过 / 0 失败 / 6 跳过，rc=0，含 test-tui 家族 31 套件 989/0/0 与
 # `test_syntax` 9/0/0、`test_editor` 17/0/0），sibling 检出 2569a31c68 上两套 26/0/0。
 # 解包树与 rev 内容一致性：`git show <rev>:core/src/… | sha256sum` 三文件逐一对齐。
-rev=865e00673d4943dc8fca22091a7bb654c9be1780
+# 2026-10-17 刷新（R836 最终验收）：core main d26cca91 的干净检出（.cache/core-accept-20261017/
+# core，src dirty 0）上 `FULL=1 make release-check` **RC=0** 全绿——67 套件 3204 通过 / 0 失败 /
+# 6 跳过（6=test_http DEFERRED 1–6 环境门控）+ bench-check 5 包全断言过 + smoke 30 PHASE +
+# idle-cpu 0.000% + server-e2e 17 项 + 发布门 §1–§7（含包可复现）；日志 round-836-release-check-accept2.log。
+rev=d26cca919a46819be778947fed1645d924efe327
 date=2026-10-16
