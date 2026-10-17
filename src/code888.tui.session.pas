@@ -322,7 +322,7 @@ type
     FFilePaneMounted: Boolean;
     { E2-T1 编辑页整块（FEditorCtl：文件态机 TEditorFile + 页顶跟随/键路/
       行渲染；编辑页在场即顶替树页占右栏整块，只读语义不变）。
-      loop 泵经 `EditorFile` 直取态机（ContentDirty/QueuePtr/JobRec/
+      loop 泵经 `EditorFile` 直取态机（HighlightActive/QueuePtr/JobRec/
       AcceptJob/Frontier/AcceptAdvance），本类只留转发 + effect 出口。 }
     FEditorCtl: TEditorPageCtl;
     { FM-H：变更聚合缓存（DiffQuery→TuiChangeSummaryFromHunks；
@@ -597,7 +597,7 @@ type
     function EditorActive: Boolean;
     { 高亮欠账（loop OnTick 帧节拍判据；无编辑页恒 False）。 }
     function EditorHighlightActive: Boolean;
-    { loop 泵直取态机（ContentDirty/Resync/QueuePtr/JobRec/AcceptJob/
+    { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
     { 门测探针（编辑页读数；未开面走安全缺省）。 }
@@ -978,8 +978,9 @@ type
       用户看不到任何效果（改前就是这个状态：Esc 后 EditorContent
       仍是 'abc'、Mirror 已是 ''）。 }
     procedure ClearComposer;
-    { 终端粘贴（core bracketed paste 整包 evPaste）：文本进 composer 编辑器 }
-    procedure PasteToComposer(const AText: string);
+    { 终端粘贴（core bracketed paste 整包 evPaste）：R27 起本方法是路由单点——
+      编辑页在场进编辑页 buffer（文件帽拒绝 + 页脚行文），否则进 composer }
+    procedure PasteTerminalText(const AText: string);
     { 刀 58：系统剪贴板位图直粘（Ctrl+V）——读图 → 落临时文件 →
       插入 [Image #N: path] 占位符；无图/非图静默 }
     procedure TryPasteClipboardImage;
@@ -2707,9 +2708,14 @@ begin
   FPasteCtl.Clear;
 end;
 
-procedure TuiSession.PasteToComposer(const AText: string);
+procedure TuiSession.PasteTerminalText(const AText: string);
 begin
-  FPasteCtl.PasteText(AText);
+  { R27 路由单点（loop 只发「终端粘贴」事实，不判去处）：编辑页在场 → 编辑页
+    （文件域帽拒绝不截断）；否则 composer 原路（cap 64K 拒绝不截断）。 }
+  if FEditorCtl.Active then
+    FEditorCtl.PasteText(AText)
+  else
+    FPasteCtl.PasteTerminalText(AText);
 end;
 
 { 刀 58：Ctrl+V 系统剪贴板位图 → 临时文件 → `[Image #N: path]` 占位符。

@@ -15,6 +15,11 @@
   RenderRow`（token 分色 + 字节→列映射单源，本单元不写第二套绘制器）；行文截断
   = `session.view.panel.SessionViewSideLineText`；光标块反色 = `render.row.
   RenderRowInvertStyle`。
+
+  R27 补：选区渲染 = 行窗 ∩ 选区字节跨度过 `selection.RowDisplayCol` 投影为
+  SelRuns（宽度步进与 RenderRow tab 展开同源，tab = CODE888_TUI_TAB_WIDTH 列）；
+  光标块按离屏字节（core `CaretByte`）定位、整字素显示宽反色；终端粘贴入口
+  `PasteText`（会话路由的编辑页端，文件域帽拒绝不截断）。
 }
 unit code888.tui.session.editor;
 
@@ -37,7 +42,6 @@ uses
   code888.tui.render.row,
   code888.tui.session.view.panel,
   code888.tui.editor.doc,
-  code888.tui.editor.highlight,
   code888.tui.editor.filestate;
 
 type
@@ -54,8 +58,10 @@ const
   kEditorNoWorkPortNote = '打开失败：无工作区窄口';
   { 页内行文（编辑页脚；保存失败 / 外部编辑保留原稿都不静默，§E1.6） }
   kEditorKeptNote = '外部编辑未采纳 · 原稿保留';
-  kEditorNormalizedNote = '行尾已归一为 LF（本版保存写 LF）';
+  kEditorNormalizedNote = '行尾已归一为 LF · 保存按原行尾写回';
   kEditorSaveNoPortNote = '保存未执行：无运行时窄口';
+  { R25 异步保存：完成交付时端口未给 note 的保底行文（失败不静默） }
+  kEditorSaveFailNote = '保存失败';
   kEditorEditNoPortNote = '外部编辑未执行：无运行时窄口';
   kEditorIdleHint = 'Ctrl+S 保存 · Ctrl+E 外部编辑 · Esc 关闭';
 
@@ -63,6 +69,10 @@ const
   桥 note 非空即附「 · 」，ok 返回空串（调用方不写状态行）。 }
 function EditorVerdictNote(AVerdict: TEditorOpenVerdict;
   const ANote: string): string;
+
+{ R27 粘贴超帽行文（页脚）：帽值单源 CODE888_TUI_FILE_MAX_BYTES（显示 MiB）。
+  与 composer 帽同锚「reject, don't truncate」（codex clipboard_copy.rs）。 }
+function EditorPasteOverCapNote: string;
 
 type
   { 编辑页控制器（会话持有；Free 释放 FEd） }
@@ -72,9 +82,16 @@ type
     FEd: TEditorFile;
     FRect: TRect;
     FColMap: TColMapArray;
-    { 单行绘制：底色铺满 + token 分色 + 光标行反色块（见 §E1.4）。 }
-    procedure PaintLine(ABuf: TBuffer; ARow, AX, AWidth, ALine: Integer;
-      AIsCursorRow: Boolean; ACursorCol: Integer);
+    FSelRuns: array of TScrollbackSelRun;   { R27 选区投影复用池（行间只扩不缩） }
+    FWinStarts: array of Integer;           { R27 行窗起始字节复用池 }
+    FTabFill: AnsiString;                   { tab 光标块填充（宽 = version 单源） }
+    FFrameHasSel: Boolean;                  { 帧内选区状态（Render 一次取） }
+    FFrameSelStart, FFrameSelEnd: Integer;
+    { 单行绘制：底色铺满 + token 分色 + 选区反色（帧内跨度 ∩ 行体）+ 光标块。
+      R27：AStartByte = 行体绝对起始字节（选区投影坐标）；AIsCursorRow 时
+      ACursorByte = 光标离屏局部字节（经 RowDisplayCol 定位，非 core 列）。 }
+    procedure PaintLine(ABuf: TBuffer; ARow, AX, AWidth, ALine, AStartByte,
+      ACursorByte: Integer; AIsCursorRow: Boolean);
   public
     constructor Create(const ATheme: TSessionTheme);
     destructor Destroy; override;
@@ -97,6 +114,11 @@ type
 
     { 保存生命周期（loop 经会话出口透传） }
     function SaveBegin(out APath, AText: string): Boolean;
+
+    { R27 终端粘贴的编辑页端（evPaste 路由；会话只在 Active 时转来）：
+      文件域帽内插入 caret 处（替换选区 = 单撤销步）；超帽拒绝并落页脚行文，
+      上一次的拒绝行文在成功粘贴时清掉（不碰别类行文）。 }
+    procedure PasteText(const AText: string);
     procedure SaveFinished(AOk: Boolean; const ANote: string);
     procedure ExternalSeed(out APath, AText: string);
     { 外部编辑回灌：桥只回机械探测位，裁决单源 = editor.doc.ExternalEditDecide；
@@ -111,6 +133,10 @@ type
   end;
 
 implementation
+
+uses
+  nextpas.core.text.conv,
+  code888.tui.selection;
 
 function EditorVerdictNote(AVerdict: TEditorOpenVerdict;
   const ANote: string): string;
@@ -131,6 +157,12 @@ begin
     Result := LBase + ' · ' + ANote;
 end;
 
+function EditorPasteOverCapNote: string;
+begin
+  Result := '粘贴超上限（' +
+    IntToStr(CODE888_TUI_FILE_MAX_BYTES div (1024 * 1024)) + 'M），已取消';
+end;
+
 { TEditorPageCtl }
 
 constructor TEditorPageCtl.Create(const ATheme: TSessionTheme);
@@ -140,6 +172,17 @@ begin
   FEd := TEditorFile.Create;
   FRect := TRect.Make(0, 0, 0, 0);
   FColMap := nil;
+  FSelRuns := nil;
+  FWinStarts := nil;
+  FFrameHasSel := False;
+  FFrameSelStart := 0;
+  FFrameSelEnd := 0;
+  { 光标 tab 块填充：空格串，宽 = CODE888_TUI_TAB_WIDTH（显示宽单源）。 }
+  if CODE888_TUI_TAB_WIDTH > 0 then
+  begin
+    System.SetLength(FTabFill, CODE888_TUI_TAB_WIDTH);
+    FillChar(FTabFill[1], CODE888_TUI_TAB_WIDTH, Ord(' '));
+  end;
 end;
 
 destructor TEditorPageCtl.Destroy;
@@ -155,8 +198,10 @@ var
   LVerdict: TEditorOpenVerdict;
   LText: string;
   LNormalized: Boolean;
-  LLines: TEditorLineArray;
   LLang: TLangId;
+  LBomProbe: string;
+  LEol: TFileEol;
+  LHasBom: Boolean;
 begin
   AFailNote := '';
   Result := False;
@@ -172,14 +217,19 @@ begin
     AFailNote := EditorVerdictNote(LVerdict, ANote);
     Exit;
   end;
-  { BOM 剥离 + CRLF/CR → LF（§E1.6；保真不在 T1，归一即行文告知不静默） }
+  { 保存形状采集（§E1.6）：首个现存行尾 + UTF-8 BOM 在场——必须在归一**前**
+    从原始文本取（归一后信息不可逆）；BOM 剥后的文本由 EditorTextNormalize
+    单源再剥（此处只取在场事实） }
+  LEol := FileEolOf(AText);
+  LHasBom := FileStripBom(AText, LBomProbe);
+  { BOM 剥离 + CRLF/CR → LF（内存编辑模型恒 LF；保存按记录回写，§E1.6） }
   LNormalized := EditorTextNormalize(AText, LText);
-  LLines := EditorSplitLines(LText);
   { 语言：复用 syntax 的扩展名单源（AToolName='read' = 按文件名判据支，
     不另写第二套扩展名表）。lgNone 即留首屏行级。 }
   LLang := code888.tui.syntax.DetectLanguageByTool('read', APath);
-  Result := FEd.Open(APath, LText, LLang,
-    HighlightCapsOk(System.Length(LText), System.Length(LLines)));
+  { caps（字节/行数）与语言现货由态机内部一次裁清——旧面在这里多切一遍全文
+    只为算行数（W2a 去掉重复全文扫描） }
+  Result := FEd.Open(APath, LText, LLang, LEol, LHasBom);
   if not Result then
   begin
     AFailNote := kEditorIoNote;
@@ -248,6 +298,19 @@ begin
   Result := FEd.SaveBegin(APath, AText);
 end;
 
+procedure TEditorPageCtl.PasteText(const AText: string);
+begin
+  if not FEd.IsOpen then
+    Exit;
+  if FEd.PasteAtCaret(AText) then
+  begin
+    if FEd.NoteText = EditorPasteOverCapNote then
+      FEd.SetNote('');                   { 成功粘贴清掉上次拒绝行文（不碰别类） }
+  end
+  else
+    FEd.SetNote(EditorPasteOverCapNote);
+end;
+
 procedure TEditorPageCtl.SaveFinished(AOk: Boolean; const ANote: string);
 begin
   FEd.SaveFinished(AOk, ANote);
@@ -285,13 +348,13 @@ begin
   Result := FRect;
 end;
 
-procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, ALine: Integer;
-  AIsCursorRow: Boolean; ACursorCol: Integer);
+procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, ALine,
+  AStartByte, ACursorByte: Integer; AIsCursorRow: Boolean);
 var
   LText: string;
   LView: TScrollbackViewLine;
   LBase: TStyle;
-  LLen, LByte, LI: Integer;
+  LLen, LByteFrom, LByteTo, LCol, LCursorW: Integer;
   LGR: TGraphemeResult;
   LCh: string;
 begin
@@ -307,35 +370,63 @@ begin
   LView.Text := LText;
   LView.Tokens := TuiEditorLineTokens(FEd.Highlight, ALine, FEd.Frontier,
     LText, FEd.Lang);
+  { R27 选区投影：帧内选区字节跨度 ∩ 本行行体 → 显示列区间（SelRuns）；宽度
+    步进 = selection.RowDisplayCol 单源（tab = CODE888_TUI_TAB_WIDTH 列，与
+    RenderRow 展开一致）。行尾换行符不算行体：选过行尾只染到行体末列。 }
+  if FFrameHasSel and (FFrameSelStart < AStartByte + LLen) and
+    (FFrameSelEnd > AStartByte) then
+  begin
+    LByteFrom := FFrameSelStart - AStartByte;
+    LByteTo := FFrameSelEnd - AStartByte;
+    if LByteFrom < 0 then
+      LByteFrom := 0;
+    if LByteTo > LLen then
+      LByteTo := LLen;
+    if LByteTo > LByteFrom then
+    begin
+      if System.Length(FSelRuns) < 1 then
+        System.SetLength(FSelRuns, 1);
+      FSelRuns[0].ColFrom := RowDisplayCol(LText, LByteFrom);
+      FSelRuns[0].ColTo := RowDisplayCol(LText, LByteTo);
+      if FSelRuns[0].ColTo > FSelRuns[0].ColFrom then
+        LView.SelRuns := FSelRuns;       { 别名借用：仅本次 RenderRow 读，行间即弃 }
+    end;
+  end;
   RenderRow(ABuf, ARow, LView, LBase, FTheme.SyntaxPalette, FColMap, AX);
   if not AIsCursorRow then
     Exit;
-  { 光标块：列 → 字节（RenderRow 落账的字节→列映射反查）→ 该字素整块反色。
-    行尾（列 == 行宽）无字素即画空格块。 }
-  LByte := -1;
-  for LI := 1 to LLen do
-    if FColMap[LI - 1] >= ACursorCol then
-    begin
-      LByte := LI - 1;
-      Break;
-    end;
-  if LByte < 0 then
+  { R27 光标块：列 = 离屏字节经 RowDisplayCol（不再用 core 行内列反查列映射——
+    宽度模型单源）；块面 = 该字素整显示宽（tab → CODE888_TUI_TAB_WIDTH 空格；
+    行尾 → 1 空格）。 }
+  if ACursorByte < 0 then
+    ACursorByte := 0;
+  if ACursorByte > LLen then
+    ACursorByte := LLen;
+  LCol := RowDisplayCol(LText, ACursorByte);
+  if ACursorByte >= LLen then
   begin
-    ABuf.SetStringN(AX + ACursorCol, ARow, ' ', 1,
+    ABuf.SetStringN(AX + LCol, ARow, ' ', 1, RenderRowInvertStyle(LBase));
+    Exit;
+  end;
+  if LText[ACursorByte + 1] = #9 then
+  begin
+    ABuf.SetStringN(AX + LCol, ARow, FTabFill, CODE888_TUI_TAB_WIDTH,
       RenderRowInvertStyle(LBase));
     Exit;
   end;
-  LGR := GraphemeNext(PByte(PAnsiChar(LText)) + LByte, SizeUInt(LLen - LByte));
-  LCh := System.Copy(LText, LByte + 1, LGR.ByteLen);
-  ABuf.SetStringN(AX + ACursorCol, ARow, LCh, 1,
-    RenderRowInvertStyle(LBase));
+  LGR := GraphemeNext(PByte(PAnsiChar(LText)) + ACursorByte,
+    SizeUInt(LLen - ACursorByte));
+  LCursorW := LGR.Width;                   { 整字素显示宽（宽 2；宽 0 组合面兜 1） }
+  if LCursorW < 1 then
+    LCursorW := 1;
+  LCh := System.Copy(LText, ACursorByte + 1, LGR.ByteLen);
+  ABuf.SetStringN(AX + LCol, ARow, LCh, LCursorW, RenderRowInvertStyle(LBase));
 end;
 
 procedure TEditorPageCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
-  LWidth, LHeight, LRows, LTop, LLineCount, LCursorRow, LCursorCol: Integer;
-  LI: Integer;
-  LPos: TPosition;
+  LWidth, LHeight, LRows, LTop, LLineCount, LCursorRow, LColUnused: Integer;
+  LI, LWinCount, LCaretByte, LCursorByte: Integer;
   LHead, LNote: string;
 begin
   if not FEd.IsOpen then
@@ -347,18 +438,32 @@ begin
     Exit;                                { 窄屏右栏空矩形：不画（与文件窗同判据） }
   LLineCount := FEd.LineCount;
   LCursorRow := 0;
-  LCursorCol := 0;
+  LColUnused := 0;
+  { 一帧一次光标查询：core `CursorRowCol` 单遍给出绝对行 + 行内列；行取行表
+    口径（宽度模型无关），**列不再取用**——R27 起光标列由 `CaretByte` 经
+    RowDisplayCol 单源换算（core 列口径与 tab 显示宽不同源）。 }
   if FEd.Editor <> nil then
-  begin
-    LCursorRow := FEd.Editor.CursorRow;
-    LPos := FEd.Editor.CursorScreenPos(TRect.Make(0, 0, 0, 0));
-    LCursorCol := Integer(LPos.X);       { X = 列（行号 gutter 关 = 零偏移） }
-  end;
+    FEd.Editor.CursorRowCol(LCursorRow, LColUnused);
   LRows := LHeight - 2;                  { 头 1 行 + 脚 1 行 }
   if LRows < 1 then
     LRows := 1;
-  FEd.FollowCursor(LRows);               { 页顶跟随光标（纯函数单源） }
+  FEd.FollowCursor(LRows, LCursorRow);   { 页顶跟随光标（纯函数单源） }
   LTop := FEd.TopRow;
+  { 帧内一次取：选区字节跨度 + 光标字节（R27 单源坐标系）+ 可见行窗起始字节；
+    复用池只扩不缩（窗高变化才重分配）。 }
+  FFrameHasSel := False;
+  FFrameSelStart := 0;
+  FFrameSelEnd := 0;
+  LCaretByte := 0;
+  if FEd.Editor <> nil then
+  begin
+    FEd.Editor.SelectionSpan(FFrameSelStart, FFrameSelEnd);
+    FFrameHasSel := FFrameSelEnd > FFrameSelStart;
+    LCaretByte := FEd.Editor.CaretByte;
+  end;
+  if System.Length(FWinStarts) < LRows then
+    System.SetLength(FWinStarts, LRows);
+  LWinCount := FEd.LineWindow(LTop, LRows, FWinStarts);
   { 头行：路径 + 脏标 + 光标行/行数（1-based 显示，§E1.3 单源） }
   LHead := EditorHeaderText(FEd.PathText, FEd.DirtyMark, LCursorRow,
     LLineCount, LWidth);
@@ -373,9 +478,16 @@ begin
   end;
   for LI := 0 to LRows - 1 do
     if LTop + LI < LLineCount then
+    begin
+      if LI >= LWinCount then
+        Break;                           { 行窗兜底（与 LineCount 同界，防御） }
+      LCursorByte := -1;
+      if (LTop + LI) = LCursorRow then
+        LCursorByte := LCaretByte - FWinStarts[LI];   { 光标离屏局部字节 }
       PaintLine(ABuf, Integer(ALayout.Side.Y) + 1 + LI, Integer(ALayout.Side.X),
-        LWidth, LTop + LI, (LTop + LI) = LCursorRow, LCursorCol);
-  { 脚行：有行文先行文（保存失败 / 归一 / 外部编辑），否则静态键提示 }
+        LWidth, LTop + LI, FWinStarts[LI], LCursorByte, (LTop + LI) = LCursorRow);
+    end;
+  { 脚行：有行文先行文（保存失败 / 归一 / 外部编辑 / 粘贴拒绝），否则静态键提示 }
   LNote := FEd.NoteText;
   if LNote = '' then
     LNote := kEditorIdleHint;

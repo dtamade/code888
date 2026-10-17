@@ -199,6 +199,30 @@ begin
   CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_SLICE > 0, 'highlight slice positive');
 end;
 
+procedure TestEditorFileCapsPin;
+begin
+  { R27：E-EDITOR 家族配额 pin 补齐（§5 每族至少一条；改值先改 pin）。
+    撤销史上下限不在此列：core IInputEditor 自持（UNDO_MAX/UNDO_MAX_BYTES），
+    app 侧 CODE888_TUI_UNDO_MAX_DEPTH 已随 editor.undo 退役删除。 }
+  CheckTrue(CODE888_TUI_FILE_MAX_BYTES = 1024 * 1024, 'editor file cap 1MiB');
+  { R28：高亮字节帽并文件帽（消灭 512KiB–1MiB「可开面但无升级面」死带）。
+    两条一起：先钉帽值，再钉并帽等式——单一来源防两帽解耦复活死带。 }
+  CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = 1024 * 1024,
+    'highlight bytes 1MiB');
+  CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = CODE888_TUI_FILE_MAX_BYTES,
+    'no dead band (highlight bytes == file cap)');
+  CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES = 10000, 'highlight lines 10000');
+  CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES = 4096, 'highlight line bytes 4KiB');
+  CheckTrue(CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES = 4096, 'paste placeholder min 4KiB');
+  CheckTrue(CODE888_TUI_TAB_WIDTH = 4, 'tab width 4 cols');
+  CheckTrue((CODE888_TUI_FILE_MAX_BYTES > 0) and
+    (CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES > 0) and
+    (CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES > 0) and
+    (CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES > 0) and
+    (CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES > 0) and
+    (CODE888_TUI_TAB_WIDTH > 0), 'editor caps positive');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -223,5 +247,6 @@ begin
   T.Test('turn pool cap pin (D-T2)', @TestTurnPoolCapPin);
   T.Test('memo quota pins (M-memo)', @TestMemoPins);
   T.Test('editor highlight slice pin (E2-T1)', @TestEditorHighlightSlicePin);
+  T.Test('editor file caps pins (R27)', @TestEditorFileCapsPin);
   if not T.Run then Halt(1);
 end.

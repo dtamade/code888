@@ -36,4 +36,6 @@
 
 - `tests/tui/pty/*.yaml`（场景库，覆盖既有三脚本全场景 + 三证据）。
 - `scripts/run-pty-scenes.sh`（tmux harness，任一红即停指名场景）。
+- `e2e/pty_scene_latency.py` + `make pty-latency`（§4.4 端到端延迟量测单源；
+  缺省编辑器三场景 ×5 轮；量测非门，数字回写 PERFORMANCE §4.4）。
 - `Makefile: check-tui-pty` 接入；`docs/tui/CONTRACT.md §13` 冻结名。

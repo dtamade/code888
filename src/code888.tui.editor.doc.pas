@@ -9,8 +9,10 @@ unit code888.tui.editor.doc;
  * （借 grok-build `external_editor.rs` 语义：stale/non-UTF8/超限/非零退出
  * 一律保留原稿，按 code888 安全基线重定，不照抄 /tmp 路径）。
  *
- * 纯面，无 IO 无锁。编码面：UTF-8 唯一；BOM 容忍（剥离后按 UTF-8 计）；
- * CRLF 保留（不做行尾归一，原样往返）。
+ * 纯面，无 IO 无锁。编码面：UTF-8 唯一；BOM 容忍（打开时剥计入在场事实，
+ * 保存按事实回填恰一个）；行尾：内存编辑模型恒 LF（打开 CRLF/CR → LF 归一），
+ * 保存按打开时记录的**首个现存行尾**回写（无行尾 → LF；孤立 CR 也算行尾；
+ * 首现口径借 codex apply-patch `LineEnding`，见 CONTRACT §E1.6）。
  *}
 
 {$mode objfpc}{$H+}
@@ -36,6 +38,10 @@ type
   { 外部编辑器回退 verdict：任何失败形状都保留原稿 }
   TExternalEditOutcome = (eeoApplied, eeoKeptOriginal);
 
+  { 文件行尾形状（codex apply-patch `LineEnding{Lf,CrLf,Cr}` 同形）：打开时按
+    **首个出现的行尾**记录默认（无行尾 → feLf），保存按记录回写 }
+  TFileEol = (feLf, feCrLf, feCr);
+
 { 打开门：AByteLen 超 CODE888_TUI_FILE_MAX_BYTES → OverCap；
   AHasNul → Binary；非 AValidUtf8 → BadEncoding；否则 Ok }
 function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TFileOpenVerdict;
@@ -45,6 +51,18 @@ function FileHasNul(const ASample: string): Boolean;
 
 { BOM 剥离（UTF-8 BOM `EF BB BF` 在首三字节即剥离返回 True；其余不动） }
 function FileStripBom(const AText: string; out AStripped: string): Boolean;
+
+{ 行尾检测（在**原始**文本上判，归一前；首个出现的行尾胜出）：
+  CRLF → feCrLf；孤立 CR（后随非 LF）→ feCr；LF → feLf；无任何行尾 → feLf }
+function FileEolOf(const AText: string): TFileEol;
+
+{ 行尾编码：LF 缓冲的每个 #10 写成目标行尾（feCrLf 加长、feCr 等长）；
+  feLf 与无 #10 的输入零改写 }
+function FileEolEncode(const AText: string; AEol: TFileEol): string;
+
+{ BOM 回填：AHasBom 时在文本前恰置一个 UTF-8 BOM（输入须为无 BOM 的 buffer
+  文本——打开时已剥），否则原样返回 }
+function FileApplyBom(const AText: string; AHasBom: Boolean): string;
 
 { 脏态机（纯转移；返回新态，调用方整体赋回） }
 function FileDocClean: TFileDoc;
@@ -90,6 +108,71 @@ begin
   end;
   AStripped := AText;
   Result := False;
+end;
+
+function FileEolOf(const AText: string): TFileEol;
+var
+  I, LLen: Integer;
+begin
+  Result := feLf;                        { 无任何行尾 → LF 缺省 }
+  LLen := System.Length(AText);
+  for I := 1 to LLen do
+  begin
+    if AText[I] = #13 then
+    begin
+      if (I < LLen) and (AText[I + 1] = #10) then
+        Exit(feCrLf);
+      Exit(feCr);                        { 孤立 CR 也算一种行尾 }
+    end;
+    if AText[I] = #10 then
+      Exit(feLf);
+  end;
+end;
+
+function FileEolEncode(const AText: string; AEol: TFileEol): string;
+var
+  I, J, LLen, LCount: Integer;
+begin
+  if AEol = feLf then
+    Exit(AText);                         { LF 目标：缓冲原样，零改写 }
+  LLen := System.Length(AText);
+  LCount := 0;
+  for I := 1 to LLen do
+    if AText[I] = #10 then
+      Inc(LCount);
+  if LCount = 0 then
+    Exit(AText);                         { 无 #10：两种目标都零改写 }
+  if AEol = feCr then
+    System.SetLength(Result, LLen)       { 每个 #10 → #13：等长 }
+  else
+    System.SetLength(Result, LLen + LCount);   { feCrLf：#10 → #13#10 }
+  J := 0;
+  for I := 1 to LLen do
+  begin
+    if AText[I] = #10 then
+    begin
+      Inc(J);
+      Result[J] := #13;
+      if AEol = feCrLf then
+      begin
+        Inc(J);
+        Result[J] := #10;
+      end;
+    end
+    else
+    begin
+      Inc(J);
+      Result[J] := AText[I];
+    end;
+  end;
+end;
+
+function FileApplyBom(const AText: string; AHasBom: Boolean): string;
+begin
+  if AHasBom then
+    Result := #$EF#$BB#$BF + AText
+  else
+    Result := AText;
 end;
 
 function FileDocClean: TFileDoc;

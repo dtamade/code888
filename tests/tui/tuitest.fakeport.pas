@@ -7,10 +7,12 @@ interface
 
 uses
   nextpas.core.fs.base,
+  nextpas.core.time,
   code888.runtime.jobs,
   code888.session,
   code888.tui.foldpersist,
-  code888.tui.port;
+  code888.tui.port,
+  code888.tui.runtimeport;
 
 type
   { 测试桩：记录全部调用，供断言（t09：直实现四窄口；旧别名兼容保留）。 }
@@ -81,6 +83,21 @@ type
     { E2-T1 写面记录：路径与文本载荷双数组同长（长度即调用数）。 }
     FileSaveCalls: array of string;
     FileSaveTexts: array of string;
+    { R25 异步保存窗口桩：>0 即写面内时延（在飞快照/单飞/退出排空腿用；
+      0 = 旧行为逐字节同前）。FileSaveFinishes = 走完时延的次数（写完计数，
+      供「Shutdown 等到在飞写完」断言）。 }
+    FakeFileSaveDelayMs: Integer;
+    FileSaveFinishes: Integer;
+    { R25 真盘模式：置位即逐字走 shipped 写面单源 TuiFileSaveAtomic
+      （runtimeport；§31 窄口体）真落盘 APath，ok/note 由真写结果给
+      （FakeFileSaveOk/Note 不生效），供「作业线程 → 真原子写 → 交付」
+      全链腿（探针 ③b / test_editor 真盘腿）；缺省关 = 内存桩不变。 }
+    FakeFileSaveToDisk: Boolean;
+    { R25 顺序证据：跨面单调序号（写面完成 / Quit 各记一笔，同一计数器），
+      供「退出排空先于 Quit」断言（FileSaveFinishSeq < QuitSeq）。 }
+    FakeOpSeq: Integer;
+    FileSaveFinishSeq: Integer;
+    QuitSeq: Integer;
     { E2-T1 外部编辑面桩：预置 ok（constructor 置 True）/退出码/三探测位/
       新文/note（恒回预置，缺省 ''）。 }
     FakeExternalEditOk: Boolean;
@@ -163,6 +180,12 @@ begin
   FakeReadStatus := tfrOk;
   FakeReadValidUtf8 := True;
   FakeFileSaveOk := True;
+  FakeFileSaveDelayMs := 0;
+  FakeFileSaveToDisk := False;
+  FileSaveFinishes := 0;
+  FakeOpSeq := 0;
+  FileSaveFinishSeq := 0;
+  QuitSeq := 0;
   FakeExternalEditOk := True;
   FakeExternalExitCode := 0;
 end;
@@ -198,6 +221,8 @@ end;
 procedure TFakeRuntimePort.Quit;
 begin
   Inc(QuitCalls);
+  Inc(FakeOpSeq);
+  QuitSeq := FakeOpSeq;
 end;
 
 procedure TFakeRuntimePort.NewSession;
@@ -476,16 +501,34 @@ begin
   Result := FakeReadStatus;
 end;
 
-{ E2-T1 写面桩（见接口注）：记路径+文本载荷，回预置 ok/note，不落盘。 }
+{ E2-T1 写面桩（见接口注）：记路径+文本载荷，回预置 ok/note，不落盘；
+  R25 真盘模式（FakeFileSaveToDisk）例外——逐字走 shipped 写面单源
+  TuiFileSaveAtomic（runtimeport；§31 窄口体）真落盘。另：可选写面时延
+  （在飞窗口）+ 写完计数 + 跨面序号（见字段注）。 }
 function TFakeRuntimePort.FileSave(const APath, AText: string;
   out ANote: string): Boolean;
+var
+  LNote: string;
 begin
   System.SetLength(FileSaveCalls, System.Length(FileSaveCalls) + 1);
   FileSaveCalls[System.Length(FileSaveCalls) - 1] := APath;
   System.SetLength(FileSaveTexts, System.Length(FileSaveTexts) + 1);
   FileSaveTexts[System.Length(FileSaveTexts) - 1] := AText;
-  ANote := FakeFileSaveNote;
-  Result := FakeFileSaveOk;
+  if FakeFileSaveDelayMs > 0 then
+    MsSleep(UInt64(FakeFileSaveDelayMs));
+  if FakeFileSaveToDisk then
+  begin
+    Result := TuiFileSaveAtomic(APath, AText, LNote);
+    ANote := LNote;
+  end
+  else
+  begin
+    ANote := FakeFileSaveNote;
+    Result := FakeFileSaveOk;
+  end;
+  Inc(FileSaveFinishes);
+  Inc(FakeOpSeq);
+  FileSaveFinishSeq := FakeOpSeq;
 end;
 
 { E2-T1 外部编辑面桩（见接口注）：记路径+种子文本，回预置机械探测，

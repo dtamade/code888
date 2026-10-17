@@ -629,7 +629,9 @@ if [ -f "$SRC"/code888.version.pas ]; then
   fi
 fi
 
-# 20. E-EDITOR 编辑器三禁（E-G2/E-G4/E-T6：禁第二套 buffer/highlight/线程池）
+# 20. E-EDITOR 编辑器三禁（remediation.md《E-EDITOR 生产级TUI代码编辑器整改Plan》：
+# E-G7→E-T6 立规（§E1 问题表→§E2 任务）；三禁面归属 = E-G1→E-T1 buffer 单源 /
+# E-G2→E-T2 highlight 单源 / E-G4→E-T4 线程面：禁第二套 buffer/highlight/线程池）
 # 触发示例：src 内出现 `syntect`/`tree-sitter` 引用、editor 单元自写 token 上色
 # （TokenizeLine 定义出现在 syntax.pas 之外）、editor 单元建线程池即红。
 if grep -rniE "syntect|tree-sitter" "$SRC" --include='*.pas' --include='*.lpr' >/dev/null 2>&1; then
@@ -666,6 +668,40 @@ for f in "$SRC"/*.pas; do
     fail=1
   fi
 done
+# 21. E-EDITOR2 T7/P7 渲染键双实现合一（remediation.md《E-EDITOR2 生产级代码编辑器性能与
+# 装配收口 Plan》§E2-1 P7→§E2-2 T7：render.pas DoRender 与 PaintContentRow 同判据
+# 双实现，改键必改两处 → 收敛单一 PaintContentRow 调用）。
+# DoRender 只留每帧编排（sticky/行循环骨架/chrome-dim/图片结算/shrink/LEvals 计数）；
+# 行缓存判据（FCache* 比较/回填）、选区哈希取值（SelRunsHash）、文本回读判据
+# （RowTextEquals）只允许在 PaintContentRow 实现体内（单调用点）。
+# 触发示例：DoRender 内写 `FCacheKind[I] = LKind` 或 `SelRunsHash(LView[I].SelRuns)` 即红；
+# shrink 尾的 `FCacheText[I] := ''` 属槽位清同步（非判据），不在禁列。
+RENDER_PAS="$SRC/code888.tui.render.pas"
+if [ -f "$RENDER_PAS" ]; then
+  DOBODY=$(awk 'BEGIN{p=0;f=0} /^implementation/{p=1} p==1 && index($0, "procedure TScrollbackRenderer.DoRender")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$RENDER_PAS" | strip /dev/stdin)
+  if [ -z "$DOBODY" ]; then
+    echo "DRIFT: code888.tui.render.pas 缺 DoRender 实现（E-EDITOR2 T7/P7 守卫失锚）"
+    fail=1
+  else
+    if echo "$DOBODY" | grep -qE "FCache(Text|Kind|SelHash|Dim)\[[A-Za-z_][A-Za-z0-9_]*\] *=[^=]|FCache(Text|Kind|SelHash|Dim)\[[A-Za-z_][A-Za-z0-9_]*\] := [^']"; then
+      echo "DRIFT: DoRender 回inline 行缓存判据（须走 PaintContentRow 单源，见 E-EDITOR2 T7/P7）"
+      fail=1
+    fi
+    if echo "$DOBODY" | grep -q "RowTextEquals"; then
+      echo "DRIFT: DoRender 内联 RowTextEquals 文本回读（须走 PaintContentRow 单源，见 E-EDITOR2 T7/P7）"
+      fail=1
+    fi
+    if echo "$DOBODY" | grep -q "SelRunsHash"; then
+      echo "DRIFT: DoRender 内联选区哈希取值（须走 PaintContentRow 单源，见 E-EDITOR2 T7/P7）"
+      fail=1
+    fi
+  fi
+  PCR_CNT=$(strip "$RENDER_PAS" | grep -o "PaintContentRow(" | wc -l)
+  if [ "$PCR_CNT" != "3" ]; then
+    echo "DRIFT: code888.tui.render.pas PaintContentRow( 出现 $PCR_CNT 处（声明/实现/调用须恰 3，见 E-EDITOR2 T7/P7）"
+    fail=1
+  fi
+fi
 
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"

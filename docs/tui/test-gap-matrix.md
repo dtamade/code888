@@ -25,7 +25,7 @@
 | O(1) 高度 + 视口裁剪（U5） | U5 | `test_layout`: scrollback desired height O(1)；scrollback clip range |
 | 快照门 + 场景库持续扩（U8） | U8 | `scripts/check-tui-snapshots.sh` 场景逐字节比对 |
 | 备忘录 codec/store/装配（M-memo） | M | `test_memo`：codec 往返/容错/归一/路径/id/哈希/预览/过滤排序/模板/键分类 + store 写读/拒收/重建/坏条目/删确认/置顶归档/重开 + 装配 parity/loop/render |
-| 文件编辑产品面 + 两阶段高亮 + 编辑缝（E-EDITOR） | E-T1/E-T2/E-T4/E-T7 | `test_editor`：plan apply/delta/outcome + plan 四错拒绝 + atomic 膨胀 + undo 分批/分组/上限/redo + 打开门四 verdict + BOM + 脏态机 + 外部回退矩阵 + 高亮双帽（含边界）/五校验/队列合流 + 文档升级真分词 + 语言裁决（toml 进/yaml 出）+ 跨行块状态 + 粘贴占位展开 + 真实文件往返；`test_syntax`：围栏/工具检测 + toml/yaml 边界 + 首屏无状态；`bench_tui`：`tui.Editor.plan-apply/highlight-upgrade/undo-push` 三行；PTY：`editor-open-first-paint/editor-plan-undo/editor-upgrade-save` 三场景 |
+| 文件编辑产品面 + 两阶段高亮 + 编辑缝（E-EDITOR） | E-T1/E-T2/E-T4/E-T7 | `test_editor`：plan apply/delta/outcome + plan 四错拒绝 + atomic 膨胀 + undo 分批/分组/上限/redo + 打开门四 verdict + BOM + 脏态机 + 外部回退矩阵 + 高亮双帽（含边界）/五校验/队列合流 + 文档升级真分词 + 语言裁决（toml 进/yaml 出）+ 跨行块状态 + 粘贴占位展开 + 真实文件往返；`test_syntax`：围栏/工具检测 + toml/yaml 边界 + 首屏无状态；`bench_tui`：`tui.Editor.edit-apply/highlight-upgrade/undo-push` 三行（R29 三行均落 `bench-check.sh` THR 阈值）；PTY：`editor-open-first-paint/editor-plan-undo/editor-upgrade-save` 三场景 |
 
 | fork选择执行双阶段（D-T6） | D-T6 | `test_session`：`f-fork-keyroute`/`f-fork-keyroute-failure`（TC-FORK-001倒序/空诚实、002空槽不落盘、003失败留picker；CONTRACT §26 D-T3句 + `test_session.lpr` `TestModalActCountDomain`） |
 | 跨会话对比双面口径（D-T6） | D-T6 | `test_session`：`f-cross-keyroute`（TC-XDIFF-001 12帽剔除、002自比全零、003缺席空结果；跨口径冻结 `LeftTools`=总数/`RightTools`恒0，见CONTRACT §36 + `nodemodal.pas:1080-1125`） |

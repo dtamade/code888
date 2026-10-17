@@ -273,6 +273,12 @@ function BridgeDestroyJoinTimeoutText: string;
 { 词法根内判定经 cells 本地单源（core.path 纯串；门测 parity 面）。 }
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean;
 
+{ R25 原子写单源（§31 写只经窄口）：桥 FileSave 体与门测/探针真盘腿
+  （tuitest.fakeport 真盘模式）同源直调，禁第二实现；语义见 implementation。
+  接口暴露仅供门测/探针直驱，生产写路径仍走 IRunPort.FileSave。 }
+function TuiFileSaveAtomic(const APath, AText: string;
+  out ANote: string): Boolean;
+
 implementation
 
 uses
@@ -350,6 +356,38 @@ begin
     tbeDestroyJoinTimeout: Result := 'destroy_join_timeout';
   else
     Result := 'unknown';
+  end;
+end;
+
+{ R25 写面单源（IRunPort.FileSave 窄口体；§31：写只经窄口，TUI 不旁路）：
+  core fs.WriteAtomic（同目录临时 + fsync + rename）原子落盘；权限沿原文件
+  Stat.Permission（新文件缺省 PermDefault）；失败即 False + ANote（调用方保
+  buffer 与 dirty 态，不静默丢字）；全程不抛。R25 起本写入由 loop 的保存
+  作业线程调用（nextpas.core.tui.task），无共享态 → 线程内自洽。 }
+function TuiFileSaveAtomic(const APath, AText: string;
+  out ANote: string): Boolean;
+var
+  LPerm: TFilePermission;
+begin
+  ANote := '';
+  Result := False;
+  if APath = '' then
+  begin
+    ANote := 'save failed: empty path';
+    Exit;
+  end;
+  try
+    LPerm := PermDefault;
+    if Exists(APath) then
+      LPerm := Stat(APath).Permission;
+    WriteAtomic(APath, StringToBytes(AText), LPerm);
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      ANote := 'save failed: ' + E.Message;
+      Result := False;
+    end;
   end;
 end;
 
@@ -2002,35 +2040,12 @@ begin
   end;
 end;
 
-{ E2-T1 写面（IRunPort 窄口追加；§31：写只经窄口）：core fs.WriteAtomic
-  （同目录临时 + fsync + rename）原子落盘；权限沿原文件 Stat.Permission
-  （新文件缺省 PermDefault）；失败即 False + ANote（调用方保 buffer 与
-  dirty 态，不静默丢字）；全程不抛。 }
+{ E2-T1 写面（IRunPort 窄口追加；§31：写只经窄口）：体 = TuiFileSaveAtomic
+  单源（R25：由 loop 保存作业线程调用，见该函数注释）。 }
 function TRuntimeBridge.FileSave(const APath, AText: string;
   out ANote: string): Boolean;
-var
-  LPerm: TFilePermission;
 begin
-  ANote := '';
-  Result := False;
-  if APath = '' then
-  begin
-    ANote := 'save failed: empty path';
-    Exit;
-  end;
-  try
-    LPerm := PermDefault;
-    if Exists(APath) then
-      LPerm := Stat(APath).Permission;
-    WriteAtomic(APath, StringToBytes(AText), LPerm);
-    Result := True;
-  except
-    on E: Exception do
-    begin
-      ANote := 'save failed: ' + E.Message;
-      Result := False;
-    end;
-  end;
+  Result := TuiFileSaveAtomic(APath, AText, ANote);
 end;
 
 { E2-T1：编辑器命令分词（空白/制表分隔 + 双引号分组，引号不进 argv，

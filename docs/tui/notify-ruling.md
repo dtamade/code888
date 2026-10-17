@@ -25,12 +25,13 @@
 | tmux 透传 | 做（纯面，显式开） | `LoopNotifyTitleSeq(ATmux)` DCS 分支 + `test_loop` 断言 |
 | 睡眠抑制 | 拒（书面，见 §4） | 本附录 |
 | sticky headers | 做一半：语义存量已覆盖 + 等价门测；开关/动画 defer（见 §5） | `test_scrollback.TestG23StickyEquiv` |
-| display 四项 | 做（纯面 + 缺省） | `scrollback.viewport.TScrollbackDisplayOptions/Defaults/ExpandTabs/ExpandableMark` + `test_scrollback` 门测 |
+| display 四项 | 做（纯面 + 缺省）；R27 调整 | `scrollback.viewport.TScrollbackDisplayOptions/Defaults/ExpandableMark` + `test_scrollback` 门测；R27：tab 展开移渲染面单源（`selection.RowDisplayStep` + `render.row`），`TabWidth/ExpandTabs` 退场（tab 列口径门测在 `test_selection`/`test_render`） |
 | anchor_on_fold | 书面（折叠摘要行不占逻辑行，sticky 只钉 user 首行文本） | 本节 |
 
 ## 3. 门测（先红证据）
 
 - `test_scrollback`：`TScrollbackDisplayOptions/ScrollbackDisplayDefaults/ScrollbackExpandTabs/ScrollableExpandableMark` 未找到（12 处 Error）。
+- R27 更新：`ScrollbackExpandTabs`/`TabWidth` 已随 tab 显示单源退场（见 §2 display 行）；本节首行为 G23 时点证据，保留。
 - `test_loop`：`LoopNotifySanitizeTitle/LoopNotifyTitleSeq/LoopNotifyBelGated` 未找到（8 处 Error）。
 - `test_session`：`SessionTurnProgressText` 未找到（4 处 Error）。
 - 转绿：`make test-tui` 全绿（见任务输出）；`sh scripts/check-modules.sh` 绿。

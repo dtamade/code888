@@ -623,19 +623,18 @@ begin
   end;
 end;
 
-{ G23 display 收敛：缺省 tab_width=4/indicator=true/dim=0.5/buttons=false；
-  Tab 展开与可展标记纯面（dim/buttons 消费面 defer，见 notify-ruling）。 }
+{ G23 display 收敛：缺省 indicator=true/dim=0.5/buttons=false；可展标记纯面
+  （dim/buttons 消费面 defer，见 notify-ruling）。
+  R27：tab 展开移交渲染面单源（selection.RowDisplayStep + render.row），
+  本单元不再设 TabWidth；tab 列口径门测在 test_selection/test_render。 }
 procedure TestG23DisplayOpts;
 var
   O: TScrollbackDisplayOptions;
 begin
   O := ScrollbackDisplayDefaults;
-  CheckEqual(4, O.TabWidth, 'tab default');
   CheckTrue(O.ExpandableIndicator, 'indicator default');
   CheckTrue((O.DimAccent > 0.49) and (O.DimAccent < 0.51), 'dim default');
   CheckTrue(not O.SelectionButtons, 'buttons default off');
-  CheckEqual('a    b', ScrollbackExpandTabs('a'#9'b', 4), 'tab expands');
-  CheckEqual('a'#9'b', ScrollbackExpandTabs('a'#9'b', 0), 'tab passthrough');
   CheckEqual('', ScrollbackExpandableMark(False, True, False, O),
     'not foldable');
   CheckTrue(ScrollbackExpandableMark(True, True, False, O) <> '',

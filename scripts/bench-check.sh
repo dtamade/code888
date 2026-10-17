@@ -60,6 +60,14 @@ tui.Buffer.SetString.single-cell:50
 tui.DiffInto.multi-dirty10:215
 tui.Scrollback.viewport-10k:25000
 tui.AnsiParse.CSI-only:35
+# E-T5 Editor 三行（R29 转正；旧 29 行零改，新行 K121 初值 ×5 备查转正；
+# 承接 R27 退役的 plan-apply/undo 语义，单源 = TEditorFile→core 单漏斗键路）。
+# 300ms 门窗 5 轮最差中位数 ×5（证据 build/logs/r29-bench-300-r[1-5].log：
+# edit-apply 最差 218.95→1095；highlight-upgrade 最差 98.21→491；
+# undo-push 最差 1.17ms→5850）。有效 FAIL 门 438/196/2340 ≈最差×2，挡 ≥2× 结构性回归。
+tui.Editor.edit-apply:1095
+tui.Editor.highlight-upgrade:491
+tui.Editor.undo-push:5850
 # P1（surpass-final §5）：steer 帧延迟 + prune 规划吞吐（200ms 门窗 5 轮最差值 ×5；
 # 证据 bench-phase1-r[1-5].log：steer 最差 1.07ms→5350；prune 最差 1.35ms→6750）。
 runtime.Steer.submit-drain:5350

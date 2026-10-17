@@ -27,8 +27,10 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.backend.ansi,
   nextpas.core.tui.cell,
+  nextpas.core.tui.event,
   nextpas.core.tui.style,
   nextpas.core.tui.ansi.parse,
+  nextpas.core.tui.widget.input_editor,
   code888.protocol,
   code888.session,
   code888.session.core,
@@ -47,11 +49,21 @@ uses
   code888.tui.session.export,
   code888.tui.session.nodemodal,
   code888.tui.syntax,
-  code888.tui.editor.plan,
-  code888.tui.editor.undo,
   code888.tui.editor.doc,
+  code888.tui.editor.filestate,
   code888.tui.editor.highlight,
   code888.tui.editor.paste;
+
+type
+  { 行提供者（E-EDITOR E-T7 高亮升级用例）：行文本存本类，供高亮面按行取指针 }
+  TBenchLineSource = class
+  private
+    FLines: array of string;
+  public
+    constructor Create(const ALines: array of string);
+    function LineCount: Integer;
+    procedure GetLine(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
+  end;
 
 var
   GPrev, GCurr: TBuffer;
@@ -108,6 +120,14 @@ const
   DELTA_APPEND_10K_T00_MS = 50;
   COMPLETE_2000_T00_MS = 30;
   VIEWPORT_200R_T00_MS = 16;
+  { E-T5 Editor 三门（只增；旧四门零改）：1KB 编辑应用 ×100 / 1KB 撤销对 ×200 /
+    200 行升级重分词。绝对阈 16ms = §E1.7 帧预算（相对 t00 同值）。 }
+  EDITOR_EDIT_APPLY_MAX_MS = 16;
+  EDITOR_UNDO_PUSH_MAX_MS = 16;
+  EDITOR_HL_UPGRADE_MAX_MS = 16;
+  EDITOR_EDIT_APPLY_T00_MS = 16;
+  EDITOR_UNDO_PUSH_T00_MS = 16;
+  EDITOR_HL_UPGRADE_T00_MS = 16;
 
 var
   R: Integer;
@@ -648,65 +668,122 @@ begin
   ACtx.SetBytes(2004 * 48);
 end;
 
-{ E-EDITOR E-T7：plan 校验+应用（1KB 内容单替换 ×100/轮；只测缝本身，
-  不含文件 IO；K121 初值，备查不进旧门）。 }
-procedure BenchEditorPlanApply(const ACtx: IBenchContext);
+constructor TBenchLineSource.Create(const ALines: array of string);
 var
-  LContent, LNew: string;
-  LPlan: TEditPlan;
-  LDelta: TEditDelta;
-  LOut: TEditPlanOutcome;
-  LErr: TEditPlanError;
   I: Integer;
 begin
-  LContent := '';
+  inherited Create;
+  SetLength(FLines, System.Length(ALines));
+  for I := 0 to System.Length(ALines) - 1 do
+    FLines[I] := ALines[I];
+end;
+
+function TBenchLineSource.LineCount: Integer;
+begin
+  Result := System.Length(FLines);
+end;
+
+{ 取行指针（行文本由本类持有；越界给 nil/0） }
+procedure TBenchLineSource.GetLine(LineIndex: Integer; out P: PAnsiChar;
+  out Len: Integer);
+begin
+  P := nil;
+  Len := 0;
+  if (LineIndex < 0) or (LineIndex >= System.Length(FLines)) then
+    Exit;
+  Len := System.Length(FLines[LineIndex]);
+  if Len > 0 then
+    P := @FLines[LineIndex][1];
+end;
+
+{ E-EDITOR E-T5 夹具：1KB 档（64 行 pascal 样句 + LF；承接原 plan-apply 行口径）}
+function BuildEditorSmallText: string;
+var
+  I: Integer;
+begin
+  Result := '';
   for I := 1 to 64 do
-    LContent := LContent + 'procedure Step' + IntToStr(I) + '; // note' + #10;
-  for I := 1 to 100 do
-  begin
-    LPlan := EditPlanForReplace(0, 9, 'procedure', 'function', -1, 7, 3);
-    if EditPlanApply(LPlan, LContent, 7, 3, 0, LNew, LDelta, LOut, LErr) then
-      LContent := LNew;
+    Result := Result + 'procedure Step' + IntToStr(I) + '; // note' + #10;
+end;
+
+{ E-EDITOR E-T5 夹具：200 行 pascal 样句（升级重分词档） }
+procedure BuildEditorUpgradeLines(out ALines: TStringArray);
+var
+  I: Integer;
+begin
+  SetLength(ALines, 200);
+  for I := 0 to 199 do
+    ALines[I] := 'procedure Step' + IntToStr(I) + '(A: Integer); // n' + IntToStr(I);
+end;
+
+{ E-EDITOR E-T5：编辑应用缝（承接退役 plan 单替换行的角色；现单源 =
+  TEditorFile → core 单漏斗键路 + NoteEdited：镜像/行表/升级面增量 + 前沿
+  回拉）。1KB 档 ×100 键/轮；只测缝本身，不含文件 IO（路径仅作面标识）。 }
+procedure BenchEditorEditApply(const ACtx: IBenchContext);
+var
+  F: TEditorFile;
+  I: Integer;
+begin
+  F := TEditorFile.Create;
+  try
+    if not F.Open('/bench/edit-apply.pas', BuildEditorSmallText, lgPascal) then
+      Halt(3);
+    for I := 1 to 100 do
+      F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+    BenchBlackBoxInt64(F.LineCount + F.Frontier);
+  finally
+    F.Free;
   end;
-  BenchBlackBoxInt64(Length(LContent));
   ACtx.SetBytes(100 * 1024);
 end;
 
-{ E-EDITOR E-T7：文档升级重分词（200 行 pascal 全量 EnsureCleanTo/轮；
-  SetLines 在轮外一次装载，轮内 Invalidate(0) 后重走，测升级本身）。 }
+{ E-EDITOR E-T5：撤销入栈 + 回退（承接退役纯栈行；现撤销归 core 单源：
+  每笔编辑一个快照（引用共享），深度帽 UNDO_MAX + 字节帽 UNDO_MAX_BYTES，
+  `UndoBytes` = 真实驻留）。1KB 档 ×200 对（编辑入栈 → Undo 回退，自还原；
+  每对净改动为零，轮内确定态）。 }
+procedure BenchEditorUndoPush(const ACtx: IBenchContext);
+var
+  F: TEditorFile;
+  I: Integer;
+begin
+  F := TEditorFile.Create;
+  try
+    if not F.Open('/bench/undo-push.pas', BuildEditorSmallText, lgPascal) then
+      Halt(3);
+    for I := 1 to 200 do
+    begin
+      F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+      F.Editor.Undo;
+    end;
+    BenchBlackBoxInt64(F.Editor.UndoBytes);
+  finally
+    F.Free;
+  end;
+  ACtx.SetBytes(200 * 16);
+end;
+
+{ E-EDITOR E-T5：文档升级重分词（200 行 pascal 全量 EnsureCleanTo/轮；
+  行提供者随轮装载（Create 持 provider；首拍 UpgradeToLine 完成全量
+  分词），测升级本身）。 }
 procedure BenchEditorHighlightUpgrade(const ACtx: IBenchContext);
 var
   H: TEditorHighlight;
-  LLines: array of string;
-  I: Integer;
+  LSrc: TBenchLineSource;
+  LLines: TStringArray;
 begin
-  SetLength(LLines, 200);
-  for I := 0 to 199 do
-    LLines[I] := 'procedure Step' + IntToStr(I) + '(A: Integer); // n' + IntToStr(I);
-  H := TEditorHighlight.Create(lgPascal);
+  BuildEditorUpgradeLines(LLines);
+  LSrc := TBenchLineSource.Create(LLines);
+  H := TEditorHighlight.Create(lgPascal, @LSrc.GetLine, LSrc.LineCount);
   try
-    H.SetLines(LLines);
     H.UpgradeToLine(199);
     BenchBlackBoxInt64(H.UpgradeToLine(199));
   finally
     H.Free;
+    LSrc.Free;                         { 行指针归提供者所有：其晚于高亮面释放 }
   end;
   ACtx.SetBytes(200 * 48);
 end;
 
-{ E-EDITOR E-T7：undo 批量入栈（交替 ws 类强制分批 ×200/轮；全文值语义
-  快照，FILE_MAX_BYTES 门外小文件规模；K121 初值）。 }
-procedure BenchEditorUndoPush(const ACtx: IBenchContext);
-var
-  S: TUndoStack;
-  I: Integer;
-begin
-  UndoInit(S);
-  for I := 1 to 200 do
-    UndoPush(S, 'line ' + IntToStr(I), I, emkInsert, (I mod 2) = 0, (I mod 2) = 0);
-  BenchBlackBoxInt64(UndoDepth(S));
-  ACtx.SetBytes(200 * 16);
-end;
 procedure BenchFSearchTree(const ACtx: IBenchContext);
 var
   V: array of Integer;
@@ -907,10 +984,115 @@ begin
   Result := Int64(T1 - T0);
 end;
 
-{ t18b 聚合：三阈绝对 + 相对t00×1.10；任一失败即 Halt(1) 不通过。 }
+{ t18b EDITOR_EDIT_APPLY：1KB ×100 键编辑应用（真实缝；结构自证 = 行数不变）。 }
+function MeasureEditorEditApplyMs: Int64;
+var
+  F: TEditorFile;
+  LLine0: Integer;
+  I: Integer;
+  T0, T1: QWord;
+begin
+  F := TEditorFile.Create;
+  try
+    if not F.Open('/bench/edit-apply.pas', BuildEditorSmallText, lgPascal) then
+    begin
+      WriteLn('t18b-gate: EDITOR_EDIT_APPLY open FAIL');
+      Halt(1);
+    end;
+    LLine0 := F.LineCount;
+    T0 := GetTickCount64;
+    for I := 1 to 100 do
+      F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+    T1 := GetTickCount64;
+    if F.LineCount <> LLine0 then
+    begin
+      WriteLn('t18b-gate: EDITOR_EDIT_APPLY lines FAIL (', F.LineCount,
+        ' want ', LLine0, ')');
+      Halt(1);
+    end;
+  finally
+    F.Free;
+  end;
+  Result := Int64(T1 - T0);
+end;
+
+{ t18b EDITOR_UNDO_PUSH：1KB ×200 对（编辑入栈 → Undo 回退）；结构自证 =
+  内容自还原 ∧ UndoBytes ≤ 字节帽（UNDO_MAX_BYTES 单源）。 }
+function MeasureEditorUndoPushMs: Int64;
+var
+  F: TEditorFile;
+  LBase: string;
+  I: Integer;
+  T0, T1: QWord;
+begin
+  F := TEditorFile.Create;
+  try
+    if not F.Open('/bench/undo-push.pas', BuildEditorSmallText, lgPascal) then
+    begin
+      WriteLn('t18b-gate: EDITOR_UNDO_PUSH open FAIL');
+      Halt(1);
+    end;
+    LBase := F.EditorContent;
+    T0 := GetTickCount64;
+    for I := 1 to 200 do
+    begin
+      F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+      F.Editor.Undo;
+    end;
+    T1 := GetTickCount64;
+    if F.EditorContent <> LBase then
+    begin
+      WriteLn('t18b-gate: EDITOR_UNDO_PUSH restore FAIL');
+      Halt(1);
+    end;
+    if F.Editor.UndoBytes > UNDO_MAX_BYTES then
+    begin
+      WriteLn('t18b-gate: EDITOR_UNDO_PUSH resident FAIL (',
+        F.Editor.UndoBytes, ')');
+      Halt(1);
+    end;
+  finally
+    F.Free;
+  end;
+  Result := Int64(T1 - T0);
+end;
+
+{ t18b EDITOR_HL_UPGRADE：200 行全量重分词；结构自证 = 面在场 ∧ 清到末行。 }
+function MeasureEditorHlUpgradeMs: Int64;
+var
+  H: TEditorHighlight;
+  LSrc: TBenchLineSource;
+  LLines: TStringArray;
+  LClean: Integer;
+  T0, T1: QWord;
+begin
+  BuildEditorUpgradeLines(LLines);
+  LSrc := TBenchLineSource.Create(LLines);
+  T0 := GetTickCount64;
+  H := TEditorHighlight.Create(lgPascal, @LSrc.GetLine, LSrc.LineCount);
+  LClean := H.UpgradeToLine(199);
+  T1 := GetTickCount64;
+  if not H.HasDocUpgrade then
+  begin
+    WriteLn('t18b-gate: EDITOR_HL_UPGRADE face FAIL');
+    Halt(1);
+  end;
+  if LClean < System.Length(LLines) then
+  begin
+    WriteLn('t18b-gate: EDITOR_HL_UPGRADE clean FAIL (', LClean, ')');
+    Halt(1);
+  end;
+  H.Free;
+  LSrc.Free;
+  Result := Int64(T1 - T0);
+end;
+
+{ t18b 聚合：七阈（旧四 + E-T5 Editor 三）绝对 + 相对t00×1.10；任一失败即
+  Halt(1) 不通过。 }
 procedure RunT18bGates;
 var
   LDelta, LComplete, LViewport: Int64;
+  LEditApply, LUndoPush, LHlUpgrade: Int64;
 begin
   LDelta := MeasureDelta10kMs;
   T18bCheckGate('DELTA_10K', LDelta, DELTA_APPEND_10K_MAX_MS,
@@ -921,6 +1103,18 @@ begin
   LViewport := MeasureViewport200RMs;
   T18bCheckGate('VIEWPORT_200R', LViewport, VIEWPORT_200R_MAX_MS,
     T18bBaselineMs('TUI_BENCH_BASELINE_VIEWPORT_MS', VIEWPORT_200R_T00_MS));
+  LEditApply := MeasureEditorEditApplyMs;
+  T18bCheckGate('EDITOR_EDIT_APPLY', LEditApply, EDITOR_EDIT_APPLY_MAX_MS,
+    T18bBaselineMs('TUI_BENCH_BASELINE_EDITOR_APPLY_MS',
+      EDITOR_EDIT_APPLY_T00_MS));
+  LUndoPush := MeasureEditorUndoPushMs;
+  T18bCheckGate('EDITOR_UNDO_PUSH', LUndoPush, EDITOR_UNDO_PUSH_MAX_MS,
+    T18bBaselineMs('TUI_BENCH_BASELINE_EDITOR_UNDO_MS',
+      EDITOR_UNDO_PUSH_T00_MS));
+  LHlUpgrade := MeasureEditorHlUpgradeMs;
+  T18bCheckGate('EDITOR_HL_UPGRADE', LHlUpgrade, EDITOR_HL_UPGRADE_MAX_MS,
+    T18bBaselineMs('TUI_BENCH_BASELINE_EDITOR_HL_MS',
+      EDITOR_HL_UPGRADE_T00_MS));
 end;
 
 begin
@@ -1009,7 +1203,7 @@ begin
       .Add('tui.F.index-route-101', @BenchFIndexRoute101)
       .Add('tui.F.cross-diff-large', @BenchFCrossDiffLarge)
       .Add('tui.F.cross-diff-degrade', @BenchFCrossDiffDegrade)
-      .Add('tui.Editor.plan-apply', @BenchEditorPlanApply)
+      .Add('tui.Editor.edit-apply', @BenchEditorEditApply)
       .Add('tui.Editor.highlight-upgrade', @BenchEditorHighlightUpgrade)
       .Add('tui.Editor.undo-push', @BenchEditorUndoPush);
     GResults := GSuite.Run;

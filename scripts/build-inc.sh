@@ -30,12 +30,18 @@ _core_head() {
 _core_dirty_hash() {
   CORE="${NEXTPAS_CORE:-$ROOT/../nextPas/core}"
   if [ ! -d "$CORE/src" ] && [ -d "$HOME/projects/nextPas/core/src" ]; then CORE="$HOME/projects/nextPas/core"; fi
-  if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then
-    git -C "$CORE" status --porcelain 2>/dev/null | _hash_stdin | cut -d' ' -f1
-  elif [ -e "$CORE/../.git" ]; then
-    git -C "$CORE/.." status --porcelain 2>/dev/null | _hash_stdin | cut -d' ' -f1
+  GD=""
+  if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then GD="$CORE"
+  elif [ -e "$CORE/../.git" ]; then GD="$CORE/.."
+  fi
+  if [ -z "$GD" ]; then echo "no-git"; return; fi
+  ST=$(git -C "$GD" status --porcelain 2>/dev/null || true)
+  if [ -z "$ST" ]; then
+    { :; } | _hash_stdin | cut -d' ' -f1     # 干净仓：哈希空清单（与旧口径一致，不扰动既有指纹）
   else
-    echo "no-git"
+    # 脏仓必须连内容一起指纹：--porcelain 只列路径，同一文件的连续改动会骗过快径
+    # （曾致假 SKIP：core 反哺改了内容仍复用旧二进制，证据失真）。
+    printf '%s\n---diff---\n%s\n' "$ST" "$(git -C "$GD" diff HEAD 2>/dev/null || true)" | _hash_stdin | cut -d' ' -f1
   fi
 }
 

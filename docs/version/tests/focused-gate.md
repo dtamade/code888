@@ -35,7 +35,7 @@
 
 ---
 
-## 2. Pin 测试（`make test-version` 20 条目）
+## 2. Pin 测试（`make test-version` 21 条目）
 
 | 条目 | 钉住内容 | 对应 CONTRACT |
 |------|----------|---------------|
@@ -59,6 +59,7 @@
 | turn pool cap pin (D-T2) | turn 池帽 8 + 正数 | §2 |
 | memo quota pins (M-memo) | 备忘录版 1/64KiB/1000 条 + 全正 | §2 |
 | editor highlight slice pin (E2-T1) | 高亮泵分片步长 64 行 + 正数 | §E1.6 |
+| editor file caps pins (R27/R28) | 文件帽 1MiB/高亮 1MiB(=文件帽)·10000 行·4KiB/占位阈 4KiB/tab 宽 4 + 并帽等式 + 全正 | §E1.6 |
 
 > **口径注记**：上表 19 = 本门测**规范条目**（设计态）；实现态执行 = `tests/version/test_version.lpr`（2026-10-15 `grep -c T.Test(` 实测 19，逐一对应；2026-10-15 实跑 `build/bin/test_version` 19/0/0，见 round-61-verify.log；实测以 `make test-version` 为准）。两者不混算。
 

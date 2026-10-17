@@ -12,7 +12,8 @@ unit code888.tui.editor.filestate;
  *
  * 职责：把纯面单元拼成「一个打开的文件」——buffer = core `IInputEditor`
  * （内容唯一真源），脏态机 = `editor.doc`（TFileDoc 四态），升级面 =
- * `editor.highlight`（TEditorHighlight + 合流队列 + 任务记录）。本单元
+ * `editor.highlight`（TEditorHighlight + 合流队列 + 任务记录），行表 =
+ * core `nextpas.core.text.lineindex`（caret 模型，与 buffer 同形）。本单元
  * **不读不写任何文件**（core fs 不在本单元）、不建线程：保存/外部编辑的 IO
  * 由会话经 runtime 窄口执行（E1.1-1 分支 A：TUI 叶子不引 fs 写面），高亮泵
  * 由 loop tick 直驱（E1.5）。
@@ -23,26 +24,46 @@ unit code888.tui.editor.filestate;
  * 单源 = codex `external_editor.rs` + opencode `editor.ts` 的一致结论（写侧
  * 单入口）。签名冻结面 = CONTRACT §E1.3；语义与配额 = §E1.6。
  *
- * §E1.6 逐条对应：
- * - 打开：`EditorTextNormalize` = BOM 剥离 + `CRLF/CR → LF`（保存写 LF；
- *   BOM/CRLF 保真不在 T1）；`Open` 只收已归一文本。
+ * §E1.6 逐条对应（W2a 热路径改：docs/remediation.md §T2 裁决 C）：
+ * - 打开：`EditorTextNormalize` = BOM 剥离 + `CRLF/CR → LF`（内存编辑模型恒
+ *   LF）；保存形状（**首个现存行尾** + BOM 在场；借 codex apply-patch
+ *   `LineEnding` 首现口径）由调用方在归一前采集、经 `Open` 记录，`SaveBegin`
+ *   按记录回写（LF/无 BOM 面零改写）。`Open` 只收已归一文本，并**在内部**裁 caps
+ *   （调用方不再预扫全文自行切分——旧面每开一个文件多付一遍全文切分）。
  * - 打开门：`EditorOpenVerdictOf` 与 `editor.doc.FileOpenCheck` 单源（超帽恒判
  *   `AByteLen > ACap`）。
- * - 高亮：`AHighlightCapsOk`（512KiB / 10000 行）或语言无 core 现货 → 不建
+ * - 高亮：`HighlightCapsOk`（字节帽 = 文件帽（R28 并帽：消灭 512KiB–1MiB
+ *   死带）/ 10000 **逻辑行**；行数口径见 `EditorLogicalLineCount`）或语言无
+ *   core 现货 → 不建
  *   升级面（`HasUpgrade` 恒 False），留首屏行级；分片步长
- *   `CODE888_TUI_EDIT_HIGHLIGHT_SLICE` 由泵（loop tick）算好后交
- *   `AcceptAdvance` 推进前沿。
- * - 行表：内容脏即全文重建（T1 基线；T2 换 gap-buffer/piece-table 增量）；
- *   `Resync` = 行表重建 + `SetLines`（内含 `Invalidate(0)`）+ 新任务
- *   （JobId/Gen 递增）→ 前沿归 -1。
+ *   `CODE888_TUI_EDIT_HIGHLIGHT_SLICE`（泵每拍取 `Frontier + SLICE` 行为目标，
+ *   文档内部再限步）。
+ * - 行表（W2a 换）：**caret 模型**（行数 = 1 + #10 数，与 core `IInputEditor.
+ *   LineCount`/`CursorRow` 同形，空文也占 1 行），由 core `text.lineindex`
+ *   建（`LineIndexBuildEditor`，冷开一次 O(全文) 且与首屏共用）与增量拼接
+ *   （`LineIndexSplice`，O(改动字节 + 尾行数)）维护，唯一写点 = `NoteEdited`。
+ *   旧模型「末换行不产空尾行」会让末行光标落在行表外（页头显示 `2/1`、成帧
+ *   丢光标行）——W2a 一并钉齐为 caret 模型（差分腿对 core `LineIndexBuildEditor`）。
+ * - 内容改动（W2a 换掉 `Resync` 全文重建/全量重灌）：唯一入口读 core
+ *   `IInputEditor.EditSpan`（改动前坐标；`Gen` 未变即无内容变更），
+ *   ① 镜像 `FSource`（唯一副本，逐键只此一次全文拷贝；不共享 buffer 的
+ *   `FText`，否则 buffer 每次改动都要整篇 COW）→
+ *   ② 行表按跨度拼接 → ③ 升级面 `ApplySpan`（增量失效，core
+ *   `NotifySyntaxRange` 同形）→ ④ 高亮前沿回拉 `min(Frontier, 改动行 - 1)`
+ *   （本行之前必然仍干净，本行之后未验证）。泵据此一拍内跳满真实干净前缀
+ *   （`UpgradeToLine` 返 `CleanLineCount`），不再整篇重清。
  * - 保存失败：buffer 与 `fdsSaveFailed` 态保留（`editor.doc` 保证）+ note 落
  *   本单元，不静默。
- * - 外部编辑：`ApplyExternal` 只写回 buffer 并置脏（落盘仍走 Ctrl+S 单源）。
+ * - 外部编辑：`ApplyExternal` 只写回 buffer 并置脏（落盘仍走 Ctrl+S 单源）；
+ *   走整文替换跨度 → 行表整篇重建 + 前沿归 -1（同一条跨度入口，无第二条路）。
  * - 键委派边界：只委派可打印字符（无 Ctrl/Alt）、Backspace/Delete/方向/
  *   Home/End/PgUp/PgDn、Enter（走 `InsertNewline`：core 裸 `kcEnter` 返回
  *   False 不插行）、Tab（core 无 kcTab 支且 `InsertChar` 拒 <32，现状 no-op）
  *   与编辑器自有 Ctrl 集 A/C/X/V/Z/Y/D；**其余 Ctrl+字母不委派**——core 未
  *   认领的 Ctrl+字母落 `InsertChar(K.Ch)`，会把字母写进 buffer。
+ * - R27 编辑页语义补口：`LineWindow`（可见行窗起始字节，选区/光标投影取数，
+ *   与 core `CaretByte`/`SelectionSpan` 同坐标系）+ `PasteAtCaret`（文件域帽
+ *   拒绝不截断 + core 单撤销步插入，内容变更仍走 `NoteEdited` 单入口）。
  *
  * 零 app 域依赖：`KeyOp` 只出 `TEditorKeyOp`，不产 effect、不碰 session。
  *}
@@ -57,13 +78,11 @@ uses
   code888.tui.syntax,
   code888.tui.editor.doc,
   code888.tui.editor.highlight,
+  nextpas.core.text.lineindex,
   nextpas.core.tui.event,
   nextpas.core.tui.widget.input_editor;
 
 type
-  { 行表（值语义；调用方整体读取） }
-  TEditorLineArray = array of string;
-
   { 打开裁决：超帽/二进制/非 UTF-8/IO 四拒 + ok（口径与 editor.doc.FileOpenCheck
     单源：超帽恒判 AByteLen > ACap） }
   TEditorOpenVerdict = (eovOk, eovOverCap, eovBinary, eovBadEncoding, eovIoError);
@@ -83,13 +102,10 @@ function EditorOpenVerdictOf(AStatus: TuiFileReadStatus; AByteLen, ACap: Int64;
   AHasNul, AValidUtf8: Boolean): TEditorOpenVerdict;
 
 { 归一：BOM（`EF BB BF`）剥离 + `CRLF/CR → LF`；返回是否发生归一（BOM 剥离
-  或行尾改写任一即 True）。保存写 LF（E1.6）；BOM/CRLF 保真不在 T1。 }
+  或行尾改写任一即 True）。保存形状（首个现存行尾 + BOM 在场）必须在调用方
+  **归一前**从原始文本采集并随 `Open` 传入——归一后信息不可逆；回写见
+  `SaveBegin`（E1.6）。 }
 function EditorTextNormalize(const AText: string; out AOut: string): Boolean;
-
-{ 行切分：每个 #10 起新行；**末换行不产空尾行**（`'a'#10` → `['a']`）。
-  空串 → `['']`（单空行）：行数恒 ≥ 1（与 core `IInputEditor.LineCount` 对空文
-  同形），且「切分后按 #10 join」逐字节还原原串。 }
-function EditorSplitLines(const AText: string): TEditorLineArray;
 
 { 编辑页头行：路径 + 脏标 + 光标行/行数（显示 1-based，`ACursorRow` 传 buffer
   的 0-based 绝对行），按 `AWidth` 截断。截断口径照
@@ -105,13 +121,15 @@ function EditorHeaderText(const APath: string; const AMark: string;
 function EditorPageTop(ACursorRow, ATopRow, AVisibleRows: Integer): Integer;
 
 type
-  { 打开的文件（buffer + 脏态机 + 升级面三件套；会话持有，Free 释放） }
+  { 打开的文件（buffer + 脏态机 + 升级面 + 行表四件套；会话持有，Free 释放） }
   TEditorFile = class
   private
     FEditor: IInputEditor;
     FDoc: TFileDoc;
     FHighlight: TEditorHighlight;
-    FLines: TEditorLineArray;
+    FSource: string;         { 内容镜像：buffer 真源的唯一副本，行提供者零拷贝取指针 }
+    FStarts: TLineStarts;    { caret 行表（core text.lineindex 维护；Length = 行数） }
+    FSpanGen: Integer;       { 已消费的改动跨度序号（core EditSpan.Gen 镜像） }
     FPath: string;
     FLang: TLangId;
     FNote: string;
@@ -122,20 +140,25 @@ type
     FFrontier: Integer;
     FTopRow: Integer;
     FOpen: Boolean;
-    FLinesStale: Boolean;   { 行表落后于 buffer（取值时懒重建；T1 基线全量） }
-    FContentDirty: Boolean; { 泵欠账：内容已变更且未 Resync（loop 直取） }
-    FCloseArmed: Boolean;   { Esc 二次确认臂（脏才 arm） }
+    FCloseArmed: Boolean;    { Esc 二次确认臂（脏才 arm） }
+    FEol: TFileEol;          { 打开时记录的首个现存行尾（保存回写目标） }
+    FHasBom: Boolean;        { 打开时 UTF-8 BOM 在场（保存恰回填一个） }
     function Unsaved: Boolean;
     procedure NoteEdited;
-    procedure EnsureLines;
-    procedure RebuildLines;
-    function DelegateEdit(const AEv: TKeyEvent): Boolean;
+    procedure SyncSource;
+    procedure SyncSourceFrom(const AText: string);
+    procedure PullFrontier(AValue: Integer);
+    procedure GetLineP(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
+    procedure DelegateEdit(const AEv: TKeyEvent);
   public
     constructor Create;
     destructor Destroy; override;
-    { AText 已归一；caps/语言现货不满足即不建升级面（HasUpgrade 恒 False） }
+    { AText 已归一；AEol/AHasBom = 调用方在归一**前**采集的保存形状（首个现存
+      行尾 + BOM 在场；缺省 = feLf/无 BOM = 纯 LF 面原样往返）。caps（字节/
+      行数）与语言现货都在内部裁——不满足即不建升级面（HasUpgrade 恒 False，
+      留首屏行级）。行表建立（O(全文)）在内部一次完成。 }
     function Open(const APath, AText: string; ALang: TLangId;
-      AHighlightCapsOk: Boolean): Boolean;
+      AEol: TFileEol = feLf; AHasBom: Boolean = False): Boolean;
     procedure Close;
     function IsOpen: Boolean;
     function PathText: string;
@@ -144,27 +167,38 @@ type
     function DirtyMark: string;              { '' / ' ●' / ' …' / ' !' }
     function NoteText: string;
     procedure SetNote(const AValue: string);
-    function LineCount: Integer;             { 行表（脏即重建；见 E1.6） }
+    function LineCount: Integer;             { O(1)：行表长度（caret 模型） }
     function LineText(AIndex: Integer): string;
+    { R27 行窗访问器（0 拷贝）：填充可见行窗 [ATop, ATop+ACount) 每行的绝对
+      起始字节（UTF-8 字节坐标，与 core `CaretByte`/`SelectionSpan` 同坐标系）；
+      行数越界即止，返回实际填充行数（≤ ACount）。调用方每帧取一次，供选区
+      投影与光标字节→显示列换算（行体文本仍走 `LineText`）。 }
+    function LineWindow(ATop, ACount: Integer;
+      var AStartBytes: array of Integer): Integer;
     function EditorContent: string;
     function Editor: IInputEditor;
     function Highlight: TEditorHighlight;
     function HasUpgrade: Boolean;            { 升级面在场（caps ∧ 语言现货） }
     function KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
+    { R27 编辑页粘贴（evPaste 路由的编辑页端）：文件域帽
+      (`CODE888_TUI_FILE_MAX_BYTES`，与打开同帽) 内插入 caret 处——替换选区 =
+      core 单撤销步；超帽**拒绝**不截断（返回 False，页脚行文由调用方落）。
+      内容变更统一走 `NoteEdited`（镜像/行表/升级面/前沿单入口）。 }
+    function PasteAtCaret(const AText: string): Boolean;
     procedure ClampTop(AVisibleRows: Integer);   { 页顶钳制（越界回窗内） }
-    { 页顶跟随光标（EditorPageTop 单源 + ClampTop 收口；渲染每帧调用。
+    { 页顶跟随光标（EditorPageTop 单源 + ClampTop 收口；渲染每帧调用，
+      ACursorRow = 本帧已取的 buffer 光标行——一帧只走一次光标查询）。
       唯一写点：契约 §E1.3 原面只给读口，装配期补写口见 §E1.3 补注。 }
-    procedure FollowCursor(AVisibleRows: Integer);
+    procedure FollowCursor(AVisibleRows, ACursorRow: Integer);
     function TopRow: Integer;
-    { 保存生命周期 }
+    { 保存生命周期：SaveBegin 产出 = buffer（LF）按打开记录编码（首个行尾 +
+      BOM；LF/无 BOM 零改写）= 落盘字节（调用方原字节直写，不再变换） }
     function SaveBegin(out APath, AText: string): Boolean;
     procedure SaveFinished(AOk: Boolean; const ANote: string);
     { 外部编辑 }
     procedure ExternalSeed(out APath, AText: string);
     procedure ApplyExternal(const ANewText: string);
     { 高亮泵面（loop 直驱；见 E1.5） }
-    function ContentDirty: Boolean;
-    function Resync: Boolean;                { 行表重建 + SetLines + Invalidate(0) + 新任务 }
     function QueuePtr: PHighlightQueue;
     function JobRec: THighlightJob;
     function AcceptJob(const AJob: THighlightJob): Boolean;  { 五校验 }
@@ -265,32 +299,6 @@ begin
   Result := True;
 end;
 
-function EditorSplitLines(const AText: string): TEditorLineArray;
-var
-  I, LLen, LCap, LIdx, LStart: Integer;
-begin
-  Result := nil;
-  LLen := System.Length(AText);
-  LCap := 1;
-  for I := 1 to LLen do
-    if AText[I] = #10 then
-      Inc(LCap);
-  if (LLen > 0) and (AText[LLen] = #10) then
-    Dec(LCap);                           { 末换行不产空尾行 }
-  System.SetLength(Result, LCap);
-  LIdx := 0;
-  LStart := 1;
-  for I := 1 to LLen do
-    if AText[I] = #10 then
-    begin
-      Result[LIdx] := System.Copy(AText, LStart, I - LStart);
-      Inc(LIdx);
-      LStart := I + 1;
-    end;
-  if LIdx < LCap then
-    Result[LIdx] := System.Copy(AText, LStart, LLen - LStart + 1);
-end;
-
 function EditorHeaderText(const APath: string; const AMark: string;
   ACursorRow, ALineCount, AWidth: Integer): string;
 var
@@ -328,6 +336,9 @@ begin
   FDoc := FileDocClean;
   FJob := Default(THighlightJob);
   HighlightQueueInit(FQueue);            { 值语义记录：Count 用前必须 Init }
+  FSource := '';
+  FStarts := nil;
+  FSpanGen := 0;
   FJobId := 0;
   FGen := 0;
   FFrontier := -1;
@@ -336,9 +347,9 @@ begin
   FPath := '';
   FLang := lgNone;
   FNote := '';
-  FLinesStale := False;
-  FContentDirty := False;
   FCloseArmed := False;
+  FEol := feLf;
+  FHasBom := False;
 end;
 
 destructor TEditorFile.Destroy;
@@ -349,27 +360,34 @@ begin
 end;
 
 function TEditorFile.Open(const APath, AText: string; ALang: TLangId;
-  AHighlightCapsOk: Boolean): Boolean;
-var
-  LLineCount: Integer;
+  AEol: TFileEol; AHasBom: Boolean): Boolean;
 begin
   Result := False;
   if APath = '' then
     Exit;                                { 无路径不建编辑面（fail-closed） }
   Close;                                 { 换文件：旧面全清（含升级面/队列/前沿） }
-  FLines := EditorSplitLines(AText);
-  LLineCount := System.Length(FLines);
+  FSource := '';                         { 镜像唯一副本：见 SyncSource 注释 }
+  SyncSourceFrom(AText);
+  LineIndexBuildEditor(FSource, FStarts);   { 冷开一次 O(全文)；行数 = 行表长度 }
   FEditor := TInputEditor.NewWithMaxLines(kBufferMaxLines);
   FEditor.ReplaceContent(AText, 0);      { 首载一条撤销步（一次 Undo 回空文） }
+  FSpanGen := FEditor.EditSpan.Gen;      { 首载跨度已由行表/升级面直接建立 }
   FPath := APath;
   FLang := ALang;
+  FEol := AEol;                          { 保存形状：归一前采集、随开记录 }
+  FHasBom := AHasBom;
   FDoc := FileDocClean;
   FOpen := True;
-  { 升级面在场条件 = caps ∧ 行帽 ∧ 语言有 core 现货（pascal/json/toml）；任一不
-    满足即留首屏行级（E1.6：HasUpgrade 恒 False） }
-  if AHighlightCapsOk and (LLineCount <= CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES) then
+  { 升级面在场条件 = caps（字节 ∧ **逻辑行数**）∧ 语言有 core 现货（pascal/
+    json/toml）；任一不满足即留首屏行级（E1.6：HasUpgrade 恒 False）。
+    行数口径：行表长度是 caret 行数（含空尾行），caps 必须按逻辑行数判——否则
+    「10000 行、以 LF 收尾」的常规文件（10001 行表行）永远拿不到升级面。 }
+  if HighlightCapsOk(System.Length(FSource),
+    EditorLogicalLineCount(System.Length(FStarts),
+      EditorSourceTailEmpty(FSource))) then
   begin
-    FHighlight := TEditorHighlight.Create(ALang);
+    FHighlight := TEditorHighlight.Create(ALang, @GetLineP,
+      System.Length(FStarts));
     if not FHighlight.HasDocUpgrade then
     begin
       FHighlight.Free;                   { 无现货高亮器：不留空升级面 }
@@ -377,7 +395,6 @@ begin
     end
     else
     begin
-      FHighlight.SetLines(FLines);       { 全文重灌（内含 Invalidate(0)） }
       Inc(FJobId);                       { 新任务（JobId/Gen 递增；零值永不接受） }
       Inc(FGen);
       FJob.JobId := FJobId;
@@ -385,7 +402,7 @@ begin
       FJob.ThemeId := 0;                 { T1 无主题切换面：主题位恒 0（五校验留位） }
       FJob.Gen := FGen;
       FJob.Lang := ALang;
-      FFrontier := -1;                   { 前沿归 -1：整篇欠账 }
+      FFrontier := -1;                   { 前沿归 -1：整篇欠账（冷开首帧即首屏行级） }
     end;
   end;
   Result := True;
@@ -396,7 +413,9 @@ begin
   FEditor := nil;
   FHighlight.Free;
   FHighlight := nil;
-  FLines := nil;
+  FSource := '';
+  FStarts := nil;
+  FSpanGen := 0;
   FDoc := FileDocClean;
   FPath := '';
   FLang := lgNone;
@@ -408,9 +427,9 @@ begin
   FFrontier := -1;
   FTopRow := 0;
   FOpen := False;
-  FLinesStale := False;
-  FContentDirty := False;
   FCloseArmed := False;
+  FEol := feLf;
+  FHasBom := False;
 end;
 
 function TEditorFile.IsOpen: Boolean;
@@ -460,43 +479,123 @@ begin
     (FDoc.Dirty = fdsSaveFailed);
 end;
 
-{ 编辑落账：脏态机推进 + 行表标落后 + 泵欠账置位。buffer 内容变更的唯一汇点
-  （KeyOp 编辑键 / ApplyExternal），保证脏标与泵口径不散落。 }
-procedure TEditorFile.NoteEdited;
+{ 内容镜像（唯一副本）：显式拷成自有缓冲，**不**与 buffer 的 `FText` 共享
+  引用——共享会让 buffer 每次改动都触发整篇 COW（逐键 O(全文)），而镜像只需
+  每改动一次拷贝（同长时 SetLength 不重分配，缓冲稳定）。 }
+procedure TEditorFile.SyncSource;
+var
+  LNew: string;
+  LLen: Integer;
 begin
-  FDoc := FileDirtyMark(FDoc);
-  FLinesStale := True;
-  FContentDirty := True;
+  LNew := FEditor.Content;               { 只读共享：语句结束即释放 }
+  LLen := System.Length(LNew);
+  System.SetLength(FSource, LLen);
+  if LLen > 0 then
+    Move(LNew[1], FSource[1], LLen);
+  LNew := '';
 end;
 
-procedure TEditorFile.RebuildLines;
+{ 首载/换文镜像（Open 用：源是调用方字符串，同样拷成自有缓冲） }
+procedure TEditorFile.SyncSourceFrom(const AText: string);
+begin
+  System.SetLength(FSource, System.Length(AText));
+  if System.Length(AText) > 0 then
+    Move(AText[1], FSource[1], System.Length(AText));
+end;
+
+{ 行提供者：core 文档每次要行时直取镜像指针（零拷贝）。行体口径 = 行表
+  `LineRangeOf`（LF/CR 终止符不算行体，与 core `GetLineForSyntax` 的
+  LineEndByte 口径一致）。 }
+procedure TEditorFile.GetLineP(LineIndex: Integer; out P: PAnsiChar;
+  out Len: Integer);
+var
+  LStart, LLen: SizeUInt;
+begin
+  P := nil;
+  Len := 0;
+  if LineIndex < 0 then
+    Exit;
+  if not LineRangeOf(FSource, FStarts, UInt32(LineIndex) + 1, LStart, LLen) then
+    Exit;
+  if LLen > 0 then
+    P := @FSource[SizeInt(LStart) + 1];
+  Len := Integer(LLen);
+end;
+
+{ 编辑落账（buffer 内容变更的唯一汇点）：脏态机推进 + 镜像/行表/升级面按
+  core 改动跨度增量维护 + 前沿回拉。`EditSpan.Gen` 未变即无内容变更
+  （核心保证：空改动与同文整替不产生跨度），此时不置脏、不动表。 }
+procedure TEditorFile.NoteEdited;
+var
+  LSpan: TEditorEditSpan;
 begin
   if FEditor = nil then
-    FLines := nil
-  else
-    FLines := EditorSplitLines(FEditor.Content);
-  FLinesStale := False;
+    Exit;
+  LSpan := FEditor.EditSpan;
+  if LSpan.Gen = FSpanGen then
+    Exit;                                { 无内容变更：零副作用 }
+  FSpanGen := LSpan.Gen;
+  FDoc := FileDirtyMark(FDoc);
+  SyncSource;                            { ① 镜像（唯一副本） }
+  LineIndexSplice(FSource, SizeUInt(LSpan.Offset), SizeUInt(LSpan.Removed),
+    SizeUInt(LSpan.Inserted), SizeUInt(LSpan.Row), FStarts);   { ② 行表增量 }
+  if FHighlight <> nil then
+    FHighlight.ApplySpan(LSpan, System.Length(FStarts));       { ③ 文档域增量失效 }
+  PullFrontier(LSpan.Row - 1);                                  { ④ 前沿回拉 }
 end;
 
-procedure TEditorFile.EnsureLines;
+{ 前沿回拉：只降不升（泵推进走 AcceptAdvance 单调上）。改动行之前必然仍干净，
+  本行之后未验证 → 真实干净前缀 = 改动行（0-based 行号 LSpan.Row）。 }
+procedure TEditorFile.PullFrontier(AValue: Integer);
 begin
-  if FLinesStale then
-    RebuildLines;                        { 取值即见最新（T1 基线：内容脏即全文重建） }
+  if FHighlight = nil then
+    Exit;
+  if AValue < FFrontier then
+    FFrontier := AValue;
+  if FFrontier < -1 then
+    FFrontier := -1;
 end;
 
 function TEditorFile.LineCount: Integer;
 begin
-  EnsureLines;
-  Result := System.Length(FLines);
+  Result := System.Length(FStarts);      { O(1)：行表长度即行数（caret 模型） }
 end;
 
 function TEditorFile.LineText(AIndex: Integer): string;
+var
+  LStart, LLen: SizeUInt;
 begin
-  EnsureLines;
-  if (AIndex >= 0) and (AIndex < System.Length(FLines)) then
-    Result := FLines[AIndex]
-  else
-    Result := '';
+  Result := '';
+  if AIndex < 0 then
+    Exit;
+  if not LineRangeOf(FSource, FStarts, UInt32(AIndex) + 1, LStart, LLen) then
+    Exit;                                { 越界/空表：空串（与旧行表同口径） }
+  if LLen > 0 then
+    Result := System.Copy(FSource, SizeInt(LStart) + 1, SizeInt(LLen));
+end;
+
+function TEditorFile.LineWindow(ATop, ACount: Integer;
+  var AStartBytes: array of Integer): Integer;
+var
+  LCount: Integer;
+begin
+  Result := 0;
+  if ACount > System.Length(AStartBytes) then
+    ACount := System.Length(AStartBytes);
+  if ACount <= 0 then
+    Exit;
+  LCount := System.Length(FStarts);
+  if ATop < 0 then
+    ATop := 0;
+  { FStarts[i] 即第 i 行（0 基）绝对起始字节（core LineIndexBuildEditor 口径：
+    空文本亦保有行 0 = [0]），与 CaretByte/SelectionSpan 同坐标系；直读行表
+    O(窗行数)。不走 LineRangeOf——它对零行体（空文本）给 False，会把空文件
+    的可见窗清空。 }
+  while (Result < ACount) and (ATop + Result < LCount) do
+  begin
+    AStartBytes[Result] := Integer(FStarts[ATop + Result]);
+    Inc(Result);
+  end;
 end;
 
 function TEditorFile.EditorContent: string;
@@ -522,24 +621,15 @@ begin
   Result := FHighlight <> nil;
 end;
 
-{ 委派编辑键到 buffer，返回内容是否实际变化。探测口径：长度变化，或操作前有
-  选区（选区被等长内容替换时长度不变，如等长粘贴覆盖）；`Content` 为引用读，
-  长度探测零拷贝。core 对裸 `kcEnter` 返回 False 不插行（E1.6），故 Enter 走
-  `InsertNewline`；Tab 现状 no-op（core 无 kcTab 支且 `InsertChar` 拒 <32），
-  不假造缩进语义。 }
-function TEditorFile.DelegateEdit(const AEv: TKeyEvent): Boolean;
-var
-  LBefore, LAfter: Integer;
-  LHadSel: Boolean;
+{ 委派编辑键到 buffer，随后统一落账（内容是否真变由 core `EditSpan.Gen` 判，
+  不再用长度/选区启发式——等长替换（如选中一字再输入一字）同样算改动）。 }
+procedure TEditorFile.DelegateEdit(const AEv: TKeyEvent);
 begin
-  LHadSel := FEditor.HasSelection;
-  LBefore := System.Length(FEditor.Content);
   if AEv.Code = kcEnter then
-    FEditor.InsertNewline
+    FEditor.InsertNewline                 { core 裸 kcEnter 返回 False 不插行 }
   else
-    FEditor.HandleKey(AEv);              { 其余委派键经 core 键路由 }
-  LAfter := System.Length(FEditor.Content);
-  Result := (LAfter <> LBefore) or LHadSel;
+    FEditor.HandleKey(AEv);               { 其余委派键经 core 键路由 }
+  NoteEdited;
 end;
 
 { 键路（§E1.5 键路表 + §E1.6 键委派边界；本单元零 app 域依赖，只出决策）。 }
@@ -574,25 +664,38 @@ begin
         else if CtrlLetterIs(AEv.Ch, 'x') or CtrlLetterIs(AEv.Ch, 'v') or
           CtrlLetterIs(AEv.Ch, 'z') or CtrlLetterIs(AEv.Ch, 'y') or
           CtrlLetterIs(AEv.Ch, 'd') then
-        begin
-          if DelegateEdit(AEv) then      { 剪/贴/撤/重/删行：委派 + 变更探测 }
-            NoteEdited;
-        end;
+          DelegateEdit(AEv);             { 剪/贴/撤/重/删行：委派 + 变更落账 }
       end
       else if not (kmAlt in AEv.Modifiers) then
-      begin
-        if DelegateEdit(AEv) then        { 可打印字符（无 Ctrl/Alt）委派 }
-          NoteEdited;
-      end;
+        DelegateEdit(AEv)                { 可打印字符（无 Ctrl/Alt）委派 }
+      else
+        begin end;                       { Alt+字符：不委派（吞键） }
     kcEnter, kcTab, kcBackspace, kcDelete:
-      if DelegateEdit(AEv) then          { Enter 走 InsertNewline；Tab 现状 no-op }
-        NoteEdited;
+      DelegateEdit(AEv);                 { Enter 走 InsertNewline；Tab 现状 no-op }
     kcLeft, kcRight, kcUp, kcDown, kcHome, kcEnd, kcPageUp, kcPageDown:
       FEditor.HandleKey(AEv);            { 移动/选区/词移：不改内容 }
   else
     begin end;                           { kcBackTab/kcInsert/kcF 等：吞键不委派 }
   end;
   Result := ekoConsumed;                 { 编辑页吃掉其余键（含 Alt+PgUp/Dn 切页） }
+end;
+
+function TEditorFile.PasteAtCaret(const AText: string): Boolean;
+begin
+  Result := False;
+  if not FOpen then
+    Exit;
+  if AText = '' then
+    Exit(True);                          { 空粘贴：接受且零副作用 }
+  { 文件域帽（与打开同帽）：现值 + 粘贴值 > 帽即拒（不截断）。选区替换会略高估
+    （替换本可缩身），拒绝侧保守——与 composer 帽「reject-don't-truncate」同锚。 }
+  if Int64(System.Length(FSource)) + Int64(System.Length(AText)) >
+    Int64(CODE888_TUI_FILE_MAX_BYTES) then
+    Exit;
+  FEditor.PasteText(AText);              { 替换选区 = core 单撤销步 }
+  FCloseArmed := False;
+  NoteEdited;
+  Result := True;
 end;
 
 procedure TEditorFile.ClampTop(AVisibleRows: Integer);
@@ -608,14 +711,9 @@ begin
     FTopRow := 0;
 end;
 
-procedure TEditorFile.FollowCursor(AVisibleRows: Integer);
+procedure TEditorFile.FollowCursor(AVisibleRows, ACursorRow: Integer);
 begin
-  if FEditor = nil then
-  begin
-    ClampTop(AVisibleRows);
-    Exit;
-  end;
-  FTopRow := EditorPageTop(FEditor.CursorRow, FTopRow, AVisibleRows);
+  FTopRow := EditorPageTop(ACursorRow, FTopRow, AVisibleRows);
   ClampTop(AVisibleRows);
 end;
 
@@ -637,7 +735,9 @@ begin
   if not LStarted then
     Exit;                                { 仅 fdsDirty 起存（saving/失败/clean 不重入） }
   APath := FPath;
-  AText := EditorContent;
+  { 保存形状回写（E1.6）：buffer 恒 LF/无 BOM → 按打开记录编码；LF/无 BOM 面
+    零改写，产出即落盘字节（调用方经窄口原字节直写，不再变换） }
+  AText := FileApplyBom(FileEolEncode(EditorContent, FEol), FHasBom);
   FCloseArmed := False;
   Result := True;
 end;
@@ -670,39 +770,11 @@ begin
     Exit;
   { 只写回 buffer 并置脏：落盘仍走 Ctrl+S（写入路径单源，E1.6）。
     ReplaceContent 单撤销步（一次 Undo 回写回前全文）；光标位归 0（光标/选区
-    文件语义归 W2c T4）。 }
+    文件语义归 W2c T4）。整文替换 = 跨度覆盖全文 → 行表整篇重建 + 前沿归 -1，
+    与逐键改动同一条跨度入口。 }
   FEditor.ReplaceContent(ANewText, 0);
   FCloseArmed := False;
   NoteEdited;
-end;
-
-function TEditorFile.ContentDirty: Boolean;
-begin
-  { 泵欠账口径：内容变更且未 Resync 前恒 True（行表取值虽已懒重建，升级面重灌
-    与新任务生成仍以 Resync 为唯一入口，故不随懒重建清零） }
-  Result := FContentDirty;
-end;
-
-function TEditorFile.Resync: Boolean;
-begin
-  Result := False;
-  if not FOpen then
-    Exit;                                { 无面可同步 }
-  if not FContentDirty then
-    Exit;                                { 无欠账即无推进（loop 以返回值判重绘） }
-  RebuildLines;                          { ① 行表重建（全文，T1 基线） }
-  FContentDirty := False;
-  if FHighlight = nil then
-    Exit(True);                          { 无升级面：行表已重建即本轮推进 }
-  FHighlight.SetLines(FLines);           { ② 全文重灌 + Invalidate(0)（SetLines 内含） }
-  Inc(FJobId);                           { ③ 新任务（JobId/Gen 递增） }
-  Inc(FGen);
-  FJob.JobId := FJobId;
-  FJob.Path := FPath;
-  FJob.Gen := FGen;
-  FJob.Lang := FLang;
-  FFrontier := -1;                       { 前沿归 -1：整篇重新欠账 }
-  Result := True;
 end;
 
 function TEditorFile.QueuePtr: PHighlightQueue;
@@ -734,7 +806,7 @@ begin
   if FHighlight = nil then
     Exit;
   if AValue > FFrontier then
-    FFrontier := AValue;                 { 单调推进：不回退（stale 迟到不缩前沿） }
+    FFrontier := AValue;                 { 单调推进：不回退（回拉另有 PullFrontier） }
   LMax := LineCount - 1;
   if FFrontier > LMax then
     FFrontier := LMax;                   { 越上界钳到末行（行数变化后仍自洽） }
@@ -744,7 +816,9 @@ end;
 
 function TEditorFile.HighlightActive: Boolean;
 begin
-  { 欠账：升级面在场 ∧ 前沿未到末行（loop 据此进 16ms 快拍，E1.5） }
+  { 欠账：升级面在场 ∧ 前沿未到末行（loop 据此进 16ms 快拍，E1.5）。
+    内容改动即回拉前沿（NoteEdited ④），故本判据同时是「内容欠账」判据——
+    旧面另立的 `ContentDirty/Resync` 双判据（全文重扫 + 全量重灌）已随 W2a 退役。 }
   Result := (FHighlight <> nil) and (FFrontier < LineCount - 1);
 end;
 

@@ -3,6 +3,8 @@ unit code888.tui.render.row;
 {**
  * 行拼装与装饰（render 行域抽离）：token 分色 + 选区反色 + 列映射。
  * 稳态零分配：AColMap 行间复用、只扩不缩；视图切片直写无 Copy。
+ * R27 tab 显示单源：宽度步进走 selection.RowDisplayStep（#9 = 1 字节 4 列）；
+ * 含 tab 段按 CODE888_TUI_TAB_WIDTH 空格写 cell（无 tab 行零行为差异）。
  *}
 
 {$mode objfpc}{$H+}
@@ -13,7 +15,8 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.style,
   nextpas.core.tui.color,
-  nextpas.core.text.grapheme,
+  code888.version,
+  code888.tui.selection,
   code888.tui.scrollback.types,
   code888.tui.syntax;
 
@@ -35,6 +38,10 @@ procedure RenderRow(ABuf: TBuffer; ARow: Integer;
 
 implementation
 
+const
+  { tab 展开填充：显示宽 = CODE888_TUI_TAB_WIDTH 空格（与 version 常量同源）。 }
+  kTabFill: array[1..CODE888_TUI_TAB_WIDTH] of AnsiChar = '    ';
+
 function RenderRowInvertStyle(const A: TStyle): TStyle;
 begin
   Result := A;
@@ -54,7 +61,8 @@ var
   LEnd: Integer;
   LText: AnsiString;
   LLen, LPos, LWidth: Integer;
-  LGR: TGraphemeResult;
+  LStepB, LStepW: Integer;
+  LHasTab: Boolean;
   LTokByteFrom, LTokByteLen, LSegEndByte: Integer;
   function ByteToCol(AB: Integer): Integer; inline;
   begin
@@ -76,23 +84,58 @@ var
     end;
     Result := Lo;
   end;
+  { 写入 [AByteFrom, AByteTo) 段：无 tab 行单次直写（热路径零额外扫描）；
+    含 tab 行段内按 #9 → CODE888_TUI_TAB_WIDTH 空格，列推进按 AColMap
+    （宽字符 2 列由映射保证，与段起点列 ACol 一致）。 }
+  procedure WriteSeg(AByteFrom, AByteTo, ACol: Integer; const AStyle: TStyle);
+  var
+    K, J, LColAt: Integer;
+  begin
+    if AByteTo <= AByteFrom then
+      Exit;
+    if not LHasTab then
+    begin
+      ABuf.SetStringP(ALeftX + ACol, ARow, PAnsiChar(@LText[AByteFrom+1]), AByteTo - AByteFrom, MaxInt, AStyle);
+      Exit;
+    end;
+    K := AByteFrom;
+    LColAt := ACol;
+    while K < AByteTo do
+      if LText[K + 1] = #9 then
+      begin
+        ABuf.SetStringP(ALeftX + LColAt, ARow, PAnsiChar(@kTabFill[1]), CODE888_TUI_TAB_WIDTH, MaxInt, AStyle);
+        Inc(LColAt, CODE888_TUI_TAB_WIDTH);
+        Inc(K);
+      end
+      else
+      begin
+        J := K + 1;
+        while (J < AByteTo) and (LText[J + 1] <> #9) do
+          Inc(J);
+        ABuf.SetStringP(ALeftX + LColAt, ARow, PAnsiChar(@LText[K+1]), J - K, MaxInt, AStyle);
+        Inc(LColAt, AColMap[J] - AColMap[K]);
+        K := J;
+      end;
+  end;
 begin
   LText := AView.Text;
   LLen := System.Length(LText);
   if System.Length(AColMap) < LLen + 1 then
     SetLength(AColMap, LLen + 1);
   LPos := 0; LWidth := 0;
+  LHasTab := False;
   if LLen >= 0 then AColMap[0] := 0;
   while LPos < LLen do
   begin
-    LGR := GraphemeNext(PByte(LText) + LPos, LLen - LPos);
-    if LGR.ByteLen <= 0 then LGR.ByteLen := 1;
-    if LGR.Width < 0 then LGR.Width := 0;
-    for I := 1 to LGR.ByteLen do
+    if not RowDisplayStep(PAnsiChar(LText), LLen, LPos, LStepB, LStepW) then
+      Break;
+    if LText[LPos + 1] = #9 then
+      LHasTab := True;
+    for I := 1 to LStepB do
       if LPos + I <= LLen then
-        AColMap[LPos + I] := LWidth + LGR.Width;
-    Inc(LPos, LGR.ByteLen);
-    Inc(LWidth, LGR.Width);
+        AColMap[LPos + I] := LWidth + LStepW;
+    Inc(LPos, LStepB);
+    Inc(LWidth, LStepW);
   end;
   LEnd := LWidth;
   if System.Length(AView.SelRuns) = 0 then
@@ -117,7 +160,7 @@ begin
       if LTokI >= System.Length(AView.Tokens) then
       begin
         if LByteCur < LLen then
-          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
+          WriteSeg(LByteCur, LLen, LCol, ABase);
         Break;
       end;
       LTokByteFrom := AView.Tokens[LTokI].ByteFrom;
@@ -131,14 +174,14 @@ begin
       if LTokFrom >= LEnd then
       begin
         if LByteCur < LLen then
-          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
+          WriteSeg(LByteCur, LLen, LCol, ABase);
         Break;
       end;
       if LTokFrom > LCol then
       begin
         LByteTo := LTokByteFrom;
         if LByteTo > LByteCur then
-          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, ABase);
+          WriteSeg(LByteCur, LByteTo, LCol, ABase);
         LCol := LTokFrom;
         LByteCur := LByteTo;
       end;
@@ -152,7 +195,7 @@ begin
         begin
           if AView.Tokens[LTokI].Kind = tkText then LStyle := ABase
           else begin LStyle := ABase; if Ord(AView.Tokens[LTokI].Kind) < System.Length(ASyntax) then LStyle.Fg := ASyntax[Ord(AView.Tokens[LTokI].Kind)]; end;
-          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LSegEndByte - LByteCur, MaxInt, LStyle);
+          WriteSeg(LByteCur, LSegEndByte, LCol, LStyle);
         end;
         LCol := LTokTo;
         LByteCur := LSegEndByte;
@@ -163,7 +206,7 @@ begin
         begin
           if AView.Tokens[LTokI].Kind = tkText then LStyle := ABase
           else begin LStyle := ABase; if Ord(AView.Tokens[LTokI].Kind) < System.Length(ASyntax) then LStyle.Fg := ASyntax[Ord(AView.Tokens[LTokI].Kind)]; end;
-          ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LSegEndByte - LByteCur, MaxInt, LStyle);
+          WriteSeg(LByteCur, LSegEndByte, LCol, LStyle);
         end;
         LCol := LTokTo;
         LByteCur := LSegEndByte;
@@ -181,7 +224,7 @@ begin
     begin
       LByteTo := ColToByte(LRun.ColFrom);
       if LByteTo > LByteCur then
-        ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, ABase);
+        WriteSeg(LByteCur, LByteTo, LCol, ABase);
       LCol := LRun.ColFrom;
       LByteCur := LByteTo;
       if LCol >= LEnd then Break;
@@ -190,14 +233,14 @@ begin
     if LColTo > LEnd then LColTo := LEnd;
     LByteTo := ColToByte(LColTo);
     if LByteTo > LByteCur then
-      ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LByteTo - LByteCur, MaxInt, RenderRowInvertStyle(ABase));
+      WriteSeg(LByteCur, LByteTo, LCol, RenderRowInvertStyle(ABase));
     LCol := LColTo;
     LByteCur := LByteTo;
     if LCol >= LEnd then Break;
   end;
   if LCol < LEnd then
     if LByteCur < LLen then
-      ABuf.SetStringP(ALeftX + LCol, ARow, PAnsiChar(@LText[LByteCur+1]), LLen - LByteCur, MaxInt, ABase);
+      WriteSeg(LByteCur, LLen, LCol, ABase);
 end;
 
 end.

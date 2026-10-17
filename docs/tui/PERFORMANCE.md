@@ -74,7 +74,7 @@
 
 > 阈来源：T10 2000µs = 实测394µs×5≈1970取整2000（PERFORMANCE§4.1 自适应，浮点µs取整防抖，bench-check按µs取整，gen-bench-thresholds校验余量≥1.20×）；手工阈关闸，生成器预警。
 > 口径统一（G16，零阈值改动）：执行真相 = `scripts/bench-check.sh` THR 表（5 轮最差×5，B115 `c5ef7a7`，有效 FAIL=THR×0.40 / WARN=THR×0.25）+ t18b ms 硬门（`bench_tui.lpr:96-103` 50/30/16ms）；K121 生成器（中位数×5）仅漂移预警，永不作为执行门；`ThemeValidate 1480` = B115 由 2000 按最差×5 收紧（`c5ef7a7`），与本表验收目标 2000µs/op 并存（验收目标是产品线，1480 是回归触发线）。
-> 项数谱系（M14-L4 冻结，零阈值变）：`bench_tui.lpr` 29 Adds = 基础 12 + B134 4 + t18b 3（=19）+ Layout 1 + Wave5a 4（=24）+ FH-G 5（=29）。
+> 项数谱系：`bench_tui.lpr` 32 Adds = 基础 12 + B134 4 + t18b 3（=19）+ Layout 1 + Wave5a 4（=24）+ FH-G 5（=29，M14-L4 冻结段零改）+ E-T5 Editor 3（=32，R29 追加：`tui.Editor.edit-apply/highlight-upgrade/undo-push`；阈值 K121 初值 ×5 转正，见 `scripts/bench-check.sh` E-T5 注）。
 > 备注：`provider.Fake.ChatCompletion.deltas` / `tui.DiffInto.multi-dirty10` / `tui.Buffer.SetString.single-cell` / `tui.Scrollback.viewport-10k` / `tui.AnsiParse.CSI-only` 已由 B134 补齐阈值（`scripts/bench-check.sh` 550/50/215/25000/35，见 §4.1b），不再是 no-threshold 探针。
 > grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
 > + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
@@ -218,6 +218,19 @@
   t18b 四门全 PASS；20 iters 行；机器指纹 core `297a6fd5`（main 在途，主仓 pin `8d8d9d96` 不变，取数口径见 §4.1b 基座注）+
   fpc 3.3.1 + 44 核 + 64GB + tmux 3.5a（证据 goal scratch `g26-bench-tui-80ms.log` + `g26-fingerprint.txt`）。
   完整 App 全链路 grok-build 端到端数：仍**`[未验证]`**（未达 5 轮，不列数字；方法见本节上）。
+- **E-T5 g6 回写（2026-10-17；编辑器三场景端到端 ×5 轮；编辑器进程链端，非完整 App 帧循环）**：
+  `e2e/pty_scene_latency.py`（R30 新增单源脚本；`make pty-latency`）实跑
+  `tests/tui/pty/editor-{open-first-paint,plan-undo,upgrade-save}.yaml` —— 同机 +
+  120×40 + 真 tmux 3.5a + dist 级二进制（`-MObjFPC -Sh -O2 -Xs -XX`，
+  `build/bin/editor_probe` sha256 `89e181ce…`）：注入（场景命令下发）→ 命中
+  （`capture-pane` 含全部断言，≈首帧稳定）差值为单轮延迟，5 轮中位数：
+  `editor-open-first-paint 51.96ms`（50.87–81.05）/ `editor-plan-undo 50.50ms`
+  （49.63–53.34）/ `editor-upgrade-save 51.56ms`（51.05–54.03）；机器指纹
+  core `d5743101c8`（w2a worktree）+ fpc 3.3.1 + 44 核 + 64GB + loadavg 15.59
+  （共享机）＋证据 `build/logs/r30-pty-latency.log`。完整 App 全链路六场景
+  （live 输入注入）与 grok-build 对端数：仍 **`[未验证]`**（六场景 yaml 为
+  断言式无输入序列，live 时序面归 `smoke_tui.py`；两侧同条件 harness 另刀，
+  未达 5 轮不列数字）。
 
 ## 5. 里程碑顺序（M13 切片）
 

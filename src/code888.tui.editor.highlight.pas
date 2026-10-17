@@ -1,21 +1,31 @@
 unit code888.tui.editor.highlight;
 
 {**
- * E-EDITOR E-T2 — 两阶段高亮装配：首屏同步行级 + 文档域异步升级。
+ * E-EDITOR2 E-T2 — 两阶段高亮装配：首屏同步行级 + 文档域异步升级。
  *
  * 借 grok-build `edit_highlight_worker` 成本模型（首屏 hunk-only 同步，
  * UI 线程永不全文件；off-thread 升级到末 hunk 行；超帽/读失败留首屏）与
- * codex 三帽（512KB / 10000 行 / 4KiB 行）+ 大 patch 跳高亮，经
- * nextpas.core 文档模型重写，不搬运：
+ * codex 高亮帽行口径（10000 行 / 4KiB 行；字节帽 R28 裁决并文件帽 1MiB，
+ * 每拍成本 O(SLICE) 有界，见 build/logs/r28-band-probe.log）+ 大 patch
+ * 跳高亮，经 nextpas.core 文档模型重写，不搬运：
  * 首屏 = 既有 `code888.tui.syntax.TokenizeLine`（语义保持）；
  * 升级 = core `TSyntaxDoc`（懒 token 化 + `Invalidate/NotifyInsert/
  * NotifyDelete`）+ `IHighlighter`（pascal/json/toml 现货）+ `TSyntaxView`
  * 视口渲染。无 core 现货语言（shell/diff/python/yaml/markdown）留首屏
  * 行级，不自写第二套 token 上色（缺口进反哺队列，见 E-T5）。
  *
- * 后台泵：合流队列（同 path latest-wins）+ tick 分片 `Pump`（`EnsureCleanTo`
- * 限 MaxLines 步进，帧预算内），走调用方既有 tick（`loop.services` 定时面），
- * 不新建线程池语义（core.thread 未在 tui 登记，线程化列反哺后继）。
+ * W2a 热路径（docs/remediation.md §T2 裁决 C）：本机**不持行文本**——行文本
+ * 唯一源是宿主（`TEditorFile.FSource`，内容真源 buffer 的镜像），本机只收
+ * `TGetLineFunc` 提供者，`TSyntaxDoc` 每次要行时直取宿主指针（零拷贝、零
+ * 行数组拷贝）。内容改动不再整篇重灌：宿主读 core `IInputEditor.EditSpan`
+ * 后调 `ApplySpan`，本单元按 core 私有 `TInputEditor.NotifySyntaxRange`
+ * （input_editor.pas:863-877）同形重述「删 Row+1 起 RemovedLines 行 + 插入
+ * InsertedLines 行 + 行数钉齐 + Invalidate(Row)」——改动行之后的行连同缓存
+ * 整体平移，缓存自洽；只有改动行到收敛前沿需要重算（见 D5b 分量）。
+ *
+ * 后台泵：合流队列（同 path latest-wins）+ tick 分片 `UpgradeToLine`（内部
+ * `EnsureCleanTo` 限 MaxLines 步进），走调用方既有 tick（`loop.services` 定时
+ * 面），不新建线程池语义（core.thread 未在 tui 登记，线程化列反哺后继）。
  * 五校验：job_id + path + theme + gen + lang 全等才应用升级，否则丢弃
  * （stale 保护；零 JobId 永不接受）。
  *
@@ -28,7 +38,7 @@ unit code888.tui.editor.highlight;
  * yaml 留首屏行级，core 侧 YAML 高亮器进反哺队列（bridge §6.10 DQ6）。
  *
  * 本单元为 feature 域装配（只依 core-base/view/feature：syntax 纯面 +
- * core tui widget.syntax），禁回指 session/装配顶。
+ * core tui widget.syntax/input_editor），禁回指 session/装配顶。
  *}
 
 {$mode objfpc}{$H+}
@@ -38,6 +48,7 @@ interface
 uses
   code888.version,
   code888.tui.syntax,
+  nextpas.core.tui.widget.input_editor,
   nextpas.core.tui.widget.syntax;
 
 type
@@ -62,8 +73,19 @@ const
 { 语言 → core 高亮器（pascal/json/toml 现货；其余 nil = 留首屏行级） }
 function EditorHighlighterFor(ALang: TLangId): IHighlighter;
 
-{ 双帽检查：字节 + 行数（超任一即回落首屏纯文本，不升级） }
-function HighlightCapsOk(AByteLen: Int64; ALineCount: Integer): Boolean;
+{ 双帽检查：字节 + **逻辑行数**（超任一即回落首屏纯文本，不升级）。
+  ALogicalLines 是 caps 判定口径，由 `EditorLogicalLineCount` 归一——传 caret
+  行数会把「以 LF 收尾的 10000 行文件」判成 10001 行而整篇不升级。 }
+function HighlightCapsOk(AByteLen: Int64; ALogicalLines: Integer): Boolean;
+
+{ caps 行数口径归一：caret 行数 → 逻辑行数（去掉尾部空行）。
+  caret 模型下行数 = 1 + #10 数，故以 LF 收尾的文件恒多一个空尾行（末行可落
+  笔，同主流编辑器）；空尾行不产生任何分词工作，不该吃行帽余量——去掉它才
+  等价于用户眼里的「这个文件有多少行」。 }
+function EditorLogicalLineCount(ARowCount: Integer; ALastRowEmpty: Boolean): Integer;
+
+{ 末行是否空（O(1)，只看尾字节）：caret 模型下「空文 ∨ 以 LF 收尾」即空尾行。 }
+function EditorSourceTailEmpty(const AText: string): Boolean;
 
 { 行帽检查：单行超 CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES 即该行不升级 }
 function HighlightLineCapsOk(AByteLen: Integer): Boolean;
@@ -79,27 +101,32 @@ function HighlightQueueTake(var Q: THighlightQueue; out AJob: THighlightJob): Bo
 { 队列初始化（记录值语义：Count 未初始化为垃圾，使用前必须 Init） }
 procedure HighlightQueueInit(var Q: THighlightQueue);
 
-{ 文档升级机：持有行 + core 文档，按需分词（调用方 tick 内分片 Pump） }
+{ 文档升级机：**不持行文本**，只持 core 文档 + 行提供者（宿主唯一内容源） }
 type
   TEditorHighlight = class
   private
-    FLines: array of string;
     FDoc: TSyntaxDoc;
     FHl: IHighlighter;
     FLang: TLangId;
-    procedure GetLine(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
   public
-    constructor Create(ALang: TLangId);
+    { AProvider 每次按行号取宿主指针（零拷贝）；ALineCount 必须 = 宿主行表长度
+      （caret 模型：行数 = 1 + #10 数，恒 ≥ 1，与 core `IInputEditor.LineCount`
+      同形）。ALineCount < 1 按 1 收（core 文档行表长度为 0 时取 token 越界）。 }
+    constructor Create(ALang: TLangId; AProvider: TGetLineFunc;
+      ALineCount: Integer);
     destructor Destroy; override;
-    { 行装载（全文；超帽文件调用方不建本机，直接回落，见 CapsOk） }
-    procedure SetLines(const ALines: array of string);
+    { 文档域行数（恒 = 宿主行表长度的镜像；差分腿据此判同步） }
     function LineCount: Integer;
-    { 首屏：同步行级 token（与 render 既有消费同语义） }
-    function FirstPaintTokens(AIndex: Integer): TTuiTokenArray;
-    { 升级：确保分词到 AToLine（EnsureCleanTo 步进；返回实际 clean 行数） }
+    { 升级：确保分词到 AToLine（`EnsureCleanTo` 步进；MaxLines 内置限步），
+      返回**真实干净前缀行数**（core `CleanLineCount`：不触发分词、不说谎）。
+      调用方按 `返回值 - 1` 推进前沿即一次跳满。 }
     function UpgradeToLine(AToLine: Integer): Integer;
     { 升级 token（core 文档面；ADst 复用调用方缓冲，超 MaxTokens 截断计数） }
     function UpgradeTokens(AIndex: Integer; ADst: PToken; AMaxTokens: Integer): Integer;
+    { 增量失效（唯一内容改动入口）：坐标 = core 改动前跨度，ANewLineCount =
+      改动后宿主行表长度。语义 = core `TInputEditor.NotifySyntaxRange`
+      （input_editor.pas:863-877）同形重述——单一语义源在 core，本处不另立。 }
+    procedure ApplySpan(const ASpan: TEditorEditSpan; ANewLineCount: Integer);
     function HasDocUpgrade: Boolean;
     function Lang: TLangId;
   end;
@@ -126,10 +153,27 @@ begin
   end;
 end;
 
-function HighlightCapsOk(AByteLen: Int64; ALineCount: Integer): Boolean;
+function HighlightCapsOk(AByteLen: Int64; ALogicalLines: Integer): Boolean;
 begin
   Result := (AByteLen <= CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES) and
-    (ALineCount <= CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES);
+    (ALogicalLines <= CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES);
+end;
+
+function EditorLogicalLineCount(ARowCount: Integer; ALastRowEmpty: Boolean): Integer;
+begin
+  Result := ARowCount;
+  if ALastRowEmpty then
+    Dec(Result);
+  if Result < 0 then
+    Result := 0;
+end;
+
+function EditorSourceTailEmpty(const AText: string): Boolean;
+var
+  LLen: Integer;
+begin
+  LLen := System.Length(AText);
+  Result := (LLen = 0) or (AText[LLen] = #10);
 end;
 
 function HighlightLineCapsOk(AByteLen: Integer): Boolean;
@@ -192,16 +236,18 @@ begin
   Result := True;
 end;
 
-constructor TEditorHighlight.Create(ALang: TLangId);
+constructor TEditorHighlight.Create(ALang: TLangId; AProvider: TGetLineFunc;
+  ALineCount: Integer);
 begin
   inherited Create;
   FLang := ALang;
-  FLines := nil;
   FHl := EditorHighlighterFor(ALang);
-  if FHl <> nil then
-    FDoc := TSyntaxDoc.Create(FHl, 0, @GetLine)
-  else
-    FDoc := nil;
+  FDoc := nil;
+  if FHl = nil then
+    Exit;                                { 无现货高亮器：不建文档域（留首屏行级） }
+  if ALineCount < 1 then
+    ALineCount := 1;                     { caret 模型恒 ≥ 1；0 行文档取 token 越界 }
+  FDoc := TSyntaxDoc.Create(FHl, ALineCount, AProvider);
 end;
 
 destructor TEditorHighlight.Destroy;
@@ -210,68 +256,20 @@ begin
   inherited Destroy;
 end;
 
-procedure TEditorHighlight.GetLine(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
-begin
-  if (LineIndex >= 0) and (LineIndex < System.Length(FLines)) then
-  begin
-    if System.Length(FLines[LineIndex]) > 0 then
-      P := @FLines[LineIndex][1]
-    else
-      P := nil;
-    Len := System.Length(FLines[LineIndex]);
-  end
-  else
-  begin
-    P := nil;
-    Len := 0;
-  end;
-end;
-
-procedure TEditorHighlight.SetLines(const ALines: array of string);
-var
-  I: Integer;
-begin
-  SetLength(FLines, System.Length(ALines));
-  for I := 0 to High(ALines) do
-    FLines[I] := ALines[I];
-  if FDoc <> nil then
-  begin
-    FDoc.SetLineCount(System.Length(FLines));
-    FDoc.Invalidate(0);
-  end;
-end;
-
 function TEditorHighlight.LineCount: Integer;
 begin
-  Result := System.Length(FLines);
-end;
-
-function TEditorHighlight.FirstPaintTokens(AIndex: Integer): TTuiTokenArray;
-begin
-  if (AIndex >= 0) and (AIndex < System.Length(FLines)) then
-    Result := TokenizeLine(FLines[AIndex], FLang)
+  if FDoc = nil then
+    Result := 0
   else
-    Result := nil;
+    Result := FDoc.LineCount;
 end;
 
 function TEditorHighlight.UpgradeToLine(AToLine: Integer): Integer;
-var
-  LT: PToken;
-  LC: Integer;
-  I: Integer;
 begin
-  Result := 0;
   if FDoc = nil then
-    Exit;
-  FDoc.EnsureCleanTo(AToLine);
-  { 实际 clean 行数：逐行取 token，首个缺席即停（EnsureCleanTo 语义内） }
-  for I := 0 to AToLine do
-  begin
-    if I >= FDoc.LineCount then
-      Break;
-    FDoc.GetTokens(I, LT, LC);
-    Inc(Result);
-  end;
+    Exit(0);
+  FDoc.EnsureCleanTo(AToLine);           { 内置 MaxLines 限步：单拍不长占帧 }
+  Result := FDoc.CleanLineCount;         { 真实干净前缀（旧式按目标行数估值会说谎） }
 end;
 
 function TEditorHighlight.UpgradeTokens(AIndex: Integer; ADst: PToken;
@@ -292,6 +290,39 @@ begin
   for I := 0 to LC - 1 do
     ADst[I] := LT[I];
   Result := LC;
+end;
+
+procedure TEditorHighlight.ApplySpan(const ASpan: TEditorEditSpan;
+  ANewLineCount: Integer);
+var
+  LDoc, LRow, LRemoved, LInserted: Integer;
+begin
+  if FDoc = nil then
+    Exit;
+  { core `TInputEditor.NotifySyntaxRange` 同形重述（单一语义源在 core）：
+    改动行自身重算，其后 RemovedLines 行整行消失、插入段里 InsertedLines 行
+    整行是新的——文档用「删 Row+1 起 RemovedLines 行 + 在 Row+1 插
+    InsertedLines 行」表达，Row 之后的尾巴行连同缓存整体平移。两处钳制定位
+    为契约防御（跨度按定义落在 [0, 行数) 与行内）。 }
+  LDoc := FDoc.LineCount;
+  LRow := ASpan.Row;
+  if LRow >= LDoc then
+    LRow := LDoc - 1;
+  if LRow < 0 then
+    LRow := 0;
+  LRemoved := ASpan.RemovedLines;
+  if LRemoved > LDoc - LRow - 1 then
+    LRemoved := LDoc - LRow - 1;
+  LInserted := ASpan.InsertedLines;
+  if LRemoved > 0 then
+    FDoc.NotifyDelete(LRow + 1, LRemoved);
+  if LInserted > 0 then
+    FDoc.NotifyInsert(LRow + 1, LInserted);
+  if FDoc.LineCount <> ANewLineCount then
+    FDoc.SetLineCount(ANewLineCount);    { 行数钉齐（宿主行表为唯一权威） }
+  if LRow > ANewLineCount then
+    LRow := ANewLineCount;
+  FDoc.Invalidate(LRow);
 end;
 
 function TEditorHighlight.HasDocUpgrade: Boolean;

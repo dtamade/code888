@@ -64,6 +64,9 @@ function LangName(ALang: TLangId): string;
 
 implementation
 
+uses
+  nextpas.core.text.conv;
+
 function LangName(ALang: TLangId): string;
 begin
   case ALang of
@@ -92,7 +95,10 @@ begin
   LTrim := System.Copy(LTrim, I, 60);
   if System.Copy(LTrim, 1, 3) <> '```' then
     Exit;
-  L := System.LowerCase(System.Copy(LTrim, 4, 40));
+  { 本单元三处折叠均走 core.text.conv：ASCII-only、locale 无关（非 ASCII
+    字节原样保留，围栏标签/工具名/文件名可含任意字节）——与旧 RTL 逐字节
+    一致，256 单字节 + 65536 字节对零差分见 probes/t7_system_fold_probe.lpr }
+  L := LowerCase(System.Copy(LTrim, 4, 40));
   I := 1;
   while (I <= System.Length(L)) and (L[I] <> ' ') do
     Inc(I);
@@ -121,8 +127,8 @@ var
   LT: string;
 begin
   Result := lgNone;
-  LT := System.LowerCase(AToolName);
-  LF := System.LowerCase(AFileName);
+  LT := LowerCase(AToolName);
+  LF := LowerCase(AFileName);
   if LT = 'bash' then
     Exit(lgShell);
   if (LT = 'read') or (LT = 'write') or (LT = 'edit') then

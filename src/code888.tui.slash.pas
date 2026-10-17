@@ -81,6 +81,7 @@ function SlashLookup(const AReg: TSlashRegistry;
 implementation
 
 uses
+  nextpas.core.text.conv,
   nextpas.core.text.width;
 
 { 截断口径单源（L3）：显示列收敛，中文不断半（与 session.view.geom ClipToWidth 同口径）。 }
@@ -145,8 +146,11 @@ var
   LHC: Integer;
 begin
   Result := False;
-  LFilter := System.LowerCase(AFilter);
-  LName := System.LowerCase(AName);
+  { 折叠经 core.text.conv（ASCII-only、locale 无关）：命令名恒 ASCII，用户
+    filter 可含非 ASCII——该字节原样保留，命中判定逐字节确定（旧 RTL 同口径，
+    实测零差分见 probes/t7_system_fold_probe.lpr） }
+  LFilter := LowerCase(AFilter);
+  LName := LowerCase(AName);
   { 去 / 前缀参与匹配（/ 本身不算命中） }
   if (System.Length(LName) > 0) and (LName[1] = '/') then
     System.Delete(LName, 1, 1);

@@ -2,7 +2,9 @@ unit code888.tui.scrollback.layout;
 
 {**
  * Scrollback 布局门面（物理拆分 §2）：wrap/行前缀/总数 + 增量维护
- * 单一职责：宽度度量与定位；无 mermaid/折叠/选区耦合。
+ * 单一职责：宽度度量与定位；无 mermaid/折叠/选区语义耦合。
+ * R27：宽度步进唯一来源 code888.tui.selection.RowDisplayStep
+ *（tab=CODE888_TUI_TAB_WIDTH 列；wrap 切片与渲染同口径）。
  * 性能：K114 前缀二分 O(log n)，增量 ShiftOffsets O(n-offset) 复用。
  *}
 
@@ -50,9 +52,8 @@ procedure ScrollbackClipRange(ATotal, AViewH: Integer; AFirst: Int64;
 implementation
 
 uses
-  nextpas.core.text.grapheme,
-  nextpas.core.text.width,
-  code888.version;
+  code888.version,
+  code888.tui.selection;
 
 const
   kDefaultWrapWidth = CODE888_SCROLL_WRAP_DEFAULT;
@@ -108,8 +109,7 @@ end;
 function SliceByWidth(const AStr: PAnsiChar; ALen: Integer;
   AStart: Integer; AWidth: Integer): Integer;
 var
-  LCol, LI: Integer;
-  LGR: TGraphemeResult;
+  LCol, LI, LStepB, LStepW: Integer;
 begin
   Result := 0;
   if AStart >= ALen then
@@ -118,16 +118,17 @@ begin
   LI := AStart;
   while LI < ALen do
   begin
-    LGR := GraphemeNext(PByte(AStr) + LI, ALen - LI);
-    if (LGR.ByteLen <= 0) or (LGR.ByteLen > ALen - LI) then
+    { R27：与渲染/选区投影同一步进（tab=4 列）——此前裸 GraphemeNext
+      把 #9 按控制符 0 宽算，wrap 与渲染列口径不一致。 }
+    if not RowDisplayStep(AStr, ALen, LI, LStepB, LStepW) then
     begin
       Inc(LI);
       Continue;
     end;
-    if (LCol > 0) and (LCol + LGR.Width > AWidth) then
+    if (LCol > 0) and (LCol + LStepW > AWidth) then
       Break;
-    Inc(LCol, LGR.Width);
-    Inc(LI, LGR.ByteLen);
+    Inc(LCol, LStepW);
+    Inc(LI, LStepB);
     Result := LI - AStart;
   end;
 end;

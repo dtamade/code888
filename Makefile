@@ -249,6 +249,9 @@ $(BIN_DIR)/test_scrollback: tests/tui/test_scrollback.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_scrollback $(BIN_DIR)/test_scrollback tests/tui/test_scrollback.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 $(BIN_DIR)/test_render: tests/tui/test_render.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_render $(BIN_DIR)/test_render tests/tui/test_render.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+# R27：test_selection 独立规则（此前仅内联于 test_layout 配方，无法单独构建）。
+$(BIN_DIR)/test_selection: tests/tui/test_selection.lpr $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh test_selection $(BIN_DIR)/test_selection tests/tui/test_selection.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 $(BIN_DIR)/test_layout: tests/tui/test_layout.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_layout $(BIN_DIR)/test_layout tests/tui/test_layout.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
@@ -608,7 +611,7 @@ check-tui-pixels:
 check-tui-resize:
 	sh scripts/check-tui-resize.sh
 
-# K15 — PTY 场景库（G26 起 45 场景：tmux 后端 42 跑 + pty-smoke 3 索引；量测 ~60s）
+# K15 — PTY 场景库（59 场景：tmux 后端 56 跑 + pty-smoke 3 索引；量测 ~60s）
 # FH-D2-①：fork/cross 双 yaml 由真探针二进制驱动（先编后跑；探针退出码非零即红）。
 check-tui-pty: layout-rect-probe fork-picker-probe editor-probe
 	sh scripts/run-pty-scenes.sh
@@ -626,25 +629,31 @@ fork-picker-probe: dirs check-core
 	sh scripts/compile-pas.sh fork_picker_probe $(BIN_DIR)/fork_picker_probe tests/tui/fork_picker_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
 # E-EDITOR editor_probe: headless shipped-code probe (open gate + first paint +
-# doc upgrade + plan edit + undo + dirty + save temp copy + re-read verify).
+# doc upgrade + core undo/redo + dirty + save temp copy + re-read verify).
 # PTY scenes editor-*.yaml drive this binary on the committed fixture and
 # assert its computed summary line (FH-D2-① fork-picker-probe 同形).
 editor-probe: dirs check-core
 	sh scripts/compile-pas.sh editor_probe $(BIN_DIR)/editor_probe $(PROG_DIR)/editor_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
-# E-EDITOR2 W2a 热路径基线探针（两档规模 2k/10k：逐键 apply/帧/排空 + 分量归因；
-# `--report` 只报不红。口径/断言见 probes/w2a_hotpath_probe.lpr 头注）
+# E-EDITOR2 W2a 热路径探针（三档规模 2k/10k/1MiB 宽行：逐键 apply/帧/排空 +
+# 分量归因；`--report` 只报不红。口径/断言见 probes/w2a_hotpath_probe.lpr 头注）。
+# -Fu$(ROOT)/tests/tui：装配腿复用 TFakeRuntimePort（tests/tui/tuitest.fakeport），
+# 同 bench-turn-bin 引 SERVER_TEST_DIR 的做法。
 w2a-hotpath-probe: dirs check-core
-	sh scripts/compile-pas.sh w2a_hotpath_probe $(BIN_DIR)/w2a_hotpath_probe probes/w2a_hotpath_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh w2a_hotpath_probe $(BIN_DIR)/w2a_hotpath_probe probes/w2a_hotpath_probe.lpr $(FPC_FLAGS) -Fu$(ROOT)/tests/tui -- $(CODE888_SRC_ALL)
 
 # K6.10 顺序抖动探针（FULL 门红腿取证：秒边界跨越 vs 并列不保序；只报不红，
 # 结论看 SUMMARY/CONTINGENCY/VERDICT 行。口径见 probes/k610_order_probe.lpr 头注）
 k610-order-probe: dirs check-core
 	sh scripts/compile-pas.sh k610_order_probe $(BIN_DIR)/k610_order_probe probes/k610_order_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
-# G26 — PTY 快照逐字节比对（45 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
+# G26 — PTY 快照逐字节比对（56 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
 	sh scripts/check-tui-snapshots.sh
+
+# E-T5 g6 — PTY 场景端到端延迟量测（PERFORMANCE §4.4 回写取证；缺省编辑器三场景 ×5 轮；量测 ~30s）
+pty-latency:
+	python3 e2e/pty_scene_latency.py
 
 # K121 — 阈自适应生成器（80ms 中位数×5；量测 ~45s）
 gen-bench-thresholds: bench-tui

@@ -22,7 +22,6 @@ uses
   nextpas.core.tui.color,
   nextpas.core.tui.style,
   nextpas.core.text.conv,
-  nextpas.core.text.grapheme,
   code888.version,
   code888.tui.scrollback.types,
   code888.tui.scrollback.model,
@@ -270,7 +269,8 @@ type
       SettleTrackedBlock = 结算当前跟踪图片块（原 SettlePlace 嵌套过程上移）；
       CollectImageRow = 块边界登记（首行/块切换登记 + 末行更新）；
       PaintImageRow = 图片行占位文本化 + 解码 + 边界登记装配；
-      PaintContentRow = 缓存键比较 + tokenize + WriteRow + 回填；
+      PaintContentRow = 行缓存判据 + 哈希取值 + tokenize + WriteRow + 回填
+      （E-EDITOR2 T7/P7 双键合一：行绘制唯一实现，DoRender 单调用点）；
       PlaceImages = 循环末统一放置（居中 + ▀ 直写 + 标脏）。 }
     procedure DecodeHalfCached(ABlockIdx: Integer; const AImg: TScrollbackImage);
     procedure SettleTrackedBlock(var AImgBlock, AImgTop, AImgLastRow,
@@ -289,11 +289,10 @@ type
       var APlaces: TImagePlaceArray; var APlaceCount: Integer);
     procedure PaintContentRow(AIdx, ADstRow: Integer; ARow0: Int64;
       var AView: array of TScrollbackViewLine; AKind: TScrollbackKind;
-      AChromeDim, ACurrHalf: Boolean; ASelHash: QWord;
+      AChromeDim, ACurrHalf: Boolean;
       ABuf: TBuffer; const ATheme: TRenderTheme;
       AModel: TScrollbackModel;
-      const AFold: TScrollbackFoldOptions; ALeftX: Integer;
-      var AEvals: Integer);
+      const AFold: TScrollbackFoldOptions; ALeftX: Integer);
     procedure PlaceImages(ABuf: TBuffer;
       var APlaces: TImagePlaceArray; APlaceCount: Integer;
       ALeftX, AColW: Integer);
@@ -487,23 +486,8 @@ begin
   Result := Fnv1a64Update(Result, @N, SizeOf(N));
 end;
 
-{ 行内列数（宽字符感知；选区区间转字节切片用） }
-function ColumnCountOf(const AText: string): Integer;
-var
-  LPos: Integer;
-  LGR: TGraphemeResult;
-begin
-  Result := 0;
-  LPos := 0;
-  while LPos < System.Length(AText) do
-  begin
-    LGR := GraphemeNext(PByte(AText) + LPos, System.Length(AText) - LPos);
-    if LGR.ByteLen <= 0 then
-      Break;
-    Inc(LPos, LGR.ByteLen);
-    Inc(Result, LGR.Width);
-  end;
-end;
+{ R27：原 ColumnCountOf（宽字符列数）已删——零调用点，且 tab 盲区会形成
+  第二宽度口径；显示宽度单源走 selection.RowDisplayCol / RowDisplayStep。 }
 
 { T2 反色单源：唯一实现 render.row.RenderRowInvertStyle（见接口注）。 }
 
@@ -770,27 +754,36 @@ begin
     ACurrBand0, AImagePixels, AModel, APlaces, APlaceCount);
 end;
 
+{ E-EDITOR2 T7/P7 双键合一：DoRender 行循环的逐行判据（缓存键比较/回填）、
+  选区哈希取值（每行恰一次）、tokenize、绘制全部折叠在本实现内；
+  DoRender 只做每帧编排，单调用点（check-duplication 规则 21 守护）。 }
 procedure TScrollbackRenderer.PaintContentRow(AIdx, ADstRow: Integer;
   ARow0: Int64;
   var AView: array of TScrollbackViewLine; AKind: TScrollbackKind;
-  AChromeDim, ACurrHalf: Boolean; ASelHash: QWord;
+  AChromeDim, ACurrHalf: Boolean;
   ABuf: TBuffer; const ATheme: TRenderTheme;
   AModel: TScrollbackModel;
-  const AFold: TScrollbackFoldOptions; ALeftX: Integer;
-  var AEvals: Integer);
+  const AFold: TScrollbackFoldOptions; ALeftX: Integer);
 var
   LSame: Boolean;
   LStyle: TStyle;
+  LSelHash: QWord;
 begin
+  { t04：选区哈希每行每帧恰一次（比较与回填复用 LSelHash；栈上 QWord，
+    零堆分配）；RowTextEquals 仅候选命中路径（前置键全等才触达，短路求值）。 }
+  LSelHash := SelRunsHash(AView[AIdx].SelRuns);
   LSame := (ARow0 = FRow0) and (AIdx < FCacheCount);
   if LSame then
     LSame := (FCacheText[AIdx] = AView[AIdx].Text);
   if LSame then
     LSame := (FCacheKind[AIdx] = AKind);
   if LSame then
-    LSame := (FCacheSelHash[AIdx] = ASelHash);
+    LSame := (FCacheSelHash[AIdx] = LSelHash);
   if LSame then
     LSame := (FCacheDim[AIdx] = AChromeDim);
+  { 刀 55：半块像素行豁免文本回读——buffer 真值是 ▀ 色块而非占位空格，
+    文本比较恒假 → 每帧假阳性 SetString（先写空格再被 cells 覆盖）。
+    缓存字段相等即视为稳定，cells 由循环末每帧重画 }
   if LSame and (not ACurrHalf) then
     LSame := RowTextEquals(ABuf, ADstRow, AView[AIdx].Text, ALeftX);
   if not LSame then
@@ -798,6 +791,7 @@ begin
     LStyle := StyleForKind(ATheme, AKind);
     LStyle := StyleForHint(ATheme, LStyle, HintOf(AView[AIdx], FlowFor(AModel,
       AView[AIdx].BlockIndex)));
+    { D2：旧窗边框弱化（与 D5 摘要同色系 Soft，层级语言统一） }
     if AChromeDim then
       LStyle := ATheme.ToolResult;
     if AView[AIdx].Lang <> lgNone then
@@ -814,7 +808,7 @@ begin
     if AIdx < System.Length(FCacheKind) then
       FCacheKind[AIdx] := AKind;
     if AIdx < System.Length(FCacheSelHash) then
-      FCacheSelHash[AIdx] := ASelHash;
+      FCacheSelHash[AIdx] := LSelHash;
     if AIdx < System.Length(FCacheDim) then
       FCacheDim[AIdx] := AChromeDim;
   end;
@@ -1217,8 +1211,6 @@ var
   LView: array of TScrollbackViewLine;
   LCount, I: Integer;
   LKind: TScrollbackKind;
-  LStyle: TStyle;
-  LSame: Boolean;
   LChromeDim: Boolean;             { D2：本行边框弱化（末窗翻转感知） }
   LSticky: TScrollbackViewLine;
   LDstRow: Integer;
@@ -1235,9 +1227,8 @@ var
   LCurrBand0: Integer;
   { 当前行所在图片块处于半块像素态（buffer 真值 = ▀ 非占位空格） }
   LCurrHalf: Boolean;
-  { t04：行选区哈希单点复用（每行每帧≤1次求值；栈上 QWord，零堆分配；
-    比较与回填共用同一值，命中/未命中路径均单次） }
-  LSelHash: QWord;
+  { t04：行选区哈希取值计数（每行恰一次，取值在 PaintContentRow 内单点；
+    末尾投影 FLastHashEvals，门测断言用） }
   LEvals: Integer;
   { SESSION-TREE：主列绘制域（AColWidth=0 回落整 buffer 宽） }
   LColW: Integer;
@@ -1347,9 +1338,6 @@ begin
         LImgBlock := -1;
       end;
     end;
-    { 刀 55：半块像素行豁免 RowTextEquals——buffer 真值是 ▀ 色块而非
-      占位空格，文本比较恒假 → 每帧假阳性 SetString（先写空格再被
-      cells 覆盖）。缓存字段相等即视为稳定，cells 由循环末每帧重画 }
     { D2：边框弱化位进缓存键（文本/kind/选区全同但末窗翻转 → 重画） }
     LChromeDim := (LView[I].LogicalLine = kChromeLogicalLine);
     if LChromeDim then
@@ -1359,48 +1347,11 @@ begin
         { G11：索引查询 O(1)（与旧逐行扫逐项一致，门测锁定）。 }
         LChromeDim := ChromeDimmedIndexed(AFold.TreeSpans,
           ViewportSpanLookup(LSpanIndex, LView[I].BlockIndex));
-    { t04：选区哈希每行每帧恰一次（比较与回填复用 LSelHash）；
-      RowTextEquals 仅候选命中路径（前置键全等才触达，短路求值），
-      半块行豁免文本比较（cells 直写路径）。 }
-    LSelHash := SelRunsHash(LView[I].SelRuns);
+    { E-EDITOR2 T7/P7 双键合一：逐行判据 + 选区哈希取值 + tokenize + 绘制 +
+      回填全部走 PaintContentRow 单源（单调用点；check-duplication 规则 21 守护）。 }
+    PaintContentRow(I, LDstRow, ARow0, LView, LKind, LChromeDim, LCurrHalf,
+      ABuf, ATheme, AModel, AFold, ALeftX);
     Inc(LEvals);
-    LSame := (ARow0 = FRow0) and (I < FCacheCount);
-    if LSame then
-      LSame := (FCacheText[I] = LView[I].Text);
-    if LSame then
-      LSame := (FCacheKind[I] = LKind);
-    if LSame then
-      LSame := (FCacheSelHash[I] = LSelHash);
-    if LSame then
-      LSame := (FCacheDim[I] = LChromeDim);
-    if LSame and (not LCurrHalf) then
-      LSame := RowTextEquals(ABuf, LDstRow, LView[I].Text, ALeftX);
-    if not LSame then
-    begin
-      LStyle := StyleForKind(ATheme, LKind);
-      LStyle := StyleForHint(ATheme, LStyle, HintOf(LView[I], FlowFor(AModel,
-        LView[I].BlockIndex)));
-      { D2：旧窗边框弱化（与 D5 摘要同色系 Soft，层级语言统一） }
-      if LChromeDim then
-        LStyle := ATheme.ToolResult;
-      if LView[I].Lang <> lgNone then
-        { G11：行 tokenize 结果随行流缓存（未命中才调 TokenizeLine）。 }
-        LView[I].Tokens := TokensCached(AModel.Generation,
-          LView[I].BlockIndex, LView[I].LogicalLine, LView[I].SegIdx,
-          LView[I].Lang, LView[I].Text)
-      else
-        SetLength(LView[I].Tokens, 0);
-      WriteRow(ABuf, LDstRow, LView[I], LStyle, ATheme.SyntaxPalette,
-        ALeftX);
-      if I < System.Length(FCacheText) then
-        FCacheText[I] := LView[I].Text;
-      if I < System.Length(FCacheKind) then
-        FCacheKind[I] := LKind;
-      if I < System.Length(FCacheSelHash) then
-        FCacheSelHash[I] := LSelHash;
-      if I < System.Length(FCacheDim) then
-        FCacheDim[I] := LChromeDim;
-    end;
   end;
   { 视口变矮：清掉多出的旧槽位行 }
   if ARow0 = FRow0 then

@@ -14,6 +14,11 @@ unit code888.tui.selection;
  * 复制粘合：调用方取 SelText 后走 core TClipboard（已存在，无需反哺）。
  * 列→字节偏移（BytePosForCol）为 core ColWidthUpTo 的二分逆映射，
  * 反哺候选（core 暂缺）。
+ *
+ * R27 显示宽度步进单源：RowDisplayStep/RowDisplayCol（tab 显示宽 =
+ * CODE888_TUI_TAB_WIDTH，见 version.pas）。本单元三件映射 + render.row
+ * 列映射 + scrollback 切片/选区 run 共用此步进，禁第二套宽度口径
+ * （裸 GraphemeNext 会把 #9 记 0 列，与渲染面 4 列分家）。
  *}
 
 {$mode objfpc}{$H+}
@@ -22,6 +27,7 @@ unit code888.tui.selection;
 interface
 
 uses
+  code888.version,
   nextpas.core.tui.base;
 
 type
@@ -86,6 +92,17 @@ function ColForBytePos(const S: AnsiString; ABytePos: Integer): Integer;
   取整（选区起点不该含它）。ACol ≤ 0 → 0。 }
 function BytePosAfterCol(const S: AnsiString; ACol: Integer): Integer;
 
+{ 显示宽度步进单源（R27）：AStr 中 0 基字节 APos 处单位的字节长与显示列宽。
+  #9 = 1 字节、CODE888_TUI_TAB_WIDTH 列；其余走 core 字素宽度模型
+  （含宽字符 2 列、零宽合成）。APos 越界返回 False。所有字节↔列换算
+  （本单元三件 + 渲染列映射 + scrollback 切片/选区 run）必须经此。 }
+function RowDisplayStep(AStr: PAnsiChar; ALen, APos: Integer;
+  out ABytes, AWidth: Integer): Boolean;
+
+{ 字节偏移 → 显示列（RowDisplayStep 累加）。AByte 按 [0, len] 夹紧；
+  落字素内部时向上取整到该字素末端列（调用方应传字素边界）。 }
+function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
+
 implementation
 
 uses
@@ -141,35 +158,78 @@ begin
   Result := True;
 end;
 
+function RowDisplayStep(AStr: PAnsiChar; ALen, APos: Integer;
+  out ABytes, AWidth: Integer): Boolean;
+var
+  LGR: TGraphemeResult;
+begin
+  ABytes := 0;
+  AWidth := 0;
+  if (APos < 0) or (APos >= ALen) then
+    Exit(False);
+  if AStr[APos] = #9 then
+  begin
+    ABytes := 1;                         { tab：1 字节、CODE888_TUI_TAB_WIDTH 列 }
+    AWidth := CODE888_TUI_TAB_WIDTH;
+    Exit(True);
+  end;
+  LGR := GraphemeNext(PByte(AStr) + APos, SizeUInt(ALen - APos));
+  ABytes := LGR.ByteLen;
+  if ABytes <= 0 then
+    ABytes := 1;
+  AWidth := LGR.Width;
+  if AWidth < 0 then
+    AWidth := 0;
+  Result := True;
+end;
+
+function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
+var
+  LLen, LPos, LStepB, LStepW: Integer;
+begin
+  LLen := System.Length(AText);
+  if AByte < 0 then
+    AByte := 0
+  else if AByte > LLen then
+    AByte := LLen;
+  Result := 0;
+  LPos := 0;
+  while LPos < AByte do
+  begin
+    if not RowDisplayStep(PAnsiChar(AText), LLen, LPos, LStepB, LStepW) then
+      Break;
+    Inc(LPos, LStepB);
+    Inc(Result, LStepW);
+  end;
+end;
+
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;
 var
-  LPos, LWidth, LLen: Integer;
-  LGR: TGraphemeResult;
+  LPos, LWidth, LLen, LStepB, LStepW: Integer;
 begin
   Result := 0;
   if (ACol <= 0) or (System.Length(S) = 0) then
     Exit;
-  { 单遍线性：逐 grapheme 累宽，宽超限即停（与二分语义等价，结果恒落 grapheme 边界） }
+  { 单遍线性：逐显示步进累宽，宽超限即停（与二分语义等价，结果恒落 grapheme 边界；
+    tab 记 CODE888_TUI_TAB_WIDTH 列——R27 单源，与渲染列映射同口径） }
   LLen := System.Length(S);
   LPos := 0;
   LWidth := 0;
   while LPos < LLen do
   begin
-    LGR := GraphemeNext(PByte(S) + LPos, LLen - LPos);
-    if LGR.ByteLen <= 0 then
+    if not RowDisplayStep(PAnsiChar(S), LLen, LPos, LStepB, LStepW) then
       Break;
-    if LWidth + LGR.Width > ACol then
+    if LWidth + LStepW > ACol then
       Break;
-    Inc(LPos, LGR.ByteLen);
-    Inc(LWidth, LGR.Width);
+    Inc(LPos, LStepB);
+    Inc(LWidth, LStepW);
   end;
   Result := LPos;
 end;
 
 function ColForBytePos(const S: AnsiString; ABytePos: Integer): Integer;
 var
-  LPos, LLen: Integer;
-  LGR: TGraphemeResult;
+  LPos, LLen, LStepB, LStepW: Integer;
 begin
   Result := 0;
   if (ABytePos <= 0) or (System.Length(S) = 0) then
@@ -184,20 +244,18 @@ begin
     grapheme there, so a wide character is selected whole」。 }
   while LPos < ABytePos do
   begin
-    LGR := GraphemeNext(PByte(S) + LPos, LLen - LPos);
-    if LGR.ByteLen <= 0 then
+    if not RowDisplayStep(PAnsiChar(S), LLen, LPos, LStepB, LStepW) then
       Break;
-    if LPos + LGR.ByteLen > ABytePos then
+    if LPos + LStepB > ABytePos then
       Break;
-    Inc(LPos, LGR.ByteLen);
-    Inc(Result, LGR.Width);
+    Inc(LPos, LStepB);
+    Inc(Result, LStepW);
   end;
 end;
 
 function BytePosAfterCol(const S: AnsiString; ACol: Integer): Integer;
 var
-  LPos, LWidth, LLen: Integer;
-  LGR: TGraphemeResult;
+  LPos, LWidth, LLen, LStepB, LStepW: Integer;
 begin
   Result := 0;
   if (ACol <= 0) or (System.Length(S) = 0) then
@@ -207,19 +265,18 @@ begin
   LWidth := 0;
   while LPos < LLen do
   begin
-    LGR := GraphemeNext(PByte(S) + LPos, LLen - LPos);
-    if LGR.ByteLen <= 0 then
+    if not RowDisplayStep(PAnsiChar(S), LLen, LPos, LStepB, LStepW) then
       Break;
-    if LWidth + LGR.Width > ACol then
+    if LWidth + LStepW > ACol then
     begin
-      { 切点落在这个字符内部（LWidth < ACol 说明还有剩余列没走完，不是干净
-        边界）：向上取整到字符末尾。LWidth = ACol 则是正好停在边界，不进这支。 }
+      { 切点落在这个单位内部（LWidth < ACol 说明还有剩余列没走完，不是干净
+        边界）：向上取整到单位末尾。LWidth = ACol 则是正好停在边界，不进这支。 }
       if LWidth < ACol then
-        Inc(LPos, LGR.ByteLen);
+        Inc(LPos, LStepB);
       Break;
     end;
-    Inc(LPos, LGR.ByteLen);
-    Inc(LWidth, LGR.Width);
+    Inc(LPos, LStepB);
+    Inc(LWidth, LStepW);
   end;
   Result := LPos;
 end;

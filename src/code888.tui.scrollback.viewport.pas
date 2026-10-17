@@ -46,23 +46,24 @@ function ChromeBottomText(AWidth: Integer): string;
 function ChromeRowsAbove(const ALines: array of TScrollbackViewLine;
   ACount, ARow: Integer): Integer;
 
-{ G23 display 收敛（锚 grok ScrollbackDisplayConfig 对等四项；其余 grok
+{ G23 display 收敛（锚 grok ScrollbackDisplayConfig 对等项；其余 grok
   项按 defer 表：group_max_visible 存量 GroupMax 已覆盖；
   line_under_last_entry/collapsed_accent/running/group_split/highlight/
   bidi/rtl 走渲染/主题面，不在本刀）。
-  缺省：tab_width=4（0=透传）/expandable_indicator=True/dim_accent=0.5/
-  selection_buttons=False；sticky_headers=True 由存量 StickyHeader 覆盖
-  （本刀新增等价门测，不另立开关）。 }
+  缺省：expandable_indicator=True/dim_accent=0.5/selection_buttons=False；
+  sticky_headers=True 由存量 StickyHeader 覆盖
+  （本刀新增等价门测，不另立开关）。
+  R27：tab_width 不再单设——#9 展开为 CODE888_TUI_TAB_WIDTH 列由渲染面
+  单源（selection.RowDisplayStep 宽度步进 + render.row 写填充）；本单元
+  wrap 切片与选区投影同经该步进，与渲染列口径一致。 }
 type
   TScrollbackDisplayOptions = record
-    TabWidth: Integer;
     ExpandableIndicator: Boolean;
     DimAccent: Double;
     SelectionButtons: Boolean;
   end;
 
 function ScrollbackDisplayDefaults: TScrollbackDisplayOptions;
-function ScrollbackExpandTabs(const AText: string; ATabWidth: Integer): string;
 function ScrollbackExpandableMark(AFoldable, ACollapsed, ARunning: Boolean;
   const AOpts: TScrollbackDisplayOptions): string;
 
@@ -71,7 +72,6 @@ implementation
 uses
   nextpas.core.text.conv,
   nextpas.core.tui.base,
-  nextpas.core.text.grapheme,
   nextpas.core.text.width;
 
 function LBlockLineCount(const ABlocks: array of TScrollbackBlock;
@@ -196,7 +196,7 @@ procedure AddSelRunsToLine(const AChars: AnsiString; AColBase, AByteFrom,
   const ASel: TTextSelection; var AView: TScrollbackViewLine);
 var
   LI, LCol, LRunFrom: Integer;
-  LGR: TGraphemeResult;
+  LStepB, LStepW: Integer;
   LIn: Boolean;
   LRun: TScrollbackSelRun;
 begin
@@ -210,9 +210,11 @@ begin
   LIn := False;
   while LI < AByteFrom + AByteLen do
   begin
-    LGR := GraphemeNext(PByte(AChars) + LI, System.Length(AChars) - LI);
-    if LGR.ByteLen <= 0 then
-      LGR.ByteLen := 1;
+    { R27：宽度步进单源（tab=CODE888_TUI_TAB_WIDTH 列），与 render.row
+      展开列一致；此前 #9 按控制符 0 宽走位，选区与绘制错列。 }
+    if not RowDisplayStep(PAnsiChar(AChars), System.Length(AChars),
+      LI, LStepB, LStepW) then
+      Break;
     if SelContains(ASel, PositionMake(LCol, AGlobalLine)) then
     begin
       if not LIn then
@@ -229,8 +231,8 @@ begin
       AView.SelRuns[High(AView.SelRuns)] := LRun;
       LIn := False;
     end;
-    Inc(LCol, LGR.Width);
-    Inc(LI, LGR.ByteLen);
+    Inc(LCol, LStepW);
+    Inc(LI, LStepB);
   end;
   if LIn then
   begin
@@ -320,26 +322,9 @@ end;
 
 function ScrollbackDisplayDefaults: TScrollbackDisplayOptions;
 begin
-  Result.TabWidth := 4;
   Result.ExpandableIndicator := True;
   Result.DimAccent := 0.5;
   Result.SelectionButtons := False;
-end;
-
-function ScrollbackExpandTabs(const AText: string;
-  ATabWidth: Integer): string;
-var
-  I, J: Integer;
-begin
-  if ATabWidth <= 0 then
-    Exit(AText);
-  Result := '';
-  for I := 1 to System.Length(AText) do
-    if AText[I] = #9 then
-      for J := 1 to ATabWidth do
-        Result := Result + ' '
-    else
-      Result := Result + AText[I];
 end;
 
 function ScrollbackExpandableMark(AFoldable, ACollapsed, ARunning: Boolean;
