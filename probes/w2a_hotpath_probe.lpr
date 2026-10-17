@@ -51,7 +51,8 @@ program w2a_hotpath_probe;
  *   · 行数口径 = **caret 模型**（行数 = 1 + #10 数，末行可为空尾行；空文占
  *     1 行），与 core `IInputEditor.LineCount/CursorRow` 同形。夹具文本以 #10
  *     收尾 ⇒ 行数 = 夹具行数 + 1；升级面 caps 按**逻辑行数**（行数去掉空尾行，
- *     `EditorLogicalLineCount`）判（`HighlightCapsOk` 单源，字节帽 512KiB ∧
+ *     `EditorLogicalLineCount`）判（`HighlightCapsOk` 单源，字节帽 = 文件帽
+ *     1MiB（R28 并帽：band 顶档由「无升级面」翻为「升级面建成」）∧
  *     行帽 10000 逻辑行）。
  *
  * 断言：
@@ -318,7 +319,9 @@ begin
 end;
 
 { 5 行一组 Pascal 源（窄行 ≈123B/块；宽行每块补 3 条定长注释 → ≈486B/块，
-  10k 行 ≈ 970KB：> 512KiB 字节帽（不建升级面）+ < 1MiB 文件帽（可开面））}
+  10k 行 ≈ 970KB = **band 顶档**：R28 前 > 512KiB 字节帽（无升级面）、
+  R28 并帽后 ≤ 文件帽 1MiB（升级面建成）——本档即「可开面必有升级面」
+  边界的实测面；caps 若回退旧形态，本档由 LExpectUpgrade 直判红）}
 function BuildBigSource(ALines: Integer; AWide: Boolean): string;
 var
   I, LBlocks: Integer;

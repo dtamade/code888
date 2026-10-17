@@ -5,8 +5,9 @@ unit code888.tui.editor.highlight;
  *
  * 借 grok-build `edit_highlight_worker` 成本模型（首屏 hunk-only 同步，
  * UI 线程永不全文件；off-thread 升级到末 hunk 行；超帽/读失败留首屏）与
- * codex 三帽（512KB / 10000 行 / 4KiB 行）+ 大 patch 跳高亮，经
- * nextpas.core 文档模型重写，不搬运：
+ * codex 高亮帽行口径（10000 行 / 4KiB 行；字节帽 R28 裁决并文件帽 1MiB，
+ * 每拍成本 O(SLICE) 有界，见 build/logs/r28-band-probe.log）+ 大 patch
+ * 跳高亮，经 nextpas.core 文档模型重写，不搬运：
  * 首屏 = 既有 `code888.tui.syntax.TokenizeLine`（语义保持）；
  * 升级 = core `TSyntaxDoc`（懒 token 化 + `Invalidate/NotifyInsert/
  * NotifyDelete`）+ `IHighlighter`（pascal/json/toml 现货）+ `TSyntaxView`

@@ -301,12 +301,14 @@ const
   CODE888_TUI_FILE_PREVIEW_MAX_BYTES = 32768;
   CODE888_TUI_FILE_FLATTEN_MAX = 100000;
   // E-EDITOR 文件编辑与高亮配额（复用单源：editor.doc/filestate 打开与粘贴帽
-  // + editor.highlight 双帽 + editor.paste 占位阈；高亮三帽锚 codex
-  // MAX_HIGHLIGHT_BYTES/LINES/LINE_BYTES；撤销史上下限由 core IInputEditor
-  // 自持（UNDO_MAX/UNDO_MAX_BYTES），不作 app 常量；改值先改 pin，
-  // 见 version CONTRACT §5）
+  // + editor.highlight 双帽 + editor.paste 占位阈；高亮行帽/行长帽锚 codex
+  // MAX_HIGHLIGHT_LINES/LINE_BYTES；字节帽**并文件帽**（R28 裁决：消灭
+  // 「可开面但无升级面」的 512KiB–1MiB 死带；每拍成本 O(SLICE) 有界，
+  // band 顶档实测见 build/logs/r28-band-probe.log）；撤销史上下限由 core
+  // IInputEditor 自持（UNDO_MAX/UNDO_MAX_BYTES），不作 app 常量；
+  // 改值先改 pin，见 version CONTRACT §5）
   CODE888_TUI_FILE_MAX_BYTES = 1024 * 1024;
-  CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = 512 * 1024;
+  CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = CODE888_TUI_FILE_MAX_BYTES;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES = 10000;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES = 4096;
   CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES = 4096;

@@ -205,7 +205,12 @@ begin
     撤销史上下限不在此列：core IInputEditor 自持（UNDO_MAX/UNDO_MAX_BYTES），
     app 侧 CODE888_TUI_UNDO_MAX_DEPTH 已随 editor.undo 退役删除。 }
   CheckTrue(CODE888_TUI_FILE_MAX_BYTES = 1024 * 1024, 'editor file cap 1MiB');
-  CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = 512 * 1024, 'highlight bytes 512KiB');
+  { R28：高亮字节帽并文件帽（消灭 512KiB–1MiB「可开面但无升级面」死带）。
+    两条一起：先钉帽值，再钉并帽等式——单一来源防两帽解耦复活死带。 }
+  CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = 1024 * 1024,
+    'highlight bytes 1MiB');
+  CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = CODE888_TUI_FILE_MAX_BYTES,
+    'no dead band (highlight bytes == file cap)');
   CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES = 10000, 'highlight lines 10000');
   CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES = 4096, 'highlight line bytes 4KiB');
   CheckTrue(CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES = 4096, 'paste placeholder min 4KiB');

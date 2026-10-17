@@ -59,7 +59,7 @@
 | turn pool cap pin (D-T2) | turn 池帽 8 + 正数 | §2 |
 | memo quota pins (M-memo) | 备忘录版 1/64KiB/1000 条 + 全正 | §2 |
 | editor highlight slice pin (E2-T1) | 高亮泵分片步长 64 行 + 正数 | §E1.6 |
-| editor file caps pins (R27) | 文件帽 1MiB/高亮 512KiB·10000 行·4KiB/占位阈 4KiB/tab 宽 4 + 全正 | §E1.6 |
+| editor file caps pins (R27/R28) | 文件帽 1MiB/高亮 1MiB(=文件帽)·10000 行·4KiB/占位阈 4KiB/tab 宽 4 + 并帽等式 + 全正 | §E1.6 |
 
 ---
 

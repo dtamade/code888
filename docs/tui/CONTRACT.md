@@ -2166,8 +2166,13 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 - **空文件行窗（R27 修）**：`LineWindow` 直读 core 行表 starts（O(窗行数)），
   空文本亦给一行 [0]；**不再经 `LineRangeOf`**——它对零行体（空文本）给 False，
   旧实现会把空文件正文窗清空（打开空文件无正文行/无光标块，R27 前缺陷）。
-- **高亮（W2a 换）**：caps = 字节 512KiB ∧ **逻辑行数** 10000，口径
-  `EditorLogicalLineCount`（caret 行数 − 尾部空行；空文 ⇒ 0 行）。行数单位与三仓
+- **高亮（W2a 换；R28 帽带裁决）**：caps = 字节 **1MiB（= 文件帽，单源）** ∧
+  **逻辑行数** 10000，口径
+  `EditorLogicalLineCount`（caret 行数 − 尾部空行；空文 ⇒ 0 行）。字节帽 R28 前为
+  512KiB → 形成「可开面（≤1MiB 文件帽）但整篇拿不到升级面」的 512KiB–1MiB 死带；
+  R28 裁决**并帽**消灭（每拍成本 O(SLICE) 有界，band 顶档 963 780B 实测见
+  `build/logs/r28-band-probe.log`；对照 grok-build 2MiB/50k 见 remediation R28 条）。
+  行数单位与三仓
   同判：codex `MAX_HIGHLIGHT_LINES` 按 `code.lines().count()`（并有专门的
   「无尾换行 n+1 行须拒绝」门测）、grok-build `EDIT_HL_MAX_LINES` 按
   「`\n` 数 + （不以 `\n` 收尾 ? 1 : 0）」。不满足 → 不建升级面，留首屏行级；

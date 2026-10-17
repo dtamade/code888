@@ -32,8 +32,9 @@ unit code888.tui.editor.filestate;
  *   （调用方不再预扫全文自行切分——旧面每开一个文件多付一遍全文切分）。
  * - 打开门：`EditorOpenVerdictOf` 与 `editor.doc.FileOpenCheck` 单源（超帽恒判
  *   `AByteLen > ACap`）。
- * - 高亮：`HighlightCapsOk`（512KiB / 10000 **逻辑行**；行数口径见
- *   `EditorLogicalLineCount`）或语言无 core 现货 → 不建
+ * - 高亮：`HighlightCapsOk`（字节帽 = 文件帽（R28 并帽：消灭 512KiB–1MiB
+ *   死带）/ 10000 **逻辑行**；行数口径见 `EditorLogicalLineCount`）或语言无
+ *   core 现货 → 不建
  *   升级面（`HasUpgrade` 恒 False），留首屏行级；分片步长
  *   `CODE888_TUI_EDIT_HIGHLIGHT_SLICE`（泵每拍取 `Frontier + SLICE` 行为目标，
  *   文档内部再限步）。
