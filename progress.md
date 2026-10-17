@@ -884,3 +884,24 @@
 - 文档同步：`docs/tui/CONTRACT.md` §E1.3（`LineWindow`/`PasteAtCaret` 文档注释）、§E1.5（粘贴路由单点）、§E1.6（光标/选区字节坐标、tab 单源、选区渲染投影、空文件行窗 + 保存形往返）、§E1.7（R27 六腿）；`docs/plans/tui-allowlist.md`（+4：editor.doc/highlight/paste + T7 深用守卫）；`docs/tui/notify-ruling.md`（`TabWidth/ExpandTabs` 退场）；`docs/tui/U3-U6-resilience.md`（粘贴路由）；`docs/version/CONTRACT.md` + `docs/version/tests/focused-gate.md`（21 条 pin 同步）；`docs/plans/ROADMAP.md` §8、`docs/remediation.md`（W2c/W2d 回写 + 待执行刷新）、本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中（`rg "编辑器|粘贴|editor|paste"` 无匹配）→ 无需更新。
 - 提交：`4d03d104`（33 文件 1475+/849−：src 16 改 + 2 删 / tests 6 / scripts 2 / bench·probe·Makefile 3 / 实现文档 6）+ `72c79ae4`（3 文件 60+/3−：ROADMAP/remediation/progress）。
 - 下一步：g3c 帽带裁决（512KiB–1MiB 带 vs grok-build 2MiB）→ g4 真链基准与阈值 → g6 度量/启动（PTY×2 + smoke×2）→ g7 收尾（E2-4 九步 + 覆盖矩阵 + FULL=1）。
+
+## R28 g3c 高亮字节帽并文件帽（512KiB–1MiB 死带裁决）
+
+- 时间：开始 2026-10-17 08:0x（R27 收口提交后接续：证据收集 → 成本模型直读）；落码 + pin 红绿 08:1x；band 实测与模块门 08:1x–08:2x；记录与提交 08:2x。（本机 CST=UTC+8）
+- 目标：裁决「可开面（≤1MiB 文件帽）但 >512KiB 字节帽 → 整篇无升级面」死带（g3c），以证据定帽形、落码并实测（对照 grok-build 2MiB）。
+- 改动（app 9 文件；core 零改动）：
+  - `src/code888.version.pas`：`CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = CODE888_TUI_FILE_MAX_BYTES`（并帽单源；注释锚更新：行/行长帽锚 codex，字节帽并文件帽 + band 实测指针）。
+  - `src/code888.tui.editor.highlight.pas` / `src/code888.tui.editor.filestate.pas`：头注与 §E1.6 段注释同步（并帽 + band 实测指针）。
+  - `tests/version/test_version.lpr`：`editor file caps pins` 内 pin 512KiB→1MiB + 新等式腿 `no dead band (highlight bytes == file cap)`（同套件 +1 腿）。
+  - `probes/w2a_hotpath_probe.lpr`（头注 + band 顶档夹具注释）、`probes/e2t1_editor_perf_probe.lpr`（夹具注释）。
+  - 文档：`docs/tui/CONTRACT.md` §E1.6（caps 行 + R28 裁决与实测指针）、`docs/version/CONTRACT.md` §6（R28 升格记录）、`docs/version/tests/focused-gate.md` §2（R27/R28 行）。
+- 验证（命令 → 通过/失败/跳过）：
+  - 红（先红后绿纪律，仅改常量、pin 未改）：`make test-version` → **20 passed / 1 failed**（`highlight bytes 512KiB`）rc=1（`build/logs/r28-test-version-red.log`）。
+  - 绿：pin 改后 `make test-version` → **21 passed / 0 failed / 0 skipped**（`r28-test-version-green.log`）。
+  - band 实测（`make w2a-hotpath-probe` + `build/bin/w2a_hotpath_probe`，report-only=off）：三档 **struct 0 fails / target red 0**（`RESULT: PASS`）；band 顶档 963 780B/10k 行宽行：**升级面建成**（前：无升级面）、冷开 9.133ms（前 8.432）、逐键合计 p50 **4.906ms**、排空 **1 拍**、D3 最坏单拍 0.052ms、D7 撤销驻留 2 928KiB @941KiB 文本（`r28-band-probe.log`；loadavg 20.02 为保守环境）。
+  - 模块门：`make test-tui` → **31 套件 1015/0/0 rc=0**（`test_editor` 37/0/0；与 R27 同数——tui 套件本轮无腿变更）。
+  - 卫生门：`make check-modules` rc=0 / `make check-duplication` rc=0 / `make docs-check` rc=0（`light_binaries=67 / ttest_entries=3053`、`gen-test-count: PASS`、相对链接 OK）。
+- 结论：g3c 达成——死带以「并帽」消灭（可开面必有升级面，字节维）；行维 10000 逻辑行帽保留；成本有界性以泵语义（每拍 O(SLICE)、`MaxLines` 限步、状态稳定短路）与 band 顶档实测双证。三仓对照：借 grok 帽=护栏/降级不失败/逻辑行口径；拒抄 2MiB（文件帽独立门不搭车）。披露：band 档帧 p50 1.189→1.925ms（视口行从纯文本投影翻为 token 投影的行为差，属升级面在场所致、非缺陷；合计仍为预算三成）。
+- 文档同步：`docs/tui/CONTRACT.md` §E1.6、`docs/version/CONTRACT.md` §6、`docs/version/tests/focused-gate.md` §2、`docs/plans/ROADMAP.md` §8、`docs/remediation.md`（T5 g3c 回写 + 待执行刷新）、本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中 → 无需更新。
+- 提交：待回填（记录提交后补行：代码批 + 记录批 hash 与文件数）。
+- 下一步：g4 真链基准与阈值（保存同步真链 2 尺寸 + 阈值 + bench-tui/bench-check）→ g6 PTY×2 + smoke×2 → g7 收尾（E2-4 九步 + P1..P13 矩阵 + FULL=1）。

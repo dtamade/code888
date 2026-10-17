@@ -9368,7 +9368,14 @@ git status --short && git worktree list
   - T4：core 加性读面 `CaretByte`/`SelectionSpan` 消费（core worktree `task/code888-w2a-hotpath-20261016` 第 6 提交 `d5743101c8`，**未合 core main**）；tab 显示宽单源 `CODE888_TUI_TAB_WIDTH=4`（`ScrollbackExpandTabs`/`TabWidth` 死面删除）；选区渲染投影 + 页头字节列换算；CRLF/BOM 往返（`editor.doc` 四纯函数 + `Open/SaveBegin` 形参）；粘贴路由单点 `TuiSession.PasteTerminalText` + 编辑页文件帽拒绝不截断；空文件行窗真缺陷修复（`LineWindow` 直读行首表）。证据与三仓对照见 §T4「W2c T4 …（R27）」块。
   - T7 余项：P7 双键合一（`PaintContentRow` 唯一实现 + `DoRender` 单调用点）+ 规则 21 守护；计数口径入 `check-modules`（COMPAT=17 / REMOVAL_IN=113 / tools.pas=28）；排序帽书面；规则 20 引用同步；`editor.plan/undo` 退役；`T7-EDITOR-DEEP` 守卫。证据见 §T7「W2d T7 余项…（R27）」块。
   - 门：`make test-tui` **31 套件 1015/0/0 rc=0**（`test_editor` 37/0/0、`test_session` 235/0/0、`test_version` 21/0/0）+ `check-modules`/`check-duplication`/`docs-check` 三绿（`ttest_entries=3053`）+ bench `t18b` 四门 PASS + `editor_probe PROBE_RC=0`。
-- 待执行（E2-3 波序口径，R27 刷新）：T2 全闭合（R22 core 地基 → R23 app 消费 → R24 P6 字节预算 → R25 保存异步化；探针 `RESULT: PASS`）；W2b/W2d T7 已落（首切裸调族 R26 + 余项 P7/计数口径/排序帽/规则20/退役 R27，见上）；W2c T4 已落（R27：core 加性读面消费 + tab 显宽单源 + 选区渲染投影 + CRLF/BOM 往返 + 粘贴路由/文件帽，见上）；余 **T5 度量与门禁**（512KiB–1MiB 高亮帽带裁决并入 g3c）→ T8 门测基准收尾 → E2-4 九步最终验收（T5 五轮中位数在 T1–T4 落地后）。
+- **T5 g3c 高亮字节帽并文件帽（512KiB–1MiB 死带裁决）：已完成（2026-10-17，R28）**
+  - 裁决：`CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = CODE888_TUI_FILE_MAX_BYTES`（单源并帽）——R28 前字节帽 512KiB < 文件帽 1MiB，形成「可开面但整篇无升级面」死带（w2a 探针第三档 963 780B 即此带）；并帽后可开面必有升级面（字节维），行维 10000 逻辑行 / 行长 4KiB 帽保留（codex 锚）。
+  - 成本论证（泵语义直读）：`loop.pas` 泵每拍 `UpgradeToLine(Frontier + SLICE=64)`；core `EnsureCleanTo` 限步 `MaxLines=2000` + 状态稳定短路（下游 token 已缓存且行态不变 → 整篇标净）→ 冷开整篇欠账上界 `⌈行数/64⌉` 拍（10k 行 = 157 拍）且自顶向下（视口 1 拍内即净）；稳态逐键 1 拍排空。
+  - 实测（`build/logs/r28-band-probe.log`，loadavg 20.02 保守环境，report-only=off）：band 顶档 963 780B/10k 行宽行 —— 升级面建成（前：无）、冷开 9.133ms（前 8.432；+0.7ms ≈ D2 升级面冷建 1.234ms 量级）、逐键 apply p50 1.142 / 帧 1.925 / 排空 1.824 / 合计 **4.906ms**（≤16ms 预算三成）、排空 **1 拍**、D3 最坏单拍 0.052ms、D7 撤销驻留 2 928KiB @941KiB 文本（≤2×4MiB）→ 三档 **TARGET 全绿 / struct 0 fails**（`RESULT: PASS`）。
+  - 三仓对照：grok-build `EDIT_HL_MAX_BYTES=2MiB` / `EDIT_HL_MAX_LINES=50k`（超帽降级 HunkOnly，`crates/codegen/xai-grok-pager/src/scrollback/blocks/tool/edit.rs:44-49`）；codex 三帽 512KiB/10k/4KiB（原始锚）。借：帽=成本护栏 + 超帽降级不失败 + grok 逻辑行口径；拒：直接抄 2MiB（文件帽 1MiB 是独立产品门；band 裁决治「两帽解耦」，抬文件帽须独立裁决 + 实测，不搭车）。
+  - pin 先红后绿：仅改常量 → 红 `20 passed / 1 failed`（`highlight bytes 512KiB`，`build/logs/r28-test-version-red.log`）→ pin 改 1MiB + `no dead band (highlight bytes == file cap)` 等式腿 → **21/21** 绿（`r28-test-version-green.log`）。
+  - 门：`make test-tui` **31 套件 1015/0/0 rc=0**（`test_editor` 37/0/0）+ `make test-version` **21/21** + `check-modules`/`check-duplication`/`docs-check` 三绿（`ttest_entries=3053`）；日志 `build/logs/r28-*.log`。
+- 待执行（E2-3 波序口径，R28 刷新）：T2 全闭合（R22 core 地基 → R23 app 消费 → R24 P6 字节预算 → R25 保存异步化；探针 `RESULT: PASS`）；W2b/W2d T7 已落（首切裸调族 R26 + 余项 P7/计数口径/排序帽/规则20/退役 R27，见上）；W2c T4 已落（R27：core 加性读面消费 + tab 显宽单源 + 选区渲染投影 + CRLF/BOM 往返 + 粘贴路由/文件帽，见上）；**T5 帽带裁决已落（R28，见上）**，余 T5 度量部分（真链基准 g4 + PTY/smoke g6）→ T8 门测基准收尾 → E2-4 九步最终验收（T5 五轮中位数在 T1–T4 落地后）。
 
 ## 附录 E2-A 不确定项（标 `[未验证]`，不得当事实）
 
