@@ -3099,6 +3099,99 @@ begin
   end;
 end;
 
+{ R836：run 请求节拍踢一程——Enter/续跑后窗内强制流节拍（16ms），让运行时
+  落账的新 turn 不再空等到下一个空闲拍（2000ms）才被泵看见。实测（PTY
+  时间线）：改前 Enter→对话框上屏 2.0s 且中途零字节，正是这一拍延迟。
+  两段证据：
+  (1) 纯判定 LoopTurnKickActive 窗语义（0=未踢；到期那一毫秒即失效）；
+  (2) 接线：真按键链 Enter → efRunRequest 落宽口 + 踢臂上 → 下一 tick 问
+      core 的轮询答案从空闲 2000 落到 16（改前此处恒 2000）。 }
+procedure TestTurnKickOnRunRequest;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+begin
+  CheckFalse(LoopTurnKickActive(0, 100), 'unarmed -> inactive');
+  CheckTrue(LoopTurnKickActive(2000, 1999), 'inside window -> active');
+  CheckFalse(LoopTurnKickActive(2000, 2000), 'window expiry -> inactive');
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run port QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, nil, nil, nil, nil, Th);
+  RunIf := nil;
+  try
+    Lp.FireTick;
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.PollTimeoutMs),
+      'idle baseline polls at 2000ms');
+    Lp.FireEvent(KeyCharEvent(Ord('h'), []));
+    Lp.FireEvent(KeyCharEvent(Ord('i'), []));
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    CheckEqual(Int64(1), Int64(System.Length(Fake.RunCalls)),
+      'enter dispatched the run request');
+    CheckTrue(Pos('hi', Fake.RunCalls[0]) > 0, 'payload through real chain');
+    CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS), Int64(Lp.TickInterval),
+      'enter arms the stream tick before the next poll');
+    Lp.FireTick;
+    CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS), Int64(Lp.TickInterval),
+      'kick sets the stream tick interval');
+    CheckTrue(Lp.PollTimeoutMs <= CODE888_TUI_TICK_STREAM_MS,
+      'kicked tick polls inside the stream cadence');
+    CheckTrue(Lp.IdleTickInterval >= 200, 'idle floor intact');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+{ R836：输入→节拍通用同步（SyncTickCadence）——滚动类按键把滚动流置活后，
+  事件分派当场把 TickInterval 从空闲档写成流节拍 16ms；改前此处保持双闲档
+  （-1 → core 轮询 2000ms），泵要等满一个空闲窗才推进动画，PTY 实测 ↑/↓
+  落屏 2.0s = 一个空闲拍（round8.4b 红的产品侧根因）。
+  验真链：真 session + 真回环 HandleEvent（evKey → 键路由 → taScrollBy →
+  ViewScrollStreamPush 置 Active），不重实现判据。
+  释放腿同验：断流（Ctrl+Home → taScrollTop）后下一 tick 仲裁回落 -1 且
+  轮询回空闲 2000ms——快拍不是常驻（空闲闸口径不变）。 }
+procedure TestInputSyncsTickCadence;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run port QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, nil, nil, nil, nil, Th);
+  RunIf := nil;
+  try
+    Lp.FireTick;
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.PollTimeoutMs),
+      'idle baseline polls at 2000ms');
+    Lp.FireEvent(KeyCodeEvent(kcPageDown, []));
+    CheckTrue(Sess.ScrollStreamActive, 'page-down arms the scroll stream');
+    CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS), Int64(Lp.TickInterval),
+      'dispatch writes the stream cadence');
+    CheckTrue(Lp.PollTimeoutMs <= CODE888_TUI_TICK_STREAM_MS,
+      'next poll lands inside the stream cadence');
+    Lp.FireEvent(KeyCodeEvent(kcHome, [kmCtrl]));
+    CheckFalse(Sess.ScrollStreamActive, 'ctrl+home breaks the stream');
+    Lp.FireTick;
+    CheckEqual(Int64(-1), Int64(Lp.TickInterval),
+      'all-idle arbitration restores -1');
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.PollTimeoutMs),
+      'idle poll returns to 2000ms');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 { S45b 左栏折叠态接线：OnInit 首帧前把 ITreeFoldPort 的键集注回会话
   （工作区桶、跨会话恒定 → 换绑不重注）；折叠动作经 efTreeFoldSave 落到
   桥的 SaveTreeFoldJson。 }
@@ -4405,6 +4498,8 @@ begin
   T.Test('cancel', @TestCancel);
   T.Test('quit', @TestQuit);
   T.Test('idle poll timeout doubles when doubly-idle', @TestIdlePollTimeout);
+  T.Test('run-request tick kick (R836)', @TestTurnKickOnRunRequest);
+  T.Test('input syncs tick cadence (R836)', @TestInputSyncsTickCadence);
   T.Test('ctrl+c quit routing (t13s)', @TestCtrlCQuitRouting);
   T.Test('quit cancels running turn', @TestQuitCancelsRunningTurn);
   T.Test('resume', @TestResume);

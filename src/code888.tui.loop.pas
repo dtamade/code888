@@ -69,6 +69,10 @@ type
     FStartupMs: QWord;
     { U3 首键窗一次闩：首个 evKey 即置位（吞/放均关窗，后续键直通）。 }
     FStartupKeyDone: Boolean;
+    { R836 run 请求节拍踢一程（ElapsedMs 时钟；0=未踢）：Enter/续跑后本窗
+      内下一 tick 用流节拍 16ms 重跑泵，turn 由运行时落账的那一拍不再空等
+      空闲节拍；见 LoopTurnKickActive 与 version 常量注释。 }
+    FTurnKickUntilMs: QWord;
     { D-UDS-L1 UDS 跟随链路（launch 经 SetUdsLink 一次注入；''=--local，
       本地直跑零轮询。FUdsLastPollMs=0 即从未轮询，首 tick 即到点。）
       P2-30 TCP 臂（launch 经 SetFollowTcp 一次注入；FFollowTcp=False
@@ -80,6 +84,19 @@ type
     FFollowPort: UInt16;
     FFollowTcp: Boolean;
   protected
+    { R836：run 请求踢一程（Enter/续跑同口）——置踢窗锚点并调
+      SyncTickCadence：踢若只在 OnTick 里应用，事件的下一轮先按旧档位（空闲
+      2000ms）算轮询超时，首帧仍要等满一个空闲窗（实测 Enter→框上屏 2.0s，
+      中途零字节 = 踢失效形态）；直写让下一轮 NextPollTimeout 立刻落到流
+      节拍，OnTick 每拍续踢到窗过期交回仲裁（空闲闸口径不变）。 }
+    procedure ArmTurnKick;
+    { R836：事件分派点节拍同步（输入→节拍的通用面）。输入事件把滚动流 /
+      拖选自滚 / 重试倒计时 / 高亮欠账置活后，主循环下一次 NextPollTimeout
+      仍按旧档（双闲 -1 → 空闲 2000ms）算超时，泵要等满一个空闲窗才推进
+      动画与状态（PTY 实测 ↑/↓、Alt+↓ 落屏 2.0s = 一个空闲拍）；此处与
+      OnTick 同一仲裁单源（LoopArbitrateTick 传 -1 = 只问「当前活跃面要求
+      的节拍」），全闲且无踢窗时不写（OnTick 的 -1 回落仍是权威）。 }
+    procedure SyncTickCadence;
     function EffectToPort(const E: TTuiEffect): Boolean;
     { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
       此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
@@ -213,6 +230,7 @@ begin
   FPump := TLoopStatePump.Create;
   FStartupMs := 0;
   FStartupKeyDone := False;
+  FTurnKickUntilMs := 0;
   FUdsSock := '';
   FUdsToken := '';
   FUdsLastPollMs := 0;
@@ -259,6 +277,7 @@ begin
   FPump := TLoopStatePump.Create;
   FStartupMs := 0;
   FStartupKeyDone := False;
+  FTurnKickUntilMs := 0;
   FUdsSock := '';
   FUdsToken := '';
   FUdsLastPollMs := 0;
@@ -508,6 +527,29 @@ begin
   FCache.Store(Frame.Buffer);
 end;
 
+procedure TuiAppLoop.ArmTurnKick;
+begin
+  FTurnKickUntilMs := ElapsedMs + QWord(CODE888_TUI_TURN_KICK_MS);
+  SyncTickCadence;
+end;
+
+procedure TuiAppLoop.SyncTickCadence;
+var
+  LNext: Integer;
+begin
+  if FSession = nil then
+    Exit;
+  LNext := LoopArbitrateTick(FSession.ScrollStreamActive or
+    FSession.AutoScrollActive, FSession.RetryCountdownActive, -1,
+    FSession.EditorHighlightActive);
+  { R836 踢窗优先：请求后窗内即便活跃面尚未被泵看见也用流节拍。 }
+  if LoopTurnKickActive(FTurnKickUntilMs, ElapsedMs) then
+    LNext := CODE888_TUI_TICK_STREAM_MS;
+  if LNext < 0 then
+    Exit;
+  TickInterval := LNext;
+end;
+
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 var
   LTool2, LReason2, LNote2: string;
@@ -540,6 +582,9 @@ begin
         { P2-37：新 turn 超越旧取消归因（本端/对端双 latch 同清；
           对端 latch 由跟随泵经快照置位，此处只清）。 }
         FSession.ClearPeerCancelNote;
+        { R836：请求落账要等一拍运行时，先踢一程快节拍让泵尽快看见新 turn
+          （窗过期自然交回仲裁，见 ArmTurnKick/OnTick 应用点）。 }
+        ArmTurnKick;
         FRun.RunRequest(E.Payload);
       end;
     efCancelRun:
@@ -592,7 +637,13 @@ begin
         FRun.NewSession;
         PullSwitchSnapshot;
       end;
-    efContinueRun: if FRun <> nil then FRun.ContinueRun else Exit;
+    efContinueRun:
+      begin
+        if FRun = nil then Exit;
+        { R836：续跑同请求路径——先踢一程，同 efRunRequest。 }
+        ArmTurnKick;
+        FRun.ContinueRun;
+      end;
     efListSessions:
       begin
         RefreshSessionLists;
@@ -1104,6 +1155,9 @@ begin
       end;
     evNone, evFocus: ;
   end;
+  { R836：分派后同步节拍——输入把活跃面置活（滚动流/自滚/重试/高亮欠账）
+    即写档，下一轮 NextPollTimeout 不再按旧空闲档算（见 SyncTickCadence）。 }
+  SyncTickCadence;
 end;
 
 procedure TuiAppLoop.OnTick;
@@ -1214,6 +1268,12 @@ begin
   TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive or
     FSession.AutoScrollActive, FSession.RetryCountdownActive, TickInterval,
     FSession.EditorHighlightActive);
+  { R836：请求踢一程——窗内强制流节拍（覆盖仲裁档位），窗过期即时清零
+    交回仲裁（空闲闸口径不变：只在请求后短窗内替换本 tick 档位）。 }
+  if LoopTurnKickActive(FTurnKickUntilMs, ElapsedMs) then
+    TickInterval := CODE888_TUI_TICK_STREAM_MS
+  else
+    FTurnKickUntilMs := 0;
   if (not FSession.ScrollStreamActive) and
      (not FSession.AutoScrollActive) and
      (not FSession.RetryCountdownActive) and

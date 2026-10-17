@@ -179,6 +179,12 @@ const
   { T12：resize 16ms 合并窗（单源；锚 grok RESIZE_DEBOUNCE 16ms；
     loop.services LoopResizeCoalesce 窗内合并取最新、窗外放行）。 }
   CODE888_TUI_RESIZE_MERGE_MS = 16;
+  { R836：本地 run 请求节拍踢一程窗（单源）。Enter/续跑后本窗内下一 tick 用
+    流节拍 16ms 重跑泵：turn 由运行时落账有一拍延迟，空闲节拍（2000ms）下
+    首帧要空等到下一个空闲拍才上屏（实测 Enter→对话框上屏 2.0s，全程零帧）；
+    踢一程把首帧拉到 1 tick，turn 真起后 ScrollStreamActive 自然接管快节拍，
+    窗过期即交回仲裁（空闲闸 0.1% 口径不变：只在请求后短暂窗内快拍）。 }
+  CODE888_TUI_TURN_KICK_MS = 2000;
   { T12：mermaid 同步渲染三重封顶（单源；渲染入口钳制超限 fail-closed
     截断/拒收；worker 线程/子进程书面 defer，见 tui CONTRACT T12）。 }
   CODE888_TUI_MERMAID_MAX_COLS = 200;

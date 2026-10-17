@@ -253,6 +253,11 @@ type
     var AHasPending: Boolean; const ANew: TLoopResizeNote;
     ANowMs: QWord): Boolean;
 
+  { R836 run 请求节拍踢一程（纯判定，单测直驱）：窗内 True = 本 tick 用流
+    节拍，窗过期 False（调用方清零锚）。0 = 未踢。单源
+    CODE888_TUI_TURN_KICK_MS（version 常量）。 }
+  function LoopTurnKickActive(AUntilMs, ANowMs: QWord): Boolean;
+
   { G23 通知纯面（事件触发、零帧成本：只在 turn 边界/显式开时由调用方
     组装一次输出字节，不进每帧 tick；默认关，本单元只给纯函数）。
     借 codex terminal_title.rs：OSC 0 + BEL 收尾 + 不可信文本消毒 +
@@ -478,6 +483,11 @@ begin
     Exit(True);
   end;
   Result := False;
+end;
+
+function LoopTurnKickActive(AUntilMs, ANowMs: QWord): Boolean;
+begin
+  Result := (AUntilMs > 0) and (ANowMs < AUntilMs);
 end;
 
 { ── G23 通知纯面 ── }
