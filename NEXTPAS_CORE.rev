@@ -94,5 +94,14 @@ origin=https://github.com/dtamade/nextPas.git
 # core，src dirty 0）上 `FULL=1 make release-check` **RC=0** 全绿——67 套件 3204 通过 / 0 失败 /
 # 6 跳过（6=test_http DEFERRED 1–6 环境门控）+ bench-check 5 包全断言过 + smoke 30 PHASE +
 # idle-cpu 0.000% + server-e2e 17 项 + 发布门 §1–§7（含包可复现）；日志 round-836-release-check-accept2.log。
-rev=d26cca919a46819be778947fed1645d924efe327
-date=2026-10-16
+# 2026-10-17 W2a 热路径 core 反哺落地（R32）：任务线 6 提交（bed9d7f4dc 光标行列单趟 /
+# 0b2816b533 text.lineindex 行索引 / 24ba116aa2 ResetDoc+干净前缀 / 70454bbfc 单内容变更漏斗 /
+# 1b039efb61 撤销字节预算 / 2dfef11529 CaretByte+SelectionSpan）经
+# landing/code888-w2a-hotpath-20261017 候选（landing-check PASS：focused gate
+# test_tui_widget_input_editor 64/0/0 + HEAPTRC OK + build-hygiene pass）ff 落
+# origin/main（d26cca919a → 2dfef11529）；主工作区 `FULL=1 make test`（67 套件 3219/0/6）+
+# `make test-tui-nested`（27 套件 852/0/0）于该检出全绿（build/logs/re-editor2-merge-main-full.log）；
+# source-contracts 门 54 issues 与 d26cca919a 干净基线逐条相同、本候选新增 0（全属他线
+# 面；证据 build/logs/r32-core-source-contracts-{candidate,baseline-d26cca91}.log）。
+rev=2dfef11529213d5d39dbd73afb2a37887edac44b
+date=2026-10-17

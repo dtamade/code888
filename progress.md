@@ -11855,3 +11855,25 @@
 - 文档同步：见上「改动」。`docs/user-guide.md` 零命中 → 无需更新。
 - 提交：记录批 `ecb0fc39`（3 文件）+ CHANGELOG 批 `f3843a50`（1 文件）+ 回填批（本行）。
 - 下一步：等待用户决定（core landing / worktree 删除）；本目标暂停于「用户待决」。
+
+## R32 main 安全合入（E-EDITOR2 R14–R31 全线下地 + 主工作区单次全量扩大验证 + core 6 提交 landing 收尾）
+
+- 时间：开始 2026-10-17 23:12（合入提交落定），扩大验证 23:15–23:33，core landing 与清理 23:3x–23:4x，记录与提交 23:5x。（本机 CST=UTC+8）
+- 目标：把本 worktree（`2026-10-16-92154031` @ `a12f7f48`，E-EDITOR2 R14–R31）安全合入本地 main；主工作区单次全量扩大验证；core lane 6 提交按 nextPas「任务自主 Landing」落地；证据归档与 worktree 收尾（用户指令「你来按最佳形态 裁决」= 全量待决项授权裁决执行）。
+- 改动（合入 + 回归修复）：
+  - 主分支 `main` `af95313c` → `484a9045`（合并提交；5 冲突文件全部双侧保留）：`scripts/check-duplication.sh`（消 3 冲突标记行，规则 18/21 双留）、`src/code888.tui.loop.pas`（`SyncTickCadence` 拓宽 5 参 `LoopArbitrateTick(…, FSaveJob.Busy)` + R836 kick 块 + `PumpEditorSave`，双侧语义并集）、`docs/plans/ROADMAP.md`（主线 R19/R634–R837 + 编辑线 R20–R31 双留，冲突标记零）、`progress.md`（主线 R834–R837 + 编辑线 R23–R31 双留）、`docs/remediation.md`（head 结句改写为 E-EDITOR2 最终版本 + Y 系列尾结句保留）。
+  - 回归检查修复 1 处：`Makefile` 合并双侧同立 `$(BIN_DIR)/test_selection` 显式规则（R27 单规则 + R836「27 套件提升」统一块，recipe 逐字节同文）→ make「覆盖配方」警告；去重保留 R836 统一块。
+- 验证（主工作区 `/home/dtamade/projects/code888` @ `484a9045`，`NEXTPAS_CORE` = landing 候选 core `2dfef11529`，`flock` 串行）：
+  - `FULL=1 make test` → **rc=0，67 套件 3219 通过 / 0 失败 / 6 跳过**（6=test_http DEFERRED 1–6 环境门控既有良性；含 gen-test-count PASS `light_binaries=67 / ttest_entries=3226`、check-modules、check-duplication、docs-check 链接全绿、check-core-negatives PASS）。（`build/logs/re-editor2-merge-main-full.log`，头行 APP-HEAD/CORE-HEAD 留痕）
+  - `make test-tui-nested` → **rc=0，27 套件 852/0/0**（`test_editor` 37/0/0 等）。合计 **94 套件 4071/0/6**。
+  - Makefile 去重定点复验：`make -n test-tui-nested` **rc=0 且零警告**（去重前每条 make 解析即 2 条「覆盖配方」警告）；`touch tests/tui/test_selection.lpr` → `make build/bin/test_selection` **rc=0** + 直接运行 **rc=0（12/0/0）**。（`build/logs/r32-makefile-dedup-{build,run}.log`）
+- core landing（nextPas「任务自主 Landing」全流程）：
+  - 候选 `landing/code888-w2a-hotpath-20261017` @ `2dfef11529` = `origin/main` `d26cca919a` + cherry-pick 任务线 6 提交（`bed9d7f4dc`…`2dfef11529`；ahead 6 / behind 0 / worktree 干净）；`make landing-check` **PASS**（build-hygiene pass；focused gate `test_tui_widget_input_editor` **64/0/0** + `[HEAPTRC] OK`；日志 `build/logs/r32-core-landingcheck.log`）。
+  - source-contracts 门如实留证：候选 54 issues 与 `d26cca919a` 无 git 干净检出基线**逐条相同**（新增 0；全部属他线面——audio/respack/window/gtk4/redis 注册与治理文档线数），即 main 既有红、非本次引入（revert 规则「变红 + 可定位到 landing commit」两条均不成立）；证据 `build/logs/r32-core-source-contracts-{candidate,baseline-d26cca91}.log`。
+  - `git push origin landing/…:main` → **ff 成功**（`origin/main` `d26cca919a` → `2dfef11529`）；archive tag `archive/code888-w2a-hotpath-landed-20261017` @ `d5743101c8`。
+  - 清理（nextPas）：候选 worktree + 分支已清（`-d` 判定 = 已并入 origin/main）；lane worktree `code888-w2a-hotpath-20261016` 已清（clean 复核后）；旧只读快照 `code888-latest-main-20261013`（detached @ `d50572fc53`，`origin/main` 祖先、干净）已清；`git worktree prune` 后本线零残留。lane 分支 `task/code888-w2a-hotpath-20261016`（@ `d5743101c8`）**保留留档**：cherry-pick 后 `git branch -d` 无 merge 判定（rc=1），nextPas `AGENTS.md` §130 禁 `-D`（无例外）——SHA 另有 archive tag 双保险，处置留 owner。
+- 记录刷新：`NEXTPAS_CORE.rev` → `rev=2dfef11529213d5d39dbd73afb2a37887edac44b` / `date=2026-10-17`（= 本轮全量验证实际消费的 core 检出；记录语义不变、非构建门限）；`make check-core` PASS（sibling 他线脏检出漂移只报 note，预期）。
+- 结论：编辑器线全线下地 + 主工作区扩大验证全绿 + core 6 提交 ff 落地 origin/main；两侧工作区状态可说明（app main @ 记录批；nextPas 零直改、本线零残留 worktree）。
+- 文档同步：本记录 + ROADMAP §8 行 + `NEXTPAS_CORE.rev`；`docs/nextpas-core-bridge.md` 无需改（跟进口径未变）；`user-guide.md` 零命中；CHANGELOG 不滚动（无对外接口变更；快照滚动已于 R31 同批完成）。
+- 提交：代码批（Makefile 去重）+ 记录批（本行 + ROADMAP + rev）。
+- 下一步：等待用户新指令。
