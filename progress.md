@@ -11877,3 +11877,28 @@
 - 文档同步：本记录 + ROADMAP §8 行 + `NEXTPAS_CORE.rev`；`docs/nextpas-core-bridge.md` 无需改（跟进口径未变）；`user-guide.md` 零命中；CHANGELOG 不滚动（无对外接口变更；快照滚动已于 R31 同批完成）。
 - 提交：代码批（Makefile 去重）+ 记录批（本行 + ROADMAP + rev）。
 - 下一步：等待用户新指令。
+
+## R33 core 反哺：shell/python/yaml 三高亮器落地 origin/main（tui.widget.syntax 跨行行状态；core 单模块；app 接线 → R35）
+
+- 时间：开始 2026-10-18 01:31（core worktree 建立并 reset 基线 `origin/main` `2dfef11529`），实现至 03:24:26（提交落定），landing 取证 03:28–03:40，推 origin/main 04:05:49。（本机 CST=UTC+8）
+- 目标：编辑器线语言面缺口第一半——core 现货仅 Pascal/JSON/TOML，而宿主已能识别 shell/python/yaml 文件（`lgShell/lgPython/lgYaml`），且这三类最要紧的构造恰是跨行的（shell heredoc、python 三引号/反斜杠续行、yaml 块标量 `|`/`>`），逐行近似在这些语言上肉眼可见；本轮在 core 补齐跨行引擎，app 侧接线单列 R35（单模块原则）。
+- 改动（core 4 文件 +1771/−1；提交 `88656deb66`，父 `2dfef11529`）：
+  - `core/src/nextpas.core.tui.widget.syntax.pas`（+1255）：`TLineState` 4→24 字节（Mode/Flags/Aux/Aux2/Delim[0..15]）作为跨行扩展，旧四字段保持 Pascal/JSON/TOML 语义；`EnsureCleanTo` 按整状态逐字节比较，故每个字节都必须是覆盖内容的确定性函数（未用字节恒零，`LexClearExt` 在模式退出时清零扩展）；`SizeOf(TLineState)` 仍是该单元唯一尺寸消费点。三 tokenizer（`ShellTokenizeLine`/`PyTokenizeLine`/`YamlTokenizeLine`）单行 O(Len)、零堆分配、无递归、MaxTokens 溢出计数不写（与 CfgEmit 同契约）；新类 `TShellHighlighter`/`TPythonHighlighter`/`TYamlHighlighter`，langid `shell`/`python`/`yaml`。零新 `TTokenKind`（词表是跨消费方契约）：命名引用/字面量→tkKeyword（循 JSON/TOML 先例），结构/元标记（yaml 文档标记与 % 指令、锚点/别名/标签、python 装饰器）→tkDirective（循 TOML 表头先例）；两处诚实降级（f-string 插值字段、跨行 `$(`/反引号 近似，绝不滞留未终止模式）。
+  - `core/src/nextpas.core.tui.full.pas`（+3）：三新类别名并置既有三高亮器。
+  - `core/tests/nextpas.core.tui/test_tui_syntax/test_tui_syntax.lpr`（+510）：26 新腿——三语言构造跨度、跨行链经同一实例重入、纯行状态与每次模式关闭后扩展字节归零、三者 Max clamp、langid，外加三条 `TSyntaxDoc` 链（证明状态穿过懒文档）。
+  - `core/tests/nextpas.core.tui/test_tui_facade_surface/test_tui_facade_surface.lpr`：快照 `FULL_FROZEN_TYPE_ALIAS_COUNT` 250→253（widget.syntax 已是 full 档单元，档位不变）。
+- 设计对照（design-conventions §0.3；实现不 uses 任一对照仓）：
+  - codex（`codex-rs/tui` render/highlight.rs）：syntect 5 + two-face，逐行 `HighlightLines` 跑包内语法。借：逐行状态链 + scope→style 映射形状（与本引擎同形）；拒：regex 语法引擎 + 外部语法资产（core 无 onig、零依赖策略，资产集体积与版本漂移无界）。
+  - grok-build（`open_code_highlighter.rs` / pager-render syntax.rs）：同 syntect `ParseState`/`HighlightState` 跨渲染轮携带，「每条已提交行只高亮一次」，宁可近似不输出错误。借：质量规则（一行一趟、状态持久、有界降级）；拒：其流式 memo 结构（本引擎已按行缓存 token+state）。
+  - opencode（packages/tui，TS）：本轮审查未见独立词法引擎；借其语言标签集合，拒 app 层上色（本仓语言词法单点收口）。
+- 验证（core 门测全绿）：
+  - `test_tui_syntax` **79/0/0** + `[HEAPTRC] OK`（含 26 新腿）。
+  - 负控（腿有牙证明）：把修复前的 quoted-heredoc 跨度断言改回旧值 (8,4) → **78/1 红**；修复本体 = `<<'EOF'` 起始引号并入分隔符跨度 + 分隔符字节在跨度起点调整前先拷贝。
+  - 邻近套件零回归：`test_tui_widget_syntax` 41/0/0、`test_tui_widget_input_editor` 64/0/0、`test_tui_facade_surface` 15/0/0。
+  - 门：tui-contract-check 74 pass / 0 fail / 0 warn；`core/tests/nextpas.core.test` contracts PASS；`scripts/tui-facade-gen.sh --check` 818 refs 可解；`make hygiene` build-hygiene=pass；`git diff --check` 干净。
+  - landing-check（`BASE_REF=origin/main`，ALLOW_PATHS = 本轮改动文件面）**PASS**：candidate-check `ahead=1 / behind=0`、`git diff --check` 干净、focused `test_tui_syntax` 79/0/0 + HEAPTRC OK、`build-hygiene=pass`，**GATE_EXIT=0**；`git push origin task/code888-r33-langhl-20261018:main` → **ff**（`origin/main` `2dfef11529` → `88656deb66`，reflog `@{2026-10-18 04:05:49}: update by push`）；archive tag `archive/code888-r33-langhl-landed-20261018`（@ `88656deb66`）。
+  - 事故（同轮取证，根治见 R34）：默认 `BASE_REF=main` 命中本仓陈旧分叉的本地 `main`（相对 R33 检出 behind 45 / ahead 98），landing-candidate-check **误报** `landing-candidate=absorbed` + `candidate-action=drop-from-queue` 且 exit 0 —— 静默跳过 focused/diff 门测腿；取证链 `build/logs/r33-landing-{cherry-incident.txt,script-trace.txt,diag.sh}`（cherry 98 行 / 94 行 `+`；bash -x 追到 absorbed 分支与 `git cherry main HEAD | grep -q '^+'` 管道）。
+- 结论：core 侧三类跨行高亮器 + 门测落地 `origin/main`；app 侧零代码改动（`EditorHighlighterFor` 接线、bridge DQ6/DQ7、rev 刷新 → R35）。
+- 文档同步：本记录 + ROADMAP §8 行；`docs/nextpas-core-bridge.md` §6.10 DQ6/DQ7 状态行随 app 接线同批更新（R35 单次触碰，避免双记）；`user-guide.md` 零命中；CHANGELOG 不滚动（app 侧零对外变更）。core 侧 `docs/worktrees.md` 无 changelog 段且语义未变，无需改。
+- 提交：core 提交 `88656deb66`（+ push）；app 记录批（本行 + ROADMAP §8）。
+- 下一步：R34（landing 门 SIGPIPE 事故根治，与 R33 同批落地 origin/main）。
