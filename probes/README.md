@@ -1,0 +1,17 @@
+# probes/ — 一次性探针与测量脚本
+
+约定：
+
+- 本目录放一次性/专用的探针与测量脚本（`.lpr` 真机探针、`.sh` 压测/时序探针）。
+- **CPU 负载一律用 `./spin-load.sh`，禁止手写 `for i in $(seq 1 N); do yes >/dev/null & done`。**
+  裸 `yes` 循环在控制 shell 被后台化/杀掉时不会执行结尾的 `kill`，残渣会持续吃满整机
+  （2026-10-17 曾累积 510 个 `yes`，loadavg 556，拖垮隔壁 codehub888 的 A/B 探针）。
+
+```sh
+probes/spin-load.sh 60 600                    # 60 个 spinner，最多扛 600s 后自动全退
+probes/spin-load.sh 380 3600 -- build/bin/test_session   # 负载下跑命令，退出码透传
+probes/spin-load.sh --reap                    # 精确回收带 spinload-yes 标记的残渣
+```
+
+安全保证：每个 spinner 包在 `timeout DURATION` 里（父进程被 `kill -9` 也会到时自灭）、
+trap 覆盖 EXIT/INT/TERM/HUP、标记 `spinload-yes` 精确回收不误伤。
