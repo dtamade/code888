@@ -4,10 +4,13 @@
 
 用法: python3 scripts/smoke_tui.py [--home DIR]
 
-全量 32 轮约需 280s（2026-09-09 实测 234s/28 轮）：外层 timeout 不得低于 340s，
-120s 必在 round8.2 附近被杀（exit 124），属 harness 上限不足，非产品挂起。
+全量 30 轮（轮次计数 = 各轮 PHASE 打印数；每轮自带门上限 _PHASE_WAIT_TIMEOUT
+与退出预算 _EXIT_BUDGET_S，总时长随宿主负载浮动）：外层 timeout 不得低于
+340s，120s 必在 round8.2 附近被杀（exit 124），属 harness 上限不足，非产品挂起。
 退出预算（见 _EXIT_BUDGET_S）22s 只对真挂轮生效（正常轮毫秒级退出），
 故外层 timeout 至少留 340s + 1×22s = 362s 余量。
+实测量值（R836，2026-10-17 13:57）：全量 269s（44 核共享机 loadavg≈12；
+含 8.4a/8.4b 两条 16s 长对话与全部 30 轮相位谓词同步）。
 
 在 PTY 里启动 `code888 tui`（默认 fake provider，零网络），
 验证端到端闭环：
@@ -168,6 +171,138 @@ def _phase_wait_ok(wait, data: bytes) -> bool:
         return True
     txt = _screen_text(data)
     return bool(wait(txt)) if callable(wait) else (wait in txt)
+
+
+def _boxed(text: str):
+    """谓词：某行同时含框头 '╭' 与 text——消息框真上屏（刀 27）。
+
+    为什么不判「纯文本在屏」：累计屏幕里 composer 的同名字节先于消息框出现
+    （Enter 后 composer 清空与框上屏之间隔着运行时落账的一拍），纯文本判据
+    会被 composer 提前满足、退化成旧截止期红（2026-10-17 10:12 round8.3 红
+    即此形态：composer 里 'Xabc' 在、消息框迟到 2.0s 于 /quit 后）。框头
+    '╭' 只有框渲染器会画、composer 行零 '╭'，故该判据等价「框已上屏」；
+    超时上限内不成立则照常写入（见 _PHASE_WAIT_TIMEOUT 注释），真故障仍由
+    后续断言报红，不被这里掩盖。
+    """
+
+    def _p(scr: str) -> bool:
+        return any(("╭" in l) and (text in l) for l in scr.splitlines())
+
+    return _p
+
+
+def _composer_has(text: str):
+    """谓词：composer 首行（lstrip 后 '❯' 起）含 text——粘贴/补全已落定。"""
+
+    def _p(scr: str) -> bool:
+        return any(
+            l.lstrip().startswith("❯") and (text in l) for l in scr.splitlines()
+        )
+
+    return _p
+
+
+def build_long_convo():
+    """8.4a/8.4b 共用长对话相位表：6 条 6 行消息（1.5+6*1.2+5*1.5 = 16.2
+    最后 Enter；composer 上行数上限 6，单条粘贴即满 → 42 行 >> 31 行视口，
+    底视口时本帧对齐 mid-turn，Alt+↑ 才有看得见的位移）。
+
+    模块级（非 main 内嵌）：probes/*.py 需要逐字复用同一张表做取证，
+    内嵌会把「探针跑的相位」与「门跑的相位」分成两份实现。
+    """
+    def msg(kw):
+        return kw + "\n" + "\n".join(
+            "l%d" % i for i in range(2, 7)
+        )  # 6 行 = composer 上限
+
+    marks = ["one-marker", "two-marker", "three-marker",
+             "four-marker", "five-marker", "six-marker"]
+    ph = [(1.5, b"\x1b[200~" + msg(marks[0]).encode() + b"\x1b[201~")]
+    t = 1.5
+    for i in range(6):
+        t += 1.2
+        # 刀 27：粘贴先落 composer 才 Enter——相邻相位在高负载下并批
+        # 连发会丢整条消息（后续导航断言假红），谓词把 Enter 钉在内容上
+        ph.append((t, b"\n", _composer_has(marks[i])))
+        if i < 5:
+            t += 1.5
+            ph.append(
+                (t, b"\x1b[200~" + msg(marks[i + 1]).encode() +
+                 b"\x1b[201~")
+            )
+    return ph
+
+
+def round84a_phases():
+    """8.4a：5 连按 Alt+↑ → 根 1 顶（one-marker 进视口、six-marker 掉出）。"""
+    # S46：单按只走一根（行几何相关）——5 连按（间隔 settled）必达根 1
+    return build_long_convo() + [
+        (18.7, b"\x1b[1;3A", _tail_settled()),
+        (19.5, b"\x1b[1;3A"),
+        (20.3, b"\x1b[1;3A"),
+        (21.1, b"\x1b[1;3A"),
+        (21.9, b"\x1b[1;3A"),
+        (23.8, b"/quit\n", "one-marker"),
+    ]
+
+
+def round84b_phases():
+    """8.4b：同上 5 连按到根 1 顶后 Alt+↓ → 回根 2 顶。"""
+    # Alt+↓ settled 间隔：与 8.4a 的 ↑ 链不同，本轮断言要求“5 次 ↑ 全
+    # 部落定 + ↓ 生效”（全排空），而 8.4a 断言部分排空即满足。共享宿主
+    # 高负载下（loadavg~18-30）单键帧排空约 1-2s：↓→quit 实测 1.8s 必红、
+    # 2.5s/3.5s 双双绿（证据 v-58-gap-*.log），此处取 3.6s 留余量。
+    return build_long_convo() + [
+        (18.7, b"\x1b[1;3A", _tail_settled()),
+        (19.5, b"\x1b[1;3A"),
+        (20.3, b"\x1b[1;3A"),
+        (21.1, b"\x1b[1;3A"),
+        (21.9, b"\x1b[1;3A"),   # 到根 1 顶
+        (22.7, b"\x1b[1;3B"),   # Alt+↓：回到根 2 顶
+        (26.3, b"/quit\n", "two-marker"),
+    ]
+
+
+def _msg_line(text: str):
+    """谓词：消息区出现该消息的裸内容行——行首即 text，其后是空白或行尾。
+
+    排除两种同名字节来源：composer 首行带 '❯ ' 前缀、框头行以 '╭' 开头
+    （startswith 均不命中）。行尾右侧余量可能是空格或滚动条残留字形
+    （o/█/│），故只判行首前缀 + 后继空白。用于「Enter 后新消息已进对话区」
+    的相位同步。
+    """
+
+    def _p(scr: str) -> bool:
+        for l in scr.splitlines():
+            s = l.lstrip()
+            if s.startswith(text):
+                rest = s[len(text):]
+                if (rest == "") or (rest[0] in " \t"):
+                    return True
+        return False
+
+    return _p
+
+
+def _tail_settled():
+    """谓词：尾窗就绪（8.4a/8.4b 根导航前置）——最近两条消息同屏可判。
+
+    等价「对话已全部落账 + 视口停在文档尾」。判据取两行，均有 tmux 真终端
+    取证的稳定形态（2026-10-17 round-836-realnav.log PRE-NAV 屏）：
+      (1) 倒数第二条消息的框头 '╭─ ❯ five-marker…'（_boxed）；
+      (2) 最新消息首行 'six-marker' 裸行（_msg_line）。
+    为什么不是 _boxed("six-marker")：S46 边框只在 span 顶落在视口内且整窗
+    放得下时发射顶行（viewport.pas Build：LSpanNeed <= LRowsLeft；注释
+    「R1：放不下时舍顶保内容+底，见跟随尾」）——尾窗里最新 span 的整窗
+    （内容 7 + 上下边框 2 = 9 行）总是放不下，其顶边框按设计不发，纯内容行
+    入屏。用框头判最新消息在尾窗恒不可满足（10s 上限后相位全挤在末尾，
+    2026-10-17 11:5x FULL 门 round8.4b 假红即此形态）。
+    """
+
+    def _p(scr: str) -> bool:
+        return _boxed("five-marker")(scr) and _msg_line("six-marker")(scr)
+
+    return _p
 
 
 def _await_exit(pid: int, fd: int, data: bytes, budget: float):
@@ -354,7 +489,13 @@ def main(argv=None) -> int:
             return 2
         print("PHASE round1", flush=True)
         # 轮 1：对话闭环（2.5s 启动 → 输入 → 等 turn → /quit）
-        d1 = run_tui(home, [(2.5, b"hi from smoke\n"), (9.0, b"/quit\n")])
+        d1 = run_tui(
+            home,
+            [
+                (2.5, b"hi from smoke\n"),
+                (9.0, b"/quit\n", _boxed("hi from smoke")),
+            ],
+        )
         s1 = "\n".join(render_screen(d1))
         f1 = []
         if args.reply not in s1:
@@ -381,7 +522,7 @@ def main(argv=None) -> int:
                 (2.5, b"/resume\n"),
                 (3.7, b"\x1b[B"),
                 (4.5, b"\n"),
-                (5.5, b"/quit\n"),
+                (5.5, b"/quit\n", _boxed("hi from smoke")),
             ],
         )
         s2 = "\n".join(render_screen(d2))
@@ -403,7 +544,7 @@ def main(argv=None) -> int:
                 (3.3, b"smo"),
                 (3.6, b"\t", "smoke_tui.py"),
                 (4.2, b"\n"),
-                (6.5, b"/quit\n"),
+                (6.5, b"/quit\n", _boxed("./scripts/smoke_tui.py")),
             ],
         )
         s3 = "\n".join(render_screen(d3))
@@ -478,7 +619,7 @@ def main(argv=None) -> int:
                 (3.7, b"\x1b"),
                 (3.780, b"OB"),
                 (4.5, b"\n"),
-                (5.5, b"/quit\n"),
+                (5.5, b"/quit\n", _boxed("hi from smoke")),
                 (6.5, b"\n"),
             ],
         )
@@ -501,14 +642,7 @@ def main(argv=None) -> int:
             ("en", "ex", "Explain what this code does"),
             ("ja", "説明して", "このコードを説明して"),
         ]
-        def _composer_has(txt):
-            def _p(scr):
-                return any(
-                    l.lstrip().startswith("❯") and txt in l
-                    for l in scr.splitlines()
-                )
-
-            return _p
+        # composer 就绪判据用共享 _composer_has（刀 27 抽公共；语义同旧内联）
 
         for lang, kw, expect in cases:
             print("PHASE round6-" + lang, flush=True)
@@ -518,7 +652,7 @@ def main(argv=None) -> int:
                     (2.5, kw.encode()),
                     (3.0, b"\t", expect),                 # 面板出现候选后才采纳
                     (4.0, b"\n", _composer_has(expect)),  # composer 整体替换后才发送
-                    (7.0, b"/quit\n"),
+                    (7.0, b"/quit\n", _boxed(expect)),    # 消息框上屏后才退出
                 ],
             )
             s6 = "\n".join(render_screen(d6))
@@ -595,7 +729,7 @@ def main(argv=None) -> int:
                 (2.3, b"\x7f"),          # Backspace 删 'd'
                 (3.1, b"\x08"),          # ^H = Ctrl+Backspace 删词 'worl'
                 (4.6, b"\n"),            # 发送后消息区渲染最终文本
-                (7.6, b"/quit\n"),
+                (7.6, b"/quit\n", _boxed("hello")),
             ],
         )
         s80 = "\n".join(render_screen(d80))
@@ -625,7 +759,7 @@ def main(argv=None) -> int:
             [
                 (1.5, b"\x1b[200~" + paste_payload.encode() + b"\x1b[201~"),
                 (2.5, b"\n"),            # 提交粘贴内容 → 消息区
-                (6.0, b"/quit\n"),
+                (6.0, b"/quit\n", _boxed("for i in range(3):")),
             ],
         )
         s79 = "\n".join(render_screen(d79))
@@ -645,7 +779,7 @@ def main(argv=None) -> int:
                 (2.3, b"\x1b[HX"),
                 (3.1, b"\x1b[F!"),
                 (4.3, b"\n"),
-                (7.3, b"/quit\n"),
+                (7.3, b"/quit\n", _boxed("Xhello!")),
             ],
         )
         s81 = "\n".join(render_screen(d81))
@@ -665,7 +799,7 @@ def main(argv=None) -> int:
                 (2.3, b"\x1b[H"),
                 (3.1, b"\x1b[3;5~"),
                 (4.3, b"\n"),
-                (7.3, b"/quit\n"),
+                (7.3, b"/quit\n", _boxed("world")),
             ],
         )
         s82 = "\n".join(render_screen(d82))
@@ -687,7 +821,7 @@ def main(argv=None) -> int:
                 (3.1, b"\x1b[1;5DX"),
                 (3.9, b"\x1b[F?"),
                 (5.1, b"\n"),
-                (8.1, b"/quit\n"),
+                (8.1, b"/quit\n", _boxed("Xabc")),
             ],
         )
         s83 = "\n".join(render_screen(d83))
@@ -701,44 +835,11 @@ def main(argv=None) -> int:
         # 对齐 mid-turn，Alt+↑ 才有看得见的位移）：
         # A 跑：Alt+↑ → 跳到根 1 顶（one-marker 进视口、six-marker 掉出）；
         # B 跑：Alt+↑ 后 Alt+↓ → 回到根 2 顶（two/six-marker 可见、
-        # one-marker 不可见——双向独立断言）
-
-        def build_long_convo():
-            def msg(kw):
-                return kw + "\n" + "\n".join(
-                    "l%d" % i for i in range(2, 7)
-                )  # 6 行 = composer 上限
-
-            marks = ["one-marker", "two-marker", "three-marker",
-                     "four-marker", "five-marker", "six-marker"]
-            ph = [(1.5, b"\x1b[200~" + msg(marks[0]).encode() + b"\x1b[201~")]
-            t = 1.5
-            for i in range(6):
-                t += 1.2
-                ph.append((t, b"\n"))
-                if i < 5:
-                    t += 1.5
-                    ph.append(
-                        (t, b"\x1b[200~" + msg(marks[i + 1]).encode() +
-                         b"\x1b[201~")
-                    )
-            return ph
-
-        # 6 条消息：1.5+6*1.2+5*1.5 = 16.2 最后 Enter；Alt+↑ 在 18.7 起
-        # S46：单按只走一根（行几何相关）——5 连按（间隔 settled）必达根 1
+        # one-marker 不可见——双向独立断言）。相位表见 round84a/round84b_phases
+        # （模块级：probes 逐字复用同一张表取证，不再内嵌复制）。
         temp_home84a = tempfile.mkdtemp(prefix="code888-smoke84a-")
         print("PHASE round8.4a", flush=True)
-        d84a = run_tui(
-            temp_home84a,
-            build_long_convo() + [
-                (18.7, b"\x1b[1;3A"),
-                (19.5, b"\x1b[1;3A"),
-                (20.3, b"\x1b[1;3A"),
-                (21.1, b"\x1b[1;3A"),
-                (21.9, b"\x1b[1;3A"),
-                (23.8, b"/quit\n"),
-            ],
-        )
+        d84a = run_tui(temp_home84a, round84a_phases())
         s84a = "\n".join(render_screen(d84a))
         if ("one-marker" not in s84a) or ("six-marker" in s84a):
             raise SystemExit(
@@ -747,24 +848,7 @@ def main(argv=None) -> int:
             )
         temp_home84b = tempfile.mkdtemp(prefix="code888-smoke84b-")
         print("PHASE round8.4b", flush=True)
-        # Alt+↓ settled 间隔：与 8.4a 的 ↑ 链不同，本轮断言要求“5 次 ↑ 全
-        # 部落定 + ↓ 生效”（全排空），而 8.4a 断言部分排空即满足。共享宿主
-        # 高负载下（loadavg~18-30）单键帧排空约 1-2s：↓→quit 实测 1.8s 必红、
-        # 2.5s/3.5s 双双绿（证据 v-58-gap-*.log），此处取 3.6s 留余量。
-        # 这是 harness 截止期缺陷（quit 探针 Ctrl+C 截断未排空队列），
-        # 产品语义经同二进制隔离复跑验证正确（2.5s/3.5s 间隔下稳定绿）。
-        d84b = run_tui(
-            temp_home84b,
-            build_long_convo() + [
-                (18.7, b"\x1b[1;3A"),
-                (19.5, b"\x1b[1;3A"),
-                (20.3, b"\x1b[1;3A"),
-                (21.1, b"\x1b[1;3A"),
-                (21.9, b"\x1b[1;3A"),   # 到根 1 顶
-                (22.7, b"\x1b[1;3B"),   # Alt+↓：回到根 2 顶
-                (26.3, b"/quit\n"),
-            ],
-        )
+        d84b = run_tui(temp_home84b, round84b_phases())
         s84b = "\n".join(render_screen(d84b))
         if (("two-marker" not in s84b) or
                 ("one-marker" in s84b)):
@@ -805,7 +889,7 @@ def main(argv=None) -> int:
                 (2.5, b"\x1b[A"),        # 普通 ↑：编辑器光标 → 第 2 行
                 (3.0, b"X"),             # 字符落第 2 行
                 (4.0, b"\n"),            # 发送多行消息
-                (7.0, b"/quit\n"),
+                (7.0, b"/quit\n", _boxed("m40lineA")),
             ],
         )
         s86a = "\n".join(render_screen(d86a))
@@ -824,9 +908,9 @@ def main(argv=None) -> int:
         d86b = run_tui(
             temp_home86b,
             build_long_convo() + [
-                (18.0, b"\x1b[A" * 10),  # 空 composer 滚动上行（批 1）
+                (18.0, b"\x1b[A" * 10, _tail_settled()),  # 空 composer 滚动上行（批 1）
                 (22.0, b"\x1b[A" * 10),  # 空 composer 滚动上行（批 2）
-                (26.0, b"/quit\n"),
+                (26.0, b"/quit\n", "one-marker"),
             ],
         )
         s86b = "\n".join(render_screen(d86b))
@@ -845,7 +929,7 @@ def main(argv=None) -> int:
             temp_home87,
             [
                 (1.5, b"persist-this\n"),            # 一轮对话（根块在 row 0）
-                (3.0, b"\x1b[<0;6;1M\x1b[<0;6;1m"),  # SGR 左键单击根块 → 模态
+                (3.0, b"\x1b[<0;6;1M\x1b[<0;6;1m", _boxed("persist-this")),  # SGR 左键单击根块 → 模态
                 (3.8, b"\x1b[B\x1b[B\x1b[B"),        # ↓↓↓ → 选中「fold」
                 (4.3, b"\n"),                        # Enter 执行折叠
                 (4.8, b"\x1b"),                      # Esc 关模态
@@ -889,7 +973,7 @@ def main(argv=None) -> int:
                 # 落定后再点根块；此前 3.0s 在高负载下落点早于 turn 收尾，
                 # 模态开在旧树上即空屏（wait=3.0/6.0 双绿，证据 v-58-88timed）。
                 (1.5, b"find-me\n"),                    # 一轮对话（根块 row 0）
-                (5.5, b"\x1b[<0;6;1M\x1b[<0;6;1m"),     # SGR 左键单击根块 → 模态
+                (5.5, b"\x1b[<0;6;1M\x1b[<0;6;1m", _boxed("find-me")),  # SGR 左键单击根块 → 模态
                 (6.3, b"\x1b[B\x1b[B"),                 # ↓↓ → 选中「search」
                 (6.8, b"\n"),                           # Enter 进搜索子模态
                 (7.3, b"zz"),                           # 零命中查询
@@ -898,7 +982,8 @@ def main(argv=None) -> int:
                 (8.8, b"\x7f"),                         # 空查询 Backspace no-op
                 (9.3, b"find-me"),                      # 唯一命中根块的查询
                 (9.8, b"\n"),                           # Enter 跳转（先关模态）
-                (10.5, b"/quit\n"),
+                (10.5, b"/quit\n",
+                 lambda scr: ("fake-reply" in scr) and (" search " not in scr)),
             ],
         )
         s88 = "\n".join(render_screen(d88))
@@ -936,7 +1021,7 @@ def main(argv=None) -> int:
             [
                 (1.5, b"\x1b"),
                 (2.5, b"hi after esc\n"),
-                (8.0, b"/quit\n"),
+                (8.0, b"/quit\n", _boxed("hi after esc")),
             ],
         )
         s810 = "\n".join(render_screen(d810))
