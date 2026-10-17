@@ -10,9 +10,9 @@ unit code888.tui.editor.highlight;
  * 跳高亮，经 nextpas.core 文档模型重写，不搬运：
  * 首屏 = 既有 `code888.tui.syntax.TokenizeLine`（语义保持）；
  * 升级 = core `TSyntaxDoc`（懒 token 化 + `Invalidate/NotifyInsert/
- * NotifyDelete`）+ `IHighlighter`（pascal/json/toml 现货）+ `TSyntaxView`
- * 视口渲染。无 core 现货语言（shell/diff/python/yaml/markdown）留首屏
- * 行级，不自写第二套 token 上色（缺口进反哺队列，见 E-T5）。
+ * NotifyDelete`）+ `IHighlighter`（pascal/json/toml/shell/python/yaml 现货）
+ * + `TSyntaxView` 视口渲染。无 core 现货语言（diff/markdown/mermaid-quiet）
+ * 留首屏行级，不自写第二套 token 上色（缺口进反哺队列，见 E-T5）。
  *
  * W2a 热路径（docs/remediation.md §T2 裁决 C）：本机**不持行文本**——行文本
  * 唯一源是宿主（`TEditorFile.FSource`，内容真源 buffer 的镜像），本机只收
@@ -29,13 +29,15 @@ unit code888.tui.editor.highlight;
  * 五校验：job_id + path + theme + gen + lang 全等才应用升级，否则丢弃
  * （stale 保护；零 JobId 永不接受）。
  *
- * 跨行策略（codex hunk 策略 Pascal 重述，E-EDITOR2 T3）：块内保——同一连续
- * clean 区间内 core 文档域按行携带 TLineState（Pascal `{ }`/`(* *)` 块注释
+ * 跨行策略（codex hunk 策略 Pascal 重述，E-EDITOR2 T3；R33/R35 扩到
+ * shell/python/yaml）：块内保——同一连续 clean 区间内 core 文档域按行携带
+ * TLineState（Pascal 块注释、shell heredoc、python 三引号串、yaml 块标量
  * 跨行保持）；跨块不保——不跨分块拼接状态；首屏行级无跨行状态（近似），
  * 升到 clean 区间后收敛。
- * 语言裁决（E-EDITOR2 T3，书面行见 EditorHighlighterFor）：core 现货仅
- * Pascal/JSON/TOML；lgYaml 不映射 TOML 引擎（`key:` 与 `key =` 语义不同），
- * yaml 留首屏行级，core 侧 YAML 高亮器进反哺队列（bridge §6.10 DQ6）。
+ * 语言裁决（E-EDITOR2 T3 立判 + R35 跟进，书面行见 EditorHighlighterFor）：
+ * lgYaml **不借** TOML 引擎（`key:` 与 `key =` 语义不同）——否决的是借位，
+ * 不是 YAML 真引擎；R33 在 core 落了 TShell/TPython/TYamlHighlighter
+ * （core main `88656deb66`），本轮三语言对位真引擎接线（bridge §6.10 DQ6）。
  *
  * 本单元为 feature 域装配（只依 core-base/view/feature：syntax 纯面 +
  * core tui widget.syntax/input_editor），禁回指 session/装配顶。
@@ -70,7 +72,8 @@ type
 const
   kHighlightQueueCap = 8;
 
-{ 语言 → core 高亮器（pascal/json/toml 现货；其余 nil = 留首屏行级） }
+{ 语言 → core 高亮器（pascal/json/toml/shell/python/yaml 现货；
+  diff/markdown/mermaid-quiet 无引擎 = nil，留首屏行级） }
 function EditorHighlighterFor(ALang: TLangId): IHighlighter;
 
 { 双帽检查：字节 + **逻辑行数**（超任一即回落首屏纯文本，不升级）。
@@ -135,12 +138,14 @@ implementation
 
 function EditorHighlighterFor(ALang: TLangId): IHighlighter;
 begin
-  { E-EDITOR2 T3 错位裁决（书面行）：core 现货高亮器仅 TPascal / TJson /
-    TToml。lgYaml 曾映射 TTomlHighlighter——TOML 引擎按 `word =` 判键、
-    `[table]` 判段；YAML 是 `key:` 语义，借 TOML 引擎会把 YAML 里的
-    `word =` 行误染关键字且键名永不染色 → 裁决为不映射：lgYaml 留首屏
-    行级（TokenizeLine），core 侧 YAML 高亮器进反哺队列（bridge §6.10
-    DQ6）。lgToml 对位 TTomlHighlighter（首屏 TomlKeyFollows 同判据）。 }
+  { E-EDITOR2 T3 错位裁决 + R35 跟进（书面行）：core 现货高亮器 =
+    TPascal / TJson / TToml / TShell / TPython / TYaml。历史裁决仍成立的
+    部分：lgYaml **不借** TTomlHighlighter——TOML 引擎按 `word =` 判键、
+    `[table]` 判段，YAML 是 `key:` 语义，借位会把 YAML 里的 `word =` 行
+    误染关键字且键名永不染色；R33 在 core 落了三语言真引擎（core main
+    `88656deb66`：shell heredoc / python 三引号串 / yaml 块标量跨行状态），
+    故三语言对位真引擎接线。lgToml 对位 TTomlHighlighter（首屏
+    TomlKeyFollows 同判据）。首屏行级（TokenizeLine）三语言仍走本仓近似。 }
   case ALang of
     lgPascal:
       Result := TPascalHighlighter.Create;
@@ -148,6 +153,12 @@ begin
       Result := TJsonHighlighter.Create;
     lgToml:
       Result := TTomlHighlighter.Create;
+    lgShell:
+      Result := TShellHighlighter.Create;
+    lgPython:
+      Result := TPythonHighlighter.Create;
+    lgYaml:
+      Result := TYamlHighlighter.Create;
   else
     Result := nil;
   end;

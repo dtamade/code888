@@ -340,7 +340,7 @@
 | stale plan / 越界 / 文本失配 / 坏光标 | 四错拒绝，内容不动（`test_editor` plan 四错腿；红触发可复现） |
 | 超帽/超行高亮文件 | 回落首屏行级纯文本，不升级（`test_editor` 双帽腿含边界值；`tui.Editor.*` bench 行备查） |
 | 后台升级任务 job_id/path/theme/gen/lang 变化 | stale 升级丢弃（`test_editor` 五校验腿；队列 latest-wins） |
-| 一期语言矩阵（diff/shell/json/yaml/toml/pascal/python + markdown 围栏） | toml 对位 `TTomlHighlighter` 升级；yaml 不借 toml 引擎留首屏（错位裁决书面行在 `editor.highlight.EditorHighlighterFor`）；首屏与升级对同一行判键一致（`test_syntax` toml/yaml 边界腿 + `test_editor` 裁决腿） |
+| 一期语言矩阵（diff/shell/json/yaml/toml/pascal/python + markdown 围栏） | pascal/json/toml/shell/python/yaml 六语言对位 core 真引擎升级（R33 core 三引擎 + R35 app 接线；shell heredoc / python 三引号串 / yaml 块标量跨行状态经文档域携带）；yaml **不借** TOML 引擎（错位裁决书面行在 `editor.highlight.EditorHighlighterFor`）；diff/markdown/mermaid-quiet 无引擎留首屏；首屏与升级对同一行判键一致（`test_syntax` toml/yaml 边界腿 + `test_editor` 两腿：语言矩阵接线 + heredoc/块标量/三引号跨行） |
 | 跨行块注释 | 首屏逐行无状态（近似）；升级在连续 clean 区间内保 `TLineState`（`test_syntax` 无状态腿 + `test_editor` 跨行块腿） |
 | 指针2跳 | 本行 → CONTRACT §4.2/E1 + `docs/remediation.md` E-EDITOR 章 → `test_editor.lpr` 37 腿 |
 

@@ -2304,9 +2304,10 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   读面超帽由桥**前置**判（不读入内存），TUI 侧 verdict 与 `fovOverCap` 同口径。
 - **光标/选区字节坐标（R27）**：core 加性面 `CaretByte` + `SelectionSpan(out
   SelStart, out SelEnd)`（半开区间 [start, end)，UTF-8 字节偏移，与 `CaretByte`
-  同坐标系；无选区时 start = end = CaretByte；反向锚点归一为最小零宽）归 core
-  worktree 分支 `task/code888-w2a-hotpath-20261016` head `d5743101c8`（合 core
-  main 走 landing lane，**未落**）。编辑页渲染：页头光标行取 `CursorRowCol`
+  同坐标系；无选区时 start = end = CaretByte；反向锚点归一为最小零宽）已落 core
+  main（R32 landing：`d26cca919a` → `2dfef11529`；先前记于 worktree 分支
+  `task/code888-w2a-hotpath-20261016` head `d5743101c8`，本行随 R32 状态订正）。
+  编辑页渲染：页头光标行取 `CursorRowCol`
   （行 = 行表口径，与宽度模型无关），**列一律由 `CaretByte` − 行首字节经
   `RowDisplayCol` 换算**（core 列口径与 tab 显示宽不同源，不再取用）。
 - **tab 显示宽单源（R27）**：`CODE888_TUI_TAB_WIDTH = 4`（`code888.version`）；

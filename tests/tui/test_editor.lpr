@@ -434,15 +434,31 @@ begin
     finally
       H.Free;
     end;
-    { 无核心现货语言（shell）：不建文档域 —— 升级面三径全零，首屏行级走
-      TokenizeLine（渲染面回落路由见 TestRenderEditorTokens） }
+    { 有核心现货语言（shell，R35 接线）：建文档域；跨行 heredoc 状态由 core
+      文档域携带（首屏行级无状态 = 近似，升级到 clean 区间后收敛） }
+    LProv.SetText('cat <<EOF'#10'body $x'#10'EOF');
     H := TEditorHighlight.Create(lgShell, @LProv.GetLine, LProv.LineCount);
     try
-      CheckFalse(H.HasDocUpgrade, 'shell keeps first paint');
-      CheckEqual(Int64(0), Int64(H.LineCount), 'shell has no doc rows');
-      CheckEqual(Int64(0), Int64(H.UpgradeToLine(1)), 'shell upgrade no-op');
+      CheckTrue(H.HasDocUpgrade, 'shell has doc upgrade (R35)');
+      CheckEqual(Int64(3), Int64(H.LineCount), 'shell doc mirrors provider rows');
+      CheckTrue(H.UpgradeToLine(2) >= 3, 'shell upgrade cleans lines');
+      LN := H.UpgradeTokens(1, @LBuf[0], 16);
+      CheckTrue(LN > 0, 'shell heredoc body tokens non-empty');
+      CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkString,
+        'heredoc body is string via doc state');
+    finally
+      H.Free;
+    end;
+    { 无核心现货语言（diff）：不建文档域 —— 升级面三径全零，首屏行级走
+      TokenizeLine（渲染面回落路由见 TestRenderEditorTokens） }
+    LProv.SetText('-a'#10'+b');
+    H := TEditorHighlight.Create(lgDiff, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckFalse(H.HasDocUpgrade, 'diff keeps first paint');
+      CheckEqual(Int64(0), Int64(H.LineCount), 'diff has no doc rows');
+      CheckEqual(Int64(0), Int64(H.UpgradeToLine(1)), 'diff upgrade no-op');
       CheckEqual(Int64(0), Int64(H.UpgradeTokens(0, @LBuf[0], 16)),
-        'shell doc tokens empty');
+        'diff doc tokens empty');
     finally
       H.Free;
     end;
@@ -453,23 +469,37 @@ begin
   end;
 end;
 
-{ ── highlight：语言裁决（toml 对位 TToml；yaml 出局留首屏，反哺 DQ6） ── }
+{ ── highlight：语言矩阵接线（pascal/json/toml/shell/python/yaml 对位 core 真
+   引擎；diff/markdown/mermaid-quiet 无引擎留首屏） ── }
 procedure TestHighlightLangAdjudication;
 var
   LH: IHighlighter;
   H: TEditorHighlight;
   LProv: TTestLines;
   LBuf: array[0..15] of TToken;
-  LYaml: TTuiTokenArray;
 begin
   LH := EditorHighlighterFor(lgToml);
   CheckTrue(LH <> nil, 'toml highlighter wired');
   CheckTrue(LH.LangId = 'toml', 'toml lang id');
-  CheckTrue(EditorHighlighterFor(lgYaml) = nil,
-    'yaml adjudicated: first paint only');
-  CheckTrue(EditorHighlighterFor(lgShell) = nil, 'shell stays first paint');
+  { R35：R33 落的 shell/python/yaml 真引擎接线。E-EDITOR2 T3 的书面裁决
+    只否「借 TOML 引擎」（`key:` ≠ `word =`），不否真引擎——core main
+    `88656deb66` 三引擎到位即对位（bridge §6.10 DQ6 由此结清）。 }
+  LH := EditorHighlighterFor(lgShell);
+  CheckTrue(LH <> nil, 'shell highlighter wired');
+  CheckTrue(LH.LangId = 'shell', 'shell lang id');
+  LH := EditorHighlighterFor(lgPython);
+  CheckTrue(LH <> nil, 'python highlighter wired');
+  CheckTrue(LH.LangId = 'python', 'python lang id');
+  LH := EditorHighlighterFor(lgYaml);
+  CheckTrue(LH <> nil, 'yaml highlighter wired (real engine, no TOML borrow)');
+  CheckTrue(LH.LangId = 'yaml', 'yaml lang id');
+  CheckTrue(EditorHighlighterFor(lgDiff) = nil, 'diff no engine: first paint');
+  CheckTrue(EditorHighlighterFor(lgMermaidQuiet) = nil,
+    'mermaid quiet: first paint');
+  CheckTrue(EditorHighlighterFor(lgNone) = nil, 'none: first paint');
   LProv := TTestLines.Create;
   try
+    { toml 对位（E-EDITOR2 T3 裁决；首屏 TomlKeyFollows 与升级面同判据） }
     LProv.SetText('name = "code888"'#10'port = 8080');
     H := TEditorHighlight.Create(lgToml, @LProv.GetLine, LProv.LineCount);
     try
@@ -481,15 +511,33 @@ begin
     finally
       H.Free;
     end;
+    { yaml 块标量（`|`）跨行：体行经文档域状态是字符串（首屏行级无此状态） }
+    LProv.SetText('script: |'#10'  echo hi'#10'  echo bye');
     H := TEditorHighlight.Create(lgYaml, @LProv.GetLine, LProv.LineCount);
     try
-      CheckFalse(H.HasDocUpgrade, 'yaml keeps first paint (no upgrade)');
-      CheckEqual(Int64(0), Int64(H.UpgradeToLine(0)), 'yaml upgrade no-op');
+      CheckTrue(H.HasDocUpgrade, 'yaml has doc upgrade');
+      CheckTrue(H.UpgradeToLine(2) >= 3, 'yaml upgrades lines');
+      CheckTrue(H.UpgradeTokens(1, @LBuf[0], 16) > 0, 'yaml body tokens');
+      CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkString,
+        'block scalar body is string via doc state');
     finally
       H.Free;
     end;
-    LYaml := TokenizeLine('name = "code888"', lgYaml);
-    CheckTrue(System.Length(LYaml) > 0, 'yaml first paint non-empty');
+    { python 三引号串跨行：体行经文档域状态是字符串 }
+    LProv.SetText('s = """line1'#10'line2"""');
+    H := TEditorHighlight.Create(lgPython, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckTrue(H.HasDocUpgrade, 'python has doc upgrade');
+      CheckTrue(H.UpgradeToLine(1) >= 2, 'python upgrades lines');
+      CheckTrue(H.UpgradeTokens(1, @LBuf[0], 16) > 0,
+        'python triple body tokens');
+      CheckTrue(LBuf[0].Kind = nextpas.core.tui.widget.syntax.tkString,
+        'triple-quote body is string via doc state');
+    finally
+      H.Free;
+    end;
+    CheckTrue(System.Length(TokenizeLine('key: v', lgYaml)) > 0,
+      'yaml first paint non-empty');
   finally
     LProv.Free;
   end;
@@ -1251,10 +1299,18 @@ begin
       'over-cap row table == core rebuild (' + LWhy + ')');
     LEd.Close;
     LText := '';
+    { R35：shell 已有 core 引擎 → 建升级面；本腿原验「无引擎不建面」，
+      改由 diff 承该语义（shell 侧改钉「有面 ∧ 冷开即欠账」） }
     CheckTrue(LEd.Open('shell.sh', 'echo hi'#10, lgShell), 'open shell');
-    CheckFalse(LEd.HasUpgrade, 'shell has no core highlighter');
-    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'shell frontier -1');
-    CheckFalse(LEd.HighlightActive, 'shell not active');
+    CheckTrue(LEd.HasUpgrade, 'shell has core highlighter (R35)');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'shell cold open frontier -1');
+    CheckTrue(LEd.HighlightActive, 'shell owes upgrade at cold open');
+    LEd.Close;
+    LText := '';
+    CheckTrue(LEd.Open('d.txt', '-a'#10'+b', lgDiff), 'open diff');
+    CheckFalse(LEd.HasUpgrade, 'diff has no core highlighter');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'diff frontier -1');
+    CheckFalse(LEd.HighlightActive, 'diff not active');
     LEd.Close;
     LText := '';
     for I := 1 to CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES do
