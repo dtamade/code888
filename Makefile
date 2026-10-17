@@ -249,9 +249,6 @@ $(BIN_DIR)/test_scrollback: tests/tui/test_scrollback.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_scrollback $(BIN_DIR)/test_scrollback tests/tui/test_scrollback.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 $(BIN_DIR)/test_render: tests/tui/test_render.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_render $(BIN_DIR)/test_render tests/tui/test_render.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-# R27：test_selection 独立规则（此前仅内联于 test_layout 配方，无法单独构建）。
-$(BIN_DIR)/test_selection: tests/tui/test_selection.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_selection $(BIN_DIR)/test_selection tests/tui/test_selection.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 $(BIN_DIR)/test_layout: tests/tui/test_layout.lpr $(CODE888_SRC_ALL)
 	sh scripts/compile-pas.sh test_layout $(BIN_DIR)/test_layout tests/tui/test_layout.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
