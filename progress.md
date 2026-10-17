@@ -905,3 +905,24 @@
 - 文档同步：`docs/tui/CONTRACT.md` §E1.6、`docs/version/CONTRACT.md` §6、`docs/version/tests/focused-gate.md` §2、`docs/plans/ROADMAP.md` §8、`docs/remediation.md`（T5 g3c 回写 + 待执行刷新）、本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中 → 无需更新。
 - 提交：代码批 `3eecf806`（9 文件，+34/−16）+ 记录批 `44dd3d86`（3 文件，+30/−1）+ 回填批（本行）。
 - 下一步：g4 真链基准与阈值（保存同步真链 2 尺寸 + 阈值 + bench-tui/bench-check）→ g6 PTY×2 + smoke×2 → g7 收尾（E2-4 九步 + P1..P13 矩阵 + FULL=1）。
+
+## R29 g4 真链基准三行阈值化 + t18b Editor 三门（E-T5 度量）
+
+- 时间：开始 2026-10-17 08:30（R28 提交后接续：bench 三行落码 + 编译验证）；实测 08:35–09:32（80ms 首验 + 5×300ms 五轮 + bench-check + bench-tui + w2a/e2t1 双探针）；记录与提交 09:3x–09:5x。（本机 CST=UTC+8）
+- 目标：T5 度量部分 g4 —— bench 三行真链化 + 阈值化（K121 初值 ×5 备查转正）+ t18b 只增 Editor 三门（旧四门零改）+ 探针真链复测 + 口径订正三处（PERFORMANCE 29→32 / gap 矩阵行名 / focused-gate 腿数）。
+- 改动（1 代码 + 4 文档；src 零改，core 零改）：
+  - `benchmarks/tui/bench_tui.lpr`：新增/重立三行（`edit-apply`/`highlight-upgrade`/`undo-push`，Adds **29→32**；结构自检各一）+ t18b 三门（`EDITOR_*`：16ms 绝对 + t00 相对 + env 覆写；旧四门零改）+ uses 三处（tui.event / widget.input_editor / editor.filestate）。
+  - `scripts/bench-check.sh`：THR 表 + E-T5 三行（**1095 / 491 / 5850**；旧 53 项零改；注记含 5 轮依据）。
+  - 文档：`docs/tui/PERFORMANCE.md` §4.1 谱系 29→32；`docs/tui/test-gap-matrix.md:28` 行名同步（`plan-apply`→`edit-apply`）；`docs/tui/tests/focused-gate.md` `test_editor` 腿数 **17→37** 订正。
+- 验证（命令 → 通过/失败/跳过）：
+  - 编译：`make bench-tui-bin` rc=0（56620 行编译、链接成功）。
+  - 300ms 门窗 5 轮（`build/logs/r29-bench-300-r[1-5].log`）：Editor 三行最差中位数 218.95 / 98.21 / 1.17ms → ×5 = 1095 / 491 / 5850（生成器逐轮一致）；t18b 七门 5/5 轮全 PASS。
+  - `FULL=1 make bench-check` → **rc=0，五段「全部断言通过」**（phase1/tui/turn/turn_real/reactor；relay 同段尾跑）；Editor 三行 **168.10 / 87.22 / 1080.00µs PASS**；两处既有 WARN（`DiffInto.idle-zero` 0.26 / `multi-dirty10` 59.82）自 2026-09-28 同读数属渲染 diff 面、与本轮零交集。（`build/logs/r29-bench-check.log`）
+  - `FULL=1 make bench-tui`（200ms）→ **rc=0，t18b 七门全 PASS**（含新三门：EDITOR_EDIT_APPLY 0ms / EDITOR_UNDO_PUSH 1ms / EDITOR_HL_UPGRADE 0ms）。（`build/logs/r29-bench-tui.log`）
+  - `make w2a-hotpath-probe` + run → **`RESULT: PASS (struct 0 fails / target red 0)`**（三档 2k / 10k / 963 780B 宽行：顶档冷开 9.075ms、排空 1 拍、D7 驻留 2 928KiB）。（`build/logs/r29-band-probe.log`）
+  - e2t1 真链探针重编（compile-pas.sh 同 FPC_FLAGS 口径）+ run → **`RESULT: PASS (0 fails)`**：① 打开 p50 3.139ms / 首帧 0.823 / 合计 3.968 / 冷开 4.334ms（≤16ms 预算）；② 保存两尺寸（10k 行 243 804B / 16B）入队 0.037/0.040ms、在飞最差 ≤0.073ms、交付墙钟 24.23ms ≥ 24ms 注入（等真写完）；③a 纯盘 p50 38.2ms / ③c tmpfs 0.229ms（随目标盘+负载变，非 TUI 侧）、③d 真盘全链在飞最差拍 0.137ms、磁盘字节 = buffer 文本。（`build/logs/r29-e2t1-perf.log`）
+  - 卫生门（提交前）：`make docs-check` / `check-modules` / `check-duplication` 三绿；`git diff -- benchmarks/bench-slow-thresholds.txt` 空（旧阈零改）。
+- 结论：g4 达成——三行有真链语义 + 数字阈 + t18b 硬门（只增不改）；探针复测双绿；口径订正三处落盘。余 T5 度量 g6（PTY×2 + smoke×2 + §4.4 五轮中位数）。
+- 文档同步：见上「改动」+ `docs/remediation.md`（T5 g4 回写块 + 待执行 R29 刷新）+ `docs/plans/ROADMAP.md` §8 + 本记录。`CHANGELOG` 按离线快照纪律未动（滚动点仍在 G28 总验收）；`docs/user-guide.md` 零命中 → 无需更新。
+- 提交：代码批 `TBD-A` + 记录批 `TBD-B` + 回填批（本行）。
+- 下一步：g6 PTY 三场景 ×2 + `make smoke-tui` ×2 + PERFORMANCE §4.4 五轮中位数回写 → g7 收尾（E2-4 九步 + P1..P13 矩阵 + FULL=1）。
