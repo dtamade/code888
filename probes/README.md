@@ -15,3 +15,14 @@ probes/spin-load.sh --reap                    # 精确回收带 spinload-yes 标
 
 安全保证：每个 spinner 包在 `timeout DURATION` 里（父进程被 `kill -9` 也会到时自灭）、
 trap 覆盖 EXIT/INT/TERM/HUP、标记 `spinload-yes` 精确回收不误伤。
+
+## TUI 退出/卡死探针（R837 收编）
+
+```sh
+probes/spin-load.sh 60 600 -- python3 probes/tui_round81_exitprobe.py 12 mainload
+```
+
+`tui_round81_exitprobe.py`（原 R836 诊断期 `/tmp/r81repro.py`，内容一致收编）：按 smoke round8.1
+相位表（hello / home-X / end-! / Enter / `/quit`）对 `build/bin/code888 tui` 跑 N 轮，逐轮打印
+`exited rc/lat/rd/td`；未退出时快照 `/proc` + eu-stack 再探 `/quit`、Ctrl+C，仍需 kill 则记 `HUNG`
+并留 `/tmp/<tag>reproN.raw|diag`，末行 `RESULT: ok/N clean exits`。加压一律经 `spin-load.sh`。
