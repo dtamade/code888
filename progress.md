@@ -11632,4 +11632,6 @@
 - 结论：main 侧全量发布门 RC=0 全绿，与 worktree 侧 accept2 逐项一致（67 套件汇总行 diff 空）；ff-only 合入无冲突；清理完成；判定本次工作完成。遗留（非阻塞）：test_daemon 高负载 flake 稳健化、bench WARN 咨询线复核入候选池；其它 worktree/分支处置待用户定夺。
 - 下一步：无（用户目标达成）。
 - 补记（16:14，验收后证据完整性修补）：R834 引用过的 `round-835-tui-nested-suites.log` 当年写在 gotmp 草稿侧，本轮磁盘清理后不在盘上（引用悬空）；已在 main 侧原位复跑显式目标 `make test-tui-nested`（NEXTPAS_CORE=.cache/core-accept-20261017/core）→ **TUI-NESTED-RC:0，27 套件 839 通过 / 0 失败 / 0 跳过**，日志留档 `build/logs/round-837-main-tui-nested-suites.log`（同时独立复现 FULL 门内嵌套段）。另：`make <绝对路径>/build/bin/test_layout` 现只构二进制（R836 起嵌套跑由显式 `test-tui-nested` 承担），用相对路径会报「没有规则可制作目标」。
+- 补记二（16:36，同性质修补）：R834/R835 引用的 `round-835-bench-warncheck.log` 同属 gotmp 草稿侧，已不在盘上；已在 main 侧原位复跑同口径（`BENCH_MIN_MS=300 BENCH_REPEAT=3`，bench_phase1 + bench_tui，acceptance core，loadavg 17.6→22.5）→ **PHASE1-RC:0 / TUI-RC:0**，留档 `build/logs/round-837-main-bench-warncheck.log`。结果两条历史 WARN 行本次**互换**：`config.Reload.3layer` 1680µs PASS（无 WARN 标注）、`tui.DiffInto.multi-dirty10` 55.07µs WARN 标注（硬门 215µs / 紧门 86 之下，仅触发相对退化提醒）；两次 FULL 门内 bench-check 断言均全过。结论维持「共享机负载方差，非性能退化」。
+- 补记三（证据耐久披露）：R833/R834 期日志（`round-833-*`、`round-834-*`，含 `round-834-accept-testfull.log`）随本 worktree 移除不再在盘上（`build/logs` 为非版本化目录，未纳入本轮 71 件归档范围）；其覆盖范围由 R837 main 侧全量门（67 套件 3204/0/6 + 发布门 §1–§7，RC=0）与上述两条复跑（test-tui-nested 27/839/0/0、bench 复测）以更强范围承接。
 
