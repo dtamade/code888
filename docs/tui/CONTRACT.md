@@ -1979,6 +1979,53 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - 落点：tui 单模块（src 单文件 statusproc + tests 单文件 statusproc + `e2e/status_quit_bounded.py` + tui CONTRACT §47.63 + focused-gate R836 注记；server/runtime/cli/tools/protocol/provider 零改动；core 零改动）＋ smoke harness 退出预算修正（`scripts/smoke_tui.py`，见 focused-gate R836 注记）。
 - 门测：`test_statusproc` 25→**26**/0/0（+1 `R836 bounded shutdown/detach`：在飞腿 False+Detached+预算下界+远小于 10s 上限+放行后结果仍交付；收敛腿 True+未让渡+对象正常释放；文案与常量同源钉住）+ `e2e/status_quit_bounded.py` PASS（A 控制 td=0.01s 无记因；B 在飞 td=0.51s 且记因在场，对照修复前 8.70s）+ `make code888` 绿 + `FULL=1 make release-check` 绿。
 
+## 47.64 R836 输入→节拍同步与请求踢一程（2026-10-17；§47.63 后追加，只增不改旧节）
+
+> 来源：R836 全量门两起假红（`round8.3` ctrl+left 词移 / `round8.4b` alt+down 根导航）
+> 独立分诊。8.4b 红屏（build/logs/round-836-smoke3.log）逐行解码为「落点上方 2-3 行 +
+> sticky 首行仍在」＝滚动流动画未在退出前推进完；PTY 时间线实测产品侧根因：**输入事件
+> 分派后，主循环下一轮 poll 超时仍按旧的空闲档（`CODE888_TUI_TICK_IDLE_MS=2000`）计算**，
+> 滚动流/自滚/新 turn 首帧要空等一拍（改前 Enter→对话框上屏 2.0s 且中途零字节；↑/↓、
+> Alt+↓ 落屏同为 2.0s = 一个空闲拍）。空闲档本身是为 0.000% 空闲 CPU 门（PERFORMANCE
+> §4.2）设的，矛盾点在「事件后第一轮」而非静态档位值。
+> 三仓对照（2026-10-17 只读取证）：codex 有显式「事件→立即请求下一帧」通路——
+> `FrameRequester::schedule_frame()` 发 `Instant::now()` 经 mpsc 交独立 `FrameScheduler`
+> actor 合并（`codex-rs/tui/src/tui/frame_requester.rs:49-56,96-124`；触发点如
+> `bottom_pane/mod.rs:2071`、`chatwidget.rs:1412`），帧节流上限 120fps（`MIN_FRAME_INTERVAL
+> = 8_333_334ns`，`tui/frame_rate_limiter.rs:12-13`），空闲无 tick（scheduler 睡
+> `now + ONE_YEAR`）；grok-build 输入路径 `presenter.request(false)` 立即请求、流式
+> `request_throttled`（16ms 档，`xai-grok-pager/src/app/event_loop.rs:2407-2459`），空闲
+> `TickDemand::None` 让 select 分支走 `future::pending()`（`:3067-3082`，零唤醒）；
+> opencode 仓内为调用侧、各组件 `renderer.requestRender()`（`packages/tui/src/component/
+> prompt/index.tsx:347,1473`），帧循环/节流实体在外部 `@opentui/core`（未 vendored，
+> 内部机制不可得）。三家立即重绘均建立在各自运行时自带的通知原语（mpsc actor /
+> presenter 回调 / 外部渲染器 API）上，code888 现无此面。
+> 决策：不引入全局 waker/事件总线（三仓的立即重绘通路都建立在各自运行时自带的
+> 通知原语上，code888 现无此面，接线＝新线程/新依赖边），改为把「事件把活跃面置活」与
+> 「下一轮 poll 档位」在事件分派点同步——1 个函数、零新依赖边、零新线程，空闲闸口径不变。
+
+- 语义：`TuiAppLoop.SyncTickCadence`（`HandleEvent` 末尾唯一调用点）＝
+  `LoopArbitrateTick(scroll or autoscroll, retry, -1, highlight)`——传 `-1` 表示「只问
+  活跃面要求的档位」（不回落、不覆盖）；返回值 ≥0 才写 `TickInterval`，全闲（-1）时不写，
+  OnTick 的 `-1` 回落仍是唯一权威（双写单源、无分叉判据）。
+- 踢窗：`ArmTurnKick`（`efRunRequest`/`efContinueRun` 两腿同口）置
+  `FTurnKickUntilMs = ElapsedMs + CODE888_TUI_TURN_KICK_MS(2000)` 并**立即**调
+  `SyncTickCadence`（踢窗优先于活跃面判定）——踢只在 OnTick 里应用会先按旧档算超时，
+  首帧仍要等满一个空闲窗（实测形态即此）。窗口内每 tick
+  `TickInterval := CODE888_TUI_TICK_STREAM_MS(16)`；窗过期即时清零交回仲裁
+  （`LoopTurnKickActive(AUntilMs, ANowMs)` 纯判定：0=未踢、到期毫秒即失效）。窗后 turn
+  真起则 `ScrollStreamActive` 自然接管快节拍；空闲闸口径不变：只在请求后短窗内替换档位。
+- 落点：tui 单模块（src 两文件 loop/loop.services + version 常量 + tests 单文件 loop +
+  tui CONTRACT §47.64 + focused-gate R836 注记；server/runtime/cli/tools/protocol/provider
+  零改动；core 零改动；wire 零变）。
+- 门测：`test_loop` 103→**105**/0/0（+2：`run-request tick kick (R836)`——纯判定窗语义
+  三段（0/窗内/到期）+ 真链 Enter→`efRunRequest`→踢臂→下一 tick `PollTimeoutMs`
+  从 2000 落到 16 且 `IdleTickInterval` 空闲地板不动；`input syncs tick cadence (R836)`
+  ——真链 PageDown→滚动流置活→分派当场写 16ms，Ctrl+Home 断流→下一 tick 仲裁回落
+  -1/2000，快拍非常驻）+ `make FULL=1 smoke-tui` SMOKE OK（269s，
+  round-836-smoke-tui-accept2.log）+ `FULL=1 make release-check` **RC=0** 绿
+  （round-836-release-check-accept2.log：67 套件 3204/0/6 + 发布门 §1–§7）。
+
 ---
 
 ## E1. 文件编辑装配（E-EDITOR2 W1a T1 落地；E-EDITOR 编辑器面接进产品）
