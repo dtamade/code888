@@ -26,3 +26,15 @@ probes/spin-load.sh 60 600 -- python3 probes/tui_round81_exitprobe.py 12 mainloa
 相位表（hello / home-X / end-! / Enter / `/quit`）对 `build/bin/code888 tui` 跑 N 轮，逐轮打印
 `exited rc/lat/rd/td`；未退出时快照 `/proc` + eu-stack 再探 `/quit`、Ctrl+C，仍需 kill 则记 `HUNG`
 并留 `/tmp/<tag>reproN.raw|diag`，末行 `RESULT: ok/N clean exits`。加压一律经 `spin-load.sh`。
+
+## 协作视图探针（T-61 收编）
+
+```sh
+probes/worktrees_probe.sh            # 缺省目标＝本仓；也可传 repo-root
+```
+
+验证 `scripts/worktrees.sh` 的契约：在一次性 fixture 仓（主仓 + 分支 worktree + detached worktree +
+未跟踪文件）上逐项断言 `repo/wt/wip/sum` 记录形状与 `-uno` 过滤，再验边界（显式缺仓 rc=1、
+非法 `--max-wip`/未知 flag rc=2、`--help` rc=0）、截断与 `--all`、真实仓的**只读性**
+（跑前后 `git status --porcelain` 逐字节一致）与耗时（≤2 s），末行 `RESULT: pass=N fail=M`。
+

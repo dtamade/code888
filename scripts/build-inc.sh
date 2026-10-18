@@ -15,9 +15,15 @@ touch "$LOCK" 2>/dev/null || true
 
 _hash_stdin() { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null || cat; }
 
-_core_head() {
+_core_path() {
+  # core 检出解析（与 Makefile 的 NEXTPAS_CORE 缺省同序 + 纵深回退）。
   CORE="${NEXTPAS_CORE:-$ROOT/../nextPas/core}"
   if [ ! -d "$CORE/src" ] && [ -d "$HOME/projects/nextPas/core/src" ]; then CORE="$HOME/projects/nextPas/core"; fi
+  printf '%s\n' "$CORE"
+}
+
+_core_head() {
+  CORE=$(_core_path)
   if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then
     git -C "$CORE" rev-parse HEAD 2>/dev/null || echo "no-head"
   elif [ -e "$CORE/../.git" ]; then
@@ -28,8 +34,7 @@ _core_head() {
 }
 
 _core_dirty_hash() {
-  CORE="${NEXTPAS_CORE:-$ROOT/../nextPas/core}"
-  if [ ! -d "$CORE/src" ] && [ -d "$HOME/projects/nextPas/core/src" ]; then CORE="$HOME/projects/nextPas/core"; fi
+  CORE=$(_core_path)
   GD=""
   if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then GD="$CORE"
   elif [ -e "$CORE/../.git" ]; then GD="$CORE/.."
@@ -46,8 +51,7 @@ _core_dirty_hash() {
 }
 
 _core_mtime() {
-  CORE="${NEXTPAS_CORE:-$ROOT/../nextPas/core}"
-  if [ ! -d "$CORE/src" ] && [ -d "$HOME/projects/nextPas/core/src" ]; then CORE="$HOME/projects/nextPas/core"; fi
+  CORE=$(_core_path)
   if command -v git >/dev/null 2>&1 && [ -e "$CORE/.git" ]; then
     git -C "$CORE" log -1 --format=%ct 2>/dev/null || echo "no-time"
   elif [ -e "$CORE/../.git" ]; then
@@ -88,6 +92,7 @@ if [ "${1:-}" = "--seal" ]; then
   {
     echo "flags=$FLAGS"
     echo "fpcver=$(_fpc_ver)"
+    echo "corepath=$(_core_path)"
     echo "corehead=$(_core_head)"
     echo "coredirty=$(_core_dirty_hash)"
     echo "coremtime=$(_core_mtime)"
@@ -113,11 +118,12 @@ for f in "$@"; do
   if [ "$f" -nt "$OUT" ]; then exit 10; fi
 done
 # 头部快比：选项/版本/HEAD/脏/mtime/core-rev 记录/清单stat/计数，任一不同即失效（毫秒级，无全内容哈希）
-S_FLAGS=""; S_FPC=""; S_HEAD=""; S_DIRTY=""; S_MTIME=""; S_REVFILE=""; S_STAT=""; S_COUNT=""
+S_FLAGS=""; S_FPC=""; S_CPATH=""; S_HEAD=""; S_DIRTY=""; S_MTIME=""; S_REVFILE=""; S_STAT=""; S_COUNT=""
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
     flags=*) S_FLAGS="${line#flags=}";;
     fpcver=*) S_FPC="${line#fpcver=}";;
+    corepath=*) S_CPATH="${line#corepath=}";;
     corehead=*) S_HEAD="${line#corehead=}";;
     coredirty=*) S_DIRTY="${line#coredirty=}";;
     coremtime=*) S_MTIME="${line#coremtime=}";;
@@ -129,6 +135,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 done < "$FP"
 [ "flags=$FLAGS" = "flags=$S_FLAGS" ] || exit 10
 [ "$(_fpc_ver)" = "$S_FPC" ] || exit 10
+[ "$(_core_path)" = "$S_CPATH" ] || exit 10
 [ "$(_core_head)" = "$S_HEAD" ] || exit 10
 [ "$(_core_dirty_hash)" = "$S_DIRTY" ] || exit 10
 [ "$(_core_mtime)" = "$S_MTIME" ] || exit 10

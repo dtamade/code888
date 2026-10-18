@@ -37,10 +37,12 @@ BIN_DIR  := $(BUILD)/bin
 CODE888_SRC_ALL := $(shell find $(ROOT)/src $(ROOT)/tests $(ROOT)/benchmarks $(ROOT)/programs -type f \( -name '*.pas' -o -name '*.inc' -o -name '*.lpr' \) 2>/dev/null)
 CODE888_SRC_SUB := $(shell find $(ROOT)/src -type f \( -name '*.pas' -o -name '*.inc' \) 2>/dev/null)
 
-# core 检出（跟随最新 main，不锁 rev；口径见 docs/nextpas-core-bridge.md §2.4）：
-# 优先 sibling <parent>/nextPas/core；纵深布局（grok worktree 等）下退 $HOME/projects/nextPas/core。
+# core 检出（跟随最新 main，不锁 rev；口径见 docs/nextpas-core-bridge.md §2.4；T-02 案 B）：
+# 优先专用 main 血缘检出 <parent>/nextPas/.worktrees/code888-core-main/core（与 code888 同一
+# 修订序列、可回滚、不动共享检出；pin 的 rev 见 NEXTPAS_CORE.rev 注释）；其次 sibling
+# <parent>/nextPas/core；纵深布局（grok worktree 等）下退 $HOME/projects/nextPas/core。
 # 显式覆盖仍走 make NEXTPAS_CORE=/path/to/nextPas/core <target>。
-NEXTPAS_CORE ?= $(if $(wildcard $(abspath $(ROOT)/../nextPas/core)/src),$(abspath $(ROOT)/../nextPas/core),$(HOME)/projects/nextPas/core)
+NEXTPAS_CORE ?= $(if $(wildcard $(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core/src),$(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core,$(if $(wildcard $(abspath $(ROOT)/../nextPas/core)/src),$(abspath $(ROOT)/../nextPas/core),$(HOME)/projects/nextPas/core))
 CORE_SRC     := $(NEXTPAS_CORE)/src
 
 FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
@@ -54,6 +56,10 @@ FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
 #   make smoke-quick | make stress-quick。收尾全量见下 FULL 表。
 FULL ?=
 export FULL
+# 子脚本（build-inc.sh/compile-pas.sh 等）必须看到与编译 flags 同一 core 检出，
+# 否则增量指纹回退到 sibling 共享检出 → 换 checkout 产生假 SKIP（2026-10-18 实测：
+# 二进制编译自 r37 worktree，指纹却记共享检出 HEAD，切换后仍报 SKIP）。
+export NEXTPAS_CORE
 MOD ?=
 JOBS ?=
 ROUNDS ?=

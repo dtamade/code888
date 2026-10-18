@@ -134,5 +134,14 @@ origin=https://github.com/dtamade/nextPas.git
 # （core `TToken.Start` 全族 1-based → app `ByteFrom` 0-based，W1a 起潜伏、diff tint 腿逮住））；
 # 全量门测在该 rev 检出（R37 worktree = origin/main `7fdcbc25d2`，src dirty 0）上重跑绿
 # （rc=0 —— 67 套件 3224/0/6），按「全量门测绿后 core-record」语义 rev/date 保持不变。
-rev=7fdcbc25d297d39d8d1dbbb0dc7168690075539f
+# 2026-10-18 R839 G-series 执行开工（T-02 案 B + 全量基线）：缺省 `NEXTPAS_CORE` 解析目标
+# 改为专用 main 血缘检出 `nextPas/.worktrees/code888-core-main`（detached，= origin/main
+# 血缘 `9a1b1a9e25`，src dirty 0；Makefile 缺省行随 T-02 案 B 落地）。该检出上
+# `FULL=1 make test` **rc=0 —— 67 套件 3224 通过 / 0 失败 / 6 跳过**（6 = test_http
+# DEFERRED 1–6 既有环境门控）+ check-modules / check-duplication / docs-check /
+# check-core-negatives / gen-test-count 全绿（日志 build/logs/t03-full-test.log）。
+# 较 R32/R35/R37 基线 3219/0/6 增 5 = R38 新增腿（test_syntax/editor/theme 注册）。
+# 按「全量门测绿后 core-record」语义刷新 rev/date；`make code888` 缺省路径同轮编译绿
+# （build-default.log，136 单元/4.2 s/RC=0）且 `--version` 两次一致。
+rev=9a1b1a9e259bbb370bd3c6ee7ba5e39203511703
 date=2026-10-18
