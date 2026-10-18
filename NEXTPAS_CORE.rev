@@ -109,5 +109,10 @@ origin=https://github.com/dtamade/nextPas.git
 # docs-check/check-core-negatives 全绿（日志 build/logs/r35-main-full.log）；聚焦证据
 # build/logs/r35-{red,green}-test-editor.log（负控三臂置 nil 34/3/0 → 还原 37/0/0）+
 # r35-hygiene.log（docs-check/check-modules/check-duplication/check-core）。
+# 2026-10-18 R36 工具链面落地（64c31667cc：core `scripts/` + `tests/tooling/` 六文件——
+# landing-finalize 等 4 处 pipefail `producer | grep -q` 站点修复 + test_landing_finalize
+# 回归固化）。core/src 相对 cba2fb9360 逐字节零变动（`git diff --stat cba2fb9360 64c31667cc
+# -- core/src` 空），本仓消费面不变 → R35 在 cba2fb9360 上的全量验证结论直接沿用；
+# rev/date 按「全量门测绿后 core-record」语义不动，待下次触及 core/src 的落地随全量验证刷新。
 rev=cba2fb9360d95310e1c367c7a5d3a04140081ad8
 date=2026-10-18

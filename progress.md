@@ -11945,3 +11945,30 @@
 - 文档同步：本记录 + ROADMAP §8 行 + `NEXTPAS_CORE.rev` 刷新（`cba2fb9360`/2026-10-18）+ bridge DQ6/DQ7 + CONTRACT §E1.6 + focused-gate 矩阵行；`user-guide.md` 零命中（无高亮段）；`CHANGELOG.md` 不滚动（快照为里程碑滚动纪律，本轮无对外接口变更，最近滚动 R31 同批）。
 - 提交：代码批 `67a6361a`（6 文件）→ ff main `2bc6fb10`→`67a6361a`；记录批（本行 + ROADMAP §8 + rev）。
 - 下一步：等待用户新指令（遗留：R36 pipefail `grep -q` 站点清扫；R33/R34 core worktree 与分支、本会话 worktree 残留目录处置待用户确认）。
+
+## R36 core 工具链清扫：pipefail 下 `producer | grep -q` 同类站点（`landing-finalize` 等 4 处修复 + 回归固化；core 工具链面）
+
+- 时间：开始 2026-10-18 09:33:59（core worktree/分支建于 `origin/main` `cba2fb9360`）；实现与清扫分类至 09:44，回归测试 09:45，RED/GREEN 09:45–09:47，套件 09:47–09:52，提交 09:55:17，门 09:56–09:58，push 09:58:27。（本机 CST=UTC+8）
+- 目标：R34 留结转的家族收尾——`set -euo pipefail` 下 `producer | grep -q`（或 `| head`）在 producer 输出超管道缓冲（64KiB）时读者先退、producer 收 SIGPIPE(141)、pipefail 把整管判失败 → 条件被当 false，守卫静默绕过；本轮在 core 工具链面做同类站点清扫 + 回归固化 + 按 AGENTS.md#7 安全落地 origin/main。
+- 改动（core 6 文件 +169/−7；提交 `64c31667cc`，父 `cba2fb9360`）：
+  - `scripts/landing-finalize.sh`（+16/−4）：untracked 守卫与残余探针两处 `git status --porcelain | grep -q` 改为整体捕获 + 纯 bash 判定（`'??'*` / `*$'\n??'*`；残余非空由已捕获内容 `printf` 报告，去掉二次探针）；`git status` 捕获失败 fail-closed（sync 跳过、`exit 3`）。旧码实况：untracked 在场且 porcelain 超缓冲时走完 sync 并打印 `worktree-sync: ok` 且 exit 0。
+  - `scripts/tui-contract-check.sh`（+3/−1）：`grep -vE CONTRACT | grep -qE` 改为整体捕获正文 + here-string 判定（CONTRACT 现 25KB；越 64KiB 时旧码会静默放行「六域夸大表述」守卫）。
+  - `scripts/git-contract-check.sh`（+3/−1）：C14 失败路径 `grep | head -5 | sed` 改为 `sed -n '1,5{s/^/  /; p}'`（sed 读尽输入）+ `|| true`（诊断行不再触发 set -e 中断；零匹配时旧码同样中断——与上方 C10 注释声明的「报告而非 abort」本意对齐）。
+  - `tests/tooling/test_docs_governance.sh`（+4/−2）：T1 `git ls-files | grep -Eq` 改为整体捕获 + `[ -n ]`（仓库清单 ≫64KiB；顺带去掉重复的第二次 ls-files 探针）。
+  - `tests/tooling/test_landing_finalize.sh`（新增 142 行，755；注册进 `tests/tooling/Makefile`）：landing-finalize 此前零测试；5 场景——happy（ff 推进 main + archive tag + 真 sync）、untracked 溢出（1000 长名未跟踪文件 ≈143KiB porcelain；须 exit 3 + stderr 报 untracked + stdout 无 `worktree-sync: ok` + tracked 内容未动）、非 ff 拒绝、noop、usage/非法提交守卫。
+  - 方案取舍：同 R34 捕获 + 纯 bash/glob；正则面用 here-string（bash 大 here-string 走临时文件，无 SIGPIPE 面）；拒 `grep -c`+`|| true`（零匹配 rc=1 歧义）与临时文件中转。
+- 验证：
+  - RED（旧脚本从 HEAD 落回，`\cp` 备份修复版）：溢出夹具实得 **rc=0 + `worktree-sync: ok`**（复现静默绕过现场）→ 新测按预期失败（诊断 `got rc=0`，RED-RC=1）；GREEN（还原修复版）：`landing-finalize=pass` rc=0（0.7s）。
+  - 套件：`FULL=1 make test-tooling BASE_REF=origin/main` **rc=0**（27 注册脚本全绿，`=pass` 行 29，skip 2 = stage0 二进制缺失既有项；日志 `build/logs/r36-tooling-2.log`）。
+  - 负控（两处行为改动各有牙）：tui-contract-check 注入夸大表述行 → **rc=1**「残留六域兑现夸大表述」（还原后 74/0/0 rc=0）；test_docs_governance 追踪 `task_plan.md` → **rc=1**「tracked task_plan.md found」（清理后 pass）。git-contract-check 的 C14 失败路径无法便携构造 → 由 71/71 契约门 + 逐行复核覆盖（记录在案）。
+  - 契约门：`run-all-contract-checks.sh --only tui` **74/0/0**、`--only git` **71/0/0**（rc=0）。
+  - 门（landing-check，`BASE_REF=origin/main`，ALLOW_PATHS=`scripts tests/tooling`）：首跑未带 FULL=1 被 resource-guard 拒（`full gate locked`，rc=2，记录在案）→ `FULL=1 make landing-check …` **GATE-RC=0**（candidate pass / ahead=1 / behind=0 / changed=historical=6 文件全在允许面 / focused test-tooling 腿全绿 / build-hygiene pass）。
+  - 落地：`git push origin task/code888-r36-grepq-sweep-20261018:main` → **ff**（`origin/main` `cba2fb9360` → `64c31667cc`，reflog `@{2026-10-18 09:58:27}: update by push`）；archive tag `archive/code888-r36-grepq-sweep-landed-20261018`（已推 origin）。
+- 清扫边界（本仓全量自查 + 逐条分类；并行扫描子代理上下文耗尽未产出可用报告，主代理自查 grep 为证据）：
+  - 活站点（已修）：上述 4 处（landing/tooling 面）。
+  - 非活站点分类：① 无 pipefail——`build/compile_compiler_modules.sh`（`set -e`）、`build/verify_local.sh`（`set -eu`），管道状态取读者、SIGPIPE 不传播（同 R34 排除 `build-fingerprint.sh:77` 之先例）；② 生产者有界——单文件 grep/sed、单行 `grep -c`（`verify_local.sh:2410`）、已捕获变量回灌（`window-truth`/`backfeed`/`check_audio`/redis 检查等）、单目录 `ls`（tui-contract-check:147）、单模块 `find`（math/tls/platform 存在性探针）、`docker ps`（setup-odbc-live）、单注册表行 `echo`；③ 已 `|| true` 兜底——`compiler/tests/run_seed_mark_memo_test.sh:91`、db bench `rg|head` 系列；④ must-not-exist 递归 grep（`compiler/tests/test_compiler_source_contracts:115,121`、`core/tests/**/check_*.sh` 家族）——干净态输出为空、仅 >64KiB 违规量才可能触发 → **列为候选**（需逐文件语义复核，不本轮摊开，守单模块纪律）。
+- 三家对照：同 R34——本仓私有工具链（landing/finalize/治理检查），codex/opencode/grok-build 无对应机制 → §0.3 不适用；未引入外部仓依赖。
+- 结论：家族收尾落地；core 工具链面的 `producer | grep -q` 活站点清零；landing-finalize 获得首个回归测试（含 64KiB 溢出确定性复现夹具）。
+- 文档同步：core 侧 `docs/worktrees.md` 无需改（landing 语义未变）；app 侧本行 + ROADMAP §8 行；`NEXTPAS_CORE.rev` 只加注释不刷 rev/date（`64c31667cc` 相对 `cba2fb9360` 的 `core/src` 子树逐字节零变动——`git diff --stat cba2fb9360 64c31667cc -- core/src` 空、全量 diff 仅本轮 6 文件——本仓消费面不变，R35 全量验证结论直接沿用；按文件自身「全量验证后 core-record」语义不动 rev）；`CHANGELOG.md` 不滚动（无对外接口变更）。
+- 提交：core `64c31667cc`（+push+tag）；app 记录批（本行 + ROADMAP §8 + rev 注释）。
+- 下一步：R37 语言面余项——diff/markdown 高亮引擎立项（core 侧新工作 + 三仓对照 findings 已在手：codex/opencode/grok-build）。
