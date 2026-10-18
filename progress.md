@@ -11995,3 +11995,29 @@
 - 文档同步：core 侧头注自带三家对照与降级面（`widget.syntax` 内）；app 侧本行 + ROADMAP §8 行 + bridge DQ6 行（候补 → 已落地 + R38 接线面）+ `NEXTPAS_CORE.rev` 刷新 `7fdcbc25d2/2026-10-18`（触点即消费面，全量重验后按 `make core-record` 语义刷新；`CHANGELOG.md` 不滚动（core 侧无对外产品接口变更））。
 - 提交：core `7fdcbc25d2`（+push+tag）；app 记录批（本行 + ROADMAP §8 + bridge DQ6 + rev 刷新）。
 - 下一步：R38 app 接线——`lgMarkdown` 词表 + `.md/.markdown/.diff/.patch` 探测臂 + `EditorHighlighterFor` 两臂（`TMarkdownHighlighter`/`TUnifiedDiffHighlighter`）+ core→app 词映射补 `tkAdded/tkRemoved`（`code888.tui.render.pas` 单点）+ diff 行级渲染面（编辑器/查看器 tint 是否接线另裁）+ `test_editor` 腿与 CONTRACT/focused-gate 同步。
+## R38 app 接线：diff/markdown 对位 core 真引擎升级（tui 单模块；core R37 `7fdcbc25d2`）
+
+- 时间：开始 2026-10-18 11:36（R37 记录批 11:35:42 提交后）；src 实现至 12:02（最早 r38 构建日志 12:13），tests 至 13:37，RED 控 13:39–13:44，文档同步 13:43–13:52；收官段（四套件复验 + 静门 + 全量门测 + 记录）14:0x–14:33。（本机 CST=UTC+8）
+- 目标：DQ6 余项两语言的 app 侧接线（R37 core 两引擎已落地 `7fdcbc25d2`）——`lgMarkdown` 词表 + `.md/.markdown/.diff/.patch` 探测臂 + `EditorHighlighterFor` 两臂 + core→app 九值映射补 `tkAdded/tkRemoved` + 首屏 diff/markdown 行级近似 + 编辑器页 tint 消费。
+- 改动（代码 5 源 + 3 测试 + 5 文档）：
+  - `src/code888.tui.syntax.pas`（+358/−1）：`TTuiTokenKind` +`tkAdded`/`tkRemoved`（九值词表）；`TLangId` +`lgMarkdown`；`LangName` 补 `'markdown'`（`session.export` 经 `DetectLanguageByTool` 的导出围栏回认同步）；`DetectFenceLanguage` `'patch'`→lgDiff、`'markdown'/'md'`→lgMarkdown；`DetectLanguageByTool` read/write/edit 臂补 `.md/.markdown/.diff/.patch`；首屏 `TokenizeDiffLine`/`TokenizeMdLine` + `TokenizeLine` 两臂派发。
+  - `src/code888.tui.editor.highlight.pas`（+19/−3）：`EditorHighlighterFor` 两臂（lgDiff→`TUnifiedDiffHighlighter`、lgMarkdown→`TMarkdownHighlighter`）；头注现货清单与裁决行注释同步。
+  - `src/code888.tui.render.pas`（+29/−8）：九值映射补 `tkAdded/tkRemoved` + **坐标换算修正**（core `TToken.Start` 全族 1-based → app `ByteFrom` 0-based，`Start - 1` 单点在 `TuiEditorLineTokens`）。
+  - `src/code888.tui.theme.pas`（+20）：五主题 `SyntaxPalette[tkAdded]=Ok`/`[tkRemoved]=Err` + `ThemeValidateHard` 两腿（vs-Bg 可读性；不加 added↔removed 互区分门，实测理据落注释）。
+  - `src/code888.tui.editor.filestate.pas`（+7/−4）：升级面在场条件注释同步八语言现货清单。
+  - `tests/tui/test_syntax.lpr`（+121）：`TestDiffFirstPaint`/`TestMarkdownFirstPaint` 两注册腿（首屏词表/坐标/边界）。
+  - `tests/tui/test_editor.lpr`（+147）：`TestEditorPageDiffTint` 注册腿（页级 tint：doc 面构建 + `+`/`-` 行 fg 稳定）+ `TestRenderEditorTokens` diff/markdown 词表与坐标钉 + 语言矩阵/无面腿。
+  - `tests/tui/test_tui_theme.lpr`（+24）：K190/K191 可读性负控两注册腿。
+  - 文档：`docs/tui/CONTRACT.md`（§E1.1-4 九值映射 + 坐标换算单源、§E1.4/§E1.6）、`docs/tui/tests/focused-gate.md`（矩阵行八语言 + 指针 37→38 腿）、`docs/tui/UX.md`（S17 语言表）、`docs/tui/TREE.md`（围栏回认表）、`docs/nextpas-core-bridge.md`（DQ6 已结清）。
+- 验证：
+  - RED→修→GREEN（坐标错位）：页级 tint 腿先红（`plus row fg stable across upgrade`），根因 = `TuiEditorLineTokens` 把 core 1-based `TToken.Start` 直接当 0-based `ByteFrom`（W1a `d8cabb01` 起潜伏，升级面全语言右移一格）；修 `Result[I].ByteFrom := LBuf[I].Start - 1` 后绿。
+  - 四套件（收官段复验，`build/logs/r38-final-*`）：`test_tui_syntax` **12/0/0**、`test_editor` **38/0/0**、`test_tui_theme` **88/0/0**、`test_render` **31/0/0**（RUN-RC 全 0）。
+  - RED 负控 #1（接线三点全撤）：`test_editor` RUN-RC=1 四红腿（diff highlighter wired / filestate diff has core highlighter / diff doc upgrade cleans all lines / diff page builds doc plane）+ `test_tui_theme` RUN-RC=1 两红腿（K190/K191）；还原后全绿。
+  - RED 负控 #2（仅映射两臂撤）：`test_editor` RUN-RC=1 两红腿（`core tkAdded maps to app tkAdded` + `plus row fg stable across upgrade`）；还原后全绿。
+  - 静门：`check-modules` RC=0（T7 editor family pure 保持）、`check-duplication` RC=0、`docs-check` RC=0（`ttest_entries=3231`，+5 注册）——日志 `build/logs/r38-final-*.log`。
+  - 全量（收尾）：`NEXTPAS_CORE` 指向 R37 worktree 检出（= origin/main `7fdcbc25d2`，src dirty 0）上 `FULL=1 make test` → rc=0 —— 67 套件 3224 通过 / 0 失败 / 6 跳过（较 R32/R35 基线 3219/0/6 增 5 = 本轮新腿；日志 build/logs/r38-main-full.log）（日志 `build/logs/r38-main-full.log`）。
+- 结论：DQ6 全表结清（九语言矩阵 diff/shell/json/yaml/toml/pascal/python/markdown 全对位；mermaid-quiet 无引擎留首屏）；顺带修正 W1a 起潜伏的坐标错位（升级面全语言受益）。旁路协作观察：同窗另一会话（主仓 G-series 计划面，title「超越代替 grok-build」）在 `docs/remediation.md` 有未提交追加章（13:43 起），非本会话产物，本批提交零纳入、零触碰。
+- 三家对照（§0.3）：diff/markdown 引擎的三仓对照与裁决已在 R37 core 侧定稿（本行不重复）；app 接线面为对位消费，无新裁决点。
+- 文档同步：见上（CONTRACT/focused-gate/UX/TREE/bridge 五文档）；`CHANGELOG.md` 不滚动（无对外产品接口变更）；`NEXTPAS_CORE.rev` 只加注释不刷 rev（app-only 轮、core/src 零改动）。
+- 提交：代码批（13 文件）→ 记录批（本行 + ROADMAP §8 + rev 注释）。
+- 下一步：等待用户新指令（遗留：R36/R37 core worktree 与分支删除待用户确认；本会话 worktree 残留目录处置同）。

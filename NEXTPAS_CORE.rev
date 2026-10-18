@@ -128,5 +128,11 @@ origin=https://github.com/dtamade/nextPas.git
 # core landing-check（ALLOW_PATHS=widget.syntax/full/test_tui_syntax/test_tui_facade_surface）
 # GATE-RC=0 → ff `origin/main` `64c31667cc` → `7fdcbc25d2` + tag
 # `archive/code888-r37-diffmd-hl-landed-20261018`。app 接线（lgMarkdown/探测面/词映射）→ R38。
+# 2026-10-18 R38 app 接线（app-only，core/src 零改动，rev 不刷新 = 7fdcbc25d2）：diff/markdown
+# 两语言对位 core 真引擎（`lgMarkdown` 词表 + `.md/.markdown/.diff/.patch` 探测臂 +
+# `EditorHighlighterFor` 两臂 + core→app 九值映射补 `tkAdded/tkRemoved` + 坐标换算修正
+# （core `TToken.Start` 全族 1-based → app `ByteFrom` 0-based，W1a 起潜伏、diff tint 腿逮住））；
+# 全量门测在该 rev 检出（R37 worktree = origin/main `7fdcbc25d2`，src dirty 0）上重跑绿
+# （rc=0 —— 67 套件 3224/0/6），按「全量门测绿后 core-record」语义 rev/date 保持不变。
 rev=7fdcbc25d297d39d8d1dbbb0dc7168690075539f
 date=2026-10-18
