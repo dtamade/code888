@@ -7,9 +7,11 @@ unit code888.tui.syntax;
  * pascal / python。token = 字节区间 + 类型；高亮在 wrap 前（模型产行时合并进
  * TScrollbackViewLine.TokenRuns，S17b）。极性安全在主题层（SyntaxPalette）。
  *
- * 一期语言矩阵冻结（E-EDITOR2 T3，2026-10-16）：上列 7 语言 + markdown 围栏
- * 标记（围栏行经 DetectFenceLanguage 进语言态；markdown 本体不上色——core
- * 无现货，进反哺队列）。跨行策略：本单元逐行无状态（首屏近似）；块内保 /
+ * 一期矩阵（E-EDITOR2 T3 立，R38 扩至 9 语言）：diff/markdown 自 R37 core
+ * 引擎（`7fdcbc25d2`）+ R38 双面覆盖——首屏按行级构造近似（diff 行首形状
+ * 定角色、markdown 行级构造；行内强调与围栏内态留升级面，收敛纠正），
+ * 升级面对位 core 真引擎（逐行语义见 TokenizeDiffLine/TokenizeMdLine 头注）。
+ * 跨行策略：本单元逐行无状态（首屏近似）；块内保 /
  * 跨块不保由文档域升级面承担（code888.tui.editor.highlight 头注）。
  * yaml 不借 toml 引擎（`key =` 与 `key:` 语义不同；错位裁决书面行见
  * code888.tui.editor.highlight.EditorHighlighterFor）。
@@ -31,7 +33,9 @@ type
     tkComment,   { 注释 }
     tkNumber,    { 数字 }
     tkType,      { 类型/内建（json true/false/null 等） }
-    tkOperator); { 运算符 }
+    tkOperator,  { 运算符 }
+    tkAdded,     { diff 新增行（R38；对位 core tkAdded，主题 = Ok 色） }
+    tkRemoved);  { diff 删除行（R38；对位 core tkRemoved，主题 = Err 色） }
 
   TTuiToken = record
     ByteFrom, ByteLen: Integer;
@@ -41,7 +45,7 @@ type
 
   { 语言 id（无序列化、无按序号索引——增删成员安全；顺序 = 一期矩阵序） }
   TLangId = (lgNone, lgDiff, lgShell, lgJSON, lgYaml, lgToml, lgPascal, lgPython,
-    lgMermaidQuiet);
+    lgMarkdown, lgMermaidQuiet);
 
 const
   { 刀 39：mermaid affordance 行标签字节长（'◇ mermaid' = 3+1+7）。
@@ -77,6 +81,7 @@ begin
     lgToml: Result := 'toml';
     lgPascal: Result := 'pascal';
     lgPython: Result := 'python';
+    lgMarkdown: Result := 'markdown';
     else Result := '';
   end;
 end;
@@ -105,7 +110,7 @@ begin
   L := System.Copy(L, 1, I - 1);
   if L = '' then
     Exit;
-  if (L = 'diff') or (L = 'git-diff') then
+  if (L = 'diff') or (L = 'git-diff') or (L = 'patch') then
     Result := lgDiff
   else if (L = 'bash') or (L = 'sh') or (L = 'shell') or (L = 'zsh') then
     Result := lgShell
@@ -118,7 +123,9 @@ begin
   else if (L = 'pascal') or (L = 'delphi') or (L = 'objectpascal') then
     Result := lgPascal
   else if (L = 'python') or (L = 'py') then
-    Result := lgPython;
+    Result := lgPython
+  else if (L = 'markdown') or (L = 'md') then
+    Result := lgMarkdown;
 end;
 
 function DetectLanguageByTool(const AToolName, AFileName: string): TLangId;
@@ -147,6 +154,14 @@ begin
       Exit(lgYaml);
     if System.Copy(LF, System.Length(LF) - 4, 5) = '.toml' then
       Exit(lgToml);
+    if System.Copy(LF, System.Length(LF) - 2, 3) = '.md' then
+      Exit(lgMarkdown);
+    if System.Copy(LF, System.Length(LF) - 8, 9) = '.markdown' then
+      Exit(lgMarkdown);
+    if System.Copy(LF, System.Length(LF) - 4, 5) = '.diff' then
+      Exit(lgDiff);
+    if System.Copy(LF, System.Length(LF) - 5, 6) = '.patch' then
+      Exit(lgDiff);
   end;
   if (LT = 'git') then
     Exit(lgDiff);
@@ -229,6 +244,330 @@ begin
   Result := (I <= ALen) and (ALine[I] = '=');
 end;
 
+{ --- diff 首屏（R38）：core `DiffTokenizeLine` 的无状态子集 ---
+  行首形状定角色：地标（diff --git/--cc/--combined、`@@` hunk 头、`--- `/`+++ `
+  路径行、冲突标记）→ tkType（对位 core tkDirective）；从属元数据（index /
+  mode / similarity / rename|copy / Binary / GIT binary patch / `\ No
+  newline` / `-- `）→ tkComment；`+`/`-` 行 → tkAdded/tkRemoved；`\` →
+  tkComment；上下文与空行 → 无 token（core hunk 内同判）。hunk 态不跨行携带
+  （core 的 Flags bit0 是唯一真值）：病态输入（hunk 内原文行以 `-- `/`++ `
+  开头，形如 `--- x`）首屏按路径行上色，升级面收敛后纠正——无状态近似的
+  必然面，书面在案。 }
+
+{ 行首前缀匹配（逐字节；git 元数据行恒小写，大小写敏感同 core） }
+function DiffLineHasPrefix(const ALine: string; const APrefix: string): Boolean;
+begin
+  Result := (System.Length(ALine) >= System.Length(APrefix)) and
+    (System.Copy(ALine, 1, System.Length(APrefix)) = APrefix);
+end;
+
+function DiffLineHasAnyPrefix(const ALine: string;
+  const APrefixes: array of string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(APrefixes) do
+    if DiffLineHasPrefix(ALine, APrefixes[I]) then
+      Exit(True);
+  Result := False;
+end;
+
+function TokenizeDiffLine(const ALine: string): TTuiTokenArray;
+var
+  LLen, LN, LI, LJ: Integer;
+begin
+  Result := nil;
+  LN := 0;
+  LLen := System.Length(ALine);
+  if LLen = 0 then
+    Exit;
+  if DiffLineHasAnyPrefix(ALine, ['diff --git', 'diff --cc', 'diff --combined']) then
+    AddToken(Result, LN, 0, LLen, tkType)
+  else if (LLen >= 2) and (ALine[1] = '@') and (ALine[2] = '@') then
+  begin
+    { hunk 头：闭合 `@@` 本体 tkType、其后段节标题 tkComment（core
+      DiffFindHunkClose 同判：自第 3 列起找 `@@` 对；未闭合整行 tkType） }
+    LJ := 3;
+    while (LJ < LLen) and not ((ALine[LJ] = '@') and (ALine[LJ + 1] = '@')) do
+      Inc(LJ);
+    if LJ < LLen then
+    begin
+      AddToken(Result, LN, 0, LJ + 1, tkType);
+      LI := LJ + 2;
+      while (LI <= LLen) and ((ALine[LI] = ' ') or (ALine[LI] = #9)) do
+        Inc(LI);
+      if LI <= LLen then
+        AddToken(Result, LN, LI - 1, LLen - LI + 1, tkComment);
+    end
+    else
+      AddToken(Result, LN, 0, LLen, tkType);
+  end
+  else if (LLen >= 3) and (ALine[1] = '-') and (ALine[2] = '-') and
+    (ALine[3] = '-') and ((LLen = 3) or (ALine[4] = ' ')) then
+    AddToken(Result, LN, 0, LLen, tkType)      { --- a/x 路径行 }
+  else if (LLen >= 3) and (ALine[1] = '+') and (ALine[2] = '+') and
+    (ALine[3] = '+') and ((LLen = 3) or (ALine[4] = ' ')) then
+    AddToken(Result, LN, 0, LLen, tkType)      { +++ b/x 路径行 }
+  else if DiffLineHasAnyPrefix(ALine,
+    ['<<<<<<<', '|||||||', '=======', '>>>>>>>']) then
+    AddToken(Result, LN, 0, LLen, tkType)      { 冲突标记 }
+  else if DiffLineHasAnyPrefix(ALine, ['index ', 'old mode ', 'new mode ',
+    'new file mode ', 'deleted file mode ', 'similarity index ',
+    'dissimilarity index ', 'rename from ', 'rename to ', 'copy from ',
+    'copy to ', 'Binary files ', 'GIT binary patch', '\ No newline', '-- ']) then
+    AddToken(Result, LN, 0, LLen, tkComment)   { 从属元数据（core 同表） }
+  else if ALine[1] = '+' then
+    AddToken(Result, LN, 0, LLen, tkAdded)
+  else if ALine[1] = '-' then
+    AddToken(Result, LN, 0, LLen, tkRemoved)
+  else if ALine[1] = '\' then
+    AddToken(Result, LN, 0, LLen, tkComment)
+  else
+    ; { 上下文行（' ' 前缀）/ 其余：无 token（行基础色，core hunk 内同判） }
+  SetLength(Result, LN);
+end;
+
+{ --- markdown 首屏（R38）：core `MdTokenizeLine` 的无状态子集 ---
+  行级构造：围栏开启形（≤3 缩进、run ≥3、反引号围栏 info 不含反引号）→
+  run tkType + info tkKeyword（对位 core tkDirective/tkKeyword；关闭行同形
+  且无 info → 与开启同渲染，恰好无状态可判）；分隔线/setext → 整行 tkType；
+  ATX（≤3 缩进、1..6 `#`、其后空格/Tab/行尾）→ `#` run tkOperator（对位
+  core tkSymbol）+ 标题文本 tkKeyword；引用（≤3 缩进、逐 `>` 可带一空格）→
+  逐 `>` tkOperator + 内容 tkComment；列表（≤3 缩进、bullet 或 1..9 位数字
+  + `.`/`)` 后随空格/行尾）→ 数字 tkNumber、标记 tkOperator、`[ ]`/`[x]`
+  任务框 tkOperator/tkKeyword。差异面（书面在案）：行内强调/代码段/链接与
+  围栏内态留升级面——其余行整行 tkText（覆盖性质保持：非空行必有 token）。 }
+
+{ 同字符 run 长（AFrom 为 1-based 列） }
+function MdRunLen(const ALine: string; ALen, AFrom: Integer; ACh: AnsiChar): Integer;
+var
+  LI: Integer;
+begin
+  LI := AFrom;
+  while (LI <= ALen) and (ALine[LI] = ACh) do
+    Inc(LI);
+  Result := LI - AFrom;
+end;
+
+{ 行首空格数（≤3、≤ALen；≡ 引用/围栏/列表的缩进钳制口径） }
+function MdIndentOf(const ALine: string; ALen: Integer): Integer;
+begin
+  Result := 0;
+  while (Result < ALen) and (Result < 3) and (ALine[Result + 1] = ' ') do
+    Inc(Result);
+end;
+
+{ 整行「单字符重复」族（分隔线 / setext 下划线）：≤3 列缩进后只含 ACh、
+  空格、Tab，且该字符 ≥ AMin 个（core MdIsRuleLine 同判） }
+function MdIsRuleLine(const ALine: string; ALen: Integer; ACh: AnsiChar;
+  AMin: Integer): Boolean;
+var
+  LI, LIndent, LRun: Integer;
+begin
+  LIndent := MdIndentOf(ALine, ALen);
+  LRun := 0;
+  LI := LIndent + 1;
+  while LI <= ALen do
+  begin
+    if ALine[LI] = ACh then
+      Inc(LRun)
+    else if (ALine[LI] <> ' ') and (ALine[LI] <> #9) then
+      Exit(False);
+    Inc(LI);
+  end;
+  Result := LRun >= AMin;
+end;
+
+{ ATX 标题标记（core MdAtxMarker 同判）：≤3 缩进 + 1..6 个 `#` + 行尾/空格/
+  Tab（第 7 个 `#` 连排即非标题）。命中返回 run 长，AMarkCol/ATextCol 出参
+  为标记列与首内容列（1-based；未命中归零/归 1） }
+function MdAtxMarker(const ALine: string; ALen: Integer; out AMarkCol,
+  ATextCol: Integer): Integer;
+var
+  LI, LHash: Integer;
+begin
+  Result := 0;
+  AMarkCol := 1;
+  ATextCol := 1;
+  LI := MdIndentOf(ALine, ALen);
+  LHash := 0;
+  while (LI + LHash < ALen) and (ALine[LI + LHash + 1] = '#') and (LHash < 6) do
+    Inc(LHash);
+  if LHash = 0 then
+    Exit;
+  { 第 7 个 # 连排 = 不是标题 }
+  if (LI + LHash < ALen) and (ALine[LI + LHash + 1] = '#') then
+    Exit;
+  if (LI + LHash < ALen) and (ALine[LI + LHash + 1] <> ' ') and
+    (ALine[LI + LHash + 1] <> #9) then
+    Exit;
+  AMarkCol := LI + 1;
+  ATextCol := LI + LHash + 1;
+  Result := LHash;
+end;
+
+{ 列表标记（core MdListMarker 同判）：≤3 缩进 + (`-`/`*`/`+` 后随空格或
+  行尾) 或 (1..9 位数字 + '.'/')' + 空格或行尾；分隔符只认空格（Tab 不算，
+  core 同）。命中返回 True；ACol=标记起始列、ANumLen=编号位数（bullet 为
+  0）、AMarkLen=标记总字节长 }
+function MdListMarker(const ALine: string; ALen: Integer; out ACol, ANumLen,
+  AMarkLen: Integer): Boolean;
+var
+  LIndent, LI: Integer;
+begin
+  Result := False;
+  ACol := 1;
+  ANumLen := 0;
+  AMarkLen := 0;
+  LIndent := MdIndentOf(ALine, ALen);
+  if LIndent >= ALen then
+    Exit;
+  ACol := LIndent + 1;
+  if (ALine[LIndent + 1] = '-') or (ALine[LIndent + 1] = '*') or
+    (ALine[LIndent + 1] = '+') then
+  begin
+    if (LIndent + 1 >= ALen) or (ALine[LIndent + 2] = ' ') then
+    begin
+      AMarkLen := 1;
+      Exit(True);
+    end;
+    Exit;
+  end;
+  if not ((ALine[LIndent + 1] >= '0') and (ALine[LIndent + 1] <= '9')) then
+    Exit;
+  LI := LIndent;
+  while (LI < ALen) and (ALine[LI + 1] >= '0') and (ALine[LI + 1] <= '9') and
+    (LI - LIndent < 9) do
+    Inc(LI);
+  if (LI < ALen) and ((ALine[LI + 1] = '.') or (ALine[LI + 1] = ')')) and
+    ((LI + 1 >= ALen) or (ALine[LI + 2] = ' ')) then
+  begin
+    ANumLen := LI - LIndent;
+    AMarkLen := ANumLen + 1;
+    Result := True;
+  end;
+end;
+
+function TokenizeMdLine(const ALine: string): TTuiTokenArray;
+var
+  LLen, LN, LI, LJ, LIndent, LFenceLen, LAtxRun, LMarkCol, LTextCol,
+    LNumLen, LMarkLen: Integer;
+  LC: AnsiChar;
+  LIsFence: Boolean;
+begin
+  Result := nil;
+  LN := 0;
+  LLen := System.Length(ALine);
+  if LLen = 0 then
+    Exit;
+  { ① 围栏开启形（core ② 同判）：反引号围栏 info 含反引号即非围栏，落后续判 }
+  LIndent := MdIndentOf(ALine, LLen);
+  if (LIndent < LLen) and ((ALine[LIndent + 1] = '`') or
+    (ALine[LIndent + 1] = '~')) then
+  begin
+    LC := ALine[LIndent + 1];
+    LFenceLen := MdRunLen(ALine, LLen, LIndent + 1, LC);
+    if LFenceLen >= 3 then
+    begin
+      LIsFence := True;
+      if LC = '`' then
+      begin
+        LI := LIndent + LFenceLen + 1;
+        while LI <= LLen do
+        begin
+          if ALine[LI] = '`' then
+          begin
+            LIsFence := False;
+            Break;
+          end;
+          Inc(LI);
+        end;
+      end;
+      if LIsFence then
+      begin
+        AddToken(Result, LN, LIndent, LFenceLen, tkType);
+        LI := LIndent + LFenceLen + 1;
+        while (LI <= LLen) and ((ALine[LI] = ' ') or (ALine[LI] = #9)) do
+          Inc(LI);
+        if LI <= LLen then
+          AddToken(Result, LN, LI - 1, LLen - LI + 1, tkKeyword);
+        SetLength(Result, LN);
+        Exit;
+      end;
+    end;
+  end;
+  { ② 分隔线 / setext 下划线（core ③ 同判）→ 整行 tkType }
+  if MdIsRuleLine(ALine, LLen, '-', 3) or MdIsRuleLine(ALine, LLen, '*', 3) or
+    MdIsRuleLine(ALine, LLen, '_', 3) or MdIsRuleLine(ALine, LLen, '=', 1) then
+  begin
+    AddToken(Result, LN, 0, LLen, tkType);
+    SetLength(Result, LN);
+    Exit;
+  end;
+  { ③ ATX 标题：`#` run tkOperator（core tkSymbol）+ 标题文本 tkKeyword }
+  LAtxRun := MdAtxMarker(ALine, LLen, LMarkCol, LTextCol);
+  if LAtxRun > 0 then
+  begin
+    AddToken(Result, LN, LMarkCol - 1, LAtxRun, tkOperator);
+    while (LTextCol <= LLen) and ((ALine[LTextCol] = ' ') or
+      (ALine[LTextCol] = #9)) do
+      Inc(LTextCol);
+    if LTextCol <= LLen then
+      AddToken(Result, LN, LTextCol - 1, LLen - LTextCol + 1, tkKeyword);
+    SetLength(Result, LN);
+    Exit;
+  end;
+  { ④ 引用：逐 `>` tkOperator + 内容 tkComment（core ⑤ 同判） }
+  LI := MdIndentOf(ALine, LLen);
+  if (LI < LLen) and (ALine[LI + 1] = '>') then
+  begin
+    while (LI < LLen) and (ALine[LI + 1] = '>') do
+    begin
+      AddToken(Result, LN, LI, 1, tkOperator);
+      Inc(LI);
+      if (LI < LLen) and ((ALine[LI + 1] = ' ') or (ALine[LI + 1] = #9)) then
+        Inc(LI);
+    end;
+    if LI < LLen then
+      AddToken(Result, LN, LI, LLen - LI, tkComment);
+    SetLength(Result, LN);
+    Exit;
+  end;
+  { ⑤ 列表标记 + 任务框；标记后余文整行 tkText（行内扫描留升级面） }
+  if MdListMarker(ALine, LLen, LMarkCol, LNumLen, LMarkLen) then
+  begin
+    if LNumLen > 0 then
+    begin
+      AddToken(Result, LN, LMarkCol - 1, LNumLen, tkNumber);
+      AddToken(Result, LN, LMarkCol + LNumLen - 1, 1, tkOperator);
+    end
+    else
+      AddToken(Result, LN, LMarkCol - 1, 1, tkOperator);
+    LI := LMarkCol + LMarkLen;
+    if (LI <= LLen) and (ALine[LI] = ' ') then
+    begin
+      LJ := LI + 1;
+      if (LJ + 2 <= LLen) and (ALine[LJ] = '[') and (ALine[LJ + 2] = ']') and
+        ((ALine[LJ + 1] = ' ') or (ALine[LJ + 1] = 'x') or
+          (ALine[LJ + 1] = 'X')) then
+      begin
+        if ALine[LJ + 1] = ' ' then
+          AddToken(Result, LN, LJ - 1, 3, tkOperator)
+        else
+          AddToken(Result, LN, LJ - 1, 3, tkKeyword);
+        LI := LJ + 3;
+      end;
+    end;
+    if LI <= LLen then
+      AddToken(Result, LN, LI - 1, LLen - LI + 1, tkText);
+    SetLength(Result, LN);
+    Exit;
+  end;
+  { ⑥ 其余行：整行 tkText（覆盖性质：非空行必有 token） }
+  AddToken(Result, LN, 0, LLen, tkText);
+  SetLength(Result, LN);
+end;
+
 { 通用扫描：逐字节分类 → token（单引号/双引号字符串、注释、数字、词、操作符） }
 function TokenizeLine(const ALine: string; ALang: TLangId): TTuiTokenArray;
 var
@@ -254,6 +593,11 @@ begin
     SetLength(Result, LN);
     Exit;
   end;
+  { R38：diff/markdown 首屏专用行判（升级面收敛；见各函数头注） }
+  if ALang = lgDiff then
+    Exit(TokenizeDiffLine(ALine));
+  if ALang = lgMarkdown then
+    Exit(TokenizeMdLine(ALine));
   LLen := System.Length(ALine);
   LPos := 1;
   { 注释起始符（语言相关） }

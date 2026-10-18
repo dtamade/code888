@@ -317,9 +317,9 @@ function StyleForKind(const ATheme: TRenderTheme; AKind: TScrollbackKind): TStyl
 
 { E2-T1 升级面 token 消费（render 唯一升级消费点；冻结面见 CONTRACT §E1.4）：
   ALine 在前沿内（0 <= ALine <= AFrontier）经 core 文档域 `UpgradeTokens`
-  取真分词（栈缓冲 + 七值映射，见 §E1.1-4），否则回落首屏
-  `TokenizeLine(AText, ALang)`——**渲染永不触发同步分词**（前沿外走行级，
-  帧预算零惊喜）。升级面未建（AH=nil）或空结果同样回落。 }
+  取真分词（栈缓冲 + 九值映射 + 1-based→0-based 字节换算，见 §E1.1-4），
+  否则回落首屏 `TokenizeLine(AText, ALang)`——**渲染永不触发同步分词**
+  （前沿外走行级，帧预算零惊喜）。升级面未建（AH=nil）或空结果同样回落。 }
 function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   const AText: string; ALang: TLangId): TTuiTokenArray;
 
@@ -334,9 +334,10 @@ implementation
 
 uses
   nextpas.core.checksum.fnv64,
-  { E2-T1：升级 token 七值映射的源枚举（TToken/TTokenKind/PToken）在此取用；
-    与 code888.tui.syntax 的同名值（tkKeyword/tkString/tkComment/tkNumber）
-    双域共存，故函数体内两侧枚举**全限定**，不靠 uses 序消歧。 }
+  { E2-T1：升级 token 九值映射的源枚举（TToken/TTokenKind/PToken）在此取用；
+    与 code888.tui.syntax 的同名值（tkKeyword/tkString/tkComment/tkNumber/
+    tkAdded/tkRemoved）双域共存，故函数体内两侧枚举**全限定**，不靠 uses
+    序消歧。 }
   nextpas.core.tui.widget.syntax,
   { U7a：滞留帧有效性经 checkpoint 冻结判据单源（view 内聚，禁回指 session 聚合） }
   code888.tui.scrollback.projection;
@@ -368,8 +369,9 @@ begin
   end;
 end;
 
-{ E2-T1 升级面 token 消费实现（见接口注；七值映射 CONTRACT §E1.1-4：
-  tkNormal→tkText、tkSymbol→tkOperator、tkDirective→tkType，其余四值 1:1。
+{ E2-T1 升级面 token 消费实现（见接口注；九值映射 CONTRACT §E1.1-4：
+  tkNormal→tkText、tkSymbol→tkOperator、tkDirective→tkType、tkAdded/
+  tkRemoved 1:1（R38 追加），其余四值 1:1。
   栈缓冲定帽 kTuiEditorTokenCap，超帽由 core 侧 MaxTokens 截断——长行尾段
   回落行基础色，不重建动态缓冲）。 }
 function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
@@ -388,7 +390,12 @@ begin
   System.SetLength(Result, LN);
   for I := 0 to LN - 1 do
   begin
-    Result[I].ByteFrom := LBuf[I].Start;
+    { R38 修正：core `TToken.Start` 全族口径为 **1-based 列**（pascal/diff/
+      markdown/shell 逐家核实：pascal `Emit(Start,…)` 取 1-based 扫描位、
+      diff `LexEmit(…,1,…)`/markdown `LIndent+1` 同观；core 门测亦按 1
+      起断言），本域 `TTuiToken.ByteFrom` 为 0-based——换算与九值词映射
+      同在 `TuiEditorLineTokens` 一处落地（§E1.6 单源），消费方零换算。 }
+    Result[I].ByteFrom := LBuf[I].Start - 1;
     Result[I].ByteLen := LBuf[I].Len;
     case LBuf[I].Kind of
       nextpas.core.tui.widget.syntax.tkNormal:
@@ -403,6 +410,10 @@ begin
         Result[I].Kind := code888.tui.syntax.tkNumber;
       nextpas.core.tui.widget.syntax.tkDirective:
         Result[I].Kind := code888.tui.syntax.tkType;
+      nextpas.core.tui.widget.syntax.tkAdded:
+        Result[I].Kind := code888.tui.syntax.tkAdded;
+      nextpas.core.tui.widget.syntax.tkRemoved:
+        Result[I].Kind := code888.tui.syntax.tkRemoved;
     else
       { tkSymbol → tkOperator（与首屏标点串同色） }
       Result[I].Kind := code888.tui.syntax.tkOperator;

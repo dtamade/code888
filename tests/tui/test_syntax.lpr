@@ -19,6 +19,9 @@ begin
   CheckTrue(DetectFenceLanguage('```sh') = lgShell, 'sh fence');
   CheckTrue(DetectFenceLanguage('```json') = lgJSON, 'json fence');
   CheckTrue(DetectFenceLanguage('```diff') = lgDiff, 'diff fence');
+  CheckTrue(DetectFenceLanguage('```patch') = lgDiff, 'patch fence');
+  CheckTrue(DetectFenceLanguage('```markdown') = lgMarkdown, 'markdown fence');
+  CheckTrue(DetectFenceLanguage('```md') = lgMarkdown, 'md fence');
   CheckTrue(DetectFenceLanguage('```pascal') = lgPascal, 'pascal fence');
   CheckTrue(DetectFenceLanguage('```toml') = lgToml, 'toml fence');
   CheckTrue(DetectFenceLanguage('no fence here') = lgNone, 'no fence');
@@ -35,6 +38,11 @@ begin
   CheckTrue(DetectLanguageByTool('edit', 'y.py') = lgPython, 'edit python');
   CheckTrue(DetectLanguageByTool('read', 's.sh') = lgShell, 'read shell');
   CheckTrue(DetectLanguageByTool('write', 'c.toml') = lgToml, 'write toml');
+  CheckTrue(DetectLanguageByTool('read', 'README.md') = lgMarkdown, 'read md');
+  CheckTrue(DetectLanguageByTool('write', 'notes.markdown') = lgMarkdown,
+    'write markdown');
+  CheckTrue(DetectLanguageByTool('read', 'fix.diff') = lgDiff, 'read diff');
+  CheckTrue(DetectLanguageByTool('edit', 'fix.patch') = lgDiff, 'edit patch');
   CheckTrue(DetectLanguageByTool('git', '') = lgDiff, 'git tool');
   CheckTrue(DetectLanguageByTool('ls', '') = lgNone, 'unknown tool');
 end;
@@ -170,6 +178,117 @@ begin
     'tokens cover whole line');
 end;
 
+{ diff 首屏（R38）：行首形状定角色——地标/元数据/行级角色三档；hunk 头
+  body/title 二分（未闭合整行）；`+`/`-` 优先于尾缀长形状；上下文/空行无
+  token。期望值对齐 core R37 腿（test_tui_syntax.TestR37Df*）的逐字节口径。 }
+procedure TestDiffFirstPaint;
+var
+  F: TTuiTokenArray;
+begin
+  F := TokenizeLine('diff --git a/x b/x', lgDiff);
+  CheckEqual(Int64(1), Int64(System.Length(F)), 'diff --git single token');
+  CheckTrue(F[0].Kind = tkType, 'diff --git directive');
+  CheckEqual(Int64(18), Int64(F[0].ByteLen), 'diff --git whole line');
+  F := TokenizeLine('@@ -1,7 +1,6 @@ unit Foo;', lgDiff);
+  CheckEqual(Int64(2), Int64(System.Length(F)), 'hunk header body/title split');
+  CheckEqual(Int64(0), Int64(F[0].ByteFrom), 'hunk body from 0');
+  CheckEqual(Int64(15), Int64(F[0].ByteLen), 'hunk body 15 bytes');
+  CheckTrue(F[0].Kind = tkType, 'hunk body directive');
+  CheckEqual(Int64(16), Int64(F[1].ByteFrom),
+    'hunk title at col 16 (space after close @@ untokened, core 1-based 17)');
+  CheckEqual(Int64(9), Int64(F[1].ByteLen), 'hunk title 9 bytes');
+  CheckTrue(F[1].Kind = tkComment, 'hunk title comment');
+  F := TokenizeLine('@@ -1,2 +1,2 @@', lgDiff);
+  CheckEqual(Int64(1), Int64(System.Length(F)), 'closed hunk single token');
+  CheckEqual(Int64(15), Int64(F[0].ByteLen), 'closed hunk whole body');
+  F := TokenizeLine('@@ -3 +3', lgDiff);
+  CheckEqual(Int64(1), Int64(System.Length(F)), 'unclosed hunk single token');
+  CheckEqual(Int64(8), Int64(F[0].ByteLen), 'unclosed hunk whole line');
+  CheckTrue(F[0].Kind = tkType, 'unclosed hunk directive');
+  F := TokenizeLine('--- a/x', lgDiff);
+  CheckTrue((System.Length(F) = 1) and (F[0].Kind = tkType),
+    '--- path line directive');
+  F := TokenizeLine('+++ b/x', lgDiff);
+  CheckTrue((System.Length(F) = 1) and (F[0].Kind = tkType),
+    '+++ path line directive');
+  F := TokenizeLine('index 1a2b3c..4d5e6f 100644', lgDiff);
+  CheckTrue((System.Length(F) = 1) and (F[0].Kind = tkComment),
+    'index metadata comment');
+  F := TokenizeLine('new file mode 100644', lgDiff);
+  CheckTrue(F[0].Kind = tkComment, 'new file mode comment');
+  F := TokenizeLine('<<<<<<< HEAD', lgDiff);
+  CheckTrue(F[0].Kind = tkType, 'conflict marker directive');
+  F := TokenizeLine('-- ', lgDiff);
+  CheckTrue((System.Length(F) = 1) and (F[0].Kind = tkComment),
+    'file separator comment');
+  F := TokenizeLine('+added', lgDiff);
+  CheckEqual(Int64(1), Int64(System.Length(F)), 'added line single token');
+  CheckTrue(F[0].Kind = tkAdded, 'added role whole line');
+  CheckEqual(Int64(6), Int64(F[0].ByteLen), 'added whole line bytes');
+  F := TokenizeLine('-removed', lgDiff);
+  CheckTrue((System.Length(F) = 1) and (F[0].Kind = tkRemoved),
+    'removed role whole line');
+  F := TokenizeLine('\ No newline at end of file', lgDiff);
+  CheckTrue((System.Length(F) = 1) and (F[0].Kind = tkComment),
+    'no-newline marker comment');
+  F := TokenizeLine(' context line', lgDiff);
+  CheckEqual(Int64(0), Int64(System.Length(F)), 'context line no tokens');
+  F := TokenizeLine('', lgDiff);
+  CheckEqual(Int64(0), Int64(System.Length(F)), 'empty diff line no tokens');
+end;
+
+{ markdown 首屏（R38）：行级构造对齐 core `MdTokenizeLine` 无状态子集——
+  围栏开启形（反引号围栏 info 含反引号即非围栏）、分隔线/setext、ATX（第 7
+  个 # 即非标题）、引用、列表标记+任务框；行内强调/代码段留升级面（首屏
+  整行 tkText，覆盖性质：非空行必有 token）。 }
+procedure TestMarkdownFirstPaint;
+var
+  F: TTuiTokenArray;
+begin
+  F := TokenizeLine('```pascal', lgMarkdown);
+  CheckEqual(Int64(2), Int64(System.Length(F)), 'fence open run/info split');
+  CheckTrue(F[0].Kind = tkType, 'fence run directive');
+  CheckEqual(Int64(3), Int64(F[0].ByteLen), 'fence run 3 bytes');
+  CheckEqual(Int64(3), Int64(F[1].ByteFrom), 'fence info from col 3');
+  CheckTrue(F[1].Kind = tkKeyword, 'fence info keyword');
+  F := TokenizeLine('```', lgMarkdown);
+  CheckEqual(Int64(1), Int64(System.Length(F)), 'bare fence single run');
+  CheckTrue(F[0].Kind = tkType, 'bare fence run directive');
+  F := TokenizeLine('```a`b', lgMarkdown);
+  CheckEqual(Int64(1), Int64(System.Length(F)), 'backtick-in-info not fence');
+  CheckTrue(F[0].Kind = tkText, 'not-a-fence falls to text');
+  F := TokenizeLine('---', lgMarkdown);
+  CheckTrue((System.Length(F) = 1) and (F[0].Kind = tkType),
+    'rule line directive');
+  F := TokenizeLine('===', lgMarkdown);
+  CheckTrue((System.Length(F) = 1) and (F[0].Kind = tkType),
+    'setext underline directive');
+  F := TokenizeLine('## Title', lgMarkdown);
+  CheckEqual(Int64(2), Int64(System.Length(F)), 'atx mark/text split');
+  CheckTrue(F[0].Kind = tkOperator, 'atx mark operator');
+  CheckEqual(Int64(2), Int64(F[0].ByteLen), 'atx mark 2 bytes');
+  CheckTrue(F[1].Kind = tkKeyword, 'atx text keyword');
+  F := TokenizeLine('####### x', lgMarkdown);
+  CheckEqual(Int64(1), Int64(System.Length(F)), '7-hash not atx');
+  CheckTrue(F[0].Kind = tkText, '7-hash falls to text');
+  F := TokenizeLine('> quoted', lgMarkdown);
+  CheckEqual(Int64(2), Int64(System.Length(F)), 'quote mark/content split');
+  CheckTrue(F[0].Kind = tkOperator, 'quote mark operator');
+  CheckTrue(F[1].Kind = tkComment, 'quote content comment');
+  F := TokenizeLine('1. item', lgMarkdown);
+  CheckEqual(Int64(3), Int64(System.Length(F)), 'ordered list tokens');
+  CheckTrue(F[0].Kind = tkNumber, 'list digit number');
+  CheckTrue(F[1].Kind = tkOperator, 'list period operator');
+  CheckTrue(F[2].Kind = tkText, 'list tail text (inline deferred)');
+  F := TokenizeLine('- [x] done', lgMarkdown);
+  CheckEqual(Int64(3), Int64(System.Length(F)), 'task box tokens');
+  CheckTrue(F[0].Kind = tkOperator, 'bullet operator');
+  CheckTrue(F[1].Kind = tkKeyword, 'checked box keyword');
+  CheckEqual(Int64(2), Int64(F[1].ByteFrom), 'box from col 2');
+  CheckEqual(Int64(3), Int64(F[1].ByteLen), 'box 3 bytes');
+  CheckTrue(F[2].Kind = tkText, 'task tail text (inline deferred)');
+end;
+
 begin
   T := TTestSuite.Create('tui syntax (M13 S17a)');
   T.Test('fence detect', @TestFence);
@@ -182,6 +301,8 @@ begin
   T.Test('first paint line stateless', @TestLineStateless);
   T.Test('token coverage', @TestCoverage);
   T.Test('fold convergence (T7 ASCII-only)', @TestFoldConvergence);
+  T.Test('diff first paint (R38)', @TestDiffFirstPaint);
+  T.Test('markdown first paint (R38)', @TestMarkdownFirstPaint);
 
   if not T.Run then
     Halt(1);

@@ -10,9 +10,10 @@ unit code888.tui.editor.highlight;
  * 跳高亮，经 nextpas.core 文档模型重写，不搬运：
  * 首屏 = 既有 `code888.tui.syntax.TokenizeLine`（语义保持）；
  * 升级 = core `TSyntaxDoc`（懒 token 化 + `Invalidate/NotifyInsert/
- * NotifyDelete`）+ `IHighlighter`（pascal/json/toml/shell/python/yaml 现货）
- * + `TSyntaxView` 视口渲染。无 core 现货语言（diff/markdown/mermaid-quiet）
- * 留首屏行级，不自写第二套 token 上色（缺口进反哺队列，见 E-T5）。
+ * NotifyDelete`）+ `IHighlighter`（pascal/json/toml/shell/python/yaml/diff/
+ * markdown 现货）+ `TSyntaxView` 视口渲染。core 现货语言全接线（R38 补齐
+ * diff/markdown，core R37 `7fdcbc25d2`）；仅 lgMermaidQuiet 无引擎留首屏
+ * 行级（affordance 弱化行，非语言面），不自写第二套 token 上色。
  *
  * W2a 热路径（docs/remediation.md §T2 裁决 C）：本机**不持行文本**——行文本
  * 唯一源是宿主（`TEditorFile.FSource`，内容真源 buffer 的镜像），本机只收
@@ -72,8 +73,8 @@ type
 const
   kHighlightQueueCap = 8;
 
-{ 语言 → core 高亮器（pascal/json/toml/shell/python/yaml 现货；
-  diff/markdown/mermaid-quiet 无引擎 = nil，留首屏行级） }
+{ 语言 → core 高亮器（pascal/json/toml/shell/python/yaml/diff/markdown 现货
+  = core 一期语言矩阵全对位；lgNone/lgMermaidQuiet 无引擎 = nil，留首屏行级） }
 function EditorHighlighterFor(ALang: TLangId): IHighlighter;
 
 { 双帽检查：字节 + **逻辑行数**（超任一即回落首屏纯文本，不升级）。
@@ -159,6 +160,14 @@ begin
       Result := TPythonHighlighter.Create;
     lgYaml:
       Result := TYamlHighlighter.Create;
+    { R38：R37 core 落的两引擎对位接线（core main `7fdcbc25d2`，bridge
+      §6.10 DQ6 由此结清）。首屏行级两语言为本仓近似（TokenizeDiffLine /
+      TokenizeMdLine，行级构造），升级面按 core 逐行状态收敛——
+      diff 的 hunk 态与 markdown 的围栏态只在 core 侧持有。 }
+    lgDiff:
+      Result := TUnifiedDiffHighlighter.Create;
+    lgMarkdown:
+      Result := TMarkdownHighlighter.Create;
   else
     Result := nil;
   end;

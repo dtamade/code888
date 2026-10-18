@@ -379,9 +379,10 @@ begin
   FDoc := FileDocClean;
   FOpen := True;
   { 升级面在场条件 = caps（字节 ∧ **逻辑行数**）∧ 语言有 core 现货（pascal/json/
-    toml/shell/python/yaml）；任一不满足即留首屏行级（E1.6：HasUpgrade 恒 False）。
-    行数口径：行表长度是 caret 行数（含空尾行），caps 必须按逻辑行数判——否则
-    「10000 行、以 LF 收尾」的常规文件（10001 行表行）永远拿不到升级面。 }
+    toml/shell/python/yaml + R38 diff/markdown）；任一不满足即留首屏行级（E1.6：
+    HasUpgrade 恒 False）。行数口径：行表长度是 caret 行数（含空尾行），caps
+    必须按逻辑行数判——否则「10000 行、以 LF 收尾」的常规文件（10001 行表行）
+    永远拿不到升级面。 }
   if HighlightCapsOk(System.Length(FSource),
     EditorLogicalLineCount(System.Length(FStarts),
       EditorSourceTailEmpty(FSource))) then

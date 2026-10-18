@@ -270,6 +270,8 @@ begin
         Result.SyntaxPalette[tkType]     := Result.Info;
         Result.SyntaxPalette[tkOperator] := Result.Soft;
         Result.SyntaxPalette[tkText]     := Result.Text;
+        Result.SyntaxPalette[tkAdded]    := Result.Ok;
+        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
     ttObsidian:
       begin
@@ -306,6 +308,8 @@ begin
         Result.SyntaxPalette[tkType]     := Result.Info;
         Result.SyntaxPalette[tkOperator] := Result.Soft;
         Result.SyntaxPalette[tkText]     := Result.Text;
+        Result.SyntaxPalette[tkAdded]    := Result.Ok;
+        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
     ttAtelier:
       begin
@@ -342,6 +346,8 @@ begin
         Result.SyntaxPalette[tkType]     := Result.Info;
         Result.SyntaxPalette[tkOperator] := Result.Soft;
         Result.SyntaxPalette[tkText]     := Result.Text;
+        Result.SyntaxPalette[tkAdded]    := Result.Ok;
+        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
     ttCatppuccinMocha:
       begin
@@ -378,6 +384,8 @@ begin
         Result.SyntaxPalette[tkType]     := Result.Info;
         Result.SyntaxPalette[tkOperator] := Result.Soft;
         Result.SyntaxPalette[tkText]     := Result.Text;
+        Result.SyntaxPalette[tkAdded]    := Result.Ok;
+        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
     ttTokyoNight:
       begin
@@ -414,6 +422,8 @@ begin
         Result.SyntaxPalette[tkType]     := Result.Info;
         Result.SyntaxPalette[tkOperator] := Result.Soft;
         Result.SyntaxPalette[tkText]     := Result.Text;
+        Result.SyntaxPalette[tkAdded]    := Result.Ok;
+        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
   end;
   { Popup 滚动条复用：5 主题统一 Dim/Primary（DRY，新增 hue 零遗漏） }
@@ -633,6 +643,16 @@ begin
     Result := Result + 'syntax operator not readable; ';
   if RatioCached(T.SyntaxPalette[tkText], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax text not readable; ';
+  { R38：语法色极性安全扩到 diff 行级角色（tkAdded/tkRemoved）。只查 vs-Bg
+    可读性；**不设** added↔removed 互区分门——(a) 等亮度绿/红是主流编辑器
+    规范（增删语义由行首 `+`/`-` 形态承载，色彩只作辅助）；(b) 五主题实测
+    ok/err 互比 1.45–1.69，均低于语法互区分 2.0 档，任何 ≥2.0 门都会误伤
+    合理主题（GrokNight/Obsidian/Atelier 1.69、Catppuccin 1.56、TokyoNight
+    1.45；ok/bg 9.35–11.75、err/bg 6.46–7.08 远过 3.0 门）。 }
+  if RatioCached(T.SyntaxPalette[tkAdded], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+    Result := Result + 'syntax added not readable; ';
+  if RatioCached(T.SyntaxPalette[tkRemoved], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+    Result := Result + 'syntax removed not readable; ';
   { 弹窗可读性：Popup.Text/Title/Border/Scrollbar vs Popup.Background ≥3.0 — hard }
   if RatioCached(T.Popup.Text, LPopupBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'popup text not readable; ';

@@ -449,16 +449,18 @@ begin
     finally
       H.Free;
     end;
-    { 无核心现货语言（diff）：不建文档域 —— 升级面三径全零，首屏行级走
-      TokenizeLine（渲染面回落路由见 TestRenderEditorTokens） }
+    { 无核心现货语言（lgNone）：不建文档域 —— 升级面三径全零，首屏行级走
+      TokenizeLine（渲染面回落路由见 TestRenderEditorTokens）。R38 起
+      diff/markdown 已有 core 引擎（R37 落），「无引擎」语义由 lgNone /
+      lgMermaidQuiet 承载。 }
     LProv.SetText('-a'#10'+b');
-    H := TEditorHighlight.Create(lgDiff, @LProv.GetLine, LProv.LineCount);
+    H := TEditorHighlight.Create(lgNone, @LProv.GetLine, LProv.LineCount);
     try
-      CheckFalse(H.HasDocUpgrade, 'diff keeps first paint');
-      CheckEqual(Int64(0), Int64(H.LineCount), 'diff has no doc rows');
-      CheckEqual(Int64(0), Int64(H.UpgradeToLine(1)), 'diff upgrade no-op');
+      CheckFalse(H.HasDocUpgrade, 'lgNone keeps first paint');
+      CheckEqual(Int64(0), Int64(H.LineCount), 'lgNone has no doc rows');
+      CheckEqual(Int64(0), Int64(H.UpgradeToLine(1)), 'lgNone upgrade no-op');
       CheckEqual(Int64(0), Int64(H.UpgradeTokens(0, @LBuf[0], 16)),
-        'diff doc tokens empty');
+        'lgNone doc tokens empty');
     finally
       H.Free;
     end;
@@ -469,8 +471,9 @@ begin
   end;
 end;
 
-{ ── highlight：语言矩阵接线（pascal/json/toml/shell/python/yaml 对位 core 真
-   引擎；diff/markdown/mermaid-quiet 无引擎留首屏） ── }
+{ ── highlight：语言矩阵接线（core 一期矩阵全对位：pascal/json/toml/shell/
+   python/yaml + R38 diff/markdown（R37 core 引擎）；mermaid-quiet/lgNone
+   无引擎留首屏） ── }
 procedure TestHighlightLangAdjudication;
 var
   LH: IHighlighter;
@@ -493,7 +496,13 @@ begin
   LH := EditorHighlighterFor(lgYaml);
   CheckTrue(LH <> nil, 'yaml highlighter wired (real engine, no TOML borrow)');
   CheckTrue(LH.LangId = 'yaml', 'yaml lang id');
-  CheckTrue(EditorHighlighterFor(lgDiff) = nil, 'diff no engine: first paint');
+  { R38：R37 core 落的 diff/markdown 引擎对位接线（bridge §6.10 DQ6 结清） }
+  LH := EditorHighlighterFor(lgDiff);
+  CheckTrue(LH <> nil, 'diff highlighter wired (R38)');
+  CheckTrue(LH.LangId = 'diff', 'diff lang id');
+  LH := EditorHighlighterFor(lgMarkdown);
+  CheckTrue(LH <> nil, 'markdown highlighter wired (R38)');
+  CheckTrue(LH.LangId = 'markdown', 'markdown lang id');
   CheckTrue(EditorHighlighterFor(lgMermaidQuiet) = nil,
     'mermaid quiet: first paint');
   CheckTrue(EditorHighlighterFor(lgNone) = nil, 'none: first paint');
@@ -1299,18 +1308,27 @@ begin
       'over-cap row table == core rebuild (' + LWhy + ')');
     LEd.Close;
     LText := '';
-    { R35：shell 已有 core 引擎 → 建升级面；本腿原验「无引擎不建面」，
-      改由 diff 承该语义（shell 侧改钉「有面 ∧ 冷开即欠账」） }
+    { R35：shell 已有 core 引擎 → 建升级面；R38：diff/markdown 同到位，
+      「无引擎不建面」语义移到下方 lgNone 腿——本处 shell / 下方 diff 双钉
+      「有面 ∧ 冷开即欠账」 }
     CheckTrue(LEd.Open('shell.sh', 'echo hi'#10, lgShell), 'open shell');
     CheckTrue(LEd.HasUpgrade, 'shell has core highlighter (R35)');
     CheckEqual(Int64(-1), Int64(LEd.Frontier), 'shell cold open frontier -1');
     CheckTrue(LEd.HighlightActive, 'shell owes upgrade at cold open');
     LEd.Close;
     LText := '';
-    CheckTrue(LEd.Open('d.txt', '-a'#10'+b', lgDiff), 'open diff');
-    CheckFalse(LEd.HasUpgrade, 'diff has no core highlighter');
-    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'diff frontier -1');
-    CheckFalse(LEd.HighlightActive, 'diff not active');
+    { R38：diff/markdown 已有 core 引擎（R37 落）→ 建升级面；「无引擎不建面」
+      语义改由 lgNone 承载（diff 面另钉「有面 ∧ 冷开即欠账」同 shell 口径） }
+    CheckTrue(LEd.Open('d.txt', '-a'#10'+b', lgNone), 'open none-lang');
+    CheckFalse(LEd.HasUpgrade, 'lgNone has no core highlighter');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'lgNone frontier -1');
+    CheckFalse(LEd.HighlightActive, 'lgNone not active');
+    LEd.Close;
+    LText := '';
+    CheckTrue(LEd.Open('d.diff', '-a'#10'+b', lgDiff), 'open diff (R38)');
+    CheckTrue(LEd.HasUpgrade, 'diff has core highlighter (R38)');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'diff cold open frontier -1');
+    CheckTrue(LEd.HighlightActive, 'diff owes upgrade at cold open');
     LEd.Close;
     LText := '';
     for I := 1 to CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES do
@@ -1378,6 +1396,51 @@ begin
       CheckTrue(LGot[0].Kind = tkKeyword, 'upgrade plane maps keyword');
       LGot := TuiEditorLineTokens(H, 0, -1, 'procedure Run;', lgPascal);
       CheckTrue(SameTokens(LBase, LGot), 'outside frontier falls back');
+    finally
+      H.Free;
+    end;
+    { R38：diff 升级面映射（core tkAdded/tkRemoved → app 同名单点）；同一行
+      首屏与升级面角色一致（跨面收敛的静态面） }
+    LProv.SetText('@@ -1 +1 @@'#10'+added'#10'-removed');
+    H := TEditorHighlight.Create(lgDiff, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckTrue(H.UpgradeToLine(2) >= 3, 'diff doc upgrade cleans all lines');
+      LGot := TuiEditorLineTokens(H, 1, 2, '+added', lgDiff);
+      CheckTrue(System.Length(LGot) = 1, 'diff upgrade single token');
+      CheckTrue(LGot[0].Kind = tkAdded, 'core tkAdded maps to app tkAdded');
+      { R38 坐标腿：core Start 1-based → app ByteFrom 0-based（换算单点在
+        TuiEditorLineTokens；缺失即首字节落基色/整体右移一格） }
+      CheckTrue((LGot[0].ByteFrom = 0) and (LGot[0].ByteLen = 6),
+        'core 1-based start maps to 0-based ByteFrom');
+      LGot := TuiEditorLineTokens(H, 2, 2, '-removed', lgDiff);
+      CheckTrue((System.Length(LGot) = 1) and (LGot[0].Kind = tkRemoved),
+        'core tkRemoved maps to app tkRemoved');
+      LGot := TuiEditorLineTokens(nil, 1, -1, '+added', lgDiff);
+      CheckTrue((System.Length(LGot) = 1) and (LGot[0].Kind = tkAdded),
+        'diff first paint agrees with upgrade role');
+    finally
+      H.Free;
+    end;
+    { R38：markdown 升级面（围栏态只在 core）：围栏体行 tkString；首屏同文本
+      无围栏态 → tkText（升级面收敛，差异面书面在案）；围栏行两 token 钉住
+      **行中**坐标换算（fence 起点 1-based 1 → 0；info 起点 1-based 4 → 3） }
+    LProv.SetText('```pascal'#10'plain text'#10'```');
+    H := TEditorHighlight.Create(lgMarkdown, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckTrue(H.UpgradeToLine(1) >= 2, 'markdown doc upgrade cleans lines');
+      LGot := TuiEditorLineTokens(H, 0, 2, '```pascal', lgMarkdown);
+      CheckTrue((System.Length(LGot) = 2) and (LGot[0].Kind = tkType) and
+        (LGot[0].ByteFrom = 0) and (LGot[0].ByteLen = 3),
+        'fence run at 0-based 0 (core 1-based 1)');
+      CheckTrue((LGot[1].Kind = tkKeyword) and (LGot[1].ByteFrom = 3) and
+        (LGot[1].ByteLen = 6),
+        'fence info mid-line at 0-based 3 (core 1-based 4)');
+      LGot := TuiEditorLineTokens(H, 1, 1, 'plain text', lgMarkdown);
+      CheckTrue((System.Length(LGot) = 1) and (LGot[0].Kind = tkString),
+        'fence body is string via doc state');
+      LGot := TuiEditorLineTokens(nil, 1, -1, 'plain text', lgMarkdown);
+      CheckTrue((System.Length(LGot) = 1) and (LGot[0].Kind = tkText),
+        'first paint without fence state keeps text');
     finally
       H.Free;
     end;
@@ -2094,6 +2157,57 @@ begin
   end;
 end;
 
+{ ── R38：diff 行级 tint 端到端（页装配 → 行 token → 渲染 fg）──
+  `.diff` 扩展名 → lgDiff（DetectLanguageByTool 单源）→ core 引擎建面；冷开
+  前沿 -1 → 渲染全走首屏行级近似（TokenizeDiffLine）；泵到末行后重渲，两类
+  行 fg 不变（跨面收敛证据）。`+` 行整行 tkAdded、`-` 行整行 tkRemoved →
+  fg = SyntaxPalette[tkAdded]/[tkRemoved]（与块级 DiffAdd/DiffDel 同源
+  Ok/Err 色）。 }
+procedure TestEditorPageDiffTint;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LText: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 32, 8);       { 头 1 + 正文 6 + 脚 1；正文 y=1.. }
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 32, 8), TCell(CELL_EMPTY));
+  try
+    LText := '--- a/x'#10'+++ b/x'#10'@@ -1 +1 @@'#10'-old'#10'+new';
+    CheckTrue(Ctl.Open('fix.diff', LText, tfrOk, System.Length(LText), False,
+      True, '', LFail), 'diff page opens');
+    CheckTrue(Ctl.Ed.Lang = lgDiff, 'diff lang by extension');
+    CheckTrue(Ctl.Ed.HasUpgrade, 'diff page builds doc plane (R38)');
+    Ctl.Render(LB, L);
+    { 首屏面：行 3 = '-old'（y=4）、行 4 = '+new'（y=5） }
+    CheckTrue(System.Copy(RowAsString(LB, 5), 1, 4) = '+new',
+      'plus row glyphs');
+    CheckTrue(ColorEquals(LB.CellAt(0, 5)^.Fg, Th.SyntaxPalette[tkAdded]),
+      'plus row fg = tkAdded color (first paint)');
+    CheckTrue(ColorEquals(LB.CellAt(0, 4)^.Fg, Th.SyntaxPalette[tkRemoved]),
+      'minus row fg = tkRemoved color (first paint)');
+    { 泵到末行（真实干净前缀）→ 升级面接管渲染，两类行 fg 不变 }
+    CheckTrue(Ctl.Ed.Highlight.UpgradeToLine(4) >= 5, 'diff drains to last line');
+    Ctl.Ed.AcceptAdvance(4);
+    CheckFalse(Ctl.Ed.HighlightActive, 'diff drained: no debt');
+    Ctl.Render(LB, L);
+    CheckTrue(System.Copy(RowAsString(LB, 5), 1, 4) = '+new',
+      'plus row glyphs stable across upgrade');
+    CheckTrue(ColorEquals(LB.CellAt(0, 5)^.Fg, Th.SyntaxPalette[tkAdded]),
+      'plus row fg stable across upgrade (0-based ByteFrom pin)');
+    CheckTrue(ColorEquals(LB.CellAt(0, 4)^.Fg, Th.SyntaxPalette[tkRemoved]),
+      'minus row fg stable across upgrade');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
 { ── R27 保存失败面（装配链）：失败保留字节 + 失败旗 + 双落行文（状态行/页脚）── }
 procedure TestLoopEditorSaveFailBytes;
 var
@@ -2205,6 +2319,7 @@ begin
   T.Test('filestate caret bytes + grapheme (R27)', @TestFilestateCaretBytes);
   T.Test('editor page render caret/tab/selection (R27)',
     @TestEditorPageRenderCaretTabSelection);
+  T.Test('editor page diff tint (R38)', @TestEditorPageDiffTint);
   T.Test('loop editor save fail keeps bytes (R27)',
     @TestLoopEditorSaveFailBytes);
 

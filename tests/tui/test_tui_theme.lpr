@@ -848,6 +848,28 @@ begin
   CheckTrue(ThemeValidate(Bad) = '', 'selection vs disabled not hard');
 end;
 
+{ K190：R38 SyntaxPalette[tkAdded] vs-Bg 不可读 → hard（无 added↔removed 互区分门，独立可读性腿） }
+procedure TestThemeValidateAddedReadable;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkAdded] := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax added unreadable caught');
+  CheckTrue(Pos('added', LowerCase(ThemeValidate(Bad))) > 0, 'added msg mentions added');
+end;
+
+{ K191：R38 SyntaxPalette[tkRemoved] vs-Bg 不可读 → hard（tkAdded 的孪生腿） }
+procedure TestThemeValidateRemovedReadable;
+var
+  Bad: TTuiTheme;
+begin
+  Bad := TuiThemeBuild(ttGrokNight);
+  Bad.SyntaxPalette[tkRemoved] := Bad.Bg;
+  CheckTrue(ThemeValidate(Bad) <> '', 'syntax removed unreadable caught');
+  CheckTrue(Pos('removed', LowerCase(ThemeValidate(Bad))) > 0, 'removed msg mentions removed');
+end;
+
 { T02 薄余量统一 1.05 warn 分级回归（warn/1.05） }
 procedure TestTheme_T02_WarnLift;
 var
@@ -1350,6 +1372,8 @@ begin
   T.Test('theme hover vs selection (K187)', @TestThemeValidateHoverVsSelection);
   T.Test('theme hover vs disabled (K188)', @TestThemeValidateHoverVsDisabled);
   T.Test('theme selection vs disabled (K189)', @TestThemeValidateSelectionVsDisabled);
+  T.Test('theme syntax added readable (K190)', @TestThemeValidateAddedReadable);
+  T.Test('theme syntax removed readable (K191)', @TestThemeValidateRemovedReadable);
   T.Test('theme T02 warn lift (T02)', @TestTheme_T02_WarnLift);
   T.Test('theme T03 hard distinguish (T03)', @TestTheme_T03_HardDistinguish);
   T.Test('theme T04 semantic graded (T04)', @TestTheme_T04_SemanticGraded);

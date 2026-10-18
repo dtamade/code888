@@ -135,7 +135,7 @@ TMotionPalette = record  ... end;
 
 - **轻量内置引擎**（Pascal 生态无 syntect，不引入 C 绑定——留证）：
   `TBlockSyntaxEngine`：语言 → 行级 token 流（标识符/关键字/字符串/注释/数字），
-  支持子集：diff、shell、json、yaml、toml、pascal、python（按优先级落地；
+  支持子集：diff、shell、json、yaml、toml、pascal、python、markdown（按优先级落地；
   toml 另对位 core `TTomlHighlighter` 升级面，yaml 留首屏——E-EDITOR2 T3
   错位裁决，见 `code888.tui.editor.highlight`）。
 - 检测：` ```lang ` 围栏（AI 输出惯例）→ 语言；工具结果按工具名/文件名
@@ -241,7 +241,7 @@ end;
 | 切片 | 内容 | 门测 |
 |------|------|------|
 | S16 动画系统 | TColorBlend/缓动表/色板缓存 + 内置动画（流式光标/状态 shimmer/新消息 fade/新内容指示/spinner）+ 预算与开关 | 动画帧 t 推进断言、色板缓存、预算超限定格、关闭降级 |
-| S17 代码高亮 | TBlockSyntaxEngine（diff/shell/json/yaml/toml/pascal/python 子集）+ 围栏/工具名检测 + 极性安全 + 行级缓存 | token 流断言、极性钳制、缓存命中、wrap 保留样式、10 万行性能 |
+| S17 代码高亮 | TBlockSyntaxEngine（diff/shell/json/yaml/toml/pascal/python/markdown 子集）+ 围栏/工具名检测 + 极性安全 + 行级缓存 | token 流断言、极性钳制、缓存命中、wrap 保留样式、10 万行性能 |
 | S18 slash 高级感 | 命令元数据（组/图标/描述）+ fuzzy 匹配高亮 + 分组粘性头 + Tab 补全 + 空态 | fuzzy 命中、分组顺序、补全、粘性头复用 |
 
 S16 依赖 S10（OnTick 时钟）；S17 依赖 S4/S14（行流协议）；S18 依赖 S14（ListView 组件）。

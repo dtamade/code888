@@ -2061,10 +2061,16 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
    零 effect、不开面）。**只读语义不变**：四页（文件/变更/待办/信息）与预览封顶原样；
    编辑页只在「`Enter` 落在非目录行」时打开——T1 落地即把该键位改名 `fpoActivate`
    并出 `efFileOpen`（目录行仍折叠/展开）。
-4. **`tkDirective → tkType` 映射**（core 七值 → TUI 七值）：`tkNormal→tkText`、
+4. **九值映射 + 坐标换算**（core 九值 → TUI 九值；R38 起 diff/markdown 同矩阵）：
+   `tkNormal→tkText`、
    `tkSymbol→tkOperator`（与首屏标点串同色）；`tkDirective→tkType`——`TTuiTokenKind`
    无指令位，`tkType` 已是「语言结构性/内建标记」位（json `true/false/null`），TOML 表头
-   同类；keyword/string/comment/number 四值 1:1。
+   同类；keyword/string/comment/number 四值 1:1；diff 行级角色 `tkAdded/tkRemoved`
+  1:1（R37 core 新词 → R38 app 接线；主题 `SyntaxPalette[tkAdded/tkRemoved]` =
+  Ok/Err）。**坐标口径换算与词映射同点落地（R38 修正）**：core `TToken.Start`
+  全族 1-based（pascal/diff/markdown/shell 逐家核实）→ 本域 `ByteFrom` 0-based
+  （`Start - 1`）；缺换算会让升级面每个 token 的首字节落基色、色段右移一格
+  （W1a 起潜伏至 R38 被 diff 行级 tint 腿抓出）。
 
 ### E1.2 窄口追加（`code888.tui.port`；桥只报事实，裁决留 TUI）
 
@@ -2224,9 +2230,9 @@ const
   kTuiEditorTokenCap = 256;
 
 { E2-T1 升级面 token 消费（render 唯一升级消费点，分支 A）：ALine 在前沿内
-  （0 <= ALine <= AFrontier）经 UpgradeTokens 取 token（栈缓冲 + 七值映射，
-  见 E1.1-4），否则回落首屏 TokenizeLine(AText, ALang)——**渲染永不触发
-  同步分词**（前沿外走行级，帧预算零惊喜）。 }
+  （0 <= ALine <= AFrontier）经 UpgradeTokens 取 token（栈缓冲 + 九值映射 +
+  1-based→0-based 字节换算，见 E1.1-4），否则回落首屏 TokenizeLine(AText,
+  ALang)——**渲染永不触发同步分词**（前沿外走行级，帧预算零惊喜）。 }
 function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   const AText: string; ALang: TLangId): TTuiTokenArray;
 ```
