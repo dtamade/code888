@@ -12071,3 +12071,15 @@
 - 待决（交用户裁决，不自行处置）：nextPas 侧 **43 worktree / 11 脏树 / 1,071 wip 文件**；重点＝`~/.grok/worktrees/projects-nextpas/*`（7 个 detached 大脏树，104–225 文件）、`~/projects/nextPas` 主树（分支 `fix/canvas-docstore-rowfromrle-boolean`、56 脏）、`nextPas.wt-dim`、`nextPas-pin-e9e1bb4f`；全量清单见上述归档文件。
 - 结论：T-02、T-61 完成；**T-01/T-04 首派未落盘（磁盘无产物，判为失败）→ 已重派**（合并为单一文档/脚本 lane：`scripts/core-required-symbols.txt` + `scripts/check-core.sh` + `AGENTS.md` + `docs/nextpas-core-bridge.md` + `docs/design-conventions.md`，并顺带落 T-61 的文档段，避免三处文档多写者）。
 - 下一步：回收在跑 lane（T-01+T-04 文档/门禁、T-51a/T-58a、T-42a/T-54a core 反哺、T-16a 夹具、T-11 单遍折叠）→ 逐卡验收（证据齐 + 门测绿 + 边界不越）→ L0 收口后进 L1 主链。
+
+## R39 清账：R36/R37 core worktree 与分支删除（用户确认后执行；纯收尾，app 零代码改动）
+
+- 时间：删除执行 2026-10-18 18:49–18:52；本行补写 22:55（先等 G 系列记录批 `53d3fe37` 落定再补，避免把他在途内容混入本提交）。（本机 CST=UTC+8）
+- 目标：用户三件套第三项（清账）收尾——本线四条 core 支线 worktree/分支清零（R33/R34 早前已删），archive tag 保留可找回。
+- 改动（core 仓元数据；app 仓零代码改动）：
+  - core `git worktree remove` ×2（平删，无需 `--force`）：`.worktrees/code888-r36-grepq-sweep`（385M，`64c31667cc`）、`.worktrees/code888-r37-diffmd-hl`（706M，`7fdcbc25d2`）。
+  - core 分支删除 ×2：`task/code888-r36-grepq-sweep-20261018`（`-d` 平删）；`task/code888-r37-diffmd-hl-20261018`（本地 HEAD 停他分支、`-d` 合并判断不适用 → 先验 `merge-base --is-ancestor origin/main` OK 后 `-D`）。
+- 验证：删除前两处 `git status --porcelain` 为空（含未跟踪）、无 locked/prunable；fetch 后两分支均判为 `origin/main`（`65f07338e1`）祖先；仓库内零脚本引用这两个 worktree 路径（唯一命中＝`NEXTPAS_CORE.rev` 中 archive tag 名注释）。删除后 `git worktree list` 与 `git branch --list 'task/code888-r3*'` 零残留；四个 archive tag（R33/R34/R36/R37）原样在位；磁盘空闲 24G→25G（窗口内他线持续写入），合计释放 ~1.09G。
+- 结论：四条 core 支线清账完毕；R36/R37 提交仍在 `origin/main` 历史中，tag 可随时找回；app 残留分支 `2026-10-16-92154031` 已无（会话锚点空目录为非 git 壳，保留）。
+- 文档同步：无对外接口/配置变更；本行即记录，`CHANGELOG.md` 不滚动。
+- 下一步：等待用户新指令（R38 已收官；他线 G 系列 R839 进行中）。
