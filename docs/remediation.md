@@ -9627,3 +9627,1289 @@ git status --short && git worktree list
 - opencode 导出脱敏/远端分享语义层本轮部分证实（仅 DB 列级），不作借鉴依据。
 
 本章为当前目标最终版本，无其他已知遗漏、冲突或无法执行项，可直接按波执行。
+
+# 旗舰替代（替代并超越 grok-build）深度反思与整改 Plan（G-series · 2026-10-18 · 现行单源追加章）
+
+> 关系声明（一事一主源）：本章是当前目标「我深受 grok-build 的性能问题困扰，要尽快让项目能使用、超越并替代 grok-build」的实施主源。既有各章（W2-series/E-EDITOR/E-EDITOR2/Y-series 等，本文件 8652/8900/9074/9429 行起）保持不动：其问题已收敛或已入 ROADMAP §4 的，本章只引用不复写；本章只登记**本轮新增、有行级证据**的问题、差距与机会。约束与验收来源：`AGENTS.md`、`docs/design-conventions.md` §0–§7、`docs/plans/ROADMAP.md`、`docs/nextpas-core-bridge.md`、`docs/session|tui|server|tools/CONTRACT.md`。
+> 对标判定（§0.3 三仓对照）：主对标 = `~/projects/grok-build`（用户当前日常工具，痛点现场）；次对标 = `~/projects/codex`、`~/projects/opencode`（本项目固定对照仓）。三仓只读对照，实现不 `uses`。
+> 证据口径：本机 2026-10-18 实测（loadavg 6–15，python3 `time.perf_counter()` + `/proc` 采样；无 `/usr/bin/time`/`strace`/`hyperfine`，`perf_event_paranoid=3`），加源码行级锚点与既有门测日志。全部数值可复现命令见 §G11；无法验证项一律标 `[未验证]`。
+> 范围冻结：本章不新增技术路线（D19 单一真源 `events.jsonl` + 拒 SQLite 保持不变）；所有 core 侧改动按 `AGENTS.md` #7 走 worktree → 自测 → 安全合并 → 清理。核心判据：**性能已领先，可用性落后，构建红灯挡死一切**。
+> 编排纪律（自定形态，不抄三仓形状）：①**lane 唯一写者**——同一文件同一时刻只有一个写者，跨任务共享文件按 §G4.0 车道串行；②**接线合批**——同一单元的多个接线点合批一次落盘，减少同文件串行次数；③**补丁交接**——不持 lane 的任务在同层推进并交付 diff/规格，由 lane owner 落盘；④**编译串行点**——`build/.build.lock` 使编译全局串行（`Makefile:60/72/126`、`scripts/compile-pas.sh:26`），编排必须显式标注，禁止假设编译可并行。
+> 纪律裁决（对 `AGENTS.md` #4「一次主攻一个模块」）：该条意图是**禁止在多个模块摊半成品**；本章执行形态是「lane 串行落盘 + 单模块门测绿后再进下一模块」，同一时刻同一文件只有一个写者，故不构成摊半成品。若与 #4 的严格读法冲突，以本裁决为准，并由 T-04 落成文。
+> 并行会话避让（实测风险，见 §G2.E G-32）：本章审查期间外部会话正在写 `docs/tui/CONTRACT.md`、`src/code888.tui.editor.filestate.pas`、`tui.editor.highlight/render/syntax/theme.pas`、`tests/tui/test_editor|syntax|tui_theme.lpr`。**每个改 `src/**` 的任务开工前置**＝先跑写者清单（T-61 的 `scripts/worktrees.sh` + `git status --porcelain`），落在他人作用域内的文件先避让（换序/等对方落盘），禁止把他人未提交改动当基线。
+> 阈值口径（§G6.2 两类门）：**回归门**＝现状中位 ×2.0–3.0（防劣化）；**目标门（SLO/超越面）**＝严于现状的明确目标（倍率可 <2，须写明改善倍数）。阈值单源登记在 `scripts/bench-check.sh`，**只允许收紧**；后加条目必须补标定记录。
+
+## G0. 一句话结论（事实）
+
+1. **性能面已经领先，不是短板**：CLI 冷启 `--version` 7.66–16.06 ms（grok 64.12/64.54 ms；`/bin/true` 1.68 ms）；TUI 首帧 34.09 ms、峰值 RSS ≈21.7 MB（grok 常驻 RSS 1.93 GiB、VmHWM 3.62 GiB、VmSize 13.6 GiB、swap 1.80 GiB、1,082 线程其中 1,017 空转）；打字帧 2.20 µs（交钥匙基线 ratatui 129.73 µs）。
+2. **可用性面落后到「无法日常替代」**：无系统提示 / 无项目指令注入（`AGENTS.md` 都不读）、无模型与强度切换、MCP/workflows/rewind/skills 用户不可达、设置面板 10/10 键零消费者、混合批工具串行执行。这些正是 grok 每天在用的东西。
+3. **构建红灯挡死一切验收**：`make code888` 在缺省 core 检出上编译失败（`TEditorEditSpan` 不识别），而 `TEditorEditSpan` 在 core `origin/main`（`7fdcbc25d2`）上**已经存在**——问题出在缺省检出走的是停靠分支 `fix/canvas-docstore-rowfromrle-boolean`（`2569a31c68`，2026-10-14），且 `check-core` 是 `report-only` 门，漂移不报红。
+4. **性能仍有一处硬伤**：会话打开是 O(事件数) 的线性成本——63,816 事件 1,593 ms（≈26 µs/事件），文件原始读只需 72.96 ms（冷）/35.2 ms（热），即以热读 35.2 ms 为分母解析+折叠面占 ≈98%（以冷读 72.96 ms 为分母 ≈95.4%）；根因是**全文件读两遍 + 每行 JSON 解析两遍 + 折叠遍历三遍**（行级证据见 G-06）。
+5. **历史教训**：长期把力气花在模块精修（ROADMAP §4 有 160 条 P2 微抛光）与内核打磨上，而「替代 grok 的最小可用集」与「缺省构建可复现」这两件决定成败的事没有门禁；本轮把这两件提到 P0，其余按依赖排序。
+
+## G1. 对标结论（要吸收什么、要拒绝什么、哪里可以超越）
+
+> **执行纪律三主源（T-04 落地，本系列各任务卡验收的引用基线）**：① 跨仓能力**消费时序**（core 能力先落 origin/main → `scripts/core-required-symbols.txt` 探针登记 → app 侧才可消费；rev 列为 advisory、永不参与比较）＝ `docs/nextpas-core-bridge.md` §2.4；② **并行会话写者边界**（主树脏时验收以 HEAD 为准，禁把他人未提交改动当基线；lane 唯一写者；冲突保留双方有效改动）＝ `docs/design-conventions.md`「并行会话写者边界」；③ 开工硬门指针（`make check-core` 能力探针 + core 反哺 worktree）＝ `AGENTS.md` #7 邻域。
+
+### G1.1 主对标 grok-build：它的病，就是我们要做到的地方（实测）
+
+| 维度 | grok-build 实测事实 | 我们的现状 | 结论 |
+|---|---|---|---|
+| CLI 冷启 | `--version` 64.12 / `--help` 64.54 ms（另一轮探针为 **36.68 ms**，见 §G11 口径分歧）；启动期最多 3 次阻塞网络往返（auth ≤5 s、settings ≤2 s、connect UI 30 s） | 7.66–16.06 ms；无阻塞网络往返 | **已超越**（即便取 36.68 ms 仍 ≥2.3×；保持，加门禁防退化） |
+| 会话存储 | 单会话 `updates.jsonl` 483,212,850 B / 88,226 行；`~/.grok/sessions` 20.1 GB / 155 桶 / 250,762 文件 | 最大会话 11,399,969 B / 63,816 事件；`~/.code888/sessions` 17 MB / 138 会话 | 体积已优，**打开成本落后**（见 G-06） |
+| 写放大 | tool_call_update 69.5%（46,778 条 × 7,181 B）、background_tasks 14.9%、plan 7.5% → 92% 重复状态；13.1%（60.4 MB）同 payload 换 id 重写；每条记录 `open+stat+seek+read(1B)+write+flush` | 追加式 Event，单条 `events.jsonl` | 已优；**进一步超越点 = 内容寻址 + 引用式 append（O-G2）** |
+| 恢复（resume） | `read_to_string(updates.jsonl)` + 全量扫描：冷 1,890.8 ms、热 94.8–97.0 ms（≈1.1 µs/行） | 63,816 事件 1,593 ms（≈26 µs/事件） | **落后**（per-event 23.6×：26 µs vs 1.1 µs；端到端 16.4×：1,593 ms vs 97 ms，两口径分列），是唯一必须补的性能短板（W1） |
+| 常驻资源 | 1,082 线程（1,017 零 CPU）、RSS 1.93 GiB、VmSize 13.6 GiB、swap 1.80 GiB、71 个 inotify 实例（**口径警示**：该进程当时正在执行本次调查的 turn 内工作，**非空闲态**，故 1.93 GiB / 1.80 GiB swap 是工作态上界而非 idle 基线；线程数与 inotify 实例数与 idle 无关，仍成立） | TUI RSS ≈21.7 MB（**空闲态实测**；两口径分别陈述） | **已超越**（按 idle / 工作态两口径分别陈述） |
+| 磁盘足迹 | `~/.grok` 60.5 GB（worktrees 39.4 + sessions 20.1） | `~/.code888/sessions` 17 MB | **已超越** |
+| 渲染 | ratatui 全缓冲逐 cell diff | DirtyRows 行级 diff + 虚拟化 scrollback + 稳定前缀增量 + 帧预算降级 + idle 跳过（实测打字 2.20 µs / idle 250 ns） | **已超越**（保留 `docs/tui/PERFORMANCE.md` 的诚实边界：端到端整机对比 `[未验证]`） |
+
+### G1.2 次对标 codex / opencode：可吸收的成熟设计（只吸机制，不抄形状/数值）
+
+| 吸收项 | 来源锚点 | 我们的迁移形态 |
+|---|---|---|
+| 真源 + 可重建投影索引 + **字节断点续扫** | codex `thread-store/src/local/thread_history.rs:104-140`、`state/thread_history_migrations/0001_thread_history.sql:1-40` | `events.jsonl` 仍是唯一真源；新增**偏移旁车**（`events.idx`，派生缓存、可删可重建、原子发布、损坏自愈——沿用 `session.index.pas` 的 `index.json/jsonl` doctrine），打开只扫尾部增量 |
+| 首屏 hydration 预算与终端尺寸挂钩 | codex `tui/src/app_server_session/history.rs:30-32,63,80-98`（3 屏 + 5/100/400 三级帽） | 首帧预算固定 N 屏，**绝不随历史增长变慢**；门禁度量「帧成本与历史长度解耦」 |
+| 逐工具并行门控（读并行 / 写独占，默认不并行） | codex `core/src/tools/parallel.rs:51,205-220`、`core/src/tools/router.rs:246-250` | 让调度器**真正读** `Capabilities.Parallel`：读类并行、写类互斥、同路径排序，事件序确定 |
+| 帧率夹取 + 每帧提交单元上限 + resize 限行 | codex `tui/src/tui/frame_rate_limiter.rs:13,23-31`、`app/native_history.rs:10,128`、`resize_reflow_cap.rs:20-23` | 渲染层加最小帧间隔与每帧最大提交单元数，与既有帧预算降级合成一层策略 |
+| 跨进程写者锁 | codex `rollout/src/writer_lock.rs:1-2,21-22` | 多实例 / 多 worktree 并发写同一 home 时的写者锁（core 反哺） |
+| 指令 content-addressed blob + epoch 增量下发 | opencode `database/schema.gen.ts:120-146`、`session/instruction-state.ts:10-79`、`instructions/index.ts:47-158` | 系统提示/项目指令按 `key+hash` 存储，按会话记录「模型已见版本」，只发变更段（与 T-21 协同） |
+| compaction 兼作读取边界 | opencode `session/history.ts:28-59,86-97`（最近 completed checkpoint 起读 + provenance 过滤） | 复用既有 checkpoint 机制，把「上下文裁剪」与「读取裁剪」合并为同一件事 |
+| AGENTS.md 逐层注入 + override 文件名 | codex `core/src/agents_md.rs:1-27,43,45,49,54`、`config/src/config_toml.rs:207-209,336-337` | 项目指令从 root 到 cwd 逐层、不越根、override 优先（T-21） |
+
+### G1.3 必须避开的坑（对标仓自己踩过的）
+
+1. **启动期同步等待索引重建**：codex `STARTUP_BACKFILL_WAIT_TIMEOUT = 30s`（`rollout/src/state_db.rs:31-40,130-193`）与 grok 的 3 次启动网络往返同病 → 我们的索引旁车只允许**后台建 + 首查读旧**，UI 首帧永不等待。
+2. **新机制不设为默认路径**：codex 分页设施齐备但默认 `ThreadHistoryMode::Legacy` 全量解析（`protocol/src/protocol.rs:818-836`、`rollout/src/recorder.rs:1104-1170`）→ 我们的旁车/惰性物化必须**默认生效**，门禁必须有牙。
+3. **主加载路径无 limit**：opencode `session/store.ts:171-172` 全表 `query.all()` + 逐行 decode → 我们的分页/帽必须落在主路径，不允许「设施存在但没调用」。
+4. **per-session/per-view 状态无上限**：codex `side_threads` 无淘汰（`tui/src/app.rs:628-629`）与 grok 1,082 线程同病 → 我们的 TUI/runtime 每视图状态必须显式封顶（opencode 家族帽 `mini/stream-v2.subagent.ts:41-44` 是正例）。
+5. **只上报不判定的性能门**：codex CI 只跑 `just bench-smoke` 无阈值（`.github/workflows/rust-ci.yml:78-79`）、opencode 基准只输出 JSON 无断言 → 我们的 `bench-check` 必须阈值化且与实测分布绑定（T-17）。
+6. **第三方渲染器不可观测**：opencode 帧 diff/预算藏在 `@opentui/core`（`packages/tui/package.json:61-63`）→ 我们的关键路径必须自有源码（已成事实，列为不可回退约束）。
+
+### G1.4 超越机会（三家都没做好的地方 = 我们的机会）
+
+| ID | 机会 | 三家现状 | 我们的目标形态 |
+|---|---|---|---|
+| O-G1 | 大会话 resume 的**端到端 SLO 门禁** | codex 默认全量、opencode 无 limit、grok 483 MB 冷读 1,891 ms 且无增量；三家皆无「首帧/resume ≤ X ms」自动门 | `bench_session_open` 夹具（1k/10k/63k/100k）+ 首帧与 resume 双 SLO，阈值来自实测分布 |
+| O-G2 | **内容寻址消息体 + 引用式 append**（消写放大） | grok 92% 重复写；codex/opencode 无内容寻址（唯一例外 opencode `instruction_blob`） | 事件体 hash 去重 + 引用式追加，写入字节量目标 ≤ 现状 1/3 |
+| O-G3 | **帧成本与历史长度解耦**的显式门禁 | codex 只有隐式 3 屏预算，无「历史长度→∞ 帧成本恒定」断言 | 10k/100k/1M 三档历史下打字帧成本同阶（≤1.5×）门禁 |
+| O-G4 | **运行层崩溃续跑**（in-flight turn/job） | grok/codex/opencode 均只做会话级 ACID，in-flight 语义未契约化 | journal + 幂等重放：崩溃后 `-c` 可续跑未完成回合（§CONTRACT 显式不变量） |
+| O-G5 | 指令 delta 下发 | 仅 opencode 有；codex/grok 每轮整段重发 | 按 hash 增量下发，省 token 与写入 |
+| O-G6 | 并行工具的**可取消 / 半完成结果**契约 | codex 有 `finishes_on_cancellation` 但未成契约（`core/src/tools/parallel.rs:145-148`） | CONTRACT 显式定义：取消后部分结果如何落盘/回滚/上报 |
+| O-G7 | 组提交（AppendBatcher：批量提交 + fsync 合并） | 三家逐条或每事件一事务，无显式组提交常量 | core 新原语，写路径吞吐与耐久折中可测 |
+| O-G8 | 跨进程写者安全 | codex 有写者锁，opencode 靠 SQLite，grok 无 | 写者锁 + 单写者不变量门测 |
+| O-G9 | 诚实性：能力「要么接线要么撤下」 | 三家未见同类问题（它们的 UI 面与实际能力一致） | 未接线能力零 UI 承诺；文档/状态栏与实现逐条对账（T-34/T-60） |
+
+## G2. 事实清单（本轮全部新证，按类分组；全部有行级或实测证据）
+
+### G2.A 构建与验收阻断（P0）
+
+| ID | 问题（证据） | 根因 | 影响 |
+|----|--------------|------|------|
+| G-01 | **缺省 `make code888` 编译失败**：HEAD 快照 + 缺省 core 检出 → `RC=1`，`code888.tui.editor.highlight.pas(132,53) Error: Identifier not found "TEditorEditSpan"`；同一快照 + r37 worktree core → `RC=0`（1,068,902 行、48.2 s、11.8 MB code / 7.9 MB data）。缺省检出 = `~/projects/nextPas/core`，分支 `fix/canvas-docstore-rowfromrle-boolean` @ `2569a31c68`（2026-10-14）；该符号定义在 core `origin/main` `7fdcbc25d2` 的 `core/src/nextpas.core.tui.widget.input_editor.pas:43`（引入提交 `70454bbfcb`，已是 origin/main 祖先）。本地 `main` ref `2552f1aca0` 与 origin/main 分叉（49 领先 / 101 落后）；主工作树 56 个脏文件（其中 `core/src` 1 个） | 缺省 core 检出停靠在旁支 + 能力消费面无前置探针 | 一切 L1/L2/L3 验收无法执行；`build/bin/code888`（11:05）早于 HEAD（11:35）→ 已发布二进制不含 HEAD 能力；「尽快替代 grok」被彻底挡住 |
+| G-02 | `check-core.sh` 是 `report-only` 门：打印 `behind/ahead` 与 `gate=report-only`（**`scripts/check-core.sh:123`**；首轮 118-121,130 覆盖不到该文本），缺能力不报红 → 实测该检出上 `make check-core` 仍 PASS | 门的设计只保「检出存在 + rev 记录可解析」，无能力面校验 | 同类事故会重演；漂移静默累积 |
+| G-03 | **HEAD 全量门证据缺席**：最近一次全量（67 套件 3219/0/6）是 R37 在**另一 core rev**（worktree 检出）上跑的；HEAD 从未在缺省检出上全量验证 | 由 G-01 直接导致 | 「已绿」结论不可迁移到缺省检出；发布与验收缺基线 |
+| G-04 | 构建闭包耦合：`CODE888_SRC_ALL`（`Makefile:37`）被 **148 处**引用为编译前置 → 任一测试都编译全 src；全量编译实测 48.2 s / 1.07 M 行 | 增量构建按「全仓单一闭包」设计，未做 per-target 传递闭包 | 开发环回慢；「单元测试」名不副实；CI 成本高 |
+| G-05 | 协作风险：code888 主树正被外部会话并行修改（7 个未提交文件：`tui.editor.highlight/render/syntax/theme` + 3 个 tui 测试）；core 主工作树 56 脏 + 停靠旁支；core 侧 36 个 worktree | 多会话/多 worktree 并行无写者边界与主树占用约定 | 验收基线漂移；误判「谁改坏了什么」（本轮已按只读取证，未触碰任何非本人文件） |
+
+### G2.B 性能（P0，唯一落后于 grok 的面）
+
+| ID | 问题（证据） | 根因 | 影响 |
+|----|--------------|------|------|
+| G-06 | **会话打开 O(事件数)**：`session state --session cli-analyze`（63,816 事件 / 11,399,969 B）= **1,577.7 / 1,593.2 / 1,627.5 ms**（min/median/max，n=5；`--format json` 1,587.0/1,620.7/1,643.1）；线性标定：0 事件 13.6 ms、12 事件 14.6 ms、63,816 事件 1,663.1 ms ⇒ **≈26 µs/事件**；同文件冷读 72.96 ms、热读 35.2 ms ⇒ 解析+折叠面 ≈22× 原始读。代码链：`LoadSession`（`session.core.pas:2229`）→ `LoadEventsFromDisk`（:1754，`ReadFileLines` 全文件物化 :1814 + 每行 `TryEventFromJSON`）→ `RebuildMessagesFromEvents`（:1880）**再次** `ReadFileLines`（:1962）+ 再次 `TryEventFromJSON`（:2010）+ 每条消息 `TryMessageFromJSON(payload)`（:1900）+ `CloneMessage` → `ApplyLifeFromEvents`（:1696）与 `ApplyBindFromEvents`（:1717）各再全扫 `FEvents` 一遍；最终 `TrimMessagesLocked`（:654）只保留 `SessionMsgCap=2000`（Slack 256） | 读两遍 + 每行解析两遍（信封 + payload）+ 折叠遍历三遍；无偏移索引、无增量、无惰性物化 | 大会话 `-r`/`session state`/`analyze -r` 全部付 1.6 s 级成本；对标 grok 热启 1.1 µs/行，我们慢 25× |
+| G-07 | 查找路径慢：`bench_session_index` `find-100k-ranked` = **1.357 s/op**（100k 夹具）；同 bench `list-100k-paged-50` 700.12 µs、`scan-100k-paged` 39.54 µs | **优化落在未被调用的路径**：`SessionIndexFindRanked` 实际**已实现「先帽后排」**（`session.index.pas:599-604`：N>200 先截 `kFtsRankPresortCap` 再精排，输出 50 帽 `:669`），但**零生产调用者**（全仓仅声明+实现、`tests/session/test_session.lpr:5795+`、`benchmarks/session/bench_session_index.lpr:250/294`）；生产查找走 `session.pas:583` 的 `SessionIndexFind`（`session.pas:538-564/601-604`）且**无独立 bench 与阈值** | 1.357 s 是「候选路径」数值，**生产路径未量化** → 大盘检索是否可用未证实；Y 章「帽未落」的表述与代码现状不符（帽已落，落点不在生产路径） |
+| G-08 | 门限与实测脱钩：`bench_tui` 三闸实测 0 ms（阈值 DELTA_10K ≤50 ms / COMPLETE_2000 ≤30 ms / VIEWPORT_200R ≤16 ms）、`ThemeValidate` 310–311 µs（阈值 2,000）、`Scrollback.viewport-100k` 153.68 µs vs`viewport-10k` 4.23 ms 口径混乱；`GATE-1000` Find p99 门未验证 | 阈值按「防挂死」设定，未按实测分布收紧 | 回归不可探测（本轮 62× 打字优势也无人能自动守住） |
+| G-09 | 加载/首屏交互面缺门禁：TUI 首帧 34.09 ms（fresh）/ 34.26 ms（`-r cli-analyze`，pty 40×120，n=5），RSS ≈21.7 MB —— 首帧已优且**与历史长度解耦**（渲染先行）；但「加载完成时间」「加载期 UI 是否冻结」「加载中大历史的内存峰值」无门禁无从守住 | 只有首帧探针，无加载面 SLO | 一旦有人把加载搬进首帧路径，无人报警（G-06 的 1.6 s 已经在后台跑着） |
+
+### G2.C 可用性能力（替代 grok 的最小集；P0/P1）
+
+| ID | 问题（证据） | 根因 | 影响 |
+|----|--------------|------|------|
+| G-10 | **无系统提示、无项目指令注入**：全仓零 system prompt 拼装（`grep -rn "ASystem\|systemprompt\|SystemText" src/` 零命中；`src/` 无 `BuildSystemPrompt` 类入口）；`AReq.System` 全仓只被**读**（`provider.agentbridge.pas:345` → `:348` 组 `mrSystem` 消息）；`code888` 从不写 `AReq.System`（唯一 `.System :=` 命中是 `tui.render.pas:352` 的样式字段）；项目上下文目录 `.code888/` 只承载 worktrees/patches/artifacts/skills | 上下文装配层从未立项 | 模型不知道「这是什么项目、有哪些约定、该用什么命令」——这是替代 grok 的头号功能缺口（grok/codex/opencode 全都注入 `AGENTS.md`） |
+| G-11 | 混合批工具串行：`ExecuteBatch`（`runtime.turn.pas:1224`）仅在「整批全是 `run_agent`」时扇出（`:1231-1236` 门 → `ExecuteAgentTeam` `:1051`），否则走 `:1240` 起串行循环；`Capabilities.Parallel` 无调度消费者（仅 codec `protocol.codec.pas:80/103` 与 `tools.assemble.pas` 赋值，`ReadCap.Parallel := True` 在 `tools.assemble.pas:205`） | 并发是「能力声明」但没人读，调度器只有 run_agent 特例 | 三个只读工具同批要串行等；对标 codex 读并行/写独占、opencode 全并发 |
+| G-12 | 无模型/强度面：`--model`/`--effort` 零命中（`cli.parse.pas`/`cli.support.pas` 无键）；`/model` 等零命中（`tui.slash.pas:106-127` 仅 18 条）；`SetModel`（`provider.adaptercommon.pas:85/882`）零外部调用者；`tui.composer.model` 键无消费者；`ConfiguredProviderName`（`provider.assemble.pas:323`）仅读 env | 模型选择只在进程环境变量层 | 会话内换模型/调强度做不到——grok 的 `/model` 是日常动作 |
+| G-13 | MCP 用户不可达：`RegisterMcpToolsTo`（`tools.assemble.pas:31/634`）唯一生产调用 `server.agent.pas:1076`，而 `FMcpStore` 恒 nil（`SetMcpStore` `server.agent.pas:427/1000` 零调用者）；`McpRegisterServer`（`tools.mcp.pas:96/225`）零调用者；`OpsMcpTick`（`runtime.ops.pas:166/624`）零调用者；`mcp` 无配置键（`config.pas:269-306`、`cli.support.pas:105-125`）；CLI/TUI 零 `mcp` 面 | wire/store/tick 三件齐备，装配与入口缺席 | 第三方工具生态无法接入 |
+| G-14 | workflows 不可达：引擎默认关（`runtime.workflow.pas:203` `GWorkflowEnabled: Boolean = False`），`SetWorkflowEnabled`（:168/:210）零调用者；CLI/TUI 零 `workflow` 命中；引用仅常量/事件名 | 引擎已落但无装配与入口 | 多步编排能力对用户不可见 |
+| G-15 | rewind/checkpoint 不可达：`FCCheckpointPerPrompt` 默认 False（`runtime.cluster.pas:88`），全文件仅 setter `:1133` 与早退 `:1147`，零 `:= True`、零生产调用者（仅 `runtime.ports.pas:182/183/602/609` 端口转发）；无配置键；CLI/TUI 零 rewind 面；`session.checkpoint.pas` 只被 cluster 内部用 | 同上 | 回滚/回退能力对用户不可见 |
+| G-16 | skills 无用户面：模型可调（`tools.assemble.pas:357`、`tools.skill.pas:41-42/350`）、server RPC 可列（`server.commands.pas:180` `DiscoverSkills`），但补全原语 `TuiPromptSkillCandidates`（`promptlib.pas:69/305`）零调用者；CLI/TUI 零 skill 面 | 发现面已通，呈现面未接线 | 用户不知道有哪些技能、也没法一键用 |
+| G-17 | 崩溃/中断续跑缺位：`src/` 无 `crash/recover/interrupt/journal` 单元；`server.diag.pas` 崩溃转储只审计（`server.daemon.pas:1645` 调用）；`docs/session/CONTRACT.md:387` 明示 sched/workflow journal「只审计不恢复」；现有保证仅 append-only + 批量 Sync（:196）+ torn-tail 自愈（`session.core.pas:1838/2001/1767`）+ `-r/-c` 重开 | 运行层无 journal/replay | 崩溃后 in-flight 回合/任务丢失，用户要手工重来 |
+| G-18 | 设置面板是**假承诺**：`tui.settings.pas:150-168` 的 10 个键**全部零消费者**（`grep -rn "tui.editor.vim\|tui.theme\|tui.animations\|tui.mouse"` 除表本身零命中）；面板是只读帮助行（`tui.session.nodemodal.pas:1569` `SettingsHelpRows`，`:1521+`）；键既不在 CLI schema（`cli.support.pas:105-125`）也不在 env 白名单（`config.pas:269-306`）→ **根本无法落值** | 面板是文档化投影，不是可写配置 | 界面承诺了做不到的事——诚实性缺陷，必须在替代前修掉（要么接线要么撤下） |
+| G-19 | 无 web_search：工具常量表无该工具（常量分布：`tools.base.pas:216` 的 14 个 = ReadFile/ListDir/GitStatus/GitDiff/WriteFile/Exec/run_agent/todo/plan/plan_exit/Grep/Glob/Question/ApplyPatch，另 6 个在 `tools.exec.pas:144`(Terminal)/`tools.lsp.pas:41-42`(Lsp,LspDiagnostics)/`tools.skill.pas:39`(skill)/`tools.fetch.pas:36`(FetchUrl)/`tools.media.pas:34`(image_generate)）；`FetchUrl` 受 allowlist 三道闸（`tools.fetch.pas:48/94/304`，空表即拒） | 从未立项 | 联网检索要靠用户喂 URL；grok 的 `web_search` 是常用能力 |
+| G-20 | 斜杠/CLI 面窄：slash 表恰 18 条（`tui.slash.pas:106-127`：`/resume /new /continue /optimize /cancel /review /breakpoint /jobs /panels /status /todo /plan /mermaid /compact /memo /animations /help /quit`）；对照 codex 63 变体（`tui/src/slash_command.rs:12-87`）；`analyze` 支持一次性 prompt 与 `-r/-c/-s`、`--format plain\|json\|jsonl`、退出码 0–5（`cli.format.pas:309`），但缺 `--model/--effort`、图片输入、结构化事件流、无 headless `agent stdio` 等价（对照 `codex exec`、`opencode run`） | CLI/TUI 面按早期最小集定格 | 脚本化/CI 集成与富交互都受限 |
+
+### G2.D 架构与代码质量（P1/P2，全部来自本轮只读审计，行级证据）
+
+| ID | 问题（证据） | 根因 | 影响 |
+|----|--------------|------|------|
+| G-21 | 模块 allow-list **事实上未被门禁覆盖**：`scripts/check-modules.sh` 的 `layer()`（:57-64）把 `cli*/tui*/server*/promptlib*` 压成同层 4，只判「数字朝内」→ registry 文本级禁止边全部绿灯。实测违规边 6 条：`workspace.permission.pas:313` uses `session.export`（**破坏 registry「无 IO」纯度声明**）、`tui.statusproc.pas:246`、`tui.launch.policy.pas:18`、`tui.session.view.approval.pas:18`、`tui.runtimeport.pas:309`、`tui.udssnap.pas:181-185`（白名单豁免＝TUI 有第二条绕过 runtime 直达 server 的通道） | 分层模型粗化 + 白名单豁免 | 依赖方向失控不可检测；「无 IO」等契约声明与代码不符 |
+| G-22 | 上帝对象与全局态：8 单元 >2,000 行（`server.agent` 4,354 / 5 类型 /129 过程；`server.daemon` 3,378 /12 类型 /167 过程 / **72 个全局变量**；`tui.session` 3,335 / **272 个方法**；`session.core` 2,962；`tui.runtimeport` 2,235；`workspace.worktree` 2,175；`runtime.subagent` 2,120；`tools.exec` 2,014）；`^G[A-Z]` 全局共 **280** 个（daemon 72、`relay.link` 57、`server.agent` 20、`provider.http` 16、`workspace.git` 9） | 历史增量堆叠，无拆分门禁 | 单文件改动触发全仓最大编译单元；无法独立单测；全局态导致偶发耦合 |
+| G-23 | 过度抽象与参数爆炸：50 个 interface 中 **≤1 实现共 39**（38 个恰 1 实现 + 1 个零实现 `IToolGitRepository`；11 个 ≥2）；`runtime.turn.pas` 的 **10 个宿主接口由 `runtime.hosts.pas:229-243` 的 `TRuntimeTurnHost` 单类显式实现**（ITurnHost/IBudgetHost/IApprovalHost/IToolCtxHost/IHookHost/IDrainHost/IContextHost/IRequestHost/IFinishHost/**ITeamHost**——首轮漏列；`IRequestHost` 另有 3 实现，故非「零实现」）；`tui.port.pas` 的 IRunPort/IWorkspacePort/ISnapshotPort **各 1 实现**（`tui.runtimeport.pas:56-57 TRuntimeBridge` + `tui.loop.pas:51-54/266-272` 生产接线，「零实现 port」不成立）；**零生产调用者能力**：`LearnPermRule`/`prdAllow`/`prdDeny`（`workspace.permission.pas:149`）；**33 个过程参数 >10**（Top：`SessionViewApplyMouse` 25 参 `tui.session.view.hover.pas:75/:351`、`SessionViewViewportRender` 20、`SessionViewFrameRender` 17、`ReactorAttachConn` 16、`FileLaneAcquireBudget` 13） | 「为解耦而解耦」+ 上下文靠参数直传 + 单类实现被误记为「零实现」 | 阅读与改动成本高；单类实现接口无第二实现即无收益；参数爆炸易错；未接线能力造成「有引擎无门」的假能力 |
+| G-24 | 重复实现盲区（`check-duplication.sh` 21 规则未覆盖）：路径归一 5 族（`tools.search.pas:129 RelPath`、`tools.flock.pas:235 NormalizePath`、`runtime.hosts.pas:358 ToRel`、`tui.runtimeport.pas:274/313 TuiPathWithinRoot`、`tui.runtimeport.cells.pas:196/775 CellPathWithinRoot`）；JSON 标量 5 处（`server.ide.pas:82`、`tools.mcp.oauth.pas:119`、`tools.patch.pas:86/751`、`tools.question.pas:260/271`）；token 计量 4 处（`runtime.budget.pas:186 WeightedTokens`、`runtime.hosts.pas:891/1023`、`runtime.subagent.pas:1740`）；**`SetLength(..., Length(...)+1)` 三口径实测：严格同变量式 89 处、宽松（+1 任意第 2 参）92 处、任意式 164 处**（O(n²) 追加；验收基数固定为**严格式 89 处**，口径写入规则说明）；编辑器帽值判定 5 处（`editor.doc.pas:47`、`editor.filestate.pas:101`、`editor.highlight.pas:83/95`、`editor.paste.pas:23`） | 规则按文件/函数白名单枚举，未做语义族覆盖 | 修一处漏一处；可抽公共能力（`nextpas.core.path` 等）但需门禁守住 |
+| G-25 | 静默吞异常：`try` 1,077 / `except` 477 / `raise` 207；**真吞（`on E: X do ;`）12 处**（`provider.http.pas:500,538,813,866,880,899,1224,1304`、`provider.adaptercommon.pas:679`、`server.agent.pas:2741,3339`、**`server.agent.pas:3734`**——首轮漏列）；**空 `except end;` 22 处**（`tools.exec.pas:895,910,915,977,986,1058,1077`、`tools.assemble.pas:619,631`、`tools.lsp.pas:763,886,929`、`tools.mcp.oauth.pas:99`、`tools.mcp.store.pas:1361`、`tools.mcp.wire.pas:191,352`、`tui.loop.pas:370,969`、`tui.loop.services.pas:453,461`、**`workspace.worktree.pas:883`、`workspace.worktree.guard.pas:129`**——首轮漏列），其中 `tools.exec.pas:895` 在 `Destroy` 内吞异常且无注释；两类合计 **34 处**待处置 | 早期「失败优先」执行不彻底 | 故障被静默扩大；与「失败优先门测」原则冲突 |
+| G-26 | 「后刀/FOLLOW-UP」未装配 = 实现但不可达：`grep -rn "后刀\|FOLLOW-UP" src/` 实测 **25 行 / 11 个单元**（首轮「43 行 / 24 单元」不可复现）：形如 `FOLLOW-UP(L1-next…)`（`tui.loop.pas:167`）、「装配留后刀」（`tui.session.view.anim.pas:49,53,71`、`tui.terminal.pas:114,117,119,352`、`tui.theme.pas:175`、`tui.session.picker.pas:163`）；`TODO/FIXME/XXX/HACK` 计数 0（符合 AGENTS.md） | 纯逻辑先落、装配点后置但无回收门 | 死代码累积，与「不留半成品」冲突 |
+| G-27 | 公开 API 泄漏编译器内建类型：`TBytes`（`config.pas:197/1149`、`tui.img.pas:65,74,133,185,210,212,560`、`session.migration.pas:88`、`tui.session.view.image.pas:38,77`）、`TDateTime`（`workspace.git.pas:240 CommitDateStr`）；`TStringList` 零命中（已清） | 值类型未在 core 收面 | 公开面与「只暴露 facade 类型」原则不完全一致（RTL `uses` 面本身**零命中**，这是本轮最扎实的一项） |
+| G-28 | 文档漂移与重复：`docs/` 共 **273** 个 `.md`；重复候选（`git-change-migration.md` vs `git-change-remediation.md`；8 个 `tui-*.md` 与 `docs/tui/` 主题重叠；core-* 缺口文件与 `bridge §6.10` 重叠）；`docs/module-registry.md §1` 与代码实测不符（G-21 的 6 条）；`docs/tui/PERFORMANCE.md` 的端到端整机对比仍 `[未验证]` | 一事一主源执行不彻底 + 契约随实现漂移 | 接手者按错文档判断；审计成本上升 |
+| G-29 | 测试形态：69 个 `.lpr` / **120,330 行**（口径：`.lpr` 文件行数；含 `.pas`/`.inc` 为 122,026；首轮 121,481 口径不明）/ **3,231 个 `T.Test`**，但挤在 4 个巨文件（`test_phase1.lpr` 12,772 行/220 断言、`test_session.lpr` 10,714/235、`test_provider.lpr` 10,023/237、`test_tools.lpr` 9,431/381）；缺 `tests/cli/`、`tests/hooks/`、`tests/shared/`（CLI 断言在 `tests/phase1/test_phase1.lpr:12558` 起） | 目录按历史批次而非模块划分 | 「按模块跑门测」的纪律被目录结构拖累；巨文件冲突概率高 |
+
+### G2.E 过程与风险（P1）
+
+| ID | 问题（证据） | 影响 |
+|----|--------------|------|
+| G-30 | 验证缺口：`GATE-1000` Find p99 未验证、三仓远端 CI 未验证、`test_daemon` 在负载下出现 82/2 抖动（历史记录）、全量 `make test` 需 `FULL=1` 且不常跑 | 门禁置信度不足；抖动会被误当回归 |
+| G-31 | worktree/分支债与决策挂起：core 侧 36 个 worktree（含 `landing-r52-core-backfeed-20261018` @ `dd2953b217`、`http-async-detach-20261018` @ `65f07338e1` 等）与多处待决分支；nextPas 主工作树 56 脏 + 停靠旁支（U2）；code888 侧历史待决 worktree | 协作面混乱；缺「谁在用哪个检出」的权威视图 |
+| G-32 | 外部会话正在改主树（G-05 同源）：本轮所有实测都在「主树脏」状态下完成，凡涉及 `src/code888.tui.*` 的判断一律以 **HEAD** 为准 | 结论适用范围必须写明，避免误读为「工作树现状」 |
+| G-33 | **无资源预算门**：grok 侧 1,082 线程 / 71 个 inotify 实例被记为「坑」，但本章未给 code888 设对应阈值——「每会话/每视图 OS 线程数」与「文件监视/监听实例数（inotify/fd）」均无度量与门禁（perf-grok C2#5/#6） | 常驻资源只在 RSS 面有目标（≤32 MB），线程与 fd 无预算 | 多实例/多会话下线程与 fd 膨胀会先于内存暴露，且不可检测 |
+| G-34 | **缺内建剖面开关**：grok 有 `GROK_SPAN_PROFILE_OUT`、opencode 有 SIGPROF/SIGUSR1 信号剖面；本机 `perf_event_paranoid=3`、无 `strace`/`hyperfine` → 除 python 计时与 `/proc` 采样外无阶段级归因手段（perf-grok C3 / ref-compare 维度 F） | 从未立项；度量只靠外部脚本 | 性能回归只看到总量、看不到阶段归属（本轮 G-06 的「读两遍/解析两遍/折叠三遍」是靠读码而非剖面得出） |
+| G-35 | **模型侧读图边界未裁决**：CLI 侧由 T-36 补 `--image`，但「模型在会话中读图（read-image 工具）」既无工具也无「非目标」裁决（verify-gaps R11 修正语） | 能力边界未登记，属 W3「要么接线要么撤下」同类 | 多模态半开：用户可传图但模型不可主动读图；边界不清易被误认为已支持 |
+| G-36 | **探针资产未入库**：本轮实测脚本与产物散落 `/tmp/{tuiperf,head2head,perf-code888,perf-grok}`，`probes/` 仅作目录存在 → 证据不可复现，并违反仓库卫生规则（探针须入库 `probes/`） | 探索期先求快，未落盘 | 第三方无法复跑结论；跨会话接手需重做测量 |
+
+## G3. Wave 编排（按依赖/风险/收益排序，标注并发度与分工）
+
+**编排三机制**（只改分工与顺序，不改任务内容与验收标准）：
+1. **lane 唯一写者**：同一文件同一时刻只有 1 个写者（全量清单见 §G4.0）；共享文件由 lane owner 串行落盘。
+2. **接线合批**：同一单元的多个接线点合批一次落盘——`session.core.pas` **批 1 = T-12 + T-32 钩子 + T-25 键消费点**、**批 2 = T-41 + T-42 + T-44 + T-45（仅该文件的 meta/事件面）+ T-46**；各任务验收标准不变。
+3. **补丁交接**：不持 lane 的任务在同层推进，交付 diff/规格，由 lane owner 落盘。
+
+**排序原则**：① 先解阻断（构建与门禁），并把**编译闭包 T-58 从末波提前到 L2**——它是并发天花板（`CODE888_SRC_ALL` 在 `Makefile:37` 定义、被 148 处引用，源码改动后首个 test 目标＝48.2 s 全仓编译，见 §G2.D G-04）；② 再补「替代 grok 的最小可用集」与唯一性能短板；③ 然后纵深与超越面；④ 架构/文档/测试形态卫生；⑤ 收尾统一验收。
+
+**阶段切分标注**（`T-16a`/`T-42a`/`T-51a`/`T-51b`/`T-54a`/`T-58a`）：这是**同一张任务卡内的阶段切分**，不是新任务；`a` 段＝脚本/骨架/仅 core 侧先行（不触 `src/**`，或只动 core worktree），`b` 段＝落地与接线。验收一律回到原卡（T-16/T-42/T-51/T-54/T-58）的完成标准。
+
+| 层 | 对应波次 | 目标（可验收） | 任务（层内并行） | 硬前置 | 并发度与分工（写者边界 · 串行点） | 完成标准（硬门） |
+|---|---|---|---|---|---|---|
+| **L0 裁决窗口**（不依赖 app 编译） | W0 / W5 | 人裁决期间不空转：脚本+文档面与 core 侧模块先行 | T-02(人) ‖ T-01 ‖ T-04 ‖ T-51a ‖ T-58a ‖ T-42a ‖ T-54a | 无 | **6 写 + 1 人**：T-01=`check-core.sh`+符号清单+bridge §2.4；T-04=`AGENTS.md`+`design-conventions.md`（bridge 消费时序段交 T-01 代笔）；T-51a=`check-modules` v2+allowlist（只报不拦）；T-58a=`dep-closure.sh`（复用 T-51a 的 uses 图，禁第二套）；T-42a/T-54a=core worktree（**core landing 队列 X5**，受 T-02 未决阻塞）。串行点 **X5/X7**。**本层不写 `src/**`** | T-01 负向红 + 正向绿；T-51a 现状绿 + 负向红；T-58a 产出 per-target 源清单；core 两模块 core 侧单测绿（app 接线待后层） |
+| **L1 基线 + 会话主链开工** | W0 / W1 / W5 | 缺省构建绿 + 全量基线 + S1 达成 | T-03 ‖ T-11 ‖ T-61 ‖ T-60 ‖ T-16a | T-03←T-01,T-02；T-11←T-02；T-61←T-04；T-60←T-02 | **5 路**：T-03 独占重型动作（**X3 全量门**）；T-11 持 `session.core.pas`（**SESSION lane #1**，编辑先行、门测排 T-03 之后）；T-61=`scripts/worktrees.sh`；T-60=`docs/**`+`README.md`（不动 bridge/conventions/registry 主源）；T-16a=`benchmarks/session` 骨架 + **现状基线数值**（不登记阈值） | `make code888` rc=0；全量三数落盘 + `make core-record`；T-11 等价门测绿 + **S1 ≤250 ms**；`worktrees.sh` 只读可解析 |
+| **L2 构建基建 + P0 可用集** | W1 / W2 / W5 | 编译闭包 per-target 生效（解除并发天花板）；替代能力开工 | T-58 ‖ T-13 ‖ T-14 ‖ T-22 ‖ T-23 ‖ T-24 ‖ T-25 | T-58←T-03；T-13←T-11；T-14←T-03；其余←T-02 | **7 路互不重叠**：T-58 **先落盘**，独占 `Makefile`/`build-inc.sh`/`dep-closure.sh`/`compile-pas.sh`；T-13 续 SESSION lane；T-14=`tui.runtimeport.pas`+`probes/`+`bench-check.sh` 条目+`docs/tui/PERFORMANCE.md`；T-22=`runtime.turn.pas`(+filelane)+`tests/runtime/**`；T-23=`provider.adaptercommon/assemble`+`cli.parse/analyze`+`tui.composer`；T-24=`tools.mcp*`+`runtime.ops`+`server.agent`+`tools.assemble`；**T-25＝配置键单源**（`config.pas`+`cli.support.pas` 一次落 T-21/23/24/31/32/33/34/35/43 全部新键）。串行点 **X1/X7** | 单模块测试构建 <10 s 且全量仍绿；**S2 ≤100 ms**；首帧/加载四指标三档落盘；键位「缺省＝现状行为」逐条断言 |
+| **L3 可用集收敛 + 索引定稿 + 门限重标定** | W2 / W1 / W3 | 注入生效；旁车索引定稿；阈值有牙 | T-12 ‖ T-21 ‖ T-31 ‖ T-34 ‖ T-35 ‖ T-17 | T-12←T-11；T-21←T-23,T-25；T-17←T-16a,T-11；T-31/T-34/T-35←T-25 | **6 路**：T-12=`session.replayindex.pas`+**SESSION 接线批 1**（含 T-32 rollback 钩子与 T-25 键消费一次落盘）；T-21=`context.prompt.pas`+`reqmapping`→`agentbridge`+`cli.analyze`+`server.agent`；T-31=`runtime.workflow/cluster`（CLI/SLASH 入口交 lane）；T-34=`tui.settings/nodemodal`+`docs/tui/*`；T-35=`tools.*`+`docs/tools/CONTRACT.md`（T-33 交补丁）；T-17 独占机器重标定（**X4 基准独占**） | 四例注入门测 + 三入口一致；旁车五路径门测 + **S3 ≤20 ms**；workflow 关＝零差异/开＝可跑；10/10 键有去向；阈值表 + 逐条负向红证 |
+| **L4 运行面 + 协作卫生** | W3 / W1 / W5 | 索引收敛、journal/续跑、违规边清零 | T-15 ‖ T-32 ‖ T-45 ‖ T-51b ‖ T-56 | T-15←T-12；T-45←T-21；T-51b←T-51a；T-32←T-31 | **5 路**：T-15=`session.index.pas`/`session.pas`+`bench_session_index`（`tests/session` 单写者）；T-32=`runtime.cluster`+`session.checkpoint`+`runtime.journal.pas`+`queue/jobs`（`session.core` 钩子已在批 1 落）；T-45=版本账本+`provider.reqmapping`（`session.core` meta 面并入 **批 2**）；T-51b=6 条违规边+registry+design-conventions；T-56=`tui.loop.pas` 等 24 单元（**`tui.theme.pas` 先与外部会话避让**）。串行点 **X1/X7** | find-100k ≤50 ms（`GATE-1000`）+ 召回等价；kill -9 后 `-c` 列出未完成 turn + 幂等；未变更零增量；allow-list 硬门绿 + 6 条清零/登记 |
+| **L5 超越面接线 + CLI 面** | W4 / W3 / W5 | blob/batcher/锁/读取起点一次接线；CLI/headless 补齐 | SESSION **批 2**（T-41+T-42+T-44+T-46 接线） ‖ T-33 ‖ T-36 ‖ T-43 ‖ T-52 | T-41←T-12；T-36←T-21,T-23；T-43←T-17；T-52←T-02 | **5 路**：批 2 由 SESSION lane owner 串行落盘（4 个任务的接线点一次改 `session.core.pas`，验收各自独立）；T-33=`promptlib.pas`/`server.commands.pas`/补全面；T-36=`cli.parse/format/analyze/sessionops`+`tests/cli/**` 自建；T-43=`tui.render/dirty`+`benchmarks/tui`（**`tui.render.pas` 先与外部会话避让**）；T-52=`server.daemon`/`relay.link`/`agent`/`provider.http`/`workspace.git`。串行点 **X1/X4/X7** | 重复内容零增量 + 写字节 ≤1/3（先量化门）+ 导出可移植；吞吐 ≥3× + 零丢失；双进程锁门测；`--model`/`--events`/`agent stdio` 冒烟绿；解耦门 10k/100k/1M ≤1.5× |
+| **L6 收口（运行面 + 类型面 + 重复族首排）** | W5 | 参数包、静默吞、公开类型、重复族第一批 | T-53 ‖ T-55 ‖ T-57 ‖ T-54-路径族 | T-53←T-52,T-22；T-55←T-24,T-23,T-52；T-57←T-25；T-54←T-02 | **4 路**：T-53=`runtime.turn/hosts`+`tui.port`+`view.*`+`server.daemon`（与 T-22/T-52 已错开）；T-55=静默吞处置+门禁（范围含 `server.agent.pas:3734` 与 `workspace.worktree[.guard].pas` 两处）；T-57=公开类型收敛（`config.pas` 排在 T-25 之后）；T-54-路径族=`tools.search`/`tools.flock`/`tui.runtimeport` cells（`runtime.hosts` 行交 T-53 lane、`tools.flock` 行交批 2）。串行点 **X1/X7** | Top-5 参数包完成 + 零实现接口清零（口径按实测：单类实现 10 个宿主接口各 1 实现）；静默吞逐处有处置 + 负向红；扫描零命中；路径归一单源 + 规则 |
+| **L7 测试形态（重 lane）** | W5 | 目录补齐 + 断言守恒 + 剩余重复族 | T-59 ‖ T-54-剩余族 | T-59←T-58,T-36；T-54←T-02 | **2 路**：T-59 **独占 `tests/**` + `Makefile`**（L3–L6 的 tests 写者均已停）；T-54 剩余族（JSON/token/`SetLength+1`/编辑器帽）与 `tests/**` 不重叠。串行点 **X1/X6** | `tests/cli|hooks|shared` 补齐 + 断言计数守恒（`tests/phase1/test_phase1.lpr` 冻结→迁移）+ 新 target 独立绿；五族单源 + 5 条规则 + 负向红 + `SetLength+1`（实测 89 严格式）清零 |
+| **L8 收尾验收** | W6 | 全链验收 | T-70 | 全部 | 串行 1 条 + 并行取证；**X3 全量独占**（`FULL=1` 全量 + `FULL=1 bench-check` + `smoke-tui` + 对标测量）；**X5 core landing 收尾** | **§G9** A0–A9 全项通过并落盘证据（T-70 卡见 §G4.W6） |
+
+> **关键路径**：L0（T-02 用户裁决）→ L0.T-01/L1.T-03 → L1.T-11 → L2（T-58 先落盘 + T-13/T-23）→ L3（T-21/T-12 批 1）→ L5（批 2）→ L8。这是「尽快可用」的最短链；L0/L1 中不与关键路径共享文件的项（T-04/T-51a/T-58a/T-42a/T-54a/T-61/T-60）**即刻并行启动**，不必等前一层收尾。
+> **原波次与分层的关系**：§G4 的任务卡仍按 W0–W5 分组（保持问题域可读），**执行顺序以本表 L0–L8 为准**；W6 无「执行波」含义，它是 L8 的验收动作（T-70）。
+> **编排纪律裁决**（对 `AGENTS.md` #4「一次主攻一个模块」）：本章的并发是「lane 唯一写者 + 同层不同文件」的分工，落盘串行、单模块门测绿后再进下一模块，不是「同时在多模块摊半成品」；若与该条严格读法冲突，以章头裁决为准并由 T-04 落成文。
+
+**并发上限**（对齐 §G9 A0–A9 与 X1–X7）
+
+| 资源 | 上限 | 依据（实测/源码） |
+|---|---|---|
+| 写任务（改 `src/**`） | ≤6 并发；同一文件同时 ≤1 写者 | 一域一代理；§G4.0 lane；`src` 改动触发指纹失效 → 编译排队 |
+| 读任务（审计/取证/检索） | ≤8 并发 | 无写冲突，仅 CPU/IO 竞争 |
+| 编译 | **全局 1** | `scripts/compile-pas.sh:26` `flock` 独占 `build/.build.lock`（`Makefile:60/72/126` 每目标 touch） |
+| 全量门 / 基准 / 冒烟 | 全局 1，且与非全量编译互斥 | `scripts/full-guard.sh` 要求 `FULL=1`；测量可比性 |
+| 门测二进制执行 | ≤4 并发，同套件不并行 | G-30 记录 `test_daemon` 负载下 82/2 抖动（flake 源）；`test-parallel` 的 `JOBS` **名义无效**（`Makefile:424–429` 无消费者） |
+| core 侧 | 1 写 worktree + 1 landing | `AGENTS.md` #7；landing 要求 core main 干净（现 56 脏 → 受 T-02 阻塞） |
+| 人在环 | T-02 裁决单点，越早越好 | 它是所有编译型任务的开工门 |
+
+**串行点清单**（命名用 `X` 前缀，**避免与 §G6.1 的会话打开 SLO 代号 S1/S2/S3 混淆**）
+- **X1 编译串行点**：`build/.build.lock` 独占（`compile-pas.sh:26`；`Makefile:60,72,126`）。同层多代理的编译必须排队；同层至多 1 个「重编译动作」在飞（其余命中指纹 SKIP 快径）。
+- **X2 全闭包放大**：`CODE888_SRC_ALL`（`Makefile:37`，148 处引用）→ T-58 落地前，源码改动后的第一个 test 目标＝48.2 s 全仓编译。**这是并发上限的真实成因**，故 T-58 提前到 L2。
+- **X3 全量门独占**：`FULL=1 make test`／`FULL=1 make bench-check`／`smoke-tui`／`stress-*` 不可并行多次；T-03、T-70 独占。
+- **X4 基准独占**：T-16/T-17/T-43 的测量轮禁止并行编译、并行 bench（**只允许单条重编译动作在飞**）。
+- **X5 core landing 队列**：core worktree 构建与合入 main 串行；core main 必须干净（当前受 T-02 未决阻塞）；T-42/T-54（core 侧）/T-44（若需扩展锁原语）/T-57（若 core 补类型）共用该队列。
+- **X6 门测执行**：同套件不并行；跨套件 ≤4（flake 风险）。
+- **X7 文件 lane（单写者）**：`session.core.pas`、`tests/session/test_session.lpr`、`scripts/bench-check.sh`、`Makefile`、`config.pas`+`cli.support.pas`、`cli.parse.pas`+`tui.slash.pas`、`tools.assemble.pas`、`server.agent.pas`、`docs/nextpas-core-bridge.md`、`AGENTS.md`（完整清单与顺序见 §G4.0）。
+
+**轮次与收益**（以「可派发的并行层」计，不引入小时数估算）
+
+| 口径 | 层/轮次 | 说明 |
+|---|---|---|
+| 完全串行 | 39 | 38 张任务卡 + T-70 |
+| 原编排（W0–W6 波次屏障） | 13 | W0 2 + W1 3 + W2 2 + W3 1 + W4 2 + W5 2 + W6 1 |
+| **本编排（L0–L8）** | **9** | 并发度 4.3×（39/9），相对原编排 −31% |
+
+**Top-3 收益（本层编排相对原波的实质改进）**
+1. **T-58 从末波提前到 L2**：解除 148 处 `CODE888_SRC_ALL` 全仓重编（48.2 s/次）对并行度的封顶；目标单模块测试构建 <10 s（≥5×），是其余所有并行的乘数。
+2. **`session.core.pas` 由 ≥10 写者收为「SESSION lane 唯一写者 + 2 次接线合批」**：串行落盘次数 7 → 4（T-11、T-13、批 1、批 2），且 T-23/T-32/T-45 退出关键链（它们的 `session.core` 改动作为补丁交给 lane owner 合批）。
+3. **T-02 未决期不空转**：L0 把脚本/文档面与 core 侧模块（T-01/T-04/T-51a/T-58a/T-42a/T-54a）与人的裁决并行，裁决落地后 L1 立即开 L1 三条线。
+
+## G4. 整改任务卡（问题 → 根因 → 目标形态 → 方案 → 范围 → API/架构 → 顺序 → 依赖 → 验证 → 性能 → 兼容 → 完成标准）
+
+### G4.0 文件占用表（并行写者互斥，避免同文件双写）
+
+> 规则：**同一文件同一时刻只有 1 个写者**；`→` 表示按序（前者落盘并绿后才允许后者改）。不持 lane 的任务在同层推进并交付 diff，由 lane owner 落盘（§G3 编排三机制）。
+> 本表是 §G3 L0–L8 的**执行约束**：任何「同层并行」的声称都必须在此表内成立，否则降级为按序。
+
+**src/**（按模块域）
+
+| 文件/目录 | 写者口径（lane 唯一写者，按序） | 备注 |
+|---|---|---|
+| `src/code888.session.core.pas` | SESSION lane：T-11 → T-13 → **批 1** → **批 2** | 原表只列 T-11/T-13/T-41/T-46；实测另有 T-12/T-15/T-23/T-32/T-44/T-45 触及（≥10 写者）→ 收为「lane owner + 2 次接线合批」，T-15/T-23/T-45 的非批改动以补丁交 lane owner（T-32 卡自引 §G4.0 现成立） |
+| `src/code888.session.pas` | T-15 | 生产查找路径（`SessionIndexFind`，`session.pas:583`）落此处 |
+| `src/code888.session.index.pas` | T-15 | T-41 只读（列表不涉内容） |
+| `src/code888.session.replayindex.pas`（新建） | T-12 | 新单元登记交 T-51b |
+| `src/code888.session.blobstore.pas`（新建） | T-41 | 新单元登记交 T-51b |
+| `src/code888.session.export.pas` | T-41 → T-46 | 导出展开引用 |
+| `src/code888.session.checkpoint.pas` | T-32 → T-46 | — |
+| `src/code888.session.cursor.pas` | 无写者（只读） | T-12 声明关系、T-44 复用锁语义，均不改该单元 |
+| `src/code888.tui.runtimeport.pas` | T-14 → T-21 → T-51 → T-54 | 原表登记不全（缺 T-51/T-54） |
+| `src/code888.tui.render.pas` / `tui.dirty.pas` | T-43 | **外部会话正在改 `tui.render.pas` → 开工前置避让** |
+| `src/code888.tui.loop.pas` | T-55 → T-56 | — |
+| `src/code888.tui.slash.pas` | T-23 → T-24 → T-31 → T-32 → T-33 | 5 写者，原表未登记 |
+| `src/code888.tui.composer*.pas` | T-23 | 含 `tui.composer.model` 孤儿键处置 |
+| `src/code888.tui.settings.pas` / `tui.session.nodemodal.pas` | T-34 | — |
+| `src/code888.tui.port.pas` / `src/code888.tui.view.*.pas` | T-53 | 口径按实测：`TRuntimeBridge`/`tui.loop` 已各 1 实现，非「零实现」 |
+| `src/code888.tui.theme.pas` / `tui.editor.*` / `tui.syntax.pas` | **外部会话占用 → 避让**（T-43/T-54 若需改动，排在外部会话落盘之后并重跑写者清单） | — |
+| `src/code888.provider.assemble.pas` | T-23 → T-21 | — |
+| `src/code888.provider.adaptercommon.pas` | T-23 → T-55 | 原表未登记 T-55 |
+| `src/code888.provider.reqmapping.pas` | T-21 → T-45 | 原表缺 T-45 |
+| `src/code888.provider.agentbridge.pas` | T-21 | — |
+| `src/code888.provider.http.pas` | T-52 → T-55 | 原表未登记 |
+| `src/code888.context.prompt.pas`（新建） | T-21 → T-45 | 新单元登记交 T-51b |
+| `src/code888.config.pas` + `src/code888.cli.support.pas` | **T-25 唯一写者（键单源）** → T-57（公开类型面） | 原表写「T-23 → T-21」与实测 6 写者冲突；收为「键由 T-25 一次落、其余只交规格」；T-34/T-35/T-24/T-21/T-23 不再各自改键 |
+| `src/code888.cli.parse.pas` | T-23 → T-24 → T-31 → T-32 → T-36 | 5 写者，原表未登记 |
+| `src/code888.cli.format.pas` | T-31 → T-36 | — |
+| `src/code888.cli.analyze.pas` | T-21 → T-23 → T-36 | — |
+| `src/code888.cli.sessionops.pas` | T-36 | — |
+| `src/code888.runtime.turn.pas` (+`runtime.turn.filelane.pas`) | T-22 → T-53 | 原表缺 T-53 |
+| `src/code888.runtime.workflow.pas` | T-31 | — |
+| `src/code888.runtime.cluster.pas` | T-31 → T-32 | 原表「T-31 / T-32」未给序，此处明写 |
+| `src/code888.runtime.journal.pas`（新建） | T-32 | 新单元登记交 T-51b |
+| `src/code888.runtime.queue.pas` / `runtime.jobs.pas` | T-32 | — |
+| `src/code888.runtime.ops.pas` | T-24 | — |
+| `src/code888.runtime.hosts.pas` | T-53 → T-54 | 原表未登记 |
+| `src/code888.tools.assemble.pas` | T-24 → T-22 → T-35 → T-55 | 4 写者，原表无此行 |
+| `src/code888.tools.mcp*.pas` | T-24 → T-54 → T-55 | 原表缺 T-54/T-55 |
+| `src/code888.tools.search.pas` / `tools.flock.pas` | T-54 | `tools.flock` 由笔者只读核对（不跨界复用） |
+| `src/code888.tools.*`（T-33 面） | T-33 → T-35 | — |
+| `src/code888.promptlib.pas` | T-33 | — |
+| `src/code888.server.agent.pas` | T-24 → T-21 → T-52 → T-55 | 原表按 T-24 独占登记，与实测 4 写者不符 |
+| `src/code888.server.daemon.pas` | T-52 → T-44 → T-53 | 原表未登记 |
+| `src/code888.server.relay.link.pas` | T-52 | — |
+| `src/code888.server.commands.pas` | T-33 | — |
+| `src/code888.workspace.git.pas` | T-52 → T-57 | — |
+| `src/code888.workspace.permission.pas` | T-51 | 去 IO 化（注入写入器） |
+| `src/code888.workspace.worktree.pas` / `workspace.worktree.guard.pas` | T-55 | 静默吞补漏（与 `server.agent.pas:3734` 同批） |
+
+**接线合批**（SESSION lane owner 一次落盘；各任务验收仍按各自卡）
+
+| 批次 | 合批内容（均改 `session.core.pas`） | 前置 | 说明 |
+|---|---|---|---|
+| **批 1** | T-12（旁车索引读取接线 + 回退）+ T-32（rollback 钩子）+ T-25（`session.checkpoint_per_prompt` 等键消费点） | T-11、T-13 落盘 | 三处改动互不重叠；由 lane owner 一次改、一次编译（X1），避免 3 次串行落盘 |
+| **批 2** | T-41（blob 引用读写）+ T-42（`EventSyncBatch` 内部切 batcher，签名不变）+ T-44（跨进程写者锁获取/释放）+ T-45（仅该文件的 meta/事件面）+ T-46（compaction 起读边界） | 批 1、T-12 | 5 处改动一次落盘；T-42 的 **core 侧模块**走 X5 队列（不在此批） |
+
+**脚本 / 构建 / 基准 / 探针**
+
+| 文件/目录 | 写者口径（按序） | 备注 |
+|---|---|---|
+| `scripts/check-core.sh` + `scripts/core-required-symbols.txt`（新建） | T-01 → T-02 | W0 自身 A/B 车道曾同写该脚本，此处定序 |
+| `scripts/check-modules.sh` + `scripts/module-allowlist*.txt`（新建） | T-51（a 只报 → b 转硬门） | registry 作人读对照，不作解析源 |
+| `scripts/dep-closure.sh`（新建）+ `scripts/build-inc.sh` + `scripts/compile-pas.sh` | T-58 | 复用 T-51a 的 uses 图，禁第二套 |
+| `scripts/bench-check.sh` | T-14 → T-16 → **T-17（唯一登记者/重标定）** | T-43 只交条目规格给 T-17；原 4 写者收为单写者 |
+| `scripts/check-duplication.sh` | T-54 | 5 条规则 |
+| `scripts/check-public-api.sh`（新建）+ 规则表 | T-57 | 负向红证 |
+| `scripts/worktrees.sh`（新建） | T-61 | 只读；输出写者清单 |
+| `scripts/full-guard.sh` | T-17 | 如需新增门类 |
+| `Makefile` | **T-58 主写**；按序例外 4 处：T-02（`NEXTPAS_CORE` 缺省行）→ T-16（`bench-session-open`）→ T-59（测试目标）→ T-51/T-61（`check-modules` 硬门开关、`make worktrees`），**全部并入 T-58 的闭包改造实现** | 原表「T-58 独占；W0–W4 不改」与实测直接矛盾（T-02/T-16/T-59 都要改）→ 改为「主写者 + 4 处按序例外」 |
+| `benchmarks/session/**` | T-16（目录主写，推出夹具骨架 `T-16a`）→ T-12 → T-15 → T-41 | 按序追加用例；T-16 独占夹具生成器 |
+| `benchmarks/tui/**` | T-43 | 阈值文本归 T-17 |
+| `probes/**` | T-14 | pty 探针资产（既有目录） |
+
+**文档 / 测试 / 仓库根**
+
+| 文件/目录 | 写者口径（按序） | 备注 |
+|---|---|---|
+| `docs/session/CONTRACT.md` | T-11 → T-12 → T-13 → T-32 → T-41 → T-44 → T-46 | 原表未登记 |
+| `docs/runtime/CONTRACT.md` | T-22 → T-31 → T-32 | — |
+| `docs/tools/CONTRACT.md` | T-24 → T-33 → T-35 | — |
+| `docs/provider/CONTRACT.md` | T-21 → T-45 | — |
+| `docs/tui/CONTRACT.md` | T-34（**外部会话占用 → 避让**） | — |
+| `docs/tui/PERFORMANCE.md` | T-14 → T-17 | — |
+| `docs/nextpas-core-bridge.md` | T-01 → T-02 → T-04 → T-42 → T-54 | 5 写者收为按序 |
+| `AGENTS.md` | T-04（主写）→ T-01（消费时序段代笔）→ T-61（写者边界段） | — |
+| `docs/design-conventions.md` | T-04 → T-51 → T-61 | — |
+| `docs/module-registry.md` | T-51（登记）→ T-60（形态） | — |
+| `docs/plans/ROADMAP.md` | T-60（主写）→ T-02（§0）→ T-70（收尾状态） | — |
+| `docs/user-guide.md` | T-25（键表）→ T-23 → T-24 → T-35 → T-36 | — |
+| `CHANGELOG.md` | 波次内由该波 lane owner 追加；T-57/T-58/T-60 为收尾主写 | — |
+| `README.md` | T-60 | — |
+| `docs/plans/*-draft.md`（6 份） | T-60（合并回主源或删除，见 G-28） | 文档卫生 |
+| `tests/session/test_session.lpr` | SESSION lane：T-11 → T-12 → T-13 → **批 1 追加腿** → **批 2 追加腿**；T-15 排其后（L4） | 原表全未登记；8 写者收为「同 lane 按序 + 批内一次落」 |
+| `tests/runtime/**`（`test_steer.lpr` 等） | T-22 → T-31 → T-32 → T-53 | 该目录无 `test_runtime.lpr`，`test-runtime` 是聚合目标 |
+| `tests/tools/**` | T-22 → T-24 → T-35 → T-54 | — |
+| `tests/provider/**` | T-21 → T-23 → T-45 | — |
+| `tests/tui/**` | T-23 → T-33 → T-34 → T-43 | `test_editor|syntax|tui_theme.lpr` 外部会话占用 → 避让 |
+| `tests/config/**` | T-25 → T-23 | — |
+| `tests/server/**` | T-24 → T-52 | — |
+| `tests/cli/**`（新建） | T-36（自建）→ T-59（形态统一） | — |
+| `tests/phase1/test_phase1.lpr` | **冻结**：T-36 只读；T-59 在 L7 拆分迁移 | 原 T-36/T-59 争用由此裁定 |
+| `tests/**`（其余：config/fixtures/promptlib/protocol/provider/review/runtime/server/session/tools/tui/version/workspace） | T-59 独占（L7 形态统一）；T-51 只读（违规边核对） | L3–L6 的 tests 写者均已停 |
+| 仓库根 `ppas.sh` / `progress.md` | T-60（`ppas.sh`：删除或入 `.gitignore`；`progress.md`：轮次摘要化 + 超长明细移 `logs/`） | 见 §G2.D G-28 卫生项 |
+| `make docs-check`（内联目标，无独立脚本） | T-59 → T-60 | — |
+
+**外部会话避让清单**（开工前置：跑 T-61 的写者清单 + `git status --porcelain`，落在下列文件上的改动先换序或等对方落盘）
+`docs/tui/CONTRACT.md`、`src/code888.tui.editor.filestate.pas`、`src/code888.tui.editor.highlight.pas`、`src/code888.tui.render.pas`、`src/code888.tui.syntax.pas`、`src/code888.tui.theme.pas`、`tests/tui/test_editor.lpr`、`tests/tui/test_syntax.lpr`、`tests/tui/test_tui_theme.lpr`。
+**禁把他人未提交改动当基线**；验收结论若基于脏树必须标注「基于 HEAD（工作树含他人并发改动）」。
+
+**core 侧（`AGENTS.md` #7）**
+core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**）。属本编排的 core 侧工作＝T-42a（`AppendBatcher`）、T-54a（重复族下沉）、T-44 的锁原语扩展（若需）、T-57 的值类型（若需）；四者共用队列且**串行**，landing 前 core main 必须干净（受 T-02 裁决阻塞）。
+
+### W0 止血
+
+#### T-01 core 能力探针门（G-02）
+- **问题**：`check-core.sh` 只报不拦（`gate=report-only`），缺能力静默通过，导致缺省构建红而门禁全绿。
+- **根因**：门的三分工只覆盖「检出存在性 / rev 记录可解析 / 检出事实打印」，没有「本仓实际消费的 core 符号是否齐备」这一层。
+- **目标形态**：`check-core` 成为能力门——任何被本仓消费的 core 能力缺失即**红**，并打印「缺什么符号 + 需要哪个 rev + 怎么修」。
+- **整改方案**：新增 `scripts/core-required-symbols.txt`（每行 `符号名<TAB>期望最小 rev（**advisory，仅注释**：本清单只校验符号存在性，禁写成 rev 比较条件）<TAB>说明`）；`scripts/check-core.sh` 增第 4 步：对解析出的 `NEXTPAS_CORE` **限定 `$NEXTPAS_CORE/src` 子树**用 `git grep -F`（无 git 元数据时退化为 `grep -rF` 源树扫描）逐条核验符号存在性，缺任一 → `bad()`；同时把 `build/core-head.txt` 增补 `required_symbols_checked=N` 证据行。
+- **涉及范围**：`scripts/check-core.sh`、`scripts/core-required-symbols.txt`（新）、`docs/nextpas-core-bridge.md` §2.4（口径一句）。
+- **API/架构调整**：无运行时 API 变更；门禁语义由「报告」升级为「能力报告 + 能力硬门」。
+- **实现顺序**：写入符号清单（首批 `TEditorEditSpan` 等本轮实测缺口）→ 实现第 4 步 → 负向验证。
+- **前置依赖**：无（不碰他人工作树，可立即执行）。
+- **测试与验证**：负向=在探针清单里放一个必然不存在的符号 → `make check-core` 必红（记录 rc 与报错文本）；正向=清单按实际消费面收敛后 → `PASS`；`make check-core-negatives` 仍绿。
+- **性能要求**：单次 `check-core` 增时 ≤200 ms（实测口径：限定 `$NEXTPAS_CORE/src` 的 `git grep -F` = 0.031 s；不限定子树的全域扫描 = 0.519 s，故必须限定）；仍满足「日常子集不 routinized 全量」的纪律。
+- **兼容性/迁移影响**：不锁 rev（`NEXTPAS_CORE.rev` 语义不变，仍只作记录）；仅在「能力缺失」时红，正常的「checkout ≠ recorded rev」仍只报 note。
+- **完成标准**：正向绿 + 负向红双证据落盘，且 README/`AGENTS.md` 开工段落指向该门。
+
+#### T-02 core 检出对齐（G-01）— **需用户裁决**
+- **问题**：缺省 `NEXTPAS_CORE`（`~/projects/nextPas/core`）停靠在旁支 `2569a31c68`（2026-10-14），该检出**不含** `TEditorEditSpan`，故 `make code888` 失败；同一 HEAD 用 `origin/main`（`7fdcbc25d2`）检出则 `RC=0`。
+- **根因**：code888 的开发口径是「直接消费最新 core main」，但缺省解析指向的**物理检出**由多人/多会话共用，其 HEAD 被停靠在旁支（56 个脏文件，`core/src` 1 个），「main 口径」与「磁盘现状」脱钩。
+- **目标形态**：缺省解析路径上的 core 检出**始终是可构建的 main 血缘**；任何停靠旁支/脏 src 的检出都要么被显式覆盖，要么在门禁里被点名为不可用。
+- **整改方案**（两案，需用户裁决，Plan 不预设）：
+  - **案 A（对齐现状）**：把 `~/projects/nextPas` 主工作树切到 `origin/main`（先处置 56 脏文件与停靠分支 `fix/canvas-docstore-rowfromrle-boolean`）。优点：零脚本改动、贴合既有口径；风险：动他人工作树，56 脏需先落盘/Stash/迁移。**实测补充**：该检出是**共享超级仓**检出（同时承载工具链内容），56 脏文件中 1 个在 `core/src`；切走等于改掉旁支停靠状态，须先由用户确认该分支归属；切后多为 detached，`check-core` 的 `core_branch` 打印需允许 detached；`origin/main` 与当前分支的 `core/src` 树布局同形（3,390 文件），故不会造成布局改写。
+  - **案 B（另立 main 检出）**：约定一个专用 main 检出，**源码路径必须是 `<专用检出>/core`**（例：`~/projects/nextPas-main/core`；`Makefile` 取 `$(NEXTPAS_CORE)/src`，写 `~/projects/nextPas-main` 会被读成仓根）并在 `Makefile` 的 `NEXTPAS_CORE` 缺省解析里优先它（顺序：显式 `NEXTPAS_CORE` → 专用检出（存在 `<cand>/core/src` **且** `git -C <cand> merge-base --is-ancestor origin/main HEAD` 成立）→ sibling `../nextPas/core` → `$HOME/projects/nextPas/core`），同时 `check-core` 打印实际使用的检出并校验其能力。优点：不动他人工作树，判据可脚本化；风险：多一处检出需同步（可加「检出过期」提示），且 core 侧已有 36+ worktree（T-61 治理面）。**临时解红**：先用现成 worktree `.worktrees/code888-r37-diffmd-hl`（@`7fdcbc25d2`、dirty 0）作为 `NEXTPAS_CORE` 覆盖值即可让缺省构建链路立刻可验证，长期方案再由用户定案。
+- **涉及范围**：`Makefile`（仅案 B；`NEXTPAS_CORE` 缺省行——按 §G4.0 属 T-02 的**按序例外**，改动并入 T-58 的闭包改造）、`scripts/check-core.sh`（两案都必须打印「实际检出 + 能力状态 + 血缘判据结果」）、`docs/nextpas-core-bridge.md` §2.4、`docs/plans/ROADMAP.md` §0。
+- **API/架构调整**：无源码 API 变更；构建环境口径变更（文档 + 脚本）。
+- **实现顺序**：用户裁决 → 执行（对齐或立检出）→ `make check-core` + `make code888` 双绿取证。
+- **前置依赖**：用户确认（涉及他人工作树与 56 个未提交改动，按危险操作纪律必须先问）。
+- **测试与验证**：`make code888` RC=0 + `build/bin/code888 --version` 可执行；`make check-core` PASS 且 `build/core-head.txt` 显示分支血缘 main、能力探针通过；新二进制 mtime 晚于 HEAD 提交时间。
+- **性能要求**：无（构建可用性）。
+- **兼容性/迁移影响**：他人工作树不受破坏（案 A 需脏文件先落盘）；案 B 需在 onboarding 文档写明「专用检出」的角色与更新方式。
+- **完成标准**：缺省命令（不带任何环境变量）从干净 shell 可编译出可运行二进制，零警告级错误。
+
+#### T-03 全量门基线重建（G-03）
+- **问题**：最近一次全量（67 套件 3219/0/6）是在**另一 core rev（worktree 检出）**上跑的；HEAD 在缺省检出上从未全量验证。
+- **根因**：由 G-01 直接导致（构建红 → 无法跑全量）。
+- **目标形态**：HEAD + 缺省检出组合下有一份可复现的全量门证据，作为后续所有波次的回归基线。
+- **整改方案**：T-02 落地后执行 `FULL=1 make test`（聚合）+ `FULL=1 make bench-check`（阈值零改；裸 `make bench-check` 会被 `full-guard.sh` 拒绝）+ `make check-core`/`check-modules`/`check-duplication`/`docs-check`，全部日志落 `build/logs/`，在 `progress.md` 记 R 轮与三数（通过/失败/跳过）。
+- **涉及范围**：无源码改动；`build/logs/*`、`progress.md`、`NEXTPAS_CORE.rev`（`make core-record` 刷新，若全量绿）。
+- **API/架构调整**：无。
+- **实现顺序**：T-02 之后立刻执行（关键路径最短）。
+- **前置依赖**：T-01、T-02。
+- **测试与验证**：全量聚合 rc=0；每个套件计数落盘；与 R37 基线三数（3219/0/6）比对，差异逐条解释（新增门测导致计数增加属正常，须写明）。
+- **性能要求**：全量在 `FULL=1` 门后执行（既有资源纪律不变）。
+- **兼容性/迁移影响**：刷新 `NEXTPAS_CORE.rev` 会影响「最近验证点」记录（发布取码追溯用）。
+- **完成标准**：`build/logs/` 有本轮全量日志 + `progress.md` R 轮三数 + `rev` 记录刷新。
+
+#### T-04 变更纪律固化（G-01/G-02/G-05）
+- **问题**：跨仓能力依赖（app 消费 core 新能力）没有落地时序约束；本轮事故正是「app 侧已消费、缺省检出无该能力」。
+- **根因**：`AGENTS.md` #7 只约束「core 改动走 worktree」，没约束「消费方何时可消费」。
+- **目标形态**：能力消费的时序门禁成文：**core 能力先落 origin/main（并有探针登记），app 侧才可消费**；同时约束主树占用（外部会话并行时以 HEAD 为验收基线）。
+- **整改方案**：`docs/nextpas-core-bridge.md` §2.4 增「消费时序」小节（三步：core 落 main → 探针登记 → app 消费）；`AGENTS.md` 增一句（在 #7 后）；`docs/design-conventions.md` 增「并行会话写者边界」一节（主树脏时验收以 HEAD 为准，禁止把他人未提交改动当基线）。
+- **涉及范围**：`AGENTS.md`、`docs/nextpas-core-bridge.md`、`docs/design-conventions.md`。
+- **API/架构调整**：无。
+- **实现顺序**：与 T-01 并行（同属脚本/文档面）。
+- **前置依赖**：无。
+- **测试与验证**：`make docs-check` 绿；人工复核三处文档互相引用一致（单源：细节在 bridge，AGENTS 只留一句）。
+- **性能要求**：无。
+- **兼容性/迁移影响**：文档级；对既有 worktree 流程无破坏。
+- **完成标准**：三处文档落盘 + `docs-check` 绿 + 本章 §G1 引用其一。
+
+### W1 会话打开性能（唯一落后 grok 的面）
+
+#### T-11 单遍加载重构（G-06，P0）
+- **问题**：`LoadSession` 触发**两次全文件读 + 每行两次 JSON 解析 + 三遍折叠遍历**：`LoadEventsFromDisk`（`session.core.pas:1754`，`ReadFileLines` :1814 + 每行 `TryEventFromJSON`）→ `RebuildMessagesFromEvents`（:1880）**再读一次**（:1962）+ 再解析一次（:2010）+ 每条消息 `TryMessageFromJSON` 二次解析 payload（:1900）+ `CloneMessage` → `ApplyLifeFromEvents`（:1696）与 `ApplyBindFromEvents`（:1717）各再全扫。
+- **根因**：三段能力（事件装载 / 消息重建 / 绑定与生命周期回放）各自实现，靠「再来一遍」串起来；`LoadEventsFromDisk` 与 `RebuildMessagesFromEvents` 各自 `ReadFileLines` 的重复从未合并。
+- **目标形态**：**一次读 + 一次信封解析 + 一次 payload 解析 + 单环折叠**（messages / life / bind 同环完成），等价性由置换门测钉死。
+- **整改方案**：引入单一折叠入口 `FoldEvents(AEvents, ...)`（`TSession` 私有方法 + 纯函数核心落在 `code888.session.pure.pas` 便于单测）；`RebuildMessagesFromEvents` 的磁盘分支改为「仅当 `FEvents` 为空且需要时才读盘」，正常路径只从内存 `FEvents` 折叠；`ApplyLifeFromEvents`/`ApplyBindFromEvents` 作为折叠内的三个 reducer 分支合并进同一次遍历；保留 torn-tail 自愈与 `ESessionCorrupt.CreateAtLine` 的行号语义（磁盘路径带行号，内存路径沿旧文面）。
+- **涉及范围**：`src/code888.session.core.pas`（主；SESSION lane #1）、`src/code888.session.pure.pas`（纯函数 helper）、`tests/session/test_session.lpr`（串行追加腿）。**夹具前置**：63,816 事件夹具现为**活用户会话**（`~/.code888/sessions/…/cli-analyze/events.jsonl`，11,399,969 B），验收前必须由 T-16 的夹具生成器**冻结副本**进 `benchmarks/session/fixtures/`（或合成等价夹具 + 同分布断言），禁直接引用活会话做门测。
+- **API/架构调整**：新增私有折叠 API（不导出公开面）；`LoadEventsFromDisk`/`RebuildMessagesFromEvents`/`ApplyLifeFromEvents`/`ApplyBindFromEvents` 四个公开声明**签名不变**（外部零迁移），语义变为「薄转发到折叠」。
+- **实现顺序**：纯函数 reducer → 单环折叠 → 删除磁盘重读分支 → 等价性门测。
+- **前置依赖**：无（W0 的构建绿是执行前提）。
+- **测试与验证**：置换等价门测——对含 `message_appended`/`meta_compacted`/`checkpoint_rolled_back`/`session_state`/`workspace_changed` 的事件序列，断言「单遍折叠结果」与「旧的先装载后重建」逐字段相等（messages 序列、`FLife`、`FBoundWorktreeId`、`FEventTotal`）；坏行/半行路径（torn-tail、中段坏行）保持 fail-closed 与行号；`make test-session` 全绿。
+- **性能要求**：硬门＝63,816 事件 `LoadSession` ≤250 ms（≈4 µs/事件，相对现状 1,593 ms 降 ≥6×）；反回归门＝解析+折叠 CPU ≤ 现状（≈1,561 ms）的 **1/8（≤195 ms）**，与硬门自洽（冷读 72.96 ms 为 I/O 下界，S1 期总耗时 ≈CPU+I/O ≈195+36 = 231 ms ≤250 ms）；分母口径固定为「同夹具 / 同机 / n≥5 中位数」，由 T-16 基线实测重标定（只允许收紧）。
+- **兼容性/迁移影响**：无落盘格式变更；旧会话文件零迁移；错误语义（Corrupt/行号）保持一致。
+- **完成标准**：等价门测绿 + 新基准达标（S1 ≤250 ms + 反回归门）+ `test-session`/`test-runtime` 全绿。
+
+#### T-12 偏移旁车 + 尾部增量打开（G-06，P0）
+- **问题**：每次打开都从头解析整个 `events.jsonl`；追加型会话（最常见）本可只处理尾部增量。
+- **根因**：缺少「派生索引」这一层；`FLoadedSize`/`FLoadedLines` 只在同一进程内有效，跨进程打开没有断点。
+- **目标形态**：`events.idx` 旁车（派生缓存、可删可重建、原子发布、损坏自愈），使打开成本 = **校验 + 尾部增量折叠**；索引缺失/损坏/尺寸缩小 → 全量重建并回写。**索引形状冻结**：定长二进制记录（文件头 `magic 'C8IDX1'` + `version` + `eventFileSize` + `gen` + `count` + `seqTotal`；随后每事件一条定长记录 `offset:u64 / len:u32 / crc32:u32`；每 4096 事件一条状态快照记录）——禁「二进制或 jsonl」悬空。**与 `session.cursor.pas` 的关系（单源声明）**：`session.cursor`（R3 L1a 已落地）是「message id → 行位」只读查询面、`ForkSession` 分支点口径的唯一实现；本索引是「事件序号 → 字节偏移」的持久化旁车，二者真源同为 `events.jsonl`，本单元不得复制 cursor 语义；若后续要让 cursor 消费 `events.idx`，须另开任务并保持对外语义不变。
+- **整改方案**：新单元 `src/code888.session.replayindex.pas`，沿用 `session.index.pas` 的既有 doctrine（`index.json` + `index.jsonl` 双写、原子发布、坏档自动重建）：文件头 `{version, eventFileSize, eventFileGen, eventCount, seqTotal}` + 每事件 `{offset, kind}`（定长二进制或紧凑 jsonl）+ 周期性状态快照（每 4096 事件：`msgCount/life/boundWorktreeId/eventTotal`）；打开时若 `eventFileSize` 匹配且 gen 一致，从最近快照 + 偏移表应用尾部；索引写入与事件写入同序（事件先落、索引后更新，索引落后只损失一点增量）。
+- **涉及范围**：新建 `src/code888.session.replayindex.pas`；`src/code888.session.core.pas`（**接线批 1**：本任务 + T-32 rollback 钩子 + T-23 meta 键，按 §G4.0 一次落盘）；`tests/session/test_session.lpr`（串行追加腿）；`benchmarks/session/`（T-16）；`docs/session/CONTRACT.md`（旁车与真源关系一节）；`docs/module-registry.md`（新单元登记行，交 T-51b）。
+- **API/架构调整**：新增旁车单元（内部 API）；`TSession` 公开面无变化；新增可观测计数（`ReplayIndexHits/Rebuilds/Stale`）供健康视图。
+- **实现顺序**：索引形状 + 写侧 → 读侧命中 → 损坏/陈旧回退 → 与 T-11 折叠对接。
+- **前置依赖**：T-11（折叠入口定稿）；与 T-32/T-23 的 `session.core.pas` 接线合批（§G4.0 lane）。
+- **测试与验证**：命中/陈旧/损坏/尺寸缩小/文件被替换五条路径各有门测；「索引生成的事件状态 == 全量重放状态」对账断言；并发追加下索引与事件不同步时回退正确；`test-session` 全绿。
+- **性能要求**：追加型重开 **S3 ≤20 ms**（63k 事件会话追加 1 条后，本任务硬门）；索引体积 ≤事件文件 10%。（**S2 ≤100 ms 归 T-13**：首开在该时点仍需全量折叠，T-12 不承诺 S2，避免不可达指标。）
+- **兼容性/迁移影响**：旧会话无索引 → 首开全量 + 建索引（一次性成本）；索引删除/损坏无副作用；不改变 `events.jsonl` 真源地位（D19 不变）。
+- **完成标准**：五路径门测绿 + **S3 ≤20 ms** 达标 + 索引体积实测落盘 + 形状冻结（二进制定长）与 `session.cursor` 单源关系声明落盘。
+
+#### T-13 窗口化惰性物化（G-06，P0）
+- **问题**：为 63,816 个事件逐条构造并克隆 `TMessage`，而最终 `TrimMessagesLocked`（`session.core.pas:654`）只保留最后 `SessionMsgCap=2000`（Slack 256）条——绝大多数构造与克隆是白做的。
+- **根因**：折叠在建消息时不区分「最终会留下」与「终将被裁掉」。
+- **目标形态**：折叠只物化**最终窗口内**的消息（尾部 2,256 条）；窗口外的历史只保留计数与必要索引，需要时按需回取（滚动/导出/分享已有各自全量路径，不受影响）。
+- **整改方案**：折叠期以环形缓冲/滞后批量裁剪代替「先全建后裁」；`FEvents` 仍保留（事件级真源在内存的窗口语义不变）；对 `MessageCount/Rounds/LastUserText` 等派生计数沿用现有口径；`SnapshotOf`/`ListSessions` 口径不变。
+- **涉及范围**：`src/code888.session.core.pas`、`tests/session/test_session.lpr`。
+- **API/架构调整**：无公开面变化；新增内部计数「本轮折叠跳过物化条数」以便门测断言。
+- **实现顺序**：接在 T-11 折叠之后（同一文件，串行）。
+- **前置依赖**：T-11。
+- **测试与验证**：小会话（<窗口）行为与现状逐字段一致；大会话断言最终 `FMessages` 与旧实现逐条相等（含 compact/rollback 折叠交错）；空会话/单条/边界 2,000/2,256/2,257 全测；`test-session` 全绿。
+- **性能要求**：63,816 事件在 T-11 基础上再降 ≥2×（合计 ≤100 ms 目标 S2）；内存峰值不高于现状（RSS 基线 21.7 MB 量级下不显著抬升）。
+- **兼容性/迁移影响**：无落盘变更；导出/分享/分页路径独立，不受影响（`export.pas` 自己读 WAL 全量：`export.pas:706`）。
+- **完成标准**：边界矩阵门测绿 + 与旧实现等值断言绿 + 内存/时间实测落盘。
+
+#### T-14 首屏与加载交互门禁（G-09）
+- **问题**：首帧已优（34.09/34.26 ms）且与历史解耦，但「加载完成时间 / 加载期冻结 / 加载期内存峰值」没有门禁，G-06 的 1.6 s 就在后台跑着且无人测。
+- **根因**：只有首帧探针（pty），缺加载面 SLO。
+- **目标形态**：首帧 SLO + 加载 SLO + 「加载期输入不被阻塞」三条门禁；加载态对用户可见（进度/提示），大历史下保持可交互。
+- **整改方案**：在既有 pty 探针脚本基础上（`/tmp` 级探针升级为仓内 `probes/` 资产，符合仓库卫生规则）新增：首帧时间、加载完成时间、加载期按键回声延迟、加载期 RSS 峰值四项；`bench-check` 登记阈值；`tui.runtimeport.pas` 的加载路径若为同步阻塞，改为后台加载 + 就绪后一次性提交（保持与 `BridgeAcquireBoundSession` 语义一致）；**探针入库（G-36）**：把 `/tmp/tuiperf`、`/tmp/head2head` 的 pty/CLI 探针整理为 `probes/` 仓内资产，§G11 注明出处与两轮口径分歧；**资源预算（G-33）**：新增「N 会话/视图下的线程数」与「文件监视实例数（inotify/fd）」两项度量，阈值（N=4 档 Threads <64、监视实例不随会话线性增长）由 T-17 登记。
+- **涉及范围**：`src/code888.tui.runtimeport.pas`（lane：T-14 → T-21 → T-23 → T-51b → T-54）、`probes/`（**既有目录**，pty 探针资产）、`scripts/bench-check.sh`（条目登记；阈值单源归 T-17）、`docs/tui/PERFORMANCE.md`（与 T-17 按序）。
+- **API/架构调整**：加载面可能引入后台任务句柄（内部 API）；`BridgeAcquireBoundSession`（`runtimeport.pas:591`）语义不变。
+- **实现顺序**：探针 → 门禁 → （若探针证明冻结）改后台加载 → 复测。
+- **前置依赖**：T-03（缺省构建绿才能跑 TUI）。
+- **测试与验证**：三档会话（空 / 12 事件 / 63,816 事件）× 五轮，**六项指标**（首帧 / 加载完成 / 加载期回声 / 加载期 RSS 峰值 / 线程数 / 监视实例数）落盘；负向：人为在首帧路径插入 sleep → 门禁必红；探针在仓内可复跑（`probes/` 路径入 §G11）。
+- **性能要求**：**目标门**（严于现状，写明倍数）：首帧 ≤90 ms（现值 34.09 ms，×2.64，落在 §G6.2 回归门上界内）、加载期按键回声 ≤16 ms（一帧）、常驻 RSS ≤32 MB（现值 21.7 MB，本任务登记与守门）；**回归门/分档**：加载完成 ≤250 ms 是 **W1 档 S1 阈值**（T-11 后生效），S2（T-13 后 ≤100 ms）与 S3（T-12 后 ≤20 ms）由 T-17 单源**收紧**登记——阈值只允许收紧，禁把 250 ms 留在终态。
+- **兼容性/迁移影响**：探针目录新增（`probes/` 为项目既有规则指定位置）；TUI 行为对用户透明。
+- **完成标准**：三档 × 五轮数据落盘 + 负向红证 + 探针资产入库 + 线程/监视实例两项入门禁 + `PERFORMANCE.md` 更新为**实测 + 门禁**口径（替换 `[未验证]` 端到端表述为「单机 pty 实测」并保留整机对比的未验证标注）。
+
+#### T-15 查找/检索路径收敛（G-07）
+- **问题**：`find-100k-ranked` 1.357 s/op，但该函数**零生产调用者**；`SessionIndexFindRanked` 实际**已实现「先帽后排」**（`session.index.pas:599-604`：N>200 先截 `kFtsRankPresortCap` 再精排，输出 50 帽 `:669`）；生产查找走 `session.pas:583` 的 `SessionIndexFind`（全量扫）且**无 bench 与阈值**；FTS 打分只在 ranked 路径传递，生产路径未用。
+- **根因**：优化落点与被调用的路径不一致（帽/打分落在 `FindRanked`，生产走 `Find`），且生产路径无门测 → 门只能绑在死路径上（Y 章「帽未落」的表述与代码现状不符）。
+- **目标形态**：**接活或删除二选一**——①接活：把生产查找路径切到「先帽后排」实现（保留 50 帽与召回语义，`CollectSearchMatches` 双通道同阈同帽同谓词），门测绑生产调用点；②删除：删 `SessionIndexFindRanked` + 其 bench 条目 + 测试腿 + 仅其使用的常量，零残留。两条分支都要求**生产路径有 p50 硬门 + p99 记录值**（门名 `GATE-1000`）。
+- **整改方案**：①先给**生产路径**（`SessionIndexFind`）建 bench 条目取现状基线（当前无条目）；②按基线决定接活/删除；③接活则把帽/打分收敛到生产调用链并做召回等价断言；④`FtsTokenize/FtsScoreBM25Lite` 若无生产路径则删除或标注实验面并入门禁白名单；⑤**验收证据必须含 grep 命中计数**（接活：生产调用点 ≥1；删除：函数/条目零残留）。
+- **涉及范围**：`src/code888.session.index.pas`、`src/code888.session.pas`、`src/code888.session.core.pas`（只读谓词）、`tests/session/test_session.lpr`、`benchmarks/session/bench_session_index.lpr`。
+- **API/架构调整**：签名尽量零改；新增可观测（`reached_cap/num_scanned`）字段沿用 Y 章形状。
+- **实现顺序**：路径收敛 → 门测钉住 → 死码处置。
+- **前置依赖**：T-12（索引旁车定稿，避免两处索引形状冲突）。
+- **测试与验证**：`bench_session_index` 100k 夹具：**生产路径条目** p50 ≤50 ms/op（p99 记录值，门名 `GATE-1000`）；召回集等价断言（同一 query 新旧路径结果集一致，顺序按分数与 tie-break 稳定）；小库（<100）走真源路的阈值行为不变；**禁把 `find-100k-ranked` 条目当验收对象**，除非接活已由生产调用点证明。
+- **性能要求**：如上；`list-100k-paged-50` 不退化（现值 700.12 µs，门限 ≤1 ms）。
+- **兼容性/迁移影响**：检索结果集不变（仅排序/帽一致化）；CLI/TUI 输出形状不变。
+- **完成标准**：生产路径 bench 达标（p50 ≤50 ms）+ 等价断言 + 阈值入 `bench-check.sh` + 「接活/删除」裁决与 grep 证据落盘。
+
+#### T-16 新基准与会话夹具（G-06/G-07）
+- **问题**：会话打开无基准（唯一相关 bench 是列表/FTS）；大夹具只有 100k 事件一台。
+- **根因**：基准只建在「当时被优化」的面。
+- **目标形态**：**首开/追加重开/检索/首帧四类**基准与夹具（1k / 10k / 63k / 100k 事件）常驻，阈值化。
+- **整改方案**：新增 `benchmarks/session/bench_session_open.lpr`（`nextpas.core.bench` 框架）；夹具生成器脚本支持合成事件序列（含 compact/rollback/bind 交错，覆盖折叠分支）；可选 512 MB 级超大夹具（对齐 grok 483 MB 场景）标为 `BENCH_BIG=1` 门后执行。
+- **涉及范围**：`benchmarks/session/`（夹具生成器 + `bench_session_open.lpr`）、`scripts/bench-check.sh`（新增条目；阈值留 T-17）、`Makefile`（**新增 `bench-session-open` 目标**——按 §G4.0 属 T-16 的按序例外，改动并入 T-58 闭包改造）。
+- **API/架构调整**：无。
+- **实现顺序**：夹具生成器 → bench → 阈值登记。
+- **前置依赖**：T-11（口径稳定，软依赖）；**本任务是 T-11/T-12 验收夹具的提供方**（活会话夹具冻结副本 + 合成夹具），故夹具生成器须在 L1 起先行（表中记为 `T-16a`）。
+- **测试与验证**：`make bench-session-open` 可跑；同夹具多轮（≥5）取中位数；空夹具/单条/超窗夹具边界可跑；**现状基线数值**（打开 / 查找 / 列表 / 首帧）一并落盘，供 T-17 标定与 §G9 A4 对照。
+- **性能要求**：基准自身开销 <被测成本的 5%（用 repeat 循环 + 预热校准）。**运行时长预算（§G11.1 更正后新增）**：框架口径 = 1 次校准整跑 + `Max(MinSamples, MinDuration/单样本耗时)` 个样本，每样本 `iters` 次调用（`runner.pas:834-923/981-1086/811/1289`），且**单样本 ≫ `MinDuration` 时该行无时长上界**（现状 `bench_session_index` 单行 ≈24.4 min CPU、全 3 行 ≈25 min，§G11.1）。故本任务必须：①每个条目在 `bench-check.sh` 显式给 `NEXTPAS_BENCH_MIN_SAMPLES`、`BENCH_MIN_MS`、`NEXTPAS_BENCH_TIMEOUT`（非 0；本 bench 缺省传 0，`.lpr:84-88/326`）与 `NEXTPAS_BENCH_MAX_ITERS`（注意：该 bench 内部对 MAX_ITERS 有 `N>=100` 地板，`.lpr:90-98`，故**降本只能靠样本数**）；②每行先按 `wall ≈ (1 + samples) × iters × ns/op` 算上界、跑完回写实测 wall；③会话段总 wall 预算 ≤15 min（目标值，写进 T-17 标定记录）：现状单行 24.4 min 必收紧——缺省口径下 samples=10 时 find 行 11×100×1.332 s ≈24.4 min，samples=3 时 ≈8.9 min，samples=1 时 ≈4.4 min；若 T-15 把生产 find 收到 `GATE-1000` 的 ≤50 ms/op，则同口径全 3 行 ≈(11×100×50 ms)+常数项 ≈55 s；④「便宜跑」与「统计可信」的取舍须书面定档（门禁档 vs 标定档分开：门禁取 samples=1–3，标定取 samples≥10）。
+- **兼容性/迁移影响**：纯新增，无破坏。
+- **完成标准**：四类基准可执行（`make bench-session-open` rc=0）+ 现状基线数值落盘 + 阈值入 `bench-check.sh`（含 `BENCH_BIG=1` 门；阈值由 T-17 登记）+ **每行实测 wall 与预算落盘 + `bench-check.sh` 显式框架旋钮（`NEXTPAS_BENCH_TIMEOUT` 非 0，禁无界运行）+ `time make bench-check` 的会话段 wall 证据入库（§G11.1 ③）**。
+
+#### T-17 门限重标定（G-08）
+- **问题**：`bench_tui` 三闸实测 0 ms（阈值 30–50 ms）、`ThemeValidate` 310 µs（阈值 2,000 µs）→ 回归不可探测；`GATE-1000` Find p99 未验证。
+- **根因**：阈值按「防挂死」而非「防退化」设定。
+- **目标形态**：**两类门**（§G6.2）：①回归门 = 实测中位数 ×2.0–3.0（优先下界），注明标定日期与机器；②目标门（SLO/超越面）= 严于现状的明确目标（倍率可 <2，须写明改善倍数）；「阈值-实测」差距入报告，超过 3× 即视为未标定（门禁自检）。**阈值单源**：全部条目（含后续 T-16 会话面、T-43 帧解耦）都在 `scripts/bench-check.sh` 登记，后加条目必须补标定记录。
+- **整改方案**：一次性重标定 `bench-check.sh` 全部条目（含新增会话面与帧解耦）；引入「标定记录」段落（条目、实测、阈值、倍率、门类、日期、机器、负载区间）；对 0 ms 级条目改为更高分辨率度量（循环内累计 + 每操作均值），避免「0 ms 永远通过」；**`GATE-1000` 定义冻结**＝`bench_session_index` 的**生产查找路径条目**（`SessionIndexFind`）门名（p50 ≤50 ms 硬门 + p99 记录值；若 T-15 走接活分支则绑接活后的生产调用点，条目名沿用），登记入 `bench-check.sh` session 段（此前全仓无此名，本章首次定义）；**内建剖面（G-34）**：在既有 diag/事件面加「分阶段计时聚合」开关（默认 off，环境变量开启，输出每阶段累计耗时直方图），作为本机 `perf_event_paranoid=3`、无 `strace`/`hyperfine` 下的归因手段（与 grok `GROK_SPAN_PROFILE_OUT` 同形，不含其越界面、不引新框架）。
+- **涉及范围**：`scripts/bench-check.sh`、各 bench（输出格式微调，不改被测逻辑）、`docs/tui/PERFORMANCE.md`、剖面开关宿主单元（默认 off，落在既有 diag/事件面）。
+- **API/架构调整**：无。
+- **实现顺序**：先补度量分辨率 → 再定阈值 → 负向验证。
+- **前置依赖**：T-16（会话面数值有了才能一起标）。
+- **测试与验证**：每条阈值做一次「人为退化注入」采样（例如临时把 DirtyRows 快速路旁路、或放大输入规模），确认门禁能红；恢复后绿；标定记录落盘。**注入只允许在测试/基准代码内完成**（改夹具参数、临时改调用路径），**禁在生产码留退化开关**。**标定数值口径（§G11.1 更正后新增）**：控制台只打印跨样本均值（`runner.pas:1289-1294`），中位数/P95/P99 必须显式消费 `IBenchResults` 的 CSV/report 路（`nextpas.core.bench.pas:1768/2666-2689`）；标定记录须含「采样数 × 每样本 iters × 均值/中位数」四项——否则「实测中位数 ×2.0–3.0」不可复算，且会静默退化成均值标定。
+- **性能要求**：回归门按 §G6.2（实测 ×2.0–3.0，优先取下界）；目标门按 §G6.1（首帧 ≤90 ms、会话打开 S1/S2/S3、find p50 ≤50 ms、RSS ≤32 MB）；**阈值单调收紧**：S1→S2→S3 只允许变紧，禁回调。
+- **兼容性/迁移影响**：旧门限值被替换（写明旧值/新值/理由）；不改变被测逻辑。
+- **完成标准**：重标定表落盘 + 每条有牙证据（至少覆盖 TUI 三闸、ThemeValidate、会话四指标、find 生产路径、分页、线程/监视实例、帧解耦三档）+ 剖面开关可用（开=直方图，关=零开销）。
+
+### W2 可用替代最小集
+
+#### T-21 系统提示与项目指令注入（G-10，P0）
+- **问题**：code888 从不写 `AReq.System`，也不读 `AGENTS.md`/项目指令文件；模型对「项目是什么、有什么约定」零信息。
+- **根因**：上下文装配层从未立项（`provider.agentbridge.pas:345` 只是把已有 `AReq.System` 透传为 `mrSystem`）。
+- **目标形态**：单源上下文装配器：系统提示（角色/工具规范/安全边界）+ 项目指令（root→cwd 逐层 `AGENTS.md`，`CODE888.override.md` 优先，越根终止）+ token 预算裁剪；TUI / CLI `analyze` / server(daemon) 三入口共用同一装配器与同一顺序。
+- **整改方案**：新单元 `src/code888.context.prompt.pas`（纯逻辑 + 文件读取经 core facade）：`AssembleSystemText(session, config) → string`；注入点：`provider.reqmapping.pas`（`mrSystem` 映射面）与 `provider.agentbridge.pas`（`AReq.System` 通路），二选一按 provider 家系；装配点统一在 `provider.assemble.pas`（由 T-23 预留）；缓存：按「文件 mtime+size+hash」复用上次装配结果，避免每轮重复读盘。
+- **涉及范围**：新单元 `src/code888.context.prompt.pas` + `provider.reqmapping.pas` → `agentbridge.pas`（lane 按序）、`tui.runtimeport.pas`（TUI 入口）、`cli.analyze.pas`（一次性入口）、`server.agent.pas`（server 入口）、`tests/provider`、`tests/runtime`、`docs/provider/CONTRACT.md`、`docs/module-registry.md`（新单元登记行，交 T-51b）。**配置键**（`context.project_instructions=true|false`、`context.max_bytes`）**由 T-25 单源落盘**，本任务只交规格（键名/默认值/消费点）。
+- **API/架构调整**：新增公开面 `AssembleSystemText`（单源）；provider 层新增「系统文本来源」不变量（CONTRACT 增节）；`AReq.System` 从「恒空」变为「装配结果」。
+- **实现顺序**：单元 + 纯函数 → 注入点 → 三入口接线 → 预算与缓存 → 门测。
+- **前置依赖**：T-02（构建绿）；T-23（`provider.assemble.pas` 装配点）与 T-25（键）；meta 键接线在 **`session.core.pas` 批 1**（T-12 lane，§G4.0）。
+- **测试与验证**：replay provider 断言出站请求含 `AGENTS.md` 指定串（根/子目录/override/越根四例）；开关关闭时零注入；预算裁剪（超长文件被截断且有标记）；多入口一致性（TUI/CLI/server 同一 session 装配结果逐字节相等）；`test_provider`/`test_runtime` 绿。
+- **性能要求**：装配 ≤5 ms（缓存命中 ≤0.5 ms）；每轮 turn 不重复读盘。
+- **兼容性/迁移影响**：默认开关取「开」（这是替代 grok 的必需能力）；对既有回放/重放测试的请求断言可能需更新（列为已知迁移面）；无落盘格式变化。
+- **完成标准**：四例注入门测绿 + 三入口一致 + 开关与预算门测 + CONTRACT 更新。
+
+#### T-22 并行批工具执行（G-11，P0）
+- **问题**：混合批串行（`runtime.turn.pas:1224/1231-1236/1240`）；`Capabilities.Parallel` 无人读。
+- **根因**：并发是声明式的，调度器只认 `run_agent` 特例。
+- **目标形态**：能力驱动 + 读写门控：读类（`ReadFile`/`Grep`/`Glob`/`ListDir`/`GitStatus`/`GitDiff`/`LspDiagnostics`）并行；写类（`WriteFile`/`ApplyPatch`/`Exec`/`Terminal`）独占；同路径读写按批内序串行；事件序确定（与批内声明序一致）；取消语义入契约（O-G6）。
+- **整改方案**：`ExecuteBatch` 分组为 wave：按 `Capabilities.Parallel` × 资源键（路径/进程槽）× 批内序做拓扑分层；每 wave 内并行、wave 间串行；沿用既有 lane/配额机制（`runtime.turn.filelane.pas`）防资源争抢；`Tools.Exec` 等仍独占；`Protocol` 事件提交按批内序重排（保证 `events.jsonl` 确定）。
+- **涉及范围**：`src/code888.runtime.turn.pas`（lane：T-22 → T-53）、`src/code888.tools.assemble.pas`（能力声明补齐；lane：T-24 → T-22 → T-35）、`src/code888.runtime.turn.filelane.pas`、`docs/runtime/CONTRACT.md`、`tests/runtime/**`（**该目录的现役源为 `test_steer.lpr` 等 `.lpr`；`test-runtime` 是 Makefile 聚合目标，不存在 `tests/runtime/test_runtime.lpr`**，新腿落对应 `.lpr`）。
+- **API/架构调整**：`Capabilities.Parallel` 成为调度输入（语义从「元数据」升级为「契约」）；新增「取消/半完成」契约条款。
+- **实现顺序**：能力声明审计 → 分组算法 → 资源门控 → 事件序保证 → 门测。
+- **前置依赖**：T-02；与 T-24（`tools.assemble.pas`）、T-31（`tests/runtime`）按 §G4.0 lane 串行。
+- **测试与验证**：三只读工具同批墙钟 ≈ max（构造每工具 sleep 50 ms 的 fake 工具，串行 150 ms / 并行 ≤70 ms）；读写混批保持写独占（日志序断言）；同路径两写串行；事件序确定（同一输入两次运行事件序列逐字节相等）；`make test-runtime`/`make test-tools` 绿。
+- **性能要求**：**N ≤ 通道运行位**（file 8 / exec 4 / network 4，`docs/runtime/CONTRACT.md:408-410`）时，N 个并行安全工具批量墙钟 ≤ 单工具最慢 ×1.4；N 超运行位时按通道分批，指标对**每批**成立；调度开销 ≤2 ms/批。
+- **兼容性/迁移影响**：既有「混合批串行」的行为断言需更新（明确列出）；串行输出仍保序；无落盘变更。
+- **完成标准**：四类门测绿 + CONTRACT 增节 + 回归全绿。
+
+#### T-23 模型与推理强度面（G-12，P0）
+- **问题**：无 `--model`/`--effort`/`/model`；`SetModel` 零调用者；`tui.composer.model` 键孤儿；`ConfiguredProviderName` 仅 env。
+- **根因**：模型选择停留在进程环境层，未升为「会话可配置状态」。
+- **目标形态**：三级来源（CLI 旗标 > 会话内切换 > 配置/环境）+ 会话内 `/model` 切换 + meta 持久化 + 状态栏显示；provider 族内映射（同一模型名跨家系解析规则显式）。
+- **整改方案**：config 增 `provider.model`、`provider.effort`（CLI schema + env 白名单 + 默认值）；`analyze`/`tui` 增 `--model`/`--effort`；`/model`（列出/切换）进 slash 表；`SetModel`（`provider.adaptercommon.pas:882`）接线；`RecordProvider`（`runtimeport.pas:633` 邻近）扩展记录 model/effort；`SetModel` 与请求构造单源（避免两处写 model）。
+- **涉及范围**：`cli.parse.pas`、`cli.analyze.pas`、`provider.adaptercommon.pas`、`provider.assemble.pas`（lane：T-23 → T-21）、`tui.slash.pas`（lane：T-23 → T-24 → … → T-36）、`tui.composer` 面（`tui.composer.model` 孤儿键由本任务处置：接线或删除）、`session.core.pas`（meta 字段 → **批 1**，T-12 lane）、`tests/provider`、`tests/config`、`tests/tui`；**配置键 `provider.model`/`provider.effort` 由 T-25 单源落盘**。**`tests/cli/` 当前不存在**（T-59 才建）→ 本任务断言落 `tests/provider` 与 `tests/phase1`，不依赖未建目录。
+- **API/架构调整**：`TSessionMeta` 增字段（向后兼容：缺键即默认）；`ConfiguredProviderName` 的语义从「env 名」改为「有效模型名」并保留旧函数名。
+- **实现顺序**：配置与 CLI → provider 接线 → 会话内切换 → 持久化与显示 → 门测。
+- **前置依赖**：T-02；T-25（键）；为 T-21 预留 `provider.assemble.pas` 装配点。
+- **测试与验证**：`--model X` 出站请求 model 字段 = X（replay 断言）；会话内 `/model Y` 后下一轮出站 = Y；`-r` 重开继承 meta 中的 model/effort；无效模型名 fail-fast 且给出可用清单；`analyze --format json` 回显 model。
+- **性能要求**：切换 ≤10 ms（无重启/无重连）；不增加每轮请求装配开销（≤0.2 ms）。
+- **兼容性/迁移影响**：meta 新键对旧档透明（缺省=env 值）；env 仍可用（优先级最低）；影响面：会话文件多两键。
+- **完成标准**：五类门测绿 + 状态栏显示 + 文档（`docs/user-guide.md`/CONTRACT）同步。
+
+#### T-24 MCP 用户闭环（G-13，P0）
+- **问题**：wire/store/tick 三件齐备但装配缺席（`FMcpStore` 恒 nil、`McpRegisterServer`/`OpsMcpTick` 零调用者、无配置键、无 UI）。
+- **根因**：MCP 只做了「能力实现」，没做「用户入口」。
+- **目标形态**：配置 `mcp.servers`（JSON 数组：name/transport/command/args/env/allowlist）→ 启动装配 → 工具注册进注册表（**命名沿用既有单源 `McpToolName`（`server__tool`）；点分命名空间 `mcp.<server>.<tool>` 明确拒绝**——理由：`tools.mcp.store.McpToolName`/`McpSplitToolName` 是既有 wire 语义单源，`tests/tools/test_tools.lpr:3563-3578` 已冻结「含 `__` 即拒」与 `s__deploy` 往返断言，改名等于破坏契约与门测且无收益；UI 展示可用 `mcp:server/tool` 形式，属纯展示层）→ 生命周期 tick 由 runtime 调度 → CLI `mcp list|status` + TUI `/mcps` 可见 → 单 server 故障隔离（不拖垮回合）。
+- **整改方案**：`config.pas`/`cli.support.pas` 增键；`tools.assemble.pas` 的 `RegisterMcpToolsTo` 在 server/TUI/analyze 三入口按配置调用（`SetMcpStore` 接线）；`runtime.ops.pas` 的 `OpsMcpTick` 挂进既有 ops 循环；失败重连/退避沿用既有 retry 机制；权限档位继承（MCP 工具按 `PermissionClass` 声明，默认 ask）。
+- **涉及范围**：`tools.assemble.pas`（lane：T-24 → T-22 → T-35）、`tools.mcp*.pas`（必要的小改）、`server.agent.pas`（lane：T-24 → T-21 → T-52）、`runtime.ops.pas`、`tui.slash.pas`、`cli.parse.pas`（`mcp` 子命令）、`tests/tools`（**假 stdio server 夹具落 `tests/tools/fixtures/mcp-fake-server/`，脚本化启动**）、`tests/server`、`docs/tools/CONTRACT.md`；**配置键 `mcp.servers` 由 T-25 单源落盘**。
+- **API/架构调整**：MCP 配置成为一等配置；工具注册表新增命名空间规则；`SetMcpStore` 从死码变活码。
+- **实现顺序**：配置面 → 装配 → 注册与命名空间 → tick → UI/CLI → 门测。
+- **前置依赖**：T-02。
+- **测试与验证**：假 stdio MCP server（测试夹具脚本）→ 工具出现在列表；调用经 wire 往返；server 崩溃时工具调用返回结构化错误且不影响其他工具；配置非法（缺 command）fail-fast；`test_tools`/`test_server` 绿。
+- **性能要求**：启动装配 ≤50 ms（单 server）；不影响 CLI 冷启（未配置 MCP 时零成本）。
+- **兼容性/迁移影响**：默认无 MCP（零行为变化）；新增配置文件键与工具命名空间；文档需写明安全边界（凭据/网络）。
+- **完成标准**：端到端门测（列/调/崩/忽略）绿 + CLI/TUI 可见 + CONTRACT 与 user-guide 同步。
+
+#### T-25 配置键单源落盘（T-21/T-23/T-24/T-31/T-32/T-34/T-35/T-43 的公共前置）
+
+- **问题**：新键分散在 8 个任务的「涉及范围」里都要改 `config.pas` + `cli.support.pas` + env 白名单，形成「同文件多写者 + 键散落」两重风险（`§G4.0` 冲突源之一，R2/R4 审查确认）。
+- **根因**：配置面没有「单一落盘者」角色，键随功能零散落地。
+- **目标形态**：配置面单源——所有新键一次落盘（键名/类型/默认值/来源优先级/校验/文档），其余任务只消费；`config.pas` 键表 + `cli.support.pas` schema + env 白名单 + `docs/user-guide.md` 四处一致。
+- **整改方案**：汇总各任务键规格 → 一次性落盘 → 加「键表一致性」门测（四处键集相等；未知键 fail-fast；缺省=现状行为）；后续任务若需改键，只能回写本章并把规格交本任务，禁自行落键。
+- **涉及范围**：`src/code888.config.pas`、`src/code888.cli.support.pas`、`docs/user-guide.md`（键表）、`tests/config/**`（新腿）、`tests/phase1`（CLI 键面）。
+- **API/架构调整**：配置键集扩展（无源码 API 形状变化）。
+- **实现顺序**：收集规格（来自各任务卡，键名已冻结）→ 落盘 → 一致性与缺省门测 → 文档键表。
+- **前置依赖**：T-02；规格来自 T-21（`context.*`）、T-23（`provider.model/effort`）、T-24（`mcp.servers`）、T-31（`workflow.*`）、T-32（`session.checkpoint_per_prompt`）、T-34（tui.* 决策键）、T-35（若接入）、T-43（`tui.frame_*`）；**这些任务均以本任务为写者前置**（`§G4.0`）。
+- **测试与验证**：四处键集相等断言；每键「缺省 = 现状行为」断言（对同一命令跑开/关两态比对）；非法值 fail-fast；`make test-config`/`test-phase1` 绿。
+- **性能要求**：表驱动解析 ≤0.1 ms/键；不影响 CLI 冷启（现值 7.66–16.06 ms，门限 ≤40 ms）。
+- **兼容性/迁移影响**：全部新键缺省 = 现状行为；env 仍可用（最低优先级）；旧配置无未知键风险（未知键仅在显式 schema 校验面报错）。
+- **完成标准**：键表四处一致 + 每键缺省断言绿 + user-guide 键表同步 + 后续任务零 `config.pas` 改动（`git log -S` 证据）。
+
+### W3 可达性与诚实性（能力要么接线，要么撤下）
+
+#### T-31 workflows 接线（G-14）
+- **问题**：引擎默认关（`runtime.workflow.pas:203`）且 `SetWorkflowEnabled` 零调用者；CLI/TUI 零 `workflow` 入口。
+- **根因**：引擎落地后未做「装配置 + 开入口 + 开门测」三段闭环。
+- **目标形态**：配置键 `workflow.enabled`（默认 off，显式开）+ `workflow.max_steps`；CLI `workflow list|run|status` 与 TUI `/workflow`；开启后事件可见（已有事件常量）；关闭时零行为差异。
+- **整改方案**：`SetWorkflowEnabled` 接进装配；CLI 子命令走既有 parse/format/exit-code 体系；TUI 侧加分派与展示（复用 `tui.session.view.plan.pas` 既有面）；门测覆盖「关=零差异 / 开=可跑」。
+- **涉及范围**：`runtime.workflow.pas`（仅接线，不改引擎语义）、`runtime.cluster.pas`（lane：T-31 → T-32）、`cli.parse.pas`、`cli.format.pas`、`tui.slash.pas`、`tests/runtime/**`（`test_workflow.lpr` 已存在）、`docs/runtime/CONTRACT.md`；**配置键 `workflow.enabled`/`workflow.max_steps` 由 T-25 单源落盘**。
+- **API/架构调整**：`WorkflowEnabled` 从死接口变配置驱动；新增 CLI 子命令（语法冻结入 schema）。
+- **实现顺序**：配置 → 装配 → CLI → TUI → 门测。
+- **前置依赖**：T-02。
+- **测试与验证**：默认关（不加载、零事件）；开启后跑一个两步 workflow（fake provider）断言事件序与结果；非法配置 fail-fast；`test_workflow`/`test_runtime` 绿。
+- **性能要求**：关闭态零成本（≤0.1 ms 装配）；开启态引擎开销沿用既有门测基线。
+- **兼容性/迁移影响**：默认关 → 对既有行为零影响；新增配置键与子命令。
+- **完成标准**：两端（CLI/TUI）可用 + 关/开双门测 + 文档同步。
+
+#### T-32 rewind 与运行层崩溃续跑（G-15/G-17，P1）
+- **问题**：rewind 引擎存在但默认 False 且零生产调用者（`runtime.cluster.pas:88/1133/1147`）；运行层无 journal/replay（`docs/session/CONTRACT.md:387` 只审计不恢复），崩溃后 in-flight 回合丢失。
+- **根因**：两件事都被判为「引擎先行、装配后置」，装配从未发生；运行层 journal 从未立项。
+- **目标形态**：① rewind：配置键 `session.checkpoint_per_prompt`（默认 off）+ CLI `session rewind --to <n>` + TUI `/rewind`，回滚走既有 `EK_CHECKPOINT_ROLLED_BACK`（`drop_messages` 语义已在 `session.core.pas:1912-1941`）；② 运行层续跑：turn/job 的**意图**先落 journal（追加、幂等 id），崩溃后 `-c` 能识别未完成 turn 并给出「续跑 / 放弃」两选，续跑用幂等键避免重复副作用。
+- **整改方案**：① 接配置与入口，回滚语义零改（复用现有事件与折叠）；② 新单元 `src/code888.runtime.journal.pas`（追加式意图日志 + 幂等键 + 恢复扫描），与 `runtime.queue.pas`/`runtime.jobs.pas` 协作；恢复动作只在显式确认下执行（默认只提示不自动重放，避免重复写副作用）。**单源声明**：运行层已有 workflow journal（D32 口径：fnv64 hash + validate + 锁，见 `docs/runtime/CONTRACT.md`），本单元**复用其 hash/锁/校验语义，禁起第二套**；journal 仅在「有未完成意图」时建立，与 `events.jsonl` 分职（会话内容 vs 运行意图），两者不互为真源。
+- **涉及范围**：`runtime.cluster.pas`（lane：T-31 → T-32）、`session.checkpoint.pas`（lane：T-32 → T-46）、`session.core.pas`（**批 1 钩子 + 批 2 落盘**，§G4.0）、新 `runtime.journal.pas`（+ `docs/module-registry.md` 登记行，交 T-51b）、`runtime.queue.pas`、`runtime.jobs.pas`、`cli.parse.pas`、`tui.slash.pas`、`docs/session/CONTRACT.md`（§387-388 段「只审计」→「journal 可重放 + 幂等键语义」）、`docs/runtime/CONTRACT.md`、`tests/session`、`tests/runtime`；**配置键 `session.checkpoint_per_prompt` 由 T-25 单源落盘**。
+- **API/架构调整**：journal 成为运行层新落盘面（与 `events.jsonl` 分职：会话内容 vs 运行意图）；CONTRACT 明写「journal 可重放 + 幂等键语义」（替换现「只审计」表述）；与既有 workflow journal（D32）单源复用（hash/锁/校验），禁第二套。
+- **实现顺序**：rewind 接线（低风险先落）→ journal 形状 + 写侧 → 恢复扫描 → 续跑门测。
+- **前置依赖**：T-02、T-31（同 `cluster.pas` lane）；与 T-41/T-46 共享 `session.core.pas`（按 §G4.0 批 1/批 2 串行）。
+- **测试与验证**：rewind：回滚后消息序列与折叠状态符合 `drop_messages` 语义（含二次回滚与 compact 交错）；journal：kill -9 模拟（既有 kill 腿范式）后 `-c` 能列出未完成 turn；续跑幂等（同幂等键二次执行不产生重复事件）；`test_session`/`test_runtime`/`test_jobs` 绿。
+- **性能要求**：rewind ≤50 ms（63k 事件，依赖 W1）；journal 写入 ≤0.2 ms/条（批量刷新），不阻塞 turn。
+- **兼容性/迁移影响**：两个新配置键默认 off → 零行为变化；journal 新文件在会话目录（旧档无该文件即视为「无未完成工作」）。
+- **完成标准**：rewind CLI/TUI 可用 + kill-9 恢复演练落盘 + CONTRACT 更新 + 幂等门测绿。
+
+#### T-33 skills 用户面（G-16）
+- **问题**：模型可调 + server RPC 可列，但 TUI 补全原语 `TuiPromptSkillCandidates`（`promptlib.pas:69/305`）零调用者；用户无从知道有哪些技能。
+- **根因**：呈现面未接线。
+- **目标形态**：`/skills` 列出可用技能（名称/来源/描述）+ 输入补全接入技能名 + 文档一页；技能来源与优先级沿用 `tools.skill.pas:41-42/350`。
+- **整改方案**：补全候选接进 TUI 输入补全管线（复用既有 completion 机制）；`/skills` 展示复用 server RPC（`server.commands.pas:180` `DiscoverSkills`）或本地发现（择一单源，禁双实现）。
+- **涉及范围**：`promptlib.pas`、`tui.complete.pas`、`tui.slash.pas`、`server.commands.pas`（如需）、`tests/tui/test_promptlib.lpr`、`docs/tools/CONTRACT.md`。
+- **API/架构调整**：无新公开面（复用既有发现函数）。
+- **实现顺序**：发现单源确认 → `/skills` → 补全 → 门测。
+- **前置依赖**：T-02。
+- **测试与验证**：补全候选在输入 `/sk` 与技能前缀时出现；`/skills` 输出与发现结果一致（同一 session 两次调用一致）；空技能目录显示空态；`test_promptlib`/`test_tui_slash` 绿。
+- **性能要求**：发现 ≤20 ms（缓存后 ≤1 ms）；补全候选 ≤2 ms/键。
+- **兼容性/迁移影响**：纯新增面；slash 表新增一条（同步四处：表 + 内建清单 + 校验 + 文档）。
+- **完成标准**：`/skills` + 补全可用 + 空态门测 + 文档。
+
+#### T-34 设置面板诚实化（G-18，P1，**诚实性缺陷**）
+- **问题**：`tui.settings.pas:150-168` 的 10 个键零消费者；面板只读；键不在 schema/env → 无法落值。
+- **根因**：面板按「文档投影」实现，未与配置系统打通。
+- **目标形态**：逐键决策表（**只有两种去向**）：**接线**（键进 CLI schema + env 白名单 + 真实消费者 + 面板可改）或**撤下**（从面板与文档移除，不留空承诺）。
+- **整改方案**：先产出 10 键决策表（键 / 现状消费者 / 决策 / 理由）；对接线键补消费者与可写交互（或降级为「只读展示真实生效值」——若如此，面板必须显示**实际值**而非静态文案）；对撤下键删除展示与文档引用。
+- **涉及范围**：`tui.settings.pas`、`tui.session.nodemodal.pas`、`docs/tui/*`（**`docs/tui/CONTRACT.md` 正被外部会话改 → 开工前置避让**；`PERFORMANCE.md` 归 T-14/T-17）、`tests/tui/test_app.lpr`；**接线键由 T-25 单源落盘**。
+- **API/架构调整**：配置 schema 与面板显示单源（面板从配置读当前值）。
+- **实现顺序**：决策表（落盘本章修订）→ 接线或撤下 → 门测。
+- **前置依赖**：T-02。
+- **测试与验证**：每个接线键有「设置 → 生效」断言（例如 `tui.mouse` 影响鼠标开关行为）；每个撤下键在面板与文档中零命中（grep 证据）；面板显示值 == 配置实际值断言。
+- **性能要求**：面板渲染零额外 IO（读缓存配置）。
+- **兼容性/迁移影响**：撤下键可能删除既有 UI 文案（对用户是「去掉假承诺」，属正向）；接线键改变配置面。
+- **完成标准**：10/10 键有明确去向且门测/证据到位（无第三种状态）。
+
+#### T-35 web_search 能力决策（G-19）
+- **问题**：无 `web_search` 工具（工具常量分布：`tools.base.pas:216` 14 个 + `tools.exec.pas:144`(Terminal)/`tools.lsp.pas:41-42`(Lsp,LspDiagnostics)/`tools.skill.pas:39`/`tools.fetch.pas:36`(FetchUrl)/`tools.media.pas:34`(image_generate)）；`FetchUrl` 又受空 allowlist 默认拒绝（`tools.fetch.pas:48/94/304`）；**另含模型侧读图边界（G-35）**：CLI 侧由 T-36 补 `--image`，但「模型在会话中读图」既无工具也无「非目标」裁决。
+- **根因**：从未立项；且默认安全档使「联网」实际不可用。
+- **目标形态**：明确决策：**接入**（新工具 `WebSearch`，经 core http facade，超时/限流/结果截断/引用回传；provider 侧若原生支持搜索则优先原生）或**明确非目标**（文档写明「不提供联网检索，仅 FetchUrl + allowlist」并在 user-guide 显式说明）。二者必选其一，不留悬空。**两项决策一并对账**：①联网检索（`web_search`）②模型侧读图（read-image）。**任务类型：决策型**（与实现型不同质——走「非目标」分支时零代码即达标，完成标准为文档 + 零命中证据）。
+- **整改方案**：按决策实现；若接入，则工具声明 `PermissionClass`（默认 ask）+ allowlist 尊重既有三道闸 + 结果大小上限（复用 `tools.truncate.pas`）+ 失败降级为结构化错误。
+- **涉及范围**：`tools.*`（新工具或文档）、`tools.assemble.pas`（lane：T-24 → T-22 → T-35）、`tests/tools`、`docs/tools/CONTRACT.md`、`docs/user-guide.md`；**若走「接入」分支，配置键由 T-25 单源落盘**。
+- **API/架构调整**：新增工具（若接入）或新增明确非目标声明。
+- **实现顺序**：决策 → 实现/落文档 → 门测。
+- **前置依赖**：T-02。
+- **测试与验证**：接入案：fake http 服务器返回结果 → 工具输出含标题/URL/摘要且被截断；网络失败 → 结构化错误不炸回合；allowlist 拒绝路径仍生效。非目标案：`grep -rn web_search` 仅在「非目标」说明中出现。
+- **性能要求**：接入案：单次 ≤3 s（超时硬上限）+ 结果 ≤32 KB。
+- **兼容性/迁移影响**：接入案新增工具（模型可见）；非目标案零代码影响。
+- **完成标准**：两项决策（`web_search` + 模型侧读图）落盘 + 对应门测/证据 + user-guide 更新（含「不提供」分支的显式说明）。
+
+#### T-36 CLI/headless 面补齐（G-20）
+- **问题**：18 条 slash；`analyze` 缺 `--model/--effort`、图片输入、结构化事件流；无 headless `agent stdio` 等价。
+- **根因**：CLI 面按早期最小集定格，未随能力增长。
+- **目标形态**：CLI 与 TUI 能力对齐（同一能力两入口都能用）：`analyze` 支持 `--model/--effort`（T-23 提供）、`--image`、`--events jsonl`（结构化事件流）；新增 `agent stdio`（JSON-RPC/行协议，供编辑器与其他工具集成，对照 `codex exec` / `opencode run` 的定位而非抄协议）。
+- **整改方案**：`cli.parse.pas` 扩展 + `cli.format.pas` 事件流输出（复用既有 `--format jsonl` 信封）+ 新子命令 `agent`（stdio 通道，复用 `server.rpc` 方法表，不新造协议）。
+- **涉及范围**：`cli.parse.pas`、`cli.format.pas`、`cli.analyze.pas`、`cli.sessionops.pas`、`server.rpc.pas`（复用）、`tests/cli/**`（**本任务自建目录**，新断言落此处）、`docs/user-guide.md`。**`tests/phase1/test_phase1.lpr`（12,772 行）冻结**——由 T-59 在 L7 拆分，本任务只沿用不改；T-36 与 T-59 的 lane 冲突由此裁定。
+- **API/架构调整**：CLI 语法面扩展（exit code 语义保持不变：0–5）；`agent stdio` 成为集成入口（协议文档化）。
+- **实现顺序**：`--model/--effort/--image` → `--events` 流 → `agent stdio`。
+- **前置依赖**：T-21/T-23（注入与模型面）；T-59 的目录拆分**不阻塞**（`tests/cli/` 由本任务自建，L7 再交 T-59 统一形态）。
+- **测试与验证**：CLI 断言（fixture 输入 → 期望 stdout/exit code）；图片输入走 replay provider 断言 image part 上行；事件流可被逐行解析（每行合法 JSON + 末尾 summary）；`agent stdio` 冒烟：初始化 → 一轮对话 → 工具调用 → 退出，退出码 0。
+- **性能要求**：CLI 冷启不退化（现值 7.66–16.06 ms；门限 ≤30 ms）；事件流无额外缓冲延迟（逐行 flush）。
+- **兼容性/迁移影响**：新增旗标/子命令（旧语法与退出码不变）；`agent stdio` 为新增面。
+- **完成标准**：三类新能力可用 + CLI 断言绿 + user-guide 更新 + 冷启门限入 `bench-check.sh`。
+
+### W4 纵深与超越面
+
+#### T-41 内容寻址消息体 + 引用式 append（O-G2，P1）
+- **问题**：事件体逐条内联写入，重复内容（同一文件内容、同一工具输出、同一指令）反复占字节；对照 grok 92% 重复写，我们在同一数量级上有同类风险（未量化 → 本任务先量化）。
+- **根因**：无内容去重层。
+- **目标形态**：事件体按 `sha256`（**core 公开 facade `nextpas.core.crypto.hash` 的 `SHA256`（`:102-103`，实测存在），禁自研、禁新增 core 面**）落 `blobs/` 内容寻址存储；事件以引用（hash + len）指向；重复内容零增量写入。**真源语义（D19 无需修订）**：`events.jsonl` 仍是**唯一客观真源**——同一 payload 的**首次出现内联全文**，其后重复出现才写 `blob_ref`；故仅凭 `events.jsonl` 即可完整重建（blob 缺失只影响随机读取优化，不影响重建与导出）；`blobs/` 是**可派生、可丢弃的物化缓存**（删除后由内联首份重建），因此不引入多文件 fail-closed 真源，也不违反 session CONTRACT「派生面须可派生或可丢弃」。
+- **整改方案**：新单元 `src/code888.session.blobstore.pas`（写入去重 + 读取校验 + GC：孤儿清理 + 缺失即按内联首份重建）；事件序列化增 `blob_ref` 形状（版本化，旧档可读）；写入路径：首份内联、重复外置，内容 > 1 KB 才建 blob。**先量化门**：第一刀先测现状重复率与可省字节（`benchmarks/session` 夹具 + 活会话副本），**可省字节 <10% 即撤项**（写进完成标准，禁为超越面制造可用性风险面）。
+- **涉及范围**：新单元 `src/code888.session.blobstore.pas`、`session.core.pas`（写入/读取/折叠，**接线在批 2**，§G4.0）、`session.export.pas`（导出需展开引用）、`docs/session/CONTRACT.md`、`tests/session`、`benchmarks/session`、`docs/module-registry.md`（新单元登记行，交 T-51b）。
+- **API/架构调整**：落盘格式版本 +1（向后兼容读：无 `blob_ref` 即旧档）；新增 `TSession.VerifyBlobs`（只读自检）；导出必须展开引用（保证「导出即可移植」）。
+- **实现顺序**：度量现状（重复率基线）→ blob 写读 → 引用形状 → 导出/校验 → GC → 门测。
+- **前置依赖**：T-11/T-12（折叠与索引形状定稿）。
+- **测试与验证**：重复内容（同 payload 两次）→ 磁盘字节增量为 0（断言文件尺寸与 blob 数）；blob 缺失 → 读取 fail-closed 且报出缺失 hash；旧档（无引用）读路径不变；导出展开后与内联旧档逐字节等价；GC 后孤儿清零且存活引用完好。
+- **性能要求**：写路径额外开销 ≤15%（哈希 + 目录写）；读路径展开 ≤5%（引用解析）；对 63k 事件夹具，重复率与字节节省实测落盘（目标：写字节量 ≤ 现状 1/3）。
+- **兼容性/迁移影响**：会话目录多 `blobs/`（**可删**：删除后按内联首份重建或整目录按需重建）；旧档零迁移；真源仍是 `events.jsonl`（备份/移动只需它，`blobs/` 可选；`session.export` 保证单文件可移植）。
+- **完成标准**：重复率与体积收益实测（**≥10% 才继续；否则撤项并报告**）+ 四类门测绿 + CONTRACT 版本说明 + 导出可移植门测 + `blobs/` 可删可重建门测。
+
+#### T-42 AppendBatcher 组提交（O-G7，P1，core 反哺）
+- **问题**：写路径已有攒批 Sync（`docs/session/CONTRACT.md` §「掉电契约」与 `src/code888.session.core.pas:344/835` 的 `EventSyncBatch`），**但批规模/触发阈值/合并 fsync 策略没有常量、没有门测、没有吞吐基线**，大回合下仍是「一批一 Sync、批间不合并」；三家均无显式组提交策略（codex 逐条 durable、opencode 每事件一事务）。
+- **根因**：core 缺「批量提交 + fsync 合并」原语（app 侧 `EventSyncBatch` 是唯一耐久点却缺策略与常量）。
+- **目标形态**：core 提供 `AppendBatcher`（内存缓冲 + 时间/条数双阈值 flush + 合并 fsync + 崩溃时「已确认写入」语义显式化）；app 侧经 facade 使用（禁止直写文件）；**接线形态**：批处理落在既有 `EventSyncBatch` 单一写路径内（`docs/session/CONTRACT.md` §6.6.1「唯一耐久点」语义不变），禁另立第二耐久点。
+- **整改方案**：按 `AGENTS.md` #7 在 core worktree 实现（新模块 + 单测 + bench），落 origin/main 后 app 接线；app 侧把 `EventSyncBatch` 内部实现切换到 batcher（对外签名与「turn 结束强制 flush」不变）；**core landing 排队**（串行点 X5，受 T-02 未决阻塞），落地证据含 tag。
+- **涉及范围**：core：新模块 `nextpas.core.io.appendbatcher.pas`（命名待定，按 core 命名约定）+ 测试 + bench；app：`session.core.pas`、`docs/nextpas-core-bridge.md`（反哺记录）。
+- **API/架构调整**：新 core facade；app 侧写路径从「逐条」变「批量 + 强制点」。
+- **实现顺序**：core worktree 实现与绿 → 落 main → app 接线 → 门测。
+- **前置依赖**：T-02（构建绿）；core 侧与 T-41 不共享文件（可并行）。
+- **测试与验证**：core 侧：阈值触发 flush、强制 flush、崩溃语义（丢未 flush 但已确认数据为零）、并发多写者安全；app 侧：回合结束强制 flush 后 kill → 已确认事件零丢失（复用既有 kill 腿范式）；吞吐 bench（条/秒）与延迟分布落盘。
+- **性能要求**：写吞吐 ≥现状 3×（条/秒）；单条追加延迟 P99 ≤现状（组提交不得牺牲单条延迟的可用性，说明折中）。
+- **兼容性/迁移影响**：落盘格式不变（仍是 `events.jsonl`）；耐久语义需在 CONTRACT 写明（「已 flush」= 已 fsync）。
+- **完成标准**：core 落 main（含 tag）+ app 接线 + 吞吐/耐久门测 + bridge 记录。
+
+#### T-43 帧夹取/背压 + 帧成本解耦门禁（G-08/O-G3，P1）
+- **问题**：渲染已优但无「帧成本与历史长度解耦」的显式门禁；缺最小帧间隔与每帧提交单元上限（codex 有 120 FPS + 32 cell 背压）。
+- **根因**：性能优势靠结构（DirtyRows）而非策略层；无策略层兜住异常输入。
+- **目标形态**：渲染策略层 = 最小帧间隔 + 每帧最大提交单元 + 既有帧预算降级的合成；门禁断言 10k/100k/1M 历史下打字帧成本同阶（≤1.5×）。
+- **整改方案**：`tui.render.pas`/`tui.diff*` 侧引入策略参数（可配置：`tui.frame_min_interval_ms`、`tui.frame_max_units`）；bench 增 1M 行历史档；`bench-check.sh` 登记解耦门限。
+- **涉及范围**：`tui.render.pas`（**外部会话正在改 → 开工前置避让**）、`tui.dirty.pas`、`tui.scrollback.*`（只读度量）、`benchmarks/tui/bench_tui.lpr`、`scripts/bench-check.sh`（条目由 T-17 单源登记）；配置键 `tui.frame_min_interval_ms`/`tui.frame_max_units` 由 **T-25** 单源落盘。
+- **API/架构调整**：新增两个 TUI 配置键（进 schema/env）；渲染策略从隐式变显式。
+- **实现顺序**：1M 档基准 → 策略参数 → 门禁 → 回归。
+- **前置依赖**：T-17（重标定在同一次做）。
+- **测试与验证**：打字帧成本 10k/100k/1M ≤1.5×；idle 帧零成本保持（现值 250 ns）；负向：关闭 DirtyRows 快速路 → 门禁必红；`test_render`/`test_dirty` 绿。
+- **性能要求**：帧夹取不增加稳定态开销（≤1 µs/帧）；降级路径在有背压时保 ≥30 FPS 感知。
+- **兼容性/迁移影响**：默认值取「不改变现有行为」的温和档；配置键新增。
+- **完成标准**：三档解耦断言绿 + 负向红证 + 配置键文档。
+
+#### T-44 跨进程写者锁（O-G8，P2）
+- **问题**：多实例/多 worktree 可同时写同一 home 的会话目录，无写者协调（对照 codex `writer_lock.rs`）；现只有 in-process 锁（`FMu`）。
+- **根因**：单进程假设。
+- **目标形态**：会话级**跨进程**写者锁，原语必须是 core 的 `nextpas.core.fs.OpenLocked` + `IFile.Lock/TryLock`（`nextpas.core.fs.pas:86`、`nextpas.core.fs.intf.pas:22`，底层 flock/LockFileEx）+ 单写者不变量门测 + 冲突时明确行为（拒绝/等待/降为只读）。**明确拒绝复用 `tools.flock.pas`**：其 `TPathLockTable` 是**进程内**路径锁表（单元自述「无 IO、无线程创建」，`:1-15`），给不出跨进程互斥；且 session → tools 的 `uses` 边违 registry（`docs/module-registry.md`），会被 T-51 硬门判红。
+- **整改方案**：锁原语走 core facade（`OpenLocked`/`TryLock`）；若需扩展原语，按 `AGENTS.md` #7 走 core worktree，并与 T-42/T-54 共用 core landing 队列（禁第二套锁）；CONTRACT 增「单写者」不变量与冲突行为；TUI/CLI/daemon 三入口统一走锁获取；`tools.flock.pas` 保持「进程内路径锁」职责不变（不跨界）。
+- **涉及范围**：`session.core.pas`（**批 2**）、`server.daemon.pas`（lane：T-52 → T-44 之后）、`docs/session/CONTRACT.md`、`tests/session`；（如需扩展 core 锁原语）core worktree + `docs/nextpas-core-bridge.md` 反哺记录。
+- **API/架构调整**：写路径新增锁获取前置；新增冲突错误类型/退出码映射。
+- **实现顺序**：锁原语确认 → 写路径接线 → 冲突行为 → 门测。
+- **前置依赖**：T-41/T-42（写路径定稿，避免二次改动）；core 侧锁原语扩展（若有）随 T-42 的 core landing 队列。
+- **测试与验证**：双进程并发写同一会话：一写者成功、另一写者按策略拒绝/等待（断言无交错损坏）；stale 锁释放（进程被 kill 后锁可回收）；单进程路径零额外开销（≤0.1 ms）。
+- **性能要求**：锁获取 ≤1 ms；稳态写路径无额外 syscall 抖动。
+- **兼容性/迁移影响**：默认行为需与现状兼容（单实例场景零感知）；多实例场景新增明确拒绝语义（文档写明）。
+- **完成标准**：双进程门测 + 冲突语义文档 + 不变量入 CONTRACT。
+
+#### T-45 指令 delta 下发（O-G5，P2）
+- **问题**：系统提示/项目指令每轮整段重发（T-21 落地后会成为 token 成本与写入放大的来源）。
+- **根因**：无「模型已见版本」记录与增量下发。
+- **目标形态**：指令按 `key+hash` 存储；会话记录「已下发版本」；变更时只发 delta 段（吸收 opencode `instruction_blob` + epoch 思路，形态自定义）。
+- **整改方案**：在 `context.prompt` 单元内加「版本账本」（会话 meta 或事件）；provider 面支持 delta 形态（家系差异：不支持增量的家系退化为整段）；门测断言「未变更时零增量内容」。
+- **涉及范围**：`context.prompt.pas`（lane：T-21 → T-45）、`provider.reqmapping.pas`（lane：T-21 → T-45）、`session.core.pas`（meta/事件，**批 2**）、`docs/provider/CONTRACT.md`、`tests/provider`。
+- **API/架构调整**：新增指令版本账本；provider 请求装配支持 delta。
+- **实现顺序**：版本账本 → delta 装配 → 家系降级 → 门测。
+- **前置依赖**：T-21（指令注入）。
+- **测试与验证**：首轮全量、二轮零增量、变更后仅 delta（逐条断言出站请求文本）；账本损坏 → 退化为全量（fail-safe）；`test_provider` 绿。
+- **性能要求**：装配 ≤1 ms（缓存命中）；每轮请求 token 数下降可测（落盘对比）。
+- **兼容性/迁移影响**：账本为会话内状态（旧档无账本 → 首轮全量，行为等价）。
+- **完成标准**：三类门测绿 + token 节省实测落盘。
+
+#### T-46 compaction 作为读取边界（P2）
+- **问题**：压缩后的历史在**存储侧**仍被全量扫描（只有上下文侧做了裁剪）；opencode 把两者合并（`session/history.ts:28-59`）。
+- **根因**：读取侧未利用 checkpoint 语义。
+- **目标形态**：存在 completed checkpoint 时，默认读取从该点起（保留完整回放能力的显式开关，供导出/校验使用）；与 T-12 索引旁车协同（checkpoint 后索引段可截断）。
+- **整改方案**：`session.core.pas` 折叠与索引旁车读取起点按「最近 completed checkpoint + provenance（provider/model 兼容性）」决定；导出/分享/校验路径强制全量（影响面隔离）。
+- **涉及范围**：`session.core.pas`（**批 2**）、`session.checkpoint.pas`（lane：T-32 → T-46）、`session.replayindex.pas`（只读消费 T-12 产物）、`session.export.pas`（强制全量）、`docs/session/CONTRACT.md`、`tests/session`。
+- **API/架构调整**：读取起点语义显式化（`LoadSession` 可选参数或配置）；CONTRACT 写明「压缩即读取边界」与例外路径。
+- **实现顺序**：provenance 判定 → 读取起点 → 索引协同 → 门测。
+- **前置依赖**：T-12、T-32（checkpoint 接线）。
+- **测试与验证**：压缩后打开成本下降（可测：同一会话压缩前后打开耗时）；导出仍含全部历史（逐条断言）；provenance 不兼容时全量读取（不误用）；`test_session` 绿。
+- **性能要求**：压缩后打开成本 ≤ 未压缩的 1/3（63k 事件场景）。
+- **兼容性/迁移影响**：默认行为变化（读取起点）需在 CONTRACT 与 user-guide 明写（用户可能期待「看到全部历史」——滚动回看走显式路径）。
+- **完成标准**：三类门测绿 + CONTRACT 明写 + 成本实测。
+
+### W5 架构/文档/测试卫生（不阻塞关键路径，可与 W1–W4 并行）
+
+#### T-51 模块 allow-list 门禁 v2（G-21，P1）
+- **问题**：`layer()` 粗化使 registry 逐模块 allow-list 形同虚设；实测 6 条违规边（含 `workspace.permission` → `session.export` 破坏「无 IO」声明）。
+- **根因**：门禁用「层号」近似依赖方向，而契约用的是「逐模块白名单」。
+- **目标形态**：门禁**机器源**＝脚本侧白名单文件（`scripts/module-allowlist*.txt`，每行 `unit<TAB>允许前缀<TAB>理由<TAB>到期`）；`docs/module-registry.md` 保持人读散文（**它不是 unit 级机器可解析白名单，禁当解析源**，只作交叉引用与文档一致性门）；任何未登记边即红；豁免必须**带理由+到期**（可审计）。
+- **整改方案**：`check-modules.sh` 增加「白名单文件驱动」校验（parse `scripts/module-allowlist*.txt` → 与实测 uses 图比对；registry 仅作一致性对照）；先修 6 条违规边（`workspace.permission` 去 IO 化：`ExportPermRules` 改注入式或上移装配点；tui 四条按 allowlist 调整或补登记）；豁免清单从代码常量迁到 `scripts/` 的显式文件（含理由/到期）；**新单元登记时序硬约束**：W2–W4 新建单元（T-12 `session.replayindex`、T-21 `context.prompt`、T-32 `runtime.journal`、T-41 `session.blobstore`）必须在 **T-51b 转硬门之前**登记 allowlist 与 registry，否则门禁一落地即把本波成果判红。
+- **涉及范围**：`scripts/check-modules.sh`、`scripts/module-allowlist*.txt`（新）、`src/code888.workspace.permission.pas`、`src/code888.tui.{statusproc,launch.policy,session.view.approval,runtimeport,udssnap}.pas`、`docs/module-registry.md`、`docs/design-conventions.md §4`。
+- **API/架构调整**：`workspace.permission` 恢复「纯逻辑、无 IO」；若确实需要导出能力，则改为注入接口（调用方传写入器）。
+- **实现顺序**：门禁实现（先只报不拦）→ 修违规 → 转硬门。
+- **前置依赖**：T-02。
+- **测试与验证**：负向：故意加一条违规 uses → 门禁红；正向：现状绿；豁免到期机制自检（过期的豁免即红）。
+- **性能要求**：门禁运行 ≤5 s（解析 + 图比对）。
+- **兼容性/迁移影响**：可能有若干「原本能过」的边被拦（属预期的收紧）；`tui.udssnap` 等白名单改为显式登记。
+- **完成标准**：硬门绿 + 6 条违规清零或带理由登记 + registry 文档与代码一致。
+
+#### T-52 全局态收敛（G-22，P1）
+- **问题**：`server.daemon` 72 个全局、`relay.link` 57 个、`server.agent` 20 个、`provider.http` 16 个、`workspace.git` 9 个（合计与其他共 280 个 `G*` 全局）。
+- **根因**：早期以全局态换「少传参」，与「模块化 + 可测」冲突。
+- **目标形态**：进程级状态收进显式上下文对象（`TServerInstance`/`TRelayLinkCtx`…），全局仅留常量；单测可构造两个实例互不干扰。
+- **整改方案**：按模块分批（daemon → relay.link → server.agent → provider.http → workspace.git），每批一次提交；用「两个实例并行」的门测证明隔离。
+- **涉及范围**：如上五单元 + 各测试。
+- **API/架构调整**：内部结构变更（公开面尽量不动）；新增上下文类型。
+- **实现顺序**：daemon（收益最大）→ relay.link → 其余。
+- **前置依赖**：T-02；与 T-24/T-21（`server.agent.pas`）、T-53（`runtime.turn.pas` 转接）按 §G4.0 lane 串行。
+- **测试与验证**：每批：双实例隔离门测 + 既有套件全绿 + 无新增全局（`grep -c '^G[A-Z]'` 递减且落盘）。
+- **性能要求**：改动不得引入堆分配热点（上下文对象指针传递；基准对比 `bench` 面）。
+- **兼容性/迁移影响**：内部重构，无对外接口变化；若个别无参函数需加参，属内部面。
+- **完成标准**：全局计数降到**枚举化目标**——`server.daemon.pas` = 0；`server.relay.link.pas` ≤5（白名单逐条列出，禁「其余」表述）；`server.agent.pas`/`provider.http.pas`/`workspace.git.pas` 各 ≤2（同前枚举）+ 双实例门测 + 套件绿。
+
+#### T-53 接口与参数清理（G-23）
+- **问题**（口径按实测重写）：≤1 实现 **39/50**（38 恰 1 + 1 零实现 `IToolGitRepository`）；**10 个宿主接口由 `runtime.hosts.pas:229-243` 单类实现**（含首轮漏列的 `ITeamHost`；`IRequestHost` 有 3 实现）；`tui.port` 的 IRunPort/IWorkspacePort/ISnapshotPort **各 1 实现**（`tui.runtimeport.pas:56-57`、`tui.loop.pas:51-54/266-272`）；33 个过程参数 >10（Top 25 参数）；**另有零生产调用者能力**：`LearnPermRule`/`prdAllow`/`prdDeny`（`workspace.permission.pas:149`）。
+- **根因**：为解耦而解耦 + 上下文直传参数。
+- **目标形态**：每个「单类实现 / 零实现 / 零调用者」三态各只有两种去向：**删除**（直接依赖具体类或删死面）或**补第二实现/接线**（须有真实用途，禁为测试而测试）；参数 >10 的过程 Top-5 改为 record 上下文包（复用既有 `TTurnContext` 范式）。
+- **整改方案**：①Top-5 参数包：`SessionViewApplyMouse`(25)、`SessionViewViewportRender`(20)、`SessionViewFrameRender`(17)、`ReactorAttachConn`(16)、`FileLaneAcquireBudget`(13)；②零实现接口（实测 1 个：`IToolGitRepository`）与 10 个单类实现宿主接口逐个裁决（删除 / 补第二实现 / 登记为「有意单实现 + 理由」）；③零调用者能力同批处置——`LearnPermRule`/`prdAllow`/`prdDeny` 接线（learned 规则进 approval 决策链）或删除（与 runtime approval 表单源，禁双实现）。
+- **涉及范围**：`runtime.turn.pas`、`runtime.hosts.pas`、`tui.port.pas`、`tui.session.view.hover.pas`、`tui.session.view.frame.pas`、`server.daemon.pas`、`runtime.turn.filelane.pas`、`workspace.permission.pas`（零调用者能力处置）、`docs/module-registry.md`（裁决登记）、相关测试。
+- **API/架构调整**：接口删除属内部面；参数包引入新 record 类型。
+- **实现顺序**：参数包（机械、低风险）→ 零实现接口审计与处置。
+- **前置依赖**：T-52（daemon 重构会动 `ReactorAttachConn`）、T-22（`runtime.turn.pas` lane：T-22 → T-53）。
+- **测试与验证**：参数包改动：既有套件全绿 + 调用点逐处复核（无行为变化）；接口删除：`grep` 零残留 + 编译零警告。
+- **性能要求**：参数包不得引入拷贝热点（传 `const`/`var` 引用）。
+- **兼容性/迁移影响**：内部面；测试若 mock 接口需同步更新。
+- **完成标准**：三态逐条有去向（删除/接活/登记理由），实测基数为「零实现 1 + 单类实现 10 + 零调用者 3」；Top-5 参数包完成；套件绿。
+
+#### T-54 重复实现抽取为公共能力（G-24，P1）
+- **问题**：路径归一 5 族、JSON 标量 5 处、token 计量 4 处、`SetLength(..., Length(...)+1)`（**严格式 89 处**；宽松 92 / 任意式 164，口径见 §G2.D G-24）、编辑器帽值判定 5 处；`check-duplication.sh` 规则未覆盖这些族。
+- **根因**：抽取规则按「已知函数名白名单」写，未做语义族覆盖；core 侧缺 `path`/`jsonscalar` 等公共面。
+- **目标形态**：五族各抽一个单源（**core 优先，不在 app 侧扩面**：路径归一 → 复用**已存在**的 `nextpas.core.path`（core/src 内实测在位，避免新建）；JSON 标量 → 下沉为 **core 新面**（明确拒绝在 app 侧新建 `shared.jsonscalar` 扩面——通用能力按 `AGENTS.md` 抽到 core）；token 计量 → 单源（core 或 app 择一并写明理由）；`SetLength(X, Length(X)+1)` → 倍增/预分配单源；编辑器帽值判定 → 单源），并补 **5 条** `check-duplication.sh` 规则（每族一条）防回归。
+- **整改方案**：core 侧新增/补齐（走 worktree，AGENTS.md #7）→ app 侧替换调用 → 规则固化 → 负向验证（复刻一处重复即红）。
+- **涉及范围**：core：`nextpas.core.path*` 等；app：`tools.search.pas`、`tools.flock.pas`、`runtime.hosts.pas`、`tui.runtimeport.pas`、`tui.runtimeport.cells.pas`、`server.ide.pas`、`tools.mcp.oauth.pas`、`tools.patch.pas`、`tools.question.pas`、`runtime.budget.pas`、`runtime.subagent.pas`、`editor.*` 家族、`scripts/check-duplication.sh`。
+- **API/架构调整**：core 新 facade（path/json/token 面）；app 侧公开面不变（内部替换）。
+- **实现顺序**：core 面 → app 替换（按族分批）→ 规则 → 负向红证。
+- **前置依赖**：T-02；core 侧与 T-42 不共享文件（可并行，但同属 core 反哺需排队 landing：**core landing 串行队列 X5**）。
+- **测试与验证**：每族**独立**等价性门测（新旧实现同输入同输出；边界含空串/超长/多分隔/绝对与相对路径/`..` 逃逸）；`SetLength` 替换：性能不回退（千/万级追加 bench 对比）+ 语义不变；**5 条规则各自**负向红证（复刻一处重复即红）。
+- **性能要求**：`SetLength+1` 替换后批量追加 ≥5× 吞吐（O(n²)→O(n)）；路径归一 ≤1 µs/次。
+- **兼容性/迁移影响**：内部替换；core 新面需在 bridge 登记。
+- **完成标准**：五族单源（承载在 core，app 侧零重复）+ **5 条**规则 + 逐族等价门测绿 + 负向红证 + 套件绿 + 吞吐证据（`SetLength+1` 清零且追加 ≥5×）。
+
+#### T-55 静默异常清理（G-25）
+- **问题**：**12 处真吞**（补首轮漏列的 `server.agent.pas:3734`）+ **22 处空 `except end;`**（含 `tools.exec.pas:895` 在 `Destroy` 内吞且无注释，以及首轮漏列的 `workspace.worktree.pas:883`、`workspace.worktree.guard.pas:129`）→ 共 **34 处**待处置。
+- **根因**：早期「不让异常打断主流程」的写法未补「记录/上报」。
+- **目标形态**：每处二选一：**上报**（结构化日志/事件）或**具名忽略 + 注释写明为何安全**；禁止无说明的静默。
+- **整改方案**：逐处审计（**34 处**）→ 分类处置 → 门禁（`check-duplication.sh` 或新脚本禁止 `except end;` 无注释形态）。
+- **涉及范围**：`provider.http.pas`、`provider.adaptercommon.pas`、`server.agent.pas`、`tools.exec.pas`、`tools.assemble.pas`、`tools.lsp.pas`、`tools.mcp.oauth.pas`、`tools.mcp.store.pas`、`tools.mcp.wire.pas`、`tui.loop.pas`、`tui.loop.services.pas`、`workspace.worktree.pas`、`workspace.worktree.guard.pas` + 门禁脚本。
+- **API/架构调整**：新增诊断上报调用（沿用既有 diag/事件面）。
+- **实现顺序**：`Destroy`/清理路径优先（最危险）→ 其余 → 门禁。
+- **前置依赖**：T-02。
+- **测试与验证**：门禁负向（插入一处裸 `except end;` → 红）；关键站点构造失败注入测试（如 LSP 断连/HTTP 半包），断言有可观测记录且不炸。
+- **性能要求**：新增上报不在热路径（或为惰性）。
+- **兼容性/迁移影响**：行为更「响」；可能暴露此前被吞的真实错误（预期收益）。
+- **完成标准**：34 处全部有处置 + 门禁有牙 + 套件绿。
+
+#### T-56「后刀」回收（G-26）
+- **问题**：**25 行 / 11 个单元**的 `FOLLOW-UP`/「装配留后刀」标记（实现但不可达；口径＝`grep -rn "后刀\|FOLLOW-UP" src/`；首轮「43 行 / 24 单元」不可复现）。
+- **根因**：先实现后装配，缺回收门。
+- **目标形态**：归零——每处要么接线（可测），要么删除（附理由），要么转成 ROADMAP 显式条目（带编号与验收）。
+- **整改方案**：全量清点（把 grep 命令写进门禁脚本作为口径）→ 逐条决策 → 执行 → 门禁（禁止无编号的 `FOLLOW-UP` 文本）。
+- **涉及范围**：`tui.loop.pas`、`tui.session.view.anim.pas`、`tui.terminal.pas`、`tui.theme.pas`、`tui.session.picker.pas` 等 **11 个单元** + `scripts/` 门禁（`tui.theme.pas` 与外部会话避让）。
+- **API/架构调整**：接线项可能引入新配置键/入口。
+- **实现顺序**：按收益排序（用户可见 > 内部能力）。
+- **前置依赖**：T-02。
+- **测试与验证**：接线项有门测；删除项有 grep 零残留证据；ROADMAP 条目编号可检索。
+- **性能要求**：无（或接线项自带）。
+- **兼容性/迁移影响**：低。
+- **完成标准**：25 行 → 0（接线带门测 / 删除带 grep 零残留 / 转 ROADMAP 条目带编号）+ 门禁口径命令落盘。
+
+#### T-57 公开 API 类型收敛（G-27，P2）
+- **问题**：公开面泄漏 `TBytes`（`config.pas:197/1149`、`tui.img.pas` 多处、`session.migration.pas:88`、`tui.session.view.image.pas:38/77`）与 `TDateTime`（`workspace.git.pas:240`）。
+- **根因**：core 缺 `Binary`/`Instant` 值类型。
+- **目标形态**：公开签名只暴露 core 值类型（core 侧补**不与 RTL 同名**的值类型，例如 `nextpas.core.base.TBinary`（字节块；**禁命名 `TBytes`**——与 FPC RTL 内建 `TBytes` 同名会使「公开面扫描」无法用名字区分，目标不可证伪）与 `IInstant`（时间点，替代 `TDateTime`）），或本轮先在 app 侧以别名 + 转换层收口（转换层须标注归属任务与到期，禁长期双形态）。
+- **整改方案**：core 侧补齐（worktree）→ app 侧换签名（保留兼容 forwarding 若公开面已被测试固定）。
+- **涉及范围**：core base/io 面；app 上述单元（`config.pas`、`tui.img.pas`、`session.migration.pas`、`tui.session.view.image.pas`、`workspace.git.pas`）+ 测试 + **新增 `scripts/check-public-api.sh`**（扫描门本体，与规则表同属交付物）。
+- **API/架构调整**：签名级变更（需要迁移说明）。
+- **实现顺序**：core 类型 → app 换面 → 兼容薄转发 → 清理。
+- **前置依赖**：T-02。
+- **测试与验证**：编译零警告；既有断言按新签名更新；公开面扫描脚本（新增；规则＝app `interface` 段出现 `TBytes`/`TDateTime`/`TStream` 等 RTL 标识符即红，`nextpas.core.*` 限定的 `TBinary`/`IInstant` 白名单放行）零命中 + **负向红证**（故意加一处 `TBytes` 参数即红）。
+- **性能要求**：零拷贝语义不变。
+- **兼容性/迁移影响**：公开面变更 → 需要 `CHANGELOG.md` 与迁移说明（本章 §G8）。
+- **完成标准**：扫描零命中（含负向红证）+ 套件绿 + 迁移说明落盘（`CHANGELOG.md` + 迁移段）。
+
+#### T-58 构建闭包 per-target 化（G-04，P1）
+- **问题**：`CODE888_SRC_ALL`（`Makefile:37`）被 148 处引用 → 任一测试编译全 src；全量编译 48.2 s / 1.07 M 行。
+- **根因**：依赖闭包按「全仓」而非「target 传递闭包」计算。
+- **目标形态**：每个 target 只依赖其传递 `uses` 闭包（复用 `check-modules.sh` 已有的 uses 图计算产物），配 `.d` 依赖或指纹缓存；全量仍可由显式目标触发。
+- **整改方案**：生成每 target 的源文件清单（脚本从 uses 图推导 + 显式登记 bench/tests 夹具）→ 改 Makefile 变量为 per-target → 保留 `CODE888_SRC_ALL` 仅给收尾/发布目标；构建指纹（`build-inc.sh`）同步。
+- **涉及范围**：`Makefile`（主）、`scripts/build-inc.sh`、新增 `scripts/dep-closure.sh`。
+- **API/架构调整**：构建系统语义变更（文档写明）。
+- **实现顺序**：闭包生成器 → 一个 target 试点 → 全量切换 → 计时取证。
+- **前置依赖**：T-02；与 T-51（同一 uses 图来源）协同但文件不冲突。
+- **测试与验证**：试点 target 只编译闭包内文件（对比编译日志文件数）；全量目标仍全绿；改动一个源文件 → 受影响 target 重建、无关 target 不重建（计时取证）；`make` 各常用目标冒烟。
+- **性能要求**：单模块测试构建时间下降 ≥5×（目标 <10 s，当前单测=全仓编译）。
+- **兼容性/迁移影响**：开发者习惯变化（文档 + README）；CI 时间下降。
+- **完成标准**：per-target 生效 + 计时证据 + 全量仍绿 + 文档更新 + **吸收 T-02（`NEXTPAS_CORE` 缺省行）与 T-16（`bench-session-open` 目标行）的按序改动**（§G4.0）。
+
+#### T-59 测试形态与目录（G-29）
+- **问题**：3,231 断言挤在 4 个万行巨文件；缺 `tests/cli/`、`tests/hooks/`、`tests/shared/`。
+- **根因**：按历史批次归档。
+- **目标形态**：按模块拆分（`tests/cli/`、`tests/hooks/`、`tests/shared/` 新建；巨文件按模块切分），每个 target 独立可跑；计数与 `docs-check`（`ttest_entries`）同步。
+- **整改方案**：迁出而非重写（断言逐条搬移，保持字符串不变以便审计）；更新 Makefile 目标表（与 T-58 协同）；`docs-check` 的计数守卫同步。
+- **涉及范围**：`tests/**`、`Makefile`（lane：T-58 → T-59）、`docs/`（focused-gate 指针）；文档计数守卫 = **`make docs-check`**（该目标内联于 `Makefile`，**不存在 `scripts/docs-check.sh`**）；**另含「模块无测试目标」清单处置**：`tools.mcp.*`、`tools.lsp`、`tools.media`、`tools.memory`、`tools.skill`、`tools.fuzzy`、`tools.flock`、`shared.tokens`、`shared.jsonscalar` 无专属 test 目标 → 逐条「补目标」或「显式登记为由聚合套件覆盖 + 理由」。
+- **API/架构调整**：无源码变更。
+- **实现顺序**：`tests/cli/` → `tests/hooks/` → `tests/shared/` → 巨文件切分（分多次提交）。
+- **前置依赖**：T-58（同改 Makefile，需串行）、T-36（`tests/cli/` 已由其自建，本任务只做形态统一）。
+- **测试与验证**：迁移前后断言总数一致（`ttest_entries` 计数）；每个新 target 独立可跑且绿；无重复断言（同名字符串去重检查）。
+- **性能要求**：单模块测试套件运行时间下降（叠加 T-58）。
+- **兼容性/迁移影响**：开发者需改习惯（文档写明）；CI 脚本引用路径需同步。
+- **完成标准**：目录补齐 + 断言计数守恒 + 无测试目标模块清单逐条有去向 + 全量绿。
+
+#### T-60 文档单源合并（G-28）
+- **问题**：273 个 `.md`；重复候选（`git-change-migration.md` vs `git-change-remediation.md`；8 个 `tui-*.md` vs `docs/tui/`；core-* 缺口 vs `bridge §6.10`）；registry 与代码不符；`PERFORMANCE.md` 端到端表述需降级为实测口径（T-14 已含）。
+- **根因**：一事一主源执行不彻底；多轮追加未合并。
+- **目标形态**：每个主题一个主源；重复文档合并后删除；过期内容删净（不留误导）；索引（`docs/README` 或等价）指向主源。
+- **整改方案**：产出逐文件动作清单（合并/改名/删除/保留）→ 执行 → `docs-check` 与链接校验。
+- **涉及范围**：`docs/**`、`README.md`、**`docs/plans/*-draft.md`（6 份：concurrency-scheduling / env-secrets / os-sandbox / resume-closure / status-command 等 → 合并回主源或删除）**、**仓库根 `ppas.sh`（37,656 B FPC 链接脚本产物，含 `/tmp/cleanroom` 绝对路径 → 删除或入 `.gitignore`）**、**`progress.md`（11,997 行 / 1.2 MB → 轮次摘要化，超长明细移 `logs/YYYY-MM-DD-*.md`）**；门禁 = `make docs-check`（内联目标，无独立脚本）。
+- **API/架构调整**：无。
+- **实现顺序**：清单 → 合并/删除 → 链接修复 → 门禁。
+- **前置依赖**：T-02；与 T-51（module-registry 同步）协同。
+- **测试与验证**：`make docs-check` 绿（含相对链接校验）；被删文档的引用零残留（grep）；主源声明在每份文档头部。
+- **性能要求**：无。
+- **兼容性/迁移影响**：外部引用（若有）需更新；删除文档前确认无代码/脚本引用。
+- **完成标准**：清单全部执行（含 drafts / `ppas.sh` / `progress.md` 三项卫生）+ 门禁绿 + 文档树可导航（索引可用）。
+
+#### T-61 协作与工作树可见性（G-05/G-31）
+- **问题**：主树被外部会话并行改（7 文件）；core 36 worktree + 多处待决分支；缺「谁在用哪个检出/分支」的权威视图。
+- **根因**：无协作视图与写者边界约定。
+- **目标形态**：只读视图 + 边界约定：`scripts/worktrees.sh` 打印所有仓的 worktree/分支/脏数/最后提交/归属，并输出**写者清单**（谁在改哪些文件）供每个 `src/**` 任务开工前避让（`make worktrees` 目标由 T-58 的闭包改造顺带加）；`AGENTS.md` 写明「主树有人改时验收以 HEAD 为准、禁止把他人未提交改动当基线」。
+- **整改方案**：脚本（只读）+ 文档；待决分支按用户确认逐个处置（不自行删）。
+- **涉及范围**：`scripts/worktrees.sh`（新）、`AGENTS.md`（T-04 主写，本任务补写者边界段）、`docs/design-conventions.md`（同前）。
+- **API/架构调整**：无。
+- **实现顺序**：脚本 → 文档 → 报告待决项。
+- **前置依赖**：T-04（同期文档面）。
+- **测试与验证**：脚本在三仓（code888/nextPas/对照仓可选）可跑且输出可解析；只读性质验证（运行后 `git status` 不变）；**外部会话实测**：能列出 `docs/tui/CONTRACT.md`、`src/code888.tui.editor.filestate.pas` 等正在被改的文件并标出归属仓。
+- **性能要求**：≤2 s（缓存 `git worktree list`）。
+- **兼容性/迁移影响**：无。
+- **完成标准**：脚本可用 + 待决分支清单交用户 + 文档落盘。
+
+### W6 收尾验收（不产生新代码，只产生裁决与证据）
+
+#### T-70 全链验收执行（G-30/G-31/O-G1，P0，L8 独占）
+- **问题**：§G9（A0–A9）定义了验收流程，但**没有执行单元卡**——§G3 的 W6 行与 §G8 的 G-30/G-31/O-G1 三行都引用 T-70，而 T-70 无问题/根因/范围/验收定义；且旧 §G9 的 A2 枚举了**不存在的目标**（`cli`/`jobs`/`sched`/`workflow` 无独立 test 目标），A5 缺少「取消/半完成」动作，W6 行还误引 §G10（实际验收流程在 §G9）。
+- **根因**：验收流程（§G9）与任务卡（§G4）之间缺一层「谁执行、跑什么命令、产出什么证据、怎么判红」的定义；跨波次的收尾动作没有归属单元。
+- **目标形态**：T-70 成为 **L8 唯一执行单元**：逐条执行 §G9 A0–A9，每一步落盘「命令 + rc + 计数/数值 + 日志路径」，产出性能对标表与「已超越/持平/落后」逐项判定，并携带未验证清单。
+- **整改方案**：
+  ① A0 前置核对（T-02 裁决已执行、主树脏改动归属明确）；
+  ② A1 阻断级门禁（`make code888`、`check-core`、`check-core-negatives`、`check-modules`、`check-duplication`、`docs-check`）；
+  ③ A2 按 `Makefile:62` 的 `TEST_ALL`（20 目标）**逐目标**跑 L1 并记三数 + 每套件一次负向复现；
+  ④ A3 `FULL=1 make test` 全量并与 T-03 基线比对；
+  ⑤ A4 `FULL=1 make bench-check` 全绿 + 逐条门限附「实测/阈值/倍率/门类/标定日期」；
+  ⑥ A5 功能端到端（含**回合中途取消 → 续跑**、`analyze --events jsonl`、`agent stdio` 冒烟）；
+  ⑦ A6 对标测量（CLI 冷启 / 会话打开 per-event 与端到端双口径 / TUI 首帧与打字 / RSS 与线程数）并逐项判定；
+  ⑧ A7 文档与落盘（本章状态、`progress.md`、`findings.md`、`CHANGELOG.md`、`ROADMAP.md`、`NEXTPAS_CORE.rev`、`docs/tui/PERFORMANCE.md`、`docs/user-guide.md`）；
+  ⑨ A8 收尾与回滚点（分模块提交、tag/分支、worktree 清单交用户、`/tmp` 清理）；
+  ⑩ A9 判定规则（失败即停并按「失败优先」定位；新问题登记三件套；带 `[未验证]` 清单）。
+- **涉及范围**：无新源码；写入 `docs/remediation.md`（各任务完成标记 + 实测数值）、`progress.md`、`findings.md`、`CHANGELOG.md`、`docs/plans/ROADMAP.md`（§0/§4/§8）、`NEXTPAS_CORE.rev`（`make core-record`）、`build/logs/**`（验收证据）。
+- **API/架构调整**：无（纯验收）。
+- **实现顺序**：A0 → A1 →（A2 → A3 → A4 → A5 按序，A6 与 A4 共用测量窗口）→ A7 → A8 → A9。
+- **前置依赖**：T-01/T-02/T-03（构建与门禁可用）、T-17（阈值单源）、T-16（夹具与基线数值）、全部 W1–W5 任务落盘；core landing 队列 X5 已清空。
+- **测试与验证**：本卡自身即验证动作；唯一「可判红」定义＝§G9 任一步 rc≠0 或计数下降或门限未达标；性能判定必须给出双口径（per-event 与端到端）并注明夹具不同形，禁止直接用总时长对比。
+- **性能要求**：以 §G6.1 目标门 + §G6.2 回归门为准逐条判定；阈值只能收紧（单调性），回调即在 A9 记账为失败。测量独占（**X3/X4**：`FULL=1` 全量、基准、冒烟不与任何并行编译/bench 重叠）。
+- **兼容性/迁移影响**：无代码变更；若 A9 纳入新问题，须补「问题 → 任务 → 验收」三件套后再执行，禁无验收项插入。
+- **完成标准**：§G9 A0–A9 全项**通过并落盘**（含命令、rc、计数/数值、日志路径）；性能对标表逐项标注「已超越 / 持平 / 落后（差距与原因）」；未验证清单随验收结论一并交付；worktree/分支清单交用户裁决（不自行删除）；`progress.md` 记 R 轮三数。
+
+## G5. API / 架构调整汇总（跨任务视图）
+
+| 面 | 调整 | 任务 | 兼容性策略 |
+|---|---|---|---|
+| 构建/门禁 | `check-core` 增能力探针；`NEXTPAS_CORE` 缺省解析可能增「专用 main 检出」优先；构建闭包 per-target | T-01/T-02/T-58 | 脚本语义收紧（能力缺失即红）；`NEXTPAS_CORE.rev` 仍只作记录 |
+| 会话层 | 单遍折叠入口（私有）+ 偏移旁车单元（定长二进制）+ 惰性物化 + 内容寻址 blob（首份内联、重复引用）+ 跨进程写者锁（core `OpenLocked`/`TryLock`） | T-11/T-12/T-13/T-41/T-44 | `events.jsonl` 仍是唯一真源（**D19 不变、无需修订**）；`blobs/` 可派生可丢弃；旧档零迁移；导出强制展开引用保证可移植 |
+| 上下文/Provider | 新增 `AssembleSystemText` 单源；`AReq.System` 从恒空变装配结果；指令版本账本 + delta | T-21/T-45 | 默认开启注入（替代 grok 的必需能力）；provider 家系差异以「不支持则整段」降级 |
+| 调度/Runtime | `Capabilities.Parallel` 升为调度契约（N 以通道运行位为界）；取消/半完成语义入 CONTRACT；journal 运行层落盘面（复用 D32 hash/锁/校验） | T-22/T-32 | 事件序确定性保持；journal 默认 off |
+| MCP 工具命名 | 沿用既有单源 `McpToolName`（`server__tool`）；点分命名空间 `mcp.<server>.<tool>` **明确拒绝** | T-24 | 零外部变更（保持 wire 契约与 `tests/tools` 既有断言） |
+| 配置面 | 新增键：`provider.model/effort`、`context.*`、`mcp.servers`、`workflow.*`、`session.checkpoint_per_prompt`、`tui.frame_*`、（T-34 决策后的 tui.*） | **T-25（单源落盘）**；规格来自 T-21/T-23/T-24/T-31/T-32/T-34/T-35/T-43 | 全部「缺省 = 现状行为」；键进 CLI schema + env 白名单 + `docs/user-guide.md`（三处一致由 T-25 门测） |
+| CLI/TUI 面 | `--model/--effort/--image/--events`；`mcp`、`workflow`、`agent stdio` 子命令；`/model /skills /rewind /workflow /mcps` | T-23/T-24/T-31/T-32/T-33/T-36 | 退出码语义不变（0–5）；slash 表新增需同步四处（表 + 内建清单 + 校验 + 文档） |
+| 分层门禁 | **白名单文件**驱动 allow-list（`scripts/module-allowlist*.txt` 为机器源，registry 作人读对照）；`workspace.permission` 去 IO 化（注入写入器） | T-51 | 内部重构；豁免改显式登记（含理由/到期）；新单元登记早于门禁转硬门 |
+| 类型面 | 公开签名去 `TBytes`/`TDateTime`（core 补**不与 RTL 同名**的值类型 `TBinary`/`IInstant`） | T-57 | 签名级变更 → `CHANGELOG` + 迁移段 + 扫描门（含负向红证） |
+
+## G6. 性能要求与门限重标定
+
+### G6.1 目标数值（全部为「实测分布 × 安全余量」，非拍脑袋）
+
+| 指标 | 现状（实测） | 目标 | 对标参照 |
+|---|---|---|---|
+| 会话打开 63,816 事件（`session state`/`-r` 共用路径） | 1,593.2 ms（median，n=5） | **S1 ≤250 ms** → **S2 ≤100 ms** → **S3 追加型重开 ≤20 ms** | grok 热启 94.8–97.0 ms（483 MB / 88,226 行，≈1.1 µs/行）；我们目标 ≈1.5 µs/事件（S2）并在**增量**口径上超过（grok 无增量） |
+| 原始读（11.4 MB） | 冷 72.96 ms / 热 35.2 ms | 不变（已是下界参考） | — |
+| 查找 100k 夹具（**生产路径**；ranked 路径 1.357 s/op 但零生产调用者，见 G-07） | 生产路径**未量化**（1.357 s 是死路径数值，p99 未测） | ≤50 ms/op（门名 **`GATE-1000`**＝生产调用点门：p50 硬门 + p99 记录值） | — |
+| 列表 100k 分页 50 | 700.12 µs/op | ≤1 ms/op（不退化） | — |
+| TUI 首帧 | 34.09 ms（fresh）/ 34.26 ms（63k 会话） | ≤90 ms（目标门，×2.64，落在 §G6.2 回归门上界内）且与历史解耦 | grok 首帧受 3 次网络往返拖累（≤37 s 上限） |
+| 打字帧 | 2.20 µs（DiffInto single-dirty） | ≤1.5× 于 10k/100k/1M 三档（解耦） | ratatui 基线 129.73 µs |
+| idle 帧 | 250 ns（0.000%） | 不退化 | — |
+| CLI 冷启 | `--version` 7.66–16.06 ms | ≤40 ms（目标门，上限实测 16.06 ×2.5） | grok 64.12/64.54 ms（另一轮探针 36.68 ms，见 §G11） |
+| TUI 常驻 RSS | ≈21.7 MB（空闲态） | ≤32 MB（目标门；由 T-14 登记、T-43 监控） | grok 1.93 GiB / VmHWM 3.62 GiB（**工作态**，非 idle 基线，见 §G11 口径警示） |
+| 写字节量（重复内容场景） | 未量化（T-41 首次量化） | ≤ 现状 1/3（**先量化门**：可省 <10% 即撤项） | grok 92% 重复状态写 |
+| 追加吞吐 | 未量化（T-42 首次量化） | ≥现状 3×（先测基线，再定阈值） | 三家无组提交 |
+
+### G6.2 门限重标定规则（T-17 执行口径）
+
+1. **两类门**：①**回归门**（防劣化）= 该机实测中位数 × **2.0**（下限）到 × **3.0**（上限），优先取下界；②**目标门**（SLO/超越面，如首帧 ≤90 ms、会话打开 S1/S2/S3、find p50 ≤50 ms、RSS ≤32 MB、写字节 ≤1/3、吞吐 ≥3×）= 严于现状的明确目标，倍率可低于 2.0，但标定记录必须写明「现状 → 目标」与改善倍数。
+1b. **单调收紧**：同一指标的阈值只允许变紧（S1→S2→S3）；回调必须在 §G9 A9 记账为失败。
+2. 标定必须记录：条目名、实测（n≥5 中位数）、阈值、倍率、机器、日期、负载区间。
+3. **未标定自检**：若实测 × 3 > 阈值（即阈值过松 3 倍以上），门禁自身报 note 并要求重标（禁止「0 ms 永远通过」）。
+4. 高分辨率：0 ms 级条目改为「循环内累计 / 每操作均值」输出 µs 或 ns 精度。
+5. 每次标定改动必须附**负向红证**：人为退化（**仅在测试/基准代码内注入**，禁生产码开关）→ 门禁红 → 还原，否则视为未标定。
+6. **单源**：所有条目（含后续 T-16 会话面、T-43 帧解耦）统一由 **T-17** 在 `scripts/bench-check.sh` 登记；后加条目必须补标定记录，否则视为未标定。
+
+## G7. 兼容性与迁移影响（逐面）
+
+| 面 | 影响 | 迁移动作 | 风险 |
+|---|---|---|---|
+| 会话文件 | 旁车索引 + `blobs/` 新增；`events.jsonl` 格式版本 +1（引用形状；**首份仍内联**） | 旧档零迁移（无索引→首开建；无引用→内联读）；`blobs/` 可删可重建；备份/移动语义文档写明 | 低-中（缺失只影响读取优化，不影响重建；T-41 有门测） |
+| meta.json | 新增 `model/effort/instruction_epoch` 等键 | 旧档缺键 = 默认 | 低 |
+| 配置/Env | 新增多组键 | 全部缺省 = 现状行为 | 低 |
+| CLI 语法 | 新增旗标/子命令 | 旧语法与退出码不变 | 低 |
+| Provider 请求 | 注入系统提示/项目指令后**首个请求内容变化** | 既有 replay/fixture 断言需更新（列明） | 中（会改变「模型看到什么」，属预期） |
+| 并发/调度 | 混合批并行后事件序与日志时序可能变化 | 断言更新；事件序确定性由门测保证 | 中 |
+| 分层门禁 | allow-list 收紧 | 违规边需修（6 条已列） | 中 |
+| 公开 API | T-57 类型面变更（`TBinary`/`IInstant`，禁 RTL 同名） | 签名迁移说明 + CHANGELOG + 扫描门 | 中（影响外部集成者） |
+| 构建系统 | per-target 闭包 | 开发者命令不变，构建语义变化 | 低 |
+| 文档 | 合并/删除 | 引用更新；`docs-check` 守门 | 低 |
+
+## G8. 问题 → 整改任务 → 验收标准（全覆盖映射）
+
+| 问题 | 任务 | 验收标准（硬门） |
+|---|---|---|
+| G-01 缺省构建红 | T-02 | 干净 shell 下 `make code888` rc=0 + 二进制可运行 |
+| G-02 check-core 无牙 | T-01 | 缺能力必红（负向红证）+ 正常态 PASS |
+| G-03 全量证据缺席 | T-03 | `FULL=1 make test` 聚合绿 + 三数落盘 + 与基线差异逐条解释 |
+| G-04 构建闭包耦合 | T-58 | 单模块测试构建 <10 s（现 ≈48 s 全量）+ 全量仍绿 |
+| G-05 协作主树风险 | T-04/T-61 | 纪律成文 + 只读 worktree 视图脚本可用 + 待决清单交用户 |
+| G-06 会话打开 O(n) | T-11/T-12/T-13 | S1 ≤250 ms（T-11）、S2 ≤100 ms（T-13）、S3 ≤20 ms（T-12）+ 等价性门测绿（阈值单调收紧） |
+| G-07 查找 1.357 s（死路径） | T-15 | **生产路径** p50 ≤50 ms（`GATE-1000`）+ p99 记录值 + 召回等价断言 + 「接活/删除」裁决带 grep 证据 |
+| G-08 门限脱钩 | T-17/T-43 | 全部阈值有标定记录（实测×2–3）+ 负向红证 + 解耦门绿 |
+| G-09 加载面无门 | T-14 | 首帧/加载完成/按键回声/RSS 四指标三档落盘 + 负向红证 |
+| G-10 无系统提示/项目指令 | T-21 | 四例注入断言（根/子目录/override/越根）+ 三入口一致 + 开关与预算门测 |
+| G-11 混合批串行 | T-22 | 三只读工具并行墙钟 ≤max×1.4 + 写独占 + 事件序确定 |
+| G-12 无模型/强度面 | T-23 | `--model` 与 `/model` 生效断言 + 持久化 + 无效名 fail-fast |
+| G-13 MCP 不可达 | T-24 | 假 server 工具可列可调 + 故障隔离 + 无配置零成本 |
+| G-14 workflows 不可达 | T-31 | 默认关零差异 + 开启可跑两步 workflow + 两侧入口可用 |
+| G-15 rewind 不可达 | T-32 | 回滚语义门测（含交错场景）+ CLI/TUI 可用 |
+| G-16 skills 无用户面 | T-33 | `/skills` 与补全可用 + 空态门测 |
+| G-17 运行层无续跑 | T-32 | kill -9 后 `-c` 列出未完成 turn + 续跑幂等门测 |
+| G-18 设置面板假承诺 | T-34 | 10/10 键「已接线（有生效断言）」或「已撤下（grep 零残留）」 |
+| G-19 无 web_search | T-35 | 决策落盘 + 接入案有端到端门测 / 非目标案有文档零命中证据 |
+| G-20 CLI 面窄 | T-36 | `--model/--effort/--image/--events` 与 `agent stdio` 冒烟绿 + 冷启 ≤30 ms |
+| G-21 allow-list 无门 | T-51 | 注入违规即红 + 6 条违规清零或登记 + allowlist 文件与代码一致（registry 作人读对照） |
+| G-22 上帝对象/全局态 | T-52 | daemon 全局 0、relay.link ≤5 + 双实例隔离门测 + 套件绿 |
+| G-23 三态接口/参数爆炸 | T-53 | 实测三态（零实现 1 + 单类实现 10 + 零调用者 3）逐条有去向 + Top-5 参数包完成 |
+| G-24 重复实现盲区 | T-54 | 五族单源（core 承载）+ 5 条规则 + 逐族等价门测 + 负向红证 + `SetLength+1` 清零且吞吐 ≥5× |
+| G-25 静默吞异常 | T-55 | **34 处**（12 真吞 + 22 空吞）全部有处置 + 门禁负向红证 |
+| G-26 后刀未装配 | T-56 | **25 行 / 11 单元** → 0（接线/删除/ROADMAP 编号各有归宿）+ 门禁带 grep 口径 |
+| G-27 公开面内建类型 | T-57 | 扫描零命中（含负向红证）+ 迁移说明落盘 |
+| G-28 文档漂移重复 | T-60 | 逐文件清单执行完 + `docs-check` 绿 + 主源声明齐全 |
+| G-29 测试形态 | T-59 | 目录补齐 + 断言计数守恒 + 新 target 独立绿 + 无测试目标模块逐条有去向 |
+| G-30 验证缺口 | T-03/T-17/T-70 | 全量基线 + 门限有牙 + `GATE-1000`（T-17 定义的 find-100k 门）落地 + flake 项复现与定级 |
+| G-31 worktree/分支债 | T-61/T-70 | 只读视图脚本 + 待决清单交用户裁决 |
+| G-32 外部会话并行 | T-04/T-61 | 基线纪律成文 + 本轮结论适用范围已标注 |
+| G-33 资源预算缺口 | T-14/T-17 | N 会话线程数与监视实例数入门禁（N=4 档 Threads <64）+ 阈值登记 |
+| G-34 缺剖面开关 | T-17 | 开关可用（开=阶段直方图，关=零开销） |
+| G-35 模型侧读图边界 | T-35 | 接入或非目标裁决落盘 + user-guide 显式说明 |
+| G-36 探针未入库 | T-14 | `probes/` 可复跑 + §G11 注明出处与口径分歧 |
+| O-G1 resume SLO 门 | T-14/T-16/T-70 | 四档夹具 + 首帧/加载双 SLO 入门禁 |
+| O-G2 内容寻址 | T-41 | 重复内容零增量 + 写字节 ≤1/3 + 导出可移植 |
+| O-G3 帧成本解耦 | T-43 | 10k/100k/1M ≤1.5× + 负向红证 |
+| O-G4 崩溃续跑 | T-32 | kill -9 演练 + 幂等续跑 |
+| O-G5 指令 delta | T-45 | 未变更零增量 + 变更仅 delta + token 节省实测 |
+| O-G6 取消/半完成契约 | T-22 | CONTRACT 显式条款 + 取消门测 |
+| O-G7 组提交 | T-42 | core 落 main + 吞吐 ≥3× + 已确认数据零丢失 |
+| O-G8 跨进程写者锁 | T-44 | 双进程门测 + 冲突语义文档 |
+| O-G9 诚实性 | T-34/T-60 | 无未接线能力的 UI/文档承诺（逐条对账） |
+| 公共前置：配置键散落 | T-25 | 键表三处一致 + 每键缺省断言 + 后续任务零键改动 |
+
+## G9. 最终验收流程（严格、完整、可执行）
+
+> 纪律前缀：所有全量命令走 `FULL=1`；日常走子集；`NEXTPAS_CORE` 由缺省解析（或显式覆盖）决定，执行前先 `make check-core`。
+> 每步必须落盘「命令 + rc + 计数/数值 + 日志路径」，否则不视为通过。
+
+**A0. 前置条件**
+1. T-02 已由用户裁决并执行（core 检出对齐）；`make check-core` 输出显示能力探针通过。
+2. 主树基线与本轮无关的脏改动已由各自作者处置；凡在脏树上跑出的结论必须标注「基于 HEAD」。
+
+**A1. 构建与门禁（阻断级）**
+- `make code888` → rc=0；`build/bin/code888 --version` 可执行。
+- `make check-core` → PASS（**T-01 落地后**含能力探针；在此之前 `gate=report-only` 会对缺能力检出给出误导性 PASS，故 A1 必须排在 T-01 之后）；`make check-core-negatives` → PASS。
+- `make check-modules`（v2 allow-list）→ PASS；`make check-duplication`（含 4 条新规则）→ PASS；`make docs-check` → PASS。
+
+**A2. L1（受影响套件，改哪跑哪）**
+- **L1 逐套件**：以 `Makefile:62` 的 `TEST_ALL`（20 目标）为准**逐目标跑并逐套件记「通过/失败/跳过」**——`test-session`/`test-runtime`/`test-provider`/`test-tools`/`test-tui`/`test-config`/`test-server`/`test-phase1` 及未在旧文枚举的 `test-protocol`/`test-permission`/`test-git`/`test-workspace`/`test-worktree`/`test-hooks`/`test-version`/`test-promptlib-contract`/`test-worktree-util`/`test-worktree-store`/`test-review`/`test-examples` 等（**旧文枚举的 `cli`/`jobs`/`sched`/`workflow` 无独立目标**：CLI 断言现居 `tests/phase1/test_phase1.lpr`，`tests/cli/` 由 T-36 新建后并入；jobs/sched/workflow 的 `.lpr` 腿在 `test-runtime` 依赖内）。
+- 每套件至少一次「负向复现」记录（本轮改动的关键不变量被破坏时能红；注入只在测试/基准代码内）。
+
+**A3. L2（全量，收尾一次）**
+- `FULL=1 make test` → 聚合 rc=0；三数落盘；跳过项逐条列原因（缺席环境即 Skip，禁止当 DONE）。
+- 与 T-03 基线（HEAD 首次全量）比对：新增断言导致的计数增长须写明来源；任何下降必须解释。
+
+**A4. L3（基准与门限）**
+- `FULL=1 make bench-check` → 全绿（含 T-16/T-17 新条目；裸 `make bench-check` 会被 `full-guard.sh` 拒绝）；可选 `BENCH_BIG=1` 跑 512 MB 级夹具（**T-16 落地后**才有此旋钮）。
+- 产出性能表：会话打开（1k/10k/63k/100k + 追加型重开）、find-100k、列表分页、TUI 打字/idle/viewport、帧成本解耦三档、CLI 冷启、常驻 RSS、写字节量、追加吞吐。
+- 每条门限附「实测 / 阈值 / 倍率 / 标定日期」。
+
+**A5. 功能端到端（attended，真实 provider 或 replay 夹具）**
+- 一轮完整会话：项目指令注入生效（模型复述项目约定）→ 三工具同批（观察并行）→ **回合中途取消**（Esc/中断：事件序列记录取消动作、未完成工具显式收尾、journal 标半完成）→ 取消后**同会话续跑**（半完成 turn 可续且幂等）→ `/model` 切换 → MCP 工具调用 → workflow 两步 → rewind → 崩溃续跑演练（kill -9 后 `-c` 列出未完成 turn）→ `/skills` 补全 → 设置键生效。
+- `analyze --events jsonl` 逐行可解析；`agent stdio` 冒烟（init → 一轮 → 工具 → 退出码 0）。
+- 无公网 LLM 的门测在 CI 场景使用 replay/fake provider（**门控族实为 `CODE888_TEST_*`，见 `Makefile:358`；缺席即 Skip 并记录，Skip 禁当 DONE**）。
+
+**A6. 对标验收（「超越」声明口径）**
+- 同机、同 loadavg 区间（记录）、同方法（python3 计时 + `/proc` 采样）：
+  - CLI 冷启：code888 vs grok vs `/bin/true`；
+  - 会话打开：**per-event 成本**（我们 63k 事件 vs grok 88,226 行）与**端到端 SLO**两口径分开陈述（夹具不同形，禁止直接比总时长）；
+  - TUI 首帧/打字/idle；常驻 RSS 与线程数。
+- 结论逐项标注「已超越 / 持平 / 落后（含差距与原因）」；不满足项如实列出，禁止用微基准冒充端到端。
+
+**A7. 文档与落盘**
+- 本章状态更新（各任务完成标记 + 实测数值）；`progress.md` R 轮（时间/目标/改动/验证/结论/下一步）；`findings.md`（结论与证据）；`CHANGELOG.md`（公开面变化：配置键、CLI 语法、落盘格式）；`ROADMAP.md`（§0 状态、§4 条目状态、§8 轮次行）；`NEXTPAS_CORE.rev`（全量绿后 `make core-record`）；`docs/tui/PERFORMANCE.md`（实测口径）；`docs/user-guide*`（新配置/命令）。
+
+**A8. 收尾与回滚**
+- 分模块 git 提交（`feat(<module>): …` / `fix(<module>): …`），每批自带验证证据；
+- 一个可回滚点：每波结束打 tag 或保留分支，注明回滚命令；
+- worktree/分支清单（含 core 侧）交用户确认删除，不自行 `git worktree remove`；
+- `/tmp` 草稿清理，仓内不留一次性文件。
+
+**A9. 判定规则（失败处理）**
+- 任一步 rc≠0 → 停在该步，按「失败优先门测」定位根因（禁绕过/禁注释掉断言）；
+- 若发现新问题：登记本章（含证据）并决定是否纳入本轮（判据：是否阻断替代路径 / 是否同一模块）；新纳入项必须补「问题→任务→验收」三件套，禁无验收项的插入；
+- 全绿但存在 `[未验证]` 项 → 验收结论必须携带未验证清单，不得宣称「完成」。
+
+## G10. 三轮独立审查记录 + 并发优化（R1–R4 已回填）
+
+> 本节按用户要求：Plan 完稿后进行**三轮独立审查**（完整性 / 一致性 / 可执行性）**+ 一轮并发优化（R4）**；每轮发现的问题**直接修复 Plan** 并复查受影响部分。审查由独立子代理执行（同一份 Plan 文本 + 本章证据锚点），下面逐轮记录范围、方法、发现、修复落点与复查结论。
+
+### G10.0 执行口径与如实登记
+
+- **四轮审查均为独立子代理执行**（只读，不改仓库文件），输入＝同章文本 + 本轮证据源（`/tmp/verify-gaps/partial.md`、`/tmp/ref-compare/partial.md`、`/tmp/arch-audit/*`、`/tmp/perf-grok/findings.md`、`/tmp/perf-code888/*`、`/tmp/tuiperf/*`、`/tmp/head2head/*`）。审查产物留档：`/tmp/review-r1/partial.md`（106 行）、`/tmp/review-r2/partial.md`（342 行）、`/tmp/review-r3/partial.md`（255 行）、`/tmp/review-r4/partial.md`（253 行）。
+- **修复如实登记（非「一审一改」的严格串行）**：审查四轮独立执行，**修复分两批合并落盘**——批次 1（`/tmp/rs-fix.py`，113 处补丁）覆盖 R2/R3/R4 全部必修改项 + 补 T-25/T-70 任务卡 + 重建 §G3 与 §G4.0；批次 2（`/tmp/rs-fix2.py`，59 处调用、实际生效 58 处，含 1 处无害占位）覆盖 R1 的必修改项（根因、基数、锚点、漏项、§G9 A2/A5）。备份：`/tmp/remediation.pre-fix.md`（批次 1 前）、`/tmp/remediation.pre-fix2.md`（批次 2 前）。
+- **补丁匹配约束**：每条补丁要求**唯一匹配**（`src.count(old)==1` 才替换，否则记失败并中止），故下表「修复落点」可逐条回溯到唯一原文位置。两批均无失败项（脚本自报 `WROTE … (1723345 bytes)`）。
+- **修复边界（不变式）**：只改根因表述、不可复现基数、写者边界、执行顺序、证据锚点与漏项登记；**验收标准（阈值、门名、完成标准语义）一字未改**。
+- **零生产码改动**：四轮审查与两批修复全部落在 `docs/remediation.md`；`src/**`、`tests/**`、`scripts/**`、`Makefile` 一行未动——本节所有「已修复」均指 Plan 文本，不指实现。
+- **行号口径**：下表行号为**修复批次收官时**的版本（10,759 行 / 1,723,345 B）；表内所有锚点（R:9758–9761、R:9826+、R:10508、R:10622–10628）均在 G10 之前，**回填不影响其行号**；G10 之后的行号已平移（现文件约 10.91k 行 / 1.75 MB；§G11 的口径分歧段现为 R:10858，§G11.1 计量口径更正段自 R:10861 起）。复查以**符号名与文书内容**为准。
+
+### G10.1 R1 完整性审查（问题面 100% 覆盖；执行面 1 处断链 + 1 处系统性漏依赖）
+
+**评级 B+**：G-01…G-32 与 O-G1…O-G9 全部入 §G8（任务 + 验收）；38 张卡 12/12 字段齐全；W0–W5 有卡；§G9 A0–A9 链条在；≥50 个锚点内容核对多数正确。不通过项＝下表 7 组必修改项。
+
+| # | 发现（严重度） | 修复落点 | 复查结论 |
+|---|---|---|---|
+| R1-1 | T-70 无任务卡（§G3 的 W6 行与 §G8 三行 G-30/G-31/O-G1 三处引用悬空）；W6 完成标准误引 §G10（验收流程实为 §G9）（高） | 新增 `#### T-70 全链验收执行` 卡（§G4·W6，R:10508）；L8 行与 W6 语义改指 §G9（R:9784） | 卡 12 字段齐全；§G8 三行不再悬空 |
+| R1-2 | §G4.0 文件占用表不完整：≥20 个双写簇未登记；W0 自身 A/B 车道同写 `scripts/check-core.sh`（高） | §G4.0 全表重建（R:9826+）：`src/**` 逐簇 lane 序 + 脚本/构建/基准/探针 + 文档/测试/仓库根 + 外部会话避让清单 + core 侧（X5）+ 接线合批表 | 逐簇比对：`session.core` / `config`+`cli.support` / `cli.parse`+`tui.slash` / `tools.assemble` / `server.agent` / `bench-check.sh` / `Makefile` / `tests/**` / `check-core.sh` 均有行且给序 |
+| R1-3 | G-07/T-15 根因与验收对象矛盾：`SessionIndexFindRanked` **已实现先帽后排**（`session.index.pas:599-604`，输出 50 帽 `:669`）且**零生产调用者**；生产走 `session.pas:583` 的 `SessionIndexFind`（无 bench 无阈值）→ 验收绑在死路径（高） | G-07 行与 T-15 卡改写为「接活或删除」双分支：先给**生产路径**建 bench 基线；`GATE-1000` 重定义为**生产路径门名**（p50 ≤50 ms 硬门 + p99 记录值）；验收证据须含 grep 命中计数（接活：生产调用点 ≥1；删除：零残留） | §G6.1 find 行与 §G8 G-07 行同步；全章 `GATE-1000` 三处表述一致（R:10554/10599/10622 区域） |
+| R1-4 | 不可复现基数四组：T-56「43 行 / 24 单元」（实测 25 行 / 11 单元）、T-54「154 处」（实测 89 严格 / 92 宽松 / 164 任意式）、T-55「33 处」（实测真吞 12 + 空吞 22 = **34**）、G-23「50 接口 / 35 个 ≤1 实现 / 8 个零实现宿主 / 3 个零实现 port」（实测 50 接口、≤1 实现 **39**、10 个宿主接口由单类 `TRuntimeTurnHost`（`runtime.hosts.pas:229-243`）实现、`tui.port` 三 port 各 1 实现）（中高） | T-56/T-54/T-55/T-53 四卡与 G-23/G-24/G-25/G-26 四行按实测值改写；T-54 验收基数定为 **89 严格式** | 旧数字在章内不再作为断言出现（残留命中仅为「已修正」叙述本身） |
+| R1-5 | 证据链两处锚点错：`scripts/check-core.sh:118-121,130` 不含 `gate=report-only`（实为 **:123**）；`tools.base.pas:216-229` 仅含 14 个工具常量（其余在 `tools.exec.pas:144` / `tools.lsp.pas:41-42` / `tools.skill.pas:39` / `tools.fetch.pas:36` / `tools.media.pas:34`）（低中） | G-02 行锚点改 `:123`；G-19 行与 T-35 问题的常量分布补齐 | 两处均按新锚点复核 |
+| R1-6 | 漏项 8 类：`LearnPermRule`/`prdAllow`/`prdDeny` 零生产调用者（`workspace.permission.pas:149`）；模块无测试目标（`tools.mcp.*`/`lsp`/`media`/`memory`/`skill`/`fuzzy`/`flock`、`shared.tokens`/`shared.jsonscalar`）；`docs/plans/*-draft.md` 6 份；仓库根 `ppas.sh`（37,656 B）与 `progress.md`（11,997 行）卫生；线程预算与监视实例复用（perf-grok C2#5/#6）；内建剖面开关（C3）；模型侧读图（verify-gaps R11）（低中） | 新增 G-33（资源预算门）、G-34（剖面开关）、G-35（模型侧读图）、G-36（探针入库）并挂 T-14/T-17/T-35；`LearnPermRule` 零调用者并入 G-23 行；模块无测试目标入 T-59 范围；`ppas.sh`/`progress.md`/`docs/plans/*-draft.md` 入 T-60 范围 | G-33…G-36 行在 R:9758–9761；§G8 映射行在 R:10625–10628 |
+| R1-7 | §G9 A2 枚举了不存在的测试目标（`cli`/`jobs`/`sched`/`workflow`）且漏列 `TEST_ALL` 其余目标；A5 缺「取消 / 半完成」动作；T-57 的公开面扫描脚本未进范围（中低） | A2 改以 `Makefile:62` 的 `TEST_ALL`（20 目标）为准并注明 CLI 断言现居 `tests/phase1/test_phase1.lpr`；A5 补取消 / 半完成 / 续跑动作与 `CODE888_TEST_*` 口径；T-57 范围补 `scripts/check-public-api.sh`（新建） | §G9 A2/A4/A5 复核通过（A4 已带 `FULL=1`） |
+
+### G10.2 R2 一致性审查（冲突 / 方向 / 顺序 / 契约违背 / 过度设计 / 指标）
+
+判决：**P0 6 项、P1 11 项、P2 5 项**。P0 逐条列（下表），P1/P2 合并列（次表）。
+
+| # | 发现（P0） | 修复落点 | 复查结论 |
+|---|---|---|---|
+| A-1 | §G4.0「`Makefile` 由 T-58 独占、W0–W4 不改」与 T-02/T-16/T-59 都要改 `Makefile` 正面冲突 | §G4.0 `Makefile` 行改为「**T-58 主写 + 4 处按序例外**（T-02 `NEXTPAS_CORE` 缺省行 → T-16 `bench-session-open` 目标 → T-59 测试目标 → T-51/T-61 开关），全部并入 T-58 的闭包改造」 | T-58 卡完成标准显式吸收 T-02/T-16 两行（§G4.0 同口径） |
+| A-2 | `session.core.pas` 占用表 4 写者 vs 实测 **≥10 写者** | 收为「SESSION lane 唯一写者 + 批 1（T-12 + T-32 钩子 + T-25 键消费点）/ 批 2（T-41 + T-42 + T-44 + T-45 + T-46）」；T-23/T-32/T-45 的非批改动交补丁 | §G4.0 接线合批表 + §G3 编排三机制② 一致 |
+| A-3 | `config.pas` + `cli.support.pas` 占用表断言与实测 6 写者冲突 | 改为「**T-25 唯一写者（键单源）→ T-57**」，其余任务只交规格 | T-25 卡列出 10 组键；§G3 L2 行同口径 |
+| A-4 / A-5 | 隐形写者未登记：`tui.runtimeport.pas`（T-51/T-54）、`server.agent.pas`（T-21/T-52/T-55）、`runtime.turn.pas`（T-53） | 三条均登记为按序 lane | §G4.0 三行存在且给序 |
+| D-1 | 新单元（`session.replayindex`/`session.blobstore`/`context.prompt`/`runtime.journal`）未登记 module registry，与 T-51 硬门自相矛盾 | 各新单元卡写明「新单元登记交 T-51b」；T-51 以新 `scripts/module-allowlist*.txt` 为**机器源**，registry 作人读对照 | 四张卡 + §G4.0 文档行已注明 |
+| C-1 | S2 指标双责任（T-12/T-13 同时承诺）且 T-12 不可达 | S2 归 T-13、S3 归 T-12；T-12 卡显式写「不承诺 S2，避免不可达指标」 | §G6/§G3 阈值 S1→S2→S3 单调收紧 |
+| D-5 | T-24 点分命名空间 `mcp.<server>.<tool>` 与既有 `McpToolName`（`server__tool`）门测冲突 | T-24 明确**沿用既有单源并拒绝点分命名空间**（理由：既有 wire 语义与门测冻结） | T-24 目标形态段已改 |
+| B-1 | T-44 复用 `tools.flock.pas` 选错原语（进程内路径锁表，无跨进程互斥）、且 session→tools 违 registry | 改 core `nextpas.core.fs.OpenLocked` + `IFile.Lock/TryLock`；写明拒绝 `tools.flock` 的双重理由 | T-44 卡已改 |
+| C-3 | W6 完成标准误引 §G10 | 改指 §G9 | 与 R1-1 同批复核 |
+
+| # | 发现（P1/P2） | 修复落点 |
+|---|---|---|
+| B-2 | T-57 的 core 新类型沿用 RTL 名 `TBytes` → 目标不可证伪 | core 新值类型**禁与 RTL 同名**（`TBinary`/`IInstant`）；公开面扫描规则 + 负向红证 |
+| B-3 | T-54 反向扩面（通用能力放回 app 侧 `shared.jsonscalar`），与反哺方向相反 | 方向纠正为 core 侧下沉候选；app 侧只留薄别名 |
+| B-4 | T-12 与既有 `session.cursor.pas` 关系未声明（第二个 events 索引面风险） | T-12 增「单源声明」段：cursor＝message-id→行位只读面，本索引＝事件序号→字节偏移持久旁车，禁复制 cursor 语义 |
+| C-2 | T-11 两条性能条件互斥（分母未定） | 固定分母口径（同夹具/同机/n≥5 中位数）；反回归门 ≤195 ms 与硬门 250 ms 自洽（+ 冷读 I/O 36 ms ≈ 231 ms） |
+| C-4 | T-52「与 W2 串行」与 §G3「W5 可即刻并行」互斥 | L0–L8 表按 lane 给序消解（T-52 在 L5，前置 T-24/T-21 已在其前） |
+| C-5 | T-14/T-17 同波同写 `bench-check.sh` 与阈值文档、口径互相取代 | T-14 只登记与守门、**T-17 唯一登记者/重标定**；§G4.0 收为单写者（T-43 只交条目规格） |
+| D-2 | T-42 与 `docs/session/CONTRACT.md` §6.6.1 既有攒批 Sync 契约不符 | 接线落在既有 `EventSyncBatch` 单一写路径内（签名不变），契约按「策略与常量」增量修订 |
+| D-3 | T-41 `blobs/` 与 D19 单源 / 派生缓存条款冲突 | 采纳改写：**D19 不变**（`events.jsonl` 仍是唯一真源、首份内联）；`blobs/` 为可派生可删缓存；**先量化门**（可省字节 <10% 即撤项） |
+| D-4 | T-32 漏 runtime 侧 CONTRACT 与既有 workflow journal 单源关系 | T-32 范围补 `docs/runtime/CONTRACT.md` 与 journal 单源声明 |
+| D-6 | T-22 并行上界指标缺 N 上界（与 D37 通道帽冲突） | 指标改「**N ≤ 通道运行位**（file 8 / exec 4 / network 4）时 ≤ 单工具最慢 ×1.4」，超位按批判定，调度开销 ≤2 ms/批 |
+| D-7 | `AGENTS.md` #4「一次主攻一个模块」与 §G3 六域同开 | 增「**编排纪律裁决**」段：lane 唯一写者 + 同层不同文件、落盘串行、单模块门测绿后再进下一模块，非「多模块摊半成品」；由 T-04 落成文 |
+| D-9 | core 反哺任务的 worktree 纪律未成链 | X5 队列：1 写 worktree + 1 landing；T-42a/T-54a/锁原语/值类型共用且串行 |
+| E-2 | T-12 索引形状「二进制或 jsonl」悬空、不可证伪 | 冻结定长二进制（头 `C8IDX1` + version + eventFileSize + gen + count + seqTotal；每事件 `offset:u64/len:u32/crc32:u32`；每 4096 事件一条状态快照） |
+| E-3 | T-52「其余 ≤2」不可证伪 | 改枚举化白名单（daemon = 0；relay.link ≤5 逐条列出；其余各 ≤2 逐条列出） |
+| E-4 | T-54「4 规则 vs 5 族」与替换缺等价门测 | 族口径统一 5 条规则；替换加等价门测；基数定 89 严格式 |
+| E-5 | T-17 可能留下「产码退化开关」 | 改为：退化注入只在**测试/基准代码内**完成，**禁在生产码留退化开关** |
+| E-6 | T-35 决策项未标注 | T-35 目标形态/完成标准改为「**两项决策一并对账**」（`web_search` + 模型侧读图；接入或明确非目标，二者必选其一） |
+| E-7 | T-58 缺并入条款 | T-58 完成标准补「吸收 T-02/T-16 的 `Makefile` 按序改动」 |
+| F-2 / F-3 | T-14/T-36 阈值低于 §G6.2 ×2 下限；T-14 的 250 ms 松于 S2 | T-14 目标门 ×2.64 落在 §G6.2 上界内且显式区分「目标门/回归门/分档」；T-36 门限 ≤30 ms（现值 7.66–16.06 ms） |
+| F-6 | §G6.1「RSS ≤32 MB」无归属 | 归 T-14（登记与守门）并经 T-17 汇总 |
+| F-12 / F-13 | 口径表述：G0#4「98%」与 G-06「25×」分母不明 | G0#4 补双分母（以热读 35.2 ms 计 ≈98%，以冷读 72.96 ms 计 ≈95.4%）；G-06 改「**≈22× 原始读**」 |
+| D-8 | `NEXTPAS_CORE.rev` 语义核对 | 通过（无违背，登记备查）：T-01 明写不锁 rev、新清单 rev 列为 advisory 注释、T-03 仅 `make core-record`、§G9 A7 同步 |
+
+### G10.3 R3 可执行性审查（38 卡：通过 30 / 有阻塞 6 / 不可执行 1 + 2 项附条件）
+
+判定口径：修改对象存在或新建路径合理 + 验收命令存在可跑 + 前置依赖可满足 + 完成标准可验证。有阻塞 6 张＝T-02/T-16/T-22/T-51/T-59/T-60；不可执行 1 张＝T-70（卡缺失）；附条件 2 项＝T-17 的 `GATE-1000` 无定义、T-41 的 sha256 facade 依赖。
+
+**S0（不修无法开工 / 无法收尾）**
+
+| # | 发现 | 修复落点 |
+|---|---|---|
+| S0-1 | T-02 未定案；两处表述错（案 B 源码路径必须是 `<专用检出>/core`；血缘判据不能比分支名，须 `git -C <cand> merge-base --is-ancestor origin/main HEAD`，且 worktree 的 `.git` 是文件而非目录）；§G4.0 `Makefile` 冻结需豁免 | T-02 卡重写（两案 + 判据 + 豁免说明 + 明确「需用户裁决」）；§G4.0 `Makefile` 行给 4 处按序例外 |
+| S0-2 | `make bench-session-open` 不存在，且与 `Makefile` 冻结冲突 | T-16 定为「新增 Makefile 目标（并入 T-58 闭包改造）」，验收命令落定 |
+| S0-3 | T-70 卡缺失 + W6 误引 §G10 | 补卡 + 改指 §G9（同 R1-1） |
+| S0-4 | §G9 A2 套件名不实、A4 缺 `FULL=1`、A5 门控族写成 `NEXTPAS_*` | A2 改 `TEST_ALL`（20 目标）口径；A4 补 `FULL=1`；A5 改 `CODE888_TEST_*` 并补取消/半完成动作 |
+
+**S1（阻碍个别任务照章执行）**：T-22 测试路径改 `tests/runtime/test_steer.lpr`；T-59/T-60 的 `scripts/docs-check.sh` 改 `make docs-check`（内联目标，无独立脚本）；T-23 的 `tests/cli` 归属澄清（目录由 T-36 自建、T-59 统一形态）；T-51 以 `scripts/module-allowlist*.txt` 为机器源；`GATE-1000` 先定义再引用。
+
+**S2（易踩坑 / 证据口径）**：T-01 探测作用域写死 `$NEXTPAS_CORE/src` 且预算改实测口径（限定子树 `git grep -F` = 0.031 s / 全域 = 0.519 s）；T-11 的 63k 夹具前置（T-16 冻结副本进 `benchmarks/session/fixtures/`，禁直接用活会话做门测）；T-41 补 sha256 facade 依赖声明（core 反哺按 `AGENTS.md` #7 走 worktree）；行号与名称微漂移（`tui.runtimeport.pas:591`、`docs/user-guide.md`、`test-runtime`/`test-tools` 连字符名、探针入库表述）。
+
+**风险点 2 核对（`NEXTPAS_CORE.rev` 方向）**：结论「**没有任务把它当门禁使用，方向正确**」——T-01 明写不锁 rev、T-03 仅 `make core-record`、§G5 重申、§G9 A7 同步；`scripts/check-core.sh` 对 rev 漂移只 `say note`、`gate=report-only`（`:123`）。章内按提示把「期望最小 rev」列注为 **advisory 注释**（禁写成 rev 比较条件）。
+
+**风险点 1（T-02 两案）**：R3 的事实核对与两案代价见 §G4·T-02 卡（案 A＝对齐主工作树到 `origin/main`，需先处置 56 脏文件与旁支停靠；案 B＝另立专用 main 检出 + `Makefile` 缺省解析优先它）。**本 Plan 不预设，列为用户裁决单点**；R3 建议的临时解封口径（复用现成的 main 血缘检出）已写入下方 G10.6。
+
+### G10.4 R4 并发优化审查（39 → 13 → 9 轮，并发度 4.3×）
+
+**发现**：依赖方向正确，但存在两处**结构性浪费**——① 编译闭包（T-58）排在末波，W1–W4 全程付 48.2 s/次全仓编译税（X2）；② `session.core.pas` 单文件 ≥10 写者造成隐含 7 次串行落盘。另核查出 §G4.0 漏登记 / 矛盾 33 类（C-1…C-33）与章内结构缺陷 6 条（C-34…C-40，含 §G10/§G9 引用错位、T-70 无卡、未标注编译串行点、`test-parallel` 的 `JOBS` 名义无效、外部会话占用文件与 T-43/T-54 撞车、core landing 依赖登记不完整）。
+
+**落地（本章已改）**
+
+| 项 | 原状 | 优化后 |
+|---|---|---|
+| 编排表 | §G3 的 W0–W6 波次屏障（13 轮） | §G3 换为 **L0–L8 分层表**（9 轮）：每层含「目标 / 任务（层内并行）/ 硬前置 / 并发度与写者边界 · 串行点 / 完成标准（硬门）」 |
+| 编译天花板 | T-58 在末波（W5） | **提前到 L2 先落盘**；X2 编译放大点显式标注；目标单模块测试构建 <10 s（≥5×） |
+| `session.core.pas` | 隐含 7 次串行落盘 | 1 条 SESSION lane + **2 次接线合批**（落盘 4 次）；T-23/T-32/T-45 退出关键链 |
+| 大任务 | 单卡整块落盘 | 拆段 + 补丁交接：T-54 五族、T-21 单元/接线、T-24 配置/装配/UI、T-51a→51b、T-32a/b、T-16a、T-42a、T-58a |
+| 串行点 | 未命名 | **X1–X7** 命名并入表：X1 编译锁（`build/.build.lock`）/ X2 全闭包放大（`CODE888_SRC_ALL`）/ X3 全量门独占（`FULL=1`）/ X4 基准独占 / X5 core landing 队列 / X6 门测执行 / X7 文件 lane（单写者） |
+| 裁决期空转 | T-02 裁决期空等 | L0 打满 6 条不触 app 编译的活（T-01/T-04/T-51a/T-58a/T-42a/T-54a） |
+| 并发上限 | 未定义 | §G3 新增上限表：写 ≤6（同文件 ≤1 写者）/ 读 ≤8 / 编译全局 1 / 全量门全局 1 / 门测执行 ≤4 / core 1 写 + 1 landing / 人在环＝T-02 单点 |
+| 附带收益 | — | T-16a 提前可顺带产出**现状基线数值**（供 T-17 标定与 §G9 A4 对照） |
+
+**Top-3 收益**：① T-58 提前到 L2（解除并发天花板，其余并行的乘数）；② `session.core.pas` 收为 1 lane + 2 合批；③ 大任务拆段 + 补丁交接。**不变式**：只调整顺序、分工与写者边界，**验证标准与验收门槛一字未改**（R4 §7 结论原文口径）。
+
+### G10.5 复查（修复后复验证据）
+
+- **基数复算（命令 + 本轮实测，全部只读）**：
+  - `SetLength(..., Length(...)+1)`：严格同变量式（允许点号标识符）`grep -rEn 'SetLength\(([A-Za-z_][A-Za-z0-9_.]*)\s*,\s*Length\(\1\)\s*\+\s*1' src/` = **89**（与 T-54 验收基数一致，可复现）；任意式 `grep -rEn 'SetLength\(.*Length\([^)]*\)\s*\+\s*1' src/` = **164**（与 G-24 一致）；宽松式本轮 = 91（批次记录 92，差 1，属口径微差，验收以 89/164 两端为准）。
+  - `后刀|FOLLOW-UP`：`grep -rn "后刀\|FOLLOW-UP" src/` = **24 行 / 11 单元**（R1 批次为 25 行 / 11 单元；漂移 1 行、单元数不变——带该标记的 `src/code888.tui.theme.pas` 在 10-18 13:43 被外部会话改写，与 G-05/G-32 现场一致）。
+  - 真吞 `on E: X do ;` = **12** 处、空 `except end;` = **22** 处（合计 34，含 `server.agent.pas:3734`、`workspace.worktree.pas:883`、`workspace.worktree.guard.pas:129`）——批次与复算中稳定。
+  - 接口声明：`grep -rEn '^\s*I[A-Za-z0-9_]*\s*=\s*interface' src/*.pas` = **51**（R1 批次记录 50，差 1 `[未验证差异]`；分布结论不变：`runtime.turn.pas` 11、`tui.port.pas` 7、`provider.transport.pas` 7、`provider.pas` 5、`runtime.hosts.pas` 3；「≤1 实现 39」与「10 个宿主接口由 `TRuntimeTurnHost` 单类实现」的判定不受该漂移影响）。
+  - **纪律**：T-53/T-54 开工时**必须以开工日实测重算基数**（命令同上）；章内数字是批次测量值，不是永久常量。
+- **结构复验**：`#### T-70` 卡存在（R:10508）；G-33…G-36 行在 R:9758–9761；§G8 新增映射行在 R:10625–10628；`GATE-1000` 全章均指**生产路径**门（无「死路径」残留表述）；§G11 已含探针出处、双探针口径分歧与 `check-core.sh:123`、`tools.base.pas` 常量分布两处锚点修正（口径分歧段：回填前 R:10731–10732 → 回填后 R:10849–10850）。
+- **一致性复验**：旧数字（`154 处` / `43 行` / `35 个 ≤1` / `8 个零实现` / `3 个零实现 port` / `33 处` / `121,481`）在章内**不再作为断言出现**；`GATE-1000`、S1/S2/S3、T-25 键单源、SESSION lane 三处跨节表述一致。
+- **规模复核**：修复批次收官时 = 10,759 行 / 1,723,345 B；G10 回填并复核修订后约 **10.88k 行 / 1.75 MB**（G0–G11 章序连续、无重复标题、无占位残留：`grep -c '待回填'` 命中的唯一一行是本节这句说明自身）。
+- **未通过项**：无（四轮必修改项均落盘）；`[未验证]` 项见附录 G-B 与 G10.6。
+
+### G10.6 未纳入本轮 / 待裁决 / 现场加强（诚实登记）
+
+- **R2 未能核实 4 条（保持 `[未验证]`，与附录 G-B 同口径）**：① T-11/T-12/T-13/T-15 的实测基线（1,593 ms、26 µs/事件、1.357 s、700.12 µs）未在审查轮重跑，只核对了章内一致性；② T-19/T-22 的并行墙钟与 D37 通道帽的实际交互（未跑 bench，仅规则推演）；③ core 侧 36 worktree / `~/projects/nextPas` 56 脏等协作事实（按只读取证口径未展开）；④ T-02 案 A/案 B 的实际执行代价（涉及他人工作树，需用户裁决）。
+- **T-02 是用户裁决单点**，Plan 不预设；临时解封口径（R3 建议，不代替决策）：复用现成的 main 血缘检出 `~/projects/nextPas/.worktrees/code888-r37-diffmd-hl`（@ `7fdcbc25d2`，dirty 0）先解除 `make code888` 红灯；长期口径在案 A / 案 B 中择一。
+- **外部会话并发写入（G-05/G-32 现场加强）**：审查期间主树脏文件数继续增长（R4 §8 实测 8 → 10），新增的 `docs/tui/CONTRACT.md` 与 `src/code888.tui.editor.filestate.pas` 正落在 T-34/T-43/T-54 作用域内 → §G4.0 已列「外部会话避让清单」，开工前置动作＝跑写者清单 + `git status --porcelain`；**禁把他人未提交改动当验收基线**，凡基于脏树的结论必须标注「基于 HEAD（工作树含他人并发改动）」。
+- **R2「过度设计 / 为复用而复用」类告警**：已按「收窄到既有单源、撤掉第二个索引/第二套锁/第二个 harness」处置（B-1/B-4/E-2/E-3），未发现需要新增任务面才能消化的残留项。
+- **本轮无生产码改动**：所有修复只落在 Plan 文本；`docs/remediation.md` 保持工作树未提交状态，由用户裁决后与 T-02 一并进入提交计划。
+
+## G11. 证据复现命令（本轮实测口径）
+
+```sh
+# 构建 A/B（决定性实验）
+git -C ~/projects/code888 archive HEAD src programs | tar -x -C /tmp/head-check
+fpc -MObjFPC -Sh -O1 -gl -Sg -FU/tmp/head-check/lib -FE/tmp/head-check/bin \
+  -Fu/tmp/head-check/src -Fu$HOME/projects/nextPas/core/src -Fi$HOME/projects/nextPas/core/src \
+  /tmp/head-check/programs/code888.lpr            # → RC=1，Identifier not found "TEditorEditSpan"
+# 换 origin/main 血缘检出（如 r37 worktree）即 RC=0
+
+# 会话打开（当前会话最大档）
+build/bin/code888 session state --session cli-analyze        # 1,577.7/1,593.2/1,627.5 ms (n=5)
+build/bin/code888 session state --session cli-analyze --format json
+
+# 基准
+build/bin/bench_session_index      # list-100k-paged-50 / scan-100k-paged / find-100k-ranked（后者生产调用者=0，见 G-07）
+# 单行隔离复跑（§G11.1 计量口径更正的四跑证据；日志见 /tmp/perf-code888/session-bench-*.log）
+env NEXTPAS_BENCH_FILTER=session.Index.find-100k-ranked build/bin/bench_session_index   # → 1,465.96 s wall / 1,415.25 s user
+env NEXTPAS_BENCH_FILTER=session.Index.list-100k-paged-50 build/bin/bench_session_index # → 3.66 s / 674.60 µs/op
+env NEXTPAS_BENCH_FILTER=session.Events.scan-100k-paged build/bin/bench_session_index   # → 2.98 s（夹具+门常数项上界）
+build/bin/bench_tui                # typing / idle / viewport / stream-append / ThemeValidate
+
+# CLI / TUI / CPU 探针（本轮实测出处；G-36：迁入仓内 probes/ 后路径随之更新）
+python3 /tmp/head2head/probe_cli.py   # code888 --version med 16.06 ms；grok --version med 64.12 / --help 64.54；/bin/true 1.68
+python3 /tmp/head2head/probe_tui_resume.py   # fresh 34.09 / resume 34.26 ms、峰值 RSS ≈21.7 MB（perf_counter + /proc 采样；产物 tui_resume.json/log）
+cat /tmp/tuiperf/bench_tui_200.log     # 另一轮 TUI 口径：viewport-100k 153.68 µs / viewport-10k 4.23 ms（11:57–12:01）
+cat /tmp/perf-code888/bench-tui2.log   # 对照：152.24 µs / 4.94 ms（11:59）
+cat /tmp/perf-code888/tui_raw.txt      # 更早一轮：first_frame 中位 20.43 ms（与 34.09 ms 分歧 ≈40%，正文只引 head2head 一组）
+python3 /tmp/perf-grok/timing.py       # grok 侧：--version min/median/max + 子进程峰值 RSS（报告：/tmp/perf-grok/findings.md，线程/RSS/VmSize/swap/inotify 快照在内；与 head2head 的 64.12 ms 分歧 ≈1.75×）
+
+# core 归属与能力
+git -C ~/projects/nextPas/core rev-parse HEAD origin/main main
+git -C ~/projects/nextPas grep -n TEditorEditSpan 7fdcbc25d2 -- 'core/src/*.pas'
+git -C ~/projects/nextPas status --porcelain | wc -l         # 56
+```
+
+> **口径分歧（不得当事实混用）**：①TUI 首帧 **20.43 ms**（`/tmp/perf-code888/tui_raw.txt`，11:52）vs **34.09 ms**（`/tmp/head2head/tui_resume.json`，12:56）≈40% 差异；正文取后者（同批含 resume/CLI 对照，负载区间记录完整）。②grok `--version` **36.68 ms** vs **64.12 ms** ≈1.75×；正文取后者，前者作为敏感性下界保留。③G-08 的 `viewport-100k 153.68 µs` 出自 `/tmp/tuiperf/bench_tui_200.log`（另一轮口径），与 `/tmp/perf-code888/bench-tui2.log` 的 152.24 µs 并存——两者是不同轮次，非矛盾。
+> **探针入库（G-36）**：上述脚本与产物当前位于 `/tmp`（工作目录），T-14 负责整理为 `probes/` 仓内资产（只读脚本 + 固定夹具路径），本节路径在入库后更新；入库前的结论一律按本节出处标注。
+
+### G11.1 计量口径更正：「N iters」是**每样本**执行次数（2026-10-18 二次核对，含实测闭合）
+
+- **更正对象**：本章先前据 `bench_session_index` 日志把「100 iters」当作「本行总执行次数」估时窗（估出 ≈136 s），与 shell 计时（1,501.83 s wall / 1,448.77 s user）相差 10×。经读框架源码 + 三次隔离实测，**该估法错误**；日志打印的数值本身无需修改，正文各处引用（G-07、§G6.1、§G11）继续有效。
+- **框架口径（源码锚点；`~/projects/nextPas/.worktrees/code888-r37-diffmd-hl/core/src`，与本次二进制同源）**：
+  - 「N iters」= **每个样本内部的调用次数**（`nextpas.core.bench.runner.pas:811` 的 `for LIter := 1 to AIters`），由校准决定、被 `MaxIterations` 封顶，且校准后**下限恒为 100**（`runner.pas:919-920`）；打印点 `runner.pas:1289-1294`（该值来自 `runner.pas:1243`）。
+  - 打印的 `X µs/op` = **跨样本算术平均**（`runner.pas:1264` `Result.NsPerOp := LStats.Mean`；Welford 均值 `nextpas.core.bench.stats.pas:153-172`），**异常值不剔除**（`FilteredMean` 不参与 `NsPerOp`）。中位数/P95/P99 只在 report/CSV 路出现（`nextpas.core.bench.pas:1768`、`:2666-2689`），控制台行不打印。
+  - 样本数 = `Max(MinSamples, Min(1000, MinDuration / 单样本耗时))`（`runner.pas:1026-1029`），另有 **1 次校准整跑不计入统计**（`runner.pas:834-923`）。本 bench 调用方缺省：`MinDuration=100 ms`、`MinSamples=10`、`MaxIterations=100`、`Warmup=0`、`Timeout=0`（`benchmarks/session/bench_session_index.lpr:60-108,314-333`）⇒ 单样本 ≫ 100 ms 时采样数落在 `MinSamples=10` 地板，**该行没有时长上界**。
+  - 本 bench 的可降本旋钮只有 **样本数**（`NEXTPAS_BENCH_MIN_SAMPLES`，`.lpr:100-108`）与 `BENCH_MIN_MS`：`BenchMaxIters` 自身带 `N >= 100` 地板（`.lpr:90-98`），**无法把每样本 iters 降到 100 以下**。
+- **实测闭合（本轮四跑；同一 `build/bin/bench_session_index`，12:03 二进制）**：
+
+| 运行 | 选择（`NEXTPAS_BENCH_FILTER`） | wall | user | 打印值 | loadavg 起→终 |
+|---|---|---|---|---|---|
+| 全 3 行（正文引用那次，12:28） | 无 | 1,501.83 s | 1,448.77 s | find 1.357 s/op、list 700.12 µs/op、events 39.54 µs/op | 11.48 → 5.29 |
+| find 行隔离 | `session.Index.find-100k-ranked` | **1,465.96 s** | 1,415.25 s | 1.332 s/op（stddev 10,713,521 µs） | 3.79 → 9.04 |
+| list 行隔离 | `session.Index.list-100k-paged-50` | 3.66 s | 3.49 s | 674.60 µs/op | 3.79 → 3.88 |
+| events 行隔离 | `session.Events.scan-100k-paged` | 2.98 s | 2.77 s | 35.62 µs/op | 2.00 → 2.00 |
+
+  - **闭合算式（find 隔离跑）**：执行次数 = 1 校准 + 10 样本 = 11；11 × 100 iters × 1.332 s = **1,465.2 s** vs wall **1,465.96 s**（99.95%）。夹具构建 + `CheckFixture` + Run 后完整性门 + `RemoveAll` 合计 **≈3 s**（events 隔离跑 2.98 s 即该常数项上界）。
+  - **证据出处**：日志 `/tmp/perf-code888/session-bench-run.log`（全 3 行）、`session-bench-findonly.log`、`session-bench-listonly.log`、`session-bench-fixtureonly.log`；复跑命令见 §G11 命令块（`NEXTPAS_BENCH_FILTER` 逐行隔离）。
+  - ⇒ 全 3 行运行的 **≈99.5% wall 在量测窗内**；「≈136 s 计时窗 / 1,312 s 差额」不成立，差额来自我方口径错误，不是框架偷吃 CPU（预热=0 `.lpr:322`、`DisableMemoryTracking` `.lpr:325`、结果取到即弃、无 report/baseline/上报调用 `.lpr:330-331`）。
+- **对 Plan 的三点影响（不改任何已录数值，只加约束）**：
+  1. **G-07 / §G6.1 的 1.357 s/op 是「10 样本 × 100 iters 的未剔异常均值」**：两次独立跑 stddev 分别为 16.4 s / 10.7 s（≈8–12× 均值）⇒ 该数字是重尾均值，**不可当 p50 用**；T-15 无论「接活/删除」，p50/p99 必须按 `GATE-1000` 口径另测（与 G-30、附录 G-B #3 的「p99 未验证」一致）。
+  2. **运行时长预算成为硬需求**：`bench_session_index` 单行现状 ≈24.4 min CPU、全 3 行 ≈25 min，而 §X4 已定「基准独占」⇒ 每轮全量 bench 的串行成本就是这个量级。T-16 必须显式给框架旋钮并落盘每行 wall 预算（卡片已补验收项）。
+  3. **T-17 的「按实测中位数 ×2.0–3.0 标定」在控制台路径取不到中位数**：控制台只打均值（`runner.pas:1289-1294`），中位/P95/P99 需消费 `IBenchResults` 的 CSV/report 路（`bench.pas:1768/2666-2689`），否则「中位数标定」会静默退化成均值标定（卡片已补约束句）。
+- **同时记录负载敏感性**：同一二进制在低负载（3.79/2.00）下三行分别为 1.332 s、674.60 µs、35.62 µs/op，低于 12:28 那次高负载（11.48）的 1.357 s、700.12 µs、39.54 µs/op（≈+2%～+11%，同向）⇒ 正文取「偏保守（偏高）」的一组，方向一致；但**跨机/跨负载绝对值不可断言**（夹具注释同口径：只挡 O(n²)/分配爆炸）。
+- **本节审查状态（如实登记）**：本节在四轮审查（§G10.0–G10.6）**之后**追加，**未被那四轮独立审查覆盖**；本轮自查范围为 ①数值闭合（上表算式可用同命令复算）②锚点唯一性（`grep -c` 断言）③不新增 G 编号（避免 G-01…G-36 计数与 §G8 映射连锁改写）。`[未验证]`：全 3 行那次运行的 shell 环境是否显式设置过 `NEXTPAS_BENCH_MIN_SAMPLES`/`NEXTPAS_BENCH_MAX_ITERS`（由 wall 反推为缺省 10/100，非直接观测）；该次的 per-row wall 拆分未插桩（只有隔离跑证据）。
+
+## 附录 G-A 三仓对照锚点（本轮只读取证）
+
+**grok-build（主对标，实测为主）**：`~/.grok/sessions` 20.1 GB / 155 桶 / 250,762 文件 / 19,269 `*.jsonl`；最大会话 `updates.jsonl` 483,212,850 B / 88,226 行（+`rewind_points.jsonl` 41.7 MB + `events.jsonl` 24.4 MB）；写放大 tool_call_update 69.5%（46,778 条 ×7,181 B）、background_tasks 14.9%、plan 7.5%；13.1%（60.4 MB）同 payload 换 id 重写；逐记录 `open+stat+seek+read(1B)+write+flush`（`xai-grok-shell/src/session/storage/jsonl/mod.rs:407-462`）；resume 全量读（`session/helpers/replay.rs:35,42`）；启动阻塞网络往返（auth ≤5 s `xai-grok-http/src/lib.rs:20`、settings ≤2 s `app/mod.rs:594`、connect UI 30 s `app/connect_timeout.rs:16`）；运行时 1,082 线程 / RSS 1.93 GiB / VmHWM 3.62 GiB / VmSize 13.6 GiB / swap 1.80 GiB / 71 inotify；`~/.grok` 60.5 GB（worktrees 39.4 + sessions 20.1）。
+
+**codex（Rust）**：JSONL 真相 + SQLite 投影（`codex-rs/rollout/src/lib.rs:84`、`codex-rs/state/thread_history_migrations/0001_thread_history.sql:1-40`）；字节断点续扫（`codex-rs/thread-store/src/local/thread_history.rs:104-140`，`projection_state.next_rollout_byte_offset`）；首屏预算 3 屏 + 5/100/400 三级帽（`codex-rs/tui/src/app_server_session/history.rs:30-32,63,80-98`）；逐工具并行门控 RwLock（`codex-rs/core/src/tools/parallel.rs:51,205-220`；默认不可并行 `core/src/tools/router.rs:246-250`）；`finishes_on_cancellation`（`core/src/tools/parallel.rs:145-148`）；帧率夹取 120 FPS（`codex-rs/tui/src/tui/frame_rate_limiter.rs:13,23-31`）；每帧 32 cell 背压（`tui/src/app/native_history.rs:10,128`）；resize 限行（`tui/src/resize_reflow_cap.rs:20-23`）；跨进程写者锁（`rollout/src/writer_lock.rs:1-2,21-22`）；AGENTS.md 逐层 + override（`core/src/agents_md.rs:1-27,43,45,49,54`、`config/src/config_toml.rs:207-209,336-337`）；MCP 配置键（`config/src/config_toml.rs:295-296`）；slash 63 变体（`tui/src/slash_command.rs:12-87`）；`codex exec`（`exec/src/main.rs:1-25`）；**坑**：启动等 backfill ≤30 s（`rollout/src/state_db.rs:31-40,130-193`）、legacy 默认全量（`protocol/src/protocol.rs:818-836`、`rollout/src/recorder.rs:1104-1170`）、`side_threads` 无上限（`tui/src/app.rs:628-629`）、CI 基准无阈值（`.github/workflows/rust-ci.yml:78-79`）。
+
+**opencode（TS/Bun）**：SQLite（drizzle + Effect，`packages/core/src/database/schema.gen.ts:160-170/184-222`）与 PRAGMA 组（`database/database.ts:40-47`）；指令 blob + epoch（`schema.gen.ts:120-146`、`session/instruction-state.ts:10-79`、`instructions/index.ts:47-158`）；compaction 作读取边界（`session/history.ts:28-59,86-97`）；全并发工具（`session/runner/step.ts:122-136,151`）；家族帽（`mini/stream-v2.subagent.ts:41-44`）；**坑**：主加载无 limit 全表 + 逐行 decode（`session/store.ts:171-172`）、TUI 依赖第三方渲染器（`packages/tui/package.json:61-63`）、基准只上报不断言（`app/e2e/performance/benchmark.ts:26-55`）。
+
+## 附录 G-B 不确定项与未验证清单（禁止当事实）
+
+1. `[未验证]` code888 TUI 的**整机端到端**体验与 grok 的直接对比（真实 provider、真实编辑任务、人工手感）。本轮只做了 pty 首帧与内核微基准；`docs/tui/PERFORMANCE.md` 的 62× 打字优势属**内核路径**口径。
+2. `[未验证]` `-r cli-analyze` 在 TUI **后台加载期**是否冻结输入（G-09 探针未落地前不可断言）。
+3. `[未验证]` `find-100k-ranked` 的 p99（只有单点 1.357 s/op 中位；`GATE-1000` 未落地）。
+4. `[未验证]` `test_daemon` 82/2 抖动是否可复现及其根因（历史记录；本轮未复跑全量）。
+5. `[未验证]` 内容寻址（T-41）能省多少字节：现状重复率**未量化**，目标 1/3 是**目标值**而非实测。
+6. `[未验证]` 追加吞吐（T-42）现状基线未测；3× 是目标值。
+7. `[未验证]` core 侧 36 个 worktree 与多处待决分支的归属与可合并性（只读列表所见，未逐一比对改动清单）。
+8. `[未验证]` hooks 在 TUI 路径下的完整配置面（server 路径有 `htPreToolUse/PostToolUse/SessionStart/SessionEnd/BudgetExhausted/WorkspaceEvent` 注册与 `hooks.tool_gate` 键；TUI 侧是否等价可用未验证）。
+9. `[未验证]` `tui.statusproc` 的 `context_window` 状态字段在用户可见面上的完整语义（有字段常量，未见 `/usage` 类入口）。
+10. `[未验证]` 三仓远端 CI 实际状态（本轮未联网跑 CI）。
+11. `[未验证]` core `nextpas.core.path` 的归一语义与 app 五族是否逐例等价（T-54 落地前不假定）。
+12. `[未验证]` `make test-parallel JOBS=N` 的实际并行度（`Makefile:426-428` 只校验取值并打印「run serially under lock」，未见消费 `JOBS` 的并行执行体）。
+13. `[未验证]` 外部会话（编辑器接线）落盘时间与最终文件集合；本章按审查期快照（10 个脏文件）避让，后续以 `scripts/worktrees.sh` 输出为准。
+14. `[未验证]` T-41 的重复率与可省字节（现状未量化；「可省 <10% 即撤项」是**判据**，具体比例未测）。
+15. `[未验证]` 假 stdio MCP server 夹具的可移植性（夹具路径为规划，未落地）。
+16. `[未验证]` T-42 的现状追加吞吐基线（未测；≥3× 是目标值）。

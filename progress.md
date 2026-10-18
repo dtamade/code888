@@ -12021,3 +12021,53 @@
 - 文档同步：见上（CONTRACT/focused-gate/UX/TREE/bridge 五文档）；`CHANGELOG.md` 不滚动（无对外产品接口变更）；`NEXTPAS_CORE.rev` 只加注释不刷 rev（app-only 轮、core/src 零改动）。
 - 提交：代码批（13 文件）→ 记录批（本行 + ROADMAP §8 + rev 注释）。
 - 下一步：等待用户新指令（遗留：R36/R37 core worktree 与分支删除待用户确认；本会话 worktree 残留目录处置同）。
+
+## R838 G-series：旗舰替代（替代并超越 grok-build）反思对标 + 整改 Plan 落盘（docs/remediation.md G 章；纯文档面）
+
+- 时间：开始 2026-10-18 10:05（recon）；探索/对标 10:05–12:20；Plan 编章 12:20–13:41（首版落盘）；四轮独立审查 13:48–14:05；修复两批 14:10–15:30；§G10 回填与复核 15:30–17:15；结束 17:15。
+- 目标：回应「被 grok-build 性能困扰，尽快让 code888 能替代并超越它」——以事实为据做深度反思对标，并把可执行整改 Plan 落盘到 `docs/remediation.md`（G 章），完成三轮独立审查（完整性 / 一致性 / 可执行性）+ 并发优化后回填。
+- 改动（全部文档面；`src/**`、`tests/**`、`scripts/**`、`Makefile` 零改动）：
+  - `docs/remediation.md`：新增/追加 G 章（章头裁决 + §G0 一句话结论 + §G1 对标 + §G2 事实清单 G-01…G-36 + §G3 编排 + §G4 任务卡 + §G5 API/架构汇总 + §G6 性能门限 + §G7 兼容迁移 + §G8 全覆盖映射 + §G9 最终验收 A0–A9 + §G10 四轮审查回填 + §G11 证据复现命令 + 附录 G-A/G-B）；G 章约 9631–10882 行，文件收尾 **10,882 行 / 1,746,655 B**。
+  - `docs/plans/ROADMAP.md`：§8 追加一行（G 系列登记 + 执行前置 T-02）。
+  - scratch（不入库）：`/tmp/rs-chapter.md`、`/tmp/rs-fix.py`（113 补丁）、`/tmp/rs-fix2.py`（58 生效补丁）、`/tmp/review-r1..r4/partial.md`、`/tmp/rs-new-g3.txt`、`/tmp/rs-new-g40.txt`、`/tmp/rs-t25.md`、`/tmp/rs-t70.md`、`/tmp/remediation.pre-fix.md`、`/tmp/remediation.pre-fix2.md`、`/tmp/wip-snapshot/`（他会话脏文件安全副本）。
+- 验证（命令 + 结果，全部只读或文档面）：
+  - 事实基线：缺省构建 A/B 决定性实验——缺省 core 检出编译 `programs/code888.lpr` **RC=1**（`tui.editor.highlight.pas(132,53) Error: Identifier not found "TEditorEditSpan"`），换 `origin/main` 血缘检出 **RC=0**；`session state --session cli-analyze`（63,816 事件）= 1,577.7/1,593.2/1,627.5 ms（n=5）；`bench_session_index`：list-100k-paged-50 700.12 µs、find-100k-ranked 1.357 s、scan-100k-paged 39.54 µs；CLI `--version` 7.66–16.06 ms；TUI 首帧 34.09/34.26 ms、常驻 RSS ≈21.7 MB；grok 侧 `--version` 64.12 ms（另一轮 36.68 ms）、RSS 1.93 GiB、1,082 线程、71 inotify 实例、`updates.jsonl` 483,212,850 B（双口径分歧与「非空闲态」caveat 已在 §G11/§G1.1 标注）。
+  - 四轮独立审查：R1 完整性 **B+**（问题面 100% 覆盖，7 组必修改项）；R2 一致性 **P0 6 / P1 11 / P2 5**；R3 可执行性 38 卡 = 通过 30 / 有阻塞 6 / 缺卡 1 + 附条件 2；R4 并发 39 → 13 → 9 轮（并发度 4.3×）。
+  - 修复两批（唯一匹配补丁）：批次 1 `/tmp/rs-fix.py` **113 处**、批次 2 `/tmp/rs-fix2.py` **59 处调用（58 生效）**；均无失败（脚本自报 `WROTE … (1723345 bytes)`）。
+  - 复查：`grep -c '待回填'` 唯一命中为 G10.5 自述句；旧数字（154 处 / 43 行 / 35 个 ≤1 / 8 个零实现 / 3 个零实现 port / 33 处 / 121,481）在 G 章零断言命中；基数复算——`SetLength(..., Length(...)+1)` 严格同变量式 **89**（命令见 §G10.5，可复现）、任意式 **164**；真吞 `on E: X do ;` **12** / 空 `except end;` **22**（合计 34）；`后刀|FOLLOW-UP` **24 行 / 11 单元**（批次 25 行，1 行漂移＝外部会话改 `tui.theme.pas`）；接口声明 **51**（批次 50，差 1 标 `[未验证差异]`）；`GATE-1000` 全章均指生产路径门、T-25 键单源与 SESSION lane 跨节一致。
+  - 未跑：`FULL=1 make test` / `FULL=1 make bench-check`（本工作零代码改动，全量留给执行阶段 §G9 A3/A4）。
+- 结论：Plan 落盘 + 自审完成——覆盖 **G-01…G-36（36 项缺口）+ O-G1…O-G9（9 项超越机会）**，38 张任务卡 + T-70，L0–L8 编排（X1–X7 串行点、并发上限表、写者 lane 唯一）；**唯一用户裁决点＝T-02**（缺省 `NEXTPAS_CORE` 检出停靠旁支 `2569a31c68`、56 脏 → `make code888` RC=1，而 `scripts/check-core.sh` 仍 PASS＝G-02）；其余必修改项均已就地修复并复查。
+- 三家对照（§0.3）：对标对象＝ **grok-build**（用户目标点名），codex / opencode 作第二层对照；三仓只读引用（`docs/reference-codebases.md` 口径），实现零 `uses`。
+- 文档同步：`ROADMAP.md` §8 已登记本行；`CHANGELOG.md` 不滚动（无对外产品接口变更）；未另建根 `findings.md`（结论主源＝`docs/remediation.md` G 章 + 本行，遵「一事一主源」；如需根汇总文件请指示）。
+- 下一步：等用户裁决 T-02（案 A：对齐共享检出到 `origin/main`；案 B：另立专用 main 检出 + `Makefile` 缺省优先，R3 建议案 B；临时解封可先用现成 main 血缘 worktree）并批准 Plan → 进入 L0/L1：T-01/T-04/T-51a/T-58a/T-42a/T-54a 并行（不触 app 编译）+ T-03 全量基线 + T-11 会话主链。
+
+- **追加（2026-10-18 17:35–19:05，同轮追加，不另起轮号；纯文档面）**：`bench` 计量口径更正 —— 收尾核对两条后台探针日志时发现 shell 计时与「iters × 单次」的时窗估算差 10×，追查后落 `docs/remediation.md` §G11.1 并补强 T-16/T-17 两张卡。
+  - 探针回收（数值与正文一致，无需改数）：`/tmp/head2head/tui_resume.log` = fresh 34.09 / resume_63k 34.26 ms（中位，n=5）、峰值 RSS 21,656/21,700 KB；`/tmp/perf-code888/session-bench-run.log` = list 700.12 µs / find 1.357 s / scan 39.54 µs（夹具终态完整门通过）。
+  - 更正结论（源码锚点，worktree core）：`nextpas.core.bench` 的「N iters」是**每样本**执行次数（`runner.pas:811` 循环、`:1289-1294` 打印、校准下限 100 `:919-920`）；打印值 = 跨样本**未剔异常均值**（`:1264`；Welford `nextpas.core.bench.stats.pas:153-172`；中位/P95/P99 仅在 CSV/report 路 `bench.pas:1768/2666-2689`）；样本数 = `Max(MinSamples, MinDuration/单样本)`（`:1026-1029`）+ 1 次校准整跑（`:834-923`）⇒ 单样本 ≫ `MinDuration` 时**该行无时长上界**；本 bench 无法把 iters 降到 100 以下（`.lpr:90-98` 自带地板），降本只能靠样本数。
+  - 新增隔离实测（同一 12:03 二进制；`NEXTPAS_BENCH_FILTER` 逐行隔离）：find **1,465.96 s wall / 1,415.25 s user**、打印 1.332 s/op（stddev 10,713,521 µs）；list 3.66 s（674.60 µs/op）；events 2.98 s（35.62 µs/op）。闭合：11 execs（1 校准 + 10 样本）× 100 iters × 1.332 s = **1,465.2 s ≈ 99.95% wall**，夹具+完整性门常数项 ≈3 s ⇒ 先前的「≈136 s 计时窗 / 1,312 s 差额」是**我方口径错误**，日志数值本身正确、正文引用继续有效。
+  - 回填：§G11.1（四跑表 + 闭合算式 + 负载敏感性 + `[未验证]` 三项 + 审查状态如实登记：本节在四轮审查**之后**追加、未被四轮覆盖）；T-16 性能要求补「运行时长预算」（显式框架旋钮、`wall ≈ (1+samples)×iters×ns/op` 先算后验、会话段 ≤15 min 目标、门禁档/标定档分档）+ 完成标准补验收项；T-17 测试与验证补「中位数必须消费 `IBenchResults` CSV/report 路，否则『实测中位数 ×2.0–3.0』静默退化为均值标定」。
+  - 验证：`wc -l -c docs/remediation.md` = **10,913 行 / 1,754,906 B**（收官值，含行号口径同步与 §G11 路径更正）；`grep -c 'G11\.1'` = 6；G 行计数仍 **36**（未新增 G 编号，避免 §G8 映射连锁改写）；`grep -cE '^#### T-'` = 40（未增删卡）；结构序 `## G10`(10693) → `## G11`(10822) → `### G11.1`(10861) → `## 附录 G-A`(10888) → `## 附录 G-B`(10896) 连续；§G10.0 行号口径段落已同步改指（口径分歧段现 R:10858）。
+  - **§G11 命令块路径实测复检（新增）**：原引 `cli_probe.py` / `tui_probe.py` / `perf-grok/probe.py` 三个脚本名**在磁盘上不存在**，按实名更正为 `probe_cli.py` / `probe_tui_resume.py` / `timing.py`（并补 `perf-grok/findings.md` 为 grok 侧报告出处）；复检后该节 13 个 `/tmp` 引用路径全部 `-e` 通过。
+  - 文档同步：`ROADMAP.md` §8 的 R838 行已补一句指向 §G11.1；`CHANGELOG.md` 仍不滚动（无对外接口变更）。后续工程约束进 T-16/T-17 验收项，执行阶段随 L1/L3 落地。
+  - 下一步：不变（等 T-02 裁决 + Plan 批准）。
+
+## R839 G-series 执行：L0 前置（core 检出对齐 + 纪律/门禁/协作面）+ L1 起步（会话主链开工）（进行中，分阶段落盘）
+
+- 时间：开始 2026-10-18 19:40（T-02 案 B 执行）；**本轮进行中**——收尾时补结束时间与终值。
+- 目标：把 `docs/remediation.md` G 章从 Plan 推进到执行：L0 前置（T-02 缺省检出对齐、T-01 能力硬门、T-04 变更纪律、T-51a 模块 allow-list、T-58a 依赖闭包、T-42a/T-54a core 反哺）+ L1 起步（T-61 协作视图、T-16a 夹具/基准骨架、T-11 会话打开单遍折叠）。
+- 改动（按 lane 归属；每文件唯一写者）：
+  - `Makefile`（T-02，T-58a lane 后续续写）：`export NEXTPAS_CORE`（原先只赋值未导出，recipe 里读不到）+ 缺省检出解析链＝显式 env → 专用 main 检出 `~/projects/nextPas/.worktrees/code888-core-main`（判据：`<cand>/core/src` 存在**且** `git merge-base --is-ancestor origin/main HEAD`）→ sibling `../nextPas/core` → `$HOME/projects/nextPas/core`。
+  - `scripts/build-inc.sh`（T-02 基建修正）：编译指纹增 `corepath=` 分量——修「换 `NEXTPAS_CORE` 后旧二进制被判命中 → 门禁**假绿**」的构建基建缺陷（本轮实测复现：切检出后仍报 SKIP）。
+  - `scripts/worktrees.sh`（新，T-61）：只读协作视图；四类记录（TAB 分隔）`repo` / `wt` / `wip` / `sum`，给出「写者清单」（谁在改哪些未提交文件）；**有界并行**（缺省 8 路，`WORKTREES_JOBS` 覆盖），每 worktree 只跑一次 `git status`（计数与清单复用同一份输出）。
+  - `probes/worktrees_probe.sh`（新，T-61 证据）+ `probes/README.md`（补「协作视图探针」节）。
+  - `docs/remediation.md`（T-04）：§G1 增「执行纪律三主源」引用块（跨仓消费时序 / 并行会话写者边界 / 开工硬门指针）。
+  - `NEXTPAS_CORE.rev`（T-02）：增 R839 注释块（专用 main 检出、detached @`9a1b1a9e25`、`core/src` dirty 0、该检出上 `FULL=1 make test` rc=0 与证据路径）；`rev=` 行仍只作记录。
+  - 目标 plan（会话盘，非入库）：增 `## Deviations` 5 条（T-02 案 B 代替案 A、构建基建修正、T-01 范围扩展、T-51a 扩展、T-03 前置于 L0）。
+- 验证（命令 + 结果；本章三条主源口径）：
+  - **T-02**：专用检出 `FULL=1 make test` = **rc=0 / 67 suites / 3,224 pass / 0 fail / 6 skip**（skip＝`test_http` DEFERRED 1–6）；证据 `build/logs/t03-full-test.log`（997 KB，2026-10-18 20:46）；同检出四门绿（`check-modules` / `check-duplication` / `docs-check` / `check-core-negatives`）。
+  - 缺省链路：`make code888` rc=0（136 units / ≈4.2 s）；`build/bin/code888 --version` 连跑两次稳定。
+  - **T-61**：`sh probes/worktrees_probe.sh` → **RESULT: pass=26 fail=0**（fixture 仓三分支形态 + `-uno` 过滤 + sum 计数 + 只读性 + 边界 rc=1/2/0 + 截断/`--all` + 真实仓记录封闭 + 耗时）；真实多仓运行 rc=0、**278–288 ms**（卡要求 ≤2 s）、跑前后 `git status --porcelain` 逐字节一致（只读性成立）；归档 `build/logs/t61-worktrees-20261018.txt`（218 行）。
+  - 计数基线：3,219 → **3,224**（R38 增 `test_syntax`/`test_editor`/`test_tui_theme` 三腿，已在 rev 注释对齐）。
+- 待决（交用户裁决，不自行处置）：nextPas 侧 **43 worktree / 11 脏树 / 1,071 wip 文件**；重点＝`~/.grok/worktrees/projects-nextpas/*`（7 个 detached 大脏树，104–225 文件）、`~/projects/nextPas` 主树（分支 `fix/canvas-docstore-rowfromrle-boolean`、56 脏）、`nextPas.wt-dim`、`nextPas-pin-e9e1bb4f`；全量清单见上述归档文件。
+- 结论：T-02、T-61 完成；**T-01/T-04 首派未落盘（磁盘无产物，判为失败）→ 已重派**（合并为单一文档/脚本 lane：`scripts/core-required-symbols.txt` + `scripts/check-core.sh` + `AGENTS.md` + `docs/nextpas-core-bridge.md` + `docs/design-conventions.md`，并顺带落 T-61 的文档段，避免三处文档多写者）。
+- 下一步：回收在跑 lane（T-01+T-04 文档/门禁、T-51a/T-58a、T-42a/T-54a core 反哺、T-16a 夹具、T-11 单遍折叠）→ 逐卡验收（证据齐 + 门测绿 + 边界不越）→ L0 收口后进 L1 主链。
