@@ -114,5 +114,19 @@ origin=https://github.com/dtamade/nextPas.git
 # 回归固化）。core/src 相对 cba2fb9360 逐字节零变动（`git diff --stat cba2fb9360 64c31667cc
 # -- core/src` 空），本仓消费面不变 → R35 在 cba2fb9360 上的全量验证结论直接沿用；
 # rev/date 按「全量门测绿后 core-record」语义不动，待下次触及 core/src 的落地随全量验证刷新。
-rev=cba2fb9360d95310e1c367c7a5d3a04140081ad8
+# 2026-10-18 R37 diff/markdown 高亮引擎落地（7fdcbc25d2：core `widget.syntax` 词表
+# append-only +2（tkAdded/tkRemoved）+ `TUnifiedDiffHighlighter`/`TMarkdownHighlighter`
+# 两引擎 + Default/Nord 双主题 fg + facade 253/118→255/120）。触点即 app 消费面
+# （`tui.editor.highlight` 升级面；app 尚未接线 → R38），按语义全量重验后刷新：
+# 主工作区 `NEXTPAS_CORE` 指向 R37 worktree 检出（= origin/main `7fdcbc25d2`，src dirty 0）
+# 上 `FULL=1 make test` **rc=0 —— 67 套件 3219 通过 / 0 失败 / 6 跳过**（与 R32/R35
+# 基线三数一致）+ check-core PASS（rev-mismatch PASS）+ check-modules/check-duplication/
+# docs-check（ttest_entries=3226）/gen-test-count/check-core-negatives 全绿
+# （日志 build/logs/r37-main-full.log）。core 侧聚焦证据：`test_tui_syntax` 94/0/0
+# （15 新腿；负控 tkAdded→tkRemoved → 91/3/0 三红腿）+ `test_tui_facade_surface` 15/0/0 +
+# 周边 41/23/21/64/27 全绿 + facade-gen `--check` 822 refs + hygiene pass + RED/GREEN 两轮；
+# core landing-check（ALLOW_PATHS=widget.syntax/full/test_tui_syntax/test_tui_facade_surface）
+# GATE-RC=0 → ff `origin/main` `64c31667cc` → `7fdcbc25d2` + tag
+# `archive/code888-r37-diffmd-hl-landed-20261018`。app 接线（lgMarkdown/探测面/词映射）→ R38。
+rev=7fdcbc25d297d39d8d1dbbb0dc7168690075539f
 date=2026-10-18
