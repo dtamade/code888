@@ -178,6 +178,75 @@ begin
     'tokens cover whole line');
 end;
 
+{ 门测表内编号 → 字符串（失败信息可定位到 语言/行/序号） }
+function I2S(AValue: Integer): string;
+begin
+  System.Str(AValue, Result);
+end;
+
+{ E3-T3 夹具暴露的死循环回归（F34）：'#' 在 Pascal/JSON/无语言上下文里既不是
+  词/引号/运算符/数字，又被文本聚拢循环排除 → 零长 token 且 LPos 不前进 =
+  TokenizeLine 死循环（10k 行夹具第 13 行 '16#1F' 实测整机挂死 12 分钟）。
+  这里用「非空 token + 起点单调不减 + 区间落在行内」三条不变量把该缺陷钉进
+  门测：表格是 语言 × 字符类 交叉项，任何未分类字符都会以零长 token 现形
+  （死循环形态在本表下表现为门测挂死 → CI 超时即红）。主路径语言（除
+  diff/markdown 首屏近似，其 hunk 尾空格按 core 口径有意留空）另加
+  「逐字节无缝覆盖」强断言。 }
+procedure TestTrickyCoverage;
+const  kLines: array[0..15] of string = (
+    '{ Literals: 42 $FF 16#1F 1.5e-3 ''alpha'' ''fixture'' ''it''''s ok''; }',
+    '16#1F 42 $FF',
+    '#13#10',
+    '{$IFDEF FPC} x := #$0A; {$ENDIF}',
+    '  // comment with # and ''quote',
+    '''it''''s ok'' #9 tail',
+    'a'#9'b'#9'#c',
+    '# not a comment in json',
+    '{"a": "#v", "b": null}',
+    'echo "#x" # tail',
+    'x = "#1"  # py',
+    'k: "#2" # yaml',
+    'k = "#3" # toml',
+    '## md # heading',
+    'plain # text ~^%$',
+    '');
+  kLangs: array[0..9] of TLangId = (
+    lgNone, lgPascal, lgJSON, lgShell, lgPython, lgYaml, lgToml, lgMarkdown,
+    lgDiff, lgMermaidQuiet);
+var
+  F: TTuiTokenArray;
+  I, LI, LJ: Integer;
+  LTag, LLine: string;
+  LPrevEnd: Integer;
+  LFull: Boolean;
+begin
+  for LI := 0 to High(kLangs) do
+    for LJ := 0 to High(kLines) do
+    begin
+      LLine := kLines[LJ];
+      F := TokenizeLine(LLine, kLangs[LI]);
+      LTag := 'lang' + I2S(Ord(kLangs[LI])) + '(' + LangName(kLangs[LI]) +
+        ')/line' + I2S(LJ);
+      LPrevEnd := 0;
+      for I := 0 to High(F) do
+      begin
+        CheckTrue(F[I].ByteLen > 0, LTag + ' token ' + I2S(I) +
+          ' 非空（零长 token = 未分类字符）');
+        CheckTrue(F[I].ByteFrom >= LPrevEnd, LTag + ' token ' + I2S(I) +
+          ' 不重叠且起点单调');
+        CheckTrue(F[I].ByteFrom + F[I].ByteLen <= System.Length(LLine),
+          LTag + ' token ' + I2S(I) + ' 区间落在行内');
+        LPrevEnd := F[I].ByteFrom + F[I].ByteLen;
+      end;
+      { 主路径（有状态首屏近似：diff/markdown/mermaid 之外）要求无缝覆盖 }
+      LFull := (kLangs[LI] <> lgDiff) and (kLangs[LI] <> lgMarkdown) and
+        (kLangs[LI] <> lgMermaidQuiet);
+      if LFull and (System.Length(LLine) > 0) then
+        CheckEqual(System.Length(LLine), LPrevEnd,
+          LTag + ' 主路径逐字节无缝覆盖');
+    end;
+end;
+
 { diff 首屏（R38）：行首形状定角色——地标/元数据/行级角色三档；hunk 头
   body/title 二分（未闭合整行）；`+`/`-` 优先于尾缀长形状；上下文/空行无
   token。期望值对齐 core R37 腿（test_tui_syntax.TestR37Df*）的逐字节口径。 }
@@ -300,6 +369,7 @@ begin
   T.Test('toml tokens + yaml rule boundary', @TestToml);
   T.Test('first paint line stateless', @TestLineStateless);
   T.Test('token coverage', @TestCoverage);
+  T.Test('tricky coverage (F34 anti-hang)', @TestTrickyCoverage);
   T.Test('fold convergence (T7 ASCII-only)', @TestFoldConvergence);
   T.Test('diff first paint (R38)', @TestDiffFirstPaint);
   T.Test('markdown first paint (R38)', @TestMarkdownFirstPaint);

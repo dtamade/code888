@@ -12106,3 +12106,46 @@
 - 文档同步：本轮即文档轮；`CHANGELOG.md` 已滚动；对外接口/配置零变更。
 - 提交：`docs(changelog)` `915ebe41`（快照滚动）；本记录批 `e38fede2`（回填）（哈希由回填提交补录）。
 - 下一步：等待用户新指令（本波 R20–R40 全收官）。
+
+## R840 E-EDITOR3：生产级代码编辑器（TUI 高亮/编辑/渲染 超越 grok-build）反思对标 + 整改 Plan 落盘 + 四轮审查（纯文档面）
+
+- 编号说明：本轮取写入时全局最小空闲号 R840（41–839 均已被各 lane 占用；并行续轮请自 R841 起）。
+- 时间：Plan 段三部件改写 2026-10-19 12:56–12:59；拼接 + 复查 + 记录 13:00–13:1x（CST）。探索/对标段在本会话更早区间完成，起时未落盘 → 标 `[未验证]`（本记录不臆造时间）。
+- 目标：对当前目标（完整的高性能代码编辑器，TUI 高亮/编辑/渲染 性能超越 grok-build）做基于事实的反思与对标，产出差距/问题/机会/优先级清单，并把整改 Plan 落盘 `docs/remediation.md`；经 R1 完整性 / R2 一致性 / R3 可执行性 三轮独立审查 + R4 并发优化，每轮发现直接修复进 Plan 并复查受影响部分。
+- 改动（app 仓 docs-only；`src/**`、`tests/**`、`scripts/**`、`Makefile` 零改动）：
+  - `docs/remediation.md`：尾部追加 `# E-EDITOR3 …（差分单源 · 2026-10-19）` 章（文件 11,274 → 11,339 行；本章 419 行，起 L10921）。结构：X0 基线事实（只读证据）→ X1 反思对标（X1.1 路线裁决 / X1.2 对标对象裁定 / X1.3 F1–F33 问题总表）→ X2 十张任务卡（E3-T1…E3-T10，逐卡 12 字段）→ X3 波序 W0–W7 + 并发模型 → X4 F1–F33 → 任务 → 可断言验收矩阵（33 行）→ X5 13 步最终验收（含红即停 + 三数落点）→ X6 R1–R4 审查记录 → 附录 X-A 三仓锚点 → 附录 X-B 未验证清单（16 条，1 条已结清）。
+  - `progress.md`：本行。`docs/plans/ROADMAP.md`：§8 修订追加指针式摘要行。
+- 验证（文档轮；三数口径 = 通过/失败/跳过）：
+  - 拼接完整性（3/3）：`head -n 10920 docs/remediation.md | md5sum` == 拼接前 `b8ba13ef33fc4c1a579914a9844adec8`（章上区零改动，并行 G 章内容原样保留）；`grep -c '^# E-EDITOR3'` == 1；`grep -c '（待回填'` == 0。
+  - 结构抽检（5/5）：E3-T1…E3-T10 十卡齐；X3 子波 W0a…W7 齐；X4 矩阵 33 行 F1–F33 无缺号；X5 13 步 + 红即停条款；X6 R1–R4 结论段非占位。
+  - 复查修复（"重新检查受影响部分"）1 类 8 处 + 缝清理 1 处：X5 重排（R1 插入「行命令/鼠标/剪贴板」步）后卡片 `映射到验收` 步号漂移 → 逐卡订正（T3 §3→§4、T4 §4→§5、T5 §2b→§3、T6 §6→§7、T7 §7→§8、T8 §5→§6、T9 §8→§9、T10 §9→§10）；拼接缝多余分隔符清理。订正后全章 `X5 §N` 引用 10 处与 X5 实际步号一一对应。
+  - 未验证声明：本章全部测试/基准数字为文档记录值（`progress.md` R31/R38/R40 口径 + `docs/tui/PERFORMANCE.md §4.1/§4.4`）；本 worktree 无 `build/` → 本会话零构建、零门测（X-B#1 已显式标注，未当事实）。
+- 审查轮摘要：R1 完整性 `PASS-有条件`（5 必修 + 10 次要，全修）；R2 一致性 初判 `FAIL`（2 阻断：章首「与 G 章零交集」失实 → 改「语义面零交集 + 共享写面 9 文件 + 跨 lane 定序硬门」；F23 无承接卡 → 改挂 E3-T3 泵双判据）→ 修后 `PASS-有条件`；R3 可执行性 `PASS-有条件`（29 处锚点抽检 23 OK / 5 处 ≤3 行偏移 / 1 处不符，全订正；6 条件全修）；R4 并发优化（S 单持有人 + T3 四拆 W1a–W1d/W2a + T8 三段 α/β/γ + core 槽位 W0 起跑；写面峰值 1 S + 3 非 S）。
+- 结论：路线裁决＝**现有技术路线正确、无需根本性改道**；两项结构性缺陷＝①同一渲染职责双路径分叉（scrollback 有行/token 缓存与围栏状态机，编辑页逐帧 `System.Copy` + 新 token 数组分配 + 整行走查、无行级跳过缓存）→ 修复＝E3-T3 行渲染服务单源；②度量不覆盖被测对象（bench 三行与 PTY 编辑器场景均绕开编辑页整帧、且无阈值）→ "编辑页快于 grok-build" 当前**不可判定** → 修复＝E3-T4。对标裁定：grok-build 为一等对标（用户目标点名），codex/opencode 二层；**三家均无 TUI 内文件编辑器**（grok-build 只读视图 + 外部 `$VISUAL/$EDITOR`，TUI 内仅 composer `TextArea`）→ 产品面 code888 已结构性领先，本轮收敛性能与完整性面证据缺口。Plan 状态＝**已落盘、未执行**（执行自 X3 W0 起）。
+- 文档同步：主源＝`docs/remediation.md` 本章；`docs/plans/ROADMAP.md` §8 摘要行已加；`CHANGELOG.md` 不滚动（纯文档计划、零对外接口/行为变更）；本仓无 `findings.md`（结论文面单源＝`progress.md` + `docs/remediation.md`，不新立文件以免多源）。
+- 提交：未提交——工作树含并行 G 系列会话未提交改动（`docs/remediation.md` 同文件双向写入 + `scripts/check-modules.sh`、`src/code888.session.{core,pure}.pas`、`tests/session/test_session.lpr` 等）→ 不把他人 WIP 一并提交，待用户裁决。
+- 下一步：等待用户裁决 ① 是否提交本轮 docs 改动；② 是否按 X3 从 W0 起执行（跨仓前置：T1 core `InsertChar(#9)` 反哺 + `fs.watch`/`config.watcher` 落 `origin/main` 时序裁决）。执行前先做 W0 基线复验（本 worktree 无 `build/`，须先构建）。
+
+## R841 E-EDITOR3 执行 W0：跨 lane 硬门 + 现测基线 + core 反哺 worktree + 执行期新缺陷修复（F34/F35）
+
+- 时间：开始 2026-10-19 15:2x（W0 开工，CST）；结束 2026-10-19 19:0x（W0 收口，写入时点）。
+- 目标（Plan X3 W0）：① 跨 lane 写者清单比对并与 G 会话定序（禁把他人未提交改动当基线）；② 本 worktree 构建 + 现测基线（编辑页整帧两档 / 泵冷开 / 逐键）落 `build/logs/`；③ core 反哺 worktree（`InsertChar(#9)` 加性面必做）；④ `fs.watch`/`config.watcher` 的 `origin/main` 时序裁决；⑤ F27 套件清单单源 + T10 登记 + 夹具生成器。
+- 改动（app 仓；路径限定，不含 G 会话写面）：
+  - `probes/e3t3_rowrender_probe.lpr`（**新建** ~700 行）：W0 基线 + 迁移后四判据一体探针（`--measure` 两档整帧 p50/p99/max、稳态每帧堆分配（`nextpas.core.bench.memtrack`）、逐键键→帧、泵冷开总墙钟 + 单 tick p99、`--grid-expect` 网格字节哈希、`--frame-baseline-us/-us2`、`--pump-baseline-us` 阈值断言；装配复用 `tests/tui` 的 `TFakeRuntimePort`）。
+  - `tests/tui/fixtures/gen_page_frame_fixture.py` + `README.md`（新建）：确定性夹具生成器（SplitMix64 seed 20261019，10000 行，行长 ≤4096B，`--bytes 249856` / `986112` 两档 + `--check` 校验模式）；产出 `build/fixtures/e3-10k-244k.txt`（sha256 `f869385b…96b16`）与 `e3-963k.txt`（sha256 `d77d4d2b…fea0e`）。
+  - `src/code888.tui.syntax.pas`：**F34 修复**（`#` 单字节 token 按语言分类 + 前进保证 `if LPos = LStart then Inc(LPos)`，`:696-724`，`:574` 终止契约注释）；**F35 修复**（`lgMermaidQuiet` 标签起点按行长钳制 `:591-597`）。
+  - `tests/tui/test_syntax.lpr`：新腿 `tricky coverage (F34 anti-hang)`（16 行 × 10 语言 cross-product：`ByteLen>0` + `ByteFrom ≥ LPrevEnd` + `ByteFrom+ByteLen ≤ Length` + 覆盖无缝（lgDiff/lgMarkdown/lgMermaidQuiet 豁免））。
+  - `scripts/tui-suites.txt`（新建，31 套件，单源）+ `scripts/tui-suites-check.sh`（新建：集合相等断言 + 反内嵌断言）+ `scripts/run-tui-shards.sh`（改读清单，零内嵌）+ `Makefile`（新目标 `tui-suites-check`；`docs-check` 并入门；新目标 `e3t3-rowrender-probe`）。
+  - `docs/remediation.md`：X1.3 加 **F34/F35** 两行、X4 加两行、X-B#1 **结清**（改记现测基线 + 四阈值）+ 新增 #17/#18、新增**附录 X-C 执行期修订记录**、章末执行状态行。
+  - `docs/nextpas-core-bridge.md` §6.12（+123 行）/ `docs/plans/core-tui-gap.md` §9（+14）/ `docs/tui/CONTRACT.md` §48（+6）：E3-CORE1（Tab `#9`）、E3-CORE2（多光标/折叠缺席）、`E3-DEC-F17`/`E3-DEC-F31`/`E3-DEC-T7`（`fs.watch`/`config.watcher` **在** `origin/main` 谱系内、真实缺口 = 缺 `core-required-symbols.txt` 登记行）/`E3-DEC-SPLIT`。
+  - `docs/plans/ROADMAP.md`：E-EDITOR3 行 + W0 执行进度行。`progress.md`：本行。
+  - core 仓（**仅经独立 worktree**，未碰 core main）：`/home/dtamade/projects/nextPas/.worktrees/code888-core-tab-20261019` 分支 `task/code888-core-tab-20261019` @ `72457e5983`（`+19/−1`：`core/src/nextpas.core.tui.widget.input_editor.pas` 白名单 `if (Cp <> 9) and (Cp < 32) then Exit;` + 接口注释；`core/tests/.../test_tui_widget_input_editor/*.lpr` 新腿 `InsertChar Tab whitelist`）。
+- 验证（三数口径 = 通过/失败/跳过；证据落 `build/logs/`，构建根 = 本 worktree）：
+  - W0 基线现测（**RC=0，fails=0**；日志 `build/logs/e3t3-rowrender-baseline.log`）：档 1 整帧 p50 **0.819ms** p99 0.849ms max 0.849ms（n=7）｜档 2 p50 **1.222ms** p99 1.271ms max 1.271ms（n=7）｜稳态每帧堆分配 **187.00 allocs/frame**（两档同值，n=20）｜逐键 p50 1.106ms（档 1）/ 2.151ms（档 2）｜泵冷开总墙钟 p50 **7.185ms** p99 7.202ms（n=5）｜单 tick p99 **0.039ms**（10k 行升级面 `tick_max=0.038ms`）｜**网格哈希 `6B0A6853BFFB7FFA`（三次运行逐字节稳定）**。
+  - 判据换算（写入 `{SCRATCH}/baseline.md` + X-B#1）：档 1 整帧 p50 ≤0.491ms、档 2 ≤0.733ms、泵冷开 ≤5.748ms、稳态分配 == 0、网格 == `6B0A6853BFFB7FFA`。
+  - 执行期缺陷修复验证：`test_tui_syntax` **13 passed / 0 failed / 0 skipped**（新腿；修复前同腿 RC=124 挂死 12min@99.9% CPU，实测；打字腿从挂死 → 1.106ms/2.151ms 有界完成即为端到端复验）。
+  - 门禁：`make tui-suites-check` → `PASS: tui-suites-check (31 suites: tui-suites.txt == Makefile test-tui ∪ test-tui-nested; run-tui-shards.sh reads the list)`；`make docs-check` → `gen-test-count: PASS` + 同行 suites PASS + `docs: all relative links OK`（`docs-check` 已并入单源断言）；`make check-core` PASS（121 capabilities, 0 missing）。
+  - core worktree 自测：`test_tui_widget_input_editor` **65 passed / 0 failed / 0 skipped** + `[HEAPTRC] OK`；`git status --short` 干净。
+  - 跨 lane：`sh scripts/worktrees.sh` + `git status --porcelain` 写者清单比对完成 —— 本 worktree 内 G 会话写面 = `{`.gitignore`, `docs/session/CONTRACT.md`, `scripts/check-modules.sh`, `src/code888.session.*.pas`, `tests/session/test_session.lpr`, `benchmarks/session/*`, `scripts/{dep-closure,uses-graph}.sh`, `scripts/module-allowlist.txt`}`，本轮提交**路径限定**排除之（验收以 HEAD 为准，禁把他人 WIP 当基线）。
+- 结论：W0 五面全达成（硬门/基线/core worktree/时序裁决/清单单源）。**遗留 1 项（需用户裁决）**：core `InsertChar(#9)` 反哺**落地目标未决** —— core 主检出 `/home/dtamade/projects/nextPas` 停在旁支 `fix/canvas-docstore-rowfromrle-boolean @2569a31c68` 且工作树脏（多人共享；AGENTS.md §7「有未提交改动先停下来问」）→ 记入 X-B#17，W3 消费前结清。
+- 下一步：W1（单源行渲染服务 + 前移并行面）：W1a 持 S 冻结行视图接口（≤30 行落 CONTRACT）+ filestate 零拷贝行视图 API；W1b 新 `src/code888.tui.rowrender.pas`（行缓存 + token 池 + 列映射窗口 + 计数器）；W1c 泵双判据（4ms 预算 + 行数上限，常量进 `version`）；W1d Unicode 断言组（`test_selection`/`test_render`，非 S 面并行）。

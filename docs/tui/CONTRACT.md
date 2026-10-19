@@ -2421,4 +2421,10 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 
 ---
 
+## 48. E-EDITOR3 core 能力登记指针（E3-T10，2026-10-19）
+
+> 编辑器内核能力（Tab/多光标/折叠）登记、词表粒度决策（F17）、自动配对排除（F31）、`config.watcher`/`fs.watch` 消费时序裁决与 `SplitCommandLine` 收敛判据的单源 = [nextpas-core-bridge.md §6.12](../nextpas-core-bridge.md)（标记 `E3-CORE1`/`E3-CORE2`/`E3-DEC`）；本文件只留指针，不复制内容。
+
+---
+
 本文件作为 tui 层稳定契约。

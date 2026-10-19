@@ -568,7 +568,10 @@ begin
   SetLength(Result, LN);
 end;
 
-{ 通用扫描：逐字节分类 → token（单引号/双引号字符串、注释、数字、词、操作符） }
+{ 通用扫描：逐字节分类 → token（单引号/双引号字符串、注释、数字、词、操作符）。
+  **终止性契约**：外层扫描每个分支都保证 LPos 前进 ≥1 字节、token 长度 ≥1——
+  任何新字符类未归类时会落到文本聚拢分支的前进保证上（退化为文本色），
+  绝不原地打转（F34：'#' 曾令未分类字符零长 token 死循环）。 }
 function TokenizeLine(const ALine: string; ALang: TLangId): TTuiTokenArray;
 var
   LPos, LLen, LN: Integer;
@@ -587,9 +590,16 @@ begin
     Lang 由 render.RenderSel 按 TuiIsMermaidAffordRow 授予。 }
   if ALang = lgMermaidQuiet then
   begin
-    AddToken(Result, LN, 0, kMermaidLabelBytes, tkComment);
-    AddToken(Result, LN, kMermaidLabelBytes, System.Length(ALine) - kMermaidLabelBytes,
-      tkText);
+    { 短行夹紧（E3-T3 F34 姊妹项）：调用方给的都是完整 afford 行（长度 ≥ 标签），
+      但截断行/空行会算出负长度尾 token（渲染侧区间溢出）——此处按行长夹紧，
+      完整行的输出逐字节不变，短行退化为「标签色 + 尾文本」无越界。 }
+    LLen := System.Length(ALine);
+    LStart := kMermaidLabelBytes;
+    if LStart > LLen then
+      LStart := LLen;
+    AddToken(Result, LN, 0, LStart, tkComment);
+    if LStart < LLen then
+      AddToken(Result, LN, LStart, LLen - LStart, tkText);
     SetLength(Result, LN);
     Exit;
   end;
@@ -683,6 +693,20 @@ begin
       AddToken(Result, LN, LStart - 1, LPos - LStart, tkOperator);
       Continue;
     end;
+    { '#'：Pascal 字符码（'#13'/'#$0A'）/JSON 非法字节 → 单字节符号 token
+      （对位 core TokenizePascal/JSON 的 1 字节 tkSymbol → 本域 tkOperator，
+      首屏与升级面同色）；无语言上下文归文本。此前该字符在本循环里无归属
+      分支、又被下方文本聚拢循环排除 → 零长 token + LPos 不前进 = 死循环
+      （E3-T3 探针实测：10k 行夹具第 13 行 '16#1F' 令编辑后首屏挂死）。 }
+    if LCh = '#' then
+    begin
+      if (ALang = lgPascal) or (ALang = lgJSON) then
+        AddToken(Result, LN, LPos - 1, 1, tkOperator)
+      else
+        AddToken(Result, LN, LPos - 1, 1, tkText);
+      Inc(LPos);
+      Continue;
+    end;
     { 其他（空白/标点）→ 文本，逐个聚拢 }
     LStart := LPos;
     while (LPos <= LLen) and not IsWordCh(ALine[LPos]) and
@@ -694,6 +718,9 @@ begin
       (ALine[LPos] <> '%') and (ALine[LPos] <> '^') and (ALine[LPos] <> '@') and
       (ALine[LPos] <> '$') and not ((ALine[LPos] >= '0') and (ALine[LPos] <= '9')) do
       Inc(LPos);
+    if LPos = LStart then
+      Inc(LPos); { 前进保证：上方未分类字符至少消费 1 字节——零长 token 会让
+                   外层 while 原地打转；宁可多一个文本 token，不可挂死 }
     AddToken(Result, LN, LStart - 1, LPos - LStart, tkText);
   end;
   SetLength(Result, LN);

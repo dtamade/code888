@@ -90,6 +90,12 @@ check-core-negatives: dirs
 	@sh scripts/check-core-negatives.sh "$(NEXTPAS_CORE)"
 
 # 文档链接断裂检查（相对链接；http/mailto 跳过）
+# E3-T9 套件清单单源断言：scripts/tui-suites.txt == Makefile test-tui ∪
+# test-tui-nested 的套件集合，且 run-tui-shards.sh 不内嵌第二份清单
+# （E-EDITOR3 F27 收口；docs-check 已并入本断言）。
+tui-suites-check:
+	@sh scripts/tui-suites-check.sh
+
 docs-check:
 	@fail=0; \
 	for f in $$(find docs -name "*.md"); do \
@@ -117,6 +123,7 @@ docs-check:
 	for f in src/code888.server.daemon.pas docs/server/CONTRACT.md docs/server/README.md; do n=$$(grep -c "const ATenant: string = ''" "$$f"); \
 		[ "$$n" = "2" ] || { echo "SIG-DRIFT: ATenant tail param count in $$f = $$n"; fail=1; }; done; \
 	sh scripts/gen-test-count.sh --check || fail=1; \
+	sh scripts/tui-suites-check.sh || fail=1; \
 	if [ $$fail -eq 0 ]; then echo "docs: all relative links OK"; fi; \
 	exit $$fail
 
@@ -649,6 +656,14 @@ w2a-hotpath-probe: dirs check-core
 # 结论看 SUMMARY/CONTINGENCY/VERDICT 行。口径见 probes/k610_order_probe.lpr 头注）
 k610-order-probe: dirs check-core
 	sh scripts/compile-pas.sh k610_order_probe $(BIN_DIR)/k610_order_probe probes/k610_order_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+# E-EDITOR3 T3 行渲染服务探针（W0 基线 + 迁移后四判据：整帧 p50/max、稳态帧零堆
+# 分配、泵冷开总时长与 tick p99、网格字节哈希；夹具 build/fixtures/e3-10k-244k.txt
+# 与 e3-963k.txt 由 tests/tui/fixtures/gen_page_frame_fixture.py 生成）。
+# -Fu$(ROOT)/tests/tui：装配腿复用 TFakeRuntimePort（同 w2a-hotpath-probe）。
+# 用法/口径见 probes/e3t3_rowrender_probe.lpr 头注。
+e3t3-rowrender-probe: dirs check-core
+	sh scripts/compile-pas.sh e3t3_rowrender_probe $(BIN_DIR)/e3t3_rowrender_probe probes/e3t3_rowrender_probe.lpr $(FPC_FLAGS) -Fu$(ROOT)/tests/tui -- $(CODE888_SRC_ALL)
 
 # G26 — PTY 快照逐字节比对（56 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
