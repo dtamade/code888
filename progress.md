@@ -12104,5 +12104,5 @@
 - V1 证据审计（替代腿）：审计子代理基础设施错误（`model_not_found`）不可用 → 机械脚本 `anchor-check3.sh` 对波区 578 行（R20–R39 记录三段非连续区间）逐 token 重解析，尾数：`paths: app-ok=83 core-ok=6 log-only=3 historical=5 bad=30`；`symbols: app-ok=214 core-ok=29 hashes-ok=21 historical=5 bad=21`；`RESULT: path_bad=30 sym_bad=21`。逐条人工裁决：引用哈希全解（波区 21/21；广域复核 24/24，其中 10 个在 core 仓）；30+21 个 bad 全部落位——core 仓顶层路径（`ls-tree 694b5135a4` 实证）/对照仓路径与符号（find 实证）/`core/` 前缀假 miss（导出实证，检查器未剥前缀）/log-only/R34 退役类/core 测试目录名（内容 grep 不可见）/记录内部标记/设计性零命中名/格式变形；唯一真实内容缺陷＝`ThemeValidateHard` 拼名（即上列订正）。明细 `audit-A-progress-substitute.log` + 裁决 `audit-A-progress-substitute.md`（goal scratch 目录）。
 - 结论：Plan Acceptance 1–5 与 V1–V5 观察点全部现跑成立；E-EDITOR2 线（R20–R40）收官，源代码面零遗留；本轮唯一修复＝记录订正自身。
 - 文档同步：本轮即文档轮；`CHANGELOG.md` 已滚动；对外接口/配置零变更。
-- 提交：`docs(changelog)` `915ebe41`（快照滚动）；本记录批 <PENDING_RECORD_COMMIT>（哈希由回填提交补录）。
+- 提交：`docs(changelog)` `915ebe41`（快照滚动）；本记录批 `e38fede2`（回填）（哈希由回填提交补录）。
 - 下一步：等待用户新指令（本波 R20–R40 全收官）。
