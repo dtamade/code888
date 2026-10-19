@@ -3,7 +3,60 @@
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-17（E-EDITOR2 g7 收口；快照收录至 `8b1260ca`，R31 记录批紧随）。
+> fresh-until: 2026-10-19（R40 收尾；快照收录至 `15fc771d`，R40 记录批紧随）。
+
+## 快照（HEAD 15fc771d，2026-10-19；R40 收尾收录，最近 50 条）
+
+- 15fc771d 2026-10-19 docs(discipline): T-04 消费时序与并行会话写者边界
+- a468e4b8 2026-10-19 feat(gate): T-01 core 能力硬门（两臂 40 ms）+ T-02 解析器单源 + 反例组
+- 8728cc17 2026-10-18 docs(round): R39 清账记录（R36/R37 core worktree 与分支删除，archive tag 保留）
+- 79c92bcd 2026-10-18 feat(build): T-02 缺省 core 检出对齐（专用 main worktree + 指纹 corepath）+ T-61 只读协作视图
+- 53d3fe37 2026-10-18 docs(remediation): G 章落盘 + §G1 执行纪律三主源 + R838/R839 轮次记录
+- 6c8542cf 2026-10-18 docs(round): R38 app 接线 diff/markdown 记录（core 7fdcbc25d2；rev 注释不刷新）
+- c062f96a 2026-10-18 feat(editor): R38 diff/markdown 接线——core 两引擎对位升级面（core R37 7fdcbc25d2）
+- e2fc0e21 2026-10-18 docs(round): R37 core 反哺 diff/markdown 高亮引擎记录（core 7fdcbc25d2；rev 刷新 + 全量 3219/0/6）
+- 4610b583 2026-10-18 docs(round): R36 core 工具链清扫记录（core 64c31667cc；rev 注释不刷新）
+- a5df6c19 2026-10-18 docs(round): R35 app 语言面接线记录（core cba2fb9360；rev 刷新 + 全量 3219/0/6）
+- 67a6361a 2026-10-18 feat(editor): R35 语言面接线——shell/python/yaml 对位 core 真引擎升级
+- 2bc6fb10 2026-10-18 docs(round): R34 landing 门 SIGPIPE 事故根治记录（core cba2fb9360；回归固化 + 落地）
+- bd860473 2026-10-18 docs(round): R33 core 三高亮器落地记录（shell/python/yaml 跨行行状态；core 88656deb66）
+- 7230f986 2026-10-18 docs(round): R32 main 安全合入记录 + ROADMAP §8 + NEXTPAS_CORE.rev 刷新（core 2dfef11529）
+- 863b5b72 2026-10-18 fix(make): test_selection 显式目标去重（保留 R836 27 套件统一块）
+- 484a9045 2026-10-17 merge(editor): E-EDITOR2 R14–R31 编辑器热路径与最终验收合入main，双侧保留
+- af95313c 2026-10-17 docs(r837): 补记五订正——磁盘二度告警释放 build/lib 与产品二进制，记录现与树一致
+- cf6b622f 2026-10-17 test(r837): 收编 load-soak 退出探针入 probes/ + main 侧 12/12 复跑记录
+- 33c0072b 2026-10-17 docs(r837): 补记二/三——bench WARN 行原位复跑（PHASE1/TUI RC=0）+ R833/R834 期日志耐久披露
+- 91195eb4 2026-10-17 docs(r837): 证据完整性补记——main 侧原位复跑 test-tui-nested（27 套件 839/0/0）
+- 37da74ac 2026-10-17 docs(r837): 合入本地 main 记录（main 侧 FULL 门 RC=0 + 清理与状态报告）—— progress R837 + ROADMAP §8
+- 7935ed86 2026-10-17 docs(r836): 最终严格验收记录（CONTRACT §47.64 三仓对照 + focused-gate 相位谓词 + progress R836 + ROADMAP §8）
+- 273dbb83 2026-10-17 chore(core-follow): core-record 刷新至 d26cca91（R836 全量门 RC=0 依据）
+- 7aac2aef 2026-10-17 fix(smoke): 相位谓词同步（8.3/8.4b 假红根因）+ 长对话表模块级复用 + 探针 8 件
+- c3dae7d8 2026-10-17 fix(tui): 输入→节拍同步 + run 请求踢一程（R836 smoke 假红产品侧根因）
+- a12f7f48 2026-10-17 docs: R31 提交哈希回填（progress R31 轮）
+- f3843a50 2026-10-17 docs(changelog): 快照滚动（E-EDITOR2 g7 收口，最近 50 条）
+- ecb0fc39 2026-10-17 docs(records): R31 回写（remediation E2-4 九步+覆盖矩阵 + ROADMAP 行 + progress 轮次）
+- 8b1260ca 2026-10-17 docs: R30 提交哈希回填（progress R30 轮）
+- a40521a4 2026-10-17 docs(records): R30 回写（remediation T5 g6 块 + ROADMAP 行 + progress 轮次）
+- 3e86c551 2026-10-17 feat(tui): R30 g6 PTY 双闸复核 + smoke ×2 + §4.4 延迟量测回写（E-T5 度量收口）
+- abc40fd3 2026-10-17 docs: R29 提交哈希回填（progress R29 轮）
+- c0474095 2026-10-17 docs(records): R29 回写（remediation T5 g4 块 + ROADMAP §8 行 + progress 轮次）
+- 9f2922a0 2026-10-17 feat(tui): R29 g4 真链基准三行阈值化 + t18b Editor 三门（E-T5 度量）
+- 119b8051 2026-10-17 chore(probes): spin-load.sh 自过期负载发生器（防 yes 泄漏 + 标记精确回收）
+- 63758a9d 2026-10-17 fix(smoke): run_tui 退出预算 22s + 探针 2s（PTY 排空）
+- 9acfe25f 2026-10-17 docs: R28 提交哈希回填（progress R28 轮）
+- 44dd3d86 2026-10-17 docs: R28 记录（帽带裁决落码回写）
+- 3eecf806 2026-10-17 feat(tui): R28 高亮字节帽并文件帽（消灭 512KiB–1MiB 死带 + band 顶档实测）
+- 995a4896 2026-10-17 fix(tui): 状态命令退出有界收尾（在飞不拖退出 + 让渡记因）
+- 7e5e80ee 2026-10-17 docs: R27 补记录提交号（4d03d104, 72c79ae4）
+- 72c79ae4 2026-10-17 docs: R27 记录（编辑页语义腿 + T7 余项落码回写）
+- 4d03d104 2026-10-17 feat(tui): R27 编辑页语义腿（caret/选区/粘贴/EOL+BOM/tab 单源 + T7 余项）
+- 1c935173 2026-10-17 docs: R835 合入 main 记录（合流核验 + main 侧门禁红点定位）
+- da203a78 2026-10-17 fix(smoke): round3/6 Tab 相位谓词同步（补全面板就绪前不注入）
+- 0c5ccd57 2026-10-17 docs: R26 记录（线保护 + T7 首切落地验证 + R21 账本补行）
+- 429f74e4 2026-10-17 docs: R836 口径同步（session 207 合流树重数 / hooks 48 实现态 / tui & server 现行指针）
+- 6c5b98dc 2026-10-17 refactor(make): test-tui 嵌套 27 套件提升为显式目标 + .PHONY 续行修复
+- f3f0c688 2026-10-17 fix(scripts): release-check 入口构建良性行过滤（rev 漂移 note + compile-pas 回显）
+- 1da6ac16 2026-10-16 fix(tui): 裸 System.* 收敛 core text.conv + check-modules 裸调守卫
 
 ## 快照（HEAD 8b1260ca，2026-10-17；E-EDITOR2 g7 最终验收收录，最近 50 条）
 
