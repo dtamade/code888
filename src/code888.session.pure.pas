@@ -1,11 +1,11 @@
 unit code888.session.pure;
 
 {**
- * session.pure — 会话纯规则（Budget/ack/路径/摘要/许可表）。
+ * session.pure — 会话纯规则（Budget/ack/路径/摘要/许可表/事件折叠）。
  * 单职责：无 IO、无锁、无时钟、无状态；执行语义由 session.core 承载。
  * 目标拆分：原 code888.session.core 内纯函数下沉至此（L1 叶）；
  * session.core 仅薄转发（inline），调用方经门面零改动。
- * 纯依赖：nextpas.core.* + code888.protocol.types + code888.session.phase
+ * 纯依赖：nextpas.core.* + code888.protocol.types/codec + code888.session.phase
  * （相位映射单源；IsForkAdmittedKind 为其谓词，见下）；
  * 永不 uses session.core。
  *}
@@ -16,8 +16,11 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.text.utf8,
   code888.protocol.types,
+  code888.protocol.codec,
   code888.session.phase;
 
 type
@@ -28,6 +31,34 @@ type
     slCompacting,
     slTerminated
   );
+
+  { T-11 单遍折叠输出轨（具名动态数组类型：var 形参不可用 open array） }
+  TMessageList = array of TMessage;
+
+  { T-11 折叠累加器：跨批次延续（续折 = 同一累加器 + 新事件再跑同一 reducer 环；
+    全量折叠 = Default(TFoldState) 起步）。Terminated 一经置真恒真，LastBindOp
+    记末次 bind/unbind，二者共同决定 life（终态恒胜）。 }
+  TFoldState = record
+    Terminated: Boolean;
+    LastBindOp: string;
+    BoundWorktreeId: string;
+    PayloadParses: Integer; { 累计消息 payload 解析次数（= 折叠的 append 数） }
+    Markers: Integer;       { 累计 compact/rollback marker 折叠次数 }
+  end;
+
+  { T-11 折叠错误面（纯；core 侧转 ESessionCorrupt，行号由调用方供给） }
+  TSessionFoldError = (sfeNone, sfeBadPayload);
+
+  TSessionFoldOutcome = record
+    Error: TSessionFoldError;
+    LineNo: Integer;        { 物理行号；0 = 内存路径（无行号旧文面） }
+    Err: string;            { payload 解析器原文 }
+    Life: TSessionLife;
+    BoundWorktreeId: string;
+    MessageCount: Integer;  { 折叠后（裁剪前）消息条数 }
+    PayloadParses: Integer; { 累计 payload 解析次数（= 已折叠 append 数） }
+    Markers: Integer;       { 累计已折叠 marker 数 }
+  end;
 
   { K6 耐久确认模式（pure 判定源；执行仍经既有 FlushPersist 落盘路径） }
   TAckMode = (amFireAndForget, amAwaitAck);
@@ -81,6 +112,34 @@ function AckQuery(AMode: TAckMode; APendingLines: Integer; AMetaDirty, AForceSyn
 function IsOwnerOnlyMode(AModeBits: LongWord): Boolean;
 { Fork 许可谓词（单源委托 phase 相位映射；未知 kind 不默许；复制路径不动） }
 function IsForkAdmittedKind(const AKind: string): Boolean;
+
+{ T-11 单遍折叠（G-06 P0）：事件轨一次遍历完成 messages / life / bind 三个
+  reducer，取代旧「先装载 → 再读盘重建 → 再全扫 life → 再全扫 bind」。
+  纯函数：无 IO / 无锁 / 无时钟 / 无状态；错误不抛异常，经 TSessionFoldOutcome
+  回传（core 侧转 ESessionCorrupt，行号语义由 ALineNos 供给，0 = 内存路径旧文面）。
+  - 消息 reducer：message_appended（payload 解析 + 入摊位）；meta_compacted
+    按 kept 留后缀、checkpoint_rolled_back 按 drop_messages 丢尾部（留前缀）；
+    尾部裁剪仍由调用方 TrimMessages 收口（本函数不设窗）。
+  - life reducer：消息轨空否定基线 → session_state 含 'Terminated' 恒胜 →
+    末次 bind/unbind 决定（bind→active、unbind→suspended）。
+  - bind reducer：workspace_changed 的 op/worktree_id 重放；未绑定即空串。
+  - ALineNos：与 AEvents 等长的事件物理行号（跳空行后的真实行号）；空 = 内存路径。
+  - 容量倍增：摊位按 LC 容量 / LN 有效条数分离，收尾按 LN 收敛（MessageCount
+    恒为实际条数）。
+  - AState 为跨批次累加器：续折 = 同一累加器 + 新事件再跑同一环（T-12 增量打开
+    的折叠原语）；全量折叠走 FoldSessionEvents（清空后跑同一环，无第二实现）。 }
+function FoldSessionEventsContinue(const AEvents: array of TEvent;
+  const ALineNos: array of Integer; var AMessages: TMessageList;
+  var AState: TFoldState; out AOutcome: TSessionFoldOutcome): Boolean;
+function FoldSessionEvents(const AEvents: array of TEvent;
+  const ALineNos: array of Integer; var AMessages: TMessageList;
+  var AState: TFoldState; out AOutcome: TSessionFoldOutcome): Boolean;
+
+{ 消息轨折叠规则单源（compact 留后缀 / rollback 留前缀）：core 侧
+  FoldKeepLast/FoldKeepFirst 与折叠摊位共用本实现（禁第二套）。
+  整数组替换/截断（SetLength 触发 COW），不原地改元素。 }
+procedure FoldKeepLastMsgs(var AMsgs: TMessageList; AKeep: Integer);
+procedure FoldKeepFirstMsgs(var AMsgs: TMessageList; AKeep: Integer);
 
 implementation
 
@@ -229,6 +288,251 @@ begin
     fork 许可 = 已知相位谓词（sphUnknown 即未登记 kind，不默许）。
     23 种 EK_* 覆盖由 TestPhaseClassifiesAllKinds 与 TestForkAdmitted 联钉。 }
   Result := ClassifySessionEventPhase(AKind) <> sphUnknown;
+end;
+
+{ --- T-11 单遍折叠（G-06 P0）------------------------------------------- }
+
+const
+  { 折叠摊位初始块：16k 消息量级下倍增摊还，避免逐条 +1 重分配 }
+  kFoldMsgChunk = 64;
+
+{ life 求值单源（旧「ApplyLifeFromEvents 全扫 → ApplyBindFromEvents 重放」的
+  收束式）：基线由消息轨空否决定；终态一经出现即恒胜（bind/unbind 两侧都排除
+  终态，故不会离开终态）；否则由末次 bind/unbind 决定（bind→active、
+  unbind→suspended、无 op→基线）。装载路径 ambient life 恒为 idle/active
+  （非压缩中），故「末次 op 决定式」与「逐 op 重放式」恒等——等价性由
+  tests/session 的活会话↔重载逐字段对账与置换矩阵钉死。 }
+function FoldLifeOf(AMessageCount: Integer; const AState: TFoldState): TSessionLife;
+begin
+  if AMessageCount = 0 then
+    Result := slIdle
+  else
+    Result := slActive;
+  if AState.Terminated then
+    Exit(slTerminated);
+  if AState.LastBindOp = 'bind' then
+    Exit(slActive);
+  if AState.LastBindOp = 'unbind' then
+    Exit(slSuspended);
+end;
+
+{ 消息轨折叠规则单源（compact 留后缀 / rollback 留前缀）：core 侧
+  FoldKeepLast/FoldKeepFirst 与折叠摊位共用本实现（禁第二套）。
+  整数组替换/截断（SetLength 触发 COW），不原地改元素。 }
+procedure FoldKeepLastMsgs(var AMsgs: TMessageList; AKeep: Integer);
+var
+  N, Start, J: Integer;
+  Kept: TMessageList;
+begin
+  N := Length(AMsgs);
+  if AKeep < 0 then
+    AKeep := 0;
+  if AKeep >= N then
+    Exit;
+  SetLength(Kept, AKeep);
+  Start := N - AKeep;
+  for J := 0 to AKeep - 1 do
+    Kept[J] := AMsgs[Start + J];
+  AMsgs := Kept;
+end;
+
+procedure FoldKeepFirstMsgs(var AMsgs: TMessageList; AKeep: Integer);
+begin
+  if AKeep < 0 then
+    AKeep := 0;
+  if AKeep >= Length(AMsgs) then
+    Exit;
+  SetLength(AMsgs, AKeep);
+end;
+
+{ workspace_changed 载荷取 op/worktree_id（非对象/坏 JSON 即 False=不生效，
+  与旧 ApplyBindFromEvents 的跳过语义一致） }
+function TryBindOpOf(const APayload: string; out AOp, AWid: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+begin
+  AOp := '';
+  AWid := '';
+  Doc := JsonParse(APayload);
+  if Doc.HasError then
+    Exit(False);
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit(False);
+  AOp := Root.ObjectGet('op').AsStr.ToString;
+  AWid := Root.ObjectGet('worktree_id').AsStr.ToString;
+  Result := True;
+end;
+
+{ compact / rollback marker 取 kept / drop_messages 双键（缺键即 0；
+  坏 JSON 或缺对象同旧 ApplyEv：两键皆 0） }
+procedure ParseFoldMarker(const APayload: string; out AKeep, ADrop: Integer);
+var
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+begin
+  AKeep := 0;
+  ADrop := 0;
+  Doc := JsonParse(APayload);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  if Root.ObjectHas('kept') then
+    AKeep := Integer(Root.ObjectGet('kept').AsInt);
+  if Root.ObjectHas('drop_messages') then
+    ADrop := Integer(Root.ObjectGet('drop_messages').AsInt);
+end;
+
+function FoldSessionEventsContinue(const AEvents: array of TEvent;
+  const ALineNos: array of Integer; var AMessages: TMessageList;
+  var AState: TFoldState; out AOutcome: TSessionFoldOutcome): Boolean;
+var
+  I, LN, LC, AKeep, ADrop: Integer;
+  Ev: TEvent;
+  Op, Wid: string;
+  HaveLineNos: Boolean;
+
+  { 摊位裁剪 = 规则单源 FoldKeepLastMsgs/FoldKeepFirstMsgs（整数组替换），
+    随后把摊位指数收敛到实际条数（下次追加按 LN*2 倍增）。
+    先收敛容量：规则按 Length 取「最后 N 条」，容量残留会让它取到空槽。 }
+  procedure MsgsConverge;
+  begin
+    if LC <> LN then
+    begin
+      SetLength(AMessages, LN);
+      LC := LN;
+    end;
+  end;
+
+  procedure MsgsKeepLast(AKeepCount: Integer);
+  begin
+    MsgsConverge;
+    FoldKeepLastMsgs(AMessages, AKeepCount);
+    LN := Length(AMessages);
+    LC := LN;
+  end;
+
+  procedure MsgsKeepFirst(AKeepCount: Integer);
+  begin
+    MsgsConverge;
+    FoldKeepFirstMsgs(AMessages, AKeepCount);
+    LN := Length(AMessages);
+    LC := LN;
+  end;
+
+  { 摊位倍增：LC 容量 / LN 有效条数分离，收尾按 LN 精确收敛 }
+  procedure GrowMsgSlot;
+  begin
+    if LC = 0 then
+      LC := kFoldMsgChunk
+    else
+      LC := LC * 2;
+    SetLength(AMessages, LC);
+  end;
+
+begin
+  AOutcome.Error := sfeNone;
+  AOutcome.LineNo := 0;
+  AOutcome.Err := '';
+  AOutcome.Life := slIdle;
+  AOutcome.BoundWorktreeId := AState.BoundWorktreeId;
+  AOutcome.MessageCount := 0;
+  AOutcome.PayloadParses := AState.PayloadParses;
+  AOutcome.Markers := AState.Markers;
+  { 续折：从现有条数起步（LC=LN → 首次追加触发倍增）；全量折叠由
+    FoldSessionEvents 先清空消息轨与累加器再进本环 }
+  LN := Length(AMessages);
+  LC := LN;
+  HaveLineNos := System.Length(ALineNos) > 0;
+  Result := False;
+
+  for I := 0 to System.High(AEvents) do
+  begin
+    Ev := AEvents[I];
+    if Ev.Kind = EK_MESSAGE_APPENDED then
+    begin
+      { 一次 payload 解析：TryMessageFromJSON 自持全新自有数据，
+        直接落摊位即等价于旧 CloneMessage（零二次克隆） }
+      if LN = LC then
+        GrowMsgSlot;
+      if not TryMessageFromJSON(string(Ev.Payload), AMessages[LN], AOutcome.Err) then
+      begin
+        AOutcome.Error := sfeBadPayload;
+        if HaveLineNos then
+          AOutcome.LineNo := ALineNos[I]
+        else
+          AOutcome.LineNo := 0;
+        SetLength(AMessages, LN);
+        AOutcome.MessageCount := LN;
+        Exit;
+      end;
+      Inc(LN);
+      Inc(AState.PayloadParses);
+    end
+    else if (Ev.Kind = EK_META_COMPACTED) or
+      (Ev.Kind = EK_CHECKPOINT_ROLLED_BACK) then
+    begin
+      ParseFoldMarker(string(Ev.Payload), AKeep, ADrop);
+      if Ev.Kind = EK_CHECKPOINT_ROLLED_BACK then
+      begin
+        if ADrop < 0 then
+          ADrop := 0;
+        if ADrop > LN then
+          ADrop := LN;
+        MsgsKeepFirst(LN - ADrop);
+      end
+      else
+        MsgsKeepLast(AKeep);
+      Inc(AState.Markers);
+    end
+    else if Ev.Kind = EK_SESSION_STATE then
+    begin
+      { 旧 ApplyLifeFromEvents 的文面判定（Pos 扫描，不解析 payload） }
+      if Pos('Terminated', string(Ev.Payload)) > 0 then
+        AState.Terminated := True;
+    end
+    else if Ev.Kind = EK_WORKSPACE_CHANGED then
+    begin
+      if TryBindOpOf(string(Ev.Payload), Op, Wid) then
+      begin
+        if Op = 'bind' then
+        begin
+          AState.BoundWorktreeId := Wid;
+          AState.LastBindOp := 'bind';
+        end
+        else if Op = 'unbind' then
+        begin
+          AState.BoundWorktreeId := '';
+          AState.LastBindOp := 'unbind';
+        end;
+      end;
+    end;
+  end;
+
+  if LN <> System.Length(AMessages) then
+    SetLength(AMessages, LN);
+  AOutcome.MessageCount := LN;
+  AOutcome.BoundWorktreeId := AState.BoundWorktreeId;
+  AOutcome.PayloadParses := AState.PayloadParses;
+  AOutcome.Markers := AState.Markers;
+  AOutcome.Life := FoldLifeOf(LN, AState);
+  AOutcome.Err := '';
+  Result := True;
+end;
+
+{ 全量折叠入口（装载路径）= 清空消息轨与累加器后跑同一 reducer 环
+  （单源：续折与全量折无第二实现） }
+function FoldSessionEvents(const AEvents: array of TEvent;
+  const ALineNos: array of Integer; var AMessages: TMessageList;
+  var AState: TFoldState; out AOutcome: TSessionFoldOutcome): Boolean;
+begin
+  SetLength(AMessages, 0);
+  AState := Default(TFoldState);
+  Result := FoldSessionEventsContinue(AEvents, ALineNos, AMessages, AState,
+    AOutcome);
 end;
 
 end.

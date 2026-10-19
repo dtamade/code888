@@ -94,6 +94,20 @@ type
 
   TSessionMetaArray = array of TSessionMeta;
 
+  { T-11 装载观测面（单遍装载的可验证形状）：事件文件读次数、信封解析行数、
+    折叠 payload 解析次数/marker 数、折叠产出轨条数（marker 规则后、2000 消息
+    窗裁剪前；全量装载时 = 历史条数，续折时 = 起折轨长 + 本批 append 数）。
+    形状不变量：常态 EventFileReads = 1（events.jsonl 全文只读一次；续折保真
+    回退路径 +1，即二次读）；MessagePayloadParses = 折叠过的 append 数
+    （每条恰一次 payload 解析）。 }
+  TSessionLoadStats = record
+    EventFileReads: Integer;
+    EventLinesParsed: Integer;
+    MessagePayloadParses: Integer;
+    MarkersFolded: Integer;
+    FoldedMessages: Integer;
+  end;
+
   TSessionSnapshot = record
     Id: string;
     Messages: array of TMessage;
@@ -121,6 +135,16 @@ type
     FEvents: array of TEvent;
     FLoadedLines: Integer;
     FLoadedSize: Int64;
+    { T-11 单遍折叠标记：True = FMessages/FLife/FBoundWorktreeId 已是
+      全量事件轨的折叠结果（LoadEventsFromDisk 单遍装载产出）。
+      任何改变消息轨/事件轨的动作（AppendMessage/AppendEvent/Compact/
+      DropRolledBack）与增量分批装载都置 False → Rebuild/Apply* 回退旧路
+      （重读或内存窗口重放），语义与旧「每次重来一遍」一致。 }
+    FFoldCurrent: Boolean;
+    { T-11 折叠累加器：跨批次续折（增量追尾不再重读全文） }
+    FFoldState: TFoldState;
+    { T-11 装载观测面（形状可验证；语义见 TSessionLoadStats 注释） }
+    FLoadStats: TSessionLoadStats;
     { Budget }
     FBudget: TSessionBudget;
     { 生命周期 }
@@ -166,10 +190,29 @@ type
     procedure WriteMetaOutside(const AMeta: TSessionMeta; const AMetaPath: string);
     procedure RequireWritable(const Op: string);
     function NowTs: string;
-    { Wave 3 刀 10：keep-后缀折叠（compact/rollback 共用；Load 重放用） }
+    { keep-后缀折叠（compact 路径；规则单源 pure.FoldKeepLastMsgs） }
     procedure FoldKeepLast(AKeep: Integer);
-    { Wave 3 刀 10：keep-前缀折叠（回滚丢尾；marker 按 drop_messages 折） }
+    { keep-前缀折叠（回滚丢尾；规则单源 pure.FoldKeepFirstMsgs） }
     procedure FoldKeepFirst(AKeep: Integer);
+    { T-11 单遍折叠入口（规则单源 code888.session.pure.FoldSessionEvents）：
+      messages/life/bind 同环产出；失败转 ESessionCorrupt（行号取自 ALineNos）。
+      ALineNos 与 AEvents 等长；空 = 内存路径（无行号文面）。 }
+    procedure FoldEvents(const AEvents: array of TEvent;
+      const ALineNos: array of Integer);
+    { T-11 续折：从当前折叠累加器与消息轨继续折 AEvents（增量追尾路径）；
+      FFoldCurrent 为假时由调用方改走全量折叠（无第二实现）。 }
+    procedure FoldEventsExtend(const AEvents: array of TEvent;
+      const ALineNos: array of Integer);
+    { T-11 续折保真判定：消息轨被窗上限裁剪（全量条数 > 轨长）后，keep-前缀
+      回滚 marker 需要已被裁掉的前缀 → 增量续折不可能与全量折叠同解。 }
+    function FoldExtendNeedsFullRead(const AEvents: array of TEvent): Boolean;
+    { T-11 保真回退：重读 events.jsonl 全文并全量折叠（= 旧磁盘重读径语义），
+      仅在 FoldExtendNeedsFullRead 为真时走；一次额外全文读换同解。 }
+    procedure FoldAllFromDiskLocked(const APath: string);
+    { 折叠结果收口（life/bind/观测面/新鲜度标记） }
+    procedure ApplyFoldOutcome(const AOutcome: TSessionFoldOutcome);
+    { 折叠失败 → ESessionCorrupt（行号语义沿旧磁盘重建路径） }
+    procedure RaiseFoldCorrupt(const AOutcome: TSessionFoldOutcome);
     { 工作树绑定 }
     procedure EmitWorkspaceChanged(const AOp, AWorktreeId: string);
   public
@@ -187,6 +230,8 @@ type
     property PersistDir: string read FPersistDir;
     property PersistEnabled: Boolean read FPersist;
     property Life: TSessionLife read FLife;
+    { T-11 装载观测（只读；形状不变量见 TSessionLoadStats） }
+    property LoadStats: TSessionLoadStats read FLoadStats;
     property BoundWorktreeId: string read FBoundWorktreeId;
     property ParentSessionId: string read FParentSessionId write FParentSessionId;
     property SandboxProfile: string read FSandboxProfile;
@@ -236,9 +281,10 @@ type
       ALabel: string; AFSRestored, AGitRestored: Boolean): Integer;
     procedure Terminate;
     function LoadEventsFromDisk: Integer;
+    { T-11 单遍装载后收口：折叠结果已在（FFoldCurrent，由 LoadEventsFromDisk
+      单环产出）则只施加消息窗上限；未折叠（无持久/无文件/外部改动后）才从
+      内存事件轨折叠（无行号 = 旧内存文面）。磁盘重读分支已删除。 }
     procedure RebuildMessagesFromEvents;
-    procedure ApplyLifeFromEvents;
-    procedure ApplyBindFromEvents;
     procedure SaveMeta;
   end;
 
@@ -568,6 +614,11 @@ begin
   FSyncPending := 0;
   FLoadedLines := 0;
   FLoadedSize := 0;
+  { T-11：新建会话无折叠结果（装载路径单环折叠产出后才置真）；折叠累加器与
+    装载观测面一并归零 }
+  FFoldCurrent := False;
+  FFoldState := Default(TFoldState);
+  FLoadStats := Default(TSessionLoadStats);
   FPendingLines := nil;
   FMetaDirty := False;
   FEventTotal := 0;
@@ -1075,6 +1126,8 @@ begin
     N := Length(FMessages);
     SetLength(FMessages, N + 1);
     FMessages[N] := CloneMessage(Msg);
+    { T-11：内存轨改写即折叠结果失效（后续 Rebuild/Apply* 回退旧路重放） }
+    FFoldCurrent := False;
     TrimMessagesLocked;
     if (FTitle = '') and (Msg.Role = mrUser) and (Length(Msg.Parts) > 0) then
     begin
@@ -1114,6 +1167,8 @@ begin
     N := Length(FEvents);
     SetLength(FEvents, N + 1);
     FEvents[N] := Ev;
+    { T-11：新事件入轨即折叠结果失效（未折叠的历史由 Rebuild 回退重放补齐） }
+    FFoldCurrent := False;
     { P0 全量计数与内存上限：总数恒增，内存仅留 2000 窗口滞后截断摊销 }
     Inc(FEventTotal);
     TrimEventsLocked;
@@ -1525,48 +1580,30 @@ begin
     EmitWorkspaceChanged('unbind', '');
 end;
 
+{ 消息轨裁剪：规则单源 code888.session.pure.FoldKeepLastMsgs/FoldKeepFirstMsgs
+  （整数组替换），随后保留段深拷贝——本单元对外值不与内轨别名（陈旧浅拷贝
+  仍安全），与旧 CloneMessage 语义逐字段一致。 }
 procedure TSession.FoldKeepLast(AKeep: Integer);
 var
-  N, Start, J, K: Integer;
-  KeptMsgs: array of TMessage;
+  I: Integer;
+  KeptMsgs: TMessageList;
 begin
-  N := Length(FMessages);
-  if AKeep < 0 then
-    AKeep := 0;
-  if AKeep >= N then
-    Exit;
-  if AKeep = 0 then
-  begin
-    SetLength(FMessages, 0);
-    Exit;
-  end;
-  Start := N - AKeep;
-  SetLength(KeptMsgs, AKeep);
-  K := 0;
-  for J := Start to N - 1 do
-  begin
-    KeptMsgs[K] := CloneMessage(FMessages[J]);
-    Inc(K);
-  end;
-  SetLength(FMessages, 0);
+  code888.session.pure.FoldKeepLastMsgs(FMessages, AKeep);
+  SetLength(KeptMsgs, Length(FMessages));
+  for I := 0 to High(FMessages) do
+    KeptMsgs[I] := CloneMessage(FMessages[I]);
   FMessages := KeptMsgs;
 end;
 
 procedure TSession.FoldKeepFirst(AKeep: Integer);
 var
-  N: Integer;
-  KeptMsgs: array of TMessage;
   I: Integer;
+  KeptMsgs: TMessageList;
 begin
-  N := Length(FMessages);
-  if AKeep < 0 then
-    AKeep := 0;
-  if AKeep >= N then
-    Exit;
-  SetLength(KeptMsgs, AKeep);
-  for I := 0 to AKeep - 1 do
+  code888.session.pure.FoldKeepFirstMsgs(FMessages, AKeep);
+  SetLength(KeptMsgs, Length(FMessages));
+  for I := 0 to High(FMessages) do
     KeptMsgs[I] := CloneMessage(FMessages[I]);
-  SetLength(FMessages, 0);
   FMessages := KeptMsgs;
 end;
 
@@ -1602,10 +1639,9 @@ end;
 
 procedure TSession.Compact(AKeepLast: Integer);
 var
-  N, Start, I, K: Integer;
+  N: Integer;
   Ev: TEvent;
   B: IJsonBuilder;
-  NewMsgs: array of TMessage;
 begin
   RequireWritable('Compact');
   if AKeepLast < 0 then
@@ -1613,24 +1649,8 @@ begin
   FLife := slCompacting;
   try
     N := Length(FMessages);
-    if (AKeepLast = 0) or (N = 0) then
-      SetLength(NewMsgs, 0)
-    else
-    begin
-      if AKeepLast >= N then
-        Start := 0
-      else
-        Start := N - AKeepLast;
-      SetLength(NewMsgs, N - Start);
-      K := 0;
-      for I := Start to N - 1 do
-      begin
-        NewMsgs[K] := CloneMessage(FMessages[I]);
-        Inc(K);
-      end;
-    end;
-    SetLength(FMessages, 0);
-    FMessages := NewMsgs;
+    { 内存轨裁剪与折叠同规则同实现（single source：pure.FoldKeepLastMsgs） }
+    FoldKeepLast(AKeepLast);
     B := JsonBuilder(64);
     B.BeginObject;
     B.Key('kept'); B.Int(Length(FMessages));
@@ -1693,62 +1713,111 @@ begin
     FlushPendingOutside(True);
 end;
 
-procedure TSession.ApplyLifeFromEvents;
-var
-  I: Integer;
-  Ev: TEvent;
-  Pay: string;
+{ --- T-11 单遍折叠（G-06 P0）------------------------------------------- }
+
+{ 折叠结果收口（life/bind/观测面/新鲜度；失败路径不经此处） }
+procedure TSession.ApplyFoldOutcome(const AOutcome: TSessionFoldOutcome);
 begin
-  if Length(FMessages) = 0 then
-    FLife := slIdle
-  else
-    FLife := slActive;
-  for I := 0 to High(FEvents) do
-  begin
-    Ev := FEvents[I];
-    if Ev.Kind <> EK_SESSION_STATE then
-      Continue;
-    Pay := string(Ev.Payload);
-    if Pos('Terminated', Pay) > 0 then
-      FLife := slTerminated;
-  end;
+  FLife := AOutcome.Life;
+  FBoundWorktreeId := AOutcome.BoundWorktreeId;
+  FLoadStats.MessagePayloadParses := AOutcome.PayloadParses;
+  FLoadStats.MarkersFolded := AOutcome.Markers;
+  FLoadStats.FoldedMessages := AOutcome.MessageCount;
+  FFoldCurrent := True;
 end;
 
-procedure TSession.ApplyBindFromEvents;
+{ 折叠失败 → ESessionCorrupt：磁盘路径带物理行号，内存路径沿旧文面（无行号） }
+procedure TSession.RaiseFoldCorrupt(const AOutcome: TSessionFoldOutcome);
+begin
+  if AOutcome.LineNo > 0 then
+    raise ESessionCorrupt.CreateAtLine(
+      'SessionCorrupt: message payload: ' + AOutcome.Err, AOutcome.LineNo);
+  raise ESessionCorrupt.Create('SessionCorrupt: message payload: ' + AOutcome.Err);
+end;
+
+procedure TSession.FoldEvents(const AEvents: array of TEvent;
+  const ALineNos: array of Integer);
+var
+  Outcome: TSessionFoldOutcome;
+begin
+  if not code888.session.pure.FoldSessionEvents(AEvents, ALineNos, FMessages,
+    FFoldState, Outcome) then
+    RaiseFoldCorrupt(Outcome);
+  ApplyFoldOutcome(Outcome);
+end;
+
+procedure TSession.FoldEventsExtend(const AEvents: array of TEvent;
+  const ALineNos: array of Integer);
+var
+  Outcome: TSessionFoldOutcome;
+begin
+  if not code888.session.pure.FoldSessionEventsContinue(AEvents, ALineNos,
+    FMessages, FFoldState, Outcome) then
+    RaiseFoldCorrupt(Outcome);
+  ApplyFoldOutcome(Outcome);
+end;
+
+{ 续折保真判定：轨迹被消息窗裁掉过前缀（全量条数 > 当前轨长）时，keep-前缀
+  回滚 marker 要重放的是含已裁前缀的全史前缀——轨内无法表达。
+  keep-后缀 marker（compact）只对轨尾敏感，裁剪只丢前缀 → 与全量折叠同解。 }
+function TSession.FoldExtendNeedsFullRead(const AEvents: array of TEvent): Boolean;
 var
   I: Integer;
-  Ev: TEvent;
-  Doc: IJsonDocument;
-  PayRoot: TJsonValue;
-  Op, Wid: string;
 begin
-  FBoundWorktreeId := '';
-  for I := 0 to High(FEvents) do
+  Result := False;
+  if Length(FMessages) >= FLoadStats.FoldedMessages then
+    Exit;
+  for I := 0 to System.High(AEvents) do
+    if AEvents[I].Kind = EK_CHECKPOINT_ROLLED_BACK then
+      Exit(True);
+end;
+
+{ 保真回退：全文重折（= 旧磁盘重读径语义）。本批解析刚成功过，故此处只读、
+  严格重放：坏行仍 fail-closed 带物理行号；末行 torn 后缀（并发写者半写）跳过。
+  折叠成功前不改任何会话状态（本地数组先行），失败即抛且状态保持原样。 }
+procedure TSession.FoldAllFromDiskLocked(const APath: string);
+var
+  Lines: TStringArray;
+  Evs: array of TEvent;
+  LineNos: array of Integer;
+  I, LineNo, Cap, Count: Integer;
+  Ev: TEvent;
+  Err: string;
+begin
+  Lines := ReadFileLines(APath);
+  Inc(FLoadStats.EventFileReads);
+  Cap := 0;
+  Count := 0;
+  for I := 0 to System.High(Lines) do
   begin
-    Ev := FEvents[I];
-    if Ev.Kind <> EK_WORKSPACE_CHANGED then
+    LineNo := I + 1;
+    if IsBlankEventLine(Lines[I]) then
       Continue;
-    Doc := JsonParse(string(Ev.Payload));
-    if Doc.HasError then
-      Continue;
-    PayRoot := Doc.Root;
-    if not PayRoot.IsObject then
-      Continue;
-    Op := string(PayRoot.ObjectGet('op').AsStr.ToString);
-    Wid := string(PayRoot.ObjectGet('worktree_id').AsStr.ToString);
-    if Op = 'bind' then
+    if not TryEventFromJSON(Lines[I], Ev, Err) then
     begin
-      FBoundWorktreeId := Wid;
-      if (FLife <> slTerminated) and (FLife <> slCompacting) then
-        FLife := slActive;
-    end
-    else if Op = 'unbind' then
-    begin
-      FBoundWorktreeId := '';
-      if FLife <> slTerminated then
-        FLife := slSuspended;
+      if (I = System.High(Lines)) and IsTornTailLine(Lines[I]) then
+        Break;
+      raise ESessionCorrupt.CreateAtLine(
+        'SessionCorrupt: bad event JSON: ' + Err, LineNo);
     end;
+    if Count = Cap then
+    begin
+      if Cap = 0 then
+        Cap := 8
+      else
+        Cap := Cap * 2;
+      SetLength(Evs, Cap);
+      SetLength(LineNos, Cap);
+    end;
+    Evs[Count] := Ev;
+    LineNos[Count] := LineNo;
+    Inc(Count);
   end;
+  SetLength(Evs, Count);
+  SetLength(LineNos, Count);
+  { 观测面：本批行数已在调用方计入，此处是全文重析 → 计数累加（二次读可观测） }
+  Inc(FLoadStats.EventLinesParsed, Count);
+  FoldEvents(Evs, LineNos);
 end;
 
 function TSession.LoadEventsFromDisk: Integer;
@@ -1763,6 +1832,13 @@ var
   WasShrunk: Boolean;
   EndsNewline: Boolean;
   LastB: Byte;
+  { T-11 行号旁车（与本批新事件对齐的物理行号；折叠失败要点名） }
+  LineNos: array of Integer;
+  NewN, K: Integer;
+  { T-11 增量追尾切片（FPC open array 参数无「起点」形式，切片需连续体） }
+  NewBatch: array of TEvent;
+  { 空行号旁车（内存路径：FPC 不接受 open array 形参的 nil 字面量） }
+  NoLines: array of Integer;
 
   { W7 落盘截断：删 torn 后缀（不可解析字节），前缀不动。只读介质上失败
     即退回纯内存愈合——该介质后续 append 同样失败，不形成粘连。 }
@@ -1811,6 +1887,8 @@ begin
     Exit;
   WasShrunk := Sz < FLoadedSize;
   Lines := ReadFileLines(P);
+  { T-11 形状不变量：events.jsonl 全文只读一次（重建路径不再二次读盘） }
+  Inc(FLoadStats.EventFileReads);
   if WasShrunk or (FLoadedLines > Length(Lines)) then
   begin
     SetLength(FEvents, 0);
@@ -1829,6 +1907,9 @@ begin
   N := Length(FEvents);
   EntryN := N;
   Cap := N;
+  { T-11 行号旁车一次预分配（63k 事件量级 ~256 KB 瞬时），收尾按 NewN 收敛 }
+  SetLength(LineNos, Length(Lines));
+  NewN := 0;
   try
     for I := StartIdx to High(Lines) do
     begin
@@ -1858,6 +1939,8 @@ begin
         SetLength(FEvents, Cap);
       end;
       FEvents[N] := Ev;
+      LineNos[NewN] := LineNo;
+      Inc(NewN);
       Inc(N);
       Inc(Result);
     end;
@@ -1870,154 +1953,46 @@ begin
   FLoadedLines := Length(Lines);
   FLoadedSize := Sz;
   Inc(FEventTotal, Result);
+  Inc(FLoadStats.EventLinesParsed, Result);
+  { T-11 单环折叠：在事件窗截断前消费本批全量（messages/life/bind 同环产出）。
+    - EntryN = 0：全量装载 → 全量折叠（磁盘行号齐备）
+    - EntryN > 0 且折叠结果当前：续折本批切片（不重读全文）；被窗裁剪过轨迹
+      遇 keep-前缀回滚 marker 时改走全文重折保真回退
+    - 其余：内存窗径折叠（无行号，沿旧内存文面） }
+  SetLength(LineNos, NewN);
+  if EntryN = 0 then
+    FoldEvents(FEvents, LineNos)
+  else if FFoldCurrent then
+  begin
+    { 增量追尾：只折本批新事件（连续切片拷贝；规模 = 本批新增事件数，
+      与折叠本身同阶，远小于 jsonl 全文重读） }
+    SetLength(NewBatch, N - EntryN);
+    for K := EntryN to N - 1 do
+      NewBatch[K - EntryN] := FEvents[K];
+    if FoldExtendNeedsFullRead(NewBatch) then
+      FoldAllFromDiskLocked(P)
+    else
+      FoldEventsExtend(NewBatch, LineNos);
+  end
+  else
+    FoldEvents(FEvents, NoLines);
   { P0 内存上限 2000 事件滞后截断（游标仍记物理行，增量追尾不受影响；
-    消息轨经 WAL 全量重建，导出回放复现全历史） }
+    消息轨窗上限由 RebuildMessagesFromEvents 收口，导出回放复现全历史） }
   TrimEventsLocked;
   if FSeq <= FEventTotal then
     FSeq := FEventTotal;
 end;
 
+{ T-11 单遍装载后收口：装载路径已在 LoadEventsFromDisk 单环折叠（FFoldCurrent
+  = 真），此处只施加消息窗上限；未折叠（无持久/无文件/外部改动后）才从内存
+  事件轨折叠（无行号 = 旧内存文面）。磁盘重读分支已删除（全文只读一次）。 }
 procedure TSession.RebuildMessagesFromEvents;
 var
-  I, N, Keep, Dropped, LineNo: Integer;
-  Ev: TEvent;
-  M: TMessage;
-  Err: string;
-  Doc: IJsonDocument;
-  PayRoot: TJsonValue;
-  Lines: TStringArray;
-  UseDisk: Boolean;
-  P: string;
-  EndsNewline: Boolean;
-  RF: IFile;
-  RSz: Int64;
-  RLast: Byte;
-
-  procedure ApplyEv(const AEv: TEvent; ALineNo: Integer);
-  begin
-    if AEv.Kind = EK_MESSAGE_APPENDED then
-    begin
-      if not TryMessageFromJSON(string(AEv.Payload), M, Err) then
-      begin
-        { W7 行号：磁盘重放带行号（ALineNo>0），内存轨无行号沿旧文面 }
-        if ALineNo > 0 then
-          raise ESessionCorrupt.CreateAtLine(
-            'SessionCorrupt: message payload: ' + Err, ALineNo)
-        else
-          raise ESessionCorrupt.Create(
-            'SessionCorrupt: message payload: ' + Err);
-      end;
-      SetLength(FMessages, N + 1);
-      FMessages[N] := CloneMessage(M);
-      Inc(N);
-    end
-    else if (AEv.Kind = EK_META_COMPACTED) or
-      (AEv.Kind = EK_CHECKPOINT_ROLLED_BACK) then
-    begin
-      { compact 按 kept 留后缀；回滚按 drop_messages 丢尾部（留前缀）。
-        双键并存：旧 marker 仅 kept 仍可读（回滚恒双写）。 }
-      Keep := 0;
-      Dropped := 0;
-      Doc := JsonParse(string(AEv.Payload));
-      if not Doc.HasError then
-      begin
-        PayRoot := Doc.Root;
-        if PayRoot.IsObject then
-        begin
-          if PayRoot.ObjectHas('kept') then
-            Keep := Integer(PayRoot.ObjectGet('kept').AsInt);
-          if PayRoot.ObjectHas('drop_messages') then
-            Dropped := Integer(PayRoot.ObjectGet('drop_messages').AsInt);
-        end;
-      end;
-      if AEv.Kind = EK_CHECKPOINT_ROLLED_BACK then
-      begin
-        if Dropped < 0 then
-          Dropped := 0;
-        if Dropped > N then
-          Dropped := N;
-        FoldKeepFirst(N - Dropped);
-      end
-      else
-        FoldKeepLast(Keep);
-      N := Length(FMessages);
-    end;
-  end;
-
+  { 内存窗径无行号旁车（空数组 = 旧内存文面） }
+  NoLines: array of Integer;
 begin
-  SetLength(FMessages, 0);
-  N := 0;
-  { WAL 全量回放：持久会话经 events.jsonl 全量重建，不受 2000 内存窗口截断；
-    非持久或无文件回退内存窗口 }
-  UseDisk := False;
-  Lines := nil;
-  EndsNewline := True;
-  if FPersist and (FPersistDir <> '') then
-  begin
-    P := PathJoin2(FPersistDir, 'events.jsonl');
-    try
-      if Exists(P) then
-      begin
-        Lines := ReadFileLines(P);
-        UseDisk := True;
-        try
-          RF := Open(P, [fmRead]);
-          try
-            RSz := RF.Size;
-            if RSz > 0 then
-            begin
-              RLast := 0;
-              if RF.ReadAt(RLast, 1, RSz - 1) = 1 then
-                EndsNewline := (RLast = 10);
-            end;
-          finally
-            RF := nil;
-          end;
-        except
-          EndsNewline := True;
-        end;
-      end;
-    except
-      on E: ESessionOpFailed do
-        raise;
-      on E: ECore do
-        raise ESessionOpFailed.CreateEx(
-          'SessionOpFailed: rebuild read events.jsonl: ' + E.Message,
-          'Check disk permissions under session directory');
-      on E: ENextPasError do
-        raise ESessionOpFailed.CreateEx(
-          'SessionOpFailed: rebuild read events.jsonl: ' + E.Message,
-          'Check disk permissions under session directory');
-      on E: TObject do
-        raise ESessionOpFailed.CreateEx(
-          'SessionOpFailed: rebuild read events.jsonl foreign: ' + CurrentExceptionMessage,
-          'Check disk permissions under session directory');
-    end;
-  end;
-  if UseDisk then
-  begin
-    for I := 0 to High(Lines) do
-    begin
-      (* W1 torn-tail 愈合（锚 grok）：尾行截断形且文件不以换行结尾（真半写）
-        即丢尾自愈，仅加载前缀；以换行结尾的完整坏行与中段坏行仍 Corrupt fail-closed。
-        TryEventFromJSON 无副作用（out 参数先清零，失败不留残值），预检安全。 *)
-      if (I = High(Lines)) and (not EndsNewline) and IsTornTailLine(Lines[I]) and
-        not TryEventFromJSON(Lines[I], Ev, Err) then
-        Break;
-      if IsBlankEventLine(Lines[I]) then
-        Continue;
-      LineNo := I + 1;
-      if not TryEventFromJSON(Lines[I], Ev, Err) then
-        raise ESessionCorrupt.CreateAtLine(
-          'SessionCorrupt: bad event JSON: ' + Err, LineNo);
-      ApplyEv(Ev, LineNo);
-    end;
-  end
-  else
-  begin
-    for I := 0 to High(FEvents) do
-      ApplyEv(FEvents[I], 0);
-  end;
+  if not FFoldCurrent then
+    FoldEvents(FEvents, NoLines);
   TrimMessagesLocked;
 end;
 
@@ -2262,9 +2237,9 @@ begin
     Loaded.LoadEventsFromDisk;
     { P0 序号源取 WAL 总数（截断窗口不缩水，新 id 不与历史碰撞） }
     Loaded.FSeq := Loaded.FEventTotal;
+    { T-11：折叠（messages/life/bind）已由 LoadEventsFromDisk 单环产出，
+      此处收口消息窗上限（见 RebuildMessagesFromEvents） }
     Loaded.RebuildMessagesFromEvents;
-    Loaded.ApplyLifeFromEvents;
-    Loaded.ApplyBindFromEvents;
     if (Loaded.FBoundWorktreeId = '') and (Meta.BoundWorktreeId <> '') then
       Loaded.FBoundWorktreeId := Meta.BoundWorktreeId;
     Loaded.FSandboxProfile := Meta.SandboxProfile;

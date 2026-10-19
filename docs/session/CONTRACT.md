@@ -594,4 +594,17 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 落点：session 单模块（src 单文件 checkpoint + tests 单文件 test_session + session CONTRACT R748 + focused-gate R748 注记；server/runtime/cli/tools/tui/protocol/provider 零改动；core 零改动）。
 - 门测：`test_session` 206/0/0 + check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
 
+## R749 T-11 单遍装载折叠（2026-10-19；只增不改旧节）
+
+> 范围：`LoadSession` 打开成本从「两次全文件读 + 每行两次解析 + 三遍折叠遍历」收敛为**单环**：一次读 + 一次信封解析 + 每次 `message_appended` 恰一次 payload 解析，messages/life/bind 在同一遍历内产出。落点：`src/code888.session.pure.pas`（纯折叠 reducer 单源）、`src/code888.session.core.pas`（装载接线）、`tests/session/test_session.lpr`（等价/形状/行号/续折/回退五组腿）。**落盘格式零变更（D19 不变）；旧档零迁移；`LoadSession`/`LoadEventsFromDisk`/`RebuildMessagesFromEvents` 签名不变（外部零迁移）。**
+
+- **折叠入口契约（私有，不导出）**：`FoldEvents(AEvents, ALineNos)` = 全量重置折叠（清消息轨 + 重置累加器）；`FoldEventsExtend(AEvents, ALineNos)` = 从当前累加器续折；两者同源 `code888.session.pure.FoldSessionEvents[Continue]`。**`ALineNos` 与 `AEvents` 等长**，承载物理行号；空数组 = 内存窗径（沿旧无行号文面）。语义：`FoldEvents` 的执行点固定在 `LoadEventsFromDisk` 内**本批解析之后、`TrimEventsLocked` 之前**——因为 `FEvents` 是 2000 事件内存窗，而消息轨必须覆盖全历史（从窗口折叠会丢历史消息）。**任何路径都不再二次读 `events.jsonl`**（旧 `RebuildMessagesFromEvents` 磁盘重读径已删除，退化为「消息窗上限收口」）。
+- **规则单源**：compact/rollback 窗口规则由 `FoldKeepLastMsgs`/`FoldKeepFirstMsgs` 唯一实现，折叠器与活轨（`TSession.Compact`/`TSession.DropRolledBack` → `FoldKeepLast`/`FoldKeepFirst`）同词消费；`ApplyLifeFromEvents`/`ApplyBindFromEvents` 作为 reducer 分支并入同一次遍历后删除，**不留转发壳**。
+- **装载观测面（公开只读，可证伪）**：`TSessionLoadStats` + `property LoadStats`。形状不变量：常态 `EventFileReads = 1`（首次装载整文只读一次）；此后每次追尾调用各 +1（读增量），续折保真回退再 +1（全文重析）——故「二次全文读」在计数上可观测。`MessagePayloadParses` = 折叠过的 `message_appended` 数（每条恰一次 payload 解析，续折不重放历史）；`EventLinesParsed` 为累计解析行数（回退路径含全文重析，故会双计）；`MarkersFolded` = 折叠过的 `meta_compacted` + `checkpoint_rolled_back` 数；`FoldedMessages` = 折叠产出轨条数（marker 规则后、2000 消息窗裁剪前）。对照：grok-build 用 span 剖面给装载分段计时，此处取「装载计数」，避免引入计时框架。
+- **失败语义（沿用旧文面）**：坏 payload（含合法信封 + `TryMessageFromJSON` 拒绝的角色/载荷）→ `ESessionCorrupt`，磁盘路径经行号旁车点名**物理行号**，内存窗径沿旧无行号文面；torn-tail 自愈与中段坏行 fail-closed 行为不变。
+- **续折保真（增量追尾边界）**：轨迹被消息窗裁掉过前缀（`FoldedMessages > Length(FMessages)`）时，本批若含 `checkpoint_rolled_back`（keep-前缀规则）→ 轨内无法表达「含已裁前缀的全史前缀」，走 `FoldAllFromDiskLocked` 全文重折回退（= 旧磁盘重读径语义），保证**续折解 == 装载解**。keep-后缀规则（`meta_compacted`）只对轨尾敏感，裁剪只丢前缀 → 天然同解，不回退。
+- **记录在案的边界（非本次变更）**：活轨回滚（`DropRolledBack`）作用于当前窗（≤2000 条），而重新装载对全史施加 marker 后裁窗；对历史 >2256 条的会话，若回滚丢弃量落在已被裁掉的前缀区间，活轨窗与重载窗可取到不同条数。该不对称在 T-11 之前即存在（旧重载径同为全史语义），T-11 保持其不变；如需收敛由 T-32（rollback 钩子）承接。
+- 门测：`test_session` 213/0/0（T-11 新增 6 腿：现场↔重载逐字段对账 + 测试自算期望窗；>SessionMsgCap（2400）全史计数诚实；观测面形状与 bind/life 派生；续折追尾只折本批；合法信封坏 payload 带物理行号；被裁轨迹 + 回滚 marker 的保真回退）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿。
+- 性能：63,816 事件 `LoadSession` 硬门 ≤250 ms、反回归门（解析+折叠 CPU）≤ 现状 1/8；基准口径与阈值登记由 T-16a/T-17 收口。
+
 本文件作为 session 层稳定契约。后续所有模块契约都必须与此对齐。

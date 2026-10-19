@@ -7495,10 +7495,423 @@ begin
 end;
 
 
+{ ===== T-11 单遍折叠（G-06 P0）门测组 ======================================
+  钉死四件事：①折叠结果与「公开 API 现场态」以及「测试自算期望窗」逐字段
+  相等（消息窗 / 生命期 / 绑定 / WAL 全量计数）；②单遍形状可证伪（一次
+  全文读 + 每条 append 恰一次 payload 解析 + marker 计数）；③>SessionMsgCap
+  的窗口上限与全量计数诚实；④增量续折只折本批（不重放历史）。 }
+
+{ 期望窗自算：独立于生产折叠实现的纯数组规则（同一文档口径） }
+procedure T11KeepLast(var AIds: TStringArray; AKeep: Integer);
+var
+  Tmp: TStringArray;
+  From, J: Integer;
+begin
+  if AKeep < 0 then
+    AKeep := 0;
+  if AKeep >= Length(AIds) then
+    Exit;
+  From := Length(AIds) - AKeep;
+  SetLength(Tmp, AKeep);
+  for J := 0 to AKeep - 1 do
+    Tmp[J] := AIds[From + J];
+  AIds := Tmp;
+end;
+
+procedure T11KeepFirst(var AIds: TStringArray; AKeep: Integer);
+begin
+  if AKeep < 0 then
+    AKeep := 0;
+  if AKeep >= Length(AIds) then
+    Exit;
+  SetLength(AIds, AKeep);
+end;
+
+procedure T11Push(var AIds: TStringArray; const AId: string);
+begin
+  SetLength(AIds, Length(AIds) + 1);
+  AIds[High(AIds)] := AId;
+end;
+
+function T11TextOf(const AId: string): string;
+begin
+  Result := 't' + Copy(AId, 2, 64);
+end;
+
+{ 期望窗逐字段对账：条数 + 每条的 Id / 零件数 / 首零件 Text 与 Kind }
+procedure T11CheckWindow(const S: TSession; const AIds: TStringArray;
+  const ACtx: string);
+var
+  I: Integer;
+  M: TMessage;
+begin
+  CheckEqual(Int64(Length(AIds)), Int64(S.MessageCount), ACtx + ' window size');
+  for I := 0 to High(AIds) do
+  begin
+    M := S.GetMessage(I);
+    CheckEqual(AIds[I], M.Id, ACtx + ' msg[' + IntToStr(I) + '].id');
+    CheckEqual(Int64(1), Int64(Length(M.Parts)), ACtx + ' msg[' + IntToStr(I) + '].parts');
+    CheckEqual(T11TextOf(AIds[I]), M.Parts[0].Text, ACtx + ' msg[' + IntToStr(I) + '].text');
+    CheckTrue(M.Parts[0].Kind = pkText, ACtx + ' msg[' + IntToStr(I) + '].kind');
+  end;
+end;
+
+{ 等价性：现场态（公开 API 造）vs 重载折叠态；期望窗由测试自算（第二实现，
+  仅用于对账，不参与生产路径）。覆盖全 kind：append / compact / rollback /
+  session_state / workspace_changed(bind) / 未登记 kind 填充。 }
+procedure TestT11FoldEquivalenceLiveVsReload;
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  Expect: TStringArray;
+  LiveWAL: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t11eq-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t11eq');
+  Expect := nil;
+  S := CreatePersistedSession(Home, '/ws/t11eq', 'eq1');
+  try
+    S.RecordMessage(MakeTextMessage('m1', mrUser, 't1'), 'test');
+    T11Push(Expect, 'm1');
+    S.RecordMessage(MakeTextMessage('m2', mrAssistant, 't2'), 'test');
+    T11Push(Expect, 'm2');
+    { 绑定：workspace_changed(bind) 入事件轨（现场 life → active） }
+    S.BindWorktree('wt-1');
+    S.AppendEvent(MakeSessionStateEvent(S.NextId('ev'), '2026-07-31T12:00:00Z',
+      'test', '{"state":"Active"}'));
+    S.RecordMessage(MakeTextMessage('m3', mrUser, 't3'), 'test');
+    T11Push(Expect, 'm3');
+    { compact kept=2 → 期望窗留后缀 }
+    S.Compact(2);
+    T11KeepLast(Expect, 2);
+    CheckEqual(Int64(2), Int64(S.MessageCount), 'live compact keeps 2');
+    S.RecordMessage(MakeTextMessage('m4', mrAssistant, 't4'), 'test');
+    T11Push(Expect, 'm4');
+    { 回滚丢尾 1 → 期望窗丢尾（留前缀） }
+    CheckEqual(Int64(2), Int64(S.DropRolledBack(1, 'ck1', 'rb', False, False)),
+      'live rollback returns kept');
+    T11KeepFirst(Expect, Length(Expect) - 1);
+    { 未登记 kind 填充（置换鲁棒：不参与折叠） }
+    S.AppendEvent(MakeEvent(S.NextId('ev'), '2026-07-31T12:00:05Z', 'test',
+      EK_USER_MESSAGE_QUEUED, '{"text":"queued"}'));
+    S.AppendEvent(MakeEvent(S.NextId('ev'), '2026-07-31T12:00:06Z', 'test',
+      EK_USER_MESSAGE_PROMOTED, '{"text":"promoted"}'));
+    S.RecordMessage(MakeTextMessage('m5', mrUser, 't5'), 'test');
+    T11Push(Expect, 'm5');
+    LiveWAL := S.SnapshotOf('live').EventCount;
+    CheckTrue(S.Life = slActive, 'live life active');
+    CheckEqual('wt-1', S.BoundWorktreeId, 'live bound wt-1');
+    T11CheckWindow(S, Expect, 'live');
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+
+  Loaded := LoadSession(Home, WKey, 'eq1');
+  try
+    T11CheckWindow(Loaded, Expect, 'reload');
+    CheckTrue(Loaded.Life = slActive, 'reload life equals live');
+    CheckEqual('wt-1', Loaded.BoundWorktreeId, 'reload bound equals live');
+    CheckEqual(Int64(LiveWAL), Int64(Loaded.SnapshotOf('reload').EventCount),
+      'reload WAL total equals live');
+    CheckEqual(Int64(5), Int64(Loaded.LoadStats.MessagePayloadParses),
+      'one payload parse per append');
+    CheckEqual(Int64(2), Int64(Loaded.LoadStats.MarkersFolded),
+      'compact + rollback folded');
+    CheckEqual(Int64(1), Int64(Loaded.LoadStats.EventFileReads),
+      'single full read of events.jsonl');
+    CheckEqual(Int64(Length(Expect)), Int64(Loaded.LoadStats.FoldedMessages),
+      'folded pre-trim count');
+    CheckEqual(Int64(11), Int64(Loaded.LoadStats.EventLinesParsed),
+      '11 event lines: 5 append + bind + state + compact + rollback + 2 filler');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ 窗口上限与全量计数：2400 append > SessionMsgCap(2000)+Slack(256) → 消息窗裁到
+  2000；payload 解析次数 = 全历史 append 数（不随窗口缩水）→ 「只读一次 + 不
+  重建」在 >2000 事件量级上可证伪。 }
+procedure TestT11FoldWindowBeyondMsgCap;
+const
+  T11N = 2400;
+var
+  Home, WKey, Id: string;
+  S, Loaded: TSession;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t11win-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t11win');
+  S := CreatePersistedSession(Home, '/ws/t11win', 'win1');
+  try
+    for I := 1 to T11N do
+    begin
+      Id := 'm' + IntToStr(I);
+      S.RecordMessage(MakeTextMessage(Id, mrUser, T11TextOf(Id)), 'load');
+    end;
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  Loaded := LoadSession(Home, WKey, 'win1');
+  try
+    CheckEqual(Int64(2000), Int64(Loaded.MessageCount), 'window cap = SessionMsgCap');
+    CheckEqual('m401', Loaded.GetMessage(0).Id, 'first kept after trim');
+    CheckEqual('m2400', Loaded.GetMessage(1999).Id, 'last kept after trim');
+    CheckEqual(T11TextOf('m2400'), Loaded.GetMessage(1999).Parts[0].Text,
+      'tail text intact');
+    CheckEqual(Int64(T11N), Int64(Loaded.LoadStats.MessagePayloadParses),
+      'payload parses cover full history');
+    CheckEqual(Int64(T11N), Int64(Loaded.LoadStats.EventLinesParsed),
+      'all lines parsed once');
+    CheckEqual(Int64(1), Int64(Loaded.LoadStats.EventFileReads),
+      'no second disk read (disk rebuild branch gone)');
+    CheckEqual(Int64(T11N), Int64(Loaded.LoadStats.FoldedMessages),
+      'pre-trim folded count = history');
+    CheckTrue(Loaded.EventCount <= 2000, 'event window capped');
+    CheckEqual(Int64(T11N), Int64(Loaded.SnapshotOf('win').EventCount),
+      'WAL total honest beyond window');
+    CheckTrue(Loaded.Life = slActive, 'life active with history');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ 观测面形状 + bind/unbind 派生：末次 unbind → suspended（旧 ApplyLife→
+  ApplyBind 重放口径等价）。 }
+procedure TestT11FoldStatsShapeAndBind;
+var
+  Home, WKey: string;
+  S, Loaded: TSession;
+  Ids: TStringArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t11st-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t11st');
+  Ids := nil;
+  S := CreatePersistedSession(Home, '/ws/t11st', 'st1');
+  try
+    S.RecordMessage(MakeTextMessage('m1', mrUser, 't1'), 'test');
+    T11Push(Ids, 'm1');
+    S.RecordMessage(MakeTextMessage('m2', mrAssistant, 't2'), 'test');
+    T11Push(Ids, 'm2');
+    S.RecordMessage(MakeTextMessage('m3', mrUser, 't3'), 'test');
+    T11Push(Ids, 'm3');
+    S.Compact(2);
+    T11KeepLast(Ids, 2);
+    S.AppendEvent(MakeSessionStateEvent(S.NextId('ev'), '2026-07-31T13:00:00Z',
+      'test', '{"state":"Active"}'));
+    S.BindWorktree('wt-9');
+    S.UnbindWorktree;
+    CheckTrue(S.Life = slSuspended, 'live suspended after unbind');
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  Loaded := LoadSession(Home, WKey, 'st1');
+  try
+    T11CheckWindow(Loaded, Ids, 'reload');
+    CheckTrue(Loaded.Life = slSuspended, 'fold derives suspended from last unbind');
+    CheckEqual('', Loaded.BoundWorktreeId, 'unbind cleared binding');
+    CheckEqual(Int64(3), Int64(Loaded.LoadStats.MessagePayloadParses), 'appends parsed');
+    CheckEqual(Int64(1), Int64(Loaded.LoadStats.MarkersFolded), 'one marker');
+    CheckEqual(Int64(1), Int64(Loaded.LoadStats.EventFileReads), 'one full read');
+    CheckEqual(Int64(7), Int64(Loaded.LoadStats.EventLinesParsed),
+      '3 append + marker + state + bind + unbind');
+  finally
+    Loaded.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ 增量续折（T-12 打开原语）：已装载会话在第二写者追尾后重读，只解析新行 +
+  续折本批（payload 解析次数按增量增长，不重放历史）。 }
+procedure TestT11FoldIncrementalExtend;
+var
+  Home, WKey: string;
+  A, B: TSession;
+  Ids: TStringArray;
+  Appended: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t11ext-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t11ext');
+  Ids := nil;
+  A := CreatePersistedSession(Home, '/ws/t11ext', 'ext1');
+  try
+    A.RecordMessage(MakeTextMessage('m1', mrUser, 't1'), 'test');
+    A.RecordMessage(MakeTextMessage('m2', mrAssistant, 't2'), 'test');
+    A.RecordMessage(MakeTextMessage('m3', mrUser, 't3'), 'test');
+    A.SaveMeta;
+    B := LoadSession(Home, WKey, 'ext1');
+    try
+      CheckEqual(Int64(3), Int64(B.MessageCount), 'initial load 3');
+      CheckEqual(Int64(1), Int64(B.LoadStats.EventFileReads), 'load reads once');
+      { 第二写者追尾（同目录另一会话/进程语义） }
+      A.RecordMessage(MakeTextMessage('m4', mrAssistant, 't4'), 'test');
+      A.RecordMessage(MakeTextMessage('m5', mrUser, 't5'), 'test');
+      Appended := B.LoadEventsFromDisk;
+      CheckEqual(Int64(2), Int64(Appended), 'only tail lines parsed');
+      B.RebuildMessagesFromEvents;
+      T11Push(Ids, 'm1');
+      T11Push(Ids, 'm2');
+      T11Push(Ids, 'm3');
+      T11Push(Ids, 'm4');
+      T11Push(Ids, 'm5');
+      T11CheckWindow(B, Ids, 'extend');
+      CheckEqual(Int64(5), Int64(B.LoadStats.MessagePayloadParses),
+        'payload parses = 3 + 2 (no history replay)');
+      CheckEqual(Int64(5), Int64(B.LoadStats.FoldedMessages),
+        'track count after extend');
+      CheckEqual(Int64(5), Int64(B.LoadStats.EventLinesParsed),
+        'cumulative lines parsed');
+      CheckEqual(Int64(2), Int64(B.LoadStats.EventFileReads),
+        'two full reads in lifetime (T-12 cuts the second to a tail read)');
+    finally
+      B.Free;
+    end;
+  finally
+    A.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ 续折保真回退（T-11 折叠边界）：历史 2260 条 > 消息窗(2000)+滞后(256)，装载即
+  裁掉前 260 条前缀；此后本批若带 keep-前缀回滚 marker，增量续折要重放的是含已裁
+  前缀的全史前缀——轨内无法表达，故回退「重读全文 + 全量折叠」，使续折解与装载
+  解同解（= 旧磁盘重读径语义）。 }
+procedure TestT11FoldExtendRollbackAfterCapTrim;
+const
+  T11Hist = 2260;
+var
+  Home, WKey, EvPath, Lines, Id: string;
+  Seeded, A, B: TSession;
+  Ids: TStringArray;
+  I, Appended: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t11rbcap-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t11rbcap');
+  Ids := nil;
+  Seeded := CreatePersistedSession(Home, '/ws/t11rbcap', 'rbcap1');
+  EvPath := PathJoin2(Seeded.PersistDir, 'events.jsonl');
+  Seeded.Free;
+  { 建档面走编解码真源（不与 WAL 装配器第二套行文） }
+  Lines := '';
+  for I := 1 to T11Hist do
+  begin
+    Id := 'm' + IntToStr(I);
+    Lines := Lines + EventToJSON(MakeMessageAppendedEvent('e' + IntToStr(I),
+      '2026-07-31T12:00:00Z', 'seed',
+      MakeTextMessage(Id, mrUser, T11TextOf(Id)))) + #10;
+  end;
+  WriteFileText(EvPath, Lines);
+  A := LoadSession(Home, WKey, 'rbcap1');
+  try
+    CheckEqual(Int64(2000), Int64(A.MessageCount), 'load already trims to cap');
+    CheckEqual(Int64(T11Hist), Int64(A.LoadStats.FoldedMessages),
+      'pre-cap track = full history');
+    B := LoadSession(Home, WKey, 'rbcap1');
+    try
+      CheckEqual(Int64(1), Int64(B.LoadStats.EventFileReads), 'first load reads once');
+      { 第二写者追尾：2 条追加 + 1 条回滚 marker }
+      A.RecordMessage(MakeTextMessage('m2261', mrAssistant, T11TextOf('m2261')), 'test');
+      A.RecordMessage(MakeTextMessage('m2262', mrUser, T11TextOf('m2262')), 'test');
+      A.DropRolledBack(1, 'ck1', 'rb-after-cap', False, False);
+      A.FlushPersist;
+      Appended := B.LoadEventsFromDisk;
+      CheckEqual(Int64(3), Int64(Appended), 'batch = 2 append + 1 marker');
+      B.RebuildMessagesFromEvents;
+      { 期望窗独立计算：全史 2262 → 回滚丢尾 1 → 前 2261 条 → 窗上限裁尾
+        （2261 > 2256 → 恰留 2000 条 = m262..m2261） }
+      for I := 262 to 2261 do
+        T11Push(Ids, 'm' + IntToStr(I));
+      T11CheckWindow(B, Ids, 'fallback');
+      CheckEqual(Int64(3), Int64(B.LoadStats.EventFileReads),
+        'initial load + batch read + fallback full re-read');
+      CheckEqual(Int64(2262), Int64(B.LoadStats.MessagePayloadParses),
+        'full fold parses each append exactly once');
+      CheckEqual(Int64(2261), Int64(B.LoadStats.FoldedMessages),
+        'track = history - dropped');
+      CheckEqual(Int64(1), Int64(B.LoadStats.MarkersFolded), 'one marker folded');
+      CheckEqual(Int64(4526), Int64(B.LoadStats.EventLinesParsed),
+        'batch lines + full re-parse (counters expose the fallback)');
+      CheckEqual(Int64(2263), Int64(B.SnapshotOf('fb').EventCount),
+        'WAL total independent of fold route');
+    finally
+      B.Free;
+    end;
+  finally
+    A.Free;
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ 合法信封 + 坏 message payload（未登记角色）→ fail-closed 且点名物理行号
+  （折叠侧错误面；旧「%」非对象 payload 由 TestW7PayloadCorruptHasLineNo 覆盖）。 }
+procedure TestT11FoldValidEnvelopeBadMsgLineNo;
+var
+  Home, WKey, Dir, EvPath: string;
+  S: TSession;
+  Raised: Boolean;
+  LineNo: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t11badm-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t11badm');
+  S := CreatePersistedSession(Home, '/ws/t11badm', 'badm1');
+  Dir := S.PersistDir;
+  S.Free;
+  EvPath := PathJoin2(Dir, 'events.jsonl');
+  WriteFileText(EvPath,
+    '{"id":"e1","ts":"2026-07-31T12:00:00Z","source":"test","kind":"session_state","payload":{"state":"Active"}}' + #10 +
+    '{"id":"e2","ts":"2026-07-31T12:00:01Z","source":"test","kind":"message_appended","payload":{"id":"m1","role":"user","budget":{"tokens_used":0,"tokens_limit":0,"tools_used":0,"tools_limit":0},"parts":[{"kind":"text","text":"ok"}]}}' + #10 +
+    '{"id":"e3","ts":"2026-07-31T12:00:02Z","source":"test","kind":"message_appended","payload":{"id":"m2","role":"wizard","parts":[{"kind":"text","text":"bad"}]}}' + #10);
+  Raised := False;
+  LineNo := 0;
+  try
+    LoadSession(Home, WKey, 'badm1').Free;
+  except
+    on E: ESessionCorrupt do
+    begin
+      Raised := True;
+      LineNo := E.LineNo;
+      CheckTrue(Pos('payload', E.Message) > 0, 'message names payload');
+    end;
+  end;
+  CheckTrue(Raised, 'bad message payload fails closed');
+  CheckEqual(Int64(3), Int64(LineNo), 'line 3 named by fold');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+
 begin
   Randomize;
   GHome := '';
   T := TTestSuite.Create('code888.session');
+  T.Test('T-11 fold live vs reload equivalence', @TestT11FoldEquivalenceLiveVsReload);
+  T.Test('T-11 fold window beyond msg cap', @TestT11FoldWindowBeyondMsgCap);
+  T.Test('T-11 fold stats shape + bind derivation', @TestT11FoldStatsShapeAndBind);
+  T.Test('T-11 fold incremental extend', @TestT11FoldIncrementalExtend);
+  T.Test('T-11 fold extend fidelity rollback after cap trim',
+    @TestT11FoldExtendRollbackAfterCapTrim);
+  T.Test('T-11 fold valid envelope bad msg line no', @TestT11FoldValidEnvelopeBadMsgLineNo);
   T.Test('FUNC create append order', @TestCreateAndAppend);
   T.Test('FUNC fork to branch point (M12 §4.2 knife-18)', @TestForkSession);
   T.Test('FUNC event cursor find (R3 L1a)', @TestEventCursorFind);
