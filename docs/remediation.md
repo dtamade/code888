@@ -9424,8 +9424,9 @@ git status --short && git worktree list
 - `TSyntaxDoc` 内部行存、`TInputEditor.RenderContent` 行级增量、`RECENT_MAX/PumpTail` 沿用 D 章口径本轮不重断言（T1/T2 落码复核定分支）。`WriteAtomic` fsync/rename **已复核并出量**（T1 ③ 段：形态 = 建临时件 + 写满 + 文件 fsync + rename + 目录 fsync；243KB 盘上 p50 8.1ms / tmpfs p50 0.31ms），从本清单移出。
 - 真实 buffer owner（identity 分配/行表/视口/tick/线程化）→ 落 `session.filepane` 装配（R20）；`session.paste` 拒绝/pending 与 `Notify` 调用方接线 → 粘贴路由单点 `TuiSession.PasteTerminalText` + `NotifyInsert/NotifyDelete` 接线（R22–R27）；yaml 错位意图归属 → 书面裁决行 `editor.highlight.pas:138-141`（R16）；首饰双写互斥性 → 判非双画（`TScrollbackViewportFacade.Build` 单调用点 `model.pas:310` + `render.pas` `FlowFor` 块行流按块惰性单次缓存），并入 A6 口径。以上 R31 复核：源码在位 + 全量绿。
 - 对照仓行号为 2026-10-16 只读快照（grok/codex/opencode main 演进后漂移，语义以本章 + `reference-codebases.md` 为准）。
+- 完整 App 全链路端到端六场景（live 输入注入）与 grok-build 对端数仍 `[未验证]`（R40 收尾复核保留，2026-10-19）：六场景 yaml 为断言式无输入序列，live 时序面归 `smoke_tui.py`；两侧同条件 harness 未落、未达 5 轮不列数字（`docs/tui/PERFORMANCE.md` §4.4 E-T5 g6 回写段）。
 
-本章为 E-EDITOR2 最终版本；Plan 已执行完毕（R31，见 §E2-6 回写块与覆盖矩阵），无其他已知遗漏或冲突。
+本章为 E-EDITOR2 最终版本；Plan 已执行完毕（R31，见 §E2-6 回写块与覆盖矩阵）；R40 收尾复核后除上列保留项外无其他已知遗漏或冲突。
 # Session索引与导出分享面硬化整改 Plan（Y-series · 2026-10-14 · 现行单源追加章）
 
 > 关系声明（一事一主源）：本章是当前目标 `Session索引与导出分享面硬化：真分页+FTS单源+健康快照+export/share口径` 的实施主源。前任 S-series 章（`# session索引真分页/mmap与FTS分词接线整改 Plan`，2026-10-13）保持不动：S-T1..S-T7 的 cursor 形状/审计结论/整形函数名为已落盘事实，本章只收敛其后残留 Y-G1..Y-G12，不复写 S 章冻结语义。`docs/session/CONTRACT.md §6.2.1/§6.3.3-§6.3.6/§6.6.2/§6.6.4`、`docs/session/tests/focused-gate.md`、`docs/nextpas-core-bridge.md §6.10 GQ1`、`docs/plans/ROADMAP.md` 为约束与验收来源。

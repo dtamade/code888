@@ -12003,7 +12003,7 @@
   - `src/code888.tui.syntax.pas`（+358/−1）：`TTuiTokenKind` +`tkAdded`/`tkRemoved`（九值词表）；`TLangId` +`lgMarkdown`；`LangName` 补 `'markdown'`（`session.export` 经 `DetectLanguageByTool` 的导出围栏回认同步）；`DetectFenceLanguage` `'patch'`→lgDiff、`'markdown'/'md'`→lgMarkdown；`DetectLanguageByTool` read/write/edit 臂补 `.md/.markdown/.diff/.patch`；首屏 `TokenizeDiffLine`/`TokenizeMdLine` + `TokenizeLine` 两臂派发。
   - `src/code888.tui.editor.highlight.pas`（+19/−3）：`EditorHighlighterFor` 两臂（lgDiff→`TUnifiedDiffHighlighter`、lgMarkdown→`TMarkdownHighlighter`）；头注现货清单与裁决行注释同步。
   - `src/code888.tui.render.pas`（+29/−8）：九值映射补 `tkAdded/tkRemoved` + **坐标换算修正**（core `TToken.Start` 全族 1-based → app `ByteFrom` 0-based，`Start - 1` 单点在 `TuiEditorLineTokens`）。
-  - `src/code888.tui.theme.pas`（+20）：五主题 `SyntaxPalette[tkAdded]=Ok`/`[tkRemoved]=Err` + `ThemeValidateHard` 两腿（vs-Bg 可读性；不加 added↔removed 互区分门，实测理据落注释）。
+  - `src/code888.tui.theme.pas`（+20）：五主题 `SyntaxPalette[tkAdded]=Ok`/`[tkRemoved]=Err` + `ThemeValidate`（hard 档，函数 `:593`、两腿 `:643-655`）vs-Bg 可读性（不加 added↔removed 互区分门，实测理据落注释）。【R40 订正：原记名 `ThemeValidateHard` 系拼名（源码与全史零命中；源自 c062f96a 提交信息）】
   - `src/code888.tui.editor.filestate.pas`（+7/−4）：升级面在场条件注释同步八语言现货清单。
   - `tests/tui/test_syntax.lpr`（+121）：`TestDiffFirstPaint`/`TestMarkdownFirstPaint` 两注册腿（首屏词表/坐标/边界）。
   - `tests/tui/test_editor.lpr`（+147）：`TestEditorPageDiffTint` 注册腿（页级 tint：doc 面构建 + `+`/`-` 行 fg 稳定）+ `TestRenderEditorTokens` diff/markdown 词表与坐标钉 + 语言矩阵/无面腿。
@@ -12083,3 +12083,26 @@
 - 结论：四条 core 支线清账完毕；R36/R37 提交仍在 `origin/main` 历史中，tag 可随时找回；app 残留分支 `2026-10-16-92154031` 已无（会话锚点空目录为非 git 壳，保留）。
 - 文档同步：无对外接口/配置变更；本行即记录，`CHANGELOG.md` 不滚动。
 - 下一步：等待用户新指令（R38 已收官；他线 G 系列 R839 进行中）。
+
+## R40 收尾：目标 Plan 验收复核（battery 26 步全绿 + 波区锚点审计 + R38 拼名订正；docs-only 轮）
+
+- 时间：battery 2026-10-19 09:44:46–10:45:53（`00-progress.log`）；锚点审计与逐条裁决 10:45–11:10；记录与提交 11:10 起。（本机 CST=UTC+8）
+- 目标：按目标 Plan 的 Acceptance criteria 1–5 与 Verification plan V1–V5 做端到端收尾复核——全部证据现跑现取、零记忆采信；并订正审计发现的 R38 符号拼名。
+- 基线：本波末版 `8728cc17`（R39）；其后 `a468e4b8`/`15fc771d` 为并行 G 系列会话提交（gate 脚本 + docs 面）。其工作树脏件（`scripts/check-modules.sh`、`src/code888.session.{core,pure}.pas` 修改中 + `dep-closure.sh`/`module-allowlist.txt`/`uses-graph.sh` 未跟踪）全程未动、未暂存。
+- 改动（app 仓 docs-only；零源码改动）：
+  - `progress.md`：R38 轮 `theme.pas` 行订正——原记 `ThemeValidateHard` 系拼名（源码与全史 pickaxe 零命中，源自 `c062f96a` 提交信息）；真实两腿在 `ThemeValidate` hard 档（`src/code888.tui.theme.pas:593` 函数内 `:643-655`，`CODE888_TUI_THEME_CONTRAST_MIN` 硬阈）。
+  - `docs/plans/ROADMAP.md`：R38 摘要行同步订正 + 去除一处重复括注（`r38-main-full.log` 两连写）。
+  - `docs/remediation.md`：附录 E2-A 补保留项（完整 App 六场景 live 输入 + grok-build 对端数仍 `[未验证]`，指针 §4.4 E-T5 g6 段）+ 结句同步。
+  - `CHANGELOG.md`：快照滚动（新块 HEAD `15fc771d` 50 条 + fresh-until 2026-10-19；头 4 行与旧块保持）。
+- 验证（battery，`run-battery.sh` 26 步；隔离克隆 `app-8728cc17`（detached `8728cc17`）+ core 导出 `core-694b5135a4/core`；`logs/` 24 个 rc 标记：23×rc=0，唯一 rc=1＝`23-red-run` 故意 RED 腿；步骤 20/21/26 为无 rc 日志段）：
+  - V5 全量/套件：`FULL=1 make test` rc=0——逐套件求和 67 套件 3224/0/6（`01-full-test.log`）；`make test-tui` rc=0——31 套件 1034/0/0（`02`）。
+  - V2 真链度量：`make bench-tui` rc=0——t18b 七门全 PASS（`EDITOR_EDIT_APPLY 0ms` / `EDITOR_UNDO_PUSH 1ms` / `EDITOR_HL_UPGRADE 0ms`，各 ≤16ms 预算；`03`）；`FULL=1 make bench-check` rc=0——FAIL 0（`tui.Editor.edit-apply 161.87µs/op ≤1095`、`highlight-upgrade 92.63µs ≤491`、`undo-push 1070µs ≤5850`；`04`）；w2a 热路径探针 `RESULT: PASS (struct 0 fails / target red 0)`（`12`）；e2t1 编辑性能探针 `RESULT: PASS (0 fails)`（含 ③d ≥243KB 盘上保存；`14`）；`make pty-latency` rc=0——三场景 ×5 轮中位数 53.01/54.84/53.80 ms（`15`）。
+  - V3 语义腿 red→green：克隆内注入单点回退（`render.pas` 坐标换算 `Start - 1` → `Start`，见 `21-red-diff.log`）→ `23-red-run` rc=1 `36 passed, 2 failed`（恰为 R38 坐标腿 `editor page diff tint (R38)` 的 `plus row fg stable across upgrade` 两断言）→ 还原重建 → `25-green-run` rc=0 `38 passed, 0 failed`（`22`–`25`）。
+  - V5 启动链：`make check-tui-pty` ×2 rc=0（56/56 场景；`05`/`07`）；`make check-tui-snapshots` ×2 rc=0（56 逐字节；`06`/`08`）；`make smoke-tui` ×2 rc=0（`SMOKE OK`：round1…round8.12 全列；`09`/`10`）。
+  - V4 静门：`check-modules` rc=0（261 单元 + T7 三臂；`16`）；`check-duplication` rc=0（`17`）；`docs-check` rc=0（`ttest_entries=3231`、链接全过；`18`）；`check-core` PASS（`19`）；`20-static-greps.log`：`syntect|tree-sitter`、编辑单元 `workspace.git`、`code888.tui.engine` 三处 ZERO HITS + 规则 21 单调用点锚在位；结构债实测＝R27 冻结基线（COMPAT=17 / REMOVAL_IN=113 / `tools.pas deprecated 'use`=28），零增长。
+  - 隔离基线：`26-final-status.log` 空＝克隆 `git status --porcelain` 零行（8728cc17 检出零残留）。
+- V1 证据审计（替代腿）：审计子代理基础设施错误（`model_not_found`）不可用 → 机械脚本 `anchor-check3.sh` 对波区 578 行（R20–R39 记录三段非连续区间）逐 token 重解析，尾数：`paths: app-ok=83 core-ok=6 log-only=3 historical=5 bad=30`；`symbols: app-ok=214 core-ok=29 hashes-ok=21 historical=5 bad=21`；`RESULT: path_bad=30 sym_bad=21`。逐条人工裁决：引用哈希全解（波区 21/21；广域复核 24/24，其中 10 个在 core 仓）；30+21 个 bad 全部落位——core 仓顶层路径（`ls-tree 694b5135a4` 实证）/对照仓路径与符号（find 实证）/`core/` 前缀假 miss（导出实证，检查器未剥前缀）/log-only/R34 退役类/core 测试目录名（内容 grep 不可见）/记录内部标记/设计性零命中名/格式变形；唯一真实内容缺陷＝`ThemeValidateHard` 拼名（即上列订正）。明细 `audit-A-progress-substitute.log` + 裁决 `audit-A-progress-substitute.md`（goal scratch 目录）。
+- 结论：Plan Acceptance 1–5 与 V1–V5 观察点全部现跑成立；E-EDITOR2 线（R20–R40）收官，源代码面零遗留；本轮唯一修复＝记录订正自身。
+- 文档同步：本轮即文档轮；`CHANGELOG.md` 已滚动；对外接口/配置零变更。
+- 提交：`docs(changelog)` `915ebe41`（快照滚动）；本记录批 <PENDING_RECORD_COMMIT>（哈希由回填提交补录）。
+- 下一步：等待用户新指令（本波 R20–R40 全收官）。
