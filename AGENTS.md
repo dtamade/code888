@@ -41,6 +41,10 @@
    任何对 `nextpas.core` 的改动/反哺：**先 `git worktree add` 新 worktree** → 在里面完成 + 自测 → 安全合并回 core main（对方工作树干净才可合；有未提交改动先停下来问）→ **最后清理新开的 worktree**。  
    **禁止**直接在 core 的 main 工作树上改动——core 是多人共享仓，main 上摊改动会卡住所有依赖方（本仓 `make test` 直接编译 core 源码）。
 
+8. **变更纪律：跨仓消费时序 · 并行会话写者边界（2026-10-19 起）**  
+   跨仓能力**消费时序**：core 能力**先落 `origin/main`** 并登记进 `scripts/core-required-symbols.txt`（该清单第 2 列 rev 只作 advisory 追溯、**永不参与比较**），app 侧才可消费；开工硬门 `make check-core`（本仓消费的 core 能力缺失即红；口径单源见 `docs/nextpas-core-bridge.md` §2.4）。  
+   **并行会话写者边界**：主树脏时验收以 HEAD 为准，禁把他人未提交改动当基线；只读写者/分支清单 `sh scripts/worktrees.sh`；细则单源见 `docs/design-conventions.md`「并行会话写者边界」。
+
 ## 建议阅读顺序
 
 1. 本文件  

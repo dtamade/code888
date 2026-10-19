@@ -377,7 +377,7 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 
 ---
 
-**本文件是设计基准（公理 + Dn）。** 改决策同步 §7 + CONTRACT；改实现排期只改 **ROAD
+**本文件是设计基准（公理 + Dn）。** 改决策同步 §7 + CONTRACT；改实现排期只改 **ROADMAP**。
 
 ## 10. 验证分级与重型任务纪律（2026-10-08 起）
 
@@ -389,4 +389,17 @@ Attached | TrustChanged | RootChanged | WorktreeProgress | WorktreeReady | Workt
 - **L3 全量 `bench-check`（仅三处跑）**：热路径/`bench_*`/阈值改动、合 main 后（合后树是未验证过的新组合，且对方可能动了 bench）、任务收尾。其余一律不跑。
 - **证据有效期**：代码未变，既有 `EXIT=0` 证据继续有效；评审/复述要求重跑时，先列“相对上次绿证据的 diff 清单”，清单为空则用已有证据顶回去，不开新跑。comment-only、纯文档改动只跑 `docs-check` + L1。
 - **超时一次给足**：bench 驱动 `timeout 3000`，编译 `timeout 1500`；超时按配给事故记录（非产品失败），禁止静默整轮重跑。
-- **重型任务永远后台 + 心跳**：输出进 `build/logs/`（gitignored，不进仓），轮询代替等待；等待期间只做只读收尾，不叠加新验证。MAP**。
+- **重型任务永远后台 + 心跳**：输出进 `build/logs/`（gitignored，不进仓），轮询代替等待；等待期间只做只读收尾，不叠加新验证。
+
+---
+
+## 11. 并行会话写者边界（2026-10-19 起）
+
+> 起因：外部会话与整改 lane 并行写同一主树（G-05），验收基线被他人未提交改动污染；本节把「谁能写、按什么序写、脏树怎么验收」写死。
+
+- **主树脏时验收以 HEAD 为准**：任何验收结论若基于脏工作树，必须标注「基于 HEAD（工作树含他人并发改动）」；禁止把他人未提交改动当基线。
+- **lane 唯一写者**：同一文件同一时刻只有一个写者；跨 lane 共用文件按 `docs/remediation.md` §G4.0 表定序（写者串行、落盘串行），单模块门测绿后再进下一模块。
+- **冲突解决保留双方有效改动**：不删除、不注释、不雪藏任何一方；无法判断好坏时保留双方并标注「待确认」。
+- **只读协作视图**：`sh scripts/worktrees.sh`（只读；列出 repo/worktree/分支/未提交数；不写任何 worktree、不动任何分支）。
+- **core 侧**：core 反哺按 `AGENTS.md` #7 走独立 worktree（禁止在共享 main 工作树上改）；能力消费时序见 `docs/nextpas-core-bridge.md` §2.4。
+- **单源指向关系**：本小节＝并行写者边界权威；`docs/nextpas-core-bridge.md` §2.4＝能力消费时序权威；`AGENTS.md` 只留一句指针，不复制细节。
