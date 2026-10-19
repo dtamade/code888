@@ -1,0 +1,154 @@
+# code888 消费的 nextpas.core 能力清单（T-01 能力硬门；架构口径见 docs/nextpas-core-bridge.md §2.4）
+#
+# 语义（单源，改这里只改这里）：
+#   - 本文件是「能力存在性」清单：scripts/check-core.sh 第 4 步对解析出的 $NEXTPAS_CORE 逐条核验，
+#     缺任一条 → 门红，并打印「缺什么 + 需要哪个 rev + 怎么修」。**扫描一律限定 `<core>/src`**：
+#       · 单元臂＝`<core>/src/<unit>.pas` 存在性（与编译器同口径）+ 该文件内声明串；
+#       · 符号臂＝先在同一批单元文件里找，残留符号才全树扫 `*.pas`/`*.inc`（`-w` 卡词边界）。
+#     （不用 `git grep`：本机实测 121 串 0.66 s，超卡 200 ms 预算 3×；`grep -F -f` 同树 0.14 s。）
+#   - 第 2 列「期望最小 rev」是 **advisory 注释**：只用于追溯「该能力引入于哪次提交」。
+#     本门**只校验存在性、永不比较 rev**；检出 rev 与 NEXTPAS_CORE.rev 的漂移仍只报 note。
+#   - 第 1 列是**固定串**：`unit nextpas.core.x;`（单元声明，捕获「单元被改名/搬走」）
+#     或符号名（捕获「单元在、能力被删」）。符号条目必须是**纯标识符**（按 `-w` 词边界核验，
+#     防 `TAgentError` 被 `TAgentErrorCode` 前缀误命中——本轮实测改掉的假红）。
+#   - 格式：`固定串<TAB>期望最小 rev<TAB>说明`；`#` 起首为注释；空行忽略。
+#   - 扩展方式：新增 core 消费面（新 facade / 新单元 / 新公开符号）时**在本轮同批**补一行。
+#     只登记本仓真实消费面；写入前先确认它已在缺省检出里存在——若不存在，本门会按设计红，
+#     那正是 G-02 类事故（app 已消费、缺省检出无该能力）要在门禁期而非编译期被拦下来。
+#   - 与 scripts/check-modules.sh 的分工：那边管「谁依赖谁 + 白名单登记」，这边管
+#     「被依赖的能力在缺省检出里是否真的存在」；两门互补，禁互相替代。
+#   - 负向自检：`CORE_REQUIRED_SYMBOLS=<临时清单> make check-core` 必红（见 docs/remediation.md T-01 卡）。
+
+## 1. 架构门面（app 底座唯一来源；AGENTS.md #2）
+unit nextpas.core.base;	-	基础类型/断言/契约
+unit nextpas.core.io;	-	IO facade（IStream / BytesStream）
+unit nextpas.core.io.intf;	-	IO 接口面
+unit nextpas.core.fs;	-	文件系统 facade
+unit nextpas.core.fs.path;	-	路径运算
+unit nextpas.core.fs.dir;	-	目录遍历/创建
+unit nextpas.core.json;	-	JSON facade
+unit nextpas.core.json.value;	-	JSON 值模型
+unit nextpas.core.json.builder;	-	JSON 构建器
+unit nextpas.core.json.types;	-	JSON 类型面
+unit nextpas.core.text;	-	文本 facade
+unit nextpas.core.text.width;	-	显示宽度（TUI 布局依赖）
+unit nextpas.core.text.lineindex;	-	行索引（编辑器依赖）
+unit nextpas.core.text.builder;	-	文本构建
+unit nextpas.core.text.conv;	-	数值/文本转换
+unit nextpas.core.text.compare;	-	比较
+unit nextpas.core.text.format;	-	格式化
+unit nextpas.core.text.grapheme;	-	字素簇
+unit nextpas.core.text.unicode;	-	Unicode 属性
+unit nextpas.core.text.utf8;	-	UTF-8 编解码
+unit nextpas.core.text.wildmatch;	-	通配匹配
+unit nextpas.core.text.strings;	-	字符串工具
+unit nextpas.core.text.view;	-	视图切片
+unit nextpas.core.time;	-	时间 facade
+unit nextpas.core.time.base;	-	时间基座
+unit nextpas.core.time.date;	-	日期
+unit nextpas.core.time.iso8601;	-	ISO8601
+unit nextpas.core.time.offsetdatetime;	-	带位移日期时间
+unit nextpas.core.path;	-	路径 facade
+unit nextpas.core.math;	-	数学 facade
+unit nextpas.core.math.random;	-	随机数
+unit nextpas.core.errors;	-	错误面
+unit nextpas.core.exception;	-	异常基座
+unit nextpas.core.config;	-	配置面
+unit nextpas.core.encoding;	-	编码
+unit nextpas.core.encoding.url;	-	URL 编解码
+unit nextpas.core.regex;	-	正则
+unit nextpas.core.vfs;	-	虚拟文件系统
+unit nextpas.core.bytes.ops;	-	字节工具
+unit nextpas.core.checksum.fnv64;	-	FNV64 校验
+unit nextpas.core.crypto.random;	-	加密随机
+unit nextpas.core.io.pipe;	-	管道
+
+## 2. 测试与基准框架（tests/ · benchmarks/ 全量依赖）
+unit nextpas.core.test;	-	单测框架（tests/** 唯一来源）
+unit nextpas.core.bench;	-	基准框架（benchmarks/** 唯一来源）
+
+## 3. 会话 / 运行 / 平台面
+unit nextpas.core.thread;	-	线程 facade
+unit nextpas.core.thread.intf;	-	线程接口
+unit nextpas.core.thread.cancel;	-	取消传播
+unit nextpas.core.thread.channel;	-	通道
+unit nextpas.core.sync;	-	同步原语
+unit nextpas.core.sync.intf;	-	同步接口
+unit nextpas.core.atomic;	-	原子操作
+unit nextpas.core.os.env;	-	环境变量
+unit nextpas.core.platform.env;	-	平台环境
+unit nextpas.core.platform.console;	-	控制台
+unit nextpas.core.platform.io;	-	平台 IO
+unit nextpas.core.platform.sync;	-	平台同步
+unit nextpas.core.platform.thread;	-	平台线程
+unit nextpas.core.platform.process.spawn;	-	进程 spawn
+unit nextpas.core.process;	-	进程 facade
+unit nextpas.core.process.child;	-	子进程
+unit nextpas.core.process.pty;	-	PTY
+unit nextpas.core.process.sandbox;	-	沙箱
+
+## 4. provider / agent / 网络面
+unit nextpas.core.agent;	-	agent facade
+unit nextpas.core.agent.base;	-	agent 基座（消息/部件/工具类型）
+unit nextpas.core.agent.errors;	-	agent 错误分类
+unit nextpas.core.http;	-	HTTP facade
+unit nextpas.core.http.client;	-	HTTP 客户端
+unit nextpas.core.http.headers;	-	HTTP 头
+unit nextpas.core.http.intf;	-	HTTP 接口
+unit nextpas.core.http.message;	-	HTTP 报文
+unit nextpas.core.net;	-	网络 facade
+unit nextpas.core.net.intf;	-	网络接口
+unit nextpas.core.git;	-	git facade
+
+## 5. TUI 面
+unit nextpas.core.tui.app;	-	TUI 应用骨架
+unit nextpas.core.tui.base;	-	TUI 基座
+unit nextpas.core.tui.borders;	-	边框
+unit nextpas.core.tui.buffer;	-	单元格缓冲
+unit nextpas.core.tui.cell;	-	单元格
+unit nextpas.core.tui.clipboard;	-	剪贴板
+unit nextpas.core.tui.color;	-	颜色
+unit nextpas.core.tui.error;	-	TUI 错误
+unit nextpas.core.tui.event;	-	事件
+unit nextpas.core.tui.modifier;	-	修饰位
+unit nextpas.core.tui.style;	-	样式
+unit nextpas.core.tui.task;	-	TUI 任务
+unit nextpas.core.tui.terminal;	-	终端
+unit nextpas.core.tui.widget.input;	-	输入部件
+unit nextpas.core.tui.widget.input_editor;	-	编辑器部件（TEditorEditSpan 宿主）
+unit nextpas.core.tui.widget.scrollbar;	-	滚动条
+unit nextpas.core.tui.widget.syntax;	-	语法高亮部件
+unit nextpas.core.tui.ansi;	-	ANSI 序列
+
+## 6. 最新消费面（符号级；第 2 列＝该符号在 core 的引入提交，advisory 追溯用）
+##    这些是 app 侧真实调用点，也是跨仓最易漂移的一层（core 改签名/删符号 → app 编译红）。
+TEditorEditSpan	70454bbfcb 2026-10-16	编辑器编辑区间（R37/R38 接线面；本轮实测缺口就是它）
+TokenizeLine	7fdcbc25d2 2026-10-18	语法高亮逐行分词
+TMarkdownHighlighter	7fdcbc25d2 2026-10-18	Markdown 高亮引擎
+TUnifiedDiffHighlighter	7fdcbc25d2 2026-10-18	统一 diff 高亮引擎
+TTokenKind	88656deb66 2026-10-18	分词类别
+MkdirAll	6d8b43d0a4 2026-09-26	递归建目录
+IGitRepositoryExt	6d8b43d0a4 2026-09-26	git 扩展接口
+TCompletionRequest	167d63856e 2026-09-27	补全请求
+TAgentErrorCode	167d63856e 2026-09-27	agent 错误码
+TJsonText	167d63856e 2026-09-27	JSON 文本载体
+TStreamDelta	5a94160f11 2026-09-26	流式增量
+TToolChoiceMode	ffe2233d9c 2026-09-22	工具选择模式
+PathJoin	-	路径拼接（fs facade 调用点）
+WriteFileText	-	文本落盘
+ReadFileText	-	文本读取
+RemoveAll	-	递归删除
+TempDir	-	临时目录
+TMessage	-	agent 消息
+TMessageArray	-	agent 消息数组
+TPart	-	agent 消息部件
+TEvent	-	事件载体
+TTokenUsage	-	token 计数
+TFinishReason	-	结束原因
+TAgentErrorInfo	167d63856e 2026-09-27	中途错误信息载体（agentbridge FError 面消费）
+EAgentError	-	agent 异常
+EAgentCancelled	-	取消异常
+IGitRepository	-	git 接口
+TGitDiff	-	git diff 载体
+MessageText	-	消息文本提取
+ECore	-	core 异常基类

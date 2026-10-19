@@ -38,3 +38,15 @@ probes/worktrees_probe.sh            # 缺省目标＝本仓；也可传 repo-ro
 非法 `--max-wip`/未知 flag rc=2、`--help` rc=0）、截断与 `--all`、真实仓的**只读性**
 （跑前后 `git status --porcelain` 逐字节一致）与耗时（≤2 s），末行 `RESULT: pass=N fail=M`。
 
+## core 检出解析探针（T-01/T-02 收编）
+
+```sh
+probes/core-resolve-probe.sh         # 缺省目标＝本仓；也可传 repo-root
+```
+
+验证 `scripts/core-resolve.sh` 的解析顺序（候选参数 → 显式 `NEXTPAS_CORE` → 专用 main 血缘检出 →
+sibling → 纵深回退）、判据（纯存在性，与 Makefile `$(wildcard)` 同序）、输出契约（stdout 恰一行
+绝对路径且已规范化）与只读性；并在真实仓上断言 **`make -n check-core` 展开的 `$(NEXTPAS_CORE)`
+与解析器输出逐字节相同**（脚本侧与构建侧单一语义）。fixture 用假 app 树逐级加候选检出验证
+「专用检出胜 sibling」与「缺 `src` 不算命中」，末行 `RESULT: pass=N fail=M`。
+

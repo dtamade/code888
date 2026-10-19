@@ -9950,7 +9950,8 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **问题**：`check-core.sh` 只报不拦（`gate=report-only`），缺能力静默通过，导致缺省构建红而门禁全绿。
 - **根因**：门的三分工只覆盖「检出存在性 / rev 记录可解析 / 检出事实打印」，没有「本仓实际消费的 core 符号是否齐备」这一层。
 - **目标形态**：`check-core` 成为能力门——任何被本仓消费的 core 能力缺失即**红**，并打印「缺什么符号 + 需要哪个 rev + 怎么修」。
-- **整改方案**：新增 `scripts/core-required-symbols.txt`（每行 `符号名<TAB>期望最小 rev（**advisory，仅注释**：本清单只校验符号存在性，禁写成 rev 比较条件）<TAB>说明`）；`scripts/check-core.sh` 增第 4 步：对解析出的 `NEXTPAS_CORE` **限定 `$NEXTPAS_CORE/src` 子树**用 `git grep -F`（无 git 元数据时退化为 `grep -rF` 源树扫描）逐条核验符号存在性，缺任一 → `bad()`；同时把 `build/core-head.txt` 增补 `required_symbols_checked=N` 证据行。
+- **整改方案**：新增 `scripts/core-required-symbols.txt`（每行 `符号名<TAB>期望最小 rev（**advisory，仅注释**：本清单只校验符号存在性，禁写成 rev 比较条件）<TAB>说明`）；`scripts/check-core.sh` 增第 4 步：对解析出的 `NEXTPAS_CORE` **限定 `$NEXTPAS_CORE/src` 子树**逐条核验能力存在性（**两臂**：单元臂＝`<unit>.pas` 存在性 + 该文件内声明串；符号臂＝先在同一批单元文件里找、残留符号才全树扫 `*.pas`/`*.inc` 且用 `-w` 卡词边界），缺任一 → `bad()`；同时把 `build/core-head.txt` 增补 `required_symbols_checked=N` 证据行。
+  > **执行期修订（2026-10-19，事实优先）**：卡内原方案写「用 `git grep -F`（实测 0.031 s）」，实测本机 `git grep -o -F -f`（121 串 / 55 MB）= **0.66 s**，超预算 3×；GNU `grep -F -f` 同树 0.14 s，故改为上述两臂（且对「有/无 git 元数据」同一形态，导出树不再另走分支）。实测 gate total **40 ms**、`make check-core` 全程 **0.12 s**（证据 `build/logs/t01-verify-20261019.txt`）。另修清单一条假红：`TAgentError` 只被 `TAgentErrorCode` 前缀命中、本仓零消费 → 换成真实消费的 `TAgentErrorInfo`。
 - **涉及范围**：`scripts/check-core.sh`、`scripts/core-required-symbols.txt`（新）、`docs/nextpas-core-bridge.md` §2.4（口径一句）。
 - **API/架构调整**：无运行时 API 变更；门禁语义由「报告」升级为「能力报告 + 能力硬门」。
 - **实现顺序**：写入符号清单（首批 `TEditorEditSpan` 等本轮实测缺口）→ 实现第 4 步 → 负向验证。

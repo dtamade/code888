@@ -111,12 +111,46 @@ code888 **app 代码**（`src/`、`programs/`、`tests/`、`benchmarks/`）**不
 core 有问题或不满足条件时按 AGENTS.md#7 开 worktree 反哺修复（修好合回 core main），
 core 无问题则本仓代码跟进。
 
-门 `make check-core` 三分工（`scripts/check-core.sh`）：
+门 `make check-core` 四分工（`scripts/check-core.sh`）：
 
 1. 检出存在性/完整性：`<core>/src` + `nextpas.core.base/test/bench.pas` 三 facade，缺即红；
 2. 记录文件 `NEXTPAS_CORE.rev` 三键（`origin/rev/date`）可解析，缺/坏即红（发布取码依赖）；
 3. 检出事实报告：rev / branch / commit date / `src` 脏文件数 + 相对 `origin/main` 领先落后，
    打印并写 `build/core-head.txt` 证据。
+4. **能力硬门（T-01，G-02 的正面修法）**：本仓消费的 core 能力清单
+   `scripts/core-required-symbols.txt`（每行 `固定串<TAB>期望 rev（advisory，只追溯不比较）<TAB>说明`）
+   必须在检出里**逐条存在**，缺任一即红并打印「缺什么 + 需要哪个 rev + 怎么修」。扫描一律
+   **限定 `<core>/src`**，两臂实现：单元臂＝`<unit>.pas` 存在性（与编译器同口径）+ 该文件内
+   声明串；符号臂＝先在同一批单元文件里找，残留符号才全树扫 `*.pas`/`*.inc`（`-w` 卡词边界，
+   防 `TAgentError` 被 `TAgentErrorCode` 前缀误命中）。**预算 ≤200 ms**：为什么不用 `git grep`
+   ——实测 `git grep -o -F -f`（121 串 / 55 MB）**0.66 s**，GNU `grep -F -f` 同树 0.14 s，
+   且「有/无 git 元数据」同一形态（导出树不再另走分支）。实测 gate total 见
+   `build/logs/t01-verify-*.txt`。证据行：`required_symbols_checked/units/symbols/missing/scan`
+   + `capability_gate=pass|fail`（`build/core-head.txt`）。
+
+缺省检出解析（脚本侧单源 `scripts/core-resolve.sh`，与 `Makefile` 的 `NEXTPAS_CORE ?=`
+逐项同序，一致性由 `probes/core-resolve-probe.sh` 断言；T-02 案 B）：显式 `NEXTPAS_CORE` →
+专用 main 血缘检出 `<parent>/nextPas/.worktrees/code888-core-main/core`（把「跟随最新 main
+的口径」与「多人共享树的磁盘现状」解耦）→ sibling `<parent>/nextPas/core` → 纵深回退
+`$HOME/projects/nextPas/core`。**选路只看存在性**（与 Makefile 的 `$(wildcard …)` 同判据，
+避免两条解析链在「血缘不干净」的边界上分叉而静默退回他人共享的脏检出）；检出健康一律由本门
+第 3/4 步裁决（血缘分叉时解析器只往 stderr 报一条 note，绝不改选）。
+
+### 2.4.1 消费时序（T-04 成文）
+
+跨仓能力消费**必须**按下面三步，缺一步即为 G-02 类事故（app 已消费、缺省检出无该能力 →
+缺省构建红而门禁全绿）：
+
+1. **core 侧落 `origin/main`**：能力实现先按 `AGENTS.md` #7 在独立 worktree 完成 + 自测，
+   安全合回 core main（合流前 core main 工作树必须干净）。
+2. **探针登记**：在 `scripts/core-required-symbols.txt` 补一行（第 1 列＝固定串：单元声明
+   `unit nextpas.core.x;` 或公开符号名；第 2 列＝引入该能力的 rev，**advisory 注释，永不参与
+   比较**；第 3 列＝用途说明）。登记的新能力必须已在第 1 步的检出里存在。
+3. **app 侧消费**：至此才允许在 `uses` / 调用点消费该能力；同一轮内 `make check-core` 必绿
+   （能力面板 `capabilities : checked N (units A + symbols B, scan units+symbols), missing 0`）。
+
+禁则：跳过第 1 步直接写 app（缺省构建必红）；只做第 1 步不登记（门禁失去牙）；把第 2 列 rev
+写成比较条件（本门只校验存在性，检出 rev 与记录 rev 的漂移仍只报 note）。
 
 **HEAD 与记录 `rev` 不一致属常态**（记录 = 最近一次全量验证点），只报 note，永不因此红——
 这正是与旧 pin 门的差别（旧门在此处报红）。反例门 `make check-core-negatives` 把语义钉住：
