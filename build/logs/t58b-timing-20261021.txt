@@ -1,0 +1,52 @@
+T-58b per-target 构建闭包 —— 计时与行为证据（2026-10-21 CST）
+机器：Linux 6.12.113+deb13-amd64 x86_64 / nproc 44 / FPC 3.3.1
+说明：共享机 loadavg 8.6–11.5；绝对值仅供同机对照，生成器成本随脏 target 数增长。
+
+[1] 闭包片段生成（81 个产物名 = lpr 80 + examples/hello.pas）
+  sh scripts/dep-closure.sh --all --format make --out /tmp/ev-full.mk
+    rc=0  4268 ms  (4 行头 + 81×CLOSURE + 81×CLOSURE_STAMP)
+  sh scripts/dep-closure.sh --all --format make --prev /tmp/ev-full.mk --out /tmp/ev-reuse.mk
+    rc=0   872 ms  内容与全量逐字节一致（忽略生成头注释）
+  冷启动（删除 build/closures.mk 后 make -n <test_session>）：4661 ms，自动重生成
+
+[2] 增量复用（--prev 指纹 = 每个 target 闭包文件的 相对路径+size+ns-mtime sha256）
+  touch tests/session/test_session.lpr（单 target 闭包）：
+    regen 928 ms；81 个 target 中仅 test_session 的 STAMP 变化
+  touch src/code888.session.pas（共享单元）：
+    regen 3668 ms；54/81 个 target STAMP 变化；输出与全量重生成逐字节一致
+
+[3] 闭包规模（build/closures.mk；全仓源文件 355）
+  test_phase1 245 / code888 244 / test_daemon 234 / test_runner 207 / test_loop 200
+  test_session 19（= 1 lpr + 18 units）/ hello 17（= examples/hello.pas + 16 units）
+
+[4] 受影响 target 重建（touch tests/session/test_session.lpr 后）
+  make <abs>/build/bin/test_session
+    rc=0  3767 ms  fpc 输出 "9264 lines compiled, 2.0 sec"
+    （旧基线：同一事件触发 compile-pas；本 target 编译面相同，但无关 target 不再被拖入）
+
+[5] 无关源文件 → 无关 target 不重建（计时取证）
+  touch src/code888.tools.fetch.pas（不在 test_session 闭包）：
+    make <abs>/build/bin/test_session  rc=0  3755 ms  0 次 fpc 调用（"已是最新"）
+    （3755 ms 全部是片段重生成：该文件在 43 个 target 闭包内，逐 target 重求 uses 闭包）
+  touch src/code888.tui.session.view.plan.pas（不在 test_phase1 闭包；实际在 1 个其他 target 闭包内）：
+    make <abs>/build/bin/test_phase1  rc=0  1650 ms  0 次 fpc 调用（"已是最新"）
+    该次脏片段重生成后与全量 `--all` 输出逐字节一致（CLOSURE_* 行 diff 为空）
+  对照（Plan G-04 基线）：旧 Makefile 任一源文件变化即让首个 test 目标重编——
+    test_phase1 冷基线 48.2 s / 1.07 M 行；本机热缓存下实测 7810 ms / 46,098 行
+
+[6] 常驻开销
+  no-op make <abs>/build/bin/test_session：257 ms（含 include 解析与片段新鲜判定）
+  make -n：263 ms（旧基线 122 ms；+141 ms 为 81 个闭包变量的 include 解析）
+
+[7] 全量门（FULL=1 make test，2026-10-21）
+  rc=0  682 s  67 套件 3260 passed / 0 failed / 6 skipped（6 = test_http DEFERRED 既有）
+  gen-test-count PASS（ttest_entries=3267）；check-modules / check-duplication / docs-check 绿
+  check-core PASS（d22c464f15；capabilities 122 = units 91 + symbols 31，missing 0）
+  日志：build/logs/t58b-full-suite2.log（首轮 t58b-full-suite.log 为 T-23 计时腿单次
+  11 ms 假红；已改为 3 次交替取最好值，10 ms 硬界不变，`test_loop` 连跑 5 次 108/0/0）
+
+[8] 冒烟
+  make hello：rc=0（闭包 17 files；178 lines compiled）
+  FULL=1 make bench-session-open BENCH_SIZES=1k BENCH_CASES=cold：rc=0
+    session.open.cold/1k median 3.267 ms（n=5）；日志 build/logs/bench-session-open-20261020T224235Z.log
+  make worktrees：rc=0（T-61 只读视图）

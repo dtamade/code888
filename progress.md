@@ -12243,3 +12243,25 @@
 - 结论：T-23 完成标准全部达成；三级来源/族映射/持久化/状态栏/JSON 回显/性能六面均有门测与证据。两条语义裁决入 Plan Deviations：D7（`ConfiguredProviderName` 保留 provider 族语义，另立有效模型读面）、D8（跨族续跑：装配族为准，旧族 meta 选择自愈 + 状态条告知；显式值仍 fail-fast）。证据：`build/logs/t23-final-*.log`、`build/logs/t23-bench-check.log`、`build/logs/t23-loop-drift3.log`。
 - 提交：`6586231a`（feat(provider): T-23 模型/强度选择面）；CHANGELOG/ROADMAP 由紧随的 `docs(round)` 滚动。
 - 下一步：L2 剩余 **T-58b**（Makefile per-target 源闭包 + 构建计时）与 **T-21**（context.prompt 系统提示/项目指令/token 预算），随后 T-24。
+
+## R846 T-58b 收口：Makefile per-target 源闭包（148→0 全仓前置；test_session 19 files / 2.0 s）
+
+- 时间：2026-10-21 06:00–07:25（CST，UTC+8）。
+- 目标：完成 T-58b 全部验收——每 target 只依赖其传递 `uses` 闭包；全量仍可由显式目标触发；改动一个源文件只重建受影响 target；计时取证；单模块构建 <10 s；吸收 T-02/`NEXTPAS_CORE` 与 T-16/`bench-session-open` 按序改动。
+- 改动：
+  - `scripts/dep-closure.sh`：`--all` 批量片段生成器（一次 Makefile 解析 + 一次 uses 图提取）+ `--prev` 增量复用（每 target 闭包文件 `路径+size+ns-mtime` sha256；结构输入 Makefile/图生成器/源文件数/目标集合变化即全量）；`{$I}` 展开改批量（全局一次 grep + incmap 回填，支持嵌套最多 4 轮）；`.pas` 程序入口数据驱动登记（`compile-pas.sh <name> <out> <root>.pas`，`examples/hello.pas`）；输出单 awk 生成（去 80× 子进程）；`--prev` 文档。
+  - `Makefile`：148 处 `$(CODE888_SRC_ALL)` → `$(call CLOSURE,<name>)`；`CODE888_SRC_ALL` 仅保留定义/生成器输入/单点回退 5 处；新增 `CLOSURES_MK := build/closures.mk` + `-include` + 重生成规则（`scripts/dep-closure.sh --all --format make --prev`，PID 临时文件 + 原子替换）；`CLOSURE` 回退全仓（片段缺失/失败不静默漏依赖）。
+  - `benchmarks/session/run_bench_open.sh`：两个基准二进制改用同一生成器的 per-target 闭包；生成失败回退全仓。
+  - `tests/tui/test_loop.lpr`：T-23 切换计时腿改 3 次交替取最好值（10 ms 硬界不变；D9）。
+  - 文档：`README.md` / `docs/testing.md` 增量构建与片段生成成本；`docs/remediation.md` T-58b 落地结果 + D9；`progress.md` / `ROADMAP.md` / `CHANGELOG.md` 本轮。
+- 验证：
+  - 闭包生成：全量 **4.27 s** / `--prev` 复用 **0.87 s**（内容逐字节一致）/ 冷启动自动重生成 4.66 s；单 target 脏 0.93 s、共享单元脏 3.67 s（54/81 STAMP 变化，输出与全量一致）。
+  - 规模：`test_session` **19 files**、`code888` 244、`test_phase1` 245、`hello` 17（全仓 355）；81 个产物名（80 lpr + hello.pas）。
+  - 重建：touch `tests/session/test_session.lpr` → `make <abs>/build/bin/test_session` **rc=0 3.77 s**（fpc 2.0 s / 9,264 行）；touch `src/code888.tools.fetch.pas`（不在闭包）→ **0 次 fpc 调用**（3.76 s 全为片段重生成）；touch `src/code888.tui.session.view.plan.pas`（不在 phase1 闭包）→ phase1 **0 次 fpc 调用**（1.65 s 片段重生成，输出与全量逐字节一致）；no-op make 257 ms。
+  - 全量：`FULL=1 make test` **rc=0 682 s —— 67 套件 3260 passed / 0 failed / 6 skipped**（6 = `test_http` DEFERRED 既有）+ `gen-test-count` PASS（3267）+ `check-modules`/`check-duplication`/`docs-check`/`check-core-negatives` 绿；`check-core` PASS（`d22c464f15`，capabilities 122，missing 0）。
+  - 冒烟：`make hello` rc=0（178 lines compiled）；`FULL=1 make bench-session-open BENCH_SIZES=1k BENCH_CASES=cold` rc=0（cold 3.267 ms，n=5）；`make worktrees` rc=0。
+  - 假红处置：首轮全量在 T-23 切换计时腿单次 11 ms 假红（loadavg≈11）；按 D9 改测量口径后 `test_loop` 连跑 5 次 108/0/0，二轮全量 67 套件全绿。
+  - 证据：`build/logs/t58b-timing-20261021.txt`、`build/logs/t58b-full-suite2.log`（首轮 `t58b-full-suite.log` 保留）。
+- 结论：T-58b 完成标准全部达成；`CODE888_SRC_ALL` 退出逐 target 前置（148→0，仅 5 处生成/回退面）；无关源改动不再触发重编。剩余成本：片段重生成 0.9–4.8 s 随脏 target 数增长（共享单元最坏 43 target），已如实记录；后续若需可加 per-file 结构指纹缓存（不在本卡验收面）。
+- 提交：`feat(build): T-58b Makefile per-target 源闭包` + `docs(round): R846`。
+- 下一步：L2 剩余 **T-14**（首屏/加载交互门禁）、**T-22**（runtime 并行批）、**T-24**（MCP 用户收口）；随后 L3 T-21/T-31/T-34/T-35/T-17。
