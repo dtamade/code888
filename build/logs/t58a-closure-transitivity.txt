@@ -1,0 +1,29 @@
+# T-58a 证据：传递性（删一条依赖 → 闭包按子树收缩；非「列全仓文件」）
+# date: 2026-10-19 12:10 CST   repo HEAD: 3d064bc6
+# 试验（scratch 树，不动工作区）：cp -a src programs <scratch>/trans-repo/；
+#   删除 <scratch>/trans-repo/src/code888.cli.pas 中 interface uses 的 "  code888.tui.facade," 一行
+$ sh <repo>/scripts/uses-graph.sh deps <scratch>/trans-repo/src/code888.cli.pas <scratch>/trans-repo | grep -c tui.facade
+0（边已消失）
+
+$ sh scripts/dep-closure.sh <scratch>/trans-repo/programs/code888.lpr
+[rc=0]  末行=# closure: 136 files（基线 242）
+
+# 集合比较（LC_ALL=C comm）
+trans_src=135  final_src=241
+dropped=106  added=0
+
+# 独立预测：对图上 code888.cli→code888.tui.facade 做可达性剪边分析
+predicted_delta=241−135 = 106
+
+# 收缩集合全部落在被剪边的可达子树内（105 个 code888.tui.* + code888.promptlib）
+[样例]
+code888.promptlib
+code888.tui.app
+code888.tui.app.status
+code888.tui.app.view
+code888.tui.blockrender
+code888.tui.clipimage
+code888.tui.cliptext
+code888.tui.complete
+非 tui.* 的收缩项：
+code888.promptlib

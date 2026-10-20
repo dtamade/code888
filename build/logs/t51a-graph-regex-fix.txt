@@ -1,0 +1,88 @@
+# T-51a 证据：uses 图取词修正（数字/下划线截断 + 尾点归并）——唯一提取源 scripts/uses-graph.sh
+# date: 2026-10-19 12:10 CST   repo HEAD: 3d064bc6
+# 背景：旧取词 code888\.[a-z.]+ 丢数字（code888.tools.k8→code888.tools，造出假边）；
+#       旧取词 nextpas\.core\.[a-z0-9.]+ 丢下划线（…widget.input_editor→…widget.input）；
+#       限定引用残留尾点（nextpas.core.base.TFoo → "nextpas.core.base."）造成同义边分裂。
+# 修正：两类字符类补 0-9/_；所有依赖先剥尾点再归一。
+
+## 1) 边集规模变化
+修正前（旧取词）：2621 条边
+数字/下划线修正后：2620 条边
+尾点归并后（现行）：2582 条边
+
+## 2) 数字/下划线修正 diff（旧 → 修正；16 条改名 + 1 条假边去除）
+$ diff <old> <fixed>
+< code888.cli.support	code888.tools
+> code888.cli.support	code888.tools.k8
+< code888.tools.k8	code888.tools
+< code888.tui.editor.filestate	nextpas.core.tui.widget.input
+> code888.tui.editor.filestate	nextpas.core.tui.widget.input_editor
+< code888.tui.editor.highlight	nextpas.core.tui.widget.input
+> code888.tui.editor.highlight	nextpas.core.tui.widget.input_editor
+< code888.tui.filepane	nextpas.core.tui.widget.file
+> code888.tui.filepane	nextpas.core.tui.widget.file_tree
+< code888.tui.session	nextpas.core.tui.image
+> code888.tui.session	nextpas.core.tui.image_cap
+< code888.tui.session	nextpas.core.tui.widget.input
+> code888.tui.session	nextpas.core.tui.widget.input_editor
+< code888.tui.session.completion	nextpas.core.tui.widget.input
+> code888.tui.session.completion	nextpas.core.tui.widget.input_editor
+< code888.tui.session.composer	nextpas.core.tui.widget.input
+> code888.tui.session.composer	nextpas.core.tui.widget.input_editor
+< code888.tui.session.filepane	nextpas.core.tui.widget.file
+> code888.tui.session.filepane	nextpas.core.tui.widget.file_tree
+< code888.tui.session.frame	nextpas.core.tui.widget.input
+> code888.tui.session.frame	nextpas.core.tui.widget.input_editor
+< code888.tui.session.input	nextpas.core.tui.widget.input
+> code888.tui.session.input	nextpas.core.tui.widget.input_editor
+< code888.tui.session.keyroute	nextpas.core.tui.widget.input
+> code888.tui.session.keyroute	nextpas.core.tui.widget.input_editor
+< code888.tui.session.paste	nextpas.core.tui.widget.input
+> code888.tui.session.paste	nextpas.core.tui.widget.input_editor
+< code888.tui.session.pickerctl	nextpas.core.tui.widget.input
+> code888.tui.session.pickerctl	nextpas.core.tui.widget.input_editor
+< code888.tui.session.view.panel	nextpas.core.tui.widget.file
+> code888.tui.session.view.panel	nextpas.core.tui.widget.file_tree
+
+## 3) 尾点归并 diff（修正 → 现行；38 条尾点边全部并入既有真名行，无新增缺号）
+$ diff <fixed> <final> | grep -c "^<"  ； grep -c "\.$" <final>
+尾点行(旧)=38  尾点行(现行)=0
+
+## 4) 修正后完整性抽检
+$ awk -F"	" "\$2 ~ /^code888\./ {print \$2}" edges-final.txt | sort -u  → 每个 code888.* 依赖都映射到 src/<dep>.pas
+OK: all 241 distinct code888.* deps map to src/*.pas
+
+$ 尾点类（24 个 distinct 形如 nextpas.core.X.）逐一验证去尾点后 core 文件存在
+（首轮分类：24/24 全部有真实 core 单元文件；见 2026-10-19 运行输出 ARTIFACT(real base)）
+
+## 5) 仍存在的限定引用后缀 token（7 个；列为已知口径，未做 core 树驱动的再归并）
+$ 证据行（file:line，示例）：
+159:    nextpas.core.agent.base.aecAuthentication:
+161:    nextpas.core.agent.base.aecRateLimited:
+401:      nextpas.core.tui.widget.syntax.tkNormal:
+403:      nextpas.core.tui.widget.syntax.tkKeyword:
+（token 形态＝实单元 + 枚举常量后缀：agent.base.aecAuthentication / widget.syntax.tkNormal；
+ 实际依赖单元分别是 nextpas.core.agent.base / nextpas.core.tui.widget.syntax，二者另有真名行在册。
+ 该类 token 不影响闭包（闭包只收 src/*.pas）与门判定（core_denied 前缀口径一致）。）
+
+## 6) 决定性
+$ sh scripts/uses-graph.sh edges . > a; sh scripts/uses-graph.sh edges . > b; cmp -s a b && echo DETERMINISTIC
+DETERMINISTIC（两次运行逐字节相同；已在 2026-10-19 运行验证）
+
+## 7) 消费方判定无回归（门除白名单相位外逐行同判）
+$ diff <修正前门输出> <修正后门输出（白名单再生成前）>  → 仅 ALLOWLIST-UNREGISTERED 新增 14 行
+16a17,30
+> ALLOWLIST-UNREGISTERED: code888.tui.editor.filestate -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.editor.highlight -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.filepane -> nextpas.core.tui.widget.file_tree
+> ALLOWLIST-UNREGISTERED: code888.tui.session -> nextpas.core.tui.image_cap
+> ALLOWLIST-UNREGISTERED: code888.tui.session -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.session.completion -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.session.composer -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.session.filepane -> nextpas.core.tui.widget.file_tree
+> ALLOWLIST-UNREGISTERED: code888.tui.session.frame -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.session.input -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.session.keyroute -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.session.paste -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.session.pickerctl -> nextpas.core.tui.widget.input_editor
+> ALLOWLIST-UNREGISTERED: code888.tui.session.view.panel -> nextpas.core.tui.widget.file_tree

@@ -1,0 +1,29 @@
+# T-51a 证据补跑（2026-10-20 17:27 CST）；allowlist body 重生成（T-11/T-13 新增 7 边）
+# HEAD=d5c2733b（工作树含本批 scripts/ 改动）
+
+## 1) body == edges（逐行相等）
+IDENTICAL (2590 rows)
+
+## 2) 快通路（allowlist-only）
+check-modules: allowlist v2 [report-only] PASS — edges=2590 registered=2590 unregistered=0 expired=0
+rc=0 wall_ms=272
+
+## 3) 全量门
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: allowlist v2 [report-only] PASS — edges=2590 registered=2590 unregistered=0 expired=0
+check-modules: PASS (all rules + allowlist v2)
+full rc=0 wall_ms=7860
+
+## 4) 负向（剔除 2 条登记项的白名单副本）
+ALLOWLIST-UNREGISTERED: code888.protocol.codec -> nextpas.core.text.escape
+ALLOWLIST-UNREGISTERED: code888.session.pure -> nextpas.core.text.scan
+check-modules: allowlist v2 [report-only] FAIL — edges=2590 registered=2588 unregistered=2 expired=0
+report-only rc=0（report-only 设计不置 rc）
+ALLOWLIST-UNREGISTERED: code888.session.pure -> nextpas.core.text.scan
+check-modules: allowlist v2 [enforce] FAIL — edges=2590 registered=2588 unregistered=2 expired=0
+ALLOWLIST-ENFORCE: 未登记 2 条 / 过期 0 条 → 红（MODULES_ALLOWLIST_ENFORCE=1）
+enforce rc=1（期望 1）
+
+## 5) 好白名单 enforce（对照绿）
+check-modules: allowlist v2 [enforce] PASS — edges=2590 registered=2590 unregistered=0 expired=0
+enforce-good rc=0

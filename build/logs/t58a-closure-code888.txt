@@ -1,0 +1,34 @@
+# T-58a 证据：dep-closure.sh code888（per-target 传递闭包；同一 uses 图）
+# date: 2026-10-19 12:10 CST   repo HEAD: 3d064bc6
+# 接口（权威）：sh scripts/dep-closure.sh [target] [--out <path>] [--format plain|make]；target 缺省 code888
+#   输出 plain＝repo 相对路径一行一个（LC_ALL=C 排序），末行 '# closure: N files'；--format make＝空格分隔单行（T-58b 换 Makefile:37 用）
+#   根推导（数据驱动，无硬编码 lpr 清单）：扫描 Makefile 得「产物名→lpr」映射（$(BIN_DIR)/code888 → $(PROG_DIR)/code888.lpr）
+#   与「目标→先决条件」规则表（聚合目标递归展开）；显式 .lpr 路径模式则取最近含 src/ 的祖先为仓库根。
+
+$ sh scripts/dep-closure.sh code888
+[rc=0] [wall=0.60s]
+$ wc -l < out ; tail -1 out ; head -1 out
+files=242  末行=# closure: 242 files
+根 lpr=programs/code888.lpr
+src 单元数=241  非 src 文件=2（含末行注释）
+
+[前 5 行]
+programs/code888.lpr
+src/code888.cli.analyze.pas
+src/code888.cli.base.pas
+src/code888.cli.format.pas
+src/code888.cli.parse.pas
+[末 3 行]
+src/code888.workspace.worktree.store.pas
+src/code888.workspace.worktree.util.pas
+# closure: 242 files
+
+$ sh scripts/dep-closure.sh code888 --format make | head -c 200
+programs/code888.lpr src/code888.cli.analyze.pas src/code888.cli.base.pas src/code888.cli.format.pas src/code888.cli.parse.pas src/code888.cli.pas src/code888.cli.serverops.pas src/code888.cli.session …
+
+# 补：闭包含 T-51a 图修正新增的 code888.tools.k8（旧取词会漏）
+110:src/code888.tools.k8.pas
+
+# 补：无参缺省 = code888（逐字节一致）
+$ sh scripts/dep-closure.sh > noarg.txt ; sh scripts/dep-closure.sh code888 > named.txt ; cmp -s
+IDENTICAL（默认 target=code888）

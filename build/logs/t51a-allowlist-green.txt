@@ -1,0 +1,42 @@
+# T-51a 证据：module allow-list gate v2 — 现状绿灯 + 相位时长（report-only 阶段）
+# date: 2026-10-19 12:10 CST   repo HEAD: 3d064bc6
+# 口径：白名单机器源＝scripts/module-allowlist.txt；比对图＝scripts/uses-graph.sh edges（唯一提取源）
+
+## 1) 全量门（全部规则 + allowlist v2；收尾复跑）
+$ TMPDIR=<scratch> sh scripts/check-modules.sh
+[rc=0] [wall=8.20s]
+[tail]
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: allowlist v2 [report-only] PASS — edges=2582 registered=2582 unregistered=0 expired=0
+check-modules: PASS (all rules + allowlist v2)
+
+## 2) 快通路（只跑 T-51a 相位：图 + 白名单比对；≤5 s 预算 + T-51b 硬门入口）
+$ TMPDIR=<scratch> MODULES_ALLOWLIST_ONLY=1 sh scripts/check-modules.sh
+[rc=0] [wall=0.28s]
+check-modules: allowlist v2 [report-only] PASS — edges=2582 registered=2582 unregistered=0 expired=0
+
+## 3) 白名单 ↔ 图 集合相等（非空转 / 非过宽）
+$ sed -n "$(body)…" scripts/module-allowlist.txt | awk -F"	" "{print \$1\"	\"\$2}" > check.body.pairs
+$ sh scripts/uses-graph.sh edges . > check.edges.txt ; cmp -s check.body.pairs check.edges.txt
+BODY == EDGES：逐行相等（2582 行；每个登记项命中一条实测边，且每条实测边都有登记项）
+表体行数=2582  图边数=2582
+空前缀通配行=0（0＝无通配；段边界匹配防前缀误配）
+表体 LC_ALL=C 排序：OK
+到期列非 '-' 行数=0（0＝无到期行；expired=0 见汇总行）
+
+## 4) T-11 指定边在册（code888.session.pure：json / json.value / text.utf8）
+$ sh scripts/uses-graph.sh edges . | grep "^code888.session.pure"
+code888.session.pure	code888.protocol.codec
+code888.session.pure	code888.protocol.types
+code888.session.pure	code888.session.phase
+code888.session.pure	nextpas.core.base
+code888.session.pure	nextpas.core.json
+code888.session.pure	nextpas.core.json.value
+code888.session.pure	nextpas.core.text.utf8
+$ grep -n "nextpas.core.json\|nextpas.core.text.utf8" src/code888.session.pure.pas
+19:  nextpas.core.json,
+20:  nextpas.core.json.value,
+21:  nextpas.core.text.utf8,

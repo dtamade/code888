@@ -1,0 +1,22 @@
+# T-58a 证据：闭包 ⊇ 实际编译（fpc -vt/-b 实测打开文件集）
+# date: 2026-10-19 12:10 CST   repo HEAD: 3d064bc6
+# 编译取证（flock 串行，独立 -FU 库目录，不扰 build/lib）：
+#   flock build/.build.lock fpc -MObjFPC -Sh -O1 -gl -Sg -vt -b -FU <scratch>/vt-lib -FE <scratch>/vt-bin \
+#     -Fu <repo>/src -Fu <core>/src -Fi <core>/src -o <scratch>/vt-bin/code888 <repo>/programs/code888.lpr
+#   fpc_rc=0；1070103 lines compiled, 52.9 sec；日志 <scratch>/fpc-vt-run.log（9.0 MB）
+
+# 提取实际打开源文件（仅 '... found' 行；日志另有 33683 行 .pas 提及含搜索失败尝试，不计）
+$ grep -E "^Searching file /home/dtamade/projects/code888/src/[^ ]+\.pas\.\.\. found$" fpc-vt-run.log | sed ... | sort -u
+vt_used_src=241
+$ grep -E "^Searching file /home/dtamade/projects/code888/programs/[^ ]+\.(lpr|pas)\.\.\. found$"
+Searching file /home/dtamade/projects/code888/programs/code888.lpr... found
+{$I} include：code888 仓库内 .inc 打开数=0（nextpas.core.settings.inc 由 core 树解析，core 不入闭包）
+
+# 比对（双向）
+$ comm -23 vtused.names closure.names ; comm -13 vtused.names closure.names
+实际编译但不在闭包 = 0
+闭包含但未编译 = 0
+（0/0 ＝ 闭包与 fpc 实际打开源文件集逐单元相等；⊇ 成立）
+
+# 结论：closure(code888) 与真实编译打开集合一致（241 个 src 单元 + programs/code888.lpr）；
+# 依赖 T-51a 图取词修正：修正前闭包漏 code888.tools.k8（旧取词截断），修正后补上。

@@ -1,0 +1,240 @@
+#!/usr/bin/env sh
+# uses 图唯一来源（T-51a/T-58a 共用；禁在 check-modules.sh / dep-closure.sh 内另写第二套提取）
+#
+# 接口（root 缺省＝本脚本上一级目录＝仓库根；也可传 src 目录本身）：
+#   sh scripts/uses-graph.sh units [root]
+#       每行 `unit<TAB>相对路径`（unit＝src/*.pas 的 basename 去 .pas）
+#   sh scripts/uses-graph.sh edges [root]
+#       每行 `unit<TAB>dep`：单元 → 依赖名（code888.* 经归一落到已存在单元名；
+#       含 nextpas.core.* 与 RTL 单元名）；自引用边已剔除；去重、LC_ALL=C 排序
+#   sh scripts/uses-graph.sh closure <unit...> [root]
+#       传递闭包（仅 code888 单元、含自身、去重、稳定排序）；参数末尾若是
+#       含 src/ 的目录则视为 root
+#   sh scripts/uses-graph.sh deps <file> [root]
+#       单个 .pas/.lpr 的依赖名（同一剥离/正则；T-58a 用 lpr 播种的复用口）
+#
+# 环境：
+#   USES_GRAPH_EDGES=<file>  已提取的边文件复用口（dep-closure.sh all 用它避免每 target 重扫）
+#
+# 提取语义（本脚本＝唯一提取源；check-modules.sh / dep-closure.sh 只消费，不再自带解析）：
+#   1. 注释剥离：{ … } / (* … * … *) / //（行注释剥到行尾）
+#   2. 取词：code888\.[a-z0-9._]+ | nextpas\.core\.[a-z0-9._]+ | \b(Classes|SysUtils|Math|StrUtils|DateUtils|Process)\b
+#      （字符类须含 0-9 与 _：漏 0-9 会把 code888.tools.k8 截成 code888.tools；
+#        漏 _ 会把 nextpas.core.tui.widget.input_editor 截成 …widget.input——两者都会
+#        造出假边并让 dep-closure 漏编译单元，见 T-51a/T-58a 证据日志）
+#   3. 尾点剥离（所有依赖）：限定引用 `nextpas.core.base.TFoo` 取词止于大写，
+#      会残留尾点 `nextpas.core.base.`；剥离后与真实单元名合一（规则/白名单只见真名）
+#   4. code888.* 归一＝canon_code888 同形：去尾点后逐级上剥直到命中 src/<unit>.pas；
+#      无命中回「去尾点原值」（与 check-modules.sh 的 UNKNOWN-DEP 口径一致）
+#   注释剥离为单遍顺序扫描（首个闭合符胜出）；等价性实测：与 check-modules.sh 旧内联
+#   两阶段版全量边集逐行 diff 零差异（旧版删除前，证据 build/logs/t51a-equiv-edges.txt）。
+#   自引用（unit → unit）与 check-modules.sh 主循环同形剔除（closure 仍含自身）。
+# 性能：全仓单次提取约 0.2 s（deps() 两阶段版约 10 s，原因是缓冲区反复 substr）。
+set -u
+
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+
+usage() {
+  cat >&2 <<'EOF'
+用法:
+  sh scripts/uses-graph.sh units [root]
+  sh scripts/uses-graph.sh edges [root]
+  sh scripts/uses-graph.sh closure <unit...> [root]
+  sh scripts/uses-graph.sh deps <file> [root]
+root 缺省＝脚本上一级目录（仓库根），也可传 src 目录本身。
+EOF
+}
+
+default_root() {
+  (cd "$SELF_DIR/.." && pwd)
+}
+
+# 接受 repo root 或 src 目录本身
+resolve_root() {
+  p="$1"
+  if [ -d "$p/src" ]; then printf '%s' "$p"; return 0; fi
+  case "$p" in
+    */src) if [ -d "$p" ]; then printf '%s' "${p%/src}"; return 0; fi ;;
+  esac
+  printf '%s' "$p"
+}
+
+require_root() {
+  [ -d "$1/src" ] || { echo "uses-graph: 无 src 目录: $1/src（root 应为仓库根或 src 本身）" >&2; return 2; }
+}
+
+units_of_root() {
+  root="$1"
+  found=0
+  for f in "$root"/src/*.pas; do
+    [ -e "$f" ] || continue
+    found=1
+    b=${f##*/}
+    b=${b%.pas}
+    printf '%s\tsrc/%s.pas\n' "$b" "$b"
+  done
+  [ "$found" -eq 1 ] || { echo "uses-graph: src 下无 *.pas: $root/src" >&2; return 2; }
+}
+
+# 空格分隔单元名集合（供 awk -v 传参做存在性判定，等价 canon_code888 的 -f 探测）
+unit_list() {
+  for f in "$1"/src/*.pas; do
+    [ -e "$f" ] || continue
+    b=${f##*/}
+    printf '%s ' "${b%.pas}"
+  done
+}
+
+# 注释剥离扫描器；每文件首行打印 `@@unit` 分隔符（单文件调用时由下游 cut 掉）
+scan_files() {
+  awk '
+    FNR == 1 {
+      u = FILENAME; sub(/.*\//, "", u); sub(/\.pas$/, "", u)
+      print "@@" u
+      c = 0
+    }
+    {
+      s = $0
+      while (1) {
+        if (c == 1) { e = index(s, "}");  if (e == 0) { s = ""; break } s = substr(s, e + 1); c = 0; continue }
+        if (c == 2) { e = index(s, "*)"); if (e == 0) { s = ""; break } s = substr(s, e + 2); c = 0; continue }
+        i = index(s, "{"); k = index(s, "(*"); j = index(s, "//"); b = i
+        if (k > 0 && (b == 0 || k < b)) b = k
+        if (j > 0 && (b == 0 || j < b)) b = j
+        if (b == 0) break
+        if (b == j) { s = substr(s, 1, j - 1); break }
+        if (b == k) {
+          e = index(substr(s, k + 2), "*)")
+          if (e == 0) { s = substr(s, 1, k - 1); c = 2; break }
+          s = substr(s, 1, k - 1) substr(s, k + e + 2); continue
+        }
+        e = index(substr(s, i + 1), "}")
+        if (e == 0) { s = substr(s, 1, i - 1); c = 1; break }
+        s = substr(s, 1, i - 1) substr(s, i + e + 1)
+      }
+      print s
+    }
+  ' "$@"
+}
+
+# 与 check-modules.sh deps() 同正则；`^@@…` 是分隔符分支（锚定行首，不干扰依赖词）
+grep_tokens() {
+  grep -oE "^@@[A-Za-z0-9._]+|code888\.[a-z0-9._]+|nextpas\.core\.[a-z0-9._]+|\b(Classes|SysUtils|Math|StrUtils|DateUtils|Process)\b"
+}
+
+tag_unit() {
+  awk '/^@@/ { u = substr($0, 3); next } { if (u == "") next; print u "\t" $0 }'
+}
+
+# canon_code888 同形归一；stdin 支持两种形：`dep` 或 `unit<TAB>dep`
+canon_filter() {
+  units=$(unit_list "$1")
+  awk -v units="$units" '
+    function canon(d,    p, i, orig) {
+      while (d ~ /\.$/) d = substr(d, 1, length(d) - 1)
+      if (d !~ /^code888\./) return d
+      orig = d
+      while (1) {
+        if (d in have) return d
+        p = 0
+        for (i = length(d); i >= 1; i--) if (substr(d, i, 1) == ".") { p = i; break }
+        if (p == 0) return orig
+        d = substr(d, 1, p - 1)
+      }
+    }
+    BEGIN { n = split(units, a, " "); for (i = 1; i <= n; i++) have[a[i]] = 1 }
+    {
+      t = index($0, "\t")
+      if (t == 0) { print canon($0); next }
+      u = substr($0, 1, t - 1)
+      d = canon(substr($0, t + 1))
+      if (u == d) next
+      print u "\t" d
+    }
+  '
+}
+
+edges_of_root() {
+  root="$1"
+  scan_files "$root"/src/*.pas | grep_tokens | tag_unit | canon_filter "$root" | LC_ALL=C sort -u
+}
+
+deps_of_file() {
+  root="$1"; file="$2"
+  scan_files "$file" | grep_tokens | tag_unit | cut -f2 | canon_filter "$root" | LC_ALL=C sort -u
+}
+
+# 传递闭包：优先用 USES_GRAPH_EDGES 复用已提取边文件
+closure_of() {
+  root="$1"; shift
+  seeds=""
+  for a in "$@"; do
+    case "$a" in
+      code888.*) seeds="$seeds $a" ;;
+      *) echo "uses-graph: 非法单元名（须形如 code888.x）: $a" >&2; return 2 ;;
+    esac
+  done
+  if [ -n "${USES_GRAPH_EDGES:-}" ]; then
+    [ -f "$USES_GRAPH_EDGES" ] || { echo "uses-graph: USES_GRAPH_EDGES 文件不存在: $USES_GRAPH_EDGES" >&2; return 2; }
+    edges_file="$USES_GRAPH_EDGES"; own=0
+  else
+    edges_file=$(mktemp "${TMPDIR:-/tmp}/uses-graph.XXXXXX") || { echo "uses-graph: mktemp 失败" >&2; return 2; }
+    own=1
+    edges_of_root "$root" > "$edges_file" || { rm -f "$edges_file"; return 2; }
+  fi
+  awk -v seeds="$seeds" '
+    { if ($0 == "") next; u = $1; adj[u, ++cnt[u]] = $2 }
+    END {
+      m = split(seeds, s, " ")
+      for (i = 1; i <= m; i++) if (s[i] != "") q[++qh] = s[i]
+      while (qi < qh) {
+        u = q[++qi]
+        if (u in seen) continue
+        seen[u] = 1
+        for (j = 1; j <= cnt[u]; j++) {
+          x = adj[u, j]
+          if (x ~ /^code888\./ && !(x in seen)) q[++qh] = x
+        }
+      }
+      for (k in seen) print k
+    }
+  ' "$edges_file" | LC_ALL=C sort
+  rc=$?
+  [ "$own" -eq 1 ] && rm -f "$edges_file"
+  return "$rc"
+}
+
+cmd="${1:-}"
+[ -n "$cmd" ] || { usage; exit 2; }
+shift
+
+case "$cmd" in
+  units)
+    root=$(resolve_root "${1:-$(default_root)}")
+    require_root "$root" || exit 2
+    units_of_root "$root" ;;
+  edges)
+    root=$(resolve_root "${1:-$(default_root)}")
+    require_root "$root" || exit 2
+    edges_of_root "$root" ;;
+  deps)
+    file="${1:-}"
+    [ -n "$file" ] || { usage; exit 2; }
+    [ -f "$file" ] || { echo "uses-graph: 文件不存在: $file" >&2; exit 2; }
+    root=$(resolve_root "${2:-$(default_root)}")
+    require_root "$root" || exit 2
+    deps_of_file "$root" "$file" ;;
+  closure)
+    [ "$#" -ge 1 ] || { usage; exit 2; }
+    root=$(default_root)
+    args=""
+    for a in "$@"; do
+      if [ -d "$a" ] && [ -d "$a/src" ]; then root=$(resolve_root "$a"); else args="$args $a"; fi
+    done
+    set -- $args
+    [ "$#" -ge 1 ] || { echo "uses-graph: closure 需至少一个单元名" >&2; exit 2; }
+    require_root "$root" || exit 2
+    closure_of "$root" "$@" ;;
+  *)
+    usage; exit 2 ;;
+esac

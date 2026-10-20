@@ -25,6 +25,10 @@
 #   7. session 单源收敛（W2）—— index 低层禁直连门面（只许 session.core）；
 #      消息轨写侧仅 runtime + session.core 定义 + checkpoint 内部（server/tui/cli
 #      新增直写即红）；TUI 全局搜索禁直调 index 全量表（经门面 TrySessionFindBrief）
+#   8. allow-list v2（T-51a）—— 逐模块白名单机器源 scripts/module-allowlist.txt
+#      （unit/允许前缀/理由/到期），与同一张 uses 图比对；默认只报不拦，
+#      MODULES_ALLOWLIST_ENFORCE=1 转硬门（T-51b）、MODULES_ALLOWLIST_ONLY=1 只跑本相位。
+#      uses 提取唯一实现＝scripts/uses-graph.sh（T-51a/T-58a 同源，本脚本不自带第二套解析）
 # 结构债计数口径（R27 T7 书面；三项均按「命中行数」计：含注释行、一行算一条；
 # 只减不增，改口径先改本块与下方守卫阈值；命令在仓库根实跑）：
 #   src COMPAT      = grep -rn "COMPAT" src/*.pas | wc -l   （R27 实测：17）
@@ -290,20 +294,11 @@ wstools_denied() {
   return 1
 }
 
-# 提取单元的全部依赖引用（整文件缓冲，剥离 { } / (* *) / // 注释；含实现体全限定名）
-deps() {
-  awk '
-    { buf = buf $0 "\n" }
-    END {
-      while (match(buf, /\{[^}]*\}/)) buf = substr(buf, 1, RSTART-1) substr(buf, RSTART+RLENGTH)
-      while (match(buf, /\(\*(\*|[^*])*\*\)/)) buf = substr(buf, 1, RSTART-1) substr(buf, RSTART+RLENGTH)
-      n = split(buf, lines, "\n")
-      for (i = 1; i <= n; i++) { sub(/\/\/.*$/, "", lines[i]); print lines[i] }
-    }
-  ' "$1" \
-    | grep -oE "code888\.[a-z.]+|nextpas\.core\.[a-z0-9.]+|\b(Classes|SysUtils|Math|StrUtils|DateUtils|Process)\b" \
-    | sort -u
-}
+# uses 提取（唯一实现）＝ scripts/uses-graph.sh（T-51a/T-58a 同源）：
+# 本脚本不再自带第二套解析，只在下方「uses 图」段一次性取图并全程复用。
+# 等价性实测（证据 build/logs/t51a-equiv-edges.txt）：旧内联两阶段版 vs 单遍版，
+# 同口径（补 0-9/_ 与尾点剥离）全仓 261 单元 2582 条边逐行零差异
+# （旧版 13.0 s → 单遍版 0.21 s）；口径修正在 build/logs/t51a-graph-regex-fix.txt。
 
 # TC-DEP core 门面 allowlist（bridge §4/§7.1 可执行版；改 uses 先改本文与注册表）
 # core_denied: 回 0 = 命中禁止（调用方报错），回非 0 = 允许
@@ -367,6 +362,124 @@ core_denied() {
   esac
 }
 
+# ============================================================================
+# uses 图（唯一提取源 scripts/uses-graph.sh；T-51a/T-58a 同源）
+#   一次性取图 → 主循环 / programs-tests RTL 扫描 / editor 深依赖 / allowlist v2
+#   全部复用同一张图。取图失败即置 fail（空图会让所有依赖规则静默放过，必须 fail-closed）。
+# ============================================================================
+USES_GRAPH="$ROOT/scripts/uses-graph.sh"
+GRAPH_EDGES=$(mktemp "${TMPDIR:-/tmp}/check-modules-graph.XXXXXX" 2>/dev/null) || GRAPH_EDGES=""
+GRAPH_OK=0
+if [ ! -f "$USES_GRAPH" ]; then
+  echo "USES-GRAPH-ERROR: uses 图提取器缺失: $USES_GRAPH（唯一提取源缺失＝依赖规则失效）"
+  fail=1
+elif [ -z "$GRAPH_EDGES" ]; then
+  echo "USES-GRAPH-ERROR: mktemp 失败，无法生成 uses 图"
+  fail=1
+elif ! sh "$USES_GRAPH" edges "$ROOT" > "$GRAPH_EDGES"; then
+  echo "USES-GRAPH-ERROR: uses-graph.sh edges 失败: $ROOT"
+  fail=1
+else
+  GRAPH_OK=1
+fi
+
+# 单元 → 依赖（同一张图；图不可用时回空，fail 已在上面置位——不静默放过）
+unit_deps() {
+  [ "$GRAPH_OK" = 1 ] || return 0
+  awk -F'\t' -v u="$1" '$1 == u { print $2 }' "$GRAPH_EDGES"
+}
+
+# 单文件 → 依赖（programs/tests/benchmarks 的 RTL 扫描用；字符串字面量由调用方先剥）
+file_deps() {
+  [ "$GRAPH_OK" = 1 ] || return 0
+  sh "$USES_GRAPH" deps "$1" "$ROOT" 2>/dev/null
+}
+
+# ============================================================================
+# allowlist v2 门（T-51a；机器源 + 同一张 uses 图）
+#   机器源＝脚本同目录 module-allowlist.txt（TSV：unit/允许前缀/理由/到期）；
+#   docs/module-registry.md 保持人读散文，不作解析源（T-51 卡）。
+#   默认只报不拦：未登记边与过期条目不置 fail=1，只打印 + 汇总行（PASS/FAIL 如实打印）。
+#   MODULES_ALLOWLIST_ENFORCE=1 → 未登记/过期 → fail=1（T-51b 硬门入口）
+#   MODULES_ALLOWLIST_FILE=<path> → 覆盖白名单文件（负向测试入口）
+#   边命中判据：dep == 前缀 或 dep 以「前缀 + .」开头（段边界匹配）；空前缀＝任意
+# ============================================================================
+allowlist_v2_gate() {
+  AL_SELF=$(cd "$(dirname "$0")" && pwd)
+  AL_FILE="${MODULES_ALLOWLIST_FILE:-$AL_SELF/module-allowlist.txt}"
+  AL_ENFORCE="${MODULES_ALLOWLIST_ENFORCE:-0}"
+  AL_COUNTS=$(mktemp "${TMPDIR:-/tmp}/check-modules-al-counts.XXXXXX" 2>/dev/null) || AL_COUNTS=""
+  if [ ! -f "$AL_FILE" ]; then
+    echo "ALLOWLIST-ERROR: 白名单文件缺失: $AL_FILE（机器源缺失＝门禁失效）"
+    fail=1
+    return
+  fi
+  if [ "$GRAPH_OK" != 1 ]; then
+    echo "ALLOWLIST-ERROR: uses 图不可用（见上方 USES-GRAPH-ERROR），白名单无法比对"
+    fail=1
+    return
+  fi
+  if [ -z "$AL_COUNTS" ]; then
+    echo "ALLOWLIST-ERROR: mktemp 失败，无法比对白名单"
+    fail=1
+    return
+  fi
+  rm -f "$AL_COUNTS"
+  awk -F'\t' -v today="$(date +%Y-%m-%d)" -v counts="$AL_COUNTS" '
+    NR == FNR {
+      if ($0 ~ /^[ \t]*#/ || $0 ~ /^[ \t]*$/) next
+      if ($1 == "") { print "ALLOWLIST-MALFORMED: " $0 "（缺 unit 列）"; next }
+      n = ++cnt[$1]
+      pref[$1, n] = $2
+      if ($4 != "" && $4 != "-" && $4 < today) {
+        print "ALLOWLIST-EXPIRED: " $1 " -> " ($2 == "" ? "(任意)" : $2) " (到期 " $4 ")"
+        expired++
+      }
+      next
+    }
+    {
+      if ($0 == "") next
+      if ($1 == "" || $2 == "") next
+      e++
+      ok = 0
+      for (i = 1; i <= cnt[$1]; i++) {
+        p = pref[$1, i]
+        if (p == "" || $2 == p || index($2, p ".") == 1) { ok = 1; break }
+      }
+      if (ok) reg++
+      else print "ALLOWLIST-UNREGISTERED: " $1 " -> " $2
+    }
+    END { printf "%d %d %d %d\n", e, reg, e - reg, expired + 0 > counts }
+  ' "$AL_FILE" "$GRAPH_EDGES"
+  AL_SUM=$(cat "$AL_COUNTS" 2>/dev/null)
+  rm -f "$AL_COUNTS"
+  if [ -z "$AL_SUM" ]; then
+    echo "ALLOWLIST-ERROR: 白名单比对未产出计数（awk 失败？），判红"
+    fail=1
+    return
+  fi
+  set -- $AL_SUM
+  AL_E="${1:-0}"; AL_R="${2:-0}"; AL_U="${3:-0}"; AL_X="${4:-0}"
+  if [ "$AL_ENFORCE" = "1" ]; then AL_MODE="enforce"; else AL_MODE="report-only"; fi
+  if [ "$AL_U" -gt 0 ] || [ "$AL_X" -gt 0 ]; then
+    AL_VERDICT="FAIL"
+  else
+    AL_VERDICT="PASS"
+  fi
+  echo "check-modules: allowlist v2 [$AL_MODE] $AL_VERDICT — edges=$AL_E registered=$AL_R unregistered=$AL_U expired=$AL_X"
+  if [ "$AL_ENFORCE" = "1" ] && { [ "$AL_U" -gt 0 ] || [ "$AL_X" -gt 0 ]; }; then
+    echo "ALLOWLIST-ENFORCE: 未登记 $AL_U 条 / 过期 $AL_X 条 → 红（MODULES_ALLOWLIST_ENFORCE=1）"
+    fail=1
+  fi
+}
+
+# T-51a 快速通路（≤5 s 预算取证 / T-51b 硬门复用）：只跑图 + 白名单比对
+if [ "${MODULES_ALLOWLIST_ONLY:-0}" = "1" ]; then
+  allowlist_v2_gate
+  rm -f "$GRAPH_EDGES"
+  exit "$fail"
+fi
+
 for f in "$SRC"/*.pas; do
   unit=$(basename "$f" .pas)
   ulayer=$(layer "$unit")
@@ -375,7 +488,7 @@ for f in "$SRC"/*.pas; do
     fail=1
     continue
   fi
-  for dep in $(deps "$f"); do
+  for dep in $(unit_deps "$unit"); do
     case "$dep" in code888.*) dep=$(canon_code888 "$dep");; esac
     [ -z "$dep" ] && continue
     [ "$dep" = "$unit" ] && continue   # 自引用（含归一后自指）
@@ -464,8 +577,8 @@ if [ "$fail" -eq 0 ]; then
 fi
 # K0.1：RTL 检查扩大到 programs/tests/benchmarks（仅 RTL 维，不做分层判定）
 # 注：字符串字面量先剥离（门测断言文本含 SysUtils 字样，如 'no SysUtils path'，非依赖）
-TMPF=$(mktemp "${TMPDIR:-/tmp}/check-modules.XXXXXX" 2>/dev/null) || TMPF=$(mktemp 2>/dev/null) || { echo "TMP-FAIL: mktemp 失败，无法执行 RTL 扫描"; exit 1; }
-[ -n "$TMPF" ] || { echo "TMP-FAIL: mktemp 返回空，无法执行 RTL 扫描"; exit 1; }
+TMPF=$(mktemp "${TMPDIR:-/tmp}/check-modules.XXXXXX" 2>/dev/null) || TMPF=$(mktemp 2>/dev/null) || { echo "TMP-FAIL: mktemp 失败，无法执行 RTL 扫描"; rm -f "$GRAPH_EDGES"; exit 1; }
+[ -n "$TMPF" ] || { echo "TMP-FAIL: mktemp 返回空，无法执行 RTL 扫描"; rm -f "$GRAPH_EDGES"; exit 1; }
 trap 'rm -f "$TMPF"' EXIT INT TERM
 for f in "$ROOT"/programs/*.lpr "$ROOT"/programs/*.pas "$ROOT"/benchmarks/*/*.lpr "$ROOT"/tests/*.lpr "$ROOT"/tests/*/*.lpr "$ROOT"/tests/*/*/*.lpr; do
   [ -e "$f" ] || continue
@@ -474,7 +587,7 @@ for f in "$ROOT"/programs/*.lpr "$ROOT"/programs/*.pas "$ROOT"/benchmarks/*/*.lp
     *" $rel "*) continue ;;
   esac
   sed "s/'\([^']\|''\)*'//g" "$f" > "$TMPF"
-  for dep in $(deps "$TMPF"); do
+  for dep in $(file_deps "$TMPF"); do
     case "$dep" in
       Classes|SysUtils|Math|StrUtils|DateUtils|Process)
         if [ "$dep" = "Math" ] && grep -qi "nextpas\.core\.math" "$f"; then
@@ -898,13 +1011,13 @@ fi
 # T7 结构卫生：editor 家族纯面深用守护（E2-EDITOR 结构闭环；docs/remediation.md
 # T7 章「禁 workspace.git 实现/深引 runtime/provider http」+ A7 判据
 # `grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出）。
-# 判据：editor.* 任一单元经 deps()（注释/字面量剥离后全限度归一化）出现
+# 判据：editor.* 任一单元经 uses 图（unit_deps；注释/字面量剥离后全限度归一化）出现
 #   code888.workspace.git / code888.provider* / code888.runtime* 即红——
 #   编辑面为零 IO 纯面（读写走窄口，编辑体经 core widget.input_editor）。
 editor_deep=$(for f in "$SRC"/code888.tui.editor.*.pas; do
   [ -e "$f" ] || continue
   unit=$(basename "$f" .pas)
-  for dep in $(deps "$f"); do
+  for dep in $(unit_deps "$unit"); do
     case "$dep" in
       code888.workspace.git|code888.provider|code888.provider.*|code888.runtime|code888.runtime.*)
         echo "src/$unit -> $dep" ;;
@@ -917,5 +1030,18 @@ if [ -n "$editor_deep" ]; then
 fi
 if [ "$fail" -eq 0 ]; then
   echo "check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)"
+fi
+
+# ============================================================================
+# allowlist v2（T-51a）——实现见上方 allowlist_v2_gate()：同一张 uses 图 + 机器源比对
+#   （默认只报不拦；MODULES_ALLOWLIST_ENFORCE=1 转硬门；MODULES_ALLOWLIST_ONLY=1 只跑本相位）
+# ============================================================================
+allowlist_v2_gate
+
+rm -f "$GRAPH_EDGES"
+if [ "$fail" -eq 0 ]; then
+  echo "check-modules: PASS (all rules + allowlist v2)"
+else
+  echo "check-modules: FAIL (rc=1；命中项见上行)"
 fi
 exit "$fail"

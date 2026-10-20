@@ -1,0 +1,51 @@
+# T-51a 证据：负向测试（注入违规 → 红；撤销 → 绿）
+# date: 2026-10-19 12:10 CST   repo HEAD: 3d064bc6
+# 注入载体＝scratch 树副本（不动工作区 src）：cp -a src programs tests benchmarks docs scripts → <scratch>/inject-repo/
+# 在 <scratch>/inject-repo/src/code888.session.pure.pas interface uses 注入一行后启动 <scratch>/inject-repo/scripts/check-modules.sh
+
+## A) 注入 uses nextpas.core.fs（白名单未登记边；report-only 只报不拦，enforce 即红）
+[注入后 diff]
+  +  nextpas.core.fs,
+
+$ TMPDIR=<scratch> sh <inject-repo>/scripts/check-modules.sh   # 默认 report-only
+[rc=0（report-only 按阶段设计不置 rc，但汇总行 FAIL 且点名边）]
+ALLOWLIST-UNREGISTERED: code888.session.pure -> nextpas.core.fs
+check-modules: allowlist v2 [report-only] FAIL — edges=2583 registered=2582 unregistered=1 expired=0
+check-modules: PASS (all rules + allowlist v2)
+
+$ TMPDIR=<scratch> MODULES_ALLOWLIST_ENFORCE=1 sh <inject-repo>/scripts/check-modules.sh   # T-51b 硬门形态
+[rc=1]
+ALLOWLIST-UNREGISTERED: code888.session.pure -> nextpas.core.fs
+check-modules: allowlist v2 [enforce] FAIL — edges=2583 registered=2582 unregistered=1 expired=0
+ALLOWLIST-ENFORCE: 未登记 1 条 / 过期 0 条 → 红（MODULES_ALLOWLIST_ENFORCE=1）
+check-modules: FAIL (rc=1；命中项见上行)
+
+## B) 再注入 uses nextpas.core.tui.app.screen（登记外 core 门面 → 既有硬规则 4 直接红；非仅白名单）
+$ TMPDIR=<scratch> sh <inject-repo>/scripts/check-modules.sh
+[rc=1]
+CORE-DEP: code888.session.pure -> nextpas.core.tui.app.screen 越权（bridge §4/§7.1 登记外 core 门面）
+check-modules: allowlist v2 [report-only] FAIL — edges=2584 registered=2582 unregistered=2 expired=0
+check-modules: FAIL (rc=1；命中项见上行)
+
+## C) 负向对照：仅给坏白名单（删除 2 行登记项；不改源码）
+$ awk -F"	" "剔除 code888.session.pure→nextpas.core.json 与 code888.cli.support→nextpas.core.base" scripts/module-allowlist.txt > allowlist.bad.txt
+$ TMPDIR=<scratch> MODULES_ALLOWLIST_FILE=<scratch>/allowlist.bad.txt MODULES_ALLOWLIST_ONLY=1 sh scripts/check-modules.sh
+[rc=0（report-only；汇总行 FAIL + 点名 2 条边）]
+ALLOWLIST-UNREGISTERED: code888.cli.support -> nextpas.core.base
+ALLOWLIST-UNREGISTERED: code888.session.pure -> nextpas.core.json
+check-modules: allowlist v2 [report-only] FAIL — edges=2582 registered=2580 unregistered=2 expired=0
+$ TMPDIR=<scratch> MODULES_ALLOWLIST_FILE=<scratch>/allowlist.bad.txt MODULES_ALLOWLIST_ENFORCE=1 MODULES_ALLOWLIST_ONLY=1 sh scripts/check-modules.sh
+[rc=1]
+ALLOWLIST-UNREGISTERED: code888.cli.support -> nextpas.core.base
+ALLOWLIST-UNREGISTERED: code888.session.pure -> nextpas.core.json
+check-modules: allowlist v2 [enforce] FAIL — edges=2582 registered=2580 unregistered=2 expired=0
+ALLOWLIST-ENFORCE: 未登记 2 条 / 过期 0 条 → 红（MODULES_ALLOWLIST_ENFORCE=1）
+$ TMPDIR=<scratch> MODULES_ALLOWLIST_ENFORCE=1 MODULES_ALLOWLIST_ONLY=1 sh scripts/check-modules.sh   # 对照：好白名单 enforce → 绿
+[rc=0]
+check-modules: allowlist v2 [enforce] PASS — edges=2582 registered=2582 unregistered=0 expired=0
+
+## D) 撤销注入后复绿
+撤销＝丢弃 scratch 注入副本（rm -rf <scratch>/inject-repo）；工作区 src 从未被改写：
+$ grep -c "nextpas.core.fs" src/code888.session.pure.pas
+0
+真实树复绿见 build/logs/t51a-allowlist-green.txt（末次全量门 rc=0，unregistered=0）。

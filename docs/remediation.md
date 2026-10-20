@@ -10099,6 +10099,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：基准自身开销 <被测成本的 5%（用 repeat 循环 + 预热校准）。**运行时长预算（§G11.1 更正后新增）**：框架口径 = 1 次校准整跑 + `Max(MinSamples, MinDuration/单样本耗时)` 个样本，每样本 `iters` 次调用（`runner.pas:834-923/981-1086/811/1289`），且**单样本 ≫ `MinDuration` 时该行无时长上界**（现状 `bench_session_index` 单行 ≈24.4 min CPU、全 3 行 ≈25 min，§G11.1）。故本任务必须：①每个条目在 `bench-check.sh` 显式给 `NEXTPAS_BENCH_MIN_SAMPLES`、`BENCH_MIN_MS`、`NEXTPAS_BENCH_TIMEOUT`（非 0；本 bench 缺省传 0，`.lpr:84-88/326`）与 `NEXTPAS_BENCH_MAX_ITERS`（注意：该 bench 内部对 MAX_ITERS 有 `N>=100` 地板，`.lpr:90-98`，故**降本只能靠样本数**）；②每行先按 `wall ≈ (1 + samples) × iters × ns/op` 算上界、跑完回写实测 wall；③会话段总 wall 预算 ≤15 min（目标值，写进 T-17 标定记录）：现状单行 24.4 min 必收紧——缺省口径下 samples=10 时 find 行 11×100×1.332 s ≈24.4 min，samples=3 时 ≈8.9 min，samples=1 时 ≈4.4 min；若 T-15 把生产 find 收到 `GATE-1000` 的 ≤50 ms/op，则同口径全 3 行 ≈(11×100×50 ms)+常数项 ≈55 s；④「便宜跑」与「统计可信」的取舍须书面定档（门禁档 vs 标定档分开：门禁取 samples=1–3，标定取 samples≥10）。
 - **兼容性/迁移影响**：纯新增，无破坏。
 - **完成标准**：四类基准可执行（`make bench-session-open` rc=0）+ 现状基线数值落盘 + 阈值入 `bench-check.sh`（含 `BENCH_BIG=1` 门；阈值由 T-17 登记）+ **每行实测 wall 与预算落盘 + `bench-check.sh` 显式框架旋钮（`NEXTPAS_BENCH_TIMEOUT` 非 0，禁无界运行）+ `time make bench-check` 的会话段 wall 证据入库（§G11.1 ③）**。
+- **落地结果（T-16a 阶段，2026-10-19）**：夹具生成器 + `bench_session_open.lpr` + `run_bench_open.sh` 已入库（`6700cad1`）；1k/10k/63k/100k 夹具确定性（同 seed 同 sha256：63k = `d72da3c4…`，10,911,030 B / 63,000 行）；基线 cold 中位 **1609.1 ms** / append-reopen **1636.5 ms**（n=5，iters=1，prep 不计；loadavg 28.3）；runner 固定 `BENCH_MIN_MS`/`NEXTPAS_BENCH_MIN_SAMPLES`/`NEXTPAS_BENCH_TIMEOUT` 非零，支持 `BENCH_BIG=1`。证据 `build/logs/t16a-baseline.txt` + `t16a-fixture.txt`。**后续**：`make bench-session-open` 目标并入 T-58b，阈值由 T-17 登记。
 
 #### T-17 门限重标定（G-08）
 - **问题**：`bench_tui` 三闸实测 0 ms（阈值 30–50 ms）、`ThemeValidate` 310 µs（阈值 2,000 µs）→ 回归不可探测；`GATE-1000` Find p99 未验证。
@@ -10374,6 +10375,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：门禁运行 ≤5 s（解析 + 图比对）。
 - **兼容性/迁移影响**：可能有若干「原本能过」的边被拦（属预期的收紧）；`tui.udssnap` 等白名单改为显式登记。
 - **完成标准**：硬门绿 + 6 条违规清零或带理由登记 + registry 文档与代码一致。
+- **落地结果（T-51a 阶段，2026-10-19/20）**：`scripts/uses-graph.sh` 成为唯一 uses 提取源（与旧内联两阶段实现等价，2,582 边逐行相同；取词修正补 `0-9/_` 与尾点归并）；`scripts/module-allowlist.txt` 为机器源（T-11/T-13 后 **2,590 边全登记**，body 与图逐行相等）；`check-modules.sh` v2 默认 report-only，`MODULES_ALLOWLIST_ENFORCE=1` 即 T-51b 硬门入口（未登记/过期 exit 非零）。实测：快通路 **272 ms**（≤5 s）、全量门 **7.86 s rc=0**、负向剔 2 条登记 → enforce **rc=1**、好白名单 enforce rc=0。证据 `build/logs/t51a-{allowlist-green,allowlist-negative-red,equiv-edges,graph-regex-fix}.txt` + `t51a-allowlist-20261020.txt`。**T-51b 未做**：硬门转正 + 6 条违规边清零/带理由登记 + registry 同步。
 
 #### T-52 全局态收敛（G-22，P1）
 - **问题**：`server.daemon` 72 个全局、`relay.link` 57 个、`server.agent` 20 个、`provider.http` 16 个、`workspace.git` 9 个（合计与其他共 280 个 `G*` 全局）。
@@ -10472,6 +10474,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：单模块测试构建时间下降 ≥5×（目标 <10 s，当前单测=全仓编译）。
 - **兼容性/迁移影响**：开发者习惯变化（文档 + README）；CI 时间下降。
 - **完成标准**：per-target 生效 + 计时证据 + 全量仍绿 + 文档更新 + **吸收 T-02（`NEXTPAS_CORE` 缺省行）与 T-16（`bench-session-open` 目标行）的按序改动**（§G4.0）。
+- **落地结果（T-58a 阶段，2026-10-19/20）**：`scripts/dep-closure.sh` 落地——Makefile 数据驱动解析 target→lpr（无硬编码清单），复用 `uses-graph.sh` 同一张图求传递闭包；`code888` **242 files**（241 src + lpr）、`test-session` **18 files**、`--format make` 单行 242 token；闭包路径 260/260 存在；fpc `-vt` 实测打开源文件集与闭包**逐单元相等**（241/241，双向 0/0）；删一条依赖闭包按可达子树收缩 **242→136**（预测 106，实测 dropped=106 / added=0）；`--list-targets` 49 个。证据 `build/logs/t58a-closure-{code888,superset-vt,test-session,transitivity}.txt` + `t58a-closure-20261020.txt`。**T-58b 未做**：Makefile per-target 切换 + 构建计时取证。
 
 #### T-59 测试形态与目录（G-29）
 - **问题**：3,231 断言挤在 4 个万行巨文件；缺 `tests/cli/`、`tests/hooks/`、`tests/shared/`。

@@ -1,0 +1,25 @@
+# T-58a 证据补跑（2026-10-20 17:29 CST）；工具自 2026-10-19 证据后未改，本跑核对 T-11/T-13 后闭包规模
+# HEAD=d5c2733b（工作树含本批 scripts/ 改动）
+
+## 1) code888（缺省 target）
+programs/code888.lpr
+src/code888.cli.analyze.pas
+# closure: 242 files
+rc=0 wall_ms=635
+
+## 2) 无参 == code888（逐字节）
+IDENTICAL
+
+## 3) test-session
+src/code888.protocol.codec.pas
+# closure: 18 files
+rc=0 wall_ms=350
+
+## 4) --format make（单行，文件数一致）
+lines=1 tokens=242
+
+## 5) 闭包内路径全部存在（code888 + test-session）
+checked=260 missing=0
+
+## 6) --list-targets 计数
+49

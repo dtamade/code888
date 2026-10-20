@@ -1,0 +1,15 @@
+# T-51a 证据：uses 提取唯一实现等价性（旧内联两阶段 deps() vs 单遍 uses-graph.sh）
+# date: 2026-10-19 12:10 CST   repo HEAD: 3d064bc6
+# 方法：从 git HEAD:scripts/check-modules.sh 抽出旧 canon_code888 + deps()（两阶段注释剥离 + grep -oE），
+#       把取词字符类与尾点剥离打成与现行同口径（口径修正见 t51a-graph-regex-fix.txt），
+#       对 261 个 src 单元全量跑边集，与 uses-graph.sh edges 逐行 diff。
+
+$ sh <scratch>/legacy-edges-fixed.sh > legacy-fixed-edges.txt   # 两阶段版，同口径
+legacy_fixed wall=13.02s  lines=2582
+$ sh scripts/uses-graph.sh edges . > edges-final.txt              # 单遍版
+single_pass wall=0.21s  lines=2582
+$ diff legacy-fixed-edges.txt edges-final.txt
+IDENTICAL（逐行零差异，2582 条）
+
+备注：口径修正前（2621 条边）两版同样逐行零差异（旧 harness 输出 equiv-diff.txt 为空，12.33s vs 0.21s）；
+      本次为同口径复跑，结论＝解析实现差异仅剩单遍/两阶段这一实现细节，无其余语义差。

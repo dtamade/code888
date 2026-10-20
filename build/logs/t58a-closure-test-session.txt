@@ -1,0 +1,25 @@
+# T-58a 证据：dep-closure.sh test-session
+# date: 2026-10-19 12:10 CST   repo HEAD: 3d064bc6
+$ sh scripts/dep-closure.sh test-session
+[rc=0] [wall=0.34s]
+files=18  末行=# closure: 18 files
+[全量输出]
+src/code888.protocol.codec.pas
+src/code888.protocol.fold.pas
+src/code888.protocol.pas
+src/code888.protocol.types.pas
+src/code888.protocol.validate.pas
+src/code888.session.checkpoint.pas
+src/code888.session.core.pas
+src/code888.session.cursor.pas
+src/code888.session.export.pas
+src/code888.session.index.pas
+src/code888.session.migration.pas
+src/code888.session.pas
+src/code888.session.phase.pas
+src/code888.session.presence.pas
+src/code888.session.project.pas
+src/code888.session.pure.pas
+src/code888.version.pas
+tests/session/test_session.lpr
+# closure: 18 files
