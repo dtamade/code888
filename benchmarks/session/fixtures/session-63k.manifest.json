@@ -1,0 +1,45 @@
+{
+  "fixture": "session-63k.jsonl",
+  "generator": "benchmarks/session/gen_session_fixture.lpr",
+  "generator_sha256": "deaa100a84ea19553adf1f363c59c0273beb9014122c166f5709d727330388c9",
+  "seed": 20261019,
+  "profile": "default",
+  "target_events": 63000,
+  "events": 63000,
+  "messages": 15360,
+  "bytes": 10911030,
+  "lines": 63000,
+  "sha256": "d72da3c4caee679203ee8d6d0fa98cfbbe785e607cc77e0a5bf07114ddb746d2",
+  "generated_utc": "2026-10-19T03:23:40Z",
+  "kinds": {
+    "message_appended": {"count": 15360, "bytes": 4492800, "avg_bytes": 292.5},
+    "session_state": {"count": 30721, "bytes": 3778684, "avg_bytes": 123.0},
+    "user_message_queued": {"count": 7681, "bytes": 1182874, "avg_bytes": 154.0},
+    "user_message_promoted": {"count": 7681, "bytes": 1213598, "avg_bytes": 158.0},
+    "meta_compacted": {"count": 768, "bytes": 103124, "avg_bytes": 134.3},
+    "checkpoint_rolled_back": {"count": 248, "bytes": 61077, "avg_bytes": 246.3},
+    "workspace_changed": {"count": 541, "bytes": 78873, "avg_bytes": 145.8}
+  },
+  "live_reference_shape": {
+    "path": "~/.code888/sessions/%2Fhome%2Fdtamade%2Fprojects%2Fcode888/cli-analyze/events.jsonl",
+    "read_only": true,
+    "lines": 63928,
+    "bytes": 11420001,
+    "avg_bytes_per_line": 178.6,
+    "kinds": {
+      "session_state": 32156,
+      "message_appended": 16078,
+      "user_message_queued": 7847,
+      "user_message_promoted": 7847
+    }
+  },
+  "repro": {
+    "runner": "sh benchmarks/session/run_bench_open.sh 63k",
+    "manual": "build/bin/gen_session_fixture benchmarks/session/fixtures/session-63k.jsonl 63k --seed 20261019"
+  },
+  "notes": [
+    "*.jsonl 不入库（.gitignore: benchmarks/session/fixtures/*.jsonl）；本 manifest 记录可追溯指纹",
+    "同 seed+count 输出字节一致；改 seed/profile 须同步刷新本 manifest 的 sha256/bytes/lines/kinds",
+    "generator_sha256 为生成时点指纹，仅作追溯；生成器变更后自动失效"
+  ]
+}

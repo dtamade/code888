@@ -1,0 +1,144 @@
+#!/usr/bin/env sh
+# T-16a 会话打开基准运行器（POSIX sh；可重复、有界、结果落 build/logs/）。
+#
+# 用法：
+#   sh benchmarks/session/run_bench_open.sh [sizes] [cases]
+#     sizes  逗号分隔，缺省 63k（例：1k,10k,63k,100k）
+#     cases  逗号分隔，缺省 cold,reopen（cold=冷全开，reopen=追加重开）
+#   环境：
+#     BENCH_SAMPLES=5      样本数，硬卡 [5,64]（框架地板 100 iters 不参与，cost 由样本数控）
+#     BENCH_MIN_MS=1       框架最小采样窗；NEXTPAS_BENCH_TIMEOUT 恒非零（缺省 900000）
+#     BENCH_TIMEOUT_MS     覆盖 NEXTPAS_BENCH_TIMEOUT
+#     BENCH_BIG=1          放行 >100k 的巨型夹具（如 1m）；未设即跳过该 size
+#     BENCH_KEEP=1         保留采样会话目录（--keep）
+#     BENCH_FIXTURE_SEED / BENCH_FIXTURE_PROFILE  生成夹具时的种子/画像
+#     NEXTPAS_CORE         显式指定 core 检出（缺省按 Makefile 同口径解析）
+# 行为：
+#   1) 编译 gen_session_fixture + bench_session_open（scripts/compile-pas.sh，flags 与 Makefile
+#      bench-*-bin 同口径：$(FPC_MODE) -FU build/lib-bench -FE build/bin -Fu src -Fu core -Fi core）
+#   2) 缺夹具即按名生成（确定性：同 seed+count 字节一致）
+#   3) 跑 harness，输出整体落 build/logs/bench-session-open-<ts>.log，含环境与夹具 sha256
+set -u
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+cd "$ROOT" || exit 2
+
+FIXTURES_DIR="$ROOT/benchmarks/session/fixtures"
+BUILD_DIR="$ROOT/build"
+BIN_DIR="$BUILD_DIR/bin"
+BENCH_LIB_DIR="$BUILD_DIR/lib-bench"
+LOG_DIR="$BUILD_DIR/logs"
+FPC_MODE="-MObjFPC -Sh -O1 -gl -Sg"
+
+mkdir -p "$BIN_DIR" "$BENCH_LIB_DIR" "$LOG_DIR" "$FIXTURES_DIR" || exit 2
+
+# core 检出解析（与 Makefile NEXTPAS_CORE 同口径；显式覆盖优先）
+if [ -z "${NEXTPAS_CORE:-}" ]; then
+  if [ -d "$ROOT/../nextPas/.worktrees/code888-core-main/core/src" ]; then
+    NEXTPAS_CORE=$(CDPATH= cd -- "$ROOT/../nextPas/.worktrees/code888-core-main/core" && pwd)
+  elif [ -d "$ROOT/../nextPas/core/src" ]; then
+    NEXTPAS_CORE=$(CDPATH= cd -- "$ROOT/../nextPas/core" && pwd)
+  else
+    NEXTPAS_CORE="$HOME/projects/nextPas/core"
+  fi
+fi
+CORE_SRC="$NEXTPAS_CORE/src"
+if [ ! -f "$CORE_SRC/nextpas.core.bench.pas" ] || [ ! -f "$CORE_SRC/nextpas.core.fs.pas" ]; then
+  echo "run_bench_open: core facade missing under NEXTPAS_CORE=$NEXTPAS_CORE" >&2
+  exit 2
+fi
+export NEXTPAS_CORE
+
+SRC_LIST=$(find "$ROOT/src" "$ROOT/tests" "$ROOT/benchmarks" "$ROOT/programs" \
+  -type f \( -name '*.pas' -o -name '*.inc' -o -name '*.lpr' \) 2>/dev/null)
+
+compile_one() { # <name> <lpr-relative>
+  sh scripts/compile-pas.sh "$1" "$BIN_DIR/$1" "$2" \
+    $FPC_MODE -FU"$BENCH_LIB_DIR" -FE"$BIN_DIR" \
+    -Fu"$ROOT/src" -Fu"$CORE_SRC" -Fi"$CORE_SRC" -- $SRC_LIST
+}
+
+echo "run_bench_open: compile gen_session_fixture + bench_session_open"
+compile_one gen_session_fixture benchmarks/session/gen_session_fixture.lpr || exit 2
+compile_one bench_session_open benchmarks/session/bench_session_open.lpr || exit 2
+
+SIZES="${1:-63k}"
+CASES="${2:-cold,reopen}"
+SAMPLES="${BENCH_SAMPLES:-5}"
+case "$SAMPLES" in ''|*[!0-9]*) echo "run_bench_open: BENCH_SAMPLES='$SAMPLES' illegal" >&2; exit 2;; esac
+[ "$SAMPLES" -lt 5 ] && SAMPLES=5
+[ "$SAMPLES" -gt 64 ] && SAMPLES=64
+MIN_MS="${BENCH_MIN_MS:-1}"
+TIMEOUT_MS="${BENCH_TIMEOUT_MS:-900000}"
+SEED="${BENCH_FIXTURE_SEED:-20261019}"
+PROFILE="${BENCH_FIXTURE_PROFILE:-default}"
+
+# BENCH_BIG 门：>100k 事件（含 1m 之类后缀）默认跳过，BENCH_BIG=1 才放行
+ACCEPTED=""
+OLDIFS=$IFS; IFS=', '
+for S in $SIZES; do
+  [ -z "$S" ] && continue
+  HUGE=0
+  case "$S" in
+    *[mM]) HUGE=1 ;;
+    *[kK]) N=${S%[kK]}; case "$N" in ''|*[!0-9]*) HUGE=1;; *) [ "$N" -gt 100 ] && HUGE=1;; esac ;;
+    *) case "$S" in *[!0-9]*) HUGE=1;; *) [ "$S" -gt 100000 ] && HUGE=1;; esac ;;
+  esac
+  if [ "$HUGE" = 1 ] && [ "${BENCH_BIG:-0}" != "1" ]; then
+    echo "run_bench_open: SKIP size=$S (huge fixture gated by BENCH_BIG=1)"
+    continue
+  fi
+  ACCEPTED="${ACCEPTED:+$ACCEPTED }$S"
+done
+IFS=$OLDIFS
+
+if [ -z "$ACCEPTED" ]; then
+  echo "run_bench_open: nothing to run (all sizes skipped/empty); set BENCH_BIG=1 for huge fixtures"
+  exit 0
+fi
+SIZES_CSV=$(echo "$ACCEPTED" | tr ' ' ',')
+
+# 缺夹具即生成（确定性：同 seed+count ⇒ 同字节）
+for S in $ACCEPTED; do
+  F="$FIXTURES_DIR/session-$S.jsonl"
+  if [ ! -s "$F" ]; then
+    echo "run_bench_open: generating fixture $F (seed=$SEED profile=$PROFILE)"
+    "$BIN_DIR/gen_session_fixture" "$F" "$S" --seed "$SEED" --profile "$PROFILE" >/dev/null || exit 2
+  fi
+done
+
+TS=$(date -u '+%Y%m%dT%H%M%SZ')
+LOG="$LOG_DIR/bench-session-open-$TS.log"
+RC_FILE="$BUILD_DIR/.bench-session-open.rc"
+
+{
+  echo "== run_bench_open =="
+  echo "date_utc=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  echo "host=$(uname -srm)"
+  echo "nproc=$(nproc 2>/dev/null || echo '?')"
+  echo "loadavg=$(cat /proc/loadavg 2>/dev/null || echo '?')"
+  echo "root=$ROOT"
+  echo "head=$(git rev-parse HEAD 2>/dev/null || echo '?')"
+  echo "status_dirty_lines=$(git status --porcelain 2>/dev/null | wc -l)"
+  echo "fpc=$(fpc -iV 2>/dev/null || echo '?')"
+  echo "fpc_path=$(command -v fpc 2>/dev/null || echo '?')"
+  echo "core=$NEXTPAS_CORE"
+  echo "core_head=$(git -C "$NEXTPAS_CORE" rev-parse HEAD 2>/dev/null || echo '?')"
+  echo "sizes=$SIZES_CSV cases=$CASES samples=$SAMPLES min_ms=$MIN_MS timeout_ms=$TIMEOUT_MS"
+  echo "keep=${BENCH_KEEP:-0} seed=$SEED profile=$PROFILE"
+  for S in $ACCEPTED; do
+    F="$FIXTURES_DIR/session-$S.jsonl"
+    echo "fixture[$S] path=$F bytes=$(wc -c <"$F") lines=$(wc -l <"$F") sha256=$(sha256sum "$F" | cut -d' ' -f1)"
+  done
+  echo "== harness output =="
+  BENCH_MIN_MS="$MIN_MS" NEXTPAS_BENCH_MIN_SAMPLES="$SAMPLES" NEXTPAS_BENCH_TIMEOUT="$TIMEOUT_MS" \
+    "$BIN_DIR/bench_session_open" --fixtures "$FIXTURES_DIR" --sizes "$SIZES_CSV" --cases "$CASES" \
+    ${BENCH_KEEP:+--keep}
+  echo "$?" > "$RC_FILE"
+  echo "== end =="
+} >"$LOG" 2>&1
+
+RC=$(cat "$RC_FILE" 2>/dev/null || echo 1)
+cat "$LOG"
+echo "run_bench_open: log=$LOG rc=$RC"
+exit "$RC"

@@ -24,4 +24,8 @@ __pycache__/
 .worktrees/
 
 # generated bench fixtures (reproducible via benchmarks/*/gen_*.sh, never commit blobs)
-benchmarks/session/fixtures/
+# T-16a：benchmarks/session/fixtures/ 只留 README.md + *.manifest.json（可追溯），
+# 数据体（*.jsonl）与运行时会话目录一律忽略——11 MB 级夹具禁进仓。
+benchmarks/session/fixtures/*.jsonl
+benchmarks/session/fixtures/session-*/
+benchmarks/session/fixtures/*.tmp
