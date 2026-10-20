@@ -1,0 +1,147 @@
+# T-54a core 反哺证据 — JSON 标量面下沉 + 路径族复用判决（G-24）— 2026-10-19
+# lane: code888 G 系列 core 反哺 lane（只动 core worktree；未触 app src/**、Makefile、tests/**）
+# app repo:   /home/dtamade/projects/code888
+# core worktree: /home/dtamade/projects/nextPas/.worktrees/code888-t42a-t54a-20261019
+# branch:     task/code888-t42a-t54a-20261019
+# base:       e92e82723b（core origin/main）
+# env:        FPC 3.3.1-19195-gebfc7485b1-dirty (x86_64-linux), nproc=44
+#             loadavg 跑前: 8.12 11.89 16.02（07/4762）| loadavg 跑后: 11.35 10.15 11.83（16/4834）
+
+================================================================================
+## 1) 等价性门测（core 既有 nextpas.core.test 框架）
+================================================================================
+
+$ cd /home/dtamade/projects/nextPas/.worktrees/code888-t42a-t54a-20261019
+$ make focused FOCUS=core/tests/nextpas.core.json/test_json_scalar
+rc=0
+
+> nextpas.core.json (scalar) (11 tests)
+  + value entry str equivalence
+  + value entry int equivalence
+  + value entry bool equivalence
+  + text entry str equivalence
+  + text entry int/bool
+  + text entry top-level only
+  + int min equivalence
+  + null field semantics
+  + escape byte equivalence (43ms)
+  + escape divergence pinned
+  + escape long round-trip (122ms)
+  11 passed, 0 failed, 0 skipped
+[HEAPTRC] OK
+build-hygiene=pass
+
+等价性口径（每腿断言同输入同输出，app 现状实现逐行复刻在测试内对照）：
+- 值入口: JsonStrField ↔ shared.jsonscalar JsonScalarStr；JsonIntFieldStrict ↔ JsonScalarInt；
+  JsonBoolField ↔ JsonScalarBool（含 缺字段/类型错/非对象根 默认值）
+- 文本入口: TryJsonFieldStr ↔ tools.mcp.oauth.ExtractJsonStr 与 shared.jsonscalar.TryJsonScalarStr
+  （空文本/空键/坏 JSON/根非对象/缺键/类型错 全部 fail-closed 一致）
+- 严格 int + 下界: TryJsonFieldIntMin(...,1,...) ↔ server.ide.GetIntField（含 0/-5/real/串/缺键，逐布尔+逐值）
+- null: JsonFieldIsNull（含 invalid 的 Kind 也是 jnkNull 的陷阱钉住：缺键必须 False）
+- 转义: nextpas.core.text.conv.JsonEscape ↔ oauth 手写 JsonEscape
+  - 无损子集逐字节相等（空串/引号/反斜杠/单引号/命名短转义/UTF-8 3 字节+4 字节(非BMP)/长串）
+  - 两处文档化字节差异钉住（语义=解码后等价）：
+      1) \uXXXX 十六进制大小写: core '\u000b' vs app '\u000B'（IntToHex 大写）
+      2) DEL(#127): core '\u007f' vs app 原样字节
+  - 超长串（>100 KiB，含 DEL/控制字符/非BMP）双实现 decode 往返一致
+- 数字格式: int64 边界 9223372036854775807、指数 real(1e3)、real(1.5) 拒绝（strict）；
+  既有宽松 JsonIntField 保持截断语义（差异显式钉住，未改动）
+
+================================================================================
+## 2) 回归（既有 json 门禁，验证门面扩展零回归）
+================================================================================
+
+$ make focused FOCUS=core/tests/nextpas.core.json/test_json_facade
+rc=0 → 25 passed, 0 failed, 0 skipped
+
+$ make focused FOCUS=core/tests/nextpas.core.json/test_json_facade_surface
+rc=0 → 4 passed, 0 failed, 0 skipped
+
+================================================================================
+## 3) 契约检查
+================================================================================
+
+$ ./scripts/json-contract-check.sh
+rc=0
+通过: 19  失败: 0  警告: 0
+契约门禁: 全通过
+（json 门面新增标量面已写入 core/docs/json/CONTRACT.md §2.3 + 变更记录 v2.2）
+
+================================================================================
+## 4) 路径族逐族判决（nextpas.core.path 在位复用；本轮不实现 app 替换）
+================================================================================
+
+判决：core `nextpas.core.path` **在位可覆盖全部 5 族**，无需新增 core 原语。
+逐族（app 位置 → core 函数 → 备注）：
+
+[1] tools.search.pas:129 RelPath（root 前缀剥离 + within-root 门 + Copy 数学）
+    core: PathToSlash + PathNormalize(≡PathClean) + PathWithinRoot + PathStripPrefix
+    备注: within-root 门现状已走 permission.PathWithinRoot（core 单源）；
+    相等路径 app 回退全路径、PathStripPrefix 返回 '.'——b 段显式处理相等分支保持现状输出。
+
+[2] tools.flock.pas:235 NormalizePath（trim + 快径 + 全归一 + 循环剥尾斜杠）
+    core: PathToSlash + PathNormalize + ExcludeTrailingPathDelimiter（=platform_path_trim_sep:
+    去全部尾分隔符、保留 '/'；Windows 保留 C:\ / UNC 根）
+    备注: 快径是等价短路（可留但须以门测钉住输出等于全归一）；该快径含 System.Pos（RTL 直连），
+    替换后 RTL 直连清零；app 循环会把 'C:\' 削成 'C:'，core 语义更正确。
+
+[3] runtime.hosts.pas:358 ToRel（字符串前缀判定 + Copy）
+    core: PathWithinRoot + PathStripPrefix
+    备注: core 双侧归一（更严于现状裸串前缀）；相等路径 app 返回 False（ARel='' → False），
+    core PathStripPrefix 返回 '.'——b 段映射处理。
+
+[4] tui.runtimeport.pas:274/313 TuiPathWithinRoot（inline 转发 cells）
+    **已复用**（K2.2 完成）: 经 CellPathWithinRoot → core PathWithinRoot；保留命名转发壳一版本。
+
+[5] tui.runtimeport.cells.pas:196/775 CellPathWithinRoot（一行转发 core）
+    **已复用**（K2.2 完成）: core PathWithinRoot。
+
+结论：路径归一族的 core 面**已在上位**（含 K2.2 已完成的 2 族）；
+剩余 3 族属 b 段替换工作量（含相等分支/Trim 方言显式处理），本轮按口径不动 app src/**。
+
+================================================================================
+## 5) JSON 标量面签名（core 新增，app b 段接线面）
+================================================================================
+
+core/src/nextpas.core.json.pas（扩展既有门面，未新建单元）:
+  function TryJsonFieldStr(const AText, AKey: string; out AValue: string): Boolean;
+  function TryJsonFieldInt(const AText, AKey: string; out AValue: Int64): Boolean;
+  function TryJsonFieldBool(const AText, AKey: string; out AValue: Boolean): Boolean;
+  function JsonIntFieldStrict(const AValue: TJsonValue; const AKey: string;
+    ADefault: Int64 = 0): Int64;
+  function TryJsonFieldIntMin(const AObject: TJsonValue; const AKey: string;
+    AMin: Int64; out AValue: Int64): Boolean;
+  function JsonFieldIsNull(const AValue: TJsonValue; const AKey: string): Boolean;
+转义（已有单源，不新增第二份）: nextpas.core.text.conv.JsonEscape
+SQL 注入式转义: 现状 5 处（shared.jsonscalar、server.ide、tools.mcp.oauth、
+tools.patch、tools.question）均无此需求，未引入。
+
+app 现状 5 处映射（b 段替换目标）:
+  shared.jsonscalar JsonScalarStr/Int/Bool   → JsonStrField / JsonIntFieldStrict / JsonBoolField
+  shared.jsonscalar TryJsonScalarStr         → TryJsonFieldStr
+  server.ide GetIntField                     → TryJsonFieldIntMin(..., 1, ...)（Integer 收窄留调用方）
+  tools.mcp.oauth ExtractJsonStr             → TryJsonFieldStr
+  tools.mcp.oauth JsonEscape                 → text.conv.JsonEscape（两处字节差异见 §1）
+  tools.patch GetStrField / tools.question GetStr/GetBool → 既有 JsonStrField / JsonBoolField
+
+================================================================================
+## 6) 产物清单（core worktree 内）
+================================================================================
+
+新增:
+- core/tests/nextpas.core.json/test_json_scalar/   等价性门禁（Makefile + test_json_scalar.lpr）
+修改:
+- core/src/nextpas.core.json.pas                   门面标量面扩展（文本入口/严格变体/null 判定）
+- core/docs/json/CONTRACT.md                       契约 v2.2：§2.3 标量面 + 变更记录
+
+================================================================================
+## 7) 未完成项 / 边界（如实）
+================================================================================
+
+- 未 landing：core main 工作树不干净 + T-02 裁决未落地；仅在
+  worktree 分支 task/code888-t42a-t54a-20261019 提交，未 merge、未 push。
+- app 侧替换未做（路径族 1/2/3 与 JSON 5 处接线）：按任务口径属 b 段；须待 core landing 后启动。
+- 路径族判决为阅读判决（含 core 门测证据引用），本 lane 未在 app 侧建替换/未跑 app 测试。
+- tools.mcp.oauth JsonEscape 与 core JsonEscape 的两处字节差异是**收敛方向**：
+  b 段切换后输出将采用 core 规范（小写 hex + DEL 转义），JSON 语义（解码值）不变；
+  若下游有对字节文本做等值比较的用例，b 段需按此回归确认。

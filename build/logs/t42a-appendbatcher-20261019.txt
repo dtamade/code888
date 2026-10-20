@@ -1,0 +1,128 @@
+# T-42a core 反哺证据 — AppendBatcher 组提交（O-G7）— 2026-10-19
+# lane: code888 G 系列 core 反哺 lane（只动 core worktree；未触 app src/**、Makefile、tests/**）
+# app repo:   /home/dtamade/projects/code888
+# core worktree: /home/dtamade/projects/nextPas/.worktrees/code888-t42a-t54a-20261019
+# branch:     task/code888-t42a-t54a-20261019
+# base:       e92e82723b（core origin/main）
+# env:        FPC 3.3.1-19195-gebfc7485b1-dirty (x86_64-linux), nproc=44
+#             loadavg 跑前: 8.12 11.89 16.02（07/4762）| loadavg 跑后: 11.35 10.15 11.83（16/4834）
+
+================================================================================
+## 1) 单测门禁（core 既有 nextpas.core.test 框架；未新建第二套框架）
+================================================================================
+
+$ cd /home/dtamade/projects/nextPas/.worktrees/code888-t42a-t54a-20261019
+$ make focused FOCUS=core/tests/nextpas.core.fs/test_fs_appendbatcher
+rc=0
+
+> fs.appendbatcher (11 tests)
+  + CountThresholdCommit
+  + TimeThresholdFlushIfDue
+  + TimeThresholdOnAppend
+  + ForcedFlush
+  + CrashSemantics
+  + ConcurrentWriters (11ms)
+  + ZeroThresholdBoundaries
+  + CloseIdempotentAndClosedAppend
+  + LazyOpenAndPathRequired
+  + DefaultOptionsAndFacade
+  + FsyncMergingRatio
+  11 passed, 0 failed, 0 skipped
+[HEAPTRC] OK
+build-hygiene=pass
+
+覆盖（任务卡必备清单）：
+- 条数阈值触发: CountThresholdCommit
+- 时间阈值触发: TimeThresholdFlushIfDue / TimeThresholdOnAppend（注入时钟确定性驱动）
+- 强制 flush: ForcedFlush
+- 崩溃语义（未 flush 不冒充已确认）: CrashSemantics（Append=False 语义 + Stats.RecordsPending）
+- 多写者并发安全: ConcurrentWriters（4 写者 × 200 条，精确一次校验）
+- 空批/零阈值边界: ZeroThresholdBoundaries（含 AppendBytes 零字节、空批 Flush 不进计数）
+- 其余: Close 幂等 + Close 后 Append 抛 EInvalidOperationError、空路径 EArgumentError、
+  惰性打开/门面转发、fsync 合并比（32 条 / MaxRecords=16 → SyncCount=2）
+
+================================================================================
+## 2) bench（core 既有 nextpas.core.bench 框架）
+================================================================================
+
+$ cd core/benchmarks/nextpas.core.fs/bench_appendbatcher
+$ make run
+rc=0
+
+=== nextpas.core.bench v1.0 ===
+
+Environment:
+  OS: Linux
+  CPU: x86_64
+  Cores: 44
+  FPC: 3.3.1
+  Time: 2026-10-19T12:16:47
+
+Benchmark Results:
+
+  Name                                     Iterations      ns/op      ops/s     StdDev     Median        P95        P99
+  -------------------------------------------------------------------------------------------------------------------------------
+  Append/1-record                             102,191      556.8  1,795,879       66.3      530.8      647.5      668.8
+  Commit/merge-64                                 100  3051246.0        327    84934.3  3048671.3  3160532.6  3178343.8
+  Durable/single-record                           100  3172763.7        315    80293.5  3203170.3  3251304.7  3255726.8
+
+  统计摘要（框架输出）:
+  Append/1-record:        Mean 556.8 ns  StdDev 66.3 ns  Median 530.8 ns  CV 11.9%
+  Commit/merge-64:        Mean 3.05 ms  StdDev 84.93 µs  CV 2.8% OK
+  Durable/single-record:  Mean 3.17 ms  StdDev 80.29 µs  CV 2.5% OK   Throughput 58.2 KB/s (189 B/op)
+
+关键数字：
+  Append/1-record        P50 = 530.8 ns/条, P95 = 647.5 ns/条, P99 = 668.8 ns/条, 1,795,879 条/秒（内存缓冲，非耐久）
+  Commit/merge-64        20,975.0 条/秒（64 条合并为一次 Write + 单次 fsync；3.05 ms/批）
+  Durable/single-record  315.2 条/秒（现路径基线：一条一开一写一 fsync 一关）
+  组提交吞吐提升 = 66.55 x
+  组提交统计: appended=38720 committed=38720 pending=0 flushes=605 fsyncs=605
+
+JSON 结果落盘: core/benchmarks/nextpas.core.fs/bench_appendbatcher/build/bench-fs-appendbatcher.json
+（build/ 由 core/.gitignore 忽略，不进提交）
+
+口径说明：
+- Commit/merge-64 的 64 条是**语义提交单元**（read-modify-append 组提交批大小），非计时放大循环；
+  计时全部走 TBenchSuite（SetMinDuration 50ms / SetMinSamples 5），未自定义计时、未手工缓解。
+- Append/1-record 每 8192 条周期 flush 一次以限内存（flush 出现在 <0.01% 的 P99 抽样里）。
+
+================================================================================
+## 3) 契约 / 静态检查
+================================================================================
+
+$ cd /home/dtamade/projects/nextPas/.worktrees/code888-t42a-t54a-20261019
+$ ./scripts/fs-contract-check.sh
+rc=0
+通过: 49  失败: 0  警告: 0
+契约门禁: 全通过
+（含 C8 新测试目录声明：test_fs_appendbatcher 已写入 core/docs/fs/CONTRACT.md §6）
+
+$ make hygiene
+build-hygiene=pass
+（focused 门禁内已自动跑两次 build-hygiene-check.sh，均 pass）
+
+================================================================================
+## 4) 产物清单（core worktree 内）
+================================================================================
+
+新增:
+- core/src/nextpas.core.fs.appendbatcher.pas          追加组提交单元（缓冲+双阈值+合并 fsync）
+- core/tests/nextpas.core.fs/test_fs_appendbatcher/    门禁（Makefile + test_fs_appendbatcher.lpr）
+- core/benchmarks/nextpas.core.fs/bench_appendbatcher/ bench（Makefile + bench_appendbatcher.lpr）
+修改:
+- core/src/nextpas.core.fs.pas                         门面 re-export（IAppendBatcher/Options/Stats/NewAppendBatcher）
+- core/docs/fs/CONTRACT.md                             契约 v1.18：§1.1/§1.2/INV-16/§4/§5/§6/变更记录
+
+分层归属判决：fs（L2）而非 io（L1）——合并 fsync 依赖 IFile.Sync（L2），io→fs 构成反向依赖。
+复用清单（未重复造）：IFile.Sync/Sync 原语、nextpas.core.sync.Mutex（内建互斥）、
+bytes.ops 几何增长、time.GetTickCount64（默认时钟）、fs.stream.FsOpen、fs.base 常量。
+
+================================================================================
+## 5) 未完成项 / 边界（如实）
+================================================================================
+
+- 未 landing：core main 工作树不干净（他人在用、有未提交改动）+ T-02 裁决未落地，
+  本次仅在 worktree 分支 task/code888-t42a-t54a-20261019 提交，未 merge、未 push。
+- app 侧接线（b 段：code888.session.core.pas EventSyncBatch/FlushPendingOutside/WriteMetaOutside）
+  本轮按口径未做；须待 core landing 后按消费时序（bridge §2.4 / `make check-core`）进行。
+- 时间阈值触发是协作式（FlushIfDue/TimeUntilDueMs），core 未内建后台计时线程（设计决定，见 INV-16）。

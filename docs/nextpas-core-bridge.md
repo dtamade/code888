@@ -1120,3 +1120,90 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 ---
 
 本文是 code888 与 nextpas.core 之间的**稳定桥接契约**。实现与补丁在触达通用能力时，以本文 + core 侧规范为准。
+
+---
+
+## 10. T-42a / T-54a core 反哺登记（2026-10-19，**未 landing**）
+
+**状态：未 landing，原因：core main 工作树不干净 + T-02 裁决未落地。**
+载体：core worktree `/home/dtamade/projects/nextPas/.worktrees/code888-t42a-t54a-20261019`，分支 `task/code888-t42a-t54a-20261019`，基线 `e92e82723b`（core origin/main）；仅在 worktree 内提交，未合并、未推送。按 §2.4 消费时序，**b 段 app 接线须待 landing（落 origin/main + `scripts/core-required-symbols.txt` 登记 + `make check-core` 绿）后启动**。
+
+### 10.1 T-42a：core `AppendBatcher`（追加组提交）
+
+**core 新面**（L2，fs 家族；归属 fs 而非 io：合并 fsync 依赖 `IFile.Sync`(L2)，io→fs 为反向依赖）：
+
+- 单元：`nextpas.core.fs.appendbatcher`（新）；门面 re-export：`nextpas.core.fs`
+- 契约：`core/docs/fs/CONTRACT.md` v1.18（§1.1/§1.2、INV-16、§4 线程安全、§5 内存、§6 测试）
+
+```pascal
+function NewAppendBatcher(const APath: string;
+  const AOptions: TAppendBatcherOptions): IAppendBatcher;
+function DefaultAppendBatcherOptions: TAppendBatcherOptions;   // 256 条 / 1000 ms / #10 行分隔
+IAppendBatcher = interface
+  function Append(const ARecord: string): Boolean;             // True = 本条已 fsync 确认
+  function AppendBytes(const ABuf; const ACount: SizeUInt): Boolean;
+  procedure Flush;                                             // 整批一次 Write + 单次 fsync
+  function FlushIfDue: Boolean;                                // 协作式时间阈值泵
+  function TimeUntilDueMs: Int64;
+  procedure Close;                                             // Flush + 释放句柄；幂等
+  function GetStats: TAppendBatcherStats;                      // Appended/Committed/Pending/FlushCount/SyncCount
+end;
+```
+
+崩溃语义显式化：「已确认写入」= 已 fsync；`Append=False` 表示仍在内存缓冲、崩溃即丢（不冒充已确认，`Stats.RecordsPending` 可见）。阈值 `MaxRecords`/`MaxIntervalMs`（≤0 = 关闭）、`LineSep`、`InitialCapacity`；文件惰性打开（首次落盘 `fmAppend|fmCreate`）。
+
+**单测/bench 结论**（core 既有 `nextpas.core.test` / `nextpas.core.bench` 框架）：
+
+- 门测 `core/tests/nextpas.core.fs/test_fs_appendbatcher`：**11 passed / 0 failed / 0 skipped**，heaptrc 0 leak（条数阈值、时间阈值、强制 flush、崩溃语义、4 写者并发精确一次、空批/零阈值边界、fsync 合并比、门面转发）
+- bench `core/benchmarks/nextpas.core.fs/bench_appendbatcher`（44 核，FPC 3.3.1）：单条追加 **P99 = 668.8 ns**（P50 530.8，1.80M 条/秒，内存缓冲非耐久）；**组提交（64 条/次 fsync）= 20,975 条/秒**；现路径基线（一条一开一写一 fsync 一关）= 315.2 条/秒 → **66.55×**
+- 契约门禁 `scripts/fs-contract-check.sh`：49/0/0 全通过；`make hygiene` = pass
+- 证据：`build/logs/t42a-appendbatcher-20261019.txt`
+
+**b 段切换点**：`code888.session.core.pas` 的 `EventSyncBatch` / `FlushPendingOutside` / `WriteMetaOutside`（唯一耐久点）；本段未接线。
+
+### 10.2 T-54a：JSON 标量面下沉 core
+
+**判决：扩展既有 `nextpas.core.json` 门面**（不新建单元；明确不在 app 侧新建 `shared.jsonscalar` 扩面）。契约：`core/docs/json/CONTRACT.md` v2.2 §2.3。
+
+```pascal
+function TryJsonFieldStr(const AText, AKey: string; out AValue: string): Boolean;   // 文本入口，fail-closed
+function TryJsonFieldInt(const AText, AKey: string; out AValue: Int64): Boolean;
+function TryJsonFieldBool(const AText, AKey: string; out AValue: Boolean): Boolean;
+function JsonIntFieldStrict(const AValue: TJsonValue; const AKey: string;
+  ADefault: Int64 = 0): Int64;                                                      // 仅 jnkInt
+function TryJsonFieldIntMin(const AObject: TJsonValue; const AKey: string;
+  AMin: Int64; out AValue: Int64): Boolean;                                         // 严格 int + 闭区间下界
+function JsonFieldIsNull(const AValue: TJsonValue; const AKey: string): Boolean;
+```
+
+- 覆盖 app 现状 5 处：`shared.jsonscalar` → `JsonStrField`/`JsonIntFieldStrict`/`JsonBoolField`/`TryJsonFieldStr`；`server.ide.pas GetIntField` → `TryJsonFieldIntMin(...,1,...)`；`tools.mcp.oauth.pas ExtractJsonStr` → `TryJsonFieldStr`；`tools.question.pas GetStr/GetBool`、`tools.patch.pas GetStrField` → 既有 `JsonStrField`/`JsonBoolField`（同语义）。
+- **转义单源不在 json 面**：owner 为 `nextpas.core.text.conv.JsonEscape`（实现 `text.escape`；小写 hex、DEL 转义 `\u007f`）。与 app oauth 手写转义的两处字节差异（hex 大小写、DEL）已在门测钉住；语义（解码值）等价。
+- **SQL 注入式转义：现状 5 处均无此需求**，core 面不引入。
+- `JsonIntField` 宽松语义（int 或 real 截断）保持不动，与 strict 面的区别在门测显式钉住。
+
+**单测结论**：
+
+- 等价性门测 `core/tests/nextpas.core.json/test_json_scalar`：**11 passed / 0 failed / 0 skipped**，heaptrc 0 leak（app 现状实现逐行复刻对照；边界含空串、引号、反斜杠、控制字符、DEL、非 BMP（4 字节 UTF-8）、>100 KiB 超长串、int64 边界/指数/real 数字格式）
+- 回归：`test_json_facade` 25/0/0；`test_json_facade_surface` 4/0/0
+- 契约门禁 `scripts/json-contract-check.sh`：19/0/0 全通过
+- 证据：`build/logs/t54a-jsonscalar-pathverdict-20261019.txt`
+
+### 10.3 路径族逐族判决（复用判决；本轮不实现 app 替换）
+
+判决：`nextpas.core.path` **在位可覆盖全部 5 族**，无需 core 新增原语。逐族：
+
+| # | 族（app 位置） | 现状 | 判决 | core 复用函数 | 备注（b 段替换点） |
+|---|----------------|------|------|----------------|--------------------|
+| 1 | `tools.search.pas:129 RelPath` | ToSlash + 双归一 + within-root 门 + Copy 数学 | 复用 | `PathToSlash` + `PathNormalize` + `PathWithinRoot` + `PathStripPrefix` | 相等路径现状回退全路径、`PathStripPrefix` 返回 `'.'`——b 段显式处理相等分支保持现状输出 |
+| 2 | `tools.flock.pas:235 NormalizePath` | trim + 快径（含 `System.Pos` RTL 直连）+ 全归一 + 循环剥尾斜杠 | 复用 | `PathToSlash` + `PathNormalize` + `ExcludeTrailingPathDelimiter`（=platform trim_sep：去全部尾分隔符、保留根） | 快径为等价短路（须门测钉住输出等于全归一）；替换后 RTL 直连清零；app 循环会把 `C:\` 削成 `C:`，core 语义更正确 |
+| 3 | `runtime.hosts.pas:358 ToRel` | 不带归一的字符串前缀判定 + Copy | 复用 | `PathWithinRoot` + `PathStripPrefix` | core 双侧归一（更严）；相等路径现状返回 False，core 返回 `'.'`——b 段映射 |
+| 4 | `tui.runtimeport.pas:274/313 TuiPathWithinRoot` | inline 转发 cells | **已复用**（K2.2 完成） | `PathWithinRoot`（经 `CellPathWithinRoot`） | 保留命名转发壳一版本 |
+| 5 | `tui.runtimeport.cells.pas:196/775 CellPathWithinRoot` | 一行转发 core | **已复用**（K2.2 完成） | `PathWithinRoot` | — |
+
+结论：路径族的 core 面已在上位（K2.2 已完成 2 族）；剩余 3 族属 b 段替换（含相等分支/Trim 方言显式处理），本段按口径不动 app `src/**`。
+
+### 10.4 未完成项
+
+- 未 landing（原因见节首）；未 merge、未 push。
+- app 侧接线（T-42b 耐久点切换、T-54b 五处替换、路径族 1/2/3 替换）均属 b 段，待 landing 后启动。
+- 路径族判决为逐族阅读判决（引用 core 在位原语与既有门测），本 lane 未在 app 侧建替换、未跑 app 测试。
