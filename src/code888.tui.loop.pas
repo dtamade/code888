@@ -651,6 +651,7 @@ var
   LStart: TInstant;
   LBefore, LMaxLine, LTarget, LStep, LClean: Integer;
   LLinesDone, LElapsedUs: Integer;
+  LProceed: Boolean;
 begin
   Result := -1;
   if FSession = nil then
@@ -669,8 +670,14 @@ begin
   while LEd.Frontier < LMaxLine do
   begin
     LElapsedUs := Integer(TInstant.Now.DurationSince(LStart).AsMicroseconds);
-    if not PumpShouldContinue(LElapsedUs, LLinesDone, ABudgetUs,
-      CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES) then
+    LProceed := PumpShouldContinue(LElapsedUs, LLinesDone, ABudgetUs,
+      CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES);
+    { 正预算首片保证：微秒级预算在负载下首检即可能到界，若首片也停则高亮
+      永久饥饿（无任何 tick 前进）；非正预算/零上限仍 fail-closed。 }
+    if (LLinesDone = 0) and (ABudgetUs > 0) and
+       (CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES > 0) then
+      LProceed := True;
+    if not LProceed then
     begin
       if (ABudgetUs > 0) and (LElapsedUs >= ABudgetUs) then
         Inc(FPumpBudgetYields)

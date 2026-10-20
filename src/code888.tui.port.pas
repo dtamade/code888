@@ -34,6 +34,10 @@ type
 
   { 运行时桥快照轮询与流式通道抽象（原 TRuntimeBridge 具体方法提升至端口） }
   TStreamPhase = (spNone, spThinking, spText);
+  { E3-T7-α 外部变更观察主类型（core TFsWatchKind 的应用侧镜像：端口不
+    暴露 core 事件记录，tick 消费面只认主类型；序与 core 同向便于映射）。 }
+  TTuiWatchKind = (twkNone, twkCreated, twkDeleted, twkModified, twkOverflow,
+    twkOther);
   TTuiWorkspaceInfo = record
     State: string;
     Active: string;
@@ -235,6 +239,18 @@ type
     function ReadFileText(const APath: string; ACap: Int64; out AText: string;
       out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
       out ANote: string): TuiFileReadStatus;
+    { E3-T7-α 文件指纹：单次 stat 回 size + mtime（纳秒）；缺失/目录/异常
+      → False（调用方据此判「消失/不可读」，节流与裁决在 loop 侧）。 }
+    function StatFile(const APath: string; out ASize, AMTime: Int64): Boolean;
+    { E3-T7-α 外部变更观察适配（core fs.watch；裁决=采纳，见 CONTRACT
+      §E1.6）：注册单文件观察（幂等：已注册直接 True）；路径缺失或 watcher
+      不可用 → False（调用方按「无观察」继续，节流 stat 兜底在 loop 侧，不抛）。 }
+    function WatchAdd(const APath: string): Boolean;
+    { 非阻塞轮询（core Poll 超时 0，由既有 tick 驱动，零新线程）：无事件
+      → False；有事件 → True + 路径 + 主类型。积压事件逐次 tick 取完。 }
+    function WatchPoll(out APath: string; out AKind: TTuiWatchKind): Boolean;
+    { 注销观察（未注册 = no-op）；关页/换文件时调用，幂等。 }
+    procedure WatchRemove(const APath: string);
   end;
 
   { S45b 左栏折叠窄口：折叠项目键取回 + 规范 JSON 落盘（工作区桶，跨会话）。

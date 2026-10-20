@@ -152,3 +152,7 @@ IGitRepository	-	git 接口
 TGitDiff	-	git diff 载体
 MessageText	-	消息文本提取
 ECore	-	core 异常基类
+unit nextpas.core.fs.watch;	-	外部变更观察 facade（T7 首选面；tick 驱动 Poll 超时 0）
+IFsWatcher	-	观察器接口（Add/Remove/Poll/Close）
+NewFsWatcher	-	观察器构造（懒建，零新线程）
+TFsWatchEvent	-	观察事件载体（Kind/Name/IsDir）

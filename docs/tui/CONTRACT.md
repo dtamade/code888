@@ -2349,6 +2349,9 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   「无尾换行 n+1 行须拒绝」门测）、grok-build `EDIT_HL_MAX_LINES` 按
   「`\n` 数 + （不以 `\n` 收尾 ? 1 : 0）」。不满足 → 不建升级面，留首屏行级；
   分片步长 `CODE888_TUI_EDIT_HIGHLIGHT_SLICE`（T1 = 64 行；T2 收敛为时间预算）。
+  **正预算首片保证（W3c 修）**：微秒级预算在负载下首检即可能已到界，若首片也停
+  则高亮永久饥饿；故正预算 ∧ 正行帽时首片不判预算（非正预算/零帽仍 fail-closed
+  不推进），测试钉住 `PumpHighlightForTest(0) = 0` 与正预算至少一片。
 - **行表（W2a 换）**：caret 模型（行数 = 1 + #10 数，空文占 1 行，与 core
   `IInputEditor.LineCount`/`CursorRow` 同形 —— 旧模型「末换行不产空尾行」会让
   末行光标落在行表外），由 core `text.lineindex` 建（`LineIndexBuildEditor`
@@ -2356,6 +2359,15 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   唯一写点 = `NoteEdited`；升级面同点按 `ApplySpan` 增量失效，前沿回拉
   `min(Frontier, 改动行 − 1)`，不再整篇重灌（实测 10k 行档：拼接 p50 0.014ms
   vs 同数据整表重建 0.698ms，重建后逐项相等门测钉住）。
+- **外部变更观察（E3-T7-α，W3c 裁决 = 采纳 core `fs.watch`）**：core
+  `origin/main` 已在位（`nextpas.core.fs.watch`：`IFsWatcher`/`NewFsWatcher`/
+  `Poll(out, TDuration)`）；**不启用 tick+stat 回退**。适配层为
+  `IWorkspacePort` 加性三法（`WatchAdd`/`WatchPoll`/`WatchRemove`）：懒建观察器、
+  同路径幂等注册（防 wd 复用双投递）、`Poll` 超时 0 由既有 tick 驱动（零新线程）、
+  空名 `fwkOther`（Linux IN_IGNORED，Remove 后内核补投）过滤不外报；路径缺失或
+  观察器异常 → False/静默，调用方按「无观察」继续。`StatFile`（size + mtime ns）
+  为独立指纹能力，W5b 的 ≥1s 节流提示与消失判定消费之。能力登记见
+  `scripts/core-required-symbols.txt`（`make check-core` 覆盖）。
 - **保存失败**：buffer 与 `fdsSaveFailed` 态保留 + 状态行 note（不静默）。
 - **外部编辑**：临时件 0600 + 结束删除；任一探测命中即保留原稿；`eeoApplied`
   只写回 buffer 并置脏（落盘仍走 `Ctrl+S`，写入路径单源）。
