@@ -12211,4 +12211,5 @@
   - 真二进制 E2E：`--config` 合法 14 键 rc=0；六项非法值（effort/context.max_bytes/workflow.enabled/theme/frame_max_units/scroll.step）逐键报错、rc=3；未知 `provider.mystery` 默认容忍 rc=0。
   - 性能：`config.Keys.extended` **829.52 µs/op**（20 遍 ×14 键 + 62 键 schema ≈ **2.96 µs/键**，Plan 线 100 µs/键）；`bench-check` 全部断言通过（证据 `build/logs/t25-bench.log`）。
 - 结论：T-25 完成标准达成；键面单源就位，T-21/T-23/T-24/T-31/T-32/T-34/T-43 只消费不回写键表。跨仓债：T-11 core lane 尚未并入 `origin/main`（检出 `d22c464f15`，ahead 3 / behind 118），待全量门禁后按规则 7 裁决。
+- 提交：`c6b8a3b4`（feat(config): T-25 配置键单源）。
 - 下一步：L2 关键路径 **T-23**（provider.model/effort 三级来源 + `--model`/`--effort` + `/model` + 状态栏），随后 T-21/T-24。
