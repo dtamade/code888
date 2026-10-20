@@ -12106,3 +12106,27 @@
 - 文档同步：本轮即文档轮；`CHANGELOG.md` 已滚动；对外接口/配置零变更。
 - 提交：`docs(changelog)` `915ebe41`（快照滚动）；本记录批 `e38fede2`（回填）（哈希由回填提交补录）。
 - 下一步：等待用户新指令（本波 R20–R40 全收官）。
+
+## R840 T-11 收口：流式零物化装载达标（S1 148.9 ms / CPU 140 ms，9.9×）+ 缺省路径门测全绿
+
+- 时间：T-11 实现与 A/B 取证 2026-10-19（跨轮）；缺省路径门测 2026-10-20 12:42:54–12:47:58（CST，UTC+8）；记录与提交 2026-10-20。
+- 目标：完成 T-11 完成标准——等价门测绿 + 新基准达标（S1 ≤250 ms + 反回归门 ≤195 ms）+ `test-session`/`test-protocol`/`test-runtime` 全绿；并把缺省 core 检出推进到反哺后的 rev。
+- 改动：
+  - `src/code888.protocol.types.pas`：`TEventKindId` 枚举 + `EventKindIdOf`（事件 kind 单源映射）。
+  - `src/code888.protocol.codec.pas`：`TEventEnvelopeView` + `TryEventEnvelopeFromView`；`ScanEventEnvelope` 单源信封扫描核（`TryEventFromView` 复用，接受域逐字节一致）；标量 `TakeRaw` 快径（`ScanJsonNumber`、`TStringView.Create` 零钳位、标量不走 `JsonScanSkipValue`）。
+  - `src/code888.protocol.pas`：facade 别名 + wrapper（`session.core` 只依赖 protocol 门面）。
+  - `src/code888.session.pure.pas`：`TFoldEventView` + `FoldSessionEventViews`（唯一 reducer；`FoldSessionEventsContinue` 零解析投影适配同一环，无第二实现）。
+  - `src/code888.session.core.pas`：`TEventLineIter` 单遍计数；`LoadEventsFromDisk` 全量路径改 `LoadFullFromText` 流式零物化——折叠期只留 kind/payload 视图，`FEvents` 仅在折叠成功后回填尾 ≤`SessionMemCap` 行（二次解析 ≈3%）；增量路径语义不变。
+  - `src/code888.session.pas`：导出 `TSessionLoadStats`（只读可观测计数）。
+  - `tests/session/test_session.lpr` +14 腿（行迭代 oracle、现场↔重载等价、>消息窗、stats/bind、增量续折、回滚保真、坏 payload 行号、读次数）；`tests/protocol/test_protocol.lpr` +2 腿（3,000 变异差分门 + message payload 对拍）。
+  - probes：`probes/t11_baseline_load.lpr`（稳定 API A/B 两臂同源）+ `t11_load_profile` / `t11_open_cost_split` / `t11_read_ab` / `t11_codec_diag` / `t11_fold_cost` / `t11_fold_diag` / `f_torn_tail_diag` + `t11_cpu.inc`。
+  - 证据入库：`build/logs/t11-ab-ratio-20261020.txt`、`build/logs/t11-callgrind-20261020.txt`、`build/logs/t11-tests-20261020.txt`。
+  - core 反哺（独立 worktree `code888-core-t11-integ-20261019`，分支 `task/code888-core-t11-integ-20261019`）：`4f87e57e88` ScanSkipWhitespace 标量快径、`48f1d3c86b` `nextpas.core.json.span`、`d22c464f15` `FsReadFileTextVerbatim` + JSON 跨度 SWAR 头 + 差分测试；缺省检出 `nextPas/.worktrees/code888-core-main` 已 fast-forward 到 `d22c464f15`（detached，src dirty 0）。
+- 验证：
+  - 缺省路径（`make check-core test-session test-protocol test-runtime`，core `d22c464f15`）：`GATE_RC=0`；check-core PASS（capabilities 121 = units 91 + symbols 30，missing 0；相对 `origin/main` behind 8 / ahead 3，即三条反哺提交尚未落 core main）；session **214 passed / 0 failed / 0 skipped**（13 shard 全 PASS）；protocol **75/0/0**（`T-11 DIFF dom_accept=1723 view_accept=1722 both=1722 relax_violations=0 mut_caught_by_view=2290 fixture_muts=3000`）；runtime 11 套件 **224/0/0**（steer 18 / team 40 / jobs 37 / interject 7 / compact 18 / checkpoint_wire 6 / plan 7 / retry 11 / sched 64 / workflow 11 / coord 5）。
+  - 性能（同夹具 `benchmarks/session/fixtures/session-63k.jsonl`，63,000 事件 / 10,911,030 B；同机；taskset 27,15；loadavg≈2.3；交替 A/B n=9）：基线 `8a54b236` 中位 CPU **1,380 ms** / 墙 **1,383.631 ms**；当前中位 CPU **140 ms** / 墙 **148.866 ms** ⇒ CPU **9.86×** / 墙 **9.29×**。硬门 ≤250 ms PASS；反回归门 ≤195 ms PASS。
+  - Ir（callgrind，load-invariant）：1,204,402,089 → 1,138,530,689（SWAR）→ 1,028,605,841（单遍迭代器 + TakeRaw）→ **958,110,254**（流式零物化）。
+  - core 侧测试（integration worktree）：`test_json_span` 7/0/1（差分总不匹配 0）、`test_text_view` 35/0/0、`test_fs_readtext` 7/0/0。
+- 结论：T-11 完成标准全部达成；S1 与反回归门同时绿，等价性由 session/protocol 门测钉住。core 三条反哺提交仍待落 `origin/main`（core 主工作树有他人未提交改动，AGENTS#7 禁止直合；本仓缺省检出以专用 worktree 承载）。
+- 文档同步：`docs/remediation.md` T-11 卡已回填成本模型/夹具/执行期新增四；FPC RTL 零新增；公开面仅增 `TSessionLoadStats` 只读观测（无落盘格式变更、旧会话零迁移）。
+- 下一步：L2 关键路径——T-13 窗口化惰性物化（S2 ≤100 ms，SESSION lane 续作）；并行收口 T-60 文档单源与 T-58 per-target 闭包。

@@ -1,0 +1,657 @@
+START 2026-10-20T04:42:54Z
+core src         : /home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src
+checkout rev     : d22c464f15c685de0cd05cd3bba944730e112702
+checkout branch  : HEAD (date 2026-10-20)
+src dirty files  : 0
+vs origin/main   : behind 8 / ahead 3
+recorded rev     : 9a1b1a9e259bbb370bd3c6ee7ba5e39203511703 (2026-10-18)
+note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)
+capabilities     : checked 121 (units 91 + symbols 30, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout d22c464f15c685de0cd05cd3bba944730e112702 [HEAD] @ 2026-10-20, src dirty 0; record 9a1b1a9e259bbb370bd3c6ee7ba5e39203511703; capabilities checked 121 = units 91 + symbols 30 [scan units+symbols], missing 0)
+timeout 600 /home/dtamade/projects/code888/build/bin/test_session
+
+
+> code888.session (214 tests)
+  + T-11 line iter vs ReadFileLines oracle (94ms)
+  + T-11 fold live vs reload equivalence (102ms)
+  + T-11 fold window beyond msg cap (15.72s)
+  + T-11 fold stats shape + bind derivation (87ms)
+  + T-11 fold incremental extend (67ms)
+  + T-11 fold extend fidelity rollback after cap trim (131ms)
+  + T-11 fold valid envelope bad msg line no (21ms)
+  + FUNC create append order
+  + FUNC fork to branch point (M12 §4.2 knife-18) (130ms)
+  + FUNC event cursor find (R3 L1a) (37ms)
+  + INV snapshot immutable
+  + FUNC budget reserve/commit/release
+  + FUNC budget pure rules (B102)
+  + FUNC sort by updated desc (B103)
+  + FUNC recent non-positive limit (B105) (42ms)
+  + EDGE budget negative rejected
+  + FUNC bind one active
+  + FUNC compact meta event
+  + EDGE terminated write
+  + EDGE empty id
+  + EDGE GetMessage/GetEvent bounds reject
+  + D19 persist load list rebuild (39ms)
+  + ERR session not found
+  + FUNC encode workspace key
+  + DEP Code888Home no SysUtils path
+  + CODEC meta json
+  + SESSION-TREE summary from messages
+  + SESSION-TREE summary persists in meta (44ms)
+  + M7xD19 knife-4 exec context persist (55ms)
+  + M7xD19 knife-4 exec context non-persist
+  + B188 provider name persist (32ms)
+  + FUNC list recent order (25ms)
+  + FUNC NowTs real ISO on disk (20ms)
+  + ERR corrupt line number (18ms)
+  + ERR append readonly fails (17ms)
+  + D19 compact survives load fold (54ms)
+  + D19 meta updates on durable append (24ms)
+  + D19 multi compact chain + post append (75ms)
+  + D23 open or create + title seed (42ms)
+  + FUNC NewSessionId shape
+  + EDGE reject dangerous session id
+  + EDGE require valid session id raises with ctx
+  + FUNC RecordMessage atomic (33ms)
+  + FUNC ListSessionsRecent limit (38ms)
+  + FUNC FindRecent flips on append (33ms)
+  + FUNC Terminate event survives load (41ms)
+  + FUNC SetTitle flushes meta (20ms)
+  + FUNC load restores seq (47ms)
+  + FUNC LoadSessionById newest bucket (58ms)
+  + FUNC budget commit emits event
+  + FUNC peek session meta (32ms)
+  + FUNC bind/unbind survives load (51ms)
+  + D19 bind persists into meta list/fallback (43ms)
+  + FUNC hidden filtered from list (47ms)
+  + FUNC DeleteSession removes dir (25ms)
+  + L3/T5 unreadable events fail open (25ms)
+  + K84 rename session disk (30ms)
+  + EDGE blank lines in events skipped (30ms)
+  + K87 interleaved meta snapshot (41ms)
+  + K87 concurrent append+title stress (26.41s)
+  + K87 terminated rename raises (29ms)
+  + K90 resolve project keys (29ms)
+  + K91 project registry (24ms)
+  + K91 meta project id backfill (32ms)
+  + K92 move session domain (99ms)
+  + B27 corrupt move rolls back (50ms)
+  + K95 worktree common-dir identity (22ms)
+  + B1 real submodule independent key (18ms)
+  + K98 capture and apply (57ms)
+  + K98 guards and discard (86ms)
+  + K99 move with changes (109ms)
+  + D4 move-with-changes rerun idempotent (95ms)
+  + K100 move outcome tri-state + moved changes audit (164ms)
+  + K101 binary migration (105ms)
+  + K101 native binary migration (85ms)
+  + worktree identity parsing (B125) (1ms)
+  + gitfile target single source (D2) (1ms)
+  + ckpt trail-only create+index (50ms)
+  + ckpt watermark seq+count (83ms)
+  + ckpt index rebuild on missing (60ms)
+  + ckpt corrupt index recovers (57ms)
+  + ckpt session mismatch fail-closed (12ms)
+  + ckpt non-persisted fail-closed
+  + ckpt snapshot restore wins (95ms)
+  + ckpt created file removed (90ms)
+  + ckpt deleted file recreated (91ms)
+  + ckpt untracked-after removed (86ms)
+  + ckpt patch truncated (48ms)
+  + ckpt rollback turns joint (106ms)
+  + ckpt rollback clamp pre-context (81ms)
+  + ckpt rollback invalid no-op (49ms)
+  + ckpt fold on load (89ms)
+  + ckpt no user turns fails (29ms)
+  + ckpt archive self (23ms)
+  + ckpt archive child (42ms)
+  + ckpt rollback to newer fails (79ms)
+  + ckpt count (80ms)
+  + ckpt fts find by label (73ms)
+  + ckpt fts and-or (74ms)
+  + ckpt fts missing rebuilds (55ms)
+  + ckpt fts corrupt falls back (58ms)
+  + ckpt fts empty is list (80ms)
+  + export sanitize json pair (k18)
+  + export sanitize env pair (k18)
+  + export sanitize bearer+pkey (k18)
+  + export sanitize clean identical (k18)
+  + export sanitize versioned keys (k18)
+  + export sanitize secret key shapes (k18)
+  + export sanitized roundtrip (k18) (51ms)
+  + export raw keeps (k18) (35ms)
+  + export missing fail-closed (k18)
+  + P2-151 export error triple single-source
+  + R723 capture-notgit single-source
+  + R733 capture-toolarge single-source
+  + R734 apply-kinds single-source
+  + R735 discard-notgit single-source
+  + R736 apply-notgit single-source
+  + R737 apply-dirty-texts single-source
+  + R738 no-manager-texts single-source
+  + R739 apply-binary-texts single-source
+  + R740 capture-prefix-texts single-source
+  + R741 ckpt-prefix-texts single-source
+  + R726 ckpt-gitrestore single-source
+  + R727 ckpt-nothingtodrop single-source
+  + R728 ckpt-ftscorrupt single-source
+  + P2-152 export residual single-source (28ms)
+  + P2-153 share texts single-source
+  + export share tri-state (k18) (35ms)
+  + R707 effective share mode env override
+  + K1 atomic meta roundtrip (26ms)
+  + K1 atomic fork bytes equal (74ms)
+  + K1 atomic failure keeps old (20ms)
+  + K6.3 index rebuild list parity (39ms)
+  + K6.3 index external proof (26ms)
+  + K6.3 index corrupt rebuilds (39ms)
+  + K6.3 index incremental update (66ms)
+  + K6.3 index find (40ms)
+  + S-T5 update on create/fork/rename uses index (177ms)
+  + K6.10 presence touch list leave (32ms)
+  + K6.10 presence corrupt recovers (13ms)
+  + K6.10 presence stale pruned (13ms)
+  + brief Err distinguishes failure from empty
+  + W1 torn tail heals prefix (29ms)
+  + W1 torn tail mid-file corrupt (29ms)
+  + W7 fork rejects unknown kind real path (30ms)
+  + W7 torn tail with newline still corrupt (30ms)
+  + W7 torn heal then append no glue (45ms)
+  + W7 corrupt meta tolerated (29ms)
+  + W7 balanced braces adversarial
+  + W7 presence overwrite and empty guards (12ms)
+  + W7 archive target exists no half move (62ms)
+  + W7 checkpoint staging isolated (47ms)
+  + W7 payload corrupt has line no (29ms)
+  + W1 presence touch honest serial (39ms)
+  + W1 presence cap trims oldest (10ms)
+  + W1 presence parallel touch last-wins (111ms)
+  + W1 window vs total semantics (17.67s)
+  + K6 phase enum frozen ordinals
+  + K6 phase str roundtrip
+  + K6 phase classifies all EK kinds
+  + K6 phase unknown explicit
+  + K6 ack pure rules
+  + K6 owner-only pure
+  + K6 fork admitted list
+  + W2 fork admits equals known phase
+  + W2 barrier alias equals pure
+  + W2 session meta has messages
+  + K6 flush-and-ack real path (23ms)
+  + K6 presence barrier thin
+  + K7 fts tokenize ascii fallback
+  + K7 fts bm25-lite ordering
+  + K7 fts rebuild recall location
+  + K7 fts damaged rebuild real path (53ms)
+  + M-P2F2 fts ranked rare first (39ms)
+  + Y-T3 fts ranked honest order (174ms)
+  + M-P2F2 fts ranked empty is list (40ms)
+  + K7 two-pass pure
+  + K7 two-pass real path (55ms)
+  S1 heap: used 99216 -> 99392 delta=176
+  + S1 heap stress 1000x4 tunable (6.48s)
+  + F scan blank lines byte prefix (88ms)
+  + F predicate hidden and cap (2.67s)
+  + F list fork children (169ms)
+  + Y-T5 index update direct upsert (76ms)
+  + F fork preview (140ms)
+  + F session diff dual face (154ms)
+  + F session diff strings degrade (补刀)
+  + R705 ByTexts fail-closed (93ms)
+  + F threshold predicate 99/100/101
+  + F search below 99 walks true source (2.63s)
+  + F search at 100 indexed (2.71s)
+  + F search empty query no io (79ms)
+  + F torn-tail scan vs load divergence (50ms)
+  + F concurrent double fork (129ms)
+  + F global search facade
+  + S-T1 page cursor round-trip
+  + S-T1 event list paged (36ms)
+  + S-T1 event list paged edges (34ms)
+  + Y-T1 export paged keyset (64ms)
+  + S-T4 fts query shaping
+  + S-T4 ckpt tokenize single-source
+  + S-T6 index health (40ms)
+  + Y-T4 index health mismatch (516ms)
+  + Y-T4 index health stale (25ms)
+  + Y-T4 index health long window warn (14.24s)
+  + Y-T4 index health empty workspace
+  + Y-T2 try find brief routes by threshold (2.78s)
+  + Y-T2 find ranked caps at 50 (1.57s)
+  + Y-T2 parse share mode single-source
+  + Y-T2 try find brief empty home/key (99ms)
+  + Y-T1 index paged jsonl streams (2.76s)
+  + Y-T1 index paged jsonl heals torn tail (148ms)
+  + Y-T1 index paged jsonl missing falls back (149ms)
+  + Y-T1 export paged early-stop honest (20.18s)
+  + Y-T1 export paged beyond-tail terminal (55ms)
+
+  Slowest tests:
+    26.41s  K87 concurrent append+title stress
+    20.18s  Y-T1 export paged early-stop honest
+    17.67s  W1 window vs total semantics
+    15.72s  T-11 fold window beyond msg cap
+    14.24s  Y-T4 index health long window warn
+  214 passed, 0 failed, 0 skipped
+SESSION-SHARD: full run (authoritative)
+SESSION-SHARD: PASS full
+SESSION-SHARD: PASS ckpt
+SESSION-SHARD: PASS K98
+SESSION-SHARD: PASS K99
+SESSION-SHARD: PASS K100
+SESSION-SHARD: PASS B27
+SESSION-SHARD: PASS move
+SESSION-SHARD: PASS sanitize
+SESSION-SHARD: PASS export
+SESSION-SHARD: PASS share
+SESSION-SHARD: PASS index
+SESSION-SHARD: PASS presence
+SESSION-SHARD: PASS phase
+SESSION-SHARD: PASS fts
+SESSION-SHARD: ran=13 fail=0
+timeout 600 /home/dtamade/projects/code888/build/bin/test_protocol
+
+
+> code888.protocol (75 tests)
+  + COMPILE symbols
+  + DOC stable event kinds
+  + FUNC user message
+  + FUNC five parts
+  + FUNC tools only in parts
+  + FUNC parallel hint D6
+  + FUNC tool spec
+  + FUNC tool call status
+  + FUNC tool result
+  + FUNC types clear single source
+  + FUNC budget mount
+  + FUNC stream delta lifecycle
+  + FUNC usage visible
+  + FUNC event fields
+  + FUNC phase default
+  + CODEC message round-trip
+  + CODEC reject tools[]
+  + CODEC reject unknown role
+  + R715 unknown role single-source
+  + CODEC reject unknown part kind
+  + CODEC event round-trip
+  + CODEC enum strings
+  + CODEC tool spec
+  + CODEC tool exposure (S6)
+  + CODEC stream delta
+  + ERR stage prefixes
+  + ERR-002 no stage prefix
+  + INV part matrix
+  + INV ValidateCross tool_use+text
+  + INV ValidateCross tool_use+imageref
+  + INV ValidateCross tool_use+toolresult
+  + INV ValidateCross tool_use+duration
+  + INV ValidateCross image+tooluse
+  + INV ValidateCross image+text
+  + INV ValidateCross toolresult+text
+  + INV ValidateCross text+duration
+  + INV ValidateCross foreign ToolUse status
+  + INV ValidateCross foreign ToolResult body
+  + INV thinking negative duration
+  + INV no business symbols
+  + INV decide by class not name
+  + EDGE empty parts
+  + EDGE empty text
+  + EDGE empty tool input
+  + EDGE long image ref
+  + EDGE message_end no usage
+  + EDGE incomplete tool stream
+  + FUNC usage soft validate
+  + CODEC part round-trip
+  + FUNC TryMakeTextMessage strict role
+  + FUNC OwnedJson validate
+  + FUNC fold rejects open tool
+  + MOCK full turn e2e-equivalent
+  + S8 cap default
+  + S8 cap codec round-trip
+  + S8 cap spec round-trip
+  + S8 cap spec defaults
+  + S10 approval store empty
+  + S10 approval store put and has
+  + S10 approval store overwrite
+  + S10 approval store put bounded 4096 (73ms)
+  + S10 approval key
+  + P9 tool-result error round-trip
+  + K68 think duration codec
+  + K68 fold stamps think duration
+  + K73 fold stamps multi think durations
+  + K71 stream break detect
+  + P9 duplicate empty-id start rejected
+  + R-G13 fold orphan end rejected
+  + R-G13 fold orphan delta tolerated
+  + P6 metadata codec
+  + P6 cost nanos codec
+  + R824 json parse error single-source
+T-11 DIFF events: dom_accept=1723 view_accept=1722 both=1722 relax_violations=0 mut_caught_by_view=2290 fixture_muts=3000
+  + T-11 view vs DOM differential gate (174ms)
+  + T-11 message payload vs DOM (65ms)
+
+  Slowest tests:
+    174ms  T-11 view vs DOM differential gate
+    73ms  S10 approval store put bounded 4096
+    65ms  T-11 message payload vs DOM
+  75 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_runtime
+
+
+> steer (18 tests)
+  + box fifo order
+  + box cap drops oldest
+  + clear resets dropped
+  + target strings
+  + drain records message
+  + blank steer rejected
+  + stNext queues
+  + mid-turn redirect re-infers
+  + cancel preserves steer
+  + K2 host small interfaces
+  + K2.3 bounded parity
+  + narrow surface ports (8+5)
+  + turn allowed gate surface (H-E) (10ms)
+  + L6 BuildExecCtx overlays limits
+  + E sandbox default opportunistic
+  + E engine oom protection once
+  + E quota overlay via BuildExecCtx
+  + budget deduct nil fails closed (R-G10)
+
+  Slowest tests:
+    10ms  turn allowed gate surface (H-E)
+  18 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_team
+
+
+> team (40 tests)
+  + fork parse variants
+  + fork seed assembly
+  + default opts
+  + run fork recent honored
+  + run max_rounds caps
+  + run mailbox redirect
+  + run member cancel
+  + run confirm fail-closed
+  + SubagentBudget inference tokens charged (T2)
+  + SubagentBudget exhausted hook parity (T2)
+  + R826 budget-exhausted text single-source
+  + spawn validation
+  + team parallel overlap (300ms)
+  + team wait timeout (80ms)
+  + team interrupt
+  + team pool stats drain (D-T6) (300ms)
+  + team pre-spawn cancel (D-T8)
+  + team send message
+  + team pool default shared (Q-T2)
+  + team wait bounded (Q-T5)
+  + team destroy releases registry entry
+  + subagent always settles prefix (M14-L6 F-F)
+  + turn fan-out two agents (1ms)
+  + turn mixed batch serial (1ms)
+  + K5.3 registry hammer (1ms)
+  + E OOM hook MB 512 nested path (1ms)
+  + E OOM hook MB 512 nested fat fallback (1ms)
+  + E OOM hook-before-truncate nested (1ms)
+  + E OOM hook MB 512 turn path (2ms)
+  + E OOM hook-before-truncate turn (2ms)
+  + D2-T1 exec single seat turn path
+  + P2-92 turn invoke-not-found single-source
+  + P2-95 subagent internal text single-source
+  + P2-96 tool returned-false text single-source
+  + P2-97 input-validation text single-source
+  + P2-98 resilient text single-source
+  + P2-99 prefix text single-source
+  + P2-101 unknown-tool text single-source
+  + P2-105 member-failed text single-source
+  + P2-106 member-missing text single-source
+
+  Slowest tests:
+    300ms  team pool stats drain (D-T6)
+    300ms  team parallel overlap
+    80ms  team wait timeout
+    2ms  E OOM hook MB 512 turn path
+    2ms  E OOM hook-before-truncate turn
+  40 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_jobs
+
+
+> jobs (37 tests)
+  + background key strict
+  + job start (300ms)
+  + job wait
+  + job wait timeout (80ms)
+  + job cancel
+  + job promote
+  + job drain once (1ms)
+  + job table full (1ms)
+  + job unknown
+  + E2 job gate slot
+  + E2 job gate full rejects
+  + E2 table and gate distinct
+  + E2 shared gate registries
+  + E3 turn file lane read (2ms)
+  + job output trunc
+  + turn background roundtrip (1ms)
+  + turn non-bool foreground (1ms)
+  + turn cancel job api (1ms)
+  + K6.4 job validate rejects illegal
+  + P2-125 job input-check single-source
+  + K6.4 job journal replays (10ms)
+  + D-T4 job gate shed audited
+  + Jobs drain terminal once (R-G26)
+  + M-P2L1 job heartbeat tick
+  + P2-4 jobs tick harvest
+  + P2-5 jobs snapshot
+  + J-T1 cancel prev three-valued
+  + J-T1 wait-any first terminal
+  + J-T1 extend and clamp
+  + R717 extend texts single-source
+  + J-T2 cancel session silent reason (1ms)
+  + P2-17 breakpoint tool-name-only
+  + P2-57 breakpoint enabled state text
+  + P3-bp breakpoint registry
+  + P3-bptui breakpoint hit policy
+  + P3-bptui breakpoint list note+snapshot
+  + P3-bp-wire breakpoint turn wiring (3ms)
+
+  Slowest tests:
+    300ms  job start
+    80ms  job wait timeout
+    10ms  K6.4 job journal replays
+    3ms  P3-bp-wire breakpoint turn wiring
+    2ms  E3 turn file lane read
+  37 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_interject
+
+
+> interject (7 tests)
+  + interject mid-batch
+  + interject pre-batch
+  + interject blank
+  + pref ask deny continues (100ms)
+  + pref ask allow stops (100ms)
+  + pref continue ignores (100ms)
+  + pref stop explicit (100ms)
+
+  Slowest tests:
+    100ms  pref ask deny continues
+    100ms  pref ask allow stops
+    100ms  pref continue ignores
+    100ms  pref stop explicit
+  7 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_compact
+
+
+> compact (18 tests)
+  + plan tail turns
+  + plan preserve recent
+  + plan sparse turns
+  + plan no user
+  + plan tail zero
+  + estimate tokens
+  + default knobs
+  + auto fires
+  + auto off default
+  + auto veto
+  + post hook
+  + overflow knobs
+  + provider split
+  + prune
+  + no prune
+  + cancel mid summary
+  + R826 finish-text budget-hook single-source
+  + R832 compact hook kinds single-source
+  18 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_checkpoint_wire
+
+
+> checkpoint-wire (6 tests)
+  + default off (109ms)
+  + per prompt (205ms)
+  + nil host trail (119ms)
+  + joint rollback (278ms)
+  + real host untracked (32ms)
+  + real host non-git (60ms)
+
+  Slowest tests:
+    278ms  joint rollback
+    205ms  per prompt
+    119ms  nil host trail
+    109ms  default off
+    60ms  real host non-git
+  6 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_plan
+
+
+> code888 runtime plan (wave4 knife14) (7 tests)
+  + plan opts default
+  + plan mode denies write
+  + plan mode control runs
+  + plan mode allows readonly
+  + plan mode key forms
+  + explore tier denies write
+  + explore tier allows readonly
+  7 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_retry
+
+
+> retry (11 tests)
+  + defaults and policy
+  + backoff bounds deterministic
+  + retry delay hint clamp
+  + gate shared free fn and method
+  + cancel-aware wait single source
+  + cancel view delegates single source
+  + emit event and note
+  + R retry event rate-limit detail
+  + hosts five via base shared executor
+  + main sub parity
+  + ops mcp tick nil skips
+  11 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_sched
+
+
+> sched (64 tests)
+  + defaults frozen
+  + channel map
+  + admit run
+  + agent lane queues
+  + channel full queues
+  + channel queue full rejects
+  + global dominates
+  + same path serial
+  + fifty agents queue
+  + gate tryenter peak
+  + gate queue wakes
+  + gate queue full rejects
+  + queued other channel does not block run (K79)
+  + gate cancel timeout (60ms)
+  + gate fifty peak (4ms)
+  + gate shared runtimes
+  + meta caps aligned 8/48 (L6)
+  + turn caps frozen
+  + channel tostr frozen seven plus unknown (K补刀)
+  + L6 exec admit multiplies RAM
+  + L6 exec admit falls back to count caps
+  + L6 exec ram bytes live
+  + E effective mem admission plus snapshot refusal
+  + turn lane queue reject
+  + turn default fits C9 tiers
+  + turn gate tryenter leave
+  + pool registry single source
+  + pool registry same-name recap rebuilds
+  + pool registry length class frozen
+  + pool snap three metrics
+  + pool registry edge guards
+  + tool table maps all sides (D-T1/D2-T4b)
+  + filelane exec uses exec lane (D-T1)
+  + filelane gate full refuses (D-T1)
+  + filelane path refusal returns seat (D-T1)
+  + turn pool cap single source (D-T2)
+  + normalize clamps zero (D-T8)
+  + enter timed measures wait (D-T8) (201ms)
+  + cancel tombstone (D-T8) (281ms)
+  + live caps pair (Q-T5)
+  + sched pool snapshot all (Q-T5)
+  + X8 slot template nil and live
+  + X8 oom mb and should-fire
+  + X8 policy-only oom false
+  + net media lane contention (Q-T5)
+  + exec single seat (D2-T1)
+  + nil gate passthrough (D2-T1)
+  + filelane budget left pure (D2-T2)
+  + filelane budget expiry bounded (D2-T2) (161ms)
+  + sched shed wait faces (G0-4) (161ms)
+  + turn shed attributed to global (D2-T3)
+  + unknown tool fail-closed (D2-T4)
+  + live caps follow gate (D2-T6)
+  + last wait mirrors enter (D2-T6) (201ms)
+  + refusal prefix stable (D2-T7)
+  + cap state exhaustive (R-G19/R-G20)
+  + R825 sched tail text single-source
+  + gate switch isolation (D2-T8)
+  + double leave counted (D2-T8)
+  + no path zero lock (D2-T8)
+  + budget constant frozen (D2-T8)
+  + sched elapsed clamp (R-G16)
+  + sched peak single source (E-T2)
+  + nil gate budget enforced (E-T6)
+
+  Slowest tests:
+    281ms  cancel tombstone (D-T8)
+    201ms  enter timed measures wait (D-T8)
+    201ms  last wait mirrors enter (D2-T6)
+    161ms  filelane budget expiry bounded (D2-T2)
+    161ms  sched shed wait faces (G0-4)
+  64 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_workflow
+
+
+> runtime workflow K11 (11 tests)
+  + default off
+  + host kind CONTRACT names
+  + validate bans eval/sleep/exit/timestamp
+  + constant guards phase/parallel/host
+  + journal record/replay/covers/prune
+  + parallel budget reserve
+  + pause await_user token
+  + R706 pause blocks release
+  + host channels seven
+  + jobs journal compatible D32
+  + P2-154 validate texts single-source
+  11 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_coord
+
+
+> coord (5 tests)
+  + admit queue state
+  + deadline quota
+  + resolution precedence
+  + cancel matrix background
+  + started delegates jobs
+  5 passed, 0 failed, 0 skipped
+END 2026-10-20T04:47:58Z
+GATE_RC=0
