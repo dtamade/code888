@@ -214,7 +214,8 @@ end;
 function CompletionOptionWords: string;
 begin
   Result := '-r -c -s --resume --continue --session-id --config --tools --local --format ' +
-    '--allow --deny --profile --sandbox --provider --output-last-message ' +
+    '--allow --deny --profile --sandbox --provider --model --effort ' +
+    '--output-last-message ' +
     '--stdio --out --addr --port --uds --ref --materializer --mode ' +
     '--session --sanitize --raw --share-link ' +
     '--id --tool --input --disabled --approve';
@@ -302,7 +303,10 @@ begin
   WriteLn('                             mismatch with session record -> reject)');
   WriteLn('  --sandbox <s>              Explicit sandbox identity (none|workspace|devbox|read-only|strict; bwrap|off compat; analyze only, same check)');
   WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|');
-  WriteLn('                             openai_responses|replay; analyze only, default fake)');
+  WriteLn('                             openai_responses|replay; analyze/tui; default from config/env)');
+  WriteLn('  --model <name>             Model for this run (analyze/tui; family-qualified form');
+  WriteLn('                             <family>/<model> accepted; invalid family -> fail-fast)');
+  WriteLn('  --effort <low|medium|high> Reasoning effort (analyze/tui; empty = provider default)');
   WriteLn('  --local                    Force local execution (analyze only; default is RPC-first');
   WriteLn('                             when the daemon is reachable, silent fallback otherwise)');
   WriteLn;

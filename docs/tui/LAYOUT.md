@@ -628,7 +628,7 @@ composer 点击定位（P0-3）：core `TInputState` 只有字符→列（`Curso
   codex `ChatWidgetInit.config`（启动点克隆一次、之后只读）、opencode
   `TuiConfig.get()`（promise 复用，只 load 一次）。三家**都是**启动点一次灌齐 +
   之后只读，没有一家是逐键 setter 散在各处；本仓的伤口恰恰出在散的那一侧。
-- **缺省逐字段复刻「无配置启动」现状**：csAuto / slmBuiltin / 显式缺省五段 /
+- **缺省逐字段复刻「无配置启动」现状**：csAuto / slmBuiltin / 显式缺省六段（T-23 追加 `model`）/
   padding 0 / 命令 `''` / 刷新 10s。段集铺**显式**缺省而非 nil，是为了让 record
   成为全函数（`ApplyStatusLine` 不必依赖渲染侧「空 = 全套兜底」那条分支）——
   两者渲染逐字节相同、`slCommand` 活性门同样为假，现状行为零变化。

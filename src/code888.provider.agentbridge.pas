@@ -40,10 +40,13 @@ function ChainToLLMProvider(const AChain: IAgentProvider;
 type
   { 反向桥实现类（FPC 要求同一 type 块内完整定义，不可跨段前置声明） }
   TChainLLMProvider = class(TInterfacedObject, TLLMProvider,
-    ILLMProviderOpts)
+    ILLMProviderOpts, ILLMSelection)
   private
     FChain: IAgentProvider;
     FName: string;
+    { T-23：链面选择（显式设置优先于内层装配缺省；空 = 沿内层） }
+    FModel: string;
+    FEffort: string;
     function DomainToCore(const AMsgs: array of code888.protocol.TMessage;
       const ATools: array of code888.protocol.TToolSpec): nextpas.core.agent.base.TCompletionRequest;
   public
@@ -53,6 +56,10 @@ type
     function APIKey: string;
     procedure SetKeyEnvName(const AName: string);
     function RefreshAPIKey: Boolean;
+    procedure SetModel(const AModel: string);
+    function GetModel: string;
+    procedure SetReasoningEffort(const AEffort: string);
+    function GetReasoningEffort: string;
     function ChatCompletion(const Messages: array of code888.protocol.TMessage;
       const Tools: array of code888.protocol.TToolSpec): ILLMCompletion;
     function ChatCompletionOpts(const Messages: array of code888.protocol.TMessage;
@@ -308,6 +315,8 @@ var
 begin
   AOpts := DefaultCompletionOptions;
   AOpts.Model := AReq.Model;
+  { T-23：effort 原串回路（core 请求唯一载体；未知档位不丢） }
+  AOpts.ReasoningEffort := AReq.ReasoningEffortRaw;
   if (AReq.Temperature <> nextpas.core.agent.base.CTemperatureUnset) then
     AOpts.Temperature := AReq.Temperature;
   if AReq.MaxTokens > High(Integer) then
@@ -811,6 +820,28 @@ begin
   Result := False;
 end;
 
+{ T-23 选择面：链面只记显式选择，逐请求经 WithModel/WithReasoningEffortRaw
+  下传（core 装饰器链不感知模型；内层装配缺省在空值时保持）。 }
+procedure TChainLLMProvider.SetModel(const AModel: string);
+begin
+  FModel := AModel;
+end;
+
+function TChainLLMProvider.GetModel: string;
+begin
+  Result := FModel;
+end;
+
+procedure TChainLLMProvider.SetReasoningEffort(const AEffort: string);
+begin
+  FEffort := AEffort;
+end;
+
+function TChainLLMProvider.GetReasoningEffort: string;
+begin
+  Result := FEffort;
+end;
+
 function TChainLLMProvider.DomainToCore(const AMsgs: array of code888.protocol.TMessage;
   const ATools: array of code888.protocol.TToolSpec): nextpas.core.agent.base.TCompletionRequest;
 var
@@ -1053,11 +1084,17 @@ var
   S: code888.protocol.TStreamDelta;
   E: ELLMError;
 begin
-  { 选项 Model 透传：本桥只在 Options.Model 非空时覆写请求 Model，
-    余下采样分量由内层 EffectiveOptions 同口径收敛（本桥不重算）。 }
+  { 选项 Model/effort 透传：显式值优先，其次链面选择；余下采样分量由内层
+    EffectiveOptions 同口径收敛（本桥不重算）。 }
   Req := DomainToCore(Messages, Tools);
   if Options.Model <> '' then
-    Req := Req.WithModel(Options.Model);
+    Req := Req.WithModel(Options.Model)
+  else if FModel <> '' then
+    Req := Req.WithModel(FModel);
+  if Options.ReasoningEffort <> '' then
+    Req := Req.WithReasoningEffortRaw(Options.ReasoningEffort)
+  else if FEffort <> '' then
+    Req := Req.WithReasoningEffortRaw(FEffort);
   Tok := nextpas.core.async.cancellation.CreateCancellationToken;
   try
     Inner := FChain.Stream(Req, Tok);

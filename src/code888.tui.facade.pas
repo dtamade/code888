@@ -37,11 +37,14 @@ function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): I
   显式路径原文（''=缺省决议），trim/空判由 `TuiUdsResolveSock` 单源收敛；
   薄转发：const 透传，无额外串/数组拷贝）。 }
 function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AUdsSock: string): Integer;
+  const AUdsSock: string; const AAddr: string = ''; APort: UInt16 = 0;
+  const AModel: string = ''; const AEffort: string = ''): Integer;
 { P2-30 tui 跟随 TCP 臂入口（与 LaunchTuiSock 同装配；`--addr/--port`
-  显式远端（须双给，调用方 ParseTuiOptions 已裁决）；薄转发同形）。 }
+  显式远端（须双给，调用方 ParseTuiOptions 已裁决）；薄转发同形）。
+  T-23：AModel/AEffort 为 CLI 显式选择（''=沿会话/配置缺省）。 }
 function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AAddr: string; APort: UInt16): Integer;
+  const AAddr: string; APort: UInt16; const AModel: string = '';
+  const AEffort: string = ''): Integer;
 
 implementation
 
@@ -54,15 +57,19 @@ begin
 end;
 
 function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AUdsSock: string): Integer;
+  const AUdsSock: string; const AAddr: string; APort: UInt16;
+  const AModel: string; const AEffort: string): Integer;
 begin
-  Result := code888.tui.launch.LaunchTuiSock(AThemeId, ACfgObj, AUdsSock);
+  Result := code888.tui.launch.LaunchTuiSock(AThemeId, ACfgObj, AUdsSock,
+    AAddr, APort, AModel, AEffort);
 end;
 
 function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AAddr: string; APort: UInt16): Integer;
+  const AAddr: string; APort: UInt16; const AModel: string;
+  const AEffort: string): Integer;
 begin
-  Result := code888.tui.launch.LaunchTuiTcp(AThemeId, ACfgObj, AAddr, APort);
+  Result := code888.tui.launch.LaunchTuiTcp(AThemeId, ACfgObj, AAddr, APort,
+    AModel, AEffort);
 end;
 
 end.

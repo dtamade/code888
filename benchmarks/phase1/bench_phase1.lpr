@@ -33,6 +33,7 @@ uses
   code888.cli.support,
   code888.provider,
   code888.provider.fake,
+  code888.provider.openai,
   code888.runtime,
   code888.runtime.sched,
   code888.runtime.pool,
@@ -54,6 +55,10 @@ uses
 
 var
   GFake: TLLMProvider;
+  { T-23：选择面 bench 实例（接口引用钉住生命周期；class 指针只读调用） }
+  GBenchAdapter: TOpenAICompatProvider;
+  GBenchProviderRef: TLLMProvider;
+  GBenchOpts: TCompletionOptions;
   GSess: TSession;
   GRt: TRuntime;
   GRepo: IGitRepository;
@@ -131,8 +136,38 @@ begin
   ACtx.SetBytes(50 * 16);
 end;
 
-procedure BenchRuntimeEmptyTurn(const ACtx: IBenchContext);
+{ T-23：模型/强度切换热路径（选择面下发；不含会话 meta 落盘——
+  端到端 /model 时延由 test_loop 的 ≤10ms 断言钉住）。 }
+procedure BenchProviderSelectionApply(const ACtx: IBenchContext);
 var
+  I: Integer;
+begin
+  for I := 1 to 200 do
+  begin
+    if Odd(I) then
+      ApplyProviderSelection(GBenchProviderRef, 'bench-model-a', 'high')
+    else
+      ApplyProviderSelection(GBenchProviderRef, 'bench-model-b', 'low');
+    BenchBlackBoxInt64(I);
+  end;
+  ACtx.SetBytes(200 * 32);
+end;
+
+{ T-23：每轮请求装配的选项合并开销（不新增逐轮额外工作）。 }
+procedure BenchProviderEffectiveOptions(const ACtx: IBenchContext);
+var
+  I: Integer;
+  Eff: TCompletionOptions;
+begin
+  for I := 1 to 200 do
+  begin
+    Eff := GBenchAdapter.EffectiveOptions(GBenchOpts);
+    BenchBlackBoxInt64(Length(Eff.Model) + Length(Eff.ReasoningEffort));
+  end;
+  ACtx.SetBytes(200 * SizeOf(TCompletionOptions));
+end;
+
+procedure BenchRuntimeEmptyTurn(const ACtx: IBenchContext);var
   I: Integer;
   Snap: TSessionSnapshot;
 begin
@@ -925,6 +960,9 @@ begin
   ClearProviderRegistry;
   GFake := TFakeProvider.Create('bench-reply');
   RegisterProvider('fake', GFake);
+  GBenchAdapter := TOpenAICompatProvider.Create('bench-base');
+  GBenchProviderRef := GBenchAdapter;
+  GBenchOpts := DefaultCompletionOptions;
   GSess := nil;
   GRt := TRuntime.Create;
   MakeGitBenchRepo;
@@ -939,6 +977,8 @@ begin
       .DisableMemoryTracking
       .Add('protocol.MakeTextMessage', @BenchMakeTextMessage)
       .Add('provider.Fake.ChatCompletion.deltas', @BenchFakeChatCompletion)
+      .Add('provider.Selection.apply', @BenchProviderSelectionApply)
+      .Add('provider.Selection.effective-options', @BenchProviderEffectiveOptions)
       .Add('runtime.RunTurn.FoldStreamDeltas', @BenchRuntimeEmptyTurn)
       .Add('git.DiffEx.two-file', @BenchGitDiffEx)
       .Add('git.Blame.small', @BenchGitBlame)
@@ -981,6 +1021,8 @@ begin
       nextpas.core.fs.RemoveAll(GGlobRoot);
     GGlobInput := Default(TJsonValue);
     GGlobDoc := nil;
+    GBenchProviderRef := nil;
+    GBenchAdapter := nil;
     ClearProviderRegistry;
   end;
 end.

@@ -661,6 +661,12 @@ var
 begin
   RequireBound;
   Result := FSession.SnapshotOf(FCluster.GetStateStr);
+  { T-23：快照带出有效选择（会话 meta 空时回落配置/provider），状态栏与
+    analyze 回显同一口径；只改快照展示字段，不写 meta、不改持久化。 }
+  if Result.ModelName = '' then
+    Result.ModelName := FCluster.EffectiveModelName;
+  if Result.Effort = '' then
+    Result.Effort := FCluster.EffectiveEffort;
   LNote := FCluster.RetryNote;
   Result.RetryNote := LNote;
   if LNote <> '' then

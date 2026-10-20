@@ -18,7 +18,8 @@ function CliAnalyze(const ARest: array of string; SessMode: TCliSessionMode;
   const AllowCls, DenyCls: TPClassSet; const ReqProfile, ReqSandbox: string;
   const ReqProvider: string; ProvSeen: Boolean;
   ProfileParsed: TPermissionProfile; ALocalWanted,
-  AExplicitConfig: Boolean): Integer;
+  AExplicitConfig: Boolean; const ReqModel: string = '';
+  const ReqEffort: string = ''): Integer;
 { L2-A 纯决策（无 IO，可单测）：bare + plain 才走 RPC；`--local`/json 系/
   tools/override/provider/显式 config 任一命中即本地（D5 旗域）。 }
 function ShouldAnalyzeUseRpc(ALocalWanted: Boolean; const AFmt: string;
@@ -50,6 +51,7 @@ uses
   code888.version,
   code888.protocol,
   code888.provider,
+  code888.provider.model,
   code888.provider.assemble,
   code888.provider.routing,
   code888.runtime,
@@ -193,7 +195,8 @@ function CliAnalyze(const ARest: array of string; SessMode: TCliSessionMode;
   const AllowCls, DenyCls: TPClassSet; const ReqProfile, ReqSandbox: string;
   const ReqProvider: string; ProvSeen: Boolean;
   ProfileParsed: TPermissionProfile; ALocalWanted,
-  AExplicitConfig: Boolean): Integer;
+  AExplicitConfig: Boolean; const ReqModel: string;
+  const ReqEffort: string): Integer;
 var
   Home, WKey, Recent: string;
   Sess: TSession;
@@ -206,6 +209,9 @@ var
   RecProfileN, RecModeN, ARecText, AReqText, ANoteText: string;
   RecText, ReqText: string;
   EffProviderName, ProvDriftNote: string;
+  EffModel, EffModelChecked, EffEffort, ModelErr, ModelEcho: string;
+  SelModel, SelEffort: string;
+  LConfigModel, LConfigEffort, LRecModel, LRecEffort: string;
   SmallProviderName: string;
   MainProv, SmallProv: TLLMProvider;
   Route: TModelTaskRoute;
@@ -341,7 +347,7 @@ begin
   else if Sess.ProviderName <> '' then
     EffProviderName := Sess.ProviderName
   else
-    EffProviderName := 'fake';
+    EffProviderName := ConfiguredProviderName;
   if ProvSeen and not CompareResumeProvider(Sess.ProviderName,
     EffProviderName, ProvDriftNote) then
   begin
@@ -351,11 +357,57 @@ begin
       Sess.ProviderName + ', or start a fresh session (new workspace / -s)');
     Exit(1);
   end;
+  { T-23 三级来源：CLI 显式 > 会话记录（/model 或上次显式运行）> 配置
+    provider.model/effort（env 经 config 层同名覆写）。校验先行，
+    非法即 fail-fast，不烧模型。 }
+  LConfigModel := '';
+  LConfigEffort := '';
+  if ACfg <> nil then
+  begin
+    LConfigModel := Trim(ACfg.GetStr('provider.model'));
+    LConfigEffort := LowerCase(Trim(ACfg.GetStr('provider.effort')));
+  end;
+  EffModel := PickSelectionValue(ReqModel, Sess.ModelName, LConfigModel);
+  EffEffort := PickSelectionValue(ReqEffort, Sess.Effort, LConfigEffort);
+  EffModelChecked := '';
+  if EffModel <> '' then
+    if not ValidateModelForProvider(EffProviderName, EffModel,
+      EffModelChecked, ModelErr) then
+    begin
+      WriteLn(StdErr, 'error: --model ', ModelErr);
+      Exit(1);
+    end;
+  if not ValidateEffort(EffEffort, ModelErr) then
+  begin
+    WriteLn(StdErr, 'error: --effort ', ModelErr);
+    Exit(1);
+  end;
+  EffEffort := NormalizeEffort(EffEffort);
+  { 仅显式 CLI 选择落 meta（配置层保持最低优先级，不因一次运行变成
+    会话记录）；未给的一侧沿用会话现值，避免清掉 /model 设置。 }
+  if (ReqModel <> '') or (ReqEffort <> '') then
+  begin
+    LRecModel := Sess.ModelName;
+    if ReqModel <> '' then
+      LRecModel := EffModelChecked;
+    LRecEffort := Sess.Effort;
+    if ReqEffort <> '' then
+      LRecEffort := EffEffort;
+    Sess.RecordModelSelection(LRecModel, LRecEffort);
+  end;
   Rt := TRuntime.Create;
   try
     try
       MainProv := ResolveNamedProvider(EffProviderName);
       Rt.SetProvider(MainProv);
+      { 回显真实生效模型（显式 > 适配器实例 > 族缺省；fake 等无选择面
+        走族缺省，不编造实例值）。 }
+      ModelEcho := EffModelChecked;
+      if ModelEcho = '' then
+        if TryGetProviderSelection(MainProv, SelModel, SelEffort) then
+          ModelEcho := SelModel;
+      if ModelEcho = '' then
+        ModelEcho := FamilyDefaultModel(EffProviderName);
     except
       on E: EInvalidArgument do
       begin
@@ -491,7 +543,8 @@ begin
             else
               WriteLn;
           end;
-          Write('{"event":', EventToJSON(Sess.GetEvent(K)), '}');
+          Write('{"event":', EventToJSON(Sess.GetEvent(K)), ',"model":"',
+            JsonEscape(ModelEcho), '"}');
         end;
         if Fmt = 'json' then
           WriteLn(']')

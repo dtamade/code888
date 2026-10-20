@@ -146,7 +146,7 @@ end;
 
 const
   { 全分类默认目录（键按 tui.* 点分，Doc 一句话；数量与分类覆盖由门测锁定） }
-  SETTINGS_DEFAULTS: array[0..9] of TSettingDef = (
+  SETTINGS_DEFAULTS: array[0..8] of TSettingDef = (
     (Key: 'tui.theme'; Doc: '配色主题标识，为空则跟随终端。';
      Owner: soPager; Category: scAppearance),
     (Key: 'tui.animations'; Doc: '界面动画总开关，关则首帧即终态。';
@@ -161,8 +161,9 @@ const
      Owner: soShared; Category: scAgent),
     (Key: 'tui.privacy.telemetry'; Doc: '遥测上报开关，默认关，开需确认。';
      Owner: soShared; Category: scPrivacy),
-    (Key: 'tui.composer.model'; Doc: '作曲默认模型，为空则沿 provider 缺省。';
-     Owner: soShared; Category: scModels),
+    { T-23：此处原为 `tui.composer.model`（无消费者、与 `provider.model`
+      双重来源）。模型选择已单源到 `provider.model`/`provider.effort`
+      配置键 + `/model`/`--model`，本目录不再保留重复键。 }
     (Key: 'tui.session.autosave'; Doc: '会话自动落盘开关，关则仅手动持久化。';
      Owner: soShared; Category: scSession),
     (Key: 'tui.advanced.debug'; Doc: '调试日志开关，只追加文件不上屏。';

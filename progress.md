@@ -12213,3 +12213,33 @@
 - 结论：T-25 完成标准达成；键面单源就位，T-21/T-23/T-24/T-31/T-32/T-34/T-43 只消费不回写键表。跨仓债：T-11 core lane 尚未并入 `origin/main`（检出 `d22c464f15`，ahead 3 / behind 118），待全量门禁后按规则 7 裁决。
 - 提交：`c6b8a3b4`（feat(config): T-25 配置键单源）。
 - 下一步：L2 关键路径 **T-23**（provider.model/effort 三级来源 + `--model`/`--effort` + `/model` + 状态栏），随后 T-21/T-24。
+
+## R845 T-23 收口：模型/强度选择面（三级来源 + /model + 状态栏；切换 16.70 µs / 每轮装配 26.16 µs）
+
+- 时间：2026-10-20 23:30–2026-10-21 05:50（CST，UTC+8）。
+- 目标：完成 T-23 全部验收——`--model/--effort` 出站即选；会话内 `/model` 切换（不重启/不重连）；`-r` 继承 meta 的 model/effort；无效名 fail-fast 并给可用清单；`analyze --format json` 回显 model；族内映射显式；切换 ≤10 ms、每轮装配 ≤0.2 ms。
+- 改动：
+  - 新单元 `src/code888.provider.model.pas`（302 行，纯逻辑）：`CanonicalProviderFamily`/`ProviderModelFamily`/`ModelFamilyOf`/`SplitFamilyQualifiedModel`（族限定名按最早 `:`/`/` 切分）、`NormalizeEffort`/`ValidateEffort`/`ValidateModelForProvider`（跨族拒绝 + `choices:` 清单；未知裸名透传自定义模型）、`FamilyDefaultModel`/`ModelChoices`/`ModelSelectionText`、`PickSelectionValue`（CLI > 会话 > 配置）。
+  - `src/code888.provider.pas`：新增 `ILLMSelection`（`{A7C88801-0D22-4F18-9B03-C0DE888F0004}`）+ `ApplyProviderSelection`/`TryGetProviderSelection`。
+  - `src/code888.provider.adaptercommon.pas`：`FDefaultModel` 装配基线；`SetModel('')` 回落基线；`EffectiveOptions` 并入选择；`SetReasoningEffort('')` 清空。
+  - `src/code888.provider.openai.pas` / `.responses.pas`：出站单入口读 `EffectiveOptions` 的 model/effort（chat → `reasoning_effort`；Responses → `reasoning.effort`）。
+  - `src/code888.provider.agentbridge.pas`：`TChainLLMProvider` 实现选择面（显式 options 优先）。
+  - `src/code888.provider.fake.pas`：`TFakeProvider` 实现 `ILLMSelection`（缺省 `fake-model`；状态栏/有效模型对 fake 也可读）。
+  - `src/code888.runtime.cluster.pas`：`FSelectedModel/FSelectedEffort/FConfigModel/FConfigEffort` + `SetModelSelection`（keep/clear/apply 语义、meta 记录、下发单源）+ `EffectiveModelName/EffectiveEffort`；`CreateConfiguredProvider` 装配前校验，族取**实际装配族**，旧族 meta 选择自愈（D8）。
+  - `src/code888.runtime.ports.pas` / `runtime.pas`：`SelectModel` 端口转发；`GetState` 空快照字段由 cluster 有效值补齐。
+  - `src/code888.tui.runtimeport.pas`：`NewBound` 三级校验 + 仅 CLI 显式值落 meta；`SelectModel`（keep/effort-only/reset）+ `ModelChoices` + `SetMirror` 即时刷新；`EffectiveProviderFamily` 取装配族。
+  - `src/code888.tui.app.pas`：`tcModel` + `/model` 语法切分（`TuiModelArgsParse`/载荷编解码；`default`/`effort X` 三形态）；`tui.loop.pas` 两 effect；`tui.port.pas` 两方法；`tui.slash.pas` 19 命令；`tui.app.status.pas` 第六段 `model`；`tui.settings.pas` 删孤儿 `tui.composer.model`。
+  - `src/code888.cli.pas` / `cli.format.pas` / `cli.analyze.pas`：`--model/--effort`（重复/空值/非法值门；`analyze`/`tui` 专属）+ analyze 三级解析、fail-fast、meta 记录与 JSON/JSONL `"model"` 回显。
+  - `src/code888.session.core.pas`：`TSessionMeta`/`TSessionSnapshot` 增 `ModelName`/`Effort`（`model`/`effort` 键，旧档缺键即默认）；`RecordModelSelection` 变化才落盘。
+  - 门测：`tests/provider`（选择面读写/清空/出站/链）、`tests/phase1`（`T23 CLI model selection` 八例子进程）、`tests/tui/test_loop.lpr`（桥切换/清单/≤10 ms/失败保持/续跑继承/**provider 族漂移自愈**）、`tests/tui/test_app.lpr`（语法切分）、`test_session/test_slash`（六段/19 命令）、`tuitest.fakeport.pas`。
+  - 基准：`benchmarks/phase1/bench_phase1.lpr` + `provider.Selection.apply` / `provider.Selection.effective-options`；`scripts/bench-check.sh` 阈值 85/130 µs（实测 ×5）。
+  - 卫生：`scripts/module-allowlist.txt` body 按 uses 图重建（+13 边，含本单元 4 条）；`tui.app` `/model` 参数剥离改用 `Trim`（T7 非内建裸 `System.*` 保持 33 冻结线）。
+  - 文档：`docs/provider/CONTRACT.md`（选择面/空串语义/有效族与漂移自愈）、`docs/cli/CONTRACT.md`、`docs/config/CONTRACT.md`、`docs/tui/CONTRACT.md`（`/model` 行）、`docs/tui/LAYOUT.md`（六段）、`docs/user-guide.md`、`docs/remediation.md`（T-23 落地结果 + D7/D8）。
+- 验证：
+  - `make test-tui`：**31 套件 1038 passed / 0 failed / 0 skipped**（`test_loop` **108/0/0**，含新增 `model selection provider drift (T-23)`；`test_app` 33/0/0）。
+  - `make test-provider`：**250/0/0**（provider 245 + mapper_extend 5）；`make test-phase1`：**221/0/0**（`T23 CLI model selection` 八例）；`make test-session`：**223/0/0** + `SESSION-SHARD ran=13 fail=0`；`make test-runtime`：**224/0/0**（11 套件）；`make test-config`：**69/0/0**。
+  - 静态门：`make check-core` PASS（检出 `d22c464f15`，capabilities 122 = units 91 + symbols 31，missing 0）；`make check-modules` PASS（allowlist v2 **edges=2615 registered=2615 unregistered=0 expired=0**；T7 冻结 33）；`make check-duplication` PASS；`make docs-check` PASS（`ttest_entries=3267`、相对链接全 OK）。
+  - 性能：`FULL=1 make bench-check` **rc=0 全部断言通过**——`provider.Selection.apply` **16.70 µs/op**（≤85，Plan 线 10 ms）、`provider.Selection.effective-options` **26.16 µs/op**（≤130，Plan 线 0.2 ms）；眼图切换端到端 ≤10 ms 由 `test_loop` 计时断言（实测 ≤1 ms 档）。唯一 WARN 为既有 `config.Reload.3layer` 2620 µs（紧门 3440，非本任务面）。
+- 结论：T-23 完成标准全部达成；三级来源/族映射/持久化/状态栏/JSON 回显/性能六面均有门测与证据。两条语义裁决入 Plan Deviations：D7（`ConfiguredProviderName` 保留 provider 族语义，另立有效模型读面）、D8（跨族续跑：装配族为准，旧族 meta 选择自愈 + 状态条告知；显式值仍 fail-fast）。证据：`build/logs/t23-final-*.log`、`build/logs/t23-bench-check.log`、`build/logs/t23-loop-drift3.log`。
+- 提交：`feat(provider): T-23 …`（本提交）；CHANGELOG/ROADMAP 由紧随的 `docs(round)` 滚动。
+- 下一步：L2 剩余 **T-58b**（Makefile per-target 源闭包 + 构建计时）与 **T-21**（context.prompt 系统提示/项目指令/token 预算），随后 T-24。

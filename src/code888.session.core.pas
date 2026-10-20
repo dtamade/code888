@@ -84,6 +84,10 @@ type
     SandboxProfile: string;
     SandboxMode: string;
     ProviderName: string;
+    { T-23 模型选择（'' = 沿 provider 缺省；旧档缺键同义）：
+      model 为线上模型名，effort ∈ ''|low|medium|high。 }
+    ModelName: string;
+    Effort: string;
     ParentSessionId: string;
     ProjectId: string;
     { SESSION-TREE 摘要行只读面（对照 grok-build `SessionPickerEntry`
@@ -133,6 +137,9 @@ type
     BoundWorktreeId: string;
     RetryNote: string;
     RetryRemainMs: Int64;
+    { T-23 选择快照（状态栏/续跑继承同一读面） }
+    ModelName: string;
+    Effort: string;
   end;
 
   TSession = class
@@ -167,6 +174,8 @@ type
     FSandboxProfile: string;
     FSandboxMode: string;
     FProviderName: string;
+    FModelName: string;
+    FEffort: string;
     FParentSessionId: string;
     FProjectId: string;
     { 持久 }
@@ -253,6 +262,9 @@ type
     property SandboxProfile: string read FSandboxProfile;
     property SandboxMode: string read FSandboxMode;
     property ProviderName: string read FProviderName;
+    { T-23：会话生效模型/强度（'' = provider 缺省；RecordModelSelection 单写点） }
+    property ModelName: string read FModelName;
+    property Effort: string read FEffort;
     property Budget: TSessionBudget read FBudget;
 
     procedure EnablePersist(const AHome, AWorkspaceKey: string);
@@ -287,6 +299,8 @@ type
     procedure UnbindWorktree;
     procedure RecordExecContext(const AProfile, AMode: string);
     procedure RecordProvider(const AName: string);
+    { T-23：模型/强度选择记录（变化才落盘；'' = 清回 provider 缺省） }
+    procedure RecordModelSelection(const AModel, AEffort: string);
 
     { 生命周期/重放/持久 }
     procedure Compact(AKeepLast: Integer);
@@ -832,6 +846,8 @@ begin
   Result.SandboxProfile := FSandboxProfile;
   Result.SandboxMode := FSandboxMode;
   Result.ProviderName := FProviderName;
+  Result.ModelName := FModelName;
+  Result.Effort := FEffort;
   Result.ParentSessionId := FParentSessionId;
   Result.ProjectId := FProjectId;
   { SESSION-TREE 摘要行只读面：写侧唯一派生点（锁内，消息轨在手）；
@@ -1453,6 +1469,31 @@ begin
     FlushPendingOutside(True);
 end;
 
+{ T-23：模型/强度选择记录（RecordProvider 同形：变化才落盘、非持久静默）。
+  模型名按调用方已校验的线上名存储；'' 表示沿 provider 缺省。 }
+procedure TSession.RecordModelSelection(const AModel, AEffort: string);
+var
+  NeedFlush: Boolean;
+begin
+  NeedFlush := False;
+  FMu.Acquire;
+  try
+    if (FModelName = AModel) and (FEffort = AEffort) then
+      Exit;
+    FModelName := AModel;
+    FEffort := AEffort;
+    if FPersist then
+    begin
+      FMetaDirty := True;
+      NeedFlush := True;
+    end;
+  finally
+    FMu.Release;
+  end;
+  if NeedFlush then
+    FlushPendingOutside(True);
+end;
+
 procedure TSession.EmitWorkspaceChanged(const AOp, AWorktreeId: string);
 var
   Ev: TEvent;
@@ -1550,6 +1591,8 @@ begin
     Result.Messages := FMessages;
     Result.RetryNote := '';
     Result.RetryRemainMs := 0;
+    Result.ModelName := FModelName;
+    Result.Effort := FEffort;
   finally
     FMu.Release;
   end;
@@ -2558,6 +2601,9 @@ begin
   B.Key('sandbox_profile'); B.Str(M.SandboxProfile);
   B.Key('sandbox_mode'); B.Str(M.SandboxMode);
   B.Key('provider_name'); B.Str(M.ProviderName);
+  { T-23 模型选择（旧档缺键 → ''=沿 provider 缺省） }
+  B.Key('model'); B.Str(M.ModelName);
+  B.Key('effort'); B.Str(M.Effort);
   B.Key('parent_session_id'); B.Str(M.ParentSessionId);
   B.Key('project_id'); B.Str(M.ProjectId);
   { SESSION-TREE 摘要行只读面（新键；旧档缺键 → 读侧回落 '' / -1） }
@@ -2581,6 +2627,8 @@ begin
   M.UpdatedAt := '';
   M.Hidden := False;
   M.BoundWorktreeId := '';
+  M.ModelName := '';
+  M.Effort := '';
   M.ParentSessionId := '';
   M.ProjectId := '';
   { SESSION-TREE 摘要行只读面：缺键 = 旧档未供给（rounds -1 → 读侧省去
@@ -2626,6 +2674,14 @@ begin
     M.ProviderName := ViewToStr(Root.ObjectGet('provider_name').AsStr)
   else
     M.ProviderName := '';
+  if Root.ObjectHas('model') then
+    M.ModelName := ViewToStr(Root.ObjectGet('model').AsStr)
+  else
+    M.ModelName := '';
+  if Root.ObjectHas('effort') then
+    M.Effort := ViewToStr(Root.ObjectGet('effort').AsStr)
+  else
+    M.Effort := '';
   if Root.ObjectHas('parent_session_id') then
     M.ParentSessionId := ViewToStr(Root.ObjectGet('parent_session_id').AsStr)
   else
@@ -2750,6 +2806,8 @@ begin
     Loaded.FSandboxProfile := Meta.SandboxProfile;
     Loaded.FSandboxMode := Meta.SandboxMode;
     Loaded.FProviderName := Meta.ProviderName;
+    Loaded.FModelName := Meta.ModelName;
+    Loaded.FEffort := Meta.Effort;
     Loaded.FParentSessionId := Meta.ParentSessionId;
   except
     Loaded.Free;

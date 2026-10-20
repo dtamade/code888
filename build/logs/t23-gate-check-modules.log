@@ -1,0 +1,18 @@
+check-modules: 263 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+check-modules: allowlist v2 [report-only] PASS — edges=2615 registered=2615 unregistered=0 expired=0
+check-modules: PASS (all rules + allowlist v2)

@@ -1141,6 +1141,8 @@ begin
      not LRun then
     FTurnEnded := True;
   St.TurnStartedAt := FTurnStartedAt;
+  St.ModelName := Snap.ModelName;
+  St.Effort := Snap.Effort;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
   { P2-26：跟随在场即面板行先读 daemon（好形即覆盖本地行；余下走本地）。
@@ -1404,6 +1406,8 @@ begin
      not LRun then
     FTurnEnded := True;
   St.TurnStartedAt := FTurnStartedAt;
+  St.ModelName := Snap.ModelName;
+  St.Effort := Snap.Effort;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
   { P2-26：跟随在场即面板行先读 daemon（与 PumpSnapshot 同位同语义）。

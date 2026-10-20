@@ -168,6 +168,12 @@ type
     function CompareExecContext(const ARecProfile, ARecMode, AReqProfile,
       AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
     procedure InstallConfiguredProvider;
+    { T-23：模型/强度切换（校验归调用方；本端口只落值 + 下发 + 记 meta；
+      AKeepModel/AKeepEffort=True = 该维保持现状） }
+    procedure SelectModel(const AModel, AEffort: string;
+      AKeepModel: Boolean = False; AKeepEffort: Boolean = False);
+    function EffectiveModelName: string;
+    function EffectiveEffort: string;
     function OptimizePromptOnce(const AText: string;
       out AOut: string): Boolean;
     { ── 压缩/检查点 ── }
@@ -548,6 +554,22 @@ begin
     raise EClusterRuntimeError.Create(
       'AssemblyPort provider installer not bound');
   FSetProviderFn(FCluster.CreateConfiguredProvider);
+end;
+
+procedure TRuntimeAssemblyPort.SelectModel(const AModel, AEffort: string;
+  AKeepModel, AKeepEffort: Boolean);
+begin
+  FCluster.SetModelSelection(AModel, AEffort, AKeepModel, AKeepEffort);
+end;
+
+function TRuntimeAssemblyPort.EffectiveModelName: string;
+begin
+  Result := FCluster.EffectiveModelName;
+end;
+
+function TRuntimeAssemblyPort.EffectiveEffort: string;
+begin
+  Result := FCluster.EffectiveEffort;
 end;
 
 function TRuntimeAssemblyPort.OptimizePromptOnce(const AText: string;

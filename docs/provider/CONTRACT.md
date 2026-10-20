@@ -139,6 +139,34 @@ function ProviderChatCompletion(const Provider: TLLMProvider;
   Default 转两参形，非 Default 即 Err；REMOVAL_IN next-round）。 }
 ```
 
+**T-23 模型/强度选择面（`ILLMSelection`，GUID `{A7C88801-0D22-4F18-9B03-C0DE888F0004}`）**：
+
+```pascal
+type ILLMSelection = interface
+  procedure SetModel(const AModel: string);
+  function GetModel: string;
+  procedure SetReasoningEffort(const AEffort: string);
+  function GetReasoningEffort: string;
+end;
+```
+
+`TCompatAdapterBase`（openai/anthropic/responses/gemini/grok 共用基类）、`TLegacyProviderOptsAdapter`
+与 `TChainLLMProvider` 实现本面；`ApplyProviderSelection(Provider, Model, Effort)` 经
+`QueryInterface` 探测后下发（不支持的 provider 返回 False，不抛）。实例级 `Model` 与
+`ReasoningEffort` 并入 `EffectiveOptions` 终值——出站单入口
+`BuildOpenAIChatRequestJSONCore` / `BuildResponsesRequestJSON` 读取该终值，避免两处写 model。
+Wire 映射：OpenAI chat → `reasoning_effort`；OpenAI Responses → `reasoning.effort`；Anthropic
+无对应字段（选项保留、不上送）；chain 在 `ChatCompletionOpts` 中优先显式 options，其次链选择。
+`SetReasoningEffort('')` 清空即回 provider 缺省（与配置键 `provider.effort=""` 同义）；
+`SetModel('')` 回落装配基线模型（环境/版本缺省，即 `/model default` 的语义锚点）。
+
+**有效族与漂移自愈**：模型名校验的族 = **本次实际装配的 provider 族**
+（`ConfiguredProviderName`，配置/env 判定），会话 meta 记录只代表上次运行。
+装配族漂移（如 env 从 fake 切到 openai_compat）时，旧族 meta 模型在新族下不成立：
+绑定期清该层选择并回落新族缺省，状态条以 `model reset (provider=…)` 告知（B193
+warn-and-adopt，不阻绑）；`--model`/`/model`/配置文件给出的显式值仍 fail-fast
+（带 `choices:` 清单），不跨族下发。`effort` 与族无关，仅在 meta 值非法时同样自愈。
+
 ### 2.4 Registry
 
 ```pascal

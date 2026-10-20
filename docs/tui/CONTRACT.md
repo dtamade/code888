@@ -105,7 +105,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 | 消息/块投影 | Snapshot → ScrollbackEntry（`projection` 单源 stable-prefix＋指纹＋世代守卫增量）；代码 **高性能** | `scrollback.projection`＋core.tui 代码/列表视图（旧四垫片仅 `compat` 一版） |
 | 输入 / 编辑 | 多行；光标/选区尽量 **core.tui**；输入分类/slash 纯面经 `session.input` | core.tui Input/Editor＋`session.input` |
 | 流式刷新 | 窄口 `PollSnapshot/PollStreamTail` 按需；tick 同史同尾同世代零重投影；**不**解析 SSE | bridge 窄口＋t16 快路径（`TickFastCount/TickFullCount` 锁定） |
-| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/animations/…（表可实现期扩展；**命令表与 `TTuiCommand` 枚举集合相等**——每个成员恰好一条表项，由 `tests/tui/test_slash.lpr` `table/enum parity` 钉住） | → `TTuiEffect` → runtime 窄口/session 门面 |
+| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/animations/model/…（表可实现期扩展；**命令表与 `TTuiCommand` 枚举集合相等**——每个成员恰好一条表项，由 `tests/tui/test_slash.lpr` `table/enum parity` 钉住） | → `TTuiEffect` → runtime 窄口/session 门面 |
 | **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API（经 `ISnapshotPort.ListRecent`） |
 | **左栏会话树** | 宽屏出列（`TuiLayoutTree` 出 rect，窄屏空矩形）；模型/显示模型/渲染三单元纯函数 + 帧回调 + 窄口键路 + 鼠标带路由（见 §4 左树段） | `code888.tui.sessiontree` + `.sessiontree.view` + `session`（`SetTreeSessions`/`RenderTree`/`ApplyEvent` 树段/`ApplyMouseEffect`→`ApplyTreeMouse`） |
 | Dispatch 模型 | `TTuiMsg` 强类型 variant → 同步 UI 状态 + Effects；Effect 才调 runtime（旧 `TuiDispatch` 仅 COMPAT） | `app.TuiDispatchMsg` 可单测、无 IO |
@@ -114,9 +114,10 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 | **/review 变更复核** | `efReviewOpen` → `OpenReviewDiff`（core `DiffWorkingTree('HEAD')` 文件分组）；unified overlay + y 接受 / s 会话接受（本会话免问）/ n 拒绝 / Esc 中止；关闭性决策对未接受 hunks 经 core `ApplyPatch(reverse)` 恢复（默认全接受=零恢复）；transcript 预览经 `LoadSessionById` 尾部行 | `code888.tui.review`（纯状态机）+ session 装配（对照 codex diff_render：借四键+hunk toggle+unified 义；拒其与执行审批同模态） |
 | **模态可复用外壳（M13 收口）** | 标题/[x]/分隔/动作/滚动单源：圆角 + 标题行 + 内容侧框 + 下分隔 + 居中动作 + 底框；滚动轨 `│` + 拇指 `█` 前景式（`Popup.Scrollbar/Thumb` on `Popup.Background`）；几何居中 + 底锚 + 钳制（`BoxW ≤ 56`，`BoxH = 内容 + 6`，无滚动时槽位还给内容）；分支宽度（R-G23 docs-only：dialog 72 + picker 56 + result 56；dialog 9 项栏 65 列盒 56→72 加宽已由 F-series FH-D2-①值域门测消化，code-改另刀，PTY 快照代价 M）；对话/搜索/对比候选/对比结果四分支全量迁移；Esc 恒关（D36 modal 优先） | `code888.tui.modal`（view 叶：几何纯函数 + 轨/拇指/命中委托 core IScrollbar；零自研滚动几何）+ `session.view` 装配（spec 见 `MODAL.md`，门测 `test_modal 9/0`） |
 | **全局键位 v1（Wave 4 刀 16 + t13t 接线）** | 四动作 cancel/subview_next/scroll_top/scroll_bottom；config `keybinds.<动作>`（未知动作/非法键值拒绝沿默认，**显式空=解绑而非未设**——t13t 订正：CONTRACT 原来写「空值=未设」，用户永远去不掉默认键；三仓一致：codex `[]`、opencode `false`/`"none"`）；`TuiMapKeyBinds` 自定义优先、回落 `TuiMapKey`（默认表零漂移：ctrl+c/tab/ctrl+home/ctrl+end）；装配 launch→session（`SetKeybinds`，默认 `DefaultKeybinds` 经 `ResolvePresentation.Keybinds` 一次灌齐）→view 转接（`SessionViewMapKey`）+ `KeyOp` 尾（`KeyEditorGlobal` 经 `TuiMapKeyBinds` 查询）。schema 只登记四键存在性（cvStr，值不校验——词表在 keybinds 单元，复刻必漂移；空串合法=解绑，故不设 Enum）；缺键=不调 TrySet=沿默认（GetOrigin 判存在，GetStr 缺省 `''` 与解绑值撞车）；坏值拒收沿默认 + Problem 逐条记（装配点写 stderr）。门测三面：test_input 纯面（重绑/解绑/回落）+ test_phase1 真实 TOML（四键齐配/缺键/坏值/显式空）+ test_runner 源文本（装配点非写死缺省——纯函数面钉不住） | `code888.tui.keybinds`（对照 opencode keybinds：借动作→键表义；拒 leader 序列——v1 只做单键 + ctrl/alt 组合） + `code888.tui.launch`（`ResolvePresentation`/`ResolveKeybind`） |
-| **发布层呈现配置（t13r）** | 六个呈现键（`clipboard` + `status_line{,_items,_padding,_command,_refresh}`）经 `code888.tui.launch.ResolvePresentation(ACfgObj)` 一次算成 record `TTuiPresentationCfg`，装配点唯一分发到三条会话缝（`ApplyClipboard` / `ApplyStatusLine` / `ConfigureStatusCommand`）——**此前这六键在 cli schema 里合法、会话侧有缝且已门测，却全仓零生产读取点，写进 config.toml 没有任何反应**（`statusbar.pas:144` 的注释「launch 于 config 读键后调用」一直是空头支票）。缺键/坏值落 fail-safe 缺省并逐字段复刻无配置现状（段集落**显式**缺省五段，让 record 成全函数）；padding/刷新秒在 Int64 空间先钳后转（0..16 / 1..86400）；`status_line_items` 的坏段名丢弃数进 `Problem`，装配点写 stderr（不阻断启动）——三仓零容忍静默降级（grok 状态行 problem 行 / opencode logWarning / codex 已知键坏值拒启动），而本键 schema 不校验元素、cli 那道闸是空的。门测两面：test_phase1 纯函数（真实 TOML 五组）+ test_runner 源文本（注入点存在且不带写死缺省——纯函数面钉不住调用点写死，负例 ① 实测 phase1 绿而 runner 红） | `code888.tui.launch`（`ResolvePresentation` + `TTuiPresentationCfg`）；三仓对照：grok `load_initial_ui_config` OnceLock 单次快照 / codex `ChatWidgetInit.config` 启动点克隆一次 / opencode `TuiConfig.get()` promise 复用——三家都是**启动点一次灌齐 + 之后只读**，无逐键 setter |
+| **发布层呈现配置（t13r）** | 六个呈现键（`clipboard` + `status_line{,_items,_padding,_command,_refresh}`）经 `code888.tui.launch.ResolvePresentation(ACfgObj)` 一次算成 record `TTuiPresentationCfg`，装配点唯一分发到三条会话缝（`ApplyClipboard` / `ApplyStatusLine` / `ConfigureStatusCommand`）——**此前这六键在 cli schema 里合法、会话侧有缝且已门测，却全仓零生产读取点，写进 config.toml 没有任何反应**（`statusbar.pas:144` 的注释「launch 于 config 读键后调用」一直是空头支票）。缺键/坏值落 fail-safe 缺省并逐字段复刻无配置现状（段集落**显式**缺省六段——T-23 追加 `model`，让 record 成全函数）；padding/刷新秒在 Int64 空间先钳后转（0..16 / 1..86400）；`status_line_items` 的坏段名丢弃数进 `Problem`，装配点写 stderr（不阻断启动）——三仓零容忍静默降级（grok 状态行 problem 行 / opencode logWarning / codex 已知键坏值拒启动），而本键 schema 不校验元素、cli 那道闸是空的。门测两面：test_phase1 纯函数（真实 TOML 五组）+ test_runner 源文本（注入点存在且不带写死缺省——纯函数面钉不住调用点写死，负例 ① 实测 phase1 绿而 runner 红） | `code888.tui.launch`（`ResolvePresentation` + `TTuiPresentationCfg`）；三仓对照：grok `load_initial_ui_config` OnceLock 单次快照 / codex `ChatWidgetInit.config` 启动点克隆一次 / opencode `TuiConfig.get()` promise 复用——三家都是**启动点一次灌齐 + 之后只读**，无逐键 setter |
 | **Ctrl+C 路由闸（t13s）** | `TuiAppLoop.IsQuitEvent` 覆写：会话阶梯会接住（有 composer 选区 / turn 在飞）⇒ **不判退出**，事件下沉到 `SessionPreEditKeyOp`；两者皆假 ⇒ 沿 core 原义**退出**（逃生阀；另有 Ctrl+Q 与 `/quit` 两条无条件路径）。**t13q 之前本仓在真终端里 Ctrl+C 是「直接退出应用」**——core `nextpas.core.tui.event.pas:213-225` 的 `IsQuit` 把 Ctrl+C/Ctrl+Q 一律判退出，`TApp.DispatchInputStep`（`app.pas:474`）先问它，而 code888 唯独没覆写 `IsQuitEvent` ⇒ 阶梯收不到这个键；t13q 的门测注入在 session 层，结构上就在这一层之下。判据纯函数 `SessionCtrlCNotQuit`（session.input，与阶梯同形：bare Ctrl+C、修饰键恰好 `[kmCtrl]`）+ 会话窄口 `TuiSession.GrabsCtrlCFromQuit`（事实取数）+ loop 公开探针 `QuitEventForTest`（门测直驱真对象，仿 `IdleTimeoutForTest`） | `code888.tui.loop`（覆写）+ `code888.tui.session.input`（判据）+ `code888.tui.session`（窄口）。三仓对照：**三家都没有分发前的退出硬判断**（codex 保留键 `fixed.interrupt_or_quit`/`fixed.quit`、grok 同一张 `ActionDef` 表 + `ctrl+q`、opencode 同一张 `Definitions` 表）——本仓病根是 core 把退出放在了三仓都没有的层次；焦点感知三家都有显式判据（codex 三态枚举 / grok `When` + 逐层冒泡 / opencode 绑定级 `enabled`），本仓「有选区 or turn 在飞」与之同形；「让开之后必须真有人接」抄 opencode 的 interceptor 形状 |
 | 状态行 command 段 | `status_line_command` 外进程 `/bin/sh -c`（stdin JSON `schema_version=1+cwd+trigger poll/state` 管道写，`BASH_ENV/ENV` 过滤后 `Env` 替换 + `GIT_OPTIONAL_LOCKS=0`/`GIT_TERMINAL_PROMPT=0`/`COLUMNS/LINES`，`NewProcessGroup` 超时 10s `MaxOutput` 64KiB，首行裁剪 `StatusStripEscapes/FirstLine` + 入库前 `RedactSecrets` 到货消毒（secret 键/Bearer/PEM 整块 → `[redacted]` 系；干净零拷贝；K107），`slCommand` 活性门 + 端锚间隔 + 失败 3 门，D1/D2/D3/D4 已兑现（刀 104/106），D5/D6 + wire/capability NO-GO（见 status-command-draft §2）） | `code888.tui.statusproc` + `core.process` |
+| **/model 模型与强度（T-23）** | 无参 → `efModelChoices`（端口 `IRunPort.ModelChoices` 列当前 provider/生效模型/强度 + 族内可用清单）；带参 → `efModelSelect`（载荷 `model#10effort`，端口 `SelectModel` 校验族匹配/强度枚举后应用 + 回写会话 meta）。语法切分在 reducer（`/model [name] [effort low\|medium\|high]`；`default` = 回落下一级来源；`effort <v>` 只改强度、模型保持；模型名省略 effort 时强度保持），语义校验在 runtimeport 单源；失败给原因/可用清单并保持现状。三级来源：CLI `--model/--effort` > 会话 meta/`/model` > `provider.model/effort` config/env。状态行 `slModel` 段渲染 `model=<name>` + `effort=<v>`（空字段省略），默认段集追加为六段 | `code888.tui.app`（`tcModel`/`TuiModelArgsParse`/`TuiModelSelectPayload*`）+ `code888.tui.loop`（两 effect 接线）+ `code888.tui.runtimeport`（`ModelChoices`/`SelectModel`）+ `code888.tui.app.status`（`slModel`）+ `code888.provider.model`（族推断/校验/清单纯逻辑） |
 
 实现可分 **P6a→P6b→P6c**；**目标面以本表 + 本 CONTRACT 为准**。
 
@@ -457,9 +458,9 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 - **注册表语义**（`code888.tui.slash`）：
   `TSlashRegistry = record Entries: TuiCommandMetaArray; Open: Boolean end`；
-  `SlashRegistryInit` 经 `TuiSlashCommands` 装载 15 内置命令，`Open=False`
+  `SlashRegistryInit` 经 `TuiSlashCommands` 装载 19 内置命令，`Open=False`
   默认关（第三方注册默认关）；`SlashRegister` 重名/空名// 前缀缺失→`False`
-  拒绝（表不变），成功 `True`；`SlashUnregister` 内置 15 命令不可注销→`False`，
+  拒绝（表不变），成功 `True`；`SlashUnregister` 内置 19 命令不可注销→`False`，
   第三方命中摘除 `True`，无命中 `False`；`SlashLookup` 命中下标/未命中 `-1`。
 - **leaf 两层**（`code888.tui.statusproc` 纯面）：
   `TStatusRaw{Text, Spin, AnimOn}`（serde 层装配入参）→
@@ -714,7 +715,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `check-modules.sh` feature 行 + `tui-allowlist.md` 已同步；既有 config 键零变。
 - 门测：`test_terminal` 12/0/0（分级矩阵 + fix 干跑/恢复三标记 + `FixCommands` 对等/空数组 + `Guard.Leave` 归档/未进无归档）；
   `test_slash` +2（注册/重名/空键/分类顺序/注销 + 文档联动一正一反；
-  settings 测 slash 文件系注册表模式同源，注释已写；15 内置 slash 不动）。
+  settings 测 slash 文件系注册表模式同源，注释已写；19 内置 slash 不动）。
 
 ## 29. U7 渲染完整性与 U8 回归锁死（2026-09-30 落地；§28 后追加，只增不改旧节）
 
@@ -1101,7 +1102,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 > | 拒绝 | 用户脚本面（理由：codex 无此面，无物可借） | 持久行面（理由：对话框与状态行非同构，不借形态） | 5 行块输出（理由：本仓段为单行拼装，取首行立项偏离保持）+ 直接 exec 优先后 sh -c 回退（理由：core 无 ENOEXEC 面，单消费者不反哺，统一 `/bin/sh -c`）+ 30s watchdog/superseded 槽位机（理由：D5 NO-GO，单槽布尔已够）+ wire/capability + 来源限制（理由：D6 NO-GO，见 status-command-draft §2）+ 全量数值字段即时组装（理由：runner 侧无诚实源，冻名不发数，永不伪造） | — |
 > | 旗舰理由 | — | — | — | 缺失即省略 + 失败保留上次输出 + 计时跑复用上次 payload：脚本读不到的数永远缺席而非零值，抖动端点不覆盖整夜好答案；数值缺面禁仓内第二套分词/第二套索引式实现 |
 >
-> 本节冻结脚本契约字段名、触发词、保留判据与 refresh 语义；leaf 两层与 15 内置行为不变。
+> 本节冻结脚本契约字段名、触发词、保留判据与 refresh 语义；leaf 两层与内置 slash 行为不变。
 
 - **stdin JSON 字段表（`code888.tui.statusproc` 只增）**：冻结名 `schema_version/cwd/session_id/session_name/prompt_id/transcript_path/model/workspace/version/cost/context_window/effort/worktree/turn/trigger`（代码常量 `kStatusField*`，门测逐字锁定）；嵌套 `model{id,display_name}` + `workspace{current_dir,repo_root,branch}`（grok 子键同名）。组装唯一源 `BuildStatusScriptPayload(TStatusScriptCtx)`：`schema_version=1` + `cwd` 恒发，其余空串即省略（嵌套对象子字段全空即整对象省略）；数值型 `cost/context_window/effort/worktree/turn` 本刀只冻名不发数（runner 侧无诚实源，发零值即伪造，故 defer； plumbing 由后刀定）。旧两参 `BuildStatusPayload` 保持（构建器不校验触发词，旧 `poll` 字面仍透传；生产计时跑不再发射 `poll`）。
 - **触发词**：`StatusTriggerForRun(AIsTimer)` 唯一源（计时跑 `refresh_interval`，事件跑 `state`）；`Pump` 计时间隔分支经它（旧 `poll` 字面退出生产路径），`RequestRefresh` 分支经它（`state` 不变）。`kStatusTriggerState/kStatusTriggerRefresh` 常量冻结。
@@ -1110,7 +1111,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **缺字段省略永不伪造**：组装侧空即省略（上条）+ 渲染侧空段跳过（`app.status` slCommand 分支 `CommandSeg=''` 即跳过，保持）+ 失败文案只在真失败时产出（成功空输出即空段，不回退 builtin，不臆造数字）。
 - **refresh_interval 语义**：钳 `1..86400` 缺省 `10s`（version 单源；纯面 `ClampStatusRefreshSec`，`Configure` 改调它，launch 装配既有钳制保持）；未配 command 或 `slmOff`/无 `slCommand` 即无计时器（`Pump` 活性门，隐藏≠烧进程）；端锚间隔（`FNextDue=finish+interval`）+ 在飞跳过欠账合并单次 + `RequestRefresh` dirty bypass（事件 1 帧内刷，忙时保留至空闲）；计时跑复用上次状态 payload（`FRoot` 现状，数为上次变更时快照，脚本自取新鲜值）。
 - **leaf 两层保持**：`TStatusRaw{Text,Spin,AnimOn}` → `TStatusResolved{Body,AnimOn}` 经 `StatusResolve` 零改（截断预留动画 7 列 + 动画后缀；与 `session.view.status.SessionViewStatusBodyText` 同源内联保持，feature→session 不跨调）。
-- **15 内置行为不变**：slash 注册表 15 内置零动；默认五段不含 `slCommand`（opt-in 零回归）；`app.status/session.statusbar/session.view.status` 本刀逻辑零改（拼装/装配/绘制既有语义即契约实现）。
+- **内置命令行为不变**：slash 注册表 19 内置零动；默认六段不含 `slCommand`（opt-in 零回归）；`app.status/session.statusbar/session.view.status` 本刀逻辑零改（拼装/装配/绘制既有语义即契约实现）。
 - **门测**：`test_statusproc` +3（`script-omit-never-fabricates`/`refresh-trigger-keep-last`/`real-script-limits-64KiB`；旧 21 项保留）；先红证据为新标识编译红（`TStatusScriptCtx` 未找到），后绿 `24/0/0`。
 - **执行文面单源（P2-128）**：
   `StatusCmdExecute` 空输出失败四形（超时/信号/退码/失败）+ 异常双腿共六处手写收敛；

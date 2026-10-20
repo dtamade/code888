@@ -192,6 +192,7 @@ implementation
 uses
   nextpas.core.exception,
   nextpas.core.text.conv,
+  nextpas.core.text.strings,
   { 体-only：UDS 跟随链路节流判据（装配顶聚合允许全向；server 接触不出
     udssnap，D2-TUI-SERVER-USES 守卫）。 }
   code888.tui.udssnap,
@@ -595,6 +596,10 @@ var
   LSessId2, LJobsJson, LErr2: string;
   { P2-24 断点跟随读暂存（breakpoint 分支专用；与上同源）。 }
   LBpJson: string;
+  { T-23 模型选择面暂存（choices/select 分支专用）。 }
+  LModel2, LEffort2: string;
+  LReset2, LEffortGiven2: Boolean;
+  LChoices2: TStringArray;
   { E2-T1 文件编辑装配暂存（open/save/external 三分支专用：读回文本 +
     字节数 + 两探测位 + 状态 + 路径 + 新文 + 退出码 + 三探测位 + 行文）。 }
   LEditText, LEditPath, LEditNew, LEditNote: string;
@@ -957,6 +962,32 @@ begin
         if FSnap = nil then Exit;
         FSnap.JobsList(LNote2);
         FSession.SetCopyHint(LNote2);
+      end;
+    { T-23 模型面（列清单/切换；校验、meta 落账、provider 下发单源在
+      IRunPort 实现侧；本层只做回执与清单拼接）。 }
+    efModelChoices:
+      begin
+        if FRun = nil then Exit;
+        if FRun.ModelChoices(LChoices2, LNote2) then
+        begin
+          if System.Length(LChoices2) > 0 then
+            LNote2 := LNote2 + ' | available: ' +
+              StringsJoin(LChoices2, ', ');
+          FSession.SetCopyHint(LNote2);
+        end
+        else
+          FSession.SetCopyHint(LNote2);
+      end;
+    efModelSelect:
+      begin
+        if FRun = nil then Exit;
+        TuiModelSelectPayloadParse(E.Payload, LModel2, LEffort2, LReset2,
+          LEffortGiven2);
+        if not FRun.SelectModel(LModel2, LEffort2, LReset2, LEffortGiven2,
+          LNote2) then
+          FSession.SetCopyHint(LNote2)
+        else
+          FSession.SetCopyHint(LNote2);
       end;
     efQuit:
       begin

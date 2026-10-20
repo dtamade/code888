@@ -392,6 +392,168 @@ begin
   end;
 end;
 
+{ T-23：模型选择桥（/model 面）——启动显式选择落 meta + 快照镜像；
+  清单含当前模型与族缺省；切换即时生效（≤10ms、无重启/重连）并落盘；
+  跨族裸名/非法 effort fail-closed 且 note 带可用清单；-r 重开继承 meta。 }
+procedure TestModelSelectionBridge;
+var
+  Br, Br2: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  Sess: TSession;
+  Home, Sid: string;
+  SavedEnv: TProviderEnvSaved;
+  Choices: TStringArray;
+  Note: string;
+  LStart, LDone: TInstant;
+  LMs: Int64;
+  I: Integer;
+  HasCurrent, HasDefault: Boolean;
+begin
+  SaveProviderEnv(SavedEnv);
+  Home := PathJoin2(GetTempDir, 'code888-bridge-modelsel');
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  try
+    Br := TRuntimeBridge.Create(Home, '/ws/modelsel', nil, '', 'fake-model',
+      'high');
+    Sid := '';
+    try
+      CheckTrue(Br.PollSnapshot(Snap), 'model sel: first snapshot');
+      CheckEqual('fake-model', Snap.ModelName, 'model sel: startup model mirrored');
+      CheckEqual('high', Snap.Effort, 'model sel: startup effort mirrored');
+      Sid := Snap.Id;
+      CheckTrue(Sid <> '', 'model sel: session id in snapshot');
+      { 启动显式选择落 meta（CLI 级；配置层不落，见 phase1 门测）。
+        首轮落盘后才可读——与 B193 记录时点一致。 }
+      Br.RunRequest('hello model');
+      WaitIdle(Br, Snap);
+      Sess := LoadSession(Home, EncodeWorkspaceKey('/ws/modelsel'), Sid);
+      try
+        CheckEqual('fake-model', Sess.ModelName, 'model sel: startup model persisted');
+        CheckEqual('high', Sess.Effort, 'model sel: startup effort persisted');
+      finally
+        Sess.Free;
+      end;
+      { 清单：当前模型 + 族缺省（fake 两者同名，去重后至少一项）。 }
+      CheckTrue(Br.ModelChoices(Choices, Note), 'model sel: choices ok');
+      HasCurrent := False;
+      HasDefault := False;
+      for I := 0 to High(Choices) do
+      begin
+        if Choices[I] = 'fake-model' then
+          HasCurrent := True;
+        if Choices[I] = CODE888_PROVIDER_DEFAULT_FAKE_MODEL then
+          HasDefault := True;
+      end;
+      CheckTrue(HasCurrent, 'model sel: choices include current');
+      CheckTrue(HasDefault, 'model sel: choices include family default');
+      CheckTrue(Pos('model=fake-model', Note) > 0, 'model sel: note: ' + Note);
+      CheckTrue(Pos('effort=high', Note) > 0, 'model sel: note effort: ' + Note);
+      { 切换：只改选择面，不重启/重连。 }
+      LStart := TInstant.Now;
+      CheckTrue(Br.SelectModel('alt-model', 'low', False, True, Note),
+        'model sel: switch accepted: ' + Note);
+      LDone := TInstant.Now;
+      LMs := LDone.DurationSince(LStart).AsMilliseconds;
+      CheckTrue(LMs <= 10, 'model sel: switch <= 10ms (' + IntToStr(LMs) + 'ms)');
+      CheckTrue(Br.PollSnapshot(Snap), 'model sel: switch snapshot');
+      CheckEqual('alt-model', Snap.ModelName, 'model sel: snapshot after switch');
+      CheckEqual('low', Snap.Effort, 'model sel: effort after switch');
+      { 只改 effort：模型保持现状。 }
+      CheckTrue(Br.SelectModel('', 'high', False, True, Note),
+        'model sel: effort-only accepted: ' + Note);
+      Br.RequestStatus;
+      CheckTrue(Br.PollSnapshot(Snap), 'model sel: effort-only snapshot');
+      CheckEqual('alt-model', Snap.ModelName, 'model sel: effort-only keeps model');
+      CheckEqual('high', Snap.Effort, 'model sel: effort-only effort');
+      { 失败不改变有效选择，note 带可用清单。 }
+      CheckFalse(Br.SelectModel('gpt-4o', '', False, False, Note), 'model sel: cross-family rejected');
+      CheckTrue(Pos('choices:', Note) > 0, 'model sel: cross-family choices: ' + Note);
+      CheckFalse(Br.SelectModel('alt-model', 'turbo', False, True, Note), 'model sel: bad effort rejected');
+      CheckTrue(Pos('invalid effort', Note) > 0, 'model sel: bad effort text: ' + Note);
+      Br.RequestStatus;
+      CheckTrue(Br.PollSnapshot(Snap), 'model sel: failed switch snapshot');
+      CheckEqual('alt-model', Snap.ModelName, 'model sel: failed switch keeps model');
+      CheckEqual('high', Snap.Effort, 'model sel: failed switch keeps effort');
+    finally
+      Br.Free;
+    end;
+    { -r 重开：meta 继承 model/effort（无 CLI 旗标）。 }
+    Br2 := TRuntimeBridge.Create(Home, '/ws/modelsel');
+    try
+      Br2.ResumeSession(Sid);
+      Br2.RequestStatus;
+      CheckTrue(Br2.PollSnapshot(Snap), 'model sel: resume snapshot');
+      CheckEqual('alt-model', Snap.ModelName, 'model sel: resume inherits model');
+      CheckEqual('high', Snap.Effort, 'model sel: resume inherits effort');
+    finally
+      Br2.Free;
+    end;
+  finally
+    RestoreProviderEnv(SavedEnv);
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ T-23：provider 族漂移时旧族会话选择自愈——meta 模型在新族下不成立即清
+  （不阻绑，B193 warn-and-adopt），快照回落新族缺省；effort 与其它 meta 保留。
+  夹具：旧档 openai_compat/gpt-4o-mini + 当前无 key（fake 族）。 }
+procedure TestModelSelectionProviderDrift;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  Sess: TSession;
+  Home, Sid: string;
+  SavedEnv: TProviderEnvSaved;
+begin
+  SaveProviderEnv(SavedEnv);
+  Home := PathJoin2(GetTempDir, 'code888-bridge-modeldrift');
+  if Exists(Home) then RemoveAll(Home);
+  MkdirAll(Home, PermDirDefault);
+  try
+    { 造旧档：provider=openai_compat + 族内模型（当时合法），随后装配族
+      切到 fake（无 key 缺省），验证绑定自愈而非拒绑。 }
+    Sess := OpenOrCreateSession(Home, '/ws/modeldrift', '');
+    try
+      Sess.RecordProvider('openai_compat');
+      Sess.RecordModelSelection(CODE888_PROVIDER_DEFAULT_OPENAI_MODEL,
+        'high');
+      Sid := Sess.Id;
+    finally
+      Sess.Free;
+    end;
+    CheckTrue(Sid <> '', 'drift: session id');
+    Br := TRuntimeBridge.Create(Home, '/ws/modeldrift');
+    try
+      Br.ResumeSession(Sid);
+      Br.RequestStatus;
+      CheckTrue(Br.PollSnapshot(Snap), 'drift: resume snapshot');
+      CheckEqual(CODE888_PROVIDER_DEFAULT_FAKE_MODEL, Snap.ModelName,
+        'drift: stale model falls back to new family default');
+      CheckEqual('high', Snap.Effort, 'drift: effort preserved');
+      Sess := LoadSession(Home, EncodeWorkspaceKey('/ws/modeldrift'), Sid);
+      try
+        CheckEqual('', Sess.ModelName, 'drift: stale model cleared in meta');
+        CheckEqual('fake', Sess.ProviderName, 'drift: provider adopted');
+        CheckEqual('high', Sess.Effort, 'drift: effort meta preserved');
+      finally
+        Sess.Free;
+      end;
+    finally
+      Br.Free;
+    end;
+  finally
+    RestoreProviderEnv(SavedEnv);
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestAsyncTurn;
 var
   Br: TRuntimeBridge;
@@ -4521,6 +4683,9 @@ begin
   T.Test('exec context drift note (M7xD19 knife-4)', @TestExecContextDriftNote);
   T.Test('provider recorded on bound (B193)', @TestProviderRecordedOnBound);
   T.Test('provider drift note (B193)', @TestProviderDriftNote);
+  T.Test('model selection bridge (T-23)', @TestModelSelectionBridge);
+  T.Test('model selection provider drift (T-23)',
+    @TestModelSelectionProviderDrift);
   T.Test('async turn', @TestAsyncTurn);
   T.Test('run request with image (k57)', @TestRunRequestWithImage);
   T.Test('reject reentry', @TestRejectReentry);

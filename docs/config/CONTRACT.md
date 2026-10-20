@@ -227,6 +227,9 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - 消费分工：T-21（`context.*`）、T-23（`provider.model/effort`）、T-24（`mcp.servers`）、
   T-31（`workflow.*`）、T-32（`session.checkpoint_per_prompt`）、T-34（`tui.theme/animations/mouse/scroll.step`）、
   T-43（`tui.frame_*`）。未接线前键可读可校验，消费任务落地后生效。
+- `provider.model`/`provider.effort` 的实际生效值按三级来源解析：CLI `--model`/`--effort`
+  > 会话 meta/`/model` > 本表配置/env > provider 族缺省；CLI 显式值覆盖后续跑并回写 meta。
+  `provider.effort` 接受 `low|medium|high`（大小写不敏感，消费侧归一为小写；空 = 缺省）。
 - 门测：`make test-config` 的 `T-25 key table single source` / `T-25 key defaults` / `T-25 key validation` /
   `T-25 docs key table` 四组；文档表与 `docs/user-guide.md` §9 同源校验。
 

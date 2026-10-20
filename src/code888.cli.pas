@@ -104,10 +104,12 @@ uses
   nextpas.core.fs,
   nextpas.core.path,
   nextpas.core.process.sandbox,
+  nextpas.core.text.conv,
   code888.version,
   code888.protocol,
   code888.runtime,
   code888.runtime.env,
+  code888.provider.model,
   code888.tui.facade,
   code888.cli.format,
   code888.cli.parse,
@@ -286,6 +288,9 @@ var
   ReqProfile, ReqSandbox: string;
   ReqProvider: string;
   ProvSeen: Boolean;
+  ReqModel, ReqEffort: string;
+  ModelSeen, EffortSeen: Boolean;
+  ErrModel: string;
   ProfileParsed: TPermissionProfile;
   BpMode: Boolean;
   TuiSock, TuiSockErr, TuiAddr: string;
@@ -310,6 +315,10 @@ begin
   ReqSandbox := '';
   ReqProvider := '';
   ProvSeen := False;
+  ReqModel := '';
+  ReqEffort := '';
+  ModelSeen := False;
+  EffortSeen := False;
   SetLength(CfgArgs, 0);
   I := 0;
   while I <= High(Args) do
@@ -445,6 +454,42 @@ begin
       ReqProvider := Args[I];
       ProvSeen := True;
     end
+    else if A = '--model' then
+    begin
+      if I >= High(Args) then
+      begin
+        WriteLn(StdErr, 'error: --model requires a value');
+        Exit(1);
+      end;
+      Inc(I);
+      if RejectIfDuplicate(ModelSeen, CliDuplicateText('--model')) then
+        Exit(1);
+      if Trim(Args[I]) = '' then
+      begin
+        WriteLn(StdErr, 'error: --model requires a non-empty value');
+        Exit(1);
+      end;
+      ReqModel := Args[I];
+      ModelSeen := True;
+    end
+    else if A = '--effort' then
+    begin
+      if I >= High(Args) then
+      begin
+        WriteLn(StdErr, 'error: --effort requires a value (low|medium|high)');
+        Exit(1);
+      end;
+      Inc(I);
+      if RejectIfDuplicate(EffortSeen, CliDuplicateText('--effort')) then
+        Exit(1);
+      if not code888.provider.model.ValidateEffort(Args[I], ErrModel) then
+      begin
+        WriteLn(StdErr, 'error: ', ErrModel);
+        Exit(1);
+      end;
+      ReqEffort := code888.provider.model.NormalizeEffort(Args[I]);
+      EffortSeen := True;
+    end
     else if A = '--config' then
     begin
       if RejectIfDuplicate(Cfg <> nil, CliDuplicateText('--config')) then
@@ -573,6 +618,11 @@ begin
   if ProvSeen and (Cmd <> ccAnalyze) then
   begin
     WriteLn(StdErr, 'error: --provider is only supported by analyze');
+    Exit(1);
+  end;
+  if (ModelSeen or EffortSeen) and not (Cmd in [ccAnalyze, ccTui]) then
+  begin
+    WriteLn(StdErr, 'error: --model/--effort are only supported by analyze and tui');
     Exit(1);
   end;
   if (SessMode <> csmNone) and not (Cmd in [ccAnalyze, ccResume, ccContinue,
@@ -708,8 +758,10 @@ begin
         { P2-30：TCP 臂经 LaunchTuiTcp 进装配（与 LaunchTuiSock 同形；
           缺省/UDS 臂沿旧路零变）。 }
         if TuiHasTcp then
-          Exit(LaunchTuiTcp(ttGrokNight, Cfg, TuiAddr, TuiPort));
-        Exit(LaunchTuiSock(ttGrokNight, Cfg, TuiSock));
+          Exit(LaunchTuiTcp(ttGrokNight, Cfg, TuiAddr, TuiPort,
+            ReqModel, ReqEffort));
+        Exit(LaunchTuiSock(ttGrokNight, Cfg, TuiSock, '', 0,
+          ReqModel, ReqEffort));
       end;
     ccResume:
       Exit(CliResume(SessId));
@@ -720,7 +772,8 @@ begin
     ccAnalyze:
       Exit(CliAnalyze(Rest, SessMode, SessId, Cfg, Fmt, ToolsWanted,
         AllowCls, DenyCls, ReqProfile, ReqSandbox, ReqProvider,
-        ProvSeen, ProfileParsed, LocalWanted, ExplicitConfig));
+        ProvSeen, ProfileParsed, LocalWanted, ExplicitConfig,
+        ReqModel, ReqEffort));
     ccServerLsp:
       Exit(CliServerLsp(Rest, Cfg, LspStdio, ToolsWanted));
     ccServerDaemon:

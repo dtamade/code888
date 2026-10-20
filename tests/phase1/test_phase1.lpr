@@ -491,6 +491,149 @@ begin
   end;
 end;
 
+{ T-23 CLI 面：--model/--effort 解析、analyze JSON 回显、无效模型
+  fail-fast（含可用清单）、会话 meta 继承、三级来源优先级（配置不粘滞）。
+  走真实构建的 code888 二进制（test-phase1 目标保证已构建），捕获 stdout/
+  stderr；与 in-process RunCli 腿互补（解析器 + 输出面）。 }
+function T23CliBinary: string;
+begin
+  Result := PathJoinN([PathDir(ParamStr(0)), 'code888']);
+end;
+
+function T23MetaById(const AList: TSessionMetaArray; const AId: string;
+  out AMeta: TSessionMeta): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(AList) do
+    if AList[I].Id = AId then
+    begin
+      AMeta := AList[I];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+procedure TestT23CliModelSelection;
+var
+  Home, Work, Bin, CfgPath: string;
+  Outp: TProcessOutput;
+  List: TSessionMetaArray;
+  Meta: TSessionMeta;
+  Sess: TSession;
+  EnvName: AnsiString;
+  OldHome: AnsiString;
+begin
+  Home := TmpRoot('t23-home');
+  Work := TmpRoot('t23-work');
+  MkdirAll(Home, PermDirDefault);
+  MkdirAll(Work, PermDirDefault);
+  Bin := T23CliBinary;
+  CheckTrue(Exists(Bin), 'T23 code888 binary present: ' + Bin);
+  EnvName := 'CODE888_HOME';
+  OldHome := platform_env_get_str('CODE888_HOME');
+  platform_env_set(PAnsiChar(EnvName), PAnsiChar(AnsiString(Home)));
+  try
+    { 1) CLI 显式 model/effort → analyze JSON 回显。 }
+    Outp := RunIn(Bin, ['--provider', 'fake', '--model', 'fake-model',
+      '--effort', 'high', 'analyze', 'hi', '--format', 'json'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T23 model analyze exit: ' + Outp.StdErr);
+    CheckTrue(Pos('"model":"fake-model"', Outp.StdOut) > 0,
+      'T23 analyze echoes model: ' + Outp.StdOut);
+    { 2) 族限定式：前缀消去后回显线上模型名。 }
+    Outp := RunIn(Bin, ['--provider', 'fake', '--model', 'fake/fake-model',
+      'analyze', 'hi', '--format', 'json'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T23 qualified model exit: ' + Outp.StdErr);
+    CheckTrue(Pos('"model":"fake-model"', Outp.StdOut) > 0,
+      'T23 qualified echo strips family: ' + Outp.StdOut);
+    { 3) 跨族裸名 fail-fast，错误文本带可用清单。 }
+    Outp := RunIn(Bin, ['--provider', 'fake', '--model', 'gpt-4o',
+      'analyze', 'hi'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T23 cross-family model -> 1');
+    CheckTrue(Pos('choices:', Outp.StdErr) > 0,
+      'T23 fail-fast lists choices: ' + Outp.StdErr);
+    CheckTrue(Pos('fake-model', Outp.StdErr) > 0,
+      'T23 choices names family default: ' + Outp.StdErr);
+    { 4) 非法 effort / 重复 --model / 域外命令均 usage 错。 }
+    Outp := RunIn(Bin, ['--effort', 'turbo', 'analyze', 'hi'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T23 invalid effort -> 1');
+    CheckTrue(Pos('invalid effort', Outp.StdErr) > 0,
+      'T23 invalid effort text: ' + Outp.StdErr);
+    Outp := RunIn(Bin, ['--model', 'a', '--model', 'b', 'analyze', 'hi'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T23 duplicate model -> 1');
+    Outp := RunIn(Bin, ['version', '--model', 'fake-model'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T23 model outside analyze/tui -> 1');
+    { 5) -s 显式选择落 meta；-r 无旗标继承 model/effort。 }
+    Outp := RunIn(Bin, ['--provider', 'fake', '-s', 't23sess',
+      '--model', 'fake-model', '--effort', 'high', 'analyze', 'hi'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T23 -s with model exit: ' + Outp.StdErr);
+    List := ListSessions(Home, EncodeWorkspaceKey(Work));
+    CheckTrue(T23MetaById(List, 't23sess', Meta), 'T23 session listed');
+    CheckEqual('fake-model', Meta.ModelName, 'T23 meta model recorded');
+    CheckEqual('high', Meta.Effort, 'T23 meta effort recorded');
+    Outp := RunIn(Bin, ['--provider', 'fake', '-r', 't23sess',
+      'analyze', 'hi', '--format', 'json'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T23 -r inherit exit: ' + Outp.StdErr);
+    CheckTrue(Pos('"model":"fake-model"', Outp.StdOut) > 0,
+      'T23 -r inherits meta model: ' + Outp.StdOut);
+    { 会话记录高于配置：配置改成另一模型，-r 仍回显 meta 值。 }
+    CfgPath := PathJoinN([Home, 'config.toml']);
+    WriteFileText(CfgPath, '[provider]' + #10 +
+      'model = "config-model"' + #10 +
+      'effort = "low"' + #10, PermDefault);
+    Outp := RunIn(Bin, ['--provider', 'fake', '-r', 't23sess',
+      'analyze', 'hi', '--format', 'json'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T23 session-over-config exit: ' + Outp.StdErr);
+    CheckTrue(Pos('"model":"fake-model"', Outp.StdOut) > 0,
+      'T23 session beats config: ' + Outp.StdOut);
+    { 6) 配置层不粘滞：无 CLI 选择时不回写 meta，改配置后续跑即生效。 }
+    Outp := RunIn(Bin, ['--provider', 'fake', '-s', 't23cfg',
+      'analyze', 'hi', '--format', 'json'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T23 config-default run exit: ' + Outp.StdErr);
+    CheckTrue(Pos('"model":"config-model"', Outp.StdOut) > 0,
+      'T23 config model applies: ' + Outp.StdOut);
+    List := ListSessions(Home, EncodeWorkspaceKey(Work));
+    CheckTrue(T23MetaById(List, 't23cfg', Meta), 'T23 config session listed');
+    CheckEqual('', Meta.ModelName, 'T23 config model not persisted');
+    CheckEqual('', Meta.Effort, 'T23 config effort not persisted');
+    WriteFileText(CfgPath, '[provider]' + #10 +
+      'model = "config-model2"' + #10 +
+      'effort = "high"' + #10, PermDefault);
+    Outp := RunIn(Bin, ['--provider', 'fake', '-r', 't23cfg',
+      'analyze', 'hi', '--format', 'json'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T23 config change exit: ' + Outp.StdErr);
+    CheckTrue(Pos('"model":"config-model2"', Outp.StdOut) > 0,
+      'T23 config change takes effect on resume: ' + Outp.StdOut);
+    Sess := LoadSession(Home, EncodeWorkspaceKey(Work), 't23cfg');
+    try
+      CheckEqual('', Sess.ModelName, 'T23 config change still no meta model');
+      CheckEqual('', Sess.Effort, 'T23 config change still no meta effort');
+    finally
+      Sess.Free;
+    end;
+  finally
+    if OldHome <> '' then
+      platform_env_set(PAnsiChar(EnvName), PAnsiChar(OldHome))
+    else
+      platform_env_unset(PAnsiChar(EnvName));
+    try
+      RemoveAll(Home);
+    except
+    end;
+    try
+      RemoveAll(Work);
+    except
+    end;
+  end;
+end;
+
 procedure TestCliM11AllowDeny;
 begin
   { --allow/--deny 解析与冲突 }
@@ -4178,9 +4321,10 @@ var
   begin
     CheckTrue(AL.Clipboard = csAuto, AWhat + ' clipboard auto');
     CheckTrue(AL.LineMode = slmBuiltin, AWhat + ' line builtin');
-    CheckEqual(5, Length(AL.LineItems), AWhat + ' items default 5');
+    CheckEqual(6, Length(AL.LineItems), AWhat + ' items default 6');
     CheckTrue(AL.LineItems[0] = slState, AWhat + ' items[0] state');
     CheckTrue(AL.LineItems[4] = slBudget, AWhat + ' items[4] budget');
+    CheckTrue(AL.LineItems[5] = slModel, AWhat + ' items[5] model');
     CheckEqual(CODE888_STATUS_PADDING_DEFAULT, AL.LinePadding, AWhat + ' padding default');
     CheckEqual('', AL.LineCommand, AWhat + ' command empty');
     CheckEqual(CODE888_INTERVAL_DEFAULT_SEC, AL.LineRefreshSec, AWhat + ' refresh default');
@@ -4230,12 +4374,13 @@ begin
   { 丢弃元素必须留痕（三仓零容忍静默降级；本键 schema 不校验元素，cli
     那道闸在这里是空的，解析侧是唯一能说清的地方） }
   CheckTrue(Pos('1 个段名', L.Problem) > 0, 'dropped item counted in problem note');
-  CheckTrue(Pos('state/session/cwd/ws/budget/timer/command', L.Problem) > 0,
+  CheckTrue(Pos('state/session/cwd/ws/budget/timer/command/model',
+    L.Problem) > 0,
     'problem note lists legal names');
 
   { items 全坏 → 落缺省全套（不落空数组，否则状态行会整条空掉） }
   L := LoadOf('status_line_items = ["nope"]' + #10);
-  CheckEqual(5, Length(L.LineItems), 'all-bogus items -> default 5');
+  CheckEqual(6, Length(L.LineItems), 'all-bogus items -> default 6');
   CheckTrue(Pos('1 个段名', L.Problem) > 0, 'all-bogus still noted');
 
   { t13t：`keybinds.<动作>` 四键——真实 TOML 经 TConfig 直驱 ResolvePresentation。
@@ -12569,6 +12714,7 @@ begin
   T.Test('cli fetch config keys (K3)', @TestCliFetchConfigKeys);
   T.Test('cli --format (M11)', @TestCliM11Format);
   T.Test('cli --allow/--deny (M11)', @TestCliM11AllowDeny);
+  T.Test('T23 CLI model selection', @TestT23CliModelSelection);
   T.Test('cli tools scope session flags (B176)', @TestCliToolsScopeSession);
   T.Test('cli build analyze perm ctx single point (M11/D-Deep7)', @TestBuildAnalyzePermissionContext);
   T.Test('cli session list format + parse (D19)', @TestSessionListFormat);

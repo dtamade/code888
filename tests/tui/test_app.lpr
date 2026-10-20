@@ -299,7 +299,8 @@ begin
   CheckTrue(HasStatusItem(L, slCommand), 'has command');
   D := StatusLineItemsDefault;
   CheckFalse(HasStatusItem(D, slCommand), 'default lacks command (zero regression)');
-  CheckEqual(5, System.Length(D), 'default still 5 (no command)');
+  CheckEqual(6, System.Length(D), 'default 6 (model appended, no command)');
+  CheckTrue(HasStatusItem(D, slModel), 'default carries model');
   S := Default(TTuiStatusInfo);
   S.CommandSeg := 'hello-cmd';
   CheckEqual('hello-cmd', TuiStatusLineItems(S, [slCommand]), 'command segment rendered');
@@ -309,6 +310,27 @@ begin
   S.CommandSeg := 'cmd_txt';
   CheckTrue(Pos('cmd_txt', TuiStatusLineItems(S, [slState, slCommand])) > 0, 'command mixed order');
   CheckEqual(TuiStatusLine(S), TuiStatusLineItems(S, D), 'default still legacy');
+end;
+
+{ T-23：状态行 model 段——canonical 'model' + 解析 + 渲染（模型/强度组合） }
+procedure TestStatusLineModel;
+var
+  S: TTuiStatusInfo;
+  L: TStatusLineItem;
+begin
+  CheckEqual('model', StatusLineItemName(slModel), 'name model');
+  CheckTrue(TryParseStatusLineItem('model', L) and (L = slModel), 'parse model');
+  CheckFalse(TryParseStatusLineItem('Model', L), 'model case-sensitive');
+  S := Default(TTuiStatusInfo);
+  CheckEqual('', TuiStatusLineItems(S, [slModel]), 'empty model skipped');
+  S.ModelName := 'gpt-4o';
+  CheckEqual('model=gpt-4o', TuiStatusLineItems(S, [slModel]), 'model rendered');
+  S.Effort := 'high';
+  CheckEqual('model=gpt-4o effort=high', TuiStatusLineItems(S, [slModel]),
+    'model + effort rendered');
+  S.ModelName := '';
+  CheckEqual('effort=high', TuiStatusLineItems(S, [slModel]),
+    'effort alone rendered');
 end;
 
 { K108：状态行 padding 钳制 0..16（锚 grok MAX_PADDING_PER_SIDE） }
@@ -538,6 +560,61 @@ begin
   CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'jobs bogus usage note');
 end;
 
+{ T-23：/model —— 无参列清单、带参发选择效果（语法切分单测）、
+  非法语法回用法提示 }
+procedure TestModelSlash;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+  M, E: string;
+  R, G: Boolean;
+begin
+  CheckTrue(TuiModelArgsParse('gpt-4o', M, E, R, G), 'args model only');
+  CheckEqual('gpt-4o', M, 'model token');
+  CheckEqual('', E, 'effort empty');
+  CheckFalse(R, 'model only not reset');
+  CheckFalse(G, 'model only no effort');
+  CheckTrue(TuiModelArgsParse('gpt-4o high', M, E, R, G), 'args model + effort');
+  CheckEqual('gpt-4o', M, 'model token 2');
+  CheckEqual('high', E, 'effort token');
+  CheckTrue(G, 'model + effort given');
+  CheckTrue(TuiModelArgsParse('effort low', M, E, R, G), 'args effort only');
+  CheckEqual('', M, 'effort-only model empty');
+  CheckFalse(R, 'effort only keeps model');
+  CheckEqual('low', E, 'effort-only effort');
+  CheckTrue(G, 'effort-only given');
+  CheckTrue(TuiModelArgsParse('default high', M, E, R, G), 'default model -> reset');
+  CheckEqual('', M, 'default clears model');
+  CheckTrue(R, 'default sets reset');
+  CheckEqual('high', E, 'default keeps effort');
+  CheckFalse(TuiModelArgsParse('a b c', M, E, R, G), 'too many tokens rejected');
+  CheckFalse(TuiModelArgsParse('effort', M, E, R, G), 'effort needs value');
+  CheckFalse(TuiModelArgsParse('', M, E, R, G), 'empty args rejected');
+
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/model'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efModelChoices), 'bare /model lists');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/model gpt-4o high'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efModelSelect), 'model select effect');
+  TuiModelSelectPayloadParse(Fx[0].Payload, M, E, R, G);
+  CheckEqual('gpt-4o', M, 'select payload model');
+  CheckEqual('high', E, 'select payload effort');
+  CheckFalse(R, 'select payload not reset');
+  CheckTrue(G, 'select payload effort given');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/model default'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efModelSelect), 'default effect');
+  TuiModelSelectPayloadParse(Fx[0].Payload, M, E, R, G);
+  CheckEqual('', M, 'default payload model empty');
+  CheckTrue(R, 'default payload reset flag');
+  CheckFalse(G, 'default payload no effort');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/model effort'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'bad args usage note');
+end;
+
 { S37：/compact 一键折叠；/help 打开命令菜单 }
 procedure TestSlashHelpCompact;
 var
@@ -764,6 +841,7 @@ begin
   T.Test('status line items format (k40)', @TestStatusLineItemsFormat);
   T.Test('status line timer segment (k40)', @TestStatusLineTimer);
   T.Test('status line command segment (k103)', @TestStatusLineCommand);
+  T.Test('status line model segment (T-23)', @TestStatusLineModel);
   T.Test('status line padding clamp (k108)', @TestStatusPaddingClamp);
   T.Test('turn latch (k40)', @TestTurnLatch);
   T.Test('turn active vocab + phase (k67)', @TestTurnActiveAndPhase);
@@ -777,6 +855,7 @@ begin
   T.Test('review slash (wave4 knife13)', @TestReviewSlash);
   T.Test('memo slash (M-memo)', @TestMemoSlash);
   T.Test('slash help/compact (M13 S37)', @TestSlashHelpCompact);
+  T.Test('model slash (T-23)', @TestModelSlash);
   T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
   T.Test('fold toggle (M13 S12)', @TestFoldToggle);

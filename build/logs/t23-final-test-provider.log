@@ -1,0 +1,311 @@
+core src         : /home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src
+checkout rev     : d22c464f15c685de0cd05cd3bba944730e112702
+checkout branch  : HEAD (date 2026-10-20)
+src dirty files  : 0
+vs origin/main   : behind 138 / ahead 3
+recorded rev     : 9a1b1a9e259bbb370bd3c6ee7ba5e39203511703 (2026-10-18)
+note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)
+capabilities     : checked 122 (units 91 + symbols 31, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout d22c464f15c685de0cd05cd3bba944730e112702 [HEAD] @ 2026-10-20, src dirty 0; record 9a1b1a9e259bbb370bd3c6ee7ba5e39203511703; capabilities checked 122 = units 91 + symbols 31 [scan units+symbols], missing 0)
+sh scripts/compile-pas.sh test_provider /home/dtamade/projects/code888/build/bin/test_provider /home/dtamade/projects/code888/tests/provider/test_provider.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/lib -FE/home/dtamade/projects/code888/build/bin -Fu/home/dtamade/projects/code888/src -Fu/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src -Fi/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src -- /home/dtamade/projects/code888/src/code888.tui.session.view.sel.pas /home/dtamade/projects/code888/src/code888.tui.session.clipop.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.pas /home/dtamade/projects/code888/src/code888.session.checkpoint.pas /home/dtamade/projects/code888/src/code888.tui.session.view.permission.pas /home/dtamade/projects/code888/src/code888.workspace.worktree.store.pas /home/dtamade/projects/code888/src/code888.provider.assemble.pas /home/dtamade/projects/code888/src/code888.session.replayindex.pas /home/dtamade/projects/code888/src/code888.server.superset.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.graph.pas /home/dtamade/projects/code888/src/code888.tui.session.view.approval.pas /home/dtamade/projects/code888/src/code888.provider.reqmapping.pas /home/dtamade/projects/code888/src/code888.tools.lsp.codec.pas /home/dtamade/projects/code888/src/code888.runtime.jobs.pas /home/dtamade/projects/code888/src/code888.tools.question.pas /home/dtamade/projects/code888/src/code888.config.pas /home/dtamade/projects/code888/src/code888.session.pas /home/dtamade/projects/code888/src/code888.tui.facade.pas /home/dtamade/projects/code888/src/code888.provider.openai.pas /home/dtamade/projects/code888/src/code888.server.pair.pas /home/dtamade/projects/code888/src/code888.session.cursor.pas /home/dtamade/projects/code888/src/code888.tui.session.view.panel.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.render.pas /home/dtamade/projects/code888/src/code888.tui.session.review.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.layout.pas /home/dtamade/projects/code888/src/code888.tools.search.pas /home/dtamade/projects/code888/src/code888.tui.session.view.subview.pas /home/dtamade/projects/code888/src/code888.tui.render.row.pas /home/dtamade/projects/code888/src/code888.provider.coremapping.pas /home/dtamade/projects/code888/src/code888.server.presence.pas /home/dtamade/projects/code888/src/code888.tools.assemble.pas /home/dtamade/projects/code888/src/code888.server.transport.pas /home/dtamade/projects/code888/src/code888.tui.session.stream.pas /home/dtamade/projects/code888/src/code888.tools.fetch.pas /home/dtamade/projects/code888/src/code888.tui.session.subviews.pas /home/dtamade/projects/code888/src/code888.tui.runtimeport.cells.pas /home/dtamade/projects/code888/src/code888.tui.session.view.hover.pas /home/dtamade/projects/code888/src/code888.runtime.coord.pas /home/dtamade/projects/code888/src/code888.tui.sessiontree.pas /home/dtamade/projects/code888/src/code888.provider.adaptercommon.pas /home/dtamade/projects/code888/src/code888.tools.git.pas /home/dtamade/projects/code888/src/code888.session.core.pas /home/dtamade/projects/code888/src/code888.tui.runtimeport.pas /home/dtamade/projects/code888/src/code888.tui.blockrender.pas /home/dtamade/projects/code888/src/code888.tui.memo.pas /home/dtamade/projects/code888/src/code888.runtime.turn.filelane.pas /home/dtamade/projects/code888/src/code888.server.tcprpc.pas /home/dtamade/projects/code888/src/code888.runtime.ops.pas /home/dtamade/projects/code888/src/code888.workspace.permission.pas /home/dtamade/projects/code888/src/code888.tui.app.view.pas /home/dtamade/projects/code888/src/code888.hooks.pas /home/dtamade/projects/code888/src/code888.tui.img.pas /home/dtamade/projects/code888/src/code888.provider.gateway.pas /home/dtamade/projects/code888/src/code888.runtime.subagent.seeds.pas /home/dtamade/projects/code888/src/code888.tui.statusproc.pas /home/dtamade/projects/code888/src/code888.tui.sessiontree.view.pas /home/dtamade/projects/code888/src/code888.workspace.worktree.guard.pas /home/dtamade/projects/code888/src/code888.cli.parse.pas /home/dtamade/projects/code888/src/code888.tui.cliptext.pas /home/dtamade/projects/code888/src/code888.server.breakpoint.pas /home/dtamade/projects/code888/src/code888.provider.http.pas /home/dtamade/projects/code888/src/code888.tui.session.view.confirm.pas /home/dtamade/projects/code888/src/code888.tui.session.derive.pas /home/dtamade/projects/code888/src/code888.tui.loop.pas /home/dtamade/projects/code888/src/code888.tools.k8.pas /home/dtamade/projects/code888/src/code888.workspace.git.pas /home/dtamade/projects/code888/src/code888.tui.session.view.question.pas /home/dtamade/projects/code888/src/code888.cli.format.pas /home/dtamade/projects/code888/src/code888.tui.udssnap.pas /home/dtamade/projects/code888/src/code888.protocol.codec.pas /home/dtamade/projects/code888/src/code888.tui.session.paste.pas /home/dtamade/projects/code888/src/code888.server.daemon.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.layout.pas /home/dtamade/projects/code888/src/code888.runtime.budget.pas /home/dtamade/projects/code888/src/code888.tui.editor.paste.pas /home/dtamade/projects/code888/src/code888.tui.escape.pas /home/dtamade/projects/code888/src/code888.runtime.subagent.pas /home/dtamade/projects/code888/src/code888.provider.replay.pas /home/dtamade/projects/code888/src/code888.runtime.request.pas /home/dtamade/projects/code888/src/code888.tui.session.navring.pas /home/dtamade/projects/code888/src/code888.server.http.pas /home/dtamade/projects/code888/src/code888.session.phase.pas /home/dtamade/projects/code888/src/code888.version.pas /home/dtamade/projects/code888/src/code888.protocol.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.projection.pas /home/dtamade/projects/code888/src/code888.provider.responses.pas /home/dtamade/projects/code888/src/code888.tui.session.tree.pas /home/dtamade/projects/code888/src/code888.tools.converters.pas /home/dtamade/projects/code888/src/code888.hooks.executor.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.compat.pas /home/dtamade/projects/code888/src/code888.cli.worktreeops.pas /home/dtamade/projects/code888/src/code888.runtime.pool.pas /home/dtamade/projects/code888/src/code888.session.pure.pas /home/dtamade/projects/code888/src/code888.tui.session.view.status.pas /home/dtamade/projects/code888/src/code888.tui.session.escarm.pas /home/dtamade/projects/code888/src/code888.tui.session.frame.pas /home/dtamade/projects/code888/src/code888.runtime.breakpoint.pas /home/dtamade/projects/code888/src/code888.tui.keybinds.pas /home/dtamade/projects/code888/src/code888.tui.review.pas /home/dtamade/projects/code888/src/code888.tui.session.view.review.pas /home/dtamade/projects/code888/src/code888.tui.session.pickerctl.pas /home/dtamade/projects/code888/src/code888.tools.skill.pas /home/dtamade/projects/code888/src/code888.tui.slash.pas /home/dtamade/projects/code888/src/code888.tools.planmode.pas /home/dtamade/projects/code888/src/code888.cli.base.pas /home/dtamade/projects/code888/src/code888.workspace.permission.gitrisk.pas /home/dtamade/projects/code888/src/code888.server.ide.pas /home/dtamade/projects/code888/src/code888.tui.link.pas /home/dtamade/projects/code888/src/code888.session.index.pas /home/dtamade/projects/code888/src/code888.workspace.restore.pas /home/dtamade/projects/code888/src/code888.tui.loop.services.pas /home/dtamade/projects/code888/src/code888.tui.syntax.pas /home/dtamade/projects/code888/src/code888.server.relay.pas /home/dtamade/projects/code888/src/code888.runtime.inbox.pas /home/dtamade/projects/code888/src/code888.server.relay.envelope.pas /home/dtamade/projects/code888/src/code888.tui.theme.pas /home/dtamade/projects/code888/src/code888.provider.routing.pas /home/dtamade/projects/code888/src/code888.tui.tree.tokens.pas /home/dtamade/projects/code888/src/code888.tui.session.view.anim.pas /home/dtamade/projects/code888/src/code888.tui.session.view.coord.pas /home/dtamade/projects/code888/src/code888.runtime.steer.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.canvas.pas /home/dtamade/projects/code888/src/code888.server.client.pas /home/dtamade/projects/code888/src/code888.tools.errors.pas /home/dtamade/projects/code888/src/code888.tui.session.editor.pas /home/dtamade/projects/code888/src/code888.shared.shell.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.viewport.pas /home/dtamade/projects/code888/src/code888.tools.flock.pas /home/dtamade/projects/code888/src/code888.tui.session.view.plan.pas /home/dtamade/projects/code888/src/code888.provider.model.pas /home/dtamade/projects/code888/src/code888.tui.app.status.pas /home/dtamade/projects/code888/src/code888.workspace.worktree.pas /home/dtamade/projects/code888/src/code888.session.project.pas /home/dtamade/projects/code888/src/code888.tui.session.input.pas /home/dtamade/projects/code888/src/code888.tools.mcp.pas /home/dtamade/projects/code888/src/code888.protocol.types.pas /home/dtamade/projects/code888/src/code888.tui.port.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.model.pas /home/dtamade/projects/code888/src/code888.server.gate.pas /home/dtamade/projects/code888/src/code888.tui.scroll.pas /home/dtamade/projects/code888/src/code888.server.udsrpc.pas /home/dtamade/projects/code888/src/code888.tui.filepane.pas /home/dtamade/projects/code888/src/code888.tui.session.view.fold.pas /home/dtamade/projects/code888/src/code888.provider.pas /home/dtamade/projects/code888/src/code888.tui.input.pas /home/dtamade/projects/code888/src/code888.runtime.workflow.pas /home/dtamade/projects/code888/src/code888.tui.session.fold.pas /home/dtamade/projects/code888/src/code888.tui.session.pointerctl.pas /home/dtamade/projects/code888/src/code888.tools.exec.pas /home/dtamade/projects/code888/src/code888.tui.session.picker.pas /home/dtamade/projects/code888/src/code888.tui.launch.policy.pas /home/dtamade/projects/code888/src/code888.tui.session.view.slash.pas /home/dtamade/projects/code888/src/code888.tui.session.nodemodal.pas /home/dtamade/projects/code888/src/code888.protocol.validate.pas /home/dtamade/projects/code888/src/code888.server.agent.pas /home/dtamade/projects/code888/src/code888.tools.lsp.pas /home/dtamade/projects/code888/src/code888.tools.fs.pas /home/dtamade/projects/code888/src/code888.cli.analyze.pas /home/dtamade/projects/code888/src/code888.session.migration.pas /home/dtamade/projects/code888/src/code888.tui.session.keyroute.pas /home/dtamade/projects/code888/src/code888.tui.session.composer.pas /home/dtamade/projects/code888/src/code888.tui.editor.doc.pas /home/dtamade/projects/code888/src/code888.provider.sampling.pas /home/dtamade/projects/code888/src/code888.tui.dirty.pas /home/dtamade/projects/code888/src/code888.tools.memory.pas /home/dtamade/projects/code888/src/code888.cli.pas /home/dtamade/projects/code888/src/code888.runtime.sched.pas /home/dtamade/projects/code888/src/code888.runtime.retry.pas /home/dtamade/projects/code888/src/code888.tui.modal.pas /home/dtamade/projects/code888/src/code888.tui.motion.pas /home/dtamade/projects/code888/src/code888.server.relay.link.pas /home/dtamade/projects/code888/src/code888.server.relay.audit.pas /home/dtamade/projects/code888/src/code888.tui.layout.pas /home/dtamade/projects/code888/src/code888.server.diag.pas /home/dtamade/projects/code888/src/code888.tools.base.pas /home/dtamade/projects/code888/src/code888.tui.session.view.picker.pas /home/dtamade/projects/code888/src/code888.tui.launch.pas /home/dtamade/projects/code888/src/code888.provider.sse.pas /home/dtamade/projects/code888/src/code888.shared.tokens.pas /home/dtamade/projects/code888/src/code888.protocol.fold.pas /home/dtamade/projects/code888/src/code888.promptlib.pas /home/dtamade/projects/code888/src/code888.tui.terminal.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.types.pas /home/dtamade/projects/code888/src/code888.cli.support.pas /home/dtamade/projects/code888/src/code888.tools.registry.pas /home/dtamade/projects/code888/src/code888.tools.fuzzy.pas /home/dtamade/projects/code888/src/code888.tui.clipimage.pas /home/dtamade/projects/code888/src/code888.tui.session.view.frame.pas /home/dtamade/projects/code888/src/code888.runtime.ports.pas /home/dtamade/projects/code888/src/code888.cli.sessionops.pas /home/dtamade/projects/code888/src/code888.server.rpc.pas /home/dtamade/projects/code888/src/code888.tools.pas /home/dtamade/projects/code888/src/code888.runtime.hosts.pas /home/dtamade/projects/code888/src/code888.tui.session.mermaid.pas /home/dtamade/projects/code888/src/code888.tools.validate.pas /home/dtamade/projects/code888/src/code888.server.relay.dial.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.mermaid.pas /home/dtamade/projects/code888/src/code888.server.facade.pas /home/dtamade/projects/code888/src/code888.tools.mcp.oauth.pas /home/dtamade/projects/code888/src/code888.provider.agentbridge.pas /home/dtamade/projects/code888/src/code888.tui.settings.pas /home/dtamade/projects/code888/src/code888.runtime.compact.pas /home/dtamade/projects/code888/src/code888.tui.editor.highlight.pas /home/dtamade/projects/code888/src/code888.provider.fake.pas /home/dtamade/projects/code888/src/code888.workspace.core.pas /home/dtamade/projects/code888/src/code888.server.schema.pas /home/dtamade/projects/code888/src/code888.provider.anthropic.pas /home/dtamade/projects/code888/src/code888.server.conn.pas /home/dtamade/projects/code888/src/code888.tools.media.pas /home/dtamade/projects/code888/src/code888.tui.selection.pas /home/dtamade/projects/code888/src/code888.tui.session.pas /home/dtamade/projects/code888/src/code888.tui.session.completion.pas /home/dtamade/projects/code888/src/code888.server.signals.pas /home/dtamade/projects/code888/src/code888.tools.meta.pas /home/dtamade/projects/code888/src/code888.tui.tree.pas /home/dtamade/projects/code888/src/code888.tui.session.filepane.pas /home/dtamade/projects/code888/src/code888.tui.session.memoctl.pas /home/dtamade/projects/code888/src/code888.tools.graph.pas /home/dtamade/projects/code888/src/code888.tui.session.clipboard.pas /home/dtamade/projects/code888/src/code888.runtime.env.pas /home/dtamade/projects/code888/src/code888.workspace.worktree.util.pas /home/dtamade/projects/code888/src/code888.tui.complete.pas /home/dtamade/projects/code888/src/code888.server.agent.documents.pas /home/dtamade/projects/code888/src/code888.cli.serverops.pas /home/dtamade/projects/code888/src/code888.runtime.queue.pas /home/dtamade/projects/code888/src/code888.shared.jsonscalar.pas /home/dtamade/projects/code888/src/code888.runtime.state.pas /home/dtamade/projects/code888/src/code888.shared.text.pas /home/dtamade/projects/code888/src/code888.provider.transport.pas /home/dtamade/projects/code888/src/code888.runtime.turn.pas /home/dtamade/projects/code888/src/code888.session.presence.pas /home/dtamade/projects/code888/src/code888.tui.render.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.model.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.draw.pas /home/dtamade/projects/code888/src/code888.workspace.pas /home/dtamade/projects/code888/src/code888.tui.session.statusbar.pas /home/dtamade/projects/code888/src/code888.tui.session.view.seam.pas /home/dtamade/projects/code888/src/code888.tui.session.view.image.pas /home/dtamade/projects/code888/src/code888.tui.session.state.pas /home/dtamade/projects/code888/src/code888.hooks.runner.pas /home/dtamade/projects/code888/src/code888.runtime.cluster.pas /home/dtamade/projects/code888/src/code888.tui.foldpersist.pas /home/dtamade/projects/code888/src/code888.server.discover.pas /home/dtamade/projects/code888/src/code888.tools.patch.pas /home/dtamade/projects/code888/src/code888.runtime.pas /home/dtamade/projects/code888/src/code888.session.export.pas /home/dtamade/projects/code888/src/code888.server.commands.pas /home/dtamade/projects/code888/src/code888.tools.mcp.store.pas /home/dtamade/projects/code888/src/code888.tools.mcp.wire.pas /home/dtamade/projects/code888/src/code888.tui.app.pas /home/dtamade/projects/code888/src/code888.runtime.config.pas /home/dtamade/projects/code888/src/code888.tui.tree.nav.pas /home/dtamade/projects/code888/src/code888.server.approval.pas /home/dtamade/projects/code888/src/code888.provider.grok.pas /home/dtamade/projects/code888/src/code888.tui.session.view.modal.pas /home/dtamade/projects/code888/src/code888.tui.session.view.geom.pas /home/dtamade/projects/code888/src/code888.tools.truncate.pas /home/dtamade/projects/code888/src/code888.server.auth.pas /home/dtamade/projects/code888/src/code888.server.relay.stats.pas /home/dtamade/projects/code888/src/code888.tui.editor.filestate.pas /home/dtamade/projects/code888/src/code888.tui.session.export.pas /home/dtamade/projects/code888/src/code888.server.web.pas /home/dtamade/projects/code888/src/code888.tui.memostore.pas /home/dtamade/projects/code888/tests/server/test_superset.lpr /home/dtamade/projects/code888/tests/server/test_rpc.lpr /home/dtamade/projects/code888/tests/server/test_http.lpr /home/dtamade/projects/code888/tests/server/test_daemon_fixture.pas /home/dtamade/projects/code888/tests/server/test_agent.lpr /home/dtamade/projects/code888/tests/server/test_loopback_freeze.lpr /home/dtamade/projects/code888/tests/server/srvtest.memio.pas /home/dtamade/projects/code888/tests/server/test_daemon.lpr /home/dtamade/projects/code888/tests/server/test_transport.lpr /home/dtamade/projects/code888/tests/session/test_session.lpr /home/dtamade/projects/code888/tests/tui/test_blockrender.lpr /home/dtamade/projects/code888/tests/tui/test_img.lpr /home/dtamade/projects/code888/tests/tui/test_selection.lpr /home/dtamade/projects/code888/tests/tui/tuitest.fakeport.pas /home/dtamade/projects/code888/tests/tui/test_terminal.lpr /home/dtamade/projects/code888/tests/tui/fixtures/editor-sample.pas /home/dtamade/projects/code888/tests/tui/test_render.lpr /home/dtamade/projects/code888/tests/tui/test_review.lpr /home/dtamade/projects/code888/tests/tui/test_session.lpr /home/dtamade/projects/code888/tests/tui/test_runner.lpr /home/dtamade/projects/code888/tests/tui/tuitest.rowasstring.pas /home/dtamade/projects/code888/tests/tui/test_dirty.lpr /home/dtamade/projects/code888/tests/tui/test_editor.lpr /home/dtamade/projects/code888/tests/tui/test_foldpersist.lpr /home/dtamade/projects/code888/tests/tui/test_syntax.lpr /home/dtamade/projects/code888/tests/tui/test_loop.lpr /home/dtamade/projects/code888/tests/tui/test_sessiontree.lpr /home/dtamade/projects/code888/tests/tui/test_statusproc.lpr /home/dtamade/projects/code888/tests/tui/test_link.lpr /home/dtamade/projects/code888/tests/tui/test_memo.lpr /home/dtamade/projects/code888/tests/tui/test_tui_theme.lpr /home/dtamade/projects/code888/tests/tui/test_mermaid.lpr /home/dtamade/projects/code888/tests/tui/tuitest.pngheader.pas /home/dtamade/projects/code888/tests/tui/test_scroll.lpr /home/dtamade/projects/code888/tests/tui/test_modal.lpr /home/dtamade/projects/code888/tests/tui/test_motion.lpr /home/dtamade/projects/code888/tests/tui/test_sel_session.lpr /home/dtamade/projects/code888/tests/tui/layout_rect_probe.lpr /home/dtamade/projects/code888/tests/tui/test_scrollback.lpr /home/dtamade/projects/code888/tests/tui/fork_picker_probe.lpr /home/dtamade/projects/code888/tests/tui/test_app.lpr /home/dtamade/projects/code888/tests/tui/test_tree.lpr /home/dtamade/projects/code888/tests/tui/test_promptlib.lpr /home/dtamade/projects/code888/tests/tui/test_layout.lpr /home/dtamade/projects/code888/tests/tui/test_slash.lpr /home/dtamade/projects/code888/tests/tui/test_input.lpr /home/dtamade/projects/code888/tests/tui/test_complete.lpr /home/dtamade/projects/code888/tests/protocol/test_protocol.lpr /home/dtamade/projects/code888/tests/tools/test_k8.lpr /home/dtamade/projects/code888/tests/tools/test_tools.lpr /home/dtamade/projects/code888/tests/workspace/permission/test_permission.lpr /home/dtamade/projects/code888/tests/workspace/worktree.util/test_worktree_util.lpr /home/dtamade/projects/code888/tests/workspace/test_worktree.lpr /home/dtamade/projects/code888/tests/workspace/wstest.attach.pas /home/dtamade/projects/code888/tests/workspace/worktree.store/test_worktree_store.lpr /home/dtamade/projects/code888/tests/workspace/test_workspace.lpr /home/dtamade/projects/code888/tests/workspace/git/test_git.lpr /home/dtamade/projects/code888/tests/version/test_version.lpr /home/dtamade/projects/code888/tests/promptlib/test_promptlib_contract.lpr /home/dtamade/projects/code888/tests/phase1/test_phase1.lpr /home/dtamade/projects/code888/tests/phase1/test_hooks.lpr /home/dtamade/projects/code888/tests/runtime/test_checkpoint_wire.lpr /home/dtamade/projects/code888/tests/runtime/test_coord.lpr /home/dtamade/projects/code888/tests/runtime/test_sched.lpr /home/dtamade/projects/code888/tests/runtime/test_team.lpr /home/dtamade/projects/code888/tests/runtime/test_interject.lpr /home/dtamade/projects/code888/tests/runtime/test_jobs.lpr /home/dtamade/projects/code888/tests/runtime/test_compact.lpr /home/dtamade/projects/code888/tests/runtime/test_workflow.lpr /home/dtamade/projects/code888/tests/runtime/subagent_fake.inc /home/dtamade/projects/code888/tests/runtime/test_retry.lpr /home/dtamade/projects/code888/tests/runtime/test_plan.lpr /home/dtamade/projects/code888/tests/runtime/test_steer.lpr /home/dtamade/projects/code888/tests/review/test_review_fixes.lpr /home/dtamade/projects/code888/tests/provider/test_mapper_extend.lpr /home/dtamade/projects/code888/tests/provider/test_provider.lpr /home/dtamade/projects/code888/tests/config/test_config.lpr /home/dtamade/projects/code888/benchmarks/session/bench_session_index.lpr /home/dtamade/projects/code888/benchmarks/session/bench_session_open.lpr /home/dtamade/projects/code888/benchmarks/session/gen_session_fixture.lpr /home/dtamade/projects/code888/benchmarks/tui/bench_tui.lpr /home/dtamade/projects/code888/benchmarks/relay/bench_relay_stats.lpr /home/dtamade/projects/code888/benchmarks/sched/bench_sched.lpr /home/dtamade/projects/code888/benchmarks/phase1/bench_phase1.lpr /home/dtamade/projects/code888/benchmarks/turn/bench_mockllm.pas /home/dtamade/projects/code888/benchmarks/turn/bench_turn.lpr /home/dtamade/projects/code888/benchmarks/turn/bench_turn_real.lpr /home/dtamade/projects/code888/benchmarks/reactor/bench_reactor.lpr /home/dtamade/projects/code888/benchmarks/bench_mcp_wire.lpr /home/dtamade/projects/code888/programs/tui_drawer_demo.pas /home/dtamade/projects/code888/programs/editor_probe.lpr /home/dtamade/projects/code888/programs/code888.lpr
+Free Pascal Compiler version 3.3.1-19195-gebfc7485b1-dirty [2026/01/07] for x86_64
+Copyright (c) 1993-2025 by Florian Klaempfl and others
+Target OS: Linux for x86-64
+Compiling /home/dtamade/projects/code888/tests/provider/test_provider.lpr
+test_provider.lpr(243,3) Note: Local variable "SinkKeep" is assigned but never used
+test_provider.lpr(2763,46) Warning: Symbol "EAgentError.CreateUpstream" is deprecated: "use CreateUpstream(TUpstreamErrorOptions) (single options construction)"
+test_provider.lpr(4050,37) Warning: Symbol "TLLMProvider.ChatCompletion" is deprecated: "use ProviderChatCompletion single entry"
+test_provider.lpr(5219,9) Warning: Symbol "IHttpRequestWithOptions" is deprecated: "Use IHttpRequestContext (capability merge; one-version compat)"
+test_provider.lpr(5225,27) Warning: Symbol "IHttpRequestWithOptions" is deprecated: "Use IHttpRequestContext (capability merge; one-version compat)"
+test_provider.lpr(5953,9) Warning: Symbol "IHttpRequestWithOptions" is deprecated: "Use IHttpRequestContext (capability merge; one-version compat)"
+test_provider.lpr(5957,26) Warning: Symbol "IHttpRequestWithOptions" is deprecated: "Use IHttpRequestContext (capability merge; one-version compat)"
+test_provider.lpr(6209,9) Warning: Symbol "IHttpRequestWithOptions" is deprecated: "Use IHttpRequestContext (capability merge; one-version compat)"
+test_provider.lpr(6215,26) Warning: Symbol "IHttpRequestWithOptions" is deprecated: "Use IHttpRequestContext (capability merge; one-version compat)"
+test_provider.lpr(6309,3) Note: Local variable "Rd" is assigned but never used
+test_provider.lpr(8693,23) Warning: Symbol "TModelRouter.AddLocalModel" is deprecated: "use explicit AddLocalModel with caller-supplied provider+size (assemble defaults)"
+test_provider.lpr(8699,68) Warning: Symbol "TModelRouter.AddLocalModel" is deprecated: "use explicit AddLocalModel with caller-supplied provider+size (assemble defaults)"
+test_provider.lpr(8701,57) Warning: Symbol "TModelRouter.AddLocalModel" is deprecated: "use explicit AddLocalModel with caller-supplied provider+size (assemble defaults)"
+test_provider.lpr(9664,64) Warning: Comment level 2 found
+test_provider.lpr(9864,3) Note: Local variable "LI" is assigned but never used
+test_provider.lpr(9922,3) Note: Local variable "LI" is assigned but never used
+test_provider.lpr(9960,3) Note: Local variable "LI" is assigned but never used
+Linking /home/dtamade/projects/code888/build/bin/test_provider
+10419 lines compiled, 4.1 sec, 10990448 bytes code, 7818096 bytes data
+12 warning(s) issued
+5 note(s) issued
+sh scripts/compile-pas.sh test_mapper_extend /home/dtamade/projects/code888/build/bin/test_mapper_extend /home/dtamade/projects/code888/tests/provider/test_mapper_extend.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/lib -FE/home/dtamade/projects/code888/build/bin -Fu/home/dtamade/projects/code888/src -Fu/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src -Fi/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src -- /home/dtamade/projects/code888/src/code888.tui.session.view.sel.pas /home/dtamade/projects/code888/src/code888.tui.session.clipop.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.pas /home/dtamade/projects/code888/src/code888.session.checkpoint.pas /home/dtamade/projects/code888/src/code888.tui.session.view.permission.pas /home/dtamade/projects/code888/src/code888.workspace.worktree.store.pas /home/dtamade/projects/code888/src/code888.provider.assemble.pas /home/dtamade/projects/code888/src/code888.session.replayindex.pas /home/dtamade/projects/code888/src/code888.server.superset.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.graph.pas /home/dtamade/projects/code888/src/code888.tui.session.view.approval.pas /home/dtamade/projects/code888/src/code888.provider.reqmapping.pas /home/dtamade/projects/code888/src/code888.tools.lsp.codec.pas /home/dtamade/projects/code888/src/code888.runtime.jobs.pas /home/dtamade/projects/code888/src/code888.tools.question.pas /home/dtamade/projects/code888/src/code888.config.pas /home/dtamade/projects/code888/src/code888.session.pas /home/dtamade/projects/code888/src/code888.tui.facade.pas /home/dtamade/projects/code888/src/code888.provider.openai.pas /home/dtamade/projects/code888/src/code888.server.pair.pas /home/dtamade/projects/code888/src/code888.session.cursor.pas /home/dtamade/projects/code888/src/code888.tui.session.view.panel.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.render.pas /home/dtamade/projects/code888/src/code888.tui.session.review.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.layout.pas /home/dtamade/projects/code888/src/code888.tools.search.pas /home/dtamade/projects/code888/src/code888.tui.session.view.subview.pas /home/dtamade/projects/code888/src/code888.tui.render.row.pas /home/dtamade/projects/code888/src/code888.provider.coremapping.pas /home/dtamade/projects/code888/src/code888.server.presence.pas /home/dtamade/projects/code888/src/code888.tools.assemble.pas /home/dtamade/projects/code888/src/code888.server.transport.pas /home/dtamade/projects/code888/src/code888.tui.session.stream.pas /home/dtamade/projects/code888/src/code888.tools.fetch.pas /home/dtamade/projects/code888/src/code888.tui.session.subviews.pas /home/dtamade/projects/code888/src/code888.tui.runtimeport.cells.pas /home/dtamade/projects/code888/src/code888.tui.session.view.hover.pas /home/dtamade/projects/code888/src/code888.runtime.coord.pas /home/dtamade/projects/code888/src/code888.tui.sessiontree.pas /home/dtamade/projects/code888/src/code888.provider.adaptercommon.pas /home/dtamade/projects/code888/src/code888.tools.git.pas /home/dtamade/projects/code888/src/code888.session.core.pas /home/dtamade/projects/code888/src/code888.tui.runtimeport.pas /home/dtamade/projects/code888/src/code888.tui.blockrender.pas /home/dtamade/projects/code888/src/code888.tui.memo.pas /home/dtamade/projects/code888/src/code888.runtime.turn.filelane.pas /home/dtamade/projects/code888/src/code888.server.tcprpc.pas /home/dtamade/projects/code888/src/code888.runtime.ops.pas /home/dtamade/projects/code888/src/code888.workspace.permission.pas /home/dtamade/projects/code888/src/code888.tui.app.view.pas /home/dtamade/projects/code888/src/code888.hooks.pas /home/dtamade/projects/code888/src/code888.tui.img.pas /home/dtamade/projects/code888/src/code888.provider.gateway.pas /home/dtamade/projects/code888/src/code888.runtime.subagent.seeds.pas /home/dtamade/projects/code888/src/code888.tui.statusproc.pas /home/dtamade/projects/code888/src/code888.tui.sessiontree.view.pas /home/dtamade/projects/code888/src/code888.workspace.worktree.guard.pas /home/dtamade/projects/code888/src/code888.cli.parse.pas /home/dtamade/projects/code888/src/code888.tui.cliptext.pas /home/dtamade/projects/code888/src/code888.server.breakpoint.pas /home/dtamade/projects/code888/src/code888.provider.http.pas /home/dtamade/projects/code888/src/code888.tui.session.view.confirm.pas /home/dtamade/projects/code888/src/code888.tui.session.derive.pas /home/dtamade/projects/code888/src/code888.tui.loop.pas /home/dtamade/projects/code888/src/code888.tools.k8.pas /home/dtamade/projects/code888/src/code888.workspace.git.pas /home/dtamade/projects/code888/src/code888.tui.session.view.question.pas /home/dtamade/projects/code888/src/code888.cli.format.pas /home/dtamade/projects/code888/src/code888.tui.udssnap.pas /home/dtamade/projects/code888/src/code888.protocol.codec.pas /home/dtamade/projects/code888/src/code888.tui.session.paste.pas /home/dtamade/projects/code888/src/code888.server.daemon.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.layout.pas /home/dtamade/projects/code888/src/code888.runtime.budget.pas /home/dtamade/projects/code888/src/code888.tui.editor.paste.pas /home/dtamade/projects/code888/src/code888.tui.escape.pas /home/dtamade/projects/code888/src/code888.runtime.subagent.pas /home/dtamade/projects/code888/src/code888.provider.replay.pas /home/dtamade/projects/code888/src/code888.runtime.request.pas /home/dtamade/projects/code888/src/code888.tui.session.navring.pas /home/dtamade/projects/code888/src/code888.server.http.pas /home/dtamade/projects/code888/src/code888.session.phase.pas /home/dtamade/projects/code888/src/code888.version.pas /home/dtamade/projects/code888/src/code888.protocol.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.projection.pas /home/dtamade/projects/code888/src/code888.provider.responses.pas /home/dtamade/projects/code888/src/code888.tui.session.tree.pas /home/dtamade/projects/code888/src/code888.tools.converters.pas /home/dtamade/projects/code888/src/code888.hooks.executor.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.compat.pas /home/dtamade/projects/code888/src/code888.cli.worktreeops.pas /home/dtamade/projects/code888/src/code888.runtime.pool.pas /home/dtamade/projects/code888/src/code888.session.pure.pas /home/dtamade/projects/code888/src/code888.tui.session.view.status.pas /home/dtamade/projects/code888/src/code888.tui.session.escarm.pas /home/dtamade/projects/code888/src/code888.tui.session.frame.pas /home/dtamade/projects/code888/src/code888.runtime.breakpoint.pas /home/dtamade/projects/code888/src/code888.tui.keybinds.pas /home/dtamade/projects/code888/src/code888.tui.review.pas /home/dtamade/projects/code888/src/code888.tui.session.view.review.pas /home/dtamade/projects/code888/src/code888.tui.session.pickerctl.pas /home/dtamade/projects/code888/src/code888.tools.skill.pas /home/dtamade/projects/code888/src/code888.tui.slash.pas /home/dtamade/projects/code888/src/code888.tools.planmode.pas /home/dtamade/projects/code888/src/code888.cli.base.pas /home/dtamade/projects/code888/src/code888.workspace.permission.gitrisk.pas /home/dtamade/projects/code888/src/code888.server.ide.pas /home/dtamade/projects/code888/src/code888.tui.link.pas /home/dtamade/projects/code888/src/code888.session.index.pas /home/dtamade/projects/code888/src/code888.workspace.restore.pas /home/dtamade/projects/code888/src/code888.tui.loop.services.pas /home/dtamade/projects/code888/src/code888.tui.syntax.pas /home/dtamade/projects/code888/src/code888.server.relay.pas /home/dtamade/projects/code888/src/code888.runtime.inbox.pas /home/dtamade/projects/code888/src/code888.server.relay.envelope.pas /home/dtamade/projects/code888/src/code888.tui.theme.pas /home/dtamade/projects/code888/src/code888.provider.routing.pas /home/dtamade/projects/code888/src/code888.tui.tree.tokens.pas /home/dtamade/projects/code888/src/code888.tui.session.view.anim.pas /home/dtamade/projects/code888/src/code888.tui.session.view.coord.pas /home/dtamade/projects/code888/src/code888.runtime.steer.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.canvas.pas /home/dtamade/projects/code888/src/code888.server.client.pas /home/dtamade/projects/code888/src/code888.tools.errors.pas /home/dtamade/projects/code888/src/code888.tui.session.editor.pas /home/dtamade/projects/code888/src/code888.shared.shell.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.viewport.pas /home/dtamade/projects/code888/src/code888.tools.flock.pas /home/dtamade/projects/code888/src/code888.tui.session.view.plan.pas /home/dtamade/projects/code888/src/code888.provider.model.pas /home/dtamade/projects/code888/src/code888.tui.app.status.pas /home/dtamade/projects/code888/src/code888.workspace.worktree.pas /home/dtamade/projects/code888/src/code888.session.project.pas /home/dtamade/projects/code888/src/code888.tui.session.input.pas /home/dtamade/projects/code888/src/code888.tools.mcp.pas /home/dtamade/projects/code888/src/code888.protocol.types.pas /home/dtamade/projects/code888/src/code888.tui.port.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.model.pas /home/dtamade/projects/code888/src/code888.server.gate.pas /home/dtamade/projects/code888/src/code888.tui.scroll.pas /home/dtamade/projects/code888/src/code888.server.udsrpc.pas /home/dtamade/projects/code888/src/code888.tui.filepane.pas /home/dtamade/projects/code888/src/code888.tui.session.view.fold.pas /home/dtamade/projects/code888/src/code888.provider.pas /home/dtamade/projects/code888/src/code888.tui.input.pas /home/dtamade/projects/code888/src/code888.runtime.workflow.pas /home/dtamade/projects/code888/src/code888.tui.session.fold.pas /home/dtamade/projects/code888/src/code888.tui.session.pointerctl.pas /home/dtamade/projects/code888/src/code888.tools.exec.pas /home/dtamade/projects/code888/src/code888.tui.session.picker.pas /home/dtamade/projects/code888/src/code888.tui.launch.policy.pas /home/dtamade/projects/code888/src/code888.tui.session.view.slash.pas /home/dtamade/projects/code888/src/code888.tui.session.nodemodal.pas /home/dtamade/projects/code888/src/code888.protocol.validate.pas /home/dtamade/projects/code888/src/code888.server.agent.pas /home/dtamade/projects/code888/src/code888.tools.lsp.pas /home/dtamade/projects/code888/src/code888.tools.fs.pas /home/dtamade/projects/code888/src/code888.cli.analyze.pas /home/dtamade/projects/code888/src/code888.session.migration.pas /home/dtamade/projects/code888/src/code888.tui.session.keyroute.pas /home/dtamade/projects/code888/src/code888.tui.session.composer.pas /home/dtamade/projects/code888/src/code888.tui.editor.doc.pas /home/dtamade/projects/code888/src/code888.provider.sampling.pas /home/dtamade/projects/code888/src/code888.tui.dirty.pas /home/dtamade/projects/code888/src/code888.tools.memory.pas /home/dtamade/projects/code888/src/code888.cli.pas /home/dtamade/projects/code888/src/code888.runtime.sched.pas /home/dtamade/projects/code888/src/code888.runtime.retry.pas /home/dtamade/projects/code888/src/code888.tui.modal.pas /home/dtamade/projects/code888/src/code888.tui.motion.pas /home/dtamade/projects/code888/src/code888.server.relay.link.pas /home/dtamade/projects/code888/src/code888.server.relay.audit.pas /home/dtamade/projects/code888/src/code888.tui.layout.pas /home/dtamade/projects/code888/src/code888.server.diag.pas /home/dtamade/projects/code888/src/code888.tools.base.pas /home/dtamade/projects/code888/src/code888.tui.session.view.picker.pas /home/dtamade/projects/code888/src/code888.tui.launch.pas /home/dtamade/projects/code888/src/code888.provider.sse.pas /home/dtamade/projects/code888/src/code888.shared.tokens.pas /home/dtamade/projects/code888/src/code888.protocol.fold.pas /home/dtamade/projects/code888/src/code888.promptlib.pas /home/dtamade/projects/code888/src/code888.tui.terminal.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.types.pas /home/dtamade/projects/code888/src/code888.cli.support.pas /home/dtamade/projects/code888/src/code888.tools.registry.pas /home/dtamade/projects/code888/src/code888.tools.fuzzy.pas /home/dtamade/projects/code888/src/code888.tui.clipimage.pas /home/dtamade/projects/code888/src/code888.tui.session.view.frame.pas /home/dtamade/projects/code888/src/code888.runtime.ports.pas /home/dtamade/projects/code888/src/code888.cli.sessionops.pas /home/dtamade/projects/code888/src/code888.server.rpc.pas /home/dtamade/projects/code888/src/code888.tools.pas /home/dtamade/projects/code888/src/code888.runtime.hosts.pas /home/dtamade/projects/code888/src/code888.tui.session.mermaid.pas /home/dtamade/projects/code888/src/code888.tools.validate.pas /home/dtamade/projects/code888/src/code888.server.relay.dial.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.mermaid.pas /home/dtamade/projects/code888/src/code888.server.facade.pas /home/dtamade/projects/code888/src/code888.tools.mcp.oauth.pas /home/dtamade/projects/code888/src/code888.provider.agentbridge.pas /home/dtamade/projects/code888/src/code888.tui.settings.pas /home/dtamade/projects/code888/src/code888.runtime.compact.pas /home/dtamade/projects/code888/src/code888.tui.editor.highlight.pas /home/dtamade/projects/code888/src/code888.provider.fake.pas /home/dtamade/projects/code888/src/code888.workspace.core.pas /home/dtamade/projects/code888/src/code888.server.schema.pas /home/dtamade/projects/code888/src/code888.provider.anthropic.pas /home/dtamade/projects/code888/src/code888.server.conn.pas /home/dtamade/projects/code888/src/code888.tools.media.pas /home/dtamade/projects/code888/src/code888.tui.selection.pas /home/dtamade/projects/code888/src/code888.tui.session.pas /home/dtamade/projects/code888/src/code888.tui.session.completion.pas /home/dtamade/projects/code888/src/code888.server.signals.pas /home/dtamade/projects/code888/src/code888.tools.meta.pas /home/dtamade/projects/code888/src/code888.tui.tree.pas /home/dtamade/projects/code888/src/code888.tui.session.filepane.pas /home/dtamade/projects/code888/src/code888.tui.session.memoctl.pas /home/dtamade/projects/code888/src/code888.tools.graph.pas /home/dtamade/projects/code888/src/code888.tui.session.clipboard.pas /home/dtamade/projects/code888/src/code888.runtime.env.pas /home/dtamade/projects/code888/src/code888.workspace.worktree.util.pas /home/dtamade/projects/code888/src/code888.tui.complete.pas /home/dtamade/projects/code888/src/code888.server.agent.documents.pas /home/dtamade/projects/code888/src/code888.cli.serverops.pas /home/dtamade/projects/code888/src/code888.runtime.queue.pas /home/dtamade/projects/code888/src/code888.shared.jsonscalar.pas /home/dtamade/projects/code888/src/code888.runtime.state.pas /home/dtamade/projects/code888/src/code888.shared.text.pas /home/dtamade/projects/code888/src/code888.provider.transport.pas /home/dtamade/projects/code888/src/code888.runtime.turn.pas /home/dtamade/projects/code888/src/code888.session.presence.pas /home/dtamade/projects/code888/src/code888.tui.render.pas /home/dtamade/projects/code888/src/code888.tui.scrollback.model.pas /home/dtamade/projects/code888/src/code888.tui.mermaid.draw.pas /home/dtamade/projects/code888/src/code888.workspace.pas /home/dtamade/projects/code888/src/code888.tui.session.statusbar.pas /home/dtamade/projects/code888/src/code888.tui.session.view.seam.pas /home/dtamade/projects/code888/src/code888.tui.session.view.image.pas /home/dtamade/projects/code888/src/code888.tui.session.state.pas /home/dtamade/projects/code888/src/code888.hooks.runner.pas /home/dtamade/projects/code888/src/code888.runtime.cluster.pas /home/dtamade/projects/code888/src/code888.tui.foldpersist.pas /home/dtamade/projects/code888/src/code888.server.discover.pas /home/dtamade/projects/code888/src/code888.tools.patch.pas /home/dtamade/projects/code888/src/code888.runtime.pas /home/dtamade/projects/code888/src/code888.session.export.pas /home/dtamade/projects/code888/src/code888.server.commands.pas /home/dtamade/projects/code888/src/code888.tools.mcp.store.pas /home/dtamade/projects/code888/src/code888.tools.mcp.wire.pas /home/dtamade/projects/code888/src/code888.tui.app.pas /home/dtamade/projects/code888/src/code888.runtime.config.pas /home/dtamade/projects/code888/src/code888.tui.tree.nav.pas /home/dtamade/projects/code888/src/code888.server.approval.pas /home/dtamade/projects/code888/src/code888.provider.grok.pas /home/dtamade/projects/code888/src/code888.tui.session.view.modal.pas /home/dtamade/projects/code888/src/code888.tui.session.view.geom.pas /home/dtamade/projects/code888/src/code888.tools.truncate.pas /home/dtamade/projects/code888/src/code888.server.auth.pas /home/dtamade/projects/code888/src/code888.server.relay.stats.pas /home/dtamade/projects/code888/src/code888.tui.editor.filestate.pas /home/dtamade/projects/code888/src/code888.tui.session.export.pas /home/dtamade/projects/code888/src/code888.server.web.pas /home/dtamade/projects/code888/src/code888.tui.memostore.pas /home/dtamade/projects/code888/tests/server/test_superset.lpr /home/dtamade/projects/code888/tests/server/test_rpc.lpr /home/dtamade/projects/code888/tests/server/test_http.lpr /home/dtamade/projects/code888/tests/server/test_daemon_fixture.pas /home/dtamade/projects/code888/tests/server/test_agent.lpr /home/dtamade/projects/code888/tests/server/test_loopback_freeze.lpr /home/dtamade/projects/code888/tests/server/srvtest.memio.pas /home/dtamade/projects/code888/tests/server/test_daemon.lpr /home/dtamade/projects/code888/tests/server/test_transport.lpr /home/dtamade/projects/code888/tests/session/test_session.lpr /home/dtamade/projects/code888/tests/tui/test_blockrender.lpr /home/dtamade/projects/code888/tests/tui/test_img.lpr /home/dtamade/projects/code888/tests/tui/test_selection.lpr /home/dtamade/projects/code888/tests/tui/tuitest.fakeport.pas /home/dtamade/projects/code888/tests/tui/test_terminal.lpr /home/dtamade/projects/code888/tests/tui/fixtures/editor-sample.pas /home/dtamade/projects/code888/tests/tui/test_render.lpr /home/dtamade/projects/code888/tests/tui/test_review.lpr /home/dtamade/projects/code888/tests/tui/test_session.lpr /home/dtamade/projects/code888/tests/tui/test_runner.lpr /home/dtamade/projects/code888/tests/tui/tuitest.rowasstring.pas /home/dtamade/projects/code888/tests/tui/test_dirty.lpr /home/dtamade/projects/code888/tests/tui/test_editor.lpr /home/dtamade/projects/code888/tests/tui/test_foldpersist.lpr /home/dtamade/projects/code888/tests/tui/test_syntax.lpr /home/dtamade/projects/code888/tests/tui/test_loop.lpr /home/dtamade/projects/code888/tests/tui/test_sessiontree.lpr /home/dtamade/projects/code888/tests/tui/test_statusproc.lpr /home/dtamade/projects/code888/tests/tui/test_link.lpr /home/dtamade/projects/code888/tests/tui/test_memo.lpr /home/dtamade/projects/code888/tests/tui/test_tui_theme.lpr /home/dtamade/projects/code888/tests/tui/test_mermaid.lpr /home/dtamade/projects/code888/tests/tui/tuitest.pngheader.pas /home/dtamade/projects/code888/tests/tui/test_scroll.lpr /home/dtamade/projects/code888/tests/tui/test_modal.lpr /home/dtamade/projects/code888/tests/tui/test_motion.lpr /home/dtamade/projects/code888/tests/tui/test_sel_session.lpr /home/dtamade/projects/code888/tests/tui/layout_rect_probe.lpr /home/dtamade/projects/code888/tests/tui/test_scrollback.lpr /home/dtamade/projects/code888/tests/tui/fork_picker_probe.lpr /home/dtamade/projects/code888/tests/tui/test_app.lpr /home/dtamade/projects/code888/tests/tui/test_tree.lpr /home/dtamade/projects/code888/tests/tui/test_promptlib.lpr /home/dtamade/projects/code888/tests/tui/test_layout.lpr /home/dtamade/projects/code888/tests/tui/test_slash.lpr /home/dtamade/projects/code888/tests/tui/test_input.lpr /home/dtamade/projects/code888/tests/tui/test_complete.lpr /home/dtamade/projects/code888/tests/protocol/test_protocol.lpr /home/dtamade/projects/code888/tests/tools/test_k8.lpr /home/dtamade/projects/code888/tests/tools/test_tools.lpr /home/dtamade/projects/code888/tests/workspace/permission/test_permission.lpr /home/dtamade/projects/code888/tests/workspace/worktree.util/test_worktree_util.lpr /home/dtamade/projects/code888/tests/workspace/test_worktree.lpr /home/dtamade/projects/code888/tests/workspace/wstest.attach.pas /home/dtamade/projects/code888/tests/workspace/worktree.store/test_worktree_store.lpr /home/dtamade/projects/code888/tests/workspace/test_workspace.lpr /home/dtamade/projects/code888/tests/workspace/git/test_git.lpr /home/dtamade/projects/code888/tests/version/test_version.lpr /home/dtamade/projects/code888/tests/promptlib/test_promptlib_contract.lpr /home/dtamade/projects/code888/tests/phase1/test_phase1.lpr /home/dtamade/projects/code888/tests/phase1/test_hooks.lpr /home/dtamade/projects/code888/tests/runtime/test_checkpoint_wire.lpr /home/dtamade/projects/code888/tests/runtime/test_coord.lpr /home/dtamade/projects/code888/tests/runtime/test_sched.lpr /home/dtamade/projects/code888/tests/runtime/test_team.lpr /home/dtamade/projects/code888/tests/runtime/test_interject.lpr /home/dtamade/projects/code888/tests/runtime/test_jobs.lpr /home/dtamade/projects/code888/tests/runtime/test_compact.lpr /home/dtamade/projects/code888/tests/runtime/test_workflow.lpr /home/dtamade/projects/code888/tests/runtime/subagent_fake.inc /home/dtamade/projects/code888/tests/runtime/test_retry.lpr /home/dtamade/projects/code888/tests/runtime/test_plan.lpr /home/dtamade/projects/code888/tests/runtime/test_steer.lpr /home/dtamade/projects/code888/tests/review/test_review_fixes.lpr /home/dtamade/projects/code888/tests/provider/test_mapper_extend.lpr /home/dtamade/projects/code888/tests/provider/test_provider.lpr /home/dtamade/projects/code888/tests/config/test_config.lpr /home/dtamade/projects/code888/benchmarks/session/bench_session_index.lpr /home/dtamade/projects/code888/benchmarks/session/bench_session_open.lpr /home/dtamade/projects/code888/benchmarks/session/gen_session_fixture.lpr /home/dtamade/projects/code888/benchmarks/tui/bench_tui.lpr /home/dtamade/projects/code888/benchmarks/relay/bench_relay_stats.lpr /home/dtamade/projects/code888/benchmarks/sched/bench_sched.lpr /home/dtamade/projects/code888/benchmarks/phase1/bench_phase1.lpr /home/dtamade/projects/code888/benchmarks/turn/bench_mockllm.pas /home/dtamade/projects/code888/benchmarks/turn/bench_turn.lpr /home/dtamade/projects/code888/benchmarks/turn/bench_turn_real.lpr /home/dtamade/projects/code888/benchmarks/reactor/bench_reactor.lpr /home/dtamade/projects/code888/benchmarks/bench_mcp_wire.lpr /home/dtamade/projects/code888/programs/tui_drawer_demo.pas /home/dtamade/projects/code888/programs/editor_probe.lpr /home/dtamade/projects/code888/programs/code888.lpr
+Free Pascal Compiler version 3.3.1-19195-gebfc7485b1-dirty [2026/01/07] for x86_64
+Copyright (c) 1993-2025 by Florian Klaempfl and others
+Target OS: Linux for x86-64
+Compiling /home/dtamade/projects/code888/tests/provider/test_mapper_extend.lpr
+test_mapper_extend.lpr(117,9) Note: Local variable "Iso" is assigned but never used
+Linking /home/dtamade/projects/code888/build/bin/test_mapper_extend
+328 lines compiled, 1.3 sec, 4354032 bytes code, 5668000 bytes data
+1 note(s) issued
+timeout 600 /home/dtamade/projects/code888/build/bin/test_provider
+
+
+> code888.provider (245 tests)
+  + SSE parse basic
+  + SSE multiline spacing
+  + OpenAI non-stream parse
+  + OpenAI SSE parse
+  + OpenAI provider scripted
+  + OpenAI 401 unauthorized
+  + Anthropic non-stream parse
+  + Anthropic non-stream missing stop
+  + Anthropic SSE parse
+  + Anthropic provider scripted
+  + Registry dual adapters
+  + Runtime + OpenAI mock stream
+  + Fake still registered
+  + 429 rate limited
+  + Mock transport records OpenAI outbound
+  + Mock transport records Anthropic outbound
+  + Mock transport SSE both vendors
+  + Completion Cancel stops content
+  + Drained cancel stays exhausted
+  + OpenAI tool_use stream no exec
+  + Scripted still via transport hop
+  + HTTP-backed transport via canned core
+  + Stream idle timeout observable
+  + Anthropic tool_use stream no exec
+  + OpenAI non-stream tool_use
+  + OpenAI non-stream stop+tools end
+  + Replay provider zero-net
+  + OpenAI outbound multi-turn tools
+  + OpenAI outbound parallel tool results
+  + Anthropic outbound multi-turn tools
+  + Anthropic outbound tool_result is_error
+  + OpenAI usage non-stream details
+  + OpenAI usage stream trailing chunk
+  + Anthropic usage cache fields
+  + Anthropic usage stream merge
+  + OpenAI multi-index tool stream
+  + 400 context overflow
+  + Protocol malformed body
+  + Auth headers recorded
+  + OpenAI generation options wire
+  + OpenAI options unset omits temperature
+  + Anthropic generation options wire
+  + OpenAI reasoning_content non-stream
+  + OpenAI reasoning_content stream
+  + Anthropic outbound thinking block
+  + OpenAI tool_choice wire
+  + OpenAI tool_choice unset omits
+  + Anthropic tool_choice wire
+  + OpenAI stream include_usage
+  + OpenAI mid-stream error frame
+  + Anthropic mid-stream error frame
+  + OpenAI stop and top_p wire
+  + Anthropic stop and top_p wire
+  + OpenAI BaseURL gateway
+  + Anthropic BaseURL gateway
+  + GetModels dual adapters
+  + Registry resolve unknown
+  + Registry reregister overwrites
+  + provider stabilize convergence
+  + R backoff single source
+  + R backoff tier caps
+  + R stream retry budget cap
+  + R non-stream retry budget cap
+  + R bridge Retry-After passthrough
+  + R config tuning adapter
+  + R resilience cache sentinel
+  + R chain hooks overload (10ms)
+  + R production chain validation
+  + R production fallback switch event (2.92s)
+  + R production throttle wait event (25ms)
+  + R production hedge fired event (365ms)
+  + R production chain live wrapper
+  + R classification table
+  + R gateway classify
+  + R gateway headers
+  + Q gateway verdict closes loop (2.95s)
+  + Q throttle wait sampled
+  + Q hedge budget single source
+  + Q budget total attempts
+  + Q rate headers to pairs
+  + P1 legacy default passthrough
+  + P1 legacy non-default rejected
+  + P1 wrap legacy adapter
+  + Empty tools omits tools array
+  + OpenAI sampling extras wire
+  + OpenAI chat encode delegation
+  + Anthropic top_k wire
+  + ChatCompletionOpts stateless fields
+  + Anthropic encode delegation
+  + Anthropic role partition
+  + Anthropic role total
+  + Penalty extra direct
+  + Top_k extra direct
+  + Agent bridge complete parity
+  + Agent bridge stream parity
+  + Agent bridge error mapping
+  + Agent bridge cancel parity
+  + Agent bridge fallback consumption
+  + Resilient chain requires members
+  + Resilient chain single passthrough
+  + Production assembly stays direct
+  + 429 Retry-After header
+  + 429 without Retry-After
+  + configured provider (S25)
+  + Scan git repo config status (k42) (463ms)
+  + SetPermissionContext git hook (k42) (124ms)
+  + PrepareDecisionContext -C target (k43) (115ms)
+  + Anthropic image block wire (k56)
+  + Anthropic bad image uri skipped (k56)
+  + OpenAI image content array (k56)
+  + OpenAI text-only stays string (k56)
+  + K63 transport OpenSSE canned
+  + K63 live == buffered equivalence (1ms)
+  + K63 live incremental chunking
+  + K63 live usage hold-back
+  + K63 live mid-stream error
+  + K63 live non-200 maps to LLM error
+  + K63 live EOF synthesizes end
+  + K64 live == buffered equivalence
+  + K64 live incremental chunking
+  + K64 live EOF synthesizes end
+  + K64 live mid-stream error
+  + K64 live non-200 maps to LLM error
+  + K64 buffered empty stream fails
+  + K65 opensse live arrival
+  + K65 join timeout reclaims slot (200ms)
+  + K65 opensse live non-200 body via sink
+  + K69 opensse transport break probe
+  + fallback copy failure surfaces error (50ms)
+  + sse idle timeout surfaces error (610ms)
+  + K69 live sse break openai sdkError
+  + K69 live sse break anthropic sdkError
+  + K69 clean eof still graceful
+  + K70 retry pure fns
+  + K86 retry-after date branch
+  + K70 flaky retries openai (3ms)
+  + K70 flaky retries anthropic (1ms)
+  + K70 status 429 retries openai (1ms)
+  + K70 status 400 terminal openai
+  + K70 budget exhausted openai (3ms)
+  + K70 no retry after headers delivered
+  + K74 retry delay pure fns
+  + K74 retry-after honored openai (250ms)
+  + K74 retry-after honored anthropic (300ms)
+  + K74 no hint keeps backoff (10ms)
+  + K74 live retry-after captured
+  + SSE timeout passthrough single-entry keepalive
+  + K74 live 429 retry-after carried
+  + K75 clamp hint pure fn
+  + B8 refresh api key pure fn
+  + B8 401 refresh retry openai
+  + B8 401 terminal unchanged openai
+  + B8 401 refresh retry anthropic
+  + B8 401 terminal unchanged anthropic
+  + B8 401 refresh stream rebuild
+  + B10 feeder non-core error sealed
+  + T2 feeder shed when full
+  + T2 feeder peak bounded
+  + P2-129 http transport text single-source
+  + P2-130 http wait text single-source
+  + P2-131 http idle-timeout text single-source
+  + P2-132 http fallback-copy text single-source
+  + P2-133 http transport-error text single-source
+  + Responses outbound shape
+  + Responses outbound tools
+  + Responses non-stream parse
+  + Responses non-stream incomplete
+  + Responses SSE text parse
+  + Responses SSE tool parse
+  + Responses SSE failed
+  + Responses provider scripted
+  + Responses unauthorized
+  + Responses registered
+  + Responses done-only start end
+  + Responses sampling options
+  + Responses encode omits chat-only knobs
+  + Responses usage breakdown
+  + Responses live buffered equivalence (1ms)
+  + Responses live incremental chunking
+  + K70 flaky retries responses (3ms)
+  + K70 status 429 retries responses (1ms)
+  + K70 status 400 terminal responses
+  + K70 budget exhausted responses (3ms)
+  + K70 no retry after headers delivered responses
+  + K69 live sse break responses
+  + K74 retry-after honored responses (250ms)
+  + B8 401 refresh retry responses
+  + B8 401 refresh stream rebuild responses
+  + B188 canonical provider name
+  + B193 configured provider name
+  + B193 compare resume provider
+  + P6 grok named assemble
+  + P6 grok adapter defaults
+  + P6 gateway classify
+  + Q-DIAL dial budget constant
+  + GW-T4 dial budget default
+  + GW-T4 dial budget unknown
+  + GW-T1 grok hint parse
+  + GW-T1 grok veto predicate
+  + GW-T1 gemini finish and veto
+  + GW-T5 gateway roundtrip
+  + GW-T5 gateway absent tolerant
+  + GW-T5 gateway scheduling
+  + GW-T6 stats accumulate
+  + GW-T6 stats reset
+  + GW-T6 breaker predicate
+  + B198 core mapping finish
+  + B198 core mapping usage
+  + B198 core mapping error
+  + P2-110 provider invalid response single-source
+  + route variant register resolve
+  + route task split
+  + route fallback main
+  + route compaction provider
+  + route local model
+  + route compat distinct
+  + K70 push seam releases caller (300ms)
+  + route variants json
+  + route bind variant
+  + R823 routing unknown provider single-source
+  + route overwrite variant
+  + route size task names
+  + K3.1 fourth protocol mapper only
+  + K3.1 assembly parity
+  + K3.2 bridge backpressure bounded (1ms)
+  + K5.3 bridge concurrent drain (1ms)
+  + LastRequestConcurrent shared hammer (33ms)
+  + K3.3 sampling policy
+  + K3.3 estimate tokens
+  + P0 cancel seconds-return
+  + P0 feeder zero after failure
+  + D4 live cancel probe
+  + D4 live cancel pre-read
+  + D4 live cancel mid-stream
+  + D4 replay fixture loads
+  + D4 replay tool frames
+  + D4 push pre-cancel refuses
+  + T23 model family infer
+  + T23 canonical families
+  + T23 model validate
+  + T23 effort validate
+  + T23 model choices
+  + T23 selection outbound
+  + T23 request options precedence
+  + T23 runtime selection outbound
+
+  Slowest tests:
+    2.95s  Q gateway verdict closes loop
+    2.92s  R production fallback switch event
+    610ms  sse idle timeout surfaces error
+    463ms  Scan git repo config status (k42)
+    365ms  R production hedge fired event
+  245 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_mapper_extend
+
+
+> mapper-extend (5 tests)
+  + fourth mapper extends
+  + product mappers shape
+  + sampling rulings
+  + sampling cap forward
+  + estimate image excluded
+  5 passed, 0 failed, 0 skipped

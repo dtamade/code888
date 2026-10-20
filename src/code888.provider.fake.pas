@@ -49,11 +49,16 @@ type
       const APump: ILLMPumpSubmit): Boolean;
   end;
 
-  TFakeProvider = class(TInterfacedObject, TLLMProvider)
+  TFakeProvider = class(TInterfacedObject, TLLMProvider, ILLMSelection)
   private
     FAPIKey: string;
     FBaseURL: string;
     FReplyText: string;
+    { T-23：模型/强度选择面——fake 与真实 provider 同形，状态栏与
+      EffectiveModelName 才有可读的真实模型（缺省 = 族缺省 fake-model）。 }
+    FModel: string;
+    FDefaultModel: string;
+    FEffort: string;
     { C6：每请求模拟延迟（ms）——复现真实 LLM 的 IO 等待，用于 turn
       执行层并发门测（默认 0 = 零延迟，既有行为不变） }
     FDelayMs: Integer;
@@ -68,6 +73,11 @@ type
       const Tools: array of TToolSpec): ILLMCompletion;
     function GetModels: specialize TArray<TLLMModel>;
     procedure SetDelayMs(const Ms: Integer);
+    { ILLMSelection（T-23）：空模型回落装配基线，空强度清空。 }
+    procedure SetModel(const AModel: string);
+    function GetModel: string;
+    procedure SetReasoningEffort(const AEffort: string);
+    function GetReasoningEffort: string;
     property ReplyText: string read FReplyText write FReplyText;
     property BaseURL: string read FBaseURL;
   end;
@@ -196,6 +206,32 @@ begin
   FAPIKey := '';
   FBaseURL := '';
   FDelayMs := 0;        { C6：默认零延迟（既有行为不变） }
+  FDefaultModel := 'fake-model';
+  FModel := FDefaultModel;
+  FEffort := '';
+end;
+
+procedure TFakeProvider.SetModel(const AModel: string);
+begin
+  if AModel = '' then
+    FModel := FDefaultModel
+  else
+    FModel := AModel;
+end;
+
+function TFakeProvider.GetModel: string;
+begin
+  Result := FModel;
+end;
+
+procedure TFakeProvider.SetReasoningEffort(const AEffort: string);
+begin
+  FEffort := AEffort;
+end;
+
+function TFakeProvider.GetReasoningEffort: string;
+begin
+  Result := FEffort;
 end;
 
 function TFakeProvider.APIKey: string;

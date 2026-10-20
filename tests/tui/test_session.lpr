@@ -6667,7 +6667,8 @@ begin
   CheckTrue(LItems[0] = slCommand, 'first command');
   CheckTrue(HasStatusItem(LItems, slCommand), 'has command');
   CheckFalse(HasStatusItem(StatusLineItemsDefault, slCommand), 'default lacks command');
-  CheckEqual(5, System.Length(StatusLineItemsDefault), 'default still 5');
+  CheckEqual(6, System.Length(StatusLineItemsDefault), 'default 6 (model appended)');
+  CheckTrue(HasStatusItem(StatusLineItemsDefault, slModel), 'default carries model');
 
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   try

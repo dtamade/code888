@@ -272,9 +272,14 @@ const
     已定不做；本地换算现货见 tools BillingToMicroCents；doctor 第 8 行消费，
     只报不拦非 Severe——与 lan tcp probe 行同门）。 }
   CODE888_COST_CAPS_NOTE = 'cost: server billing unsupported (caps.Cost=False); local estimate via tools BillingToMicroCents';
-  // Provider 默认模型与渲染掩码（复用单源：claude/openai 默认模型 + mermaid 掩码 1/2/4/8 + 模态动作数 7 + 框线字形，锚 assemble + Canvas Mask + TREE §3.2）
+  // Provider 默认模型与渲染掩码（复用单源：各族默认模型 + mermaid 掩码 1/2/4/8 + 模态动作数 7 + 框线字形，锚 assemble + Canvas Mask + TREE §3.2）
+  // T-23：五族默认模型单源（model 选择/清单/状态栏/装配共用；改值只改这里）
   CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL = 'claude-sonnet-4-20250514';
   CODE888_PROVIDER_DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
+  CODE888_PROVIDER_DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+  CODE888_PROVIDER_DEFAULT_GROK_MODEL = 'grok-beta';
+  CODE888_PROVIDER_DEFAULT_FAKE_MODEL = 'fake-model';
+  CODE888_PROVIDER_DEFAULT_REPLAY_MODEL = 'replay';
   CODE888_TUI_MERMAID_BIT_U = 1;
   CODE888_TUI_MERMAID_BIT_D = 2;
   CODE888_TUI_MERMAID_BIT_L = 4;

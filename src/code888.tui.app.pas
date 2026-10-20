@@ -272,7 +272,15 @@ type
       原子写，回灌 SaveFinished；
       efFileExternalEdit：Payload 空 → 会话 ExternalSeed 取路径/种子，
       IRunPort.ExternalEditRun 只回机械探测位，ExternalEditDecide 裁决。 }
-    efFileOpen, efFileSave, efFileExternalEdit);
+    efFileOpen, efFileSave, efFileExternalEdit,
+    { T-23 模型面两效果（末位追加，既有序号不动；枚举为内存序、
+      非持久化 ABI）。
+      efModelChoices：Payload 空 → IRunPort.ModelChoices，当前
+      provider/model/effort + 族内可用清单经 SetCopyHint 回显；
+      efModelSelect：Payload = TuiModelSelectPayloadBuild（model#10effort）
+      → IRunPort.SelectModel（校验/落 meta/下发 provider 单源在端口侧），
+      成功或失败的回执同一通路回显。 }
+    efModelChoices, efModelSelect);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;
@@ -307,15 +315,35 @@ type
   { t13j：tcAnimations 末位追加（既有序号不动）。}
   { P3-bptui：tcBreakpoint 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { P2-10：tcJobs 末位追加（既有序号不动；parity 门测自动覆盖）。}
+  { T-23：tcModel 末位追加（既有序号不动；parity 门测自动覆盖）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
-    tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs);
+    tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs,
+    tcModel);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
 
 { 命令 → slash 菜单项文本 }
 function TuiCommandName(ACmd: TTuiCommand): string;
+
+{ T-23：/model 参数解析（纯函数，reducer 内单点）。
+  语法：`/model`（列清单，由调用方单独识别空参）、`/model <name>`、
+  `/model effort <low|medium|high|default>`、`/model <name> effort <...>`。
+  令牌 `default` = 清空该层选择并回落下一级来源（CLI > 会话 > 配置/env）。
+  返回 False = 语法错误（调用方回 usage 行）；True = 载荷可用
+  （AModel/AEffort 可同时为空 = 全部回落）。AResetModel=True 表示清除
+  模型选择（`/model default`）；AModel 为空且 AResetModel=False = 只改 effort；
+  AEffortGiven=False = 保留当前强度。 }
+function TuiModelArgsParse(const AArgs: string; out AModel, AEffort: string;
+  out AResetModel, AEffortGiven: Boolean): Boolean;
+
+{ T-23：选择载荷编解码（model#10effort#10reset#10effort_given；各段可空，
+  故不用逗号分隔）。 }
+function TuiModelSelectPayloadBuild(const AModel, AEffort: string;
+  AResetModel, AEffortGiven: Boolean): string;
+procedure TuiModelSelectPayloadParse(const APayload: string;
+  out AModel, AEffort: string; out AResetModel, AEffortGiven: Boolean);
 
 { 状态条/剪贴板/计时单源见状态域单元（经 uses 直用） }
 
@@ -432,7 +460,109 @@ begin
   else if LName = 'animations' then Result := tcAnimations
   else if LName = 'memo' then Result := tcMemo
   else if LName = 'breakpoint' then Result := tcBreakpoint
-  else if LName = 'jobs' then Result := tcJobs;
+  else if LName = 'jobs' then Result := tcJobs
+  else if LName = 'model' then Result := tcModel;
+end;
+
+function TuiModelArgsParse(const AArgs: string; out AModel,
+  AEffort: string; out AResetModel, AEffortGiven: Boolean): Boolean;
+var
+  LTok: TStringArray;
+  LCount: Integer;
+
+  { 'default' = 回落下一级来源（空串语义）；其余原样交给端口校验。 }
+  function Normalize(const AValue: string): string;
+  begin
+    if AValue = 'default' then
+      Result := ''
+    else
+      Result := AValue;
+  end;
+
+begin
+  AModel := '';
+  AEffort := '';
+  AResetModel := False;
+  AEffortGiven := False;
+  Result := False;
+  LTok := StringsSplit(Trim(AArgs), ' ', True);
+  LCount := System.Length(LTok);
+  if LCount = 0 then
+    Exit;
+  if LTok[0] = 'effort' then
+  begin
+    if LCount <> 2 then
+      Exit;
+    AEffort := Normalize(LTok[1]);
+    AEffortGiven := True;
+  end
+  else
+  begin
+    if Normalize(LTok[0]) = '' then
+      AResetModel := True
+    else
+      AModel := Normalize(LTok[0]);
+    if (LCount >= 2) and (LTok[1] = 'effort') then
+    begin
+      if LCount <> 3 then
+        Exit;
+      AEffort := Normalize(LTok[2]);
+      AEffortGiven := True;
+    end
+    else if LCount = 2 then
+    begin
+      AEffort := Normalize(LTok[1]);
+      AEffortGiven := True;
+    end
+    else if LCount > 2 then
+      Exit;
+  end;
+  Result := True;
+end;
+
+function TuiModelSelectPayloadBuild(const AModel, AEffort: string;
+  AResetModel, AEffortGiven: Boolean): string;
+begin
+  Result := AModel + #10 + AEffort + #10;
+  if AResetModel then
+    Result := Result + '1'
+  else
+    Result := Result + '0';
+  if AEffortGiven then
+    Result := Result + '1'
+  else
+    Result := Result + '0';
+end;
+
+procedure TuiModelSelectPayloadParse(const APayload: string;
+  out AModel, AEffort: string; out AResetModel, AEffortGiven: Boolean);
+var
+  LPos: Integer;
+  LRest, LFlags: string;
+begin
+  AModel := '';
+  AEffort := '';
+  AResetModel := False;
+  AEffortGiven := False;
+  LRest := APayload;
+  LPos := System.Pos(#10, LRest);
+  if LPos = 0 then
+  begin
+    AModel := LRest;
+    Exit;
+  end;
+  AModel := System.Copy(LRest, 1, LPos - 1);
+  LRest := System.Copy(LRest, LPos + 1, MaxInt);
+  LPos := System.Pos(#10, LRest);
+  if LPos = 0 then
+  begin
+    AEffort := LRest;
+    Exit;
+  end;
+  AEffort := System.Copy(LRest, 1, LPos - 1);
+  LFlags := System.Copy(LRest, LPos + 1, MaxInt);
+  AResetModel := (System.Length(LFlags) >= 1) and (LFlags[1] = '1');
+  AEffortGiven := (System.Length(LFlags) >= 2) and (LFlags[2] = '1');
 end;
 
 function TuiCommandName(ACmd: TTuiCommand): string;
@@ -456,6 +586,7 @@ begin
     tcAnimations: Result := '/animations [on|off]';
     tcBreakpoint: Result := '/breakpoint [list|clear <id>]';
     tcJobs: Result := '/jobs [list]';
+    tcModel: Result := '/model [name] [effort low|medium|high]';
     else Result := 'unknown';
   end;
 end;
@@ -834,6 +965,10 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
     LNames: string;
     LValid: Boolean;
     LI2: Integer;
+    LModel: string;
+    LEffort: string;
+    LResetModel: Boolean;
+    LEffortGiven: Boolean;
   begin
     AKeepMenu := False;
     case TuiCommandParse(ACmd) of
@@ -1024,6 +1159,23 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
             Push(efJobsList, '')
           else
             Push(efStatusNote, 'usage: /jobs [list]');
+        end;
+      tcModel:
+        { T-23：`/model`（无参）列当前 provider/model/effort + 族内可用清单；
+          带参切换（模型名与/或 effort）。校验在端口侧单源（含族不匹配与
+          非法 effort 的 fail-fast 文案），本 reducer 只做语法切分。 }
+        begin
+          LArg := Trim(System.Copy(ACmd, 7, MaxInt));
+          if LArg = '' then
+            Push(efModelChoices, '')
+          else if not TuiModelArgsParse(LArg, LModel, LEffort, LResetModel,
+            LEffortGiven) then
+            Push(efStatusNote,
+              'usage: /model [name] [effort low|medium|high]')
+          else
+            Push(efModelSelect,
+              TuiModelSelectPayloadBuild(LModel, LEffort, LResetModel,
+                LEffortGiven));
         end;
       tcAnimations:
         { t13j：/animations [on|off]——动画运行时开关（UX §1.1）。无参 = 切换，

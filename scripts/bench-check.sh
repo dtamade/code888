@@ -196,6 +196,11 @@ reactor.Pool.peak-workers:250
 session.Index.list-100k-paged-50:50000
 session.Index.find-100k-ranked:7000000
 session.Events.scan-100k-paged:50000
+# T-23 选择面（bench_phase1，BENCH_MIN_MS=200 单轮实测）：apply 16.63µs/op、
+# effective-options 25.98µs/op；按本文件惯例最差观测 ×5 上取整到 85/130。
+# 紧门 34µs/52µs 仍远低于 Plan 线（切换 ≤10ms、每轮装配 ≤0.2ms）。
+provider.Selection.apply:85
+provider.Selection.effective-options:130
 "
 fail=0
 matched=0

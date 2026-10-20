@@ -68,6 +68,10 @@ type
       constructor 传入——workspace/full-access 拒绝确认 → 降级 read-only，
       首帧 NewBound 即按确认结果装配） }
     FProfileOverride: string;
+    { T-23：CLI 显式模型/强度（空=沿会话 meta/provider 缺省；NewBound
+      在装配前落 meta，装配时由簇统一下发） }
+    FInitialModel: string;
+    FInitialEffort: string;
     FLock: INativeMutex;
     { 快照镜像 + 流尾分组（cells：锁内换引用 + 版本++；零拷贝） }
     FMirror: TSnapshotMirror;
@@ -107,6 +111,9 @@ type
       RunOptimizeOnce/SetOptimizeDone = optimize; heavy logic lives in
       same-unit Bridge* free functions + cells, bridge methods only orchestrate. }
     procedure NewBound(const ASessionId: string);
+    { T-23：有效 provider 族与当前模型（选择/清单/状态栏共用读面） }
+    function EffectiveProviderFamily: string;
+    function EffectiveSelectedModel: string;
     procedure LoadUiFoldCache;
     procedure LoadTreeFoldCache;
     procedure SetMirror;
@@ -127,7 +134,8 @@ type
     { 刀 8: AProfileOverride 信任档位启动确认结果（''=不覆盖=config 提取值；
       经 constructor 传入 → 首帧 NewBound 即按确认后档位装配，不留窗口） }
     constructor Create(const AHome, ARoot: string; const ACfg: TObject = nil;
-      const AProfileOverride: string = '');
+      const AProfileOverride: string = ''; const AModel: string = '';
+      const AEffort: string = '');
     destructor Destroy; override;
     { S33：补全目录条目（只读单层；隐藏剔除；会话根内） }
     function ListDir(const ABase: string): TDirEntryArray;
@@ -141,6 +149,10 @@ type
     procedure ContinueRun;
     procedure OptimizePrompt(const AText: string);
     procedure RequestStatus;
+    { T-23：模型清单/切换（IRunPort 选择面；校验归模型单元，落 meta + 下发） }
+    function ModelChoices(out AChoices: TStringArray; out ANote: string): Boolean;
+    function SelectModel(const AModel, AEffort: string; AResetModel,
+      AEffortGiven: Boolean; out ANote: string): Boolean;
     procedure Quit;
     { UI 循环轮询：版本推新 → 换出最新快照（True）并标已读 }
     function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
@@ -306,6 +318,7 @@ uses
   code888.runtime.jobs,
   code888.tui.img,
   code888.version,
+  code888.provider.model,
   code888.workspace.git;
 
 { N4：保留 inline 转发（调用面 tests/tui/test_loop TestTuiPathWithinRoot 锁定；
@@ -849,17 +862,26 @@ begin
 end;
 
 constructor TRuntimeBridge.Create(const AHome, ARoot: string;
-  const ACfg: TObject; const AProfileOverride: string);
+  const ACfg: TObject; const AProfileOverride: string;
+  const AModel: string; const AEffort: string);
 begin
   inherited Create;
   FHome := AHome;
   FRoot := ARoot;
   FConfig := ACfg;
   FProfileOverride := AProfileOverride;
+  FInitialModel := AModel;
+  FInitialEffort := AEffort;
   FLock := Mutex;
   FPool := ThreadPool(1);
   FConfirmEvent := Event(True);   { B3a：manual-reset（NewBound 前备好） }
-  NewBound('');
+  try
+    NewBound('');
+  except
+    { 构造失败不留半初始化对象（NewBound 已回收会话/runtime）。 }
+    Free;
+    raise;
+  end;
 end;
 
 destructor TRuntimeBridge.Destroy;
@@ -951,6 +973,9 @@ var
   LProfileStr: string;
   LOldSession: TSession;
   LOldRuntime: TRuntime;
+  LModel, LEffort, LFamily, LModelChecked, LErr: string;
+  LRecModel, LRecEffort, LResetNote: string;
+  LModelFromMeta, LEffortFromMeta, LResetModel, LResetEffort: Boolean;
 begin
   LOldSession := FSession;
   LOldRuntime := FRuntime;
@@ -967,6 +992,68 @@ begin
     try
       FRuntime.BindSession(FSession, False);
       FRuntime.Assembly.ConfigureAssembly(FConfig, FProfileOverride, LProfileStr);
+      { T-23：有效选择（CLI > 会话 meta > 配置）先校验再落 meta。
+        配置层坏值同样 fail-fast（带可用清单），不静默下发；仅 CLI 显式
+        项回写 meta，配置保持最低优先级、不因一次启动变成会话选择。
+        族以「本次实际装配的 provider」为准——会话记录代表上次运行，
+        配置漂移时装配层按当前配置建链（B193 warn-and-adopt），故校验
+        必须对齐装配族；旧族留下的选择在新族下不成立时清 meta 回落，
+        CLI 显式值仍 fail-fast（不阻绑、不跨族下发）。 }
+      LFamily := FRuntime.Assembly.ConfiguredProviderName;
+      LModelFromMeta := (FInitialModel = '') and (FSession.ModelName <> '');
+      LEffortFromMeta := (FInitialEffort = '') and (FSession.Effort <> '');
+      LModel := FInitialModel;
+      if LModel = '' then
+        LModel := FSession.ModelName;
+      if LModel = '' then
+        LModel := FRuntime.Assembly.EffectiveModelName;
+      LEffort := FInitialEffort;
+      if LEffort = '' then
+        LEffort := FSession.Effort;
+      if LEffort = '' then
+        LEffort := FRuntime.Assembly.EffectiveEffort;
+      LModelChecked := '';
+      LResetModel := False;
+      LResetEffort := False;
+      LResetNote := '';
+      if LModel <> '' then
+        if not code888.provider.model.ValidateModelForProvider(LFamily,
+          LModel, LModelChecked, LErr) then
+        begin
+          if not LModelFromMeta then
+            raise EInvalidArgument.Create('model: ' + LErr);
+          LResetModel := True;
+          LResetNote := 'model reset (provider=' + LFamily + ')';
+          LModel := '';
+          LModelChecked := '';
+        end;
+      if not code888.provider.model.ValidateEffort(LEffort, LErr) then
+      begin
+        if not LEffortFromMeta then
+          raise EInvalidArgument.Create('effort: ' + LErr);
+        LResetEffort := True;
+        if LResetNote <> '' then
+          LResetNote := LResetNote + '; ';
+        LResetNote := LResetNote + 'effort reset';
+        LEffort := '';
+      end;
+      if (FInitialModel <> '') or (FInitialEffort <> '') or LResetModel or
+        LResetEffort then
+      begin
+        if FInitialModel <> '' then
+          LRecModel := LModelChecked
+        else if LResetModel then
+          LRecModel := ''
+        else
+          LRecModel := FSession.ModelName;
+        if FInitialEffort <> '' then
+          LRecEffort := code888.provider.model.NormalizeEffort(LEffort)
+        else if LResetEffort then
+          LRecEffort := ''
+        else
+          LRecEffort := FSession.Effort;
+        FSession.RecordModelSelection(LRecModel, LRecEffort);
+      end;
     except
       FRuntime.Free;
       FRuntime := nil;
@@ -1004,6 +1091,13 @@ begin
   { 会话恢复/装配与只读派生分离：仓库身份经 cells.WorkspaceRefresh
   （core fs 探测，不触 workspace/git 域） }
   BridgeRefreshBoundWorkspace(Self, LProfileStr);
+  { 旧族选择被清：与 provider 漂移 note 同一条状态条通路告知（不静默）。 }
+  if LResetNote <> '' then
+  begin
+    if FWork.ExecNote <> '' then
+      FWork.ExecNote := FWork.ExecNote + '; ';
+    FWork.ExecNote := FWork.ExecNote + LResetNote;
+  end;
   { B193: 生效 provider 记录 + 漂移告知（B188 CLI 面同族；TUI 无显式旗标，
     取 warn-and-adopt（执行上下文 note 同形），不拒绑；未记录恒一致） }
   FRuntime.Assembly.SetAssistantStreamCallback(@BridgeDelta);
@@ -1562,6 +1656,105 @@ end;
 procedure TRuntimeBridge.RequestStatus;
 begin
   SetMirror;                  { 兜底刷新；turn 中镜像已持续更新 }
+end;
+
+function TRuntimeBridge.EffectiveProviderFamily: string;
+begin
+  { 族 = 实际装配的 provider（配置/env）；会话记录只作旧档兜底，
+    两者在正常绑定时一致（BridgeRefreshBoundWorkspace 记录生效族）。 }
+  Result := '';
+  if FRuntime <> nil then
+    Result := FRuntime.Assembly.ConfiguredProviderName;
+  if (Result = '') and (FSession <> nil) then
+    Result := FSession.ProviderName;
+end;
+
+function TRuntimeBridge.EffectiveSelectedModel: string;
+begin
+  if FRuntime <> nil then
+    Result := FRuntime.Assembly.EffectiveModelName
+  else if FSession <> nil then
+    Result := FSession.ModelName
+  else
+    Result := '';
+end;
+
+function TRuntimeBridge.ModelChoices(out AChoices: TStringArray;
+  out ANote: string): Boolean;
+begin
+  AChoices := nil;
+  ANote := '';
+  if FSession = nil then
+  begin
+    ANote := 'no session';
+    Exit(False);
+  end;
+  AChoices := code888.provider.model.ModelChoices(EffectiveProviderFamily,
+    EffectiveSelectedModel);
+  if FRuntime <> nil then
+    ANote := code888.provider.model.ModelSelectionText(EffectiveProviderFamily,
+      EffectiveSelectedModel, FRuntime.Assembly.EffectiveEffort)
+  else
+    ANote := code888.provider.model.ModelSelectionText(EffectiveProviderFamily,
+      EffectiveSelectedModel, FSession.Effort);
+  Result := True;
+end;
+
+function TRuntimeBridge.SelectModel(const AModel, AEffort: string;
+  AResetModel, AEffortGiven: Boolean; out ANote: string): Boolean;
+var
+  LModel, LEffort, LErr: string;
+  LKeepModel, LKeepEffort: Boolean;
+begin
+  Result := False;
+  ANote := '';
+  if FSession = nil then
+  begin
+    ANote := 'no session';
+    Exit;
+  end;
+  LKeepModel := (not AResetModel) and (AModel = '');
+  LKeepEffort := not AEffortGiven;
+  if AResetModel then
+    LModel := ''
+  else if AModel <> '' then
+  begin
+    if not code888.provider.model.ValidateModelForProvider(
+      EffectiveProviderFamily, AModel, LModel, LErr) then
+    begin
+      ANote := LErr;
+      Exit;
+    end;
+  end
+  else
+    { 只改 effort：模型选择面保持现状。 }
+    LModel := '';
+  LEffort := code888.provider.model.NormalizeEffort(AEffort);
+  if not LKeepEffort then
+    if not code888.provider.model.ValidateEffort(LEffort, LErr) then
+    begin
+      ANote := LErr;
+      Exit;
+    end;
+  if LKeepEffort then
+    LEffort := '';
+  if FRuntime <> nil then
+    FRuntime.Assembly.SelectModel(LModel, LEffort, LKeepModel, LKeepEffort);
+  if LKeepEffort then
+  begin
+    if FRuntime <> nil then
+      LEffort := FRuntime.Assembly.EffectiveEffort
+    else
+      LEffort := FSession.Effort;
+    ANote := code888.provider.model.ModelSelectionText(EffectiveProviderFamily,
+      EffectiveSelectedModel, LEffort);
+  end
+  else
+    ANote := code888.provider.model.ModelSelectionText(EffectiveProviderFamily,
+      EffectiveSelectedModel, LEffort);
+  { 状态栏/镜像即刻可见（选择不是下一轮才生效的隐藏状态）。 }
+  SetMirror;
+  Result := True;
 end;
 
 procedure TRuntimeBridge.Quit;

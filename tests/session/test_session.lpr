@@ -619,6 +619,9 @@ begin
   { SESSION-TREE 摘要行只读面（写侧派生、随 meta 落盘）round-trip }
   M.LastUserText := '末条用户发言';
   M.Rounds := 7;
+  { T-23：模型/强度选择 round-trip }
+  M.ModelName := 'claude-x';
+  M.Effort := 'high';
   Json := MetaToJSON(M);
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'from json: ' + Err);
   CheckEqual(M.Id, M2.Id, 'id');
@@ -631,6 +634,8 @@ begin
   CheckEqual('bwrap', M2.SandboxMode, 'sandbox_mode round-trip');
   CheckEqual('末条用户发言', M2.LastUserText, 'last_user_text round-trip');
   CheckEqual(Int64(7), Int64(M2.Rounds), 'rounds round-trip');
+  CheckEqual('claude-x', M2.ModelName, 'model round-trip');
+  CheckEqual('high', M2.Effort, 'effort round-trip');
   { 旧 meta（无 bound_worktree_id 键）向后兼容 → 空 }
   Json := '{"id":"x","workspace_key":"k","root":"/r","title":"","' +
     'event_count":0,"message_count":0,"updated_at":"t","hidden":false}';
@@ -639,6 +644,8 @@ begin
   M2.SandboxMode := 'stale';
   M2.LastUserText := 'stale';
   M2.Rounds := 99;
+  M2.ModelName := 'stale';
+  M2.Effort := 'stale';
   CheckTrue(TryMetaFromJSON(Json, M2, Err), 'legacy meta parsable: ' + Err);
   CheckEqual('', M2.BoundWorktreeId, 'legacy meta defaults empty bound');
   CheckEqual('', M2.SandboxProfile, 'legacy meta defaults empty profile');
@@ -646,6 +653,9 @@ begin
   { 旧档缺摘要键 → '' / -1（读侧据此省去轮数段，不编造） }
   CheckEqual('', M2.LastUserText, 'legacy meta defaults empty last user');
   CheckEqual(Int64(-1), Int64(M2.Rounds), 'legacy meta rounds unknown (-1)');
+  { T-23：旧档缺模型键 → 空（读侧回落配置/provider，不编造） }
+  CheckEqual('', M2.ModelName, 'legacy meta defaults empty model');
+  CheckEqual('', M2.Effort, 'legacy meta defaults empty effort');
 end;
 
 { SESSION-TREE 摘要行只读面派生（纯函数直驱）：user 轮数 + 末条 user
@@ -868,6 +878,59 @@ begin
   finally
     Loaded.Free;
   end;
+
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ T-23：模型/强度选择持久化——RecordModelSelection → meta 落盘 →
+  ListSessions 带出 + LoadSession（无 events 时 meta 兜底）读回；
+  同值重记早退，'' 表示沿 provider 缺省（旧 meta 缺键兼容已在 codec 腿）。 }
+procedure TestModelSelectionPersist;
+var
+  Home, WKey, Dir: string;
+  S, Loaded: TSession;
+  List: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-model-' +
+    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  WKey := EncodeWorkspaceKey('/ws/model');
+  S := CreatePersistedSession(Home, '/ws/model', 'ms1');
+  try
+    CheckEqual('', S.ModelName, 'no model initially');
+    CheckEqual('', S.Effort, 'no effort initially');
+    S.RecordModelSelection('claude-x', 'high');
+    CheckEqual('claude-x', S.ModelName, 'recorded model in memory');
+    CheckEqual('high', S.Effort, 'recorded effort in memory');
+    S.RecordModelSelection('claude-x', 'high');
+    CheckEqual('claude-x', S.ModelName, 're-record same early-exits');
+    Dir := S.PersistDir;
+  finally
+    S.Free;
+  end;
+
+  List := ListSessions(Home, WKey);
+  CheckTrue(Length(List) >= 1, 'list has session');
+  CheckEqual('claude-x', List[0].ModelName, 'list carries model');
+  CheckEqual('high', List[0].Effort, 'list carries effort');
+
+  { 抹掉 events（meta 兜底路径）：选择仍应继承 = `-r` 重开的事实来源 }
+  DeleteFile(PathJoin2(Dir, 'events.jsonl'));
+  Loaded := LoadSession(Home, WKey, 'ms1');
+  try
+    CheckEqual('claude-x', Loaded.ModelName, 'loaded model');
+    CheckEqual('high', Loaded.Effort, 'loaded effort');
+    Loaded.RecordModelSelection('', '');
+    CheckEqual('', Loaded.ModelName, 'clear records empty model');
+    CheckEqual('', Loaded.Effort, 'clear records empty effort');
+  finally
+    Loaded.Free;
+  end;
+
+  List := ListSessions(Home, WKey);
+  CheckEqual('', List[0].ModelName, 'clear persisted to meta');
 
   try
     RemoveAll(Home);
@@ -8860,6 +8923,7 @@ begin
   T.Test('CODEC meta json', @TestMetaCodecRoundTrip);
   T.Test('SESSION-TREE summary from messages', @TestSummaryFromMessages);
   T.Test('SESSION-TREE summary persists in meta', @TestSummaryPersistInMeta);
+  T.Test('T23 model selection persists', @TestModelSelectionPersist);
   T.Test('M7xD19 knife-4 exec context persist', @TestExecContextPersist);
   T.Test('M7xD19 knife-4 exec context non-persist', @TestExecContextNonPersist);
   T.Test('B188 provider name persist', @TestProviderNamePersist);

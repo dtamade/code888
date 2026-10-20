@@ -26,6 +26,7 @@ interface
 
 uses
   code888.provider,
+  code888.provider.model,
   nextpas.core.base,
   nextpas.core.agent,
   code888.version;
@@ -261,7 +262,7 @@ begin
     Exit(False);
   Model := GetEnv('CODE888_GEMINI_MODEL');
   if Model = '' then
-    Model := 'gemini-2.5-flash';
+    Model := CODE888_PROVIDER_DEFAULT_GEMINI_MODEL;
   if not ProviderRegistered('gemini') then
   begin
     P := TOpenAICompatProvider.Create(Model);
@@ -292,7 +293,7 @@ begin
     Exit(False);
   Model := GetEnv('CODE888_GROK_MODEL');
   if Model = '' then
-    Model := 'grok-beta';
+    Model := CODE888_PROVIDER_DEFAULT_GROK_MODEL;
   EnsureGrokRegistered(Model);
   AProv := ResolveProvider('grok');
   AProv.SetAPIKey(Key);
@@ -306,17 +307,11 @@ begin
   Result := True;
 end;
 
-{ B188: 请求名词 → 注册表规范名（B186 别名表单源；纯函数，漂移对比用） }
+{ B188: 请求名词 → 注册表规范名（B186 别名表单源；纯函数，漂移对比用）。
+  T-23：判定表下沉 code888.provider.model（与模型族推断/校验同源），本处薄委托。 }
 function CanonicalProviderName(const AName: string): string;
 begin
-  Result := LowerCase(AName);
-  if (Result = 'anthropic_messages') or (Result = 'claude') then
-    Exit('anthropic');
-  if Result = 'openai' then
-    Exit('openai_compat');
-  { P6 T-P6: 两家折叠（gemini 恒等；xai → grok；grok 恒等经小写归一） }
-  if Result = 'xai' then
-    Exit('grok');
+  Result := CanonicalProviderFamily(AName);
 end;
 
 { B193: 判定单源（B194 起为默认装配唯一判定点；优先级书面冻结：

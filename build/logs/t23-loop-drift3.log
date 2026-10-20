@@ -1,0 +1,119 @@
+
+
+> code888.tui.runtimeport (108 tests)
+  + initial mirror (44ms)
+  + stream tail channel + phase (k67) (31ms)
+  + workspace restored bound_main (M7xD19 knife-3) (57ms)
+  + exec context drift note (M7xD19 knife-4) (120ms)
+  + provider recorded on bound (B193) (91ms)
+  + provider drift note (B193) (77ms)
+  + model selection bridge (T-23) (155ms)
+  + model selection provider drift (T-23) (83ms)
+  + async turn (101ms)
+  + run request with image (k57) (215ms)
+  + reject reentry (97ms)
+  + cancel (104ms)
+  + quit (36ms)
+  + idle poll timeout doubles when doubly-idle
+  + run-request tick kick (R836)
+  + input syncs tick cadence (R836)
+  + ctrl+c quit routing (t13s)
+  + quit cancels running turn (85ms)
+  + resume (151ms)
+  + picker list (98ms)
+  + rename bound via exit (K85) (144ms)
+  + rename during busy (K87) (94ms)
+  + bridge move session (K93) (186ms)
+  + bridge move with changes (B83) (160ms)
+  + bridge delete guards (B84) (59ms)
+  + normalize move dst root (B80)
+  + path within root parity (B106)
+  + R720 open-failed single-source
+  + R721 cell-notgit single-source
+  + R722 review-difffailed single-source
+  + R724 review-notgit single-source
+  + R725 review-hookthrow single-source
+  + R729 review-sessionaccepted single-source
+  + R730 review-restorefailed single-source
+  + R731 cell-unavailable single-source
+  + R732 cell-workspace-states single-source
+  + R750 port-diffquery-texts single-source
+  + R757 bridge-destroy-join single-source
+  + aggregate list + foreign resume (K94) (280ms)
+  + new session (156ms)
+  + continue run (174ms)
+  + fold persist bridge (S41) (146ms)
+  + fold persist fail-soft (S41) (181ms)
+  + profile override all-chain (M7xD19 knife-8) (170ms)
+  + confirm approve channel (B3a) (27ms)
+  + confirm deny feedback carries (B69) (30ms)
+  + confirm cancel denies (B3a) (28ms)
+  + fake confirm port (B3a)
+  + loop services fold sync (t13a S41)
+  + loop services fold sync rebind rejects (D-T1)
+  + loop destroy+quit fail-soft (D-T1)
+  + loop synctree self-heal (S45b)
+  + loop synctree rebind rejects (补刀)
+  + loop sync retries on failure (补刀 M1)
+  + loop synctree retries on failure (补刀 M1)
+  + loop services render cache (t13a S45+t07)
+  + loop services link overlay (t13a 刀21/46+t04)
+  + loop services state pump stream (t13a K65/66)
+  + loop arbitrate tick save tier (R25)
+  + loop services state pump snapshot+aux (t13a K67)
+  + resume switch sync pull (S24/K94)
+  + esc clears composer via effect wiring (t13o)
+  + tree refresh on turn end (SESSION-TREE) (1ms)
+  + tree fold persist wiring (SESSION-TREE)
+  + anim frame cadence (t13d) (4ms)
+  + anim toggle end-to-end (t13j) (3ms)
+  + pty stall evidence (K15)
+  + pty teardown fence (K15)
+  + pty reader separation (K15)
+  + resize note pure (T2 C2)
+  + resize coalesce 16ms (T12 P2)
+  + mermaid triple caps (T12 P2)
+  + startup typeahead filter (U3)
+  + startup noise table (U3)
+  + startup paste stripped inside window (U3 wiring)
+  + startup paste passthrough outside window (U3 wiring)
+  + startup ghost esc swallowed once (U3 wiring)
+  + startup ghost first-key passthrough (U3 wiring)
+  + startup ghost picker guard (U3 wiring)
+  + narrow ports wiring (G12)
+  + breakpoint effects via ports (P3-bptui)
+  + breakpoint prefix parity (P3-bptui)
+  + breakpoint panel pump (P3-panel)
+  + breakpoint bridge name-key (P2-20) (29ms)
+  + breakpoint payload ex (P2-49)
+  + jobs tick pump (P2-6)
+  + jobs list effect via ports (P2-10)
+  + jobs note single source (P2-13)
+  + breakpoint list note single source (P2-24)
+  + breakpoint write-through absent (P2-25)
+  + breakpoint panel follow absent (P2-26)
+  + breakpoint capped derivation (P2-27)
+  + jobs bridge single source (P2-14) (26ms)
+  + notify title seq (G23)
+  + notify bel gated (G23)
+  + d2 uds route pure
+  + d2 uds subscribe req
+  + d2 uds absent fallback
+  + tcp follow absent hard-error (P2-30)
+  + P2-150 tui follow hard-error single-source
+  + d uds resolve sock
+  + d uds poll due
+  + d uds pollfollow absent
+  + d uds follow queue parse (H S5)
+  + follow queue apply (P2-36)
+  + follow pump queue clear (P2-36)
+  + follow peer cancel (P2-37)
+  + d uds loop link absent
+
+  Slowest tests:
+    280ms  aggregate list + foreign resume (K94)
+    215ms  run request with image (k57)
+    186ms  bridge move session (K93)
+    181ms  fold persist fail-soft (S41)
+    174ms  continue run
+  108 passed, 0 failed, 0 skipped

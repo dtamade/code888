@@ -178,6 +178,10 @@ begin
     Options.TopP, Options.MaxTokens, Options.Seed,
     Options.FrequencyPenalty, Options.PresencePenalty,
     Options.Stop, Options.ToolChoice);
+  { T-23：实例级 effort 经 EffectiveOptions 合并到请求；core openai 编码器
+    在枚举命中时走枚举、否则原串透传（厂商自定义档位如 minimal/xhigh 不丢） }
+  if Options.ReasoningEffort <> '' then
+    Req := Req.WithReasoningEffortRaw(Options.ReasoningEffort);
   Result := nextpas.core.agent.client.openai.encode.EncodeOpenAIRequest(
     Req, AStream);
 end;
@@ -754,9 +758,10 @@ begin
   Result.Method := 'POST';
   Result.URL := ChatURL;
   Result.ContentType := 'application/json';
-  Result.Body := BuildOpenAIChatRequestJSON(Messages, Tools, Eff.Model, FStream,
-    Eff.Temperature, Eff.MaxTokens, Eff.ToolChoice, Eff.TopP, Eff.Stop,
-    Eff.Seed, Eff.FrequencyPenalty, Eff.PresencePenalty);
+  { T-23：Eff 是 EffectiveOptions 的终值（含实例级 model/effort），直接交给
+    Core 单入口——若再走旧多参重载会丢掉 ReasoningEffort（本单修正）。 }
+  Result.Body := BuildOpenAIChatRequestJSONCore(Messages, Tools, Eff.Model,
+    FStream, Eff);
   RecordLastRequest(Result, Result.Body);
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);

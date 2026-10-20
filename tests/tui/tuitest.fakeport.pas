@@ -6,6 +6,7 @@ unit tuitest.fakeport;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.fs.base,
   nextpas.core.time,
   code888.runtime.jobs,
@@ -107,6 +108,9 @@ type
     FakeExternalBad: Boolean;
     FakeExternalNewText: string;
     FakeExternalNote: string;
+    { T-23：/model 选择面桩（记录每次切换；默认成功，可注入失败）。 }
+    ModelSelectOk: Boolean;
+    ModelSelectCalls: array of string;
     { E2-T1 外部编辑面记录：路径与种子文本双数组同长（长度即调用数）。 }
     ExternalEditCalls: array of string;
     ExternalEditSeeds: array of string;
@@ -127,6 +131,10 @@ type
     { F-F：always 批准应答（批准 + Always 置位语义；桩面记一笔批准，
       与 TRuntimeBridge.AnswerConfirmAlways 同形，旧 IRuntimePort 组合口径） }
     procedure AnswerConfirmAlways;
+    { T-23：/model 选择面桩（记录每次切换；默认成功，可注入失败）。 }
+    function ModelChoices(out AChoices: TStringArray; out ANote: string): Boolean;
+    function SelectModel(const AModel, AEffort: string; AResetModel,
+      AEffortGiven: Boolean; out ANote: string): Boolean;
     function ListRecent: TSessionMetaArray;
     function ListDir(const ABase: string): TDirEntryArray;
     function ListDirFailed: Boolean;
@@ -188,6 +196,7 @@ begin
   QuitSeq := 0;
   FakeExternalEditOk := True;
   FakeExternalExitCode := 0;
+  ModelSelectOk := True;
 end;
 
 procedure TFakeRuntimePort.RunRequest(const AText: string);
@@ -286,6 +295,31 @@ begin
   System.SetLength(AnswerFeedbacks, System.Length(AnswerFeedbacks) + 1);
   AnswerFeedbacks[System.Length(AnswerFeedbacks) - 1] := '';
   FakeConfirmPending := False;
+end;
+
+function TFakeRuntimePort.ModelChoices(out AChoices: TStringArray;
+  out ANote: string): Boolean;
+begin
+  AChoices := nil;
+  System.SetLength(AChoices, 1);
+  AChoices[0] := 'fake-model';
+  ANote := 'provider: fake; model: fake-model; effort: (default)';
+  Result := True;
+end;
+
+function TFakeRuntimePort.SelectModel(const AModel, AEffort: string;
+  AResetModel, AEffortGiven: Boolean; out ANote: string): Boolean;
+var
+  LFlags: string;
+begin
+  LFlags := '';
+  if AResetModel then LFlags := LFlags + '1' else LFlags := LFlags + '0';
+  if AEffortGiven then LFlags := LFlags + '1' else LFlags := LFlags + '0';
+  System.SetLength(ModelSelectCalls, System.Length(ModelSelectCalls) + 1);
+  ModelSelectCalls[System.Length(ModelSelectCalls) - 1] :=
+    AModel + #10 + AEffort + #10 + LFlags;
+  ANote := 'model: ' + AModel;
+  Result := ModelSelectOk;
 end;
 
 function TFakeRuntimePort.ListRecent: TSessionMetaArray;

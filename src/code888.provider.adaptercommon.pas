@@ -31,13 +31,20 @@ type
   仅留 URL/BuildOutbound/ChatCompletion(Opts)/GetModels 协议差异。
   采样 extras 经虚方法分区：openai/responses 挂 seed/penalties，
   anthropic 挂 top_k + max_tokens 默认钳制（EffectiveOptions 模板内聚）。 }
-TCompatAdapterBase = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts)
+TCompatAdapterBase = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts,
+    ILLMSelection)
 protected
   FAPIKey: string;
   { B8：key 来源 env 名（装配层写入；空 = 无刷新源） }
   FKeyEnvName: string;
   FBaseURL: string;
   FModel: string;
+  { T-23：装配期基线模型（`SetModel('')` 回落目标；选择语义与配置键 ''
+    同义，见 provider CONTRACT）。 }
+  FDefaultModel: string;
+  { T-23：实例级推理强度（''=不上送）。EffectiveOptions 在请求未显式给值时
+    合并——单一写点在实例，请求构造不另写。 }
+  FReasoningEffort: string;
   FStream: Boolean;
   FTemperature: Double;
   FMaxTokens: Integer;
@@ -83,6 +90,9 @@ public
   function RefreshAPIKey: Boolean;
   procedure SetBaseURL(const URL: string);
   procedure SetModel(const AModel: string);
+  function GetModel: string;
+  procedure SetReasoningEffort(const AEffort: string);
+  function GetReasoningEffort: string;
   procedure SetStream(AStream: Boolean);
   procedure SetTemperature(ATemp: Double);
   procedure SetMaxTokens(AMax: Integer);
@@ -824,6 +834,7 @@ procedure TCompatAdapterBase.InitAssembly(const AModel, ABaseURL: string;
   AInitMaxTokens: Integer);
 begin
   FModel := AModel;
+  FDefaultModel := AModel;
   FBaseURL := ABaseURL;
   FStream := False;
   FTemperature := CTempUnset;
@@ -881,7 +892,26 @@ end;
 
 procedure TCompatAdapterBase.SetModel(const AModel: string);
 begin
-  FModel := AModel;
+  { 空串 = 回落装配基线（`/model default` 语义）；非空 = 显式选择。 }
+  if AModel = '' then
+    FModel := FDefaultModel
+  else
+    FModel := AModel;
+end;
+
+function TCompatAdapterBase.GetModel: string;
+begin
+  Result := FModel;
+end;
+
+procedure TCompatAdapterBase.SetReasoningEffort(const AEffort: string);
+begin
+  FReasoningEffort := AEffort;
+end;
+
+function TCompatAdapterBase.GetReasoningEffort: string;
+begin
+  Result := FReasoningEffort;
 end;
 
 procedure TCompatAdapterBase.SetStream(AStream: Boolean);
@@ -925,6 +955,8 @@ begin
   FTopP := Options.TopP;
   if Length(Options.Stop) > 0 then
     FStop := Options.Stop;
+  if Options.ReasoningEffort <> '' then
+    FReasoningEffort := Options.ReasoningEffort;
   ApplySamplingExtras(Options);
 end;
 
@@ -934,6 +966,8 @@ begin
   Result := Options;
   if Result.Model = '' then
     Result.Model := FModel;
+  if Result.ReasoningEffort = '' then
+    Result.ReasoningEffort := FReasoningEffort;
   if not TemperatureIsSet(Result.Temperature) then
     Result.Temperature := FTemperature;
   if Result.MaxTokens <= 0 then

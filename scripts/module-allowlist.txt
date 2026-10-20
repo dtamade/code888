@@ -69,6 +69,7 @@ code888.cli	code888.cli.support	baseline	-
 code888.cli	code888.cli.worktreeops	baseline	-
 code888.cli	code888.config	baseline	-
 code888.cli	code888.protocol	baseline	-
+code888.cli	code888.provider.model	baseline	-
 code888.cli	code888.runtime	baseline	-
 code888.cli	code888.runtime.env	baseline	-
 code888.cli	code888.session	baseline	-
@@ -83,6 +84,7 @@ code888.cli	nextpas.core.errors	baseline	-
 code888.cli	nextpas.core.fs	baseline	-
 code888.cli	nextpas.core.path	baseline	-
 code888.cli	nextpas.core.process.sandbox	baseline	-
+code888.cli	nextpas.core.text.conv	baseline	-
 code888.cli.analyze	code888.cli.base	baseline	-
 code888.cli.analyze	code888.cli.format	baseline	-
 code888.cli.analyze	code888.cli.support	baseline	-
@@ -90,6 +92,7 @@ code888.cli.analyze	code888.config	baseline	-
 code888.cli.analyze	code888.protocol	baseline	-
 code888.cli.analyze	code888.provider	baseline	-
 code888.cli.analyze	code888.provider.assemble	baseline	-
+code888.cli.analyze	code888.provider.model	baseline	-
 code888.cli.analyze	code888.provider.routing	baseline	-
 code888.cli.analyze	code888.runtime	baseline	-
 code888.cli.analyze	code888.runtime.env	baseline	-
@@ -303,6 +306,7 @@ code888.provider.assemble	code888.provider.anthropic	baseline	-
 code888.provider.assemble	code888.provider.fake	baseline	-
 code888.provider.assemble	code888.provider.grok	baseline	-
 code888.provider.assemble	code888.provider.http	baseline	-
+code888.provider.assemble	code888.provider.model	baseline	-
 code888.provider.assemble	code888.provider.openai	baseline	-
 code888.provider.assemble	code888.provider.replay	baseline	-
 code888.provider.assemble	code888.provider.responses	baseline	-
@@ -357,6 +361,10 @@ code888.provider.http	nextpas.core.text.builder	baseline	-
 code888.provider.http	nextpas.core.text.conv	baseline	-
 code888.provider.http	nextpas.core.text.view	baseline	-
 code888.provider.http	nextpas.core.time	baseline	-
+code888.provider.model	code888.version	baseline	-
+code888.provider.model	nextpas.core.base	baseline	-
+code888.provider.model	nextpas.core.text.conv	baseline	-
+code888.provider.model	nextpas.core.text.strings	baseline	-
 code888.provider.openai	code888.protocol	baseline	-
 code888.provider.openai	code888.provider	baseline	-
 code888.provider.openai	code888.provider.adaptercommon	baseline	-
@@ -478,6 +486,7 @@ code888.runtime.cluster	code888.protocol	baseline	-
 code888.runtime.cluster	code888.provider	baseline	-
 code888.runtime.cluster	code888.provider.assemble	baseline	-
 code888.runtime.cluster	code888.provider.gateway	baseline	-
+code888.runtime.cluster	code888.provider.model	baseline	-
 code888.runtime.cluster	code888.runtime.breakpoint	baseline	-
 code888.runtime.cluster	code888.runtime.budget	baseline	-
 code888.runtime.cluster	code888.runtime.compact	baseline	-
@@ -1075,6 +1084,7 @@ code888.session.checkpoint	nextpas.core.text.conv	baseline	-
 code888.session.checkpoint	nextpas.core.text.view	baseline	-
 code888.session.checkpoint	nextpas.core.time	baseline	-
 code888.session.core	code888.protocol	baseline	-
+code888.session.core	code888.protocol.types	baseline	-
 code888.session.core	code888.session.pure	baseline	-
 code888.session.core	code888.session.replayindex	baseline	-
 code888.session.core	code888.version	baseline	-
@@ -1647,6 +1657,7 @@ code888.tui.loop	code888.tui.udssnap	baseline	-
 code888.tui.loop	code888.version	baseline	-
 code888.tui.loop	nextpas.core.exception	baseline	-
 code888.tui.loop	nextpas.core.text.conv	baseline	-
+code888.tui.loop	nextpas.core.text.strings	baseline	-
 code888.tui.loop	nextpas.core.tui.app	baseline	-
 code888.tui.loop	nextpas.core.tui.event	baseline	-
 code888.tui.loop	nextpas.core.tui.terminal	baseline	-
@@ -1750,6 +1761,7 @@ code888.tui.port	code888.runtime.breakpoint	baseline	-
 code888.tui.port	code888.runtime.jobs	baseline	-
 code888.tui.port	code888.session	baseline	-
 code888.tui.port	code888.tui.foldpersist	baseline	-
+code888.tui.port	nextpas.core.base	baseline	-
 code888.tui.port	nextpas.core.fs.base	baseline	-
 code888.tui.port	nextpas.core.json	baseline	-
 code888.tui.port	nextpas.core.json.types	baseline	-
@@ -1789,6 +1801,7 @@ code888.tui.review	code888.protocol	baseline	-
 code888.tui.review	nextpas.core.base	baseline	-
 code888.tui.review	nextpas.core.text.conv	baseline	-
 code888.tui.runtimeport	code888.protocol	baseline	-
+code888.tui.runtimeport	code888.provider.model	baseline	-
 code888.tui.runtimeport	code888.runtime	baseline	-
 code888.tui.runtimeport	code888.runtime.breakpoint	baseline	-
 code888.tui.runtimeport	code888.runtime.jobs	baseline	-

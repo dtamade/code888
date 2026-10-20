@@ -33,9 +33,13 @@ type
     WorkspaceNote: string;
     TurnStartedAt: Double;
     CommandSeg: string;
+    { T-23：有效模型/推理强度（来自快照；空 = 未显式选择，段隐藏）。 }
+    ModelName: string;
+    Effort: string;
   end;
 
-  TStatusLineItem = (slState, slSession, slCwd, slWs, slBudget, slTimer, slCommand);
+  TStatusLineItem = (slState, slSession, slCwd, slWs, slBudget, slTimer,
+    slCommand, slModel);
   TStatusLineItemArray = array of TStatusLineItem;
   TStatusLineMode = (slmBuiltin, slmOff);
   TClipboardSetting = (csAuto, csOsc52, csExternal, csOff);
@@ -121,7 +125,9 @@ begin
     slWs: Result := 'ws';
     slBudget: Result := 'budget';
     slTimer: Result := 'timer';
-    else Result := 'command';
+    slCommand: Result := 'command';
+    slModel: Result := 'model';
+    else Result := 'unknown';
   end;
 end;
 
@@ -141,6 +147,8 @@ begin
     AItem := slTimer
   else if AValue = 'command' then
     AItem := slCommand
+  else if AValue = 'model' then
+    AItem := slModel
   else
     Exit(False);
   Result := True;
@@ -181,12 +189,14 @@ end;
 function StatusLineItemsDefault: TStatusLineItemArray;
 begin
   Result := nil;
-  SetLength(Result, 5);
+  SetLength(Result, 6);
   Result[0] := slState;
   Result[1] := slSession;
   Result[2] := slCwd;
   Result[3] := slWs;
   Result[4] := slBudget;
+  { T-23：model 在默认段集末位（空模型无段，旧行文零扰动）。 }
+  Result[5] := slModel;
 end;
 
 function TuiFormatDuration(ASeconds: Int64): string;
@@ -255,6 +265,17 @@ begin
       slCommand:
         if AInfo.CommandSeg <> '' then
           LSeg := AInfo.CommandSeg;
+      slModel:
+        begin
+          if AInfo.ModelName <> '' then
+            LSeg := 'model=' + AInfo.ModelName;
+          if AInfo.Effort <> '' then
+          begin
+            if LSeg <> '' then
+              LSeg := LSeg + ' ';
+            LSeg := LSeg + 'effort=' + AInfo.Effort;
+          end;
+        end;
     end;
     if LSeg <> '' then
     begin

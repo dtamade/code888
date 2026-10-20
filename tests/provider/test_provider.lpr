@@ -38,6 +38,7 @@ uses
   code888.provider.coremapping, { B198 R1 值词汇桥 }
   code888.provider.reqmapping, { 角色映射纯函数直测 }
   code888.provider.agentbridge, { R4 门面桥 }
+  code888.provider.model, { T-23 模型族/校验/清单纯面 }
   code888.provider.gateway, { R-series T-PR6 网关分类纯面 }
   code888.provider.grok, { P6 T-P2 grok 具名适配器直测 }
   nextpas.core.os.env,
@@ -9774,6 +9775,243 @@ begin
   D4SettleToBaseline(BaseBridge, BaseFeeder);
 end;
 
+{ T-23：模型族推断/族内映射（同一模型名跨家系解析规则显式）。 }
+procedure TestT23ModelFamilyInfer;
+begin
+  CheckEqual('anthropic', ModelFamilyOf('claude-sonnet-4-20250514'), 'claude');
+  CheckEqual('openai', ModelFamilyOf('gpt-4o-mini'), 'gpt');
+  CheckEqual('openai', ModelFamilyOf('o3-mini'), 'o3');
+  CheckEqual('openai', ModelFamilyOf('chatgpt-4o'), 'chatgpt');
+  CheckEqual('gemini', ModelFamilyOf('gemini-2.5-flash'), 'gemini');
+  CheckEqual('grok', ModelFamilyOf('grok-beta'), 'grok');
+  CheckEqual('fake', ModelFamilyOf('fake-model'), 'fake');
+  CheckEqual('replay', ModelFamilyOf('replay'), 'replay');
+  CheckEqual('', ModelFamilyOf('mystery-model'), 'unknown empty');
+  CheckEqual('', ModelFamilyOf(''), 'empty empty');
+end;
+
+procedure TestT23CanonicalFamilies;
+begin
+  CheckEqual('anthropic', CanonicalProviderFamily('anthropic_messages'), 'anthropic_messages');
+  CheckEqual('anthropic', CanonicalProviderFamily(' ANTHROPIC '), 'trim+lower');
+  CheckEqual('anthropic', CanonicalProviderFamily('claude'), 'claude alias');
+  CheckEqual('openai_compat', CanonicalProviderFamily('openai'), 'openai alias');
+  CheckEqual('grok', CanonicalProviderFamily('xai'), 'xai alias');
+  CheckEqual('openai', ProviderModelFamily('openai_compat'), 'compat -> openai');
+  CheckEqual('openai', ProviderModelFamily('openai_responses'), 'responses -> openai');
+  CheckEqual('anthropic', ProviderModelFamily('anthropic_messages'), 'messages');
+end;
+
+{ T-23：族内校验 + 族限定名剥离 + 跨族拒绝（fail-fast 文案带模型名）。 }
+procedure TestT23ModelValidate;
+var
+  M, E: string;
+begin
+  CheckTrue(ValidateModelForProvider('anthropic', 'claude-x', M, E), 'same family ok');
+  CheckEqual('claude-x', M, 'name unchanged');
+  CheckFalse(ValidateModelForProvider('anthropic', 'gpt-4o', M, E), 'cross family rejected');
+  CheckTrue(Pos('gpt-4o', E) > 0, 'error names model');
+  CheckTrue(ValidateModelForProvider('openai', 'openai_compat/gpt-4o', M, E), 'qualified known');
+  CheckEqual('gpt-4o', M, 'qualified stripped');
+  CheckFalse(ValidateModelForProvider('openai', 'anthropic/claude-x', M, E), 'qualified mismatch rejected');
+  CheckTrue(ValidateModelForProvider('openai', 'some-custom-model', M, E), 'unknown family accepted');
+  CheckEqual('some-custom-model', M, 'unknown unchanged');
+  CheckTrue(ValidateModelForProvider('', 'anything', M, E), 'no family accepts');
+end;
+
+procedure TestT23EffortValidate;
+var
+  E: string;
+begin
+  CheckEqual('high', NormalizeEffort(' HIGH '), 'normalize trim+lower');
+  CheckEqual('', NormalizeEffort(''), 'empty stays empty');
+  CheckTrue(ValidateEffort('', E), 'empty ok');
+  CheckTrue(ValidateEffort('low', E), 'low ok');
+  CheckTrue(ValidateEffort('medium', E), 'medium ok');
+  CheckTrue(ValidateEffort('high', E), 'high ok');
+  CheckFalse(ValidateEffort('max', E), 'unknown rejected');
+  CheckTrue(Pos('low|medium|high', E) > 0, 'error lists values');
+  CheckTrue(Pos('max', E) > 0, 'error names value');
+end;
+
+procedure TestT23ModelChoices;
+var
+  A: TStringArray;
+begin
+  A := ModelChoices('anthropic', '');
+  CheckTrue(System.Length(A) >= 1, 'family default present');
+  CheckEqual(CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL, A[0], 'family default first');
+  A := ModelChoices('openai', CODE888_PROVIDER_DEFAULT_OPENAI_MODEL);
+  CheckEqual(1, System.Length(A), 'current == default dedup');
+  A := ModelChoices('openai', 'custom-model');
+  CheckEqual(2, System.Length(A), 'current + default');
+  CheckEqual('custom-model', A[0], 'current first');
+  A := ModelChoices('', '');
+  CheckEqual(0, System.Length(A), 'unknown family no choices');
+end;
+
+{ T-23：ILLMSelection 往返 + 出站请求单源（model/reasoning_effort）。
+  空 model = 回落装配基线（`/model default` 语义），空 effort = 清回缺省。 }
+procedure TestT23SelectionOutbound;
+var
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err, M, E: string;
+  LI: TLLMProvider;
+begin
+  P := TOpenAICompatProvider.Create('base-model');
+  { FPC 语义：对象指针隐式转接口只活一次调用；helper 以接口参数接收，
+    返回即释放。这里持一份接口引用把实例钉住（生产侧 Assembly 恒持引用）。 }
+  LI := P;
+  try
+    P.SetAPIKey('sk-test');
+    P.SetStream(False);
+    P.SetScriptedResponse(200,
+      '{"choices":[{"message":{"role":"assistant","content":"ok"},' +
+      '"finish_reason":"stop"}],"usage":{"prompt_tokens":1,' +
+      '"completion_tokens":1,"total_tokens":2}}');
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+    SetLength(Tools, 0);
+    CheckTrue(TryGetProviderSelection(P, M, E), 'selection face present');
+    CheckEqual('base-model', M, 'initial model');
+    CheckEqual('', E, 'initial effort');
+    CheckTrue(ApplyProviderSelection(P, 'chosen-model', 'high'), 'apply both');
+    CheckTrue(TryGetProviderSelection(P, M, E), 'read back');
+    CheckEqual('chosen-model', M, 'model read back');
+    CheckEqual('high', E, 'effort read back');
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'a1', Asst, Err), 'fold: ' + Err);
+    CheckTrue(Pos('"model":"chosen-model"', P.LastRequestJSON) > 0,
+      'outbound model = selection');
+    CheckTrue(Pos('"reasoning_effort":"high"', P.LastRequestJSON) > 0,
+      'outbound effort = selection');
+    CheckTrue(ApplyProviderSelection(P, '', ''), 'clear model + effort');
+    CheckTrue(TryGetProviderSelection(P, M, E), 'read back cleared');
+    CheckEqual('base-model', M, 'empty model resets to assembly default');
+    CheckEqual('', E, 'empty effort clears');
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'a2', Asst, Err), 'fold 2: ' + Err);
+    CheckTrue(Pos('"model":"base-model"', P.LastRequestJSON) > 0,
+      'model resets to assembly default');
+    CheckTrue(Pos('"reasoning_effort"', P.LastRequestJSON) = 0,
+      'cleared effort omitted');
+  finally
+    { LI 是唯一引用：置 nil 即析构（与 P.Free 二选一，避免双释放）。 }
+    LI := nil;
+  end;
+end;
+
+{ T-23：请求级显式选项优先于选择面（两处写 model 的单源边界）。 }
+procedure TestT23RequestOptionsPrecedence;
+var
+  P: TOpenAICompatProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+  Opts: TCompletionOptions;
+  LI: TLLMProvider;
+begin
+  P := TOpenAICompatProvider.Create('base-model');
+  LI := P;
+  try
+    P.SetAPIKey('sk-test');
+    P.SetStream(False);
+    P.SetScriptedResponse(200,
+      '{"choices":[{"message":{"role":"assistant","content":"ok"},' +
+      '"finish_reason":"stop"}],"usage":{"prompt_tokens":1,' +
+      '"completion_tokens":1,"total_tokens":2}}');
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+    SetLength(Tools, 0);
+    ApplyProviderSelection(P, 'selected-model', 'low');
+    Opts := Default(TCompletionOptions);
+    Opts.Model := 'explicit-model';
+    Opts.ReasoningEffort := 'high';
+    Comp := P.ChatCompletionOpts(Msgs, Tools, Opts);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'a1', Asst, Err), 'fold: ' + Err);
+    CheckTrue(Pos('"model":"explicit-model"', P.LastRequestJSON) > 0,
+      'explicit model wins');
+    CheckTrue(Pos('"reasoning_effort":"high"', P.LastRequestJSON) > 0,
+      'explicit effort wins');
+  finally
+    LI := nil;
+  end;
+end;
+
+{ T-23：装配面 SelectModel（/model 的生产路径）→ 下一轮出站 =
+  选择值。覆盖簇选择 → ILLMSelection → wire 三段，不用 replay 回放脚本
+  （replay 不暴露请求体，见 remediation D4）。 }
+procedure TestT23RuntimeSelectionOutbound;
+var
+  Rt: TRuntime;
+  Sess: TSession;
+  P: TOpenAICompatProvider;
+  LI: TLLMProvider;
+  Comp: ILLMCompletion;
+  Deltas: specialize TArray<TStreamDelta>;
+  Msgs: array of TMessage;
+  Tools: array of TToolSpec;
+  Asst: TMessage;
+  Err: string;
+begin
+  Rt := TRuntime.Create;
+  Sess := TSession.Create('t23-rt', '/ws/t23');
+  LI := nil;
+  try
+    Rt.BindSession(Sess, False);
+    P := TOpenAICompatProvider.Create('base-model');
+    LI := P;
+    P.SetAPIKey('sk-test');
+    P.SetStream(False);
+    P.SetScriptedResponse(200,
+      '{"choices":[{"message":{"role":"assistant","content":"ok"},' +
+      '"finish_reason":"stop"}],"usage":{"prompt_tokens":1,' +
+      '"completion_tokens":1,"total_tokens":2}}');
+    Rt.SetProvider(P);
+    Rt.Assembly.SelectModel('session-model', 'medium');
+    CheckEqual('session-model', Rt.Assembly.EffectiveModelName,
+      'cluster effective model');
+    CheckEqual('medium', Rt.Assembly.EffectiveEffort,
+      'cluster effective effort');
+    CheckEqual('session-model', Sess.ModelName, 'session meta model');
+    CheckEqual('medium', Sess.Effort, 'session meta effort');
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m1', mrUser, 'hi');
+    SetLength(Tools, 0);
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'a1', Asst, Err), 'fold: ' + Err);
+    CheckTrue(Pos('"model":"session-model"', P.LastRequestJSON) > 0,
+      'next outbound model = selection');
+    CheckTrue(Pos('"reasoning_effort":"medium"', P.LastRequestJSON) > 0,
+      'next outbound effort = selection');
+    { 空串清除选择：provider 回到实例缺省，簇有效值也回落。 }
+    Rt.Assembly.SelectModel('', '');
+    CheckEqual('', Sess.ModelName, 'cleared meta model');
+    CheckEqual('', Sess.Effort, 'cleared meta effort');
+    Comp := P.ChatCompletion(Msgs, Tools);
+    Deltas := DrainCompletion(Comp);
+    CheckTrue(FoldStreamDeltas(Deltas, 'a2', Asst, Err), 'fold 2: ' + Err);
+    CheckTrue(Pos('"model":"base-model"', P.LastRequestJSON) > 0,
+      'cleared selection falls back to provider model');
+  finally
+    LI := nil;
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   ProvFixtureBase := nextpas.core.fs.TempDir('', 'code888_provbase');
   T := TTestSuite.Create('code888.provider');
@@ -10016,6 +10254,16 @@ begin
   T.Test('D4 replay fixture loads', @TestD4ReplayFixtureLoads);
   T.Test('D4 replay tool frames', @TestD4ReplayToolFrames);
   T.Test('D4 push pre-cancel refuses', @TestD4PushPreCancelRefuses);
+
+  { T-23：模型与推理强度面 }
+  T.Test('T23 model family infer', @TestT23ModelFamilyInfer);
+  T.Test('T23 canonical families', @TestT23CanonicalFamilies);
+  T.Test('T23 model validate', @TestT23ModelValidate);
+  T.Test('T23 effort validate', @TestT23EffortValidate);
+  T.Test('T23 model choices', @TestT23ModelChoices);
+  T.Test('T23 selection outbound', @TestT23SelectionOutbound);
+  T.Test('T23 request options precedence', @TestT23RequestOptionsPrecedence);
+  T.Test('T23 runtime selection outbound', @TestT23RuntimeSelectionOutbound);
   AllOK := T.Run;
   nextpas.core.fs.RemoveAll(ProvFixtureBase);
   if not AllOK then

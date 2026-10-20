@@ -135,7 +135,8 @@ function BuildResponsesRequestJSON(const Messages: array of TMessage;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences; ASeed: Int64;
-  AFrequencyPenalty, APresencePenalty: Double): string; overload;
+  AFrequencyPenalty, APresencePenalty: Double;
+  const AEffort: string = ''): string; overload;
 { 入站非流式：response.output[] → deltas（text/function_call + usage + end） }
 function ParseResponsesNonStream(const Body: string; out Acc: TStreamDeltaArray;
   out Err: string): Boolean;
@@ -267,7 +268,8 @@ function BuildResponsesRequestJSON(const Messages: array of TMessage;
   AStream: Boolean; ATemperature: Double; AMaxTokens: Integer;
   const AToolChoice: TToolChoice; ATopP: Double;
   const AStop: TStopSequences; ASeed: Int64;
-  AFrequencyPenalty, APresencePenalty: Double): string;
+  AFrequencyPenalty, APresencePenalty: Double;
+  const AEffort: string): string;
 var
   Req: nextpas.core.agent.base.TCompletionRequest;
 begin
@@ -275,6 +277,10 @@ begin
     AStop/penalties 残留（TCompletionOptions 共用签名），本家无此线位不上送 }
   Req := NewResponsesCoreRequest(Messages, Tools, AModel, ATemperature,
     ATopP, AMaxTokens, ASeed, AToolChoice);
+  { T-23：effort 与 chat 同口径透传（core 编码器枚举命中走枚举，
+    自定义档位原串上送） }
+  if AEffort <> '' then
+    Req := Req.WithReasoningEffortRaw(AEffort);
   Result := nextpas.core.agent.client.openai.responses.encode.EncodeResponsesRequest(
     Req, AStream);
 end;
@@ -728,7 +734,8 @@ begin
   Result.ContentType := 'application/json';
   Result.Body := BuildResponsesRequestJSON(Messages, Tools, Eff.Model, FStream,
     Eff.Temperature, Eff.MaxTokens, Eff.ToolChoice, Eff.TopP, Eff.Stop,
-    Eff.Seed, Eff.FrequencyPenalty, Eff.PresencePenalty);
+    Eff.Seed, Eff.FrequencyPenalty, Eff.PresencePenalty,
+    Eff.ReasoningEffort);
   RecordLastRequest(Result, Result.Body);
   if FAPIKey <> '' then
     AppendLLMHeader(Result.Headers, 'Authorization', 'Bearer ' + FAPIKey);

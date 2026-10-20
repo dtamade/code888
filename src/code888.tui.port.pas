@@ -15,6 +15,7 @@ unit code888.tui.port;
 interface
 
 uses
+  nextpas.core.base,
   nextpas.core.tui.buffer,
   nextpas.core.fs.base,
   nextpas.core.json,
@@ -145,6 +146,14 @@ type
     procedure OptimizePrompt(const AText: string);
     { 刷新状态条（budget/session/state） }
     procedure RequestStatus;
+    { T-23：/model 选择面——清单（当前模型 + 族缺省，稳定序）与切换
+      （校验 + 记 meta + 下发；失败 ANote 为原因/可用清单，不抛）。
+      AModel='' + AResetModel=False = 只改 effort；AResetModel=True =
+      清除选择回落下一级来源（配置/provider 基线）；AEffortGiven=False
+      表示保留当前强度。 }
+    function ModelChoices(out AChoices: TStringArray; out ANote: string): Boolean;
+    function SelectModel(const AModel, AEffort: string; AResetModel,
+      AEffortGiven: Boolean; out ANote: string): Boolean;
     { P3-bptui：断点设点（管理表 + 推送本地 runtime；忙态/无会话/坏参
       即 False + ANote 回执，不抛）。
       P2-47：显式 enabled 入口（与 CLI `--disabled`/daemon 同语义）；

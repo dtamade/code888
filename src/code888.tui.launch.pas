@@ -53,12 +53,15 @@ function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): I
   P2-30 TCP 臂（AAddr/APort 双给即 TCP 跟随，缺省空/0 即 UDS 旧路；
   旧三参调用零改零行为差）。 }
 function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AUdsSock: string; const AAddr: string = ''; APort: UInt16 = 0): Integer;
+  const AUdsSock: string; const AAddr: string = ''; APort: UInt16 = 0;
+  const AModel: string = ''; const AEffort: string = ''): Integer;
 { P2-30 tui 跟随 TCP 臂入口（与 LaunchTuiSock 同装配；AAddr/APort 为
   `--addr/--port` 显式远端（须双给，调用方已裁决）；loop 经 SetUdsLink
-  空串（UDS 本地）+ SetFollowTcp（TCP 跟随）双注入）。 }
+  空串（UDS 本地）+ SetFollowTcp（TCP 跟随）双注入）。
+  T-23：AModel/AEffort 为 CLI 显式选择（空=沿会话 meta/provider 缺省）。 }
 function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AAddr: string; APort: UInt16): Integer;
+  const AAddr: string; APort: UInt16; const AModel: string = '';
+  const AEffort: string = ''): Integer;
 
 { 呈现配置解析（t13r）：ACfgObj 为不透明配置借用（同 LaunchTui 约定，借用
   不 owns）；nil = 无配置 → 全缺省。装配点唯一调用，六键一次灌齐。
@@ -124,6 +127,7 @@ var
   LRaw: TStringArray;
   LDropped, LI: Integer;
   LItem: TStatusLineItem;
+  LNames: string;
 begin
   { 缺省先铺满（= 无配置启动的现状逐字段复刻），再逐键覆盖；这样「键存在
     但值为空串」与「键不存在」不必各写一条分支。段集也在这里铺成显式缺省
@@ -166,8 +170,18 @@ begin
     if not TryParseStatusLineItem(LRaw[LI], LItem) then
       Inc(LDropped);
   if LDropped > 0 then
+  begin
+    { 合法名单由枚举单源拼出（新增段名只改枚举 + 解析 + 渲染，文案自动跟随）。 }
+    LNames := '';
+    for LItem := Low(TStatusLineItem) to High(TStatusLineItem) do
+    begin
+      if LNames <> '' then
+        LNames := LNames + '/';
+      LNames := LNames + StatusLineItemName(LItem);
+    end;
     Result.Problem := 'config `status_line_items` 有 ' + IntToStr(LDropped) +
-      ' 个段名无法识别已丢弃（合法段名：state/session/cwd/ws/budget/timer/command）';
+      ' 个段名无法识别已丢弃（合法段名：' + LNames + '）';
+  end;
   { padding 在 Int64 空间先钳后转：GetInt 回 Int64，直接窄转 Integer 会在
     越界值上静默截断。cli schema 已限 0..16，但本函数也被门测与将来的调用
     方直接调，钳制得在这一侧自足（钳制单源仍归 ClampStatusPadding，渲染
@@ -233,7 +247,8 @@ end;
   由调用方 `--uds` 供给（经 `TuiUdsResolveSock` 单源收敛；缺省/空与旧
   调用同值，旧 LaunchTui 语义逐字保留）。 }
 function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AUdsSock: string; const AAddr: string; APort: UInt16): Integer;
+  const AUdsSock: string; const AAddr: string; APort: UInt16;
+  const AModel: string; const AEffort: string): Integer;
 var
   Th: TTuiTheme;
   Sess: TuiSession;
@@ -306,7 +321,18 @@ begin
   Sess.SetKeybinds(LPres.Keybinds);
   { 信任档位确认下沉 policy（只读装配：生效串经 policy 解析确认后注入桥） }
   LProfileOverride := ResolveTrustedProfileOverride(TConfig(ACfgObj));
-  Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfgObj, LProfileOverride);
+  try
+    Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfgObj, LProfileOverride,
+      AModel, AEffort);
+  except
+    { T-23：非法 --model/--effort 或配置值 → 干净退出 1（带可用清单），
+      不回退到半装配终端；Sess/ACfg 由外层 finally 释放。 }
+    on E: EInvalidArgument do
+    begin
+      WriteLn(StdErr, 'error: ', E.Message);
+      Exit(1);
+    end;
+  end;
   BrPort := Br;
   { K93：多根注册表装配——cwd + 其 git 项目身份根（K95 起 linked worktree
     经 common dir 归一：worktree 启动自动并入主仓根，双向互见；主仓场景
@@ -393,9 +419,10 @@ end;
   AUdsSock 空即 UDS 本地，TCP 端点双给即信——调用方 ParseTuiOptions
   已裁决，此处不二次裁决）。 }
 function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
-  const AAddr: string; APort: UInt16): Integer;
+  const AAddr: string; APort: UInt16; const AModel: string;
+  const AEffort: string): Integer;
 begin
-  Result := LaunchTuiSock(AThemeId, ACfgObj, '', AAddr, APort);
+  Result := LaunchTuiSock(AThemeId, ACfgObj, '', AAddr, APort, AModel, AEffort);
 end;
 
 end.

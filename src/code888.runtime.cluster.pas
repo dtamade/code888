@@ -94,6 +94,13 @@ type
     { GW-T6 provider 本地网关计数（verdict×4 + switch/wait/hedge + estimate 偏差；
       内存有界、无 IO/无 OTel/无外发；经既有 FCRetry 事件落轨，不新增通道）。 }
     FGatewayStats: TGatewayStats;
+    { T-23 会话内模型选择（'' = 沿 provider 缺省；装配/切换后统一经
+      ILLMSelection 下发；持久化归 TSession.RecordModelSelection）。 }
+    FSelectedModel: string;
+    FSelectedEffort: string;
+    { T-23 配置层（provider.model/effort；空=沿 provider 缺省） }
+    FConfigModel: string;
+    FConfigEffort: string;
     procedure MaybeCheckpointPrompt;
   public
     constructor Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
@@ -137,6 +144,13 @@ type
     procedure SetCheckpointPerPrompt(AOn: Boolean);
     procedure SetCheckpointHost(const AHost: ICheckpointHost);
     procedure SetProvider(const AProvider: TLLMProvider);
+    { T-23：模型/强度选择（显式切换；记录进会话 meta，provider 有
+      ILLMSelection 面即下发。AKeepModel/AKeepEffort=True 表示该维保持
+      现状；模型为空且不保持 = 清除选择并回落到配置/provider 基线） }
+    procedure SetModelSelection(const AModel, AEffort: string;
+      AKeepModel: Boolean = False; AKeepEffort: Boolean = False);
+    function EffectiveModelName: string;
+    function EffectiveEffort: string;
     procedure SetTools(const ATools: array of TToolSpec);
     { E1：agent lane 准入门注入（nil=进程共享默认门；测试隔离用） }
     procedure SetSchedGate(AGate: TSchedGate);
@@ -232,7 +246,8 @@ implementation
 
 uses
   nextpas.core.text.conv,
-  code888.provider.assemble;
+  code888.provider.assemble,
+  code888.provider.model;
 
 const
   CClusterCompactionPrompt =
@@ -619,6 +634,8 @@ var
 begin
   if FCShared <> nil then
     FCShared.SetProvider(AProvider);
+  { T-23：安装面保持会话选择（切换 provider/重建链后不丢模型选择） }
+  ApplyProviderSelection(AProvider, EffectiveModelName, EffectiveEffort);
   { Wave 4 刀 14 (D35)：provider 落定即绑第二模型复核通道（env keeper 保活；
     无 provider（nil/装配前）不断旧通道，缺通道高风险 fail-closed）。 }
   if (FCEnv <> nil) and (AProvider <> nil) then
@@ -626,6 +643,82 @@ begin
     Reviewer := TProviderCommandReviewer.Create(AProvider);
     FCEnv.SetCommandReviewer(Reviewer, @Reviewer.ReviewCommand);
   end;
+end;
+
+procedure TRuntimeCluster.SetModelSelection(const AModel, AEffort: string;
+  AKeepModel, AKeepEffort: Boolean);
+var
+  LApplyModel, LApplyEffort, LRecModel, LRecEffort: string;
+begin
+  LRecModel := AModel;
+  LRecEffort := AEffort;
+  if AKeepModel then
+  begin
+    if FCSession <> nil then
+      LRecModel := FCSession.ModelName
+    else
+      LRecModel := FSelectedModel;
+  end
+  else
+    FSelectedModel := AModel;
+  if AKeepEffort then
+  begin
+    if FCSession <> nil then
+      LRecEffort := FCSession.Effort
+    else
+      LRecEffort := FSelectedEffort;
+  end
+  else
+    FSelectedEffort := AEffort;
+  if FCSession <> nil then
+    FCSession.RecordModelSelection(LRecModel, LRecEffort);
+  { 下发值只取选择链（不取 provider 当前值——清除时 provider 现值正是
+    要被丢掉的那层）。空模型由 adapter 的 SetModel('') 回落装配基线。 }
+  if FCSession <> nil then
+  begin
+    LApplyModel := PickSelectionValue(FSelectedModel, FCSession.ModelName,
+      FConfigModel);
+    LApplyEffort := PickSelectionValue(FSelectedEffort, FCSession.Effort,
+      FConfigEffort);
+  end
+  else
+  begin
+    LApplyModel := PickSelectionValue(FSelectedModel, '', FConfigModel);
+    LApplyEffort := PickSelectionValue(FSelectedEffort, '', FConfigEffort);
+  end;
+  if FCShared <> nil then
+    ApplyProviderSelection(FCShared.Provider, LApplyModel, LApplyEffort);
+end;
+
+function TRuntimeCluster.EffectiveModelName: string;
+var
+  M, E: string;
+begin
+  M := '';
+  if FCSession <> nil then
+    M := FCSession.ModelName;
+  Result := PickSelectionValue(FSelectedModel, M, FConfigModel);
+  if Result <> '' then
+    Exit;
+  { 都未显式选择 → 读装配实例的真实模型（env 模型缺省也可见） }
+  if (FCShared <> nil) and TryGetProviderSelection(FCShared.Provider, M, E) then
+    Exit(M);
+  Result := '';
+end;
+
+function TRuntimeCluster.EffectiveEffort: string;
+var
+  M, E: string;
+begin
+  E := '';
+  if FCSession <> nil then
+    E := FCSession.Effort;
+  Result := PickSelectionValue(FSelectedEffort, E, FConfigEffort);
+  if Result <> '' then
+    Exit;
+  if (FCShared <> nil) and TryGetProviderSelection(FCShared.Provider, M, E) then
+    Exit(E);
+  Result := '';
 end;
 
 procedure TRuntimeCluster.SetTools(const ATools: array of TToolSpec);
@@ -949,6 +1042,12 @@ end;
 procedure TRuntimeCluster.ApplyConfig(const ACfg: TConfig);
 begin
   ApplyRuntimeConfig(FCBudget, FCRetry, FCEnv, ACfg);
+  { T-23：配置层模型/强度（schema 已校验值域；空=沿 provider 缺省） }
+  if ACfg <> nil then
+  begin
+    FConfigModel := Trim(ACfg.GetStr('provider.model'));
+    FConfigEffort := LowerCase(Trim(ACfg.GetStr('provider.effort')));
+  end;
   { R-series T-PR4b：韧性供给快照同周期写入（nil no-op；缺失维哨兵保持，
     见 ApplyResilienceConfig）。 }
   ApplyResilienceConfig(ACfg, FCResilience);
@@ -1022,7 +1121,56 @@ var
   LMain: TLLMProvider;
   LTuning: IResilienceTuning;
   LHooks: TAssemblyResilienceHooks;
+  LModel, LEffort, LFamily, LChecked, LErr: string;
+  LMetaModel, LMetaEffort: Boolean;
 begin
+  { T-23：装配前解析三级来源并校验（配置层坏值同样 fail-fast，
+    不把跨族模型静默下发到线上）。空 = provider 缺省，保持现状。
+    族以本次装配的 provider 为准；会话 meta 属旧族时不成立即清（自愈，
+    不阻绑——B193 漂移语义），CLI/配置层显式值仍 fail-fast。 }
+  LModel := '';
+  LEffort := '';
+  LMetaModel := False;
+  LMetaEffort := False;
+  if FCSession <> nil then
+  begin
+    LModel := FCSession.ModelName;
+    LEffort := FCSession.Effort;
+  end;
+  if FSelectedModel <> '' then
+    LModel := FSelectedModel
+  else if LModel <> '' then
+    LMetaModel := True
+  else
+    LModel := FConfigModel;
+  if FSelectedEffort <> '' then
+    LEffort := FSelectedEffort
+  else if LEffort <> '' then
+    LMetaEffort := True
+  else
+    LEffort := FConfigEffort;
+  LFamily := ConfiguredProviderName;
+  LChecked := '';
+  if LModel <> '' then
+    if not ValidateModelForProvider(LFamily, LModel, LChecked, LErr) then
+    begin
+      if not LMetaModel then
+        raise EInvalidArgument.Create('model: ' + LErr);
+      { 旧族记录：清该层选择，本次回落 provider 缺省。 }
+      LChecked := '';
+      if FCSession <> nil then
+        FCSession.RecordModelSelection('', FCSession.Effort);
+    end;
+  if not ValidateEffort(LEffort, LErr) then
+  begin
+    if not LMetaEffort then
+      raise EInvalidArgument.Create('effort: ' + LErr);
+    LEffort := '';
+    if FCSession <> nil then
+      FCSession.RecordModelSelection(FCSession.ModelName, '');
+  end;
+  LModel := LChecked;
+  LEffort := NormalizeEffort(LEffort);
   { R-series T-PR4b 生产接线点：默认装配主路 + 快照名单/调参经
     BuildProductionChain 组活链；零配置恒返主路本体（直通谓词保持）。
     切换/等待/对冲/跳过事件经 FCRetry 进事件轨迹（nil 会话期 no-op，
@@ -1064,6 +1212,12 @@ begin
       FCRetry.AppendStreamRetryEvent(
         'skip fallback ' + AName + ': ' + AReason, 1, 1, 0);
     end);
+  { T-23：装配结果即落选择（CLI/会话内切换显式优先；续跑无显式时沿
+    会话 meta 记录的模型/强度，provider 缺省在两者皆空时保持）。
+    配置层只作缺省，不回写 meta——否则一次运行会把最低优先级值提升为
+    会话选择，后续配置变更失效。 }
+  if (LModel <> '') or (LEffort <> '') then
+    ApplyProviderSelection(Result, LModel, LEffort);
 end;
 
 function TRuntimeCluster.ConfiguredProviderName: string;

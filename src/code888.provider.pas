@@ -201,10 +201,24 @@ type
       const Options: TCompletionOptions): ILLMCompletion;
   end;
 
+  { T-23 模型/推理强度选择面（可选能力面：真适配器与链实现）。
+    缺席 = 不支持切换（fake/replay/自定义 provider）：调用方按 False 处置，
+    记录选择但不假装切成功。SetModel 是实例模型的唯一写点——请求构造不再
+    另写 Options.Model（避免两处写 model 的漂移面）。SetModel('') = 回落
+    装配基线模型；SetReasoningEffort('') = 清空（不上送）。 }
+  ILLMSelection = interface
+    ['{A7C88801-0D22-4F18-9B03-C0DE888F0004}']
+    procedure SetModel(const AModel: string);
+    function GetModel: string;
+    procedure SetReasoningEffort(const AEffort: string);
+    function GetReasoningEffort: string;
+  end;
+
   { 旧两参实现的显式 Opts 包装（无探测：调用方主动包装才具选项面；
     Default 等效选项转两参形，非 Default 分量即 Err，零静默丢选项；
     下一轮随两参形收紧；REMOVAL_IN next-round）。 }
-  TLegacyProviderOptsAdapter = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts)
+  TLegacyProviderOptsAdapter = class(TInterfacedObject, TLLMProvider, ILLMProviderOpts,
+    ILLMSelection)
   strict private
     FInner: TLLMProvider;
   public
@@ -214,6 +228,10 @@ type
     procedure SetKeyEnvName(const AName: string);
     function RefreshAPIKey: Boolean;
     procedure SetBaseURL(const URL: string);
+    procedure SetModel(const AModel: string);
+    function GetModel: string;
+    procedure SetReasoningEffort(const AEffort: string);
+    function GetReasoningEffort: string;
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
     function ChatCompletionOpts(const Messages: array of TMessage;
@@ -226,6 +244,13 @@ type
   所有权：适配器持有 inner 一份接口引用；以对象持有时经 .Free 释放
   （inner 由调用方原引用续管），以接口持有时按引用计数自动释放。 }
 function WrapLegacyProvider(const AInner: TLLMProvider): TLegacyProviderOptsAdapter;
+
+{ T-23 选择面单源：查询/应用均经 ILLMSelection 显式 `as`（无探测回落）。
+  缺席返回 False（不抛）——调用方只记录、不伪装切换成功。 }
+function TryGetProviderSelection(const AProvider: TLLMProvider;
+  out AModel, AEffort: string): Boolean;
+function ApplyProviderSelection(const AProvider: TLLMProvider;
+  const AModel, AEffort: string): Boolean;
 
 const
   { Temperature/TopP 未设置哨兵：不上送字段（勿臆造 0/1） }
@@ -479,6 +504,42 @@ procedure TLegacyProviderOptsAdapter.SetBaseURL(const URL: string);
 begin
   if FInner <> nil then
     FInner.SetBaseURL(URL);
+end;
+
+procedure TLegacyProviderOptsAdapter.SetModel(const AModel: string);
+var
+  Sel: ILLMSelection;
+begin
+  if (FInner <> nil) and (FInner.QueryInterface(ILLMSelection, Sel) = 0) then
+    Sel.SetModel(AModel);
+end;
+
+function TLegacyProviderOptsAdapter.GetModel: string;
+var
+  Sel: ILLMSelection;
+begin
+  if (FInner <> nil) and (FInner.QueryInterface(ILLMSelection, Sel) = 0) then
+    Result := Sel.GetModel
+  else
+    Result := '';
+end;
+
+procedure TLegacyProviderOptsAdapter.SetReasoningEffort(const AEffort: string);
+var
+  Sel: ILLMSelection;
+begin
+  if (FInner <> nil) and (FInner.QueryInterface(ILLMSelection, Sel) = 0) then
+    Sel.SetReasoningEffort(AEffort);
+end;
+
+function TLegacyProviderOptsAdapter.GetReasoningEffort: string;
+var
+  Sel: ILLMSelection;
+begin
+  if (FInner <> nil) and (FInner.QueryInterface(ILLMSelection, Sel) = 0) then
+    Result := Sel.GetReasoningEffort
+  else
+    Result := '';
 end;
 
 function TLegacyProviderOptsAdapter.ChatCompletion(
@@ -966,6 +1027,37 @@ end;
 procedure ClearProviderRegistry;
 begin
   SetLength(GRegistry, 0);
+end;
+
+function TryGetProviderSelection(const AProvider: TLLMProvider;
+  out AModel, AEffort: string): Boolean;
+var
+  Sel: ILLMSelection;
+begin
+  AModel := '';
+  AEffort := '';
+  if AProvider = nil then
+    Exit(False);
+  if AProvider.QueryInterface(ILLMSelection, Sel) <> 0 then
+    Exit(False);
+  AModel := Sel.GetModel;
+  AEffort := Sel.GetReasoningEffort;
+  Result := True;
+end;
+
+function ApplyProviderSelection(const AProvider: TLLMProvider;
+  const AModel, AEffort: string): Boolean;
+var
+  Sel: ILLMSelection;
+begin
+  if AProvider = nil then
+    Exit(False);
+  if AProvider.QueryInterface(ILLMSelection, Sel) <> 0 then
+    Exit(False);
+  { 空串 = 回落 provider 装配基线（与配置键 '' 同义），非空 = 显式选择。 }
+  Sel.SetModel(AModel);
+  Sel.SetReasoningEffort(AEffort);
+  Result := True;
 end;
 
 function DrainCompletion(const Comp: ILLMCompletion): specialize TArray<TStreamDelta>;
