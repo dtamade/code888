@@ -1,0 +1,79 @@
+T-16a 夹具证据（确定性 + 直方图）
+=================================
+生成器源 : benchmarks/session/gen_session_fixture.lpr
+           sha256 = deaa100a84ea19553adf1f363c59c0273beb9014122c166f5709d727330388c9
+           主树与 baseline worktree 副本 diff 为空（同源）；下列运行用 baseline 构建的
+           build/bin/gen_session_fixture（fpc 3.3.1，-MObjFPC -Sh -O1 -gl -Sg）
+
+一、确定性（同 seed+count ⇒ 字节一致）
+  run A（目录目标）:
+    /home/dtamade/projects/code888-t16a-baseline/build/bin/gen_session_fixture \
+      /home/dtamade/.cache/gotmp/grok-goal-3b992818bf61/implementer/lane-t16a/gen-a 63k --seed 20261019
+    输出: events=63000 bytes=10911030 seed=20261019 profile=default messages=15360
+    耗时: 0.085 s 总（0.07 user）
+  run B（文件目标，同一二进制）:
+    .../gen_session_fixture .../lane-t16a/gen-b/events.jsonl 63k
+    输出: events=63000 bytes=10911030 seed=20261019 profile=default messages=15360
+    耗时: 0.086 s 总（0.07 user）
+  sha256:
+    d72da3c4caee679203ee8d6d0fa98cfbbe785e607cc77e0a5bf07114ddb746d2  gen-a/events.jsonl
+    d72da3c4caee679203ee8d6d0fa98cfbbe785e607cc77e0a5bf07114ddb746d2  gen-b/events.jsonl
+    d72da3c4caee679203ee8d6d0fa98cfbbe785e607cc77e0a5bf07114ddb746d2  benchmarks/session/fixtures/session-63k.jsonl
+  → 三次一致；1k 夹具跨两棵 worktree 独立生成也一致：
+    6a5d94ff35619ffad5e94eacadf8dcecd04d37a28472911380dec111e2ed7e20（主树 = baseline）
+
+二、直方图（kind count bytes avg_bytes；awk -F'"kind":"' 逐行统计，含换行符字节）
+  [63k] benchmarks/session/fixtures/session-63k.jsonl（10911030 B / 63000 行）
+    checkpoint_rolled_back         248      61077   246.3
+    message_appended             15360    4492800   292.5
+    meta_compacted                 768     103124   134.3
+    session_state                30721    3778684   123.0
+    user_message_promoted         7681    1213598   158.0
+    user_message_queued           7681    1182874   154.0
+    workspace_changed              541      78873   145.8
+  [100k] session-100k.jsonl（17319566 B / 100000 行）
+    checkpoint_rolled_back         393      96892   246.5
+    message_appended             24382    7131735   292.5
+    meta_compacted                1220     164144   134.5
+    session_state                48764    5997972   123.0
+    user_message_promoted        12191    1926178   158.0
+    user_message_queued          12191    1877414   154.0
+    workspace_changed              859     125231   145.8
+  [10k] session-10k.jsonl（1731750 B / 10000 行）
+    checkpoint_rolled_back          39       9576   245.5
+    message_appended              2438     713115   292.5
+    meta_compacted                 122      16292   133.5
+    session_state                 4876     599748   123.0
+    user_message_promoted         1219     192602   158.0
+    user_message_queued           1220     187880   154.0
+    workspace_changed               86      12537   145.8
+  [1k] session-1k.jsonl（173207 B / 1000 行）
+    checkpoint_rolled_back           4        978   244.5
+    message_appended               244      71370   292.5
+    meta_compacted                  13       1723   132.5
+    session_state                  487      59905   123.0
+    user_message_promoted          122      19276   158.0
+    user_message_queued            122      18788   154.0
+    workspace_changed                8       1167   145.9
+
+三、规模表（生成于主树 benchmarks/session/fixtures/，*.jsonl 已被 .gitignore）
+  session-1k.jsonl     173207 B / 1000 行    sha256 6a5d94ff35619ffad5e94eacadf8dcecd04d37a28472911380dec111e2ed7e20
+  session-10k.jsonl   1731750 B / 10000 行   sha256 f7eb1b38b0df270926d9fb17c1f92e47ff8fd93ef72cdba0ab4bf070e07f0cb9
+  session-63k.jsonl  10911030 B / 63000 行   sha256 d72da3c4caee679203ee8d6d0fa98cfbbe785e607cc77e0a5bf07114ddb746d2
+  session-100k.jsonl 17319566 B / 100000 行  sha256 438805c7077174d6749e159a18ccc0cff98dca13addfbd4ed771d9cad6f02d24
+
+四、harness 表驱动抽查（baseline 二进制 = 最终源；主树夹具只读；loadavg 25.4→27.6）
+  BENCH_MIN_MS=1 NEXTPAS_BENCH_MIN_SAMPLES=5 NEXTPAS_BENCH_TIMEOUT=900000 \
+    ./build/bin/bench_session_open --fixtures <主树>/benchmarks/session/fixtures --sizes 1k,100k --cases cold
+  RESULT session.open.cold 1k   median_ms=24.956  min_ms=24.542  samples=5 iters=1 p95_ms=26.047
+  RESULT session.open.cold 100k median_ms=2593.804 min_ms=2511.708 samples=5 iters=1 p95_ms=4096.660
+  （63k → 1609.1 ms、100k → 2593.8 ms，比值 1.61 ≈ 事件比 1.587；高负载下 p95 放宽，
+    中位数线性标定仍可信）
+
+备注
+  - 生成器不读时钟：时间戳由事件序号推导（2026-10-19THH:MM:SS），故同 seed 恒定。
+  - 事件 envelope 与真实 codec 同口径（EventToJSON 键序 id/ts/source/kind/payload + \n），
+    载荷覆盖 message_appended / meta_compacted / checkpoint_rolled_back / session_state /
+    workspace_changed（fold 全分支）与 user_message_{queued,promoted}（真实会话主成分）。
+  - 实时用户会话（~/.code888/.../events.jsonl，63,928 行 / 11,420,001 B）仅作形状参照，
+    从不作为门禁输入；本文件所有夹具均为合成数据。

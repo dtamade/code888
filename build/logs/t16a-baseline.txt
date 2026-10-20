@@ -1,0 +1,104 @@
+T-16a 会话打开基线（当前态：未含 T-11 单趟 fold）
+==================================================
+测量日期(UTC) : run1 2026-10-19T03:39:25Z；run2 2026-10-19T03:50:22Z
+                run2 为最终源（含 fail-closed 元数据修复）主记录，run1 为同口径佐证。
+测量机        : Linux 6.12.113+deb13-amd64 x86_64, nproc=44
+编译器        : Free Pascal 3.3.1-19195-gebfc7485b1-dirty [2026/01/07] x86_64
+                fpc = /opt/fpcupdeluxe/fpc/bin/x86_64-linux/fpc
+                注：任务书引用 FPC 3.2.2 / NEXTPAS_FPC=/usr/lib/fpc/3.2.2/ppcx64；
+                本机不存在 /usr/lib/fpc/3.2.2/ppcx64，仓库构建链
+                scripts/compile-pas.sh 直接调 PATH 的 fpc（3.3.1），以下数据取自该链。
+core 检出     : /home/dtamade/projects/nextPas/.worktrees/code888-core-main/core
+                core_head = 9a1b1a9e259bbb370bd3c6ee7ba5e39203511703
+
+基线检出
+  git worktree : /home/dtamade/projects/code888-t16a-baseline（detached，tracked 树干净；
+                 仅 3 个未跟踪副本：bench_session_open.lpr / gen_session_fixture.lpr / run_bench_open.sh）
+  HEAD         : git -C /home/dtamade/projects/code888-t16a-baseline rev-parse HEAD
+                 = 15fc771ddd4a8cccd09be456db4021470145f191
+                 （任务指定 pin；= 测量时主树 HEAD。T-11 为未提交改动，不在本检出
+                 → 本基线即“旧多趟代码”）
+  事后核验     : 测量后主树 HEAD 前移至 8a54b236（他人 R40 docs 收尾，3 个提交）；
+                 `git diff --stat 15fc771d..HEAD -- src benchmarks tests` 为空
+                 → 已提交源码与 pin 逐字节一致，基线数字对当前 HEAD 依然成立；
+                 T-11 仍在工作树未提交（M src/code888.session.core.pas / .pure.pas），
+                 其 diff 未触碰 LoadSession/RecordMessage/NextId/FlushPersist/AppendEvent 签名。
+
+夹具
+  path  : benchmarks/session/fixtures/session-63k.jsonl
+  bytes = 10911030
+  lines = 63000
+  sha256= d72da3c4caee679203ee8d6d0fa98cfbbe785e607cc77e0a5bf07114ddb746d2
+  生成  : build/bin/gen_session_fixture <file> 63k --seed 20261019（0.09 s 用户态；见 t16a-fixture.txt）
+  kind 直方图（count / bytes / avg）:
+    message_appended       15360   4492800   292.5
+    session_state          30721   3778684   123.0
+    user_message_queued     7681   1182874   154.0
+    user_message_promoted   7681   1213598   158.0
+    meta_compacted           768    103124   134.3
+    checkpoint_rolled_back   248     61077   246.3
+    workspace_changed        541     78873   145.8
+
+编译命令（在 baseline worktree 内，flags 与 Makefile bench-*-bin 完全同口径）
+  cd /home/dtamade/projects/code888-t16a-baseline
+  export NEXTPAS_CORE=/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core
+  CORE_SRC=$NEXTPAS_CORE/src
+  SRCS=$(find src tests benchmarks programs -type f \( -name '*.pas' -o -name '*.inc' -o -name '*.lpr' \))
+  sh scripts/compile-pas.sh bench_session_open build/bin/bench_session_open \
+    benchmarks/session/bench_session_open.lpr -MObjFPC -Sh -O1 -gl -Sg \
+    -FU/home/dtamade/projects/code888-t16a-baseline/build/lib-bench \
+    -FE/home/dtamade/projects/code888-t16a-baseline/build/bin \
+    -Fu/home/dtamade/projects/code888-t16a-baseline/src -Fu$CORE_SRC -Fi$CORE_SRC -- $SRCS
+  结果：run1 全量 170990 lines / 9.2 s；run2 仅 lpr 重编 526 lines / 1.2 s；0 error，
+  产物 build/bin/bench_session_open 与交付源 benchmarks/session/bench_session_open.lpr 一致。
+
+运行命令（两轮相同）
+  cd /home/dtamade/projects/code888-t16a-baseline
+  BENCH_MIN_MS=1 NEXTPAS_BENCH_MIN_SAMPLES=5 NEXTPAS_BENCH_TIMEOUT=600000 \
+    ./build/bin/bench_session_open --fixtures benchmarks/session/fixtures --sizes 63k
+
+原始输出 run2（主记录，最终源）
+  ENV start loadavg=28.26 21.65 18.30 6/5093 1730293 nproc=44 samples=5 timeout_ms=600000 min_ms=1 iters=1 home=build/bench-session-open-home keep=FALSE
+  ENV fixture case=session.open.cold/63k path=benchmarks/session/fixtures/session-63k.jsonl bytes=10911030 lines=63000
+  ENV fixture case=session.open.append-reopen/63k path=benchmarks/session/fixtures/session-63k.jsonl bytes=10911030 lines=63000
+  === nextpas.core.bench v1.0 ===
+    session.open.cold/63k                   1 iters  1.604 s/op  1 ops/s  7951718.8 stddev
+    session.open.append-reopen/63k          1 iters  1.702 s/op  1 ops/s  150687885.2 stddev
+  RESULT session.open.cold 63k median_ms=1609.101 min_ms=1594.357 samples=5 iters=1 p95_ms=1609.558 prep_ms_total=10818.028
+  RESULT session.open.append-reopen 63k median_ms=1636.462 min_ms=1615.531 samples=5 iters=1 p95_ms=1907.961 prep_ms_total=10818.028
+  ENV end loadavg=25.39 21.53 18.37 8/5034 1764714 nproc=44 samples=5 timeout_ms=600000 min_ms=1 iters=1 home=build/bench-session-open-home keep=FALSE
+  exit=0
+  （本机同期负载显著：run2 start loadavg 28.26，append-reopen p95 1907.961 即噪声体现；
+    冷开 p95 1609.558 收紧，中位数稳。）
+
+原始输出 run1（佐证；同一 harness，早一轮二进制，flag 完全一致）
+  ENV start loadavg=18.22 16.43 14.77 7/4773 1229491 nproc=44 samples=5 timeout_ms=600000 min_ms=1 iters=1 home=build/bench-session-open-home keep=FALSE
+  RESULT session.open.cold 63k median_ms=1617.732 min_ms=1577.350 samples=5 iters=1 p95_ms=1648.673 prep_ms_total=9878.784
+  RESULT session.open.append-reopen 63k median_ms=1607.092 min_ms=1570.073 samples=5 iters=1 p95_ms=1625.061 prep_ms_total=9878.784
+  ENV end loadavg=19.73 16.97 15.00 ... keep=FALSE; exit=0
+  （另有冷开 smoke 一次：loadavg 17.78 → median_ms=1594.119 min_ms=1562.889 samples=5）
+
+关键数字（run2 主 / run1 佐证）
+  session.open.cold/63k            median 1609.101 ms / 1617.732 ms   min 1594.357 / 1577.350   n=5  iters=1
+  session.open.append-reopen/63k   median 1636.462 ms / 1607.092 ms   min 1615.531 / 1570.073   n=5  iters=1
+  loadavg: run2 28.26→25.39（start→end），run1 18.22→19.73；nproc=44
+  夹具 10911030 B / 63000 行 → 冷开 ≈ 25.5 µs/行（1609.1 ms ÷ 63000）
+  参照：任务书实测用户会话 63,816 事件 / 11,399,969 B 旧代码 ≈1593 ms —— 本夹具
+  10,911,030 B（0.957×）得 ≈1609 ms，按字节折算 +5.5%，与目标 ≈1.6 s 同量级命中。
+  （若按 10× 偏离线判断：实测/期望 = 1.01×，无需报告形状异常。）
+
+口径注解（与 T-11 验收同口径）
+  - 每次采样 = 一次 LoadSession（iters ≡ 1，SetMaxIterations(1) 绕过框架 100-iter 地板）；
+    样本数 5 由 NEXTPAS_BENCH_MIN_SAMPLES 控制（harness 硬卡 [5,64]，成本有界；
+    NEXTPAS_BENCH_TIMEOUT 恒非零，run 用 600000 ms）。
+  - prep（夹具 CopyFile 入独立会话目录 / append-reopen 先经真实 RecordMessage+FlushPersist
+    追加 1 条 / 释放与目录清理）在 IBenchContext.StopTimer/StartTimer 之外，不计入被测时间；
+    prep_ms_total 为全额累计上报（reopen 用例 prep 内含一次完整旧式 LoadSession，故 ≈10 s）。
+  - “冷开”= 本进程从未打开过该会话目录；夹具经同机复制 → 页缓存温热，不是磁盘冷读。
+  - append-reopen = 追加 1 条 message_appended 后整体重开（真实写路径 + 全量重放）。
+  - 失败面自检：夹具缺失 → 干净提示 + rc=2（不裸崩）；未知 case → rc=2；过滤器全滤 →
+    RESULT none 行。负例已在 baseline worktree 实测通过。
+
+后续（不属 T-16a）
+  T-17 登记阈值；T-58b 接 Makefile 目标 bench-session-open；T-16b 扩面。
+  T-11 落地后用同一 harness 同口径复测，S1 目标 ≤250 ms（63k 事件）。

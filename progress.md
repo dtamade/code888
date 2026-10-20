@@ -12152,3 +12152,21 @@
 - 结论：T-13 完成标准全部达成；窗口化结果与全量折叠在边界/marker/坏 payload 三类语料上逐字段同解；无落盘格式变更、旧会话零迁移。
 - 提交：`72761fa4`（feat(session): T-13 窗口化惰性物化）；`CHANGELOG.md` 快照同轮滚至 `72761fa4`（最近 50 条，历史段保留）。
 - 下一步：L3 关键路径 T-12（S3 ≤20 ms 旁车索引 + SESSION 接线批 1，含 T-32 rollback 钩子与 T-25 键消费）；T-17 按本轮实测重标 S1/S2/S3 阈值。
+
+## R842 L0 并行 lane 收口：T-51a/T-58a 门禁与闭包、T-42a/T-54a core 登记、T-16a 基线（证据入库）
+
+- 时间：2026-10-20 17:05–17:45（CST，UTC+8）。
+- 目标：把 2026-10-19 起并行 lane 的已产出但未入库工件逐卡验收后收口——T-51a（allow-list v2）、T-58a（per-target 闭包）、T-42a/T-54a（core 反哺登记，不 landing）、T-16a（会话夹具与打开基线）；同时落 T-13 收口提交。
+- 改动/提交：
+  - `72761fa4`：T-13 窗口化惰性物化收口（R841 记录；CHANGELOG 滚动 `d5c2733b`）。
+  - `c4008180`：T-51a/T-58a 收口——`scripts/uses-graph.sh`（uses 提取唯一源，单遍注释剥离）、`scripts/module-allowlist.txt`（机器源，body 由边全量重建）、`scripts/check-modules.sh` v2（report-only 默认 + `MODULES_ALLOWLIST_ENFORCE=1` 硬门入口 + `MODULES_ALLOWLIST_ONLY=1` 快通路）、`scripts/dep-closure.sh`（Makefile 数据驱动 target→lpr、传递闭包）；T-51/T-58 卡结果回填。
+  - `9142b05b`：`docs/nextpas-core-bridge.md` §10 T-42a/T-54a 登记（core worktree `task/code888-t42a-t54a-20261019` @ `b57d90fa4f`，未 merge/push）+ 两份 core 侧证据入库。
+  - T-16a：夹具生成器/基准/runner 已在 `6700cad1` 入库；本轮补入库 `build/logs/t16a-baseline.txt`、`t16a-fixture.txt`，T-16 卡结果回填。
+- 验证：
+  - T-51a（2026-10-20 补跑，`build/logs/t51a-allowlist-20261020.txt`）：allowlist body 与 uses 图**逐行相等（2,590 行）**；快通路 **272 ms**；全量门 **7.86 s rc=0**（edges=2590 / registered=2590 / unregistered=0 / expired=0）；负向剔 2 条登记项 → report-only FAIL、`ENFORCE=1` **rc=1**；好白名单 enforce rc=0。原等价性/取词修正证据 `t51a-equiv-edges.txt`（旧两阶段 vs 单遍 2,582 边逐行 0 差异）、`t51a-graph-regex-fix.txt`。
+  - T-58a（`build/logs/t58a-closure-20261020.txt`）：`code888` **242 files**（0.64 s）、`test-session` **18 files**（0.35 s）、无参≡code888、`--format make` 单行 242 token、闭包路径 260/260 存在、`--list-targets` 49；真实编译对照沿用 `t58a-closure-superset-vt.txt`（fpc `-vt` 打开集与闭包 241/241 相等，双向 0/0）与 `t58a-closure-transitivity.txt`（删依赖后 242→136，dropped=106/added=0）。
+  - 静态门：`make check-modules` rc=0（7.86 s，含 allowlist v2）、`make check-duplication` rc=0、`make docs-check` rc=0（`ttest_entries=3244`、相对链接全过）。
+  - T-42a/T-54a（core worktree 证据）：AppendBatcher 单测 11/0/0 + fs 契约 49/0/0；JSON 标量 11/0/0 + facade 25/0/0 + surface 4/0/0 + json 契约 19/0/0。
+  - T-16a：1k/10k/63k/100k 夹具确定性（63k sha256 `d72da3c4…`，10,911,030 B / 63,000 行）；cold 中位 1609.1 ms / append-reopen 1636.5 ms（n=5，iters=1）。
+- 结论：L0 阶段 a 全部可验收项达成且证据入库；T-51b（硬门转正 + 6 条违规边）、T-58b（Makefile per-target 切换 + 计时）、T-42b/T-54b（app 接线）、T-16b（`make bench-session-open` + 阈值）仍待后续层；core landing 队列仍待用户裁决。
+- 下一步：L3 关键路径 T-12（S3 ≤20 ms 旁车索引 + SESSION 接线批 1）；T-17 按 T-11/T-13/T-16 实测重标阈值。
