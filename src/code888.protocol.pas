@@ -14,6 +14,7 @@ unit code888.protocol;
 interface
 
 uses
+  nextpas.core.text.view,
   code888.protocol.types,
   code888.protocol.validate,
   code888.protocol.fold,
@@ -48,6 +49,8 @@ type
   TTokenUsage = code888.protocol.types.TTokenUsage;
   TStreamDelta = code888.protocol.types.TStreamDelta;
   TEvent = code888.protocol.types.TEvent;
+  { T-11 流式装载信封视图（零拷贝；字段首次出现生效） }
+  TEventEnvelopeView = code888.protocol.codec.TEventEnvelopeView;
   TToolCallArray = code888.protocol.types.TToolCallArray;
   TToolResultArray = code888.protocol.types.TToolResultArray;
   TApprovalEntry = code888.protocol.types.TApprovalEntry;
@@ -264,6 +267,14 @@ function TryPartFromJSON(const Json: string; out P: TPart;
 function EventToJSON(const E: TEvent): string; inline;
 function TryEventFromJSON(const Json: string; out E: TEvent;
   out Err: string): Boolean; inline;
+{ T-11 装载热路视图入口（零中间串）：语义与 *FromJSON 逐字段同，仅解码器
+  直吃 view，省去 `TStringView.FromStr` 包装；有界差见 codec 头注。 }
+function TryMessageFromView(const Json: TStringView; out M: TMessage;
+  out Err: string): Boolean; inline;
+function TryEventFromView(const Line: TStringView; out E: TEvent;
+  out Err: string): Boolean; inline;
+function TryEventEnvelopeFromView(const Line: TStringView;
+  out AEnv: TEventEnvelopeView; out Err: string): Boolean; inline;
 function StreamDeltaToJSON(const D: TStreamDelta): string; inline;
 function TryStreamDeltaFromJSON(const Json: string; out D: TStreamDelta;
   out Err: string): Boolean; inline;
@@ -707,6 +718,24 @@ function TryEventFromJSON(const Json: string; out E: TEvent;
   out Err: string): Boolean;
 begin
   Result := code888.protocol.codec.TryEventFromJSON(Json, E, Err);
+end;
+
+function TryMessageFromView(const Json: TStringView; out M: TMessage;
+  out Err: string): Boolean;
+begin
+  Result := code888.protocol.codec.TryMessageFromView(Json, M, Err);
+end;
+
+function TryEventFromView(const Line: TStringView; out E: TEvent;
+  out Err: string): Boolean;
+begin
+  Result := code888.protocol.codec.TryEventFromView(Line, E, Err);
+end;
+
+function TryEventEnvelopeFromView(const Line: TStringView;
+  out AEnv: TEventEnvelopeView; out Err: string): Boolean;
+begin
+  Result := code888.protocol.codec.TryEventEnvelopeFromView(Line, AEnv, Err);
 end;
 
 function StreamDeltaToJSON(const D: TStreamDelta): string;

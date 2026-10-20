@@ -38,6 +38,8 @@ type
   TSessionMeta = code888.session.core.TSessionMeta;
   TSessionMetaArray = code888.session.core.TSessionMetaArray;
   TSessionSnapshot = code888.session.core.TSessionSnapshot;
+  { T-11 装载观测面（公开只读；不变量见 docs/session/CONTRACT.md R749） }
+  TSessionLoadStats = code888.session.core.TSessionLoadStats;
   TSession = code888.session.core.TSession;
 
 // —— 三字段投影（P2 presence窄化：server.presence唯一入口，经门面取id/title/updated）——

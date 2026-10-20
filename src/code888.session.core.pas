@@ -419,40 +419,47 @@ begin
 end;
 
 { 空行判定零拷贝：view 切片无 Trim 拷贝分配，复用 text.view 单源 }
+function IsBlankEventLineView(const S: TStringView): Boolean; inline;
+begin
+  Result := S.Trim.IsEmpty;
+end;
+
 function IsBlankEventLine(const S: string): Boolean; inline;
 begin
-  Result := TStringView.FromStr(S).Trim.IsEmpty;
+  Result := IsBlankEventLineView(TStringView.FromStr(S));
 end;
 
 { 花括号配平检查（字符串/转义感知；纯谓词，无 IO） }
-function BalancedBracesLine(const S: string): Boolean;
+function BalancedBracesView(const S: TStringView): Boolean;
 var
-  I: Integer;
+  I: SizeUInt;
   Depth: Integer;
   InStr, Esc: Boolean;
-  C: Char;
+  C: Byte;
 begin
   Depth := 0;
   InStr := False;
   Esc := False;
-  for I := 1 to Length(S) do
+  I := 0;
+  while I < S.Len do
   begin
-    C := S[I];
+    C := Byte(S.Data[I]);
+    Inc(I);
     if InStr then
     begin
       if Esc then
         Esc := False
-      else if C = '\' then
+      else if C = Ord('\') then
         Esc := True
-      else if C = '"' then
+      else if C = Ord('"') then
         InStr := False;
       Continue;
     end;
-    if C = '"' then
+    if C = Ord('"') then
       InStr := True
-    else if C = '{' then
+    else if C = Ord('{') then
       Inc(Depth)
-    else if C = '}' then
+    else if C = Ord('}') then
     begin
       Dec(Depth);
       if Depth < 0 then
@@ -462,10 +469,68 @@ begin
   Result := (Depth = 0) and not InStr;
 end;
 
+function BalancedBracesLine(const S: string): Boolean;
+begin
+  Result := BalancedBracesView(TStringView.FromStr(S));
+end;
+
+function IsTornTailLineView(const S: TStringView): Boolean;
+begin
+  Result := (S.Len > 0) and (S.Data[0] = '{') and not IsBlankEventLineView(S) and
+    not BalancedBracesView(S);
+end;
+
 function IsTornTailLine(const S: string): Boolean;
 begin
-  Result := (Length(S) > 0) and (S[1] = '{') and not IsBlankEventLine(S) and
-    not BalancedBracesLine(S);
+  Result := IsTornTailLineView(TStringView.FromStr(S));
+end;
+
+{ T-11 单遍行迭代器（零拷贝行 view）。
+  行语义 ≡ FsReadFileLines（core 单源判据）：
+    · '\n' 切分；非空行剥离单个紧邻 '\r'（孤立 '\r' 不切分）；
+    · 无尾换行的余部自成一行；空文本 0 行。
+  差别只在**不物化 63k 行中间串**：全文一份（FText 持有生命周期），
+  每行取切片；行号 = 物理行号（空行计入），与旧 `Lines[I] → I+1` 逐字同。
+  行数即迭代计数：装载只扫一遍（不再用 `CountChar` 预扫全文件只为拿 Total，
+  10.9 MB 夹具上那是 24~38M Ir 的纯第二遍）；`AtLastLine` 用剩余跨度判尾行，
+  不依赖总行数。 }
+type
+  TEventLineIter = record
+    FText: string;
+    FCur: TStringView;
+    FIdx: Integer;
+    procedure Init(const AText: string);
+    function Next(out ALine: TStringView): Boolean;
+    { 已产出行数；迭代结束后即物理总行数 }
+    property Total: Integer read FIdx;
+    { 当前行号（1 基；仅 Next 返回真后有效） }
+    property LineNo: Integer read FIdx;
+    { 刚返回的行是否为文件最后一行（其后无剩余字节） }
+    function AtLastLine: Boolean;
+  end;
+
+procedure TEventLineIter.Init(const AText: string);
+begin
+  FText := AText;
+  FCur := TStringView.FromStr(FText);
+  FIdx := 0;
+end;
+
+function TEventLineIter.Next(out ALine: TStringView): Boolean;
+begin
+  if FCur.Len = 0 then
+  begin
+    ALine := TStringView.Empty;
+    Exit(False);
+  end;
+  ViewSplitLine(FCur, ALine);
+  Inc(FIdx);
+  Result := True;
+end;
+
+function TEventLineIter.AtLastLine: Boolean;
+begin
+  Result := FCur.Len = 0;
 end;
 
 { K6 耐久纯规则薄转发（实现单源 pure） }
@@ -1777,40 +1842,44 @@ end;
   折叠成功前不改任何会话状态（本地数组先行），失败即抛且状态保持原样。 }
 procedure TSession.FoldAllFromDiskLocked(const APath: string);
 var
-  Lines: TStringArray;
+  It: TEventLineIter;
+  Line: TStringView;
   Evs: array of TEvent;
   LineNos: array of Integer;
-  I, LineNo, Cap, Count: Integer;
+  Cap, Count: Integer;
   Ev: TEvent;
   Err: string;
 begin
-  Lines := ReadFileLines(APath);
+  { 逐字节原文读（单次分配 + 单次读入）：装载只做字节级 JSON 解析，
+    通用读的 UTF-8 校验/转写是 10 MB 级文件上的整段多余扫描。 }
+  It.Init(ReadFileTextVerbatim(APath));
   Inc(FLoadStats.EventFileReads);
+  { 总行数由本遍产出（不再预扫计数）；增长按 ×2 摊还，收尾按 Count 收敛 }
+  SetLength(Evs, 0);
+  SetLength(LineNos, 0);
   Cap := 0;
   Count := 0;
-  for I := 0 to System.High(Lines) do
+  while It.Next(Line) do
   begin
-    LineNo := I + 1;
-    if IsBlankEventLine(Lines[I]) then
+    if IsBlankEventLineView(Line) then
       Continue;
-    if not TryEventFromJSON(Lines[I], Ev, Err) then
-    begin
-      if (I = System.High(Lines)) and IsTornTailLine(Lines[I]) then
-        Break;
-      raise ESessionCorrupt.CreateAtLine(
-        'SessionCorrupt: bad event JSON: ' + Err, LineNo);
-    end;
     if Count = Cap then
     begin
       if Cap = 0 then
-        Cap := 8
+        Cap := 64
       else
         Cap := Cap * 2;
       SetLength(Evs, Cap);
       SetLength(LineNos, Cap);
     end;
-    Evs[Count] := Ev;
-    LineNos[Count] := LineNo;
+    if not TryEventFromView(Line, Evs[Count], Err) then
+    begin
+      if It.AtLastLine and IsTornTailLineView(Line) then
+        Break;
+      raise ESessionCorrupt.CreateAtLine(
+        'SessionCorrupt: bad event JSON: ' + Err, It.LineNo);
+    end;
+    LineNos[Count] := It.LineNo;
     Inc(Count);
   end;
   SetLength(Evs, Count);
@@ -1822,8 +1891,10 @@ end;
 
 function TSession.LoadEventsFromDisk: Integer;
 var
-  Lines: TStringArray;
-  I, N, LineNo, Cap, StartIdx, EntryN: Integer;
+  { T-11 单遍装载迭代器（全文一份 + 逐行 view；替代 63k 行中间串数组） }
+  It: TEventLineIter;
+  Line: TStringView;
+  N, Cap, StartIdx, EntryN: Integer;
   Ev: TEvent;
   Err: string;
   Sz: Int64;
@@ -1842,11 +1913,12 @@ var
 
   { W7 落盘截断：删 torn 后缀（不可解析字节），前缀不动。只读介质上失败
     即退回纯内存愈合——该介质后续 append 同样失败，不形成粘连。 }
-  procedure HealTornTail(const APath, ATornLine: string; var ASize: Int64);
+  procedure HealTornTail(const APath: string; const ATornLine: TStringView;
+    var ASize: Int64);
   var
     LTorn: Int64;
   begin
-    LTorn := Length(ATornLine);
+    LTorn := Int64(ATornLine.Len);
     if (ASize <= 0) or (LTorn <= 0) or (LTorn > ASize) then
       Exit;
     try
@@ -1857,6 +1929,90 @@ var
       on E: Exception do
         ;
     end;
+  end;
+
+  { T-11 流式全量装载：信封只取 kind/payload 视图（零串物化），折叠沿用
+    同一 reducer 环；事件窗只回填最后 ≤SessionMemCap 行（二次解析 ≈3%）。
+    失败路径不改任何会话状态：折叠结果在 FoldSessionEventViews 返回真后
+    才 ApplyFoldOutcome，FEvents 只在全部校验通过后写入。 }
+  procedure LoadFullFromText;
+  var
+    V: array of TFoldEventView;
+    Ring: array of TStringView;
+    Env: TEventEnvelopeView;
+    LV: TStringView;
+    EErr: string;
+    Outcome: TSessionFoldOutcome;
+    VN, RingN, RingPos, Keep, RingStart, J: Integer;
+  begin
+    It.Init(ReadFileTextVerbatim(P));
+    Inc(FLoadStats.EventFileReads);
+    SetLength(V, 0);
+    SetLength(Ring, SessionMemCap);
+    VN := 0;
+    RingN := 0;
+    RingPos := 0;
+    Result := 0;
+    while It.Next(LV) do
+    begin
+      if IsBlankEventLineView(LV) then
+        Continue;
+      if not TryEventEnvelopeFromView(LV, Env, EErr) then
+      begin
+        if It.AtLastLine and (not EndsNewline) and IsTornTailLineView(LV) then
+        begin
+          HealTornTail(P, LV, Sz);
+          Break;
+        end;
+        raise ESessionCorrupt.CreateAtLine(
+          'SessionCorrupt: bad event JSON: ' + EErr, It.LineNo);
+      end;
+      if VN = System.Length(V) then
+      begin
+        if VN = 0 then
+          SetLength(V, 64)
+        else
+          SetLength(V, VN * 2);
+      end;
+      V[VN].Kind := Env.KindId;
+      V[VN].LineNo := It.LineNo;
+      if Env.HasPayload then
+        V[VN].Payload := Env.Payload
+      else
+        V[VN].Payload := TStringView.Empty;
+      Inc(VN);
+      Ring[RingPos] := LV;
+      RingPos := (RingPos + 1) mod SessionMemCap;
+      if RingN < SessionMemCap then
+        Inc(RingN);
+      Inc(Result);
+    end;
+    FLoadedLines := It.Total;
+    FLoadedSize := Sz;
+    if It.Total <= 0 then
+      Exit;
+    Inc(FEventTotal, Result);
+    Inc(FLoadStats.EventLinesParsed, Result);
+    SetLength(V, VN);
+    { 视图指向本次全文，调用期内有效；折叠失败带物理行号 }
+    if not FoldSessionEventViews(V, FMessages, FFoldState, Outcome) then
+      RaiseFoldCorrupt(Outcome);
+    ApplyFoldOutcome(Outcome);
+    { 事件窗：只物化最后 RingN 行（装载热路不再持有 63k 事件串） }
+    Keep := RingN;
+    if Keep > VN then
+      Keep := VN;
+    SetLength(FEvents, Keep);
+    RingStart := (RingPos - Keep + SessionMemCap) mod SessionMemCap;
+    for J := 0 to Keep - 1 do
+    begin
+      LV := Ring[(RingStart + J) mod SessionMemCap];
+      if not TryEventFromView(LV, FEvents[J], EErr) then
+        raise ESessionCorrupt.Create(
+          'SessionCorrupt: bad event JSON: ' + EErr);
+    end;
+    if FSeq <= FEventTotal then
+      FSeq := FEventTotal;
   end;
 
 begin
@@ -1886,10 +2042,7 @@ begin
   if Sz = FLoadedSize then
     Exit;
   WasShrunk := Sz < FLoadedSize;
-  Lines := ReadFileLines(P);
-  { T-11 形状不变量：events.jsonl 全文只读一次（重建路径不再二次读盘） }
-  Inc(FLoadStats.EventFileReads);
-  if WasShrunk or (FLoadedLines > Length(Lines)) then
+  if WasShrunk then
   begin
     SetLength(FEvents, 0);
     FLoadedLines := 0;
@@ -1897,49 +2050,58 @@ begin
     { P0 收缩重置：文件被替换，全量计数归零后按本次解析重建 }
     FEventTotal := 0;
   end;
-  StartIdx := FLoadedLines;
-  if StartIdx > High(Lines) then
+  { T-11 流式全量装载：无已消费行且内存无事件时走零物化路径；内存已有事件
+    （未持久会话后来启用持久化）仍走下方增量路径，语义不变。 }
+  if (FLoadedLines = 0) and (System.Length(FEvents) = 0) then
   begin
-    FLoadedLines := Length(Lines);
-    FLoadedSize := Sz;
+    LoadFullFromText;
     Exit;
   end;
+  { 增量装载：全文一次读盘，逐行取 view 切片喂零拷贝解析；总行数由本遍
+    产出（不再预扫全文件计数）。全文只读一次不变量保持。 }
+  It.Init(ReadFileTextVerbatim(P));
+  Inc(FLoadStats.EventFileReads);
+  StartIdx := FLoadedLines;
   N := Length(FEvents);
   EntryN := N;
+  { 事件槽按 ×2 增长（异常路径仍按 EntryN 回滚） }
   Cap := N;
-  { T-11 行号旁车一次预分配（63k 事件量级 ~256 KB 瞬时），收尾按 NewN 收敛 }
-  SetLength(LineNos, Length(Lines));
+  SetLength(LineNos, 0);
   NewN := 0;
   try
-    for I := StartIdx to High(Lines) do
+    while It.Next(Line) do
     begin
-      LineNo := I + 1;
-      if IsBlankEventLine(Lines[I]) then
+      if It.LineNo <= StartIdx then
+        Continue;
+      if IsBlankEventLineView(Line) then
         Continue;
       (* W1 torn-tail 愈合 + W7 落盘截断：尾行截断形且文件不以换行结尾
         （真半写）即丢尾自愈，仅加载前缀；以换行结尾的完整坏行与中段坏行
         仍 Corrupt fail-closed。仅内存 Break 会留 torn 字节在盘上，下次
         append 粘连成中段坏行致 Corrupt，故同步截断落盘（只删不可解析的
         torn 后缀；events.jsonl 全量保留承诺不受影响）。 *)
-      if (I = High(Lines)) and (not EndsNewline) and IsTornTailLine(Lines[I]) and
-        not TryEventFromJSON(Lines[I], Ev, Err) then
+      if It.AtLastLine and (not EndsNewline) and
+        IsTornTailLineView(Line) and not TryEventFromView(Line, Ev, Err) then
       begin
-        HealTornTail(P, Lines[I], Sz);
+        HealTornTail(P, Line, Sz);
         Break;
       end;
-      if not TryEventFromJSON(Lines[I], Ev, Err) then
-        raise ESessionCorrupt.CreateAtLine(
-          'SessionCorrupt: bad event JSON: ' + Err, LineNo);
       if N = Cap then
       begin
         if Cap = 0 then
-          Cap := 8
+          Cap := 64
         else
           Cap := Cap * 2;
         SetLength(FEvents, Cap);
       end;
-      FEvents[N] := Ev;
-      LineNos[NewN] := LineNo;
+      if NewN = Length(LineNos) then
+        SetLength(LineNos, NewN * 2 + 64);
+      { 直接解析进槽位：免一次 TEvent 托管记录拷贝（RTTI init/copy + 5 个
+        字符串的 refcount 往返），异常路径由下方 EntryN 回滚收口。 }
+      if not TryEventFromView(Line, FEvents[N], Err) then
+        raise ESessionCorrupt.CreateAtLine(
+          'SessionCorrupt: bad event JSON: ' + Err, It.LineNo);
+      LineNos[NewN] := It.LineNo;
       Inc(NewN);
       Inc(N);
       Inc(Result);
@@ -1950,8 +2112,14 @@ begin
   end;
   if Cap <> N then
     SetLength(FEvents, N);
-  FLoadedLines := Length(Lines);
+  FLoadedLines := It.Total;
   FLoadedSize := Sz;
+  { 文件已增长但物理行数未增（例：末行补上换行）：无新事件，沿旧短路语义 }
+  if FLoadedLines <= StartIdx then
+  begin
+    SetLength(LineNos, NewN);
+    Exit;
+  end;
   Inc(FEventTotal, Result);
   Inc(FLoadStats.EventLinesParsed, Result);
   { T-11 单环折叠：在事件窗截断前消费本批全量（messages/life/bind 同环产出）。

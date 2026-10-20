@@ -16,6 +16,7 @@ uses
   nextpas.core.process,
   nextpas.core.test,
   nextpas.core.text.utf8,
+  nextpas.core.text.view,
   nextpas.core.time,
   nextpas.core.thread,
   nextpas.core.platform.env,
@@ -7900,11 +7901,194 @@ begin
   end;
 end;
 
+{ T-11 事件行构造：合法信封（固定时间戳；kind=session_state + 空对象 payload，
+  不依赖消息轨，便于纯行口径对账）。 }
+function T11EvLine(const AId: string): string;
+begin
+  Result := '{"id":"' + AId + '","ts":"2026-10-19T00:00:00Z","source":"test",' +
+    '"kind":"session_state","payload":{}}';
+end;
+
+{ T-11 行口径差分门（装载路径 vs core 单源判据）。
+  被测：`TSession.LoadEventsFromDisk` 的「全文一次读 + 零拷贝行 view 迭代」
+  （TEventLineIter）——替代 `FsReadFileLines` 的 63k 行中间串。
+  判据（两条独立口径）：
+    · core `ReadFileLines`（= FsReadFileLines，独立实现）：总行数经
+      CountEventLinesOnDisk 对账；
+    · 测试自算非空行数（第二实现，仅用于对账）。
+  语料：病理行布局 12 例（空文件 / 无尾换行 / CRLF / 中段空行 / 空白行 /
+  孤立 CR 尾 / 尾空白行 / 确定性随机混合）+ 增量追尾 1 例。
+  通过条件：每例「盘上总行数」「装载解析行数」「WAL 全量事件数」三者
+  与判据逐例相等，且装载只读一次全文。 }
+procedure TestT11LineIterOracle;
+const
+  kLF = #10;
+  kCRLF = #13#10;
+var
+  Home, WKey, Dir, EvPath, Rand: string;
+  S: TSession;
+  Names: array[0..11] of string;
+  Texts: array[0..11] of string;
+  ExpTotal: array[0..11] of Integer;
+  ExpEvents: array[0..11] of Integer;
+  I, K, N, K2, Seed: Integer;
+  TailNoNL: Boolean;
+  Oracle: TStringArray;
+  NonBlank: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t11li-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t11li');
+  S := CreatePersistedSession(Home, '/ws/t11li', 'li1');
+  Dir := S.PersistDir;
+  S.Free;
+  EvPath := PathJoin2(Dir, 'events.jsonl');
+  try
+    Names[0] := 'empty';
+    Texts[0] := '';
+    ExpTotal[0] := 0;
+    ExpEvents[0] := 0;
+    Names[1] := 'single-no-nl';
+    Texts[1] := T11EvLine('l1');
+    ExpTotal[1] := 1;
+    ExpEvents[1] := 1;
+    Names[2] := 'single-nl';
+    Texts[2] := T11EvLine('l2') + kLF;
+    ExpTotal[2] := 1;
+    ExpEvents[2] := 1;
+    Names[3] := 'two-tail-no-nl';
+    Texts[3] := T11EvLine('l3') + kLF + T11EvLine('l4');
+    ExpTotal[3] := 2;
+    ExpEvents[3] := 2;
+    Names[4] := 'crlf';
+    Texts[4] := T11EvLine('l5') + kCRLF + T11EvLine('l6') + kCRLF;
+    ExpTotal[4] := 2;
+    ExpEvents[4] := 2;
+    Names[5] := 'blank-mid';
+    Texts[5] := T11EvLine('l7') + kLF + kLF + T11EvLine('l8') + kLF;
+    ExpTotal[5] := 3;
+    ExpEvents[5] := 2;
+    Names[6] := 'blank-lead';
+    Texts[6] := kLF + T11EvLine('l9') + kLF;
+    ExpTotal[6] := 2;
+    ExpEvents[6] := 1;
+    Names[7] := 'ws-only-line';
+    Texts[7] := '   ' + kLF + T11EvLine('l10') + kLF;
+    ExpTotal[7] := 2;
+    ExpEvents[7] := 1;
+    Names[8] := 'ws-tail-no-nl';
+    Texts[8] := T11EvLine('l11') + kLF + '  ' + #9 + ' ';
+    ExpTotal[8] := 2;
+    ExpEvents[8] := 1;
+    Names[9] := 'lone-cr-tail';
+    Texts[9] := T11EvLine('l12') + kLF + T11EvLine('l13') + #13;
+    ExpTotal[9] := 2;
+    ExpEvents[9] := 2;
+    Names[10] := 'blank-tail-3';
+    Texts[10] := T11EvLine('l14') + kLF + kLF + kLF;
+    ExpTotal[10] := 3;
+    ExpEvents[10] := 1;
+    { 确定性随机混合（LCG）：空行 / 空白行 / 事件行 × 尾行加不加换行 }
+    Names[11] := 'random-mix';
+    Rand := '';
+    N := 0;
+    K := 0;
+    Seed := 20261019;
+    for I := 1 to 60 do
+    begin
+      Seed := (Seed * 1103515245 + 12345) and $7FFFFFFF;
+      case (Seed shr 8) mod 3 of
+        0:
+          begin
+            Rand := Rand + kLF;
+            Inc(N);
+          end;
+        1:
+          begin
+            Rand := Rand + '  ' + #9 + kLF;
+            Inc(N);
+          end;
+      else
+        begin
+          Rand := Rand + T11EvLine('r' + IntToStr(I)) + kLF;
+          Inc(N);
+          Inc(K);
+        end;
+      end;
+    end;
+    TailNoNL := ((Seed shr 4) and 1) = 0;
+    if TailNoNL then
+    begin
+      Rand := Rand + T11EvLine('rtail');
+      Inc(N);
+      Inc(K);
+    end;
+    Texts[11] := Rand;
+    ExpTotal[11] := N;
+    ExpEvents[11] := K;
+
+    for I := 0 to 11 do
+    begin
+      WriteFileText(EvPath, Texts[I]);
+      Oracle := ReadFileLines(EvPath);
+      NonBlank := 0;
+      for K2 := 0 to High(Oracle) do
+        if not TStringView.FromStr(Oracle[K2]).Trim.IsEmpty then
+          Inc(NonBlank);
+      CheckEqual(Int64(ExpTotal[I]), Int64(Length(Oracle)),
+        Names[I] + ': 判据总行数 = 期望');
+      CheckEqual(Int64(ExpEvents[I]), Int64(NonBlank),
+        Names[I] + ': 判据非空行数 = 期望');
+      { CountEventLinesOnDisk 的契约是「非空事件行数」（DiskHasMoreEvents 口径），
+        与含空行的物理总行数（ReadFileLines 口径）分开断言。 }
+      CheckEqual(Int64(ExpEvents[I]), Int64(CountEventLinesOnDisk(Home, WKey, 'li1')),
+        Names[I] + ': 盘上事件行数（非空口径）');
+      S := LoadSession(Home, WKey, 'li1');
+      try
+        CheckEqual(Int64(ExpEvents[I]), Int64(S.LoadStats.EventLinesParsed),
+          Names[I] + ': 装载解析行数（迭代器口径）');
+        CheckEqual(Int64(ExpEvents[I]), Int64(S.SnapshotOf('probe').EventCount),
+          Names[I] + ': WAL 全量事件数');
+        CheckTrue(S.LoadStats.EventFileReads <= 1,
+          Names[I] + ': 全文至多读一次（空文件短路为 0）');
+      finally
+        S.Free;
+      end;
+    end;
+
+    { 增量追尾：同一实例二次装载只解析新增行（StartIdx / FLoadedLines 口径） }
+    WriteFileText(EvPath, T11EvLine('i1') + kLF + T11EvLine('i2') + kLF);
+    S := LoadSession(Home, WKey, 'li1');
+    try
+      CheckEqual(Int64(2), Int64(S.LoadStats.EventLinesParsed), 'incr 首装解析 2 行');
+      CheckEqual(Int64(2), Int64(S.SnapshotOf('probe').EventCount), 'incr 首装 WAL 2');
+      WriteFileText(EvPath, T11EvLine('i1') + kLF + T11EvLine('i2') + kLF +
+        T11EvLine('i3'));
+      CheckEqual(Int64(1), Int64(S.LoadEventsFromDisk), 'incr 追尾恰解析 1 行');
+      CheckEqual(Int64(3), Int64(S.SnapshotOf('probe').EventCount), 'incr WAL 3');
+      CheckEqual(Int64(3), Int64(S.LoadStats.EventLinesParsed), 'incr 累计解析 3 行');
+      { T-11 不变量：首装 1 次 + 增量 1 次 = 2 次全文读；后续空转读盘不涨 }
+      CheckEqual(Int64(2), Int64(S.LoadStats.EventFileReads),
+        'incr 增量恰读盘 1 次（累计 2）');
+      { 二次装载同尺寸（无新增）→ 短路零解析 }
+      CheckEqual(Int64(0), Int64(S.LoadEventsFromDisk), 'incr 无新增零解析');
+      CheckEqual(Int64(0), Int64(S.LoadEventsFromDisk), 'incr 重复短路零解析');
+      CheckEqual(Int64(2), Int64(S.LoadStats.EventFileReads), 'incr 空转读盘次数不涨');
+    finally
+      S.Free;
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
 
 begin
   Randomize;
   GHome := '';
   T := TTestSuite.Create('code888.session');
+  T.Test('T-11 line iter vs ReadFileLines oracle', @TestT11LineIterOracle);
   T.Test('T-11 fold live vs reload equivalence', @TestT11FoldEquivalenceLiveVsReload);
   T.Test('T-11 fold window beyond msg cap', @TestT11FoldWindowBeyondMsgCap);
   T.Test('T-11 fold stats shape + bind derivation', @TestT11FoldStatsShapeAndBind);

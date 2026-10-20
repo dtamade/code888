@@ -8,6 +8,8 @@ program test_protocol;
 
 uses
   nextpas.core.base,
+  nextpas.core.fs,
+  nextpas.core.json,
   nextpas.core.test,
   code888.protocol,
   code888.protocol.types,
@@ -1552,6 +1554,278 @@ begin
   CheckEqual('{"path":"x"}', string(B.ToolParts[0].ToolUse.Input), 'part payload from end input');
 end;
 
+{ ── T-11 装载热路视图入口 ≡ DOM 差分门 ────────────────────────────────
+  独立判据 = core DOM 解析器（`JsonParse`）：与视图游标不同实现、不同代码路径。
+  唯一硬不变量（fail-closed）：**视图收 ⇒ DOM 收**——视图不得接受 DOM 判非法的
+  文本；两侧都收时 id/ts/source/kind 逐字相等。反向（DOM 收 ⇒ 视图收）**不成立
+  也不要求**：视图另有域规则（必填字段/类型/tools 第二真源/枚举合法）故意更严。
+  语料 = 内嵌边界样本（带期望判定）+ 夹具前 1000 行 + 确定性变异（翻转/截断/插引号）。
+  复现：`make test-protocol`（夹具缺失时夹具腿显式记一条并跳过，内嵌腿恒跑）。 }
+
+const
+  kT11Fixture = 'benchmarks/session/fixtures/session-63k.jsonl';
+  kT11FixtureN = 1000;
+  kT11MutsPerLine = 3;
+
+var
+  GT11Dom, GT11View, GT11Both, GT11Bad, GT11Caught: Integer;
+  { 最近一条 T11DiffEvent 的双侧判定（失败信息里如实打印，避免「靠缺席推断」）。 }
+  GT11LastDom, GT11LastView: Boolean;
+
+function T11SeedNext(var ASeed: LongWord): LongWord; inline;
+begin
+  ASeed := ASeed * 1103515245 + 12345;
+  Result := (ASeed shr 16) and $7FFF;
+end;
+
+function T11DomAccept(const AText: string; out AId, ATs, ASrc, AKind: string): Boolean;
+var
+  D: IJsonDocument;
+begin
+  AId := '';
+  ATs := '';
+  ASrc := '';
+  AKind := '';
+  D := JsonParse(AText);
+  Result := (D <> nil) and (not D.HasError);
+  if not Result then
+    Exit;
+  AId := JsonStrField(D.Root, 'id', '');
+  ATs := JsonStrField(D.Root, 'ts', '');
+  ASrc := JsonStrField(D.Root, 'source', '');
+  AKind := JsonStrField(D.Root, 'kind', '');
+end;
+
+function T11DiffEvent(const AText, ATag: string): Boolean;
+var
+  DomOk: Boolean;
+  DId, DTs, DSrc, DKind, Err, Msg: string;
+  Ev: TEvent;
+begin
+  DomOk := T11DomAccept(AText, DId, DTs, DSrc, DKind);
+  Result := TryEventFromJSON(AText, Ev, Err);
+  GT11LastDom := DomOk;
+  GT11LastView := Result;
+  if DomOk then
+    Inc(GT11Dom);
+  if Result then
+    Inc(GT11View);
+  if Result and (not DomOk) then
+  begin
+    Inc(GT11Bad);
+    CheckTrue(False, ATag + ': 视图收但 DOM 判非法 [' + AText + ']');
+    Exit;
+  end;
+  if Result and DomOk then
+  begin
+    Inc(GT11Both);
+    Msg := '';
+    if Ev.Id <> DId then
+      Msg := Msg + ' id=' + Ev.Id + '/' + DId;
+    if Ev.Ts <> DTs then
+      Msg := Msg + ' ts=' + Ev.Ts + '/' + DTs;
+    if Ev.Source <> DSrc then
+      Msg := Msg + ' source=' + Ev.Source + '/' + DSrc;
+    if Ev.Kind <> DKind then
+      Msg := Msg + ' kind=' + Ev.Kind + '/' + DKind;
+    if Msg <> '' then
+    begin
+      Inc(GT11Bad);
+      CheckTrue(False, ATag + ': 字段与 DOM 不等' + Msg + ' [' + AText + ']');
+    end;
+  end;
+end;
+
+procedure T11Expect(const AText: string; AExpect: Boolean; const ATag: string);
+var
+  Got: Boolean;
+  S, V: string;
+begin
+  Got := T11DiffEvent(AText, ATag);
+  if AExpect then
+    S := '收'
+  else
+    S := '拒';
+  if GT11LastDom then
+    S := S + ' / DOM判=收'
+  else
+    S := S + ' / DOM判=拒';
+  if GT11LastView then
+    V := '收'
+  else
+    V := '拒';
+  CheckTrue(Got = AExpect, ATag + ': 期望判定=' + S + ' / 视图判=' + V +
+    ' [' + AText + ']');
+end;
+
+{ 内嵌边界语料：合法面（字段序/未知字段/转义/空白/标量类型）+ 畸形面（8 类） }
+procedure T11CorpusEmbedded;
+const
+  kMsgPay = '{"id":"m1","role":"user","parts":[{"kind":"text","text":"hi"}]}';
+begin
+  T11Expect('{"id":"e1","ts":"T","source":"runtime","kind":"session_state","payload":{"n":1}}',
+    True, 'corpus/state');
+  T11Expect('{"id":"e2","ts":"T","source":"runtime","kind":"message_appended","payload":' + kMsgPay + '}',
+    True, 'corpus/append');
+  T11Expect('{"id":"e3","ts":"T","source":"runtime","kind":"workspace_changed","payload":{"op":"bind","worktree_id":"w1"}}',
+    True, 'corpus/bind');
+  T11Expect('{"kind":"meta_compacted","payload":{"upto":5},"source":"runtime","ts":"T","id":"e4"}',
+    True, 'corpus/order');
+  T11Expect('{"zz":1,"id":"e5","ts":"T","source":"runtime","kind":"meta_compacted","payload":{}}',
+    True, 'corpus/unknown-field');
+  T11Expect('{"id":"a\"b","ts":"T","source":"runtime","kind":"session_state","payload":{}}',
+    True, 'corpus/escaped-value');
+  T11Expect('{"id":"\u0041","ts":"T","source":"runtime","kind":"session_state","payload":{}}',
+    True, 'corpus/unicode-escape');
+  T11Expect('  {"id":"e6","ts":"T","source":"runtime","kind":"session_state","payload":{}}  ',
+    True, 'corpus/ws-around');
+  T11Expect('{"id":"e7","ts":"T","source":"runtime","kind":"session_state","payload":{"n":1.5e3,"b":true,"z":null,"a":[1,2],"s":"x"}}',
+    True, 'corpus/scalars');
+  T11Expect('{"id":"e8","ts":"T","source":"runtime","kind":"checkpoint_rolled_back","payload":{"torn":false}}',
+    True, 'corpus/rollback');
+  { 畸形面：视图必须与 DOM 同拒 }
+  { 根对象在嵌套值中途截断：内层 payload 未闭、根亦未闭（与 no-brace 的「根单缺闭符」是两个解析态） }
+  T11Expect('{"id":"b1","ts":"T","source":"runtime","kind":"session_state","payload":{"a":1', False, 'corpus/unclosed');
+  T11Expect('{"id":"b2","ts":"T","source":"runtime","kind":"session_state","payload":{}', False, 'corpus/no-brace');
+  T11Expect('{"id":"b2b","ts":"T","source":"runtime","kind":"session_state","payload":{}}', True, 'corpus/closed');
+  T11Expect('{"id":"b3","ts":"T","source":"runtime","kind":"session_state","payload":{},}', False, 'corpus/trailing-comma');
+  T11Expect('{"id":"b4" "ts":"T","source":"runtime","kind":"session_state","payload":{}}', False, 'corpus/no-colon');
+  T11Expect('[1,2]', False, 'corpus/array-root');
+  T11Expect('{"id":"b5","ts":"T","source":"runtime","kind":"session_state","payload":{"n":01}}', False, 'corpus/leading-zero');
+  T11Expect('{"id":"b6","ts":"T","source":"runtime","kind":"session_state","payload":{"n":}}', False, 'corpus/empty-value');
+  T11Expect('{"id":"b7","ts":"T","source":"runtime","kind":"session_state","payload":{}}x', False, 'corpus/trailing-junk');
+  T11Expect('{"id":"b8","ts":"T","source":"runtime","kind":"session_state","payload":{"s":"\q"}}', False, 'corpus/bad-escape');
+  { 非 UTF-8 字节：**双侧同宽**——DOM 与视图都不做 UTF-8 良构校验（实测 DOM 判=收）。
+    这是 code888 JSON 层既有契约（字节透明），T-11 保持等价，不在本轮收紧。 }
+  T11Expect('{"id":"' + Chr($80) + Chr($80) + '","ts":"T","source":"runtime","kind":"session_state","payload":{}}',
+    True, 'corpus/non-utf8');
+  T11Expect('{"id":"b9","ts":"T","source":"runtime","kind":"session_state","payload":{"s":"ab', False, 'corpus/torn-string');
+  T11Expect('{"id":"b10","ts":"T","source":"runtime","kind":"session_state","payload":{"a":[1,}}', False, 'corpus/array-comma');
+end;
+
+procedure T11FixtureLeg;
+var
+  Lines: TStringArray;
+  I, K, P: Integer;
+  Seed: LongWord;
+  Src, Tag: string;
+  Ev: TEvent;
+  Err: string;
+begin
+  if (not FileExists(kT11Fixture)) or (Length(ReadFileLines(kT11Fixture)) < kT11FixtureN) then
+  begin
+    CheckTrue(True, 'T-11 差分门：夹具不可用，夹具腿跳过（内嵌语料腿已独立覆盖）');
+    Exit;
+  end;
+  Lines := ReadFileLines(kT11Fixture);
+  Seed := 20261019;
+  GT11Caught := 0;
+  for I := 0 to kT11FixtureN - 1 do
+  begin
+    Src := Lines[I];
+    if Src = '' then
+      Continue;
+    Tag := 'fixture#' + IntToStr(I);
+    CheckTrue(T11DiffEvent(Src, Tag), Tag + ': 夹具行必须收');
+    for K := 1 to kT11MutsPerLine do
+    begin
+      Src := Lines[I];
+      case K of
+        1: begin
+             P := 1 + Integer(T11SeedNext(Seed)) mod Length(Src);
+             Src[P] := Chr(Ord(Src[P]) xor 1);
+           end;
+        2: begin
+             P := 1 + Integer(T11SeedNext(Seed)) mod Length(Src);
+             Src := Copy(Src, 1, P - 1);
+           end;
+        3: begin
+             P := 1 + Integer(T11SeedNext(Seed)) mod (Length(Src) + 1);
+             Insert('"', Src, P);
+           end;
+      end;
+      T11DiffEvent(Src, Tag + '/mut' + IntToStr(K));
+      if not TryEventFromJSON(Src, Ev, Err) then
+        Inc(GT11Caught);
+    end;
+  end;
+end;
+
+{ 消息 payload 腿：同一判据（视图收 ⇒ DOM 收）+ id/role 等值 }
+procedure T11MessageLeg;
+var
+  Lines: TStringArray;
+  I, P: Integer;
+  Seed: LongWord;
+  Src, DId, DRole, Err: string;
+  M: TMessage;
+  Ev: TEvent;
+  D: IJsonDocument;
+  ViewOk, DomOk: Boolean;
+begin
+  if not FileExists(kT11Fixture) then
+  begin
+    CheckTrue(True, 'T-11 消息腿：夹具不可用，跳过');
+    Exit;
+  end;
+  Lines := ReadFileLines(kT11Fixture);
+  Seed := 777;
+  for I := 0 to Length(Lines) - 1 do
+  begin
+    if I >= 400 then
+      Break;
+    if not TryEventFromJSON(Lines[I], Ev, Err) then
+      Continue;
+    if Ev.Kind <> EK_MESSAGE_APPENDED then
+      Continue;
+    Src := string(Ev.Payload);
+    ViewOk := TryMessageFromJSON(Src, M, Err);
+    D := JsonParse(Src);
+    DomOk := (D <> nil) and (not D.HasError);
+    CheckTrue((not ViewOk) or DomOk, 'msg#' + IntToStr(I) + ': 视图收但 DOM 拒 [' + Src + ']');
+    if ViewOk and DomOk then
+    begin
+      DId := JsonStrField(D.Root, 'id', '');
+      DRole := JsonStrField(D.Root, 'role', '');
+      CheckEqual(DId, M.Id, 'msg#' + IntToStr(I) + ' id');
+      CheckEqual(DRole, RoleToStr(M.Role), 'msg#' + IntToStr(I) + ' role');
+    end;
+    { 变异：payload 自身被判据两侧同拒 }
+    P := 1 + Integer(T11SeedNext(Seed)) mod Length(Src);
+    Src[P] := Chr(Ord(Src[P]) xor 1);
+    ViewOk := TryMessageFromJSON(Src, M, Err);
+    D := JsonParse(Src);
+    DomOk := (D <> nil) and (not D.HasError);
+    CheckTrue((not ViewOk) or DomOk, 'msg#' + IntToStr(I) + '/mut: 视图收但 DOM 拒 [' + Src + ']');
+    P := 1 + Integer(T11SeedNext(Seed)) mod Length(Src);
+    Src := Copy(Src, 1, P - 1);
+    ViewOk := TryMessageFromJSON(Src, M, Err);
+    D := JsonParse(Src);
+    DomOk := (D <> nil) and (not D.HasError);
+    CheckTrue((not ViewOk) or DomOk, 'msg#' + IntToStr(I) + '/trunc: 视图收但 DOM 拒 [' + Src + ']');
+  end;
+end;
+
+procedure T11DiffGate;
+begin
+  GT11Dom := 0;
+  GT11View := 0;
+  GT11Both := 0;
+  GT11Bad := 0;
+  T11CorpusEmbedded;
+  T11FixtureLeg;
+  WriteLn('T-11 DIFF events: dom_accept=', GT11Dom, ' view_accept=', GT11View,
+    ' both=', GT11Both, ' relax_violations=', GT11Bad,
+    ' mut_caught_by_view=', GT11Caught, ' fixture_muts=', kT11FixtureN * kT11MutsPerLine);
+  CheckEqual(Int64(0), Int64(GT11Bad), 'T-11 视图⇒DOM 零放宽违规');
+end;
+
+procedure T11MessageGate;
+begin
+  T11MessageLeg;
+  CheckTrue(True, 'T-11 消息 payload 腿完成（违规已逐条落红）');
+end;
+
 begin
   T := TTestSuite.Create('code888.protocol');
   T.Test('COMPILE symbols', @TestCompileSymbols);
@@ -1627,6 +1901,8 @@ begin
   T.Test('P6 metadata codec', @TestP9MetadataCodec);
   T.Test('P6 cost nanos codec', @TestP9CostNanosCodec);
   T.Test('R824 json parse error single-source', @TestJsonParseErrorSingleSource);
+  T.Test('T-11 view vs DOM differential gate', @T11DiffGate);
+  T.Test('T-11 message payload vs DOM', @T11MessageGate);
   if not T.Run then
     Halt(1);
 end.

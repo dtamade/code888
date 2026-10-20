@@ -9,6 +9,9 @@ unit code888.protocol.types;
 
 interface
 
+uses
+  nextpas.core.text.view;
+
 const
   { P0 稳定 Event kind }
   EK_MESSAGE_APPENDED     = 'message_appended';
@@ -211,8 +214,15 @@ type
     Payload: TOwnedJson;
   end;
 
+  { T-11 装载折叠的种类判别：折叠 reducer 只关心这几族（其余一律忽略）。
+    枚举化让流式装载免去每事件一次 Kind 串分配 + 五次串比较。 }
+  TEventKindId = (ekiOther, ekiMessageAppended, ekiMetaCompacted,
+    ekiCheckpointRolledBack, ekiSessionState, ekiWorkspaceChanged);
+
   TToolCallArray = array of TToolCall;
   TToolResultArray = array of TToolResult;
+
+function EventKindIdOf(const AKind: string): TEventKindId;
 
 { ── 构造 ─────────────────────────────────────────────────────────────── }
 
@@ -310,10 +320,14 @@ function EmptyOwnedJsonObject: TOwnedJson;
 
 function PartKindToStr(K: TPartKind): string;
 function TryStrToPartKind(const S: string; out K: TPartKind): Boolean;
+{ T-11 装载热路：枚举名按原文字节切片直判（免每字段一次临时串）。
+  字符串版一律转发到视图版——字面量集只有一份，改词单点。 }
+function TryPartKindOfView(const S: TStringView; out K: TPartKind): Boolean;
 function PartKindName(const K: TPartKind): string; { 别名：新代码用 PartKindToStr }
 
 function RoleToStr(R: TMessageRole): string;
 function TryStrToRole(const S: string; out R: TMessageRole): Boolean;
+function TryRoleOfView(const S: TStringView; out R: TMessageRole): Boolean;
 { R715 未知 role 文案单源（types 一腿 + codec 一腿共两处手写，改词须两改；
   codec 已 uses types，零新依赖边；此处叶常量唯一文本环 + 纯函数，
   两腿同词消费，门测同词钉住）。 }
@@ -323,6 +337,7 @@ function UnknownRoleText(const ARole: string): string;
 
 function PhaseToStr(P: TMessagePhase): string;
 function TryStrToPhase(const S: string; out P: TMessagePhase): Boolean;
+function TryPhaseOfView(const S: TStringView; out P: TMessagePhase): Boolean;
 
 function StreamDeltaKindToStr(K: TStreamDeltaKind): string;
 function TryStrToStreamDeltaKind(const S: string;
@@ -333,6 +348,7 @@ function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean;
 
 function ToolStatusToStr(S: TToolStatus): string;
 function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean;
+function TryToolStatusOfView(const S: TStringView; out St: TToolStatus): Boolean;
 
 function PermissionClassToStr(C: TPermissionClass): string;
 function TryStrToPermissionClass(const S: string;
@@ -340,6 +356,8 @@ function TryStrToPermissionClass(const S: string;
 
 function ToolResultBodyKindToStr(K: TToolResultBodyKind): string;
 function TryStrToToolResultBodyKind(const S: string;
+  out K: TToolResultBodyKind): Boolean;
+function TryToolResultBodyKindOfView(const S: TStringView;
   out K: TToolResultBodyKind): Boolean;
 
 function SideEffectToStr(S: TSideEffect): string;
@@ -366,6 +384,22 @@ function VisibleOutputTokens(const U: TTokenUsage): Int64;
 function IsStableEventKind(const Kind: string): Boolean;
 
 implementation
+
+function EventKindIdOf(const AKind: string): TEventKindId;
+begin
+  if AKind = EK_MESSAGE_APPENDED then
+    Result := ekiMessageAppended
+  else if AKind = EK_META_COMPACTED then
+    Result := ekiMetaCompacted
+  else if AKind = EK_CHECKPOINT_ROLLED_BACK then
+    Result := ekiCheckpointRolledBack
+  else if AKind = EK_SESSION_STATE then
+    Result := ekiSessionState
+  else if AKind = EK_WORKSPACE_CHANGED then
+    Result := ekiWorkspaceChanged
+  else
+    Result := ekiOther;
+end;
 
 { ── helpers ──────────────────────────────────────────────────────────── }
 
@@ -734,19 +768,24 @@ begin
   Result := PartKindToStr(K);
 end;
 
-function TryStrToPartKind(const S: string; out K: TPartKind): Boolean;
+function TryPartKindOfView(const S: TStringView; out K: TPartKind): Boolean;
 begin
   Result := True;
-  if S = 'text' then K := pkText
-  else if S = 'thinking' then K := pkThinking
-  else if S = 'tool_use' then K := pkToolUse
-  else if S = 'tool_result' then K := pkToolResult
-  else if S = 'image' then K := pkImage
+  if S.Equals(TStringView.FromStr('text')) then K := pkText
+  else if S.Equals(TStringView.FromStr('thinking')) then K := pkThinking
+  else if S.Equals(TStringView.FromStr('tool_use')) then K := pkToolUse
+  else if S.Equals(TStringView.FromStr('tool_result')) then K := pkToolResult
+  else if S.Equals(TStringView.FromStr('image')) then K := pkImage
   else
   begin
     K := pkText;
     Result := False;
   end;
+end;
+
+function TryStrToPartKind(const S: string; out K: TPartKind): Boolean;
+begin
+  Result := TryPartKindOfView(TStringView.FromStr(S), K);
 end;
 
 function RoleToStr(R: TMessageRole): string;
@@ -759,18 +798,23 @@ begin
   end;
 end;
 
-function TryStrToRole(const S: string; out R: TMessageRole): Boolean;
+function TryRoleOfView(const S: TStringView; out R: TMessageRole): Boolean;
 begin
   Result := True;
-  if S = 'user' then R := mrUser
-  else if S = 'assistant' then R := mrAssistant
-  else if S = 'system' then R := mrSystem
-  else if S = 'tool' then R := mrTool
+  if S.Equals(TStringView.FromStr('user')) then R := mrUser
+  else if S.Equals(TStringView.FromStr('assistant')) then R := mrAssistant
+  else if S.Equals(TStringView.FromStr('system')) then R := mrSystem
+  else if S.Equals(TStringView.FromStr('tool')) then R := mrTool
   else
   begin
     R := mrUser;
     Result := False;
   end;
+end;
+
+function TryStrToRole(const S: string; out R: TMessageRole): Boolean;
+begin
+  Result := TryRoleOfView(TStringView.FromStr(S), R);
 end;
 
 { R715 未知 role 文案单源实现（与 kUnknownRolePrefix 同词；改词即两腿同红）。 }
@@ -789,17 +833,22 @@ begin
   end;
 end;
 
-function TryStrToPhase(const S: string; out P: TMessagePhase): Boolean;
+function TryPhaseOfView(const S: TStringView; out P: TMessagePhase): Boolean;
 begin
   Result := True;
-  if (S = '') or (S = 'none') then P := mpNone
-  else if S = 'commentary' then P := mpCommentary
-  else if S = 'final_answer' then P := mpFinalAnswer
+  if S.IsEmpty or S.Equals(TStringView.FromStr('none')) then P := mpNone
+  else if S.Equals(TStringView.FromStr('commentary')) then P := mpCommentary
+  else if S.Equals(TStringView.FromStr('final_answer')) then P := mpFinalAnswer
   else
   begin
     P := mpNone;
     Result := False;
   end;
+end;
+
+function TryStrToPhase(const S: string; out P: TMessagePhase): Boolean;
+begin
+  Result := TryPhaseOfView(TStringView.FromStr(S), P);
 end;
 
 function StreamDeltaKindToStr(K: TStreamDeltaKind): string;
@@ -872,17 +921,23 @@ begin
   end;
 end;
 
-function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean;
+function TryToolStatusOfView(const S: TStringView;
+  out St: TToolStatus): Boolean;
 begin
   Result := True;
-  if S = 'pending' then St := tsPending
-  else if S = 'executing' then St := tsExecuting
-  else if S = 'completed' then St := tsCompleted
+  if S.Equals(TStringView.FromStr('pending')) then St := tsPending
+  else if S.Equals(TStringView.FromStr('executing')) then St := tsExecuting
+  else if S.Equals(TStringView.FromStr('completed')) then St := tsCompleted
   else
   begin
     St := tsPending;
     Result := False;
   end;
+end;
+
+function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean;
+begin
+  Result := TryToolStatusOfView(TStringView.FromStr(S), St);
 end;
 
 function PermissionClassToStr(C: TPermissionClass): string;
@@ -923,18 +978,24 @@ begin
   end;
 end;
 
-function TryStrToToolResultBodyKind(const S: string;
+function TryToolResultBodyKindOfView(const S: TStringView;
   out K: TToolResultBodyKind): Boolean;
 begin
   Result := True;
-  if S = 'json' then K := trbJson
-  else if S = 'text' then K := trbText
-  else if S = 'error' then K := trbError
+  if S.Equals(TStringView.FromStr('json')) then K := trbJson
+  else if S.Equals(TStringView.FromStr('text')) then K := trbText
+  else if S.Equals(TStringView.FromStr('error')) then K := trbError
   else
   begin
     K := trbJson;
     Result := False;
   end;
+end;
+
+function TryStrToToolResultBodyKind(const S: string;
+  out K: TToolResultBodyKind): Boolean;
+begin
+  Result := TryToolResultBodyKindOfView(TStringView.FromStr(S), K);
 end;
 
 function SideEffectToStr(S: TSideEffect): string;

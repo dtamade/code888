@@ -1,0 +1,37 @@
+T-11 装载热路 callgrind Ir 证据（2026-10-20）
+命令: valgrind --tool=callgrind --collect-jumps=no --cache-sim=no \
+        --callgrind-out-file=cg-t11-20261020d.out build/bin/t11_load_profile \
+        benchmarks/session/fixtures/session-63k.jsonl <home> 1
+夹具: 63000 事件 / 10911030 B；PROBE done
+总 Ir: 958,110,254（上一轮 1,028,605,841；初版视图游标 1,204,402,089）
+
+== callgrind_annotate --auto=no --threshold=99 (top 24) ==
+--------------------------------------------------------------------------------
+958,110,254 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+Ir                    file:function
+--------------------------------------------------------------------------------
+117,513,260 (12.27%)  /src/code888.protocol.codec.pas:CODE888.PROTOCOL.CODEC$_$TJSONCURSOR_$__$$_TAKERAW$TJSONTOKENKIND$TSTRINGVIEW$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+103,157,120 (10.77%)  /../nextPas/.worktrees/code888-core-t11-integ-20261019/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANPLAINRUN$PANSICHAR$QWORD$$QWORD [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 64,628,826 ( 6.75%)  /../nextPas/.worktrees/code888-core-t11-integ-20261019/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANSTRINGBODY$PANSICHAR$QWORD$QWORD$ANSISTRING$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 47,952,544 ( 5.00%)  /../nextPas/.worktrees/code888-core-t11-integ-20261019/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_JSONSCANSTRINGTOKEN$PANSICHAR$QWORD$TSTRINGVIEW$QWORD$ANSISTRING$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 37,086,900 ( 3.87%)  /src/code888.protocol.codec.pas:CODE888.PROTOCOL.CODEC$_$TJSONCURSOR_$__$$_TAKEKEY$TSTRINGVIEW$BOOLEAN$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 36,145,718 ( 3.77%)  /src/code888.protocol.codec.pas:CODE888.PROTOCOL.CODEC_$$_VIEWEQLIT$TSTRINGVIEW$PANSICHAR$QWORD$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 35,983,492 ( 3.76%)  /src/code888.protocol.codec.pas:CODE888.PROTOCOL.CODEC$_$TJSONCURSOR_$__$$_AFTERVALUE$ANSICHAR$ANSICHAR$ANSICHAR$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 35,461,728 ( 3.70%)  ./nptl/./nptl/pthread_getspecific.c:pthread_getspecific@@GLIBC_2.34 [/usr/lib/x86_64-linux-gnu/libc.so.6]
+ 35,461,728 ( 3.70%)  ???:CTHREADS_$$_CRELOCATETHREADVAR$LONGWORD$$POINTER [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 34,716,828 ( 3.62%)  /../nextPas/.worktrees/code888-core-t11-integ-20261019/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANSTRINGAT$PANSICHAR$QWORD$QWORD$ANSISTRING$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 33,840,179 ( 3.53%)  ???:fpc_ansistr_decr_ref [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 26,845,000 ( 2.80%)  /src/code888.protocol.codec.pas:CODE888.PROTOCOL.CODEC_$$_SCANEVENTENVELOPE$TSTRINGVIEW$TEVENTENVELOPEVIEW$ANSISTRING$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 23,499,420 ( 2.45%)  ???:fpc_pushexceptaddr [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 22,296,400 ( 2.33%)  /../nextPas/.worktrees/code888-core-t11-integ-20261019/core/src/nextpas.core.base.pas:NEXTPAS.CORE.BASE_$$_REQUIRENONEMPTYPOINTER$POINTER$QWORD$ANSISTRING [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 21,642,025 ( 2.26%)  /../nextPas/.worktrees/code888-core-t11-integ-20261019/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANOBJECTTAIL$PANSICHAR$QWORD$QWORD$LONGWORD$ANSISTRING$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 16,645,394 ( 1.74%)  ???:fpc_popaddrstack [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 14,515,852 ( 1.52%)  /../nextPas/.worktrees/code888-core-t11-integ-20261019/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANOBJECTTAIL$PANSICHAR$QWORD$QWORD$LONGWORD$ANSISTRING$$BOOLEAN'2 [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 11,756,918 ( 1.23%)  /src/code888.protocol.codec.pas:CODE888.PROTOCOL.CODEC_$$_EVENTKINDIDOFENVELOPE$TSTRINGVIEW$TJSONTOKENKIND$$TEVENTKINDID [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 11,749,728 ( 1.23%)  ???:fpc_setjmp [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 11,565,056 ( 1.21%)  /../nextPas/.worktrees/code888-core-t11-integ-20261019/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANVALUE$PANSICHAR$QWORD$QWORD$LONGWORD$ANSISTRING$$BOOLEAN'2 [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+ 11,001,160 ( 1.15%)  ???:fpc_finalize'2 [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+  9,750,000 ( 1.02%)  /src/code888.protocol.codec.pas:CODE888.PROTOCOL.CODEC_$$_EVFIELDOF$TSTRINGVIEW$$TEVFIELD [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+  7,610,484 ( 0.79%)  /../nextPas/.worktrees/code888-core-t11-integ-20261019/core/src/nextpas.core.simd.avx2.facade.inc:NEXTPAS.CORE.SIMD.AVX2_$$_MEMEQUAL_AVX2$POINTER$POINTER$QWORD$$LONGBOOL [/home/dtamade/projects/code888/build/bin/t11_load_profile]

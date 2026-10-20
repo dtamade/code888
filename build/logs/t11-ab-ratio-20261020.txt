@@ -1,0 +1,34 @@
+T-11 反回归门 A/B 证据（2026-10-20）
+夹具: benchmarks/session/fixtures/session-63k.jsonl (63000 事件 / 10911030 B)
+口径: 同一份 probes/t11_baseline_load.lpr 分别编译到基线提交 8a54b236 与当前工作树；
+      两臂共用 core 集成检出（含 lane A/C 优化 ⇒ 基线臂偏快，比值对 T-11 保守）；
+      同一夹具 / 同机 / 同一时段交替，taskset -c 27,15，n=9，CPU=/proc/self/stat utime+stime。
+命令: for i in 1..9: taskset -c 27,15 build/bin/t11_base_base <fix> <home> base 1;
+                            taskset -c 27,15 build/bin/t11_base_cur  <fix> <home> cur 1
+loadavg_before=2.34 1.71 1.39  loadavg_after=2.41 1.76 1.41
+
+RESULT base tag=base rep=1 load_ms=1363.319 cpu_ms=1360.000
+RESULT base tag=cur rep=1 load_ms=145.945 cpu_ms=140.000
+RESULT base tag=base rep=1 load_ms=1441.078 cpu_ms=1450.000
+RESULT base tag=cur rep=1 load_ms=149.664 cpu_ms=140.000
+RESULT base tag=base rep=1 load_ms=1417.985 cpu_ms=1420.000
+RESULT base tag=cur rep=1 load_ms=146.662 cpu_ms=140.000
+RESULT base tag=base rep=1 load_ms=1401.255 cpu_ms=1400.000
+RESULT base tag=cur rep=1 load_ms=148.866 cpu_ms=140.000
+RESULT base tag=base rep=1 load_ms=1368.690 cpu_ms=1380.000
+RESULT base tag=cur rep=1 load_ms=149.248 cpu_ms=150.000
+RESULT base tag=base rep=1 load_ms=1383.631 cpu_ms=1370.000
+RESULT base tag=cur rep=1 load_ms=150.537 cpu_ms=140.000
+RESULT base tag=base rep=1 load_ms=1371.599 cpu_ms=1370.000
+RESULT base tag=cur rep=1 load_ms=148.000 cpu_ms=150.000
+RESULT base tag=base rep=1 load_ms=1378.842 cpu_ms=1380.000
+RESULT base tag=cur rep=1 load_ms=148.283 cpu_ms=150.000
+RESULT base tag=base rep=1 load_ms=1403.307 cpu_ms=1400.000
+RESULT base tag=cur rep=1 load_ms=151.814 cpu_ms=150.000
+
+base: n=9 wall_median=1383.631 ms cpu_median=1380.000 ms
+cur: n=9 wall_median=148.866 ms cpu_median=140.000 ms
+wall_ratio=9.29x  cpu_ratio=9.86x
+gate S1 (wall <=250ms): PASS (148.9 ms)
+gate anti-regression (cpu <=195ms): PASS (140.0 ms)
+gate >=6x vs documented 1593ms wall: PASS (9.29x, baseline measured now)
