@@ -24,6 +24,7 @@ unit nextpas.core.base;	-	基础类型/断言/契约
 unit nextpas.core.io;	-	IO facade（IStream / BytesStream）
 unit nextpas.core.io.intf;	-	IO 接口面
 unit nextpas.core.fs;	-	文件系统 facade
+ReadFileTextVerbatim	d22c464f15	逐字节原文读（T-11 装载热路；UTF-8 不校验/不转写）
 unit nextpas.core.fs.path;	-	路径运算
 unit nextpas.core.fs.dir;	-	目录遍历/创建
 unit nextpas.core.json;	-	JSON facade

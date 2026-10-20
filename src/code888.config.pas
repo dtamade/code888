@@ -27,6 +27,24 @@ type
   { core 底座配置对象（避免与 TConfig 同名遮蔽） }
   CoreTConfig = nextpas.core.config.TConfig;
 
+  { T-25：新键键名常量（消费点只引用常量，禁字面量散落）。 }
+const
+  kConfigKeyProviderModel = 'provider.model';
+  kConfigKeyProviderEffort = 'provider.effort';
+  kConfigKeyContextProjectInstructions = 'context.project_instructions';
+  kConfigKeyContextMaxBytes = 'context.max_bytes';
+  kConfigKeyMcpServers = 'mcp.servers';
+  kConfigKeyWorkflowEnabled = 'workflow.enabled';
+  kConfigKeyWorkflowMaxSteps = 'workflow.max_steps';
+  kConfigKeySessionCheckpointPerPrompt = 'session.checkpoint_per_prompt';
+  kConfigKeyTuiTheme = 'tui.theme';
+  kConfigKeyTuiAnimations = 'tui.animations';
+  kConfigKeyTuiMouse = 'tui.mouse';
+  kConfigKeyTuiScrollStep = 'tui.scroll.step';
+  kConfigKeyTuiFrameMinIntervalMs = 'tui.frame_min_interval_ms';
+  kConfigKeyTuiFrameMaxUnits = 'tui.frame_max_units';
+
+type
   EConfigError = class(ECore);
 
   { 热重载回调：watcher 检测文件变化并成功重载后调用 }
@@ -53,6 +71,20 @@ type
   end;
 
   TConfigSchema = array of TConfigRule;
+
+  { T-25：L2/L3 新键单源规格。键名/类型/边界/枚举/缺省/说明只在本表定义；
+    schema（cli.support）与 env allowlist（本单元）同表消费，文档键表由
+    门测与 DefaultText 对齐。新增键只能回写本表，禁在各任务里散落落键。 }
+  TConfigKeySpec = record
+    Key: string;
+    Kind: TConfigValueKind;
+    Min: Int64;
+    Max: Int64;
+    Enum: array of string;
+    DefaultText: string;   { 规范缺省文本（'' 为空串/false/0 的显式写法） }
+    Doc: string;           { 一句话语义；文档与消费点共用措辞 }
+  end;
+  TConfigKeySpecArray = array of TConfigKeySpec;
 
   TConfig = class
   private
@@ -134,6 +166,22 @@ function ConfigRedactValue(const AKey, AValue: string): string;
   精确键 + 前缀通配（agent.*/hub.*/provider.retry_*/tools.*/hooks.*/status_line*/
   keybinds.*/session.project_roots）；其余丢弃。大小写不敏感。 }
 function EnvOverlayAllowed(const AKey: string): Boolean;
+
+{ T-25：新键单源表（14 键）与派生面。
+  - ExtendedConfigKeySpecs：唯一键表（schema/env/文档门测同源）；
+  - TryExtendedConfigRule：按表产 schema 规则（cli.support 直接并入）；
+  - IsExtendedConfigKey：env allowlist 精确判定（新键全放行，不做宽前缀）；
+  - ExtendedConfigKeyDefault*：消费点取规范缺省，避免任务各自写死默认值。
+  纯内存、无 IO；表构建 O(14)。 }
+function ExtendedConfigKeySpecs: TConfigKeySpecArray;
+function TryExtendedConfigKeySpec(const AKey: string;
+  out ASpec: TConfigKeySpec): Boolean;
+function TryExtendedConfigRule(const AKey: string; out ARule: TConfigRule): Boolean;
+function IsExtendedConfigKey(const AKey: string): Boolean;
+function ExtendedConfigSchema: TConfigSchema;
+function ExtendedConfigKeyDefaultStr(const AKey: string): string;
+function ExtendedConfigKeyDefaultInt(const AKey: string): Int64;
+function ExtendedConfigKeyDefaultBool(const AKey: string): Boolean;
 
 { L6 codeServer888：hub/执行上限纯判定（CONTRACT §19）。无 IO，无 core 依赖；
   越界一律返 False/空由调用方启动拒，不静默钳制吞错。
@@ -269,7 +317,9 @@ end;
   子集硬编码最小集。精确键：permission.profile/model.small_provider/clipboard/
   render_mermaid。前缀：agent./hub./session./provider.retry_/tools./hooks./
   status_line*/keybinds.；session.* 全前缀允许（M9 S5 env 契约例
-  CODE888_SESSION__MAX_BUDGET，门测 test_config env-nested 锁定）。 }
+  CODE888_SESSION__MAX_BUDGET，门测 test_config env-nested 锁定）。
+  T-25：新增键按 ExtendedConfigKeySpecs 精确放行（不做宽前缀，避免
+  provider./tui. 等命名空间把未知键带进生效层）。 }
 function EnvOverlayAllowed(const AKey: string): Boolean;
 var
   K: string;
@@ -277,6 +327,8 @@ begin
   K := LowerCase(Trim(AKey));
   if K = '' then
     Exit(False);
+  if IsExtendedConfigKey(K) then
+    Exit(True);
   if (K = 'permission.profile') or (K = 'model.small_provider') or
      (K = 'clipboard') or (K = 'render_mermaid') or
      (K = 'session.project_roots') then
@@ -917,6 +969,195 @@ begin
   Result.MutualEx := '';
 end;
 
+{ T-25：L2/L3 新键唯一表。追加式维护；顺序即门测顺序。
+  设计口径（缺省=现状行为）：
+  - provider.model/effort 空 = 沿既有环境/装配缺省；
+  - workflow.max_steps 0 = 不额外限步（引擎阶段上限保持 64）；
+  - tui.frame_* 0 = 不限（现状），min_interval 16ms 与既有 60fps 帧节律一致；
+  - 其余缺省取各消费任务卡冻结值（T-21/T-24/T-31/T-32/T-34/T-43）。 }
+function ExtendedConfigKeySpecs: TConfigKeySpecArray;
+
+  procedure AddStr(const AKey, ADefault, ADoc: string);
+  var
+    N: Integer;
+  begin
+    N := System.Length(Result);
+    System.SetLength(Result, N + 1);
+    Result[N].Key := AKey;
+    Result[N].Kind := cvStr;
+    Result[N].Min := 0;
+    Result[N].Max := 0;
+    Result[N].DefaultText := ADefault;
+    Result[N].Doc := ADoc;
+  end;
+
+  procedure AddInt(const AKey: string; AMin, AMax: Int64;
+    const ADefault, ADoc: string);
+  var
+    N: Integer;
+  begin
+    N := System.Length(Result);
+    System.SetLength(Result, N + 1);
+    Result[N].Key := AKey;
+    Result[N].Kind := cvInt;
+    Result[N].Min := AMin;
+    Result[N].Max := AMax;
+    Result[N].DefaultText := ADefault;
+    Result[N].Doc := ADoc;
+  end;
+
+  procedure AddBool(const AKey, ADefault, ADoc: string);
+  var
+    N: Integer;
+  begin
+    N := System.Length(Result);
+    System.SetLength(Result, N + 1);
+    Result[N].Key := AKey;
+    Result[N].Kind := cvBool;
+    Result[N].Min := 0;
+    Result[N].Max := 0;
+    Result[N].DefaultText := ADefault;
+    Result[N].Doc := ADoc;
+  end;
+
+  procedure SetEnum(const AKey: string; const AValues: array of string);
+  var
+    I, J, N: Integer;
+  begin
+    N := -1;
+    for I := 0 to System.Length(Result) - 1 do
+      if Result[I].Key = AKey then
+      begin
+        N := I;
+        Break;
+      end;
+    if N < 0 then
+      Exit;
+    System.SetLength(Result[N].Enum, System.Length(AValues));
+    for J := 0 to High(AValues) do
+      Result[N].Enum[J] := AValues[J];
+  end;
+
+begin
+  Result := nil;
+  AddStr(kConfigKeyProviderModel, '',
+    '会话默认模型名；空 = 沿环境/装配缺省。');
+  AddStr(kConfigKeyProviderEffort, '',
+    '推理强度（low/medium/high）；空 = 不上送。');
+  SetEnum(kConfigKeyProviderEffort, ['', 'low', 'medium', 'high']);
+  AddBool(kConfigKeyContextProjectInstructions, 'true',
+    '注入项目指令（root→cwd 的 AGENTS.md / CODE888.override.md）。');
+  AddInt(kConfigKeyContextMaxBytes, 0, 1048576, '65536',
+    '项目指令装配字节上限；0 = 不限。');
+  AddStr(kConfigKeyMcpServers, '',
+    'MCP server JSON 数组（name/transport/command/args/env/allowlist）；空 = 未配置。');
+  AddBool(kConfigKeyWorkflowEnabled, 'false',
+    '启用 workflow 引擎；关 = 零行为差异。');
+  AddInt(kConfigKeyWorkflowMaxSteps, 0, 100000, '0',
+    '单次 workflow 额外步数上限；0 = 沿引擎缺省（阶段上限 64）。');
+  AddBool(kConfigKeySessionCheckpointPerPrompt, 'false',
+    '每轮提示后建 checkpoint（rewind 前置）；关 = 现状。');
+  AddStr(kConfigKeyTuiTheme, 'grok-night',
+    'TUI 主题标识。');
+  SetEnum(kConfigKeyTuiTheme,
+    ['grok-night', 'obsidian', 'atelier', 'catppuccin-mocha', 'tokyo-night']);
+  AddBool(kConfigKeyTuiAnimations, 'true',
+    'TUI 动画总开关；缺省与既有 /animations 初始态一致。');
+  AddBool(kConfigKeyTuiMouse, 'true',
+    'TUI 鼠标事件接管开关；缺省与现状一致。');
+  AddInt(kConfigKeyTuiScrollStep, 1, 100, '3',
+    '滚轮单步行数；缺省与既有 CODE888_TUI_SCROLL_WHEEL_LINES 一致。');
+  AddInt(kConfigKeyTuiFrameMinIntervalMs, 0, 1000, '16',
+    '最小帧间隔毫秒；0 = 不限。');
+  AddInt(kConfigKeyTuiFrameMaxUnits, 0, 1000000, '0',
+    '每帧最大提交单元数；0 = 不限（现状）。');
+end;
+
+function TryExtendedConfigKeySpec(const AKey: string;
+  out ASpec: TConfigKeySpec): Boolean;
+var
+  K: string;
+  I: Integer;
+  Specs: TConfigKeySpecArray;
+begin
+  Result := False;
+  ASpec.Key := '';
+  ASpec.Kind := cvStr;
+  ASpec.Min := 0;
+  ASpec.Max := 0;
+  ASpec.DefaultText := '';
+  ASpec.Doc := '';
+  K := LowerCase(Trim(AKey));
+  if K = '' then
+    Exit;
+  Specs := ExtendedConfigKeySpecs;
+  for I := 0 to High(Specs) do
+    if Specs[I].Key = K then
+    begin
+      ASpec := Specs[I];
+      Exit(True);
+    end;
+end;
+
+function TryExtendedConfigRule(const AKey: string; out ARule: TConfigRule): Boolean;
+var
+  Spec: TConfigKeySpec;
+begin
+  Result := TryExtendedConfigKeySpec(AKey, Spec);
+  if not Result then
+  begin
+    ARule := SchemaRule('', cvStr);
+    Exit;
+  end;
+  ARule := SchemaRule(Spec.Key, Spec.Kind);
+  ARule.Min := Spec.Min;
+  ARule.Max := Spec.Max;
+  ARule.Enum := Spec.Enum;
+end;
+
+function IsExtendedConfigKey(const AKey: string): Boolean;
+var
+  Spec: TConfigKeySpec;
+begin
+  Result := TryExtendedConfigKeySpec(AKey, Spec);
+end;
+
+function ExtendedConfigSchema: TConfigSchema;
+var
+  Specs: TConfigKeySpecArray;
+  I: Integer;
+begin
+  Specs := ExtendedConfigKeySpecs;
+  System.SetLength(Result, System.Length(Specs));
+  for I := 0 to System.Length(Specs) - 1 do
+  begin
+    Result[I] := SchemaRule(Specs[I].Key, Specs[I].Kind);
+    Result[I].Min := Specs[I].Min;
+    Result[I].Max := Specs[I].Max;
+    Result[I].Enum := Specs[I].Enum;
+  end;
+end;
+
+function ExtendedConfigKeyDefaultStr(const AKey: string): string;
+var
+  Spec: TConfigKeySpec;
+begin
+  if TryExtendedConfigKeySpec(AKey, Spec) then
+    Result := Spec.DefaultText
+  else
+    Result := '';
+end;
+
+function ExtendedConfigKeyDefaultInt(const AKey: string): Int64;
+begin
+  Result := StrToInt64Def(ExtendedConfigKeyDefaultStr(AKey), 0);
+end;
+
+function ExtendedConfigKeyDefaultBool(const AKey: string): Boolean;
+begin
+  Result := StrToBoolDef(ExtendedConfigKeyDefaultStr(AKey), False);
+end;
+
 function TConfig.Validate(const ASchema: TConfigSchema; AStrict: Boolean): TStringArray;
 var
   I, J, N: Integer;
@@ -1076,7 +1317,11 @@ begin
               begin
                 if J > 0 then
                   Line := Line + ',';
-                Line := Line + ASchema[I].Enum[J];
+                { 空成员表示「未配置」，在错误文案里写成 "" 以免出现连续逗号。 }
+                if ASchema[I].Enum[J] = '' then
+                  Line := Line + '""'
+                else
+                  Line := Line + ASchema[I].Enum[J];
               end;
               Line := Line + ')' + ActualSuffix(ASchema[I].Key);
               SetLength(Result, N + 1);

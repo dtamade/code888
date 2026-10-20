@@ -2996,7 +2996,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(48, Length(S), 'schema 48 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1)');
+  CheckEqual(62, Length(S), 'schema 62 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 14)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3011,12 +3011,13 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(41, AllowedCount, 'forty-one allowed keys (32 + L6 hub5/exec2 + E quota1 + F-B oom1)');
+  CheckEqual(55, AllowedCount, 'fifty-five allowed keys (41 + T-25 14)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
   E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。
-  M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。 }
+  M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。
+  T-25：扩展键 14 个由 ExtendedConfigSchema 追加（计数 62）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -3032,7 +3033,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(48, Length(S), 'nine keys in schema (F-B oom1)');
+  CheckEqual(62, Length(S), 'nine keys in schema (F-B oom1 + T-25 14)');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
   CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
   CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');

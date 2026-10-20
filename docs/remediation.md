@@ -10188,6 +10188,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：表驱动解析 ≤0.1 ms/键；不影响 CLI 冷启（现值 7.66–16.06 ms，门限 ≤40 ms）。
 - **兼容性/迁移影响**：全部新键缺省 = 现状行为；env 仍可用（最低优先级）；旧配置无未知键风险（未知键仅在显式 schema 校验面报错）。
 - **完成标准**：键表四处一致 + 每键缺省断言绿 + user-guide 键表同步 + 后续任务零 `config.pas` 改动（`git log -S` 证据）。
+- **落地结果（2026-10-20）**：`code888.config.pas` 新增 `TConfigKeySpec` + `ExtendedConfigKeySpecs`（14 键：键名/类型/缺省/界/枚举/说明）与 `TryExtendedConfigKeySpec`/`TryExtendedConfigRule`/`ExtendedConfigSchema`/`ExtendedConfigKeyDefault*`；`BuildCliConfigSchema` 由 48 → **62 键**（扩展键只追加不重排）；`EnvOverlayAllowed` 按 `IsExtendedConfigKey` 精确放行；`docs/user-guide.md` §9 与 `docs/config/CONTRACT.md` §20 同表。门测 `test-config` **69/0/0**（四处键集 + 缺省 + 合法/非法/未知键 + 文档表）、`test-phase1` **220/0/0**（schema 62 / allow 55）；真二进制 `--config`：合法 rc=0、六项非法值逐键报错 rc=3、未知键默认容忍 rc=0。性能 `config.Keys.extended` **829.52 µs/op**（280 次键解析 + schema ≈ **2.96 µs/键**，Plan 线 100 µs/键）；证据 `build/logs/t25-bench.log`。缺口：命令级「开/关两态」归各消费任务（见 Deviations D3）。
 
 ### W3 可达性与诚实性（能力要么接线，要么撤下）
 
@@ -10900,6 +10901,12 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
   3. **T-17 的「按实测中位数 ×2.0–3.0 标定」在控制台路径取不到中位数**：控制台只打均值（`runner.pas:1289-1294`），中位/P95/P99 需消费 `IBenchResults` 的 CSV/report 路（`bench.pas:1768/2666-2689`），否则「中位数标定」会静默退化成均值标定（卡片已补约束句）。
 - **同时记录负载敏感性**：同一二进制在低负载（3.79/2.00）下三行分别为 1.332 s、674.60 µs、35.62 µs/op，低于 12:28 那次高负载（11.48）的 1.357 s、700.12 µs、39.54 µs/op（≈+2%～+11%，同向）⇒ 正文取「偏保守（偏高）」的一组，方向一致；但**跨机/跨负载绝对值不可断言**（夹具注释同口径：只挡 O(n²)/分配爆炸）。
 - **本节审查状态（如实登记）**：本节在四轮审查（§G10.0–G10.6）**之后**追加，**未被那四轮独立审查覆盖**；本轮自查范围为 ①数值闭合（上表算式可用同命令复算）②锚点唯一性（`grep -c` 断言）③不新增 G 编号（避免 G-01…G-36 计数与 §G8 映射连锁改写）。`[未验证]`：全 3 行那次运行的 shell 环境是否显式设置过 `NEXTPAS_BENCH_MIN_SAMPLES`/`NEXTPAS_BENCH_MAX_ITERS`（由 wall 反推为缺省 10/100，非直接观测）；该次的 per-row wall 拆分未插桩（只有隔离跑证据）。
+
+## Deviations（执行偏离单节，唯一偏离记录处）
+
+- D1（T-11 core 检出被外部整理重置，事实依据优先）：`nextPas/.worktrees/code888-core-main` 被 housekeeping 重置到 `9a1b1a9e25`（落后 origin/main 118），T-11 反哺 lane 3 提交（`4f87e57e88`/`48f1d3c86b`/`d22c464f15`，原标签 `archive/worktrees-20261020/code888-core-main`）不在检出内，导致本仓 `code888.session.core.pas` 的 `ReadFileTextVerbatim` 编译期缺符号。处置：把该专属检出恢复到 `d22c464f15`（本仓 Makefile 缺省 core 源），并在 `scripts/core-required-symbols.txt` 补登 `ReadFileTextVerbatim`（规则 8 能力硬门此前漏登；`make check-core` 现检查 122 项、missing 0）。lane 尚未并入 `origin/main`，作为跨仓消费时序债保留，待全量门禁绿后按规则 7 走 core main 合并裁决，不在本轮擅推共享仓。
+- D2（T-25 布尔非法值口径）：core `TryParseConfigBoolText` 接受 `yes/no/on/off/1/0`（`config.helpers.inc:431-507`），原测试用 `"yes"` 期望类型错不成立；改用 `"sometimes"` 验证类型门，`yes/no` 属 core 合法布尔，不另立本仓规则。
+- D3（T-25「缺省=现状行为」两态比对延后到消费任务）：14 键当前无消费点，命令开/关两态无差异可测；T-25 以「规范缺省值逐键断言 + 空配置零错误 + 合法/非法值路径 + 四处键表一致」为门（`make test-config` 69/0/0），命令级两态比对归 T-21/T-23/T-24/T-31/T-32/T-34/T-43 各自接线验收。
 
 ## 附录 G-A 三仓对照锚点（本轮只读取证）
 

@@ -154,3 +154,34 @@ make package                       # 重打一次，sha256 逐字节一致（mti
 
 发布前跑 `make release-check`：其中第 7 节要求 core 检出干净且有 git 元数据（脏树/解包树在此红属预期——
 只有干净检出才能从 `origin/main` 复现记录里的 rev；日常开发不受此约束，见 bridge §2.4）。
+
+## 9. 配置键
+
+新增配置面按单源维护：`src/code888.config.pas` 的 `ExtendedConfigKeySpecs` 同时给出键名、类型、
+默认值、范围/枚举与说明；`code888.cli.support.BuildCliConfigSchema` 据此生成校验 schema，
+env overlay 白名单按同一张表放行。来源优先级：env（`CODE888_` 前缀，键内 `.` 写 `__`）
+> 项目/用户配置文件 > 规范默认值。未知键在默认校验中容忍；strict 校验（`Validate(schema, True)`）
+报错并以退出码 3 终止。
+
+<!-- code888:config-keys:begin -->
+| 键 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `provider.model` | str | `""` | 默认模型；空 = 由 provider 缺省决定 |
+| `provider.effort` | str | `""` | 推理强度；`low`/`medium`/`high`，空 = 缺省 |
+| `context.project_instructions` | bool | `true` | 是否装配项目指令文件（AGENTS.md 等） |
+| `context.max_bytes` | int | `65536` | 项目指令装配上限（字节，0..1048576） |
+| `mcp.servers` | str | `""` | MCP 服务器 JSON 数组文本；空 = 未配置 |
+| `workflow.enabled` | bool | `false` | 工作流引擎开关 |
+| `workflow.max_steps` | int | `0` | 单次工作流步数上限（0..100000；0 = 引擎缺省） |
+| `session.checkpoint_per_prompt` | bool | `false` | 每轮提示后自动 checkpoint |
+| `tui.theme` | str | `grok-night` | TUI 主题；`grok-night`/`obsidian`/`atelier`/`catppuccin-mocha`/`tokyo-night` |
+| `tui.animations` | bool | `true` | TUI 动画开关 |
+| `tui.mouse` | bool | `true` | TUI 鼠标支持开关 |
+| `tui.scroll.step` | int | `3` | 滚轮单步行数（1..100） |
+| `tui.frame_min_interval_ms` | int | `16` | 帧最小间隔毫秒（0..1000；0 = 不限） |
+| `tui.frame_max_units` | int | `0` | 单帧最大脏单元数（0..1000000；0 = 不限） |
+<!-- code888:config-keys:end -->
+
+上表由 `make test-config` 中的 `T-25 key table single source` / `T-25 docs key table` 两组门测
+同时校验代码键表与本表、`docs/config/CONTRACT.md` §20 的一致性；增删键必须先改
+`ExtendedConfigKeySpecs`，再同步本表与契约。

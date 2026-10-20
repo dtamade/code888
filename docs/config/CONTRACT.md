@@ -122,8 +122,8 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 ## 12. env allowlist（C16：已落地）
 
-- `EnvOverlayAllowed` 纯谓词 + `Rebuild` 注入后过滤：非 allow 键从合并视图删除，丢弃数记 `FEnvDropped`（`GetEnvDropped` 可查）。allow 集：精确键（`permission.profile/model.small_provider/clipboard/render_mermaid/session.project_roots`）+ 前缀（`agent./hub./session./provider.retry_/tools./hooks./status_line*/keybinds.`）；`session.*` 全前缀允许（M9 S5 env 契约例 `CODE888_SESSION__MAX_BUDGET`，门测锁定）。既有 allow 键行为不变。
-- 取舍书面（D3）：`provider.rate_/hedge_/fallback` 关闭——限流/熔断/ fallback 键只走文件层（经 `Validate` + 退出码 3 门），env 仅覆重试三元组；理由 fail-closed（env 注入无 `Validate` 门，限流误配直接改变出站行为）。`session.*` 全前缀保留——M9 S5 契约例 + 门测锁定，收窄即 breaking。`tools.*` 全前缀保留——数组键 env 注入仍经 `Validate` 类型门（坏值退出码 3）。schema 新增键必须同步评审本节 allowlist（双表一致由 `TestEnvAllowlistPolicy` 钉住）。
+- `EnvOverlayAllowed` 纯谓词 + `Rebuild` 注入后过滤：非 allow 键从合并视图删除，丢弃数记 `FEnvDropped`（`GetEnvDropped` 可查）。allow 集：精确键（`permission.profile/model.small_provider/clipboard/render_mermaid/session.project_roots`）+ 前缀（`agent./hub./session./provider.retry_/tools./hooks./status_line*/keybinds.`）+ T-25 扩展键 14 个（`ExtendedConfigKeySpecs` 单源精确放行，见 §20）；`session.*` 全前缀允许（M9 S5 env 契约例 `CODE888_SESSION__MAX_BUDGET`，门测锁定）。既有 allow 键行为不变。
+- 取舍书面（D3）：`provider.rate_/hedge_/fallback` 关闭——限流/熔断/ fallback 键只走文件层（经 `Validate` + 退出码 3 门），env 仅覆重试三元组；理由 fail-closed（env 注入无 `Validate` 门，限流误配直接改变出站行为）。`session.*` 全前缀保留——M9 S5 契约例 + 门测锁定，收窄即 breaking。`tools.*` 全前缀保留——数组键 env 注入仍经 `Validate` 类型门（坏值退出码 3）。schema 新增键必须同步评审本节 allowlist（双表一致由 `TestEnvAllowlistPolicy` + `T-25 key table single source` 钉住）。
 - 丢弃审计：`GetEnvDropped` 计数保持；`GetLastErr` 不记丢弃（丢弃非错误，属 fail-closed 过滤）。
 
 ## 13. version 装配与剥离（C17）
@@ -175,7 +175,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 ## 19. hub 与执行上限键（L6 codeServer888）
 
-键表（schema 见 `code888.cli.support.BuildCliConfigSchema`，L6 cli 刀同步加键；双表一致由 `TestEnvAllowlistSchemaConsistency` 钉住）：
+键表（schema 见 `code888.cli.support.BuildCliConfigSchema`，L6 cli 刀同步加键；双表一致由 `TestEnvAllowlistPolicy` + `T-25 key table single source` 钉住）：
 
 | 键 | 类型 | 缺省 | 钳制/枚举 | env |
 |---|---|---|---|---|
@@ -194,6 +194,41 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - 纯判定（`src/code888.config.pas`，check-duplication 规则 11 白名单）：`HubTransportNormalize`（小写去空，非四值返空）、`HubTransportEffective`（U-T3 单源：Normalize 钳制 + auto→wss 落定，未知串即空；relay.link 与 doctor 薄转调）、`ClampHubHeartbeatS`（≤0→15，>120→120）、`HubBackoffParse`（`"min,max"` 解析，坏形 False，上限钳 300）、`ExecMemMbResolve`/`ExecCpuSResolve`（0→缺省返 True；界内返 True；余者返 False 由调用方启动拒）、`ExecCpuQuotaPctResolve`（0=关返 True；1..400 界内返 True；余者返 False 由调用方启动拒）、`ExecOomScoreAdjResolve`（0=继承返 True；-1000..1000 界内返 True；余者返 False 由调用方启动拒，见 F-B）、`EffectiveSandboxName`（未配 + 可用→`workspace`，未配 + 缺席→`none`，`bwrap`→`workspace`，余者小写原值）、`SandboxWritableCountOk`（0..64）。E-series 分工钉死：schema 只保形状（含 0 哨兵合法），数值门以 `*Resolve` 单源 + ToolExec pre-spawn + daemon 门双执行，`tools.validate` 不做数值门。传输折叠分工冻结（M14-L5-③ + U-T3 单源收敛）：config `HubTransportNormalize` = schema 钳制 + `HubTransportEffective` = 生效落定单源，link `RelayTransportEffective` = 同层薄转调，doctor = 展示调单源；三处语义单源（link 头注双向引用保持）。
 - 执行上限内核强制（L6 codeServer888 §5b，2026-10-04 落地）：上表两键界内值经 `TRuntimeEnv.BuildExecCtx` 全链路到达窄片（旧链路曾静默缺省，B1 收口），`ToolExec` 内 pre-spawn 拒界外；界内内存帽落 `ICommand.MemoryLimitBytes` 由 core.process 内核强制（Linux RLIMIT_AS / Windows Job Objects，core 跟随最新 main，记录见 `NEXTPAS_CORE.rev`），CPU 帽冻结为 turn 级超时上限 `min()`；独立配额经 T-E9 全链消费（窄片尾部 + BuildExecCtx 盖入 + pre-spawn 拒 + ExecRun→core，Q1 内核 pin 见 bridge EQ3）。doctor 第 6 行显隐生效值 + 内核态后缀（`kernel=rlimit` vs `kernel=policy-only`）。
 - `GetOrigin` 对七键同形可用（env/层路径/default），门测锁定 env 源。
+
+---
+
+## 20. T-25 配置键单源（新增面）
+
+扩展键表单源在 `src/code888.config.pas`：`TConfigKeySpec` + `ExtendedConfigKeySpecs` 给出键名、类型、
+默认值、范围/枚举与说明；`TryExtendedConfigKeySpec` / `TryExtendedConfigRule` / `ExtendedConfigSchema`
+供 schema 与消费点复用；`EnvOverlayAllowed` 按 `IsExtendedConfigKey` 精确放行。`BuildCliConfigSchema`
+在既有 48 键之后追加这 14 键（共 62 键），键表顺序即本文档顺序。
+
+| 键 | 类型 | 缺省 | 钳制/枚举 | env |
+|---|---|---|---|---|
+| `provider.model` | str | `""` | 任意模型名；空 = provider 缺省 | `CODE888_PROVIDER__MODEL` |
+| `provider.effort` | str | `""` | `""\|low\|medium\|high` | `CODE888_PROVIDER__EFFORT` |
+| `context.project_instructions` | bool | `true` | — | `CODE888_CONTEXT__PROJECT_INSTRUCTIONS` |
+| `context.max_bytes` | int | `65536` | 0..1048576 | `CODE888_CONTEXT__MAX_BYTES` |
+| `mcp.servers` | str | `""` | JSON 数组文本；空 = 未配置 | `CODE888_MCP__SERVERS` |
+| `workflow.enabled` | bool | `false` | — | `CODE888_WORKFLOW__ENABLED` |
+| `workflow.max_steps` | int | `0` | 0..100000；0 = 引擎缺省 | `CODE888_WORKFLOW__MAX_STEPS` |
+| `session.checkpoint_per_prompt` | bool | `false` | — | `CODE888_SESSION__CHECKPOINT_PER_PROMPT` |
+| `tui.theme` | str | `grok-night` | `grok-night\|obsidian\|atelier\|catppuccin-mocha\|tokyo-night` | `CODE888_TUI__THEME` |
+| `tui.animations` | bool | `true` | — | `CODE888_TUI__ANIMATIONS` |
+| `tui.mouse` | bool | `true` | — | `CODE888_TUI__MOUSE` |
+| `tui.scroll.step` | int | `3` | 1..100 | `CODE888_TUI__SCROLL__STEP` |
+| `tui.frame_min_interval_ms` | int | `16` | 0..1000；0 = 不限 | `CODE888_TUI__FRAME_MIN_INTERVAL_MS` |
+| `tui.frame_max_units` | int | `0` | 0..1000000；0 = 不限 | `CODE888_TUI__FRAME_MAX_UNITS` |
+
+- 缺省即当前行为：键未配置时消费点按本表缺省取值；`Validate` 只校验已出现的键（缺省不物化条目）。
+- 未知键：默认校验容忍（保持既有前进兼容），strict 校验（`Validate(schema, True)`）报错、CLI 退出码 3。
+- env 映射：`CODE888_` 前缀 + 键内每个 `.` 写 `__`（core `LoadFromEnv` 规则）；值仍经 `Validate` 类型/范围门。
+- 消费分工：T-21（`context.*`）、T-23（`provider.model/effort`）、T-24（`mcp.servers`）、
+  T-31（`workflow.*`）、T-32（`session.checkpoint_per_prompt`）、T-34（`tui.theme/animations/mouse/scroll.step`）、
+  T-43（`tui.frame_*`）。未接线前键可读可校验，消费任务落地后生效。
+- 门测：`make test-config` 的 `T-25 key table single source` / `T-25 key defaults` / `T-25 key validation` /
+  `T-25 docs key table` 四组；文档表与 `docs/user-guide.md` §9 同源校验。
 
 ---
 

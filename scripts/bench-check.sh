@@ -49,6 +49,10 @@ git.Blame.small:12650
 session.Compact.1000-msgs:18500
 permission.Decide.exec-hot:3054
 config.Reload.3layer:8600
+# T-25：14 键表驱动解析 + 62 键 schema 构建；一次迭代 = 20 遍逐键解析 + 1 次 schema。
+# 实测 829.52 µs/op（280 次键解析 + schema）≈ 2.96 µs/键，Plan 线 ≤0.1 ms/键。
+# 表值 4200 = 实测 ×5（本文件口径）；紧门 1680 ≈ 基线 ×2，对应 ≤6 µs/键，仍严于 Plan 线。
+config.Keys.extended:4200
 server.JsonRpc.roundtrip:9550
 # B134：5 个无阈值项补齐（此前 no-threshold 即放行，结构性回归不可见）。
 # 依据：300ms 门窗 5 轮最差值 ×5（证据 b134-phase1/tui-r[1-5].log + b131 门窗样本）：

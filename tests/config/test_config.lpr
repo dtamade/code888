@@ -10,8 +10,10 @@ uses
   nextpas.core.os.env,
   nextpas.core.path,
   nextpas.core.test,
+  nextpas.core.text.utils,
   nextpas.core.time,
-  code888.config;
+  code888.config,
+  code888.cli.support;
 
 var
   T: TTestSuite;
@@ -1805,6 +1807,330 @@ begin
   end;
 end;
 
+{ === T-25：新键单源（14 键；config 表 / cli schema / env / 文档四处一致） === }
+
+function T25SpecIndex(const AKey: string): Integer;
+var
+  Specs: TConfigKeySpecArray;
+  I: Integer;
+begin
+  Specs := ExtendedConfigKeySpecs;
+  for I := 0 to High(Specs) do
+    if Specs[I].Key = AKey then
+      Exit(I);
+  Result := -1;
+end;
+
+function T25SchemaHits(const ASchema: TConfigSchema; const AKey: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(ASchema) do
+    if LowerCase(ASchema[I].Key) = LowerCase(AKey) then
+      Inc(Result);
+end;
+
+{ 从 markdown 行内取第 AIndex 个反引号代码段（0 基）。空即无。 }
+function T25CodeSpan(const ALine: string; AIndex: Integer): string;
+var
+  I, N, P, Q: Integer;
+begin
+  Result := '';
+  N := -1;
+  P := 0;
+  I := 1;
+  while I <= Length(ALine) do
+  begin
+    if ALine[I] = '`' then
+    begin
+      Q := I + 1;
+      while (Q <= Length(ALine)) and (ALine[Q] <> '`') do
+        Inc(Q);
+      if Q > Length(ALine) then
+        Exit;
+      Inc(N);
+      if N = AIndex then
+      begin
+        Result := Copy(ALine, I + 1, Q - I - 1);
+        Exit;
+      end;
+      I := Q + 1;
+    end
+    else
+      Inc(I);
+  end;
+end;
+
+{ 文档键表块：标记行之间的表格首列键集合（保序去重）。 }
+function T25DocKeys(const APath, ABeginMark, AEndMark: string): TStringArray;
+var
+  Text, Line, Key: string;
+  Lines: TStringArray;
+  I, J, N: Integer;
+  InBlock: Boolean;
+begin
+  Result := nil;
+  if not FileExists(APath) then
+    Exit;
+  Text := ReadFileText(APath);
+  Lines := SplitString(Text, #10);
+  InBlock := False;
+  N := 0;
+  for I := 0 to High(Lines) do
+  begin
+    Line := Trim(Lines[I]);
+    if Line = ABeginMark then
+    begin
+      InBlock := True;
+      Continue;
+    end;
+    if Line = AEndMark then
+      Break;
+    if not InBlock then
+      Continue;
+    if (Line = '') or (Line[1] <> '|') then
+      Continue;
+    Key := T25CodeSpan(Line, 0);
+    if Key = '' then
+      Continue;
+    J := 0;
+    while (J < N) and (Result[J] <> Key) do
+      Inc(J);
+    if J < N then
+      Continue;
+    SetLength(Result, N + 1);
+    Result[N] := Key;
+    Inc(N);
+  end;
+end;
+
+{ 文档中首个含 `AKey` 代码段的表格行。 }
+function T25DocRow(const APath, AKey: string): string;
+var
+  Text: string;
+  Lines: TStringArray;
+  I: Integer;
+begin
+  Result := '';
+  if not FileExists(APath) then
+    Exit;
+  Text := ReadFileText(APath);
+  Lines := SplitString(Text, #10);
+  for I := 0 to High(Lines) do
+    if (Pos('`' + AKey + '`', Lines[I]) > 0) and
+       (Trim(Lines[I]) <> '') and (Trim(Lines[I])[1] = '|') then
+      Exit(Lines[I]);
+end;
+
+procedure TestT25KeyTable;
+const
+  kExpected = 14;
+var
+  Specs: TConfigKeySpecArray;
+  Schema: TConfigSchema;
+  I,J, Hits: Integer;
+  Spec: TConfigKeySpec;
+  Rule: TConfigRule;
+begin
+  Specs := ExtendedConfigKeySpecs;
+  Schema := BuildCliConfigSchema;
+  CheckEqual(kExpected, Length(Specs), 'T-25 spec count');
+  CheckEqual(kExpected + 48, Length(Schema), 'full schema = 48 legacy + T-25');
+  for I := 0 to High(Specs) do
+  begin
+    CheckTrue(Specs[I].Key <> '', 'spec key non-empty');
+    CheckTrue(Specs[I].Doc <> '', 'spec doc non-empty: ' + Specs[I].Key);
+    CheckTrue(IsExtendedConfigKey(Specs[I].Key), 'extended key: ' + Specs[I].Key);
+    CheckTrue(EnvOverlayAllowed(Specs[I].Key), 'env allowed: ' + Specs[I].Key);
+    CheckTrue(TryExtendedConfigKeySpec(Specs[I].Key, Spec), 'spec lookup: ' + Specs[I].Key);
+    CheckEqual(Ord(Specs[I].Kind), Ord(Spec.Kind), 'spec kind: ' + Specs[I].Key);
+    CheckTrue(TryExtendedConfigRule(Specs[I].Key, Rule), 'rule lookup: ' + Specs[I].Key);
+    CheckEqual(Ord(Specs[I].Kind), Ord(Rule.Kind), 'rule kind: ' + Specs[I].Key);
+    CheckEqual(Specs[I].Min, Rule.Min, 'rule min: ' + Specs[I].Key);
+    CheckEqual(Specs[I].Max, Rule.Max, 'rule max: ' + Specs[I].Key);
+    CheckEqual(Length(Specs[I].Enum), Length(Rule.Enum), 'rule enum len: ' + Specs[I].Key);
+    Hits := 0;
+    for J := 0 to High(Specs) do
+      if Specs[J].Key = Specs[I].Key then
+        Inc(Hits);
+    CheckEqual(1, Hits, 'spec unique: ' + Specs[I].Key);
+    CheckEqual(1, T25SchemaHits(Schema, Specs[I].Key), 'schema unique: ' + Specs[I].Key);
+  end;
+  CheckTrue(EnvOverlayAllowed('PROVIDER.MODEL'), 'env case-insensitive: provider.model');
+  CheckTrue(EnvOverlayAllowed('TUI.FRAME_MAX_UNITS'), 'env case-insensitive: tui.frame_max_units');
+  CheckTrue(EnvOverlayAllowed('provider.retry_max'), 'legacy retry prefix kept');
+  CheckTrue(EnvOverlayAllowed('session.max_budget'), 'legacy session prefix kept');
+  CheckTrue(not EnvOverlayAllowed('provider.unknown'), 'provider namespace not blanket-allowed');
+  CheckTrue(not EnvOverlayAllowed('tui.unknown'), 'tui namespace not blanket-allowed');
+  CheckTrue(not EnvOverlayAllowed('context.unknown'), 'context namespace not blanket-allowed');
+end;
+
+procedure TestT25Defaults;
+var
+  P: string;
+  C: TConfig;
+begin
+  CheckEqual('', ExtendedConfigKeyDefaultStr(kConfigKeyProviderModel), 'default provider.model');
+  CheckEqual('', ExtendedConfigKeyDefaultStr(kConfigKeyProviderEffort), 'default provider.effort');
+  CheckTrue(ExtendedConfigKeyDefaultBool(kConfigKeyContextProjectInstructions), 'default context.project_instructions');
+  CheckEqual(Int64(65536), ExtendedConfigKeyDefaultInt(kConfigKeyContextMaxBytes), 'default context.max_bytes');
+  CheckEqual('', ExtendedConfigKeyDefaultStr(kConfigKeyMcpServers), 'default mcp.servers');
+  CheckTrue(not ExtendedConfigKeyDefaultBool(kConfigKeyWorkflowEnabled), 'default workflow.enabled');
+  CheckEqual(Int64(0), ExtendedConfigKeyDefaultInt(kConfigKeyWorkflowMaxSteps), 'default workflow.max_steps');
+  CheckTrue(not ExtendedConfigKeyDefaultBool(kConfigKeySessionCheckpointPerPrompt), 'default session.checkpoint_per_prompt');
+  CheckEqual('grok-night', ExtendedConfigKeyDefaultStr(kConfigKeyTuiTheme), 'default tui.theme');
+  CheckTrue(ExtendedConfigKeyDefaultBool(kConfigKeyTuiAnimations), 'default tui.animations');
+  CheckTrue(ExtendedConfigKeyDefaultBool(kConfigKeyTuiMouse), 'default tui.mouse');
+  CheckEqual(Int64(3), ExtendedConfigKeyDefaultInt(kConfigKeyTuiScrollStep), 'default tui.scroll.step');
+  CheckEqual(Int64(16), ExtendedConfigKeyDefaultInt(kConfigKeyTuiFrameMinIntervalMs), 'default tui.frame_min_interval_ms');
+  CheckEqual(Int64(0), ExtendedConfigKeyDefaultInt(kConfigKeyTuiFrameMaxUnits), 'default tui.frame_max_units');
+  { 空配置：缺省由消费点按规范表取（本测只证明空档不报错且读取路径通） }
+  P := PathJoinN([CfgBase(), 't25_defaults.toml']);
+  WriteFileText(P, '', PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual(0, Length(C.Validate(BuildCliConfigSchema)), 'empty config validates');
+    CheckEqual(ExtendedConfigKeyDefaultStr(kConfigKeyTuiTheme),
+      C.GetStr(kConfigKeyTuiTheme, ExtendedConfigKeyDefaultStr(kConfigKeyTuiTheme)),
+      'empty config reads canonical TUI default');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestT25Validate;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+  I: Integer;
+  Seen: Integer;
+begin
+  P := PathJoinN([CfgBase(), 't25_valid.toml']);
+  WriteFileText(P,
+    '[provider]' + #10 +
+    'model = "gpt-5"' + #10 +
+    'effort = "high"' + #10 +
+    '[context]' + #10 +
+    'project_instructions = true' + #10 +
+    'max_bytes = 131072' + #10 +
+    '[mcp]' + #10 +
+    'servers = ''[{"name":"fs","transport":"stdio","command":"fsrv"}]''' + #10 +
+    '[workflow]' + #10 +
+    'enabled = true' + #10 +
+    'max_steps = 8' + #10 +
+    '[session]' + #10 +
+    'checkpoint_per_prompt = true' + #10 +
+    '[tui]' + #10 +
+    'theme = "tokyo-night"' + #10 +
+    'animations = false' + #10 +
+    'mouse = false' + #10 +
+    'frame_min_interval_ms = 8' + #10 +
+    'frame_max_units = 4096' + #10 +
+    '[tui.scroll]' + #10 +
+    'step = 5' + #10,
+    PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildCliConfigSchema);
+    CheckEqual(0, Length(Err), 'all T-25 keys valid');
+    CheckEqual('gpt-5', C.GetStr(kConfigKeyProviderModel), 'read provider.model');
+    CheckEqual('high', C.GetStr(kConfigKeyProviderEffort), 'read provider.effort');
+    CheckTrue(C.GetBool(kConfigKeyWorkflowEnabled), 'read workflow.enabled');
+    CheckEqual(Int64(8), C.GetInt(kConfigKeyWorkflowMaxSteps), 'read workflow.max_steps');
+    CheckEqual(Int64(5), C.GetInt(kConfigKeyTuiScrollStep), 'read tui.scroll.step');
+    CheckEqual('tokyo-night', C.GetStr(kConfigKeyTuiTheme), 'read tui.theme');
+    CheckEqual(Pos('"fs"', C.GetStr(kConfigKeyMcpServers)) > 0, True, 'read mcp.servers raw JSON');
+  finally
+    C.Free;
+  end;
+
+  P := PathJoinN([CfgBase(), 't25_bad.toml']);
+  WriteFileText(P,
+    '[provider]' + #10 +
+    'effort = "ultra"' + #10 +
+    '[context]' + #10 +
+    'max_bytes = -1' + #10 +
+    '[workflow]' + #10 +
+    'enabled = "sometimes"' + #10 +
+    '[tui]' + #10 +
+    'theme = "neon"' + #10 +
+    'frame_max_units = 1000001' + #10 +
+    '[tui.scroll]' + #10 +
+    'step = 0' + #10,
+    PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildCliConfigSchema);
+    CheckEqual(6, Length(Err), 'six invalid T-25 values reported');
+    Seen := 0;
+    for I := 0 to High(Err) do
+    begin
+      if Pos(kConfigKeyProviderEffort, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyContextMaxBytes, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyWorkflowEnabled, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyTuiTheme, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyTuiFrameMaxUnits, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyTuiScrollStep, Err[I]) > 0 then Inc(Seen);
+    end;
+    CheckEqual(6, Seen, 'each invalid key named exactly once');
+  finally
+    C.Free;
+  end;
+
+  P := PathJoinN([CfgBase(), 't25_unknown.toml']);
+  WriteFileText(P,
+    '[provider]' + #10 +
+    'model = "x"' + #10 +
+    'mystery = 1' + #10,
+    PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual(0, Length(C.Validate(BuildCliConfigSchema)), 'unknown tolerated by default');
+    Err := C.Validate(BuildCliConfigSchema, True);
+    CheckEqual(1, Length(Err), 'strict mode reports unknown key');
+    CheckTrue(Pos('provider.mystery', Err[0]) > 0, 'strict error names unknown key');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestT25DocsTable;
+const
+  kDoc = 'docs/user-guide.md';
+  kContract = 'docs/config/CONTRACT.md';
+var
+  Specs: TConfigKeySpecArray;
+  Keys: TStringArray;
+  I, J: Integer;
+  Row, Token: string;
+  Found: Boolean;
+begin
+  CheckTrue(FileExists(kDoc), 'user-guide exists');
+  CheckTrue(FileExists(kContract), 'config CONTRACT exists');
+  Keys := T25DocKeys(kDoc,
+    '<!-- code888:config-keys:begin -->', '<!-- code888:config-keys:end -->');
+  CheckEqual(14, Length(Keys), 'user-guide key table has 14 T-25 keys');
+  Specs := ExtendedConfigKeySpecs;
+  for I := 0 to High(Specs) do
+  begin
+    Found := False;
+    for J := 0 to High(Keys) do
+      if Keys[J] = Specs[I].Key then
+        Found := True;
+    CheckTrue(Found, 'user-guide documents ' + Specs[I].Key);
+    Row := T25DocRow(kDoc, Specs[I].Key);
+    CheckTrue(Row <> '', 'user-guide row: ' + Specs[I].Key);
+    Token := Specs[I].DefaultText;
+    if Token = '' then
+      Token := '""';
+    CheckTrue(Pos(Token, Row) > 0, 'user-guide default matches spec: ' + Specs[I].Key);
+    Row := T25DocRow(kContract, Specs[I].Key);
+    CheckTrue(Row <> '', 'config CONTRACT row: ' + Specs[I].Key);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.config');
   T.Test('config load + getters (M9 S1)', @TestLoadAndGetters);
@@ -1872,6 +2198,10 @@ begin
   T.Test('layer keys index (D4)', @TestLayerKeysIndex);
   T.Test('flat merge alias + version strip (D5)', @TestFlatMergeAliasVerStrip);
   T.Test('bad toml error redacted (D8)', @TestBadTomlErrorRedacted);
+  T.Test('T-25 key table single source', @TestT25KeyTable);
+  T.Test('T-25 key defaults', @TestT25Defaults);
+  T.Test('T-25 key validation', @TestT25Validate);
+  T.Test('T-25 docs key table', @TestT25DocsTable);
 
   if not T.Run then
     Halt(1);

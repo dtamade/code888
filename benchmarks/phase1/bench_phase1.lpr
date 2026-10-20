@@ -30,6 +30,7 @@ uses
   code888.protocol,
   code888.session,
   code888.config,
+  code888.cli.support,
   code888.provider,
   code888.provider.fake,
   code888.runtime,
@@ -257,6 +258,32 @@ begin
     nextpas.core.fs.RemoveAll(Dir);
   end;
   ACtx.SetBytes(20 * 192);
+end;
+
+{ T-25：14 键表驱动解析 + schema 追加（Plan 要求 ≤0.1 ms/键）。
+  一次迭代 = 20 遍「取键表 + 逐键规则解析 + 全 schema 构建」。 }
+procedure BenchConfigKeySpecs(const ACtx: IBenchContext);
+var
+  I, K, N, Passes: Integer;
+  Rule: TConfigRule;
+  Specs: TConfigKeySpecArray;
+  Schema: TConfigSchema;
+begin
+  Passes := 20;
+  N := 0;
+  Specs := code888.config.ExtendedConfigKeySpecs;
+  for I := 1 to Passes do
+  begin
+    Specs := code888.config.ExtendedConfigKeySpecs;
+    for K := 0 to High(Specs) do
+      if code888.config.TryExtendedConfigRule(Specs[K].Key, Rule) then
+        if Rule.Kind = Specs[K].Kind then
+          Inc(N);
+  end;
+  Schema := code888.cli.support.BuildCliConfigSchema;
+  Inc(N, Length(Schema));
+  BenchBlackBoxInt64(N);
+  ACtx.SetBytes(Passes * Length(Specs) * 256);
 end;
 
 { C15真热bench空回调：顶层文件 proc（全局过程，非嵌套，匹配
@@ -919,6 +946,7 @@ begin
       .Add('session.Compact.1000-msgs', @BenchSessionCompact)
       .Add('permission.Decide.exec-hot', @BenchPermissionDecide)
       .Add('config.Reload.3layer', @BenchConfigReload)
+      .Add('config.Keys.extended', @BenchConfigKeySpecs)
       .Add('config.HotReload.check', @BenchConfigHotCheck)
       .Add('config.HotReload.rebuild', @BenchConfigHotRebuild)
       .Add('server.JsonRpc.roundtrip', @BenchServerJsonRpc)

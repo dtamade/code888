@@ -89,16 +89,19 @@ function BuildCliConfigSchema: TConfigSchema;
 var
   R: TConfigRule;
   Keys: array of string;
-  I: Integer;
+  Ext: TConfigSchema;
+  I, LBase: Integer;
 begin
   { C6键收敛：补四缺 tools.review_high_risk(cvBool)/
     agent.budget_warn_threshold(cvInt Min0)/
     runtime.doom_loop_threshold(cvInt Min0)/share(cvStr)；
-    D9核定：键表共48键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
+    D9核定：既有键表 48 键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
     hub.heartbeat_s/hub.backoff_s/tools.exec_mem_limit_mb/
     tools.exec_cpu_limit_s + E-series CPU 配额 tools.exec_cpu_quota_pct
     + F-B 子进程 OOM 分数 tools.exec_oom_score_adj；
     share为cli export中继键，消费见cli.pas:606）；
+    T-25：新增 14 键由 code888.config.ExtendedConfigKeySpecs 单源追加
+    （provider/context/mcp/workflow/session/tui；规则同表产出）；
     收紧走两阶段（现版告警→下版退出 3，版号见 docs/config/CONTRACT）；
     provider.fallback/render_mermaid 有消费接线，保留不删。 }
   Keys := TStringArray.Create(
@@ -123,11 +126,21 @@ begin
     'hub.enabled', 'hub.url', 'hub.transport', 'hub.heartbeat_s',
     'hub.backoff_s', 'tools.exec_mem_limit_mb', 'tools.exec_cpu_limit_s',
     'tools.exec_cpu_quota_pct', 'tools.exec_oom_score_adj');
+  { T-25：扩展键只追加，不重排既有键（键表顺序即 config 文档序）。 }
+  Ext := code888.config.ExtendedConfigSchema;
+  LBase := Length(Keys);
+  SetLength(Keys, LBase + Length(Ext));
+  for I := 0 to High(Ext) do
+    Keys[LBase + I] := Ext[I].Key;
   Result := nil;
   SetLength(Result, Length(Keys));
   for I := 0 to High(Keys) do
   begin
-    if Keys[I] = 'permission.profile' then
+    if code888.config.TryExtendedConfigRule(Keys[I], R) then
+    begin
+      { T-25：规则由扩展键表单源给出（Kind/Min/Max/Enum 已填）。 }
+    end
+    else if Keys[I] = 'permission.profile' then
     begin
       R := SchemaRule(Keys[I], cvStr);
       SetLength(R.Enum, 3);

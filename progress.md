@@ -12192,3 +12192,23 @@
 - 结论：T-12 完成标准全部达成；旁车为派生缓存（可删/自愈/原子发布），`events.jsonl` 真源地位不变；旧会话零迁移；小会话（<4096 事件）不产旁车、行为零变化。批 1 的 T-12 面已落，T-32/T-25 面按各自卡片后续落盘。
 - 提交：`627ee40d`（feat(session): T-12 events.idx 重放旁车）
 - 下一步：L2/L3 其余任务（T-14 首屏/加载门禁、T-21–T-25、T-31/T-34/T-35、T-17 阈值重标定）；T-15/T-23 排序按 ROADMAP §1 模块序。
+
+## R844 T-25 收口：配置键单源（14 键 / schema 62 / 四处一致）
+
+- 时间：2026-10-20 21:55–23:25（CST，UTC+8）。
+- 目标：完成 T-25——所有新键一次落盘（键名/类型/缺省/来源优先级/校验/文档），后续消费任务零 `config.pas` 改动；四处（`config.pas` 键表、`cli.support.pas` schema、env 白名单、user-guide）键集一致。
+- 改动：
+  - `src/code888.config.pas`：新增 `TConfigKeySpec`/`TConfigKeySpecArray` + 14 个 `kConfigKey*` 常量 + `ExtendedConfigKeySpecs`（键名/类型/缺省/界/枚举/说明单源）、`TryExtendedConfigKeySpec`、`TryExtendedConfigRule`、`IsExtendedConfigKey`、`ExtendedConfigSchema`、`ExtendedConfigKeyDefaultStr/Int/Bool`；`EnvOverlayAllowed` 精确放行扩展键；枚举错误文案空成员渲染为 `""`。
+  - `src/code888.cli.support.pas`：`BuildCliConfigSchema` 在既有 48 键后追加 `ExtendedConfigSchema`（共 62），`TryExtendedConfigRule` 先于既有链分派。
+  - `tests/config/test_config.lpr` +4 腿：键表单源（spec/rule/schema/白名单/唯一性）、缺省值、合法/非法（6 项逐键）/未知（默认容忍、strict 报错）、文档表（14 键 + user-guide/CONTRACT 行 + 缺省 token）。
+  - `docs/user-guide.md` §9 键表（marker 块）+ `docs/config/CONTRACT.md` §20（14 行键表 + 消费分工）+ §12 allowlist 与 §19 门测名订正。
+  - `benchmarks/phase1/bench_phase1.lpr` + `config.Keys.extended`；`scripts/bench-check.sh` 阈值 4200 µs/op（实测 ×5，紧门 1680 ≈ 基线 ×2）。
+  - `scripts/check-duplication.sh` D6 白名单补 8 个新顶层函数；`scripts/core-required-symbols.txt` 补登 `ReadFileTextVerbatim`（T-11 core 反哺 lane，见 Deviations D1）；`tests/phase1/test_phase1.lpr` schema 计数 48→62 / allow 41→55。
+- 验证：
+  - `make test-config`：**69 passed / 0 failed / 0 skipped**（T-25 四腿全绿）。
+  - `make test-phase1`：**220 passed / 0 failed / 0 skipped**。
+  - `make check-core`：PASS（检出 `d22c464f15`，capabilities 122 = units 91 + symbols 31，missing 0）；`make check-modules` rc=0（allowlist v2 edges=2603 U=0）；`make check-duplication` rc=0；`make docs-check` rc=0（`ttest_entries=3253`、相对链接全过）。
+  - 真二进制 E2E：`--config` 合法 14 键 rc=0；六项非法值（effort/context.max_bytes/workflow.enabled/theme/frame_max_units/scroll.step）逐键报错、rc=3；未知 `provider.mystery` 默认容忍 rc=0。
+  - 性能：`config.Keys.extended` **829.52 µs/op**（20 遍 ×14 键 + 62 键 schema ≈ **2.96 µs/键**，Plan 线 100 µs/键）；`bench-check` 全部断言通过（证据 `build/logs/t25-bench.log`）。
+- 结论：T-25 完成标准达成；键面单源就位，T-21/T-23/T-24/T-31/T-32/T-34/T-43 只消费不回写键表。跨仓债：T-11 core lane 尚未并入 `origin/main`（检出 `d22c464f15`，ahead 3 / behind 118），待全量门禁后按规则 7 裁决。
+- 下一步：L2 关键路径 **T-23**（provider.model/effort 三级来源 + `--model`/`--effort` + `/model` + 状态栏），随后 T-21/T-24。
