@@ -326,6 +326,54 @@ begin
   Result := True;
 end;
 
+{ ── 腿 5：行缓存命中率（判据③：稳态 ≥90%，打字 1 键 1 行 miss） ── }
+function MeasureRowCache(const ALabel: string): Boolean;
+const
+  kSteadyFrames = 5;
+  kKeys = 5;
+var
+  I, LH, LM, LH0, LM0, LH1, LM1: Int64;
+  LSteadyHits, LSteadyMiss, LKeyMiss, LKeyMax, LKeyHits: Integer;
+  Fx: array of TTuiEffect;
+begin
+  Result := False;
+  { 稳态：连续帧无内容变化 → 行缓存应全命中（泵已排空）。 }
+  GSess.Render(GBuf);
+  GSess.EditorRowStats(LH0, LM0);
+  for I := 1 to kSteadyFrames do
+    GSess.Render(GBuf);
+  GSess.EditorRowStats(LH1, LM1);
+  LSteadyHits := Integer(LH1 - LH0);
+  LSteadyMiss := Integer(LM1 - LM0);
+  { 打字：每键改 1 行 → 只允许该行 miss（光标行内容/光标位同键变化）。 }
+  LKeyMax := 0;
+  LKeyHits := 0;
+  for I := 1 to kKeys do
+  begin
+    GSess.EditorRowStats(LH0, LM0);
+    Fx := nil;
+    GSess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+    GSess.Render(GBuf);
+    GSess.EditorRowStats(LH1, LM1);
+    LKeyMiss := Integer(LM1 - LM0);
+    if LKeyMiss > LKeyMax then
+      LKeyMax := LKeyMiss;
+    Inc(LKeyHits, Integer(LH1 - LH0));
+  end;
+  WriteLn('⑤ ', ALabel, ' 行缓存: 稳态命中率=',
+    (100.0 * LSteadyHits / (LSteadyHits + LSteadyMiss)):0:1, '% (',
+    IToS(LSteadyHits), '/', IToS(LSteadyHits + LSteadyMiss), ') 打字每键 miss=',
+    IToS(LKeyMax), ' (max, n=', IToS(kKeys), ', hits=', IToS(LKeyHits), ')');
+  if not GMeasureOnly then
+  begin
+    Check((LSteadyHits + LSteadyMiss) > 0, ALabel + ' 行缓存计数非空');
+    Check(LSteadyHits >= ((LSteadyHits + LSteadyMiss) * 9) div 10,
+      ALabel + ' 稳态行缓存命中率 ≥90%');
+    Check(LKeyMax <= 1, ALabel + ' 打字 1 键 1 行 miss');
+  end;
+  Result := True;
+end;
+
 { ── 腿 2：键→帧（打字延迟；内容每键改变 1 行） ── }
 function MeasureTyping(const ALabel: string): Boolean;
 var
@@ -392,16 +440,19 @@ end;
 { ── 腿 4：泵冷开（关闭→开面→首帧→排空；总墙钟 + tick p99） ── }
 function MeasurePump(const APath, ALabel: string): Boolean;
 var
-  Totals, P99s: TSampleArray;
+  Totals, P99s, OpenS, RenderS, DrainS: TSampleArray;
   Round, I: Integer;
-  T0, T1: TInstant;
+  T0, T1, T2, T3: TInstant;
   LWall, LMaxUs, LP99Us: Int64;
   LText: string;
   Efx: TTuiEffect;
-  LTotalP50, LTotalMax, LTickP99: Int64;
+  LTotalP50, LTotalMax, LTickP99, LP50a, LP50b, LP50c, LMaxDummy: Int64;
 begin
   Totals := nil;
   P99s := nil;
+  OpenS := nil;
+  RenderS := nil;
+  DrainS := nil;
   Result := True;
   for Round := 0 to GPumpRounds - 1 do
   begin
@@ -420,15 +471,20 @@ begin
     T0 := TInstant.Now;
     if not GLoop.FireEffectForTest(Efx) then
       Exit(False);
+    T1 := TInstant.Now;
     GSess.Render(GBuf);
+    T2 := TInstant.Now;
     if not DrainPump(LWall, LMaxUs, LP99Us) then
     begin
       WriteLn('FAIL: 泵在 ', IToS(kPumpTickLimit), ' 拍内未排空');
       Inc(GFails);
       Exit(False);
     end;
-    T1 := TInstant.Now;
-    AppendSample(Totals, T1.DurationSince(T0).AsMicroseconds);
+    T3 := TInstant.Now;
+    AppendSample(OpenS, T1.DurationSince(T0).AsMicroseconds);
+    AppendSample(RenderS, T2.DurationSince(T1).AsMicroseconds);
+    AppendSample(DrainS, T3.DurationSince(T2).AsMicroseconds);
+    AppendSample(Totals, T3.DurationSince(T0).AsMicroseconds);
     AppendSample(P99s, LP99Us);
     if Round = 0 then
       WriteLn('  冷开首轮: 行数=', IToS(GSess.EditorFile.LineCount),
@@ -437,6 +493,9 @@ begin
         ' tick_p99=', Ms(LP99Us));
   end;
   ReportStats('④ ' + ALabel + ' 冷开总墙钟', Totals, LTotalP50, LTotalMax);
+  ReportStats('④ ' + ALabel + ' 冷开分解·开面', OpenS, LP50a, LMaxDummy);
+  ReportStats('④ ' + ALabel + ' 冷开分解·首帧', RenderS, LP50b, LMaxDummy);
+  ReportStats('④ ' + ALabel + ' 冷开分解·排空', DrainS, LP50c, LMaxDummy);
   SortAsc(P99s);
   LTickP99 := AtPct(P99s, 99);
   WriteLn('④ ', ALabel, ' 冷开单 tick p99 = ', Ms(LTickP99),
@@ -610,6 +669,7 @@ begin
     Check(DrainPump(LUs, LMaxUs, LP99Us), '档 1 泵排空');
     MeasureSteady('档 1', GFrameBaselineUs);
     LGrid := GridHex;
+    MeasureRowCache('档 1');
     WriteLn('GRID:', LGrid);
     MeasureAlloc('档 1');
     MeasureTyping('档 1');
@@ -627,6 +687,7 @@ begin
         Check(GSess.EditorFile.HasUpgrade, '档 2 升级面建成');
         Check(DrainPump(LUs, LMaxUs, LP99Us), '档 2 泵排空');
         MeasureSteady('档 2', GFrameBaselineUs2);
+        MeasureRowCache('档 2');
         MeasureAlloc('档 2');
         MeasureTyping('档 2');
       end

@@ -140,9 +140,9 @@ var
   LI, LDX, LDY: Integer;
 begin
   { 整块单源见 session.view.frame（NavRingPaint 纯编排；与旧内联一致）。 }
-  System.SetLength(LCells, System.Length(AParams.PNav^.Ticks));
-  for LI := 0 to System.Length(AParams.PNav^.Ticks) - 1 do
-    if NavTickCell(LI, System.Length(AParams.PNav^.Ticks), LDX, LDY) then
+  System.SetLength(LCells, AParams.PNav^.TickCount);
+  for LI := 0 to AParams.PNav^.TickCount - 1 do
+    if NavTickCell(LI, AParams.PNav^.TickCount, LDX, LDY) then
     begin
       LCells[LI].State := AParams.PNav^.Ticks[LI].State;
       LCells[LI].Hot := (LI = AParams.PNav^.Current)

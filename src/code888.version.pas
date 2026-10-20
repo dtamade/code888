@@ -318,9 +318,17 @@ const
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES = 10000;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES = 4096;
   CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES = 4096;
-  // E2-T1 高亮泵分片步长（复用单源：loop tick 每拍推进的 clean 前沿行数；
-  // T2 收敛为时间预算；改值先改 pin，见 version CONTRACT §5）
+  // E2-T1 高亮泵分片步长（复用单源：loop 泵每次 UpgradeToLine 请求的前沿
+  // 行数量子；E3-T3 起拍内可连推进多片，见下条预算；改值先改 pin）
   CODE888_TUI_EDIT_HIGHLIGHT_SLICE = 64;
+  // E3-T3 高亮泵拍内时间预算 = 1/4 帧（4ms）：预算内尽量推进、到预算即让帧；
+  // 拍内行数上限复用 CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES（整篇行帽）。
+  // 改值先改 pin，见 version CONTRACT §5
+  CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US = 4000;
+  // E3-T3 行渲染服务 token 池集数（每集 8 路；行身份定集，滚动跨屏行复用；
+  // 同集超路仅轮转换出，正确性不变）。逐条目 token 缓冲首次按需 64 个起步、
+  // 按真实需要扩容（稳态零分配）。改值先改 pin。
+  CODE888_TUI_ROWTOKEN_CACHE_CAP = 256;
 
 function Code888VersionLine: string;
 

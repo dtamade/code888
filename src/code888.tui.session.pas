@@ -603,6 +603,8 @@ type
     { 门测探针（编辑页读数；未开面走安全缺省）。 }
     function EditorPathText: string;
     function EditorContentText: string;
+    { 编辑页行服务计数读口（E3-T3 判据③；未开面回 0）。 }
+    procedure EditorRowStats(out AHits, AMisses: Int64);
     function EditorDirtyKind: Integer;
     { FM-D/J：变更聚合刷新（DiffQuery 经 FWorkspaceRead 只读；
       刷新点 = 会话切换泵 + 复核打开；失败收敛失败旗 + 空聚合（与无变更
@@ -2940,6 +2942,14 @@ end;
 function TuiSession.EditorHighlightActive: Boolean;
 begin
   Result := (FEditorCtl <> nil) and FEditorCtl.HighlightActive;
+end;
+
+procedure TuiSession.EditorRowStats(out AHits, AMisses: Int64);
+begin
+  AHits := 0;
+  AMisses := 0;
+  if FEditorCtl <> nil then
+    FEditorCtl.RowStats(AHits, AMisses);
 end;
 
 function TuiSession.EditorFile: TEditorFile;

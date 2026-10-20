@@ -25,6 +25,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.text.builder,
   nextpas.core.tui.buffer,
   code888.tui.app,
   code888.tui.app.status,
@@ -104,6 +105,8 @@ type
     { 帧段绘制（面板段：工作台带内最暗层 / 带外整行留白 + spinner） }
     procedure RenderLine(ABuf: TBuffer; const ALayout: TSessionLayout);
   private
+    { 状态行组装缓冲：容量跨帧复用，稳态（无内容变化）零堆分配。 }
+    FLine: TBufStringBuilder;
     FState: PTuiState;
     PRunner: PTSessionStatusRunner;
     FTheme: TSessionTheme;
@@ -115,6 +118,8 @@ type
     FCopyHint: TCopyHintFn;
     FEscHint: TEscHintFn;
     FFollowState: TFollowStateFn;
+    { 预览文本追加（RenderLine 与 StatusLinePreview 共用同一组装逻辑）。 }
+    procedure BuildPreviewInto(var ABuilder: TBufStringBuilder);
   end;
 
 { G23 turn 进度纯文本（事件触发面：turn 起止沿由调用方显式开后组装，
@@ -125,6 +130,7 @@ implementation
 
 uses
   nextpas.core.text.conv,
+  nextpas.core.text.view,
   nextpas.core.tui.base,
   nextpas.core.tui.style;
 
@@ -147,10 +153,12 @@ begin
   FCopyHint := ACopyHint;
   FEscHint := AEscHint;
   FFollowState := AFollowState;
+  FLine.Init(256);
 end;
 
 destructor TStatusBarCtl.Destroy;
 begin
+  FLine.Done;
   inherited Destroy;
 end;
 
@@ -247,7 +255,7 @@ end;
   刀 50：CopyHint 保持最显著位（双守卫：非空 + 未过期）。
   K88：note 尾缀活倒数「· 等 Ns」（装配展示秒由 SetSnapshot 预卷 +
   UpdateRetryCountdown 推进；≤0 无尾——过渡瞬态不臆造数字） }
-function TStatusBarCtl.StatusLinePreview: string;
+procedure TStatusBarCtl.BuildPreviewInto(var ABuilder: TBufStringBuilder);
 var
   LView: TSessionStatusPreview;
   LHint: string;
@@ -286,7 +294,20 @@ begin
     LView.FollowNote := FollowNoteJoin(LView.FollowNote,
       SessionViewSnapshotErrorText(120));
   LView.NowSec := PClock^.NowSec;
-  Result := SessionStatusPreviewText(FState^.StatusLine.Mode, LView);
+  SessionStatusPreviewTextInto(FState^.StatusLine.Mode, LView, ABuilder);
+end;
+
+function TStatusBarCtl.StatusLinePreview: string;
+var
+  LBuilder: TBufStringBuilder;
+begin
+  LBuilder.Init(256);
+  try
+    BuildPreviewInto(LBuilder);
+    Result := LBuilder.ToString;
+  finally
+    LBuilder.Done;
+  end;
 end;
 
 function SessionTurnProgressText(AActive: Boolean; AElapsedSec: Double): string;
@@ -305,14 +326,14 @@ end;
 procedure TStatusBarCtl.RenderLine(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 var
-  LText: string;
   LFrame: QWord;
   LSpin: string;
-  LX0, LXMax: Integer;
+  LX0, LXMax, LAvail, LKeep: Integer;
   LWB: Boolean;
   LPad: Integer;
   LAnimOn: Boolean;
   LArmed, LHasStash, LComposerEmpty: Boolean;
+  LBody: TStringView;
 begin
   LPad := ClampStatusPadding(FState^.StatusLine.Padding);
   LWB := FWorkbenchActive(ALayout);
@@ -320,21 +341,28 @@ begin
     让位给工作台（`TFrameCtl.Hint` 首行即退），状态后缀是唯一可见的
     shortcuts 面——arm 在此换后缀（grok shortcuts_bar 全替换同形）。 }
   FEscHint(LArmed, LHasStash, LComposerEmpty);
-  { 预览 + 工作台后缀单源见 session.view（StatusWBText 纯函数）。
+  { 预览 + 工作台后缀单源见 session.view（StatusWBAppend 纯函数）。
     t13w：arm 有效时后缀换成确认提示；composer 空且有槽时换成召回提示；
     其余沿旧文（下游 `StatusLineRender` 按 span 钳制，不溢出）。
     t13x：narrow/short 合并行面已迁 `TFrameCtl.Composer`（LAYOUT §2.4），
     本处只动活着的 LWB 面。 }
-  LText := StatusLinePreview;
+  FLine.Clear;
+  BuildPreviewInto(FLine);
   if LWB then
   begin
     SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
     if LArmed then
-      LText := LText + '  ' + SessionEscArmHintText(kHintNoClip)
+    begin
+      FLine.AppendStr('  ');
+      FLine.AppendStr(SessionEscArmHintText(kHintNoClip));
+    end
     else if LComposerEmpty and LHasStash then
-      LText := LText + '  ' + SessionStashRecallHintText(kHintNoClip)
+    begin
+      FLine.AppendStr('  ');
+      FLine.AppendStr(SessionStashRecallHintText(kHintNoClip));
+    end
     else
-      LText := SessionViewStatusWBText(LText);
+      SessionViewStatusWBAppend(FLine);
   end;
   { X 区间单源见 session.view（StatusSpan 纯函数：两态几何 + 末端钳制）。 }
   SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
@@ -350,7 +378,7 @@ begin
   else
     ABuf.ClearRect(ALayout.Status);
   { 动画门谓词单源见 session.view（AnimGate 纯函数；三调用点同谓词语义）；
-    主体/shimmer/呼吸光标整框单源见 session.view（StatusLineRender 纯编排）。 }
+    主体/shimmer/呼吸光标整框单源见 session.view（StatusLineRenderBody）。 }
   LFrame := SessionViewAnimFrame(PClock^.NowSec);
   LAnimOn := SessionViewAnimGate(FState^.AnimationsEnabled,
     FScrollDragging(), TuiTurnActive(FState^.Status.State));
@@ -358,8 +386,22 @@ begin
     LSpin := SessionViewSpinnerChar(LFrame)
   else
     LSpin := '';
-  SessionViewStatusLineRender(ABuf, LX0, LXMax, ALayout.Status.Y, LText,
-    LSpin, LXMax - LX0, LAnimOn, LFrame, FTheme);
+  { 截断预留动画 7 列（spinner 永不被砍）与后缀拼接均走 builder 原地
+    Truncate/Append：稳态同长，零堆分配。 }
+  LAvail := LXMax - LX0;
+  LKeep := LAvail - 7;
+  if LKeep < 0 then
+    LKeep := 0;
+  if FLine.Len > SizeUInt(LKeep) then
+    FLine.Truncate(SizeUInt(LKeep));
+  if LAnimOn then
+  begin
+    FLine.AppendChar(' ');
+    FLine.AppendStr(LSpin);
+  end;
+  LBody := FLine.AsView;
+  SessionViewStatusLineRenderBody(ABuf, LX0, ALayout.Status.Y, LBody.Data,
+    Integer(LBody.Len), LAvail, LAnimOn, LFrame, FTheme);
 end;
 
 end.

@@ -348,6 +348,109 @@ begin
   CheckEqual(LTab, SelText(Lines, S), 'tab selection exports raw #9');
 end;
 
+{ E3-T3 F29（先测后判）：CJK/组合符/ZWJ 的列映射走真实 RowDisplayStep /
+  RowDisplayCol 单源——宽字 2 列、宽 0 续段（组合符/VS16/ZWJ）不占列、
+  字素内部字节一律取该字素**末**列（与 render.row 列映射同口径），
+  游标停字节内部时不前移。 }
+procedure TestGraphemeColMapE3;
+var
+  B, W: Integer;
+  LAccent, LKeycap, LZwj: AnsiString;
+begin
+  { '中'：3 字节 2 列；字节 1/2 落字素内部 → 末列 2 }
+  CheckTrue(RowDisplayStep(PAnsiChar('中'), 3, 0, B, W), 'cjk step ok');
+  CheckEqual(3, B, 'cjk = 3 bytes');
+  CheckEqual(2, W, 'cjk = 2 cols');
+  CheckEqual(0, RowDisplayCol('中', 0), 'cjk col @byte0');
+  CheckEqual(2, RowDisplayCol('中', 1), 'cjk col @byte1 (inside -> end col)');
+  CheckEqual(2, RowDisplayCol('中', 2), 'cjk col @byte2 (inside -> end col)');
+  CheckEqual(2, RowDisplayCol('中', 3), 'cjk col @end');
+  CheckEqual(2, RowDisplayCol('中', 99), 'cjk overflow clamps to end col');
+  { 'ab中文cd'：a0 b1 中2..4 文5..7 c8 d9 —— 列 2/4/6/8 }
+  CheckEqual(2, RowDisplayCol('ab中文cd', 2), 'mix col @中');
+  CheckEqual(4, RowDisplayCol('ab中文cd', 5), 'mix col @文');
+  CheckEqual(6, RowDisplayCol('ab中文cd', 8), 'mix col @c');
+  CheckEqual(8, RowDisplayCol('ab中文cd', 10), 'mix col @end');
+
+  { 组合符续段（宽 0）：'e'+U+0301 成一簇 [3 字节 1 列]，续段不另占列 }
+  LAccent := 'e' + #$CC#$81;
+  CheckTrue(RowDisplayStep(PAnsiChar(LAccent), 3, 0, B, W), 'accent step ok');
+  CheckEqual(3, B, 'accent cluster = 3 bytes');
+  CheckEqual(1, W, 'accent cluster = 1 col (combining width 0)');
+  CheckEqual(1, RowDisplayCol(LAccent, 1), 'accent col @byte1 (inside)');
+  CheckEqual(1, RowDisplayCol(LAccent, 3), 'accent col @end');
+
+  { keycap：'1'+VS16+U+20E3 = 7 字节 2 列 }
+  LKeycap := '1' + #$EF#$B8#$8F + #$E2#$83#$A3;
+  CheckTrue(RowDisplayStep(PAnsiChar(LKeycap), 7, 0, B, W), 'keycap step ok');
+  CheckEqual(7, B, 'keycap = 7 bytes');
+  CheckEqual(2, W, 'keycap = 2 cols (base width)');
+  CheckEqual(2, RowDisplayCol(LKeycap, 1), 'keycap col @byte1 (inside)');
+
+  { ZWJ：'a'+ZWJ 簇 1 列、emoji 簇 2 列，两段各自成字素 }
+  LZwj := 'a' + #$E2#$80#$8D + #$F0#$9F#$91#$A8;
+  CheckTrue(RowDisplayStep(PAnsiChar(LZwj), 8, 0, B, W), 'zwj step @0 ok');
+  CheckEqual(4, B, 'a+ZWJ cluster = 4 bytes');
+  CheckEqual(1, W, 'a+ZWJ cluster = 1 col');
+  CheckTrue(RowDisplayStep(PAnsiChar(LZwj), 8, 4, B, W), 'zwj step @4 ok');
+  CheckEqual(4, B, 'emoji = 4 bytes');
+  CheckEqual(2, W, 'emoji = 2 cols');
+  CheckEqual(1, RowDisplayCol(LZwj, 1), 'zwj col @byte1 (inside a+ZWJ)');
+  CheckEqual(1, RowDisplayCol(LZwj, 4), 'zwj col @emoji start');
+  CheckEqual(3, RowDisplayCol(LZwj, 8), 'zwj col @end');
+end;
+
+{ E3-T3 F29：字素三件换算（列→字节、字节→列、尾列向上取整）+ 选区
+  导出——半个字素不许当边界：起点向下取整到字素首、尾端向上取整到
+  字素末，剪贴板永不含半个 UTF-8 序列。 }
+procedure TestGraphemeSelSpanE3;
+var
+  S: TTextSelection;
+  Lines: array of string;
+  LAccent, LKeycap, LZwj: AnsiString;
+begin
+  { '中'：列 1 落宽字内部 → 起点取字素首（字节 0）、尾端取字素末（字节 3） }
+  CheckEqual(0, BytePosForCol('中', 1), 'cjk start floors to grapheme head');
+  CheckEqual(3, BytePosAfterCol('中', 1), 'cjk tail rounds up to grapheme end');
+  CheckEqual(0, ColForBytePos('中', 1), 'cjk byte1 -> head col (floor)');
+  CheckEqual(2, ColForBytePos('中', 3), 'cjk byte3 -> end col');
+
+  { 组合符：宽 1 簇只占列 0——列 1 已是簇后；整簇选中导出原文
+    'e'+U+0301（选区列区间 [0,1) 覆盖该簇） }
+  LAccent := 'e' + #$CC#$81;
+  CheckEqual(3, BytePosForCol(LAccent, 1),
+    'accent col1 -> after cluster (combining occupies no column)');
+  CheckEqual(3, BytePosAfterCol(LAccent, 1), 'accent tail = cluster end');
+  SetLength(Lines, 1);
+  Lines[0] := LAccent;
+  S := Default(TTextSelection);
+  S.Mode := smWordSelect;
+  SelBegin(S, PositionMake(0, 0));
+  SelExtend(S, PositionMake(0, 0));
+  CheckEqual(LAccent, SelText(Lines, S), 'accent selection exports whole cluster');
+
+  { keycap：列 1 落宽 2 簇内部 → 起点字节 0、尾列 2 → 字节 7 }
+  LKeycap := '1' + #$EF#$B8#$8F + #$E2#$83#$A3;
+  CheckEqual(0, BytePosForCol(LKeycap, 1), 'keycap start floors to byte0');
+  CheckEqual(7, BytePosAfterCol(LKeycap, 2), 'keycap tail = byte7');
+  Lines[0] := LKeycap;
+  SelBegin(S, PositionMake(0, 0));
+  SelExtend(S, PositionMake(1, 0));
+  CheckEqual(LKeycap, SelText(Lines, S), 'keycap selection exports whole keycap');
+
+  { ZWJ：a+ZWJ 簇与 emoji 簇各自成选区单位，边界字素对齐 }
+  LZwj := 'a' + #$E2#$80#$8D + #$F0#$9F#$91#$A8;
+  CheckEqual(4, BytePosForCol(LZwj, 1), 'zwj col1 -> emoji grapheme head');
+  CheckEqual(8, BytePosAfterCol(LZwj, 3), 'zwj col3 -> line end');
+  Lines[0] := LZwj;
+  SelBegin(S, PositionMake(0, 0));
+  SelExtend(S, PositionMake(0, 0));
+  CheckEqual('a' + #$E2#$80#$8D, SelText(Lines, S), 'a+ZWJ selection whole');
+  SelBegin(S, PositionMake(1, 0));
+  SelExtend(S, PositionMake(2, 0));
+  CheckEqual(#$F0#$9F#$91#$A8, SelText(Lines, S), 'emoji selection whole');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui selection (M13 S13)');
   T.Test('begin/extend/clear (M13 S13)', @TestBeginExtendClear);
@@ -362,6 +465,9 @@ begin
   T.Test('sel text wide end (t13k)', @TestSelTextWideEnd);
   T.Test('row display step tab (R27)', @TestRowDisplayStepTab);
   T.Test('tab byte/col mapping (R27)', @TestTabByteColMapping);
+  { E3-T3 F29：unicode 字素边界断言组（列映射 / 选区换算，先测后判） }
+  T.Test('unicode 字素列映射 (E3-T3 F29)', @TestGraphemeColMapE3);
+  T.Test('unicode 字素选取换算 (E3-T3 F29)', @TestGraphemeSelSpanE3);
 
   if not T.Run then
     Halt(1);

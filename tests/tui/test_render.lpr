@@ -974,6 +974,289 @@ begin
   B.Free;
 end;
 
+{ E3-T3 F29 夹具：手工 token（渲染边界吸附用例直驱 RenderRow；kind 直接给
+  枚举，绕过 tokenizer 的字节分类——用来构造 tokenizer 边界落字素内部的情形）。 }
+function MakeTok(AFrom, ALen: Integer; AKind: TTuiTokenKind): TTuiToken;
+begin
+  Result.ByteFrom := AFrom;
+  Result.ByteLen := ALen;
+  Result.Kind := AKind;
+end;
+
+{ E3-T3 F29（先测后判）：tokenizer 逐字节分类 ⇒ token 边界可落字素内部
+  （CJK 字节串整体归文本故其内部切分只在手工 token 出现；ASCII 基字 +
+  组合符/VS16/ZWJ 续段是 tokenizer 的真实产出，见下条用例）。渲染侧 SnapUp
+  （render.row 单点）把 token 段起点/终点吸附到字素边界：字素只被一次
+  WriteSeg 写完、按**首字节所属 token** 着色，内部切段 token 收缩为空。
+  逐 cell 断言 glyph 原始字节 / Width / Skip / Fg —— 吸附前这里是
+  「写半个 UTF-8 序列 + 尾字节丢弃」（半 CJK 只剩首字节乱码 cell、组合符
+  被宽 0 吞掉）。 }
+procedure TestGraphemeSnapMidToken;
+var
+  B: TBuffer;
+  V: TScrollbackViewLine;
+  Cols: TColMapArray;
+  A: TStyle;
+  Syn: array of TColor;
+  Tk: TTuiTokenArray;
+  LAccent: AnsiString;
+begin
+  A := Default(TStyle);
+  A.Fg := RgbColor(1, 2, 3);
+  A.Bg := RgbColor(4, 5, 6);
+  SetLength(Syn, 9);
+  Syn[Ord(tkKeyword)] := RgbColor(20, 20, 20);
+  Syn[Ord(tkString)] := RgbColor(30, 30, 30);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, 2), CELL_EMPTY);
+  Cols := nil;
+
+  { 场景 1：'中' 手工切 [0,1)kw + [1,3)str —— 边界落 3 字节字内部。
+    吸附后 kw 段终点 = 字素末（字节 3），整字素一次写入。 }
+  SetLength(Tk, 2);
+  Tk[0] := MakeTok(0, 1, tkKeyword);
+  Tk[1] := MakeTok(1, 2, tkString);
+  V := Default(TScrollbackViewLine);
+  V.Text := '中';
+  V.Tokens := Tk;
+  RenderRow(B, 0, V, A, Syn, Cols);
+  CheckEqual('中', CellGlyphAsString(B.CellAt(0, 0)^),
+    'cjk glyph whole (no half utf8)');
+  CheckEqual(2, Integer(B.CellAt(0, 0)^.Width), 'cjk width 2');
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Syn[Ord(tkKeyword)]),
+    'base-byte token owns the cluster');
+  CheckTrue(B.CellAt(1, 0)^.Skip, 'col1 continuation skip');
+  CheckEqual(0, Integer(B.CellAt(1, 0)^.Width), 'continuation width 0');
+  CheckEqual(' ', CellGlyphAsString(B.CellAt(2, 0)^), 'no write beyond cluster');
+  CheckEqual(2, Cols[1], 'map byte1 -> end col');
+  CheckEqual(2, Cols[2], 'map byte2 -> end col');
+  CheckEqual(2, Cols[3], 'map end -> end col');
+
+  { 场景 2：只有落在字素内部的段（[1,3)）——半个字素不着色，整行基色 }
+  SetLength(Tk, 1);
+  Tk[0] := MakeTok(1, 2, tkString);
+  V.Tokens := Tk;
+  RenderRow(B, 1, V, A, Syn, Cols);
+  CheckEqual('中', CellGlyphAsString(B.CellAt(0, 1)^),
+    'inside-only token leaves cluster to base');
+  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, A.Fg),
+    'cluster keeps base color (token collapsed)');
+
+  { 场景 3：组合符（宽 0 续段）手工切 [0,1)kw + [1,3)txt }
+  LAccent := 'e' + #$CC#$81;                 { e + U+0301 }
+  SetLength(Tk, 2);
+  Tk[0] := MakeTok(0, 1, tkKeyword);
+  Tk[1] := MakeTok(1, 2, tkText);
+  V := Default(TScrollbackViewLine);
+  V.Text := LAccent;
+  V.Tokens := Tk;
+  RenderRow(B, 0, V, A, Syn, Cols);
+  CheckEqual(LAccent, CellGlyphAsString(B.CellAt(0, 0)^),
+    'combining mark kept in one cell');
+  CheckEqual(1, Integer(B.CellAt(0, 0)^.Width), 'cluster width 1');
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Syn[Ord(tkKeyword)]),
+    'cluster takes base-byte token color');
+  CheckEqual(1, Cols[1], 'map byte1 -> col1');
+  CheckEqual(1, Cols[2], 'map byte2 -> col1');
+  CheckEqual(1, Cols[3], 'map end -> col1');
+  CheckEqual(' ', CellGlyphAsString(B.CellAt(1, 0)^),
+    'nothing after width-1 cluster');
+  B.Free;
+end;
+
+{ E3-T3 F29（先测后判的证据面）：真实 tokenizer 对多字节源行**确实**产出
+  落字素内部的边界——'echo e'+U+0301 切成 [5,6)词 + [6,8)续段（字节 6 是
+  字素内部）；keycap 切成 '1' 数字 [0,1) + VS16/组合键 [1,7)；'a'+ZWJ 切成
+  [0,1)词 + [1,8)续段。吸附把这三类边界归一，渲染输出逐 cell 如下锁定。 }
+procedure TestGraphemeSnapRealTokenizer;
+var
+  B: TBuffer;
+  V: TScrollbackViewLine;
+  Cols: TColMapArray;
+  A: TStyle;
+  Syn: array of TColor;
+  Tk: TTuiTokenArray;
+  LAccent, LKeycap, LZwj: AnsiString;
+begin
+  A := Default(TStyle);
+  A.Fg := RgbColor(1, 2, 3);
+  A.Bg := RgbColor(4, 5, 6);
+  SetLength(Syn, 9);
+  Syn[Ord(tkNumber)] := RgbColor(50, 50, 50);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, 2), CELL_EMPTY);
+  Cols := nil;
+  V := Default(TScrollbackViewLine);
+
+  { 'echo e'+U+0301：token 切点在字素内部（字节 6），渲染不得切 }
+  LAccent := 'e' + #$CC#$81;
+  Tk := TokenizeLine('echo ' + LAccent, lgShell);
+  CheckEqual(4, System.Length(Tk), 'accent line token count');
+  CheckEqual(5, Tk[2].ByteFrom, 'word e starts at byte5');
+  CheckEqual(6, Tk[3].ByteFrom,
+    'tokenizer continuation starts mid-cluster (byte6) - raw byte walk');
+  CheckEqual(2, Tk[3].ByteLen, 'continuation = combining mark 2 bytes');
+  V.Text := 'echo ' + LAccent;
+  V.Tokens := Tk;
+  RenderRow(B, 0, V, A, Syn, Cols);
+  CheckEqual('e', CellGlyphAsString(B.CellAt(0, 0)^), 'echo e at col0');
+  CheckEqual(LAccent, CellGlyphAsString(B.CellAt(5, 0)^),
+    'e+U+0301 whole at col5 (accent not dropped)');
+  CheckEqual(1, Integer(B.CellAt(5, 0)^.Width), 'cluster width 1 at col5');
+  CheckEqual(' ', CellGlyphAsString(B.CellAt(6, 0)^),
+    'no split byte cell at col6');
+
+  { keycap：VS16 + U+20E3（宽 0 续段）——'1' 数字 token 吸附后拥有全簇 }
+  LKeycap := '1' + #$EF#$B8#$8F + #$E2#$83#$A3;
+  Tk := TokenizeLine(LKeycap, lgShell);
+  CheckEqual(2, System.Length(Tk), 'keycap token count');
+  CheckEqual(Integer(Ord(tkNumber)), Integer(Ord(Tk[0].Kind)), 'keycap number kind');
+  CheckEqual(1, Tk[0].ByteLen, 'number token = base byte only (mid-grapheme end)');
+  V.Text := LKeycap;
+  V.Tokens := Tk;
+  RenderRow(B, 1, V, A, Syn, Cols);
+  CheckEqual(LKeycap, CellGlyphAsString(B.CellAt(0, 1)^),
+    'keycap whole at col0 (VS16+U+20E3 kept)');
+  CheckEqual(2, Integer(B.CellAt(0, 1)^.Width), 'keycap width 2');
+  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Syn[Ord(tkNumber)]),
+    'keycap takes number color');
+  CheckTrue(B.CellAt(1, 1)^.Skip, 'keycap continuation skip');
+  CheckEqual(2, Cols[1], 'map byte1 -> col2');
+
+  { 'a'+ZWJ：字节 1 是字素内部（a+ZWJ 同簇）；emoji 是独立字素 }
+  LZwj := 'a' + #$E2#$80#$8D + #$F0#$9F#$91#$A8;
+  Tk := TokenizeLine(LZwj, lgShell);
+  CheckEqual(2, System.Length(Tk), 'zwj token count');
+  CheckEqual(8, Tk[1].ByteFrom + Tk[1].ByteLen, 'continuation token to line end');
+  V := Default(TScrollbackViewLine);
+  V.Text := LZwj;
+  V.Tokens := Tk;
+  RenderRow(B, 0, V, A, Syn, Cols);
+  CheckEqual('a' + #$E2#$80#$8D, CellGlyphAsString(B.CellAt(0, 0)^),
+    'a+ZWJ cluster whole (joiner kept)');
+  CheckEqual(1, Integer(B.CellAt(0, 0)^.Width), 'a+ZWJ width 1');
+  CheckEqual(#$F0#$9F#$91#$A8, CellGlyphAsString(B.CellAt(1, 0)^),
+    'man emoji at col1');
+  CheckEqual(2, Integer(B.CellAt(1, 0)^.Width), 'emoji width 2');
+  CheckTrue(B.CellAt(2, 0)^.Skip, 'emoji continuation skip');
+  CheckEqual(1, Cols[1], 'map byte1 (inside a+ZWJ) -> col1');
+  CheckEqual(3, Cols[8], 'end -> col3');
+
+  { CJK 普通行：tokenizer 不切字素（整段归文本），边界全对齐——对照面 }
+  Tk := TokenizeLine('echo 中文', lgShell);
+  CheckEqual(2, System.Length(Tk), 'cjk line tokens (whole text runs)');
+  V := Default(TScrollbackViewLine);
+  V.Text := 'echo 中文';
+  V.Tokens := Tk;
+  RenderRow(B, 1, V, A, Syn, Cols);
+  CheckEqual('中', CellGlyphAsString(B.CellAt(5, 1)^), 'cjk cell whole');
+  CheckEqual(2, Integer(B.CellAt(5, 1)^.Width), 'cjk width 2');
+  CheckTrue(B.CellAt(6, 1)^.Skip, 'cjk continuation skip');
+  CheckEqual('文', CellGlyphAsString(B.CellAt(7, 1)^), 'second cjk cell whole');
+  CheckEqual(9, Cols[11], 'cjk line end col9 (echo_ = 5 cols + 2+2)');
+  B.Free;
+end;
+
+{ E3-T3 F29：选区 run 投影（列域）在 CJK 上逐 cell 锁定：run 由 scrollback
+  按字素生成（AddSelRuns 逐字素走 RowDisplayStep），列切点必落字素边界，
+  经 ColToByte 反查字节后反色覆盖整字素；宽字素续格是 skip 格（不反色），
+  行尾 run 之后无越界写入。 }
+procedure TestGraphemeSelRunProjection;
+var
+  B: TBuffer;
+  V: TScrollbackViewLine;
+  Cols: TColMapArray;
+  A: TStyle;
+  Syn: array of TColor;
+begin
+  A := Default(TStyle);
+  A.Fg := RgbColor(1, 2, 3);
+  A.Bg := RgbColor(4, 5, 6);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, 2), CELL_EMPTY);
+  Cols := nil;
+  V := Default(TScrollbackViewLine);
+  V.Text := 'ab中文cd';
+  SetLength(V.SelRuns, 1);
+  V.SelRuns[0].ColFrom := 2;              { '中' 首列 }
+  V.SelRuns[0].ColTo := 6;                { '文' 之后 }
+  RenderRow(B, 0, V, A, Syn, Cols);
+  CheckEqual('a', CellGlyphAsString(B.CellAt(0, 0)^), 'pre-run a');
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, A.Fg), 'a base fg');
+  CheckEqual('b', CellGlyphAsString(B.CellAt(1, 0)^), 'pre-run b');
+  CheckEqual('中', CellGlyphAsString(B.CellAt(2, 0)^), 'run cjk1 whole');
+  CheckTrue(ColorEquals(B.CellAt(2, 0)^.Fg, A.Bg), 'cjk1 inverted fg');
+  CheckTrue(ColorEquals(B.CellAt(2, 0)^.Bg, A.Fg), 'cjk1 inverted bg');
+  CheckTrue(B.CellAt(3, 0)^.Skip, 'cjk1 continuation skip (not inverted)');
+  CheckEqual('文', CellGlyphAsString(B.CellAt(4, 0)^), 'run cjk2 whole');
+  CheckTrue(ColorEquals(B.CellAt(4, 0)^.Fg, A.Bg), 'cjk2 inverted fg');
+  CheckTrue(B.CellAt(5, 0)^.Skip, 'cjk2 continuation skip');
+  CheckEqual('c', CellGlyphAsString(B.CellAt(6, 0)^), 'post-run c');
+  CheckTrue(ColorEquals(B.CellAt(6, 0)^.Fg, A.Fg), 'c base fg (run ended)');
+  CheckEqual('d', CellGlyphAsString(B.CellAt(7, 0)^), 'post-run d');
+
+  { run 覆盖行尾宽字（ColTo = 行尾列 4）：整字素反色，行尾后无写入 }
+  V := Default(TScrollbackViewLine);
+  V.Text := 'ab中';
+  SetLength(V.SelRuns, 1);
+  V.SelRuns[0].ColFrom := 2;
+  V.SelRuns[0].ColTo := 4;
+  RenderRow(B, 1, V, A, Syn, Cols);
+  CheckEqual('中', CellGlyphAsString(B.CellAt(2, 1)^), 'eol selected cjk whole');
+  CheckTrue(ColorEquals(B.CellAt(2, 1)^.Fg, A.Bg), 'eol cjk inverted');
+  CheckTrue(B.CellAt(3, 1)^.Skip, 'eol cjk continuation skip');
+  CheckEqual(' ', CellGlyphAsString(B.CellAt(4, 1)^), 'nothing beyond line end');
+  CheckEqual(4, Cols[5], 'eol end col 4');
+  B.Free;
+end;
+
+{ E3-T3 F29：行尾（caret 定位面）——宽 2 字素在行尾占满 2 列后结束，
+  光标块所在列（= 行显示宽）不落任何 cell 写入；零宽续段（组合符）在行尾
+  整簇保持一个 cell（含续段字节），行显示宽按字素计。 }
+procedure TestGraphemeLineEnd;
+var
+  B: TBuffer;
+  V: TScrollbackViewLine;
+  Cols: TColMapArray;
+  A: TStyle;
+  Syn: array of TColor;
+  LAccent: AnsiString;
+begin
+  A := Default(TStyle);
+  A.Fg := RgbColor(1, 2, 3);
+  A.Bg := RgbColor(4, 5, 6);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, 2), CELL_EMPTY);
+  Cols := nil;
+  V := Default(TScrollbackViewLine);
+  V.Text := '中';
+  RenderRow(B, 0, V, A, Syn, Cols);
+  CheckEqual('中', CellGlyphAsString(B.CellAt(0, 0)^), 'eol wide cell whole');
+  CheckEqual(2, Integer(B.CellAt(0, 0)^.Width), 'eol wide width 2');
+  CheckTrue(B.CellAt(1, 0)^.Skip, 'eol wide continuation skip');
+  CheckEqual(' ', CellGlyphAsString(B.CellAt(2, 0)^), 'caret col blank');
+  CheckEqual(2, Cols[3], 'wide eol end col 2');
+  CheckEqual(2, RowDisplayCol(V.Text, 3), 'cursor at byte end -> col2');
+
+  { 行尾零宽续段：x + U+0301 是一簇（宽 1），字节 1/2 是族内字节 }
+  LAccent := 'x' + #$CC#$81;
+  V := Default(TScrollbackViewLine);
+  V.Text := LAccent;
+  RenderRow(B, 1, V, A, Syn, Cols);
+  CheckEqual(LAccent, CellGlyphAsString(B.CellAt(0, 1)^), 'eol cluster whole');
+  CheckEqual(1, Integer(B.CellAt(0, 1)^.Width), 'eol cluster width 1');
+  CheckEqual(' ', CellGlyphAsString(B.CellAt(1, 1)^), 'nothing after cluster');
+  CheckEqual(1, Cols[3], 'cluster eol end col 1');
+  CheckEqual(1, RowDisplayCol(LAccent, 3), 'cursor at cluster end -> col1');
+
+  { 行尾宽字 + 选中（run 列 0..2）：整字素反色 }
+  V := Default(TScrollbackViewLine);
+  V.Text := '中';
+  SetLength(V.SelRuns, 1);
+  V.SelRuns[0].ColFrom := 0;
+  V.SelRuns[0].ColTo := 2;
+  RenderRow(B, 0, V, A, Syn, Cols);
+  CheckEqual('中', CellGlyphAsString(B.CellAt(0, 0)^), 'eol selected wide whole');
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, A.Bg), 'eol selected inverted');
+  B.Free;
+end;
+
 { t04 单入口内聚：Render 规范形每行每帧选区哈希恰一次（比较与回填复用）；
   未命中帧与命中帧均成立；命中帧零重写 }
 procedure TestSingleEntryHashOnce;
@@ -1337,6 +1620,15 @@ begin
   T.Test('half lru hit evict (T2 C3)', @TestHalfLru);
   T.Test('invert single source (T2 C5)', @TestInvertSingleSource);
   T.Test('tab display single source (R27)', @TestTabDisplaySingleSource);
+  { E3-T3 F29：unicode 字素边界断言组（先测后判 → render.row 单点吸附） }
+  T.Test('unicode 字素边界：token 段吸附 (E3-T3 F29)',
+    @TestGraphemeSnapMidToken);
+  T.Test('unicode 字素边界：真实 tokenizer 吸附 (E3-T3 F29)',
+    @TestGraphemeSnapRealTokenizer);
+  T.Test('unicode 字素边界：选区 run 投影 (E3-T3 F29)',
+    @TestGraphemeSelRunProjection);
+  T.Test('unicode 字素边界：行尾零宽/宽字 (E3-T3 F29)',
+    @TestGraphemeLineEnd);
   { t13h 补一条真覆盖洞：TestSyntaxColoring 一直只声明、从未注册进 T.Test
     —— 整条「围栏 → tokenize → 分色」渲染链**零活门测**，所以滚进代码块中段
     语法高亮整块消失这件事没人发现。两条一起注册。 }

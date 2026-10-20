@@ -99,6 +99,10 @@ function BytePosAfterCol(const S: AnsiString; ACol: Integer): Integer;
 function RowDisplayStep(AStr: PAnsiChar; ALen, APos: Integer;
   out ABytes, AWidth: Integer): Boolean;
 
+{ 字节偏移 → 显示列（P/Len 面单源，零拷贝；字符串面 `RowDisplayCol` 转发
+  至此）。AByte 按 [0, ALen] 夹紧；ALen = 0 时 AP 可为 nil（不读）。 }
+function RowDisplayColP(AP: PAnsiChar; ALen, AByte: Integer): Integer;
+
 { 字节偏移 → 显示列（RowDisplayStep 累加）。AByte 按 [0, len] 夹紧；
   落字素内部时向上取整到该字素末端列（调用方应传字素边界）。 }
 function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
@@ -183,24 +187,28 @@ begin
   Result := True;
 end;
 
-function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
+function RowDisplayColP(AP: PAnsiChar; ALen, AByte: Integer): Integer;
 var
-  LLen, LPos, LStepB, LStepW: Integer;
+  LPos, LStepB, LStepW: Integer;
 begin
-  LLen := System.Length(AText);
   if AByte < 0 then
     AByte := 0
-  else if AByte > LLen then
-    AByte := LLen;
+  else if AByte > ALen then
+    AByte := ALen;
   Result := 0;
   LPos := 0;
   while LPos < AByte do
   begin
-    if not RowDisplayStep(PAnsiChar(AText), LLen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
       Break;
     Inc(LPos, LStepB);
     Inc(Result, LStepW);
   end;
+end;
+
+function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
+begin
+  Result := RowDisplayColP(PAnsiChar(AText), System.Length(AText), AByte);
 end;
 
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;

@@ -6,6 +6,7 @@ program test_syntax;
 
 uses
   nextpas.core.test,
+  nextpas.core.bench.memtrack,
   code888.tui.syntax;
 
 var
@@ -184,16 +185,10 @@ begin
   System.Str(AValue, Result);
 end;
 
-{ E3-T3 夹具暴露的死循环回归（F34）：'#' 在 Pascal/JSON/无语言上下文里既不是
-  词/引号/运算符/数字，又被文本聚拢循环排除 → 零长 token 且 LPos 不前进 =
-  TokenizeLine 死循环（10k 行夹具第 13 行 '16#1F' 实测整机挂死 12 分钟）。
-  这里用「非空 token + 起点单调不减 + 区间落在行内」三条不变量把该缺陷钉进
-  门测：表格是 语言 × 字符类 交叉项，任何未分类字符都会以零长 token 现形
-  （死循环形态在本表下表现为门测挂死 → CI 超时即红）。主路径语言（除
-  diff/markdown 首屏近似，其 hunk 尾空格按 core 口径有意留空）另加
-  「逐字节无缝覆盖」强断言。 }
-procedure TestTrickyCoverage;
-const  kLines: array[0..15] of string = (
+{ 跨语言 tricky 语料（E3-T3）：F34 死循环回归与 Into 等价腿共用一份，
+  覆盖每个字符类与病态组合（注释符/引号/转义/字符码/UTF-8/空行）。 }
+const
+  kTrickyLines: array[0..15] of string = (
     '{ Literals: 42 $FF 16#1F 1.5e-3 ''alpha'' ''fixture'' ''it''''s ok''; }',
     '16#1F 42 $FF',
     '#13#10',
@@ -210,9 +205,19 @@ const  kLines: array[0..15] of string = (
     '## md # heading',
     'plain # text ~^%$',
     '');
-  kLangs: array[0..9] of TLangId = (
+  kTrickyLangs: array[0..9] of TLangId = (
     lgNone, lgPascal, lgJSON, lgShell, lgPython, lgYaml, lgToml, lgMarkdown,
     lgDiff, lgMermaidQuiet);
+
+{ E3-T3 夹具暴露的死循环回归（F34）：'#' 在 Pascal/JSON/无语言上下文里既不是
+  词/引号/运算符/数字，又被文本聚拢循环排除 → 零长 token 且 LPos 不前进 =
+  TokenizeLine 死循环（10k 行夹具第 13 行 '16#1F' 实测整机挂死 12 分钟）。
+  这里用「非空 token + 起点单调不减 + 区间落在行内」三条不变量把该缺陷钉进
+  门测：表格是 语言 × 字符类 交叉项，任何未分类字符都会以零长 token 现形
+  （死循环形态在本表下表现为门测挂死 → CI 超时即红）。主路径语言（除
+  diff/markdown 首屏近似，其 hunk 尾空格按 core 口径有意留空）另加
+  「逐字节无缝覆盖」强断言。 }
+procedure TestTrickyCoverage;
 var
   F: TTuiTokenArray;
   I, LI, LJ: Integer;
@@ -220,13 +225,13 @@ var
   LPrevEnd: Integer;
   LFull: Boolean;
 begin
-  for LI := 0 to High(kLangs) do
-    for LJ := 0 to High(kLines) do
+  for LI := 0 to High(kTrickyLangs) do
+    for LJ := 0 to High(kTrickyLines) do
     begin
-      LLine := kLines[LJ];
-      F := TokenizeLine(LLine, kLangs[LI]);
-      LTag := 'lang' + I2S(Ord(kLangs[LI])) + '(' + LangName(kLangs[LI]) +
-        ')/line' + I2S(LJ);
+      LLine := kTrickyLines[LJ];
+      F := TokenizeLine(LLine, kTrickyLangs[LI]);
+      LTag := 'lang' + I2S(Ord(kTrickyLangs[LI])) + '(' +
+        LangName(kTrickyLangs[LI]) + ')/line' + I2S(LJ);
       LPrevEnd := 0;
       for I := 0 to High(F) do
       begin
@@ -239,8 +244,9 @@ begin
         LPrevEnd := F[I].ByteFrom + F[I].ByteLen;
       end;
       { 主路径（有状态首屏近似：diff/markdown/mermaid 之外）要求无缝覆盖 }
-      LFull := (kLangs[LI] <> lgDiff) and (kLangs[LI] <> lgMarkdown) and
-        (kLangs[LI] <> lgMermaidQuiet);
+      LFull := (kTrickyLangs[LI] <> lgDiff) and
+        (kTrickyLangs[LI] <> lgMarkdown) and
+        (kTrickyLangs[LI] <> lgMermaidQuiet);
       if LFull and (System.Length(LLine) > 0) then
         CheckEqual(System.Length(LLine), LPrevEnd,
           LTag + ' 主路径逐字节无缝覆盖');
@@ -358,6 +364,119 @@ begin
   CheckTrue(F[2].Kind = tkText, 'task tail text (inline deferred)');
 end;
 
+{ E3-T3 W1 等价安全网（Into 面 = 渲染热路径单源）：
+  ① 字符串面与 Into 面逐字节同判（offset/len/kind 三元组）——语料 = tricky
+     16 行 + 全部 256 个字节值 × 2 种构造 + UTF-8/组合字素行，10 语言全组合；
+  ② 小帽（cap = 2）只写前 2 个但 `ANeeded` 仍为完整数（超帽只计数不写，输出
+     永不截断）——服务池固定缓冲的正确性前提；
+  ③ Into 面整轮 0 次堆分配（core memtrack 实测）——渲染热路径不再产垃圾。 }
+procedure TestIntoEquivalence;
+const
+  kCapSmall = 2;
+var
+  LLines: array of string;
+  F: TTuiTokenArray;
+  LBuf: array[0..511] of TTuiTokenSpan;
+  LSmall: array[0..kCapSmall - 1] of TTuiTokenSpan;
+  LLine: string;
+  S0, S1: TMemoryStats;
+  LN, LNeed, LGot, LExp, I, J, LI, LC, LSink: Integer;
+  LTag: string;
+begin
+  { 语料：tricky + 单字节 × 2 构造 + UTF-8/组合字素 }
+  SetLength(LLines, System.Length(kTrickyLines) + 512 + 4);
+  LC := 0;
+  for I := 0 to High(kTrickyLines) do
+  begin
+    LLines[LC] := kTrickyLines[I];
+    Inc(LC);
+  end;
+  for I := 0 to 255 do
+  begin
+    SetLength(LLine, 3);
+    LLine[1] := 'a';
+    LLine[2] := AnsiChar(I);
+    LLine[3] := 'z';
+    LLines[LC] := LLine;
+    Inc(LC);
+    SetLength(LLine, 3);
+    LLine[1] := AnsiChar(I);
+    LLine[2] := 'x';
+    LLine[3] := AnsiChar(I);
+    LLines[LC] := LLine;
+    Inc(LC);
+  end;
+  LLines[LC] := '中文标题：编辑 高亮 渲染';
+  Inc(LC);
+  LLines[LC] := '😀 👍🏽 🧑‍💻 ZWJ e'#204#129' combining';
+  Inc(LC);
+  LLines[LC] := '`code` **bold** [link](x) 🚀';
+  Inc(LC);
+  LLines[LC] := #$EF#$BB#$BF'BOM 前缀';
+  Inc(LC);
+
+  for LI := 0 to High(kTrickyLangs) do
+    for J := 0 to High(LLines) do
+    begin
+      LLine := LLines[J];
+      LN := System.Length(LLine);
+      F := TokenizeLine(LLine, kTrickyLangs[LI]);
+      LTag := 'lang(' + LangName(kTrickyLangs[LI]) + ')/line' + I2S(J);
+      { ① 足帽：全量三元组 }
+      LNeed := -1;
+      LGot := TokenizeLineInto(PAnsiChar(LLine), LN, kTrickyLangs[LI],
+        @LBuf[0], 512, LNeed);
+      CheckEqual(Int64(System.Length(F)), Int64(LNeed),
+        LTag + ' Needed = 字符串面长度');
+      CheckEqual(Int64(LNeed), Int64(LGot), LTag + ' 足帽写入数 = Needed');
+      CheckTrue(LNeed <= 512, LTag + ' 语料不超 512 token（缓冲前提）');
+      for I := 0 to LNeed - 1 do
+      begin
+        CheckEqual(Int64(F[I].ByteFrom), Int64(LBuf[I].ByteFrom),
+          LTag + ' token' + I2S(I) + ' from');
+        CheckEqual(Int64(F[I].ByteLen), Int64(LBuf[I].ByteLen),
+          LTag + ' token' + I2S(I) + ' len');
+        CheckTrue(F[I].Kind = LBuf[I].Kind, LTag + ' token' + I2S(I) + ' kind');
+      end;
+      { ② 小帽：只写前 kCapSmall 个，Needed 不缩 }
+      LNeed := -1;
+      LGot := TokenizeLineInto(PAnsiChar(LLine), LN, kTrickyLangs[LI],
+        @LSmall[0], kCapSmall, LNeed);
+      CheckEqual(Int64(System.Length(F)), Int64(LNeed),
+        LTag + ' 小帽 Needed 完整');
+      if System.Length(F) < kCapSmall then
+        LExp := System.Length(F)
+      else
+        LExp := kCapSmall;
+      CheckEqual(Int64(LExp), Int64(LGot),
+        LTag + ' 小帽写入数 = min(Needed, cap)');
+      for I := 0 to LExp - 1 do
+        CheckTrue((F[I].ByteFrom = LSmall[I].ByteFrom) and
+          (F[I].ByteLen = LSmall[I].ByteLen) and
+          (F[I].Kind = LSmall[I].Kind), LTag + ' 小帽前缀逐项相等');
+    end;
+
+  { ③ 零分配：整轮 Into 面（量测区内无 Check/字符串构造） }
+  for LI := 0 to High(kTrickyLangs) do
+    TokenizeLineInto(PAnsiChar(LLines[0]), System.Length(LLines[0]),
+      kTrickyLangs[LI], @LBuf[0], 512, LNeed);   { 预热：排除首次惰性分配 }
+  LSink := 0;
+  CheckTrue(TryEnableGlobalMemoryTracking, 'memtrack 已装（拒绝空测）');
+  ResetGlobalMemoryTracker;
+  S0 := GetGlobalMemoryStats;
+  for LI := 0 to High(kTrickyLangs) do
+    for J := 0 to High(LLines) do
+    begin
+      TokenizeLineInto(PAnsiChar(LLines[J]), System.Length(LLines[J]),
+        kTrickyLangs[LI], @LBuf[0], 512, LNeed);
+      Inc(LSink, LNeed);
+    end;
+  S1 := GetGlobalMemoryStats;
+  CheckEqual(Int64(0), S1.AllocCount - S0.AllocCount,
+    'Into 面整轮 0 次堆分配（渲染热路径零垃圾）');
+  CheckTrue(LSink > 0, 'Into 面整轮产出 token');
+end;
+
 begin
   T := TTestSuite.Create('tui syntax (M13 S17a)');
   T.Test('fence detect', @TestFence);
@@ -373,6 +492,8 @@ begin
   T.Test('fold convergence (T7 ASCII-only)', @TestFoldConvergence);
   T.Test('diff first paint (R38)', @TestDiffFirstPaint);
   T.Test('markdown first paint (R38)', @TestMarkdownFirstPaint);
+  T.Test('into face equivalence + zero-alloc (E3-T3 W1)',
+    @TestIntoEquivalence);
 
   if not T.Run then
     Halt(1);

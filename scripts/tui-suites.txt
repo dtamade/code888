@@ -39,3 +39,4 @@ test_runner
 test_terminal
 test_dirty
 test_editor
+test_rowrender

@@ -32,7 +32,7 @@ uses
   code888.tui.img,
   code888.tui.theme,
   code888.tui.dirty,
-  code888.tui.render.row;
+  code888.tui.rowrender;
 
 type
   { 按块 Kind 的样式表 + 行特征样式（VIEWS.md §2.2 diff/header/note） }
@@ -61,9 +61,6 @@ type
   PTTuiDirtySet = ^TTuiDirtySet;
 
 const
-  { G11 行 tokenize 缓存槽数（renderer 侧，随行流缓存同生命周期；
-    ClearCache 重置；世代键自然失效，无需显式作废）。 }
-  kTuiTokenCacheCap = 256;
   { G11 视口 span 索引块区间上限（entries；超限回落旧逐行路，语义不变）。 }
   kTuiSpanIndexCap = 4096;
   { E2-T1 单行升级 token 帽（超帽截断；core 侧 MaxTokens 语义同形；
@@ -71,20 +68,6 @@ const
   kTuiEditorTokenCap = 256;
 
 type
-  { G11 行 tokenize 缓存槽（键：世代/块/逻辑行/段/语言/文本；
-    空结果亦缓存，fail-closed 不反复 tokenize；
-    Tokens 引用复用零拷贝；Used=false 为空槽）。 }
-  TTokenCacheEntry = record
-    Gen: Int64;
-    Block: Integer;
-    Line: Integer;
-    Seg: Integer;
-    Lang: TLangId;
-    Text: string;
-    Tokens: TTuiTokenArray;
-    Used: Boolean;
-  end;
-
   { G11 视口块→span 索引（DoRender 内每帧重建，随视口失效，无跨帧滞留；
     SpanOf[i] = 块 (FirstBlock+i) 的归属 span 下标，-1 = 无归属；
     空索引（SpanOf=nil）= 未建，调用方回落旧逐行路）。 }
@@ -94,7 +77,6 @@ type
     SpanOf: array of Integer;
   end;
 
-type
   TImagePlaceRec = record
     Top: Integer;
     Cols: Integer;
@@ -137,18 +119,16 @@ function ChromeDimmedIndexed(const ASpans: array of TTreeFoldSpan;
   ASpanIdx: Integer): Boolean;
 
 type
-  { 增量视口渲染器：只重写变化行 }
+  { 增量视口渲染器：行缓存 / token 池 / 列映射 / 回读判据全部委托单源
+    行渲染服务 `code888.tui.rowrender.TRowRenderService`（E3-T3 W2a）；
+    本类只保留每帧编排、围栏状态机、图片面与滞留视图映射。 }
   TScrollbackRenderer = class
   private
-    FCacheText: array of string;
-    FCacheKind: array of TScrollbackKind;
-    FCacheSelHash: array of QWord;     { 选区键哈希：零分配替代 RunsKey 字符串 }
-    FCacheDim: array of Boolean;       { D2：边框弱化位（末窗翻转文本不变仍重画） }
-    FCacheCount: Integer;
+    FService: TRowRenderService;      { 单源行服务（本页一实例；CONTRACT §49C） }
     FRow0: Int64;
+    FPrevRowCount: Integer;           { 上帧 painted 行数（视口变矮清尾用） }
     FFlowBlock: Integer;               { 行流缓存对应块；-1 无效 }
     FFlow: TBlockRenderLineArray;
-    FColMap: TColMapArray;         { WriteRow 列映射复用池：按需扩容、行间复用 }
     { S46：末帧视图行滞留（命中链扣减边框行；滚动区相对行 → LView 下标，
       sticky 行已剔除；逐帧覆盖，无渲染则 FLastCount = 0）。 }
     FLastView: array of TScrollbackViewLine;
@@ -185,19 +165,42 @@ type
     FFenceWrap: Integer;
     { G11 计数探针（只读属性对外；门测断言用；整数加法零堆分配）。 }
     FHalfDecodes: Integer;   { DecodeHalfCached 实际解码次数（未命中） }
-    FTokCalls: Integer;      { TokenizeLine 实际调用次数（缓存未命中） }
-    FTokHits: Integer;       { token 缓存命中次数 }
     FFenceHits: Integer;     { 围栏缓存同键命中次数 }
     FFenceResumes: Integer;  { 围栏同块滚动增量复用次数 }
     FFenceFulls: Integer;    { 围栏全扫次数 }
-    { G11 行 tokenize 缓存（随行流缓存同生命周期；round-robin，失败亦缓存）。 }
-    FTokCache: array of TTokenCacheEntry;
-    FTokNext: Integer;
     FDirty: TTuiDirtySet;
+    { E3-T3 W2a 视图缓存：键命中（内容修订/视口窗/折叠快照/选区全同）时
+      直接复用上帧视口行与 span 索引，不重建、不分配。折叠选项快照为
+      深拷贝——调用方可能原地改 Expanded/TreeSpans，别名会让比较失效。 }
+    FView: array of TScrollbackViewLine;  { 视口行工作数组（容量只增） }
+    FViewCount: Integer;
+    FViewValid: Boolean;
+    FViewRev: Int64;
+    FViewRow0: Int64;
+    FViewHeight: Integer;
+    FViewFold: TScrollbackFoldOptions;
+    FViewSel: TTextSelection;
+    FSpanIndex: TViewportSpanIndex;       { 与 FView 同帧构建/复用 }
+    function ViewCacheHit(AModel: TScrollbackModel; ARow0: Int64;
+      AHeight: Integer; const AFold: TScrollbackFoldOptions;
+      const ASelection: TTextSelection): Boolean;
+    function EnsureView(AModel: TScrollbackModel; ARow0: Int64;
+      AHeight: Integer; const AFold: TScrollbackFoldOptions;
+      const ASelection: TTextSelection): Integer;
+    procedure ViewCacheStore(AModel: TScrollbackModel; ARow0: Int64;
+      AHeight, ACount: Integer;
+      const AFold: TScrollbackFoldOptions;
+      const ASelection: TTextSelection);
+    procedure ViewCacheDrop;
     function FlowFor(AModel: TScrollbackModel; ABlock: Integer):
       TBlockRenderLineArray;
-    function RowTextEquals(ABuf: TBuffer; ARow: Integer; const AText: string;
-      ALeftX: Integer): Boolean;
+    { 单源 token 供词：scrollback 行级分词（per-line 纯函数；内容键池在
+      行服务内 O(1) 命中）。AGen 不参与——分词只依赖行体 + 语言。 }
+    procedure RowTokensInto(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
+      AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer;
+      out ANeeded: Integer);
+    function GetTokenizeCalls: Integer;
+    function GetTokenizeHits: Integer;
     { t04 单一实现入口（公开 Render 双重载均转发至此；零重复逻辑） }
     procedure DoRender(AModel: TScrollbackModel; ARow0: Int64;
       ABuf: TBuffer; const ATheme: TRenderTheme;
@@ -207,11 +210,6 @@ type
     { t13h 围栏基：视口首行 (ABlock, ARow) 之前的状态机结果，写入缓存。 }
     procedure SeedFence(AModel: TScrollbackModel; ARow0: Int64;
       ABlock, ARow: Integer);
-    { G11 行 tokenize 缓存查询（含计数探针；未命中则 tokenize 后回写）。 }
-    function TokensCached(AGen: Int64; ABlock, ALine, ASeg: Integer;
-      ALang: TLangId; const AText: string): TTuiTokenArray;
-    procedure WriteRow(ABuf: TBuffer; ARow: Integer; const AView: TScrollbackViewLine;
-      const ABase: TStyle; const ASyntax: array of TColor; ALeftX: Integer);
   public
     constructor Create;
     destructor Destroy; override;
@@ -252,7 +250,7 @@ type
     { S46：跟随收敛测量——只走行映射（不画、不碰滞留）：返回满帧短缺行数
       （sticky 占 1 行已扣；>0 即走到模型尾，锚点过头）。调用方回扣锚点
       至多 3 轮后只画一次（同 buffer 多次重绘会留短盖长的残边，
-      WriteRow 只画文本列不扫尾）。
+      行服务只画文本列不扫尾）。
       t04 内聚：无状态纯函数（不读/不写滞留与文本缓存），时序由调用方
       单次 Render 收口。 }
     function MeasureViewShortfall(AModel: TScrollbackModel; ARow0: Int64;
@@ -269,8 +267,9 @@ type
       SettleTrackedBlock = 结算当前跟踪图片块（原 SettlePlace 嵌套过程上移）；
       CollectImageRow = 块边界登记（首行/块切换登记 + 末行更新）；
       PaintImageRow = 图片行占位文本化 + 解码 + 边界登记装配；
-      PaintContentRow = 行缓存判据 + 哈希取值 + tokenize + WriteRow + 回填
-      （E-EDITOR2 T7/P7 双键合一：行绘制唯一实现，DoRender 单调用点）；
+      PaintContentRow = 行视图/行样式装配 → 单源行服务 RenderLine
+      （E3-T3 W2a：行缓存 + 回读 + 列映射 + token 池 + 计数器全在
+      rowrender；DoRender 单调用点）；
       PlaceImages = 循环末统一放置（居中 + ▀ 直写 + 标脏）。 }
     procedure DecodeHalfCached(ABlockIdx: Integer; const AImg: TScrollbackImage);
     procedure SettleTrackedBlock(var AImgBlock, AImgTop, AImgLastRow,
@@ -300,10 +299,12 @@ type
       不变量 LastFrameHashEvals <= LastFrameRows（单点复用证据）。 }
     property LastFrameRows: Integer read FLastHashRows;
     property LastFrameHashEvals: Integer read FLastHashEvals;
-    { G11 计数探针（只读零分配；门测断言缓存命中行为用）。 }
+    { G11 计数探针（只读零分配；门测断言缓存命中行为用）。
+      Tokenize 计数代理单源行服务（TokCalls/TokHits），语义与旧缓存同：
+      lgNone/空行不触词不计。 }
     property HalfDecodeCount: Integer read FHalfDecodes;
-    property TokenizeCalls: Integer read FTokCalls;
-    property TokenizeHits: Integer read FTokHits;
+    property TokenizeCalls: Integer read GetTokenizeCalls;
+    property TokenizeHits: Integer read GetTokenizeHits;
     property FenceCacheHits: Integer read FFenceHits;
     property FenceResumes: Integer read FFenceResumes;
     property FenceFullScans: Integer read FFenceFulls;
@@ -323,17 +324,25 @@ function StyleForKind(const ATheme: TRenderTheme; AKind: TScrollbackKind): TStyl
 function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   const AText: string; ALang: TLangId): TTuiTokenArray;
 
-{ T2 反色单源：反色唯一实现是 render.row.RenderRowInvertStyle，
-  本单元不再设转发壳（C5；调用方直调 render.row）。 }
+{ E3-T3 零分配 Into 面（升级面与行级回落共用同一九值映射/坐标换算单源；
+  TuiEditorLineTokens 转发至此，数组面只服务门测与旧调用点）。
+  AOut 容量 ACap；ANeeded = 真实 token 数（可 > ACap → 调用方扩容重取一次）。
+  AP/ALen 为行体视图：前沿内不用（升级面按行号取），回落面零拷贝分词。 }
+procedure EditorTokensInto(AH: TEditorHighlight; ALine, AFrontier: Integer;
+  AP: PAnsiChar; ALen: Integer; ALang: TLangId;
+  AOut: PTuiTokenSpan; ACap: Integer; out ANeeded: Integer);
 
-{ 选区区间哈希（纯函数；行选区缓存键。实现委托 core checksum.fnv64
-  增量步进，零堆分配；仅缓存比较用，值不落盘不跨进程比较） }
+{ T2 反色单源：反色唯一实现是 rowrender.TuiRowInvertStyle（render.row
+  只保留旧名转发）。 }
+
+{ 选区区间哈希（纯函数；行选区缓存键。薄转发 rowrender.TuiSelRunsHash，
+  实现委托 core checksum.fnv64 增量步进，零堆分配；仅缓存比较用，
+  值不落盘不跨进程比较） }
 function SelRunsHash(const ARuns: array of TScrollbackSelRun): QWord;
 
 implementation
 
 uses
-  nextpas.core.checksum.fnv64,
   { E2-T1：升级 token 九值映射的源枚举（TToken/TTokenKind/PToken）在此取用；
     与 code888.tui.syntax 的同名值（tkKeyword/tkString/tkComment/tkNumber/
     tkAdded/tkRemoved）双域共存，故函数体内两侧枚举**全限定**，不靠 uses
@@ -369,56 +378,88 @@ begin
   end;
 end;
 
-{ E2-T1 升级面 token 消费实现（见接口注；九值映射 CONTRACT §E1.1-4：
+{ E2-T1 升级面 token 消费（见接口注；九值映射 CONTRACT §E1.1-4：
   tkNormal→tkText、tkSymbol→tkOperator、tkDirective→tkType、tkAdded/
-  tkRemoved 1:1（R38 追加），其余四值 1:1。
-  栈缓冲定帽 kTuiEditorTokenCap，超帽由 core 侧 MaxTokens 截断——长行尾段
-  回落行基础色，不重建动态缓冲）。 }
+  tkRemoved 1:1（R38 追加））。
+  E3-T3：映射与 1-based→0-based 换算只在 `EditorTokensInto` 一处；本数组面
+  为薄包装（门测/旧调用点），渲染热路径直调 Into 面走 token 池零分配。 }
+procedure EditorTokensInto(AH: TEditorHighlight; ALine, AFrontier: Integer;
+  AP: PAnsiChar; ALen: Integer; ALang: TLangId;
+  AOut: PTuiTokenSpan; ACap: Integer; out ANeeded: Integer);
+var
+  LBuf: array[0..kTuiEditorTokenCap - 1] of TToken;
+  LN, I, LLimit: Integer;
+begin
+  ANeeded := 0;
+  if ACap < 0 then
+    ACap := 0;
+  { 前沿外（含未建升级面/负行号）：回落首屏行级，渲染不触发同步分词 }
+  if (AH <> nil) and (ALine >= 0) and (ALine <= AFrontier) then
+  begin
+    LN := AH.UpgradeTokens(ALine, @LBuf[0], kTuiEditorTokenCap);
+    if LN > 0 then
+    begin
+      LLimit := LN;
+      if LLimit > ACap then
+        LLimit := ACap;
+      for I := 0 to LLimit - 1 do
+      begin
+        { R38 修正：core `TToken.Start` 全族口径为 **1-based 列**（pascal/diff/
+          markdown/shell 逐家核实：pascal `Emit(Start,…)` 取 1-based 扫描位、
+          diff `LexEmit(…,1,…)`/markdown `LIndent+1` 同观；core 门测亦按 1
+          起断言），本域 `TTuiToken.ByteFrom` 为 0-based——换算与九值词映射
+          同在 `EditorTokensInto` 一处落地（§E1.6 单源），消费方零换算。 }
+        AOut[I].ByteFrom := LBuf[I].Start - 1;
+        AOut[I].ByteLen := LBuf[I].Len;
+        case LBuf[I].Kind of
+          nextpas.core.tui.widget.syntax.tkNormal:
+            AOut[I].Kind := code888.tui.syntax.tkText;
+          nextpas.core.tui.widget.syntax.tkKeyword:
+            AOut[I].Kind := code888.tui.syntax.tkKeyword;
+          nextpas.core.tui.widget.syntax.tkString:
+            AOut[I].Kind := code888.tui.syntax.tkString;
+          nextpas.core.tui.widget.syntax.tkComment:
+            AOut[I].Kind := code888.tui.syntax.tkComment;
+          nextpas.core.tui.widget.syntax.tkNumber:
+            AOut[I].Kind := code888.tui.syntax.tkNumber;
+          nextpas.core.tui.widget.syntax.tkDirective:
+            AOut[I].Kind := code888.tui.syntax.tkType;
+          nextpas.core.tui.widget.syntax.tkAdded:
+            AOut[I].Kind := code888.tui.syntax.tkAdded;
+          nextpas.core.tui.widget.syntax.tkRemoved:
+            AOut[I].Kind := code888.tui.syntax.tkRemoved;
+        else
+          { tkSymbol → tkOperator（与首屏标点串同色） }
+          AOut[I].Kind := code888.tui.syntax.tkOperator;
+        end;
+      end;
+      ANeeded := LN;
+      Exit;
+    end;
+  end;
+  { 行级回落：零分配 Into（写满 ACap 前缀，报真实总数） }
+  TokenizeLineInto(AP, ALen, ALang, AOut, ACap, ANeeded);
+end;
+
+{ 数组面薄包装：先按升级面帽取（超帽由 UpgradeTokens 截断，语义同旧），
+  行级回落超帽时长行按需扩容重取一次（不截断）。 }
 function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   const AText: string; ALang: TLangId): TTuiTokenArray;
 var
-  LBuf: array[0..kTuiEditorTokenCap - 1] of TToken;
-  LN, I: Integer;
+  LNeed, LGot: Integer;
 begin
   Result := nil;
-  { 前沿外（含未建升级面/负行号）：回落首屏行级，渲染不触发同步分词 }
-  if (AH = nil) or (ALine < 0) or (ALine > AFrontier) then
-    Exit(TokenizeLine(AText, ALang));
-  LN := AH.UpgradeTokens(ALine, @LBuf[0], kTuiEditorTokenCap);
-  if LN <= 0 then
-    Exit(TokenizeLine(AText, ALang));
-  System.SetLength(Result, LN);
-  for I := 0 to LN - 1 do
+  System.SetLength(Result, kTuiEditorTokenCap);
+  EditorTokensInto(AH, ALine, AFrontier, PAnsiChar(AText),
+    System.Length(AText), ALang, @Result[0], kTuiEditorTokenCap, LNeed);
+  if LNeed > kTuiEditorTokenCap then
   begin
-    { R38 修正：core `TToken.Start` 全族口径为 **1-based 列**（pascal/diff/
-      markdown/shell 逐家核实：pascal `Emit(Start,…)` 取 1-based 扫描位、
-      diff `LexEmit(…,1,…)`/markdown `LIndent+1` 同观；core 门测亦按 1
-      起断言），本域 `TTuiToken.ByteFrom` 为 0-based——换算与九值词映射
-      同在 `TuiEditorLineTokens` 一处落地（§E1.6 单源），消费方零换算。 }
-    Result[I].ByteFrom := LBuf[I].Start - 1;
-    Result[I].ByteLen := LBuf[I].Len;
-    case LBuf[I].Kind of
-      nextpas.core.tui.widget.syntax.tkNormal:
-        Result[I].Kind := code888.tui.syntax.tkText;
-      nextpas.core.tui.widget.syntax.tkKeyword:
-        Result[I].Kind := code888.tui.syntax.tkKeyword;
-      nextpas.core.tui.widget.syntax.tkString:
-        Result[I].Kind := code888.tui.syntax.tkString;
-      nextpas.core.tui.widget.syntax.tkComment:
-        Result[I].Kind := code888.tui.syntax.tkComment;
-      nextpas.core.tui.widget.syntax.tkNumber:
-        Result[I].Kind := code888.tui.syntax.tkNumber;
-      nextpas.core.tui.widget.syntax.tkDirective:
-        Result[I].Kind := code888.tui.syntax.tkType;
-      nextpas.core.tui.widget.syntax.tkAdded:
-        Result[I].Kind := code888.tui.syntax.tkAdded;
-      nextpas.core.tui.widget.syntax.tkRemoved:
-        Result[I].Kind := code888.tui.syntax.tkRemoved;
-    else
-      { tkSymbol → tkOperator（与首屏标点串同色） }
-      Result[I].Kind := code888.tui.syntax.tkOperator;
-    end;
-  end;
+    System.SetLength(Result, LNeed);
+    EditorTokensInto(AH, ALine, AFrontier, PAnsiChar(AText),
+      System.Length(AText), ALang, @Result[0], LNeed, LGot);
+  end
+  else
+    System.SetLength(Result, LNeed);
 end;
 
 { 图片放置候选（sbImage 块可见行带收集；循环末统一放置：
@@ -478,29 +519,19 @@ begin
   end;
 end;
 
-{ 选区区间哈希（委托 core checksum.fnv64 单源；空数组返回偏移值，
+{ 选区区间哈希（薄转发单源 `rowrender.TuiSelRunsHash`；空数组返回偏移值，
   语义同 core；区间/数量变化必重写——门测 TestSelRunsHash 锁定） }
 function SelRunsHash(const ARuns: array of TScrollbackSelRun): QWord;
-var
-  I: Integer;
-  N: SizeInt;
 begin
-  Result := FNV1A64_OFFSET;
   if System.Length(ARuns) = 0 then
-    Exit; { 空输入返回偏移值，语义同 core Fnv1a64OfBytes(nil) }
-  for I := 0 to System.Length(ARuns) - 1 do
-  begin
-    Result := Fnv1a64Update(Result, @ARuns[I].ColFrom, SizeOf(ARuns[I].ColFrom));
-    Result := Fnv1a64Update(Result, @ARuns[I].ColTo, SizeOf(ARuns[I].ColTo));
-  end;
-  N := System.Length(ARuns);
-  Result := Fnv1a64Update(Result, @N, SizeOf(N));
+    Exit(TuiSelRunsHash(nil, 0));
+  Result := TuiSelRunsHash(PTuiSelRun(@ARuns[0]), System.Length(ARuns));
 end;
 
 { R27：原 ColumnCountOf（宽字符列数）已删——零调用点，且 tab 盲区会形成
   第二宽度口径；显示宽度单源走 selection.RowDisplayCol / RowDisplayStep。 }
 
-{ T2 反色单源：唯一实现 render.row.RenderRowInvertStyle（见接口注）。 }
+{ T2 反色单源：唯一实现 rowrender.TuiRowInvertStyle（render.row 只转发）。 }
 
 { T2 LRU 原语实现（线性扫 CAP 槽；Store 只在 Find 未命中后调用，
   故无重复块；round-robin 逐出）。 }
@@ -765,9 +796,9 @@ begin
     ACurrBand0, AImagePixels, AModel, APlaces, APlaceCount);
 end;
 
-{ E-EDITOR2 T7/P7 双键合一：DoRender 行循环的逐行判据（缓存键比较/回填）、
-  选区哈希取值（每行恰一次）、tokenize、绘制全部折叠在本实现内；
-  DoRender 只做每帧编排，单调用点（check-duplication 规则 21 守护）。 }
+{ E3-T3 W2a：行绘制唯一实现 = 单源行服务 `TRowRenderService.RenderLine`
+  （行缓存键 + 回读探针 + 列映射 + token 池 + 计数器全在 `rowrender`）。
+  本过程只做「视图 → 行样式」装配；DoRender 单调用点（规则 21 守护）。 }
 procedure TScrollbackRenderer.PaintContentRow(AIdx, ADstRow: Integer;
   ARow0: Int64;
   var AView: array of TScrollbackViewLine; AKind: TScrollbackKind;
@@ -776,53 +807,37 @@ procedure TScrollbackRenderer.PaintContentRow(AIdx, ADstRow: Integer;
   AModel: TScrollbackModel;
   const AFold: TScrollbackFoldOptions; ALeftX: Integer);
 var
-  LSame: Boolean;
   LStyle: TStyle;
-  LSelHash: QWord;
+  LRow: TTuiRowView;
 begin
-  { t04：选区哈希每行每帧恰一次（比较与回填复用 LSelHash；栈上 QWord，
-    零堆分配）；RowTextEquals 仅候选命中路径（前置键全等才触达，短路求值）。 }
-  LSelHash := SelRunsHash(AView[AIdx].SelRuns);
-  LSame := (ARow0 = FRow0) and (AIdx < FCacheCount);
-  if LSame then
-    LSame := (FCacheText[AIdx] = AView[AIdx].Text);
-  if LSame then
-    LSame := (FCacheKind[AIdx] = AKind);
-  if LSame then
-    LSame := (FCacheSelHash[AIdx] = LSelHash);
-  if LSame then
-    LSame := (FCacheDim[AIdx] = AChromeDim);
-  { 刀 55：半块像素行豁免文本回读——buffer 真值是 ▀ 色块而非占位空格，
-    文本比较恒假 → 每帧假阳性 SetString（先写空格再被 cells 覆盖）。
-    缓存字段相等即视为稳定，cells 由循环末每帧重画 }
-  if LSame and (not ACurrHalf) then
-    LSame := RowTextEquals(ABuf, ADstRow, AView[AIdx].Text, ALeftX);
-  if not LSame then
+  LStyle := StyleForKind(ATheme, AKind);
+  LStyle := StyleForHint(ATheme, LStyle, HintOf(AView[AIdx],
+    FlowFor(AModel, AView[AIdx].BlockIndex)));
+  { D2：旧窗边框弱化（与 D5 摘要同色系 Soft，层级语言统一） }
+  if AChromeDim then
+    LStyle := ATheme.ToolResult;
+  LRow := Default(TTuiRowView);
+  LRow.P := PAnsiChar(AView[AIdx].Text);
+  LRow.Len := System.Length(AView[AIdx].Text);
+  if System.Length(AView[AIdx].SelRuns) > 0 then
   begin
-    LStyle := StyleForKind(ATheme, AKind);
-    LStyle := StyleForHint(ATheme, LStyle, HintOf(AView[AIdx], FlowFor(AModel,
-      AView[AIdx].BlockIndex)));
-    { D2：旧窗边框弱化（与 D5 摘要同色系 Soft，层级语言统一） }
-    if AChromeDim then
-      LStyle := ATheme.ToolResult;
-    if AView[AIdx].Lang <> lgNone then
-      { G11：行 tokenize 结果随行流缓存（未命中才调 TokenizeLine）。 }
-      AView[AIdx].Tokens := TokensCached(AModel.Generation,
-        AView[AIdx].BlockIndex, AView[AIdx].LogicalLine, AView[AIdx].SegIdx,
-        AView[AIdx].Lang, AView[AIdx].Text)
-    else
-      SetLength(AView[AIdx].Tokens, 0);
-    WriteRow(ABuf, ADstRow, AView[AIdx], LStyle, ATheme.SyntaxPalette,
-      ALeftX);
-    if AIdx < System.Length(FCacheText) then
-      FCacheText[AIdx] := AView[AIdx].Text;
-    if AIdx < System.Length(FCacheKind) then
-      FCacheKind[AIdx] := AKind;
-    if AIdx < System.Length(FCacheSelHash) then
-      FCacheSelHash[AIdx] := LSelHash;
-    if AIdx < System.Length(FCacheDim) then
-      FCacheDim[AIdx] := AChromeDim;
-  end;
+    { 布局同构（CONTRACT §49B：TTuiSelRun 与 TScrollbackSelRun 同序同宽），
+      零拷贝别名借用；行服务只在本次调用内读。 }
+    LRow.SelRuns := PTuiSelRun(@AView[AIdx].SelRuns[0]);
+    LRow.SelCount := System.Length(AView[AIdx].SelRuns);
+    LRow.SelHash := TuiSelRunsHash(LRow.SelRuns, LRow.SelCount);
+  end
+  else
+    LRow.SelHash := TuiSelRunsHash(nil, 0);
+  LRow.Source := rsScrollback;
+  LRow.SourceTag := AModel.Generation;
+  LRow.Lang := AView[AIdx].Lang;
+  LRow.TokGen := AModel.Generation;
+  LRow.CaretByte := -1;
+  LRow.TokId := TuiRowTokId(AView[AIdx].BlockIndex, AView[AIdx].LogicalLine,
+    AView[AIdx].SegIdx);
+  FService.RenderLine(ABuf, ADstRow, ALeftX, 0, LRow, LStyle,
+    ATheme.SyntaxPalette, False);
 end;
 
 procedure TScrollbackRenderer.PlaceImages(ABuf: TBuffer;
@@ -980,42 +995,24 @@ begin
   Inc(FFenceFulls); { G11 计数探针：全扫次数 }
 end;
 
-{ G11 行 tokenize 缓存实现（Q3；随行流缓存同生命周期，round-robin；
-  键：世代/块/逻辑行/段/语言/文本；空结果亦缓存 fail-closed；
-  Tokens 引用复用零拷贝；行流 FFlow 只读快照保持，不碰 blockrender 类型面）。 }
-function TScrollbackRenderer.TokensCached(AGen: Int64; ABlock, ALine,
-  ASeg: Integer; ALang: TLangId; const AText: string): TTuiTokenArray;
-var
-  I: Integer;
+{ G11 行 tokenize 供词（单源行服务的 `TTuiTokensInto` 面）：scrollback 行级
+  分词是 (行体, 语言) 的纯函数；内容键池 / 命中计数 / 缓冲复用由行服务统一
+  承担（O(1) 键查，F24）。 }
+procedure TScrollbackRenderer.RowTokensInto(AP: PAnsiChar; ALen: Integer;
+  ALang: TLangId; AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer;
+  out ANeeded: Integer);
 begin
-  Result := nil;
-  for I := 0 to System.Length(FTokCache) - 1 do
-    if FTokCache[I].Used and (FTokCache[I].Gen = AGen) and
-       (FTokCache[I].Block = ABlock) and (FTokCache[I].Line = ALine) and
-       (FTokCache[I].Seg = ASeg) and (FTokCache[I].Lang = ALang) and
-       (FTokCache[I].Text = AText) then
-    begin
-      Inc(FTokHits);
-      Result := FTokCache[I].Tokens;
-      Exit;
-    end;
-  Inc(FTokCalls);
-  Result := TokenizeLine(AText, ALang);
-  if System.Length(FTokCache) <= 0 then
-    Exit;
-  if (FTokNext < 0) or (FTokNext >= System.Length(FTokCache)) then
-    FTokNext := 0;
-  FTokCache[FTokNext].Gen := AGen;
-  FTokCache[FTokNext].Block := ABlock;
-  FTokCache[FTokNext].Line := ALine;
-  FTokCache[FTokNext].Seg := ASeg;
-  FTokCache[FTokNext].Lang := ALang;
-  FTokCache[FTokNext].Text := AText;
-  FTokCache[FTokNext].Tokens := Result;
-  FTokCache[FTokNext].Used := True;
-  FTokNext := FTokNext + 1;
-  if FTokNext >= System.Length(FTokCache) then
-    FTokNext := 0;
+  TokenizeLineInto(AP, ALen, ALang, AOut, ACap, ANeeded);
+end;
+
+function TScrollbackRenderer.GetTokenizeCalls: Integer;
+begin
+  Result := Integer(FService.Counters.TokCalls);
+end;
+
+function TScrollbackRenderer.GetTokenizeHits: Integer;
+begin
+  Result := Integer(FService.Counters.TokHits);
 end;
 
 constructor TScrollbackRenderer.Create;
@@ -1023,8 +1020,9 @@ var
   I: Integer;
 begin
   inherited Create;
+  FService := TRowRenderService.Create(@RowTokensInto);
   FRow0 := -1;
-  FCacheCount := 0;
+  FPrevRowCount := 0;
   FFlowBlock := -1;
   FHalfBlock := -1;
   FLastCount := 0;
@@ -1039,25 +1037,19 @@ begin
   FFenceRow := -1;
   FFenceWrap := -1;
   FHalfDecodes := 0;
-  FTokCalls := 0;
-  FTokHits := 0;
   FFenceHits := 0;
   FFenceResumes := 0;
   FFenceFulls := 0;
-  FTokNext := 0;
-  { G11：半块 LRU 槽按 version 单源容量分配（空槽 BlockIndex=-1）；
-    行 tokenize 缓存槽分配（空槽 Used=False）。 }
+  { G11：半块 LRU 槽按 version 单源容量分配（空槽 BlockIndex=-1）。 }
   System.SetLength(FHalfCache, CODE888_TUI_IMAGE_LRU_CAP);
   for I := 0 to System.Length(FHalfCache) - 1 do
     FHalfCache[I].BlockIndex := -1;
   FHalfNext := 0;
-  System.SetLength(FTokCache, kTuiTokenCacheCap);
-  for I := 0 to System.Length(FTokCache) - 1 do
-    FTokCache[I].Used := False;
 end;
 
 destructor TScrollbackRenderer.Destroy;
 begin
+  FService.Free;
   inherited Destroy;
 end;
 
@@ -1065,7 +1057,7 @@ procedure TScrollbackRenderer.ClearCache;
 var
   I: Integer;
 begin
-  FCacheCount := 0;
+  FPrevRowCount := 0;
   FRow0 := -1;
   FHalfBlock := -1;
   FLastCount := 0;
@@ -1080,22 +1072,19 @@ begin
   FFenceRow := -1;
   FFenceWrap := -1;
   FHalfDecodes := 0;
-  FTokCalls := 0;
-  FTokHits := 0;
   FFenceHits := 0;
   FFenceResumes := 0;
   FFenceFulls := 0;
-  FTokNext := 0;
-  { G11：LRU 槽重置为空（容量保持 version 单源）；token 缓存槽清空。 }
+  { E3-T3 W2a：视图缓存作废（内容重建后首帧重建） }
+  ViewCacheDrop;
+  { 行槽 + token 池 + 计数器一次作废（单源：行渲染服务）。 }
+  FService.InvalidateAll;
+  { G11：LRU 槽重置为空（容量保持 version 单源）。 }
   if System.Length(FHalfCache) <> CODE888_TUI_IMAGE_LRU_CAP then
     System.SetLength(FHalfCache, CODE888_TUI_IMAGE_LRU_CAP);
   for I := 0 to System.Length(FHalfCache) - 1 do
     FHalfCache[I].BlockIndex := -1;
   FHalfNext := 0;
-  if System.Length(FTokCache) <> kTuiTokenCacheCap then
-    System.SetLength(FTokCache, kTuiTokenCacheCap);
-  for I := 0 to System.Length(FTokCache) - 1 do
-    FTokCache[I].Used := False;
   TuiDirtyClear(FDirty);
 end;
 
@@ -1157,13 +1146,77 @@ procedure TScrollbackRenderer.InvalidateLastView;
 begin
   FLastCount := 0;
   FLastRow0 := -1;
+  { E3-T3 W2a：折叠切换等非内容变更 → 视图缓存同步作废 }
+  ViewCacheDrop;
+end;
+
+{ E3-T3 W2a：视图缓存键的精确比较（无哈希碰撞风险；O(折叠项数)）。
+  Fold 选项的 Expanded/TreeSpans 是 managed 数组，调用方可能原地改元素，
+  因此缓存侧存深拷贝快照，逐字段比较而非别名比较。 }
+function SameTextSelection(const A, B: TTextSelection): Boolean;
+begin
+  if A.Active <> B.Active then
+    Exit(False);
+  { 未激活：行内不产 SelRuns（AddSelRunsToLine 首判 Active），Anchor/Head
+    只是残留坐标 → 一律等价，测量帧与渲染帧才能共命中同一视图缓存。 }
+  if not A.Active then
+    Exit(True);
+  Result := (A.Mode = B.Mode) and
+    (A.Anchor.X = B.Anchor.X) and (A.Anchor.Y = B.Anchor.Y) and
+    (A.Head.X = B.Head.X) and (A.Head.Y = B.Head.Y);
+end;
+
+function SameFoldOptions(const A, B: TScrollbackFoldOptions): Boolean;
+var
+  I: Integer;
+begin
+  if (A.ToolResultRows <> B.ToolResultRows) or
+    (A.GroupMax <> B.GroupMax) then
+    Exit(False);
+  if System.Length(A.Expanded) <> System.Length(B.Expanded) then
+    Exit(False);
+  for I := 0 to System.Length(A.Expanded) - 1 do
+    if A.Expanded[I] <> B.Expanded[I] then
+      Exit(False);
+  if System.Length(A.TreeSpans) <> System.Length(B.TreeSpans) then
+    Exit(False);
+  for I := 0 to System.Length(A.TreeSpans) - 1 do
+    if (A.TreeSpans[I].BlockFrom <> B.TreeSpans[I].BlockFrom) or
+      (A.TreeSpans[I].BlockTo <> B.TreeSpans[I].BlockTo) or
+      (A.TreeSpans[I].Collapsed <> B.TreeSpans[I].Collapsed) or
+      (A.TreeSpans[I].State <> B.TreeSpans[I].State) or
+      (A.TreeSpans[I].Summary <> B.TreeSpans[I].Summary) then
+      Exit(False);
+  Result := True;
+end;
+
+procedure SnapshotFoldOptions(const ASrc: TScrollbackFoldOptions;
+  var ADst: TScrollbackFoldOptions);
+var
+  I: Integer;
+begin
+  ADst.ToolResultRows := ASrc.ToolResultRows;
+  ADst.GroupMax := ASrc.GroupMax;
+  if System.Length(ADst.Expanded) <> System.Length(ASrc.Expanded) then
+    System.SetLength(ADst.Expanded, System.Length(ASrc.Expanded));
+  for I := 0 to System.Length(ASrc.Expanded) - 1 do
+    ADst.Expanded[I] := ASrc.Expanded[I];
+  if System.Length(ADst.TreeSpans) <> System.Length(ASrc.TreeSpans) then
+    System.SetLength(ADst.TreeSpans, System.Length(ASrc.TreeSpans));
+  for I := 0 to System.Length(ASrc.TreeSpans) - 1 do
+  begin
+    ADst.TreeSpans[I].BlockFrom := ASrc.TreeSpans[I].BlockFrom;
+    ADst.TreeSpans[I].BlockTo := ASrc.TreeSpans[I].BlockTo;
+    ADst.TreeSpans[I].Summary := ASrc.TreeSpans[I].Summary;
+    ADst.TreeSpans[I].Collapsed := ASrc.TreeSpans[I].Collapsed;
+    ADst.TreeSpans[I].State := ASrc.TreeSpans[I].State;
+  end;
 end;
 
 function TScrollbackRenderer.MeasureViewShortfall(AModel: TScrollbackModel;
   ARow0: Int64; const AFold: TScrollbackFoldOptions;
   AHeight: Integer): Integer;
 var
-  LView: array of TScrollbackViewLine;
   LSticky: TScrollbackViewLine;
   LFull, LCount: Integer;
 begin
@@ -1174,9 +1227,15 @@ begin
   LFull := AHeight - Ord(LSticky.BlockIndex >= 0);
   if LFull <= 0 then
     Exit;
-  SetLength(LView, LFull);
-  LCount := AModel.ViewportLinesFold(ARow0, LFull, AFold, LView,
-    Default(TTextSelection));
+  { E3-T3 W2a：行数只由 (修订, Row0, 窗高, 折叠) 决定——选区只加 SelRuns、
+    不改行数。主视图缓存键在这些维度全同时直接复用行数（稳态零重建）；
+    否则经单一构建入口 EnsureView（顺带种下渲染缓存，随后 Render 直接命中）。 }
+  if FViewValid and (FViewRev = AModel.Revision) and (FViewRow0 = ARow0) and
+    (FViewHeight = LFull) and SameFoldOptions(FViewFold, AFold) then
+    LCount := FViewCount
+  else
+    LCount := EnsureView(AModel, ARow0, LFull, AFold,
+      Default(TTextSelection));
   Result := LFull - LCount;
   if Result < 0 then
     Result := 0;
@@ -1185,7 +1244,7 @@ end;
 { D2 合成边框样式通道：边框行归属窗判定（TreeSpans 根序，末元素即
   最新窗）。非末窗 + 终态 done → 弱化；末窗/失败/进行中/无归属恒亮
   （D6 默认亮）。调用方（paint 循环）以 AFold.TreeSpans 现帧为准；
-  跨帧末窗翻转由 FCacheDim 列感知（文本键不变仍重画）。 }
+  跨帧末窗翻转由行服务键的样式位感知（文本键不变仍重画）。 }
 function ChromeDimmed(const ASpans: array of TTreeFoldSpan;
   ABlock: Integer): Boolean;
 begin
@@ -1211,6 +1270,56 @@ procedure TScrollbackRenderer.Render(AModel: TScrollbackModel; ARow0: Int64;
 begin
   DoRender(AModel, ARow0, ABuf, ATheme, AFold, ASelection,
     AHeight, ATopRow, AImagePixels, ALeftX, AColWidth);
+end;
+
+function TScrollbackRenderer.ViewCacheHit(AModel: TScrollbackModel;
+  ARow0: Int64; AHeight: Integer;
+  const AFold: TScrollbackFoldOptions;
+  const ASelection: TTextSelection): Boolean;
+begin
+  Result := FViewValid and (FViewRev = AModel.Revision) and
+    (FViewRow0 = ARow0) and (FViewHeight = AHeight) and
+    SameFoldOptions(FViewFold, AFold) and
+    SameTextSelection(FViewSel, ASelection);
+end;
+
+{ 视口行唯一构建入口：键命中直接复用；不中才重建并刷新 span 索引。
+  列宽不参与键（视口行内容只由模型/折叠/选区决定，列宽只影响图片居中）。 }
+function TScrollbackRenderer.EnsureView(AModel: TScrollbackModel;
+  ARow0: Int64; AHeight: Integer; const AFold: TScrollbackFoldOptions;
+  const ASelection: TTextSelection): Integer;
+begin
+  if ViewCacheHit(AModel, ARow0, AHeight, AFold, ASelection) then
+    Exit(FViewCount);
+  if System.Length(FView) < AHeight then
+    System.SetLength(FView, AHeight);
+  FViewCount := AModel.ViewportLinesFold(ARow0, AHeight, AFold, FView,
+    ASelection);
+  { G11：视口块→span 索引与视图行同帧建一次（Q2；行查询 O(1)）。 }
+  BuildViewportSpanIndexFromView(FView, FViewCount, AFold.TreeSpans,
+    FSpanIndex);
+  ViewCacheStore(AModel, ARow0, AHeight, FViewCount, AFold, ASelection);
+  Result := FViewCount;
+end;
+
+procedure TScrollbackRenderer.ViewCacheStore(AModel: TScrollbackModel;
+  ARow0: Int64; AHeight, ACount: Integer;
+  const AFold: TScrollbackFoldOptions;
+  const ASelection: TTextSelection);
+begin
+  FViewCount := ACount;
+  FViewRev := AModel.Revision;
+  FViewRow0 := ARow0;
+  FViewHeight := AHeight;
+  SnapshotFoldOptions(AFold, FViewFold);
+  FViewSel := ASelection;
+  FViewValid := True;
+end;
+
+procedure TScrollbackRenderer.ViewCacheDrop;
+begin
+  FViewValid := False;
+  FViewCount := 0;
 end;
 
 procedure TScrollbackRenderer.DoRender(AModel: TScrollbackModel; ARow0: Int64;
@@ -1243,9 +1352,6 @@ var
   LEvals: Integer;
   { SESSION-TREE：主列绘制域（AColWidth=0 回落整 buffer 宽） }
   LColW: Integer;
-  { G11：视口块→span 索引（本帧局部，每帧重建，随视口失效；
-    空索引回落旧逐行路，语义不变）。 }
-  LSpanIndex: TViewportSpanIndex;
 
 
 begin
@@ -1262,9 +1368,10 @@ begin
     ABuf.SetString(ALeftX, ATopRow, LSticky.Text, ATheme.User);
     Dec(AHeight);
   end;
-  LCount := AHeight;
-  SetLength(LView, LCount);
-  LCount := AModel.ViewportLinesFold(ARow0, LCount, AFold, LView, ASelection);
+  { E3-T3 W2a：稳态帧视图缓存（内容修订/视口窗/折叠/选区全同 → 复用上帧
+    视口行与 span 索引；键不中才重建并分配）。 }
+  LCount := EnsureView(AModel, ARow0, AHeight, AFold, ASelection);
+  LView := FView;
   { S46：滞留末帧（命中链用；含边框哨兵行；sticky 已在 LView 之外）。
     使用契约：滞留 = 最后一次 painted 帧；世代/首行失配即过期回落旧路径
     （尾部追加与流式文本不增世代，上方映射不变；fold 切换由下帧 Render
@@ -1273,19 +1380,10 @@ begin
   FLastSticky := LSticky.BlockIndex >= 0;
   FLastGen := AModel.Generation;
   FLastRow0 := ARow0;
-  if System.Length(FLastView) < LCount then
-    System.SetLength(FLastView, LCount);
-  for I := 0 to LCount - 1 do
-    FLastView[I] := LView[I];
-  if LCount > System.Length(FCacheText) then
-  begin
-    SetLength(FCacheText, LCount);
-    SetLength(FCacheKind, LCount);
-    SetLength(FCacheSelHash, LCount);
-    SetLength(FCacheDim, LCount);
-  end;
-  { G11：视口块→span 索引每帧建一次（Q2；行查询 O(1)，原逐行扫 O(V·S)）。 }
-  BuildViewportSpanIndexFromView(LView, LCount, AFold.TreeSpans, LSpanIndex);
+  { 滞留帧 = 本帧视图的别名（引用计数一次；逐行复制是每帧 O(视口) 无谓
+    开销，且两数组内容永远一致）。 }
+  FLastView := LView;
+  { G11：视口块→span 索引与视图行同帧复用（见上）。 }
   { S17b 围栏状态机：```lang 开 → 同语言 tokenize → ``` 关（跨块连续）。
     t13h：初值取**视口首行之前**的状态（SeedFence 沿块首重扫同一套判据），
     不再恒 False——滚进代码块中段时开围栏那几行已在视口之上，恒 False 会让
@@ -1352,28 +1450,23 @@ begin
     { D2：边框弱化位进缓存键（文本/kind/选区全同但末窗翻转 → 重画） }
     LChromeDim := (LView[I].LogicalLine = kChromeLogicalLine);
     if LChromeDim then
-      if System.Length(LSpanIndex.SpanOf) = 0 then
+      if System.Length(FSpanIndex.SpanOf) = 0 then
         LChromeDim := ChromeDimmed(AFold.TreeSpans, LView[I].BlockIndex)
       else
         { G11：索引查询 O(1)（与旧逐行扫逐项一致，门测锁定）。 }
         LChromeDim := ChromeDimmedIndexed(AFold.TreeSpans,
-          ViewportSpanLookup(LSpanIndex, LView[I].BlockIndex));
+          ViewportSpanLookup(FSpanIndex, LView[I].BlockIndex));
     { E-EDITOR2 T7/P7 双键合一：逐行判据 + 选区哈希取值 + tokenize + 绘制 +
       回填全部走 PaintContentRow 单源（单调用点；check-duplication 规则 21 守护）。 }
     PaintContentRow(I, LDstRow, ARow0, LView, LKind, LChromeDim, LCurrHalf,
       ABuf, ATheme, AModel, AFold, ALeftX);
     Inc(LEvals);
   end;
-  { 视口变矮：清掉多出的旧槽位行 }
+  { 视口变矮：清掉多出的旧槽位行（buffer 真值仍留上帧长视口的内容） }
   if ARow0 = FRow0 then
-    for I := LCount to FCacheCount - 1 do
-    begin
-      if I < System.Length(FCacheText) then
-      begin
+    for I := LCount to FPrevRowCount - 1 do
+      if I < ABuf.Height then
         ABuf.SetString(ALeftX, I, '', ATheme.Agent);
-        FCacheText[I] := '';
-      end;
-    end;
   { 刀 23：末尾结算最后一块 + 放置可见图片块（见 PlaceImages：
     居中 + ▀ 直写 + 标脏；kitty 原生直传待 core P5 回接） }
   if LImgBlock >= 0 then
@@ -1381,54 +1474,10 @@ begin
       AImagePixels, AModel, LImgPlaces, LPlaceCount);
   PlaceImages(ABuf, LImgPlaces, LPlaceCount, ALeftX, LColW);
   FRow0 := ARow0;
-  FCacheCount := LCount;
+  FPrevRowCount := LCount;
   FLastHashRows := LCount;
   FLastHashEvals := LEvals;
 end;
 
-{ 行拼装与装饰委托 render.row（FColMap 行间复用、只扩不缩，稳态零分配） }
-procedure TScrollbackRenderer.WriteRow(ABuf: TBuffer; ARow: Integer;
-  const AView: TScrollbackViewLine; const ABase: TStyle;
-  const ASyntax: array of TColor; ALeftX: Integer);
-begin
-  RenderRow(ABuf, ARow, AView, ABase, ASyntax, FColMap, ALeftX);
-end;
-
 { 目标 buffer 行当前文本是否与期望一致（换 buffer/外部改写时缓存自动失效）—零分配路径：直比 Glyph.Len/Bytes，避免 CellGlyphAsString+Copy 的每字符临时串 }
-function TScrollbackRenderer.RowTextEquals(ABuf: TBuffer; ARow: Integer;
-  const AText: string; ALeftX: Integer): Boolean;
-var
-  LPos, LX: Integer;
-  LArea: TRect;
-  LBase: PCell;
-  LCell: PCell;
-begin
-  { G11 实现优化（Q3；语义与旧逐字 CellAt 版逐分支一致）：
-    行基址一次算好，逐字节只做指针步进 + glyph 比较；
-    越界/nil 按不等 fail-closed（core CellAt 契约）；多字节 glyph
-    按字节错位恒不等（既有保守语义，保持，不“修复”）。 }
-  Result := False;
-  if (ARow < 0) or (ARow >= ABuf.Height) then
-    Exit;
-  LArea := ABuf.Area;
-  if (ARow < LArea.Y) or (ARow >= LArea.Y + LArea.Height) then
-    Exit;
-  if LArea.Width <= 0 then
-    Exit(System.Length(AText) = 0);
-  LBase := ABuf.ContentPtr + (ARow - LArea.Y) * LArea.Width - LArea.X;
-  for LPos := 0 to System.Length(AText) - 1 do
-  begin
-    LX := ALeftX + LPos;
-    if (LX < LArea.X) or (LX >= LArea.X + LArea.Width) then
-      Exit;
-    LCell := LBase + LX;
-    { 换 buffer / 极窄宽下 nil（core 契约），按不等处理 }
-    if LCell = nil then
-      Exit(False);
-    if (LCell^.Glyph.Len <> 1) or (LCell^.Glyph.Bytes[0] <> Byte(AText[LPos + 1])) then
-      Exit(False);
-  end;
-  Result := True;
-end;
-
 end.

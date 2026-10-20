@@ -12149,3 +12149,43 @@
   - 跨 lane：`sh scripts/worktrees.sh` + `git status --porcelain` 写者清单比对完成 —— 本 worktree 内 G 会话写面 = `{`.gitignore`, `docs/session/CONTRACT.md`, `scripts/check-modules.sh`, `src/code888.session.*.pas`, `tests/session/test_session.lpr`, `benchmarks/session/*`, `scripts/{dep-closure,uses-graph}.sh`, `scripts/module-allowlist.txt`}`，本轮提交**路径限定**排除之（验收以 HEAD 为准，禁把他人 WIP 当基线）。
 - 结论：W0 五面全达成（硬门/基线/core worktree/时序裁决/清单单源）。**遗留 1 项（需用户裁决）**：core `InsertChar(#9)` 反哺**落地目标未决** —— core 主检出 `/home/dtamade/projects/nextPas` 停在旁支 `fix/canvas-docstore-rowfromrle-boolean @2569a31c68` 且工作树脏（多人共享；AGENTS.md §7「有未提交改动先停下来问」）→ 记入 X-B#17，W3 消费前结清。
 - 下一步：W1（单源行渲染服务 + 前移并行面）：W1a 持 S 冻结行视图接口（≤30 行落 CONTRACT）+ filestate 零拷贝行视图 API；W1b 新 `src/code888.tui.rowrender.pas`（行缓存 + token 池 + 列映射窗口 + 计数器）；W1c 泵双判据（4ms 预算 + 行数上限，常量进 `version`）；W1d Unicode 断言组（`test_selection`/`test_render`，非 S 面并行）。
+
+## R842 E-EDITOR3 执行 W1：单源行渲染服务落地 + 前移并行面（W1a–W1d）
+
+- 时间：开始 2026-10-19 19:05（W0 收口后即开工）；结束 2026-10-19 21:21（四项证据落盘时点，CST）。
+- 目标（Plan X3 W1，1 S + 3 非 S）：W1a 持 S 冻结行视图接口 + `filestate` 零拷贝行视图；W1b 新行渲染单元（行缓存 + token 池 + 列映射窗口 + 计数器）；W1c 泵双判据（时间预算 + 行数上限，常量进 `version`）+ 冷开基线实测；W1d 非主干测试文件的 Unicode/列映射断言组（先立安全网）。
+- 改动（app 仓，路径限定）：
+  - W1a（持 S）：`src/code888.tui.editor.filestate.pas` 公共 `LineView(AIndex; out AP; out ALen)`（越界/空行 → nil/0，零拷贝借用）与 `Gen` 只读世代；`src/code888.tui.selection.pas` `RowDisplayColP(P, Len, Byte)` 单源、字符串面 `RowDisplayCol` 转发（F30① 收敛）；`docs/tui/CONTRACT.md` §49 A–C 接口冻结（单源收敛 / 服务签名 / 不变量，64 行）；`tests/tui/test_editor.lpr` 新腿 `filestate line view zero-copy (E3-T3 W1a)`。
+  - W1b（非 S）：**新建** `src/code888.tui.rowrender.pas`（`TTuiRowView` 零拷贝行视图 + `TRowRenderService.RenderLine` 行缓存/8 路 token 池/列映射窗口/计数器 + `TuiRowWrite`/`TuiRowWriteMapped` 行写单源）；**新建** `tests/tui/test_rowrender.lpr`（整行等价 / 列窗口 / 命中与作废 / 稳态零分配 / 哈希与钉值 5 腿）并登记进 `scripts/tui-suites.txt`（31→32 套件）。
+  - W1c（非 S）：`src/code888.tui.loop.pas` 泵双判据（拍内时间预算 + 拍内行数上限）；`src/code888.version.pas` 常量单源 `CODE888_TUI_EDIT_HIGHLIGHT_SLICE=64`、`..._MAX_LINES=10000`、`..._PUMP_BUDGET_US=4000`、`CODE888_TUI_ROWTOKEN_CACHE_CAP=256`；冷开基线复测落 `build/logs/e3t3-rowrender-w1a.log`。
+  - W1d（非 S）：`src/code888.tui.render.row.pas` 单点字素边界吸附 `SnapUp`（token 被切在字素内部时向外吸附，整簇按首字节所属 token 着色，永不写半个 UTF-8 序列；调用方与 tokenizer 零改）；`tests/tui/test_selection.lpr` 新腿 2 条（unicode 字素列映射 / 选取换算，44 断言）；`tests/tui/test_render.lpr` 新腿 4 条（手工切分 / 真实 tokenizer / 选区投影 / 行尾 caret，80 断言）；**新建** `probes/e3t3_grapheme_probe.lpr`，前后日志 `build/logs/e3t3-grapheme-{before,after}.log`（14 行 cell diff = 7 个 cell 对，吸附只改字节侧，列映射口径不变）。
+- 验证（三数口径 = 通过/失败/跳过；证据落 `build/logs/` 与 `{SCRATCH}/w1*`）：
+  - `test_editor` **40 passed / 0 failed / 0 skipped**（W1a 新腿）；`test_rowrender` **5/0/0**（W1b）；`test_loop` **108/0/0**（W1c 泵双判据）；`test_selection` **14/0/0**（+2）、`test_render` **35/0/0**（+4）、`test_scrollback` 45/0/0（`RenderRow` 共享面零回归）（W1d）。
+  - 等价安全网：W1b 整行等价腿钉死 `AWidth ≤ 0` 与旧 `RenderRow` 逐字节相等；W1c 冷开探针 `SUMMARY: fails=0 grid=6B0A6853BFFB7FFA`（W1 中间态 p50 0.903/1.331ms、allocs 187、泵冷开 8.902ms —— 编辑页尚未迁移，作为 W2a 对照基线）。
+  - 门禁：`MODULES_ALLOWLIST_ENFORCE=0 make check-modules` PASS（allowlist v2 edges=2591/2591，report-only）；`sh scripts/tui-suites-check.sh` PASS（32 套件，`test_rowrender` 已入单源）。
+  - 基线事实：W1d 先测后判证明 tokenizer 在实际输入（ASCII 基字 + 组合符/VS16/ZWJ）下确实产出字素内部边界（探针 §A 原始输出），吸附为必要修复而非防御性代码。
+- 结论：W1a–W1d 四面全达成；接口冻结后 W1a/W1b 真并行（文件面不交），W1c/W1d 骑乘不占 S；行服务成为唯一行写/取词面，W2a 迁移边界由 CONTRACT §49 固定。
+- 下一步：W2a 迁移收口（编辑页迁单源服务 + 规则 20/21 改锚 + allow-list 登记 + 迁移前后网格逐字节相等）。
+
+## R843 E-EDITOR3 执行 W2a：编辑页迁单源行渲染服务 + 规则改锚 + 门禁登记（迁移收口）
+
+- 时间：开始 2026-10-20 08:2x；结束 2026-10-20 20:04（全部证据与门禁复跑后，CST）。
+- 目标（Plan X3 W2a，持 S）：编辑页 `TEditorPageCtl` 迁到 `TRowRenderService.RenderLine` 单源；滚动页/`DoRender` 守护锚按现状改锚（`PaintContentRow` 计数保持 3）；新增编辑页禁令；`module-allowlist` 与门禁清单登记；迁移前后 cell 网格逐字节相等；探针四判据全绿（帧 p50/max、零分配、键→帧、泵冷开 tick p99）。
+- 改动（app 仓，路径限定）：
+  - 迁移：`src/code888.tui.session.editor.pas` 行绘制只经 `FRowService.RenderLine`（光标行 `ASkipReadback=True`，块由页面行外叠加；`RowDisplayColP` + `GraphemeNext` 计列；每行 `TokGen := FEd.LineTokGen(ALine)`、`TokId := ALine + 1`；token 供词唯一入口 `RowTokensInto → render.EditorTokensInto`）；`src/code888.tui.render.pas` 滚动页只经 `FService.RenderLine`、加持久视图缓存（`EnsureView`/`MeasureViewShortfall`/`SameFoldOptions`/`ViewCacheDrop`）；`src/code888.tui.render.row.pas` 降为兼容壳（`RenderRow` → `TuiRowWrite`，门测夹具用，生产路径回退即红）。
+  - 服务增强：`src/code888.tui.rowrender.pas` 行清底改尾段填充（`FillRowSpaces` 256 字 ASCII 块经 `SetStringP` 快道、零分配；行体覆盖列由写段与 `TextSpanWriteRow` Prepare 负责）；回读抽检按缓冲绝对列；`ASkipReadback` 边界写入契约。
+  - 逐行 token 世代：`src/code888.tui.editor.filestate.pas` `FTokGens`/`TokenRevision` + `LineTokGen`；`AcceptAdvance(AValue, ATokenizedTo)` 只递增 `[Frontier+1 .. min(AClean, ATokenizedTo)]`（缺省 `High(Integer)` 兼容旧调用）；`Open` 先 `LineIndexBuildEditor` 再按行数备 `FTokGens`（排空期零重分配）；CR 混排检测改 `TStringView.IndexOf(#13)`（SIMD）。
+  - 高亮泵：`src/code888.tui.editor.highlight.pas` token 池种子 1024 行（4096 会把 ~0.9ms 整块清零搬到用户可见开面）；删死计时与 `time.base` 依赖。`src/code888.tui.loop.pas` 编辑后（`TokenRevision > 0`）泵改 1 行步进 → 打字 1 键 1 miss。
+  - 卫生：`src/code888.tui.session.state.pas` / `session.statusbar.pas` 删除对已不存在单元 `code888.dbg.alloc` 的 `uses` 与 8 处 `DbgAllocMark`（此前仅靠 `build/lib` 陈旧 `.o/.ppu` 编译通过）；删除陈旧产物 `build/lib/code888.dbg.alloc.{o,ppu}`、`build/bin/e3t3_{heaptrc,cmem}` 后全量重建。
+  - 门禁改锚：`scripts/check-duplication.sh` 规则 21 重写（`PaintContentRow(` 恰 3；实现体内 `FService.RenderLine(` 恰 1、禁 `TuiRowWrite(`/`TuiRowWriteMapped(`；`DoRender` 禁行服务/行写/选区哈希/文本回读；编辑页必须含 `FRowService.RenderLine(` + `TRowRenderService`，禁 `RenderRow(`/`TuiEditorLineTokens(`/`TokenizeLine(`/`UpgradeTokens(`/直写/`LineStartByte(`/`LineEndByte(`/第二套缓存）；规则 20c 行写核心 `TuiRowWriteMapped`/`SnapUp` 唯一实现钉在 `rowrender.pas`；规则 20 glob 扩为 `editor.*|session.editor|rowrender`。
+  - 登记：`scripts/module-allowlist.txt` 新增 10 条真实门面边（`app.status`/`filestate`/`session.frame`/`session.state`/`session.statusbar`×2/`session.view.panel`×2/`session.view.status`/`sessiontree.view`）；`scripts/tui-suites.txt` 维持 32 套件单源；`docs/tui/CONTRACT.md` §49-D 迁移落地契约；`tests/tui/test_rowrender.lpr` 新腿 `tail fill right segment`；`tests/tui/test_editor.lpr` 新腿 `filestate per-line token gens`（第 41 腿）。
+- 验证（三数口径 = 通过/失败/跳过；证据 `build/logs/` + `{SCRATCH}/rowrender*.log`、`negctl.log`）：
+  - 探针五连（`make e3t3-rowrender-probe` 判据模式，`--grid-expect 6B0A6853BFFB7FFA`）：**五次全部 `SUMMARY: fails=0 grid=6B0A6853BFFB7FFA`**；泵冷开总墙钟 p50 = **5.192 / 5.300 / 5.358 / 5.450 / 5.555 ms**（门 5.748，环境负载 7–11）；档 1 整帧 p50 0.135–0.139ms（门 0.491）、档 2 0.120–0.124ms（门 0.733）；稳态 `allocs/frame=0.00`（两档 n=20）；打字腿 p50 0.349–0.366ms（档 1）、0.995–1.143ms（档 2）；泵 tick p99 ≤3.451ms（门 16ms）；行缓存稳态命中率 100%（235/235）、打字每键 miss=1；**迁移前后 cell 网格逐字节相等**。
+  - 单套件：`test_editor` **41/0/0**、`test_rowrender` **6/0/0**、`test_render` 35/0/0、`test_selection` 14/0/0、`test_tui_syntax` 14/0/0、`test_loop` 108/0/0。
+  - 全量回归：`make test-tui` → **32 套件 / 1053 passed / 0 failed / 0 skipped，rc=0**（`build/logs/w2a-test-tui.log`，1.2MB）。
+  - 门禁：`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` → `allowlist v2 [enforce] PASS — edges=2598 registered=2598 unregistered=0 expired=0`；`sh scripts/tui-suites-check.sh` PASS（32 套件单源）；`make docs-check` PASS（`gen-test-count`、suites、相对链接）；`make check-core` PASS（capabilities 121 = units 91 + symbols 30，missing 0）。
+  - 负控（证明守卫会红）：`{SCRATCH}/negctl.log` rc=1 三连 —— 全 src 树注入第 4 处 `PaintContentRow(`、编辑页注入 `LineStartByte(`、编辑页注入 `FRowCache`；最小树注入 `DoRender` 内 `FService.RenderLine(` 亦红（`DRIFT: DoRender inline FService.RenderLine(`）。恢复后树 rc=0。
+  - 性能影响：帧 p50 0.819→0.139ms（-83%）、allocs 187→0、键→帧 1.106→0.366ms、泵冷开 7.185→5.192ms、tick p99 0.039→3.09ms（单拍集中排空，仍远低于 16ms 门）；网格逐字节不变。
+  - 模块边界：`make check-modules` enforce 全绿（新边全部登记）；行缓存/token/列映射/回读只在 `rowrender.pas`，两页只消费服务（规则 21 守卫）。
+- 结论：W2a 五面全达成；单源服务成为编辑页与滚动页唯一行绘制面，守护锚随代码改锚且负控可红；网格等价与五连探针构成迁移证据。执行期发现并修复「幽灵单元依赖」（陈旧 `.o/.ppu` 掩盖缺失单元），全量重建后 32 套件复绿。
+- 下一步：W2b（bench 3 新行 + THR/t18b 阈值）∥ W2c（T8-α 五主题样式属性表）。

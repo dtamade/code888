@@ -11350,5 +11350,10 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 | W0 | 新增缺陷（现测发现） | **F35** `lgMermaidQuiet` 标签窗口短行越界 | 修 `syntax.pas`（按行长钳制起点）→ 记入 X1.3/X4 |
 | W0 | Plan 事实订正 | X-B#15「`fs.watch`/`config.watcher` 不在 `origin/main`」**失实**（由只读复核改为「在谱系内、缺登记」），据此 T7 首选 core watcher 无前置阻断，F31/F17 决策书落 §6.12 | 记入 `docs/nextpas-core-bridge.md §6.12` + X-B#18 |
 | W0 | 范围外记录（不扩范围） | 探针 3 处计量缺陷自修（脏面关闭需两拍；memtrack 基线须在 `Reset` 后取；teardown 顺序） | 仅探针内修（`probes/e3t3_rowrender_probe.lpr`），不扩到产品码 |
+| W1d | 先测事实（补计划证据） | tokenizer 在生产输入下**确实**产出字素内部边界（组合符/VS16/ZWJ；探针 §A 原始输出）→ F29 吸附是必要修复 | `render.row.pas` 单点 `SnapUp`（调用方/tokenizer 零改）；`test_selection` +2 / `test_render` +4；前后探针日志 `build/logs/e3t3-grapheme-{before,after}.log` |
+| W2a | Plan 事实订正 | 编辑页迁 `RenderLine` 后，光标块行回读期望天然不同（块由页面行外叠加）→ 需 `ASkipReadback` 边界，否则每帧假 miss | 写入 CONTRACT §49-D；光标行跳过回读、其它行照旧；探针网格与整帧判据全绿 |
+| W2a | 设计细化（键内） | 逐行 token 世代：`AcceptAdvance` 只递增真正被分词前缀 `[Frontier+1 .. min(Clean, TokenizedTo)]`；编辑后泵 1 行步进 → 打字 1 键 1 miss，避免全局内容世代全屏失效 | `filestate` `FTokGens`/`LineTokGen` + 新腿 `per-line token gens`；探针判据⑤ |
+| W2a | 性能事实 | 行清底整行白扫在 47×200 冷开中重复两次 → 改「行体右侧尾段填充」（`FillRowSpaces`，256 字 ASCII 块经 `SetStringP`，零分配） | `rowrender.pas`；迁移前后 cell 网格逐字节相等 |
+| W2a | 新增缺陷（卫生） | **幽灵单元依赖**：`session.state`/`session.statusbar` 的 `uses code888.dbg.alloc` 指向不存在单元，仅靠 `build/lib` 陈旧 `.o/.ppu` 过编译 | 删 2 处 uses + 8 处 `DbgAllocMark` + 陈旧产物；全量 `make test-tui` 32 套件复绿 |
 
-本章为 E-EDITOR3 终版（R1–R4 四轮审查已执行、问题已直接修复并复查受影响小节）；**执行状态（2026-10-19 起）**：W0 已完成（跨 lane 写者清单 + 现测基线 + core 反哺 worktree + `fs.watch`/`config.watcher` 时序裁决；执行期新增 F34/F35 见 X-C），执行按 X3 波序继续推进（W1 起），验收按 X5 逐步勾选。
+本章为 E-EDITOR3 终版（R1–R4 四轮审查已执行、问题已直接修复并复查受影响小节）；**执行状态（2026-10-20 20:04 起）**：W0/W1/W2a 已完成（W0 跨 lane 硬门 + 现测基线 + core 反哺 worktree + 时序裁决；W1 单源行渲染服务 + 接口冻结 + 泵双判据 + 字素吸附；W2a 编辑页迁单源服务 + 规则 20/21 改锚 + allow-list 登记 + 探针五连与网格等价；执行期新增 F34/F35 与幽灵依赖见 X-C），执行按 X3 波序继续推进（W2b/W2c → W3），验收按 X5 逐步勾选。

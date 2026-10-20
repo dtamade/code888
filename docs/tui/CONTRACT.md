@@ -2427,4 +2427,113 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 
 ---
 
+## 49. E3-T3 单源行渲染服务接口冻结（W1a，2026-10-19）
+
+> 冻结面：E-EDITOR3 T3-β 新单元 `code888.tui.rowrender`（W1b 实现）+ 两处单源收敛
+> （W1a 已落地）。冻结后签名只允许按「先改 Plan 再改代码」修订；W2a 迁移
+> （`render.pas` / `render.row.pas` / `session.editor`）以本清单为界。
+
+**A. 单源收敛（已落地）**
+
+```pascal
+{ code888.tui.editor.filestate.pas —— 行体零拷贝视图（不复制、不拥有；越界/空行 → nil/0） }
+procedure LineView(AIndex: Integer; out AP: PAnsiChar; out ALen: Integer);
+{ 升级面世代（行缓存键的源标识；无升级面 = 0） }
+function Gen: Int64;
+{ code888.tui.selection.pas —— 字节偏移 → 显示列（P/Len 面单源；字符串面 RowDisplayCol 转发） }
+function RowDisplayColP(AP: PAnsiChar; ALen, AByte: Integer): Integer;
+```
+
+**B. 行渲染服务（`code888.tui.rowrender`）**
+
+```pascal
+type
+  TTuiSelRun = record ColFrom, ColTo: Integer; end;   { 布局同 TScrollbackSelRun }
+  PTuiSelRun = ^TTuiSelRun;
+  TColMapArray = array of Integer;                    { 列映射复用池（同旧同名类型） }
+  TTuiRowSource = (rsEditor, rsScrollback);
+  TTuiRowView = record                                { 零拷贝行视图（借用，不拥有） }
+    P: PAnsiChar; Len: Integer;
+    Tokens: PTuiTokenSpan; TokCount: Integer;
+    SelRuns: PTuiSelRun; SelCount: Integer; SelHash: QWord;
+    Source: TTuiRowSource; SourceTag: Int64;
+    Lang: TLangId; TokGen: Int64;
+    TokId: Int64;                                      { token 池行身份（0 = 无身份 → 内容键） }
+    CaretByte: Integer;  { CaretByte: -1 = 本行无光标 }
+  end;
+  TTuiTokensInto = procedure(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
+    AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer; out ANeeded: Integer) of object;
+  TTuiRowCounters = record TokCalls, TokHits, RowHits, RowMiss: Int64; end;
+
+function TuiSelRunsHash(ARuns: PTuiSelRun; ACount: Integer): QWord;
+function TuiRowInvertStyle(const A: TStyle): TStyle;
+function TuiRowTokId(ABlock, ALine, ASeg: Integer): Int64;  { 块/行/段 → 池身份；ABlock<0 → 0 }
+procedure TuiRowWrite(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle; const APalette: array of TColor;
+  var AColMap: TColMapArray; AFill: Boolean);        { AWidth ≤ 0 = 整行映射（旧等价） }
+
+TRowRenderService = class
+  constructor Create(ATokens: TTuiTokensInto);       { nil = token 取 ALine.Tokens 视图 }
+  destructor Destroy; override;
+  function RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+    const ALine: TTuiRowView; ABase: TStyle; const APalette: array of TColor;
+    AFill: Boolean; ASkipReadback: Boolean = False): Boolean;  { True = 命中，不触缓冲 }
+  procedure Invalidate(ARow: Integer);
+  procedure InvalidateAll;                           { 行槽 + token 池作废，计数器清零 }
+  function Counters: TTuiRowCounters;
+end;
+```
+
+**C. 不变量（W2a 迁移的验收锚）**
+
+- 行缓存键 = 全部渲染输入（内容哈希/长度/选区哈希/光标字节/源域+源标识/语言/语法世代/
+  行身份/基底样式/调色板哈希/行号+原点+宽度+填充位）；键全等且缓冲回读一致才命中——
+  命中不触缓冲、不取 token、不算列映射，故命中可证字节等价。回读抽检列一律按
+  **缓冲绝对列**（`AX + 相对列`）采集与比对。
+- 选区优先（与旧 `RenderRow` 同序）：`SelCount > 0` 时走选区反色路径，token 仅供
+  无选区行分色；`lgNone` / 零 token 行的选区同样反色（禁被基底直写吞掉）。
+- token 池按**行身份**定集、集内 8 路键查（键含内容哈希/长度/语言/语法世代/源域/
+  源标识），集数单源 `CODE888_TUI_ROWTOKEN_CACHE_CAP`（`version.pas`），总入口 =
+  集数 × 8；`TokId = 0` 退化为内容键（同集 8 路共享）。可见行数 ≤ 集数时滚动回看
+  零供词；同集超路只按路轮转换出（正确性不变）。逐槽缓冲复用 → 稳态零堆分配
+  （探针判据 ①）。
+- token 供词上下文由调用方在 `RenderLine` 边界设置（编辑页 `FTokLine/FTokFrontier`
+  经 `RowTokensInto` 读；滚动页 `TokenizeLineInto` 无上下文）；渲染永不触发同步分词。
+- 列映射窗口只在 `AWidth > 0` 启用；`AWidth ≤ 0` 与旧 `RenderRow` 逐字节等价（等价安全网腿钉死）。
+- 一页一实例（滚动页 / 编辑页各自持有），跨页禁共享别名；缓冲回读兜底跨页覆写。
+
+**D. W2a 迁移落地（2026-10-19；A–C 冻结签名零改）**
+
+- 迁移面：编辑页 `TEditorPageCtl.PaintLine` 与滚动页 `TScrollbackRenderer.PaintContentRow`
+  都只经 `TRowRenderService.RenderLine` 绘行；`render.row.RenderRow` 只留兼容壳
+  （门测夹具），生产路径回退即红（`check-duplication` 规则 20b）。
+- 守护锚点（规则 21）：`PaintContentRow(` 恰 3 处（声明/实现/调用）；其实现体内
+  `FService.RenderLine(` 恰 1 处、禁 `TuiRowWrite(`/`TuiRowWriteMapped(`；`DoRender`
+  禁行服务/行写/选区哈希取值/文本回读（只留每帧编排）。
+- 编辑页禁令（规则 21 追加）：禁 `RenderRow(` / `TuiEditorLineTokens(` / `TokenizeLine(` /
+  `UpgradeTokens(`（token 取词只有 `RowTokensInto → render.EditorTokensInto` 一条路）、
+  禁 `TuiRowWrite(`/`TuiRowWriteMapped(` 直写、禁 core `LineStartByte(`/`LineEndByte(`
+  （整篇前缀走查）、禁第二套 `FRowCache`/`FTokenPool`/`FColMap`/`FCacheText`/`FViewCache`。
+- 逐行 token 世代（编辑热路径键）：`filestate.LineTokGen(Line)` = 该行**真正被升级面
+  分词过**的世代；`AcceptAdvance(AClean, ATokenizedTo)` 只递增
+  `[Frontier+1 .. min(AClean, ATokenizedTo)]`。冷开按 `HIGHLIGHT_SLICE` 块递增；
+  编辑后（`TokenRevision > 0`）泵改 1 行步进，故打字只失效光标行（1 键 1 miss），
+  不用全局内容世代全屏失效。`TokenRevision` 保留为「是否有过内容改动」的泵步长
+  判据；旧一参调用 `AcceptAdvance(AValue)` 由缺省 `ATokenizedTo=High(Integer)` 兼容。
+- 回读抽检边界：光标块由页面在 `RenderLine` 之后叠加（行外叠加），该行回读期望必然
+  不同 → 编辑页对光标行传 `ASkipReadback=True`（键即真）；其它行与滚动页照旧回读。
+- 行清底：`TuiRowWriteMapped` 只清行体右侧尾段（`FillRowSpaces`，256 字 ASCII 块经
+  `SetStringP` 快道、零分配）；行体覆盖列由写段负责（宽字残留由 `TextSpanWriteRow`
+  的 Prepare 清理）。47×200 格冷开不再整行白扫两遍。
+- 开面路径：`filestate.Open` 用 `TStringView.IndexOf(#13)`（SIMD）判 CR 混排；先
+  `LineIndexBuildEditor` 建表、再按行数备好 `FTokGens`（排空期零重分配）。
+- 滚动页视图缓存：`EnsureView` / `MeasureViewShortfall` 按（视口高、行窗、折叠选项）
+  复用，`SameFoldOptions` 定序比较，失效走 `ViewCacheDrop`——稳态零重建。
+- 探针落点（`make e3t3-rowrender-probe`，判据 ①–⑤ + 网格）：稳态每帧堆分配 0；
+  两档整帧 p50 ≤ W0×0.6 且 max ≤16ms；键→帧；冷开总墙钟 p50 ≤ W0×0.8 且
+  tick p99 ≤16ms；行缓存稳态命中率 ≥90% + 打字 1 键 1 miss；迁移前后 cell 网格
+  逐字节相等（`--grid-expect`）。
+
+---
+
 本文件作为 tui 层稳定契约。

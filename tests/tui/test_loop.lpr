@@ -37,6 +37,7 @@ uses
   code888.tui.app.status,
   code888.tui.loop,
   code888.tui.loop.services,
+  code888.tui.editor.filestate,
   code888.tui.udssnap,
   code888.tui.session.derive,
   code888.tui.session.view.review,
@@ -4511,6 +4512,138 @@ begin
     'idle floor value preserved when fully idle');
 end;
 
+{ E3-T3 泵双判据纯函数腿：合成值直驱 shipped 判据（边界 = 恰好到界即停；
+  非正界 fail-closed），并钉预算常量 = 1/4 流帧。 }
+procedure TestPumpShouldContinue;
+begin
+  CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS * 1000 div 4),
+    Int64(CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US),
+    'pump budget = quarter frame');
+  CheckTrue(PumpShouldContinue(0, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'start continues');
+  CheckTrue(PumpShouldContinue(
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US - 1,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES - 1,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES),
+    'just under budget and cap continues');
+  CheckFalse(PumpShouldContinue(
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'exactly at budget stops');
+  CheckFalse(PumpShouldContinue(
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US + 1, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'over budget stops');
+  CheckFalse(PumpShouldContinue(0,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'exactly at cap stops');
+  CheckFalse(PumpShouldContinue(0,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES + 1,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'over cap stops');
+  CheckFalse(PumpShouldContinue(0, 0, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'zero budget fail-closed');
+  CheckFalse(PumpShouldContinue(0, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US, 0), 'zero cap fail-closed');
+  CheckFalse(PumpShouldContinue(0, 0, -1,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'negative budget fail-closed');
+  CheckFalse(PumpShouldContinue(0, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US, -1), 'negative cap fail-closed');
+end;
+
+{ E3-T3 泵双判据集成腿：10k 行（行帽顶档）真 TEditorFile 直驱——注入 1µs
+  预算确定性验证「一片即让帧」，再连拍推进证多拍欠账；生产预算逐拍排空，
+  每拍推进不超行数上限，全篇最终升到末行。 }
+procedure TestLoopPumpDualCriteria;
+const
+  kBigLines = 10000;
+  kBigLineLen = 88;
+  kPumpTickGuard = 2000;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Lp: TLoopEventCracker;
+  LEd: TEditorFile;
+  LText: string;
+  I, J, P: Integer;
+  LGuard, LFirstTickLines: Integer;
+  LActiveAfterFirst: Boolean;
+begin
+  SetLength(LText, kBigLines * (kBigLineLen + 1));
+  P := 1;
+  for I := 1 to kBigLines do
+  begin
+    for J := 1 to kBigLineLen do
+    begin
+      LText[P] := 'x';
+      Inc(P);
+    end;
+    LText[P] := #10;
+    Inc(P);
+  end;
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, nil, nil, nil, Th);
+  try
+    CheckTrue(Sess.EditorOpen('big.pas', LText, tfrOk, Length(LText),
+      False, True, ''), 'big buffer opens');
+    LEd := Sess.EditorFile;
+    CheckTrue(LEd <> nil, 'editor file present');
+    CheckTrue(LEd.HasUpgrade, 'upgrade plane present at line cap');
+    CheckTrue(LEd.HighlightActive, 'cold open has pump debt');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'frontier -1 before pump');
+    { 1µs 预算：首片后即到界 → 恰好一次推进、一次预算让帧。 }
+    CheckEqual(Int64(CODE888_TUI_EDIT_HIGHLIGHT_SLICE),
+      Int64(Lp.PumpHighlightForTest(1)), 'tiny budget advances one slice');
+    CheckEqual(Int64(1), Int64(Lp.PumpTicks), 'tiny budget: one pump tick');
+    CheckEqual(Int64(1), Int64(Lp.PumpBudgetYields),
+      'tiny budget: budget yield counted');
+    CheckEqual(Int64(0), Int64(Lp.PumpCapYields),
+      'tiny budget: cap not the stopper');
+    CheckTrue(Lp.PumpLastTickUs >= 1, 'tick clock observed');
+    CheckTrue(LEd.HighlightActive, 'tiny budget leaves debt');
+    { 第二拍同预算再推进一片：多拍推进（真态机、真判据）。 }
+    CheckEqual(Int64(CODE888_TUI_EDIT_HIGHLIGHT_SLICE),
+      Int64(Lp.PumpHighlightForTest(1)), 'second tiny tick advances');
+    CheckEqual(Int64(2), Int64(Lp.PumpTicks), 'two pump ticks');
+    CheckEqual(Int64(2 * CODE888_TUI_EDIT_HIGHLIGHT_SLICE),
+      Int64(Lp.PumpLinesAdvanced), 'lines accumulate across ticks');
+    CheckTrue(LEd.HighlightActive, 'debt remains after two ticks');
+    { 生产预算逐拍排空：每拍推进 ≤ 行数上限；首拍后仍有欠账。 }
+    LFirstTickLines := 0;
+    LActiveAfterFirst := False;
+    LGuard := 0;
+    while LEd.HighlightActive and (LGuard < kPumpTickGuard) do
+    begin
+      Lp.FireTick;
+      Inc(LGuard);
+      CheckTrue(Lp.PumpLastLines <= CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES,
+        'tick lines <= per-tick cap');
+      if LGuard = 1 then
+      begin
+        LFirstTickLines := Lp.PumpLastLines;
+        LActiveAfterFirst := LEd.HighlightActive;
+      end;
+    end;
+    CheckTrue(LGuard < kPumpTickGuard, 'production pump drains in guard');
+    CheckFalse(LEd.HighlightActive, 'production pump drains debt');
+    CheckTrue(LFirstTickLines > CODE888_TUI_EDIT_HIGHLIGHT_SLICE,
+      'budget lets a tick advance many slices');
+    CheckTrue(LActiveAfterFirst, '10k cold open spans multiple ticks');
+    CheckEqual(Int64(LEd.LineCount - 1), Int64(LEd.Frontier),
+      'frontier reaches last line');
+    CheckEqual(Int64(LEd.LineCount), Int64(Lp.PumpLinesAdvanced),
+      'all lines eventually upgraded');
+    CheckTrue(Lp.PumpBudgetYields > 0, 'production budget yields at least once');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -4572,6 +4705,8 @@ begin
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
   T.Test('loop arbitrate tick save tier (R25)', @TestLoopArbitrateSave);
+  T.Test('pump should-continue pure (E3-T3)', @TestPumpShouldContinue);
+  T.Test('pump dual criteria integration (E3-T3)', @TestLoopPumpDualCriteria);
   T.Test('loop services state pump snapshot+aux (t13a K67)', @TestLoopServicesStatePumpSnapshotAux);
   T.Test('resume switch sync pull (S24/K94)', @TestResumeSwitchSyncPull);
   T.Test('esc clears composer via effect wiring (t13o)', @TestEscClearComposerEffectWiring);

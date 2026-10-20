@@ -20,7 +20,7 @@ uses
 
 type
 
-  TSessionTreeSpanArray = array of TTreeFoldSpan;
+  TSessionTreeSpanArray = code888.tui.scrollback.types.TTreeFoldSpanArray;
 
 { t17b：tree 构造窄口（session 不直引 tree 叶单元实现）。 }
 function SessionViewBuildTree(const ASnap: TSessionSnapshot): TResponseTree;
@@ -37,10 +37,19 @@ function SessionViewLastRoot(const ATree: TResponseTree): Integer;
 
 { 折叠选项纯构造（行数/组上限 + 展开集；与 RenderViewport 旧内联逐字节一致）。 }
 function SessionViewFoldOptions(const AExpanded: array of Int64): TScrollbackFoldOptions;
+{ 复用版：Expanded 长度不变时原地覆盖（仅保留 TreeSpans 不动，由调用方
+  每帧重填/清空）——稳态同长 SetLength 是 no-op，零堆分配。 }
+procedure SessionViewFoldOptionsInto(const AExpanded: array of Int64;
+  var AOptions: TScrollbackFoldOptions);
 
 function SessionViewTreeFoldSpans(const ATree: TResponseTree;
   const AFoldIds: array of string; const ARootStates: array of TReqSpanState;
   ATurnActive: Boolean; ASummaryWidth: Integer): TSessionTreeSpanArray;
+{ 复用版：根数不变时 SetLength 同长 no-op，span 数组跨帧复用。 }
+procedure SessionViewTreeFoldSpansInto(const ATree: TResponseTree;
+  const AFoldIds: array of string; const ARootStates: array of TReqSpanState;
+  ATurnActive: Boolean; ASummaryWidth: Integer;
+  var AResult: TSessionTreeSpanArray);
 
 { 边框行配对计数纯函数（未折叠根 ×2；窄屏缺失属近似，与旧内联一致）。 }
 function SessionViewChromeRows(const ASpans: array of TTreeFoldSpan): Integer;
@@ -83,51 +92,71 @@ begin
 end;
 
 function SessionViewFoldOptions(const AExpanded: array of Int64): TScrollbackFoldOptions;
+begin
+  Result := Default(TScrollbackFoldOptions);
+  SessionViewFoldOptionsInto(AExpanded, Result);
+end;
+
+procedure SessionViewFoldOptionsInto(const AExpanded: array of Int64;
+  var AOptions: TScrollbackFoldOptions);
 var
   LI: Integer;
 begin
-  Result := Default(TScrollbackFoldOptions);
-  Result.ToolResultRows := kFoldToolResultRows;
-  Result.GroupMax := kFoldGroupMax;
-  { 开放数组 → 动态数组逐元拷贝（FPC 开放数组不可整体赋值动态数组）。 }
-  System.SetLength(Result.Expanded, System.Length(AExpanded));
+  AOptions.ToolResultRows := kFoldToolResultRows;
+  AOptions.GroupMax := kFoldGroupMax;
+  { 开放数组 → 动态数组逐元拷贝（FPC 开放数组不可整体赋值动态数组）；
+    长度相同即不重分配。TreeSpans 保留给调用方按树存在性重填/清空。 }
+  if System.Length(AOptions.Expanded) <> System.Length(AExpanded) then
+    System.SetLength(AOptions.Expanded, System.Length(AExpanded));
   for LI := 0 to System.Length(AExpanded) - 1 do
-    Result.Expanded[LI] := AExpanded[LI];
+    AOptions.Expanded[LI] := AExpanded[LI];
 end;
 
 function SessionViewTreeFoldSpans(const ATree: TResponseTree;
   const AFoldIds: array of string; const ARootStates: array of TReqSpanState;
   ATurnActive: Boolean; ASummaryWidth: Integer): TSessionTreeSpanArray;
-var
-  LK, LLastRoot, LEnd: Integer;
 begin
   Result := nil;
+  SessionViewTreeFoldSpansInto(ATree, AFoldIds, ARootStates, ATurnActive,
+    ASummaryWidth, Result);
+end;
+
+procedure SessionViewTreeFoldSpansInto(const ATree: TResponseTree;
+  const AFoldIds: array of string; const ARootStates: array of TReqSpanState;
+  ATurnActive: Boolean; ASummaryWidth: Integer;
+  var AResult: TSessionTreeSpanArray);
+var
+  LK, LLastRoot, LEnd, LN, LCount: Integer;
+begin
   LLastRoot := SessionViewLastRoot(ATree);
+  LCount := 0;
+  for LK := 0 to System.Length(ATree.Nodes) - 1 do
+    if ATree.Nodes[LK].Kind = rkRoot then
+      Inc(LCount);
+  if System.Length(AResult) <> LCount then
+    System.SetLength(AResult, LCount);
+  LN := 0;
   for LK := 0 to System.Length(ATree.Nodes) - 1 do
     if ATree.Nodes[LK].Kind = rkRoot then
     begin
-      System.SetLength(Result, System.Length(Result) + 1);
-      Result[System.Length(Result) - 1].BlockFrom :=
-        ATree.Nodes[LK].BlockFirst;
+      AResult[LN].BlockFrom := ATree.Nodes[LK].BlockFirst;
       { 子树尾块：下一根前一节点 BlockLast（与会话 SubtreeLastBlock 同语义；
         零块根倒置区间 → Collapsed 恒真，永不展框）。 }
       LEnd := LK + 1;
       while (LEnd < System.Length(ATree.Nodes)) and
         (ATree.Nodes[LEnd].Kind <> rkRoot) do
         Inc(LEnd);
-      Result[System.Length(Result) - 1].BlockTo :=
-        ATree.Nodes[LEnd - 1].BlockLast;
-      Result[System.Length(Result) - 1].Summary :=
-        ATree.Summary(LK, ASummaryWidth);
-      Result[System.Length(Result) - 1].Collapsed :=
+      AResult[LN].BlockTo := ATree.Nodes[LEnd - 1].BlockLast;
+      AResult[LN].Summary := ATree.Summary(LK, ASummaryWidth);
+      AResult[LN].Collapsed :=
         SessionViewFoldContains(AFoldIds, ATree.Nodes[LK].Id) or
-        (Result[System.Length(Result) - 1].BlockTo <
-          Result[System.Length(Result) - 1].BlockFrom);
+        (AResult[LN].BlockTo < AResult[LN].BlockFrom);
       if (LK >= 0) and (LK < System.Length(ARootStates)) then
-        Result[System.Length(Result) - 1].State := ARootStates[LK]
+        AResult[LN].State := ARootStates[LK]
       else
-        Result[System.Length(Result) - 1].State :=
+        AResult[LN].State :=
           SessionViewRootReqState(ATree, LK, LLastRoot, ATurnActive);
+      Inc(LN);
     end;
 end;
 

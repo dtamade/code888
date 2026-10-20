@@ -19,6 +19,7 @@ program test_editor;
 uses
   nextpas.core.thread.init,
   nextpas.core.test,
+  nextpas.core.bench.memtrack,
   nextpas.core.fs,
   nextpas.core.os.env,
   nextpas.core.path,
@@ -1192,6 +1193,49 @@ begin
   end;
 end;
 
+{ ── 逐行 token 世代（W2a 热路径键）：泵只对「本拍真正请求分词」的行递增，
+  打字后状态稳定短路 → 只有编辑行失效（1 键 1 miss 的机理面；探针⑤ 为端到端
+  读数）。判据：前沿外/未分词行不动；前沿不动不重复递增；编辑行 +1、其前
+  行保持。 ── }
+procedure TestPerLineTokenGens;
+var
+  LEd: TEditorFile;
+begin
+  LEd := TEditorFile.Create;
+  try
+    LEd.Open('gens.pas', 'procedure A;'#10'begin'#10'end;', lgPascal);
+    CheckEqual(Int64(0), LEd.LineTokGen(0), 'gens zero row 0 at open');
+    CheckEqual(Int64(0), LEd.LineTokGen(2), 'gens zero last row at open');
+    CheckEqual(Int64(0), LEd.LineTokGen(-1), 'gen negative row is zero');
+    CheckEqual(Int64(0), LEd.LineTokGen(99), 'gen past end is zero');
+    { 冷开整块扫：请求到的前缀全部真分词 → 整块递增 }
+    CheckEqual(Int64(3), Int64(LEd.Highlight.UpgradeToLine(2)), 'cold drain all');
+    LEd.AcceptAdvance(2, 2);
+    CheckEqual(Int64(1), LEd.LineTokGen(0), 'cold block bumps row 0');
+    CheckEqual(Int64(1), LEd.LineTokGen(2), 'cold block bumps row 2');
+    CheckEqual(Int64(0), LEd.LineTokGen(3), 'row past frontier untouched');
+    { 前沿不动：同块重报不重复递增（键稳定 = 缓存可命中） }
+    LEd.AcceptAdvance(2, 2);
+    CheckEqual(Int64(1), LEd.LineTokGen(2), 'no re-bump without frontier move');
+    { 行 1 编辑：前沿回拉 0；泵 1 行步进 + 状态稳定短路 → 只动第 1 行 }
+    LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
+    CheckEqual(Int64(1), Int64(CaretRowOf(LEd)), 'caret row 1');
+    LEd.KeyOp(KeyCharEvent(Ord('z'), []).Key);
+    CheckEqual(Int64(0), LEd.Frontier, 'edit pulls frontier to row 0');
+    CheckTrue(LEd.TokenRevision > 0, 'edit bumps token revision');
+    LEd.AcceptAdvance(LEd.Highlight.UpgradeToLine(1) - 1, 1);
+    CheckEqual(Int64(1), LEd.LineTokGen(0), 'row before edit keeps gen');
+    CheckEqual(Int64(2), LEd.LineTokGen(1), 'edited row bumps gen');
+    CheckEqual(Int64(1), LEd.LineTokGen(2), 'stable tail keeps gen');
+    { ATokenizedTo 夹取：前沿推进到 2，但只有真正分词到的行递增 }
+    LEd.AcceptAdvance(2, 1);
+    CheckEqual(Int64(2), LEd.LineTokGen(1), 'clamped target leaves row 1');
+    CheckEqual(Int64(1), LEd.LineTokGen(2), 'clamped target leaves row 2');
+  finally
+    LEd.Free;
+  end;
+end;
+
 { ── 增量落账（W2a 红→绿腿）：内容改动走 core `EditSpan` 单入口 → 镜像/行表增量
    拼接 + 文档域增量失效 + 前沿按改动行回拉。判据①= app 行表逐行等于 core 对
    **当前 buffer 文本**的重建（差分，非手写期望）；判据②= 升级 token 来自当前
@@ -1916,6 +1960,161 @@ begin
   end;
 end;
 
+{ ── E3-T3 W1a：行体零拷贝视图（LineView）与 LineText 等价 + 指针稳定 ── }
+procedure TestFilestateLineView;
+var
+  LEd: TEditorFile;
+  P1, P2: PAnsiChar;
+  L1, L2, I, K: Integer;
+  LText: string;
+  LSame: Boolean;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('lv.txt', 'alpha'#10#9'beta'#10#10'汉字 emoji'#10,
+      lgPascal), 'lv opens');
+    { 越界与负数：不解引用，P = nil / Len = 0（与 LineText 的 '' 同义） }
+    LEd.LineView(-1, P1, L1);
+    CheckTrue(P1 = nil, 'LineView(-1) nil');
+    CheckEqual(Int64(0), Int64(L1), 'LineView(-1) len 0');
+    LEd.LineView(LEd.LineCount + 5, P1, L1);
+    CheckTrue(P1 = nil, 'LineView(past) nil');
+    CheckEqual(Int64(0), Int64(L1), 'LineView(past) len 0');
+    { 逐行：字节等价（tab/空行/宽字符/尾空行），两次调用同指针 = 零拷贝 }
+    for I := 0 to LEd.LineCount - 1 do
+    begin
+      LText := LEd.LineText(I);
+      LEd.LineView(I, P1, L1);
+      CheckEqual(Int64(System.Length(LText)), Int64(L1),
+        'LineView len == LineText len @' + IToS(I));
+      if L1 = 0 then
+        CheckTrue(P1 = nil, 'LineView empty nil @' + IToS(I))
+      else
+      begin
+        CheckTrue(P1 <> nil, 'LineView ptr non-nil @' + IToS(I));
+        LSame := System.Length(LText) = L1;
+        if LSame then
+          for K := 0 to L1 - 1 do
+            if P1[K] <> LText[K + 1] then
+            begin
+              LSame := False;
+              Break;
+            end;
+        CheckTrue(LSame, 'LineView bytes == LineText @' + IToS(I));
+      end;
+      LEd.LineView(I, P2, L2);
+      CheckTrue(P1 = P2, 'LineView stable ptr (zero copy) @' + IToS(I));
+      CheckEqual(Int64(L1), Int64(L2), 'LineView stable len @' + IToS(I));
+    end;
+    { 真键路编辑第 0 行：视图随行表同步（内容 + 长度 + 空行判据） }
+    LEd.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+    CheckTrue(LEd.LineText(0) = 'xalpha', 'lv edit landed');
+    LEd.LineView(0, P1, L1);
+    CheckEqual(Int64(6), Int64(L1), 'LineView len after edit');
+    CheckTrue((P1 <> nil) and (P1[0] = 'x'), 'LineView sees edited byte');
+    LEd.LineView(2, P1, L1);
+    CheckEqual(Int64(0), Int64(L1), 'LineView empty row len after edit');
+    CheckTrue(P1 = nil, 'LineView empty row nil after edit');
+  finally
+    LEd.Free;
+  end;
+end;
+
+{ ── E3-T3 W2a：token 供给 Into 面（升级面/回落面单源 + 零堆分配） ── }
+procedure TestEditorTokensInto;
+const
+  kCap = 256;
+  kSmallCap = 2;
+var
+  LProv: TTestLines;
+  H: TEditorHighlight;
+  LBuf: array[0..kCap - 1] of TTuiToken;
+  LSmall: array[0..kSmallCap - 1] of TTuiToken;
+  LRef: TTuiTokenArray;
+  LNeed, I, LRound: Integer;
+  LLine0: string;
+  LSink: Int64;
+  S0, S1: TMemoryStats;
+begin
+  LProv := TTestLines.Create;
+  try
+    LLine0 := 'procedure Run;';
+    LProv.SetText(LLine0 + #10'begin end;');
+    H := TEditorHighlight.Create(lgPascal, @LProv.GetLine, LProv.LineCount);
+    try
+      CheckTrue(H.UpgradeToLine(1) >= 2, 'into: upgrade plane clean');
+      { ① 升级面：Into 与数组面逐项等价（九值映射/1-based 换算单源） }
+      LRef := TuiEditorLineTokens(H, 0, 1, LLine0, lgPascal);
+      CheckTrue(System.Length(LRef) > 0, 'into: upgrade reference tokens');
+      EditorTokensInto(H, 0, 1, PAnsiChar(LLine0),
+        System.Length(LLine0), lgPascal, @LBuf[0], kCap, LNeed);
+      CheckEqual(Int64(System.Length(LRef)), Int64(LNeed),
+        'into: upgrade count == array face');
+      for I := 0 to LNeed - 1 do
+      begin
+        CheckEqual(Int64(LRef[I].ByteFrom), Int64(LBuf[I].ByteFrom),
+          'into: upgrade from @' + IToS(I));
+        CheckEqual(Int64(LRef[I].ByteLen), Int64(LBuf[I].ByteLen),
+          'into: upgrade len @' + IToS(I));
+        CheckTrue(LRef[I].Kind = LBuf[I].Kind,
+          'into: upgrade kind @' + IToS(I));
+      end;
+      { ② 小帽：Needed 报真实总数，写入 = min(Needed, cap)，前缀逐项相等 }
+      LNeed := -1;
+      EditorTokensInto(H, 0, 1, PAnsiChar(LLine0),
+        System.Length(LLine0), lgPascal, @LSmall[0], kSmallCap, LNeed);
+      CheckEqual(Int64(System.Length(LRef)), Int64(LNeed),
+        'into: small cap keeps true need');
+      for I := 0 to kSmallCap - 1 do
+        CheckTrue((LRef[I].ByteFrom = LSmall[I].ByteFrom) and
+          (LRef[I].ByteLen = LSmall[I].ByteLen) and
+          (LRef[I].Kind = LSmall[I].Kind),
+          'into: small cap prefix @' + IToS(I));
+      { ③ 回落面（AH=nil / 前沿外）：与行级分词数组面单源等价 }
+      LRef := TuiEditorLineTokens(nil, 0, -1, LLine0, lgPascal);
+      EditorTokensInto(nil, 0, -1, PAnsiChar(LLine0), System.Length(LLine0),
+        lgPascal, @LBuf[0], kCap, LNeed);
+      CheckEqual(Int64(System.Length(LRef)), Int64(LNeed),
+        'into: fallback count == array face');
+      for I := 0 to LNeed - 1 do
+        CheckTrue((LRef[I].ByteFrom = LBuf[I].ByteFrom) and
+          (LRef[I].ByteLen = LBuf[I].ByteLen) and
+          (LRef[I].Kind = LBuf[I].Kind),
+          'into: fallback item @' + IToS(I));
+      { ④ 零堆分配：预热后量测整轮（升级面 + 回落面各 20 次）。
+        memtrack 必须真装上——装不上即判红（拒绝空测）。 }
+      for LRound := 1 to 20 do
+      begin
+        EditorTokensInto(H, 0, 1, PAnsiChar(LLine0), System.Length(LLine0),
+          lgPascal, @LBuf[0], kCap, LNeed);
+        EditorTokensInto(nil, 0, -1, PAnsiChar(LLine0),
+          System.Length(LLine0), lgPascal, @LBuf[0], kCap, LNeed);
+      end;
+      CheckTrue(TryEnableGlobalMemoryTracking, 'into: memtrack installed');
+      LSink := 0;
+      ResetGlobalMemoryTracker;
+      S0 := GetGlobalMemoryStats;
+      for LRound := 1 to 20 do
+      begin
+        EditorTokensInto(H, 0, 1, PAnsiChar(LLine0), System.Length(LLine0),
+          lgPascal, @LBuf[0], kCap, LNeed);
+        Inc(LSink, LNeed);
+        EditorTokensInto(nil, 0, -1, PAnsiChar(LLine0),
+          System.Length(LLine0), lgPascal, @LBuf[0], kCap, LNeed);
+        Inc(LSink, LNeed);
+      end;
+      S1 := GetGlobalMemoryStats;
+      CheckEqual(Int64(0), S1.AllocCount - S0.AllocCount,
+        'into: 40 calls zero heap allocations');
+      CheckTrue(LSink > 0, 'into: measured rounds produced tokens');
+    finally
+      H.Free;
+    end;
+  finally
+    LProv.Free;
+  end;
+end;
+
 { ── R27 编辑页粘贴（文件域端）：帽内插入 caret / 选区替换单撤销 / 超帽拒绝
    不截断 / 空粘零副作用 / 帽边界（现值 + 粘贴 = 帽 → 接受） ── }
 procedure TestFilestatePasteAtCaret;
@@ -2073,6 +2272,7 @@ var
   LB1, LB2: TBuffer;
   LSel, LText, LInvSel, LInvText: TStyle;
   LCursorRow, LColTmp, LRow: Integer;
+  S0, S1: TMemoryStats;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   LSel := ThemeStyleSelection(Th);
@@ -2150,6 +2350,18 @@ begin
         CheckTrue(ColorEquals(LB2.CellAt(0, 1 + LRow)^.Fg, CELL_EMPTY.Fg) and
           ColorEquals(LB2.CellAt(0, 1 + LRow)^.Bg, LInvText.Bg),
           'select-all: non-cursor row inverted from text base');
+    { ⑥ E3-T3 W2a 判据 ①：稳态整页渲染零堆分配。预热让行缓存/列映射/
+      token 池长足，清零后 20 帧取样；memtrack 必须真装上（拒绝空测）。 }
+    CheckTrue(TryEnableGlobalMemoryTracking, 'page render: memtrack installed');
+    for LRow := 1 to 5 do
+      Ctl.Render(LB2, L);
+    ResetGlobalMemoryTracker;
+    S0 := GetGlobalMemoryStats;
+    for LRow := 1 to 20 do
+      Ctl.Render(LB2, L);
+    S1 := GetGlobalMemoryStats;
+    CheckEqual(Int64(0), S1.AllocCount - S0.AllocCount,
+      'page render: 20 steady frames zero heap allocations');
   finally
     LB2.Free;
     LB1.Free;
@@ -2314,6 +2526,9 @@ begin
   T.Test('loop editor real-disk save (R25)', @TestLoopEditorRealDiskSave);
   T.Test('loop editor no-port fail-closed', @TestLoopEditorNoPort);
   T.Test('filestate line window (R27)', @TestFilestateLineWindow);
+  T.Test('filestate line view zero-copy (E3-T3 W1a)', @TestFilestateLineView);
+  T.Test('filestate per-line token gens (E3-T3 W2a)', @TestPerLineTokenGens);
+  T.Test('editor tokens into zero-alloc (E3-T3 W2a)', @TestEditorTokensInto);
   T.Test('filestate paste at caret (R27)', @TestFilestatePasteAtCaret);
   T.Test('editor page paste note (R27)', @TestEditorPagePasteNote);
   T.Test('filestate caret bytes + grapheme (R27)', @TestFilestateCaretBytes);

@@ -79,6 +79,7 @@ uses
   code888.tui.editor.doc,
   code888.tui.editor.highlight,
   nextpas.core.text.lineindex,
+  nextpas.core.text.view,
   nextpas.core.tui.event,
   nextpas.core.tui.widget.input_editor;
 
@@ -137,6 +138,8 @@ type
     FQueue: THighlightQueue;
     FJobId: Int64;
     FGen: Int64;
+    FTokRevision: Int64;     { 内容世代（每次内容改动 +1；兼容读口） }
+    FTokGens: array of Int64; { 逐行 token 世代（泵真正分词该行时 +1） }
     FFrontier: Integer;
     FTopRow: Integer;
     FOpen: Boolean;
@@ -169,6 +172,11 @@ type
     procedure SetNote(const AValue: string);
     function LineCount: Integer;             { O(1)：行表长度（caret 模型） }
     function LineText(AIndex: Integer): string;
+    { 行视图（0 拷贝；行体口径与 `LineText` 逐字节相同：行尾符不算行体）。
+      越界/空表 → AP=nil、ALen=0。**AP^ 不得解引用**——视图只作「指针 +
+      长度」传递（渲染面唯一取行入口，F19：热路径零字符串分配）。
+      AP 可为 nil（ALen = 0 时）；与私有 provider 面 `GetLineP` 同一实现。 }
+    procedure LineView(AIndex: Integer; out AP: PAnsiChar; out ALen: Integer);
     { R27 行窗访问器（0 拷贝）：填充可见行窗 [ATop, ATop+ACount) 每行的绝对
       起始字节（UTF-8 字节坐标，与 core `CaretByte`/`SelectionSpan` 同坐标系）；
       行数越界即止，返回实际填充行数（≤ ACount）。调用方每帧取一次，供选区
@@ -203,7 +211,19 @@ type
     function JobRec: THighlightJob;
     function AcceptJob(const AJob: THighlightJob): Boolean;  { 五校验 }
     function Frontier: Integer;
-    procedure AcceptAdvance(AValue: Integer);
+    { 文件世代（升级面创建时递增；渲染行缓存源标识，E3-T3 W2a 加性读口）。
+      无升级面时恒 0——内容键仍覆盖行体变化，正确性不依赖此值。 }
+    function Gen: Int64;
+    { 逐行 token 世代（E3-T3 W2a 行缓存键）：泵真正分词该行时 +1——
+      打字只改本行内容键（1 行 1 miss），上下文未变的后续行保持命中；
+      上下文变化时随泵推进逐行失效，不做整页翻位。 }
+    function LineTokGen(AIndex: Integer): Int64;
+    { 内容世代（每次内容改动 +1；兼容读口，行键不再使用）。 }
+    function TokenRevision: Int64;
+    { 前沿推进：AValue = 真实干净前缀末行，ATokenizedTo = 本拍真正请求
+      分词到的末行；世代只对 (旧前沿, min(AValue, ATokenizedTo)] 递增。 }
+    procedure AcceptAdvance(AValue: Integer;
+      ATokenizedTo: Integer = High(Integer));
     function HighlightActive: Boolean;       { 欠账：升级面在场 ∧ 前沿未到末行 }
   end;
 
@@ -264,13 +284,9 @@ var
 begin
   LStripped := FileStripBom(AText, LWork);
   LLen := System.Length(LWork);
-  LHasCr := False;
-  for I := 1 to LLen do
-    if LWork[I] = #13 then
-    begin
-      LHasCr := True;
-      Break;
-    end;
+  { CR 在场探测走 core `text.view`（bytes.ops SIMD `MemFindByte`）单源；
+    旧逐字节索引环 244KB 实测 ~0.55ms，SIMD 腿 ~0.02ms。 }
+  LHasCr := TStringView.FromStr(LWork).IndexOf(#13) >= 0;
   if not LHasCr then
   begin
     AOut := LWork;                        { 无 CR：零改写（BOM 剥离仍单独计） }
@@ -341,6 +357,8 @@ begin
   FSpanGen := 0;
   FJobId := 0;
   FGen := 0;
+  FTokRevision := 0;
+  FTokGens := nil;
   FFrontier := -1;
   FTopRow := 0;
   FOpen := False;
@@ -369,6 +387,9 @@ begin
   FSource := '';                         { 镜像唯一副本：见 SyncSource 注释 }
   SyncSourceFrom(AText);
   LineIndexBuildEditor(FSource, FStarts);   { 冷开一次 O(全文)；行数 = 行表长度 }
+  { 逐行世代按行数一次备好（80KB/10k 行）：冷开泵只递增，不在预算内长数组。
+    须在行表建好之后取长度（先前置零会让排空期按 4→8→… 反复重分配）。 }
+  System.SetLength(FTokGens, System.Length(FStarts));
   FEditor := TInputEditor.NewWithMaxLines(kBufferMaxLines);
   FEditor.ReplaceContent(AText, 0);      { 首载一条撤销步（一次 Undo 回空文） }
   FSpanGen := FEditor.EditSpan.Gen;      { 首载跨度已由行表/升级面直接建立 }
@@ -425,6 +446,8 @@ begin
   HighlightQueueInit(FQueue);
   FJobId := 0;
   FGen := 0;
+  FTokRevision := 0;
+  FTokGens := nil;
   FFrontier := -1;
   FTopRow := 0;
   FOpen := False;
@@ -507,20 +530,27 @@ end;
 { 行提供者：core 文档每次要行时直取镜像指针（零拷贝）。行体口径 = 行表
   `LineRangeOf`（LF/CR 终止符不算行体，与 core `GetLineForSyntax` 的
   LineEndByte 口径一致）。 }
-procedure TEditorFile.GetLineP(LineIndex: Integer; out P: PAnsiChar;
-  out Len: Integer);
+procedure TEditorFile.LineView(AIndex: Integer; out AP: PAnsiChar;
+  out ALen: Integer);
 var
   LStart, LLen: SizeUInt;
 begin
-  P := nil;
-  Len := 0;
-  if LineIndex < 0 then
+  AP := nil;
+  ALen := 0;
+  if AIndex < 0 then
     Exit;
-  if not LineRangeOf(FSource, FStarts, UInt32(LineIndex) + 1, LStart, LLen) then
+  if not LineRangeOf(FSource, FStarts, UInt32(AIndex) + 1, LStart, LLen) then
     Exit;
   if LLen > 0 then
-    P := @FSource[SizeInt(LStart) + 1];
-  Len := Integer(LLen);
+    AP := @FSource[SizeInt(LStart) + 1];
+  ALen := Integer(LLen);
+end;
+
+{ 高亮 provider 面（core 文档域回调）：同一实现转发——取行口径单源。 }
+procedure TEditorFile.GetLineP(LineIndex: Integer; out P: PAnsiChar;
+  out Len: Integer);
+begin
+  LineView(LineIndex, P, Len);
 end;
 
 { 编辑落账（buffer 内容变更的唯一汇点）：脏态机推进 + 镜像/行表/升级面按
@@ -536,6 +566,7 @@ begin
   if LSpan.Gen = FSpanGen then
     Exit;                                { 无内容变更：零副作用 }
   FSpanGen := LSpan.Gen;
+  Inc(FTokRevision);                     { token 世代：内容改动即全行键失效 }
   FDoc := FileDirtyMark(FDoc);
   SyncSource;                            { ① 镜像（唯一副本） }
   LineIndexSplice(FSource, SizeUInt(LSpan.Offset), SizeUInt(LSpan.Removed),
@@ -800,12 +831,30 @@ begin
   Result := FFrontier;
 end;
 
-procedure TEditorFile.AcceptAdvance(AValue: Integer);
+function TEditorFile.Gen: Int64;
+begin
+  Result := FGen;
+end;
+
+function TEditorFile.TokenRevision: Int64;
+begin
+  Result := FTokRevision;
+end;
+
+function TEditorFile.LineTokGen(AIndex: Integer): Int64;
+begin
+  if (AIndex < 0) or (AIndex >= System.Length(FTokGens)) then
+    Exit(0);
+  Result := FTokGens[AIndex];
+end;
+
+procedure TEditorFile.AcceptAdvance(AValue, ATokenizedTo: Integer);
 var
-  LMax: Integer;
+  LMax, LI, LFrom, LTo: Integer;
 begin
   if FHighlight = nil then
     Exit;
+  LFrom := FFrontier + 1;
   if AValue > FFrontier then
     FFrontier := AValue;                 { 单调推进：不回退（回拉另有 PullFrontier） }
   LMax := LineCount - 1;
@@ -813,6 +862,25 @@ begin
     FFrontier := LMax;                   { 越上界钳到末行（行数变化后仍自洽） }
   if FFrontier < -1 then
     FFrontier := -1;
+  { 逐行 token 世代：只对「本拍真正请求分词」的行递增。冷开按 64 行整块扫，
+    整块都真分词；编辑后按 1 行步进，状态稳定短路只动本行——1 行 1 miss。 }
+  LTo := ATokenizedTo;
+  if LTo > FFrontier then
+    LTo := FFrontier;
+  if LTo < LFrom then
+    Exit;
+  if System.Length(FTokGens) < LTo + 1 then
+  begin
+    LI := System.Length(FTokGens);
+    System.SetLength(FTokGens, LTo + 1);
+    while LI <= LTo do
+    begin
+      FTokGens[LI] := 0;
+      Inc(LI);
+    end;
+  end;
+  for LI := LFrom to LTo do
+    Inc(FTokGens[LI]);
 end;
 
 function TEditorFile.HighlightActive: Boolean;

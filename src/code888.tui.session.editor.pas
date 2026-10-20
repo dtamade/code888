@@ -3,21 +3,23 @@
   归属：编辑页全场——文件态机（`code888.tui.editor.filestate.TEditorFile`：
   buffer + 脏态机 + 升级面三件套）+ 页装配三件（页顶跟随 / 键路映射 / 渲染）。
   持有什么：FEd（态机 owner）、FTheme（借用）、FRect（最近一帧落账 rect）、
-  FColMap（RenderRow 列映射复用池，跨行只扩不缩）。
+  FRowService（单源行渲染服务，E3-T3 W2a；列映射/token 池/行缓存均在服务内）。
   不持有什么：桥与窄口（打开文本由 loop 经窄口读回后注入；保存/外部编辑只出
   effect，写入路径单源 = loop → IRunPort，见 CONTRACT §31 / §E1.5）、reducer
   状态（编辑页不进 TTuiState）、高亮泵（loop OnTick 直取 FEd，本单元不推进）。
 
   纯度：零 I/O、零线程、零 fs——对外只有「文本注入」与「effect 出参」两条边。
 
-  复用说明：头行文案 = `editor.filestate.EditorHeaderText`；行 token = `render.
-  TuiEditorLineTokens`（升级面唯一消费点，§E1.4）；行绘制 = `render.row.
-  RenderRow`（token 分色 + 字节→列映射单源，本单元不写第二套绘制器）；行文截断
-  = `session.view.panel.SessionViewSideLineText`；光标块反色 = `render.row.
-  RenderRowInvertStyle`。
+  复用说明：头行文案 = `editor.filestate.EditorHeaderText`；行 token 供词 =
+  `render.EditorTokensInto`（升级面唯一消费点，§E1.4），经 `RowTokensInto`
+  送单源行服务；行绘制 = `rowrender.TRowRenderService`（token 池 + 行缓存 +
+  列映射窗口 + 回读判据；本单元不写第二套绘制器 / token 获取 / 行缓存）；
+  行体 = `filestate.LineView` 零拷贝视图（每帧零字符串分配）；行文截断 =
+  `session.view.panel.SessionViewSideLineText`；光标块反色 =
+  `rowrender.TuiRowInvertStyle`。
 
-  R27 补：选区渲染 = 行窗 ∩ 选区字节跨度过 `selection.RowDisplayCol` 投影为
-  SelRuns（宽度步进与 RenderRow tab 展开同源，tab = CODE888_TUI_TAB_WIDTH 列）；
+  R27 补：选区渲染 = 行窗 ∩ 选区字节跨度过 `selection.RowDisplayColP` 投影为
+  SelRuns（宽度步进与行服务 tab 展开同源，tab = CODE888_TUI_TAB_WIDTH 列）；
   光标块按离屏字节（core `CaretByte`）定位、整字素显示宽反色；终端粘贴入口
   `PasteText`（会话路由的编辑页端，文件域帽拒绝不截断）。
 }
@@ -37,9 +39,7 @@ uses
   code888.tui.layout,
   code888.tui.port,
   code888.tui.syntax,
-  code888.tui.scrollback.types,
-  code888.tui.render,
-  code888.tui.render.row,
+  code888.tui.rowrender,
   code888.tui.session.view.panel,
   code888.tui.editor.doc,
   code888.tui.editor.filestate;
@@ -81,17 +81,31 @@ type
     FTheme: TSessionTheme;
     FEd: TEditorFile;
     FRect: TRect;
-    FColMap: TColMapArray;
-    FSelRuns: array of TScrollbackSelRun;   { R27 选区投影复用池（行间只扩不缩） }
+    FRowService: TRowRenderService;         { 单源行渲染服务（本页一实例） }
+    FSelRuns: array of TTuiSelRun;          { R27 选区投影复用池（行间只扩不缩） }
     FWinStarts: array of Integer;           { R27 行窗起始字节复用池 }
     FTabFill: AnsiString;                   { tab 光标块填充（宽 = version 单源） }
     FFrameHasSel: Boolean;                  { 帧内选区状态（Render 一次取） }
     FFrameSelStart, FFrameSelEnd: Integer;
-    { 单行绘制：底色铺满 + token 分色 + 选区反色（帧内跨度 ∩ 行体）+ 光标块。
-      R27：AStartByte = 行体绝对起始字节（选区投影坐标）；AIsCursorRow 时
-      ACursorByte = 光标离屏局部字节（经 RowDisplayCol 定位，非 core 列）。 }
+    { 分词上下文：RenderLine 前逐行设置，provider 同步取用（行服务接口
+      不含行号——升级面按行号取词，故由调用方在调用边界提供）。 }
+    FTokLine, FTokFrontier: Integer;
+    { 头行/脚行零分配备忘（键 = 全部文案输入；稳态命中零字符串分配）。 }
+    FHeadCache, FHeadPath: string;
+    FHeadCursorRow, FHeadLineCount, FHeadWidth: Integer;
+    FHeadDirty: TFileDirtyFlag;
+    FFootCache, FFootNote: string;
+    FFootWidth: Integer;
+    { 单行绘制：行服务 RenderLine（底色铺满 + token 分色 + 选区反色）+
+      光标块。R27：AStartByte = 行体绝对起始字节（选区投影坐标）；
+      AIsCursorRow 时 ACursorByte = 光标离屏局部字节（经 RowDisplayColP
+      定位，非 core 列）。 }
     procedure PaintLine(ABuf: TBuffer; ARow, AX, AWidth, ALine, AStartByte,
       ACursorByte: Integer; AIsCursorRow: Boolean);
+    { 行服务 token 供词：升级面前沿内真分词 / 前沿外首屏行级（render 单源）。 }
+    procedure RowTokensInto(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
+      AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer;
+      out ANeeded: Integer);
   public
     constructor Create(const ATheme: TSessionTheme);
     destructor Destroy; override;
@@ -120,6 +134,8 @@ type
       上一次的拒绝行文在成功粘贴时清掉（不碰别类行文）。 }
     procedure PasteText(const AText: string);
     procedure SaveFinished(AOk: Boolean; const ANote: string);
+    { 行服务读口（E3-T3 探针判据③）：累计命中/重写计数差值即单帧读数。 }
+    procedure RowStats(out AHits, AMisses: Int64);
     procedure ExternalSeed(out APath, AText: string);
     { 外部编辑回灌：桥只回机械探测位，裁决单源 = editor.doc.ExternalEditDecide；
       eeoApplied 才写回 buffer 并置脏（落盘仍走 Ctrl+S）。返回是否求重渲。 }
@@ -136,7 +152,18 @@ implementation
 
 uses
   nextpas.core.text.conv,
-  code888.tui.selection;
+  code888.tui.selection,
+  code888.tui.render;
+
+procedure TEditorPageCtl.RowTokensInto(AP: PAnsiChar; ALen: Integer;
+  ALang: TLangId; AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer;
+  out ANeeded: Integer);
+begin
+  { AGen = 行服务 token 世代（内容键已含行体/语言）；升级面取词按行号 +
+    前沿判据，上下文由 PaintLine 在调用边界设置。 }
+  EditorTokensInto(FEd.Highlight, FTokLine, FTokFrontier, AP, ALen, ALang,
+    AOut, ACap, ANeeded);
+end;
 
 function EditorVerdictNote(AVerdict: TEditorOpenVerdict;
   const ANote: string): string;
@@ -171,12 +198,23 @@ begin
   FTheme := ATheme;
   FEd := TEditorFile.Create;
   FRect := TRect.Make(0, 0, 0, 0);
-  FColMap := nil;
+  FRowService := TRowRenderService.Create(@RowTokensInto);
   FSelRuns := nil;
   FWinStarts := nil;
   FFrameHasSel := False;
   FFrameSelStart := 0;
   FFrameSelEnd := 0;
+  FTokLine := -1;
+  FTokFrontier := -1;
+  FHeadCache := '';
+  FHeadPath := '';
+  FHeadCursorRow := -1;
+  FHeadLineCount := -1;
+  FHeadWidth := -1;
+  FHeadDirty := fdsClean;
+  FFootCache := '';
+  FFootNote := '';
+  FFootWidth := -1;
   { 光标 tab 块填充：空格串，宽 = CODE888_TUI_TAB_WIDTH（显示宽单源）。 }
   if CODE888_TUI_TAB_WIDTH > 0 then
   begin
@@ -187,6 +225,7 @@ end;
 
 destructor TEditorPageCtl.Destroy;
 begin
+  FRowService.Free;
   FEd.Free;
   inherited Destroy;
 end;
@@ -311,6 +350,15 @@ begin
     FEd.SetNote(EditorPasteOverCapNote);
 end;
 
+procedure TEditorPageCtl.RowStats(out AHits, AMisses: Int64);
+var
+  LC: TTuiRowCounters;
+begin
+  LC := FRowService.Counters;
+  AHits := LC.RowHits;
+  AMisses := LC.RowMiss;
+end;
+
 procedure TEditorPageCtl.SaveFinished(AOk: Boolean; const ANote: string);
 begin
   FEd.SaveFinished(AOk, ANote);
@@ -351,28 +399,39 @@ end;
 procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, ALine,
   AStartByte, ACursorByte: Integer; AIsCursorRow: Boolean);
 var
-  LText: string;
-  LView: TScrollbackViewLine;
-  LBase: TStyle;
+  LP: PAnsiChar;
   LLen, LByteFrom, LByteTo, LCol, LCursorW: Integer;
+  LBase: TStyle;
+  LRow: TTuiRowView;
+  LHasSel: Boolean;
   LGR: TGraphemeResult;
-  LCh: string;
 begin
-  LText := FEd.LineText(ALine);
-  LLen := System.Length(LText);
+  { 行体零拷贝视图（filestate 行首表区间；渲染期无编辑，视图有效）——
+    F19：热路径零字符串分配。 }
+  FEd.LineView(ALine, LP, LLen);
   LBase := ThemeStyleText(FTheme);
   if AIsCursorRow then
     LBase := ThemeStyleSelection(FTheme);   { 当前行底：选区色（光标行可见） }
-  ABuf.FillH(AX, ARow, ' ', AWidth, LBase);
-  { 行 token：前沿内 = 升级面真分词，前沿外 = 首屏行级（§E1.4 单源；
-    渲染永不触发同步分词） }
-  LView := Default(TScrollbackViewLine);
-  LView.Text := LText;
-  LView.Tokens := TuiEditorLineTokens(FEd.Highlight, ALine, FEd.Frontier,
-    LText, FEd.Lang);
-  { R27 选区投影：帧内选区字节跨度 ∩ 本行行体 → 显示列区间（SelRuns）；宽度
-    步进 = selection.RowDisplayCol 单源（tab = CODE888_TUI_TAB_WIDTH 列，与
-    RenderRow 展开一致）。行尾换行符不算行体：选过行尾只染到行体末列。 }
+  LRow := Default(TTuiRowView);
+  LRow.P := LP;
+  LRow.Len := LLen;
+  LRow.Source := rsEditor;
+  LRow.SourceTag := FEd.Gen;
+  LRow.Lang := FEd.Lang;
+  LRow.CaretByte := ACursorByte;
+  { 行 token：单源行服务经 RowTokensInto 取（前沿内 = 升级面真分词，
+    前沿外 = 首屏行级；渲染永不触发同步分词）。上下文在调用边界设置。 }
+  FTokLine := ALine;
+  FTokFrontier := FEd.Frontier;
+  { 行 token 键 = 逐行世代：泵真正分词该行时 +1（冷开逐行、编辑后状态稳定
+    短路只动本行）。内容改动只改本行内容键 → 打字 1 行 1 miss；上下文变化时
+    后续行随泵推进逐行失效。不再用全局内容世代（那会让每次按键全屏失效）。 }
+  LRow.TokGen := FEd.LineTokGen(ALine);
+  LRow.TokId := Int64(ALine) + 1;
+  { R27 选区投影：帧内选区字节跨度 ∩ 本行行体 → 显示列区间（SelRuns）；
+    宽度步进 = selection.RowDisplayColP 单源（tab = CODE888_TUI_TAB_WIDTH 列，
+    与行服务展开一致）。行尾换行符不算行体：选过行尾只染到行体末列。 }
+  LHasSel := False;
   if FFrameHasSel and (FFrameSelStart < AStartByte + LLen) and
     (FFrameSelEnd > AStartByte) then
   begin
@@ -386,48 +445,58 @@ begin
     begin
       if System.Length(FSelRuns) < 1 then
         System.SetLength(FSelRuns, 1);
-      FSelRuns[0].ColFrom := RowDisplayCol(LText, LByteFrom);
-      FSelRuns[0].ColTo := RowDisplayCol(LText, LByteTo);
+      FSelRuns[0].ColFrom := RowDisplayColP(LP, LLen, LByteFrom);
+      FSelRuns[0].ColTo := RowDisplayColP(LP, LLen, LByteTo);
       if FSelRuns[0].ColTo > FSelRuns[0].ColFrom then
-        LView.SelRuns := FSelRuns;       { 别名借用：仅本次 RenderRow 读，行间即弃 }
+      begin
+        LRow.SelRuns := @FSelRuns[0];
+        LRow.SelCount := 1;
+        LHasSel := True;
+      end;
     end;
   end;
-  RenderRow(ABuf, ARow, LView, LBase, FTheme.SyntaxPalette, FColMap, AX);
+  if LHasSel then
+    LRow.SelHash := TuiSelRunsHash(LRow.SelRuns, LRow.SelCount)
+  else
+    LRow.SelHash := TuiSelRunsHash(nil, 0);
+  { 光标行：本函数据行缓存命中后仍要写光标块（行外叠加），回读抽检必然
+    与缓存期望不同——该行按「键即真」跳回读；跨页仍由其它行/源世代兜底。 }
+  FRowService.RenderLine(ABuf, ARow, AX, AWidth, LRow, LBase,
+    FTheme.SyntaxPalette, True, AIsCursorRow);
   if not AIsCursorRow then
     Exit;
-  { R27 光标块：列 = 离屏字节经 RowDisplayCol（不再用 core 行内列反查列映射——
-    宽度模型单源）；块面 = 该字素整显示宽（tab → CODE888_TUI_TAB_WIDTH 空格；
-    行尾 → 1 空格）。 }
+  { R27 光标块：列 = 离屏字节经 RowDisplayColP（宽度模型单源）；块面 =
+    该字素整显示宽（tab → CODE888_TUI_TAB_WIDTH 空格；行尾 → 1 空格）。 }
   if ACursorByte < 0 then
     ACursorByte := 0;
   if ACursorByte > LLen then
     ACursorByte := LLen;
-  LCol := RowDisplayCol(LText, ACursorByte);
+  LCol := RowDisplayColP(LP, LLen, ACursorByte);
   if ACursorByte >= LLen then
   begin
-    ABuf.SetStringN(AX + LCol, ARow, ' ', 1, RenderRowInvertStyle(LBase));
+    ABuf.SetStringN(AX + LCol, ARow, ' ', 1, TuiRowInvertStyle(LBase));
     Exit;
   end;
-  if LText[ACursorByte + 1] = #9 then
+  if LP[ACursorByte] = #9 then
   begin
     ABuf.SetStringN(AX + LCol, ARow, FTabFill, CODE888_TUI_TAB_WIDTH,
-      RenderRowInvertStyle(LBase));
+      TuiRowInvertStyle(LBase));
     Exit;
   end;
-  LGR := GraphemeNext(PByte(PAnsiChar(LText)) + ACursorByte,
-    SizeUInt(LLen - ACursorByte));
+  LGR := GraphemeNext(PByte(LP) + ACursorByte, SizeUInt(LLen - ACursorByte));
   LCursorW := LGR.Width;                   { 整字素显示宽（宽 2；宽 0 组合面兜 1） }
   if LCursorW < 1 then
     LCursorW := 1;
-  LCh := System.Copy(LText, ACursorByte + 1, LGR.ByteLen);
-  ABuf.SetStringN(AX + LCol, ARow, LCh, LCursorW, RenderRowInvertStyle(LBase));
+  { 零拷贝写整字素（不再 System.Copy 临时串：稳态每帧零分配）。 }
+  ABuf.SetStringP(AX + LCol, ARow, LP + ACursorByte, LGR.ByteLen, LCursorW,
+    TuiRowInvertStyle(LBase));
 end;
 
 procedure TEditorPageCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LWidth, LHeight, LRows, LTop, LLineCount, LCursorRow, LColUnused: Integer;
   LI, LWinCount, LCaretByte, LCursorByte: Integer;
-  LHead, LNote: string;
+  LHead, LNote, LPath: string;
 begin
   if not FEd.IsOpen then
     Exit;
@@ -464,9 +533,22 @@ begin
   if System.Length(FWinStarts) < LRows then
     System.SetLength(FWinStarts, LRows);
   LWinCount := FEd.LineWindow(LTop, LRows, FWinStarts);
-  { 头行：路径 + 脏标 + 光标行/行数（1-based 显示，§E1.3 单源） }
-  LHead := EditorHeaderText(FEd.PathText, FEd.DirtyMark, LCursorRow,
-    LLineCount, LWidth);
+  { 头行：路径 + 脏标 + 光标行/行数（1-based 显示，§E1.3 单源）。
+    备忘键 = 全部文案输入；稳态复用同一字符串（每帧零分配）。 }
+  LPath := FEd.PathText;
+  if (FHeadPath <> LPath) or (FHeadDirty <> FEd.DirtyFlag) or
+    (FHeadCursorRow <> LCursorRow) or (FHeadLineCount <> LLineCount) or
+    (FHeadWidth <> LWidth) then
+  begin
+    FHeadPath := LPath;
+    FHeadDirty := FEd.DirtyFlag;
+    FHeadCursorRow := LCursorRow;
+    FHeadLineCount := LLineCount;
+    FHeadWidth := LWidth;
+    FHeadCache := EditorHeaderText(LPath, FEd.DirtyMark, LCursorRow,
+      LLineCount, LWidth);
+  end;
+  LHead := FHeadCache;
   case FEd.DirtyFlag of
     fdsSaveFailed: ABuf.SetString(ALayout.Side.X, ALayout.Side.Y, LHead,
       ThemeStyleErr(FTheme));
@@ -487,12 +569,19 @@ begin
       PaintLine(ABuf, Integer(ALayout.Side.Y) + 1 + LI, Integer(ALayout.Side.X),
         LWidth, LTop + LI, FWinStarts[LI], LCursorByte, (LTop + LI) = LCursorRow);
     end;
-  { 脚行：有行文先行文（保存失败 / 归一 / 外部编辑 / 粘贴拒绝），否则静态键提示 }
+  { 脚行：有行文先行文（保存失败 / 归一 / 外部编辑 / 粘贴拒绝），否则静态键提示。
+    备忘键 = (行文, 宽)；稳态复用同一字符串（每帧零分配）。 }
   LNote := FEd.NoteText;
   if LNote = '' then
     LNote := kEditorIdleHint;
+  if (FFootNote <> LNote) or (FFootWidth <> LWidth) then
+  begin
+    FFootNote := LNote;
+    FFootWidth := LWidth;
+    FFootCache := SessionViewSideLineText(LNote, '', LWidth);
+  end;
   ABuf.SetString(ALayout.Side.X, Integer(ALayout.Side.Bottom) - 1,
-    SessionViewSideLineText(LNote, '', LWidth), ThemeStyleDim(FTheme));
+    FFootCache, ThemeStyleDim(FTheme));
 end;
 
 end.
