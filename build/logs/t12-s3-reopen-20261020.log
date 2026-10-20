@@ -1,0 +1,56 @@
+run_bench_open: compile gen_session_fixture + bench_session_open
+Free Pascal Compiler version 3.3.1-19195-gebfc7485b1-dirty [2026/01/07] for x86_64
+Copyright (c) 1993-2025 by Florian Klaempfl and others
+Target OS: Linux for x86-64
+Compiling benchmarks/session/gen_session_fixture.lpr
+gen_session_fixture.lpr(98,28) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(103,41) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(108,42) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(113,40) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(252,26) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(252,65) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(258,27) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(258,58) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(435,34) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(436,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(437,27) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(540,49) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+gen_session_fixture.lpr(540,49) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Linking /home/dtamade/projects/code888/build/bin/gen_session_fixture
+544 lines compiled, 0.6 sec, 1597328 bytes code, 1976168 bytes data
+13 note(s) issued
+Free Pascal Compiler version 3.3.1-19195-gebfc7485b1-dirty [2026/01/07] for x86_64
+Copyright (c) 1993-2025 by Florian Klaempfl and others
+Target OS: Linux for x86-64
+Compiling benchmarks/session/bench_session_open.lpr
+bench_session_open.lpr(240,25) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+bench_session_open.lpr(264,61) Note: Call to subroutine "procedure BytesCopy(ADst:Pointer;ASrc:Pointer;const ALen:QWord);" marked as inline is not inlined
+Linking /home/dtamade/projects/code888/build/bin/bench_session_open
+715 lines compiled, 1.4 sec, 4710240 bytes code, 4451888 bytes data
+2 note(s) issued
+== run_bench_open ==
+date_utc=2026-10-20T12:03:26Z
+host=Linux 6.12.113+deb13-amd64 x86_64
+nproc=44
+loadavg=12.79 9.86 7.23 8/4253 3340697
+root=/home/dtamade/projects/code888
+head=ed45e92ea06b8320f1a823705db7006de6eb8f61
+status_dirty_lines=5
+fpc=3.3.1
+fpc_path=/opt/fpcupdeluxe/fpc/bin/x86_64-linux/fpc
+core=/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core
+core_head=d22c464f15c685de0cd05cd3bba944730e112702
+sizes=63k cases=reopen samples=9 min_ms=1 timeout_ms=900000
+keep=0 seed=20261019 profile=default
+fixture[63k] path=/home/dtamade/projects/code888/benchmarks/session/fixtures/session-63k.jsonl bytes=10911030 lines=63000 sha256=d72da3c4caee679203ee8d6d0fa98cfbbe785e607cc77e0a5bf07114ddb746d2
+== harness output ==
+ENV start loadavg=12.79 9.86 7.23 12/4252 3340714 nproc=44 samples=9 timeout_ms=900000 min_ms=1 iters=1 home=build/bench-session-open-home keep=FALSE hz=100
+ENV fixture case=session.open.append-reopen/63k path=/home/dtamade/projects/code888/benchmarks/session/fixtures/session-63k.jsonl bytes=10911030 lines=63000
+=== nextpas.core.bench v1.0 ===
+  session.open.append-reopen/63k          1 iters  16.85 ms/op  59 ops/s  229598.3 stddev
+RESULT session.open.append-reopen 63k median_ms=16.745 min_ms=16.591 samples=9 iters=1 p95_ms=17.205 prep_ms_total=1312.610 cpu_median_ms=20.000 cpu_min_ms=10.000
+ENV cpu case=session.open.append-reopen/63k hz=100 cpu_samples=10 used=9 fw_samples=9
+ENV sidecar case=session.open.append-reopen/63k event_bytes=10911331 sidecar_bytes=1040075 ratio_pct=9.532
+ENV end loadavg=12.32 9.81 7.23 14/4253 3340871 nproc=44 samples=9 timeout_ms=900000 min_ms=1 iters=1 home=build/bench-session-open-home keep=FALSE hz=100
+== end ==
+run_bench_open: log=/home/dtamade/projects/code888/build/logs/bench-session-open-20261020T120326Z.log rc=0

@@ -1,0 +1,29 @@
+run_bench_open: compile gen_session_fixture + bench_session_open
+SKIP gen_session_fixture (incremental, fingerprint match)
+SKIP bench_session_open (incremental, fingerprint match)
+== run_bench_open ==
+date_utc=2026-10-20T12:03:51Z
+host=Linux 6.12.113+deb13-amd64 x86_64
+nproc=44
+loadavg=11.94 9.90 7.31 9/4237 3348427
+root=/home/dtamade/projects/code888
+head=ed45e92ea06b8320f1a823705db7006de6eb8f61
+status_dirty_lines=5
+fpc=3.3.1
+fpc_path=/opt/fpcupdeluxe/fpc/bin/x86_64-linux/fpc
+core=/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core
+core_head=d22c464f15c685de0cd05cd3bba944730e112702
+sizes=63k cases=cold samples=9 min_ms=1 timeout_ms=900000
+keep=0 seed=20261019 profile=default
+fixture[63k] path=/home/dtamade/projects/code888/benchmarks/session/fixtures/session-63k.jsonl bytes=10911030 lines=63000 sha256=d72da3c4caee679203ee8d6d0fa98cfbbe785e607cc77e0a5bf07114ddb746d2
+== harness output ==
+ENV start loadavg=11.94 9.90 7.31 18/4241 3348451 nproc=44 samples=9 timeout_ms=900000 min_ms=1 iters=1 home=build/bench-session-open-home keep=FALSE hz=100
+ENV fixture case=session.open.cold/63k path=/home/dtamade/projects/code888/benchmarks/session/fixtures/session-63k.jsonl bytes=10911030 lines=63000
+=== nextpas.core.bench v1.0 ===
+  session.open.cold/63k                   1 iters  95.23 ms/op  11 ops/s  4248746.5 stddev
+RESULT session.open.cold 63k median_ms=94.646 min_ms=91.188 samples=9 iters=1 p95_ms=101.992 prep_ms_total=69.375 cpu_median_ms=90.000 cpu_min_ms=80.000
+ENV cpu case=session.open.cold/63k hz=100 cpu_samples=10 used=9 fw_samples=9
+ENV sidecar case=session.open.cold/63k event_bytes=10911030 sidecar_bytes=1040059 ratio_pct=9.532
+ENV end loadavg=11.63 9.87 7.32 9/4227 3348520 nproc=44 samples=9 timeout_ms=900000 min_ms=1 iters=1 home=build/bench-session-open-home keep=FALSE hz=100
+== end ==
+run_bench_open: log=/home/dtamade/projects/code888/build/logs/bench-session-open-20261020T120351Z.log rc=0

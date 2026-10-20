@@ -622,4 +622,20 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 性能（63k 夹具，同机 `taskset 27,15`，n=9，loadavg 5.48）：中位 wall **67.494 ms** / CPU 70 ms（T-11 148.866 / 140 ms ⇒ **2.21×** wall）；硬门 ≤100 ms、目标 ≤75 ms 双绿；峰值 RSS **18,896 KiB**（T-11 23,060 KiB，`getrusage(RUSAGE_CHILDREN).ru_maxrss` 同口径）。callgrind **958,110,254 → 418,322,413 Ir**（−56.3%）。
 - 兼容/迁移：无落盘变更；导出/分享/分页独立读 WAL 全量，不受影响。
 
+## R842 T-12 `events.idx` 重放旁车（2026-10-20；只增不改旧节）
+
+> 范围：大会话重开不再「整文重读 + 全史重折」。新增派生旁车 `events.idx`（新单元 `code888.session.replayindex`），记录**事件序号 → 原始行字节偏移/长度/CRC32** 与**每 4096 事件一条折叠快照**；`LoadSession` 尾部无 marker 或可安全重放时，按快照 + 尾部窗口重建消息轨，单次只读尾部区间。**`events.jsonl` 仍是唯一真源；落盘格式零变更；旧会话零迁移；旁车可删（下次全量装载重建）；`LoadSession`/`LoadEventsFromDisk`/`RebuildMessagesFromEvents` 签名不变。**
+
+- **形状冻结（v1，定长 LE）**：头 64 B = `magic 'C8IDX1'(6) / version u16=1 / eventFileSize u64 / gen u64 / count u64 / seqTotal u64 / snapshotBytes u64 / eventTableOffset u64 / flags u32（bit0=覆盖完整文件）/ headerCrc32 u32`；快照 = `magic 'S8S1'(4) / version u16=1 / flags u16（bit0=RingComplete）/ seq u64 / msgCount u64 / appends u64 / markers u64 / life u8 / lastBindOp u8 / terminated u8 / ringCount u32 / boundIdLen u16 / boundWorktreeId / ring varint delta 序列`（固定 52 B + 变长）；事件表每事件 16 B = `offset u64 / len u32（含行尾 LF）/ crc32 u32（原始行字节含 LF）`。`gen` = `events.jsonl` 前 `min(4096, eventFileSize)` 字节的 FNV-1a 64，用于识别**同尺寸前缀替换**。
+- **真源关系**：索引只读不写事件文件；事件先落盘、索引后更新。索引任何异常（缺失/头 CRC 坏/记录越界/尺寸缩小/`gen` 不匹配/尾部半写）都只导致**下次全量重建**，绝不改变 `events.jsonl` 的读写语义。重建门槛 `VN >= 4096` 事件：小会话不产旁车，既有小会话行为/门测零变化。
+- **打开判定（`ReplayIndexLoadFile`）**：文件尺寸 == `eventFileSize` → `rilHit`（命中）；文件尺寸更大 → 校验前缀 `gen` 后只读新增字节、逐行追加记录（`rilHit` + `Extended=True`，回写一次索引；空行只增 `seqTotal`，不产记录）；尺寸更小 / 记录表尾与 `eventFileSize` 不一致 / 尾读不完整 → `rilStale`；`events.jsonl` 无尾换行（torn tail）时**不进入**快路径，先走全量装载自愈。
+- **快路径安全门（单源）**：取 `Seq <= count` 的最后一条快照，要求 `count - Seq <= ReplayMaxTail(32768)`；读区间起点 = `min(ring 首记录偏移, 尾部首记录偏移, 事件窗首记录偏移(count - SessionMemCap))`，单次 `Read` 后逐条 `RecView` 做边界 + CRC 校验。尾部 marker 预判：`meta_compacted` 的 `Keep > Avail` → 回退；`checkpoint_rolled_back` 的 `Drop <> 0`（keep-first 需窗口外前缀）→ 回退。收尾窗：存活 > `SessionMsgCap + SessionTrimSlack` 时 `FoldKeepLastMsgs` 裁剪，否则必须与快照 `msgCount` 精确等长，不等即回退。**所有校验通过后才一次性提交字段**，失败路径零污染。
+- **自愈与重建**：`rilStale` → `ReplayIndexStale+1` 并删除旁车（避免重复校验坏档）；全量装载完成且 `VN >= 4096` 时 `ReplayIndexStore` 原子发布（`WriteAtomic`），`ReplayIndexRebuilds+1`。进程内追尾写在 `FlushPendingOutside` 落盘成功后 `ReplayIndexAppendLines` 原位追加记录并更新头（`count/seqTotal/eventFileSize`）；失败静默降级为下次扩展。
+- **观测面（`TSessionLoadStats` 追加，冻结只读）**：`ReplayIndexHits` = 成功走快路径的装载次数；`ReplayIndexRebuilds` = 全量装载后成功发布索引的次数；`ReplayIndexStale` = 旁车被判不可用并删除的次数。三者与 `EventFileReads` 同口径可证伪：快路径 `EventFileReads = 0`（不重读全史）；全量重建 `EventFileReads = 1`。
+- **torn-tail 行基修复（T-12 同批）**：全量/增量装载丢弃半写尾行时，`FLoadedLines` 原实现把被丢行计入游标；现改为 `It.Total - TornDrop`，与旁车 `seqTotal` 及后续增量对齐。该修复对无旁车路径同样生效（旧档重载后追尾不再错位）。
+- **与 `session.cursor` 的单源边界**：cursor 是「message id → 物理行位」只读查询面（Fork 分支点口径）；本单元是「事件序号 → 字节偏移」持久化旁车。二者真源同为 `events.jsonl`；本单元不实现、不复制 cursor 语义。
+- 门测：`test-session` **222/0/0**（T-12 五腿：快开 + 计数 + 窗等价；自愈矩阵（缺档/头 CRC/首记录 CRC/缩档/同尺寸替换）；进程内追尾；torn-tail 自愈 + 追尾；外部 `rollback(1)` 尾部回退全量再命中）+ `SESSION-SHARD ran=13 fail=0` + `check-core`/`check-modules`（edges=2603 registered=2603，U=0）/`check-duplication`/`docs-check` 绿；direct build code888 绿。
+- 性能（63k 夹具，同机 `taskset` 绑核，n=9，loadavg 12.79）：S3 append-reopen 中位 **16.745 ms**（min 16.591 / p95 17.205；硬门 ≤20 ms **PASS**）；冷开（全量 + 建索引）中位 **94.646 ms**（min 91.188 / p95 101.992；S2 ≤100 ms **PASS**）。旁车体积 **1,040,075 B = 事件文件 9.532%**（硬门 ≤10% **PASS**；构成 = 63,000×16 B 记录 + 64 B 头 + ~32 KB 快照）。证据：`build/logs/t12-s3-reopen-20261020.log`、`t12-cold-open-20261020.log`、`t12-session-1955.log`；基准新增 `ENV sidecar case=… event_bytes=… sidecar_bytes=… ratio_pct=…` 体积行（`bench_session_open.lpr`）。
+- 兼容/迁移：无落盘格式变更；旁车非必需、可随时删除；`NEXTPAS_CORE.rev` 零变更（仅消费既有 core facade）。
+
 本文件作为 session 层稳定契约。后续所有模块契约都必须与此对齐。

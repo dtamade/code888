@@ -12171,3 +12171,23 @@
 - 结论：L0 阶段 a 全部可验收项达成且证据入库；T-51b（硬门转正 + 6 条违规边）、T-58b（Makefile per-target 切换 + 计时）、T-42b/T-54b（app 接线）、T-16b（`make bench-session-open` + 阈值）仍待后续层；core landing 队列仍待用户裁决。
 - 提交：`c4008180`（T-51a/T-58a）、`9142b05b`（T-42a/T-54a 登记）、`c68802e5`（本轮记录）；`CHANGELOG.md` 同轮滚至 `c68802e5`。
 - 下一步：L3 关键路径 T-12（S3 ≤20 ms 旁车索引 + SESSION 接线批 1）；T-17 按 T-11/T-13/T-16 实测重标阈值。
+
+## R843 T-12 收口：events.idx 重放旁车（S3 16.745 ms / 旁车 9.532%，双硬门绿）
+
+- 时间：2026-10-20 17:45–20:25（CST，UTC+8）。
+- 目标：完成 T-12 完成标准——`events.idx` 定长二进制旁车（头 64 B + 16 B/事件 + 4096 事件折叠快照）；命中/陈旧/损坏/缩档/同尺寸替换五路径自愈；追加型重开 **S3 ≤20 ms**；旁车 ≤ 事件文件 10%；形状冻结与 `session.cursor` 单源声明落盘。
+- 改动：
+  - `src/code888.session.replayindex.pas`（新建，922 行）：`TReplayEventRec`/`TReplaySnapshot`/`TReplayIndex` + `ReplayIndexPath/Gen/LoadFile/Store/AppendLines/Drop/LineRec`；头 CRC、快照严格解码、记录单调/越界校验、首尾记录 CRC 采样、tail 扩展（只读新增字节）、`gen` 前缀指纹（同尺寸替换识别）、`WriteAtomic` 发布。
+  - `src/code888.session.pure.pas`：`TFoldSnapshot`/`TFoldSnapshotArray` + `FoldSessionEventViewsSnap`（每 `ASnapEvery` 事件 + 收尾快照；ring = 末 `min(VN, Cap)` 存活事件序号；`RingComplete`）；`ParseFoldMarker` 公开给旁车尾部预判；零快照旧入口逐字段不变。
+  - `src/code888.session.core.pas`：`TEventLineIter` 暴露 `LineStart/LineBytes`；`TSessionLoadStats` 增 `ReplayIndexHits/Rebuilds/Stale`；`ReplaySnapshotEvery=4096`/`ReplayMaxTail=32768`；`TryLoadFromReplayIndex`（快照 + 单次尾部区间读 + CRC 校验 + marker 安全门 + 全量失败回退 + 一次性提交）；`LoadFullFromText` 建索引（`VN >= 4096`）；`FlushPendingOutside` 落盘后 `AppendLines` 追尾；torn-tail 行基修复（`FLoadedLines := It.Total - TornDrop`）。
+  - `tests/session/test_session.lpr` +5 腿：快开/计数/窗等价、自愈矩阵（缺档/头 CRC/首记录 CRC/缩档/同尺寸替换）、进程内追尾、torn-tail + 追尾、外部 `rollback(1)` 尾部回退全量再命中。
+  - `benchmarks/session/bench_session_open.lpr`：每用例采集 `event_bytes/sidecar_bytes` 并输出 `ENV sidecar … ratio_pct` 体积证据行；修复既有 `!=` 语法错。
+  - 门禁/registry：`scripts/module-allowlist.txt` +13 边（session.core 3 条 + 新单元 9 条 + 1 条派生覆盖核对；body 仍按 edges 全量重建）；`docs/module-registry.md` session 行登记 `session.replayindex`；`docs/session/CONTRACT.md` R842 节；`docs/remediation.md` T-12 落地结果回填。
+  - 证据：`build/logs/t12-s3-reopen-20261020.log`、`build/logs/t12-cold-open-20261020.log`、`build/logs/t12-session-1955.log`。
+- 验证：
+  - `make test-session`：**222 passed / 0 failed / 0 skipped**（13 shard 全 PASS；T-12 五腿 126/259/144/141/125 ms）。
+  - `make check-modules`：rc=0（allowlist v2 **edges=2603 registered=2603 unregistered=0 expired=0**）；`make check-duplication` rc=0；`make docs-check` rc=0（`ttest_entries=3249`、相对链接全过）。
+  - 性能（63k 夹具，同机，n=9，loadavg 12.79）：S3 append-reopen 中位 **16.745 ms**（min 16.591 / p95 17.205；硬门 ≤20 ms PASS）；冷开 中位 **94.646 ms**（min 91.188 / p95 101.992；S2 ≤100 ms PASS）。
+  - 旁车体积：reopen `event_bytes=10911331 sidecar_bytes=1040075 ratio_pct=9.532`；cold `event_bytes=10911030 sidecar_bytes=1040059 ratio_pct=9.532`（≤10% PASS）。
+- 结论：T-12 完成标准全部达成；旁车为派生缓存（可删/自愈/原子发布），`events.jsonl` 真源地位不变；旧会话零迁移；小会话（<4096 事件）不产旁车、行为零变化。批 1 的 T-12 面已落，T-32/T-25 面按各自卡片后续落盘。
+- 下一步：L2/L3 其余任务（T-14 首屏/加载门禁、T-21–T-25、T-31/T-34/T-35、T-17 阈值重标定）；T-15/T-23 排序按 ROADMAP §1 模块序。

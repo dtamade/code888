@@ -15,9 +15,11 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.bytes.ops,
+  nextpas.core.checksum.crc32,
   nextpas.core.encoding,
   nextpas.core.exception,
   nextpas.core.fs,
+  nextpas.core.io.base,
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.value,
@@ -29,7 +31,9 @@ uses
   nextpas.core.text.view,
   nextpas.core.time,
   code888.protocol,
+  code888.protocol.types,
   code888.session.pure,
+  code888.session.replayindex,
   code888.version;
 
 type
@@ -109,6 +113,12 @@ type
     MessagePayloadSkipped: Integer;
     MarkersFolded: Integer;
     FoldedMessages: Integer;
+    { T-12 旁车观测：本会话打开/重建计数（健康视图可查）。
+      Hits = 命中 events.idx 快速打开；Rebuilds = 全量装载后回写索引；
+      Stale = 索引存在但不可用（损坏/缩小/替换/torn 尾巴）。 }
+    ReplayIndexHits: Integer;
+    ReplayIndexRebuilds: Integer;
+    ReplayIndexStale: Integer;
   end;
 
   TSessionSnapshot = record
@@ -216,6 +226,9 @@ type
     procedure ApplyFoldOutcome(const AOutcome: TSessionFoldOutcome);
     { 折叠失败 → ESessionCorrupt（行号语义沿旧磁盘重建路径） }
     procedure RaiseFoldCorrupt(const AOutcome: TSessionFoldOutcome);
+    { T-12 旁车快速打开：校验 events.idx + 最近快照 ring + 尾折；失败返回
+      False（调用方走全量装载并重建索引）。只在全新 TSession 的首次装载调用。 }
+    function TryLoadFromReplayIndex(const APath: string; ASize: Int64): Boolean;
     { 工作树绑定 }
     procedure EmitWorkspaceChanged(const AOp, AWorktreeId: string);
   public
@@ -397,6 +410,11 @@ const
   SessionMsgCap = 2000;
   { 截断滞后 256：摊销搬运，锁内平均 <10 次引用移动 }
   SessionTrimSlack = 256;
+  { T-12 快照节律（卡面冻结：每 4096 事件一条；收尾补一条） }
+  ReplaySnapshotEvery = 4096;
+  { T-12 快速打开尾折上限：快照之后的事件超过此数即全量重建，
+    防「索引长期不重开」把快路退化成慢路（63k 夹具全量 15 个快照）。 }
+  ReplayMaxTail = 32768;
 
 { 纯规则薄转发（实现单源 code888.session.pure；本单元零重复实现） }
 procedure SessionSummaryFromMessages(const AMessages: array of TMessage;
@@ -502,12 +520,18 @@ type
     FText: string;
     FCur: TStringView;
     FIdx: Integer;
+    FBaseLen: Integer;
+    FLineStart: Int64;
+    FLineBytes: Integer;
     procedure Init(const AText: string);
     function Next(out ALine: TStringView): Boolean;
     { 已产出行数；迭代结束后即物理总行数 }
     property Total: Integer read FIdx;
     { 当前行号（1 基；仅 Next 返回真后有效） }
     property LineNo: Integer read FIdx;
+    { 当前行在全文中的起始字节偏移与原始字节数（含行尾 '\n'/'\r\n'） }
+    property LineStart: Int64 read FLineStart;
+    property LineBytes: Integer read FLineBytes;
     { 刚返回的行是否为文件最后一行（其后无剩余字节） }
     function AtLastLine: Boolean;
   end;
@@ -517,16 +541,25 @@ begin
   FText := AText;
   FCur := TStringView.FromStr(FText);
   FIdx := 0;
+  FBaseLen := System.Length(FText);
+  FLineStart := 0;
+  FLineBytes := 0;
 end;
 
 function TEventLineIter.Next(out ALine: TStringView): Boolean;
+var
+  Before: Integer;
 begin
   if FCur.Len = 0 then
   begin
     ALine := TStringView.Empty;
     Exit(False);
   end;
+  Before := FCur.Len;
+  FLineStart := Int64(FBaseLen - Before);
   ViewSplitLine(FCur, ALine);
+  { FCur 已剥掉本行（含 '\n' 与紧邻 '\r'），长度差即原始行字节数 }
+  FLineBytes := Before - FCur.Len;
   Inc(FIdx);
   Result := True;
 end;
@@ -951,6 +984,15 @@ begin
         end;
         AEventsOk := True;
         Inc(FSyncPending, LineCount);
+        { T-12 旁车追平（best-effort）：事件完整落盘后按头校验追加记录；
+          索引缺失/落后/损坏一律跳过，下次打开扩展或全量重建，事件耐久
+          与可读性不受影响。 }
+        try
+          ReplayIndexAppendLines(ReplayIndexPath(ADir), AEventsPath,
+            APreSize, ALines);
+        except
+          ;
+        end;
         if (FSyncPending >= EventSyncBatch) or AForceSync then
         begin
           FEventFile.Sync;
@@ -1894,6 +1936,233 @@ begin
   FoldEvents(Evs, LineNos);
 end;
 
+function TSession.TryLoadFromReplayIndex(const APath: string; ASize: Int64): Boolean;
+var
+  IdxPath: string;
+  Idx: TReplayIndex;
+  LoadRes: TReplayIndexLoad;
+  Extended: Boolean;
+  Snap: TFoldSnapshot;
+  LastSnap, I, RingN, TailN, K, EvN: Integer;
+  ReadStart, ReadLen: Int64;
+  Buf: TBytes;
+  F: IFile;
+  Got: SizeUInt;
+  Views: array of TFoldEventView;
+  Msgs: TMessageList;
+  State: TFoldState;
+  Outcome: TSessionFoldOutcome;
+  TrueCount, Avail, Keep, Drop: Integer;
+  FinLife: TSessionLife;
+  Env: TEventEnvelopeView;
+  EErr: string;
+  SV: TStringView;
+  Evs: array of TEvent;
+
+  { 记录 → 行视图：相对本次单次读入的缓冲切片，并做 CRC 校验（读侧防御）。 }
+  function RecView(const R: TReplayEventRec; out V: TStringView): Boolean;
+  var
+    Rel: Int64;
+    Rem: TStringView;
+  begin
+    Result := False;
+    Rel := Int64(R.Offset) - ReadStart;
+    if (Rel < 0) or (Int64(R.Len) <= 0) or
+      (Rel + Int64(R.Len) > ReadLen) then
+      Exit;
+    if Crc32Of(Buf[Integer(Rel)], SizeUInt(R.Len)) <> R.Crc then
+      Exit;
+    Rem := TStringView.Create(PAnsiChar(@Buf[Integer(Rel)]), R.Len);
+    ViewSplitLine(Rem, V);
+    Result := True;
+  end;
+
+begin
+  Result := False;
+  IdxPath := ReplayIndexPath(FPersistDir);
+  if (IdxPath = '') or (ASize <= 0) then
+    Exit;
+  LoadRes := ReplayIndexLoadFile(IdxPath, APath, Idx, Extended);
+  if LoadRes <> rilHit then
+  begin
+    if LoadRes = rilStale then
+    begin
+      Inc(FLoadStats.ReplayIndexStale);
+      { 派生缓存不可用（损坏/尺寸缩小/被替换/尾巴半写）即删：后续打开不再
+        重复校验同一坏档；全量路径按需重建。 }
+      ReplayIndexDrop(IdxPath);
+    end;
+    Exit;
+  end;
+  { 索引落后（旁路追加）：内存扩展已补齐，best-effort 回写一次，
+    后续打开不再重复扫增量。失败只影响下次扩展，不影响本次语义。 }
+  if Extended then
+    ReplayIndexStore(IdxPath, APath, Idx);
+  if Idx.Count <= 0 then
+    Exit;
+  LastSnap := -1;
+  for I := 0 to System.High(Idx.Snapshots) do
+    if Idx.Snapshots[I].Seq <= Idx.Count then
+      LastSnap := I;
+  if LastSnap < 0 then
+    Exit;
+  Snap := Idx.Snapshots[LastSnap];
+  if Idx.Count - Snap.Seq > ReplayMaxTail then
+    Exit;
+  RingN := System.Length(Snap.Ring);
+  TailN := Integer(Idx.Count - Snap.Seq);
+  { 单次读区间：ring 首事件 / 尾部首事件 / 事件窗首事件 三者的最早偏移。
+    FEvents 只需末 SessionMemCap 条，通常落在 ring 之后。 }
+  ReadStart := ASize;
+  if RingN > 0 then
+    if Int64(Idx.Records[Integer(Snap.Ring[0])].Offset) < ReadStart then
+      ReadStart := Int64(Idx.Records[Integer(Snap.Ring[0])].Offset);
+  if TailN > 0 then
+    if Int64(Idx.Records[Integer(Snap.Seq)].Offset) < ReadStart then
+      ReadStart := Int64(Idx.Records[Integer(Snap.Seq)].Offset);
+  K := Integer(Idx.Count) - SessionMemCap;
+  if K < 0 then
+    K := 0;
+  if Int64(Idx.Records[K].Offset) < ReadStart then
+    ReadStart := Int64(Idx.Records[K].Offset);
+  if (ReadStart < 0) or (ReadStart > ASize) then
+    Exit;
+  ReadLen := ASize - ReadStart;
+  if ReadLen > High(Integer) then
+    Exit;
+  SetLength(Buf, Integer(ReadLen));
+  if ReadLen > 0 then
+  begin
+    F := Open(APath, [fmRead]);
+    try
+      F.Seek(ReadStart, soBeginning);
+      Got := F.Read(Buf[0], SizeUInt(ReadLen));
+    finally
+      F := nil;
+    end;
+    if Got <> SizeUInt(ReadLen) then
+      Exit;
+  end;
+  { ring 物化：快照已把 marker 施加到视图窗，这里只解 payload。 }
+  SetLength(Msgs, RingN);
+  for I := 0 to RingN - 1 do
+  begin
+    if not RecView(Idx.Records[Integer(Snap.Ring[I])], SV) then
+      Exit;
+    if not TryEventEnvelopeFromView(SV, Env, EErr) then
+      Exit;
+    if Env.KindId <> ekiMessageAppended then
+      Exit;
+    if not TryMessageFromView(Env.Payload, Msgs[I], EErr) then
+      Exit;
+  end;
+  { 尾部安全预判：keep-first（rollback 且 drop>0）需要窗口外前缀 → 回退全量；
+    keep-last 超过当前可用条数 → 无法从后缀重建 → 回退全量。 }
+  State := Default(TFoldState);
+  State.Terminated := Snap.Terminated;
+  State.LastBindOp := Snap.LastBindOp;
+  State.BoundWorktreeId := Snap.BoundWorktreeId;
+  State.Appends := Snap.Appends;
+  State.Markers := Snap.Markers;
+  State.PayloadParses := RingN;
+  TrueCount := Snap.MsgCount;
+  Avail := RingN;
+  SetLength(Views, TailN);
+  for I := 0 to TailN - 1 do
+  begin
+    if not RecView(Idx.Records[Integer(Snap.Seq) + I], SV) then
+      Exit;
+    if not TryEventEnvelopeFromView(SV, Env, EErr) then
+      Exit;
+    Views[I].Kind := Env.KindId;
+    Views[I].Payload := Env.Payload;
+    Views[I].LineNo := 0;
+    case Env.KindId of
+      ekiMessageAppended:
+        begin
+          Inc(TrueCount);
+          Inc(Avail);
+        end;
+      ekiMetaCompacted:
+        begin
+          ParseFoldMarker(Env.Payload, Keep, Drop);
+          if Keep < 0 then
+            Keep := 0;
+          if Keep > Avail then
+            Exit;
+          Avail := Keep;
+          if Keep < TrueCount then
+            TrueCount := Keep;
+        end;
+      ekiCheckpointRolledBack:
+        begin
+          ParseFoldMarker(Env.Payload, Keep, Drop);
+          if Drop <> 0 then
+            Exit;
+        end;
+    end;
+  end;
+  if TailN > 0 then
+  begin
+    if not FoldSessionEventViews(Views, Msgs, State, Outcome, 0, 0) then
+      Exit;
+  end
+  else
+  begin
+    Outcome.Err := '';
+    Outcome.Life := Snap.Life;
+    Outcome.BoundWorktreeId := Snap.BoundWorktreeId;
+    Outcome.MessageCount := Snap.MsgCount;
+    Outcome.PayloadParses := State.PayloadParses;
+    Outcome.Appends := State.Appends;
+    Outcome.PayloadSkips := State.Appends - State.PayloadParses;
+    Outcome.Markers := State.Markers;
+  end;
+  FinLife := Outcome.Life;
+  { 最终窗与全量折叠对齐：窗裁剪只留末 SessionMsgCap 条；否则必须精确等长
+    （ring 被截断且终窗跨到窗口外 = 信息不足，回退全量）。 }
+  if TrueCount > SessionMsgCap + SessionTrimSlack then
+  begin
+    if System.Length(Msgs) < SessionMsgCap then
+      Exit;
+    code888.session.pure.FoldKeepLastMsgs(Msgs, SessionMsgCap);
+  end
+  else if System.Length(Msgs) <> TrueCount then
+    Exit;
+  { 事件窗：末 ≤SessionMemCap 条（与全量装载同口径） }
+  K := Integer(Idx.Count) - SessionMemCap;
+  if K < 0 then
+    K := 0;
+  EvN := Integer(Idx.Count) - K;
+  SetLength(Evs, EvN);
+  for I := 0 to EvN - 1 do
+  begin
+    if not RecView(Idx.Records[K + I], SV) then
+      Exit;
+    if not TryEventFromView(SV, Evs[I], EErr) then
+      Exit;
+  end;
+  { 全部校验通过后一次性提交（失败路径零污染）。 }
+  FMessages := Msgs;
+  FFoldState := State;
+  FLife := FinLife;
+  FBoundWorktreeId := State.BoundWorktreeId;
+  FEvents := Evs;
+  FLoadedLines := Idx.SeqTotal;
+  FLoadedSize := ASize;
+  FEventTotal := Idx.Count;
+  FLoadStats.MessageAppends := State.Appends;
+  FLoadStats.MessagePayloadParses := State.PayloadParses;
+  FLoadStats.MessagePayloadSkipped := State.Appends - State.PayloadParses;
+  FLoadStats.MarkersFolded := State.Markers;
+  FLoadStats.FoldedMessages := TrueCount;
+  FFoldCurrent := True;
+  if FSeq <= FEventTotal then
+    FSeq := FEventTotal;
+  Inc(FLoadStats.ReplayIndexHits);
+  Result := True;
+end;
+
 function TSession.LoadEventsFromDisk: Integer;
 var
   { T-11 单遍装载迭代器（全文一份 + 逐行 view；替代 63k 行中间串数组） }
@@ -1911,6 +2180,7 @@ var
   { T-11 行号旁车（与本批新事件对齐的物理行号；折叠失败要点名） }
   LineNos: array of Integer;
   NewN, K: Integer;
+  TornDrop: Integer;
   { T-11 增量追尾切片（FPC open array 参数无「起点」形式，切片需连续体） }
   NewBatch: array of TEvent;
   { 空行号旁车（内存路径：FPC 不接受 open array 形参的 nil 字面量） }
@@ -1949,14 +2219,25 @@ var
     EErr: string;
     Outcome: TSessionFoldOutcome;
     VN, RingN, RingPos, Keep, RingStart, J: Integer;
+    { T-12 旁车重建：全量单遍顺带记录每条事件的原始字节区间与 CRC32，
+      折叠环同时产出 4096 间隔快照；两者一次原子发布为 events.idx。 }
+    Recs: array of TReplayEventRec;
+    Snaps: TFoldSnapshotArray;
+    Idx: TReplayIndex;
+    IdxPath: string;
+    TornDrop: Integer;
+    RecCap: Integer;
   begin
     It.Init(ReadFileTextVerbatim(P));
     Inc(FLoadStats.EventFileReads);
     SetLength(V, 0);
     SetLength(Ring, SessionMemCap);
+    SetLength(Recs, 0);
     VN := 0;
     RingN := 0;
     RingPos := 0;
+    TornDrop := 0;
+    RecCap := 0;
     Result := 0;
     while It.Next(LV) do
     begin
@@ -1967,6 +2248,7 @@ var
         if It.AtLastLine and (not EndsNewline) and IsTornTailLineView(LV) then
         begin
           HealTornTail(P, LV, Sz);
+          TornDrop := 1;
           Break;
         end;
         raise ESessionCorrupt.CreateAtLine(
@@ -1985,6 +2267,23 @@ var
         V[VN].Payload := Env.Payload
       else
         V[VN].Payload := TStringView.Empty;
+      { 旁车记录：原始行字节区间（含行尾换行）+ CRC32；读侧逐字节复核后
+        才信任快照/尾部索引，任何漂移都按 stale 回退全量。容量按倍增，
+        避免 63k 次逐条扩容。 }
+      if FPersist then
+      begin
+        if VN = RecCap then
+        begin
+          if RecCap = 0 then
+            RecCap := 1024
+          else
+            RecCap := RecCap * 2;
+          SetLength(Recs, RecCap);
+        end;
+        Recs[VN].Offset := QWord(It.LineStart);
+        Recs[VN].Len := LongWord(It.LineBytes);
+        Recs[VN].Crc := Crc32Of(LV.Data[0], SizeUInt(It.LineBytes));
+      end;
       Inc(VN);
       Ring[RingPos] := LV;
       RingPos := (RingPos + 1) mod SessionMemCap;
@@ -1992,17 +2291,22 @@ var
         Inc(RingN);
       Inc(Result);
     end;
-    FLoadedLines := It.Total;
+    { torn 尾行已被丢弃并落盘截断：行号基数回退一条，否则同对象后续增量
+      装载与旁车 seqTotal 都会错位一行（T-12 修复）。 }
+    FLoadedLines := It.Total - TornDrop;
     FLoadedSize := Sz;
     if It.Total <= 0 then
       Exit;
     Inc(FEventTotal, Result);
     Inc(FLoadStats.EventLinesParsed, Result);
     SetLength(V, VN);
+    if FPersist then
+      SetLength(Recs, VN);
     { 视图指向本次全文，调用期内有效；折叠失败带物理行号。
-      T-13：只物化最终消息窗（TrimMessagesLocked 的判据在折叠内一次定形）。 }
-    if not FoldSessionEventViews(V, FMessages, FFoldState, Outcome,
-      SessionMsgCap, SessionTrimSlack) then
+      T-13：只物化最终消息窗（TrimMessagesLocked 的判据在折叠内一次定形）。
+      T-12：同一环按 4096 间隔产出快照（与会话状态逐字段同源）。 }
+    if not FoldSessionEventViewsSnap(V, FMessages, FFoldState, Outcome,
+      SessionMsgCap, SessionTrimSlack, ReplaySnapshotEvery, 0, Snaps) then
       RaiseFoldCorrupt(Outcome);
     ApplyFoldOutcome(Outcome);
     { 事件窗：只物化最后 RingN 行（装载热路不再持有 63k 事件串） }
@@ -2020,6 +2324,25 @@ var
     end;
     if FSeq <= FEventTotal then
       FSeq := FEventTotal;
+    { T-12 旁车重建：小会话不落旁车（既有打开口径保持零额外状态）；
+      达到一个快照间隔的会话在全量一遍后原子发布 events.idx，下次打开
+      即「校验 + 最近快照 + 微尾」。写失败只影响下次打开成本。 }
+    if FPersist and (FPersistDir <> '') and (VN >= ReplaySnapshotEvery) and
+      (System.Length(Snaps) > 0) then
+    begin
+      IdxPath := ReplayIndexPath(FPersistDir);
+      if IdxPath <> '' then
+      begin
+        Idx := Default(TReplayIndex);
+        Idx.EventFileSize := Sz;
+        Idx.Count := VN;
+        Idx.SeqTotal := FLoadedLines;
+        Idx.Records := Recs;
+        Idx.Snapshots := Snaps;
+        if ReplayIndexStore(IdxPath, P, Idx) then
+          Inc(FLoadStats.ReplayIndexRebuilds);
+      end;
+    end;
   end;
 
 begin
@@ -2061,6 +2384,10 @@ begin
     （未持久会话后来启用持久化）仍走下方增量路径，语义不变。 }
   if (FLoadedLines = 0) and (System.Length(FEvents) = 0) then
   begin
+    { T-12：有旁车且有效（头部/CRC/gen/尾部逐条校验全绿）时只读
+      快照环 + 微尾；任何不可信都回退下方全量路径（并重建旁车）。 }
+    if (Sz > 0) and EndsNewline and TryLoadFromReplayIndex(P, Sz) then
+      Exit;
     LoadFullFromText;
     Exit;
   end;
@@ -2075,6 +2402,7 @@ begin
   Cap := N;
   SetLength(LineNos, 0);
   NewN := 0;
+  TornDrop := 0;
   try
     while It.Next(Line) do
     begin
@@ -2091,6 +2419,7 @@ begin
         IsTornTailLineView(Line) and not TryEventFromView(Line, Ev, Err) then
       begin
         HealTornTail(P, Line, Sz);
+        TornDrop := 1;
         Break;
       end;
       if N = Cap then
@@ -2119,7 +2448,8 @@ begin
   end;
   if Cap <> N then
     SetLength(FEvents, N);
-  FLoadedLines := It.Total;
+  { 同 torn 口径：被丢弃的尾行不计入行号基数。 }
+  FLoadedLines := It.Total - TornDrop;
   FLoadedSize := Sz;
   { 文件已增长但物理行数未增（例：末行补上换行）：无新事件，沿旧短路语义 }
   if FLoadedLines <= StartIdx then

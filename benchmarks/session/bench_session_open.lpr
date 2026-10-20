@@ -84,6 +84,8 @@ type
     FixtureLines: Int64;
     Kind: TCaseKind;
     LastDir: string;    { --keep 时报告/清理用 }
+    SidecarBytes: Int64; { events.idx 实测体积（0 = 未生成） }
+    EventBytes: Int64;   { 同时刻 events.jsonl 体积（比率分母） }
     CpuSamples: TDoubleArray;  { 本用例逐样本 CPU 毫秒（含校准调用；统计只取末尾样本数个） }
   end;
 
@@ -316,6 +318,16 @@ begin
     Cpu1Ms := ProcessCpuMs;   { 与 StopTimer 同界收尾：含两次 /proc 读的常数级别 CPU }
     if S <> nil then
       S.Free;
+    { 旁车体积（派生缓存预算证据）：冷开在本窗口内生成，重开在 prep 内
+      由首开生成；此处统一在 StopTimer 之后取，避免污染计时。 }
+    if (Dir <> '') then
+    begin
+      GCases[Idx].EventBytes := FileSize(PathJoin([Dir, 'events.jsonl']));
+      if Exists(PathJoin([Dir, 'events.idx'])) then
+        GCases[Idx].SidecarBytes := FileSize(PathJoin([Dir, 'events.idx']))
+      else
+        GCases[Idx].SidecarBytes := 0;
+    end;
     if (not GKeep) and (Dir <> '') then
       RemoveAll(Dir);
     ACtx.StartTimer;
@@ -490,6 +502,14 @@ begin
   if Emitted = 0 then
     WriteLn('RESULT none filter=', BenchFilter,
       ' (no entry matched; check NEXTPAS_BENCH_FILTER / --sizes / --cases)');
+  { 旁车体积证据（T-12 硬门：≤ 事件文件 10%）：每用例一行，分母同刻。 }
+  for I := 0 to High(GCases) do
+    if GCases[I].EventBytes > 0 then
+      WriteLn('ENV sidecar case=', GCases[I].Entry,
+        ' event_bytes=', GCases[I].EventBytes,
+        ' sidecar_bytes=', GCases[I].SidecarBytes,
+        ' ratio_pct=', Fmt3(100.0 * Double(GCases[I].SidecarBytes) /
+          Double(GCases[I].EventBytes)));
 end;
 
 { 逗号分隔 → 去空白、去空项（本仓无字符串 Split 门面，手写保持通配） }

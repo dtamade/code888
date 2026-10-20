@@ -71,6 +71,25 @@ type
     Markers: Integer;       { 累计已折叠 marker 数 }
   end;
 
+  { T-12 索引构建期快照：折叠到第 Seq 个事件（0 基计数）后的存活轨状态。
+    Ring 只保留末 AMsgCap 条存活 message_appended 的事件序号（fast open 的
+    物化窗口）；RingComplete = 全量存活条数 ≤ Ring 容量。仅在窗口化全量折叠
+    （AMsgCap > 0 且 ASnapEvery > 0）时产出；续折/旧调用零产出。
+    快照是 events.idx 旁车的派生数据，可删可重建，不改 events.jsonl 真源。 }
+  TFoldSnapshot = record
+    Seq: Int64;
+    MsgCount: Int64;
+    Appends: Int64;
+    Markers: Int64;
+    Life: TSessionLife;
+    LastBindOp: string;
+    BoundWorktreeId: string;
+    Terminated: Boolean;
+    RingComplete: Boolean;
+    Ring: array of Int64;
+  end;
+  TFoldSnapshotArray = array of TFoldSnapshot;
+
   { K6 耐久确认模式（pure 判定源；执行仍经既有 FlushPersist 落盘路径） }
   TAckMode = (amFireAndForget, amAwaitAck);
 
@@ -167,6 +186,19 @@ function FoldSessionEventViews(const AEvents: array of TFoldEventView;
   整数组替换/截断（SetLength 触发 COW），不原地改元素。 }
 procedure FoldKeepLastMsgs(var AMsgs: TMessageList; AKeep: Integer);
 procedure FoldKeepFirstMsgs(var AMsgs: TMessageList; AKeep: Integer);
+
+{ T-12 带快照的全量折叠（仅窗口化路径产出快照）：ASnapEvery 事件一条 +
+  收尾一条（末事件不落在边界时），ASnapBase = 首事件的全局事件序号
+  （全量装载恒 0）。语义/结果与 FoldSessionEventViews 逐字段一致。 }
+function FoldSessionEventViewsSnap(const AEvents: array of TFoldEventView;
+  var AMessages: TMessageList; var AState: TFoldState;
+  out AOutcome: TSessionFoldOutcome;
+  const AMsgCap, AMsgSlack, ASnapEvery: Integer; const ASnapBase: Int64;
+  out ASnapshots: TFoldSnapshotArray): Boolean;
+
+{ compact / rollback marker 取 kept / drop_messages 双键（缺键即 0；
+  坏 JSON 或缺对象同旧 ApplyEv：两键皆 0）。T-12 尾部安全预判复用。 }
+procedure ParseFoldMarker(const APayload: TStringView; out AKeep, ADrop: Integer);
 
 implementation
 
@@ -402,10 +434,12 @@ begin
     ADrop := Integer(N);
 end;
 
-function FoldSessionEventViews(const AEvents: array of TFoldEventView;
+function FoldViewsInternal(const AEvents: array of TFoldEventView;
   var AMessages: TMessageList; var AState: TFoldState;
   out AOutcome: TSessionFoldOutcome;
-  const AMsgCap: Integer = 0; const AMsgSlack: Integer = 0): Boolean;
+  const AMsgCap, AMsgSlack, ASnapEvery: Integer;
+  const ASnapBase: Int64;
+  var ASnapshots: TFoldSnapshotArray): Boolean;
 var
   I, LN, LC, Base, AKeep, ADrop: Integer;
   Ev: ^TFoldEventView;
@@ -415,6 +449,10 @@ var
   Lazy: Boolean;
   Views: array of TFoldEventView;
   VBase, VN, VCap, VMaterialize, VStart, VJ, Survivors: Integer;
+  { T-12 快照：只在窗口化全量折叠时维护并行事件序号轨（8 B/存活条），
+    与 Views 同窗同裁剪；ASnapEvery=0 时零分配零维护。 }
+  Collect: Boolean;
+  Seqs: array of Int64;
 
   { 摊位 = 容量 LC 上的滑动窗 [Base, Base+LN)；窗口外槽位恒为空。
     于是「留后缀」只前移 Base、「留前缀」只缩 LN——O(1) + O(被丢条数) 释放，
@@ -529,6 +567,9 @@ var
     begin
       for J := 0 to VN - 1 do
         Views[J] := Views[VBase + J];
+      if Collect then
+        for J := 0 to VN - 1 do
+          Seqs[J] := Seqs[VBase + J];
       VBase := 0;
       if VN < VCap then
         Exit;
@@ -540,6 +581,36 @@ var
     if VCap <= VN then
       VCap := VN + 1;
     SetLength(Views, VCap);
+    if Collect then
+      SetLength(Seqs, VCap);
+  end;
+
+  { T-12 快照落账：只存末 AMsgCap 条存活序号 + 累计计数/活态。
+    快照在事件边界取样，视图窗此时处于 marker 裁剪后的精确态。 }
+  procedure EmitSnapshot(ASeq: Int64);
+  var
+    K, J, N: Integer;
+    S: TFoldSnapshot;
+  begin
+    S.Seq := ASeq;
+    S.MsgCount := VN;
+    S.Appends := AState.Appends;
+    S.Markers := AState.Markers;
+    S.Life := FoldLifeOf(VN, AState);
+    S.LastBindOp := AState.LastBindOp;
+    S.BoundWorktreeId := AState.BoundWorktreeId;
+    S.Terminated := AState.Terminated;
+    if VN > AMsgCap then
+      K := AMsgCap
+    else
+      K := VN;
+    SetLength(S.Ring, K);
+    for J := 0 to K - 1 do
+      S.Ring[J] := Seqs[VBase + VN - K + J];
+    S.RingComplete := VN <= AMsgCap;
+    N := System.Length(ASnapshots);
+    SetLength(ASnapshots, N + 1);
+    ASnapshots[N] := S;
   end;
 
 begin
@@ -561,7 +632,9 @@ begin
   { 窗口化只在「空消息轨 + 明确上限」时启用：已有物化消息的续折必须保持
     marker 对旧消息的裁剪语义，逐条物化（等值路径）。 }
   Lazy := (AMsgCap > 0) and (LN = 0);
+  Collect := Lazy and (ASnapEvery > 0) and (AMsgCap > 0);
   Views := nil;
+  Seqs := nil;
   VBase := 0;
   VN := 0;
   VCap := 0;
@@ -580,6 +653,8 @@ begin
           最终是否物化由收尾的 TrimMessages 判据一次定形。 }
         GrowViewSlot;
         Views[VBase + VN] := Ev^;
+        if Collect then
+          Seqs[VBase + VN] := ASnapBase + I;
         Inc(VN);
       end
       else
@@ -662,7 +737,15 @@ begin
         end;
       end;
     end;
+    if Collect and (((I + 1) mod ASnapEvery) = 0) then
+      EmitSnapshot(ASnapBase + I + 1);
   end;
+
+  { 收尾快照：末事件不落在 4096 边界时补一条，使「打开 = 最近快照 + 微尾」
+    对任意事件总数成立（追加型重开的核心快路）。 }
+  if Collect and (System.Length(AEvents) > 0) and
+    ((System.Length(AEvents) mod ASnapEvery) <> 0) then
+    EmitSnapshot(ASnapBase + System.Length(AEvents));
 
   if Lazy then
   begin
@@ -709,6 +792,31 @@ begin
   AOutcome.Life := FoldLifeOf(LN, AState);
   AOutcome.Err := '';
   Result := True;
+end;
+
+{ 兼容入口：旧调用零改动（无快照；语义与内部环逐字段一致） }
+function FoldSessionEventViews(const AEvents: array of TFoldEventView;
+  var AMessages: TMessageList; var AState: TFoldState;
+  out AOutcome: TSessionFoldOutcome;
+  const AMsgCap: Integer = 0; const AMsgSlack: Integer = 0): Boolean;
+var
+  NoSnaps: TFoldSnapshotArray;
+begin
+  NoSnaps := nil;
+  Result := FoldViewsInternal(AEvents, AMessages, AState, AOutcome,
+    AMsgCap, AMsgSlack, 0, 0, NoSnaps);
+end;
+
+{ T-12 快照入口：同一折叠环 + 事件边界快照采集（仅窗口化全量折叠产出） }
+function FoldSessionEventViewsSnap(const AEvents: array of TFoldEventView;
+  var AMessages: TMessageList; var AState: TFoldState;
+  out AOutcome: TSessionFoldOutcome;
+  const AMsgCap, AMsgSlack, ASnapEvery: Integer; const ASnapBase: Int64;
+  out ASnapshots: TFoldSnapshotArray): Boolean;
+begin
+  ASnapshots := nil;
+  Result := FoldViewsInternal(AEvents, AMessages, AState, AOutcome,
+    AMsgCap, AMsgSlack, ASnapEvery, ASnapBase, ASnapshots);
 end;
 
 { TEvent 轨适配：数组路径（增量批 / 全文重折回退）与流式路径共用同一

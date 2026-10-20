@@ -8229,6 +8229,413 @@ begin
   end;
 end;
 
+{ --- T-12 events.idx 旁车（快开 / 自愈 / 追平 / 追加边界）---------------- }
+
+function T12U64At(const B: TBytes; AOff: Integer): QWord;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 7 downto 0 do
+    Result := (Result shl 8) or QWord(B[AOff + I]);
+end;
+
+{ 线性 append 轨（经编解码真源），可附尾部 marker/额外行。 }
+function T12SeedAppends(const AHome, AId: string; N: Integer;
+  const AExtra: string): string;
+var
+  I: Integer;
+  Lines: string;
+begin
+  Lines := '';
+  for I := 1 to N do
+    Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+  Result := T13SeedEvents(AHome, AId, Lines + AExtra);
+end;
+
+procedure T12CheckWindow(const S: TSession; const AFirst, ALast: string;
+  ACount: Integer; const ACtx: string);
+begin
+  CheckEqual(Int64(ACount), Int64(S.MessageCount), ACtx + ': count');
+  if ACount > 0 then
+  begin
+    CheckEqual(AFirst, S.GetMessage(0).Id, ACtx + ': first');
+    CheckEqual(ALast, S.GetMessage(ACount - 1).Id, ACtx + ': last');
+  end;
+end;
+
+{ 快开主路：首开全量并原子发布旁车；次开只读快照环 + 微尾，消息轨与
+  全量折叠 oracle 逐条一致；尾部 compact 已在 EOF 快照内定形。 }
+procedure TestT12ReplayIndexFastOpen;
+const
+  N = 4200;
+var
+  Home, WKey, EvPath, IdxPath, Extra: string;
+  S: TSession;
+  Eager: TMessageList;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t12fast-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t13');
+  try
+    Extra := T13CompactLine(1500, 1) + #10 +
+      T13AppendLine('m4201', 4201) + #10;
+    EvPath := T12SeedAppends(Home, 'fast', N, Extra);
+    IdxPath := PathJoin2(PathDir(EvPath), 'events.idx');
+    CheckFalse(Exists(IdxPath), 'no sidecar before first load');
+
+    S := LoadSession(Home, WKey, 'fast');
+    try
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexHits),
+        'first open is full');
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexRebuilds),
+        'sidecar built on full open');
+      CheckEqual(Int64(1), Int64(S.LoadStats.EventFileReads),
+        'one full read on rebuild');
+      CheckEqual(Int64(N + 2), Int64(S.LoadStats.EventLinesParsed),
+        'all physical lines parsed once');
+      T12CheckWindow(S, 'm2701', 'm4201', 1501, 'first open');
+      CheckEqual(Int64(4201), Int64(S.LoadStats.MessageAppends),
+        'append counter');
+      CheckEqual(Int64(1501), Int64(S.LoadStats.MessagePayloadParses),
+        'only surviving window materialized');
+      CheckEqual(Int64(2700), Int64(S.LoadStats.MessagePayloadSkipped),
+        'compact-dropped payloads skipped');
+      CheckEqual(Int64(1501), Int64(S.LoadStats.FoldedMessages),
+        'pre-trim survivors');
+    finally
+      S.Free;
+    end;
+    CheckTrue(Exists(IdxPath), 'sidecar published');
+
+    S := LoadSession(Home, WKey, 'fast');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexHits),
+        'second open hits sidecar');
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexRebuilds),
+        'no rebuild on hit');
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexStale),
+        'sidecar verified fresh');
+      CheckEqual(Int64(0), Int64(S.LoadStats.EventFileReads),
+        'no full event read on hit');
+      CheckEqual(Int64(0), Int64(S.LoadStats.EventLinesParsed),
+        'no full line scan on hit');
+      T12CheckWindow(S, 'm2701', 'm4201', 1501, 'fast open');
+      CheckEqual(Int64(4201), Int64(S.LoadStats.MessageAppends),
+        'appends equal full fold');
+      CheckEqual(Int64(1501), Int64(S.LoadStats.FoldedMessages),
+        'survivors equal full fold');
+      Eager := T13EagerFold(EvPath);
+      T13CheckMsgs(S.SnapshotOf('fast').Messages, Eager, 1501, 'fast');
+    finally
+      S.Free;
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ 自愈矩阵：缺失/头损坏/记录 CRC 损坏/尺寸缩小/同尺寸替换，全部回退
+  全量且结果正确；不可用旁车即删，避免每次打开重复校验坏档。 }
+procedure TestT12ReplayIndexSelfHeal;
+const
+  N = 4200;
+var
+  Home, WKey, EvPath, IdxPath, Txt: string;
+  I, P, TableOff: Integer;
+  S: TSession;
+  B: TBytes;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t12heal-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t13');
+  try
+    EvPath := T12SeedAppends(Home, 'heal', N, '');
+    IdxPath := PathJoin2(PathDir(EvPath), 'events.idx');
+    LoadSession(Home, WKey, 'heal').Free;
+    CheckTrue(Exists(IdxPath), 'baseline sidecar built');
+
+    { A：缺失 → 全量重建 }
+    Remove(IdxPath);
+    S := LoadSession(Home, WKey, 'heal');
+    try
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexHits), 'missing full');
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexRebuilds),
+        'missing rebuilds');
+      T12CheckWindow(S, 'm2201', 'm4200', 2000, 'missing');
+    finally
+      S.Free;
+    end;
+    CheckTrue(Exists(IdxPath), 'missing sidecar recreated');
+
+    { B：头 CRC 翻转 → stale + 删除 + 重建 }
+    B := ReadFile(IdxPath);
+    B[60] := B[60] xor $FF;
+    WriteFile(IdxPath, B);
+    S := LoadSession(Home, WKey, 'heal');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexStale),
+        'header crc stale');
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexHits), 'stale full');
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexRebuilds),
+        'stale rebuilt');
+      T12CheckWindow(S, 'm2201', 'm4200', 2000, 'header corrupt');
+    finally
+      S.Free;
+    end;
+
+    { C：首条记录 CRC 损坏（采样位）→ stale；派生缓存可删可重建 }
+    B := ReadFile(IdxPath);
+    TableOff := Integer(T12U64At(B, 48));
+    CheckTrue(TableOff > 0, 'table offset present');
+    B[TableOff + 12] := B[TableOff + 12] xor $FF;
+    WriteFile(IdxPath, B);
+    S := LoadSession(Home, WKey, 'heal');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexStale),
+        'record crc stale');
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexRebuilds),
+        'record corrupt rebuilt');
+      T12CheckWindow(S, 'm2201', 'm4200', 2000, 'record corrupt');
+    finally
+      S.Free;
+    end;
+
+    { D：尺寸缩小（覆写为 100 行）→ stale + 删除；<快照间隔不再重建 }
+    Txt := '';
+    for I := 1 to 100 do
+      Txt := Txt + T13AppendLine('s' + IntToStr(I), I) + #10;
+    WriteFileText(EvPath, Txt);
+    S := LoadSession(Home, WKey, 'heal');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexStale), 'shrink stale');
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexHits), 'shrink full');
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexRebuilds),
+        'small session keeps no sidecar');
+      T12CheckWindow(S, 's1', 's100', 100, 'shrunken');
+    finally
+      S.Free;
+    end;
+    CheckFalse(Exists(IdxPath), 'unusable sidecar dropped');
+
+    { E：同尺寸替换（前缀 4 KB 内改字节）→ gen 失配 → stale + 重建 }
+    EvPath := T12SeedAppends(Home, 'repl', N, '');
+    IdxPath := PathJoin2(PathDir(EvPath), 'events.idx');
+    LoadSession(Home, WKey, 'repl').Free;
+    CheckTrue(Exists(IdxPath), 'replacement baseline sidecar');
+    Txt := ReadFileText(EvPath);
+    P := Pos('"text":"t1"', Txt);
+    CheckTrue(P > 0, 'first payload text located');
+    Txt[P + 8] := 'z';
+    WriteFileText(EvPath, Txt);
+    S := LoadSession(Home, WKey, 'repl');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexStale),
+        'same-size replacement stale');
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexHits), 'replace full');
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexRebuilds),
+        'replacement rebuilt');
+      T12CheckWindow(S, 'm2201', 'm4200', 2000, 'replaced');
+    finally
+      S.Free;
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ 追平：进程内 append 走记录表追加（无整档重写）；旁路追加走增长扩展
+  （只扫新增区并回写头），两种路径都不触发全量重解析。 }
+procedure TestT12ReplayIndexAppendTail;
+const
+  N = 4200;
+var
+  Home, WKey, EvPath, IdxPath, Txt: string;
+  S: TSession;
+  B: TBytes;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t12tail-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t13');
+  try
+    EvPath := T12SeedAppends(Home, 'tail', N, '');
+    IdxPath := PathJoin2(PathDir(EvPath), 'events.idx');
+    LoadSession(Home, WKey, 'tail').Free;
+    CheckTrue(Exists(IdxPath), 'baseline sidecar built');
+
+    S := LoadSession(Home, WKey, 'tail');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexHits),
+        'fast before append');
+      S.RecordMessage(MakeTextMessage('m4201', mrUser, 'tail-4201'), 'test');
+      CheckEqual('m4201', S.GetMessage(S.MessageCount - 1).Id, 'live append');
+    finally
+      S.Free;
+    end;
+
+    B := ReadFile(IdxPath);
+    CheckEqual(Int64(FileSize(EvPath)), Int64(T12U64At(B, 8)),
+      'sidecar eventFileSize follows append');
+    CheckEqual(Int64(N + 1), Int64(T12U64At(B, 24)), 'record count advanced');
+    CheckEqual(Int64(N + 1), Int64(T12U64At(B, 32)), 'seq total advanced');
+
+    S := LoadSession(Home, WKey, 'tail');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexHits),
+        'fast after in-band append');
+      CheckEqual(Int64(0), Int64(S.LoadStats.EventLinesParsed),
+        'append does not rescan full file');
+      T12CheckWindow(S, 'm2202', 'm4201', 2000, 'in-band append');
+      CheckEqual(Int64(N + 1), Int64(S.LoadStats.MessageAppends),
+        'append counter includes tail');
+    finally
+      S.Free;
+    end;
+
+    { 旁路写者直接追加一行（索引落后）：打开时只扫新增区并回写。 }
+    Txt := ReadFileText(EvPath) + T13AppendLine('m4202', 4202) + #10;
+    WriteFileText(EvPath, Txt);
+    S := LoadSession(Home, WKey, 'tail');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexHits),
+        'growth extension hit');
+      CheckEqual(Int64(0), Int64(S.LoadStats.EventLinesParsed),
+        'growth scans only new bytes');
+      T12CheckWindow(S, 'm2203', 'm4202', 2000, 'external append');
+    finally
+      S.Free;
+    end;
+    B := ReadFile(IdxPath);
+    CheckEqual(Int64(FileSize(EvPath)), Int64(T12U64At(B, 8)),
+      'extension persisted header size');
+    CheckEqual(Int64(N + 2), Int64(T12U64At(B, 24)),
+      'extension persisted record count');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ torn 尾 + 行号基数：愈合丢弃的物理行不得计入 seqTotal，否则下一次
+  追加行的物理行号整体错位；重建后旁车序号与文件严格对齐。 }
+procedure TestT12ReplayIndexTornTail;
+const
+  N = 4200;
+var
+  Home, WKey, EvPath, IdxPath: string;
+  S: TSession;
+  B: TBytes;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t12torn-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t13');
+  try
+    EvPath := T12SeedAppends(Home, 'torn', N, '');
+    IdxPath := PathJoin2(PathDir(EvPath), 'events.idx');
+    LoadSession(Home, WKey, 'torn').Free;
+    CheckTrue(Exists(IdxPath), 'baseline sidecar built');
+
+    { 末行截断 10 字节：不以换行结尾 → 愈合丢整行（m4200） }
+    Truncate(EvPath, FileSize(EvPath) - 10);
+    S := LoadSession(Home, WKey, 'torn');
+    try
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexHits),
+        'torn tail never uses sidecar');
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexStale),
+        'torn tail heals before sidecar check');
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexRebuilds),
+        'healed file rebuilds sidecar');
+      T12CheckWindow(S, 'm2200', 'm4199', 2000, 'healed');
+    finally
+      S.Free;
+    end;
+    B := ReadFile(IdxPath);
+    CheckEqual(Int64(N - 1), Int64(T12U64At(B, 32)),
+      'seqTotal excludes dropped torn line');
+    CheckEqual(Int64(FileSize(EvPath)), Int64(T12U64At(B, 8)),
+      'sidecar size matches healed file');
+
+    { 愈合后追加：索引头与序号继续对齐（无跳行/重号） }
+    S := LoadSession(Home, WKey, 'torn');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexHits),
+        'post-heal open hits sidecar');
+      S.RecordMessage(MakeTextMessage('m4200', mrUser, 't4200'), 'test');
+    finally
+      S.Free;
+    end;
+    B := ReadFile(IdxPath);
+    CheckEqual(Int64(N), Int64(T12U64At(B, 24)), 'post-heal record count');
+    CheckEqual(Int64(N), Int64(T12U64At(B, 32)), 'post-heal seq total');
+
+    S := LoadSession(Home, WKey, 'torn');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexHits),
+        'post-heal reload hit');
+      T12CheckWindow(S, 'm2201', 'm4200', 2000, 'post-heal append');
+    finally
+      S.Free;
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ 尾部含不可窗口化 marker：快路必须主动放弃并全量重折（结果正确），
+  重建后的 EOF 快照使下一次打开恢复快路。 }
+procedure TestT12ReplayIndexTailFallback;
+const
+  N = 4200;
+var
+  Home, WKey, EvPath, Txt: string;
+  S: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t12fb-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t13');
+  try
+    EvPath := T12SeedAppends(Home, 'fb', N, '');
+    LoadSession(Home, WKey, 'fb').Free;
+
+    { 旁路追加 rollback(1)：快照环只有末 2000 条，丢尾后无法重建完整
+      存活窗 → 快路拒绝。 }
+    Txt := ReadFileText(EvPath) + T13RollbackLine(1, 1) + #10;
+    WriteFileText(EvPath, Txt);
+    S := LoadSession(Home, WKey, 'fb');
+    try
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexHits),
+        'windowed rollback falls back');
+      CheckEqual(Int64(0), Int64(S.LoadStats.ReplayIndexStale),
+        'fallback is a policy decision, not corruption');
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexRebuilds),
+        'fallback full load rebuilds snapshot');
+      T12CheckWindow(S, 'm2200', 'm4199', 2000, 'rollback fallback');
+    finally
+      S.Free;
+    end;
+
+    S := LoadSession(Home, WKey, 'fb');
+    try
+      CheckEqual(Int64(1), Int64(S.LoadStats.ReplayIndexHits),
+        'EOF snapshot restores fast path');
+      T12CheckWindow(S, 'm2200', 'm4199', 2000, 'rollback snapshot');
+    finally
+      S.Free;
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { T-11 事件行构造：合法信封（固定时间戳；kind=session_state + 空对象 payload，
   不依赖消息轨，便于纯行口径对账）。 }
 function T11EvLine(const AId: string): string;
@@ -8427,6 +8834,11 @@ begin
   T.Test('T-13 window boundary matrix', @TestT13WindowBoundaryMatrix);
   T.Test('T-13 window marker equivalence', @TestT13WindowMarkerEquivalence);
   T.Test('T-13 window bad payload boundary', @TestT13WindowBadPayloadBoundary);
+  T.Test('T-12 replay index fast open', @TestT12ReplayIndexFastOpen);
+  T.Test('T-12 replay index self heal', @TestT12ReplayIndexSelfHeal);
+  T.Test('T-12 replay index append tail', @TestT12ReplayIndexAppendTail);
+  T.Test('T-12 replay index torn tail', @TestT12ReplayIndexTornTail);
+  T.Test('T-12 replay index tail fallback', @TestT12ReplayIndexTailFallback);
   T.Test('FUNC create append order', @TestCreateAndAppend);
   T.Test('FUNC fork to branch point (M12 §4.2 knife-18)', @TestForkSession);
   T.Test('FUNC event cursor find (R3 L1a)', @TestEventCursorFind);

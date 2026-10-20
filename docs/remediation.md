@@ -10035,6 +10035,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：追加型重开 **S3 ≤20 ms**（63k 事件会话追加 1 条后，本任务硬门）；索引体积 ≤事件文件 10%。（**S2 ≤100 ms 归 T-13**：首开在该时点仍需全量折叠，T-12 不承诺 S2，避免不可达指标。）
 - **兼容性/迁移影响**：旧会话无索引 → 首开全量 + 建索引（一次性成本）；索引删除/损坏无副作用；不改变 `events.jsonl` 真源地位（D19 不变）。
 - **完成标准**：五路径门测绿 + **S3 ≤20 ms** 达标 + 索引体积实测落盘 + 形状冻结（二进制定长）与 `session.cursor` 单源关系声明落盘。
+- **落地结果（2026-10-20 实测）**：S3 append-reopen 中位 **16.745 ms**（n=9；min 16.591 / p95 17.205；硬门 ≤20 ms 绿）；冷开（全量 + 建索引）中位 94.646 ms（S2 ≤100 ms 仍绿）；旁车 **1,040,075 B = 事件文件 9.532%**（≤10% 绿）；门测 `test-session` **222/0/0**（T-12 五腿：快开/自愈矩阵/进程内追尾/torn-tail/尾部回退）+ `SESSION-SHARD ran=13 fail=0` + 四静态门绿。形状 v1 冻结（头 64 B + 16 B/事件 + 4096 事件快照）、`session.cursor` 单源声明落 `docs/session/CONTRACT.md` R842 节。**批 1 落点**：T-12 面（`session.core` 读侧/写侧接线）已落；T-32 rollback 钩子与 T-25 键消费按各自卡片在 L4/L2 落盘（同文件 lane 串行，不重复改）。证据：`build/logs/t12-s3-reopen-20261020.log`、`t12-cold-open-20261020.log`、`t12-session-1955.log`。
 
 #### T-13 窗口化惰性物化（G-06，P0）
 - **事实基线（2026-10-20 实测，T-11 收口后）**：63k 夹具 `LoadSession` 中位 CPU 140 ms / wall 148.9 ms；callgrind 总 Ir 958.1M，其中 `ScanEventEnvelope` 590.7M（61.65%）、`TryMessageFromView` 254.7M（26.6%，`TakeMessageTok` 246.3M）、`FoldSessionEventViews` 自持 285.9M、`RequireNonEmptyPointer` 123.4M（12.88%，796k 次守卫调用）。T-11 已把 payload 解析压到每 append 恰一次；**剩余可回收成本是「为最终必被裁掉的历史消息建 `TMessage`」**——15,360 次解析中 13,360 次可省（约 220M Ir）。
