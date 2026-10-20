@@ -1,0 +1,11 @@
+T-13 RSS evidence (2026-10-20), ru_maxrss per fresh process (getrusage RUSAGE_CHILDREN); fixture=session-63k.jsonl; taskset 27,15; 1 rep each
+[T-11 HEAD b26d6c95] rc=0 ru_maxrss_kib=23060
+PROBE fixture=benchmarks/session/fixtures/session-63k.jsonl home=/tmp/t11-base/home-final reps=1 nproc_loadavg=3.72 5.22 4.77 5/4402 1923774
+
+RESULT load rep=1 load_ms=170.329 cpu_ms=160.000 wait_ms=10.329 stats_reads=1 stats_lines=63000 stats_payloads=15360 stats_markers=1016 stats_folded=15360 counts=2000:63000
+PROBE done
+[T-13 working tree] rc=0 ru_maxrss_kib=18896
+PROBE fixture=benchmarks/session/fixtures/session-63k.jsonl home=build/probe-t13-rss-final reps=1 nproc_loadavg=3.72 5.22 4.77 4/4402 1923777
+
+RESULT load rep=1 load_ms=82.938 cpu_ms=80.000 wait_ms=2.938 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+PROBE done

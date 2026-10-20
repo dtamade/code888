@@ -10037,18 +10037,26 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **完成标准**：五路径门测绿 + **S3 ≤20 ms** 达标 + 索引体积实测落盘 + 形状冻结（二进制定长）与 `session.cursor` 单源关系声明落盘。
 
 #### T-13 窗口化惰性物化（G-06，P0）
-- **问题**：为 63,816 个事件逐条构造并克隆 `TMessage`，而最终 `TrimMessagesLocked`（`session.core.pas:654`）只保留最后 `SessionMsgCap=2000`（Slack 256）条——绝大多数构造与克隆是白做的。
+- **事实基线（2026-10-20 实测，T-11 收口后）**：63k 夹具 `LoadSession` 中位 CPU 140 ms / wall 148.9 ms；callgrind 总 Ir 958.1M，其中 `ScanEventEnvelope` 590.7M（61.65%）、`TryMessageFromView` 254.7M（26.6%，`TakeMessageTok` 246.3M）、`FoldSessionEventViews` 自持 285.9M、`RequireNonEmptyPointer` 123.4M（12.88%，796k 次守卫调用）。T-11 已把 payload 解析压到每 append 恰一次；**剩余可回收成本是「为最终必被裁掉的历史消息建 `TMessage`」**——15,360 次解析中 13,360 次可省（约 220M Ir）。
+- **问题**：为 63k 事件逐条构造 `TMessage`（payload 解码 + 字符串落堆），而最终 `TrimMessagesLocked`（`session.core.pas:654`）在条数 > `SessionMsgCap=2000`+Slack 256 时只保留末 2,000 条——绝大多数构造是白做的。
 - **根因**：折叠在建消息时不区分「最终会留下」与「终将被裁掉」。
-- **目标形态**：折叠只物化**最终窗口内**的消息（尾部 2,256 条）；窗口外的历史只保留计数与必要索引，需要时按需回取（滚动/导出/分享已有各自全量路径，不受影响）。
-- **整改方案**：折叠期以环形缓冲/滞后批量裁剪代替「先全建后裁」；`FEvents` 仍保留（事件级真源在内存的窗口语义不变）；对 `MessageCount/Rounds/LastUserText` 等派生计数沿用现有口径；`SnapshotOf`/`ListSessions` 口径不变。
-- **涉及范围**：`src/code888.session.core.pas`、`tests/session/test_session.lpr`。
-- **API/架构调整**：无公开面变化；新增内部计数「本轮折叠跳过物化条数」以便门测断言。
-- **实现顺序**：接在 T-11 折叠之后（同一文件，串行）。
+- **目标形态**：折叠期只保存每条 append 的 24 B payload 视图（不建 `TMessage`、不落堆字符串）；marker（compact/rollback）在视图窗上按既有单源规则裁剪；收尾只对**最终窗口**调 `TryMessageFromView`。窗口外历史只留计数与视图索引；滚动/导出/分享仍走各自全量路径。
+- **整改方案**：
+  1. `FoldSessionEventViews` 增可选窗口参数（消息上限 + 滞后）；`AMsgCap <= 0` 或已有物化消息（续折）时保持逐条物化，作为门测与回退的等值路径。
+  2. 视图窗与消息窗同解：append 只追加视图；compact 留后缀、rollback 留前缀均摊还 O(1)；收尾按 `TrimMessagesLocked` 判据一次定形——`S <= Cap+Slack` 物化全部 S 条，否则只物化末 Cap 条（即旧实现最终态），调用方 `TrimMessagesLocked` 成为无害幂等收口。
+  3. 新增观测：`MessageAppends` / `MessagePayloadSkipped`（= Appends - Parses）；`MessagePayloadParses` 口径改为「实际物化条数」；小会话（<窗口）为 N / 0，逐字段与现状一致。
+  4. 窗内坏 payload 仍 fail-closed 并点物理行号；窗外 payload 只由信封跨度扫描做 JSON 结构校验（不建消息）。该边界写入契约与门测。
+  5. `EventKindIdOfEnvelope` 改按长度分派（五个 kind 长度互异：13/14/16/17/22），去掉每事件 5 次 `TStringView.Equals`（每次构造 2 个 `TByteSpan` → `RequireNonEmptyPointer`），预期再省 ~90M Ir。
+  6. **执行期追加（事实优先）**：kind 分派落地后 callgrind 仍以信封扫描为绝对主项（`TakeKey` 子树 147.2M / 5 键名重复扫描）。新增「规范信封快径」——writer（`EventToJSON`）的紧凑固定序走定长分隔串 + 值串跨度扫描，任何形态偏差回退通用核；接受域为通用核子集，报错面逐字节不变。
+- **涉及范围**：`src/code888.session.pure.pas`、`src/code888.session.core.pas`、`src/code888.protocol.codec.pas`、`tests/session/test_session.lpr`、`tests/protocol/test_protocol.lpr`、`docs/session/CONTRACT.md`。
+- **API/架构调整**：`TSessionLoadStats` 增两个只读计数；`FoldSessionEventViews` 增可选窗口参数（默认 0 = 旧行为）；无落盘格式变化。
+- **实现顺序**：kind 分派（独立、先测）→ 视图窗 + 精确收口 → 统计/契约 → 边界矩阵。
 - **前置依赖**：T-11。
-- **测试与验证**：小会话（<窗口）行为与现状逐字段一致；大会话断言最终 `FMessages` 与旧实现逐条相等（含 compact/rollback 折叠交错）；空会话/单条/边界 2,000/2,256/2,257 全测；`test-session` 全绿。
-- **性能要求**：63,816 事件在 T-11 基础上再降 ≥2×（合计 ≤100 ms 目标 S2）；内存峰值不高于现状（RSS 基线 21.7 MB 量级下不显著抬升）。
+- **测试与验证**：小会话（<窗口）逐字段一致；大会话窗口化结果与 `AMsgCap=0` 全量折叠逐条相等（含 compact/rollback 交错、keep-first 跨窗、空/单条/1999/2000/2256/2257/2400 边界）；窗内坏 payload 红且行号正确、窗外坏 payload 不红（契约钉住）；`test-session`/`test-protocol` 全绿。
+- **性能要求**：同夹具/同机/n≥5 中位 **S2 ≤100 ms**（wall，硬门）；目标在 T-11 基础上再降 ≥2×（≤75 ms）；峰值 RSS 不高于 T-11（`/usr/bin/time -v` 口径落盘）。
 - **兼容性/迁移影响**：无落盘变更；导出/分享/分页路径独立，不受影响（`export.pas` 自己读 WAL 全量：`export.pas:706`）。
-- **完成标准**：边界矩阵门测绿 + 与旧实现等值断言绿 + 内存/时间实测落盘。
+- **完成标准**：边界矩阵门测绿 + 窗口化↔全量等值断言绿 + S2 实测 + RSS/时间证据落盘。
+- **落地结果（2026-10-20 实测）**：S2 中位 wall **67.494 ms** / CPU 70 ms（n=9，loadavg 5.48；硬门 ≤100、目标 ≤75 双绿；相对 T-11 148.866 ms = **2.21×**）；峰值 RSS **18,896 KiB** < T-11 23,060 KiB；callgrind **958.1M → 418.3M Ir**（信封扫描 512.3M；规范信封快径 + 字宽比较再省 ~223M）。门测 `test-session` 217/0/0 + `test-protocol` 76/0/0 + `test-runtime` 224/0/0 + 四静态门绿。证据：`build/logs/t13_s2_load_fastenv3.log`、`build/logs/t13-rss-20261020.txt`（`ru_maxrss` 同口径复测）、`build/logs/t13_gates.log`。
 
 #### T-14 首屏与加载交互门禁（G-09）
 - **问题**：首帧已优（34.09/34.26 ms）且与历史解耦，但「加载完成时间 / 加载期冻结 / 加载期内存峰值」没有门禁，G-06 的 1.6 s 就在后台跑着且无人测。

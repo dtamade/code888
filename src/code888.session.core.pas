@@ -94,16 +94,19 @@ type
 
   TSessionMetaArray = array of TSessionMeta;
 
-  { T-11 装载观测面（单遍装载的可验证形状）：事件文件读次数、信封解析行数、
-    折叠 payload 解析次数/marker 数、折叠产出轨条数（marker 规则后、2000 消息
-    窗裁剪前；全量装载时 = 历史条数，续折时 = 起折轨长 + 本批 append 数）。
+  { T-11/T-13 装载观测面（单遍装载的可验证形状）：事件文件读次数、信封解析
+    行数、append 总数、实际物化（payload 解码）次数、未物化跳过数、marker 数、
+    折叠产出轨条数（marker 规则后、2000 消息窗裁剪前；全量装载时 = 历史条数，
+    续折时 = 起折轨长 + 本批 append 数）。
     形状不变量：常态 EventFileReads = 1（events.jsonl 全文只读一次；续折保真
-    回退路径 +1，即二次读）；MessagePayloadParses = 折叠过的 append 数
-    （每条恰一次 payload 解析）。 }
+    回退路径 +1，即二次读）；MessageAppends = MessagePayloadParses +
+    MessagePayloadSkipped（T-13 窗口化后窗内才解码，窗外只留视图）。 }
   TSessionLoadStats = record
     EventFileReads: Integer;
     EventLinesParsed: Integer;
+    MessageAppends: Integer;
     MessagePayloadParses: Integer;
+    MessagePayloadSkipped: Integer;
     MarkersFolded: Integer;
     FoldedMessages: Integer;
   end;
@@ -1785,7 +1788,9 @@ procedure TSession.ApplyFoldOutcome(const AOutcome: TSessionFoldOutcome);
 begin
   FLife := AOutcome.Life;
   FBoundWorktreeId := AOutcome.BoundWorktreeId;
+  FLoadStats.MessageAppends := AOutcome.Appends;
   FLoadStats.MessagePayloadParses := AOutcome.PayloadParses;
+  FLoadStats.MessagePayloadSkipped := AOutcome.PayloadSkips;
   FLoadStats.MarkersFolded := AOutcome.Markers;
   FLoadStats.FoldedMessages := AOutcome.MessageCount;
   FFoldCurrent := True;
@@ -1994,8 +1999,10 @@ var
     Inc(FEventTotal, Result);
     Inc(FLoadStats.EventLinesParsed, Result);
     SetLength(V, VN);
-    { 视图指向本次全文，调用期内有效；折叠失败带物理行号 }
-    if not FoldSessionEventViews(V, FMessages, FFoldState, Outcome) then
+    { 视图指向本次全文，调用期内有效；折叠失败带物理行号。
+      T-13：只物化最终消息窗（TrimMessagesLocked 的判据在折叠内一次定形）。 }
+    if not FoldSessionEventViews(V, FMessages, FFoldState, Outcome,
+      SessionMsgCap, SessionTrimSlack) then
       RaiseFoldCorrupt(Outcome);
     ApplyFoldOutcome(Outcome);
     { 事件窗：只物化最后 RingN 行（装载热路不再持有 63k 事件串） }

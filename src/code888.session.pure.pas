@@ -42,7 +42,8 @@ type
     Terminated: Boolean;
     LastBindOp: string;
     BoundWorktreeId: string;
-    PayloadParses: Integer; { 累计消息 payload 解析次数（= 折叠的 append 数） }
+    PayloadParses: Integer; { 累计消息 payload 物化次数（T-13 窗口化后 = 实际解码条数） }
+    Appends: Integer;       { 累计折叠的 message_appended 事件数（= Parses + Skipped） }
     Markers: Integer;       { 累计 compact/rollback marker 折叠次数 }
   end;
 
@@ -64,7 +65,9 @@ type
     Life: TSessionLife;
     BoundWorktreeId: string;
     MessageCount: Integer;  { 折叠后（裁剪前）消息条数 }
-    PayloadParses: Integer; { 累计 payload 解析次数（= 已折叠 append 数） }
+    PayloadParses: Integer; { 累计实际物化解码次数（T-13 窗口外不建消息） }
+    Appends: Integer;       { 累计折叠的 append 数 }
+    PayloadSkips: Integer;  { = Appends - PayloadParses：窗口外/被 marker 丢弃未物化 }
     Markers: Integer;       { 累计已折叠 marker 数 }
   end;
 
@@ -121,13 +124,18 @@ function IsOwnerOnlyMode(AModeBits: LongWord): Boolean;
 { Fork 许可谓词（单源委托 phase 相位映射；未知 kind 不默许；复制路径不动） }
 function IsForkAdmittedKind(const AKind: string): Boolean;
 
-{ T-11 单遍折叠（G-06 P0）：事件轨一次遍历完成 messages / life / bind 三个
-  reducer，取代旧「先装载 → 再读盘重建 → 再全扫 life → 再全扫 bind」。
+{ T-11/T-13 单遍折叠（G-06 P0）：事件轨一次遍历完成 messages / life / bind
+  三个 reducer，取代旧「先装载 → 再读盘重建 → 再全扫 life → 再全扫 bind」。
   纯函数：无 IO / 无锁 / 无时钟 / 无状态；错误不抛异常，经 TSessionFoldOutcome
   回传（core 侧转 ESessionCorrupt，行号语义由 ALineNos 供给，0 = 内存路径旧文面）。
-  - 消息 reducer：message_appended（payload 解析 + 入摊位）；meta_compacted
-    按 kept 留后缀、checkpoint_rolled_back 按 drop_messages 丢尾部（留前缀）；
-    尾部裁剪仍由调用方 TrimMessages 收口（本函数不设窗）。
+  - 消息 reducer：message_appended；meta_compacted 按 kept 留后缀、
+    checkpoint_rolled_back 按 drop_messages 丢尾部（留前缀）。
+  - T-13 窗口化：AMsgCap > 0 且入口无已物化消息时，append 只入 24 B 视图窗，
+    marker 在视图窗上按同一规则裁剪；收尾按调用方 TrimMessagesLocked 判据一次
+    定形——存活 S <= Cap+Slack 物化全部，否则只物化末 Cap 条（= 旧实现最终态）。
+    AMsgCap = 0（默认）保持逐条物化：续折/回退/门测等值路径共用同一 reducer。
+    窗口外 payload 已由信封跨度扫描校验 JSON 结构，但不做消息解码；窗内坏
+    payload 仍 fail-closed 并点物理行号。
   - life reducer：消息轨空否定基线 → session_state 含 'Terminated' 恒胜 →
     末次 bind/unbind 决定（bind→active、unbind→suspended）。
   - bind reducer：workspace_changed 的 op/worktree_id 重放；未绑定即空串。
@@ -146,10 +154,12 @@ function FoldSessionEvents(const AEvents: array of TEvent;
   const ALineNos: array of Integer; var AMessages: TMessageList;
   var AState: TFoldState; out AOutcome: TSessionFoldOutcome): Boolean;
 
-{ 流式折叠入口（T-11）：与数组路径共用同一 reducer 环；AState 由调用方延续。 }
+{ 流式折叠入口（T-11）：与数组路径共用同一 reducer 环；AState 由调用方延续。
+  AMsgCap/AMsgSlack：T-13 窗口上限（0 = 逐条物化全部存活消息）。 }
 function FoldSessionEventViews(const AEvents: array of TFoldEventView;
   var AMessages: TMessageList; var AState: TFoldState;
-  out AOutcome: TSessionFoldOutcome): Boolean;
+  out AOutcome: TSessionFoldOutcome;
+  const AMsgCap: Integer = 0; const AMsgSlack: Integer = 0): Boolean;
 
 { 消息轨折叠规则单源（compact 留后缀 / rollback 留前缀）：活轨裁剪侧
   TSession.FoldKeepLast/FoldKeepFirst 共用本实现（禁第二套）；装载折叠的
@@ -394,11 +404,17 @@ end;
 
 function FoldSessionEventViews(const AEvents: array of TFoldEventView;
   var AMessages: TMessageList; var AState: TFoldState;
-  out AOutcome: TSessionFoldOutcome): Boolean;
+  out AOutcome: TSessionFoldOutcome;
+  const AMsgCap: Integer = 0; const AMsgSlack: Integer = 0): Boolean;
 var
   I, LN, LC, Base, AKeep, ADrop: Integer;
   Ev: ^TFoldEventView;
   Op, Wid: string;
+  { T-13 窗口化：Lazy = 本次是「空消息轨 + 明确上限」的全量折叠；
+    视图窗只存 24 B payload 跨度，marker 在窗上裁剪，收尾才物化。 }
+  Lazy: Boolean;
+  Views: array of TFoldEventView;
+  VBase, VN, VCap, VMaterialize, VStart, VJ, Survivors: Integer;
 
   { 摊位 = 容量 LC 上的滑动窗 [Base, Base+LN)；窗口外槽位恒为空。
     于是「留后缀」只前移 Base、「留前缀」只缩 LN——O(1) + O(被丢条数) 释放，
@@ -482,6 +498,50 @@ var
     LC := LN;
   end;
 
+  { T-13 视图窗：与消息窗同解（留后缀前移 Base / 留前缀缩 VN），
+    但只有 24 B 记录拷贝，无托管字段、无析构成本。 }
+  procedure ViewsKeepLast(AKeepCount: Integer);
+  begin
+    if AKeepCount < 0 then
+      AKeepCount := 0;
+    if AKeepCount >= VN then
+      Exit;
+    VBase := VBase + (VN - AKeepCount);
+    VN := AKeepCount;
+  end;
+
+  procedure ViewsKeepFirst(AKeepCount: Integer);
+  begin
+    if AKeepCount < 0 then
+      AKeepCount := 0;
+    if AKeepCount >= VN then
+      Exit;
+    VN := AKeepCount;
+  end;
+
+  procedure GrowViewSlot;
+  var
+    J: Integer;
+  begin
+    if VBase + VN < VCap then
+      Exit;
+    if VBase > 0 then
+    begin
+      for J := 0 to VN - 1 do
+        Views[J] := Views[VBase + J];
+      VBase := 0;
+      if VN < VCap then
+        Exit;
+    end;
+    if VCap = 0 then
+      VCap := kFoldMsgChunk
+    else
+      VCap := VCap * 2;
+    if VCap <= VN then
+      VCap := VN + 1;
+    SetLength(Views, VCap);
+  end;
+
 begin
   AOutcome.Error := sfeNone;
   AOutcome.LineNo := 0;
@@ -490,12 +550,21 @@ begin
   AOutcome.BoundWorktreeId := AState.BoundWorktreeId;
   AOutcome.MessageCount := 0;
   AOutcome.PayloadParses := AState.PayloadParses;
+  AOutcome.Appends := AState.Appends;
+  AOutcome.PayloadSkips := AState.Appends - AState.PayloadParses;
   AOutcome.Markers := AState.Markers;
   { 续折：从现有条数起步（紧凑 0 基 → 首次追加触发倍增）；全量折叠由
     FoldSessionEvents 先清空消息轨与累加器再进本环 }
   LN := System.Length(AMessages);
   LC := LN;
   Base := 0;
+  { 窗口化只在「空消息轨 + 明确上限」时启用：已有物化消息的续折必须保持
+    marker 对旧消息的裁剪语义，逐条物化（等值路径）。 }
+  Lazy := (AMsgCap > 0) and (LN = 0);
+  Views := nil;
+  VBase := 0;
+  VN := 0;
+  VCap := 0;
   Result := False;
 
   for I := 0 to System.High(AEvents) do
@@ -504,37 +573,68 @@ begin
     Ev := @AEvents[I];
     if Ev^.Kind = ekiMessageAppended then
     begin
-      { 一次 payload 解析：TryMessageFromView 自持全新自有数据，
-        直接落摊位即等价于旧 CloneMessage（零二次克隆）。 }
-      if Base + LN = LC then
-        GrowMsgSlot;
-      { 视图直喂：流式装载路径 payload 零拷贝，解析器只读跨度。 }
-      if not TryMessageFromView(Ev^.Payload, AMessages[Base + LN],
-        AOutcome.Err) then
+      Inc(AState.Appends);
+      if Lazy then
       begin
-        AOutcome.Error := sfeBadPayload;
-        AOutcome.LineNo := Ev^.LineNo;
-        MsgsFinalize;
-        AOutcome.MessageCount := LN;
-        Exit;
+        { 只记跨度；payload 的 JSON 结构已由信封 SkipValueView 校验。
+          最终是否物化由收尾的 TrimMessages 判据一次定形。 }
+        GrowViewSlot;
+        Views[VBase + VN] := Ev^;
+        Inc(VN);
+      end
+      else
+      begin
+        { 一次 payload 解析：TryMessageFromView 自持全新自有数据，
+          直接落摊位即等价于旧 CloneMessage（零二次克隆）。 }
+        if Base + LN = LC then
+          GrowMsgSlot;
+        { 视图直喂：流式装载路径 payload 零拷贝，解析器只读跨度。 }
+        if not TryMessageFromView(Ev^.Payload, AMessages[Base + LN],
+          AOutcome.Err) then
+        begin
+          AOutcome.Error := sfeBadPayload;
+          AOutcome.LineNo := Ev^.LineNo;
+          MsgsFinalize;
+          AOutcome.MessageCount := LN;
+          AOutcome.PayloadParses := AState.PayloadParses;
+          AOutcome.Appends := AState.Appends;
+          AOutcome.PayloadSkips := AState.Appends - AState.PayloadParses;
+          Exit;
+        end;
+        Inc(LN);
+        Inc(AState.PayloadParses);
       end;
-      Inc(LN);
-      Inc(AState.PayloadParses);
     end
     else if (Ev^.Kind = ekiMetaCompacted) or
       (Ev^.Kind = ekiCheckpointRolledBack) then
     begin
       ParseFoldMarker(Ev^.Payload, AKeep, ADrop);
-      if Ev^.Kind = ekiCheckpointRolledBack then
+      if Lazy then
       begin
-        if ADrop < 0 then
-          ADrop := 0;
-        if ADrop > LN then
-          ADrop := LN;
-        MsgsKeepFirst(LN - ADrop);
+        if Ev^.Kind = ekiCheckpointRolledBack then
+        begin
+          if ADrop < 0 then
+            ADrop := 0;
+          if ADrop > VN then
+            ADrop := VN;
+          ViewsKeepFirst(VN - ADrop);
+        end
+        else
+          ViewsKeepLast(AKeep);
       end
       else
-        MsgsKeepLast(AKeep);
+      begin
+        if Ev^.Kind = ekiCheckpointRolledBack then
+        begin
+          if ADrop < 0 then
+            ADrop := 0;
+          if ADrop > LN then
+            ADrop := LN;
+          MsgsKeepFirst(LN - ADrop);
+        end
+        else
+          MsgsKeepLast(AKeep);
+      end;
       Inc(AState.Markers);
     end
     else if Ev^.Kind = ekiSessionState then
@@ -564,10 +664,47 @@ begin
     end;
   end;
 
-  MsgsFinalize;
+  if Lazy then
+  begin
+    { 收尾一次定形：S <= Cap+Slack 时物化全部存活消息（小会话/边界带），
+      否则只物化末 Cap 条——这正是 TrimMessagesLocked 的最终态，调用方
+      的 TrimMessagesLocked 成为幂等收口，不再二次深拷。 }
+    Survivors := VN;
+    if Survivors > AMsgCap + AMsgSlack then
+      VMaterialize := AMsgCap
+    else
+      VMaterialize := Survivors;
+    if VMaterialize < 0 then
+      VMaterialize := 0;
+    VStart := VBase + (Survivors - VMaterialize);
+    SetLength(AMessages, VMaterialize);
+    for VJ := 0 to VMaterialize - 1 do
+    begin
+      if not TryMessageFromView(Views[VStart + VJ].Payload, AMessages[VJ],
+        AOutcome.Err) then
+      begin
+        { 窗内坏 payload：fail-closed，行号取该 append 的物理行。 }
+        AOutcome.Error := sfeBadPayload;
+        AOutcome.LineNo := Views[VStart + VJ].LineNo;
+        SetLength(AMessages, VJ);
+        AOutcome.MessageCount := VJ;
+        AOutcome.PayloadParses := AState.PayloadParses;
+        AOutcome.Appends := AState.Appends;
+        AOutcome.PayloadSkips := AState.Appends - AState.PayloadParses;
+        Exit;
+      end;
+      Inc(AState.PayloadParses);
+    end;
+    LN := Survivors;
+    LC := VMaterialize;
+  end
+  else
+    MsgsFinalize;
   AOutcome.MessageCount := LN;
   AOutcome.BoundWorktreeId := AState.BoundWorktreeId;
   AOutcome.PayloadParses := AState.PayloadParses;
+  AOutcome.Appends := AState.Appends;
+  AOutcome.PayloadSkips := AState.Appends - AState.PayloadParses;
   AOutcome.Markers := AState.Markers;
   AOutcome.Life := FoldLifeOf(LN, AState);
   AOutcome.Err := '';

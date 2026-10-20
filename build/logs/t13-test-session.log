@@ -1,0 +1,234 @@
+
+
+> code888.session (214 tests)
+  + T-11 line iter vs ReadFileLines oracle (102ms)
+  x T-11 fold live vs reload equivalence (95ms)
+    reload window size: expected: 3
+  actual: 4
+  x T-11 fold window beyond msg cap (15.95s)
+    payload parses cover full history: expected: 2400
+  actual: 2000
+  x T-11 fold stats shape + bind derivation (86ms)
+    appends parsed: expected: 3
+  actual: 2
+  + T-11 fold incremental extend (62ms)
+  + T-11 fold extend fidelity rollback after cap trim (162ms)
+  + T-11 fold valid envelope bad msg line no (18ms)
+  + FUNC create append order
+  + FUNC fork to branch point (M12 §4.2 knife-18) (118ms)
+  + FUNC event cursor find (R3 L1a) (32ms)
+  + INV snapshot immutable
+  + FUNC budget reserve/commit/release
+  + FUNC budget pure rules (B102)
+  + FUNC sort by updated desc (B103)
+  + FUNC recent non-positive limit (B105) (37ms)
+  + EDGE budget negative rejected
+  + FUNC bind one active
+  + FUNC compact meta event
+  + EDGE terminated write
+  + EDGE empty id
+  + EDGE GetMessage/GetEvent bounds reject
+  + D19 persist load list rebuild (34ms)
+  + ERR session not found
+  + FUNC encode workspace key
+  + DEP Code888Home no SysUtils path
+  + CODEC meta json
+  + SESSION-TREE summary from messages
+  + SESSION-TREE summary persists in meta (39ms)
+  + M7xD19 knife-4 exec context persist (32ms)
+  + M7xD19 knife-4 exec context non-persist
+  + B188 provider name persist (37ms)
+  + FUNC list recent order (25ms)
+  + FUNC NowTs real ISO on disk (18ms)
+  + ERR corrupt line number (18ms)
+  + ERR append readonly fails (16ms)
+  + D19 compact survives load fold (53ms)
+  + D19 meta updates on durable append (21ms)
+  + D19 multi compact chain + post append (71ms)
+  + D23 open or create + title seed (43ms)
+  + FUNC NewSessionId shape
+  + EDGE reject dangerous session id
+  + EDGE require valid session id raises with ctx
+  + FUNC RecordMessage atomic (27ms)
+  + FUNC ListSessionsRecent limit (40ms)
+  + FUNC FindRecent flips on append (38ms)
+  + FUNC Terminate event survives load (46ms)
+  + FUNC SetTitle flushes meta (20ms)
+  + FUNC load restores seq (61ms)
+  + FUNC LoadSessionById newest bucket (53ms)
+  + FUNC budget commit emits event
+  + FUNC peek session meta (30ms)
+  + FUNC bind/unbind survives load (45ms)
+  + D19 bind persists into meta list/fallback (35ms)
+  + FUNC hidden filtered from list (33ms)
+  + FUNC DeleteSession removes dir (22ms)
+  + L3/T5 unreadable events fail open (24ms)
+  + K84 rename session disk (30ms)
+  + EDGE blank lines in events skipped (30ms)
+  + K87 interleaved meta snapshot (44ms)
+  + K87 concurrent append+title stress (27.26s)
+  + K87 terminated rename raises (30ms)
+  + K90 resolve project keys (29ms)
+  + K91 project registry (21ms)
+  + K91 meta project id backfill (33ms)
+  + K92 move session domain (100ms)
+  + B27 corrupt move rolls back (54ms)
+  + K95 worktree common-dir identity (25ms)
+  + B1 real submodule independent key (18ms)
+  + K98 capture and apply (53ms)
+  + K98 guards and discard (78ms)
+  + K99 move with changes (107ms)
+  + D4 move-with-changes rerun idempotent (81ms)
+  + K100 move outcome tri-state + moved changes audit (146ms)
+  + K101 binary migration (87ms)
+  + K101 native binary migration (77ms)
+  + worktree identity parsing (B125)
+  + gitfile target single source (D2)
+  + ckpt trail-only create+index (47ms)
+  + ckpt watermark seq+count (75ms)
+  + ckpt index rebuild on missing (56ms)
+  + ckpt corrupt index recovers (63ms)
+  + ckpt session mismatch fail-closed (13ms)
+  + ckpt non-persisted fail-closed
+  + ckpt snapshot restore wins (99ms)
+  + ckpt created file removed (90ms)
+  + ckpt deleted file recreated (92ms)
+  + ckpt untracked-after removed (95ms)
+  + ckpt patch truncated (51ms)
+  + ckpt rollback turns joint (112ms)
+  + ckpt rollback clamp pre-context (86ms)
+  + ckpt rollback invalid no-op (49ms)
+  x ckpt fold on load (95ms)
+    load folds marker: expected: 3
+  actual: 5
+  + ckpt no user turns fails (31ms)
+  + ckpt archive self (25ms)
+  + ckpt archive child (44ms)
+  + ckpt rollback to newer fails (91ms)
+  + ckpt count (86ms)
+  + ckpt fts find by label (89ms)
+  + ckpt fts and-or (97ms)
+  + ckpt fts missing rebuilds (59ms)
+  + ckpt fts corrupt falls back (65ms)
+  + ckpt fts empty is list (78ms)
+  + export sanitize json pair (k18)
+  + export sanitize env pair (k18)
+  + export sanitize bearer+pkey (k18)
+  + export sanitize clean identical (k18)
+  + export sanitize versioned keys (k18)
+  + export sanitize secret key shapes (k18)
+  + export sanitized roundtrip (k18) (39ms)
+  + export raw keeps (k18) (35ms)
+  + export missing fail-closed (k18)
+  + P2-151 export error triple single-source
+  + R723 capture-notgit single-source
+  + R733 capture-toolarge single-source
+  + R734 apply-kinds single-source
+  + R735 discard-notgit single-source
+  + R736 apply-notgit single-source
+  + R737 apply-dirty-texts single-source
+  + R738 no-manager-texts single-source
+  + R739 apply-binary-texts single-source
+  + R740 capture-prefix-texts single-source
+  + R741 ckpt-prefix-texts single-source
+  + R726 ckpt-gitrestore single-source
+  + R727 ckpt-nothingtodrop single-source
+  + R728 ckpt-ftscorrupt single-source
+  + P2-152 export residual single-source (28ms)
+  + P2-153 share texts single-source
+  + export share tri-state (k18) (37ms)
+  + R707 effective share mode env override
+  + K1 atomic meta roundtrip (26ms)
+  + K1 atomic fork bytes equal (77ms)
+  + K1 atomic failure keeps old (21ms)
+  + K6.3 index rebuild list parity (37ms)
+  + K6.3 index external proof (27ms)
+  + K6.3 index corrupt rebuilds (40ms)
+  + K6.3 index incremental update (64ms)
+  + K6.3 index find (43ms)
+  + S-T5 update on create/fork/rename uses index (184ms)
+  + K6.10 presence touch list leave (32ms)
+  + K6.10 presence corrupt recovers (12ms)
+  + K6.10 presence stale pruned (12ms)
+  + brief Err distinguishes failure from empty
+  + W1 torn tail heals prefix (29ms)
+  + W1 torn tail mid-file corrupt (31ms)
+  + W7 fork rejects unknown kind real path (31ms)
+  + W7 torn tail with newline still corrupt (29ms)
+  + W7 torn heal then append no glue (45ms)
+  + W7 corrupt meta tolerated (30ms)
+  + W7 balanced braces adversarial
+  + W7 presence overwrite and empty guards (13ms)
+  + W7 archive target exists no half move (63ms)
+  + W7 checkpoint staging isolated (49ms)
+  + W7 payload corrupt has line no (29ms)
+  + W1 presence touch honest serial (39ms)
+  + W1 presence cap trims oldest (10ms)
+  + W1 presence parallel touch last-wins (116ms)
+  + W1 window vs total semantics (17.95s)
+  + K6 phase enum frozen ordinals
+  + K6 phase str roundtrip
+  + K6 phase classifies all EK kinds
+  + K6 phase unknown explicit
+  + K6 ack pure rules
+  + K6 owner-only pure
+  + K6 fork admitted list
+  + W2 fork admits equals known phase
+  + W2 barrier alias equals pure
+  + W2 session meta has messages
+  + K6 flush-and-ack real path (23ms)
+  + K6 presence barrier thin
+  + K7 fts tokenize ascii fallback
+  + K7 fts bm25-lite ordering
+  + K7 fts rebuild recall location
+  + K7 fts damaged rebuild real path (52ms)
+  + M-P2F2 fts ranked rare first (38ms)
+  + Y-T3 fts ranked honest order (171ms)
+  + M-P2F2 fts ranked empty is list (40ms)
+  + K7 two-pass pure
+  + K7 two-pass real path (57ms)
+  + S1 heap stress 1000x4 tunable (6.78s)
+  + F scan blank lines byte prefix (94ms)
+  + F predicate hidden and cap (2.86s)
+  + F list fork children (171ms)
+  + Y-T5 index update direct upsert (75ms)
+  + F fork preview (159ms)
+  + F session diff dual face (149ms)
+  + F session diff strings degrade (补刀)
+  + R705 ByTexts fail-closed (92ms)
+  + F threshold predicate 99/100/101
+  + F search below 99 walks true source (2.58s)
+  + F search at 100 indexed (2.70s)
+  + F search empty query no io (102ms)
+  + F torn-tail scan vs load divergence (49ms)
+  + F concurrent double fork (132ms)
+  + F global search facade
+  + S-T1 page cursor round-trip
+  + S-T1 event list paged (41ms)
+  + S-T1 event list paged edges (36ms)
+  + Y-T1 export paged keyset (65ms)
+  + S-T4 fts query shaping
+  + S-T4 ckpt tokenize single-source
+  + S-T6 index health (39ms)
+  + Y-T4 index health mismatch (506ms)
+  + Y-T4 index health stale (25ms)
+  + Y-T4 index health long window warn (13.85s)
+  + Y-T4 index health empty workspace
+  + Y-T2 try find brief routes by threshold (2.77s)
+  + Y-T2 find ranked caps at 50 (1.64s)
+  + Y-T2 parse share mode single-source
+  + Y-T2 try find brief empty home/key (102ms)
+  + Y-T1 index paged jsonl streams (2.88s)
+  + Y-T1 index paged jsonl heals torn tail (150ms)
+  + Y-T1 index paged jsonl missing falls back (170ms)
+  + Y-T1 export paged early-stop honest (20.32s)
+  + Y-T1 export paged beyond-tail terminal (54ms)
+
+  Slowest tests:
+    27.26s  K87 concurrent append+title stress
+    20.32s  Y-T1 export paged early-stop honest
+    17.95s  W1 window vs total semantics
+    15.95s  T-11 fold window beyond msg cap
+    13.85s  Y-T4 index health long window warn
+  210 passed, 4 failed, 0 skipped
+  S1 heap: used 99504 -> 99680 delta=176

@@ -1,0 +1,21 @@
+T-13 callgrind (2026-10-20) fixture=session-63k.jsonl reps=1
+T-11 baseline recorded: 958,110,254 Ir
+==1913811== I   refs:      418,322,413
+--- top self ---
+--------------------------------------------------------------------------------
+418,322,413 (100.0%)  PROGRAM TOTALS
+
+--------------------------------------------------------------------------------
+Ir                   file:function
+--------------------------------------------------------------------------------
+64,534,880 (15.43%)  /../nextPas/.worktrees/code888-core-main/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANPLAINRUN$PANSICHAR$QWORD$$QWORD [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+36,257,226 ( 8.67%)  /../nextPas/.worktrees/code888-core-main/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANSTRINGBODY$PANSICHAR$QWORD$QWORD$ANSISTRING$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+33,475,000 ( 8.00%)  /src/code888.protocol.codec.pas:CODE888.PROTOCOL.CODEC_$$_SCANEVENTENVELOPECANONICAL$TSTRINGVIEW$TEVENTENVELOPEVIEW$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+21,642,025 ( 5.17%)  /../nextPas/.worktrees/code888-core-main/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANOBJECTTAIL$PANSICHAR$QWORD$QWORD$LONGWORD$ANSISTRING$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+19,480,228 ( 4.66%)  /../nextPas/.worktrees/code888-core-main/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANSTRINGAT$PANSICHAR$QWORD$QWORD$ANSISTRING$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+17,479,344 ( 4.18%)  /../nextPas/.worktrees/code888-core-main/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_JSONSCANSTRINGTOKEN$PANSICHAR$QWORD$TSTRINGVIEW$QWORD$ANSISTRING$$BOOLEAN [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+17,433,521 ( 4.17%)  ???:fpc_ansistr_decr_ref [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+14,515,852 ( 3.47%)  /../nextPas/.worktrees/code888-core-main/core/src/nextpas.core.json.span.pas:NEXTPAS.CORE.JSON.SPAN_$$_SCANOBJECTTAIL$PANSICHAR$QWORD$QWORD$LONGWORD$ANSISTRING$$BOOLEAN'2 [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+13,663,903 ( 3.27%)  ./nptl/./nptl/pthread_getspecific.c:pthread_getspecific@@GLIBC_2.34 [/usr/lib/x86_64-linux-gnu/libc.so.6]
+13,663,903 ( 3.27%)  ???:CTHREADS_$$_CRELOCATETHREADVAR$LONGWORD$$POINTER [/home/dtamade/projects/code888/build/bin/t11_load_profile]
+

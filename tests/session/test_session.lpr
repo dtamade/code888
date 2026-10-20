@@ -24,6 +24,7 @@ uses
   code888.protocol.types,
   code888.session,
   code888.session.core,
+  code888.session.pure,
   code888.session.phase,
   code888.session.checkpoint,
   code888.session.export,
@@ -7615,8 +7616,12 @@ begin
     CheckEqual('wt-1', Loaded.BoundWorktreeId, 'reload bound equals live');
     CheckEqual(Int64(LiveWAL), Int64(Loaded.SnapshotOf('reload').EventCount),
       'reload WAL total equals live');
-    CheckEqual(Int64(5), Int64(Loaded.LoadStats.MessagePayloadParses),
-      'one payload parse per append');
+    CheckEqual(Int64(3), Int64(Loaded.LoadStats.MessagePayloadParses),
+      'T-13 materializes only surviving window (m2/m3/m5)');
+    CheckEqual(Int64(5), Int64(Loaded.LoadStats.MessageAppends),
+      'all five appends folded');
+    CheckEqual(Int64(2), Int64(Loaded.LoadStats.MessagePayloadSkipped),
+      'compact/rollback dropped payloads skip materialization');
     CheckEqual(Int64(2), Int64(Loaded.LoadStats.MarkersFolded),
       'compact + rollback folded');
     CheckEqual(Int64(1), Int64(Loaded.LoadStats.EventFileReads),
@@ -7635,8 +7640,8 @@ begin
 end;
 
 { 窗口上限与全量计数：2400 append > SessionMsgCap(2000)+Slack(256) → 消息窗裁到
-  2000；payload 解析次数 = 全历史 append 数（不随窗口缩水）→ 「只读一次 + 不
-  重建」在 >2000 事件量级上可证伪。 }
+  2000；T-13 只物化最终 2000 条，Appends 覆盖全历史、Skipped 记窗口外条数
+  → 「只读一次 + 不重建 + 不物化历史」在 >2000 事件量级上可证伪。 }
 procedure TestT11FoldWindowBeyondMsgCap;
 const
   T11N = 2400;
@@ -7665,8 +7670,12 @@ begin
     CheckEqual('m2400', Loaded.GetMessage(1999).Id, 'last kept after trim');
     CheckEqual(T11TextOf('m2400'), Loaded.GetMessage(1999).Parts[0].Text,
       'tail text intact');
-    CheckEqual(Int64(T11N), Int64(Loaded.LoadStats.MessagePayloadParses),
-      'payload parses cover full history');
+    CheckEqual(Int64(2000), Int64(Loaded.LoadStats.MessagePayloadParses),
+      'T-13 materializes exactly the trimmed tail (2000)');
+    CheckEqual(Int64(T11N), Int64(Loaded.LoadStats.MessageAppends),
+      'append counter covers full history');
+    CheckEqual(Int64(T11N - 2000), Int64(Loaded.LoadStats.MessagePayloadSkipped),
+      'window-outside payloads skip materialization');
     CheckEqual(Int64(T11N), Int64(Loaded.LoadStats.EventLinesParsed),
       'all lines parsed once');
     CheckEqual(Int64(1), Int64(Loaded.LoadStats.EventFileReads),
@@ -7721,7 +7730,11 @@ begin
     T11CheckWindow(Loaded, Ids, 'reload');
     CheckTrue(Loaded.Life = slSuspended, 'fold derives suspended from last unbind');
     CheckEqual('', Loaded.BoundWorktreeId, 'unbind cleared binding');
-    CheckEqual(Int64(3), Int64(Loaded.LoadStats.MessagePayloadParses), 'appends parsed');
+    CheckEqual(Int64(2), Int64(Loaded.LoadStats.MessagePayloadParses),
+      'compact survivors materialized');
+    CheckEqual(Int64(3), Int64(Loaded.LoadStats.MessageAppends), 'appends folded');
+    CheckEqual(Int64(1), Int64(Loaded.LoadStats.MessagePayloadSkipped),
+      'compact-dropped payload skipped');
     CheckEqual(Int64(1), Int64(Loaded.LoadStats.MarkersFolded), 'one marker');
     CheckEqual(Int64(1), Int64(Loaded.LoadStats.EventFileReads), 'one full read');
     CheckEqual(Int64(7), Int64(Loaded.LoadStats.EventLinesParsed),
@@ -7898,6 +7911,321 @@ begin
   try
     RemoveAll(Home);
   except
+  end;
+end;
+
+{ --- T-13 窗口化惰性物化（门测矩阵）----------------------------------- }
+
+{ 事件行构造：append 与 marker 走编解码真源（不与 WAL 装配器第二套行文）。 }
+function T13AppendLine(const AId: string; AIndex: Integer): string;
+begin
+  Result := EventToJSON(MakeMessageAppendedEvent('e13a' + IntToStr(AIndex),
+    '2026-07-31T12:00:00Z', 'seed', MakeTextMessage(AId, mrUser, T11TextOf(AId))));
+end;
+
+function T13CompactLine(AKept, AIndex: Integer): string;
+begin
+  Result := EventToJSON(MakeEvent('e13c' + IntToStr(AIndex),
+    '2026-07-31T12:00:01Z', 'seed', EK_META_COMPACTED,
+    '{"kept":' + IntToStr(AKept) + '}'));
+end;
+
+function T13RollbackLine(ADrop, AIndex: Integer): string;
+begin
+  Result := EventToJSON(MakeEvent('e13r' + IntToStr(AIndex),
+    '2026-07-31T12:00:02Z', 'seed', EK_CHECKPOINT_ROLLED_BACK,
+    '{"drop_messages":' + IntToStr(ADrop) + '}'));
+end;
+
+{ 建档只借目录，事件轨由本函数覆写（小时级 RecordMessage 不适合边界矩阵）。 }
+function T13SeedEvents(const AHome, AId, ALines: string): string;
+var
+  S: TSession;
+begin
+  S := CreatePersistedSession(AHome, '/ws/t13', AId);
+  Result := S.PersistDir;
+  S.Free;
+  Result := PathJoin2(Result, 'events.jsonl');
+  WriteFileText(Result, ALines);
+end;
+
+{ 独立全量折叠 oracle：同一 reducer、AMsgCap=0（逐条物化）。
+  被测窗口化结果必须与它逐条相同。 }
+function T13EagerFold(const AEventsPath: string): TMessageList;
+var
+  Text: string;
+  Total, Line: TStringView;
+  Env: TEventEnvelopeView;
+  Err: string;
+  V: array of TFoldEventView;
+  N, At, StartPos, LineLen, LineNo: Integer;
+  St: TFoldState;
+  O: TSessionFoldOutcome;
+begin
+  Text := ReadFileText(AEventsPath);
+  Total := TStringView.FromStr(Text);
+  SetLength(V, 0);
+  N := 0;
+  At := 0;
+  LineNo := 0;
+  while At < Integer(Total.Len) do
+  begin
+    StartPos := At;
+    while (At < Integer(Total.Len)) and (Total.Data[At] <> #10) do
+      Inc(At);
+    LineLen := At - StartPos;
+    if At < Integer(Total.Len) then
+      Inc(At);
+    Inc(LineNo);
+    Line := Total.Slice(StartPos, LineLen);
+    if (Line.Len > 0) and (Line.Data[Line.Len - 1] = #13) then
+      Line := Line.Slice(0, Line.Len - 1);
+    if Line.Trim.IsEmpty then
+      Continue;
+    CheckTrue(TryEventEnvelopeFromView(Line, Env, Err), 'eager envelope: ' + Err);
+    if N = Integer(System.Length(V)) then
+      SetLength(V, N + 64);
+    V[N].Kind := Env.KindId;
+    V[N].LineNo := Integer(LineNo);
+    if Env.HasPayload then
+      V[N].Payload := Env.Payload
+    else
+      V[N].Payload := TStringView.Empty;
+    Inc(N);
+  end;
+  SetLength(V, N);
+  Result := nil;
+  St := Default(TFoldState);
+  CheckTrue(FoldSessionEventViews(V, Result, St, O, 0, 0),
+    'eager fold: ' + O.Err);
+end;
+
+procedure T13CheckMsgs(const AActual, AEager: array of TMessage;
+  AExpectCount: Integer; const ACtx: string);
+var
+  I, Base: Integer;
+begin
+  CheckEqual(Int64(AExpectCount), Int64(System.Length(AActual)),
+    ACtx + ': message count');
+  CheckTrue(System.Length(AEager) >= AExpectCount, ACtx + ': eager short');
+  Base := System.Length(AEager) - AExpectCount;
+  for I := 0 to AExpectCount - 1 do
+    CheckEqual(MessageToJSON(AEager[Base + I]), MessageToJSON(AActual[I]),
+      ACtx + ': message ' + IntToStr(I));
+end;
+
+{ 边界矩阵：0/1/1999/2000/2256/2257/2400 append。
+  判据：窗口化装载的最终消息轨与全量折叠 oracle 逐条同 JSON；
+  Appends/Parses/Skipped 三数与 TrimMessagesLocked 判据一致。 }
+procedure TestT13WindowBoundaryMatrix;
+const
+  Cases: array[0..6] of Integer = (0, 1, 1999, 2000, 2256, 2257, 2400);
+var
+  Home, WKey, EvPath, Id, Lines, Ctx: string;
+  I, K, N, ExpectN: Integer;
+  S: TSession;
+  Eager: TMessageList;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t13bd-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t13');
+  try
+    for K := 0 to System.High(Cases) do
+    begin
+      N := Cases[K];
+      Id := 'bd' + IntToStr(N);
+      Lines := '';
+      for I := 1 to N do
+        Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+      EvPath := T13SeedEvents(Home, Id, Lines);
+      if N > 2256 then
+        ExpectN := 2000
+      else
+        ExpectN := N;
+      Ctx := 'case ' + IntToStr(N);
+      S := LoadSession(Home, WKey, Id);
+      try
+        CheckEqual(Int64(ExpectN), Int64(S.MessageCount), Ctx + ': count');
+        CheckEqual(Int64(N), Int64(S.LoadStats.MessageAppends),
+          Ctx + ': appends');
+        CheckEqual(Int64(ExpectN), Int64(S.LoadStats.MessagePayloadParses),
+          Ctx + ': materialized');
+        CheckEqual(Int64(N - ExpectN), Int64(S.LoadStats.MessagePayloadSkipped),
+          Ctx + ': skipped');
+        CheckEqual(Int64(N), Int64(S.LoadStats.FoldedMessages),
+          Ctx + ': pre-trim survivors');
+        if ExpectN > 0 then
+        begin
+          CheckEqual('m' + IntToStr(N - ExpectN + 1), S.GetMessage(0).Id,
+            Ctx + ': first kept');
+          CheckEqual('m' + IntToStr(N), S.GetMessage(ExpectN - 1).Id,
+            Ctx + ': last kept');
+        end;
+        Eager := T13EagerFold(EvPath);
+        T13CheckMsgs(S.SnapshotOf('t13').Messages, Eager, ExpectN, Ctx);
+      finally
+        S.Free;
+      end;
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ marker 交错：compact 留后缀 / rollback 留前缀可把最终窗口移到视图窗
+  任意位置（含早已滑出「尾 2256」的头段），窗口化必须仍与全量折叠同解。 }
+procedure TestT13WindowMarkerEquivalence;
+var
+  Home, WKey, EvPath, Lines: string;
+  I: Integer;
+  S: TSession;
+  Eager: TMessageList;
+  Snapshot: TSessionSnapshot;
+
+  procedure CheckCase(const AId, ACtx: string; AExpectCount, AExpectParses,
+    AExpectSkips, AExpectSurvivors: Integer; const AFirst, ALast: string);
+  var
+    L: TSession;
+  begin
+    L := LoadSession(Home, WKey, AId);
+    try
+      CheckEqual(Int64(AExpectCount), Int64(L.MessageCount), ACtx + ': count');
+      CheckEqual(Int64(AExpectSurvivors), Int64(L.LoadStats.MessageAppends),
+        ACtx + ': appends');
+      CheckEqual(Int64(AExpectParses), Int64(L.LoadStats.MessagePayloadParses),
+        ACtx + ': materialized');
+      CheckEqual(Int64(AExpectSkips), Int64(L.LoadStats.MessagePayloadSkipped),
+        ACtx + ': skipped');
+      if AExpectCount > 0 then
+      begin
+        CheckEqual(AFirst, L.GetMessage(0).Id, ACtx + ': first');
+        CheckEqual(ALast, L.GetMessage(AExpectCount - 1).Id, ACtx + ': last');
+      end;
+      Eager := T13EagerFold(EvPath);
+      Snapshot := L.SnapshotOf('t13');
+      T13CheckMsgs(Snapshot.Messages, Eager, AExpectCount, ACtx);
+    finally
+      L.Free;
+    end;
+  end;
+
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t13mk-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t13');
+
+  { A：2600 append → compact 1200（留 m1401..m2600）→ +400 → rollback 300。
+    存活 m1401..m2700（1300 条，全部在窗口内）。 }
+  Lines := '';
+  for I := 1 to 2600 do
+    Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+  Lines := Lines + T13CompactLine(1200, 1) + #10;
+  for I := 2601 to 3000 do
+    Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+  Lines := Lines + T13RollbackLine(300, 2) + #10;
+  EvPath := T13SeedEvents(Home, 'mkA', Lines);
+  CheckCase('mkA', 'marker A', 1300, 1300, 1700, 3000, 'm1401', 'm2700');
+
+  { B：3000 append → rollback 2500。存活 m1..m500——远早于任何尾窗，
+  证明视图窗保留的是全部存活跨度而非仅尾部。 }
+  Lines := '';
+  for I := 1 to 3000 do
+    Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+  Lines := Lines + T13RollbackLine(2500, 1) + #10;
+  EvPath := T13SeedEvents(Home, 'mkB', Lines);
+  CheckCase('mkB', 'marker B', 500, 500, 2500, 3000, 'm1', 'm500');
+
+  { C：2400 append → compact 3000（no-op）→ rollback 1000。存活 m1..m1400，
+  同样越过按 cap 计算的尾窗起点（m401）。 }
+  Lines := '';
+  for I := 1 to 2400 do
+    Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+  Lines := Lines + T13CompactLine(3000, 1) + #10;
+  Lines := Lines + T13RollbackLine(1000, 2) + #10;
+  EvPath := T13SeedEvents(Home, 'mkC', Lines);
+  CheckCase('mkC', 'marker C', 1400, 1400, 1000, 2400, 'm1', 'm1400');
+
+  { D：2400 → compact 100（留 m2301..m2400）→ +2200 → rollback 500。
+  视图窗先前移（VBase>0）再倍增/压实；存活 m2301..m4100（1800 条）。 }
+  Lines := '';
+  for I := 1 to 2400 do
+    Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+  Lines := Lines + T13CompactLine(100, 1) + #10;
+  for I := 2401 to 4600 do
+    Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+  Lines := Lines + T13RollbackLine(500, 2) + #10;
+  EvPath := T13SeedEvents(Home, 'mkD', Lines);
+  CheckCase('mkD', 'marker D', 1800, 1800, 2800, 4600, 'm2301', 'm4100');
+
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ 窗口边界与坏 payload：窗内 fail-closed 且点物理行；窗外只做信封结构校验，
+  不建消息、不报错（T-13 契约，见 docs/session/CONTRACT.md）。 }
+procedure TestT13WindowBadPayloadBoundary;
+const
+  N = 2400;
+var
+  Home, WKey, EvPath, Lines: string;
+  I, LineNo: Integer;
+  S: TSession;
+  Raised: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t13bad-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t13');
+  try
+    { 窗内：最后一条（第 2400 行）坏 payload → Corrupt + 行号 2400 }
+    Lines := '';
+    for I := 1 to N - 1 do
+      Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+    Lines := Lines + EventToJSON(MakeEvent('e13bad', '2026-07-31T12:00:03Z',
+      'seed', EK_MESSAGE_APPENDED,
+      '{"id":"m2400","role":"wizard","parts":[{"kind":"text","text":"bad"}]}')) + #10;
+    EvPath := T13SeedEvents(Home, 'badin', Lines);
+    Raised := False;
+    LineNo := 0;
+    try
+      LoadSession(Home, WKey, 'badin').Free;
+    except
+      on E: ESessionCorrupt do
+      begin
+        Raised := True;
+        LineNo := E.LineNo;
+        CheckTrue(Pos('payload', E.Message) > 0, 'names payload');
+      end;
+    end;
+    CheckTrue(Raised, 'in-window bad payload fails closed');
+    CheckEqual(Int64(N), Int64(LineNo), 'line 2400 named');
+
+    { 窗外：第 1 行坏 payload，但窗口只物化末 2000 条（m401..m2400）→ 成功 }
+    Lines := EventToJSON(MakeEvent('e13bad', '2026-07-31T12:00:03Z',
+      'seed', EK_MESSAGE_APPENDED,
+      '{"id":"m1","role":"wizard","parts":[{"kind":"text","text":"bad"}]}')) + #10;
+    for I := 2 to N do
+      Lines := Lines + T13AppendLine('m' + IntToStr(I), I) + #10;
+    EvPath := T13SeedEvents(Home, 'badout', Lines);
+    S := LoadSession(Home, WKey, 'badout');
+    try
+      CheckEqual(Int64(2000), Int64(S.MessageCount), 'window count');
+      CheckEqual('m401', S.GetMessage(0).Id, 'window starts after bad line');
+      CheckEqual('m2400', S.GetMessage(1999).Id, 'window tail intact');
+      CheckEqual(Int64(N), Int64(S.LoadStats.MessageAppends), 'appends honest');
+      CheckEqual(Int64(2000), Int64(S.LoadStats.MessagePayloadParses),
+        'only window decoded');
+      CheckEqual(Int64(N - 2000), Int64(S.LoadStats.MessagePayloadSkipped),
+        'bad out-of-window payload skipped');
+    finally
+      S.Free;
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
   end;
 end;
 
@@ -8096,6 +8424,9 @@ begin
   T.Test('T-11 fold extend fidelity rollback after cap trim',
     @TestT11FoldExtendRollbackAfterCapTrim);
   T.Test('T-11 fold valid envelope bad msg line no', @TestT11FoldValidEnvelopeBadMsgLineNo);
+  T.Test('T-13 window boundary matrix', @TestT13WindowBoundaryMatrix);
+  T.Test('T-13 window marker equivalence', @TestT13WindowMarkerEquivalence);
+  T.Test('T-13 window bad payload boundary', @TestT13WindowBadPayloadBoundary);
   T.Test('FUNC create append order', @TestCreateAndAppend);
   T.Test('FUNC fork to branch point (M12 §4.2 knife-18)', @TestForkSession);
   T.Test('FUNC event cursor find (R3 L1a)', @TestEventCursorFind);

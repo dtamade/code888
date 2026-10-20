@@ -607,4 +607,19 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 门测：`test_session` 213/0/0（T-11 新增 6 腿：现场↔重载逐字段对账 + 测试自算期望窗；>SessionMsgCap（2400）全史计数诚实；观测面形状与 bind/life 派生；续折追尾只折本批；合法信封坏 payload 带物理行号；被裁轨迹 + 回滚 marker 的保真回退）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿。
 - 性能：63,816 事件 `LoadSession` 硬门 ≤250 ms、反回归门（解析+折叠 CPU）≤ 现状 1/8；基准口径与阈值登记由 T-16a/T-17 收口。
 
+## R841 T-13 窗口化惰性物化（2026-10-20；只增不改旧节）
+
+> 范围：大会话装载不再为「最终必被裁掉」的历史消息建 `TMessage`——折叠期只存 24 B payload 视图，marker 在视图窗上裁剪，收尾按 `TrimMessagesLocked` 判据只物化最终窗。**落盘格式零变更；旧会话零迁移；`FoldSessionEventViews` 仅增可选窗口参数（默认 0 = 旧逐条物化）。**
+
+- **窗口参数（私有折叠入口）**：`AMsgCap` / `AMsgSlack` 仅在「`AMsgCap > 0` 且消息轨为空（全量装载）」时启用窗口；续折（已有物化消息）与内存径保持逐条物化，作为门测与回退的等值路径。
+- **收尾判据（单源）**：存活 `S`；`S <= Cap + Slack` → 物化全部 `S`，否则只物化末 `Cap` 条。这正是 `TrimMessagesLocked` 的最终态，调用方 `TrimMessagesLocked` 成为幂等收口（不二次深拷）。
+- **marker 等价**：compact 留后缀 = 视图窗 `Base` 前移；rollback 留前缀 = `VN` 收缩；与 `FoldKeepLastMsgs` / `FoldKeepFirstMsgs` 同词，视图窗容量摊还 O(1)/事件；最终窗可落在任意存活区间（含远早于尾窗的头段）。
+- **观测面口径（T-13 起）**：`MessageAppends` = 折叠的 `message_appended` 总数；`MessagePayloadParses` = 实际物化条数（= 最终窗条数；小会话为全量）；`MessagePayloadSkipped` = `Appends - Parses`（marker 丢弃 + 超窗 + 窗外未物化）。T-11 节「`MessagePayloadParses` = 折叠过的 append 数」在窗口路径由本节取代；小会话（`S <= Cap + Slack`）逐字段与 T-11 一致。
+- **坏 payload 边界**：窗内（最终会物化的条）坏 payload → `ESessionCorrupt` + 物理行号（同旧）；窗外 payload 只做信封跨度 JSON 结构校验，不建消息、不报 payload 错（结构性坏 JSON 仍 fail-closed）。
+- **kind 分派**：`EventKindIdOfEnvelope` 按长度 13/14/16/17/22 一次字节比较；含转义 kind 走解码兜底，接受域不变。
+- **规范信封快径（codec 内部）**：writer 的紧凑序 `{"id":…,"ts":…,"source":…,"kind":…,"payload":…}` 走定长分隔串 + 值串跨度扫描；任何空白/异序/重复键/尾随字节即回退通用核，接受域与报错面逐字节不变。
+- 门测：`test-session` **217/0/0**（T-13 三腿：边界矩阵 0/1/1999/2000/2256/2257/2400、marker 交错 A–D、窗内/窗外坏 payload）+ `test-protocol` **76/0/0**（kind 长度分派含转义碰撞）+ `test-runtime` **224/0/0** + `check-core`/`check-modules`/`check-duplication`/`docs-check` 绿。
+- 性能（63k 夹具，同机 `taskset 27,15`，n=9，loadavg 5.48）：中位 wall **67.494 ms** / CPU 70 ms（T-11 148.866 / 140 ms ⇒ **2.21×** wall）；硬门 ≤100 ms、目标 ≤75 ms 双绿；峰值 RSS **18,896 KiB**（T-11 23,060 KiB，`getrusage(RUSAGE_CHILDREN).ru_maxrss` 同口径）。callgrind **958,110,254 → 418,322,413 Ir**（−56.3%）。
+- 兼容/迁移：无落盘变更；导出/分享/分页独立读 WAL 全量，不受影响。
+
 本文件作为 session 层稳定契约。后续所有模块契约都必须与此对齐。

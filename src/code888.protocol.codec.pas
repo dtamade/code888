@@ -1739,27 +1739,146 @@ function EventKindIdOfEnvelope(const V: TStringView;
 begin
   if K <> jtkString then
     Exit(ekiOther);
-  if V.Equals(TStringView.FromStr(EK_MESSAGE_APPENDED)) then
-    Exit(ekiMessageAppended);
-  if V.Equals(TStringView.FromStr(EK_META_COMPACTED)) then
-    Exit(ekiMetaCompacted);
-  if V.Equals(TStringView.FromStr(EK_CHECKPOINT_ROLLED_BACK)) then
-    Exit(ekiCheckpointRolledBack);
-  if V.Equals(TStringView.FromStr(EK_SESSION_STATE)) then
-    Exit(ekiSessionState);
-  if V.Equals(TStringView.FromStr(EK_WORKSPACE_CHANGED)) then
-    Exit(ekiWorkspaceChanged);
+  { 长度分派：五个 EK_* 长度互异（13/14/16/17/22），每事件至多一次字节
+    比较。旧路逐条做 5 次 TStringView.Equals，每次构造 2 个 TByteSpan →
+    RequireNonEmptyPointer 守卫；63k 夹具实测该守卫族 123.4M Ir/12.88%。 }
+  case V.Len of
+    13:
+      if ViewEqLit(V, 'session_state', 13) then
+        Exit(ekiSessionState);
+    14:
+      if ViewEqLit(V, 'meta_compacted', 14) then
+        Exit(ekiMetaCompacted);
+    16:
+      if ViewEqLit(V, 'message_appended', 16) then
+        Exit(ekiMessageAppended);
+    17:
+      if ViewEqLit(V, 'workspace_changed', 17) then
+        Exit(ekiWorkspaceChanged);
+    22:
+      if ViewEqLit(V, 'checkpoint_rolled_back', 22) then
+        Exit(ekiCheckpointRolledBack);
+  end;
   { 转义兜底：本仓 writer 的 kind 恒为字面量；含转义时按解码文本判定，
-    与旧路（先解码再比串）同域。 }
+    与旧路（先解码再比串）同域。转义只会让原文更长，不会命中上面的
+    字面量长度，故兜底仍可达。 }
   if (V.Len > 0) and
     (ScanFindSubstring(PAnsiChar(V.Data), V.Len, '\', 1) >= 0) then
     Exit(EventKindIdOf(DecodeStrTok(V)));
   Result := ekiOther;
 end;
 
-{ 信封扫描核（单源）：字段首次出现生效；payload 只定位跨度不解析。
-  循环序与旧实现一致，故重复键/尾随垃圾/坏 token 的报错面不变。 }
+{ 规范信封快径：本仓 writer（EventToJSON）恒按
+  `{"id":"…","ts":"…","source":"…","kind":"…","payload":…}` 紧凑序落行。
+  该形态下逐字段派发（TakeKey/EvFieldOf/AfterValue + 键名串扫描）是纯开销：
+  63k 夹具实测信封扫描 512.3M Ir / 79.9%，其中 TakeKey 子树 147.2M。
+  快径按固定分隔串推进，只保留值串扫描与 payload 结构校验；任何形态偏差
+  （空白/异序/重复键/尾随字节）即返回 False，由通用核按原语义重扫——
+  接受域只会是该通用核的子集，报错面与旧实现逐字节一致。 }
+function LineHasLit(const ALine: TStringView; const AAt: SizeUInt;
+  const ALit: PAnsiChar; const ALitLen: SizeUInt): Boolean; inline;
+var
+  P, Q: PAnsiChar;
+  N: SizeUInt;
+begin
+  if AAt + ALitLen > ALine.Len then
+    Exit(False);
+  P := ALine.Data + AAt;
+  Q := ALit;
+  N := ALitLen;
+  { 定长分隔串按字宽比较（x86_64 允许非对齐读）：6~11 B 的字面量在
+    63k 行上各出现 4 次，逐字节环比函数调用是主要自持成本。 }
+  while N >= 8 do
+  begin
+    if PUInt64(P)^ <> PUInt64(Q)^ then
+      Exit(False);
+    Inc(P, 8);
+    Inc(Q, 8);
+    Dec(N, 8);
+  end;
+  while N > 0 do
+  begin
+    if P^ <> Q^ then
+      Exit(False);
+    Inc(P);
+    Inc(Q);
+    Dec(N);
+  end;
+  Result := True;
+end;
+
+function ScanEventEnvelopeCanonical(const ALine: TStringView;
+  out AEnv: TEventEnvelopeView): Boolean;
+var
+  P, C: SizeUInt;
+  Tok: TStringView;
+  SErr: string;
+begin
+  Result := False;
+  if ALine.Len < 8 then
+    Exit;
+  if not LineHasLit(ALine, 0, '{"id":', 6) then
+    Exit;
+  P := 6;
+  if not JsonScanStringToken(ALine.Data + P, ALine.Len - P, Tok, C, SErr) then
+    Exit;
+  AEnv.Id := TStringView.Create(ALine.Data + P + 1, C - 2);
+  AEnv.IdKind := jtkString;
+  Inc(P, C);
+  if not LineHasLit(ALine, P, ',"ts":', 6) then
+    Exit;
+  Inc(P, 6);
+  if not JsonScanStringToken(ALine.Data + P, ALine.Len - P, Tok, C, SErr) then
+    Exit;
+  AEnv.Ts := TStringView.Create(ALine.Data + P + 1, C - 2);
+  AEnv.TsKind := jtkString;
+  Inc(P, C);
+  if not LineHasLit(ALine, P, ',"source":', 10) then
+    Exit;
+  Inc(P, 10);
+  if not JsonScanStringToken(ALine.Data + P, ALine.Len - P, Tok, C, SErr) then
+    Exit;
+  AEnv.Source := TStringView.Create(ALine.Data + P + 1, C - 2);
+  AEnv.SourceKind := jtkString;
+  Inc(P, C);
+  if not LineHasLit(ALine, P, ',"kind":', 8) then
+    Exit;
+  Inc(P, 8);
+  if not JsonScanStringToken(ALine.Data + P, ALine.Len - P, Tok, C, SErr) then
+    Exit;
+  AEnv.Kind := TStringView.Create(ALine.Data + P + 1, C - 2);
+  AEnv.KindKind := jtkString;
+  Inc(P, C);
+  if not LineHasLit(ALine, P, ',"payload":', 11) then
+    Exit;
+  Inc(P, 11);
+  if not JsonScanSkipValue(ALine.Data + P, ALine.Len - P, C, SErr) then
+    Exit;
+  AEnv.Payload := ALine.Slice(P, C);
+  AEnv.HasPayload := True;
+  Inc(P, C);
+  if (P + 1 <> ALine.Len) or (ALine.Data[P] <> '}') then
+    Exit;
+  AEnv.KindId := EventKindIdOfEnvelope(AEnv.Kind, AEnv.KindKind);
+  Result := True;
+end;
+
+function ScanEventEnvelopeGeneric(const ALine: TStringView;
+  out AEnv: TEventEnvelopeView; out AErr: string): Boolean; forward;
+
 function ScanEventEnvelope(const ALine: TStringView;
+  out AEnv: TEventEnvelopeView; out AErr: string): Boolean;
+begin
+  AErr := '';
+  AEnv := Default(TEventEnvelopeView);
+  if ScanEventEnvelopeCanonical(ALine, AEnv) then
+    Exit(True);
+  Result := ScanEventEnvelopeGeneric(ALine, AEnv, AErr);
+end;
+
+{ 通用信封扫描核（单源）：字段首次出现生效；payload 只定位跨度不解析。
+  循环序与旧实现一致，故重复键/尾随垃圾/坏 token 的报错面不变。 }
+function ScanEventEnvelopeGeneric(const ALine: TStringView;
   out AEnv: TEventEnvelopeView; out AErr: string): Boolean;
 var
   C: TJsonCursor;

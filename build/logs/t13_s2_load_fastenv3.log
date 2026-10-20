@@ -1,0 +1,12 @@
+PROBE fixture=benchmarks/session/fixtures/session-63k.jsonl home=build/probe-t13-loadprof reps=9 nproc_loadavg=5.48 4.39 3.29 2/4118 1775317
+
+RESULT load rep=1 load_ms=68.390 cpu_ms=60.000 wait_ms=8.390 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+RESULT load rep=2 load_ms=63.282 cpu_ms=50.000 wait_ms=13.282 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+RESULT load rep=3 load_ms=65.626 cpu_ms=70.000 wait_ms=-4.374 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+RESULT load rep=4 load_ms=64.912 cpu_ms=70.000 wait_ms=-5.088 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+RESULT load rep=5 load_ms=67.494 cpu_ms=70.000 wait_ms=-2.506 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+RESULT load rep=6 load_ms=72.436 cpu_ms=70.000 wait_ms=2.436 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+RESULT load rep=7 load_ms=65.433 cpu_ms=60.000 wait_ms=5.433 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+RESULT load rep=8 load_ms=68.554 cpu_ms=70.000 wait_ms=-1.446 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+RESULT load rep=9 load_ms=70.319 cpu_ms=60.000 wait_ms=10.319 stats_reads=1 stats_lines=63000 stats_payloads=2000 stats_markers=1016 stats_folded=15360 counts=2000:63000
+PROBE done

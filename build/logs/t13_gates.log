@@ -1,0 +1,41 @@
+core src         : /home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src
+checkout rev     : d22c464f15c685de0cd05cd3bba944730e112702
+checkout branch  : HEAD (date 2026-10-20)
+src dirty files  : 0
+vs origin/main   : behind 8 / ahead 3
+recorded rev     : 9a1b1a9e259bbb370bd3c6ee7ba5e39203511703 (2026-10-18)
+note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)
+capabilities     : checked 121 (units 91 + symbols 30, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout d22c464f15c685de0cd05cd3bba944730e112702 [HEAD] @ 2026-10-20, src dirty 0; record 9a1b1a9e259bbb370bd3c6ee7ba5e39203511703; capabilities checked 121 = units 91 + symbols 30 [scan units+symbols], missing 0)
+check-modules: 261 单元依赖方向朝内、RTL 干净、core 门面 TC-DEP 收敛
+check-modules: programs/tests/benchmarks RTL 干净（豁免：tests/provider/test_provider.lpr）
+check-modules: retired surface gone (Bridge*8/SetSandboxMode/PlaceImageEncoded zero hits)
+check-modules: K16c retired shims gone (TRuntime*31/ws-wo*19 zero hits)
+check-modules: K16c fat bridge confined (RegisterFatBridge only in tools.assemble)
+check-modules: T2 dirty/invert/theme single-source (anim Full, no StyleInverted, explicit theme)
+check-modules: T4 approval single-source (view.approval present, no new refs to old permission/plan/question)
+check-modules: G12 call-site convergence (IRuntimePort confined, loop as-free, block explicit)
+check-modules: D2 tui-server single exception (udssnap only)
+check-modules: G13 image cap single-source (64MB zero consumers)
+check-modules: git new API single-source (StatusDetailed/DiffWorkingTreeEx/DiffWithOptions, no legacy calls)
+check-modules: W2 session single-source (index no facade cycle, no direct track writes, TUI via facade)
+check-modules: D37 frozen (16/144, all lanes + 30s + prefix + dispatch single-source + name exceptions + global-first order)
+check-modules: pool wiring single-source (registry + TUI exempt + subagent default-via-registry)
+check-modules: T7 bare System.* converged (text fold family zero, non-intrinsic frozen <= 33)
+check-modules: T7 editor family pure (no workspace.git/provider/runtime deep deps)
+ALLOWLIST-UNREGISTERED: code888.protocol -> nextpas.core.text.view
+ALLOWLIST-UNREGISTERED: code888.protocol.codec -> nextpas.core.text.escape
+ALLOWLIST-UNREGISTERED: code888.protocol.codec -> nextpas.core.text.number
+ALLOWLIST-UNREGISTERED: code888.protocol.codec -> nextpas.core.text.scan
+ALLOWLIST-UNREGISTERED: code888.protocol.types -> nextpas.core.text.view
+ALLOWLIST-UNREGISTERED: code888.session.pure -> nextpas.core.text.scan
+ALLOWLIST-UNREGISTERED: code888.session.pure -> nextpas.core.text.view
+check-modules: allowlist v2 [report-only] FAIL — edges=2590 registered=2583 unregistered=7 expired=0
+check-modules: PASS (all rules + allowlist v2)
+check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛
+light_targets=20
+light_binaries=67
+ttest_entries=3244
+light_list=test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples 
+gen-test-count: PASS
+docs: all relative links OK

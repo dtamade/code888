@@ -11,6 +11,7 @@ uses
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.test,
+  nextpas.core.text.view,
   code888.protocol,
   code888.protocol.types,
   code888.protocol.codec;
@@ -1826,6 +1827,45 @@ begin
   CheckTrue(True, 'T-11 消息 payload 腿完成（违规已逐条落红）');
 end;
 
+{ T-13 kind 长度分派：五个 EK_* 长度互异，必须逐 kind 命中；含转义的
+  kind 与旧「先解码再比串」同域（转义串更长，落兜底分支）。 }
+procedure TestT13KindLengthDispatch;
+const
+  Kinds: array[0..4] of string = (
+    EK_MESSAGE_APPENDED, EK_META_COMPACTED, EK_CHECKPOINT_ROLLED_BACK,
+    EK_SESSION_STATE, EK_WORKSPACE_CHANGED);
+  Wants: array[0..4] of TEventKindId = (
+    ekiMessageAppended, ekiMetaCompacted, ekiCheckpointRolledBack,
+    ekiSessionState, ekiWorkspaceChanged);
+var
+  I: Integer;
+  Line: string;
+  Env: TEventEnvelopeView;
+  Err: string;
+begin
+  for I := 0 to System.High(Kinds) do
+  begin
+    Line := '{"id":"e","ts":"2026-10-20T00:00:00Z","source":"test","kind":"' +
+      Kinds[I] + '","payload":{}}';
+    CheckTrue(TryEventEnvelopeFromView(TStringView.FromStr(Line), Env, Err),
+      'envelope ' + Kinds[I] + ': ' + Err);
+    CheckEqual(Int64(Ord(Wants[I])), Int64(Ord(Env.KindId)), 'kind ' + Kinds[I]);
+  end;
+  { 转义兜底：原文长度 22 与 checkpoint 同长，字面量比较失败后兜底解码命中 }
+  Line := '{"id":"e","ts":"2026-10-20T00:00:00Z","source":"test",' +
+    '"kind":"message\u005fappended","payload":{}}';
+  CheckTrue(TryEventEnvelopeFromView(TStringView.FromStr(Line), Env, Err),
+    'escaped envelope: ' + Err);
+  CheckEqual(Int64(Ord(ekiMessageAppended)), Int64(Ord(Env.KindId)),
+    'escaped kind decodes');
+  { 未登记 kind 仍是 ekiOther（不误伤） }
+  Line := '{"id":"e","ts":"2026-10-20T00:00:00Z","source":"test",' +
+    '"kind":"user_message_queued","payload":{}}';
+  CheckTrue(TryEventEnvelopeFromView(TStringView.FromStr(Line), Env, Err),
+    'unlisted envelope: ' + Err);
+  CheckEqual(Int64(Ord(ekiOther)), Int64(Ord(Env.KindId)), 'unlisted kind');
+end;
+
 begin
   T := TTestSuite.Create('code888.protocol');
   T.Test('COMPILE symbols', @TestCompileSymbols);
@@ -1903,6 +1943,7 @@ begin
   T.Test('R824 json parse error single-source', @TestJsonParseErrorSingleSource);
   T.Test('T-11 view vs DOM differential gate', @T11DiffGate);
   T.Test('T-11 message payload vs DOM', @T11MessageGate);
+  T.Test('T-13 kind length dispatch', @TestT13KindLengthDispatch);
   if not T.Run then
     Halt(1);
 end.

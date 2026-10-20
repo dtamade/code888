@@ -12130,3 +12130,24 @@
 - 结论：T-11 完成标准全部达成；S1 与反回归门同时绿，等价性由 session/protocol 门测钉住。core 三条反哺提交仍待落 `origin/main`（core 主工作树有他人未提交改动，AGENTS#7 禁止直合；本仓缺省检出以专用 worktree 承载）。
 - 文档同步：`docs/remediation.md` T-11 卡已回填成本模型/夹具/执行期新增四；FPC RTL 零新增；公开面仅增 `TSessionLoadStats` 只读观测（无落盘格式变更、旧会话零迁移）。
 - 下一步：L2 关键路径——T-13 窗口化惰性物化（S2 ≤100 ms，SESSION lane 续作）；并行收口 T-60 文档单源与 T-58 per-target 闭包。
+
+## R841 T-13 收口：窗口化惰性物化达标（S2 67.5 ms / CPU 70 ms，2.21×；目标 ≤75 ms）
+
+- 时间：2026-10-20 15:25–17:05（CST，UTC+8）。
+- 目标：完成 T-13 完成标准——边界矩阵 + 窗口化↔全量等值门测绿；S2 ≤100 ms 硬门 + ≤75 ms 目标；峰值 RSS 不高于 T-11；证据落盘。
+- 改动：
+  - `src/code888.session.pure.pas`：`FoldSessionEventViews` 增可选 `AMsgCap`/`AMsgSlack`（默认 0 = 旧逐条物化）；新增视图窗（24 B `TFoldEventView`）——append 只记跨度，compact/rollback 按 `FoldKeepLast/First` 同词裁剪（Base 前移 / VN 收缩，摊还 O(1)）；收尾按 `TrimMessagesLocked` 判据一次物化（`S ≤ Cap+Slack` 全量，否则末 `Cap`）；`TFoldState` 增 `Appends`/`PayloadParses`/`Markers`，`TSessionFoldOutcome` 增 `Appends`/`PayloadParses`/`PayloadSkips`。
+  - `src/code888.session.core.pas`：`TSessionLoadStats` 增 `MessageAppends`/`MessagePayloadParses`/`MessagePayloadSkipped`；`LoadFullFromText` 以 `SessionMsgCap`/`SessionTrimSlack` 启用窗口；`ApplyFoldOutcome` 映射新计数。
+  - `src/code888.protocol.codec.pas`：`EventKindIdOfEnvelope` 长度分派（13/14/16/17/22；转义 kind 解码兜底）；新增规范信封快径（writer 紧凑序定长分隔串 + 值跨度扫描，任何形态偏差回退 `ScanEventEnvelopeGeneric`，接受域为通用核子集）；`LineHasLit` 字宽比较。
+  - `tests/session/test_session.lpr` +3 腿（边界矩阵、marker 交错 A–D、窗内/窗外坏 payload；手动全量折叠 oracle 按最终窗尾对齐）；`tests/protocol/test_protocol.lpr` +1 腿（kind 长度分派含转义碰撞）。
+  - 文档：`docs/session/CONTRACT.md` R841 节（窗口语义/统计口径/坏 payload 边界/快径）、`docs/remediation.md` T-13 卡结果回填、`docs/plans/ROADMAP.md` §8。
+  - 证据：`build/logs/t13_s2_load_fastenv3.log`、`build/logs/t13_s2_load_fastenv2.log`、`build/logs/t13-callgrind-20261020.txt`、`build/logs/t13-rss-20261020.txt`、`build/logs/t13_gates.log`、`build/logs/test_session_t13_final.log`、`build/logs/test_protocol_fastenv3.log`、`build/logs/test_runtime_t13_final.log`。
+- 验证：
+  - `make test-session`：**217 passed / 0 failed / 0 skipped**（13 shard 全 PASS；T-13 三腿全绿）。
+  - `make test-protocol`：**76 / 0 / 0**（T-13 kind 分派腿绿）；`make test-runtime`：11 套件 **224 / 0 / 0**。
+  - `make check-core check-modules check-duplication docs-check`：rc=0（check-modules allowlist v2 report-only 仍列 7 条未登记边，为 T-51a lane 既有报告面，非本轮新增；`ttest_entries=3244`）。
+  - 性能（`benchmarks/session/fixtures/session-63k.jsonl`，63,000 事件 / 10,911,030 B；taskset 27,15；n=9；loadavg 5.48）：中位 wall **67.494 ms** / CPU 70 ms；T-11 同口径 148.866 / 140 ms ⇒ **2.21×** wall。硬门 ≤100 ms、目标 ≤75 ms 双绿。
+  - RSS（`getrusage(RUSAGE_CHILDREN).ru_maxrss`）：T-13 **18,896 KiB**；T-11 基线（`git archive HEAD` 同源构建）**23,060 KiB** ⇒ 不高于要求成立。
+  - callgrind：**418,322,413 Ir**（T-11 958,110,254 ⇒ −56.3%）；信封扫描快径后 `TakeKey/TakeRaw/AfterValue` 退出热点（`ScanPlainRun` 64.5M 为 payload 结构校验主项）。
+- 结论：T-13 完成标准全部达成；窗口化结果与全量折叠在边界/marker/坏 payload 三类语料上逐字段同解；无落盘格式变更、旧会话零迁移。
+- 下一步：L3 关键路径 T-12（S3 ≤20 ms 旁车索引 + SESSION 接线批 1，含 T-32 rollback 钩子与 T-25 键消费）；T-17 按本轮实测重标 S1/S2/S3 阈值。
