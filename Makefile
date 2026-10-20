@@ -31,11 +31,16 @@ LIB_DIR  := $(BUILD)/lib
 BENCH_LIB_DIR := $(BUILD)/lib-bench
 BIN_DIR  := $(BUILD)/bin
 
-# 增量源闭包（plan §1.3 + 资源节流）：测试二进制新于 .lpr+src 则跳过重编；编译/运行 timeout 600 保留（§8.1）
-# 子构建闭包补外部依赖与本目录 helper 文件：含 src/tests/benchmarks/programs 的 pas/inc/lpr + 本目录 helper；
-# 外部依赖 HEAD/脏状态/mtime 由 scripts/build-inc.sh 指纹三部分覆盖（源码清单哈希 + 选项/编译器版本哈希 + 依赖 HEAD/脏/mtime）。
+# 增量源闭包（T-58b per-target）：每个二进制只依赖其传递 uses 闭包（lpr + 单元 + inc/helper）。
+# `build/closures.mk` 由 scripts/dep-closure.sh --all 一次生成（复用 uses-graph 同一张图）；
+# 生成规则见下（闭包源或 Makefile 变更即重生成，随后 make 自动重启并重读片段）。
+# 安全网：片段缺失/生成失败的变量为空时回退 CODE888_SRC_ALL（正确性优先，绝不静默漏依赖）。
+# CODE888_SRC_ALL 只保留给「闭包生成输入 + 回退 + 收尾/发布聚合」，不再逐 target 展开。
 CODE888_SRC_ALL := $(shell find $(ROOT)/src $(ROOT)/tests $(ROOT)/benchmarks $(ROOT)/programs -type f \( -name '*.pas' -o -name '*.inc' -o -name '*.lpr' \) 2>/dev/null)
-CODE888_SRC_SUB := $(shell find $(ROOT)/src -type f \( -name '*.pas' -o -name '*.inc' \) 2>/dev/null)
+CODE888_SRC_DIRS := $(shell find $(ROOT)/src $(ROOT)/tests $(ROOT)/benchmarks $(ROOT)/programs -type d 2>/dev/null)
+CLOSURES_MK := $(BUILD)/closures.mk
+-include $(CLOSURES_MK)
+CLOSURE = $(if $(strip $(CLOSURE_$(1))),$(CLOSURE_$(1)),$(CODE888_SRC_ALL))
 
 # core 检出（跟随最新 main，不锁 rev；口径见 docs/nextpas-core-bridge.md §2.4；T-02 案 B）：
 # 优先专用 main 血缘检出 <parent>/nextPas/.worktrees/code888-core-main/core（与 code888 同一
@@ -68,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin smoke-quick stress-quick purge \
+.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -76,6 +81,18 @@ all: code888
 dirs:
 	@mkdir -p $(LIB_DIR) $(BENCH_LIB_DIR) $(BIN_DIR) $(BUILD)/.fingerprints
 	@touch $(BUILD_LOCK)
+
+# 闭包片段生成（T-58b）：源文件集合/目录/Makefile/生成器变更即重生成；PID 临时文件 + 原子替换，
+# 防并行 make 读到半写片段（GNU make 在重生成 include 后自动重启并重读）。
+$(CLOSURES_MK): scripts/dep-closure.sh scripts/uses-graph.sh Makefile $(CODE888_SRC_ALL) $(CODE888_SRC_DIRS)
+	@mkdir -p $(BUILD)
+	@tmp=$@.$$$$; \
+	 if sh scripts/dep-closure.sh --all --format make --prev $@ --out "$$tmp"; then mv "$$tmp" $@; else rm -f "$$tmp"; exit 1; fi
+
+# 协作与工作树只读视图（T-61）：列出各仓 worktree/分支/脏数/最后提交/写者清单。
+# 只读、无编译，故不设 FULL 门；透传参数：make worktrees WORKTREES_ARGS="--all"
+worktrees:
+	@sh scripts/worktrees.sh $(WORKTREES_ARGS)
 
 # core 跟随门：存在性/完整性 + 记录可解析 + 检出事实报告（rev 漂移不红；见 bridge §2.4）
 check-core:
@@ -130,59 +147,59 @@ check-duplication:
 
 code888: dirs check-core
 	@touch $(BUILD_LOCK)
-	sh scripts/compile-pas.sh code888 $(BIN_DIR)/code888 $(PROG_DIR)/code888.lpr $(FPC_FLAGS) -- $(CODE888_SRC_SUB)
+	sh scripts/compile-pas.sh code888 $(BIN_DIR)/code888 $(PROG_DIR)/code888.lpr $(FPC_FLAGS) -- $(call CLOSURE,code888)
 
 # Phase 1 门测子集 — nextpas.core.test (TTestSuite + Check*)
 test-phase1: dirs check-core code888 $(BIN_DIR)/test_phase1
 	timeout 600 $(BIN_DIR)/test_phase1
-$(BIN_DIR)/test_phase1: $(TEST_DIR)/test_phase1.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_phase1 $(BIN_DIR)/test_phase1 $(TEST_DIR)/test_phase1.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_phase1: $(call CLOSURE,test_phase1)
+	sh scripts/compile-pas.sh test_phase1 $(BIN_DIR)/test_phase1 $(TEST_DIR)/test_phase1.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_phase1)
 
 # M1 protocol 模块门测 — nextpas.core.test
 test-protocol: dirs check-core $(BIN_DIR)/test_protocol
 	timeout 600 $(BIN_DIR)/test_protocol
-$(BIN_DIR)/test_protocol: $(PROTO_TEST_DIR)/test_protocol.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_protocol $(BIN_DIR)/test_protocol $(PROTO_TEST_DIR)/test_protocol.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_protocol: $(call CLOSURE,test_protocol)
+	sh scripts/compile-pas.sh test_protocol $(BIN_DIR)/test_protocol $(PROTO_TEST_DIR)/test_protocol.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_protocol)
 
 # M2 session 模块门测
 test-session: dirs check-core $(BIN_DIR)/test_session
 	timeout 600 $(BIN_DIR)/test_session
 	@sh scripts/run-session-shards.sh $(BIN_DIR)/test_session  # 复检恒跑：无跳过旋钮，分片非零即红
-$(BIN_DIR)/test_session: $(SESS_TEST_DIR)/test_session.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_session $(BIN_DIR)/test_session $(SESS_TEST_DIR)/test_session.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_session: $(call CLOSURE,test_session)
+	sh scripts/compile-pas.sh test_session $(BIN_DIR)/test_session $(SESS_TEST_DIR)/test_session.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_session)
 
 # M3 provider 模块门测（mock 双协议；默认无公网）
 test-provider: dirs check-core $(BIN_DIR)/test_provider $(BIN_DIR)/test_mapper_extend
 	timeout 600 $(BIN_DIR)/test_provider
 	timeout 600 $(BIN_DIR)/test_mapper_extend
-$(BIN_DIR)/test_provider: $(PROV_TEST_DIR)/test_provider.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_provider $(BIN_DIR)/test_provider $(PROV_TEST_DIR)/test_provider.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_mapper_extend: $(PROV_TEST_DIR)/test_mapper_extend.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_mapper_extend $(BIN_DIR)/test_mapper_extend $(PROV_TEST_DIR)/test_mapper_extend.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_provider: $(call CLOSURE,test_provider)
+	sh scripts/compile-pas.sh test_provider $(BIN_DIR)/test_provider $(PROV_TEST_DIR)/test_provider.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_provider)
+$(BIN_DIR)/test_mapper_extend: $(call CLOSURE,test_mapper_extend)
+	sh scripts/compile-pas.sh test_mapper_extend $(BIN_DIR)/test_mapper_extend $(PROV_TEST_DIR)/test_mapper_extend.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_mapper_extend)
 
 # M4 workspace/permission 模块门测（无 IO 裁决）
 test-permission: dirs check-core $(BIN_DIR)/test_permission
 	timeout 600 $(BIN_DIR)/test_permission
-$(BIN_DIR)/test_permission: $(PERM_TEST_DIR)/test_permission.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_permission $(BIN_DIR)/test_permission $(PERM_TEST_DIR)/test_permission.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_permission: $(call CLOSURE,test_permission)
+	sh scripts/compile-pas.sh test_permission $(BIN_DIR)/test_permission $(PERM_TEST_DIR)/test_permission.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_permission)
 
 # M5 workspace/git 模块门测（core.git 只读门面）
 test-git: dirs check-core $(BIN_DIR)/test_git
 	timeout 600 $(BIN_DIR)/test_git
-$(BIN_DIR)/test_git: $(GIT_TEST_DIR)/test_git.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_git $(BIN_DIR)/test_git $(GIT_TEST_DIR)/test_git.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_git: $(call CLOSURE,test_git)
+	sh scripts/compile-pas.sh test_git $(BIN_DIR)/test_git $(GIT_TEST_DIR)/test_git.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_git)
 
 # M7 workspace 父模块门测（Command/Event 总线 + 状态机 + 逻辑根）
 test-workspace: dirs check-core $(BIN_DIR)/test_workspace
 	timeout 600 $(BIN_DIR)/test_workspace
-$(BIN_DIR)/test_workspace: $(WS_TEST_DIR)/test_workspace.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_workspace $(BIN_DIR)/test_workspace $(WS_TEST_DIR)/test_workspace.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_workspace: $(call CLOSURE,test_workspace)
+	sh scripts/compile-pas.sh test_workspace $(BIN_DIR)/test_workspace $(WS_TEST_DIR)/test_workspace.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_workspace)
 
 # M7 worktree lifecycle 门测（实际 git worktree create/remove/apply）
 test-worktree: dirs check-core $(BIN_DIR)/test_worktree
 	timeout 600 $(BIN_DIR)/test_worktree
-$(BIN_DIR)/test_worktree: $(WS_TEST_DIR)/test_worktree.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_worktree $(BIN_DIR)/test_worktree $(WS_TEST_DIR)/test_worktree.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_worktree: $(call CLOSURE,test_worktree)
+	sh scripts/compile-pas.sh test_worktree $(BIN_DIR)/test_worktree $(WS_TEST_DIR)/test_worktree.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_worktree)
 
 # Phase 2 门测别名
 test-phase2: test-provider
@@ -191,10 +208,10 @@ test-phase2: test-provider
 test-tools: dirs check-core $(BIN_DIR)/test_tools $(BIN_DIR)/test_k8
 	timeout 600 $(BIN_DIR)/test_tools
 	timeout 600 $(BIN_DIR)/test_k8
-$(BIN_DIR)/test_tools: $(TOOLS_TEST_DIR)/test_tools.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tools $(BIN_DIR)/test_tools $(TOOLS_TEST_DIR)/test_tools.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_k8: $(TOOLS_TEST_DIR)/test_k8.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_k8 $(BIN_DIR)/test_k8 $(TOOLS_TEST_DIR)/test_k8.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_tools: $(call CLOSURE,test_tools)
+	sh scripts/compile-pas.sh test_tools $(BIN_DIR)/test_tools $(TOOLS_TEST_DIR)/test_tools.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tools)
+$(BIN_DIR)/test_k8: $(call CLOSURE,test_k8)
+	sh scripts/compile-pas.sh test_k8 $(BIN_DIR)/test_k8 $(TOOLS_TEST_DIR)/test_k8.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_k8)
 
 # Wave 2 刀 5 runtime steer 门测（stCurrent 重定向 / stNext 排队 / 取消保留）
 test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN_DIR)/test_jobs $(BIN_DIR)/test_interject $(BIN_DIR)/test_compact $(BIN_DIR)/test_checkpoint_wire $(BIN_DIR)/test_plan $(BIN_DIR)/test_retry $(BIN_DIR)/test_sched $(BIN_DIR)/test_workflow $(BIN_DIR)/test_coord
@@ -209,105 +226,105 @@ test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN
 	timeout 600 $(BIN_DIR)/test_sched
 	timeout 600 $(BIN_DIR)/test_workflow
 	timeout 600 $(BIN_DIR)/test_coord
-$(BIN_DIR)/test_runtime: $(RUNTIME_TEST_DIR)/test_steer.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_runtime $(BIN_DIR)/test_runtime $(RUNTIME_TEST_DIR)/test_steer.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_team: $(RUNTIME_TEST_DIR)/test_team.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_team $(BIN_DIR)/test_team $(RUNTIME_TEST_DIR)/test_team.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_jobs: $(RUNTIME_TEST_DIR)/test_jobs.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_jobs $(BIN_DIR)/test_jobs $(RUNTIME_TEST_DIR)/test_jobs.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_interject: $(RUNTIME_TEST_DIR)/test_interject.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_interject $(BIN_DIR)/test_interject $(RUNTIME_TEST_DIR)/test_interject.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_compact: $(RUNTIME_TEST_DIR)/test_compact.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_compact $(BIN_DIR)/test_compact $(RUNTIME_TEST_DIR)/test_compact.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_checkpoint_wire: $(RUNTIME_TEST_DIR)/test_checkpoint_wire.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_checkpoint_wire $(BIN_DIR)/test_checkpoint_wire $(RUNTIME_TEST_DIR)/test_checkpoint_wire.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_plan: $(RUNTIME_TEST_DIR)/test_plan.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_plan $(BIN_DIR)/test_plan $(RUNTIME_TEST_DIR)/test_plan.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_retry: $(RUNTIME_TEST_DIR)/test_retry.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_retry $(BIN_DIR)/test_retry $(RUNTIME_TEST_DIR)/test_retry.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_sched: $(RUNTIME_TEST_DIR)/test_sched.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_sched $(BIN_DIR)/test_sched $(RUNTIME_TEST_DIR)/test_sched.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_workflow: $(RUNTIME_TEST_DIR)/test_workflow.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_workflow $(BIN_DIR)/test_workflow $(RUNTIME_TEST_DIR)/test_workflow.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_coord: $(RUNTIME_TEST_DIR)/test_coord.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_coord $(BIN_DIR)/test_coord $(RUNTIME_TEST_DIR)/test_coord.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_runtime: $(call CLOSURE,test_runtime)
+	sh scripts/compile-pas.sh test_runtime $(BIN_DIR)/test_runtime $(RUNTIME_TEST_DIR)/test_steer.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_runtime)
+$(BIN_DIR)/test_team: $(call CLOSURE,test_team)
+	sh scripts/compile-pas.sh test_team $(BIN_DIR)/test_team $(RUNTIME_TEST_DIR)/test_team.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_team)
+$(BIN_DIR)/test_jobs: $(call CLOSURE,test_jobs)
+	sh scripts/compile-pas.sh test_jobs $(BIN_DIR)/test_jobs $(RUNTIME_TEST_DIR)/test_jobs.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_jobs)
+$(BIN_DIR)/test_interject: $(call CLOSURE,test_interject)
+	sh scripts/compile-pas.sh test_interject $(BIN_DIR)/test_interject $(RUNTIME_TEST_DIR)/test_interject.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_interject)
+$(BIN_DIR)/test_compact: $(call CLOSURE,test_compact)
+	sh scripts/compile-pas.sh test_compact $(BIN_DIR)/test_compact $(RUNTIME_TEST_DIR)/test_compact.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_compact)
+$(BIN_DIR)/test_checkpoint_wire: $(call CLOSURE,test_checkpoint_wire)
+	sh scripts/compile-pas.sh test_checkpoint_wire $(BIN_DIR)/test_checkpoint_wire $(RUNTIME_TEST_DIR)/test_checkpoint_wire.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_checkpoint_wire)
+$(BIN_DIR)/test_plan: $(call CLOSURE,test_plan)
+	sh scripts/compile-pas.sh test_plan $(BIN_DIR)/test_plan $(RUNTIME_TEST_DIR)/test_plan.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_plan)
+$(BIN_DIR)/test_retry: $(call CLOSURE,test_retry)
+	sh scripts/compile-pas.sh test_retry $(BIN_DIR)/test_retry $(RUNTIME_TEST_DIR)/test_retry.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_retry)
+$(BIN_DIR)/test_sched: $(call CLOSURE,test_sched)
+	sh scripts/compile-pas.sh test_sched $(BIN_DIR)/test_sched $(RUNTIME_TEST_DIR)/test_sched.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_sched)
+$(BIN_DIR)/test_workflow: $(call CLOSURE,test_workflow)
+	sh scripts/compile-pas.sh test_workflow $(BIN_DIR)/test_workflow $(RUNTIME_TEST_DIR)/test_workflow.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_workflow)
+$(BIN_DIR)/test_coord: $(call CLOSURE,test_coord)
+	sh scripts/compile-pas.sh test_coord $(BIN_DIR)/test_coord $(RUNTIME_TEST_DIR)/test_coord.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_coord)
 
 # M10 hooks 注册表门测
 test-hooks: dirs check-core $(BIN_DIR)/test_hooks
 	timeout 600 $(BIN_DIR)/test_hooks
-$(BIN_DIR)/test_hooks: $(TEST_DIR)/test_hooks.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_hooks $(BIN_DIR)/test_hooks $(TEST_DIR)/test_hooks.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_hooks: $(call CLOSURE,test_hooks)
+	sh scripts/compile-pas.sh test_hooks $(BIN_DIR)/test_hooks $(TEST_DIR)/test_hooks.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_hooks)
 
 # M9 config 门测
 test-config: dirs check-core $(BIN_DIR)/test_config
 	timeout 600 $(BIN_DIR)/test_config
-$(BIN_DIR)/test_config: tests/config/test_config.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_config $(BIN_DIR)/test_config tests/config/test_config.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_config: $(call CLOSURE,test_config)
+	sh scripts/compile-pas.sh test_config $(BIN_DIR)/test_config tests/config/test_config.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_config)
 
 test-tui: dirs check-core test-tui-nested $(BIN_DIR)/test_tui_theme $(BIN_DIR)/test_scrollback $(BIN_DIR)/test_render $(BIN_DIR)/test_layout
 	timeout 600 $(BIN_DIR)/test_tui_theme
 	timeout 600 $(BIN_DIR)/test_scrollback
 	timeout 600 $(BIN_DIR)/test_render
 	timeout 600 $(BIN_DIR)/test_layout
-$(BIN_DIR)/test_tui_theme: tests/tui/test_tui_theme.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tui_theme $(BIN_DIR)/test_tui_theme tests/tui/test_tui_theme.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_scrollback: tests/tui/test_scrollback.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_scrollback $(BIN_DIR)/test_scrollback tests/tui/test_scrollback.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_render: tests/tui/test_render.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_render $(BIN_DIR)/test_render tests/tui/test_render.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_layout: tests/tui/test_layout.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_layout $(BIN_DIR)/test_layout tests/tui/test_layout.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_tui_theme: $(call CLOSURE,test_tui_theme)
+	sh scripts/compile-pas.sh test_tui_theme $(BIN_DIR)/test_tui_theme tests/tui/test_tui_theme.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_theme)
+$(BIN_DIR)/test_scrollback: $(call CLOSURE,test_scrollback)
+	sh scripts/compile-pas.sh test_scrollback $(BIN_DIR)/test_scrollback tests/tui/test_scrollback.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_scrollback)
+$(BIN_DIR)/test_render: $(call CLOSURE,test_render)
+	sh scripts/compile-pas.sh test_render $(BIN_DIR)/test_render tests/tui/test_render.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_render)
+$(BIN_DIR)/test_layout: $(call CLOSURE,test_layout)
+	sh scripts/compile-pas.sh test_layout $(BIN_DIR)/test_layout tests/tui/test_layout.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_layout)
 
 # tui 嵌套套件（27 二进制；R836 提升为显式目标）：原内嵌于 $(BIN_DIR)/test_layout
 # 文件规则 → test_layout 新鲜时整段跳过（覆盖面不稳定）；现为真实文件规则（编译走
 # make 增量 SKIP）+ 显式目标（执行随 `make test-tui` 每次确定性真跑）。口径见
 # docs/tui/tests/focused-gate.md 口径注记（R836 段）+ ROADMAP §8 R836 行。
-$(BIN_DIR)/test_link: tests/tui/test_link.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_link $(BIN_DIR)/test_link tests/tui/test_link.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_img: tests/tui/test_img.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_img $(BIN_DIR)/test_img tests/tui/test_img.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_scroll: tests/tui/test_scroll.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_scroll $(BIN_DIR)/test_scroll tests/tui/test_scroll.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_modal: tests/tui/test_modal.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_modal $(BIN_DIR)/test_modal tests/tui/test_modal.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_sessiontree: tests/tui/test_sessiontree.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_sessiontree $(BIN_DIR)/test_sessiontree tests/tui/test_sessiontree.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_selection: tests/tui/test_selection.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_selection $(BIN_DIR)/test_selection tests/tui/test_selection.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_tree: tests/tui/test_tree.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tree $(BIN_DIR)/test_tree tests/tui/test_tree.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_tui_session: tests/tui/test_session.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tui_session $(BIN_DIR)/test_tui_session tests/tui/test_session.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_tui_sel_session: tests/tui/test_sel_session.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tui_sel_session $(BIN_DIR)/test_tui_sel_session tests/tui/test_sel_session.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_tui_blockrender: tests/tui/test_blockrender.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tui_blockrender $(BIN_DIR)/test_tui_blockrender tests/tui/test_blockrender.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_tui_mermaid: tests/tui/test_mermaid.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tui_mermaid $(BIN_DIR)/test_tui_mermaid tests/tui/test_mermaid.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_tui_motion: tests/tui/test_motion.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tui_motion $(BIN_DIR)/test_tui_motion tests/tui/test_motion.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_tui_syntax: tests/tui/test_syntax.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tui_syntax $(BIN_DIR)/test_tui_syntax tests/tui/test_syntax.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_tui_slash: tests/tui/test_slash.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tui_slash $(BIN_DIR)/test_tui_slash tests/tui/test_slash.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_tui_review: tests/tui/test_review.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_tui_review $(BIN_DIR)/test_tui_review tests/tui/test_review.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_complete: tests/tui/test_complete.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_complete $(BIN_DIR)/test_complete tests/tui/test_complete.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_promptlib: tests/tui/test_promptlib.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_promptlib $(BIN_DIR)/test_promptlib tests/tui/test_promptlib.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_app: tests/tui/test_app.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_app $(BIN_DIR)/test_app tests/tui/test_app.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_foldpersist: tests/tui/test_foldpersist.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_foldpersist $(BIN_DIR)/test_foldpersist tests/tui/test_foldpersist.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_memo: tests/tui/test_memo.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_memo $(BIN_DIR)/test_memo tests/tui/test_memo.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_loop: tests/tui/test_loop.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_loop $(BIN_DIR)/test_loop tests/tui/test_loop.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_input: tests/tui/test_input.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_input $(BIN_DIR)/test_input tests/tui/test_input.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_editor: tests/tui/test_editor.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_editor $(BIN_DIR)/test_editor tests/tui/test_editor.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_link: $(call CLOSURE,test_link)
+	sh scripts/compile-pas.sh test_link $(BIN_DIR)/test_link tests/tui/test_link.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_link)
+$(BIN_DIR)/test_img: $(call CLOSURE,test_img)
+	sh scripts/compile-pas.sh test_img $(BIN_DIR)/test_img tests/tui/test_img.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_img)
+$(BIN_DIR)/test_scroll: $(call CLOSURE,test_scroll)
+	sh scripts/compile-pas.sh test_scroll $(BIN_DIR)/test_scroll tests/tui/test_scroll.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_scroll)
+$(BIN_DIR)/test_modal: $(call CLOSURE,test_modal)
+	sh scripts/compile-pas.sh test_modal $(BIN_DIR)/test_modal tests/tui/test_modal.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_modal)
+$(BIN_DIR)/test_sessiontree: $(call CLOSURE,test_sessiontree)
+	sh scripts/compile-pas.sh test_sessiontree $(BIN_DIR)/test_sessiontree tests/tui/test_sessiontree.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_sessiontree)
+$(BIN_DIR)/test_selection: $(call CLOSURE,test_selection)
+	sh scripts/compile-pas.sh test_selection $(BIN_DIR)/test_selection tests/tui/test_selection.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_selection)
+$(BIN_DIR)/test_tree: $(call CLOSURE,test_tree)
+	sh scripts/compile-pas.sh test_tree $(BIN_DIR)/test_tree tests/tui/test_tree.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tree)
+$(BIN_DIR)/test_tui_session: $(call CLOSURE,test_tui_session)
+	sh scripts/compile-pas.sh test_tui_session $(BIN_DIR)/test_tui_session tests/tui/test_session.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_session)
+$(BIN_DIR)/test_tui_sel_session: $(call CLOSURE,test_tui_sel_session)
+	sh scripts/compile-pas.sh test_tui_sel_session $(BIN_DIR)/test_tui_sel_session tests/tui/test_sel_session.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_sel_session)
+$(BIN_DIR)/test_tui_blockrender: $(call CLOSURE,test_tui_blockrender)
+	sh scripts/compile-pas.sh test_tui_blockrender $(BIN_DIR)/test_tui_blockrender tests/tui/test_blockrender.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_blockrender)
+$(BIN_DIR)/test_tui_mermaid: $(call CLOSURE,test_tui_mermaid)
+	sh scripts/compile-pas.sh test_tui_mermaid $(BIN_DIR)/test_tui_mermaid tests/tui/test_mermaid.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_mermaid)
+$(BIN_DIR)/test_tui_motion: $(call CLOSURE,test_tui_motion)
+	sh scripts/compile-pas.sh test_tui_motion $(BIN_DIR)/test_tui_motion tests/tui/test_motion.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_motion)
+$(BIN_DIR)/test_tui_syntax: $(call CLOSURE,test_tui_syntax)
+	sh scripts/compile-pas.sh test_tui_syntax $(BIN_DIR)/test_tui_syntax tests/tui/test_syntax.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_syntax)
+$(BIN_DIR)/test_tui_slash: $(call CLOSURE,test_tui_slash)
+	sh scripts/compile-pas.sh test_tui_slash $(BIN_DIR)/test_tui_slash tests/tui/test_slash.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_slash)
+$(BIN_DIR)/test_tui_review: $(call CLOSURE,test_tui_review)
+	sh scripts/compile-pas.sh test_tui_review $(BIN_DIR)/test_tui_review tests/tui/test_review.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_review)
+$(BIN_DIR)/test_complete: $(call CLOSURE,test_complete)
+	sh scripts/compile-pas.sh test_complete $(BIN_DIR)/test_complete tests/tui/test_complete.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_complete)
+$(BIN_DIR)/test_promptlib: $(call CLOSURE,test_promptlib)
+	sh scripts/compile-pas.sh test_promptlib $(BIN_DIR)/test_promptlib tests/tui/test_promptlib.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_promptlib)
+$(BIN_DIR)/test_app: $(call CLOSURE,test_app)
+	sh scripts/compile-pas.sh test_app $(BIN_DIR)/test_app tests/tui/test_app.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_app)
+$(BIN_DIR)/test_foldpersist: $(call CLOSURE,test_foldpersist)
+	sh scripts/compile-pas.sh test_foldpersist $(BIN_DIR)/test_foldpersist tests/tui/test_foldpersist.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_foldpersist)
+$(BIN_DIR)/test_memo: $(call CLOSURE,test_memo)
+	sh scripts/compile-pas.sh test_memo $(BIN_DIR)/test_memo tests/tui/test_memo.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_memo)
+$(BIN_DIR)/test_loop: $(call CLOSURE,test_loop)
+	sh scripts/compile-pas.sh test_loop $(BIN_DIR)/test_loop tests/tui/test_loop.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_loop)
+$(BIN_DIR)/test_input: $(call CLOSURE,test_input)
+	sh scripts/compile-pas.sh test_input $(BIN_DIR)/test_input tests/tui/test_input.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_input)
+$(BIN_DIR)/test_editor: $(call CLOSURE,test_editor)
+	sh scripts/compile-pas.sh test_editor $(BIN_DIR)/test_editor tests/tui/test_editor.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_editor)
 
 test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor
 	timeout 600 $(BIN_DIR)/test_link
@@ -340,23 +357,23 @@ test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_
 
 test-statusproc: dirs check-core $(BIN_DIR)/test_statusproc
 	timeout 600 $(BIN_DIR)/test_statusproc
-$(BIN_DIR)/test_statusproc: tests/tui/test_statusproc.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_statusproc $(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_statusproc: $(call CLOSURE,test_statusproc)
+	sh scripts/compile-pas.sh test_statusproc $(BIN_DIR)/test_statusproc tests/tui/test_statusproc.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_statusproc)
 
 test-runner: dirs check-core $(BIN_DIR)/test_runner
 	timeout 600 $(BIN_DIR)/test_runner
-$(BIN_DIR)/test_runner: tests/tui/test_runner.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_runner $(BIN_DIR)/test_runner tests/tui/test_runner.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_runner: $(call CLOSURE,test_runner)
+	sh scripts/compile-pas.sh test_runner $(BIN_DIR)/test_runner tests/tui/test_runner.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_runner)
 
 test-terminal: dirs check-core $(BIN_DIR)/test_terminal
 	timeout 600 $(BIN_DIR)/test_terminal
-$(BIN_DIR)/test_terminal: tests/tui/test_terminal.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_terminal $(BIN_DIR)/test_terminal tests/tui/test_terminal.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_terminal: $(call CLOSURE,test_terminal)
+	sh scripts/compile-pas.sh test_terminal $(BIN_DIR)/test_terminal tests/tui/test_terminal.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_terminal)
 
 test-dirty: dirs check-core $(BIN_DIR)/test_dirty
 	timeout 600 $(BIN_DIR)/test_dirty
-$(BIN_DIR)/test_dirty: tests/tui/test_dirty.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_dirty $(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_dirty: $(call CLOSURE,test_dirty)
+	sh scripts/compile-pas.sh test_dirty $(BIN_DIR)/test_dirty tests/tui/test_dirty.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_dirty)
 
 # R-series L5 重入开关透传（缺席即 Skip，默认零加时；置值即跑真检查）：
 # CODE888_TEST_HUB_URL / CODE888_TEST_CROSS_HOST / CODE888_TEST_QUIC_FACADE /
@@ -372,44 +389,44 @@ test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN
 	timeout 600 $(BIN_DIR)/test_superset
 	timeout 600 $(BIN_DIR)/test_http
 	timeout 600 $(BIN_DIR)/test_loopback_freeze
-$(BIN_DIR)/test_rpc: $(SERVER_TEST_DIR)/test_rpc.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_rpc $(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_transport: $(SERVER_TEST_DIR)/test_transport.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_transport $(BIN_DIR)/test_transport $(SERVER_TEST_DIR)/test_transport.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_agent: $(SERVER_TEST_DIR)/test_agent.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_agent $(BIN_DIR)/test_agent $(SERVER_TEST_DIR)/test_agent.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_daemon: $(SERVER_TEST_DIR)/test_daemon.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_daemon $(BIN_DIR)/test_daemon $(SERVER_TEST_DIR)/test_daemon.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_superset: $(SERVER_TEST_DIR)/test_superset.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_superset $(BIN_DIR)/test_superset $(SERVER_TEST_DIR)/test_superset.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_http: $(SERVER_TEST_DIR)/test_http.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_http $(BIN_DIR)/test_http $(SERVER_TEST_DIR)/test_http.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
-$(BIN_DIR)/test_loopback_freeze: $(SERVER_TEST_DIR)/test_loopback_freeze.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_loopback_freeze $(BIN_DIR)/test_loopback_freeze $(SERVER_TEST_DIR)/test_loopback_freeze.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_rpc: $(call CLOSURE,test_rpc)
+	sh scripts/compile-pas.sh test_rpc $(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_rpc)
+$(BIN_DIR)/test_transport: $(call CLOSURE,test_transport)
+	sh scripts/compile-pas.sh test_transport $(BIN_DIR)/test_transport $(SERVER_TEST_DIR)/test_transport.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_transport)
+$(BIN_DIR)/test_agent: $(call CLOSURE,test_agent)
+	sh scripts/compile-pas.sh test_agent $(BIN_DIR)/test_agent $(SERVER_TEST_DIR)/test_agent.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_agent)
+$(BIN_DIR)/test_daemon: $(call CLOSURE,test_daemon)
+	sh scripts/compile-pas.sh test_daemon $(BIN_DIR)/test_daemon $(SERVER_TEST_DIR)/test_daemon.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_daemon)
+$(BIN_DIR)/test_superset: $(call CLOSURE,test_superset)
+	sh scripts/compile-pas.sh test_superset $(BIN_DIR)/test_superset $(SERVER_TEST_DIR)/test_superset.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_superset)
+$(BIN_DIR)/test_http: $(call CLOSURE,test_http)
+	sh scripts/compile-pas.sh test_http $(BIN_DIR)/test_http $(SERVER_TEST_DIR)/test_http.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_http)
+$(BIN_DIR)/test_loopback_freeze: $(call CLOSURE,test_loopback_freeze)
+	sh scripts/compile-pas.sh test_loopback_freeze $(BIN_DIR)/test_loopback_freeze $(SERVER_TEST_DIR)/test_loopback_freeze.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_loopback_freeze)
 
 # version 常量单源门测（pin：值漂移即红）
 test-version: dirs check-core $(BIN_DIR)/test_version
 	timeout 600 $(BIN_DIR)/test_version
-$(BIN_DIR)/test_version: $(ROOT)/tests/version/test_version.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_version $(BIN_DIR)/test_version $(ROOT)/tests/version/test_version.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_version: $(call CLOSURE,test_version)
+	sh scripts/compile-pas.sh test_version $(BIN_DIR)/test_version $(ROOT)/tests/version/test_version.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_version)
 
 # promptlib 常量词库契约门测（tui 消费侧 test_promptlib 之外）
 test-promptlib-contract: dirs check-core $(BIN_DIR)/test_promptlib_contract
 	timeout 600 $(BIN_DIR)/test_promptlib_contract
-$(BIN_DIR)/test_promptlib_contract: $(ROOT)/tests/promptlib/test_promptlib_contract.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_promptlib_contract $(BIN_DIR)/test_promptlib_contract $(ROOT)/tests/promptlib/test_promptlib_contract.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_promptlib_contract: $(call CLOSURE,test_promptlib_contract)
+	sh scripts/compile-pas.sh test_promptlib_contract $(BIN_DIR)/test_promptlib_contract $(ROOT)/tests/promptlib/test_promptlib_contract.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_promptlib_contract)
 
 # worktree.util 无状态工具函数契约门测
 test-worktree-util: dirs check-core $(BIN_DIR)/test_worktree_util
 	timeout 600 $(BIN_DIR)/test_worktree_util
-$(BIN_DIR)/test_worktree_util: $(WS_TEST_DIR)/worktree.util/test_worktree_util.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_worktree_util $(BIN_DIR)/test_worktree_util $(WS_TEST_DIR)/worktree.util/test_worktree_util.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_worktree_util: $(call CLOSURE,test_worktree_util)
+	sh scripts/compile-pas.sh test_worktree_util $(BIN_DIR)/test_worktree_util $(WS_TEST_DIR)/worktree.util/test_worktree_util.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_worktree_util)
 
 # worktree.store 注册表契约缝隙门测（CRUD/集成由 test-worktree 覆盖）
 test-worktree-store: dirs check-core $(BIN_DIR)/test_worktree_store
 	timeout 600 $(BIN_DIR)/test_worktree_store
-$(BIN_DIR)/test_worktree_store: $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_worktree_store $(BIN_DIR)/test_worktree_store $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_worktree_store: $(call CLOSURE,test_worktree_store)
+	sh scripts/compile-pas.sh test_worktree_store $(BIN_DIR)/test_worktree_store $(WS_TEST_DIR)/worktree.store/test_worktree_store.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_worktree_store)
 
 # 轻门：仅聚合 test-* 单元门测 + 静态守护，不含 bench/smoke/e2e 重型
 # 全量锁：无 TEST_ONLY 的裸 make test 视为全量，默认拒绝，需 FULL=1；子集经 TEST_ONLY/MOD 通道畅通。
@@ -452,8 +469,8 @@ guard-test-full-inner:
 # 分层审查回归门测（逐单元审计实锤修复钉子测试）
 test-review: dirs check-core $(BIN_DIR)/test_review_fixes
 	timeout 600 $(BIN_DIR)/test_review_fixes
-$(BIN_DIR)/test_review_fixes: $(ROOT)/tests/review/test_review_fixes.lpr $(CODE888_SRC_ALL)
-	sh scripts/compile-pas.sh test_review_fixes $(BIN_DIR)/test_review_fixes $(ROOT)/tests/review/test_review_fixes.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+$(BIN_DIR)/test_review_fixes: $(call CLOSURE,test_review_fixes)
+	sh scripts/compile-pas.sh test_review_fixes $(BIN_DIR)/test_review_fixes $(ROOT)/tests/review/test_review_fixes.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_review_fixes)
 
 # Phase 1 微基准 — nextpas.core.bench
 # 短跑默认；加长: make bench-phase1 BENCH_MIN_MS=1000
@@ -461,7 +478,7 @@ $(BIN_DIR)/test_review_fixes: $(ROOT)/tests/review/test_review_fixes.lpr $(CODE8
 # 与测试共享 lib 时 ppcx64 在 bench.report 处内部 AV 崩溃（见 test-full 日志），
 # 独立 -FU 后稳定复现；门测行为不变。
 bench-phase1-bin: dirs check-core
-	sh scripts/compile-pas.sh bench_phase1 $(BIN_DIR)/bench_phase1 $(BENCH_DIR)/bench_phase1.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh bench_phase1 $(BIN_DIR)/bench_phase1 $(BENCH_DIR)/bench_phase1.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(call CLOSURE,bench_phase1)
 bench-phase1: bench-phase1-bin
 	@sh scripts/full-guard.sh bench bench-phase1
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_phase1
@@ -469,10 +486,19 @@ bench-phase1: bench-phase1-bin
 # 并发调度专项基准（D37/E1-E3；快跑无 git 夹具；G16 结论见 docs/remediation.md：
 # sched.* 五行已由 bench_phase1 同函数体输出经 bench-check 门断言，本二进制仅快跑取数，不重复进门）
 bench-sched-bin: dirs check-core
-	sh scripts/compile-pas.sh bench_sched $(BIN_DIR)/bench_sched $(ROOT)/benchmarks/sched/bench_sched.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh bench_sched $(BIN_DIR)/bench_sched $(ROOT)/benchmarks/sched/bench_sched.lpr $(FPC_FLAGS) -- $(call CLOSURE,bench_sched)
 bench-sched: bench-sched-bin
 	@sh scripts/full-guard.sh bench bench-sched
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_sched
+
+# T-16 会话打开基准（cold/reopen；夹具 1k/10k/63k/100k 确定性生成）。
+# 运行器自编译（per-target 闭包）并按 BENCH_SAMPLES≥5 取中位，日志落 build/logs/；
+# BENCH_BIG=1 放行 >100k 巨型夹具。阈值标定归 T-17（此处只保证可跑 + 基线数值）。
+BENCH_SIZES ?= 63k
+BENCH_CASES ?= cold,reopen
+bench-session-open: dirs check-core
+	@sh scripts/full-guard.sh bench bench-session-open
+	sh benchmarks/session/run_bench_open.sh $(BENCH_SIZES) $(BENCH_CASES)
 
 # T10 bench 分级（目标 8）：重型波形手动档，不进默认门（秒级波动见 N11/C8.1 注记）。
 # 全波形（BENCH_FAST 为空）+ bench_sched 全量；输出落 build/bench-slow.log 备查；
@@ -499,7 +525,7 @@ bench-slow: bench-turn-bin bench-turn-real-bin bench-reactor-bin bench-sched-bin
 # bench-check 以 BENCH_FAST=1 跳波形只跑快体。
 TURN_BENCH_DIR = $(ROOT)/benchmarks/turn
 bench-turn-bin: dirs check-core
-	sh scripts/compile-pas.sh bench_turn $(BIN_DIR)/bench_turn $(TURN_BENCH_DIR)/bench_turn.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh bench_turn $(BIN_DIR)/bench_turn $(TURN_BENCH_DIR)/bench_turn.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) -- $(call CLOSURE,bench_turn)
 bench-turn: bench-turn-bin
 	@sh scripts/full-guard.sh bench bench-turn
 	$(BIN_DIR)/bench_turn
@@ -510,7 +536,7 @@ bench-turn: bench-turn-bin
 # N11：TBench 快体（turn.Feeder.live-read + turn.AsyncPending.snapshot）同上，
 # 本地 SSE 端点，不触公网；bench-check 以 BENCH_FAST=1 只跑快体。
 bench-turn-real-bin: dirs check-core
-	sh scripts/compile-pas.sh bench_turn_real $(BIN_DIR)/bench_turn_real $(TURN_BENCH_DIR)/bench_turn_real.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) -Fu$(TURN_BENCH_DIR) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh bench_turn_real $(BIN_DIR)/bench_turn_real $(TURN_BENCH_DIR)/bench_turn_real.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) -Fu$(TURN_BENCH_DIR) -- $(call CLOSURE,bench_turn_real)
 bench-turn-real: bench-turn-real-bin
 	@sh scripts/full-guard.sh bench bench-turn-real
 	$(BIN_DIR)/bench_turn_real
@@ -520,14 +546,14 @@ bench-turn-real: bench-turn-real-bin
 # N11：TBench 快体（reactor.Pool.peak-workers）同上；bench-check 以 BENCH_FAST=1 只跑快体。
 REACTOR_BENCH_DIR = $(ROOT)/benchmarks/reactor
 bench-reactor-bin: dirs check-core
-	sh scripts/compile-pas.sh bench_reactor $(BIN_DIR)/bench_reactor $(REACTOR_BENCH_DIR)/bench_reactor.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh bench_reactor $(BIN_DIR)/bench_reactor $(REACTOR_BENCH_DIR)/bench_reactor.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(call CLOSURE,bench_reactor)
 bench-reactor: bench-reactor-bin
 	@sh scripts/full-guard.sh bench bench-reactor
 	$(BIN_DIR)/bench_reactor $(or $(REACTOR_CONNS),256) $(or $(REACTOR_REQS),4) $(or $(REACTOR_WORKERS),8)
 
 # M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端，同上隔离）
 bench-tui-bin: dirs check-core
-	sh scripts/compile-pas.sh bench_tui $(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh bench_tui $(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(call CLOSURE,bench_tui)
 bench-tui: bench-tui-bin
 	@sh scripts/full-guard.sh bench bench-tui
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_tui
@@ -537,7 +563,7 @@ bench-tui: bench-tui-bin
 # 不进 scripts/bench-check.sh THR 表（见该文件 R-G21 注记），零阈值改动）。
 RELAY_BENCH_DIR = $(ROOT)/benchmarks/relay
 bench-relay-bin: dirs check-core
-	sh scripts/compile-pas.sh bench_relay_stats $(BIN_DIR)/bench_relay_stats $(RELAY_BENCH_DIR)/bench_relay_stats.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh bench_relay_stats $(BIN_DIR)/bench_relay_stats $(RELAY_BENCH_DIR)/bench_relay_stats.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(call CLOSURE,bench_relay_stats)
 
 # 性能回归门（0.1；先编译 bench；阈值见 scripts/bench-check.sh，依据 PERFORMANCE.md §4.1）
 # 门采样窗 300ms（B123：100ms 窗内 82ms 级调度毛刺即误报；300ms 稀释 3×，
@@ -627,28 +653,28 @@ check-tui-pty: layout-rect-probe fork-picker-probe editor-probe
 # 消费者：tests/tui/pty/layout-rect-*.yaml（含 snapshots/ 逐字节比对）经 check-tui-pty 真跑，
 # 数值与 tests/tui/test_layout.lpr 预算装配 pin 同源（见探针头注）。
 layout-rect-probe: dirs check-core
-	sh scripts/compile-pas.sh layout_rect_probe $(BIN_DIR)/layout_rect_probe tests/tui/layout_rect_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh layout_rect_probe $(BIN_DIR)/layout_rect_probe tests/tui/layout_rect_probe.lpr $(FPC_FLAGS) -- $(call CLOSURE,layout_rect_probe)
 fork-picker-probe: dirs check-core
-	sh scripts/compile-pas.sh fork_picker_probe $(BIN_DIR)/fork_picker_probe tests/tui/fork_picker_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh fork_picker_probe $(BIN_DIR)/fork_picker_probe tests/tui/fork_picker_probe.lpr $(FPC_FLAGS) -- $(call CLOSURE,fork_picker_probe)
 
 # E-EDITOR editor_probe: headless shipped-code probe (open gate + first paint +
 # doc upgrade + core undo/redo + dirty + save temp copy + re-read verify).
 # PTY scenes editor-*.yaml drive this binary on the committed fixture and
 # assert its computed summary line (FH-D2-① fork-picker-probe 同形).
 editor-probe: dirs check-core
-	sh scripts/compile-pas.sh editor_probe $(BIN_DIR)/editor_probe $(PROG_DIR)/editor_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh editor_probe $(BIN_DIR)/editor_probe $(PROG_DIR)/editor_probe.lpr $(FPC_FLAGS) -- $(call CLOSURE,editor_probe)
 
 # E-EDITOR2 W2a 热路径探针（三档规模 2k/10k/1MiB 宽行：逐键 apply/帧/排空 +
 # 分量归因；`--report` 只报不红。口径/断言见 probes/w2a_hotpath_probe.lpr 头注）。
 # -Fu$(ROOT)/tests/tui：装配腿复用 TFakeRuntimePort（tests/tui/tuitest.fakeport），
 # 同 bench-turn-bin 引 SERVER_TEST_DIR 的做法。
 w2a-hotpath-probe: dirs check-core
-	sh scripts/compile-pas.sh w2a_hotpath_probe $(BIN_DIR)/w2a_hotpath_probe probes/w2a_hotpath_probe.lpr $(FPC_FLAGS) -Fu$(ROOT)/tests/tui -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh w2a_hotpath_probe $(BIN_DIR)/w2a_hotpath_probe probes/w2a_hotpath_probe.lpr $(FPC_FLAGS) -Fu$(ROOT)/tests/tui -- $(call CLOSURE,w2a_hotpath_probe)
 
 # K6.10 顺序抖动探针（FULL 门红腿取证：秒边界跨越 vs 并列不保序；只报不红，
 # 结论看 SUMMARY/CONTINGENCY/VERDICT 行。口径见 probes/k610_order_probe.lpr 头注）
 k610-order-probe: dirs check-core
-	sh scripts/compile-pas.sh k610_order_probe $(BIN_DIR)/k610_order_probe probes/k610_order_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh k610_order_probe $(BIN_DIR)/k610_order_probe probes/k610_order_probe.lpr $(FPC_FLAGS) -- $(call CLOSURE,k610_order_probe)
 
 # G26 — PTY 快照逐字节比对（56 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
@@ -671,7 +697,7 @@ HELLO_BIN := $(BIN_DIR)/hello
 
 # 子构建声明：全量须经顶层 make FULL=1 <target>；本文件目标禁直跑全量。
 hello: dirs check-core
-	sh scripts/compile-pas.sh hello $(HELLO_BIN) $(EXAMPLE_SRC) $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+	sh scripts/compile-pas.sh hello $(HELLO_BIN) $(EXAMPLE_SRC) $(FPC_FLAGS) -- $(call CLOSURE,hello)
 
 # 示例门测：隔离 CODE888_HOME 双跑 + events.jsonl 落盘断言（~5s；失败即红）
 test-examples: hello

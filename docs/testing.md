@@ -83,7 +83,7 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 - 规则引言：非必要不得全量门禁/全量基准/全量测试；全量默认锁死，需 `FULL=1` 显式放行，仅限收尾/发布；日常走增量子集；构建缓存默认受保护；多任务并行不拖死机器。
 - 日常子集命令：`make test TEST_ONLY=<mod>`、`make test-quick MOD=<mod>`、`make test-parallel MOD=<mod> JOBS=1..8`（编译仍串行）、`make check-quick`、`make bench-quick`（ROUNDS=1..10 重复轮数，默认 1）、`make smoke-quick`、`make stress-quick`（2 进程×5 key，ROUNDS=1..10 重复轮数，默认 1）；非法 `JOBS`/`ROUNDS` 直接失败。
 - 收尾全量表：`FULL=1 make test`、`FULL=1 make test-full`、`FULL=1 make bench-check`、`FULL=1 make bench-slow`、`FULL=1 make smoke-tui`、`FULL=1 make check-idle-cpu`、`FULL=1 make check-server-e2e`、`FULL=1 make stress-setmeta`、`FULL=1 make release-check`、`FULL=1 make purge`（全清持锁独占；日常用 `make clean` 只清二进制与临时并保留共享缓存）。
-- 增量构建：产物新于源码闭包且指纹一致即跳过编译器调用（毫秒级 `SKIP`）；指纹三部分 = 源码清单哈希（stat 纳秒快筛 + 命中后验全内容哈希） + 选项/编译器版本哈希 + 依赖 HEAD/脏状态/mtime；删文件/换选项/依赖脏/内容漂移全部失效；编译+指纹回写同一 `build/.build.lock` 内原子完成（锁内重读去重，SKIP 路径不回写），锁文件不被 `clean` 删除。
+- 增量构建：每个 target 只依赖其传递 `uses` 闭包（`build/closures.mk`，`scripts/dep-closure.sh --all` 从 `scripts/uses-graph.sh` 同一张图生成；Makefile `include` 后自动重生成）。指纹三部分 = 该 target 闭包清单哈希（stat 纳秒快筛 + 命中后验全内容哈希） + 选项/编译器版本哈希 + 依赖 HEAD/脏状态/mtime；删文件/换选项/依赖脏/内容漂移全部失效；改动无关源文件不再触发重编。编译+指纹回写同一 `build/.build.lock` 内原子完成（锁内重读去重，SKIP 路径不回写），锁文件不被 `clean` 删除。首轮闭包生成约 4–5 s，结构未变时 `--prev` 复用约 0.2–1 s；片段缺失/失败回退 `CODE888_SRC_ALL`。
 - 脚本节流：`--only`/`--quick`/`--seeds`（1..64）/`--events`（1..5000）/`--cycles`（1..5），空输入/超限/缺二进制 `exit 2`；每轮独立临时目录（成功即删、失败保留并打印路径）；输出缓冲 8MB 上限（截断标注）；失败保留证据文件；可复用产物加文件锁（锁内重读去重）。
 
 ## 8. L5-②+④ 跨机与混沌隔离矩阵（文档-only 冻结，不新建编排与 CI job）

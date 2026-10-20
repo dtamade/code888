@@ -51,16 +51,25 @@ export NEXTPAS_CORE
 
 SRC_LIST=$(find "$ROOT/src" "$ROOT/tests" "$ROOT/benchmarks" "$ROOT/programs" \
   -type f \( -name '*.pas' -o -name '*.inc' -o -name '*.lpr' \) 2>/dev/null)
+# T-58b：编译指纹按 target 传递 uses 闭包（与 Makefile 同一生成器/同一张图）；
+# 生成失败时退回全仓清单（正确性优先，仅多算指纹，不影响产物）。
+closure_for() {
+  sh "$ROOT/scripts/dep-closure.sh" "$1" --format make 2>/dev/null
+}
+SRC_GEN=$(closure_for benchmarks/session/gen_session_fixture.lpr) || SRC_GEN=""
+SRC_BENCH=$(closure_for benchmarks/session/bench_session_open.lpr) || SRC_BENCH=""
+[ -n "$SRC_GEN" ] || SRC_GEN="$SRC_LIST"
+[ -n "$SRC_BENCH" ] || SRC_BENCH="$SRC_LIST"
 
-compile_one() { # <name> <lpr-relative>
+compile_one() { # <name> <lpr-relative> <src-list>
   sh scripts/compile-pas.sh "$1" "$BIN_DIR/$1" "$2" \
     $FPC_MODE -FU"$BENCH_LIB_DIR" -FE"$BIN_DIR" \
-    -Fu"$ROOT/src" -Fu"$CORE_SRC" -Fi"$CORE_SRC" -- $SRC_LIST
+    -Fu"$ROOT/src" -Fu"$CORE_SRC" -Fi"$CORE_SRC" -- $3
 }
 
 echo "run_bench_open: compile gen_session_fixture + bench_session_open"
-compile_one gen_session_fixture benchmarks/session/gen_session_fixture.lpr || exit 2
-compile_one bench_session_open benchmarks/session/bench_session_open.lpr || exit 2
+compile_one gen_session_fixture benchmarks/session/gen_session_fixture.lpr "$SRC_GEN" || exit 2
+compile_one bench_session_open benchmarks/session/bench_session_open.lpr "$SRC_BENCH" || exit 2
 
 SIZES="${1:-63k}"
 CASES="${2:-cold,reopen}"
