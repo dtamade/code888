@@ -3,10 +3,14 @@
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-21（R845 T-23 收口；快照收录至 `6586231a`）。
+> fresh-until: 2026-10-21（R846 T-58b 收口；快照收录至 `78745522`）。
 
-## 快照（HEAD 6586231a，2026-10-21；R845 T-23 模型/强度选择面收录，最近 50 条）
+## 快照（HEAD 78745522，2026-10-21；R846 T-58b 逐目标闭包收录，最近 50 条）
 
+- 78745522 2026-10-21 docs(round): R846 T-58b 收口记录 + 计时证据落盘
+- 893270cb 2026-10-21 fix(test): T-23 切换计时腿 3 次交替取最好值（10 ms 硬界不变）
+- 24dae441 2026-10-21 feat(build): T-58b 逐目标源闭包（81 target；148 处全仓依赖清零）
+- da3ee2b7 2026-10-21 docs(round): R845 T-23 收口记录 + CHANGELOG 滚动至 6586231a
 - 6586231a 2026-10-21 feat(provider): T-23 模型/强度选择面（三级来源 + /model + 状态栏；切换 16.70µs / 每轮装配 26.16µs）
 - 904d21de 2026-10-21 docs(round): R844 T-25 收口记录 + CHANGELOG 滚动至 c6b8a3b4
 - c6b8a3b4 2026-10-21 feat(config): T-25 配置键单源（14 键 / schema 62 / 四处一致）
@@ -53,10 +57,7 @@
 - c3dae7d8 2026-10-17 fix(tui): 输入→节拍同步 + run 请求踢一程（R836 smoke 假红产品侧根因）
 - a12f7f48 2026-10-17 docs: R31 提交哈希回填（progress R31 轮）
 - f3843a50 2026-10-17 docs(changelog): 快照滚动（E-EDITOR2 g7 收口，最近 50 条）
-- ecb0fc39 2026-10-17 docs(records): R31 回写（remediation E2-4 九步+覆盖矩阵 + ROADMAP 行 + progress 轮次）
-- 8b1260ca 2026-10-17 docs: R30 提交哈希回填（progress R30 轮）
-- a40521a4 2026-10-17 docs(records): R30 回写（remediation T5 g6 块 + ROADMAP 行 + progress 轮次）
-- 3e86c551 2026-10-17 feat(tui): R30 g6 PTY 双闸复核 + smoke ×2 + §4.4 延迟量测回写（E-T5 度量收口）
+
 ## 快照（HEAD 8b1260ca，2026-10-17；E-EDITOR2 g7 最终验收收录，最近 50 条）
 
 - 8b1260ca 2026-10-17 docs: R30 提交哈希回填（progress R30 轮）
