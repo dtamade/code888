@@ -3,12 +3,16 @@
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-20（R844 T-25 收口；快照收录至 `c6b8a3b4`）。
+> fresh-until: 2026-10-21（R845 T-23 收口；快照收录至 `6586231a`）。
 
-## 快照（HEAD c6b8a3b4，2026-10-20；R844 T-25 配置键单源收录，最近 50 条）
+## 快照（HEAD 6586231a，2026-10-21；R845 T-23 模型/强度选择面收录，最近 50 条）
 
-- c6b8a3b4 2026-10-20 feat(config): T-25 配置键单源（14 键 / schema 62 / 四处一致）
+- 6586231a 2026-10-21 feat(provider): T-23 模型/强度选择面（三级来源 + /model + 状态栏；切换 16.70µs / 每轮装配 26.16µs）
+- 904d21de 2026-10-21 docs(round): R844 T-25 收口记录 + CHANGELOG 滚动至 c6b8a3b4
+- c6b8a3b4 2026-10-21 feat(config): T-25 配置键单源（14 键 / schema 62 / 四处一致）
+- e760a23c 2026-10-20 docs(round): R843 T-12 收口记录 + CHANGELOG 滚动至 627ee40d
 - 627ee40d 2026-10-20 feat(session): T-12 events.idx 重放旁车（S3 16.745 ms / 旁车 9.532%）
+- ed45e92e 2026-10-20 docs(changelog): 快照滚动到 c68802e5（R842 L0 lane 收口，最近 50 条）+ 提交哈希回填
 - c68802e5 2026-10-20 docs(round): R842 L0 并行 lane 收口——T-51a/T-58a 门禁与闭包 + T-42a/T-54a core 登记 + T-16a 基线
 - 9142b05b 2026-10-20 docs(bridge): T-42a/T-54a core 反哺登记（AppendBatcher + JSON 标量；未 landing）
 - c4008180 2026-10-20 feat(gate): T-51a allow-list v2 + T-58a dep-closure（同一 uses 图；2590 边全登记）
@@ -53,11 +57,6 @@
 - 8b1260ca 2026-10-17 docs: R30 提交哈希回填（progress R30 轮）
 - a40521a4 2026-10-17 docs(records): R30 回写（remediation T5 g6 块 + ROADMAP 行 + progress 轮次）
 - 3e86c551 2026-10-17 feat(tui): R30 g6 PTY 双闸复核 + smoke ×2 + §4.4 延迟量测回写（E-T5 度量收口）
-- abc40fd3 2026-10-17 docs: R29 提交哈希回填（progress R29 轮）
-- c0474095 2026-10-17 docs(records): R29 回写（remediation T5 g4 块 + ROADMAP §8 行 + progress 轮次）
-- 9f2922a0 2026-10-17 feat(tui): R29 g4 真链基准三行阈值化 + t18b Editor 三门（E-T5 度量）
-- 119b8051 2026-10-17 chore(probes): spin-load.sh 自过期负载发生器（防 yes 泄漏 + 标记精确回收）
-
 ## 快照（HEAD 8b1260ca，2026-10-17；E-EDITOR2 g7 最终验收收录，最近 50 条）
 
 - 8b1260ca 2026-10-17 docs: R30 提交哈希回填（progress R30 轮）

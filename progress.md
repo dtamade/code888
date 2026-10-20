@@ -12241,5 +12241,5 @@
   - 静态门：`make check-core` PASS（检出 `d22c464f15`，capabilities 122 = units 91 + symbols 31，missing 0）；`make check-modules` PASS（allowlist v2 **edges=2615 registered=2615 unregistered=0 expired=0**；T7 冻结 33）；`make check-duplication` PASS；`make docs-check` PASS（`ttest_entries=3267`、相对链接全 OK）。
   - 性能：`FULL=1 make bench-check` **rc=0 全部断言通过**——`provider.Selection.apply` **16.70 µs/op**（≤85，Plan 线 10 ms）、`provider.Selection.effective-options` **26.16 µs/op**（≤130，Plan 线 0.2 ms）；眼图切换端到端 ≤10 ms 由 `test_loop` 计时断言（实测 ≤1 ms 档）。唯一 WARN 为既有 `config.Reload.3layer` 2620 µs（紧门 3440，非本任务面）。
 - 结论：T-23 完成标准全部达成；三级来源/族映射/持久化/状态栏/JSON 回显/性能六面均有门测与证据。两条语义裁决入 Plan Deviations：D7（`ConfiguredProviderName` 保留 provider 族语义，另立有效模型读面）、D8（跨族续跑：装配族为准，旧族 meta 选择自愈 + 状态条告知；显式值仍 fail-fast）。证据：`build/logs/t23-final-*.log`、`build/logs/t23-bench-check.log`、`build/logs/t23-loop-drift3.log`。
-- 提交：`feat(provider): T-23 …`（本提交）；CHANGELOG/ROADMAP 由紧随的 `docs(round)` 滚动。
+- 提交：`6586231a`（feat(provider): T-23 模型/强度选择面）；CHANGELOG/ROADMAP 由紧随的 `docs(round)` 滚动。
 - 下一步：L2 剩余 **T-58b**（Makefile per-target 源闭包 + 构建计时）与 **T-21**（context.prompt 系统提示/项目指令/token 预算），随后 T-24。
