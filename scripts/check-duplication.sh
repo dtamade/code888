@@ -868,6 +868,30 @@ if [ -f "$CONTRACT_MD" ]; then
   done
 fi
 
+# 24. E3-T2 查找/替换/跳转匹配器单源：命中扫描唯一实现 =
+# code888.tui.editor.find（EditorFindAll/EditorReplaceHits/EditorReplaceAll），
+# 栏文本唯一出处 = EditorFindBarText，行跳转 = EditorJumpLineOf。其它 src 单元
+# 自带命中扫描特征（WordBounded 边界判定 / 折叠表 / 查询折叠上限）即红。
+FIND_PAS="$SRC/code888.tui.editor.find.pas"
+if [ -f "$FIND_PAS" ]; then
+  for decl in "function EditorFindAll(" "function EditorReplaceHits(" \
+              "function EditorReplaceAll(" "function EditorJumpLineOf(" \
+              "function EditorFindBarText("; do
+    if ! grep -qF "$decl" "$FIND_PAS"; then
+      echo "DRIFT: code888.tui.editor.find.pas 缺 $decl（E3-T2 匹配器/栏文本单源）"
+      fail=1
+    fi
+  done
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.editor.find.pas) continue ;; esac
+    BODY=$(strip "$f")
+    if echo "$BODY" | grep -qE "WordBounded|kFoldQueryCap|kAsciiFold"; then
+      echo "DRIFT: $f 自带命中扫描特征（E3-T2 匹配器单源 = code888.tui.editor.find）"
+      fail=1
+    fi
+  done
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi

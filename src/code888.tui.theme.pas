@@ -109,6 +109,11 @@ function ThemeStyleInfo(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleLink(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleHover(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleSelection(const T: TTuiTheme): TStyle; inline;
+
+{ E3-T2 查找命中装饰（页面在行渲染后叠加，partial style 语义：底色覆盖、
+  前景/属性保留 token 色）：普通命中 = 轻 tint；当前命中 = 反色块。 }
+function ThemeStyleFindMatch(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleFindCurrent(const T: TTuiTheme): TStyle; inline;
 function ThemeStylePopupText(const T: TTuiTheme): TStyle; inline;
 function ThemeStylePopupTitle(const T: TTuiTheme): TStyle; inline;
 function ThemeStylePopupButton(ASelected: Boolean; const T: TTuiTheme): TStyle; inline;
@@ -507,6 +512,18 @@ end;
 function ThemeStyleSelection(const T: TTuiTheme): TStyle;
 begin
   Result := StyleFgBg(T.Text, T.Selection);
+end;
+
+function ThemeStyleFindMatch(const T: TTuiTheme): TStyle;
+begin
+  { 只设底：`TBuffer.SetStyle` 的 partial 语义下前景/属性保持 token 色
+    （轻 tint 不吞语法高亮）。 }
+  Result := StyleBg(T.Surface);
+end;
+
+function ThemeStyleFindCurrent(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(T.Bg, T.Primary);
 end;
 
 function ThemeStylePopupText(const T: TTuiTheme): TStyle;

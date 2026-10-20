@@ -4,7 +4,9 @@ program editor_probe;
 
   Drives the REAL shipped editor units on a REAL file (no mocks, no printf
   theater): open gate -> first-paint tokens -> doc upgrade tokens ->
-  buffer edit + undo (core IInputEditor) -> dirty machine -> save temp copy
+  buffer edit + undo (core IInputEditor) -> editor page find/gutter/bar
+  (E3-T2: Ctrl+F hits, hit overlay colours, F3 wrap, Ctrl+G clamp,
+  Ctrl+H replace-all + single undo) -> dirty machine -> save temp copy
   -> re-read verify.
   Prints one computed summary line; PTY scenes assert on its real values.
 
@@ -20,10 +22,23 @@ uses
   nextpas.core.text.conv,
   nextpas.core.text.lineindex,
   nextpas.core.text.utf8,
+  nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
+  nextpas.core.tui.color,
+  nextpas.core.tui.event,
+  nextpas.core.tui.style,
   nextpas.core.tui.widget.syntax,
   nextpas.core.tui.widget.input_editor,
+  code888.tui.app,
+  code888.tui.layout,
+  code888.tui.theme,
+  code888.tui.port,
   code888.tui.syntax,
+  code888.tui.session,
+  code888.tui.session.editor,
   code888.tui.editor.doc,
+  code888.tui.editor.filestate,
   code888.tui.editor.highlight;
 
 type
@@ -55,6 +70,24 @@ var
   LSrc: TProbeLineSource;
   LI: Integer;
   LStart, LLen: SizeUInt;
+  { E3-T2 find stage（页控 + 缓冲真渲染） }
+  LPage: TEditorPageCtl;
+  LScreen: TBuffer;
+  LLay: TTuiLayout;
+  LFailNote, LBarText, LContent0: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  LFindHits, LReplaceN, LCurRow, LLastRow: Integer;
+  LGutterOk, LHitOk, LGotoOk, LUndoOk, LBarOk: Boolean;
+  LQuery, LVerdictLine: string;
+  LMatBg: TColor;
+  LCurStyle: TStyle;
+
+{ 格内 glyph（UTF-8）：探针只读一格，不引入测试侧整行夹具。 }
+function ProbeGlyph(ABuf: TBuffer; AX, AY: Integer): string;
+begin
+  Result := CellGlyphAsString(ABuf.CellAt(AX, AY)^);
+end;
 
 constructor TProbeLineSource.Create(const ALines: array of string);
 var
@@ -153,6 +186,96 @@ begin
   else
     LOk := False;
 
+  { E3-T2 find stage：shipped 编辑页（gutter / 命中装饰 / 页脚栏 / 跳转 /
+    全部替换单撤销步）真渲染，数值由 PTY 场景断言。 }
+  LQuery := 'procedure';
+  LPage := TEditorPageCtl.Create(TuiThemeBuild(ttGrokNight));
+  LScreen := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  LGutterOk := False;
+  LHitOk := False;
+  LGotoOk := False;
+  LUndoOk := False;
+  LBarOk := False;
+  LFindHits := 0;
+  LReplaceN := 0;
+  try
+    LLay := Default(TTuiLayout);
+    LLay.Side := TRect.Make(0, 0, 100, 30);
+    if not LPage.Open(LPath, LText, tfrOk, System.Length(LText), False,
+      True, '', LFailNote) then
+      LOk := False;
+    LContent0 := LPage.Ed.Editor.Content;
+    LPage.Render(LScreen, LLay);
+    { 16 行夹具 → gutter 宽 3（位数 2 + 1）：行 1 = ' 1 '，正文 x=3 }
+    LGutterOk := (ProbeGlyph(LScreen, 1, 1) = '1') and
+      (ProbeGlyph(LScreen, 2, 1) = ' ') and
+      (ProbeGlyph(LScreen, 3, 1) = System.Copy(LText, 1, 1));
+
+    LPage.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    for LI := 1 to System.Length(LQuery) do
+      LPage.KeyOp(KeyCharEvent(Ord(LQuery[LI]), []).Key, LEffects, LHandled);
+    LFindHits := LPage.Ed.FindHitCount;
+    LBarText := LPage.BarText;
+    LBarOk := LHandled and (LPage.BarKind = ebkFind) and
+      (System.Pos(' 1/' + IntToStr(LFindHits), LBarText) > 0);
+    LPage.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    LBarOk := LBarOk and (LPage.BarKind = ebkNone) and LPage.Ed.FindActive;
+
+    { 当前命中：光标落在命中起点 → 后一格起反色底（Primary） }
+    LCurStyle := ThemeStyleFindCurrent(TuiThemeBuild(ttGrokNight));
+    LMatBg := ThemeStyleFindMatch(TuiThemeBuild(ttGrokNight)).Bg;
+    LPage.Render(LScreen, LLay);
+    LCurRow := LPage.Ed.Editor.CursorRow;
+    LHitOk := ColorEquals(LScreen.CellAt(4, 1 + LCurRow)^.Bg, LCurStyle.Bg);
+    { F3 → 第 2 命中：当前反色随之前移，第 1 命中降为轻 tint（Surface 底） }
+    LLastRow := LCurRow;
+    LPage.KeyOp(KeyFunctionEvent(3, []).Key, LEffects, LHandled);
+    LPage.Render(LScreen, LLay);
+    LCurRow := LPage.Ed.Editor.CursorRow;
+    LHitOk := LHitOk and (LCurRow <> LLastRow) and
+      ColorEquals(LScreen.CellAt(4, 1 + LCurRow)^.Bg, LCurStyle.Bg) and
+      ColorEquals(LScreen.CellAt(4, 1 + LLastRow)^.Bg, LMatBg);
+    { F3 环绕回第 1 命中 }
+    LPage.KeyOp(KeyFunctionEvent(3, []).Key, LEffects, LHandled);
+    LHitOk := LHitOk and (LPage.Ed.FindCursor = 0);
+
+    { Ctrl+G 99：clamp 到末行 }
+    LPage.KeyOp(KeyCharEvent(Ord('g'), [kmCtrl]).Key, LEffects, LHandled);
+    LPage.KeyOp(KeyCharEvent(Ord('9'), []).Key, LEffects, LHandled);
+    LPage.KeyOp(KeyCharEvent(Ord('9'), []).Key, LEffects, LHandled);
+    LPage.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    LLastRow := LPage.Ed.LineCount - 1;
+    LGotoOk := LPage.Ed.Editor.CursorRow = LLastRow;
+
+    { Ctrl+H：上次查询预填（BarOpen 单源）→ Tab → 替换文 → Ctrl+Enter
+      全部替换（单撤销步） }
+    LPage.KeyOp(KeyCharEvent(Ord('h'), [kmCtrl]).Key, LEffects, LHandled);
+    LBarOk := LBarOk and (LPage.Ed.FindQuery = LQuery) and
+      (LPage.Ed.FindHitCount = LFindHits);
+    LPage.KeyOp(KeyCodeEvent(kcTab, []).Key, LEffects, LHandled);
+    LPage.KeyOp(KeyCharEvent(Ord('P'), []).Key, LEffects, LHandled);
+    LPage.KeyOp(KeyCharEvent(Ord('R'), []).Key, LEffects, LHandled);
+    LPage.KeyOp(KeyCharEvent(Ord('O'), []).Key, LEffects, LHandled);
+    LPage.KeyOp(KeyCharEvent(Ord('C'), []).Key, LEffects, LHandled);
+    LPage.KeyOp(KeyCodeEvent(kcEnter, [kmCtrl]).Key, LEffects, LHandled);
+    LReplaceN := LFindHits;
+    LBarText := LPage.BarText;
+    LBarOk := LBarOk and (System.Pos('处已替换', LBarText) > 0);
+    if (LPage.Ed.FindHitCount <> 0) or
+      (System.Pos(LQuery, LPage.Ed.Editor.Content) <> 0) then
+      LOk := False;
+    LPage.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key, LEffects, LHandled);
+    LUndoOk := LPage.Ed.Editor.Content = LContent0;
+    LPage.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    LBarOk := LBarOk and (not LPage.Ed.FindActive);
+    if not (LGutterOk and LHitOk and LGotoOk and LUndoOk and LBarOk and
+      (LFindHits = LReplaceN) and (LFindHits > 0)) then
+      LOk := False;
+  finally
+    LScreen.Free;
+    LPage.Free;
+  end;
+
   { dirty machine }
   LDoc := FileDocClean;
   LDoc := FileDirtyMark(LDoc);
@@ -172,15 +295,23 @@ begin
   except
   end;
 
+  LVerdictLine := ' open=' + VerdictText(LVerdict) +
+    ' lines=' + IntToStr(LLines) +
+    ' first_tokens=' + IntToStr(System.Length(LL0)) +
+    ' upgrade_tokens=' + IntToStr(LUpN) +
+    ' undo_depth=' + IntToStr(LDepth) +
+    ' find_hits=' + IntToStr(LFindHits) +
+    ' bar_ok=' + IntToStr(Ord(LBarOk)) +
+    ' gutter_ok=' + IntToStr(Ord(LGutterOk)) +
+    ' hit_ok=' + IntToStr(Ord(LHitOk)) +
+    ' goto_ok=' + IntToStr(Ord(LGotoOk)) +
+    ' replace_all=' + IntToStr(LReplaceN) +
+    ' undo_ok=' + IntToStr(Ord(LUndoOk));
   if LOk and (LDoc.Dirty = fdsClean) then
-    WriteLn('probe=ok open=' + VerdictText(LVerdict) +
-      ' lines=' + IntToStr(LLines) +
-      ' first_tokens=' + IntToStr(System.Length(LL0)) +
-      ' upgrade_tokens=' + IntToStr(LUpN) +
-      ' undo_depth=' + IntToStr(LDepth))
+    WriteLn('probe=ok' + LVerdictLine)
   else
   begin
-    WriteLn('probe=FAIL');
+    WriteLn('probe=FAIL' + LVerdictLine);
     Halt(1);
   end;
 end.

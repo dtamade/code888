@@ -33,6 +33,7 @@ uses
   nextpas.core.tui.style,
   nextpas.core.tui.event,
   nextpas.core.text.grapheme,
+  nextpas.core.text.utf8,
   code888.version,
   code888.tui.app,
   code888.tui.theme,
@@ -42,6 +43,7 @@ uses
   code888.tui.rowrender,
   code888.tui.session.view.geom,
   code888.tui.editor.doc,
+  code888.tui.editor.find,
   code888.tui.editor.filestate;
 
 type
@@ -67,6 +69,10 @@ const
     文案按显示宽 ≤44 编排（Tab/Shift+Tab 缩进 · 保存 · 关闭三件必显）。 }
   kEditorIdleHint = 'Tab/Shift+Tab 缩进 · Ctrl+S 保存 · Esc 关闭';
 
+  { E3-T2 栏内行文（页脚栏优先于静态提示；失败不静默） }
+  kEditorBarNoHit = '无命中';
+  kEditorBarBadLine = '行号无效';
+
 { 裁决 → 行文（纯函数，门测直测面）：verdict 非 ok 按四态取文案，
   桥 note 非空即附「 · 」，ok 返回空串（调用方不写状态行）。 }
 function EditorVerdictNote(AVerdict: TEditorOpenVerdict;
@@ -82,6 +88,11 @@ function EditorPasteOverCapNote: string;
 function EditorIdleHint: string;
 
 type
+  { E3-T2 页脚查找/替换/跳转栏（一栏三型；栏开时键路全在本页消化）：
+    ebkFind = Ctrl+F（单查询字段）；ebkReplace = Ctrl+H（查询/替换两字段，
+    Tab 切换）；ebkGoto = Ctrl+G（行号单字段，Enter 跳转）。 }
+  TEditorBarKind = (ebkNone, ebkFind, ebkReplace, ebkGoto);
+
   { 编辑页控制器（会话持有；Free 释放 FEd） }
   TEditorPageCtl = class
   private
@@ -103,12 +114,46 @@ type
     FHeadDirty: TFileDirtyFlag;
     FFootCache, FFootNote: string;
     FFootWidth: Integer;
+    { E3-T2 页脚栏：栏型 + 字段焦点 + 三字段文本 + 行文（note 优先显示）。
+      FBarWidth = 最近一帧净宽（BarText 按宽裁剪查/替换段、保留计数）。 }
+    FBarKind: TEditorBarKind;
+    FBarField: Integer;                    { 0 = 查询/行号；1 = 替换文 }
+    FBarQuery, FBarReplace, FBarGoto: string;
+    FBarNote: string;
+    FBarWhole: Boolean;                    { 整词（Alt+W 切） }
+    FBarWidth: Integer;
+    { E3-T2 帧内查找装饰：命中集借用视图（帧内重算/编辑会换数组，故每帧取）
+      + 行缓存失效签名（命中集/当前命中变化 → 全行缓存失效，否则缓存命中
+      不回写缓冲会残留旧 tint）。 }
+    FFrameFind: Boolean;
+    FFrameHits: PEditorFindHit;
+    FFrameHitCount, FFrameHitCur: Integer;
+    FFindSigHits, FFindSigCur, FFindSigFirst, FFindSigLast: Integer;
     { 单行绘制：行服务 RenderLine（底色铺满 + token 分色 + 选区反色）+
-      光标块。R27：AStartByte = 行体绝对起始字节（选区投影坐标）；
-      AIsCursorRow 时 ACursorByte = 光标离屏局部字节（经 RowDisplayColP
-      定位，非 core 列）。 }
-    procedure PaintLine(ABuf: TBuffer; ARow, AX, AWidth, ALine, AStartByte,
-      ACursorByte: Integer; AIsCursorRow: Boolean);
+      gutter + 命中装饰 + 光标块。R27：AStartByte = 行体绝对起始字节
+      （选区投影坐标）；AIsCursorRow 时 ACursorByte = 光标离屏局部字节
+      （经 RowDisplayColP 定位，非 core 列）。AGutW = 行号栏宽（0 = 无栏）。 }
+    procedure PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
+      AStartByte, ACursorByte: Integer; AIsCursorRow: Boolean);
+    { gutter：底色铺满（当前行强调贯穿）+ 右对齐行号（暗色；当前行主色）。
+      无分配十进制（栈缓冲）。 }
+    procedure PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
+      const ABase: TStyle; AIsCursorRow: Boolean);
+    { 命中装饰叠加（行渲染后、光标前）：半开字节区间 → 显示列，裁到正文宽；
+      当前命中反色、其余底色轻 tint（partial style 保 token 前景）。 }
+    procedure PaintHits(ABuf: TBuffer; ARow, ABodyX, ABodyW, AStartByte,
+      ALen: Integer; LP: PAnsiChar);
+    { 查找栏键路（栏开时全吞）：字段编辑 / Tab 切字段 / Enter 提交 /
+      Ctrl+Enter 全部替换 / Alt+W 整词 / Esc 关栏并清查找态。 }
+    function BarKey(const AEv: TKeyEvent): Boolean;
+    { 栏快捷键（栏关时）：Ctrl+F / Ctrl+H / Ctrl+G。 }
+    function BarShortcut(const AEv: TKeyEvent): Boolean;
+    procedure BarOpen(AKind: TEditorBarKind);
+    procedure BarClose(AClearFind: Boolean);
+    procedure BarCommit;
+    procedure BarReplaceAll;
+    { 栏字段变动：AResearch 才重算命中（替换文编辑不重扫全文）。 }
+    procedure BarChanged(AResearch: Boolean);
     { 行服务 token 供词：升级面前沿内真分词 / 前沿外首屏行级（render 单源）。 }
     procedure RowTokensInto(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
       AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer;
@@ -127,6 +172,12 @@ type
     function Active: Boolean;
     function HighlightActive: Boolean;
     function Ed: TEditorFile;
+
+    { E3-T2 栏状态读口（门测 + 会话探针）：栏型 / 字段焦点 / 当前栏文
+      （含命中计数；行文优先；未渲染过时按不裁剪构造）。 }
+    function BarKind: TEditorBarKind;
+    function BarField: Integer;
+    function BarText: string;
 
     { 键路（§E1.5 键路表）：编辑页在场一律吞键（含 Alt+PgUp/Dn 切页）；
       AHandled=False 只在编辑页不在场时回（调用方照走后续键路）。 }
@@ -227,6 +278,22 @@ begin
   FFootCache := '';
   FFootNote := '';
   FFootWidth := -1;
+  FBarKind := ebkNone;
+  FBarField := 0;
+  FBarQuery := '';
+  FBarReplace := '';
+  FBarGoto := '';
+  FBarNote := '';
+  FBarWhole := False;
+  FBarWidth := 0;
+  FFrameFind := False;
+  FFrameHits := nil;
+  FFrameHitCount := 0;
+  FFrameHitCur := -1;
+  FFindSigHits := 0;
+  FFindSigCur := -1;
+  FFindSigFirst := 0;
+  FFindSigLast := 0;
   { 光标 tab 块填充：空格串，宽 = CODE888_TUI_TAB_WIDTH（显示宽单源）。 }
   if CODE888_TUI_TAB_WIDTH > 0 then
   begin
@@ -293,6 +360,9 @@ end;
 procedure TEditorPageCtl.Close;
 begin
   FEd.Close;
+  FBarKind := ebkNone;
+  FBarField := 0;
+  FBarNote := '';
   FRect := TRect.Make(0, 0, 0, 0);
 end;
 
@@ -321,6 +391,43 @@ begin
   if not FEd.IsOpen then
     Exit;                                { 无编辑面：会话自决，不吞键 }
   AHandled := True;                      { 编辑页在场：一律吞键（§E1.5 末行） }
+  if BarKey(AEv) then
+    Exit;                                { 栏开：键全在栏内消化 }
+  if BarShortcut(AEv) then
+    Exit;
+  { 查找态（E3-T2）：F3/Shift+F3 与 Ctrl+N/Ctrl+P 循环命中（环绕）；
+    Esc 首按只清查找装饰，再按才进 core 的关页/丢弃臂。 }
+  if (AEv.Code = kcF) and (AEv.F = 3) then
+  begin
+    if not FEd.FindActive then
+      BarOpen(ebkFind)
+    else if kmShift in AEv.Modifiers then
+      FEd.FindStep(-1)
+    else
+      FEd.FindStep(1);
+    Exit;
+  end;
+  if FEd.FindActive then
+  begin
+    if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) then
+    begin
+      if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
+      begin
+        FEd.FindStep(1);
+        Exit;
+      end;
+      if (AEv.Ch = Ord('p')) or (AEv.Ch = Ord('P')) then
+      begin
+        FEd.FindStep(-1);
+        Exit;
+      end;
+    end;
+    if AEv.Code = kcEsc then
+    begin
+      FEd.FindClose;
+      Exit;
+    end;
+  end;
   LOp := FEd.KeyOp(AEv);
   case LOp of
     ekoNeedSave:
@@ -341,6 +448,255 @@ begin
       Close;                             { 干净 ∨ 已 arm：回树页 }
   else
     begin end;                           { ekoConsumed：零 effect（键已落 buffer） }
+  end;
+end;
+
+function TEditorPageCtl.BarKind: TEditorBarKind;
+begin
+  Result := FBarKind;
+end;
+
+function TEditorPageCtl.BarField: Integer;
+begin
+  Result := FBarField;
+end;
+
+function TEditorPageCtl.BarText: string;
+var
+  LS: TEditorFindBarState;
+begin
+  if FBarNote <> '' then
+    Exit(FBarNote);
+  if FBarKind = ebkGoto then
+    Exit('▸:' + FBarGoto);
+  if FBarKind = ebkNone then
+    Exit('');
+  LS := Default(TEditorFindBarState);
+  LS.Query := FBarQuery;
+  LS.Replace := FBarReplace;
+  LS.Hits := FEd.FindHitCount;
+  LS.Cur := FEd.FindCursor;
+  LS.Field := FBarField;
+  LS.ReplaceMode := FBarKind = ebkReplace;
+  LS.WholeWord := FBarWhole;
+  LS.Truncated := FEd.FindHitTruncated;
+  LS.Width := FBarWidth;
+  Result := EditorFindBarText(LS);
+end;
+
+function TEditorPageCtl.BarShortcut(const AEv: TKeyEvent): Boolean;
+begin
+  Result := False;
+  if (not (kmCtrl in AEv.Modifiers)) or (AEv.Code <> kcChar) then
+    Exit;
+  case AEv.Ch of
+    Ord('f'), Ord('F'):
+      begin
+        BarOpen(ebkFind);
+        Result := True;
+      end;
+    Ord('h'), Ord('H'):
+      begin
+        BarOpen(ebkReplace);
+        Result := True;
+      end;
+    Ord('g'), Ord('G'):
+      begin
+        BarOpen(ebkGoto);
+        Result := True;
+      end;
+  else
+    begin end;
+  end;
+end;
+
+procedure TEditorPageCtl.BarOpen(AKind: TEditorBarKind);
+var
+  LSel: string;
+begin
+  FBarKind := AKind;
+  FBarField := 0;
+  FBarNote := '';
+  if AKind = ebkGoto then
+  begin
+    FBarGoto := '';
+    Exit;
+  end;
+  FBarQuery := FEd.FindQuery;
+  { 选区预填（单行选区）：Ctrl+F 直接查选中词；多行选区留上次查询。 }
+  if (FBarQuery = '') and (FEd.Editor <> nil) and FEd.Editor.HasSelection then
+  begin
+    LSel := FEd.Editor.SelectedText;
+    if (LSel <> '') and (System.Pos(#10, LSel) = 0) then
+      FBarQuery := LSel;
+  end;
+  FEd.FindBegin(FBarQuery, FBarWhole);
+end;
+
+procedure TEditorPageCtl.BarClose(AClearFind: Boolean);
+begin
+  if AClearFind then
+    FEd.FindClose;
+  FBarKind := ebkNone;
+  FBarField := 0;
+  FBarNote := '';
+end;
+
+procedure TEditorPageCtl.BarChanged(AResearch: Boolean);
+begin
+  FBarNote := '';
+  if AResearch and (FBarKind <> ebkGoto) then
+    FEd.FindBegin(FBarQuery, FBarWhole);
+end;
+
+procedure TEditorPageCtl.BarCommit;
+var
+  LLine: Integer;
+begin
+  case FBarKind of
+    ebkFind:
+      begin
+        if FBarQuery = '' then
+          FEd.FindClose
+        else
+          FEd.FindStep(0);               { 光标落到当前命中 }
+        FBarKind := ebkNone;             { 命中保留：F3 / Ctrl+N/P 继续循环 }
+        FBarField := 0;
+      end;
+    ebkReplace:
+      if not FEd.ReplaceCurrent(FBarReplace) then
+        FBarNote := kEditorBarNoHit;
+    ebkGoto:
+      begin
+        if not EditorJumpLineOf(FBarGoto, LLine) then
+          FBarNote := kEditorBarBadLine
+        else
+        begin
+          FEd.GotoLine(LLine);
+          FBarKind := ebkNone;
+          FBarField := 0;
+        end;
+      end;
+  else
+    begin end;
+  end;
+end;
+
+procedure TEditorPageCtl.BarReplaceAll;
+var
+  LN: Integer;
+begin
+  LN := FEd.ReplaceAllOccurrences(FBarReplace);
+  if LN <= 0 then
+    FBarNote := kEditorBarNoHit
+  else
+    FBarNote := IntToStr(LN) + ' 处已替换';
+end;
+
+function TEditorPageCtl.BarKey(const AEv: TKeyEvent): Boolean;
+var
+  LCtrl, LAlt: Boolean;
+  LCh: LongWord;
+  LResearch: Boolean;
+begin
+  Result := False;
+  if FBarKind = ebkNone then
+    Exit;
+  Result := True;                        { 栏开：一律吞键 }
+  LCtrl := kmCtrl in AEv.Modifiers;
+  LAlt := kmAlt in AEv.Modifiers;
+  if AEv.Code = kcEsc then
+  begin
+    BarClose(True);
+    Exit;
+  end;
+  if AEv.Code = kcEnter then
+  begin
+    if LCtrl and (FBarKind = ebkReplace) then
+      BarReplaceAll
+    else
+      BarCommit;
+    Exit;
+  end;
+  if (AEv.Code = kcTab) or (AEv.Code = kcBackTab) then
+  begin
+    if FBarKind = ebkReplace then
+      FBarField := 1 - FBarField;        { 查询 ⇄ 替换文字段 }
+    Exit;
+  end;
+  if LAlt and (AEv.Code = kcChar) and
+    ((AEv.Ch = Ord('w')) or (AEv.Ch = Ord('W'))) then
+  begin
+    FBarWhole := not FBarWhole;
+    BarChanged(True);
+    Exit;
+  end;
+  if AEv.Code = kcBackspace then
+  begin
+    if FBarKind = ebkGoto then
+      FBarGoto := UTF8TrimLastChar(FBarGoto)
+    else if (FBarKind = ebkReplace) and (FBarField = 1) then
+      FBarReplace := UTF8TrimLastChar(FBarReplace)
+    else
+      FBarQuery := UTF8TrimLastChar(FBarQuery);
+    LResearch := (FBarKind = ebkFind) or
+      ((FBarKind = ebkReplace) and (FBarField = 0));
+    BarChanged(LResearch);
+    Exit;
+  end;
+  if LCtrl then
+  begin
+    { Ctrl+Z / Ctrl+Y：栏开时仍直达编辑面撤销/重做（替换后立即回退是主路径；
+      栏文 note 随之清掉，命中由 NoteEdited 重算）。其余 Ctrl 组合不落字段
+      （防串键）。 }
+    if (AEv.Code = kcChar) and
+      ((AEv.Ch = Ord('z')) or (AEv.Ch = Ord('Z')) or
+       (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y'))) then
+    begin
+      FEd.KeyOp(AEv);
+      BarChanged(False);
+      Exit;
+    end;
+    { Ctrl+U 清当前字段（readline 口径）；其余 Ctrl 组合不落字段（防串键） }
+    if (AEv.Code = kcChar) and
+      ((AEv.Ch = Ord('u')) or (AEv.Ch = Ord('U'))) then
+    begin
+      if FBarKind = ebkGoto then
+        FBarGoto := ''
+      else if (FBarKind = ebkReplace) and (FBarField = 1) then
+        FBarReplace := ''
+      else
+        FBarQuery := '';
+      LResearch := (FBarKind = ebkFind) or
+        ((FBarKind = ebkReplace) and (FBarField = 0));
+      BarChanged(LResearch);
+    end;
+    Exit;
+  end;
+  if (AEv.Code <> kcChar) or LAlt then
+    Exit;
+  LCh := AEv.Ch;
+  if LCh < 32 then
+    Exit;
+  if FBarKind = ebkGoto then
+  begin
+    { 行号栏只收 ASCII 数字（非法字符不落字段，避免无效态） }
+    if (LCh < Ord('0')) or (LCh > Ord('9')) then
+      Exit;
+    if System.Length(FBarGoto) < 8 then
+      FBarGoto := FBarGoto + UTF8EncodeToStr(LCh);
+    BarChanged(False);
+    Exit;
+  end;
+  if (FBarKind = ebkReplace) and (FBarField = 1) then
+  begin
+    FBarReplace := FBarReplace + UTF8EncodeToStr(LCh);
+    BarChanged(False);
+  end
+  else
+  begin
+    FBarQuery := FBarQuery + UTF8EncodeToStr(LCh);
+    BarChanged(True);
   end;
 end;
 
@@ -408,11 +764,98 @@ begin
   Result := FRect;
 end;
 
-procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, ALine,
+{ 无分配十进制：写 ABuf（≥10 字节）返回位数（gutter 行号热路径；不留
+  每行 IntToStr 的堆分配）。 }
+function DecToChars(AValue: Integer; ABuf: PAnsiChar): Integer;
+var
+  LDigits: array[0..9] of AnsiChar;
+  LN, LI: Integer;
+begin
+  LN := 0;
+  repeat
+    LDigits[LN] := AnsiChar(Ord('0') + (AValue mod 10));
+    AValue := AValue div 10;
+    Inc(LN);
+  until (AValue = 0) or (LN = 10);
+  for LI := 1 to LN do
+    (ABuf + LI - 1)^ := LDigits[LN - LI];
+  Result := LN;
+end;
+
+procedure TEditorPageCtl.PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
+  const ABase: TStyle; AIsCursorRow: Boolean);
+var
+  LDigits: array[0..11] of AnsiChar;
+  LN, LX: Integer;
+  LStyle: TStyle;
+begin
+  { 底色铺满 gutter：光标行强调带贯通到行号栏（ABase 含 selection 底）。 }
+  ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ', ABase);
+  LN := DecToChars(ALine + 1, @LDigits[0]);
+  { 右对齐到 AGutW-1 列（末列固定空格分隔正文）。防御：位数超出槽宽
+    （文件帽下不可达）时截高位，保证不越进正文。 }
+  if LN > AGutW - 1 then
+    LN := AGutW - 1;
+  LX := AX + AGutW - 1 - LN;
+  if LX < AX then
+    LX := AX;
+  if AIsCursorRow then
+    LStyle := ThemeStylePrimary(FTheme)
+  else
+    LStyle := ThemeStyleDim(FTheme);
+  ABuf.SetStringP(LX, ARow, @LDigits[0], LN, LN, LStyle);
+end;
+
+procedure TEditorPageCtl.PaintHits(ABuf: TBuffer; ARow, ABodyX, ABodyW,
+  AStartByte, ALen: Integer; LP: PAnsiChar);
+var
+  LI, LEnd, LFrom, LTo, LColFrom, LColTo: Integer;
+  LHit: PEditorFindHit;
+  LStyle: TStyle;
+begin
+  if (not FFrameFind) or (FFrameHitCount <= 0) or (ALen <= 0) then
+    Exit;
+  LEnd := AStartByte + ALen;
+  { 命中按 Start 升序：二分到首个可能与本行相交的命中，顺序扫到行尾。 }
+  LI := EditorFindFirstIntersectP(FFrameHits, FFrameHitCount, AStartByte);
+  while LI < FFrameHitCount do
+  begin
+    LHit := FFrameHits + LI;
+    if LHit^.Start >= LEnd then
+      Break;
+    LFrom := LHit^.Start;
+    if LFrom < AStartByte then
+      LFrom := AStartByte;
+    LTo := LHit^.Start + LHit^.Len;
+    if LTo > LEnd then
+      LTo := LEnd;
+    if LTo > LFrom then
+    begin
+      LColFrom := RowDisplayColP(LP, ALen, LFrom - AStartByte);
+      LColTo := RowDisplayColP(LP, ALen, LTo - AStartByte);
+      if LColFrom < 0 then
+        LColFrom := 0;
+      if LColTo > ABodyW then
+        LColTo := ABodyW;              { 裁到正文宽：不越进左侧面板 }
+      if LColTo > LColFrom then
+      begin
+        if LI = FFrameHitCur then
+          LStyle := ThemeStyleFindCurrent(FTheme)
+        else
+          LStyle := ThemeStyleFindMatch(FTheme);
+        ABuf.SetStyle(TRect.Make(ABodyX + LColFrom, ARow,
+          LColTo - LColFrom, 1), LStyle);
+      end;
+    end;
+    Inc(LI);
+  end;
+end;
+
+procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
   AStartByte, ACursorByte: Integer; AIsCursorRow: Boolean);
 var
   LP: PAnsiChar;
-  LLen, LByteFrom, LByteTo, LCol, LCursorW: Integer;
+  LLen, LByteFrom, LByteTo, LCol, LCursorW, LBodyX, LBodyW: Integer;
   LBase: TStyle;
   LRow: TTuiRowView;
   LHasSel: Boolean;
@@ -424,6 +867,12 @@ begin
   LBase := ThemeStyleText(FTheme);
   if AIsCursorRow then
     LBase := ThemeStyleSelection(FTheme);   { 当前行底：选区色（光标行可见） }
+  LBodyX := AX + AGutW;
+  LBodyW := AWidth - AGutW;
+  if AGutW > 0 then
+    PaintGutter(ABuf, ARow, AX, AGutW, ALine, LBase, AIsCursorRow);
+  if LBodyW < 1 then
+    Exit;                                { 防御：正文无列（gutter 不吞满行） }
   LRow := Default(TTuiRowView);
   LRow.P := LP;
   LRow.Len := LLen;
@@ -472,9 +921,11 @@ begin
   else
     LRow.SelHash := TuiSelRunsHash(nil, 0);
   { 光标行：本函数据行缓存命中后仍要写光标块（行外叠加），回读抽检必然
-    与缓存期望不同——该行按「键即真」跳回读；跨页仍由其它行/源世代兜底。 }
-  FRowService.RenderLine(ABuf, ARow, AX, AWidth, LRow, LBase,
-    FTheme.SyntaxPalette, True, AIsCursorRow);
+    与缓存期望不同——该行按「键即真」跳回读；查找装饰同理（装饰是行渲染后
+    叠加，缓存回读看不到），有命中时全行跳回读。跨页仍由其它行/源世代兜底。 }
+  FRowService.RenderLine(ABuf, ARow, LBodyX, LBodyW, LRow, LBase,
+    FTheme.SyntaxPalette, True, AIsCursorRow or FFrameFind);
+  PaintHits(ABuf, ARow, LBodyX, LBodyW, AStartByte, LLen, LP);
   if not AIsCursorRow then
     Exit;
   { R27 光标块：列 = 离屏字节经 RowDisplayColP（宽度模型单源）；块面 =
@@ -486,12 +937,12 @@ begin
   LCol := RowDisplayColP(LP, LLen, ACursorByte);
   if ACursorByte >= LLen then
   begin
-    ABuf.SetStringN(AX + LCol, ARow, ' ', 1, TuiRowInvertStyle(LBase));
+    ABuf.SetStringN(LBodyX + LCol, ARow, ' ', 1, TuiRowInvertStyle(LBase));
     Exit;
   end;
   if LP[ACursorByte] = #9 then
   begin
-    ABuf.SetStringN(AX + LCol, ARow, FTabFill, CODE888_TUI_TAB_WIDTH,
+    ABuf.SetStringN(LBodyX + LCol, ARow, FTabFill, CODE888_TUI_TAB_WIDTH,
       TuiRowInvertStyle(LBase));
     Exit;
   end;
@@ -500,14 +951,15 @@ begin
   if LCursorW < 1 then
     LCursorW := 1;
   { 零拷贝写整字素（不再 System.Copy 临时串：稳态每帧零分配）。 }
-  ABuf.SetStringP(AX + LCol, ARow, LP + ACursorByte, LGR.ByteLen, LCursorW,
+  ABuf.SetStringP(LBodyX + LCol, ARow, LP + ACursorByte, LGR.ByteLen, LCursorW,
     TuiRowInvertStyle(LBase));
 end;
 
 procedure TEditorPageCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LWidth, LHeight, LRows, LTop, LLineCount, LCursorRow, LColUnused: Integer;
-  LI, LWinCount, LCaretByte, LCursorByte: Integer;
+  LI, LWinCount, LCaretByte, LCursorByte, LGutW, LFirst, LLast: Integer;
+  LDigits: array[0..11] of AnsiChar;
   LHead, LNote, LPath: string;
 begin
   if not FEd.IsOpen then
@@ -545,6 +997,36 @@ begin
   if System.Length(FWinStarts) < LRows then
     System.SetLength(FWinStarts, LRows);
   LWinCount := FEd.LineWindow(LTop, LRows, FWinStarts);
+  { E3-T2 帧内查找装饰：命中集借用视图 + 行缓存失效签名。命中集/当前命中
+    一变即全行缓存失效——装饰是行渲染后叠加，缓存命中不回写缓冲，旧 tint
+    （含关查找后的残留）会被留在屏上。 }
+  FFrameHits := FEd.FindHitPtr;
+  FFrameHitCount := FEd.FindHitCount;
+  FFrameHitCur := FEd.FindCursor;
+  FFrameFind := FFrameHitCount > 0;
+  LFirst := 0;
+  LLast := 0;
+  if FFrameHitCount > 0 then
+  begin
+    LFirst := FFrameHits^.Start;
+    LLast := (FFrameHits + FFrameHitCount - 1)^.Start;
+  end;
+  if (FFrameHitCount <> FFindSigHits) or (FFrameHitCur <> FFindSigCur) or
+    (LFirst <> FFindSigFirst) or (LLast <> FFindSigLast) then
+  begin
+    FFindSigHits := FFrameHitCount;
+    FFindSigCur := FFrameHitCur;
+    FFindSigFirst := LFirst;
+    FFindSigLast := LLast;
+    FRowService.InvalidateAll;
+  end;
+  { E3-T2 gutter：宽 = 行号位数 + 1（末列分隔空格），下限 3；正文至少留 8 列，
+    否则窄栏整体让位正文（右栏净宽下限 24 → 10k 行 6 列 + 18 列正文）。 }
+  LGutW := DecToChars(LLineCount, @LDigits[0]) + 1;
+  if LGutW < 3 then
+    LGutW := 3;
+  if LWidth - LGutW < 8 then
+    LGutW := 0;
   { 头行：路径 + 脏标 + 光标行/行数（1-based 显示，§E1.3 单源）。
     备忘键 = 全部文案输入；稳态复用同一字符串（每帧零分配）。 }
   LPath := FEd.PathText;
@@ -579,8 +1061,21 @@ begin
       if (LTop + LI) = LCursorRow then
         LCursorByte := LCaretByte - FWinStarts[LI];   { 光标离屏局部字节 }
       PaintLine(ABuf, Integer(ALayout.Side.Y) + 1 + LI, Integer(ALayout.Side.X),
-        LWidth, LTop + LI, FWinStarts[LI], LCursorByte, (LTop + LI) = LCursorRow);
+        LWidth, LGutW, LTop + LI, FWinStarts[LI], LCursorByte,
+        (LTop + LI) = LCursorRow);
     end;
+  { E3-T2 页脚栏：栏开即整行强调带 + 栏文（含命中计数；行文优先），
+    并让位静态提示/备忘。 }
+  FBarWidth := LWidth;
+  if FBarKind <> ebkNone then
+  begin
+    LNote := ClipToWidth(BarText, LWidth);
+    ABuf.FillRect(TRect.Make(ALayout.Side.X,
+      Integer(ALayout.Side.Bottom) - 1, LWidth, 1), ' ', ThemeStyleFocus(FTheme));
+    ABuf.SetString(ALayout.Side.X, Integer(ALayout.Side.Bottom) - 1,
+      LNote, ThemeStyleFocus(FTheme));
+    Exit;
+  end;
   { 脚行：有行文先行文（保存失败 / 归一 / 外部编辑 / 粘贴拒绝），否则静态键提示。
     备忘键 = (行文, 宽)；稳态复用同一字符串（每帧零分配）。
     截断走显示宽（CJK 双列；字节截断会撕开多字节字素）。 }

@@ -2256,6 +2256,13 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 | `Shift+Tab` / `BackTab` | 编辑页 | `ekoConsumed`（`TEditorFile.OutdentLine`） | 零 effect | 逐行反缩进：行首 `#9` 去 1 字节 / 空格去至多 `CODE888_TUI_TAB_WIDTH` 个；选区跨行整段反缩进（`ReplaceContent` 单撤销步）；无前导即 no-op（零副作用、不置脏） |
 | `Enter` | 编辑页 | `ekoConsumed`（`TEditorFile.EnterWithIndent`） | 零 effect | `#10` + 前导空白继承 + 语言族块增量（`EditorEnterText`：Pascal 词表 / `:` / 左括号 / shell 词表；增量单位随文件缩进风格 = `#9` 或 4 空格）；单撤销步 |
 | `Ctrl+S` | 编辑页 | `ekoNeedSave` | `efFileSave`（空） | `FSession.EditorSaveBegin(path, text)` → `FSaveJob.Start(path, text, FRun, note)`（**R25 单飞**：TUI 侧只快照 + 派发，写盘在作业线程 `nextpas.core.tui.task`；在飞再按回 `保存未执行：上一次保存尚未完成`）→ 泵每拍 `PumpEditorSave` 非阻塞交付 → `FSession.EditorSaveFinished(ok, note)` |
+| `Ctrl+F` | 编辑页 | `ekoConsumed`（`TEditorPageCtl.BarOpen(ebkFind)`） | 零 effect | 页脚行开查找栏（`▸查询  3/17`）；单行选区预填查询，多行选区沿用上次查询；`FEd.FindBegin` 增量重算（每字符 p50 ≤1ms @10k 行/244KB） |
+| `Ctrl+H` | 编辑页 | `ekoConsumed`（`BarOpen(ebkReplace)`） | 零 effect | 查询 ⇄ 替换两段（`Tab`/`Shift+Tab` 切段，`▸` 标当前段）；`Enter` 单次替换（`ReplaceCurrent` = 单撤销步）；`Ctrl+Enter` 全部替换（命中复用 + 一次整替 = 单撤销步）；`Alt+W` 整词开关；`Ctrl+U` 清当前段；`Ctrl+Z/Y` 直达编辑面撤销/重做（替换后立即回退是主路径） |
+| `Ctrl+G` | 编辑页 | `ekoConsumed`（`BarOpen(ebkGoto)`） | 零 effect | 行号段只收 ASCII 数字（≤7 位）；`Enter` 跳转（1-based，clamp 到 `[1, LineCount]`，非法/空给栏 note）；跳转不改脏、不入撤销栈 |
+| `Enter`（查找栏开） | 编辑页 | `ekoConsumed`（`BarCommit`） | 零 effect | 光标落到当前命中并关栏；命中集保留 → `F3`/`Ctrl+N`/`Ctrl+P` 继续循环（首尾环绕）；空查询 = 关查找态 |
+| `F3` / `Shift+F3` | 编辑页 | `ekoConsumed`（`FindStep(±1)`） | 零 effect | 循环命中（环绕）；栏关时 `F3` 重新开栏并沿用上次查询 |
+| `Ctrl+N` / `Ctrl+P`（查找态） | 编辑页 | `ekoConsumed`（`FindStep(±1)`） | 零 effect | 同 `F3`/`Shift+F3`；仅查找态在场时接管 |
+| `Esc`（查找态） | 编辑页 | `ekoConsumed`（`FindClose`） | 零 effect | 清查找态与命中装饰（栏关、命中清空、当前索引 -1）；再按才进关页/丢弃臂 |
 | `Ctrl+E` | 编辑页 | `ekoNeedExternal` | `efFileExternalEdit`（空） | `FSession.EditorExternalSeed(path, seed)` → `FRun.ExternalEditRun(path, seed, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorExternalResult(…, 探测位, note)`（`ExternalEditDecide` 裁决；eeoApplied 即写回 buffer + 置脏） |
 | `Esc`（脏 ∧ 未 arm） | 编辑页 | `ekoConsumed` | 零 effect | 会话置丢弃提示（二次 Esc 才关） |
 | `Esc`（干净 ∨ 已 arm） | 编辑页 | `ekoClose` | 零 effect | 回树页（只读预览语义不变） |
@@ -2283,6 +2290,19 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   语言族映射 `IndentKindOfLang`（`filestate`：Pascal→词表、Python/YAML→`:`、
   Shell→shell 词表、JSON/TOML→左括号、其余→无增量）。`TEditorFile` 只做
   buffer/undo/脏态落地，不另写缩进判据。
+- **查找/替换栏单源（E3-T2）**：栏文由 `editor.find.EditorFindBarText`
+  （`TEditorFindBarState`：Query/Replace/Field/Hits/Cur/ReplaceMode/WholeWord/
+  Truncated/Width）唯一产出，格式 `▸query[→replace]  [W ]cur+1/hits[+]`
+  （`cur` 0-based 入、1-based 出；零命中 `0/0`；截断 `N+`；超宽 `…`）；
+  `TEditorPageCtl.BarText` 只做状态投影，`Render` 用 `session.view.geom.ClipToWidth`
+  按**显示宽**裁。栏 note（`未命中` / `行号无效` / `N 处已替换`）与栏文同面，
+  优先级：note > 段文。
+- **查找装饰（E3-T2）**：命中集视图 = `TEditorFile.FindHitPtr`（`PEditorFindHit`，
+  零拷贝）借给帧；`PaintHits` 用 `EditorFindFirstIntersectP` 二分到首个可能与本行
+  相交的命中，按 `RowDisplayColP` 映射显示列后**叠加** `ThemeStyleFindMatch`
+  （余命中轻 tint）/ `ThemeStyleFindCurrent`（当前命中 = `Fg=Bg, Bg=Primary` 反色）；
+  命中签名（count / cur / first.start / last.start）一变即整行缓存
+  `InvalidateAll`——装饰是行渲染后的叠加，缓存命中不回写缓冲，旧 tint 会残留。
 - **粘贴路由单点（R27）**：`evPaste` → `TuiSession.PasteTerminalText`（**改名**：
   原 `PasteToComposer`；loop 只报「终端粘贴」事实，不判去处）——编辑页在场 →
   `TEditorPageCtl.PasteText`（`TEditorFile.PasteAtCaret` 文件域帽拒绝不截断 +
@@ -2373,7 +2393,47 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   冷开一次 O(全文)）与增量拼接（`LineIndexSplice`，O(改动 + 尾行)）维护，
   唯一写点 = `NoteEdited`；升级面同点按 `ApplySpan` 增量失效，前沿回拉
   `min(Frontier, 改动行 − 1)`，不再整篇重灌（实测 10k 行档：拼接 p50 0.014ms
-  vs 同数据整表重建 0.698ms，重建后逐项相等门测钉住）。
+  vs 同数据整表重建 0.698ms，重建后逐项相等门测钉住）。**整文替换快路
+  （E3-T2）**：跨度满足 `Row=0 ∧ RemovedLines ≥ LineCount−1` 时没有可平移的
+  尾巴，`ApplySpan` 直接 `TSyntaxDoc.ResetDoc(ANewLineCount)`（一次 FillChar +
+  池回收）替代 `NotifyDelete`+`NotifyInsert` 的逐行搬移与两次数组扩缩——10k 行
+  实测 0.5–0.7ms → 13–15µs，行数/失效语义与增量路径等价（`test_editor` 全跨
+  重置腿钉住：全替换/撤销后文档域行数与行表同长、首行按新文分词）。
+- **查找/替换/跳转语义（E3-T2）**：匹配器单源 = `code888.tui.editor.find`
+  （纯函数、零 I/O；`EditorFindAll` 大小写折叠表 + 首字节跳 + 不重叠前移，
+  命中上限 `CODE888_TUI_FIND_MAX_HITS=10000` 截断并置 `Truncated`）。口径：
+  **字面量**（非正则；`.`/`+` 不当元字符）+ smart-case（查询含 ASCII 大写 →
+  区分，否则折叠）+ 整词（`Alt+W`，词边界 = 标识符字符集 `EditorIsIdentChar`）
+  + 不重叠（命中后前进整个查询长）。命中区间是 `FSource` 的字节区间，与
+  caret/选区同坐标系。**替换只走 core 写漏斗**：单次 `ReplaceCurrent` =
+  `ReplaceContent`（整替，单撤销步，caret 落替换文末）；全部替换
+  `ReplaceAllOccurrences` = 命中集直接成文（`EditorReplaceHits`，复用当前命中
+  不重跑匹配器）+ 一次 `ReplaceContent` = **单撤销步**；两路都经 `NoteEdited`
+  单点维护镜像/行表/升级面，并触发查找态按新文重算。`Ctrl+G` 走
+  `EditorJumpLineOf`（纯解析，1..9999999）+ `GotoLine`（clamp 到
+  `[1, LineCount]`，只移光标：不置脏、不入撤销栈）。
+- **行号栏（E3-T2 裁决：自建）**：core `WithLineNumbers` **不消费**。书面理由：
+  ① 它只在 `IInputEditor.Render` 内绘制（`input_editor.pas:1440` 开关、
+  `:1483-1492` 定色 `TUI_DARK_GRAY` 固定、无当前行强调），而编辑页正文走
+  `TRowRenderService`（W2a 单源行渲染），从不调用 `IInputEditor.Render`
+  （全仓唯一调用点 = `code888.tui.session.composer.pas:68` 的聊天输入框）；
+  ② 宽度/样式/光标行强调都不可配，无法与本页主题属性表对齐。故 gutter 由
+  `TEditorPageCtl.PaintGutter` 自绘，**宽度单源** =
+  `max(3, digits(LineCount)+1)`（末列恒一个空格分隔正文），净宽
+  `Width - GutW < 8` 时整栏让位正文（`GutW=0`）；行号右对齐、光标行
+  `ThemeStylePrimary`、余行 `ThemeStyleDim`，底色与行底同源（光标行强调带贯通）。
+- **core 查找 setter 不消费（E3-T2 裁决）**：`SetFindHits`/`TFindHit`
+  （`input_editor.pas:518-530`）只在 `RenderContent`（`:1590-1619`）里被读，
+  同样因编辑页不调 `IInputEditor.Render` 而不可达——命中装饰由本页 `PaintHits`
+  叠加（见 §E1.5）。两条拒绝都保留 core 面不动（聊天输入框仍可用）。
+- **查找/替换性能（E3-T2 实测，10k 行/244KB，7 轮 p50）**：查找输入逐前缀
+  `754–888µs ≤ 1000µs`（`probes/e3t2_find_probe.lpr`，证据
+  `build/logs/e3t2-find.log`）；全部替换 `2444–2984µs` = 地板（成文
+  21µs + core 整替 650–700µs + 行表整建 735–813µs + 高亮整重置 13–15µs +
+  查找态重扫 695–734µs ≈ 2.1–2.2ms）+ 镜像同步/撤销快照/分配器开销
+  （实测 1.14–1.36×）。原判据「≤ 打开同文件的 1/3」低于单笔
+  `ReplaceContent` 实测，先验不可达 → 已按事实修订为
+  `≤ 地板 ×1.6 且 ≤ 页打开 ×2`（X-C 记录）。
 - **外部变更观察（E3-T7-α，W3c 裁决 = 采纳 core `fs.watch`）**：core
   `origin/main` 已在位（`nextpas.core.fs.watch`：`IFsWatcher`/`NewFsWatcher`/
   `Poll(out, TDuration)`）；**不启用 tick+stat 回退**。适配层为
@@ -2429,6 +2489,21 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   覆盖 Tab/Shift+Tab/Ctrl+S/Esc 且显示宽 ≤44；44 列整段渲染；15 列边界与 core
   `TruncateToWidth` 逐字节相等 = 整字素丢弃、无半字）。门禁：
   `scripts/check-duplication.sh` 规则 23（缩进入口单源 + 提示 ↔ 键表一致）。
+- **E3-T2 查找/替换/跳转腿（新增）**：`find matcher single source (E3-T2)`——
+  默认折叠 / smart-case 大写敏感 / 整词 / 不重叠 / 空查询零命中 / 上限截断 /
+  二分相交四态 + 指针形一致 / 字面量非正则 / 命中集直拼四态（首尾命中、删空、
+  同长、多字节增长）/ 行号解析五态 / 栏文八态；`filestate find state (E3-T2)`——
+  命中计数 / 当前索引就近 / 前后环绕与 caret 落点 / 单次替换（内容 + caret +
+  单撤销）/ 全部替换（计数 + 内容 + 单撤销）+ **全跨重置腿**（文档域行数 ==
+  行表、首行按新文分词、缩行 2→1 与撤销回 2 行）/ Ctrl+G clamp 三态 / Esc 复位
+  四清 / 空查询保持活动零命中；`editor page find bar (E3-T2)`——Ctrl+F 开栏 /
+  单行选区预填 / 增量计数 / Enter 提交 / F3 与 Shift+F3 环绕 / Ctrl+N·P /
+  Alt+W / Ctrl+H 两段 Tab / 单次与 Ctrl+Enter 全部替换 + 栏文 note / Ctrl+G
+  合法与非法 / Esc 两段 / 栏开 Ctrl+Z 直达撤销；`editor page find render
+  (E3-T2)`——命中轻 tint 与当前命中反色 / 命中签名变化使行缓存失效 / gutter
+  宽度三态（10k 行 6 列、下限 3、窄栏让位 0）与行号计数。PTY `editor-find`
+  （shipped `editor_probe` 真二进制：`find_hits` / `bar_ok` / `gutter_ok` /
+  `hit_ok` / `goto_ok` / `replace_all` / `undo_ok` 逐项自证 + 快照入仓）。
 - **保存形状腿（R27 新增）**：`file eol detect`（首个行尾胜出 / 无行尾缺省 LF /
   孤立 CR 识别）+ `file eol encode + bom apply`（feCrLf 加长、feCr 等长、feLf 与
   无 #10 零改写、BOM 恰一个）+ `filestate save shape roundtrip`（CRLF 无编辑

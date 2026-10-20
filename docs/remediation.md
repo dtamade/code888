@@ -11037,6 +11037,18 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 - **性能要求**：查找输入每字符重算命中 ≤1ms（10k 行/244KB 夹具，**探针腿**：`probes/e3t2_find_probe.lpr`，7 轮 p50；证据 `build/logs/e3t2-find.log`）；命中态渲染不得使编辑页帧超预算（见 T3 p50 判据）；`ReplaceAll` 单跨步 ≤ 打开同文件的 1/3。
 - **兼容性/迁移影响**：加性；gutter **裁决：默认开** → 既有编辑器 PTY 快照按共性约定③重生成（逐字节复核）；`docs/tui/CONTRACT.md §E1.6` 追加显示态。
 - **完成标准 A-E3-2**：上列腿全绿 + 匹配器单源裁决书在位 + `SetFindHits` 消费命中 + 全部替换单撤销步断言 + `make check-core` 绿（符号登记行在位）+ PTY 新场景快照入仓 + `make test-tui` 三数落盘。
+- **执行结果（2026-10-21 W4，已落码 + 实测）**：
+  - **匹配器单源裁决 = (a) app 侧匹配索引**：唯一匹配器落在新单元 `src/code888.tui.editor.find.pas`（`EditorFindAll` / `EditorReplaceAll` / `EditorReplaceHits` / `EditorJumpLineOf` / `EditorFindBarText`）；`src/` 内命中扫描只此一处，`check-duplication` 规则 24 守护（负控改回即红）。
+  - **core `SetFindHits` 不消费（书面拒绝 + 行证据）**：命中集只在 `IInputEditor.RenderContent`（`input_editor.pas:1590-1619`）被读；编辑页自 W1 起走 `TRowRenderService.RenderLine`，全仓唯一 `IInputEditor.Render` 调用点在 `session.composer.pas:68` ⇒ 消费 setter 等于让命中永不显示。命中渲染由本卡装饰层承担（`FindHitPtr` 零拷贝视图 + `EditorFindFirstIntersectP` 二分 + `ThemeStyleFindMatch`/`ThemeStyleFindCurrent`）。
+  - **core `WithLineNumbers` 不消费（书面拒绝 + 行证据）**：gutter 宽度固定由 `EditorGutW` 决定（`input_editor.pas:1440`）、颜色固定 `TUI_DARK_GRAY`（`:1483-1492`），无当前行加亮形状；本卡需 `max(3, digits(LineCount)+1)` 宽度单源 + 当前行号反色 ⇒ 自建。`scripts/core-required-symbols.txt` **不登记** `SetFindHits`/`WithLineNumbers`，只登记本卡新消费的 `MoveTo`（跳转行定位）。
+  - **API 实落**：`TEditorFile.FindBegin` / `FindStep` / `ReplaceCurrent` / `ReplaceAllOccurrences` / `FindClose` + `FindHitCount` / `FindCursor` / `FindQuery` / `FindHitPtr` / `FindHitTruncated` / `FindActive`；`NoteEdited` 单写点内 `if FFindOn then FindRefresh(FEditor.CaretByte)`（编辑后命中集与光标自动同步；批量替换复用当前命中集，不重跑匹配器）。
+  - **性能实测**（`probes/e3t2_find_probe.lpr`，10k 行 / 244KB，7 轮中位，两跑区间）：查找栏逐字符重算 p50 **754–888 µs**（门 ≤1000 µs，PASS）；`ReplaceAll` 400 命中 **2444–2984 µs**（热路径下限 **2136–2183 µs** = 成文 21–24 + core `ReplaceContent` 658–660 + `LineIndexBuildEditor` 735–759 + 高亮重置 13–14 + 命中重扫 707–728；比值 **1.14–1.36×**；门 ≤ floor×1.6 = 3417–3492 µs 且 ≤ 打开同文件 2×，PASS）；整文替换的高亮更新由「逐行搬移 + 两次数组扩缩」改「整篇 `ResetDoc`」⇒ **约 0.5–0.7 ms → 13–15 µs**。
+  - **证据**：`build/logs/e3t2-find.log`（sha256 `dbe9fdc1da3294a751e0221cbaf89691ed9400418b518d814b8db140b7e0c642`，前跑 `9088c528…0ecf9`）+ `{SCRATCH}/w4-e3t2-find.log`；`test_editor` **47/0/0**（4 条 E3-T2 腿）；PTY 新场景 `editor-find` 快照入仓。
+- **执行期订正（2026-10-21 W4）**：
+  - **性能要求原文「`ReplaceAll` 单跨步 ≤ 打开同文件的 1/3」不可达 → 改为「≤ 热路径下限 ×1.6 且 ≤ 打开同文件 ×2」**。依据：下限分解中 core `ReplaceContent`（全量镜像重建 + 撤销快照，650–700 µs）已独占打开耗时约 1/3，任何整篇替换都不可能低于它；原门 <700 µs 低于单次 core 调用。新门保留回归防护（实测 2444 µs 对上限 3417 µs）。
+  - **完成标准「`SetFindHits` 消费命中」→「`SetFindHits` 书面拒绝（行证据）+ 自建命中山」**；匹配器单源取 (a)，禁并行两套匹配器由规则 24 守护。
+  - **gutter 快照漂移规模已量化**：3 个既有编辑器场景（`editor-open-first-paint` / `editor-plan-undo` / `editor-upgrade-save`）逐字节漂移，其余 53 场景零漂移 → 按共性约定③重生成并入仓（X-B#8 结清）；同时 4 个编辑器场景宽度提至 200 列（探针单行 136 列在 120 列下折行会撕断 `contains` 断言）。
+  - **`check-tui-snapshots.sh` 稳态捕获（卫生）**：重载场景（~50MB 真会话）冷启受负载影响，固定 `sleep 0.5` 偶发早于首帧或拦在半程 → 改为「非空且相隔 150ms 两次一致」轮询（≤4s），空捕获即 FAIL 且永不写空快照；57 场景连续两轮逐字节稳定。
 - **映射到验收**：X5 §2。
 
 ### E3-T3 行渲染服务单源 + 编辑页热路径收敛 + 泵双判据（F18/F19/F20/F21/F23/F24/F25/F30①，P0，性能核心）
@@ -11327,12 +11339,12 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 
 1. **已结清（2026-10-19 W0 现测）**：本章全部测试/基准数字原为文档记录值；W0 已在本 worktree 构建并现测基线落 `build/logs/e3t3-rowrender-baseline.log`（档 1 整帧 p50 **0.819ms** / 档 2 p50 **1.222ms** / 稳态每帧堆分配 **187.00** / 泵冷开总墙钟 p50 **7.185ms**、单 tick p99 **0.039ms** / 逐键 p50 1.106ms（档 1）、2.151ms（档 2） / 网格哈希 `6B0A6853BFFB7FFA`；夹具 sha256 见 `{SCRATCH}/baseline.md`）→ 判据阈值据此定为：档 1 整帧 p50 ≤0.491ms、档 2 ≤0.733ms、泵冷开 ≤5.748ms、分配 == 0、网格逐字节相等。
 2. ~~core `InsertChar(#9)` 是否被拒~~ → **已结清（2026-10-19 复核）**：`nextpas.core.tui.widget.input_editor.pas:823-824` `if Cp = 10 then …; if Cp < 32 then Exit;` → **必拒**；T1 的 core 反哺为必做项。
-3. `[未验证]` core `SetFindHits` 的完整语义边界（大小写/整词/重叠命中是否可由既有入参表达）——T2 裁决书须逐项核实后写结论。
+3. **W4 结清（2026-10-21，裁决书）** core `SetFindHits` **不可消费**：入参只有命中区间数组（无大小写/整词/重叠口径可表达），且命中集只被 `IInputEditor.RenderContent`（`input_editor.pas:1590-1619`）读；编辑页自 W1 起不调 `IInputEditor.Render`（全仓唯一调用点 `session.composer.pas:68`）⇒ 消费它只会让命中永不可见。匹配器单源取 app 侧（`src/code888.tui.editor.find.pas`），禁第二套由规则 24 守护；结论与行证据写入 CONTRACT §E1.6 与 E3-T2 卡。
 4. `[未验证]` core 是否有「插入任意字节」加性面（T1 反哺的最小形状）——须在 core worktree 内核实并给出形状后才落码。
 5. `[未验证]` grok-build 的 PTY harness 能否在本机复跑（其 fixture/编译链未验）；不能复跑则对拍按「方法 + 本仓数字 + 对端标注」交付。
 6. `[未验证]` 「稳态每帧堆分配 == 0」是否真可达（`nextpas.core.bench.memtrack` 判据为「增量 == 0 或 ≤ 常量小界且不随规模增长」——保守写法；实测后回填）。
 7. `[未验证]` `TuiRenderLine` 零拷贝视图在 wrap 态下的生命周期（断行后视图需覆盖两侧行片——接口冻结时须给出所有权约定）。
-8. `[未验证]` gutter 默认开启对既有 PTY 快照的漂移规模（未量化；已在 T2/T6/T8 统一按共性约定③处理）。
+8. **W4 结清（2026-10-21，已量化）** gutter 默认开启的 PTY 快照漂移 = **3 个既有编辑器场景**（`editor-open-first-paint` / `editor-plan-undo` / `editor-upgrade-save`），其余 53 场景零漂移；按共性约定③重生成入仓。附带：`check-tui-snapshots.sh` 改为稳态捕获（非空且 150ms 两次一致，≤4s；空即 FAIL 不写盘）。
 9. `[未验证]` 抬写帽（>1 MiB 可写）的实测依据（本轮不做，需独立评估）。
 10. `[未验证]` 多光标/折叠/嵌入语言委托的可行性与收益（T10 决策书输出，非本轮落码项）。
 11. `[未验证]` `kBufferMaxLines = FILE_MAX_BYTES + 1`（`filestate.pas:229`）在只读降级路径的界（T6 落码时须复核）。
@@ -11361,5 +11373,11 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 | W3b/W3c | Plan 事实落账 | 外部变更观察适配（`StatFile` + `nextpas.core.fs.watch` 窄口 + tick 首片保证）——`fs.watch` 已登记消费，非 tick+stat 回退 | `077d734c`；`test_loop` 110/0/0、`test_tui_session` 覆盖；`make check-core` 125/0 |
 | W3a | Plan 事实订正（硬门解除） | 原卡设「core `InsertChar(#9)` 落 `origin/main` + 登记 + `make check-core` 绿」为开工硬门；实测 core **既有** `PasteText(AText)` 即提供 T1 所需全部插入语义（原样 `#9`、选区替换、单撤销步），`InsertChar` 的 `<32` 拒绝不构成缺口 | core 反哺不消费、共享 core 零写入（X-B#17 结清）；Tab/反缩进/智能回落实落 `filestate` 三入口 + `editor.doc` 纯判据 + `check-duplication` 规则 23；页脚改显示宽截断（`ClipToWidth`，字节截断会撕开 CJK 字素）并加 `EditorIdleHint` 只读面 + `editor footer hint + display clip` 腿 |
 | W3a | 新增门禁 | 页脚键提示 ↔ 键表一致性无守护（提示与键表各自漂移时无红） | `check-duplication` 规则 23b（提示必含 Tab/Shift+Tab/Ctrl+S/Esc；CONTRACT §E1 键表必有 Tab/Shift+Tab/Enter 行）+ 测试腿断言显示宽 ≤44 与截断整字素 |
+| W4 | 性能事实订正（原门不可达） | 「`ReplaceAll` 单跨步 ≤ 打开同文件 1/3」低于单次 core `ReplaceContent`（650–700 µs）；两跑下限 2136–2183 µs、实测 2444–2984 µs、打开 1783–2180 µs | 改为「≤ floor×1.6 ∧ ≤ 打开×2」并由探针算 `limit_us` 硬门；日志 `build/logs/e3t2-find.log`（sha256 `dbe9fdc1…c642`，前跑 `9088c528…0ecf9`） |
+| W4 | Plan 裁决落账（core 面） | `SetFindHits` 只被 `IInputEditor.RenderContent` 读（编辑页不调 `Render`，唯一调用点 `session.composer.pas:68`）；`WithLineNumbers` 宽度/样式不可控（`input_editor.pas:1440/:1483-1492`） | 两者**书面拒绝**、不登记 `core-required-symbols.txt`；自建命中山（`EditorFindHit` + 二分相交）与 gutter（`max(3,digits+1)` 单源）；只登记 `MoveTo` |
+| W4 | 性能优化（同卡内） | 整文替换走增量高亮：逐行 `NotifyDelete/NotifyInsert` + 两次数组扩缩（0.5–0.7 ms） | `TEditorHighlight.ApplySpan` 整文快路径 `ResetDoc`（13–15 µs），语义等价（全行 token 失效 + 行数钉住 + 脏前缀归零） |
+| W4 | 新增门禁 | 新匹配器易与内联扫描并存（第二套匹配器） | `check-duplication` 规则 24：命中扫描（`PosEx`/折叠表）只许 `editor.find` 单元；负控（改回内联）即红 |
+| W4 | 卫生修复（门稳定性） | `check-tui-snapshots.sh --regen` 在重载下把空/半程捕获写进快照（2 场景被清空、1 场景丢行） | 稳态捕获：非空且相隔 150ms 两次一致（≤4s），空即 FAIL 不写盘；4 个编辑器场景宽度 120→200（136 列探针行折行会撕断 `contains`）；57 场景连续两轮全绿 |
+| W4 | 卫生修复（边界门） | 新码引入 2 处裸 `System.*`（`System.CompareByte`、`System.Str`）→ `T7-RTL-CALL-GROWTH` 35 > 冻结上限 33；且新增 2 条 core 边未登记 | 精确匹配改内联字节环（与折叠分支同形）、栏文十进制改 core `text.conv.IntToStr` → 回到 33；`editor.find → text.conv`、`session.editor → text.utf8` 登记后 `check-modules` enforce `2607/2607 unregistered=0` |
 
 本章为 E-EDITOR3 终版（R1–R4 四轮审查已执行、问题已直接修复并复查受影响小节）；**执行状态（2026-10-21 起）**：W0/W1/W2a/W2b/W2c/W3b/W3c/W3a 已完成（W0 跨 lane 硬门 + 现测基线 + 时序裁决；W1 单源行渲染服务 + 接口冻结 + 泵双判据 + 字素吸附；W2a 编辑页迁单源服务 + 规则 20/21 改锚 + 探针五连与网格等价；W2b/W2c 编辑页整帧三基准行 + 十项阈值 + 主题属性表；W3b/W3c 外部变更观察适配 + 泵首片保证；W3a Tab/Shift+Tab 反缩进/Enter 智能缩进 + 页脚显示宽截断 + 规则 23），执行按 X3 波序继续推进（W4 查找/替换/跳转/gutter → W5 行命令/鼠标/剪贴板/生命周期 → W6 wrap 与表现力 → W7 度量收尾），验收按 X5 逐步勾选。

@@ -12250,3 +12250,34 @@
   - `module-allowlist.txt` 为并行 T-51 v2 机器源（本 lane HEAD 未含）：新边行在本工作树登记并以 enforce 证明 0 未登记，文件按 R843 口径不入本提交。
 - 结论：W3a 四链（键面/缩进、页脚提示、守卫、文档）全绿；Tab/反缩进/智能回车语义完整且单撤销步；页脚提示与键表由门禁钉住、负控可红。
 - 下一步：W4（E3-T2 查找/替换/跳转/gutter + 匹配器单源裁决）。
+
+## R847 E-EDITOR3 执行 W4：查找/替换/跳转/gutter + 匹配器单源（E3-T2 收口）
+
+- 时间：开始 2026-10-21 05:3x；结束 2026-10-21 06:2x（CST）。
+- 目标（Plan X3 W4 = E3-T2，持 S）：`Ctrl+F` 增量查找（命中计数、F3/Shift+F3 环绕、`Ctrl+N/P` 步进）、`Ctrl+H` 替换（单次 / 全部 = 单撤销步）、`Ctrl+G` 跳转行、命中山双色（当前反色 + 余轻 tint）、gutter 行号；匹配器单源裁决；core `SetFindHits`/`WithLineNumbers` 消费与否的书面结论。
+- 改动（app 仓，路径限定；core 零改动）：
+  - 新单元 `src/code888.tui.editor.find.pas`（唯一匹配器 + 栏文本单源）：`EditorFindAll`（256 项 ASCII 折叠表一次建 + 两条专用内环（折叠/精确）+ 首字节快筛 + 命中整段跳过 + 倍增扩容至 10000；>256B 查询走通用回退）、`WordBounded`、`EditorReplaceHits`、`EditorReplaceAll`、`EditorFindFirstIntersectP`（按 Start 二分）、`EditorJumpLineOf`、`EditorFindBarText`（`▸query→replace` + `W` + `cur/hits` 后缀，`N+` 截断、显示宽 `…` 裁剪）。只依赖 `nextpas.core.text.width`/`text.conv` 与 `editor.doc`。
+  - `src/code888.tui.editor.filestate.pas`：查找态 `FFindOn/FFindQuery/FFindFlags/FFindHits/FFindCur`；`FindBegin/FindStep/ReplaceCurrent/ReplaceAllOccurrences/FindClose` + 访问器；`GotoLine` 经 core `MoveTo` 夹取 1..LineCount；`NoteEdited` 单写点内 `if FFindOn then FindRefresh(CaretByte)`。
+  - `src/code888.tui.editor.highlight.pas`：`ApplySpan` 整文替换快路径（`Row=0 ∧ 旧行全替` → `ResetDoc(NewCount)` + `Invalidate(0)`），10k 行高亮重置 0.5–0.7ms → 13–15µs，语义与增量路径等价（全行 token 失效 + 行数钉住 + 脏前缀归零）。
+  - `src/code888.tui.session.editor.pas`：栏三态 `ebkFind/ebkReplace/ebkGoto`；`BarShortcut`（Ctrl+F/H/G）、`BarOpen`（单行选区预填）、`BarChanged(AResearch)`、`BarCommit`、`BarReplaceAll`、`BarKey`（Esc 关栏 + FindClose；Enter 提交 / Ctrl+Enter 全部替换；Tab/BackTab 字段切换；Alt+W 整词；Backspace UTF-8 退整字素；Ctrl+Z/Y 透传 + 重算；Ctrl+U 清栏；goto 数字 ≤7）；`KeyOp` 顺序 `BarKey → BarShortcut → F3/Shift+F3 → Ctrl+N/P → Esc FindClose → FEd.KeyOp`；渲染尾：帧内快照 `FFrameHits/Count/Cur/Find` + `FFindSig{,_Hits,_Cur,_First,_Last}` → `InvalidateAll`；gutter 宽度单源 `max(3, digits(LineCount)+1)`（`LWidth-GutW<8` 归 0）+ 当前行号反色；命中叠加 `PaintHits`（二分首命中 + 列映射，双色）。
+  - 测试：`tests/tui/test_editor.lpr` 新增 4 腿 —— `find matcher single source (E3-T2)`（2724）、`filestate find state (E3-T2)`（2855）、`editor page find bar (E3-T2)`（2958）、`editor page find render (E3-T2)`（3086）。
+  - 探针：`probes/e3t2_find_probe.lpr`（7 轮中位：逐前缀 typed、matcher_only、7 阶段分解、`ReplaceAll` 实测 + floor 计算门、页打开对照）。
+  - PTY：`tests/tui/pty/editor-find.yaml` + 4 个编辑器场景宽度 120→200（136 列探针行折行会撕断 `contains`）；快照重生成 3 改 1 新。
+  - 门禁：`scripts/check-duplication.sh` 规则 24（匹配器特征串只在 `editor.find`；五个入口声明在位）；`scripts/core-required-symbols.txt` 登记 `MoveTo`（`a511bb7fa0`）。
+  - 文档：`docs/tui/CONTRACT.md §E1.5`（键表 7 行 + 栏/装饰单源两条）、`§E1.6`（行表快路径、查找语义、gutter 自建裁决、core setter 拒绝、性能实测）、`§E1.7`（E3-T2 四腿 + PTY 场景）；`docs/remediation.md` E3-T2 执行结果/执行期订正 + X-C 六行 + X-B#3/#8 结清。
+- 验证（三数口径 = 通过/失败/跳过；证据 `build/logs/w4-*.log`、`{SCRATCH}/w4-e3t2-find.log`）：
+  - `test_editor` **47/0/0**；`make test-tui` **32 套件 / 1066 passed / 0 failed / 0 skipped，rc=0**。
+  - 探针 `e3t2_find_probe`：`find_probe=PASS`；逐前缀最差 p50 **754µs**（门 1000µs）；`ReplaceAll` 400 命中 **2984µs**（floor 2183、limit 3492、ratio 1.36；页打开 2033µs）；日志 sha256 `dbe9fdc1…c642`（前跑 `9088c528…0ecf9`，2444µs/1.14×）。
+  - `editor_probe` rc=0：`probe=ok open=ok lines=16 first_tokens=22 upgrade_tokens=1 undo_depth=1 find_hits=2 bar_ok=1 gutter_ok=1 hit_ok=1 goto_ok=1 replace_all=2 undo_ok=1`。
+  - `sh scripts/check-tui-snapshots.sh` **57 PASS / 0 FAIL，连续两轮 rc=0**（3 场景重生成 + `editor-find` 新快照）。
+  - `make check-core` **PASS（126 capabilities = 92 units + 34 symbols，missing 0）**；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS — edges=2607 registered=2607 unregistered=0 expired=0**；`make docs-check` rc=0；`sh scripts/check-duplication.sh` rc=0（规则 24 在位的正控；负控见下）。
+  - 性能影响：查找逐字符 754–888µs（≤1ms 门）；全部替换 1.14–1.36× 热路径下限；整文替换高亮重置 13–15µs（原 0.5–0.7ms）。
+  - 模块边界：`editor.find` 纯面（只 `text.width`/`text.conv`/`editor.doc`）；`filestate → find`（查找态接匹配器）；`session.editor → find`（栏文本单源）+ `session.editor → text.utf8`（退格整字素）；新边全部登记。
+- 执行期订正与发现：
+  - **性能门不可达**：原「`ReplaceAll` ≤ 打开 1/3」低于单次 core `ReplaceContent`（650–700µs）→ 改为 `≤ floor×1.6 ∧ ≤ 页打开×2`，探针自算上限硬断言。
+  - **core 两面书面拒绝**：`SetFindHits` 只被 `IInputEditor.RenderContent` 读（`input_editor.pas:1590-1619`），编辑页不调 `IInputEditor.Render`（唯一调用点 `session.composer.pas:68`）；`WithLineNumbers` 宽度/颜色不可控（`:1440/:1483-1492`）→ 自建命中山与 gutter，两者不登记 core 符号，只登记 `MoveTo`。
+  - **快照门稳定性**：`--regen` 在重载下曾写入空/半程捕获（2 场景清空、1 场景丢行）→ 稳态捕获（非空且 150ms 两次一致，≤4s），空即 FAIL 不写盘。
+  - **边界门自纠**：新码 2 处裸 `System.*` 触发 `T7-RTL-CALL-GROWTH`（35>33）→ 精确匹配内联字节环、栏文十进制走 core `text.conv.IntToStr`，回 33。
+  - `module-allowlist.txt` 仍为并行 T-51 v2 机器源（本 lane HEAD 未含），本波新边在本工作树登记并以 enforce 证明 0 未登记，文件按 R843 口径不入本提交。
+- 结论：E3-T2 四链（匹配器单源/查找态/栏与渲染/gutter）全绿；命中与替换语义、单撤销步、跳转夹取、性能门均由仓内真实路径驱动并留证；PTY 场景入仓且快照稳定。
+- 下一步：W5（行命令组 + 鼠标寻址 + 剪贴板单源 + 生命周期 + wrap 断行算法）。

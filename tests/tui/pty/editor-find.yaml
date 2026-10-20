@@ -1,0 +1,14 @@
+# E-EDITOR3 E3-T2 查找/替换/跳转场景之一：shipped 编辑页真路径（真二进制）
+# editor_probe 在测试夹具上驱动：Ctrl+F 增量命中 / 命中双色（当前反色、余轻 tint）/
+# F3 环绕 / Ctrl+G 行号 clamp / Ctrl+H 全部替换 + 单撤销步 / gutter 行号。
+# 断言面 = 探针真实计算值（含失败自证：任一阶段不成立即 probe=FAIL + rc=1）。
+name: editor-find
+backend: tmux
+source: E-EDITOR3 E3-T2 editor_probe 真二进制（shipped editor 单元真路径：find/gutter/bar；退出码非零即红）
+size: {cols: 200, rows: 40}
+command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas; sleep 1'
+assert:
+  - contains: "probe=ok open=ok"
+  - contains: "find_hits=2 bar_ok=1"
+  - contains: "gutter_ok=1 hit_ok=1 goto_ok=1"
+  - contains: "replace_all=2 undo_ok=1"

@@ -97,6 +97,10 @@ function EditorOutdentBytes(const ALine: string): Integer;
   eikShell：then/do/else 或左花括号/左圆括号收尾。纯函数，零 I/O。 }
 function EditorEnterText(const APrefix: string; AKind: TEditorIndentKind): string;
 
+{ 标识符字符（整词边界单源，E3-T2 查找复用）：[A-Za-z0-9_]。
+  只认 ASCII——非 ASCII 字节一律视作边界（与 smart-case 的 ASCII 口径一致）。 }
+function EditorIsIdentChar(C: AnsiChar): Boolean;
+
 implementation
 
 function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TFileOpenVerdict;

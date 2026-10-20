@@ -346,6 +346,16 @@ begin
   if LRemoved > LDoc - LRow - 1 then
     LRemoved := LDoc - LRow - 1;
   LInserted := ASpan.InsertedLines;
+  { 整文替换（Row=0 且旧行全数被替掉）：没有可平移的尾巴，整篇重置即一次
+    FillChar + 池回收，省掉 NotifyDelete/NotifyInsert 的逐行搬移与两次数组
+    扩缩（W4 实测 10k 行：约 0.5–0.7 ms → 0.1 ms 量级）。语义与增量路径
+    等价：所有行 token 失效、行数钉到新值、脏前缀归零。 }
+  if (LRow = 0) and (LRemoved >= LDoc - 1) then
+  begin
+    FDoc.ResetDoc(ANewLineCount);
+    FDoc.Invalidate(0);
+    Exit;
+  end;
   if LRemoved > 0 then
     FDoc.NotifyDelete(LRow + 1, LRemoved);
   if LInserted > 0 then

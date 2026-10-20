@@ -1,1 +1,1 @@
-probe=ok open=ok lines=16 first_tokens=22 upgrade_tokens=1 undo_depth=1
+probe=ok open=ok lines=16 first_tokens=22 upgrade_tokens=1 undo_depth=1 find_hits=2 bar_ok=1 gutter_ok=1 hit_ok=1 goto_ok=1 replace_all=2 undo_ok=1

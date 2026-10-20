@@ -81,6 +81,7 @@ uses
   code888.tui.port,
   code888.tui.syntax,
   code888.tui.editor.doc,
+  code888.tui.editor.find,
   code888.tui.editor.highlight,
   nextpas.core.text.lineindex,
   nextpas.core.text.view,
@@ -154,6 +155,13 @@ type
     FCloseArmed: Boolean;    { Esc 二次确认臂（脏才 arm） }
     FEol: TFileEol;          { 打开时记录的首个现存行尾（保存回写目标） }
     FHasBom: Boolean;        { 打开时 UTF-8 BOM 在场（保存恰回填一个） }
+    { E3-T2 查找态：命中集是 FSource 的字节区间（与 caret/选区同坐标系）；
+      匹配单源 = editor.find（本单元只持状态 + 走 core 写漏斗）。 }
+    FFindOn: Boolean;
+    FFindQuery: string;
+    FFindFlags: TEditorFindFlags;
+    FFindHits: TEditorFindHits;
+    FFindCur: Integer;       { 当前命中下标；-1 = 无 }
     function Unsaved: Boolean;
     procedure NoteEdited;
     procedure SyncSource;
@@ -161,6 +169,7 @@ type
     procedure PullFrontier(AValue: Integer);
     procedure GetLineP(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
     procedure DelegateEdit(const AEv: TKeyEvent);
+    procedure FindRefresh(APreferOffset: Integer);
   public
     constructor Create;
     destructor Destroy; override;
@@ -249,6 +258,28 @@ type
     procedure AcceptAdvance(AValue: Integer;
       ATokenizedTo: Integer = High(Integer));
     function HighlightActive: Boolean;       { 欠账：升级面在场 ∧ 前沿未到末行 }
+
+    { ---- E3-T2 查找/替换/跳转（匹配单源 = code888.tui.editor.find） ----
+      FindBegin：设查询（smart-case；AWholeWord 整词）并全量重算命中，返回命中数；
+      空查询 = 无命中但保持查找态（栏可继续输入）。
+      FindStep：当前命中按 ADelta 循环移动（±1，环绕），并把 caret 移到命中起点
+      （core `MoveTo`：只动光标、清选区、不进撤销栈）。
+      ReplaceCurrent：替换当前命中（单撤销步），当前命中顺移到替换后首个匹配。
+      ReplaceAllOccurrences：整篇一次替换（单撤销步），返回替换处数。
+      GotoLine：1-based 行号跳转（clamp 到 1..LineCount，行首落 caret）。
+      FindClose：退出查找态并清命中/查询（Esc 关栏后状态复位）。 }
+    function FindBegin(const AQuery: string; AWholeWord: Boolean): Integer;
+    function FindStep(ADelta: Integer): Boolean;
+    function ReplaceCurrent(const AWithText: string): Boolean;
+    function ReplaceAllOccurrences(const AWithText: string): Integer;
+    function GotoLine(ALine: Integer): Boolean;
+    procedure FindClose;
+    function FindActive: Boolean;
+    function FindQuery: string;
+    function FindHitCount: Integer;
+    function FindCursor: Integer;            { -1 = 无当前命中 }
+    function FindHitPtr: PEditorFindHit;     { 帧内借用：FindHitCount 条 }
+    function FindHitTruncated: Boolean;      { 命中数达上限被截断 }
   end;
 
 implementation
@@ -490,6 +521,11 @@ begin
   FCloseArmed := False;
   FEol := feLf;
   FHasBom := False;
+  FFindOn := False;
+  FFindQuery := '';
+  FFindFlags := [];
+  FFindHits := nil;
+  FFindCur := -1;
 end;
 
 function TEditorFile.IsOpen: Boolean;
@@ -610,6 +646,11 @@ begin
   if FHighlight <> nil then
     FHighlight.ApplySpan(LSpan, System.Length(FStarts));       { ③ 文档域增量失效 }
   PullFrontier(LSpan.Row - 1);                                  { ④ 前沿回拉 }
+  { ⑤ 查找命中随内容失效：命中集是字节区间，编辑后必须按新文重算（否则区间
+    越界/错位）。查找态在场的编辑才付这一次扫描；bar 输入不进 buffer，故打字
+    路径不受影响（E3-T2）。 }
+  if FFindOn then
+    FindRefresh(FEditor.CaretByte);
 end;
 
 { 前沿回拉：只降不升（泵推进走 AcceptAdvance 单调上）。改动行之前必然仍干净，
@@ -1090,6 +1131,185 @@ begin
     内容改动即回拉前沿（NoteEdited ④），故本判据同时是「内容欠账」判据——
     旧面另立的 `ContentDirty/Resync` 双判据（全文重扫 + 全量重灌）已随 W2a 退役。 }
   Result := (FHighlight <> nil) and (FFrontier < LineCount - 1);
+end;
+
+{ ---- E3-T2 查找/替换/跳转（匹配单源 = editor.find；结果只读缓存） ---- }
+
+procedure TEditorFile.FindRefresh(APreferOffset: Integer);
+var
+  LN: Integer;
+begin
+  FFindHits := EditorFindAll(FSource, FFindQuery, FFindFlags);
+  LN := System.Length(FFindHits);
+  if LN = 0 then
+    FFindCur := -1
+  else
+  begin
+    FFindCur := EditorFindFirstIntersect(FFindHits, APreferOffset);
+    if FFindCur >= LN then
+      FFindCur := 0;                     { 越过末命中 → 环绕回首命中 }
+  end;
+end;
+
+function TEditorFile.FindBegin(const AQuery: string; AWholeWord: Boolean): Integer;
+var
+  LPrefer: Integer;
+begin
+  FFindOn := True;
+  FFindQuery := AQuery;
+  FFindFlags := EditorFindFlagsOf(AQuery, AWholeWord);
+  LPrefer := 0;
+  if FEditor <> nil then
+    LPrefer := FEditor.CaretByte;
+  FindRefresh(LPrefer);
+  Result := System.Length(FFindHits);
+end;
+
+function TEditorFile.FindStep(ADelta: Integer): Boolean;
+var
+  LN, LIdx: Integer;
+begin
+  Result := False;
+  if (FEditor = nil) or (not FFindOn) then
+    Exit;
+  LN := System.Length(FFindHits);
+  if LN = 0 then
+    Exit;
+  LIdx := FFindCur;
+  if LIdx < 0 then
+  begin
+    if ADelta < 0 then
+      LIdx := LN - 1
+    else
+      LIdx := 0;
+  end
+  else
+  begin
+    LIdx := LIdx + ADelta;
+    if LIdx < 0 then
+      LIdx := LN - 1
+    else if LIdx >= LN then
+      LIdx := 0;
+  end;
+  FFindCur := LIdx;
+  { 只动光标（清选区、不进撤销栈；core MoveTo 契约）。关注点落在命中起点，
+    渲染层按命中集反色当前命中。 }
+  FEditor.MoveTo(FFindHits[LIdx].Start);
+  Result := True;
+end;
+
+function TEditorFile.ReplaceCurrent(const AWithText: string): Boolean;
+var
+  LHit: TEditorFindHit;
+  LNew: string;
+  LLen, LWithLen, LNewCaret: Integer;
+begin
+  Result := False;
+  if (FEditor = nil) or (not FFindOn) or (FFindCur < 0) or
+    (FFindCur >= System.Length(FFindHits)) then
+    Exit;
+  LHit := FFindHits[FFindCur];
+  LLen := System.Length(FSource);
+  { 防御：命中区间越界（外部写回/陈旧缓存）→ 按现文重算并放弃本次替换。 }
+  if (LHit.Start < 0) or (LHit.Len <= 0) or (LHit.Start + LHit.Len > LLen) then
+  begin
+    FindRefresh(FEditor.CaretByte);
+    Exit;
+  end;
+  LWithLen := System.Length(AWithText);
+  System.SetLength(LNew, LLen - LHit.Len + LWithLen);
+  if LHit.Start > 0 then
+    System.Move(FSource[1], LNew[1], LHit.Start);
+  if LWithLen > 0 then
+    System.Move(AWithText[1], LNew[LHit.Start + 1], LWithLen);
+  if LHit.Start + LHit.Len < LLen then
+    System.Move(FSource[LHit.Start + LHit.Len + 1],
+      LNew[LHit.Start + LWithLen + 1], LLen - LHit.Start - LHit.Len);
+  LNewCaret := LHit.Start + LWithLen;
+  { 单撤销步：整文替换漏斗（core 一次快照）；命中集由 NoteEdited ⑤ 按新文重算。 }
+  FEditor.ReplaceContent(LNew, LNewCaret);
+  FCloseArmed := False;
+  NoteEdited;
+  Result := True;
+end;
+
+function TEditorFile.ReplaceAllOccurrences(const AWithText: string): Integer;
+var
+  LNew: string;
+begin
+  Result := 0;
+  if (FEditor = nil) or (not FFindOn) then
+    Exit;
+  { 命中集是当前镜像的命中（查找态不变量：FindBegin/NoteEdited 同步刷新）→
+    直接按命中成文，不再重跑匹配器（W4 性能：批量替换 = 一次成文 +
+    一次 ReplaceContent = 单撤销步，无逐命中重算）。 }
+  if System.Length(FFindHits) = 0 then
+    Exit;
+  Result := System.Length(FFindHits);
+  LNew := EditorReplaceHits(FSource, AWithText, FFindHits);
+  FEditor.ReplaceContent(LNew, 0);
+  FCloseArmed := False;
+  NoteEdited;
+end;
+
+function TEditorFile.GotoLine(ALine: Integer): Boolean;
+var
+  LCount: Integer;
+begin
+  Result := False;
+  if FEditor = nil then
+    Exit;
+  LCount := System.Length(FStarts);
+  if LCount <= 0 then
+    Exit;
+  if ALine < 1 then
+    ALine := 1
+  else if ALine > LCount then
+    ALine := LCount;
+  FEditor.MoveTo(Integer(FStarts[ALine - 1]));
+  Result := True;
+end;
+
+procedure TEditorFile.FindClose;
+begin
+  FFindOn := False;
+  FFindQuery := '';
+  FFindFlags := [];
+  FFindHits := nil;
+  FFindCur := -1;
+end;
+
+function TEditorFile.FindActive: Boolean;
+begin
+  Result := FFindOn;
+end;
+
+function TEditorFile.FindQuery: string;
+begin
+  Result := FFindQuery;
+end;
+
+function TEditorFile.FindHitCount: Integer;
+begin
+  Result := System.Length(FFindHits);
+end;
+
+function TEditorFile.FindCursor: Integer;
+begin
+  Result := FFindCur;
+end;
+
+function TEditorFile.FindHitPtr: PEditorFindHit;
+begin
+  if System.Length(FFindHits) = 0 then
+    Result := nil
+  else
+    Result := @FFindHits[0];
+end;
+
+function TEditorFile.FindHitTruncated: Boolean;
+begin
+  Result := System.Length(FFindHits) >= CODE888_TUI_FIND_MAX_HITS;
 end;
 
 end.

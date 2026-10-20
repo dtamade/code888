@@ -49,6 +49,7 @@ uses
   code888.tui.editor.doc,
   code888.tui.editor.highlight,
   code888.tui.editor.filestate,
+  code888.tui.editor.find,
   code888.tui.editor.paste,
   tuitest.fakeport,
   tuitest.rowasstring;
@@ -2514,37 +2515,39 @@ begin
     CheckTrue(Ctl.Open('r.txt', #9'xy'#10'ab', tfrOk, 6, False, True, '', LFail),
       'render page opens');
     Ctl.Render(LB1, L);
-    { ① 光标行（行 0）：字节 0 = tab → 块 = 4 空格整块反色；col 4 'x' 底色 }
-    CheckTrue(System.Copy(RowAsString(LB1, 1), 1, 6) = '    xy',
-      'tab expands to 4 columns');
-    CheckTrue(ColorEquals(LB1.CellAt(0, 1)^.Fg, LInvSel.Fg) and
-      ColorEquals(LB1.CellAt(0, 1)^.Bg, LInvSel.Bg) and
-      ColorEquals(LB1.CellAt(3, 1)^.Bg, LInvSel.Bg),
+    { ① 光标行（行 0）：gutter = 3 列（2 行 → 位数 1 + 分隔 1，下限 3）：
+      ' 1 '；正文起点 x=3，字节 0 = tab → 块 = 4 空格整块反色；正文 col 4
+      （x=7）'x' 底色。 }
+    CheckTrue(System.Copy(RowAsString(LB1, 1), 1, 9) = ' 1     xy',
+      'tab expands to 4 columns (after gutter)');
+    CheckTrue(ColorEquals(LB1.CellAt(3, 1)^.Fg, LInvSel.Fg) and
+      ColorEquals(LB1.CellAt(3, 1)^.Bg, LInvSel.Bg) and
+      ColorEquals(LB1.CellAt(6, 1)^.Bg, LInvSel.Bg),
       'caret block covers tab 4 cols (invert on selection base)');
-    CheckTrue(ColorEquals(LB1.CellAt(4, 1)^.Bg, LSel.Bg),
+    CheckTrue(ColorEquals(LB1.CellAt(7, 1)^.Bg, LSel.Bg),
       'column after tab keeps base');
     { ② 非光标行（行 1）：字素在场 + 前景 = 文本色 + 底色 = 格默认
       （StyleFg 的 Bg=unset 按 core CellApplyStyle 口径不覆盖，留 CELL_EMPTY
       默认色——语义 = 文本底而非选区底） }
-    CheckTrue(System.Copy(RowAsString(LB1, 2), 1, 2) = 'ab',
+    CheckTrue(System.Copy(RowAsString(LB1, 2), 4, 2) = 'ab',
       'non-cursor row glyphs');
-    CheckTrue(ColorEquals(LB1.CellAt(0, 2)^.Fg, LText.Fg),
+    CheckTrue(ColorEquals(LB1.CellAt(3, 2)^.Fg, LText.Fg),
       'non-cursor row Fg = text color');
-    CheckTrue(ColorEquals(LB1.CellAt(0, 2)^.Bg, CELL_EMPTY.Bg),
+    CheckTrue(ColorEquals(LB1.CellAt(3, 2)^.Bg, CELL_EMPTY.Bg),
       'non-cursor row Bg = cell default');
     { ③ kcDown → 光标行切换（行 1 变选区色底、行 0 回落文本底）。
       行 1 起点 = caret（kcDown 保列 → 行 1 byte 0）：格 (0,2) 是光标块
       = invert(选区底)；块外格 (2,2) 才见整行选区底。 }
     Ctl.Ed.KeyOp(KeyCodeEvent(kcDown, []).Key);
     Ctl.Render(LB2, L);
-    CheckTrue(ColorEquals(LB2.CellAt(0, 2)^.Fg, LInvSel.Fg) and
-      ColorEquals(LB2.CellAt(0, 2)^.Bg, LInvSel.Bg),
+    CheckTrue(ColorEquals(LB2.CellAt(3, 2)^.Fg, LInvSel.Fg) and
+      ColorEquals(LB2.CellAt(3, 2)^.Bg, LInvSel.Bg),
       'cursor block on new row inverts selection base');
-    CheckTrue(ColorEquals(LB2.CellAt(2, 2)^.Bg, LSel.Bg),
+    CheckTrue(ColorEquals(LB2.CellAt(5, 2)^.Bg, LSel.Bg),
       'cursor row base switches to selection');
-    CheckTrue(ColorEquals(LB2.CellAt(4, 1)^.Bg, CELL_EMPTY.Bg),
+    CheckTrue(ColorEquals(LB2.CellAt(7, 1)^.Bg, CELL_EMPTY.Bg),
       'former cursor row falls back to text base');
-    CheckTrue(System.Copy(RowAsString(LB2, 2), 1, 2) = 'ab',
+    CheckTrue(System.Copy(RowAsString(LB2, 2), 4, 2) = 'ab',
       'row glyphs stable across cursor moves');
     { ④ 行 1 选 'b'（kcEnd + shift+Left → [5,6)）：选中字素反色、邻格底色 }
     Ctl.Ed.KeyOp(KeyCodeEvent(kcEnd, []).Key);
@@ -2553,10 +2556,10 @@ begin
     CheckEqual(Int64(5), Int64(LColTmp), 'render selection start');
     CheckEqual(Int64(6), Int64(LRow), 'render selection end');
     Ctl.Render(LB2, L);
-    CheckTrue(ColorEquals(LB2.CellAt(1, 2)^.Fg, LInvSel.Fg) and
-      ColorEquals(LB2.CellAt(1, 2)^.Bg, LInvSel.Bg),
+    CheckTrue(ColorEquals(LB2.CellAt(4, 2)^.Fg, LInvSel.Fg) and
+      ColorEquals(LB2.CellAt(4, 2)^.Bg, LInvSel.Bg),
       'selected grapheme inverted');
-    CheckTrue(ColorEquals(LB2.CellAt(0, 2)^.Bg, LSel.Bg),
+    CheckTrue(ColorEquals(LB2.CellAt(3, 2)^.Bg, LSel.Bg),
       'unselected neighbour keeps base');
     { ⑤ Ctrl+A：两行全选 → 每行按各自底色反色（光标行 = 选区色底，
       非光标行 = 文本底） }
@@ -2564,17 +2567,17 @@ begin
     LCursorRow := 0;
     Ctl.Ed.Editor.CursorRowCol(LCursorRow, LColTmp);
     Ctl.Render(LB2, L);
-    CheckTrue(System.Copy(RowAsString(LB2, 1), 1, 6) = '    xy',
+    CheckTrue(System.Copy(RowAsString(LB2, 1), 4, 6) = '    xy',
       'select-all keeps glyphs');
     for LRow := 0 to 1 do
       if LRow = LCursorRow then
-        CheckTrue(ColorEquals(LB2.CellAt(0, 1 + LRow)^.Fg, LInvSel.Fg) and
-          ColorEquals(LB2.CellAt(0, 1 + LRow)^.Bg, LInvSel.Bg),
+        CheckTrue(ColorEquals(LB2.CellAt(3, 1 + LRow)^.Fg, LInvSel.Fg) and
+          ColorEquals(LB2.CellAt(3, 1 + LRow)^.Bg, LInvSel.Bg),
           'select-all: cursor row inverted from selection base')
       else
         { 非光标行反色 = invert(文本底)：Fg=unset 不覆盖 → 格默认；Bg = 文本色 }
-        CheckTrue(ColorEquals(LB2.CellAt(0, 1 + LRow)^.Fg, CELL_EMPTY.Fg) and
-          ColorEquals(LB2.CellAt(0, 1 + LRow)^.Bg, LInvText.Bg),
+        CheckTrue(ColorEquals(LB2.CellAt(3, 1 + LRow)^.Fg, CELL_EMPTY.Fg) and
+          ColorEquals(LB2.CellAt(3, 1 + LRow)^.Bg, LInvText.Bg),
           'select-all: non-cursor row inverted from text base');
     { ⑥ E3-T3 W2a 判据 ①：稳态整页渲染零堆分配。预热让行缓存/列映射/
       token 池长足，清零后 20 帧取样；memtrack 必须真装上（拒绝空测）。 }
@@ -2622,23 +2625,24 @@ begin
     CheckTrue(Ctl.Ed.Lang = lgDiff, 'diff lang by extension');
     CheckTrue(Ctl.Ed.HasUpgrade, 'diff page builds doc plane (R38)');
     Ctl.Render(LB, L);
-    { 首屏面：行 3 = '-old'（y=4）、行 4 = '+new'（y=5） }
-    CheckTrue(System.Copy(RowAsString(LB, 5), 1, 4) = '+new',
+    { 首屏面：行 3 = '-old'（y=4）、行 4 = '+new'（y=5）；gutter 3 列
+      （5 行 → 位数 1 + 1，下限 3）→ 正文 x=3 }
+    CheckTrue(System.Copy(RowAsString(LB, 5), 4, 4) = '+new',
       'plus row glyphs');
-    CheckTrue(ColorEquals(LB.CellAt(0, 5)^.Fg, Th.SyntaxPalette[tkAdded].Fg),
+    CheckTrue(ColorEquals(LB.CellAt(3, 5)^.Fg, Th.SyntaxPalette[tkAdded].Fg),
       'plus row fg = tkAdded color (first paint)');
-    CheckTrue(ColorEquals(LB.CellAt(0, 4)^.Fg, Th.SyntaxPalette[tkRemoved].Fg),
+    CheckTrue(ColorEquals(LB.CellAt(3, 4)^.Fg, Th.SyntaxPalette[tkRemoved].Fg),
       'minus row fg = tkRemoved color (first paint)');
     { 泵到末行（真实干净前缀）→ 升级面接管渲染，两类行 fg 不变 }
     CheckTrue(Ctl.Ed.Highlight.UpgradeToLine(4) >= 5, 'diff drains to last line');
     Ctl.Ed.AcceptAdvance(4);
     CheckFalse(Ctl.Ed.HighlightActive, 'diff drained: no debt');
     Ctl.Render(LB, L);
-    CheckTrue(System.Copy(RowAsString(LB, 5), 1, 4) = '+new',
+    CheckTrue(System.Copy(RowAsString(LB, 5), 4, 4) = '+new',
       'plus row glyphs stable across upgrade');
-    CheckTrue(ColorEquals(LB.CellAt(0, 5)^.Fg, Th.SyntaxPalette[tkAdded].Fg),
+    CheckTrue(ColorEquals(LB.CellAt(3, 5)^.Fg, Th.SyntaxPalette[tkAdded].Fg),
       'plus row fg stable across upgrade (0-based ByteFrom pin)');
-    CheckTrue(ColorEquals(LB.CellAt(0, 4)^.Fg, Th.SyntaxPalette[tkRemoved].Fg),
+    CheckTrue(ColorEquals(LB.CellAt(3, 4)^.Fg, Th.SyntaxPalette[tkRemoved].Fg),
       'minus row fg stable across upgrade');
   finally
     LB.Free;
@@ -2715,6 +2719,463 @@ begin
   end;
 end;
 
+{ ── E3-T2 匹配器单源（纯函数层）：smart-case / 整词 / 不重叠 / 上限 /
+  二分相交 / 全部替换（literal，非正则）/ 行号解析 / 栏文格式 ── }
+procedure TestFindMatcher;
+var
+  LHits: TEditorFindHits;
+  LFlags: TEditorFindFlags;
+  LCount, LLine: Integer;
+  LText, LOut: string;
+  LS: TEditorFindBarState;
+  LCur, LMat: TStyle;
+begin
+  LHits := EditorFindAll('abc ABC abc', 'abc', []);
+  CheckEqual(Int64(3), Int64(System.Length(LHits)),
+    'find: default case-insensitive');
+  CheckEqual(Int64(0), Int64(LHits[0].Start), 'find: hit 0 start');
+  CheckEqual(Int64(4), Int64(LHits[1].Start), 'find: hit 1 start');
+  CheckEqual(Int64(8), Int64(LHits[2].Start), 'find: hit 2 start');
+  LFlags := EditorFindFlagsOf('ABC', False);
+  CheckTrue(effCaseSensitive in LFlags,
+    'flags: uppercase in query = case-sensitive');
+  LFlags := EditorFindFlagsOf('abc', True);
+  CheckTrue((not (effCaseSensitive in LFlags)) and (effWholeWord in LFlags),
+    'flags: lowercase + whole word');
+  LHits := EditorFindAll('abc ABC abc', 'ABC', [effCaseSensitive]);
+  CheckEqual(Int64(1), Int64(System.Length(LHits)),
+    'find: smart-case exact count');
+  CheckEqual(Int64(4), Int64(LHits[0].Start), 'find: smart-case position');
+  LHits := EditorFindAll('foo foobar barfoo foo', 'foo', [effWholeWord]);
+  CheckEqual(Int64(2), Int64(System.Length(LHits)),
+    'find: whole word count');
+  CheckEqual(Int64(0), Int64(LHits[0].Start), 'find: whole word first');
+  CheckEqual(Int64(18), Int64(LHits[1].Start), 'find: whole word second');
+  LHits := EditorFindAll('aaaa', 'aa', []);
+  CheckEqual(Int64(2), Int64(System.Length(LHits)),
+    'find: non-overlapping hits');
+  CheckEqual(Int64(2), Int64(LHits[1].Start), 'find: non-overlap advance');
+  CheckEqual(Int64(0), Int64(System.Length(EditorFindAll('abc', '', []))),
+    'find: empty query zero hits');
+  LText := '';
+  System.SetLength(LText, 20000);
+  FillChar(LText[1], 20000, Ord('a'));
+  LHits := EditorFindAll(LText, 'a', []);
+  CheckEqual(Int64(CODE888_TUI_FIND_MAX_HITS), Int64(System.Length(LHits)),
+    'find: cap truncates hit set');
+  LHits := EditorFindAll('xxx foo yyy foo', 'foo', []);
+  CheckEqual(Int64(0), Int64(EditorFindFirstIntersect(LHits, 4)),
+    'intersect: offset at hit start includes that hit');
+  CheckEqual(Int64(0), Int64(EditorFindFirstIntersect(LHits, 6)),
+    'intersect: offset inside hit keeps that hit');
+  CheckEqual(Int64(1), Int64(EditorFindFirstIntersect(LHits, 7)),
+    'intersect: offset past hit end moves on');
+  CheckEqual(Int64(0), Int64(EditorFindFirstIntersect(LHits, 0)),
+    'intersect: offset before first hit');
+  CheckEqual(Int64(2), Int64(EditorFindFirstIntersect(LHits, 100)),
+    'intersect: past end = count');
+  CheckEqual(Int64(1), Int64(EditorFindFirstIntersectP(@LHits[0],
+    System.Length(LHits), 7)), 'intersect: pointer form agrees');
+  LOut := EditorReplaceAll('a1 a2 a3', 'a', 'X', [], LCount);
+  CheckEqual(Int64(3), Int64(LCount), 'replace-all count');
+  CheckTrue(LOut = 'X1 X2 X3', 'replace-all text');
+  LOut := EditorReplaceAll('a.b a+b', '.', '$', [], LCount);
+  CheckEqual(Int64(1), Int64(LCount), 'replace-all literal count (not regex)');
+  CheckTrue(LOut = 'a$b a+b', 'replace-all literal text');
+  { 命中集直拼（W4 批量替换快路：命中复用不重跑匹配器）——区间端点/删空/
+    同长/多字节四态 }
+  LHits := EditorFindAll('foo foo', 'foo', []);
+  CheckTrue(EditorReplaceHits('foo foo', 'X', LHits) = 'X X',
+    'replace-hits: hits at head and tail');
+  CheckTrue(EditorReplaceHits('foo foo', '', LHits) = ' ',
+    'replace-hits: empty replacement');
+  CheckTrue(EditorReplaceHits('foo foo', 'foo', LHits) = 'foo foo',
+    'replace-hits: same-length identity');
+  System.SetLength(LHits, 0);
+  CheckTrue(EditorReplaceHits('same', 'Y', LHits) = 'same',
+    'replace-hits: no hits identity');
+  LHits := EditorFindAll('a-é-b', 'é', []);
+  CheckTrue(EditorReplaceHits('a-é-b', 'ZZ', LHits) = 'a-ZZ-b',
+    'replace-hits: multibyte hit grows');
+  CheckTrue(EditorJumpLineOf('42', LLine) and (LLine = 42), 'jump: plain');
+  CheckTrue(EditorJumpLineOf(' 7 ', LLine) and (LLine = 7), 'jump: trims');
+  CheckFalse(EditorJumpLineOf('0', LLine), 'jump: zero rejected');
+  CheckFalse(EditorJumpLineOf('x1', LLine), 'jump: non-digit rejected');
+  CheckFalse(EditorJumpLineOf('', LLine), 'jump: empty rejected');
+  CheckFalse(EditorJumpLineOf('12345678', LLine), 'jump: >7 digits rejected');
+  LS := Default(TEditorFindBarState);
+  LS.Query := 'foo';
+  LS.Hits := 17;
+  LS.Cur := 2;
+  CheckTrue(EditorFindBarText(LS) = '▸foo  3/17', 'bar: find text');
+  LS.ReplaceMode := True;
+  LS.Replace := 'bar';
+  CheckTrue(EditorFindBarText(LS) = '▸foo→bar  3/17',
+    'bar: replace field 0 marked');
+  LS.Field := 1;
+  CheckTrue(EditorFindBarText(LS) = 'foo→▸bar  3/17',
+    'bar: replace field 1 marked');
+  LS.Field := 0;
+  LS.WholeWord := True;
+  CheckTrue(EditorFindBarText(LS) = '▸foo→bar  W 3/17',
+    'bar: whole word mark');
+  LS.Truncated := True;
+  LS.Hits := 10000;
+  LS.Cur := 0;
+  CheckTrue(EditorFindBarText(LS) = '▸foo→bar  W 1/10000+',
+    'bar: truncated count');
+  LS := Default(TEditorFindBarState);
+  CheckTrue(EditorFindBarText(LS) = '▸', 'bar: empty query no count');
+  LS.Query := 'no-such-thing';
+  LS.Hits := 0;
+  LS.Cur := -1;
+  CheckTrue(EditorFindBarText(LS) = '▸no-such-thing  0/0',
+    'bar: zero hits');
+  LS := Default(TEditorFindBarState);
+  System.SetLength(LS.Query, 60);
+  FillChar(LS.Query[1], 60, Ord('q'));
+  LS.Hits := 0;
+  LS.Cur := -1;
+  LS.Width := 20;
+  LOut := EditorFindBarText(LS);
+  CheckTrue(Integer(StringDisplayWidth(LOut)) <= 20, 'bar: width clip');
+  CheckTrue(System.Copy(LOut, System.Length(LOut) - 2, 3) = '0/0',
+    'bar: width clip keeps count');
+  { 主题装饰面：当前命中反色块（Bg = Primary）、普通命中轻 tint（Bg = Surface） }
+  LCur := ThemeStyleFindCurrent(TuiThemeBuild(ttGrokNight));
+  LMat := ThemeStyleFindMatch(TuiThemeBuild(ttGrokNight));
+  CheckTrue(ColorEquals(LCur.Bg, TuiThemeBuild(ttGrokNight).Primary),
+    'theme: current hit uses Primary bg');
+  CheckTrue(ColorEquals(LMat.Bg, TuiThemeBuild(ttGrokNight).Surface),
+    'theme: match tint uses Surface bg');
+end;
+
+{ ── E3-T2 filestate 查找态：命中计数 / 循环环绕 / 单撤销步替换 /
+  全部替换单撤销步 / 行号 clamp / Esc 状态复位 ── }
+procedure TestFilestateFind;
+var
+  LEd: TEditorFile;
+  LTok: array[0..15] of TToken;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('f.txt', 'abc abc abc'#10'abc', lgPascal),
+      'find opens');
+    CheckEqual(Int64(4), Int64(LEd.FindBegin('abc', False)),
+      'find begin count');
+    CheckEqual(Int64(0), Int64(LEd.FindCursor),
+      'find begin prefers caret 0');
+    CheckTrue(LEd.FindStep(1) and (LEd.FindCursor = 1) and
+      (LEd.Editor.CaretByte = 4), 'find step forward');
+    CheckTrue(LEd.FindStep(1) and (LEd.FindCursor = 2) and
+      (LEd.Editor.CaretByte = 8), 'find step forward 2');
+    CheckTrue(LEd.FindStep(1) and (LEd.FindCursor = 3) and
+      (LEd.Editor.CaretByte = 12), 'find step forward 3');
+    CheckTrue(LEd.FindStep(1), 'find step wrap consumed');
+    CheckEqual(Int64(0), Int64(LEd.FindCursor), 'find step wraps to first');
+    CheckEqual(Int64(0), Int64(LEd.Editor.CaretByte),
+      'find step wrap moves caret to first hit');
+    CheckTrue(LEd.FindStep(-1), 'find step back consumed');
+    CheckEqual(Int64(3), Int64(LEd.FindCursor), 'find step back wraps to last');
+    CheckEqual(Int64(12), Int64(LEd.Editor.CaretByte),
+      'find step moves caret to hit start');
+    CheckTrue(LEd.FindStep(0) and (LEd.Editor.CaretByte = 12),
+      'find step 0 keeps caret');
+    { 单次替换：内容 + caret（替换文末）+ 单撤销步 }
+    CheckTrue(LEd.FindStep(1) and (LEd.FindCursor = 0),
+      'find step wraps back to first before replace');
+    CheckTrue(LEd.ReplaceCurrent('XY'), 'replace current ok');
+    CheckTrue(LEd.Editor.Content = 'XY abc abc'#10'abc',
+      'replace current text');
+    CheckEqual(Int64(2), Int64(LEd.Editor.CaretByte),
+      'replace current caret after replacement');
+    CheckEqual(Int64(3), Int64(LEd.FindHitCount),
+      'replace current recomputes hits');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'replace current undo consumed');
+    CheckTrue(LEd.Editor.Content = 'abc abc abc'#10'abc',
+      'replace current single undo step');
+    { 全部替换：计数 + 内容 + 单撤销步 }
+    CheckEqual(Int64(4), Int64(LEd.FindBegin('abc', False)),
+      'replace all re-find');
+    CheckEqual(Int64(4), Int64(LEd.ReplaceAllOccurrences('Z')),
+      'replace all count');
+    CheckTrue(LEd.Editor.Content = 'Z Z Z'#10'Z', 'replace all text');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'replace all undo consumed');
+    CheckTrue(LEd.Editor.Content = 'abc abc abc'#10'abc',
+      'replace all single undo step');
+    { 全跨重置快路（W4）：全替换/撤销后文档域行数与行表同长，首行按**新文本**
+      重新分词（旧 token 不残留）——ResetDoc 快路与增量路径语义等价 }
+    CheckEqual(Int64(2), Int64(LEd.Highlight.LineCount),
+      'replace all doc rows mirror');
+    CheckEqual(Int64(2), Int64(LEd.Highlight.UpgradeToLine(LEd.LineCount - 1)),
+      'replace all doc drains');
+    CheckTrue(LEd.Highlight.UpgradeTokens(1, @LTok[0], 16) > 0,
+      'replace all doc row 1 tokens');
+    { 缩行全替换（删掉唯一换行 → 2 行变 1 行）：行表/文档域/撤销三面同步 }
+    CheckEqual(Int64(1), Int64(LEd.FindBegin(#10, False)),
+      'shrink find newline');
+    CheckEqual(Int64(1), Int64(LEd.ReplaceAllOccurrences('')),
+      'shrink replace count');
+    CheckTrue(LEd.EditorContent = 'abc abc abcabc', 'shrink text');
+    CheckEqual(Int64(1), Int64(LEd.LineCount), 'shrink rows');
+    CheckEqual(Int64(1), Int64(LEd.Highlight.LineCount), 'shrink doc rows');
+    CheckTrue(LEd.Highlight.UpgradeTokens(0, @LTok[0], 16) > 0,
+      'shrink doc row 0 tokens');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'shrink undo consumed');
+    CheckTrue(LEd.EditorContent = 'abc abc abc'#10'abc', 'shrink undo text');
+    CheckEqual(Int64(2), Int64(LEd.LineCount), 'shrink undo rows');
+    CheckEqual(Int64(2), Int64(LEd.Highlight.LineCount),
+      'shrink undo doc rows mirror');
+    { 行号：1-based，clamp 到 [1, LineCount] }
+    CheckTrue(LEd.GotoLine(2) and (LEd.Editor.CaretByte = 12),
+      'goto line 2');
+    CheckTrue(LEd.GotoLine(99) and (LEd.Editor.CaretByte = 12),
+      'goto clamps to last line');
+    CheckTrue(LEd.GotoLine(-3) and (LEd.Editor.CaretByte = 0),
+      'goto clamps to first line');
+    CheckFalse(LEd.FindHitTruncated, 'find: small set not truncated');
+    { Esc 关栏状态复位 = FindClose：活动旗 + 命中 + 当前索引全清 }
+    LEd.FindClose;
+    CheckFalse(LEd.FindActive, 'find close clears active');
+    CheckEqual(Int64(0), Int64(LEd.FindHitCount), 'find close clears hits');
+    CheckEqual(Int64(-1), Int64(LEd.FindCursor), 'find close clears cursor');
+    CheckTrue(LEd.FindQuery = '', 'find close clears query');
+    { 空查询：保持查找态但零命中 }
+    CheckEqual(Int64(0), Int64(LEd.FindBegin('', False)),
+      'find empty query stays active with zero hits');
+    CheckTrue(LEd.FindActive, 'find empty query active flag');
+    LEd.FindClose;
+  finally
+    LEd.Free;
+  end;
+end;
+
+{ ── E3-T2 页级查找栏：Ctrl+F/H/G、增量命中、Enter 提交、F3/Ctrl+N/P 环绕、
+   Esc 复位、Alt+W 整词、单次/全部替换、页脚栏文 ── }
+procedure TestEditorPageFindBar;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  LQuery: string;
+  I: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl.Open('fb.txt', 'alpha beta'#10'alpha gamma'#10'alpha',
+      tfrOk, 28, False, True, '', LFail), 'bar page opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(LHandled and (Ctl.BarKind = ebkFind), 'ctrl+f opens find bar');
+    CheckTrue(Ctl.BarText = '▸', 'bar starts empty');
+    LQuery := 'alp';
+    for I := 1 to System.Length(LQuery) do
+      Ctl.KeyOp(KeyCharEvent(Ord(LQuery[I]), []).Key, LEffects, LHandled);
+    CheckEqual(Int64(3), Int64(Ctl.Ed.FindHitCount), 'bar live hit count');
+    CheckTrue(Ctl.BarText = '▸alp  1/3', 'bar live text');
+    { Backspace 逐字素退格 → 命中重算 }
+    Ctl.KeyOp(KeyCodeEvent(kcBackspace, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(3), Int64(Ctl.Ed.FindHitCount),
+      'backspace to "al" keeps 3 hits');
+    CheckTrue(Ctl.BarText = '▸al  1/3', 'bar after backspace');
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    CheckTrue((Ctl.BarKind = ebkNone) and Ctl.Ed.FindActive,
+      'enter closes bar and keeps find state');
+    CheckEqual(Int64(0), Int64(Ctl.Ed.Editor.CaretByte),
+      'enter snaps caret to current hit');
+    CheckTrue(Ctl.KeyOp(KeyFunctionEvent(3, []).Key, LEffects, LHandled) = 0,
+      'f3 consumed');
+    CheckEqual(Int64(1), Int64(Ctl.Ed.FindCursor), 'f3 next');
+    Ctl.KeyOp(KeyFunctionEvent(3, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(2), Int64(Ctl.Ed.FindCursor), 'f3 next 2');
+    Ctl.KeyOp(KeyFunctionEvent(3, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(0), Int64(Ctl.Ed.FindCursor), 'f3 wraps');
+    Ctl.KeyOp(KeyFunctionEvent(3, [kmShift]).Key, LEffects, LHandled);
+    CheckEqual(Int64(2), Int64(Ctl.Ed.FindCursor), 'shift+f3 wraps back');
+    Ctl.KeyOp(KeyCharEvent(Ord('n'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckEqual(Int64(0), Int64(Ctl.Ed.FindCursor), 'ctrl+n next');
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckEqual(Int64(2), Int64(Ctl.Ed.FindCursor), 'ctrl+p prev');
+    { Esc 首按清查找态，页面仍在场（再按才进 core 关页臂） }
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.Ed.FindActive, 'esc clears find state');
+    CheckEqual(Int64(0), Int64(Ctl.Ed.FindHitCount), 'esc clears hit set');
+    CheckTrue(Ctl.Active, 'esc keeps page open');
+    { Ctrl+G：空行号 → 行文；数字 → clamp 跳转 }
+    Ctl.KeyOp(KeyCharEvent(Ord('g'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.BarKind = ebkGoto, 'ctrl+g opens goto bar');
+    CheckTrue(Ctl.BarText = '▸:', 'goto bar starts empty');
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.BarText = kEditorBarBadLine, 'goto empty rejected');
+    Ctl.KeyOp(KeyCharEvent(Ord('2'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.BarKind = ebkNone, 'goto closes on enter');
+    CheckEqual(Int64(11), Int64(Ctl.Ed.Editor.CaretByte), 'goto line 2 caret');
+    Ctl.KeyOp(KeyCharEvent(Ord('g'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('9'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('9'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(23), Int64(Ctl.Ed.Editor.CaretByte),
+      'goto clamps to last line');
+    { 回首行：查找从光标处起步，保证单次替换命中第 1 处 }
+    Ctl.KeyOp(KeyCharEvent(Ord('g'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('1'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(0), Int64(Ctl.Ed.Editor.CaretByte), 'goto line 1 caret');
+    { Ctrl+H：Tab 切字段；Enter 单次替换；Ctrl+Enter 全部替换 }
+    Ctl.KeyOp(KeyCharEvent(Ord('h'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue((Ctl.BarKind = ebkReplace) and (Ctl.BarField = 0),
+      'ctrl+h opens replace bar');
+    LQuery := 'alpha';
+    for I := 1 to System.Length(LQuery) do
+      Ctl.KeyOp(KeyCharEvent(Ord(LQuery[I]), []).Key, LEffects, LHandled);
+    CheckEqual('▸alpha→  1/3', Ctl.BarText, 'replace bar query field');
+    Ctl.KeyOp(KeyCodeEvent(kcTab, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(1), Int64(Ctl.BarField), 'tab switches to replace field');
+    Ctl.KeyOp(KeyCharEvent(Ord('X'), []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.BarText = 'alpha→▸X  1/3', 'replace bar replace field');
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.Ed.Editor.Content = 'X beta'#10'alpha gamma'#10'alpha',
+      'replace one text');
+    CheckEqual(Int64(2), Int64(Ctl.Ed.FindHitCount), 'replace one re-hits');
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.Ed.Editor.Content = 'X beta'#10'X gamma'#10'X',
+      'replace all text');
+    CheckTrue(Ctl.BarText = '2 处已替换', 'replace all note in bar');
+    { 栏开时 Ctrl+Z 直达编辑面撤销（note 清除）+ Ctrl+Y 重做 }
+    Ctl.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.Ed.Editor.Content = 'X beta'#10'alpha gamma'#10'alpha',
+      'bar ctrl+z undoes replace all');
+    CheckFalse(Ctl.BarText = '2 处已替换', 'bar note cleared after undo');
+    Ctl.KeyOp(KeyCharEvent(Ord('y'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.Ed.Editor.Content = 'X beta'#10'X gamma'#10'X',
+      'bar ctrl+y redoes replace all');
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.BarKind = ebkNone, 'esc closes replace bar');
+    { Alt+W 整词：'foo foobar' 查询 'foo' 2 → 1 命中，栏文带 W 标 }
+    CheckTrue(Ctl.Open('fb2.txt', 'foo foobar', tfrOk, 10, False, True, '', LFail),
+      'whole word page opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    LQuery := 'foo';
+    for I := 1 to System.Length(LQuery) do
+      Ctl.KeyOp(KeyCharEvent(Ord(LQuery[I]), []).Key, LEffects, LHandled);
+    CheckEqual(Int64(2), Int64(Ctl.Ed.FindHitCount), 'whole word baseline');
+    Ctl.KeyOp(KeyCharEvent(Ord('w'), [kmAlt]).Key, LEffects, LHandled);
+    CheckEqual(Int64(1), Int64(Ctl.Ed.FindHitCount), 'alt+w whole word 1 hit');
+    CheckTrue(Ctl.BarText = '▸foo  W 1/1', 'alt+w bar mark');
+    Ctl.KeyOp(KeyCharEvent(Ord('w'), [kmAlt]).Key, LEffects, LHandled);
+    CheckEqual(Int64(2), Int64(Ctl.Ed.FindHitCount), 'alt+w toggles back');
+    { 选区预填：Ctrl+A 后 Ctrl+F → 查询 = 选中文本 }
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.BarText = '▸foo foobar  1/1', 'ctrl+f prefills selection');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ ── E3-T2 渲染面：gutter 行号（含 10k 行夹具）/ 命中山双色 / 关查找后
+  tint 清除（行缓存失效）/ 页脚栏文 ── }
+procedure TestEditorPageFindRender;
+const
+  kGut = 3;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail, LText, LQuery: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LCur, LMat: TStyle;
+  I: Integer;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  LCur := ThemeStyleFindCurrent(Th);
+  LMat := ThemeStyleFindMatch(Th);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 24, 8);       { 头 1 + 正文 6 + 脚 1 }
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 8), TCell(CELL_EMPTY));
+  try
+    LText := 'needle one'#10'plain'#10'plain'#10'plain'#10'plain'#10'needle two';
+    CheckTrue(Ctl.Open('rf.txt', LText, tfrOk, System.Length(LText), False,
+      True, '', LFail), 'find render opens');
+    Ctl.Render(LB, L);
+    CheckTrue(System.Copy(RowAsString(LB, 1), 1, 3) = ' 1 ',
+      'gutter row 1 number (6 lines -> 3 cols)');
+    CheckTrue(System.Copy(RowAsString(LB, 6), 1, 3) = ' 6 ',
+      'gutter row 6 number');
+    CheckTrue(System.Copy(RowAsString(LB, 1), 4, 6) = 'needle',
+      'body starts after gutter');
+    { Ctrl+F + needle + Enter：当前命中 = 首个（光标落点），整行双色 }
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    LQuery := 'needle';
+    for I := 1 to System.Length(LQuery) do
+      Ctl.KeyOp(KeyCharEvent(Ord(LQuery[I]), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    Ctl.Render(LB, L);
+    { 当前命中：x=3 是光标块（invert 选区底），x=4 起见当前命中底色 }
+    CheckTrue(ColorEquals(LB.CellAt(kGut + 1, 1)^.Fg, LCur.Fg) and
+      ColorEquals(LB.CellAt(kGut + 1, 1)^.Bg, LCur.Bg),
+      'current hit styled (Primary bg)');
+    CheckTrue(ColorEquals(LB.CellAt(kGut, 6)^.Bg, LMat.Bg),
+      'other hit tinted (Surface bg)');
+    CheckTrue(ColorEquals(LB.CellAt(kGut + 6, 6)^.Bg, CELL_EMPTY.Bg),
+      'text after hit on non-cursor row keeps base');
+    CheckTrue(ColorEquals(LB.CellAt(kGut + 6, 1)^.Bg,
+      ThemeStyleSelection(Th).Bg), 'text after hit on cursor row keeps base');
+    { Esc 清查找：装饰必须随行缓存失效一起消失（旧 tint 不残留） }
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    Ctl.Render(LB, L);
+    CheckTrue(ColorEquals(LB.CellAt(kGut + 1, 1)^.Bg,
+      ThemeStyleSelection(Th).Bg), 'current hit cleared after esc');
+    CheckTrue(ColorEquals(LB.CellAt(kGut, 6)^.Bg, CELL_EMPTY.Bg),
+      'match tint cleared after esc');
+    { 10k 行夹具：gutter = 位数 5 + 1 = 6 列；行号随 LineCount，末行 10000 }
+    System.SetLength(LText, 9999 * 2 + 1);
+    for I := 0 to 9998 do
+    begin
+      LText[I * 2 + 1] := 'x';
+      LText[I * 2 + 2] := #10;
+    end;
+    LText[System.Length(LText)] := 'x';
+    CheckTrue(Ctl.Open('big.txt', LText, tfrOk, System.Length(LText), False,
+      True, '', LFail), 'gutter 10k opens');
+    CheckEqual(Int64(10000), Int64(Ctl.Ed.LineCount),
+      'gutter fixture line count');
+    Ctl.Render(LB, L);
+    CheckTrue(System.Copy(RowAsString(LB, 1), 1, 6) = '    1 ',
+      'gutter 10k row 1 (6 cols)');
+    CheckTrue(System.Copy(RowAsString(LB, 1), 7, 1) = 'x',
+      'gutter 10k body starts at x=6');
+    Ctl.KeyOp(KeyCharEvent(Ord('g'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('1'), []).Key, LEffects, LHandled);
+    for I := 1 to 4 do
+      Ctl.KeyOp(KeyCharEvent(Ord('0'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    Ctl.Render(LB, L);
+    CheckTrue(System.Copy(RowAsString(LB, 6), 1, 6) = '10000 ',
+      'gutter last line number = LineCount');
+    { 页脚栏文：Ctrl+F 空查询 → 强调带 + '▸' }
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.Render(LB, L);
+    CheckTrue(System.Copy(RowAsString(LB, 7), 1, 3) = '▸',
+      'footer bar text: [' + RowAsString(LB, 7) + ']');
+    CheckTrue(ColorEquals(LB.CellAt(0, 7)^.Bg, ThemeStyleFocus(Th).Bg),
+      'footer bar emphasis band');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
 begin
   T := TTestSuite.Create('tui editor (E-EDITOR)');
   T.Test('file open gate', @TestFileOpenGate);
@@ -2760,6 +3221,11 @@ begin
   T.Test('filestate paste at caret (R27)', @TestFilestatePasteAtCaret);
   T.Test('editor page paste note (R27)', @TestEditorPagePasteNote);
   T.Test('filestate caret bytes + grapheme (R27)', @TestFilestateCaretBytes);
+
+  T.Test('find matcher single source (E3-T2)', @TestFindMatcher);
+  T.Test('filestate find state (E3-T2)', @TestFilestateFind);
+  T.Test('editor page find bar (E3-T2)', @TestEditorPageFindBar);
+  T.Test('editor page find render (E3-T2)', @TestEditorPageFindRender);
   T.Test('editor page render caret/tab/selection (R27)',
     @TestEditorPageRenderCaretTabSelection);
   T.Test('editor page diff tint (R38)', @TestEditorPageDiffTint);
