@@ -13,7 +13,7 @@
   `port`、`facade`、`launch`、`launch.policy`、`runtimeport`、`runtimeport.cells`、`foldpersist`
   （+ `memo` codec 纯面、`memostore` 落盘桥：M-memo 新增，同 core-base 内聚，
   `port/foldpersist` 同列；`runtimeport` 零改，行数封顶 1800 保持）
-- `view(21+1)`：`blockrender`、`dirty`、`input`、`layout`、`modal`、`render`、`render.row`、`review`,
+- `view(22+1)`：`blockrender`、`dirty`、`input`、`layout`、`modal`、`render`、`render.row`、`rowrender`、`review`,
   `scroll`、`scrollback.compat`、`scrollback.layout`、`scrollback.mermaid`、
   `scrollback.model`、`scrollback.projection`、`scrollback.types`、`scrollback.viewport`、
   `selection`、`terminal`、`tree`、`tree.nav`、`tree.tokens`（+ `sessiontree.view` 左栏绘制叶，按实现归 view）
@@ -41,7 +41,7 @@
 - `app(1)` 中枢：允 `core-base/view/feature`；禁 `→session.*` 与 `→装配顶`
   （`loop/loop.services/launch/facade/runtimeport`），防 `app↔session` 成环。
   现状 `app→escape/scrollback.types` 为中枢→叶合法。
-- `view(21)`：允 `core-base/view/feature`；禁 `→session.*` 与 `→app/装配顶`。
+- `view(22)`：允 `core-base/view/feature`；禁 `→session.*` 与 `→app/装配顶`。
   现状 `input→port`（叶→底座）、`render→img/syntax/theme`（投影→原语）、
   `modal→theme/scroll`（外壳→原语/滚动）、`session.view→modal`（聚合→叶）合法；
   `view→session` 缺席故禁后仍绿。

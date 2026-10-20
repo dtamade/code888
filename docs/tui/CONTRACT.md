@@ -2071,6 +2071,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   全族 1-based（pascal/diff/markdown/shell 逐家核实）→ 本域 `ByteFrom` 0-based
   （`Start - 1`）；缺换算会让升级面每个 token 的首字节落基色、色段右移一格
   （W1a 起潜伏至 R38 被 diff 行级 tint 腿抓出）。
+  **样式属性表（W2c T8-α）**：`SyntaxPalette` 元素由 `TColor` 升为
+  `TTuiSyntaxStyle = record Fg: TColor; Bold, Italic, Underline: Boolean end`；
+  五主题共用 `FillSyntaxPalette` 单源（keyword/type Bold、comment Italic，其余仅
+  色相）。渲染单点 `TuiRowStyleWith`（`rowrender`）：前景按 token 覆盖（`tkText`
+  保留基色），三属性以增量位并入（`WithModifier` 同时清同位 SubMod，token 显式
+  属性胜过基样式抑制）；选区反色保留属性位。行缓存键 `StyleKey` 逐位混入三属性
+  （改属性必换键，不假命中）；主题对比度校验只取 `Fg`（属性不改可读性判定，腿钉
+  「只改属性不触发校验」）。验收：五主题表腿（`test_tui_theme`）+ 属性位/换键/
+  选区保留腿（`test_rowrender`）。
 
 ### E1.2 窄口追加（`code888.tui.port`；桥只报事实，裁决留 TUI）
 

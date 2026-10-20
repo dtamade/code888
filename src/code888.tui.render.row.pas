@@ -20,9 +20,9 @@ interface
 uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.style,
-  nextpas.core.tui.color,
   code888.tui.scrollback.types,
   code888.tui.syntax,
+  code888.tui.theme,
   code888.tui.rowrender;
 
 type
@@ -36,7 +36,7 @@ function RenderRowInvertStyle(const A: TStyle): TStyle;
   ALeftX = 主列左缘（左树在场时 = 32，无左树 = 0）。 }
 procedure RenderRow(ABuf: TBuffer; ARow: Integer;
   const AView: TScrollbackViewLine; const ABase: TStyle;
-  const ASyntax: array of TColor; var AColMap: TColMapArray;
+  const ASyntax: array of TTuiSyntaxStyle; var AColMap: TColMapArray;
   ALeftX: Integer = 0);
 
 implementation
@@ -48,7 +48,7 @@ end;
 
 procedure RenderRow(ABuf: TBuffer; ARow: Integer;
   const AView: TScrollbackViewLine; const ABase: TStyle;
-  const ASyntax: array of TColor; var AColMap: TColMapArray;
+  const ASyntax: array of TTuiSyntaxStyle; var AColMap: TColMapArray;
   ALeftX: Integer);
 var
   LRow: TTuiRowView;

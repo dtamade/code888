@@ -26,10 +26,12 @@ uses
   nextpas.core.tui.cell,
   nextpas.core.tui.style,
   nextpas.core.tui.color,
+  nextpas.core.tui.modifier,
   nextpas.core.checksum.fnv64,
   code888.version,
   code888.tui.selection,
-  code888.tui.syntax;
+  code888.tui.syntax,
+  code888.tui.theme;
 
 type
   { 选区区间（布局同 TScrollbackSelRun；行视图借用，不拥有） }
@@ -90,7 +92,8 @@ function TuiRowMap(AP: PAnsiChar; ALen, AWidth: Integer;
 { 单行写入（整行 / 窗口）：token 分色 + 选区反色；AFill = 先以 ABase 填满行
   （编辑页背景）；AWidth <= 0 = 整行映射（与旧 RenderRow 等价）。 }
 procedure TuiRowWrite(ABuf: TBuffer; ARow, AX, AWidth: Integer;
-  const ALine: TTuiRowView; ABase: TStyle; const APalette: array of TColor;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const APalette: array of TTuiSyntaxStyle;
   var AColMap: TColMapArray; AFill: Boolean);
 
 type
@@ -140,7 +143,7 @@ type
       ASlot: PRowSlot): Boolean;
     procedure WriteCore(ABuf: TBuffer; ARow, AX, AWidth: Integer;
       const ALine: TTuiRowView; ATokens: PTuiTokenSpan; ATokCount: Integer;
-      ABase: TStyle; const APalette: array of TColor;
+      ABase: TStyle; const APalette: array of TTuiSyntaxStyle;
       var AColMap: TColMapArray; AScanned, AMapWidth: Integer; AFill: Boolean);
   public
     constructor Create(ATokens: TTuiTokensInto);
@@ -149,7 +152,7 @@ type
       不做回读校验——仅限调用方自证缓冲未变的场景）。 }
     function RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
       const ALine: TTuiRowView; ABase: TStyle;
-      const APalette: array of TColor; AFill: Boolean;
+      const APalette: array of TTuiSyntaxStyle; AFill: Boolean;
       ASkipReadback: Boolean = False): Boolean;
     procedure Invalidate(ARow: Integer);
     procedure InvalidateAll;
@@ -198,14 +201,26 @@ begin
 end;
 
 function StyleKey(const ABase: TStyle;
-  const APalette: array of TColor): QWord;
+  const APalette: array of TTuiSyntaxStyle): QWord;
 var
   I: Integer;
+  LFlags: QWord;
 begin
   Result := Fnv1a64Of(ABase, SizeOf(TStyle));
   Result := MixQ(Result, QWord(System.Length(APalette)));
   for I := 0 to System.Length(APalette) - 1 do
-    Result := MixQ(Result, Fnv1a64Of(APalette[I], SizeOf(TColor)));
+  begin
+    Result := MixQ(Result, Fnv1a64Of(APalette[I].Fg, SizeOf(TColor)));
+    { 属性逐位入键：改 Bold/Italic/Underline 必然换键，行缓存不得假命中 }
+    LFlags := 0;
+    if APalette[I].Bold then
+      LFlags := LFlags or 1;
+    if APalette[I].Italic then
+      LFlags := LFlags or 2;
+    if APalette[I].Underline then
+      LFlags := LFlags or 4;
+    Result := MixQ(Result, LFlags);
+  end;
 end;
 
 function TuiSelRunsHash(ARuns: PTuiSelRun; ACount: Integer): QWord;
@@ -230,6 +245,23 @@ begin
   Result := A;
   Result.Fg := A.Bg;
   Result.Bg := A.Fg;
+end;
+
+{ token 样式应用单点（E3-T8 F13）：前景按 AUseFg 覆盖，三个属性以增量
+  位并入（`WithModifier` 同时清同位 SubMod——token 显式属性胜过基样式抑制）。
+  tkText 保留基色（既有语义：普通文本 = 块基础色），属性仍照常应用。 }
+function TuiRowStyleWith(const ABase: TStyle; const A: TTuiSyntaxStyle;
+  AUseFg: Boolean): TStyle; inline;
+begin
+  Result := ABase;
+  if AUseFg then
+    Result.Fg := A.Fg;
+  if A.Bold then
+    Result := Result.WithModifier([mbBold]);
+  if A.Italic then
+    Result := Result.WithModifier([mbItalic]);
+  if A.Underline then
+    Result := Result.WithModifier([mbUnderlined]);
 end;
 
 function TuiRowTokId(ABlock, ALine, ASeg: Integer): Int64;
@@ -277,7 +309,7 @@ end;
   段写受缓冲右缘钳制（与旧 RenderRow 同语义）；AMapWidth = 已扫显示宽。 }
 procedure TuiRowWriteMapped(ABuf: TBuffer; ARow, AX, AWidth: Integer;
   const ALine: TTuiRowView; ATokens: PTuiTokenSpan; ATokCount: Integer;
-  ABase: TStyle; const APalette: array of TColor;
+  ABase: TStyle; const APalette: array of TTuiSyntaxStyle;
   var AColMap: TColMapArray; AScanned, AMapWidth: Integer; AFill: Boolean);
 const
   kTabFill: array[1..CODE888_TUI_TAB_WIDTH] of AnsiChar = '    ';
@@ -488,14 +520,10 @@ begin
       end;
       if LSegEndByte > LByteCur then
       begin
-        if ATokens[LTokI].Kind = tkText then
-          LStyle := ABase
-        else
-        begin
-          LStyle := ABase;
-          if Ord(ATokens[LTokI].Kind) < System.Length(APalette) then
-            LStyle.Fg := APalette[Ord(ATokens[LTokI].Kind)];
-        end;
+        LStyle := ABase;
+        if Ord(ATokens[LTokI].Kind) < System.Length(APalette) then
+          LStyle := TuiRowStyleWith(ABase, APalette[Ord(ATokens[LTokI].Kind)],
+            ATokens[LTokI].Kind <> tkText);
         WriteSeg(LByteCur, LSegEndByte, LCol, LStyle);
       end;
       LCol := LTokTo;
@@ -537,7 +565,8 @@ begin
 end;
 
 procedure TuiRowWrite(ABuf: TBuffer; ARow, AX, AWidth: Integer;
-  const ALine: TTuiRowView; ABase: TStyle; const APalette: array of TColor;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const APalette: array of TTuiSyntaxStyle;
   var AColMap: TColMapArray; AFill: Boolean);
 var
   LScanned, LWidth: Integer;
@@ -751,7 +780,7 @@ end;
 
 procedure TRowRenderService.WriteCore(ABuf: TBuffer; ARow, AX, AWidth: Integer;
   const ALine: TTuiRowView; ATokens: PTuiTokenSpan; ATokCount: Integer;
-  ABase: TStyle; const APalette: array of TColor;
+  ABase: TStyle; const APalette: array of TTuiSyntaxStyle;
   var AColMap: TColMapArray; AScanned, AMapWidth: Integer; AFill: Boolean);
 begin
   TuiRowWriteMapped(ABuf, ARow, AX, AWidth, ALine, ATokens, ATokCount,
@@ -760,7 +789,7 @@ end;
 
 function TRowRenderService.RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
   const ALine: TTuiRowView; ABase: TStyle;
-  const APalette: array of TColor; AFill: Boolean;
+  const APalette: array of TTuiSyntaxStyle; AFill: Boolean;
   ASkipReadback: Boolean): Boolean;
 var
   LSlot: PRowSlot;

@@ -68,7 +68,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin smoke-quick stress-quick purge \
+.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-fixtures smoke-quick stress-quick purge \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -535,9 +535,26 @@ bench-reactor: bench-reactor-bin
 	@sh scripts/full-guard.sh bench bench-reactor
 	$(BIN_DIR)/bench_reactor $(or $(REACTOR_CONNS),256) $(or $(REACTOR_REQS),4) $(or $(REACTOR_WORKERS),8)
 
+# E-EDITOR3 T4 编辑页 bench 夹具（确定性生成器；产物 build/fixtures/ gitignored
+# 不入仓）：已存在且 --check 通过即复用，不重生成；缺失/漂移才重生成。
+bench-fixtures:
+	@mkdir -p $(BUILD)/fixtures
+	@if python3 $(ROOT)/tests/tui/fixtures/gen_page_frame_fixture.py --lines 10000 --bytes 249856 --check $(BUILD)/fixtures/e3-10k-244k.txt >/dev/null 2>&1; then \
+	  echo "bench-fixtures: e3-10k-244k.txt reuse (check PASS)"; \
+	else \
+	  python3 $(ROOT)/tests/tui/fixtures/gen_page_frame_fixture.py --lines 10000 --bytes 249856 --out $(BUILD)/fixtures/e3-10k-244k.txt; \
+	fi
+	@if python3 $(ROOT)/tests/tui/fixtures/gen_page_frame_fixture.py --lines 10000 --bytes 986112 --check $(BUILD)/fixtures/e3-963k.txt >/dev/null 2>&1; then \
+	  echo "bench-fixtures: e3-963k.txt reuse (check PASS)"; \
+	else \
+	  python3 $(ROOT)/tests/tui/fixtures/gen_page_frame_fixture.py --lines 10000 --bytes 986112 --out $(BUILD)/fixtures/e3-963k.txt; \
+	fi
+
 # M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端，同上隔离）
-bench-tui-bin: dirs check-core
-	sh scripts/compile-pas.sh bench_tui $(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(CODE888_SRC_ALL)
+# -Fu$(ROOT)/tests/tui：编辑页 bench 复用 TFakeRuntimePort 装配腿（同
+# e3t3-rowrender-probe 写法）；夹具经 bench-fixtures 先备好。
+bench-tui-bin: dirs check-core bench-fixtures
+	sh scripts/compile-pas.sh bench_tui $(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(ROOT)/tests/tui -- $(CODE888_SRC_ALL)
 bench-tui: bench-tui-bin
 	@sh scripts/full-guard.sh bench bench-tui
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_tui

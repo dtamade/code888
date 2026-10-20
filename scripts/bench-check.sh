@@ -68,6 +68,15 @@ tui.AnsiParse.CSI-only:35
 tui.Editor.edit-apply:1095
 tui.Editor.highlight-upgrade:491
 tui.Editor.undo-push:5850
+# E-EDITOR3 T4（W2b）编辑页三行（旧行零改；新行 K121 初值 = 本机 5 轮实测
+# 最差中位数 ×5，BENCH_MIN_MS=200 门窗，2026-10-20，证据 w2b-bench-raw-r[1-5].log）：
+# page-frame 170.11/158.85/181.34/182.12/225.25µs → 最差 225.25×5=1126.25→1130；
+# page-frame-963k 177.18/210.06/191.02/178.27/218.27µs → 218.27×5=1091.35→1095；
+# type-latency 289.92/347.41/371.87/412.02/365.47µs → 412.02×5=2060.10→2065。
+# 有效 FAIL 门 452/438/826（表值×0.40 ≈ 最差×2），挡 ≥2× 结构性回归。
+tui.Editor.page-frame:1130
+tui.Editor.page-frame-963k:1095
+tui.Editor.type-latency:2065
 # P1（surpass-final §5）：steer 帧延迟 + prune 规划吞吐（200ms 门窗 5 轮最差值 ×5；
 # 证据 bench-phase1-r[1-5].log：steer 最差 1.07ms→5350；prune 最差 1.35ms→6750）。
 runtime.Steer.submit-drain:5350

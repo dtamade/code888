@@ -25,6 +25,15 @@ uses
   code888.version;
 
 type
+  { 语法 token 样式（E3-T8 F13）：前景色 + 三个 SGR 属性位。
+    属性不参与 ThemeValidate 对比度判据（只判 .Fg vs Bg 与 Fg 互区分）。 }
+  TTuiSyntaxStyle = record
+    Fg: TColor;
+    Bold: Boolean;
+    Italic: Boolean;
+    Underline: Boolean;
+  end;
+
   { 弹窗/模态专属 token——双背景浮起感（tui-design PopupTheme 参照） }
   TTuiPopupTheme = record
     Background: TColor;   { 弹窗底（比主 Bg 更深 = 浮起） }
@@ -65,8 +74,9 @@ type
     RowFocus: TColor;      { 焦点行 }
     Dim: TColor;           { 弱化文字 }
     Popup: TTuiPopupTheme; { 弹窗专属 }
-    { 语法色板（S17b）：token 类型 → 前景色；极性安全由 ThemeValidate 兜底 }
-    SyntaxPalette: array[TTuiTokenKind] of TColor;
+    { 语法样式表（S17b + E3-T8）：token 类型 → 前景色 + 字重/斜体/下划线；
+      极性安全由 ThemeValidate 兜底（只判 Fg，属性不参与对比） }
+    SyntaxPalette: array[TTuiTokenKind] of TTuiSyntaxStyle;
   end;
 
   TTuiThemeId = (ttGrokNight, ttObsidian, ttAtelier, ttCatppuccinMocha, ttTokyoNight);
@@ -231,6 +241,33 @@ begin
   Result := Rgb01(R, G, B);
 end;
 
+function SynStyle(const AFg: TColor; ABold, AItalic, AUnderline: Boolean): TTuiSyntaxStyle; inline;
+begin
+  Result.Fg := AFg;
+  Result.Bold := ABold;
+  Result.Italic := AItalic;
+  Result.Underline := AUnderline;
+end;
+
+{ E3-T8：token 属性表单源（五主题共用一套字重口径，仅 Fg 取各自 token 色）。
+  可读性理由：kw/type 加粗给语法骨架以非色彩权重（弱终端/色觉差异仍可辨）；
+  comment 斜体与代码正文分层（不占 fg 色阶，注释仍是最弱前景）；
+  string/number/operator/text 保持常规——色相与对比门已区分，再叠字重会
+  打乱等宽代码的列节奏；added/removed 保持常规，增删语义由 +/- 形态
+  + Ok/Err 色承载（见 ThemeValidate R38 注）。 }
+procedure FillSyntaxPalette(var T: TTuiTheme);
+begin
+  T.SyntaxPalette[tkKeyword]  := SynStyle(T.Primary, True, False, False);
+  T.SyntaxPalette[tkString]   := SynStyle(T.Ok, False, False, False);
+  T.SyntaxPalette[tkComment]  := SynStyle(T.Dim, False, True, False);
+  T.SyntaxPalette[tkNumber]   := SynStyle(T.Warn, False, False, False);
+  T.SyntaxPalette[tkType]     := SynStyle(T.Info, True, False, False);
+  T.SyntaxPalette[tkOperator] := SynStyle(T.Soft, False, False, False);
+  T.SyntaxPalette[tkText]     := SynStyle(T.Text, False, False, False);
+  T.SyntaxPalette[tkAdded]    := SynStyle(T.Ok, False, False, False);
+  T.SyntaxPalette[tkRemoved]  := SynStyle(T.Err, False, False, False);
+end;
+
 function TuiThemeBuild(AId: TTuiThemeId): TTuiTheme;
 begin
   Result := Default(TTuiTheme);
@@ -263,15 +300,6 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
-        Result.SyntaxPalette[tkString]   := Result.Ok;
-        Result.SyntaxPalette[tkComment]  := Result.Dim;
-        Result.SyntaxPalette[tkNumber]   := Result.Warn;
-        Result.SyntaxPalette[tkType]     := Result.Info;
-        Result.SyntaxPalette[tkOperator] := Result.Soft;
-        Result.SyntaxPalette[tkText]     := Result.Text;
-        Result.SyntaxPalette[tkAdded]    := Result.Ok;
-        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
     ttObsidian:
       begin
@@ -301,15 +329,6 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
-        Result.SyntaxPalette[tkString]   := Result.Ok;
-        Result.SyntaxPalette[tkComment]  := Result.Dim;
-        Result.SyntaxPalette[tkNumber]   := Result.Warn;
-        Result.SyntaxPalette[tkType]     := Result.Info;
-        Result.SyntaxPalette[tkOperator] := Result.Soft;
-        Result.SyntaxPalette[tkText]     := Result.Text;
-        Result.SyntaxPalette[tkAdded]    := Result.Ok;
-        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
     ttAtelier:
       begin
@@ -339,15 +358,6 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
-        Result.SyntaxPalette[tkString]   := Result.Ok;
-        Result.SyntaxPalette[tkComment]  := Result.Dim;
-        Result.SyntaxPalette[tkNumber]   := Result.Warn;
-        Result.SyntaxPalette[tkType]     := Result.Info;
-        Result.SyntaxPalette[tkOperator] := Result.Soft;
-        Result.SyntaxPalette[tkText]     := Result.Text;
-        Result.SyntaxPalette[tkAdded]    := Result.Ok;
-        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
     ttCatppuccinMocha:
       begin
@@ -377,15 +387,6 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
-        Result.SyntaxPalette[tkString]   := Result.Ok;
-        Result.SyntaxPalette[tkComment]  := Result.Dim;
-        Result.SyntaxPalette[tkNumber]   := Result.Warn;
-        Result.SyntaxPalette[tkType]     := Result.Info;
-        Result.SyntaxPalette[tkOperator] := Result.Soft;
-        Result.SyntaxPalette[tkText]     := Result.Text;
-        Result.SyntaxPalette[tkAdded]    := Result.Ok;
-        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
     ttTokyoNight:
       begin
@@ -415,17 +416,9 @@ begin
         Result.Popup.Text   := Result.Text;
         Result.Popup.ButtonNormal   := Result.Dim;
         Result.Popup.ButtonSelected := Result.Primary;
-        Result.SyntaxPalette[tkKeyword]  := Result.Primary;
-        Result.SyntaxPalette[tkString]   := Result.Ok;
-        Result.SyntaxPalette[tkComment]  := Result.Dim;
-        Result.SyntaxPalette[tkNumber]   := Result.Warn;
-        Result.SyntaxPalette[tkType]     := Result.Info;
-        Result.SyntaxPalette[tkOperator] := Result.Soft;
-        Result.SyntaxPalette[tkText]     := Result.Text;
-        Result.SyntaxPalette[tkAdded]    := Result.Ok;
-        Result.SyntaxPalette[tkRemoved]  := Result.Err;
       end;
   end;
+  FillSyntaxPalette(Result);
   { Popup 滚动条复用：5 主题统一 Dim/Primary（DRY，新增 hue 零遗漏） }
   Result.Popup.Scrollbar := Result.Dim;
   Result.Popup.ScrollbarThumb := Result.Primary;
@@ -629,19 +622,19 @@ begin
   if RatioCached(T.Link, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'link not readable (ratio<3.0); ';
   { 语法色极性安全（UX §2.3）：非文本 token 前景与 Bg 对比度 ≥ 3.0 — hard }
-  if RatioCached(T.SyntaxPalette[tkKeyword], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkKeyword].Fg, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax keyword not readable; ';
-  if RatioCached(T.SyntaxPalette[tkString], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkString].Fg, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax string not readable; ';
-  if RatioCached(T.SyntaxPalette[tkComment], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkComment].Fg, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax comment not readable; ';
-  if RatioCached(T.SyntaxPalette[tkNumber], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkNumber].Fg, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax number not readable; ';
-  if RatioCached(T.SyntaxPalette[tkType], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkType].Fg, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax type not readable; ';
-  if RatioCached(T.SyntaxPalette[tkOperator], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkOperator].Fg, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax operator not readable; ';
-  if RatioCached(T.SyntaxPalette[tkText], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkText].Fg, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax text not readable; ';
   { R38：语法色极性安全扩到 diff 行级角色（tkAdded/tkRemoved）。只查 vs-Bg
     可读性；**不设** added↔removed 互区分门——(a) 等亮度绿/红是主流编辑器
@@ -649,9 +642,9 @@ begin
     ok/err 互比 1.45–1.69，均低于语法互区分 2.0 档，任何 ≥2.0 门都会误伤
     合理主题（GrokNight/Obsidian/Atelier 1.69、Catppuccin 1.56、TokyoNight
     1.45；ok/bg 9.35–11.75、err/bg 6.46–7.08 远过 3.0 门）。 }
-  if RatioCached(T.SyntaxPalette[tkAdded], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkAdded].Fg, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax added not readable; ';
-  if RatioCached(T.SyntaxPalette[tkRemoved], LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if RatioCached(T.SyntaxPalette[tkRemoved].Fg, LBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax removed not readable; ';
   { 弹窗可读性：Popup.Text/Title/Border/Scrollbar vs Popup.Background ≥3.0 — hard }
   if RatioCached(T.Popup.Text, LPopupBg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
@@ -700,44 +693,44 @@ begin
   if ContrastRatio(T.Text, T.Soft) + kEps < CODE888_TUI_THEME_TEXT_SOFT then
     Result := Result + 'text vs soft too close; ';
   { 语法互区分硬门：与 comment 的区分 — hard（Atelier type-comment 1.91 收敛） }
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_COMMENT then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword].Fg, T.SyntaxPalette[tkComment].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_KW_COMMENT then
     Result := Result + 'syntax keyword vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_STR_COMMENT then
+  if ContrastRatio(T.SyntaxPalette[tkString].Fg, T.SyntaxPalette[tkComment].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_STR_COMMENT then
     Result := Result + 'syntax string vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_NUMBER_COMMENT then
+  if ContrastRatio(T.SyntaxPalette[tkNumber].Fg, T.SyntaxPalette[tkComment].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_NUMBER_COMMENT then
     Result := Result + 'syntax number vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_COMMENT then
+  if ContrastRatio(T.SyntaxPalette[tkType].Fg, T.SyntaxPalette[tkComment].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_COMMENT then
     Result := Result + 'syntax type vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_COMMENT then
+  if ContrastRatio(T.SyntaxPalette[tkOperator].Fg, T.SyntaxPalette[tkComment].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_KW_COMMENT then
     Result := Result + 'syntax operator vs comment too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkText], T.SyntaxPalette[tkComment]) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
+  if ContrastRatio(T.SyntaxPalette[tkText].Fg, T.SyntaxPalette[tkComment].Fg) + kEps < CODE888_TUI_THEME_CONTRAST_MIN then
     Result := Result + 'syntax text vs comment too close; ';
   { 语法互区分硬门：operator-text 1.14 / keyword-text 1.30 / type-number 1.15 / type-text 1.06 / string-operator 1.05 / number-text 1.13 — hard；单源 CODE888_TUI_THEME_SYNTAX_* }
-  if ContrastRatio(T.SyntaxPalette[tkOperator], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_SYNTAX_OP_TEXT then
+  if ContrastRatio(T.SyntaxPalette[tkOperator].Fg, T.SyntaxPalette[tkText].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_OP_TEXT then
     Result := Result + 'syntax operator vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_TEXT then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword].Fg, T.SyntaxPalette[tkText].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_KW_TEXT then
     Result := Result + 'syntax keyword vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkNumber]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_NUMBER then
+  if ContrastRatio(T.SyntaxPalette[tkType].Fg, T.SyntaxPalette[tkNumber].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_NUMBER then
     Result := Result + 'syntax type vs number too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_TEXT then
+  if ContrastRatio(T.SyntaxPalette[tkType].Fg, T.SyntaxPalette[tkText].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_TEXT then
     Result := Result + 'syntax type vs text too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkOperator]) + kEps < CODE888_TUI_THEME_SYNTAX_STRING_OP then
+  if ContrastRatio(T.SyntaxPalette[tkString].Fg, T.SyntaxPalette[tkOperator].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_STRING_OP then
     Result := Result + 'syntax string vs operator too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_SYNTAX_NUMBER_TEXT then
+  if ContrastRatio(T.SyntaxPalette[tkNumber].Fg, T.SyntaxPalette[tkText].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_NUMBER_TEXT then
     Result := Result + 'syntax number vs text too close; ';
   { T03 语法互区分硬门：收敛阈（实测 minima *0.99）— hard；单源 CODE888_TUI_THEME_SYNTAX_* }
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkType]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_TYPE then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword].Fg, T.SyntaxPalette[tkType].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_KW_TYPE then
     Result := Result + 'syntax keyword vs type too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkType]) + kEps < CODE888_TUI_THEME_SYNTAX_STR_TYPE then
+  if ContrastRatio(T.SyntaxPalette[tkString].Fg, T.SyntaxPalette[tkType].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_STR_TYPE then
     Result := Result + 'syntax string vs type too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkType], T.SyntaxPalette[tkOperator]) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_OP then
+  if ContrastRatio(T.SyntaxPalette[tkType].Fg, T.SyntaxPalette[tkOperator].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_TYPE_OP then
     Result := Result + 'syntax type vs operator too close; ';
   { T03 新增缺3：keyword-string / keyword-number / number-operator — hard；单源 CODE888_TUI_THEME_SYNTAX_* }
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkString]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_STRING then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword].Fg, T.SyntaxPalette[tkString].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_KW_STRING then
     Result := Result + 'syntax keyword vs string too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkNumber]) + kEps < CODE888_TUI_THEME_SYNTAX_KW_NUMBER then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword].Fg, T.SyntaxPalette[tkNumber].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_KW_NUMBER then
     Result := Result + 'syntax keyword vs number too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkNumber], T.SyntaxPalette[tkOperator]) + kEps < CODE888_TUI_THEME_SYNTAX_NUMBER_OP then
+  if ContrastRatio(T.SyntaxPalette[tkNumber].Fg, T.SyntaxPalette[tkOperator].Fg) + kEps < CODE888_TUI_THEME_SYNTAX_NUMBER_OP then
     Result := Result + 'syntax number vs operator too close; ';
   { T04 语义分级硬门：Primary/Secondary/Accent互区分 — hard（实测收敛）；单源 CODE888_TUI_THEME_SEMANTIC_* }
   if ContrastRatio(T.Primary, T.Secondary) + kEps < CODE888_TUI_THEME_SEMANTIC_PRIMARY_SECONDARY then
@@ -761,11 +754,11 @@ function ThemeValidateWarn(const T: TTuiTheme): string;
 begin
   Result := '';
   { T02 薄余量 warn（实测收敛：1.005-1.02；单源 CODE888_TUI_THEME_WARN_*） }
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkNumber]) + kEps < CODE888_TUI_THEME_WARN_1_01 then
+  if ContrastRatio(T.SyntaxPalette[tkString].Fg, T.SyntaxPalette[tkNumber].Fg) + kEps < CODE888_TUI_THEME_WARN_1_01 then
     Result := Result + 'syntax string vs number too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkKeyword], T.SyntaxPalette[tkOperator]) + kEps < CODE888_TUI_THEME_WARN_1_005 then
+  if ContrastRatio(T.SyntaxPalette[tkKeyword].Fg, T.SyntaxPalette[tkOperator].Fg) + kEps < CODE888_TUI_THEME_WARN_1_005 then
     Result := Result + 'syntax keyword vs operator too close; ';
-  if ContrastRatio(T.SyntaxPalette[tkString], T.SyntaxPalette[tkText]) + kEps < CODE888_TUI_THEME_WARN_1_02 then
+  if ContrastRatio(T.SyntaxPalette[tkString].Fg, T.SyntaxPalette[tkText].Fg) + kEps < CODE888_TUI_THEME_WARN_1_02 then
     Result := Result + 'syntax string vs text too close; ';
   if ContrastRatio(T.Primary, T.Ok) + kEps < CODE888_TUI_THEME_WARN_1_05 then
     Result := Result + 'primary vs ok too close; ';
@@ -1093,7 +1086,7 @@ begin
   Result.Popup.ScrollbarThumb := QuantField(T.Popup.ScrollbarThumb, ALevel,
     APolarityDark);
   for K := Low(TTuiTokenKind) to High(TTuiTokenKind) do
-    Result.SyntaxPalette[K] := QuantField(T.SyntaxPalette[K], ALevel,
+    Result.SyntaxPalette[K].Fg := QuantField(T.SyntaxPalette[K].Fg, ALevel,
       APolarityDark);
 end;
 

@@ -273,8 +273,8 @@ begin
   R := TScrollbackRenderer.Create;
   F := Default(TScrollbackFoldOptions);
   R.Render(M, 0, B, DefaultRenderTheme(Th), F);
-  { 第 2 行（围栏内）：'if' 关键字 → SyntaxPalette[tkKeyword] }
-  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Th.SyntaxPalette[tkKeyword]),
+  { 第 2 行（围栏内）：'if' 关键字 → SyntaxPalette[tkKeyword].Fg }
+  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Th.SyntaxPalette[tkKeyword].Fg),
     'keyword colored');
   { 'echo' 非关键字 → 基础样式（agent text 色） }
   CheckTrue(ColorEquals(B.CellAt(8, 1)^.Fg, Th.Text),
@@ -307,21 +307,21 @@ begin
   F := Default(TScrollbackFoldOptions);
   { ARow0 = 1：视口首行就是代码行，'```bash' 在视口之上 }
   R.Render(M, 1, B, DefaultRenderTheme(Th), F);
-  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword]),
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword].Fg),
     'keyword still colored when viewport starts inside the fence');
   CheckTrue(ColorEquals(B.CellAt(8, 0)^.Fg, Th.Text),
     'plain word still base style when scrolled into the fence');
   { 缓存路径：ClearCache 后重渲，SeedFence 重算，结果必须一致 }
   R.ClearCache;
   R.Render(M, 1, B, DefaultRenderTheme(Th), F);
-  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword]),
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword].Fg),
     'keyword colored again after cache clear (seed recomputed)');
   { 回到块首仍是原语义（围栏标记行不着色）}
   R.ClearCache;
   R.Render(M, 0, B, DefaultRenderTheme(Th), F);
   CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.Text),
     'fence marker line still plain at block top');
-  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Th.SyntaxPalette[tkKeyword]),
+  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Th.SyntaxPalette[tkKeyword].Fg),
     'keyword still colored at block top (no regression)');
   R.Free;
   B.Free;
@@ -681,11 +681,11 @@ begin
   LAffRow := M.TotalRows - 1;
   CheckTrue(LAffRow = 8, 'affordance row index 8');
   CheckTrue(Pos('◇', RowAsString(B, LAffRow)) > 0, 'affordance glyph present');
-  { 标签 '◇ mermaid' 显示列 0..8 → Dim（= SyntaxPalette[tkComment]）}
+  { 标签 '◇ mermaid' 显示列 0..8 → Dim（= SyntaxPalette[tkComment].Fg）}
   CheckTrue(ColorEquals(B.CellAt(0, LAffRow)^.Fg, Th.Dim), 'label first dim');
   CheckTrue(ColorEquals(B.CellAt(8, LAffRow)^.Fg, Th.Dim), 'label last dim');
   CheckTrue(ColorEquals(B.CellAt(0, LAffRow)^.Fg,
-    Th.SyntaxPalette[tkComment]), 'label = tkComment color');
+    Th.SyntaxPalette[tkComment].Fg), 'label = tkComment color');
   { gap（列 9..11）与按钮（列 12 起）→ 块基础色 Text }
   CheckTrue(ColorEquals(B.CellAt(9, LAffRow)^.Fg, Th.Text), 'gap base');
   CheckTrue(ColorEquals(B.CellAt(12, LAffRow)^.Fg, Th.Text), 'button base');
@@ -940,7 +940,7 @@ var
   V: TScrollbackViewLine;
   Cols: TColMapArray;
   A: TStyle;
-  Syn: array of TColor;
+  Syn: array of TTuiSyntaxStyle;
   LText: AnsiString;
 begin
   LText := 'a'#9'b';
@@ -997,7 +997,7 @@ var
   V: TScrollbackViewLine;
   Cols: TColMapArray;
   A: TStyle;
-  Syn: array of TColor;
+  Syn: array of TTuiSyntaxStyle;
   Tk: TTuiTokenArray;
   LAccent: AnsiString;
 begin
@@ -1005,8 +1005,8 @@ begin
   A.Fg := RgbColor(1, 2, 3);
   A.Bg := RgbColor(4, 5, 6);
   SetLength(Syn, 9);
-  Syn[Ord(tkKeyword)] := RgbColor(20, 20, 20);
-  Syn[Ord(tkString)] := RgbColor(30, 30, 30);
+  Syn[Ord(tkKeyword)].Fg := RgbColor(20, 20, 20);
+  Syn[Ord(tkString)].Fg := RgbColor(30, 30, 30);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, 2), CELL_EMPTY);
   Cols := nil;
 
@@ -1022,7 +1022,7 @@ begin
   CheckEqual('中', CellGlyphAsString(B.CellAt(0, 0)^),
     'cjk glyph whole (no half utf8)');
   CheckEqual(2, Integer(B.CellAt(0, 0)^.Width), 'cjk width 2');
-  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Syn[Ord(tkKeyword)]),
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Syn[Ord(tkKeyword)].Fg),
     'base-byte token owns the cluster');
   CheckTrue(B.CellAt(1, 0)^.Skip, 'col1 continuation skip');
   CheckEqual(0, Integer(B.CellAt(1, 0)^.Width), 'continuation width 0');
@@ -1053,7 +1053,7 @@ begin
   CheckEqual(LAccent, CellGlyphAsString(B.CellAt(0, 0)^),
     'combining mark kept in one cell');
   CheckEqual(1, Integer(B.CellAt(0, 0)^.Width), 'cluster width 1');
-  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Syn[Ord(tkKeyword)]),
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Syn[Ord(tkKeyword)].Fg),
     'cluster takes base-byte token color');
   CheckEqual(1, Cols[1], 'map byte1 -> col1');
   CheckEqual(1, Cols[2], 'map byte2 -> col1');
@@ -1073,7 +1073,7 @@ var
   V: TScrollbackViewLine;
   Cols: TColMapArray;
   A: TStyle;
-  Syn: array of TColor;
+  Syn: array of TTuiSyntaxStyle;
   Tk: TTuiTokenArray;
   LAccent, LKeycap, LZwj: AnsiString;
 begin
@@ -1081,7 +1081,7 @@ begin
   A.Fg := RgbColor(1, 2, 3);
   A.Bg := RgbColor(4, 5, 6);
   SetLength(Syn, 9);
-  Syn[Ord(tkNumber)] := RgbColor(50, 50, 50);
+  Syn[Ord(tkNumber)].Fg := RgbColor(50, 50, 50);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, BW, 2), CELL_EMPTY);
   Cols := nil;
   V := Default(TScrollbackViewLine);
@@ -1116,7 +1116,7 @@ begin
   CheckEqual(LKeycap, CellGlyphAsString(B.CellAt(0, 1)^),
     'keycap whole at col0 (VS16+U+20E3 kept)');
   CheckEqual(2, Integer(B.CellAt(0, 1)^.Width), 'keycap width 2');
-  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Syn[Ord(tkNumber)]),
+  CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Syn[Ord(tkNumber)].Fg),
     'keycap takes number color');
   CheckTrue(B.CellAt(1, 1)^.Skip, 'keycap continuation skip');
   CheckEqual(2, Cols[1], 'map byte1 -> col2');
@@ -1165,7 +1165,7 @@ var
   V: TScrollbackViewLine;
   Cols: TColMapArray;
   A: TStyle;
-  Syn: array of TColor;
+  Syn: array of TTuiSyntaxStyle;
 begin
   A := Default(TStyle);
   A.Fg := RgbColor(1, 2, 3);
@@ -1216,7 +1216,7 @@ var
   V: TScrollbackViewLine;
   Cols: TColMapArray;
   A: TStyle;
-  Syn: array of TColor;
+  Syn: array of TTuiSyntaxStyle;
   LAccent: AnsiString;
 begin
   A := Default(TStyle);
@@ -1574,7 +1574,7 @@ begin
   F1 := R.FenceFullScans;
   CheckEqual(1, F1, 'frame1 one full scan');
   CheckEqual(0, R.FenceResumes, 'frame1 no resume');
-  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword]),
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword].Fg),
     'keyword colored after full scan');
   R.Render(M, 5, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   CheckEqual(F1, R.FenceFullScans, 'scroll down no new full scan');
@@ -1586,7 +1586,7 @@ begin
   R.Render(M, 60, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   CheckEqual(F1, R.FenceFullScans, 'long scroll down no new full scan');
   CheckEqual(2, R.FenceResumes, 'long scroll down second resume');
-  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword]),
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword].Fg),
     'keyword still colored after long resume');
   R.Render(M, 1, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   CheckEqual(F1 + 1, R.FenceFullScans, 'scroll up full rescan');

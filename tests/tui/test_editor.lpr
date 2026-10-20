@@ -2373,7 +2373,7 @@ end;
   `.diff` 扩展名 → lgDiff（DetectLanguageByTool 单源）→ core 引擎建面；冷开
   前沿 -1 → 渲染全走首屏行级近似（TokenizeDiffLine）；泵到末行后重渲，两类
   行 fg 不变（跨面收敛证据）。`+` 行整行 tkAdded、`-` 行整行 tkRemoved →
-  fg = SyntaxPalette[tkAdded]/[tkRemoved]（与块级 DiffAdd/DiffDel 同源
+  fg = SyntaxPalette[tkAdded/tkRemoved].Fg（与块级 DiffAdd/DiffDel 同源
   Ok/Err 色）。 }
 procedure TestEditorPageDiffTint;
 var
@@ -2399,9 +2399,9 @@ begin
     { 首屏面：行 3 = '-old'（y=4）、行 4 = '+new'（y=5） }
     CheckTrue(System.Copy(RowAsString(LB, 5), 1, 4) = '+new',
       'plus row glyphs');
-    CheckTrue(ColorEquals(LB.CellAt(0, 5)^.Fg, Th.SyntaxPalette[tkAdded]),
+    CheckTrue(ColorEquals(LB.CellAt(0, 5)^.Fg, Th.SyntaxPalette[tkAdded].Fg),
       'plus row fg = tkAdded color (first paint)');
-    CheckTrue(ColorEquals(LB.CellAt(0, 4)^.Fg, Th.SyntaxPalette[tkRemoved]),
+    CheckTrue(ColorEquals(LB.CellAt(0, 4)^.Fg, Th.SyntaxPalette[tkRemoved].Fg),
       'minus row fg = tkRemoved color (first paint)');
     { 泵到末行（真实干净前缀）→ 升级面接管渲染，两类行 fg 不变 }
     CheckTrue(Ctl.Ed.Highlight.UpgradeToLine(4) >= 5, 'diff drains to last line');
@@ -2410,9 +2410,9 @@ begin
     Ctl.Render(LB, L);
     CheckTrue(System.Copy(RowAsString(LB, 5), 1, 4) = '+new',
       'plus row glyphs stable across upgrade');
-    CheckTrue(ColorEquals(LB.CellAt(0, 5)^.Fg, Th.SyntaxPalette[tkAdded]),
+    CheckTrue(ColorEquals(LB.CellAt(0, 5)^.Fg, Th.SyntaxPalette[tkAdded].Fg),
       'plus row fg stable across upgrade (0-based ByteFrom pin)');
-    CheckTrue(ColorEquals(LB.CellAt(0, 4)^.Fg, Th.SyntaxPalette[tkRemoved]),
+    CheckTrue(ColorEquals(LB.CellAt(0, 4)^.Fg, Th.SyntaxPalette[tkRemoved].Fg),
       'minus row fg stable across upgrade');
   finally
     LB.Free;

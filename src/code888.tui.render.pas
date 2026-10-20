@@ -46,7 +46,7 @@ type
     DiffAdd: TStyle;
     DiffDel: TStyle;
     DiffInfo: TStyle;
-    SyntaxPalette: array[TTuiTokenKind] of TColor;  { S17b token 分色 }
+    SyntaxPalette: array[TTuiTokenKind] of TTuiSyntaxStyle;  { S17b/E3-T8 token 样式 }
   end;
 
   { T2 半块解码 LRU 槽（容量走 version 单源 CODE888_TUI_IMAGE_LRU_CAP；

@@ -23,11 +23,13 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
   nextpas.core.tui.color,
+  nextpas.core.tui.modifier,
   nextpas.core.tui.style,
   code888.version,
   code888.tui.syntax,
   code888.tui.selection,
   code888.tui.scrollback.types,
+  code888.tui.theme,
   code888.tui.render,
   code888.tui.render.row,
   code888.tui.rowrender,
@@ -47,7 +49,7 @@ begin
 end;
 
 type
-  TColorArray = array of TColor;
+  TTuiSyntaxStyleArray = array of TTuiSyntaxStyle;
 
   { 供词替身：真源仍是 shipped `TokenizeLineInto`（不重实现分词），只数调用。 }
   TFakeTokens = class
@@ -71,19 +73,19 @@ begin
   Result.Bg := RgbColor(10, 10, 20);
 end;
 
-function Palette: TColorArray;
+function Palette: TTuiSyntaxStyleArray;
 begin
   Result := nil;
   System.SetLength(Result, 9);
-  Result[0] := RgbColor(200, 200, 200);
-  Result[1] := RgbColor(255, 120, 120);
-  Result[2] := RgbColor(120, 255, 120);
-  Result[3] := RgbColor(120, 160, 255);
-  Result[4] := RgbColor(255, 200, 80);
-  Result[5] := RgbColor(80, 220, 220);
-  Result[6] := RgbColor(240, 120, 240);
-  Result[7] := RgbColor(120, 240, 120);
-  Result[8] := RgbColor(255, 80, 80);
+  Result[0].Fg := RgbColor(200, 200, 200);
+  Result[1].Fg := RgbColor(255, 120, 120);
+  Result[2].Fg := RgbColor(120, 255, 120);
+  Result[3].Fg := RgbColor(120, 160, 255);
+  Result[4].Fg := RgbColor(255, 200, 80);
+  Result[5].Fg := RgbColor(80, 220, 220);
+  Result[6].Fg := RgbColor(240, 120, 240);
+  Result[7].Fg := RgbColor(120, 240, 120);
+  Result[8].Fg := RgbColor(255, 80, 80);
 end;
 
 procedure FillSentinel(ABuf: TBuffer; ACh: AnsiChar; const AStyle: TStyle);
@@ -118,7 +120,7 @@ var
   LSels: array of TTuiSelRun;
   LMapOld, LMapNew: TColMapArray;
   LBase: TStyle;
-  LPal: TColorArray;
+  LPal: TTuiSyntaxStyleArray;
   I, LCompareW: Integer;
 begin
   LBase := BaseStyle;
@@ -220,7 +222,7 @@ var
   LMapFull, LMapWin: TColMapArray;
   LToks: TTuiTokenArray;
   LBase: TStyle;
-  LPal: TColorArray;
+  LPal: TTuiSyntaxStyleArray;
   LText: AnsiString;
   LScanned, LWidth: Integer;
   I, LX, LBaseCol: Integer;
@@ -296,7 +298,7 @@ var
   LToks: TTuiTokenArray;
   LRow: TTuiRowView;
   LBase: TStyle;
-  LPal: TColorArray;
+  LPal: TTuiSyntaxStyleArray;
   LBefore: string;
   LC: TTuiRowCounters;
 begin
@@ -383,7 +385,7 @@ var
   LToks: TTuiTokenArray;
   LRow: TTuiRowView;
   LBase: TStyle;
-  LPal: TColorArray;
+  LPal: TTuiSyntaxStyleArray;
   S0, S1: TMemoryStats;
   I: Integer;
 begin
@@ -426,7 +428,7 @@ var
   LToks: TTuiTokenArray;
   LRow: TTuiRowView;
   LBase: TStyle;
-  LPal: TColorArray;
+  LPal: TTuiSyntaxStyleArray;
 begin
   LBase := BaseStyle;
   LPal := Palette;
@@ -464,6 +466,183 @@ begin
   end;
 end;
 
+{ E3-T8 F13：属性落 cell（真 `TRowRenderService.RenderLine` + 真 tokenizer +
+  真主题表）。keyword Bold / comment Italic / number 常规；string Underline
+  由本腿临时打开（shipped 表全表 Underline=False，渲染层必须支持该位）。 }
+procedure TestSyntaxAttributesRender;
+var
+  Buf: TBuffer;
+  Svc: TRowRenderService;
+  Fake: TFakeTokens;
+  Th: TTuiTheme;
+  LRow: TTuiRowView;
+  LText: AnsiString;
+  LToks: TTuiTokenArray;
+  LBase: TStyle;
+begin
+  LBase := BaseStyle;
+  Th := TuiThemeBuild(ttGrokNight);
+  Th.SyntaxPalette[tkString].Underline := True;
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Fake := TFakeTokens.Create;
+  Svc := TRowRenderService.Create(@Fake.Into);
+  try
+    LText := 'if x := 42; // note';
+    LToks := TokenizeLine(LText, lgPascal);
+    LRow := MakeRow(LText, lgPascal, 41, 1, LToks);
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 0, LRow, LBase,
+      Th.SyntaxPalette, False), 'attr row first render misses');
+    CheckTrue(mbBold in Buf.CellAt(0, 0)^.Modifier, 'keyword bold bit');
+    CheckFalse(mbItalic in Buf.CellAt(0, 0)^.Modifier,
+      'keyword not italic');
+    CheckFalse(mbUnderlined in Buf.CellAt(0, 0)^.Modifier,
+      'keyword not underlined');
+    CheckTrue(ColorEquals(Buf.CellAt(0, 0)^.Fg,
+      Th.SyntaxPalette[tkKeyword].Fg), 'keyword fg from palette');
+    CheckFalse(mbBold in Buf.CellAt(8, 0)^.Modifier, 'number not bold');
+    CheckFalse(mbItalic in Buf.CellAt(8, 0)^.Modifier, 'number not italic');
+    CheckTrue(mbItalic in Buf.CellAt(12, 0)^.Modifier, 'comment italic bit');
+    CheckFalse(mbBold in Buf.CellAt(12, 0)^.Modifier, 'comment not bold');
+    CheckFalse(mbUnderlined in Buf.CellAt(12, 0)^.Modifier,
+      'comment not underlined');
+
+    LText := 'x := "s"';
+    LToks := TokenizeLine(LText, lgPascal);
+    LRow := MakeRow(LText, lgPascal, 41, 1, LToks);
+    CheckFalse(Svc.RenderLine(Buf, 1, 0, 0, LRow, LBase,
+      Th.SyntaxPalette, False), 'string row first render misses');
+    CheckTrue(mbUnderlined in Buf.CellAt(5, 1)^.Modifier,
+      'string underline bit applied');
+    CheckFalse(mbBold in Buf.CellAt(5, 1)^.Modifier, 'string not bold');
+    CheckFalse(mbItalic in Buf.CellAt(5, 1)^.Modifier, 'string not italic');
+    { 常规 token 全位清零：不得被上一条样式串味 }
+    CheckFalse(mbBold in Buf.CellAt(0, 1)^.Modifier, 'text not bold');
+    CheckFalse(mbItalic in Buf.CellAt(0, 1)^.Modifier, 'text not italic');
+    CheckFalse(mbUnderlined in Buf.CellAt(0, 1)^.Modifier,
+      'text not underlined');
+  finally
+    Svc.Free;
+    Fake.Free;
+    Buf.Free;
+  end;
+end;
+
+{ E3-T8：行缓存键必须含属性——逐位改 Bold/Italic/Underline 均不得假命中
+  （ASkipReadback=True 让判据只剩键本身），且重绘后 cell 位随之切换。 }
+procedure TestSyntaxAttributesCacheKey;
+var
+  Buf: TBuffer;
+  Svc: TRowRenderService;
+  Fake: TFakeTokens;
+  Th, Th2: TTuiTheme;
+  LRow: TTuiRowView;
+  LText: AnsiString;
+  LToks: TTuiTokenArray;
+  LBase: TStyle;
+begin
+  LBase := BaseStyle;
+  LText := 'if x then y';
+  LToks := TokenizeLine(LText, lgPascal);
+  LRow := MakeRow(LText, lgPascal, 42, 1, LToks);
+  Th := TuiThemeBuild(ttGrokNight);
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Fake := TFakeTokens.Create;
+  Svc := TRowRenderService.Create(@Fake.Into);
+  try
+    CheckFalse(Svc.RenderLine(Buf, 2, 0, 0, LRow, LBase, Th.SyntaxPalette,
+      False, True), 'baseline miss');
+    CheckTrue(Svc.RenderLine(Buf, 2, 0, 0, LRow, LBase, Th.SyntaxPalette,
+      False, True), 'same attributes hit');
+
+    Th2 := Th;
+    Th2.SyntaxPalette[tkKeyword].Bold := False;
+    CheckFalse(Svc.RenderLine(Buf, 2, 0, 0, LRow, LBase, Th2.SyntaxPalette,
+      False, True), 'bold change must miss');
+    CheckFalse(mbBold in Buf.CellAt(0, 2)^.Modifier, 'bold cleared on redraw');
+    CheckTrue(Svc.RenderLine(Buf, 2, 0, 0, LRow, LBase, Th2.SyntaxPalette,
+      False, True), 'cleared bold hits on repeat');
+
+    Th2 := Th;
+    Th2.SyntaxPalette[tkKeyword].Italic := True;
+    CheckFalse(Svc.RenderLine(Buf, 2, 0, 0, LRow, LBase, Th2.SyntaxPalette,
+      False, True), 'italic change must miss');
+    CheckTrue(mbItalic in Buf.CellAt(0, 2)^.Modifier,
+      'italic applied on redraw');
+
+    Th2 := Th;
+    Th2.SyntaxPalette[tkKeyword].Underline := True;
+    CheckFalse(Svc.RenderLine(Buf, 2, 0, 0, LRow, LBase, Th2.SyntaxPalette,
+      False, True), 'underline change must miss');
+    CheckTrue(mbUnderlined in Buf.CellAt(0, 2)^.Modifier,
+      'underline applied on redraw');
+
+    CheckFalse(Svc.RenderLine(Buf, 2, 0, 0, LRow, LBase, Th.SyntaxPalette,
+      False, True), 'restore baseline attrs must miss');
+    CheckTrue(mbBold in Buf.CellAt(0, 2)^.Modifier, 'baseline bold restored');
+    CheckFalse(mbItalic in Buf.CellAt(0, 2)^.Modifier, 'baseline italic off');
+    CheckFalse(mbUnderlined in Buf.CellAt(0, 2)^.Modifier,
+      'baseline underline off');
+  finally
+    Svc.Free;
+    Fake.Free;
+    Buf.Free;
+  end;
+end;
+
+{ E3-T8：选区反色只交换 Fg/Bg，属性位原样保留（TuiRowInvertStyle 单源；
+  真 TuiRowWrite + 真 TBuffer 的选区路径）。 }
+procedure TestSelectionInvertKeepsAttributes;
+var
+  Buf: TBuffer;
+  LRow: TTuiRowView;
+  LBase: TStyle;
+  LMap: TColMapArray;
+  LSels: array[0..0] of TTuiSelRun;
+  LNoPal: TTuiSyntaxStyleArray;
+  LText: AnsiString;
+  I: Integer;
+begin
+  LText := 'abcdef';
+  LBase := BaseStyle;
+  LBase := LBase.WithModifier([mbBold, mbItalic, mbUnderlined]);
+  LSels[0].ColFrom := 0;
+  LSels[0].ColTo := 3;
+  LRow := Default(TTuiRowView);
+  LRow.P := PAnsiChar(LText);
+  LRow.Len := System.Length(LText);
+  LRow.SelRuns := @LSels[0];
+  LRow.SelCount := 1;
+  LRow.SelHash := TuiSelRunsHash(@LSels[0], 1);
+  LRow.Source := rsEditor;
+  LRow.SourceTag := 1;
+  LRow.Lang := lgNone;
+  LRow.TokGen := 0;
+  LRow.CaretByte := -1;
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, 1), CELL_EMPTY);
+  try
+    TuiRowWrite(Buf, 0, 0, 0, LRow, LBase, LNoPal, LMap, False);
+    for I := 0 to 2 do
+    begin
+      CheckTrue(ColorEquals(Buf.CellAt(I, 0)^.Fg, LBase.Bg),
+        'selected cell fg = base bg @' + IToS(I));
+      CheckTrue(ColorEquals(Buf.CellAt(I, 0)^.Bg, LBase.Fg),
+        'selected cell bg = base fg @' + IToS(I));
+      CheckTrue(mbBold in Buf.CellAt(I, 0)^.Modifier,
+        'selected cell keeps bold @' + IToS(I));
+      CheckTrue(mbItalic in Buf.CellAt(I, 0)^.Modifier,
+        'selected cell keeps italic @' + IToS(I));
+      CheckTrue(mbUnderlined in Buf.CellAt(I, 0)^.Modifier,
+        'selected cell keeps underline @' + IToS(I));
+    end;
+    CheckTrue(mbBold in Buf.CellAt(3, 0)^.Modifier,
+      'unselected cell keeps base bold');
+    CheckTrue(ColorEquals(Buf.CellAt(3, 0)^.Fg, LBase.Fg),
+      'unselected cell keeps base fg');
+  finally
+    Buf.Free;
+  end;
+end;
+
 procedure TestHashes;
 var
   LRuns: array[0..2] of TScrollbackSelRun;
@@ -492,6 +671,9 @@ begin
   T.Test('service hit invalidate (E3-T3)', @TestServiceHitInvalidate);
   T.Test('service zero alloc (E3-T3)', @TestServiceZeroAlloc);
   T.Test('tail fill right segment (E3-T3 W2a)', @TestTailFill);
+  T.Test('syntax attributes render (E3-T8)', @TestSyntaxAttributesRender);
+  T.Test('syntax attributes cache key (E3-T8)', @TestSyntaxAttributesCacheKey);
+  T.Test('selection invert keeps attributes (E3-T8)', @TestSelectionInvertKeepsAttributes);
   T.Test('hashes and pins (E3-T3)', @TestHashes);
   if not T.Run then
     Halt(1);
