@@ -12189,3 +12189,64 @@
   - 模块边界：`make check-modules` enforce 全绿（新边全部登记）；行缓存/token/列映射/回读只在 `rowrender.pas`，两页只消费服务（规则 21 守卫）。
 - 结论：W2a 五面全达成；单源服务成为编辑页与滚动页唯一行绘制面，守护锚随代码改锚且负控可红；网格等价与五连探针构成迁移证据。执行期发现并修复「幽灵单元依赖」（陈旧 `.o/.ppu` 掩盖缺失单元），全量重建后 32 套件复绿。
 - 下一步：W2b（bench 3 新行 + THR/t18b 阈值）∥ W2c（T8-α 五主题样式属性表）。
+
+## R844 E-EDITOR3 执行 W2b/W2c：编辑页整帧基准三行 + 主题样式属性表（提交 `8539e42f`）
+
+- 时间：开始 2026-10-20 20:1x；结束 2026-10-21 00:5x（CST）。
+- 目标（Plan X3 W2b/W2c，持 S）：① 编辑页真会话整帧基准三行入 `bench_tui` 并接 THR/t18b 十门（旧行零改）；② `TTuiSyntaxStyle` 样式属性表（五主题共用单源，渲染单点并入），对比度校验只取前景。
+- 改动（app 仓，路径限定）：
+  - 基准：`benchmarks/tui/bench_tui.lpr` 新增真会话装配（`TuiSession` + `TuiLoop.OnTick` + `TFakeRuntimePort` `efFileOpen` 真分派；10k 行 244KB / 963KB 两档夹具由 `bench-fixtures` 确定性生成）；新三行 `page-frame` / `page-frame-963k` / `type-latency`；`Makefile` + `scripts/bench-check.sh` 接入 t18b 十门。
+  - 装配失真修正：泵预热循环判据反向（从未排空）→ 修正；t18b 三新门用 `GetTickCount64`（亚毫秒恒读 0）→ 改 µs 时钟、8 帧/键均值上取整到 ms。
+  - 表现力：`src/code888.tui.theme.pas` `TTuiSyntaxStyle`（Fg/Bold/Italic/Underline）+ `FillSyntaxPalette` 五主题单源；`src/code888.tui.rowrender.pas` 渲染单点 `TuiRowStyleWith`（token 覆盖前景、属性增量并入 `WithModifier` 清同位 `SubMod`；选区反色保留属性位；`StyleKey` 逐位混入属性，改属性必换键）；`src/code888.tui.render.pas` / `render.row.pas` 调色板类型跟随。
+  - 登记：`tui-allowlist` view(22+1) + `tui_dom`/`tui_denied` 收 `rowrender`；`docs/plans/tui-allowlist.md`；`docs/tui/CONTRACT.md §E1.1#4` 样式属性表单源与验收腿。
+- 验证（三数口径 = 通过/失败/跳过）：
+  - `make test-tui` → **32 套件 / 1060 passed / 0 failed / 0 skipped，rc=0**。
+  - `FULL=1 make bench-check` rc=0（THR 全 PASS）；`bench_tui` 十门 PASS：`page-frame` 阈值 1130µs / `page-frame-963k` 1095µs / `type-latency` 2065µs（K121：200ms 门窗 5 轮最差中位数×5），实测中位数 **138.34 / 145.74 / 286.75 µs**。
+  - `make docs-check` rc=0；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` rc=0（`edges=2601/2601 unregistered=0`）。
+  - 探针五连 fails=0，网格 `B2D0848AA6136E17`（W2a 迁移期 `6B0A6853BFFB7FFA`；随 W2b 会话装配/夹具口径变化）。
+  - 新腿：主题五表、只改属性不触发对比度校验（`test_tui_theme`）；属性位/换键/选区保留（`test_rowrender`）；渲染调色板类型（`test_render`/`test_editor`）。
+- 结论：度量与表现力两面达成；三行基准成为后续 W7 判据载体，样式属性并入渲染单点且 `StyleKey` 保证改属性必换缓存键。`module-allowlist.txt` 为并行 T-51 v2 机器源，未入本提交（与 R843 同口径）。
+- 下一步：W3b（外部变更观察适配）∥ W3c（高亮泵首片保证）。
+
+## R845 E-EDITOR3 执行 W3b/W3c：外部变更观察适配 + 高亮泵首片保证（提交 `077d734c`）
+
+- 时间：开始 2026-10-21 00:5x；结束 2026-10-21 09:1x（CST）。
+- 目标（Plan X3 W3b/W3c，持 S）：① 外部变更观察首选 core `fs.watch`（裁决=采纳，`origin/main` 已在位），`StatFile` 指纹供 W5b 节流/消失判定；② 高亮泵正预算首片保证（修「负载下首检即到界 → 高亮永久饥饿」）。
+- 改动（app 仓，路径限定）：
+  - `src/code888.tui.port.pas`：`IWorkspacePort` 加性 `WatchAdd`/`WatchPoll`/`WatchRemove`（懒建观察器、同路径幂等注册防 wd 复用双投递；`WatchPoll` 超时 0 由既有 tick 驱动，零新线程；过滤 Linux `IN_IGNORED` 空名 `fwkOther`）；`TTuiWatchKind` 应用侧镜像（不向调用方暴露 core 事件记录）；失败一律 False/静默。
+  - `src/code888.tui.runtimeport.pas`：`StatFile`（size + mtime ns）独立指纹；`TRuntimeBridge` 实现 watch 三法。
+  - `src/code888.tui.loop.pas`：`PumpEditorHighlight` 正预算 ∧ 正行帽时首片必推进，非正预算/零帽仍 fail-closed。
+  - `scripts/core-required-symbols.txt` 登记 `nextpas.core.fs.watch` / `IFsWatcher` / `NewFsWatcher` / `TFsWatchEvent`。
+  - 测试：`tests/tui/tuitest.fakeport.pas` stat/观察桩；`tests/tui/test_loop.lpr` 真盘 `TRuntimeBridge` StatFile 与 watch 事件往返（Add→改→Poll→Remove→无事件）+ 泵门测去墙钟依赖（`PumpHighlightForTest(0)=0`、正预算至少一片）。
+  - `docs/tui/CONTRACT.md §E1.6`：观察裁决与适配语义、首片保证口径。
+- 验证：
+  - `test_loop` **110/0/0**；`make test-tui` **32 套件 / 1060 / 0 / 0**（本轮合并树）。
+  - `make check-core` PASS（125 capabilities = units 92 + symbols 33，missing 0）。
+  - 探针五连 `fails=0`（grid `B2D0848AA6136E17`；W0 同条件 A/B 泵/帧均达标）。
+- 结论：外部变更面具备可测的观察与指纹能力（W5b 前置就位），泵饥饿缺陷已修且用确定性不变量钉住（不再依赖墙钟）。
+- 下一步：W3a（Tab/反缩进/智能回车 + 页脚键提示单源）。
+
+## R846 E-EDITOR3 执行 W3a：Tab/反缩进/智能回车 + 页脚键提示单源（E3-T1 收口）
+
+- 时间：开始 2026-10-21 09:1x；结束 2026-10-21 18:0x（CST）。
+- 目标（Plan X3 W3a，持 S = `filestate`/`session.editor`/`test_editor`）：Tab 插入恰一个 `#9`、`Shift+Tab`/`BackTab` 反缩进（tab/空格两态、多行一次撤销）、`Enter` 语言族智能续缩进；页脚键提示与键表单源一致且按显示宽截断；新禁令守卫 + 负控可红。
+- 改动（app 仓，路径限定；core 零改动）：
+  - 新单元 `src/code888.tui.editor.doc.pas`（纯判据）：`TEditorIndentKind`、`EditorLeadingWhite`、`EditorOutdentBytesP`/`EditorOutdentBytes`、`EditorEnterText`；Pascal 开块词表 / `:` / 左括号 / shell 词表；增量单位随文件既有缩进风格（含 `#9` 则 tab，否则 4 空格）。仅依赖 `code888.version`（`StringOfChar` 属 `System`，W3a 收口时去掉多余 `nextpas.core.text.conv` 边）。
+  - `src/code888.tui.editor.filestate.pas`：`IndentKindOfLang`；`InsertTab`（写帽检查 + `PasteText(#9)` + `FCloseArmed := False` + `NoteEdited`）、`OutdentLine`（选区或光标行、逐行 `EditorOutdentBytesP`、总减量 ≤0 早退、整替一次 `ReplaceContent` + caret 夹取 + `NoteEdited`）、`EnterWithIndent`（`PasteText(IndentTextForEnter(CaretLinePrefix))`）、`CaretLinePrefix`、`IndentTextForEnter`；`KeyOp` 三臂改路由（`kcEnter`/`kcTab`/`kcBackTab`；`Ctrl/Alt+Tab` 不接管）。
+  - `src/code888.tui.session.editor.pas`：页脚提示单源 `kEditorIdleHint = 'Tab/Shift+Tab 缩进 · Ctrl+S 保存 · Esc 关闭'`（43 列，44 列侧轨内可全显）+ 只读面 `EditorIdleHint`；备注文本统一 `ClipToWidth`（core `TruncateToWidth`）显示宽截断，修掉字节截断撕 CJK 的缺陷（同时覆盖归一化提示）。
+  - `tests/tui/test_editor.lpr`：新腿 `editor tab/outdent/auto-indent (E3-T1)`（纯表 + 语言映射 + Tab 插入/撤销/行表/显示列/选区替换 + 反缩进分层/caret 夹取/多行单撤销/no-op + 经 `KeyOp` 的 `Enter` 继承（`begin` → `'    '`）、Python `:`、tab 续接 + 键路由）与 `editor footer hint + display clip (E3-T1)`（提示含四键、宽 ≤ 44、44 列全显、15 列前缀 == `TruncateToWidth`、`StringDisplayWidth=14`、无撕半 `缩`）。
+  - `scripts/check-duplication.sh`：规则 23（`filestate` 三入口声明在位；`KeyOp` 三臂；全仓他处禁调用 `InsertTab`/`OutdentLine`/`EnterWithIndent`、禁自插 `#9`）+ 规则 23b（页脚提示常量存在且覆盖 `Tab`/`Shift+Tab`/`Ctrl+S`/`Esc`）+ §E1.5 键表三行在位。
+  - 文档：`docs/tui/CONTRACT.md §E1.5` 键表三行（`PasteText` 漏斗口径、反缩进分层、回车继承与单撤销步）+ 页脚单源/缩进纯判据两条 + §E1.7 E3-T1 腿说明；`docs/remediation.md` T1 卡整改方案/范围/执行结果/完成标准随执行期订正同步。
+- 验证（三数口径 = 通过/失败/跳过；证据 `{SCRATCH}/w3a-*.log`、`negctl23.log`）：
+  - `test_editor` **43/0/0**；`make test-tui` **32 套件 / 1062 passed / 0 failed / 0 skipped，rc=0**（`{SCRATCH}/w3a-test-tui-final.log`）。
+  - `make check-duplication` rc=0（规则 23 三腿绿）；负控（临时树注入三处漂移）**三腿齐红**：`filestate KeyOp 缺 kcBackTab → OutdentLine 臂`、`页脚键提示缺 Ctrl+S`、`§E1.5 键表缺行 [| \`Tab\` | 编辑页]`，`NEGCTL: PASS`（`{SCRATCH}/negctl23.log`）。
+  - `make check-core` PASS（125 capabilities = units 92 + symbols 33，missing 0）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` rc=0 → `edges=2601 registered=2601 unregistered=0 expired=0`；`make docs-check` rc=0（相对链接、suites 单源、gen-test-count）。
+  - 性能影响：缩进为 O(行前导空白) 纯计算，无每帧成本；反缩进整替一次（非 N 次删除）；`test_editor` 43 腿总耗 ~0.2s。
+  - 模块边界：`editor.doc` 纯判据只依赖 `code888.version`；键面单源 `filestate`；页脚单源 `session.editor`；`session.editor` 新增一条边 `→ session.view.geom`（`ClipToWidth` 显示宽裁剪单源）。
+- 执行期订正与发现：
+  - **Plan 硬门解除**：E3-T1 无 core 依赖——`PasteText` 已在 core `origin/main`，`InsertChar(<32)` 拒收口径由漏斗绕开；core `InsertChar(#9)` 反哺分支 `72457e5983` 保持未落地、**不被消费**，shared core 零写入（X-B#17 结清）。
+  - **守卫缺陷（负控暴露）**：CONTRACT 腿初稿 `grep -qE '^| \`Tab\`'` 的 `|` 被 ERE 当交替、锚点失效（永不红）；改固定串三行后负控齐红。
+  - **虚拟边清理**：`editor.doc` 去掉不必要的 `nextpas.core.text.conv`。
+  - `module-allowlist.txt` 为并行 T-51 v2 机器源（本 lane HEAD 未含）：新边行在本工作树登记并以 enforce 证明 0 未登记，文件按 R843 口径不入本提交。
+- 结论：W3a 四链（键面/缩进、页脚提示、守卫、文档）全绿；Tab/反缩进/智能回车语义完整且单撤销步；页脚提示与键表由门禁钉住、负控可红。
+- 下一步：W4（E3-T2 查找/替换/跳转/gutter + 匹配器单源裁决）。

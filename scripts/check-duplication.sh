@@ -801,6 +801,73 @@ if [ -f "$MEMOCTL_PAS" ]; then
   fi
 fi
 
+# 23. E3-T1 编辑缩进键面单源：Tab/反缩进/智能回车只许落在
+# code888.tui.editor.filestate（InsertTab/OutdentLine/EnterWithIndent），
+# 其它 src 单元禁自插 #9 / 自拼缩进 / 另起 undo 步；页脚键提示须覆盖键表
+# （Tab / Shift+Tab / Ctrl+S / Esc），CONTRACT §E1 键表须有 Tab/Shift+Tab/Enter 行。
+FSTATE_PAS="$SRC/code888.tui.editor.filestate.pas"
+if [ -f "$FSTATE_PAS" ]; then
+  FBODY=$(strip "$FSTATE_PAS")
+  for decl in "function TEditorFile.InsertTab: Boolean;" \
+              "function TEditorFile.OutdentLine: Boolean;" \
+              "procedure TEditorFile.EnterWithIndent;"; do
+    if ! echo "$FBODY" | grep -qF "$decl"; then
+      echo "DRIFT: code888.tui.editor.filestate.pas 缺 $decl（E3-T1 键面单源）"
+      fail=1
+    fi
+  done
+  if ! echo "$FBODY" | grep -A1 "kcEnter:" | grep -q "EnterWithIndent;"; then
+    echo "DRIFT: filestate KeyOp 缺 kcEnter → EnterWithIndent 臂（E3-T1）"
+    fail=1
+  fi
+  if ! echo "$FBODY" | grep -A1 "kcBackTab:" | grep -q "OutdentLine;"; then
+    echo "DRIFT: filestate KeyOp 缺 kcBackTab → OutdentLine 臂（E3-T1）"
+    fail=1
+  fi
+  if ! echo "$FBODY" | grep -A8 "kcTab:" | grep -q "InsertTab;"; then
+    echo "DRIFT: filestate KeyOp 缺裸 Tab → InsertTab 臂（E3-T1）"
+    fail=1
+  fi
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.editor.filestate.pas) continue ;; esac
+    BODY=$(strip "$f")
+    if echo "$BODY" | grep -qE "InsertTab\b|OutdentLine\b|EnterWithIndent\b"; then
+      echo "DRIFT: $f 调用编辑缩进入口（E3-T1 单源 = code888.tui.editor.filestate）"
+      fail=1
+    fi
+    if echo "$BODY" | grep -qE "InsertChar\(9\)|PasteText\(#9\)"; then
+      echo "DRIFT: $f 自插制表符（E3-T1 单源 = filestate InsertTab）"
+      fail=1
+    fi
+  done
+fi
+# 23b. 页脚键提示 ↔ 键表一致（grep 断言；提示行文案单源 kEditorIdleHint）
+SESSED_PAS="$SRC/code888.tui.session.editor.pas"
+if [ -f "$SESSED_PAS" ]; then
+  HINT=$(strip "$SESSED_PAS" | grep -o "kEditorIdleHint = '[^']*'" | head -1)
+  if [ -z "$HINT" ]; then
+    echo "DRIFT: code888.tui.session.editor.pas 缺 kEditorIdleHint 单源常量（E3-T1）"
+    fail=1
+  else
+    for key in "Tab" "Shift+Tab" "Ctrl+S" "Esc"; do
+      if ! echo "$HINT" | grep -qF "$key"; then
+        echo "DRIFT: 页脚键提示缺 $key（E3-T1：提示须覆盖键表）"
+        fail=1
+      fi
+    done
+  fi
+fi
+CONTRACT_MD="$ROOT/docs/tui/CONTRACT.md"
+if [ -f "$CONTRACT_MD" ]; then
+  # 固定串匹配（ERE 会把行首 | 当交替，锚点失效）；取编辑页行前缀以与树页同键行区分
+  for row in '| `Tab` | 编辑页' '| `Shift+Tab` / `BackTab` | 编辑页' '| `Enter` | 编辑页'; do
+    if ! grep -qF "$row" "$CONTRACT_MD"; then
+      echo "DRIFT: docs/tui/CONTRACT.md §E1.5 键表缺行 [$row]（E3-T1）"
+      fail=1
+    fi
+  done
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi

@@ -25,6 +25,7 @@ uses
   nextpas.core.path,
   nextpas.core.time,
   nextpas.core.text.lineindex,
+  nextpas.core.text.width,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -43,6 +44,7 @@ uses
   code888.tui.session.editor,
   code888.tui.render,
   code888.tui.render.row,
+  code888.tui.selection,
   code888.tui.loop,
   code888.tui.editor.doc,
   code888.tui.editor.highlight,
@@ -868,11 +870,8 @@ begin
     CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('E'), [kmCtrl]).Key) = ekoNeedExternal,
       'ctrl+E -> need external');
     CheckTrue(LEd.EditorContent = 'ab'#10'cd', 'ctrl+e not inserted');
-    { Tab 现状 no-op（core 无 kcTab 支且 InsertChar 拒 <32） }
-    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcTab, []).Key) = ekoConsumed,
-      'tab consumed');
-    CheckTrue(LEd.EditorContent = 'ab'#10'cd', 'tab no-op');
-    CheckTrue(LEd.DirtyFlag = fdsClean, 'tab stays clean');
+    { Tab/BackTab/Enter 的编辑语义腿见 `editor tab/outdent/auto-indent (E3-T1)`；
+      本腿只钉键归属（编辑页吞键、不落 effect）。 }
     { 其余键（含 Alt+PgUp/Dn 切页）编辑页一律吞，不留半可见态 }
     CheckTrue(LEd.KeyOp(KeyCodeEvent(kcPageUp, [kmAlt]).Key) = ekoConsumed,
       'alt+pgup swallowed by editor page');
@@ -917,6 +916,233 @@ begin
       'second esc closes');
   finally
     LEd.Free;
+  end;
+end;
+
+{ ── E3-T1：Tab 插入 / 反缩进 / 回车智能缩进（纯表 + 键路 + 单撤销步） ── }
+procedure TestEditorTabIndent;
+var
+  LEd: TEditorFile;
+  LWhy: string;
+begin
+  { 纯表：回车增量（语言族 + 前导继承 + 词边界） }
+  CheckTrue(EditorEnterText('begin', eikPascal) = #10'    ',
+    'pascal begin -> one layer');
+  CheckTrue(EditorEnterText('  begin', eikPascal) = #10'      ',
+    'pascal begin inherits leading (2+4)');
+  CheckTrue(EditorEnterText('  foo', eikPascal) = #10'  ',
+    'plain line inherits leading only');
+  CheckTrue(EditorEnterText(#9'begin', eikPascal) = #10#9#9,
+    'tab-indented file increments with a tab');
+  CheckTrue(EditorEnterText('if x:', eikColon) = #10'    ',
+    'colon kind -> one layer');
+  CheckTrue(EditorEnterText('  then', eikShell) = #10'      ',
+    'shell then -> layer after leading');
+  CheckTrue(EditorEnterText('do', eikShell) = #10'    ',
+    'shell do -> layer');
+  CheckTrue(EditorEnterText('{', eikBrace) = #10'    ',
+    'brace -> layer');
+  CheckTrue(EditorEnterText('foo(', eikBrace) = #10'    ',
+    'paren -> layer');
+  CheckTrue(EditorEnterText('foo', eikBrace) = #10,
+    'brace kind without opener -> none');
+  CheckTrue(EditorEnterText('beginning', eikPascal) = #10,
+    'word boundary: beginning is not begin');
+  CheckTrue(EditorEnterText('end;', eikPascal) = #10,
+    'closing token adds nothing');
+  CheckTrue(EditorEnterText('', eikPascal) = #10, 'empty line -> newline only');
+  CheckTrue(EditorEnterText('x', eikNone) = #10, 'none kind never increments');
+  { 纯表：反缩进字节（tab 一层 / 空格至多一层） }
+  CheckEqual(Int64(1), Int64(EditorOutdentBytes(#9'foo')), 'outdent tab = 1');
+  CheckEqual(Int64(4), Int64(EditorOutdentBytes('    foo')), 'outdent 4 spaces');
+  CheckEqual(Int64(2), Int64(EditorOutdentBytes('  foo')), 'outdent 2 spaces');
+  CheckEqual(Int64(4), Int64(EditorOutdentBytes('        foo')),
+    'outdent caps at one layer');
+  CheckEqual(Int64(0), Int64(EditorOutdentBytes('foo')), 'no leading -> 0');
+  CheckEqual(Int64(0), Int64(EditorOutdentBytes('')), 'empty -> 0');
+  { 语言族映射（app 语言 id → 增量族） }
+  CheckTrue(IndentKindOfLang(lgPascal) = eikPascal, 'map pascal');
+  CheckTrue(IndentKindOfLang(lgPython) = eikColon, 'map python');
+  CheckTrue(IndentKindOfLang(lgYaml) = eikColon, 'map yaml');
+  CheckTrue(IndentKindOfLang(lgShell) = eikShell, 'map shell');
+  CheckTrue(IndentKindOfLang(lgJSON) = eikBrace, 'map json');
+  CheckTrue(IndentKindOfLang(lgToml) = eikBrace, 'map toml');
+  CheckTrue(IndentKindOfLang(lgMarkdown) = eikNone, 'map markdown none');
+  CheckTrue(IndentKindOfLang(lgDiff) = eikNone, 'map diff none');
+  CheckTrue(IndentKindOfLang(lgNone) = eikNone, 'map none');
+
+  { Tab 插入：字节保真 + 显示宽 + 行表 + 单撤销步 + 选区替换 }
+  LEd := TEditorFile.Create;
+  try
+    LEd.Open('t.pas', 'ab'#10'cd', lgPascal);
+    CheckTrue(LEd.InsertTab, 'insert tab returns true');
+    CheckTrue(LEd.EditorContent = #9'ab'#10'cd', 'tab byte exact at caret');
+    CheckEqual(Int64(1), Int64(LEd.Editor.CaretByte), 'caret after tab');
+    CheckTrue(LEd.DirtyFlag = fdsDirty, 'tab dirties');
+    CheckTrue(LEd.LineText(0) = #9'ab', 'line table sees tab');
+    CheckTrue(RowTableMatchesBuffer(LEd, LWhy),
+      'row table == core rebuild after tab (' + LWhy + ')');
+    CheckEqual(Int64(CODE888_TUI_TAB_WIDTH),
+      Int64(RowDisplayCol(LEd.LineText(0), 1)), 'tab displays 4 columns');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'undo consumed');
+    CheckTrue(LEd.EditorContent = 'ab'#10'cd', 'one undo removes tab');
+    CheckEqual(Int64(0), Int64(LEd.Editor.CaretByte), 'undo restores caret');
+    LEd.Editor.MoveTo(1);
+    CheckTrue(LEd.InsertTab, 'insert tab mid-line');
+    CheckTrue(LEd.EditorContent = 'a'#9'b'#10'cd', 'tab inserted at caret');
+    LEd.Editor.SelectAll;
+    CheckTrue(LEd.InsertTab, 'tab replaces selection');
+    CheckTrue(LEd.EditorContent = #9, 'selection replaced by one tab');
+  finally
+    LEd.Free;
+  end;
+
+  { 反缩进：tab / 空格 / 多行选区 / 无可反缩进 + 单撤销步 }
+  LEd := TEditorFile.Create;
+  try
+    LEd.Open('o.pas', #9'foo'#10'    bar'#10'  baz'#10'qux', lgPascal);
+    CheckTrue(LEd.OutdentLine, 'outdent tab line');
+    CheckTrue(LEd.EditorContent = 'foo'#10'    bar'#10'  baz'#10'qux',
+      'tab layer removed from line 0');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'undo consumed');
+    CheckTrue(LEd.EditorContent = #9'foo'#10'    bar'#10'  baz'#10'qux',
+      'one undo restores outdent');
+    LEd.Editor.MoveTo(6);                { 第 1 行（起点 5）删除前缀内 }
+    CheckTrue(LEd.OutdentLine, 'outdent spaces line');
+    CheckTrue(LEd.EditorContent = #9'foo'#10'bar'#10'  baz'#10'qux',
+      'one space layer removed (4 spaces)');
+    CheckEqual(Int64(5), Int64(LEd.Editor.CaretByte),
+      'caret inside removed prefix clamps to line start');
+  finally
+    LEd.Free;
+  end;
+
+  LEd := TEditorFile.Create;
+  try
+    LEd.Open('m.pas', '    a'#10'    b'#10'    c', lgPascal);
+    LEd.Editor.SelectAll;
+    CheckTrue(LEd.OutdentLine, 'outdent selection');
+    CheckTrue(LEd.EditorContent = 'a'#10'b'#10'c',
+      'all selected lines outdented');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'undo consumed');
+    CheckTrue(LEd.EditorContent = '    a'#10'    b'#10'    c',
+      'one undo restores multi-line outdent');
+    LEd.Open('n.pas', 'foo', lgPascal);
+    CheckFalse(LEd.OutdentLine, 'no leading -> false');
+    CheckTrue(LEd.DirtyFlag = fdsClean, 'no-op outdent stays clean');
+  finally
+    LEd.Free;
+  end;
+
+  { 回车智能缩进：键路 + 单撤销步 }
+  LEd := TEditorFile.Create;
+  try
+    LEd.Open('e.pas', 'begin', lgPascal);
+    LEd.Editor.MoveTo(5);
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcEnter, []).Key) = ekoConsumed,
+      'enter consumed');
+    CheckTrue(LEd.EditorContent = 'begin'#10'    ', 'begin -> one layer');
+    CheckEqual(Int64(10), Int64(LEd.Editor.CaretByte), 'caret at indent end');
+    CheckEqual(Int64(2), Int64(LEd.LineCount), 'line count after enter');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'undo consumed');
+    CheckTrue(LEd.EditorContent = 'begin', 'one undo reverts enter+indent');
+    CheckEqual(Int64(5), Int64(LEd.Editor.CaretByte), 'undo restores caret');
+    LEd.Open('e.py', 'if x:', lgPython);
+    LEd.Editor.MoveTo(5);
+    LEd.KeyOp(KeyCodeEvent(kcEnter, []).Key);
+    CheckTrue(LEd.EditorContent = 'if x:'#10'    ', 'python colon -> layer');
+    LEd.Open('e2.pas', #9'begin', lgPascal);
+    LEd.Editor.MoveTo(6);
+    LEd.KeyOp(KeyCodeEvent(kcEnter, []).Key);
+    CheckTrue(LEd.EditorContent = #9'begin'#10#9#9,
+      'tab-indented file continues with tab layers');
+  finally
+    LEd.Free;
+  end;
+
+  { 键路归属：BackTab / Shift+Tab 反缩进；修饰 Tab 不插空白；裸 Tab 插入 }
+  LEd := TEditorFile.Create;
+  try
+    LEd.Open('k.pas', #9'foo', lgPascal);
+    LEd.Editor.MoveTo(0);
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcBackTab, []).Key) = ekoConsumed,
+      'backtab consumed');
+    CheckTrue(LEd.EditorContent = 'foo', 'backtab outdents via key route');
+    LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
+    CheckTrue(LEd.EditorContent = #9'foo', 'undo backtab');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcTab, [kmShift]).Key) = ekoConsumed,
+      'shift+tab consumed');
+    CheckTrue(LEd.EditorContent = 'foo', 'shift+tab outdents');
+    LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
+    LEd.KeyOp(KeyCodeEvent(kcTab, [kmCtrl]).Key);
+    LEd.KeyOp(KeyCodeEvent(kcTab, [kmAlt]).Key);
+    CheckTrue(LEd.EditorContent = #9'foo', 'modified tab inserts nothing');
+    LEd.KeyOp(KeyCodeEvent(kcTab, []).Key);
+    CheckTrue(LEd.EditorContent = #9#9'foo', 'bare tab inserts tab byte');
+  finally
+    LEd.Free;
+  end;
+end;
+
+{ ── E3-T1 页脚：键提示覆盖键表 + 显示宽编排 + 截断不撕字素 ── }
+procedure TestEditorFooterHint;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail, LHint, LFoot, LExp: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  LHint := EditorIdleHint;
+  CheckTrue(Pos('Tab', LHint) > 0, 'hint covers Tab');
+  CheckTrue(Pos('Shift+Tab', LHint) > 0, 'hint covers Shift+Tab');
+  CheckTrue(Pos('Ctrl+S', LHint) > 0, 'hint covers save');
+  CheckTrue(Pos('Esc', LHint) > 0, 'hint covers close');
+  CheckTrue(Integer(StringDisplayWidth(LHint)) <= CODE888_LAYOUT_SIDE_MAX_W,
+    'hint fits the side rail (44 cols)');
+
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, CODE888_LAYOUT_SIDE_MAX_W, 6);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, CODE888_LAYOUT_SIDE_MAX_W, 6),
+    TCell(CELL_EMPTY));
+  try
+    CheckTrue(Ctl.Open('h.pas', 'x', tfrOk, 1, False, True, '', LFail),
+      'footer page opens');
+    Ctl.Render(LB, L);
+    LFoot := LB.RowAsString(5);
+    CheckTrue(System.Copy(LFoot, 1, System.Length(LHint)) = LHint,
+      'footer renders the full hint at rail width');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+
+  { 窄栏（15 列：宽度落在「缩」两列字中间）：显示宽截断与 core 单源同口径，
+    整字素丢弃——字节截断会在此与 TruncateToWidth 不等（正是要钉住的回归） }
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 15, 6);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 15, 6), TCell(CELL_EMPTY));
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl.Open('n.pas', 'ab', tfrOk, 2, False, True, '', LFail),
+      'narrow page opens');
+    Ctl.Render(LB, L);
+    LFoot := LB.RowAsString(5);
+    LExp := string(TruncateToWidth(LHint, 15));
+    CheckTrue(System.Copy(LFoot, 1, System.Length(LExp)) = LExp,
+      'narrow footer = display-width truncation (no byte split)');
+    CheckEqual(Int64(14), Int64(StringDisplayWidth(LExp)),
+      'wide glyph dropped whole at the boundary');
+    CheckTrue(Pos('缩', LExp) = 0, 'no half glyph at the rail edge');
+  finally
+    LB.Free;
+    Ctl.Free;
   end;
 end;
 
@@ -2511,6 +2737,8 @@ begin
   T.Test('filestate page top follow', @TestFilestatePageTop);
   T.Test('filestate open/close + plane', @TestFilestateOpenClose);
   T.Test('filestate key decisions', @TestFilestateKeys);
+  T.Test('editor tab/outdent/auto-indent (E3-T1)', @TestEditorTabIndent);
+  T.Test('editor footer hint + display clip (E3-T1)', @TestEditorFooterHint);
   T.Test('filestate save lifecycle', @TestFilestateSave);
   T.Test('filestate save shape roundtrip (R27)',
     @TestFilestateSaveShapeRoundtrip);

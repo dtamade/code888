@@ -2252,6 +2252,9 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 |----|----|------|-------------------|-----------|
 | `Enter`（树页非目录行） | 树页 | `ekoNeedOpen` | `efFileOpen`（相对路径 = `PathJoin2(列表面板基, 条目名)`） | `FWork.ReadFileText(path, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorOpen(路径, 文本, 状态, 探测位, note)`（verdict 门 + 失败提示行） |
 | 编辑键（字符/移动/删除/撤销/Ctrl+V…） | 编辑页 | `ekoConsumed`（`IInputEditor.HandleKey`） | 零 effect | — |
+| `Tab` | 编辑页 | `ekoConsumed`（`TEditorFile.InsertTab`） | 零 effect | 插入恰一个 `#9`（**不经 `InsertChar`**：core 该口拒 `<32`；走 `PasteText` 漏斗 = 原样插入 + 选区替换 + 单撤销步）；文件域帽（`CODE888_TUI_FILE_MAX_BYTES`）外拒绝；`Ctrl/Alt+Tab` 不插空白（留给全局键表） |
+| `Shift+Tab` / `BackTab` | 编辑页 | `ekoConsumed`（`TEditorFile.OutdentLine`） | 零 effect | 逐行反缩进：行首 `#9` 去 1 字节 / 空格去至多 `CODE888_TUI_TAB_WIDTH` 个；选区跨行整段反缩进（`ReplaceContent` 单撤销步）；无前导即 no-op（零副作用、不置脏） |
+| `Enter` | 编辑页 | `ekoConsumed`（`TEditorFile.EnterWithIndent`） | 零 effect | `#10` + 前导空白继承 + 语言族块增量（`EditorEnterText`：Pascal 词表 / `:` / 左括号 / shell 词表；增量单位随文件缩进风格 = `#9` 或 4 空格）；单撤销步 |
 | `Ctrl+S` | 编辑页 | `ekoNeedSave` | `efFileSave`（空） | `FSession.EditorSaveBegin(path, text)` → `FSaveJob.Start(path, text, FRun, note)`（**R25 单飞**：TUI 侧只快照 + 派发，写盘在作业线程 `nextpas.core.tui.task`；在飞再按回 `保存未执行：上一次保存尚未完成`）→ 泵每拍 `PumpEditorSave` 非阻塞交付 → `FSession.EditorSaveFinished(ok, note)` |
 | `Ctrl+E` | 编辑页 | `ekoNeedExternal` | `efFileExternalEdit`（空） | `FSession.EditorExternalSeed(path, seed)` → `FRun.ExternalEditRun(path, seed, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorExternalResult(…, 探测位, note)`（`ExternalEditDecide` 裁决；eeoApplied 即写回 buffer + 置脏） |
 | `Esc`（脏 ∧ 未 arm） | 编辑页 | `ekoConsumed` | 零 effect | 会话置丢弃提示（二次 Esc 才关） |
@@ -2268,6 +2271,18 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   `TuiEditorLineTokens`/`RenderRow` + 光标块 + 页脚提示）。判定：与
   `code888.tui.session.filepane` / `session.view.panel` 同形——`session.*` 子面，
   计入 §31 窄口口径（本单元零 I/O、零 port 依赖，只吃会话装配投喂的数据）。
+- **页脚键提示单源（E3-T1）**：`session.editor.kEditorIdleHint`（对外只读面
+  `EditorIdleHint`）——文案按右栏净宽上限 `CODE888_LAYOUT_SIDE_MAX_W = 44` 列编排；
+  渲染经 `session.view.geom.ClipToWidth` **显示宽**截断（CJK 双列整字素丢弃；
+  旧 `SessionViewSideLineText` 字节截断会撕开多字节字素，已移除）。提示必含
+  Tab / Shift+Tab / Ctrl+S / Esc（`scripts/check-duplication.sh` 规则 23b 断言
+  提示 ↔ 键表一致）。
+- **缩进纯判据单源（E3-T1，`code888.tui.editor.doc`）**：`EditorLeadingWhite`
+  （前导空白）/ `EditorOutdentBytesP`（反缩进字节热路径 P/Len 面）/
+  `EditorOutdentBytes`（字符串面转发）/ `EditorEnterText`（回车增量）+
+  语言族映射 `IndentKindOfLang`（`filestate`：Pascal→词表、Python/YAML→`:`、
+  Shell→shell 词表、JSON/TOML→左括号、其余→无增量）。`TEditorFile` 只做
+  buffer/undo/脏态落地，不另写缩进判据。
 - **粘贴路由单点（R27）**：`evPaste` → `TuiSession.PasteTerminalText`（**改名**：
   原 `PasteToComposer`；loop 只报「终端粘贴」事实，不判去处）——编辑页在场 →
   `TEditorPageCtl.PasteText`（`TEditorFile.PasteAtCaret` 文件域帽拒绝不截断 +
@@ -2404,6 +2419,16 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   （前沿内 = 升级面真分词、前沿外 = 首屏回落、cap 外不触发）+
   **caps 逻辑行数腿（W2a 收口新增）**：10000 行以 LF 收尾（行表 10001 行）必在
   行帽内并建成升级面、泵收敛到末行；再加一行（逻辑 10001）必出帽不建面。
+- **E3-T1 键面腿（W3a 新增）**：`editor tab/outdent/auto-indent`——纯表（回车增量
+  语言族/前导继承/词边界/空行、反缩进字节 tab=1 与空格≤一层、`IndentKindOfLang`
+  全语言 id）+ Tab 插入（字节保真 / caret / 脏标 / 行表 == core 重建 / 显示宽 4 列 /
+  单 Ctrl+Z / 行中插入 / 选区替换）+ 反缩进（tab 行 / 空格行 caret 落在删除前缀内
+  钳到行首 / 多行选区单撤销 / 无前导 False 且不脏）+ Enter 键路（`begin` → 一层 /
+  caret / 单撤销 / Python `:` / tab 缩进文件续 tab）+ 键路归属（BackTab、Shift+Tab、
+  Ctrl/Alt+Tab 不插空白、裸 Tab 插字节）+ `editor footer hint + display clip`（提示
+  覆盖 Tab/Shift+Tab/Ctrl+S/Esc 且显示宽 ≤44；44 列整段渲染；15 列边界与 core
+  `TruncateToWidth` 逐字节相等 = 整字素丢弃、无半字）。门禁：
+  `scripts/check-duplication.sh` 规则 23（缩进入口单源 + 提示 ↔ 键表一致）。
 - **保存形状腿（R27 新增）**：`file eol detect`（首个行尾胜出 / 无行尾缺省 LF /
   孤立 CR 识别）+ `file eol encode + bom apply`（feCrLf 加长、feCr 等长、feLf 与
   无 #10 零改写、BOM 恰一个）+ `filestate save shape roundtrip`（CRLF 无编辑

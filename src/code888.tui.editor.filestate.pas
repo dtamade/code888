@@ -57,10 +57,14 @@ unit code888.tui.editor.filestate;
  * - 外部编辑：`ApplyExternal` 只写回 buffer 并置脏（落盘仍走 Ctrl+S 单源）；
  *   走整文替换跨度 → 行表整篇重建 + 前沿归 -1（同一条跨度入口，无第二条路）。
  * - 键委派边界：只委派可打印字符（无 Ctrl/Alt）、Backspace/Delete/方向/
- *   Home/End/PgUp/PgDn、Enter（走 `InsertNewline`：core 裸 `kcEnter` 返回
- *   False 不插行）、Tab（core 无 kcTab 支且 `InsertChar` 拒 <32，现状 no-op）
- *   与编辑器自有 Ctrl 集 A/C/X/V/Z/Y/D；**其余 Ctrl+字母不委派**——core 未
- *   认领的 Ctrl+字母落 `InsertChar(K.Ch)`，会把字母写进 buffer。
+ *   Home/End/PgUp/PgDn 与编辑器自有 Ctrl 集 A/C/X/V/Z/Y/D；**其余 Ctrl+字母
+ *   不委派**——core 未认领的 Ctrl+字母落 `InsertChar(K.Ch)`，会把字母写进
+ *   buffer。Enter/Tab/BackTab 走编辑器语义臂（E3-T1）：Enter = 继承前导空白 +
+ *   语言块增量（`EditorEnterText` 纯表）；Tab = 插 `#9`；BackTab/Shift+Tab =
+ *   行首反缩进一层。三者都经 core 既有写漏斗（`PasteText`/`ReplaceContent`）
+ *   一次落成、各为单撤销步——`InsertChar` 拒 <32（core 白名单尚未落
+ *   `origin/main`，AGENTS.md §8），故 Tab 不复用该面，也不自建 buffer 写路径
+ *   （CONTRACT §E1.5）。
  * - R27 编辑页语义补口：`LineWindow`（可见行窗起始字节，选区/光标投影取数，
  *   与 core `CaretByte`/`SelectionSpan` 同坐标系）+ `PasteAtCaret`（文件域帽
  *   拒绝不截断 + core 单撤销步插入，内容变更仍走 `NoteEdited` 单入口）。
@@ -120,6 +124,10 @@ function EditorHeaderText(const APath: string; const AMark: string;
 { 页顶跟随（纯函数单源）：光标出窗即平移到窗内最近位置，窗内不动；窗高
   ≤ 0 不动（无窗可谈）。与左树 FollowVisible / 文件窗选中跟随同形。 }
 function EditorPageTop(ACursorRow, ATopRow, AVisibleRows: Integer): Integer;
+
+{ 自动缩进语言族映射（E3-T1，纯函数）：Pascal 词收尾 / Shell 词收尾 /
+  Python·YAML 冒号 / JSON·TOML 括号 / 其余不增量。 }
+function IndentKindOfLang(ALang: TLangId): TEditorIndentKind;
 
 type
   { 打开的文件（buffer + 脏态机 + 升级面 + 行表四件套；会话持有，Free 释放） }
@@ -193,6 +201,22 @@ type
       core 单撤销步；超帽**拒绝**不截断（返回 False，页脚行文由调用方落）。
       内容变更统一走 `NoteEdited`（镜像/行表/升级面/前沿单入口）。 }
     function PasteAtCaret(const AText: string): Boolean;
+    { E3-T1 编辑语义：Tab 插 `#9`（文件保真；渲染展开 CODE888_TUI_TAB_WIDTH）。
+      经 core 既有文本插入漏斗 `PasteText`（替换选区 + 单撤销步），不自建
+      buffer 写路径（`InsertChar` 拒 <32，见 CONTRACT §E1.5 注）。 }
+    function InsertTab: Boolean;
+    { E3-T1 反缩进：光标行（有选区则选区覆盖的各行）去掉一层行首空白——
+      制表符一层 = 1 字节，空格一层 = 至多 TAB_WIDTH 字节。整篇替换走 core
+      `ReplaceContent`（单撤销步；core 每次改动本就快照全文，故不劣于逐字节删）。
+      返回是否真发生删除。 }
+    function OutdentLine: Boolean;
+    { E3-T1 回车缩进文本（纯口径转发）：APrevLine = 当前行光标前的行前缀，
+      返回 `#10 + 继承前导 + 块增量`（单撤销步由调用方一次插入完成）。 }
+    function IndentTextForEnter(const APrevLine: string): string;
+    { 当前行光标前的前缀（0 拷贝源上切片；返回新串供缩进判据）。 }
+    function CaretLinePrefix: string;
+    { 回车落键：一次插入 `IndentTextForEnter` 结果（单撤销步，含块增量）。 }
+    procedure EnterWithIndent;
     procedure ClampTop(AVisibleRows: Integer);   { 页顶钳制（越界回窗内） }
     { 页顶跟随光标（EditorPageTop 单源 + ClampTop 收口；渲染每帧调用，
       ACursorRow = 本帧已取的 buffer 光标行——一帧只走一次光标查询）。
@@ -342,6 +366,18 @@ begin
     Result := ACursorRow - AVisibleRows + 1;
   if Result < 0 then
     Result := 0;
+end;
+
+function IndentKindOfLang(ALang: TLangId): TEditorIndentKind;
+begin
+  case ALang of
+    lgPascal: Result := eikPascal;
+    lgPython, lgYaml: Result := eikColon;
+    lgShell: Result := eikShell;
+    lgJSON, lgToml: Result := eikBrace;
+  else
+    Result := eikNone;                   { diff/markdown/text：不增量 }
+  end;
 end;
 
 { TEditorFile }
@@ -654,13 +690,12 @@ begin
 end;
 
 { 委派编辑键到 buffer，随后统一落账（内容是否真变由 core `EditSpan.Gen` 判，
-  不再用长度/选区启发式——等长替换（如选中一字再输入一字）同样算改动）。 }
+  不再用长度/选区启发式——等长替换（如选中一字再输入一字）同样算改动）。
+  Enter/Tab/BackTab 不走本路：E3-T1 起各有编辑语义臂（`EnterWithIndent`/
+  `InsertTab`/`OutdentLine`）。 }
 procedure TEditorFile.DelegateEdit(const AEv: TKeyEvent);
 begin
-  if AEv.Code = kcEnter then
-    FEditor.InsertNewline                 { core 裸 kcEnter 返回 False 不插行 }
-  else
-    FEditor.HandleKey(AEv);               { 其余委派键经 core 键路由 }
+  FEditor.HandleKey(AEv);                { core 键路由 }
   NoteEdited;
 end;
 
@@ -702,12 +737,23 @@ begin
         DelegateEdit(AEv)                { 可打印字符（无 Ctrl/Alt）委派 }
       else
         begin end;                       { Alt+字符：不委派（吞键） }
-    kcEnter, kcTab, kcBackspace, kcDelete:
-      DelegateEdit(AEv);                 { Enter 走 InsertNewline；Tab 现状 no-op }
+    kcEnter:
+      EnterWithIndent;                   { 继承前导 + 块增量，单撤销步 }
+    kcTab:
+      if (kmCtrl in AEv.Modifiers) or (kmAlt in AEv.Modifiers) then
+        begin end                        { 修饰组合不插空白：吞键 }
+      else if kmShift in AEv.Modifiers then
+        OutdentLine                      { Shift+Tab 与 kcBackTab 同义 }
+      else
+        InsertTab;
+    kcBackTab:
+      OutdentLine;
+    kcBackspace, kcDelete:
+      DelegateEdit(AEv);                 { 删除键委派 core 键路由 }
     kcLeft, kcRight, kcUp, kcDown, kcHome, kcEnd, kcPageUp, kcPageDown:
       FEditor.HandleKey(AEv);            { 移动/选区/词移：不改内容 }
   else
-    begin end;                           { kcBackTab/kcInsert/kcF 等：吞键不委派 }
+    begin end;                           { kcInsert/kcF 等：吞键不委派 }
   end;
   Result := ekoConsumed;                 { 编辑页吃掉其余键（含 Alt+PgUp/Dn 切页） }
 end;
@@ -725,6 +771,161 @@ begin
     Int64(CODE888_TUI_FILE_MAX_BYTES) then
     Exit;
   FEditor.PasteText(AText);              { 替换选区 = core 单撤销步 }
+  FCloseArmed := False;
+  NoteEdited;
+  Result := True;
+end;
+
+function TEditorFile.CaretLinePrefix: string;
+var
+  LRow, LStart, LCaret: Integer;
+begin
+  Result := '';
+  if (not FOpen) or (FEditor = nil) then
+    Exit;
+  LCaret := FEditor.CaretByte;
+  LRow := FEditor.CursorRow;
+  if (LRow < 0) or (LRow >= System.Length(FStarts)) then
+    Exit;
+  LStart := Integer(FStarts[LRow]);
+  if LCaret <= LStart then
+    Exit;
+  Result := System.Copy(FSource, LStart + 1, LCaret - LStart);
+end;
+
+function TEditorFile.IndentTextForEnter(const APrevLine: string): string;
+begin
+  Result := EditorEnterText(APrevLine, IndentKindOfLang(FLang));
+end;
+
+procedure TEditorFile.EnterWithIndent;
+begin
+  if not FOpen then
+    Exit;
+  { 一次插入 `#10 + 缩进`：单撤销步（与 core `InsertNewline` 同粒度）；
+    前导继承 + 块增量由纯函数表定，本处只做一次写。 }
+  FEditor.PasteText(IndentTextForEnter(CaretLinePrefix));
+  FCloseArmed := False;
+  NoteEdited;
+end;
+
+function TEditorFile.InsertTab: Boolean;
+begin
+  Result := False;
+  if not FOpen then
+    Exit;
+  { 文件域帽与粘贴同口径（+1 字节，保守判；超帽拒绝不截断） }
+  if Int64(System.Length(FSource)) + 1 > Int64(CODE888_TUI_FILE_MAX_BYTES) then
+    Exit;
+  FEditor.PasteText(#9);                 { core 唯一文本插入漏斗：替换选区 = 单撤销步 }
+  FCloseArmed := False;
+  NoteEdited;
+  Result := True;
+end;
+
+function TEditorFile.OutdentLine: Boolean;
+var
+  LSelStart, LSelEnd, LCaret, LCount: Integer;
+  LRow0, LRow1, LRow: Integer;
+  LCnts: array of Integer;
+  LLineStart, LLineEnd, LSkip, LCopyLen: Integer;
+  LTotal, LOut, LNewCaret, LRemovedBefore: Integer;
+  LClamped: Boolean;
+  LNew: string;
+begin
+  Result := False;
+  if (not FOpen) or (FEditor = nil) then
+    Exit;
+  LCount := System.Length(FStarts);
+  if LCount <= 0 then
+    Exit;
+  FEditor.SelectionSpan(LSelStart, LSelEnd);
+  LCaret := FEditor.CaretByte;
+  if LSelEnd > LSelStart then
+  begin
+    LRow0 := Integer(LineIndexOf(FStarts, SizeUInt(LSelStart)));
+    LRow1 := Integer(LineIndexOf(FStarts, SizeUInt(LSelEnd)));
+    { 选区止于行首：该行未被覆盖（主流编辑器同口径） }
+    if (LRow1 > LRow0) and
+      (LSelEnd = Integer(FStarts[LRow1])) then
+      Dec(LRow1);
+  end
+  else
+  begin
+    LRow0 := FEditor.CursorRow;
+    LRow1 := LRow0;
+  end;
+  if LRow0 < 0 then
+    LRow0 := 0;
+  if LRow1 >= LCount then
+    LRow1 := LCount - 1;
+  if LRow0 > LRow1 then
+    Exit;
+
+  System.SetLength(LCnts, LCount);
+  LTotal := 0;
+  for LRow := LRow0 to LRow1 do
+  begin
+    LLineStart := Integer(FStarts[LRow]);
+    if LRow + 1 < LCount then
+      LLineEnd := Integer(FStarts[LRow + 1]) - 1   { LF 位置 = 行体尾 }
+    else
+      LLineEnd := System.Length(FSource);
+    if LLineEnd < LLineStart then
+      LLineEnd := LLineStart;
+    LCnts[LRow] := EditorOutdentBytesP(@FSource[LLineStart + 1],
+      LLineEnd - LLineStart);
+    Inc(LTotal, LCnts[LRow]);
+  end;
+  if LTotal <= 0 then
+    Exit;                                { 无可反缩进：零副作用 }
+
+  { 新全文一次构造：逐行抄行体、跳过本行删除前缀；行间 LF 原样保留 }
+  System.SetLength(LNew, System.Length(FSource) - LTotal);
+  LOut := 1;
+  for LRow := 0 to LCount - 1 do
+  begin
+    LLineStart := Integer(FStarts[LRow]);
+    if LRow + 1 < LCount then
+      LLineEnd := Integer(FStarts[LRow + 1]) - 1
+    else
+      LLineEnd := System.Length(FSource);
+    if LLineEnd < LLineStart then
+      LLineEnd := LLineStart;
+    LSkip := LCnts[LRow];
+    LCopyLen := LLineEnd - LLineStart - LSkip;
+    if LCopyLen > 0 then
+      System.Move(FSource[LLineStart + LSkip + 1], LNew[LOut], LCopyLen);
+    Inc(LOut, LCopyLen);
+    if LRow + 1 < LCount then
+    begin
+      LNew[LOut] := #10;
+      Inc(LOut);
+    end;
+  end;
+
+  { 光标映射：删除均在行首；跨过已删前缀的偏移左移，落在前缀内贴新行首 }
+  LNewCaret := LCaret;
+  LRemovedBefore := 0;
+  LClamped := False;
+  for LRow := LRow0 to LRow1 do
+  begin
+    if LCnts[LRow] <= 0 then
+      Continue;
+    LLineStart := Integer(FStarts[LRow]);
+    if LLineStart + LCnts[LRow] <= LCaret then
+      Inc(LRemovedBefore, LCnts[LRow])
+    else if LLineStart < LCaret then
+    begin
+      LNewCaret := LLineStart - LRemovedBefore;
+      LClamped := True;
+      Break;
+    end;
+  end;
+  if not LClamped then
+    Dec(LNewCaret, LRemovedBefore);
+
+  FEditor.ReplaceContent(LNew, LNewCaret);   { 单撤销步（core 整文替换） }
   FCloseArmed := False;
   NoteEdited;
   Result := True;

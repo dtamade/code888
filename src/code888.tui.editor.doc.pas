@@ -75,6 +75,28 @@ function FileSaveFinished(const ADoc: TFileDoc; AOk: Boolean): TFileDoc;
 function ExternalEditDecide(AExitCode: Integer; AStale, ANewOverCap,
   ANewBad: Boolean): TExternalEditOutcome;
 
+type
+  { 自动缩进语言族（E3-T1）：由 app 语言 id 映射（映射在 `filestate`，本单元
+    零 `tui.syntax` 依赖）。触发判据 = 行前缀去尾空白后的末字符/末词。 }
+  TEditorIndentKind = (eikNone, eikBrace, eikColon, eikPascal, eikShell);
+
+{ 行首前导空白（空格/制表；遇其他字节即止）。 }
+function EditorLeadingWhite(const ALine: string): string;
+
+{ 反缩进删除字节数（0 = 无可反缩进）：行首 #9 → 1；空格 → 至多
+  `CODE888_TUI_TAB_WIDTH` 个且不越过首个非空格；其余 → 0。
+  P/Len 面是行内热路径（多行反缩进逐行判，不拷行体）；字符串面转发。 }
+function EditorOutdentBytesP(AP: PAnsiChar; ALen: Integer): Integer;
+function EditorOutdentBytes(const ALine: string): Integer;
+
+{ 回车插入文本（含行尾 #10）：继承 APrefix 前导空白 + 按语言族块增量。
+  增量单位 = 前导空白含 #9 则 #9，否则 `CODE888_TUI_TAB_WIDTH` 空格；
+  eikBrace：行尾是左花括号/左圆括号/左方括号；
+  eikColon：行尾是冒号（Python/YAML）；
+  eikPascal：begin/then/do/repeat/record/case/try/finally/except/else/of 收尾；
+  eikShell：then/do/else 或左花括号/左圆括号收尾。纯函数，零 I/O。 }
+function EditorEnterText(const APrefix: string; AKind: TEditorIndentKind): string;
+
 implementation
 
 function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TFileOpenVerdict;
@@ -231,6 +253,127 @@ begin
   if (AExitCode <> 0) or AStale or ANewOverCap or ANewBad then
     Exit(eeoKeptOriginal);
   Result := eeoApplied;
+end;
+
+{ ── E3-T1 自动缩进纯判据 ── }
+
+function EditorLeadingWhite(const ALine: string): string;
+var
+  I, L: Integer;
+begin
+  L := System.Length(ALine);
+  I := 0;
+  while (I < L) and ((ALine[I + 1] = ' ') or (ALine[I + 1] = #9)) do
+    Inc(I);
+  Result := System.Copy(ALine, 1, I);
+end;
+
+function EditorOutdentBytesP(AP: PAnsiChar; ALen: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  if (AP = nil) or (ALen <= 0) then
+    Exit;
+  if AP[0] = #9 then
+    Exit(1);                             { 一个制表符 = 一层 }
+  I := 0;
+  while (I < ALen) and (I < CODE888_TUI_TAB_WIDTH) and (AP[I] = ' ') do
+    Inc(I);
+  Result := I;                           { 空格：至多一层，遇非空格即止 }
+end;
+
+function EditorOutdentBytes(const ALine: string): Integer;
+begin
+  if ALine = '' then
+    Exit(0);
+  Result := EditorOutdentBytesP(PAnsiChar(ALine), System.Length(ALine));
+end;
+
+{ 缩进单位：前导空白含制表符 → #9（保文件缩进风格），否则空格一层 }
+function EditorIndentUnitOf(const ALead: string): string;
+var
+  I: Integer;
+begin
+  for I := 1 to System.Length(ALead) do
+    if ALead[I] = #9 then
+      Exit(#9);
+  Result := StringOfChar(' ', CODE888_TUI_TAB_WIDTH);
+end;
+
+function EditorRTrimWhite(const S: string): string;
+var
+  L: Integer;
+begin
+  L := System.Length(S);
+  while (L > 0) and ((S[L] = ' ') or (S[L] = #9)) do
+    Dec(L);
+  Result := System.Copy(S, 1, L);
+end;
+
+function EditorIsIdentChar(C: AnsiChar): Boolean;
+begin
+  Result := (C in ['A'..'Z']) or (C in ['a'..'z']) or (C in ['0'..'9']) or
+    (C = '_');
+end;
+
+{ 末词（标识符字符 run）：`begin` / `then` / `end`；非标识符收尾 → 空串 }
+function EditorLastWord(const S: string): string;
+var
+  L, I: Integer;
+begin
+  L := System.Length(S);
+  I := L;
+  while (I > 0) and EditorIsIdentChar(S[I]) do
+    Dec(I);
+  Result := System.Copy(S, I + 1, L - I);
+end;
+
+function EditorWordIn(const AWord: string; const AWords: array of string): Boolean;
+var
+  I: Integer;
+  L: string;
+begin
+  Result := False;
+  if AWord = '' then
+    Exit;
+  L := LowerCase(AWord);
+  for I := 0 to System.Length(AWords) - 1 do
+    if L = AWords[I] then
+      Exit(True);
+end;
+
+function EditorEnterText(const APrefix: string; AKind: TEditorIndentKind): string;
+var
+  LLead, LTrim, LUnit: string;
+  LLen: Integer;
+begin
+  LLead := EditorLeadingWhite(APrefix);
+  Result := #10 + LLead;
+  if AKind = eikNone then
+    Exit;
+  LTrim := EditorRTrimWhite(APrefix);
+  LLen := System.Length(LTrim);
+  if LLen = 0 then
+    Exit;                                { 空行/纯空白行：只继承前导 }
+  LUnit := EditorIndentUnitOf(LLead);
+  case AKind of
+    eikBrace:
+      if LTrim[LLen] in ['{', '(', '['] then
+        Result := Result + LUnit;
+    eikColon:
+      if LTrim[LLen] = ':' then
+        Result := Result + LUnit;
+    eikPascal:
+      if EditorWordIn(EditorLastWord(LTrim),
+        ['begin', 'then', 'do', 'repeat', 'record', 'case', 'try',
+         'finally', 'except', 'else', 'of']) then
+        Result := Result + LUnit;
+    eikShell:
+      if EditorWordIn(EditorLastWord(LTrim), ['then', 'do', 'else']) or
+        (LTrim[LLen] in ['{', '(']) then
+        Result := Result + LUnit;
+  end;
 end;
 
 end.

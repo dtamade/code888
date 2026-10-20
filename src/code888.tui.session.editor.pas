@@ -15,7 +15,7 @@
   送单源行服务；行绘制 = `rowrender.TRowRenderService`（token 池 + 行缓存 +
   列映射窗口 + 回读判据；本单元不写第二套绘制器 / token 获取 / 行缓存）；
   行体 = `filestate.LineView` 零拷贝视图（每帧零字符串分配）；行文截断 =
-  `session.view.panel.SessionViewSideLineText`；光标块反色 =
+  `session.view.geom.ClipToWidth`（显示宽口径：CJK 双列不被字节截断撕开）；光标块反色 =
   `rowrender.TuiRowInvertStyle`。
 
   R27 补：选区渲染 = 行窗 ∩ 选区字节跨度过 `selection.RowDisplayColP` 投影为
@@ -40,7 +40,7 @@ uses
   code888.tui.port,
   code888.tui.syntax,
   code888.tui.rowrender,
-  code888.tui.session.view.panel,
+  code888.tui.session.view.geom,
   code888.tui.editor.doc,
   code888.tui.editor.filestate;
 
@@ -63,7 +63,9 @@ const
   { R25 异步保存：完成交付时端口未给 note 的保底行文（失败不静默） }
   kEditorSaveFailNote = '保存失败';
   kEditorEditNoPortNote = '外部编辑未执行：无运行时窄口';
-  kEditorIdleHint = 'Ctrl+S 保存 · Ctrl+E 外部编辑 · Esc 关闭';
+  { 页脚静态键提示：右栏净宽上限 44 列（CODE888_LAYOUT_SIDE_MAX_W），
+    文案按显示宽 ≤44 编排（Tab/Shift+Tab 缩进 · 保存 · 关闭三件必显）。 }
+  kEditorIdleHint = 'Tab/Shift+Tab 缩进 · Ctrl+S 保存 · Esc 关闭';
 
 { 裁决 → 行文（纯函数，门测直测面）：verdict 非 ok 按四态取文案，
   桥 note 非空即附「 · 」，ok 返回空串（调用方不写状态行）。 }
@@ -73,6 +75,11 @@ function EditorVerdictNote(AVerdict: TEditorOpenVerdict;
 { R27 粘贴超帽行文（页脚）：帽值单源 CODE888_TUI_FILE_MAX_BYTES（显示 MiB）。
   与 composer 帽同锚「reject, don't truncate」（codex clipboard_copy.rs）。 }
 function EditorPasteOverCapNote: string;
+
+{ 页脚静态键提示（E3-T1：键面与提示同源面）。显示宽经 `ClipToWidth` 截断，
+  全量文案按右栏净宽上限（CODE888_LAYOUT_SIDE_MAX_W）编排；门测与
+  `scripts/check-duplication.sh` 规则 23 共同钉住「提示覆盖键表」。 }
+function EditorIdleHint: string;
 
 type
   { 编辑页控制器（会话持有；Free 释放 FEd） }
@@ -188,6 +195,11 @@ function EditorPasteOverCapNote: string;
 begin
   Result := '粘贴超上限（' +
     IntToStr(CODE888_TUI_FILE_MAX_BYTES div (1024 * 1024)) + 'M），已取消';
+end;
+
+function EditorIdleHint: string;
+begin
+  Result := kEditorIdleHint;
 end;
 
 { TEditorPageCtl }
@@ -570,7 +582,8 @@ begin
         LWidth, LTop + LI, FWinStarts[LI], LCursorByte, (LTop + LI) = LCursorRow);
     end;
   { 脚行：有行文先行文（保存失败 / 归一 / 外部编辑 / 粘贴拒绝），否则静态键提示。
-    备忘键 = (行文, 宽)；稳态复用同一字符串（每帧零分配）。 }
+    备忘键 = (行文, 宽)；稳态复用同一字符串（每帧零分配）。
+    截断走显示宽（CJK 双列；字节截断会撕开多字节字素）。 }
   LNote := FEd.NoteText;
   if LNote = '' then
     LNote := kEditorIdleHint;
@@ -578,7 +591,7 @@ begin
   begin
     FFootNote := LNote;
     FFootWidth := LWidth;
-    FFootCache := SessionViewSideLineText(LNote, '', LWidth);
+    FFootCache := ClipToWidth(LNote, LWidth);
   end;
   ABuf.SetString(ALayout.Side.X, Integer(ALayout.Side.Bottom) - 1,
     FFootCache, ThemeStyleDim(FTheme));
