@@ -12150,4 +12150,5 @@
   - RSS（`getrusage(RUSAGE_CHILDREN).ru_maxrss`）：T-13 **18,896 KiB**；T-11 基线（`git archive HEAD` 同源构建）**23,060 KiB** ⇒ 不高于要求成立。
   - callgrind：**418,322,413 Ir**（T-11 958,110,254 ⇒ −56.3%）；信封扫描快径后 `TakeKey/TakeRaw/AfterValue` 退出热点（`ScanPlainRun` 64.5M 为 payload 结构校验主项）。
 - 结论：T-13 完成标准全部达成；窗口化结果与全量折叠在边界/marker/坏 payload 三类语料上逐字段同解；无落盘格式变更、旧会话零迁移。
+- 提交：`72761fa4`（feat(session): T-13 窗口化惰性物化）；`CHANGELOG.md` 快照同轮滚至 `72761fa4`（最近 50 条，历史段保留）。
 - 下一步：L3 关键路径 T-12（S3 ≤20 ms 旁车索引 + SESSION 接线批 1，含 T-32 rollback 钩子与 T-25 键消费）；T-17 按本轮实测重标 S1/S2/S3 阈值。
