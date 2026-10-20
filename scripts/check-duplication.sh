@@ -766,6 +766,41 @@ if [ -f "$EDITOR_PAS" ]; then
   done
 fi
 
+# 22. E3-T9 memo 文本编辑单源：退格删末字符只许 code888.tui.memo.MemoEraseLastChar
+#（实现体单行转发 core text.utf8.UTF8TrimLastChar）；其它 src 单元禁再定义同名函数，
+# memoctl 只许调 MemoEraseLastChar（禁绕过直调 core 或自写字节截断）。
+MEMO_PAS="$SRC/code888.tui.memo.pas"
+MEMOCTL_PAS="$SRC/code888.tui.session.memoctl.pas"
+if [ -f "$MEMO_PAS" ]; then
+  MEMOBODY=$(strip "$MEMO_PAS")
+  if ! echo "$MEMOBODY" | grep -q "function MemoEraseLastChar(const S: string): string;"; then
+    echo "DRIFT: code888.tui.memo.pas 缺 MemoEraseLastChar 声明（E3-T9 单源）"
+    fail=1
+  fi
+  if ! echo "$MEMOBODY" | grep -q "UTF8TrimLastChar(S)"; then
+    echo "DRIFT: MemoEraseLastChar 未转调 core UTF8TrimLastChar（E3-T9 单源）"
+    fail=1
+  fi
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.memo.pas) continue ;; esac
+    if strip "$f" | grep -q "function MemoEraseLastChar("; then
+      echo "DRIFT: $f 重复定义 MemoEraseLastChar（E3-T9 单源 = code888.tui.memo）"
+      fail=1
+    fi
+  done
+fi
+if [ -f "$MEMOCTL_PAS" ]; then
+  MBODY=$(strip "$MEMOCTL_PAS")
+  if ! echo "$MBODY" | grep -q "MemoEraseLastChar("; then
+    echo "DRIFT: code888.tui.session.memoctl.pas 未消费 MemoEraseLastChar（E3-T9 单源）"
+    fail=1
+  fi
+  if echo "$MBODY" | grep -q "UTF8TrimLastChar("; then
+    echo "DRIFT: code888.tui.session.memoctl.pas 绕过 MemoEraseLastChar 直调 core（E3-T9 单源）"
+    fail=1
+  fi
+fi
+
 if [ "$fail" -eq 0 ]; then
   echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
 fi
