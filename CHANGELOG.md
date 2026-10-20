@@ -3,10 +3,14 @@
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-20（R841 T-13 收口；快照收录至 `72761fa4`）。
+> fresh-until: 2026-10-20（R842 L0 lane 收口；快照收录至 `c68802e5`）。
 
-## 快照（HEAD 72761fa4，2026-10-20；T-13 收口收录，最近 50 条）
+## 快照（HEAD c68802e5，2026-10-20；R842 L0 lane 收口收录，最近 50 条）
 
+- c68802e5 2026-10-20 docs(round): R842 L0 并行 lane 收口——T-51a/T-58a 门禁与闭包 + T-42a/T-54a core 登记 + T-16a 基线
+- 9142b05b 2026-10-20 docs(bridge): T-42a/T-54a core 反哺登记（AppendBatcher + JSON 标量；未 landing）
+- c4008180 2026-10-20 feat(gate): T-51a allow-list v2 + T-58a dep-closure（同一 uses 图；2590 边全登记）
+- d5c2733b 2026-10-20 docs(changelog): 快照滚动到 72761fa4（T-13 收口，最近 50 条）+ R841 提交哈希回填
 - 72761fa4 2026-10-20 feat(session): T-13 窗口化惰性物化（S2 67.5 ms，2.21×；目标 ≤75 ms 达成）
 - b26d6c95 2026-10-20 docs(changelog): 快照滚动到 db47dd9a（T-11 收口，最近 50 条）
 - db47dd9a 2026-10-20 docs(round): R840 T-11 收口记录——缺省路径门测全绿（S1 148.9ms / CPU 140ms，9.9×）
@@ -53,10 +57,6 @@
 - 119b8051 2026-10-17 chore(probes): spin-load.sh 自过期负载发生器（防 yes 泄漏 + 标记精确回收）
 - 63758a9d 2026-10-17 fix(smoke): run_tui 退出预算 22s + 探针 2s（PTY 排空）
 - 9acfe25f 2026-10-17 docs: R28 提交哈希回填（progress R28 轮）
-- 44dd3d86 2026-10-17 docs: R28 记录（帽带裁决落码回写）
-- 3eecf806 2026-10-17 feat(tui): R28 高亮字节帽并文件帽（消灭 512KiB–1MiB 死带 + band 顶档实测）
-- 995a4896 2026-10-17 fix(tui): 状态命令退出有界收尾（在飞不拖退出 + 让渡记因）
-- 7e5e80ee 2026-10-17 docs: R27 补记录提交号（4d03d104, 72c79ae4）
 
 ## 快照（HEAD 8b1260ca，2026-10-17；E-EDITOR2 g7 最终验收收录，最近 50 条）
 

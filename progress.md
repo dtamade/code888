@@ -12169,4 +12169,5 @@
   - T-42a/T-54a（core worktree 证据）：AppendBatcher 单测 11/0/0 + fs 契约 49/0/0；JSON 标量 11/0/0 + facade 25/0/0 + surface 4/0/0 + json 契约 19/0/0。
   - T-16a：1k/10k/63k/100k 夹具确定性（63k sha256 `d72da3c4…`，10,911,030 B / 63,000 行）；cold 中位 1609.1 ms / append-reopen 1636.5 ms（n=5，iters=1）。
 - 结论：L0 阶段 a 全部可验收项达成且证据入库；T-51b（硬门转正 + 6 条违规边）、T-58b（Makefile per-target 切换 + 计时）、T-42b/T-54b（app 接线）、T-16b（`make bench-session-open` + 阈值）仍待后续层；core landing 队列仍待用户裁决。
+- 提交：`c4008180`（T-51a/T-58a）、`9142b05b`（T-42a/T-54a 登记）、`c68802e5`（本轮记录）；`CHANGELOG.md` 同轮滚至 `c68802e5`。
 - 下一步：L3 关键路径 T-12（S3 ≤20 ms 旁车索引 + SESSION 接线批 1）；T-17 按 T-11/T-13/T-16 实测重标阈值。
