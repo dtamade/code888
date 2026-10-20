@@ -12190,4 +12190,5 @@
   - 性能（63k 夹具，同机，n=9，loadavg 12.79）：S3 append-reopen 中位 **16.745 ms**（min 16.591 / p95 17.205；硬门 ≤20 ms PASS）；冷开 中位 **94.646 ms**（min 91.188 / p95 101.992；S2 ≤100 ms PASS）。
   - 旁车体积：reopen `event_bytes=10911331 sidecar_bytes=1040075 ratio_pct=9.532`；cold `event_bytes=10911030 sidecar_bytes=1040059 ratio_pct=9.532`（≤10% PASS）。
 - 结论：T-12 完成标准全部达成；旁车为派生缓存（可删/自愈/原子发布），`events.jsonl` 真源地位不变；旧会话零迁移；小会话（<4096 事件）不产旁车、行为零变化。批 1 的 T-12 面已落，T-32/T-25 面按各自卡片后续落盘。
+- 提交：`627ee40d`（feat(session): T-12 events.idx 重放旁车）
 - 下一步：L2/L3 其余任务（T-14 首屏/加载门禁、T-21–T-25、T-31/T-34/T-35、T-17 阈值重标定）；T-15/T-23 排序按 ROADMAP §1 模块序。
