@@ -255,6 +255,27 @@ type
     function SaveTreeFoldJson(const AJson: string): Boolean;
   end;
 
+  { T-14 加载窄口：会话装载相位 + 完成回执 + 异步换绑发起。
+    Loop 经本口把换绑（`-r` / 新建 / `/resume` 选中）移出 UI 线程：
+    Begin* 只置相位并投递池任务，立即返回；UI 每拍 TakeLoadCompletion
+    取完成回执，加载中保持 16ms 快拍（首帧可见 loading 态、键入不冻结）。
+    同步 IRunPort.ResumeSession/NewSession 保留为无本口时的兼容路径
+    （测试与旧装配点）。 }
+  TTuiLoadPhase = (tlpIdle, tlpLoading, tlpReady, tlpFailed);
+  ILoadPort = interface
+    ['{7A1B2C3D-4E5F-4607-8A2B-0D1E2F304098}']
+    function LoadPhase: TTuiLoadPhase;
+    function LoadNote: string;
+    { 完成回执（ready/failed 各交付一次；交付后相位回落 idle）。
+      返回 True 即 APhase/ANote 有效。 }
+    function TakeLoadCompletion(out APhase: TTuiLoadPhase;
+      out ANote: string): Boolean;
+    { 异步换绑：忙/正在加载/销毁中即 False（调用方回执忙，不排队）。
+      空 Id 的 BeginResumeSession 同 False；新建走 BeginNewSession。 }
+    function BeginResumeSession(const AId: string): Boolean;
+    function BeginNewSession: Boolean;
+  end;
+
   { t09 COMPAT：旧组合别名一版（deprecated；新代码直用四窄口）。
     T4 去向：删除，REMOVAL_IN 0.2.0（见 docs/tui/view-ruling.md COMPAT 删版号节）。
     FPC 单继承限制：此处为全量方法组合接口（四窄口并集），非多重继承。 }

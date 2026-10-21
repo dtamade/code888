@@ -53,6 +53,8 @@ type
     FFoldPort: IFoldPort;
     FWork: IWorkspacePort;
     FTreeFold: ITreeFoldPort;
+    { T-14：异步装载窄口（可选；缺省即旧同步换绑路径，门测 fake 零改）。 }
+    FLoad: ILoadPort;
     FTheme: TTuiTheme;
     FCache: TLoopRenderCache;
     FLinks: TLoopLinkOverlay;
@@ -101,6 +103,12 @@ type
       的节拍」），全闲且无踢窗时不写（OnTick 的 -1 回落仍是权威）。 }
     procedure SyncTickCadence;
     function EffectToPort(const E: TTuiEffect): Boolean;
+    { T-14：装载泵（每拍先于快照泵）——取完成回执并回显失败；就绪即求
+      重渲（真快照由同拍 PumpSnapshot 消费）。True = 本拍有装载状态变化。 }
+    function PumpLoad: Boolean;
+    { T-14：装载在飞（异步换绑）。装载中强制流节拍：首帧可见 loading，
+      键入回显不等装载。 }
+    function LoadingActive: Boolean;
     { R25 保存完成交付缝（单源）：AWait=False 即 OnTick 非阻塞泵（未完成返
       False）；AWait=True 即退出路径排空（轮询到写盘跑完再回）。交付一次：
       取回 core 结果 → 会话 EditorSaveFinished（失败且端口未给 note 时保底
@@ -154,9 +162,12 @@ type
     { U3 启动粘贴过滤探针（与 evPaste 同一函数；ANowMs 显示喂时钟）。 }
     function StartupPasteForTest(const AText: string; ANowMs: QWord): string;
     { G12 窄口主构造：五窄口显式注入（nil 面 fail-closed 无操作）。 }
+    { T-14：ALoad 显式注入异步装载口（测试与自定义装配点）；nil 时从
+      ARun 自动 QI（生产桥同体），旧调用点零变。 }
     constructor CreateWithPorts(ASession: TuiSession; ARun: IRunPort;
       ASnap: ISnapshotPort; AFold: IFoldPort; AWork: IWorkspacePort;
-      ATreeFold: ITreeFoldPort; const ATheme: TTuiTheme);
+      ATreeFold: ITreeFoldPort; const ATheme: TTuiTheme;
+      ALoad: ILoadPort = nil);
     { D-UDS-L1 UDS 跟随链路注入（launch 装配点首帧前调用一次；空串即
       --local，零轮询零噪音。会话 id 每 tick 取现绑快照，不在此快照。）
       P2-30 TCP 臂注入（launch TCP 装配点调用一次；与 SetUdsLink 正交：
@@ -224,7 +235,9 @@ end;
 constructor TuiAppLoop.CreateWithPorts(ASession: TuiSession;
   ARun: IRunPort; ASnap: ISnapshotPort; AFold: IFoldPort;
   AWork: IWorkspacePort; ATreeFold: ITreeFoldPort;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; ALoad: ILoadPort);
+var
+  LLoad: ILoadPort;
 begin
   inherited Create;
   FSession := ASession;
@@ -233,6 +246,14 @@ begin
   FFoldPort := AFold;
   FWork := AWork;
   FTreeFold := ATreeFold;
+  { T-14：显式注入优先；否则同一实现可暴露异步装载口（生产桥同体），
+    两者皆无即沿同步 Resume/NewSession。 }
+  if ALoad <> nil then
+    LLoad := ALoad
+  else if (ARun <> nil) and
+    (ARun.QueryInterface(ILoadPort, LLoad) <> 0) then
+    LLoad := nil;
+  FLoad := LLoad;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -258,6 +279,7 @@ var
   LFold: IFoldPort;
   LWork: IWorkspacePort;
   LTree: ITreeFoldPort;
+  LLoad: ILoadPort;
 begin
   inherited Create;
   { 兼容构造一次 QI 拆 narrow（QueryInterface；任一缺席即 nil
@@ -274,6 +296,8 @@ begin
       LWork := nil;
     if ABridge.QueryInterface(ITreeFoldPort, LTree) <> 0 then
       LTree := nil;
+    if ABridge.QueryInterface(ILoadPort, LLoad) <> 0 then
+      LLoad := nil;
   end;
   FSession := ASession;
   FRun := LRun;
@@ -281,6 +305,7 @@ begin
   FFoldPort := LFold;
   FWork := LWork;
   FTreeFold := LTree;
+  FLoad := LLoad;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -435,6 +460,10 @@ end;
 
 function TuiAppLoop.IdlePollTimeoutMs: Integer;
 begin
+  { T-14：装载在飞必须保持流节拍（首帧 loading 态可见 + 键入回显不等
+    装载）；否则双闲才放长。 }
+  if LoadingActive then
+    Exit(CODE888_TUI_TICK_STREAM_MS);
   { 双闲才放长：任一活跃（滚动流/重试倒计时）即回落 core 默认仲裁，
     16/250ms 节律不受影响；FSession=nil（启动瞬态）同样回落。
     独立命名（不叫 NextPollTimeout）：core 同名非 virtual，子类同名会被
@@ -453,7 +482,6 @@ end;
 
 procedure TuiAppLoop.OnInit;
 var
-  Snap: TSessionSnapshot;
   LHome, LRoot: string;
 begin
   inherited OnInit;
@@ -465,21 +493,22 @@ begin
   { U3 启动窗锚点：首帧前记 ElapsedMs，evPaste 噪声剥离以此算窗。 }
   FStartupMs := ElapsedMs;
   FStartupKeyDone := False;
-  if (FSnap <> nil) and FSnap.PollSnapshot(Snap) then
+  if FWork <> nil then
   begin
-    FSession.SetSnapshot(Snap);
-    if FWork <> nil then
-    begin
-      LHome := FWork.SessionHome;
-      LRoot := FWork.SessionRoot;
-    end
-    else
-    begin
-      LHome := '';
-      LRoot := '';
-    end;
-    FFold.Restore(FSession, FFoldPort, LHome, LRoot, Snap);
+    LHome := FWork.SessionHome;
+    LRoot := FWork.SessionRoot;
+  end
+  else
+  begin
+    LHome := '';
+    LRoot := '';
   end;
+  { T-14：首帧也走与 OnTick 同一快照泵（含状态条/折叠/侧栏投影）——
+    异步装载下首帧即见 `[loading] ws=loading`，不再等第一次 tick。 }
+  if FSnap <> nil then
+    FPump.PumpSnapshot(FSession, FSnap, FWork, ElapsedMs / 1000.0, FFold,
+      FFoldPort, LHome, LRoot, FUdsSock, FUdsToken, FFollowAddr, FFollowPort,
+      FFollowTcp);
   if FWork <> nil then
   begin
     FSession.SetSessionHome(FWork.SessionHome);
@@ -555,6 +584,12 @@ var
 begin
   if FSession = nil then
     Exit;
+  { T-14：装载在飞固定流节拍（覆盖输入后的旧档结局）。 }
+  if LoadingActive then
+  begin
+    TickInterval := CODE888_TUI_TICK_STREAM_MS;
+    Exit;
+  end;
   LNext := LoopArbitrateTick(FSession.ScrollStreamActive or
     FSession.AutoScrollActive, FSession.RetryCountdownActive, -1,
     FSession.EditorHighlightActive, FSaveJob.Busy);
@@ -564,6 +599,41 @@ begin
   if LNext < 0 then
     Exit;
   TickInterval := LNext;
+end;
+
+{ T-14：装载相位读面（FLoad 缺席即 False，旧同步换绑路径零变）。 }
+function TuiAppLoop.LoadingActive: Boolean;
+begin
+  Result := (FLoad <> nil) and (FLoad.LoadPhase = tlpLoading);
+end;
+
+{ T-14：装载完成回执泵（每拍一次；兼作桥的旧绑定回收点）。就绪小幅
+  求重渲即可——真快照由同拍 PumpSnapshot 消费；失败回显到提示行。 }
+function TuiAppLoop.PumpLoad: Boolean;
+var
+  LPhase: TTuiLoadPhase;
+  LNote: string;
+begin
+  Result := False;
+  if FLoad = nil then
+    Exit;
+  if not FLoad.TakeLoadCompletion(LPhase, LNote) then
+    Exit;
+  case LPhase of
+    tlpReady:
+      begin
+        FCache.RequestRedraw;
+        Result := True;
+      end;
+    tlpFailed:
+      begin
+        if FSession <> nil then
+          FSession.SetCopyHint('session load failed: ' + LNote);
+        FCache.RequestRedraw;
+        Result := True;
+      end;
+  end;
+  SyncTickCadence;
 end;
 
 { R25：保存完成交付缝（OnTick 非阻塞泵 / 退出排空同源）。 }
@@ -667,12 +737,38 @@ begin
       end;
     efResumeSession:
       begin
+        { T-14：有异步装载口即后台换绑（立即返回；快照/状态在完成回执后
+          由 OnTick 换装），否则沿旧同步路径。 }
+        if FLoad <> nil then
+        begin
+          if not FLoad.BeginResumeSession(E.Payload) then
+            FSession.SetCopyHint('busy: session switch ignored')
+          else
+          begin
+            ArmTurnKick;
+            FCache.RequestRedraw;
+            SyncTickCadence;
+          end;
+          Exit;
+        end;
         if FRun = nil then Exit;
         FRun.ResumeSession(E.Payload);
         PullSwitchSnapshot;
       end;
     efNewSession:
       begin
+        if FLoad <> nil then
+        begin
+          if not FLoad.BeginNewSession then
+            FSession.SetCopyHint('busy: session switch ignored')
+          else
+          begin
+            ArmTurnKick;
+            FCache.RequestRedraw;
+            SyncTickCadence;
+          end;
+          Exit;
+        end;
         if FRun = nil then Exit;
         FRun.NewSession;
         PullSwitchSnapshot;
@@ -1248,10 +1344,13 @@ begin
   inherited OnTick;
   if FSession = nil then
   begin
+    PumpLoad;                 { T-14：首装失败也要回收/回执 }
     if (FRun <> nil) and FRun.QuitRequested then
       Quit;
     Exit;
   end;
+  { T-14：先取装载回执（就绪那拍立刻让同拍快照泵换装；失败回显提示）。 }
+  LNeed := PumpLoad;
   if FWork <> nil then
   begin
     LHome := FWork.SessionHome;
@@ -1263,9 +1362,10 @@ begin
     LRoot := '';
   end;
   LNow := ElapsedMs / 1000.0;
-  LNeed := FPump.PumpHead(FSession, FSnap, FWork, LNow,
+  if FPump.PumpHead(FSession, FSnap, FWork, LNow,
     FFold, FFoldPort, LHome, LRoot, FUdsSock, FUdsToken,
-    FFollowAddr, FFollowPort, FFollowTcp);
+    FFollowAddr, FFollowPort, FFollowTcp) then
+    LNeed := True;
   FCache.CachedSize(LCachedW, LCachedH);
   if (LCachedW > 0) and (LCachedH > 0) then
     FSession.UpdateViewport(LCachedW, LCachedH)
@@ -1347,16 +1447,22 @@ begin
     R25 保存在飞同并 16ms 档（第 5 参）：保存本身短（243KB 真盘 p50 7.1ms），
     但结果要下一拍才交付——空闲闸下会拖到秒级才见「保存中→已保存」；
     在飞即快拍，交付后自然回落，故空闲闸同看这一位。 }
-  TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive or
-    FSession.AutoScrollActive, FSession.RetryCountdownActive, TickInterval,
-    FSession.EditorHighlightActive, FSaveJob.Busy);
+  if LoadingActive then
+    TickInterval := CODE888_TUI_TICK_STREAM_MS
+  else
+    TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive or
+      FSession.AutoScrollActive, FSession.RetryCountdownActive, TickInterval,
+      FSession.EditorHighlightActive, FSaveJob.Busy);
   { R836：请求踢一程——窗内强制流节拍（覆盖仲裁档位），窗过期即时清零
     交回仲裁（空闲闸口径不变：只在请求后短窗内替换本 tick 档位）。 }
   if LoopTurnKickActive(FTurnKickUntilMs, ElapsedMs) then
     TickInterval := CODE888_TUI_TICK_STREAM_MS
   else
     FTurnKickUntilMs := 0;
-  if (not FSession.ScrollStreamActive) and
+  { T-14：装载在飞即流节拍（空闲闸同样不落 2000ms）。 }
+  if LoadingActive then
+    IdleTickInterval := CODE888_TUI_TICK_STREAM_MS
+  else if (not FSession.ScrollStreamActive) and
      (not FSession.AutoScrollActive) and
      (not FSession.RetryCountdownActive) and
      (not FSession.EditorHighlightActive) and

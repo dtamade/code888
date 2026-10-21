@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open smoke-quick stress-quick purge worktrees \
+.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open gen-session-fixture tui-load-gate smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -500,6 +500,21 @@ bench-session-open: dirs check-core
 	@sh scripts/full-guard.sh bench bench-session-open
 	sh benchmarks/session/run_bench_open.sh $(BENCH_SIZES) $(BENCH_CASES)
 
+# T-14：TUI 首帧/加载门禁（真 PTY 三档 × N 轮；探针自带阈值 + bench 双层门）。
+# 依赖 code888 与夹具生成器；夹具落临时目录（--fixtures 可复用），不写用户 HOME。
+TUI_LOAD_ROUNDS ?= 5
+TUI_LOAD_SIZES ?= empty,12,63k
+$(BIN_DIR)/gen_session_fixture: $(call CLOSURE,gen_session_fixture)
+	sh scripts/compile-pas.sh gen_session_fixture $(BIN_DIR)/gen_session_fixture $(ROOT)/benchmarks/session/gen_session_fixture.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(call CLOSURE,gen_session_fixture)
+
+gen-session-fixture: $(BIN_DIR)/gen_session_fixture
+
+tui-load-gate: code888 gen-session-fixture
+	@sh scripts/full-guard.sh bench tui-load-gate
+	@mkdir -p $(BUILD)/logs
+	python3 probes/tui_load_gate.py --rounds $(TUI_LOAD_ROUNDS) --sizes $(TUI_LOAD_SIZES) --bench-out $(BUILD)/logs/tui-load-bench.txt --json $(BUILD)/logs/tui-load-gate.json
+	@sh scripts/bench-check.sh < $(BUILD)/logs/tui-load-bench.txt
+
 # T10 bench 分级（目标 8）：重型波形手动档，不进默认门（秒级波动见 N11/C8.1 注记）。
 # 全波形（BENCH_FAST 为空）+ bench_sched 全量；输出落 build/bench-slow.log 备查；
 # 参考阈值见 benchmarks/bench-slow-thresholds.txt（备查，不进门）。
@@ -572,7 +587,7 @@ bench-relay-bin: dirs check-core
 # 降误报；仍挡持续性结构回归——真回归每轮都红）。
 BENCH_REPEAT ?= 3
 # 基准降档硬拒绝：BENCH_MIN_MS 显式低于 300 即降档，门禁直接失败（日常小窗走 bench-quick）
-bench-check: bench-phase1-bin bench-tui-bin bench-turn-bin bench-turn-real-bin bench-reactor-bin bench-relay-bin
+bench-check: bench-phase1-bin bench-tui-bin bench-turn-bin bench-turn-real-bin bench-reactor-bin bench-relay-bin gen-session-fixture
 	@if [ -n "$(BENCH_MIN_MS)" ] && [ "$(BENCH_MIN_MS)" -lt 300 ] 2>/dev/null; then echo "bench-check: refuse downgraded BENCH_MIN_MS=$(BENCH_MIN_MS) (<300); use bench-quick for small windows" >&2; exit 1; fi
 	@sh scripts/full-guard.sh bench bench-check
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) sh scripts/bench-repeat.sh $(BIN_DIR)/bench_phase1
@@ -581,6 +596,8 @@ bench-check: bench-phase1-bin bench-tui-bin bench-turn-bin bench-turn-real-bin b
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) BENCH_FAST=1 sh scripts/bench-repeat.sh $(BIN_DIR)/bench_turn_real
 	@BENCH_MIN_MS=$(or $(BENCH_MIN_MS),300) BENCH_REPEAT=$(BENCH_REPEAT) BENCH_FAST=1 sh scripts/bench-repeat.sh $(BIN_DIR)/bench_reactor
 	@$(BIN_DIR)/bench_relay_stats
+	@python3 probes/tui_load_gate.py --rounds $(TUI_LOAD_ROUNDS) --sizes $(TUI_LOAD_SIZES) --bench-out $(BUILD)/logs/tui-load-bench.txt
+	@sh scripts/bench-check.sh < $(BUILD)/logs/tui-load-bench.txt
 
 bench: bench-phase1 bench-tui
 	@sh scripts/full-guard.sh bench

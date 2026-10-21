@@ -81,6 +81,28 @@ type
     function GetModels: specialize TArray<TLLMModel>;
   end;
 
+  { T-14：异步装载口测试桩——相位/完成回执/发起三面可注入；不碰磁盘。
+    回执语义与 TRuntimeBridge 同形：ready/failed 交付一次后相位回落 idle。 }
+  TFakeLoadPort = class(TInterfacedObject, ILoadPort)
+  public
+    Phase: TTuiLoadPhase;
+    Note: string;
+    CompletionReady: Boolean;
+    CompletionPhase: TTuiLoadPhase;
+    CompletionNote: string;
+    CompletionTaken: Integer;
+    ResumeCalls: array of string;
+    NewCalls: Integer;
+    BeginOk: Boolean;
+    constructor Create;
+    function LoadPhase: TTuiLoadPhase;
+    function LoadNote: string;
+    function TakeLoadCompletion(out APhase: TTuiLoadPhase;
+      out ANote: string): Boolean;
+    function BeginResumeSession(const AId: string): Boolean;
+    function BeginNewSession: Boolean;
+  end;
+
 constructor TSlowDrainCompletion.Create(ADeltas: Integer);
 begin
   inherited Create;
@@ -149,6 +171,64 @@ end;
 function TSlowDrainProvider.GetModels: specialize TArray<TLLMModel>;
 begin
   Result := nil;
+end;
+
+constructor TFakeLoadPort.Create;
+begin
+  inherited Create;
+  Phase := tlpIdle;
+  CompletionPhase := tlpIdle;
+  BeginOk := True;
+end;
+
+function TFakeLoadPort.LoadPhase: TTuiLoadPhase;
+begin
+  Result := Phase;
+end;
+
+function TFakeLoadPort.LoadNote: string;
+begin
+  Result := Note;
+end;
+
+function TFakeLoadPort.TakeLoadCompletion(out APhase: TTuiLoadPhase;
+  out ANote: string): Boolean;
+begin
+  APhase := tlpIdle;
+  ANote := '';
+  Result := CompletionReady and
+    ((CompletionPhase = tlpReady) or (CompletionPhase = tlpFailed));
+  if not Result then
+    Exit;
+  APhase := CompletionPhase;
+  ANote := CompletionNote;
+  Inc(CompletionTaken);
+  CompletionReady := False;
+  CompletionPhase := tlpIdle;
+  CompletionNote := '';
+  Phase := tlpIdle;
+  Note := '';
+end;
+
+function TFakeLoadPort.BeginResumeSession(const AId: string): Boolean;
+begin
+  System.SetLength(ResumeCalls, System.Length(ResumeCalls) + 1);
+  ResumeCalls[System.High(ResumeCalls)] := AId;
+  Result := BeginOk;
+  if not Result then
+    Exit;
+  Phase := tlpLoading;
+  Note := 'loading session ' + AId + '…';
+end;
+
+function TFakeLoadPort.BeginNewSession: Boolean;
+begin
+  Inc(NewCalls);
+  Result := BeginOk;
+  if not Result then
+    Exit;
+  Phase := tlpLoading;
+  Note := 'loading workspace…';
 end;
 
 procedure CleanHome;
@@ -792,6 +872,186 @@ begin
   end;
 end;
 
+{ T-14：首装延迟（首帧不等 I/O）——构造即 loading 相位 + 合成快照，
+  完成后恰好一次 ready 回执，真快照才带会话 id。 }
+procedure TestDeferredInitialLoad;
+var
+  Br1, Br2: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  SessId: string;
+  P: TTuiLoadPhase;
+  N: string;
+  WI: TTuiWorkspaceInfo;
+  I: Integer;
+begin
+  Br1 := TRuntimeBridge.Create(GHome, '/ws/deferred');
+  try
+    Br1.RunRequest('deferred seed');
+    WaitIdle(Br1, Snap);
+    SessId := Snap.Id;
+    CheckTrue(SessId <> '', 'seed session id');
+  finally
+    Br1.Free;
+  end;
+  Br2 := TRuntimeBridge.Create(GHome, '/ws/deferred', nil, '', '', '', True,
+    SessId);
+  try
+    CheckEqual(Ord(tlpLoading), Ord(Br2.LoadPhase),
+      'deferred construct starts loading');
+    CheckTrue(Pos(SessId, Br2.LoadNote) > 0, 'phase note carries target id');
+    WI := Br2.WorkspaceInfo;
+    CheckEqual('loading', WI.State, 'workspace reads loading');
+    CheckTrue(Pos(SessId, WI.Note) > 0, 'workspace note carries target id');
+    CheckTrue(Br2.PollSnapshot(Snap), 'synthetic loading snapshot');
+    CheckEqual('', Snap.Id, 'no real id before completion');
+    CheckEqual('loading', Snap.State, 'synthetic state loading');
+    CheckTrue(Br2.IsBusy, 'load owns busy while in flight');
+    I := 0;
+    while (I < 5000) and (Br2.LoadPhase = tlpLoading) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckEqual(Ord(tlpReady), Ord(Br2.LoadPhase), 'load reaches ready');
+    CheckFalse(Br2.IsBusy, 'busy cleared on publish');
+    CheckTrue(Br2.TakeLoadCompletion(P, N), 'ready completion delivered');
+    CheckEqual(Ord(tlpReady), Ord(P), 'completion phase ready');
+    CheckFalse(Br2.TakeLoadCompletion(P, N), 'completion delivered once');
+    CheckEqual(Ord(tlpIdle), Ord(Br2.LoadPhase), 'phase idle after take');
+    CheckTrue(Br2.PollSnapshot(Snap), 'real snapshot published');
+    CheckEqual(SessId, Snap.Id, 'initial session id bound');
+    CheckEqual('Idle', Snap.State, 'real state after ready');
+    WI := Br2.WorkspaceInfo;
+    CheckTrue(WI.State <> 'loading', 'workspace leaves loading');
+  finally
+    Br2.Free;
+  end;
+end;
+
+{ T-14：首装失败不绑定（坏 CLI 模型在后台装配失败）——failed 相位 +
+  失败快照 + 一次失败回执；工作区相位读面先报 unavailable 后随回执回落。 }
+procedure TestDeferredInitialLoadFailed;
+var
+  SavedEnv: TProviderEnvSaved;
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  P: TTuiLoadPhase;
+  N: string;
+  WI: TTuiWorkspaceInfo;
+  I: Integer;
+begin
+  SaveProviderEnv(SavedEnv);
+  try
+    Br := TRuntimeBridge.Create(GHome, '/ws/deferredfail', nil, '',
+      'claude-sonnet-4', '', True, '');
+    try
+      I := 0;
+      while (I < 5000) and (Br.LoadPhase = tlpLoading) do
+      begin
+        TSleep.ForDuration(TDuration.FromMilliseconds(1));
+        Inc(I);
+      end;
+      CheckEqual(Ord(tlpFailed), Ord(Br.LoadPhase),
+        'invalid CLI model fails deferred load');
+      CheckTrue(Pos('model', LowerCase(Br.LoadNote)) > 0,
+        'failure note names the model');
+      WI := Br.WorkspaceInfo;
+      CheckEqual('unavailable', WI.State, 'workspace unavailable on failure');
+      CheckTrue(WI.Note <> '', 'workspace carries failure note');
+      CheckTrue(Br.TakeLoadCompletion(P, N), 'failure completion delivered');
+      CheckEqual(Ord(tlpFailed), Ord(P), 'completion phase failed');
+      CheckTrue(N <> '', 'failure note delivered');
+      CheckFalse(Br.TakeLoadCompletion(P, N), 'failure delivered once');
+      CheckTrue(Br.PollSnapshot(Snap), 'failure snapshot published');
+      CheckEqual('failed', Snap.State, 'failure snapshot state');
+      CheckEqual('', Snap.Id, 'failure never binds an id');
+      CheckFalse(Br.IsBusy, 'failure clears busy');
+    finally
+      Br.Free;
+    end;
+  finally
+    RestoreProviderEnv(SavedEnv);
+  end;
+end;
+
+{ T-14：异步换绑发布——先在旧绑定上继续出快照（不闪断），完成回执后
+  真快照换到目标会话；旧 runtime/session 经 UI 线程回收槽释放。 }
+procedure TestAsyncResumeSwitch;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  AId, BId: string;
+  P: TTuiLoadPhase;
+  N: string;
+  I: Integer;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/asyncswitch');
+  try
+    Br.RunRequest('session A');
+    WaitIdle(Br, Snap);
+    AId := Snap.Id;
+    CheckTrue(AId <> '', 'session A id');
+    Br.NewSession;
+    WaitIdle(Br, Snap);
+    BId := Snap.Id;
+    CheckTrue((BId <> '') and (BId <> AId), 'session B id distinct');
+    Br.RunRequest('session B');
+    WaitIdle(Br, Snap);
+    CheckTrue(Br.BeginResumeSession(AId), 'async resume begins');
+    CheckEqual(Ord(tlpLoading), Ord(Br.LoadPhase), 'switch loading phase');
+    I := 0;
+    while (I < 5000) and (Br.LoadPhase = tlpLoading) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckEqual(Ord(tlpReady), Ord(Br.LoadPhase), 'switch reaches ready');
+    CheckTrue(Br.TakeLoadCompletion(P, N), 'switch completion delivered');
+    CheckEqual(Ord(tlpReady), Ord(P), 'switch completion ready');
+    CheckTrue(Br.PollSnapshot(Snap), 'switch snapshot published');
+    CheckEqual(AId, Snap.Id, 'snapshot bound to A');
+    CheckTrue(Snap.MessageCount >= 2, 'A history restored');
+  finally
+    Br.Free;
+  end;
+end;
+
+{ T-14：busy 时换绑拒绝（不排队、零相位漂移）——在飞 turn 期间发起
+  resume 必须 False，且装载相位保持 idle。 }
+procedure TestBeginResumeBusyRejected;
+var
+  Br: TRuntimeBridge;
+  LPrevFake: TLLMProvider;
+  I: Integer;
+begin
+  GSlowTotal := 400;
+  GSlowDrained := 0;
+  GSlowStarted := False;
+  LPrevFake := ResolveProvider('fake');
+  RegisterProvider('fake', TSlowDrainProvider.Create);
+  try
+    Br := TRuntimeBridge.Create(GHome, '/ws/busyreject');
+    try
+      Br.RunRequest('slow turn for busy gate');
+      I := 0;
+      while (I < 5000) and not GSlowStarted do
+      begin
+        MsSleep(1);
+        Inc(I);
+      end;
+      CheckTrue(GSlowStarted, 'turn in flight');
+      CheckFalse(Br.BeginResumeSession('any-target'),
+        'resume rejected while busy');
+      CheckEqual(Ord(tlpIdle), Ord(Br.LoadPhase), 'phase unchanged on reject');
+      Br.Quit;
+    finally
+      Br.Free;
+    end;
+  finally
+    RegisterProvider('fake', LPrevFake);
+  end;
+end;
+
 { 7) 会话 picker 列表：当前根下最近会话（含 S23 落盘的会话） }
 procedure TestListRecent;
 var
@@ -1223,6 +1483,7 @@ begin
   CheckEqual('no logical root', kCellNoLogicalRootText, 'no-root single-source');
   CheckEqual('bound_worktree', kCellBoundWorktreeState, 'worktree single-source');
   CheckEqual('bound_main', kCellBoundMainState, 'main single-source');
+  CheckEqual('loading', kCellWorkspaceLoadingState, 'loading single-source');
 end;
 
 procedure TestPortDiffQueryTextsSingleSource;
@@ -3080,6 +3341,103 @@ begin
   end;
 end;
 
+{ T-14：loop 装载泵——异步口发起即返回（不调同步 resume），装载中保持
+  流节拍；ready 回执同拍换装真快照；begin 拒绝与 failed 回执走提示行。 }
+procedure TestLoopAsyncLoadPump;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  Load: TFakeLoadPort;
+  RunNarrow: IRunPort;
+  LoadIf: ILoadPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  Snap: TSessionSnapshot;
+  Cmd: string;
+  I: Integer;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  Load := TFakeLoadPort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunNarrow),
+    'async load narrow run port QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf),
+    'async load snapshot port QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'async load fold port QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf),
+    'async load workspace port QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf),
+    'async load tree port QI');
+  CheckTrue(Load.GetInterface(ILoadPort, LoadIf), 'async load port QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunNarrow, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th, LoadIf);
+  RunNarrow := nil;
+  LoadIf := nil;
+  SnapIf := nil;
+  FoldIf := nil;
+  WorkIf := nil;
+  TreeIf := nil;
+  try
+    Lp.FireInit;
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.IdleTimeoutForTest),
+      'idle cadence before load');
+    Cmd := '/resume s-async';
+    for I := 1 to System.Length(Cmd) do
+      Lp.FireEvent(KeyCharEvent(Ord(Cmd[I]), []));
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    CheckEqual(Int64(1), Int64(System.Length(Load.ResumeCalls)),
+      'async begin dispatched');
+    CheckEqual('s-async', Load.ResumeCalls[0], 'target id carried');
+    CheckEqual(Int64(0), Int64(System.Length(Fake.ResumeCalls)),
+      'sync resume bypassed');
+    CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS), Int64(Lp.TickInterval),
+      'loading keeps stream cadence');
+    { ready：回执与真快照同拍落地 }
+    FillLoopSnapWithMsg(Snap, 's-async');
+    Fake.PreloadedSnap := Snap;
+    Fake.ServePreloaded := True;
+    Load.CompletionReady := True;
+    Load.CompletionPhase := tlpReady;
+    Lp.FireTick;
+    CheckEqual(Int64(1), Int64(Load.CompletionTaken), 'ready consumed');
+    CheckEqual('s-async', Sess.State.Status.SessionId,
+      'snapshot applied same tick');
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.IdleTimeoutForTest),
+      'idle cadence after ready');
+    { begin 拒绝：提示行回执，不落相位 }
+    Load.BeginOk := False;
+    Cmd := '/resume s-busy';
+    for I := 1 to System.Length(Cmd) do
+      Lp.FireEvent(KeyCharEvent(Ord(Cmd[I]), []));
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    CheckEqual(Int64(2), Int64(System.Length(Load.ResumeCalls)),
+      'second begin dispatched');
+    CheckTrue(Pos('busy: session switch ignored', Sess.CopyHint) > 0,
+      'reject surfaces hint');
+    { failed 回执：提示行回显失败注记 }
+    Load.BeginOk := True;
+    Cmd := '/resume s-fail';
+    for I := 1 to System.Length(Cmd) do
+      Lp.FireEvent(KeyCharEvent(Ord(Cmd[I]), []));
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    Load.CompletionReady := True;
+    Load.CompletionPhase := tlpFailed;
+    Load.CompletionNote := 'boom';
+    Lp.FireTick;
+    CheckTrue(Pos('session load failed: boom', Sess.CopyHint) > 0,
+      'failed completion surfaces hint');
+    CheckEqual(Int64(2), Int64(Load.CompletionTaken), 'failed consumed');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 { S24/K94：换绑同步缝——resume/new 效果后免 tick 即见快照。
   经真 TuiAppLoop 事件链（按键→ApplyEvent→EffectToPort→桥→PumpSnapshot），
   全程未调用 OnTick；无同步缝时状态仍为旧值（红），有即绿。 }
@@ -4705,6 +5063,11 @@ begin
   T.Test('ctrl+c quit routing (t13s)', @TestCtrlCQuitRouting);
   T.Test('quit cancels running turn', @TestQuitCancelsRunningTurn);
   T.Test('resume', @TestResume);
+  T.Test('deferred initial load (T-14)', @TestDeferredInitialLoad);
+  T.Test('deferred initial load failed (T-14)', @TestDeferredInitialLoadFailed);
+  T.Test('async resume switch (T-14)', @TestAsyncResumeSwitch);
+  T.Test('begin resume busy rejected (T-14)', @TestBeginResumeBusyRejected);
+  T.Test('loop async load pump (T-14)', @TestLoopAsyncLoadPump);
   T.Test('picker list', @TestListRecent);
   T.Test('rename bound via exit (K85)', @TestK85RenameBound);
   T.Test('rename during busy (K87)', @TestK87RenameDuringBusy);

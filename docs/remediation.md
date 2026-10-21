@@ -10072,6 +10072,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：**目标门**（严于现状，写明倍数）：首帧 ≤90 ms（现值 34.09 ms，×2.64，落在 §G6.2 回归门上界内）、加载期按键回声 ≤16 ms（一帧）、常驻 RSS ≤32 MB（现值 21.7 MB，本任务登记与守门）；**回归门/分档**：加载完成 ≤250 ms 是 **W1 档 S1 阈值**（T-11 后生效），S2（T-13 后 ≤100 ms）与 S3（T-12 后 ≤20 ms）由 T-17 单源**收紧**登记——阈值只允许收紧，禁把 250 ms 留在终态。
 - **兼容性/迁移影响**：探针目录新增（`probes/` 为项目既有规则指定位置）；TUI 行为对用户透明。
 - **完成标准**：三档 × 五轮数据落盘 + 负向红证 + 探针资产入库 + 线程/监视实例两项入门禁 + `PERFORMANCE.md` 更新为**实测 + 门禁**口径（替换 `[未验证]` 端到端表述为「单机 pty 实测」并保留整机对比的未验证标注）。
+- **落地结果（2026-10-21 实测）**：`ILoadPort` 窄口（`tui.port.pas`：`LoadPhase/LoadNote/TakeLoadCompletion/BeginResumeSession/BeginNewSession`）+ `TRuntimeBridge` 后台装配（`BeginAsyncBound`/`PublishBound`/`FailBound`；构建与发布分离，世代守卫丢弃过期回写，旧绑定 UI 线程延迟回收）；loop 每拍 `PumpLoad`、装载期固定 16 ms 流节拍、`/resume`/`/new` 走异步口。三档 × 5 轮真 PTY（`probes/tui_load_gate.py`，empty/12/63k）：首帧 p50 **10.5/10.2/10.8 ms**、加载 **30.8/30.1/32.1 ms**、加载期回显 **3.0/3.8/3.7 ms**、RSS **≤20.0 MB**、线程 **2**、inotify **0**；N=4 并发前端线程总 **8**、inotify 总 **0**（G-33）。门禁：`scripts/bench-check.sh` 9 行（表值 = 目标×2.5，有效 FAIL = 90/100/250/16 ms 目标线）；负向 SIGSTOP/SIGCONT → **309.8/467.7/125.1 ms，3 FAIL，exit 0**。证据 `build/logs/tui-load-gate-20261021.log` / `tui-load-bench.txt` / `tui-load-gate.json` / `tui-load-negative.txt`；文档 `docs/tui/PERFORMANCE.md` §4.1c + §4.4。行为/口径偏差见 Deviations D10–D12。
 
 #### T-15 查找/检索路径收敛（G-07）
 - **问题**：`find-100k-ranked` 1.357 s/op，但该函数**零生产调用者**；`SessionIndexFindRanked` 实际**已实现「先帽后排」**（`session.index.pas:599-604`：N>200 先截 `kFtsRankPresortCap` 再精排，输出 50 帽 `:669`）；生产查找走 `session.pas:583` 的 `SessionIndexFind`（全量扫）且**无 bench 与阈值**；FTS 打分只在 ranked 路径传递，生产路径未用。
@@ -10875,7 +10876,7 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 ```
 
 > **口径分歧（不得当事实混用）**：①TUI 首帧 **20.43 ms**（`/tmp/perf-code888/tui_raw.txt`，11:52）vs **34.09 ms**（`/tmp/head2head/tui_resume.json`，12:56）≈40% 差异；正文取后者（同批含 resume/CLI 对照，负载区间记录完整）。②grok `--version` **36.68 ms** vs **64.12 ms** ≈1.75×；正文取后者，前者作为敏感性下界保留。③G-08 的 `viewport-100k 153.68 µs` 出自 `/tmp/tuiperf/bench_tui_200.log`（另一轮口径），与 `/tmp/perf-code888/bench-tui2.log` 的 152.24 µs 并存——两者是不同轮次，非矛盾。
-> **探针入库（G-36）**：上述脚本与产物当前位于 `/tmp`（工作目录），T-14 负责整理为 `probes/` 仓内资产（只读脚本 + 固定夹具路径），本节路径在入库后更新；入库前的结论一律按本节出处标注。
+> **探针入库（G-36）**：T-14 已入库两类仓内资产——TUI 首帧/加载/回显/RSS/线程/inotify 六指标与 N=4 资源档见 `probes/tui_load_gate.py`（用法与阈值见 `probes/README.md`；入口 `FULL=1 make tui-load-gate`，负向 `--negative`）；CLI 启动路径见 `probes/cli_startup.py`（原 `/tmp/head2head/probe_cli.py` 已随 `/tmp` 清理丢失，按同口径重建：热 FS 缓存、1 次预热丢弃 + N 轮，报 first/median/min/max）。夹具生成器 `benchmarks/session/gen_session_fixture.lpr`（`make gen-session-fixture`），夹具默认落 `/tmp`（tmpfs，隔离磁盘 fsync 抖动）。本节其余 `/tmp` 路径为**入库前**历史出处，保留供追溯；口径分歧按本节标注，不混用。
 
 ### G11.1 计量口径更正：「N iters」是**每样本**执行次数（2026-10-18 二次核对，含实测闭合）
 
@@ -10915,6 +10916,9 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 - D7（T-23 `ConfiguredProviderName` 语义）：Plan API 条写「`ConfiguredProviderName` 从 env 名改为有效模型名」，但实际代码中该函数是装配/漂移/analyze/runtimeport 共用的 provider 族判定点（返回 anthropic/openai_compat/fake…），改成模型名会同时破坏装配、漂移比较与分析回显。落地保留其族语义，另立 `TRuntimeCluster.EffectiveModelName` / `TRuntimeAssemblyPort.EffectiveModelName` 作为有效模型读面（选择链 + provider 实例兜底），状态栏/analyze/续跑同源消费；Plan 的意图（有效模型可读）已达成，API 命名按代码事实修正。
 - D8（T-23 跨族续跑语义，Plan 未写）：模型校验族取**本次实际装配族**（`ConfiguredProviderName`），会话 meta 记录只代表上次运行。装配族漂移时旧族 meta 模型不再成立：绑定期清该层选择并回落新族缺省，状态条 `model reset (provider=…)` 告知（沿用 B193 warn-and-adopt，不阻绑），避免「旧族模型静默下发到新 provider」与「会话被 meta 锁死」；CLI/`/model`/配置层的显式值仍 fail-fast。`effort` 与族无关，仅在 meta 值非法时同样自愈。门测 `model selection provider drift (T-23)` 钉住 openai_compat→fake 全链（快照/ meta / provider 记录）。
 - D9（T-23 切换计时抗噪，2026-10-21，T-58b 全量门暴露）：`model selection bridge` 的「切换 ≤10 ms」原为单次墙钟采样，在共享机 loadavg≈11 时出现 **11 ms 假红**（同轮复跑一次绿一次红；产品路径未变）。改为 **3 次交替模型切换取最好值**（`alt-model`/`alt-model2`，10 ms 硬界不变，末次回 `alt-model` 保持后续快照/续跑断言）。回归：`test_loop` 连跑 5 次 **108/0/0**，`FULL=1 make test` 67 套件 **3260/0/6** rc=0。属测量口径修正，不改阈值与产品语义。
+- D10（T-14 首装失败的用户可见语义）：后台装载把「非法 CLI `--model/--effort`」从进终端前的 `exit 1` 改为 **failed 装载相位 + 状态条 `session load failed: …`**。原因：首帧必须先于装配出现，CLI 校验在 worker 内完成；对用户从「静默退出」变为「进入 TUI 后可见错误并保持可交互」。启动脚本若依赖旧 exit 1 需改判 TUI 提示（`test_loop` 的 `deferred initial load failed` 钉住该路径）。
+- D11（T-14 负向注入方式）：Plan 写「人为在首帧路径插入 sleep」，落地改用**外部 SIGSTOP/SIGCONT 冻结**（首帧前 300 ms、首帧后 120 ms），产品代码零改动；同样使首帧/加载/回显三门变红（309.8/467.7/125.1 ms，3 FAIL，探针 exit 0），且避免在生产码留退化开关。
+- D12（T-14 口径三处按事实收口）：① 63k 档 = **63,000 事件**（T-16 合成夹具 `d72da3c4…` 同分布；卡面 63,816 为活会话口径，少 816 事件与 T-11 同注）；② N=4 资源档 = **4 个独立 TUI 前端**（TUI 设计为一个前端绑定一个会话，单写者），断言单进程线程 <64、总和 <64、inotify 单进程 ≤4 且总和 ≤4（不随会话数线性增长）；③ 夹具默认落 `/tmp`（tmpfs）——夹具是探针脚手架，磁盘 fsync 会把 12 事件档的 bind 从 ~30 ms 抬到 ~100 ms，测到存储而非 UI 路径；`--fixtures` 可复用到其他文件系统做敏感性对照。
 
 ## 附录 G-A 三仓对照锚点（本轮只读取证）
 

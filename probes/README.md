@@ -27,6 +27,42 @@ probes/spin-load.sh 60 600 -- python3 probes/tui_round81_exitprobe.py 12 mainloa
 `exited rc/lat/rd/td`；未退出时快照 `/proc` + eu-stack 再探 `/quit`、Ctrl+C，仍需 kill 则记 `HUNG`
 并留 `/tmp/<tag>reproN.raw|diag`，末行 `RESULT: ok/N clean exits`。加压一律经 `spin-load.sh`。
 
+## CLI 启动路径探针（G-36 入库）
+
+```sh
+python3 probes/cli_startup.py --rounds 5 [--grok /path/to/grok] [--json build/logs/cli-startup.json]
+```
+
+`code888 --version` 的进程启动 + 版本路径墙钟（默认 1 次预热丢弃 + N 轮采样，
+报 first/median/min/max）；热文件系统缓存口径（冷启需 root `drop_caches`，未验证）。
+环境剔除 provider/API-key 变量；每轮 rc=0 才计样本。退出码 0 = 采样完成，
+1 = 二进制缺失/任一轮非零，2 = 参数错误。
+
+## T-14 TUI 首帧/加载交互门禁（G-09/G-33/G-36）
+
+```sh
+FULL=1 make tui-load-gate            # 三档 × 5 轮 + N=4 资源档；产物落 build/logs/
+python3 probes/tui_load_gate.py --rounds 1 --sizes 12 --negative   # 负向红证（必须 exit 0）
+```
+
+`tui_load_gate.py`（真 PTY，`smoke_tui.render_screen` 解析屏面）三档会话
+（empty 首启 / 12 事件 / 63,000 事件）× N 轮，测首帧、加载完成、加载期键入回显、
+峰值 RSS、线程数、inotify 实例；三档跑完再并发起 4 个前端（63k，各独占 HOME 副本）
+测 G-33 资源档：单进程线程 <64、4 进程线程总和 <64、inotify 单进程 ≤4 且总和 ≤4
+（监视实例不随会话数线性增长）。
+
+- 夹具：`build/bin/gen_session_fixture`（`--seed 20261019 --profile default`），
+  默认落 `/tmp`（tmpfs）——夹具是探针脚手架，隔离磁盘 fsync 抖动；`--fixtures DIR`
+  可复用，`--keep` 保留工作目录。
+- 门：首帧 ≤90 ms；加载 ≤100 ms（empty/12，S2 先行线）/ ≤250 ms（63k，S1）；
+  回显 ≤16 ms；RSS ≤32 MB；线程 <64；watch ≤4。`scripts/bench-check.sh` 双层门
+  （`tui.LoadGate.*` 表值 = 目标 ×2.5 ⇒ 有效 FAIL = 目标，WARN = 目标 ×0.625）。
+- 负向：`--negative` 用 SIGSTOP/SIGCONT 冻结进程（首帧前 300 ms、首帧后 120 ms），
+  不改产品代码；门禁必须判红（exit 0 = 已验证有牙）。实测 309.8/467.7/125.1 ms，
+  3 项 FAIL。
+- 证据：`build/logs/tui-load-gate-20261021.log`（PASS 原文）、`tui-load-bench.txt`
+  （9 行 bench 输入）、`tui-load-gate.json`（逐轮明细）、`tui-load-negative.txt`。
+
 ## 协作视图探针（T-61 收编）
 
 ```sh

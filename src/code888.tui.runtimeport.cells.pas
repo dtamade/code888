@@ -169,6 +169,10 @@ function CellNotGitRepoText(const ARoot: string): string;
 const
   kCellWorkspaceUnavailableState = 'unavailable';
 const
+  { T-14：会话装载相位（状态条 `ws=loading`；由桥的 ILoadPort 相位派生，
+    不是 WorkspaceRefresh 的派生结果，取值独立单源）。 }
+  kCellWorkspaceLoadingState = 'loading';
+const
   kCellNoLogicalRootText = 'no logical root';
 const
   kCellBoundWorktreeState = 'bound_worktree';

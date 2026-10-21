@@ -289,6 +289,7 @@ var
   ReqProvider: string;
   ProvSeen: Boolean;
   ReqModel, ReqEffort: string;
+  LTuiResumeId: string;
   ModelSeen, EffortSeen: Boolean;
   ErrModel: string;
   ProfileParsed: TPermissionProfile;
@@ -756,12 +757,17 @@ begin
     ccTui:
       begin
         { P2-30：TCP 臂经 LaunchTuiTcp 进装配（与 LaunchTuiSock 同形；
-          缺省/UDS 臂沿旧路零变）。 }
+          缺省/UDS 臂沿旧路零变）。
+          T-14：`-r <id> tui` 透传恢复目标（首装后台执行，首帧不等 I/O；
+          `-c/-s` 在 TUI 下不换绑，保持旧行为）。 }
+        LTuiResumeId := '';
+        if SessMode = csmResume then
+          LTuiResumeId := SessId;
         if TuiHasTcp then
           Exit(LaunchTuiTcp(ttGrokNight, Cfg, TuiAddr, TuiPort,
-            ReqModel, ReqEffort));
+            ReqModel, ReqEffort, LTuiResumeId));
         Exit(LaunchTuiSock(ttGrokNight, Cfg, TuiSock, '', 0,
-          ReqModel, ReqEffort));
+          ReqModel, ReqEffort, LTuiResumeId));
       end;
     ccResume:
       Exit(CliResume(SessId));

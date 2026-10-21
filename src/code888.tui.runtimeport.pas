@@ -50,11 +50,22 @@ type
     tbeDestroyJoinTimeout=Destroy 10s join 超时记因后继续阻塞等收束（只记因不抛，不放弃）） }
   TTuiBridgeErr = (tbeNone, tbeTurnCore, tbeTurnUnknown, tbeFinishCore,
     tbeOptimizeNoRuntime, tbeOptimizeFailed, tbeOptimizeException,
-    tbeConfirmTimeout, tbeDestroyJoinTimeout);
+    tbeConfirmTimeout, tbeDestroyJoinTimeout, tbeLoadFailed);
+
+  { T-14：一次装配产物（会话 + runtime + 只读派生 + 折叠缓存）。
+    在 worker 线程完整构建后才发布到桥字段；构建失败时整组释放，
+    旧绑定零触碰（同步换绑的失败回落语义由此天然成立）。 }
+  TBoundSet = record
+    Session: TSession;
+    Runtime: TRuntime;
+    Work: TWorkspaceView;
+    Fold: TFoldCache;
+    TreeFold: TFoldCache;
+  end;
 
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
-    ITreeFoldPort, IWorkspacePort, IWorkspaceRead, IRuntimePort)
+    ITreeFoldPort, IWorkspacePort, IWorkspaceRead, ILoadPort, IRuntimePort)
   private
     FHome: string;
     FRoot: string;
@@ -106,16 +117,32 @@ type
       两表不共享——TUI 直连本地 runtime，设点即推送 SetBreakpoints；
       忙态/无会话/坏参 fail-closed False + ANote，不抛）。 }
     FBp: TBreakpointRegistry;
-    { Seams: NewBound/LoadUiFoldCache/SetMirror = binding + mirror;
+    { T-14 加载相位（异步换绑）：相位/注记/世代全在 FLock 内读写；
+      世代递增防过期装载回写，FDestroying 让在飞装载在销毁时丢弃产物，
+      FBound 区分首装（无旧会话可回落）与换绑。 }
+    FPhase: TTuiLoadPhase;
+    FPhaseNote: string;
+    FLoadGen: Int64;
+    FBound: Boolean;
+    FDestroying: Boolean;
+    { 异步换绑发布后旧会话/运行时延迟到 UI 线程回收：worker 只换字段，
+      释放留给 UI（正在读旧对象的 UI 调用不会撞上 UAF）；失败装载的
+      新产物在 worker 内直接释放（从未发布）。 }
+    FRetired: array of TObject;
+    { Seams: NewBound/SetMirror = binding + mirror;
       ResolvePendingConfirm/RunTurnAsync/FinishTurn = turn;
       RunOptimizeOnce/SetOptimizeDone = optimize; heavy logic lives in
       same-unit Bridge* free functions + cells, bridge methods only orchestrate. }
     procedure NewBound(const ASessionId: string);
+    { T-14：异步装载任务体（worker 线程）——构建 → 发布或失败；
+      世代不匹配/销毁中即丢弃。 }
+    procedure PublishBound(var ASet: TBoundSet; AGen: Int64);
+    procedure FailBound(AGen: Int64; const AMsg: string);
+    function BeginAsyncBound(const ASessionId: string): Boolean;
+    procedure ReapRetired;
     { T-23：有效 provider 族与当前模型（选择/清单/状态栏共用读面） }
     function EffectiveProviderFamily: string;
     function EffectiveSelectedModel: string;
-    procedure LoadUiFoldCache;
-    procedure LoadTreeFoldCache;
     procedure SetMirror;
     procedure ResolvePendingConfirm(AApproved: Boolean;
       const AFeedback: string);
@@ -132,10 +159,13 @@ type
     { K71：整轮重试前挂起换装（不清屏）；下一流式 delta 到达时原子清旧 }
     procedure MarkStreamPendingWipe;
     { 刀 8: AProfileOverride 信任档位启动确认结果（''=不覆盖=config 提取值；
-      经 constructor 传入 → 首帧 NewBound 即按确认后档位装配，不留窗口） }
+      经 constructor 传入 → 首帧 NewBound 即按确认后档位装配，不留窗口）
+      T-14：ADeferLoad=True 时不同步装配，投递后台装载（首帧只画
+      loading 态）；AInitialSessionId 为 `-r <id> tui` 的恢复目标。 }
     constructor Create(const AHome, ARoot: string; const ACfg: TObject = nil;
       const AProfileOverride: string = ''; const AModel: string = '';
-      const AEffort: string = '');
+      const AEffort: string = ''; ADefineLoad: Boolean = False;
+      const AInitialSessionId: string = '');
     destructor Destroy; override;
     { S33：补全目录条目（只读单层；隐藏剔除；会话根内） }
     function ListDir(const ABase: string): TDirEntryArray;
@@ -249,6 +279,14 @@ type
     function GetSessionRoot: string;
     function GetSessionHome: string;
     function GetQuitRequested: Boolean;
+    { T-14 ILoadPort：装载相位读面 + 异步换绑发起 + 完成回执。
+      TakeLoadCompletion 兼作 UI 线程旧对象回收点（每拍调用一次）。 }
+    function LoadPhase: TTuiLoadPhase;
+    function LoadNote: string;
+    function TakeLoadCompletion(out APhase: TTuiLoadPhase;
+      out ANote: string): Boolean;
+    function BeginResumeSession(const AId: string): Boolean;
+    function BeginNewSession: Boolean;
     { 非引用计数桥：loop 持有接口 + launch 手动 Free 共存，禁用自动释放 }
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
@@ -321,6 +359,15 @@ uses
   code888.provider.model,
   code888.workspace.git;
 
+type
+  { T-14 后台装载载荷（与 turn/opt 同池；堆分配存活到任务完成）。 }
+  PLoadArgs = ^TLoadArgs;
+  TLoadArgs = record
+    Bridge: TRuntimeBridge;
+    SessionId: string;
+    Gen: Int64;
+  end;
+
 { N4：保留 inline 转发（调用面 tests/tui/test_loop TestTuiPathWithinRoot 锁定；
   体内仅一行委托 CellPathWithinRoot，禁展开第二实现；见 check-duplication 规则 7）。 }
 function TuiPathWithinRoot(const ARoot, APath: string): Boolean; inline;
@@ -357,6 +404,7 @@ end;
 { t14b 错误面：分类码→稳定诊断串（UI 日志/断言可读；纯函数无异常）。 }
 function TuiBridgeErrToStr(ACode: TTuiBridgeErr): string;
 begin
+  Result := 'unknown';
   case ACode of
     tbeNone: Result := 'none';
     tbeTurnCore: Result := 'turn_core';
@@ -367,8 +415,7 @@ begin
     tbeOptimizeException: Result := 'optimize_exception';
     tbeConfirmTimeout: Result := 'confirm_timeout';
     tbeDestroyJoinTimeout: Result := 'destroy_join_timeout';
-  else
-    Result := 'unknown';
+    tbeLoadFailed: Result := 'load_failed';
   end;
 end;
 
@@ -623,35 +670,201 @@ begin
   Result := OpenOrCreateSession(AHome, ARoot, ASessionId);
 end;
 
-procedure BridgeRefreshBoundWorkspace(ABridge: TRuntimeBridge; const AProfileStr: string);
+procedure BridgeRefreshBoundWorkspace(ASession: TSession; ARuntime: TRuntime;
+  AConfig: TObject; const ARoot, AProfileStr: string;
+  out AWork: TWorkspaceView);
 var
   LReqP, LReqM, LRecTxt, LReqTxt, LExecNote: string;
   LEffProv, LProvNote: string;
 begin
-  ABridge.FWork.State := '';
-  ABridge.FWork.Active := '';
-  WorkspaceRefresh(ABridge.FWork, ABridge.FSession.Root, ABridge.FSession.BoundWorktreeId);
-  if ABridge.FSession.Root <> '' then
-    ABridge.FRuntime.Assembly.SetLogicalRoot(ABridge.FSession.Root)
+  AWork := Default(TWorkspaceView);
+  WorkspaceRefresh(AWork, ASession.Root, ASession.BoundWorktreeId);
+  if ASession.Root <> '' then
+    ARuntime.Assembly.SetLogicalRoot(ASession.Root)
   else
-    ABridge.FRuntime.Assembly.SetLogicalRoot(ABridge.FRoot);
-  ABridge.FWork.ExecNote := '';
-  if ABridge.FRuntime.Assembly.DescribeExecRequest(ABridge.FConfig, AProfileStr, LReqP, LReqM) then
+    ARuntime.Assembly.SetLogicalRoot(ARoot);
+  AWork.ExecNote := '';
+  if ARuntime.Assembly.DescribeExecRequest(AConfig, AProfileStr, LReqP, LReqM) then
   begin
-    if not ABridge.FRuntime.Assembly.CompareExecContext(ABridge.FSession.SandboxProfile,
-      ABridge.FSession.SandboxMode, LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
-      ABridge.FWork.ExecNote := LExecNote;
-    ABridge.FSession.RecordExecContext(LReqP, LReqM);
+    if not ARuntime.Assembly.CompareExecContext(ASession.SandboxProfile,
+      ASession.SandboxMode, LReqP, LReqM, LRecTxt, LReqTxt, LExecNote) then
+      AWork.ExecNote := LExecNote;
+    ASession.RecordExecContext(LReqP, LReqM);
   end;
-  ABridge.FRuntime.Assembly.InstallConfiguredProvider;
-  LEffProv := ABridge.FRuntime.Assembly.ConfiguredProviderName;
-  if not ABridge.FRuntime.Assembly.CompareConfiguredProvider(ABridge.FSession.ProviderName, LProvNote) then
+  ARuntime.Assembly.InstallConfiguredProvider;
+  LEffProv := ARuntime.Assembly.ConfiguredProviderName;
+  if not ARuntime.Assembly.CompareConfiguredProvider(ASession.ProviderName, LProvNote) then
   begin
-    if ABridge.FWork.ExecNote <> '' then
-      ABridge.FWork.ExecNote := ABridge.FWork.ExecNote + '; ';
-    ABridge.FWork.ExecNote := ABridge.FWork.ExecNote + LProvNote;
+    if AWork.ExecNote <> '' then
+      AWork.ExecNote := AWork.ExecNote + '; ';
+    AWork.ExecNote := AWork.ExecNote + LProvNote;
   end;
-  ABridge.FSession.RecordProvider(LEffProv);
+  ASession.RecordProvider(LEffProv);
+end;
+
+{ T-14：装配产物整组释放（构建失败/过期丢弃/同步换绑旧绑定）。
+  先摘回调再释放：worker 侧回调不触已释放 runtime；全程不抛。 }
+procedure BridgeDisposeBoundSet(var ASet: TBoundSet);
+begin
+  if ASet.Runtime <> nil then
+  begin
+    try
+      ASet.Runtime.Assembly.SetAssistantStreamCallback(nil);
+    except
+      on E: Exception do
+        ;
+    end;
+    try
+      ASet.Runtime.Assembly.SetRetryNoteCallback(nil);
+    except
+      on E: Exception do
+        ;
+    end;
+    ASet.Runtime.Free;
+    ASet.Runtime := nil;
+  end;
+  if ASet.Session <> nil then
+  begin
+    ASet.Session.Free;
+    ASet.Session := nil;
+  end;
+  ASet := Default(TBoundSet);
+end;
+
+{ T-14：完整构建一次装配产物（可跑在 worker）。任何一步失败整组释放后
+  上抛，调用方决定失败相位；旧绑定不被触碰。 }
+procedure BridgeBuildBoundSet(const AHome, ARoot: string; AConfig: TObject;
+  const AProfileOverride, AInitialModel, AInitialEffort, ASessionId: string;
+  out ASet: TBoundSet);
+var
+  LProfileStr: string;
+  LModel, LEffort, LFamily, LModelChecked, LErr: string;
+  LRecModel, LRecEffort, LResetNote: string;
+  LModelFromMeta, LEffortFromMeta, LResetModel, LResetEffort: Boolean;
+begin
+  ASet := Default(TBoundSet);
+  try
+    ASet.Session := BridgeAcquireBoundSession(AHome, ARoot, ASessionId);
+    ASet.Runtime := TRuntime.Create;
+    ASet.Runtime.BindSession(ASet.Session, False);
+    ASet.Runtime.Assembly.ConfigureAssembly(AConfig, AProfileOverride,
+      LProfileStr);
+    { T-23：有效选择（CLI > 会话 meta > 配置）先校验再落 meta（语义同
+      同步 NewBound；CLI 坏值 fail-fast，meta 旧族值清回落）。 }
+    LFamily := ASet.Runtime.Assembly.ConfiguredProviderName;
+    LModelFromMeta := (AInitialModel = '') and (ASet.Session.ModelName <> '');
+    LEffortFromMeta := (AInitialEffort = '') and (ASet.Session.Effort <> '');
+    LModel := AInitialModel;
+    if LModel = '' then
+      LModel := ASet.Session.ModelName;
+    if LModel = '' then
+      LModel := ASet.Runtime.Assembly.EffectiveModelName;
+    LEffort := AInitialEffort;
+    if LEffort = '' then
+      LEffort := ASet.Session.Effort;
+    if LEffort = '' then
+      LEffort := ASet.Runtime.Assembly.EffectiveEffort;
+    LModelChecked := '';
+    LResetModel := False;
+    LResetEffort := False;
+    LResetNote := '';
+    if LModel <> '' then
+      if not code888.provider.model.ValidateModelForProvider(LFamily,
+        LModel, LModelChecked, LErr) then
+      begin
+        if not LModelFromMeta then
+          raise EInvalidArgument.Create('model: ' + LErr);
+        LResetModel := True;
+        LResetNote := 'model reset (provider=' + LFamily + ')';
+        LModel := '';
+        LModelChecked := '';
+      end;
+    if not code888.provider.model.ValidateEffort(LEffort, LErr) then
+    begin
+      if not LEffortFromMeta then
+        raise EInvalidArgument.Create('effort: ' + LErr);
+      LResetEffort := True;
+      if LResetNote <> '' then
+        LResetNote := LResetNote + '; ';
+      LResetNote := LResetNote + 'effort reset';
+      LEffort := '';
+    end;
+    if (AInitialModel <> '') or (AInitialEffort <> '') or LResetModel or
+      LResetEffort then
+    begin
+      if AInitialModel <> '' then
+        LRecModel := LModelChecked
+      else if LResetModel then
+        LRecModel := ''
+      else
+        LRecModel := ASet.Session.ModelName;
+      if AInitialEffort <> '' then
+        LRecEffort := code888.provider.model.NormalizeEffort(LEffort)
+      else if LResetEffort then
+        LRecEffort := ''
+      else
+        LRecEffort := ASet.Session.Effort;
+      ASet.Session.RecordModelSelection(LRecModel, LRecEffort);
+    end;
+    BridgeRefreshBoundWorkspace(ASet.Session, ASet.Runtime, AConfig, ARoot,
+      LProfileStr, ASet.Work);
+    { 旧族选择被清：与 provider 漂移 note 同一条状态条通路告知（不静默）。 }
+    if LResetNote <> '' then
+    begin
+      if ASet.Work.ExecNote <> '' then
+        ASet.Work.ExecNote := ASet.Work.ExecNote + '; ';
+      ASet.Work.ExecNote := ASet.Work.ExecNote + LResetNote;
+    end;
+    ASet.Runtime.Assembly.SetAssistantStreamCallback(@BridgeDelta);
+    ASet.Runtime.Assembly.SetTurnRestartCallback(@BridgeTurnRestart);
+    ASet.Runtime.Assembly.SetRetryNoteCallback(@BridgeRetryNote);
+    ASet.Runtime.Assembly.SetConfirmCallback(@BridgeConfirmProc);
+    FoldCacheLoad(ASet.Fold, AHome, EncodeWorkspaceKey(ARoot),
+      ASet.Session.Id);
+    TreeFoldCacheLoad(ASet.TreeFold, AHome, EncodeWorkspaceKey(ARoot));
+  except
+    on E: Exception do
+    begin
+      BridgeDisposeBoundSet(ASet);
+      raise;
+    end;
+  end;
+end;
+
+{ T-14：无绑定/首次装载的合成快照——只暴露相位与根，不带会话 id
+  （装载完成的判据仍由真快照到达承担）。 }
+function BridgeLoadSnapshot(const ARoot, AState: string): TSessionSnapshot;
+begin
+  Result := Default(TSessionSnapshot);
+  Result.State := AState;
+  Result.Root := ARoot;
+end;
+
+{ T-14：后台装载任务体。构建成功后发布；构建/发布异常统一落 failed 相位
+  （不把异常抛回线程池）。 }
+procedure BridgeLoadTaskProc(AData: Pointer);
+var
+  Args: PLoadArgs;
+  LSet: TBoundSet;
+begin
+  Args := PLoadArgs(AData);
+  try
+    try
+      BridgeBuildBoundSet(Args^.Bridge.FHome, Args^.Bridge.FRoot,
+        Args^.Bridge.FConfig, Args^.Bridge.FProfileOverride,
+        Args^.Bridge.FInitialModel, Args^.Bridge.FInitialEffort,
+        Args^.SessionId, LSet);
+      Args^.Bridge.PublishBound(LSet, Args^.Gen);
+    except
+      on E: Exception do
+      begin
+        LSet := Default(TBoundSet);
+        Args^.Bridge.FailBound(Args^.Gen, E.Message);
+      end;
+    end;
+  finally
+    Dispose(Args);
+  end;
 end;
 
 { G14 第二刀：BridgeLastUserText 已下沉 cells.CellLastUserText；
@@ -863,7 +1076,8 @@ end;
 
 constructor TRuntimeBridge.Create(const AHome, ARoot: string;
   const ACfg: TObject; const AProfileOverride: string;
-  const AModel: string; const AEffort: string);
+  const AModel: string; const AEffort: string; ADefineLoad: Boolean;
+  const AInitialSessionId: string);
 begin
   inherited Create;
   FHome := AHome;
@@ -872,13 +1086,24 @@ begin
   FProfileOverride := AProfileOverride;
   FInitialModel := AModel;
   FInitialEffort := AEffort;
+  FPhase := tlpIdle;
   FLock := Mutex;
   FPool := ThreadPool(1);
-  FConfirmEvent := Event(True);   { B3a：manual-reset（NewBound 前备好） }
+  FConfirmEvent := Event(True);   { B3a：manual-reset（首装前备好） }
+  if ADefineLoad then
+  begin
+    { T-14：首帧不等装配——只投递后台装载并发布 loading 合成快照。 }
+    if not BeginAsyncBound(AInitialSessionId) then
+    begin
+      FPhase := tlpFailed;
+      FPhaseNote := 'load not started';
+    end;
+  end
+  else
   try
     NewBound('');
   except
-    { 构造失败不留半初始化对象（NewBound 已回收会话/runtime）。 }
+    { 构造失败不留半初始化对象（NewBound 已回收新产物，旧绑定零触碰）。 }
     Free;
     raise;
   end;
@@ -888,6 +1113,17 @@ destructor TRuntimeBridge.Destroy;
 var
   LJoined: Boolean;
 begin
+  { T-14：先封发布闸——在飞装载任务据此丢弃产物（不向正在销毁的桥换装），
+    随后 pool join 保证 worker 不再触任何字段。 }
+  if FLock <> nil then
+  begin
+    FLock.Acquire;
+    try
+      FDestroying := True;
+    finally
+      FLock.Release;
+    end;
+  end;
   ResolvePendingConfirm(False, '');   { B3a：先放行阻塞的 confirm，池任务可收尾 }
   if FRuntime <> nil then
   begin
@@ -929,6 +1165,21 @@ begin
           ;
       end;
     end;
+  end
+  else
+  begin
+    { 首装失败/未绑定：池任务仍须排空（装载任务可能在飞）。 }
+    try
+      if FPool <> nil then
+        FPool.WaitAll;
+    except
+      on E: Exception do
+        ;
+    end;
+  end;
+  ReapRetired;
+  if FRuntime <> nil then
+  begin
     try
       FRuntime.Assembly.SetAssistantStreamCallback(nil);
     except
@@ -970,152 +1221,274 @@ end;
   镜像刷新交 SetMirror（职责分离）；失败路径保留可用性，资源异常完整 }
 procedure TRuntimeBridge.NewBound(const ASessionId: string);
 var
-  LProfileStr: string;
+  LSet: TBoundSet;
+  LSnap: TSessionSnapshot;
   LOldSession: TSession;
   LOldRuntime: TRuntime;
-  LModel, LEffort, LFamily, LModelChecked, LErr: string;
-  LRecModel, LRecEffort, LResetNote: string;
-  LModelFromMeta, LEffortFromMeta, LResetModel, LResetEffort: Boolean;
 begin
-  LOldSession := FSession;
-  LOldRuntime := FRuntime;
-  FSession := nil;
-  FRuntime := nil;
   ResolvePendingConfirm(False, '');   { B3a：换绑无在飞 turn，残留待决一律拒绝 }
-  FWork.State := '';
-  FWork.Active := '';
-  FWork.Note := '';
-  FWork.Error := '';
+  { T-14：构建与发布分离——构建失败时旧绑定零触碰（失败回落语义不变），
+    成功才换字段；同一 seam 供异步装载复用（BridgeBuildBoundSet）。 }
+  BridgeBuildBoundSet(FHome, FRoot, FConfig, FProfileOverride, FInitialModel,
+    FInitialEffort, ASessionId, LSet);
   try
-    FSession := BridgeAcquireBoundSession(FHome, FRoot, ASessionId);
-    FRuntime := TRuntime.Create;
-    try
-      FRuntime.BindSession(FSession, False);
-      FRuntime.Assembly.ConfigureAssembly(FConfig, FProfileOverride, LProfileStr);
-      { T-23：有效选择（CLI > 会话 meta > 配置）先校验再落 meta。
-        配置层坏值同样 fail-fast（带可用清单），不静默下发；仅 CLI 显式
-        项回写 meta，配置保持最低优先级、不因一次启动变成会话选择。
-        族以「本次实际装配的 provider」为准——会话记录代表上次运行，
-        配置漂移时装配层按当前配置建链（B193 warn-and-adopt），故校验
-        必须对齐装配族；旧族留下的选择在新族下不成立时清 meta 回落，
-        CLI 显式值仍 fail-fast（不阻绑、不跨族下发）。 }
-      LFamily := FRuntime.Assembly.ConfiguredProviderName;
-      LModelFromMeta := (FInitialModel = '') and (FSession.ModelName <> '');
-      LEffortFromMeta := (FInitialEffort = '') and (FSession.Effort <> '');
-      LModel := FInitialModel;
-      if LModel = '' then
-        LModel := FSession.ModelName;
-      if LModel = '' then
-        LModel := FRuntime.Assembly.EffectiveModelName;
-      LEffort := FInitialEffort;
-      if LEffort = '' then
-        LEffort := FSession.Effort;
-      if LEffort = '' then
-        LEffort := FRuntime.Assembly.EffectiveEffort;
-      LModelChecked := '';
-      LResetModel := False;
-      LResetEffort := False;
-      LResetNote := '';
-      if LModel <> '' then
-        if not code888.provider.model.ValidateModelForProvider(LFamily,
-          LModel, LModelChecked, LErr) then
-        begin
-          if not LModelFromMeta then
-            raise EInvalidArgument.Create('model: ' + LErr);
-          LResetModel := True;
-          LResetNote := 'model reset (provider=' + LFamily + ')';
-          LModel := '';
-          LModelChecked := '';
-        end;
-      if not code888.provider.model.ValidateEffort(LEffort, LErr) then
-      begin
-        if not LEffortFromMeta then
-          raise EInvalidArgument.Create('effort: ' + LErr);
-        LResetEffort := True;
-        if LResetNote <> '' then
-          LResetNote := LResetNote + '; ';
-        LResetNote := LResetNote + 'effort reset';
-        LEffort := '';
-      end;
-      if (FInitialModel <> '') or (FInitialEffort <> '') or LResetModel or
-        LResetEffort then
-      begin
-        if FInitialModel <> '' then
-          LRecModel := LModelChecked
-        else if LResetModel then
-          LRecModel := ''
-        else
-          LRecModel := FSession.ModelName;
-        if FInitialEffort <> '' then
-          LRecEffort := code888.provider.model.NormalizeEffort(LEffort)
-        else if LResetEffort then
-          LRecEffort := ''
-        else
-          LRecEffort := FSession.Effort;
-        FSession.RecordModelSelection(LRecModel, LRecEffort);
-      end;
-    except
-      FRuntime.Free;
-      FRuntime := nil;
-      FSession.Free;
-      FSession := nil;
-      raise;
-    end;
+    LSnap := LSet.Runtime.GetState;
   except
     on E: Exception do
     begin
-      if LOldRuntime <> nil then
-      begin
-        LOldRuntime.Assembly.SetAssistantStreamCallback(nil);
-        LOldRuntime.Assembly.SetRetryNoteCallback(nil);
-      end;
-      if FSession = nil then
-        FSession := LOldSession
-      else
-        LOldSession.Free;
-      if FRuntime = nil then
-        FRuntime := LOldRuntime
-      else
-        LOldRuntime.Free;
+      BridgeDisposeBoundSet(LSet);
       raise;
     end;
   end;
+  LOldSession := nil;
+  LOldRuntime := nil;
+  FLock.Acquire;
+  try
+    Inc(FLoadGen);                    { 作废任何在飞异步装载（防旧代回写） }
+    LOldSession := FSession;
+    LOldRuntime := FRuntime;
+    FSession := LSet.Session;
+    FRuntime := LSet.Runtime;
+    FWork := LSet.Work;
+    FFold := LSet.Fold;
+    FTreeFold := LSet.TreeFold;
+    LSet.Session := nil;
+    LSet.Runtime := nil;
+    SnapshotStore(FMirror, LSnap);
+    FPhase := tlpIdle;
+    FPhaseNote := '';
+    FBound := True;
+  finally
+    FLock.Release;
+  end;
+  { 同步路径与调用方同线程：旧绑定可立即释放（异步路径改由 FRetired
+    延迟到 UI 线程回收，见 PublishBound）。 }
   if LOldRuntime <> nil then
   begin
-    LOldRuntime.Assembly.SetAssistantStreamCallback(nil);
-    LOldRuntime.Assembly.SetRetryNoteCallback(nil);
+    try
+      LOldRuntime.Assembly.SetAssistantStreamCallback(nil);
+      LOldRuntime.Assembly.SetRetryNoteCallback(nil);
+    except
+      on E: Exception do
+        ;
+    end;
     LOldRuntime.Free;
   end;
-  if (LOldSession <> nil) and (LOldSession <> FSession) then
+  if LOldSession <> nil then
     LOldSession.Free;
-  { 会话恢复/装配与只读派生分离：仓库身份经 cells.WorkspaceRefresh
-  （core fs 探测，不触 workspace/git 域） }
-  BridgeRefreshBoundWorkspace(Self, LProfileStr);
-  { 旧族选择被清：与 provider 漂移 note 同一条状态条通路告知（不静默）。 }
-  if LResetNote <> '' then
-  begin
-    if FWork.ExecNote <> '' then
-      FWork.ExecNote := FWork.ExecNote + '; ';
-    FWork.ExecNote := FWork.ExecNote + LResetNote;
-  end;
-  { B193: 生效 provider 记录 + 漂移告知（B188 CLI 面同族；TUI 无显式旗标，
-    取 warn-and-adopt（执行上下文 note 同形），不拒绑；未记录恒一致） }
-  FRuntime.Assembly.SetAssistantStreamCallback(@BridgeDelta);
-  FRuntime.Assembly.SetTurnRestartCallback(@BridgeTurnRestart);
-  FRuntime.Assembly.SetRetryNoteCallback(@BridgeRetryNote);
-  FRuntime.Assembly.SetConfirmCallback(@BridgeConfirmProc);   { B3a：doom-loop/工具确认进模态 }
-  SetMirror;
-  LoadUiFoldCache;
-  LoadTreeFoldCache;
+  ReapRetired;
 end;
 
-{ M7×D19 刀 3+4：工作树恢复状态——UI 状态条展示面（UI 线程读，NewBound 同线程写，
-  无竞争）。成功 → WorktreeStateToStr(bound_main/bound_worktree) + active/note；
-  失败 → 'unavailable' + error。Note 拼接工作树 note/error + 执行上下文漂移 note
-  （后者独立保存，工作树失败不吞上下文告知） }
-function TRuntimeBridge.WorkspaceInfo: TTuiWorkspaceInfo;
+{ T-14：异步装载发布（worker 线程）。快照先在私有 runtime 上取好，锁内只做
+  字段换出；旧绑定进回收槽等 UI 线程释放。世代不符/销毁中即整组丢弃。 }
+procedure TRuntimeBridge.PublishBound(var ASet: TBoundSet; AGen: Int64);
+var
+  LSnap: TSessionSnapshot;
+  LDiscard: Boolean;
 begin
-  Result := WorkspaceViewToInfo(FWork);
+  LSnap := Default(TSessionSnapshot);
+  LDiscard := False;
+  try
+    LSnap := ASet.Runtime.GetState;
+  except
+    on E: Exception do
+    begin
+      BridgeDisposeBoundSet(ASet);
+      FailBound(AGen, E.Message);
+      Exit;
+    end;
+  end;
+  FLock.Acquire;
+  try
+    if FDestroying or (AGen <> FLoadGen) then
+      LDiscard := True
+    else
+    begin
+      if FRuntime <> nil then
+      begin
+        System.SetLength(FRetired, System.Length(FRetired) + 1);
+        FRetired[System.High(FRetired)] := FRuntime;
+      end;
+      if (FSession <> nil) and (FSession <> ASet.Session) then
+      begin
+        System.SetLength(FRetired, System.Length(FRetired) + 1);
+        FRetired[System.High(FRetired)] := FSession;
+      end;
+      FSession := ASet.Session;
+      FRuntime := ASet.Runtime;
+      FWork := ASet.Work;
+      FFold := ASet.Fold;
+      FTreeFold := ASet.TreeFold;
+      ASet.Session := nil;
+      ASet.Runtime := nil;
+      SnapshotStore(FMirror, LSnap);
+      FPhase := tlpReady;
+      FPhaseNote := '';
+      FBusy := False;
+      FBound := True;
+      BridgeNoteError(Self, tbeNone, '');
+    end;
+  finally
+    FLock.Release;
+  end;
+  if LDiscard then
+    BridgeDisposeBoundSet(ASet);
+end;
+
+{ T-14：异步装载失败（worker 线程）。世代不符/销毁中静默丢弃；绑定过则
+  触碰镜像让 UI 下一拍重建状态（工作区相位读面回 unavailable + 注记），
+  未绑定过则发布 failed 合成快照（首帧仍有可读状态）。 }
+procedure TRuntimeBridge.FailBound(AGen: Int64; const AMsg: string);
+var
+  LNote: string;
+  LApply, LBound: Boolean;
+begin
+  LApply := False;
+  LBound := False;
+  LNote := AMsg;
+  if LNote = '' then
+    LNote := 'session load failed';
+  FLock.Acquire;
+  try
+    if (not FDestroying) and (AGen = FLoadGen) then
+    begin
+      FPhase := tlpFailed;
+      FPhaseNote := LNote;
+      FBusy := False;
+      LBound := FBound;
+      if LBound then
+        SnapshotTouch(FMirror)
+      else
+        SnapshotStore(FMirror, BridgeLoadSnapshot(FRoot, 'failed'));
+      BridgeNoteError(Self, tbeLoadFailed, LNote);
+      LApply := True;
+    end;
+  finally
+    FLock.Release;
+  end;
+  if not LApply then
+    ;
+end;
+
+{ T-14：异步换绑发起（UI 线程）。只置相位、发布合成/触碰快照、投递任务；
+  会话/runtime 构建全部留给 worker。忙或加载中拒绝（不排队）。 }
+function TRuntimeBridge.BeginAsyncBound(const ASessionId: string): Boolean;
+var
+  LArgs: PLoadArgs;
+  LGen: Int64;
+  LNote: string;
+begin
+  Result := False;
+  if FLock = nil then
+    Exit;
+  ResolvePendingConfirm(False, '');
+  FLock.Acquire;
+  try
+    if FDestroying or FBusy then
+      Exit;
+    if FOpt.Busy then
+      Exit;                     { 优化在飞：换绑会释放其 runtime（等回包再切） }
+    FBusy := True;
+    Inc(FLoadGen);
+    LGen := FLoadGen;
+    FPhase := tlpLoading;
+    if ASessionId <> '' then
+      LNote := 'loading session ' + ASessionId + '…'
+    else
+      LNote := 'loading workspace…';
+    FPhaseNote := LNote;
+    if FBound then
+      SnapshotTouch(FMirror)
+    else
+      SnapshotStore(FMirror, BridgeLoadSnapshot(FRoot,
+        kCellWorkspaceLoadingState));
+    Result := True;
+  finally
+    FLock.Release;
+  end;
+  if not Result then
+    Exit;
+  New(LArgs);
+  LArgs^.Bridge := Self;
+  LArgs^.SessionId := ASessionId;
+  LArgs^.Gen := LGen;
+  try
+    FPool.SubmitDirect(LArgs, @BridgeLoadTaskProc);
+  except
+    on E: Exception do
+    begin
+      Dispose(LArgs);
+      FailBound(LGen, 'load task submit failed: ' + E.Message);
+      Result := False;
+    end;
+  end;
+end;
+
+{ T-14：UI 线程回收异步换绑留下的旧绑定（worker 不释放正在被 UI 读的
+  对象；每拍 TakeLoadCompletion 与析构各回收一次）。 }
+procedure TRuntimeBridge.ReapRetired;
+var
+  LList: array of TObject;
+  LI: Integer;
+begin
+  if FLock = nil then
+    Exit;
+  FLock.Acquire;
+  try
+    LList := FRetired;
+    FRetired := nil;
+  finally
+    FLock.Release;
+  end;
+  for LI := 0 to System.Length(LList) - 1 do
+  begin
+    if LList[LI] = nil then
+      Continue;
+    if LList[LI] is TRuntime then
+      try
+        TRuntime(LList[LI]).Assembly.SetAssistantStreamCallback(nil);
+        TRuntime(LList[LI]).Assembly.SetRetryNoteCallback(nil);
+      except
+        on E: Exception do
+          ;
+      end;
+    try
+      LList[LI].Free;
+    except
+      on E: Exception do
+        ;
+    end;
+  end;
+end;
+
+{ M7×D19 刀 3+4：工作树恢复状态 + T-14 装载相位——UI 状态条展示面。
+  相位读写在桥锁内（worker 装载会改），空闲/失败回落已发布的工作区视图。 }
+function TRuntimeBridge.WorkspaceInfo: TTuiWorkspaceInfo;
+var
+  LPhase: TTuiLoadPhase;
+  LNote: string;
+begin
+  Result := Default(TTuiWorkspaceInfo);
+  FLock.Acquire;
+  try
+    LPhase := FPhase;
+    LNote := FPhaseNote;
+    if LPhase = tlpLoading then
+    begin
+      Result.State := kCellWorkspaceLoadingState;
+      Result.Note := LNote;
+      Exit;
+    end;
+    if LPhase = tlpFailed then
+    begin
+      Result.State := kCellWorkspaceUnavailableState;
+      Result.Note := LNote;
+      Exit;
+    end;
+    Result := WorkspaceViewToInfo(FWork);
+  finally
+    FLock.Release;
+  end;
 end;
 
 { t14a 只读仓储面（无锁无共享态；重逻辑在 Bridge* free 缝，桥方法仅委托；
@@ -1131,40 +1504,31 @@ begin
   Result := BridgeQueryDiff(AWorkRoot, ARef, AHunks, AError);
 end;
 
-{ S41：读当前绑定会话 ui.json → FFold 缓存经 cells（不存在/坏文件/超帽 → 空；fail-soft）。 }
-procedure TRuntimeBridge.LoadUiFoldCache;
-begin
-  if FSession = nil then
-  begin
-    FoldClear(FFold);
-    Exit;
-  end;
-  FoldCacheLoad(FFold, FHome, EncodeWorkspaceKey(FRoot), FSession.Id);
-end;
-
-{ S45b：读左栏折叠态 tree/<wsKey>/fold.json → FTreeFold 缓存经 cells
-  （不存在/坏文件/超帽 → 空；fail-soft）。桶是工作区键而非会话 Id：
-  左树跨会话，折叠是它的视图偏好。 }
-procedure TRuntimeBridge.LoadTreeFoldCache;
-begin
-  TreeFoldCacheLoad(FTreeFold, FHome, EncodeWorkspaceKey(FRoot));
-end;
-
 { P1 镜像刷新：全量快照只走 turn 边界/装配/状态兜底（NewBound/FinishTurn/
   RequestStatus/RetryNote）；GetState 锁外取（只持 session 锁，不嵌桥锁），
   锁内仅引用换出 + 原子发布（短临界防撕裂；零拷贝 COW 引用） }
 procedure TRuntimeBridge.SetMirror;
 var
   LSnap: TSessionSnapshot;
+  LRun: TRuntime;
 begin
-  if FRuntime = nil then
-    Exit;
-  LSnap := FRuntime.GetState;
   if FLock = nil then
     Exit;
+  { T-14：装载中不写镜像（装载完成由发布路径写）；取快照在锁外，回写前
+    复核 runtime 未被换出，防旧绑定的迟到快照覆盖新绑定。 }
   FLock.Acquire;
   try
-    SnapshotStore(FMirror, LSnap);
+    if (FRuntime = nil) or (FPhase = tlpLoading) then
+      Exit;
+    LRun := FRuntime;
+  finally
+    FLock.Release;
+  end;
+  LSnap := LRun.GetState;
+  FLock.Acquire;
+  try
+    if (FRuntime = LRun) and (FPhase <> tlpLoading) then
+      SnapshotStore(FMirror, LSnap);
   finally
     FLock.Release;
   end;
@@ -1345,7 +1709,9 @@ begin
   FLock.Acquire;
   try
     if FBusy then
-      Exit;                     { turn 进行中：忽略重入 }
+      Exit;                     { turn/装载进行中：忽略重入 }
+    if (FSession = nil) or (FRuntime = nil) then
+      Exit;                     { 首装失败未绑定：无会话可跑（fail-closed） }
     FBusy := True;
     BridgeNoteError(Self, tbeNone, '');   { 新 turn 清诊断面（日志保留） }
     { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联 helper }
@@ -1363,10 +1729,24 @@ begin
 end;
 
 procedure TRuntimeBridge.CancelRun;
+var
+  LRun: TRuntime;
+  LLoading: Boolean;
 begin
   ResolvePendingConfirm(False, '');   { B3a：先放行阻塞的 confirm（按拒绝收尾） }
-  if FRuntime <> nil then
-    FRuntime.RequestCancel;
+  { T-14：装载中无在飞 turn；旧 runtime 由 worker 换出后延迟到 UI 线程
+    回收（FRetired），此处读到的对象在本函数返回前不会被释放。 }
+  FLock.Acquire;
+  try
+    LLoading := FPhase = tlpLoading;
+    LRun := FRuntime;
+  finally
+    FLock.Release;
+  end;
+  if LLoading then
+    Exit;
+  if LRun <> nil then
+    LRun.RequestCancel;
 end;
 
 procedure TRuntimeBridge.ResumeSession(const AId: string);
@@ -1400,10 +1780,17 @@ end;
 procedure TRuntimeBridge.ContinueRun;
 var
   LText: string;
+  LSess: TSession;
 begin
-  if FSession = nil then
+  FLock.Acquire;
+  try
+    LSess := FSession;
+  finally
+    FLock.Release;
+  end;
+  if LSess = nil then
     Exit;
-  LText := CellLastUserText(FSession);
+  LText := CellLastUserText(LSess);
   if LText <> '' then
     RunRequest(LText);
 end;
@@ -1421,6 +1808,12 @@ begin
   try
     if not OptBegin(FOpt) then
       Exit;                     { 上次优化未回：忽略重入 }
+    if (FRuntime = nil) or (FPhase = tlpLoading) then
+    begin
+      { 无 runtime / 换绑在飞：不留忙位（否则后续优化被永久拒）。 }
+      FOpt.Busy := False;
+      Exit;
+    end;
   finally
     FLock.Release;
   end;
@@ -1713,6 +2106,18 @@ begin
     ANote := 'no session';
     Exit;
   end;
+  { T-14：装载在飞时选择会落到即将被换出的旧 runtime/会话，拒并回执；
+    加载完成后的选择走新绑定。 }
+  FLock.Acquire;
+  try
+    if FPhase = tlpLoading then
+    begin
+      ANote := 'session loading';
+      Exit;
+    end;
+  finally
+    FLock.Release;
+  end;
   LKeepModel := (not AResetModel) and (AModel = '');
   LKeepEffort := not AEffortGiven;
   if AResetModel then
@@ -1788,6 +2193,61 @@ begin
   end;
 end;
 
+{ T-14 ILoadPort 读面：相位/注记锁内短拷贝（UI 每拍读；不阻塞 worker 换装）。 }
+function TRuntimeBridge.LoadPhase: TTuiLoadPhase;
+begin
+  FLock.Acquire;
+  try
+    Result := FPhase;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TRuntimeBridge.LoadNote: string;
+begin
+  FLock.Acquire;
+  try
+    Result := FPhaseNote;
+  finally
+    FLock.Release;
+  end;
+end;
+
+{ T-14 完成回执：ready/failed 各交付一次，交付后回落 idle（失败注记已经
+  回执/回显，不留在工作区相位里持续报不可用）。兼作旧绑定回收点。 }
+function TRuntimeBridge.TakeLoadCompletion(out APhase: TTuiLoadPhase;
+  out ANote: string): Boolean;
+begin
+  ReapRetired;
+  APhase := tlpIdle;
+  ANote := '';
+  FLock.Acquire;
+  try
+    Result := (FPhase = tlpReady) or (FPhase = tlpFailed);
+    if not Result then
+      Exit;
+    APhase := FPhase;
+    ANote := FPhaseNote;
+    FPhase := tlpIdle;
+    FPhaseNote := '';
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TRuntimeBridge.BeginResumeSession(const AId: string): Boolean;
+begin
+  if AId = '' then
+    Exit(False);
+  Result := BeginAsyncBound(AId);
+end;
+
+function TRuntimeBridge.BeginNewSession: Boolean;
+begin
+  Result := BeginAsyncBound('');
+end;
+
 function TRuntimeBridge._AddRef: LongInt; cdecl;
 begin
   Result := -1;
@@ -1838,6 +2298,9 @@ begin
 end;
 
 function TRuntimeBridge.RenameSessionById(const AId, ANewTitle: string): Boolean;
+var
+  LRun: TRuntime;
+  LLoading: Boolean;
 begin
   { K84/K85/K87：守卫链（空 Id/空题）+ 双路分流——当前绑定会话经
     runtime SetSessionTitle 出口；K87 起 busy 中放行（TSession 内锁
@@ -1846,9 +2309,20 @@ begin
   Result := False;
   if (AId = '') or (ANewTitle = '') then
     Exit;
-  if (FRuntime <> nil) and (AId = FRuntime.Assembly.SessionId) then
+  { T-14：装载在飞时磁盘 meta 可能正被 worker 读/写，改名一律拒（加载
+    结束后可重试）；旧绑定读面已退役但未被 UI 回收，可安全读指针。 }
+  FLock.Acquire;
+  try
+    LLoading := FPhase = tlpLoading;
+    LRun := FRuntime;
+  finally
+    FLock.Release;
+  end;
+  if LLoading then
+    Exit;
+  if (LRun <> nil) and (AId = LRun.Assembly.SessionId) then
   begin
-    FRuntime.Assembly.SetSessionTitle(ANewTitle);
+    LRun.Assembly.SetSessionTitle(ANewTitle);
     Exit(True);
   end;
   Result := RenameSession(FHome, EncodeWorkspaceKey(FRoot), AId, ANewTitle);
@@ -1930,31 +2404,82 @@ end;
   UI 线程直读，无需锁；返回拷贝防外部改写缓存） }
 function TRuntimeBridge.TakeFoldIds: TuiFoldIdArray;
 begin
-  Result := FoldTakeCopy(FFold);
+  FLock.Acquire;
+  try
+    Result := FoldTakeCopy(FFold);
+  finally
+    FLock.Release;
+  end;
 end;
 
 { S41 折叠持久化写回经 cells（原子写；失败静默不崩；幂等重试；
-  补刀 M1：返回落盘成败，调用方失败不推进指纹）。 }
+  补刀 M1：返回落盘成败，调用方失败不推进指纹。
+  T-14：装载中拒写；写盘在锁外，完成后按世代复核再回填缓存，
+  防把旧会话的折叠集写进新会话缓存）。 }
 function TRuntimeBridge.SaveUiFoldState(const AIds: array of string): Boolean;
+var
+  LCache: TFoldCache;
+  LSessId: string;
+  LGen: Int64;
 begin
   Result := True;
-  if FSession = nil then
-    Exit;
-  Result := FoldCacheSave(FFold, FHome, EncodeWorkspaceKey(FRoot), FSession.Id, AIds);
+  FLock.Acquire;
+  try
+    if (FPhase = tlpLoading) or (FSession = nil) then
+      Exit;
+    LSessId := FSession.Id;
+    LGen := FLoadGen;
+    LCache := FFold;
+  finally
+    FLock.Release;
+  end;
+  Result := FoldCacheSave(LCache, FHome, EncodeWorkspaceKey(FRoot), LSessId, AIds);
+  FLock.Acquire;
+  try
+    if FLoadGen = LGen then
+      FFold := LCache;
+  finally
+    FLock.Release;
+  end;
 end;
 
 { S45b 左栏折叠态取回：工作区桶的折叠项目键集（NewBound 读一次缓存；
-  UI 线程直读无需锁；返回拷贝防外部改写缓存） }
+  返回拷贝防外部改写缓存；T-14 起 worker 会整体换缓存，故锁内取）。 }
 function TRuntimeBridge.TakeTreeFoldKeys: TuiFoldIdArray;
 begin
-  Result := FoldTakeCopy(FTreeFold);
+  FLock.Acquire;
+  try
+    Result := FoldTakeCopy(FTreeFold);
+  finally
+    FLock.Release;
+  end;
 end;
 
 { S45b 左栏折叠态写回经 cells（原子写；失败静默不崩；幂等重试；
-  补刀 M1：返回落盘成败）。 }
+  补刀 M1：返回落盘成败。T-14：写盘在锁外，完成后按世代复核回填）。 }
 function TRuntimeBridge.SaveTreeFoldJson(const AJson: string): Boolean;
+var
+  LCache: TFoldCache;
+  LGen: Int64;
 begin
-  Result := TreeFoldCacheSave(FTreeFold, FHome, EncodeWorkspaceKey(FRoot), AJson);
+  Result := True;
+  FLock.Acquire;
+  try
+    if FPhase = tlpLoading then
+      Exit;
+    LGen := FLoadGen;
+    LCache := FTreeFold;
+  finally
+    FLock.Release;
+  end;
+  Result := TreeFoldCacheSave(LCache, FHome, EncodeWorkspaceKey(FRoot), AJson);
+  FLock.Acquire;
+  try
+    if FLoadGen = LGen then
+      FTreeFold := LCache;
+  finally
+    FLock.Release;
+  end;
 end;
 
 { S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内；单源 CODE888_TUI_RUNTIMEPORT_MAX_ENTRIES） }
@@ -2163,13 +2688,22 @@ end;
 function TRuntimeBridge.JobsTick: Integer;
 var
   LNow: string;
+  LRun: TRuntime;
+  LSess: TSession;
 begin
   Result := 0;
-  if FRuntime = nil then
+  FLock.Acquire;
+  try
+    LRun := FRuntime;
+    LSess := FSession;
+  finally
+    FLock.Release;
+  end;
+  if (LRun = nil) or (LSess = nil) then
     Exit;
   try
     LNow := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
-    Result := FRuntime.Jobs.Tick(FSession, LNow);
+    Result := LRun.Jobs.Tick(LSess, LNow);
     if Result > 0 then
       SetMirror;
   except

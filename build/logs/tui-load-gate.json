@@ -1,0 +1,408 @@
+{
+  "sizes": {
+    "empty": {
+      "rows": [
+        {
+          "first_frame_ms": 8.945515000959858,
+          "load_ms": 27.8554119868204,
+          "echo_ms": 2.435271002468653,
+          "echo_in_load": true,
+          "load_window_ms": 18.90989698586054,
+          "rss_peak_mb": 19.84765625,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 64.87390300026163,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 9.846971996012144,
+          "load_ms": 29.08296399982646,
+          "echo_ms": 3.0112139938864857,
+          "echo_in_load": true,
+          "load_window_ms": 19.235992003814317,
+          "rss_peak_mb": 19.83984375,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 66.61242400878109,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 11.258767000981607,
+          "load_ms": 31.573956992360763,
+          "echo_ms": 2.3291399993468076,
+          "echo_in_load": true,
+          "load_window_ms": 20.315189991379157,
+          "rss_peak_mb": 20.00390625,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 71.12423599755857,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 10.481386998435482,
+          "load_ms": 30.81239700259175,
+          "echo_ms": 6.881753986817785,
+          "echo_in_load": true,
+          "load_window_ms": 20.33101000415627,
+          "rss_peak_mb": 19.8984375,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 72.12887599598616,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 10.88908000383526,
+          "load_ms": 31.02371300337836,
+          "echo_ms": 4.035339006804861,
+          "echo_in_load": true,
+          "load_window_ms": 20.1346329995431,
+          "rss_peak_mb": 19.9296875,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 69.97466299799271,
+          "exit": 0
+        }
+      ],
+      "checks": [
+        [
+          "first-frame",
+          true,
+          "p50=10.5ms gate<=90.0ms n=5"
+        ],
+        [
+          "load-complete",
+          true,
+          "p50=30.8ms gate<=100.0ms n=5"
+        ],
+        [
+          "echo-in-load",
+          true,
+          "p50=3.0ms gate<=16.0ms n=5"
+        ],
+        [
+          "rss-peak",
+          true,
+          "max=20.0MB gate<=32.0MB"
+        ],
+        [
+          "threads",
+          true,
+          "max=2 gate<64"
+        ],
+        [
+          "watch-instances",
+          true,
+          "max=0 gate<=4"
+        ],
+        [
+          "clean-exit",
+          true,
+          "all zero"
+        ]
+      ]
+    },
+    "12": {
+      "rows": [
+        {
+          "first_frame_ms": 10.224131008726545,
+          "load_ms": 30.424875003518537,
+          "echo_ms": 4.010197997558862,
+          "echo_in_load": true,
+          "load_window_ms": 20.200743994791992,
+          "rss_peak_mb": 19.75,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 69.88619299954735,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 10.181101999478415,
+          "load_ms": 30.13238600397017,
+          "echo_ms": 3.500077989883721,
+          "echo_in_load": true,
+          "load_window_ms": 19.951284004491754,
+          "rss_peak_mb": 19.9765625,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 69.44792400463484,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 9.916795999743044,
+          "load_ms": 29.898349996074103,
+          "echo_ms": 3.8413939910242334,
+          "echo_in_load": true,
+          "load_window_ms": 19.98155399633106,
+          "rss_peak_mb": 19.84765625,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 69.1489820019342,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 9.92628799576778,
+          "load_ms": 29.986324996571057,
+          "echo_ms": 3.558155003702268,
+          "echo_in_load": true,
+          "load_window_ms": 20.060037000803277,
+          "rss_peak_mb": 19.82421875,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 69.43856600264553,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 10.296446998836473,
+          "load_ms": 30.7598159997724,
+          "echo_ms": 4.030077005154453,
+          "echo_in_load": true,
+          "load_window_ms": 20.463369000935927,
+          "rss_peak_mb": 19.9765625,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 69.74137100041844,
+          "exit": 0
+        }
+      ],
+      "checks": [
+        [
+          "first-frame",
+          true,
+          "p50=10.2ms gate<=90.0ms n=5"
+        ],
+        [
+          "load-complete",
+          true,
+          "p50=30.1ms gate<=100.0ms n=5"
+        ],
+        [
+          "echo-in-load",
+          true,
+          "p50=3.8ms gate<=16.0ms n=5"
+        ],
+        [
+          "rss-peak",
+          true,
+          "max=20.0MB gate<=32.0MB"
+        ],
+        [
+          "threads",
+          true,
+          "max=2 gate<64"
+        ],
+        [
+          "watch-instances",
+          true,
+          "max=0 gate<=4"
+        ],
+        [
+          "clean-exit",
+          true,
+          "all zero"
+        ]
+      ]
+    },
+    "63k": {
+      "rows": [
+        {
+          "first_frame_ms": 10.253718995954841,
+          "load_ms": 31.927210991852917,
+          "echo_ms": 3.6554639955284074,
+          "echo_in_load": true,
+          "load_window_ms": 21.673491995898075,
+          "rss_peak_mb": 19.87109375,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 71.14787699538283,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 10.615635008434765,
+          "load_ms": 32.12667100888211,
+          "echo_ms": 3.52335799834691,
+          "echo_in_load": true,
+          "load_window_ms": 21.511036000447348,
+          "rss_peak_mb": 19.78125,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 71.55270100338385,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 10.775659000501037,
+          "load_ms": 32.45763000450097,
+          "echo_ms": 4.624456996680237,
+          "echo_in_load": true,
+          "load_window_ms": 21.681971003999934,
+          "rss_peak_mb": 19.83984375,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 71.559898002306,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 10.99572800740134,
+          "load_ms": 30.609902009018697,
+          "echo_ms": 2.722872988670133,
+          "echo_in_load": true,
+          "load_window_ms": 19.614174001617357,
+          "rss_peak_mb": 19.75390625,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 83.20619999722112,
+          "exit": 0
+        },
+        {
+          "first_frame_ms": 35.45545300585218,
+          "load_ms": 77.84834899939597,
+          "echo_ms": 7.321858007344417,
+          "echo_in_load": true,
+          "load_window_ms": 42.39289599354379,
+          "rss_peak_mb": 19.77734375,
+          "threads": 2,
+          "watch_instances": 0,
+          "watch_descriptors": 0,
+          "elapsed_ms": 134.16844900348224,
+          "exit": 0
+        }
+      ],
+      "checks": [
+        [
+          "first-frame",
+          true,
+          "p50=10.8ms gate<=90.0ms n=5"
+        ],
+        [
+          "load-complete",
+          true,
+          "p50=32.1ms gate<=250.0ms n=5"
+        ],
+        [
+          "echo-in-load",
+          true,
+          "p50=3.7ms gate<=16.0ms n=5"
+        ],
+        [
+          "rss-peak",
+          true,
+          "max=19.9MB gate<=32.0MB"
+        ],
+        [
+          "threads",
+          true,
+          "max=2 gate<64"
+        ],
+        [
+          "watch-instances",
+          true,
+          "max=0 gate<=4"
+        ],
+        [
+          "clean-exit",
+          true,
+          "all zero"
+        ]
+      ]
+    }
+  },
+  "gates": {
+    "failures": [],
+    "bench": [
+      "tui.LoadGate.empty.first-frame 5 iters 10481.387 µs/op 0.095 Kops/s 0.000 stddev",
+      "tui.LoadGate.empty.load 5 iters 30812.397 µs/op 0.032 Kops/s 0.000 stddev",
+      "tui.LoadGate.empty.echo-in-load 5 iters 3011.214 µs/op 0.332 Kops/s 0.000 stddev",
+      "tui.LoadGate.12.first-frame 5 iters 10181.102 µs/op 0.098 Kops/s 0.000 stddev",
+      "tui.LoadGate.12.load 5 iters 30132.386 µs/op 0.033 Kops/s 0.000 stddev",
+      "tui.LoadGate.12.echo-in-load 5 iters 3841.394 µs/op 0.260 Kops/s 0.000 stddev",
+      "tui.LoadGate.63k.first-frame 5 iters 10775.659 µs/op 0.093 Kops/s 0.000 stddev",
+      "tui.LoadGate.63k.load 5 iters 32126.671 µs/op 0.031 Kops/s 0.000 stddev",
+      "tui.LoadGate.63k.echo-in-load 5 iters 3655.464 µs/op 0.274 Kops/s 0.000 stddev"
+    ]
+  },
+  "n4": {
+    "rows": [
+      {
+        "idx": 0,
+        "first_frame_ms": 17.211605998454615,
+        "load_ms": 89.71596500487067,
+        "rss_peak_mb": 18.7109375,
+        "threads": 2,
+        "watch_instances": 0,
+        "watch_descriptors": 0,
+        "exit": 0
+      },
+      {
+        "idx": 1,
+        "first_frame_ms": 15.110256994375959,
+        "load_ms": 84.0305680030724,
+        "rss_peak_mb": 18.96484375,
+        "threads": 2,
+        "watch_instances": 0,
+        "watch_descriptors": 0,
+        "exit": 0
+      },
+      {
+        "idx": 2,
+        "first_frame_ms": 11.62363399635069,
+        "load_ms": 83.82730500306934,
+        "rss_peak_mb": 18.94921875,
+        "threads": 2,
+        "watch_instances": 0,
+        "watch_descriptors": 0,
+        "exit": 0
+      },
+      {
+        "idx": 3,
+        "first_frame_ms": 11.206312003196217,
+        "load_ms": 83.5719379974762,
+        "rss_peak_mb": 19.63671875,
+        "threads": 2,
+        "watch_instances": 0,
+        "watch_descriptors": 0,
+        "exit": 0
+      }
+    ],
+    "checks": [
+      [
+        "threads-max",
+        true,
+        "max=2 gate<64"
+      ],
+      [
+        "threads-total",
+        true,
+        "sum=8 gate<64 (N=4)"
+      ],
+      [
+        "watch-max",
+        true,
+        "max=0 gate<=4"
+      ],
+      [
+        "watch-total",
+        true,
+        "sum=0 gate<=4 (non-linear across N=4)"
+      ],
+      [
+        "clean-exit",
+        true,
+        "all zero"
+      ]
+    ]
+  },
+  "negative": false
+}

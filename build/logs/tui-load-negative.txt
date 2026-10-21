@@ -1,0 +1,20 @@
+T-14 TUI load gate
+host=Linux 6.12.113+deb13-amd64 nproc=44 loadavg=19.35,20.89,20.75
+sizes=12 rounds=1 negative=True base=/tmp/code888-t14-t_35g23w
+GEN fixture size=12 events=12 -> /tmp/code888-t14-t_35g23w/home-12/sessions/%2Ftmp%2Fcode888-t14-t_35g23w%2Fws/s-t14-12
+GEN fixture=/tmp/code888-t14-t_35g23w/home-12/sessions/%2Ftmp%2Fcode888-t14-t_35g23w%2Fws/s-t14-12/events.jsonl events=12 bytes=1956 seed=20261019 profile=default messages=2
+GEN kind message_appended 2
+GEN kind session_state 5
+GEN kind user_message_queued 2
+GEN kind user_message_promoted 2
+GEN kind meta_compacted 1
+== size=12 home=/tmp/code888-t14-t_35g23w/home-12 sid=s-t14-12
+  r0 first_frame=309.8ms load=467.7ms echo=125.1ms in_load=1 rss=19.9MB threads=2 watch=0 wd=0 elapsed=507ms exit=0
+  FAIL first-frame      p50=309.8ms gate<=90.0ms n=1
+  FAIL load-complete    p50=467.7ms gate<=100.0ms n=1
+  FAIL echo-in-load     p50=125.1ms gate<=16.0ms n=1
+  PASS rss-peak         max=19.9MB gate<=32.0MB
+  PASS threads          max=2 gate<64
+  PASS watch-instances  max=0 gate<=4
+  PASS clean-exit       all zero
+NEGATIVE: gate reddened as expected (3 gate violation(s))

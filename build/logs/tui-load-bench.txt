@@ -1,0 +1,9 @@
+tui.LoadGate.empty.first-frame 5 iters 10481.387 µs/op 0.095 Kops/s 0.000 stddev
+tui.LoadGate.empty.load 5 iters 30812.397 µs/op 0.032 Kops/s 0.000 stddev
+tui.LoadGate.empty.echo-in-load 5 iters 3011.214 µs/op 0.332 Kops/s 0.000 stddev
+tui.LoadGate.12.first-frame 5 iters 10181.102 µs/op 0.098 Kops/s 0.000 stddev
+tui.LoadGate.12.load 5 iters 30132.386 µs/op 0.033 Kops/s 0.000 stddev
+tui.LoadGate.12.echo-in-load 5 iters 3841.394 µs/op 0.260 Kops/s 0.000 stddev
+tui.LoadGate.63k.first-frame 5 iters 10775.659 µs/op 0.093 Kops/s 0.000 stddev
+tui.LoadGate.63k.load 5 iters 32126.671 µs/op 0.031 Kops/s 0.000 stddev
+tui.LoadGate.63k.echo-in-load 5 iters 3655.464 µs/op 0.274 Kops/s 0.000 stddev

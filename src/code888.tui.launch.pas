@@ -54,14 +54,15 @@ function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): I
   旧三参调用零改零行为差）。 }
 function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
   const AUdsSock: string; const AAddr: string = ''; APort: UInt16 = 0;
-  const AModel: string = ''; const AEffort: string = ''): Integer;
+  const AModel: string = ''; const AEffort: string = '';
+  const ASessionId: string = ''): Integer;
 { P2-30 tui 跟随 TCP 臂入口（与 LaunchTuiSock 同装配；AAddr/APort 为
   `--addr/--port` 显式远端（须双给，调用方已裁决）；loop 经 SetUdsLink
   空串（UDS 本地）+ SetFollowTcp（TCP 跟随）双注入）。
   T-23：AModel/AEffort 为 CLI 显式选择（空=沿会话 meta/provider 缺省）。 }
 function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
   const AAddr: string; APort: UInt16; const AModel: string = '';
-  const AEffort: string = ''): Integer;
+  const AEffort: string = ''; const ASessionId: string = ''): Integer;
 
 { 呈现配置解析（t13r）：ACfgObj 为不透明配置借用（同 LaunchTui 约定，借用
   不 owns）；nil = 无配置 → 全缺省。装配点唯一调用，六键一次灌齐。
@@ -248,7 +249,8 @@ end;
   调用同值，旧 LaunchTui 语义逐字保留）。 }
 function LaunchTuiSock(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
   const AUdsSock: string; const AAddr: string; APort: UInt16;
-  const AModel: string; const AEffort: string): Integer;
+  const AModel: string; const AEffort: string;
+  const ASessionId: string): Integer;
 var
   Th: TTuiTheme;
   Sess: TuiSession;
@@ -323,10 +325,12 @@ begin
   LProfileOverride := ResolveTrustedProfileOverride(TConfig(ACfgObj));
   try
     Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfgObj, LProfileOverride,
-      AModel, AEffort);
+      AModel, AEffort, True, ASessionId);
   except
     { T-23：非法 --model/--effort 或配置值 → 干净退出 1（带可用清单），
-      不回退到半装配终端；Sess/ACfg 由外层 finally 释放。 }
+      不回退到半装配终端；Sess/ACfg 由外层 finally 释放。
+      T-14：首装已移入后台（非法值经装载失败相位回显，不再阻断首帧）；
+      此处保留同步装配点的 fail-fast 语义。 }
     on E: EInvalidArgument do
     begin
       WriteLn(StdErr, 'error: ', E.Message);
@@ -420,9 +424,10 @@ end;
   已裁决，此处不二次裁决）。 }
 function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
   const AAddr: string; APort: UInt16; const AModel: string;
-  const AEffort: string): Integer;
+  const AEffort: string; const ASessionId: string): Integer;
 begin
-  Result := LaunchTuiSock(AThemeId, ACfgObj, '', AAddr, APort, AModel, AEffort);
+  Result := LaunchTuiSock(AThemeId, ACfgObj, '', AAddr, APort, AModel, AEffort,
+    ASessionId);
 end;
 
 end.

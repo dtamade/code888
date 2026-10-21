@@ -1,6 +1,6 @@
 # TUI 性能设计（PERFORMANCE.md）
 
-> **状态**：活跃（性能硬目标：TUI 渲染超 grok-build；三仓对照 + 验收基准，§4.1 全指标实测落 nextpas.core.bench；five-phase 门测阈值见 §4.3）
+> **状态**：活跃（性能硬目标：TUI 渲染超 grok-build；三仓对照 + 验收基准，§4.1 全指标实测落 nextpas.core.bench；首帧/加载交互门禁见 §4.1c；five-phase 门测阈值见 §4.3）
 > sunset：旧双入口（`scrollback` 双投影/`RenderSel` 外露时序/stringly 分发/弱类型 dispatch）已收敛单源，旧路径仅 COMPAT 一版，新代码禁用（见 [CONTRACT.md](CONTRACT.md) §10）。
 
 > **硬目标（产品）：TUI 渲染性能必须超过 grok-build。**
@@ -109,6 +109,36 @@
 > 后继候选（方向备查，不实现）：grok 通知三形态（notification mutants）的调度可观测对等。
 > 基准基座：core main 在途 bench.report 编译崩溃（`bench.report.pas:472` 内错，
 > 无改动复现），本轮以 `/tmp/core-stable-2b77443/core` 稳定基座取数（仓规可覆盖设计）。
+
+### 4.1c TUI 首帧/加载交互门禁（T-14；单机真 PTY 实测，2026-10-21）
+
+> 口径：`probes/tui_load_gate.py` 真 PTY（40×120，`TERM=xterm-256color`），
+> 夹具 `gen_session_fixture`（seed 20261019，default 剖面）落 `/tmp`（tmpfs，
+> 隔离磁盘 fsync 抖动）；同机连续 5 轮取 p50，`/proc` 每 2 ms 采样取峰值。
+> 本表是**单机 pty 实测**，不是 grok-build 同条件整机对比（后者仍 `[未验证]`，
+> 见 §4.4）。运行负载：loadavg 14.30/22.46/21.22，44 核。
+
+| 档位（事件数） | 首帧 p50 | 加载完成 p50 | 加载期回显 p50 | 峰值 RSS | 线程 | inotify 实例 |
+|---|---:|---:|---:|---:|---:|---:|
+| empty（0，首启新建） | 10.5 ms | 30.8 ms | 3.0 ms | 20.0 MB | 2 | 0 |
+| 12 | 10.2 ms | 30.1 ms | 3.8 ms | 20.0 MB | 2 | 0 |
+| 63k（63,000） | 10.8 ms | 32.1 ms | 3.7 ms | 19.9 MB | 2 | 0 |
+| N=4 并发（63k×4） | 11.2–17.2 ms | 83.6–89.7 ms | — | 18.7–19.6 MB/进程 | 2/进程，总 8 | 0/进程，总 0 |
+
+**门禁**（`scripts/bench-check.sh` 单源登记，表值 = 目标 ×2.5）：
+
+- 目标门：首帧 ≤90 ms（有效 FAIL 90 ms）、加载期回显 ≤16 ms（有效 FAIL 16 ms）、RSS ≤32 MB（探针硬门）。
+- 分档：加载完成 empty/12 ≤100 ms（S2 先行线）、63k ≤250 ms（W1 档 S1；S2/S3 由 T-17 收紧）。
+- 资源（G-33）：线程 <64（N=4 总和 <64）、inotify 实例单进程 ≤4 且 N=4 总和 ≤4。
+- bench 行：`tui.LoadGate.<size>.{first-frame,load,echo-in-load}` 共 9 行；WARN 线 = 目标 ×0.625（首帧 56.25 ms、load 62.5/156.25 ms、回显 10 ms）。
+- 负向红证：`--negative`（SIGSTOP 300 ms + 120 ms，不改产品码）→ 309.8/467.7/125.1 ms，首帧/加载/回显 3 项 FAIL，探针 exit 0。
+- 证据：`build/logs/tui-load-gate-20261021.log`、`tui-load-bench.txt`、`tui-load-gate.json`、`tui-load-negative.txt`。
+
+**加载态与交互**：`ILoadPort` 窄口（`tui.port.pas`）由 `TRuntimeBridge` 实现；首帧只渲染
+`[loading] … ws=loading`，装配在后台 worker 完成，UI 线程每 16 ms 泵完成回执并换绑，
+就绪后一次提交快照（会话/运行时/工作区/折叠整组换出，旧绑定延迟回收）；加载期键入
+走同一键路，不被装载阻塞。非法 CLI 模型/强度从「进终端前 exit 1」改为「失败装载相位 +
+`session load failed: …` 提示」（见 `docs/remediation.md` Deviations D10）。
 
 ### 4.2 空闲 CPU（补测闭环 ✅ 2026-08-15）
 
@@ -231,6 +261,14 @@
   （live 输入注入）与 grok-build 对端数：仍 **`[未验证]`**（六场景 yaml 为
   断言式无输入序列，live 时序面归 `smoke_tui.py`；两侧同条件 harness 另刀，
   未达 5 轮不列数字）。
+
+- **T-14 回写（2026-10-21；单机真 PTY，完整 App 进程端）**：
+  `probes/tui_load_gate.py` 三档 × 5 轮：首帧 p50 **10.5/10.2/10.8 ms**
+  （empty/12/63k），加载完成 **30.8/30.1/32.1 ms**，加载期回显 **3.0/3.8/3.7 ms**，
+  峰值 RSS **≤20.0 MB**，线程 **2**，inotify 实例 **0**；N=4 并发前端线程总 **8**、
+  inotify 总 **0**。门禁见 §4.1c，负向红证 309.8/467.7/125.1 ms（3 FAIL）。
+  **口径**：这是本侧单机 pty 实测（完整 App 帧循环 + 装载 + 键入路），
+  grok-build 同条件整机对比仍 **`[未验证]`**（未跑同 harness，不列数字）。
 
 ## 5. 里程碑顺序（M13 切片）
 

@@ -28,6 +28,7 @@ type IRunPort = interface ... end;
 type ISnapshotPort = interface ... end;
 type IFoldPort = interface ... end;
 type IWorkspacePort = interface(IWorkspaceRead) ... end;
+type ILoadPort = interface ... end; // T-14 会话装载窄口（相位/完成回执/异步换绑）；见 §47.65
 // IRuntimePort = interface(IRunPort, ISnapshotPort, IFoldPort, IWorkspacePort) deprecated 组合别名一版
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): Integer; // facade 唯一边界（不透明配置借用：cli移交的不透明对象，nil=无配置；TUI不直连config，见launch.pas M13 S23注）
 procedure TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg; out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer; // 规范入口纯函数
@@ -2419,6 +2420,14 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   0.790ms / 合计 1.794ms；1 MiB 宽行档合计 p50 2.02–2.20ms（帧预算 16ms）；
   打开 10k 行首屏 p50 4.11ms（`build/logs/e2t1-editor-after2.log`）。
 - 门：`make test-tui` / `make docs-check` / `check-modules` / `check-duplication` 全绿。
+
+## 47.65 T-14 会话装载窄口与首帧/加载交互门禁（2026-10-21；§47.64 后追加，只增不改旧节）
+
+- **窄口**：`code888.tui.port.ILoadPort` = `LoadPhase`（`tlpIdle/tlpLoading/tlpReady/tlpFailed`）+ `LoadNote` + `TakeLoadCompletion(out APhase, out ANote): Boolean`（ready/failed 各交付一次，交付后相位回落 idle）+ `BeginResumeSession(AId)` / `BeginNewSession`（忙、加载中、销毁中、空 Id 恢复一律 False，不排队）。`TRuntimeBridge` 实现该口；`TuiAppLoop.CreateWithPorts` 末位注入 `ALoad: ILoadPort = nil`，缺省从 `ARun`/`ABridge` QI 取，取不到走同步旧路。
+- **时序**：`TRuntimeBridge.Create(..., ADefineLoad=True, AInitialSessionId)` 只置 `tlpLoading` 并投递池任务，装配/装载在 worker；UI 首帧先出（状态条 `ws=loading`、`loading session <id>…`），完成回执由 loop 每拍 `PumpLoad` 收割：ready → 请求重绘，failed → `session load failed: <note>` 并保持可交互。加载相位 loop 强制 16ms 快拍（键入回显不冻结），空闲超时保持 2000ms。
+- **用户可见语义（D10）**：非法 CLI `--model/--effort` 由「进终端前 exit 1」改为「failed 装载相位 + 状态条错误」，启动脚本依赖旧退出码时须改判 TUI 提示。
+- **入口**：`LaunchTuiSock` / `LaunchTuiTcp` 末位追加 `ASessionId: string = ''`（`-r <id> tui` 恢复目标；''=新建），`LaunchTui` 签名不变。`WorkspaceInfo` 加载期读 `loading`、失败读 `unavailable`（`kCellWorkspaceLoadingState` / `kCellWorkspaceUnavailableState` 单源）。
+- **门禁**：`probes/tui_load_gate.py` 真 PTY 三档（empty/12/63k 事件）× 5 轮，六指标（首帧 p50 ≤90ms、加载 p50 ≤100/100/250ms、加载期键入回显 p50 ≤16ms、RSS ≤32MB、线程 <64、inotify 实例 ≤4）；N=4 并发前端另检线程总和 <64 与 watch 总和 ≤4。负向以 SIGSTOP 冻结首帧前/后注入（309.8/467.7/125.1ms，3 FAIL）。夹具默认 `/tmp` tmpfs（磁盘 fsync 会把 12 事件档 bind 从 ~30ms 抬到 ~100ms，测到存储而非 UI 路径）。`make tui-load-gate` / `bench-check` 接线；实测与证据见 `docs/tui/PERFORMANCE.md` §4.1c 与 `build/logs/tui-load-gate-20261021.log`。
 
 ---
 

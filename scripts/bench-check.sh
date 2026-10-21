@@ -201,6 +201,19 @@ session.Events.scan-100k-paged:50000
 # 紧门 34µs/52µs 仍远低于 Plan 线（切换 ≤10ms、每轮装配 ≤0.2ms）。
 provider.Selection.apply:85
 provider.Selection.effective-options:130
+# T-14 TUI 首帧/加载交互（probes/tui_load_gate.py 真 PTY，三档 × 5 轮 p50）。
+# 表值 = 目标 ×2.5（本文件惯例）：有效 FAIL 门 = 目标（首帧 90ms、加载 100/250ms、
+# 加载期键入回显 16ms），WARN 门 = 目标 ×0.625（日常复测可见 20% 级退化）。
+# 线程/RSS/inotify 归探针自身硬门（非 µs/op 口径，不入本表）。
+tui.LoadGate.empty.first-frame:225000
+tui.LoadGate.12.first-frame:225000
+tui.LoadGate.63k.first-frame:225000
+tui.LoadGate.empty.load:250000
+tui.LoadGate.12.load:250000
+tui.LoadGate.63k.load:625000
+tui.LoadGate.empty.echo-in-load:40000
+tui.LoadGate.12.echo-in-load:40000
+tui.LoadGate.63k.echo-in-load:40000
 "
 fail=0
 matched=0

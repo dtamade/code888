@@ -251,6 +251,8 @@ begin
           end
           else if AInfo.Workspace = 'bound_main' then
             LSeg := 'ws=bound_main'
+          else if AInfo.Workspace = 'loading' then
+            LSeg := 'ws=loading'
           else if AInfo.Workspace = 'unavailable' then
             LSeg := 'ws=unavailable';
           if AInfo.WorkspaceNote <> '' then
