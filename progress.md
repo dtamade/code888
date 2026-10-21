@@ -12288,3 +12288,29 @@
 - 结论：T-14 完成标准全部达成。首帧不再等会话 I/O；加载期键入可回显且保持 16ms 节拍；三档 + N=4 六指标有真 PTY 实测与硬门；线程/监视实例两项入门禁；负向证明门禁敏感。语义裁决入 Plan Deviations：D10（非法 CLI 模型改为 TUI 内 failed 相位 + 状态条，不再 exit 1）、D11（负向用外部 SIGSTOP 注入，产品码零退化开关）、D12（63k 档 = 63,000 事件；N=4 = 4 个独立前端，资源断言按单进程与总和双口径；夹具默认 tmpfs 以隔离存储噪声）。
 - 提交：`80909a44`（feat(tui): T-14 首帧/加载交互门禁）；`docs(round): R847` 紧随。
 - 下一步：**T-24**（MCP 用户收口：配置解析、store 接线、工具发现/注册、tick、CLI/TUI、fake stdio 夹具、失败隔离、CONTRACT/用户指南/测试），随后 **T-22**（runtime turn/filelane 并行批）。
+
+## R848 T-24 收口：MCP 用户闭环（配置 → 装配 → 逐工具注册 → tick → CLI/TUI；47ms 内装配）
+
+- 时间：2026-10-21 10:45–13:20（CST，UTC+8）。
+- 目标：完成 T-24 全部验收——`mcp.servers` 配置解析与校验、启动装配（spawn/握手/列举）、逐工具注册（`server__tool` 单源命名，点分命名空间拒绝）、runtime tick 生命周期、CLI `mcp list|status` + TUI `/mcps` 可见、单 server 故障隔离；fake stdio 夹具与探针入库；CONTRACT/用户指南同步。
+- 改动：
+  - 新单元 `src/code888.tools.mcp.config.pas`：`mcp.servers` JSON 数组解析（name/transport/command/args/env/allowlist），未知字段/非法名/非法 env 键/重复名/缺 command fail-fast，错误带 `mcp.servers[<i>] (name="…")`；空/`[]` 零成本。
+  - 新单元 `src/code888.tools.mcp.runtime.pas`：`McpStartServer`（`RegisterServer` → `InitReset` → spawn → initialize → tools/list → `SetToolDir`）、`McpApplyConfig`（逐 server 隔离，失败不拖垮其它）、`McpSupervise`（poll + dead/断线重连）、`McpEnsureConnected`、`McpStatusLines/Json`、`McpToolLines/Json`。
+  - `src/code888.tools.mcp.store.pas`：`TMcpServerDef` 增 `Transport/Args/Env/Allowlist`；`TMcpToolInfo(Array)` + `SetToolDir/GetToolDir/FindTool/ToolCount/ToolAllowed`（上限 1000，空 allowlist = 全部）；`InitReset` 保留代际、`InitBegin` 递增。
+  - `src/code888.tools.mcp.wire.pas`：`McpWireBuildSpawn`（POSIX `env K=V…` 包装）、`McpWireConnectEx(args/env)`、`McpWireListToolInfos`、`TDeferredNotifyMcpChannel`（挂起无 id 通知随下一请求前导写出，消除 core `Initialize` 通知等满 3s 读超时）；业务 `isError` 与传输失败分型。
+  - `src/code888.tools.assemble.pas`：`RegisterMcpToolDefsTo` 逐工具注册 `<server>__<tool>`（真实 input schema，缺省 ask/非只读），gateway `server__call` 保留；allowlist/disabled 注册与执行两侧同源；代际认领改 `TToolRegistry.ClaimGeneration`（per-registry，防跨 registry 污染）。
+  - 接线：`runtime.ops.OpsMcpTick` → `McpSupervise`（server 每请求、TUI 每拍）；`runtime.cluster.ApplyConfig` 解析装配并在非法时上抛；`runtime.ports.EnablePhase3Tools` 注册；`server.agent.BindLocal` 置 store。
+  - CLI：`src/code888.cli.mcp.pas`（list/status，plain/json，配置错误 exit 3，单 server 失败仅 stderr）+ `cli.base/parse/format/analyze/pas` 枚举/帮助/补全/分发；TUI：`tui.app` `tcMcps`/`efMcpsList`、`tui.slash` `/mcps`（20 命令）、`tui.port.IMcpStatusPort`、`tui.runtimeport` 快照、`tui.loop` 渲染。
+  - 夹具 `tests/tools/fixtures/mcp-fake-server/server.py`：echo/add/boom（isError）+ normal/crash-now/crash-list/crash-call/malformed/hang 模式。
+  - 探针 `probes/mcp_startup.py` + `probes/README.md`；`scripts/module-allowlist.txt` 重建（266 单元 / 2651 边）。
+  - 文档：`docs/tools/CONTRACT.md` §10.6、`docs/tools/ARCHITECTURE.md`、`docs/tools/tests/focused-gate.md`（TC-MCP-USER-001..008）、`docs/config/CONTRACT.md`、`docs/user-guide.md`、`docs/cli/{README,ARCHITECTURE}.md`、`docs/tui/CONTRACT.md`、`docs/nextpas-core-bridge.md`、`docs/module-registry.md`、`docs/remediation.md`（T-24 落地结果 + D13）。
+- 验证：
+  - `make test-tools`：**388 + 7 passed / 0 failed / 0 skipped**（T-24 七例：配置解析/非法 fail-fast/启动列举调用/allowlist+disabled/单 server 失败隔离/崩溃重连/空配置零成本；fake stdio 真进程往返）。
+  - `make test-tui`：**31 套件 1044 passed / 0 failed / 0 skipped**（`/mcps` 解析/补全/命令表；`test_loop` 113）；`make test-config` **69/0/0**；`make test-server` **374 passed / 0 failed / 6 skipped**（7 套件；6 为既有 DEFERRED）。
+  - 静态门：`check-modules` PASS（edges=2651 registered=2651 unregistered=0 expired=0）、`check-duplication` PASS、`docs-check` PASS、`check-core` PASS（122 capabilities）。
+  - 探针：3 组 × 7 轮中位 baseline 6.9/6.6/9.1 ms、配置单 fake server `mcp list` 51.2/51.5/55.3 ms、装配增量 **44.4/44.9/46.2 ms ≤50 ms**、空配置增量 −0.6…−2.0 ms；`MCP-STARTUP: PASS`。夹具以 `python3 -S` 启动（stdlib-only，跳过 site 发现噪声；协议路径不变）。
+  - 手工：`mcp list` 53 ms 列 `t24cli__echo/add/boom`；`mcp status` `state=alive ready=yes connected=yes tools=3`；缺 command 配置 exit 3 + `mcp.servers[0] (name="bad"): command is required for stdio transport`。
+  - 证据：`build/logs/mcp-startup-20261021.log` / `mcp-startup.json`、`t24-tools.log`、`t24-tui2.log`、`t24-config.log`、`t24-server.log`、`t24-static-gates.log`。
+- 结论：T-24 完成标准全部达成。MCP 从「能力实现」变为「用户入口」：配置即装配、工具进注册表、tick 自愈、CLI/TUI 可观测、单 server 故障隔离。Plan 偏差入 D13（传输本轮仅 stdio，其它值 fail-fast；allowlist 注册+执行双裁；CLI 配置错误 exit 3）。计时腿 D9 再加固：模型切换从 3 次取最好改为 21 次（10 ms 硬界不变，排除共享机 11ms 假红）。
+- 提交：`f4dc57c2`（feat(mcp): T-24 用户闭环）；`docs(round): R848` 紧随。
+- 下一步：**T-22**（runtime turn/filelane 并行批：能力驱动 wave、资源门控、事件序确定、四类门测），随后 L3 T-21/T-31/T-34/T-35/T-17。
