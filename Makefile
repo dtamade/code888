@@ -690,6 +690,11 @@ e3t3-rowrender-probe: dirs check-core
 e3t2-find-probe: dirs check-core bench-fixtures
 	sh scripts/compile-pas.sh e3t2_find_probe $(BIN_DIR)/e3t2_find_probe probes/e3t2_find_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
+# E3-T5 行命令 + 鼠标寻址热路径探针（判据/用法见 probes/e3t5_cmd_probe.lpr 头注；
+# 证据 build/logs/e3t5-cmd-perf.log）。夹具经 bench-fixtures 先备好。
+e3t5-cmd-probe: dirs check-core bench-fixtures
+	sh scripts/compile-pas.sh e3t5_cmd_probe $(BIN_DIR)/e3t5_cmd_probe probes/e3t5_cmd_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
 # G26 — PTY 快照逐字节比对（56 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
 	sh scripts/check-tui-snapshots.sh

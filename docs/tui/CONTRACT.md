@@ -2255,6 +2255,12 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 | `Tab` | 编辑页 | `ekoConsumed`（`TEditorFile.InsertTab`） | 零 effect | 插入恰一个 `#9`（**不经 `InsertChar`**：core 该口拒 `<32`；走 `PasteText` 漏斗 = 原样插入 + 选区替换 + 单撤销步）；文件域帽（`CODE888_TUI_FILE_MAX_BYTES`）外拒绝；`Ctrl/Alt+Tab` 不插空白（留给全局键表） |
 | `Shift+Tab` / `BackTab` | 编辑页 | `ekoConsumed`（`TEditorFile.OutdentLine`） | 零 effect | 逐行反缩进：行首 `#9` 去 1 字节 / 空格去至多 `CODE888_TUI_TAB_WIDTH` 个；选区跨行整段反缩进（`ReplaceContent` 单撤销步）；无前导即 no-op（零副作用、不置脏） |
 | `Enter` | 编辑页 | `ekoConsumed`（`TEditorFile.EnterWithIndent`） | 零 effect | `#10` + 前导空白继承 + 语言族块增量（`EditorEnterText`：Pascal 词表 / `:` / 左括号 / shell 词表；增量单位随文件缩进风格 = `#9` 或 4 空格）；单撤销步 |
+| `Alt+Up` / `Alt+Down` | 编辑页 | `ekoConsumed`（`EditorCommandOf` → `MoveLineUp/MoveLineDown`） | 零 effect | 当前行与相邻行整体换位，光标随行走；首/末行 no-op（零副作用）；局部跨度写 ⇒ core 单撤销步 + 增量行表/高亮 |
+| `Alt+Shift+Down` / `Ctrl+Shift+D`（kitty） | 编辑页 | `ekoConsumed`（`DuplicateLine`） | 零 effect | 复制当前行到其下（末行无行尾 LF 亦成立），光标随副本同偏移；单撤销步 |
+| `Ctrl+K` | 编辑页 | `ekoConsumed`（`DeleteToLineEnd`） | 零 effect | 删光标→行体尾（不含 LF）；已在行尾则删换行 = 与下一行接合；单撤销步 |
+| `Alt+K` / `Ctrl+Shift+K`（kitty） | 编辑页 | `ekoConsumed`（`DeleteLine`） | 零 effect | 删当前行含其行尾 LF（末行则连带前一行 LF），光标落补位行首；单撤销步 |
+| `Alt+J` / `Ctrl+Shift+J`（kitty） | 编辑页 | `ekoConsumed`（`JoinWithNext`） | 零 effect | 删换行 + 下一行前导空白，按需补一个空格；末行 no-op；单撤销步 |
+| `Alt+U` / `Ctrl+Shift+U`（kitty） | 编辑页 | `ekoConsumed`（`ToggleCaseSelection`） | 零 effect | 选区逐码点切大小写（`EditorToggleCaseText`，Simple Case Mapping 单源 = `nextpas.core.text.unicode.casefold`）；无选区 no-op；保持选区；单撤销步 |
 | `Ctrl+S` | 编辑页 | `ekoNeedSave` | `efFileSave`（空） | `FSession.EditorSaveBegin(path, text)` → `FSaveJob.Start(path, text, FRun, note)`（**R25 单飞**：TUI 侧只快照 + 派发，写盘在作业线程 `nextpas.core.tui.task`；在飞再按回 `保存未执行：上一次保存尚未完成`）→ 泵每拍 `PumpEditorSave` 非阻塞交付 → `FSession.EditorSaveFinished(ok, note)` |
 | `Ctrl+F` | 编辑页 | `ekoConsumed`（`TEditorPageCtl.BarOpen(ebkFind)`） | 零 effect | 页脚行开查找栏（`▸查询  3/17`）；单行选区预填查询，多行选区沿用上次查询；`FEd.FindBegin` 增量重算（每字符 p50 ≤1ms @10k 行/244KB） |
 | `Ctrl+H` | 编辑页 | `ekoConsumed`（`BarOpen(ebkReplace)`） | 零 effect | 查询 ⇄ 替换两段（`Tab`/`Shift+Tab` 切段，`▸` 标当前段）；`Enter` 单次替换（`ReplaceCurrent` = 单撤销步）；`Ctrl+Enter` 全部替换（命中复用 + 一次整替 = 单撤销步）；`Alt+W` 整词开关；`Ctrl+U` 清当前段；`Ctrl+Z/Y` 直达编辑面撤销/重做（替换后立即回退是主路径） |
@@ -2309,6 +2315,29 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   页脚 `EditorPasteOverCapNote`；成功粘贴只清自身行文，归一/保存失败等别类 note
   不动）；否则 composer 原路（`TPasteCtl.PasteTerminalText`，64K 帽拒绝不截断，
   行为不变）。composer 路观测面 `CopyHint`/note 语义零漂移。
+- **行命令键表单源（E3-T5）**：`EditorCommandOf(AEv)` 纯函数是唯一键表
+  （`KeyOp` 与门测共用，禁第二份 if 链）；legacy 可编码绑定 = `Alt+Up/Down`
+  （行移动）、`Alt+Shift+Down`（复制行）、`Ctrl+K`（删至行尾）、`Alt+K/J/U`
+  （删行/接合/切大小写）；kitty 键盘协议另给 `Ctrl+Shift+D/K/J/U` 别名
+  （legacy 终端把 `Ctrl+Shift+字母` 压成 `Ctrl+字母`，到不了命令面）。与 core
+  认领键集 `A/C/X/V/Z/Y/D` 零冲突；每条命令 = 一次局部跨度写（`SelectToByte`
+  合成选区 → `PasteText`/`DeleteSelected`）⇒ core 单撤销步。
+- **鼠标寻址（E3-T5）**：`TEditorPageCtl.ApplyMouse` → 左键按下落 caret
+  （`CaretAtPoint`，解除滚轮页顶驻留并记拖拽锚）/ 左键拖动 = 锚→点选区
+  （`SelectToByte`，逐字节校验、失配清选）/ 滚轮 = `ScrollPage(±3 行, 正文行数)`
+  （页顶驻留 `FPagePinned`，任意键或落点解除、恢复光标跟随）；编辑页带内一律
+  消化（头/脚行只吞不落点），带外照旧。坐标 = 正文显示列（已减
+  `EditorGutterWidth`）+ 相对 `TopRow` 的 0 基行；落点换算走
+  `code888.tui.selection.BytePosForColP`（显示宽单源，tab =
+  `CODE888_TUI_TAB_WIDTH` 列）。**core `ByteOffsetAt` 书面拒绝**：其列走查经
+  `CodepointWidth`，控制字符（含 `#9`）恒 0 列（core
+  `text.width.codepoint.pas:51-57`），与渲染面 tab 口径分家 ⇒ 点击 tab 之后
+  系统性落左（实测行见 `probes/e3t5_cmd_probe.lpr` 头注）。
+- **剪贴板单源（E3-T5）**：编辑页 `Ctrl+C/X` 在有选区时先经
+  `TEditorPageCtl.SetCopyHook`（会话注入 `CopyToClipboard`，OSC 52/hint 既有
+  单源）发射，随后照旧委派 core（其内建剪贴板同步，X 的裁剪为单撤销步）；
+  `TEditorFile.SelectedText` 与 core `SelectionSpan` 同坐标系。不自建
+  kill-ring（登记为 core 后继项）。
 - loop 侧：`EffectToPort` 增三分支（上表）。`OnTick` 增高亮泵（每拍）：
 
 ```pascal

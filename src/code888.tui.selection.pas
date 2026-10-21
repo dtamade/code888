@@ -80,6 +80,11 @@ procedure SelLine(const ALine: string; out AStart, ALen: Integer);
   **切点落在宽字符内部时向前（高字节）取整**：半截字符不能当起点。 }
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;
 
+{ `BytePosForCol` 的 P/Len 面（零拷贝；编辑页鼠标落点/选区端点用行视图
+  指针直接换算，不先构造行字符串）。ACol 按 [0, 行宽] 夹紧语义与字符串面
+  逐字节相同：ACol ≤ 0 → 0；超宽 → ALen。 }
+function BytePosForColP(AP: PAnsiChar; ALen, ACol: Integer): Integer;
+
 { 字节偏移 → 显示列（BytePosForCol 的逆映射）。ABytePos 落在字符内部时
   **向下取整**到前一个 grapheme 边界——半个字符没有列号可言。
   双击选词/选行走这条路：SelWord/SelLine 出的是**字节**范围，选区坐标是
@@ -212,20 +217,24 @@ begin
 end;
 
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;
+begin
+  Result := BytePosForColP(PAnsiChar(S), System.Length(S), ACol);
+end;
+
+function BytePosForColP(AP: PAnsiChar; ALen, ACol: Integer): Integer;
 var
-  LPos, LWidth, LLen, LStepB, LStepW: Integer;
+  LPos, LWidth, LStepB, LStepW: Integer;
 begin
   Result := 0;
-  if (ACol <= 0) or (System.Length(S) = 0) then
+  if (ACol <= 0) or (ALen <= 0) or (AP = nil) then
     Exit;
   { 单遍线性：逐显示步进累宽，宽超限即停（与二分语义等价，结果恒落 grapheme 边界；
     tab 记 CODE888_TUI_TAB_WIDTH 列——R27 单源，与渲染列映射同口径） }
-  LLen := System.Length(S);
   LPos := 0;
   LWidth := 0;
-  while LPos < LLen do
+  while LPos < ALen do
   begin
-    if not RowDisplayStep(PAnsiChar(S), LLen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
       Break;
     if LWidth + LStepW > ACol then
       Break;

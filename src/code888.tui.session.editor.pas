@@ -69,6 +69,9 @@ const
     文案按显示宽 ≤44 编排（Tab/Shift+Tab 缩进 · 保存 · 关闭三件必显）。 }
   kEditorIdleHint = 'Tab/Shift+Tab 缩进 · Ctrl+S 保存 · Esc 关闭';
 
+  { E3-T5 滚轮步长（行/格）：每次滚轮事件页顶 ±3 行（VS Code 默认同量级）。 }
+  kEditorWheelRows = 3;
+
   { E3-T2 栏内行文（页脚栏优先于静态提示；失败不静默） }
   kEditorBarNoHit = '无命中';
   kEditorBarBadLine = '行号无效';
@@ -87,7 +90,16 @@ function EditorPasteOverCapNote: string;
   `scripts/check-duplication.sh` 规则 23 共同钉住「提示覆盖键表」。 }
 function EditorIdleHint: string;
 
+{ gutter 宽（显示列）单源（E3-T2 起）：行号位数 + 1（末列分隔空格），下限 3；
+  正文至少留 8 列，否则整栏让位正文（0）。渲染与鼠标列寻址（E3-T5）同用
+  本函数——列坐标换算与绘制口径不得分叉。 }
+function EditorGutterWidth(AWidth, ALineCount: Integer): Integer;
+
 type
+  { 系统复制出口（E3-T5 剪贴板单源）：会话注入（@CopyToClipboard → core
+    TClipboard + hint 单源），编辑页只发不落。nil = 不发射（门测裸面）。 }
+  TEditorCopyFn = procedure(const AText: string) of object;
+
   { E3-T2 页脚查找/替换/跳转栏（一栏三型；栏开时键路全在本页消化）：
     ebkFind = Ctrl+F（单查询字段）；ebkReplace = Ctrl+H（查询/替换两字段，
     Tab 切换）；ebkGoto = Ctrl+G（行号单字段，Enter 跳转）。 }
@@ -129,6 +141,11 @@ type
     FFrameHits: PEditorFindHit;
     FFrameHitCount, FFrameHitCur: Integer;
     FFindSigHits, FFindSigCur, FFindSigFirst, FFindSigLast: Integer;
+    { E3-T5 鼠标面：gutter 宽（最近一帧渲染口径，列寻址减它）+ 拖拽锚
+      （按下时 caret 字节）+ 拖拽中标志；复制出口由会话注入。 }
+    FGutW, FDragAnchor: Integer;
+    FDragging: Boolean;
+    FCopy: TEditorCopyFn;
     { 单行绘制：行服务 RenderLine（底色铺满 + token 分色 + 选区反色）+
       gutter + 命中装饰 + 光标块。R27：AStartByte = 行体绝对起始字节
       （选区投影坐标）；AIsCursorRow 时 ACursorByte = 光标离屏局部字节
@@ -172,6 +189,13 @@ type
     function Active: Boolean;
     function HighlightActive: Boolean;
     function Ed: TEditorFile;
+    { E3-T5 剪贴板单源：会话注入唯一系统复制出口（nil = 只走 core 内建）。 }
+    procedure SetCopyHook(AHook: TEditorCopyFn);
+    { E3-T5 鼠标面（编辑页在场时右栏整块归本页）：左键按下落 caret 并记
+      拖拽锚、左键拖动 = 锚→点选区、滚轮 = 页滚 kEditorWheelRows 行；
+      头/脚行只吞不落点。带外返回 False（调用方照旧）。 }
+    function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+      AX, AY: Integer): Boolean;
 
     { E3-T2 栏状态读口（门测 + 会话探针）：栏型 / 字段焦点 / 当前栏文
       （含命中计数；行文优先；未渲染过时按不裁剪构造）。 }
@@ -294,6 +318,10 @@ begin
   FFindSigCur := -1;
   FFindSigFirst := 0;
   FFindSigLast := 0;
+  FGutW := 0;
+  FDragAnchor := 0;
+  FDragging := False;
+  FCopy := nil;
   { 光标 tab 块填充：空格串，宽 = CODE888_TUI_TAB_WIDTH（显示宽单源）。 }
   if CODE888_TUI_TAB_WIDTH > 0 then
   begin
@@ -364,6 +392,9 @@ begin
   FBarField := 0;
   FBarNote := '';
   FRect := TRect.Make(0, 0, 0, 0);
+  FDragging := False;
+  FDragAnchor := 0;
+  FGutW := 0;
 end;
 
 function TEditorPageCtl.Active: Boolean;
@@ -381,6 +412,61 @@ begin
   Result := FEd;
 end;
 
+procedure TEditorPageCtl.SetCopyHook(AHook: TEditorCopyFn);
+begin
+  FCopy := AHook;
+end;
+
+function TEditorPageCtl.ApplyMouse(AKind: TMouseEventKind;
+  AButton: TMouseButton; AX, AY: Integer): Boolean;
+var
+  LRows, LX, LY: Integer;
+begin
+  Result := False;
+  if (not FEd.IsOpen) or (FRect.Width = 0) or (FRect.Height = 0) then
+    Exit;
+  if (AX < Integer(FRect.X)) or
+    (AX >= Integer(FRect.X) + Integer(FRect.Width)) or
+    (AY < Integer(FRect.Y)) or
+    (AY >= Integer(FRect.Y) + Integer(FRect.Height)) then
+    Exit;
+  Result := True;                        { 编辑页占右栏整块：带内一律归本页 }
+  LRows := Integer(FRect.Height) - 2;    { 头 1 + 脚 1 }
+  if LRows < 1 then
+    LRows := 1;
+  case AKind of
+    mkScrollUp:
+      FEd.ScrollPage(-kEditorWheelRows, LRows);
+    mkScrollDown:
+      FEd.ScrollPage(kEditorWheelRows, LRows);
+    mkDown:
+      if AButton = mbLeft then
+      begin
+        LY := AY - (Integer(FRect.Y) + 1);
+        if (LY >= 0) and (LY < LRows) then
+        begin
+          LX := AX - (Integer(FRect.X) + FGutW);
+          if FEd.CaretAtPoint(LX, LY) then
+          begin
+            FDragAnchor := FEd.CaretByte;
+            FDragging := True;
+          end;
+        end;
+      end;
+    mkDrag:
+      if FDragging and (AButton = mbLeft) then
+      begin
+        LY := AY - (Integer(FRect.Y) + 1);
+        LX := AX - (Integer(FRect.X) + FGutW);
+        FEd.SelectToByte(FDragAnchor, FEd.ByteAtPoint(LX, LY));
+      end;
+    mkUp:
+      FDragging := False;
+    mkMoved:
+      begin end;
+  end;
+end;
+
 function TEditorPageCtl.KeyOp(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 var
@@ -395,6 +481,14 @@ begin
     Exit;                                { 栏开：键全在栏内消化 }
   if BarShortcut(AEv) then
     Exit;
+  { E3-T5 剪贴板单源：Ctrl+C/X 有选区 → 先经本页唯一系统复制出口（会话
+    注入）发射；随后照旧委派 core（其内建剪贴板同步，X 的裁剪单撤销步不
+    旁路）。无选区不拦——core 吞键语义不变。 }
+  if (FCopy <> nil) and FEd.HasSelection and (AEv.Code = kcChar) and
+    (kmCtrl in AEv.Modifiers) and (not (kmAlt in AEv.Modifiers)) then
+    if (AEv.Ch = Ord('c')) or (AEv.Ch = Ord('C')) or
+      (AEv.Ch = Ord('x')) or (AEv.Ch = Ord('X')) then
+      FCopy(FEd.SelectedText);
   { 查找态（E3-T2）：F3/Shift+F3 与 Ctrl+N/Ctrl+P 循环命中（环绕）；
     Esc 首按只清查找装饰，再按才进 core 的关页/丢弃臂。 }
   if (AEv.Code = kcF) and (AEv.F = 3) then
@@ -782,6 +876,17 @@ begin
   Result := LN;
 end;
 
+function EditorGutterWidth(AWidth, ALineCount: Integer): Integer;
+var
+  LDigits: array[0..11] of AnsiChar;
+begin
+  Result := DecToChars(ALineCount, @LDigits[0]) + 1;
+  if Result < 3 then
+    Result := 3;
+  if AWidth - Result < 8 then
+    Result := 0;
+end;
+
 procedure TEditorPageCtl.PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
   const ABase: TStyle; AIsCursorRow: Boolean);
 var
@@ -959,7 +1064,6 @@ procedure TEditorPageCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LWidth, LHeight, LRows, LTop, LLineCount, LCursorRow, LColUnused: Integer;
   LI, LWinCount, LCaretByte, LCursorByte, LGutW, LFirst, LLast: Integer;
-  LDigits: array[0..11] of AnsiChar;
   LHead, LNote, LPath: string;
 begin
   if not FEd.IsOpen then
@@ -1021,12 +1125,10 @@ begin
     FRowService.InvalidateAll;
   end;
   { E3-T2 gutter：宽 = 行号位数 + 1（末列分隔空格），下限 3；正文至少留 8 列，
-    否则窄栏整体让位正文（右栏净宽下限 24 → 10k 行 6 列 + 18 列正文）。 }
-  LGutW := DecToChars(LLineCount, @LDigits[0]) + 1;
-  if LGutW < 3 then
-    LGutW := 3;
-  if LWidth - LGutW < 8 then
-    LGutW := 0;
+    否则窄栏整体让位正文（右栏净宽下限 24 → 10k 行 6 列 + 18 列正文）。
+    E3-T5 起本函数即鼠标列寻址的减项口径（单源）。 }
+  LGutW := EditorGutterWidth(LWidth, LLineCount);
+  FGutW := LGutW;
   { 头行：路径 + 脏标 + 光标行/行数（1-based 显示，§E1.3 单源）。
     备忘键 = 全部文案输入；稳态复用同一字符串（每帧零分配）。 }
   LPath := FEd.PathText;

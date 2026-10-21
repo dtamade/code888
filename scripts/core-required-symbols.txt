@@ -39,6 +39,7 @@ unit nextpas.core.text.compare;	-	比较
 unit nextpas.core.text.format;	-	格式化
 unit nextpas.core.text.grapheme;	-	字素簇
 unit nextpas.core.text.unicode;	-	Unicode 属性
+unit nextpas.core.text.unicode.casefold;	-	大小写映射（E3-T5 行命令切大小写单源）
 unit nextpas.core.text.utf8;	-	UTF-8 编解码
 unit nextpas.core.text.wildmatch;	-	通配匹配
 unit nextpas.core.text.strings;	-	字符串工具

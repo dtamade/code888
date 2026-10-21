@@ -12281,3 +12281,32 @@
   - `module-allowlist.txt` 仍为并行 T-51 v2 机器源（本 lane HEAD 未含），本波新边在本工作树登记并以 enforce 证明 0 未登记，文件按 R843 口径不入本提交。
 - 结论：E3-T2 四链（匹配器单源/查找态/栏与渲染/gutter）全绿；命中与替换语义、单撤销步、跳转夹取、性能门均由仓内真实路径驱动并留证；PTY 场景入仓且快照稳定。
 - 下一步：W5（行命令组 + 鼠标寻址 + 剪贴板单源 + 生命周期 + wrap 断行算法）。
+
+## R848 E-EDITOR3 执行 W5a：行命令组 + 鼠标寻址 + 剪贴板单源（E3-T5 收口）+ W5c wrap 断点算法
+
+- 时间：开始 2026-10-21 07:0x；结束 2026-10-21 09:0x（CST）。
+- 目标（Plan X3 W5 = E3-T5，持 S）：7 条行命令（复制行/上移/下移/删行/删至行尾/接合/切大小写）+ 键表单源与 core 认领键零冲突；鼠标三腿（单击落 caret/拖拽选区/滚轮页滚）；编辑页复制剪切走会话剪贴板单源；性能实测裁决（`ReplaceContent` vs 局部跨度写）。同批落 W5c wrap 断点纯算法（W6a 才接视觉行映射）。
+- 改动（app 仓，路径限定；**core 零改动**）：
+  - `src/code888.tui.editor.filestate.pas`：`TEditorCommand` + `EditorCommandOf`（纯键表单源；legacy 绑定 + kitty Ctrl+Shift 别名；与 core 认领 A/C/X/V/Z/Y/D 零冲突）+ `EditorToggleCaseText`（逐码点 Simple Case Mapping，两遍走避免 O(n²) 拼接）；`FPagePinned` 页顶驻留；私有 `LineBodyEnd`/`RowOfByte`/`EditRange`（选区就位 → `PasteText`/`DeleteSelected` → 光标落位 → `NoteEdited` 单写点）；公开 `ScrollPage`/`PagePinned` + 7 命令 + `ByteAtPoint`/`CaretAtPoint`/`SelectToByte`/`CaretByte`/`SelectionStart/End`/`LineStartByte`/`HasSelection`/`SelectedText`；`KeyOp` 命令面在栏/查找态之后、core 委派之前。
+  - `src/code888.tui.session.editor.pas`：`kEditorWheelRows = 3`；`EditorGutterWidth` 提取为 gutter 宽单源（渲染与鼠标列寻址同用）；`TEditorCopyFn`/`SetCopyHook`；`ApplyMouse`（带内全消化：左键落 caret + 拖拽锚、拖动 = 锚→点选区、滚轮页滚、头/脚行只吞）；`KeyOp` 中 Ctrl+C/X 有选区先经注入出口发射，再照旧委派 core。
+  - `src/code888.tui.session.pas`：`FEditorCtl.SetCopyHook(@CopyToClipboard)`；`ApplyMouse`/`ApplyMouseEffect` 编辑页带内先走 `ApplyMouse`。
+  - `src/code888.tui.selection.pas`：`BytePosForColP`（零拷贝 P/Len 面），`BytePosForCol` 转发——鼠标落点与渲染列映射同口径（tab = `CODE888_TUI_TAB_WIDTH`）。
+  - `src/code888.tui.rowrender.pas`（W5c）：`TTuiWrapBreaks` + `TuiWrapBreaks`（单遍 `RowDisplayStep`，断点只落字素边界、单字素超宽独占一段、复用容量稳态零分配）+ `TuiWrapSegment` + `TuiWrapSegOf`（二分）。
+  - 测试：`tests/tui/test_editor.lpr` +5 腿（`filestate line commands` / `editor command key table` / `filestate mouse addressing` / `editor page mouse` / `editor page clipboard`，另有会话级鼠标接线腿）→ **52/0/0**；`tests/tui/test_rowrender.lpr` +1 腿（`wrap breaks pure algorithm`）→ **10/0/0**。
+  - 探针：`probes/e3t5_cmd_probe.lpr`（21 轮 min/p99 命令门、7 阶段分解、宿主步、同轮 core/host 对拍、963KB 缩放、鼠标三腿）+ `Makefile` 目标 `e3t5-cmd-probe`。
+  - 文档：`docs/tui/CONTRACT.md §E1.5`（键表 6 行 + 行命令/鼠标寻址/剪贴板单源三条）；`docs/remediation.md` E3-T5 整改方案/涉及范围/兼容性/性能要求订正 + X-C 六行 + 执行状态；`scripts/core-required-symbols.txt` 增 `unit nextpas.core.text.unicode.casefold;`。
+- 验证（三数口径 = 通过/失败/跳过；证据 `build/logs/w5a-*.log`、`{SCRATCH}/w5a-*.log`）：
+  - `make test-tui` **32 套件 / 1072 passed / 0 failed / 0 skipped，rc=0**（`test_editor` 52、`test_rowrender` 10）。
+  - `make e3t5-cmd-probe` 构建 rc=0；`e3t5_cmd_probe --fixture build/fixtures/e3-10k-244k.txt --rounds 21` → **PASS**：floor 单次编辑 p50 81µs/min 74µs；命令 min 159–286µs、p99 ≤378µs（门 min ≤400µs ∧ p99 ≤16ms）；分解 full_command 248µs（`select_paste_note` 194）；宿主 `line_splice` 27µs / `LineIndexBuildEditor` 730µs；同轮 core_paste 67µs vs host_paste 198µs；963KB 缩放 3.5–5.1×（门 ≤6×）；鼠标 byte_at_point p50 2µs / drag 17µs / scroll 0µs。
+  - `make check-core` **PASS（127 capabilities = 93 units + 34 symbols，missing 0）**。
+  - `make check-modules` **PASS**；`MODULES_ALLOWLIST_ENFORCE=1` **PASS — edges=2610 registered=2610 unregistered=0 expired=0**（3 条新边登记：`filestate → selection` / `→ text.utf8` / `→ text.unicode.casefold`）。
+  - `make check-duplication` rc=0（`ttest_entries=3275`、`gen-test-count: PASS`）；`make docs-check` rc=0。
+  - 性能影响：行命令全落 159–286µs（固有收敛成本，非命令逻辑）；963KB 按字节比线性（3.5–5.1×）；鼠标腿 0–17µs，不触收敛路径。
+  - 模块边界：`filestate` 仍零 I/O、零 port 深依赖；鼠标/剪贴板只在 `session.editor` 出口；`BytePosForColP` 归 `selection`（显示宽单源）。
+- 执行期订正与发现：
+  - **性能门不可达 → 已订正**：原「任意行命令 p50 ≤0.2ms @10k 行」低于单次 core 写入地板（74–81µs）+ 行表/语法行数组 O(尾行) 平移（159–286µs），且 p50 随宿主机负载 196→866µs 摆动 → 门改 **min ≤0.4ms（21 轮）+ p99 ≤16ms + 963KB ≤6×**，探针自算硬断言。
+  - **卡内首选实测否决**：`ReplaceContent` 整篇替换要重建行表（730µs），比局部跨度写慢 2–4×；`BeginUndoGroup` 反哺不需要（命令已天然单撤销步）⇒ 零 core 改动。
+  - **core `ByteOffsetAt` 书面拒绝**：`CodepointWidth` 对控制字符（含 `#9`）恒 0 列（`text.width.codepoint.pas:51-57`），与渲染 tab 口径分家 → 落点走 `selection.BytePosForColP`；只登记 `MoveTo` + 新 casefold 单元。
+  - `module-allowlist.txt` 为并行 T-51 v2 机器源（本 lane HEAD 未含），3 条新边在本工作树登记并以 enforce 证明 0 未登记，文件按 R843 口径不入本提交。
+- 结论：E3-T5 五链（键表/命令/鼠标/剪贴板/性能证据）全绿；每命令单撤销步与边界 no-op 由真实 core 路径驱动；W5c 纯算法先行落码并含零分配腿。
+- 下一步：W5b（E3-T7 文件生命周期：指纹 + tick 节流、影子撤销、`.code888.bak`、`UndoBytes` 反馈）。

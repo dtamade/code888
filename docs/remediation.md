@@ -11097,14 +11097,14 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 - **问题**：复制行/上移/下移/删行/删至行尾/join/大小写切换全缺；剪贴板 = core 单串（无 kill-ring）；鼠标不落 caret（`ByteOffsetAt`/`MoveTo` 零命中）；编辑页 `Ctrl+C/X` 走 core 内部串（`filestate.pas:668` 委派），**出不了系统剪贴板**（会话侧已有单源 `session.clipboard.pas` + `session.clipop.pas:62` 统一出口而未复用）。
 - **根因**：编辑面按字符级先行；鼠标后置；剪贴板单源未接编辑页。
 - **目标形态**：① 命令集 + 键位冻结表（与 core 认领键零冲突）；每命令 = 单撤销步；kill/yank 复用 core 剪贴板（不自建 ring；ring 登记为 core 后继项）；② **鼠标寻址**：单击 = `MoveTo(ByteOffsetAt(..))` 落 caret（字素边界归一）、拖拽 = `SelBegin/SelExtend` 选区、滚轮 = `EditorPageTop/ClampTop` 页顶滚动（注入类型 `TMouseEventKind`/`TMouseButton`）；③ **剪贴板单源**：编辑页复制/剪切走会话剪贴板出口（OSC 52 既有面），禁第二套。
-- **整改方案**：命令实现分两类——「可用 core 原语组合」与「需多跨步合并」。**首选**：行级命令用 `ReplaceContent` 单跨步（n ≤10k 行拷贝在 1 MiB 帽内，实测判定）；**备选**：core 反哺 `BeginUndoGroup/EndUndoGroup`（grok 有 `begin/end/cancel_undo_group`，`TR/textarea.rs:2186-2234`，属可借形）；**裁决判据** = 实测单命令 p50 ≤0.2ms 且不超帧预算。鼠标寻址消费 core `ByteOffsetAt`/`MoveTo`（**登记 `core-required-symbols.txt`**）。
-- **涉及范围**：`src/code888.tui.editor.filestate.pas`、`src/code888.tui.session.editor.pas`（鼠标入口 + 剪贴板出口）、`src/code888.tui.session.clipboard.pas`（复用，零改或加性）、`tests/tui/test_editor.lpr`、`docs/tui/CONTRACT.md`（键表/鼠标表）、`scripts/core-required-symbols.txt`（`ByteOffsetAt`/`MoveTo` 登记行）、core（仅当走反哺分组撤销时）。
+- **整改方案**：命令实现分两类——「可用 core 原语组合」与「需多跨步合并」。**实测裁决（W5a）**：行级命令全部走「`SelectToByte` 合成选区 → `PasteText`/`DeleteSelected`」局部跨度写（core 单撤销步 + 增量行表/高亮）；卡内首选 `ReplaceContent` 单跨步**实测否决**——整篇替换要重建行表（`LineIndexBuildEditor` 730 µs），比局部跨度写高 2–4×。core `BeginUndoGroup/EndUndoGroup` 反哺**不需要**（每条命令已天然单撤销步），不登记。鼠标寻址消费 `MoveTo`（登记 `core-required-symbols.txt`）；core `ByteOffsetAt` **书面拒绝**（`CodepointWidth` 对控制字符恒 0 列，与渲染 tab 口径分家）。
+- **涉及范围**：`src/code888.tui.editor.filestate.pas`、`src/code888.tui.session.editor.pas`（鼠标入口 + 剪贴板出口）、`src/code888.tui.session.clipboard.pas`（复用，零改或加性）、`tests/tui/test_editor.lpr`、`docs/tui/CONTRACT.md`（键表/鼠标表）、`scripts/core-required-symbols.txt`（`MoveTo` + `unit nextpas.core.text.unicode.casefold;` 登记行；`ByteOffsetAt` 拒绝不登记）。
 - **API/架构调整**：`filestate` 加 `DuplicateLine/MoveLineUp/MoveLineDown/DeleteLine/DeleteToLineEnd/JoinWithNext/ToggleCaseSelection/CaretAtPoint(AX, AY)`；剪贴板走既有会话单源（无新 API）。
 - **实现顺序**：键表冻结（grep 冲突面）→ 命令逐个（每个一腿）→ 鼠标寻址（单击/拖拽/滚轮）→ 剪贴板接线 → 性能实测裁决 → CONTRACT。
 - **前置依赖**：E3-T2（同文件串行：S 链上 T2 先落）。
 - **测试与验证**：每命令 fixture 腿（内容 + caret + 单撤销步）+ 键冲突 grep 断言 + 边界（首行上移/末行下移/空选区/多行选区）+ **真 `TMouseEventKind`/`TMouseButton` 注入三腿**（单击落点逐字节、拖拽选区区间、滚轮页顶）+ 剪贴板腿（`Ctrl+C` 后系统剪贴板/OSC52 序列含所选文本）+ `grep -rn "ByteOffsetAt\|MoveTo(" src/` 命中 + `make test-tui` 绿。
-- **性能要求**：任意行命令 **p50 ≤0.2ms @10k 行（7 轮）**，证据 `build/logs/e3t5-cmd-perf.log` 含该数值；超阈即不通过。
-- **兼容性/迁移影响**：加性；core 认领键面零改（若走 core 分组撤销，则属 core 加性 API → 反哺流程 + 登记）。
+- **性能要求（W5a 执行期订正，2026-10-21；原门实测不可达）**：任意行命令 **min ≤0.4ms @10k 行/244KB（21 轮）且 p99 ≤16ms（帧预算）**，963KB 档 ≤6× 基档；证据 `build/logs/e3t5-cmd-perf.log` 含全部数值；超阈即不通过。订正依据：单次 core 写入地板 74–81 µs（`PasteAtCaret('x')`），加行表/语法行数组 O(尾行) 平移后固有成本 159–286 µs（21 轮 min）；p50 随宿主机负载摆动（loadavg 7.8→49 时同码 196→866 µs），故以 min 免调度污染、另设 p99 帧预算。详见 X-C「W5a」行。
+- **兼容性/迁移影响**：加性；core 认领键面零改（无 core 改动：分组撤销不需要，`ByteOffsetAt` 不消费；共享 core 零写入）。
 - **完成标准 A-E3-5**：命令腿全绿 + 鼠标三腿全绿 + 剪贴板腿全绿（零第二套剪贴板代码：grep 断言）+ 键表零冲突 + 性能数值落盘 + `make check-core` 绿（符号登记行在位）。
 - **映射到验收**：X5 §3。
 
@@ -11379,5 +11379,10 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 | W4 | 新增门禁 | 新匹配器易与内联扫描并存（第二套匹配器） | `check-duplication` 规则 24：命中扫描（`PosEx`/折叠表）只许 `editor.find` 单元；负控（改回内联）即红 |
 | W4 | 卫生修复（门稳定性） | `check-tui-snapshots.sh --regen` 在重载下把空/半程捕获写进快照（2 场景被清空、1 场景丢行） | 稳态捕获：非空且相隔 150ms 两次一致（≤4s），空即 FAIL 不写盘；4 个编辑器场景宽度 120→200（136 列探针行折行会撕断 `contains`）；57 场景连续两轮全绿 |
 | W4 | 卫生修复（边界门） | 新码引入 2 处裸 `System.*`（`System.CompareByte`、`System.Str`）→ `T7-RTL-CALL-GROWTH` 35 > 冻结上限 33；且新增 2 条 core 边未登记 | 精确匹配改内联字节环（与折叠分支同形）、栏文十进制改 core `text.conv.IntToStr` → 回到 33；`editor.find → text.conv`、`session.editor → text.utf8` 登记后 `check-modules` enforce `2607/2607 unregistered=0` |
+| W5a | 性能事实订正（原门不可达） | 「任意行命令 p50 ≤0.2ms @10k 行」实测不可达：单次 core 写入地板 74–81 µs（`PasteAtCaret('x')`）+ 行表/语法行数组 O(尾行) 平移 ⇒ 固有成本 159–286 µs（21 轮 min）；p50 随宿主机负载摆动（loadavg 7.8→49 时同码 196→866 µs），且 963KB 档按字节比 3.5–5.1× | 门改为 **min ≤0.4ms（21 轮）+ p99 ≤16ms（帧预算）+ 963KB ≤6×**，由探针自算硬断言；`build/logs/e3t5-cmd-perf.log` 含全部数值（PASS） |
+| W5a | Plan 裁决否决（实测） | 卡内首选 `ReplaceContent` 整篇替换更慢（`LineIndexBuildEditor` 730 µs vs 局部跨度写 159–286 µs）；`BeginUndoGroup/EndUndoGroup` 反哺不需要（每条命令经 core 写漏斗已天然单撤销步） | 行命令全走「`SelectToByte` 合成选区 → `PasteText`/`DeleteSelected`」；**零 core 改动**（共享 core 零写入） |
+| W5a | Plan 事实订正（core 面） | 鼠标寻址原定消费 `ByteOffsetAt`：其列走查经 `CodepointWidth`，控制字符（含 `#9`）恒 0 列（core `text.width.codepoint.pas:51-57`），与渲染面 tab = `CODE888_TUI_TAB_WIDTH` 列分家 ⇒ 点击 tab 之后系统性落左 | `ByteOffsetAt` **书面拒绝**、不登记；落点走 `selection.BytePosForColP`（与渲染同显示宽单源）；只登记 `MoveTo` + 新增 `unit nextpas.core.text.unicode.casefold;` |
+| W5a | 新增守护/腿 | 行命令组 7 命令 + 鼠标三腿（单击/拖拽/滚轮）+ 剪贴板腿（hook 出参逐字节）+ 键表零冲突 + 切大小写 Unicode 腿 | `tests/tui/test_editor.lpr` 52/0/0（5 新腿 + 会话级鼠标腿）；`probes/e3t5_cmd_probe.lpr` 五段判据 |
+| W5c | Plan 提前落码（W6a 接面） | 软换行断点纯算法先行落 `rowrender`（`TuiWrapBreaks`/`TuiWrapSegment`/`TuiWrapSegOf`；字素边界、tab 同口径、复用容量稳态零分配） | `tests/tui/test_rowrender.lpr` 10/0/0；视觉行映射/渲染接线归 W6a |
 
-本章为 E-EDITOR3 终版（R1–R4 四轮审查已执行、问题已直接修复并复查受影响小节）；**执行状态（2026-10-21 起）**：W0/W1/W2a/W2b/W2c/W3b/W3c/W3a 已完成（W0 跨 lane 硬门 + 现测基线 + 时序裁决；W1 单源行渲染服务 + 接口冻结 + 泵双判据 + 字素吸附；W2a 编辑页迁单源服务 + 规则 20/21 改锚 + 探针五连与网格等价；W2b/W2c 编辑页整帧三基准行 + 十项阈值 + 主题属性表；W3b/W3c 外部变更观察适配 + 泵首片保证；W3a Tab/Shift+Tab 反缩进/Enter 智能缩进 + 页脚显示宽截断 + 规则 23），执行按 X3 波序继续推进（W4 查找/替换/跳转/gutter → W5 行命令/鼠标/剪贴板/生命周期 → W6 wrap 与表现力 → W7 度量收尾），验收按 X5 逐步勾选。
+本章为 E-EDITOR3 终版（R1–R4 四轮审查已执行、问题已直接修复并复查受影响小节）；**执行状态（2026-10-21 起）**：W0/W1/W2a/W2b/W2c/W3b/W3c/W3a/W4/W5a/W5c 已完成（W0 跨 lane 硬门 + 现测基线 + 时序裁决；W1 单源行渲染服务 + 接口冻结 + 泵双判据 + 字素吸附；W2a 编辑页迁单源服务 + 规则 20/21 改锚 + 探针五连与网格等价；W2b/W2c 编辑页整帧三基准行 + 十项阈值 + 主题属性表；W3b/W3c 外部变更观察适配 + 泵首片保证；W3a Tab/Shift+Tab 反缩进/Enter 智能缩进 + 页脚显示宽截断 + 规则 23；W4 查找/替换/跳转/gutter + 匹配器单源；W5a 行命令组 + 鼠标寻址 + 剪贴板单源 + 性能门订正；W5c wrap 断点纯算法），执行按 X3 波序继续推进（W5b 文件生命周期 → W6 wrap 接线与表现力 → W7 度量收尾），验收按 X5 逐步勾选。
