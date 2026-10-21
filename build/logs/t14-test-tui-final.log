@@ -1,0 +1,1299 @@
+core src         : /home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src
+checkout rev     : d22c464f15c685de0cd05cd3bba944730e112702
+checkout branch  : HEAD (date 2026-10-20)
+src dirty files  : 0
+vs origin/main   : behind 153 / ahead 3
+recorded rev     : 9a1b1a9e259bbb370bd3c6ee7ba5e39203511703 (2026-10-18)
+note: checkout != recorded rev (expected: record = last verified point; refresh after a green FULL run: make core-record)
+capabilities     : checked 122 (units 91 + symbols 31, scan units+symbols), missing 0
+check-core: PASS (follow latest main; checkout d22c464f15c685de0cd05cd3bba944730e112702 [HEAD] @ 2026-10-20, src dirty 0; record 9a1b1a9e259bbb370bd3c6ee7ba5e39203511703; capabilities checked 122 = units 91 + symbols 31 [scan units+symbols], missing 0)
+sh scripts/compile-pas.sh test_runner /home/dtamade/projects/code888/build/bin/test_runner tests/tui/test_runner.lpr -MObjFPC -Sh -O1 -gl -Sg -FU/home/dtamade/projects/code888/build/lib -FE/home/dtamade/projects/code888/build/bin -Fu/home/dtamade/projects/code888/src -Fu/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src -Fi/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src -- src/code888.config.pas src/code888.hooks.pas src/code888.hooks.runner.pas src/code888.promptlib.pas src/code888.protocol.codec.pas src/code888.protocol.fold.pas src/code888.protocol.pas src/code888.protocol.types.pas src/code888.protocol.validate.pas src/code888.provider.adaptercommon.pas src/code888.provider.agentbridge.pas src/code888.provider.anthropic.pas src/code888.provider.assemble.pas src/code888.provider.coremapping.pas src/code888.provider.fake.pas src/code888.provider.gateway.pas src/code888.provider.grok.pas src/code888.provider.http.pas src/code888.provider.model.pas src/code888.provider.openai.pas src/code888.provider.pas src/code888.provider.replay.pas src/code888.provider.reqmapping.pas src/code888.provider.responses.pas src/code888.provider.sampling.pas src/code888.provider.sse.pas src/code888.provider.transport.pas src/code888.runtime.breakpoint.pas src/code888.runtime.budget.pas src/code888.runtime.cluster.pas src/code888.runtime.compact.pas src/code888.runtime.config.pas src/code888.runtime.env.pas src/code888.runtime.hosts.pas src/code888.runtime.inbox.pas src/code888.runtime.jobs.pas src/code888.runtime.ops.pas src/code888.runtime.pas src/code888.runtime.pool.pas src/code888.runtime.ports.pas src/code888.runtime.queue.pas src/code888.runtime.request.pas src/code888.runtime.retry.pas src/code888.runtime.sched.pas src/code888.runtime.state.pas src/code888.runtime.steer.pas src/code888.runtime.subagent.pas src/code888.runtime.subagent.seeds.pas src/code888.runtime.turn.filelane.pas src/code888.runtime.turn.pas src/code888.server.client.pas src/code888.server.discover.pas src/code888.server.rpc.pas src/code888.server.tcprpc.pas src/code888.server.udsrpc.pas src/code888.session.checkpoint.pas src/code888.session.core.pas src/code888.session.export.pas src/code888.session.index.pas src/code888.session.migration.pas src/code888.session.pas src/code888.session.phase.pas src/code888.session.project.pas src/code888.session.pure.pas src/code888.session.replayindex.pas src/code888.shared.jsonscalar.pas src/code888.shared.shell.pas src/code888.shared.text.pas src/code888.shared.tokens.pas src/code888.tools.assemble.pas src/code888.tools.base.pas src/code888.tools.errors.pas src/code888.tools.exec.pas src/code888.tools.fetch.pas src/code888.tools.flock.pas src/code888.tools.fs.pas src/code888.tools.fuzzy.pas src/code888.tools.git.pas src/code888.tools.lsp.codec.pas src/code888.tools.lsp.pas src/code888.tools.mcp.oauth.pas src/code888.tools.mcp.pas src/code888.tools.mcp.store.pas src/code888.tools.mcp.wire.pas src/code888.tools.media.pas src/code888.tools.meta.pas src/code888.tools.pas src/code888.tools.patch.pas src/code888.tools.planmode.pas src/code888.tools.question.pas src/code888.tools.registry.pas src/code888.tools.search.pas src/code888.tools.skill.pas src/code888.tools.truncate.pas src/code888.tools.validate.pas src/code888.tui.app.pas src/code888.tui.app.status.pas src/code888.tui.app.view.pas src/code888.tui.blockrender.pas src/code888.tui.clipimage.pas src/code888.tui.cliptext.pas src/code888.tui.complete.pas src/code888.tui.dirty.pas src/code888.tui.editor.doc.pas src/code888.tui.editor.filestate.pas src/code888.tui.editor.highlight.pas src/code888.tui.escape.pas src/code888.tui.facade.pas src/code888.tui.filepane.pas src/code888.tui.foldpersist.pas src/code888.tui.img.pas src/code888.tui.input.pas src/code888.tui.keybinds.pas src/code888.tui.launch.pas src/code888.tui.launch.policy.pas src/code888.tui.layout.pas src/code888.tui.link.pas src/code888.tui.loop.pas src/code888.tui.loop.services.pas src/code888.tui.memo.pas src/code888.tui.memostore.pas src/code888.tui.mermaid.canvas.pas src/code888.tui.mermaid.draw.pas src/code888.tui.mermaid.graph.pas src/code888.tui.mermaid.layout.pas src/code888.tui.mermaid.model.pas src/code888.tui.mermaid.pas src/code888.tui.mermaid.render.pas src/code888.tui.modal.pas src/code888.tui.motion.pas src/code888.tui.port.pas src/code888.tui.render.pas src/code888.tui.render.row.pas src/code888.tui.review.pas src/code888.tui.runtimeport.cells.pas src/code888.tui.runtimeport.pas src/code888.tui.scroll.pas src/code888.tui.scrollback.layout.pas src/code888.tui.scrollback.mermaid.pas src/code888.tui.scrollback.model.pas src/code888.tui.scrollback.projection.pas src/code888.tui.scrollback.types.pas src/code888.tui.scrollback.viewport.pas src/code888.tui.selection.pas src/code888.tui.session.clipboard.pas src/code888.tui.session.clipop.pas src/code888.tui.session.completion.pas src/code888.tui.session.composer.pas src/code888.tui.session.derive.pas src/code888.tui.session.editor.pas src/code888.tui.session.escarm.pas src/code888.tui.session.export.pas src/code888.tui.session.filepane.pas src/code888.tui.session.fold.pas src/code888.tui.session.frame.pas src/code888.tui.session.input.pas src/code888.tui.session.keyroute.pas src/code888.tui.session.memoctl.pas src/code888.tui.session.mermaid.pas src/code888.tui.session.navring.pas src/code888.tui.session.nodemodal.pas src/code888.tui.session.pas src/code888.tui.session.paste.pas src/code888.tui.session.picker.pas src/code888.tui.session.pickerctl.pas src/code888.tui.session.pointerctl.pas src/code888.tui.session.review.pas src/code888.tui.session.state.pas src/code888.tui.session.statusbar.pas src/code888.tui.session.stream.pas src/code888.tui.session.subviews.pas src/code888.tui.session.tree.pas src/code888.tui.session.view.anim.pas src/code888.tui.session.view.confirm.pas src/code888.tui.session.view.coord.pas src/code888.tui.session.view.fold.pas src/code888.tui.session.view.frame.pas src/code888.tui.session.view.geom.pas src/code888.tui.session.view.hover.pas src/code888.tui.session.view.image.pas src/code888.tui.session.view.modal.pas src/code888.tui.session.view.panel.pas src/code888.tui.session.view.picker.pas src/code888.tui.session.view.review.pas src/code888.tui.session.view.seam.pas src/code888.tui.session.view.sel.pas src/code888.tui.session.view.slash.pas src/code888.tui.session.view.status.pas src/code888.tui.session.view.subview.pas src/code888.tui.sessiontree.pas src/code888.tui.sessiontree.view.pas src/code888.tui.settings.pas src/code888.tui.slash.pas src/code888.tui.statusproc.pas src/code888.tui.syntax.pas src/code888.tui.terminal.pas src/code888.tui.theme.pas src/code888.tui.tree.nav.pas src/code888.tui.tree.pas src/code888.tui.udssnap.pas src/code888.version.pas src/code888.workspace.core.pas src/code888.workspace.git.pas src/code888.workspace.pas src/code888.workspace.permission.gitrisk.pas src/code888.workspace.permission.pas tests/tui/test_runner.lpr
+Free Pascal Compiler version 3.3.1-19195-gebfc7485b1-dirty [2026/01/07] for x86_64
+Copyright (c) 1993-2025 by Florian Klaempfl and others
+Target OS: Linux for x86-64
+Compiling tests/tui/test_runner.lpr
+code888.hooks.runner.pas(115,39) Warning: Symbol "TPlatformThreadRecord.Spawn" is deprecated: "Use platform_thread_create instead"
+code888.hooks.runner.pas(196,17) Warning: Symbol "TPlatformThreadRecord.Wait" is deprecated: "Use platform_thread_join instead"
+test_runner.lpr(129,55) Warning: Comment level 2 found
+test_runner.lpr(355,17) Warning: Local variable "LMsg" of a managed type does not seem to be initialized
+Linking /home/dtamade/projects/code888/build/bin/test_runner
+594 lines compiled, 1.0 sec, 3203648 bytes code, 2400120 bytes data
+4 warning(s) issued
+timeout 600 /home/dtamade/projects/code888/build/bin/test_link
+
+
+> code888 tui link (k21) (12 tests)
+  + url basic
+  + url trailing punct
+  + url suffix and parenthesis
+  + abs path exists
+  + abs path missing not linked
+  + home path
+  + rel path root exists
+  + slashed prose not linked
+  + abs dir no ext
+  + multi links one row
+  + wide glyph col align
+  + no link text
+  12 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_img
+
+
+> tui_img (22 tests)
+  + data URI PNG 解析
+  + data URI 拒绝面
+  + JPEG 不可直传降级
+  + PNG 尺寸解析
+  + 像素→cell 适配
+  + 指纹与字节 human 化
+  + 元数据行
+  + 半块像素矩阵
+  + 半块 alpha 合黑
+  + 半块多列采样
+  + 半块拒绝面
+  + 粘贴图片路径形状判定 (k57)
+  + 后缀 mime 映射 (k57)
+  + 占位符构造与提取 (k57)
+  + 剪贴板字节魔数 (k58)
+  + 限参伪造块长直拒
+  + 限参维数双帽 (2ms)
+  + inspect-allow-gates
+  + image-cap-single-source (G13)
+  + inspect-file-fixtures (G13)
+  + datauri-five-gates (G13)
+  + paste-side full gate (P2-16)
+
+  Slowest tests:
+    2ms  限参维数双帽
+  22 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_scroll
+
+
+> code888 tui scroll (M13 S21) (7 tests)
+  + should hide (S21)
+  + thumb math (S21)
+  + hit zones (S21)
+  + drag mapping (S21)
+  + page/clamp (S21)
+  + render hidden (S21)
+  + explicit theme honored (T2 C4)
+  7 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_modal
+
+
+> code888 tui modal (MODAL) (15 tests)
+  + geom clamps to available height (t13g)
+  + list top edge-hug (t13f)
+  + completion panel scrolls (t13f)
+  + geom center/bottom/cap
+  + geom no scroll reclaims
+  + geom empty
+  + thumb math = core
+  + clamp offset
+  + narrow sweep never exceeds area (L3)
+  + boxwidthx equals modalgeom (L3)
+  + export geom pinned (L3)
+  + hit zones
+  + hit hidden
+  + render hidden
+  + render visible track+thumb
+  15 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_sessiontree
+
+
+> code888 tui sessiontree (SESSION-TREE) (46 tests)
+  + build from metas legacy summary (SESSION-TREE)
+  + short name
+  + truncate
+  + state mapping
+  + rank
+  + sort tiers
+  + sort same rank time
+  + filter
+  + filter backspace cjk (D-T4)
+  + title
+  + summary2
+  + header
+  + build sessions
+  + build sessions failed
+  + put row pad
+  + put row trunc
+  + guide row
+  + title row
+  + dot
+  + title style
+  + summary style
+  + dot style
+  + arrow style
+  + project row
+  + tree total rows
+  + tree move sel
+  + tree page sel
+  + tree home end
+  + tree clamp top
+  + tree follow rows
+  + tree projects
+  + tree rows total
+  + tree row at
+  + tree first row
+  + tree carry sel
+  + tree scroll ctrl reuse
+  + render panel
+  + render panel scroll
+  + render panel filter
+  + render panel degenerate
+  + tree hit
+  + tree wheel lines
+  + render panel hover
+  + tree display time
+  + summary2 no rounds
+  + build from metas
+  46 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_selection
+
+
+> code888 tui selection (M13 S13) (12 tests)
+  + begin/extend/clear (M13 S13)
+  + sel text cross line (M13 S13)
+  + word boundary (M13 S13)
+  + word run grouping (t13l)
+  + sel line (M13 S13)
+  + byte pos for col (M13 S13)
+  + sel contains (M13 S13)
+  + byte/col round trip (t13k)
+  + byte pos after col (t13k)
+  + sel text wide end (t13k)
+  + row display step tab (R27)
+  + tab byte/col mapping (R27)
+  12 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tree
+
+
+> code888.tui.tree (29 tests)
+  + ownership
+  + block spans
+  + rootof
+  + implicit root
+  + failed
+  + first failed tool
+  + filter existing root ids (S41)
+  + summary
+  + fold viewport
+  + request window chrome (S46)
+  + request window edge (S46)
+  + request window R1 unfit (S46)
+  + nav ticks direct (D3)
+  + nav buckets (D3)
+  + nav cells (D3)
+  + nav hit (D3)
+  + tokens used total (S42)
+  + subtree stats (S42)
+  + summary enriched (S42)
+  + format tokens compact (S42)
+  + search text build (S43)
+  + tree search (S43)
+  + tree search boundary (S43)
+  + subtree search fold (S43)
+  + subtree diff (S44)
+  + diff alignment (S44)
+  + diff case sensitive (S44)
+  + diff degrade (S44) (26ms)
+  + diff degrade text (补刀)
+
+  Slowest tests:
+    26ms  diff degrade (S44)
+  29 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tui_session
+
+
+> code888 tui session (M13 S10) (235 tests)
+  + editor msg dispatch (S45n)
+  + tree fold render (S22)
+  + tree modal open (S22) (1ms)
+  + modal click second root (S45f) (1ms)
+  + tree modal keys (S22)
+  + tree modal fold action (S22)
+  + tree modal payload (S22)
+  + modal export fence language (B6)
+  + alt root nav (S39)
+  + modal jump fail (S39) (1ms)
+  + session render three band
+  + side panels (M13 S11) (1ms)
+  + fold render (M13 S12)
+  + slash overlay (M13 S10)
+  + narrow+short bands (M13 S10)
+  + follow tail
+  + follow tall converge (S46 P0-1)
+  + follow invalidate keeps chrome+gen (L5)
+  + follow two roots (S46 P0-1)
+  + chrome bottom click (S46)
+  + fold stale falls back (S46 P1-1)
+  + nav ring visible (D3)
+  + nav jump click (D3)
+  + nav alt home end (D3) (1ms)
+  + nav hidden single root (D3)
+  + nav hover (D3)
+  + chrome dim session (D2)
+  + workbench multiline (S19)
+  + workbench undo/select (S19)
+  + workbench dynamic height (S19)
+  + apply event enter
+  + apply event pageup
+  + apply event end
+  + apply event esc slash
+  + apply event arrow scroll (S38)
+  + multiline composer up/down (S40)
+  + fold ids copy (S41)
+  + restore fold ids (S41)
+  + toggle fold at row0 hits row0 block (S45h) (2ms)
+  + slash menu arrow/enter (S38)
+  + narrow wrap
+  + subagents panel (M13 S15) (2ms)
+  + session tree frame (SESSION-TREE) (3ms)
+  + session tree narrow (SESSION-TREE)
+  + session tree mouse (SESSION-TREE) (1ms)
+  + session tree search (SESSION-TREE) (7ms)
+  + session tree main column (SESSION-TREE)
+  + drawer open narrow (L4)
+  + drawer esc close (L4)
+  + drawer tab swallowed (L4)
+  + drawer never squeeze (L4)
+  + drawer wide inline unchanged (L4)
+  + session tree fold persist (SESSION-TREE) (3ms)
+  + status animation (M13 S16b) (1ms)
+  + subview tab cycle (S20)
+  + subview todo empty state (S20)
+  + subview subagents empty state (S20)
+  + subview plan (k22)
+  + slash embedded not covering (S20)
+  + d2 subagent cjk truncation
+  + d2 empty main text
+  + d2 empty main render
+  + d2 follow texts
+  + d2 follow seam
+  + uds snapshot error map
+  + scroll wheel (S21)
+  + scroll track click/drag (S21)
+  + scrollbar auto hide (S21)
+  + scroll stream basic (k20)
+  + scroll stream merge (k20)
+  + scroll stream reverse (k20)
+  + scroll stream gap (k20)
+  + scroll stream cap (k20)
+  + scroll stream disabled (k20)
+  + scroll stream to row (k20)
+  + scroll stream to-row burst replaces target (B2)
+  + scroll stream instant break (k20)
+  + recent picker (S24)
+  + completion path (S33)
+  + esc clears composer editor (t13o, t13w double-press)
+  + esc arm+fire (t13w) (1ms)
+  + esc arm expiry (t13w)
+  + esc arm disarmed by other key (t13w)
+  + stash toggle ctrl+s (t13w)
+  + esc arm merged row narrow (t13x)
+  + esc arm merged row short (t13x)
+  + esc arm predicate (t13w)
+  + sel esc op predicate (t13v)
+  + esc clears selection first (t13v)
+  + esc composer wins over scrollback (t13v)
+  + set image protocol (K23)
+  + completion command/session (S33)
+  + optimize backfill (S33b)
+  + paste to terminal: composer route (S38+)
+  + paste to terminal: editor page route (R27)
+  + paste image path placeholder (k57)
+  + clipboard image paste (k58)
+  + composer clipboard both ways (t13q) (1ms)
+  + streaming tail (K66)
+  + tick incremental (t16)
+  + editor home/end word-move (S38+3)
+  + editor word delete keys
+  + side from snapshot (S26)
+  + todo from snapshot (S27)
+  + todo explicit snapshot (k22)
+  + todo priority snapshot (b2)
+  + plan from snapshot (k22)
+  + plan denied fallback (B3b)
+  + subagents from snapshot (S32)
+  + subagents merge jobs (P2-7)
+  + key stream matrix bytes->keys
+  + mermaid affordance copy (K37) (1ms)
+  + mermaid setting slash (K38) (1ms)
+  + mermaid node click (K47)
+  + clipboard emission (K48) (1ms)
+  + modal enter defaults to copy (B6)
+  + clipboard eligible (K48)
+  + copy decide branches (T4补刀)
+  + clipboard dcs passthrough (K53)
+  + mermaid adjacent selection copy (K49)
+  + unmapped rows no ghost selection (K49)
+  + copy hint selection emit (K50)
+  + retry note status line (K83)
+  + preview countdown (K88)
+  + decay delegates single source (K2.4b)
+  + turn progress text (G23)
+  + picker rename modal (K84)
+  + picker move modal (K93) (1ms)
+  + copy hint cap exceeded (K50) (33ms)
+  + copy hint silent cases (K50)
+  + mermaid fold toggle (K47) (1ms)
+  + status slash toggle (K102)
+  + status command slash+render+off gate (K103)
+  + viewport passthrough (K104-3) (2ms)
+  + status padding clamp+render (K108)
+  + status line apply (K40) (1ms)
+  + key stream session end-to-end
+  + prompt completion flow (S34)
+  + modal stats footer (S42) (1ms)
+  + tree fold summary budget (S42)
+  + modal search jump (S43)
+  + modal search boundary (S43) (1ms)
+  + modal search box height (S43) (2ms)
+  + modal act count domain (S44) (1ms)
+  + modal diff flow (S44) (1ms)
+  + modal diff render (S44) (2ms)
+  + modal diff boundary (S44) (2ms)
+  + picker time groups (K62)
+  + picker row title+meta (K62)
+  + picker scroll home/end (K62)
+  + picker delete two-stage (K62) (2ms)
+  + picker empty state (K62)
+  + confirm modal keys (B3a)
+  + confirm modal render (B3a)
+  + confirm feedback render (B69)
+  + confirm feedback parse contract (B78)
+  + confirm deny submit normalize (B82)
+  + breakpoint confirm render (P3-bptui)
+  + breakpoint picker flow (P3-bptui)
+  + breakpoint panel render (P3-panel)
+  + breakpoint panel rows parse (P3-panel)
+  + effect count integrity (B3a)
+  + todo subview nav (B4) (1ms)
+  + review diff via bridge (t15)
+  + review cursor mark/highlight align (t13g)
+  + review diff errors (t15) (1ms)
+  + review diff throw (t15)
+  + review restore ok (t15)
+  + review restore fail (t15) (1ms)
+  + review session accept memory (t15)
+  + K4 perm view
+  + K4 plan view
+  + K4 question view
+  + tier-switch (T10)
+  + hunk-policy-key (T10)
+  + fail-closed (T10)
+  + global-search-recall-fallback (T9)
+  + global-search-statemachine (T9)
+  + global-search-visible-rows (L4)
+  + global-search-rows-wired (L4)
+  + resize width-height split (L5) (1ms)
+  + subagent-tri-state (T9/F7)
+  + global-search-run-fallback (U1)
+  + global-search-run-empty-noop (U1)
+  + global-search-jump-noop (U1)
+  + global-search-map-to-nodes (G17)
+  + global-search-mapped-no-result (G17)
+  + global-search-mapped-jump (G17)
+  + global-search-jump-partial-out (B-D1)
+  + global-search-keyroute-ctrlg (U1)
+  + global-search-keyroute-move-jump (U1)
+  + global-search-keyroute-render (U1)
+  + global-search-keyroute-esc-close (U1) (1ms)
+  + global-search-keyroute-workspace-key (U1)
+  + f-search-debounce-live (F3a)
+  + f-search-split-types (F3b)
+  + f-search-cross-jump-suffix (F3c)
+  + f-search-error-state (F3e)
+  + f-search-workspace-key-encoded (F3f)
+  + f-search-standalone-row (F3d)
+  + f-search-fallback-fold (FH-E)
+  + f-search-fallback-unicode-fold (T-T4)
+  + f-search-run-below-threshold-source (FH-E)
+  + f-search-phase-text-honest (FH-E)
+  + f-fork-picker-flow (F4a) (123ms)
+  + f-fork-error-surfaced (FH-D) (57ms)
+  + f-fork-keyroute (FH-D2-①) (126ms)
+  + f-fork-keyroute-failure (FH-D2-①) (37ms)
+  + f-cross-keyroute (FH-D2-①) (99ms)
+  + f-cross-keyroute-note (补刀) (79ms)
+  + f-tree-fork-badge (F4b)
+  + f-tree-fork-badge-ring-broken (FH-F)
+  + f-cross-diff-flow (F4c) (95ms)
+  + f-cross-diff-self-empty (FH-F) (165ms)
+  + f-lcs-consistency-large (FH-F) (1ms)
+  + d-cross-picker-reset (D-T3/D-T5)
+  + d-cross-stats-caliber (D-T5) (88ms)
+  + d-cross-lasterror (D-T5) (88ms)
+  + d-cross-rowtext (D-T5) (94ms)
+  + d-degrade-threshold-pin (D-T5)
+  + d-fork-emptyslot-keyroute (D-T3) (37ms)
+  + settings-modal-open-render (1ms)
+  + settings-modal-esc-close (2ms)
+  + settings-modal-orthogonal-search (1ms)
+  + file-pane-tab-cycle (FM-A)
+  + side-tab-titles (FM-A)
+  + side-tab-pages (FM-A)
+  + change-groups-counts (FM-H)
+  + change-hunks-aggregate (FM-H)
+  + file-empty-error-placeholder (FM-J)
+  + file-changes-failed-placeholder (FM-H) (1ms)
+  + file-hidden-switch (FM-C)
+  + file-pane-session-wire (FM-I)
+  + file-pane-fingerprint-skip (FM-F) (3ms)
+  + file-pane-sort-once (FM-F)
+
+  Slowest tests:
+    165ms  f-cross-diff-self-empty (FH-F)
+    126ms  f-fork-keyroute (FH-D2-①)
+    123ms  f-fork-picker-flow (F4a)
+    99ms  f-cross-keyroute (FH-D2-①)
+    95ms  f-cross-diff-flow (F4c)
+  235 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tui_sel_session
+
+
+> tui sel session (M13 S13b) (18 tests)
+  + mouse drag select
+  + dbl click word
+  + triple click line
+  + wide char click select (t13k) (1ms)
+  + autoscroll predicate (t13m)
+  + drag edge autoscroll (t13m) (1ms)
+  + esc clears selection (t13n)
+  + wrap segment mapping
+  + render inverted runs
+  + mermaid hover state + highlight (k44) (1ms)
+  + tall-mode mouse view mapping (k45) (1ms)
+  + link hover state + scan highlight (k46) (2ms)
+  + link hover tree offset (L1) (1ms)
+  + link hover wrap segment (L1)
+  + mermaid node hover + highlight (k47) (1ms)
+  + mid-session drag export (k49)
+  + scrolled selection highlight (t13e) (1ms)
+  + selection re-anchors on content change (t13p) (2ms)
+
+  Slowest tests:
+    2ms  selection re-anchors on content change (t13p)
+    2ms  link hover state + scan highlight (k46)
+    1ms  scrolled selection highlight (t13e)
+    1ms  wide char click select (t13k)
+    1ms  mermaid node hover + highlight (k47)
+  18 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tui_blockrender
+
+
+> tui block render (M13 S14a + t05 enum registry) (13 tests)
+  + subkind detect
+  + registry dispatch isolated
+  + registry global delegate
+  + registry compat string
+  + registry nil + lifecycle
+  + builtin renderers
+  + diff + file heads
+  + toolname summary dim (D5)
+  + empty block
+  + mermaid subkind + renderer (K24)
+  + fallback unknown tool (U7)
+  + vte subset (U7)
+  + toolblock fallback+vte wiring (B-wire)
+  13 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tui_mermaid
+
+
+> tui mermaid (k29) (39 tests)
+  + kind of
+  + minimal graph
+  + node hits
+  + flowchart shapes
+  + sequence
+  + state
+  + class design
+  + er design
+  + er block
+  + subgraph
+  + direction
+  + back edge
+  + multi back edge
+  + back edge label spacing
+  + adjacent lane widths
+  + shared lane labels
+  + mixed composition
+  + cross-group back edge
+  + nested subgraph
+  + cluster overlap (K59)
+  + self loop
+  + self loop in group
+  + self loop side lr/rl (K51)
+  + self loop label in group (K52)
+  + same-group two-cycle (B72)
+  + self-loop in group RL (B72)
+  + fallback other
+  + pie (K60)
+  + oversize
+  + empty
+  + chinese width
+  + split lines single-pass
+  + decode entities table
+  + worker offload/refuse (U2)
+  + worker timeout tiers (U2)
+  + facade offload fallback (B-wire)
+  + worker exec spec (G25)
+  + src-bytes fallback (G25) (2ms)
+  + timeout kill (G25) (301ms)
+
+  Slowest tests:
+    301ms  timeout kill (G25)
+    2ms  src-bytes fallback (G25)
+  39 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tui_motion
+
+
+> tui motion (M13 S16a) (7 tests)
+  + frame advance
+  + easing table
+  + palette cache
+  + spinner frames
+  + shimmer + breath
+  + reduced-motion-static-fallback
+  + fade-newcount
+  7 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tui_syntax
+
+
+> tui syntax (M13 S17a) (12 tests)
+  + fence detect
+  + tool detect
+  + python tokens
+  + json tokens
+  + shell tokens
+  + pascal tokens
+  + toml tokens + yaml rule boundary
+  + first paint line stateless
+  + token coverage
+  + fold convergence (T7 ASCII-only)
+  + diff first paint (R38)
+  + markdown first paint (R38)
+  12 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tui_slash
+
+
+> tui slash (M13 S18) (12 tests)
+  + command table
+  + table/enum parity (t13j)
+  + fuzzy match
+  + tab complete
+  + unknown command friendly line (D2)
+  + registry-reject-dup (T11)
+  + settings register/order (U4)
+  + settings undocumented gate (U4)
+  + settings defaults idempotent (U4)
+  + settings defaults documented (U4)
+  + settings help rows order (U4)
+  + settings warning branch (U4)
+  12 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tui_review
+
+
+> tui review (wave4 knife13) (31 tests)
+  + esc modal wins
+  + esc task wins
+  + esc composer
+  + esc none
+  + esc names
+  + review open default accept
+  + review open default reject
+  + review cursor clamp
+  + review toggle
+  + review accept decision
+  + review session-accept decision
+  + review reject/abort decision
+  + review closed ignores keys
+  + review reverse accept-all empty
+  + review reverse reject-all swaps
+  + review reverse partial
+  + review render rows
+  + cursor hunk -> row mapping (t13g)
+  + review render rows empty
+  + review render rows cap
+  + review preview roles
+  + review preview tail first-line
+  + review hunk id same body diff
+  + review hunk id diff range
+  + review rekey preserves across reorder
+  + review rekey drops gone adds default
+  + review rekey closed noop
+  + review compacted marker empty
+  + review compacted marker text
+  + review preview ex marker
+  + review preview ex no-compact same
+  31 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_complete
+
+
+> tui completion pure functions (25 tests)
+  + token split kinds
+  + command candidates
+  + path candidates
+  + session candidates
+  + prompt candidates merged (S34)
+  + path output bounded
+  + apply overwrite
+  + at-file recall (T5 F1)
+  + at single quiet (T5 F1)
+  + throttle gate (t06)
+  + throttled path build (t06)
+  + 2000 entries <=30ms (t06)
+  + file-picker-filter-preview
+  + file-nonblock-ready
+  + bg-file-nonblock (G21)
+  + file-picker-lower (G21)
+  + file-preview-cap (G21)
+  + roster-filter-groups-title-cap (G22)
+  + workbench-density-default (G22)
+  + file-sort-group-hidden (FM-C)
+  + file-generation-fence (FM-D)
+  + file-names-generation-gate (FM-D)
+  + file-preview-caps (FM-G)
+  + file-range-clamp (FM-O)
+  + file-filter-range-tail (FM-J/FM-O)
+  25 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_promptlib
+
+
+> tui prompt library (S34) (8 tests)
+  + lang detect
+  + single char trigger
+  + prefix ordering
+  + bidirectional match
+  + edge cases
+  + match primitives case/codepoint (B126)
+  + skill candidates (wave4 knife15)
+  + skill candidates cap (wave4 knife15)
+  8 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_app
+
+
+> code888 tui app (M13 S7) (33 tests)
+  + layout three band (M13 S7)
+  + slash parse (M13 S7)
+  + animations toggle (t13j)
+  + status line (M13 S7)
+  + status line workspace segment (M7xD19 knife-3)
+  + status line mode parse (k40)
+  + clipboard setting parse (k48)
+  + status line items parse (k40)
+  + status line items format (k40)
+  + status line timer segment (k40)
+  + status line command segment (k103)
+  + status line model segment (T-23)
+  + status line padding clamp (k108)
+  + turn latch (k40)
+  + turn active vocab + phase (k67)
+  + k76 state vocab single source
+  + type dispatch (M13 S7)
+  + enter dispatch (M13 S7)
+  + slash dispatch (M13 S7)
+  + escape modal over task (wave4 knife13)
+  + escape task over composer (wave4 knife13)
+  + escape composer and none (wave4 knife13)
+  + review slash (wave4 knife13)
+  + memo slash (M-memo)
+  + slash help/compact (M13 S37)
+  + model slash (T-23)
+  + optimize dispatch (M13 S33b)
+  + panels toggle (M13 S11)
+  + fold toggle (M13 S12)
+  + t10 typed msg + domains + snap handle
+  + scroll dispatch (M13 S7)
+  + layout dispatch (M13 S7)
+  + tree sel dispatch (SESSION-TREE)
+  33 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_foldpersist
+
+
+> code888.tui.foldpersist (S41 + S45b) (29 tests)
+  + fold ids empty json
+  + fold ids roundtrip
+  + fold ids escaping (cjk/quote)
+  + fold ids bad json
+  + fold ids folds-not-array
+  + fold ids non-string skipped
+  + fold ids dedup
+  + fold ids cap 512 (2ms)
+  + fold ids over 1MiB reject (1ms)
+  + fold v=2 rejected (D-T2)
+  + fold missing v reads as v1 (D-T2)
+  + fold set normalize skips empty + dedups
+  + fold set normalize empty
+  + fold set normalize cap 512 (1ms)
+  + tree fold persist path
+  + tree fold cache roundtrip (8ms)
+  + tree fold cache load missing
+  + tree fold cache save rejects (1ms)
+  + tree fold cache per workspace (7ms)
+  + fold cache overwrite shrinks honestly (D-T1 S41) (19ms)
+  + tree cache overwrite shrinks honestly (D-T1 S45b) (19ms)
+  + fold cache over-cap warns (S41) (3ms)
+  + tree cache over-cap warns (S45b) (3ms)
+  + fold cache warn counts (S41)
+  + tree cache warn counts (S45b)
+  + fold save io failure counts (补刀 M4) (4ms)
+  + tree save io failure counts (补刀 M4) (3ms)
+  + fold empty bucket (S41)
+  + P2-156 reject texts single-source (1ms)
+
+  Slowest tests:
+    19ms  tree cache overwrite shrinks honestly (D-T1 S45b)
+    19ms  fold cache overwrite shrinks honestly (D-T1 S41)
+    8ms  tree fold cache roundtrip
+    7ms  tree fold cache per workspace
+    4ms  fold save io failure counts (补刀 M4)
+  29 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_memo
+
+
+> code888.tui.memo (M-memo) (33 tests)
+  + codec roundtrip
+  + codec session ref
+  + filter session
+  + codec bad json
+  + codec over cap (2ms)
+  + P2-126 codec text single-source (2ms)
+  + codec non-string tolerated
+  + ids normalize (4ms)
+  + paths
+  + id new
+  + hash hex
+  + preview
+  + utf8 erase preview
+  + filter sort
+  + template blank
+  + key classify
+  + store roundtrip (20ms)
+  + store rejects
+  + store rebuild (32ms)
+  + store corrupt entry safe (23ms)
+  + store delete checked (40ms)
+  + store pin archive (38ms)
+  + store reopen (19ms)
+  + store full cap refuses (34ms)
+  + store delete hash mismatch (27ms)
+  + store rebuild deterministic (86ms)
+  + slash memo parity
+  + session memo loop (47ms)
+  + session memo session assoc (33ms)
+  + session memo keys2 (79ms)
+  + session memo edge (20ms)
+  + session memo home switch (26ms)
+  + session memo render (21ms)
+
+  Slowest tests:
+    86ms  store rebuild deterministic
+    79ms  session memo keys2
+    47ms  session memo loop
+    40ms  store delete checked
+    38ms  store pin archive
+  33 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_loop
+
+
+> code888.tui.runtimeport (113 tests)
+  + initial mirror (32ms)
+  + stream tail channel + phase (k67) (31ms)
+  + workspace restored bound_main (M7xD19 knife-3) (73ms)
+  + exec context drift note (M7xD19 knife-4) (103ms)
+  + provider recorded on bound (B193) (99ms)
+  + provider drift note (B193) (78ms)
+  + model selection bridge (T-23) (185ms)
+  + model selection provider drift (T-23) (87ms)
+  + async turn (106ms)
+  + run request with image (k57) (247ms)
+  + reject reentry (97ms)
+  + cancel (106ms)
+  + quit (35ms)
+  + idle poll timeout doubles when doubly-idle
+  + run-request tick kick (R836)
+  + input syncs tick cadence (R836)
+  + ctrl+c quit routing (t13s)
+  + quit cancels running turn (88ms)
+  + resume (161ms)
+  + deferred initial load (T-14) (113ms)
+  + deferred initial load failed (T-14) (22ms)
+  + async resume switch (T-14) (210ms)
+  + begin resume busy rejected (T-14) (92ms)
+  + loop async load pump (T-14) (1ms)
+  + picker list (98ms)
+  + rename bound via exit (K85) (172ms)
+  + rename during busy (K87) (101ms)
+  + bridge move session (K93) (202ms)
+  + bridge move with changes (B83) (145ms)
+  + bridge delete guards (B84) (68ms)
+  + normalize move dst root (B80)
+  + path within root parity (B106)
+  + R720 open-failed single-source
+  + R721 cell-notgit single-source
+  + R722 review-difffailed single-source
+  + R724 review-notgit single-source
+  + R725 review-hookthrow single-source
+  + R729 review-sessionaccepted single-source
+  + R730 review-restorefailed single-source
+  + R731 cell-unavailable single-source
+  + R732 cell-workspace-states single-source
+  + R750 port-diffquery-texts single-source
+  + R757 bridge-destroy-join single-source
+  + aggregate list + foreign resume (K94) (376ms)
+  + new session (162ms)
+  + continue run (184ms)
+  + fold persist bridge (S41) (199ms)
+  + fold persist fail-soft (S41) (260ms)
+  + profile override all-chain (M7xD19 knife-8) (389ms)
+  + confirm approve channel (B3a) (43ms)
+  + confirm deny feedback carries (B69) (39ms)
+  + confirm cancel denies (B3a) (42ms)
+  + fake confirm port (B3a)
+  + loop services fold sync (t13a S41)
+  + loop services fold sync rebind rejects (D-T1)
+  + loop destroy+quit fail-soft (D-T1) (1ms)
+  + loop synctree self-heal (S45b)
+  + loop synctree rebind rejects (补刀)
+  + loop sync retries on failure (补刀 M1)
+  + loop synctree retries on failure (补刀 M1)
+  + loop services render cache (t13a S45+t07)
+  + loop services link overlay (t13a 刀21/46+t04)
+  + loop services state pump stream (t13a K65/66)
+  + loop arbitrate tick save tier (R25)
+  + loop services state pump snapshot+aux (t13a K67)
+  + resume switch sync pull (S24/K94)
+  + esc clears composer via effect wiring (t13o)
+  + tree refresh on turn end (SESSION-TREE) (2ms)
+  + tree fold persist wiring (SESSION-TREE) (1ms)
+  + anim frame cadence (t13d) (8ms)
+  + anim toggle end-to-end (t13j) (5ms)
+  + pty stall evidence (K15)
+  + pty teardown fence (K15)
+  + pty reader separation (K15)
+  + resize note pure (T2 C2)
+  + resize coalesce 16ms (T12 P2)
+  + mermaid triple caps (T12 P2)
+  + startup typeahead filter (U3)
+  + startup noise table (U3)
+  + startup paste stripped inside window (U3 wiring)
+  + startup paste passthrough outside window (U3 wiring)
+  + startup ghost esc swallowed once (U3 wiring)
+  + startup ghost first-key passthrough (U3 wiring)
+  + startup ghost picker guard (U3 wiring)
+  + narrow ports wiring (G12)
+  + breakpoint effects via ports (P3-bptui)
+  + breakpoint prefix parity (P3-bptui)
+  + breakpoint panel pump (P3-panel)
+  + breakpoint bridge name-key (P2-20) (45ms)
+  + breakpoint payload ex (P2-49)
+  + jobs tick pump (P2-6)
+  + jobs list effect via ports (P2-10)
+  + jobs note single source (P2-13)
+  + breakpoint list note single source (P2-24)
+  + breakpoint write-through absent (P2-25)
+  + breakpoint panel follow absent (P2-26)
+  + breakpoint capped derivation (P2-27)
+  + jobs bridge single source (P2-14) (42ms)
+  + notify title seq (G23)
+  + notify bel gated (G23)
+  + d2 uds route pure
+  + d2 uds subscribe req
+  + d2 uds absent fallback
+  + tcp follow absent hard-error (P2-30) (1ms)
+  + P2-150 tui follow hard-error single-source
+  + d uds resolve sock
+  + d uds poll due
+  + d uds pollfollow absent
+  + d uds follow queue parse (H S5)
+  + follow queue apply (P2-36)
+  + follow pump queue clear (P2-36)
+  + follow peer cancel (P2-37)
+  + d uds loop link absent
+
+  Slowest tests:
+    389ms  profile override all-chain (M7xD19 knife-8)
+    376ms  aggregate list + foreign resume (K94)
+    260ms  fold persist fail-soft (S41)
+    247ms  run request with image (k57)
+    210ms  async resume switch (T-14)
+  113 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_statusproc
+
+
+> code888.tui.statusproc (K103) (26 tests)
+  + first fire + end-anchored interval (K103)
+  + in-flight skip coalesces (K103)
+  + inactive/empty no launch (K103)
+  + fail streak gate keeps last-good (K103)
+  + first-ever failure paints (K103)
+  + consume dedup (K103)
+  + strip escapes + first line (K103)
+  + strip zero-alloc equiv (K104-2)
+  + firstline zero-alloc equiv (K104-2)
+  + real execute semantics (K103) (7ms)
+  + real capped output (K103) (8ms)
+  + thread roundtrip (K103) (3ms)
+  + COLUMNS/LINES inject (K104-3) (1ms)
+  + RequestRefresh ignores interval (K104-4)
+  + RequestRefresh retains while busy (K104-4)
+  + BuildStatusPayload (K106-D1)
+  + finish run redacts secrets (K107)
+  + stdin JSON piped (K106-D1) (10ms)
+  + FilterEnv pure (K106-D3)
+  + BASH_ENV hygiene (K106-D3) (4ms)
+  + status-raw-resolved (T11)
+  + script omit never fabricates (G18)
+  + refresh trigger + keep-last (G18)
+  + real script limits 64KiB (G18) (10ms)
+  + P2-128 exec text single-source (1ms)
+  + R836 bounded shutdown/detach (303ms)
+
+  Slowest tests:
+    303ms  R836 bounded shutdown/detach
+    10ms  real script limits 64KiB (G18)
+    10ms  stdin JSON piped (K106-D1)
+    8ms  real capped output (K103)
+    6ms  real execute semantics (K103)
+  26 passed, 0 failed, 0 skipped
+status_detach_timeout_500ms: status command worker did not exit in 500ms, detached (reclaimed at exit)
+timeout 600 /home/dtamade/projects/code888/build/bin/test_input
+
+
+> tui-input-fail-closed (15 tests)
+  + UcsSurrogate
+  + UcsBeyondMax
+  + MapUnknown
+  + IncompleteCtrl
+  + KeybindParseMatrix (k16)
+  + DefaultKeybindsMatchMapKey (k16)
+  + KeybindOverrideReroute (k16)
+  + KeybindUnbind (t13t)
+  + UnbindFallsThroughClean (t13t)
+  + LeaderSequence (T8)
+  + RebindRoundtrip (T8)
+  + HelpView (T8)
+  + BlockCardNavPark (G22)
+  + file-pane-keys (FM-I)
+  + file-pane-ops (FM-I)
+  15 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_runner
+
+
+> runner (12 tests)
+  + dirty merges (50ms)
+  + Pump zero blocking 100 pumps <5ms (50ms)
+  + t08 facade gate catches deep
+  + t08 facade uses whitelist
+  + t08 facade no deep direct
+  + t08 facade narrow surface
+  + t13r launch presentation seam catches literal
+  + t13r launch presentation seam wired (3ms)
+  + t13t launch keybind seam catches literal
+  + t13t launch keybind seam wired (2ms)
+  + t18b 31 lpr gates aggregated (100ms)
+  + t18b 3 helper units aggregated (1ms)
+
+  Slowest tests:
+    100ms  t18b 31 lpr gates aggregated
+    50ms  dirty merges
+    50ms  Pump zero blocking 100 pumps <5ms
+    3ms  t13r launch presentation seam wired
+    2ms  t13t launch keybind seam wired
+  12 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_terminal
+
+
+> terminal-guard (15 tests)
+  + Guard.Enter.Leave pair
+  + Guard.Leave on exception
+  + Cursor.who-draws-clears (K14)
+  + probe-degrade-matrix (T7)
+  + auto-custom-preview (T7)
+  + quant-gate-stage (T7)
+  + doctor matrix (U6)
+  + doctor fix dry-run + restore (U6)
+  + guard leave archives restore (U6 wiring)
+  + guard leave without enter archives nothing (U6 wiring)
+  + fix commands peers (U6 wiring)
+  + fix commands none empty (U6 wiring)
+  + probe-ex-degrade-matrix (G19)
+  + doctor-severity-json (G19)
+  + fix-preview-hints (G19)
+  15 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_dirty
+
+
+> tui-dirty-guard (7 tests)
+  + negative Y no-op
+  + guard 0/63/64
+  + tall explicit set marks any height
+  + tall grow-on-demand and clear reuse
+  + full bridge fast-path plus explicit set
+  + anim narrow marks full height (T2 C1)
+  + composer cursor tall marks (T2 C1)
+  7 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_editor
+
+
+> tui editor (E-EDITOR) (38 tests)
+  + file open gate
+  + file bom strip
+  + file eol detect (R27)
+  + file eol encode + bom apply (R27)
+  + file dirty machine
+  + external fallback matrix
+  + highlight caps/jobs/queue
+  + highlight doc upgrade
+  + highlight empty line nil path
+  + highlight lang adjudication (toml in / yaml out)
+  + highlight cross-line block state
+  + paste placeholder + expand
+  + real file roundtrip (1ms)
+  + filestate open verdict
+  + filestate normalize bom/crlf
+  + filestate row table + header
+  + filestate page top follow
+  + filestate open/close + plane
+  + filestate key decisions
+  + filestate save lifecycle
+  + filestate save shape roundtrip (R27)
+  + editor page save shape assembly (R27)
+  + filestate highlight pump
+  + filestate no-plane paths (17ms)
+  + filestate caps logical lines (W2a) (7ms)
+  + filestate incremental realign (W2a)
+  + render editor token consumption
+  + loop editor assembly (fake port) (5ms)
+  + loop editor quit drains save (R25) (31ms)
+  + loop editor real-disk save (R25) (49ms)
+  + loop editor no-port fail-closed
+  + filestate line window (R27)
+  + filestate paste at caret (R27) (26ms)
+  + editor page paste note (R27) (1ms)
+  + filestate caret bytes + grapheme (R27)
+  + editor page render caret/tab/selection (R27)
+  + editor page diff tint (R38)
+  + loop editor save fail keeps bytes (R27) (4ms)
+
+  Slowest tests:
+    49ms  loop editor real-disk save (R25)
+    31ms  loop editor quit drains save (R25)
+    26ms  filestate paste at caret (R27)
+    17ms  filestate no-plane paths
+    7ms  filestate caps logical lines (W2a)
+  38 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_tui_theme
+
+
+> code888 tui theme (M13 S1) (88 tests)
+  + theme builds (M13 S1)
+  + theme shared tiers (M13 S1)
+  + theme contrast (M13 S1)
+  + theme validate ok (M13 S1)
+  + theme validate catches (M13 S1)
+  + theme link readable (K128)
+  + theme operator readable (K129)
+  + theme text readable (K130)
+  + theme popup readable (K131)
+  + theme popup title readable (K132)
+  + theme popup border readable (K133)
+  + theme popup scrollbar readable (K134)
+  + theme semantic ok readable (K135)
+  + theme semantic warn readable (K136)
+  + theme semantic err readable (K137)
+  + theme semantic info readable (K138)
+  + theme popup button readable (K139)
+  + theme popup selected button readable (K140)
+  + theme popup thumb readable (K141)
+  + theme primary readable (K142)
+  + theme secondary readable (K143)
+  + theme accent readable (K144)
+  + theme hover lift (K145)
+  + theme selection lift (K146)
+  + theme disabled lift (K147)
+  + theme popup background lift (K148)
+  + theme thumb vs scrollbar (K149)
+  + theme text vs soft (K150)
+  + theme syntax kw vs comment (K151)
+  + theme syntax str vs comment (K152)
+  + theme syntax number vs comment (K153)
+  + theme syntax type vs comment (K154)
+  + theme syntax operator vs comment (K155)
+  + theme syntax text vs comment (K156)
+  + theme syntax operator vs text (K157)
+  + theme syntax keyword vs text (K158)
+  + theme syntax type vs number (K159)
+  + theme syntax type vs operator (K160)
+  + theme syntax string vs number (K161)
+  + theme syntax type vs text (K162)
+  + theme syntax string vs operator (K163)
+  + theme syntax string vs type (K164)
+  + theme syntax keyword vs type (K165)
+  + theme syntax keyword vs operator (K166)
+  + theme syntax number vs text (K167)
+  + theme syntax string vs text (K168)
+  + theme semantic primary vs ok (K169)
+  + theme semantic ok vs warn (K170)
+  + theme semantic warn vs err (K171)
+  + theme semantic info vs warn (K172)
+  + theme semantic secondary vs ok (K173)
+  + theme semantic primary vs warn (K174)
+  + theme semantic primary vs err (K175)
+  + theme semantic primary vs info (K176)
+  + theme semantic secondary vs warn (K177)
+  + theme semantic secondary vs err (K178)
+  + theme semantic secondary vs info (K179)
+  + theme semantic accent vs ok (K180)
+  + theme semantic accent vs warn (K181)
+  + theme semantic accent vs err (K182)
+  + theme semantic accent vs info (K183)
+  + theme semantic ok vs err (K184)
+  + theme semantic ok vs info (K185)
+  + theme semantic err vs info (K186)
+  + theme hover vs selection (K187)
+  + theme hover vs disabled (K188)
+  + theme selection vs disabled (K189)
+  + theme syntax added readable (K190)
+  + theme syntax removed readable (K191)
+  + theme T02 warn lift (T02)
+  + theme T03 hard distinguish (T03)
+  + theme T04 semantic graded (T04)
+  + theme T05 interaction warn (T05)
+  + theme margins 5themes >=1.05 warn / >=1.10 hard (T02-T05)
+  + theme line visible (Line)
+  + theme rail visible (Rail)
+  + theme rail contrast (Rail)
+  + theme rail active distinct (Rail)
+  + theme line/rail five hues (LineRail)
+  + theme styles (M13 S1)
+  + theme quant chain (K14)
+  + theme quant gate rollout (K14)
+  + theme osc11/12 adapt (K14)
+  + theme color detect (K14)
+  + theme alias roundtrip (G20)
+  + theme quant alert phase (G20)
+  + theme auto-custom-preview (G20)
+  + file-git-colors (FM-K) (2ms)
+
+  Slowest tests:
+    2ms  file-git-colors (FM-K)
+  88 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_scrollback
+
+
+> code888 tui scrollback (M13 S12) (45 tests)
+  + projection kinds (M13 S4)
+  + image blocks (K23)
+  + assistant toolcall split (M13 S4)
+  + tool pair read summary (D5)
+  + tool unpaired fallback (D5)
+  + tool exec fail summary (D5)
+  + tool listdir json (D5)
+  + tool empty json summary only (D5)
+  + tool gitstatus json (D5)
+  + tool gitdiff json (D5)
+  + tool todo checklist (D5)
+  + tool unknown name (D5)
+  + wrap row count (M13 S4)
+  + height-only keeps wrap (L5)
+  + empty cases (M13 S4)
+  + viewport huge 100k (M13 S4) (187ms)
+  + ansi tool output (M13 S4)
+  + append lines (M13 S4)
+  + fold tool result (M13 S12)
+  + fold group (M13 S12)
+  + sticky header (M13 S12)
+  + sticky equiv deterministic (G23)
+  + display opts defaults (G23)
+  + flow decoration (M13 S14b)
+  + mermaid projection (K24)
+  + mermaid affordance hit (K37)
+  + mermaid setting api (K38)
+  + mermaid setting projection (K38)
+  + mermaid afford row (K39)
+  + mermaid fold projection (K47)
+  + stream tail projection (K66)
+  + think header extraction (k67)
+  + think title finalized (k67)
+  + think fold header (k68)
+  + think fold no duration (k68)
+  + k73 interleaved think blocks
+  + wrap zero fallback (K126)
+  + status glyph matrix (B18)
+  + checkpoint tail/frozen (U7)
+  + viewport clip out-of-range (B-wire)
+  + retain window off by default (M-P2S)
+  + retain window keeps tail (M-P2S)
+  + retain window negative is zero (M-P2S)
+  + retain window viewport clamped (M-P2S)
+  + checkpoint incremental tail (B-wire)
+
+  Slowest tests:
+    187ms  viewport huge 100k (M13 S4)
+  45 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_render
+
+
+> code888 tui render (M13 S5) (31 tests)
+  + first frame (M13 S5)
+  + stream prefix stable (M13 S5)
+  + scroll full rewrite (M13 S5)
+  + block styles (M13 S5)
+  + hint styles (M13 S14b)
+  + wrap resize rewrite (M13 S5)
+  + empty model (M13 S5)
+  + image degrade (K23)
+  + image pixels (K23)
+  + image partial (K23)
+  + image crop top (K60)
+  + image halfblock (K55)
+  + image halfband (K60)
+  + mermaid render (K24)
+  + mermaid afford dim (K39)
+  + chrome map view row (S46)
+  + chrome dim old window (D2)
+  + chrome dim flip (D2)
+  + sel runs hash core single-source
+  + single entry hash once (t04)
+  + half lru hit evict (T2 C3)
+  + invert single source (T2 C5)
+  + tab display single source (R27)
+  + syntax coloring (S17b)
+  + syntax coloring scrolled into fence (t13h)
+  + tool vte wired render (B-wire)
+  + pixel lru decode count (G11)
+  + half lru decode count (G11)
+  + span index equiv (G11)
+  + tokenize scrollback no repeat (G11) (1ms)
+  + fence scroll resume (G11)
+
+  Slowest tests:
+    1ms  tokenize scrollback no repeat (G11)
+  31 passed, 0 failed, 0 skipped
+timeout 600 /home/dtamade/projects/code888/build/bin/test_layout
+
+
+> code888 tui layout (M13 S9) (15 tests)
+  + breakpoint matrix (M13 S9)
+  + side capacity (M13 S9)
+  + workbench dynamic height (S19)
+  + full-size scan invariants (M13 S9) (9ms)
+  + tree capacity (SESSION-TREE)
+  + three-column budget (SESSION-TREE)
+  + tree assembly (SESSION-TREE)
+  + tree full-size scan (SESSION-TREE) (7ms)
+  + budget assembly pin (L1)
+  + size class changed (L5)
+  + representative invariants (T12 O1)
+  + scrollback desired height O(1) (U5)
+  + scrollback clip range (U5)
+  + file-flatten-window (FM-F)
+  + filetree-state-assemble (FM-B)
+
+  Slowest tests:
+    9ms  full-size scan invariants (M13 S9)
+    7ms  tree full-size scan (SESSION-TREE)
+  15 passed, 0 failed, 0 skipped

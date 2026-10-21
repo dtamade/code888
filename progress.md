@@ -12265,3 +12265,26 @@
 - 结论：T-58b 完成标准全部达成；`CODE888_SRC_ALL` 退出逐 target 前置（148→0，仅 5 处生成/回退面）；无关源改动不再触发重编。剩余成本：片段重生成 0.9–4.8 s 随脏 target 数增长（共享单元最坏 43 target），已如实记录；后续若需可加 per-file 结构指纹缓存（不在本卡验收面）。
 - 提交：`feat(build): T-58b Makefile per-target 源闭包` + `docs(round): R846`。
 - 下一步：L2 剩余 **T-14**（首屏/加载交互门禁）、**T-22**（runtime 并行批）、**T-24**（MCP 用户收口）；随后 L3 T-21/T-31/T-34/T-35/T-17。
+
+## R847 T-14 收口：首帧/加载交互门禁（三档 × 五轮六指标；异步首装 + 16ms 加载快拍）
+
+- 时间：2026-10-21 07:30–10:45（CST，UTC+8）。
+- 目标：完成 T-14 全部验收——首帧不等会话 I/O（后台首装 + 异步换绑窄口），三档会话（empty/12/63k）× 五轮真 PTY 六指标（首帧/加载/加载期回显/RSS/线程/inotify）全绿；线程与监视实例两项入门禁；负向红证；探针与夹具资产入库；`PERFORMANCE.md` 更新为实测 + 门禁口径。
+- 改动：
+  - `src/code888.tui.port.pas`：新增 `TTuiLoadPhase` + `ILoadPort`（`LoadPhase`/`LoadNote`/`TakeLoadCompletion`/`BeginResumeSession`/`BeginNewSession`）；同步 `IRunPort` 保留为兼容路径。
+  - `src/code888.tui.runtimeport.pas`：`TRuntimeBridge` 实现 `ILoadPort`；`Create(..., ADefineLoad, AInitialSessionId)` 延迟首装（只置相位 + 投递池任务）；`BeginAsyncBound`/`PublishBound`/`FailBound`/`TakeLoadCompletion`/`ReapRetired`（旧 runtime/session 在 UI 线程回收，回调先清）；加载期 `WorkspaceInfo` 读 `loading`、失败读 `unavailable`；`RenameSessionById`/`SelectModel` 加载期拒绝。
+  - `src/code888.tui.runtimeport.cells.pas` / `src/code888.tui.app.status.pas`：`kCellWorkspaceLoadingState = 'loading'` + 状态条 `ws=loading` 段。
+  - `src/code888.tui.loop.pas`：`CreateWithPorts` 末位注入 `ALoad`（缺省 QI）；`PumpLoad` 每拍收割完成回执；加载期强制 `CODE888_TUI_TICK_STREAM_MS`（16ms）快拍；`efResumeSession`/`efNewSession` 优先异步口，忙回执 `busy: session switch ignored`；失败回执 `session load failed: …`。
+  - `src/code888.tui.launch.pas` / `src/code888.tui.facade.pas` / `src/code888.cli.pas`：`LaunchTuiSock`/`LaunchTuiTcp` 末位追加 `ASessionId`；`-r <id> tui` 直传恢复目标（`LaunchTui` 签名不变）。
+  - `tests/tui/test_loop.lpr`：`TFakeLoadPort` + 5 条新腿（deferred initial load / failed / async resume switch / begin resume busy rejected / loop async load pump）+ `loading` 单源断言；`test_loop` 108→**113**。
+  - `probes/tui_load_gate.py`（新，真 PTY 六指标 + N=4 并发 + SIGSTOP 负向）；`probes/cli_startup.py`（重建 CLI 启动探针）；`Makefile` 增 `tui-load-gate` / `gen-session-fixture`；`scripts/bench-check.sh` 增 9 行（表值 = 目标 ×2.5，有效 FAIL 门 = 目标）；`probes/README.md` 两节。
+  - 文档：`docs/tui/PERFORMANCE.md` §4.1c（实测表 + 门禁 + 负向 + 证据）、`docs/tui/CONTRACT.md` §2/§47.65（窄口与入口语义）、`docs/remediation.md`（T-14 落地结果 + §G11 探针溯源 + D10–D12）。
+- 验证：
+  - `make test-tui`：**31 套件 1043 passed / 0 failed / 0 skipped**（`test_loop` **113/0/0**）；`make test-phase1`：**221/0/0**。
+  - `make docs-check` rc=0（`ttest_entries=3272`、相对链接全 OK）；`make check-modules` PASS（allowlist v2 edges=2615 registered=2615 unregistered=0 expired=0）；`make check-duplication` PASS。
+  - 探针实测（5 轮 p50，loadavg 14.30/22.46/21.22）：empty 首帧 **10.5ms** / 加载 **30.8ms** / 回显 **3.0ms** / RSS **20.0MB** / 线程 **2** / inotify **0**；12 事件 **10.2/30.1/3.8ms**；63k 事件 **10.8/32.1/3.7ms**（门 90/100/250/16ms，全绿）。N=4 并发：首帧 11.2–17.2ms、加载 83.6–89.7ms、RSS 18.7–19.6MB/进程、线程 2/进程（总和 8）、watch 0（单进程 <64、总和 <64、单/总和 ≤4 全绿），四进程均 rc=0。
+  - 负向：首帧前 300ms / 首帧后 120ms SIGSTOP 冻结 → 首帧 **309.8ms** / 加载 **467.7ms** / 回显 **125.1ms**，**3 FAIL**，探针 `NEGATIVE: gate reddened as expected` rc=0（产品码零改动）。
+  - `bench-check` 接收 9 行、全部断言通过 rc=0；`build/logs/tui-load-{gate-20261021.log,bench.txt,gate.json,negative.txt}` 留证。
+- 结论：T-14 完成标准全部达成。首帧不再等会话 I/O；加载期键入可回显且保持 16ms 节拍；三档 + N=4 六指标有真 PTY 实测与硬门；线程/监视实例两项入门禁；负向证明门禁敏感。语义裁决入 Plan Deviations：D10（非法 CLI 模型改为 TUI 内 failed 相位 + 状态条，不再 exit 1）、D11（负向用外部 SIGSTOP 注入，产品码零退化开关）、D12（63k 档 = 63,000 事件；N=4 = 4 个独立前端，资源断言按单进程与总和双口径；夹具默认 tmpfs 以隔离存储噪声）。
+- 提交：`80909a44`（feat(tui): T-14 首帧/加载交互门禁）；`docs(round): R847` 紧随。
+- 下一步：**T-24**（MCP 用户收口：配置解析、store 接线、工具发现/注册、tick、CLI/TUI、fake stdio 夹具、失败隔离、CONTRACT/用户指南/测试），随后 **T-22**（runtime turn/filelane 并行批）。

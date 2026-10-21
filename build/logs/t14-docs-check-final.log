@@ -1,0 +1,6 @@
+light_targets=20
+light_binaries=67
+ttest_entries=3272
+light_list=test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples 
+gen-test-count: PASS
+docs: all relative links OK
