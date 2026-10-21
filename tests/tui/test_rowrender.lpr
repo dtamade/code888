@@ -11,6 +11,7 @@ program test_rowrender;
      语言/世代/源标识变化必重取（TokCalls）；
   ⑤ 计数器与 `InvalidateAll` 归零；`TuiSelRunsHash` 与 render.SelRunsHash 同值；
   ⑥ 稳态零堆分配（memtrack 真装；20 次命中轮 allocs == 0）。
+  ⑦ 软换行断点纯算法（E3-T6 α）：段数/偏移/字素边界/越界夹紧/稳态零分配。
   失败即 Halt(1)。 }
 
 {$I nextpas.core.settings.inc}
@@ -664,6 +665,202 @@ begin
     'sel hash single source value');
 end;
 
+{ E3-T6 α：软换行断点纯算法腿（不触缓冲、不改会话）。
+
+  字节偏移是否落在字素边界：走 RowDisplayStep（与 wrap 断点同一步进单源）。 }
+function IsGraphemeBoundary(const AText: AnsiString; AByte: Integer): Boolean;
+var
+  LPos, LLen, LStepB, LStepW: Integer;
+begin
+  LLen := System.Length(AText);
+  if (AByte < 0) or (AByte > LLen) then
+    Exit(False);
+  LPos := 0;
+  while LPos < LLen do
+  begin
+    if LPos = AByte then
+      Exit(True);
+    if not RowDisplayStep(PAnsiChar(AText), LLen, LPos, LStepB, LStepW) then
+      Break;
+    Inc(LPos, LStepB);
+  end;
+  Result := AByte = LLen;
+end;
+
+{ 段 [AStartB, AEndB) 的显示宽（tab = CODE888_TUI_TAB_WIDTH 列） }
+function SegWidth(const AText: AnsiString; AStartB, AEndB: Integer): Integer;
+var
+  LPos, LStepB, LStepW: Integer;
+begin
+  Result := 0;
+  LPos := AStartB;
+  while LPos < AEndB do
+  begin
+    if not RowDisplayStep(PAnsiChar(AText), System.Length(AText), LPos,
+      LStepB, LStepW) then
+      Break;
+    Inc(Result, LStepW);
+    Inc(LPos, LStepB);
+  end;
+end;
+
+{ 断点表全量校验：段数 / 逐段精确起点 / 字素边界 / 段宽不超列 / 升序 /
+  段区间连续覆盖整行。AExpect 为手算断点表（不读实现结果反推）。 }
+procedure CheckWrapBreaks(const AText: AnsiString; ACols: Integer;
+  const AExpect: array of Integer; const ATag: string);
+var
+  LBreaks: TTuiWrapBreaks;
+  LCnt, I, LStartB, LEndB: Integer;
+begin
+  LBreaks := nil;
+  LCnt := TuiWrapBreaks(PAnsiChar(AText), System.Length(AText), ACols, LBreaks);
+  CheckEqual(Int64(System.Length(AExpect)), Int64(LCnt), ATag + ' segment count');
+  CheckTrue(System.Length(LBreaks) >= LCnt, ATag + ' capacity >= count');
+  for I := 0 to LCnt - 1 do
+  begin
+    CheckEqual(Int64(AExpect[I]), Int64(LBreaks[I]),
+      ATag + ' break offset @' + IToS(I));
+    CheckTrue(IsGraphemeBoundary(AText, LBreaks[I]),
+      ATag + ' break on grapheme boundary @' + IToS(I));
+    if I > 0 then
+      CheckTrue(LBreaks[I] > LBreaks[I - 1], ATag + ' breaks ascending @' + IToS(I));
+    TuiWrapSegment(LBreaks, LCnt, System.Length(AText), I, LStartB, LEndB);
+    CheckEqual(Int64(LBreaks[I]), Int64(LStartB),
+      ATag + ' segment start @' + IToS(I));
+    if I + 1 < LCnt then
+      CheckEqual(Int64(LBreaks[I + 1]), Int64(LEndB),
+        ATag + ' segment end @' + IToS(I))
+    else
+      CheckEqual(Int64(System.Length(AText)), Int64(LEndB),
+        ATag + ' last segment end');
+    CheckTrue(SegWidth(AText, LStartB, LEndB) <= ACols,
+      ATag + ' segment width <= cols @' + IToS(I));
+    CheckEqual(Int64(I), Int64(TuiWrapSegOf(LBreaks, LCnt, LStartB)),
+      ATag + ' seg of start @' + IToS(I));
+    if LEndB > LStartB then
+      CheckEqual(Int64(I), Int64(TuiWrapSegOf(LBreaks, LCnt, LEndB - 1)),
+        ATag + ' seg of last byte @' + IToS(I));
+  end;
+end;
+
+procedure TestWrapBreaksPure;
+var
+  LFamily: AnsiString;
+  LBreaks: TTuiWrapBreaks;
+  LAscii, LText: AnsiString;
+  LCnt, LStartB, LEndB, LCap0, I: Integer;
+  S0, S1: TMemoryStats;
+begin
+  { 👨‍👩‍👧：3 个 emoji + 2 个 ZWJ = 18 字节，GB11 合成单字素 2 列 }
+  LFamily := #$F0#$9F#$91#$A8#$E2#$80#$8D#$F0#$9F#$91#$A9#$E2#$80#$8D +
+    #$F0#$9F#$91#$A7;
+
+  { 空行 = 1 段 [0,0)；nil 指针按空行处理 }
+  LBreaks := nil;
+  LCnt := TuiWrapBreaks(nil, 0, 10, LBreaks);
+  CheckEqual(Int64(1), Int64(LCnt), 'empty line one segment');
+  CheckEqual(Int64(0), Int64(LBreaks[0]), 'empty line starts at 0');
+  TuiWrapSegment(LBreaks, LCnt, 0, 0, LStartB, LEndB);
+  CheckEqual(Int64(0), Int64(LStartB), 'empty seg start');
+  CheckEqual(Int64(0), Int64(LEndB), 'empty seg end');
+  CheckEqual(Int64(0), Int64(TuiWrapSegOf(LBreaks, LCnt, 0)),
+    'empty seg of 0');
+
+  { ACols <= 0 = 单段（不产生零宽断点） }
+  LText := 'abcdef';
+  LCnt := TuiWrapBreaks(PAnsiChar(LText), 6, 0, LBreaks);
+  CheckEqual(Int64(1), Int64(LCnt), 'zero cols one segment');
+  LCnt := TuiWrapBreaks(PAnsiChar(LText), 6, -5, LBreaks);
+  CheckEqual(Int64(1), Int64(LCnt), 'negative cols one segment');
+  TuiWrapSegment(LBreaks, LCnt, 6, 0, LStartB, LEndB);
+  CheckEqual(Int64(0), Int64(LStartB), 'zero cols seg start');
+  CheckEqual(Int64(6), Int64(LEndB), 'zero cols seg end');
+
+  { ASCII 25 字节 / 10 列 → 3 段，断点 0/10/20 }
+  LAscii := 'abcdefghijklmnopqrstuvwxy';
+  CheckWrapBreaks(LAscii, 10, [0, 10, 20], 'ascii 25/10');
+
+  { 段号查询：边界字节归后一段，前驱归前一段，越界夹紧 }
+  LCnt := TuiWrapBreaks(PAnsiChar(LAscii), System.Length(LAscii), 10, LBreaks);
+  CheckEqual(Int64(3), Int64(LCnt), 'ascii seg count');
+  CheckEqual(Int64(0), Int64(TuiWrapSegOf(LBreaks, LCnt, 9)), 'seg of 9');
+  CheckEqual(Int64(1), Int64(TuiWrapSegOf(LBreaks, LCnt, 10)),
+    'seg of boundary 10');
+  CheckEqual(Int64(1), Int64(TuiWrapSegOf(LBreaks, LCnt, 19)), 'seg of 19');
+  CheckEqual(Int64(2), Int64(TuiWrapSegOf(LBreaks, LCnt, 20)),
+    'seg of boundary 20');
+  CheckEqual(Int64(2), Int64(TuiWrapSegOf(LBreaks, LCnt, 24)), 'seg of 24');
+  CheckEqual(Int64(2), Int64(TuiWrapSegOf(LBreaks, LCnt, 25)), 'seg of end');
+  CheckEqual(Int64(0), Int64(TuiWrapSegOf(LBreaks, LCnt, -1)),
+    'seg of negative');
+  CheckEqual(Int64(2), Int64(TuiWrapSegOf(LBreaks, LCnt, 9999)),
+    'seg of overflow');
+
+  { 容量增长：30 字节 / 宽 1 → 30 段（容量从 8 翻倍到 ≥30），断点逐字节 }
+  LText := 'abcdefghijklmnopqrstuvwxyz0123';
+  LCnt := TuiWrapBreaks(PAnsiChar(LText), System.Length(LText), 1, LBreaks);
+  CheckEqual(Int64(30), Int64(LCnt), 'growth segment count');
+  CheckTrue(System.Length(LBreaks) >= 30, 'growth capacity expanded');
+  CheckEqual(Int64(29), Int64(LBreaks[29]), 'growth last break');
+
+  { 越界段 → [ALen, ALen) 空段（不读断点数组） }
+  LBreaks := nil;
+  LCnt := TuiWrapBreaks(PAnsiChar(LAscii), System.Length(LAscii), 10, LBreaks);
+  TuiWrapSegment(LBreaks, LCnt, 25, -1, LStartB, LEndB);
+  CheckEqual(Int64(25), Int64(LStartB), 'neg seg start at len');
+  CheckEqual(Int64(25), Int64(LEndB), 'neg seg end at len');
+  TuiWrapSegment(LBreaks, LCnt, 25, 3, LStartB, LEndB);
+  CheckEqual(Int64(25), Int64(LStartB), 'seg == count start at len');
+  CheckEqual(Int64(25), Int64(LEndB), 'seg == count end at len');
+  TuiWrapSegment(LBreaks, LCnt, 25, 99, LStartB, LEndB);
+  CheckEqual(Int64(25), Int64(LStartB), 'seg overflow start at len');
+  TuiWrapSegment(LBreaks, 0, 25, 0, LStartB, LEndB);
+  CheckEqual(Int64(25), Int64(LStartB), 'zero count start at len');
+  CheckEqual(Int64(0), Int64(TuiWrapSegOf(nil, 0, 5)), 'seg of zero count');
+
+  { CJK：3 字节 2 列，断点只在字素边界 }
+  LText := '汉字测试';                    { 12 字节 }
+  CheckWrapBreaks(LText, 2, [0, 3, 6, 9], 'cjk 12/2');
+  CheckWrapBreaks(LText, 5, [0, 6], 'cjk 12/5');
+
+  { tab 记 CODE888_TUI_TAB_WIDTH = 4 列：#9abc / 6 列 → "\tab" + "c" }
+  LText := #9'abc';
+  CheckWrapBreaks(LText, 6, [0, 3], 'tab 4 cols');
+  { 单字素宽于列宽：tab 独占一段（4 > 3），不产空段 }
+  LCnt := TuiWrapBreaks(PAnsiChar(LText), 4, 3, LBreaks);
+  CheckEqual(Int64(2), Int64(LCnt), 'oversize grapheme count');
+  CheckEqual(Int64(0), Int64(LBreaks[0]), 'oversize first break');
+  CheckEqual(Int64(1), Int64(LBreaks[1]), 'oversize break after tab');
+  TuiWrapSegment(LBreaks, LCnt, 4, 0, LStartB, LEndB);
+  CheckEqual(Int64(0), Int64(LStartB), 'oversize seg start');
+  CheckEqual(Int64(1), Int64(LEndB), 'oversize seg end');
+
+  { 组合符：'b'+U+0301 成一簇（3 字节 1 列），断点不落簇内 }
+  LText := 'ab'#$CC#$81'cd';
+  CheckWrapBreaks(LText, 2, [0, 4], 'combining cluster');
+
+  { ZWJ 家族 emoji（18 字节 2 列）：断点只能落在簇外 }
+  LText := 'x' + LFamily + 'y';
+  CheckWrapBreaks(LText, 3, [0, 19], 'zwj family');
+
+  { 稳态：预热后复用调用方容量，20 轮零堆分配 }
+  LBreaks := nil;
+  LCnt := TuiWrapBreaks(PAnsiChar(LAscii), System.Length(LAscii), 10, LBreaks);
+  LCap0 := System.Length(LBreaks);
+  CheckTrue(LCap0 >= 3, 'wrap warm capacity');
+  CheckTrue(TryEnableGlobalMemoryTracking, 'wrap memtrack installed');
+  ResetGlobalMemoryTracker;
+  S0 := GetGlobalMemoryStats;
+  for I := 1 to 20 do
+    LCnt := TuiWrapBreaks(PAnsiChar(LAscii), System.Length(LAscii), 10, LBreaks);
+  S1 := GetGlobalMemoryStats;
+  CheckEqual(Int64(0), S1.AllocCount - S0.AllocCount,
+    'wrap steady state zero heap allocations');
+  CheckEqual(Int64(3), Int64(LCnt), 'wrap steady segment count');
+  CheckEqual(Int64(LCap0), Int64(System.Length(LBreaks)),
+    'wrap reuses caller capacity');
+end;
+
 begin
   T := TTestSuite.Create('tui rowrender (E3-T3 W1b)');
   T.Test('equivalence whole line (E3-T3)', @TestEquivalenceWholeLine);
@@ -675,6 +872,7 @@ begin
   T.Test('syntax attributes cache key (E3-T8)', @TestSyntaxAttributesCacheKey);
   T.Test('selection invert keeps attributes (E3-T8)', @TestSelectionInvertKeepsAttributes);
   T.Test('hashes and pins (E3-T3)', @TestHashes);
+  T.Test('wrap breaks pure algorithm (E3-T6)', @TestWrapBreaksPure);
   if not T.Run then
     Halt(1);
 end.

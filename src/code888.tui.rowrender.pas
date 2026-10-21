@@ -13,6 +13,9 @@ unit code888.tui.rowrender;
  *   ④ 列映射窗口：`AWidth > 0` 时只扫到可见列右缘（不可见后缀不付费）；
  *      `AWidth <= 0` 与旧 `RenderRow` 逐字节等价（等价安全网腿钉死）。
  *
+ * 附：软换行断点纯算法（E3-T6）`TuiWrapBreaks` 与段区间/段号查询——
+ * 按显示列宽求段起点，断点只落字素边界，复用调用方容量（稳态零分配）。
+ *
  * 计数：`TTuiRowCounters` 四计数（纯整数，无分配）。单线程使用（TUI 线程）；
  * 一页一实例，跨页禁共享别名（缓冲回读兜底跨页覆写）。
  *}
@@ -42,6 +45,10 @@ type
 
   { 列映射复用池（列 → 显示列；同旧 TColMapArray 语义） }
   TColMapArray = array of Integer;
+
+  { 软换行段起点（字节偏移，升序；[0] 恒 0）。core 未经现有 uses 暴露
+    TIntArray，故本单元自持同形类型，避免新增加单元依赖。 }
+  TTuiWrapBreaks = array of Integer;
 
   TTuiRowSource = (rsEditor, rsScrollback);
 
@@ -88,6 +95,23 @@ function TuiRowTokId(ABlock, ALine, ASeg: Integer): Int64;
   AWidth > 0 时扫到覆盖 AWidth 列即停；AWidth <= 0 扫全行。 }
 function TuiRowMap(AP: PAnsiChar; ALen, AWidth: Integer;
   var AColMap: TColMapArray; out AScanned: Integer): Integer;
+
+{ 软换行断点纯算法（E3-T6）：按显示列宽 ACols 求各段起始字节偏移。
+  返回段数（≥1；空行 = 1 段）；ABreaks[0] = 0、升序、长度 ≥ 返回值。
+  断点只落字素边界（与 `TuiRowMap` 同走 `RowDisplayStep`，tab 记
+  CODE888_TUI_TAB_WIDTH 列）；单字素本身宽于 ACols 时独占一段（不产空段）；
+  ACols <= 0 → 单段。复用 ABreaks 既有容量，仅在容量不足时 SetLength。 }
+function TuiWrapBreaks(AP: PAnsiChar; ALen, ACols: Integer;
+  var ABreaks: TTuiWrapBreaks): Integer;
+
+{ 取第 ASeg 段字节区间 [AStartByte, AEndByte)：段 i 终点 = 段 i+1 起点，
+  末段终点 = ALen；ASeg 越界 → [ALen, ALen)（空段）。 }
+procedure TuiWrapSegment(const ABreaks: TTuiWrapBreaks; ASegCount,
+  ALen, ASeg: Integer; out AStartByte, AEndByte: Integer);
+
+{ 字节偏移 → 段号（二分查找；结果夹紧到 [0, ASegCount-1]）。 }
+function TuiWrapSegOf(const ABreaks: TTuiWrapBreaks; ASegCount,
+  AByte: Integer): Integer;
 
 { 单行写入（整行 / 窗口）：token 分色 + 选区反色；AFill = 先以 ABase 填满行
   （编辑页背景）；AWidth <= 0 = 整行映射（与旧 RenderRow 等价）。 }
@@ -303,6 +327,112 @@ begin
     Inc(Result, LStepW);
   end;
   AScanned := LPos;
+end;
+
+{ 软换行断点纯算法（E3-T6）：单遍走 RowDisplayStep，列宽按段累加；
+  复用调用方数组容量，稳态零分配。 }
+function TuiWrapBreaks(AP: PAnsiChar; ALen, ACols: Integer;
+  var ABreaks: TTuiWrapBreaks): Integer;
+var
+  LPos, LStepB, LStepW, LSegW, LCount: Integer;
+
+  procedure AddBreak(AByte: Integer);
+  var
+    LCap: Integer;
+  begin
+    LCap := System.Length(ABreaks);
+    if LCount >= LCap then
+    begin
+      if LCap < 8 then
+        LCap := 8
+      else
+        LCap := LCap * 2;
+      System.SetLength(ABreaks, LCap);
+    end;
+    ABreaks[LCount] := AByte;
+    Inc(LCount);
+  end;
+
+begin
+  if (AP = nil) or (ALen < 0) then
+    ALen := 0;
+  LCount := 0;
+  AddBreak(0);
+  if (ALen > 0) and (ACols > 0) then
+  begin
+    LPos := 0;
+    LSegW := 0;
+    while LPos < ALen do
+    begin
+      if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
+        Break;
+      { 段首（LSegW = 0）不断：宽于 ACols 的单字素独占一段，不产空段 }
+      if (LSegW > 0) and (LSegW + LStepW > ACols) then
+      begin
+        AddBreak(LPos);
+        LSegW := 0;
+      end;
+      Inc(LSegW, LStepW);
+      Inc(LPos, LStepB);
+    end;
+  end;
+  Result := LCount;
+end;
+
+procedure TuiWrapSegment(const ABreaks: TTuiWrapBreaks; ASegCount,
+  ALen, ASeg: Integer; out AStartByte, AEndByte: Integer);
+var
+  LStart, LEnd: Integer;
+begin
+  if ALen < 0 then
+    ALen := 0;
+  { 越界段 = 行尾空段；数组短于声明段数时同样不越界读 }
+  if (ASegCount < 1) or (ASeg < 0) or (ASeg >= ASegCount) or
+    (ASeg >= System.Length(ABreaks)) then
+  begin
+    AStartByte := ALen;
+    AEndByte := ALen;
+    Exit;
+  end;
+  LStart := ABreaks[ASeg];
+  if LStart < 0 then
+    LStart := 0
+  else if LStart > ALen then
+    LStart := ALen;
+  if ASeg + 1 < ASegCount then
+    LEnd := ABreaks[ASeg + 1]
+  else
+    LEnd := ALen;
+  if LEnd < LStart then
+    LEnd := LStart
+  else if LEnd > ALen then
+    LEnd := ALen;
+  AStartByte := LStart;
+  AEndByte := LEnd;
+end;
+
+function TuiWrapSegOf(const ABreaks: TTuiWrapBreaks; ASegCount,
+  AByte: Integer): Integer;
+var
+  LLo, LHi, LMid, LCount: Integer;
+begin
+  LCount := ASegCount;
+  if LCount > System.Length(ABreaks) then
+    LCount := System.Length(ABreaks);
+  if LCount < 1 then
+    Exit(0);
+  { 找最后一个起点 <= AByte 的段：负字节落段 0，行尾/越界落末段 }
+  LLo := 0;
+  LHi := LCount - 1;
+  while LLo < LHi do
+  begin
+    LMid := (LLo + LHi + 1) div 2;
+    if ABreaks[LMid] <= AByte then
+      LLo := LMid
+    else
+      LHi := LMid - 1;
+  end;
+  Result := LLo;
 end;
 
 { 行写核心（token/选区/字素吸附；列映射已建，只读 0..AScanned）。
