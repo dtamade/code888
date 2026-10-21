@@ -7,6 +7,7 @@
 | 路径 | 用途 |
 | --- | --- |
 | `editor-sample.pas` | 编辑器 PTY 场景的固定 Pascal 输入（`editor-open-first-paint` / `editor-plan-undo` / `editor-upgrade-save` 经 `build/bin/editor_probe` 打开） |
+| `editor-long-line.pas` | E3-T6 软换行夹具：首行精确 200 列 ASCII + 12 行短源码（13 行 → gutter 3）；`editor-wrap` 经 `build/bin/editor_probe --wrap` 打开，100×30 页面正文 97 列、内容宽 96 → 200 = 96+96+8 三段 |
 | `image/*` | 图片解码与拒绝路径夹具（`test_img`、`test_loop` 使用；字节同 `tests/tools/fixtures/image/`） |
 
 ## E-EDITOR3 页面整帧性能夹具（生成型，不提交）

@@ -314,6 +314,10 @@ const
   // IInputEditor 自持（UNDO_MAX/UNDO_MAX_BYTES），不作 app 常量；
   // 改值先改 pin，见 version CONTRACT §5）
   CODE888_TUI_FILE_MAX_BYTES = 1024 * 1024;
+  // E3-T6 只读降级上限：超过写帽（1 MiB）但 ≤ 本值的文件以只读面打开
+  // （浏览/查找/复制可用，编辑与保存 fail-closed）；超过本值仍拒绝打开，
+  // 避免只读路径变成无界内存入口。改值先改 pin。
+  CODE888_TUI_FILE_READONLY_MAX_BYTES = 8 * 1024 * 1024;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = CODE888_TUI_FILE_MAX_BYTES;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES = 10000;
   // E3-T7 保存前侧写后缀（同路径保留最近 1 份；用户可见文件名，改名即迁移
@@ -333,6 +337,16 @@ const
   // 一次 size+mtime 判外部变更（观察事件只作信号，判据恒为指纹对比）。
   // 改值先改 pin。
   CODE888_TUI_EDITOR_STAT_INTERVAL_MS = 1000;
+  // E3-T6 wrap 断点行缓存条数（键 = 行号 + 视口列宽 + 内容世代）：稳态命中
+  // 即零重算；编辑使世代 +1 → 可见行才重算（O(可见)）。64 = 200×40 PTY 正文
+  // 行数（38）的余量，直接映射槽（行号 mod 64）使可见行零碰撞。改值先改 pin。
+  CODE888_TUI_EDITOR_WRAP_CACHE_LINES = 64;
+  // E3-T6 单行断点缓存段数上限：超帽长行不进缓存（每帧按需全扫，正确性不变，
+  // 只占一份复用 scratch）。段总数受文件字节帽约束（1 MiB / 最小列宽），
+  // 实存上界约 20 万列 → 缓存实际驻留 ~百 KB 级。改值先改 pin。
+  CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS = 32768;
+  // E3-T6 wrap 关时 Alt+Left/Right 的水平滚动步长（显示列）。改值先改 pin。
+  CODE888_TUI_EDITOR_HSCROLL_STEP = 8;
   // E3-T3 行渲染服务 token 池集数（每集 8 路；行身份定集，滚动跨屏行复用；
   // 同集超路仅轮转换出，正确性不变）。逐条目 token 缓冲首次按需 64 个起步、
   // 按真实需要扩容（稳态零分配）。改值先改 pin。

@@ -75,6 +75,8 @@ const
     页脚行文（保存前重载会丢改动，不静默）。 }
   kEditorExternalNote = '外部已变更 F5 重载';
   kEditorDirtyReloadNote = '有未保存改动：先保存（Ctrl+S）';
+  { E3-T6 只读降级页脚空闲提示（26 列 ≤44）：浏览/查找/关闭三件必显。 }
+  kEditorReadOnlyHint = '只读面 · Ctrl+F 查找 · Esc 关闭';
 
   { E3-T5 滚轮步长（行/格）：每次滚轮事件页顶 ±3 行（VS Code 默认同量级）。 }
   kEditorWheelRows = 3;
@@ -118,9 +120,14 @@ type
     FTheme: TSessionTheme;
     FEd: TEditorFile;
     FRect: TRect;
+    { 右栏整块铺底判据（E3-T6 起缓存回读依赖行格跨帧保留）：整块只在面板
+      换手/开面/尺寸变化时铺一次；稳态帧只铺头行、脚行与视口末行以下。
+      整块铺底每帧执行会把行服务探针格清零 → 稳态行缓存恒 miss。 }
+    FLastRect: TRect;
+    FBlockDirty: Boolean;
     FRowService: TRowRenderService;         { 单源行渲染服务（本页一实例） }
     FSelRuns: array of TTuiSelRun;          { R27 选区投影复用池（行间只扩不缩） }
-    FWinStarts: array of Integer;           { R27 行窗起始字节复用池 }
+    FViewRows: array of TEditorVisualRow;   { E3-T6 视觉行映射复用池（帧内单源） }
     FTabFill: AnsiString;                   { tab 光标块填充（宽 = version 单源） }
     FFrameHasSel: Boolean;                  { 帧内选区状态（Render 一次取） }
     FFrameSelStart, FFrameSelEnd: Integer;
@@ -132,6 +139,10 @@ type
     FHeadCursorRow, FHeadLineCount, FHeadWidth: Integer;
     FHeadDirty: TFileDirtyFlag;
     FHeadExt: Boolean;                     { 上帧页头是否带外部变更尾注 }
+    FHeadReadOnly: Boolean;                { 上帧页头是否带只读尾注（E3-T6） }
+    FHeadWrap: Boolean;                    { 上帧页头输入：wrap 态 }
+    FHeadScroll: Boolean;                  { 上帧页头输入：列区间在场 }
+    FHeadColOff: Integer;                  { 上帧页头输入：水平偏移 }
     { E3-T7 文件生命周期反馈：外部变更提示（页头）+ 保存成功行文（页脚，
       绑内容世代——下一次编辑自然失效）。 }
     FExternalChanged: Boolean;
@@ -164,7 +175,8 @@ type
       （选区投影坐标）；AIsCursorRow 时 ACursorByte = 光标离屏局部字节
       （经 RowDisplayColP 定位，非 core 列）。AGutW = 行号栏宽（0 = 无栏）。 }
     procedure PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
-      AStartByte, ACursorByte: Integer; AIsCursorRow: Boolean);
+      AStartByte, ACursorByte, AColOff: Integer;
+      const AView: TEditorVisualRow; AIsCursorRow: Boolean);
     { gutter：底色铺满（当前行强调贯穿）+ 右对齐行号（暗色；当前行主色）。
       无分配十进制（栈缓冲）。 }
     procedure PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
@@ -172,7 +184,7 @@ type
     { 命中装饰叠加（行渲染后、光标前）：半开字节区间 → 显示列，裁到正文宽；
       当前命中反色、其余底色轻 tint（partial style 保 token 前景）。 }
     procedure PaintHits(ABuf: TBuffer; ARow, ABodyX, ABodyW, AStartByte,
-      ALen: Integer; LP: PAnsiChar);
+      AByteFrom, AByteTo, AColOff, ALen: Integer; LP: PAnsiChar);
     { 查找栏键路（栏开时全吞）：字段编辑 / Tab 切字段 / Enter 提交 /
       Ctrl+Enter 全部替换 / Alt+W 整词 / Esc 关栏并清查找态。 }
     function BarKey(const AEv: TKeyEvent): Boolean;
@@ -277,7 +289,7 @@ begin
     eovBadEncoding: LBase := kEditorBadEncNote;
     eovIoError: LBase := kEditorIoNote;
   else
-    Exit('');                            { eovOk：无拒绝行文 }
+    Exit('');                            { eovOk / eovReadOnlyOverCap：非拒绝 }
   end;
   if ANote = '' then
     Result := LBase
@@ -304,9 +316,11 @@ begin
   FTheme := ATheme;
   FEd := TEditorFile.Create;
   FRect := TRect.Make(0, 0, 0, 0);
+  FLastRect := TRect.Make(0, 0, 0, 0);
+  FBlockDirty := True;
   FRowService := TRowRenderService.Create(@RowTokensInto);
   FSelRuns := nil;
-  FWinStarts := nil;
+  FViewRows := nil;
   FFrameHasSel := False;
   FFrameSelStart := 0;
   FFrameSelEnd := 0;
@@ -318,6 +332,10 @@ begin
   FHeadLineCount := -1;
   FHeadWidth := -1;
   FHeadExt := False;
+  FHeadReadOnly := False;
+  FHeadWrap := False;
+  FHeadScroll := False;
+  FHeadColOff := 0;
   FExternalChanged := False;
   FSaveHint := '';
   FSaveHintTok := -1;
@@ -381,7 +399,7 @@ begin
   end;
   LVerdict := EditorOpenVerdictOf(AStatus, AByteLen,
     CODE888_TUI_FILE_MAX_BYTES, AHasNul, AValidUtf8);
-  if LVerdict <> eovOk then
+  if (LVerdict <> eovOk) and (LVerdict <> eovReadOnlyOverCap) then
   begin
     AFailNote := EditorVerdictNote(LVerdict, ANote);
     Exit;
@@ -398,7 +416,8 @@ begin
   LLang := code888.tui.syntax.DetectLanguageByTool('read', APath);
   { caps（字节/行数）与语言现货由态机内部一次裁清——旧面在这里多切一遍全文
     只为算行数（W2a 去掉重复全文扫描） }
-  Result := FEd.Open(APath, LText, LLang, LEol, LHasBom);
+  Result := FEd.Open(APath, LText, LLang, LEol, LHasBom,
+    LVerdict = eovReadOnlyOverCap);
   if not Result then
   begin
     AFailNote := kEditorIoNote;
@@ -406,6 +425,7 @@ begin
   end;
   FExternalChanged := False;             { 新面即新基线：旧提示不跨面残留 }
   FSaveHint := '';
+  FBlockDirty := True;                   { 新面首帧整块铺底（顶替旧面板内容） }
   if LNormalized then
     FEd.SetNote(kEditorNormalizedNote);
 end;
@@ -419,6 +439,7 @@ begin
   FBarField := 0;
   FBarNote := '';
   FRect := TRect.Make(0, 0, 0, 0);
+  FBlockDirty := True;                   { 关面后右栏可能换手：下次开面重铺 }
   FDragging := False;
   FDragAnchor := 0;
   FGutW := 0;
@@ -982,13 +1003,14 @@ begin
 end;
 
 procedure TEditorPageCtl.PaintHits(ABuf: TBuffer; ARow, ABodyX, ABodyW,
-  AStartByte, ALen: Integer; LP: PAnsiChar);
+  AStartByte, AByteFrom, AByteTo, AColOff, ALen: Integer; LP: PAnsiChar);
 var
   LI, LEnd, LFrom, LTo, LColFrom, LColTo: Integer;
   LHit: PEditorFindHit;
   LStyle: TStyle;
 begin
-  if (not FFrameFind) or (FFrameHitCount <= 0) or (ALen <= 0) then
+  if (not FFrameFind) or (FFrameHitCount <= 0) or (ALen <= 0) or
+    (AByteTo <= AByteFrom) then
     Exit;
   LEnd := AStartByte + ALen;
   { 命中按 Start 升序：二分到首个可能与本行相交的命中，顺序扫到行尾。 }
@@ -998,16 +1020,17 @@ begin
     LHit := FFrameHits + LI;
     if LHit^.Start >= LEnd then
       Break;
-    LFrom := LHit^.Start;
-    if LFrom < AStartByte then
-      LFrom := AStartByte;
-    LTo := LHit^.Start + LHit^.Len;
-    if LTo > LEnd then
-      LTo := LEnd;
+    { 命中绝对字节 → 行内字节，再与视觉段求交：段外命中不出现在本视觉行。 }
+    LFrom := LHit^.Start - AStartByte;
+    if LFrom < AByteFrom then
+      LFrom := AByteFrom;
+    LTo := LHit^.Start + LHit^.Len - AStartByte;
+    if LTo > AByteTo then
+      LTo := AByteTo;
     if LTo > LFrom then
     begin
-      LColFrom := RowDisplayColP(LP, ALen, LFrom - AStartByte);
-      LColTo := RowDisplayColP(LP, ALen, LTo - AStartByte);
+      LColFrom := RowDisplayColP(LP, ALen, LFrom) - AColOff;
+      LColTo := RowDisplayColP(LP, ALen, LTo) - AColOff;
       if LColFrom < 0 then
         LColFrom := 0;
       if LColTo > ABodyW then
@@ -1027,7 +1050,8 @@ begin
 end;
 
 procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
-  AStartByte, ACursorByte: Integer; AIsCursorRow: Boolean);
+  AStartByte, ACursorByte, AColOff: Integer; const AView: TEditorVisualRow;
+  AIsCursorRow: Boolean);
 var
   LP: PAnsiChar;
   LLen, LByteFrom, LByteTo, LCol, LCursorW, LBodyX, LBodyW: Integer;
@@ -1044,10 +1068,26 @@ begin
     LBase := ThemeStyleSelection(FTheme);   { 当前行底：选区色（光标行可见） }
   LBodyX := AX + AGutW;
   LBodyW := AWidth - AGutW;
+  { E3-T6 续行：gutter 对齐留白（行号只标源码行首段），底色与行底同源。 }
   if AGutW > 0 then
-    PaintGutter(ABuf, ARow, AX, AGutW, ALine, LBase, AIsCursorRow);
+  begin
+    if AView.FirstSeg then
+      PaintGutter(ABuf, ARow, AX, AGutW, ALine, LBase, AIsCursorRow)
+    else
+      ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ', LBase);
+  end;
   if LBodyW < 1 then
     Exit;                                { 防御：正文无列（gutter 不吞满行） }
+  LByteFrom := AView.ByteFrom;
+  if LByteFrom < 0 then
+    LByteFrom := 0
+  else if LByteFrom > LLen then
+    LByteFrom := LLen;
+  LByteTo := AView.ByteTo;
+  if LByteTo < LByteFrom then
+    LByteTo := LByteFrom
+  else if LByteTo > LLen then
+    LByteTo := LLen;
   LRow := Default(TTuiRowView);
   LRow.P := LP;
   LRow.Len := LLen;
@@ -1055,6 +1095,12 @@ begin
   LRow.SourceTag := FEd.Gen;
   LRow.Lang := FEd.Lang;
   LRow.CaretByte := ACursorByte;
+  { E3-T6 视觉段：行服务按 [ByteFrom, ByteTo) 写、屏幕列减 ColOff
+    （wrap 开 = 段首绝对显示列；wrap 关 = 水平偏移）。默认 0/0/0 即整行。 }
+  LRow.ByteFrom := LByteFrom;
+  LRow.ByteTo := LByteTo;
+  LRow.ColFrom := AColOff;
+  LRow.MapCol := AView.MapCol;
   { 行 token：单源行服务经 RowTokensInto 取（前沿内 = 升级面真分词，
     前沿外 = 首屏行级；渲染永不触发同步分词）。上下文在调用边界设置。 }
   FTokLine := ALine;
@@ -1066,7 +1112,8 @@ begin
   LRow.TokId := Int64(ALine) + 1;
   { R27 选区投影：帧内选区字节跨度 ∩ 本行行体 → 显示列区间（SelRuns）；
     宽度步进 = selection.RowDisplayColP 单源（tab = CODE888_TUI_TAB_WIDTH 列，
-    与行服务展开一致）。行尾换行符不算行体：选过行尾只染到行体末列。 }
+    与行服务展开一致）。行尾换行符不算行体：选过行尾只染到行体末列。
+    E3-T6：run 仍按行内绝对显示列，行服务按视觉段自行裁剪/偏移。 }
   LHasSel := False;
   if FFrameHasSel and (FFrameSelStart < AStartByte + LLen) and
     (FFrameSelEnd > AStartByte) then
@@ -1097,19 +1144,42 @@ begin
     LRow.SelHash := TuiSelRunsHash(nil, 0);
   { 光标行：本函数据行缓存命中后仍要写光标块（行外叠加），回读抽检必然
     与缓存期望不同——该行按「键即真」跳回读；查找装饰同理（装饰是行渲染后
-    叠加，缓存回读看不到），有命中时全行跳回读。跨页仍由其它行/源世代兜底。 }
+    叠加，缓存回读看不到），有命中时全行跳回读。E3-T6 续行标记同属行外
+    叠加（写在行体末列，会覆盖行服务捕获的探针格），非末视觉段同样跳回读。
+    跨页仍由其它行/源世代兜底。 }
+  { E3-T6 水平滚动左缘：被上取整的宽字素左半列留空（否则上帧半字形残留）。
+    wrap 开时 LayoutViewport 段首列 = MapCol → 恒 0；wrap 关时最多 1 列。 }
+  LCol := LRow.MapCol - AColOff;
+  if LCol > 0 then
+  begin
+    if LCol > LBodyW then
+      LCol := LBodyW;
+    ABuf.FillRect(TRect.Make(LBodyX, ARow, LCol, 1), ' ', LBase);
+  end;
   FRowService.RenderLine(ABuf, ARow, LBodyX, LBodyW, LRow, LBase,
-    FTheme.SyntaxPalette, True, AIsCursorRow or FFrameFind);
-  PaintHits(ABuf, ARow, LBodyX, LBodyW, AStartByte, LLen, LP);
+    FTheme.SyntaxPalette, True,
+    AIsCursorRow or FFrameFind or (not AView.LastSeg));
+  PaintHits(ABuf, ARow, LBodyX, LBodyW, AStartByte, LRow.ByteFrom, LRow.ByteTo,
+    AColOff, LLen, LP);
+  { E3-T6 续行标记：非末视觉段行体末列（wrap 开渲染为标记预留该列；
+    wrap 关恒单段不画）。 }
+  if (not AView.LastSeg) and (LBodyW > 0) then
+    ABuf.SetStringP(LBodyX + LBodyW - 1, ARow, PAnsiChar(EditorWrapMarker),
+      System.Length(EditorWrapMarker), 1, ThemeStyleDim(FTheme));
   if not AIsCursorRow then
     Exit;
   { R27 光标块：列 = 离屏字节经 RowDisplayColP（宽度模型单源）；块面 =
-    该字素整显示宽（tab → CODE888_TUI_TAB_WIDTH 空格；行尾 → 1 空格）。 }
+    该字素整显示宽（tab → CODE888_TUI_TAB_WIDTH 空格；行尾 → 1 空格）。
+    E3-T6：光标只画在所在视觉段（段止字节仅末段含行尾位置）。 }
   if ACursorByte < 0 then
-    ACursorByte := 0;
-  if ACursorByte > LLen then
-    ACursorByte := LLen;
-  LCol := RowDisplayColP(LP, LLen, ACursorByte);
+    Exit;
+  if (ACursorByte < LRow.ByteFrom) or (ACursorByte > LRow.ByteTo) then
+    Exit;
+  if (ACursorByte = LRow.ByteTo) and (not AView.LastSeg) then
+    Exit;
+  LCol := RowDisplayColP(LP, LLen, ACursorByte) - AColOff;
+  if (LCol < 0) or (LCol >= LBodyW) then
+    Exit;
   if ACursorByte >= LLen then
   begin
     ABuf.SetStringN(LBodyX + LCol, ARow, ' ', 1, TuiRowInvertStyle(LBase));
@@ -1125,6 +1195,10 @@ begin
   LCursorW := LGR.Width;                   { 整字素显示宽（宽 2；宽 0 组合面兜 1） }
   if LCursorW < 1 then
     LCursorW := 1;
+  if LCol + LCursorW > LBodyW then
+    LCursorW := LBodyW - LCol;             { 防御：段尾宽字素不越正文右缘 }
+  if LCursorW < 1 then
+    Exit;
   { 零拷贝写整字素（不再 System.Copy 临时串：稳态每帧零分配）。 }
   ABuf.SetStringP(LBodyX + LCol, ARow, LP + ACursorByte, LGR.ByteLen, LCursorW,
     TuiRowInvertStyle(LBase));
@@ -1132,21 +1206,41 @@ end;
 
 procedure TEditorPageCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
-  LWidth, LHeight, LRows, LTop, LLineCount, LCursorRow, LColUnused: Integer;
-  LI, LWinCount, LCaretByte, LCursorByte, LGutW, LFirst, LLast: Integer;
+  LPrevRect: TRect;
+  LWidth, LHeight, LRows, LLineCount, LCursorRow, LColUnused: Integer;
+  LI, LViewCount, LCaretByte, LCursorByte, LGutW, LBodyW: Integer;
+  LWrapCols, LFirst, LLast, LColFrom, LColTo, LColOff: Integer;
+  LHScroll: Boolean;
   LHead, LNote, LPath, LExtNote: string;
+  LView: TEditorVisualRow;
+  LP: PAnsiChar;
+  LLen: Integer;
 begin
   if not FEd.IsOpen then
     Exit;
+  LPrevRect := FRect;
   FRect := ALayout.Side;
   LWidth := Integer(ALayout.Side.Width);
   LHeight := Integer(ALayout.Side.Height);
   if (LWidth <= 0) or (LHeight < 3) then
     Exit;                                { 窄屏右栏空矩形：不画（与文件窗同判据） }
-  { 页面独占右栏整块：先按正文底样式铺满。缓冲区跨帧复用，顶替右栏其它
-    面板时旧字符会残留在页头/页脚缩短处与文件尾行之下（SetString 不回写
-    尾格）；整块铺底后页面自带全部地面真值。 }
-  ABuf.FillRect(ALayout.Side, ' ', ThemeStyleText(FTheme));
+  { 页面独占右栏整块：换手/开面/尺寸变化时整块铺底（顶替右栏其它面板的旧
+    字符——SetString 不回写尾格）。稳态帧只铺头行、脚行与视口末行以下：正文
+    行格必须跨帧保留，行服务缓存回读以此判屏面仍为本页所写（E3-T6；整块铺底
+    每帧执行会把探针格清零，稳态行缓存恒 miss）。 }
+  if FBlockDirty or (not RectEquals(LPrevRect, ALayout.Side)) then
+  begin
+    ABuf.FillRect(ALayout.Side, ' ', ThemeStyleText(FTheme));
+    FBlockDirty := False;
+  end
+  else
+  begin
+    ABuf.FillRect(TRect.Make(ALayout.Side.X, ALayout.Side.Y, LWidth, 1),
+      ' ', ThemeStyleText(FTheme));
+    ABuf.FillRect(TRect.Make(ALayout.Side.X,
+      Integer(ALayout.Side.Bottom) - 1, LWidth, 1), ' ',
+      ThemeStyleText(FTheme));
+  end;
   LLineCount := FEd.LineCount;
   LCursorRow := 0;
   LColUnused := 0;
@@ -1158,10 +1252,16 @@ begin
   LRows := LHeight - 2;                  { 头 1 行 + 脚 1 行 }
   if LRows < 1 then
     LRows := 1;
-  FEd.FollowCursor(LRows, LCursorRow);   { 页顶跟随光标（纯函数单源） }
-  LTop := FEd.TopRow;
-  { 帧内一次取：选区字节跨度 + 光标字节（R27 单源坐标系）+ 可见行窗起始字节；
-    复用池只扩不缩（窗高变化才重分配）。 }
+  { E3-T2 gutter：宽 = 行号位数 + 1（末列分隔空格），下限 3；正文至少留 8 列，
+    否则窄栏整体让位正文（右栏净宽下限 24 → 10k 行 6 列 + 18 列正文）。
+    E3-T5 起本函数即鼠标列寻址的减项口径（单源）。E3-T6 起正文宽也是 wrap
+    断行与水平跟随的基准。 }
+  LGutW := EditorGutterWidth(LWidth, LLineCount);
+  FGutW := LGutW;
+  LBodyW := LWidth - LGutW;
+  if LBodyW < 1 then
+    LBodyW := 1;
+  { 帧内一次取：选区字节跨度 + 光标字节（R27 单源坐标系）。 }
   FFrameHasSel := False;
   FFrameSelStart := 0;
   FFrameSelEnd := 0;
@@ -1172,9 +1272,23 @@ begin
     FFrameHasSel := FFrameSelEnd > FFrameSelStart;
     LCaretByte := FEd.Editor.CaretByte;
   end;
-  if System.Length(FWinStarts) < LRows then
-    System.SetLength(FWinStarts, LRows);
-  LWinCount := FEd.LineWindow(LTop, LRows, FWinStarts);
+  { E3-T6 视觉行视口（渲染/鼠标/页头列区间单源）：wrap 开按正文宽断行，末列
+    预留给续行标记（内容宽 = 正文宽 − 1）；wrap 关单行一段 + 水平偏移。
+    页顶跟随与视口映射同一入口（FollowCursorVisual → LayoutViewport），页高
+    与断行列宽由此写入态机（PgUp/PgDn、滚轮、ByteAtPoint 共用）。 }
+  LWrapCols := LBodyW;
+  if FEd.WrapOn and (LWrapCols > 1) then
+    Dec(LWrapCols);
+  FEd.FollowCursorVisual(LWrapCols, LRows, LCursorRow, LCaretByte);
+  if System.Length(FViewRows) < LRows then
+    System.SetLength(FViewRows, LRows);
+  LViewCount := FEd.LayoutViewport(LWrapCols, LRows, FViewRows);
+  { 视口末行以下：文件不足一屏（或 wrap 段数收缩）时整段保持正文底（无行号、
+    无旧字）。这是整块铺底之外唯一需要按帧清底的正文区域。 }
+  if LViewCount < LRows then
+    ABuf.FillRect(TRect.Make(ALayout.Side.X,
+      Integer(ALayout.Side.Y) + 1 + LViewCount, LWidth, LRows - LViewCount),
+      ' ', ThemeStyleText(FTheme));
   { E3-T2 帧内查找装饰：命中集借用视图 + 行缓存失效签名。命中集/当前命中
     一变即全行缓存失效——装饰是行渲染后叠加，缓存命中不回写缓冲，旧 tint
     （含关查找后的残留）会被留在屏上。 }
@@ -1198,20 +1312,32 @@ begin
     FFindSigLast := LLast;
     FRowService.InvalidateAll;
   end;
-  { E3-T2 gutter：宽 = 行号位数 + 1（末列分隔空格），下限 3；正文至少留 8 列，
-    否则窄栏整体让位正文（右栏净宽下限 24 → 10k 行 6 列 + 18 列正文）。
-    E3-T5 起本函数即鼠标列寻址的减项口径（单源）。 }
-  LGutW := EditorGutterWidth(LWidth, LLineCount);
-  FGutW := LGutW;
   { 头行：路径 + 脏标 + 光标行/行数（1-based 显示，§E1.3 单源）。
-    备忘键 = 全部文案输入；稳态复用同一字符串（每帧零分配）。 }
+    E3-T6：wrap 关可见列区间（已滚或内容超宽时显示）。备忘键 = 全部文案输入；
+    稳态复用同一字符串（每帧零分配）。 }
+  LHScroll := (not FEd.WrapOn) and FEd.HScrollActive(LBodyW);
+  LColFrom := 0;
+  LColTo := 0;
+  if LHScroll then
+  begin
+    LColFrom := FEd.ColOff + 1;
+    LColTo := FEd.ColOff + LBodyW;
+  end;
   LPath := FEd.PathText;
   LExtNote := '';
+  if FEd.ReadOnly then
+    LExtNote := EditorReadOnlyHeaderNote;
   if FExternalChanged then
-    LExtNote := kEditorExternalNote;
+  begin
+    if LExtNote <> '' then
+      LExtNote := LExtNote + ' · ';
+    LExtNote := LExtNote + kEditorExternalNote;
+  end;
   if (FHeadPath <> LPath) or (FHeadDirty <> FEd.DirtyFlag) or
     (FHeadCursorRow <> LCursorRow) or (FHeadLineCount <> LLineCount) or
-    (FHeadWidth <> LWidth) or (FHeadExt <> FExternalChanged) then
+    (FHeadWidth <> LWidth) or (FHeadExt <> FExternalChanged) or
+    (FHeadReadOnly <> FEd.ReadOnly) or (FHeadWrap <> FEd.WrapOn) or
+    (FHeadScroll <> LHScroll) or (FHeadColOff <> FEd.ColOff) then
   begin
     FHeadPath := LPath;
     FHeadDirty := FEd.DirtyFlag;
@@ -1219,8 +1345,12 @@ begin
     FHeadLineCount := LLineCount;
     FHeadWidth := LWidth;
     FHeadExt := FExternalChanged;
+    FHeadReadOnly := FEd.ReadOnly;
+    FHeadWrap := FEd.WrapOn;
+    FHeadScroll := LHScroll;
+    FHeadColOff := FEd.ColOff;
     FHeadCache := EditorHeaderText(LPath, FEd.DirtyMark, LCursorRow,
-      LLineCount, LWidth, LExtNote);
+      LLineCount, LWidth, LExtNote, LColFrom, LColTo);
   end;
   LHead := FHeadCache;
   case FEd.DirtyFlag of
@@ -1232,18 +1362,38 @@ begin
     ABuf.SetString(ALayout.Side.X, ALayout.Side.Y, LHead,
       ThemeStyleFocus(FTheme));
   end;
-  for LI := 0 to LRows - 1 do
-    if LTop + LI < LLineCount then
+  for LI := 0 to LViewCount - 1 do
+  begin
+    LView := FViewRows[LI];
+    LCursorByte := -1;
+    if LView.Row = LCursorRow then
+      LCursorByte := LCaretByte - LView.RowStart;
+    if FEd.WrapOn then
+      LColOff := LView.ColFrom
+    else
     begin
-      if LI >= LWinCount then
-        Break;                           { 行窗兜底（与 LineCount 同界，防御） }
-      LCursorByte := -1;
-      if (LTop + LI) = LCursorRow then
-        LCursorByte := LCaretByte - FWinStarts[LI];   { 光标离屏局部字节 }
-      PaintLine(ABuf, Integer(ALayout.Side.Y) + 1 + LI, Integer(ALayout.Side.X),
-        LWidth, LGutW, LTop + LI, FWinStarts[LI], LCursorByte,
-        (LTop + LI) = LCursorRow);
+      { wrap 关：水平滚动窗口 [ColOff, ColOff + 正文宽)。左缘按字素上取整
+        到边界（BytePosAfterColP），映射原点取该字素真实列；左侧余列留空，
+        宽字素不被截半（wrap 段则由 LayoutViewport 直接给出 ByteFrom）。 }
+      LColOff := FEd.ColOff;
+      FEd.LineView(LView.Row, LP, LLen);
+      LView.ByteTo := LLen;
+      if LColOff > 0 then
+      begin
+        LView.ByteFrom := BytePosAfterColP(LP, LLen, LColOff);
+        LView.MapCol := RowDisplayColP(LP, LLen, LView.ByteFrom);
+      end
+      else
+      begin
+        LView.ByteFrom := 0;
+        LView.MapCol := 0;
+      end;
+      LView.ColFrom := LColOff;
     end;
+    PaintLine(ABuf, Integer(ALayout.Side.Y) + 1 + LI, Integer(ALayout.Side.X),
+      LWidth, LGutW, LView.Row, LView.RowStart,
+      LCursorByte, LColOff, LView, LView.Row = LCursorRow);
+  end;
   { E3-T2 页脚栏：栏开即整行强调带 + 栏文（含命中计数；行文优先），
     并让位静态提示/备忘。 }
   FBarWidth := LWidth;
@@ -1268,7 +1418,9 @@ begin
     else
     begin
       FSaveHint := '';                   { 世代已变：保存行文自然失效 }
-      if FEd.UndoBytes > 0 then
+      if FEd.ReadOnly then
+        LNote := kEditorReadOnlyHint
+      else if FEd.UndoBytes > 0 then
         LNote := kEditorUndoHint
       else
         LNote := kEditorIdleHint;

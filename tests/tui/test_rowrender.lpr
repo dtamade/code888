@@ -108,6 +108,11 @@ begin
   Result := True;
 end;
 
+function CellFgIs(const ACell: TCell; AColor: TColor): Boolean;
+begin
+  Result := ColorEquals(ACell.Fg, AColor);
+end;
+
 { 等价腿：同一行体分别走旧 RenderRow 与新 TuiRowWrite，逐 cell 比对。
   AWidth<=0 = 整行；AWidth>0 = 窗口内前缀比对（窗口外由窗口腿单测）。 }
 procedure CheckEquivalence(const AText: AnsiString; ALang: TLangId;
@@ -861,6 +866,326 @@ begin
     'wrap reuses caller capacity');
 end;
 
+{ 列感知断点面（E3-T6 视觉行映射的列坐标单源）：段起点列与宽度步进一致、
+  早停帽只扫前段、两组数组容量复用。 }
+procedure TestWrapBreaksCols;
+var
+  LBreaks, LCols: TTuiWrapBreaks;
+  LAscii, LText: AnsiString;
+  LCnt, LCapB, LCapC, I: Integer;
+  S0, S1: TMemoryStats;
+begin
+  { ASCII 10 字节 / 4 列 → 断点 0/4/8；段起点列 0/4/8 }
+  LAscii := 'abcdefghij';
+  LBreaks := nil;
+  LCols := nil;
+  LCnt := TuiWrapBreaksCols(PAnsiChar(LAscii), System.Length(LAscii), 4,
+    LBreaks, LCols);
+  CheckEqual(Int64(3), Int64(LCnt), 'cols ascii count');
+  CheckEqual(Int64(0), Int64(LBreaks[0]), 'cols ascii break 0');
+  CheckEqual(Int64(4), Int64(LBreaks[1]), 'cols ascii break 1');
+  CheckEqual(Int64(8), Int64(LBreaks[2]), 'cols ascii break 2');
+  CheckEqual(Int64(0), Int64(LCols[0]), 'cols ascii col 0');
+  CheckEqual(Int64(4), Int64(LCols[1]), 'cols ascii col 1');
+  CheckEqual(Int64(8), Int64(LCols[2]), 'cols ascii col 2');
+
+  { CJK '中文abc' / 4 列：中(2)+文(2)=4，断在 'a' 前（字节 6，列 4） }
+  LText := '中文abc';
+  LCnt := TuiWrapBreaksCols(PAnsiChar(LText), System.Length(LText), 4,
+    LBreaks, LCols);
+  CheckEqual(Int64(2), Int64(LCnt), 'cols cjk count');
+  CheckEqual(Int64(6), Int64(LBreaks[1]), 'cols cjk break');
+  CheckEqual(Int64(4), Int64(LCols[1]), 'cols cjk start col');
+
+  { tab 计 4 列：'a'#9'b' / 4 列 → 段起点列 0/1/5 }
+  LText := 'a'#9'b';
+  LCnt := TuiWrapBreaksCols(PAnsiChar(LText), System.Length(LText), 4,
+    LBreaks, LCols);
+  CheckEqual(Int64(3), Int64(LCnt), 'cols tab count');
+  CheckEqual(Int64(1), Int64(LBreaks[1]), 'cols tab break 1');
+  CheckEqual(Int64(2), Int64(LBreaks[2]), 'cols tab break 2');
+  CheckEqual(Int64(1), Int64(LCols[1]), 'cols tab col 1');
+  CheckEqual(Int64(5), Int64(LCols[2]), 'cols tab col 2');
+
+  { 早停：10 字节 / 2 列，AMaxSegs = 2 → 3 个起点（0/2/4）即停；
+    前 2 段区间完全可信（[0,2) [2,4)） }
+  LCnt := TuiWrapBreaksCols(PAnsiChar(LAscii), System.Length(LAscii), 2,
+    LBreaks, LCols, 2);
+  CheckEqual(Int64(3), Int64(LCnt), 'cap early stop count');
+  CheckEqual(Int64(0), Int64(LBreaks[0]), 'cap break 0');
+  CheckEqual(Int64(2), Int64(LBreaks[1]), 'cap break 1');
+  CheckEqual(Int64(4), Int64(LBreaks[2]), 'cap break 2');
+  CheckEqual(Int64(4), Int64(LCols[2]), 'cap col 2');
+  { 帽大于实际段数不截断 }
+  LCnt := TuiWrapBreaksCols(PAnsiChar(LAscii), System.Length(LAscii), 2,
+    LBreaks, LCols, 99);
+  CheckEqual(Int64(5), Int64(LCnt), 'cap above count no truncation');
+
+  { 空行 / 非正列宽：恒 1 段，起点列 0 }
+  LCnt := TuiWrapBreaksCols(nil, 0, 10, LBreaks, LCols);
+  CheckEqual(Int64(1), Int64(LCnt), 'cols empty count');
+  CheckEqual(Int64(0), Int64(LBreaks[0]), 'cols empty break');
+  CheckEqual(Int64(0), Int64(LCols[0]), 'cols empty col');
+  LText := 'abc';
+  LCnt := TuiWrapBreaksCols(PAnsiChar(LText), 3, 0, LBreaks, LCols);
+  CheckEqual(Int64(1), Int64(LCnt), 'cols zero width count');
+  CheckEqual(Int64(0), Int64(LCols[0]), 'cols zero width col');
+
+  { 列坐标与宽度步进单源一致：每个断点列 == RowDisplayColP(断点) }
+  LText := '中a'#9'b汉c';
+  LCnt := TuiWrapBreaksCols(PAnsiChar(LText), System.Length(LText), 3,
+    LBreaks, LCols);
+  for I := 0 to LCnt - 1 do
+    CheckEqual(Int64(RowDisplayColP(PAnsiChar(LText), System.Length(LText),
+      LBreaks[I])), Int64(LCols[I]), 'cols col single source @' + IToS(I));
+
+  { 稳态零分配：两组数组预热后 20 轮不扩不分配 }
+  LCnt := TuiWrapBreaksCols(PAnsiChar(LAscii), System.Length(LAscii), 2,
+    LBreaks, LCols);
+  LCapB := System.Length(LBreaks);
+  LCapC := System.Length(LCols);
+  CheckTrue(TryEnableGlobalMemoryTracking, 'wrap cols memtrack installed');
+  ResetGlobalMemoryTracker;
+  S0 := GetGlobalMemoryStats;
+  for I := 1 to 20 do
+    LCnt := TuiWrapBreaksCols(PAnsiChar(LAscii), System.Length(LAscii), 2,
+      LBreaks, LCols);
+  S1 := GetGlobalMemoryStats;
+  CheckEqual(Int64(0), S1.AllocCount - S0.AllocCount,
+    'wrap cols steady zero heap allocations');
+  CheckEqual(Int64(LCapB), Int64(System.Length(LBreaks)),
+    'wrap cols reuses breaks capacity');
+  CheckEqual(Int64(LCapC), Int64(System.Length(LCols)),
+    'wrap cols reuses col capacity');
+end;
+
+{ E3-T6 视觉段渲染：段外字符不写、段首映射为 0 列、token/选区按段裁剪、
+  tab 与宽字在段内按整字素落格。 }
+procedure TestRowSpan;
+var
+  LBuf: TBuffer;
+  LRow: TTuiRowView;
+  LMap: TColMapArray;
+  LPal: TTuiSyntaxStyleArray;
+  LBase: TStyle;
+  LText: AnsiString;
+  LSels: array[0..0] of TTuiSelRun;
+  LToks: TTuiTokenArray;
+  LScanned, LWidth: Integer;
+begin
+  LBase := BaseStyle;
+  LPal := Palette;
+  LBuf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  try
+    { ASCII 中段：'abcdefghij'[4..9) → 'efghi' 起于 AX，段外不写 }
+    LText := 'abcdefghij';
+    LRow := Default(TTuiRowView);
+    LRow.P := PAnsiChar(LText);
+    LRow.Len := System.Length(LText);
+    LRow.Source := rsScrollback;
+    LRow.SourceTag := 1;
+    LRow.Lang := lgNone;
+    LRow.TokGen := 1;
+    LRow.CaretByte := -1;
+    LRow.ByteFrom := 4;
+    LRow.ByteTo := 9;
+    LRow.ColFrom := 4;
+    TuiRowWrite(LBuf, 0, 2, 6, LRow, LBase, LPal, LMap, True);
+    CheckTrue(System.Copy(RowAsString(LBuf, 0), 1, 8) = '  efghi ',
+      'span ascii prefix, got [' + System.Copy(RowAsString(LBuf, 0), 1, 8) + ']');
+
+    { 列映射段面：从段首起算 0 列，映射值 = 行内绝对列 }
+    LText := 'a'#9'bc';
+    LWidth := TuiRowMapSpan(PAnsiChar(LText), System.Length(LText), 1, 1, 4,
+      LMap, LScanned);
+    CheckEqual(Int64(4), Int64(LWidth), 'span map scanned width');
+    CheckEqual(Int64(2), Int64(LScanned), 'span map scanned bytes');
+    CheckEqual(Int64(1), Int64(LMap[1]), 'span map start col');
+    CheckEqual(Int64(5), Int64(LMap[2]), 'span map tab end col');
+
+    { 宽字段：'汉字测试'[3..6) = '字'，屏幕列 0 起写一格宽字 }
+    LText := '汉字测试';
+    FillSentinel(LBuf, ' ', LBase);
+    LRow.P := PAnsiChar(LText);
+    LRow.Len := System.Length(LText);
+    LRow.ByteFrom := 3;
+    LRow.ByteTo := 6;
+    LRow.ColFrom := 2;
+    TuiRowWrite(LBuf, 0, 0, 4, LRow, LBase, LPal, LMap, True);
+    CheckTrue(CellGlyphAsString(LBuf.CellAt(0, 0)^) = '字',
+      'span wide glyph starts at col 0');
+    CheckEqual(Int64(2), Int64(LBuf.CellAt(0, 0)^.Width), 'span wide width');
+
+    { token 裁剪：关键字段跨段首，可见部分仍着 token 色 }
+    LText := 'procedure Run;';
+    FillSentinel(LBuf, ' ', LBase);
+    LToks := TokenizeLine(LText, lgPascal);
+    LRow.P := PAnsiChar(LText);
+    LRow.Len := System.Length(LText);
+    LRow.ByteFrom := 4;
+    LRow.ByteTo := 10;
+    LRow.ColFrom := 4;
+    if System.Length(LToks) > 0 then
+    begin
+      LRow.Tokens := @LToks[0];
+      LRow.TokCount := System.Length(LToks);
+    end;
+    TuiRowWrite(LBuf, 0, 0, 8, LRow, LBase, LPal, LMap, True);
+    CheckTrue(System.Copy(RowAsString(LBuf, 0), 1, 6) = 'edure ',
+      'span token glyphs, got [' + System.Copy(RowAsString(LBuf, 0), 1, 6) + ']');
+    CheckTrue(CellFgIs(LBuf.CellAt(0, 0)^, LPal[Ord(tkKeyword)].Fg),
+      'span token color clipped at span start');
+
+    { 选区裁剪：绝对列 [0..8) 在段 [4..12) 内 = 屏幕列 0..4 反色 }
+    LText := 'abcdefghijklmnop';
+    FillSentinel(LBuf, ' ', LBase);
+    LRow.P := PAnsiChar(LText);
+    LRow.Len := System.Length(LText);
+    LRow.ByteFrom := 4;
+    LRow.ByteTo := 12;
+    LRow.ColFrom := 4;
+    LRow.Tokens := nil;
+    LRow.TokCount := 0;
+    LSels[0].ColFrom := 0;
+    LSels[0].ColTo := 8;
+    LRow.SelRuns := @LSels[0];
+    LRow.SelCount := 1;
+    LRow.SelHash := TuiSelRunsHash(@LSels[0], 1);
+    TuiRowWrite(LBuf, 0, 0, 8, LRow, LBase, LPal, LMap, True);
+    CheckTrue(CellFgIs(LBuf.CellAt(0, 0)^, LBase.Bg),
+      'span selection inverted at 0');
+    CheckTrue(CellFgIs(LBuf.CellAt(3, 0)^, LBase.Bg),
+      'span selection inverted at 3');
+    CheckTrue(CellFgIs(LBuf.CellAt(4, 0)^, LBase.Fg),
+      'span selection ends at 4');
+  finally
+    LBuf.Free;
+  end;
+end;
+
+procedure TestRowSpanSegmentEdges;
+var
+  LBuf: TBuffer;
+  LRow: TTuiRowView;
+  LMap: TColMapArray;
+  LPal: TTuiSyntaxStyleArray;
+  LBase: TStyle;
+  LText: AnsiString;
+  LSels: array[0..0] of TTuiSelRun;
+  LToks: TTuiTokenArray;
+begin
+  LBase := BaseStyle;
+  LPal := Palette;
+  LBuf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  try
+    { ① 非末段内容宽 < 窗宽（宽字素提前断行）：右侧必须回填空白。
+       'ab字cd' 段 [0,2) 宽 2、窗宽 3 → col 2 = 空格（宽字素整体进下一段）。 }
+    LText := 'ab'#$E5#$AD#$97'cd';
+    FillSentinel(LBuf, '.', LBase);
+    LRow := Default(TTuiRowView);
+    LRow.P := PAnsiChar(LText);
+    LRow.Len := System.Length(LText);
+    LRow.Source := rsEditor;
+    LRow.SourceTag := 1;
+    LRow.Lang := lgNone;
+    LRow.TokGen := 1;
+    LRow.CaretByte := -1;
+    LRow.ByteFrom := 0;
+    LRow.ByteTo := 2;
+    LRow.ColFrom := 0;
+    TuiRowWrite(LBuf, 0, 0, 3, LRow, LBase, LPal, LMap, True);
+    CheckTrue(System.Copy(RowAsString(LBuf, 0), 1, 3) = 'ab ',
+      'segment tail blank on wide glyph break, got [' +
+      System.Copy(RowAsString(LBuf, 0), 1, 3) + ']');
+
+    { ② 段止硬界：token 跨段止时只写本段字节（不能把下一段字符提前露出）。 }
+    LText := 'aa procedure bb';
+    FillSentinel(LBuf, '.', LBase);
+    LToks := TokenizeLine(LText, lgPascal);
+    LRow.P := PAnsiChar(LText);
+    LRow.Len := System.Length(LText);
+    LRow.ByteFrom := 0;
+    LRow.ByteTo := 4;
+    LRow.ColFrom := 0;
+    LRow.Tokens := nil;
+    LRow.TokCount := 0;
+    if System.Length(LToks) > 0 then
+    begin
+      LRow.Tokens := @LToks[0];
+      LRow.TokCount := System.Length(LToks);
+    end;
+    TuiRowWrite(LBuf, 0, 0, 8, LRow, LBase, LPal, LMap, True);
+    CheckTrue(System.Copy(RowAsString(LBuf, 0), 1, 8) = 'aa p    ',
+      'token clipped at segment end, got [' +
+      System.Copy(RowAsString(LBuf, 0), 1, 8) + ']');
+
+    { ③ 选区跨段止：绝对列 [8..14) ∩ 段 [4..12) = 屏幕列 4..7 反色。 }
+    LText := 'abcdefghijklmnop';
+    FillSentinel(LBuf, ' ', LBase);
+    LRow.P := PAnsiChar(LText);
+    LRow.Len := System.Length(LText);
+    LRow.ByteFrom := 4;
+    LRow.ByteTo := 12;
+    LRow.ColFrom := 4;
+    LRow.Tokens := nil;
+    LRow.TokCount := 0;
+    LSels[0].ColFrom := 8;
+    LSels[0].ColTo := 14;
+    LRow.SelRuns := @LSels[0];
+    LRow.SelCount := 1;
+    LRow.SelHash := TuiSelRunsHash(@LSels[0], 1);
+    TuiRowWrite(LBuf, 0, 0, 8, LRow, LBase, LPal, LMap, True);
+    CheckTrue(CellFgIs(LBuf.CellAt(3, 0)^, LBase.Fg),
+      'span selection: before run keeps base');
+    CheckTrue(CellFgIs(LBuf.CellAt(4, 0)^, LBase.Bg),
+      'span selection: run starts inverted at 4');
+    CheckTrue(CellFgIs(LBuf.CellAt(7, 0)^, LBase.Bg),
+      'span selection: run ends inverted at 7');
+
+    { ④ 水平滚动左缘（E3-T6）：切点落宽字素内部 → 上取整到字素边界，
+      MapCol = 该字素真实列（屏幕列 = MapCol − ColFrom）；左余列留空。 }
+    LText := 'a'#$E4#$B8#$AD'b'#$E4#$B8#$AD'c';   { a中b中c = 7 列 }
+    FillSentinel(LBuf, '.', LBase);
+    { 页契约：整块先以正文底铺满（左余列由此得空白）。 }
+    LBuf.FillRect(TRect.Make(0, 0, BW, 1), ' ', LBase);
+    LRow.P := PAnsiChar(LText);
+    LRow.Len := System.Length(LText);
+    LRow.ByteFrom := BytePosAfterColP(PAnsiChar(LText), System.Length(LText), 2);
+    LRow.ByteTo := System.Length(LText);
+    LRow.ColFrom := 2;
+    LRow.MapCol := RowDisplayColP(PAnsiChar(LText), System.Length(LText),
+      LRow.ByteFrom);
+    LRow.Tokens := nil;
+    LRow.TokCount := 0;
+    LRow.SelRuns := nil;
+    LRow.SelCount := 0;
+    LRow.SelHash := 0;
+    CheckEqual(Int64(4), Int64(LRow.ByteFrom),
+      'hscroll: left edge snaps past straddling wide glyph');
+    CheckEqual(Int64(3), Int64(LRow.MapCol),
+      'hscroll: map origin = glyph true column');
+    TuiRowWrite(LBuf, 0, 0, 5, LRow, LBase, LPal, LMap, True);
+    CheckTrue(CellGlyphAsString(LBuf.CellAt(0, 0)^) = ' ',
+      'hscroll: partial glyph column left blank');
+    CheckTrue(CellGlyphAsString(LBuf.CellAt(1, 0)^) = 'b',
+      'hscroll: first full glyph at offset column');
+    CheckTrue(CellGlyphAsString(LBuf.CellAt(2, 0)^) = '中',
+      'hscroll: wide glyph follows at true column');
+    CheckTrue(CellGlyphAsString(LBuf.CellAt(4, 0)^) = 'c',
+      'hscroll: tail glyph at true column');
+    { MapCol 缺省（0）的旧段视图回落 ColFrom：屏幕列 0 起写。 }
+    LRow.MapCol := 0;
+    LRow.ByteFrom := 4;
+    LRow.ColFrom := 4;
+    FillSentinel(LBuf, '.', LBase);
+    TuiRowWrite(LBuf, 0, 0, 5, LRow, LBase, LPal, LMap, True);
+    CheckTrue(CellGlyphAsString(LBuf.CellAt(0, 0)^) = 'b',
+      'legacy segment view falls back to ColFrom origin');
+  finally
+    LBuf.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui rowrender (E3-T3 W1b)');
   T.Test('equivalence whole line (E3-T3)', @TestEquivalenceWholeLine);
@@ -873,6 +1198,9 @@ begin
   T.Test('selection invert keeps attributes (E3-T8)', @TestSelectionInvertKeepsAttributes);
   T.Test('hashes and pins (E3-T3)', @TestHashes);
   T.Test('wrap breaks pure algorithm (E3-T6)', @TestWrapBreaksPure);
+  T.Test('wrap breaks column-aware (E3-T6)', @TestWrapBreaksCols);
+  T.Test('row span render (E3-T6)', @TestRowSpan);
+  T.Test('row span segment edges (E3-T6)', @TestRowSpanSegmentEdges);
   if not T.Run then
     Halt(1);
 end.

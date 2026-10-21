@@ -246,12 +246,18 @@ begin
   end;
 end;
 
-{ ── file：打开门四 verdict ── }
+{ ── file：打开门四 verdict（E3-T6 加只读降级带） ── }
 procedure TestFileOpenGate;
 begin
   CheckTrue(FileOpenCheck(10, False, True) = fovOk, 'small utf8 ok');
   CheckTrue(FileOpenCheck(CODE888_TUI_FILE_MAX_BYTES + 1, False, True) =
-    fovOverCap, 'over cap');
+    fovReadOnlyOverCap, 'over write cap -> read-only');
+  CheckTrue(FileOpenCheck(CODE888_TUI_FILE_READONLY_MAX_BYTES, False, True) =
+    fovReadOnlyOverCap, 'read cap edge -> read-only');
+  CheckTrue(FileOpenCheck(CODE888_TUI_FILE_READONLY_MAX_BYTES + 1, False,
+    True) = fovOverCap, 'over read cap -> refused');
+  CheckTrue(FileOpenCheck(CODE888_TUI_FILE_READONLY_MAX_BYTES + 1, True,
+    False) = fovOverCap, 'read cap precedes nul/encoding');
   CheckTrue(FileOpenCheck(CODE888_TUI_FILE_MAX_BYTES, False, True) = fovOk,
     'cap edge ok');
   CheckTrue(FileOpenCheck(10, True, True) = fovBinary, 'nul binary');
@@ -671,8 +677,8 @@ const
 begin
   CheckTrue(EditorOpenVerdictOf(tfrOk, 5, 5, False, True) = eovOk,
     'verdict ok at cap edge');
-  CheckTrue(EditorOpenVerdictOf(tfrOk, 10, 5, False, True) = eovOverCap,
-    'verdict byte len over cap');
+  CheckTrue(EditorOpenVerdictOf(tfrOk, 10, 5, False, True) =
+    eovReadOnlyOverCap, 'verdict over narrower cap -> read-only');
   CheckTrue(EditorOpenVerdictOf(tfrTooLarge, 10, 999999, False, True) =
     eovOverCap, 'verdict too-large status precedence');
   CheckTrue(EditorOpenVerdictOf(tfrNotFound, 0, 0, False, True) = eovIoError,
@@ -684,7 +690,12 @@ begin
   CheckTrue(EditorOpenVerdictOf(tfrOk, 3, 8, False, False) = eovBadEncoding,
     'verdict non-utf8 -> bad encoding');
   CheckTrue(EditorOpenVerdictOf(tfrOk, kBig, kBig + 100, False, True) =
-    eovOverCap, 'verdict version cap still holds');
+    eovReadOnlyOverCap, 'verdict write-cap band -> read-only');
+  CheckTrue(EditorOpenVerdictOf(tfrOk,
+    CODE888_TUI_FILE_READONLY_MAX_BYTES + 1, kBig, False, True) =
+    eovOverCap, 'verdict over read cap -> refused');
+  CheckTrue(EditorOpenVerdictOf(tfrOk, CODE888_TUI_FILE_READONLY_MAX_BYTES,
+    kBig, False, True) = eovReadOnlyOverCap, 'verdict read cap edge');
 end;
 
 { ── 归一：BOM 剥离 + CRLF/CR → LF（保存形状回写见 save shape 往返腿） ── }
@@ -796,6 +807,118 @@ begin
 end;
 
 { ── 打开/关闭 + 行表 + 升级面在场 ── }
+procedure TestFilestateWrapViewport;
+var
+  LEd: TEditorFile;
+  LText: string;
+  LRows: array[0..7] of TEditorVisualRow;
+  LRow, LSeg, LCount, LStart, LEnd: Integer;
+begin
+  LText := 'abcdefghijklmnopqrstuvwxy'#10'ab'#10;
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('wrap.txt', LText, lgNone), 'wrap fixture opens');
+    CheckTrue(LEd.WrapOn, 'wrap defaults on');
+    CheckEqual(Int64(3), Int64(LEd.SegCountOf(0, 10)), '25 chars -> 3 segments');
+    CheckEqual(Int64(1), Int64(LEd.SegCountOf(1, 10)), 'short line one segment');
+
+    { 字节 → (源码行, 视觉段)：段首字节归下一段，断点不吸附上行 }
+    CheckTrue(LEd.SegmentOfByte(0, 10, LRow, LSeg) and (LRow = 0) and
+      (LSeg = 0), 'byte 0 -> row 0 seg 0');
+    CheckTrue(LEd.SegmentOfByte(9, 10, LRow, LSeg) and (LSeg = 0),
+      'byte 9 -> seg 0');
+    CheckTrue(LEd.SegmentOfByte(10, 10, LRow, LSeg) and (LSeg = 1),
+      'break byte starts seg 1');
+    CheckTrue(LEd.SegmentOfByte(24, 10, LRow, LSeg) and (LSeg = 2),
+      'last byte -> seg 2');
+
+    { 视口映射：3 段 + 1 短行 + 尾空行 = 5 视觉行；段区间/段位/列起点 }
+    LCount := LEd.LayoutViewport(10, 8, LRows);
+    CheckEqual(Int64(5), Int64(LCount), 'viewport visual row count');
+    CheckEqual(Int64(10), Int64(LEd.WrapCols), 'viewport sets wrap cols');
+    CheckEqual(Int64(0), Int64(LRows[0].Row), 'vis0 row');
+    CheckEqual(Int64(0), Int64(LRows[0].ByteFrom), 'vis0 from');
+    CheckEqual(Int64(10), Int64(LRows[0].ByteTo), 'vis0 to');
+    CheckEqual(Int64(0), Int64(LRows[0].ColFrom), 'vis0 col');
+    CheckTrue(LRows[0].FirstSeg and (not LRows[0].LastSeg), 'vis0 seg flags');
+    CheckEqual(Int64(10), Int64(LRows[1].ByteFrom), 'vis1 from');
+    CheckEqual(Int64(10), Int64(LRows[1].ColFrom), 'vis1 col');
+    CheckEqual(Int64(20), Int64(LRows[2].ByteFrom), 'vis2 from');
+    CheckEqual(Int64(25), Int64(LRows[2].ByteTo), 'vis2 to');
+    CheckEqual(Int64(20), Int64(LRows[2].ColFrom), 'vis2 col');
+    CheckTrue((not LRows[2].FirstSeg) and LRows[2].LastSeg, 'vis2 seg flags');
+    CheckEqual(Int64(1), Int64(LRows[3].Row), 'vis3 row');
+    CheckEqual(Int64(2), Int64(LRows[3].ByteTo), 'vis3 to');
+    CheckTrue(LRows[3].LastSeg, 'vis3 last segment');
+    CheckEqual(Int64(2), Int64(LRows[4].Row), 'vis4 tail row');
+
+    CheckTrue(LEd.RowAtVisual(2, 10, LRow, LSeg) and (LRow = 0) and
+      (LSeg = 2), 'visual 2 -> row 0 seg 2');
+    CheckTrue(LEd.RowAtVisual(3, 10, LRow, LSeg) and (LRow = 1) and
+      (LSeg = 0), 'visual 3 -> row 1 seg 0');
+    CheckFalse(LEd.RowAtVisual(5, 10, LRow, LSeg), 'visual past end false');
+
+    { 垂直移动按视觉行 + 屏幕列保持（短行钳到段宽） }
+    LEd.Editor.MoveTo(3);
+    LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
+    CheckEqual(Int64(13), Int64(LEd.CaretByte), 'down keeps column across break');
+    LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
+    CheckEqual(Int64(23), Int64(LEd.CaretByte), 'down into last segment');
+    LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
+    CheckEqual(Int64(28), Int64(LEd.CaretByte), 'down clamps to short line end');
+    LEd.KeyOp(KeyCodeEvent(kcDown, []).Key);
+    CheckEqual(Int64(29), Int64(LEd.CaretByte), 'down into tail empty row');
+
+    { 选区跨断点：单步 Shift+Down 覆盖断点两侧 }
+    LEd.Editor.MoveTo(3);
+    LEd.VisualMove(1, True);
+    LEd.Editor.SelectionSpan(LStart, LEnd);
+    CheckEqual(Int64(3), Int64(LStart), 'wrap selection anchor');
+    CheckEqual(Int64(13), Int64(LEnd), 'wrap selection endpoint');
+    CheckTrue(LEd.SelectedText = 'defghijklm', 'wrap selection text');
+
+    { 页滚按视觉行：向下 1 段，再向下 3 行到末屏（5 视觉行 → 顶=2） }
+    LEd.Editor.MoveTo(0);
+    LEd.FollowCursorVisual(10, 3, 0, 0);
+    CheckEqual(Int64(0), Int64(LEd.TopRow), 'top row starts 0');
+    CheckTrue(LEd.ScrollPage(1, 3), 'page step moves segment');
+    CheckEqual(Int64(4), Int64(LEd.LayoutViewport(10, 8, LRows)),
+      'viewport from second segment');
+    CheckEqual(Int64(10), Int64(LRows[0].ByteFrom), 'page step -> seg 1');
+    CheckTrue(LEd.ScrollPage(-1, 3), 'page step back');
+    CheckEqual(Int64(5), Int64(LEd.LayoutViewport(10, 8, LRows)),
+      'viewport back to five rows');
+    CheckEqual(Int64(0), Int64(LRows[0].ByteFrom), 'page step back -> seg 0');
+    CheckTrue(LEd.ScrollPage(3, 3), 'page down to last screen');
+    LEd.LayoutViewport(10, 3, LRows);
+    CheckEqual(Int64(20), Int64(LRows[0].ByteFrom), 'last screen top = seg 2');
+    CheckEqual(Int64(0), Int64(LRows[0].Row), 'last screen same row');
+
+    { wrap 关：单行一段 + 水平滚动 + 页头列区间判据 }
+    LEd.Editor.MoveTo(0);
+    LEd.FollowCursor(8, 0);
+    LEd.SetWrap(False);
+    CheckFalse(LEd.WrapOn, 'wrap off');
+    CheckEqual(Int64(1), Int64(LEd.SegCountOf(0, 10)), 'wrap off one segment');
+    CheckEqual(Int64(3), Int64(LEd.LayoutViewport(10, 8, LRows)),
+      'wrap off source rows');
+    CheckEqual(Int64(0), Int64(LRows[0].ColFrom), 'wrap off col from 0');
+    CheckTrue(LEd.HScrollActive(10), 'overflow marks hscroll active');
+    CheckFalse(LEd.HScrollActive(25), 'exact fit not hscroll active');
+    CheckTrue(LEd.ScrollColumns(8, 10), 'scroll right 8');
+    CheckEqual(Int64(8), Int64(LEd.ColOff), 'col off 8');
+    CheckTrue(LEd.ScrollColumns(100, 10), 'scroll right clamps');
+    CheckEqual(Int64(15), Int64(LEd.ColOff), 'col off clamp = max width - cols');
+    CheckTrue(LEd.ScrollColumns(-100, 10), 'scroll left clamps');
+    CheckEqual(Int64(0), Int64(LEd.ColOff), 'col off back to 0');
+    CheckTrue(LEd.ScrollColumns(4, 10), 'scroll right again');
+    CheckTrue(LEd.ToggleWrap, 'toggle wrap on');
+    CheckEqual(Int64(0), Int64(LEd.ColOff), 'wrap on resets horizontal offset');
+  finally
+    LEd.Free;
+  end;
+end;
+
 procedure TestFilestateOpenClose;
 var
   LEd: TEditorFile;
@@ -836,6 +959,118 @@ begin
     CheckTrue(LEd.EditorContent = '', 'buffer gone after close');
   finally
     LEd.Free;
+  end;
+end;
+
+{ ── E3-T6 只读降级（写帽 < 文件 ≤ 读帽）：浏览/查找/复制可用，编辑与
+   保存 fail-closed；页头/页脚显式标注 ── }
+procedure TestFilestateReadOnly;
+var
+  LEd: TEditorFile;
+  LText, LBefore, LSaveText, LSavePath: string;
+  LStatus: TuiFileReadStatus;
+  LFail: string;
+  LBig: string;
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  LText := 'alpha beta'#10'gamma delta'#10'alpha omega';
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('ro.txt', LText, lgNone, feLf, False, True),
+      'read-only open succeeds');
+    CheckTrue(LEd.ReadOnly, 'read-only flag set');
+    CheckEqual(Int64(0), Int64(LEd.UndoBytes),
+      'read-only reports no undo history');
+    CheckTrue(LEd.DirtyFlag = fdsClean, 'read-only opens clean');
+    LBefore := LEd.EditorContent;
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('x'), []).Key) = ekoConsumed,
+      'printable consumed');
+    CheckTrue(LEd.EditorContent = LBefore, 'printable does not write');
+    CheckTrue(LEd.NoteText = EditorReadOnlyEditNote, 'edit note surfaced');
+    LEd.KeyOp(KeyCodeEvent(kcEnter, []).Key);
+    CheckTrue(LEd.EditorContent = LBefore, 'enter does not write');
+    LEd.KeyOp(KeyCodeEvent(kcTab, []).Key);
+    CheckTrue(LEd.EditorContent = LBefore, 'tab does not write');
+    LEd.KeyOp(KeyCodeEvent(kcBackspace, []).Key);
+    CheckTrue(LEd.EditorContent = LBefore, 'backspace does not write');
+    LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
+    CheckTrue(LEd.EditorContent = LBefore, 'ctrl+z does not write');
+    LEd.KeyOp(KeyCharEvent(Ord('v'), [kmCtrl]).Key);
+    CheckTrue(LEd.EditorContent = LBefore, 'ctrl+v does not write');
+    LEd.KeyOp(KeyCodeEvent(kcDown, [kmAlt]).Key);
+    CheckTrue(LEd.EditorContent = LBefore, 'alt+down (line move) blocked');
+    CheckFalse(LEd.PasteAtCaret('zz'), 'paste refused');
+    CheckTrue(LEd.EditorContent = LBefore, 'paste leaves buffer');
+    CheckFalse(LEd.InsertTab, 'tab insert refused');
+    CheckFalse(LEd.OutdentLine, 'outdent refused');
+    LEd.EnterWithIndent;
+    CheckTrue(LEd.EditorContent = LBefore, 'enter-with-indent refused');
+    CheckFalse(LEd.SaveBegin(LSavePath, LSaveText), 'save refused');
+    CheckTrue(LSavePath = '', 'no save path emitted');
+    { 浏览/选区/查找可用（只读面不是死面） }
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcRight, []).Key) = ekoConsumed,
+      'arrow consumed');
+    CheckEqual(Int64(1), Int64(LEd.CaretByte), 'arrow moved caret');
+    CheckTrue(LEd.SelectToByte(0, 5), 'selection works');
+    CheckTrue(LEd.SelectedText = 'alpha', 'selected text readable');
+    CheckEqual(Int64(2), Int64(LEd.FindBegin('alpha', False)),
+      'search works in read-only');
+    CheckFalse(LEd.ReplaceCurrent('X'), 'replace refused');
+    CheckTrue(LEd.EditorContent = LBefore, 'replace leaves buffer');
+    CheckEqual(Int64(0), Int64(LEd.ReplaceAllOccurrences('X')),
+      'replace all refused');
+    CheckTrue(LEd.GotoLine(2), 'goto works');
+    { 外部写回 = 视图更新，不置脏 }
+    LEd.ApplyExternal('new'#10'content');
+    CheckTrue(LEd.DirtyFlag = fdsClean, 'external reload stays clean');
+    CheckTrue(LEd.EditorContent = 'new'#10'content', 'external reload applied');
+    CheckTrue(LEd.ReadOnly, 'read-only survives reload');
+  finally
+    LEd.Free;
+  end;
+
+  { 会话级：1.2 MiB（写帽 + 200 KiB）→ 只读打开 + 页头/页脚标注 }
+  System.SetLength(LBig, 1200 * 1024);
+  FillChar(LBig[1], System.Length(LBig), Ord('a'));
+  LBig := LBig + #10 + 'needle';
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 8);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 8), TCell(CELL_EMPTY));
+  try
+    LStatus := tfrOk;
+    CheckTrue(Ctl.Open('big.txt', LBig, LStatus,
+      Int64(System.Length(LBig)), False, True, '', LFail),
+      '1.2 MiB read-only open succeeds');
+    CheckTrue(Ctl.Ed.ReadOnly, 'page is read-only');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('只读：超出编辑帽', LB.RowAsString(0)) > 0,
+      'header marks read-only cap');
+    CheckTrue(Pos('只读面', LB.RowAsString(7)) > 0, 'footer hint read-only');
+    LBefore := Ctl.Ed.EditorContent;
+    Ctl.KeyOp(KeyCharEvent(Ord('x'), []).Key, LEffects, LHandled);
+    CheckTrue(LHandled, 'read-only page swallows edit key');
+    CheckTrue(Ctl.Ed.EditorContent = LBefore, '1.2 MiB buffer untouched');
+    CheckTrue(Ctl.SaveBegin(LSavePath, LSaveText) = False,
+      'page save refused');
+    CheckTrue(Pos('禁用', LB.RowAsString(7)) = 0,
+      'note takes a later render (memo key)');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('禁用', LB.RowAsString(7)) > 0,
+      'footer shows read-only edit note');
+    CheckEqual(Int64(1), Int64(Ctl.Ed.FindBegin('needle', False)),
+      'search works on 1.2 MiB read-only page');
+    CheckTrue(Ctl.Ed.SelectToByte(0, 5), 'selection works on 1.2 MiB');
+    CheckTrue(Ctl.Ed.SelectedText = 'aaaaa', 'selected bytes readable');
+  finally
+    LB.Free;
+    Ctl.Free;
   end;
 end;
 
@@ -2616,6 +2851,132 @@ begin
   end;
 end;
 
+procedure TestEditorPageWrapRender;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LSel, LTextStyle, LInvSel, LInvText: TStyle;
+  LText: string;
+  LStart, LEnd, I: Integer;
+  S0, S1: TMemoryStats;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  LSel := ThemeStyleSelection(Th);
+  LTextStyle := ThemeStyleText(Th);
+  LInvSel := RenderRowInvertStyle(LSel);
+  LInvText := RenderRowInvertStyle(LTextStyle);
+  LText := '';
+  for I := 1 to 6 do
+    LText := LText + '0123456789';
+  LText := LText + #10'tail';
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 30, 8);       { 头 1 + 正文 6 + 脚 1 }
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 30, 8), TCell(CELL_EMPTY));
+  try
+    CheckTrue(Ctl.Open('w.txt', LText, tfrOk, System.Length(LText), False,
+      True, '', LFail), 'wrap page opens');
+    Ctl.Render(LB, L);
+    { 正文 27 列，末列留给续行标记 → 内容宽 26：60 字符 = 26 + 26 + 8。 }
+    CheckEqual(Int64(26), Int64(Ctl.Ed.WrapCols),
+      'body 27 reserves last column for marker');
+    CheckTrue(System.Copy(RowAsString(LB, 1), 1, 4) = ' 1 0',
+      'first segment starts after gutter');
+    CheckTrue(System.Copy(RowAsString(LB, 1), 4, 26) = System.Copy(LText, 1, 26),
+      'first segment body');
+    CheckTrue(System.Copy(RowAsString(LB, 2), 1, 3) = '   ',
+      'continuation row gutter blank');
+    CheckTrue(System.Copy(RowAsString(LB, 2), 4, 26) = System.Copy(LText, 27, 26),
+      'second segment body');
+    CheckTrue(CellGlyphAsString(LB.CellAt(29, 2)^) = '↪',
+      'wrap marker at continuation row end');
+    CheckTrue(System.Copy(RowAsString(LB, 3), 4, 8) = System.Copy(LText, 53, 8),
+      'third segment body');
+    CheckTrue(CellGlyphAsString(LB.CellAt(29, 3)^) = ' ',
+      'last segment carries no marker');
+    CheckTrue(System.Copy(RowAsString(LB, 4), 1, 8) = ' 2 tail ',
+      'next source line on its own row');
+    CheckTrue(ColorEquals(LB.CellAt(3, 1)^.Fg, LInvSel.Fg) and
+      ColorEquals(LB.CellAt(3, 1)^.Bg, LInvSel.Bg),
+      'caret block on first segment');
+
+    { 光标跨视觉段：byte 30 → 段 1 相对列 4，块落第二视觉行。 }
+    Ctl.Ed.Editor.MoveTo(30);
+    Ctl.Render(LB, L);
+    CheckTrue(ColorEquals(LB.CellAt(7, 2)^.Fg, LInvSel.Fg) and
+      ColorEquals(LB.CellAt(7, 2)^.Bg, LInvSel.Bg),
+      'caret block on continuation segment');
+    CheckTrue(ColorEquals(LB.CellAt(3, 1)^.Bg, LSel.Bg),
+      'first segment falls back to cursor-row base');
+
+    { 选区跨源码行 + 跨视觉段：锚在行 1 尾（byte 65），光标回行 0（byte 55）。
+      行 0 = 光标行（selection 底），行 1 = 非光标行（文本底反色）。 }
+    CheckTrue(Ctl.Ed.SelectToByte(65, 55), 'select line 1 end back to line 0');
+    Ctl.Render(LB, L);
+    CheckEqual(Int64(0), Int64(Ctl.Ed.Editor.CursorRow),
+      'selection anchor keeps cursor on line 0');
+    { 行 0 末视觉段（0-based cols 52..59 落缓冲行 3、正文 x=3）：col 54 未选，
+      col 55 起选中（反色基于光标行 selection 底）。 }
+    CheckTrue(ColorEquals(LB.CellAt(5, 3)^.Bg, LSel.Bg),
+      'unselected last-segment tail keeps cursor-row base');
+    CheckTrue(ColorEquals(LB.CellAt(6, 3)^.Fg, LInvSel.Fg) and
+      ColorEquals(LB.CellAt(6, 3)^.Bg, LInvSel.Bg),
+      'selection in last visual segment inverted from cursor-row base');
+    { 行 1 全选（非光标行）：文本底反色 }
+    CheckTrue(ColorEquals(LB.CellAt(3, 4)^.Fg, CELL_EMPTY.Fg) and
+      ColorEquals(LB.CellAt(3, 4)^.Bg, LInvText.Bg),
+      'selection inverted from text base on wrapped page');
+
+    { wrap 关：页头显示 1-based 可见列区间；Alt+Right 平移 8 列。先把光标
+      归行首（水平跟随否则会把 55 列处的光标拉进窗内，区间随之右移）。 }
+    Ctl.Ed.Editor.MoveTo(0);
+    Ctl.Ed.KeyOp(KeyCharEvent(Ord('z'), [kmAlt]).Key);
+    Ctl.Render(LB, L);
+    CheckFalse(Ctl.Ed.WrapOn, 'alt+z turns wrap off');
+    CheckTrue(Pos('列 1-27', LB.RowAsString(0)) > 0,
+      'header shows visible column range');
+    CheckTrue(System.Copy(RowAsString(LB, 1), 4, 4) = System.Copy(LText, 1, 4),
+      'wrap off first columns');
+    Ctl.Ed.KeyOp(KeyCodeEvent(kcRight, [kmAlt]).Key);
+    Ctl.Render(LB, L);
+    CheckEqual(Int64(8), Int64(Ctl.Ed.ColOff), 'alt+right scrolls eight columns');
+    CheckTrue(Pos('列 9-35', LB.RowAsString(0)) > 0,
+      'header range follows horizontal offset');
+    CheckTrue(System.Copy(RowAsString(LB, 1), 4, 4) = System.Copy(LText, 9, 4),
+      'wrap off body shifted by offset');
+
+    { wrap 开 + 鼠标：续行落点/跨断点拖选。 }
+    Ctl.Ed.KeyOp(KeyCharEvent(Ord('z'), [kmAlt]).Key);
+    Ctl.Render(LB, L);
+    CheckTrue(Ctl.ApplyMouse(mkDown, mbLeft, 5, 3), 'mouse down on continuation');
+    CheckEqual(Int64(54), Int64(Ctl.Ed.CaretByte),
+      'mouse maps continuation row to source byte');
+    Ctl.ApplyMouse(mkDrag, mbLeft, 4, 1);
+    Ctl.ApplyMouse(mkUp, mbLeft, 4, 1);
+    Ctl.Ed.Editor.SelectionSpan(LStart, LEnd);
+    CheckEqual(Int64(1), Int64(LStart), 'drag selection start across break');
+    CheckEqual(Int64(54), Int64(LEnd), 'drag selection end across break');
+
+    { 稳态整页渲染零堆分配（wrap 断点缓存/视口池/标记均无每帧分配）。 }
+    CheckTrue(TryEnableGlobalMemoryTracking, 'wrap render: memtrack installed');
+    for I := 1 to 5 do
+      Ctl.Render(LB, L);
+    ResetGlobalMemoryTracker;
+    S0 := GetGlobalMemoryStats;
+    for I := 1 to 20 do
+      Ctl.Render(LB, L);
+    S1 := GetGlobalMemoryStats;
+    CheckEqual(Int64(0), S1.AllocCount - S0.AllocCount,
+      'wrap render: 20 steady frames zero heap allocations');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
 { ── R38：diff 行级 tint 端到端（页装配 → 行 token → 渲染 fg）──
   `.diff` 扩展名 → lgDiff（DetectLanguageByTool 单源）→ core 引擎建面；冷开
   前沿 -1 → 渲染全走首屏行级近似（TokenizeDiffLine）；泵到末行后重渲，两类
@@ -3951,7 +4312,9 @@ begin
   T.Test('filestate normalize bom/crlf', @TestFilestateNormalize);
   T.Test('filestate row table + header', @TestFilestateRowTableHeader);
   T.Test('filestate page top follow', @TestFilestatePageTop);
+  T.Test('filestate wrap viewport (E3-T6)', @TestFilestateWrapViewport);
   T.Test('filestate open/close + plane', @TestFilestateOpenClose);
+  T.Test('filestate read-only degrade (E3-T6)', @TestFilestateReadOnly);
   T.Test('filestate key decisions', @TestFilestateKeys);
   T.Test('editor tab/outdent/auto-indent (E3-T1)', @TestEditorTabIndent);
   T.Test('editor footer hint + display clip (E3-T1)', @TestEditorFooterHint);
@@ -3988,6 +4351,7 @@ begin
   T.Test('editor page clipboard (E3-T5)', @TestEditorPageClipboard);
   T.Test('editor page render caret/tab/selection (R27)',
     @TestEditorPageRenderCaretTabSelection);
+  T.Test('editor page wrap render (E3-T6)', @TestEditorPageWrapRender);
   T.Test('editor page diff tint (R38)', @TestEditorPageDiffTint);
   T.Test('loop editor save fail keeps bytes (R27)',
     @TestLoopEditorSaveFailBytes);

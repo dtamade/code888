@@ -641,7 +641,7 @@ check-tui-pixels:
 check-tui-resize:
 	sh scripts/check-tui-resize.sh
 
-# K15 — PTY 场景库（59 场景：tmux 后端 56 跑 + pty-smoke 3 索引；量测 ~60s）
+# K15 — PTY 场景库（61 场景：tmux 后端 58 跑 + pty-smoke 3 索引；量测 ~60s）
 # FH-D2-①：fork/cross 双 yaml 由真探针二进制驱动（先编后跑；探针退出码非零即红）。
 check-tui-pty: layout-rect-probe fork-picker-probe editor-probe
 	sh scripts/run-pty-scenes.sh
@@ -700,7 +700,7 @@ e3t5-cmd-probe: dirs check-core bench-fixtures
 e3t7-stat-probe: dirs check-core
 	sh scripts/compile-pas.sh e3t7_stat_probe $(BIN_DIR)/e3t7_stat_probe probes/e3t7_stat_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
-# G26 — PTY 快照逐字节比对（56 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
+# G26 — PTY 快照逐字节比对（58 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
 	sh scripts/check-tui-snapshots.sh
 

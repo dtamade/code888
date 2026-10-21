@@ -6,11 +6,13 @@ program editor_probe;
   theater): open gate -> first-paint tokens -> doc upgrade tokens ->
   buffer edit + undo (core IInputEditor) -> editor page find/gutter/bar
   (E3-T2: Ctrl+F hits, hit overlay colours, F3 wrap, Ctrl+G clamp,
-  Ctrl+H replace-all + single undo) -> dirty machine -> save temp copy
-  -> re-read verify.
+  Ctrl+H replace-all + single undo) -> wrap/hscroll visual-row stage
+  (`--wrap`: E3-T6 soft-wrap breaks/segment bounds/byte->segment map and
+  real segmented rendering: 200-col line on a 100x30 page = 96+96+8)
+  -> dirty machine -> save temp copy -> re-read verify.
   Prints one computed summary line; PTY scenes assert on its real values.
 
-  Usage: editor_probe <pas-file>
+  Usage: editor_probe <pas-file> [--wrap]
   Exit 0 + `probe=ok` iff every stage holds; else exit 1 with `probe=FAIL`. }
 
 {$I nextpas.core.settings.inc}
@@ -34,6 +36,7 @@ uses
   code888.tui.layout,
   code888.tui.theme,
   code888.tui.port,
+  code888.tui.selection,
   code888.tui.syntax,
   code888.tui.session,
   code888.tui.session.editor,
@@ -78,15 +81,47 @@ var
   LEffects: array[0..1] of TTuiEffect;
   LHandled: Boolean;
   LFindHits, LReplaceN, LCurRow, LLastRow: Integer;
+  LCurVis, LLastVis: Integer;
   LGutterOk, LHitOk, LGotoOk, LUndoOk, LBarOk: Boolean;
   LQuery, LVerdictLine: string;
   LMatBg: TColor;
   LCurStyle: TStyle;
+  { E3-T6 wrap stage（--wrap 才跑；缺省场景摘要行逐字节不变） }
+  LWrapMode, LBoundsOk, LMapOk, LRenderOk: Boolean;
+  LWrapSegs, LFirstLen, LSegStart, LSegEnd: Integer;
+  LBreaks, LColStarts: TTuiWrapBreaks;
+  LWrapPage: TEditorPageCtl;
+  LWrapBuf: TBuffer;
+  LWrapLay: TTuiLayout;
 
 { 格内 glyph（UTF-8）：探针只读一格，不引入测试侧整行夹具。 }
 function ProbeGlyph(ABuf: TBuffer; AX, AY: Integer): string;
 begin
   Result := CellGlyphAsString(ABuf.CellAt(AX, AY)^);
+end;
+
+{ 行片段（按格拼 glyph）：分段渲染比对用，避免引入测试侧 RowAsString。 }
+function ProbeSlice(ABuf: TBuffer; AY, AX, AWidth: Integer): string;
+var
+  K: Integer;
+begin
+  Result := '';
+  for K := 0 to AWidth - 1 do
+    Result := Result + ProbeGlyph(ABuf, AX + K, AY);
+end;
+
+{ 源码行 → 正文屏幕行（0-based）：wrap 视口映射单源（本探针页 100×30，
+  正文 28 行）。软换行让源码行不再与屏幕行一一对应，命中装饰按视觉行取。 }
+function ProbeVisualRow(APage: TEditorPageCtl; ASourceRow: Integer): Integer;
+var
+  LRows: array[0..63] of TEditorVisualRow;
+  LCount, I: Integer;
+begin
+  Result := -1;
+  LCount := APage.Ed.LayoutViewport(APage.Ed.WrapCols, 28, LRows);
+  for I := 0 to LCount - 1 do
+    if LRows[I].Row = ASourceRow then
+      Exit(I);
 end;
 
 constructor TProbeLineSource.Create(const ALines: array of string);
@@ -226,15 +261,20 @@ begin
     LMatBg := ThemeStyleFindMatch(TuiThemeBuild(ttGrokNight)).Bg;
     LPage.Render(LScreen, LLay);
     LCurRow := LPage.Ed.Editor.CursorRow;
-    LHitOk := ColorEquals(LScreen.CellAt(4, 1 + LCurRow)^.Bg, LCurStyle.Bg);
+    LCurVis := ProbeVisualRow(LPage, LCurRow);
+    LHitOk := (LCurVis >= 0) and
+      ColorEquals(LScreen.CellAt(4, 1 + LCurVis)^.Bg, LCurStyle.Bg);
     { F3 → 第 2 命中：当前反色随之前移，第 1 命中降为轻 tint（Surface 底） }
     LLastRow := LCurRow;
+    LLastVis := LCurVis;
     LPage.KeyOp(KeyFunctionEvent(3, []).Key, LEffects, LHandled);
     LPage.Render(LScreen, LLay);
     LCurRow := LPage.Ed.Editor.CursorRow;
-    LHitOk := LHitOk and (LCurRow <> LLastRow) and
-      ColorEquals(LScreen.CellAt(4, 1 + LCurRow)^.Bg, LCurStyle.Bg) and
-      ColorEquals(LScreen.CellAt(4, 1 + LLastRow)^.Bg, LMatBg);
+    LCurVis := ProbeVisualRow(LPage, LCurRow);
+    LHitOk := LHitOk and (LCurRow <> LLastRow) and (LCurVis >= 0) and
+      (LLastVis >= 0) and
+      ColorEquals(LScreen.CellAt(4, 1 + LCurVis)^.Bg, LCurStyle.Bg) and
+      ColorEquals(LScreen.CellAt(4, 1 + LLastVis)^.Bg, LMatBg);
     { F3 环绕回第 1 命中 }
     LPage.KeyOp(KeyFunctionEvent(3, []).Key, LEffects, LHandled);
     LHitOk := LHitOk and (LPage.Ed.FindCursor = 0);
@@ -276,6 +316,66 @@ begin
     LPage.Free;
   end;
 
+  { E3-T6 wrap stage（--wrap）：shipped 编辑页在 100×30 屏上按正文宽断行
+    （末列留给续行标记）。断点/段界/字节→段映射取纯算法真值，分段渲染取
+    真缓冲：续行 gutter 留白、标记只在非末段、内容按 96/96/8 三段铺开。 }
+  LWrapMode := (ParamCount >= 2) and (ParamStr(2) = '--wrap');
+  LWrapSegs := 0;
+  LBoundsOk := False;
+  LMapOk := False;
+  LRenderOk := False;
+  if LWrapMode then
+  begin
+    LFirstLen := System.Pos(#10, LText) - 1;
+    if LFirstLen <= 0 then
+      LFirstLen := System.Length(LText);
+    LWrapPage := TEditorPageCtl.Create(TuiThemeBuild(ttGrokNight));
+    LWrapBuf := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30),
+      TCell(CELL_EMPTY));
+    try
+      LWrapLay := Default(TTuiLayout);
+      LWrapLay.Side := TRect.Make(0, 0, 100, 30);
+      if not LWrapPage.Open(LPath, LText, tfrOk, System.Length(LText), False,
+        True, '', LFailNote) then
+        LOk := False;
+      LWrapPage.Render(LWrapBuf, LWrapLay);
+      LWrapSegs := TuiWrapBreaksCols(PAnsiChar(LText), LFirstLen,
+        LWrapPage.Ed.WrapCols, LBreaks, LColStarts);
+      { 100 列屏 − gutter 3 = 正文 97；末列标记 → 内容宽 96。
+        200 列 = 96 + 96 + 8。 }
+      LBoundsOk := (LWrapPage.Ed.WrapCols = 96) and (LWrapSegs = 3);
+      if LBoundsOk then
+      begin
+        TuiWrapSegment(LBreaks, LWrapSegs, LFirstLen, 0, LSegStart, LSegEnd);
+        LBoundsOk := (LSegStart = 0) and (LSegEnd = 96);
+        TuiWrapSegment(LBreaks, LWrapSegs, LFirstLen, 1, LSegStart, LSegEnd);
+        LBoundsOk := LBoundsOk and (LSegStart = 96) and (LSegEnd = 192);
+        TuiWrapSegment(LBreaks, LWrapSegs, LFirstLen, 2, LSegStart, LSegEnd);
+        LBoundsOk := LBoundsOk and (LSegStart = 192) and (LSegEnd = 200);
+        LMapOk := (TuiWrapSegOf(LBreaks, LWrapSegs, 0) = 0) and
+          (TuiWrapSegOf(LBreaks, LWrapSegs, 95) = 0) and
+          (TuiWrapSegOf(LBreaks, LWrapSegs, 96) = 1) and
+          (TuiWrapSegOf(LBreaks, LWrapSegs, 191) = 1) and
+          (TuiWrapSegOf(LBreaks, LWrapSegs, 192) = 2) and
+          (TuiWrapSegOf(LBreaks, LWrapSegs, 199) = 2);
+      end;
+      LRenderOk :=
+        (ProbeSlice(LWrapBuf, 1, 3, 96) = System.Copy(LText, 1, 96)) and
+        (ProbeSlice(LWrapBuf, 2, 3, 96) = System.Copy(LText, 97, 96)) and
+        (ProbeSlice(LWrapBuf, 3, 3, 8) = System.Copy(LText, 193, 8)) and
+        (ProbeGlyph(LWrapBuf, 99, 1) = '↪') and
+        (ProbeGlyph(LWrapBuf, 99, 2) = '↪') and
+        (ProbeGlyph(LWrapBuf, 99, 3) = ' ') and
+        (ProbeGlyph(LWrapBuf, 1, 2) = ' ') and
+        (ProbeGlyph(LWrapBuf, 1, 3) = ' ');
+      if not (LBoundsOk and LMapOk and LRenderOk) then
+        LOk := False;
+    finally
+      LWrapBuf.Free;
+      LWrapPage.Free;
+    end;
+  end;
+
   { dirty machine }
   LDoc := FileDocClean;
   LDoc := FileDirtyMark(LDoc);
@@ -307,6 +407,12 @@ begin
     ' goto_ok=' + IntToStr(Ord(LGotoOk)) +
     ' replace_all=' + IntToStr(LReplaceN) +
     ' undo_ok=' + IntToStr(Ord(LUndoOk));
+  if LWrapMode then
+    LVerdictLine := LVerdictLine +
+      ' wrap_segs=' + IntToStr(LWrapSegs) +
+      ' wrap_bounds_ok=' + IntToStr(Ord(LBoundsOk)) +
+      ' wrap_map_ok=' + IntToStr(Ord(LMapOk)) +
+      ' wrap_render_ok=' + IntToStr(Ord(LRenderOk));
   if LOk and (LDoc.Dirty = fdsClean) then
     WriteLn('probe=ok' + LVerdictLine)
   else

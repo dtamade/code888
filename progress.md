@@ -12341,3 +12341,34 @@
   - `module-allowlist.txt` 仍为并行 T-51 v2 机器源（本 lane HEAD 未含），新边在本工作树登记并以 enforce 证明 0 未登记，文件按 R843 口径不入本提交。
 - 结论：E3-T7 四链（外部变更/影子撤销/bak/撤销反馈）全绿；节流与失败降级由真实 loop + 真盘腿驱动；性能与空闲门均达判据。
 - 下一步：W6a（wrap 视觉行映射接线 + 水平滚动双态 + >1 MiB 只读降级 + `editor-wrap.yaml`）。
+
+## R850 E-EDITOR3 执行 W6a：wrap 视觉行映射 + 水平滚动双态 + >1 MiB 只读降级（E3-T6 收口）
+
+- 时间：开始 2026-10-21 10:4x；结束 2026-10-21 17:1x（CST）。
+- 目标（Plan X3 W6a = E3-T6）：① wrap 默认开、`Alt+Z` 双态；按字素边界断行 + 断点缓存；`LayoutViewport` 单一视口映射（渲染/鼠标/PgUp/PgDn 同源），续行 `↪` 标记、续行 gutter 留白；② 视觉行上下移动 + 屏幕列保持（`FWantCol`/`FWantCaret`）、跨段选区、鼠标落点/拖拽按视觉行；③ wrap 关水平滚动（`Alt+Left/Right` 步进 8、页头 `列 from-to`、左缘字素上取整、`MapCol` 列映射原点）；④ >1 MiB 只读降级（写帽..读帽四态裁决、编辑/保存 fail-closed、8 MiB 正文完整入 buffer）；⑤ `editor-wrap.yaml` PTY 场景 + 真二进制探针腿。
+- 改动（app 仓，路径限定；**core 零改动**）：
+  - `src/code888.tui.selection.pas`：wrap 断点/分段算法由 `rowrender` 迁入（`TuiWrapBreaks`/`TuiWrapBreaksCols`/`TuiWrapSegment`/`TuiWrapSegOf`）；新增 `BytePosAfterColP`（P/Len 零拷贝面，水平滚动左缘字素上取整）。
+  - `src/code888.tui.rowrender.pas`：`TTuiRowView.MapCol`（列映射原点）；`TuiRowMapOrigin`（`MapCol`，缺省回落 `ColFrom`）；`TuiRowWrite`/`EnsureColMap`/`RenderLine` 键混入 `MapCol`；`TuiRowWriteMapped` 以 `LOff = MapOrigin - AColOff`（≥0）起写、尾段从 `LOff + AMapWidth` 回填；wrap 算法移出（只留消费）。
+  - `src/code888.tui.editor.filestate.pas`：`FWrap`（默认开）/`FWrapCols`/`FTopSeg`/`FColOff`/`FVisRows`；断点缓存 64 行 × 32768 段帽 + 复用 scratch；`VisualMove`/`SegCountOf`/`SegmentOfByte`/`FollowCursorVisual`/`LayoutViewport`/`RowAtVisual`/`ScrollColumns`/`HScrollActive`/`SetWrap`/`ToggleWrap`；`TEditorVisualRow` 增 `RowStart`（行首绝对字节，页内换算单源）；`TEditorOpenVerdict.eovReadOnlyOverCap` + `FReadOnly`（`EditorReadOnlyHeaderNote`/`EditorReadOnlyEditNote` 各一字面量；`UndoBytes` 恒 0；插入/保存入口 fail-closed）；`ByteAtPoint`/`CaretAtPoint` 按视觉行；页头四处十进制改 core `text.conv.IntToStr`。
+  - `src/code888.tui.session.editor.pas`：双态渲染（wrap 开 `WrapCols = 正文宽 − 1`、末列 `↪`、续行 gutter 留白、光标块只画所在段）；wrap 关 `BytePosAfterColP` + `MapCol` + `列 from-to` 页头；`FWantCol` 固定屏幕列；只读页头/页脚行文；**稳态清底分档**（整块只首帧/换手/尺寸变化，稳态只铺头行/脚行/视口末行以下 + 水平左缘余列）；回读跳过面 = 光标行 / 查找帧 / 非末视觉段。
+  - `src/code888.tui.session.pas` / `code888.tui.loop.pas`：`Alt+Z`、`Alt+Left/Right` 键路与页焦点保持（只经既有窄口/键路，无新 I/O）。
+  - 测试：`tests/tui/test_editor.lpr` +3 腿（`filestate read-only degrade (E3-T6)` / `filestate wrap viewport (E3-T6)` / `editor page wrap render (E3-T6)`）→ **61/0/0**；`test_rowrender` +1 腿（`row span segment edges (E3-T6)`，宽字素上取整/部分字形留空/尾段字素落位/`ColFrom` 回落）→ **13/0/0**；`test_selection` +P 面断言 → **14/0/0**。
+  - 探针/夹具/场景：`tests/tui/fixtures/editor-long-line.pas`（首行恰 200 ASCII 字符，13 行）；`programs/editor_probe.lpr` `--wrap` 腿（真页 `LayoutViewport(28)` 下 3 段边界 0/96/192/200、`TuiWrapSegOf` 五点、三段渲染回读、`↪`/空格/空白 gutter）；`tests/tui/pty/editor-wrap.yaml` + 快照；`probes/e3t3_rowrender_probe.lpr` 判据 ③ 改「miss ≤ 行视觉段数」、判据 ④ 冷开改 min-of-rounds（阈值不变）+ 报告 min；`Makefile` 注释同步 61 场景（58 tmux + 3 pty-smoke）。
+  - 文档：`docs/tui/CONTRACT.md §E1.6`（显示态/wrap 几何/视觉行光标/水平滚动/只读降级/页面铺底两档/回读跳过面/探针门径与网格基线）；`docs/remediation.md`（X-B#11 结清 + X-C 两行 + 执行状态）；`tests/tui/fixtures/README.md`。
+- 验证（三数口径 = 通过/失败/跳过；证据 `{SCRATCH}/w6a-*.log`、`{SCRATCH}/test-tui-w6a-final2.log`、`{SCRATCH}/e3t3-w6a-final3.log`）：
+  - `make test-tui` **32 套件 / 1084 passed / 0 failed / 0 skipped，rc=0**（`test_editor` 61、`test_rowrender` 13、`test_selection` 14）。
+  - `make e3t3-rowrender-probe`（W0 基线参数）**fails=0**：稳态行缓存两档 **100.0%（235/235）**、打字每键 miss **1**（段界 1）；整帧 p50 **0.174–0.241ms / 0.174–0.351ms**（门 0.491/0.733）；冷开总墙钟 min **5.452ms**（门 5.748，p50 5.724 仅报告）、单 tick p99 ≤4.058ms（门 16）；稳态每帧堆分配 **0.00**；网格 `C76D737B255E7F87`（wrap 末列预留后的新基线，仅取证）。
+  - `make check-tui-snapshots` **58/58 PASS，rc=0**（新增 `editor-wrap` 唯一新快照；57 既有场景零漂移）。
+  - `make build/bin/editor_probe && editor_probe tests/tui/fixtures/editor-long-line.pas --wrap` → `probe=ok … wrap_segs=3 wrap_bounds_ok=1 wrap_map_ok=1 wrap_render_ok=1`（rc=0）。
+  - `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS — edges=2612 registered=2612 unregistered=0 expired=0**；`make check-core` **PASS（129 能力 = 93 units + 36 symbols，missing 0）**；`make check-duplication` rc=0；`make docs-check` rc=0（32 套件单源一致、链接 OK）。
+  - 性能影响：稳态行缓存由 2.1% → 100%（根因 = 每帧整块铺底清零探针格）；整帧 p50 0.556→0.174ms（档 1）、0.357→0.174ms（档 2，修前同机对照）；冷开 min 5.452ms ≤ 门；wrap 分段/缓存单帧零分配。
+  - 模块边界：wrap 算法归 `selection`（feature 面），`rowrender` 只消费；`filestate` 仍零 I/O/零 port；新边仅 `filestate → text.conv`（本工作树 allowlist 登记，机器源文件不入提交）。
+- 执行期订正与发现：
+  - **行缓存回读真缺陷**：每帧整块 `FillRect` 右栏把探针格在比对前清零 → 稳态恒 miss；改分档铺底（首帧/换手/尺寸变化整块，稳态头/脚/尾行 + 左缘余列）→ 100%。
+  - **wrap 下「1 键 1 miss」不可达**：一条源码行可占多视觉行 → 门改「miss ≤ 行视觉段数」，段数由 shipped `SegCountOf` 现取（实测 1）。
+  - **冷开门受宿主负载摆动**（load 10–23/44 核，同码 p50 5.10–6.41ms）→ 改 min-of-rounds（阈值 5.748ms 不变，p50 仍报告），与 `check_idle_cpu.py` 口径一致。
+  - **规则 21 文本守卫**：页内 `LineStartByte(` 调用触发禁令（守卫不辨 O(1) 方法）→ 行首字节随 `TEditorVisualRow.RowStart` 带出，页内零行首面调用。
+  - **T7-RTL-CALL-GROWTH 35>33**：页头十进制改 core `IntToStr`，回 33。
+  - **`↪` 行外叠加**：非末视觉段标记写在行体末列、覆盖探针格 → 该行键即真（跨页仍由其它行/源世代兜底）。
+- 结论：E3-T6 五链（wrap 映射/视觉行光标与选区/水平滚动/只读降级/PTY 证据）全绿；行缓存经真实探针达 100% 稳态命中；8 MiB 只读正文完整入 buffer；快照与边界门全绿。
+- 下一步：W6b（E3-T8 余量：行装饰层五件 + 围栏语言名可见化 + 首屏收敛）。

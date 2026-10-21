@@ -1280,7 +1280,8 @@ begin
         LEditNul := False;
         LEditUtf8 := False;
         LEditNote := '';
-        LEditStatus := FWork.ReadFileText(E.Payload, CODE888_TUI_FILE_MAX_BYTES,
+        LEditStatus := FWork.ReadFileText(E.Payload,
+          CODE888_TUI_FILE_READONLY_MAX_BYTES,
           LEditText, LEditByteLen, LEditNul, LEditUtf8, LEditNote);
         if FSession.EditorOpen(E.Payload, LEditText, LEditStatus, LEditByteLen,
           LEditNul, LEditUtf8, LEditNote) then

@@ -24,7 +24,8 @@ uses
 
 type
   { 打开 verdict（按序判定：超帽 → 二进制 → 坏编码 → 可开） }
-  TFileOpenVerdict = (fovOk, fovOverCap, fovBinary, fovBadEncoding);
+  TFileOpenVerdict = (fovOk, fovReadOnlyOverCap, fovOverCap, fovBinary,
+    fovBadEncoding);
 
   { 脏态（保存中收到新编辑时 PendingEdit 置位，存完落 dirty 而非 clean） }
   TFileDirtyFlag = (fdsClean, fdsDirty, fdsSaving, fdsSaveFailed);
@@ -42,8 +43,10 @@ type
     **首个出现的行尾**记录默认（无行尾 → feLf），保存按记录回写 }
   TFileEol = (feLf, feCrLf, feCr);
 
-{ 打开门：AByteLen 超 CODE888_TUI_FILE_MAX_BYTES → OverCap；
-  AHasNul → Binary；非 AValidUtf8 → BadEncoding；否则 Ok }
+{ 打开门（按序判定）：
+  ① AByteLen > CODE888_TUI_FILE_READONLY_MAX_BYTES → OverCap（连只读也不开）；
+  ② AByteLen > CODE888_TUI_FILE_MAX_BYTES → ReadOnlyOverCap（只读降级打开）；
+  ③ AHasNul → Binary；④ 非 AValidUtf8 → BadEncoding；否则 Ok。 }
 function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TFileOpenVerdict;
 
 { 样本 NUL 扫描（binary 门；只扫调用方传入的头部样本，不读盘） }
@@ -105,8 +108,10 @@ implementation
 
 function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TFileOpenVerdict;
 begin
-  if AByteLen > CODE888_TUI_FILE_MAX_BYTES then
+  if AByteLen > CODE888_TUI_FILE_READONLY_MAX_BYTES then
     Exit(fovOverCap);
+  if AByteLen > CODE888_TUI_FILE_MAX_BYTES then
+    Exit(fovReadOnlyOverCap);
   if AHasNul then
     Exit(fovBinary);
   if not AValidUtf8 then

@@ -97,6 +97,7 @@ uses
   code888.tui.editor.doc,
   code888.tui.editor.find,
   code888.tui.editor.highlight,
+  nextpas.core.text.conv,
   nextpas.core.text.lineindex,
   nextpas.core.text.utf8,
   nextpas.core.text.unicode.casefold,
@@ -105,10 +106,44 @@ uses
   nextpas.core.tui.event,
   nextpas.core.tui.widget.input_editor;
 
+const
+  { E3-T6 只读降级（写帽 < 文件 ≤ 读帽）：页头原因与编辑拒绝的唯一文案源，
+    会话页头/页脚与门测共用；改文案改这里，禁第二份字面量。 }
+  EditorReadOnlyHeaderNote = '只读：超出编辑帽';
+  EditorReadOnlyEditNote = '只读面：编辑与保存已禁用（Esc 关闭）';
+
+  { E3-T6 续行标记（非末视觉段行体末列）：渲染面与 PTY 门测共用一份字面量。 }
+  EditorWrapMarker = '↪';
+
 type
-  { 打开裁决：超帽/二进制/非 UTF-8/IO 四拒 + ok（口径与 editor.doc.FileOpenCheck
-    单源：超帽恒判 AByteLen > ACap） }
-  TEditorOpenVerdict = (eovOk, eovOverCap, eovBinary, eovBadEncoding, eovIoError);
+  { 可见视觉行映射（E3-T6 单源）：wrap 开时一条源码行可占多条视觉行。
+    ARow = 源码行；ARowStart = 该源码行行首绝对字节（页内光标/选区换算的
+    单源取数，O(1) 行首表直取）；[AByteFrom, AByteTo) = 该视觉行覆盖的行内
+    字节区间（行体坐标，首段起 0、末段止 Len）；AFirstSeg/ALastSeg 标段位
+    （行号栏只标首段、非末段尾随 `↪`）。wrap 关时每条源码行恰一段 [0, Len)。 }
+  TEditorVisualRow = record
+    Row, ByteFrom, ByteTo, ColFrom: Integer;
+    RowStart: Integer;
+    { 列映射原点（真实显示列）：wrap 段 = ColFrom；wrap 关水平滚动时由页按
+      左缘字素上取整改写（见 session.editor Render）。 }
+    MapCol: Integer;
+    FirstSeg, LastSeg: Boolean;
+  end;
+
+  { wrap 断点缓存条目（E3-T6）：键 = 行号 + 视口列宽 + 内容世代（Rev）。
+    只缓存段数 ≤ CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS 的行；超帽长行
+    每帧按需全扫（正确性不变，不占常驻内存）。 }
+  TEditorWrapEntry = record
+    Row, Cols, SegCount: Integer;
+    Rev: Int64;
+    Breaks, ColStarts: TTuiWrapBreaks;
+  end;
+
+  { 打开裁决：只读降级/超读帽/二进制/非 UTF-8/IO 四拒 + ok（口径与
+    `editor.doc.FileOpenCheck` 单源：写帽内 ok，写帽..读帽 = 只读降级，
+    读帽外恒拒） }
+  TEditorOpenVerdict = (eovOk, eovOverCap, eovReadOnlyOverCap, eovBinary,
+    eovBadEncoding, eovIoError);
 
   { 键路决策（session 侧映射为 effect；本单元零 app 域依赖）。
     ekoPass 保留给「无编辑面在场」（未打开文件）——会话自决，不吞键；
@@ -157,10 +192,12 @@ function EditorTextNormalize(const AText: string; out AOut: string): Boolean;
 { 编辑页头行：路径 + 脏标 + 光标行/行数（显示 1-based，`ACursorRow` 传 buffer
   的 0-based 绝对行），可选尾部外部变更标注（E3-T7），按 `AWidth` 显示宽截断
   （`TruncateToWidth`：CJK 双列不被字节截断撕开；空串回落由调用方给，本函数
-  不含 fallback）。`AWidth <= 0` 回空串。 }
+  不含 fallback）。`AWidth <= 0` 回空串。wrap 关且已横向滚动时以
+  `AColFrom..AColTo`（1-based 闭区间显示列）显式标注可见列区间。 }
 function EditorHeaderText(const APath: string; const AMark: string;
   ACursorRow, ALineCount, AWidth: Integer;
-  const AExtNote: string = ''): string;
+  const AExtNote: string = ''; AColFrom: Integer = 0;
+  AColTo: Integer = 0): string;
 
 { 页顶跟随（纯函数单源）：光标出窗即平移到窗内最近位置，窗内不动；窗高
   ≤ 0 不动（无窗可谈）。与左树 FollowVisible / 文件窗选中跟随同形。 }
@@ -202,6 +239,29 @@ type
     FCloseArmed: Boolean;    { Esc 二次确认臂（脏才 arm） }
     FEol: TFileEol;          { 打开时记录的首个现存行尾（保存回写目标） }
     FHasBom: Boolean;        { 打开时 UTF-8 BOM 在场（保存恰回填一个） }
+    { E3-T6 只读降级：写帽 < 文件 ≤ 读帽打开时为 True。编辑/保存入口
+      fail-closed（统一拒绝并落 EditorReadOnlyEditNote），浏览/查找/复制/
+      选区照常；页头由会话按 ReadOnly 显式标注。 }
+    FReadOnly: Boolean;
+    { E3-T6 软换行 / 水平滚动（纯显示态；内容坐标系不变）：FWrap 默认开；
+      FTopRow 恒为页顶**源码行**，FTopSeg 为其内视觉段（wrap 关恒 0）；
+      FColOff 为 wrap 关时的水平滚动列；FWantCol = 上下移动保持的屏幕列
+      （-1 = 未固定，下次垂直移动按当前列重锚；FWantCaret 记录固定该列时的
+      光标字节，光标被别处移动过则视为失效，避免旧列跨跳转残留）；
+      FVisRows = 最近一帧正文行数（PgUp/PgDn 与滚轮步长）。FWrapCols =
+      最近一帧断行列宽（0 = 未渲染）。 }
+    FWrap: Boolean;
+    FWrapCols: Integer;
+    FTopSeg: Integer;
+    FColOff: Integer;
+    FWantCol: Integer;
+    FWantCaret: Integer;
+    FVisRows: Integer;
+    { 断点缓存：直接映射（行号 mod 条数）；键 = 行 + 列宽 + 内容世代。 }
+    FWrapCache: array[0..CODE888_TUI_EDITOR_WRAP_CACHE_LINES - 1] of
+      TEditorWrapEntry;
+    FWrapScratch: TTuiWrapBreaks;       { 超帽行专用（不驻留缓存） }
+    FWrapScratchCols: TTuiWrapBreaks;
     { E3-T2 查找态：命中集是 FSource 的字节区间（与 caret/选区同坐标系）；
       匹配单源 = editor.find（本单元只持状态 + 走 core 写漏斗）。 }
     FFindOn: Boolean;
@@ -220,6 +280,23 @@ type
     { 行几何（行表单源）：行首绝对字节 / 行体尾（不含 LF）/ 字节所在行。 }
     function LineBodyEnd(ARow: Integer): Integer;
     function RowOfByte(AByte: Integer): Integer;
+    { 软换行几何（E3-T6）：断点缓存取/算（复用调用方数组容量）；段计数；
+      视觉行步进（前后各一步，行尾/文末回 False）；顶位钳制（页顶段合法）。 }
+    procedure WrapCacheClear;
+    function WrapBreaksOf(ARow, ACols: Integer;
+      out ABreaks, AColStarts: TTuiWrapBreaks): Integer;
+    function SegCountOfRow(ARow, ACols: Integer): Integer;
+    function StepVisual(var ARow, ASeg, ACols: Integer): Boolean;
+    function StepVisualBack(var ARow, ASeg, ACols: Integer): Boolean;
+    procedure ClampTopVisual(ACols: Integer);
+    { 段内列 → 段内字节（非末段右端吸附末字素起点：光标不跳下一视觉行）。 }
+    function SegByteAtCol(AP: PAnsiChar; ALen, ACol: Integer;
+      ALastSeg: Boolean): Integer;
+    { 选区锚（core 无锚读口：由规范化选区 + caret 反推）。 }
+    function SelAnchorByte: Integer;
+    function CaretScreenCol(ACols: Integer): Integer;
+    { 可见行最大显示宽（wrap 关 hscroll 上界；只扫当前页行）。 }
+    function MaxVisibleWidth: Integer;
     { 单撤销步局部替换：选区就位 → PasteText（空替换 = DeleteSelected）→
       光标落 ACaret → NoteEdited 单写点。返回是否真的发生内容变更。 }
     function EditRange(AStart, AEnd: Integer; const ARepl: string;
@@ -232,12 +309,16 @@ type
       行数）与语言现货都在内部裁——不满足即不建升级面（HasUpgrade 恒 False，
       留首屏行级）。行表建立（O(全文)）在内部一次完成。 }
     function Open(const APath, AText: string; ALang: TLangId;
-      AEol: TFileEol = feLf; AHasBom: Boolean = False): Boolean;
+      AEol: TFileEol = feLf; AHasBom: Boolean = False;
+      AReadOnly: Boolean = False): Boolean;
     procedure Close;
     { E3-T7 撤销可用性反馈（非零即亮）：core 撤销/重做史当前驻留字节数
       （undo+redo 合计，`IInputEditor.UndoBytes` 原值透传；无面 = 0）。 }
     function UndoBytes: Int64;
     function IsOpen: Boolean;
+    { E3-T6 只读降级（写帽 < 文件 ≤ 读帽）：编辑/保存入口统一 fail-closed，
+      浏览/查找/复制/选区照常。页头由会话按本标志显式标注。 }
+    function ReadOnly: Boolean;
     function PathText: string;
     function Lang: TLangId;
     function DirtyFlag: TFileDirtyFlag;
@@ -294,6 +375,37 @@ type
       任意键（KeyOp）或鼠标落点（CaretAtPoint）解除驻留。 }
     function ScrollPage(ADelta, AVisibleRows: Integer): Boolean;
     function PagePinned: Boolean;
+
+    { ---- E3-T6 软换行 / 水平滚动（显示态；内容坐标/撤销语义不变） ----
+      FWrap 默认开。wrap 开：源码行按显示宽断成视觉行，页顶 = (源码行,
+      视觉段)；Up/Down/PgUp/PgDn 按视觉行移动并保持屏幕列（FWantCol），
+      段内右端吸附末字素（光标不跳下一视觉行）。wrap 关：单行一段 +
+      FColOff 水平滚动（Alt+Left/Right 步进，Home/End 复用 core 行端语义，
+      页头显示可见列区间）。
+      LayoutViewport 是渲染/鼠标的唯一视口映射单源：填 [页顶, 页顶+容量)
+      的视觉行记录并返回实际条数（wrap 关 = 逻辑行一一对应）。
+      RowAtVisual/SegCountOf/SegmentOfByte 供门测与查找换算；VisualMove 出
+      单步结果（不落 buffer）；FollowCursorVisual = 一帧一次的页顶跟随
+      （wrap 关走既有 FollowCursor + 光标水平可见性钳制）。 }
+    function WrapOn: Boolean;
+    function WrapCols: Integer;
+    function ColOff: Integer;
+    { wrap 关且「已滚」或「可见行超出正文宽」：页头显示可见列区间。
+      宽基准 = 最近一帧 LayoutViewport 已填入的 FVisRows 行。 }
+    function HScrollActive(ACols: Integer): Boolean;
+    procedure SetWrap(AOn: Boolean);
+    function ToggleWrap: Boolean;
+    function LayoutViewport(ACols, ACapacity: Integer;
+      var ARows: array of TEditorVisualRow): Integer;
+    function RowAtVisual(AVisual, ACols: Integer;
+      out ARow, ASeg: Integer): Boolean;
+    function SegCountOf(ARow, ACols: Integer): Integer;
+    function SegmentOfByte(AByte, ACols: Integer;
+      out ARow, ASeg: Integer): Boolean;
+    function VisualMove(ADelta: Integer; ASelecting: Boolean): Boolean;
+    procedure FollowCursorVisual(ACols, AVisibleRows, ACursorRow,
+      ACaretByte: Integer);
+    function ScrollColumns(ADelta, ACols: Integer): Boolean;
 
     { ---- E3-T5 行级命令组（每条 = core 单撤销步；边界无操作返回 False） ----
       DuplicateLine：复制当前行到其下（末行无 LF 亦成立），光标随副本同偏移；
@@ -396,6 +508,10 @@ const
     `TInputEditor.New` 缺省 FMaxLines = 4 会截断多行文件的 InsertNewline/粘贴，
     故 file buffer 必须显式给帽（单源取字节帽，不另写数字）。 }
   kBufferMaxLines = CODE888_TUI_FILE_MAX_BYTES + 1;
+
+  { 未渲染前的缺省断行列宽（首帧 LayoutViewport 即覆盖为真实正文宽）：
+    终端常规 80 列。首帧前到达的键/鼠标按此列宽换算，行为可预期。 }
+  kDefaultWrapCols = 80;
 
 { Ctrl+字母比对（大小写等价：'a' 与 'A' 同判；非字母不命中） }
 function CtrlLetterIs(ACh: LongWord; ALower: Char): Boolean;
@@ -536,16 +652,19 @@ begin
   else
     begin end;                           { tfrOk：落到下方帽/NUL/编码三判 }
   end;
-  { tfrOk：超帽恒判 AByteLen > ACap（判据在 FileOpenCheck 单源内）；NUL/编码两门
-    复用 FileOpenCheck（不写第二套），判定序 = 帽 → NUL → 编码 }
-  if AByteLen > ACap then
-    Exit(eovOverCap);
+  { tfrOk：帽门复用 FileOpenCheck 单源（写帽内 ok / 写帽..读帽 = 只读降级 /
+    读帽外拒）；调用方 ACap 更窄时超出部分同样按只读降级（不再整卡拒绝）。
+    NUL/编码两门不变，判定序 = 帽 → NUL → 编码。 }
   case FileOpenCheck(AByteLen, AHasNul, AValidUtf8) of
-    fovOverCap: Result := eovOverCap;     { ACap 宽于 version 帽时仍由单源兜住 }
+    fovOverCap: Result := eovOverCap;
+    fovReadOnlyOverCap: Result := eovReadOnlyOverCap;
     fovBinary: Result := eovBinary;
     fovBadEncoding: Result := eovBadEncoding;
   else
-    Result := eovOk;
+    if AByteLen > ACap then
+      Result := eovReadOnlyOverCap
+    else
+      Result := eovOk;
   end;
 end;
 
@@ -589,15 +708,24 @@ begin
 end;
 
 function EditorHeaderText(const APath: string; const AMark: string;
-  ACursorRow, ALineCount, AWidth: Integer; const AExtNote: string): string;
+  ACursorRow, ALineCount, AWidth: Integer; const AExtNote: string;
+  AColFrom, AColTo: Integer): string;
 var
-  LNum: string;
+  LNum, LRange: string;
 begin
   Result := APath + AMark + ' ';
-  System.Str(ACursorRow + 1, LNum);      { 显示 1-based：ACursorRow 为 0-based 绝对行 }
+  LNum := IntToStr(ACursorRow + 1);     { 显示 1-based：ACursorRow 为 0-based 绝对行 }
   Result := Result + LNum + '/';
-  System.Str(ALineCount, LNum);
+  LNum := IntToStr(ALineCount);
   Result := Result + LNum;
+  if (AColFrom > 0) and (AColTo >= AColFrom) then
+  begin
+    Result := Result + ' · 列 ';
+    LRange := IntToStr(AColFrom);
+    Result := Result + LRange + '-';
+    LRange := IntToStr(AColTo);
+    Result := Result + LRange;
+  end;
   if AExtNote <> '' then
     Result := Result + ' · ' + AExtNote;
   if AWidth <= 0 then
@@ -659,6 +787,17 @@ begin
   FCloseArmed := False;
   FEol := feLf;
   FHasBom := False;
+  FReadOnly := False;
+  FWrap := True;                         { E3-T6：软换行默认开（显示态） }
+  FWrapCols := kDefaultWrapCols;
+  FTopSeg := 0;
+  FColOff := 0;
+  FWantCol := -1;
+  FWantCaret := -1;
+  FVisRows := 1;
+  FWrapScratch := nil;
+  FWrapScratchCols := nil;
+  WrapCacheClear;
 end;
 
 destructor TEditorFile.Destroy;
@@ -670,7 +809,7 @@ begin
 end;
 
 function TEditorFile.Open(const APath, AText: string; ALang: TLangId;
-  AEol: TFileEol; AHasBom: Boolean): Boolean;
+  AEol: TFileEol; AHasBom: Boolean; AReadOnly: Boolean): Boolean;
 begin
   Result := False;
   if APath = '' then
@@ -705,6 +844,7 @@ begin
   FLang := ALang;
   FEol := AEol;                          { 保存形状：归一前采集、随开记录 }
   FHasBom := AHasBom;
+  FReadOnly := AReadOnly;                { E3-T6 只读降级（写帽..读帽） }
   FDoc := FileDocClean;
   FOpen := True;
   { 升级面在场条件 = caps（字节 ∧ **逻辑行数**）∧ 语言有 core 现货（pascal/json/
@@ -768,6 +908,14 @@ begin
   FCloseArmed := False;
   FEol := feLf;
   FHasBom := False;
+  FReadOnly := False;
+  FTopSeg := 0;
+  FColOff := 0;
+  FWantCol := -1;
+  FWantCaret := -1;
+  FVisRows := 1;
+  FWrapCols := kDefaultWrapCols;
+  WrapCacheClear;
   FFindOn := False;
   FFindQuery := '';
   FFindFlags := [];
@@ -782,9 +930,15 @@ end;
 
 function TEditorFile.UndoBytes: Int64;
 begin
-  if (not FOpen) or (FEditor = nil) then
+  { 只读面无用户撤销语义（首载那一步不是用户操作）→ 恒 0，页脚不亮撤销提示 }
+  if (not FOpen) or (FEditor = nil) or FReadOnly then
     Exit(0);
   Result := FEditor.UndoBytes;
+end;
+
+function TEditorFile.ReadOnly: Boolean;
+begin
+  Result := FReadOnly;
 end;
 
 function TEditorFile.PathText: string;
@@ -996,6 +1150,8 @@ end;
 
 { 键路（§E1.5 键路表 + §E1.6 键委派边界；本单元零 app 域依赖，只出决策）。 }
 function TEditorFile.KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
+var
+  LPage: Integer;
 begin
   if not FOpen then
     Exit(ekoPass);                       { 无编辑面在场：不吞键，会话自决 }
@@ -1011,6 +1167,80 @@ begin
   end;
   FCloseArmed := False;                  { 非 Esc 键解除臂（继续操作即撤确认） }
   FPagePinned := False;                  { 任意键解除滚轮驻留（页顶恢复跟随） }
+  { E3-T6 显示态键（只读面同样放行：纯视图动作，不碰 buffer）：
+    Alt+Z 切换软换行；Alt+Left/Right 水平滚动（wrap 关）；
+    wrap 开时 Up/Down/PgUp/PgDn 按视觉行移动（Shift = 扩选）。 }
+  if (AEv.Code = kcChar) and (kmAlt in AEv.Modifiers) and
+    (not (kmCtrl in AEv.Modifiers)) and CtrlLetterIs(AEv.Ch, 'z') then
+  begin
+    ToggleWrap;
+    Exit(ekoConsumed);
+  end;
+  if ((AEv.Code = kcLeft) or (AEv.Code = kcRight)) and
+    (kmAlt in AEv.Modifiers) and (not (kmCtrl in AEv.Modifiers)) then
+  begin
+    if AEv.Code = kcLeft then
+      ScrollColumns(-CODE888_TUI_EDITOR_HSCROLL_STEP, FWrapCols)
+    else
+      ScrollColumns(CODE888_TUI_EDITOR_HSCROLL_STEP, FWrapCols);
+    Exit(ekoConsumed);
+  end;
+  if FWrap and (not (kmAlt in AEv.Modifiers)) and
+    (not (kmCtrl in AEv.Modifiers)) then
+  begin
+    case AEv.Code of
+      kcUp:
+        begin
+          VisualMove(-1, kmShift in AEv.Modifiers);
+          Exit(ekoConsumed);
+        end;
+      kcDown:
+        begin
+          VisualMove(1, kmShift in AEv.Modifiers);
+          Exit(ekoConsumed);
+        end;
+      kcPageUp, kcPageDown:
+        begin
+          LPage := FVisRows - 1;
+          if LPage < 1 then
+            LPage := 1;
+          if AEv.Code = kcPageUp then
+            VisualMove(-LPage, kmShift in AEv.Modifiers)
+          else
+            VisualMove(LPage, kmShift in AEv.Modifiers);
+          Exit(ekoConsumed);
+        end;
+    else
+      begin end;
+    end;
+  end;
+  FWantCol := -1;                        { 非垂直视觉移动：解除期望列 }
+  FWantCaret := -1;
+  { E3-T6 只读降级：只放行浏览/选区/复制键；编辑/保存/撤销/行命令一律
+    fail-closed 并落统一行文（不静默吞键，也不落 buffer）。 }
+  if FReadOnly then
+  begin
+    case AEv.Code of
+      kcLeft, kcRight, kcUp, kcDown, kcHome, kcEnd, kcPageUp, kcPageDown:
+        if kmAlt in AEv.Modifiers then
+          FNote := EditorReadOnlyEditNote   { Alt+方向/Home/End = 行命令位 }
+        else
+          FEditor.HandleKey(AEv);           { 移动/选区扩展：只读可用 }
+      kcChar:
+        if kmCtrl in AEv.Modifiers then
+        begin
+          if CtrlLetterIs(AEv.Ch, 'a') or CtrlLetterIs(AEv.Ch, 'c') then
+            FEditor.HandleKey(AEv)          { 全选/复制：纯读委派 }
+          else
+            FNote := EditorReadOnlyEditNote;
+        end
+        else if not (kmAlt in AEv.Modifiers) then
+          FNote := EditorReadOnlyEditNote;  { 可打印字符：拒写 }
+    else
+      FNote := EditorReadOnlyEditNote;       { Enter/Tab/Backspace/Delete 等 }
+    end;
+    Exit(ekoConsumed);
+  end;
   { E3-T5 行命令组先于通用键路：命中即单撤销步完成并吞键。 }
   case EditorCommandOf(AEv) of
     edcDuplicateLine:
@@ -1099,6 +1329,11 @@ begin
   Result := False;
   if not FOpen then
     Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;     { E3-T6 只读：粘贴拒写 }
+    Exit;
+  end;
   if AText = '' then
     Exit(True);                          { 空粘贴：接受且零副作用 }
   { 文件域帽（与打开同帽）：现值 + 粘贴值 > 帽即拒（不截断）。选区替换会略高估
@@ -1138,6 +1373,11 @@ procedure TEditorFile.EnterWithIndent;
 begin
   if not FOpen then
     Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;
+    Exit;
+  end;
   { 一次插入 `#10 + 缩进`：单撤销步（与 core `InsertNewline` 同粒度）；
     前导继承 + 块增量由纯函数表定，本处只做一次写。 }
   FEditor.PasteText(IndentTextForEnter(CaretLinePrefix));
@@ -1150,6 +1390,11 @@ begin
   Result := False;
   if not FOpen then
     Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;
+    Exit;
+  end;
   { 文件域帽与粘贴同口径（+1 字节，保守判；超帽拒绝不截断） }
   if Int64(System.Length(FSource)) + 1 > Int64(CODE888_TUI_FILE_MAX_BYTES) then
     Exit;
@@ -1172,6 +1417,11 @@ begin
   Result := False;
   if (not FOpen) or (FEditor = nil) then
     Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;
+    Exit;
+  end;
   LCount := System.Length(FStarts);
   if LCount <= 0 then
     Exit;
@@ -1292,18 +1542,85 @@ begin
   Result := FTopRow;
 end;
 
+function TEditorFile.ScrollColumns(ADelta, ACols: Integer): Boolean;
+var
+  LMax, LNew: Integer;
+begin
+  Result := False;
+  if (not FOpen) or FWrap or (ADelta = 0) then
+    Exit;
+  if ACols < 1 then
+    ACols := 1;
+  LMax := MaxVisibleWidth - ACols;
+  if LMax < 0 then
+    LMax := 0;
+  LNew := FColOff + ADelta;
+  if LNew < 0 then
+    LNew := 0
+  else if LNew > LMax then
+    LNew := LMax;
+  if LNew <> FColOff then
+  begin
+    FColOff := LNew;
+    FPagePinned := True;                 { 视图驻留：跟随不抢回偏移（任意键解除） }
+    Result := True;
+  end;
+end;
+
 function TEditorFile.ScrollPage(ADelta, AVisibleRows: Integer): Boolean;
 var
-  LBefore: Integer;
+  LBeforeRow, LBeforeSeg, LI, LCount: Integer;
+  LRow, LSeg: Integer;
 begin
   Result := False;
   if not FOpen then
     Exit;
-  LBefore := FTopRow;
   FPagePinned := True;                   { 滚轮驻留：下一帧不追光标 }
-  Inc(FTopRow, ADelta);
-  ClampTop(AVisibleRows);
-  Result := FTopRow <> LBefore;
+  if not FWrap then
+  begin
+    LBeforeRow := FTopRow;
+    Inc(FTopRow, ADelta);
+    ClampTop(AVisibleRows);
+    Exit(FTopRow <> LBeforeRow);
+  end;
+  if (ADelta = 0) or (AVisibleRows <= 0) then
+    Exit;
+  if FWrapCols < 1 then
+    FWrapCols := 1;
+  LBeforeRow := FTopRow;
+  LBeforeSeg := FTopSeg;
+  LRow := FTopRow;
+  LSeg := FTopSeg;
+  if ADelta > 0 then
+  begin
+    for LI := 1 to ADelta do
+      if not StepVisual(LRow, LSeg, FWrapCols) then
+        Break;
+  end
+  else
+    for LI := 1 to -ADelta do
+      if not StepVisualBack(LRow, LSeg, FWrapCols) then
+        Break;
+  FTopRow := LRow;
+  FTopSeg := LSeg;
+  if ADelta > 0 then
+  begin
+    { 向下滚到末屏：不足一屏时回退，保持末视觉行贴底（不留空页）。 }
+    LCount := 0;
+    LRow := FTopRow;
+    LSeg := FTopSeg;
+    while LCount < AVisibleRows do
+    begin
+      Inc(LCount);
+      if not StepVisual(LRow, LSeg, FWrapCols) then
+        Break;
+    end;
+    if LCount < AVisibleRows then
+      for LI := 1 to AVisibleRows - LCount do
+        if not StepVisualBack(FTopRow, FTopSeg, FWrapCols) then
+          Break;
+  end;
+  Result := (FTopRow <> LBeforeRow) or (FTopSeg <> LBeforeSeg);
 end;
 
 function TEditorFile.PagePinned: Boolean;
@@ -1363,6 +1680,574 @@ begin
     Result := 0;
 end;
 
+{ 断点缓存（E3-T6）：清空槽位与驻留数组（关页/换文件时释放内存）。 }
+procedure TEditorFile.WrapCacheClear;
+var
+  LI: Integer;
+begin
+  for LI := 0 to High(FWrapCache) do
+  begin
+    FWrapCache[LI].Row := -1;
+    FWrapCache[LI].Cols := 0;
+    FWrapCache[LI].SegCount := 0;
+    FWrapCache[LI].Rev := 0;
+    System.SetLength(FWrapCache[LI].Breaks, 0);
+    System.SetLength(FWrapCache[LI].ColStarts, 0);
+  end;
+end;
+
+{ 断点表赋值：容量只增不减（稳态零分配；Length = 容量，消费方以段数为准）。 }
+procedure WrapCopyCount(var ADst: TTuiWrapBreaks; const ASrc: TTuiWrapBreaks;
+  ACount: Integer);
+var
+  LCap: Integer;
+begin
+  if ACount <= 0 then
+    Exit;
+  LCap := System.Length(ADst);
+  if LCap < ACount then
+  begin
+    if LCap < 8 then
+      LCap := 8;
+    while LCap < ACount do
+      LCap := LCap * 2;
+    System.SetLength(ADst, LCap);
+  end;
+  System.Move(ASrc[0], ADst[0], ACount * SizeOf(Integer));
+end;
+
+function TEditorFile.WrapBreaksOf(ARow, ACols: Integer;
+  out ABreaks, AColStarts: TTuiWrapBreaks): Integer;
+var
+  LSlot: ^TEditorWrapEntry;
+  LP: PAnsiChar;
+  LLen: Integer;
+begin
+  ABreaks := nil;
+  AColStarts := nil;
+  if ACols < 1 then
+    ACols := 1;
+  if ARow < 0 then
+    ARow := 0
+  else if ARow > LineCount - 1 then
+    ARow := LineCount - 1;
+  if ARow < 0 then
+    Exit(1);
+  LSlot := @FWrapCache[ARow mod CODE888_TUI_EDITOR_WRAP_CACHE_LINES];
+  if (LSlot^.Row = ARow) and (LSlot^.Cols = ACols) and
+    (LSlot^.Rev = FTokRevision) and (LSlot^.SegCount > 0) then
+  begin
+    ABreaks := LSlot^.Breaks;
+    AColStarts := LSlot^.ColStarts;
+    Exit(LSlot^.SegCount);
+  end;
+  LineView(ARow, LP, LLen);
+  Result := TuiWrapBreaksCols(LP, LLen, ACols, FWrapScratch, FWrapScratchCols,
+    CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS);
+  if Result > CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS then
+  begin
+    { 超帽长行：本次直接用 scratch，不驻留（草稿容量仍复用）；槽位作废。 }
+    LSlot^.Row := -1;
+    LSlot^.SegCount := 0;
+    ABreaks := FWrapScratch;
+    AColStarts := FWrapScratchCols;
+    Exit;
+  end;
+  WrapCopyCount(LSlot^.Breaks, FWrapScratch, Result);
+  WrapCopyCount(LSlot^.ColStarts, FWrapScratchCols, Result);
+  LSlot^.Row := ARow;
+  LSlot^.Cols := ACols;
+  LSlot^.Rev := FTokRevision;
+  LSlot^.SegCount := Result;
+  ABreaks := LSlot^.Breaks;
+  AColStarts := LSlot^.ColStarts;
+end;
+
+function TEditorFile.SegCountOfRow(ARow, ACols: Integer): Integer;
+var
+  LBreaks, LCols: TTuiWrapBreaks;
+begin
+  Result := WrapBreaksOf(ARow, ACols, LBreaks, LCols);
+end;
+
+function TEditorFile.StepVisual(var ARow, ASeg, ACols: Integer): Boolean;
+var
+  LCount: Integer;
+begin
+  Result := False;
+  if (ARow < 0) or (ARow > LineCount - 1) then
+    Exit;
+  LCount := SegCountOfRow(ARow, ACols);
+  if ASeg + 1 < LCount then
+  begin
+    Inc(ASeg);
+    Exit(True);
+  end;
+  if ARow + 1 <= LineCount - 1 then
+  begin
+    Inc(ARow);
+    ASeg := 0;
+    Exit(True);
+  end;
+end;
+
+function TEditorFile.StepVisualBack(var ARow, ASeg, ACols: Integer): Boolean;
+begin
+  Result := False;
+  if (ARow < 0) or (ARow > LineCount - 1) then
+    Exit;
+  if ASeg > 0 then
+  begin
+    Dec(ASeg);
+    Exit(True);
+  end;
+  if ARow > 0 then
+  begin
+    Dec(ARow);
+    ASeg := SegCountOfRow(ARow, ACols) - 1;
+    if ASeg < 0 then
+      ASeg := 0;
+    Exit(True);
+  end;
+end;
+
+procedure TEditorFile.ClampTopVisual(ACols: Integer);
+var
+  LCount: Integer;
+begin
+  if ACols < 1 then
+    ACols := 1;
+  if LineCount <= 0 then
+  begin
+    FTopRow := 0;
+    FTopSeg := 0;
+    Exit;
+  end;
+  if FTopRow < 0 then
+    FTopRow := 0
+  else if FTopRow > LineCount - 1 then
+    FTopRow := LineCount - 1;
+  if not FWrap then
+  begin
+    FTopSeg := 0;
+    Exit;
+  end;
+  if FTopSeg < 0 then
+    FTopSeg := 0;
+  LCount := SegCountOfRow(FTopRow, ACols);
+  if FTopSeg > LCount - 1 then
+    FTopSeg := LCount - 1;
+  if FTopSeg < 0 then
+    FTopSeg := 0;
+end;
+
+function TEditorFile.SegByteAtCol(AP: PAnsiChar; ALen, ACol: Integer;
+  ALastSeg: Boolean): Integer;
+var
+  LPos, LStepB, LStepW, LLast: Integer;
+begin
+  if ACol < 0 then
+    ACol := 0;
+  Result := BytePosForColP(AP, ALen, ACol);
+  if ALastSeg or (ALen <= 0) or (Result < ALen) then
+    Exit;
+  { 非末段右端：吸附段内末字素起点——caret 留本视觉行，不跳到下一段首
+    （断点字节属于下一段；不吸附会让 Down 一次跳过一条视觉行）。 }
+  LPos := 0;
+  LLast := 0;
+  while LPos < ALen do
+  begin
+    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
+      Break;
+    LLast := LPos;
+    Inc(LPos, LStepB);
+  end;
+  Result := LLast;
+end;
+
+function TEditorFile.SelAnchorByte: Integer;
+var
+  LStart, LEnd, LCaret: Integer;
+begin
+  LCaret := CaretByte;
+  if not HasSelection then
+    Exit(LCaret);
+  FEditor.SelectionSpan(LStart, LEnd);
+  if LCaret <= LStart then
+    Result := LEnd
+  else
+    Result := LStart;
+end;
+
+function TEditorFile.CaretScreenCol(ACols: Integer): Integer;
+var
+  LCaret, LRow, LSeg, LLen, LRel: Integer;
+  LP: PAnsiChar;
+  LBreaks, LCols: TTuiWrapBreaks;
+  LCount: Integer;
+begin
+  Result := 0;
+  if FEditor = nil then
+    Exit;
+  LCaret := FEditor.CaretByte;
+  if not SegmentOfByte(LCaret, ACols, LRow, LSeg) then
+    Exit;
+  LineView(LRow, LP, LLen);
+  LRel := LCaret - LineStartByte(LRow);
+  Result := RowDisplayColP(LP, LLen, LRel);
+  if FWrap then
+  begin
+    LCount := WrapBreaksOf(LRow, ACols, LBreaks, LCols);
+    if (LSeg >= 0) and (LSeg < LCount) and (LSeg < System.Length(LCols)) then
+      Dec(Result, LCols[LSeg]);
+  end;
+end;
+
+function TEditorFile.MaxVisibleWidth: Integer;
+var
+  LRow, LLeft, LLen, LW: Integer;
+  LP: PAnsiChar;
+begin
+  Result := 0;
+  LRow := FTopRow;
+  LLeft := FVisRows;
+  if LLeft < 1 then
+    LLeft := 1;
+  while (LRow < LineCount) and (LLeft > 0) do
+  begin
+    LineView(LRow, LP, LLen);
+    LW := RowDisplayColP(LP, LLen, LLen);
+    if LW > Result then
+      Result := LW;
+    Inc(LRow);
+    Dec(LLeft);
+  end;
+end;
+
+function TEditorFile.WrapOn: Boolean;
+begin
+  Result := FWrap;
+end;
+
+function TEditorFile.WrapCols: Integer;
+begin
+  Result := FWrapCols;
+end;
+
+function TEditorFile.ColOff: Integer;
+begin
+  Result := FColOff;
+end;
+
+function TEditorFile.HScrollActive(ACols: Integer): Boolean;
+begin
+  if ACols < 1 then
+    ACols := 1;
+  Result := FOpen and (not FWrap) and
+    ((FColOff > 0) or (MaxVisibleWidth > ACols));
+end;
+
+procedure TEditorFile.SetWrap(AOn: Boolean);
+begin
+  if FWrap = AOn then
+    Exit;
+  FWrap := AOn;
+  FColOff := 0;
+  FWantCol := -1;
+  FWantCaret := -1;
+  FPagePinned := False;
+  FTopSeg := 0;
+  { 切态以光标行为页顶锚，避免页顶停在旧态不可见处。 }
+  if FEditor <> nil then
+    FTopRow := FEditor.CursorRow;
+  ClampTopVisual(FWrapCols);
+end;
+
+function TEditorFile.ToggleWrap: Boolean;
+begin
+  SetWrap(not FWrap);
+  Result := FWrap;
+end;
+
+function TEditorFile.LayoutViewport(ACols, ACapacity: Integer;
+  var ARows: array of TEditorVisualRow): Integer;
+var
+  LRow, LSeg, LCount, LSegStart, LSegEnd: Integer;
+  LP: PAnsiChar;
+  LLen, LMaxW: Integer;
+  LBreaks, LCols: TTuiWrapBreaks;
+begin
+  Result := 0;
+  if ACols < 1 then
+    ACols := 1;
+  FWrapCols := ACols;
+  FVisRows := ACapacity;
+  if (not FOpen) or (ACapacity <= 0) or
+    (System.Length(ARows) < ACapacity) or (LineCount <= 0) then
+    Exit;
+  ClampTopVisual(ACols);
+  LRow := FTopRow;
+  LSeg := FTopSeg;
+  while (Result < ACapacity) and (LRow <= LineCount - 1) do
+  begin
+    LineView(LRow, LP, LLen);
+    if FWrap then
+      LCount := WrapBreaksOf(LRow, ACols, LBreaks, LCols)
+    else
+      LCount := 1;
+    while (LSeg < LCount) and (Result < ACapacity) do
+    begin
+      if FWrap then
+        TuiWrapSegment(LBreaks, LCount, LLen, LSeg, LSegStart, LSegEnd)
+      else
+      begin
+        LSegStart := 0;
+        LSegEnd := LLen;
+      end;
+      ARows[Result].Row := LRow;
+      ARows[Result].RowStart := LineStartByte(LRow);
+      ARows[Result].ByteFrom := LSegStart;
+      ARows[Result].ByteTo := LSegEnd;
+      if FWrap and (LSeg < System.Length(LCols)) then
+        ARows[Result].ColFrom := LCols[LSeg]
+      else
+        ARows[Result].ColFrom := 0;
+      ARows[Result].MapCol := ARows[Result].ColFrom;
+      ARows[Result].FirstSeg := LSeg = 0;
+      ARows[Result].LastSeg := LSeg = LCount - 1;
+      Inc(Result);
+      Inc(LSeg);
+    end;
+    Inc(LRow);
+    LSeg := 0;
+  end;
+  { wrap 关：横向偏移随内容缩短回钳（只在已滚动时付一次可见行扫描）。 }
+  if (not FWrap) and (FColOff > 0) then
+  begin
+    LMaxW := MaxVisibleWidth;
+    if FColOff > LMaxW - ACols then
+    begin
+      if LMaxW - ACols > 0 then
+        FColOff := LMaxW - ACols
+      else
+        FColOff := 0;
+    end;
+  end;
+end;
+
+function TEditorFile.RowAtVisual(AVisual, ACols: Integer;
+  out ARow, ASeg: Integer): Boolean;
+var
+  LCount: Integer;
+begin
+  Result := False;
+  ARow := 0;
+  ASeg := 0;
+  if (not FOpen) or (AVisual < 0) or (LineCount <= 0) then
+    Exit;
+  if ACols < 1 then
+    ACols := 1;
+  if not FWrap then
+  begin
+    if AVisual > LineCount - 1 then
+      Exit;
+    ARow := AVisual;
+    Exit(True);
+  end;
+  ARow := 0;
+  while ARow < LineCount do
+  begin
+    LCount := SegCountOfRow(ARow, ACols);
+    if AVisual < LCount then
+    begin
+      ASeg := AVisual;
+      Exit(True);
+    end;
+    Dec(AVisual, LCount);
+    Inc(ARow);
+  end;
+end;
+
+function TEditorFile.SegCountOf(ARow, ACols: Integer): Integer;
+begin
+  if (not FWrap) or (not FOpen) then
+    Exit(1);
+  if ACols < 1 then
+    ACols := 1;
+  Result := SegCountOfRow(ARow, ACols);
+end;
+
+function TEditorFile.SegmentOfByte(AByte, ACols: Integer;
+  out ARow, ASeg: Integer): Boolean;
+var
+  LBreaks, LCols: TTuiWrapBreaks;
+  LCount, LRel: Integer;
+begin
+  Result := False;
+  ARow := 0;
+  ASeg := 0;
+  if (not FOpen) or (LineCount <= 0) then
+    Exit;
+  if ACols < 1 then
+    ACols := 1;
+  ARow := RowOfByte(AByte);
+  if not FWrap then
+    Exit(True);
+  LRel := AByte - LineStartByte(ARow);
+  LCount := WrapBreaksOf(ARow, ACols, LBreaks, LCols);
+  ASeg := TuiWrapSegOf(LBreaks, LCount, LRel);
+  if ASeg < 0 then
+    ASeg := 0;
+  Result := True;
+end;
+
+function TEditorFile.VisualMove(ADelta: Integer; ASelecting: Boolean): Boolean;
+var
+  LCaret, LRow, LSeg, LTargetRow, LTargetSeg, LWant, LCount: Integer;
+  LBreaks, LCols: TTuiWrapBreaks;
+  LP: PAnsiChar;
+  LLen, LSegStart, LSegEnd, LSegW, LRel, LByte, LLineStart, LI: Integer;
+  LAnchor: Integer;
+begin
+  Result := False;
+  if (not FOpen) or (FEditor = nil) or (ADelta = 0) or (not FWrap) then
+    Exit;
+  LCaret := FEditor.CaretByte;
+  if not SegmentOfByte(LCaret, FWrapCols, LRow, LSeg) then
+    Exit;
+  LWant := FWantCol;
+  { 期望列只对「上次垂直移动落点」有效：光标经跳转/查找/直接 MoveTo 挪过
+    则旧列作废，按当前屏幕列重锚（否则会带着上一次夹紧后的 0 列乱跳）。 }
+  if (LWant < 0) or (FWantCaret <> LCaret) then
+    LWant := CaretScreenCol(FWrapCols);
+  LTargetRow := LRow;
+  LTargetSeg := LSeg;
+  if ADelta > 0 then
+  begin
+    for LI := 1 to ADelta do
+      if not StepVisual(LTargetRow, LTargetSeg, FWrapCols) then
+      begin
+        FWantCol := LWant;
+        FWantCaret := LCaret;
+        Exit;
+      end;
+  end
+  else
+    for LI := 1 to -ADelta do
+      if not StepVisualBack(LTargetRow, LTargetSeg, FWrapCols) then
+      begin
+        FWantCol := LWant;
+        FWantCaret := LCaret;
+        Exit;
+      end;
+  if (LTargetRow = LRow) and (LTargetSeg = LSeg) then
+    Exit;
+  LineView(LTargetRow, LP, LLen);
+  LCount := WrapBreaksOf(LTargetRow, FWrapCols, LBreaks, LCols);
+  TuiWrapSegment(LBreaks, LCount, LLen, LTargetSeg, LSegStart, LSegEnd);
+  LSegW := RowDisplayColP(LP, LLen, LSegEnd) - RowDisplayColP(LP, LLen, LSegStart);
+  if LWant > LSegW then
+    LWant := LSegW;
+  LRel := SegByteAtCol(LP + LSegStart, LSegEnd - LSegStart, LWant,
+    LTargetSeg = LCount - 1);
+  LLineStart := LineStartByte(LTargetRow);
+  LByte := LLineStart + LSegStart + LRel;
+  if ASelecting then
+  begin
+    LAnchor := SelAnchorByte;
+    if not SelectToByte(LAnchor, LByte) then
+      Exit;
+  end
+  else
+  begin
+    FEditor.MoveTo(LByte);
+    FCloseArmed := False;
+  end;
+  FWantCol := LWant;
+  FWantCaret := FEditor.CaretByte;
+  Result := True;
+end;
+
+procedure TEditorFile.FollowCursorVisual(ACols, AVisibleRows, ACursorRow,
+  ACaretByte: Integer);
+var
+  LRow, LSeg, LTopRow, LTopSeg, LTailRow, LTailSeg, LI: Integer;
+  LBelow: Boolean;
+  LCol, LMax: Integer;
+  LP: PAnsiChar;
+  LLen: Integer;
+begin
+  if not FOpen then
+    Exit;
+  if ACols < 1 then
+    ACols := 1;
+  FWrapCols := ACols;
+  FVisRows := AVisibleRows;
+  if not FWrap then
+  begin
+    if not FPagePinned then
+      FollowCursor(AVisibleRows, ACursorRow);
+    { 水平跟随（wrap 关）：光标列出窗即平移到窗内；手动滚动态（PagePinned）
+      不抢回偏移。列宽上界 = 可见行最大显示宽（滚到最长行末即止）。 }
+    if (not FPagePinned) and (FEditor <> nil) and (LineCount > 0) then
+    begin
+      LRow := RowOfByte(ACaretByte);
+      LineView(LRow, LP, LLen);
+      LCol := RowDisplayColP(LP, LLen, ACaretByte - LineStartByte(LRow));
+      if LCol < FColOff then
+        FColOff := LCol
+      else if LCol >= FColOff + ACols then
+        FColOff := LCol - ACols + 1;
+      LMax := MaxVisibleWidth;
+      if FColOff > LMax - ACols then
+      begin
+        if LMax - ACols > 0 then
+          FColOff := LMax - ACols
+        else
+          FColOff := 0;
+      end;
+      if FColOff < 0 then
+        FColOff := 0;
+    end;
+    Exit;
+  end;
+  if (AVisibleRows <= 0) or (FEditor = nil) then
+    Exit;
+  ClampTopVisual(ACols);
+  if FPagePinned then
+    Exit;
+  if not SegmentOfByte(ACaretByte, ACols, LRow, LSeg) then
+    Exit;
+  LTopRow := FTopRow;
+  LTopSeg := FTopSeg;
+  LTailRow := LTopRow;
+  LTailSeg := LTopSeg;
+  for LI := 1 to AVisibleRows - 1 do
+    if not StepVisual(LTailRow, LTailSeg, ACols) then
+      Break;                             { 文末：窗口尾即末视觉行 }
+  LBelow := (LRow > LTailRow) or ((LRow = LTailRow) and (LSeg > LTailSeg));
+  if (LRow < LTopRow) or ((LRow = LTopRow) and (LSeg < LTopSeg)) then
+  begin
+    { 光标在窗上：页顶回退到光标处（按视觉行步退，成本 = 跳距）。 }
+    while (LTopRow > LRow) or ((LTopRow = LRow) and (LTopSeg > LSeg)) do
+      if not StepVisualBack(LTopRow, LTopSeg, ACols) then
+        Break;
+    FTopRow := LTopRow;
+    FTopSeg := LTopSeg;
+  end
+  else if LBelow then
+  begin
+    { 光标在窗下：页顶 = 光标前 (窗高-1) 个视觉行（成本 = 窗高）。 }
+    LTailRow := LRow;
+    LTailSeg := LSeg;
+    for LI := 1 to AVisibleRows - 1 do
+      if not StepVisualBack(LTailRow, LTailSeg, ACols) then
+        Break;
+    FTopRow := LTailRow;
+    FTopSeg := LTailSeg;
+  end;
+end;
+
 function TEditorFile.CaretByte: Integer;
 begin
   if FEditor = nil then
@@ -1409,26 +2294,50 @@ end;
 
 function TEditorFile.ByteAtPoint(AX, AY: Integer): Integer;
 var
-  LRow, LStart, LCol: Integer;
+  LRow, LSeg, LCount, LLen, LSegStart, LSegEnd, LRel, LLineStart: Integer;
   LP: PAnsiChar;
-  LLen: Integer;
+  LBreaks, LCols: TTuiWrapBreaks;
 begin
   Result := 0;
-  if (not FOpen) or (FEditor = nil) then
+  if (not FOpen) or (LineCount <= 0) then
     Exit;
+  if FWrap then
+  begin
+    { wrap 开：AY = 相对页顶的视觉行号（与 LayoutViewport 同源步进）。 }
+    if FWrapCols < 1 then
+      FWrapCols := 1;
+    LRow := FTopRow;
+    LSeg := FTopSeg;
+    while AY > 0 do
+    begin
+      if not StepVisual(LRow, LSeg, FWrapCols) then
+        Break;                           { 越界钳到末视觉行 }
+      Dec(AY);
+    end;
+    LineView(LRow, LP, LLen);
+    LCount := WrapBreaksOf(LRow, FWrapCols, LBreaks, LCols);
+    if LSeg > LCount - 1 then
+      LSeg := LCount - 1;
+    if LSeg < 0 then
+      LSeg := 0;
+    TuiWrapSegment(LBreaks, LCount, LLen, LSeg, LSegStart, LSegEnd);
+    LRel := SegByteAtCol(LP + LSegStart, LSegEnd - LSegStart, AX,
+      LSeg = LCount - 1);
+    Result := LineStartByte(LRow) + LSegStart + LRel;
+    Exit;
+  end;
   LRow := FTopRow + AY;
-  LCol := AX;
   if LRow < 0 then
     LRow := 0
   else if LRow > LineCount - 1 then
     LRow := LineCount - 1;
   if LRow < 0 then
     Exit(0);
-  LStart := LineStartByte(LRow);
-  if LCol <= 0 then
-    Exit(LStart);
+  LLineStart := LineStartByte(LRow);
+  if AX + FColOff <= 0 then
+    Exit(LLineStart);
   LineView(LRow, LP, LLen);
-  Result := LStart + BytePosForColP(LP, LLen, LCol);
+  Result := LLineStart + BytePosForColP(LP, LLen, AX + FColOff);
 end;
 
 function TEditorFile.CaretAtPoint(AX, AY: Integer): Boolean;
@@ -1437,6 +2346,8 @@ begin
   if (not FOpen) or (FEditor = nil) then
     Exit;
   FPagePinned := False;
+  FWantCol := -1;                        { 点击重锚：上下移动从落点列起算 }
+  FWantCaret := -1;
   FEditor.MoveTo(ByteAtPoint(AX, AY));
   FCloseArmed := False;
   Result := True;
@@ -1504,6 +2415,11 @@ begin
   Result := False;
   if (not FOpen) or (FEditor = nil) then
     Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;     { E3-T6 只读：所有局部改写的总闸 }
+    Exit;
+  end;
   if (AStart < 0) or (AEnd < AStart) or (AEnd > System.Length(FSource)) then
     Exit;
   if (AStart = AEnd) and (ARepl = '') then
@@ -1707,6 +2623,11 @@ begin
   Result := False;
   if not FOpen then
     Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;     { 只读面保存 fail-closed（不静默） }
+    Exit;
+  end;
   FDoc := FileSaveBegin(FDoc, LStarted);
   if not LStarted then
     Exit;                                { 仅 fdsDirty 起存（saving/失败/clean 不重入） }
@@ -1751,6 +2672,10 @@ begin
   FEditor.ReplaceContent(ANewText, 0);
   FCloseArmed := False;
   NoteEdited;
+  { 只读面：外部写回 = 盘上内容更新视图，不是用户编辑 → 不置脏（保存本就
+    禁用，脏标只会误导）。内容/行表/升级面仍走同一条跨度入口。 }
+  if FReadOnly then
+    FDoc := FileDocClean;
 end;
 
 function TEditorFile.QueuePtr: PHighlightQueue;
@@ -1910,6 +2835,11 @@ begin
   if (FEditor = nil) or (not FFindOn) or (FFindCur < 0) or
     (FFindCur >= System.Length(FFindHits)) then
     Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;
+    Exit;
+  end;
   LHit := FFindHits[FFindCur];
   LLen := System.Length(FSource);
   { 防御：命中区间越界（外部写回/陈旧缓存）→ 按现文重算并放弃本次替换。 }
@@ -1942,6 +2872,11 @@ begin
   Result := 0;
   if (FEditor = nil) or (not FFindOn) then
     Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;
+    Exit;
+  end;
   { 命中集是当前镜像的命中（查找态不变量：FindBegin/NoteEdited 同步刷新）→
     直接按命中成文，不再重跑匹配器（W4 性能：批量替换 = 一次成文 +
     一次 ReplaceContent = 单撤销步，无逐命中重算）。 }

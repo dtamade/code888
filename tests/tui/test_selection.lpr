@@ -232,6 +232,15 @@ begin
   CheckEqual(5, BytePosAfterCol('hello', 99), 'ascii overflow = tail');
   CheckEqual(0, BytePosAfterCol('hello', 0), 'ascii col0 = 0');
   CheckEqual(0, BytePosAfterCol('', 3), 'empty -> 0');
+  { P/Len 面（E3-T6 水平滚动左缘零拷贝）：与字符串面同值单源。 }
+  CheckEqual(5, BytePosAfterColP(PAnsiChar('ab中文cd'), 10, 3),
+    'P face: cut inside cjk rounds UP');
+  CheckEqual(5, BytePosAfterColP(PAnsiChar('ab中文cd'), 10, 4),
+    'P face: clean boundary = glyph start');
+  CheckEqual(10, BytePosAfterColP(PAnsiChar('ab中文cd'), 10, 99),
+    'P face: overflow = tail');
+  CheckEqual(0, BytePosAfterColP(nil, 10, 3), 'P face: nil -> 0');
+  CheckEqual(0, BytePosAfterColP(PAnsiChar('ab'), 2, 0), 'P face: col0 -> 0');
 end;
 
 { t13k：SelText 尾端。旧算法 `BytePosForCol(Head.X) - LStart + 1` 是
