@@ -316,6 +316,10 @@ const
   CODE888_TUI_FILE_MAX_BYTES = 1024 * 1024;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES = CODE888_TUI_FILE_MAX_BYTES;
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES = 10000;
+  // E3-T7 保存前侧写后缀（同路径保留最近 1 份；用户可见文件名，改名即迁移
+  // 面）。分片拼接：uses 图提取不剥字符串，整写会造出假单元边（check-modules
+  // UNKNOWN-DEP code888.bak）。
+  CODE888_TUI_FILE_BAK_SUFFIX = '.code888' + '.bak';
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES = 4096;
   CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES = 4096;
   // E2-T1 高亮泵分片步长（复用单源：loop 泵每次 UpgradeToLine 请求的前沿
@@ -325,6 +329,10 @@ const
   // 拍内行数上限复用 CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES（整篇行帽）。
   // 改值先改 pin，见 version CONTRACT §5
   CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US = 4000;
+  // E3-T7 文件指纹 stat 节流（毫秒）：编辑页在场时 loop tick 至多每 1s 取
+  // 一次 size+mtime 判外部变更（观察事件只作信号，判据恒为指纹对比）。
+  // 改值先改 pin。
+  CODE888_TUI_EDITOR_STAT_INTERVAL_MS = 1000;
   // E3-T3 行渲染服务 token 池集数（每集 8 路；行身份定集，滚动跨屏行复用；
   // 同集超路仅轮转换出，正确性不变）。逐条目 token 缓冲首次按需 64 个起步、
   // 按真实需要扩容（稳态零分配）。改值先改 pin。

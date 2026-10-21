@@ -12310,3 +12310,34 @@
   - `module-allowlist.txt` 为并行 T-51 v2 机器源（本 lane HEAD 未含），3 条新边在本工作树登记并以 enforce 证明 0 未登记，文件按 R843 口径不入本提交。
 - 结论：E3-T5 五链（键表/命令/鼠标/剪贴板/性能证据）全绿；每命令单撤销步与边界 no-op 由真实 core 路径驱动；W5c 纯算法先行落码并含零分配腿。
 - 下一步：W5b（E3-T7 文件生命周期：指纹 + tick 节流、影子撤销、`.code888.bak`、`UndoBytes` 反馈）。
+
+## R849 E-EDITOR3 执行 W5b：文件生命周期 + 影子撤销 + bak + UndoBytes（E3-T7 收口）
+
+- 时间：开始 2026-10-21 09:1x；结束 2026-10-21 10:2x（CST）。
+- 目标（Plan X3 W5 = E3-T7，持 S）：① 外部变更感知（首选 core `fs.watch`，节流 ≥1s 的 stat 兜底；变更页头提示 + F5 重载/保留）；② 影子撤销史（关页保留最近 1 个路径的 `IInputEditor`，同路径同文重开恢复）；③ 保存前侧写 `<path>.code888.bak`（原子、同帽、保留 1 份、失败不阻断）；④ 页脚消费 `UndoBytes` 撤销反馈；性能门 = tick stat ≤0.1ms 且节流后每秒 ≤1 次 + `make check-idle-cpu` rc=0。
+- 改动（app 仓，路径限定；**core 零改动**）：
+  - `src/code888.tui.editor.filestate.pas`：`FShadow/FShadowPath` 影子缓冲（`Close` 转存、`Open` 同路径 + 盘上文逐字节相等才复用，caret 归 0）；`UndoBytes: Int64` 访问器；`EditorHeaderText` 增尾注参数 + `StringDisplayWidth`/`TruncateToWidth` 显示宽截断（uses 增 `nextpas.core.text.width`）。
+  - `src/code888.tui.session.editor.pas`：`NoteExternalChange`/`ExternalChanged`/`UndoBytes`；`FHeadExt` 进页头缓存键；`kEditorExternalNote`/`kEditorDirtyReloadNote`/`kEditorUndoHint` 三文案；F5 重载（脏则拒 + 提示，净则发 `efFileOpen` 同路径）；保存成功解除外部变更提示并记 `已备份` 行文（绑 `TokenRevision` 世代）；`Render` 起手 `FillRect(ALayout.Side)` 整块铺底（修跨帧残留）。
+  - `src/code888.tui.session.pas`：`EditorNoteExternalChange`/`EditorExternalChanged` 转发（nil 守卫）。
+  - `src/code888.tui.loop.pas`：`WatchArm/WatchRelease/PumpEditorWatch`——每拍排空 `WatchPoll`（≤8 事件）、`CODE888_TUI_EDITOR_STAT_INTERVAL_MS` 节流 stat、基线前移/失效单报、保存成功失效重锚、换文件重绑、关页/析构注销；`WatchAdd` 失败仍跟踪路径但不逐帧重试；探针访问器 `EditorWatchPathForTest`/`EditorStatCountForTest`/`PumpEditorWatchForTest`。
+  - `src/code888.tui.runtimeport.pas`：`TuiFileSaveAtomic` 覆盖前侧写 `APath + CODE888_TUI_FILE_BAK_SUFFIX`（同帽、`PermDefault`、失败吞掉不阻断），成功 note `已备份 …`。
+  - `src/code888.version.pas`：`CODE888_TUI_EDITOR_STAT_INTERVAL_MS = 1000`；`CODE888_TUI_FILE_BAK_SUFFIX`（分片拼接，避免 uses 图提取造出假单元边）。
+  - 测试：`tests/tui/test_editor.lpr` +6 腿（`filestate shadow undo` / `editor external change hint` / `editor F5 reload` / `file save backup` / `editor footer undo/save hint` / `loop editor watch pump`）→ **58/0/0**。
+  - 探针/门禁：`probes/e3t7_stat_probe.lpr` + `Makefile` 目标 `e3t7-stat-probe`（真 core `fs.Stat` 10k 轮，p99 门 ≤100µs）；`scripts/core-required-symbols.txt` 增 `UndoBytes`、`ReadFile` 两行。
+  - 文档：`docs/tui/CONTRACT.md §E1.6`（文件生命周期块：影子/bak/观察泵/页脚优先级/铺底）；`docs/remediation.md` E3-T7 执行结果；`docs/tui/PERFORMANCE.md §4.2` W5b 复核观测。
+- 验证（三数口径 = 通过/失败/跳过；证据 `{SCRATCH}/w5b-*.log`）：
+  - `test_editor` **58/0/0**；`make test-tui` **32 套件 / 1078 passed / 0 failed / 0 skipped，rc=0**（`{SCRATCH}/test-tui-w5b.log`）。
+  - `e3t7_stat_probe --rounds 10000`：`min=1us p50=1us p99=2us max=18us mean=1.030us`，**PASS**（门 ≤100µs；`{SCRATCH}/e3t7-stat.log`）。
+  - `FULL=1 make check-idle-cpu` rc=0，**min-of-2 0.000%**（round1 0.000% / round2 0.067%；`{SCRATCH}/idle-cpu-w5b.log`）。
+  - `sh scripts/check-tui-snapshots.sh` **57/57 PASS，rc=0**（44s；`{SCRATCH}/snapshots-w5b.log`）。
+  - `make check-core` **PASS（129 capabilities = 93 units + 36 symbols，missing 0）**；`make check-modules` **PASS（edges=2611 registered=2611 unregistered=0）** + enforce 同绿；`make check-duplication` rc=0（193s）；`make docs-check` rc=0（32 suites）。
+  - 性能影响：tick stat 实测 p99 2µs（门 100µs）、节流后每秒 ≤1 次由 `editor watch pump` 计数钉住；空闲门 0.000% 无放大。
+  - 模块边界：新边 `filestate → text.width`（页头截断）在本工作树 allowlist 登记并以 enforce 证明 0 未登记；`loop` 仅经窄口 `StatFile/WatchAdd/WatchPoll/WatchRemove`，零直连 core fs。
+- 执行期订正与发现：
+  - **页头/页脚/整页残留（真缺陷）**：编辑页复用会话缓冲、`SetString` 不回写尾格——页头缩短与文件尾行之下残留上一帧右栏字符；`editor external change hint` 腿抓出后改「页整块 `FillRect` 铺底」，并加 `page clears stale rows` 断言。
+  - **`WatchAdd` 失败按帧重试放大系统调用**：改为 `FWatchAdded` 跟踪 + 路径仍保留（stat 兜底），门测钉住「失败后 1ms/1s 两拍零新增 add/stat」。
+  - **`.code888.bak` 整写常量造出假单元边**：uses 图提取不剥字符串 → `check-modules UNKNOWN-DEP code888.bak`；常量分片拼接后 2611/2611 PASS。
+  - **tick 腿落点**：卡片建议 `test_loop.lpr`，实际落 `test_editor.lpr`（与既有 `TEditorLoopCracker` 同处，真 loop 直驱，判据不变）。
+  - `module-allowlist.txt` 仍为并行 T-51 v2 机器源（本 lane HEAD 未含），新边在本工作树登记并以 enforce 证明 0 未登记，文件按 R843 口径不入本提交。
+- 结论：E3-T7 四链（外部变更/影子撤销/bak/撤销反馈）全绿；节流与失败降级由真实 loop + 真盘腿驱动；性能与空闲门均达判据。
+- 下一步：W6a（wrap 视觉行映射接线 + 水平滚动双态 + >1 MiB 只读降级 + `editor-wrap.yaml`）。

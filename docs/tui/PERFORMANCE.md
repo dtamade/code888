@@ -127,7 +127,9 @@
 
 **硬化（2026-08-17，刀 14）**：复跑偶现 FAIL——15s 窗口 2 ticks = **0.133% > 0.1% 关闸**；实验判据：**30s 窗口同为 1–2 ticks（tick 数不随窗口增长）** → 确证 tick 为进程生命周期 quantum 量化噪声（启动 quantum + 偶发 tick 舍入），非真实周期性忙（进程存在 0-tick 观测）；脚本改**多轮采样取最小值**（`--rounds 2` 默认，min 即真实空闲能力，关闸/窗口口径不变）→ 复跑 min **0.067%** PASS（round 噪声 0.133% 被过滤）。
 
-**机制（S45 空闲帧跳过，现行 `loop.services.TLoopRenderCache.TryIdleSkip`＋t13b）**：core 帧模型是固定 cadence（空闲 200ms poll 超时 tick）+ 每帧 `Reset` 全 buffer + `DiffInto` 行级 diff——空闲帧若全量重渲染，每帧 ~11ms CPU（全布局+全面板+diff）。现行让**重渲染只在「画面可能变了」时发生**：
+**复核（2026-10-21，W5b 文件生命周期）**：编辑页外部变更观察腿（`fs.watch` 排空 + ≥1s 节流 stat）上线后复跑 `FULL=1 make check-idle-cpu` → min-of-2 **0.000%**（round1 0.000% / round2 0.067%，PASS）；tick stat 单次 p99 **2µs**（`probes/e3t7_stat_probe.lpr` 10k 轮，门 ≤100µs），节流后每秒 ≤1 次由 `test_editor` 的 `loop editor watch pump` 计数腿钉住 → 观察面不放大空闲成本。
+
+**机制（S45 空闲帧跳过，现行 `loop.services.TLoopRenderCache.TryIdleSkip`＋t13b）**：：core 帧模型是固定 cadence（空闲 200ms poll 超时 tick）+ 每帧 `Reset` 全 buffer + `DiffInto` 行级 diff——空闲帧若全量重渲染，每帧 ~11ms CPU（全布局+全面板+diff）。现行让**重渲染只在「画面可能变了」时发生**：
 （1）外部输入（HandleEvent）（2）镜像快照/优化结果推新（OnTick）（3）终端尺寸变化（4）`running` 动画时钟（spinner/shimmer）。其余空闲帧只清 `DirtyRows`（`TryIdleSkip` 零整屏 `Move`，零拷贝）→ EndFrame `DiffInto` 走「未脏行跳过」快速路径 → **零补丁零输出**（`TryReplay` 整屏 `Move` 仅兼容保留供存量门测，生产空闲走 `TryIdleSkip`）。图片在屏时禁重放（重放帧无法恢复 FCurr 的图片占位，会误判删除），图片挂屏期间每帧重渲（画面正确优先）。
 
 **对照**：grok-build 固定 cadence 全屏 cell diff（空闲也逐 cell 扫）；我们「事件驱动重渲 + 空帧零成本」——空闲 CPU 从「每帧全量渲染」降到「memcpy + 零补丁」，结构性优于。动画是纯时间函数（`AnimFrame = FNowSeconds × kMotionFps`），不依赖 tick 逐帧推进；运行时由 `CODE888_TUI_TICK_ANIM_MS = 66ms` 动画帧驱动（1000 div `kMotionFps`），见 §4.2.1。

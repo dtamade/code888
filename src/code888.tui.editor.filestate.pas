@@ -101,6 +101,7 @@ uses
   nextpas.core.text.utf8,
   nextpas.core.text.unicode.casefold,
   nextpas.core.text.view,
+  nextpas.core.text.width,
   nextpas.core.tui.event,
   nextpas.core.tui.widget.input_editor;
 
@@ -154,13 +155,12 @@ function EditorOpenVerdictOf(AStatus: TuiFileReadStatus; AByteLen, ACap: Int64;
 function EditorTextNormalize(const AText: string; out AOut: string): Boolean;
 
 { 编辑页头行：路径 + 脏标 + 光标行/行数（显示 1-based，`ACursorRow` 传 buffer
-  的 0-based 绝对行），按 `AWidth` 截断。截断口径照
-  `session.view.panel.SessionViewSideLineText` 单源（超宽取头部 AWidth 字节、
-  不补省略号；空串回落由调用方给，本函数不含 fallback）——该单源在 session
-  域，feature 域不得回指（tui-allowlist），故此处同形复述并点名单源；改口径
-  须两侧同改。 }
+  的 0-based 绝对行），可选尾部外部变更标注（E3-T7），按 `AWidth` 显示宽截断
+  （`TruncateToWidth`：CJK 双列不被字节截断撕开；空串回落由调用方给，本函数
+  不含 fallback）。`AWidth <= 0` 回空串。 }
 function EditorHeaderText(const APath: string; const AMark: string;
-  ACursorRow, ALineCount, AWidth: Integer): string;
+  ACursorRow, ALineCount, AWidth: Integer;
+  const AExtNote: string = ''): string;
 
 { 页顶跟随（纯函数单源）：光标出窗即平移到窗内最近位置，窗内不动；窗高
   ≤ 0 不动（无窗可谈）。与左树 FollowVisible / 文件窗选中跟随同形。 }
@@ -175,6 +175,12 @@ type
   TEditorFile = class
   private
     FEditor: IInputEditor;
+    { E3-T7 影子撤销：Close 时保留上一 buffer（最近 1 个路径），同路径同文
+      重开即复用同一 core buffer（撤销/重做栈与内容快照全在）。不同路径或
+      盘上文已变 → 弃影子新建（旧撤销栈对不上新文，续用会撤出用户没见过的
+      内容）；纯内存、帽内（buffer 本就受文件帽约束）。 }
+    FShadow: IInputEditor;
+    FShadowPath: string;
     FDoc: TFileDoc;
     FHighlight: TEditorHighlight;
     FSource: string;         { 内容镜像：buffer 真源的唯一副本，行提供者零拷贝取指针 }
@@ -228,6 +234,9 @@ type
     function Open(const APath, AText: string; ALang: TLangId;
       AEol: TFileEol = feLf; AHasBom: Boolean = False): Boolean;
     procedure Close;
+    { E3-T7 撤销可用性反馈（非零即亮）：core 撤销/重做史当前驻留字节数
+      （undo+redo 合计，`IInputEditor.UndoBytes` 原值透传；无面 = 0）。 }
+    function UndoBytes: Int64;
     function IsOpen: Boolean;
     function PathText: string;
     function Lang: TLangId;
@@ -580,7 +589,7 @@ begin
 end;
 
 function EditorHeaderText(const APath: string; const AMark: string;
-  ACursorRow, ALineCount, AWidth: Integer): string;
+  ACursorRow, ALineCount, AWidth: Integer; const AExtNote: string): string;
 var
   LNum: string;
 begin
@@ -589,8 +598,12 @@ begin
   Result := Result + LNum + '/';
   System.Str(ALineCount, LNum);
   Result := Result + LNum;
-  if System.Length(Result) > AWidth then
-    Result := System.Copy(Result, 1, AWidth);   { 同 SessionViewSideLineText：只取头部 }
+  if AExtNote <> '' then
+    Result := Result + ' · ' + AExtNote;
+  if AWidth <= 0 then
+    Result := ''
+  else if Integer(StringDisplayWidth(Result)) > AWidth then
+    Result := TruncateToWidth(Result, AWidth);  { 显示宽：整字素丢弃，不撕 CJK }
 end;
 
 function EditorPageTop(ACursorRow, ATopRow, AVisibleRows: Integer): Integer;
@@ -631,6 +644,8 @@ begin
   FSource := '';
   FStarts := nil;
   FSpanGen := 0;
+  FShadow := nil;
+  FShadowPath := '';
   FJobId := 0;
   FGen := 0;
   FTokRevision := 0;
@@ -650,6 +665,7 @@ destructor TEditorFile.Destroy;
 begin
   FHighlight.Free;                       { 升级面由本单元持有（buffer 是接口，引用计数自管） }
   FEditor := nil;
+  FShadow := nil;
   inherited Destroy;
 end;
 
@@ -666,8 +682,24 @@ begin
   { 逐行世代按行数一次备好（80KB/10k 行）：冷开泵只递增，不在预算内长数组。
     须在行表建好之后取长度（先前置零会让排空期按 4→8→… 反复重分配）。 }
   System.SetLength(FTokGens, System.Length(FStarts));
-  FEditor := TInputEditor.NewWithMaxLines(kBufferMaxLines);
-  FEditor.ReplaceContent(AText, 0);      { 首载一条撤销步（一次 Undo 回空文） }
+  { 影子撤销（E3-T7）：同路径且盘上文与关闭时 buffer 逐字节相同 → 复用同一
+    core buffer（撤销/重做栈与内容快照保留），只把光标归 0；路径不同或盘上
+    文已变 → 弃影子新建（旧撤销栈对不上新文，续用会撤出用户没见过的内容）。 }
+  if (FShadow <> nil) and (FShadowPath = APath) and
+     (FShadow.Content = AText) then
+  begin
+    FEditor := FShadow;
+    FShadow := nil;
+    FShadowPath := '';
+    FEditor.MoveTo(0);                   { 光标复位：只移光标，不进撤销栈 }
+  end
+  else
+  begin
+    FShadow := nil;
+    FShadowPath := '';
+    FEditor := TInputEditor.NewWithMaxLines(kBufferMaxLines);
+    FEditor.ReplaceContent(AText, 0);    { 首载一条撤销步（一次 Undo 回空文） }
+  end;
   FSpanGen := FEditor.EditSpan.Gen;      { 首载跨度已由行表/升级面直接建立 }
   FPath := APath;
   FLang := ALang;
@@ -708,6 +740,11 @@ end;
 
 procedure TEditorFile.Close;
 begin
+  if FEditor <> nil then
+  begin
+    FShadow := FEditor;                  { 影子：同路径重开续撤销栈（E3-T7） }
+    FShadowPath := FPath;
+  end;
   FEditor := nil;
   FHighlight.Free;
   FHighlight := nil;
@@ -741,6 +778,13 @@ end;
 function TEditorFile.IsOpen: Boolean;
 begin
   Result := FOpen;
+end;
+
+function TEditorFile.UndoBytes: Int64;
+begin
+  if (not FOpen) or (FEditor = nil) then
+    Exit(0);
+  Result := FEditor.UndoBytes;
 end;
 
 function TEditorFile.PathText: string;

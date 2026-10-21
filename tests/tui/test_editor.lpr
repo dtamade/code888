@@ -51,6 +51,7 @@ uses
   code888.tui.editor.filestate,
   code888.tui.editor.find,
   code888.tui.editor.paste,
+  code888.tui.runtimeport,
   tuitest.fakeport,
   tuitest.rowasstring;
 
@@ -3572,6 +3573,364 @@ begin
   end;
 end;
 
+{ ── E3-T7 影子撤销：关页保留 buffer，同路径同文重开续撤销栈；
+   路径不同/盘上文已变则弃影子（旧栈不得撤出用户没见过的内容） ── }
+procedure TestFilestateShadowUndo;
+var
+  LEd: TEditorFile;
+  LBase, LEdited: string;
+begin
+  LBase := 'abc'#10'def';
+  LEdited := LBase + 'X';
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('shadow.txt', LBase, lgPascal), 'shadow open');
+    CheckEqual(Int64(0), LEd.UndoBytes, 'fresh open has no history bytes');
+    LEd.Editor.MoveTo(System.Length(LBase));
+    LEd.KeyOp(KeyCharEvent(Ord('X'), []).Key);
+    CheckTrue(LEd.EditorContent = LEdited, 'edit applied');
+    CheckTrue(LEd.UndoBytes > 0, 'undo bytes after edit');
+    LEd.Close;
+    CheckTrue(LEd.Open('shadow.txt', LEdited, lgPascal), 'reopen same path');
+    CheckTrue(LEd.UndoBytes > 0, 'shadow keeps undo history');
+    CheckEqual(Int64(0), Int64(LEd.CaretByte), 'reopen resets caret to 0');
+    LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
+    CheckTrue(LEd.EditorContent = LBase,
+      'ctrl+z after reopen restores pre-close content');
+    { 盘上文变了 → 影子作废：撤销栈只剩新 buffer 的首载步（回空文） }
+    LEd.Close;
+    CheckTrue(LEd.Open('shadow.txt', 'other', lgPascal),
+      'reopen with changed disk text');
+    CheckEqual(Int64(0), LEd.UndoBytes, 'changed disk text drops shadow');
+    LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
+    CheckTrue(LEd.EditorContent = '', 'fresh buffer undo goes to empty');
+    { 不同路径 → 影子同样作废 }
+    LEd.Close;
+    CheckTrue(LEd.Open('other.txt', LBase, lgPascal), 'reopen other path');
+    CheckEqual(Int64(0), LEd.UndoBytes, 'other path drops shadow');
+    { 无影子（从未打开过）直接开：零历史 }
+    LEd.Close;
+    CheckTrue(LEd.Open('third.txt', LBase, lgPascal), 'open third path');
+    CheckEqual(Int64(0), LEd.UndoBytes, 'no shadow for new path');
+  finally
+    LEd.Free;
+  end;
+end;
+
+{ ── E3-T7 外部变更提示：页头尾注；开面/保存清，tick 泵置 ── }
+procedure TestEditorExternalChangeHint;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 8);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 8), TCell(CELL_EMPTY));
+  try
+    CheckTrue(Ctl.Open('ext.txt', 'one', tfrOk, 3, False, True, '', LFail),
+      'ext page opens');
+    { 跨帧残留：右栏缓冲区复用，旧面板字符必须被页面铺底清掉（页头/页脚
+      尾格与文件尾行之下同一条铺底单源）。 }
+    LB.FillRect(TRect.Make(0, 0, 60, 8), '#', Default(TStyle));
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('#', LB.RowAsString(5)) = 0, 'page clears stale rows');
+    CheckTrue(Pos('ext.txt', LB.RowAsString(0)) = 1, 'header owns first row');
+    CheckTrue(Pos('外部已变更', LB.RowAsString(0)) = 0, 'no note at open');
+    Ctl.NoteExternalChange(True);
+    CheckTrue(Ctl.ExternalChanged, 'flag set');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('外部已变更', LB.RowAsString(0)) > 0,
+      'header shows external change');
+    CheckTrue(Pos('F5', LB.RowAsString(0)) > 0, 'header names reload key');
+    { 保存成功即清（自写覆盖盘面） }
+    Ctl.SaveFinished(True, '');
+    CheckFalse(Ctl.ExternalChanged, 'save clears external flag');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('外部已变更', LB.RowAsString(0)) = 0, 'header note cleared');
+    { 成功开面同样清 }
+    Ctl.NoteExternalChange(True);
+    CheckTrue(Ctl.Open('ext.txt', 'one', tfrOk, 3, False, True, '', LFail),
+      'reopen clears');
+    CheckFalse(Ctl.ExternalChanged, 'open clears external flag');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
+{ ── E3-T7 F5 重载：干净面复用打开效果（读盘仍走窄口），脏面拒绝 + 行文 ── }
+procedure TestEditorF5Reload;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  LN: Integer;
+  LPath, LText: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl.Open('reload.txt', 'v1', tfrOk, 2, False, True, '', LFail),
+      'reload page opens');
+    LEffects[0] := Default(TTuiEffect);
+    LN := Ctl.KeyOp(KeyFunctionEvent(5, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(1), Int64(LN), 'F5 emits one effect');
+    CheckTrue(LHandled, 'F5 handled');
+    CheckTrue(LEffects[0].Kind = efFileOpen, 'F5 reuses open effect');
+    CheckTrue(LEffects[0].Payload = 'reload.txt', 'F5 payload = current path');
+    { 脏面：拒绝重载并落页脚行文（保存前重载会丢改动） }
+    Ctl.Ed.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+    LEffects[0] := Default(TTuiEffect);
+    LN := Ctl.KeyOp(KeyFunctionEvent(5, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(0), Int64(LN), 'dirty F5 emits nothing');
+    CheckTrue(Ctl.Ed.NoteText = kEditorDirtyReloadNote, 'dirty F5 note');
+    { 保存后（clean）再按 F5 可重载：走完整保存状态机
+      （SaveBegin → fdsSaving → SaveFinished 落 clean） }
+    CheckTrue(Ctl.SaveBegin(LPath, LText), 'save begins');
+    Ctl.SaveFinished(True, '');
+    LEffects[0] := Default(TTuiEffect);
+    LN := Ctl.KeyOp(KeyFunctionEvent(5, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(1), Int64(LN), 'clean F5 emits again');
+    CheckTrue(LEffects[0].Payload = 'reload.txt', 'F5 path after save');
+    { 无编辑面：F5 不吞（会话自决） }
+    Ctl.Close;
+    LN := Ctl.KeyOp(KeyFunctionEvent(5, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(0), Int64(LN), 'no page: no effect');
+    CheckFalse(LHandled, 'no page: F5 passes through');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ ── E3-T7 保存前备份：<path>.code888.bak 内容 = 保存前盘上字节；
+   备份失败不阻断主保存；新文件无备份；空路径拒绝 ── }
+procedure TestFileSaveBackup;
+var
+  LDir, LPath, LBak, LNote: string;
+begin
+  LDir := PathJoin2(GetTempDir, 'code888-test-bak');
+  if Exists(LDir) then
+    RemoveAll(LDir);
+  MkdirAll(LDir, PermDirDefault);
+  LPath := PathJoin2(LDir, 'save.txt');
+  LBak := LPath + CODE888_TUI_FILE_BAK_SUFFIX;
+  try
+    WriteFileText(LPath, 'v1', PermDefault);
+    LNote := '';
+    CheckTrue(TuiFileSaveAtomic(LPath, 'v2', LNote), 'save v2 ok');
+    CheckTrue(LNote = '已备份 ' + CODE888_TUI_FILE_BAK_SUFFIX,
+      'backup note on overwrite');
+    CheckTrue(ReadFileText(LPath) = 'v2', 'main save content');
+    CheckTrue(Exists(LBak), 'bak written');
+    CheckTrue(ReadFileText(LBak) = 'v1', 'bak = pre-save disk bytes');
+    { 第二次保存：bak = 上一版（保留最近 1 份，不累积） }
+    LNote := '';
+    CheckTrue(TuiFileSaveAtomic(LPath, 'v3', LNote), 'save v3 ok');
+    CheckTrue(ReadFileText(LPath) = 'v3', 'main save content 2');
+    CheckTrue(ReadFileText(LBak) = 'v2', 'bak advances to previous version');
+    { 备份失败不阻断主保存：bak 路径被目录占位 → 侧写失败，主写照常 }
+    DeleteFile(LBak);
+    MkdirAll(LBak, PermDirDefault);
+    LNote := 'keep';
+    CheckTrue(TuiFileSaveAtomic(LPath, 'v4', LNote), 'main save survives bak failure');
+    CheckTrue(ReadFileText(LPath) = 'v4', 'main save content after bak failure');
+    CheckTrue(LNote = '', 'failed bak reports no note');
+    RemoveAll(LBak);
+    DeleteFile(LPath);
+    { 新文件（无现存盘面）：不产 bak、无行文 }
+    LNote := 'x';
+    CheckTrue(TuiFileSaveAtomic(LPath, 'fresh', LNote), 'new file save ok');
+    CheckTrue(LNote = '', 'new file no backup note');
+    CheckFalse(Exists(LBak), 'new file no bak');
+    { 空路径：拒绝（不静默） }
+    LNote := '';
+    CheckFalse(TuiFileSaveAtomic('', 'x', LNote), 'empty path rejected');
+    CheckTrue(LNote <> '', 'empty path note');
+  finally
+    try
+      RemoveAll(LDir);
+    except
+    end;
+  end;
+end;
+
+{ ── E3-T7 指纹泵（真 loop + 假窄口直驱）：首拍注册观察 + 基线锚定、
+  1s 节流、size/mtime 变报一次并前移基线、删除报一次、换文件换绑、
+  关页注销 ── }
+procedure TestLoopEditorWatchPump;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TEditorLoopCracker;
+  LAdds, LStats: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'watch: run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'watch: snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'watch: fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'watch: work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'watch: tree QI');
+  Lp := TEditorLoopCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil;
+  SnapIf := nil;
+  FoldIf := nil;
+  WorkIf := nil;
+  TreeIf := nil;
+  try
+    Fake.FakeStatOk := True;
+    Fake.FakeStatSize := 100;
+    Fake.FakeStatMTime := 1000;
+    CheckTrue(Sess.EditorOpen('w.txt', 'v1', tfrOk, 2, False, True, ''),
+      'watch: page opens');
+    { 首拍：换路径 → 注册 + 基线采集（arm 内一次 stat）+ 锚节流时钟；
+      泵本体当拍不额外 stat（1s 窗口从锚点起算）。时间单位 = 毫秒。 }
+    CheckFalse(Lp.PumpEditorWatchForTest(0), 'anchor tick: no change');
+    CheckEqual(Int64(1), Int64(System.Length(Fake.WatchAddCalls)),
+      'watch registered once');
+    CheckEqual('w.txt', Fake.WatchAddCalls[0], 'watch path = page path');
+    CheckEqual(Int64(1), Int64(System.Length(Fake.StatFileCalls)),
+      'arm collects baseline once');
+    CheckEqual(Int64(0), Lp.EditorStatCountForTest,
+      'anchor tick skips the throttled stat');
+    CheckEqual('w.txt', Lp.EditorWatchPathForTest, 'watch path landed');
+    { 1s 节流：同窗内多次 tick 只 stat 一次（5.999 未到点，6.0 到点） }
+    CheckFalse(Lp.PumpEditorWatchForTest(999), 'sub-second tick: no stat');
+    CheckEqual(Int64(1), Int64(System.Length(Fake.StatFileCalls)),
+      'stat still once under 1s');
+    CheckFalse(Lp.PumpEditorWatchForTest(1000), '1s tick stats, no change');
+    CheckEqual(Int64(1), Lp.EditorStatCountForTest, 'one pump stat at 1s');
+    CheckFalse(Lp.PumpEditorWatchForTest(1500), 'second sub-second tick');
+    CheckEqual(Int64(1), Lp.EditorStatCountForTest, 'still one pump stat');
+    { 外部改动（size+mtime 变）：报一次 + 基线前移；同一戳不再报 }
+    Fake.FakeStatSize := 101;
+    Fake.FakeStatMTime := 2000;
+    CheckTrue(Lp.PumpEditorWatchForTest(2000), 'external change reported');
+    CheckTrue(Sess.EditorExternalChanged, 'page external note set');
+    CheckEqual(Int64(2), Lp.EditorStatCountForTest, 'second pump stat');
+    CheckFalse(Lp.PumpEditorWatchForTest(3000), 'same stamp reported once');
+    { 文件消失：报一次；基线失效后重复 stat 不再报 }
+    Fake.FakeStatOk := False;
+    CheckTrue(Lp.PumpEditorWatchForTest(4000), 'deletion reported');
+    CheckFalse(Lp.PumpEditorWatchForTest(5000), 'deletion reported once');
+    { 换文件：旧观察注销、新观察注册、基线重锚 }
+    Fake.FakeStatOk := True;
+    Fake.FakeStatSize := 50;
+    Fake.FakeStatMTime := 3000;
+    CheckTrue(Sess.EditorOpen('w2.txt', 'v2', tfrOk, 2, False, True, ''),
+      'second page opens');
+    CheckFalse(Lp.PumpEditorWatchForTest(6000), 'rebind tick: no change');
+    CheckEqual('w2.txt', Lp.EditorWatchPathForTest, 'watch rebound');
+    CheckEqual('w.txt', Fake.WatchRemoveCalls[0], 'old watch removed');
+    CheckEqual(Int64(2), Int64(System.Length(Fake.WatchAddCalls)),
+      'watch re-registered');
+    CheckEqual('w2.txt', Fake.WatchAddCalls[1], 'new watch path');
+    { 关页：下一拍注销观察并清基线（零 IO 早退） }
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckFalse(Sess.EditorActive, 'esc closes the page');
+    CheckFalse(Lp.PumpEditorWatchForTest(7000), 'closed tick: no change');
+    CheckEqual('', Lp.EditorWatchPathForTest, 'watch released');
+    CheckEqual('w2.txt',
+      Fake.WatchRemoveCalls[System.Length(Fake.WatchRemoveCalls) - 1],
+      'watch removed on close');
+    { 注册失败：路径仍被跟踪，但观察腿降级为空——不得按帧率重试 WatchAdd
+      或重采基线，1s 节流 stat 仍是唯一兜底腿 }
+    Fake.FakeWatchAddOk := False;
+    Fake.FakeStatOk := True;
+    Fake.FakeStatSize := 7;
+    Fake.FakeStatMTime := 7000;
+    CheckTrue(Sess.EditorOpen('w3.txt', 'v3', tfrOk, 2, False, True, ''),
+      'third page opens');
+    CheckFalse(Lp.PumpEditorWatchForTest(8000), 'failed-add tick: no change');
+    CheckEqual('w3.txt', Lp.EditorWatchPathForTest,
+      'path tracked without a watcher');
+    LAdds := System.Length(Fake.WatchAddCalls);
+    LStats := System.Length(Fake.StatFileCalls);
+    CheckFalse(Lp.PumpEditorWatchForTest(8001), 'failed-add throttled tick');
+    CheckEqual(Int64(LAdds), Int64(System.Length(Fake.WatchAddCalls)),
+      'no WatchAdd retry per tick');
+    CheckEqual(Int64(LStats), Int64(System.Length(Fake.StatFileCalls)),
+      'no baseline re-stat per tick');
+    CheckFalse(Lp.PumpEditorWatchForTest(9000), 'failed-add 1s stat');
+    CheckEqual(Int64(LStats + 1), Int64(System.Length(Fake.StatFileCalls)),
+      'fallback stat still runs at 1s');
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckFalse(Lp.PumpEditorWatchForTest(10000), 'third page closed');
+    CheckEqual(Int64(2), Int64(System.Length(Fake.WatchRemoveCalls)),
+      'unregistered watch produces no Remove');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;                         { 窄口接口另有持有：测试按既有惯例只弃引用 }
+  end;
+end;
+
+{ ── E3-T7 页脚反馈：撤销变体（UndoBytes 非零即亮）+ 保存成功行文绑世代 ── }
+procedure TestEditorFooterUndoAndSaveHint;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail, LPath, LText, LFoot: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 8);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 8), TCell(CELL_EMPTY));
+  try
+    CheckTrue(Ctl.Open('hint.txt', 'a'#10'b', tfrOk, 3, False, True, '', LFail),
+      'hint page opens');
+    Ctl.Render(LB, L);
+    CheckTrue(System.Copy(LB.RowAsString(7), 1, System.Length(EditorIdleHint)) =
+      EditorIdleHint, 'idle footer at open');
+    { 编辑 → UndoBytes 非零 → 撤销变体 }
+    Ctl.Ed.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+    CheckTrue(Ctl.UndoBytes > 0, 'undo bytes non-zero after edit');
+    Ctl.Render(LB, L);
+    LFoot := LB.RowAsString(7);
+    CheckTrue(Pos('撤销', LFoot) > 0, 'footer lights undo');
+    CheckTrue(Pos('Ctrl+S', LFoot) > 0, 'undo variant keeps save key');
+    { 保存成功行文优先；下一次编辑即失效回到撤销变体 }
+    CheckTrue(Ctl.SaveBegin(LPath, LText), 'save begins');
+    Ctl.SaveFinished(True, '已备份 ' + CODE888_TUI_FILE_BAK_SUFFIX);
+    Ctl.Render(LB, L);
+    LFoot := LB.RowAsString(7);
+    CheckTrue(Pos('已备份', LFoot) > 0, 'footer shows save hint');
+    Ctl.Ed.KeyOp(KeyCharEvent(Ord('y'), []).Key);
+    Ctl.Render(LB, L);
+    LFoot := LB.RowAsString(7);
+    CheckTrue(Pos('已备份', LFoot) = 0, 'save hint expires on edit');
+    CheckTrue(Pos('撤销', LFoot) > 0, 'footer back to undo variant');
+    { 失败行文仍最高优先（不静默） }
+    Ctl.Ed.KeyOp(KeyCharEvent(Ord('s'), [kmCtrl]).Key);
+    CheckTrue(Ctl.SaveBegin(LPath, LText), 'save begins 2');
+    Ctl.SaveFinished(False, 'save failed: disk');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('save failed: disk', LB.RowAsString(7)) > 0,
+      'failure note wins footer');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui editor (E-EDITOR)');
   T.Test('file open gate', @TestFileOpenGate);
@@ -3632,6 +3991,13 @@ begin
   T.Test('editor page diff tint (R38)', @TestEditorPageDiffTint);
   T.Test('loop editor save fail keeps bytes (R27)',
     @TestLoopEditorSaveFailBytes);
+  T.Test('filestate shadow undo (E3-T7)', @TestFilestateShadowUndo);
+  T.Test('editor external change hint (E3-T7)', @TestEditorExternalChangeHint);
+  T.Test('editor F5 reload (E3-T7)', @TestEditorF5Reload);
+  T.Test('file save backup (E3-T7)', @TestFileSaveBackup);
+  T.Test('editor footer undo/save hint (E3-T7)',
+    @TestEditorFooterUndoAndSaveHint);
+  T.Test('loop editor watch pump (E3-T7)', @TestLoopEditorWatchPump);
 
   if not T.Run then
     Halt(1);

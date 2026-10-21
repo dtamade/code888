@@ -374,11 +374,18 @@ end;
   core fs.WriteAtomic（同目录临时 + fsync + rename）原子落盘；权限沿原文件
   Stat.Permission（新文件缺省 PermDefault）；失败即 False + ANote（调用方保
   buffer 与 dirty 态，不静默丢字）；全程不抛。R25 起本写入由 loop 的保存
-  作业线程调用（nextpas.core.tui.task），无共享态 → 线程内自洽。 }
+  作业线程调用（nextpas.core.tui.task），无共享态 → 线程内自洽。
+
+  E3-T7 备份：覆盖已有文件前侧写 `<path>.code888.bak`（最近 1 份、原子、帽内
+  ——源文件本身已在打开帽内；读失败/超帽/写失败一律不阻断主保存，备份是
+  附赠面）。成功备份在 ANote 里回「已备份」供页脚提示（成功本无行文，
+  调用方只在非空时显示）。 }
 function TuiFileSaveAtomic(const APath, AText: string;
   out ANote: string): Boolean;
 var
   LPerm: TFilePermission;
+  LInfo: TFileInfo;
+  LBak: string;
 begin
   ANote := '';
   Result := False;
@@ -390,7 +397,21 @@ begin
   try
     LPerm := PermDefault;
     if Exists(APath) then
-      LPerm := Stat(APath).Permission;
+    begin
+      LInfo := Stat(APath);
+      LPerm := LInfo.Permission;
+      { 备份当前盘上内容（= 上次保存版本）；任何异常都不影响主保存。 }
+      try
+        if LInfo.Size <= CODE888_TUI_FILE_MAX_BYTES then
+        begin
+          LBak := APath + CODE888_TUI_FILE_BAK_SUFFIX;
+          WriteAtomic(LBak, ReadFile(APath), PermDefault);
+          ANote := '已备份 ' + CODE888_TUI_FILE_BAK_SUFFIX;
+        end;
+      except
+        ANote := '';
+      end;
+    end;
     WriteAtomic(APath, StringToBytes(AText), LPerm);
     Result := True;
   except

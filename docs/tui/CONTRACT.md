@@ -2472,6 +2472,35 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   观察器异常 → False/静默，调用方按「无观察」继续。`StatFile`（size + mtime ns）
   为独立指纹能力，W5b 的 ≥1s 节流提示与消失判定消费之。能力登记见
   `scripts/core-required-symbols.txt`（`make check-core` 覆盖）。
+- **文件生命周期（E3-T7 / W5b 落码）**：
+  - **影子撤销**：`TEditorFile.Close` 把当前 buffer 转存影子（最近 1 个路径，
+    `FShadow`/`FShadowPath`）；再次 `Open` 同路径且盘上文本与 buffer 逐字节相等
+    → 复用同一 core `IInputEditor`（撤销/重做栈全在，caret 归 0），不同路径或
+    盘上文已变 → 弃影子新建（旧栈对不上新文，续用会撤出用户没见过的内容）。
+    纯内存、帽内（buffer 本受 1MiB 文件帽约束）；不落盘、不跨进程。
+  - **外部变更提示 + 重载**：`TEditorPageCtl.NoteExternalChange` 置页头尾注
+    `外部已变更 F5 重载`（页头文案按显示宽截断，CJK 双列安全）；成功 `Open`、
+    成功 `SaveFinished` 清注（自写覆盖盘面），失败保存不清。`F5`（`kcF`+F5）
+    在干净面复用 `efFileOpen` 效果（读盘仍走窄口，字节帽/NUL/UTF-8 判据同开面）；
+    脏面拒绝并落页脚 `有未保存改动：先保存（Ctrl+S）`，不吞键（0 effect）。
+  - **观察泵**：`TuiAppLoop.PumpEditorWatch` 每拍排空 `WatchPoll`（≤8 事件/拍，
+    事件只作信号）+ ≥1s 节流 `StatFile` 指纹对比
+    （`CODE888_TUI_EDITOR_STAT_INTERVAL_MS`）；size/mtime 变化或文件消失 → 报
+    一次并前移/失效基线；保存成功使基线失效（下一拍静默重锚，自写不误报）；
+    换文件重绑 watcher，关页/析构注销。`WatchAdd` 失败时路径仍被跟踪
+    （`FWatchAdded=False`，不产生 Remove），节流 stat 是唯一兜底腿（不按帧率
+    重试系统调用）。
+  - **保存前侧写**：`TuiFileSaveAtomic` 覆盖已有文件前侧写
+    `<path>.code888.bak`（`CODE888_TUI_FILE_BAK_SUFFIX`，原子写、同帽、保留最近
+    1 份）；侧写失败不阻断主保存、不产生 note；成功时保存行文 `已备份 …` 落在
+    页脚（绑内容世代，下一次编辑即回撤销/空闲变体）；启动不自动恢复。
+    `.bak` 属工作区产物，建议各项目 `.gitignore` 排除（本仓不改共享忽略源）。
+  - **撤销反馈**：页脚优先级 = 行文（失败/归一/外部/粘贴拒绝/脏面拒重载）>
+    保存成功行文（绑 `TokenRevision`）> `UndoBytes > 0` 的撤销变体
+    `Tab 缩进 · ↶ 撤销 · Ctrl+S 保存 · Esc 关闭` > 空闲提示。
+  - **页面铺底**：编辑页 `Render` 起手对 `ALayout.Side` 整块按正文底样式
+    `FillRect`——缓冲区跨帧复用，页头/页脚文案缩短与文件尾行之下不得残留上一帧
+    右栏其它面板字符（门测 `page clears stale rows` 钉住）。
 - **保存失败**：buffer 与 `fdsSaveFailed` 态保留 + 状态行 note（不静默）。
 - **外部编辑**：临时件 0600 + 结束删除；任一探测命中即保留原稿；`eeoApplied`
   只写回 buffer 并置脏（落盘仍走 `Ctrl+S`，写入路径单源）。

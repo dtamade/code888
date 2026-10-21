@@ -158,3 +158,5 @@ unit nextpas.core.fs.watch;	-	外部变更观察 facade（T7 首选面；tick �
 IFsWatcher	-	观察器接口（Add/Remove/Poll/Close）
 NewFsWatcher	-	观察器构造（懒建，零新线程）
 TFsWatchEvent	-	观察事件载体（Kind/Name/IsDir）
+UndoBytes	-	撤销/重做史驻留字节（E3-T7 页脚可用性反馈）
+ReadFile	-	整文件字节读取（E3-T7 保存前备份侧写）

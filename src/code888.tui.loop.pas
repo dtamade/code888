@@ -68,6 +68,16 @@ type
       慢 tick 下多帧合并天然降级为最新一帧（不补中间帧）。 }
     FResizePending: TLoopResizeNote;
     FHasResizePending: Boolean;
+    { E3-T7 文件指纹泵（外部变更检测）：观察路径 + 基线 stat + 1s 节流。
+      事件只作「可能变了」信号，判据 = size/mtime 与基线不等；自写保存后
+      基线静默重锚（不误报自己）；关页注销。零新线程（tick 驱动）。 }
+    FWatchPath: string;
+    FWatchAdded: Boolean;                { WatchAdd 成功才需 WatchRemove }
+    FWatchSize, FWatchMTime: Int64;
+    FWatchBaseValid: Boolean;
+    FStatArmed: Boolean;
+    FLastStatMs: Double;
+    FStatCount: Int64;
     { U3 启动窗锚点（ElapsedMs 时钟；evPaste 噪声剥离仅窗内生效）。 }
     FStartupMs: QWord;
     { U3 首键窗一次闩：首个 evKey 即置位（吞/放均关窗，后续键直通）。 }
@@ -116,6 +126,15 @@ type
       kEditorSaveFailNote，失败不静默）；返回 True = 本次交付了一笔
       （调用方求重渲）。 }
     function PumpEditorSave(AWait: Boolean = False): Boolean;
+    { E3-T7 指纹面：注册/换绑观察 + 基线采集（同路径只重锚基线，不抖
+      watcher）；注册失败按「无观察」继续（节流 stat 是兜底腿）。 }
+    procedure WatchArm(const APath: string);
+    { 注销观察 + 清基线（关页/换文件/析构；幂等）。 }
+    procedure WatchRelease;
+    { E3-T7 外部变更泵（OnTick 每拍）：排空观察事件（≤8/拍）+ 1s 节流
+      stat；size/mtime 与基线不等即置页面提示（同一变更只报一次）。返回
+      True = 本拍有新提示（调用方求重渲）。 }
+    function PumpEditorWatch(ANowMs: Double): Boolean;
     { E3-T3 高亮泵（双判据；OnTick 与门测直驱同源，门测经
       PumpHighlightForTest 传入预算）。拍内循环由纯函数 PumpShouldContinue
       裁决：预算内且未到行数上限才推进下一片。返回本拍推进的前沿行数；
@@ -164,6 +183,11 @@ type
     function QuitEventForTest(const Ev: TEvent): Boolean;
     { T2 resize 记因只读探针（单测直驱用；空串 = 无异常记账）。 }
     function ResizeNoteForTest: string;
+    { E3-T7 指纹泵探针（单测直驱：真 loop + 假窄口；ANowMs 显示喂时钟）：
+      观察路径 / stat 次数 / 泵本体。 }
+    function EditorWatchPathForTest: string;
+    function EditorStatCountForTest: Int64;
+    function PumpEditorWatchForTest(ANowMs: Double): Boolean;
     { U3 启动窗只读探针（OnInit 锚定的 ElapsedMs；单测算窗用）。 }
     function StartupMsForTest: QWord;
     { U3 启动粘贴过滤探针（与 evPaste 同一函数；ANowMs 显示喂时钟）。 }
@@ -287,6 +311,14 @@ begin
   FStartupMs := 0;
   FStartupKeyDone := False;
   FTurnKickUntilMs := 0;
+  FWatchPath := '';
+  FWatchAdded := False;
+  FWatchSize := 0;
+  FWatchMTime := 0;
+  FWatchBaseValid := False;
+  FStatArmed := False;
+  FLastStatMs := 0;
+  FStatCount := 0;
   FUdsSock := '';
   FUdsToken := '';
   FUdsLastPollMs := 0;
@@ -336,6 +368,14 @@ begin
   FStartupMs := 0;
   FStartupKeyDone := False;
   FTurnKickUntilMs := 0;
+  FWatchPath := '';
+  FWatchAdded := False;
+  FWatchSize := 0;
+  FWatchMTime := 0;
+  FWatchBaseValid := False;
+  FStatArmed := False;
+  FLastStatMs := 0;
+  FStatCount := 0;
   FUdsSock := '';
   FUdsToken := '';
   FUdsLastPollMs := 0;
@@ -418,6 +458,7 @@ begin
   { R25：在飞保存先排空（写盘跑完 + 交付一次），再停线放窄口。 }
   if FSaveJob <> nil then
     PumpEditorSave(True);
+  WatchRelease;                          { E3-T7：注销观察（幂等；窄口仍在） }
   FPump.Free;
   FFold.Free;
   FLinks.Free;
@@ -439,6 +480,21 @@ end;
 function TuiAppLoop.ResizeNoteForTest: string;
 begin
   Result := LoopResizeNoteText(FResizeNote);
+end;
+
+function TuiAppLoop.EditorWatchPathForTest: string;
+begin
+  Result := FWatchPath;
+end;
+
+function TuiAppLoop.EditorStatCountForTest: Int64;
+begin
+  Result := FStatCount;
+end;
+
+function TuiAppLoop.PumpEditorWatchForTest(ANowMs: Double): Boolean;
+begin
+  Result := PumpEditorWatch(ANowMs);
 end;
 
 function TuiAppLoop.StartupMsForTest: QWord;
@@ -637,7 +693,110 @@ begin
   if (not LOk) and (LNote = '') then
     LNote := kEditorSaveFailNote;
   if FSession <> nil then
+  begin
     FSession.EditorSaveFinished(LOk, LNote);
+    if LOk then
+      FWatchBaseValid := False;          { 自写落盘：下个 stat 拍静默重锚 }
+  end;
+end;
+
+{ E3-T7：注册/换绑观察 + 基线采集（同一路径只重锚基线，不抖 watcher）。
+  注册失败（文件缺失/watcher 不可用）按「无观察」继续——路径记为已观察但
+  不产生注销（FWatchAdded=False），1s 节流 stat 是兜底腿，观察失败不升级
+  为编辑页故障（CONTRACT §E1.6）。 }
+procedure TuiAppLoop.WatchArm(const APath: string);
+begin
+  FWatchBaseValid := False;
+  FStatArmed := False;                   { 下一拍重新锚定节流时钟 }
+  if (FWork = nil) or (APath = '') then
+    Exit;
+  if FWatchPath <> APath then
+  begin
+    WatchRelease;
+    { 注册失败仍记路径：观察腿降级为空，节流 stat 继续兜底；否则每拍都会
+      重试 WatchAdd + 重采基线（文件系统调用按帧率放大）。 }
+    FWatchPath := APath;
+    FWatchAdded := FWork.WatchAdd(APath);
+  end;
+  FWatchBaseValid := FWork.StatFile(APath, FWatchSize, FWatchMTime);
+end;
+
+procedure TuiAppLoop.WatchRelease;
+begin
+  if FWatchAdded and (FWatchPath <> '') and (FWork <> nil) then
+    FWork.WatchRemove(FWatchPath);
+  FWatchAdded := False;
+  FWatchPath := '';
+  FWatchSize := 0;
+  FWatchMTime := 0;
+  FWatchBaseValid := False;
+  FStatArmed := False;
+end;
+
+function TuiAppLoop.PumpEditorWatch(ANowMs: Double): Boolean;
+var
+  LPath, LEvPath: string;
+  LKind: TTuiWatchKind;
+  LSize, LMTime: Int64;
+  LDrain: Integer;
+begin
+  Result := False;
+  if FSession = nil then
+    Exit;
+  if not FSession.EditorActive then
+  begin
+    if FWatchPath <> '' then
+      WatchRelease;                      { 关页：注销（幂等），零 IO 早退 }
+    Exit;
+  end;
+  LPath := FSession.EditorPathText;
+  if LPath = '' then
+    Exit;
+  if FWatchPath <> LPath then
+    WatchArm(LPath);                     { 首开/换文件：注册 + 基线 }
+  if FWork = nil then
+    Exit;
+  { 排空观察事件（≤8/拍；积压由后续拍取完）。事件只作「可能变了」信号，
+    判据仍是下面的 stat 对比——事件合并/丢失时 stat 兜底不漏报。 }
+  LDrain := 0;
+  while LDrain < 8 do
+  begin
+    if not FWork.WatchPoll(LEvPath, LKind) then
+      Break;
+    Inc(LDrain);
+  end;
+  if not FStatArmed then
+  begin
+    FLastStatMs := ANowMs;               { 首拍只锚时钟，不额外 stat }
+    FStatArmed := True;
+    Exit;
+  end;
+  if ANowMs - FLastStatMs < CODE888_TUI_EDITOR_STAT_INTERVAL_MS then
+    Exit;                                { 节流：≥1s 才 stat 一次 }
+  FLastStatMs := ANowMs;
+  Inc(FStatCount);
+  if FWork.StatFile(FWatchPath, LSize, LMTime) then
+  begin
+    if not FWatchBaseValid then
+    begin
+      FWatchSize := LSize;               { 基线补齐（首开缺失/删除后重现） }
+      FWatchMTime := LMTime;
+      FWatchBaseValid := True;
+    end
+    else if (LSize <> FWatchSize) or (LMTime <> FWatchMTime) then
+    begin
+      FWatchSize := LSize;               { 基线前移：同一变更只报一次 }
+      FWatchMTime := LMTime;
+      FSession.EditorNoteExternalChange(True);
+      Result := True;
+    end;
+  end
+  else if FWatchBaseValid then
+  begin
+    FWatchBaseValid := False;            { 文件被删：报一次「外部已变更」 }
+    FSession.EditorNoteExternalChange(True);
+    Result := True;
+  end;
 end;
 
 { E3-T3 泵双判据（OnTick 与门测同源）：提交/取件/五校验每拍一次；入拍后
@@ -1123,8 +1282,9 @@ begin
         LEditNote := '';
         LEditStatus := FWork.ReadFileText(E.Payload, CODE888_TUI_FILE_MAX_BYTES,
           LEditText, LEditByteLen, LEditNul, LEditUtf8, LEditNote);
-        FSession.EditorOpen(E.Payload, LEditText, LEditStatus, LEditByteLen,
-          LEditNul, LEditUtf8, LEditNote);
+        if FSession.EditorOpen(E.Payload, LEditText, LEditStatus, LEditByteLen,
+          LEditNul, LEditUtf8, LEditNote) then
+          WatchArm(E.Payload);           { E3-T7：开面成功即注册观察 + 基线 }
       end;
     efFileSave:
       begin
@@ -1403,6 +1563,10 @@ begin
     交付一次即 EditorSaveFinished 回灌（成功回 clean/失败保脏 + note），
     状态行/页脚下一帧即见；在飞期间的快拍由下方仲裁第 5 参保证。 }
   if PumpEditorSave then
+    LNeed := True;
+  { E3-T7 文件指纹泵：编辑面在场才注册观察 + 1s 节流 stat；命中即页面页头
+    提示（`外部已变更 F5 重载`），本拍求重渲。关页即注销，空闲零 IO。 }
+  if PumpEditorWatch(LNow) then
     LNeed := True;
   { E3-T3 高亮泵（每拍；CONTRACT §E1.5）。编辑页不在场即零操作
     （EditorFile=nil 早退）；**无欠账（前沿已到末行）同样早退**——欠账即泵，

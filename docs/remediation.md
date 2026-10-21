@@ -11139,6 +11139,40 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 - **兼容性/迁移影响**：加性；bak 文件需 `.gitignore`/文档说明（防误提交）；外部变更提示改变页脚文案（PTY 快照按共性约定③复核）。
 - **完成标准 A-E3-7**：三组腿 + 撤销反馈腿全绿 + `make check-idle-cpu` rc=0 + 快照复核 + `make check-core` 绿（watcher/`UndoBytes` 登记行在位，或回退裁决书在位）。
 - **映射到验收**：X5 §8。
+- **执行结果（2026-10-21 W5b，已落码 + 实测）**：
+  - ① **外部变更**：采纳 core `fs.watch`（`origin/main` 在位 + 登记，`make check-core`
+    129 能力 0 缺失）；`TuiAppLoop.PumpEditorWatch` 每拍排空 `WatchPoll`（≤8 事件/拍）
+    + **≥1s 节流** `StatFile` 指纹对比（`CODE888_TUI_EDITOR_STAT_INTERVAL_MS`）。
+    size/mtime 变化或文件消失各报一次并前移/失效基线；保存成功使基线失效 →
+    下一拍静默重锚（自写不误报）；换文件重绑、关页/析构注销。`WatchAdd` 失败时
+    路径仍被跟踪（`FWatchAdded=False` 不产生 Remove），节流 stat 是唯一兜底腿
+    ——不按帧率重试系统调用（执行期发现并修掉的放大缺陷，门测钉住）。
+  - ② **影子撤销**：`Close` 转存 buffer（最近 1 路径）；`Open` 同路径且盘上文与
+    buffer 逐字节相等 → 复用同一 core `IInputEditor`（撤销栈在、caret 归 0），
+    异路径/异文弃影子新建。纯内存、帽内、不落盘。
+  - ③ **保存前侧写**：`TuiFileSaveAtomic` 覆盖前 `WriteAtomic` 侧写
+    `<path>.code888.bak`（同帽、保留 1 份）；侧写失败不阻断主保存、无 note；
+    成功时页脚 `已备份 …`（绑内容世代，编辑即失效）；启动不自动恢复。
+    后缀常量 `CODE888_TUI_FILE_BAK_SUFFIX` 分片拼接：uses 图提取不剥字符串，
+    整写会造出假单元边（`check-modules UNKNOWN-DEP`，执行期实测）。
+  - ④ **撤销反馈**：页脚优先级 = 行文 > 保存成功行文（`TokenRevision` 绑世代）
+    > `UndoBytes > 0` 撤销变体 > 空闲提示（`src/` 现有 `UndoBytes` 消费点）。
+  - **页面铺底**：编辑页 `Render` 起手整块 `FillRect`——修掉缓冲区跨帧复用下
+    页头/页脚缩短与文件尾行之下残留上一帧右栏字符的缺陷（门测
+    `page clears stale rows`）。
+  - **测试**：`test_editor` **58/0/0**（新增 6 腿：`filestate shadow undo` /
+    `editor external change hint` / `editor F5 reload` / `file save backup` /
+    `editor footer undo/save hint` / `loop editor watch pump`）。tick 节流腿落
+    `tests/tui/test_editor.lpr`（与既有 `TEditorLoopCracker` 同处，真 loop 直驱；
+    卡片原列 `test_loop.lpr` 为建议路径，判据不变）。`make test-tui` **32 套件
+    1078/0/0**（`{SCRATCH}/test-tui-w5b.log`）。
+  - **性能**：新增探针 `probes/e3t7_stat_probe.lpr`（`make e3t7-stat-probe`）
+    真 core `fs.Stat` 10k 轮：**min 1µs / p50 1µs / p99 2µs / max 18µs**
+    （门 ≤100µs；`{SCRATCH}/e3t7-stat.log`）；节流后每秒 ≤1 次由门测计数钉住。
+    `make check-idle-cpu` rc=0（观测值回写 §4.2）。
+  - **门禁**：`make check-core` PASS（129 能力 0 缺失）、`make check-modules`
+    PASS（2611/2611；enforce 同绿）、`make check-duplication` PASS、
+    `make docs-check` PASS、`check-tui-snapshots` PASS、`make test-tui` PASS。
 
 ### E3-T8 高亮表现力层（F13/F15/F16/F14①/F12-app，P1）
 

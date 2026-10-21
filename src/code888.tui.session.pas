@@ -587,6 +587,10 @@ type
       （原子写单源在窄口；TUI 不落盘），结果经 SaveFinished 回灌。 }
     function EditorSaveBegin(out APath, AText: string): Boolean;
     procedure EditorSaveFinished(AOk: Boolean; const ANote: string);
+    { E3-T7 文件指纹：loop tick 泵检测到盘上变化 → 页面页头提示
+      （`外部已变更 F5 重载`）；成功开面/保存完成由页面自清。 }
+    procedure EditorNoteExternalChange(AChanged: Boolean);
+    function EditorExternalChanged: Boolean;
     { 外部编辑：Seed 出路径/种子交 loop 走 IRunPort.ExternalEditRun，
       机械探测位经 ExternalResult 回灌（裁决单源 = ExternalEditDecide）。 }
     procedure EditorExternalSeed(out APath, AText: string);
@@ -2921,6 +2925,17 @@ begin
   FEditorCtl.SaveFinished(AOk, ANote);
   if not AOk then
     SetCopyHint(ANote);                   { 保存失败：页脚 + 状态行双落（不静默） }
+end;
+
+procedure TuiSession.EditorNoteExternalChange(AChanged: Boolean);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.NoteExternalChange(AChanged);
+end;
+
+function TuiSession.EditorExternalChanged: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.ExternalChanged;
 end;
 
 procedure TuiSession.EditorExternalSeed(out APath, AText: string);

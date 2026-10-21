@@ -68,6 +68,13 @@ const
   { 页脚静态键提示：右栏净宽上限 44 列（CODE888_LAYOUT_SIDE_MAX_W），
     文案按显示宽 ≤44 编排（Tab/Shift+Tab 缩进 · 保存 · 关闭三件必显）。 }
   kEditorIdleHint = 'Tab/Shift+Tab 缩进 · Ctrl+S 保存 · Esc 关闭';
+  { E3-T7 撤销可用性反馈（`UndoBytes` 非零即亮）：42 列 ≤44，保存/关闭两件
+    仍在；与上方同一键表，只增「可撤销」这一状态位。 }
+  kEditorUndoHint = 'Tab 缩进 · ↶ 撤销 · Ctrl+S 保存 · Esc 关闭';
+  { E3-T7 外部变更（tick 指纹命中）：页头尾注 + F5 一键重载；脏面拒重载的
+    页脚行文（保存前重载会丢改动，不静默）。 }
+  kEditorExternalNote = '外部已变更 F5 重载';
+  kEditorDirtyReloadNote = '有未保存改动：先保存（Ctrl+S）';
 
   { E3-T5 滚轮步长（行/格）：每次滚轮事件页顶 ±3 行（VS Code 默认同量级）。 }
   kEditorWheelRows = 3;
@@ -124,6 +131,12 @@ type
     FHeadCache, FHeadPath: string;
     FHeadCursorRow, FHeadLineCount, FHeadWidth: Integer;
     FHeadDirty: TFileDirtyFlag;
+    FHeadExt: Boolean;                     { 上帧页头是否带外部变更尾注 }
+    { E3-T7 文件生命周期反馈：外部变更提示（页头）+ 保存成功行文（页脚，
+      绑内容世代——下一次编辑自然失效）。 }
+    FExternalChanged: Boolean;
+    FSaveHint: string;
+    FSaveHintTok: Int64;
     FFootCache, FFootNote: string;
     FFootWidth: Integer;
     { E3-T2 页脚栏：栏型 + 字段焦点 + 三字段文本 + 行文（note 优先显示）。
@@ -189,6 +202,12 @@ type
     function Active: Boolean;
     function HighlightActive: Boolean;
     function Ed: TEditorFile;
+    { E3-T7 外部变更提示（loop 指纹泵命中时置位）：页头尾注 `外部已变更
+      F5 重载`；成功开面/保存完成即清（本页只持状态，检测在 loop）。 }
+    procedure NoteExternalChange(AChanged: Boolean);
+    function ExternalChanged: Boolean;
+    { E3-T7 撤销可用性（core `UndoBytes` 透传；页脚变体的判据面）。 }
+    function UndoBytes: Int64;
     { E3-T5 剪贴板单源：会话注入唯一系统复制出口（nil = 只走 core 内建）。 }
     procedure SetCopyHook(AHook: TEditorCopyFn);
     { E3-T5 鼠标面（编辑页在场时右栏整块归本页）：左键按下落 caret 并记
@@ -298,6 +317,10 @@ begin
   FHeadCursorRow := -1;
   FHeadLineCount := -1;
   FHeadWidth := -1;
+  FHeadExt := False;
+  FExternalChanged := False;
+  FSaveHint := '';
+  FSaveHintTok := -1;
   FHeadDirty := fdsClean;
   FFootCache := '';
   FFootNote := '';
@@ -381,6 +404,8 @@ begin
     AFailNote := kEditorIoNote;
     Exit;
   end;
+  FExternalChanged := False;             { 新面即新基线：旧提示不跨面残留 }
+  FSaveHint := '';
   if LNormalized then
     FEd.SetNote(kEditorNormalizedNote);
 end;
@@ -388,6 +413,8 @@ end;
 procedure TEditorPageCtl.Close;
 begin
   FEd.Close;
+  FExternalChanged := False;
+  FSaveHint := '';
   FBarKind := ebkNone;
   FBarField := 0;
   FBarNote := '';
@@ -410,6 +437,21 @@ end;
 function TEditorPageCtl.Ed: TEditorFile;
 begin
   Result := FEd;
+end;
+
+procedure TEditorPageCtl.NoteExternalChange(AChanged: Boolean);
+begin
+  FExternalChanged := AChanged;
+end;
+
+function TEditorPageCtl.ExternalChanged: Boolean;
+begin
+  Result := FExternalChanged;
+end;
+
+function TEditorPageCtl.UndoBytes: Int64;
+begin
+  Result := FEd.UndoBytes;
 end;
 
 procedure TEditorPageCtl.SetCopyHook(AHook: TEditorCopyFn);
@@ -481,6 +523,24 @@ begin
     Exit;                                { 栏开：键全在栏内消化 }
   if BarShortcut(AEv) then
     Exit;
+  { E3-T7 外部变更一键重载（F5）：干净面重走打开入口（窄口读盘 → verdict 门
+    → 建面，读仍是 loop 的只读面，本单元不碰盘）；脏面拒绝并落页脚行文
+    （保存前重载会丢改动，不静默）。}
+  if (AEv.Code = kcF) and (AEv.F = 5) then
+  begin
+    if FEd.DirtyFlag <> fdsClean then
+    begin
+      FEd.SetNote(kEditorDirtyReloadNote);
+      Exit;
+    end;
+    if System.Length(AEffects) > 0 then
+    begin
+      AEffects[0].Kind := efFileOpen;
+      AEffects[0].Payload := FEd.PathText;
+      Result := 1;
+    end;
+    Exit;
+  end;
   { E3-T5 剪贴板单源：Ctrl+C/X 有选区 → 先经本页唯一系统复制出口（会话
     注入）发射；随后照旧委派 core（其内建剪贴板同步，X 的裁剪单撤销步不
     旁路）。无选区不拦——core 吞键语义不变。 }
@@ -824,6 +884,16 @@ end;
 procedure TEditorPageCtl.SaveFinished(AOk: Boolean; const ANote: string);
 begin
   FEd.SaveFinished(AOk, ANote);
+  if AOk then
+  begin
+    FExternalChanged := False;           { 自写覆盖盘面：外部变更提示解除 }
+    { 保存成功行文（如备份说明）绑当前内容世代：下一次编辑即失效，页脚回到
+      撤销/空闲变体（行文不跨内容残留）。 }
+    FSaveHint := ANote;
+    FSaveHintTok := FEd.TokenRevision;
+  end
+  else
+    FSaveHint := '';                     { 失败走 FEd.NoteText（不静默） }
 end;
 
 procedure TEditorPageCtl.ExternalSeed(out APath, AText: string);
@@ -1064,7 +1134,7 @@ procedure TEditorPageCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout);
 var
   LWidth, LHeight, LRows, LTop, LLineCount, LCursorRow, LColUnused: Integer;
   LI, LWinCount, LCaretByte, LCursorByte, LGutW, LFirst, LLast: Integer;
-  LHead, LNote, LPath: string;
+  LHead, LNote, LPath, LExtNote: string;
 begin
   if not FEd.IsOpen then
     Exit;
@@ -1073,6 +1143,10 @@ begin
   LHeight := Integer(ALayout.Side.Height);
   if (LWidth <= 0) or (LHeight < 3) then
     Exit;                                { 窄屏右栏空矩形：不画（与文件窗同判据） }
+  { 页面独占右栏整块：先按正文底样式铺满。缓冲区跨帧复用，顶替右栏其它
+    面板时旧字符会残留在页头/页脚缩短处与文件尾行之下（SetString 不回写
+    尾格）；整块铺底后页面自带全部地面真值。 }
+  ABuf.FillRect(ALayout.Side, ' ', ThemeStyleText(FTheme));
   LLineCount := FEd.LineCount;
   LCursorRow := 0;
   LColUnused := 0;
@@ -1132,17 +1206,21 @@ begin
   { 头行：路径 + 脏标 + 光标行/行数（1-based 显示，§E1.3 单源）。
     备忘键 = 全部文案输入；稳态复用同一字符串（每帧零分配）。 }
   LPath := FEd.PathText;
+  LExtNote := '';
+  if FExternalChanged then
+    LExtNote := kEditorExternalNote;
   if (FHeadPath <> LPath) or (FHeadDirty <> FEd.DirtyFlag) or
     (FHeadCursorRow <> LCursorRow) or (FHeadLineCount <> LLineCount) or
-    (FHeadWidth <> LWidth) then
+    (FHeadWidth <> LWidth) or (FHeadExt <> FExternalChanged) then
   begin
     FHeadPath := LPath;
     FHeadDirty := FEd.DirtyFlag;
     FHeadCursorRow := LCursorRow;
     FHeadLineCount := LLineCount;
     FHeadWidth := LWidth;
+    FHeadExt := FExternalChanged;
     FHeadCache := EditorHeaderText(LPath, FEd.DirtyMark, LCursorRow,
-      LLineCount, LWidth);
+      LLineCount, LWidth, LExtNote);
   end;
   LHead := FHeadCache;
   case FEd.DirtyFlag of
@@ -1178,12 +1256,24 @@ begin
       LNote, ThemeStyleFocus(FTheme));
     Exit;
   end;
-  { 脚行：有行文先行文（保存失败 / 归一 / 外部编辑 / 粘贴拒绝），否则静态键提示。
-    备忘键 = (行文, 宽)；稳态复用同一字符串（每帧零分配）。
-    截断走显示宽（CJK 双列；字节截断会撕开多字节字素）。 }
+  { 脚行：行文优先（保存失败 / 归一 / 外部编辑 / 粘贴拒绝 / 脏面拒重载），
+    其次保存成功行文（绑内容世代，编辑即失效），再次撤销可用性变体
+    （`UndoBytes` 非零），最后静态键提示。备忘键 = (行文, 宽)；稳态复用同一
+    字符串（每帧零分配）。截断走显示宽（CJK 双列；字节截断会撕开多字节字素）。 }
   LNote := FEd.NoteText;
   if LNote = '' then
-    LNote := kEditorIdleHint;
+  begin
+    if (FSaveHint <> '') and (FSaveHintTok = FEd.TokenRevision) then
+      LNote := FSaveHint
+    else
+    begin
+      FSaveHint := '';                   { 世代已变：保存行文自然失效 }
+      if FEd.UndoBytes > 0 then
+        LNote := kEditorUndoHint
+      else
+        LNote := kEditorIdleHint;
+    end;
+  end;
   if (FFootNote <> LNote) or (FFootWidth <> LWidth) then
   begin
     FFootNote := LNote;
