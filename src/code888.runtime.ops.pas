@@ -24,7 +24,8 @@ uses
   code888.runtime.request,
   code888.runtime.subagent,
   code888.runtime.hosts,
-  code888.tools.mcp.store;
+  code888.tools.mcp.store,
+  code888.tools.mcp.runtime;
 
 type
   TOpsStreamCallback = procedure(const ADelta: TStreamDelta);
@@ -624,7 +625,8 @@ end;
 procedure OpsMcpTick(AStore: TMcpStore; ANowMs: Int64);
 begin
   if AStore = nil then Exit;
-  AStore.PollOnce(ANowMs);
+  { T-24：PollOnce + 断线重连（backoff/in-flight 复用 store 单源）。 }
+  McpSupervise(AStore, ANowMs);
 end;
 
 end.

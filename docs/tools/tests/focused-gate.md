@@ -545,6 +545,14 @@
 | TC-MCP-SHAPE-009 raw display check | Raw 严格/Display 漂白；准入四错（empty/dunder/charset/toolong） |
 | TC-MCP-SHAPE-010 stash forget disabled file | stash/forget 级联；disabled 文件往返 + `0600` 位 |
 | TC-MCP-ASM-005 lane skips disabled | lane 声明跳过 disabled（未知名 `SetToolLane` False 作判据） |
+| TC-MCP-USER-001 config parse | 空串/`[]` 零配置；合法六字段解析；未知字段/坏 name/transport/缺 command/坏 allowlist 即 False + 索引具名；上限 64 |
+| TC-MCP-USER-002 apply fail-fast | 非法 JSON 即 False 且零 server 注册（不拉起进程） |
+| TC-MCP-USER-003 start list call | fake stdio：3 工具入目录；`server__tool` 调用回传；业务 isError 具名且连接保持；启动 <500ms |
+| TC-MCP-USER-004 allowlist disabled | 白名单只注册命中工具；未命中不可调用；disabled 执行拒绝且列表面回落占位 |
+| TC-MCP-USER-005 failure isolation | 坏 server + 好 server：好 server 可用；坏 server 网关具名 not ready（不抛、不拖垮） |
+| TC-MCP-USER-006 crash recovery | 子进程崩溃后 tick+61s 重连成功并可再调用（fake clock + real retry） |
+| TC-MCP-USER-007 empty config zero cost | 未配置即解析零分配、零工具、无进程；装配 True |
+| TC-MCP-USER-008 CLI/TUI surface | `mcp list|status --format plain|json` 与 `/mcps [list\|status]` 读同一 store 快照；CLI 配置非法退出 3（手工证据 + `/mcps` 单测） |
 | TC-MCP-OAUTH-006 transport fake | fake HTTP 全程：URL/state → 交换落盘 `0600` → 拒绝进 failed → 刷新 → 驱逐 Idle |
 | TC-MCP OAuth refresh denied holds ready | 刷新被拒即 False + Ready 保持（不对称钉死） |
 | TC-MCP OAuth persist failure fails closed | 落盘失败即 False + 回 Idle（成功含持久化） |

@@ -145,6 +145,9 @@ type
     ExecCpuLimitS: Int64;
     ExecCpuQuotaPct: Int32;
     ExecOomScoreAdj: Int32;
+    { T-24：被调工具名（runtime 每调用填 ACall.Name；MCP 逐工具分发读）。
+      尾部 additive：旧构造 Default 即空，非 MCP 工具零消费。 }
+    ToolName: string;
   end;
 
   { P1-B2 胖 context 拆窄：Net 切片（联网域窄记录）。

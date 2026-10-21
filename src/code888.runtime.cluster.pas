@@ -27,6 +27,9 @@ uses
   code888.provider,
   code888.provider.gateway, { GW-T6 本地网关计数类型（runtime→provider 依赖朝内） }
   code888.tools,
+  code888.tools.assemble,
+  code888.tools.mcp.store,
+  code888.tools.mcp.runtime,
   code888.hooks,
   code888.config,
   code888.workspace.permission,
@@ -1040,6 +1043,9 @@ begin
 end;
 
 procedure TRuntimeCluster.ApplyConfig(const ACfg: TConfig);
+var
+  LMcpJson, LMcpErr: string;
+  LMcpReports: TMcpRuntimeReportArray;
 begin
   ApplyRuntimeConfig(FCBudget, FCRetry, FCEnv, ACfg);
   { T-23：配置层模型/强度（schema 已校验值域；空=沿 provider 缺省） }
@@ -1047,6 +1053,14 @@ begin
   begin
     FConfigModel := Trim(ACfg.GetStr('provider.model'));
     FConfigEffort := LowerCase(Trim(ACfg.GetStr('provider.effort')));
+    { T-24：mcp.servers 启动装配（空串零成本；非法配置 fail-fast 上抛，
+      单 server 启动失败只进 reports/退避，不拖垮整次装配）。 }
+    LMcpJson := ACfg.GetStr(kConfigKeyMcpServers);
+    LMcpErr := '';
+    LMcpReports := nil;
+    if not McpApplyConfig(GetMcpStore, LMcpJson, kMcpStartupTimeoutMs, nil,
+      LMcpErr, LMcpReports) then
+      raise EInvalidArgument.Create(LMcpErr);
   end;
   { R-series T-PR4b：韧性供给快照同周期写入（nil no-op；缺失维哨兵保持，
     见 ApplyResilienceConfig）。 }
@@ -1057,9 +1071,16 @@ procedure TRuntimeCluster.EnableWithProfile(const AProfileStr: string;
   const ACfg: TConfig);
 var
   P: TPermissionProfile;
+  LReg: TToolRegistry;
+  LErr: string;
 begin
   P := ParsePermissionProfile(AProfileStr);
   RegisterPhase3Tools;
+  { T-24：MCP gateway + 逐工具注册（store 已由 ApplyConfig 启动装配）。
+    先注册再 SetTools，TUI/analyze 的工具快照才含 MCP。 }
+  LReg := RequireDefaultRegistry(LErr);
+  if LReg <> nil then
+    RegisterMcpToolsTo(LReg, GetMcpStore);
   SetTools(ListToolSpecs);
   SetPermissionContext(BuildDefaultPermissionContext(P, ACfg));
 end;

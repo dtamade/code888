@@ -219,6 +219,16 @@ type
     function JobsTick: Integer;
   end;
 
+  { T-24：MCP 只读状态窄口（与 ILoadPort 同形；数据源 = 本进程装配的
+    store 快照；不触 wire、不起进程；多行文本以 #10 连接）。 }
+  IMcpStatusPort = interface
+    ['{7A1B2C3D-4E5F-4608-8A2B-0D1E2F304099}']
+    { 每 server 一行：state/ready/connected/transport/tools/allow/command。 }
+    function McpStatusNote: string;
+    { 逐工具一行：server__tool + 描述（排除兼容 gateway `call`）。 }
+    function McpToolsNote: string;
+  end;
+
   { t09 折叠窄口：折叠 Id 取回/写回；失败静默不崩。 }
   IFoldPort = interface
     ['{7A1B2C3D-4E5F-4603-8A2B-0D1E2F304093}']

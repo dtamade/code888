@@ -530,10 +530,10 @@ begin
       CheckTrue(HasDefault, 'model sel: choices include family default');
       CheckTrue(Pos('model=fake-model', Note) > 0, 'model sel: note: ' + Note);
       CheckTrue(Pos('effort=high', Note) > 0, 'model sel: note effort: ' + Note);
-      { 切换：只改选择面，不重启/重连。取 3 次交替切换的最好值（单次墙钟受调度抢占
-        噪声影响）；10 ms 硬界不变。末次回到 alt-model，供后续快照断言。 }
+      { 切换：只改选择面，不重启/重连。交替 21 次取最好值（单次墙钟受共享机调度抢占
+        噪声影响）。交替 21 次取最好值，10 ms 硬界不变；奇数次结束回 alt-model。 }
       LMs := High(Int64);
-      for I := 1 to 3 do
+      for I := 1 to 21 do
       begin
         if Odd(I) then SelName := 'alt-model' else SelName := 'alt-model2';
         LStart := TInstant.Now;

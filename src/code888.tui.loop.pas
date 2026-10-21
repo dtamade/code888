@@ -670,6 +670,8 @@ var
   LModel2, LEffort2: string;
   LReset2, LEffortGiven2: Boolean;
   LChoices2: TStringArray;
+  { T-24 MCP 只读面暂存（QI 自快照窄口；本进程 store 快照）。 }
+  LMcp2: IMcpStatusPort;
   { E2-T1 文件编辑装配暂存（open/save/external 三分支专用：读回文本 +
     字节数 + 两探测位 + 状态 + 路径 + 新文 + 退出码 + 三探测位 + 行文）。 }
   LEditText, LEditPath, LEditNew, LEditNote: string;
@@ -1084,6 +1086,22 @@ begin
           FSession.SetCopyHint(LNote2)
         else
           FSession.SetCopyHint(LNote2);
+      end;
+    { T-24 MCP 只读面：本进程 store 快照经窄口回显；可选窄口缺席即
+      明确不可用（不静默）。 }
+    efMcpsList:
+      begin
+        if FSnap = nil then Exit;
+        if FSnap.QueryInterface(IMcpStatusPort, LMcp2) = 0 then
+        begin
+          if E.Payload = 'list' then
+            FSession.SetCopyHint(LMcp2.McpToolsNote)
+          else
+            FSession.SetCopyHint(LMcp2.McpStatusNote);
+          Exit(True);
+        end;
+        FSession.SetCopyHint('mcp status unavailable');
+        Exit(True);
       end;
     efQuit:
       begin

@@ -31,14 +31,35 @@ type
   TMcpServerState = (mssUnknown, mssAlive, mssDead);
   TMcpInitState = (misNotStarted, misStarting, misFinished, misComplete);
 
+const
+  { T-24: tools/list 目录上限（与 wire 1000 条截断同源）。 }
+  kMcpStoreMaxTools = 1000;
+
+type
   TMcpServerDef = record
     Name: string;
     Command: string;
     Url: string;
     State: TMcpServerState;
     Disabled: Boolean; { additive, default False; Enabled = not Disabled }
+    { T-24 additive: mcp.servers 配置面（空 = 旧调用方/未配置）。
+      Transport 目前只接受 '' / 'stdio'；Args 追加在 Command 自带参数之后；
+      Env 为 POSIX `K=V` 列表；Allowlist 空 = 全放行，非空 = 精确白名单。 }
+    Transport: string;
+    Args: TStringArray;
+    Env: TStringArray;
+    Allowlist: TStringArray;
   end;
   TMcpServerDefArray = array of TMcpServerDef;
+
+  { T-24: 已发现工具目录（tools/list 结果；展示与逐工具注册共用单源）。
+    InputSchemaJson 空 = 无 schema 约束。 }
+  TMcpToolInfo = record
+    Name: string;
+    Description: string;
+    InputSchemaJson: string;
+  end;
+  TMcpToolInfoArray = array of TMcpToolInfo;
 
   TMcpPromptEntry = record
     Name: string;
@@ -105,12 +126,17 @@ type
     FStash: TStringArray;
     FFlight: array of TMcpInFlight;
     FNextToken: Int64;
+    { T-24: 工具目录（owner 平行数组；RegisterServer 覆盖/Forget/Clear 清理） }
+    FToolOwners: TStringArray;
+    FServerTools: array of TMcpToolInfoArray;
     function FindInitLocked(const AName: string): Integer;
     function EnsureInitLocked(const AName: string): Integer;
     function FindBackoffLocked(const AName: string): Integer;
     function FindAuthLocked(const AName: string): Integer;
     function EnsureAuthLocked(const AName: string): Integer;
     function IsKnownLocked(const AName: string): Boolean;
+    function FindToolOwnerLocked(const AName: string): Integer;
+    procedure ClearToolDirLocked(const AName: string);
   public
     constructor Create;
     destructor Destroy; override;
@@ -119,6 +145,18 @@ type
       AState: TMcpServerState): Boolean;
     function ServerState(const AName: string): TMcpServerState;
     function ListServers: TMcpServerDefArray;
+    { T-24: 配置消费面（server 存在即 True；副本返回） }
+    function GetServer(const AName: string; out ADef: TMcpServerDef): Boolean;
+    { T-24: 工具目录（tools/list 结果单源）。空数组 = 清空；未知 server /
+      非法工具名 / 超 1000 条即 False。重复名后者覆盖前者。 }
+    function SetToolDir(const AServer: string;
+      const ATools: TMcpToolInfoArray): Boolean;
+    function GetToolDir(const AServer: string): TMcpToolInfoArray;
+    function FindTool(const AServer, ATool: string;
+      out AInfo: TMcpToolInfo): Boolean;
+    function ToolCount(const AServer: string): Integer;
+    { T-24: allowlist 裁决（空表 = 全放行；未知 server = False）。 }
+    function ToolAllowed(const AServer, ATool: string): Boolean;
     function RegisterPrompt(const AServer, AName,
       ADescription: string): Boolean;
     function ListPrompts: TMcpPromptEntryArray;
@@ -126,6 +164,9 @@ type
     procedure SetElicitHandler(AHandler: TMcpElicitHandler);
     function Elicit(const AServer, AKey, APrompt: string): TMcpElicitResult;
     function InitBegin(const AName: string): Boolean;
+    { T-24：重连/重启前重置握手清单（保留 generation 计数，InitBegin 递增）；
+      同时清除旧 backoff（reachability 结论作废；失败路径会重新登记）。 }
+    function InitReset(const AName: string): Boolean;
     function InitAddHandshake(const AName, AEndpoint: string): Boolean;
     function InitFinish(const AName: string): Boolean;
     function InitComplete(const AName: string): Boolean;
@@ -678,6 +719,188 @@ begin
   Result := False;
 end;
 
+function TMcpStore.FindToolOwnerLocked(const AName: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FToolOwners) do
+    if FToolOwners[I] = AName then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure TMcpStore.ClearToolDirLocked(const AName: string);
+var
+  I, J: Integer;
+begin
+  J := 0;
+  for I := 0 to High(FToolOwners) do
+    if FToolOwners[I] <> AName then
+    begin
+      FToolOwners[J] := FToolOwners[I];
+      FServerTools[J] := FServerTools[I];
+      Inc(J);
+    end;
+  SetLength(FToolOwners, J);
+  SetLength(FServerTools, J);
+end;
+
+function TMcpStore.GetServer(const AName: string;
+  out ADef: TMcpServerDef): Boolean;
+var
+  I: Integer;
+begin
+  ADef := Default(TMcpServerDef);
+  FMu.Acquire;
+  try
+    for I := 0 to High(FServers) do
+      if FServers[I].Name = AName then
+      begin
+        ADef := FServers[I];
+        Exit(True);
+      end;
+    Result := False;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TMcpStore.SetToolDir(const AServer: string;
+  const ATools: TMcpToolInfoArray): Boolean;
+var
+  I, J, Idx: Integer;
+  LClean: TMcpToolInfoArray;
+  LInfo: TMcpToolInfo;
+  LAdm: TMcpAdmissionError;
+  LDup: Boolean;
+begin
+  if AServer = '' then
+    Exit(False);
+  SetLength(LClean, 0);
+  for I := 0 to High(ATools) do
+  begin
+    if not McpCheckName(AServer, ATools[I].Name, LAdm) then
+      Exit(False);
+    LDup := False;
+    for J := 0 to High(LClean) do
+      if LClean[J].Name = ATools[I].Name then
+      begin
+        LClean[J] := ATools[I];
+        LDup := True;
+        Break;
+      end;
+    if LDup then
+      Continue;
+    if Length(LClean) >= kMcpStoreMaxTools then
+      Exit(False);
+    LInfo := ATools[I];
+    SetLength(LClean, Length(LClean) + 1);
+    LClean[High(LClean)] := LInfo;
+  end;
+  FMu.Acquire;
+  try
+    if not IsKnownLocked(AServer) then
+      Exit(False);
+    Idx := FindToolOwnerLocked(AServer);
+    if Idx < 0 then
+    begin
+      SetLength(FToolOwners, Length(FToolOwners) + 1);
+      SetLength(FServerTools, Length(FServerTools) + 1);
+      Idx := High(FToolOwners);
+      FToolOwners[Idx] := AServer;
+    end;
+    FServerTools[Idx] := Copy(LClean, 0, Length(LClean));
+    Result := True;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TMcpStore.GetToolDir(const AServer: string): TMcpToolInfoArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if AServer = '' then
+    Exit;
+  FMu.Acquire;
+  try
+    for I := 0 to High(FToolOwners) do
+      if FToolOwners[I] = AServer then
+        Exit(Copy(FServerTools[I], 0, Length(FServerTools[I])));
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TMcpStore.FindTool(const AServer, ATool: string;
+  out AInfo: TMcpToolInfo): Boolean;
+var
+  I, J: Integer;
+begin
+  AInfo := Default(TMcpToolInfo);
+  if (AServer = '') or (ATool = '') then
+    Exit(False);
+  FMu.Acquire;
+  try
+    for I := 0 to High(FToolOwners) do
+      if FToolOwners[I] = AServer then
+      begin
+        for J := 0 to High(FServerTools[I]) do
+          if FServerTools[I][J].Name = ATool then
+          begin
+            AInfo := FServerTools[I][J];
+            Exit(True);
+          end;
+        Exit(False);
+      end;
+    Result := False;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TMcpStore.ToolCount(const AServer: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  if AServer = '' then
+    Exit;
+  FMu.Acquire;
+  try
+    for I := 0 to High(FToolOwners) do
+      if FToolOwners[I] = AServer then
+        Exit(Length(FServerTools[I]));
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TMcpStore.ToolAllowed(const AServer, ATool: string): Boolean;
+var
+  I, J: Integer;
+begin
+  Result := False;
+  if (AServer = '') or (ATool = '') then
+    Exit;
+  FMu.Acquire;
+  try
+    for I := 0 to High(FServers) do
+      if FServers[I].Name = AServer then
+      begin
+        if Length(FServers[I].Allowlist) = 0 then
+          Exit(True);
+        for J := 0 to High(FServers[I].Allowlist) do
+          if FServers[I].Allowlist[J] = ATool then
+            Exit(True);
+        Exit(False);
+      end;
+  finally
+    FMu.Release;
+  end;
+end;
+
 function TMcpStore.RegisterServer(const ADef: TMcpServerDef): Boolean;
 var
   I: Integer;
@@ -690,6 +913,8 @@ begin
       if FServers[I].Name = ADef.Name then
       begin
         FServers[I] := ADef;
+        { T-24: 配置覆盖即旧工具目录失效（重连后由 SetToolDir 重建）。 }
+        ClearToolDirLocked(ADef.Name);
         Exit(True);
       end;
     SetLength(FServers, Length(FServers) + 1);
@@ -800,6 +1025,8 @@ begin
     SetLength(FDisabled, 0);
     SetLength(FStash, 0);
     SetLength(FFlight, 0);
+    SetLength(FToolOwners, 0);
+    SetLength(FServerTools, 0);
   finally
     FMu.Release;
   end;
@@ -837,6 +1064,42 @@ begin
   LReq.Key := AKey;
   LReq.Prompt := APrompt;
   Result := H(LReq);
+end;
+
+function TMcpStore.InitReset(const AName: string): Boolean;
+var
+  Idx, I, J: Integer;
+begin
+  if AName = '' then
+    Exit(False);
+  FMu.Acquire;
+  try
+    if not IsKnownLocked(AName) then
+      Exit(False);
+    Idx := EnsureInitLocked(AName);
+    FInitStates[Idx] := misNotStarted;
+    J := 0;
+    for I := 0 to High(FHandshakeOwners) do
+      if FHandshakeOwners[I] <> AName then
+      begin
+        FHandshakeOwners[J] := FHandshakeOwners[I];
+        FHandshakeEps[J] := FHandshakeEps[I];
+        Inc(J);
+      end;
+    SetLength(FHandshakeOwners, J);
+    SetLength(FHandshakeEps, J);
+    Idx := FindBackoffLocked(AName);
+    if Idx >= 0 then
+    begin
+      FBackoffOwners[Idx] := FBackoffOwners[High(FBackoffOwners)];
+      FBackoffAt[Idx] := FBackoffAt[High(FBackoffAt)];
+      SetLength(FBackoffOwners, Length(FBackoffOwners) - 1);
+      SetLength(FBackoffAt, Length(FBackoffAt) - 1);
+    end;
+    Result := True;
+  finally
+    FMu.Release;
+  end;
 end;
 
 function TMcpStore.InitBegin(const AName: string): Boolean;
@@ -1229,6 +1492,7 @@ begin
     if J = Length(FServers) then
       Exit(False);
     SetLength(FServers, J);
+    ClearToolDirLocked(AName);
     J := 0;
     for I := 0 to High(FInitOwners) do
       if FInitOwners[I] <> AName then

@@ -1905,7 +1905,28 @@ begin
   end;
 end;
 
-{ 文档中首个含 `AKey` 代码段的表格行。 }
+{ 表格行第 AIndex 个单元格（0 基；不含首尾竖线）；越界回空串。 }
+function T25CellAt(const ALine: string; AIndex: Integer): string;
+var
+  I, N, StartPos: Integer;
+begin
+  Result := '';
+  N := 0;
+  StartPos := 0;
+  for I := 1 to Length(ALine) do
+    if ALine[I] = '|' then
+    begin
+      if (N = AIndex) and (StartPos > 0) then
+      begin
+        Result := Trim(Copy(ALine, StartPos, I - StartPos));
+        Exit;
+      end;
+      Inc(N);
+      StartPos := I + 1;
+    end;
+end;
+
+{ 文档中首个「首列＝`AKey`」的表格行（避免正文/命令行行先提到键造成误取）。 }
 function T25DocRow(const APath, AKey: string): string;
 var
   Text: string;
@@ -1918,8 +1939,8 @@ begin
   Text := ReadFileText(APath);
   Lines := SplitString(Text, #10);
   for I := 0 to High(Lines) do
-    if (Pos('`' + AKey + '`', Lines[I]) > 0) and
-       (Trim(Lines[I]) <> '') and (Trim(Lines[I])[1] = '|') then
+    if (Trim(Lines[I]) <> '') and (Trim(Lines[I])[1] = '|') and
+       (T25CellAt(Lines[I], 1) = '`' + AKey + '`') then
       Exit(Lines[I]);
 end;
 

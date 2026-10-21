@@ -54,6 +54,8 @@ const
   ccBreakpointDecide = code888.cli.base.ccBreakpointDecide;
   ccJobsList = code888.cli.base.ccJobsList;
   ccTurnCancel = code888.cli.base.ccTurnCancel;
+  ccMcpList = code888.cli.base.ccMcpList;
+  ccMcpStatus = code888.cli.base.ccMcpStatus;
   ccUnknown = code888.cli.base.ccUnknown;
   csmNone = code888.cli.base.csmNone;
   csmContinue = code888.cli.base.csmContinue;
@@ -116,6 +118,7 @@ uses
   code888.cli.support,
   code888.cli.analyze,
   code888.cli.sessionops,
+  code888.cli.mcp,
   code888.cli.serverops,
   code888.cli.worktreeops;
 
@@ -592,7 +595,7 @@ begin
     ccServerSchema, ccResume, ccContinue, ccSessionId]) and
     (Fmt <> 'plain') then
   begin
-    WriteLn(StdErr, 'error: --format is only supported by analyze, doctor, session list and worktree');
+    WriteLn(StdErr, 'error: --format is only supported by analyze, doctor, session list, worktree and mcp');
     Exit(1);
   end;
   if ((AllowCls <> []) or (DenyCls <> [])) and
@@ -821,6 +824,10 @@ begin
       Exit(CliBreakpointDecide(Rest));
     ccJobsList:
       Exit(CliJobsList(Rest));
+    ccMcpList:
+      Exit(CliMcpList(Rest, Fmt, Cfg));
+    ccMcpStatus:
+      Exit(CliMcpStatus(Rest, Fmt, Cfg));
     ccTurnCancel:
       Exit(CliTurnCancel(Rest));
     ccUnknown:

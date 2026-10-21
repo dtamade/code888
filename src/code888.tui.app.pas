@@ -280,7 +280,13 @@ type
       efModelSelect：Payload = TuiModelSelectPayloadBuild（model#10effort）
       → IRunPort.SelectModel（校验/落 meta/下发 provider 单源在端口侧），
       成功或失败的回执同一通路回显。 }
-    efModelChoices, efModelSelect);
+    efModelChoices, efModelSelect,
+    { T-24 MCP 只读面（末位追加，既有序号不动；枚举为内存序、
+      非持久化 ABI）。
+      efMcpsList：Payload 空/`status` → IMcpStatusPort.McpStatusNote；
+      Payload `list` → McpToolsNote；行文经 SetCopyHint 回显
+      （与 /jobs 同一条反馈通路）。 }
+    efMcpsList);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;
@@ -316,10 +322,11 @@ type
   { P3-bptui：tcBreakpoint 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { P2-10：tcJobs 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { T-23：tcModel 末位追加（既有序号不动；parity 门测自动覆盖）。}
+  { T-24：tcMcps 末位追加（既有序号不动；parity 门测自动覆盖）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
     tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs,
-    tcModel);
+    tcModel, tcMcps);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -461,7 +468,8 @@ begin
   else if LName = 'memo' then Result := tcMemo
   else if LName = 'breakpoint' then Result := tcBreakpoint
   else if LName = 'jobs' then Result := tcJobs
-  else if LName = 'model' then Result := tcModel;
+  else if LName = 'model' then Result := tcModel
+  else if LName = 'mcps' then Result := tcMcps;
 end;
 
 function TuiModelArgsParse(const AArgs: string; out AModel,
@@ -587,6 +595,7 @@ begin
     tcBreakpoint: Result := '/breakpoint [list|clear <id>]';
     tcJobs: Result := '/jobs [list]';
     tcModel: Result := '/model [name] [effort low|medium|high]';
+    tcMcps: Result := '/mcps [list|status]';
     else Result := 'unknown';
   end;
 end;
@@ -1176,6 +1185,18 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
             Push(efModelSelect,
               TuiModelSelectPayloadBuild(LModel, LEffort, LResetModel,
                 LEffortGiven));
+        end;
+      tcMcps:
+        { T-24：`/mcps` 无参/status 列 server 状态；`/mcps list` 列工具。
+          数据源为本进程装配 store 快照（窄口只读；不触 wire）。 }
+        begin
+          LArg := Trim(System.Copy(ACmd, 6, MaxInt));
+          if (LArg = '') or (LArg = 'status') then
+            Push(efMcpsList, 'status')
+          else if LArg = 'list' then
+            Push(efMcpsList, 'list')
+          else
+            Push(efStatusNote, 'usage: /mcps [list|status]');
         end;
       tcAnimations:
         { t13j：/animations [on|off]——动画运行时开关（UX §1.1）。无参 = 切换，

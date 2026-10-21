@@ -17,6 +17,10 @@ type
   TToolRegistry = class
   strict private
     FItems: array of TToolEntry;
+    { T-24 装配去重：per-registry 代号认领（键/代由调用方定义，registry
+      只存不解释）。全局缓存会让新 registry 误判已注册，故必须实例化。 }
+    FClaimKeys: TStringArray;
+    FClaimVals: array of Integer;
     { 并发守卫：runtime turn 与 subagent 并发读写 FItems；递归锁因
       Require* 委托 Find* 需同线程重入 }
     FMu: INativeMutex;
@@ -70,6 +74,9 @@ type
       注册覆盖重建 Spec（RegisterExecInvoke 同名覆盖），声明须在全量
       注册完成后下达（装配尾部 DeclarePhase3Lanes 单源）。 }
     function SetToolLane(const AName: string; ALane: TToolLane): Boolean;
+    { T-24 装配去重：同键同代返回 True（已认领，调用方跳过）；首见/新代
+      登记并返回 False。键与代号语义归调用方（MCP 首批消费）。 }
+    function ClaimGeneration(const AKey: string; AGen: Integer): Boolean;
   end;
 
 { K122: 显式多实例隔离 }
@@ -431,6 +438,35 @@ begin
   FMu.Acquire;
   try
     SetLength(FItems, 0);
+    SetLength(FClaimKeys, 0);
+    SetLength(FClaimVals, 0);
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TToolRegistry.ClaimGeneration(const AKey: string;
+  AGen: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if AKey = '' then
+    Exit;
+  FMu.Acquire;
+  try
+    for I := 0 to High(FClaimKeys) do
+      if FClaimKeys[I] = AKey then
+      begin
+        if FClaimVals[I] = AGen then
+          Exit(True);
+        FClaimVals[I] := AGen;
+        Exit(False);
+      end;
+    SetLength(FClaimKeys, Length(FClaimKeys) + 1);
+    SetLength(FClaimVals, Length(FClaimVals) + 1);
+    FClaimKeys[High(FClaimKeys)] := AKey;
+    FClaimVals[High(FClaimVals)] := AGen;
   finally
     FMu.Release;
   end;

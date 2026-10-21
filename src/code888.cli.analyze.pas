@@ -48,6 +48,7 @@ uses
   nextpas.core.text.builder,
   nextpas.core.text.conv,
   nextpas.core.text,
+  nextpas.core.time,
   code888.version,
   code888.protocol,
   code888.provider,
@@ -56,6 +57,8 @@ uses
   code888.provider.routing,
   code888.runtime,
   code888.runtime.env,
+  code888.runtime.ops,
+  code888.tools.mcp.store,
   code888.session,
   code888.workspace.core,
   code888.cli.format,
@@ -519,6 +522,11 @@ begin
           EffSandboxStr);
       Sess.RecordProvider(EffProviderName);
       Rt.Assembly.SetLogicalRoot(GetCwd);
+      { T-24：单轮前推进一次 MCP 生命周期（断线重连；无配置零成本）。 }
+      try
+        OpsMcpTick(GetMcpStore, Int64(GetTickCount64));
+      except
+      end;
       Rt.RunTurnText(Prompt);
       if Fmt = 'plain' then
       begin

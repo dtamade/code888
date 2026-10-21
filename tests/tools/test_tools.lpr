@@ -41,6 +41,8 @@ uses
   code888.tools.fuzzy,
   code888.tools.graph,
   code888.tools.mcp.store,
+  code888.tools.mcp.config,
+  code888.tools.mcp.runtime,
   code888.tools.mcp.wire,
   code888.tools.mcp.oauth,
   code888.hooks,
@@ -96,6 +98,45 @@ procedure CleanupTmpDir(const APath: string);
 begin
   if DirectoryExists(APath) then
     RunIn('/usr/bin/rm', ['-rf', APath], GetTempDir);
+end;
+
+{ T2/T-24：仓根解析（经 ParamStr(0) 上溯 Makefile 标记；回退 CWD）。
+  仅 core.path 门面 + System.ParamStr（无 SysUtils，守 check-modules RTL 禁令）。 }
+function RepoRootDir: string;
+var
+  D, Parent: string;
+begin
+  D := PathDir(ParamStr(0));
+  while (D <> '') and (not Exists(PathJoin(D, 'Makefile'))) do
+  begin
+    Parent := PathNormalize(PathJoin(D, '..'));
+    if (Parent = '') or (Parent = D) then
+      Break;
+    D := Parent;
+  end;
+  if (D = '') or (not Exists(PathJoin(D, 'Makefile'))) then
+    Exit('');
+  Result := D;
+end;
+
+{ T-24 fake stdio MCP server（确定性 JSON-RPC；python3 解释执行）。 }
+function FixtureMcpServerPath: string;
+var
+  D: string;
+begin
+  D := RepoRootDir;
+  if D = '' then
+    Exit('tests/tools/fixtures/mcp-fake-server/server.py');
+  Result := PathJoin(D, 'tests/tools/fixtures/mcp-fake-server/server.py');
+end;
+
+function Python3Path: string;
+begin
+  if Exists('/usr/bin/python3') then
+    Exit('/usr/bin/python3');
+  if Exists('/usr/local/bin/python3') then
+    Exit('/usr/local/bin/python3');
+  Result := '';
 end;
 
 { ── 注册表测试 ──────────────────────────────────────────────────────────── }
@@ -3908,6 +3949,395 @@ begin
   end;
 end;
 
+{ ── T-24 MCP user closure: config → spawn → per-tool registry → recovery ── }
+
+{ fake server 单条配置对象（args/env/allowlist 全走真实 wire 路径）。 }
+function McpFakeServerObj(const AName, AMode, ARequireEnv, AEnvValue: string;
+  const AAllow: array of string): string;
+var
+  B: IJsonBuilder;
+  I, PEq: Integer;
+  LKey, LVal: string;
+begin
+  B := JsonBuilder;
+  B.BeginObject;
+  B.Key('name');
+  B.Str(AName);
+  B.Key('command');
+  B.Str(Python3Path);
+  B.Key('args');
+  B.BeginArray;
+  B.Str(FixtureMcpServerPath);
+  if AMode <> '' then
+  begin
+    B.Str('--mode');
+    B.Str(AMode);
+  end;
+  if ARequireEnv <> '' then
+  begin
+    B.Str('--require-env');
+    B.Str(ARequireEnv);
+  end;
+  B.EndArray;
+  if ARequireEnv <> '' then
+  begin
+    PEq := Pos('=', ARequireEnv);
+    LKey := Copy(ARequireEnv, 1, PEq - 1);
+    LVal := Copy(ARequireEnv, PEq + 1, MaxInt);
+    if AEnvValue <> '' then
+      LVal := AEnvValue;
+    B.Key('env');
+    B.BeginObject;
+    B.Key(LKey);
+    B.Str(LVal);
+    B.EndObject;
+  end;
+  if Length(AAllow) > 0 then
+  begin
+    B.Key('allowlist');
+    B.BeginArray;
+    for I := 0 to High(AAllow) do
+      B.Str(AAllow[I]);
+    B.EndArray;
+  end;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function McpFakeServersJson(const AObjs: array of string): string;
+var
+  B: IJsonBuilder;
+  I: Integer;
+begin
+  B := JsonBuilder;
+  B.BeginArray;
+  for I := 0 to High(AObjs) do
+    B.RawJson(AObjs[I]);
+  B.EndArray;
+  Result := B.ToString;
+end;
+
+{ 注册表直调（ToolName 由 runtime 填；此处复刻同一契约）。 }
+function McpInvokeRegistered(AReg: TToolRegistry; const AName, AArgsJson: string;
+  out ARes: TToolResult; out AErr: string): Boolean;
+var
+  Inv: TExecToolInvoke;
+  Ctx: TExecCtx;
+  Doc: IJsonDocument;
+begin
+  ARes := Default(TToolResult);
+  AErr := '';
+  if not AReg.RequireExecInvoke(AName, Inv, AErr) then
+    Exit(False);
+  Ctx := Default(TExecCtx);
+  Ctx.LogicalRoot := '/tmp';
+  Ctx.ExecTimeoutMs := 10000;
+  Ctx.ToolName := AName;
+  TryJsonParse(AArgsJson, Doc);
+  Result := Inv(Ctx, Doc.Root, ARes);
+end;
+
+procedure TestT24ConfigParse;
+var
+  Defs: TMcpConfigDefArray;
+  Err: string;
+begin
+  CheckTrue(McpParseServers('', Defs, Err), 'empty succeeds');
+  CheckEqual(0, Length(Defs), 'empty has no defs');
+  CheckTrue(McpParseServers('[]', Defs, Err), 'empty array succeeds');
+  CheckEqual(0, Length(Defs), 'empty array has no defs');
+  CheckTrue(McpParseServers(
+    '[{"name":"cfg1","transport":"STDIO","command":" python3 ",'
+    + '"args":["a","b"],"env":{"TOKEN":"t"},'
+    + '"allowlist":["echo","add"]}]', Defs, Err), 'valid parses: ' + Err);
+  CheckEqual(1, Length(Defs), 'one def');
+  CheckEqual('cfg1', Defs[0].Name, 'name');
+  CheckEqual('stdio', Defs[0].Transport, 'transport normalized');
+  CheckEqual('python3', Defs[0].Command, 'command trimmed');
+  CheckEqual(2, Length(Defs[0].Args), 'args count');
+  CheckEqual('a', Defs[0].Args[0], 'args[0]');
+  CheckEqual(1, Length(Defs[0].Env), 'env count');
+  CheckEqual('TOKEN=t', Defs[0].Env[0], 'env K=V');
+  CheckEqual(2, Length(Defs[0].Allowlist), 'allowlist count');
+
+  CheckFalse(McpParseServers('[{"name":"x"}]', Defs, Err),
+    'missing command refused');
+  CheckTrue(Pos('command', Err) > 0, 'missing command named: ' + Err);
+  CheckFalse(McpParseServers(
+    '[{"name":"x","command":"c","transport":"http"}]', Defs, Err),
+    'unsupported transport refused');
+  CheckTrue(Pos('transport', Err) > 0, 'transport named: ' + Err);
+  CheckFalse(McpParseServers(
+    '[{"name":"x","command":"c","bogus":1}]', Defs, Err),
+    'unknown field refused');
+  CheckTrue(Pos('bogus', Err) > 0, 'unknown field named: ' + Err);
+  CheckFalse(McpParseServers(
+    '[{"name":"d","command":"c"},{"name":"d","command":"c"}]', Defs, Err),
+    'duplicate name refused');
+  CheckTrue(Pos('duplicate', Err) > 0, 'duplicate named: ' + Err);
+  CheckFalse(McpParseServers(
+    '[{"name":"x","command":"c","env":{"1BAD":"v"}}]', Defs, Err),
+    'bad env key refused');
+  CheckFalse(McpParseServers(
+    '[{"name":"x","command":"c","allowlist":["a__b"]}]', Defs, Err),
+    'bad allowlist name refused');
+  CheckFalse(McpParseServers('not json', Defs, Err), 'malformed refused');
+  CheckTrue(Pos('mcp.servers', Err) > 0, 'malformed prefixed: ' + Err);
+end;
+
+procedure TestT24ApplyConfigFailFast;
+var
+  Err: string;
+  Reports: TMcpRuntimeReportArray;
+begin
+  McpClear;
+  try
+    CheckFalse(McpApplyConfig(GetMcpStore, '[{"name":"x"}]', 1000, nil,
+      Err, Reports), 'invalid config fails fast');
+    CheckTrue(Pos('mcp.servers[0]', Err) > 0, 'indexed error: ' + Err);
+    CheckEqual(0, Length(Reports), 'no partial reports');
+  finally
+    McpClear;
+  end;
+end;
+
+procedure TestT24StartListCall;
+var
+  Json, Err: string;
+  Reports: TMcpRuntimeReportArray;
+  Reg: TToolRegistry;
+  Res: TToolResult;
+  Lines: TStringArray;
+  T0: QWord;
+begin
+  if Python3Path = '' then
+  begin
+    CheckTrue(True, 'python3 unavailable: fixture tests skipped');
+    Exit;
+  end;
+  McpClear;
+  try
+    Json := McpFakeServersJson(
+      [McpFakeServerObj('t24fake', '', 'T24_TOKEN=ok', '', [])]);
+    T0 := GetTickCount64;
+    CheckTrue(McpApplyConfig(GetMcpStore, Json, 5000, nil, Err, Reports),
+      'apply: ' + Err);
+    CheckTrue(GetTickCount64 - T0 < 500, 'startup bounded');
+    CheckEqual(1, Length(Reports), 'one report');
+    CheckTrue(Reports[0].Ok, 'server up: ' + Reports[0].Error);
+    CheckTrue(McpIsReady('t24fake'), 'ready');
+    CheckTrue(McpWireIsConnected('t24fake'), 'wire connected');
+
+    Lines := McpStatusLines(GetMcpStore);
+    CheckEqual(1, Length(Lines), 'one status line');
+    CheckTrue(Pos('t24fake state=alive', Lines[0]) = 1,
+      'status line: ' + Lines[0]);
+    Lines := McpToolLines(GetMcpStore);
+    CheckEqual(3, Length(Lines), 'three tools');
+    CheckTrue(Pos('t24fake__echo', Lines[0]) = 1, 'echo listed: ' + Lines[0]);
+    Json := McpToolsJson(GetMcpStore);
+    CheckTrue(Pos('"name":"t24fake__echo"', Json) > 0,
+      'tools json: ' + Json);
+
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, GetMcpStore), 'registered');
+      CheckEqual(4, Reg.Count, '3 per-tool + gateway');
+      CheckTrue(McpInvokeRegistered(Reg, 't24fake__echo',
+        '{"text":"hello-t24"}', Res, Err), 'echo call ok');
+      CheckTrue(Res.Ok, 'echo ok');
+      CheckTrue(Pos('hello-t24', string(Res.Output)) > 0,
+        'round-trip: ' + string(Res.Output));
+      CheckTrue(McpInvokeRegistered(Reg, 't24fake__add',
+        '{"a":2,"b":3}', Res, Err), 'add call ok');
+      CheckTrue(Pos('"output":"5"', string(Res.Output)) > 0,
+        'add sums: ' + string(Res.Output));
+
+      { 业务 isError：结构化错误回喂，连接保持可复用。 }
+      CheckFalse(McpInvokeRegistered(Reg, 't24fake__boom', '{}', Res, Err),
+        'boom refused as error');
+      CheckTrue(Pos('boom: deliberate failure', Res.Error) > 0,
+        'boom text: ' + Res.Error);
+      CheckTrue(McpWireIsConnected('t24fake'),
+        'business error keeps connection');
+      CheckTrue(McpInvokeRegistered(Reg, 't24fake__echo',
+        '{"text":"still-alive"}', Res, Err), 'server reusable after error');
+      CheckTrue(Pos('still-alive', string(Res.Output)) > 0,
+        'reuse round-trip');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    code888.tools.mcp.wire.McpWireClose('t24fake');
+    McpClear;
+  end;
+end;
+
+procedure TestT24AllowlistDisabled;
+var
+  Json, Err: string;
+  Reports: TMcpRuntimeReportArray;
+  Reg: TToolRegistry;
+  Inv: TExecToolInvoke;
+  Res: TToolResult;
+  Lines: TStringArray;
+begin
+  if Python3Path = '' then
+  begin
+    CheckTrue(True, 'python3 unavailable: fixture tests skipped');
+    Exit;
+  end;
+  McpClear;
+  try
+    Json := McpFakeServersJson(
+      [McpFakeServerObj('t24allow', '', '', '', ['echo'])]);
+    CheckTrue(McpApplyConfig(GetMcpStore, Json, 5000, nil, Err, Reports),
+      'apply: ' + Err);
+    CheckTrue(Reports[0].Ok, 'server up: ' + Reports[0].Error);
+    Lines := McpToolLines(GetMcpStore);
+    CheckEqual(1, Length(Lines), 'allowlist filters tools');
+    CheckTrue(Pos('t24allow__echo', Lines[0]) = 1, 'echo allowed');
+
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, GetMcpStore), 'registered');
+      CheckEqual(2, Reg.Count, 'echo + gateway only');
+      CheckFalse(Reg.RequireExecInvoke('t24allow__add', Inv, Err), 'no add');
+      CheckTrue(McpDisableTool('t24allow', 'echo'), 'disable echo');
+      CheckEqual(1, Length(McpToolLines(GetMcpStore)),
+        'placeholder line');
+      CheckEqual('no MCP tools available', McpToolLines(GetMcpStore)[0],
+        'no tools listed');
+      CheckTrue(Reg.RequireExecInvoke('t24allow__echo', Inv, Err),
+        'entry kept for gate');
+      CheckFalse(McpInvokeRegistered(Reg, 't24allow__echo',
+        '{"text":"x"}', Res, Err), 'disabled refused');
+      CheckTrue(Pos('disabled', Res.Error) > 0,
+        'disabled reason: ' + Res.Error);
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    code888.tools.mcp.wire.McpWireClose('t24allow');
+    McpClear;
+  end;
+end;
+
+procedure TestT24StartFailureIsolation;
+var
+  Json, Err: string;
+  Reports: TMcpRuntimeReportArray;
+  Reg: TToolRegistry;
+  Res: TToolResult;
+begin
+  if Python3Path = '' then
+  begin
+    CheckTrue(True, 'python3 unavailable: fixture tests skipped');
+    Exit;
+  end;
+  McpClear;
+  try
+    Json := McpFakeServersJson([
+      McpFakeServerObj('t24bad', '', 'T24_TOKEN=ok', 'wrong', []),
+      McpFakeServerObj('t24good', '', '', '', [])]);
+    CheckTrue(McpApplyConfig(GetMcpStore, Json, 5000, nil, Err, Reports),
+      'per-server failure does not abort: ' + Err);
+    CheckEqual(2, Length(Reports), 'two reports');
+    CheckFalse(Reports[0].Ok, 'bad server refused');
+    CheckTrue(Reports[1].Ok, 'good server up: ' + Reports[1].Error);
+    CheckFalse(McpIsReady('t24bad'), 'bad not ready');
+    CheckFalse(McpWireIsConnected('t24bad'), 'bad not connected');
+    CheckTrue(McpIsReady('t24good'), 'good ready');
+
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, GetMcpStore), 'registered');
+      CheckTrue(McpInvokeRegistered(Reg, 't24good__echo',
+        '{"text":"isolated-ok"}', Res, Err), 'good call ok');
+      CheckTrue(Pos('isolated-ok', string(Res.Output)) > 0,
+        'good round-trip');
+      CheckFalse(McpInvokeRegistered(Reg, 't24bad__call',
+        '{"server":"t24bad","tool":"echo"}', Res, Err),
+        'bad gateway refused');
+      CheckTrue(Pos('not ready', Res.Error) > 0,
+        'bad named reason: ' + Res.Error);
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    code888.tools.mcp.wire.McpWireClose('t24bad');
+    code888.tools.mcp.wire.McpWireClose('t24good');
+    McpClear;
+  end;
+end;
+
+procedure TestT24CrashRecovery;
+var
+  Json, Err: string;
+  Reports: TMcpRuntimeReportArray;
+  Reg: TToolRegistry;
+  Res: TToolResult;
+  NowMs: Int64;
+  N: Integer;
+begin
+  if Python3Path = '' then
+  begin
+    CheckTrue(True, 'python3 unavailable: fixture tests skipped');
+    Exit;
+  end;
+  McpClear;
+  try
+    Json := McpFakeServersJson(
+      [McpFakeServerObj('t24crash', 'crash-call', '', '', [])]);
+    CheckTrue(McpApplyConfig(GetMcpStore, Json, 5000, nil, Err, Reports),
+      'apply: ' + Err);
+    CheckTrue(Reports[0].Ok, 'server starts: ' + Reports[0].Error);
+    Reg := CreateToolRegistry;
+    try
+      CheckTrue(RegisterMcpToolsTo(Reg, GetMcpStore), 'registered');
+      CheckFalse(McpInvokeRegistered(Reg, 't24crash__echo',
+        '{"text":"doomed"}', Res, Err), 'crash call fails');
+      CheckTrue(Pos('transport failure', Res.Error) > 0,
+        'transport error named: ' + Res.Error);
+      CheckFalse(McpWireIsConnected('t24crash'), 'dead connection closed');
+      NowMs := Int64(GetTickCount64);
+      CheckTrue(McpCoolingDown('t24crash', NowMs), 'backoff armed');
+      N := McpSupervise(GetMcpStore, NowMs);
+      CheckEqual(0, N, 'cooldown suppresses respawn');
+      N := McpSupervise(GetMcpStore, NowMs + 61000);
+      CheckEqual(1, N, 'lease expiry respawns');
+      CheckTrue(McpWireIsConnected('t24crash'), 'reconnected');
+      CheckTrue(McpIsReady('t24crash'), 'ready after reconnect');
+    finally
+      FreeToolRegistry(Reg);
+    end;
+  finally
+    code888.tools.mcp.wire.McpWireClose('t24crash');
+    McpClear;
+  end;
+end;
+
+procedure TestT24EmptyConfigZeroCost;
+var
+  Err: string;
+  Reports: TMcpRuntimeReportArray;
+  T0: QWord;
+  Lines: TStringArray;
+begin
+  McpClear;
+  try
+    T0 := GetTickCount64;
+    CheckTrue(McpApplyConfig(GetMcpStore, '', 1000, nil, Err, Reports),
+      'empty no-op');
+    CheckEqual(0, Length(Reports), 'no reports');
+    CheckTrue(GetTickCount64 - T0 < 50, 'empty config near-zero cost');
+    Lines := McpStatusLines(GetMcpStore);
+    CheckEqual('no MCP servers configured', Lines[0], 'empty status text');
+  finally
+    McpClear;
+  end;
+end;
+
 procedure TestMcpGatewayDisabledRefusesExecution;
 var
   Reg: TToolRegistry;
@@ -6726,21 +7156,13 @@ begin
   CheckTrue(FetchOverflowToArtifact(5, 10, True), 'truncated spills');
 end;
 
-{ T2 fixture 固化：相对 CWD 改为相对仓根（经 ParamStr(0) 上溯 Makefile 标记；回退 CWD，保证 make 与直跑一致）。 }
+{ T2 fixture 固化：相对 CWD 改为相对仓根（保证 make 与直跑一致）。 }
 function FixtureImageDir: string;
 var
-  D, Parent: string;
+  D: string;
 begin
-  { 仅 core.path 门面 + System.ParamStr（无 SysUtils，守 check-modules RTL 禁令）。 }
-  D := PathDir(ParamStr(0));
-  while (D <> '') and (not Exists(PathJoin(D, 'Makefile'))) do
-  begin
-    Parent := PathNormalize(PathJoin(D, '..'));
-    if (Parent = '') or (Parent = D) then
-      Break;
-    D := Parent;
-  end;
-  if (D = '') or (not Exists(PathJoin(D, 'Makefile'))) then
+  D := RepoRootDir;
+  if D = '' then
     Exit('tests/tools/fixtures/image');
   Result := PathJoin(D, 'tests/tools/fixtures/image');
 end;
@@ -9215,6 +9637,14 @@ begin
   T.Test('TC-MCP OAuth transport fake', @TestMcpOAuthTransportFake);
   T.Test('TC-MCP OAuth refresh denied holds ready', @TestMcpOAuthRefreshDeniedHoldsReady);
   T.Test('TC-MCP OAuth persist failure fails closed', @TestMcpOAuthPersistFailureFailsClosed);
+  { T-24 MCP user closure: config → spawn → per-tool registry → recovery }
+  T.Test('T-24 mcp config parse', @TestT24ConfigParse);
+  T.Test('T-24 mcp config fail-fast', @TestT24ApplyConfigFailFast);
+  T.Test('T-24 mcp start/list/call', @TestT24StartListCall);
+  T.Test('T-24 mcp allowlist disabled', @TestT24AllowlistDisabled);
+  T.Test('T-24 mcp start failure isolation', @TestT24StartFailureIsolation);
+  T.Test('T-24 mcp crash recovery', @TestT24CrashRecovery);
+  T.Test('T-24 mcp empty config zero cost', @TestT24EmptyConfigZeroCost);
   T.Test('K6.1 registry meta', @TestRegistryMeta);
   T.Test('K6.9 media schema', @TestMediaSchema);
   T.Test('K6.9 media fail-closed', @TestMediaFailClosed);

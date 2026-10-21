@@ -62,6 +62,8 @@ begin
     'animations with arg');
   CheckTrue(TuiCommandParse('/jobs') = tcJobs, 'jobs');
   CheckTrue(TuiCommandParse('/jobs list') = tcJobs, 'jobs with arg');
+  CheckTrue(TuiCommandParse('/mcps') = tcMcps, 'mcps');
+  CheckTrue(TuiCommandParse('/mcps list') = tcMcps, 'mcps with arg');
   CheckEqual('/jobs [list]', TuiCommandName(tcJobs), 'jobs name');
   CheckTrue(TuiCommandParse('/animationsbogus') = tcUnknown,
     'prefix is not a match');
@@ -615,6 +617,31 @@ begin
   CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'bad args usage note');
 end;
 
+{ T-24：/mcps —— 无参/status 发状态效果，list 发工具目录效果，
+  未知子式回用法提示。 }
+procedure TestMcpsSlash;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/mcps'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efMcpsList), 'bare /mcps effect');
+  CheckEqual('status', Fx[0].Payload, 'bare /mcps status payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/mcps status'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efMcpsList), 'status effect');
+  CheckEqual('status', Fx[0].Payload, 'status payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/mcps list'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efMcpsList), 'list effect');
+  CheckEqual('list', Fx[0].Payload, 'list payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/mcps bogus'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'bogus usage note');
+end;
+
 { S37：/compact 一键折叠；/help 打开命令菜单 }
 procedure TestSlashHelpCompact;
 var
@@ -856,6 +883,7 @@ begin
   T.Test('memo slash (M-memo)', @TestMemoSlash);
   T.Test('slash help/compact (M13 S37)', @TestSlashHelpCompact);
   T.Test('model slash (T-23)', @TestModelSlash);
+  T.Test('mcps slash (T-24)', @TestMcpsSlash);
   T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
   T.Test('fold toggle (M13 S12)', @TestFoldToggle);

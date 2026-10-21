@@ -1102,6 +1102,32 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'mcp' then
+  begin
+    { T-24：MCP 只读探测面（list/status 双式；无子式/未知子式即 1）。
+      无位置参数；`--format` 已由 RunCli 全局抽取。 }
+    if PCount >= 2 then
+    begin
+      if Positional[1] = 'list' then
+        Cmd := ccMcpList
+      else if Positional[1] = 'status' then
+        Cmd := ccMcpStatus
+      else
+      begin
+        Cmd := ccUnknown;
+        Result := 1;
+        Exit;
+      end;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
   if A = 'turn' then
   begin
     { P2-40：turn 取消面 argv 入口（cancel 单式；旗标集与 jobs list

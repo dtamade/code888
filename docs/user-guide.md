@@ -36,13 +36,15 @@ git --version && make --version
 | `code888 version` | 打印版本退出 |
 | `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
 | `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools`、`--provider <name>`、`--model <name>`、`--effort low\|medium\|high` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message`、`--local`（L2-A：bare + plain 且 daemon 可达时经 UDS 走 daemon turn，两步暖加载 + 本地兜底；`--local`/json 系/override 旗/显式 `--config` 在场走本地） |
-| `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/model` 列出/切换模型与推理强度；`/quit` 退出回 0）；无可用终端 → 退出 2 |
+| `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/model` 列出/切换模型与推理强度；`/mcps [list\|status]` 查看 MCP server/工具快照；`/quit` 退出回 0）；无可用终端 → 退出 2 |
 | `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1；`--tools` 开内置工具面 |
 | `code888 server daemon [--addr IP] [--port N] [--uds <path>]` | **TCP/UDS JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配）；`--uds <path>` 改用 Unix 域套接字（0600，control/ping|status|shutdown）；`--tools` 开内置工具面；重复 `--addr`/`--port`/`--uds` 或显式空 `--addr`/`--uds` → 退出 1；`--uds` 与 `--addr`/`--port` 同传 → 退出 1（UDS 恒胜，addr/port 会静默失效） |
 | `code888 server schema [--out <path>]` | 输出 JSON-RPC JSON Schema；`--out` 指定文件（写后打印路径），缺省打印到 stdout；重复 `--out`/显式空值 → 退出 1；落盘失败 → 退出 2（无 backtrace） |
 | `code888 doctor` | **环境自检**：core 路径 / 构建 / 密钥 / config 层链诊断；`--format json` 输出 schema 化 |
 | `code888 permission rules` | **权限审计导出**：D33 行协议（profile/rules/learned/external_ask/doom_threshold），M11 `--allow/--deny` 优先；恒退出 0；多余参数/非 plain `--format` → 退出 1 |
 | `code888 completion bash|zsh` | **shell 补全脚本生成** |
+| `code888 mcp list [--format plain\|json]` | **MCP 工具目录**（T-24）：按 `mcp.servers` 启动装配（连接/握手/`tools/list`）后逐行输出 `server__tool`；单 server 失败仅 stderr，不拖垮其它 server；未配置输出 `no MCP tools available`；`--format json` 输出同源 JSON；多余位置参数/`jsonl` → 退出 1；配置非法 → 退出 3 |
+| `code888 mcp status [--format plain\|json]` | **MCP server 状态**（T-24）：逐行 `name state=… ready=… connected=… tools=N allow=… command=…`；未配置输出 `no MCP servers configured`；退出码口径同 `mcp list` |
 | `code888 worktree list` | **托管树列表**：cwd 所在仓库 `.code888/worktrees/` 注册表，`id  path` 逐行（v1 仅 plain；树内启动自动归一主仓；多余位置参数 → 退出 1） |
 | `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **建托管树**：缺省 `--materializer auto`（=linked）；重名自动加后缀；打印 `created <id> <path>`；坏 ref → 退出 2；重复 `--ref`/`--materializer` → 退出 1；显式空值 → 退出 1（与缺省 auto 区分） |
 | `code888 worktree remove <id>` | **删托管树**：未知 id → 退出 1；打印 `removed <id>` |
@@ -78,7 +80,7 @@ git --version && make --version
 | 0 | 成功 |
 | 1 | 用法错误 / 缺 resume 目标 / 未知命令 |
 | 2 | 运行时错误 / 会话损坏 / 未实现 |
-| 3 | 配置错误（`--config`/自动发现 TOML 加载、解析、schema 校验失败） |
+| 3 | 配置错误（`--config`/自动发现 TOML 加载、解析、schema 校验失败；含 `mcp.servers` JSON/字段非法） |
 | 4 | doctor 自检发现环境问题 |
 | 5 | completion 生成失败（shell 不支持） |
 
@@ -135,6 +137,8 @@ rm -rf "$stage"
 - Exec 白名单默认空 → **任何命令都不执行**；打开白名单才放行（命令链 `&&`/`;`/`|`/`$()`/`` ` ``/`>` 一律拒绝）
 - 写路径受 protected-metadata 保护（`.git`/`.code888` 不可写）
 - `analyze` 与 server 共享同一会话存储——不同入口看到同一历史
+- `mcp.servers` 配置的 MCP server 是用户显式授权的 stdio 子进程，以当前用户权限执行 `command`；默认空 = 零进程。
+  单 server 启动/重连失败只标记该 server（dead + 退避），不影响其它工具与回合
 
 ## 7. 容器（默认取最新 core main）
 
@@ -172,7 +176,7 @@ env overlay 白名单按同一张表放行。来源优先级：env（`CODE888_` 
 | `provider.effort` | str | `""` | 推理强度；`low`/`medium`/`high`，空 = 缺省 |
 | `context.project_instructions` | bool | `true` | 是否装配项目指令文件（AGENTS.md 等） |
 | `context.max_bytes` | int | `65536` | 项目指令装配上限（字节，0..1048576） |
-| `mcp.servers` | str | `""` | MCP 服务器 JSON 数组文本；空 = 未配置 |
+| `mcp.servers` | str | `""` | MCP 服务器 JSON 数组（`name/transport/command/args/env/allowlist`）；空 = 未配置 |
 | `workflow.enabled` | bool | `false` | 工作流引擎开关 |
 | `workflow.max_steps` | int | `0` | 单次工作流步数上限（0..100000；0 = 引擎缺省） |
 | `session.checkpoint_per_prompt` | bool | `false` | 每轮提示后自动 checkpoint |

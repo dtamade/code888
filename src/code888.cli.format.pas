@@ -208,7 +208,7 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor completion export permission breakpoint jobs turn';
+  Result := 'version help analyze session worktree tui server doctor completion export permission breakpoint jobs turn mcp';
 end;
 
 function CompletionOptionWords: string;
@@ -281,6 +281,8 @@ begin
   WriteLn('                   Decide one pending breakpoint hit (first wins)');
   WriteLn('  jobs list --session <id>  List background jobs (id, state, beat, recorded)');
   WriteLn('  turn cancel --session <id>  Cancel the running turn + queued waiters (idempotent, daemon broadcast)');
+  WriteLn('  mcp list         List configured MCP tools (server__tool; --format plain|json)');
+  WriteLn('  mcp status       Show configured MCP servers (state/ready/connected/tools; --format plain|json)');
   WriteLn('                   Sanitized full-session export (sanitize on by default;');
   WriteLn('                   --raw disables; --share-link always refused: no relay)');
   WriteLn('  worktree list    List managed worktrees under the current repository');
@@ -297,7 +299,7 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list: plain|json; worktree: plain only)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/mcp: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');

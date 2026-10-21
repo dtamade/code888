@@ -69,6 +69,8 @@ type
     ccBreakpointDecide, // code888 breakpoint decide（P3-bpcli：一决）
     ccJobsList,        // code888 jobs list（P2-9：逐行）
     ccTurnCancel,      // code888 turn cancel（P2-40：幂等广播）
+    ccMcpList,         // code888 mcp list（T-24：配置装配 + server__tool 目录）
+    ccMcpStatus,       // code888 mcp status（T-24：server 状态/连接/工具数）
     ccUnknown          // 未知子命令 → 退出 1
   );
 ```
@@ -92,6 +94,7 @@ flowchart TD
     C -->|breakpoint …| Bp[ccBreakpoint* → 引擎 RPC（set/clear/list/decide）]
     C -->|jobs list| Jb[ccJobsList → 引擎 RPC（jobs/list 只读）]
     C -->|turn cancel| Tc[ccTurnCancel → 引擎 RPC（turn/cancel 幂等广播）]
+    C -->|mcp list/status| Mc[ccMcpList/Status → tools.mcp.runtime 装配 + store 快照]
     C -->|无法匹配| H[输出错误 → exit 1]
 
     F --> I[DispatchAnalyze]
@@ -101,6 +104,7 @@ flowchart TD
     Bp --> R[CliBreakpoint*（sessionops）：ParseBreakpointOptions → BpCall UDS/TCP → ok/列表行；用法错 1/不可达·硬错 2]
     Jb --> Rj[CliJobsList（sessionops）：ParseBreakpointOptions('list') → BpCall UDS/TCP → 列表行；用法错 1/不可达·硬错 2]
     Tc --> Rt[CliTurnCancel（sessionops）：ParseBreakpointOptions('list') → BpCall 预载组 UDS/TCP → cancelled；用法错 1/不可达·硬错 2]
+    Mc --> Rm[CliMcp*：McpApplyConfig → store 快照行/JSON；用法错 1/配置错 3/单 server 失败仅 stderr]
 
     I -->|委托| K[runtime 状态机]
     J -->|委托| L[server.StartLspServer]
@@ -268,6 +272,7 @@ cli 不缓存状态，不持有资源，不管理生命周期。所有状态管�
 
 4. **退出码规范**：0 = 成功，1 = 用法错误（解析失败 / 未知命令），2 = 运行时错误（下层执行失败）
 5. **退出码透传**：下层模块的退出码必须正确透传给操作系统，cli 不修改退出码语义
+  （实现口径：0 成功 / 1 用法 / 2 运行时 / 3 配置错误（含 `mcp.servers` 非法）/ 4 doctor / 5 completion）
 
 ### 7.3 依赖约束
 

@@ -55,6 +55,8 @@ type
     ccBreakpointDecide, // code888 breakpoint decide --session --id (--approve|--deny)（P3-bpcli：一决）
     ccJobsList,        // code888 jobs list --session（P2-9：id state beat recorded 逐行）
     ccTurnCancel,      // code888 turn cancel --session（P2-40：幂等取消，打印 cancelled）
+    ccMcpList,         // code888 mcp list [--config FILE] [--json]（T-24：配置装配后逐工具 server__tool）
+    ccMcpStatus,       // code888 mcp status [--config FILE] [--json]（T-24：server 状态/连接/工具数）
     ccUnknown        // 未知子命令 → 退出 1
   );
 ```
@@ -85,6 +87,7 @@ function RunCli(args: array of string): int;
 9c. 匹配 `breakpoint set|clear|list|decide` → 返回 `ccBreakpointSet`/`ccBreakpointClear`/`ccBreakpointList`/`ccBreakpointDecide`（P3-bpcli：旗标细解析下沉 `ParseBreakpointOptions`；裸词/坏子式 → 1；全局 `--deny` 与 decide 开关同形由 `ArgsHaveBreakpointCommand` 预判消解）
 9d. 匹配 `jobs list` → 返回 `ccJobsList`（P2-9：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；无 `--deny/--approve` 开关，不需预判）
 9e. 匹配 `turn cancel` → 返回 `ccTurnCancel`（P2-40：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；幂等广播，在飞打断 + 排队挂起）
+9f. 匹配 `mcp list|status` → 返回 `ccMcpList`/`ccMcpStatus`（T-24：无位置参数；`--format plain|json` 由全局格式层解析；配置非法 → 3；单 server 失败仅 stderr，退出 0）
 10. 匹配 `version` → 返回 `ccVersion`
 11. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`
 12. 无法匹配 → 输出错误信息，返回 1
@@ -105,6 +108,8 @@ TCliCommand 枚举
 │ → runtime     │ → server     │ → 直接输出  │ → 自检/退出 4│
 │ Daemon/Schema │ Tui          │ Session 旗标│ Completion   │
 │ → server      │ → tui.launch │ → session   │ → 脚本/退出 5│
+│ McpList/Status│ Breakpoint/  │ Worktree    │ Permission   │
+│ → tools.mcp   │ Jobs/Turn    │ → worktree  │ → permission │
 └───────────────┴──────────────┴─────────────┴──────────────┘
 ```
 

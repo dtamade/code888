@@ -227,8 +227,10 @@ Surfaces → Runtime → Tools → WorkspaceCommand → nextpas.core
 ## 7. 状态机（tools 无状态）
 
 tools 本身**没有状态机**——它是无状态的工具注册器和执行器。每次调用 `Invoke` 都是独立的一次性操作。工具执行状态由 runtime 的 FSM 管理（asToolPending → asAuthorizing → asExecuting → asObserving）。
-> MCP 状态面注记（W2）：`tools.mcp` 内存登记（server/提示词/disabled/init 代际）为装配输入快照，
-> 工具执行仍无状态（快照只读拷贝进注册表）；存活/退避经 `McpPollOnce` 由 runtime tick 驱动，本层不持线程/定时器。
+> MCP 状态面注记（W2/T-24）：`tools.mcp` 内存登记（server/提示词/disabled/init 代际/tool 目录）为装配输入快照，
+> 工具执行仍无状态（快照只读拷贝进注册表）；`tools.mcp.runtime` 负责 `mcp.servers` → 连接/握手/
+> `tools/list` → 目录落 store，单 server 失败隔离；存活/退避经 `McpSupervise`（`McpPollOnce` +
+> 断线重连）由 server/TUI/CLI tick 驱动，本层不持线程/定时器。
 > 问询桥与关闭广播宿主为 `tools.assemble`（reg 层；base 禁依赖 question impl，wire 保持纯传输）。
 
 ## 8. 不变量

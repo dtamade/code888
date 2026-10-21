@@ -47,7 +47,9 @@ uses
   code888.runtime.compact,
   code888.runtime.turn,       { K74：TTurnMachine（异步 turn 的机器） }
   code888.runtime.request,    { K74：TProcDone（机器收尾钩子签名） }
-  code888.runtime.cluster;
+  code888.runtime.cluster,
+  code888.tools.assemble,
+  code888.tools.mcp.store;
 
 type
   { 宿主上下文回调（TRuntime 绑定私有访问器；端口零拥有零快照，调用期解引） }
@@ -752,8 +754,15 @@ end;
 
 procedure TRuntimeAssemblyPort.EnablePhase3Tools(
   const ACtx: TPermissionContext);
+var
+  LReg: TToolRegistry;
+  LErr: string;
 begin
   RegisterPhase3Tools;
+  { T-24：MCP gateway + 逐工具（store 已由 ApplyConfig 启动装配）。 }
+  LReg := RequireDefaultRegistry(LErr);
+  if LReg <> nil then
+    RegisterMcpToolsTo(LReg, GetMcpStore);
   FCluster.SetTools(ListToolSpecs);
   FCluster.SetPermissionContext(ACtx);
 end;

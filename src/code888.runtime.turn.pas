@@ -852,6 +852,8 @@ begin
     if UseNarrow then
     begin
       ExecSnap := FToolCtx.AcquireExecCtx();
+      { T-24：逐工具分发（MCP server__tool）经上下文读被调名；非 MCP 零消费。 }
+      ExecSnap.ToolName := ACall.Name;
       { L6 T4 + D2-T1/T6/E-T6：RAM 乘法纯判定 + exec 槽非阻塞占位。
         D2-T1 单占位：filelane 已持 scExec 时窄槽只做预算纯检，跳过二次
         TryEnter（一调用一席位，席位归属 filelane，finally 经 ReleaseFileLane

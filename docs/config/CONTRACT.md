@@ -210,7 +210,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 | `provider.effort` | str | `""` | `""\|low\|medium\|high` | `CODE888_PROVIDER__EFFORT` |
 | `context.project_instructions` | bool | `true` | — | `CODE888_CONTEXT__PROJECT_INSTRUCTIONS` |
 | `context.max_bytes` | int | `65536` | 0..1048576 | `CODE888_CONTEXT__MAX_BYTES` |
-| `mcp.servers` | str | `""` | JSON 数组文本；空 = 未配置 | `CODE888_MCP__SERVERS` |
+| `mcp.servers` | str | `""` | JSON 数组文本；空 = 未配置；项 `name/transport/command/args/env/allowlist` | `CODE888_MCP__SERVERS` |
 | `workflow.enabled` | bool | `false` | — | `CODE888_WORKFLOW__ENABLED` |
 | `workflow.max_steps` | int | `0` | 0..100000；0 = 引擎缺省 | `CODE888_WORKFLOW__MAX_STEPS` |
 | `session.checkpoint_per_prompt` | bool | `false` | — | `CODE888_SESSION__CHECKPOINT_PER_PROMPT` |
@@ -227,6 +227,13 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - 消费分工：T-21（`context.*`）、T-23（`provider.model/effort`）、T-24（`mcp.servers`）、
   T-31（`workflow.*`）、T-32（`session.checkpoint_per_prompt`）、T-34（`tui.theme/animations/mouse/scroll.step`）、
   T-43（`tui.frame_*`）。未接线前键可读可校验，消费任务落地后生效。
+- `mcp.servers` 消费（T-24 已落地）：JSON 数组上限 64；项字段
+  `name`（必填，`[A-Za-z0-9_-]` 且非空）、`transport`（`stdio`/空）、
+  `command`（stdio 必填）、`args`（字符串数组）、`env`（字符串对象，键
+  `[A-Za-z_][A-Za-z0-9_]*`，转排序 `K=V`）、`allowlist`（`server__tool`
+  或工具名，空 = 全部）；未知字段/重名/坏值 fail-fast（CLI 退出 3）。
+  启动装配经 `tools.mcp.runtime`：单 server 失败只报该 server 并退避，
+  不拖垮其它 server。
 - `provider.model`/`provider.effort` 的实际生效值按三级来源解析：CLI `--model`/`--effort`
   > 会话 meta/`/model` > 本表配置/env > provider 族缺省；CLI 显式值覆盖后续跑并回写 meta。
   `provider.effort` 接受 `low|medium|high`（大小写不敏感，消费侧归一为小写；空 = 缺省）。

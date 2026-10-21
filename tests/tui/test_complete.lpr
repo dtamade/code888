@@ -81,8 +81,10 @@ begin
 
   R := TuiCompletionBuild(ckCommand, 'c',
     TuiSlashCommands, EmptyDirs, EmptySess);
-  CheckTrue(System.Length(R) = 3, 'c hits continue/cancel/compact');
+  { T-24：表新增 /mcps（含 c），按表序 continue/cancel/mcps/compact。 }
+  CheckTrue(System.Length(R) = 4, 'c hits continue/cancel/mcps/compact');
   CheckEqual('/continue', R[0].Text, 'table order preserved');
+  CheckEqual('/mcps', R[2].Text, 'mcps follows table order');
 end;
 
 { 路径候选：前缀优先于子串；目录带尾部斜杠 }

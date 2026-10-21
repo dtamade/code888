@@ -38,6 +38,8 @@ type
     ccBreakpointDecide,
     ccJobsList,
     ccTurnCancel,
+    ccMcpList,
+    ccMcpStatus,
     ccUnknown
   );
 

@@ -35,6 +35,8 @@ uses
   code888.session,
   code888.runtime,
   code888.runtime.breakpoint,
+  code888.runtime.ops,
+  code888.tools.mcp.store,
   code888.tui.port,
   code888.tui.runtimeport.cells;
 
@@ -65,7 +67,8 @@ type
 
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
-    ITreeFoldPort, IWorkspacePort, IWorkspaceRead, ILoadPort, IRuntimePort)
+    ITreeFoldPort, IWorkspacePort, IWorkspaceRead, ILoadPort, IMcpStatusPort,
+    IRuntimePort)
   private
     FHome: string;
     FRoot: string;
@@ -287,6 +290,10 @@ type
       out ANote: string): Boolean;
     function BeginResumeSession(const AId: string): Boolean;
     function BeginNewSession: Boolean;
+    { T-24 IMcpStatusPort：本进程 store 只读快照（多行 #10 连接；
+      不触 wire、不起进程、不阻塞 UI 线程）。 }
+    function McpStatusNote: string;
+    function McpToolsNote: string;
     { 非引用计数桥：loop 持有接口 + launch 手动 Free 共存，禁用自动释放 }
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
@@ -354,6 +361,7 @@ uses
   nextpas.core.process.base,
   nextpas.core.text.utf8,
   code888.runtime.jobs,
+  code888.tools.mcp.runtime,
   code888.tui.img,
   code888.version,
   code888.provider.model,
@@ -2248,6 +2256,29 @@ begin
   Result := BeginAsyncBound('');
 end;
 
+function JoinMcpLines(const ALines: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(ALines) do
+  begin
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + ALines[I];
+  end;
+end;
+
+function TRuntimeBridge.McpStatusNote: string;
+begin
+  Result := JoinMcpLines(McpStatusLines(GetMcpStore));
+end;
+
+function TRuntimeBridge.McpToolsNote: string;
+begin
+  Result := JoinMcpLines(McpToolLines(GetMcpStore));
+end;
+
 function TRuntimeBridge._AddRef: LongInt; cdecl;
 begin
   Result := -1;
@@ -2692,6 +2723,11 @@ var
   LSess: TSession;
 begin
   Result := 0;
+  { T-24：MCP 生命周期每拍推进（无会话也跑；异常不拖垮 UI tick）。 }
+  try
+    OpsMcpTick(GetMcpStore, Int64(GetTickCount64));
+  except
+  end;
   FLock.Acquire;
   try
     LRun := FRuntime;

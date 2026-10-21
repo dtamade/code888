@@ -63,6 +63,20 @@ python3 probes/tui_load_gate.py --rounds 1 --sizes 12 --negative   # 负向红�
 - 证据：`build/logs/tui-load-gate-20261021.log`（PASS 原文）、`tui-load-bench.txt`
   （9 行 bench 输入）、`tui-load-gate.json`（逐轮明细）、`tui-load-negative.txt`。
 
+## MCP 启动装配探针（T-24 入库）
+
+```sh
+python3 probes/mcp_startup.py --runs 7 [--json build/logs/mcp-startup.json]
+```
+
+对 `tests/tools/fixtures/mcp-fake-server/server.py`（入库 fake stdio server，3 工具；
+探针以 `python3 -S` 启动，跳过 site 发现以免共享机负载噪声主导装配门）起一次性 HOME 配置，
+量 `code888 version` 冷启基线、空 `mcp list`、配置后 `mcp list` 三段墙钟（默认 1 次预热丢弃 + N 轮取中位），
+并断言 `mcp list` 输出含 `probe__echo/add/boom`、`mcp status --format json` 含 `"state":"alive"`。
+门：装配增量（配置中位 − 基线中位）≤50 ms；空配置增量 ≤5 ms（MCP 未配置零成本）。
+配置与日志全落临时目录，不碰用户 HOME；末行 `MCP-STARTUP: PASS|FAIL`，
+退出码 0 = 全断言通过，1 = 门失败/断言失败，2 = 参数错误。
+
 ## 协作视图探针（T-61 收编）
 
 ```sh

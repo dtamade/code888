@@ -21,7 +21,7 @@
 #
 # 覆盖范围＝全图边（含 nextpas.core.* 与 RTL 单元名）：现状＝全登记，故默认模式 U=0。
 #   有效性自检（证据 build/logs/t51a-*.txt，命令随日志给出）：
-#     · 非空转：edges 数 = 本表行数（当前 261 单元 / 2590 条边），U=0 只因逐条登记；
+#     · 非空转：edges 数 = 本表行数（当前 266 单元 / 2651 条边），U=0 只因逐条登记；
 #     · 图源修正（2026-10-19）：取词字符类补 0-9/_（旧版把 code888.tools.k8 截成
 #       code888.tools，并把 nextpas.core.tui.widget.input_editor 截成 …widget.input——
 #       16 条真边名被改对这些真名）＋ 尾点归并（38 条 `…base.` 形态并入 `…base`，别名去重）；
@@ -33,6 +33,8 @@
 #   本表是「逐模块 allow-list」机器源，T-51b 可按域拆 scripts/module-allowlist*.txt 收紧。
 #   2026-10-20 重生成：T-11/T-13 新增 nextpas.core.text.{view,scan,escape,number} 边 7 条
 #   （2582 → 2590；body 仍按上方命令全量重建，无手写行）。
+#   2026-10-21 重生成：T-24 MCP 用户收口新增 config/runtime/cli.mcp 边与 core 依赖
+#   （2590 → 2651，266 单元；body 仍按上方命令全量重建，无手写行）。
 #
 # ===== T-51 卡点名 6 条已知违规边（G-21）=====
 # 状态：待清除（T-51b）；到期 2026-11-15（T-51b 落盘期限，逾期默认模式即打印 ALLOWLIST-EXPIRED）
@@ -62,6 +64,7 @@
 code888.cli	code888.cli.analyze	baseline	-
 code888.cli	code888.cli.base	baseline	-
 code888.cli	code888.cli.format	baseline	-
+code888.cli	code888.cli.mcp	baseline	-
 code888.cli	code888.cli.parse	baseline	-
 code888.cli	code888.cli.serverops	baseline	-
 code888.cli	code888.cli.sessionops	baseline	-
@@ -96,9 +99,11 @@ code888.cli.analyze	code888.provider.model	baseline	-
 code888.cli.analyze	code888.provider.routing	baseline	-
 code888.cli.analyze	code888.runtime	baseline	-
 code888.cli.analyze	code888.runtime.env	baseline	-
+code888.cli.analyze	code888.runtime.ops	baseline	-
 code888.cli.analyze	code888.server.discover	baseline	-
 code888.cli.analyze	code888.server.udsrpc	baseline	-
 code888.cli.analyze	code888.session	baseline	-
+code888.cli.analyze	code888.tools.mcp.store	baseline	-
 code888.cli.analyze	code888.version	baseline	-
 code888.cli.analyze	code888.workspace.core	baseline	-
 code888.cli.analyze	code888.workspace.permission	baseline	-
@@ -113,12 +118,18 @@ code888.cli.analyze	nextpas.core.process.sandbox	baseline	-
 code888.cli.analyze	nextpas.core.text	baseline	-
 code888.cli.analyze	nextpas.core.text.builder	baseline	-
 code888.cli.analyze	nextpas.core.text.conv	baseline	-
+code888.cli.analyze	nextpas.core.time	baseline	-
 code888.cli.format	code888.cli.base	baseline	-
 code888.cli.format	code888.session	baseline	-
 code888.cli.format	code888.workspace.worktree.store	baseline	-
 code888.cli.format	nextpas.core.base	baseline	-
 code888.cli.format	nextpas.core.text	baseline	-
 code888.cli.format	nextpas.core.text.builder	baseline	-
+code888.cli.mcp	code888.cli.base	baseline	-
+code888.cli.mcp	code888.config	baseline	-
+code888.cli.mcp	code888.tools.mcp.runtime	baseline	-
+code888.cli.mcp	code888.tools.mcp.store	baseline	-
+code888.cli.mcp	nextpas.core.base	baseline	-
 code888.cli.parse	code888.cli.base	baseline	-
 code888.cli.parse	code888.workspace.core	baseline	-
 code888.cli.parse	nextpas.core.text.conv	baseline	-
@@ -506,7 +517,10 @@ code888.runtime.cluster	code888.runtime.subagent	baseline	-
 code888.runtime.cluster	code888.runtime.turn	baseline	-
 code888.runtime.cluster	code888.session	baseline	-
 code888.runtime.cluster	code888.tools	baseline	-
+code888.runtime.cluster	code888.tools.assemble	baseline	-
 code888.runtime.cluster	code888.tools.flock	baseline	-
+code888.runtime.cluster	code888.tools.mcp.runtime	baseline	-
+code888.runtime.cluster	code888.tools.mcp.store	baseline	-
 code888.runtime.cluster	code888.workspace.permission	baseline	-
 code888.runtime.cluster	nextpas.core.agent.base	baseline	-
 code888.runtime.cluster	nextpas.core.agent.resilience	baseline	-
@@ -623,6 +637,7 @@ code888.runtime.ops	code888.runtime.state	baseline	-
 code888.runtime.ops	code888.runtime.subagent	baseline	-
 code888.runtime.ops	code888.session	baseline	-
 code888.runtime.ops	code888.tools	baseline	-
+code888.runtime.ops	code888.tools.mcp.runtime	baseline	-
 code888.runtime.ops	code888.tools.mcp.store	baseline	-
 code888.runtime.ops	nextpas.core.base	baseline	-
 code888.runtime.ops	nextpas.core.thread.intf	baseline	-
@@ -646,6 +661,8 @@ code888.runtime.ports	code888.runtime.subagent	baseline	-
 code888.runtime.ports	code888.runtime.turn	baseline	-
 code888.runtime.ports	code888.session	baseline	-
 code888.runtime.ports	code888.tools	baseline	-
+code888.runtime.ports	code888.tools.assemble	baseline	-
+code888.runtime.ports	code888.tools.mcp.store	baseline	-
 code888.runtime.ports	code888.workspace.permission	baseline	-
 code888.runtime.ports	nextpas.core.agent.retry	baseline	-
 code888.runtime.ports	nextpas.core.thread.intf	baseline	-
@@ -800,6 +817,7 @@ code888.server.agent	code888.provider.assemble	baseline	-
 code888.server.agent	code888.runtime	baseline	-
 code888.server.agent	code888.runtime.env	baseline	-
 code888.server.agent	code888.runtime.jobs	baseline	-
+code888.server.agent	code888.runtime.ops	baseline	-
 code888.server.agent	code888.runtime.turn	baseline	-
 code888.server.agent	code888.server.agent.documents	baseline	-
 code888.server.agent	code888.server.approval	baseline	-
@@ -1247,6 +1265,7 @@ code888.tools.assemble	nextpas.core.json	baseline	-
 code888.tools.assemble	nextpas.core.json.builder	baseline	-
 code888.tools.assemble	nextpas.core.json.types	baseline	-
 code888.tools.assemble	nextpas.core.json.value	baseline	-
+code888.tools.assemble	nextpas.core.text	baseline	-
 code888.tools.assemble	nextpas.core.time	baseline	-
 code888.tools.base	code888.config	baseline	-
 code888.tools.base	code888.protocol	baseline	-
@@ -1378,6 +1397,11 @@ code888.tools.mcp	code888.tools.mcp.wire	baseline	-
 code888.tools.mcp	code888.version	baseline	-
 code888.tools.mcp	nextpas.core.base	baseline	-
 code888.tools.mcp	nextpas.core.thread.intf	baseline	-
+code888.tools.mcp.config	code888.tools.mcp.store	baseline	-
+code888.tools.mcp.config	nextpas.core.base	baseline	-
+code888.tools.mcp.config	nextpas.core.json	baseline	-
+code888.tools.mcp.config	nextpas.core.json.value	baseline	-
+code888.tools.mcp.config	nextpas.core.text.conv	baseline	-
 code888.tools.mcp.oauth	code888.tools.mcp.store	baseline	-
 code888.tools.mcp.oauth	nextpas.core.base	baseline	-
 code888.tools.mcp.oauth	nextpas.core.encoding.url	baseline	-
@@ -1392,6 +1416,15 @@ code888.tools.mcp.oauth	nextpas.core.oauth.pkce	baseline	-
 code888.tools.mcp.oauth	nextpas.core.sync	baseline	-
 code888.tools.mcp.oauth	nextpas.core.text.conv	baseline	-
 code888.tools.mcp.oauth	nextpas.core.thread.intf	baseline	-
+code888.tools.mcp.runtime	code888.tools.mcp.config	baseline	-
+code888.tools.mcp.runtime	code888.tools.mcp.store	baseline	-
+code888.tools.mcp.runtime	code888.tools.mcp.wire	baseline	-
+code888.tools.mcp.runtime	nextpas.core.base	baseline	-
+code888.tools.mcp.runtime	nextpas.core.json.builder	baseline	-
+code888.tools.mcp.runtime	nextpas.core.json.types	baseline	-
+code888.tools.mcp.runtime	nextpas.core.text.conv	baseline	-
+code888.tools.mcp.runtime	nextpas.core.thread.intf	baseline	-
+code888.tools.mcp.runtime	nextpas.core.time	baseline	-
 code888.tools.mcp.store	code888.version	baseline	-
 code888.tools.mcp.store	nextpas.core.base	baseline	-
 code888.tools.mcp.store	nextpas.core.fs	baseline	-
@@ -1406,6 +1439,8 @@ code888.tools.mcp.wire	nextpas.core.agent.base	baseline	-
 code888.tools.mcp.wire	nextpas.core.agent.tools.mcp	baseline	-
 code888.tools.mcp.wire	nextpas.core.agent.tools.mcp.transport	baseline	-
 code888.tools.mcp.wire	nextpas.core.base	baseline	-
+code888.tools.mcp.wire	nextpas.core.json	baseline	-
+code888.tools.mcp.wire	nextpas.core.json.value	baseline	-
 code888.tools.mcp.wire	nextpas.core.process	baseline	-
 code888.tools.mcp.wire	nextpas.core.sync	baseline	-
 code888.tools.mcp.wire	nextpas.core.thread.intf	baseline	-
@@ -1805,7 +1840,10 @@ code888.tui.runtimeport	code888.provider.model	baseline	-
 code888.tui.runtimeport	code888.runtime	baseline	-
 code888.tui.runtimeport	code888.runtime.breakpoint	baseline	-
 code888.tui.runtimeport	code888.runtime.jobs	baseline	-
+code888.tui.runtimeport	code888.runtime.ops	baseline	-
 code888.tui.runtimeport	code888.session	baseline	-
+code888.tui.runtimeport	code888.tools.mcp.runtime	baseline	-
+code888.tui.runtimeport	code888.tools.mcp.store	baseline	-
 code888.tui.runtimeport	code888.tui.img	baseline	-
 code888.tui.runtimeport	code888.tui.port	baseline	-
 code888.tui.runtimeport	code888.tui.runtimeport.cells	baseline	-

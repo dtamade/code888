@@ -669,6 +669,25 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   加一，热更认领代际）。`McpIsReady` 仅 Complete 为真。
 - **工具限定名**：`McpToolName`（`server__tool`，任一空/`__` 歧义即 `''`）+
   `McpSplitToolName`（恰一个 `__` 且两段非空，否则 malformed False）。
+- **用户配置（T-24 单源）**：`mcp.servers` JSON 数组，项
+  `{name,transport,command,args,env,allowlist}`；`McpParseServers` 空串/
+  `[]` = 未配置，根必须数组，上限 64，未知字段 fail-fast；`name` 经
+  `McpCheckName` 校验；`transport` 仅空/`stdio`；stdio 必填非空
+  `command`；`args` 字符串数组；`env` 对象（键 `[A-Za-z_][A-Za-z0-9_]*`，
+  值字符串，转排序 `K=V`）；`allowlist` 逐项 `McpToolName` 校验、空 =
+  全部；错误文本含 `mcp.servers[<i>] (name="…"): …`。
+  `McpApplyConfig` reconcile：未列出 server 关闭并移除；同 spawn + 已连接
+  + ready 复用；单 server 失败只进 `TMcpRuntimeReport`（隔离），解析失败
+  fail-fast（CLI 退出 3）。
+- **启动装配（T-24）**：`McpStartServer` = `RegisterServer` → `InitReset`
+  → `InitBegin` → `McpWireConnectEx`（args/env）→ handshake →
+  `InitComplete` → `McpWireListToolInfos`（上限 1000）→ `SetToolDir` →
+  alive；失败关连接 + dead + 退避。启动超时
+  `kMcpStartupTimeoutMs = 3000`。
+- **生命周期（T-24）**：`McpSupervise` = `McpPollOnce` + 对 dead/断线
+  server 经 `TakeSpawnCandidate` 重连（60s cooldown + in-flight token）；
+  由 server `Handle`、TUI `JobsTick`、CLI analyze 在回合前调用；wire 不持
+  线程。
 - **不可达退避**：`McpNoteUnreachable`/`McpCoolingDown`（时刻 ANowMs 注入；
   60s cooldown / 600s lease 走 version 单源；超 lease 惰性清理）。
 - **OAuth 状态机（无传输）**：`TMcpOAuthState`
@@ -687,18 +706,23 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   `McpIsDisabled`/`McpListDisabled`，qualified 名，`McpClear` 同清）+
   JSON 往返（`McpEncodeDisabled`/`McpDecodeDisabled` 经 core.json，非法即
   False；`McpExportDisabled`/`McpImportDisabled`，失败保持原登记）。
-- **装配**：`server.commands.CommandsForRoot` 经 `McpListPrompts` 读 tools.mcp
-  注册表（空/非空两态；同名 builtin 优先，见 test_agent 两门测）。
-- **wire 指针（stdio-first，5-8 行冻结）**：`RegisterMcpToolsTo` 经 `McpListServers`
-  快照逐 `server__call` 注册；schema 恒 `{}`（wire 名表未透传，待后继）；class 保守二选一
- （`Url 非空→pcNet`，否则 `pcExec`）；caps 保守（`Parallel=False/`
-  `NeedsConfirm=True/IsReadOnly=False/Streamable=False`）；exposure `teDirect`
- （`RegisterExecInvoke` 缺省，见 registry.pas:276；disabled 跳过，未注册即不可见）；`McpGatewayExec` 真调
-  `McpWireCallTool`（`args`/`arguments` 透传、`{}` 缺省；成功 `MakeToolResultOkJson` +
-  `TruncateToolResult`，失败具名 fail-closed）+ `McpIsDisabled` 前门 +
-  `TruncateToolResult`；lane 同 class 派生（`DeclareMcpLanes` 单源；
-  disabled 跳过，与注册循环对称，未知名不设 lane）。
-  Streamable HTTP 无实现，标 stdio-first。
+- **提示词装配**：`server.commands.CommandsForRoot` 经 `McpListPrompts` 读
+  tools.mcp 注册表（空/非空两态；同名 builtin 优先，见 test_agent 两门测）。
+- **装配（T-24 逐工具面）**：`RegisterMcpToolsTo` 先按 `McpListServers`
+  快照逐 server 注册兼容网关 `server__call`（schema 恒 `{}`，caps 保守），
+  再经同一 store 补逐工具 `server__tool`（真实 `inputSchema` 透传，上限
+  1000；`''`/`call`/disabled/不在 allowlist 即跳过）；class 保守二选一
+  （`Url 非空→pcNet`，否则 `pcExec`）；网关 caps
+  `Parallel=False/NeedsConfirm=True/IsReadOnly=False/Streamable=False`；
+  exposure `teDirect`（`RegisterExecInvoke` 缺省，见 registry.pas:276）；
+  `McpGatewayExec`/`McpToolExec` 真调 `McpWireCallTool`（`args`/`arguments`
+  透传、`{}` 缺省；成功 `MakeToolResultOkJson` + `TruncateToolResult`，
+  失败具名 fail-closed）+ `McpIsDisabled`/`ToolAllowed` 前门；lane 同 class
+  派生（`DeclareMcpLanes` 单源；disabled/allowlist 与注册循环对称）。
+  代际认领 `TToolRegistry.ClaimGeneration`（per-registry；网关键 = server，
+  逐工具键 = server__defs；同 registry 同代去重、重连新代刷新，跨 registry
+  隔离；工具目录为空时不认领，目录就绪后的同代首见仍注册）。Streamable
+  HTTP 无实现，标 stdio-first。
 - **OAuth 指针（传输桥，5-8 行冻结）**：状态机 `Idle/AuthPending/TokenPending/`
   `Ready/Failed` + 事件 `Begin/AuthCodeReceived/TokenGranted/TokenDenied/`
   `Refresh/Reset`；`McpOAuthCan/Step` 纯函数，薄寄存仅已知服务器推进；
@@ -709,6 +733,23 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   交换/刷新两路同源；落盘失败回 `Idle` 报 `persist failed`（成功含持久化）；refresh 互斥；force 驱逐；
   headless 报 `NeedsInteractiveLogin`）；内存 bearer 头（空即空头）；
   单文件凭据 `0600`（先 `Chmod` 后写，锁内全程）+ flock；token 永不进日志；headless 门 fail-closed。
+- **wire 收口（T-24）**：`TDeferredNotifyMcpChannel` 把无 id 的
+  `notifications/initialized` 挂起，随下一请求同帧前导写出（协议顺序不变，
+  握手零等待；仅 stdio 行通道）；`McpWireCallTool` 区分业务 `isError`
+  （`mcp tool error: …`，保留连接）与传输/解码失败
+  （`mcp wire: transport failure: …`，关连接 + 退避）；错误文本上限
+  `kMcpWireMaxErrorText = 2048`。
+- **CLI/TUI 只读面（T-24）**：CLI `mcp list|status`（`--format plain|json`，
+  无位置参数；配置非法退出 3，单 server 失败仅 stderr）；TUI `/mcps
+  [list|status]` 经 `IMcpStatusPort` 窄口读 store 快照（不触 wire）。
+- **实测（T-24，2026-10-21）**：`probes/mcp_startup.py` 3 组 × 7 轮中位——
+  baseline `code888 version` 6.9/6.6/9.1 ms、空 `mcp list` 6.3/6.7/7.1 ms、
+  配置单 fake server 后 `mcp list` 51.2/51.5/55.3 ms，装配增量
+  **44.4/44.9/46.2 ms（门 ≤50 ms）**，空配置增量 −0.6…−2.0 ms（零成本）；
+  `MCP-STARTUP: PASS`。夹具以 `python3 -S` 启动（stdlib-only，跳过 site 发现
+  噪声；协议路径不变）。CLI 手工对照：`mcp list` 53 ms 列 3 工具，`mcp status`
+  报 `state=alive ready=yes connected=yes tools=3`；缺 command 配置 exit 3。
+  证据 `build/logs/mcp-startup-20261021.log` / `mcp-startup.json`（可重放）。
 - **ask 指针（elicitation→Question 桥，5-8 行冻结）**：单题 `{Header:Server,`
   `Text:Prompt, Options:[{Caption:Key}]}` 单选；选中即 `Value=Key/` +
   `Cancelled=False`，拒绝/无 provider/校验失败即 `Cancelled=True`；
@@ -718,8 +759,8 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   Question 模态；`keybinds` N/A 注记解除为“经 Question 桥”。
 - **liveness 指针（存活/退避/超时，5-8 行冻结）**：`InFlight{token,started}`
   防双 spawn（仅已配置者候选）；`McpPollOnce(AStore,ANowMs)` 纯面（cooldown
-  跳过 + lease 惰清，供 tick 驱动，不另起线程，500ms 语义冻结；代际认领在装配层
-  `McpGenClaim/Claimed`，见 assemble.pas:453,468）；
+  跳过 + lease 惰清，供 tick 驱动，不另起线程，500ms 语义冻结；代际认领
+  在装配层 `TToolRegistry.ClaimGeneration`（per-registry，见上「装配」））；
   `onclose→failed + ToolListChanged` 经 hooks 既有扇出（不新增 `THookType`；
   `McpCloseAndBroadcast` 组装 wire 关闭 + `NoteClosed` + `htWorkspaceEvent`
   `ToolListChanged` 广播）；
@@ -727,7 +768,10 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   退出 `core.process` 树杀；`RetryWait` 留 `shared.tokens` 单源。
 - 门测：`tests/tools/test_tools.lpr` K3 组（init/命名/退避既有 + OAuth/diff/
   配额/disabled 本刀新增）+ `tests/version` 配额 pin + `tests/server/
-  test_agent.lpr` 空/非空装配两态。
+  test_agent.lpr` 空/非空装配两态；T-24 用户闭环 7 例（config 解析/非法
+  fail-fast/启动列举调用/allowlist+disabled/单 server 失败隔离/崩溃重连/空
+  配置零成本；fake stdio server 真进程往返），`test_tools` 388 绿 +
+  `test_agent` + `test_slash`/`test_app` `/mcps` 面。
 - **X8-T6 Streamable wire 规格冻结（2026-10-14，docs-only；wire 零实现、零新 `uses`）**：`TStreamableChannel{probe POST, no-GET}`（探活不用 GET：合法永不结束 SSE 会挂发现）+ `Accept: application/json, text/event-stream` + `Mcp-Session-Id` 独立传输会话头（禁复用 agent `(tenant,sessionId)` 路由键充数，X8-G31）+ `Last-Event-ID` 重放/outbox/未 ack 窗（借 relay `TRelayOutbox128/Unacked32/cursor` 形，另立 MCP 语义，不直复用）+ GET 独立流端点订阅循环（复用 core `StartSSE/ISSEEventWriter` + 白名单过滤 + 15s 心跳/onActivity 双保活）+ 发现→握手→恢复分层（codex rmcp 同形）+ stdio 复用 `core.process` + `server.rpc` 帧（MCP 不写第三套成帧/组包）+ 失败表（404 会话过期仅恢复一次、401/403 透传不重试、瞬态 HTTP 与 JSON-RPC 分层重试）+ 中断三态（`ToolFailure`/中断/缺陷不可互吞，`abort→cancelAll` 双发 + `reader.cancel` 必 finally）；TC-DEP 冻结：MCP 单元直连 `http` 即红，`fetch` 白名单不扩；OAuth 保持纯函数（授权 URL/令牌 HTTP 列后继）。
 - **X8-T8 B 回退冻结（2026-10-14，本轮不循环）**：`/event` 保持单帧 `server.connected` 即 Close（行为零变）；订阅循环 + 白名单过滤 + 心跳/onActivity 列后继（待 X8-T10 帧上限反推后另刀）；不在 `server.http` 内打补丁第二套 SSE。
 

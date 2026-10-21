@@ -585,6 +585,7 @@ uses
   code888.protocol,
   code888.tools,
   code888.tools.assemble,
+  code888.runtime.ops,
   code888.provider.assemble,
   code888.runtime.env,
   code888.server.auth,
@@ -1340,6 +1341,8 @@ begin
       保持现状零变化 }
     if AEntry.Sess.Root <> '' then
       AEntry.Rt.Assembly.SetLogicalRoot(AEntry.Sess.Root);
+    { T-24：默认 store 单源接线（SetMcpStore 从死码变活码；显式注入仍可覆盖）。 }
+    SetMcpStore(GetMcpStore);
     ApplyEntryToolsLocal(AEntry);
     { P3-bpui1 断点重装（ReloadEntry 换血后新 Rt 回装表真相；缺席即空）。 }
     ReinstallBreakpoints(AEntry.FId, AEntry.FRt);
@@ -4068,6 +4071,11 @@ var
 begin
   AStop := False;
   AHasResponse := False;
+  { T-24：MCP 生命周期每帧推进（断线重连复用 store backoff；异常不拖垮帧）。 }
+  try
+    OpsMcpTick(GetMcpStore, Int64(GetTickCount64));
+  except
+  end;
   { M12 S4: 单线程处理中实例即通知器（多实例测试/多服务器共存不串扰） }
   PrevNotifier := GAgentNotifier;
   GAgentNotifier := Self;

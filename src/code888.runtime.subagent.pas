@@ -1344,6 +1344,8 @@ begin
           冻结常量 + 零快照（不建临时门），通过直调无占位，拒绝即具名错误；
           与旧临时门快照 (0,0) 行为等值。 }
         LExecSnap := AH.AcquireExecCtx();
+        { T-24：子代理逐工具分发同主 turn 语义。 }
+        LExecSnap.ToolName := SubCalls[I].Name;
         LExecGate := SharedSchedGate;
         { X8-T3：活帽/计数走 sched 单源模板（与 turn 主路同调，行为零变；
           nil 门守旧常量 + 零计数，等价旧临时门新建即释读零，不留实例）。 }

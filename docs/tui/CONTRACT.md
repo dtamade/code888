@@ -106,7 +106,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 | 消息/块投影 | Snapshot → ScrollbackEntry（`projection` 单源 stable-prefix＋指纹＋世代守卫增量）；代码 **高性能** | `scrollback.projection`＋core.tui 代码/列表视图（旧四垫片仅 `compat` 一版） |
 | 输入 / 编辑 | 多行；光标/选区尽量 **core.tui**；输入分类/slash 纯面经 `session.input` | core.tui Input/Editor＋`session.input` |
 | 流式刷新 | 窄口 `PollSnapshot/PollStreamTail` 按需；tick 同史同尾同世代零重投影；**不**解析 SSE | bridge 窄口＋t16 快路径（`TickFastCount/TickFullCount` 锁定） |
-| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/animations/model/…（表可实现期扩展；**命令表与 `TTuiCommand` 枚举集合相等**——每个成员恰好一条表项，由 `tests/tui/test_slash.lpr` `table/enum parity` 钉住） | → `TTuiEffect` → runtime 窄口/session 门面 |
+| **完整 slash** | help/new/resume/continue/quit/cancel/compact/status/panels/animations/model/mcps/…（表可实现期扩展；**命令表与 `TTuiCommand` 枚举集合相等**——每个成员恰好一条表项，由 `tests/tui/test_slash.lpr` `table/enum parity` 钉住） | → `TTuiEffect` → runtime 窄口/session 门面 |
 | **会话 picker** | `ListSessions` + meta；`/resume` 打开 | session API（经 `ISnapshotPort.ListRecent`） |
 | **左栏会话树** | 宽屏出列（`TuiLayoutTree` 出 rect，窄屏空矩形）；模型/显示模型/渲染三单元纯函数 + 帧回调 + 窄口键路 + 鼠标带路由（见 §4 左树段） | `code888.tui.sessiontree` + `.sessiontree.view` + `session`（`SetTreeSessions`/`RenderTree`/`ApplyEvent` 树段/`ApplyMouseEffect`→`ApplyTreeMouse`） |
 | Dispatch 模型 | `TTuiMsg` 强类型 variant → 同步 UI 状态 + Effects；Effect 才调 runtime（旧 `TuiDispatch` 仅 COMPAT） | `app.TuiDispatchMsg` 可单测、无 IO |
@@ -459,10 +459,14 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 - **注册表语义**（`code888.tui.slash`）：
   `TSlashRegistry = record Entries: TuiCommandMetaArray; Open: Boolean end`；
-  `SlashRegistryInit` 经 `TuiSlashCommands` 装载 19 内置命令，`Open=False`
+  `SlashRegistryInit` 经 `TuiSlashCommands` 装载 20 内置命令（T-24 增
+  `/mcps`），`Open=False`
   默认关（第三方注册默认关）；`SlashRegister` 重名/空名// 前缀缺失→`False`
-  拒绝（表不变），成功 `True`；`SlashUnregister` 内置 19 命令不可注销→`False`，
+  拒绝（表不变），成功 `True`；`SlashUnregister` 内置 20 命令不可注销→`False`，
   第三方命中摘除 `True`，无命中 `False`；`SlashLookup` 命中下标/未命中 `-1`。
+- **T-24 追加 `/mcps`**：`/mcps [list|status]` 经 `IMcpStatusPort`
+  窄口读 store 快照（不触 wire）；表/枚举 parity 由 `test_slash` 20 条
+  钉住，`/mcps` 参数面由 `test_app` 钉住。
 - **leaf 两层**（`code888.tui.statusproc` 纯面）：
   `TStatusRaw{Text, Spin, AnimOn}`（serde 层装配入参）→
   `TStatusResolved{Body, AnimOn}`（纯文本结果）经 `StatusResolve` 纯函数
