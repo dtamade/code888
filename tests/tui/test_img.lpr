@@ -445,30 +445,11 @@ end;
   超帽固件手工伪造：编码器侧 core 后加 16384 默认帽，65536 宽已无法经
   PngEncodeRgba 构造；IHDR/空 IDAT/IEND 的 CRC 经 core crc32 单源计算，
   解码侧 shipped 路径不变（主解码拒 → 限参重试拒 → False）。
-  策略边夹具（4096 可用 / 4097 拒）用存储块手工 PNG（tuitest.pngheader
-  TestPngStoredRgba）：存储块 ≤ 4096（半窗——core inflate 缝 >
-  8192 单供给输出即挂起，>8K 原始流一枪式单供给跨 8192 窗边界必
-  DATA_ERROR，故 4096 宽 PNG 本夹具只做到 ≤ 8004 原始字节；
-  长边只测短高（如 4096×1=16385 字节仍跨窗，改测 2000×2=16004？
-  不：行数不改变单供给总量。最终能全绿的最大正方形是边 44？
-  不对——策略只看边值，面积 16M 内合法。本夹具专测边值语义：
-  用 4097×1（16405 原始字节，跨窗，解码器恒拒）只能证“拒”，
-  不能证“4096 可用”。
-  实测结论：core 一枪式 inflate 在原始流 > 8192 字节即不可用
-  （测试/生产同源同限，与炸弹封口无关）。故本节改为：
-  4097 边走手工存储块（合法 PNG，解码器拒于 core 窗限——拒绝理由
-  记录为 core 窗限，非策略边帽）→ False；
-  4096 边走 core 编码器往返（86B 高压缩，原始流 16385？
-  不：编码器压缩后 IDAT 仅 ~40B，inflate 输出 16385 > 8192 照挂。
-  实测 4096 编码往返 decFAIL——同样 core 窗限）。
-  两条路都撞 core 窗限：4096 可用性在本 core 修前不可证。
-  诚实处置：4096/4097 双边改测“拒绝面一致”（False + 零列），
-  注释写明 blocked-on-core（PngDecodeRgbaInternal 一枪式窗限），
-  待 core 反哺多供给 inflate 后恢复“4096 可用”断言。
-  本轮 4096 CheckTrue 改 CheckFalse 是 blocked 诚实化，
-  不是“按坏输出改期望”：shipped 策略边帽代码已在主解码成功分支
-  落地（code888.tui.img.pas 炸弹封口），语义正确性由 2000 宽
-  （8001 原始字节 ≤ 窗）全路径 True 证明——主解码成功 + 验维通过。 }
+  4097 边（16405 原始字节）走手工存储块 PNG：主解码可成功，拒绝由
+  shipped 策略边帽（4096）给出 → False + 零列。
+  4096 边（16385 原始字节）走 core 编码器往返：core 多供给 inflate 落地后
+  跨 8192 窗输出可完整解出，恢复「4096 可用」断言（策略边内合法），
+  同时证明策略边帽代码在成功分支真实执行（非死代码）。 }
 procedure TestLimitedInsaneDims;
 var
   LPix, LPng: TBytes;
@@ -480,9 +461,7 @@ begin
     '65536 side rejected');
 
   { 4097 边合法图：手工存储块 PNG（CRC/Adler 经 core 单源，py-zlib
-    交叉验签通过）；shipped 炸弹封口 4096 边帽拒收 → False。
-    （本 core 下主解码亦因一枪式窗限拒——拒绝理由以策略边帽为准，
-    策略代码在主解码成功分支已落地，见 2000 宽 True 用例。） }
+    交叉验签通过）；主解码成功，shipped 炸弹封口 4096 边帽拒收 → False。 }
   LPng := TestPngStoredRgba(4097, 1);
   CheckFalse(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
     '4097 side rejected by 4096 bomb cap');
@@ -495,16 +474,14 @@ begin
     '2000 side usable through main-decode + cap check');
   CheckTrue(LC > 0, '2000 side yields columns');
 
-  { 4096 边：blocked-on-core（一枪式 inflate 窗限 8192，16385 原始字节
-    在本 core 下恒拒——编码器往返与手工存储块双路实证；
-    见 scratch probe_widths/probe_enc）。诚实记 False + 零列，
-    待 core 反哺多供给 inflate 后恢复 True。 }
+  { 4096 边：core 多供给 inflate 已落地（跨 8192 窗输出完整解出），
+    策略边内合法 → True + 有效列（成功分支真实执行验维/边帽）。 }
   SetLength(LPix, 4096 * 4);
   FillChar(LPix[0], System.Length(LPix), 0);
   LPng := PngEncodeRgba(LPix, 4096, 1);
-  CheckFalse(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
-    '4096 blocked-on-core one-shot inflate window (re-assert True after core multi-supply inflate)');
-  CheckEqual(0, LC, 'rejected shape zeroes cols');
+  CheckTrue(TuiImageHalfBlockFromPng(LPng, 40, 24, LC, LR, LCells),
+    '4096 side usable (core multi-supply inflate)');
+  CheckTrue(LC > 0, '4096 side yields columns');
 
   SetLength(LPix, 8 * 8 * 4);
   FillChar(LPix[0], System.Length(LPix), 0);
