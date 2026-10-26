@@ -12337,3 +12337,24 @@
 - 结论：T-22 完成标准全部达成。并行由能力位驱动且资源门控闭合；批内结果与事件序确定；取消/steer 边界明确；池隔离与 fail-closed 退化有实现与门测。偏差入 Plan：D14（Git/LSP 按线程安全事实排除并行集合）、D15（`TToolSpec.Lane` 未初始化根因修复）、D16（wave 池经 T3 注册表单源，新增 allowlist 边）。同轮前置修复：`942a8efb`（`test_img` 4096 断言随 core 多供给 inflate）、`65c41893`（zsh 补全命令表补 `mcp`）。
 - 提交：`ca68c250`（feat(runtime): T-22 能力驱动并行批）；`docs(round): R849` 紧随。
 - 下一步：**L3 T-21**（context.prompt 系统提示 + 项目指令加载 + token 预算），随后 T-31/T-34/T-35/T-17；T-11/T-42a/T-54a 的 core landing 与 worktree 清理待用户裁决。
+
+## R850 T-21 收口：系统提示 + 项目指令注入（root→cwd + override + 字节预算；缓存命中 0.074 ms / 装配 0.14 ms）
+
+- 时间：2026-10-26 10:10–12:40（CST，UTC+8；实现跨本日两段会话，收口段 10:10–12:40）。
+- 目标：完成 T-21 全部验收——稳定系统提示 + 项目指令（`AGENTS.md` root→cwd、`CODE888.override.md` 优先、越根止）单源装配；`context.max_bytes` 字节预算与显式截断标记；缓存命中 ≤0.5 ms、装配 ≤5 ms；TUI/CLI `analyze`/server/subagent 同一装配结果；门测、文档与门禁同步。
+- 改动：
+  - 新单元 `src/code888.context.prompt.pas`：`AssembleSystemText(RootDir, Cwd, Settings)` 单源；`ContextBasePrompt` 稳定系统提示（角色/工具规范/安全边界，无时间/会话变量，逐字节确定）；`ContextInstructionDirs` 产 root→cwd 目录链（cwd=root 只取 root、越根只取 root）；`CollectStamps` 同目录 `CODE888.override.md` 存在即取代 `AGENTS.md`（空 override 也覆盖）；`ReadStampContent` 单文件 4 MiB 硬帽（超帽只读前缀 + 标注，剥 UTF-8 BOM）；`BuildAssembly` 逐层追加 + 引导语 + 预算裁剪（`context.max_bytes` 含标记，UTF-8 安全，0=不限）；`TContextPromptCache`（互斥，失效键 = 设置/root/cwd + 每文件 path/size/mtime(ns)，命中只 stat，content hash 读取时记录）。
+  - `src/code888.runtime.ops.pas`：`TOpsShared` 持 `TContextPromptCache` + `TContextPromptSettings`；`SetContextPrompt(AEnabled, AMaxBytes)`（钳位 0..limit、值不变不失效、变更失效）；`SystemText`（未绑会话/关闭时返回空串）；`BindSession` 失效缓存；`TSubagentOpsPart`/`TRequestOpsPart` 转发 `GetSystemText`；析构释放缓存。
+  - `src/code888.runtime.hosts.pas`：`ISubagentOps`/`IRequestOps` 增 `GetSystemText`；`PrependSystemText` 在请求/子代理 `ChatComplete` 前置恰好一条 `mrSystem`（空串零拷贝直通）。
+  - `src/code888.runtime.cluster.pas`：`ApplyConfig` 消费 `context.project_instructions` / `context.max_bytes`（T-25 键单源）。
+  - 测试：新增 `tests/runtime/test_context_prompt.lpr`（698 行，13 例）；`tests/runtime/test_compact.lpr` 替身改内容判据（首个系统消息不再等同摘要请求，`IsSummaryInput` 要求以 `Summarize the conversation` 开头）；`tests/phase1/test_phase1.lpr` `FirstTextOf` 跳过 `mrSystem`；`Makefile` 接入 `test_context_prompt`（并入 `test-runtime`）。
+  - 文档/门禁：`docs/runtime/CONTRACT.md` §3.8.4、`docs/provider/CONTRACT.md` §6.2、`docs/user-guide.md` 项目指令装配节、`docs/module-registry.md` 新行、`docs/remediation.md` T-21 落地结果 + D17、`scripts/module-allowlist.txt`（8 边，2661）、`scripts/check-modules.sh`（`code888.context*` → 1）。
+- 验证：
+  - `make test-runtime` rc=0（12 套件，含 `test_context_prompt` 13/0/0、`test_compact` 18/0/0）；`make test-provider` rc=0（250/0/0）；`make test-phase1` rc=0（221/0/0）；`make test-server` rc=0（7 套件，374/0/6）；`make test-tui` rc=0（31 套件 1044/0/0）。
+  - 扩大验证：`FULL=1 make test` **rc=0 —— 69 套件 3294 passed / 0 failed / 6 skipped**（R849 基线 68/3281/0/6，+1 套件 +13 腿；6 = `test_http` DEFERRED），日志 `build/logs/t21-full-20261026.log`。
+  - 静态门：`check-modules` PASS（allowlist v2 edges=2661 registered=2661 unregistered=0 expired=0；pool/T4/G12 等全规则）、`check-duplication` PASS、`docs-check` PASS（`ttest_entries=3301`）、`gen-test-count` PASS、`check-core` PASS（checkout `a75005cd87e94dee941867c1e81c919757f569d6`、src dirty 0、122 能力 = units 91 + symbols 31）。
+  - 性能（门测内实测）：缓存命中 500 次 38 ms ≈ **0.074 ms/次**（门 0.5 ms）；装配 50 次 7 ms ≈ **0.14 ms/次**（门 5 ms）；预算 ASCII 512 输出恰 512 B。
+  - 证据：`build/logs/t21-context-prompt.log`、`t21-test-server.log`、`t21-test-tui.log`、`t21-full-20261026.log`。
+- 结论：T-21 完成标准全部达成。系统提示与项目指令在 runtime 出站边界单源注入，四处入口（TUI/CLI analyze/server/subagent）一致；关闭时零注入、零行为变化；预算与截断可观测。偏差入 Plan D17（注入点从 provider 层收口到 runtime 宿主、缓存键 mtime+size、预算按字节、内部工具不注入、8 条新边）。同轮修复两处测试替身分类（`test_compact`/phase1），生产行为零改动。
+- 提交：`5ae11fcd`（feat(context): T-21）；`docs(round): R850` 紧随。
+- 下一步：**T-31**（runtime 工作流入口），随后 T-34/T-35/T-17；T-11/T-42a/T-54a 的 core landing 与验证 worktree 清理待用户裁决。

@@ -3,10 +3,11 @@
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-26（R849 T-22 收口；快照收录至 `ca68c250`）。
+> fresh-until: 2026-10-26（R850 T-21 收口；快照收录至 `5ae11fcd`）。
 
-## 快照（HEAD ca68c250，2026-10-26；R849 T-22 并行批收录，最近 50 条）
+## 快照（HEAD 5ae11fcd，2026-10-26；R850 T-21 系统提示与项目指令注入收录，最近 50 条）
 
+- 5ae11fcd 2026-10-26 feat(context): T-21 系统提示与项目指令注入（root→cwd + override + 字节预算）
 - ca68c250 2026-10-26 feat(runtime): T-22 能力驱动并行批（wave 规划/有界池/事件序确定）
 - 65c41893 2026-10-26 fix(test): zsh 补全命令表断言补 mcp（T-24 遗漏，test-phase1 221/0/0）
 - 942a8efb 2026-10-26 fix(test): test_img 4096 边断言随 core 多供给 inflate 恢复（22/0/0）
@@ -56,7 +57,6 @@
 - 863b5b72 2026-10-18 fix(make): test_selection 显式目标去重（保留 R836 27 套件统一块）
 - 484a9045 2026-10-17 merge(editor): E-EDITOR2 R14–R31 编辑器热路径与最终验收合入main，双侧保留
 - af95313c 2026-10-17 docs(r837): 补记五订正——磁盘二度告警释放 build/lib 与产品二进制，记录现与树一致
-- cf6b622f 2026-10-17 test(r837): 收编 load-soak 退出探针入 probes/ + main 侧 12/12 复跑记录
 
 ## 快照（HEAD 8b1260ca，2026-10-17；E-EDITOR2 g7 最终验收收录，最近 50 条）
 
