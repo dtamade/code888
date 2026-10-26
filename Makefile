@@ -214,7 +214,7 @@ $(BIN_DIR)/test_k8: $(call CLOSURE,test_k8)
 	sh scripts/compile-pas.sh test_k8 $(BIN_DIR)/test_k8 $(TOOLS_TEST_DIR)/test_k8.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_k8)
 
 # Wave 2 刀 5 runtime steer 门测（stCurrent 重定向 / stNext 排队 / 取消保留）
-test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN_DIR)/test_jobs $(BIN_DIR)/test_interject $(BIN_DIR)/test_compact $(BIN_DIR)/test_checkpoint_wire $(BIN_DIR)/test_plan $(BIN_DIR)/test_retry $(BIN_DIR)/test_sched $(BIN_DIR)/test_workflow $(BIN_DIR)/test_coord
+test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN_DIR)/test_jobs $(BIN_DIR)/test_interject $(BIN_DIR)/test_compact $(BIN_DIR)/test_checkpoint_wire $(BIN_DIR)/test_plan $(BIN_DIR)/test_retry $(BIN_DIR)/test_sched $(BIN_DIR)/test_workflow $(BIN_DIR)/test_coord $(BIN_DIR)/test_parallel
 	timeout 600 $(BIN_DIR)/test_runtime
 	timeout 600 $(BIN_DIR)/test_team
 	timeout 600 $(BIN_DIR)/test_jobs
@@ -226,6 +226,7 @@ test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN
 	timeout 600 $(BIN_DIR)/test_sched
 	timeout 600 $(BIN_DIR)/test_workflow
 	timeout 600 $(BIN_DIR)/test_coord
+	timeout 600 $(BIN_DIR)/test_parallel
 $(BIN_DIR)/test_runtime: $(call CLOSURE,test_runtime)
 	sh scripts/compile-pas.sh test_runtime $(BIN_DIR)/test_runtime $(RUNTIME_TEST_DIR)/test_steer.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_runtime)
 $(BIN_DIR)/test_team: $(call CLOSURE,test_team)
@@ -248,6 +249,8 @@ $(BIN_DIR)/test_workflow: $(call CLOSURE,test_workflow)
 	sh scripts/compile-pas.sh test_workflow $(BIN_DIR)/test_workflow $(RUNTIME_TEST_DIR)/test_workflow.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_workflow)
 $(BIN_DIR)/test_coord: $(call CLOSURE,test_coord)
 	sh scripts/compile-pas.sh test_coord $(BIN_DIR)/test_coord $(RUNTIME_TEST_DIR)/test_coord.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_coord)
+$(BIN_DIR)/test_parallel: $(call CLOSURE,test_parallel)
+	sh scripts/compile-pas.sh test_parallel $(BIN_DIR)/test_parallel $(RUNTIME_TEST_DIR)/test_parallel.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_parallel)
 
 # M10 hooks 注册表门测
 test-hooks: dirs check-core $(BIN_DIR)/test_hooks

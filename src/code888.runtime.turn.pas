@@ -33,6 +33,7 @@ uses
   code888.runtime.breakpoint,
   code888.runtime.state,
   code888.runtime.sched,
+  code888.runtime.pool,
   code888.runtime.subagent,
   code888.runtime.jobs,
   code888.runtime.request,
@@ -180,6 +181,34 @@ type
   { 文件 lane 持有三元下沉 filelane 叶（本单元仅别名；实现单源 filelane） }
   TTurnFileLane = code888.runtime.turn.filelane.TTurnFileLane;
 
+  TTurnRunner = class;
+
+  { T-22：并行 wave 单槽。worker 只写本槽字段（无共享写）；结果/审计由
+    turn 线程按批内序统一提交（hook/事件/parts 确定性）。 }
+  PToolWaveSlot = ^TToolWaveSlot;
+  TToolWaveSlot = record
+    Runner: TTurnRunner;
+    Call: TToolCall;
+    Spec: TToolSpec;
+    Invoke: TToolInvoke;
+    Lane: TTurnFileLane;
+    Part: TPart;
+    ToolRes: TToolResult;
+    Channel: TSchedChannel;
+    Refusal: string;
+    WaitMs: Int64;
+    ExecEffMb: Int64;
+    { turn 线程装入的取消令牌（每槽独立引用）；worker 只读，避免并发
+      读取 FSub 可变字段。 }
+    CancelTok: ICancellationToken;
+    Prepared: Boolean;
+    Done: Boolean;
+    UseNarrow: Boolean;
+    Refused: Boolean;
+  end;
+
+  TToolWaveSlotArray = array of TToolWaveSlot;
+
   TTurnRunner = class
   private
     { K2：runner 只持有小能力接口；构造期经 QueryInterface 解析，缺失即 fail-fast }
@@ -204,6 +233,13 @@ type
     FAllowed: TTurnAllowedFn;
     { E3：文件 lane 双门持有下沉 filelane 叶（本单元仅持聚合态；占位/归还经 filelane 单源） }
     FFileLane: TTurnFileLane;
+    { T-22：并行 wave 有界池（惰性建；worker 数=全局运行帽，惰性起线程）。
+      runner 长于任一 turn，池随 runner 生命周期；析构 Shutdown 兜底。
+      T3 单源：经 TeamPoolRegistry 具名建池（plcTurn），名字带 runner 地址
+      保证隔离——IThreadPool.WaitAll 是池级语义，跨 runner 共享会让一个
+      turn 等另一个 turn 的任务。 }
+    FToolPool: IThreadPool;
+    FToolPoolName: string;
     { P3-bp-wire：断点 registry（值语义随 runner；SetBreakpoints 全量替换；
       命中走 ConfirmAsk 人工门，不写 ApprovalStore、不记 deny 审计）。 }
     FBreakpoints: TBreakpointRegistry;
@@ -222,6 +258,15 @@ type
     function AllRunAgentCalls(const ACalls: TToolCallArray): Boolean;
     procedure ExecuteAgentTeam(const ACalls: TToolCallArray;
       out AParts: TPartArray; var AHookStop: Boolean);
+    { T-22：批内拓扑分层 + 并行 wave 执行（仅多调用 wave 走此路；
+      单调用 wave 仍走 RunOneToolCall，串行语义逐字不变）。 }
+    function BuildToolWaves(const ACalls: TToolCallArray): TToolWaveSpanArray;
+    function RunParallelWave(const ACalls: TToolCallArray;
+      const AWave: TToolWaveSpan; var AParts: TPartArray;
+      var AHookStop: Boolean): Boolean;
+    function EnsureToolPool: IThreadPool;
+    { 池 worker 入口：只做单槽执行（无 hook/事件提交）。 }
+    procedure ExecuteWaveSlot(AData: Pointer);
     procedure SnapshotParentMsgs(out AParent: TMessageArray);
     { E3：文件 lane 双门（True=两席位已占，调用方须 ReleaseFileLane；
       False=已落具名错 part + sched_shed 审计，调用方直接返回 True）。
@@ -234,10 +279,12 @@ type
     { D 章 T4：调度审计落轨（只审计不恢复；载荷见 protocol.types EK_* 注记）。
       拒绝即 EK_SCHED_SHED；占位成功且通道峰值刷新即 EK_SCHED_PEAK。
       会话缺席即无操作（测试桩路径）。 }
-    procedure AppendSchedShed(AChannel: TSchedChannel; const AReason: string);
+    procedure AppendSchedShed(AChannel: TSchedChannel; const AReason: string;
+      AWaitMs: Int64);
     procedure AppendSchedPeakIfAdvanced(AChannel: TSchedChannel);
   public
     constructor Create(AHost: ITurnHost);
+    destructor Destroy; override;
     { 同步驱动（K74 之前的行为面，语义逐字不变）：内部起一台 TTurnMachine
       并**不带泵面**驱动到底——rqStream 因此永不挂起，turn 编排只有这一份
       实现，不存在「同步一份、异步一份」的漂移面。 }
@@ -370,6 +417,10 @@ const
     SubHost 空守卫手写，改词须多改；此处叶常量唯一文本环 + 纯函数，
     单腿同词消费，门测同词钉住）。 }
   kTurnSubHostNilText = 'TTurnRunner: host SubHost is nil';
+  { T-22：并行 wave worker 异常与结果缺席文面单源（worker 内兜底，异常
+    不逃逸池线程；turn 线程只读 Done/ToolRes，不猜 worker 状态）。 }
+  kTurnWaveExceptionPrefix = 'tool wave exception: ';
+  kTurnWaveMissingText = 'tool wave result missing';
 
 { 推理宿主缺席文面纯函数（叶常量唯一文本环；构造 SubHost 空守卫同词消费）。 }
 function TurnSubHostNilText: string; inline;
@@ -448,6 +499,22 @@ begin
   FSub := FTeam.SubHost;
   if FSub = nil then
     raise ECore.Create(TurnSubHostNilText);
+end;
+
+destructor TTurnRunner.Destroy;
+begin
+  { T-22：wave 池随 runner 生命周期。ExecuteBatch 同步 WaitAll 后才返回，
+    此处 Shutdown 只兜底异常路径，不阻塞正常关停；Shutdown 后释注册表
+    条目（保留条目会拿到已关池，见 TPoolRegistry.ReleasePool 注记）。 }
+  if FToolPool <> nil then
+  begin
+    FToolPool.Shutdown;
+    if FToolPoolName <> '' then
+      TeamPoolRegistry.ReleasePool(FToolPoolName);
+    FToolPool := nil;
+    FToolPoolName := '';
+  end;
+  inherited Destroy;
 end;
 
 function TTurnRunner.BuildVisibleTools(out ATools: TToolSpecArray): Integer;
@@ -785,7 +852,7 @@ begin
       if Gate.Enter(scAgent, 1, kSchedTurnEnterTimeoutMs, CancelTok,
         GateReason) <> sdRun then
       begin
-        AppendSchedShed(scAgent, GateReason);
+        AppendSchedShed(scAgent, GateReason, 0);
         ToolRes := MakeToolResultError(ACall.Id, esExecuting, GateReason);
         TruncateToolResult(ToolRes);
         APart := MakeToolResultPart(ToolRes);
@@ -949,7 +1016,7 @@ end;
 { D 章 T4 + D2-T6：调度审计落轨实现（载荷形状见 protocol.types EK_SCHED_* 注记；
   只审计不恢复；会话缺席即无操作；D2-T6 加 waitMs 加法键，旧回放忽略未知键）。 }
 procedure TTurnRunner.AppendSchedShed(AChannel: TSchedChannel;
-  const AReason: string);
+  const AReason: string; AWaitMs: Int64);
 var
   Gate: TSchedGate;
   R, Q, P: Integer;
@@ -966,7 +1033,7 @@ begin
   Ev := MakeEvent(FCtx.Session.NextId('ev'), FCtx.NowTs, 'runtime',
     EK_SCHED_SHED,
     TOwnedJson(BuildSchedShedPayload(AChannel, AReason, R, Q, P,
-      FFileLane.GateWaitMs)));
+      AWaitMs)));
   FCtx.Session.AppendEvent(Ev);
 end;
 
@@ -1009,7 +1076,7 @@ begin
   Result := FileLaneAcquire(FFileLane, ACall, ASpec, AInput, Gate, Tbl, CancelTok,
     @TurnFileLaneHookFire, Self, APart, LaneCh, LaneRefusal);
   if not Result then
-    AppendSchedShed(LaneCh, LaneRefusal)
+    AppendSchedShed(LaneCh, LaneRefusal, FFileLane.GateWaitMs)
   else
     AppendSchedPeakIfAdvanced(LaneCh);
 end;
@@ -1162,7 +1229,7 @@ begin
     if Gate.Enter(scAgent, FgN, kSchedTurnEnterTimeoutMs, TeamCancelTok,
       GateReason) <> sdRun then
     begin
-      AppendSchedShed(scAgent, GateReason);
+      AppendSchedShed(scAgent, GateReason, 0);
       for I := 0 to FgN - 1 do
       begin
         ToolRes := MakeToolResultError(ACalls[Fg[I]].Id, esExecuting,
@@ -1223,10 +1290,258 @@ begin
   end;
 end;
 
+procedure ToolWaveWorkerProc(AData: Pointer);
+begin
+  PToolWaveSlot(AData)^.Runner.ExecuteWaveSlot(AData);
+end;
+
+function TTurnRunner.EnsureToolPool: IThreadPool;
+var
+  LReg: TPoolRegistry;
+begin
+  { 惰性建池：无并行 wave 的会话零线程成本；核心池按需起 worker。
+    T3 建池单源：具名注册表（plcTurn），runner 地址作名后缀。
+    注册表异常即返回 nil，RunParallelWave 退化为按批内序串行（fail-closed，
+    不另开直建旁路）。 }
+  if FToolPool = nil then
+  begin
+    LReg := TeamPoolRegistry;
+    FToolPoolName := 'turn:wave:' + IntToStr(UInt64(PtrUInt(Self)));
+    try
+      FToolPool := LReg.RegisterPool(FToolPoolName, kSchedGlobalMaxRunning,
+        plcTurn);
+    except
+      FToolPool := nil;
+      FToolPoolName := '';
+    end;
+  end;
+  Result := FToolPool;
+end;
+
+function TTurnRunner.BuildToolWaves(
+  const ACalls: TToolCallArray): TToolWaveSpanArray;
+var
+  Items: array of TToolWaveItem;
+  I: Integer;
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  InputVal: TJsonValue;
+  LReg: TToolRegistry;
+  RegErr: string;
+begin
+  SetLength(Items, Length(ACalls));
+  LReg := RequireRegistry(RegErr);
+  for I := 0 to High(ACalls) do
+  begin
+    { 未知工具/坏 spec 按不可并行处理：Prepare 会落具名错，分层只需保守。 }
+    Items[I] := Default(TToolWaveItem);
+    if (LReg <> nil) and LReg.RequireSpec(ACalls[I].Name, Spec, RegErr) then
+    begin
+      if TryJsonParse(string(ACalls[I].Input), Doc) and Assigned(Doc) then
+        InputVal := Doc.Root
+      else
+      begin
+        TryJsonParse('{}', Doc);
+        InputVal := Doc.Root;
+      end;
+      Items[I] := ToolWaveItemOf(ACalls[I], Spec, InputVal);
+    end;
+  end;
+  Result := ToolWavePlan(Items, FTeam.SchedGate);
+end;
+
+{ T-22：单槽执行（worker 只写本槽；无 hook/事件/parts 提交）。
+  通道/路径准入沿用 FileLaneAcquire 单源；并行 wave 已按通道配额分层，
+  故窄槽直调 ExecInv——exec 进程预算只归 exec 通道，只读 file/net/meta
+  不占进程槽（防止 8 路只读被 exec 4 帽误伤）。 }
+procedure TTurnRunner.ExecuteWaveSlot(AData: Pointer);
+var
+  S: PToolWaveSlot;
+  ExecInv: TExecToolInvoke;
+  ExecSnap: TExecCtx;
+  ExecErr, RegErr: string;
+  LReg: TToolRegistry;
+  Doc: IJsonDocument;
+  InputVal: TJsonValue;
+  ToolRes: TToolResult;
+  InvokeOk: Boolean;
+  CancelTok: ICancellationToken;
+begin
+  S := PToolWaveSlot(AData);
+  S^.Done := False;
+  S^.Refused := False;
+  S^.UseNarrow := False;
+  S^.ExecEffMb := 0;
+  CancelTok := S^.CancelTok;
+  try
+    if TryJsonParse(string(S^.Call.Input), Doc) and Assigned(Doc) then
+      InputVal := Doc.Root
+    else
+    begin
+      TryJsonParse('{}', Doc);
+      InputVal := Doc.Root;
+    end;
+    if not FileLaneAcquire(S^.Lane, S^.Call, S^.Spec, InputVal,
+      FTeam.SchedGate, FTeam.PathLocks, CancelTok, nil, nil,
+      S^.Part, S^.Channel, S^.Refusal) then
+    begin
+      S^.Refused := True;
+      S^.WaitMs := S^.Lane.GateWaitMs;
+      S^.Done := True;
+      Exit;
+    end;
+    S^.WaitMs := S^.Lane.GateWaitMs;
+    try
+      ToolRes := Default(TToolResult);
+      LReg := RequireRegistry(RegErr);
+      S^.UseNarrow := (LReg <> nil) and
+        RequireToolExecInvoke(LReg, S^.Call.Name, ExecInv, ExecErr);
+      if S^.UseNarrow then
+      begin
+        ExecSnap := FToolCtx.AcquireExecCtx();
+        ExecSnap.ToolName := S^.Call.Name;
+        S^.ExecEffMb := SchedExecEffectiveMb(ExecSnap.ExecMemLimitMb);
+        InvokeOk := ExecInv(ExecSnap, InputVal, ToolRes);
+      end
+      else
+        InvokeOk := S^.Invoke(FToolCtx.AcquireToolCtx(), InputVal, ToolRes);
+      if InvokeOk then
+      begin
+        ToolRes.Id := S^.Call.Id;
+        if not ToolRes.Ok then
+          ToolRes := MakeToolResultError(S^.Call.Id, esExecuting,
+            ToolRes.Error);
+      end
+      else if ToolRes.Error <> '' then
+        ToolRes := MakeToolResultError(S^.Call.Id, esExecuting, ToolRes.Error)
+      else
+        ToolRes := MakeToolResultError(S^.Call.Id, esExecuting,
+          code888.runtime.subagent.SubagentToolReturnedFalseText);
+      S^.ToolRes := ToolRes;
+    finally
+      FileLaneRelease(S^.Lane, FTeam.SchedGate, FTeam.PathLocks);
+    end;
+    S^.Done := True;
+  except
+    on E: Exception do
+    begin
+      { worker 异常不逃逸池线程：释放可能仍持有的 lane，落具名错槽。 }
+      FileLaneRelease(S^.Lane, FTeam.SchedGate, FTeam.PathLocks);
+      S^.ToolRes := MakeToolResultError(S^.Call.Id, esExecuting,
+        kTurnWaveExceptionPrefix + E.Message);
+      S^.Done := True;
+    end;
+  end;
+end;
+
+function TTurnRunner.RunParallelWave(const ACalls: TToolCallArray;
+  const AWave: TToolWaveSpan; var AParts: TPartArray;
+  var AHookStop: Boolean): Boolean;
+var
+  Slots: TToolWaveSlotArray;
+  N, I, PreparedN: Integer;
+  LOomMb: Int64;
+  Spec: TToolSpec;
+  Invoke: TToolInvoke;
+  ToolRes: TToolResult;
+  Pool: IThreadPool;
+begin
+  Result := True;
+  N := AWave.Last - AWave.First + 1;
+  if N <= 0 then
+    Exit;
+  SetLength(Slots, N);
+  PreparedN := 0;
+  for I := 0 to N - 1 do
+  begin
+    Slots[I].Runner := Self;
+    Slots[I].Call := ACalls[AWave.First + I];
+    if FSub.TurnCancel <> nil then
+      Slots[I].CancelTok := FSub.TurnCancel.Token;
+    if not PrepareToolCall(Slots[I].Call, Spec, Invoke,
+      AParts[AWave.First + I], AHookStop) then
+    begin
+      if AHookStop then
+      begin
+        { 预钩整体停止：本 wave 尚未执行，整波取消（无执行副作用）；
+          已准备槽的前置钩已按批内序发出。 }
+        Result := False;
+        Exit;
+      end;
+      Continue;
+    end;
+    Slots[I].Spec := Spec;
+    Slots[I].Invoke := Invoke;
+    Slots[I].Prepared := True;
+    Inc(PreparedN);
+  end;
+  if PreparedN = 0 then
+    Exit;
+  FToolCtx.InjectToolContext;
+  if PreparedN = 1 then
+  begin
+    for I := 0 to N - 1 do
+      if Slots[I].Prepared then
+      begin
+        ExecuteWaveSlot(@Slots[I]);
+        Break;
+      end;
+  end
+  else
+  begin
+    Pool := EnsureToolPool;
+    if Pool = nil then
+    begin
+      for I := 0 to N - 1 do
+        if Slots[I].Prepared then
+          ExecuteWaveSlot(@Slots[I]);
+    end
+    else
+    begin
+      for I := 0 to N - 1 do
+        if Slots[I].Prepared then
+          Pool.SubmitDirect(@Slots[I], @ToolWaveWorkerProc);
+      Pool.WaitAll;
+    end;
+  end;
+  { 结果/审计/hook 按批内序提交：worker 完成序不改变 events.jsonl 顺序。 }
+  for I := 0 to N - 1 do
+  begin
+    if not Slots[I].Prepared then
+      Continue;
+    if Slots[I].Refused then
+    begin
+      { 拒绝态 part 由 FileLaneAcquire 落在槽内（与串行路径同源文面）；
+        必须回填 AParts，否则 tool 消息缺该调用的结果。 }
+      AParts[AWave.First + I] := Slots[I].Part;
+      ToolRes := Slots[I].Part.ToolResult;
+      FHook.FireHook(htPostToolUse, kHookKindToolResult,
+        HookPayloadToolResult(Slots[I].Call.Name, ToolRes));
+      AppendSchedShed(Slots[I].Channel, Slots[I].Refusal, Slots[I].WaitMs);
+      Continue;
+    end;
+    if Slots[I].Done then
+      ToolRes := Slots[I].ToolRes
+    else
+      ToolRes := MakeToolResultError(Slots[I].Call.Id, esExecuting,
+        kTurnWaveMissingText);
+    AppendSchedPeakIfAdvanced(Slots[I].Channel);
+    if SchedOomShouldFire(ToolRes.Ok, ToolRes.Error, Slots[I].UseNarrow,
+      Slots[I].ExecEffMb, LOomMb) then
+      FHook.FireHook(htPostToolUse, kHookKindOomKilled,
+        HookPayloadOomKilled(Slots[I].Call.Name, LOomMb, ToolRes.Error));
+    TruncateToolResult(ToolRes);
+    AParts[AWave.First + I] := MakeToolResultPart(ToolRes);
+    FHook.FireHook(htPostToolUse, kHookKindToolResult,
+      HookPayloadToolResult(Slots[I].Call.Name, ToolRes));
+  end;
+end;
+
 procedure TTurnRunner.ExecuteBatch(const ACalls: TToolCallArray;
   out AParts: TPartArray; var AHookStop: Boolean);
 var
-  I, J: Integer;
+  Waves: TToolWaveSpanArray;
+  W, J: Integer;
   IjMsg: TMessage;
   ToolRes: TToolResult;
 begin
@@ -1237,16 +1552,21 @@ begin
     ExecuteAgentTeam(ACalls, AParts, AHookStop);
     Exit;
   end;
-  { 串行执行（零拷贝 Input 引用，复用预算/hook 单源） }
   SetLength(AParts, Length(ACalls));
-  for I := 0 to High(ACalls) do
+  if Length(ACalls) = 0 then
+    Exit;
+  { T-22：能力驱动的批内拓扑分层。不可并行调用各自独占 wave，故默认
+    （Parallel=False）批的 wave 逐条等价旧串行路径，语义逐字不变；
+    只有只读且声明 Parallel 的调用才共享 wave 并行。 }
+  Waves := BuildToolWaves(ACalls);
+  for W := 0 to High(Waves) do
   begin
-    { 刀 8：插话抢占——批首/批间取用并落盘；剩余调用标记中断不再执行
-      （调用方照常组 tool 消息 + 重推理，插话已在上下文中） }
+    { 刀 8：插话抢占——wave 边界取用并落盘；当前及剩余调用标记中断不再
+      执行（调用方照常组 tool 消息 + 重推理，插话已在上下文中）。 }
     if FDrain.DrainInterject(IjMsg) then
     begin
       FCtx.Session.RecordMessage(IjMsg, 'runtime');
-      for J := I to High(ACalls) do
+      for J := Waves[W].First to High(ACalls) do
       begin
         ToolRes := MakeToolResultError(ACalls[J].Id, esExecuting,
           kSteerInterjectInterrupted);
@@ -1255,9 +1575,15 @@ begin
         FHook.FireHook(htPostToolUse, kHookKindToolResult,
           HookPayloadToolResult(ACalls[J].Name, ToolRes));
       end;
-      Break;
+      Exit;
     end;
-    if not RunOneToolCall(ACalls[I], AParts[I], AHookStop) then
+    if Waves[W].First = Waves[W].Last then
+    begin
+      if not RunOneToolCall(ACalls[Waves[W].First],
+        AParts[Waves[W].First], AHookStop) then
+        Break;
+    end
+    else if not RunParallelWave(ACalls, Waves[W], AParts, AHookStop) then
       Break;
     if AHookStop then
       Break;

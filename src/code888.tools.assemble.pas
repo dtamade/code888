@@ -201,6 +201,7 @@ function RegisterPhase3ToolsTo(AReg: TToolRegistry): Boolean;
 var
   B: IJsonBuilder;
   ReadCap, ListCap, GitStatusCap, GitDiffCap: TToolCapabilities;
+  LspCap: TToolCapabilities;
   WriteCap, ExecCap, AgentCap, TodoCap, PlanCap: TToolCapabilities;
   PlanExitCap, FetchCap: TToolCapabilities;
 begin
@@ -208,7 +209,16 @@ begin
   Result := True;
   ReadCap := DefaultToolCapabilities;
   ReadCap.Parallel := True; ReadCap.IsReadOnly := True; ReadCap.Streamable := False; ReadCap.Idempotent := True;
-  ListCap := ReadCap; GitStatusCap := ReadCap; GitDiffCap := ReadCap;
+  ListCap := ReadCap;
+  { T-22：Git 两工具不并行——core 经 libgit2 后端（workspace.git 显式注册
+    libgit2 factory），同一仓库句柄非线程安全；tools CONTRACT §6 既有冻结
+    结论与实现此前不一致（cap 误声明 Parallel=True），并行 wave 上线后必须
+    按契约 fail-closed，否则同批两 git 调用会并发进 libgit2。 }
+  GitStatusCap := ReadCap; GitStatusCap.Parallel := False;
+  GitDiffCap := ReadCap; GitDiffCap.Parallel := False;
+  { T-22：LSP 管理器持进程内服务器表且无互斥；并行 wave 只收无共享
+    可变状态的只读工具，故 LSP 两工具显式不并行（与 lane 同通道不变）。 }
+  LspCap := ReadCap; LspCap.Parallel := False;
   WriteCap := DefaultToolCapabilities; WriteCap.Parallel := False; WriteCap.IsReadOnly := False; WriteCap.Idempotent := False;
   ExecCap := DefaultToolCapabilities; ExecCap.Parallel := False; ExecCap.IsReadOnly := False; ExecCap.Idempotent := False; ExecCap.NeedsConfirm := True; ExecCap.Streamable := True;
   AgentCap := DefaultToolCapabilities; AgentCap.Parallel := False; AgentCap.IsReadOnly := True; AgentCap.Idempotent := False; AgentCap.NeedsConfirm := True; AgentCap.Streamable := False;
@@ -344,14 +354,14 @@ begin
   B.Key('description'); B.Str('workspace_symbols filter (default all)'); B.EndObject;
   B.EndObject;
   B.Key('required'); B.BeginArray; B.Str('operation'); B.Str('path'); B.EndArray; B.EndObject;
-  if not AReg.RegisterExecInvoke(TOOL_LSP, 'Query a language server (symbols, definitions, references, callers/callees); read-only code intelligence', TOwnedJson(B.ToString), pcRead, seFilesystem, @AssembleLspExec, ReadCap) then Result := False;
+  if not AReg.RegisterExecInvoke(TOOL_LSP, 'Query a language server (symbols, definitions, references, callers/callees); read-only code intelligence', TOwnedJson(B.ToString), pcRead, seFilesystem, @AssembleLspExec, LspCap) then Result := False;
   B := JsonBuilder(128);
   B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;
   B.Key('path'); B.BeginObject; B.Key('type'); B.Str('string');
   B.Key('description'); B.Str('file path under the logical root (required)'); B.EndObject;
   B.EndObject;
   B.Key('required'); B.BeginArray; B.Str('path'); B.EndArray; B.EndObject;
-  if not AReg.RegisterExecInvoke(TOOL_LSPDIAGNOSTICS, 'Get language-server diagnostics for a file as a <diagnostics> block for context reinjection', TOwnedJson(B.ToString), pcRead, seFilesystem, @AssembleLspDiagnosticsExec, ReadCap) then Result := False;
+  if not AReg.RegisterExecInvoke(TOOL_LSPDIAGNOSTICS, 'Get language-server diagnostics for a file as a <diagnostics> block for context reinjection', TOwnedJson(B.ToString), pcRead, seFilesystem, @AssembleLspDiagnosticsExec, LspCap) then Result := False;
   { Wave 4 刀 15：skill 按需加载（项目/.code888/skills + 全局；只读；{name}） }
   B := JsonBuilder(128);
   B.BeginObject; B.Key('type'); B.Str('object'); B.Key('properties'); B.BeginObject;

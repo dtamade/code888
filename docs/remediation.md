@@ -10147,6 +10147,16 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **兼容性/迁移影响**：既有「混合批串行」的行为断言需更新（明确列出）；串行输出仍保序；无落盘变更。
 - **完成标准**：四类门测绿 + CONTRACT 增节 + 回归全绿。
 
+### 落地结果（2026-10-26 实测）
+
+- **wave 规划器（新 API，`runtime.turn.filelane.pas`）**：`TToolWaveItem`（Parallel/Channel/Path/Exclusive）+ `ToolWaveItemOf` / `ToolWaveItemsConflict` / `ToolWavePlan`。资格 = `Capabilities.Parallel` ∧ `IsReadOnly` ∧ 通道 ∉ {exec, agent}；资源键 = 路径（`PathExtractKindOf`/`PathExtractSingle`/`PathExtractPatchFirst`，write 模式标 `Exclusive`）与通道运行位；`ToolWavePlan` 按批内序做连续拓扑分层——遇到非并行/冲突即断 wave，每 wave 内受全局 16 与通道运行位（file 8 / exec 4 / net 4 / meta 8 / media 2）双重约束，barrier 处计数清零。少量纯函数，调度开销实测 ≈1 ms / 1000 次 16 项规划（门测硬界 1000 ms）。
+- **turn 执行（`runtime.turn.pas`）**：`ExecuteBatch` → `BuildToolWaves` 得连续 wave；单元素 wave 走原 `RunOneToolCall`（零回归），多元素走 `RunParallelWave`：turn 线程统一 `PrepareToolCall` + 单次 `InjectToolContext`，worker 上逐槽 `FileLaneAcquire`/执行/`FileLaneRelease`（`TTurnFileLane` 逐槽持锁，拒绝路径落 `Refusal` 并在批内序位置提交），非 exec 槽绕过 exec 准入预算；结果按批内序在 turn 线程提交（hooks/audit/parts 与声明序一致，`events.jsonl` 确定）；每槽独立取消令牌，steer/interject 仍在 wave 边界消费。runner 自持惰性池（`TeamPoolRegistry` 具名 `turn:wave:<runner>`，`plcTurn`，16 工人上限；名字隔离因 `WaitAll` 是池级语义），`Destroy` 关停并释条目。
+- **能力声明（`tools.assemble.pas`）**：`GitStatus`/`GitDiff` 显式 `Parallel := False`（libgit2 同句柄非线程安全），`Lsp`/`LspDiagnostics` 同理（进程内服务器表无互斥）；实际并行集合 = `ReadFile`/`ListDir`/`Grep`/`Glob`/`skill`。见 D14。
+- **根因修复（D15）**：`MakeToolSpec` 补 `Result.Lane := tlInherit`——FPC 不初始化函数结果纯标量字段，此前探针/MCP/第三方工具落到栈残值通道（实测 `tlAgent`），并行声明被通道判定静默否掉。
+- **门测（`tests/runtime/test_parallel.lpr`，8 例）**：wave 分组/barrier/同路径；通道与全局容量（9 file → 2 wave；17 file → 3 wave）；读窗冲突；规划开销；**3×100 ms 并行墙钟 ≤65% 串行且 ≤1.4× 最慢**；读写混批写独占；同路径两写串行；同输入两次运行 `source|kind|payload` 序列逐字节相等（时间戳除外）。`Makefile` 增 `test_parallel` 目标并并入 `test-runtime`。
+- **验证**：`./build/bin/test_parallel` **8 / 0 / 0**；`make test-runtime` rc=0（12 套件，含新腿）；`make test-tools` **388 / 0 / 0**（GitStatus/GitDiff 断言改为 `Parallel=False`）；`make test-session` **223 / 0 / 0**；`git diff --check` 干净、无调试残留。全量回归与本卡提交记录见 R849。
+- **文档**：`docs/runtime/CONTRACT.md` §3.8（能力驱动 wave：资格/资源键/turn 线程预备与 worker 执行/预算旁路/确定性提交/取消与 steer 边界/惰性池/排除项）、`docs/tools/CONTRACT.md` §6（并行集合 + 例外与理由）。
+
 #### T-23 模型与推理强度面（G-12，P0）
 - **问题**：无 `--model`/`--effort`/`/model`；`SetModel` 零调用者；`tui.composer.model` 键孤儿；`ConfiguredProviderName` 仅 env。
 - **根因**：模型选择停留在进程环境层，未升为「会话可配置状态」。
@@ -10921,6 +10931,9 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 - D11（T-14 负向注入方式）：Plan 写「人为在首帧路径插入 sleep」，落地改用**外部 SIGSTOP/SIGCONT 冻结**（首帧前 300 ms、首帧后 120 ms），产品代码零改动；同样使首帧/加载/回显三门变红（309.8/467.7/125.1 ms，3 FAIL，探针 exit 0），且避免在生产码留退化开关。
 - D12（T-14 口径三处按事实收口）：① 63k 档 = **63,000 事件**（T-16 合成夹具 `d72da3c4…` 同分布；卡面 63,816 为活会话口径，少 816 事件与 T-11 同注）；② N=4 资源档 = **4 个独立 TUI 前端**（TUI 设计为一个前端绑定一个会话，单写者），断言单进程线程 <64、总和 <64、inotify 单进程 ≤4 且总和 ≤4（不随会话数线性增长）；③ 夹具默认落 `/tmp`（tmpfs）——夹具是探针脚手架，磁盘 fsync 会把 12 事件档的 bind 从 ~30 ms 抬到 ~100 ms，测到存储而非 UI 路径；`--fixtures` 可复用到其他文件系统做敏感性对照。
 - D13（T-24 传输面与 allowlist 语义按事实收口）：`mcp.servers[].transport` 键落盘并校验，但本轮只实现 `stdio`（空值＝stdio）；其它值配置期 fail-fast（错误文本给出允许值）。HTTP/streamable 传输保持 X8-T6 冻结规格（docs-only），stdio 是 Plan 验收夹具与现役 wire 的唯一路径。allowlist：空＝全部工具；非空＝仅注册/允许列内工具，执行侧再次同源裁决并返回 `mcp tool not allowed: <server>__<tool>`（防配置热更/快照陈旧绕过注册期过滤）。`mcp list|status` 只读诊断面，非法配置统一 exit 3 并逐 server 打印 `mcp.servers[<i>] …`；单个 server 启动失败只 stderr 告警，不影响其它 server 与命令退出码。
+- D14（T-22 并行集合按线程安全事实收口）：Plan 目标形态把 `GitStatus`/`GitDiff`/`LspDiagnostics` 列入并行读类，落地排除三者——Git 两工具经 core libgit2（`workspace.git` 显式注册 libgit2 factory，同一仓库句柄非线程安全，`docs/tools/CONTRACT.md` §6 早已冻结 `Parallel=False`，此前 cap 误声明为 True 但无人读取，T-22 上线后会变成真并发），LSP 两工具共用无互斥的服务器表。实际并行集合 = `ReadFile`/`ListDir`/`Grep`/`Glob`/`skill`。tools/runtime 两份 CONTRACT 已同步；若后续 core 提供线程安全 git 读面或 LSP 加锁，只翻能力位即可，调度器零改动。
+- D15（T-22 发现并修复 `TToolSpec.Lane` 未初始化）：`MakeToolSpec` 逐字段赋值但漏 `Lane`；FPC 只初始化函数结果的托管字段，纯标量字段保留调用方栈残值。未显式 `SetToolLane` 的工具（测试探针/MCP/第三方注册）会落随机通道——T-22 门测实测残值为 `tlAgent`，并行声明被通道判定否掉，表现为「能力为 True 却永远串行」。已在 `protocol.types.MakeToolSpec` 显式 `Result.Lane := tlInherit` 并注释 FPC 语义；19 个显式声明 lane 的内置工具行为零变化。
+- D16（T-22 wave 池经 T3 建池单源）：`check-modules` 的 pool-wiring 规则禁止 src 内非注册表 `ThreadPool(`。wave 池改为 `TeamPoolRegistry.RegisterPool('turn:wave:<runner>', 16, plcTurn)`：runner 地址作名后缀保证隔离（`IThreadPool.WaitAll` 是池级语义，跨 runner 共享会让一个 turn 等另一个 turn 的任务）；析构 `Shutdown` 后 `ReleasePool`，避免条目残留已关池；注册表异常时返回 nil，`RunParallelWave` 退化为批内序串行（fail-closed，不另开直建旁路）。新增边 `code888.runtime.turn → code888.runtime.pool` 已登记 allowlist（2652 边）。
 
 ## 附录 G-A 三仓对照锚点（本轮只读取证）
 

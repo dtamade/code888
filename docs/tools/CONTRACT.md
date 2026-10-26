@@ -287,14 +287,14 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 |------|-----------------|-------------|-------|------|
 | **ReadFile** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 读逻辑根下文件；input: path + 可选 offset/limit。B12 有界读 + 二进制拒收：`FileSize` 预检，≤ 输出帽（2000行/64KiB）全读；超大只读前 MAX-64 字节 + 同格式 marker（省略数 = 精确 size-kept；64B 预留恒大于 marker 上限，下游 §5 不再二次裁字节）；含 NUL 即具名拒收（opencode BinaryFileError 之义；UTF-16 亦拒，本工具只做 UTF-8）。B16 行分页（opencode ReadTool 主锚）：offset 1 起首行（缺省 1；<1 具名失败）、limit 最大行数（缺省直读到尾；<1/非整数具名失败，null 视同缺失）；无参数走 B12 原路逐字节等价，任一参数具名走行窗路（IFile 64KB 分块流式，常驻 ≤ chunk + 页帽；LF 分行 CR 保留无损；无 LF 尾行非空计一行）；窗脚注三态——超 64KiB 页帽截断 `(Output capped at 65536 bytes. Showing lines A-B. Use offset=N to continue.)`（总数未知）、limit 耗尽且有余 `(Showing lines A-B of M. Use offset=N to continue.)`、余下全纳 `(End of file - total M lines)`；offset 越界具名失败并报总数（空文件 + offset=1 返空串）；NUL 只嗅 served 页；行内容无行号前缀（偏离 opencode——原文可复制，位置由脚注锚定）；codex 模型面无分页（辅证默认路不变）、grok 字节区间拒于模型面。三仓：opencode ReadTool 主锚（50KB/2000行/分页/二进制拒）/ codex tool_output 预算为辅 |
 | **ListDir** | Read | Parallel+Idempotent+ReadOnly | **3 建议** | 列目录；可与 ReadFile 同批 |
-| **GitStatus** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 经 workspace/git 语义，不直链 git2 |
-| **GitDiff** | Read | Parallel+Idempotent+ReadOnly | **3 必达** | 经 workspace/git 语义，不直链 git2；真 hunks（M5 首刀收口，core merge `5f41c2e7c`；旧“空 hunks 占位”行已过期，B13 订正） |
+| **GitStatus** | Read | Idempotent+ReadOnly（Parallel=False：libgit2 同句柄非线程安全） | **3 必达** | 经 workspace/git 语义，不直链 git2 |
+| **GitDiff** | Read | Idempotent+ReadOnly（Parallel=False：libgit2 同句柄非线程安全） | **3 必达** | 经 workspace/git 语义，不直链 git2；真 hunks（M5 首刀收口，core merge `5f41c2e7c`；旧“空 hunks 占位”行已过期，B13 订正） |
 | **Grep** | Read | Parallel+Idempotent+ReadOnly | **Wave 1 刀 2** | 递归 literal 检索；点目录/二进制/超大跳过；文件数/结果数双帽 + 截断 marker；文件过滤走 core glob（禁第二套）；`rel:行: 文本` 行协议 |
 | **Glob** | Read | Parallel+Idempotent+ReadOnly | **Wave 1 刀 2** | 递归 glob（`**` 跨层，core.fs.glob `FsGlob` 委托）；点段统一过滤；结果帽 + marker |
 | **Question** | Meta | NeedsConfirm 经 policy（静态 False，同 Plan 范式） | **Wave 1 刀 3** | 单轮多问题（header/options/单多选，8 题/12 选项帽）；严格校验 + 规范答案 JSON；作答经 `TQuestionProvider` 注入（TUI 模态），无 provider headless 拒绝并记入结果 |
 | **ApplyPatch** | Write | 串行（Write） | **Wave 1 刀 4** | unified diff 解析 + 应用 + dry_run；精确匹配无 fuzz；新建/修改/删除；逐文件 IsPathSafe；32 文件/1MB 补丁帽；纯核 Parse/ApplyToLines 无 IO 直测；换行保留（`SplitPatchText` 记 AEOL，`JoinPatchLines` 按原文 AEOL 写回；CRLF 仓不再翻转；门测 `T4 patch eol preserve`） |
-| **Lsp** | Read | Parallel+Idempotent+ReadOnly | **Wave 3 刀 11** | 单工具 + operation 枚举（symbols/workspace_symbols/definition/references/callers/callees）；stdio JSON-RPC 直连语言服务器（Content-Length 成帧；didOpen 先行）；5 主流内置 + 候选回退（40+ 全表后移）；50 项帽 + marker |
-| **LspDiagnostics** | Read | Parallel+Idempotent+ReadOnly | **Wave 3 刀 11** | `textDocument/diagnostic` 拉取（3.17；不支持具名失败）→ `<diagnostics path>` 回注块（干净 `(clean)`）；didOpen 全文 1MB 帽 |
+| **Lsp** | Read | Idempotent+ReadOnly（Parallel=False：服务器表无互斥） | **Wave 3 刀 11** | 单工具 + operation 枚举（symbols/workspace_symbols/definition/references/callers/callees）；stdio JSON-RPC 直连语言服务器（Content-Length 成帧；didOpen 先行）；5 主流内置 + 候选回退（40+ 全表后移）；50 项帽 + marker |
+| **LspDiagnostics** | Read | Idempotent+ReadOnly（Parallel=False：服务器表无互斥） | **Wave 3 刀 11** | `textDocument/diagnostic` 拉取（3.17；不支持具名失败）→ `<diagnostics path>` 回注块（干净 `(clean)`）；didOpen 全文 1MB 帽 |
 | **WriteFile** | Write | 全部 false | **3 必达** | 写逻辑根下文件；策略串行（D6） |
 | **plan_exit** | Meta | 静态 NeedsConfirm=True | **Wave 4 刀 14** | plan 完工问询切 build（批准=切 build 标记；拒绝/无通道由裁决层 fail-closed；审计沿 plan 轨名区分；plan 只读模式放行） |
 | **skill** | Read | Parallel+Idempotent+ReadOnly | **Wave 4 刀 15** | 按需加载：`{name}` → SKILL.md 正文（项目 `.code888/skills` + 全局，项目优先去重；全局基经 `SkillGlobalBase` 回退链 CODE888_HOME→HOME→USERPROFILE→APPDATA，全空具名可诊断；名大小写不敏感；64KB 帽；缺失/超限具名失败） |
@@ -417,11 +417,17 @@ procedure TruncateToolResult(var AResult: TToolResult);
 ## 6. 并行调度（S5）
 
 基于 `Capabilities.Parallel`：
-- 默认 `False`（串行）
-- 只读工具（ReadFile/ListDir/GitStatus/GitDiff/Grep/Glob）= `True`
-- 写工具（WriteFile/Exec）= `False`
+- 默认 `False`（串行；不可并行调用在批内各自独占一 wave，天然成为屏障）
+- 只读且无共享可变状态的工具（ReadFile/ListDir/Grep/Glob/skill）= `True`
+- 写工具（WriteFile/ApplyPatch/Exec/Terminal）= `False`
+- 只读但不并行的例外：GitStatus/GitDiff（libgit2 同句柄非线程安全，S8 替代
+  旧硬编码黑名单）、Lsp/LspDiagnostics（LSP 管理器服务器表无互斥）
+- `run_agent`/`Question`/`Todo`/`Plan` 等走各自 lane/人工门，不进并行 wave
 
-当前实现：`ThreadPool(N)` + `SubmitDirect(@ExecTasks[I], @ToolExecTaskProc)` + `WaitAll` + `Shutdown`。
+当前实现（T-22，2026-10-26）：`ExecuteBatch` 按能力 × 资源键 × 批内序分层，
+wave 内并行、wave 间串行；worker 只执行 Invoke，权限/前置 hook/结果/事件/
+调度审计在 turn 线程按批内序提交，`events.jsonl` 与批内声明序一致。详见
+[`../runtime/CONTRACT.md`](../runtime/CONTRACT.md) §3.8「T-22 并行批 wave」。
 
 libgit2 非线程安全——通过 `Capabilities.Parallel=False` 自然禁止 GitStatus/GitDiff 并行（S8 替代了旧的硬编码黑名单）。
 

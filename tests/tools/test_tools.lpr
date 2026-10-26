@@ -2646,10 +2646,14 @@ begin
   CheckTrue(Spec.Capabilities.IsReadOnly, 'ReadFile readonly');
   CheckTrue(Spec.Capabilities.Idempotent, 'ReadFile idempotent');
 
-  { 验证 GitStatus spec 有只读并行能力 }
+  { 验证 GitStatus spec 有只读但**不并行**能力（T-22/D14：core 经 libgit2，
+    同一仓库句柄非线程安全；tools CONTRACT §6 冻结 Parallel=False） }
   CheckTrue(FindToolSpec(TOOL_GITSTATUS, Spec), 'find GitStatus spec');
-  CheckTrue(Spec.Capabilities.Parallel, 'GitStatus parallel');
+  CheckFalse(Spec.Capabilities.Parallel, 'GitStatus not parallel');
   CheckTrue(Spec.Capabilities.IsReadOnly, 'GitStatus readonly');
+  CheckTrue(FindToolSpec(TOOL_GITDIFF, Spec), 'find GitDiff spec');
+  CheckFalse(Spec.Capabilities.Parallel, 'GitDiff not parallel');
+  CheckTrue(Spec.Capabilities.IsReadOnly, 'GitDiff readonly');
 
   { 验证 WriteFile spec 有写权限 }
   CheckTrue(FindToolSpec(TOOL_WRITEFILE, Spec), 'find WriteFile spec');

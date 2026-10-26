@@ -731,6 +731,10 @@ begin
   Result.SideEffect := ASide;
   Result.Exposure := teDirect;  { S6: 默认直接暴露 }
   Result.Capabilities := DefaultToolCapabilities;  { S8: 默认能力 }
+  { D15：Lane 必须显式初始化——FPC 只初始化结果的托管字段，纯标量
+    字段是调用方栈上的残值；漏写会让未显式 SetToolLane 的工具（探针/
+    MCP/第三方）落到随机通道（T-22 并行 wave 实测踩中，见 remediation）。 }
+  Result.Lane := tlInherit;
 end;
 
 function MakeToolSpecEx(const AName, ADescription: string;

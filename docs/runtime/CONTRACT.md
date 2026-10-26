@@ -418,7 +418,9 @@ function GetState: SessionSnapshot;
   写类与读类同文件通道互斥面（同路径串行由 `ASamePathBusy` 门控），
   权限裁决仍只认 permission（D6 不变）。
 - **通道名冻结**（`SchedChannelToStr` 七通道逐字 `agent/file/exec/net/media/meta/turn` + 越界 `unknown`；`SchedChannelCapsOf` 未知落 file 帽；门测 `TestChannelToStrFrozen` 互指钉住）。
-- **`Capabilities.Parallel`** 保持为通道准入的输入信号之一，不单独决策全局并发。
+- **`Capabilities.Parallel`** 同时是批内 wave 的输入（见下 T-22 段）：为 True
+  且只读且非 exec/agent 通道才可与他调用共享 wave；通道准入仍由 D37/活帽
+  决定，两者不互相替代。
 - **线程纪律**：agent 数只定队列深度，不定线程数；
   每个 agent 配一个 OS 线程为拒绝模型（50 即 50 线程起步）。
 - **E1 有状态门**（`TSchedGate`）：mutex + condvar + 运行/排队/峰值计数；
@@ -471,6 +473,38 @@ function GetState: SessionSnapshot;
   无路径工具只走通道位；通道拒绝不进路径锁；路径拒绝归还通道位。
   注入链追加 `SetPathLocks`（Runtime→Cluster→TurnHost→`ITeamHost.PathLocks`，
   调用期解引，nil 回落共享表；测试桩 nil）。
+- **T-22 并行批 wave（能力驱动，2026-10-26）**：`ExecuteBatch` 先按
+  「能力 × 资源键 × 批内序」分层（`runtime.turn.filelane` 的
+  `ToolWaveItemOf`/`ToolWavePlan` 纯函数），wave 内并行、wave 间串行；
+  wave 恒为连续区间，任一 wave k 的全部调用都排在 k+1 之前。
+  - **可并行判定**：`Capabilities.Parallel=True` 且 `IsReadOnly=True` 且通道
+    非 `exec`/`agent`；其余（写/exec/agent/未知工具）各自独占一 wave，天然
+    成为前后屏障。`Capabilities.Parallel` 由元数据升级为调度契约。
+  - **资源键**：通道帽取活门 `RunningCap`（file 8 / net 4 / media 2 / meta 8）
+    + 全局运行帽 16；file 通道同路径键冲突（读读共享；任一侧写独占，与
+    `FileLaneAcquire` 锁模式同源），不同路径互不阻塞。
+  - **执行**：权限/确认/前置 hook/参数校验仍在 turn 线程逐条完成（失败落
+    具名 part）；worker 只执行 Invoke，经 `FileLaneAcquire` 占通道/路径席位
+    （同路径锁跨 wave/跨会话仍生效）；每 wave 只 `InjectToolContext` 一次。
+  - **配额分层**：exec 进程预算（4/16 + RAM×60%）只约束 exec 通道；并行
+    只读 file/net/meta 调用直接走窄 invoke，不占进程槽（否则 8 路读被
+    exec 4 帽误伤）。
+  - **确定序**：结果 part、post hook、`sched_shed`/`sched_peak` 审计全部在
+    turn 线程按批内序提交，worker 完成序不影响 `events.jsonl`（同一输入两次
+    运行的 `source|kind|payload` 序列逐字节相等，时间戳除外；门测
+    `turn event order deterministic`）。
+  - **取消/插话**：取消令牌在 turn 线程逐槽装入；插话在 wave 边界取用
+    （并行 wave 需整波完成后才响应 steer，剩余调用落 `interrupted`）。
+  - **池**：首次出现多调用 wave 时惰性建池（worker 上限=全局运行帽 16），
+    经 `TeamPoolRegistry`（`plcTurn`）具名登记；名字含 runner 地址以隔离
+    ——`WaitAll` 是池级语义，跨 runner 共享会让一个 turn 等另一个 turn 的
+    任务。纯串行会话零线程成本；runner 析构 `Shutdown` 并 `ReleasePool`。
+  - **排除项**：LSP 两工具 `Parallel=False`（`TLspManager` 服务器表无互斥）；
+    GitStatus/GitDiff `Parallel=False`（libgit2 同句柄非线程安全，tools
+    CONTRACT §6）。实际可并行集合为 ReadFile/ListDir/Grep/Glob/skill。
+  - **门测**：`tests/runtime/test_parallel.lpr` 8 例（纯规划分组/路径屏障/
+    通道-全局帽/规划开销/三只读墙钟/读写独占/同路径写串行/事件序确定），
+    `make test-runtime` 聚合绿。
 - **L6 exec 内存乘法准入**（T4，2026-10-04 落地）：纯函数 `SchedExecAdmit/
   SchedExecAdmitReason`（`code888.runtime.sched`，O(1)，可直测）——
   `(running+1)×memMb ≤ RAM×60%`（除法形，无溢出；RAM 经 core `os.procinfo.

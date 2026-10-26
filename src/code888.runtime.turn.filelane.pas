@@ -43,6 +43,39 @@ type
   TFileLaneHookFn = procedure(AHookCtx: Pointer; AType: THookType;
     const AKind, APayload: string);
 
+  { T-22：批内 wave 规划资源键（纯数据；规划器只比较，不占位）。
+    Parallel=能力声明可并行且只读且非硬独占通道（exec/agent 恒独占）；
+    Channel=SchedChannelOfSpec 真身通道（配额分层）；
+    Path/Exclusive=file 通道同路径冲突键（写独占；读共享）。 }
+  TToolWaveItem = record
+    Parallel: Boolean;
+    Channel: TSchedChannel;
+    Path: string;
+    Exclusive: Boolean;
+  end;
+
+  TToolWaveSpan = record
+    First: Integer;
+    Last: Integer;
+  end;
+  TToolWaveSpanArray = array of TToolWaveSpan;
+
+{ 单调用资源键提取（AInput 须为已解析对象；解析失败传空对象即可——
+  file 通道无路径键，仍按通道配额分层）。 }
+function ToolWaveItemOf(const ACall: TToolCall; const ASpec: TToolSpec;
+  const AInput: TJsonValue): TToolWaveItem;
+
+{ 两调用能否同 wave（False=必须分层：任一不可并行、或 file 同路径写冲突）。 }
+function ToolWaveItemsConflict(const A, B: TToolWaveItem): Boolean;
+
+{ T-22 批内拓扑分层（贪心首次适配；wave 为连续区间，序保持）：
+  - 不可并行调用独占一 wave（前后不可并行项自动切断）；
+  - 可并行调用仅当与当前 wave 全部成员相容且通道/全局运行帽未满才并入；
+  - AGate=nil 用 D37 冻结常量帽（测试桩），否则取活帽。
+  纯函数：零 IO、零分配除结果数组；门禁/占位仍归 FileLaneAcquire。 }
+function ToolWavePlan(const AItems: array of TToolWaveItem;
+  AGate: TSchedGate): TToolWaveSpanArray;
+
 { True=席位已占，调用方须 FileLaneRelease；False=已落具名错 part。
   AChannel 恒为解析通道（成功/拒绝皆有效，供调用方审计）；
   ARefusal 成功即 ''，拒绝即具名原因（门/锁），调用方落 sched_shed 轨。
@@ -93,6 +126,100 @@ begin
   Result := ATotalMs - AElapsedMs;
   if Result < 0 then
     Result := 0;
+end;
+
+{ T-22：通道运行帽（活门优先；nil 门守 D37 冻结常量，测试桩不建门）。 }
+function ToolWaveRunningCap(AGate: TSchedGate;
+  AChannel: TSchedChannel): Integer;
+begin
+  if AGate <> nil then
+    Result := AGate.RunningCap(AChannel)
+  else
+    Result := SchedChannelCapsOf(DefaultSchedLimits, AChannel).MaxRunning;
+end;
+
+function ToolWaveItemOf(const ACall: TToolCall; const ASpec: TToolSpec;
+  const AInput: TJsonValue): TToolWaveItem;
+var
+  Kind: TPathExtractKind;
+begin
+  Result.Channel := SchedChannelOfSpec(ASpec);
+  { 只读 + 能力声明 + 非硬独占通道才可并行：写/exec/agent 永不进并行 wave
+    （Exec 通道含终端/长命令，agent 通道由 team 扇出单源承担）。 }
+  Result.Parallel := ASpec.Capabilities.Parallel and
+    ASpec.Capabilities.IsReadOnly and
+    (Result.Channel <> scExec) and (Result.Channel <> scAgent);
+  Result.Path := '';
+  Result.Exclusive := False;
+  if Result.Channel = scFile then
+  begin
+    Kind := PathExtractKindOf(ACall.Name);
+    if Kind = pekSingle then
+      Result.Path := PathExtractSingle(AInput)
+    else if Kind = pekPatchFirst then
+      Result.Path := PathExtractPatchFirst(AInput);
+    if Result.Path <> '' then
+      Result.Exclusive :=
+        PathLockModeOf(ACall.Name, not ASpec.Capabilities.IsReadOnly) = plmWrite;
+  end;
+end;
+
+function ToolWaveItemsConflict(const A, B: TToolWaveItem): Boolean;
+begin
+  if (not A.Parallel) or (not B.Parallel) then
+    Exit(True);
+  { 同路径读读可并行；任一侧写即分层（与 FileLaneAcquire 的锁模式同源）。 }
+  Result := (A.Channel = scFile) and (B.Channel = scFile) and
+    (A.Path <> '') and (A.Path = B.Path) and (A.Exclusive or B.Exclusive);
+end;
+
+function ToolWavePlan(const AItems: array of TToolWaveItem;
+  AGate: TSchedGate): TToolWaveSpanArray;
+var
+  I, J, Start, Total: Integer;
+  Counts: array[TSchedChannel] of Integer;
+  Fits: Boolean;
+  Ch: TSchedChannel;
+begin
+  Result := nil;
+  if Length(AItems) = 0 then
+    Exit;
+  for Ch := Low(TSchedChannel) to High(TSchedChannel) do
+    Counts[Ch] := 0;
+  Start := 0;
+  Total := 1;
+  Counts[AItems[0].Channel] := 1;
+  for I := 1 to High(AItems) do
+  begin
+    { 批内序拓扑：只尝试并入当前 wave；失败即开新 wave（后续不再回填，
+      保证 wave 为连续区间、任意 wave k 的全部调用都排在 k+1 之前）。 }
+    Fits := AItems[I].Parallel and (Total < kSchedGlobalMaxRunning);
+    if Fits and (Counts[AItems[I].Channel] >=
+      ToolWaveRunningCap(AGate, AItems[I].Channel)) then
+      Fits := False;
+    if Fits then
+      for J := Start to I - 1 do
+        if ToolWaveItemsConflict(AItems[I], AItems[J]) then
+        begin
+          Fits := False;
+          Break;
+        end;
+    if not Fits then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)].First := Start;
+      Result[High(Result)].Last := I - 1;
+      Start := I;
+      for Ch := Low(TSchedChannel) to High(TSchedChannel) do
+        Counts[Ch] := 0;
+      Total := 0;
+    end;
+    Inc(Counts[AItems[I].Channel]);
+    Inc(Total);
+  end;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)].First := Start;
+  Result[High(Result)].Last := High(AItems);
 end;
 
 function FileLaneAcquireBudget(var ALane: TTurnFileLane; const ACall: TToolCall;
