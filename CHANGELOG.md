@@ -3,10 +3,14 @@
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-21（R848 T-24 收口；快照收录至 `f4dc57c2`）。
+> fresh-until: 2026-10-26（R849 T-22 收口；快照收录至 `ca68c250`）。
 
-## 快照（HEAD f4dc57c2，2026-10-21；R848 T-24 MCP 用户闭环收录，最近 50 条）
+## 快照（HEAD ca68c250，2026-10-26；R849 T-22 并行批收录，最近 50 条）
 
+- ca68c250 2026-10-26 feat(runtime): T-22 能力驱动并行批（wave 规划/有界池/事件序确定）
+- 65c41893 2026-10-26 fix(test): zsh 补全命令表断言补 mcp（T-24 遗漏，test-phase1 221/0/0）
+- 942a8efb 2026-10-26 fix(test): test_img 4096 边断言随 core 多供给 inflate 恢复（22/0/0）
+- fd913d4f 2026-10-21 docs(round): R848 T-24 收口记录 + CHANGELOG 滚动至 f4dc57c2
 - f4dc57c2 2026-10-21 feat(mcp): T-24 用户闭环（配置/装配/逐工具注册/CLI+TUI/故障隔离）
 - 7f523b00 2026-10-21 docs(changelog): 快照滚动至 920806bb（R847 T-14 收口，最近 50 条）
 - 920806bb 2026-10-21 docs(round): R847 T-14 收口记录 + 门禁证据落盘
@@ -53,10 +57,6 @@
 - 484a9045 2026-10-17 merge(editor): E-EDITOR2 R14–R31 编辑器热路径与最终验收合入main，双侧保留
 - af95313c 2026-10-17 docs(r837): 补记五订正——磁盘二度告警释放 build/lib 与产品二进制，记录现与树一致
 - cf6b622f 2026-10-17 test(r837): 收编 load-soak 退出探针入 probes/ + main 侧 12/12 复跑记录
-- 33c0072b 2026-10-17 docs(r837): 补记二/三——bench WARN 行原位复跑（PHASE1/TUI RC=0）+ R833/R834 期日志耐久披露
-- 91195eb4 2026-10-17 docs(r837): 证据完整性补记——main 侧原位复跑 test-tui-nested（27 套件 839/0/0）
-- 37da74ac 2026-10-17 docs(r837): 合入本地 main 记录（main 侧 FULL 门 RC=0 + 清理与状态报告）—— progress R837 + ROADMAP §8
-- 7935ed86 2026-10-17 docs(r836): 最终严格验收记录（CONTRACT §47.64 三仓对照 + focused-gate 相位谓词 + progress R836 + ROADMAP §8）
 
 ## 快照（HEAD 8b1260ca，2026-10-17；E-EDITOR2 g7 最终验收收录，最近 50 条）
 

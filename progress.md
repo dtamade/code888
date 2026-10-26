@@ -12314,3 +12314,26 @@
 - 结论：T-24 完成标准全部达成。MCP 从「能力实现」变为「用户入口」：配置即装配、工具进注册表、tick 自愈、CLI/TUI 可观测、单 server 故障隔离。Plan 偏差入 D13（传输本轮仅 stdio，其它值 fail-fast；allowlist 注册+执行双裁；CLI 配置错误 exit 3）。计时腿 D9 再加固：模型切换从 3 次取最好改为 21 次（10 ms 硬界不变，排除共享机 11ms 假红）。
 - 提交：`f4dc57c2`（feat(mcp): T-24 用户闭环）；`docs(round): R848` 紧随。
 - 下一步：**T-22**（runtime turn/filelane 并行批：能力驱动 wave、资源门控、事件序确定、四类门测），随后 L3 T-21/T-31/T-34/T-35/T-17。
+
+## R849 T-22 收口：能力驱动并行批（wave 规划 + 有界池 + 事件序确定；三只读工具墙钟 403 ms）
+
+- 时间：2026-10-26 08:00–10:07（CST，UTC+8；T-22 实现跨本日多段会话，收口段 09:36–10:07）。
+- 目标：完成 T-22 全部验收——`Capabilities.Parallel` 驱动 turn 内工具批并行；路径/进程位资源门控；批内并行、批间串行；结果与事件序确定；取消/steer 语义明确；并行集合按线程安全事实收口；门测与文档同步。
+- 改动：
+  - `src/code888.runtime.turn.filelane.pas`：新增 wave 规划面 `TToolWaveItem`/`TToolWaveSpan`/`ToolWaveItemOf`/`ToolWaveItemsConflict`/`ToolWavePlan`。按 `Capabilities.Parallel` × 资源键（`PathExtractKindOf` 路径 / 进程位）× 批内拓扑切连续 wave；非并行项与同路径写（`PathLockModeOf=plmWrite`）作屏障；通道帽与全局帽沿用 D37（file 8 / exec 4 / net 4 / 全局 16）。
+  - `src/code888.runtime.turn.pas`：`ExecuteBatch` 逐 wave 推进，批内并行、批间串行；turn 线程统一 `PrepareToolCall` + 单次 `InjectToolContext`，worker 仅 `Invoke`；结果/钩子/audit 按批内序提交，事件序（source|kind|payload）与串行路径一致；取消/steer 在 wave 边界生效，未执行项标记 interrupted；单调用 wave 走内联快径。
+  - 池：经 T3 单源 `TeamPoolRegistry.RegisterPool('turn:wave:<runner>', 16, plcTurn)`，runner 地址作名后缀（`IThreadPool.WaitAll` 是池级语义，跨 runner 共享会让一个 turn 等另一个 turn 的任务）；runner 生命周期复用，析构 `Shutdown`+`ReleasePool`；注册失败返回 nil，退化为批内串行（fail-closed）。
+  - `src/code888.protocol.types.pas`：`MakeToolSpec` 显式 `Result.Lane := tlInherit`（FPC 只初始化函数结果的托管字段，漏赋会让未声明 lane 的工具落随机通道）。
+  - `src/code888.tools.assemble.pas`：`GitStatus`/`GitDiff`（core libgit2 同仓库句柄非线程安全）与 `Lsp`/`LspDiagnostics`（服务器表无互斥）显式 `Parallel=False`；实际并行集合 = `ReadFile`/`ListDir`/`Grep`/`Glob`/`skill`。
+  - 测试：新增 `tests/runtime/test_parallel.lpr`（769 行，8 例）；`tests/tools/test_tools.lpr` Git 能力断言更新；`Makefile` 接入 `test_parallel`（`test-runtime` 依赖与执行表）。
+  - 文档/门禁：`docs/runtime/CONTRACT.md`（wave 语义 + 池生命周期）、`docs/tools/CONTRACT.md`（Git/LSP `Parallel=False` 理由）、`docs/remediation.md`（T-22 落地结果 + D14/D15/D16）、`scripts/module-allowlist.txt`（登记 `runtime.turn → runtime.pool`，2652 边）。
+- 验证：
+  - core 干净 HEAD：detached worktree `/home/dtamade/.cache/gotmp/opencode/t22-core-head` @ `63500a2501`（`src dirty 0`）；`NEXTPAS_CORE=<wt>/core FULL=1 make test` **rc=0 —— 68 套件 3281 passed / 0 failed / 6 skipped**（6 = `test_http` DEFERRED），日志 `build/logs/t22-full-head-20261026-0952.log`。
+  - 共享检出同口径复跑 **rc=0 —— 68 套件 3281/0/6**，日志 `build/logs/t22-full-4-20261026-0936.log`；两跑三数一致。
+  - 静态门：`check-modules` PASS（266 单元、pool-wiring 单源、allowlist v2 edges=2652 registered=2652 unregistered=0 expired=0）、`check-duplication` PASS、`docs-check` PASS、`gen-test-count` PASS（`ttest_entries=3288`）、`check-core` PASS（checkout `63500a2501`、122 能力 = units 91 + symbols 31、missing 0、src dirty 0）。
+  - `test_parallel` **8/0/0**：wave 分组/屏障与路径/通道帽（9 file → 2 wave、17 file → 3 wave）/规划开销 **1 ms/1000 批**（门 ≤1 ms/批，Plan 线 2 ms）/turn 墙钟 **403 ms**（门：≤65% 串行基线、≤1.4× 单工具最慢，三探针 span 两两重叠）/读写独占 181 ms/同路径写串行 81 ms/事件序确定 43 ms。
+  - 邻近：`test-tools` **388/0/0**、`test-session` **223/0/0**、`test-phase1` **221/0/0**、`test_img` **22/0/0**；`git diff --check` rc=0。
+  - core 事实：共享主树 `git status` 有他人 WIP `M core/src/nextpas.core.io.reactor.epoll.pas`；按 AGENTS.md 规则 8，验收以干净 HEAD 为准。`NEXTPAS_CORE.rev` 保持 `9a1b1a9e25`（advisory；pin/landing 随 T-11 裁决，不在本轮刷新）。
+- 结论：T-22 完成标准全部达成。并行由能力位驱动且资源门控闭合；批内结果与事件序确定；取消/steer 边界明确；池隔离与 fail-closed 退化有实现与门测。偏差入 Plan：D14（Git/LSP 按线程安全事实排除并行集合）、D15（`TToolSpec.Lane` 未初始化根因修复）、D16（wave 池经 T3 注册表单源，新增 allowlist 边）。同轮前置修复：`942a8efb`（`test_img` 4096 断言随 core 多供给 inflate）、`65c41893`（zsh 补全命令表补 `mcp`）。
+- 提交：`ca68c250`（feat(runtime): T-22 能力驱动并行批）；`docs(round): R849` 紧随。
+- 下一步：**L3 T-21**（context.prompt 系统提示 + 项目指令加载 + token 预算），随后 T-31/T-34/T-35/T-17；T-11/T-42a/T-54a 的 core landing 与 worktree 清理待用户裁决。
