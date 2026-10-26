@@ -200,6 +200,12 @@ code888.config	nextpas.core.fs	baseline	-
 code888.config	nextpas.core.path	baseline	-
 code888.config	nextpas.core.regex	baseline	-
 code888.config	nextpas.core.text.conv	baseline	-
+code888.context.prompt	nextpas.core.base	baseline	-
+code888.context.prompt	nextpas.core.fs	baseline	-
+code888.context.prompt	nextpas.core.path	baseline	-
+code888.context.prompt	nextpas.core.sync	baseline	-
+code888.context.prompt	nextpas.core.text.conv	baseline	-
+code888.context.prompt	nextpas.core.text.utf8	baseline	-
 code888.hooks	code888.protocol	baseline	-
 code888.hooks	code888.session	baseline	-
 code888.hooks	nextpas.core.base	baseline	-
@@ -492,6 +498,7 @@ code888.runtime.budget	nextpas.core.json	baseline	-
 code888.runtime.budget	nextpas.core.json.builder	baseline	-
 code888.runtime.budget	nextpas.core.time	baseline	-
 code888.runtime.cluster	code888.config	baseline	-
+code888.runtime.cluster	code888.context.prompt	baseline	-
 code888.runtime.cluster	code888.hooks	baseline	-
 code888.runtime.cluster	code888.protocol	baseline	-
 code888.runtime.cluster	code888.provider	baseline	-
@@ -625,6 +632,7 @@ code888.runtime.jobs	nextpas.core.json.value	baseline	-
 code888.runtime.jobs	nextpas.core.sync	baseline	-
 code888.runtime.jobs	nextpas.core.text.conv	baseline	-
 code888.runtime.jobs	nextpas.core.time	baseline	-
+code888.runtime.ops	code888.context.prompt	baseline	-
 code888.runtime.ops	code888.protocol	baseline	-
 code888.runtime.ops	code888.provider	baseline	-
 code888.runtime.ops	code888.runtime.budget	baseline	-
@@ -640,6 +648,7 @@ code888.runtime.ops	code888.tools	baseline	-
 code888.runtime.ops	code888.tools.mcp.runtime	baseline	-
 code888.runtime.ops	code888.tools.mcp.store	baseline	-
 code888.runtime.ops	nextpas.core.base	baseline	-
+code888.runtime.ops	nextpas.core.fs	baseline	-
 code888.runtime.ops	nextpas.core.thread.intf	baseline	-
 code888.runtime.ops	nextpas.core.time	baseline	-
 code888.runtime.pool	code888.protocol	baseline	-

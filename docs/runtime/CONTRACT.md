@@ -553,7 +553,41 @@ function GetState: SessionSnapshot;
   命中名形 + 列表行文快照；
   P3-bp-wire 一项：断点 turn 接线拒暂停/批放行不写 store/无通道 fail-closed）。
 
-### 3.8.1 D 章执行接线（2026-10-04：全局 16/144 与七通道映射到 dispatch/turn 双池落盘；D2 单占位/共享预算/前缀/wait-ms 收口）
+### 3.8.4 系统提示与项目指令注入（T-21，2026-10-26；插入 §3.8 与 §3.8.2 之间，只增不改旧节）
+
+> 单源单元：`src/code888.context.prompt.pas`。门测：`tests/runtime/test_context_prompt.lpr`。
+
+- **装配单源**：`AssembleSystemText(RootDir, Cwd, Settings)` → `TContextAssembly`
+  （`Text/Files/ProjectBytes/Truncated`）。稳定系统提示 = `ContextBasePrompt`
+  （角色/工具规范/安全边界，无时间/会话变量，逐字节确定）；项目指令段按
+  `ContextInstructionDirs` 的 root→cwd 链逐层追加，越根即止（cwd 不在 root
+  内时只取 root）。
+- **文件优先级**：同目录 `CODE888.override.md` 存在即取代 `AGENTS.md`
+  （空 override 也是显式覆盖）；缺文件层跳过，不打断链。
+- **注入点（唯一）**：`TRuntimeRequestHost.ChatComplete` 与
+  `TRuntimeSubagentHost.ChatComplete` 在调用 provider 前，用
+  `PrependSystemText(FOps.GetSystemText, AMessages)` 前置**恰好一条**
+  `mrSystem` 消息；空串时零拷贝直通。TUI / CLI `analyze` / server(daemon)
+  共用同一 runtime 宿主边界，因此三入口逐字节一致；provider 各族既有
+  `mrSystem` 映射不动（`AReq.System` 通路保持原语义）。内部工具调用
+  （安全复核 / optimize / compaction）绕过 `ChatComplete`，刻意不注入。
+- **配置键**：`context.project_instructions`（默认 `true`；`false` = 零注入）
+  与 `context.max_bytes`（0–1048576，默认 65536；0 = 不限）由
+  `TRuntimeCluster.ApplyConfig` 单点消费到 `TOpsShared.SetContextPrompt`。
+- **预算**：按**字节**约束项目指令段（core 无 tokenizer，CONTRACT 明确以
+  字节近似 token 预算）；超限按 UTF-8 安全边界裁剪并追加显式标记
+  `[code888: project instructions truncated to N bytes by context.max_bytes]`；
+  单文件读入硬帽 4 MiB，超帽只读前缀并标 `[code888: file truncated at N bytes]`。
+- **缓存**：`TOpsShared` 持 `TContextPromptCache`；命中路径只 `stat`
+  （设置/root/cwd 相同 + 每文件 path/size/mtime(ns) 相同），不读盘；内容
+  hash 在读取时记录供标识/诊断。`BindSession` 与设置变更即失效。
+- **性能（实测）**：500 次命中 37 ms ≈ **0.074 ms/次**（门线 ≤0.5 ms）；
+  3 文件装配 50 次 7 ms ≈ **0.14 ms/次**（门线 ≤5 ms）。
+- **门测**：13 例（base 稳定性 / 目录链 / root→cwd 装配序 / override /
+  越根 / 关闭零注入 / 预算标记与多字节边界 / 缓存失效与命中成本 / 装配
+  延迟 / runtime 注入单源 / 配置关 / 配置预算 / 每轮重复注入）。
+
+
 
 > 详见 [`../remediation.md`](../remediation.md) D 章（T1–T8）。
 

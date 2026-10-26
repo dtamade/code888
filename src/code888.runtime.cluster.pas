@@ -25,6 +25,7 @@ uses
   code888.protocol,
   code888.session,
   code888.provider,
+  code888.context.prompt,
   code888.provider.gateway, { GW-T6 本地网关计数类型（runtime→provider 依赖朝内） }
   code888.tools,
   code888.tools.assemble,
@@ -1053,6 +1054,11 @@ begin
   begin
     FConfigModel := Trim(ACfg.GetStr('provider.model'));
     FConfigEffort := LowerCase(Trim(ACfg.GetStr('provider.effort')));
+    { T-21：上下文装配键消费（T-25 键单源；默认开 + 64KiB，关 = 零注入） }
+    if FCShared <> nil then
+      FCShared.SetContextPrompt(
+        ACfg.GetBool(kConfigKeyContextProjectInstructions, True),
+        ACfg.GetInt(kConfigKeyContextMaxBytes, kContextMaxBytesDefault));
     { T-24：mcp.servers 启动装配（空串零成本；非法配置 fail-fast 上抛，
       单 server 启动失败只进 reports/退避，不拖垮整次装配）。 }
     LMcpJson := ACfg.GetStr(kConfigKeyMcpServers);

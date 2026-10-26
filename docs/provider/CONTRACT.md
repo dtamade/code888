@@ -303,6 +303,16 @@ Phase 2：双真适配 mock 绿；**无**工具执行闭环；**无**公网默�
 - 门测：`tests/provider/test_provider.lpr` **+10**（variant 注册/覆盖/
   绑定 + 任务分流/回落 + 压缩槽 + 本地表 + 泛接入 + JSON 表）。
 
+### 6.2 系统文本来源（T-21，2026-10-26）
+
+- provider 只消费调用方给定的消息序列；**不读** `AGENTS.md` /
+  `CODE888.override.md` / 配置键。
+- 系统文本由 runtime 请求宿主在 `ChatComplete` 边界前置一条 `mrSystem`
+  消息（单源 `code888.context.prompt.AssembleSystemText`，详见
+  [`../runtime/CONTRACT.md`](../runtime/CONTRACT.md) §3.8.4）。
+- 各族既有 `mrSystem` 映射保持原样；`AReq.System`（agentbridge）语义不变。
+- 关闭注入时消息数与内容与 T-21 之前完全一致（零行为变化）。
+
 ---
 
 ## 7. 开发

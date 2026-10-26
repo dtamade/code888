@@ -207,6 +207,7 @@ type
     procedure SetBaseURL(const URL: string);
     function ChatCompletion(const Messages: array of TMessage;
       const Tools: array of TToolSpec): ILLMCompletion;
+    function IsSummaryInput(const Messages: array of TMessage): Boolean;
     function GetModels: specialize TArray<TLLMModel>;
   end;
 
@@ -255,6 +256,24 @@ procedure TJCompactProvider.SetBaseURL(const URL: string);
 begin
 end;
 
+function TJCompactProvider.IsSummaryInput(const Messages: array of TMessage):
+  Boolean;
+var
+  I: Integer;
+  LText: string;
+begin
+  Result := False;
+  if (Length(Messages) = 0) or (Messages[0].Role <> mrSystem) then
+    Exit;
+  { T-21 后普通 infer 也带前置系统消息；摘要调用以压缩提示词开头的系统消息
+    区分（内容判据，不依赖消息下标）。 }
+  LText := '';
+  for I := 0 to High(Messages[0].Parts) do
+    if Messages[0].Parts[I].Kind = pkText then
+      LText := LText + Messages[0].Parts[I].Text;
+  Result := Pos('Summarize the conversation', LText) = 1;
+end;
+
 function TJCompactProvider.ChatCompletion(const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
 var
@@ -272,7 +291,7 @@ begin
     FailedOnce := True;
     raise ELLMError.CreateExRetry(lecContextOverflow, 'context overflow', -1);
   end;
-  if (Length(Messages) > 0) and (Messages[0].Role = mrSystem) then
+  if IsSummaryInput(Messages) then
   begin
     { 摘要调用：记录输入供剪枝断言 }
     SetLength(SummaryInput, Length(Messages));

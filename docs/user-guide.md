@@ -198,3 +198,18 @@ env overlay 白名单按同一张表放行。来源优先级：env（`CODE888_` 
 meta，下一轮请求即生效。`/model effort <v>` 只改强度、模型保持；省略 effort 时强度保持；
 `/model default` 清除会话模型选择并回落下一级来源。切换目标校验失败时不改动现状并给出
 原因/可用清单。状态行 `model` 段显示生效模型与强度（`/status` 可把 `model` 加入段集）。
+
+### 项目指令装配（`context.*`）
+
+每次出站请求前，runtime 会在消息序列最前面放**一条**系统消息：稳定系统提示（角色、工具使用与
+安全边界）+ 项目指令。项目指令按目录链从仓库根逐层加载到当前工作目录，每层读取 `AGENTS.md`；
+同目录存在 `CODE888.override.md` 时以它取代该层的 `AGENTS.md`（空文件也算取代）。链条在仓库根
+终止，不会读到根之上的目录。
+
+`context.max_bytes` 约束项目指令段的总字节数（默认 65536，0 = 不限）：超限时按 UTF-8 边界裁剪并
+写入显式标记 `[code888: project instructions truncated to N bytes by context.max_bytes]`；单文件
+超过 4 MiB 只读前缀并标注 `[code888: file truncated at N bytes]`。`context.project_instructions=false`
+时不加载任何项目指令，也不注入系统消息（与未实现该能力前的请求一致）。
+
+生效范围：TUI、`analyze`、server 与 subagent 共用同一个装配结果；压缩摘要、优化与 subagent 安全
+复核等内部工具调用不经过该注入点。文件按 `path`+`size`+`mtime` 缓存，命中只做 stat。

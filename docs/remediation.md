@@ -10157,6 +10157,15 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **验证**：`./build/bin/test_parallel` **8 / 0 / 0**；`make test-runtime` rc=0（12 套件，含新腿）；`make test-tools` **388 / 0 / 0**（GitStatus/GitDiff 断言改为 `Parallel=False`）；`make test-session` **223 / 0 / 0**；`git diff --check` 干净、无调试残留。全量回归与本卡提交记录见 R849。
 - **文档**：`docs/runtime/CONTRACT.md` §3.8（能力驱动 wave：资格/资源键/turn 线程预备与 worker 执行/预算旁路/确定性提交/取消与 steer 边界/惰性池/排除项）、`docs/tools/CONTRACT.md` §6（并行集合 + 例外与理由）。
 
+### T-21 落地结果（2026-10-26 实测）
+
+- **新单元（`src/code888.context.prompt.pas`）**：`AssembleSystemText(RootDir, Cwd, Settings)` 单源；`ContextBasePrompt` 稳定系统提示（角色/工具规范/安全边界，无时间变量）；`ContextInstructionDirs` 产 root→cwd 链（cwd 越根只取 root）；`CODE888.override.md` 同目录取代 `AGENTS.md`（空 override 也覆盖）；`TContextPromptCache`（设置/root/cwd + 每文件 path/size/mtime(ns) 命中只 stat，内容 hash 读取时记录）。
+- **预算**：`context.max_bytes` 按字节约束项目指令段（0 = 不限；默认 65536，上限 1048576）；超限 UTF-8 安全裁剪 + 显式标记 `[code888: project instructions truncated to N bytes by context.max_bytes]`（预算含标记；实测 512 字节上限输出恰 512 字节）；单文件读入硬帽 4 MiB，超帽读前缀并标 `[code888: file truncated at N bytes]`。
+- **注入点**：`TRuntimeRequestHost.ChatComplete` / `TRuntimeSubagentHost.ChatComplete` → `PrependSystemText(FOps.GetSystemText, AMessages)`，前置恰好一条 `mrSystem`；空串零拷贝直通。TUI / CLI `analyze` / server 共用该 runtime 边界，三入口同源。内部工具（安全复核/optimize/compaction）绕过 `ChatComplete`，刻意不注入。
+- **配置消费**：`TRuntimeCluster.ApplyConfig` → `TOpsShared.SetContextPrompt`（T-25 键）；`BindSession` 与设置变更失效缓存。
+- **门测（`tests/runtime/test_context_prompt.lpr`，13 例）**：base 稳定性；目录链（cwd=root / 越根 / 子目录）；root→cwd 装配序与缺层跳过；override（含空 override）；越根终止；关闭零注入（纯装配 + runtime 出站无 system）；预算标记（ASCII 恰 512 B + 多字节 UTF-8 合法 + 0=不限）；缓存 stat 失效/命中成本（500 次 37 ms ≈0.074 ms/次）；装配延迟（50 次 7 ms ≈0.14 ms/次）；runtime 默认注入与单源逐字节相等；配置关；配置预算；每轮重复注入。`Makefile` 增 `test_context_prompt` 并并入 `test-runtime`。
+- **文档**：`docs/runtime/CONTRACT.md` §3.8.4（装配/注入/配置/预算/缓存/性能/门测）、`docs/provider/CONTRACT.md` §6.2（provider 不读项目指令、`AReq.System` 语义不变）、`docs/module-registry.md` 新行。偏离见 D17。
+
 #### T-23 模型与推理强度面（G-12，P0）
 - **问题**：无 `--model`/`--effort`/`/model`；`SetModel` 零调用者；`tui.composer.model` 键孤儿；`ConfiguredProviderName` 仅 env。
 - **根因**：模型选择停留在进程环境层，未升为「会话可配置状态」。
@@ -10934,6 +10943,7 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 - D14（T-22 并行集合按线程安全事实收口）：Plan 目标形态把 `GitStatus`/`GitDiff`/`LspDiagnostics` 列入并行读类，落地排除三者——Git 两工具经 core libgit2（`workspace.git` 显式注册 libgit2 factory，同一仓库句柄非线程安全，`docs/tools/CONTRACT.md` §6 早已冻结 `Parallel=False`，此前 cap 误声明为 True 但无人读取，T-22 上线后会变成真并发），LSP 两工具共用无互斥的服务器表。实际并行集合 = `ReadFile`/`ListDir`/`Grep`/`Glob`/`skill`。tools/runtime 两份 CONTRACT 已同步；若后续 core 提供线程安全 git 读面或 LSP 加锁，只翻能力位即可，调度器零改动。
 - D15（T-22 发现并修复 `TToolSpec.Lane` 未初始化）：`MakeToolSpec` 逐字段赋值但漏 `Lane`；FPC 只初始化函数结果的托管字段，纯标量字段保留调用方栈残值。未显式 `SetToolLane` 的工具（测试探针/MCP/第三方注册）会落随机通道——T-22 门测实测残值为 `tlAgent`，并行声明被通道判定否掉，表现为「能力为 True 却永远串行」。已在 `protocol.types.MakeToolSpec` 显式 `Result.Lane := tlInherit` 并注释 FPC 语义；19 个显式声明 lane 的内置工具行为零变化。
 - D16（T-22 wave 池经 T3 建池单源）：`check-modules` 的 pool-wiring 规则禁止 src 内非注册表 `ThreadPool(`。wave 池改为 `TeamPoolRegistry.RegisterPool('turn:wave:<runner>', 16, plcTurn)`：runner 地址作名后缀保证隔离（`IThreadPool.WaitAll` 是池级语义，跨 runner 共享会让一个 turn 等另一个 turn 的任务）；析构 `Shutdown` 后 `ReleasePool`，避免条目残留已关池；注册表异常时返回 nil，`RunParallelWave` 退化为批内序串行（fail-closed，不另开直建旁路）。新增边 `code888.runtime.turn → code888.runtime.pool` 已登记 allowlist（2652 边）。
+- D17（T-21 注入点按代码事实收口，2026-10-26）：卡面写「注入点 `provider.reqmapping.pas`（`mrSystem` 映射面）与 `provider.agentbridge.pas`（`AReq.System` 通路），二选一按 provider 家系；装配点统一在 `provider.assemble.pas`」。实际出站链为 `TTurnMachine.DoInfer → TRequestMachine.DoBuild → IRequestOps.ChatComplete → TRuntimeRequestHost.ChatComplete → GetProvider.ChatCompletion`，三条 provider 家系都已在各自 mapper 处理 `mrSystem`；在 provider 层注入会让同一系统文本按家系重复实现，且 `AReq.System` 只在 agentbridge 一家存在。落地把注入收在**两个 runtime 宿主 `ChatComplete` 边界**（请求 + 子代理），用 `TOpsShared.SystemText` 单源取装配结果并前置一条 `mrSystem`：TUI/CLI/server/subagent 同一边界、所有家系零改动、关闭时零拷贝直通。`provider.reqmapping/agentbridge/assemble` 未改。缓存口径同步收口：失效键 = 设置/root/cwd + 每文件 path/size/mtime(ns)（命中只 stat，满足 ≤0.5 ms），content hash 在读取时记录供标识/诊断，不在命中路径读盘；预算按字节（core 无 tokenizer），CONTRACT 明示以字节近似 token 预算。内部工具（安全复核/optimize/compaction）绕过 `ChatComplete`，刻意不注入项目指令。新增边 8 条已登记 allowlist（2661 边），`check-modules` layer 表补 `code888.context*` → 1。
 
 ## 附录 G-A 三仓对照锚点（本轮只读取证）
 

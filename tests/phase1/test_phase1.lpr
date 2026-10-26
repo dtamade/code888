@@ -5064,6 +5064,10 @@ var
 begin
   Result := '';
   for I := 0 to High(Messages) do
+  begin
+    { T-21：系统文本由 runtime 前置，测试替身按首条非系统消息判定请求语义 }
+    if Messages[I].Role = mrSystem then
+      Continue;
     for J := 0 to High(Messages[I].Parts) do
       if Messages[I].Parts[J].Kind = pkText then
       begin
@@ -5071,6 +5075,7 @@ begin
         if Result <> '' then
           Exit;
       end;
+  end;
 end;
 
 function TSubagentProbeProvider.ChatCompletion(

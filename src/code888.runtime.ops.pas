@@ -17,6 +17,7 @@ uses
   code888.session,
   code888.provider,
   code888.tools,
+  code888.context.prompt,
   code888.runtime.env,
   code888.runtime.budget,
   code888.runtime.retry,
@@ -47,10 +48,14 @@ type
     FRestart: TRuntimeRestartCallback;
     FCompactionPrompt: string;
     FCompactionProvider: TLLMProvider;
+    { T-21：系统提示/项目指令装配（会话根 + 进程 cwd + 配置键；缓存单源） }
+    FContextPrompt: TContextPromptCache;
+    FContextSettings: TContextPromptSettings;
   public
     constructor Create(AEnv: TRuntimeEnv; AState: TRuntimeState;
       ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
       ARequest: TRequestRunner; const ACompactionPrompt: string);
+    destructor Destroy; override;
     procedure BindSession(ASession: TSession);
     procedure BindRequest(ARequest: TRequestRunner);
     procedure SetProvider(const AProvider: TLLMProvider);
@@ -69,6 +74,10 @@ type
     procedure SetConfirm(ACallback: TConfirmCallback);
     procedure SetObserver(ACallback: TOpsStreamCallback);
     procedure SetRestart(ACallback: TRuntimeRestartCallback);
+    { T-21：配置键消费点（cluster.ApplyConfig 调用；值不变不失效缓存） }
+    procedure SetContextPrompt(AEnabled: Boolean; AMaxBytes: Int64);
+    { 当前会话的系统文本（装配单源；未绑会话/关闭时返回空串 = 零注入） }
+    function SystemText: string;
     property Session: TSession read FSession write FSession;
     property Provider: TLLMProvider read FProvider write FProvider;
     property Env: TRuntimeEnv read FEnv;
@@ -110,6 +119,7 @@ type
       AApproved: Boolean): Boolean;
     function GetRestart: TRuntimeRestartCallback;
     function NowStr: string;
+    function GetSystemText: string;
   end;
 
   { Turn 窄桥：仅 Turn 切片（会话/工具一览/审批/上下文/收尾/doom/请求/状态） }
@@ -161,6 +171,7 @@ type
     function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
     function CompactionSucceedAuto: Boolean;
     procedure DoFail;
+    function GetSystemText: string;
   end;
 
 { W2-T6 MCP tick entry (consumes store.PollOnce; nil-store skip). }
@@ -169,6 +180,7 @@ procedure OpsMcpTick(AStore: TMcpStore; ANowMs: Int64);
 implementation
 
 uses
+  nextpas.core.fs,
   code888.runtime.compact;
 
 { compact 依赖快照（调用期由单源组装；记录赋值零拷贝引用） }
@@ -217,11 +229,50 @@ begin
   FRequest := ARequest;
   FCompactionPrompt := ACompactionPrompt;
   FApproval := EmptyApprovalStore;
+  FContextPrompt := TContextPromptCache.Create;
+  FContextSettings := DefaultContextPromptSettings;
+end;
+
+destructor TOpsShared.Destroy;
+begin
+  FContextPrompt.Free;
+  FContextPrompt := nil;
+  inherited Destroy;
 end;
 
 procedure TOpsShared.BindSession(ASession: TSession);
 begin
   FSession := ASession;
+  { 会话根变化 → 指令集合变化；缓存必须失效（不能把上一会话的文本带过去） }
+  if FContextPrompt <> nil then
+    FContextPrompt.Invalidate;
+end;
+
+procedure TOpsShared.SetContextPrompt(AEnabled: Boolean; AMaxBytes: Int64);
+begin
+  if AMaxBytes < 0 then
+    AMaxBytes := 0;
+  if AMaxBytes > kContextMaxBytesLimit then
+    AMaxBytes := kContextMaxBytesLimit;
+  if (FContextSettings.Enabled = AEnabled) and
+    (FContextSettings.MaxBytes = AMaxBytes) then
+    Exit;
+  FContextSettings.Enabled := AEnabled;
+  FContextSettings.MaxBytes := AMaxBytes;
+  if FContextPrompt <> nil then
+    FContextPrompt.Invalidate;
+end;
+
+function TOpsShared.SystemText: string;
+var
+  LAssembly: TContextAssembly;
+begin
+  Result := '';
+  if (FContextPrompt = nil) or (FSession = nil) then
+    Exit;
+  LAssembly := FContextPrompt.Resolve(FSession.Root, GetCurrentDir,
+    FContextSettings);
+  Result := LAssembly.Text;
 end;
 
 procedure TOpsShared.BindRequest(ARequest: TRequestRunner);
@@ -446,6 +497,13 @@ begin
   Result := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
 end;
 
+function TSubagentOpsPart.GetSystemText: string;
+begin
+  Result := '';
+  if FShared <> nil then
+    Result := FShared.SystemText;
+end;
+
 function TTurnOpsPart.AskConfirm(const AName, AReason: string;
   out AApproved: Boolean; out AFeedback: string;
   out AAlways: Boolean): Boolean;
@@ -620,6 +678,13 @@ begin
   if (FShared = nil) or (FShared.State = nil) then
     Exit;
   FShared.State.SetState(seFailed);
+end;
+
+function TRequestOpsPart.GetSystemText: string;
+begin
+  Result := '';
+  if FShared <> nil then
+    Result := FShared.SystemText;
 end;
 
 procedure OpsMcpTick(AStore: TMcpStore; ANowMs: Int64);

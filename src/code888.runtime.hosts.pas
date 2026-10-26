@@ -73,6 +73,8 @@ type
       AApproved: Boolean): Boolean;
     function GetRestart: TRuntimeRestartCallback;
     function NowStr: string;
+    { T-21：系统提示/项目指令装配结果（空串 = 零注入） }
+    function GetSystemText: string;
   end;
 
   { Turn 宿主组合口（同上） }
@@ -120,6 +122,8 @@ type
     function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
     function CompactionSucceedAuto: Boolean;
     procedure DoFail;
+    { T-21：系统提示/项目指令装配结果（空串 = 零注入） }
+    function GetSystemText: string;
   end;
 
   { 重试宿主基类（五函数组合单源：FShared.Retry 零拷贝引用；
@@ -336,6 +340,27 @@ uses
   nextpas.core.path,
   nextpas.core.text.conv,
   code888.tools.exec;
+
+{ T-21：出站单源前置系统文本（空串 = 原样返回，零拷贝路径）。
+  系统文本以域 mrSystem 消息承载，经各协议族既有 mrSystem 映射出站；
+  内部工具提示（review/optimize/compaction）不走 ChatComplete，故不受注入。 }
+function PrependSystemText(const AText: string;
+  const AMessages: array of TMessage): TMessageArray;
+var
+  I: Integer;
+begin
+  if AText = '' then
+  begin
+    SetLength(Result, Length(AMessages));
+    for I := 0 to High(AMessages) do
+      Result[I] := AMessages[I];
+    Exit;
+  end;
+  SetLength(Result, Length(AMessages) + 1);
+  Result[0] := MakeTextMessage('', mrSystem, AText);
+  for I := 0 to High(AMessages) do
+    Result[I + 1] := AMessages[I];
+end;
 
 { TRuntimeCheckpointHost }
 
@@ -730,8 +755,11 @@ end;
 
 function TRuntimeSubagentHost.ChatComplete(const AMessages: TMessageArray;
   const ATools: TToolSpecArray): ILLMCompletion;
+var
+  LMsgs: TMessageArray;
 begin
-  Result := FOps.GetProvider.ChatCompletion(AMessages, ATools);
+  LMsgs := PrependSystemText(FOps.GetSystemText, AMessages);
+  Result := FOps.GetProvider.ChatCompletion(LMsgs, ATools);
 end;
 
 procedure TRuntimeSubagentHost.DrainObserved(const AComp: ILLMCompletion;
@@ -1142,8 +1170,11 @@ end;
 
 function TRuntimeRequestHost.ChatComplete(const AMessages: array of TMessage;
   const ATools: array of TToolSpec): ILLMCompletion;
+var
+  LMsgs: TMessageArray;
 begin
-  Result := FOps.GetProvider.ChatCompletion(AMessages, ATools);
+  LMsgs := PrependSystemText(FOps.GetSystemText, AMessages);
+  Result := FOps.GetProvider.ChatCompletion(LMsgs, ATools);
 end;
 
 procedure TRuntimeRequestHost.ObserveDelta(const ADelta: TStreamDelta);
