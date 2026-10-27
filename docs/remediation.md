@@ -10286,6 +10286,8 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **兼容性/迁移影响**：接入案新增工具（模型可见）；非目标案零代码影响。
 - **完成标准**：两项决策（`web_search` + 模型侧读图）落盘 + 对应门测/证据 + user-guide 更新（含「不提供」分支的显式说明）。
 
+- **落地结果（2026-10-27，非目标分支）**：①`web_search` = 明确非目标：工具注册表不新增 `WebSearch`，联网仅 `FetchUrl` + 三道闸；理由（core 无原生检索面/无搜索后端抽象，接入属跨 core 范围扩张）与三仓对照结论落 `docs/tools/CONTRACT.md`「T-35 联网检索与模型侧读图边界」。②读图分两路：用户粘贴/拖入图片 → `[Image #N: path]` → data URI → image part（OpenAI/Anthropic，PNG/JPEG/GIF/WebP）**已支持**；模型侧任意本地图片读取工具 = 非目标（`ReadFile` 保持文本）。③user-guide 新增「联网检索与图片（明确边界）」节。④零命中证据：`grep -rn 'web_search\|WebSearch' src tests scripts` 零命中；`docs/` 仅本非目标说明、`docs/protocol/CONTRACT.md:663`（`ResponseItem` 拒绝行）与本计划卡。零代码改动。
+
 #### T-36 CLI/headless 面补齐（G-20）
 - **问题**：18 条 slash；`analyze` 缺 `--model/--effort`、图片输入、结构化事件流；无 headless `agent stdio` 等价。
 - **根因**：CLI 面按早期最小集定格，未随能力增长。

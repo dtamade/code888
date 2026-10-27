@@ -199,6 +199,18 @@ meta，下一轮请求即生效。`/model effort <v>` 只改强度、模型保�
 `/model default` 清除会话模型选择并回落下一级来源。切换目标校验失败时不改动现状并给出
 原因/可用清单。状态行 `model` 段显示生效模型与强度（`/status` 可把 `model` 加入段集）。
 
+### 联网检索与图片（明确边界）
+
+本版**不提供 `web_search`（联网检索）工具**：联网只经 `FetchUrl` 取 http/https 文本，
+由 `tools.net_allowed_domains` 白名单、denylist 与只读档位三道闸裁决（空白名单 = 全部
+拒绝），模型需要网页时请直接给出 URL。对照实现（codex/opencode/grok-build）均有检索面，
+本仓把「接入检索」列为后续方向，不在本版承诺。
+
+图片输入：TUI 内粘贴剪贴板图片（或粘贴本身就是图片路径的文本）会生成
+`[Image #N: path]` 占位符，随消息作为 image part 上行（PNG/JPEG/GIF/WebP，经
+OpenAI/Anthropic 适配器编码）。模型侧不提供读取任意本地图片文件的工具，
+`ReadFile` 只读文本。
+
 ### 设置面板（`Ctrl+,`，只读）
 
 `Ctrl+,` 打开设置面板，按分类列出已接线的 `tui.*` 键、说明与**当前生效值**（`键 = 值`）。

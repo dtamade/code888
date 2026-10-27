@@ -1254,6 +1254,33 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 - 落点：tools 单模块（src 双文件 codec 叶 + lsp 别名转发 + tests 单文件 test_tools + CONTRACT R820 + focused-gate R820 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
 - 门测：`test_tools` 全绿（330/0/0）+ check-modules/check-duplication/docs-check 绿 + direct build code888 绿 + launch x2。
 
+## T-35 联网检索与模型侧读图边界（2026-10-27；决策型，只增不改旧节）
+
+> 两项决策一并对账（G-19 + G-35）。结论：**本版均为明确非目标**，
+> 零新增工具代码；已有能力按下述边界对外说明。
+
+- **`web_search`（联网检索）= 非目标**。工具注册表不提供 `WebSearch`；
+  联网只经 `FetchUrl`（http/https 取文本，`tools.net_allowed_domains`
+  白名单 + denylist + 只读档位三道闸，空白名单 = 全部拒绝；超时/字节由
+  `tools.fetch_timeout_ms` / `tools.fetch_max_bytes` 帽住）。理由：core
+  无 provider-native 检索面、无搜索后端抽象；接入需新增搜索服务配置键与
+  失败降级面，属跨 core 反哺的范围扩张，不在本版承诺。对照仓 codex
+  （provider-native `web_search`）、opencode（服务端 `WebSearch` provider）、
+  grok-build（`web_search` 工具）均有检索面，故本项作为**后续方向**记录，
+  不以「已具备」对外表述。
+- **模型侧读图 = 分两路**：
+  - **已支持**：用户在 TUI 内粘贴/拖入图片（占位符 `[Image #N: path]`）→
+    `TuiLoadImageRefUri` 读为 data URI → `MakeImagePart` → OpenAI/Anthropic
+    适配器出站 image block（PNG/JPEG/GIF/WebP；SVG/非 base64 fail-closed）。
+    CLI `--image` 由 T-36 补齐（同一协议面）。
+  - **非目标**：不提供「模型读取任意本地图片文件」的工具；`ReadFile`
+    保持文本语义。理由：会话内图像输入已有显式用户动作（粘贴/附件），
+    再开任意路径读图会把二进制面暴露给模型且需要新的体积/解码门，
+    收益不抵安全面。
+- **证据口径**：`grep -rn 'web_search\|WebSearch' src tests scripts` 零命中；
+  `docs/` 命中仅限本非目标说明、`docs/protocol/CONTRACT.md` 的
+  `ResponseItem` 拒绝行与 `docs/remediation.md` 的计划卡。
+
 ---
 
 本文件作为 tools 层稳定契约。S1-S10 深化结论已纳入。
