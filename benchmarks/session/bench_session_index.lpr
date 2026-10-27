@@ -15,9 +15,12 @@ program bench_session_index;
  * - CheckFixture 兼作 warmup；完整性门（前后 jsonl 行数 + 终态 ranked 非空，
  *   失败即 Halt(2)）确保量测的永远是 100k 真库：读侧重建会以空真源覆写
  *   双文件（本夹具无会话目录），旧 34µs/op 即此种空库读数，不可复现。
- * - list/events 两行量测真流式（首面仅扫 ~51 行）；find 行量测全量解析
- *   ranked 老路（已知慢，阈值按实测定，只挡挂死/数量级退化；jsonl 化
- *   ranked 检索为后继项，不在本刀）。
+ * - list/events 两行量测真流式（首面仅扫 ~51 行）；find 行 = 生产查找路径
+ *   （T-15 接活后 TrySessionFindBrief 索引分支同一调用：SessionIndexFindRanked
+ *   = 边车单遍 + 行级预筛 + 候选帽 200 + 打分 + 50 帽），旧全解析慢路已退出
+ *   生产调用链，仅门测直驱 SessionIndexFind 保留无界语义。
+ * - BENCHSTAT 行显式消费 IBenchResults（T-17 标定口径：跨样本中位数 /
+ *   P95 / P99，单位 µs/op）；bench-check 仍解析既有 iters 行，格式零改。
  *}
 
 {$mode objfpc}{$H+}
@@ -308,6 +311,27 @@ begin
   ACtx.SetBytes(kBenchPage * 128);
 end;
 
+{ 标定/门禁共用统计出口（T-17 口径）：IBenchResults 的跨样本中位数 /
+  P95 / P99 显式打印，单位 µs/op；控制台既有 iters 行格式零改
+ （bench-check.sh 仍按 `<name> N iters X <unit>/op …` 解析）。 }
+procedure DumpBenchStats(const AResults: IBenchResults);
+var
+  Arr: TBenchResultArray;
+  I: Integer;
+begin
+  if AResults = nil then
+    Exit;
+  Arr := AResults.GetExecuted;
+  for I := 0 to High(Arr) do
+    WriteLn('BENCHSTAT ', Arr[I].Name,
+      ' median_us=', FloatToStrF(Arr[I].Median / 1000, 3),
+      ' p95_us=', FloatToStrF(Arr[I].P95 / 1000, 3),
+      ' p99_us=', FloatToStrF(Arr[I].P99 / 1000, 3),
+      ' mean_us=', FloatToStrF(Arr[I].NsPerOp / 1000, 3),
+      ' samples=', Arr[I].SampleCount,
+      ' iters=', Arr[I].Iterations);
+end;
+
 var
   Ranked: TSessionMetaArray;
 
@@ -328,6 +352,7 @@ begin
       .Add('session.Index.find-100k-ranked', @BenchFindRanked)
       .Add('session.Events.scan-100k-paged', @BenchEventsScanPaged);
     GResults := GSuite.Run;
+    DumpBenchStats(GResults);
     GResults := nil;
     { 终态完整性门：量测期间任何一次读侧重建都会以空真源覆写双文件；
       jsonl 行数偏离即本次输出作废。终态 ranked 非空兼证 index.json 未毁

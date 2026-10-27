@@ -101,9 +101,31 @@ function SessionIndexList(const AHome, AWorkspaceKey: string;
 function SessionIndexRebuild(const AHome, AWorkspaceKey: string): Boolean;
 { 删索引（下次读侧重建；缺失亦 True） }
 function SessionIndexDrop(const AHome, AWorkspaceKey: string): Boolean;
-{ 索引查找（id/title 子串，大小写不敏感；空 query 即全量索引列表） }
+type
+  { 索引行序号 / 排序排列（同一形状：索引快照下标数组） }
+  TSessionIndexOrdinals = array of Integer;
+
+{ 索引查找（id/title 子串，大小写不敏感；空 query 即全量索引列表；
+  AMaxMatches>0 即命中数达帽早停，0 = 无界） }
 function SessionIndexFind(const AHome, AWorkspaceKey, AQuery: string;
-  AIncludeHidden: Boolean = False): TSessionMetaArray;
+  AIncludeHidden: Boolean = False; AMaxMatches: Integer = 0): TSessionMetaArray;
+{ 检索单源（T-15；SessionIndexFind 与门面 CollectSearchMatches 共用）：
+  边车单遍 = 行级保守预筛（ASCII 无转义查询：`"`/`\`/控制字符之外才启用，
+  JSON 只转义这些字节 + DEL，故预筛零漏召回）+ 谓词下推 + 命中帽早停；
+  预筛跳过的行只做信封校验（`{`…`}`），坏信封/坏命中行即 stale 回退兼容路。
+  AOrdinals 返回每条命中在索引快照中的行序号（门面 AIdx 保持全量表下标语义）。
+  空 query 即全量（帽仍生效）；失败即空。 }
+function SessionIndexSearch(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean; AMaxMatches: Integer;
+  out AOrdinals: TSessionIndexOrdinals): TSessionMetaArray;
+{ 排序单源（纯内存、无 IO；T-15 生产调用链）：按 BM25-lite 分数降序的下标排列；
+  先帽后排（候选先截 kFtsRankPresortCap=200，输出再 FtsCapHits=50）；
+  直查 id 走 id 短路、零 token（CJK）走 raw 保底；零分项保序缀尾。 }
+function RankSessionOrder(const ABase: TSessionMetaArray;
+  const AQuery: string): TSessionIndexOrdinals;
+{ 排序投影（RankSessionOrder 的物化薄包装；空 query 即原序全量） }
+function RankSessionMetas(const ABase: TSessionMetaArray;
+  const AQuery: string): TSessionMetaArray;
 { M-P2F2 打分排序查找（R-G30；同 SessionIndexFind 召回集 + FtsTokenize 分词 +
   FtsScoreBM25Lite 打分降序 + FtsCapHits 召回帽；零分项保序缀尾；
   空 query 即全量索引列表；失败语义与 SessionIndexFind 同：读失败即空；
@@ -293,6 +315,10 @@ begin
     Item := V.ArrayGet(I);
     if not TryMetaFromJSON(JsonStringify(Item), M, Err) then
       Exit(False);
+    { T-15 完整性：索引行必须带会话 id；空 id 行来自坏边车/手改文件，
+      放行会在召回中引入幽灵条目并打乱行号对齐，一律判坏走重建/回退。 }
+    if M.Id = '' then
+      Exit(False);
     AEntries[I] := M;
   end;
   Result := True;
@@ -328,6 +354,11 @@ begin
       if Line = '' then
         Continue;
       if not TryMetaFromJSON(Line, M, Err) then
+      begin
+        AEntries := nil;
+        Exit(False);
+      end;
+      if M.Id = '' then
       begin
         AEntries := nil;
         Exit(False);
@@ -458,18 +489,78 @@ begin
       Result := False;
 end;
 
-function SessionIndexFind(const AHome, AWorkspaceKey, AQuery: string;
-  AIncludeHidden: Boolean): TSessionMetaArray;
+{ T-15 行级保守预筛：JSON 只转义 `"`、`\`、<0x20 与 DEL（core text.escape
+  JsonEscapeToBuilder），故「纯 ASCII 可打印且不含 `"`/`\`」的 needle 在原始行里
+  出现即必要条件；否则退回逐行全解析（零漏召回优先）。 }
+function RawPrefilterSafe(const ANeedle: string): Boolean;
 var
-  All: TSessionMetaArray;
+  I: Integer;
+begin
+  Result := False;
+  if ANeedle = '' then
+    Exit;
+  for I := 1 to System.Length(ANeedle) do
+  begin
+    if (ANeedle[I] < #32) or (ANeedle[I] > #126) then
+      Exit;
+    if (ANeedle[I] = '"') or (ANeedle[I] = '\') then
+      Exit;
+  end;
+  Result := True;
+end;
+
+function AsciiCiEq(AC: AnsiChar; ANeedle: AnsiChar): Boolean; inline;
+begin
+  if AC = ANeedle then
+    Exit(True);
+  Result := (AC >= 'A') and (AC <= 'Z') and (AnsiChar(Ord(AC) + 32) = ANeedle);
+end;
+
+function RawLineHasNeedle(const ALine, ANeedle: string): Boolean;
+var
+  I, J, LL, LN: Integer;
+begin
+  LL := System.Length(ALine);
+  LN := System.Length(ANeedle);
+  if LN = 0 then
+    Exit(True);
+  if LL < LN then
+    Exit(False);
+  for I := 1 to LL - LN + 1 do
+    if AsciiCiEq(ALine[I], ANeedle[1]) then
+    begin
+      J := 1;
+      while (J < LN) and AsciiCiEq(ALine[I + J], ANeedle[J + 1]) do
+        Inc(J);
+      if J >= LN then
+        Exit(True);
+    end;
+  Result := False;
+end;
+
+{ 预筛跳过行的廉价信封校验：坏信封（torn/截断/尾随垃圾）仍判 stale 回退，
+  与旧「任一行解析失败即 stale」保持同一兜底面（深坏 JSON 且无 needle 的行
+  不参与召回，跳过不影响召回集）。 }
+function RawLineEnvelopeOk(const ALine: string): Boolean; inline;
+begin
+  Result := (ALine <> '') and (ALine[1] = '{') and
+    (ALine[System.Length(ALine)] = '}');
+end;
+
+function SessionIndexSearch(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean; AMaxMatches: Integer;
+  out AOrdinals: TSessionIndexOrdinals): TSessionMetaArray;
+var
+  All, All2: TSessionMetaArray;
   LNeedle, LPath, Line, Err: string;
-  I, N, Cap: Integer;
+  I, N, Cap, Ordinal: Integer;
   M: TSessionMeta;
   Scanner: IScanner;
-  Stale: Boolean;
+  Stale, LPre: Boolean;
 
-  { 几何增长追加（防逐个 SetLength O(n²) 写放大，大召回仍线性） }
-  procedure Push(const AM: TSessionMeta);
+  { 几何增长追加（防逐个 SetLength O(n²) 写放大，大召回仍线性）；
+    AOrdinals 与 Result 同步扩容，命中下标始终与索引快照对齐。 }
+  procedure Push(const AM: TSessionMeta; const AOrdinal: Integer);
   begin
     if N >= Cap then
     begin
@@ -478,14 +569,18 @@ var
       else
         Cap := Cap * 2;
       SetLength(Result, Cap);
+      SetLength(AOrdinals, Cap);
     end;
     Result[N] := AM;
+    AOrdinals[N] := AOrdinal;
     Inc(N);
   end;
 
 begin
   Result := nil;
+  AOrdinals := nil;
   LNeedle := LowerCase(Trim(AQuery));
+  LPre := (LNeedle <> '') and RawPrefilterSafe(LNeedle);
   { S6 有界门：jsonl 边车存在即流式召回（逐行解析 + 谓词下推，
     与 ListPaged 首选路同源；坏行即 stale 退回兼容路，不抛）。 }
   LPath := SessionIndexJsonlPath(AHome, AWorkspaceKey);
@@ -493,6 +588,7 @@ begin
   begin
     N := 0;
     Cap := 0;
+    Ordinal := 0;
     Stale := False;
     try
       try
@@ -504,18 +600,59 @@ begin
       if not Stale then
         while Scanner.Scan do
         begin
-          Line := Trim(Scanner.Text);
+          Line := Scanner.Text;
+          { 仅在实际有首尾空白时才 Trim（避免 10 万行逐行分配） }
+          if (Line <> '') and ((Line[1] <= ' ') or
+            (Line[System.Length(Line)] <= ' ')) then
+            Line := Trim(Line);
           if Line = '' then
             Continue;
-          if not TryMetaFromJSON(Line, M, Err) then
-          begin
-            Stale := True;
-            Break;
+          try
+            if LPre then
+            begin
+              if not RawLineEnvelopeOk(Line) then
+              begin
+                Stale := True;
+                Break;
+              end;
+              if not RawLineHasNeedle(Line, LNeedle) then
+              begin
+                Inc(Ordinal);
+                Continue;
+              end;
+            end;
+            if not TryMetaFromJSON(Line, M, Err) then
+            begin
+              Stale := True;
+              Break;
+            end;
+            if M.Id = '' then
+            begin
+              Stale := True;
+              Break;
+            end;
+            if (not AIncludeHidden) and M.Hidden then
+            begin
+              Inc(Ordinal);
+              Continue;
+            end;
+            if (LNeedle = '') or SessionMetaMatchesQuery(M, LNeedle) then
+            begin
+              Push(M, Ordinal);
+              if (AMaxMatches > 0) and (N >= AMaxMatches) then
+              begin
+                Inc(Ordinal);
+                Break;
+              end;
+            end;
+            Inc(Ordinal);
+          except
+            on E: Exception do
+            begin
+              Stale := True;
+              Break;
+            end;
           end;
-          if (not AIncludeHidden) and M.Hidden then
-            Continue;
-          if (LNeedle = '') or SessionMetaMatchesQuery(M, LNeedle) then
-            Push(M);
         end;
     except
       on E: Exception do
@@ -524,24 +661,47 @@ begin
     if not Stale then
     begin
       SetLength(Result, N);
+      SetLength(AOrdinals, N);
       Exit;
     end;
     Result := nil;
+    AOrdinals := nil;
   end;
   All := SessionIndexList(AHome, AWorkspaceKey, AIncludeHidden);
-  if LNeedle = '' then
-    Exit(All);
+  { T-15 边车自愈（与 SessionIndexListPaged 同形）：stale（坏行/坏信封/扫描异常）
+    即退回 json 兼容路并 best-effort 回填边车，避免每次检索都重扫坏边车；
+    仅 json 可读非空时覆盖（禁空快照覆盖有效边车），回填失败不影响本次结果。 }
+  if LPath <> '' then
+    try
+      if IndexRead(SessionIndexPath(AHome, AWorkspaceKey), All2) and
+        (System.Length(All2) > 0) then
+        IndexWriteJsonl(LPath, All2);
+    except
+      on E: Exception do
+        ;
+    end;
   N := 0;
-  SetLength(Result, Length(All));
+  Cap := 0;
   for I := 0 to High(All) do
+  begin
+    if (AMaxMatches > 0) and (N >= AMaxMatches) then
+      Break;
     { F-series Wave 1b: 匹配谓词单源（core.SessionMetaMatchesQuery；隐藏由上层 AIncludeHidden 过滤；
       与门面 CollectSearchMatches 同谓词同折叠（LowerCase(Trim) 预折叠），互链见 CONTRACT §6.6.2 FH-C）。 }
-    if SessionMetaMatchesQuery(All[I], LNeedle) then
-    begin
-      Result[N] := All[I];
-      Inc(N);
-    end;
+    if (LNeedle = '') or SessionMetaMatchesQuery(All[I], LNeedle) then
+      Push(All[I], I);
+  end;
   SetLength(Result, N);
+  SetLength(AOrdinals, N);
+end;
+
+function SessionIndexFind(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean; AMaxMatches: Integer): TSessionMetaArray;
+var
+  LOrdinals: TSessionIndexOrdinals;
+begin
+  Result := SessionIndexSearch(AHome, AWorkspaceKey, AQuery, AIncludeHidden,
+    AMaxMatches, LOrdinals);
 end;
 
 { M-P2F2 打分排序（同召回集 + token 打分降序 + 召回帽；零分保序缀尾；
@@ -550,61 +710,67 @@ end;
   unicode61 打底，CJK n-gram 仅留 ACjkNgram 参数位，不实现完整词表。
   S-series 对称收敛：非空查询一律 FtsCapHits 截帽；UUID/hex 直查短路；
   零 token（CJK 等）走 raw 子串保底不空页；分词经 FtsBuildMatchQueries 单源） }
-function SessionIndexFindRanked(const AHome, AWorkspaceKey, AQuery: string;
-  AIncludeHidden: Boolean; ACjkNgram: Integer): TSessionMetaArray;
+function RankSessionOrder(const ABase: TSessionMetaArray;
+  const AQuery: string): TSessionIndexOrdinals;
 var
-  Base: TSessionMetaArray;
   Toks: TStringArray;
-  I, J, K, N, LCap, LOut, LDirect: Integer;
+  I, J, K, N, LOut, LDirect: Integer;
   Scores: array of Double;
   Freqs: array of Integer;
   DocLens: array of Integer;
   DocToks: array of TStringArray;
   Avg: Double;
   Swapped: Boolean;
-  FScore: Double;
-  FMeta: TSessionMeta;
-  Hay: string;
+  FIdx: Integer;
+  Hay, LNeedle: string;
   Tf, LDocLen: Integer;
 begin
   Result := nil;
-  Base := SessionIndexFind(AHome, AWorkspaceKey, AQuery, AIncludeHidden);
-  if Trim(AQuery) = '' then
-    Exit(Base);
+  N := System.Length(ABase);
+  if N = 0 then
+    Exit;
+  LNeedle := LowerCase(Trim(AQuery));
+  { 空 query 即原序全量（调用方自负帽；生产两侧均早退，不进本函数） }
+  if LNeedle = '' then
+  begin
+    SetLength(Result, N);
+    for I := 0 to N - 1 do
+      Result[I] := I;
+    Exit;
+  end;
   { UUID/hex 特路：id 直查，不进分词（借 grok UUID 短路思想，不抄 API） }
   if FtsIsDirectIdQuery(AQuery) then
   begin
-    Hay := LowerCase(Trim(AQuery));
+    SetLength(Result, N);
     LDirect := 0;
-    for I := 0 to High(Base) do
-      if Pos(Hay, LowerCase(Base[I].Id)) > 0 then
+    for I := 0 to N - 1 do
+      if Pos(LNeedle, LowerCase(ABase[I].Id)) > 0 then
       begin
-        Base[LDirect] := Base[I];
+        Result[LDirect] := I;
         Inc(LDirect);
       end;
-    SetLength(Base, LDirect);
-    LCap := FtsCapHits(LDirect);
-    SetLength(Base, LCap);
-    Exit(Base);
+    SetLength(Result, FtsCapHits(LDirect));
+    Exit;
   end;
   Toks := FtsBuildMatchQueries(AQuery);
-  if Length(Toks) = 0 then
+  if System.Length(Toks) = 0 then
   begin
     { 零 token（CJK 整段等）：raw 子串即判据，保底不空页 }
-    LCap := FtsCapHits(Length(Base));
-    SetLength(Base, LCap);
-    Exit(Base);
+    LOut := FtsCapHits(N);
+    SetLength(Result, LOut);
+    for I := 0 to LOut - 1 do
+      Result[I] := I;
+    Exit;
   end;
-  N := Length(Base);
-  { Y-T3 先帽后排：召回超 kFtsRankPresortCap 即先截候选再精排，O(n) 截断在先，
-    冒泡精排只在帽内；截断保序，不断言 wall-clock，只保大召回不劣于现行。 }
+  { Y-T3 先帽后排：候选超 kFtsRankPresortCap 即先截，冒泡精排只在帽内；
+    截断保序，不断言 wall-clock，只保大召回不劣于现行。 }
   if N > kFtsRankPresortCap then
-  begin
-    SetLength(Base, kFtsRankPresortCap);
     N := kFtsRankPresortCap;
-  end;
+  SetLength(Result, N);
+  for I := 0 to N - 1 do
+    Result[I] := I;
   SetLength(Scores, N);
-  SetLength(Freqs, Length(Toks));
+  SetLength(Freqs, System.Length(Toks));
   SetLength(DocLens, N);
   SetLength(DocToks, N);
   Avg := 0.0;
@@ -612,13 +778,11 @@ begin
   begin
     { 单遍取 hay：字符长与 token 集同源一次算出，不做 Length(Hay) 双传；
       ACjkNgram 仅留参数位（CJK n-gram 可插拔），本章不实现完整词表。 }
-    Hay := Base[I].Id + ' ' + Base[I].Title;
+    Hay := ABase[Result[I]].Id + ' ' + ABase[Result[I]].Title;
     DocToks[I] := FtsBuildMatchQueries(Hay);
-    DocLens[I] := Length(Hay);
+    DocLens[I] := System.Length(Hay);
     Avg := Avg + DocLens[I];
   end;
-  { ACjkNgram 为 CJK n-gram 可插拔预留位：unicode61 打底，本章保持 ASCII 回退
-    不分支；非零值语义后继另刀，不改变本次召回只增不减。 }
   if N > 0 then
     Avg := Avg / N;
   for J := 0 to High(Toks) do
@@ -655,21 +819,59 @@ begin
           Avg, N, Freqs[J]);
     end;
   end;
-  { 冒泡降序（n ≤ 50 帽内；仅后者严格大于前者才交换，零分保序缀尾）。 }
+  { 冒泡降序（n ≤ 200 帽内；仅后者严格大于前者才交换，零分保序缀尾）。 }
   repeat
     Swapped := False;
     for I := 0 to N - 2 do
-      if Scores[I + 1] > Scores[I] then
+      if Scores[Result[I + 1]] > Scores[Result[I]] then
       begin
-        FScore := Scores[I]; Scores[I] := Scores[I + 1]; Scores[I + 1] := FScore;
-        FMeta := Base[I]; Base[I] := Base[I + 1]; Base[I + 1] := FMeta;
+        FIdx := Result[I];
+        Result[I] := Result[I + 1];
+        Result[I + 1] := FIdx;
         Swapped := True;
       end;
   until not Swapped;
   { S-series 对称：补 50 帽（CONTRACT 已有 kFtsRecallMax，本次补实现） }
   LOut := FtsCapHits(N);
-  SetLength(Base, LOut);
-  Result := Base;
+  SetLength(Result, LOut);
+end;
+
+function RankSessionMetas(const ABase: TSessionMetaArray;
+  const AQuery: string): TSessionMetaArray;
+var
+  Order: TSessionIndexOrdinals;
+  I: Integer;
+begin
+  Result := nil;
+  Order := RankSessionOrder(ABase, AQuery);
+  SetLength(Result, System.Length(Order));
+  for I := 0 to High(Order) do
+    Result[I] := ABase[Order[I]];
+end;
+
+{ M-P2F2 打分排序（同召回集 + token 打分降序 + 召回帽；零分保序缀尾；
+  纯内存排序，小库可接受；打分非法即 0 不抛；
+  Y-T3 诚实化：真词频 + 真均长 + token 级 df + 双侧同 stemming + 先帽后排；
+  unicode61 打底，CJK n-gram 仅留 ACjkNgram 参数位，不实现完整词表。
+  S-series 对称收敛：非空查询一律 FtsCapHits 截帽；UUID/hex 直查短路；
+  零 token（CJK 等）走 raw 子串保底不空页；分词经 FtsBuildMatchQueries 单源。
+  T-15 接活：生产查找/检索调用链 = 本函数；候选帽在 Find 侧早停（≤200），
+  与旧「全扫后截 200」召回集逐条等价；直查 id 走无界（预筛下稀有查询成本低）。 }
+function SessionIndexFindRanked(const AHome, AWorkspaceKey, AQuery: string;
+  AIncludeHidden: Boolean; ACjkNgram: Integer): TSessionMetaArray;
+var
+  LCap: Integer;
+begin
+  Result := nil;
+  if Trim(AQuery) = '' then
+    Exit(SessionIndexFind(AHome, AWorkspaceKey, AQuery, AIncludeHidden, 0));
+  if FtsIsDirectIdQuery(AQuery) then
+    LCap := 0
+  else
+    LCap := kFtsRankPresortCap;
+  Result := RankSessionMetas(
+    SessionIndexFind(AHome, AWorkspaceKey, AQuery, AIncludeHidden, LCap),
+    AQuery);
 end;
 
 { K7 FTS 纯切片：ASCII 回退分词（core text 无词法 facade；小写/alnum/最小长） }
@@ -906,6 +1108,11 @@ begin
         if Line = '' then
           Continue;
         if not TryMetaFromJSON(Line, M, Err) then
+        begin
+          Stale := True;
+          Break;
+        end;
+        if M.Id = '' then
         begin
           Stale := True;
           Break;

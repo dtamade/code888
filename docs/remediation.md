@@ -10087,6 +10087,12 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：如上；`list-100k-paged-50` 不退化（现值 700.12 µs，门限 ≤1 ms）。
 - **兼容性/迁移影响**：检索结果集不变（仅排序/帽一致化）；CLI/TUI 输出形状不变。
 - **完成标准**：生产路径 bench 达标（p50 ≤50 ms）+ 等价断言 + 阈值入 `bench-check.sh` + 「接活/删除」裁决与 grep 证据落盘。
+- **落地结果（T-15，2026-10-27）**：裁决 **接活**。grep 证据：`grep -rn "SessionIndexFindRanked(" src/` → 生产 `src/code888.session.pas:591` + 声明/定义 `src/code888.session.index.pas:134/860`；`grep -rn "SessionIndexSearch(" src/` → 生产 `src/code888.session.pas:686` + 声明/定义/兼容转发 `index.pas:118/550/703`；`grep -n "T.Test('T-15" tests/session/test_session.lpr` → 4 条。
+  - 实现：新增 `SessionIndexSearch(..., AMaxMatches, out AOrdinals)` 边车行流（`AOrdinals` 对索引全表含隐藏行计位；`AMaxMatches` 早停为无界结果精确前缀；空 query 快照原序）；needle「纯 ASCII 可打印且不含 `"`/`\`」走原始行预筛（JSON 转义面分析保证零漏召回），其余全解析；坏行/坏信封/torn/空 id 行判 stale → 真源回退 + best-effort 边车自愈（仅 json 可读非空时覆盖）；`RankSessionOrder` 从 `FindRanked` 抽出供 `RankSessionMetas` 复用；`TrySessionFindBrief` 达阈改调 `FindRanked`，`CollectSearchMatches` 索引腿改调 `SessionIndexSearch` 并以真源快照对账 `AOrdinals`（越界或 Id 不符即整批弃用回退）。
+  - 门测：`test_session` **227 passed / 0 failed / 0 skipped**；新增 4 条：预筛精确性（大小写/引号/反斜杠/CJK/torn/坏信封 + 不解析非命中坏行）、行号与早停前缀（含隐藏行占号、空 query 快照序）、生产三面召回等价（`TrySessionFindBrief`/`GlobalSearchSessionBriefs`/`GlobalSearchSessionHits`/`FindRanked` 与真源参照逐条一致）、小库 <100 ranked 等价。
+  - 性能（100k slim，`BENCH_MIN_MS=300`，samples 3–4，fixture intact）：`list-100k-paged-50` 717.63 µs/op（p50 716.885 / p99 724.657）、`find-100k-ranked` **26.02 ms/op**（p50 25.871 / p95 26.282 / p99 26.319）、`events-scan-100k-paged` 43.54 µs/op（p99 63.955）；find 相对 1.389 s/op **≈54.7×**，`GATE-1000`（p50 ≤50 ms）**PASS**。阈值入 `scripts/bench-check.sh`：find 125000 µs（紧门 50000 / WARN 31250），list/events 维持 50000 µs；`bench-check` 对该日志 **3 PASS / 0 FAIL，rc=0**。证据 `build/logs/bench-session-index.txt`。
+  - 兼容性：公开签名零改；`TSessionIndexOrdinals` 为追加导出；索引行由「解析成功即收」收紧为「非空 id 才收」，空 id 行按损坏走重建/回退（仅影响坏档）。
+  - 残留（移交 T-16/T-17）：`TrySessionFindBrief`/`CollectSearchMatches` 仍先 `ListSessions(...,True)` 取总数（100k 真实会话读 100k meta.json 的门面级开销不在本条目内；本门绑定已接活的生产调用点 `SessionIndexFindRanked`，与 T-17 `GATE-1000` 冻结口径一致）；门面总墙钟与检索类基准归 T-16，阈值重标定归 T-17。
 
 #### T-16 新基准与会话夹具（G-06/G-07）
 - **问题**：会话打开无基准（唯一相关 bench 是列表/FTS）；大夹具只有 100k 事件一台。

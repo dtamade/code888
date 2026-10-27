@@ -167,7 +167,7 @@ tui.F.cross-diff-large:50000
 tui.F.cross-diff-degrade:50000
 # turn/reactor 快体（N11：bench_turn/bench_turn_real/bench_reactor 重型波形
 # 秒级波动不进门，快体经 TBench 输出 iters 行走本双层门；BENCH_FAST=1 跳波形）。
-# T10 分级（目标 8）：重型波形走 `make bench-slow` 手动档（全波形 + bench_sched
+# T10 分级（目标 8）：重型波形走 make bench-slow 手动档（全波形 + bench_sched
 # 全量，输出 build/bench-slow.log，参考阈值 benchmarks/bench-slow-thresholds.txt
 # 备查）；本默认门只跑快体，行为零变化。
 # 依据：200ms 门窗本机 4 轮最差值 ×5（证据本轮 bench_turn/real/reactor fast 日志）：
@@ -188,13 +188,17 @@ reactor.Pool.peak-workers:250
 # 本表不新增条目（no-threshold 即放行），零阈值改动。
 # Y-T6 session 索引十万行（bench_session_index 三行；初值保守上限，只挡数量级
 # 结构性回归，不断言跨机 wall-clock；基线回写待 5 轮实测收紧）。
-# S6 有界重测（2026-10-14 fresh binary，filter+TIMEOUT+MAX_ITERS bounds）：
-# list 724.73µs/op、events 39.12µs/op 沿用 50000 上限；
-# find 实测 1.389 s/op（100 iters，fixture intact，见 {SCRATCH}/bench-find.log），
-# 按本文件惯例（最差观测 ×5 上取整）取 7000000µs（=7s；紧门 2.8s ≈ 基线×2，
-# 挡 ≥2× 级结构性回归）；5 轮基线回写前不收紧。
+# T-15 接活重标（2026-10-27 fresh binary，BENCH_MIN_MS=300、samples=3、
+# MAX_ITERS=100、TIMEOUT=600000；夹具完整性门前后绿）：生产查找路径
+# SessionIndexFindRanked（= 边车单遍 + 行级预筛 + 候选帽 200 + 打分 + 50 帽）
+# 25.39/25.42/25.52 ms/op（旧全解析 1.389 s/op = 54.7× 改善）；list 732µs、
+# events 38.4µs 与旧值同档（无退化）。find 表值取 125000：紧门 = 50000µs
+# （GATE-1000 硬门「生产查找 p50 ≤50ms」），WARN = 31250µs（≈基线×1.23），
+# 硬门 125ms 只挡挂死/数量级退化；基线 25.4ms×5≈127.5ms，取 125ms 与门对齐。
+# GATE-1000 冻结口径：条目名沿用 session.Index.find-100k-ranked，p50 门值
+# 50000µs；p99 记录值见 BENCHSTAT 行（T-17 标定表）。
 session.Index.list-100k-paged-50:50000
-session.Index.find-100k-ranked:7000000
+session.Index.find-100k-ranked:125000
 session.Events.scan-100k-paged:50000
 # T-23 选择面（bench_phase1，BENCH_MIN_MS=200 单轮实测）：apply 16.63µs/op、
 # effective-options 25.98µs/op；按本文件惯例最差观测 ×5 上取整到 85/130。

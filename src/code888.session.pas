@@ -502,7 +502,7 @@ function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;
   AIncludeHidden: Boolean; out Err: string): TSessionBriefArray;
 var
   Found: TSessionMetaArray;
-  LAll: TSessionMetaArray;
+  LAll, LFound: TSessionMetaArray;
   LNeedle, LNext: string;
   I, N, LCap: Integer;
   LMore: Boolean;
@@ -557,32 +557,39 @@ begin
   end;
   if not code888.session.index.FtsShouldUseIndex(Length(LAll)) then
   begin
+    { T-15：两通道同实现——候选先帽（≤200）+ 打分排序，与索引通道一致；
+      小库会话数 < 阈值 100，候选帽不改变召回。 }
     LNeedle := LowerCase(Trim(AQuery));
     N := 0;
-    for I := 0 to High(LAll) do
-      if (AIncludeHidden or (not LAll[I].Hidden)) and
-        code888.session.core.SessionMetaMatchesQuery(LAll[I], LNeedle) then
-        Inc(N);
-    LCap := code888.session.index.FtsCapHits(N);
-    SetLength(Result, LCap);
-    N := 0;
+    SetLength(LFound, code888.session.index.kFtsRankPresortCap);
     for I := 0 to High(LAll) do
     begin
       if (AIncludeHidden or (not LAll[I].Hidden)) and
         code888.session.core.SessionMetaMatchesQuery(LAll[I], LNeedle) then
       begin
-        Result[N].Id := LAll[I].Id;
-        Result[N].Title := LAll[I].Title;
-        Result[N].UpdatedAt := LAll[I].UpdatedAt;
+        LFound[N] := LAll[I];
         Inc(N);
-        if N >= LCap then
+        if N >= code888.session.index.kFtsRankPresortCap then
           Break;
       end;
+    end;
+    SetLength(LFound, N);
+    LFound := code888.session.index.RankSessionMetas(LFound, AQuery);
+    LCap := code888.session.index.FtsCapHits(System.Length(LFound));
+    SetLength(Result, LCap);
+    for I := 0 to LCap - 1 do
+    begin
+      Result[I].Id := LFound[I].Id;
+      Result[I].Title := LFound[I].Title;
+      Result[I].UpdatedAt := LFound[I].UpdatedAt;
     end;
     Exit;
   end;
   try
-    Found := SessionIndexFind(AHome, AWorkspaceKey, AQuery, AIncludeHidden);
+    { T-15 接活：生产查找调用点 = 打分排序实现（候选帽 200 + 50 输出帽在
+      FindRanked 内单源；与旧「全扫后截 200 再排」召回集逐条等价）。 }
+    Found := code888.session.index.SessionIndexFindRanked(AHome, AWorkspaceKey,
+      AQuery, AIncludeHidden, 0);
   except
     on E: Exception do
     begin
@@ -642,11 +649,10 @@ procedure CollectSearchMatches(const AHome, AWorkspaceKey, AQuery: string;
   out AMetas: TSessionMetaArray; out AIdx: TGlobalSearchSessionHits;
   out Err: string);
 var
-  LAll: TSessionMetaArray;
+  LAll, LMatch: TSessionMetaArray;
   LNeedle: string;
-  LI, N, LCap, LMatches: Integer;
-  LIdxSnap: TSessionMetaArray;
-  LUseIdx: Boolean;
+  LI, N, LCap, LPresort: Integer;
+  LOrdinals, LOrder: code888.session.index.TSessionIndexOrdinals;
 begin
   AMetas := nil;
   AIdx := nil;
@@ -656,7 +662,9 @@ begin
     Exit;
   { Y-T2 对称收敛（skeptic 对账）：阈值只选路（索引 vs 直扫）不再抑制结果——
     未达阈走真源单快照直扫（与 TrySessionFindBrief 同形同谓词同帽，不碰 index.json）；
-    达阈首选索引快照（缺失/损坏读侧自动重建）；TUI 回退保留给 Err/零命中。 }
+    达阈首选索引快照（缺失/损坏读侧自动重建）；TUI 回退保留给 Err/零命中。
+    T-15 接活：两通道同实现——候选帽 200 + 打分排序 + 50 输出帽；索引通道经
+    SessionIndexSearch 单遍（行级预筛 + 早停）并保留行序号，AIdx 仍是全量表下标。 }
   try
     LAll := code888.session.core.ListSessions(AHome, AWorkspaceKey, True);
   except
@@ -668,81 +676,67 @@ begin
       Exit;
     end;
   end;
-  LUseIdx := False;
-  if not code888.session.index.FtsShouldUseIndex(System.Length(LAll)) then
-  begin
-    LIdxSnap := LAll;
-    LUseIdx := True;
-  end;
-  { 达阈：索引快照；失败降级真源快照（重建语义不变） }
-  if not LUseIdx then
+  LNeedle := LowerCase(Trim(AQuery));
+  LPresort := code888.session.index.kFtsRankPresortCap;
+  LMatch := nil;
+  LOrdinals := nil;
+  if code888.session.index.FtsShouldUseIndex(System.Length(LAll)) then
   begin
     try
-      LIdxSnap := code888.session.index.SessionIndexList(AHome, AWorkspaceKey, True);
-      LUseIdx := Length(LIdxSnap) > 0;
+      LMatch := code888.session.index.SessionIndexSearch(AHome, AWorkspaceKey,
+        AQuery, False, LPresort, LOrdinals);
     except
       on E: Exception do
       begin
-        LIdxSnap := nil;
-        LUseIdx := False;
+        LMatch := nil;
+        LOrdinals := nil;
       end;
     end;
-    if not LUseIdx then
-      LIdxSnap := LAll;
+    { T-15 序号对账：AIdx 契约 = 全量真源表下标；边车旧于真源时行序号会漂移，
+      任一命中处 Id 不符即视为快照分叉，整批弃用走真源兜底（零错跳）。 }
+    if System.Length(LMatch) > 0 then
+      for LI := 0 to System.Length(LMatch) - 1 do
+        if (LOrdinals[LI] < 0) or (LOrdinals[LI] > High(LAll)) or
+          (LAll[LOrdinals[LI]].Id <> LMatch[LI].Id) then
+        begin
+          LMatch := nil;
+          LOrdinals := nil;
+          Break;
+        end;
   end;
-  LNeedle := LowerCase(Trim(AQuery));
-  LMatches := 0;
-  for LI := 0 to System.Length(LIdxSnap) - 1 do
-    if (not LIdxSnap[LI].Hidden) and
-      code888.session.core.SessionMetaMatchesQuery(LIdxSnap[LI], LNeedle) then
-      Inc(LMatches);
-  { S-T5 陈旧兜底：索引零命中时复查真源快照（标题经 S.Title 直写绕过 upsert
-    时索引陈旧；真源在手，零额外 IO；真零命中仍空） }
-  if LMatches = 0 then
+  if System.Length(LMatch) = 0 then
   begin
-    for LI := 0 to System.Length(LAll) - 1 do
-      if (not LAll[LI].Hidden) and
-        code888.session.core.SessionMetaMatchesQuery(LAll[LI], LNeedle) then
-        Inc(LMatches);
-    if LMatches = 0 then
-      Exit;
-    LCap := code888.session.index.FtsCapHits(LMatches);
-    if LCap <= 0 then
-      Exit;
-    SetLength(AMetas, LCap);
-    SetLength(AIdx, LCap);
+    { 阈值下（真源单快照）或索引零命中（S-T5 陈旧兜底）：同一真源快照收集 }
     N := 0;
+    SetLength(LMatch, LPresort);
+    SetLength(LOrdinals, LPresort);
     for LI := 0 to System.Length(LAll) - 1 do
     begin
       if (not LAll[LI].Hidden) and
         code888.session.core.SessionMetaMatchesQuery(LAll[LI], LNeedle) then
       begin
-        AMetas[N] := LAll[LI];
-        AIdx[N] := LI;
+        LMatch[N] := LAll[LI];
+        LOrdinals[N] := LI;
         Inc(N);
-        if N >= LCap then
+        if N >= LPresort then
           Break;
       end;
     end;
-    Exit;
+    SetLength(LMatch, N);
+    SetLength(LOrdinals, N);
+    if N = 0 then
+      Exit;
   end;
-  LCap := code888.session.index.FtsCapHits(LMatches);
+  LOrder := code888.session.index.RankSessionOrder(LMatch, AQuery);
+  LCap := System.Length(LOrder);
   if LCap <= 0 then
     Exit;
   SetLength(AMetas, LCap);
   SetLength(AIdx, LCap);
-  N := 0;
-  for LI := 0 to System.Length(LIdxSnap) - 1 do
+  for LI := 0 to LCap - 1 do
   begin
-    if (not LIdxSnap[LI].Hidden) and
-      code888.session.core.SessionMetaMatchesQuery(LIdxSnap[LI], LNeedle) then
-    begin
-      AMetas[N] := LIdxSnap[LI];
-      AIdx[N] := LI;
-      Inc(N);
-      if N >= LCap then
-        Break;
-    end;
+    AMetas[LI] := LMatch[LOrder[LI]];
+    AIdx[LI] := LOrdinals[LOrder[LI]];
   end;
 end;
 

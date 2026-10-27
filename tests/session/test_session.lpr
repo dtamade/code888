@@ -5334,6 +5334,327 @@ begin
   end;
 end;
 
+{ T-15 行级预筛精确性：ASCII 无转义查询走原始行快筛（大小写不敏感）；
+  `"`/`\`/非 ASCII 查询自动退回逐行全解析（JSON 只转义这些字节 + DEL，
+  故快筛零漏召回）。三条腿都对齐真源谓词结果：
+  ① 快筛跳过「无 needle 的坏 meta 行」仍全召回（证明预筛未全解析）；
+  ② 不安全查询命中坏行即 stale 回退并 best-effort 回填边车；
+  ③ torn-tail 同样 stale 回退 + 自愈。 }
+procedure TestT15PrefilterExactness;
+var
+  Home, WKey, JPath: string;
+  S: TSession;
+  Got: TSessionMetaArray;
+  Ids: string;
+
+  function IdList(const A: TSessionMetaArray): string;
+  var
+    J: Integer;
+  begin
+    Result := '';
+    for J := 0 to High(A) do
+      Result := Result + A[J].Id + ',';
+  end;
+
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t15pre-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t15pre');
+  S := CreatePersistedSession(Home, '/ws/t15pre', 'p1');
+  S.Title := 'He said "hello" loudly';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/t15pre', 'p2');
+  S.Title := 'path C:\temp\alpha';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/t15pre', 'p3');
+  S.Title := '修复测试 alpha';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/t15pre', 'p4');
+  S.Title := 'ALPHA upper';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/t15pre', 'p5');
+  S.Title := 'café alpha';
+  S.SaveMeta;
+  S.Free;
+  S := CreatePersistedSession(Home, '/ws/t15pre', 'p6');
+  S.Title := 'plain filler';
+  S.SaveMeta;
+  S.Free;
+  try
+    { 建索引（读侧重建双写），后续查询走边车首选路 }
+    Got := SessionIndexList(Home, WKey, False);
+    CheckEqual(Int64(6), Int64(Length(Got)), 'index built');
+    JPath := SessionIndexJsonlPath(Home, WKey);
+    CheckTrue(FileExists(JPath), 'sidecar written');
+
+    { ① 快筛路：小写/大写 ASCII 查询同样命中（AsciiCiEq 双向折叠） }
+    Got := SessionIndexFind(Home, WKey, 'alpha', False);
+    CheckEqual(Int64(4), Int64(Length(Got)), 'ascii prefilter hits 4');
+    Ids := IdList(Got);
+    CheckTrue(Pos('p2,', Ids) = 1, 'hit p2 first: ' + Ids);
+    Got := SessionIndexFind(Home, WKey, 'ALPHA', False);
+    CheckEqual(Int64(4), Int64(Length(Got)), 'uppercase query same recall');
+
+    { ① 证明：尾插「信封合法但 meta 非法且无 needle」行后，快筛仍全召回且
+      不触发全解析（行保留 = 未走 stale 回填）。 }
+    AppendFileText(JPath, #10 + '{"id":123}');
+    CheckTrue(Pos('{"id":123}', ReadFileText(JPath)) > 0, 'corrupt line planted');
+    Got := SessionIndexFind(Home, WKey, 'alpha', False);
+    CheckEqual(Int64(4), Int64(Length(Got)), 'prefilter skips non-matching junk');
+    CheckTrue(Pos('{"id":123}', ReadFileText(JPath)) > 0,
+      'prefilter did not parse all lines');
+
+    { ② 不安全查询（非 ASCII）即全解析腿：坏行触发 stale → 回退真源 + 自愈 }
+    Got := SessionIndexFind(Home, WKey, 'café', False);
+    CheckEqual(Int64(1), Int64(Length(Got)), 'unicode query falls back');
+    CheckEqual('p5', Got[0].Id, 'unicode hit');
+    CheckTrue(Pos('{"id":123}', ReadFileText(JPath)) = 0,
+      'stale fallback healed sidecar');
+
+    { 含 `"` / `\` 的查询同走全解析腿，零漏召回 }
+    Got := SessionIndexFind(Home, WKey, '"hello"', False);
+    CheckEqual(Int64(1), Int64(Length(Got)), 'quoted query recall');
+    CheckEqual('p1', Got[0].Id, 'quoted hit');
+    Got := SessionIndexFind(Home, WKey, '\temp', False);
+    CheckEqual(Int64(1), Int64(Length(Got)), 'backslash query recall');
+    CheckEqual('p2', Got[0].Id, 'backslash hit');
+
+    { ③ torn-tail：信封失败即 stale 回退 + 自愈 }
+    AppendFileText(JPath, #10 + '{"id":"torn"');
+    Got := SessionIndexFind(Home, WKey, 'alpha', False);
+    CheckEqual(Int64(4), Int64(Length(Got)), 'torn tail still full recall');
+    CheckTrue(Pos('{"id":"torn"', ReadFileText(JPath)) = 0,
+      'torn tail healed');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ T-15 行序号与命中帽：SessionIndexSearch 的 AOrdinals = 索引快照行号
+  （隐藏行照常占号），生产 AIdx 由此换算全量表下标；AMaxMatches 早停结果
+  与无界结果前缀一致。 }
+procedure TestT15SearchOrdinalsAndCap;
+var
+  Home, WKey: string;
+  S: TSession;
+  I: Integer;
+  Big, Small: TSessionMetaArray;
+  BigOrd, SmallOrd: TSessionIndexOrdinals;
+  List, Full, Visible: TSessionMetaArray;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t15ord-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t15ord');
+  for I := 0 to 119 do
+  begin
+    S := CreatePersistedSession(Home, '/ws/t15ord', 'o' + IntToStr(I));
+    if I < 110 then
+      S.Title := 'needle hit ' + IntToStr(I)
+    else
+      S.Title := 'filler ' + IntToStr(I);
+    S.SaveMeta;
+    S.Free;
+  end;
+  try
+    List := SessionIndexList(Home, WKey, False);
+    CheckEqual(Int64(120), Int64(Length(List)), 'index built');
+    Big := SessionIndexSearch(Home, WKey, 'needle', False, 0, BigOrd);
+    CheckEqual(Int64(110), Int64(Length(Big)), 'unbounded hits');
+    CheckEqual(Int64(110), Int64(Length(BigOrd)), 'ordinals aligned');
+    for I := 0 to High(Big) do
+    begin
+      CheckTrue((BigOrd[I] >= 0) and (BigOrd[I] < 120), 'ordinal in range');
+      CheckEqual(List[BigOrd[I]].Id, Big[I].Id, 'ordinal maps snapshot row');
+      if I > 0 then
+        CheckTrue(BigOrd[I] > BigOrd[I - 1], 'ordinals strictly increasing');
+    end;
+    Small := SessionIndexSearch(Home, WKey, 'needle', False, 7, SmallOrd);
+    CheckEqual(Int64(7), Int64(Length(Small)), 'cap early stop');
+    for I := 0 to 6 do
+    begin
+      CheckEqual(Big[I].Id, Small[I].Id, 'cap keeps index order');
+      CheckEqual(Int64(BigOrd[I]), Int64(SmallOrd[I]), 'cap ordinals prefix');
+    end;
+
+    { 隐藏行仍占行号（全量表下标口径），召回排除；写路径增量 upsert 使边车可见 }
+    S := LoadSession(Home, WKey, 'o5');
+    S.Hidden := True;
+    S.SaveMeta;
+    S.Free;
+    CheckTrue(SessionIndexUpdate(Home, WKey, 'o5'), 'hidden upsert');
+    Big := SessionIndexSearch(Home, WKey, 'needle', False, 0, BigOrd);
+    CheckEqual(Int64(109), Int64(Length(Big)), 'hidden excluded');
+    List := SessionIndexList(Home, WKey, True);
+    CheckEqual(Int64(120), Int64(Length(List)), 'full table keeps hidden');
+    for I := 0 to High(Big) do
+      CheckEqual(List[BigOrd[I]].Id, Big[I].Id, 'ordinal still full-table row');
+    Big := SessionIndexSearch(Home, WKey, 'needle', True, 0, BigOrd);
+    CheckEqual(Int64(110), Int64(Length(Big)), 'include hidden returns all');
+
+    { 空 query 即快照原序（帽仍生效；同秒序以快照自身为准，不假定 id 序） }
+    Full := SessionIndexList(Home, WKey, True);
+    Visible := SessionIndexSearch(Home, WKey, '', False, 0, BigOrd);
+    CheckEqual(Int64(119), Int64(Length(Visible)), 'empty query hides hidden');
+    Small := SessionIndexSearch(Home, WKey, '', False, 5, SmallOrd);
+    CheckEqual(Int64(5), Int64(Length(Small)), 'empty query cap');
+    for I := 0 to 4 do
+    begin
+      CheckEqual(Visible[I].Id, Small[I].Id, 'empty cap keeps snapshot order');
+      CheckEqual(Int64(BigOrd[I]), Int64(SmallOrd[I]), 'empty cap ordinals prefix');
+      CheckEqual(Full[SmallOrd[I]].Id, Small[I].Id, 'empty ordinal maps full row');
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ T-15 生产调用链召回等价：TrySessionFindBrief / GlobalSearchSessionBriefs /
+  FindRanked 三面同结果（同谓词 + 候选帽 200 + 打分 + 输出帽 50），并与
+  「真源单快照 + 同谓词 + 同排序」参照逐条一致。 }
+procedure TestT15ProductionRecallEquivalence;
+var
+  Home, WKey, Err: string;
+  S: TSession;
+  I: Integer;
+  Briefs, Briefs2: TSessionBriefArray;
+  Ranked, Ref: TSessionMetaArray;
+  All: TSessionMetaArray;
+  Hits: TGlobalSearchSessionHits;
+
+  function BuildRef(const AAll: TSessionMetaArray;
+    const AQuery: string): TSessionMetaArray;
+  var
+    J, N: Integer;
+  begin
+    Result := nil;
+    N := 0;
+    for J := 0 to High(AAll) do
+      if SessionMetaMatchesQuery(AAll[J], LowerCase(AQuery)) then
+      begin
+        SetLength(Result, N + 1);
+        Result[N] := AAll[J];
+        Inc(N);
+        if N >= kFtsRankPresortCap then
+          Break;
+      end;
+    Result := RankSessionMetas(Result, AQuery);
+  end;
+
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t15eq-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t15eq');
+  for I := 0 to 119 do
+  begin
+    S := CreatePersistedSession(Home, '/ws/t15eq', 'e' + IntToStr(I));
+    case I mod 4 of
+      0: S.Title := 'needle needle needle dense ' + IntToStr(I);
+      1: S.Title := 'needle sparse ' + IntToStr(I) +
+        ' filler filler filler filler filler filler';
+      2: S.Title := 'needle ' + IntToStr(I);
+    else
+      S.Title := 'filler ' + IntToStr(I);
+    end;
+    S.SaveMeta;
+    S.Free;
+  end;
+  try
+    All := ListSessions(Home, WKey, True);
+    CheckEqual(Int64(120), Int64(Length(All)), 'fixture sessions');
+    Briefs := TrySessionFindBrief(Home, WKey, 'needle', False, Err);
+    CheckEqual('', Err, 'production search ok');
+    CheckEqual(Int64(50), Int64(Length(Briefs)), 'production 50 cap');
+    Ranked := SessionIndexFindRanked(Home, WKey, 'needle', False);
+    CheckEqual(Int64(Length(Ranked)), Int64(Length(Briefs)), 'brief == ranked len');
+    for I := 0 to High(Ranked) do
+      CheckEqual(Ranked[I].Id, Briefs[I].Id, 'brief order == ranked');
+    Ref := BuildRef(All, 'needle');
+    CheckEqual(Int64(Length(Ref)), Int64(Length(Briefs)), 'recall set == true source');
+    for I := 0 to High(Ref) do
+      CheckEqual(Ref[I].Id, Briefs[I].Id, 'rank order == true source');
+
+    { TUI 收集面（CollectSearchMatches）同快照同谓词同帽；AIdx 全量表下标 }
+    Briefs2 := GlobalSearchSessionBriefs(Home, WKey, 'needle', Err);
+    CheckEqual('', Err, 'collect search ok');
+    CheckEqual(Int64(Length(Briefs)), Int64(Length(Briefs2)), 'collect len');
+    for I := 0 to High(Briefs) do
+      CheckEqual(Briefs[I].Id, Briefs2[I].Id, 'collect order');
+    Hits := GlobalSearchSessionHits(Home, WKey, 'needle');
+    CheckEqual(Int64(Length(Briefs2)), Int64(Length(Hits)), 'hits len');
+    for I := 0 to High(Hits) do
+    begin
+      CheckTrue((Hits[I] >= 0) and (Hits[I] < 120), 'hit idx in full table');
+      CheckEqual(All[Hits[I]].Id, Briefs2[I].Id, 'AIdx = full-table index');
+    end;
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ T-15 小库（<100 阈值下）走真源路同样排序 + 帽：与 Candidate 帽 200 +
+  RankSessionMetas 参照一致。 }
+procedure TestT15SmallLibRanked;
+var
+  Home, WKey, Err: string;
+  S: TSession;
+  I: Integer;
+  Briefs: TSessionBriefArray;
+  All, Ref: TSessionMetaArray;
+  N: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-t15small-' + IntToStr(Random(1000000)));
+  WKey := EncodeWorkspaceKey('/ws/t15small');
+  for I := 0 to 59 do
+  begin
+    S := CreatePersistedSession(Home, '/ws/t15small', 'm' + IntToStr(I));
+    if I < 30 then
+    begin
+      if I mod 3 = 0 then
+        S.Title := 'needle needle needle ' + IntToStr(I)
+      else
+        S.Title := 'needle ' + IntToStr(I) + ' filler filler filler';
+    end
+    else
+      S.Title := 'filler ' + IntToStr(I);
+    S.SaveMeta;
+    S.Free;
+  end;
+  try
+    All := ListSessions(Home, WKey, True);
+    CheckEqual(Int64(60), Int64(Length(All)), 'small fixture');
+    Briefs := TrySessionFindBrief(Home, WKey, 'needle', False, Err);
+    CheckEqual('', Err, 'small search ok');
+    CheckEqual(Int64(30), Int64(Length(Briefs)), 'small recall');
+    N := 0;
+    SetLength(Ref, 30);
+    for I := 0 to High(All) do
+      if (N < 30) and SessionMetaMatchesQuery(All[I], 'needle') then
+      begin
+        Ref[N] := All[I];
+        Inc(N);
+      end;
+    SetLength(Ref, N);
+    Ref := RankSessionMetas(Ref, 'needle');
+    for I := 0 to High(Ref) do
+      CheckEqual(Ref[I].Id, Briefs[I].Id, 'small lib rank order');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 { S-T5 写路径增量：新建/fork/rename 成功后门面单 peek 单 upsert，
   索引即见无需显式重建；失败降级读侧重建（损坏仍重建腿兜底） }
 procedure TestUpdateOnCreateForkRenameUsesIndex;
@@ -9034,6 +9355,10 @@ begin
   T.Test('K6.3 index corrupt rebuilds', @TestK63IndexCorrupt);
   T.Test('K6.3 index incremental update', @TestK63IndexIncremental);
   T.Test('K6.3 index find', @TestK63IndexFind);
+  T.Test('T-15 prefilter exactness', @TestT15PrefilterExactness);
+  T.Test('T-15 search ordinals and cap', @TestT15SearchOrdinalsAndCap);
+  T.Test('T-15 production recall equivalence', @TestT15ProductionRecallEquivalence);
+  T.Test('T-15 small lib ranked', @TestT15SmallLibRanked);
   T.Test('S-T5 update on create/fork/rename uses index', @TestUpdateOnCreateForkRenameUsesIndex);
   T.Test('K6.10 presence touch list leave', @TestK610PresenceRound);
   T.Test('K6.10 presence corrupt recovers', @TestK610PresenceCorrupt);
