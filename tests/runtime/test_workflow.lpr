@@ -11,15 +11,577 @@ program test_workflow;
 {$I nextpas.core.settings.inc}
 
 uses
+  nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.fs,
+  nextpas.core.path,
   nextpas.core.text.conv,
+  nextpas.core.time,
   code888.protocol,
   code888.version,
+  code888.session,
   code888.runtime.workflow,
+  code888.runtime.workflow.spec,
+  code888.runtime.workflow.run,
+  code888.runtime.workflow.exec,
   code888.runtime.jobs;
+
+type
+  { T-31 假 turn：记录顺序与提示词；可注入失败/取消。 }
+  TFakeTurn = class
+  public
+    Calls: Integer;
+    Titles: TStringArray;
+    Prompts: TStringArray;
+    FailAt: Integer;
+    FailErr: string;
+    CancelAfter: Integer;
+    constructor Create;
+    function Turn(const APhaseTitle, APrompt: string; AIndex: Integer;
+      out AErr: string): Boolean;
+    function Cancelled: Boolean;
+  end;
+
+  TSinkLog = class
+  public
+    Items: TStringArray;
+    procedure Add(const APayload: string);
+  end;
+
+  { 把 runner 的 journal 载荷落进真实 session 事件轨（与 exec 绑定同形）。 }
+  TSessionSink = class
+  public
+    Sess: TSession;
+    procedure Add(const APayload: string);
+  end;
 
 var
   T: TTestSuite;
+
+constructor TFakeTurn.Create;
+begin
+  inherited Create;
+  Calls := 0;
+  FailAt := -1;
+  CancelAfter := -1;
+end;
+
+function TFakeTurn.Turn(const APhaseTitle, APrompt: string; AIndex: Integer;
+  out AErr: string): Boolean;
+var
+  N: Integer;
+begin
+  AErr := '';
+  N := Length(Titles);
+  SetLength(Titles, N + 1);
+  SetLength(Prompts, N + 1);
+  Titles[N] := APhaseTitle;
+  Prompts[N] := APrompt;
+  Inc(Calls);
+  if AIndex = FailAt then
+  begin
+    AErr := FailErr;
+    Exit(False);
+  end;
+  Result := True;
+end;
+
+function TFakeTurn.Cancelled: Boolean;
+begin
+  Result := (CancelAfter >= 0) and (Calls >= CancelAfter);
+end;
+
+procedure TSinkLog.Add(const APayload: string);
+var
+  N: Integer;
+begin
+  N := Length(Items);
+  SetLength(Items, N + 1);
+  Items[N] := APayload;
+end;
+
+procedure TSessionSink.Add(const APayload: string);
+begin
+  if Sess = nil then
+    Exit;
+  Sess.AppendEvent(MakeEvent(Sess.NextId('ev'), '2026-01-01T00:00:00',
+    'runtime', EK_WORKFLOW_JOURNAL, TOwnedJson(APayload)));
+end;
+
+{ ── T-31 夹具 ── }
+
+function NewWorkDir(const AName: string): string;
+begin
+  Result := PathJoin(GetTempDir, 'code888-t31-' + AName + '-' +
+    IntToStr(GetTickCount64));
+  RemoveAll(Result);
+  ForceDirectories(Result);
+end;
+
+function SpecDirOf(const ARoot: string): string;
+begin
+  Result := PathJoin(ARoot, '.code888/workflows');
+  ForceDirectories(Result);
+end;
+
+procedure TestSpecLoad;
+var
+  Root, P, E: string;
+  M: TWorkflowMeta;
+begin
+  Root := NewWorkDir('load');
+  ForceDirectories(SpecDirOf(Root));
+  P := WorkflowSpecPath(Root, 'demo');
+  WriteFileText(P, '{"name":"demo","description":"two steps","phases":[' +
+    '{"title":"gather","detail":"read repo"},{"title":"report"}]}');
+  CheckTrue(LoadWorkflowSpec(P, M, E), 'spec load ok');
+  CheckEqual('demo', M.Name, 'spec name');
+  CheckEqual(Int64(2), Int64(Length(M.Phases)), 'spec phases 2');
+  CheckEqual('gather', M.Phases[0].Title, 'spec title 0');
+  CheckEqual('read repo', M.Phases[0].Detail, 'spec detail 0');
+  CheckEqual('', M.Phases[1].Detail, 'spec detail default empty');
+  CheckTrue(LoadWorkflowSpecByName(Root, 'demo', M, P, E), 'by name ok');
+  CheckTrue(Pos('.code888/workflows/demo.json', P) > 0, 'spec path joined');
+  CheckFalse(LoadWorkflowSpecByName(Root, '../evil', M, P, E),
+    'traversal rejected');
+  CheckTrue(Pos('plain file stem', E) > 0, 'traversal msg');
+  CheckFalse(LoadWorkflowSpecByName(Root, 'missing', M, P, E),
+    'missing spec rejected');
+  CheckTrue(Pos('not found', E) > 0, 'missing msg');
+  RemoveAll(Root);
+end;
+
+procedure TestSpecRejects;
+var
+  Root, P, E, L: string;
+  M: TWorkflowMeta;
+  I: Integer;
+begin
+  Root := NewWorkDir('reject');
+  ForceDirectories(SpecDirOf(Root));
+  P := PathJoin(SpecDirOf(Root), 'x.json');
+  WriteFileText(P, '{not json');
+  CheckFalse(LoadWorkflowSpec(P, M, E), 'bad json rejected');
+  CheckTrue(Pos('invalid JSON', E) > 0, 'bad json msg');
+  WriteFileText(P, '[]');
+  CheckFalse(LoadWorkflowSpec(P, M, E), 'non-object rejected');
+  CheckTrue(Pos('JSON object', E) > 0, 'non-object msg');
+  WriteFileText(P, '{"name":"","phases":[{"title":"a"}]}');
+  CheckFalse(LoadWorkflowSpec(P, M, E), 'empty name rejected');
+  CheckTrue(Pos('non-empty string', E) > 0, 'empty name msg');
+  WriteFileText(P, '{"name":"x","bogus":1,"phases":[{"title":"a"}]}');
+  CheckFalse(LoadWorkflowSpec(P, M, E), 'unknown top field rejected');
+  CheckTrue(Pos('unknown field "bogus"', E) > 0, 'unknown top field msg');
+  WriteFileText(P, '{"name":"x","phases":[]}');
+  CheckFalse(LoadWorkflowSpec(P, M, E), 'empty phases rejected');
+  CheckTrue(Pos('non-empty array', E) > 0, 'empty phases msg');
+  WriteFileText(P, '{"name":"x","phases":[{"title":""}]}');
+  CheckFalse(LoadWorkflowSpec(P, M, E), 'empty title rejected');
+  CheckTrue(Pos('title must be', E) > 0, 'empty title msg');
+  WriteFileText(P, '{"name":"x","phases":[{"title":"a","bogus":1}]}');
+  CheckFalse(LoadWorkflowSpec(P, M, E), 'unknown phase field rejected');
+  CheckTrue(Pos('phase 0 unknown field "bogus"', E) > 0,
+    'unknown phase field msg');
+  WriteFileText(P, '{"name":"x","phases":[{"title":"run sleep(1)"}]}');
+  CheckFalse(LoadWorkflowSpec(P, M, E), 'banned content rejected');
+  CheckTrue(Pos('workflow banned', E) > 0, 'banned content msg');
+  L := '{"name":"big","phases":[';
+  for I := 0 to CODE888_WORKFLOW_MAX_PHASES do
+  begin
+    if I > 0 then
+      L := L + ',';
+    L := L + '{"title":"p' + IntToStr(I) + '"}';
+  end;
+  L := L + ']}';
+  WriteFileText(P, L);
+  CheckFalse(LoadWorkflowSpec(P, M, E), 'over phase cap rejected');
+  CheckTrue(Pos('too many phases', E) > 0, 'over phase cap msg');
+  RemoveAll(Root);
+end;
+
+procedure TestSpecDiscover;
+var
+  Root, Dir: string;
+  Infos: TWorkflowSpecInfoArray;
+begin
+  Root := NewWorkDir('discover');
+  Dir := SpecDirOf(Root);
+  WriteFileText(PathJoin(Dir, 'b.json'),
+    '{"name":"b","phases":[{"title":"one"}]}');
+  WriteFileText(PathJoin(Dir, 'a.json'),
+    '{"name":"a","phases":[{"title":"one"},{"title":"two"}]}');
+  WriteFileText(PathJoin(Dir, 'z.json'), '{bad');
+  Infos := DiscoverWorkflowSpecs(Root);
+  CheckEqual(Int64(3), Int64(Length(Infos)), 'discover 3 specs');
+  CheckEqual('a', Infos[0].Name, 'sorted a');
+  CheckEqual('b', Infos[1].Name, 'sorted b');
+  CheckEqual('z', Infos[2].Name, 'sorted z');
+  CheckTrue(Infos[0].Valid, 'a valid');
+  CheckEqual(Int64(2), Int64(Infos[0].PhaseCount), 'a phases');
+  CheckFalse(Infos[2].Valid, 'z invalid');
+  CheckTrue(Pos('a phases=2', WorkflowSpecListLine(Infos[0])) = 1,
+    'valid list line');
+  CheckTrue(Pos('! z.json invalid:', WorkflowSpecListLine(Infos[2])) = 1,
+    'invalid list line');
+  CheckEqual(Int64(0), Int64(Length(DiscoverWorkflowSpecs(
+    PathJoin(Root, 'none')))), 'missing dir empty');
+  RemoveAll(Root);
+end;
+
+procedure FillDemoMeta(out M: TWorkflowMeta);
+begin
+  M := Default(TWorkflowMeta);
+  M.Name := 'demo';
+  SetLength(M.Phases, 2);
+  M.Phases[0].Title := 'gather';
+  M.Phases[0].Detail := 'read repo';
+  M.Phases[1].Title := 'report';
+end;
+
+procedure TestRunnerTwoSteps;
+var
+  M: TWorkflowMeta;
+  Fake: TFakeTurn;
+  Sink: TSinkLog;
+  Runner: TWorkflowRunner;
+  R: TWorkflowRunResult;
+begin
+  FillDemoMeta(M);
+  Fake := TFakeTurn.Create;
+  Sink := TSinkLog.Create;
+  Runner := TWorkflowRunner.Create(M, 0);
+  try
+    R := Runner.Execute(@Fake.Turn, @Sink.Add, nil);
+    CheckTrue(R.Ok, 'run ok');
+    CheckEqual(Int64(2), Int64(R.Steps), 'run steps 2');
+    CheckEqual(Int64(2), Int64(Fake.Calls), 'turn calls 2');
+    CheckEqual(WorkflowPhasePrompt(M, 0), Fake.Prompts[0], 'prompt 0');
+    CheckEqual(WorkflowPhasePrompt(M, 1), Fake.Prompts[1], 'prompt 1');
+    CheckEqual(Int64(6), Int64(Length(Sink.Items)), 'events 6');
+    CheckTrue(Pos('"kind":"run_started"', Sink.Items[0]) > 0, 'ev0 started');
+    CheckTrue(Pos('"kind":"Phase"', Sink.Items[1]) > 0, 'ev1 phase');
+    CheckTrue(Pos('"kind":"step_finished"', Sink.Items[2]) > 0, 'ev2 step');
+    CheckTrue(Pos('"kind":"Phase"', Sink.Items[3]) > 0, 'ev3 phase');
+    CheckTrue(Pos('"kind":"step_finished"', Sink.Items[4]) > 0, 'ev4 step');
+    CheckTrue(Pos('"kind":"run_finished"', Sink.Items[5]) > 0,
+      'ev5 finished');
+    CheckEqual(Int64(6), Int64(Runner.Journal.Count), 'journal 6');
+  finally
+    Runner.Free;
+    Sink.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TestRunnerMaxSteps;
+var
+  M: TWorkflowMeta;
+  Fake: TFakeTurn;
+  Sink: TSinkLog;
+  Runner: TWorkflowRunner;
+  R: TWorkflowRunResult;
+  E: string;
+begin
+  FillDemoMeta(M);
+  SetLength(M.Phases, 3);
+  M.Phases[2].Title := 'third';
+  Fake := TFakeTurn.Create;
+  Sink := TSinkLog.Create;
+  Runner := TWorkflowRunner.Create(M, 2);
+  try
+    CheckFalse(Runner.Validate(E), 'over cap invalid');
+    CheckTrue(Pos('max_steps', E) > 0, 'over cap msg');
+    R := Runner.Execute(@Fake.Turn, @Sink.Add, nil);
+    CheckFalse(R.Ok, 'over cap not ok');
+    CheckEqual(Int64(0), Int64(Length(Sink.Items)), 'over cap zero events');
+    CheckEqual(Int64(0), Int64(Fake.Calls), 'over cap zero calls');
+  finally
+    Runner.Free;
+    Sink.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TestRunnerPhaseFailure;
+var
+  M: TWorkflowMeta;
+  Fake: TFakeTurn;
+  Sink: TSinkLog;
+  Runner: TWorkflowRunner;
+  R: TWorkflowRunResult;
+begin
+  FillDemoMeta(M);
+  Fake := TFakeTurn.Create;
+  Fake.FailAt := 1;
+  Fake.FailErr := 'provider exploded';
+  Sink := TSinkLog.Create;
+  Runner := TWorkflowRunner.Create(M, 0);
+  try
+    R := Runner.Execute(@Fake.Turn, @Sink.Add, nil);
+    CheckFalse(R.Ok, 'failure not ok');
+    CheckEqual(Int64(1), Int64(R.FailedIndex), 'failed index 1');
+    CheckEqual(Int64(1), Int64(R.Steps), 'steps 1');
+    CheckTrue(Pos('provider exploded', R.Error) > 0, 'error text');
+    CheckEqual(Int64(6), Int64(Length(Sink.Items)), 'failure events 6');
+    CheckTrue(Pos('"kind":"step_finished"', Sink.Items[4]) > 0, 'ev4 step');
+    CheckTrue(Pos('ok\":false', Sink.Items[4]) > 0, 'ev4 ok=false');
+    CheckTrue(Pos('"kind":"run_failed"', Sink.Items[5]) > 0, 'ev5 failed');
+  finally
+    Runner.Free;
+    Sink.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TestRunnerCancelled;
+var
+  M: TWorkflowMeta;
+  Fake: TFakeTurn;
+  Sink: TSinkLog;
+  Runner: TWorkflowRunner;
+  R: TWorkflowRunResult;
+begin
+  FillDemoMeta(M);
+  Fake := TFakeTurn.Create;
+  Fake.CancelAfter := 1;
+  Sink := TSinkLog.Create;
+  Runner := TWorkflowRunner.Create(M, 0);
+  try
+    R := Runner.Execute(@Fake.Turn, @Sink.Add, @Fake.Cancelled);
+    CheckFalse(R.Ok, 'cancel not ok');
+    CheckTrue(R.Cancelled, 'cancelled flag');
+    CheckEqual(Int64(1), Int64(R.Steps), 'cancel steps 1');
+    CheckEqual(Int64(1), Int64(Fake.Calls), 'cancel one turn');
+    CheckEqual(Int64(4), Int64(Length(Sink.Items)), 'cancel events 4');
+    CheckTrue(Pos('"kind":"run_cancelled"', Sink.Items[3]) > 0,
+      'ev3 cancelled');
+  finally
+    Runner.Free;
+    Sink.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TestRunnerCancelMidPhase;
+var
+  M: TWorkflowMeta;
+  Fake: TFakeTurn;
+  Sink: TSinkLog;
+  Runner: TWorkflowRunner;
+  R: TWorkflowRunResult;
+begin
+  { TUI Esc 在 phase turn 内打断：turn 回报失败 + 取消位已置 → 必须落
+    run_cancelled（用户取消不得伪装成 run_failed）。 }
+  FillDemoMeta(M);
+  Fake := TFakeTurn.Create;
+  Fake.FailAt := 0;
+  Fake.FailErr := 'turn cancelled';
+  Fake.CancelAfter := 1;
+  Sink := TSinkLog.Create;
+  Runner := TWorkflowRunner.Create(M, 0);
+  try
+    R := Runner.Execute(@Fake.Turn, @Sink.Add, @Fake.Cancelled);
+    CheckFalse(R.Ok, 'mid-phase cancel not ok');
+    CheckTrue(R.Cancelled, 'mid-phase cancelled flag');
+    CheckEqual(Int64(0), Int64(R.Steps), 'mid-phase cancelled steps');
+    CheckEqual(Int64(3), Int64(Length(Sink.Items)),
+      'mid-phase cancel events 3');
+    CheckTrue(Pos('"kind":"run_cancelled"', Sink.Items[2]) > 0,
+      'mid-phase last event cancelled');
+    CheckTrue(Pos('run_failed', Sink.Items[2]) = 0,
+      'mid-phase no run_failed');
+  finally
+    Runner.Free;
+    Sink.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TestRunnerNoPhases;
+var
+  M: TWorkflowMeta;
+  Fake: TFakeTurn;
+  Sink: TSinkLog;
+  Runner: TWorkflowRunner;
+  R: TWorkflowRunResult;
+  E: string;
+begin
+  M := Default(TWorkflowMeta);
+  M.Name := 'empty';
+  Fake := TFakeTurn.Create;
+  Sink := TSinkLog.Create;
+  Runner := TWorkflowRunner.Create(M, 0);
+  try
+    CheckFalse(Runner.Validate(E), 'no phases invalid');
+    CheckEqual(kWorkflowRunNoPhasesText, E, 'no phases msg');
+    R := Runner.Execute(@Fake.Turn, @Sink.Add, nil);
+    CheckFalse(R.Ok, 'no phases not ok');
+    CheckEqual(Int64(0), Int64(Length(Sink.Items)), 'no phases zero events');
+  finally
+    Runner.Free;
+    Sink.Free;
+    Fake.Free;
+  end;
+end;
+
+procedure TestPhasePrompt;
+var
+  M: TWorkflowMeta;
+begin
+  FillDemoMeta(M);
+  CheckEqual('Workflow: demo'#10'Phase 1/2: gather'#10#10'read repo',
+    WorkflowPhasePrompt(M, 0), 'prompt with detail');
+  CheckEqual('Workflow: demo'#10'Phase 2/2: report',
+    WorkflowPhasePrompt(M, 1), 'prompt without detail');
+  CheckEqual('', WorkflowPhasePrompt(M, 9), 'prompt oob empty');
+end;
+
+procedure AppendJournalPayload(ASess: TSession; const AKind, AValue: string);
+var
+  E: TWorkflowJournalEntry;
+begin
+  E.Seq := 1;
+  E.Kind := AKind;
+  E.Value := AValue;
+  E.Hash := '';
+  ASess.AppendEvent(MakeEvent(ASess.NextId('ev'), '2026-01-01T00:00:00',
+    'runtime', EK_WORKFLOW_JOURNAL,
+    TOwnedJson(WorkflowJournalToEventPayload(E))));
+end;
+
+procedure TestStatusForSession;
+var
+  Home, Root: string;
+  S: TSession;
+  M: TWorkflowMeta;
+  Fake: TFakeTurn;
+  Sink: TSessionSink;
+  Runner: TWorkflowRunner;
+  R: TWorkflowRunResult;
+  St: TWorkflowStatus;
+begin
+  Home := NewWorkDir('status');
+  Root := PathJoin(Home, 'ws');
+  ForceDirectories(Root);
+  S := OpenOrCreateSession(Home, Root, 'wf-status');
+  try
+    St := WorkflowStatusForSession(S);
+    CheckEqual(kWorkflowStateNone, St.State, 'status none');
+    CheckEqual(kWorkflowNoRunsText, WorkflowStatusLine(St), 'status none line');
+
+    FillDemoMeta(M);
+    Fake := TFakeTurn.Create;
+    Sink := TSessionSink.Create;
+    Sink.Sess := S;
+    Runner := TWorkflowRunner.Create(M, 0);
+    try
+      R := Runner.Execute(@Fake.Turn, @Sink.Add, nil);
+      CheckTrue(R.Ok, 'status run ok');
+    finally
+      Runner.Free;
+      Sink.Free;
+      Fake.Free;
+    end;
+    St := WorkflowStatusForSession(S);
+    CheckEqual(kWorkflowStateFinished, St.State, 'status finished');
+    CheckEqual('demo', St.Name, 'status name');
+    CheckEqual(Int64(2), Int64(St.Steps), 'status steps');
+    CheckEqual(Int64(2), Int64(St.Phases), 'status phases');
+    CheckEqual('', St.Error, 'status no error');
+    CheckEqual('workflow demo finished steps=2', WorkflowStatusLine(St),
+      'status line');
+
+    { 最近一次运行覆盖上一次：失败 run 的终态事件是事实来源。 }
+    Fake := TFakeTurn.Create;
+    Fake.FailAt := 1;
+    Fake.FailErr := 'provider exploded';
+    Sink := TSessionSink.Create;
+    Sink.Sess := S;
+    Runner := TWorkflowRunner.Create(M, 0);
+    try
+      R := Runner.Execute(@Fake.Turn, @Sink.Add, nil);
+      CheckFalse(R.Ok, 'status fail run');
+    finally
+      Runner.Free;
+      Sink.Free;
+      Fake.Free;
+    end;
+    St := WorkflowStatusForSession(S);
+    CheckEqual(kWorkflowStateFailed, St.State, 'status failed');
+    CheckEqual(Int64(1), Int64(St.Steps), 'status failed steps');
+    CheckTrue(Pos('provider exploded', St.Error) > 0, 'status failed error');
+    CheckTrue(Pos('workflow demo failed steps=1 error=',
+      WorkflowStatusLine(St)) = 1, 'status failed line');
+
+    Fake := TFakeTurn.Create;
+    Fake.CancelAfter := 1;
+    Sink := TSessionSink.Create;
+    Sink.Sess := S;
+    Runner := TWorkflowRunner.Create(M, 0);
+    try
+      R := Runner.Execute(@Fake.Turn, @Sink.Add, @Fake.Cancelled);
+      CheckTrue(R.Cancelled, 'status cancel run');
+    finally
+      Runner.Free;
+      Sink.Free;
+      Fake.Free;
+    end;
+    St := WorkflowStatusForSession(S);
+    CheckEqual(kWorkflowStateCancelled, St.State, 'status cancelled');
+    CheckEqual(Int64(1), Int64(St.Steps), 'status cancelled steps');
+  finally
+    S.Free;
+    RemoveAll(Home);
+  end;
+
+  { 终态事件自带 name/steps：run_started 落在事件窗口外也可自证。 }
+  Home := NewWorkDir('status-solo');
+  Root := PathJoin(Home, 'ws');
+  ForceDirectories(Root);
+  S := OpenOrCreateSession(Home, Root, 'wf-solo');
+  try
+    AppendJournalPayload(S, kWorkflowRunFinished,
+      '{"name":"solo","steps":3}');
+    St := WorkflowStatusForSession(S);
+    CheckEqual(kWorkflowStateFinished, St.State, 'solo finished');
+    CheckEqual('solo', St.Name, 'solo name');
+    CheckEqual(Int64(3), Int64(St.Steps), 'solo steps');
+    CheckEqual(Int64(0), Int64(St.Phases), 'solo phases unknown');
+
+    { 命名过滤：后续别的 run 不覆盖指定 name 的历史终态。 }
+    AppendJournalPayload(S, kWorkflowRunFailed,
+      '{"name":"other","steps":0,"error":"boom"}');
+    St := WorkflowStatusForSessionNamed(S, 'solo');
+    CheckEqual(kWorkflowStateFinished, St.State, 'named solo still finished');
+    CheckEqual('solo', St.Name, 'named solo name');
+    St := WorkflowStatusForSession(S);
+    CheckEqual(kWorkflowStateFailed, St.State, 'latest overall is other');
+    CheckEqual('other', St.Name, 'latest overall name');
+  finally
+    S.Free;
+    RemoveAll(Home);
+  end;
+
+  { 只有 run_started + step_finished = 进行中（incomplete）。 }
+  Home := NewWorkDir('status-inc');
+  Root := PathJoin(Home, 'ws');
+  ForceDirectories(Root);
+  S := OpenOrCreateSession(Home, Root, 'wf-inc');
+  try
+    AppendJournalPayload(S, kWorkflowRunStarted,
+      '{"name":"demo","phases":2,"max_steps":0}');
+    AppendJournalPayload(S, kWorkflowRunStepFinished,
+      '{"name":"demo","index":0,"title":"gather","ok":true}');
+    St := WorkflowStatusForSession(S);
+    CheckEqual(kWorkflowStateIncomplete, St.State, 'incomplete state');
+    CheckEqual(Int64(1), Int64(St.Steps), 'incomplete steps');
+    CheckEqual(Int64(2), Int64(St.Phases), 'incomplete phases');
+  finally
+    S.Free;
+    RemoveAll(Home);
+  end;
+end;
+
 
 procedure TestDefaultOff;
 begin
@@ -304,6 +866,17 @@ begin
   T.Test('host channels seven', @TestHostChannels);
   T.Test('jobs journal compatible D32', @TestJobsJournalCompatible);
   T.Test('P2-154 validate texts single-source', @TestValidateTextsSingleSource);
+  T.Test('T-31 spec load', @TestSpecLoad);
+  T.Test('T-31 spec rejects', @TestSpecRejects);
+  T.Test('T-31 spec discover sorted', @TestSpecDiscover);
+  T.Test('T-31 runner two steps order', @TestRunnerTwoSteps);
+  T.Test('T-31 runner max_steps fail-fast', @TestRunnerMaxSteps);
+  T.Test('T-31 runner phase failure', @TestRunnerPhaseFailure);
+  T.Test('T-31 runner cancelled at boundary', @TestRunnerCancelled);
+  T.Test('T-31 runner cancelled mid-phase', @TestRunnerCancelMidPhase);
+  T.Test('T-31 runner no phases', @TestRunnerNoPhases);
+  T.Test('T-31 phase prompt', @TestPhasePrompt);
+  T.Test('T-31 status for session', @TestStatusForSession);
   if not T.Run then
     Halt(1);
 end.

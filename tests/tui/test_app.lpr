@@ -64,6 +64,11 @@ begin
   CheckTrue(TuiCommandParse('/jobs list') = tcJobs, 'jobs with arg');
   CheckTrue(TuiCommandParse('/mcps') = tcMcps, 'mcps');
   CheckTrue(TuiCommandParse('/mcps list') = tcMcps, 'mcps with arg');
+  CheckTrue(TuiCommandParse('/workflow') = tcWorkflow, 'workflow');
+  CheckTrue(TuiCommandParse('/workflow run demo') = tcWorkflow,
+    'workflow with arg');
+  CheckEqual('/workflow [list|status [name]|run <name>]',
+    TuiCommandName(tcWorkflow), 'workflow name');
   CheckEqual('/jobs [list]', TuiCommandName(tcJobs), 'jobs name');
   CheckTrue(TuiCommandParse('/animationsbogus') = tcUnknown,
     'prefix is not a match');
@@ -642,6 +647,46 @@ begin
   CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'bogus usage note');
 end;
 
+{ T-31：/workflow —— 无参/list 发规格列表效果；status 可带 name；
+  run 必带 name；其余子式回用法提示。 }
+procedure TestWorkflowSlash;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/workflow'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efWorkflowList), 'bare /workflow list');
+  CheckEqual('', Fx[0].Payload, 'bare workflow empty payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/workflow list'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efWorkflowList), 'list effect');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/workflow status'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efWorkflowStatus), 'status effect');
+  CheckEqual('', Fx[0].Payload, 'status empty payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/workflow status demo'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efWorkflowStatus), 'status name effect');
+  CheckEqual('demo', Fx[0].Payload, 'status name payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/workflow run demo'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efWorkflowRun), 'run effect');
+  CheckEqual('demo', Fx[0].Payload, 'run name payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/workflow run'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'run without name usage');
+  CheckTrue(Pos('/workflow', Fx[0].Payload) > 0, 'usage names command');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/workflow status a b'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'extra args usage');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/workflow bogus'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'bogus workflow usage');
+end;
+
 { S37：/compact 一键折叠；/help 打开命令菜单 }
 procedure TestSlashHelpCompact;
 var
@@ -884,6 +929,7 @@ begin
   T.Test('slash help/compact (M13 S37)', @TestSlashHelpCompact);
   T.Test('model slash (T-23)', @TestModelSlash);
   T.Test('mcps slash (T-24)', @TestMcpsSlash);
+  T.Test('workflow slash (T-31)', @TestWorkflowSlash);
   T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
   T.Test('fold toggle (M13 S12)', @TestFoldToggle);

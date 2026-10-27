@@ -2514,6 +2514,202 @@ begin
   end;
 end;
 
+procedure TestLoopWorkflowEffects;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  WfIf: IWorkflowPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run narrow QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap narrow QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold narrow QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work narrow QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold narrow QI');
+  CheckTrue(Fake.GetInterface(IWorkflowPort, WfIf), 'workflow narrow QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th, nil, WfIf);
+  RunIf := nil;
+  SnapIf := nil;
+  FoldIf := nil;
+  WorkIf := nil;
+  TreeIf := nil;
+  WfIf := nil;
+  try
+    Fake.FakeWorkflowListNote := 'demo phases=2';
+    E.Kind := efWorkflowList;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'workflow list dispatches');
+    CheckEqual('demo phases=2', Sess.CopyHint, 'list hint from port');
+
+    Fake.FakeWorkflowStatusNote := 'workflow demo finished steps=2';
+    E.Kind := efWorkflowStatus;
+    E.Payload := 'demo';
+    CheckTrue(Lp.FireEffectForTest(E), 'workflow status dispatches');
+    CheckEqual(1, System.Length(Fake.WorkflowStatusCalls), 'status called once');
+    CheckEqual('demo', Fake.WorkflowStatusCalls[0], 'status name forwarded');
+    CheckEqual('workflow demo finished steps=2', Sess.CopyHint,
+      'status hint from port');
+
+    Fake.FakeWorkflowRunNote := 'workflow demo started (2 phases)';
+    E.Kind := efWorkflowRun;
+    E.Payload := 'demo';
+    CheckTrue(Lp.FireEffectForTest(E), 'workflow run dispatches');
+    CheckEqual(1, System.Length(Fake.WorkflowRunCalls), 'run called once');
+    CheckEqual('demo', Fake.WorkflowRunCalls[0], 'run name forwarded');
+    CheckEqual('workflow demo started (2 phases)', Sess.CopyHint,
+      'run start hint');
+
+    Fake.FakeWorkflowRunOk := False;
+    Fake.FakeWorkflowRunNote := 'workflow: demo not found';
+    E.Kind := efWorkflowRun;
+    E.Payload := 'missing';
+    CheckTrue(Lp.FireEffectForTest(E), 'failed run still dispatches');
+    CheckEqual('workflow: demo not found', Sess.CopyHint, 'run failure hint');
+
+    { 完成回执：worker 只落单槽，OnTick 取走一次；第二次空槽零覆盖。 }
+    Fake.FakeWorkflowResult := 'workflow demo finished steps=2';
+    Lp.FireTick;
+    CheckEqual('workflow demo finished steps=2', Sess.CopyHint,
+      'tick surfaces workflow result');
+    Sess.SetCopyHint('keep');
+    Lp.FireTick;
+    CheckEqual('keep', Sess.CopyHint, 'empty slot does not overwrite hint');
+  finally
+    Lp.Free;
+    Sess.Free;
+    RunIf := nil;
+    SnapIf := nil;
+    FoldIf := nil;
+    WorkIf := nil;
+    TreeIf := nil;
+    WfIf := nil;
+    Fake := nil;
+  end;
+
+  { 窄口缺席：明确不可用行，不崩不静默。 }
+  Sess := MakeLoopSession;
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run narrow QI (absent wf)');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, nil, nil, nil, nil, Th);
+  RunIf := nil;
+  try
+    E.Kind := efWorkflowList;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'absent port still answers');
+    CheckEqual('workflow unavailable', Sess.CopyHint, 'absent port hint');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
+{ T-31：真桥 workflow 面——关闸具名拒绝且零消息增量；开启后 run 走真
+  runtime/fake provider，完成回执与 status 同词；规格缺失具名。 }
+procedure TestWorkflowBridgeGates;
+var
+  Home, Root, SpecDir, CfgPath, Note: string;
+  Cfg: TConfig;
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  BeforeMsgs, BeforeEvents: Integer;
+  I: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-bridge-workflow');
+  Root := PathJoin2(GetTempDir, 'code888-bridge-workflow-root');
+  if Exists(Home) then RemoveAll(Home);
+  if Exists(Root) then RemoveAll(Root);
+  MkdirAll(Home, PermDirDefault);
+  MkdirAll(Root, PermDirDefault);
+  SpecDir := PathJoinN([Root, '.code888', 'workflows']);
+  MkdirAll(SpecDir, PermDirDefault);
+  WriteFileText(PathJoinN([SpecDir, 'demo.json']),
+    '{"name":"demo","phases":[{"title":"one"},{"title":"two"}]}',
+    PermDefault);
+  CfgPath := PathJoin2(Home, 'workflow.toml');
+  try
+    WriteFileText(CfgPath, '[workflow]'#10'enabled = false'#10, PermDefault);
+    Cfg := TConfig.Create(CfgPath);
+    try
+      Br := TRuntimeBridge.Create(Home, Root, Cfg);
+      try
+        CheckTrue(Br.PollSnapshot(Snap), 'wf gate: first snapshot');
+        BeforeMsgs := Snap.MessageCount;
+        BeforeEvents := Snap.EventCount;
+        CheckFalse(Br.StartWorkflowRun('demo', Note), 'wf gate: disabled rejects');
+        CheckEqual('workflow disabled (set workflow.enabled=true)', Note,
+          'wf gate: disabled note');
+        Br.RequestStatus;
+        CheckTrue(Br.PollSnapshot(Snap), 'wf gate: snapshot after reject');
+        CheckEqual(BeforeMsgs, Snap.MessageCount, 'wf gate: zero messages');
+        CheckEqual(BeforeEvents, Snap.EventCount, 'wf gate: zero events');
+        CheckTrue(Pos('demo phases=2', Br.WorkflowListNote) > 0,
+          'wf gate: list stays readable when disabled');
+        CheckEqual('workflow demo not run', Br.WorkflowStatusNote('demo'),
+          'wf gate: named status when not run');
+      finally
+        Br.Free;
+      end;
+    finally
+      Cfg.Free;
+    end;
+
+    WriteFileText(CfgPath, '[workflow]'#10'enabled = true'#10, PermDefault);
+    Cfg := TConfig.Create(CfgPath);
+    try
+      Br := TRuntimeBridge.Create(Home, Root, Cfg);
+      try
+        CheckTrue(Br.StartWorkflowRun('demo', Note), 'wf run starts: ' + Note);
+        CheckEqual('workflow demo started (2 phases)', Note,
+          'wf run start note');
+        Note := '';
+        for I := 1 to 600 do
+        begin
+          if Br.TakeWorkflowResult(Note) then
+            Break;
+          MsSleep(10);
+        end;
+        CheckEqual('workflow demo finished steps=2', Note,
+          'wf run completion note');
+        CheckEqual('workflow demo finished steps=2',
+          Br.WorkflowStatusNote('demo'), 'wf run status single-source');
+      finally
+        Br.Free;
+      end;
+    finally
+      Cfg.Free;
+    end;
+
+    { 规格缺失：run 前 fail-fast 具名，不占忙态。 }
+    Cfg := TConfig.Create(CfgPath);
+    try
+      Br := TRuntimeBridge.Create(Home, Root, Cfg);
+      try
+        CheckFalse(Br.StartWorkflowRun('nosuch', Note), 'wf run missing spec');
+        CheckTrue(Pos('nosuch', Note) > 0, 'wf run missing spec note: ' + Note);
+      finally
+        Br.Free;
+      end;
+    finally
+      Cfg.Free;
+    end;
+  finally
+    try RemoveAll(Home); except end;
+    try RemoveAll(Root); except end;
+  end;
+end;
+
 procedure TestLoopBreakpointPanelPump;
 var
   Pump: TLoopStatePump;
@@ -5136,6 +5332,8 @@ begin
   T.Test('breakpoint payload ex (P2-49)', @TestBreakpointPayloadEx);
   T.Test('jobs tick pump (P2-6)', @TestLoopJobsTickPump);
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
+  T.Test('workflow effects via ports (T-31)', @TestLoopWorkflowEffects);
+  T.Test('workflow bridge gates (T-31)', @TestWorkflowBridgeGates);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);
   T.Test('breakpoint list note single source (P2-24)', @TestBreakpointListNoteOf);
   T.Test('breakpoint write-through absent (P2-25)', @TestBreakpointWriteThroughAbsent);

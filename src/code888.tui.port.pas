@@ -229,6 +229,21 @@ type
     function McpToolsNote: string;
   end;
 
+  { T-31：workflow 窄口（新增独立端口，IRunPort 签名不动）。
+    读面 list/status 同步只读；run 异步提交（与 turn 共用忙态/取消/Esc
+    打断）；完成回执经 TakeWorkflowResult 由 loop 每拍取走。全部不抛。 }
+  IWorkflowPort = interface
+    ['{7A1B2C3D-4E5F-4609-8A2B-0D1E2F304100}']
+    { `workflow list`：规格目录扫描结果一行/条；空目录 = 共词空态。 }
+    function WorkflowListNote: string;
+    { `workflow status [name]`：当前会话最近一次（或指定 name）run 状态。 }
+    function WorkflowStatusNote(const AName: string): string;
+    { 提交一次异步 workflow run；忙/未装配/关闸/坏规格 = False + ANote。 }
+    function StartWorkflowRun(const AName: string; out ANote: string): Boolean;
+    { 完成后取走一次回执行文（True = 本次取到并已清空）。 }
+    function TakeWorkflowResult(out ANote: string): Boolean;
+  end;
+
   { t09 折叠窄口：折叠 Id 取回/写回；失败静默不崩。 }
   IFoldPort = interface
     ['{7A1B2C3D-4E5F-4603-8A2B-0D1E2F304093}']

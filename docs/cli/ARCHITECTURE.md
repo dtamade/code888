@@ -71,6 +71,9 @@ type
     ccTurnCancel,      // code888 turn cancel（P2-40：幂等广播）
     ccMcpList,         // code888 mcp list（T-24：配置装配 + server__tool 目录）
     ccMcpStatus,       // code888 mcp status（T-24：server 状态/连接/工具数）
+    ccWorkflowList,    // code888 workflow list（T-31：.code888/workflows 规格列）
+    ccWorkflowRun,     // code888 workflow run（T-31：顺序 phase turn）
+    ccWorkflowStatus,  // code888 workflow status（T-31：最近一次运行状态，只读）
     ccUnknown          // 未知子命令 → 退出 1
   );
 ```
@@ -95,6 +98,7 @@ flowchart TD
     C -->|jobs list| Jb[ccJobsList → 引擎 RPC（jobs/list 只读）]
     C -->|turn cancel| Tc[ccTurnCancel → 引擎 RPC（turn/cancel 幂等广播）]
     C -->|mcp list/status| Mc[ccMcpList/Status → tools.mcp.runtime 装配 + store 快照]
+    C -->|workflow list/run/status| Wf[ccWorkflow* → 规格文件 / TWorkflowRunner 顺序 phase]
     C -->|无法匹配| H[输出错误 → exit 1]
 
     F --> I[DispatchAnalyze]

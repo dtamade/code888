@@ -199,6 +199,24 @@ meta，下一轮请求即生效。`/model effort <v>` 只改强度、模型保�
 `/model default` 清除会话模型选择并回落下一级来源。切换目标校验失败时不改动现状并给出
 原因/可用清单。状态行 `model` 段显示生效模型与强度（`/status` 可把 `model` 加入段集）。
 
+### 工作流（`workflow.*`）
+
+工作流是仓库内的声明式 JSON，不是脚本：`<repo>/.code888/workflows/<name>.json`，形状
+`{"name":"demo","description":"…","phases":[{"title":"gather","detail":"…"}]}`。每个 phase
+执行一次独立的运行时 turn，顺序推进；`workflow.max_steps` >0 时为 phase 数绝对上限（0 = 不额外限步，引擎硬顶 64）；
+超过生效上限在调用模型前直接失败，不截断已声明的 phase。
+
+```bash
+code888 workflow list                    # 规格列（name phases=N path；坏文件以 ! 行标出）
+code888 workflow run demo --provider fake
+code888 workflow status demo             # 只读最近一次运行（不建会话）
+```
+
+`workflow.enabled=false` 时 `run` 直接退出 1 并说明开关，不产生模型调用或会话事件；
+`list` / `status` 仍可只读使用。运行绑定的会话缺省为 `workflow-<name>`，可用 `--session <id>`
+覆盖；`--file <path>` 允许运行仓库外的规格文件。TUI 内对应 `/workflow [list|status [name]|run <name>]`，
+run 异步执行，Esc 取消会在步边界落 `run_cancelled`。
+
 ### 项目指令装配（`context.*`）
 
 每次出站请求前，runtime 会在消息序列最前面放**一条**系统消息：稳定系统提示（角色、工具使用与

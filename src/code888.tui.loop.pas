@@ -55,6 +55,8 @@ type
     FTreeFold: ITreeFoldPort;
     { T-14：异步装载窄口（可选；缺省即旧同步换绑路径，门测 fake 零改）。 }
     FLoad: ILoadPort;
+    { T-31：workflow 窄口（可选；缺省即 /workflow 明确不可用）。 }
+    FWf: IWorkflowPort;
     FTheme: TTuiTheme;
     FCache: TLoopRenderCache;
     FLinks: TLoopLinkOverlay;
@@ -167,7 +169,7 @@ type
     constructor CreateWithPorts(ASession: TuiSession; ARun: IRunPort;
       ASnap: ISnapshotPort; AFold: IFoldPort; AWork: IWorkspacePort;
       ATreeFold: ITreeFoldPort; const ATheme: TTuiTheme;
-      ALoad: ILoadPort = nil);
+      ALoad: ILoadPort = nil; AWf: IWorkflowPort = nil);
     { D-UDS-L1 UDS 跟随链路注入（launch 装配点首帧前调用一次；空串即
       --local，零轮询零噪音。会话 id 每 tick 取现绑快照，不在此快照。）
       P2-30 TCP 臂注入（launch TCP 装配点调用一次；与 SetUdsLink 正交：
@@ -235,9 +237,10 @@ end;
 constructor TuiAppLoop.CreateWithPorts(ASession: TuiSession;
   ARun: IRunPort; ASnap: ISnapshotPort; AFold: IFoldPort;
   AWork: IWorkspacePort; ATreeFold: ITreeFoldPort;
-  const ATheme: TTuiTheme; ALoad: ILoadPort);
+  const ATheme: TTuiTheme; ALoad: ILoadPort; AWf: IWorkflowPort);
 var
   LLoad: ILoadPort;
+  LWf: IWorkflowPort;
 begin
   inherited Create;
   FSession := ASession;
@@ -254,6 +257,13 @@ begin
     (ARun.QueryInterface(ILoadPort, LLoad) <> 0) then
     LLoad := nil;
   FLoad := LLoad;
+  { T-31：workflow 口显式注入优先；否则从同一桥/快照实现 QI（缺省 = 不可用）。 }
+  if AWf <> nil then
+    LWf := AWf
+  else if (ASnap <> nil) and
+    (ASnap.QueryInterface(IWorkflowPort, LWf) <> 0) then
+    LWf := nil;
+  FWf := LWf;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -280,6 +290,7 @@ var
   LWork: IWorkspacePort;
   LTree: ITreeFoldPort;
   LLoad: ILoadPort;
+  LWf: IWorkflowPort;
 begin
   inherited Create;
   { 兼容构造一次 QI 拆 narrow（QueryInterface；任一缺席即 nil
@@ -298,6 +309,8 @@ begin
       LTree := nil;
     if ABridge.QueryInterface(ILoadPort, LLoad) <> 0 then
       LLoad := nil;
+    if ABridge.QueryInterface(IWorkflowPort, LWf) <> 0 then
+      LWf := nil;
   end;
   FSession := ASession;
   FRun := LRun;
@@ -306,6 +319,7 @@ begin
   FWork := LWork;
   FTreeFold := LTree;
   FLoad := LLoad;
+  FWf := LWf;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -684,7 +698,7 @@ begin
     部分窄口缺席只禁对应分支，其余照走（fail-closed 逐分支）。 }
   Result := False;
   if (FRun = nil) and (FSnap = nil) and (FFoldPort = nil) and
-     (FWork = nil) and (FTreeFold = nil) then
+     (FWork = nil) and (FTreeFold = nil) and (FWf = nil) then
     Exit;
   case E.Kind of
     efRunRequest:
@@ -1103,6 +1117,41 @@ begin
         FSession.SetCopyHint('mcp status unavailable');
         Exit(True);
       end;
+    { T-31 workflow 面：列表/状态同步只读，run 异步提交（与 turn 共用忙态；
+      完成回执由 OnTick 的 TakeWorkflowResult 取走）。窄口缺席明确不可用。 }
+    efWorkflowList:
+      begin
+        if FWf = nil then
+        begin
+          FSession.SetCopyHint('workflow unavailable');
+          Exit(True);
+        end;
+        FSession.SetCopyHint(FWf.WorkflowListNote);
+        Exit(True);
+      end;
+    efWorkflowStatus:
+      begin
+        if FWf = nil then
+        begin
+          FSession.SetCopyHint('workflow unavailable');
+          Exit(True);
+        end;
+        FSession.SetCopyHint(FWf.WorkflowStatusNote(E.Payload));
+        Exit(True);
+      end;
+    efWorkflowRun:
+      begin
+        if FWf = nil then
+        begin
+          FSession.SetCopyHint('workflow unavailable');
+          Exit(True);
+        end;
+        if not FWf.StartWorkflowRun(E.Payload, LNote2) and (LNote2 = '') then
+          LNote2 := 'workflow unavailable';
+        FSession.SetCopyHint(LNote2);
+        ArmTurnKick;
+        Exit(True);
+      end;
     efQuit:
       begin
         if FRun = nil then Exit;
@@ -1413,6 +1462,13 @@ begin
       FSession.SetCopyHint('done: ' + LNote)
     else
       FSession.SetCopyHint('done: background jobs finished');
+    LNeed := True;
+  end;
+  { T-31 workflow 完成回执：工作线程只落单槽，UI 线程在此取走（不在 worker
+    触会话 UI 态）；完成行与 /workflow status 同词。 }
+  if (FWf <> nil) and FWf.TakeWorkflowResult(LNote) then
+  begin
+    FSession.SetCopyHint(LNote);
     LNeed := True;
   end;
   { t13m 拖选边缘自滚：每拍推进一格（滚完把选区头跟到新露出的行）。

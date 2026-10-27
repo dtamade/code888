@@ -706,6 +706,42 @@ function GetState: SessionSnapshot;
 > 范围：workflow `ReleaseAgentCalls` pause 豁免一腿（Reserve/Log/Spawn 诸腿已有 `FPaused` 守卫分属它腿不动）。收敛：补 `if FPaused then Exit(False)` 三行守卫（同单元零新依赖边）+ 门测 workflow 纯面直测一腿（`test_workflow` 10→11：置位拒 Release + 预留不变 + 恢复后放行；首跑红转绿）；wire 零变 + 钉住腿（改语义即红）；回归即门。
 > 对照：沿 P2-154 workflow 校验文本单源先例（本刀只收 pause 漏腿，不断言新语义，不另立对照）。
 
+### 3.9.3 T-31 工作流产品面：规格文件 / CLI / TUI（2026-10-27；§3.9.2 后追加，只增不改旧节）
+
+> 范围：把 K11 编排域接到产品面，不解释器、不脚本：规格 = 仓库内声明式
+> JSON，执行 = 每 phase 一次顺序 `TRuntime.RunTurnText`。三仓对照见
+> `docs/reference-codebases.md` 与 T-31 Plan 节。
+
+- **规格位置/形状**：`<repo>/.code888/workflows/<name>.json`
+  （`name` 必填、`description` 可选、`phases[]` 每项 `title` 必填 / `detail` 可选）。
+  发现按文件名升序；坏 JSON/缺名/超帽/空 phases 报 `! <file> invalid: <原因>`，
+  list 不因此失败（rc 0）。name 只接受纯文件 stem（拒路径分隔/`..`）。
+- **执行**（`TWorkflowRunner`）：phase 顺序执行，每 phase 走一次
+  `RunTurnText`；`workflow.max_steps` >0 时为 phase 数**绝对上限**（0 = 不额外
+  限步），引擎硬顶 64。规格 phase 数超过生效上限时在任何 provider 调用/消息/
+  事件之前 fail-fast（rc 1），**绝不截断**已声明 phase。journal 事件 `run_started,
+  Phase, step_finished, …, run_finished/run_failed/run_cancelled` 追加为
+  `EK_WORKFLOW_JOURNAL`。
+- **取消**：步边界检查取消位；mid-phase turn 失败且取消位已置 → `run_cancelled`
+  （不写 `run_failed`）；末 phase 完成后再看一次取消位（Esc 落在末 phase 内
+  仍以用户取消为准）。
+- **CLI**：`workflow list`（name 升序，`name phases=N path`；`--format plain|json`；
+  拒位置参数）、`workflow run <name> [--file <path>] [--session <id>]
+  [--provider <p>]`（默认会话 `workflow-<name>`；`--file` 逃生口）、
+  `workflow status [<name>] [--session <id>]`（只读，缺会话输出
+  `no workflow runs`，不建会话）。`--format jsonl` → 1。`workflow.enabled=false`
+  时 `run` 具名 rc 1，零 provider/消息/事件副作用；`list/status` 仍可读。
+- **TUI `/workflow`**：`/workflow`、`/workflow list`（规格列）、
+  `/workflow status [name]`（只读回显）、`/workflow run <name>`（异步，与 turn
+  共用忙态/Esc 取消）。窄口 `IWorkflowPort`（新增独立端口，`IRunPort` 签名不动）；
+  桥在构造时冻结 `workflow.enabled/max_steps`。完成回执由 loop 每拍
+  `TakeWorkflowResult` 取走，行文与 `workflow status` 同词；窄口缺席回
+  `workflow unavailable`。
+- **门测**：`test_workflow` 22/0/0（规格解析/发现排序/runner 顺序/上限 fail-fast/
+  phase 失败/步边界与 mid-phase 取消/无 phase/phase prompt/会话状态/命名过滤）+
+  `test_phase1` T-31 CLI 解析与真二进制 e2e + `test_app` `/workflow` 分派 +
+  `test_loop` 真 loop 效果/桥开闸与关闸 + `test_slash` 命令表 21。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

@@ -57,6 +57,9 @@ type
     ccTurnCancel,      // code888 turn cancel --session（P2-40：幂等取消，打印 cancelled）
     ccMcpList,         // code888 mcp list [--config FILE] [--json]（T-24：配置装配后逐工具 server__tool）
     ccMcpStatus,       // code888 mcp status [--config FILE] [--json]（T-24：server 状态/连接/工具数）
+    ccWorkflowList,    // code888 workflow list [--format plain|json]（T-31：.code888/workflows 规格列）
+    ccWorkflowRun,     // code888 workflow run <name> [--file][--session][--provider]（T-31：顺序 phase turn）
+    ccWorkflowStatus,  // code888 workflow status [<name>] [--session]（T-31：最近一次运行状态，只读）
     ccUnknown        // 未知子命令 → 退出 1
   );
 ```
@@ -88,6 +91,7 @@ function RunCli(args: array of string): int;
 9d. 匹配 `jobs list` → 返回 `ccJobsList`（P2-9：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；无 `--deny/--approve` 开关，不需预判）
 9e. 匹配 `turn cancel` → 返回 `ccTurnCancel`（P2-40：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；幂等广播，在飞打断 + 排队挂起）
 9f. 匹配 `mcp list|status` → 返回 `ccMcpList`/`ccMcpStatus`（T-24：无位置参数；`--format plain|json` 由全局格式层解析；配置非法 → 3；单 server 失败仅 stderr，退出 0）
+9g. 匹配 `workflow list|run|status` → 返回 `ccWorkflowList`/`ccWorkflowRun`/`ccWorkflowStatus`（T-31：规格在 `<repo>/.code888/workflows/<name>.json`；list 按 name 升序、坏文件 `!` 行仍 0；run 默认会话 `workflow-<name>`，`--file` 逃生口，`--provider` 可指定，`workflow.enabled=false` → 具名 1 且零副作用；status 只读、缺会话不建；三式仅 `--format plain|json`，jsonl → 1）
 10. 匹配 `version` → 返回 `ccVersion`
 11. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`
 12. 无法匹配 → 输出错误信息，返回 1

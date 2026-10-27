@@ -40,6 +40,9 @@ type
     ccTurnCancel,
     ccMcpList,
     ccMcpStatus,
+    ccWorkflowList,
+    ccWorkflowRun,
+    ccWorkflowStatus,
     ccUnknown
   );
 

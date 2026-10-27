@@ -34,6 +34,7 @@ uses
   code888.protocol,
   code888.session,
   code888.runtime,
+  code888.runtime.workflow,
   code888.runtime.breakpoint,
   code888.runtime.ops,
   code888.tools.mcp.store,
@@ -68,7 +69,7 @@ type
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
     ITreeFoldPort, IWorkspacePort, IWorkspaceRead, ILoadPort, IMcpStatusPort,
-    IRuntimePort)
+    IWorkflowPort, IRuntimePort)
   private
     FHome: string;
     FRoot: string;
@@ -98,6 +99,13 @@ type
     { FM-J：最近一次 ListDir 的 IO 失败粘滞（成功清零；loop 即查即用）。 }
     FListDirFailed: Boolean;
     FQuit: Boolean;
+    { T-31 workflow 面：开关/上限在构造时从配置冻结（TUI 生命周期内不变）；
+      取消位由 CancelRun 置位、runner 在步边界消费；完成回执单槽供
+      OnTick 取走（工作线程只写不读 UI 状态）。 }
+    FWorkflowEnabled: Boolean;
+    FWorkflowMaxSteps: Integer;
+    FWorkflowCancel: Boolean;
+    FWorkflowResultNote: string;
     FPool: IThreadPool;
     { 优化通道分组（S33b：独立版本队列，不占 turn 锁；provider 由 runtime 持有） }
     FOpt: TOptCell;
@@ -294,6 +302,15 @@ type
       不触 wire、不起进程、不阻塞 UI 线程）。 }
     function McpStatusNote: string;
     function McpToolsNote: string;
+    { T-31 IWorkflowPort：列表/状态只读；run 与 turn 共用忙态与取消位，
+      工作线程顺序执行 phase turn，完成回执留给 OnTick。 }
+    function WorkflowListNote: string;
+    function WorkflowStatusNote(const AName: string): string;
+    function StartWorkflowRun(const AName: string; out ANote: string): Boolean;
+    function TakeWorkflowResult(out ANote: string): Boolean;
+    function WorkflowCancelled: Boolean;
+    procedure RunWorkflowAsync(const AMeta: TWorkflowMeta;
+      AMaxSteps: Integer);
     { 非引用计数桥：loop 持有接口 + launch 手动 Free 共存，禁用自动释放 }
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
@@ -361,6 +378,10 @@ uses
   nextpas.core.process.base,
   nextpas.core.text.utf8,
   code888.runtime.jobs,
+  code888.config,
+  code888.runtime.workflow.exec,
+  code888.runtime.workflow.run,
+  code888.runtime.workflow.spec,
   code888.tools.mcp.runtime,
   code888.tui.img,
   code888.version,
@@ -374,6 +395,14 @@ type
     Bridge: TRuntimeBridge;
     SessionId: string;
     Gen: Int64;
+  end;
+
+  { T-31 workflow run 载荷（规格按值随任务走；字符串引用计数随 Dispose 释放）。 }
+  PWorkflowArgs = ^TWorkflowArgs;
+  TWorkflowArgs = record
+    Bridge: TRuntimeBridge;
+    Meta: TWorkflowMeta;
+    MaxSteps: Integer;
   end;
 
 { N4：保留 inline 转发（调用面 tests/tui/test_loop TestTuiPathWithinRoot 锁定；
@@ -595,6 +624,23 @@ begin
   GBridge := Args^.Bridge;
   try
     Args^.Bridge.RunTurnAsync(Args^.Text);
+  finally
+    GBridge := Prev;
+    Dispose(Args);
+  end;
+end;
+
+{ T-31：workflow run 与 turn 同池同线程语境（provider 回调经 GBridge 取桥）。 }
+procedure WorkflowTaskProc(AData: Pointer);
+var
+  Args: PWorkflowArgs;
+  Prev: TRuntimeBridge;
+begin
+  Args := PWorkflowArgs(AData);
+  Prev := GBridge;
+  GBridge := Args^.Bridge;
+  try
+    Args^.Bridge.RunWorkflowAsync(Args^.Meta, Args^.MaxSteps);
   finally
     GBridge := Prev;
     Dispose(Args);
@@ -1094,6 +1140,16 @@ begin
   FProfileOverride := AProfileOverride;
   FInitialModel := AModel;
   FInitialEffort := AEffort;
+  { T-31：workflow 开关/上限构造时冻结（配置在 TUI 生命周期内不变）。 }
+  FWorkflowEnabled := False;
+  FWorkflowMaxSteps := 0;
+  FWorkflowCancel := False;
+  FWorkflowResultNote := '';
+  if ACfg <> nil then
+  begin
+    FWorkflowEnabled := TConfig(ACfg).GetBool(kConfigKeyWorkflowEnabled, False);
+    FWorkflowMaxSteps := TConfig(ACfg).GetInt(kConfigKeyWorkflowMaxSteps, 0);
+  end;
   FPhase := tlpIdle;
   FLock := Mutex;
   FPool := ThreadPool(1);
@@ -1721,6 +1777,7 @@ begin
     if (FSession = nil) or (FRuntime = nil) then
       Exit;                     { 首装失败未绑定：无会话可跑（fail-closed） }
     FBusy := True;
+    FWorkflowCancel := False;
     BridgeNoteError(Self, tbeNone, '');   { 新 turn 清诊断面（日志保留） }
     { K65：新 turn 从空通道开始（防上轮残留）；已持锁，内联 helper }
     { 锁内联清双通道（不可调 ClearStreamText——重入锁 EDEADLK，K65 教训） }
@@ -1748,6 +1805,10 @@ begin
   try
     LLoading := FPhase = tlpLoading;
     LRun := FRuntime;
+    { T-31：Esc/取消同时置 workflow 取消位；runner 在步边界消费，末 phase
+      内取消也不落 run_finished。普通 turn 不受影响（下一次 RunRequest/
+      StartWorkflowRun 都会清零）。 }
+    FWorkflowCancel := True;
   finally
     FLock.Release;
   end;
@@ -2256,7 +2317,7 @@ begin
   Result := BeginAsyncBound('');
 end;
 
-function JoinMcpLines(const ALines: TStringArray): string;
+function JoinTextLines(const ALines: TStringArray): string;
 var
   I: Integer;
 begin
@@ -2271,12 +2332,210 @@ end;
 
 function TRuntimeBridge.McpStatusNote: string;
 begin
-  Result := JoinMcpLines(McpStatusLines(GetMcpStore));
+  Result := JoinTextLines(McpStatusLines(GetMcpStore));
 end;
 
 function TRuntimeBridge.McpToolsNote: string;
 begin
-  Result := JoinMcpLines(McpToolLines(GetMcpStore));
+  Result := JoinTextLines(McpToolLines(GetMcpStore));
+end;
+
+{ ── T-31 workflow 面（读面同步、run 异步；与 turn 共用忙态/取消位） ── }
+
+function TRuntimeBridge.WorkflowListNote: string;
+var
+  LInfos: TWorkflowSpecInfoArray;
+  LLines: TStringArray;
+  I: Integer;
+begin
+  if Trim(FRoot) = '' then
+    Exit(kWorkflowNoSpecsText);
+  LInfos := DiscoverWorkflowSpecs(FRoot);
+  if Length(LInfos) = 0 then
+    Exit(kWorkflowNoSpecsText);
+  SetLength(LLines, Length(LInfos));
+  for I := 0 to High(LInfos) do
+    LLines[I] := WorkflowSpecListLine(LInfos[I]);
+  Result := JoinTextLines(LLines);
+end;
+
+function TRuntimeBridge.WorkflowStatusNote(const AName: string): string;
+var
+  LSt: TWorkflowStatus;
+begin
+  if FSession = nil then
+  begin
+    Result := WorkflowStatusNoteText(AName, Default(TWorkflowStatus));
+    Exit;
+  end;
+  LSt := WorkflowStatusForSessionNamed(FSession, AName);
+  Result := WorkflowStatusNoteText(AName, LSt);
+end;
+
+function TRuntimeBridge.WorkflowCancelled: Boolean;
+begin
+  Result := False;
+  if FLock = nil then
+    Exit;
+  FLock.Acquire;
+  try
+    Result := FWorkflowCancel;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TRuntimeBridge.StartWorkflowRun(const AName: string;
+  out ANote: string): Boolean;
+var
+  LMeta: TWorkflowMeta;
+  LPath, LErr: string;
+  LRunner: TWorkflowRunner;
+  W: PWorkflowArgs;
+begin
+  Result := False;
+  ANote := '';
+  if not FWorkflowEnabled then
+  begin
+    ANote := 'workflow disabled (set workflow.enabled=true)';
+    Exit;
+  end;
+  if Trim(AName) = '' then
+  begin
+    ANote := 'workflow: name required';
+    Exit;
+  end;
+  if not LoadWorkflowSpecByName(FRoot, AName, LMeta, LPath, LErr) then
+  begin
+    ANote := 'workflow: ' + LErr;
+    Exit;
+  end;
+  { fail-fast：规格/上限在占忙态、碰 provider 之前校验。 }
+  LRunner := TWorkflowRunner.Create(LMeta, FWorkflowMaxSteps);
+  try
+    if not LRunner.Validate(LErr) then
+    begin
+      ANote := 'workflow: ' + LErr;
+      Exit;
+    end;
+  finally
+    LRunner.Free;
+  end;
+
+  if not BridgeTryEnterBusy(Self) then
+  begin
+    ANote := 'busy: workflow ignored';
+    Exit;
+  end;
+  FLock.Acquire;
+  try
+    if (FSession = nil) or (FRuntime = nil) then
+    begin
+      FBusy := False;
+      ANote := 'workflow unavailable';
+      Exit;
+    end;
+    FWorkflowCancel := False;
+    FWorkflowResultNote := '';
+    BridgeNoteError(Self, tbeNone, '');
+    if StreamTailClearDirty(FStream) then
+      SnapshotTouch(FMirror);
+  finally
+    FLock.Release;
+  end;
+
+  New(W);
+  W^.Bridge := Self;
+  W^.Meta := LMeta;
+  W^.MaxSteps := FWorkflowMaxSteps;
+  try
+    FPool.SubmitDirect(W, @WorkflowTaskProc);
+  except
+    on E: Exception do
+    begin
+      Dispose(W);
+      BridgeLeaveBusy(Self);
+      ANote := 'workflow unavailable';
+      Exit;
+    end;
+  end;
+  ANote := 'workflow ' + LMeta.Name + ' started (' +
+    IntToStr(Length(LMeta.Phases)) + ' phases)';
+  Result := True;
+end;
+
+procedure TRuntimeBridge.RunWorkflowAsync(const AMeta: TWorkflowMeta;
+  AMaxSteps: Integer);
+var
+  LRun: TRuntime;
+  LSess: TSession;
+  LResult: TWorkflowRunResult;
+  LNote: string;
+begin
+  FLock.Acquire;
+  try
+    LRun := FRuntime;
+    LSess := FSession;
+  finally
+    FLock.Release;
+  end;
+  LNote := '';
+  try
+    WorkflowExecOnRuntime(LRun, LSess, AMeta, AMaxSteps,
+      @Self.WorkflowCancelled, LResult);
+    LNote := WorkflowStatusNoteText(AMeta.Name,
+      WorkflowStatusOfRun(AMeta, LResult));
+  except
+    on E: Exception do
+      LNote := 'workflow ' + AMeta.Name + ' failed: ' + E.Message;
+  end;
+  FLock.Acquire;
+  try
+    FWorkflowResultNote := LNote;
+  finally
+    FLock.Release;
+  end;
+  try
+    FinishTurn;
+  except
+    on E: ECore do
+    begin
+      FLock.Acquire;
+      try
+        BridgeNoteError(Self, tbeFinishCore, nextpas.core.base.ECore(E).Message);
+      finally
+        FLock.Release;
+      end;
+    end;
+    on E: Exception do
+    begin
+      FLock.Acquire;
+      try
+        BridgeNoteError(Self, tbeFinishCore, E.Message);
+      finally
+        FLock.Release;
+      end;
+    end;
+  end;
+end;
+
+function TRuntimeBridge.TakeWorkflowResult(out ANote: string): Boolean;
+begin
+  ANote := '';
+  Result := False;
+  if FLock = nil then
+    Exit;
+  FLock.Acquire;
+  try
+    if FWorkflowResultNote <> '' then
+    begin
+      ANote := FWorkflowResultNote;
+      FWorkflowResultNote := '';
+      Result := True;
+    end;
+  finally
+    FLock.Release;
+  end;
 end;
 
 function TRuntimeBridge._AddRef: LongInt; cdecl;

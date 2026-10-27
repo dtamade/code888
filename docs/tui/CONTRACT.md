@@ -459,13 +459,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 - **注册表语义**（`code888.tui.slash`）：
   `TSlashRegistry = record Entries: TuiCommandMetaArray; Open: Boolean end`；
-  `SlashRegistryInit` 经 `TuiSlashCommands` 装载 20 内置命令（T-24 增
-  `/mcps`），`Open=False`
+  `SlashRegistryInit` 经 `TuiSlashCommands` 装载 21 内置命令（T-24 增
+  `/mcps`；T-31 增 `/workflow`），`Open=False`
   默认关（第三方注册默认关）；`SlashRegister` 重名/空名// 前缀缺失→`False`
-  拒绝（表不变），成功 `True`；`SlashUnregister` 内置 20 命令不可注销→`False`，
+  拒绝（表不变），成功 `True`；`SlashUnregister` 内置 21 命令不可注销→`False`，
   第三方命中摘除 `True`，无命中 `False`；`SlashLookup` 命中下标/未命中 `-1`。
 - **T-24 追加 `/mcps`**：`/mcps [list|status]` 经 `IMcpStatusPort`
-  窄口读 store 快照（不触 wire）；表/枚举 parity 由 `test_slash` 20 条
+  窄口读 store 快照（不触 wire）；表/枚举 parity 由 `test_slash` 21 条
   钉住，`/mcps` 参数面由 `test_app` 钉住。
 - **leaf 两层**（`code888.tui.statusproc` 纯面）：
   `TStatusRaw{Text, Spin, AnimOn}`（serde 层装配入参）→
@@ -2432,6 +2432,37 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 - **用户可见语义（D10）**：非法 CLI `--model/--effort` 由「进终端前 exit 1」改为「failed 装载相位 + 状态条错误」，启动脚本依赖旧退出码时须改判 TUI 提示。
 - **入口**：`LaunchTuiSock` / `LaunchTuiTcp` 末位追加 `ASessionId: string = ''`（`-r <id> tui` 恢复目标；''=新建），`LaunchTui` 签名不变。`WorkspaceInfo` 加载期读 `loading`、失败读 `unavailable`（`kCellWorkspaceLoadingState` / `kCellWorkspaceUnavailableState` 单源）。
 - **门禁**：`probes/tui_load_gate.py` 真 PTY 三档（empty/12/63k 事件）× 5 轮，六指标（首帧 p50 ≤90ms、加载 p50 ≤100/100/250ms、加载期键入回显 p50 ≤16ms、RSS ≤32MB、线程 <64、inotify 实例 ≤4）；N=4 并发前端另检线程总和 <64 与 watch 总和 ≤4。负向以 SIGSTOP 冻结首帧前/后注入（309.8/467.7/125.1ms，3 FAIL）。夹具默认 `/tmp` tmpfs（磁盘 fsync 会把 12 事件档 bind 从 ~30ms 抬到 ~100ms，测到存储而非 UI 路径）。`make tui-load-gate` / `bench-check` 接线；实测与证据见 `docs/tui/PERFORMANCE.md` §4.1c 与 `build/logs/tui-load-gate-20261021.log`。
+
+## 47.66 T-31 工作流 slash 面（`/workflow`；2026-10-27；§47.65 后追加，只增不改旧节）
+
+- **窄口**：新增独立 `code888.tui.port.IWorkflowPort`（`IRunPort` 签名不动）：
+  `WorkflowListNote` / `WorkflowStatusNote(name)`（同步只读）、
+  `StartWorkflowRun(name, out note): Boolean`（异步提交）、
+  `TakeWorkflowResult(out note): Boolean`（loop 每拍取走完成回执，单槽）。
+  `TRuntimeBridge` 实现：构造时从 `TConfig` 冻结 `workflow.enabled` /
+  `workflow.max_steps`；列表扫 `FRoot/.code888/workflows`（空/无目录 →
+  `no workflows`）；状态经 `WorkflowStatusForSessionNamed`（会话 nil →
+  `no workflow runs` / `workflow <name> not run`）；run 先 `LoadWorkflowSpecByName`
+  + `TWorkflowRunner.Validate` fail-fast，再占忙态、清取消位、投递池任务
+  （与 turn 同池 size 1），worker 内逐 phase `WorkflowExecOnRuntime`。
+- **取消**：`CancelRun` 同时置 `FWorkflowCancel`（Esc/取消与 turn 共用入口）；
+  runner 在步边界消费，mid-phase turn 失败且取消位已置写 `run_cancelled`；
+  末 phase 完成后再看一次取消位。`RunRequest` 开始时清取消位（新 turn 不继承）。
+- **reducer**：`tcWorkflow`（`TTuiCommand` 末位追加）；`TuiCommandName` =
+  `/workflow [list|status [name]|run <name>]`；`TuiWorkflowArgsParse` 只接受
+  `list` / `status [name]` / `run <name>`，其余 → `efStatusNote` 用法行。
+  effects：`efWorkflowList/efWorkflowStatus/efWorkflowRun`（末位追加）。
+  slash 菜单 `/workflow`（sgRun 组，mcps 后）；注册表 20→21，parity 门测自动覆盖。
+- **loop**：`CreateWithPorts` 末位追加 `AWf: IWorkflowPort = nil`（缺省从
+  `ASnap` QI）；`EffectToPort` 三分支经 `SetCopyHint` 回显（窄口缺席 →
+  `workflow unavailable`）；`efWorkflowRun` 提交后 `ArmTurnKick`；`OnTick`
+  在 jobs 收割后 `TakeWorkflowResult`，完成行与 `workflow status` 同词（单源
+  `WorkflowStatusNoteText`），空槽不覆盖既有 hint。
+- **门测**：`test_app` `/workflow` 解析/分派/用法行；`test_loop` 真 loop 三效果 +
+  tick 取回执 + 窄口缺席行 + 真桥关闸（零消息/零事件）与开闸（fake provider
+  两步完成、status 同词、规格缺失具名）；`test_slash` 命令表 21 + parity。
+  结果：`test_loop` 115/0/0、`test_app` 35/0/0、`test_tui_slash` 12/0/0、
+  `test_workflow` 22/0/0。
 
 ---
 

@@ -191,6 +191,8 @@ type
     procedure SetCheckpointHost(const AHost: ICheckpointHost);
     { ── 配置/预算/重试 ── }
     procedure ApplyConfig(const ACfg: TConfig);
+    { T-31：workflow.max_steps 快照（0 = 不额外限步） }
+    function WorkflowMaxSteps: Integer;
     procedure SetMaxToolRounds(AMax: Integer);
     procedure SetBudgetLimits(ATokensLimit, AToolsLimit: Int64);
     procedure SetBudgetWarnThreshold(AThreshold: Int64);
@@ -636,6 +638,11 @@ end;
 procedure TRuntimeAssemblyPort.ApplyConfig(const ACfg: TConfig);
 begin
   FCluster.ApplyConfig(ACfg);
+end;
+
+function TRuntimeAssemblyPort.WorkflowMaxSteps: Integer;
+begin
+  Result := FCluster.WorkflowMaxSteps;
 end;
 
 procedure TRuntimeAssemblyPort.SetMaxToolRounds(AMax: Integer);

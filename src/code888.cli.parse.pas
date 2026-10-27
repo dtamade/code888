@@ -1128,6 +1128,35 @@ begin
     Result := 1;
     Exit;
   end;
+  if A = 'workflow' then
+  begin
+    { T-31：workflow 面（list/run/status 三式；无子式/未知子式即 1）。
+      `--format` 由 RunCli 全局抽取；`--provider` 由 RunCli 抽取；
+      `--file/--session` 与 name 留在 Rest 由 CliWorkflow* 细解析。 }
+    if PCount >= 2 then
+    begin
+      if Positional[1] = 'list' then
+        Cmd := ccWorkflowList
+      else if Positional[1] = 'run' then
+        Cmd := ccWorkflowRun
+      else if Positional[1] = 'status' then
+        Cmd := ccWorkflowStatus
+      else
+      begin
+        Cmd := ccUnknown;
+        Result := 1;
+        Exit;
+      end;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
   if A = 'turn' then
   begin
     { P2-40：turn 取消面 argv 入口（cancel 单式；旗标集与 jobs list

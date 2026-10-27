@@ -51,7 +51,8 @@ uses
   code888.runtime.steer,
   code888.runtime.jobs,
   code888.runtime.breakpoint,
-  code888.runtime.subagent;
+  code888.runtime.subagent,
+  code888.runtime.workflow;
 
 type
   { 簇回调本地形（与公开门面同签名，兼容赋值无拷贝） }
@@ -105,6 +106,9 @@ type
     { T-23 配置层（provider.model/effort；空=沿 provider 缺省） }
     FConfigModel: string;
     FConfigEffort: string;
+    { T-31 workflow 配置层（workflow.enabled 走 runtime.workflow 全局开关；
+      max_steps=0 表示不额外限步，>0 为绝对 phase 上限） }
+    FCWorkflowMaxSteps: Integer;
     procedure MaybeCheckpointPrompt;
   public
     constructor Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
@@ -213,6 +217,8 @@ type
       ADoneTs, AOutput: string; out AStateOrd: Integer; out AOk: Boolean);
     procedure ResetSubagents;
     procedure ApplyConfig(const ACfg: TConfig);
+    { T-31：workflow.max_steps 配置层快照（0 = 不额外限步） }
+    function WorkflowMaxSteps: Integer;
     procedure EnableWithProfile(const AProfileStr: string; const ACfg: TConfig);
     { Stage1 窄装配单源（零拷贝引用，无堆分配） }
     procedure ConfigureAssembly(const ACfgObj: TObject;
@@ -302,6 +308,7 @@ begin
     FCShared.BindRequest(FCRequestRunner);
     { R-series T-PR4b：韧性快照缺省 = 直通（与 DefaultResilienceCache 同源） }
     FCResilience := DefaultResilienceCache;
+    FCWorkflowMaxSteps := 0;
   except
     FCRequestRunner.Free;
     FCRequestRunner := nil;
@@ -1067,10 +1074,24 @@ begin
     if not McpApplyConfig(GetMcpStore, LMcpJson, kMcpStartupTimeoutMs, nil,
       LMcpErr, LMcpReports) then
       raise EInvalidArgument.Create(LMcpErr);
+    { T-31：workflow 开关与步数上限（默认关；关 = 零行为差异）。 }
+    SetWorkflowEnabled(ACfg.GetBool(kConfigKeyWorkflowEnabled, False));
+    FCWorkflowMaxSteps := ACfg.GetInt(kConfigKeyWorkflowMaxSteps, 0);
+  end
+  else
+  begin
+    { 无配置层 = 缺省态（关 + 不限步），不继承上一次装配的残留。 }
+    SetWorkflowEnabled(False);
+    FCWorkflowMaxSteps := 0;
   end;
   { R-series T-PR4b：韧性供给快照同周期写入（nil no-op；缺失维哨兵保持，
     见 ApplyResilienceConfig）。 }
   ApplyResilienceConfig(ACfg, FCResilience);
+end;
+
+function TRuntimeCluster.WorkflowMaxSteps: Integer;
+begin
+  Result := FCWorkflowMaxSteps;
 end;
 
 procedure TRuntimeCluster.EnableWithProfile(const AProfileStr: string;

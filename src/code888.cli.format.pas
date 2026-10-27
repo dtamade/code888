@@ -208,7 +208,7 @@ end;
 
 function CompletionCommandWords: string;
 begin
-  Result := 'version help analyze session worktree tui server doctor completion export permission breakpoint jobs turn mcp';
+  Result := 'version help analyze session worktree tui server doctor completion export permission breakpoint jobs turn mcp workflow';
 end;
 
 function CompletionOptionWords: string;
@@ -283,6 +283,10 @@ begin
   WriteLn('  turn cancel --session <id>  Cancel the running turn + queued waiters (idempotent, daemon broadcast)');
   WriteLn('  mcp list         List configured MCP tools (server__tool; --format plain|json)');
   WriteLn('  mcp status       Show configured MCP servers (state/ready/connected/tools; --format plain|json)');
+  WriteLn('  workflow list    List workflow specs under .code888/workflows (--format plain|json)');
+  WriteLn('  workflow status [<name>] [--session <id>]  Show the latest workflow run state');
+  WriteLn('  workflow run <name> [--file <path>] [--session <id>]');
+  WriteLn('                   Run a workflow (requires workflow.enabled=true; --format plain|json)');
   WriteLn('                   Sanitized full-session export (sanitize on by default;');
   WriteLn('                   --raw disables; --share-link always refused: no relay)');
   WriteLn('  worktree list    List managed worktrees under the current repository');
@@ -299,13 +303,13 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/mcp: plain|json; worktree: plain only)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/mcp/workflow: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');
   WriteLn('  --sandbox <s>              Explicit sandbox identity (none|workspace|devbox|read-only|strict; bwrap|off compat; analyze only, same check)');
   WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|');
-  WriteLn('                             openai_responses|replay; analyze/tui; default from config/env)');
+  WriteLn('                             openai_responses|replay; analyze/workflow run/tui; default from config/env)');
   WriteLn('  --model <name>             Model for this run (analyze/tui; family-qualified form');
   WriteLn('                             <family>/<model> accepted; invalid family -> fail-fast)');
   WriteLn('  --effort <low|medium|high> Reasoning effort (analyze/tui; empty = provider default)');

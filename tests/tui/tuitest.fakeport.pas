@@ -18,7 +18,7 @@ uses
 type
   { 测试桩：记录全部调用，供断言（t09：直实现四窄口；旧别名兼容保留）。 }
   TFakeRuntimePort = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
-    ITreeFoldPort, IWorkspacePort, IRuntimePort, IWorkspaceRead)
+    ITreeFoldPort, IWorkspacePort, IRuntimePort, IWorkspaceRead, IWorkflowPort)
   public
     RunCalls: array of string;
     CancelCalls: Integer;
@@ -111,6 +111,15 @@ type
     { T-23：/model 选择面桩（记录每次切换；默认成功，可注入失败）。 }
     ModelSelectOk: Boolean;
     ModelSelectCalls: array of string;
+    { T-31：workflow 窄口桩（列表/状态预置行文；run 记录 name + 可注入
+      成功/失败；完成回执单槽模拟 TakeWorkflowResult）。 }
+    FakeWorkflowListNote: string;
+    WorkflowStatusCalls: array of string;
+    FakeWorkflowStatusNote: string;
+    WorkflowRunCalls: array of string;
+    FakeWorkflowRunOk: Boolean;
+    FakeWorkflowRunNote: string;
+    FakeWorkflowResult: string;
     { E2-T1 外部编辑面记录：路径与种子文本双数组同长（长度即调用数）。 }
     ExternalEditCalls: array of string;
     ExternalEditSeeds: array of string;
@@ -149,6 +158,11 @@ type
     { P2-10 jobs slash 只读面桩（JobsTable 内存真源行文 `id state beat`；
       空表即 'no background jobs'，与桥同文）。 }
     function JobsList(out ANote: string): Boolean;
+    { T-31 workflow 窄口桩。 }
+    function WorkflowListNote: string;
+    function WorkflowStatusNote(const AName: string): string;
+    function StartWorkflowRun(const AName: string; out ANote: string): Boolean;
+    function TakeWorkflowResult(out ANote: string): Boolean;
     { P3-panel row5：cap 回执桩（FakeBpCapped 预置，默认 False=不灰）。 }
     function BreakpointCapped(out ACapped: Boolean): Boolean;
     { P2-6 jobs 宿主节拍泵桩（记一笔调用，回预置收割数）。 }
@@ -197,6 +211,13 @@ begin
   FakeExternalEditOk := True;
   FakeExternalExitCode := 0;
   ModelSelectOk := True;
+  { T-31：workflow 桩缺省全绿（列表/状态回空表同文，run 成功并给启动行），
+    失败注入须显式置 False/改 FakeWorkflowRunNote。 }
+  FakeWorkflowListNote := 'no workflows';
+  FakeWorkflowStatusNote := 'no workflow runs';
+  FakeWorkflowRunOk := True;
+  FakeWorkflowRunNote := 'workflow fake started (1 phases)';
+  FakeWorkflowResult := '';
 end;
 
 procedure TFakeRuntimePort.RunRequest(const AText: string);
@@ -447,6 +468,42 @@ begin
   Result := JobsTickResult;
   if Result < 0 then
     Result := 0;
+end;
+
+function TFakeRuntimePort.WorkflowListNote: string;
+begin
+  Result := FakeWorkflowListNote;
+end;
+
+function TFakeRuntimePort.WorkflowStatusNote(const AName: string): string;
+begin
+  System.SetLength(WorkflowStatusCalls, System.Length(WorkflowStatusCalls) + 1);
+  WorkflowStatusCalls[System.Length(WorkflowStatusCalls) - 1] := AName;
+  Result := FakeWorkflowStatusNote;
+end;
+
+function TFakeRuntimePort.StartWorkflowRun(const AName: string;
+  out ANote: string): Boolean;
+begin
+  System.SetLength(WorkflowRunCalls, System.Length(WorkflowRunCalls) + 1);
+  WorkflowRunCalls[System.Length(WorkflowRunCalls) - 1] := AName;
+  if FakeWorkflowRunOk then
+  begin
+    ANote := FakeWorkflowRunNote;
+    Result := True;
+  end
+  else
+  begin
+    ANote := FakeWorkflowRunNote;
+    Result := False;
+  end;
+end;
+
+function TFakeRuntimePort.TakeWorkflowResult(out ANote: string): Boolean;
+begin
+  ANote := FakeWorkflowResult;
+  Result := ANote <> '';
+  FakeWorkflowResult := '';
 end;
 
 function TFakeRuntimePort.TakeFoldIds: TuiFoldIdArray;

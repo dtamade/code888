@@ -497,7 +497,9 @@ end;
   stderr；与 in-process RunCli 腿互补（解析器 + 输出面）。 }
 function T23CliBinary: string;
 begin
-  Result := PathJoinN([PathDir(ParamStr(0)), 'code888']);
+  { Subprocess legs change the child cwd to a temp workspace, so the binary
+    path must be absolute even when the test itself was invoked relatively. }
+  Result := ExpandFileName(PathJoinN([PathDir(ParamStr(0)), 'code888']));
 end;
 
 function T23MetaById(const AList: TSessionMetaArray; const AId: string;
@@ -618,6 +620,221 @@ begin
     finally
       Sess.Free;
     end;
+  finally
+    if OldHome <> '' then
+      platform_env_set(PAnsiChar(EnvName), PAnsiChar(OldHome))
+    else
+      platform_env_unset(PAnsiChar(EnvName));
+    try
+      RemoveAll(Home);
+    except
+    end;
+    try
+      RemoveAll(Work);
+    except
+    end;
+  end;
+end;
+
+function T31JournalKinds(ASess: TSession): TStringArray;
+var
+  I, N: Integer;
+  Ev: TEvent;
+  Doc: IJsonDocument;
+  V: TJsonValue;
+begin
+  Result := nil;
+  for I := 0 to ASess.EventCount - 1 do
+  begin
+    Ev := ASess.GetEvent(I);
+    if Ev.Kind <> EK_WORKFLOW_JOURNAL then
+      Continue;
+    Doc := JsonParse(string(Ev.Payload));
+    if Doc.HasError then
+      Continue;
+    V := Doc.Root.Get('kind');
+    if not (V.IsValid and V.IsStr) then
+      Continue;
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N] := V.AsStr.ToString;
+  end;
+end;
+
+procedure TestT31WorkflowParse;
+var
+  Cmd: TCliCommand;
+  Rest: TCliStringArray;
+  Mode: TCliSessionMode;
+  Id: string;
+begin
+  CheckEqual(Int64(0), Int64(ParseCliCommand(['workflow', 'list'], Cmd, Rest,
+    Mode, Id)), 'T31 parse list');
+  CheckTrue(Cmd = ccWorkflowList, 'T31 parse list cmd');
+  CheckEqual(Int64(0), Int64(ParseCliCommand(['workflow', 'run', 'demo'], Cmd,
+    Rest, Mode, Id)), 'T31 parse run');
+  CheckTrue(Cmd = ccWorkflowRun, 'T31 parse run cmd');
+  CheckEqual(Int64(1), Int64(Length(Rest)), 'T31 parse run rest');
+  CheckEqual('demo', Rest[0], 'T31 parse run name');
+  CheckEqual(Int64(0), Int64(ParseCliCommand(['workflow', 'status',
+    '--session', 's'], Cmd, Rest, Mode, Id)), 'T31 parse status');
+  CheckTrue(Cmd = ccWorkflowStatus, 'T31 parse status cmd');
+  CheckEqual(Int64(1), Int64(ParseCliCommand(['workflow', 'bogus'], Cmd, Rest,
+    Mode, Id)), 'T31 parse bogus -> 1');
+  CheckEqual(Int64(1), Int64(ParseCliCommand(['workflow'], Cmd, Rest, Mode,
+    Id)), 'T31 parse bare -> 1');
+  CheckEqual(Int64(1), Int64(RunCli(['-s', 'x', 'workflow', 'list'])),
+    'T31 session flag outside workflow -> 1');
+end;
+
+{ T-31 CLI 面（真实二进制）：list/status/run、两步 fake 事件序与消息数、
+  max_steps fail-fast、坏规格、--file 逃生口、关闸零副作用。 }
+procedure TestT31WorkflowCli;
+var
+  Home, Work, Bin, CfgPath, SpecDir, DemoPath, BadPath: string;
+  Outp: TProcessOutput;
+  EnvName, OldHome: AnsiString;
+  Sess: TSession;
+  Kinds: TStringArray;
+  Msgs, Users, Assistants, Before, BeforeEvents, I: Integer;
+begin
+  Home := TmpRoot('t31-home');
+  Work := TmpRoot('t31-work');
+  MkdirAll(Home, PermDirDefault);
+  MkdirAll(Work, PermDirDefault);
+  SpecDir := PathJoinN([Work, '.code888', 'workflows']);
+  MkdirAll(SpecDir, PermDirDefault);
+  DemoPath := PathJoinN([SpecDir, 'demo.json']);
+  WriteFileText(DemoPath, '{"name":"demo","description":"two step",' +
+    '"phases":[{"title":"gather","detail":"say hi"},{"title":"report"}]}',
+    PermDefault);
+  WriteFileText(PathJoinN([SpecDir, 'big.json']), '{"name":"big","phases":[' +
+    '{"title":"one"},{"title":"two"},{"title":"three"}]}', PermDefault);
+  WriteFileText(PathJoinN([SpecDir, 'fresh.json']),
+    '{"name":"fresh","phases":[{"title":"only"}]}', PermDefault);
+  BadPath := PathJoinN([SpecDir, 'bad.json']);
+  WriteFileText(BadPath, '{bad', PermDefault);
+  CfgPath := PathJoinN([Home, 'config.toml']);
+  WriteFileText(CfgPath, '[workflow]'#10'enabled = true'#10, PermDefault);
+  Bin := T23CliBinary;
+  CheckTrue(Exists(Bin), 'T31 code888 binary present: ' + Bin);
+  EnvName := 'CODE888_HOME';
+  OldHome := platform_env_get_str('CODE888_HOME');
+  platform_env_set(PAnsiChar(EnvName), PAnsiChar(AnsiString(Home)));
+  try
+    { 1) list plain：按 name 升序 + 坏文件 `!` 行；rc 0。 }
+    Outp := RunIn(Bin, ['workflow', 'list'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T31 list exit: ' + Outp.StdErr);
+    CheckTrue(Pos('demo phases=2', Outp.StdOut) > 0,
+      'T31 list demo: ' + Outp.StdOut);
+    CheckTrue(Pos('big phases=3', Outp.StdOut) > 0,
+      'T31 list big: ' + Outp.StdOut);
+    CheckTrue(Pos('! bad.json invalid:', Outp.StdOut) > 0,
+      'T31 list bad: ' + Outp.StdOut);
+    CheckTrue(Pos('big phases=3', Outp.StdOut) < Pos('demo phases=2',
+      Outp.StdOut), 'T31 list sorted: ' + Outp.StdOut);
+    Outp := RunIn(Bin, ['workflow', 'list', '--format', 'json'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T31 list json exit');
+    CheckTrue(Pos('"name":"demo"', Outp.StdOut) > 0, 'T31 list json demo');
+    CheckTrue(Pos('"valid":false', Outp.StdOut) > 0, 'T31 list json invalid');
+    Outp := RunIn(Bin, ['workflow', 'list', 'junk'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T31 list junk -> 1');
+    Outp := RunIn(Bin, ['workflow', 'list', '--format', 'jsonl'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T31 list jsonl -> 1');
+    { 2) status 只读：无 run 不建会话。 }
+    Outp := RunIn(Bin, ['workflow', 'status', 'demo'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T31 status none exit: ' + Outp.StdErr);
+    CheckTrue(Pos('no workflow runs', Outp.StdOut) > 0,
+      'T31 status none: ' + Outp.StdOut);
+    CheckFalse(SessionExists(Home, EncodeWorkspaceKey(Work),
+      'workflow-demo'), 'T31 status created no session');
+    { 3) run 两步：事件序 + 2 user + 2 assistant。 }
+    Outp := RunIn(Bin, ['workflow', 'run', 'demo', '--provider', 'fake'],
+      Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T31 run exit: ' + Outp.StdErr);
+    CheckTrue(Pos('workflow demo finished steps=2', Outp.StdOut) > 0,
+      'T31 run out: ' + Outp.StdOut);
+    Sess := LoadSession(Home, EncodeWorkspaceKey(Work), 'workflow-demo');
+    try
+      Kinds := T31JournalKinds(Sess);
+      CheckEqual(Int64(6), Int64(Length(Kinds)), 'T31 journal events 6');
+      CheckEqual('run_started', Kinds[0], 'T31 ev0 run_started');
+      CheckEqual('Phase', Kinds[1], 'T31 ev1 phase');
+      CheckEqual('step_finished', Kinds[2], 'T31 ev2 step');
+      CheckEqual('Phase', Kinds[3], 'T31 ev3 phase');
+      CheckEqual('step_finished', Kinds[4], 'T31 ev4 step');
+      CheckEqual('run_finished', Kinds[5], 'T31 ev5 run_finished');
+      Msgs := Sess.MessageCount;
+      Users := 0;
+      Assistants := 0;
+      for I := 0 to Msgs - 1 do
+        if Sess.GetMessage(I).Role = mrUser then
+          Inc(Users)
+        else if Sess.GetMessage(I).Role = mrAssistant then
+          Inc(Assistants);
+      CheckEqual(Int64(4), Int64(Msgs), 'T31 messages 4');
+      CheckEqual(Int64(2), Int64(Users), 'T31 user messages 2');
+      CheckEqual(Int64(2), Int64(Assistants), 'T31 assistant messages 2');
+      Before := Msgs;
+      BeforeEvents := Sess.EventCount;
+    finally
+      Sess.Free;
+    end;
+    Outp := RunIn(Bin, ['workflow', 'status', 'demo', '--format', 'json'],
+      Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T31 status json exit');
+    CheckTrue(Pos('"state":"finished"', Outp.StdOut) > 0,
+      'T31 status finished: ' + Outp.StdOut);
+    CheckTrue(Pos('"steps":2', Outp.StdOut) > 0,
+      'T31 status steps 2: ' + Outp.StdOut);
+    { 4) --file 逃生口 + 显式会话（max_steps 仍为 0）。 }
+    Outp := RunIn(Bin, ['workflow', 'run', '--file', DemoPath,
+      '--session', 'wf-file', '--provider', 'fake'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T31 file run exit: ' + Outp.StdErr);
+    CheckTrue(Pos('workflow demo finished steps=2', Outp.StdOut) > 0,
+      'T31 file run out: ' + Outp.StdOut);
+    Outp := RunIn(Bin, ['workflow', 'status', '--session', 'wf-file'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T31 status session exit');
+    CheckTrue(Pos('finished steps=2', Outp.StdOut) > 0,
+      'T31 status session out: ' + Outp.StdOut);
+    { 5) max_steps 超限：fail-fast rc 1，零消息/零新事件。 }
+    WriteFileText(CfgPath, '[workflow]'#10'enabled = true'#10 +
+      'max_steps = 1'#10, PermDefault);
+    Outp := RunIn(Bin, ['workflow', 'run', 'demo', '--provider', 'fake'],
+      Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T31 over cap -> 1');
+    CheckTrue(Pos('max_steps', Outp.StdErr) > 0,
+      'T31 over cap text: ' + Outp.StdErr);
+    Sess := LoadSession(Home, EncodeWorkspaceKey(Work), 'workflow-demo');
+    try
+      CheckEqual(Int64(Before), Int64(Sess.MessageCount),
+        'T31 over cap zero messages');
+      CheckEqual(Int64(BeforeEvents), Int64(Sess.EventCount),
+        'T31 over cap zero events');
+    finally
+      Sess.Free;
+    end;
+    { 6) 坏规格/穿越名：rc 1 具名。 }
+    Outp := RunIn(Bin, ['workflow', 'run', 'bad', '--provider', 'fake'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T31 bad spec -> 1');
+    CheckTrue(Pos('invalid JSON', Outp.StdErr) > 0,
+      'T31 bad spec text: ' + Outp.StdErr);
+    Outp := RunIn(Bin, ['workflow', 'run', '../evil', '--provider', 'fake'],
+      Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T31 traversal -> 1');
+    CheckTrue(Pos('plain file stem', Outp.StdErr) > 0,
+      'T31 traversal text: ' + Outp.StdErr);
+    { 7) 关闸：rc 1 具名，零会话副作用。 }
+    WriteFileText(CfgPath, '[workflow]'#10'enabled = false'#10, PermDefault);
+    Outp := RunIn(Bin, ['workflow', 'run', 'fresh', '--provider', 'fake'],
+      Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T31 disabled -> 1');
+    CheckTrue(Pos('workflow disabled', Outp.StdErr) > 0,
+      'T31 disabled text: ' + Outp.StdErr);
+    CheckFalse(SessionExists(Home, EncodeWorkspaceKey(Work),
+      'workflow-fresh'), 'T31 disabled created no session');
   finally
     if OldHome <> '' then
       platform_env_set(PAnsiChar(EnvName), PAnsiChar(OldHome))
@@ -3801,7 +4018,7 @@ begin
   Z := CompletionZshText;
   CheckTrue(Pos('#compdef code888', Z) = 1, 'zsh compdef header');
   CheckTrue(Pos('_arguments', Z) > 0, 'zsh uses _arguments');
-  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export permission breakpoint jobs turn mcp)''', Z) > 0, 'zsh command spec');
+  CheckTrue(Pos('''1:command:(version help analyze session worktree tui server doctor completion export permission breakpoint jobs turn mcp workflow)''', Z) > 0, 'zsh command spec');
   CheckTrue(Pos('''--provider''', Z) > 0, 'zsh completes --provider');
   CheckTrue(Pos('''--output-last-message''', Z) > 0, 'zsh completes --output-last-message');
   CheckTrue(Pos('''--stdio''', Z) > 0, 'zsh completes --stdio');
@@ -12809,6 +13026,8 @@ begin
   T.Test('cli exec context report text (B189)', @TestCliExecContextReportText);
   T.Test('cli completion words (B191)', @TestCliCompletionWords);
   T.Test('cli completion zsh (B192)', @TestCliCompletionZsh);
+  T.Test('workflow cli parse (T-31)', @TestT31WorkflowParse);
+  T.Test('workflow cli e2e (T-31)', @TestT31WorkflowCli);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
   T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);

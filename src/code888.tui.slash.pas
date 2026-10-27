@@ -24,7 +24,8 @@ type
   TuiSlashGroupArray = array of TuiSlashGroup;
 
   { T11 — slash 注册表：第三方命令运行时注册面（默认关）。
-    Entries 初值 = 20 内置命令（经 TuiSlashCommands 装载，T-24 增 /mcps）；
+    Entries 初值 = 21 内置命令（经 TuiSlashCommands 装载，T-24 增 /mcps，
+    T-31 增 /workflow）；
     Open=False 默认关（第三方注册默认关；翻开 Open 的热更装配面本刀 defer，
     见 docs/tui/CONTRACT.md §20）。Entries 内 Name 唯一非空且具 / 前缀，
     由 SlashRegister 守门。 }
@@ -117,6 +118,8 @@ begin
   Add('/jobs', sgRun, '◌', '后台任务');
   { T-24：/mcps（MCP server/工具只读快照；sgRun 执行控制组，jobs 后）。 }
   Add('/mcps', sgRun, '⬡', 'MCP 服务');
+  { T-31：/workflow（规格列/运行状态/异步 run；sgRun 执行控制组，mcps 后）。 }
+  Add('/workflow', sgRun, '⇉', '工作流');
   Add('/panels', sgView, '⊞', '面板开关');
   Add('/status', sgView, '⚙', '状态');
   Add('/todo', sgView, '☑', '待办视图');

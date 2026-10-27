@@ -286,7 +286,15 @@ type
       efMcpsList：Payload 空/`status` → IMcpStatusPort.McpStatusNote；
       Payload `list` → McpToolsNote；行文经 SetCopyHint 回显
       （与 /jobs 同一条反馈通路）。 }
-    efMcpsList);
+    efMcpsList,
+    { T-31 workflow 三效果（末位追加，既有序号不动；枚举为内存序、
+      非持久化 ABI）。
+      efWorkflowList：Payload 空 → IWorkflowPort.WorkflowListNote；
+      efWorkflowStatus：Payload = name（可空）→ WorkflowStatusNote；
+      efWorkflowRun：Payload = name → StartWorkflowRun（异步，忙态与 turn
+      共用；完成后回执由 loop 每拍经 TakeWorkflowResult 取走）。
+      行文一律经 SetCopyHint（与 /mcps 同一条反馈通路）。 }
+    efWorkflowList, efWorkflowStatus, efWorkflowRun);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;
@@ -323,10 +331,11 @@ type
   { P2-10：tcJobs 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { T-23：tcModel 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { T-24：tcMcps 末位追加（既有序号不动；parity 门测自动覆盖）。}
+  { T-31：tcWorkflow 末位追加（既有序号不动；parity 门测自动覆盖）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
     tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs,
-    tcModel, tcMcps);
+    tcModel, tcMcps, tcWorkflow);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -351,6 +360,12 @@ function TuiModelSelectPayloadBuild(const AModel, AEffort: string;
   AResetModel, AEffortGiven: Boolean): string;
 procedure TuiModelSelectPayloadParse(const APayload: string;
   out AModel, AEffort: string; out AResetModel, AEffortGiven: Boolean);
+
+{ T-31：/workflow 子命令解析（纯函数，reducer 内单点）。
+  语法：`list`、`status`、`status <name>`、`run <name>`；未知/多词 = False
+  （调用方回 usage 行）。空参由调用方单独识别为 list。 }
+function TuiWorkflowArgsParse(const AArgs: string; out ASub, AName: string):
+  Boolean;
 
 { 状态条/剪贴板/计时单源见状态域单元（经 uses 直用） }
 
@@ -469,7 +484,8 @@ begin
   else if LName = 'breakpoint' then Result := tcBreakpoint
   else if LName = 'jobs' then Result := tcJobs
   else if LName = 'model' then Result := tcModel
-  else if LName = 'mcps' then Result := tcMcps;
+  else if LName = 'mcps' then Result := tcMcps
+  else if LName = 'workflow' then Result := tcWorkflow;
 end;
 
 function TuiModelArgsParse(const AArgs: string; out AModel,
@@ -525,6 +541,46 @@ begin
     else if LCount > 2 then
       Exit;
   end;
+  Result := True;
+end;
+
+function TuiWorkflowArgsParse(const AArgs: string; out ASub,
+  AName: string): Boolean;
+var
+  LTok: TStringArray;
+  LCount: Integer;
+begin
+  ASub := '';
+  AName := '';
+  Result := False;
+  LTok := StringsSplit(Trim(AArgs), ' ', True);
+  LCount := System.Length(LTok);
+  if LCount = 1 then
+  begin
+    if LTok[0] = 'list' then
+      ASub := 'list'
+    else if LTok[0] = 'status' then
+      ASub := 'status'
+    else
+      Exit;
+  end
+  else if LCount = 2 then
+  begin
+    if LTok[0] = 'status' then
+    begin
+      ASub := 'status';
+      AName := LTok[1];
+    end
+    else if LTok[0] = 'run' then
+    begin
+      ASub := 'run';
+      AName := LTok[1];
+    end
+    else
+      Exit;
+  end
+  else
+    Exit;
   Result := True;
 end;
 
@@ -596,6 +652,7 @@ begin
     tcJobs: Result := '/jobs [list]';
     tcModel: Result := '/model [name] [effort low|medium|high]';
     tcMcps: Result := '/mcps [list|status]';
+    tcWorkflow: Result := '/workflow [list|status [name]|run <name>]';
     else Result := 'unknown';
   end;
 end;
@@ -978,6 +1035,7 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
     LEffort: string;
     LResetModel: Boolean;
     LEffortGiven: Boolean;
+    LSub, LWorkflowName: string;
   begin
     AKeepMenu := False;
     case TuiCommandParse(ACmd) of
@@ -1197,6 +1255,22 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
             Push(efMcpsList, 'list')
           else
             Push(efStatusNote, 'usage: /mcps [list|status]');
+        end;
+      tcWorkflow:
+        { T-31：`/workflow` 无参/list 列规格；status [name] 读当前会话最近
+          一次（或指定 name）run；run <name> 异步执行（忙态/取消与 turn 共用）。
+          语法切分纯函数单点，效果落窄口，行文经 SetCopyHint。 }
+        begin
+          LArg := Trim(System.Copy(ACmd, 10, MaxInt));
+          if (LArg = '') or (LArg = 'list') then
+            Push(efWorkflowList, '')
+          else if not TuiWorkflowArgsParse(LArg, LSub, LWorkflowName) then
+            Push(efStatusNote,
+              'usage: /workflow [list|status [name]|run <name>]')
+          else if LSub = 'status' then
+            Push(efWorkflowStatus, LWorkflowName)
+          else
+            Push(efWorkflowRun, LWorkflowName);
         end;
       tcAnimations:
         { t13j：/animations [on|off]——动画运行时开关（UX §1.1）。无参 = 切换，

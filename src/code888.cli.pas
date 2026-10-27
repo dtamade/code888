@@ -56,6 +56,9 @@ const
   ccTurnCancel = code888.cli.base.ccTurnCancel;
   ccMcpList = code888.cli.base.ccMcpList;
   ccMcpStatus = code888.cli.base.ccMcpStatus;
+  ccWorkflowList = code888.cli.base.ccWorkflowList;
+  ccWorkflowRun = code888.cli.base.ccWorkflowRun;
+  ccWorkflowStatus = code888.cli.base.ccWorkflowStatus;
   ccUnknown = code888.cli.base.ccUnknown;
   csmNone = code888.cli.base.csmNone;
   csmContinue = code888.cli.base.csmContinue;
@@ -119,6 +122,7 @@ uses
   code888.cli.analyze,
   code888.cli.sessionops,
   code888.cli.mcp,
+  code888.cli.workflow,
   code888.cli.serverops,
   code888.cli.worktreeops;
 
@@ -595,7 +599,7 @@ begin
     ccServerSchema, ccResume, ccContinue, ccSessionId]) and
     (Fmt <> 'plain') then
   begin
-    WriteLn(StdErr, 'error: --format is only supported by analyze, doctor, session list, worktree and mcp');
+    WriteLn(StdErr, 'error: --format is only supported by analyze, doctor, session list, worktree, mcp and workflow');
     Exit(1);
   end;
   if ((AllowCls <> []) or (DenyCls <> [])) and
@@ -619,9 +623,9 @@ begin
     WriteLn(StdErr, 'error: --local is only supported by analyze');
     Exit(1);
   end;
-  if ProvSeen and (Cmd <> ccAnalyze) then
+  if ProvSeen and not (Cmd in [ccAnalyze, ccWorkflowRun]) then
   begin
-    WriteLn(StdErr, 'error: --provider is only supported by analyze');
+    WriteLn(StdErr, 'error: --provider is only supported by analyze and workflow run');
     Exit(1);
   end;
   if (ModelSeen or EffortSeen) and not (Cmd in [ccAnalyze, ccTui]) then
@@ -828,6 +832,12 @@ begin
       Exit(CliMcpList(Rest, Fmt, Cfg));
     ccMcpStatus:
       Exit(CliMcpStatus(Rest, Fmt, Cfg));
+    ccWorkflowList:
+      Exit(CliWorkflowList(Rest, Fmt));
+    ccWorkflowStatus:
+      Exit(CliWorkflowStatus(Rest, Fmt));
+    ccWorkflowRun:
+      Exit(CliWorkflowRun(Rest, Fmt, ReqProvider, ProvSeen, Cfg));
     ccTurnCancel:
       Exit(CliTurnCancel(Rest));
     ccUnknown:
