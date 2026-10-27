@@ -951,6 +951,10 @@ type
       out ACancelPeer: Boolean; out AUdsError: string);
     { 动画开关（UX §1.1；关闭退化为静态；装配属性桥） }
     property AnimationsEnabled: Boolean read GetAnimationsEnabled write SetAnimationsEnabled;
+    { T-34：`tui.mouse` / `tui.scroll.step` 装配写点（launch 启动一次）。
+      鼠标关 = 两个鼠标入口直接返回 False（零状态变化）；步长钳 1..100。 }
+    procedure SetScrollWheelLines(AValue: Integer);
+    procedure SetMouseEnabled(AValue: Boolean);
     { 刀 40：状态行设置（config `status_line`/`status_line_items` 注入；渲染消费）
       K108：+ padding 0..16 钳制 }
     procedure ApplyStatusLine(const AMode: TStatusLineMode;
@@ -1365,6 +1369,10 @@ function TuiSession.ApplyMouse(AKind: TMouseEventKind;
 var
   Fx: array[0..3] of TTuiEffect;
 begin
+  { T-34：`tui.mouse=false` 时鼠标事件整体失活（含解 arm——配置关即
+    「这个入口不存在」，不是「处理一半」）。 }
+  if not FState.MouseEnabled then
+    Exit(False);
   { t13w：任何鼠标交互解 arm（与他键清同形；过期不清自有判据兜）。 }
   SessionEscArmDisarm(FEscArm);
   { E2-T1：编辑页在场即占右栏整块——带内鼠标只吞不动作（文件窗选中若被
@@ -1394,6 +1402,9 @@ function TuiSession.ApplyMouseEffect(AKind: TMouseEventKind;
   AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64;
   out AEffects: array of TTuiEffect): Boolean;
 begin
+  { T-34：同 ApplyMouse——配置关即整入口失活。 }
+  if not FState.MouseEnabled then
+    Exit(False);
   { t13w：同上，effect 版入口同样解 arm。 }
   SessionEscArmDisarm(FEscArm);
   { E2-T1：编辑页在场同 ApplyMouse（带内只吞，焦点保留）。 }
@@ -2577,6 +2588,25 @@ end;
 procedure TuiSession.SetAnimationsEnabled(const AValue: Boolean);
 begin
   FState.AnimationsEnabled := AValue;
+end;
+
+{ T-34：滚轮步长装配写点。schema 已限 1..100，这里再钳一次兜住非 CLI
+  调用方（与 status_line padding 同一条「装配侧自足」纪律）。 }
+procedure TuiSession.SetScrollWheelLines(AValue: Integer);
+begin
+  if AValue < CODE888_TUI_SCROLL_WHEEL_MIN then
+    AValue := CODE888_TUI_SCROLL_WHEEL_MIN
+  else if AValue > CODE888_TUI_SCROLL_WHEEL_MAX then
+    AValue := CODE888_TUI_SCROLL_WHEEL_MAX;
+  FState.ScrollWheelLines := AValue;
+end;
+
+{ T-34：鼠标接管开关。关时两个鼠标入口在解 arm 之前直接返回 False——
+  终端侧同时不请求鼠标跟踪（launch 设 tmMouseNone），此处是第二道闸：
+  终端已被外部（tmux 等）开着鼠标时也不会改动会话状态。 }
+procedure TuiSession.SetMouseEnabled(AValue: Boolean);
+begin
+  FState.MouseEnabled := AValue;
 end;
 
 { 刀 50：hint 过期翻转——恰到期清空并返回 True 一次（loop 置重渲）。

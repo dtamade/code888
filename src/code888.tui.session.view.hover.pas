@@ -82,7 +82,8 @@ function SessionViewApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
   const ATicks: array of TNavTickCellJump; ATickAt, ATickJumpPos: Integer;
   AOnDown: TSessionMouseDownFn; AOnDrag: TSessionMouseDragFn;
   AOnUp: TSessionMouseUpFn; AOnTickJump: TSessionTickJumpFn;
-  AOnJumpScroll: TSessionJumpScrollFn; ALeftX: Integer = 0): Boolean;
+  AOnJumpScroll: TSessionJumpScrollFn; ALeftX: Integer = 0;
+  AWheelLines: Integer = CODE888_TUI_SCROLL_WHEEL_LINES): Boolean;
 
 function SessionViewClickAction(ARow0: Int64; AViewH: Integer;
   const AModel: TScrollbackModel; ARenderer: TScrollbackRenderer;
@@ -358,7 +359,7 @@ function SessionViewApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
   const ATicks: array of TNavTickCellJump; ATickAt, ATickJumpPos: Integer;
   AOnDown: TSessionMouseDownFn; AOnDrag: TSessionMouseDragFn;
   AOnUp: TSessionMouseUpFn; AOnTickJump: TSessionTickJumpFn;
-  AOnJumpScroll: TSessionJumpScrollFn; ALeftX: Integer): Boolean;
+  AOnJumpScroll: TSessionJumpScrollFn; ALeftX, AWheelLines: Integer): Boolean;
 var
   LTarget: THoverTarget;
   LLinkIdx: Integer;
@@ -381,9 +382,9 @@ begin
   begin
     SessionViewWheelAnchor(AView, ATotalRows, AViewH);
     if AKind = mkScrollUp then
-      AOnJumpScroll(-CODE888_TUI_SCROLL_WHEEL_LINES)
+      AOnJumpScroll(-AWheelLines)
     else
-      AOnJumpScroll(CODE888_TUI_SCROLL_WHEEL_LINES);
+      AOnJumpScroll(AWheelLines);
     Exit;
   end;
   if AButton <> mbLeft then

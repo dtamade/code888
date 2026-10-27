@@ -158,7 +158,6 @@ const
     （code888.tui.app §taScrollBy/taScrollToRow），故本单元固定传 0，与
     原 `TuiSession.ApplyMsg(..., FClock.NowSec)` 逐字节等价。 }
   cTreeNowSec = 0.0;
-  kMouseWheelLines = CODE888_TUI_SCROLL_WHEEL_LINES;
 
 constructor TTreeCtl.Create(AState: PTuiState; const ATheme: TTuiTheme;
   AScrollCtrl: TSessionScrollCtrl);
@@ -744,7 +743,7 @@ begin
     ttmScrollUp, ttmScrollDown:
       begin
         LTop0 := FTreeTop;
-        LLines := TreeWheelLines(kMouseWheelLines, LVisH);
+        LLines := TreeWheelLines(FState^.ScrollWheelLines, LVisH);
         if LOp = ttmScrollDown then
           FTreeTop := TreeClampTop(FTreeTop + LLines, LTotal, LVisH)
         else

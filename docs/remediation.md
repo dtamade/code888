@@ -10270,6 +10270,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：面板渲染零额外 IO（读缓存配置）。
 - **兼容性/迁移影响**：撤下键可能删除既有 UI 文案（对用户是「去掉假承诺」，属正向）；接线键改变配置面。
 - **完成标准**：10/10 键有明确去向且门测/证据到位（无第三种状态）。
+- **落地结果（2026-10-27）**：实际 9 键（T-23 已撤 `tui.composer.model`）。4 接线：`tui.theme`（launch 主题解析 + 面板值）、`tui.animations`（会话初始态）、`tui.mouse`（终端 `tmMouseNone` + 会话双入口闸）、`tui.scroll.step`（`TTuiState.ScrollWheelLines`，tree/hover 两路统一 + 钳制）。5 撤下：`tui.editor.vim`/`tui.agent.autonomy`/`tui.privacy.telemetry`/`tui.session.autosave`/`tui.advanced.debug`（面板与文档零残留）。面板保持只读但显示**真实生效值**（`SettingsSetGlobalEffective` 由 launch 用同一份 `ResolvePresentation` 结果播种，无二次读盘）；`SettingsHelpRows` 值放键名后以避视口截断。证据：`test_slash` 12/0/0、`test_app` 36/0/0、`test_session` 235/0/0、`test_runner` 12/0/0、`test_phase1` 223/0/0；契约 `docs/tui/CONTRACT.md` §47.67。
 
 #### T-35 web_search 能力决策（G-19）
 - **问题**：无 `web_search` 工具（工具常量分布：`tools.base.pas:216` 14 个 + `tools.exec.pas:144`(Terminal)/`tools.lsp.pas:41-42`(Lsp,LspDiagnostics)/`tools.skill.pas:39`/`tools.fetch.pas:36`(FetchUrl)/`tools.media.pas:34`(image_generate)）；`FetchUrl` 又受空 allowlist 默认拒绝（`tools.fetch.pas:48/94/304`）；**另含模型侧读图边界（G-35）**：CLI 侧由 T-36 补 `--image`，但「模型在会话中读图」既无工具也无「非目标」裁决。

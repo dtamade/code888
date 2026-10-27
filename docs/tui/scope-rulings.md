@@ -61,7 +61,8 @@ TUI 侧 slash 三源注册表（builtin > skill > mcp，256 上限，server CONT
 ### 2.1 现状
 
 本仓明确不做外发遥测。`src/code888.server.diag.pas:150` 注 otel 明确不做；
-`tui.settings.pas:162` 键 tui.privacy.telemetry 为上报开关且默认关、开需确认。
+键 `tui.privacy.telemetry` 无发送实现，已随 T-34 从设置注册表与面板**撤下**
+（终态见 `tui.settings.pas` 决策表；本裁决即其去向）。
 本地诊断面为 server.diag + G19 doctor 矩阵（`doctor --json` 机读）。
 
 ### 2.2 对照（§2.4 冻结模板）

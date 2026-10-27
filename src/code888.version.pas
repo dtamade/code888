@@ -128,6 +128,10 @@ const
   CODE888_SCROLL_MERMAID_BUTTON_COL = 12;
   // TUI 会话与交互节拍（复用单源：滚轮 3 行 / OSC52 100KB / 复制提示 2s / 最近工具 8 / 子代理 24 / 待办 12 / 完成 8 / 滚动 16ms/80ms，锚 codex/grok SCROLL §3 + clipboard_copy.rs + S21/S32/S27/S34）
   CODE888_TUI_SCROLL_WHEEL_LINES = 3;
+  { T-34：`tui.scroll.step` 的合法区间（与 config schema 的 1..100 同值；
+    schema 是 CLI/env 第一道闸，这里给非 CLI 装配路径与运行期 setter 兜底）。 }
+  CODE888_TUI_SCROLL_WHEEL_MIN = 1;
+  CODE888_TUI_SCROLL_WHEEL_MAX = 100;
   CODE888_TUI_OSC52_MAX_BYTES = 100000;
   // t13q：读系统剪贴板的子进程 deadline 与粘贴体积上限。
   // deadline 是必需项而非调优项——子进程读的是外部工具（锚 grok-build 明确

@@ -218,6 +218,14 @@ type
       生效、无需 effect 回灌。原先寄居 TSessionClock.AnimEnabled（一个「钟」
       记录里放开关本身就是错位），t13j 一并迁出。 }
     AnimationsEnabled: Boolean;
+    { T-34：鼠标接管开关（config `tui.mouse`；关 = 终端不请求鼠标跟踪且
+      会话忽略全部鼠标事件）。与 AnimationsEnabled 同属「启动写入、渲染/
+      交互直读」的单源，不另存镜像。 }
+    MouseEnabled: Boolean;
+    { T-34：滚轮单步行数（config `tui.scroll.step`；1..100）。主列与左树
+      共用同一值，消掉此前只有 `CODE888_TUI_SCROLL_WHEEL_LINES` 常量的
+      「配置键存在但无人读」。 }
+    ScrollWheelLines: Integer;
     Tree: TTuiTreeState;
     StatusLine: TTuiStatusLineState;
     Fold: TTuiFoldState;
@@ -674,6 +682,9 @@ begin
   { t13j：Default() 把 Boolean 归零，动画默认**开**（UX §1.1 建议默认开），
     必须显式置位——忘了就是「默认关」的静默回归。 }
   Result.AnimationsEnabled := True;
+  { T-34：同一条零值陷阱——鼠标默认开、滚轮默认 3 行，必须显式置位。 }
+  Result.MouseEnabled := True;
+  Result.ScrollWheelLines := CODE888_TUI_SCROLL_WHEEL_LINES;
   Result.Tree.Sel := 0;
   Result.Tree.Filter := '';
   { K102：状态行运行时态初值——builtin + 空 items（渲染层默认全套兜底） }

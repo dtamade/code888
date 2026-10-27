@@ -2466,4 +2466,38 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 
 ---
 
+## 47.67 T-34 设置面板诚实化（G-18；2026-10-27；§47.66 后追加，只增不改旧节）
+
+- **事实修正**：卡面写「10 键」，T-23 已撤 `tui.composer.model`，实际 9 键。
+  T-34 终态：**4 接线 + 5 撤下**，无第三种状态。
+- **接线键**（schema/env 原已存在，本刀补真实消费者 + 面板生效值）：
+  - `tui.theme`：`ResolvePresentation` 经既有 `TuiThemeIdOfAlias` 解析、`TuiThemeName` 反向显示进
+    `TTuiPresentationCfg.ThemeId/ThemeName`；launch 用该 Id 建主题
+    （`AThemeId` 退化为「无配置」缺省，调用签名不变）。未知值 fail-safe 回
+    缺省并写 `Problem`（schema enum 之外的防御层）。
+  - `tui.animations`：launch 写 `Sess.AnimationsEnabled`（与 `/animations`
+    同一状态位，首帧即终态）。
+  - `tui.mouse`：launch 置终端 `TerminalOptions.MouseMode := tmMouseNone`，
+    会话侧 `TTuiState.MouseEnabled=False` 让 `ApplyMouse`/`ApplyMouseEffect`
+    整体失活（双闸；外部已开的鼠标报告也不改状态）。
+  - `tui.scroll.step`：`TTuiState.ScrollWheelLines`（钳制
+    `CODE888_TUI_SCROLL_WHEEL_MIN..MAX`）；tree 与 hover 两条滚轮路径统一取
+    该值，`SessionViewApplyMouse` 增 `AWheelLines` 参数。
+- **撤下键**（面板与文档零残留）：`tui.editor.vim`（无 Vim 实现）、
+  `tui.agent.autonomy`（自主档位从未立项，真实面为 `permission.profile`）、
+  `tui.privacy.telemetry`（不做外发遥测，scope-rulings §2）、
+  `tui.session.autosave`（会话恒落盘）、`tui.advanced.debug`（无调试开关）。
+- **面板契约（只读展示真实生效值）**：`TSettingDef` 增 `Value/HasValue`；
+  `SettingsSetEffective` 写单键，`SettingsSetGlobalEffective` 写全局默认实例。
+  launch 在 `EnsureDefaultSettings` 后用**同一份** `LPres` 播种四键，面板与
+  运行时值同源、无二次读盘。`SettingsHelpRows` 在键名后输出 ` = 值`
+  （值放行首区；modal 行按视口宽度截断，行尾值会被截没）。渲染上限 8 行不变。
+- **门测**：`test_slash` 12/0/0（4 键决策、撤下键零残留、生效值行）、
+  `test_app` 36/0/0（初始态 mouse/step）、`test_session` 235/0/0
+  （生效值上屏、滚轮步长与钳制、mouse 双入口失活）、`test_runner` 12/0/0
+  （seam 谓词适配二参解析）、`test_phase1` 223/0/0（真实 TOML 四键解析 +
+  缺省/坏值路径）。
+
+---
+
 本文件作为 tui 层稳定契约。

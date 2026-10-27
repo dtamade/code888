@@ -18,12 +18,17 @@ type
   TSettingCategory = (scAppearance, scMouse, scEditor, scAgent,
     scPrivacy, scModels, scSession, scAdvanced);
 
-  { 设置元数据（Doc 为空即文档联动门红项） }
+  { 设置元数据（Doc 为空即文档联动门红项）。
+    T-34：Value/HasValue 承载**启动时从 config 解析出的真实生效值**——
+    面板只做只读展示（诚实化决策：接线键显示实际值，撤下键不注册），
+    无第三种「静态文案假装可配」状态。 }
   TSettingDef = record
     Key: string;
     Doc: string;
     Owner: TSettingOwner;
     Category: TSettingCategory;
+    Value: string;
+    HasValue: Boolean;
   end;
   TSettingDefArray = array of TSettingDef;
 
@@ -44,14 +49,22 @@ function SettingsLookup(const AReg: TSettingsRegistry;
   const AKey: string): Integer;
 function SettingsOrderedAll(const AReg: TSettingsRegistry): TSettingDefArray;
 function SettingsUndocumentedCount(const AReg: TSettingsRegistry): Integer;
+{ T-34：写单个键的**真实生效值**（启动装配一次；键不在册返回 False）。
+  面板只读，值来自 config 解析终值，不在渲染期二次读盘/读配置。 }
+function SettingsSetEffective(var AReg: TSettingsRegistry;
+  const AKey, AValue: string): Boolean;
+{ T-34：全局默认实例的生效值写点（launch 装配用；未播种时键不在册即 False）。 }
+function SettingsSetGlobalEffective(const AKey, AValue: string): Boolean;
 
-{ 默认播种：注册全分类有文档默认（>=8 项，tui.* 点分键），返回表内总数；
-  已存在键跳过，重复调用不翻倍。 }
+{ 默认播种：注册全分类有文档默认（tui.* 点分键），返回表内总数；
+  已存在键跳过，重复调用不翻倍。T-34 后只保留 4 个**有消费者**的键
+  （theme/animations/mouse/scroll.step）；无消费者的 5 键已撤下。 }
 function SettingsEnsureDefaults(var AReg: TSettingsRegistry): Integer;
-{ 全局默认实例（record 值语义，launch 装配只调 Ensure，不直写表）。 }
 function EnsureDefaultSettings: Integer;
 function DefaultSettings: TSettingsRegistry;
-{ 展示纯面：分类标题+Key+Doc 行文本（分类序，供 modal 消费）。 }
+{ 展示纯面：分类标题+Key+Doc 行文本（分类序，供 modal 消费）；
+  HasValue 的行在键名后追加「 = 值」——面板承诺 = 配置实际值；
+  值放行首区是因为 modal 行按视口宽度截断。 }
 function SettingsHelpRows(const AReg: TSettingsRegistry): TSettingsHelpRows;
 
 implementation
@@ -144,30 +157,41 @@ begin
       Inc(Result);
 end;
 
+function SettingsSetEffective(var AReg: TSettingsRegistry;
+  const AKey, AValue: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  I := SettingsLookup(AReg, AKey);
+  if I < 0 then
+    Exit;
+  AReg.Entries[I].Value := AValue;
+  AReg.Entries[I].HasValue := True;
+  Result := True;
+end;
+
 const
-  { 全分类默认目录（键按 tui.* 点分，Doc 一句话；数量与分类覆盖由门测锁定） }
-  SETTINGS_DEFAULTS: array[0..8] of TSettingDef = (
-    (Key: 'tui.theme'; Doc: '配色主题标识，为空则跟随终端。';
+  { T-34 决策表终态：**只有两种去向**——
+    接线（进 config schema/env + 真实消费者 + 面板显示生效值）：
+      tui.theme（launch 主题解析）、tui.animations（初始态）、
+      tui.mouse（终端鼠标模式 + 事件门）、tui.scroll.step（滚轮步长）。
+    撤下（无消费者/无实现，连展示一起删）：tui.editor.vim（无 Vim 实现）、
+    tui.agent.autonomy（自主档位从未立项，真实面是 permission.profile）、
+    tui.privacy.telemetry（本仓不做外发遥测，scope-rulings §2）、
+    tui.session.autosave（会话恒落盘，无开关）、
+    tui.advanced.debug（无调试日志开关）。
+    每条接线键的生效值由 launch 在 `EnsureDefaultSettings` 后经
+    SettingsSetEffective 写入，面板据此显示实际值。 }
+  SETTINGS_DEFAULTS: array[0..3] of TSettingDef = (
+    (Key: 'tui.theme'; Doc: '配色主题（grok-night/obsidian/atelier/catppuccin-mocha/tokyo-night）。';
      Owner: soPager; Category: scAppearance),
     (Key: 'tui.animations'; Doc: '界面动画总开关，关则首帧即终态。';
      Owner: soPager; Category: scAppearance),
     (Key: 'tui.mouse'; Doc: '鼠标事件接管开关，含点击定位。';
      Owner: soShared; Category: scMouse),
-    (Key: 'tui.scroll.step'; Doc: '滚轮单步行数，越界由渲染侧钳制。';
-     Owner: soShared; Category: scMouse),
-    (Key: 'tui.editor.vim'; Doc: 'vim 键位模式，只改输入映射。';
-     Owner: soShell; Category: scEditor),
-    (Key: 'tui.agent.autonomy'; Doc: '智能体自主执行档位，越高问得越少。';
-     Owner: soShared; Category: scAgent),
-    (Key: 'tui.privacy.telemetry'; Doc: '遥测上报开关，默认关，开需确认。';
-     Owner: soShared; Category: scPrivacy),
-    { T-23：此处原为 `tui.composer.model`（无消费者、与 `provider.model`
-      双重来源）。模型选择已单源到 `provider.model`/`provider.effort`
-      配置键 + `/model`/`--model`，本目录不再保留重复键。 }
-    (Key: 'tui.session.autosave'; Doc: '会话自动落盘开关，关则仅手动持久化。';
-     Owner: soShared; Category: scSession),
-    (Key: 'tui.advanced.debug'; Doc: '调试日志开关，只追加文件不上屏。';
-     Owner: soShared; Category: scAdvanced)
+    (Key: 'tui.scroll.step'; Doc: '滚轮单步行数（1..100），越界由装配侧钳制。';
+     Owner: soShared; Category: scMouse)
   );
 
 var
@@ -192,6 +216,11 @@ begin
   Result := GSettingsDefaults;
 end;
 
+function SettingsSetGlobalEffective(const AKey, AValue: string): Boolean;
+begin
+  Result := SettingsSetEffective(GSettingsDefaults, AKey, AValue);
+end;
+
 function SettingsCategoryTitle(ACat: TSettingCategory): string;
 begin
   case ACat of
@@ -210,13 +239,22 @@ function SettingsHelpRows(const AReg: TSettingsRegistry): TSettingsHelpRows;
 var
   All: TSettingDefArray;
   I: Integer;
+  LRow: string;
 begin
   All := SettingsOrderedAll(AReg);
   Result := nil;
   System.SetLength(Result, System.Length(All));
   for I := 0 to System.Length(All) - 1 do
-    Result[I] := '[' + SettingsCategoryTitle(All[I].Category) + '] ' +
-      All[I].Key + ' - ' + All[I].Doc;
+  begin
+    { 生效值紧跟键名（行首区）：面板行会被视口宽度截断，值放行尾等于看不见。 }
+    if All[I].HasValue then
+      LRow := '[' + SettingsCategoryTitle(All[I].Category) + '] ' +
+        All[I].Key + ' = ' + All[I].Value + ' - ' + All[I].Doc
+    else
+      LRow := '[' + SettingsCategoryTitle(All[I].Category) + '] ' +
+        All[I].Key + ' - ' + All[I].Doc;
+    Result[I] := LRow;
+  end;
 end;
 
 end.

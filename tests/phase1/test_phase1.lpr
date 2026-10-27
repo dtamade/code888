@@ -58,6 +58,7 @@ uses
   code888.cli.support,
   code888.tui.launch,
   code888.tui.launch.policy,
+  code888.tui.theme,
   code888.tui.keybinds,
   code888.tui.port,
   code888.tui.app.status,
@@ -4545,6 +4546,13 @@ var
     CheckEqual(CODE888_STATUS_PADDING_DEFAULT, AL.LinePadding, AWhat + ' padding default');
     CheckEqual('', AL.LineCommand, AWhat + ' command empty');
     CheckEqual(CODE888_INTERVAL_DEFAULT_SEC, AL.LineRefreshSec, AWhat + ' refresh default');
+    { T-34：四个既有 schema/env 键此前零消费点，现在解析终值进呈现配置。 }
+    CheckTrue(AL.ThemeId = ttGrokNight, AWhat + ' theme id default');
+    CheckEqual('grok-night', AL.ThemeName, AWhat + ' theme name default');
+    CheckTrue(AL.Animations, AWhat + ' animations default');
+    CheckTrue(AL.Mouse, AWhat + ' mouse default');
+    CheckEqual(CODE888_TUI_SCROLL_WHEEL_LINES, AL.ScrollWheelLines,
+      AWhat + ' wheel lines default');
     CheckEqual('', AL.Problem, AWhat + ' no problem note');
   end;
 
@@ -4599,6 +4607,25 @@ begin
   L := LoadOf('status_line_items = ["nope"]' + #10);
   CheckEqual(6, Length(L.LineItems), 'all-bogus items -> default 6');
   CheckTrue(Pos('1 个段名', L.Problem) > 0, 'all-bogus still noted');
+
+  { T-34：`tui.theme` / `tui.animations` / `tui.mouse` / `tui.scroll.step`
+    四键从真实 TOML 读到解析终值。此前 schema/env 齐全但全仓零消费者，
+    写进 config.toml 无任何反应；面板也拿不到生效值。 }
+  L := LoadOf('[tui]' + #10 +
+    'theme = "tokyo-night"' + #10 +
+    'animations = false' + #10 +
+    'mouse = false' + #10 +
+    '[tui.scroll]' + #10 +
+    'step = 7' + #10);
+  CheckTrue(L.ThemeId = ttTokyoNight, 'theme tokyo-night resolved');
+  CheckEqual('tokyo-night', L.ThemeName, 'theme name for panel');
+  CheckFalse(L.Animations, 'animations off from toml');
+  CheckFalse(L.Mouse, 'mouse off from toml');
+  CheckEqual(7, L.ScrollWheelLines, 'wheel lines 7 from toml');
+  CheckEqual('', L.Problem, 'valid tui keys leave no problem note');
+  L := LoadOf('[tui]' + #10 + 'theme = "atelier"' + #10);
+  CheckTrue(L.ThemeId = ttAtelier, 'theme atelier resolved');
+  CheckTrue(L.Animations, 'animations default kept beside theme');
 
   { t13t：`keybinds.<动作>` 四键——真实 TOML 经 TConfig 直驱 ResolvePresentation。
     缺键 = 沿默认（TrySet 根本不调）；显式空 = 解绑（Unbound，不是拒绝）；

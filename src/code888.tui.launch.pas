@@ -42,6 +42,13 @@ type
       缺键 = 沿默认（TrySet 不调）；显式空 = 解绑（Unbound，见 keybinds 注）；
       坏值 = 拒收沿默认（Warn 落 Problem，如 status_line_items 同例）。 }
     Keybinds: TKeybindMap;
+    { T-34：四个**有消费者**的设置键解析终值（launch 用同一份装配终端/
+      会话，settings 面板显示同一份值——面板与实际生效零漂移）。 }
+    ThemeId: TTuiThemeId;
+    ThemeName: string;
+    Animations: Boolean;
+    Mouse: Boolean;
+    ScrollWheelLines: Integer;
   end;
 
 { M13 S23: TUI 装配入口；ACfgObj 为不透明配置借用（cli 移交；nil=无配置）。
@@ -74,7 +81,8 @@ function LaunchTuiTcp(const AThemeId: TTuiThemeId; const ACfgObj: TObject;
   三仓一致：grok `load_initial_ui_config` OnceLock 单次快照 + 启动点一次
   assign、codex `ChatWidgetInit.config` 启动点克隆一次、opencode
   `TuiConfig.get()` 经 promise 复用只 load 一次。 }
-function ResolvePresentation(const ACfgObj: TObject): TTuiPresentationCfg;
+function ResolvePresentation(const ACfgObj: TObject;
+  ADefaultTheme: TTuiThemeId = ttGrokNight): TTuiPresentationCfg;
 
 { t13t：单个 `keybinds.<动作>` 键的装配（ACfgObj 借用不 owns；AActionName 为
   短名如 'cancel'，全键为 'keybinds.cancel'）。缺键直接返回（沿默认）；
@@ -121,14 +129,24 @@ begin
   Result := code888.tui.launch.policy.ConfirmTrustedProfile(AProfile, AReadLine);
 end;
 
-function ResolvePresentation(const ACfgObj: TObject): TTuiPresentationCfg;
+{ T-34：面板布尔值显示词（与 `/animations` 回执同一词表：on/off）。 }
+function OnOffWord(AValue: Boolean): string;
+begin
+  if AValue then
+    Result := 'on'
+  else
+    Result := 'off';
+end;
+
+function ResolvePresentation(const ACfgObj: TObject;
+  ADefaultTheme: TTuiThemeId): TTuiPresentationCfg;
 var
   C: TConfig;
   LPad: Int64;
   LRaw: TStringArray;
   LDropped, LI: Integer;
   LItem: TStatusLineItem;
-  LNames: string;
+  LNames, LTheme: string;
 begin
   { 缺省先铺满（= 无配置启动的现状逐字段复刻），再逐键覆盖；这样「键存在
     但值为空串」与「键不存在」不必各写一条分支。段集也在这里铺成显式缺省
@@ -144,9 +162,38 @@ begin
   Result.LineRefreshSec := CODE888_INTERVAL_DEFAULT_SEC;
   Result.Problem := '';
   Result.Keybinds := DefaultKeybinds;
+  { T-34：设置面板四键的缺省 = 现状（主题沿调用方给的主题、动画/鼠标开、
+    滚轮 3 行）；有配置时下方逐键覆盖，坏值回落缺省并记 Problem。 }
+  Result.ThemeId := ADefaultTheme;
+  Result.ThemeName := TuiThemeName(ADefaultTheme);
+  Result.Animations := True;
+  Result.Mouse := True;
+  Result.ScrollWheelLines := CODE888_TUI_SCROLL_WHEEL_LINES;
   if ACfgObj = nil then
     Exit;
   C := TConfig(ACfgObj);
+  { T-34：`tui.theme` 词表解析单源在 theme 单元；schema enum 已拦坏值，非
+    CLI 调用方给的未知词回落 ADefaultTheme 并记 Problem（不静默吞）。 }
+  LTheme := C.GetStr(kConfigKeyTuiTheme, TuiThemeName(ADefaultTheme));
+  if not TuiThemeIdOfAlias(LTheme, Result.ThemeId) then
+  begin
+    Result.ThemeId := ADefaultTheme;
+    if Result.Problem <> '' then
+      Result.Problem := Result.Problem + '; ';
+    Result.Problem := Result.Problem + 'config `tui.theme` 值 "' + LTheme +
+      '" 无法识别已沿缺省';
+  end;
+  Result.ThemeName := TuiThemeName(Result.ThemeId);
+  Result.Animations := C.GetBool(kConfigKeyTuiAnimations, True);
+  Result.Mouse := C.GetBool(kConfigKeyTuiMouse, True);
+  { 步长在 Int64 空间钳（同 status_line_padding 纪律）：schema 已限 1..100，
+    这里兜非 CLI 路径，渲染侧不再二次判。 }
+  LPad := C.GetInt(kConfigKeyTuiScrollStep, CODE888_TUI_SCROLL_WHEEL_LINES);
+  if LPad < CODE888_TUI_SCROLL_WHEEL_MIN then
+    LPad := CODE888_TUI_SCROLL_WHEEL_MIN
+  else if LPad > CODE888_TUI_SCROLL_WHEEL_MAX then
+    LPad := CODE888_TUI_SCROLL_WHEEL_MAX;
+  Result.ScrollWheelLines := Integer(LPad);
   { 五个值键各走自己在纯面里的解析单源，装配层不做任何值判断——缺键与坏值
     在解析单源里已经同流到 fail-safe 缺省（bad value 与 unknown 同归 auto/
     builtin，见 ParseClipboardSetting / ParseStatusLineMode）。cli schema 已经
@@ -296,7 +343,10 @@ begin
   Guard.Enter;
   try
     try
-      Th := TuiThemeBuild(AThemeId);
+      { T-34：呈现配置（含 tui.theme）先解析，主题 Id 取配置解析终值；
+        `AThemeId` 退化为「无配置/坏值」缺省，既有调用签名不变。 }
+      LPres := ResolvePresentation(ACfgObj, AThemeId);
+      Th := TuiThemeBuild(LPres.ThemeId);
       Sess := TuiSession.Create(Th);
       try
   { 呈现设置取缺省（nil 等价）；运行时装配经不透明桥，不直读 config }
@@ -304,23 +354,34 @@ begin
     灌齐。此前此处逐条写死（csAuto / '' / 缺省间隔 / 状态行压根不碰），而
     会话侧三条缝早已建好并门测——schema 合法、渲染侧读得到，就是没人把
     配置灌进去。三条缝的调用顺序照旧（命令配置在视口更新前，剪贴板/状态行
-    在 keybinds 前），确保首帧就是配置后的样子。 }
-  LPres := ResolvePresentation(ACfgObj);
+    在 keybinds 前），确保首帧就是配置后的样子。
+    T-34：LPres 已在会话创建前解析（主题需要），这里只消费剩余字段。 }
   { 降级说明落 stderr、不阻断启动（三仓一致：grok 画状态行 problem 行、
     opencode logWarning 后降级、codex 已知键坏值才拒启动）。位置就在信任
     档位确认那段 WriteLn 旁边——首帧之前，终端还没进 alt screen，写出去
     不会被帧覆盖掉。 }
   if LPres.Problem <> '' then
     WriteLn(StdErr, 'warning: ', LPres.Problem);
-  { 设置注册表生产消费：默认播种后查文档联动门（全文档故正常零输出零噪音） }
+  { 设置注册表生产消费：默认播种后查文档联动门（全文档故正常零输出零噪音）。
+    T-34：随后把四个接线键的**真实生效值**写入注册表，Ctrl+, 面板显示
+    的就是这份值（同一份 LPres，杜绝面板与实际漂移）。 }
   EnsureDefaultSettings;
   if SettingsUndocumentedCount(DefaultSettings) > 0 then
     WriteLn(StdErr, 'warning: settings registry has undocumented entries');
+  SettingsSetGlobalEffective('tui.theme', LPres.ThemeName);
+  SettingsSetGlobalEffective('tui.animations', OnOffWord(LPres.Animations));
+  SettingsSetGlobalEffective('tui.mouse', OnOffWord(LPres.Mouse));
+  SettingsSetGlobalEffective('tui.scroll.step',
+    IntToStr(LPres.ScrollWheelLines));
   Sess.ConfigureStatusCommand(LPres.LineCommand, GetCwd, LPres.LineRefreshSec);
   Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
   Sess.ApplyClipboard(LPres.Clipboard);
   Sess.ApplyStatusLine(LPres.LineMode, LPres.LineItems, LPres.LinePadding);
   Sess.SetKeybinds(LPres.Keybinds);
+  { T-34：三个新消费点（动画初始态 / 鼠标接管 / 滚轮步长）。 }
+  Sess.AnimationsEnabled := LPres.Animations;
+  Sess.SetMouseEnabled(LPres.Mouse);
+  Sess.SetScrollWheelLines(LPres.ScrollWheelLines);
   { 信任档位确认下沉 policy（只读装配：生效串经 policy 解析确认后注入桥） }
   LProfileOverride := ResolveTrustedProfileOverride(TConfig(ACfgObj));
   try
@@ -382,6 +443,10 @@ begin
         （core 默认 off；开启后粘贴不再逐字符触发快捷键） }
       LO := Lp.TerminalOptions;
       LO.BracketedPaste := True;
+      { T-34：`tui.mouse=false` 时终端不请求鼠标跟踪（tmMouseNone）；
+        会话侧另有第二道闸，外部已开的鼠标报告也不会改状态。 }
+      if not LPres.Mouse then
+        LO.MouseMode := tmMouseNone;
       Lp.TerminalOptions := LO;
       try
         Lp.Run;

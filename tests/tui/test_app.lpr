@@ -12,7 +12,8 @@ uses
   code888.tui.foldpersist,
   code888.tui.app.view,
   code888.tui.app.status,
-  code888.tui.layout;
+  code888.tui.layout,
+  code888.version;
 
 var
   T: TTestSuite;
@@ -350,6 +351,15 @@ begin
   CheckEqual(16, ClampStatusPadding(20), '20 -> 16');
   CheckEqual(16, ClampStatusPadding(100), '100 -> 16');
   CheckEqual(0, TuiStateInit.StatusLine.Padding, 'init padding 0');
+end;
+
+{ T-34：新增两个设置位也走「Default() 归零必须显式置位」纪律——
+  鼠标默认开、滚轮默认 3 行，忘了就是静默「默认关 / 0 行」。 }
+procedure TestTuiStateSettingsInit;
+begin
+  CheckTrue(TuiStateInit.MouseEnabled, 'mouse enabled by default');
+  CheckEqual(CODE888_TUI_SCROLL_WHEEL_LINES, TuiStateInit.ScrollWheelLines,
+    'wheel lines default');
 end;
 
 { 刀 40：turn 计时沿沿沿——上升沿记起点、维持不变、离开清 0、再进入重记 }
@@ -903,6 +913,7 @@ end;
 begin
   T := TTestSuite.Create('code888 tui app (M13 S7)');
   T.Test('layout three band (M13 S7)', @TestLayout);
+  T.Test('tui-state-settings-init (t34)', @TestTuiStateSettingsInit);
   T.Test('slash parse (M13 S7)', @TestCommandParse);
   T.Test('animations toggle (t13j)', @TestAnimationsToggle);
   T.Test('status line (M13 S7)', @TestStatusLine);

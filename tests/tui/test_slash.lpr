@@ -225,14 +225,15 @@ var
 begin
   R := SettingsRegistryInit;
   N1 := SettingsEnsureDefaults(R);
-  CheckTrue(N1 >= 8, 'defaults register at least 8');
+  { T-34：注册表收敛到 4 个有消费者的键（无消费者的键已撤下）。 }
+  CheckEqual(4, N1, 'defaults register exactly four wired keys');
   N2 := SettingsEnsureDefaults(R);
   CheckEqual(N1, N2, 'second ensure adds nothing');
   CheckEqual(N1, System.Length(R.Entries), 'return equals table size');
   G1 := EnsureDefaultSettings;
   G2 := EnsureDefaultSettings;
   CheckEqual(G1, G2, 'global ensure idempotent');
-  CheckTrue(G1 >= 8, 'global defaults at least 8');
+  CheckEqual(4, G1, 'global defaults four wired keys');
 end;
 
 { U4 默认全文档（launch 文档门正常零输出零噪音的生产前提） }
@@ -242,27 +243,38 @@ var
 begin
   EnsureDefaultSettings;
   D := DefaultSettings;
-  CheckTrue(System.Length(D.Entries) >= 8, 'defaults present');
+  CheckEqual(4, System.Length(D.Entries), 'four wired defaults present');
   CheckEqual(0, SettingsUndocumentedCount(D), 'defaults fully documented');
   CheckTrue(SettingsLookup(D, 'tui.theme') >= 0, 'tui.theme registered');
 end;
 
-{ U4 展示纯面：行数=表项数，分类序与 OrderedAll 同源，行含键与文档 }
+{ U4 展示纯面：行数=表项数，分类序与 OrderedAll 同源，行含键与文档。
+  T-34：注册表只保留 4 个有消费者的键（theme/animations/mouse/scroll.step），
+  分类末位随之从 [高级] 变为 [鼠标]；生效值经 SettingsSetEffective 上屏。 }
 procedure TestSettingsHelpRowsOrder;
 var
   D: TSettingsRegistry;
   Rows: TSettingsHelpRows;
-  I: Integer;
+  I, J: Integer;
   Found: Boolean;
+  LRemoved: array[0..4] of string;
 begin
   EnsureDefaultSettings;
   D := DefaultSettings;
+  CheckEqual(4, System.Length(D.Entries), 'four wired keys only');
+  CheckTrue(SettingsSetEffective(D, 'tui.theme', 'tokyo-night'),
+    'effective value written');
+  CheckFalse(SettingsSetEffective(D, 'tui.editor.vim', 'on'),
+    'removed key not registered');
   Rows := SettingsHelpRows(D);
   CheckEqual(System.Length(D.Entries), System.Length(Rows), 'one row per entry');
   CheckTrue(System.Pos('[外观]', Rows[0]) = 1, 'appearance first');
   CheckTrue(System.Pos('tui.animations', Rows[0]) > 0, 'animations before theme');
-  CheckTrue(System.Pos('[高级]',
-    Rows[System.Length(Rows) - 1]) = 1, 'advanced last');
+  CheckTrue(System.Pos('tui.theme', Rows[1]) > 0, 'theme row second');
+  CheckTrue(System.Pos('tui.theme = tokyo-night', Rows[1]) > 0,
+    'row shows effective theme value');
+  CheckTrue(System.Pos('[鼠标]',
+    Rows[System.Length(Rows) - 1]) = 1, 'mouse last');
   Found := False;
   for I := 0 to System.Length(Rows) - 1 do
   begin
@@ -271,6 +283,21 @@ begin
       Found := True;
   end;
   CheckTrue(Found, 'theme row present');
+  { 撤下键零残留（决策表第二去向的唯一可证形态）。 }
+  LRemoved[0] := 'tui.editor.vim';
+  LRemoved[1] := 'tui.agent.autonomy';
+  LRemoved[2] := 'tui.privacy.telemetry';
+  LRemoved[3] := 'tui.session.autosave';
+  LRemoved[4] := 'tui.advanced.debug';
+  for I := 0 to High(LRemoved) do
+  begin
+    CheckTrue(SettingsLookup(D, LRemoved[I]) < 0, LRemoved[I] + ' removed');
+    Found := False;
+    for J := 0 to System.Length(Rows) - 1 do
+      if System.Pos(LRemoved[I], Rows[J]) > 0 then
+        Found := True;
+    CheckFalse(Found, LRemoved[I] + ' absent from rows');
+  end;
 end;
 
 { launch 警告分支纯判据：默认 Undocumented=0 不告（零噪音），缺文档则告 }

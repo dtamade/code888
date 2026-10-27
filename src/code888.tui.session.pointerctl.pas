@@ -884,7 +884,7 @@ begin
     FModel.TotalRows, FViewport^.H, FScroll.Active, Track,
     LRegion, Fx, ViewRow0(FViewport^.H), FModel, FRenderer, LTicks,
     LTickAt, LTickJump, @MouseDownCb, @MouseDragCb, @MouseUpCb,
-    @MouseTickJumpCb, @MouseJumpScrollCb, PMainX^);
+    @MouseTickJumpCb, @MouseJumpScrollCb, PMainX^, FState^.ScrollWheelLines);
   Result := LMsgRedraw or LHoverCleared;
 end;
 

@@ -199,6 +199,13 @@ meta，下一轮请求即生效。`/model effort <v>` 只改强度、模型保�
 `/model default` 清除会话模型选择并回落下一级来源。切换目标校验失败时不改动现状并给出
 原因/可用清单。状态行 `model` 段显示生效模型与强度（`/status` 可把 `model` 加入段集）。
 
+### 设置面板（`Ctrl+,`，只读）
+
+`Ctrl+,` 打开设置面板，按分类列出已接线的 `tui.*` 键、说明与**当前生效值**（`键 = 值`）。
+面板只读：值来自启动时解析的配置终值（`config.toml` 或 `CODE888_TUI__*` 环境变量），
+改值请编辑配置后重启。`tui.theme` / `tui.animations` / `tui.mouse` / `tui.scroll.step`
+四键均在运行时生效；面板不再列出无消费者的历史键。
+
 ### 工作流（`workflow.*`）
 
 工作流是仓库内的声明式 JSON，不是脚本：`<repo>/.code888/workflows/<name>.json`，形状

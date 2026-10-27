@@ -283,7 +283,9 @@ begin
     (CountSubStr(AStripped, 'ApplyClipboard(cs') = 0) and
     (CountSubStr(AStripped, 'ApplyStatusLine(slm') = 0) and
     (CountSubStr(AStripped, 'ConfigureStatusCommand(' + '''') = 0) and
-    (CountSubStr(AStripped, 'ResolvePresentation(ACfgObj)') >= 1);
+    { T-34：装配点改为带缺省主题实参（`ResolvePresentation(ACfgObj,
+      AThemeId)`）；判据认前缀，两种调用形态都覆盖，仍钉「调了解析」。 }
+    (CountSubStr(AStripped, 'ResolvePresentation(ACfgObj') >= 1);
 end;
 
 { t13t：装配点源文本上「键位表注入缝」判据。纯函数门测钉不住这一层：把
@@ -426,7 +428,7 @@ end;
   本刀真形状、写死缺省的旧形状（= t13r 修掉的原状）、以及什么都没调的形状。 }
 procedure TestLaunchPresentationSeamCatchesLiteral;
 begin
-  CheckTrue(LaunchPresentationSeamOK('  LPres := ResolvePresentation(ACfgObj);' + #10 +
+  CheckTrue(LaunchPresentationSeamOK('  LPres := ResolvePresentation(ACfgObj, AThemeId);' + #10 +
     '  Sess.ConfigureStatusCommand(LPres.LineCommand, GetCwd, LPres.LineRefreshSec);' + #10 +
     '  Sess.ApplyClipboard(LPres.Clipboard);' + #10 +
     '  Sess.ApplyStatusLine(LPres.LineMode, LPres.LineItems, LPres.LinePadding);'),

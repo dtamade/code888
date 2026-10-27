@@ -597,6 +597,18 @@ begin
   CheckEqual(LTop0 + TreeWheelLines(CODE888_TUI_SCROLL_WHEEL_LINES, LVisH),
     Sess.TreeTopRow, 'wheel steps exactly the configured wheel lines');
   CheckEqual(LOff0, Sess.State.View.Offset, 'wheel in band leaves messages');
+  { T-34：`tui.scroll.step` 现在是真实消费者（不再只认编译期常量）——
+    装配写 5 行后同一次滚轮走 5 行；setter 钳 1..100。 }
+  Sess.SetScrollWheelLines(5);
+  LTop0 := Sess.TreeTopRow;
+  Sess.ApplyMouseEffect(mkScrollDown, mbLeft, 6, LY0 + 1, 0, Fx);
+  CheckEqual(LTop0 + TreeWheelLines(5, LVisH), Sess.TreeTopRow,
+    'wheel honors configured scroll.step');
+  Sess.SetScrollWheelLines(0);
+  CheckEqual(1, Sess.State.ScrollWheelLines, 'scroll.step clamps low');
+  Sess.SetScrollWheelLines(1000);
+  CheckEqual(100, Sess.State.ScrollWheelLines, 'scroll.step clamps high');
+  Sess.SetScrollWheelLines(CODE888_TUI_SCROLL_WHEEL_LINES);
   { 滚到顶后钳制，不越界 }
   for I := 1 to 40 do
     Sess.ApplyMouseEffect(mkScrollUp, mbLeft, 6, LY0 + 1, 0, Fx);
@@ -658,6 +670,20 @@ begin
   { 带外按下即终止僵死拖拽（grok：终端合并/SSH 丢 Up 的自愈）}
   LEmitted := Sess.TreeMouseAt(R.X + R.Width + 8, LY0 + 1);
   CheckFalse(LEmitted, 'outside the band is not tree territory');
+  { T-34：`tui.mouse=false` → 两个鼠标入口整体失活（零状态变化），
+    重新开启后恢复。 }
+  for I := 1 to 40 do
+    Sess.ApplyMouseEffect(mkScrollUp, mbLeft, 6, LY0 + 1, 0, Fx);
+  Sess.SetMouseEnabled(False);
+  LTop0 := Sess.TreeTopRow;
+  LRedraw := Sess.ApplyMouseEffect(mkScrollDown, mbLeft, 6, LY0 + 1, 0, Fx);
+  CheckFalse(LRedraw, 'mouse disabled: wheel ignored');
+  CheckEqual(LTop0, Sess.TreeTopRow, 'mouse disabled: tree unchanged');
+  LRedraw := Sess.ApplyMouse(mkScrollDown, mbLeft, 6, LY0 + 1, 0);
+  CheckFalse(LRedraw, 'mouse disabled: effect-less entry ignored');
+  Sess.SetMouseEnabled(True);
+  LRedraw := Sess.ApplyMouseEffect(mkScrollDown, mbLeft, 6, LY0 + 1, 0, Fx);
+  CheckTrue(LRedraw, 'mouse re-enabled: wheel works again');
 
   Sess.Free;
   B.Free;
@@ -9703,8 +9729,11 @@ var
   Fx: array[0..3] of TTuiEffect;
   N: Integer;
 begin
-  { launch 播种同源：生产由 LaunchTui 调 EnsureDefaultSettings，门测显式播种 }
+  { launch 播种同源：生产由 LaunchTui 调 EnsureDefaultSettings，门测显式播种。
+    T-34：生效值同源——launch 用同一套 SettingsSetGlobalEffective 上屏。 }
   EnsureDefaultSettings;
+  SettingsSetGlobalEffective('tui.theme', 'tokyo-night');
+  SettingsSetGlobalEffective('tui.animations', 'off');
   Sess := MakeTreeSession;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
@@ -9717,6 +9746,10 @@ begin
   Sess.Render(B);
   CheckTrue(Pos('[外观]', AllText(B)) > 0, 'settings open renders category row');
   CheckTrue(Pos('tui.theme', AllText(B)) > 0, 'settings open renders key row');
+  CheckTrue(Pos('tui.theme=tokyo-night', AllText(B)) > 0,
+    'settings row shows effective config value');
+  CheckTrue(Pos('tui.editor.vim', AllText(B)) = 0,
+    'removed fake setting absent from panel');
   Sess.Free;
   B.Free;
 end;
