@@ -12358,3 +12358,25 @@
 - 结论：T-21 完成标准全部达成。系统提示与项目指令在 runtime 出站边界单源注入，四处入口（TUI/CLI analyze/server/subagent）一致；关闭时零注入、零行为变化；预算与截断可观测。偏差入 Plan D17（注入点从 provider 层收口到 runtime 宿主、缓存键 mtime+size、预算按字节、内部工具不注入、8 条新边）。同轮修复两处测试替身分类（`test_compact`/phase1），生产行为零改动。
 - 提交：`5ae11fcd`（feat(context): T-21）；`docs(round): R850` 紧随。
 - 下一步：**T-31**（runtime 工作流入口），随后 T-34/T-35/T-17；T-11/T-42a/T-54a 的 core landing 与验证 worktree 清理待用户裁决。
+
+## R851 T-31 收口：工作流产品面（规格文件 + CLI list/run/status + TUI /workflow；FULL 69 套件 3310/0/6）
+
+- 时间：2026-10-27 10:45–11:50（CST，UTC+8；T-31 实现跨本日多段会话，本段为收口、验证与门禁）。
+- 目标：完成 T-31 全部验收——`workflow.enabled`/`workflow.max_steps` 配置驱动；CLI `workflow list|run|status` 与 TUI `/workflow` 两端可用；默认关零行为差异、显式开可跑两步 workflow；规格/开关/步数非法 fail-fast；门测、文档与门禁同步。
+- 改动：
+  - 新单元 `src/code888.runtime.workflow.spec.pas`（406 行）：`<repo>/.code888/workflows/<name>.json` 发现/读取/校验；字段严格白名单（`name`/`description`/`phases[{title,detail}]`）、基名=声明名、name 纯词干拒分隔符/`..`、单文件 256 KiB、≤256 文件；坏文件行 `! <file> invalid: <err>` 不拖垮 list。
+  - 新单元 `src/code888.runtime.workflow.run.pas`（334 行）：顺序 phase 执行器；validate + max_steps 先行；事件序 `run_started → Phase → step_finished… → run_finished/run_failed/run_cancelled`；步边界取消、mid-phase 取消落 `run_cancelled`；绝不截断。
+  - 新单元 `src/code888.runtime.workflow.exec.pas`（327 行）：每 phase 一次 `TRuntime.RunTurnText`；journal 以既有 `EK_WORKFLOW_JOURNAL` + `WorkflowJournalToEventPayload` 追加 session；`WorkflowStatusForSessionNamed` 从事件派生最近运行（无第二套状态文件）。
+  - 新单元 `src/code888.cli.workflow.pas`（486 行）：`list|run|status` + `--format plain|json`；run 绑 `workflow-<name>` 或 `--session`、`--file` 逃生口、`--provider`；退出码 0/1/2；禁用态具名 rc 1 且 provider/消息/事件零增量；list/status 只读、禁用态仍可读。
+  - 接线：`runtime.cluster` 消费 `workflow.enabled`/`workflow.max_steps`（缺省关/0）；`runtime.ports` 暴露 `WorkflowMaxSteps`；`cli.base/parse/pas/format` 枚举、别名、分发、`--format`/`--provider` 域与帮助；TUI 新窄口 `IWorkflowPort`（`IRunPort` 不动）+ `runtimeport` 实现（构造冻结配置、list/status 只读、run 异步单槽回执、Esc 取消）+ `loop` 三效果/每拍收割 + `app` 解析/分派 + `slash` `/workflow`（内建 20→21）。
+  - 门测：`tests/runtime/test_workflow.lpr` +14 腿；`tests/phase1/test_phase1.lpr` T-31 子进程 e2e（list plain/json/排序/坏文件/位置参数/jsonl 拒绝、status 零会话零副作用、run 两步 6 journal 事件 + 4 消息、`--file`+`--session`、max_steps 超帽零增量、坏规格/穿越具名、禁用门）；`tests/tui` 三套件补 `/workflow` 与真桥开/关闸。
+  - 文档/门禁：runtime CONTRACT §3.9.3、cli README/ARCHITECTURE/CONTRACT、tui CONTRACT §47.66、`docs/user-guide.md` 工作流节、module-registry、allowlist 全量重建（2712 边，补 `tui.runtimeport→config`）；remediation T-31 落地结果 + D18。
+- 验证：
+  - `make test-runtime` rc=0（13 套件 **256/0/0**，含 `test_workflow` **22/0/0**）；`make test-phase1` rc=0（**223/0/0**）；`make test-tui` rc=0（31 套件 **1047/0/0**；`test_loop` 115、`test_app` 35、`test_slash` 12）。
+  - 扩大验证：`FULL=1 make test` **rc=0 —— 69 套件 3310 passed / 0 failed / 6 skipped**（6 = `test_http` 既有 DEFERRED；日志 `build/logs/t31-full-20261027.log`）。
+  - 静态门：`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` PASS（271 单元、allowlist v2 enforce edges=2712 registered=2712 unregistered=0 expired=0）、`check-duplication` PASS、`docs-check` PASS（`ttest_entries=3317`）、`gen-test-count` PASS、`check-core` PASS（core main `cbe10a3edab6`、src dirty 0、122 能力 = units 91 + symbols 31）。
+  - 真二进制冒烟：`workflow list` → `no workflows` rc 0；`workflow status demo` → `no workflow runs` rc 0；`workflow run demo` → `error: workflow disabled (set workflow.enabled=true)` rc 1；`--help` 列出三式与 `--format`/`--provider` 域。
+  - 性能影响：关闭态只读两次配置（无 IO/无分配），禁用门测钉住 provider/消息/事件零增量；未单独新增微基准，装配开销远低于 Plan 的 ≤0.1 ms 线。
+- 结论：T-31 完成标准全部达成（两端可用 + 关/开双门测 + 文档同步）。`runtime.workflow.pas` 引擎语义零改；新产品面由 spec/run/exec/cli 四单元组合，journal/状态/执行均为单源。偏差与事实修正入 Plan D18；同轮修复 allowlist 漏登边 `code888.tui.runtimeport → code888.config`（enforce 下 U=0）。
+- 提交：`764243b7`（feat(workflow): T-31）；`docs(round): R851` 紧随。
+- 下一步：**L3 T-34/T-35/T-17**（tui 决策键/工具合同/阈值重标定）；T-11/T-42a/T-54a 的 core landing 与验证 worktree 清理仍待用户裁决。

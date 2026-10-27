@@ -3,10 +3,11 @@
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
 > 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-26（R850 T-21 收口；快照收录至 `5ae11fcd`）。
+> fresh-until: 2026-10-27（R851 T-31 收口；快照收录至 `764243b7`）。
 
-## 快照（HEAD 5ae11fcd，2026-10-26；R850 T-21 系统提示与项目指令注入收录，最近 50 条）
+## 快照（HEAD 764243b7，2026-10-27；R851 T-31 工作流产品面收录，最近 50 条）
 
+- 764243b7 2026-10-27 feat(workflow): T-31 工作流产品面（规格文件 + CLI list/run/status + TUI /workflow）
 - 5ae11fcd 2026-10-26 feat(context): T-21 系统提示与项目指令注入（root→cwd + override + 字节预算）
 - ca68c250 2026-10-26 feat(runtime): T-22 能力驱动并行批（wave 规划/有界池/事件序确定）
 - 65c41893 2026-10-26 fix(test): zsh 补全命令表断言补 mcp（T-24 遗漏，test-phase1 221/0/0）
@@ -56,7 +57,6 @@
 - 7230f986 2026-10-18 docs(round): R32 main 安全合入记录 + ROADMAP §8 + NEXTPAS_CORE.rev 刷新（core 2dfef11529）
 - 863b5b72 2026-10-18 fix(make): test_selection 显式目标去重（保留 R836 27 套件统一块）
 - 484a9045 2026-10-17 merge(editor): E-EDITOR2 R14–R31 编辑器热路径与最终验收合入main，双侧保留
-- af95313c 2026-10-17 docs(r837): 补记五订正——磁盘二度告警释放 build/lib 与产品二进制，记录现与树一致
 
 ## 快照（HEAD 8b1260ca，2026-10-17；E-EDITOR2 g7 最终验收收录，最近 50 条）
 
