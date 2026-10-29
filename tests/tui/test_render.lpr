@@ -279,9 +279,14 @@ begin
   { 'echo' 非关键字 → 基础样式（agent text 色） }
   CheckTrue(ColorEquals(B.CellAt(8, 1)^.Fg, Th.Text),
     'plain word uses base style');
-  { 第 1 行（```bash 围栏标记）不 tokenize }
-  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.Text),
-    'fence marker plain');
+  { E3-T8：围栏行语言名可见化——标记 '```' 操作符色，语言 'bash' 类型色，
+    围栏行底轻 tint（Line）；检测仍是 DetectFenceLanguage 单源。 }
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkOperator].Fg),
+    'fence marker operator colored');
+  CheckTrue(ColorEquals(B.CellAt(3, 0)^.Fg, Th.SyntaxPalette[tkType].Fg),
+    'fence language name type colored');
+  CheckTrue(ColorEquals(B.CellAt(3, 0)^.Bg, Th.Line),
+    'fence row light tint');
   R.Free;
   B.Free;
   M.Free;
@@ -316,11 +321,13 @@ begin
   R.Render(M, 1, B, DefaultRenderTheme(Th), F);
   CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkKeyword].Fg),
     'keyword colored again after cache clear (seed recomputed)');
-  { 回到块首仍是原语义（围栏标记行不着色）}
+  { 回到块首：围栏行按 E3-T8 着色（操作符标记 + 类型色语言名 + 轻 tint）}
   R.ClearCache;
   R.Render(M, 0, B, DefaultRenderTheme(Th), F);
-  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.Text),
-    'fence marker line still plain at block top');
+  CheckTrue(ColorEquals(B.CellAt(0, 0)^.Fg, Th.SyntaxPalette[tkOperator].Fg),
+    'fence marker line operator colored at block top');
+  CheckTrue(ColorEquals(B.CellAt(3, 0)^.Fg, Th.SyntaxPalette[tkType].Fg),
+    'fence language name type colored at block top');
   CheckTrue(ColorEquals(B.CellAt(0, 1)^.Fg, Th.SyntaxPalette[tkKeyword].Fg),
     'keyword still colored at block top (no regression)');
   R.Free;
@@ -1537,7 +1544,7 @@ begin
   R := TScrollbackRenderer.Create;
   R.Render(M, 0, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   C1 := R.TokenizeCalls;
-  CheckEqual(39, C1, 'frame1 tokenizes 39 code rows');
+  CheckEqual(40, C1, 'frame1 tokenizes 40 rows (fence line + 39 code rows)');
   R.Render(M, 10, B, DefaultRenderTheme(Th), Default(TScrollbackFoldOptions));
   C2 := R.TokenizeCalls;
   CheckEqual(10, C2 - C1, 'frame2 only 10 new rows tokenized');

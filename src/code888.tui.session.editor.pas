@@ -32,6 +32,7 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.style,
   nextpas.core.tui.event,
+  nextpas.core.os.env,
   nextpas.core.text.grapheme,
   nextpas.core.text.utf8,
   code888.version,
@@ -158,33 +159,43 @@ type
     FBarNote: string;
     FBarWhole: Boolean;                    { 整词（Alt+W 切） }
     FBarWidth: Integer;
-    { E3-T2 帧内查找装饰：命中集借用视图（帧内重算/编辑会换数组，故每帧取）
-      + 行缓存失效签名（命中集/当前命中变化 → 全行缓存失效，否则缓存命中
-      不回写缓冲会残留旧 tint）。 }
-    FFrameFind: Boolean;
+    { E3-T2 帧内查找装饰：命中集借用视图（帧内重算/编辑会换数组，故每帧取）。
+      E3-T8 起命中以列区间进入行视图（参与行缓存键），不再行后叠加。 }
     FFrameHits: PEditorFindHit;
     FFrameHitCount, FFrameHitCur: Integer;
-    FFindSigHits, FFindSigCur, FFindSigFirst, FFindSigLast: Integer;
+    FFrameHitCurInRow: Integer;             { 当前命中在本行 run 集的下标（-1 无） }
+    { E3-T8 行装饰层：配色（主题派生一次）+ 开关（env 单源，构造时读一次）
+      + 帧内命中/括号匹配 run 复用池（行间只扩不缩）。 }
+    FDecorStyle: TTuiRowDecorStyle;
+    FCaretBlockStyle: TStyle;               { 光标块 = 反色(当前行底)，即 fg=RowFocus / bg=Text }
+    FGuidesOn, FWhitespaceOn: Boolean;
+    FHitRuns: array of TTuiSelRun;
+    FMatchRuns: array of TTuiSelRun;
+    FFrameMatch: Boolean;
+    FMatchOpenRow, FMatchOpenOfs, FMatchCloseRow, FMatchCloseOfs: Integer;
     { E3-T5 鼠标面：gutter 宽（最近一帧渲染口径，列寻址减它）+ 拖拽锚
       （按下时 caret 字节）+ 拖拽中标志；复制出口由会话注入。 }
     FGutW, FDragAnchor: Integer;
     FDragging: Boolean;
     FCopy: TEditorCopyFn;
-    { 单行绘制：行服务 RenderLine（底色铺满 + token 分色 + 选区反色）+
-      gutter + 命中装饰 + 光标块。R27：AStartByte = 行体绝对起始字节
+    { 单行绘制：行服务 RenderLine（底色铺满 + token 分色 + 选区反色 +
+      E3-T8 行装饰）+ gutter + 光标块。R27：AStartByte = 行体绝对起始字节
       （选区投影坐标）；AIsCursorRow 时 ACursorByte = 光标离屏局部字节
       （经 RowDisplayColP 定位，非 core 列）。AGutW = 行号栏宽（0 = 无栏）。 }
     procedure PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
       AStartByte, ACursorByte, AColOff: Integer;
       const AView: TEditorVisualRow; AIsCursorRow: Boolean);
-    { gutter：底色铺满（当前行强调贯穿）+ 右对齐行号（暗色；当前行主色）。
-      无分配十进制（栈缓冲）。 }
+    { gutter：底色铺满（当前行 tint 贯穿）+ 右对齐行号（暗色；当前行主色）
+      + E3-T8 变更标记（末列）。无分配十进制（栈缓冲）。 }
     procedure PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
-      const ABase: TStyle; AIsCursorRow: Boolean);
-    { 命中装饰叠加（行渲染后、光标前）：半开字节区间 → 显示列，裁到正文宽；
-      当前命中反色、其余底色轻 tint（partial style 保 token 前景）。 }
-    procedure PaintHits(ABuf: TBuffer; ARow, ABodyX, ABodyW, AStartByte,
-      AByteFrom, AByteTo, AColOff, ALen: Integer; LP: PAnsiChar);
+      const ABase: TStyle; AIsCursorRow, AChanged: Boolean);
+    { E3-T8 命中/括号 run 构建（行视图整段单位）：命中按半开字节区间与本
+      视觉段求交 → 绝对显示列区间（裁剪到可见列窗），当前命中给出 run 下标；
+      括号匹配只画本行的配对端（各 1 列）。 }
+    function BuildHitRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
+      AByteTo, AColOff, ABodyW: Integer): Integer;
+    function BuildMatchRuns(ALine, ALen, AByteFrom, AByteTo, AColOff,
+      ABodyW: Integer; AP: PAnsiChar): Integer;
     { 查找栏键路（栏开时全吞）：字段编辑 / Tab 切字段 / Enter 提交 /
       Ctrl+Enter 全部替换 / Alt+W 整词 / Esc 关栏并清查找态。 }
     function BarKey(const AEv: TKeyEvent): Boolean;
@@ -351,14 +362,24 @@ begin
   FBarNote := '';
   FBarWhole := False;
   FBarWidth := 0;
-  FFrameFind := False;
   FFrameHits := nil;
   FFrameHitCount := 0;
   FFrameHitCur := -1;
-  FFindSigHits := 0;
-  FFindSigCur := -1;
-  FFindSigFirst := 0;
-  FFindSigLast := 0;
+  FDecorStyle := TuiRowDecorStyleFor(FTheme);
+  { 光标块底色随当前行 tint（E3-T8：tint 独立于光标块，块面在其上反色）——
+    显式互换 Fg/Bg，避免 partial style 下块面落到终端默认前景。 }
+  FCaretBlockStyle := TuiRowInvertStyle(FDecorStyle.CurrentRow);
+  FHitRuns := nil;
+  FMatchRuns := nil;
+  FFrameMatch := False;
+  FMatchOpenRow := -1;
+  FMatchOpenOfs := 0;
+  FMatchCloseRow := -1;
+  FMatchCloseOfs := 0;
+  { E3-T8 装饰开关（env 单源，构造读一次）：缩进参考线默认开（可
+    CODE888_TUI_EDITOR_GUIDES=0 关）；空白点默认关（CODE888_TUI_EDITOR_WHITESPACE=1 开）。 }
+  FGuidesOn := GetEnv('CODE888_TUI_EDITOR_GUIDES') <> '0';
+  FWhitespaceOn := GetEnv('CODE888_TUI_EDITOR_WHITESPACE') = '1';
   FGutW := 0;
   FDragAnchor := 0;
   FDragging := False;
@@ -979,17 +1000,25 @@ begin
 end;
 
 procedure TEditorPageCtl.PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
-  const ABase: TStyle; AIsCursorRow: Boolean);
+  const ABase: TStyle; AIsCursorRow, AChanged: Boolean);
+const
+  { 变更标记：左细竖条（U+258E，1 显示列）。 }
+  kChangeMark: array[0..2] of AnsiChar = #$E2#$96#$8E;
 var
   LDigits: array[0..11] of AnsiChar;
   LN, LX: Integer;
-  LStyle: TStyle;
+  LStyle, LGutterBase: TStyle;
 begin
-  { 底色铺满 gutter：光标行强调带贯通到行号栏（ABase 含 selection 底）。 }
-  ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ', ABase);
+  { 底色铺满 gutter：E3-T8 起当前行 tint 与正文同源（RowFocus），
+    行号/标记叠在其上（gutter 与正文同一行带，视觉连续）。 }
+  if AIsCursorRow then
+    LGutterBase := ThemeStyleCurrentRow(FTheme)
+  else
+    LGutterBase := ABase;
+  ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ', LGutterBase);
   LN := DecToChars(ALine + 1, @LDigits[0]);
-  { 右对齐到 AGutW-1 列（末列固定空格分隔正文）。防御：位数超出槽宽
-    （文件帽下不可达）时截高位，保证不越进正文。 }
+  { 右对齐到 AGutW-1 列（末列留给变更标记；无标记时即分隔空格）。防御：
+    位数超出槽宽（文件帽下不可达）时截高位，保证不越进正文。 }
   if LN > AGutW - 1 then
     LN := AGutW - 1;
   LX := AX + AGutW - 1 - LN;
@@ -1000,27 +1029,34 @@ begin
   else
     LStyle := ThemeStyleDim(FTheme);
   ABuf.SetStringP(LX, ARow, @LDigits[0], LN, LN, LStyle);
+  if AChanged then
+    ABuf.SetStringP(AX + AGutW - 1, ARow, @kChangeMark[0],
+      SizeOf(kChangeMark), 1, ThemeStyleChangeMark(FTheme));
 end;
 
-procedure TEditorPageCtl.PaintHits(ABuf: TBuffer; ARow, ABodyX, ABodyW,
-  AStartByte, AByteFrom, AByteTo, AColOff, ALen: Integer; LP: PAnsiChar);
+{ 命中 run 构建（本视觉段）：命中集按 Start 升序二分到首个可能相交者，顺序
+  扫到段止；字节区间 → 绝对显示列区间（行内绝对列，行服务按 AColOff 裁剪），
+  右缘裁到可见列窗。当前命中 → FFrameHitCur 在本行 run 集里的下标（无 = -1）。 }
+function TEditorPageCtl.BuildHitRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
+  AByteTo, AColOff, ABodyW: Integer): Integer;
 var
-  LI, LEnd, LFrom, LTo, LColFrom, LColTo: Integer;
+  LI, LEnd, LFrom, LTo, LColFrom, LColTo, LMax, LNeed: Integer;
   LHit: PEditorFindHit;
-  LStyle: TStyle;
+  LCur: Integer;
 begin
-  if (not FFrameFind) or (FFrameHitCount <= 0) or (ALen <= 0) or
-    (AByteTo <= AByteFrom) then
+  Result := 0;
+  FFrameHitCurInRow := -1;
+  if (FFrameHitCount <= 0) or (ALen <= 0) or (AByteTo <= AByteFrom) then
     Exit;
   LEnd := AStartByte + ALen;
-  { 命中按 Start 升序：二分到首个可能与本行相交的命中，顺序扫到行尾。 }
+  LMax := AColOff + ABodyW;
+  LCur := FFrameHitCur;
   LI := EditorFindFirstIntersectP(FFrameHits, FFrameHitCount, AStartByte);
   while LI < FFrameHitCount do
   begin
     LHit := FFrameHits + LI;
     if LHit^.Start >= LEnd then
       Break;
-    { 命中绝对字节 → 行内字节，再与视觉段求交：段外命中不出现在本视觉行。 }
     LFrom := LHit^.Start - AStartByte;
     if LFrom < AByteFrom then
       LFrom := AByteFrom;
@@ -1029,24 +1065,64 @@ begin
       LTo := AByteTo;
     if LTo > LFrom then
     begin
-      LColFrom := RowDisplayColP(LP, ALen, LFrom) - AColOff;
-      LColTo := RowDisplayColP(LP, ALen, LTo) - AColOff;
+      LColFrom := RowDisplayColP(AP, ALen, LFrom);
+      LColTo := RowDisplayColP(AP, ALen, LTo);
       if LColFrom < 0 then
         LColFrom := 0;
-      if LColTo > ABodyW then
-        LColTo := ABodyW;              { 裁到正文宽：不越进左侧面板 }
+      if LColTo > LMax then
+        LColTo := LMax;
       if LColTo > LColFrom then
       begin
-        if LI = FFrameHitCur then
-          LStyle := ThemeStyleFindCurrent(FTheme)
-        else
-          LStyle := ThemeStyleFindMatch(FTheme);
-        ABuf.SetStyle(TRect.Make(ABodyX + LColFrom, ARow,
-          LColTo - LColFrom, 1), LStyle);
+        LNeed := Result + 1;
+        if System.Length(FHitRuns) < LNeed then
+          System.SetLength(FHitRuns, LNeed * 2);
+        FHitRuns[Result].ColFrom := LColFrom;
+        FHitRuns[Result].ColTo := LColTo;
+        if LI = LCur then
+          FFrameHitCurInRow := Result;
+        Inc(Result);
       end;
     end;
     Inc(LI);
   end;
+end;
+
+{ 括号匹配 run：只画本行配对端（各 1 显示列）；端点在视觉段外不画。 }
+function TEditorPageCtl.BuildMatchRuns(ALine, ALen, AByteFrom, AByteTo, AColOff,
+  ABodyW: Integer; AP: PAnsiChar): Integer;
+var
+  LOfs, LCol, LMax: Integer;
+  LCount: Integer;
+
+  procedure AddAt(AOfs: Integer);
+  var
+    LRun: Integer;
+  begin
+    if (AOfs < AByteFrom) or (AOfs >= AByteTo) or (AOfs < 0) or (AOfs >= ALen) then
+      Exit;
+    LCol := RowDisplayColP(AP, ALen, AOfs);
+    if (LCol + 1 <= AColOff) or (LCol >= LMax) then
+      Exit;
+    LRun := LCount + 1;
+    if System.Length(FMatchRuns) < LRun then
+      System.SetLength(FMatchRuns, 2);
+    FMatchRuns[LCount].ColFrom := LCol;
+    FMatchRuns[LCount].ColTo := LCol + 1;
+    Inc(LCount);
+  end;
+
+begin
+  LCount := 0;
+  LMax := AColOff + ABodyW;
+  if FFrameMatch then
+  begin
+    if ALine = FMatchOpenRow then
+      AddAt(FMatchOpenOfs);
+    if not ((FMatchCloseRow = FMatchOpenRow) and
+      (FMatchCloseOfs = FMatchOpenOfs)) and (ALine = FMatchCloseRow) then
+      AddAt(FMatchCloseOfs);
+  end;
+  Result := LCount;
 end;
 
 procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
@@ -1059,20 +1135,25 @@ var
   LRow: TTuiRowView;
   LHasSel: Boolean;
   LGR: TGraphemeResult;
+  LSkip: Integer;
 begin
   { 行体零拷贝视图（filestate 行首表区间；渲染期无编辑，视图有效）——
     F19：热路径零字符串分配。 }
   FEd.LineView(ALine, LP, LLen);
+  { E3-T8：当前行 tint 走装饰层（RowFocus 底），基底保持正文色；光标块
+    仍是行外叠加块（独立于 tint）。 }
   LBase := ThemeStyleText(FTheme);
-  if AIsCursorRow then
-    LBase := ThemeStyleSelection(FTheme);   { 当前行底：选区色（光标行可见） }
   LBodyX := AX + AGutW;
   LBodyW := AWidth - AGutW;
   { E3-T6 续行：gutter 对齐留白（行号只标源码行首段），底色与行底同源。 }
   if AGutW > 0 then
   begin
     if AView.FirstSeg then
-      PaintGutter(ABuf, ARow, AX, AGutW, ALine, LBase, AIsCursorRow)
+      PaintGutter(ABuf, ARow, AX, AGutW, ALine, LBase, AIsCursorRow,
+        FEd.Changed(ALine))
+    else if AIsCursorRow then
+      ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ',
+        ThemeStyleCurrentRow(FTheme))
     else
       ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ', LBase);
   end;
@@ -1094,13 +1175,32 @@ begin
   LRow.Source := rsEditor;
   LRow.SourceTag := FEd.Gen;
   LRow.Lang := FEd.Lang;
-  LRow.CaretByte := ACursorByte;
+  { E3-T8 围栏行可见化：markdown 文件内、行首（可空）三反引号 → 显示语言
+    lgFenceLine。行文本前缀解析与 DetectFenceLanguage 同一标记口径（零分配
+    P 面）；升级面对该显示语言不产 token，故 EditorTokensInto 绕过平面。 }
+  if (FEd.Lang = lgMarkdown) and (LP <> nil) then
+  begin
+    LSkip := 0;
+    while (LSkip < LLen) and (LP[LSkip] = ' ') do
+      Inc(LSkip);
+    if IsFenceMarkerLineP(LP + LSkip, LLen - LSkip) then
+      LRow.Lang := lgFenceLine;
+  end;
   { E3-T6 视觉段：行服务按 [ByteFrom, ByteTo) 写、屏幕列减 ColOff
     （wrap 开 = 段首绝对显示列；wrap 关 = 水平偏移）。默认 0/0/0 即整行。 }
   LRow.ByteFrom := LByteFrom;
   LRow.ByteTo := LByteTo;
   LRow.ColFrom := AColOff;
   LRow.MapCol := AView.MapCol;
+  { 光标字节只挂「真正画块」的视觉段：行键含它，光标跨段/跨行时旧段/旧行
+    自动失效重绘（每次移动只失效 1–2 行，满足 miss ≤3）；块本身仍由页面
+    行外叠加，故该段按键即真跳回读。 }
+  if AIsCursorRow and (ACursorByte >= LRow.ByteFrom) and
+    (ACursorByte <= LRow.ByteTo) and
+    ((ACursorByte <> LRow.ByteTo) or AView.LastSeg) then
+    LRow.CaretByte := ACursorByte
+  else
+    LRow.CaretByte := -1;
   { 行 token：单源行服务经 RowTokensInto 取（前沿内 = 升级面真分词，
     前沿外 = 首屏行级；渲染永不触发同步分词）。上下文在调用边界设置。 }
   FTokLine := ALine;
@@ -1142,9 +1242,39 @@ begin
     LRow.SelHash := TuiSelRunsHash(LRow.SelRuns, LRow.SelCount)
   else
     LRow.SelHash := TuiSelRunsHash(nil, 0);
+  { E3-T8 行装饰：位 + 列 run 全部进入行缓存键（装饰变化只失效受影响行）。
+    绘制优先级（行服务内落地）：命中 > 选区 > 括号匹配 > 参考线/空白点 >
+    当前行/围栏 tint > 基底。 }
+  LRow.Decor := [];
+  if AGutW > 0 then
+    Include(LRow.Decor, rdGutter);
+  if AIsCursorRow then
+    Include(LRow.Decor, rdCurrentRow);
+  if FGuidesOn then
+    Include(LRow.Decor, rdGuide);
+  if FWhitespaceOn then
+    Include(LRow.Decor, rdWhitespace);
+  if LRow.Lang = lgFenceLine then
+    Include(LRow.Decor, rdFence);
+  LRow.HitCount := BuildHitRuns(LP, LLen, AStartByte, LRow.ByteFrom,
+    LRow.ByteTo, AColOff, LBodyW);
+  if LRow.HitCount > 0 then
+  begin
+    LRow.HitRuns := @FHitRuns[0];
+    LRow.HitCur := FFrameHitCurInRow;
+    Include(LRow.Decor, rdHit);
+  end
+  else
+    LRow.HitCur := -1;
+  LRow.MatchCount := BuildMatchRuns(ALine, LLen, LRow.ByteFrom, LRow.ByteTo,
+    AColOff, LBodyW, LP);
+  if LRow.MatchCount > 0 then
+  begin
+    LRow.MatchRuns := @FMatchRuns[0];
+    Include(LRow.Decor, rdMatch);
+  end;
   { 光标行：本函数据行缓存命中后仍要写光标块（行外叠加），回读抽检必然
-    与缓存期望不同——该行按「键即真」跳回读；查找装饰同理（装饰是行渲染后
-    叠加，缓存回读看不到），有命中时全行跳回读。E3-T6 续行标记同属行外
+    与缓存期望不同——该行按「键即真」跳回读。E3-T6 续行标记同属行外
     叠加（写在行体末列，会覆盖行服务捕获的探针格），非末视觉段同样跳回读。
     跨页仍由其它行/源世代兜底。 }
   { E3-T6 水平滚动左缘：被上取整的宽字素左半列留空（否则上帧半字形残留）。
@@ -1154,13 +1284,15 @@ begin
   begin
     if LCol > LBodyW then
       LCol := LBodyW;
-    ABuf.FillRect(TRect.Make(LBodyX, ARow, LCol, 1), ' ', LBase);
+    if AIsCursorRow then
+      ABuf.FillRect(TRect.Make(LBodyX, ARow, LCol, 1), ' ',
+        ThemeStyleCurrentRow(FTheme))
+    else
+      ABuf.FillRect(TRect.Make(LBodyX, ARow, LCol, 1), ' ', LBase);
   end;
   FRowService.RenderLine(ABuf, ARow, LBodyX, LBodyW, LRow, LBase,
-    FTheme.SyntaxPalette, True,
-    AIsCursorRow or FFrameFind or (not AView.LastSeg));
-  PaintHits(ABuf, ARow, LBodyX, LBodyW, AStartByte, LRow.ByteFrom, LRow.ByteTo,
-    AColOff, LLen, LP);
+    FTheme.SyntaxPalette, FDecorStyle, True,
+    (LRow.CaretByte >= 0) or (not AView.LastSeg));
   { E3-T6 续行标记：非末视觉段行体末列（wrap 开渲染为标记预留该列；
     wrap 关恒单段不画）。 }
   if (not AView.LastSeg) and (LBodyW > 0) then
@@ -1182,13 +1314,13 @@ begin
     Exit;
   if ACursorByte >= LLen then
   begin
-    ABuf.SetStringN(LBodyX + LCol, ARow, ' ', 1, TuiRowInvertStyle(LBase));
+    ABuf.SetStringN(LBodyX + LCol, ARow, ' ', 1, FCaretBlockStyle);
     Exit;
   end;
   if LP[ACursorByte] = #9 then
   begin
     ABuf.SetStringN(LBodyX + LCol, ARow, FTabFill, CODE888_TUI_TAB_WIDTH,
-      TuiRowInvertStyle(LBase));
+      FCaretBlockStyle);
     Exit;
   end;
   LGR := GraphemeNext(PByte(LP) + ACursorByte, SizeUInt(LLen - ACursorByte));
@@ -1201,7 +1333,7 @@ begin
     Exit;
   { 零拷贝写整字素（不再 System.Copy 临时串：稳态每帧零分配）。 }
   ABuf.SetStringP(LBodyX + LCol, ARow, LP + ACursorByte, LGR.ByteLen, LCursorW,
-    TuiRowInvertStyle(LBase));
+    FCaretBlockStyle);
 end;
 
 procedure TEditorPageCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout);
@@ -1209,7 +1341,7 @@ var
   LPrevRect: TRect;
   LWidth, LHeight, LRows, LLineCount, LCursorRow, LColUnused: Integer;
   LI, LViewCount, LCaretByte, LCursorByte, LGutW, LBodyW: Integer;
-  LWrapCols, LFirst, LLast, LColFrom, LColTo, LColOff: Integer;
+  LWrapCols, LColFrom, LColTo, LColOff: Integer;
   LHScroll: Boolean;
   LHead, LNote, LPath, LExtNote: string;
   LView: TEditorVisualRow;
@@ -1231,6 +1363,9 @@ begin
   if FBlockDirty or (not RectEquals(LPrevRect, ALayout.Side)) then
   begin
     ABuf.FillRect(ALayout.Side, ' ', ThemeStyleText(FTheme));
+    { 整块铺底抹掉行缓存探针格（含行外叠加的光标块/续行标记）：换手与换
+      尺寸后必须全失效，否则跳过回读的行走 cache hit 不重绘，留下空白/旧块。 }
+    FRowService.InvalidateAll;
     FBlockDirty := False;
   end
   else
@@ -1289,29 +1424,15 @@ begin
     ABuf.FillRect(TRect.Make(ALayout.Side.X,
       Integer(ALayout.Side.Y) + 1 + LViewCount, LWidth, LRows - LViewCount),
       ' ', ThemeStyleText(FTheme));
-  { E3-T2 帧内查找装饰：命中集借用视图 + 行缓存失效签名。命中集/当前命中
-    一变即全行缓存失效——装饰是行渲染后叠加，缓存命中不回写缓冲，旧 tint
-    （含关查找后的残留）会被留在屏上。 }
+  { E3-T2 帧内查找装饰：命中集借用视图。E3-T8 起命中以列区间进入行视图并
+    参与行缓存键（不再行后叠加），命中集变化只失效受影响行，无需整页失效。 }
   FFrameHits := FEd.FindHitPtr;
   FFrameHitCount := FEd.FindHitCount;
   FFrameHitCur := FEd.FindCursor;
-  FFrameFind := FFrameHitCount > 0;
-  LFirst := 0;
-  LLast := 0;
-  if FFrameHitCount > 0 then
-  begin
-    LFirst := FFrameHits^.Start;
-    LLast := (FFrameHits + FFrameHitCount - 1)^.Start;
-  end;
-  if (FFrameHitCount <> FFindSigHits) or (FFrameHitCur <> FFindSigCur) or
-    (LFirst <> FFindSigFirst) or (LLast <> FFindSigLast) then
-  begin
-    FFindSigHits := FFrameHitCount;
-    FFindSigCur := FFrameHitCur;
-    FFindSigFirst := LFirst;
-    FFindSigLast := LLast;
-    FRowService.InvalidateAll;
-  end;
+  { E3-T8 括号匹配：caret 相邻字节对（缓存键 = caret + 内容世代，未变即
+    O(1) 取回；选区/查找栏不抑制显示——纯装饰面）。 }
+  FFrameMatch := FEd.BracketMatchAtCaret(FMatchOpenRow, FMatchOpenOfs,
+    FMatchCloseRow, FMatchCloseOfs);
   { 头行：路径 + 脏标 + 光标行/行数（1-based 显示，§E1.3 单源）。
     E3-T6：wrap 关可见列区间（已滚或内容超宽时显示）。备忘键 = 全部文案输入；
     稳态复用同一字符串（每帧零分配）。 }

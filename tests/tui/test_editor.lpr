@@ -2741,6 +2741,234 @@ begin
   end;
 end;
 
+{ ── E3-T8 变更标记：filestate 纯态（行级字节）+ gutter 渲染（▎ + 主题色）
+  + 保存/换行/行合并三态 ── }
+procedure TestEditorChangedMarks;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail, LPath, LText: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 24, 6);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 6), TCell(CELL_EMPTY));
+  try
+    CheckTrue(Ctl.Open('chg.txt', 'aaa'#10'bbb'#10'ccc', tfrOk, 11, False,
+      True, '', LFail), 'changed opens');
+    CheckFalse(Ctl.Ed.Changed(0), 'cold open row0 clean');
+    CheckFalse(Ctl.Ed.Changed(1), 'cold open row1 clean');
+    CheckFalse(Ctl.Ed.Changed(-1), 'changed negative row false');
+    CheckFalse(Ctl.Ed.Changed(99), 'changed past end false');
+
+    Ctl.Ed.Editor.MoveTo(4);              { row 1 起点 }
+    Ctl.Ed.KeyOp(KeyCharEvent(Ord('X'), []).Key);
+    CheckTrue(Ctl.Ed.Changed(1), 'typing marks edited row');
+    CheckFalse(Ctl.Ed.Changed(0), 'typing leaves row above clean');
+    CheckFalse(Ctl.Ed.Changed(2), 'typing leaves row below clean');
+
+    Ctl.Render(LB, L);
+    CheckTrue(CellGlyphAsString(LB.CellAt(2, 2)^) = '▎',
+      'gutter change mark on edited row');
+    CheckTrue(ColorEquals(LB.CellAt(2, 2)^.Fg, ThemeStyleChangeMark(Th).Fg),
+      'change mark uses theme mark color');
+    CheckTrue(CellGlyphAsString(LB.CellAt(2, 1)^) = ' ',
+      'no mark on clean row above');
+    CheckTrue(CellGlyphAsString(LB.CellAt(2, 3)^) = ' ',
+      'no mark on clean row below');
+
+    { 保存成功 → 基线刷新（标记全清；gutter 随行键失效重画） }
+    CheckTrue(Ctl.Ed.SaveBegin(LPath, LText), 'dirty save begins');
+    Ctl.Ed.SaveFinished(True, '');
+    CheckFalse(Ctl.Ed.Changed(0) or Ctl.Ed.Changed(1) or Ctl.Ed.Changed(2),
+      'save clears all marks');
+    Ctl.Render(LB, L);
+    CheckTrue(CellGlyphAsString(LB.CellAt(2, 2)^) = ' ',
+      'gutter mark cleared after save');
+
+    { 换行拆分：base row 标记；行合并：合并落点行标记。 }
+    Ctl.Ed.Editor.MoveTo(3);              { row 0 行尾 }
+    Ctl.Ed.KeyOp(KeyCodeEvent(kcEnter, []).Key);
+    CheckTrue(Ctl.Ed.Changed(0), 'newline marks split row');
+    CheckTrue(Ctl.Ed.SaveBegin(LPath, LText), 'newline save begins');
+    Ctl.Ed.SaveFinished(True, '');
+    Ctl.Ed.Editor.MoveTo(4);              { 空行行尾 }
+    Ctl.Ed.KeyOp(KeyCodeEvent(kcBackspace, []).Key);
+    CheckTrue(Ctl.Ed.Changed(0) or Ctl.Ed.Changed(1),
+      'line join marks a merge row');
+    CheckFalse(Ctl.Ed.Changed(2), 'line join leaves row below clean');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
+{ ── E3-T8 括号匹配（app 侧纯消费 caret 面）：()/[]/{} 三对 + 跨行 + 无匹配
+  + 编辑后缓存重算 ── }
+procedure TestEditorBracketMatch;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  LO, LC, LO2, LC2: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl.Open('br.txt', 'f(a[1], {b})'#10'next', tfrOk, 17, False,
+      True, '', LFail), 'bracket opens');
+
+    Ctl.Ed.Editor.MoveTo(1);              { 光标停在 '(' 之后 }
+    CheckTrue(Ctl.Ed.BracketMatchAtCaret(LO, LC, LO2, LC2), 'paren pair found');
+    CheckEqual(Int64(0), Int64(LO), 'paren open row');
+    CheckEqual(Int64(1), Int64(LC), 'paren open ofs');
+    CheckEqual(Int64(0), Int64(LO2), 'paren close row');
+    CheckEqual(Int64(11), Int64(LC2), 'paren close ofs');
+
+    Ctl.Ed.Editor.MoveTo(3);              { '[' 之后 }
+    CheckTrue(Ctl.Ed.BracketMatchAtCaret(LO, LC, LO2, LC2), 'bracket pair found');
+    CheckEqual(Int64(3), Int64(LC), 'bracket open ofs');
+    CheckEqual(Int64(5), Int64(LC2), 'bracket close ofs');
+
+    Ctl.Ed.Editor.MoveTo(9);              { 'b' 前，左邻 '{' }
+    CheckTrue(Ctl.Ed.BracketMatchAtCaret(LO, LC, LO2, LC2), 'brace pair found');
+    CheckEqual(Int64(8), Int64(LC), 'brace open ofs');
+    CheckEqual(Int64(10), Int64(LC2), 'brace close ofs');
+
+    Ctl.Ed.Editor.MoveTo(10);             { '}' 之后：反向找开括号 }
+    CheckTrue(Ctl.Ed.BracketMatchAtCaret(LO, LC, LO2, LC2), 'reverse brace pair');
+    CheckEqual(Int64(8), Int64(LC), 'reverse brace open ofs');
+
+    Ctl.Ed.Editor.MoveTo(0);              { 'f'：邻接无括号 }
+    CheckFalse(Ctl.Ed.BracketMatchAtCaret(LO, LC, LO2, LC2), 'no bracket at caret');
+
+    { 跨行括号对：行 0 '(' ↔ 行 1 ')' }
+    CheckTrue(Ctl.Open('br2.txt', 'f('#10'b)', tfrOk, 5, False, True, '',
+      LFail), 'cross-line bracket opens');
+    Ctl.Ed.Editor.MoveTo(2);              { '(' 之后 }
+    CheckTrue(Ctl.Ed.BracketMatchAtCaret(LO, LC, LO2, LC2), 'cross-line pair');
+    CheckEqual(Int64(0), Int64(LO), 'cross-line open row');
+    CheckEqual(Int64(1), Int64(LC), 'cross-line open ofs');
+    CheckEqual(Int64(1), Int64(LO2), 'cross-line close row');
+    CheckEqual(Int64(1), Int64(LC2), 'cross-line close ofs');
+
+    { 无闭合 / 单边括号：不配对 }
+    CheckTrue(Ctl.Open('br3.txt', '(a', tfrOk, 2, False, True, '', LFail),
+      'unclosed bracket opens');
+    Ctl.Ed.Editor.MoveTo(1);
+    CheckFalse(Ctl.Ed.BracketMatchAtCaret(LO, LC, LO2, LC2),
+      'unclosed bracket does not pair');
+
+    { 编辑后重算：前插 1 字节 → 闭合列随内容右移；缓存键（caret+世代）失效。 }
+    CheckTrue(Ctl.Open('br4.txt', '(a)', tfrOk, 3, False, True, '', LFail),
+      'recompute bracket opens');
+    Ctl.Ed.Editor.MoveTo(1);
+    CheckTrue(Ctl.Ed.BracketMatchAtCaret(LO, LC, LO2, LC2), 'pre-edit pair');
+    CheckEqual(Int64(2), Int64(LC2), 'pre-edit close ofs');
+    Ctl.Ed.Editor.MoveTo(0);
+    Ctl.Ed.KeyOp(KeyCharEvent(Ord('Z'), []).Key);
+    Ctl.Ed.Editor.MoveTo(2);              { 前插后 '(' 在 1，caret 停在 2 }
+    CheckTrue(Ctl.Ed.BracketMatchAtCaret(LO, LC, LO2, LC2), 'post-edit pair');
+    CheckEqual(Int64(1), Int64(LC), 'post-edit open ofs');
+    CheckEqual(Int64(3), Int64(LC2), 'post-edit close ofs');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ ── E3-T8 页级装饰：缩进参考线（默认开）/ 空白点（env 开）/ 围栏行可见化 /
+  括号匹配高亮 ── }
+procedure TestEditorPageDecor;
+var
+  Th: TTuiTheme;
+  Ctl, Ctl2: TEditorPageCtl;
+  LFail: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LMatch, LCur, LInvCur: TStyle;
+  LText: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  LMatch := ThemeStyleBracketMatch(Th);
+  LCur := ThemeStyleCurrentRow(Th);
+  LInvCur := RenderRowInvertStyle(LCur);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 24, 6);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 6), TCell(CELL_EMPTY));
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl.Open('g.txt', '    x'#10'  y', tfrOk, 9, False, True, '',
+      LFail), 'decor page opens');
+    Ctl.Render(LB, L);
+    { 3 列 gutter（2 行）→ 正文 x=3；行首 4 空格：第 4 列（LCol=3）画 '│'。 }
+    CheckTrue(CellGlyphAsString(LB.CellAt(6, 1)^) = '│',
+      'indent guide at 4-col boundary');
+    CheckTrue(ColorEquals(LB.CellAt(6, 1)^.Fg, ThemeStyleGuide(Th).Fg),
+      'indent guide theme color');
+    CheckTrue(CellGlyphAsString(LB.CellAt(4, 1)^) = ' ',
+      'whitespace dots off by default');
+
+    { 围栏行：```bash → 标记 tkOperator / 语言 tkType / 整行 Line tint。 }
+    LText := 'text'#10'```bash'#10'echo hi'#10'```';
+    CheckTrue(Ctl.Open('e.md', LText, tfrOk, System.Length(LText), False,
+      True, '', LFail), 'fence page opens');
+    CheckTrue(Ctl.Ed.Lang = lgMarkdown, 'markdown file language');
+    Ctl.Render(LB, L);
+    CheckTrue(System.Copy(RowAsString(LB, 2), 4, 7) = '```bash',
+      'fence line glyphs visible');
+    CheckTrue(ColorEquals(LB.CellAt(3, 2)^.Fg, Th.SyntaxPalette[tkOperator].Fg),
+      'fence markers operator color');
+    CheckTrue(ColorEquals(LB.CellAt(6, 2)^.Fg, Th.SyntaxPalette[tkType].Fg),
+      'fence language type color');
+    CheckTrue(ColorEquals(LB.CellAt(3, 2)^.Bg, ThemeStyleFenceTint(Th).Bg),
+      'fence line tint');
+
+    { 括号匹配：caret 在 '(' 与 'a' 之间；两个括号格 Warn 底，块面独立。 }
+    CheckTrue(Ctl.Open('m.txt', '(a)'#10'[b]', tfrOk, 7, False, True, '',
+      LFail), 'bracket page opens');
+    Ctl.Ed.Editor.MoveTo(1);
+    Ctl.Render(LB, L);
+    CheckTrue(ColorEquals(LB.CellAt(3, 1)^.Bg, LMatch.Bg) and
+      ColorEquals(LB.CellAt(3, 1)^.Fg, LMatch.Fg), 'open bracket match styled');
+    CheckTrue(ColorEquals(LB.CellAt(5, 1)^.Bg, LMatch.Bg),
+      'close bracket match styled');
+    CheckTrue(ColorEquals(LB.CellAt(4, 1)^.Bg, LInvCur.Bg),
+      'caret block between brackets stays independent');
+    Ctl.Ed.Editor.MoveTo(5);              { 第二行 '[' 之后 }
+    Ctl.Render(LB, L);
+    CheckTrue(ColorEquals(LB.CellAt(3, 2)^.Bg, LMatch.Bg),
+      'second line open bracket match');
+    CheckTrue(ColorEquals(LB.CellAt(5, 2)^.Bg, LMatch.Bg),
+      'second line close bracket match');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+
+  { 空白点：env 开（构造读一次）→ 空格 '·'、tab '→' + tab 停参考线。 }
+  SetEnv('CODE888_TUI_EDITOR_WHITESPACE', '1');
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 6), TCell(CELL_EMPTY));
+  Ctl2 := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl2.Open('ws.txt', '  x'#10#9'z', tfrOk, 6, False, True, '',
+      LFail), 'whitespace page opens');
+    Ctl2.Ed.Editor.MoveTo(0);             { 块落 col 0，col 1 的 dot 可见 }
+    Ctl2.Render(LB, L);
+    CheckTrue(CellGlyphAsString(LB.CellAt(4, 1)^) = '·',
+      'space dot at second leading space');
+    CheckTrue(CellGlyphAsString(LB.CellAt(3, 2)^) = '→', 'tab arrow glyph');
+    CheckTrue(CellGlyphAsString(LB.CellAt(6, 2)^) = '│',
+      'tab stop guide at width boundary');
+  finally
+    LB.Free;
+    Ctl2.Free;
+    SetEnv('CODE888_TUI_EDITOR_WHITESPACE', '');
+  end;
+end;
+
 { ── R27 页级渲染面（直渲 TEditorPageCtl，坐标自定）：tab 光标块 4 列 / 光标行
    底色切换 / 选区反色投影（含全选双底色）── }
 procedure TestEditorPageRenderCaretTabSelection;
@@ -2750,7 +2978,7 @@ var
   LFail: string;
   L: TTuiLayout;
   LB1, LB2: TBuffer;
-  LSel, LText, LInvSel, LInvText: TStyle;
+  LSel, LText, LInvSel, LInvText, LCurRow, LInvTint: TStyle;
   LCursorRow, LColTmp, LRow: Integer;
   S0, S1: TMemoryStats;
 begin
@@ -2759,6 +2987,9 @@ begin
   LText := ThemeStyleText(Th);
   LInvSel := RenderRowInvertStyle(LSel);
   LInvText := RenderRowInvertStyle(LText);
+  { E3-T8：当前行 = RowFocus 底（独立于光标块）；行内选区反色取该底。 }
+  LCurRow := ThemeStyleCurrentRow(Th);
+  LInvTint := RenderRowInvertStyle(LCurRow);
   Ctl := TEditorPageCtl.Create(Th);
   L := Default(TTuiLayout);
   L.Side := TRect.Make(0, 0, 24, 6);       { 头 1 + 正文 4 + 脚 1；正文 y=1.. }
@@ -2773,12 +3004,12 @@ begin
       （x=7）'x' 底色。 }
     CheckTrue(System.Copy(RowAsString(LB1, 1), 1, 9) = ' 1     xy',
       'tab expands to 4 columns (after gutter)');
-    CheckTrue(ColorEquals(LB1.CellAt(3, 1)^.Fg, LInvSel.Fg) and
-      ColorEquals(LB1.CellAt(3, 1)^.Bg, LInvSel.Bg) and
-      ColorEquals(LB1.CellAt(6, 1)^.Bg, LInvSel.Bg),
-      'caret block covers tab 4 cols (invert on selection base)');
-    CheckTrue(ColorEquals(LB1.CellAt(7, 1)^.Bg, LSel.Bg),
-      'column after tab keeps base');
+    CheckTrue(ColorEquals(LB1.CellAt(3, 1)^.Fg, LInvTint.Fg) and
+      ColorEquals(LB1.CellAt(3, 1)^.Bg, LInvTint.Bg) and
+      ColorEquals(LB1.CellAt(6, 1)^.Bg, LInvTint.Bg),
+      'caret block covers tab 4 cols (invert on current-row tint)');
+    CheckTrue(ColorEquals(LB1.CellAt(7, 1)^.Bg, LCurRow.Bg),
+      'column after tab keeps current-row tint');
     { ② 非光标行（行 1）：字素在场 + 前景 = 文本色 + 底色 = 格默认
       （StyleFg 的 Bg=unset 按 core CellApplyStyle 口径不覆盖，留 CELL_EMPTY
       默认色——语义 = 文本底而非选区底） }
@@ -2793,11 +3024,11 @@ begin
       = invert(选区底)；块外格 (2,2) 才见整行选区底。 }
     Ctl.Ed.KeyOp(KeyCodeEvent(kcDown, []).Key);
     Ctl.Render(LB2, L);
-    CheckTrue(ColorEquals(LB2.CellAt(3, 2)^.Fg, LInvSel.Fg) and
-      ColorEquals(LB2.CellAt(3, 2)^.Bg, LInvSel.Bg),
-      'cursor block on new row inverts selection base');
-    CheckTrue(ColorEquals(LB2.CellAt(5, 2)^.Bg, LSel.Bg),
-      'cursor row base switches to selection');
+    CheckTrue(ColorEquals(LB2.CellAt(3, 2)^.Fg, LInvTint.Fg) and
+      ColorEquals(LB2.CellAt(3, 2)^.Bg, LInvTint.Bg),
+      'cursor block on new row inverts current-row tint');
+    CheckTrue(ColorEquals(LB2.CellAt(5, 2)^.Bg, LCurRow.Bg),
+      'cursor row base switches to current-row tint');
     CheckTrue(ColorEquals(LB2.CellAt(7, 1)^.Bg, CELL_EMPTY.Bg),
       'former cursor row falls back to text base');
     CheckTrue(System.Copy(RowAsString(LB2, 2), 4, 2) = 'ab',
@@ -2809,11 +3040,11 @@ begin
     CheckEqual(Int64(5), Int64(LColTmp), 'render selection start');
     CheckEqual(Int64(6), Int64(LRow), 'render selection end');
     Ctl.Render(LB2, L);
-    CheckTrue(ColorEquals(LB2.CellAt(4, 2)^.Fg, LInvSel.Fg) and
-      ColorEquals(LB2.CellAt(4, 2)^.Bg, LInvSel.Bg),
+    CheckTrue(ColorEquals(LB2.CellAt(4, 2)^.Fg, LInvTint.Fg) and
+      ColorEquals(LB2.CellAt(4, 2)^.Bg, LInvTint.Bg),
       'selected grapheme inverted');
-    CheckTrue(ColorEquals(LB2.CellAt(3, 2)^.Bg, LSel.Bg),
-      'unselected neighbour keeps base');
+    CheckTrue(ColorEquals(LB2.CellAt(3, 2)^.Bg, LCurRow.Bg),
+      'unselected neighbour keeps tint');
     { ⑤ Ctrl+A：两行全选 → 每行按各自底色反色（光标行 = 选区色底，
       非光标行 = 文本底） }
     Ctl.Ed.KeyOp(KeyCharEvent(Ord('a'), [kmCtrl]).Key);
@@ -2824,9 +3055,9 @@ begin
       'select-all keeps glyphs');
     for LRow := 0 to 1 do
       if LRow = LCursorRow then
-        CheckTrue(ColorEquals(LB2.CellAt(3, 1 + LRow)^.Fg, LInvSel.Fg) and
-          ColorEquals(LB2.CellAt(3, 1 + LRow)^.Bg, LInvSel.Bg),
-          'select-all: cursor row inverted from selection base')
+        CheckTrue(ColorEquals(LB2.CellAt(3, 1 + LRow)^.Fg, LInvTint.Fg) and
+          ColorEquals(LB2.CellAt(3, 1 + LRow)^.Bg, LInvTint.Bg),
+          'select-all: cursor row inverted from tint base')
       else
         { 非光标行反色 = invert(文本底)：Fg=unset 不覆盖 → 格默认；Bg = 文本色 }
         CheckTrue(ColorEquals(LB2.CellAt(3, 1 + LRow)^.Fg, CELL_EMPTY.Fg) and
@@ -2858,16 +3089,16 @@ var
   LFail: string;
   L: TTuiLayout;
   LB: TBuffer;
-  LSel, LTextStyle, LInvSel, LInvText: TStyle;
+  LTextStyle, LInvText, LInvTint, LCurRow: TStyle;
   LText: string;
   LStart, LEnd, I: Integer;
   S0, S1: TMemoryStats;
 begin
   Th := TuiThemeBuild(ttGrokNight);
-  LSel := ThemeStyleSelection(Th);
   LTextStyle := ThemeStyleText(Th);
-  LInvSel := RenderRowInvertStyle(LSel);
   LInvText := RenderRowInvertStyle(LTextStyle);
+  LCurRow := ThemeStyleCurrentRow(Th);
+  LInvTint := RenderRowInvertStyle(LCurRow);
   LText := '';
   for I := 1 to 6 do
     LText := LText + '0123456789';
@@ -2899,17 +3130,17 @@ begin
       'last segment carries no marker');
     CheckTrue(System.Copy(RowAsString(LB, 4), 1, 8) = ' 2 tail ',
       'next source line on its own row');
-    CheckTrue(ColorEquals(LB.CellAt(3, 1)^.Fg, LInvSel.Fg) and
-      ColorEquals(LB.CellAt(3, 1)^.Bg, LInvSel.Bg),
+    CheckTrue(ColorEquals(LB.CellAt(3, 1)^.Fg, LInvTint.Fg) and
+      ColorEquals(LB.CellAt(3, 1)^.Bg, LInvTint.Bg),
       'caret block on first segment');
 
     { 光标跨视觉段：byte 30 → 段 1 相对列 4，块落第二视觉行。 }
     Ctl.Ed.Editor.MoveTo(30);
     Ctl.Render(LB, L);
-    CheckTrue(ColorEquals(LB.CellAt(7, 2)^.Fg, LInvSel.Fg) and
-      ColorEquals(LB.CellAt(7, 2)^.Bg, LInvSel.Bg),
+    CheckTrue(ColorEquals(LB.CellAt(7, 2)^.Fg, LInvTint.Fg) and
+      ColorEquals(LB.CellAt(7, 2)^.Bg, LInvTint.Bg),
       'caret block on continuation segment');
-    CheckTrue(ColorEquals(LB.CellAt(3, 1)^.Bg, LSel.Bg),
+    CheckTrue(ColorEquals(LB.CellAt(3, 1)^.Bg, LCurRow.Bg),
       'first segment falls back to cursor-row base');
 
     { 选区跨源码行 + 跨视觉段：锚在行 1 尾（byte 65），光标回行 0（byte 55）。
@@ -2920,10 +3151,10 @@ begin
       'selection anchor keeps cursor on line 0');
     { 行 0 末视觉段（0-based cols 52..59 落缓冲行 3、正文 x=3）：col 54 未选，
       col 55 起选中（反色基于光标行 selection 底）。 }
-    CheckTrue(ColorEquals(LB.CellAt(5, 3)^.Bg, LSel.Bg),
+    CheckTrue(ColorEquals(LB.CellAt(5, 3)^.Bg, LCurRow.Bg),
       'unselected last-segment tail keeps cursor-row base');
-    CheckTrue(ColorEquals(LB.CellAt(6, 3)^.Fg, LInvSel.Fg) and
-      ColorEquals(LB.CellAt(6, 3)^.Bg, LInvSel.Bg),
+    CheckTrue(ColorEquals(LB.CellAt(6, 3)^.Fg, LInvTint.Fg) and
+      ColorEquals(LB.CellAt(6, 3)^.Bg, LInvTint.Bg),
       'selection in last visual segment inverted from cursor-row base');
     { 行 1 全选（非光标行）：文本底反色 }
     CheckTrue(ColorEquals(LB.CellAt(3, 4)^.Fg, CELL_EMPTY.Fg) and
@@ -3510,12 +3741,12 @@ begin
     CheckTrue(ColorEquals(LB.CellAt(kGut + 6, 6)^.Bg, CELL_EMPTY.Bg),
       'text after hit on non-cursor row keeps base');
     CheckTrue(ColorEquals(LB.CellAt(kGut + 6, 1)^.Bg,
-      ThemeStyleSelection(Th).Bg), 'text after hit on cursor row keeps base');
+      ThemeStyleCurrentRow(Th).Bg), 'text after hit on cursor row keeps tint');
     { Esc 清查找：装饰必须随行缓存失效一起消失（旧 tint 不残留） }
     Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
     Ctl.Render(LB, L);
     CheckTrue(ColorEquals(LB.CellAt(kGut + 1, 1)^.Bg,
-      ThemeStyleSelection(Th).Bg), 'current hit cleared after esc');
+      ThemeStyleCurrentRow(Th).Bg), 'current hit cleared after esc');
     CheckTrue(ColorEquals(LB.CellAt(kGut, 6)^.Bg, CELL_EMPTY.Bg),
       'match tint cleared after esc');
     { 10k 行夹具：gutter = 位数 5 + 1 = 6 列；行号随 LineCount，末行 10000 }
@@ -4351,6 +4582,9 @@ begin
   T.Test('editor page clipboard (E3-T5)', @TestEditorPageClipboard);
   T.Test('editor page render caret/tab/selection (R27)',
     @TestEditorPageRenderCaretTabSelection);
+  T.Test('editor changed marks (E3-T8)', @TestEditorChangedMarks);
+  T.Test('editor bracket match (E3-T8)', @TestEditorBracketMatch);
+  T.Test('editor page decor (E3-T8)', @TestEditorPageDecor);
   T.Test('editor page wrap render (E3-T6)', @TestEditorPageWrapRender);
   T.Test('editor page diff tint (R38)', @TestEditorPageDiffTint);
   T.Test('loop editor save fail keeps bytes (R27)',

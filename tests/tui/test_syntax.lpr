@@ -30,9 +30,70 @@ begin
   CheckTrue(DetectFenceLanguage('```') = lgNone, 'bare fence');
 end;
 
-{ 工具/文件名检测 }
-procedure TestToolDetect;
+{ E3-T8 F14①：围栏行可见化 token——标记 tkOperator / 语言名 tkType /
+  尾注 tkText；闭围栏退化为单标记 token。标记判定单源 = IsFenceMarkerLineP
+  （零分配 P 面；DetectFenceLanguage 与编辑器逐行判定同用）。 }
+procedure TestFenceLineTokens;
+var
+  F: TTuiTokenArray;
+  LBuf: array[0..15] of TTuiTokenSpan;
+  LNeed: Integer;
+  S0, S1: TMemoryStats;
+  I: Integer;
 begin
+  CheckTrue(IsFenceMarkerLineP(PAnsiChar('```bash'), 7), 'marker: bare');
+  CheckTrue(IsFenceMarkerLineP(PAnsiChar('  ```py'), 7), 'marker: indented');
+  CheckFalse(IsFenceMarkerLineP(PAnsiChar('``'), 2), 'marker: two ticks');
+  CheckFalse(IsFenceMarkerLineP(PAnsiChar('x```'), 4), 'marker: not at start');
+  CheckFalse(IsFenceMarkerLineP(nil, 0), 'marker: nil');
+  CheckTrue(LangName(lgFenceLine) = '', 'fence line has no display lang name');
+
+  F := TokenizeLine('```bash', lgFenceLine);
+  CheckEqual(Int64(2), Int64(System.Length(F)), 'fence line: marker + lang');
+  CheckTrue(F[0].Kind = tkOperator, 'marker operator');
+  CheckEqual(Int64(0), Int64(F[0].ByteFrom), 'marker from 0');
+  CheckEqual(Int64(3), Int64(F[0].ByteLen), 'marker len 3');
+  CheckTrue(F[1].Kind = tkType, 'lang type');
+  CheckEqual(Int64(3), Int64(F[1].ByteFrom), 'lang from 3');
+  CheckEqual(Int64(4), Int64(F[1].ByteLen), 'lang len 4');
+
+  F := TokenizeLine('  ```python', lgFenceLine);
+  CheckEqual(Int64(2), Int64(System.Length(F)), 'indented fence: two tokens');
+  CheckEqual(Int64(2), Int64(F[0].ByteFrom), 'indented marker from');
+  CheckTrue(F[1].Kind = tkType, 'indented lang type');
+
+  F := TokenizeLine('```', lgFenceLine);
+  CheckEqual(Int64(1), Int64(System.Length(F)), 'closing fence: marker only');
+  CheckTrue(F[0].Kind = tkOperator, 'closing marker operator');
+
+  F := TokenizeLine('```bash extra', lgFenceLine);
+  CheckEqual(Int64(3), Int64(System.Length(F)), 'fence note: three tokens');
+  CheckTrue(F[2].Kind = tkText, 'trailing note text');
+  CheckEqual(Int64(7), Int64(F[2].ByteFrom), 'trailing note from');
+
+  { Into 面：Needed/写入数与字符串面一致；整轮零堆分配（渲染热路径）。 }
+  LNeed := -1;
+  CheckEqual(Int64(2), Int64(TokenizeLineInto(PAnsiChar('```bash'), 7,
+    lgFenceLine, @LBuf[0], 16, LNeed)), 'into: written');
+  CheckEqual(Int64(2), Int64(LNeed), 'into: needed');
+  LNeed := -1;
+  CheckEqual(Int64(1), Int64(TokenizeLineInto(PAnsiChar('```bash'), 7,
+    lgFenceLine, @LBuf[0], 1, LNeed)), 'into small cap: written');
+  CheckEqual(Int64(2), Int64(LNeed), 'into small cap: needed intact');
+
+  TokenizeLineInto(PAnsiChar('```bash'), 7, lgFenceLine, @LBuf[0], 16, LNeed);
+  CheckTrue(TryEnableGlobalMemoryTracking, 'fence into: memtrack installed');
+  ResetGlobalMemoryTracker;
+  S0 := GetGlobalMemoryStats;
+  for I := 1 to 100 do
+    TokenizeLineInto(PAnsiChar('```bash'), 7, lgFenceLine, @LBuf[0], 16, LNeed);
+  S1 := GetGlobalMemoryStats;
+  CheckEqual(Int64(0), S1.AllocCount - S0.AllocCount,
+    'fence line token into: zero heap allocations');
+end;
+
+{ 工具/文件名检测 }
+procedure TestToolDetect;begin
   CheckTrue(DetectLanguageByTool('bash', '') = lgShell, 'bash tool');
   CheckTrue(DetectLanguageByTool('read', 'a.json') = lgJSON, 'read json');
   CheckTrue(DetectLanguageByTool('write', 'x.pas') = lgPascal, 'write pascal');
@@ -480,6 +541,7 @@ end;
 begin
   T := TTestSuite.Create('tui syntax (M13 S17a)');
   T.Test('fence detect', @TestFence);
+  T.Test('fence line tokens (E3-T8)', @TestFenceLineTokens);
   T.Test('tool detect', @TestToolDetect);
   T.Test('python tokens', @TestPython);
   T.Test('json tokens', @TestJson);

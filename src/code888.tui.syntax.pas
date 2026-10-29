@@ -49,9 +49,12 @@ type
   TTuiTokenSpan = TTuiToken;
   PTuiTokenSpan = ^TTuiToken;
 
-  { 语言 id（无序列化、无按序号索引——增删成员安全；顺序 = 一期矩阵序） }
+  { 语言 id（无序列化、无按序号索引——增删成员安全；顺序 = 一期矩阵序）
+    lgFenceLine = E3-T8 围栏行（``` 行）专用着色 id：与 lgMermaidQuiet 同属
+    「渲染授予」的显示语言（不是内容语言），由 render 的围栏行判定授予，
+    升级面不使用（COB 消费者按 HasUpgrade 语言现货过滤）。 }
   TLangId = (lgNone, lgDiff, lgShell, lgJSON, lgYaml, lgToml, lgPascal, lgPython,
-    lgMarkdown, lgMermaidQuiet);
+    lgMarkdown, lgMermaidQuiet, lgFenceLine);
 
 const
   { 刀 39：mermaid affordance 行标签字节长（'◇ mermaid' = 3+1+7）。
@@ -61,6 +64,11 @@ const
 
 { 围栏检测：```lang 首行 → 语言（无 → lgNone） }
 function DetectFenceLanguage(const AFirstLine: string): TLangId;
+
+{ 围栏标记行判定（零分配 P 面）：行首可空、随后三反引号即真。与
+  `DetectFenceLanguage` 同一标记口径——编辑器逐行可见化复用，
+  scrollback 的围栏状态机亦以此为准。 }
+function IsFenceMarkerLineP(AP: PAnsiChar; ALen: Integer): Boolean;
 
 { 工具/文件名检测（UX §2.2：bash→shell，read/write *.json→json，git diff→diff） }
 function DetectLanguageByTool(const AToolName, AFileName: string): TLangId;
@@ -102,6 +110,20 @@ begin
   end;
 end;
 
+function IsFenceMarkerLineP(AP: PAnsiChar; ALen: Integer): Boolean;
+var
+  LI: Integer;
+begin
+  Result := False;
+  if (AP = nil) or (ALen < 3) then
+    Exit;
+  LI := 0;
+  while (LI < ALen) and (AP[LI] = ' ') do
+    Inc(LI);
+  Result := (ALen - LI >= 3) and (AP[LI] = '`') and (AP[LI + 1] = '`') and
+    (AP[LI + 2] = '`');
+end;
+
 function DetectFenceLanguage(const AFirstLine: string): TLangId;
 var
   LTrim: string;
@@ -109,13 +131,13 @@ var
   I: Integer;
 begin
   Result := lgNone;
+  if not IsFenceMarkerLineP(PAnsiChar(AFirstLine), System.Length(AFirstLine)) then
+    Exit;
   LTrim := AFirstLine;
   I := 1;
   while (I <= System.Length(LTrim)) and (LTrim[I] = ' ') do
     Inc(I);
   LTrim := System.Copy(LTrim, I, 60);
-  if System.Copy(LTrim, 1, 3) <> '```' then
-    Exit;
   { 本单元三处折叠均走 core.text.conv：ASCII-only、locale 无关（非 ASCII
     字节原样保留，围栏标签/工具名/文件名可含任意字节）——与旧 RTL 逐字节
     一致，256 单字节 + 65536 字节对零差分见 probes/t7_system_fold_probe.lpr }
@@ -643,6 +665,32 @@ begin
     SinkPush(S, 0, LStart, tkComment);
     if LStart < ALen then
       SinkPush(S, LStart, ALen - LStart, tkText);
+    ANeeded := S.Needed;
+    Result := S.Written;
+    Exit;
+  end;
+  { E3-T8 围栏行（``` 行语言名可见化）：标记 / 语言名 / 尾注三段着色。
+    检测单源仍是 DetectFenceLanguage——本分支只着色，不做第二套围栏解析。 }
+  if ALang = lgFenceLine then
+  begin
+    LStart := 0;
+    while (LStart < ALen) and (AP[LStart] = ' ') do
+      Inc(LStart);
+    LPos := LStart + 3;                  { 标记 = 3 个反引号（行长处夹紧） }
+    if LPos > ALen then
+      LPos := ALen;
+    if LPos > LStart then
+      SinkPush(S, LStart, LPos - LStart, tkOperator);
+    LStart := LPos;
+    while (LStart < ALen) and (AP[LStart] = ' ') do
+      Inc(LStart);
+    LPos := LStart;
+    while (LPos < ALen) and (AP[LPos] <> ' ') do
+      Inc(LPos);
+    if LPos > LStart then
+      SinkPush(S, LStart, LPos - LStart, tkType);
+    if LPos < ALen then
+      SinkPush(S, LPos, ALen - LPos, tkText);
     ANeeded := S.Needed;
     Result := S.Written;
     Exit;

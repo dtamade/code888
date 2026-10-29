@@ -700,6 +700,12 @@ e3t5-cmd-probe: dirs check-core bench-fixtures
 e3t7-stat-probe: dirs check-core
 	sh scripts/compile-pas.sh e3t7_stat_probe $(BIN_DIR)/e3t7_stat_probe probes/e3t7_stat_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
+# E3-T8 行装饰层证据探针（判据/用法见 probes/e3t8_decor_probe.lpr 头注；
+# 证据 build/logs/e3t8-decor-miss.log）。真 shipped 页面路径
+# `TEditorPageCtl.Open/Render/RowStats` + 真 TRowRenderService。
+e3t8-decor-probe: dirs check-core
+	sh scripts/compile-pas.sh e3t8_decor_probe $(BIN_DIR)/e3t8_decor_probe probes/e3t8_decor_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
 # G26 — PTY 快照逐字节比对（58 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
 	sh scripts/check-tui-snapshots.sh

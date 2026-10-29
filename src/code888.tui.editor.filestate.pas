@@ -269,11 +269,25 @@ type
     FFindFlags: TEditorFindFlags;
     FFindHits: TEditorFindHits;
     FFindCur: Integer;       { 当前命中下标；-1 = 无 }
+    { E3-T8 变更标记：FChanged 为容量数组（几何增长，逐键不重分配），
+      FChangedLen = 有效行数（= 行表长度）。字节位：0 干净 / 1 变更。 }
+    FChanged: array of Byte;
+    FChangedLen: Integer;
+    { E3-T8 括号匹配缓存（键 = caret + 内容世代）：每帧只算一次。 }
+    FBracketCaret: Integer;
+    FBracketGen: Int64;
+    FBracketValid: Boolean;
+    FBracketOpenRow, FBracketOpenOfs: Integer;
+    FBracketCloseRow, FBracketCloseOfs: Integer;
     function Unsaved: Boolean;
     procedure NoteEdited;
     procedure SyncSource;
     procedure SyncSourceFrom(const AText: string);
     procedure PullFrontier(AValue: Integer);
+    procedure ChangedEnsure(ACount: Integer);
+    procedure ChangedReset;
+    procedure ChangedApplySpan(const ASpan: TEditorEditSpan);
+    procedure BracketCacheReset;
     procedure GetLineP(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
     procedure DelegateEdit(const AEv: TKeyEvent);
     procedure FindRefresh(APreferOffset: Integer);
@@ -407,6 +421,19 @@ type
       ACaretByte: Integer);
     function ScrollColumns(ADelta, ACols: Integer): Boolean;
 
+    { ---- E3-T8 行装饰面（纯消费；内容/撤销语义不变） ----
+      变更标记：逐行脏位，打开/保存成功清空，编辑经 core 改动跨度增量维护
+      （行数增减时尾段整体平移）；与 FDoc 脏态机独立（脏态机管文件保存形状，
+      本面管「哪几行相对上次落盘变过」）。
+      Changed 越界返回 False（无行可标）。
+      括号匹配：caret 相邻字节对 `()`/`[]`/`{}`（先看 caret 右侧字节，再看
+      左侧），沿镜像字节面扫描配对，返回配对两端（行号 + 行内字节偏移）。
+      结果按 (caret, 内容世代) 缓存——每帧只算一次；扫描距离上限见
+      `kEditorBracketScanMax`（超限视为不配，不阻塞渲染）。 }
+    function Changed(ARow: Integer): Boolean;
+    function BracketMatchAtCaret(out AOpenRow, AOpenOfs, ACloseRow,
+      ACloseOfs: Integer): Boolean;
+
     { ---- E3-T5 行级命令组（每条 = core 单撤销步；边界无操作返回 False） ----
       DuplicateLine：复制当前行到其下（末行无 LF 亦成立），光标随副本同偏移；
       MoveLineUp/Down：当前行与相邻行整体换位，光标随行走；
@@ -513,10 +540,45 @@ const
     终端常规 80 列。首帧前到达的键/鼠标按此列宽换算，行为可预期。 }
   kDefaultWrapCols = 80;
 
+  { E3-T8 括号配对扫描上限（字节距离）：常规文件全篇可扫；异常不配对的
+    大文件不把渲染拖进 O(全文) 反复扫描（超限按不配处理，行为确定）。 }
+  kEditorBracketScanMax = 262144;
+
+  { 变更标记数组初始容量（行数再大也按几何增长，逐键不重分配）。 }
+  kEditorChangedInitCap = 64;
+
 { Ctrl+字母比对（大小写等价：'a' 与 'A' 同判；非字母不命中） }
 function CtrlLetterIs(ACh: LongWord; ALower: Char): Boolean;
 begin
   Result := (ACh = Ord(ALower)) or (ACh = Ord(ALower) - 32);
+end;
+
+{ E3-T8 括号族（纯字节面）：1=() 2=[] 3={}；0 = 非括号。
+  AIsOpen 只在命中括号时有效。 }
+function EditorBracketKind(ACh: AnsiChar; out AIsOpen: Boolean): Integer;
+begin
+  AIsOpen := True;
+  case ACh of
+    '(': Result := 1;
+    ')': begin Result := 1; AIsOpen := False; end;
+    '[': Result := 2;
+    ']': begin Result := 2; AIsOpen := False; end;
+    '{': Result := 3;
+    '}': begin Result := 3; AIsOpen := False; end;
+  else
+    Result := 0;
+  end;
+end;
+
+function EditorBracketChar(AKind: Integer; AOpen: Boolean): AnsiChar;
+begin
+  case AKind of
+    1: if AOpen then Result := '(' else Result := ')';
+    2: if AOpen then Result := '[' else Result := ']';
+    3: if AOpen then Result := '{' else Result := '}';
+  else
+    Result := #0;
+  end;
 end;
 
 { Shift+键事件（合成选区用；core 的 Shift 移动臂 = 扩展选区）。 }
@@ -779,6 +841,9 @@ begin
   FTokRevision := 0;
   FTokGens := nil;
   FFrontier := -1;
+  FChanged := nil;
+  FChangedLen := 0;
+  BracketCacheReset;
   FTopRow := 0;
   FOpen := False;
   FPath := '';
@@ -847,6 +912,8 @@ begin
   FReadOnly := AReadOnly;                { E3-T6 只读降级（写帽..读帽） }
   FDoc := FileDocClean;
   FOpen := True;
+  ChangedReset;                          { E3-T8：新开 = 全干净 }
+  BracketCacheReset;
   { 升级面在场条件 = caps（字节 ∧ **逻辑行数**）∧ 语言有 core 现货（pascal/json/
     toml/shell/python/yaml + R38 diff/markdown）；任一不满足即留首屏行级（E1.6：
     HasUpgrade 恒 False）。行数口径：行表长度是 caret 行数（含空尾行），caps
@@ -892,6 +959,9 @@ begin
   FStarts := nil;
   FSpanGen := 0;
   FDoc := FileDocClean;
+  FChangedLen := 0;                       { E3-T8：标记面随行表清空 }
+  System.SetLength(FChanged, 0);
+  BracketCacheReset;
   FPath := '';
   FLang := lgNone;
   FNote := '';
@@ -1054,7 +1124,8 @@ begin
   if FHighlight <> nil then
     FHighlight.ApplySpan(LSpan, System.Length(FStarts));       { ③ 文档域增量失效 }
   PullFrontier(LSpan.Row - 1);                                  { ④ 前沿回拉 }
-  { ⑤ 查找命中随内容失效：命中集是字节区间，编辑后必须按新文重算（否则区间
+  ChangedApplySpan(LSpan);                                      { ⑤ 变更标记 }
+  { ⑥ 查找命中随内容失效：命中集是字节区间，编辑后必须按新文重算（否则区间
     越界/错位）。查找态在场的编辑才付这一次扫描；bar 输入不进 buffer，故打字
     路径不受影响（E3-T2）。 }
   if FFindOn then
@@ -1071,6 +1142,219 @@ begin
     FFrontier := AValue;
   if FFrontier < -1 then
     FFrontier := -1;
+end;
+
+{ ---- E3-T8 变更标记（纯显示态：容量几何增长，有效长度 = 行表长度） ---- }
+
+procedure TEditorFile.ChangedEnsure(ACount: Integer);
+var
+  LCap, LNew: Integer;
+begin
+  LCap := System.Length(FChanged);
+  if LCap >= ACount then
+    Exit;
+  LNew := LCap;
+  if LNew < kEditorChangedInitCap then
+    LNew := kEditorChangedInitCap;
+  while LNew < ACount do
+    LNew := LNew * 2;
+  System.SetLength(FChanged, LNew);
+end;
+
+procedure TEditorFile.ChangedReset;
+var
+  LCount: Integer;
+begin
+  LCount := System.Length(FStarts);
+  ChangedEnsure(LCount);
+  FChangedLen := LCount;
+  if LCount > 0 then
+    FillChar(FChanged[0], LCount, 0);
+end;
+
+{ 改动跨度 → 变更行维护：先按行数差平移尾段（System.Move 语义含重叠），
+  再标新插入行区间；纯删除标接合行（边界行内容已变）。增量与行表对不上
+  （未走 NoteEdited 的路径）时全清：宁可少标，不误导。 }
+procedure TEditorFile.ChangedApplySpan(const ASpan: TEditorEditSpan);
+var
+  LDelta, LOldLen, LNewLen, LBase, LRemoved, LInserted: Integer;
+  LCopyFrom, LCopyCount, LI: Integer;
+begin
+  LOldLen := FChangedLen;
+  LDelta := ASpan.InsertedLines - ASpan.RemovedLines;
+  LNewLen := LOldLen + LDelta;
+  if LNewLen <> System.Length(FStarts) then
+  begin
+    ChangedReset;
+    Exit;
+  end;
+  LBase := ASpan.Row;
+  if LBase < 0 then
+    LBase := 0;
+  if LBase > LOldLen then
+    LBase := LOldLen;
+  LRemoved := ASpan.RemovedLines;
+  LInserted := ASpan.InsertedLines;
+  if LRemoved < 0 then
+    LRemoved := 0;
+  if LInserted < 0 then
+    LInserted := 0;
+  LCopyFrom := LBase + LRemoved;
+  if LCopyFrom > LOldLen then
+    LCopyFrom := LOldLen;
+  LCopyCount := LOldLen - LCopyFrom;
+  ChangedEnsure(LNewLen);
+  { 尾段先落位（两个方向同一处），再写接合区间——反向 Move 会把源起点
+    搬到 LBase，先标后搬会把纯删除的接合行标记覆盖回干净。 }
+  if (LDelta <> 0) and (LCopyCount > 0) then
+    System.Move(FChanged[LCopyFrom], FChanged[LCopyFrom + LDelta], LCopyCount);
+  if LInserted > 0 then
+  begin
+    for LI := 0 to LInserted - 1 do
+      if (LBase + LI >= 0) and (LBase + LI < LNewLen) then
+        FChanged[LBase + LI] := 1;
+  end
+  else if (LBase >= 0) and (LBase < LNewLen) then
+    FChanged[LBase] := 1;
+  FChangedLen := LNewLen;
+end;
+
+function TEditorFile.Changed(ARow: Integer): Boolean;
+begin
+  Result := (ARow >= 0) and (ARow < FChangedLen) and (FChanged[ARow] <> 0);
+end;
+
+{ ---- E3-T8 括号匹配（caret 相邻字节对；结果按 caret+世代缓存） ---- }
+
+procedure TEditorFile.BracketCacheReset;
+begin
+  FBracketValid := False;
+  FBracketCaret := -1;
+  FBracketGen := -1;
+  FBracketOpenRow := 0;
+  FBracketOpenOfs := 0;
+  FBracketCloseRow := 0;
+  FBracketCloseOfs := 0;
+end;
+
+function TEditorFile.BracketMatchAtCaret(out AOpenRow, AOpenOfs, ACloseRow,
+  ACloseOfs: Integer): Boolean;
+var
+  LCaret, LGen, LLen, LPos, LStep, LDepth, LI, LOpenByte, LCloseByte: Integer;
+  LKind: Integer;
+  LIsOpen, LFound: Boolean;
+  LOpenCh, LCloseCh, LChar: AnsiChar;
+begin
+  AOpenRow := 0;
+  AOpenOfs := 0;
+  ACloseRow := 0;
+  ACloseOfs := 0;
+  Result := False;
+  if (FEditor = nil) or (not FOpen) then
+    Exit;
+  LCaret := FEditor.CaretByte;
+  LGen := FTokRevision;
+  if (FBracketCaret = LCaret) and (FBracketGen = LGen) then
+  begin
+    if FBracketValid then
+    begin
+      AOpenRow := FBracketOpenRow;
+      AOpenOfs := FBracketOpenOfs;
+      ACloseRow := FBracketCloseRow;
+      ACloseOfs := FBracketCloseOfs;
+      Result := True;
+    end;
+    Exit;
+  end;
+  FBracketCaret := LCaret;
+  FBracketGen := LGen;
+  FBracketValid := False;
+  LLen := System.Length(FSource);
+  { caret 相邻字节：先右后左（光标停在左括号之后即视为该括号配对）。 }
+  LPos := -1;
+  LKind := 0;
+  LIsOpen := True;
+  if (LCaret >= 0) and (LCaret < LLen) then
+  begin
+    LKind := EditorBracketKind(FSource[LCaret + 1], LIsOpen);
+    if LKind <> 0 then
+      LPos := LCaret;
+  end;
+  if (LPos < 0) and (LCaret > 0) and (LCaret <= LLen) then
+  begin
+    LKind := EditorBracketKind(FSource[LCaret], LIsOpen);
+    if LKind <> 0 then
+      LPos := LCaret - 1;
+  end;
+  if LPos < 0 then
+    Exit;                                { 相邻字节无括号：不配（缓存已置） }
+  LOpenCh := EditorBracketChar(LKind, True);
+  LCloseCh := EditorBracketChar(LKind, False);
+  if LIsOpen then
+    LStep := 1
+  else
+    LStep := -1;
+  LDepth := 0;
+  LFound := False;
+  LI := LPos + LStep;
+  while (LI >= 0) and (LI < LLen) do
+  begin
+    if (LI - LPos > kEditorBracketScanMax) or
+      (LPos - LI > kEditorBracketScanMax) then
+      Break;
+    LChar := FSource[LI + 1];
+    if LChar = LOpenCh then
+    begin
+      if not LIsOpen then
+      begin
+        if LDepth = 0 then
+        begin
+          LFound := True;
+          Break;
+        end;
+        Dec(LDepth);
+      end
+      else
+        Inc(LDepth);
+    end
+    else if LChar = LCloseCh then
+    begin
+      if LIsOpen then
+      begin
+        if LDepth = 0 then
+        begin
+          LFound := True;
+          Break;
+        end;
+        Dec(LDepth);
+      end
+      else
+        Inc(LDepth);
+    end;
+    Inc(LI, LStep);
+  end;
+  if not LFound then
+    Exit;
+  if LIsOpen then
+  begin
+    LOpenByte := LPos;
+    LCloseByte := LI;
+  end
+  else
+  begin
+    LOpenByte := LI;
+    LCloseByte := LPos;
+  end;
+  FBracketOpenRow := RowOfByte(LOpenByte);
+  FBracketOpenOfs := LOpenByte - LineStartByte(FBracketOpenRow);
+  FBracketCloseRow := RowOfByte(LCloseByte);
+  FBracketCloseOfs := LCloseByte - LineStartByte(FBracketCloseRow);
+  FBracketValid := True;
+  AOpenRow := FBracketOpenRow;
+  AOpenOfs := FBracketOpenOfs;
+  ACloseRow := FBracketCloseRow;
+  ACloseOfs := FBracketCloseOfs;
+  Result := True;
 end;
 
 function TEditorFile.LineCount: Integer;
@@ -2646,7 +2930,10 @@ begin
   FDoc := FileSaveFinished(FDoc, AOk);
   FCloseArmed := False;
   if AOk then
-    FNote := ''
+  begin
+    FNote := '';
+    ChangedReset;                        { E3-T8：落盘成功 = 标记全清 }
+  end
   else
     FNote := ANote;                      { 失败不静默（E1.6） }
 end;
@@ -2675,7 +2962,10 @@ begin
   { 只读面：外部写回 = 盘上内容更新视图，不是用户编辑 → 不置脏（保存本就
     禁用，脏标只会误导）。内容/行表/升级面仍走同一条跨度入口。 }
   if FReadOnly then
+  begin
     FDoc := FileDocClean;
+    ChangedReset;                        { E3-T8：盘上内容即基线，不标变更 }
+  end;
 end;
 
 function TEditorFile.QueuePtr: PHighlightQueue;

@@ -2775,4 +2775,103 @@ end;
 
 ---
 
+## 50. E3-T8 行装饰层与语法属性（W6b，2026-10-28）
+
+> 范围：E3-T8 收口四件——①行装饰六位（gutter 在场 / 当前行 tint / 查找命中 /
+> 缩进参考线 / 空白点 / 括号匹配 + 围栏行 tint）以**列区间**进入行视图并进
+> 缓存键；②变更标记（`filestate` 行级脏位 + gutter 末列 `▎`）；③括号配对纯消费
+> 面（caret 面缓存）；④围栏行语言名可见化（`lgFenceLine` 三段着色）。
+> 落点：`rowrender`（位/值/写路径/键）、`filestate`（变更位 + 括号缓存）、
+> `session.editor`（接线/优先级/开关）、`theme`/`render`/`syntax`（配色与显示语言）。
+> **不改**：`TEditorFile` 内容/撤销/保存语义、core、scrollback 行文本。
+
+**A. 冻结面（只增不删旧签名；旧调用零变化）**
+
+```pascal
+{ code888.tui.rowrender.pas }
+type
+  TTuiRowDecorFlag = (rdGutter, rdCurrentRow, rdHit, rdGuide, rdWhitespace, rdMatch, rdFence);
+  TTuiRowDecor = set of TTuiRowDecorFlag;
+  TTuiRowDecorStyle = record CurrentRow, Fence, Hit, HitCurrent,
+    Guide, Whitespace, Match: TStyle; end;
+function TuiRowDecorStyleFor(const T: TTuiTheme): TTuiRowDecorStyle;
+function TuiColInRuns(ACol: Integer; ARuns: PTuiSelRun; ACount, AColOff: Integer): Boolean;
+procedure TuiRowWriteDecor(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const APalette: array of TTuiSyntaxStyle;
+  const ADecorStyle: TTuiRowDecorStyle; var AColMap: TColMapArray; AFill: Boolean);
+{ TRowRenderService：装饰面重载（ADecorStyle 参与行键） }
+function RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const APalette: array of TTuiSyntaxStyle;
+  const ADecorStyle: TTuiRowDecorStyle; AFill: Boolean;
+  ASkipReadback: Boolean = False): Boolean; overload;
+{ TTuiRowView 追加（缺省全 0 = 旧「无装饰」语义） }
+Decor: TTuiRowDecor; HitRuns: PTuiSelRun; HitCount, HitCur: Integer;
+MatchRuns: PTuiSelRun; MatchCount: Integer;
+```
+
+```pascal
+{ code888.tui.editor.filestate.pas —— 纯显示态（零 I/O、零线程） }
+function Changed(ARow: Integer): Boolean;                   { 越界 = False }
+function BracketMatchAtCaret(out AOpenRow, AOpenOfs, ACloseRow,
+  ACloseOfs: Integer): Boolean;
+const kEditorBracketScanMax = 262144;                       { 字节距离上限 }
+
+{ code888.tui.syntax.pas —— 围栏标记单源 + 显示语言 }
+function IsFenceMarkerLineP(AP: PAnsiChar; ALen: Integer): Boolean;
+TLangId = (..., lgFenceLine);                               { 渲染授予，升级面不产 }
+```
+
+**B. 不变量**
+
+1. **装饰进键**：行缓存键 = 旧键 ∪ `Decor` 位集 ∪ 装饰配色哈希 ∪ 命中/匹配列区间
+   与当前命中下标。装饰变化只失效受影响行（同帧装饰相等必命中）；同键必命中。
+2. **优先级唯一实现**（行写路径自内向外）：命中 > 选区 > 括号匹配 > 参考线/空白点
+   > 当前行 tint / 围栏 tint > 基底。命中与匹配以列区间进视图，**不再行后叠加**
+   （旧 `FFrameFind` 全行失效路径已删除）。
+3. **当前行 tint** = `RowFocus` 底 + 正文前景；光标块 = `TuiRowInvertStyle(CurrentRow)`
+   （Fg/Bg 互换）；选区反色只交换 Fg/Bg，语法属性位原样保留。
+4. **变更标记**：`TEditorFile.FChanged` 与行表等长（容量几何增长，逐键不重分配），
+   编辑经 `TEditorEditSpan` 增量维护（行数增减平移尾段），打开/保存成功/外部变更
+   接受即清零；与 `FDoc` 脏态机独立（后者管保存形状）。gutter 末列画 `▎`（U+258E），
+   颜色 `Info`。
+5. **括号匹配**：caret 右侧字节优先、左侧次之；沿镜像字节面扫描，距离超
+   `kEditorBracketScanMax` 按不配处理（行为确定、不阻塞渲染）；结果按
+   `(caret, 内容世代)` 缓存，每帧至多一次扫描；页面只画本行配对端（各 1 列）。
+6. **围栏行**：围栏状态机与语言名仍由 `FenceToggle`/`DetectFenceLanguage` 单源判定，
+   授予显示语言 `lgFenceLine`；tokenizer 三段着色（``` = `tkOperator`、语言名 =
+   `tkType`、尾注 = `tkText`）；scrollback 与编辑页同 token 面，底色轻 tint
+   （`ThemeStyleFenceTint`）。升级面不得产 `lgFenceLine`（`EditorTokensInto` 过滤）。
+7. **语法属性**：`TTuiSyntaxStyle.Bold/Italic/Underline` 落 cell 且进 token 池键与
+   行键（逐位改属性必 miss、同键必命中）；`ThemeValidate` 对比度只取 Fg，属性全开
+   不触发 hard 门。
+8. **开关（本轮 env，构造读一次）**：`CODE888_TUI_EDITOR_GUIDES=0` 关缩进参考线
+   （默认开）、`CODE888_TUI_EDITOR_WHITESPACE=1` 开空白点（默认关）。遗留：这两项与
+   边距/gutter/行号模式/`tab_width`/cursorline 等应收敛为 `tui.editor.*` 配置键
+   （可定制层，未落地）。
+
+**C. 门测与证据（W6b 实测，2026-10-28）**
+
+- `test_editor` **64/0/0**（+3 腿：`editor changed marks (E3-T8)` /
+  `editor bracket match (E3-T8)` / `editor page decor (E3-T8)`）。
+- `test_rowrender` **16/0/0**（+6 腿：syntax attributes render / cache key、
+  selection invert keeps attributes、row decor glyphs / priority / cache key）。
+- `test_render` **35/0/0**（围栏行三段着色与块首回看）、`test_tui_syntax` **15/0/0**
+  （`fence line tokens (E3-T8)`）、`test_tui_theme` **90/0/0**（属性表 + fg-only 校验）。
+- `make test-tui` 全量套件绿（32 套件，见 `progress.md` R851 三数）。
+- 探针 `make e3t8-decor-probe`：`e3t8_decor_probe=PASS rows=200 visible=28
+  warm_miss=0 down_miss=2 up_miss=2`（判据：稳态预热 0 miss、光标上下各 ≤3）。
+- 模块边界：`filestate` 仍零 I/O/零 port；新面只经既有窄口；`rowrender` 不认识主题单元
+  （配色由调用方构值）。
+
+**D. 已知边界**
+
+- 行装饰覆盖编辑页六位；scrollback 只消费围栏 tint 与语法属性 token。
+- **撤销不撤行标记**：`Changed` 语义 = 「相对上次落盘变过的行」，撤销/重做同为编辑路径，
+  已标行保持已标（保存成功才全清）；宁可多标，不误报干净。
+- 行表与变更位对不上（未经 `NoteEdited` 的路径）时**整表重置为干净**：宁可少标，不误导。
+
+---
+
 本文件作为 tui 层稳定契约。

@@ -114,6 +114,20 @@ function ThemeStyleSelection(const T: TTuiTheme): TStyle; inline;
   前景/属性保留 token 色）：普通命中 = 轻 tint；当前命中 = 反色块。 }
 function ThemeStyleFindMatch(const T: TTuiTheme): TStyle; inline;
 function ThemeStyleFindCurrent(const T: TTuiTheme): TStyle; inline;
+
+{ E3-T8 行装饰层配色（五主题统一从 token 派生，不硬编码）：
+  - 当前行 tint = 焦点行底（比 Selection 更强，选区反色在其上仍可见）；
+  - 围栏行轻 tint = 弱线色作底（比 Bg 略亮，围栏行可辨）；
+  - 变更标记 = Info（蓝，区别于 cursor 行号 Primary）；
+  - 缩进参考线 = Rail（装饰弱线，vs Bg ≥1.5 的既有约束）；
+  - 空白点 = Disabled（比正文更弱，默认关时才可见）；
+  - 括号匹配 = Warn 底 + Bg 前景（与查找命中 Primary 底区分）。 }
+function ThemeStyleCurrentRow(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleFenceTint(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleChangeMark(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleGuide(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleWhitespace(const T: TTuiTheme): TStyle; inline;
+function ThemeStyleBracketMatch(const T: TTuiTheme): TStyle; inline;
 function ThemeStylePopupText(const T: TTuiTheme): TStyle; inline;
 function ThemeStylePopupTitle(const T: TTuiTheme): TStyle; inline;
 function ThemeStylePopupButton(ASelected: Boolean; const T: TTuiTheme): TStyle; inline;
@@ -524,6 +538,39 @@ end;
 function ThemeStyleFindCurrent(const T: TTuiTheme): TStyle;
 begin
   Result := StyleFgBg(T.Bg, T.Primary);
+end;
+
+function ThemeStyleCurrentRow(const T: TTuiTheme): TStyle;
+begin
+  { Fg 保持正文色：底色换 RowFocus，token 色与属性照常叠加（行服务把本式
+    并入基底后写文本，选区反色再叠其上——当前行 tint 永不覆盖选区）。 }
+  Result := StyleFgBg(T.Text, T.RowFocus);
+end;
+
+function ThemeStyleFenceTint(const T: TTuiTheme): TStyle;
+begin
+  { 只设底：围栏行文本保持原 token 色，轻 tint 标出「这是围栏行」。 }
+  Result := StyleBg(T.Line);
+end;
+
+function ThemeStyleChangeMark(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Info);
+end;
+
+function ThemeStyleGuide(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Rail);
+end;
+
+function ThemeStyleWhitespace(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFg(T.Disabled);
+end;
+
+function ThemeStyleBracketMatch(const T: TTuiTheme): TStyle;
+begin
+  Result := StyleFgBg(T.Bg, T.Warn);
 end;
 
 function ThemeStylePopupText(const T: TTuiTheme): TStyle;

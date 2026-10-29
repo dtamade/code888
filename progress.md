@@ -12372,3 +12372,28 @@
   - **`↪` 行外叠加**：非末视觉段标记写在行体末列、覆盖探针格 → 该行键即真（跨页仍由其它行/源世代兜底）。
 - 结论：E3-T6 五链（wrap 映射/视觉行光标与选区/水平滚动/只读降级/PTY 证据）全绿；行缓存经真实探针达 100% 稳态命中；8 MiB 只读正文完整入 buffer；快照与边界门全绿。
 - 下一步：W6b（E3-T8 余量：行装饰层五件 + 围栏语言名可见化 + 首屏收敛）。
+
+## R851 E-EDITOR3 执行 W6b：行装饰层 + 变更标记 + 括号匹配 + 围栏语言名 + 语法属性（E3-T8 收口）
+
+- 时间：开始 2026-10-29 17:0x；结束 2026-10-29 18:1x（CST）。
+- 目标（Plan X3 W6b = E3-T8）：①行装饰六位（gutter 在场 / 当前行 tint / 查找命中 / 缩进参考线 / 空白点 / 括号匹配 + 围栏 tint）以**列区间**进入行视图并进缓存键（装饰变化只失效受影响行）；②变更标记（`filestate` 行级脏位 + gutter 末列 `▎`）；③括号配对纯消费面（caret 面缓存 + 扫描帽）；④围栏行语言名可见化（`lgFenceLine` 三段着色 + scrollback 轻 tint）；⑤语法属性（Bold/Italic/Underline）落 cell 并入 token/行键。
+- 改动（app 仓；**core 零改动**）：
+  - `src/code888.tui.rowrender.pas`：`TTuiRowDecorFlag`/`TTuiRowDecor`/`TTuiRowDecorStyle` + `TuiRowDecorStyleFor`；`TTuiRowView` 增 `Decor/HitRuns/HitCount/HitCur/MatchRuns/MatchCount`；`TuiRowWriteDecor` + `RenderLine` 装饰重载；装饰位/配色哈希/区间进键；参考线/空白点/匹配/命中按列区间在写路径自内向外叠（优先级一处实现）。
+  - `src/code888.tui.editor.filestate.pas`：`FChanged`（几何增长，随行表）、`Changed/ChangedApplySpan/ChangedReset`（打开/保存清、编辑增量、对不上整表清）、`BracketMatchAtCaret`（`(caret, 内容世代)` 缓存 + `kEditorBracketScanMax=262144`）。
+  - `src/code888.tui.session.editor.pas`：装饰配色/光标块式（`TuiRowInvertStyle(CurrentRow)`）/开关（`CODE888_TUI_EDITOR_GUIDES`、`CODE888_TUI_EDITOR_WHITESPACE`，构造读一次）；`PaintGutter` 增 `AChanged`（末列 `▎`）；命中改列区间视图（旧 `FFrameFind` 全行失效路径删除）；括号匹配帧内 run 构建。
+  - `src/code888.tui.theme.pas`：六式装饰色（CurrentRow/Fence/ChangeMark/Guide/Whitespace/BracketMatch）从 token 派生；`src/code888.tui.render.pas`：`TRenderTheme.Decor` 单源构造 + scrollback 围栏行 `rdFence` tint；`src/code888.tui.syntax.pas`：`lgFenceLine` 显示语言 + `IsFenceMarkerLineP` 标记单源 + 三段着色。
+  - 测试：`tests/tui/test_editor.lpr` +3 腿 → **64/0/0**；`test_rowrender.lpr` +6 腿 → **16/0/0**；`test_render.lpr` 围栏着色腿 → **35/0/0**；`test_syntax.lpr` 围栏 token 腿 → **15/0/0**；`test_tui_theme.lpr` 属性表 + fg-only 校验 → **90/0/0**。
+  - 探针：`probes/e3t8_decor_probe.lpr` + `make e3t8-decor-probe`（真 `TEditorPageCtl.Open/Render/RowStats` + 真 `TRowRenderService`；判据：稳态预热 0 miss、光标上下各 ≤3）。
+  - 文档：`docs/tui/CONTRACT.md §50`（冻结面/不变量/门测/已知边界）；`docs/remediation.md` W6b 两行 + 执行状态；本文件。
+- 验证（三数口径 = 通过/失败/跳过；证据 `build/logs/w6b-*.log`、`build/logs/e3t8-decor-miss.log`）：
+  - `make test-tui` **32 套件 / 1091 passed / 0 failed / 0 skipped，rc=0**。
+  - `make e3t8-decor-probe` → `e3t8_decor_probe=PASS rows=200 visible=28 warm_miss=0 down_miss=2 up_miss=2`（门 ≤3）。
+  - `make check-tui-snapshots` **58/58 PASS，rc=0**（既有 58 场景零漂移）。
+  - `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS — edges=2614 registered=2614 unregistered=0 expired=0**；`make check-duplication` rc=0；`make docs-check` rc=0；`make check-core` PASS（129 能力 = 93 units + 36 symbols，missing 0，core main `505dd7abef`）。
+  - 模块边界：`filestate` 仍零 I/O/零 port；新边 2 条（`rowrender → nextpas.core.tui.base`、`session.editor → nextpas.core.os.env`）在本工作树 allowlist 登记并 enforce 证明 0 未登记；`scripts/module-allowlist.txt` 仍为并行 T-51 v2 机器源（本 lane HEAD 未含），按 R843 口径不入本提交。
+- 执行期订正与发现：
+  - **构建缓存损坏（非源码缺陷）**：`build/lib` 陈旧 `.ppu` 使 `ppcx64` 在 core `nextpas.core.net.socks5.pas` 上 `EAccessViolation`（两次复现；同源换新单元目录单编 470,869 行 11.9s 通过）。清空单元缓存后全量 977,650 行 36.0s 编译通过——判为缓存损坏，已在 `build/lib-stale/lib-20261029` 留档。
+  - **core 漂移暴露 `test_img` 断言过期**：core main 多供给 inflate 落地后 4096 边可解，本树旧断言仍记 False（主仓已对齐 `4096 side usable (core multi-supply inflate)`）→ 同步断言与注释（与 W6b 分开记，见下一条提交）。
+  - **`rowrender` 新边成因**：装饰配色值 `TStyle` 从 `nextpas.core.tui.base` 引入（旧文件只经 style/color 间接可见）。
+- 结论：E3-T8 五链（装饰位进键 / 变更标记 / 括号匹配 / 围栏可见化 / 语法属性）全绿；「光标上下 1 行 ≤3 miss」由真页面 + 真服务探针钉住；全量 32 套件 1091/0/0。
+- 下一步：W6c（E3-T9 余量：`scripts/tui-suites.txt` 单源守护 + 桥文档 + 大粘贴占位接线 + `memo` 二次 helper 收敛）、W7 度量收尾（三行 bench + PTY 打字场景 + 同条件对拍），以及本分支合 main（需用户批准）。

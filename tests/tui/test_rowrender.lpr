@@ -1186,6 +1186,262 @@ begin
   end;
 end;
 
+{ ── E3-T8 装饰层：参考线/空白点/当前行 tint/围栏 tint 的 glyph 与配色；
+   真 `TRowRenderService.RenderLine`（装饰面重载）驱动 shipped 路径。 ── }
+procedure TestDecorGlyphs;
+var
+  Buf: TBuffer;
+  Svc: TRowRenderService;
+  Fake: TFakeTokens;
+  Th: TTuiTheme;
+  DS: TTuiRowDecorStyle;
+  LRow: TTuiRowView;
+  LText: AnsiString;
+  LToks: TTuiTokenArray;
+  LBase: TStyle;
+  LPal: TTuiSyntaxStyleArray;
+  I: Integer;
+begin
+  LBase := BaseStyle;
+  LPal := nil;
+  Th := TuiThemeBuild(ttGrokNight);
+  DS := TuiRowDecorStyleFor(Th);
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 4), TCell(CELL_EMPTY));
+  Fake := TFakeTokens.Create;
+  Svc := TRowRenderService.Create(@Fake.Into);
+  try
+    LText := '    x  y';
+    LToks := TokenizeLine(LText, lgNone);
+    LRow := MakeRow(LText, lgNone, 7, 1, LToks);
+    LRow.Decor := [rdCurrentRow, rdGuide, rdWhitespace];
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 20, LRow, LBase, LPal, DS, True),
+      'decor row first render misses');
+    CheckTrue(CellGlyphAsString(Buf.CellAt(3, 0)^) = '│',
+      'guide glyph on tab stop');
+    CheckTrue(ColorEquals(Buf.CellAt(3, 0)^.Fg, DS.Guide.Fg),
+      'guide uses rail color');
+    for I := 0 to 2 do
+      CheckTrue(CellGlyphAsString(Buf.CellAt(I, 0)^) = '·',
+        'leading space dot @' + IToS(I));
+    CheckTrue(CellGlyphAsString(Buf.CellAt(5, 0)^) = '·',
+      'inner space dot after text');
+    CheckTrue(CellGlyphAsString(Buf.CellAt(6, 0)^) = '·',
+      'second inner space dot');
+    CheckTrue(ColorEquals(Buf.CellAt(5, 0)^.Fg, DS.Whitespace.Fg),
+      'dot uses dim whitespace color');
+    CheckTrue(CellGlyphAsString(Buf.CellAt(4, 0)^) = 'x',
+      'text glyph preserved under tint');
+    CheckTrue(ColorEquals(Buf.CellAt(4, 0)^.Bg, DS.CurrentRow.Bg),
+      'current-row tint under text');
+    CheckTrue(ColorEquals(Buf.CellAt(12, 0)^.Bg, DS.CurrentRow.Bg),
+      'current-row tint reaches blank tail');
+    CheckTrue(Svc.RenderLine(Buf, 0, 0, 20, LRow, LBase, LPal, DS, True),
+      'decor row caches on repeat');
+
+    { tab：空白箭头 + tab 停参考线（无当前行 tint 干扰） }
+    LText := #9'x';
+    LToks := TokenizeLine(LText, lgNone);
+    LRow := MakeRow(LText, lgNone, 7, 1, LToks);
+    LRow.Decor := [rdGuide, rdWhitespace];
+    CheckFalse(Svc.RenderLine(Buf, 1, 0, 10, LRow, LBase, LPal, DS, True),
+      'tab decor first render misses');
+    CheckTrue(CellGlyphAsString(Buf.CellAt(0, 1)^) = '→',
+      'tab arrow glyph');
+    CheckTrue(ColorEquals(Buf.CellAt(0, 1)^.Fg, DS.Whitespace.Fg),
+      'tab arrow uses whitespace color');
+    CheckTrue(CellGlyphAsString(Buf.CellAt(3, 1)^) = '│',
+      'tab stop guide at width boundary');
+    CheckTrue(ColorEquals(Buf.CellAt(3, 1)^.Fg, DS.Guide.Fg),
+      'tab stop guide uses rail color');
+
+    { 围栏 tint：只换底，不换前景/属性 }
+    LText := '```pascal';
+    LToks := TokenizeLine(LText, lgNone);
+    LRow := MakeRow(LText, lgNone, 7, 1, LToks);
+    LRow.Decor := [rdFence];
+    CheckFalse(Svc.RenderLine(Buf, 2, 0, 20, LRow, LBase, LPal, DS, True),
+      'fence row first render misses');
+    CheckTrue(ColorEquals(Buf.CellAt(0, 2)^.Bg, DS.Fence.Bg),
+      'fence tint applied');
+    CheckTrue(ColorEquals(Buf.CellAt(0, 2)^.Fg, LBase.Fg),
+      'fence tint keeps foreground');
+    CheckTrue(ColorEquals(Buf.CellAt(15, 2)^.Bg, DS.Fence.Bg),
+      'fence tint reaches blank tail');
+
+    { 无装饰位：底色回基底（判据不受装饰路径污染） }
+    LRow := MakeRow(LText, lgNone, 7, 1, LToks);
+    LRow.Decor := [];
+    CheckFalse(Svc.RenderLine(Buf, 3, 0, 20, LRow, LBase, LPal, DS, True),
+      'plain row first render misses');
+    CheckTrue(ColorEquals(Buf.CellAt(15, 3)^.Bg, LBase.Bg),
+      'plain row keeps base background');
+  finally
+    Svc.Free;
+    Fake.Free;
+    Buf.Free;
+  end;
+end;
+
+{ ── E3-T8 装饰优先级：命中 > 选区 > 括号匹配 > 参考线/空白 > 当前行 tint
+   > 基底（行服务内单点落地；选区/命中列跳过参考线与匹配）。 ── }
+procedure TestDecorPriority;
+var
+  Buf: TBuffer;
+  Svc: TRowRenderService;
+  Fake: TFakeTokens;
+  Th: TTuiTheme;
+  DS: TTuiRowDecorStyle;
+  LRow: TTuiRowView;
+  LText: AnsiString;
+  LToks: TTuiTokenArray;
+  LBase: TStyle;
+  LPal: TTuiSyntaxStyleArray;
+  LSels: array[0..0] of TTuiSelRun;
+  LMatches: array[0..1] of TTuiSelRun;
+  LHits: array[0..1] of TTuiSelRun;
+begin
+  LBase := BaseStyle;
+  LPal := nil;
+  Th := TuiThemeBuild(ttGrokNight);
+  DS := TuiRowDecorStyleFor(Th);
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 2), TCell(CELL_EMPTY));
+  Fake := TFakeTokens.Create;
+  Svc := TRowRenderService.Create(@Fake.Into);
+  try
+    LText := 'abcdefghij';
+    LToks := TokenizeLine(LText, lgNone);
+    LRow := MakeRow(LText, lgNone, 9, 1, LToks);
+    LSels[0].ColFrom := 2;
+    LSels[0].ColTo := 4;
+    LRow.SelRuns := @LSels[0];
+    LRow.SelCount := 1;
+    LRow.SelHash := TuiSelRunsHash(@LSels[0], 1);
+    LMatches[0].ColFrom := 3;             { 与选区重叠 → 必须被选区压住 }
+    LMatches[0].ColTo := 4;
+    LMatches[1].ColFrom := 5;
+    LMatches[1].ColTo := 6;
+    LRow.MatchRuns := @LMatches[0];
+    LRow.MatchCount := 2;
+    LHits[0].ColFrom := 6;
+    LHits[0].ColTo := 8;
+    LHits[1].ColFrom := 8;
+    LHits[1].ColTo := 9;
+    LRow.HitRuns := @LHits[0];
+    LRow.HitCount := 2;
+    LRow.HitCur := -1;                    { 两个都是非当前命中 }
+    LRow.Decor := [rdCurrentRow, rdMatch, rdHit];
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 20, LRow, LBase, LPal, DS, True),
+      'priority row first render misses');
+    { 选区反色：底色取当前行 tint，前景取基底前景（TuiRowInvertStyle） }
+    CheckTrue(ColorEquals(Buf.CellAt(2, 0)^.Bg, LBase.Fg),
+      'selection inverts over current-row tint');
+    CheckTrue(ColorEquals(Buf.CellAt(2, 0)^.Fg, DS.CurrentRow.Bg),
+      'selection foreground = tint bg');
+    { 重叠列：选区压住括号匹配 }
+    CheckTrue(ColorEquals(Buf.CellAt(3, 0)^.Bg, LBase.Fg),
+      'selection beats overlapping bracket match');
+    { 非重叠列：括号匹配 Warn 底 }
+    CheckTrue(ColorEquals(Buf.CellAt(5, 0)^.Bg, DS.Match.Bg),
+      'bracket match bg on free column');
+    CheckTrue(ColorEquals(Buf.CellAt(5, 0)^.Fg, DS.Match.Fg),
+      'bracket match fg on free column');
+    { 命中轻 tint：只换底，token/基底前景保留 }
+    CheckTrue(ColorEquals(Buf.CellAt(6, 0)^.Bg, DS.Hit.Bg),
+      'hit range tints background');
+    CheckTrue(ColorEquals(Buf.CellAt(6, 0)^.Fg, LBase.Fg),
+      'hit tint keeps foreground');
+    CheckTrue(ColorEquals(Buf.CellAt(0, 0)^.Bg, DS.CurrentRow.Bg),
+      'untouched column keeps current-row tint');
+    { 当前命中：整格反色（与查找/选区语义同形） }
+    LRow.HitCur := 0;
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 20, LRow, LBase, LPal, DS, True),
+      'current hit change invalidates row');
+    CheckTrue(ColorEquals(Buf.CellAt(6, 0)^.Bg, DS.HitCurrent.Bg),
+      'current hit bg inverts');
+    CheckTrue(ColorEquals(Buf.CellAt(6, 0)^.Fg, DS.HitCurrent.Fg),
+      'current hit fg inverts');
+    CheckTrue(ColorEquals(Buf.CellAt(7, 0)^.Bg, DS.HitCurrent.Bg),
+      'current hit covers whole run');
+    { 命中优先于括号匹配：同一列既命中又匹配时必须命中赢 }
+    LMatches[1].ColFrom := 7;
+    LMatches[1].ColTo := 8;
+    LRow.HitCur := -1;
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 20, LRow, LBase, LPal, DS, True),
+      'match/hit overlap change invalidates row');
+    CheckTrue(ColorEquals(Buf.CellAt(7, 0)^.Bg, DS.Hit.Bg),
+      'hit beats bracket match on overlap');
+  finally
+    Svc.Free;
+    Fake.Free;
+    Buf.Free;
+  end;
+end;
+
+{ ── E3-T8 装饰位进缓存键：位切换/装饰配色变化必须 miss；同键必须命中
+   （ASkipReadback=True 让判据只剩键本身）。 ── }
+procedure TestDecorCacheKey;
+var
+  Buf: TBuffer;
+  Svc: TRowRenderService;
+  Fake: TFakeTokens;
+  Th: TTuiTheme;
+  DS, DS2: TTuiRowDecorStyle;
+  LRow: TTuiRowView;
+  LText: AnsiString;
+  LToks: TTuiTokenArray;
+  LBase: TStyle;
+  LPal: TTuiSyntaxStyleArray;
+begin
+  LBase := BaseStyle;
+  LPal := nil;
+  Th := TuiThemeBuild(ttGrokNight);
+  DS := TuiRowDecorStyleFor(Th);
+  LText := 'abcdef';
+  LToks := TokenizeLine(LText, lgNone);
+  LRow := MakeRow(LText, lgNone, 11, 1, LToks);
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, 16, 1), TCell(CELL_EMPTY));
+  Fake := TFakeTokens.Create;
+  Svc := TRowRenderService.Create(@Fake.Into);
+  try
+    LRow.Decor := [];
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'plain baseline miss');
+    CheckTrue(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'plain baseline hit');
+
+    LRow.Decor := [rdCurrentRow];
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'decor bit change must miss');
+    CheckTrue(ColorEquals(Buf.CellAt(11, 0)^.Bg, DS.CurrentRow.Bg),
+      'tint painted on decor repaint');
+    CheckTrue(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'decor state hit on repeat');
+
+    DS2 := DS;
+    DS2.CurrentRow.Bg := RgbColor(44, 55, 66);
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS2, True),
+      'decor style change must miss');
+    CheckTrue(ColorEquals(Buf.CellAt(11, 0)^.Bg, DS2.CurrentRow.Bg),
+      'new tint painted on style repaint');
+
+    LRow.Decor := [rdGutter];
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS2, True),
+      'gutter bit participates in key');
+    CheckTrue(ColorEquals(Buf.CellAt(11, 0)^.Bg, LBase.Bg),
+      'dropping tint restores base background');
+
+    LRow.Decor := [];
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'decor clear must miss');
+    CheckTrue(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'decor clear hit on repeat');
+  finally
+    Svc.Free;
+    Fake.Free;
+    Buf.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui rowrender (E3-T3 W1b)');
   T.Test('equivalence whole line (E3-T3)', @TestEquivalenceWholeLine);
@@ -1196,6 +1452,9 @@ begin
   T.Test('syntax attributes render (E3-T8)', @TestSyntaxAttributesRender);
   T.Test('syntax attributes cache key (E3-T8)', @TestSyntaxAttributesCacheKey);
   T.Test('selection invert keeps attributes (E3-T8)', @TestSelectionInvertKeepsAttributes);
+  T.Test('row decor glyphs (E3-T8)', @TestDecorGlyphs);
+  T.Test('row decor priority (E3-T8)', @TestDecorPriority);
+  T.Test('row decor cache key (E3-T8)', @TestDecorCacheKey);
   T.Test('hashes and pins (E3-T3)', @TestHashes);
   T.Test('wrap breaks pure algorithm (E3-T6)', @TestWrapBreaksPure);
   T.Test('wrap breaks column-aware (E3-T6)', @TestWrapBreaksCols);

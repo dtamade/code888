@@ -5,7 +5,7 @@ unit code888.tui.rowrender;
  *
  * 四件能力：
  *   ① 零拷贝行视图 `TTuiRowView`（P/Len + token/选区借用视图，不拥有）；
- *   ② 行缓存：键 = 全部渲染输入（内容哈希/长度/选区哈希/光标字节/源域+源
+ *   ② 行缓存：键 = 全部渲染输入（内容哈希/长度/选区哈希/源域+源
  *      标识/语言/语法世代/基底样式+调色板哈希/行号+原点+宽度+填充位）；
  *      键全等且缓冲回读抽检一致才命中——命中不触缓冲、不取 token、不算列映射；
  *   ③ token 池：`TTuiTokensInto` 单源供词，逐行槽位缓冲复用（稳态零堆分配），
@@ -27,6 +27,7 @@ interface
 uses
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
+  nextpas.core.tui.base,
   nextpas.core.tui.style,
   nextpas.core.tui.color,
   nextpas.core.tui.modifier,
@@ -48,6 +49,29 @@ type
 
   TTuiRowSource = (rsEditor, rsScrollback);
 
+  { E3-T8 行装饰位（进行缓存键：装饰变化只失效受影响行，不全屏 miss）。
+    rdGutter = gutter 在场（行号/变更标记由消费页画，位仅占键面语义）；
+    rdCurrentRow = 当前行 tint（基底换底，选区反色叠其上）；
+    rdHit = 命中区间（HitRuns 列区间，当前命中反色 / 其余轻 tint）；
+    rdGuide = 缩进参考线（按 CODE888_TUI_TAB_WIDTH 取模列，仅前导空白）；
+    rdWhitespace = 空白点（默认关，page 按开关置位）；
+    rdMatch = 括号匹配（MatchRuns 列区间，Warn 底）；
+    rdFence = 围栏行轻 tint（scrollback 围栏行）。 }
+  TTuiRowDecorFlag = (rdGutter, rdCurrentRow, rdHit, rdGuide, rdWhitespace,
+    rdMatch, rdFence);
+  TTuiRowDecor = set of TTuiRowDecorFlag;
+
+  { 装饰配色（页面按主题构建一次，逐行只传值；行服务不依赖主题单元语义）。 }
+  TTuiRowDecorStyle = record
+    CurrentRow: TStyle;
+    Fence: TStyle;
+    Hit: TStyle;
+    HitCurrent: TStyle;
+    Guide: TStyle;
+    Whitespace: TStyle;
+    Match: TStyle;
+  end;
+
   { 零拷贝行视图：所有指针/数组均为**借用**，调用期内有效。
     E3-T6 视觉段：ByteFrom/ByteTo = 本视觉行覆盖的行内字节区间（整行渲染
     = 0/Len），ColFrom = ByteFrom 处的行内绝对显示列（续行屏幕列 = 映射列
@@ -65,7 +89,10 @@ type
     Lang: TLangId;
     TokGen: Int64;         { 语法世代（编辑面 = 前沿+1；未升级 = 0） }
     TokId: Int64;          { token 池行身份（0 = 无身份，退化为内容键） }
-    CaretByte: Integer;    { -1 = 本行无光标 }
+    CaretByte: Integer;    { 光标块所在视觉段的离屏字节；-1 = 本段无光标块。
+                             光标块由页面在行写后叠加（E3-T8），但该字节进
+                             行键：光标离开旧段时旧段必须失效重绘。调用方只在
+                             真正画块的段置非负值，故每次移动只失效 1–2 行。 }
     ByteFrom: Integer;     { 视觉段起（行内字节；整行 = 0） }
     ByteTo: Integer;       { 视觉段止（不包含；缺省 0 = 整行 = Len） }
     ColFrom: Integer;      { 视觉段起点的行内绝对显示列（整行 = 0） }
@@ -73,6 +100,12 @@ type
                              = ColFrom；水平滚动左缘按字素上取整时 = 该字素
                              的真实列（≥ ColFrom，屏幕列 = MapCol − ColFrom，
                              左侧余列留空）。缺省 0 = 整行。 }
+    Decor: TTuiRowDecor;   { 行装饰位（E3-T8）：全 0 = 无装饰，旧调用零变化 }
+    HitRuns: PTuiSelRun;   { 命中列出区间（借用；与 SelRuns 同布局） }
+    HitCount: Integer;
+    HitCur: Integer;       { 当前命中在 HitRuns 的下标；-1 = 本行无当前命中 }
+    MatchRuns: PTuiSelRun; { 括号匹配列区间（借用；单列区间，最多 2 段） }
+    MatchCount: Integer;
   end;
 
   { 单源供词面：写满 ACap 前缀，报真实总数（可 > ACap → 调用方扩容重取） }
@@ -97,6 +130,14 @@ function TuiRowInvertStyle(const A: TStyle): TStyle;
   ABlock < 0（纯视图行）或无身份调用返回 0（池退化为内容键）。 }
 function TuiRowTokId(ABlock, ALine, ASeg: Integer): Int64;
 
+{ 主题 → 行装饰配色单源（页面/scrollback 构建一次；行服务只收值）。 }
+function TuiRowDecorStyleFor(const T: TTuiTheme): TTuiRowDecorStyle;
+
+{ 装饰位列区间命中判定（ABuf 叠画前的优先级裁剪：选区/命中优先于
+  参考线/空白点/括号匹配）。ARuns 可为 nil。 }
+function TuiColInRuns(ACol: Integer; ARuns: PTuiSelRun;
+  ACount, AColOff: Integer): Boolean;
+
 { 建列映射（窗口面）：写 AColMap[AByteFrom..AScanned]，返回已扫显示宽
   （相对 AByteFrom，不含未扫后缀；映射值 = 行内绝对显示列）。
   AWidth > 0 时扫到覆盖 AWidth 列即停；AWidth <= 0 扫全行。
@@ -109,10 +150,20 @@ function TuiRowMap(AP: PAnsiChar; ALen, AWidth: Integer;
   var AColMap: TColMapArray; out AScanned: Integer): Integer;
 
 { 单行写入（整行 / 窗口）：token 分色 + 选区反色；AFill = 先以 ABase 填满行
-  （编辑页背景）；AWidth <= 0 = 整行映射（与旧 RenderRow 等价）。 }
+  （编辑页背景）；AWidth <= 0 = 整行映射（与旧 RenderRow 等价）。
+  装饰叠加（E3-T8）：基底 tint（当前行/围栏）→ 文本 → 参考线/空白点 →
+  选区 → 括号匹配 → 命中（优先级：命中 > 选区 > 匹配 > 参考线/空白 >
+  当前行 tint > 基底）。 }
 procedure TuiRowWrite(ABuf: TBuffer; ARow, AX, AWidth: Integer;
   const ALine: TTuiRowView; ABase: TStyle;
   const APalette: array of TTuiSyntaxStyle;
+  var AColMap: TColMapArray; AFill: Boolean);
+
+{ 装饰面：ADecorStyle 提供七类装饰色；ALine.Decor 位决定启用项。 }
+procedure TuiRowWriteDecor(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const APalette: array of TTuiSyntaxStyle;
+  const ADecorStyle: TTuiRowDecorStyle;
   var AColMap: TColMapArray; AFill: Boolean);
 
 type
@@ -164,6 +215,7 @@ type
     procedure WriteCore(ABuf: TBuffer; ARow, AX, AWidth: Integer;
       const ALine: TTuiRowView; ATokens: PTuiTokenSpan; ATokCount: Integer;
       ABase: TStyle; const APalette: array of TTuiSyntaxStyle;
+      const ADecorStyle: TTuiRowDecorStyle;
       var AColMap: TColMapArray; AScanned, AMapWidth: Integer; AFill: Boolean);
   public
     constructor Create(ATokens: TTuiTokensInto);
@@ -173,7 +225,13 @@ type
     function RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
       const ALine: TTuiRowView; ABase: TStyle;
       const APalette: array of TTuiSyntaxStyle; AFill: Boolean;
-      ASkipReadback: Boolean = False): Boolean;
+      ASkipReadback: Boolean = False): Boolean; overload;
+    { 装饰面重载：ADecorStyle 参与行缓存键（装饰变化只失效受影响行）。 }
+    function RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+      const ALine: TTuiRowView; ABase: TStyle;
+      const APalette: array of TTuiSyntaxStyle;
+      const ADecorStyle: TTuiRowDecorStyle; AFill: Boolean;
+      ASkipReadback: Boolean = False): Boolean; overload;
     procedure Invalidate(ARow: Integer);
     procedure InvalidateAll;
     function Counters: TTuiRowCounters;
@@ -295,6 +353,76 @@ begin
   Result := Int64(L);
 end;
 
+function TuiRowDecorStyleFor(const T: TTuiTheme): TTuiRowDecorStyle;
+begin
+  Result.CurrentRow := ThemeStyleCurrentRow(T);
+  Result.Fence := ThemeStyleFenceTint(T);
+  Result.Hit := ThemeStyleFindMatch(T);
+  Result.HitCurrent := ThemeStyleFindCurrent(T);
+  Result.Guide := ThemeStyleGuide(T);
+  Result.Whitespace := ThemeStyleWhitespace(T);
+  Result.Match := ThemeStyleBracketMatch(T);
+end;
+
+function TuiColInRuns(ACol: Integer; ARuns: PTuiSelRun;
+  ACount, AColOff: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (ARuns = nil) or (ACount <= 0) then
+    Exit;
+  for I := 0 to ACount - 1 do
+    if (ACol >= ARuns[I].ColFrom - AColOff) and
+       (ACol < ARuns[I].ColTo - AColOff) then
+      Exit(True);
+end;
+
+{ 装饰配色键：逐字段入键（TStyle 含填充字节，整块哈希会受未初始化位影响）。 }
+function DecorStyleKey(const D: TTuiRowDecorStyle): QWord;
+
+  function OneStyle(ASeed: QWord; const S: TStyle): QWord;
+  begin
+    { TStyle 是 packed record（无填充；SizeOf=16 由 core 编译期断言），
+      整块哈希与逐字段等价且更省。 }
+    Result := MixQ(ASeed, Fnv1a64Of(S, SizeOf(TStyle)));
+  end;
+
+begin
+  Result := FNV1A64_OFFSET;
+  Result := OneStyle(Result, D.CurrentRow);
+  Result := OneStyle(Result, D.Fence);
+  Result := OneStyle(Result, D.Hit);
+  Result := OneStyle(Result, D.HitCurrent);
+  Result := OneStyle(Result, D.Guide);
+  Result := OneStyle(Result, D.Whitespace);
+  Result := OneStyle(Result, D.Match);
+end;
+
+function DecorKey(const ALine: TTuiRowView): QWord;
+var
+  LBits: QWord;
+  LI: Integer;
+  LB: TTuiRowDecorFlag;
+begin
+  LBits := 0;
+  LI := 0;
+  for LB := Low(TTuiRowDecorFlag) to High(TTuiRowDecorFlag) do
+  begin
+    if LB in ALine.Decor then
+      LBits := LBits or (QWord(1) shl LI);
+    Inc(LI);
+  end;
+  Result := MixQ(FNV1A64_OFFSET, LBits);
+  Result := MixQ(Result, QWord(Cardinal(ALine.HitCount)));
+  if ALine.HitCount > 0 then
+    Result := MixQ(Result, TuiSelRunsHash(ALine.HitRuns, ALine.HitCount));
+  Result := MixI(Result, ALine.HitCur);
+  Result := MixQ(Result, QWord(Cardinal(ALine.MatchCount)));
+  if ALine.MatchCount > 0 then
+    Result := MixQ(Result, TuiSelRunsHash(ALine.MatchRuns, ALine.MatchCount));
+end;
+
 function TuiRowMapSpan(AP: PAnsiChar; ALen, AByteFrom, AColFrom, AWidth: Integer;
   var AColMap: TColMapArray; out AScanned: Integer): Integer;
 var
@@ -343,6 +471,32 @@ begin
     Result := ALine.ColFrom;
 end;
 
+{ 视图段归一（单源）：未设 ByteTo 的零值视图 = 整行；段边界钳制到内容。
+  行写与装饰叠加必须同域——装饰扫描若读原始 ByteTo=0 会整行跳过。 }
+procedure TuiRowResolveSpan(const ALine: TTuiRowView;
+  var AByteFrom, AByteTo, AColOff: Integer);
+var
+  LLen: Integer;
+begin
+  LLen := ALine.Len;
+  if (ALine.P = nil) or (LLen < 0) then
+    LLen := 0;
+  if (AByteTo <= AByteFrom) and (LLen > 0) then
+  begin
+    AByteFrom := 0;
+    AByteTo := LLen;
+    AColOff := 0;
+  end;
+  if AByteFrom < 0 then
+    AByteFrom := 0
+  else if AByteFrom > LLen then
+    AByteFrom := LLen;
+  if AByteTo < AByteFrom then
+    AByteTo := AByteFrom
+  else if AByteTo > LLen then
+    AByteTo := LLen;
+end;
+
 { 行写核心（token/选区/字素吸附；列映射已建，只读 AByteFrom..AScanned）。
   AByteFrom/AByteTo/AColOff = 视觉段（整行 = 0/Len/0）：段外字符不写，
   屏幕列 = 行内绝对映射列 − AColOff；选区 run 仍按行内绝对列传入。
@@ -350,6 +504,7 @@ end;
 procedure TuiRowWriteMapped(ABuf: TBuffer; ARow, AX, AWidth: Integer;
   const ALine: TTuiRowView; ATokens: PTuiTokenSpan; ATokCount: Integer;
   ABase: TStyle; const APalette: array of TTuiSyntaxStyle;
+  const ADecorStyle: TTuiRowDecorStyle;
   var AColMap: TColMapArray; AScanned, AMapWidth: Integer; AFill: Boolean;
   AByteFrom, AByteTo, AColOff: Integer);
 const
@@ -367,6 +522,7 @@ var
   LTokByteFrom, LTokByteLen, LSegEndByte: Integer;
   LTokFromByte, LSnapPos, LSnapEnd: Integer;
   LSpanFrom, LOff: Integer;
+  LBaseStyle: TStyle;
 
   { 列映射原点：MapCol 缺省 0 且为段视图（ByteFrom > 0）时回落 ColFrom
     （E3-T6 前旧段视图只设 ColFrom；水平滚动恒显式给 MapCol）。 }
@@ -488,22 +644,9 @@ begin
   LLen := ALine.Len;
   if (ALine.P = nil) or (LLen < 0) then
     LLen := 0;
-  { 默认零值兼容：未设 ByteTo 的调用方 = 整行（空行无内容可写，两者同义） }
-  if (AByteTo <= AByteFrom) and (LLen > 0) then
-  begin
-    AByteFrom := 0;
-    AByteTo := LLen;
-    AColOff := 0;
-  end;
+  { 默认零值兼容（单源 TuiRowResolveSpan）：未设 ByteTo 的调用方 = 整行。 }
+  TuiRowResolveSpan(ALine, AByteFrom, AByteTo, AColOff);
   LSpanFrom := AByteFrom;
-  if LSpanFrom < 0 then
-    LSpanFrom := 0
-  else if LSpanFrom > LLen then
-    LSpanFrom := LLen;
-  if AByteTo < LSpanFrom then
-    AByteTo := LSpanFrom
-  else if AByteTo > LLen then
-    AByteTo := LLen;
   if AScanned < LSpanFrom then
     AScanned := LSpanFrom;
   { 映射原点相对窗口左缘的偏移（0 = 段首恰在左缘；>0 = 左缘字素被上取整，
@@ -511,6 +654,13 @@ begin
   LOff := MapOrigin - AColOff;
   if LOff < 0 then
     LOff := 0;
+  { E3-T8 基底 tint：当前行 / 围栏行只换底色（前景与 token 属性不变）。
+    在选区反色与命中叠加之前进入基底，故 tint 永不覆盖选区/命中。 }
+  LBaseStyle := ABase;
+  if rdCurrentRow in ALine.Decor then
+    LBaseStyle.Bg := ADecorStyle.CurrentRow.Bg
+  else if rdFence in ALine.Decor then
+    LBaseStyle.Bg := ADecorStyle.Fence.Bg;
   LViewTo := AByteTo;
   { 视觉段内容宽：非末段（ByteTo < Len）可能因宽字素提前断行，段宽 < AWidth；
     末段/整行时与映射宽相等。宽度回写后右侧空白由下方 AFill 回填。 }
@@ -541,14 +691,14 @@ begin
     if LFillFrom > AWidth then
       LFillFrom := AWidth;
     if LFillFrom < AWidth then
-      FillRowSpaces(ABuf, AX + LFillFrom, ARow, AWidth - LFillFrom, ABase);
+      FillRowSpaces(ABuf, AX + LFillFrom, ARow, AWidth - LFillFrom, LBaseStyle);
   end;
   { 选区优先（与旧 RenderRow 同序）：无 token 但有选区时仍走反色覆盖路径，
     否则整行选区在 lgNone / 零 token 行上会被基底直写吞掉。 }
   if ((ATokens = nil) or (ATokCount <= 0)) and (ALine.SelCount <= 0) then
   begin
     if LLenClamp > LSpanFrom then
-      WriteSeg(LSpanFrom, LLenClamp, LOff, ABase);
+      WriteSeg(LSpanFrom, LLenClamp, LOff, LBaseStyle);
     Exit;
   end;
   LSnapPos := LSpanFrom;
@@ -577,7 +727,7 @@ begin
       if LTokI >= ATokCount then
       begin
         if LByteCur < LLenClamp then
-          WriteSeg(LByteCur, LLenClamp, LCol, ABase);
+          WriteSeg(LByteCur, LLenClamp, LCol, LBaseStyle);
         Break;
       end;
       LTokByteFrom := ATokens[LTokI].ByteFrom;
@@ -595,22 +745,22 @@ begin
       if LTokFrom >= LEnd then
       begin
         if LByteCur < LLenClamp then
-          WriteSeg(LByteCur, LLenClamp, LCol, ABase);
+          WriteSeg(LByteCur, LLenClamp, LCol, LBaseStyle);
         Break;
       end;
       if LTokFrom > LCol then
       begin
         LByteTo := LTokFromByte;
         if LByteTo > LByteCur then
-          WriteSeg(LByteCur, LByteTo, LCol, ABase);
+          WriteSeg(LByteCur, LByteTo, LCol, LBaseStyle);
         LCol := LTokFrom;
         LByteCur := LByteTo;
       end;
       if LSegEndByte > LByteCur then
       begin
-        LStyle := ABase;
+        LStyle := LBaseStyle;
         if Ord(ATokens[LTokI].Kind) < System.Length(APalette) then
-          LStyle := TuiRowStyleWith(ABase, APalette[Ord(ATokens[LTokI].Kind)],
+          LStyle := TuiRowStyleWith(LBaseStyle, APalette[Ord(ATokens[LTokI].Kind)],
             ATokens[LTokI].Kind <> tkText);
         WriteSeg(LByteCur, LSegEndByte, LCol, LStyle);
       end;
@@ -636,7 +786,7 @@ begin
     begin
       LByteTo := ColToByte(LRunFrom);
       if LByteTo > LByteCur then
-        WriteSeg(LByteCur, LByteTo, LCol, ABase);
+        WriteSeg(LByteCur, LByteTo, LCol, LBaseStyle);
       LCol := LRunFrom;
       LByteCur := LByteTo;
       if LCol >= LEnd then
@@ -645,7 +795,7 @@ begin
     LColTo := LRunTo;
     LByteTo := ColToByte(LColTo);
     if LByteTo > LByteCur then
-      WriteSeg(LByteCur, LByteTo, LCol, TuiRowInvertStyle(ABase));
+      WriteSeg(LByteCur, LByteTo, LCol, TuiRowInvertStyle(LBaseStyle));
     LCol := LColTo;
     LByteCur := LByteTo;
     if LCol >= LEnd then
@@ -653,12 +803,207 @@ begin
   end;
   if LCol < LEnd then
     if LByteCur < LLenClamp then
-      WriteSeg(LByteCur, LLenClamp, LCol, ABase);
+      WriteSeg(LByteCur, LLenClamp, LCol, LBaseStyle);
+end;
+
+{ E3-T8 装饰叠加：在行文本写完之后按优先级叠画。参考线/空白点跳过选区与
+  命中列（不破坏选区反色与命中反色）；括号匹配跳过选区与命中；命中最后画。
+  所有列均以「行内绝对显示列 − AColOff」计，与 WriteSeg 同域。 }
+procedure ApplyRowDecor(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const ADecorStyle: TTuiRowDecorStyle;
+  var AColMap: TColMapArray; AScanned, AMapWidth: Integer;
+  AByteFrom, AByteTo, AColOff: Integer);
+const
+  kGuideGlyph: array[0..2] of AnsiChar = #$E2#$94#$82;   { '│' U+2502 }
+  kDotGlyph: array[0..1] of AnsiChar = #$C2#$B7;         { '·' U+00B7 }
+  kTabGlyph: array[0..2] of AnsiChar = #$E2#$86#$92;     { '→' U+2192 }
+var
+  LBase, LStyle: TStyle;
+  LOff, LEnd, LVisW, LCol, LI, LTo, LKW: Integer;
+  LP: PAnsiChar;
+  LLeading: Boolean;
+
+  function Covered(ACol: Integer): Boolean;
+  begin
+    Result := TuiColInRuns(ACol, ALine.SelRuns, ALine.SelCount, AColOff) or
+      TuiColInRuns(ACol, ALine.HitRuns, ALine.HitCount, AColOff);
+  end;
+
+  procedure PutGlyph(ACol: Integer; AGlyph: PAnsiChar; ALen: Integer;
+    const AFg: TColor);
+  begin
+    if (ACol < 0) or (ACol >= LVisW) or Covered(ACol) then
+      Exit;
+    LStyle := LBase;
+    LStyle.Fg := AFg;
+    LStyle.AddMod := [];
+    LStyle.SubMod := [];
+    ABuf.SetStringP(AX + ACol, ARow, AGlyph, ALen, 1, LStyle);
+  end;
+
+  procedure ApplyRuns(ARuns: PTuiSelRun; ACount: Integer;
+    const AStyle: TStyle; AUseFg: Boolean);
+  var
+    K, LFrom, LTo2: Integer;
+    LRunStyle: TStyle;
+  begin
+    if (ARuns = nil) or (ACount <= 0) then
+      Exit;
+    for K := 0 to ACount - 1 do
+    begin
+      LFrom := ARuns[K].ColFrom - AColOff;
+      LTo2 := ARuns[K].ColTo - AColOff;
+      if LFrom < 0 then
+        LFrom := 0;
+      if LTo2 > LVisW then
+        LTo2 := LVisW;
+      if LTo2 <= LFrom then
+        Continue;
+      LRunStyle := LBase;
+      LRunStyle.Bg := AStyle.Bg;
+      if AUseFg then
+        LRunStyle.Fg := AStyle.Fg;
+      ABuf.SetStyle(TRect.Make(AX + LFrom, ARow, LTo2 - LFrom, 1),
+        LRunStyle);
+    end;
+  end;
+
+begin
+  if ABuf = nil then
+    Exit;
+  if (ARow < 0) or (ARow >= ABuf.Height) then
+    Exit;
+  if ALine.Decor = [] then
+    Exit;
+  LBase := ABase;
+  if rdCurrentRow in ALine.Decor then
+    LBase.Bg := ADecorStyle.CurrentRow.Bg
+  else if rdFence in ALine.Decor then
+    LBase.Bg := ADecorStyle.Fence.Bg;
+  { 与行写同域：零值视图按整行扫描，否则装饰整行跳过。 }
+  TuiRowResolveSpan(ALine, AByteFrom, AByteTo, AColOff);
+  LOff := TuiRowMapOrigin(ALine) - AColOff;
+  if LOff < 0 then
+    LOff := 0;
+  LEnd := LOff + AMapWidth;
+  LVisW := AWidth;
+  if LVisW <= 0 then
+    LVisW := AMapWidth;
+  if LEnd > LVisW then
+    LEnd := LVisW;
+  if LEnd <= 0 then
+    Exit;
+  { 参考线/空白点：只扫可见前缀（未扫后缀不付费） }
+  if (rdGuide in ALine.Decor) or (rdWhitespace in ALine.Decor) then
+  begin
+    LP := ALine.P;
+    LTo := AByteTo;
+    if LTo > AScanned then
+      LTo := AScanned;
+    if LTo > ALine.Len then
+      LTo := ALine.Len;
+    LLeading := True;
+    LI := AByteFrom;
+    while (LI < LTo) and (LP <> nil) do
+    begin
+      LCol := AColMap[LI] - AColOff;
+      if LCol >= LEnd then
+        Break;
+      if LP[LI] = #9 then
+      begin
+        if rdWhitespace in ALine.Decor then
+          PutGlyph(LCol, @kTabGlyph[0], SizeOf(kTabGlyph),
+            ADecorStyle.Whitespace.Fg);
+        if LLeading and (rdGuide in ALine.Decor) and
+          (LCol + CODE888_TUI_TAB_WIDTH - 1 < LEnd) then
+        begin
+          LKW := LCol + CODE888_TUI_TAB_WIDTH - 1;
+          if ((LKW + 1) mod CODE888_TUI_TAB_WIDTH = 0) and
+            (LKW > LCol) then
+            PutGlyph(LKW, @kGuideGlyph[0], SizeOf(kGuideGlyph),
+              ADecorStyle.Guide.Fg);
+        end;
+      end
+      else if LP[LI] = ' ' then
+      begin
+        if (rdWhitespace in ALine.Decor) and (not LLeading or
+          ((LCol + 1) mod CODE888_TUI_TAB_WIDTH <> 0)) then
+          PutGlyph(LCol, @kDotGlyph[0], SizeOf(kDotGlyph),
+            ADecorStyle.Whitespace.Fg);
+        if LLeading and (rdGuide in ALine.Decor) and
+          ((LCol + 1) mod CODE888_TUI_TAB_WIDTH = 0) then
+          PutGlyph(LCol, @kGuideGlyph[0], SizeOf(kGuideGlyph),
+            ADecorStyle.Guide.Fg);
+      end
+      else
+        LLeading := False;
+      Inc(LI);
+    end;
+  end;
+  { 括号匹配：选区/命中优先（跳过被覆盖列） }
+  if (rdMatch in ALine.Decor) and (ALine.MatchCount > 0) then
+    for LI := 0 to ALine.MatchCount - 1 do
+    begin
+      LCol := ALine.MatchRuns[LI].ColFrom - AColOff;
+      LTo := ALine.MatchRuns[LI].ColTo - AColOff;
+      if LCol < 0 then
+        LCol := 0;
+      if LTo > LVisW then
+        LTo := LVisW;
+      if (LTo <= LCol) or (LCol >= LEnd) then
+        Continue;
+      if Covered(LCol) then
+        Continue;
+      LStyle := ADecorStyle.Match;
+      ABuf.SetStyle(TRect.Make(AX + LCol, ARow, LTo - LCol, 1), LStyle);
+    end;
+  { 命中：非当前命中 = 轻 tint（只换底，保留 token 前景）；当前命中 = 整格
+    反色底（与既有查找装饰语义逐字节一致）。 }
+  if (rdHit in ALine.Decor) and (ALine.HitCount > 0) then
+  begin
+    ApplyRuns(ALine.HitRuns, ALine.HitCount, ADecorStyle.Hit, False);
+    if (ALine.HitCur >= 0) and (ALine.HitCur < ALine.HitCount) then
+      ApplyRuns(ALine.HitRuns + ALine.HitCur, 1, ADecorStyle.HitCurrent, True);
+  end;
 end;
 
 procedure TuiRowWrite(ABuf: TBuffer; ARow, AX, AWidth: Integer;
   const ALine: TTuiRowView; ABase: TStyle;
   const APalette: array of TTuiSyntaxStyle;
+  var AColMap: TColMapArray; AFill: Boolean);
+var
+  LScanned, LWidth, LFrom, LTo: Integer;
+  LDecor: TTuiRowDecorStyle;
+begin
+  if ABuf = nil then
+    Exit;
+  if (ARow < 0) or (ARow >= ABuf.Height) then
+    Exit;
+  LFrom := ALine.ByteFrom;
+  if LFrom < 0 then
+    LFrom := 0
+  else if LFrom > ALine.Len then
+    LFrom := ALine.Len;
+  LTo := ALine.ByteTo;
+  if LTo < LFrom then
+    LTo := LFrom
+  else if LTo > ALine.Len then
+    LTo := ALine.Len;
+  LWidth := TuiRowMapSpan(ALine.P, ALine.Len, LFrom, TuiRowMapOrigin(ALine),
+    AWidth, AColMap, LScanned);
+  LDecor := Default(TTuiRowDecorStyle);
+  TuiRowWriteMapped(ABuf, ARow, AX, AWidth, ALine, ALine.Tokens,
+    ALine.TokCount, ABase, APalette, LDecor, AColMap, LScanned, LWidth, AFill,
+    LFrom, LTo, ALine.ColFrom);
+  ApplyRowDecor(ABuf, ARow, AX, AWidth, ALine, ABase, LDecor, AColMap,
+    LScanned, LWidth, LFrom, LTo, ALine.ColFrom);
+end;
+
+procedure TuiRowWriteDecor(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const APalette: array of TTuiSyntaxStyle;
+  const ADecorStyle: TTuiRowDecorStyle;
   var AColMap: TColMapArray; AFill: Boolean);
 var
   LScanned, LWidth, LFrom, LTo: Integer;
@@ -680,8 +1025,10 @@ begin
   LWidth := TuiRowMapSpan(ALine.P, ALine.Len, LFrom, TuiRowMapOrigin(ALine),
     AWidth, AColMap, LScanned);
   TuiRowWriteMapped(ABuf, ARow, AX, AWidth, ALine, ALine.Tokens,
-    ALine.TokCount, ABase, APalette, AColMap, LScanned, LWidth, AFill,
-    LFrom, LTo, ALine.ColFrom);
+    ALine.TokCount, ABase, APalette, ADecorStyle, AColMap, LScanned, LWidth,
+    AFill, LFrom, LTo, ALine.ColFrom);
+  ApplyRowDecor(ABuf, ARow, AX, AWidth, ALine, ABase, ADecorStyle, AColMap,
+    LScanned, LWidth, LFrom, LTo, ALine.ColFrom);
 end;
 
 { ── TRowRenderService ── }
@@ -893,16 +1240,32 @@ end;
 procedure TRowRenderService.WriteCore(ABuf: TBuffer; ARow, AX, AWidth: Integer;
   const ALine: TTuiRowView; ATokens: PTuiTokenSpan; ATokCount: Integer;
   ABase: TStyle; const APalette: array of TTuiSyntaxStyle;
+  const ADecorStyle: TTuiRowDecorStyle;
   var AColMap: TColMapArray; AScanned, AMapWidth: Integer; AFill: Boolean);
 begin
   TuiRowWriteMapped(ABuf, ARow, AX, AWidth, ALine, ATokens, ATokCount,
-    ABase, APalette, AColMap, AScanned, AMapWidth, AFill,
+    ABase, APalette, ADecorStyle, AColMap, AScanned, AMapWidth, AFill,
     ALine.ByteFrom, ALine.ByteTo, ALine.ColFrom);
+  ApplyRowDecor(ABuf, ARow, AX, AWidth, ALine, ABase, ADecorStyle, AColMap,
+    AScanned, AMapWidth, ALine.ByteFrom, ALine.ByteTo, ALine.ColFrom);
 end;
 
 function TRowRenderService.RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
   const ALine: TTuiRowView; ABase: TStyle;
   const APalette: array of TTuiSyntaxStyle; AFill: Boolean;
+  ASkipReadback: Boolean): Boolean;
+var
+  LDecor: TTuiRowDecorStyle;
+begin
+  LDecor := Default(TTuiRowDecorStyle);
+  Result := RenderLine(ABuf, ARow, AX, AWidth, ALine, ABase, APalette, LDecor,
+    AFill, ASkipReadback);
+end;
+
+function TRowRenderService.RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const APalette: array of TTuiSyntaxStyle;
+  const ADecorStyle: TTuiRowDecorStyle; AFill: Boolean;
   ASkipReadback: Boolean): Boolean;
 var
   LSlot: PRowSlot;
@@ -926,6 +1289,9 @@ begin
     LSelHash := TuiSelRunsHash(ALine.SelRuns, ALine.SelCount);
   LKey := MixQ(LHash, QWord(Cardinal(LLen)));
   LKey := MixQ(LKey, LSelHash);
+  { 光标字节进键：只挂真正画块的视觉段（editor 侧口径），块在行外叠加，
+    但旧段/旧行必须失效重绘；非光标段恒 -1，光标移动只失效受影响 1–2 行，
+    「上下移动 1 行 miss ≤3」不破。 }
   LKey := MixI(LKey, ALine.CaretByte);
   LKey := MixQ(LKey, QWord(Ord(ALine.Source)));
   LKey := MixQ(LKey, QWord(ALine.SourceTag));
@@ -940,6 +1306,8 @@ begin
   LKey := MixI(LKey, ALine.ByteTo);
   LKey := MixI(LKey, ALine.ColFrom);
   LKey := MixI(LKey, ALine.MapCol);
+  LKey := MixQ(LKey, DecorKey(ALine));
+  LKey := MixQ(LKey, DecorStyleKey(ADecorStyle));
   if AFill then
     LKey := MixQ(LKey, 1)
   else
@@ -956,7 +1324,8 @@ begin
   EnsureColMap(LSlot, ALine, LLen, AWidth, LHash);
   LTokPtr := TokensFor(ALine, LLen, LHash, LTokCount);
   WriteCore(ABuf, ARow, AX, AWidth, ALine, LTokPtr, LTokCount,
-    ABase, APalette, LSlot^.ColMap, LSlot^.ColScanned, LSlot^.ColWidth, AFill);
+    ABase, APalette, ADecorStyle, LSlot^.ColMap, LSlot^.ColScanned,
+    LSlot^.ColWidth, AFill);
   CaptureProbes(ABuf, ARow, AX, AWidth, LLen, ALine.ByteFrom, ALine.ByteTo,
     ALine.ColFrom, AFill, LSlot);
   LSlot^.Key := LKey;

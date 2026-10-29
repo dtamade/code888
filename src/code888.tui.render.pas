@@ -47,6 +47,8 @@ type
     DiffDel: TStyle;
     DiffInfo: TStyle;
     SyntaxPalette: array[TTuiTokenKind] of TTuiSyntaxStyle;  { S17b/E3-T8 token 样式 }
+    { E3-T8 行装饰配色（围栏行 tint；编辑页用同一构造器，主题单源）。 }
+    Decor: TTuiRowDecorStyle;
   end;
 
   { T2 半块解码 LRU 槽（容量走 version 单源 CODE888_TUI_IMAGE_LRU_CAP；
@@ -363,6 +365,7 @@ begin
   Result.DiffDel := StyleFg(T.Err);
   Result.DiffInfo := StyleFg(T.Info);
   Result.SyntaxPalette := T.SyntaxPalette;
+  Result.Decor := TuiRowDecorStyleFor(T);
 end;
 
 function StyleForKind(const ATheme: TRenderTheme; AKind: TScrollbackKind): TStyle;
@@ -393,8 +396,11 @@ begin
   ANeeded := 0;
   if ACap < 0 then
     ACap := 0;
-  { 前沿外（含未建升级面/负行号）：回落首屏行级，渲染不触发同步分词 }
-  if (AH <> nil) and (ALine >= 0) and (ALine <= AFrontier) then
+  { 前沿外（含未建升级面/负行号）：回落首屏行级，渲染不触发同步分词。
+    lgFenceLine 是显示专用语言（围栏行可见化，行文本前缀解析），升级面
+    不产该语言 token——必须绕过平面走行级，否则两相着色漂移。 }
+  if (AH <> nil) and (ALine >= 0) and (ALine <= AFrontier) and
+    (ALang <> lgFenceLine) then
   begin
     LN := AH.UpgradeTokens(ALine, @LBuf[0], kTuiEditorTokenCap);
     if LN > 0 then
@@ -836,8 +842,13 @@ begin
   LRow.CaretByte := -1;
   LRow.TokId := TuiRowTokId(AView[AIdx].BlockIndex, AView[AIdx].LogicalLine,
     AView[AIdx].SegIdx);
+  { E3-T8 围栏行：语言名可见化 + 轻 tint（tint 在行服务内作为基底，
+    语言名 token 色叠其上）。 }
+  LRow.Decor := [];
+  if LRow.Lang = lgFenceLine then
+    Include(LRow.Decor, rdFence);
   FService.RenderLine(ABuf, ADstRow, ALeftX, 0, LRow, LStyle,
-    ATheme.SyntaxPalette, False);
+    ATheme.SyntaxPalette, ATheme.Decor, False);
 end;
 
 procedure TScrollbackRenderer.PlaceImages(ABuf: TBuffer;
@@ -1421,7 +1432,9 @@ begin
     LT := LView[I].Text;
     { t13h：判据与 SeedFence 共用 FenceToggle 一条实现，两处各写一遍就会漂。 }
     if FenceToggle(LT, LInFence, LStateLang) then
-      LView[I].Lang := lgNone
+      { E3-T8：围栏行授予显示语言 lgFenceLine——标记/语言名两段着色，
+        语言名由同一 FenceToggle（DetectFenceLanguage 单源）判出。 }
+      LView[I].Lang := lgFenceLine
     else if TuiIsMermaidAffordRow(AModel.BlockAt(LView[I].BlockIndex),
       LView[I].LogicalLine) then
       { 刀 39：mermaid affordance 行 → lgMermaidQuiet（标签弱化：
