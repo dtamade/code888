@@ -12909,20 +12909,24 @@
   - 测试：`test_editor` 3 腿（纯选项/gutter 矩阵/渲染）、`test_selection` 1 腿（运行时 tab 宽）、`test_config` 1 腿（T-25 键校验，键表 30 / schema 78）、`test_phase1` E4 呈现腿、`test_slash` 缺省 20 条。
   - 文档：`docs/config/CONTRACT.md §20`、`docs/tui/CONTRACT.md §52`（三仓对照/键表/不变量 C.1–C.10/门/界）、`docs/user-guide.md` 16 行；`scripts/module-allowlist.txt` 重生成（+9 边）。
 - 验证（三数口径 = 通过/失败/跳过；证据 `build/logs/e4-*` 与本轮工具输出）：
-  - `make -j4 test-tui` **rc=0 —— 32 套件 1110 passed / 0 failed / 0 skipped**（日志 `build/logs/e4-test-tui-final-20261030.log`；`test_editor` 67、`test_selection` 15、`test_loop` 119、`test_rowrender` 16 全绿）。
+  - `make -j4 test-tui` **rc=0 —— 32 套件 1110 passed / 0 failed / 0 skipped**（记忆化重构前；日志 `build/logs/e4-test-tui-final-20261030.log`；`test_editor` 67、`test_selection` 15、`test_loop` 119、`test_rowrender` 16 全绿）。
+  - landing 分支 `FULL=1 make test` **rc=0 —— 72 套件 3400 passed / 0 failed / 6 skipped**（6 = `test_http` DEFERRED 既有；`ttest_entries=3407`；同轮 check-modules/check-duplication/docs-check/check-core 全绿；日志 `build/logs/e4-landing-full-test.log`）。
   - `make test_editor` **67/0/0**、`make test_rowrender` **16/0/0**、`make -j4 test-config` **70/0/0**、`make -j4 test-phase1` **226/0/0**。
   - `make -j4 code888` EXIT=0；`./build/bin/code888 --version` → `code888 0.1.0 (phase6)`。
-  - `make docs-check` PASS（32 TUI 套件单源 + 链接）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` PASS（edges=2792 registered=2792 unregistered=0 expired=0 dead=0）；`make check-duplication` rc=0。
+  - `make docs-check` PASS（32 TUI 套件单源 + 链接）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` PASS（edges=2792 registered=2792 unregistered=0 expired=0 dead=0）；`make check-duplication` **首跑红**（D6 白名单）→ 修复后 **rc=0**（`build/logs/e4-fix-check-duplication.log`）。
   - `make check-tui-snapshots` 首轮 1 次 `FAIL cross-diff-open snapshot drift` → 手动 tmux 捕获与 `tests/tui/pty/snapshots/cross-diff-open.txt` 逐字节相同（`DIFF_RC=0`）→ 判定单拍捕获假红，整轮复跑 **59/59 PASS**；`make check-tui-pty` **59/59 PASS**。
   - `FULL=1 make bench-check`：E4 热路径全 PASS —— `tui.Editor.page-frame` 187.32 µs ≤400、`page-frame-963k` 192.64 ≤400、`type-latency` 471.24 ≤1000、`edit-apply` 189.12、`highlight-upgrade` 102.19、`undo-push` 1096、`tui.Buffer.SetString.full` 395.27、`tui.Render.viewport-200r` 246.98、`config.Keys.extended` **502.92 ≤2300**（修前 3737 红，≈7.4× 改善；独立复跑 `build/logs/e4-bench-phase1-20261030.log`：**504.75 µs，samples=10，BENCHP1_RC=0**）；phase1 段 `checked=33 pass=32 warn=1 fail=0`（唯一 WARN `config.HotReload.rebuild 13149 µs`）。
   - TUI 载入门 `python3 probes/tui_load_gate.py --rounds 5 --sizes empty,12,63k` **9/9 PASS**（first-frame 10.0–10.2 ms ≤90000、load 29.7–30.0 ms ≤100000、echo 3.5 ms ≤16000；日志 `build/logs/tui-load-bench-r873.txt`）。
+  - landing 分支 bench 复跑（E4 合后基线 `fb869c12`）：`FULL=1 BENCH_MIN_MS=300 make bench-phase1` **P1BENCH_RC=0**（`config.Keys.extended` **488.92 µs ≤2300**，samples=10；`build/logs/e4-landing-bench-phase1.log`）；`make bench-tui-bin` **TUIBIN_RC=0**；`BENCH_MIN_MS=80 FULL=1 build/bin/bench_tui` **TUIBENCH_RC=0**（page-frame 192.645 / 963k 201.134 / type-latency 486.479 / edit-apply 186.154 / highlight 110.012 / undo 1087.225 µs，t18b 七闸全 PASS；`build/logs/e4-landing-bench-tui.log`）。
   - **诚实红**：`session.open.cold/63k` **151245 µs**（阈 100000）、`append-reopen/63k` **40089 µs**（阈 20000），日志 `build/logs/bench-session-open-gate-r873.txt`（loadavg 8.36–8.57）。该 bench 只链 `code888.session` + core，不引 config/editor → E4 零涉面；每样本复制 11 MB 夹具，共享机 IO 抖动（R853 同门 93861 µs WARN）；未验证为「E4 引起」，按环境性红报告。
 - 执行期订正与发现：
   - **轮号避让**：main 并发会话已落 R872（E3 收口复验）与 R873（T-56 后刀回收），本轮顺延 **R874**（开工时按 R873 起草，合前核对 main 尾区后改名）。
   - **config 键表 O(n³) 真缺陷**（E4 +16 键暴露）：`BenchConfigKeySpecs` 20 轮 × N 次查找，每次 `ExtendedConfigKeySpecs` 重建 78 键表（`SetLength` 追加重分配 + `SetEnum`/`SetPattern` 线性扫描）→ 3737 µs FAIL；改为进程内构建一次并返回共享数组（调用方只读，启动主线程首次构建），502.92 µs PASS。
+  - **D6 config 纯谓词冻结**：记忆化最初拆出顶层 `BuildExtendedConfigKeySpecs` → `check-duplication` 规则 11 红（新增顶层函数未登记）；改为构建体并入唯一白名单函数 `ExtendedConfigKeySpecs`（缓存命中早退），顶层函数集合与冻结表逐字相同 → rc=0，公共符号零新增。
+  - **构建产物引发的假编译错**：首轮 `FULL=1 make test` 中止后 `build/lib` 残留 311 个半写 `.ppu`，FPC 报 `nextpas.core.git.native.*.pas Compilation raised exception internally`；清 `build/lib` 重编即绿（产物问题，非源码；与 main R873 记录同类）。
   - **tab 单元格样式残留**：`FillH` 合并旧格导致选中 tab 反色不完整（`test_rowrender` R27 腿红）→ 改 `SetStringP` 重置格再套样式。
   - **gutter 公式口径**：两列全关时 pad 不单独占宽（gutter=0），pad-only 断言由 5 改 0；CONTRACT C.2 同步。
   - **`BytePosAfterCol` 预期纠错**：显示列 2 落在 tab 内返回该 tab 起始字节 2（非 9），测试改为 `RowDisplayCol=9` + `BytePosAfterCol=2`。
-- 结论：E4 全项落地——16 键 schema/解析/钳制/样式/绘制/启动装配单源闭环，缺省渲染逐字节等于 E3（快照零漂移）；门禁发现并修复 config 键表退化。全链门禁绿（32 套件 1110/0/0、快照 59/59、PTY 59/59、docs/dup/modules/load 全 PASS），仅 session-open 绝对 SLO 在共享机 IO 下红（E4 零涉面，已留证据）。
+- 结论：E4 全项落地——16 键 schema/解析/钳制/样式/绘制/启动装配单源闭环，缺省渲染逐字节等于 E3（快照零漂移）；门禁发现并修复 config 键表退化（并保持 D6 顶层函数冻结面零新增）。全链门禁绿（landing `FULL=1 make test` 72 套件 3400/0/6、快照 59/59、PTY 59/59、docs/dup/modules/load 全 PASS、landing phase1+tui bench 全 PASS），仅 session-open 绝对 SLO 在共享机 IO 下红（E4 零涉面，已留证据）。
 - CHANGELOG：不滚动——文件头约定「合并提交后重滚」，且本分支基线 `cff113b3` 不含 main 最新提交；合 main 时与快照一并重滚。
 - 下一步：分支 `feat/tui-editor-config-20261029` 合 main（**需用户批准**），合入时按文本协调 ROADMAP/progress 尾区（main 已有 R857–R873）。
