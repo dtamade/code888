@@ -14,7 +14,7 @@
     - daemon `state/get` 单快照形只回摘要（id/messages/events/state/
       bound_worktree_id/sandbox_*，见 server.agent HandleStateGet），
       不含全量消息；D-UDS-L1 裁决 A：摘要即收尾终值，渲染仍走本地桥，
-      全量方法后刀另立任务（见 TUI CONTRACT §40.1）；
+      全量消息方法不在 L1 范围（见 TUI CONTRACT §40.1）；
       本面 fetch 到的摘要以路由终态消费到跟随/状态面（达且 ok 清错行，
       硬错置 UDS 错行），快照 `queue{position,waitMs}` + `stale` 经
       `LoopFollowQueueApply` 投影到会话排队/stale 写点（P2-36），
@@ -23,11 +23,11 @@
     - `code888/event/subscribe` 短连接调用只做覆盖写跟随集声明
       （**订阅声明**，发后即关连接；P2-42 起跟随轮询不再发此声明：
       每连接 `TAgentServer` 自持 FSub，关连接即丢，故每轮重申零持久
-      效果；显式 `TuiUdsSubscribe/TuiTcpSubscribe` 保留供长连接后刀）；
+      效果；显式 `TuiUdsSubscribe/TuiTcpSubscribe` 保留供 ROADMAP
+      P2-161 长连接事件流）；
       长连接**事件流**（`code888/event`
-      帧持续消费 + cursor 续传）属后刀。
-      FOLLOW-UP(L1-next，口径见 TUI CONTRACT §40.1，已立项后刀）:
-      事件流长连接消费（首帧快照 + 心跳 + cursor 续传 +
+      帧持续消费 + cursor 续传）见 ROADMAP P2-161。
+      P2-161 覆盖事件流长连接消费（首帧快照 + 心跳 + cursor 续传 +
       isReplay 去重）；本单元保持短连接。
     - 超时/不重试（见 TUI CONTRACT §40.1 超时表）：读写限时沿 `udsrpc`
       `kUdsRead/WriteTimeoutMs=15s` 单源；缺席回本地不记错不重试循环；
@@ -148,7 +148,7 @@ function TuiUdsPollDue(ALastMs, ANowMs: QWord): Boolean;
 
 { 跟随轮询一次（短连接组；语义见单元头）：列表取数 + 有会话 id 时快照取数
   两路（P2-42 起不再发订阅声明：短连接声明随关连接即丢零持久效果；
-  显式 Subscribe 保留供长连接事件流后刀）；两路最差路由获胜
+  显式 Subscribe 保留供 ROADMAP P2-161 长连接事件流）；两路最差路由获胜
   （硬错 > daemon > 本地），AErr 为硬错文案 `'; '` 拼接，
   urLocal 时 `AErr=''`。 }
 function TuiUdsPollFollow(const ASockPath, AToken, ASessionId: string;
@@ -661,7 +661,7 @@ begin
       end;
   end;
   { P2-42：与 UDS 臂同因（短连接订阅零持久效果），轮询只做两路；
-    TuiTcpSubscribe 保留供长连接后刀。 }
+    TuiTcpSubscribe 保留供 ROADMAP P2-161 长连接事件流。 }
 end;
 
 function TuiUdsPollDue(ALastMs, ANowMs: QWord): Boolean;
@@ -725,7 +725,7 @@ begin
   { P2-42：短连接订阅声明随连接关闭即丢（daemon 侧 FSub 跟随集为
     per-connection 内存态，见 server.agent ServeAgentConnection；
     每轮 poll 发 subscribe 即多一次往返零持久效果），故轮询只做
-    列表 + 快照两路；显式 TuiUdsSubscribe 保留供长连接事件流后刀。 }
+    列表 + 快照两路；显式 TuiUdsSubscribe 保留供 ROADMAP P2-161 长连接事件流。 }
 end;
 
 { S5：快照 queue/cancel 纯解析（坏帧/缺键即 False；旧快照无键即 idle 缺省）。 }

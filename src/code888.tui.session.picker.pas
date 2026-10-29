@@ -160,7 +160,8 @@ function TuiFilePickerBuildLowerFiles(const AFiles: array of string): TStringArr
   调用方经 core.fs 读入后截断至此数再调 view.picker 既有绘制）。 }
 function TuiFilePickerPreviewCap(ATotal: Integer): Integer;
 { G22 最小 roster 纯面（复用会话 picker，不复制；数据源走快照口 ListRecent
-  调用方注入，零 I/O；跨会话写不做，提交走 efResumeSession 窄口后刀装配）。 }
+  调用方注入，零 I/O；跨会话写不做，提交走 efResumeSession 窄口；装配见
+  ROADMAP P2-166）。 }
 function TuiRosterFilteredIndices(const ALowerIds: array of string;
   const AFilterLower: string): TSessionPickerIndexArray;
 { 单组分组序列纯构造（全 0；与 Filtered 等长；经 TuiPickerDisplayModel 复用）。 }

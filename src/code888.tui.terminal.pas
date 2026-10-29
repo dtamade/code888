@@ -111,13 +111,13 @@ type
 function TuiTermDoctorDiagnose(const ACaps: TTermCaps; ATmux,
   ASsh: Boolean): TuiTermDoctorIssue;
 { fix 可否：仅 4  concrete issue 各对等一项 tmux 持久配置，其余 false。
-  tdiNone 必 false = 不碰 live server 契约；写文件在后刀，须作者确认。 }
+  tdiNone 必 false = 不碰 live server 契约；写文件执行面见 ROADMAP P2-163，须作者确认。 }
 function TuiTermDoctorFixable(AIssue: TuiTermDoctorIssue): Boolean;
 { 各 issue 对等的 tmux 持久配置命令文本（dry-run 文本，不写文件；
-  tdiNone 回空数组；执行面后刀，须作者确认）。 }
+  tdiNone 回空数组；执行面见 ROADMAP P2-163，须作者确认）。 }
 function TuiTermDoctorFixCommands(AIssue: TuiTermDoctorIssue): TStringArray;
-{ G19 doctor 分级 + JSON 机读面（纯函数；doctor --json 终端面，cli 装配留后刀）。
-  Severity：none=0 ok；clamp/mouse=1 warn；tmux/osc52=2 fail。 }
+{ G19 doctor 分级 + JSON 机读面（纯函数；doctor --json 终端面，cli 装配口径见
+  ROADMAP P2-164）。 Severity：none=0 ok；clamp/mouse=1 warn；tmux/osc52=2 fail。 }
 function TuiTermDoctorSeverity(AIssue: TuiTermDoctorIssue): Integer;
 { issue 稳定英文键（JSON 与行文共用）。 }
 function TuiTermDoctorIssueName(AIssue: TuiTermDoctorIssue): string;
@@ -349,7 +349,7 @@ end;
 function TuiTermDoctorFixable(AIssue: TuiTermDoctorIssue): Boolean;
 begin
   { 4 issue ↔ 4 项 tmux 持久配置（allow-passthrough / terminal-overrides
-    真彩 / mouse on / set-clipboard）；执行面后刀。 }
+    真彩 / mouse on / set-clipboard）；执行面见 ROADMAP P2-163。 }
   Result := AIssue <> tdiNone;
 end;
 

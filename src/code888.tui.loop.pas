@@ -218,9 +218,9 @@ type
     procedure SetUdsLink(const ASockPath, AToken: string);
     procedure SetFollowTcp(const AAddr: string; APort: UInt16);
     { D-UDS-L1 跟随轮询节流泵（OnTick 调用；到点才拨一次短连接组，
-      经 FPump.PumpUdsFollow 进 surfaces；FOLLOW-UP(L1-next，口径见
-      TUI CONTRACT §40.1，已立项后刀）: cursor 续传接入点——当前按现绑
-      会话 id 声明，无断线续传，事件流后刀）。 }
+      经 FPump.PumpUdsFollow 进 surfaces；cursor 续传接入点见 ROADMAP
+      P2-161（长连接事件流，口径见 TUI CONTRACT §40.1）——当前按现绑
+      会话 id 声明，无断线续传）。 }
     procedure PumpUdsLink;
     { 只读探针（单测直驱用；空串 = 未注入即 --local）。 }
     function UdsSockForTest: string;

@@ -5887,7 +5887,7 @@ end;
 { K65 AV 根因回归：超时 JoinFeeder 必须认领收割（detach 摘槽），而非留槽。
   旧代码超时返 False 但槽位滞留（feeder 退出后才自清），且锁外 timedjoin 与
   退出侧 detach＋Dispose 并发触同一句柄 → use-after-free 堆腐蚀（干净门禁态
-  偶发 AV，崩在后刀 thread_create）。
+  偶发 AV，崩在后续 thread_create）。
   本用例旧代码下 `reclaimed on timeout` 断言红（+1 滞留），新代码绿；
   200ms 级确定性（100ms join 窗 ≪ 5s 栅栏），非时序赌博。 }
 procedure T2SettleFeederTo(ABase: Integer); forward;

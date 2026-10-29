@@ -563,12 +563,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   RM 节拍 `SpinnerFrameRM/ShimmerScanRM/BreathingTRM`（Reduced 时恒返中性值：
   spinner 恒 0 即首帧静态字形 / shimmer 恒 0.0 即无扫描带 / breathing 恒 0.5
   即半亮常显；关时直通原函数零语义变更）。
-- **anim 口短路两处**（`code888.tui.session.view.anim` 仅此两处行为变更）：
+- **anim 口短路三处**（`code888.tui.session.view.anim`）：
   `SessionViewBreathing` → Reduced 时 0.5，`SessionViewShimmer` → Reduced 时 0.0
-  （静态回退，不推进帧；spinner 首帧静态装配留后刀）；既有 15fps 节拍保持。
+  （静态回退，不推进帧）；`SessionViewSpinnerChar` → `SpinnerFrameRM`（首帧静态
+  字形）；`SessionViewAnimGate` 并入 `MotionAllowed`（Reduced 时整行动画门关闭）。
+  偏好来源（config 键 + launch 注入）见 ROADMAP P2-170；既有 15fps 节拍保持。
 - **fade / `▼N new` 纯函数**（同上 anim 单元只增，不接渲染）：
   `TuiMotionFade(AAgeMs)`（首 300ms 线性 0→1，负年龄钳 0，≥300ms 恒 1.0；
-  终态恒全亮，对比度矩阵不受影响；装配点为 scrollback 新块首帧年龄，后刀消费）+
+  终态恒全亮，对比度矩阵不受影响；装配点为 scrollback 新块首帧年龄，消费面见
+  ROADMAP P2-169）+
   `TuiNewCountText(AN, AFlashOn)`（N≤0 或闪灭相 → 空串，否则 `'▼'+N+' new'`；
   闪由调用方按节拍显隐；静态回底提示仍在 `view.panel.SessionViewUnseenText`）。
 - **无障碍差距书面裁决**：screen-reader / IME 走 core 反哺队列（T0 已确认
@@ -576,7 +579,8 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   （fade 仅首 300ms 且终态全亮，对比度 57 项矩阵不受影响；选区与动画零重叠
   既有结论保持，见 UX.md §5）。
 - **默认动效不变**：ReducedMotion 默认关，显式开；关闭零成本由门测静态回退断言锁定。
-- 门测：`test_motion` +2（`reduced-motion-static-fallback`/`fade-newcount`）。
+- 门测：`test_motion` +2（`reduced-motion-static-fallback`/`fade-newcount`；
+  T-56 起前者含渲染口 RM 4 断言：spinner 静态 / 动画门关闭 / 还原后推进）。
 
 ## 25. T5 文件 picker 与历史非阻塞收尾（2026-09-30 落地；§24 后追加，只增不改旧节）
 

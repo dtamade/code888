@@ -829,7 +829,7 @@ begin
     { P0 认领（K65 AV 根因修复）：此调用独占收割权——成功摘槽 / 放弃 detach
       摘槽二选一；feeder 退出侧（ClearFeederOnExit）见 FFeederJoined 即跳过。
       旧代码锁外 timedjoin 与退出侧 detach＋Dispose 并发触同一句柄 →
-      use-after-free 堆腐蚀，崩在毫不相关的后刀 thread_create（实测 K65
+      use-after-free 堆腐蚀，崩在毫不相关的后续 thread_create（实测 K65
       feeder 线程 AV）。认领后两条路互斥，堆句柄恰好释放一次。 }
     H := FFeederHandle;
     FFeederHandle := nil;

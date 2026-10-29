@@ -201,7 +201,7 @@ function TuiThemeApplyOverrides(const ABase: TTuiTheme;
 { 实时预览一行（Bg/Fg/Primary hex；hex 经 core ColorToHex——禁 SysUtils
   IntToHex，见实现注释；索引/复位色亦有确定串，纯函数）。 }
 function TuiThemePreviewText(const ATheme: TTuiTheme): string;
-{ G20 /theme 别名（主题侧纯面；picker 装配留后刀，modal 禁碰）。
+{ G20 /theme 别名（主题侧纯面；picker 装配见 ROADMAP P2-165，modal 禁碰）。
   稳定小写名 + 大小写/连字符/下划线/空格容忍 + 短名；空/未知/auto 回 False
   （auto 非具体主题，由调用方经 TuiThemeAuto 解析，不存盘为 Id）。 }
 function TuiThemeName(AId: TTuiThemeId): string;

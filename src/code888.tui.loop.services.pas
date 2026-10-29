@@ -748,7 +748,8 @@ begin
   Result := AEnabled and (not AFocused);
 end;
 
-{ ── U3 启动消毒（首帧前一次性；调用点留后刀，见 docs/tui/U3-U6-resilience.md） ── }
+{ ── U3 启动消毒（生产调用：loop.pas evKey 首键窗 + evPaste 窗；
+   已接线见 docs/tui/U3-U6-resilience.md §2 与 ROADMAP U3 行） ── }
 
 const
   { 噪声小表：X10 鼠标 ESC [ M / SGR 鼠标 ESC [ < / XTWINOPS 收尾 't'。

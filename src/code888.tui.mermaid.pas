@@ -514,7 +514,7 @@ begin
 end;
 
 { G25 执行协议：组回收恒开（core 超时走进程杀，析构/WaitGraceful 才走组杀；
-  后刀子进程链以此为准）；输出上限复用 64KiB 输入单源（见上 kMermaidWorker
+  真 worker 子进程链见 ROADMAP P2-162）；输出上限复用 64KiB 输入单源（见上 kMermaidWorker
   MaxSrcBytes；独立子进程输出从不超同步产物上界，故不另起数值）。 }
 function MermaidWorkerExecNewProcessGroup: Boolean;
 begin

@@ -82,7 +82,7 @@ type
 
   { 折叠 Id 缓存 cell（S41 会话内消息折叠 / S45b 左栏项目折叠：
     NewBound 读一次；写回 S41 走指纹 diff、S45b 走 efTreeFoldSave 事件；
-    D-T1/T-T2：Warn 只记不弹的内存计数，doctor 后刀只读展示） }
+    D-T1/T-T2：Warn 只记不弹的内存计数，展示面见 ROADMAP P2-167） }
   TFoldWarn = record
     TooLarge: Integer;
     BadJson: Integer;

@@ -10498,6 +10498,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：无（或接线项自带）。
 - **兼容性/迁移影响**：低。
 - **完成标准**：25 行 → 0（接线带门测 / 删除带 grep 零残留 / 转 ROADMAP 条目带编号）+ 门禁口径命令落盘。
+- **落地结果（R873，2026-10-29）**：`src/` **24 行 / 11 单元**清零（`git grep -nE "后刀|FOLLOW-UP|FOLLOW_UP" 5b42cfd2 -- src` 实测 24 行 / 11 文件；仓库面 25 = src 24 + `tests/provider/test_provider.lpr` 1 行同源注释）。三类归宿：**接线 1** —— `tui.session.view.anim` 的 ReducedMotion 渲染侧（`SessionViewSpinnerChar` 改走 `SpinnerFrameRM`，`SessionViewAnimGate` 并入 `MotionAllowed`；`test_motion` **7/0/0**，新增 4 条渲染侧 RM 断言；偏好源仍待 **P2-170**）；**改写 3** —— `tui.udssnap`「全量方法」改为不在 L1 范围、`tui.loop.services` U3 注释改为已接线事实、`provider.http` 排障叙述去掉标记词；**立项 20** —— 其余逐条 re-anchor 到 ROADMAP **P2-161…P2-170**（10 项，均带范围 + 门测）。门禁：新增 `scripts/check-followup.sh`（口径 `grep -rnE "后刀|FOLLOW-UP|FOLLOW_UP" src --include='*.pas'`；命中逐行 `FOLLOWUP-MARKER:` 并 rc=1），挂 `make check-followup` 并作为 `check-modules` 前置；负向红证（临时 `src/zz_followup_probe.pas` → rc=1，删除后 PASS）。验证：`FULL=1 make test` **rc=0 —— 72 套件 3395/0/6**（`ttest_entries=3402`；日志 `build/logs/r873-full-test-20261029b.log`；首跑遇 FPC 在 core `git.native.repo.pas` 的内部访问违例，单目标重编 rc=0 后重跑全绿）；`check-modules` enforce PASS（edges=2783 全登记）、`check-followup` / `check-duplication` / `docs-check` PASS；`check-core` PASS（130 能力 = units 93 + symbols 37，core `775a87f02b` main、src dirty 0）；`check-tui-snapshots` **59/59** 连续两轮（首轮 `cross-diff-open` 为捕获时序假漂移：手工复现零 diff、连续两轮全绿）、`check-tui-pty` **59/59**。
 
 #### T-57 公开 API 类型收敛（G-27，P2）
 - **问题**：公开面泄漏 `TBytes`（`config.pas:197/1149`、`tui.img.pas` 多处、`session.migration.pas:88`、`tui.session.view.image.pas:38/77`）与 `TDateTime`（`workspace.git.pas:240`）。
@@ -10683,7 +10684,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 | G-23 三态接口/参数爆炸 | T-53 | 实测三态（零实现 1 + 单类实现 10 + 零调用者 3）逐条有去向 + Top-5 参数包完成 |
 | G-24 重复实现盲区 | T-54 | 五族单源（core 承载）+ 5 条规则 + 逐族等价门测 + 负向红证 + `SetLength+1` 清零且吞吐 ≥5× |
 | G-25 静默吞异常 | T-55 | **34 处**（12 真吞 + 22 空吞）全部有处置 + 门禁负向红证 |
-| G-26 后刀未装配 | T-56 | **25 行 / 11 单元** → 0（接线/删除/ROADMAP 编号各有归宿）+ 门禁带 grep 口径 |
+| G-26 后刀未装配 | T-56 | **25 行 / 11 单元**（src 24 + tests 1）→ 0（接线/删除/ROADMAP 编号各有归宿）+ 门禁带 grep 口径 |
 | G-27 公开面内建类型 | T-57 | 扫描零命中（含负向红证）+ 迁移说明落盘 |
 | G-28 文档漂移重复 | T-60 | 逐文件清单执行完 + `docs-check` 绿 + 主源声明齐全 |
 | G-29 测试形态 | T-59 | 目录补齐 + 断言计数守恒 + 新 target 独立绿 + 无测试目标模块逐条有去向 |

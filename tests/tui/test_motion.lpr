@@ -81,17 +81,25 @@ begin
       'scan range invariant');
 end;
 
-{ ReducedMotion 静态回退：开后三 RM 函数恒值 + MotionAllowed False；关后恢复 }
+{ ReducedMotion 静态回退：开后三 RM 函数恒值 + MotionAllowed False + 渲染口同口径；
+  关后恢复 }
 procedure TestReducedMotion;
 begin
   SetReducedMotion(False);
   CheckTrue(MotionAllowed, 'motion allowed by default');
   CheckTrue(SpinnerFrameRM(7) = SpinnerFrame(7), 'rm off spinner passthrough');
+  CheckTrue(SessionViewSpinnerChar(7) <> SessionViewSpinnerChar(0),
+    'spinner char advances when motion allowed');
+  CheckTrue(SessionViewAnimGate(True, False, True),
+    'anim gate allows under motion');
   SetReducedMotion(True);
   CheckTrue(ReducedMotionEnabled, 'rm flag on');
   CheckTrue(not MotionAllowed, 'motion denied under reduced');
   CheckEqual(0, SpinnerFrameRM(0), 'rm spinner static frame 0');
   CheckEqual(0, SpinnerFrameRM(7), 'rm spinner static any frame');
+  CheckTrue(SessionViewSpinnerChar(7) = SessionViewSpinnerChar(0),
+    'rm spinner char static');
+  CheckTrue(not SessionViewAnimGate(True, False, True), 'rm anim gate denies');
   CheckTrue(Abs(ShimmerScanRM(11)) < 1e-6, 'rm shimmer static 0.0');
   CheckTrue(Abs(ShimmerScanRM(29)) < 1e-6, 'rm shimmer static any frame');
   CheckTrue(Abs(BreathingTRM(3) - 0.5) < 1e-6, 'rm breathing static 0.5');

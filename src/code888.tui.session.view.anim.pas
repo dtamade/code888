@@ -25,7 +25,7 @@ function SessionViewBreathing(AFrame: QWord): Single;
 
 function SessionViewShimmer(AFrame: QWord): Single;
 
-{ 渲染时钟门纯函数（动画开关 ∧ 非拖拽 ∧ turn 活跃；三调用点同谓词）。 }
+{ 渲染时钟门纯函数（动画开关 ∧ 非拖拽 ∧ turn 活跃 ∧ MotionAllowed；三调用点同谓词）。 }
 function SessionViewAnimGate(AAnimEnabled, AScrollDrag,
   ATurnActive: Boolean): Boolean;
 
@@ -48,11 +48,11 @@ function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolea
 function SessionViewStatusCursorOnLen(ATextLen, AAvail: Integer): Boolean;
 
 { T13 新消息 fade 纯函数（首 300ms 线性 0→1；终态恒全亮，对比度矩阵不受影响；
-  装配点为 scrollback 新块首帧年龄 → 不透明度，后刀消费）。 }
+  装配点为 scrollback 新块首帧年龄 → 不透明度，消费面见 ROADMAP P2-169）。 }
 function TuiMotionFade(AAgeMs: Integer): Single;
 
 { T13 新内容指示文本纯函数（N≤0 或闪灭相 → 空串，调用方按节拍显隐；
-  装配点为 follow 锚 `▼N new` 行，后刀消费；静态回底提示仍在 view.panel）。 }
+  装配点为 follow 锚 `▼N new` 行，消费面见 ROADMAP P2-169；静态回底提示仍在 view.panel）。 }
 function TuiNewCountText(AN: Integer; AFlashOn: Boolean): string;
 
 implementation
@@ -64,13 +64,15 @@ end;
 
 function SessionViewSpinnerChar(AFrame: QWord): string;
 begin
-  { 每字符 3 字节（kSpinnerFrames UTF-8），按字符取；薄转发零额外状态。 }
-  Result := System.Copy(kSpinnerFrames, SpinnerFrame(AFrame) * 3 + 1, 3);
+  { 每字符 3 字节（kSpinnerFrames UTF-8），按字符取；薄转发零额外状态。
+    RM 走 SpinnerFrameRM：ReducedMotion 时恒首帧静态字形（motion §24）。 }
+  Result := System.Copy(kSpinnerFrames, SpinnerFrameRM(AFrame) * 3 + 1, 3);
 end;
 
 function SessionViewBreathing(AFrame: QWord): Single;
 begin
-  { T13 ReducedMotion 短路：中性半亮静态值，不推进帧（spinner 首帧静态装配留后刀）。 }
+  { T13 ReducedMotion 短路：中性半亮静态值，不推进帧（spinner 经 SpinnerFrameRM
+    同口径静态；偏好来源见 ROADMAP P2-170）。 }
   if ReducedMotionEnabled then
     Exit(0.5);
   Result := BreathingT(AFrame);
@@ -87,7 +89,7 @@ end;
 function SessionViewAnimGate(AAnimEnabled, AScrollDrag,
   ATurnActive: Boolean): Boolean;
 begin
-  Result := AAnimEnabled and (not AScrollDrag) and ATurnActive;
+  Result := MotionAllowed and AAnimEnabled and (not AScrollDrag) and ATurnActive;
 end;
 
 procedure SessionViewMarkDirty(ABuf: TBuffer; var ASet: TTuiDirtySet; AY: Integer);
