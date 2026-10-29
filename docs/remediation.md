@@ -10257,6 +10257,7 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **性能要求**：rewind ≤50 ms（63k 事件，依赖 W1）；journal 写入 ≤0.2 ms/条（批量刷新），不阻塞 turn。
 - **兼容性/迁移影响**：两个新配置键默认 off → 零行为变化；journal 新文件在会话目录（旧档无该文件即视为「无未完成工作」）。
 - **完成标准**：rewind CLI/TUI 可用 + kill-9 恢复演练落盘 + CONTRACT 更新 + 幂等门测绿。
+- **落地结果（2026-10-29，R854/R855）**：① rewind 接线已落（配置键消费 + CLI `session rewind` + TUI `/rewind`；生产 nil host → 轨迹回滚，fs/git 不恢复诚实标注）；② 运行层 journal 已落（`runtime.journal` 追加式意图日志 + 恢复扫描 + `session recover` list/retry/abandon + kill -9 演练钩子；`test_journal` 11/0/0，真二进制 kill -9 链在 `test_phase1` 钉住）。完成标准三条达成；journal 默认常开但零自动重放，旧会话无文件即无未完成工作。
 
 #### T-33 skills 用户面（G-16）
 - **问题**：模型可调 + server RPC 可列，但 TUI 补全原语 `TuiPromptSkillCandidates`（`promptlib.pas:69/305`）零调用者；用户无从知道有哪些技能。

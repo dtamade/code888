@@ -182,6 +182,9 @@ function ParseGitfileTarget(const AGitFile: string; out ATarget: string;
 // —— checkpoint 门面（Wave 3 刀 10；薄转发，B113）——
 function EmptyCheckpoint: TCheckpoint; inline;
 function IsValidCheckpointId(const AId: string): Boolean; inline;
+{ T-32：崩溃续跑前丢弃 intent 水位之后的残留消息（checkpoint 写侧单源） }
+function DropResumePartial(ASession: TSession; AKeepMessages: Integer;
+  const ATurn: string): Integer; inline;
 
 // —— migration 门面 ——
 function CaptureChangeSnapshot(const AMgr: IGitManager; const ADir: string): TChangeSnapshot; inline;
@@ -496,6 +499,13 @@ end;
 function IsValidCheckpointId(const AId: string): Boolean; inline;
 begin
   Result := code888.session.checkpoint.IsValidCheckpointId(AId);
+end;
+
+function DropResumePartial(ASession: TSession; AKeepMessages: Integer;
+  const ATurn: string): Integer; inline;
+begin
+  Result := code888.session.checkpoint.DropResumePartial(ASession,
+    AKeepMessages, ATurn);
 end;
 
 function TrySessionFindBrief(const AHome, AWorkspaceKey, AQuery: string;

@@ -158,6 +158,7 @@ code888.cli.sessionops	code888.cli.parse	baseline	-
 code888.cli.sessionops	code888.cli.support	baseline	-
 code888.cli.sessionops	code888.config	baseline	-
 code888.cli.sessionops	code888.protocol	baseline	-
+code888.cli.sessionops	code888.runtime.journal	baseline	-
 code888.cli.sessionops	code888.server.discover	baseline	-
 code888.cli.sessionops	code888.server.superset	baseline	-
 code888.cli.sessionops	code888.server.tcprpc	baseline	-
@@ -172,6 +173,9 @@ code888.cli.sessionops	nextpas.core.json	baseline	-
 code888.cli.sessionops	nextpas.core.json.builder	baseline	-
 code888.cli.sessionops	nextpas.core.json.types	baseline	-
 code888.cli.sessionops	nextpas.core.json.value	baseline	-
+code888.cli.sessionops	nextpas.core.process	baseline	-
+code888.cli.sessionops	nextpas.core.process.base	baseline	-
+code888.cli.sessionops	nextpas.core.text.utf8	baseline	-
 code888.cli.support	code888.cli.base	baseline	-
 code888.cli.support	code888.cli.format	baseline	-
 code888.cli.support	code888.cli.parse	baseline	-
@@ -549,6 +553,7 @@ code888.runtime.cluster	code888.runtime.env	baseline	-
 code888.runtime.cluster	code888.runtime.hosts	baseline	-
 code888.runtime.cluster	code888.runtime.inbox	baseline	-
 code888.runtime.cluster	code888.runtime.jobs	baseline	-
+code888.runtime.cluster	code888.runtime.journal	baseline	-
 code888.runtime.cluster	code888.runtime.ops	baseline	-
 code888.runtime.cluster	code888.runtime.queue	baseline	-
 code888.runtime.cluster	code888.runtime.request	baseline	-
@@ -669,6 +674,15 @@ code888.runtime.jobs	nextpas.core.json.value	baseline	-
 code888.runtime.jobs	nextpas.core.sync	baseline	-
 code888.runtime.jobs	nextpas.core.text.conv	baseline	-
 code888.runtime.jobs	nextpas.core.time	baseline	-
+code888.runtime.journal	nextpas.core.base	baseline	-
+code888.runtime.journal	nextpas.core.checksum.fnv64	baseline	-
+code888.runtime.journal	nextpas.core.fs	baseline	-
+code888.runtime.journal	nextpas.core.json	baseline	-
+code888.runtime.journal	nextpas.core.json.builder	baseline	-
+code888.runtime.journal	nextpas.core.json.value	baseline	-
+code888.runtime.journal	nextpas.core.sync	baseline	-
+code888.runtime.journal	nextpas.core.text.conv	baseline	-
+code888.runtime.journal	nextpas.core.time	baseline	-
 code888.runtime.ops	code888.context.prompt	baseline	-
 code888.runtime.ops	code888.protocol	baseline	-
 code888.runtime.ops	code888.provider	baseline	-
@@ -810,6 +824,7 @@ code888.runtime.turn	code888.provider	baseline	-
 code888.runtime.turn	code888.runtime.breakpoint	baseline	-
 code888.runtime.turn	code888.runtime.budget	baseline	-
 code888.runtime.turn	code888.runtime.jobs	baseline	-
+code888.runtime.turn	code888.runtime.journal	baseline	-
 code888.runtime.turn	code888.runtime.pool	baseline	-
 code888.runtime.turn	code888.runtime.request	baseline	-
 code888.runtime.turn	code888.runtime.sched	baseline	-

@@ -43,6 +43,7 @@ const
   ccSessionList = code888.cli.base.ccSessionList;
   ccSessionState = code888.cli.base.ccSessionState;
   ccSessionRewind = code888.cli.base.ccSessionRewind;
+  ccSessionRecover = code888.cli.base.ccSessionRecover;
   ccExport = code888.cli.base.ccExport;
   ccWorktreeList = code888.cli.base.ccWorktreeList;
   ccWorktreeCreate = code888.cli.base.ccWorktreeCreate;
@@ -686,6 +687,11 @@ begin
     WriteLn(StdErr, 'error: session rewind only supports --format plain|json');
     Exit(1);
   end;
+  if (Cmd = ccSessionRecover) and (Fmt = 'jsonl') then
+  begin
+    WriteLn(StdErr, 'error: session recover only supports --format plain|json');
+    Exit(1);
+  end;
   if (Cmd = ccExport) and (Fmt <> 'plain') then
   begin
     WriteLn(StdErr, 'error: export takes no --format (single JSON document)');
@@ -814,6 +820,8 @@ begin
       Exit(CliSessionState(Rest, Fmt));
     ccSessionRewind:
       Exit(CliSessionRewind(Rest, Fmt));
+    ccSessionRecover:
+      Exit(CliSessionRecover(Rest, Fmt));
     ccExport:
       begin
         if Cfg <> nil then

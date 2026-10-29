@@ -37,6 +37,7 @@ uses
   code888.runtime.subagent,
   code888.runtime.jobs,
   code888.runtime.request,
+  code888.runtime.journal,
   code888.runtime.turn.filelane;
 
 type
@@ -246,6 +247,10 @@ type
     { D 章 T4：各通道已见峰值（runner 生命周期内单调记忆；峰值刷新即落
       EK_SCHED_PEAK 审计事件，只审计不恢复）。FPC 类实例零初始化，无需构造。 }
     FPeakSeen: array[TSchedChannel] of Integer;
+    { T-32：运行意图日志（非 own，簇持有）。nil = 无 journal（测试桩/未持久会话）。 }
+    FJournal: TRunJournal;
+    function BeginJournal(const AUserMessage: TMessage): string;
+    procedure FinishJournal(const ATurnId, AErr: string);
     function BuildVisibleTools(out ATools: TToolSpecArray): Integer;
     function RunOneToolCall(const ACall: TToolCall; out APart: TPart;
       var AHookStop: Boolean): Boolean;
@@ -302,6 +307,8 @@ type
     procedure SetAllowed(AFn: TTurnAllowedFn);
     { P3-bp-wire：装断点 registry（全量替换；空即清零，默认无断点）。 }
     procedure SetBreakpoints(const R: TBreakpointRegistry);
+    { T-32：装运行意图日志（nil = 关闭；journal 失败永不挡 turn）。 }
+    procedure SetJournal(AJournal: TRunJournal);
   end;
 
   { K74 异步 turn：一次 turn 编排在**栈帧之外**可恢复。
@@ -348,6 +355,8 @@ type
     FOnDoneCtx: Pointer;
     FRefs: Integer;
     FRefMut: INativeMutex;
+    { T-32：本 turn 的 journal intent id（'' = 未入账）。 }
+    FJournalTurn: string;
     procedure StepBody;
     procedure DoPrepare;
     { 相内一律用 AFlow 回话（同 TRequestMachine 的纪律，见那边的注释）：
@@ -375,6 +384,8 @@ type
     function Drive: Boolean;
     function IsFinished: Boolean;
     procedure SetDone(AProc: TProcDone; ACtx: Pointer);
+    { T-32：挂本 turn 的 journal intent id（Drive 前由 runner 装入）。 }
+    procedure SetJournalTurn(const ATurnId: string);
     { 异常收场的原因（空=正常完成）。诊断与上层问责用。 }
     property LastError: string read FErr;
     procedure Retain; inline;
@@ -1684,6 +1695,11 @@ begin
   FOnDoneCtx := ACtx;
 end;
 
+procedure TTurnMachine.SetJournalTurn(const ATurnId: string);
+begin
+  FJournalTurn := ATurnId;
+end;
+
 { H-E 反哺候选落位：关停期许可谓词装配面（默认 nil = 永许，行为零变；
   server 由 agent 侧 `StartTurnMachine` 入口装 `PumpSubmitAllowed` 回调）。 }
 procedure TTurnRunner.SetAllowed(AFn: TTurnAllowedFn);
@@ -1694,6 +1710,44 @@ end;
 procedure TTurnRunner.SetBreakpoints(const R: TBreakpointRegistry);
 begin
   FBreakpoints := R;
+end;
+
+procedure TTurnRunner.SetJournal(AJournal: TRunJournal);
+begin
+  FJournal := AJournal;
+end;
+
+{ T-32：turn 准入前落 intent。prompt 取纯文本 parts；会话消息数作为
+  「崩溃后续跑前应丢弃的尾部消息」基线。任何 journal 异常都吞掉——
+  journal 是恢复提示，永不挡 turn。 }
+function TTurnRunner.BeginJournal(const AUserMessage: TMessage): string;
+var
+  Prompt: string;
+  I: Integer;
+begin
+  Result := '';
+  if FJournal = nil then
+    Exit;
+  Prompt := '';
+  for I := 0 to High(AUserMessage.Parts) do
+    if AUserMessage.Parts[I].Kind = pkText then
+      Prompt := Prompt + AUserMessage.Parts[I].Text;
+  try
+    FJournal.BeginTurn(Prompt, FCtx.Session.MessageCount, Result);
+  except
+    Result := '';
+  end;
+end;
+
+procedure TTurnRunner.FinishJournal(const ATurnId, AErr: string);
+begin
+  if (FJournal = nil) or (ATurnId = '') then
+    Exit;
+  try
+    FJournal.FinishTurn(ATurnId, AErr);
+  except
+    { 终态落盘失败不改变 turn 结果；未收尾 intent 会在下次扫描出现。 }
+  end;
 end;
 
 procedure TTurnMachine.EnterSegment;
@@ -1735,6 +1789,9 @@ begin
     Exit;                        { 已终态：钩子与 owner 票都已发过 }
   if AErr <> '' then
     FErr := AErr;
+  { T-32：终态先入 journal（幂等；StopNow 的 First 守卫保证只落一次）。
+    异常文本只决定 done/failed，不落全文。 }
+  FRunner.FinishJournal(FJournalTurn, FErr);
   P := FOnDone;
   C := FOnDoneCtx;
   FOnDone := nil;
@@ -2031,6 +2088,7 @@ var
   M: TTurnMachine;
 begin
   M := TTurnMachine.Create(Self, AUserMessage, nil, nil);
+  M.SetJournalTurn(BeginJournal(AUserMessage));
   try
     M.Retain;      { 执行票：保证 Drive 期间机器不被收尾钩子带走 }
     { 异常照样往上抛（同步路的错误语义：调用方负责把它变成错误响应），
@@ -2067,6 +2125,7 @@ begin
   if (FAllowed <> nil) and not FAllowed() then
     Exit(nil);
   Result := TTurnMachine.Create(Self, AUserMessage, APump, ATurnPool);
+  Result.SetJournalTurn(BeginJournal(AUserMessage));
   Result.SetDone(AOnDone, AOnDoneCtx);
   Result.Retain;   { 执行票：首段跑完归还（挂起）或转交续跑任务 }
   { 首段异常**不**上抛：钩子已挂上，上抛会让调用方（agent）再自兜一条错误

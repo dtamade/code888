@@ -50,6 +50,7 @@ git --version && make --version
 | `code888 worktree remove <id>` | **删托管树**：未知 id → 退出 1；打印 `removed <id>` |
 | `code888 worktree apply <id> [--mode commits\|patch\|dirty\|three_way]` | **应用托管树**：缺省 `commits`（ worktree 内 staged 变更提交）；`patch` 落盘 `.code888/patches/<id>.patch`；`dirty` 默认禁用 → 退出 2（附启用提示）；未知 id → 退出 1；重复 `--mode`/显式空值/坏词面 → 退出 1；v1 仅 plain |
 | `code888 session rewind --session <id> --to <n>` | **回滚到第 n 个 user turn（T-32）**：保留前 n 个 user turn，`0` = 全丢；只追加 `checkpoint_rolled_back` 标记与 pre-rollback 点，不改写 `events.jsonl`；plain `rewound … dropped=… kept=… fs_restored=0 git_restored=0`，`--format json` 同字段；退出 0/1（用法/未知/越界/无可回滚）/2（损坏或回滚失败） |
+| `code888 session recover --session <id> [--retry <turn> \| --abandon <turn>]` | **崩溃续跑（T-32）**：缺省列出 kill -9 后未收尾 turn（`tN messages=… latest=… prompt_cut=… prompt=…`；`--format json` 同字段）；`--retry <turn>` 仅限末条 intent，折叠残留消息后以独立进程重跑原始 prompt 并回传退出码；`--abandon <turn>` 幂等退役；退出 0/1（用法/未知/无此 turn/门禁拒绝）/2（损坏或 journal 读写失败）；`jsonl` → 1 |
 
 ### 2.1 会话旗标（全局，互斥，可与子命令组合）
 
@@ -63,7 +64,7 @@ git --version && make --version
 
 - `--config <path>`：显式配置（任意位置；重复/缺值 → 1；加载/校验失败 → 3）
 - `--tools`：装配 Phase 3 工具集（仅 analyze 与 `server lsp`/`server daemon` 消费；域外带旗 → 退出 1；exec 仍受白名单裁决）
-- `--format plain|json|jsonl`：非交互输出格式（analyze 全支持；doctor/session list/session state/session rewind 仅 plain|json，jsonl → 退出 1；worktree v1 仅 plain，显式传 json/jsonl → 退出 1；其余命令带非 plain `--format` → 退出 1；重复 `--format` → 退出 1）
+- `--format plain|json|jsonl`：非交互输出格式（analyze 全支持；doctor/session list/session state/session rewind/session recover 仅 plain|json，jsonl → 退出 1；worktree v1 仅 plain，显式传 json/jsonl → 退出 1；其余命令带非 plain `--format` → 退出 1；重复 `--format` → 退出 1）
 - `--allow/--deny <class…>`：权限规则参数（analyze 与 `permission rules` 消费，映射 PermissionClass；空 = 全拒不变；域外带旗 → 退出 1）
 - `--output-last-message`：只打印末条 assistant（B177：解析即剥离，plain 缺省本就只打末条；analyze 外带旗 → 退出 1）
 - `--provider <name>`：模型供应商（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；仅 analyze 消费，缺省 fake；未知名/缺 key/显式空 → 退出 1；真供应商密钥走 `CODE888_*_API_KEY` 环境变量；B188：生效名记入会话，同会话续跑（`-c`/`-r`/`-s`）omit 即继承不断模型，显式与记录冲突 → 退出 1）

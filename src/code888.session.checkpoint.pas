@@ -181,6 +181,10 @@ type
 
 function EmptyCheckpoint: TCheckpoint;
 function IsValidCheckpointId(const AId: string): Boolean;
+{ T-32：崩溃续跑前丢弃 intent 水位（AKeepMessages）之后的残留消息，
+  追加 `resume_partial` marker；无残留零动作。返回丢弃条数。 }
+function DropResumePartial(ASession: TSession; AKeepMessages: Integer;
+  const ATurn: string): Integer;
 { S-T4 分词单源：门测直驱（委托 index.FtsTokenize；实现见实现区）。 }
 function CkptFtsTokenize(const S: string; out ATokens: TStringArray): Boolean;
 { R726 git 恢复失败文案单源（RollbackTurns/RollbackTo 双腿手写，改词须两改；
@@ -242,6 +246,22 @@ begin
   Result.PatchTruncated := False;
   SetLength(Result.Files, 0);
   Result.FilesTruncated := False;
+end;
+
+function DropResumePartial(ASession: TSession; AKeepMessages: Integer;
+  const ATurn: string): Integer;
+begin
+  Result := 0;
+  if ASession = nil then
+    Exit;
+  Result := ASession.MessageCount - AKeepMessages;
+  if Result <= 0 then
+  begin
+    Result := 0;
+    Exit;
+  end;
+  ASession.DropRolledBack(Result, 'journal:' + ATurn, 'resume_partial',
+    False, False);
 end;
 
 function IsValidCheckpointId(const AId: string): Boolean;

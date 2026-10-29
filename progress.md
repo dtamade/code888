@@ -12432,3 +12432,30 @@
 - 结论：T-32 ①（rewind 接线）完成：配置键消费、CLI/TUI 双端可用、轨迹语义零改、FS/git 不恢复的边界在输出与文档中诚实标注。未完成：② 运行层 journal/崩溃续跑（批 2）。
 - 提交：`feat(runtime): T-32 rewind CLI/TUI`（本行随轮提交）；`docs(round): R854` 紧随。
 - 下一步：**T-32 批 2**——`runtime.journal` 追加意图日志 + 恢复扫描 + 显式续跑/放弃 + kill -9 演练 + 幂等门测。
+
+## R855 T-32 批 2：运行层 journal 崩溃续跑 + session recover（kill -9 恢复链）
+
+- 时间：开始 2026-10-29 17:55，结束 2026-10-29 19:20（CST，UTC+8；批 2 实现跨上下文压缩，本段收口）。
+- 目标：turn 准入前落 intent、收尾落终态；kill -9 后可扫描未收尾 turn，并显式 retry/abandon；幂等、默认不自动重放。
+- 改动：
+  - 新 `src/code888.runtime.journal.pas`（673 行）：`<PersistDir>/.run/journal.jsonl` 追加式 JSONL（`turn_intent`/`turn_done`/`turn_failed`/`turn_abandoned`/`turn_resumed` + `seq/turn/key/prompt/state/messages/prompt_cut/hash`）；FNV-1a64 幂等键 `session#10turn#10prompt` + 逐行 hash 校验（坏行/伪造行扫描跳过）；进程内 `INativeMutex` + 跨进程 `IFile.Lock`，每行 Write、每 32 条 Sync；prompt 上限 65536 B（截断置 `prompt_cut`）；文件惰性创建。
+  - `src/code888.runtime.turn.pas`：`TTurnRunner.Run/RunMachine` 准入前 `BeginTurn`；`TTurnMachine.StopNow` 统一终态（异常路径同样经过）；journal 失败永不挡 turn。
+  - `src/code888.runtime.cluster.pas`：`BindSession` 随会话建/换 journal（未持久会话 nil；构造失败退化 nil），析构先解绑再释放。
+  - `src/code888.cli.base.pas` / `cli.parse.pas` / `cli.pas` / `cli.format.pas`：`ccSessionRecover` 枚举/别名/分发/帮助；`ParseRecoverOptions` 严格校验（`--session` 必需；`--retry`/`--abandon` 互斥且至多一个；turn 接受 `tN`/`N` 归一；重复/空值/非法/未知一律 rc 1）；jsonl 拒。
+  - `src/code888.cli.sessionops.pas`：`CliSessionRecover`——列表（plain/json）；`--abandon` 幂等；`--retry` 仅限末条 intent、截断 prompt 拒跑，先 `ClaimResume` + `DropResumePartial` 折叠残留，再以独立子进程 `code888 --local -r <id> analyze <prompt>` 重跑并回传退出码；退出 0/1/2。
+  - `src/code888.cli.analyze.pas`：本地 analyze 载入会话后扫描 journal，有未收尾即 stderr 提示 `session recover`（RPC 路径不打）。
+  - `src/code888.session.checkpoint.pas` + `src/code888.session.pas`：新 `DropResumePartial`（C1 收敛：cli 不直写消息轨；内部 `DropRolledBack`，id `journal:<turn>`、label `resume_partial`、fs/git=false），门面 inline 转发。
+  - 门测：新 `tests/runtime/test_journal.lpr` 11 用例；`tests/phase1/test_phase1.lpr` 新增 T-32 真二进制 e2e（kill -9 → list → retry → notice → abandon 幂等 → 门禁拒绝各码）；`Makefile` `test-runtime` 接入 `test_journal`。
+  - 文档：`docs/runtime/CONTRACT.md` §3.9.5、`docs/session/CONTRACT.md` §6.6.6、`docs/cli/CONTRACT.md`、`docs/cli/README.md`、`docs/user-guide.md`、`docs/module-registry.md`（`runtime/journal`）、`docs/plans/ROADMAP.md`、`docs/remediation.md` T-32 落地结果。
+  - 门禁：`scripts/module-allowlist.txt` +15 边（2726→2741；journal/cli/cluster/turn）。
+- 验证：
+  - `build/bin/test_journal` rc=0 —— **11 passed / 0 failed / 0 skipped**。
+  - `make test-phase1` rc=0 —— **226 passed / 0 failed / 0 skipped**（T-32 recover e2e 3.45s）。
+  - `make test-session` rc=0 —— 串行腿全绿 + `SESSION-SHARD: ran=13 fail=0`。
+  - `build/bin/test_checkpoint_wire` rc=0 —— **7 passed / 0 failed / 0 skipped**。
+  - `FULL=1 make test` rc=0 —— **71 套件 3338/0/6**（6 = `test_http` DEFERRED 既有）。
+  - 静态门：`check-modules` PASS（allowlist v2 edges=2741 registered=2741 unregistered=0 expired=0）、`docs-check` all links OK、`gen-test-count` PASS（ttest_entries=3345）、`check-core-negatives` PASS。
+  - 手工 kill -9 演练（`CODE888_RUN_JOURNAL_HOLD_MS=8000`，1.5s 后 `kill -9`）：journal 见 t1 intent/done + t3 intent(messages=2)；`session recover` 列 `t3 messages=2 latest=1 prompt_cut=0 prompt=drill prompt`；`--retry t3` rc=0 输出 `fake-reply`，journal 追加 t3 resumed + t5 intent/done，list 变 `no unfinished turns`。
+- 结论：T-32 ② 完成；卡面完成标准全部达成（rewind CLI/TUI 可用 + kill-9 演练落盘 + CONTRACT 更新 + 幂等门测绿）。诚实边界：journal 是恢复提示非账本；默认不自动重放；retry 仅末条 intent；`-c` 提示仅本地路径。
+- 提交：`feat(runtime): T-32 journal 崩溃续跑 + session recover`（本行随轮提交）；`docs(round): R855` 紧随（含 R854 CHANGELOG 补滚）。
+- 下一步：**T-51b**（allowlist 转硬门 + 新单元登记）→ T-56 → T-45；E-EDITOR3 归并裁决与 worktree 清理仍待用户定夺。

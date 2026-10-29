@@ -25,6 +25,7 @@ uses
   nextpas.core.git.intf,
   nextpas.core.tui.event,
   nextpas.core.process,
+  nextpas.core.process.base,
   nextpas.core.system.sysutils,
   code888.server.rpc,
   code888.server.agent,
@@ -912,6 +913,123 @@ begin
     Outp := RunIn(Bin, ['session', 'rewind', '--session', 'nope',
       '--to', '0'], Work);
     CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32 unknown session -> 1');
+  finally
+    if OldHome <> '' then
+      platform_env_set(PAnsiChar(EnvName), PAnsiChar(OldHome))
+    else
+      platform_env_unset(PAnsiChar(EnvName));
+    try
+      RemoveAll(Home);
+    except
+    end;
+    try
+      RemoveAll(Work);
+    except
+    end;
+  end;
+end;
+
+{ T-32：运行层 journal CLI e2e（kill -9 恢复演练）——崩溃残留 intent 可列出，
+  `-c` 本地续跑前提示，`--retry` 认领并重跑原始 prompt，`--abandon` 幂等退役。 }
+procedure TestT32JournalCli;
+var
+  Home, Work, Bin, SessId, Turn, FirstLine: string;
+  Outp: TProcessOutput;
+  Child: IChild;
+  EnvName, OldHome: AnsiString;
+
+  function FirstToken(const S: string): string;
+  var
+    I: Integer;
+  begin
+    Result := '';
+    for I := 1 to Length(S) do
+    begin
+      if (S[I] = ' ') or (S[I] = #9) or (S[I] = #10) or (S[I] = #13) then
+        Break;
+      Result := Result + S[I];
+    end;
+  end;
+
+  { 起一个带 journal hold 的 analyze 子进程，等 intent 落盘后 SIGKILL。 }
+  procedure CrashTurn(const APrompt: string);
+  begin
+    Child := Command(Bin).Args(['analyze', '--local', '--provider', 'replay',
+      '-s', SessId, APrompt]).Dir(Work)
+      .EnvAdd('CODE888_RUN_JOURNAL_HOLD_MS', '8000')
+      .Stdout(stNull).Stderr(stNull).Spawn;
+    MsSleep(1500);
+    Child.Kill;
+    Outp := Child.Wait;
+    Child := nil;
+  end;
+
+begin
+  Home := TmpRoot('t32j-home');
+  Work := TmpRoot('t32j-work');
+  MkdirAll(Home, PermDirDefault);
+  MkdirAll(Work, PermDirDefault);
+  Bin := T23CliBinary;
+  SessId := 't32j';
+  CheckTrue(Exists(Bin), 'T32J code888 binary present: ' + Bin);
+  EnvName := 'CODE888_HOME';
+  OldHome := platform_env_get_str('CODE888_HOME');
+  platform_env_set(PAnsiChar(EnvName), PAnsiChar(AnsiString(Home)));
+  try
+    Outp := RunIn(Bin, ['analyze', '--local', '--provider', 'replay',
+      '-s', SessId, 'seed'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32J seed turn: ' + Outp.StdErr);
+
+    { 第一次崩溃：列出未收尾 turn，随后直接续跑。 }
+    CrashTurn('resume me');
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32J list rc: ' + Outp.StdErr);
+    CheckTrue(Pos('prompt=resume me', Outp.StdOut) > 0,
+      'T32J list shows prompt: ' + Outp.StdOut);
+    CheckTrue(Pos('latest=1', Outp.StdOut) > 0, 'T32J list latest');
+    FirstLine := Outp.StdOut;
+    Turn := FirstToken(FirstLine);
+    CheckTrue((Turn <> '') and (Turn[1] = 't'), 'T32J turn id: ' + Turn);
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId,
+      '--format', 'json'], Work);
+    CheckTrue(Pos('"unfinished":[{"turn":"' + Turn + '"', Outp.StdOut) > 0,
+      'T32J list json: ' + Outp.StdOut);
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId,
+      '--retry', Turn], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32J retry rc: ' + Outp.StdErr);
+    CheckTrue(Pos('replay-reply', Outp.StdOut) > 0,
+      'T32J retry output: ' + Outp.StdOut);
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId], Work);
+    CheckTrue(Pos('no unfinished turns', Outp.StdOut) > 0,
+      'T32J list empty after retry: ' + Outp.StdOut);
+
+    { 第二次崩溃：-c 续跑前提示；放弃幂等（回滚动作幂等，不重复落事件）。 }
+    CrashTurn('notice me');
+    Outp := RunIn(Bin, ['-c', 'analyze', '--local', '--provider', 'replay',
+      'after notice'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32J notice run rc');
+    CheckTrue(Pos('unfinished turn(s)', Outp.StdErr) > 0,
+      'T32J -c notice: ' + Outp.StdErr);
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId], Work);
+    Turn := FirstToken(Outp.StdOut);
+    CheckTrue(Turn <> '', 'T32J stale turn listed');
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId,
+      '--abandon', Turn], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32J abandon rc: ' + Outp.StdErr);
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId,
+      '--abandon', Turn], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32J abandon twice -> 1');
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId,
+      '--retry', 't999'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32J retry unknown -> 1');
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId,
+      '--retry', 't1', '--abandon', 't1'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32J retry+abandon -> 1');
+    Outp := RunIn(Bin, ['session', 'recover', '--session', SessId,
+      '--format', 'jsonl'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32J jsonl -> 1');
+    Outp := RunIn(Bin, ['session', 'recover', '--session', 'nope'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32J unknown session -> 1');
   finally
     if OldHome <> '' then
       platform_env_set(PAnsiChar(EnvName), PAnsiChar(OldHome))
@@ -13173,6 +13291,7 @@ begin
   T.Test('workflow cli parse (T-31)', @TestT31WorkflowParse);
   T.Test('workflow cli e2e (T-31)', @TestT31WorkflowCli);
   T.Test('session rewind cli e2e (T-32)', @TestT32RewindCli);
+  T.Test('session recover cli e2e (T-32)', @TestT32JournalCli);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
   T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);

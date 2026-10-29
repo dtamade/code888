@@ -769,6 +769,55 @@ function GetState: SessionSnapshot;
   `msgs=2`，等值/越界/缺 `--to`/jsonl/未知会话各 1）+ `test_checkpoint_wire`
   7/0/0（配置键消费）+ `test_slash` 12/0/0 + `test_app` 37/0/0。
 
+### 3.9.5 T-32 运行层 journal：崩溃续跑与显式恢复（2026-10-29；§3.9.4 后追加，只增不改旧节）
+
+> 范围：为「进程被 kill -9」留下可恢复线索——turn 准入前落 intent、收尾落
+> 终态；恢复动作只在用户显式命令下执行。会话内容真源仍是 `events.jsonl`；
+> journal 只是恢复提示，不是账本。三仓对照：借 codex 的 turn 边界 +
+> grok 的显式恢复入口（恢复由用户发起，不自动重放）；拒 opencode 运行态
+> SQLite（D19：追加式 JSONL，可删可忽略）。实现不 `uses` 对照仓。
+
+- **位置/形状**：`<PersistDir>/.run/journal.jsonl`，追加式 JSONL，一行一条：
+  `{"v":1,"seq":N,"kind":"turn_intent|turn_done|turn_failed|turn_abandoned|turn_resumed",
+  "turn":"tN","key":"…","session":"…","prompt":"…","state":"…","messages":N,
+  "prompt_cut":false,"hash":"…"}`。`seq` 会话内单调递增（跨进程按文件尾续号）；
+  `turn` = `t<seq>`；`key` = `Fnv1a64HexStr(session + #10 + turn + #10 + prompt)`
+  （幂等键单源 `RunJournalKeyOf`）；`hash` = `Fnv1a64HexStr(kind + #10 + 语义值)`
+  （intent 取 prompt，终态取 state），坏行/伪造行在扫描时跳过。
+- **耐久**：每行一次 `Write`（kill -9 后仍在页缓存，可被恢复扫描读到）；
+  每 32 条合并一次 `Sync`（掉电兜底）。进程内 `INativeMutex` + 跨进程
+  `IFile.Lock(flkExclusive)` 串行化 seq/claim；文件惰性创建，旧会话零迁移、
+  扫描零副作用。prompt 上限 65536 字节，超出截断并置 `prompt_cut`。
+- **写点**：`TTurnRunner.Run`/`RunMachine` 在 turn 准入前 `BeginTurn`（intent）；
+  `TTurnMachine.StopNow` 在终态统一落 `turn_done`/`turn_failed`（`FFinished`
+  幂等；异常路径同样经过）。journal 失败永不挡 turn（降级为无恢复线索）。
+- **CLI**：`session recover --session <id> [--retry <turn> | --abandon <turn>]`。
+  缺省列表（plain 行 `tN  messages=N  latest=0|1  prompt_cut=0|1  prompt=…`；
+  `--format json` 信封 `{"session","unfinished":[{turn,seq,messages,prompt_cut,
+  latest,prompt}]}`）；无未收尾 → `no unfinished turns: <id>`。
+  `--abandon <turn>` 追加 `turn_abandoned`（幂等：二次调用 rc 1，零重复事件）。
+  `--retry <turn>` 仅接受 journal 最后一条 intent（`latest=1`；否则 rc 1 提示先
+  `session rewind`），`prompt_cut=1` 拒跑（不猜补）；先 `ClaimResume` 落
+  `turn_resumed`（同 key 只一次）→ `DropResumePartial` 把 intent 水位之后的
+  残留消息折叠为 `resume_partial` marker（不重写历史）→ 独立子进程
+  `code888 --local -r <id> analyze <prompt>`（继承 stdio；json 模式透传
+  `--format json`），父进程回传子进程退出码（非正常退出 → 2）。
+  退出码：0 成功；1 用法/未知会话/无此未收尾 turn/门禁拒绝；2 会话损坏或
+  journal 读写失败。`--format jsonl` → 1。
+- **提示**：本地 analyze（`-c/-r/-s` 载入会话后）扫描 journal，有未收尾即向
+  stderr 打一行 `note: session <id> has N unfinished turn(s); run 'code888
+  session recover --session <id>' to inspect`；daemon/RPC 路径不打。默认
+  不自动重放（恢复是用户决定）。
+- **演练钩子**：`CODE888_RUN_JOURNAL_HOLD_MS=<ms>`（仅门测/演练；生产不设）
+  在 intent 落盘后休眠，用于制造 kill -9 窗口。
+- **诚实边界**：journal 缺失/坏行 = 无未完成工作（fail-open 提示）；终态写入
+  前崩溃的 turn 会持续显示未完成，直到 `--retry`/`--abandon`；`--retry` 只
+  覆盖「最后一条 intent」，其后已有新 turn 时须先 rewind（不猜测交错历史）。
+- **门测**：`test_journal` 11/0/0（生命周期/失败终态/放弃与认领幂等/坏行容忍/
+  键稳定/prompt 截断/跨重开 seq/latest 标记/空 PersistDir/1000 条扫描
+  ≤2000 ms）+ `test_phase1` **226/0/0**（T-32 真二进制 e2e：kill -9 → list →
+  retry → notice → abandon 幂等 → 门禁拒绝各码）。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

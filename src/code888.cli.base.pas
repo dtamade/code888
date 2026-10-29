@@ -27,6 +27,7 @@ type
     ccSessionList,
     ccSessionState,
     ccSessionRewind,
+    ccSessionRecover,
     ccExport,
     ccWorktreeList,
     ccWorktreeCreate,

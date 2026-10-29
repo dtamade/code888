@@ -39,6 +39,7 @@ uses
   code888.runtime.state,
   code888.runtime.ops,
   code888.runtime.turn,
+  code888.runtime.journal,
   code888.runtime.hosts,
   code888.runtime.inbox,
   code888.runtime.compact,
@@ -109,6 +110,8 @@ type
     { T-31 workflow 配置层（workflow.enabled 走 runtime.workflow 全局开关；
       max_steps=0 表示不额外限步，>0 为绝对 phase 上限） }
     FCWorkflowMaxSteps: Integer;
+    { T-32 运行意图日志（随会话绑定重建；非持久会话为 nil） }
+    FCRunJournal: TRunJournal;
     procedure MaybeCheckpointPrompt;
   public
     constructor Create(AIdFn: TClusterIdFn; ANowFn: TClusterNowFn);
@@ -362,6 +365,11 @@ begin
   FCShared := nil;
   FCState.Free;
   FCState := nil;
+  { T-32：journal 先解绑 runner 再释放（runner 生命周期由簇持有）。 }
+  if FCTurnRunner <> nil then
+    FCTurnRunner.SetJournal(nil);
+  FCRunJournal.Free;
+  FCRunJournal := nil;
   FCRetry.Free;
   FCRetry := nil;
   FCBudget.Free;
@@ -385,6 +393,23 @@ end;
 procedure TRuntimeCluster.BindSession(ASession: TSession);
 begin
   FCSession := ASession;
+  { T-32：journal 随会话绑定重建；未持久会话/无目录 = nil（零行为）。 }
+  if FCTurnRunner <> nil then
+    FCTurnRunner.SetJournal(nil);
+  FCRunJournal.Free;
+  FCRunJournal := nil;
+  if (ASession <> nil) and ASession.PersistEnabled and
+    (ASession.PersistDir <> '') then
+  begin
+    try
+      FCRunJournal := TRunJournal.Create(ASession.Id, ASession.PersistDir);
+    except
+      { journal 是恢复提示：构造失败退化为无日志，不挡会话绑定。 }
+      FCRunJournal := nil;
+    end;
+    if FCTurnRunner <> nil then
+      FCTurnRunner.SetJournal(FCRunJournal);
+  end;
   if FCEnv <> nil then
     FCEnv.BindSession(ASession);
   if FCBudget <> nil then

@@ -28,6 +28,13 @@ function CliSessionState(const ARest: array of string; const Fmt: string): Integ
   退出码：0 成功；1 用法错/未知会话/越界/无可回滚；2 损坏或回滚失败。 }
 function CliSessionRewind(const ARest: array of string;
   const Fmt: string): Integer;
+{ T-32：session recover（运行层 journal：kill -9 后的未收尾 turn）。
+  缺省列出未收尾 turn；--retry <turn> 丢弃该 turn 的残留消息后重跑原始
+  prompt（仅最新未收尾 turn；截断 prompt 拒跑）；--abandon <turn> 幂等退役。
+  退出码：0 成功；1 用法错/会话不存在/无可恢复 turn/门禁拒绝；2 损坏或
+  journal 读写失败。 }
+function CliSessionRecover(const ARest: array of string;
+  const Fmt: string): Integer;
 { Wave 4 刀 18：脱敏导出（ARest 旗标 + AShareCfg=配置 share 串，可空；
   脱敏默认开；--share-link 走三态门；--out 落盘否则 stdout） }
 function CliExport(const ARest: array of string;
@@ -86,10 +93,14 @@ uses
   nextpas.core.json.types,
   nextpas.core.json.value,
   nextpas.core.json.builder,
+  nextpas.core.process,
+  nextpas.core.process.base,
+  nextpas.core.text.utf8,
   code888.cli.parse,
   code888.protocol,
   code888.session,
   code888.session.export,
+  code888.runtime.journal,
   code888.cli.format,
   code888.server.discover,
   code888.server.udsrpc,
@@ -670,6 +681,203 @@ begin
         ' fs_restored=0 git_restored=0');
     Exit(0);
   finally
+    Sess.Free;
+  end;
+end;
+
+{ T-32：未收尾 turn 的列表预览（单行、UTF-8 安全截断）。 }
+function RecoverPromptPreview(const S: string; AMaxBytes: Integer): string;
+var
+  I: Integer;
+  OneLine: string;
+begin
+  OneLine := '';
+  for I := 1 to Length(S) do
+  begin
+    if (S[I] = #10) or (S[I] = #13) then
+      Break;
+    OneLine := OneLine + S[I];
+  end;
+  Result := UTF8SafeTruncate(OneLine, AMaxBytes);
+end;
+
+function RecoverFindEntry(const AList: TRunJournalUnfinishedArray;
+  const ATurn: string; out AEntry: TRunJournalUnfinished): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(AList) do
+    if AList[I].Turn = ATurn then
+    begin
+      AEntry := AList[I];
+      Exit(True);
+    end;
+end;
+
+{ T-32：session recover（运行层 journal）。kill -9 后 journal 里残留的
+  turn_intent 是唯一恢复线索；恢复动作只在显式 --retry/--abandon 下执行，
+  缺省只列清单（诚实展示，不自动重放）。--retry 走独立子进程
+  `code888 --local -r <id> analyze <prompt>`：与手工续跑同一条本地路径，
+  父进程先把该 intent 之后的残留消息按 DropRolledBack 折叠掉（不重写历史）。 }
+function CliSessionRecover(const ARest: array of string;
+  const Fmt: string): Integer;
+var
+  SessId, Action, Turn, Err, Key: string;
+  Sess: TSession;
+  J: TRunJournal;
+  L: TRunJournalUnfinishedArray;
+  E: TRunJournalUnfinished;
+  I, Rc: Integer;
+  B: IJsonBuilder;
+  Outp: TProcessOutput;
+begin
+  if not ParseRecoverOptions(ARest, SessId, Action, Turn, Err) then
+  begin
+    WriteLn(StdErr, 'error: session recover: ', Err);
+    Exit(1);
+  end;
+  try
+    Sess := LoadSessionById(Code888Home, SessId);
+  except
+    on ENotFound: ESessionNotFound do
+    begin
+      WriteLn(StdErr, 'error: session recover: session not found: ', SessId);
+      Exit(1);
+    end;
+    on EUnreadable: ESessionError do
+    begin
+      WriteLn(StdErr, 'error: session recover: session unreadable: ', SessId);
+      Exit(2);
+    end;
+  end;
+  J := nil;
+  try
+    try
+      J := TRunJournal.Create(Sess.Id, Sess.PersistDir);
+      L := J.ScanUnfinished;
+    except
+      WriteLn(StdErr, 'error: session recover: journal unreadable');
+      Exit(2);
+    end;
+    if Action = '' then
+    begin
+      if Fmt = 'json' then
+      begin
+        B := JsonBuilder(256);
+        B.BeginObject;
+        B.Key('session'); B.Str(Sess.Id);
+        B.Key('unfinished'); B.BeginArray;
+        for I := 0 to High(L) do
+        begin
+          B.BeginObject;
+          B.Key('turn'); B.Str(L[I].Turn);
+          B.Key('seq'); B.Int(L[I].Seq);
+          B.Key('messages'); B.Int(L[I].Messages);
+          B.Key('prompt_cut'); B.Bool(L[I].PromptCut);
+          B.Key('latest'); B.Bool(L[I].Latest);
+          B.Key('prompt'); B.Str(L[I].Prompt);
+          B.EndObject;
+        end;
+        B.EndArray;
+        B.EndObject;
+        WriteLn(B.ToString);
+      end
+      else if Length(L) = 0 then
+        WriteLn('no unfinished turns: ', Sess.Id)
+      else
+        for I := 0 to High(L) do
+          WriteLn(L[I].Turn, '  messages=', L[I].Messages,
+            '  latest=', Ord(L[I].Latest),
+            '  prompt_cut=', Ord(L[I].PromptCut),
+            '  prompt=', RecoverPromptPreview(L[I].Prompt, 120));
+      Exit(0);
+    end;
+    if not RecoverFindEntry(L, Turn, E) then
+    begin
+      WriteLn(StdErr, 'error: session recover: no unfinished turn: ', Turn);
+      Exit(1);
+    end;
+    if Action = 'abandon' then
+    begin
+      if not J.Abandon(Turn) then
+      begin
+        WriteLn(StdErr, 'error: session recover: abandon refused: ', Turn);
+        Exit(1);
+      end;
+      if Fmt = 'json' then
+      begin
+        B := JsonBuilder(128);
+        B.BeginObject;
+        B.Key('session'); B.Str(Sess.Id);
+        B.Key('action'); B.Str('abandon');
+        B.Key('turn'); B.Str(Turn);
+        B.EndObject;
+        WriteLn(B.ToString);
+      end
+      else
+        WriteLn('abandoned ', Turn);
+      Exit(0);
+    end;
+    { retry 门禁：只有 journal 末条 intent 可续跑（其后已有新 turn 则须先
+      rewind）；截断 prompt 不接受猜补。 }
+    if not E.Latest then
+    begin
+      WriteLn(StdErr, 'error: session recover: turn ', Turn,
+        ' is stale (newer turns exist); run session rewind first');
+      Exit(1);
+    end;
+    if E.PromptCut then
+    begin
+      WriteLn(StdErr, 'error: session recover: turn ', Turn,
+        ' prompt was truncated; retry refused');
+      Exit(1);
+    end;
+    try
+      if not J.ClaimResume(Turn, Key) then
+      begin
+        WriteLn(StdErr, 'error: session recover: retry refused: ', Turn);
+        Exit(1);
+      end;
+      J.Flush;
+    except
+      WriteLn(StdErr, 'error: session recover: journal write failed');
+      Exit(2);
+    end;
+    { 残留折叠归 checkpoint 写侧单源（C1：cli 不直写消息轨）。 }
+    try
+      DropResumePartial(Sess, E.Messages, Turn);
+    except
+      WriteLn(StdErr, 'error: session recover: drop partial failed');
+      Exit(2);
+    end;
+    { 交给独立进程：与手工 `--local -r` 续跑同一条路径；格式旗标透传，
+      stdout/stderr 直连终端（结果归子进程，父进程只回传退出码）。 }
+    Sess.Free;
+    Sess := nil;
+    J.Free;
+    J := nil;
+    try
+      if Fmt = 'json' then
+        Outp := Command(Executable).Args(['--local', '-r', SessId, '--format',
+          'json', 'analyze', E.Prompt]).Dir(GetCwd)
+          .Stdin(stInherit).Stdout(stInherit).Stderr(stInherit).Status
+      else
+        Outp := Command(Executable).Args(['--local', '-r', SessId, 'analyze',
+          E.Prompt]).Dir(GetCwd)
+          .Stdin(stInherit).Stdout(stInherit).Stderr(stInherit).Status;
+    except
+      WriteLn(StdErr, 'error: session recover: failed to spawn continue process');
+      Exit(2);
+    end;
+    if Outp.Status = psExited then
+      Rc := Outp.ExitCode
+    else
+      Rc := 2;
+    Exit(Rc);
+  finally
+    J.Free;
+    J := nil;
     Sess.Free;
   end;
 end;

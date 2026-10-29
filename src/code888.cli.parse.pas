@@ -62,6 +62,11 @@ function ParseStateOptionsTcp(const ARest: array of string; out ASession: string
   重复/空值/非整数/越界/未知一律 False + AErr。 }
 function ParseRewindOptions(const ARest: array of string; out ASession: string;
   out AToTurn: Integer; out AErr: string): Boolean;
+{ T-32：recover 旗标纯解析（--session 必需；--retry <turn> 与
+  --abandon <turn> 互斥且至多一个；两者皆缺 = 列表模式。turn 接受 tN 或
+  N，归一为 tN；重复/空值/非法/未知一律 False + AErr）。 }
+function ParseRecoverOptions(const ARest: array of string;
+  out ASession, AAction, ATurn: string; out AErr: string): Boolean;
 { M14-L5-② T-X2：远端端点纯解析（只认 --addr/--port；空 Rest 即本地态
   AHasTcp=False；未知项一律 False + AErr；--uds 禁止，互斥由调用方判）。 }
 function ParseTcpEndpointOptions(const ARest: array of string;
@@ -318,6 +323,29 @@ end;
 function CliRewindToInvalidText(const AValue: string): string; inline;
 begin
   Result := kCliRewindToInvalidPrefix + AValue;
+end;
+
+  { T-32 recover 叶常量唯一文本环（未知旗标前缀 + 互斥 + turn 非法；
+    ParseRecoverOptions 单腿同词消费，门测同词钉住）。 }
+const
+  kCliUnknownRecoverFlagPrefix = 'unknown recover flag: ';
+  kCliRecoverMutexText = '--retry and --abandon are mutually exclusive';
+  kCliRecoverTurnInvalidPrefix = 'turn id must be tN or N: ';
+
+{ T-32 recover 纯函数（叶常量唯一文本环） }
+function CliUnknownRecoverFlagText(const AOpt: string): string; inline;
+begin
+  Result := kCliUnknownRecoverFlagPrefix + AOpt;
+end;
+
+function CliRecoverMutexText: string; inline;
+begin
+  Result := kCliRecoverMutexText;
+end;
+
+function CliRecoverTurnInvalidText(const AValue: string): string; inline;
+begin
+  Result := kCliRecoverTurnInvalidPrefix + AValue;
 end;
 
   { P2-142 uds 路径叶常量唯一文本环（双后缀；
@@ -1026,6 +1054,17 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'recover') then
+    begin
+      { T-32：session recover（运行层 journal 未收尾 turn：列表 / --retry /
+        --abandon；旗标细解析下沉 ParseRecoverOptions）。 }
+      Cmd := ccSessionRecover;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     Cmd := ccUnknown;
     Result := 1;
     Exit;
@@ -1718,6 +1757,126 @@ begin
   if not ToSeen then
   begin
     AErr := CliRewindToRequiredText;
+    Exit;
+  end;
+  Result := True;
+end;
+
+{ T-32：recover 旗标纯解析实现（--session 必需；--retry/--abandon 互斥；
+  turn 归一：'t12'/'12' → 't12'，非正整数即拒）。 }
+function ParseRecoverOptions(const ARest: array of string;
+  out ASession, AAction, ATurn: string; out AErr: string): Boolean;
+var
+  I, E, N: Integer;
+  SessSeen, RetrySeen, AbandonSeen: Boolean;
+
+  function TakeTurn(const AValue: string; out ANorm: string): Boolean;
+  var
+    S: string;
+    V, EV: Integer;
+  begin
+    Result := False;
+    ANorm := '';
+    S := Trim(AValue);
+    if (S <> '') and ((S[1] = 't') or (S[1] = 'T')) then
+      S := Copy(S, 2, Length(S));
+    if S = '' then
+      Exit;
+    V := 0;
+    Val(S, V, EV);
+    if (EV <> 0) or (V <= 0) then
+      Exit;
+    ANorm := 't' + IntToStr(V);
+    Result := True;
+  end;
+
+begin
+  Result := False;
+  ASession := '';
+  AAction := '';
+  ATurn := '';
+  AErr := '';
+  SessSeen := False;
+  RetrySeen := False;
+  AbandonSeen := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--session' then
+    begin
+      if SessSeen then
+      begin
+        AErr := CliDuplicateText('--session');
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := CliRequiresValueText('--session');
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := CliRequiresNonEmptyText('--session');
+        Exit;
+      end;
+      ASession := ARest[I];
+      SessSeen := True;
+    end
+    else if (ARest[I] = '--retry') or (ARest[I] = '--abandon') then
+    begin
+      if (ARest[I] = '--retry') and RetrySeen then
+      begin
+        AErr := CliDuplicateText('--retry');
+        Exit;
+      end;
+      if (ARest[I] = '--abandon') and AbandonSeen then
+      begin
+        AErr := CliDuplicateText('--abandon');
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := CliRequiresValueText(ARest[I]);
+        Exit;
+      end;
+      Inc(I);
+      if Trim(ARest[I]) = '' then
+      begin
+        AErr := CliRequiresNonEmptyText(ARest[I - 1]);
+        Exit;
+      end;
+      if not TakeTurn(ARest[I], ATurn) then
+      begin
+        AErr := CliRecoverTurnInvalidText(Trim(ARest[I]));
+        Exit;
+      end;
+      if ARest[I - 1] = '--retry' then
+      begin
+        RetrySeen := True;
+        AAction := 'retry';
+      end
+      else
+      begin
+        AbandonSeen := True;
+        AAction := 'abandon';
+      end;
+    end
+    else
+    begin
+      AErr := CliUnknownRecoverFlagText(ARest[I]);
+      Exit;
+    end;
+    Inc(I);
+  end;
+  if ASession = '' then
+  begin
+    AErr := CliSessionRequiredText;
+    Exit;
+  end;
+  if RetrySeen and AbandonSeen then
+  begin
+    AErr := CliRecoverMutexText;
     Exit;
   end;
   Result := True;

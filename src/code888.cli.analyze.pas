@@ -57,6 +57,7 @@ uses
   code888.provider.routing,
   code888.runtime,
   code888.runtime.env,
+  code888.runtime.journal,
   code888.runtime.ops,
   code888.tools.mcp.store,
   code888.session,
@@ -191,6 +192,27 @@ begin
   WriteLn(StdErr, 'error: analyze: daemon: ', Turn.ErrorMessage,
     ' (code ', Turn.ErrorCode, ')');
   Exit(AnalyzeTurnErrToExit(Turn.ErrorCode, Turn.ErrorMessage));
+end;
+
+{ T-32：本地续跑前提示运行层 journal 残留（只提示，不自动重放；RPC 路径
+  由 daemon 侧负责）。journal 缺失/不可读 = 无提示（恢复是增强不是门）。 }
+procedure NotifyUnfinishedTurns(const ASess: TSession);
+var
+  L: TRunJournalUnfinishedArray;
+begin
+  if (ASess = nil) or (not ASess.PersistEnabled) or
+    (ASess.PersistDir = '') then
+    Exit;
+  try
+    L := RunJournalScan(ASess.Id, ASess.PersistDir);
+  except
+    Exit;
+  end;
+  if Length(L) = 0 then
+    Exit;
+  WriteLn(StdErr, 'note: session ', ASess.Id, ' has ', Length(L),
+    ' unfinished turn(s); run ''code888 session recover --session ',
+    ASess.Id, ''' to inspect');
 end;
 
 function CliAnalyze(const ARest: array of string; SessMode: TCliSessionMode;
@@ -345,6 +367,7 @@ begin
       end;
     end;
   end;
+  NotifyUnfinishedTurns(Sess);
   if ProvSeen then
     EffProviderName := CanonicalProviderName(ReqProvider)
   else if Sess.ProviderName <> '' then

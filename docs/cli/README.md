@@ -44,6 +44,7 @@ type
     ccSessionList,    // code888 session list（L2：RPC 优先、本地兜底；daemon 可达走 state/get 列表形 source=daemon，不可达回退 D19 本地直读）
     ccSessionState,   // code888 session state --session <id>（L2-3：RPC 优先、本地兜底；daemon 可达走 state/get 单快照形 source=daemon，缺席 -32602 映退出 1；不可达回退跨 key 本地直读 source=local）
     ccSessionRewind,  // code888 session rewind --session <id> --to <n>（T-32：保留前 n 个 user turn，0 = 全丢；只追加 checkpoint_rolled_back，不改写 events.jsonl；退出 0/1/2）
+    ccSessionRecover, // code888 session recover --session <id> [--retry <turn>|--abandon <turn>]（T-32：kill -9 未收尾 turn 的列表/重跑/放弃；retry 走独立子进程，退出 0/1/2）
     ccExport,         // code888 export --session <id> [--out][--raw][--share-link]（刀 18：脱敏全量导出，脱敏默认开；link 恒拒；L2-2：RPC 优先本地兜底，走 session/export）
     ccWorktreeList,   // code888 worktree list（B154：cwd 仓库托管树列表）
     ccWorktreeCreate, // code888 worktree create <name> [--ref][--materializer]（B154）
@@ -94,6 +95,7 @@ function RunCli(args: array of string): int;
 9f. 匹配 `mcp list|status` → 返回 `ccMcpList`/`ccMcpStatus`（T-24：无位置参数；`--format plain|json` 由全局格式层解析；配置非法 → 3；单 server 失败仅 stderr，退出 0）
 9g. 匹配 `workflow list|run|status` → 返回 `ccWorkflowList`/`ccWorkflowRun`/`ccWorkflowStatus`（T-31：规格在 `<repo>/.code888/workflows/<name>.json`；list 按 name 升序、坏文件 `!` 行仍 0；run 默认会话 `workflow-<name>`，`--file` 逃生口，`--provider` 可指定，`workflow.enabled=false` → 具名 1 且零副作用；status 只读、缺会话不建；三式仅 `--format plain|json`，jsonl → 1）
 9h. 匹配 `session rewind` → 返回 `ccSessionRewind`（T-32：`--session <id>` + `--to <n>` 必需；`--to` = 保留前 n 个 user turn，`0` 全丢；回滚复用 `TCheckpointManager.RollbackTurns`，只追加 `checkpoint_rolled_back` 与 pre-rollback 点；生产层无 checkpoint host → `fs_restored=false/git_restored=false`；退出 0/1/2，jsonl → 1）
+9i. 匹配 `session recover` → 返回 `ccSessionRecover`（T-32：缺省列出 journal 中未收尾 turn；`--retry <turn>` 仅限末条 intent，先落 `turn_resumed` + 折叠残留消息，再以独立子进程 `--local -r` 重跑并回传退出码；`--abandon` 幂等；两旗互斥，jsonl → 1）
 10. 匹配 `version` → 返回 `ccVersion`
 11. 会话旗标 `-r/-c/-s` → `ccResume`/`ccContinue`/`ccSessionId`
 12. 无法匹配 → 输出错误信息，返回 1

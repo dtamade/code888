@@ -459,6 +459,23 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   门面 `code888.session` 签名零变化。
 - 保留/拆分：签名恒同；`kMetaLastUserBytes=288` 随实现下沉 pure 叶；门测定点不变。
 
+### 6.6.6 运行层 intent journal 与崩溃续跑（T-32；`runtime.journal` 单源）
+
+- **分职**：`events.jsonl` 仍是会话内容真源；`<PersistDir>/.run/journal.jsonl`
+  只记运行意图（`turn_intent` / 终态 / `turn_abandoned` / `turn_resumed`），
+  由 runtime 写、session 不读不写；session 模块不为它增加任何 API。
+- **恢复折叠**：`session.checkpoint.DropResumePartial(ASession, AKeepMessages,
+  ATurn)` 是 cli 侧唯一写入口（C1：cli 不直写消息轨）；内部走既有
+  `TSession.DropRolledBack`，checkpoint id 形 `journal:<turn>`、label
+  `resume_partial`、`fs_restored=false/git_restored=false`——只折内存轨并追加
+  `checkpoint_rolled_back`，不改写历史。无残留（`MessageCount<=AKeepMessages`）
+  零动作；返回丢弃条数。
+- **与 E-T7 的边界**：`EK_WORKFLOW_JOURNAL`（workflow 域）仍只审计不恢复；
+  本节的 intent journal 是 turn 级崩溃线索，二者事件种类、写者、恢复语义均
+  不同，不合并、不互读。
+- **门测**：`test_journal` 11/0/0；`test_phase1` T-32 e2e（kill -9 恢复链）；
+  `test_session` 既有回滚/折叠腿零回归。
+
 ---
 
 ## 7. 与 server 门序交界（T7 冻结指针，目标 8）
