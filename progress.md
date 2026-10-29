@@ -12459,3 +12459,27 @@
 - 结论：T-32 ② 完成；卡面完成标准全部达成（rewind CLI/TUI 可用 + kill-9 演练落盘 + CONTRACT 更新 + 幂等门测绿）。诚实边界：journal 是恢复提示非账本；默认不自动重放；retry 仅末条 intent；`-c` 提示仅本地路径。
 - 提交：`5cade05c feat(runtime): T-32 journal 崩溃续跑 + session recover`（本行随轮提交）；`docs(round): R855` 紧随（含 R854 CHANGELOG 补滚）。
 - 下一步：**T-51b**（allowlist 转硬门 + 新单元登记）→ T-56 → T-45；E-EDITOR3 归并裁决与 worktree 清理仍待用户定夺。
+
+## R856 T-51b：allow-list v2 硬门转正 + G-21 清零 4/登记 2
+
+- 时间：开始 2026-10-29 19:30，结束 2026-10-29 20:20（CST，UTC+8；跨上下文压缩续跑）。
+- 目标：allowlist v2 从只报转硬门；6 条已知违规边清零或带理由登记；新单元登记；文档同步。
+- 改动：
+  - `scripts/check-modules.sh`：`AL_ENFORCE` 缺省 `1`；新增死例外判据（登记行未命中实测边 → `ALLOWLIST-DEAD` 置红）；汇总行五计数 `edges/registered/unregistered/expired/dead`；规则 8 注释同步。
+  - `scripts/module-allowlist.txt`：header 改硬门口径；删除 T-51 六条违规边注释块，改语义例外说明；body 全量重建（2724→2751 边，269 单元，2747 行 = 2745 baseline + 2 语义）。
+  - `scripts/module-allowlist-regen.sh`（新）：body 再生成 + `--check`；语义行保留；死例外/重复语义行/坏到期报错；原子重写。
+  - `src/code888.shared.redact.pas`（新）：脱敏扫描器下沉（`session.export` 原实现逐字迁移）；`session.export`/`workspace.permission` 一行转发，`tui.statusproc` 直取。
+  - `src/code888.shared.permissionprofile.pas`（新）：`TPermissionProfile` + Parse/ToStr；`workspace.permission` 类型别名 + untyped const `pp*` 转发，`tui.launch.policy` 直取。
+  - `src/code888.shared.consent.pas`（新）：`ConsentLegible`/`ConsentCanAccept` 下沉；`workspace.permission` 一行转发，`tui.session.view.approval` 直取（修正卡面「approval 导入未用」误记——两函数在实现体确有调用）。
+  - `src/code888.session.export.pas` / `workspace.permission.pas` / `tui.statusproc.pas` / `tui.launch.policy.pas` / `tui.session.view.approval.pas`：接线（permission 恢复「纯逻辑、无 IO」）。
+  - 文档：`docs/module-registry.md`（shared 三行 + permission 依赖）、`docs/design-conventions.md` §4（单元级机器源注）、`docs/plans/{tui-allowlist,layer-mapping}.md`、`docs/remediation.md` T-51b 落地结果、`docs/plans/ROADMAP.md` R856。
+- 验证：
+  - `MODULES_ALLOWLIST_ONLY=1 sh scripts/check-modules.sh` → **enforce PASS** `edges=2751 registered=2751 unregistered=0 expired=0 dead=0`（0.31 s）。
+  - `make check-modules` → PASS（全规则）。
+  - 负向三例：删 baseline 行 → `ALLOWLIST-UNREGISTERED` rc=1；过期行 → `ALLOWLIST-EXPIRED` rc=1；死例外 → `ALLOWLIST-DEAD` rc=1；`MODULES_ALLOWLIST_ENFORCE=0` 同输入 FAIL 汇总 rc=0。
+  - `sh scripts/module-allowlist-regen.sh --check` → rc=0。
+  - `test_permission` 123/0/0；`test_statusproc` 26/0/0；`test_session` 227/0/0；`test_tui_session` 235/0/0；`test_loop` 115/0/0（首轮 114/1 为 T-23 计时腿并发负载超界，隔离复跑不复现）。
+  - `FULL=1 make test` **rc=0 —— 71 套件 3338/0/6**（6 = `test_http` DEFERRED；日志 `build/logs/t51b-full-20261029.log`）；`docs-check`/`gen-test-count` PASS（`ttest_entries=3345`）。
+- 结论：T-51b 完成；默认硬门开启，6 条边清零 4/登记 2；新单元全登记；registry 与代码一致。遗留：`session.blobstore`（T-41）尚未创建；语义例外 2 条到期复核；硬门只覆盖 uses 图能见的边。
+- 提交：`298e960d feat(shared): T-51b allowlist v2 硬门 + 脱敏/剖面/同意门下沉`；本行随 `docs(round): R856` 提交。
+- 下一步：T-56（tui 单元收敛）→ T-45（版本账本/需求映射）；E-EDITOR3 归并裁决与 worktree 清理仍待用户定夺。
