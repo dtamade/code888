@@ -1001,7 +1001,7 @@ var
   GExtendedConfigSpecs: TConfigKeySpecArray;
   GExtendedConfigSpecsBuilt: Boolean = False;
 
-function BuildExtendedConfigKeySpecs: TConfigKeySpecArray;
+function ExtendedConfigKeySpecs: TConfigKeySpecArray;
 
 const
   { E4 颜色键值域：与 `EditorOptionColorParse` 单源一致（空串 = 沿主题；
@@ -1089,6 +1089,14 @@ const
   end;
 
 begin
+  { 单源快照：键表只构建一次并缓存（动态数组共享引用，调用方只读）。首次调用
+    发生在进程启动主线程（env allowlist / schema）；运行期无写。D6 冻结面保持
+    单一顶层函数 `ExtendedConfigKeySpecs`（不新增构建入口）。 }
+  if GExtendedConfigSpecsBuilt then
+  begin
+    Result := GExtendedConfigSpecs;
+    Exit;
+  end;
   Result := nil;
   AddStr(kConfigKeyProviderModel, '',
     '会话默认模型名；空 = 沿环境/装配缺省。');
@@ -1162,18 +1170,8 @@ begin
   AddStr(kConfigKeyTuiEditorColorSign, '',
     '变更标记前景色（#rrggbb）；空 = 沿主题。');
   SetPattern(kConfigKeyTuiEditorColorSign, kEditorColorPattern);
-end;
-
-function ExtendedConfigKeySpecs: TConfigKeySpecArray;
-begin
-  { 单源快照：只构建一次，返回共享数组（动态数组写时复制，调用方只读）。
-    首次调用发生在进程启动主线程（env allowlist / schema）；运行期无写。 }
-  if not GExtendedConfigSpecsBuilt then
-  begin
-    GExtendedConfigSpecs := BuildExtendedConfigKeySpecs;
-    GExtendedConfigSpecsBuilt := True;
-  end;
-  Result := GExtendedConfigSpecs;
+  GExtendedConfigSpecs := Result;
+  GExtendedConfigSpecsBuilt := True;
 end;
 
 function TryExtendedConfigKeySpec(const AKey: string;
