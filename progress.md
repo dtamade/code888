@@ -12397,3 +12397,19 @@
   - **`rowrender` 新边成因**：装饰配色值 `TStyle` 从 `nextpas.core.tui.base` 引入（旧文件只经 style/color 间接可见）。
 - 结论：E3-T8 五链（装饰位进键 / 变更标记 / 括号匹配 / 围栏可见化 / 语法属性）全绿；「光标上下 1 行 ≤3 miss」由真页面 + 真服务探针钉住；全量 32 套件 1091/0/0。
 - 下一步：W6c（E3-T9 余量：`scripts/tui-suites.txt` 单源守护 + 桥文档 + 大粘贴占位接线 + `memo` 二次 helper 收敛）、W7 度量收尾（三行 bench + PTY 打字场景 + 同条件对拍），以及本分支合 main（需用户批准）。
+
+## R852 E-EDITOR3 W6c：E3-T9 收口 —— 大粘贴占位「先测后判」否决
+
+- 时间：开始 2026-10-29 18:20；结束 2026-10-29 19:05（CST）。
+- 目标：T9① 大粘贴占位按先测后判处理：先量真成本再决定是否落占位机制；②③④⑤ 已在前轮落地，本轮落裁决、补门测证据并提交探针。
+- 改动：
+  - `probes/e3t9_paste_probe.lpr`（新增）：真 `TEditorFile.Open/PasteAtCaret`，7 轮 × 3 case（4 KiB 进 244 KiB / 512 KiB 进 244 KiB / 512 KiB 进空文件），输出 min/p50，只报告不设门。
+  - `Makefile`：`e3t9-paste-probe` 目标（+4 行）。
+  - `docs/tui/CONTRACT.md §51`：裁决（不引入占位）+ 证据表 + 否决理由（原子性/撤销孤儿/保存展开失败）+ 复评条件 + 不变面（`editor.paste` 纯面保留为测试面）。
+  - `docs/remediation.md`：E3-T9 卡「执行期订正」段、X-B 两条 W6c 行、F26 验收改判（实测否决）、执行状态补 W6c。
+- 验证（三数口径 = 通过/失败/跳过；证据 `build/logs/e3t9-paste.log`、`build/logs/w6c-docs-check.log`、`build/logs/w6c-dup.log`）：
+  - `make e3t9-paste-probe && ./build/bin/e3t9_paste_probe` rc=0：4 KiB p50 **0.45 ms**；512 KiB 进 244 KiB p50 **9.80 ms**（min 9.70）；512 KiB 进空 p50 **8.73 ms**（min 8.69）——判据 16 ms 帧预算全部通过（首轮 p50 9.90/8.86，摆动 <2%）。
+  - `make docs-check` **rc=0**（`tui-suites-check` 32 套件单源一致 + 相对链接 OK）；`make check-duplication` **rc=0**。
+  - 本轮零 src 改动，既有 `make test-tui` 32 套件 1091/0/0（R851）证据继续有效。
+- 结论：T9 全项收口——②③④⑤ 前轮已落地；① 经实测**否决**（512 KiB 最坏 p50 9.90 ms < 16 ms 帧预算，占位收益不抵语义风险）；`filestate.PasteAtCaret` 维持直插，`editor.paste` 纯面保留为测试面。
+- 下一步：W7（E3-T4 度量收尾：`tui.Editor.page-frame`/`page-frame-963k`/`type-latency` 三行 bench + t18b/THR 阈值 + PTY「编辑页打字 20 键」p99 ≤2×p50 + 同条件对拍 + `PERFORMANCE.md §4.4` 回写）；本分支合 main 需用户批准。

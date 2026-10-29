@@ -2874,4 +2874,37 @@ TLangId = (..., lgFenceLine);                               { 渲染授予，升
 
 ---
 
+## 51. E3-T9 大粘贴成本裁决（先测后判；W6c，2026-10-29）
+
+**A. 裁决**：编辑页大粘贴**不引入占位机制**。`TEditorFile.PasteAtCaret` 维持直插
+（`FEditor.PasteText` + 单撤销步），拒绝上限仍由 `CODE888_TUI_CLIP_PASTE_MAX_BYTES`
+在 `session.paste` 执行。`code888.tui.editor.paste` 纯面（`PasteNeedsPlaceholder` /
+`PastePlaceholderText` / `PasteExpand`）**保留为测试面**：生产零消费，不删、不接线。
+
+**B. 证据**（`probes/e3t9_paste_probe.lpr`，真 `TEditorFile.Open/PasteAtCaret`，7 轮；
+`make e3t9-paste-probe`；日志 `build/logs/e3t9-paste.log`）：
+
+| case | bytes | min | p50 |
+|---|---|---|---|
+| 4 KiB 进 244 KiB（10k 行） | 4087 | 444 µs | 453 µs |
+| 512 KiB 进 244 KiB | 524275 | 9696 µs | 9802 µs |
+| 512 KiB 进空文件 | 524275 | 8691 µs | 8729 µs |
+
+判据 = 单帧预算 16 ms；三档全部通过（最坏 p50 9.80 ms，余量约 6.2 ms）。首轮同码
+p50 9.90 / 8.86 ms（两轮摆动 <2%）。
+
+**C. 否决理由（收益-风险）**：占位机制的唯一收益是把一次 ≥4096B 的插入推迟到保存时，
+而实测该插入已在帧预算内；代价是三条数据安全面：① 占位符与原文的原子性（崩溃/强退时
+pending 表与缓冲区不同步）；② 撤销/重做跨越占位插入时产生孤儿占位或原文重复展开；
+③ 保存前展开失败必须新增 fail-closed 语义（拒绝保存），与既有 bak/影子撤销的交互面
+扩大。按「先测后判」原则，实测不成立即不落码。
+
+**D. 复评条件**：若将来单次粘贴成本 p50 超 16 ms（行表/语法行数组结构变化，或阈值上调到
+MiB 级），重开本裁决——探针先行，再决定占位或异步插入。
+
+**E. 不变**：`test_editor` 纯面腿（阈值/构造/展开）继续守 `editor.paste`；
+`PasteAtCaret` 对外语义与页脚提示不变。
+
+---
+
 本文件作为 tui 层稳定契约。

@@ -706,6 +706,10 @@ e3t7-stat-probe: dirs check-core
 e3t8-decor-probe: dirs check-core
 	sh scripts/compile-pas.sh e3t8_decor_probe $(BIN_DIR)/e3t8_decor_probe probes/e3t8_decor_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
+# E3-T9 大粘贴成本证据探针（先测后判：占位机制必要性；用法见探针头注）
+e3t9-paste-probe: dirs check-core
+	sh scripts/compile-pas.sh e3t9_paste_probe $(BIN_DIR)/e3t9_paste_probe probes/e3t9_paste_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
 # G26 — PTY 快照逐字节比对（58 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
 	sh scripts/check-tui-snapshots.sh
