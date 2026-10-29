@@ -56,6 +56,12 @@ function ParseStateOptions(const ARest: array of string; out ASession: string;
 function ParseStateOptionsTcp(const ARest: array of string; out ASession: string;
   out AAddr: string; out APort: UInt16; out AHasTcp: Boolean;
   out AErr: string): Boolean;
+{ T-32：rewind 旗标纯解析（--session 必需 + --to <n> 必需；n≥0）。
+  --to 语义 = 保留前 n 个 user turn（0 = 丢弃全部 turn）；与
+  TCheckpointManager.RollbackTurns 的「丢末尾 N」由调用方换算。
+  重复/空值/非整数/越界/未知一律 False + AErr。 }
+function ParseRewindOptions(const ARest: array of string; out ASession: string;
+  out AToTurn: Integer; out AErr: string): Boolean;
 { M14-L5-② T-X2：远端端点纯解析（只认 --addr/--port；空 Rest 即本地态
   AHasTcp=False；未知项一律 False + AErr；--uds 禁止，互斥由调用方判）。 }
 function ParseTcpEndpointOptions(const ARest: array of string;
@@ -119,6 +125,11 @@ function CliUnknownTuiFlagText(const AOpt: string): string; inline;
   门测同词钉住）。 }
 function CliUnknownExportFlagText(const AOpt: string): string; inline;
 function CliUnknownStateFlagText(const AOpt: string): string; inline;
+{ T-32 rewind 文本单源（未知旗标 / --to 缺失 / --to 非负整数三件；
+  ParseRewindOptions 单腿消费，门测同词钉住）。 }
+function CliUnknownRewindFlagText(const AOpt: string): string; inline;
+function CliRewindToRequiredText: string; inline;
+function CliRewindToInvalidText(const AValue: string): string; inline;
 { P2-142 uds 路径后缀单源（ParseServerDaemonOptions 缺值/空值双腿 +
   ParseTuiOptions 缺值/空值双腿共四处手写，改词须四改；
   此处叶常量双后缀唯一文本环 + 双纯函数，四腿同词消费，
@@ -284,6 +295,29 @@ end;
 function CliUnknownStateFlagText(const AOpt: string): string; inline;
 begin
   Result := kCliUnknownStateFlagPrefix + AOpt;
+end;
+
+  { T-32 rewind 叶常量唯一文本环（未知旗标前缀 + --to 缺失/非法双件；
+    ParseRewindOptions 单腿同词消费，门测同词钉住）。 }
+const
+  kCliUnknownRewindFlagPrefix = 'unknown rewind flag: ';
+  kCliRewindToRequiredText = 'session rewind requires --to <n>';
+  kCliRewindToInvalidPrefix = '--to must be a non-negative integer: ';
+
+{ T-32 rewind 纯函数（叶常量唯一文本环） }
+function CliUnknownRewindFlagText(const AOpt: string): string; inline;
+begin
+  Result := kCliUnknownRewindFlagPrefix + AOpt;
+end;
+
+function CliRewindToRequiredText: string; inline;
+begin
+  Result := kCliRewindToRequiredText;
+end;
+
+function CliRewindToInvalidText(const AValue: string): string; inline;
+begin
+  Result := kCliRewindToInvalidPrefix + AValue;
 end;
 
   { P2-142 uds 路径叶常量唯一文本环（双后缀；
@@ -981,6 +1015,17 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'rewind') then
+    begin
+      { T-32：session rewind --to <n>（保留前 n 个 user turn；旗标细解析
+        下沉 ParseRewindOptions）。 }
+      Cmd := ccSessionRewind;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     Cmd := ccUnknown;
     Result := 1;
     Exit;
@@ -1591,6 +1636,91 @@ var
   LHasTcp: Boolean;
 begin
   Result := ParseStateOptionsTcp(ARest, ASession, LAddr, LPort, LHasTcp, AErr);
+end;
+
+{ T-32：rewind 旗标纯解析实现（--session 必需 + --to 必需；n≥0）。
+  与 ParseStateOptions 同 strict 族：值旗重复/缺值/空值/未知项一律
+  False + AErr；--to 用内建 Val（E<>0 或负数即拒）。 }
+function ParseRewindOptions(const ARest: array of string; out ASession: string;
+  out AToTurn: Integer; out AErr: string): Boolean;
+var
+  I, E, N: Integer;
+  ToSeen: Boolean;
+begin
+  Result := False;
+  ASession := '';
+  AToTurn := -1;
+  AErr := '';
+  ToSeen := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--session' then
+    begin
+      if ASession <> '' then
+      begin
+        AErr := CliDuplicateText('--session');
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := CliRequiresValueText('--session');
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := CliRequiresNonEmptyText('--session');
+        Exit;
+      end;
+      ASession := ARest[I];
+    end
+    else if ARest[I] = '--to' then
+    begin
+      if ToSeen then
+      begin
+        AErr := CliDuplicateText('--to');
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := CliRequiresValueText('--to');
+        Exit;
+      end;
+      Inc(I);
+      if Trim(ARest[I]) = '' then
+      begin
+        AErr := CliRequiresNonEmptyText('--to');
+        Exit;
+      end;
+      N := 0;
+      Val(Trim(ARest[I]), N, E);
+      if (E <> 0) or (N < 0) then
+      begin
+        AErr := CliRewindToInvalidText(Trim(ARest[I]));
+        Exit;
+      end;
+      AToTurn := N;
+      ToSeen := True;
+    end
+    else
+    begin
+      AErr := CliUnknownRewindFlagText(ARest[I]);
+      Exit;
+    end;
+    Inc(I);
+  end;
+  if ASession = '' then
+  begin
+    AErr := CliSessionRequiredText;
+    Exit;
+  end;
+  if not ToSeen then
+  begin
+    AErr := CliRewindToRequiredText;
+    Exit;
+  end;
+  Result := True;
 end;
 
 { P3-bpcli：断点旗标纯解析实现。值旗 (--session/--id/--tool/--input/

@@ -69,7 +69,7 @@ type
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
     ITreeFoldPort, IWorkspacePort, IWorkspaceRead, ILoadPort, IMcpStatusPort,
-    IWorkflowPort, IRuntimePort)
+    IWorkflowPort, IRewindPort, IRuntimePort)
   private
     FHome: string;
     FRoot: string;
@@ -194,6 +194,10 @@ type
     function ModelChoices(out AChoices: TStringArray; out ANote: string): Boolean;
     function SelectModel(const AModel, AEffort: string; AResetModel,
       AEffortGiven: Boolean; out ANote: string): Boolean;
+    { T-32：/rewind（IRewindPort；只读计数 + 保留前 n turn 回滚；
+      忙/无会话/越界/无可回滚 = False + ANote，不抛） }
+    function RewindUserTurns: Integer;
+    function RewindToTurn(ATurn: Integer; out ANote: string): Boolean;
     procedure Quit;
     { UI 循环轮询：版本推新 → 换出最新快照（True）并标已读 }
     function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
@@ -1862,6 +1866,98 @@ begin
   LText := CellLastUserText(LSess);
   if LText <> '' then
     RunRequest(LText);
+end;
+
+{ T-32：/rewind 只读计数——绑定会话 user 消息数；无会话 = 0。 }
+function TRuntimeBridge.RewindUserTurns: Integer;
+var
+  LSess: TSession;
+  I: Integer;
+begin
+  Result := 0;
+  FLock.Acquire;
+  try
+    LSess := FSession;
+  finally
+    FLock.Release;
+  end;
+  if LSess = nil then
+    Exit;
+  for I := 0 to LSess.MessageCount - 1 do
+    if LSess.GetMessage(I).Role = mrUser then
+      Inc(Result);
+end;
+
+{ T-32：/rewind <n>——保留前 ATurn 个 user turn（内部换算「丢末尾 N」）。
+  守卫：忙（在飞 turn）/无会话/越界/无可回滚 → False + ANote；回滚走
+  TCheckpointManager.RollbackTurns（先落 pre-rollback 点 + drop_messages
+  事件 + 内存截断），生产桥无 checkpoint host → FS/git 不恢复（轨迹回滚）。
+  完成后 SetMirror 刷新 UI 快照，树/滚动引用由渲染侧钳制。 }
+function TRuntimeBridge.RewindToTurn(ATurn: Integer; out ANote: string): Boolean;
+var
+  LSess: TSession;
+  LMgr: TCheckpointManager;
+  LCpId, LErr: string;
+  LTotal, I, LDrop: Integer;
+begin
+  Result := False;
+  ANote := '';
+  if ATurn < 0 then
+  begin
+    ANote := 'rewind: turn must be >= 0';
+    Exit;
+  end;
+  if not BridgeTryEnterBusy(Self) then
+  begin
+    ANote := 'rewind: busy (wait for the running turn)';
+    Exit;
+  end;
+  try
+    FLock.Acquire;
+    try
+      LSess := FSession;
+    finally
+      FLock.Release;
+    end;
+    if LSess = nil then
+    begin
+      ANote := 'rewind: no session';
+      Exit;
+    end;
+    LTotal := 0;
+    for I := 0 to LSess.MessageCount - 1 do
+      if LSess.GetMessage(I).Role = mrUser then
+        Inc(LTotal);
+    if ATurn > LTotal then
+    begin
+      ANote := 'rewind: turn ' + IntToStr(ATurn) + ' exceeds user turns (' +
+        IntToStr(LTotal) + ')';
+      Exit;
+    end;
+    if ATurn = LTotal then
+    begin
+      ANote := 'rewind: nothing to drop at turn ' + IntToStr(ATurn);
+      Exit;
+    end;
+    LDrop := LTotal - ATurn;
+    LMgr := TCheckpointManager.Create(LSess.PersistDir, LSess.Id, nil);
+    try
+      if not LMgr.RollbackTurns(LSess, LDrop, LCpId, LErr) then
+      begin
+        ANote := 'rewind: ' + LErr;
+        Exit;
+      end;
+    finally
+      LMgr.Free;
+    end;
+    ANote := 'rewound to turn ' + IntToStr(ATurn) + ': dropped=' +
+      IntToStr(LDrop) + ' kept=' + IntToStr(LSess.MessageCount) +
+      ' checkpoint=' + LCpId;
+    Result := True;
+  finally
+    BridgeLeaveBusy(Self);
+  end;
+  SetMirror;
 end;
 
 { S33b：/optimize——提交流程：锁内检查空闲 → 池任务 → 线程内单回合

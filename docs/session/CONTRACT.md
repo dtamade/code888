@@ -278,6 +278,13 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   工具零生效前）+ `SetCheckpointPerPrompt`（默认关 = 零行为变化）+
   `SetCheckpointHost`（`TRuntimeCheckpointHost`：root + 懒 git，异常转
   False，`IsTracked` 不确定取 True 永不误删）。
+- **产品入口（T-32，2026-10-29）**：CLI `session rewind --session <id>
+  --to <n>` 与 TUI `/rewind [<n>]` 已接 `RollbackTurns`——`--to` = 保留前
+  n 个 user turn（0 = 全丢），内部换算「丢末尾 N」；成功追加
+  `checkpoint_rolled_back` + pre-rollback 点，`events.jsonl` 不改写。
+  生产入口当前以 nil host 建 manager → 轨迹回滚
+  （`fs_restored=false/git_restored=false`），FS/git 联合恢复仍待 host
+  装配面；CLI 退出码 0/1/2，TUI 忙/越界/无会话 `False`+原因。
 - 门测：`tests/session/test_session.lpr` **+20**（创建/水位/索引重建/
   损坏恢复/fail-closed×3 + 快照恢复/新建删/删除建/untracked/截帽 +
   turn 回滚/clamp/非法/fold/无 turn + 归档自身/子孙/新点拒 + 计数）；
@@ -364,7 +371,9 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 
 ### 6.5 明确后移（非 D19 必选）
 
-- rewind 文件快照、feedback、compaction_checkpoints 目录结构  
+- rewind 文件快照（`fs_restored` 真恢复）仍后移；轨迹 rewind 已由 T-32 接
+  CLI/TUI（`--to <n>` / `/rewind <n>`），生产入口保持诚实 nil host  
+- feedback、compaction_checkpoints 目录结构  
 - state_db 类二级索引（可学 codex，等列表规模需要再加）  
 - CLI 旗标语义已 **D23** 冻结（见 [`../cli/CONTRACT.md`](../cli/CONTRACT.md) §6）；本模块提供 Load/List/「最近」序（`meta.json` 更新时间）  
 - 按**标题**模糊 resume（grok 能力）**后移**

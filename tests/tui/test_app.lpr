@@ -70,6 +70,9 @@ begin
     'workflow with arg');
   CheckEqual('/workflow [list|status [name]|run <name>]',
     TuiCommandName(tcWorkflow), 'workflow name');
+  CheckTrue(TuiCommandParse('/rewind') = tcRewind, 'rewind');
+  CheckTrue(TuiCommandParse('/rewind 2') = tcRewind, 'rewind with arg');
+  CheckEqual('/rewind <n>', TuiCommandName(tcRewind), 'rewind name');
   CheckEqual('/jobs [list]', TuiCommandName(tcJobs), 'jobs name');
   CheckTrue(TuiCommandParse('/animationsbogus') = tcUnknown,
     'prefix is not a match');
@@ -697,6 +700,35 @@ begin
   CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'bogus workflow usage');
 end;
 
+{ T-32：/rewind —— 无参发计数效果；非负整数发回滚效果；其余回用法提示。 }
+procedure TestRewindSlash;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  St := TuiStateInit;
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/rewind'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efRewindInfo), 'bare /rewind info');
+  CheckEqual('', Fx[0].Payload, 'bare rewind empty payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/rewind 2'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efRewindApply), 'rewind apply effect');
+  CheckEqual('2', Fx[0].Payload, 'rewind payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/rewind 0'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efRewindApply), 'rewind zero effect');
+  CheckEqual('0', Fx[0].Payload, 'rewind zero payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/rewind x'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'bad rewind usage');
+  CheckTrue(Pos('/rewind', Fx[0].Payload) > 0, 'usage names command');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/rewind -1'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'negative rewind usage');
+end;
+
 { S37：/compact 一键折叠；/help 打开命令菜单 }
 procedure TestSlashHelpCompact;
 var
@@ -941,6 +973,7 @@ begin
   T.Test('model slash (T-23)', @TestModelSlash);
   T.Test('mcps slash (T-24)', @TestMcpsSlash);
   T.Test('workflow slash (T-31)', @TestWorkflowSlash);
+  T.Test('rewind slash (T-32)', @TestRewindSlash);
   T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
   T.Test('fold toggle (M13 S12)', @TestFoldToggle);

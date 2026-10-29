@@ -57,6 +57,8 @@ type
     FLoad: ILoadPort;
     { T-31：workflow 窄口（可选；缺省即 /workflow 明确不可用）。 }
     FWf: IWorkflowPort;
+    { T-32：rewind 窄口（可选；缺省即 /rewind 明确不可用）。 }
+    FRw: IRewindPort;
     FTheme: TTuiTheme;
     FCache: TLoopRenderCache;
     FLinks: TLoopLinkOverlay;
@@ -243,6 +245,7 @@ constructor TuiAppLoop.CreateWithPorts(ASession: TuiSession;
 var
   LLoad: ILoadPort;
   LWf: IWorkflowPort;
+  LRw: IRewindPort;
 begin
   inherited Create;
   FSession := ASession;
@@ -266,6 +269,11 @@ begin
     (ASnap.QueryInterface(IWorkflowPort, LWf) <> 0) then
     LWf := nil;
   FWf := LWf;
+  { T-32：rewind 口从同一快照实现 QI（缺省 = 不可用）。 }
+  LRw := nil;
+  if (ASnap <> nil) and (ASnap.QueryInterface(IRewindPort, LRw) <> 0) then
+    LRw := nil;
+  FRw := LRw;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -293,6 +301,7 @@ var
   LTree: ITreeFoldPort;
   LLoad: ILoadPort;
   LWf: IWorkflowPort;
+  LRw: IRewindPort;
 begin
   inherited Create;
   { 兼容构造一次 QI 拆 narrow（QueryInterface；任一缺席即 nil
@@ -313,6 +322,8 @@ begin
       LLoad := nil;
     if ABridge.QueryInterface(IWorkflowPort, LWf) <> 0 then
       LWf := nil;
+    if ABridge.QueryInterface(IRewindPort, LRw) <> 0 then
+      LRw := nil;
   end;
   FSession := ASession;
   FRun := LRun;
@@ -322,6 +333,7 @@ begin
   FTreeFold := LTree;
   FLoad := LLoad;
   FWf := LWf;
+  FRw := LRw;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -705,6 +717,8 @@ var
   LModel2, LEffort2: string;
   LReset2, LEffortGiven2: Boolean;
   LChoices2: TStringArray;
+  { T-32 rewind 暂存（info/apply 分支专用）。 }
+  LRwTurn2, LRwE2: Integer;
   { T-24 MCP 只读面暂存（QI 自快照窄口；本进程 store 快照）。 }
   LMcp2: IMcpStatusPort;
   { E2-T1 文件编辑装配暂存（open/save/external 三分支专用：读回文本 +
@@ -1171,6 +1185,36 @@ begin
           LNote2 := 'workflow unavailable';
         FSession.SetCopyHint(LNote2);
         ArmTurnKick;
+        Exit(True);
+      end;
+    { T-32 rewind 面：info 只读计数；apply 同步回滚（端口侧忙/越界/无可回滚
+      守卫 + 回执）。窄口缺席明确不可用。 }
+    efRewindInfo:
+      begin
+        if FRw = nil then
+        begin
+          FSession.SetCopyHint('rewind unavailable');
+          Exit(True);
+        end;
+        FSession.SetCopyHint('rewind: ' + IntToStr(FRw.RewindUserTurns) +
+          ' user turns (use /rewind <n> to keep first n)');
+        Exit(True);
+      end;
+    efRewindApply:
+      begin
+        if FRw = nil then
+        begin
+          FSession.SetCopyHint('rewind unavailable');
+          Exit(True);
+        end;
+        LRwTurn2 := 0;
+        Val(E.Payload, LRwTurn2, LRwE2);
+        if (LRwE2 <> 0) or (LRwTurn2 < 0) then
+          FSession.SetCopyHint('usage: /rewind <n>')
+        else if not FRw.RewindToTurn(LRwTurn2, LNote2) and (LNote2 = '') then
+          FSession.SetCopyHint('rewind unavailable')
+        else
+          FSession.SetCopyHint(LNote2);
         Exit(True);
       end;
     efQuit:

@@ -270,6 +270,7 @@ begin
   WriteLn('  doctor           Environment self-check (--format json)');
   WriteLn('  session list     List sessions under the current workspace');
   WriteLn('  session state --session <id>  Show one session snapshot (RPC-first when daemon up)');
+  WriteLn('  session rewind --session <id> --to <n>  Drop trailing user turns (keep first n; --format plain|json)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
   WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]');
@@ -303,7 +304,7 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/mcp/workflow: plain|json; worktree: plain only)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/mcp/workflow: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');

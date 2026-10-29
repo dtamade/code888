@@ -742,6 +742,33 @@ function GetState: SessionSnapshot;
   `test_phase1` T-31 CLI 解析与真二进制 e2e + `test_app` `/workflow` 分派 +
   `test_loop` 真 loop 效果/桥开闸与关闸 + `test_slash` 命令表 21。
 
+### 3.9.4 T-32 rewind 产品接线：配置键 / CLI / TUI（2026-10-29；§3.9.3 后追加，只增不改旧节）
+
+> 范围：把既有 `TCheckpointManager.RollbackTurns` 接到生产入口，回滚语义
+> 零改（只追加 `checkpoint_rolled_back` marker + 内存 fold，不重写
+> `events.jsonl`）。运行层 journal/续跑见 §3.9.5（后续刀）。
+
+- **配置**：`session.checkpoint_per_prompt`（默认 `false`）由
+  `TRuntimeCluster.ApplyConfig` 消费；无配置分支显式置 `False`，确保
+  「缺省关 = 零行为变化」。每 prompt 落点仍在 `RunTurn` 顶部（用户消息
+  admit 后、工具生效前）。
+- **CLI**：`session rewind --session <id> --to <n>`。`--to` = 保留前 n 个
+  user turn（0 = 全丢）；内部 `Drop := Total - ToTurn` 交
+  `RollbackTurns(Drop)`。成功 plain `rewound … fs_restored=0 git_restored=0`，
+  `--format json` 给出 `session/to_turn/dropped/kept/checkpoint_id/
+  fs_restored/git_restored`。退出码：0 成功；1 用法/未知会话/越界/无可
+  回滚；2 会话损坏或回滚失败。`--format jsonl` → 1。
+- **TUI**：`/rewind`（无参回显 user-turn 数）与 `/rewind <n>`（保留前 n）。
+  窄口 `IRewindPort`（`RewindUserTurns`/`RewindToTurn`）独立于 `IRunPort`；
+  `TRuntimeBridge` 双实现。忙/无会话/越界/无可回滚 → `False` + 原因，
+  经 `SetCopyHint` 回显；成功后 `SetMirror` 刷新快照。
+- **诚实边界**：生产 CLI 与 TUI 桥当前都以 `nil` checkpoint host 建
+  manager → 轨迹回滚，`fs_restored=false`、`git_restored=false`。文件
+  快照/git 联合恢复仍归 host 装配面（非本刀）。
+- **门测**：`test_phase1` 225/0/0（T-32 真二进制 e2e：两 turn → rewind 1 →
+  `msgs=2`，等值/越界/缺 `--to`/jsonl/未知会话各 1）+ `test_checkpoint_wire`
+  7/0/0（配置键消费）+ `test_slash` 12/0/0 + `test_app` 37/0/0。
+
 ## 4. 与 Session 交界（D21）
 
 | 职责 | runtime | session |

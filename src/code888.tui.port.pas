@@ -244,6 +244,18 @@ type
     function TakeWorkflowResult(out ANote: string): Boolean;
   end;
 
+  { T-32：rewind 窄口（新增独立端口，IRunPort 签名不动）。
+    只读 user turn 计数 + 保留前 n turn 回滚（走 checkpoint RollbackTurns
+    的 drop_messages 语义；生产桥无 checkpoint host → 轨迹回滚）。
+    守卫：无会话/忙/越界/无可回滚 = False + ANote；全部不抛。 }
+  IRewindPort = interface
+    ['{7A1B2C3D-4E5F-460A-8A2B-0D1E2F304101}']
+    { 当前绑定会话的 user 消息数（无会话 = 0）。 }
+    function RewindUserTurns: Integer;
+    { 保留前 ATurn 个 user turn（0 = 丢弃全部 turn）。 }
+    function RewindToTurn(ATurn: Integer; out ANote: string): Boolean;
+  end;
+
   { t09 折叠窄口：折叠 Id 取回/写回；失败静默不崩。 }
   IFoldPort = interface
     ['{7A1B2C3D-4E5F-4603-8A2B-0D1E2F304093}']

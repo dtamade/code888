@@ -28,6 +28,7 @@ uses
   nextpas.core.thread.intf,
   nextpas.core.time,
   code888.protocol,
+  code888.config,
   code888.session,
   code888.session.checkpoint,
   code888.provider,
@@ -170,8 +171,43 @@ begin
   end;
 end;
 
-procedure TestWirePerPrompt;
+{ T-32：配置键 `session.checkpoint_per_prompt` 经 ApplyConfig 消费
+  （默认 off 的零行为由 default-off 腿保；本腿钉「配置开 → 每 turn 落点」）。 }
+procedure TestWireConfigKey;
 var
+  Home, CfgPath: string;
+  S: TSession;
+  Rt: TRuntime;
+  Cfg: TConfig;
+  Mgr: TCheckpointManager;
+begin
+  Home := WireHome('cfg');
+  S := CreatePersistedSession(Home, PathJoin2(Home, 'ckwroot'), 'ckpt-w-cfg');
+  CfgPath := PathJoin2(Home, 'wire.toml');
+  WriteFileText(CfgPath, '[session]' + #10 +
+    'checkpoint_per_prompt = true' + #10, PermDefault);
+  Rt := TRuntime.Create;
+  Cfg := TConfig.Create(CfgPath);
+  try
+    SetupWireTurn(Rt);
+    Rt.BindSession(S, False);
+    Rt.Assembly.ApplyConfig(Cfg);
+    Rt.RunTurnText('hi');
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, nil);
+    try
+      CheckTrue(Mgr.CheckpointCount >= 1, 'config key consumed');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    Cfg.Free;
+    Rt.Free;
+    S.Free;
+    ClearTools;
+  end;
+end;
+
+procedure TestWirePerPrompt;var
   Home: string;
   S: TSession;
   Rt: TRuntime;
@@ -347,6 +383,7 @@ begin
   Randomize;
   T := TTestSuite.Create('checkpoint-wire');
   T.Test('default off', @TestWireDefaultOff);
+  T.Test('config key consumed (T-32)', @TestWireConfigKey);
   T.Test('per prompt', @TestWirePerPrompt);
   T.Test('nil host trail', @TestWireNilHostTrail);
   T.Test('joint rollback', @TestWireJointRollback);

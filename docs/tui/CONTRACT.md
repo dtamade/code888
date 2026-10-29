@@ -29,6 +29,7 @@ type ISnapshotPort = interface ... end;
 type IFoldPort = interface ... end;
 type IWorkspacePort = interface(IWorkspaceRead) ... end;
 type ILoadPort = interface ... end; // T-14 会话装载窄口（相位/完成回执/异步换绑）；见 §47.65
+type IRewindPort = interface ... end; // T-32 /rewind 窄口（只读 user-turn 计数 + 保留前 n turn 回滚）；见 §47.68
 // IRuntimePort = interface(IRunPort, ISnapshotPort, IFoldPort, IWorkspacePort) deprecated 组合别名一版
 function LaunchTui(const AThemeId: TTuiThemeId; const ACfgObj: TObject = nil): Integer; // facade 唯一边界（不透明配置借用：cli移交的不透明对象，nil=无配置；TUI不直连config，见launch.pas M13 S23注）
 procedure TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg; out AEffects: array of TTuiEffect; ANowSec: Double = -1): Integer; // 规范入口纯函数
@@ -145,7 +146,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 1. TUI 必须使用 `nextpas.core.tui` 门面（D10 / D27）
 2. TUI **不得**直连 provider HTTP、自建 git 写路径、在 Turn 中持有可写 Session 所有权；仓储发现/差异查询一律经桥内 `IWorkspaceRead` 只读面（core git/fs 复用，失败收敛不抛；D21）
-3. Agent 写路径只经 runtime 窄口（D21；`IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort`，旧 `IRuntimePort` 仅组合别名 deprecated）
+3. Agent 写路径只经 runtime 窄口（D21；`IRunPort/ISnapshotPort/IFoldPort/IWorkspacePort/IRewindPort`，旧 `IRuntimePort` 仅组合别名 deprecated）
 4. 通用呈现/编辑能力缺口 **必须反哺** core.tui（D3 / D27）
 5. 改前读本 CONTRACT
 
@@ -459,13 +460,13 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 
 - **注册表语义**（`code888.tui.slash`）：
   `TSlashRegistry = record Entries: TuiCommandMetaArray; Open: Boolean end`；
-  `SlashRegistryInit` 经 `TuiSlashCommands` 装载 21 内置命令（T-24 增
-  `/mcps`；T-31 增 `/workflow`），`Open=False`
+  `SlashRegistryInit` 经 `TuiSlashCommands` 装载 22 内置命令（T-24 增
+  `/mcps`；T-31 增 `/workflow`；T-32 增 `/rewind`），`Open=False`
   默认关（第三方注册默认关）；`SlashRegister` 重名/空名// 前缀缺失→`False`
-  拒绝（表不变），成功 `True`；`SlashUnregister` 内置 21 命令不可注销→`False`，
+  拒绝（表不变），成功 `True`；`SlashUnregister` 内置 22 命令不可注销→`False`，
   第三方命中摘除 `True`，无命中 `False`；`SlashLookup` 命中下标/未命中 `-1`。
 - **T-24 追加 `/mcps`**：`/mcps [list|status]` 经 `IMcpStatusPort`
-  窄口读 store 快照（不触 wire）；表/枚举 parity 由 `test_slash` 21 条
+  窄口读 store 快照（不触 wire）；表/枚举 parity 由 `test_slash` 22 条
   钉住，`/mcps` 参数面由 `test_app` 钉住。
 - **leaf 两层**（`code888.tui.statusproc` 纯面）：
   `TStatusRaw{Text, Spin, AnimOn}`（serde 层装配入参）→
@@ -2497,6 +2498,28 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   （生效值上屏、滚轮步长与钳制、mouse 双入口失活）、`test_runner` 12/0/0
   （seam 谓词适配二参解析）、`test_phase1` 223/0/0（真实 TOML 四键解析 +
   缺省/坏值路径）。
+
+---
+
+## 47.68 T-32 rewind slash 面（`/rewind`；2026-10-29；§47.67 后追加，只增不改旧节）
+
+- **命令表**：新增内建 `/rewind`（`sgSession`，图标 `↺`，描述 `回滚回合`），
+  内建命令 21→22；表/枚举 parity 由 `test_slash` 22 条钉住。
+- **语法**：`/rewind`（无参）→ `efRewindInfo`，回显当前可回滚的 user-turn
+  数（`rewind: N user turns (use /rewind <n> to keep first n)`）；
+  `/rewind <n>` → `efRewindApply`，`n` 为保留的前 n 个 user turn（0 = 全丢）。
+  非负整数校验在 reducer（`TuiRewindArgParse`），坏值 → `efStatusNote`
+  `usage: /rewind <n>`。
+- **窄口**：`IRewindPort`（`RewindUserTurns` / `RewindToTurn`），与
+  `IRunPort` 分离以不动既有签名与 fakes；`TRuntimeBridge` 同时实现两者。
+  `RewindToTurn` 在忙（在飞 turn）/无会话/越界/无可回滚时返回 `False` +
+  原因，不抛；成功经 `SetMirror` 刷新快照。生产桥无 checkpoint host →
+  轨迹回滚（`fs_restored=false/git_restored=false`），与 CLI 同诚实口径。
+- **渲染**：`efRewindInfo`/`efRewindApply` 经 `SetCopyHint` 回显；错误原文
+  透传（busy/no session/`usage: /rewind <n>`）。
+- **门测**：`test_slash` 12/0/0（22 条 + 内建不可注销）、`test_app` 37/0/0
+  （解析/命名/`/rewind` 0/2/坏值 effect）、`test_phase1` 225/0/0
+  （CLI e2e 同源语义）。
 
 ---
 

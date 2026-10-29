@@ -12408,3 +12408,27 @@
 - 结论：T-17 完成标准三条全部达成（标定表 + 有牙证据 + 帧解耦 + 剖面开关）。记录残留：① core `TBenchSuite.Run` 以自身空 filter 覆盖 `NEXTPAS_BENCH_FILTER`（core 侧另刀 worktree）；② `tui.Render.viewport-200r` 中位 160–170 µs 与同形探针 700–900 µs 的差异移交 T-43 帧预算；③ `session.open.cold` 单条 WARN 在 T 门容差内；④ `NEXTPAS_CORE.rev` 保持 `9a1b1a9e25`（advisory，pin/landing 随 T-11 裁决）。
 - 提交：`525fb495`（feat(bench): T-17）；`docs(round): R853` 紧随。
 - 下一步：**L4 T-32**（rewind + 运行层 journal 崩溃续跑），随后 T-51b/T-56/T-45；E-EDITOR3 归并裁决与 worktree 清理仍待用户定夺。
+
+## R854 T-32 批 1：rewind 产品接线（CLI + TUI；轨迹回滚，nil host 诚实）
+
+- 时间：2026-10-29 09:10 – 2026-10-29 17:51（CST，UTC+8；跨段会话，本段补记收口）。
+- 目标：把既有 `TCheckpointManager.RollbackTurns` 接到生产入口——配置键消费、CLI `session rewind --to <n>`、TUI `/rewind [<n>]`、窄口与门测；回滚语义零改。
+- 改动：
+  - `src/code888.runtime.cluster.pas`：`ApplyConfig` 消费 `session.checkpoint_per_prompt`（缺省 false；无配置分支显式置 false）。
+  - `src/code888.cli.base.pas` / `cli.pas` / `cli.parse.pas` / `cli.format.pas`：`ccSessionRewind` 枚举/别名/分发/帮助；`ParseRewindOptions` 严格校验（缺/重/空/非负整数 `--to`、`--session` 必需）；jsonl 拒。
+  - `src/code888.cli.sessionops.pas`：`CliSessionRewind`——`--to` 保留前 n 个 user turn（0 全丢），内部 `Drop := Total - ToTurn` 交 `RollbackTurns`；成功 plain/json 输出 `session/to_turn/dropped/kept/checkpoint_id/fs_restored=false/git_restored=false`；退出 0/1/2。
+  - `src/code888.tui.port.pas`：新窄口 `IRewindPort`（`RewindUserTurns`/`RewindToTurn`，`IRunPort` 签名不动）。
+  - `src/code888.tui.runtimeport.pas`：桥双实现；忙/无会话/越界/无可回滚 → `False`+原因；成功 `SetMirror`。
+  - `src/code888.tui.app.pas` / `tui.loop.pas` / `tui.slash.pas`：`tcRewind`、`efRewindInfo`/`efRewindApply`、`/rewind` 内建（21→22）、loop 效果接线与 `SetCopyHint` 回显。
+  - 门测：`tests/phase1/test_phase1.lpr` 新增 `TestT32RewindCli` 真二进制 e2e（两 turn → rewind 1 → `msgs=2`；等值/越界/缺 `--to`/jsonl/未知会话各 rc 1；`--to 0 --format json` 字段）；`tests/runtime/test_checkpoint_wire.lpr` 新增配置键消费腿；`tests/tui/test_app.lpr` 新增解析/命名/`TestRewindSlash`；`tests/tui/test_slash.lpr` 21→22 与内建不可注销。
+  - 文档：`docs/cli/README.md`、`docs/cli/CONTRACT.md`（命令行/`--format` 域）、`docs/runtime/CONTRACT.md` §3.9.4、`docs/session/CONTRACT.md` §6.3.2 产品入口、`docs/tui/CONTRACT.md`（端口列表/命令表 22/§47.68）、`docs/user-guide.md`。
+  - 门禁：`scripts/module-allowlist.txt` 补 `code888.cli.sessionops → code888.protocol` 边（2724→2725）。
+- 验证：
+  - `make test-phase1` rc=0 —— **225 passed / 0 failed / 0 skipped**（含 T-32 真二进制 e2e）。
+  - `make test_checkpoint_wire`（经对应 make 目标）rc=0 —— **7/0/0**。
+  - `make test_slash` rc=0 —— **12/0/0**；`make test_app` rc=0 —— **37/0/0**。
+  - 静态门：`make check-modules` PASS（allowlist v2 edges=2725 registered=2725 unregistered=0 expired=0）、`make docs-check` PASS、`gen-test-count` PASS（`ttest_entries=3333`）。
+  - 真二进制冒烟（上一段）：两 replay turn 后 `state msgs=4`；`session rewind --to 1` rc 0 `dropped=1 kept=2 fs_restored=0 git_restored=0`，state `msgs=2`；`--to 0 --format json` 字段齐全；越界/未知/缺 `--to`/负值均 rc 1。
+- 结论：T-32 ①（rewind 接线）完成：配置键消费、CLI/TUI 双端可用、轨迹语义零改、FS/git 不恢复的边界在输出与文档中诚实标注。未完成：② 运行层 journal/崩溃续跑（批 2）。
+- 提交：`feat(runtime): T-32 rewind CLI/TUI`（本行随轮提交）；`docs(round): R854` 紧随。
+- 下一步：**T-32 批 2**——`runtime.journal` 追加意图日志 + 恢复扫描 + 显式续跑/放弃 + kill -9 演练 + 幂等门测。

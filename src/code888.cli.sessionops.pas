@@ -22,6 +22,12 @@ function CliSessionList(const ARest: array of string; const Fmt: string): Intege
 { L2-3：session state 快照（--session 必需；Fmt=plain|json；缺席 1/损坏 2；
   RPC 优先本地兜底，与 CliSessionList/CliExport 同语义）。 }
 function CliSessionState(const ARest: array of string; const Fmt: string): Integer;
+{ T-32：session rewind --session <id> --to <n>（保留前 n 个 user turn；
+  0 = 丢弃全部 turn；内部换算 RollbackTurns 的「丢末尾 N」）。
+  回滚只追加 EK_CHECKPOINT_ROLLED_BACK（drop_messages 语义），不重写历史。
+  退出码：0 成功；1 用法错/未知会话/越界/无可回滚；2 损坏或回滚失败。 }
+function CliSessionRewind(const ARest: array of string;
+  const Fmt: string): Integer;
 { Wave 4 刀 18：脱敏导出（ARest 旗标 + AShareCfg=配置 share 串，可空；
   脱敏默认开；--share-link 走三态门；--out 落盘否则 stdout） }
 function CliExport(const ARest: array of string;
@@ -81,6 +87,7 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.builder,
   code888.cli.parse,
+  code888.protocol,
   code888.session,
   code888.session.export,
   code888.cli.format,
@@ -575,6 +582,92 @@ begin
         ',"source":"local"}')
     else
       WriteLn(LocalSnapshotToPlain(Sess.Id, Sess.WorkspaceKey));
+    Exit(0);
+  finally
+    Sess.Free;
+  end;
+end;
+
+{ T-32：session rewind（--to <n> = 保留前 n 个 user turn）。
+  轨迹语义复用 TCheckpointManager.RollbackTurns（丢末尾 N 个 turn；先落
+  pre-rollback 点；EK_CHECKPOINT_ROLLED_BACK 追加 + Load 折叠，不重写
+  events.jsonl）。生产 CLI 无 checkpoint host → 只回滚轨迹，FS/git 标记
+  false（诚实不装；host 接线归 runtime 装配面）。 }
+function CliSessionRewind(const ARest: array of string;
+  const Fmt: string): Integer;
+var
+  SessId, Err, CpId: string;
+  ToTurn, Total, I, Drop, Kept: Integer;
+  Sess: TSession;
+  Mgr: TCheckpointManager;
+  B: IJsonBuilder;
+begin
+  if not ParseRewindOptions(ARest, SessId, ToTurn, Err) then
+  begin
+    WriteLn(StdErr, 'error: session rewind: ', Err);
+    Exit(1);
+  end;
+  try
+    Sess := LoadSessionById(Code888Home, SessId);
+  except
+    on E: ESessionNotFound do
+    begin
+      WriteLn(StdErr, 'error: session rewind: session not found: ', SessId);
+      Exit(1);
+    end;
+    on E: ESessionError do
+    begin
+      WriteLn(StdErr, 'error: session rewind: session unreadable: ', SessId);
+      Exit(2);
+    end;
+  end;
+  try
+    Total := 0;
+    for I := 0 to Sess.MessageCount - 1 do
+      if Sess.GetMessage(I).Role = mrUser then
+        Inc(Total);
+    if ToTurn > Total then
+    begin
+      WriteLn(StdErr, 'error: session rewind: --to ', ToTurn,
+        ' exceeds user turns (', Total, ')');
+      Exit(1);
+    end;
+    if ToTurn = Total then
+    begin
+      WriteLn(StdErr, 'error: session rewind: nothing to drop at turn ',
+        ToTurn);
+      Exit(1);
+    end;
+    Drop := Total - ToTurn;
+    Mgr := TCheckpointManager.Create(Sess.PersistDir, Sess.Id, nil);
+    try
+      if not Mgr.RollbackTurns(Sess, Drop, CpId, Err) then
+      begin
+        WriteLn(StdErr, 'error: session rewind: ', Err);
+        Exit(2);
+      end;
+    finally
+      Mgr.Free;
+    end;
+    Kept := Sess.MessageCount;
+    if Fmt = 'json' then
+    begin
+      B := JsonBuilder(160);
+      B.BeginObject;
+      B.Key('session'); B.Str(Sess.Id);
+      B.Key('to_turn'); B.Int(ToTurn);
+      B.Key('dropped'); B.Int(Drop);
+      B.Key('kept'); B.Int(Kept);
+      B.Key('checkpoint_id'); B.Str(CpId);
+      B.Key('fs_restored'); B.Bool(False);
+      B.Key('git_restored'); B.Bool(False);
+      B.EndObject;
+      WriteLn(B.ToString);
+    end
+    else
+      WriteLn('rewound ', Sess.Id, ' to turn ', ToTurn, ': dropped=',
+        Drop, ' kept=', Kept, ' checkpoint=', CpId,
+        ' fs_restored=0 git_restored=0');
     Exit(0);
   finally
     Sess.Free;

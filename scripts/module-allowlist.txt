@@ -157,6 +157,7 @@ code888.cli.sessionops	code888.cli.format	baseline	-
 code888.cli.sessionops	code888.cli.parse	baseline	-
 code888.cli.sessionops	code888.cli.support	baseline	-
 code888.cli.sessionops	code888.config	baseline	-
+code888.cli.sessionops	code888.protocol	baseline	-
 code888.cli.sessionops	code888.server.discover	baseline	-
 code888.cli.sessionops	code888.server.superset	baseline	-
 code888.cli.sessionops	code888.server.tcprpc	baseline	-

@@ -36,7 +36,7 @@ git --version && make --version
 | `code888 version` | 打印版本退出 |
 | `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
 | `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools`、`--provider <name>`、`--model <name>`、`--effort low\|medium\|high` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message`、`--local`（L2-A：bare + plain 且 daemon 可达时经 UDS 走 daemon turn，两步暖加载 + 本地兜底；`--local`/json 系/override 旗/显式 `--config` 在场走本地） |
-| `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/model` 列出/切换模型与推理强度；`/mcps [list\|status]` 查看 MCP server/工具快照；`/quit` 退出回 0）；无可用终端 → 退出 2 |
+| `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/model` 列出/切换模型与推理强度；`/mcps [list\|status]` 查看 MCP server/工具快照；`/rewind [<n>]` 保留前 n 个 user turn（0 = 全丢）；`/quit` 退出回 0）；无可用终端 → 退出 2 |
 | `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1；`--tools` 开内置工具面 |
 | `code888 server daemon [--addr IP] [--port N] [--uds <path>]` | **TCP/UDS JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配）；`--uds <path>` 改用 Unix 域套接字（0600，control/ping|status|shutdown）；`--tools` 开内置工具面；重复 `--addr`/`--port`/`--uds` 或显式空 `--addr`/`--uds` → 退出 1；`--uds` 与 `--addr`/`--port` 同传 → 退出 1（UDS 恒胜，addr/port 会静默失效） |
 | `code888 server schema [--out <path>]` | 输出 JSON-RPC JSON Schema；`--out` 指定文件（写后打印路径），缺省打印到 stdout；重复 `--out`/显式空值 → 退出 1；落盘失败 → 退出 2（无 backtrace） |
@@ -49,6 +49,7 @@ git --version && make --version
 | `code888 worktree create <name> [--ref <ref>] [--materializer linked|copy|cow|auto]` | **建托管树**：缺省 `--materializer auto`（=linked）；重名自动加后缀；打印 `created <id> <path>`；坏 ref → 退出 2；重复 `--ref`/`--materializer` → 退出 1；显式空值 → 退出 1（与缺省 auto 区分） |
 | `code888 worktree remove <id>` | **删托管树**：未知 id → 退出 1；打印 `removed <id>` |
 | `code888 worktree apply <id> [--mode commits\|patch\|dirty\|three_way]` | **应用托管树**：缺省 `commits`（ worktree 内 staged 变更提交）；`patch` 落盘 `.code888/patches/<id>.patch`；`dirty` 默认禁用 → 退出 2（附启用提示）；未知 id → 退出 1；重复 `--mode`/显式空值/坏词面 → 退出 1；v1 仅 plain |
+| `code888 session rewind --session <id> --to <n>` | **回滚到第 n 个 user turn（T-32）**：保留前 n 个 user turn，`0` = 全丢；只追加 `checkpoint_rolled_back` 标记与 pre-rollback 点，不改写 `events.jsonl`；plain `rewound … dropped=… kept=… fs_restored=0 git_restored=0`，`--format json` 同字段；退出 0/1（用法/未知/越界/无可回滚）/2（损坏或回滚失败） |
 
 ### 2.1 会话旗标（全局，互斥，可与子命令组合）
 
@@ -62,7 +63,7 @@ git --version && make --version
 
 - `--config <path>`：显式配置（任意位置；重复/缺值 → 1；加载/校验失败 → 3）
 - `--tools`：装配 Phase 3 工具集（仅 analyze 与 `server lsp`/`server daemon` 消费；域外带旗 → 退出 1；exec 仍受白名单裁决）
-- `--format plain|json|jsonl`：非交互输出格式（analyze 全支持；doctor/session list 仅 plain|json，jsonl → 退出 1；worktree v1 仅 plain，显式传 json/jsonl → 退出 1；其余命令带非 plain `--format` → 退出 1；重复 `--format` → 退出 1）
+- `--format plain|json|jsonl`：非交互输出格式（analyze 全支持；doctor/session list/session state/session rewind 仅 plain|json，jsonl → 退出 1；worktree v1 仅 plain，显式传 json/jsonl → 退出 1；其余命令带非 plain `--format` → 退出 1；重复 `--format` → 退出 1）
 - `--allow/--deny <class…>`：权限规则参数（analyze 与 `permission rules` 消费，映射 PermissionClass；空 = 全拒不变；域外带旗 → 退出 1）
 - `--output-last-message`：只打印末条 assistant（B177：解析即剥离，plain 缺省本就只打末条；analyze 外带旗 → 退出 1）
 - `--provider <name>`：模型供应商（B186：`fake|anthropic|openai|openai_compat|openai_responses|replay`；仅 analyze 消费，缺省 fake；未知名/缺 key/显式空 → 退出 1；真供应商密钥走 `CODE888_*_API_KEY` 环境变量；B188：生效名记入会话，同会话续跑（`-c`/`-r`/`-s`）omit 即继承不断模型，显式与记录冲突 → 退出 1）

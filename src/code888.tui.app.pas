@@ -302,7 +302,13 @@ type
       efWorkflowRun：Payload = name → StartWorkflowRun（异步，忙态与 turn
       共用；完成后回执由 loop 每拍经 TakeWorkflowResult 取走）。
       行文一律经 SetCopyHint（与 /mcps 同一条反馈通路）。 }
-    efWorkflowList, efWorkflowStatus, efWorkflowRun);
+    efWorkflowList, efWorkflowStatus, efWorkflowRun,
+    { T-32 rewind 两效果（末位追加，既有序号不动；枚举为内存序、
+      非持久化 ABI）。
+      efRewindInfo：Payload 空 → IRewindPort.RewindUserTurns，回显计数 +
+      `/rewind <n>` 用法；efRewindApply：Payload = n → RewindToTurn，
+      回执（成功行/忙/越界原因）经 SetCopyHint 同一条反馈通路。 }
+    efRewindInfo, efRewindApply);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;
@@ -340,10 +346,11 @@ type
   { T-23：tcModel 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { T-24：tcMcps 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { T-31：tcWorkflow 末位追加（既有序号不动；parity 门测自动覆盖）。}
+  { T-32：tcRewind 末位追加（既有序号不动；parity 门测自动覆盖）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
     tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs,
-    tcModel, tcMcps, tcWorkflow);
+    tcModel, tcMcps, tcWorkflow, tcRewind);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -374,6 +381,10 @@ procedure TuiModelSelectPayloadParse(const APayload: string;
   （调用方回 usage 行）。空参由调用方单独识别为 list。 }
 function TuiWorkflowArgsParse(const AArgs: string; out ASub, AName: string):
   Boolean;
+
+{ T-32：/rewind 参数解析（纯函数）。语法：非负整数 n（保留前 n 个 user
+  turn；0 = 丢弃全部 turn）；空/非整数/负数 = False（调用方回 usage 行）。 }
+function TuiRewindArgParse(const AArgs: string; out ATurn: Integer): Boolean;
 
 { 状态条/剪贴板/计时单源见状态域单元（经 uses 直用） }
 
@@ -493,7 +504,8 @@ begin
   else if LName = 'jobs' then Result := tcJobs
   else if LName = 'model' then Result := tcModel
   else if LName = 'mcps' then Result := tcMcps
-  else if LName = 'workflow' then Result := tcWorkflow;
+  else if LName = 'workflow' then Result := tcWorkflow
+  else if LName = 'rewind' then Result := tcRewind;
 end;
 
 function TuiModelArgsParse(const AArgs: string; out AModel,
@@ -592,6 +604,23 @@ begin
   Result := True;
 end;
 
+function TuiRewindArgParse(const AArgs: string; out ATurn: Integer): Boolean;
+var
+  S: string;
+  N, E: Integer;
+begin
+  ATurn := 0;
+  S := Trim(AArgs);
+  if S = '' then
+    Exit(False);
+  N := 0;
+  Val(S, N, E);
+  if (E <> 0) or (N < 0) then
+    Exit(False);
+  ATurn := N;
+  Result := True;
+end;
+
 function TuiModelSelectPayloadBuild(const AModel, AEffort: string;
   AResetModel, AEffortGiven: Boolean): string;
 begin
@@ -661,6 +690,7 @@ begin
     tcModel: Result := '/model [name] [effort low|medium|high]';
     tcMcps: Result := '/mcps [list|status]';
     tcWorkflow: Result := '/workflow [list|status [name]|run <name>]';
+    tcRewind: Result := '/rewind <n>';
     else Result := 'unknown';
   end;
 end;
@@ -1047,6 +1077,7 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
     LResetModel: Boolean;
     LEffortGiven: Boolean;
     LSub, LWorkflowName: string;
+    LRewindTurn: Integer;
   begin
     AKeepMenu := False;
     case TuiCommandParse(ACmd) of
@@ -1282,6 +1313,18 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
             Push(efWorkflowStatus, LWorkflowName)
           else
             Push(efWorkflowRun, LWorkflowName);
+        end;
+      tcRewind:
+        { T-32：`/rewind` 无参 = 当前会话 user turn 计数 + 用法；带参 =
+          保留前 n 个 turn 回滚（忙/越界/无可回滚由端口回执原因）。 }
+        begin
+          LArg := Trim(System.Copy(ACmd, 8, MaxInt));
+          if LArg = '' then
+            Push(efRewindInfo, '')
+          else if not TuiRewindArgParse(LArg, LRewindTurn) then
+            Push(efStatusNote, 'usage: /rewind <n>')
+          else
+            Push(efRewindApply, IntToStr(LRewindTurn));
         end;
       tcAnimations:
         { t13j：/animations [on|off]——动画运行时开关（UX §1.1）。无参 = 切换，

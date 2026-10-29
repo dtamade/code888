@@ -852,6 +852,82 @@ begin
   end;
 end;
 
+{ T-32：session rewind CLI e2e（--to <n> = 保留前 n 个 user turn；
+  回滚只追加 EK_CHECKPOINT_ROLLED_BACK，消息轨按 drop_messages 折叠）。 }
+procedure TestT32RewindCli;
+var
+  Home, Work, Bin: string;
+  Outp: TProcessOutput;
+  EnvName, OldHome: AnsiString;
+begin
+  Home := TmpRoot('t32-home');
+  Work := TmpRoot('t32-work');
+  MkdirAll(Home, PermDirDefault);
+  MkdirAll(Work, PermDirDefault);
+  Bin := T23CliBinary;
+  CheckTrue(Exists(Bin), 'T32 code888 binary present: ' + Bin);
+  EnvName := 'CODE888_HOME';
+  OldHome := platform_env_get_str('CODE888_HOME');
+  platform_env_set(PAnsiChar(EnvName), PAnsiChar(AnsiString(Home)));
+  try
+    Outp := RunIn(Bin, ['analyze', '--local', '--provider', 'replay',
+      '-s', 't32rw', 'one'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32 turn1: ' + Outp.StdErr);
+    Outp := RunIn(Bin, ['analyze', '--local', '--provider', 'replay',
+      '-s', 't32rw', 'two'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32 turn2: ' + Outp.StdErr);
+    Outp := RunIn(Bin, ['session', 'state', '--session', 't32rw'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32 state1: ' + Outp.StdErr);
+    CheckTrue(Pos('msgs=4', Outp.StdOut) > 0,
+      'T32 state1 msgs: ' + Outp.StdOut);
+    Outp := RunIn(Bin, ['session', 'rewind', '--session', 't32rw',
+      '--to', '1'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32 rewind: ' + Outp.StdErr);
+    CheckTrue(Pos('rewound t32rw to turn 1', Outp.StdOut) > 0,
+      'T32 rewind out: ' + Outp.StdOut);
+    CheckTrue(Pos('dropped=1', Outp.StdOut) > 0,
+      'T32 rewind dropped: ' + Outp.StdOut);
+    Outp := RunIn(Bin, ['session', 'state', '--session', 't32rw'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode), 'T32 state2: ' + Outp.StdErr);
+    CheckTrue(Pos('msgs=2', Outp.StdOut) > 0,
+      'T32 state2 msgs: ' + Outp.StdOut);
+    Outp := RunIn(Bin, ['session', 'rewind', '--session', 't32rw',
+      '--to', '1'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32 rewind equal -> 1');
+    Outp := RunIn(Bin, ['session', 'rewind', '--session', 't32rw',
+      '--to', '0', '--format', 'json'], Work);
+    CheckEqual(Int64(0), Int64(Outp.ExitCode),
+      'T32 rewind json: ' + Outp.StdErr);
+    CheckTrue(Pos('"to_turn":0', Outp.StdOut) > 0, 'T32 json to_turn');
+    CheckTrue(Pos('"dropped":1', Outp.StdOut) > 0, 'T32 json dropped');
+    CheckTrue(Pos('"kept":0', Outp.StdOut) > 0, 'T32 json kept');
+    Outp := RunIn(Bin, ['session', 'rewind', '--session', 't32rw',
+      '--to', '1'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32 beyond zero -> 1');
+    Outp := RunIn(Bin, ['session', 'rewind', '--session', 't32rw'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32 missing to -> 1');
+    Outp := RunIn(Bin, ['session', 'rewind', '--session', 't32rw',
+      '--to', '0', '--format', 'jsonl'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32 jsonl -> 1');
+    Outp := RunIn(Bin, ['session', 'rewind', '--session', 'nope',
+      '--to', '0'], Work);
+    CheckEqual(Int64(1), Int64(Outp.ExitCode), 'T32 unknown session -> 1');
+  finally
+    if OldHome <> '' then
+      platform_env_set(PAnsiChar(EnvName), PAnsiChar(OldHome))
+    else
+      platform_env_unset(PAnsiChar(EnvName));
+    try
+      RemoveAll(Home);
+    except
+    end;
+    try
+      RemoveAll(Work);
+    except
+    end;
+  end;
+end;
+
 procedure TestCliM11AllowDeny;
 begin
   { --allow/--deny 解析与冲突 }
@@ -3273,6 +3349,46 @@ begin
     ASess, AAddr, APort, HasTcp, AErr), 'session plus single addr rejected');
   CheckFalse(ParseStateOptionsTcp([],
     ASess, AAddr, APort, HasTcp, AErr), 'missing session rejected');
+end;
+
+{ T-32：rewind 旗标纯解析（--session + --to 必需；n≥0；strict 同族）。 }
+procedure TestParseRewindOptions;
+var
+  ASess, AErr: string;
+  ATo: Integer;
+begin
+  CheckTrue(ParseRewindOptions(['--session', 's1', '--to', '2'],
+    ASess, ATo, AErr) and (ASess = 's1') and (ATo = 2),
+    'session plus to passes');
+  CheckTrue(ParseRewindOptions(['--to', '0', '--session', 's1'],
+    ASess, ATo, AErr) and (ATo = 0), 'to zero passes');
+  CheckFalse(ParseRewindOptions([],
+    ASess, ATo, AErr), 'missing both rejected');
+  CheckEqual(CliSessionRequiredText, AErr, 'missing session text');
+  CheckFalse(ParseRewindOptions(['--session', 's1'],
+    ASess, ATo, AErr), 'missing to rejected');
+  CheckEqual(CliRewindToRequiredText, AErr, 'missing to text');
+  CheckFalse(ParseRewindOptions(['--session', 's1', '--session', 's2', '--to', '1'],
+    ASess, ATo, AErr), 'dup session rejected');
+  CheckEqual(CliDuplicateText('--session'), AErr, 'dup session text');
+  CheckFalse(ParseRewindOptions(['--session', 's1', '--to', '1', '--to', '2'],
+    ASess, ATo, AErr), 'dup to rejected');
+  CheckEqual(CliDuplicateText('--to'), AErr, 'dup to text');
+  CheckFalse(ParseRewindOptions(['--session', 's1', '--to', 'x'],
+    ASess, ATo, AErr), 'non-integer to rejected');
+  CheckEqual(CliRewindToInvalidText('x'), AErr, 'non-integer to text');
+  CheckFalse(ParseRewindOptions(['--session', 's1', '--to', '-1'],
+    ASess, ATo, AErr), 'negative to rejected');
+  CheckFalse(ParseRewindOptions(['--session', 's1', '--to', ''],
+    ASess, ATo, AErr), 'empty to rejected');
+  CheckEqual(CliRequiresNonEmptyText('--to'), AErr, 'empty to text');
+  CheckFalse(ParseRewindOptions(['--session', 's1', '--to'],
+    ASess, ATo, AErr), 'missing to value rejected');
+  CheckEqual(CliRequiresValueText('--to'), AErr, 'missing to value text');
+  CheckFalse(ParseRewindOptions(['--session', 's1', '--to', '1', '--bogus'],
+    ASess, ATo, AErr), 'unknown flag rejected');
+  CheckEqual(CliUnknownRewindFlagText('--bogus'), AErr,
+    'unknown flag text');
 end;
 
 { B164 red: daemon 选项纯解析必须 strict——重复 last-wins 静默绑错端口/
@@ -13030,6 +13146,7 @@ begin
   T.Test('cli tui uds override options (P2-15)', @TestParseTuiOptions);
   T.Test('cli tui uds override dispatch (P2-15)', @TestTuiUdsDispatch);
   T.Test('cli state options tcp (M14-L5-2 T-X2)', @TestParseStateOptionsTcp);
+  T.Test('cli rewind options (T-32)', @TestParseRewindOptions);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('env allowlist schema consistency (D3)', @TestEnvAllowlistSchemaConsistency);
@@ -13055,6 +13172,7 @@ begin
   T.Test('cli completion zsh (B192)', @TestCliCompletionZsh);
   T.Test('workflow cli parse (T-31)', @TestT31WorkflowParse);
   T.Test('workflow cli e2e (T-31)', @TestT31WorkflowCli);
+  T.Test('session rewind cli e2e (T-32)', @TestT32RewindCli);
   T.Test('cli analyze help singleton (B181)', @TestCliAnalyzeHelpSingleton);
   T.Test('cli analyze version singleton (B182)', @TestCliAnalyzeVersionSingleton);
   T.Test('cli analyze empty prompt (B184)', @TestCliAnalyzeEmptyPrompt);

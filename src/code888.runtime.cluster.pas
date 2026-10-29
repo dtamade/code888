@@ -1077,12 +1077,17 @@ begin
     { T-31：workflow 开关与步数上限（默认关；关 = 零行为差异）。 }
     SetWorkflowEnabled(ACfg.GetBool(kConfigKeyWorkflowEnabled, False));
     FCWorkflowMaxSteps := ACfg.GetInt(kConfigKeyWorkflowMaxSteps, 0);
+    { T-32：每 prompt 检查点开关（默认关；开 = 每轮先落 checkpoint，
+      rewind 的落点来源）。 }
+    SetCheckpointPerPrompt(
+      ACfg.GetBool(kConfigKeySessionCheckpointPerPrompt, False));
   end
   else
   begin
     { 无配置层 = 缺省态（关 + 不限步），不继承上一次装配的残留。 }
     SetWorkflowEnabled(False);
     FCWorkflowMaxSteps := 0;
+    SetCheckpointPerPrompt(False);
   end;
   { R-series T-PR4b：韧性供给快照同周期写入（nil no-op；缺失维哨兵保持，
     见 ApplyResilienceConfig）。 }

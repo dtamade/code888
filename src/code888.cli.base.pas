@@ -26,6 +26,7 @@ type
     ccCompletion,
     ccSessionList,
     ccSessionState,
+    ccSessionRewind,
     ccExport,
     ccWorktreeList,
     ccWorktreeCreate,
