@@ -10,14 +10,15 @@
 #   到期     ：YYYY-MM-DD 或 -（-＝存量冻结不设到期；非 - 且早于今天 → ALLOWLIST-EXPIRED）
 #
 # 消费方（唯一）：scripts/check-modules.sh 的 allowlist_v2_gate()
-#   默认只报不拦：打印 ALLOWLIST-UNREGISTERED / ALLOWLIST-EXPIRED + `… allowlist v2 [report-only] PASS|FAIL — …` 汇总行，不置 fail
-#   MODULES_ALLOWLIST_ENFORCE=1 → 未登记 / 过期即 exit 非零（T-51b 硬门入口）
+#   默认硬门（T-51b 起）：未登记 / 过期即置 fail（汇总行 `… allowlist v2 [enforce] PASS|FAIL — …`）
+#   MODULES_ALLOWLIST_ENFORCE=0 → 只报不拦（本地排查用，合入门禁保持默认）
 #   MODULES_ALLOWLIST_FILE=<path> → 覆盖本文件（负向测试入口）
-#   MODULES_ALLOWLIST_ONLY=1 → 只跑本相位（图 + 比对；≤5 s 预算取证与 T-51b 硬门复用）
+#   MODULES_ALLOWLIST_ONLY=1 → 只跑本相位（图 + 比对；≤5 s 预算取证与硬门复用）
 #   取图唯一来源：scripts/uses-graph.sh edges（与同一张图比对，禁第二套提取逻辑）
 #
-# 再生成（body 全量重建＝替换本文件第一个非注释行起的全部内容）：
-#   sh scripts/uses-graph.sh edges . | awk -F'\t' '{print $1 "\t" $2 "\tbaseline\t-"}' | LC_ALL=C sort
+# 再生成（body 全量重建；语义例外行自动保留；死例外/重复语义行报错）：
+#   sh scripts/module-allowlist-regen.sh            # 原子重写
+#   sh scripts/module-allowlist-regen.sh --check    # 漂移即红（合入/CI 用）
 #
 # 覆盖范围＝全图边（含 nextpas.core.* 与 RTL 单元名）：现状＝全登记，故默认模式 U=0。
 #   有效性自检（证据 build/logs/t51a-*.txt，命令随日志给出）：
@@ -41,31 +42,21 @@
 #   2026-10-28 重生成：T-17 G-34 内建剖面新增 code888.diag.profile 叶（7 条 core 边）
 #   + 五消费方边（runtime / server.diag / tui.{loop,render,scrollback.viewport}→diag.profile，
 #   2712 → 2724；body 全量重建，无手写行）。
+#   2026-10-29 重生成（T-51b）：redact 扫描器下沉 code888.shared.redact、剖面词汇下沉
+#   code888.shared.permissionprofile、同意门下沉 code888.shared.consent，清掉 G-21 中 4 条边
+#   （permission→session.export、statusproc/launch.policy/session.view.approval→permission）；
+#   剩 2 条语义例外登记在 body（tui.runtimeport→workspace.git、tui.udssnap→server）。
+#   2724 → 2751 边 / 269 单元；body 由 scripts/module-allowlist-regen.sh 全量重建，
+#   无手写 baseline 行。
 #
-# ===== T-51 卡点名 6 条已知违规边（G-21）=====
-# 状态：待清除（T-51b）；到期 2026-11-15（T-51b 落盘期限，逾期默认模式即打印 ALLOWLIST-EXPIRED）
-# 事实来源：2026-10-18 逐条 grep 核对（file:line 为实测行号），非传闻转抄
-# 现状成因：layer() 只判「层号朝内」（protocol*/session*→1、workspace*/tools*→2、runtime*→3、
-#   cli/tui/server/promptlib→4），这 6 条边全在「内层或同层」，故既有规则全绿（G-21 根因）
-#
-# 1. code888.workspace.permission -> code888.session.export
-#    src/code888.workspace.permission.pas:312-313（implementation uses）
-#    破坏 docs/module-registry.md:18「workspace/permission … 无 IO」纯度声明；
-#    T-51 方案：ExportPermRules 改注入式（调用方传写入器）或上移装配点
-# 2. code888.tui.statusproc -> code888.workspace.permission
-#    src/code888.tui.statusproc.pas:246
-# 3. code888.tui.launch.policy -> code888.workspace.permission
-#    src/code888.tui.launch.policy.pas:18（同段 config 在 :17；
-#    docs/plans/tui-allowlist.md §2 记 launch.policy 为 core-base 零依赖叶）
-# 4. code888.tui.session.view.approval -> code888.workspace.permission
-#    src/code888.tui.session.view.approval.pas:18
-# 5. code888.tui.runtimeport -> code888.workspace.git
-#    src/code888.tui.runtimeport.pas:309
-# 6. code888.tui.udssnap -> code888.server.{rpc,client,discover,udsrpc,tcprpc}
-#    src/code888.tui.udssnap.pas:181-185（TUI 绕 runtime 直达 server 的第二条通道）
-#
-# 注：以上 6 处当前各以 baseline 行存在于 body（现状全登记 → 默认绿）；
-#     T-51b 清除或登记时把它们改为带语义理由 + 真实到期的行，并删除本注释块。
+# ===== 语义例外（理由列 != baseline）：登记判据与到期 =====
+# 本表默认硬门：图里任何一条边若无登记行，check-modules 即红。常规边写 baseline 行；
+# 设计上允许、但违反分层直觉的边必须以语义行登记「理由 + 到期」，并由
+#   sh scripts/module-allowlist-regen.sh
+# 校验仍命中实测边（死例外即 exit 1）。到期为 - 表示随设计存续；非 - 的日期逾期即红。
+# 当前语义例外两条（细节见 docs/plans/tui-allowlist.md 与 docs/module-registry.md）：
+#   · code888.tui.runtimeport -> code888.workspace.git（只读状态/差异；收窄待 T-53）
+#   · code888.tui.udssnap     -> code888.server（D2 L1 只读 UDS 快照客户端；TC-DEP-003）
 # ===== body：机器源（每行一个登记项；再生成命令见上）=====
 code888.cli	code888.cli.analyze	baseline	-
 code888.cli	code888.cli.base	baseline	-
@@ -106,6 +97,7 @@ code888.cli.analyze	code888.provider.model	baseline	-
 code888.cli.analyze	code888.provider.routing	baseline	-
 code888.cli.analyze	code888.runtime	baseline	-
 code888.cli.analyze	code888.runtime.env	baseline	-
+code888.cli.analyze	code888.runtime.journal	baseline	-
 code888.cli.analyze	code888.runtime.ops	baseline	-
 code888.cli.analyze	code888.server.discover	baseline	-
 code888.cli.analyze	code888.server.udsrpc	baseline	-
@@ -1220,6 +1212,7 @@ code888.session.cursor	nextpas.core.json.value	baseline	-
 code888.session.cursor	nextpas.core.text.conv	baseline	-
 code888.session.export	code888.protocol	baseline	-
 code888.session.export	code888.session.core	baseline	-
+code888.session.export	code888.shared.redact	baseline	-
 code888.session.export	code888.version	baseline	-
 code888.session.export	nextpas.core.base	baseline	-
 code888.session.export	nextpas.core.exception	baseline	-
@@ -1293,10 +1286,17 @@ code888.session.replayindex	nextpas.core.exception	baseline	-
 code888.session.replayindex	nextpas.core.fs	baseline	-
 code888.session.replayindex	nextpas.core.io.base	baseline	-
 code888.session.replayindex	nextpas.core.text.view	baseline	-
+code888.shared.consent	nextpas.core.base	baseline	-
+code888.shared.consent	nextpas.core.text.conv	baseline	-
 code888.shared.jsonscalar	code888.protocol	baseline	-
 code888.shared.jsonscalar	nextpas.core.json	baseline	-
 code888.shared.jsonscalar	nextpas.core.json.types	baseline	-
 code888.shared.jsonscalar	nextpas.core.json.value	baseline	-
+code888.shared.permissionprofile	nextpas.core.base	baseline	-
+code888.shared.permissionprofile	nextpas.core.text.conv	baseline	-
+code888.shared.redact	nextpas.core.base	baseline	-
+code888.shared.redact	nextpas.core.text.builder	baseline	-
+code888.shared.redact	nextpas.core.text.conv	baseline	-
 code888.shared.shell	nextpas.core.base	baseline	-
 code888.shared.shell	nextpas.core.text.conv	baseline	-
 code888.shared.text	nextpas.core.text.conv	baseline	-
@@ -1751,7 +1751,7 @@ code888.tui.launch	nextpas.core.tui.app	baseline	-
 code888.tui.launch	nextpas.core.tui.error	baseline	-
 code888.tui.launch	nextpas.core.tui.terminal	baseline	-
 code888.tui.launch.policy	code888.config	baseline	-
-code888.tui.launch.policy	code888.workspace.permission	baseline	-
+code888.tui.launch.policy	code888.shared.permissionprofile	baseline	-
 code888.tui.launch.policy	nextpas.core.base	baseline	-
 code888.tui.launch.policy	nextpas.core.io	baseline	-
 code888.tui.launch.policy	nextpas.core.text.conv	baseline	-
@@ -1942,7 +1942,7 @@ code888.tui.runtimeport	code888.tui.img	baseline	-
 code888.tui.runtimeport	code888.tui.port	baseline	-
 code888.tui.runtimeport	code888.tui.runtimeport.cells	baseline	-
 code888.tui.runtimeport	code888.version	baseline	-
-code888.tui.runtimeport	code888.workspace.git	baseline	-
+code888.tui.runtimeport	code888.workspace.git	T-51b 设计例外：状态条只读发现/差异（registry tui 行允许）；收窄经 runtime 快照面待 T-53	2026-12-31
 code888.tui.runtimeport	nextpas.core.base	baseline	-
 code888.tui.runtimeport	nextpas.core.bytes.ops	baseline	-
 code888.tui.runtimeport	nextpas.core.encoding	baseline	-
@@ -2460,7 +2460,7 @@ code888.tui.session.view.anim	code888.tui.dirty	baseline	-
 code888.tui.session.view.anim	code888.tui.motion	baseline	-
 code888.tui.session.view.anim	nextpas.core.base	baseline	-
 code888.tui.session.view.anim	nextpas.core.tui.buffer	baseline	-
-code888.tui.session.view.approval	code888.workspace.permission	baseline	-
+code888.tui.session.view.approval	code888.shared.consent	baseline	-
 code888.tui.session.view.approval	nextpas.core.base	baseline	-
 code888.tui.session.view.confirm	code888.protocol.types	baseline	-
 code888.tui.session.view.confirm	code888.tui.port	baseline	-
@@ -2664,8 +2664,8 @@ code888.tui.sessiontree.view	nextpas.core.tui.style	baseline	-
 code888.tui.sessiontree.view	nextpas.core.tui.widget.scrollbar	baseline	-
 code888.tui.slash	nextpas.core.text.conv	baseline	-
 code888.tui.slash	nextpas.core.text.width	baseline	-
+code888.tui.statusproc	code888.shared.redact	baseline	-
 code888.tui.statusproc	code888.version	baseline	-
-code888.tui.statusproc	code888.workspace.permission	baseline	-
 code888.tui.statusproc	nextpas.core.base	baseline	-
 code888.tui.statusproc	nextpas.core.errors	baseline	-
 code888.tui.statusproc	nextpas.core.io.intf	baseline	-
@@ -2704,11 +2704,7 @@ code888.tui.tree	nextpas.core.text.conv	baseline	-
 code888.tui.tree	nextpas.core.text.unicode	baseline	-
 code888.tui.tree	nextpas.core.text.utf8	baseline	-
 code888.tui.tree.nav	code888.tui.scrollback.types	baseline	-
-code888.tui.udssnap	code888.server.client	baseline	-
-code888.tui.udssnap	code888.server.discover	baseline	-
-code888.tui.udssnap	code888.server.rpc	baseline	-
-code888.tui.udssnap	code888.server.tcprpc	baseline	-
-code888.tui.udssnap	code888.server.udsrpc	baseline	-
+code888.tui.udssnap	code888.server	D2 L1 只读 UDS 快照客户端（rpc/client/discover/udsrpc/tcprpc）；TC-DEP-003	-
 code888.tui.udssnap	nextpas.core.base	baseline	-
 code888.tui.udssnap	nextpas.core.json	baseline	-
 code888.tui.udssnap	nextpas.core.json.builder	baseline	-
@@ -2734,8 +2730,10 @@ code888.workspace.git	nextpas.core.git.libgit2	baseline	-
 code888.workspace.git	nextpas.core.path	baseline	-
 code888.workspace.git	nextpas.core.text	baseline	-
 code888.workspace.permission	code888.protocol	baseline	-
-code888.workspace.permission	code888.session.export	baseline	-
+code888.workspace.permission	code888.shared.consent	baseline	-
 code888.workspace.permission	code888.shared.jsonscalar	baseline	-
+code888.workspace.permission	code888.shared.permissionprofile	baseline	-
+code888.workspace.permission	code888.shared.redact	baseline	-
 code888.workspace.permission	code888.version	baseline	-
 code888.workspace.permission	code888.workspace.permission.gitrisk	baseline	-
 code888.workspace.permission	nextpas.core.base	baseline	-

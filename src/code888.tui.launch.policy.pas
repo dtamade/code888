@@ -4,7 +4,8 @@ unit code888.tui.launch.policy;
  * TUI 装配策略（t12）：信任档位确认、生效档位解析与显式登记根解析。
  *
  * launch 只做只读装配；权限确认与 config 读取下沉至此，由 tui 侧消费。
- * TUI-local：profile 提取经 ParsePermissionProfile 本地实现，不改策略层。
+ * TUI-local：profile 词面直取 shared.permissionprofile（T-51b 下沉；
+ * 本叶不再拉入 workspace.permission 裁决单元）。
  * 零拷贝：const 透传；异常路径无资源需终结。
  *}
 
@@ -15,7 +16,7 @@ interface
 uses
   nextpas.core.base,
   code888.config,
-  code888.workspace.permission;
+  code888.shared.permissionprofile;
 
 type
   { 读行回调（门测注入；nil=core StdInReadLine） }

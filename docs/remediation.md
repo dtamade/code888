@@ -10420,6 +10420,14 @@ core 改动只经 worktree：1 个写 worktree + 1 条 landing 队列（**X5**�
 - **兼容性/迁移影响**：可能有若干「原本能过」的边被拦（属预期的收紧）；`tui.udssnap` 等白名单改为显式登记。
 - **完成标准**：硬门绿 + 6 条违规清零或带理由登记 + registry 文档与代码一致。
 - **落地结果（T-51a 阶段，2026-10-19/20）**：`scripts/uses-graph.sh` 成为唯一 uses 提取源（与旧内联两阶段实现等价，2,582 边逐行相同；取词修正补 `0-9/_` 与尾点归并）；`scripts/module-allowlist.txt` 为机器源（T-11/T-13 后 **2,590 边全登记**，body 与图逐行相等）；`check-modules.sh` v2 默认 report-only，`MODULES_ALLOWLIST_ENFORCE=1` 即 T-51b 硬门入口（未登记/过期 exit 非零）。实测：快通路 **272 ms**（≤5 s）、全量门 **7.86 s rc=0**、负向剔 2 条登记 → enforce **rc=1**、好白名单 enforce rc=0。证据 `build/logs/t51a-{allowlist-green,allowlist-negative-red,equiv-edges,graph-regex-fix}.txt` + `t51a-allowlist-20261020.txt`。**T-51b 未做**：硬门转正 + 6 条违规边清零/带理由登记 + registry 同步。
+- **落地结果（T-51b 阶段，2026-10-29）**：
+  - **硬门转正**：`check-modules.sh` 的 `AL_ENFORCE` 缺省改 `1`；新增死例外判据（登记行未命中任何实测边 → `ALLOWLIST-DEAD`，与未登记/过期同样置红）；`MODULES_ALLOWLIST_ENFORCE=0` 仅保留本地排查。汇总行改为 `edges/registered/unregistered/expired/dead` 五计数。
+  - **6 条违规边清零 4 条**：脱敏扫描器下沉 `code888.shared.redact`（`session.export`/`workspace.permission` 保留一行转发，`tui.statusproc` 直取）；剖面词汇下沉 `code888.shared.permissionprofile`（`workspace.permission` 保留枚举别名 + untyped const 值名 `pp*` 转发，`tui.launch.policy` 直取）；同意门下沉 `code888.shared.consent`（`ConsentLegible`/`ConsentCanAccept`，`workspace.permission` 一行转发，`tui.session.view.approval` 直取）。卡面第 4 条原记「approval 导入未用」与实测不符——两函数在实现体确有调用；按同一模式下沉后该边消失，语义不变。`workspace.permission` 恢复「纯逻辑、无 IO」。
+  - **剩余 2 条带理由登记**：`tui.runtimeport→workspace.git`（只读状态/差异，收窄待 T-53，到期 `2026-12-31`）；`tui.udssnap→server`（D2 L1 只读 UDS 快照客户端，TC-DEP-003，到期 `-`）。
+  - **机器源再生成单源**：新增 `scripts/module-allowlist-regen.sh`（body 全量重建、语义行保留、死例外/重复语义行/坏到期报错、`--check` 漂移判红）。当前 **2,751 边 / 269 单元 / 2,747 行（2 条语义例外）**。
+  - **新单元登记**：`context/prompt`、`runtime/journal`、`session`（含 `session.replayindex`）、`shared/redact`、`shared/permissionprofile`、`shared/consent` 已入 registry；`session.blobstore`（T-41）尚未创建，创建时按同一流程登记。
+  - **验证**：`MODULES_ALLOWLIST_ONLY=1 sh scripts/check-modules.sh` → enforce PASS（edges=2751/registered=2751/unregistered=0/expired=0/dead=0），0.31 s；`make check-modules` → PASS（全规则）；负向三例（删 baseline 行 → UNREGISTERED rc=1；过期行 → EXPIRED rc=1；死例外 → DEAD rc=1）；`MODULES_ALLOWLIST_ENFORCE=0` 同输入 FAIL 汇总但 rc=0。`scripts/module-allowlist-regen.sh --check` rc=0。
+  - **测试**：`test_permission` 123/0/0、`test_statusproc` 26/0/0、`test_session` 227/0/0、`test_tui_session` 235/0/0、`test_loop` 干净重跑 115/0/0（首轮 114/1 为 T-23 计时腿在并发负载下超界，隔离复跑不复现）。
 
 #### T-52 全局态收敛（G-22，P1）
 - **问题**：`server.daemon` 72 个全局、`relay.link` 57 个、`server.agent` 20 个、`provider.http` 16 个、`workspace.git` 9 个（合计与其他共 280 个 `G*` 全局）。

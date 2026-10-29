@@ -243,7 +243,7 @@ uses
   nextpas.core.io.intf,
   nextpas.core.process.child,
   nextpas.core.text.conv,
-  code888.workspace.permission;
+  code888.shared.redact;
 
 function StatusWorkerBody(AArg: Pointer): Pointer; cdecl; forward;
 
@@ -807,9 +807,9 @@ var
 begin
   FMu.Acquire;
   try
-    { K107：到货消毒——入库前先过 RedactSecrets（secret 键/Bearer/PEM 整块
-      → '[redacted]' 系；干净文本零拷贝无损）；污染永不落地 FDisplay }
-    FPendText := RedactSecrets(AText, N);
+    { K107：到货消毒——入库前先过 shared.redact.SanitizeText（secret 键/
+      Bearer/PEM 整块 → '[redacted]' 系；干净文本零拷贝无损）；污染永不落地 FDisplay }
+    FPendText := SanitizeText(AText, N);
     FPendErr := AErr;
     FPendDone := True;
   finally

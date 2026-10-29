@@ -26,6 +26,7 @@ uses
   nextpas.core.text.compare,
   code888.protocol,
   code888.shared.jsonscalar,
+  code888.shared.permissionprofile,
   code888.workspace.permission.gitrisk,
   code888.version;
 
@@ -33,11 +34,22 @@ type
   TPClassSet = set of TPermissionClass;
 
   { D-Deep7: 顶层权限档位（纯数据；TOML `permission.profile` 注入）。
+    词面单源已下沉 code888.shared.permissionprofile（T-51b）；本单元保留
+    同名别名，公开面与赋值兼容性零变化。
     ppUnspecified（0 值，未启用）：保持旧语义——Trusted 原样、各策略照旧。
     显式档位主导 Ctx.Trusted：read-only→false（一切 need_confirm）；
     workspace/full-access→true（信任免除确认）。见 Decide 分支。 }
-  TPermissionProfile = (ppUnspecified, ppReadOnly, ppWorkspace, ppFullAccess);
+  TPermissionProfile = code888.shared.permissionprofile.TPermissionProfile;
 
+const
+  { 词面值名 re-export（Pascal 不随类型别名导出枚举值；untyped const 保留
+    case 标签/集合/赋值兼容性，T-51b） }
+  ppUnspecified = code888.shared.permissionprofile.ppUnspecified;
+  ppReadOnly = code888.shared.permissionprofile.ppReadOnly;
+  ppWorkspace = code888.shared.permissionprofile.ppWorkspace;
+  ppFullAccess = code888.shared.permissionprofile.ppFullAccess;
+
+type
   { D-Deep8: git 风险类型下沉 gitrisk 叶（本单元仅别名；枚举值透传见下 const 节） }
   TGitCommandRisk = code888.workspace.permission.gitrisk.TGitCommandRisk;
   TGitCommandInfo = code888.workspace.permission.gitrisk.TGitCommandInfo;
@@ -167,9 +179,9 @@ function PermissionProfileWarning(const Ctx: TPermissionContext): string;
 { K1.3a: 外发脱敏纯函数（对标 xai-grok-secrets 最小子集）。
   secret 键值 / Bearer token / PEM 私钥整块 → '[redacted]' 系标记；
   纯函数无 IO；输出面专用，不改存储真源。
-  单源：正源为 session.export.SanitizeText（超集：转义键形 + PEM 双形 +
-  干净零拷贝）；本单元 RedactSecrets 仅薄转发（实现节 uses session.export，
-  无本地扫描器副本）；终态 core.text.redact 见 bridge §6.6。 }
+  单源已下沉 code888.shared.redact（T-51b）：本单元 RedactSecrets 为一行
+  薄转发，不再 uses session.export（恢复「纯逻辑、无 IO」声明）；
+  终态 core.text.redact 见 bridge §6.6。 }
 function RedactSecrets(const S: string): string;
 function RedactSecrets(const S: string; out ACount: Integer): string;
 
@@ -310,38 +322,22 @@ function GitConfigEntryIsExecRisk(const AName, AValue: string): Boolean; inline;
 implementation
 
 uses
-  code888.session.export;
+  code888.shared.consent,
+  code888.shared.redact;
 
 var
   GStrategyTable: array of TStrategy;
 
-{ ---- profile ---- }
+{ ---- profile（词面单源 shared.permissionprofile；本单元保留公开转发） ---- }
 
 function ParsePermissionProfile(const S: string): TPermissionProfile;
-var
-  L: string;
 begin
-  L := LowerCase(Trim(S));
-  if L = '' then
-    Result := ppUnspecified
-  else if L = 'read-only' then
-    Result := ppReadOnly
-  else if L = 'workspace' then
-    Result := ppWorkspace
-  else if L = 'full-access' then
-    Result := ppFullAccess
-  else
-    Result := ppReadOnly;  { fail-closed：非法值降级最严档 }
+  Result := code888.shared.permissionprofile.ParsePermissionProfile(S);
 end;
 
 function PermissionProfileToStr(const AProfile: TPermissionProfile): string;
 begin
-  case AProfile of
-    ppUnspecified: Result := 'unspecified';
-    ppReadOnly: Result := 'read-only';
-    ppWorkspace: Result := 'workspace';
-    ppFullAccess: Result := 'full-access';
-  end;
+  Result := code888.shared.permissionprofile.PermissionProfileToStr(AProfile);
 end;
 
 function PermissionProfileWarning(const Ctx: TPermissionContext): string;
@@ -353,11 +349,11 @@ begin
     CODE888_PERMISSION_DEPRECATION_DUE;
 end;
 
-{ ---- K1.3a 外发脱敏（单源转发，正源见 session.export.SanitizeText） ---- }
+{ ---- K1.3a 外发脱敏（单源转发，正源见 shared.redact.SanitizeText） ---- }
 
 function RedactSecrets(const S: string; out ACount: Integer): string;
 begin
-  Result := SanitizeText(S, ACount);
+  Result := code888.shared.redact.SanitizeText(S, ACount);
 end;
 
 function RedactSecrets(const S: string): string;
@@ -421,27 +417,13 @@ begin
 end;
 
 function ConsentLegible(const ATitle, ABody: string): Boolean;
-var
-  I, Rows: Integer;
-  T: string;
 begin
-  T := Trim(ATitle);
-  if (T = '') or (System.Length(T) > 78) then
-    Exit(False);
-  if System.Length(ABody) > 2000 then
-    Exit(False);
-  if Trim(ABody) = '' then
-    Exit(False);
-  Rows := 1;
-  for I := 1 to System.Length(ABody) do
-    if ABody[I] = #10 then
-      Inc(Rows);
-  Result := Rows <= 12;
+  Result := code888.shared.consent.ConsentLegible(ATitle, ABody);
 end;
 
 function ConsentCanAccept(AAllowed, ANeedConfirm, ALegiblePainted: Boolean): Boolean;
 begin
-  Result := AAllowed and ANeedConfirm and ALegiblePainted;
+  Result := code888.shared.consent.ConsentCanAccept(AAllowed, ANeedConfirm, ALegiblePainted);
 end;
 
 function HookWriteDenyEnforced(AProfile: TPermissionProfile): Boolean;

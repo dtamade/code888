@@ -21,7 +21,7 @@
   `session.export`、`session.input`、`session.mermaid`、`session.picker`、
   `session.state`、`session.view`（聚合口）+ `session.clipop/pickerctl/pointerctl/keyroute/stream/tree/review/statusbar/subviews/frame/fold/escarm/navring/paste/completion/nodemodal/memoctl/loop.services直连`（S 切片下沉，聚合内聚；G16 补登记 `paste/completion/nodemodal` 三单元，`ls` 实测 101；M-memo 新增 `memoctl`）
 - `session.view(20 二级)`：`seam/frame/coord/geom/hover/sel/anim/confirm/modal/picker/slash/status/subview/image/question/plan/permission/review/panel/fold`（T4 裁决对象，见 `docs/tui/view-ruling.md`；单源委托保留，纯透传壳删除）
-- `session.view.approval` 新增（T4 泛化真源；`question/plan/permission` 各一行转发 + deprecated，REMOVAL_IN 0.2.0；渲染仍走 `view.confirm`）
+- `session.view.approval` 新增（T4 泛化真源；`question/plan/permission` 各一行转发 + deprecated，REMOVAL_IN 0.2.0；渲染仍走 `view.confirm`；T-51b 起 `ConsentLegible`/`ConsentCanAccept` 直取 `shared.consent`，不再拉入 `workspace.permission`）
 - `feature(18+mermaid6)`：`mermaid`、`mermaid.canvas`、`mermaid.draw`、`mermaid.graph`、
   `mermaid.layout`、`mermaid.model`、`mermaid.render`、`syntax`、`complete`、`slash`、
   `motion`、`statusproc`、`theme`、`img`、`link`、`keybinds`、`escape`、`clipimage`（+ `cliptext` 文链伴生，按实现归 feature；+ `udssnap` L1 UDS 快照订阅客户端面，D2 新增，只读使用 server.udsrpc/discover/rpc/client，不改 server 行为；D-UDS-L1 起含启动决议 `TuiUdsResolveSock/UdsLocalToken` + 节流 `TuiUdsPollDue` + 跟随轮询 `TuiUdsPollFollow` 三薄 helper，消费方为 `launch/loop.services`，仍禁第二处 server 引用）
@@ -30,7 +30,8 @@
 归属注：`foldpersist` 为 `port` 底座归 `core-base`；`memo` codec 纯面与
 `memostore` 落盘桥同列归 `core-base`（M-memo 新增，仅依 `port/foldpersist`
 同列与 core 门面，`runtimeport` 零改）；`app.status`/`app.view` 零依赖类型叶归
-`core-base`；`launch.policy` 零依赖归 `core-base`；`runtimeport.cells` 仅依 `port/foldpersist`
+`core-base`；`launch.policy` 归 `core-base`（T-51b 实测 uses：`config` + `shared.permissionprofile`
+纯词面，无 IO；tui 子域判据只看 tui→tui 边，跨域边落 layer/allowlist）；`runtimeport.cells` 仅依 `port/foldpersist`
 归 `core-base`；`clipimage` 为 `img` 管线伴生（仅 `session.view` 消费、无出站）归 `feature`；
 `scrollback.mermaid` 名含 mermaid 但实现依 `feature/mermaid`，按实现归 `view`（投影层）。
 
@@ -59,6 +60,12 @@
 真正的逆链是叶回指聚合（`view/feature→session`）与聚合回指装配
 （`session→装配顶`）及底座外溢（`base→外`），必红。
 
+**跨域例外（T-51b 登记）**：`tui_denied()` 只判 tui→tui 边；以下两条跨域边由
+`scripts/module-allowlist.txt` 语义行登记（理由 + 到期），默认硬门下逐边校验：
+
+- `tui.runtimeport → workspace.git`：状态条只读发现/差异（registry tui 行允许）；收窄经 runtime 快照面待 T-53，到期 `2026-12-31`。
+- `tui.udssnap → server.{rpc,client,discover,udsrpc,tcprpc}`：D2 L1 只读 UDS 快照订阅客户端（TC-DEP-003），到期 `-`（随设计存续）。
+
 ## 3. 反例清单（逆链必红，还原后须绿）
 
 - `view→session`：`scrollback.types→session`、`render→session.view`
@@ -80,6 +87,8 @@
    `uses code888.tui.launch`），脚本须非 `0` 且报 `TUI-SUB-DEP`；还原后重跑须 `0`。
 3. `make test-tui` 绿；`time sh scripts/check-modules.sh` 与
    `docs/plans/layer-mapping.md` §8 基线差 `≤20%`（TUI 热路径零改，脚本仅增 `case` 分支）。
+4. `sh scripts/module-allowlist-regen.sh --check` 须 `0`（T-51b：body 与当前 uses 图一致；
+   语义例外仍命中实测边，死例外/漂移即非零）。
 
 - `feature` 增补：`code888.tui.settings`（U4 设置注册表，feature 域纯单元，供 view/modal 消费）
 - `feature` 增补：`code888.tui.filepane`（FM 文件面薄适配，feature 域纯单元：模型 + 装配，零通用树库；供 session.frame/panel 消费，渲染经 core `widget.file_tree`）

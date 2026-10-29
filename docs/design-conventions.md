@@ -190,6 +190,12 @@ nextpas.core.*   (http, json, fs, process, git, tui, toml, async, …)
 | `tui` | 终端 UI 粘合 | 只经 runtime 发令 | **core.tui**（ext/full） |
 | `cli` | argv 解析分发 | 退出码 | **core.process** |
 | `config` | TOML 配置生命周期 | Get/Watch | **core.toml**（+ fs.watch） |
+
+> **单元级机器源（T-51b 起默认硬门）**：本表是模块粒度的人读契约；unit 级可执行白名单＝
+> `scripts/module-allowlist.txt`（TSV：unit / 允许前缀 / 理由 / 到期），由
+> `scripts/check-modules.sh` 的 `allowlist_v2_gate()` 与同一张 uses 图逐边比对，默认 enforce。
+> 新增边须登记 baseline 行（`sh scripts/module-allowlist-regen.sh` 全量重建）；设计允许的
+> 例外写语义行（理由 + 到期，`-` 表示随设计存续），死例外与逾期同样判红。
 ---
 
 ## 5. 状态机交界协议

@@ -15,7 +15,7 @@ interface
 
 uses
   nextpas.core.base,
-  code888.workspace.permission;
+  code888.shared.consent;
 
 type
   TApprovalKind = (apPermission, apPlan, apQuestion, apConfirm);

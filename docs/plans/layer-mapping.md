@@ -60,15 +60,15 @@ K11 补充：`runtime.workflow` 登记为 L3（编排子域），`layer()` 仍�
 
 ## 5. 映射：shared 已预登记
 
-- 结论：`code888.shared*` 取 `layer()`=1，registry 对应行 `shared/tokens`、`shared/jsonscalar`（L2 底座）。
-- 事实与后继：分诊定 `FormatTokensCompact` 留 code888（阈值走 `version` D1-D4，S42 half-up 口径）；现状为 `tui.tree.tokens` 正本 + `server.superset` 本地副本 + `tui.tree` 薄包装，后继 tokens-task 落 `shared.tokens` 单源消副本（本任务只预登记守护，不消副本）。
-- 方向：`shared(1)` 仅依赖 `protocol/version` + `core.text.conv`，无 IO；`tui/server(4) → shared(1)` 外→内合法。
+- 结论：`code888.shared*` 取 `layer()`=1，registry 对应行 `shared/tokens`、`shared/jsonscalar`、`shared/redact`、`shared/permissionprofile`、`shared/consent`（L2 底座）。
+- 事实与后继：分诊定 `FormatTokensCompact` 留 code888（阈值走 `version` D1-D4，S42 half-up 口径）；现状为 `tui.tree.tokens` 正本 + `server.superset` 本地副本 + `tui.tree` 薄包装，后继 tokens-task 落 `shared.tokens` 单源消副本（本任务只预登记守护，不消副本）。T-51b 新增三叶：`shared.redact`（core.base/text.builder/text.conv，无 IO）、`shared.permissionprofile`（core.base/text.conv，无 IO）、`shared.consent`（core.base/text.conv，无 IO）；消费方 `session.export`/`workspace.permission`/`tui.statusproc`/`tui.launch.policy`/`tui.session.view.approval` 全为外→内。
+- 方向：`shared(1)` 仅依赖 `protocol/version` + core 纯函数门面（text.conv 等），无 IO；`tui/server(4) → shared(1)` 外→内合法。
 
 ## 6. 验证
 
 复现：`sh scripts/check-modules.sh`（即 `make check-modules`）须 `exit 0`。
 
-- 现状 `src/` 248 单元（2026-10-07 实测 `ls src/*.pas | wc -l`）前缀全命中 0-4，无 `UNKNOWN-LAYER`；`promptlib(4)→tools(2)`、`tui(4)→promptlib(4)`、`各层→version(1)`、`tui.tree.tokens(4)→version(1)` 均非反向；`protocol` 零出站；`shared*` 预留后 `shared.tokens`/`shared.jsonscalar` 不触发 `UNKNOWN-DEP`。
+- 现状 `src/` 248 单元（2026-10-07 实测 `ls src/*.pas | wc -l`）前缀全命中 0-4，无 `UNKNOWN-LAYER`；`promptlib(4)→tools(2)`、`tui(4)→promptlib(4)`、`各层→version(1)`、`tui.tree.tokens(4)→version(1)` 均非反向；`protocol` 零出站；`shared*` 预留后 `shared.tokens`/`shared.jsonscalar`/`shared.redact`/`shared.permissionprofile` 不触发 `UNKNOWN-DEP`。
 - 本任务仅改守护注释/映射与文档零热路径，性能零影响；脚本 `set -u` + `fail` 旗 + 全量遍历资源路径不变，无新增异常分支。
 
 ## 7. 附录：RTL_EXEMPT 清单与审批口径

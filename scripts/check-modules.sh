@@ -25,9 +25,10 @@
 #   7. session 单源收敛（W2）—— index 低层禁直连门面（只许 session.core）；
 #      消息轨写侧仅 runtime + session.core 定义 + checkpoint 内部（server/tui/cli
 #      新增直写即红）；TUI 全局搜索禁直调 index 全量表（经门面 TrySessionFindBrief）
-#   8. allow-list v2（T-51a）—— 逐模块白名单机器源 scripts/module-allowlist.txt
-#      （unit/允许前缀/理由/到期），与同一张 uses 图比对；默认只报不拦，
-#      MODULES_ALLOWLIST_ENFORCE=1 转硬门（T-51b）、MODULES_ALLOWLIST_ONLY=1 只跑本相位。
+#   8. allow-list v2（T-51a/T-51b）—— 逐模块白名单机器源 scripts/module-allowlist.txt
+#      （unit/允许前缀/理由/到期），与同一张 uses 图比对；默认硬门（T-51b 起），
+#      MODULES_ALLOWLIST_ENFORCE=0 退回只报不拦、MODULES_ALLOWLIST_ONLY=1 只跑本相位。
+#      未登记/过期/死例外 → 红；body 再生成与漂移校验＝scripts/module-allowlist-regen.sh。
 #      uses 提取唯一实现＝scripts/uses-graph.sh（T-51a/T-58a 同源，本脚本不自带第二套解析）
 # 结构债计数口径（R27 T7 书面；三项均按「命中行数」计：含注释行、一行算一条；
 # 只减不增，改口径先改本块与下方守卫阈值；命令在仓库根实跑）：
@@ -399,15 +400,16 @@ file_deps() {
 # allowlist v2 门（T-51a；机器源 + 同一张 uses 图）
 #   机器源＝脚本同目录 module-allowlist.txt（TSV：unit/允许前缀/理由/到期）；
 #   docs/module-registry.md 保持人读散文，不作解析源（T-51 卡）。
-#   默认只报不拦：未登记边与过期条目不置 fail=1，只打印 + 汇总行（PASS/FAIL 如实打印）。
-#   MODULES_ALLOWLIST_ENFORCE=1 → 未登记/过期 → fail=1（T-51b 硬门入口）
+#   默认硬门（T-51b 起）：未登记边 / 过期条目 / 死例外 → fail=1；汇总行如实打印。
+#   MODULES_ALLOWLIST_ENFORCE=0 → 只报不拦（本地排查用，合入门禁保持默认）
 #   MODULES_ALLOWLIST_FILE=<path> → 覆盖白名单文件（负向测试入口）
 #   边命中判据：dep == 前缀 或 dep 以「前缀 + .」开头（段边界匹配）；空前缀＝任意
+#   死例外判据：某登记行未命中任何实测边（改名/删边后残留的豁免）
 # ============================================================================
 allowlist_v2_gate() {
   AL_SELF=$(cd "$(dirname "$0")" && pwd)
   AL_FILE="${MODULES_ALLOWLIST_FILE:-$AL_SELF/module-allowlist.txt}"
-  AL_ENFORCE="${MODULES_ALLOWLIST_ENFORCE:-0}"
+  AL_ENFORCE="${MODULES_ALLOWLIST_ENFORCE:-1}"
   AL_COUNTS=$(mktemp "${TMPDIR:-/tmp}/check-modules-al-counts.XXXXXX" 2>/dev/null) || AL_COUNTS=""
   if [ ! -f "$AL_FILE" ]; then
     echo "ALLOWLIST-ERROR: 白名单文件缺失: $AL_FILE（机器源缺失＝门禁失效）"
@@ -429,8 +431,11 @@ allowlist_v2_gate() {
     NR == FNR {
       if ($0 ~ /^[ \t]*#/ || $0 ~ /^[ \t]*$/) next
       if ($1 == "") { print "ALLOWLIST-MALFORMED: " $0 "（缺 unit 列）"; next }
+      ri++
+      rowu[ri] = $1; rowp[ri] = $2
       n = ++cnt[$1]
       pref[$1, n] = $2
+      rowix[$1, n] = ri
       if ($4 != "" && $4 != "-" && $4 < today) {
         print "ALLOWLIST-EXPIRED: " $1 " -> " ($2 == "" ? "(任意)" : $2) " (到期 " $4 ")"
         expired++
@@ -444,12 +449,22 @@ allowlist_v2_gate() {
       ok = 0
       for (i = 1; i <= cnt[$1]; i++) {
         p = pref[$1, i]
-        if (p == "" || $2 == p || index($2, p ".") == 1) { ok = 1; break }
+        if (p == "" || $2 == p || index($2, p ".") == 1) {
+          ok = 1
+          hit[rowix[$1, i]] = 1
+        }
       }
       if (ok) reg++
       else print "ALLOWLIST-UNREGISTERED: " $1 " -> " $2
     }
-    END { printf "%d %d %d %d\n", e, reg, e - reg, expired + 0 > counts }
+    END {
+      for (i = 1; i <= ri; i++)
+        if (!(i in hit)) {
+          print "ALLOWLIST-DEAD: " rowu[i] " -> " (rowp[i] == "" ? "(任意)" : rowp[i])
+          dead++
+        }
+      printf "%d %d %d %d %d\n", e, reg, e - reg, expired + 0, dead + 0 > counts
+    }
   ' "$AL_FILE" "$GRAPH_EDGES"
   AL_SUM=$(cat "$AL_COUNTS" 2>/dev/null)
   rm -f "$AL_COUNTS"
@@ -459,16 +474,16 @@ allowlist_v2_gate() {
     return
   fi
   set -- $AL_SUM
-  AL_E="${1:-0}"; AL_R="${2:-0}"; AL_U="${3:-0}"; AL_X="${4:-0}"
+  AL_E="${1:-0}"; AL_R="${2:-0}"; AL_U="${3:-0}"; AL_X="${4:-0}"; AL_D="${5:-0}"
   if [ "$AL_ENFORCE" = "1" ]; then AL_MODE="enforce"; else AL_MODE="report-only"; fi
-  if [ "$AL_U" -gt 0 ] || [ "$AL_X" -gt 0 ]; then
+  if [ "$AL_U" -gt 0 ] || [ "$AL_X" -gt 0 ] || [ "$AL_D" -gt 0 ]; then
     AL_VERDICT="FAIL"
   else
     AL_VERDICT="PASS"
   fi
-  echo "check-modules: allowlist v2 [$AL_MODE] $AL_VERDICT — edges=$AL_E registered=$AL_R unregistered=$AL_U expired=$AL_X"
-  if [ "$AL_ENFORCE" = "1" ] && { [ "$AL_U" -gt 0 ] || [ "$AL_X" -gt 0 ]; }; then
-    echo "ALLOWLIST-ENFORCE: 未登记 $AL_U 条 / 过期 $AL_X 条 → 红（MODULES_ALLOWLIST_ENFORCE=1）"
+  echo "check-modules: allowlist v2 [$AL_MODE] $AL_VERDICT — edges=$AL_E registered=$AL_R unregistered=$AL_U expired=$AL_X dead=$AL_D"
+  if [ "$AL_ENFORCE" = "1" ] && { [ "$AL_U" -gt 0 ] || [ "$AL_X" -gt 0 ] || [ "$AL_D" -gt 0 ]; }; then
+    echo "ALLOWLIST-ENFORCE: 未登记 $AL_U 条 / 过期 $AL_X 条 / 死例外 $AL_D 条 → 红（硬门默认开启；MODULES_ALLOWLIST_ENFORCE=0 仅本地排查）"
     fail=1
   fi
 }
