@@ -15,7 +15,7 @@
 | `layer()` | 含义 | registry | 成员（`src/code888.*.pas` 前缀） | 说明 |
 |-----------|------|----------|----------------------------------|------|
 | 0 | 底座最内 | L2（底座） | `protocol` | 纯数据零依赖；`PROTOCOL-DEP` 钉死 |
-| 1 | 域内核/纯底座 | L2（含底座） | `session*`、`provider*`、`config*`、`hooks*`、`version`（底座）、`shared*`（底座） | `version` 零依赖被所有外层依赖；`shared/tokens` 纯函数底座（见 §5） |
+| 1 | 域内核/纯底座 | L2（含底座） | `session*`、`provider*`、`config*`、`hooks*`、`version`（底座）、`shared*`（底座）、`diag*`（G-34 剖面叶） | `version` 零依赖被所有外层依赖；`shared/tokens` 纯函数底座（见 §5）；`diag/profile` 纯叶（仅 core 门面，runtime/server/tui 外→内消费） |
 | 2 | 域/编排 | L2 + L3 | `workspace*`（含 `workspace/git`、`workspace/worktree*`、`workspace/permission`、`workspace/restore`）、`tools*` | L3 子域坍缩至此层；父→子/子→父同层合法 |
 | 3 | 装配 | L2 + L3 | `runtime*`（含 `runtime.workflow` L3 编排子域：K11，父→子/子→父同层合法；`runtime.jobs/subagent/steer/queue/sched` 同层互用） | 持有 Session，依赖接口朝内 |
 | 4 | 表层最外 | L1（含 L2 表层例外） | `cli*`（L1）、`tui*`（L2 表层）、`server*`（L2 表层）、`promptlib`（L1 表层，见 §3） | 表层互用同层合法（如 `tui.complete` → `promptlib`） |

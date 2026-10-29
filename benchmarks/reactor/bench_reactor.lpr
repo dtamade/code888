@@ -121,6 +121,8 @@ begin
   Result := GetEnvironmentVariable('BENCH_FAST') = '1';
 end;
 
+{$I ../bench_stats.inc}
+
 procedure RunBenchSuite;
 var
   BSuite: IBenchSuite;
@@ -133,6 +135,7 @@ begin
     .DisableMemoryTracking
     .Add('reactor.Pool.peak-workers', @BenchReactorPeakWorkers);
   BResults := BSuite.Run;
+  DumpBenchStats(BResults);
   BResults := nil;
 end;
 

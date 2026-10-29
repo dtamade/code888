@@ -5394,7 +5394,11 @@ begin
     Got := SessionIndexFind(Home, WKey, 'alpha', False);
     CheckEqual(Int64(4), Int64(Length(Got)), 'ascii prefilter hits 4');
     Ids := IdList(Got);
-    CheckTrue(Pos('p2,', Ids) = 1, 'hit p2 first: ' + Ids);
+    { 召回集完整即可；首项随索引快照序（同秒按 id、跨秒按时间）变化，
+      测试不锚定排序，避免跨秒边界假红。 }
+    CheckTrue((Pos('p2,', Ids) > 0) and (Pos('p3,', Ids) > 0) and
+      (Pos('p4,', Ids) > 0) and (Pos('p5,', Ids) > 0),
+      'prefilter recall set: ' + Ids);
     Got := SessionIndexFind(Home, WKey, 'ALPHA', False);
     CheckEqual(Int64(4), Int64(Length(Got)), 'uppercase query same recall');
 

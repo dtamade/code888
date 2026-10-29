@@ -21,7 +21,7 @@
 #
 # 覆盖范围＝全图边（含 nextpas.core.* 与 RTL 单元名）：现状＝全登记，故默认模式 U=0。
 #   有效性自检（证据 build/logs/t51a-*.txt，命令随日志给出）：
-#     · 非空转：edges 数 = 本表行数（当前 265 单元 / 2712 条边），U=0 只因逐条登记；
+#     · 非空转：edges 数 = 本表行数（当前 269 单元 / 2724 条边），U=0 只因逐条登记；
 #     · 图源修正（2026-10-19）：取词字符类补 0-9/_（旧版把 code888.tools.k8 截成
 #       code888.tools，并把 nextpas.core.tui.widget.input_editor 截成 …widget.input——
 #       16 条真边名被改对这些真名）＋ 尾点归并（38 条 `…base.` 形态并入 `…base`，别名去重）；
@@ -38,6 +38,9 @@
 #   2026-10-27 重生成：T-31 workflow 引擎/CLI 新增 runtime.workflow.{spec,run,exec}、
 #   cli.workflow、cluster→workflow 边与 core 依赖（2651 → 2712，265 个源单元；
 #   body 全量重建，无手写行；含 tui.runtimeport→config 一条）。
+#   2026-10-28 重生成：T-17 G-34 内建剖面新增 code888.diag.profile 叶（7 条 core 边）
+#   + 五消费方边（runtime / server.diag / tui.{loop,render,scrollback.viewport}→diag.profile，
+#   2712 → 2724；body 全量重建，无手写行）。
 #
 # ===== T-51 卡点名 6 条已知违规边（G-21）=====
 # 状态：待清除（T-51b）；到期 2026-11-15（T-51b 落盘期限，逾期默认模式即打印 ALLOWLIST-EXPIRED）
@@ -230,6 +233,13 @@ code888.context.prompt	nextpas.core.path	baseline	-
 code888.context.prompt	nextpas.core.sync	baseline	-
 code888.context.prompt	nextpas.core.text.conv	baseline	-
 code888.context.prompt	nextpas.core.text.utf8	baseline	-
+code888.diag.profile	nextpas.core.base	baseline	-
+code888.diag.profile	nextpas.core.fs	baseline	-
+code888.diag.profile	nextpas.core.os.env	baseline	-
+code888.diag.profile	nextpas.core.path	baseline	-
+code888.diag.profile	nextpas.core.platform.time	baseline	-
+code888.diag.profile	nextpas.core.sync.mutex	baseline	-
+code888.diag.profile	nextpas.core.text.conv	baseline	-
 code888.hooks	code888.protocol	baseline	-
 code888.hooks	code888.session	baseline	-
 code888.hooks	nextpas.core.base	baseline	-
@@ -481,6 +491,7 @@ code888.provider.transport	nextpas.core.io.intf	baseline	-
 code888.provider.transport	nextpas.core.text.conv	baseline	-
 code888.provider.transport	nextpas.core.time	baseline	-
 code888.runtime	code888.config	baseline	-
+code888.runtime	code888.diag.profile	baseline	-
 code888.runtime	code888.hooks	baseline	-
 code888.runtime	code888.protocol	baseline	-
 code888.runtime	code888.provider	baseline	-
@@ -975,6 +986,7 @@ code888.server.daemon	nextpas.core.sync.intf	baseline	-
 code888.server.daemon	nextpas.core.thread	baseline	-
 code888.server.daemon	nextpas.core.thread.intf	baseline	-
 code888.server.daemon	nextpas.core.time.cpu	baseline	-
+code888.server.diag	code888.diag.profile	baseline	-
 code888.server.diag	code888.runtime.sched	baseline	-
 code888.server.diag	code888.version	baseline	-
 code888.server.diag	nextpas.core.base	baseline	-
@@ -1736,6 +1748,7 @@ code888.tui.link	nextpas.core.tui.cell	baseline	-
 code888.tui.link	nextpas.core.tui.color	baseline	-
 code888.tui.link	nextpas.core.tui.modifier	baseline	-
 code888.tui.link	nextpas.core.tui.style	baseline	-
+code888.tui.loop	code888.diag.profile	baseline	-
 code888.tui.loop	code888.session	baseline	-
 code888.tui.loop	code888.tui.app	baseline	-
 code888.tui.loop	code888.tui.app.status	baseline	-
@@ -1862,6 +1875,7 @@ code888.tui.port	nextpas.core.json.types	baseline	-
 code888.tui.port	nextpas.core.json.value	baseline	-
 code888.tui.port	nextpas.core.text.conv	baseline	-
 code888.tui.port	nextpas.core.tui.buffer	baseline	-
+code888.tui.render	code888.diag.profile	baseline	-
 code888.tui.render	code888.tui.blockrender	baseline	-
 code888.tui.render	code888.tui.dirty	baseline	-
 code888.tui.render	code888.tui.editor.highlight	baseline	-
@@ -2004,6 +2018,7 @@ code888.tui.scrollback.types	nextpas.core.base	baseline	-
 code888.tui.scrollback.types	nextpas.core.tui.ansi.parse	baseline	-
 code888.tui.scrollback.types	nextpas.core.tui.base	baseline	-
 code888.tui.scrollback.types	nextpas.core.tui.style	baseline	-
+code888.tui.scrollback.viewport	code888.diag.profile	baseline	-
 code888.tui.scrollback.viewport	code888.tui.scrollback.layout	baseline	-
 code888.tui.scrollback.viewport	code888.tui.scrollback.projection	baseline	-
 code888.tui.scrollback.viewport	code888.tui.scrollback.types	baseline	-

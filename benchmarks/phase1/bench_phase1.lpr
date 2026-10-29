@@ -69,6 +69,8 @@ var
   GSuite: IBenchSuite;
   GResults: IBenchResults;
 
+{$I ../bench_stats.inc}
+
 { git 夹具用 /usr/bin/git（一次性建仓，不计入计时）。
   独占进程目录（TempDir 唯一后缀）：共享 TMPDIR 下多进程同跑固定名
   会互删 fixture（RemoveAll 竞争，实测隔壁 worktree 并发 bench 即撞），
@@ -1009,6 +1011,7 @@ begin
       .Add('server.MultiSession.gate-combo', @BenchServerGateSchedCombo)
       .Add('sched.Pool.poolReuse', @BenchPoolReuseSnap);
     GResults := GSuite.Run;
+    DumpBenchStats(GResults);
     GResults := nil;
   finally
     GRt.Free;

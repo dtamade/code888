@@ -58,6 +58,8 @@ var
   GSuite: IBenchSuite;
   GResults: IBenchResults;
 
+{$I ../bench_stats.inc}
+
 { 采样窗口（ms）：BENCH_MIN_MS 环境覆盖（与 bench_phase1/bench_tui 同旋钮；
   缺省/非法 → 100ms 旧行为）。 }
 function BenchMinDuration: TDuration;
@@ -311,26 +313,7 @@ begin
   ACtx.SetBytes(kBenchPage * 128);
 end;
 
-{ 标定/门禁共用统计出口（T-17 口径）：IBenchResults 的跨样本中位数 /
-  P95 / P99 显式打印，单位 µs/op；控制台既有 iters 行格式零改
- （bench-check.sh 仍按 `<name> N iters X <unit>/op …` 解析）。 }
-procedure DumpBenchStats(const AResults: IBenchResults);
-var
-  Arr: TBenchResultArray;
-  I: Integer;
-begin
-  if AResults = nil then
-    Exit;
-  Arr := AResults.GetExecuted;
-  for I := 0 to High(Arr) do
-    WriteLn('BENCHSTAT ', Arr[I].Name,
-      ' median_us=', FloatToStrF(Arr[I].Median / 1000, 3),
-      ' p95_us=', FloatToStrF(Arr[I].P95 / 1000, 3),
-      ' p99_us=', FloatToStrF(Arr[I].P99 / 1000, 3),
-      ' mean_us=', FloatToStrF(Arr[I].NsPerOp / 1000, 3),
-      ' samples=', Arr[I].SampleCount,
-      ' iters=', Arr[I].Iterations);
-end;
+{ 标定/门禁共用统计出口见 benchmarks/bench_stats.inc（T-17 单源）。 }
 
 var
   Ranked: TSessionMetaArray;

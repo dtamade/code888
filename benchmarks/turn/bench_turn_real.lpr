@@ -126,6 +126,8 @@ begin
   Result := GetEnvironmentVariable('BENCH_FAST') = '1';
 end;
 
+{$I ../bench_stats.inc}
+
 procedure RunBenchSuite;
 var
   Suite: IBenchSuite;
@@ -139,6 +141,7 @@ begin
     .Add('turn.Feeder.live-read', @BenchFeederLiveRead)
     .Add('turn.AsyncPending.snapshot', @BenchAsyncPendingSnapshot);
   Results := Suite.Run;
+  DumpBenchStats(Results);
   Results := nil;
 end;
 

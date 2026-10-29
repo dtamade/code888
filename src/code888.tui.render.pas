@@ -340,7 +340,9 @@ uses
     序消歧。 }
   nextpas.core.tui.widget.syntax,
   { U7a：滞留帧有效性经 checkpoint 冻结判据单源（view 内聚，禁回指 session 聚合） }
-  code888.tui.scrollback.projection;
+  code888.tui.scrollback.projection,
+  { G-34：帧内分阶段计时（tui.frame.viewport-lines / tui.frame.paint）。 }
+  code888.diag.profile;
 
 function DefaultRenderTheme(const T: TTuiTheme): TRenderTheme;
 begin
@@ -1246,6 +1248,9 @@ var
   { G11：视口块→span 索引（本帧局部，每帧重建，随视口失效；
     空索引回落旧逐行路，语义不变）。 }
   LSpanIndex: TViewportSpanIndex;
+  { G-34：内建剖面开关（关闭态只多一次缓存布尔读，不取时、不加锁）。 }
+  LProf: Boolean;
+  LProfT0: Int64;
 
 
 begin
@@ -1256,7 +1261,11 @@ begin
     LColW := ABuf.Width - ALeftX;
   if LColW < 1 then
     LColW := 1;
+  LProf := ProfileActive;
+  if LProf then
+    LProfT0 := ProfileNowNs;
   LSticky := AModel.StickyHeader(ARow0);
+  ProfileStageMark('tui.frame.sticky', LProfT0, LProf);
   if LSticky.BlockIndex >= 0 then
   begin
     ABuf.SetString(ALeftX, ATopRow, LSticky.Text, ATheme.User);
@@ -1265,6 +1274,7 @@ begin
   LCount := AHeight;
   SetLength(LView, LCount);
   LCount := AModel.ViewportLinesFold(ARow0, LCount, AFold, LView, ASelection);
+  ProfileStageMark('tui.frame.viewport-lines', LProfT0, LProf);
   { S46：滞留末帧（命中链用；含边框哨兵行；sticky 已在 LView 之外）。
     使用契约：滞留 = 最后一次 painted 帧；世代/首行失配即过期回落旧路径
     （尾部追加与流式文本不增世代，上方映射不变；fold 切换由下帧 Render
@@ -1284,8 +1294,10 @@ begin
     SetLength(FCacheSelHash, LCount);
     SetLength(FCacheDim, LCount);
   end;
+  ProfileStageMark('tui.frame.lastview', LProfT0, LProf);
   { G11：视口块→span 索引每帧建一次（Q2；行查询 O(1)，原逐行扫 O(V·S)）。 }
   BuildViewportSpanIndexFromView(LView, LCount, AFold.TreeSpans, LSpanIndex);
+  ProfileStageMark('tui.frame.span-index', LProfT0, LProf);
   { S17b 围栏状态机：```lang 开 → 同语言 tokenize → ``` 关（跨块连续）。
     t13h：初值取**视口首行之前**的状态（SeedFence 沿块首重扫同一套判据），
     不再恒 False——滚进代码块中段时开围栏那几行已在视口之上，恒 False 会让
@@ -1307,6 +1319,7 @@ begin
       LStateLang := FFenceLang;
     end;
   end;
+  ProfileStageMark('tui.frame.fence-seed', LProfT0, LProf);
   { t04 复用证据：本帧哈希求值计数（末尾落 FLastHashEvals，门测断言用） }
   LEvals := 0;
   { 刀 23 图片块状态：无图片块时 LImgBlock 必须为 -1，否则末结算
@@ -1380,6 +1393,7 @@ begin
     SettleTrackedBlock(LImgBlock, LImgTop, LImgLastRow, LCurrBand0,
       AImagePixels, AModel, LImgPlaces, LPlaceCount);
   PlaceImages(ABuf, LImgPlaces, LPlaceCount, ALeftX, LColW);
+  ProfileStageMark('tui.frame.paint', LProfT0, LProf);
   FRow0 := ARow0;
   FCacheCount := LCount;
   FLastHashRows := LCount;

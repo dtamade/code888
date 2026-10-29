@@ -20,6 +20,7 @@ uses
   nextpas.core.bench,
   nextpas.core.time.base,
   nextpas.core.bench.base,
+  nextpas.core.os.env,
   nextpas.core.fs,
   nextpas.core.json,
   nextpas.core.json.builder,
@@ -374,6 +375,8 @@ begin
   ACtx.SetBytes(200 * 8);
 end;
 
+{$I ../bench_stats.inc}
+
 begin
   { test doubles 共用锁（与 test_team/test_jobs 同形；bench 内初始化一次） }
   ProbeMu := Mutex;
@@ -392,5 +395,6 @@ begin
     .Add('server.MultiSession.gate-combo', @BenchServerGateSchedCombo)
     .Add('sched.Pool.poolReuse', @BenchPoolReuseSnap);
   GResults := GSuite.Run;
+  DumpBenchStats(GResults);
   GResults := nil;
 end.

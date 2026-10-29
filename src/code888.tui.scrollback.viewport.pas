@@ -72,7 +72,10 @@ implementation
 uses
   nextpas.core.text.conv,
   nextpas.core.tui.base,
-  nextpas.core.text.width;
+  nextpas.core.text.width,
+  { G-34：视口装配分段计时（tui.viewport.find / tui.viewport.rows）。
+    关闭态只多一次缓存布尔读；开启态给 T-43 帧预算归因。 }
+  code888.diag.profile;
 
 function LBlockLineCount(const ABlocks: array of TScrollbackBlock;
   ABlockFrom, ACount: Integer): Integer;
@@ -365,11 +368,17 @@ var
   LClipFirst, LClipCount, LTotalCapped: Integer;
   LSpanRows: Int64;
   LSpanNeed: Integer;
+  { G-34：分段计时（关闭态只多一次缓存布尔读）。 }
+  LProf: Boolean;
+  LProfT0: Int64;
   function LocFindBlock(ARow0: Int64; out AB, AW: Integer): Boolean;
   begin
     Result := ALayout.FindBlockForRow(ARow0, ABlocks, AB, AW);
   end;
 begin
+  LProf := ProfileActive;
+  if LProf then
+    LProfT0 := ProfileNowNs;
   Result := 0;
   if AHeight <= 0 then
     Exit;
@@ -395,6 +404,7 @@ begin
     全局基）。这是「选了但看不见、且不知道该信高亮还是信剪贴板」的根因。
     纯视图行（span 边框 / 分组摘要 / 折叠摘要）不占逻辑行，不进本累加器。 }
   LBlockLineAcc := Integer(ScrollbackLogicalBase(ABlocks, LBlock));
+  ProfileStageMark('tui.viewport.find', LProfT0, LProf);
   while (LBlock < System.Length(ABlocks)) and (LRowsLeft > 0) do
   begin
     LSpanIdx := FindSpanAt(AFold.TreeSpans, LBlock);
@@ -609,6 +619,7 @@ begin
     end;
     Inc(LBlock);
   end;
+  ProfileStageMark('tui.viewport.rows', LProfT0, LProf);
 end;
 
 end.

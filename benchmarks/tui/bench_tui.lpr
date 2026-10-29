@@ -79,6 +79,9 @@ var
   GSbSnapshot: TSessionSnapshot;
   GSbView: array of TScrollbackViewLine;
   GSbOffset: Int64;
+  { T-17 三档帧解耦（T-43 前置度量）：10k/100k/1M 历史尾视口 Render。
+    100k 复用 GSbModel；10k/1M 在 init 段一次构建，避免把模型构建计入帧成本。 }
+  GFrame10k, GFrame100k, GFrame1m: TScrollbackModel;
   GRenderer: TScrollbackRenderer;
   GRenderBuf: TBuffer;
   GRender200: TBuffer;
@@ -109,28 +112,31 @@ const
   BW = 120;
   BH = 40;
   COLS = 100;
-  { t00 基线阈值（Plan §10/§13.4；PERFORMANCE §1/§4.1 同机复现锁定）。
-    t18b 聚合断言：绝对阈 + 相对 t00 基线退化≥10%即 fail + SELHASH≤1。 }
-  DELTA_APPEND_10K_MAX_MS = 50;
-  COMPLETE_2000_MAX_MS = 30;
-  VIEWPORT_200R_MAX_MS = 16;
+  { t18b 绝对阈（T-17 重标定，2026-10-27 本机）：实测总耗时 ×2.0–2.5，
+    口径见 docs/tui/PERFORMANCE.md §4.1b。测量已改 ns 分辨率 + best-of-5，
+    旧 GetTickCount64 ms 量化（0ms 永远通过）已移除。 }
+  DELTA_APPEND_10K_MAX_NS = 210000;        { 10k 追加；t18b best-of-5 两轮 70955~96378ns，取中位 ×2.5 }
+  COMPLETE_2000_MAX_NS = 9600;             { 2000 条目过滤单次；两轮 3300~4374ns，取中位 ×2.5 }
+  VIEWPORT_200R_MAX_NS = 400000;           { 200 行 Render 单次；实测 159369ns → ×2.51 }
   SELHASH_PER_ROW_PER_FRAME_MAX = 1;
-  { t18b 相对基线（默认=阈值锁定值；同机精比经 TUI_BENCH_BASELINE_*_MS 环境覆盖；
-    绝对阈更严，相对为机器无关补充，见 T18bBaselineMs）。 }
-  DELTA_APPEND_10K_T00_MS = 50;
-  COMPLETE_2000_T00_MS = 30;
-  VIEWPORT_200R_T00_MS = 16;
+  { t18b 相对基线（默认=阈值锁定值；同机精比经 TUI_BENCH_BASELINE_*_NS 环境覆盖；
+    绝对阈更严，相对为机器无关补充，见 T18bBaselineNs）。 }
+  DELTA_APPEND_10K_T00_NS = 500000;
+  COMPLETE_2000_T00_NS = 10000;
+  VIEWPORT_200R_T00_NS = 500000;
   { E-T5 Editor 三门（只增；旧四门零改）：1KB 编辑应用 ×100 / 1KB 撤销对 ×200 /
-    200 行升级重分词。绝对阈 16ms = §E1.7 帧预算（相对 t00 同值）。 }
-  EDITOR_EDIT_APPLY_MAX_MS = 16;
-  EDITOR_UNDO_PUSH_MAX_MS = 16;
-  EDITOR_HL_UPGRADE_MAX_MS = 16;
-  EDITOR_EDIT_APPLY_T00_MS = 16;
-  EDITOR_UNDO_PUSH_T00_MS = 16;
-  EDITOR_HL_UPGRADE_T00_MS = 16;
+    200 行升级重分词。阈 = 实测 ×2.0–2.2（T-17），相对 t00 同值。 }
+  EDITOR_EDIT_APPLY_MAX_NS = 350000;       { 实测 135290ns → ×2.59 }
+  EDITOR_UNDO_PUSH_MAX_NS = 2200000;       { 实测 1024699ns → ×2.15 }
+  EDITOR_HL_UPGRADE_MAX_NS = 150000;       { 实测 59403ns → ×2.53 }
+  EDITOR_EDIT_APPLY_T00_NS = 500000;
+  EDITOR_UNDO_PUSH_T00_NS = 2200000;
+  EDITOR_HL_UPGRADE_T00_NS = 200000;
 
 var
   R: Integer;
+
+{$I ../bench_stats.inc}
 
 procedure FillFrame(ABuf: TBuffer);
 var
@@ -322,6 +328,53 @@ begin
   ASnap.Messages[0].Parts[0].Text := B.ToString;
 end;
 
+{ T-17 三档解耦夹具：1M 行快照（1000 行段 ×1000，同 100k 口径）。
+  仅 init 段调用一次；模型构建不计入任何帧基准。 }
+procedure BuildHugeSnapshot1m(var ASnap: TSessionSnapshot);
+var
+  I: Integer;
+  LSeg: string;
+  B: IStringBuilder;
+begin
+  ASnap := Default(TSessionSnapshot);
+  SetLength(ASnap.Messages, 1);
+  ASnap.Messages[0].Id := 'huge';
+  ASnap.Messages[0].Role := mrAssistant;
+  SetLength(ASnap.Messages[0].Parts, 1);
+  ASnap.Messages[0].Parts[0].Kind := pkText;
+  B := MakeStringBuilder(30000);
+  for I := 1 to 1000 do
+  begin
+    B.AppendStr('streamed output line ');
+    B.AppendInt(I);
+    B.AppendStr(#10);
+  end;
+  LSeg := B.ToString;
+  B := MakeStringBuilder(System.Length(LSeg) * 1000 + 16);
+  for I := 1 to 1000 do
+    B.AppendStr(LSeg);
+  ASnap.Messages[0].Parts[0].Text := B.ToString;
+end;
+
+{ init 段：10k 取 100k 文本前 1 万行；1M 独立构建。 }
+procedure BuildFrameModels;
+var
+  Snap: TSessionSnapshot;
+begin
+  Snap := GSbSnapshot;
+  Snap.Messages[0].Parts[0].Text := Copy(Snap.Messages[0].Parts[0].Text, 1, 240000);
+  GFrame10k := TScrollbackModel.Create;
+  GFrame10k.SetWrapWidth(BW);
+  GFrame10k.ProjectSnapshot(Snap);
+  GFrame100k := TScrollbackModel.Create;
+  GFrame100k.SetWrapWidth(BW);
+  GFrame100k.ProjectSnapshot(GSbSnapshot);
+  BuildHugeSnapshot1m(Snap);
+  GFrame1m := TScrollbackModel.Create;
+  GFrame1m.SetWrapWidth(BW);
+  GFrame1m.ProjectSnapshot(Snap);
+end;
+
 procedure BenchSetStringSingleCell(const ACtx: IBenchContext);
 begin
   GCurr.Reset;
@@ -410,7 +463,7 @@ begin
 end;
 
 { t00 VIEWPORT_200R：200 行视口 Render 端到端（投影 + 行写；选区哈希预算
-  SELHASH_PER_ROW_PER_FRAME_MAX 见常量，计数断言留 t18b；阈 VIEWPORT_200R_MAX_MS）。 }
+  SELHASH_PER_ROW_PER_FRAME_MAX 见常量，计数断言留 t18b；阈 VIEWPORT_200R_MAX_NS）。 }
 procedure BenchRenderViewport200R(const ACtx: IBenchContext);
 var
   LRow0: Int64;
@@ -423,6 +476,48 @@ begin
   BenchBlackBoxInt64(GRender200.Length_);
   ACtx.SetBytes(200 * BW);
 end;
+
+{ T-17 三档解耦：同一 200 行尾视口 Render，历史 10k/100k/1M。
+  成本与历史长度同阶（门禁侧断言 ≤1.5×）证明 DirtyRows 结构解耦。 }
+procedure BenchFrameTail10k(const ACtx: IBenchContext);
+var
+  LRow0: Int64;
+begin
+  LRow0 := GFrame10k.TotalRows - 200;
+  if LRow0 < 0 then
+    LRow0 := 0;
+  GRenderer.Render(GFrame10k, LRow0, GRender200, GStreamTheme,
+    Default(TScrollbackFoldOptions));
+  BenchBlackBoxInt64(GRender200.Length_);
+  ACtx.SetBytes(200 * BW);
+end;
+
+procedure BenchFrameTail100k(const ACtx: IBenchContext);
+var
+  LRow0: Int64;
+begin
+  LRow0 := GFrame100k.TotalRows - 200;
+  if LRow0 < 0 then
+    LRow0 := 0;
+  GRenderer.Render(GFrame100k, LRow0, GRender200, GStreamTheme,
+    Default(TScrollbackFoldOptions));
+  BenchBlackBoxInt64(GRender200.Length_);
+  ACtx.SetBytes(200 * BW);
+end;
+
+procedure BenchFrameTail1m(const ACtx: IBenchContext);
+var
+  LRow0: Int64;
+begin
+  LRow0 := GFrame1m.TotalRows - 200;
+  if LRow0 < 0 then
+    LRow0 := 0;
+  GRenderer.Render(GFrame1m, LRow0, GRender200, GStreamTheme,
+    Default(TScrollbackFoldOptions));
+  BenchBlackBoxInt64(GRender200.Length_);
+  ACtx.SetBytes(200 * BW);
+end;
+
 { L5 layout-assemble：全尺寸扫描零回归上限（W20-300×H5-60 纯装配，不测 wall-clock 跨机阈值；
   计时内只跑 TuiLayout/TuiLayoutTree/TuiColumnBudget + SizeClass 判据，挡 O(n) 结构性回归）。 }
 procedure BenchLayoutAssemble(const ACtx: IBenchContext);
@@ -850,74 +945,91 @@ begin
 end;
 
 { t18b 门测：t00 基线（环境覆盖同机精比，否则默认锁定值；零新分配读环境一次）。 }
-function T18bBaselineMs(const AEnvName: string; ADefaultMs: Int64): Int64;
+function T18bBaselineNs(const AEnvName: string; ADefaultNs: Int64): Int64;
 var
-  LM: Int64;
+  LV: Int64;
 begin
-  if TryStrToInt64(GetEnvironmentVariable(AEnvName), LM) and (LM >= 0) then
-    Result := LM
+  if TryStrToInt64(GetEnvironmentVariable(AEnvName), LV) and (LV >= 0) then
+    Result := LV
   else
-    Result := ADefaultMs;
+    Result := ADefaultNs;
 end;
 
-{ t18b 门测：绝对阈 + 相对基线×1.10 双判定（+1ms 量化容差防 GetTickCount64 抖动）；
-  输出不含 'iters'，不干扰 scripts/bench-check.sh 解析；失败 Halt(1)。 }
-function T18bCheckGate(const AName: string; AMeasuredMs, AMaxMs, AT00Ms: Int64): Boolean;
+{ t18b 门测（T-17）：绝对阈 + 相对基线×1.10 + 50µs 量化容差；输入为 ns 总耗时，
+  输出含每操作均值（ns/op），0ms 条目不再可能永远通过。输出不含 'iters'，
+  不干扰 scripts/bench-check.sh 解析；失败 Halt(1)。 }
+function T18bCheckGate(const AName: string; ATotalNs, AOps, AMaxNs, AT00Ns: Int64): Boolean;
 var
-  LRelLim: Int64;
+  LRelLimNs: Int64;
+  LPerOp: Double;
 begin
-  LRelLim := (AT00Ms * 11) div 10;
-  Result := (AMeasuredMs <= AMaxMs) and ((AT00Ms <= 1) or (AMeasuredMs <= LRelLim + 1));
+  LRelLimNs := (AT00Ns * 11) div 10 + 50000;
+  Result := (ATotalNs <= AMaxNs) and ((AT00Ns <= 100000) or (ATotalNs <= LRelLimNs));
+  if AOps > 0 then
+    LPerOp := ATotalNs / AOps
+  else
+    LPerOp := 0;
   if Result then
-    WriteLn('t18b-gate: ', AName, ' ', AMeasuredMs, 'ms PASS (<=', AMaxMs,
-      'ms; t00=', AT00Ms, 'ms rel<=', LRelLim, 'ms)')
+    WriteLn('t18b-gate: ', AName, ' ', ATotalNs, 'ns/', AOps, 'ops ', LPerOp:0:3,
+      'ns/op PASS (<=', AMaxNs, 'ns; t00=', AT00Ns, 'ns rel<=', LRelLimNs, 'ns)')
   else
   begin
-    WriteLn('t18b-gate: ', AName, ' ', AMeasuredMs, 'ms FAIL (<=', AMaxMs,
-      'ms; t00=', AT00Ms, 'ms rel<=', LRelLim, 'ms)');
+    WriteLn('t18b-gate: ', AName, ' ', ATotalNs, 'ns/', AOps, 'ops ', LPerOp:0:3,
+      'ns/op FAIL (<=', AMaxNs, 'ns; t00=', AT00Ns, 'ns rel<=', LRelLimNs, 'ns)');
     Halt(1);
   end;
 end;
 
 { t18b DELTA_10K：10k×1字符尾追加（StreamTailAppend 纯尾缓冲零拷贝路径；
-  复用栈上 Tail 无全局副作用；功能核对经 StreamTailRead 总长=10000）。 }
-function MeasureDelta10kMs: Int64;
+  best-of-5 取最小总耗时；功能核对经 StreamTailRead 总长=10000。 }
+function MeasureDelta10kNs: Int64;
+const
+  kRounds = 5;
 var
   LTail: TStreamTail;
   D: TStreamDelta;
-  I: Integer;
-  T0, T1: QWord;
+  I, R: Integer;
+  T0: TInstant;
+  LNs, LBest: Int64;
   LThink, LText: string;
   LPhase: TStreamPhase;
 begin
-  LTail := Default(TStreamTail);
   D := Default(TStreamDelta);
   D.Kind := sdkTextDelta;
   D.Text := 'x';
+  LTail := Default(TStreamTail);
   for I := 1 to 1000 do
     StreamTailAppend(LTail, D);
-  LTail := Default(TStreamTail);
-  D.Text := 'x';
-  T0 := GetTickCount64;
-  for I := 1 to 10000 do
-    StreamTailAppend(LTail, D);
-  T1 := GetTickCount64;
+  LBest := High(Int64);
+  for R := 1 to kRounds do
+  begin
+    LTail := Default(TStreamTail);
+    T0 := TInstant.Now;
+    for I := 1 to 10000 do
+      StreamTailAppend(LTail, D);
+    LNs := TInstant.Now.DurationSince(T0).AsNanoseconds;
+    if LNs < LBest then
+      LBest := LNs;
+  end;
   StreamTailRead(LTail, LThink, LText, LPhase);
   if System.Length(LText) <> 10000 then
   begin
     WriteLn('t18b-gate: DELTA_10K total FAIL (len=', System.Length(LText), ' want 10000)');
     Halt(1);
   end;
-  Result := Int64(T1 - T0);
+  Result := LBest;
 end;
 
 { t18b COMPLETE_2000：2000条目 filter 'doc'（复用 bench 全局 GCDirs/GCCmds/GCSess
-  数据集零重建；warmup 后计量单次构建；上限64槽前缀腿优先）。 }
-function MeasureComplete2kMs: Int64;
+  数据集零重建；warmup 后 best-of-5 单次构建；上限64槽前缀腿优先）。 }
+function MeasureComplete2kNs: Int64;
+const
+  kRounds = 5;
 var
   Out_: TCompletionEntryArray;
-  I: Integer;
-  T0, T1: QWord;
+  I, R: Integer;
+  T0: TInstant;
+  LNs, LBest: Int64;
 begin
   if System.Length(GCDirs) = 0 then
   begin
@@ -941,33 +1053,49 @@ begin
     WriteLn('t18b-gate: COMPLETE_2000 warmup FAIL (n=', System.Length(Out_), ' want 64)');
     Halt(1);
   end;
-  T0 := GetTickCount64;
-  Out_ := TuiCompletionBuild(ckPath, 'doc', GCCmds, GCDirs, GCSess);
-  T1 := GetTickCount64;
+  LBest := High(Int64);
+  for R := 1 to kRounds do
+  begin
+    T0 := TInstant.Now;
+    Out_ := TuiCompletionBuild(ckPath, 'doc', GCCmds, GCDirs, GCSess);
+    LNs := TInstant.Now.DurationSince(T0).AsNanoseconds;
+    if LNs < LBest then
+      LBest := LNs;
+  end;
   if System.Length(Out_) <> 64 then
   begin
     WriteLn('t18b-gate: COMPLETE_2000 total FAIL (n=', System.Length(Out_), ' want 64)');
     Halt(1);
   end;
-  Result := Int64(T1 - T0);
+  Result := LBest;
 end;
 
 { t18b VIEWPORT_200R + SELHASH：200行视口 Render 端到端（复用 GSbModel/GRenderer/
-  GRender200 零新分配；warmup 填缓存后计量；选区哈希每行每帧≤1 经探针锁定）。 }
-function MeasureViewport200RMs: Int64;
+  GRender200 零新分配；warmup 填缓存后 best-of-5；选区哈希每行每帧≤1 经探针锁定）。 }
+function MeasureViewport200RNs: Int64;
+const
+  kRounds = 5;
 var
   LRow0: Int64;
-  T0, T1: QWord;
+  R: Integer;
+  T0: TInstant;
+  LNs, LBest: Int64;
 begin
   LRow0 := GSbModel.TotalRows - 200;
   if LRow0 < 0 then
     LRow0 := 0;
   GRenderer.Render(GSbModel, LRow0, GRender200, GStreamTheme,
     Default(TScrollbackFoldOptions));
-  T0 := GetTickCount64;
-  GRenderer.Render(GSbModel, LRow0, GRender200, GStreamTheme,
-    Default(TScrollbackFoldOptions));
-  T1 := GetTickCount64;
+  LBest := High(Int64);
+  for R := 1 to kRounds do
+  begin
+    T0 := TInstant.Now;
+    GRenderer.Render(GSbModel, LRow0, GRender200, GStreamTheme,
+      Default(TScrollbackFoldOptions));
+    LNs := TInstant.Now.DurationSince(T0).AsNanoseconds;
+    if LNs < LBest then
+      LBest := LNs;
+  end;
   if GRenderer.LastFrameRows <= 0 then
   begin
     WriteLn('t18b-gate: VIEWPORT_200R rows FAIL (rows=', GRenderer.LastFrameRows, ')');
@@ -981,110 +1109,140 @@ begin
   end;
   WriteLn('t18b-gate: SELHASH ', GRenderer.LastFrameHashEvals, '/',
     GRenderer.LastFrameRows, ' PASS (<=1/row)');
-  Result := Int64(T1 - T0);
+  Result := LBest;
 end;
 
-{ t18b EDITOR_EDIT_APPLY：1KB ×100 键编辑应用（真实缝；结构自证 = 行数不变）。 }
-function MeasureEditorEditApplyMs: Int64;
+{ t18b EDITOR_EDIT_APPLY：1KB ×100 键编辑应用（真实缝；结构自证 = 行数不变；
+  best-of-5，Open 在计时窗外）。 }
+function MeasureEditorEditApplyNs: Int64;
+const
+  kRounds = 5;
 var
   F: TEditorFile;
   LLine0: Integer;
-  I: Integer;
-  T0, T1: QWord;
+  I, R: Integer;
+  T0: TInstant;
+  LNs, LBest: Int64;
 begin
-  F := TEditorFile.Create;
-  try
-    if not F.Open('/bench/edit-apply.pas', BuildEditorSmallText, lgPascal) then
-    begin
-      WriteLn('t18b-gate: EDITOR_EDIT_APPLY open FAIL');
-      Halt(1);
+  LBest := High(Int64);
+  for R := 1 to kRounds do
+  begin
+    F := TEditorFile.Create;
+    try
+      if not F.Open('/bench/edit-apply.pas', BuildEditorSmallText, lgPascal) then
+      begin
+        WriteLn('t18b-gate: EDITOR_EDIT_APPLY open FAIL');
+        Halt(1);
+      end;
+      LLine0 := F.LineCount;
+      T0 := TInstant.Now;
+      for I := 1 to 100 do
+        F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+      LNs := TInstant.Now.DurationSince(T0).AsNanoseconds;
+      if F.LineCount <> LLine0 then
+      begin
+        WriteLn('t18b-gate: EDITOR_EDIT_APPLY lines FAIL (', F.LineCount,
+          ' want ', LLine0, ')');
+        Halt(1);
+      end;
+    finally
+      F.Free;
     end;
-    LLine0 := F.LineCount;
-    T0 := GetTickCount64;
-    for I := 1 to 100 do
-      F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
-    T1 := GetTickCount64;
-    if F.LineCount <> LLine0 then
-    begin
-      WriteLn('t18b-gate: EDITOR_EDIT_APPLY lines FAIL (', F.LineCount,
-        ' want ', LLine0, ')');
-      Halt(1);
-    end;
-  finally
-    F.Free;
+    if LNs < LBest then
+      LBest := LNs;
   end;
-  Result := Int64(T1 - T0);
+  Result := LBest;
 end;
 
 { t18b EDITOR_UNDO_PUSH：1KB ×200 对（编辑入栈 → Undo 回退）；结构自证 =
-  内容自还原 ∧ UndoBytes ≤ 字节帽（UNDO_MAX_BYTES 单源）。 }
-function MeasureEditorUndoPushMs: Int64;
+  内容自还原 ∧ UndoBytes ≤ 字节帽；best-of-5。 }
+function MeasureEditorUndoPushNs: Int64;
+const
+  kRounds = 5;
 var
   F: TEditorFile;
   LBase: string;
-  I: Integer;
-  T0, T1: QWord;
+  I, R: Integer;
+  T0: TInstant;
+  LNs, LBest: Int64;
 begin
-  F := TEditorFile.Create;
-  try
-    if not F.Open('/bench/undo-push.pas', BuildEditorSmallText, lgPascal) then
-    begin
-      WriteLn('t18b-gate: EDITOR_UNDO_PUSH open FAIL');
-      Halt(1);
+  LBest := High(Int64);
+  for R := 1 to kRounds do
+  begin
+    F := TEditorFile.Create;
+    try
+      if not F.Open('/bench/undo-push.pas', BuildEditorSmallText, lgPascal) then
+      begin
+        WriteLn('t18b-gate: EDITOR_UNDO_PUSH open FAIL');
+        Halt(1);
+      end;
+      LBase := F.EditorContent;
+      T0 := TInstant.Now;
+      for I := 1 to 200 do
+      begin
+        F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+        F.Editor.Undo;
+      end;
+      LNs := TInstant.Now.DurationSince(T0).AsNanoseconds;
+      if F.EditorContent <> LBase then
+      begin
+        WriteLn('t18b-gate: EDITOR_UNDO_PUSH restore FAIL');
+        Halt(1);
+      end;
+      if F.Editor.UndoBytes > UNDO_MAX_BYTES then
+      begin
+        WriteLn('t18b-gate: EDITOR_UNDO_PUSH resident FAIL (',
+          F.Editor.UndoBytes, ')');
+        Halt(1);
+      end;
+    finally
+      F.Free;
     end;
-    LBase := F.EditorContent;
-    T0 := GetTickCount64;
-    for I := 1 to 200 do
-    begin
-      F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
-      F.Editor.Undo;
-    end;
-    T1 := GetTickCount64;
-    if F.EditorContent <> LBase then
-    begin
-      WriteLn('t18b-gate: EDITOR_UNDO_PUSH restore FAIL');
-      Halt(1);
-    end;
-    if F.Editor.UndoBytes > UNDO_MAX_BYTES then
-    begin
-      WriteLn('t18b-gate: EDITOR_UNDO_PUSH resident FAIL (',
-        F.Editor.UndoBytes, ')');
-      Halt(1);
-    end;
-  finally
-    F.Free;
+    if LNs < LBest then
+      LBest := LNs;
   end;
-  Result := Int64(T1 - T0);
+  Result := LBest;
 end;
 
-{ t18b EDITOR_HL_UPGRADE：200 行全量重分词；结构自证 = 面在场 ∧ 清到末行。 }
-function MeasureEditorHlUpgradeMs: Int64;
+{ t18b EDITOR_HL_UPGRADE：200 行全量重分词；结构自证 = 面在场 ∧ 清到末行；
+  best-of-5（Create+Upgrade 同窗，与 bench 口径一致）。 }
+function MeasureEditorHlUpgradeNs: Int64;
+const
+  kRounds = 5;
 var
   H: TEditorHighlight;
   LSrc: TBenchLineSource;
   LLines: TStringArray;
   LClean: Integer;
-  T0, T1: QWord;
+  R: Integer;
+  T0: TInstant;
+  LNs, LBest: Int64;
 begin
   BuildEditorUpgradeLines(LLines);
-  LSrc := TBenchLineSource.Create(LLines);
-  T0 := GetTickCount64;
-  H := TEditorHighlight.Create(lgPascal, @LSrc.GetLine, LSrc.LineCount);
-  LClean := H.UpgradeToLine(199);
-  T1 := GetTickCount64;
-  if not H.HasDocUpgrade then
+  LBest := High(Int64);
+  for R := 1 to kRounds do
   begin
-    WriteLn('t18b-gate: EDITOR_HL_UPGRADE face FAIL');
-    Halt(1);
+    LSrc := TBenchLineSource.Create(LLines);
+    T0 := TInstant.Now;
+    H := TEditorHighlight.Create(lgPascal, @LSrc.GetLine, LSrc.LineCount);
+    LClean := H.UpgradeToLine(199);
+    LNs := TInstant.Now.DurationSince(T0).AsNanoseconds;
+    if not H.HasDocUpgrade then
+    begin
+      WriteLn('t18b-gate: EDITOR_HL_UPGRADE face FAIL');
+      Halt(1);
+    end;
+    if LClean < System.Length(LLines) then
+    begin
+      WriteLn('t18b-gate: EDITOR_HL_UPGRADE clean FAIL (', LClean, ')');
+      Halt(1);
+    end;
+    H.Free;
+    LSrc.Free;
+    if LNs < LBest then
+      LBest := LNs;
   end;
-  if LClean < System.Length(LLines) then
-  begin
-    WriteLn('t18b-gate: EDITOR_HL_UPGRADE clean FAIL (', LClean, ')');
-    Halt(1);
-  end;
-  H.Free;
-  LSrc.Free;
-  Result := Int64(T1 - T0);
+  Result := LBest;
 end;
 
 { t18b 聚合：七阈（旧四 + E-T5 Editor 三）绝对 + 相对t00×1.10；任一失败即
@@ -1094,27 +1252,27 @@ var
   LDelta, LComplete, LViewport: Int64;
   LEditApply, LUndoPush, LHlUpgrade: Int64;
 begin
-  LDelta := MeasureDelta10kMs;
-  T18bCheckGate('DELTA_10K', LDelta, DELTA_APPEND_10K_MAX_MS,
-    T18bBaselineMs('TUI_BENCH_BASELINE_DELTA_MS', DELTA_APPEND_10K_T00_MS));
-  LComplete := MeasureComplete2kMs;
-  T18bCheckGate('COMPLETE_2000', LComplete, COMPLETE_2000_MAX_MS,
-    T18bBaselineMs('TUI_BENCH_BASELINE_COMPLETE_MS', COMPLETE_2000_T00_MS));
-  LViewport := MeasureViewport200RMs;
-  T18bCheckGate('VIEWPORT_200R', LViewport, VIEWPORT_200R_MAX_MS,
-    T18bBaselineMs('TUI_BENCH_BASELINE_VIEWPORT_MS', VIEWPORT_200R_T00_MS));
-  LEditApply := MeasureEditorEditApplyMs;
-  T18bCheckGate('EDITOR_EDIT_APPLY', LEditApply, EDITOR_EDIT_APPLY_MAX_MS,
-    T18bBaselineMs('TUI_BENCH_BASELINE_EDITOR_APPLY_MS',
-      EDITOR_EDIT_APPLY_T00_MS));
-  LUndoPush := MeasureEditorUndoPushMs;
-  T18bCheckGate('EDITOR_UNDO_PUSH', LUndoPush, EDITOR_UNDO_PUSH_MAX_MS,
-    T18bBaselineMs('TUI_BENCH_BASELINE_EDITOR_UNDO_MS',
-      EDITOR_UNDO_PUSH_T00_MS));
-  LHlUpgrade := MeasureEditorHlUpgradeMs;
-  T18bCheckGate('EDITOR_HL_UPGRADE', LHlUpgrade, EDITOR_HL_UPGRADE_MAX_MS,
-    T18bBaselineMs('TUI_BENCH_BASELINE_EDITOR_HL_MS',
-      EDITOR_HL_UPGRADE_T00_MS));
+  LDelta := MeasureDelta10kNs;
+  T18bCheckGate('DELTA_10K', LDelta, 10000, DELTA_APPEND_10K_MAX_NS,
+    T18bBaselineNs('TUI_BENCH_BASELINE_DELTA_NS', DELTA_APPEND_10K_T00_NS));
+  LComplete := MeasureComplete2kNs;
+  T18bCheckGate('COMPLETE_2000', LComplete, 1, COMPLETE_2000_MAX_NS,
+    T18bBaselineNs('TUI_BENCH_BASELINE_COMPLETE_NS', COMPLETE_2000_T00_NS));
+  LViewport := MeasureViewport200RNs;
+  T18bCheckGate('VIEWPORT_200R', LViewport, 1, VIEWPORT_200R_MAX_NS,
+    T18bBaselineNs('TUI_BENCH_BASELINE_VIEWPORT_NS', VIEWPORT_200R_T00_NS));
+  LEditApply := MeasureEditorEditApplyNs;
+  T18bCheckGate('EDITOR_EDIT_APPLY', LEditApply, 100, EDITOR_EDIT_APPLY_MAX_NS,
+    T18bBaselineNs('TUI_BENCH_BASELINE_EDITOR_APPLY_NS',
+      EDITOR_EDIT_APPLY_T00_NS));
+  LUndoPush := MeasureEditorUndoPushNs;
+  T18bCheckGate('EDITOR_UNDO_PUSH', LUndoPush, 200, EDITOR_UNDO_PUSH_MAX_NS,
+    T18bBaselineNs('TUI_BENCH_BASELINE_EDITOR_UNDO_NS',
+      EDITOR_UNDO_PUSH_T00_NS));
+  LHlUpgrade := MeasureEditorHlUpgradeNs;
+  T18bCheckGate('EDITOR_HL_UPGRADE', LHlUpgrade, 200, EDITOR_HL_UPGRADE_MAX_NS,
+    T18bBaselineNs('TUI_BENCH_BASELINE_EDITOR_HL_NS',
+      EDITOR_HL_UPGRADE_T00_NS));
 end;
 
 begin
@@ -1141,6 +1299,7 @@ begin
   GSbModel.SetWrapWidth(BW);
   BuildHugeSnapshot(GSbSnapshot);
   GSbModel.ProjectSnapshot(GSbSnapshot);
+  BuildFrameModels;
   SetLength(GSbView, 40);
   GSbOffset := 0;
   GRenderBuf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
@@ -1192,6 +1351,9 @@ begin
       .Add('tui.Complete.path-filter-2k', @BenchCompletePathFilter)
       .Add('tui.Delta.append-10k', @BenchDeltaAppend10k)
       .Add('tui.Render.viewport-200r', @BenchRenderViewport200R)
+      .Add('tui.Frame.tail-10k', @BenchFrameTail10k)
+      .Add('tui.Frame.tail-100k', @BenchFrameTail100k)
+      .Add('tui.Frame.tail-1m', @BenchFrameTail1m)
       .Add('tui.Layout.assemble', @BenchLayoutAssemble)
       .Add('tui.SessionExport.markdown-10k', @BenchSessionExport10k)
       .Add('tui.F.search-tree', @BenchFSearchTree)
@@ -1207,6 +1369,7 @@ begin
       .Add('tui.Editor.highlight-upgrade', @BenchEditorHighlightUpgrade)
       .Add('tui.Editor.undo-push', @BenchEditorUndoPush);
     GResults := GSuite.Run;
+    DumpBenchStats(GResults);
     RunT18bGates;
     GResults := nil;
   finally
@@ -1230,6 +1393,9 @@ begin
       GExportModel := nil;
     end;
     GSbModel.Free;
+    GFrame10k.Free;
+    GFrame100k.Free;
+    GFrame1m.Free;
     GRenderer.Free;
     GRenderBuf.Free;
     GRender200.Free;

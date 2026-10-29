@@ -543,6 +543,20 @@ def gate_rounds(rows, spec, require_echo_in_load):
     return checks
 
 
+def benchstat_line(name, vals):
+    """T-17 标定出口：跨轮次 p50/P95/P99/mean（µs），供 bench-check 读中位数。"""
+    if not vals:
+        return None
+    med = median(vals) * 1000.0
+    p95 = pct(vals, 0.95) * 1000.0
+    p99 = pct(vals, 0.99) * 1000.0
+    mean = sum(vals) / len(vals) * 1000.0
+    return (
+        "BENCHSTAT %s median_us=%.3f p95_us=%.3f p99_us=%.3f mean_us=%.3f "
+        "samples=%d iters=1" % (name, med, p95, p99, mean, len(vals))
+    )
+
+
 def bench_lines(size, rows):
     out = []
     spec = SIZE_SPECS[size]
@@ -558,6 +572,9 @@ def bench_lines(size, rows):
             "tui.LoadGate.%s.%s %d iters %.3f µs/op %.3f Kops/s 0.000 stddev"
             % (size, metric, len(vals), us, 1000.0 / us if us > 0 else 0.0)
         )
+        stat = benchstat_line("tui.LoadGate.%s.%s" % (size, metric), vals)
+        if stat:
+            out.append(stat)
     echo = [r["echo_ms"] for r in rows if r["echo_in_load"] and r["echo_ms"] is not None]
     if echo:
         us = median(echo) * 1000.0
@@ -565,6 +582,9 @@ def bench_lines(size, rows):
             "tui.LoadGate.%s.echo-in-load %d iters %.3f µs/op %.3f Kops/s 0.000 stddev"
             % (size, len(echo), us, 1000.0 / us if us > 0 else 0.0)
         )
+        stat = benchstat_line("tui.LoadGate.%s.echo-in-load" % size, echo)
+        if stat:
+            out.append(stat)
     del spec
     return out
 

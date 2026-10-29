@@ -216,7 +216,9 @@ uses
   nextpas.core.json,
   nextpas.core.json.builder,
   nextpas.core.json.types,
-  code888.runtime.retry;
+  code888.runtime.retry,
+  { G-34：turn 准入/执行分阶段计时（runtime.turn.admit / runtime.turn.run）。 }
+  code888.diag.profile;
 
 { 簇已迁至 code888.runtime.cluster；本单元仅经其薄门面委托，不直连子单元 }
 function AgentStateToStr(const S: TAgentState): string;
@@ -482,11 +484,25 @@ begin
 end;
 
 procedure TRuntime.RunTurnText(const UserText: string);
+var
+  { G-34：准入与执行分段计时（关闭态只多一次缓存布尔读）。 }
+  LProf: Boolean;
+  LT0: Int64;
 begin
   RequireBound;
+  LProf := ProfileActive;
+  if LProf then
+    LT0 := ProfileNowNs;
   { M8 ①: admit + promote 队首——队列为空时等价原「立即跑」语义（经端口） }
   FQueue.AdmitText(UserText);
+  if LProf then
+  begin
+    ProfileRecord('runtime.turn.admit', ProfileNowNs - LT0);
+    LT0 := ProfileNowNs;
+  end;
   FQueue.RunNext;
+  if LProf then
+    ProfileRecord('runtime.turn.run', ProfileNowNs - LT0);
 end;
 
 { K74 异步：admit + 交给异步面跑首段。False = 队列空 或 异步面未绑定。 }

@@ -103,6 +103,8 @@ var
   GMinMs: Int64;
   GResults: IBenchResults;
 
+{$I ../bench_stats.inc}
+
 function Pad(const S: string; AWidth: Integer): string;
 begin
   Result := S;
@@ -684,6 +686,7 @@ begin
       Suite.Add(GCases[I].Entry, @BenchSessionOpen);
     GResults := Suite.Run;
     EmitResults(GResults);
+    DumpBenchStats(GResults);
     GResults := nil;
   except
     on E: Exception do

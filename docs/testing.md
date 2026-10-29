@@ -72,11 +72,11 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 - **快门**：`make test-<mod>`（单模块；改哪块验哪块，日常默认）。
 - **中门**：`FULL=1 make test`（轻门 = 全部 `test-*` 单元门测 + `check-modules`/`check-duplication`/`docs-check`/`check-core-negatives` + `gen-test-count --check`；跨模块改动、改 `uses`/门面签名、改共享单源时跑）。
 - **重门**：`FULL=1 make test-full`（中门 + `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`stress-setmeta`/`check-cancel-feeder`，见 Makefile `test-full` 行）；`FULL=1 make release-check`（重门 + 入口构建/version 双跑/安装冒烟，仅发布前跑）。
-- **基准**：`nextpas.core.bench`（不在快门/中门路径内，重型仅重门承担）；性能回归门 `FULL=1 make bench-check`（解析 bench 输出 + 阈值断言，阈值依据 PERFORMANCE.md；提交/发布前跑）。
+- **基准**：`nextpas.core.bench`（不在快门/中门路径内，重型仅重门承担）；性能回归门 `FULL=1 make bench-check`（判读值取 `BENCHSTAT` 的 median，阈值与标定记录单源 `scripts/bench-check.sh`；提交/发布前跑）。负向红证 `make bench-check-selftest`（逐条合成越界 + 真 bench 退化注入；不进默认门）。
 - **按范围选验证**：单模块改动跑该模块快门；跨模块/门面/运行时改动跑中门；发布前与公共接口变化时跑重门/发布门并扩大范围验证。
 - **G16 调用规则（TUI 四项留门外）**：`check-tui-pixels`/`check-tui-resize`/`check-tui-pty`/`check-tui-snapshots`不进日常门（tmux 依赖与分钟级耗时；见 Makefile `G16 lane` 裁决注）；调用时机为 G28 验收显式调用，日常回归不重复跑。
 - **session 分片复检恒跑**：`make test-session`权威为全量单进程一次；`run-session-shards.sh`逐片复核恒跑（无跳过旋钮：分片非零即红，零命中片即红，空参数真空通过）。
-- **bench 双轨**：`bench-check`双轨——`bench_phase1`/`bench_tui`全量进门，`bench_turn`/`bench_turn_real`/`bench_reactor`仅 `BENCH_FAST` 快体经 `iters` 行进门，重型波形只打印不进门；重复取最优降误报（`BENCH_REPEAT` 1..9，非法直接失败）；阈值生成器仅预警永不为门；`BENCH_MIN_MS<300` 显式降档硬拒绝（日常小窗走 `bench-quick`）。
+- **bench 口径（T-17 起）**：判读值只取 `BENCHSTAT` 行 median（`min` 类为 Kops/s），控制台均值不参与判定；统计面经 `benchmarks/bench_stats.inc` 显式消费 `IBenchResults`（samples×iters×median/p95/p99）。未登记条目或仅均值行 `UNREGISTERED` 即红；R 回归门自检 ratio∈[1.95,3.05] 且 samples≥5（`CAL-FAIL` 即红），T/S 目标门超阈即红，WARN 只记数；`BENCH_MIN_MS<300` 降档仍硬拒绝（日常小窗走 `bench-quick`）。
 
 ## 7. 资源纪律（全量默认锁死，日常走增量子集）
 

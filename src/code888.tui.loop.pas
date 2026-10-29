@@ -217,7 +217,9 @@ uses
   code888.tui.editor.filestate,
   { E2-T1 编辑页行文单源（打开/保存/外部编辑三处「无窄口」提示；
     不另写第二份文案）。 }
-  code888.tui.session.editor;
+  code888.tui.session.editor,
+  { G-34：帧装配三阶段计时（session-render / links-scan / cache-store）。 }
+  code888.diag.profile;
 
 { P3-bptui 判据实现（值与 protocol.types.kBreakpointHitPrefix 同源；
   全限定调用保单源，见 CONTRACT §42；parity 由 test_loop 钉同值）。
@@ -539,6 +541,10 @@ begin
 end;
 
 procedure TuiAppLoop.Render(var Frame: TFrame);
+var
+  { G-34：帧装配分阶段计时（关闭态只多一次缓存布尔读）。 }
+  LProf: Boolean;
+  LT0: Int64;
 begin
   { t13d 动画续帧：三仓同构动作（codex status_indicator_widget 在自己
     render 末尾 schedule_frame_in(32ms)；opencode spinner 定时器戳
@@ -567,6 +573,9 @@ begin
   end;
   if FSession <> nil then
   begin
+    LProf := ProfileActive;
+    if LProf then
+      LT0 := ProfileNowNs;
     FSession.UpdateViewport(Frame.Buffer.Width, Frame.Buffer.Height);
     { T12 尾帧冲刷：全量帧已按 Buffer 地面真值同步视口，悬空 pending
       至此收敛，直接清位（evResize 常带 RequestRedraw，故吞掉的 pending
@@ -574,16 +583,28 @@ begin
     FHasResizePending := False;
     FSession.SetImageProtocol(Terminal.ImageProtocol);
     FSession.Render(Frame.Buffer);
+    if LProf then
+    begin
+      ProfileRecord('tui.frame.session-render', ProfileNowNs - LT0);
+      LT0 := ProfileNowNs;
+    end;
     if FWork <> nil then
       FLinks.Scan(FSession, Frame.Buffer, FTheme,
         FWork.SessionRoot, FWork.SessionHome)
     else
       FLinks.Scan(FSession, Frame.Buffer, FTheme, '', '');
+    if LProf then
+    begin
+      ProfileRecord('tui.frame.links-scan', ProfileNowNs - LT0);
+      LT0 := ProfileNowNs;
+    end;
   end
   else
     FLinks.Clear;
   FLinks.ApplyToTerminal(Terminal);
   FCache.Store(Frame.Buffer);
+  if (FSession <> nil) and LProf then
+    ProfileRecord('tui.frame.cache-store', ProfileNowNs - LT0);
 end;
 
 procedure TuiAppLoop.ArmTurnKick;

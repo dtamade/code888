@@ -104,7 +104,9 @@ uses
   nextpas.core.exception,
   nextpas.core.text.conv,
   nextpas.core.fs,
-  nextpas.core.path;
+  nextpas.core.path,
+  { G-34：内建剖面快照（默认 off；开启才追加，关闭态输出逐字不变）。 }
+  code888.diag.profile;
 
 function KillRecoveryAction(ACommitted, AWasInFlight: Boolean): TKillRecoveryAction;
 begin
@@ -236,6 +238,9 @@ begin
     'crashdir: <base>/crashes/<id>.txt' + #10 +
     'otel: not implemented (K6.6 documents, no agent)' + #10 +
     DiagSchedLiveLine;
+  { G-34：剖面开启时追加分阶段聚合（关闭态本分支不取，输出与旧版逐字相同）。 }
+  if ProfileActive then
+    Result := Result + #10 + ProfileSnapshot;
 end;
 
 function DiagSchedLine(ARunningGlobal, AQueuedGlobal, APeakGlobal,

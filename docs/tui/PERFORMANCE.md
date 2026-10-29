@@ -194,13 +194,21 @@
 
 ## 4.3 five-phase 门测阈值（t00 基线＋t18b 聚合断言；Plan §10/§13 可执行口径）
 
-- 常量单源：`benchmarks/tui/bench_tui.lpr` `DELTA_APPEND_10K_MAX_MS=50`、`COMPLETE_2000_MAX_MS=30`、`VIEWPORT_200R_MAX_MS=16`、`SELHASH_PER_ROW_PER_FRAME_MAX=1`；相对基线默认同值锁定（`DELTA_APPEND_10K_T00_MS/COMPLETE_2000_T00_MS/VIEWPORT_200R_T00_MS`），同机精比经 `TUI_BENCH_BASELINE_*_MS` 环境覆盖。
+- 常量单源（T-17 重标定后，2026-10-28，ns 口径）：`benchmarks/tui/bench_tui.lpr` 回归门常量 `DELTA_APPEND_10K_MAX_NS=210000`、`COMPLETE_2000_MAX_NS=9600`、`VIEWPORT_200R_MAX_NS=400000`、`SELHASH_PER_ROW_PER_FRAME_MAX=1` 与 editor 三腿 `EDITOR_EDIT_APPLY_MAX_NS=350000`/`EDITOR_UNDO_PUSH_MAX_NS=2200000`/`EDITOR_HL_UPGRADE_MAX_NS=150000`（旧 `_MS` 档 50/30/16 ms 为「0 ms 恒过」伪门，已退役，见 §4.3a）。t00 相对基线宽松兜底且只兜不绑（`*_T00_NS` 500000/10000/500000/500000/2200000/200000；`TUI_BENCH_BASELINE_*_NS` 环境覆盖；退化检测的硬线在 `scripts/bench-check.sh` GATES 单源，R×2.0 自检 ratio∈[1.95,3.05]）。
 - 绝对阈（CI 参考机，失败即不通过）：delta 尾追加 10k×1 字符≤50ms 且均摊 O(1)（单字符增量不触发全快照重排，stable-prefix＋末块增量＋世代守卫；t02 中间态仅断言尾缓冲追加拷贝字节≤O(delta)，端到端 O(1) 由 t16＋t18b 成立）；2000 条目补全 filter `doc` ≤30ms（前缀腿一次规范化＋缓存，子串腿仅前缀无命中且防抖≥50ms 后执行）；200 行视口 `Render` ≤16ms（选区哈希每行每帧≤1，`RowTextEquals` 仅 miss 路径）；脏标记覆盖任意高度（>64 行正确，无全量 memcmp 退化）；空闲零整屏 `Move`（`TryIdleSkip` 只清脏）；16ms/250ms 独立仲裁不互覆盖（`LoopArbitrateTick` 单点）。
 - 机器无关规则：相对 t00 基线退化≥10% 即 fail（`T18bCheckGate` 绝对＋相对双断言；`T18bBaselineMs` 环境覆盖，绝对阈更严、相对为补充）。
 - 零拷贝/复用证据（性能改动必备）：快照整体赋值＋版本交换引用换出；流尾分段追加只存引用＋容量倍增均摊 O(1)；投影前缀复用串引用计数+1＋单次批量预分配；`ToolUse` 索引排序交换引用＋二分零拷贝；选区哈希 `core checksum.fnv64` 增量步进零堆；`TTuiMsg` ordinal 联合体同址 8 字节零堆（string 不进 union）；`TLoopRenderCache.TryIdleSkip` 零拷贝跳过；`TBlockRegistry.DispatchBlockIn` 无全局直写；facet `const` 串/开放数组零拷贝只读。
 - 资源异常路径：托管数组异常自动终结；缓存仅成功后更新、失败滞旧下次重走全量；nil 会话/端口 fail-closed；buffer 尺寸失配回落全量重渲；缓存重建失败吞异常无悬垂（nil＋不可重放，下帧全量重建）；优化失败分类码＋诊断串落内存日志（`TTuiBridgeErr`，UI 经 `LastErrorCode/LastErrorText` 可诊断，不吞错）。
 
-### 4.4 全链路实测方法（T12 P1 立项；数字待实测回写，不虚构）
+### 4.3a T-17 门限重标定 + 帧解耦三档 + G-34 内建剖面（G-08/G6.2；标定 2026-10-28）
+
+- 标定口径（全仓阈值单源 `scripts/bench-check.sh` GATES 89 行）：两类门 = **R 回归门**（标定中位 ×2.0–3.0 优先下界；自检 ratio∈[1.95,3.05] 且 samples≥5，CAL-FAIL 即红）与 **T/S 目标/资源门**（超阈即红）；WARN 线（R ×1.25 / T ×0.90）只记数不红。标定记录字段 = samples × iters × median/p95/p99（跨样本中位数走 `IBenchResults` 统计面，非控制台均值）；标定日期 2026-10-28、机器 44 核 / 64 GB、fpc 3.3.1 `-MObjFPC -Sh -O1 -gl -Sg`、core 记录基线 `9a1b1a9e25`；校准原始值含各段时间戳与 load= 历史（`build/logs/t17-calibration-raw.txt`，85 组 BENCHSTAT 核验 rc=0：checked=77 pass=76 warn=1，唯一 WARN `session.open.cold`/63k 实测 95398 ≤ 阈 100000、入 T 门 WARN 线（阈 ×0.90）记数不红，沿用 T-16 记录值））。
+- TUI 三闸（t18b，0 ms 恒过→真回归门）：`DELTA_APPEND_10K` 50 ms→**210 µs**（两轮 70955–96378 ns，中位 ×2.5）、`COMPLETE_2000` 30 ms→**9.6 µs**（3300–4374 ×2.5）、`VIEWPORT_200R` 16 ms→**400 µs**（实测 159369 ns ×2.51）；补 editor 三腿 APPLY 350000 / UNDO 2200000 / HL 150000 ns 与 `tui.ThemeValidate.throughput` 门槛 680.8 µs（实测 328.0）。复跑（run3）七闸全 PASS（96076 / 4377 / 157523 / 133737 / UNDO 总 1245323 + 每操作 6226.6 / HL 469.935，逐值过线；`build/logs/t17-tui-run3.txt`）。
+- 帧解耦三档（T-43 前置门，本卡冻结口径）：`bench-tui` 新增 `tui.Frame.tail-10k/100k/1m`（同一 200 行视口、快照投影态，在 10k/100k/1M 快照上做尾插）；GATES R×2.0（≈1040 µs）+ `FRAME-DECOUPLE` 硬检查（100k/10k 与 1m/10k 中位比 ≤1.5；awk 校验，三档齐备才比对）。run3 实测 899.1 / 905.2 / 942.4 µs ⇒ **1.007 / 1.048 PASS**。归因（`probes/t17_frame_tail_probe.lpr` VERDICT PASS）：帧热点恒为 `tui.viewport.rows`（facade 行装配 ~714 µs/帧均摊）；快照形状（1 part vs 100/1000 分块）、尾 append 50 行、row0=200 六形态总量近常数（686–942 µs）⇒ 帧成本与快照规模解耦成立。**已知差异（本卡不闭，归 T-43 帧预算）**：`tui.Render.viewport-200r` 中位 ~160–170 µs vs 同形探针 700–900 µs（best-of-5 与幂等重复渲染命中缓存跳过所致；T-43 用 G-34 分段查清）。
+- G-34 内建剖面（同形对照 grok `GROK_SPAN_PROFILE_OUT`；不越界、不引新框架）：新单元 `src/code888.diag.profile.pas`——env `CODE888_SPAN_PROFILE_OUT` 开启（默认 off）；`ProfileStageMark(name, t0, prof)` 单源落点（关态只多一次缓存布尔读）；per-stage count/total/min/max/avg + 48 桶 2^k 延迟直方图；`TMutex` 锁；finalization 自动 flush 唯一文件。落点：`tui.render` 六段（sticky / viewport-lines / lastview / span-index / fence-seed / paint）、`tui.scrollback.viewport.Build` 两段（find / rows）、`tui.loop` 三段（session-render / links-scan / cache-store）、`runtime.RunTurnText` 两段（admit / run）；`DiagSnapshot` 尾部追加启用态聚合快照（**off 态输出与旧版逐字相同**）。格式：`profile: enabled=1 out=<path> stages=N` / `profile-stage: name=… count=… total_ns=… min_ns=… max_ns=… avg_ns=…` / `profile-hist: name=… bucket_ns=… count=…`。门测 `tests/server/test_diag_profile.lpr` **7/0/0**（off 零开销 / flush 唯一文件 / 统计 / 边界 / 快照形状 / reset 安静 / DiagSnapshot 钩子严格前缀）。
+- 负向验证与全量收尾：`make bench-check-selftest` PASS（89 门合成牙 + false-red 反证 + UNREGISTERED/mean-only 双漏洞 + `BENCH_INJECT_DEGRADE=3` 活注入）；run3 过门检 **35/35 PASS 0 warn rc=0**（FRAME-DECOUPLE 行在案）；全量 `FULL=1 make bench-check` 收尾证据 `build/logs/t17-full-bench-check.log`（会话四指标 / find 生产路径 GATE-1000 / 分页 / 线程与监视实例阈值沿用 T-16 校准值，本节口径下复跑核验）。
+
+
 
 > 口径边界（§4.1 K4.3 延续）：§4.1 全部对比为**等价渲染路径同机对比**，
 > 比的是“渲染路径本身”。本节立的是**完整 App 全链路**（事件循环 +

@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin gen-session-fixture tui-load-gate smoke-quick stress-quick purge worktrees \
+.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -387,11 +387,12 @@ $(BIN_DIR)/test_dirty: $(call CLOSURE,test_dirty)
 # 另 CODE888_TEST_SLOW=1 放宽停机静默窗（慢机档）。环境继承自动透传，此处显式 export 备查。
 export CODE888_TEST_HUB_URL CODE888_TEST_CROSS_HOST CODE888_TEST_QUIC_FACADE CODE888_TEST_CHAOS CODE888_TEST_TENANT_SCALE CODE888_TEST_AUDIT_DB CODE888_TEST_SLOW CODE888_TEST_LAN_IP CODE888_TEST_CROSS_HOST_TOKEN
 
-test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN_DIR)/test_agent $(BIN_DIR)/test_daemon $(BIN_DIR)/test_superset $(BIN_DIR)/test_http $(BIN_DIR)/test_loopback_freeze
+test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN_DIR)/test_agent $(BIN_DIR)/test_daemon $(BIN_DIR)/test_diag_profile $(BIN_DIR)/test_superset $(BIN_DIR)/test_http $(BIN_DIR)/test_loopback_freeze
 	timeout 600 $(BIN_DIR)/test_rpc
 	timeout 600 $(BIN_DIR)/test_transport
 	timeout 600 $(BIN_DIR)/test_agent
 	timeout 600 $(BIN_DIR)/test_daemon
+	timeout 600 $(BIN_DIR)/test_diag_profile
 	timeout 600 $(BIN_DIR)/test_superset
 	timeout 600 $(BIN_DIR)/test_http
 	timeout 600 $(BIN_DIR)/test_loopback_freeze
@@ -409,6 +410,8 @@ $(BIN_DIR)/test_http: $(call CLOSURE,test_http)
 	sh scripts/compile-pas.sh test_http $(BIN_DIR)/test_http $(SERVER_TEST_DIR)/test_http.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_http)
 $(BIN_DIR)/test_loopback_freeze: $(call CLOSURE,test_loopback_freeze)
 	sh scripts/compile-pas.sh test_loopback_freeze $(BIN_DIR)/test_loopback_freeze $(SERVER_TEST_DIR)/test_loopback_freeze.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_loopback_freeze)
+$(BIN_DIR)/test_diag_profile: $(call CLOSURE,test_diag_profile)
+	sh scripts/compile-pas.sh test_diag_profile $(BIN_DIR)/test_diag_profile $(SERVER_TEST_DIR)/test_diag_profile.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_diag_profile)
 
 # version 常量单源门测（pin：值漂移即红）
 test-version: dirs check-core $(BIN_DIR)/test_version
@@ -614,8 +617,14 @@ bench-check: bench-phase1-bin bench-tui-bin bench-turn-bin bench-turn-real-bin b
 	@mkdir -p $(BUILD)/logs
 	@BENCH_MIN_MS=300 NEXTPAS_BENCH_MIN_SAMPLES=3 NEXTPAS_BENCH_MAX_ITERS=100 NEXTPAS_BENCH_TIMEOUT=600000 $(BIN_DIR)/bench_session_index > $(BUILD)/logs/bench-session-index.txt
 	@sh scripts/bench-check.sh < $(BUILD)/logs/bench-session-index.txt
+	@BENCH_SAMPLES=9 BENCH_MIN_MS=300 BENCH_TIMEOUT_MS=900000 sh benchmarks/session/run_bench_open.sh 63k cold,reopen > $(BUILD)/logs/bench-session-open-gate.txt
+	@sh scripts/bench-check.sh < $(BUILD)/logs/bench-session-open-gate.txt
 	@python3 probes/tui_load_gate.py --rounds $(TUI_LOAD_ROUNDS) --sizes $(TUI_LOAD_SIZES) --bench-out $(BUILD)/logs/tui-load-bench.txt
 	@sh scripts/bench-check.sh < $(BUILD)/logs/tui-load-bench.txt
+
+# T-17 负向红证：逐条门限合成越界 + 真 bench 退化注入（约 10s；不进默认门）。
+bench-check-selftest:
+	@sh scripts/bench-check-selftest.sh
 
 bench: bench-phase1 bench-tui
 	@sh scripts/full-guard.sh bench
