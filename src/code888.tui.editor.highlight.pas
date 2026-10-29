@@ -73,6 +73,13 @@ type
 const
   kHighlightQueueCap = 8;
 
+  { 冷开首个 token 池种子：core 文档按 32 token/行预辟池（10k 行 = 3.84MiB），
+    而多数行只用个位数 token。1024 × 32 = 32768 槽覆盖 ~1k 行，余下由
+    `EnsurePoolCapacity` 倍增补齐；池容量只影响分配节奏，不影响分词语义。
+    实测（E3-T3 冷开探针，10k 行/244KB）：种子 256/1024/4096 总墙钟相当，
+    但 4096 会把 ~0.9ms 整块清零搬到开面（用户可见延迟）——取 1024。 }
+  kSyntaxPoolSeedLines = 1024;
+
 { 语言 → core 高亮器（pascal/json/toml/shell/python/yaml/diff/markdown 现货
   = core 一期语言矩阵全对位；lgNone/lgMermaidQuiet 无引擎 = nil，留首屏行级） }
 function EditorHighlighterFor(ALang: TLangId): IHighlighter;
@@ -136,6 +143,25 @@ type
   end;
 
 implementation
+
+constructor TEditorHighlight.Create(ALang: TLangId; AProvider: TGetLineFunc;
+  ALineCount: Integer);
+begin
+  inherited Create;
+  FLang := ALang;
+  FHl := EditorHighlighterFor(ALang);
+  FDoc := nil;
+  if FHl = nil then
+    Exit;                                { 无现货高亮器：不建文档域（留首屏行级） }
+  if ALineCount < 1 then
+    ALineCount := 1;                     { caret 模型恒 ≥ 1；0 行文档取 token 越界 }
+  { 池容量按需长：`Create` 会按 32 token/行预辟池（10k 行 = 3.8MiB，冷开付整块
+    页错误 ~1.5ms），实测多数行只用个位数 token。先建 1 行文档再 `ResetDoc`
+    钉行数（公开整篇语义：行状态/off/len 清零、脏前沿归零），池由
+    `EnsurePoolCapacity` 倍增补齐——初始状态与直接建 N 行文档等价。 }
+  FDoc := TSyntaxDoc.Create(FHl, kSyntaxPoolSeedLines, AProvider);
+  FDoc.ResetDoc(ALineCount);
+end;
 
 function EditorHighlighterFor(ALang: TLangId): IHighlighter;
 begin
@@ -256,20 +282,6 @@ begin
   Result := True;
 end;
 
-constructor TEditorHighlight.Create(ALang: TLangId; AProvider: TGetLineFunc;
-  ALineCount: Integer);
-begin
-  inherited Create;
-  FLang := ALang;
-  FHl := EditorHighlighterFor(ALang);
-  FDoc := nil;
-  if FHl = nil then
-    Exit;                                { 无现货高亮器：不建文档域（留首屏行级） }
-  if ALineCount < 1 then
-    ALineCount := 1;                     { caret 模型恒 ≥ 1；0 行文档取 token 越界 }
-  FDoc := TSyntaxDoc.Create(FHl, ALineCount, AProvider);
-end;
-
 destructor TEditorHighlight.Destroy;
 begin
   FDoc.Free;
@@ -334,6 +346,16 @@ begin
   if LRemoved > LDoc - LRow - 1 then
     LRemoved := LDoc - LRow - 1;
   LInserted := ASpan.InsertedLines;
+  { 整文替换（Row=0 且旧行全数被替掉）：没有可平移的尾巴，整篇重置即一次
+    FillChar + 池回收，省掉 NotifyDelete/NotifyInsert 的逐行搬移与两次数组
+    扩缩（W4 实测 10k 行：约 0.5–0.7 ms → 0.1 ms 量级）。语义与增量路径
+    等价：所有行 token 失效、行数钉到新值、脏前缀归零。 }
+  if (LRow = 0) and (LRemoved >= LDoc - 1) then
+  begin
+    FDoc.ResetDoc(ANewLineCount);
+    FDoc.Invalidate(0);
+    Exit;
+  end;
   if LRemoved > 0 then
     FDoc.NotifyDelete(LRow + 1, LRemoved);
   if LInserted > 0 then

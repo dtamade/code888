@@ -74,7 +74,8 @@ procedure SessionViewViewportRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AView: TTuiViewState; var AFollow: TSessionFollowAnchor;
   const ATree: TResponseTree; const ANavRoots: array of TReqSpanState;
   ATurnActive: Boolean; const AModel: TScrollbackModel;
-  ARenderer: TScrollbackRenderer; const AFoldExpanded: array of Int64;
+  ARenderer: TScrollbackRenderer; var AFold: TScrollbackFoldOptions;
+  const AFoldExpanded: array of Int64;
   const AFoldTree: array of string; const ASel: TTextSelection;
   var AUnseen: TSessionUnseen; var AHover: TSessionHover;
   const ASpans: TTuiLinkOverlay; const ACells: array of TNavTickCellRec;
@@ -212,7 +213,8 @@ procedure SessionViewViewportRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AView: TTuiViewState; var AFollow: TSessionFollowAnchor;
   const ATree: TResponseTree; const ANavRoots: array of TReqSpanState;
   ATurnActive: Boolean; const AModel: TScrollbackModel;
-  ARenderer: TScrollbackRenderer; const AFoldExpanded: array of Int64;
+  ARenderer: TScrollbackRenderer; var AFold: TScrollbackFoldOptions;
+  const AFoldExpanded: array of Int64;
   const AFoldTree: array of string; const ASel: TTextSelection;
   var AUnseen: TSessionUnseen; var AHover: TSessionHover;
   const ASpans: TTuiLinkOverlay; const ACells: array of TNavTickCellRec;
@@ -220,33 +222,33 @@ procedure SessionViewViewportRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   AViewH, AViewTop: Integer;
   AImagePixels: Boolean; const ATheme: TTuiTheme);
 var
-  LFold: TScrollbackFoldOptions;
   LW: Integer;
-  LSpans: array of TTreeFoldSpan;
   LRow0: Int64;
   LShort, LStep, LI: Integer;
   LRow0b: Int64;
 begin
-  LFold := SessionViewFoldOptions(AFoldExpanded);
+  SessionViewFoldOptionsInto(AFoldExpanded, AFold);
   if System.Length(ATree.Nodes) > 0 then
   begin
     LW := ALayout.Scrollback.Width - 8;
     if LW < 16 then
       LW := 16;
-    LSpans := SessionViewTreeFoldSpans(ATree, AFoldTree,
-      ANavRoots, ATurnActive, LW);
-    AFollow.ChromeRows := SessionViewChromeRows(LSpans);
-    LFold.TreeSpans := LSpans;
+    SessionViewTreeFoldSpansInto(ATree, AFoldTree, ANavRoots, ATurnActive,
+      LW, AFold.TreeSpans);
+    AFollow.ChromeRows := SessionViewChromeRows(AFold.TreeSpans);
   end
   else
+  begin
     AFollow.ChromeRows := 0;
+    AFold.TreeSpans := nil;
+  end;
   SessionFollowNewGen(AFollow, AModel.Generation, AFollow.ChromeRows <> 0);
   LRow0 := SessionViewRow0(AModel.TotalRows, AFollow.ChromeRows,
     AFollow.Slack, ALayout.Scrollback.Height, AView);
   if SessionViewIsFollow(AView) then
     for LI := 1 to 3 do
     begin
-      LShort := ARenderer.MeasureViewShortfall(AModel, LRow0, LFold,
+      LShort := ARenderer.MeasureViewShortfall(AModel, LRow0, AFold,
         ALayout.Scrollback.Height);
       if (LShort <= 0) or (LRow0 <= 0) then
         Break;
@@ -255,7 +257,7 @@ begin
       AFollow.Slack := AFollow.Slack + LStep;
     end;
   ARenderer.Render(AModel, LRow0, ABuf,
-    DefaultRenderTheme(ATheme), LFold, ASel, ALayout.Scrollback.Height,
+    DefaultRenderTheme(ATheme), AFold, ASel, ALayout.Scrollback.Height,
     ALayout.Scrollback.Y, AImagePixels, ALayout.Scrollback.X,
     ALayout.Scrollback.Width);
   { D2 主空态占位：零行时主列首行一句 Dim 指引（非空帧零扰动；

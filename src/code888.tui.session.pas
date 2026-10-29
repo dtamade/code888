@@ -587,6 +587,10 @@ type
       （原子写单源在窄口；TUI 不落盘），结果经 SaveFinished 回灌。 }
     function EditorSaveBegin(out APath, AText: string): Boolean;
     procedure EditorSaveFinished(AOk: Boolean; const ANote: string);
+    { E3-T7 文件指纹：loop tick 泵检测到盘上变化 → 页面页头提示
+      （`外部已变更 F5 重载`）；成功开面/保存完成由页面自清。 }
+    procedure EditorNoteExternalChange(AChanged: Boolean);
+    function EditorExternalChanged: Boolean;
     { 外部编辑：Seed 出路径/种子交 loop 走 IRunPort.ExternalEditRun，
       机械探测位经 ExternalResult 回灌（裁决单源 = ExternalEditDecide）。 }
     procedure EditorExternalSeed(out APath, AText: string);
@@ -603,6 +607,8 @@ type
     { 门测探针（编辑页读数；未开面走安全缺省）。 }
     function EditorPathText: string;
     function EditorContentText: string;
+    { 编辑页行服务计数读口（E3-T3 判据③；未开面回 0）。 }
+    procedure EditorRowStats(out AHits, AMisses: Int64);
     function EditorDirtyKind: Integer;
     { FM-D/J：变更聚合刷新（DiffQuery 经 FWorkspaceRead 只读；
       刷新点 = 会话切换泵 + 复核打开；失败收敛失败旗 + 空聚合（与无变更
@@ -1106,8 +1112,10 @@ begin
     数据由 SetFilePaneEntries 注入，改过滤串只从源重算。 }
   FFilePaneCtl := TFilePaneCtl.Create(FTheme);
   { E2-T1 编辑页控制器：注入主题（不转移所有权）；态机随控制器同生共灭，
-    文本由 loop 经窄口读回后经 EditorOpen 注入。 }
+    文本由 loop 经窄口读回后经 EditorOpen 注入。E3-T5 注入唯一系统复制
+    出口（会话自身方法，绑定本实例）——编辑页 Ctrl+C/X 只经此发射。 }
   FEditorCtl := TEditorPageCtl.Create(FTheme);
+  FEditorCtl.SetCopyHook(@CopyToClipboard);
   { S45e 指针控制器：注入 reducer 状态指针 / 只读投影源 / 渲染器 / 视口 /
     滚动控制器 / 左树派发口 / nav 环与主列左缘两个借用指针，以及五条跨
     关注点窄口（视口首行查询 / 根头点击 / 复制发射 / tick 跃迁 / 滚动
@@ -1375,11 +1383,14 @@ begin
     Exit(False);
   { t13w：任何鼠标交互解 arm（与他键清同形；过期不清自有判据兜）。 }
   SessionEscArmDisarm(FEscArm);
-  { E2-T1：编辑页在场即占右栏整块——带内鼠标只吞不动作（文件窗选中若被
-    隐式改动即不可见回归；光标定位归 W2c T4），文件窗焦点保留（Esc 回树页
-    后键盘仍在）。带外照旧（主列选区/滚动与编辑页正交）。 }
+  { E2-T1/E3-T5：编辑页在场即占右栏整块——带内鼠标归编辑页（点击落
+    caret / 拖拽选区 / 滚轮页滚，E3-T5 接线）；编辑页带外但文件窗带内
+    只吞不动作（焦点保留、Esc 回树页后键盘仍在）。带外照旧（主列选区/
+    滚动与编辑页正交）。 }
   if FEditorCtl.Active then
   begin
+    if FEditorCtl.ApplyMouse(AKind, AButton, AX, AY) then
+      Exit(True);
     if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
       Exit(False);
   end
@@ -1407,9 +1418,12 @@ begin
     Exit(False);
   { t13w：同上，effect 版入口同样解 arm。 }
   SessionEscArmDisarm(FEscArm);
-  { E2-T1：编辑页在场同 ApplyMouse（带内只吞，焦点保留）。 }
+  { E2-T1/E3-T5：编辑页在场同 ApplyMouse（带内归编辑页：落点/拖拽/滚轮
+    直接改文件态机，effect 面零新 effect）。 }
   if FEditorCtl.Active then
   begin
+    if FEditorCtl.ApplyMouse(AKind, AButton, AX, AY) then
+      Exit(True);
     if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
       Exit(False);
   end
@@ -2943,6 +2957,17 @@ begin
     SetCopyHint(ANote);                   { 保存失败：页脚 + 状态行双落（不静默） }
 end;
 
+procedure TuiSession.EditorNoteExternalChange(AChanged: Boolean);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.NoteExternalChange(AChanged);
+end;
+
+function TuiSession.EditorExternalChanged: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.ExternalChanged;
+end;
+
 procedure TuiSession.EditorExternalSeed(out APath, AText: string);
 begin
   APath := '';
@@ -2970,6 +2995,14 @@ end;
 function TuiSession.EditorHighlightActive: Boolean;
 begin
   Result := (FEditorCtl <> nil) and FEditorCtl.HighlightActive;
+end;
+
+procedure TuiSession.EditorRowStats(out AHits, AMisses: Int64);
+begin
+  AHits := 0;
+  AMisses := 0;
+  if FEditorCtl <> nil then
+    FEditorCtl.RowStats(AHits, AMisses);
 end;
 
 function TuiSession.EditorFile: TEditorFile;

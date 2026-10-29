@@ -34,9 +34,12 @@ uses
   code888.protocol,
   code888.session,
   code888.session.core,
+  code888.tui.session,
   code888.tui.scrollback.model,
   code888.tui.scrollback.types,
   code888.tui.port,
+  code888.tui.app,
+  code888.tui.loop,
   code888.tui.theme,
   code888.tui.render,
   code888.tui.runtimeport.cells,
@@ -52,9 +55,17 @@ uses
   code888.tui.editor.doc,
   code888.tui.editor.filestate,
   code888.tui.editor.highlight,
-  code888.tui.editor.paste;
+  code888.tui.editor.paste,
+  tuitest.fakeport;
 
 type
+  { E-EDITOR3 T4：编辑页 bench 装配腿（同 probes/e3t3_rowrender_probe.lpr 的
+    TPerfLoop——只开 OnTick 可见性，泵走真 OnTick，不重实现分派）。 }
+  TBenchLoop = class(TuiAppLoop)
+  public
+    procedure FireTick;
+  end;
+
   { 行提供者（E-EDITOR E-T7 高亮升级用例）：行文本存本类，供高亮面按行取指针 }
   TBenchLineSource = class
   private
@@ -107,6 +118,17 @@ var
   GIdxKey99: string;
   GIdxHome101: string;
   GIdxKey101: string;
+  { E-EDITOR3 T4：编辑页 bench 装配（244KB / 963KB 两档各一套真会话；
+    夹具 build/fixtures/e3-*.txt 由 Makefile bench-fixtures 目标生成）。 }
+  GEditSess244: TuiSession;
+  GEditSess963: TuiSession;
+  GEditBuf244: TBuffer;
+  GEditBuf963: TBuffer;
+  GEditLoop244: TBenchLoop;
+  GEditLoop963: TBenchLoop;
+  GEditFake244: TFakeRuntimePort;
+  GEditFake963: TFakeRuntimePort;
+  GTypePending: Boolean;
 
 const
   BW = 120;
@@ -125,6 +147,7 @@ const
   COMPLETE_2000_T00_NS = 10000;
   VIEWPORT_200R_T00_NS = 500000;
   { E-T5 Editor 三门（只增；旧四门零改）：1KB 编辑应用 ×100 / 1KB 撤销对 ×200 /
+  { E-T5 Editor 三门（只增；旧四门零改）：1KB 编辑应用 ×100 / 1KB 撤销对 ×200 /
     200 行升级重分词。阈 = 实测 ×2.0–2.2（T-17），相对 t00 同值。 }
   EDITOR_EDIT_APPLY_MAX_NS = 350000;       { 实测 135290ns → ×2.59 }
   EDITOR_UNDO_PUSH_MAX_NS = 2200000;       { 实测 1024699ns → ×2.15 }
@@ -132,6 +155,22 @@ const
   EDITOR_EDIT_APPLY_T00_NS = 500000;
   EDITOR_UNDO_PUSH_T00_NS = 2200000;
   EDITOR_HL_UPGRADE_T00_NS = 200000;
+  { E-EDITOR3 T4（W2b）编辑页三门（只增；旧门零改）：244KB 整帧 ×8 /
+    963KB 整帧 ×8 / 键→帧 ×8。阈 = 每次取样合计 ns，本机实测中位 ×2.0
+    （T-17 R 门），相对 t00 同值；三条 TUI_BENCH_BASELINE_EDITOR_*_NS
+    环境变量可覆写（PAGE_FRAME / PAGE_FRAME_963K / TYPE_LATENCY）。}
+  EDITOR_PAGE_FRAME_MAX_NS = 3200000;      { 8 帧合计；实测 ~1.51ms → ×2.1 }
+  EDITOR_PAGE_FRAME_963K_MAX_NS = 3200000; { 8 帧合计；实测 ~1.49ms → ×2.1 }
+  EDITOR_TYPE_LATENCY_MAX_NS = 8000000;    { 8 键合计；实测 ~3.68ms → ×2.2 }
+  EDITOR_PAGE_FRAME_T00_NS = 3200000;
+  EDITOR_PAGE_FRAME_963K_T00_NS = 3200000;
+  EDITOR_TYPE_LATENCY_T00_NS = 8000000;
+  { 编辑页 bench 视口 / 夹具（E-EDITOR3 X5 §4 口径：200×60，10k 行两档）。
+    夹具 10000 行均以 LF 结尾，core 行索引语义下逻辑行 = 10001（末尾空行）。 }
+  EDITOR_BENCH_W = 200;
+  EDITOR_BENCH_H = 60;
+  EDITOR_BENCH_LINES = 10001;
+  EDITOR_BENCH_PUMP_TICKS = 200000;
 
 var
   R: Integer;
@@ -879,6 +918,154 @@ begin
   ACtx.SetBytes(200 * 48);
 end;
 
+procedure TBenchLoop.FireTick;
+begin
+  inherited OnTick;
+end;
+
+{ 编辑页真绘制自证：右栏由编辑页整块占用，数非空字形（空壳/未画即 0）。 }
+function EditorSidePaintedCells(ABuf: TBuffer): Integer;
+var
+  L: TTuiLayout;
+  X, Y: Integer;
+  P: PCell;
+begin
+  Result := 0;
+  L := TuiLayoutTree(EDITOR_BENCH_W, EDITOR_BENCH_H, True, True, 6);
+  for Y := Integer(L.Side.Y) to Integer(L.Side.Y) + Integer(L.Side.Height) - 1 do
+    for X := Integer(L.Side.X) to Integer(L.Side.X) + Integer(L.Side.Width) - 1 do
+    begin
+      P := ABuf.CellAt(X, Y);
+      if (P <> nil) and (P^.Glyph.Len > 0) and (P^.Glyph.Bytes[0] <> 32) then
+        Inc(Result);
+    end;
+end;
+
+{ E-EDITOR3 T4：编辑页 bench 装配（照 probes/e3t3_rowrender_probe.lpr 的
+  OpenFixture + DrainPump 最小必要段：TFakeRuntimePort 窄口 → efFileOpen 真
+  分派 → Render 首帧 → FireTick 泵到高亮前沿；夹具两档共用一函数）。
+  功能门：夹具不可读 / 分派失败 / 面无 / 泵不排空 / 行数≠10k / 右栏未画
+  即 Halt(2)，不让阈值钉住空转。 }
+function BuildEditorBenchSession(const APath: string; out ASess: TuiSession;
+  out ABuf: TBuffer; out ALoop: TBenchLoop;
+  out AFake: TFakeRuntimePort): Boolean;
+var
+  LText: string;
+  LTheme: TTuiTheme;
+  LRun: IRunPort;
+  LSnap: ISnapshotPort;
+  LFold: IFoldPort;
+  LWork: IWorkspacePort;
+  LTreeFold: ITreeFoldPort;
+  Efx: TTuiEffect;
+  LTicks: Integer;
+begin
+  Result := False;
+  ASess := nil;
+  ABuf := nil;
+  ALoop := nil;
+  AFake := nil;
+  if not TryReadFileText(APath, LText) then
+  begin
+    WriteLn('t18b-gate: EDITOR_PAGE_FRAME fixture FAIL (unreadable ', APath, ')');
+    Halt(2);
+  end;
+  LTheme := TuiThemeBuild(ttGrokNight);
+  ASess := TuiSession.Create(LTheme);
+  AFake := TFakeRuntimePort.Create;
+  if not AFake.GetInterface(IRunPort, LRun) then
+    Halt(2);
+  if not AFake.GetInterface(ISnapshotPort, LSnap) then
+    Halt(2);
+  if not AFake.GetInterface(IFoldPort, LFold) then
+    Halt(2);
+  if not AFake.GetInterface(IWorkspacePort, LWork) then
+    Halt(2);
+  if not AFake.GetInterface(ITreeFoldPort, LTreeFold) then
+    Halt(2);
+  ALoop := TBenchLoop.CreateWithPorts(ASess, LRun, LSnap, LFold, LWork,
+    LTreeFold, LTheme);
+  LRun := nil;
+  LSnap := nil;
+  LFold := nil;
+  LWork := nil;
+  LTreeFold := nil;
+  ABuf := TBuffer.CreateFilled(TRect.Make(0, 0, EDITOR_BENCH_W,
+    EDITOR_BENCH_H), TCell(CELL_EMPTY));
+  AFake.FakeReadText := LText;
+  AFake.FakeReadStatus := tfrOk;
+  AFake.FakeReadHasNul := False;
+  AFake.FakeReadValidUtf8 := True;
+  AFake.FakeReadNote := '';
+  Efx := Default(TTuiEffect);
+  Efx.Kind := efFileOpen;
+  Efx.Payload := './fixture.pas';
+  if not ALoop.FireEffectForTest(Efx) then
+  begin
+    WriteLn('t18b-gate: EDITOR_PAGE_FRAME open FAIL (', APath, ')');
+    Halt(2);
+  end;
+  if not ASess.EditorActive then
+  begin
+    WriteLn('t18b-gate: EDITOR_PAGE_FRAME open FAIL (inactive ', APath, ')');
+    Halt(2);
+  end;
+  ASess.Render(ABuf);
+  if EditorSidePaintedCells(ABuf) < 64 then
+  begin
+    WriteLn('t18b-gate: EDITOR_PAGE_FRAME paint FAIL (', APath, ')');
+    Halt(2);
+  end;
+  for LTicks := 1 to EDITOR_BENCH_PUMP_TICKS do
+  begin
+    if not ASess.EditorHighlightActive then
+      Break;
+    ALoop.FireTick;
+  end;
+  if ASess.EditorHighlightActive then
+  begin
+    WriteLn('t18b-gate: EDITOR_PAGE_FRAME pump FAIL (', APath, ')');
+    Halt(2);
+  end;
+  if ASess.EditorFile.LineCount <> EDITOR_BENCH_LINES then
+  begin
+    WriteLn('t18b-gate: EDITOR_PAGE_FRAME lines FAIL (', ASess.EditorFile.LineCount,
+      ' want ', EDITOR_BENCH_LINES, ')');
+    Halt(2);
+  end;
+  Result := True;
+end;
+
+{ E-EDITOR3 T4：244KB 档编辑页整帧（真 TEditorFile + TuiSession.Render 200×60）。 }
+procedure BenchEditorPageFrame(const ACtx: IBenchContext);
+begin
+  GEditSess244.Render(GEditBuf244);
+  BenchBlackBoxInt64(GEditSess244.EditorFile.Frontier);
+  ACtx.SetBytes(249856);
+end;
+
+{ E-EDITOR3 T4：963KB 顶档同形。 }
+procedure BenchEditorPageFrame963k(const ACtx: IBenchContext);
+begin
+  GEditSess963.Render(GEditBuf963);
+  BenchBlackBoxInt64(GEditSess963.EditorFile.Frontier);
+  ACtx.SetBytes(986112);
+end;
+
+{ E-EDITOR3 T4：键→帧（一次 KeyOp 编辑 + 一次 Sess.Render 合计耗时）。
+  插入/退格交替，内容自还原（每轮净改动为零，行长度不随轮次增长）。 }
+procedure BenchEditorTypeLatency(const ACtx: IBenchContext);
+begin
+  if GTypePending then
+    GEditSess244.EditorFile.KeyOp(KeyCodeEvent(kcBackspace, []).Key)
+  else
+    GEditSess244.EditorFile.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+  GTypePending := not GTypePending;
+  GEditSess244.Render(GEditBuf244);
+  BenchBlackBoxInt64(GEditSess244.EditorFile.Frontier);
+  ACtx.SetBytes(1);
+end;
+
 procedure BenchFSearchTree(const ACtx: IBenchContext);
 var
   V: array of Integer;
@@ -1245,12 +1432,100 @@ begin
   Result := LBest;
 end;
 
-{ t18b 聚合：七阈（旧四 + E-T5 Editor 三）绝对 + 相对t00×1.10；任一失败即
+{ t18b EDITOR_PAGE_FRAME / _963K（T-17）：编辑页整帧（真开真渲；结构自证 =
+  面在场 ∧ 行数 = 夹具 10k 行）。best-of-5 取最小合计 ns；warmup 一帧在窗外。 }
+function MeasureEditorPageFrameNs(ASess: TuiSession; ABuf: TBuffer;
+  const AGate: string): Int64;
+const
+  kFrames = 8;
+  kRounds = 5;
+var
+  T0: TInstant;
+  I, R: Integer;
+  LNs, LBest: Int64;
+begin
+  if not ASess.EditorActive then
+  begin
+    WriteLn('t18b-gate: ', AGate, ' face FAIL');
+    Halt(1);
+  end;
+  ASess.Render(ABuf);
+  LBest := High(Int64);
+  for R := 1 to kRounds do
+  begin
+    T0 := TInstant.Now;
+    for I := 1 to kFrames do
+      ASess.Render(ABuf);
+    LNs := TInstant.Now.DurationSince(T0).AsNanoseconds;
+    if LNs < LBest then
+      LBest := LNs;
+  end;
+  if ASess.EditorFile.LineCount <> EDITOR_BENCH_LINES then
+  begin
+    WriteLn('t18b-gate: ', AGate, ' lines FAIL (', ASess.EditorFile.LineCount,
+      ' want ', EDITOR_BENCH_LINES, ')');
+    Halt(1);
+  end;
+  Result := LBest;
+end;
+
+{ t18b EDITOR_TYPE_LATENCY（T-17）：一次 KeyOp 编辑 + 一次 Sess.Render 合计，
+  8 键一批 best-of-5。插入/退格成对自还原（轮内确定态）；结构自证 = 行数不变。 }
+function MeasureEditorTypeLatencyNs: Int64;
+const
+  kKeys = 8;
+  kRounds = 5;
+var
+  T0: TInstant;
+  LLine0: Integer;
+  I, R: Integer;
+  LNs, LBest: Int64;
+begin
+  if GTypePending then
+  begin
+    GEditSess244.EditorFile.KeyOp(KeyCodeEvent(kcBackspace, []).Key);
+    GEditSess244.Render(GEditBuf244);
+    GTypePending := False;
+  end;
+  LLine0 := GEditSess244.EditorFile.LineCount;
+  GEditSess244.EditorFile.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+  GEditSess244.Render(GEditBuf244);
+  GEditSess244.EditorFile.KeyOp(KeyCodeEvent(kcBackspace, []).Key);
+  GEditSess244.Render(GEditBuf244);
+  LBest := High(Int64);
+  for R := 1 to kRounds do
+  begin
+    T0 := TInstant.Now;
+    for I := 1 to kKeys do
+    begin
+      GEditSess244.EditorFile.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+      GEditSess244.Render(GEditBuf244);
+    end;
+    LNs := TInstant.Now.DurationSince(T0).AsNanoseconds;
+    for I := 1 to kKeys do
+    begin
+      GEditSess244.EditorFile.KeyOp(KeyCodeEvent(kcBackspace, []).Key);
+      GEditSess244.Render(GEditBuf244);
+    end;
+    if LNs < LBest then
+      LBest := LNs;
+  end;
+  if GEditSess244.EditorFile.LineCount <> LLine0 then
+  begin
+    WriteLn('t18b-gate: EDITOR_TYPE_LATENCY lines FAIL (',
+      GEditSess244.EditorFile.LineCount, ' want ', LLine0, ')');
+    Halt(1);
+  end;
+  Result := LBest;
+end;
+
+{ t18b 聚合：十阈（旧七 + E-EDITOR3 T4 编辑页三）绝对 + 相对t00×1.10；任一失败即
   Halt(1) 不通过。 }
 procedure RunT18bGates;
 var
   LDelta, LComplete, LViewport: Int64;
   LEditApply, LUndoPush, LHlUpgrade: Int64;
+  LPageFrame, LPageFrame963k, LTypeLatency: Int64;
 begin
   LDelta := MeasureDelta10kNs;
   T18bCheckGate('DELTA_10K', LDelta, 10000, DELTA_APPEND_10K_MAX_NS,
@@ -1273,6 +1548,23 @@ begin
   T18bCheckGate('EDITOR_HL_UPGRADE', LHlUpgrade, 200, EDITOR_HL_UPGRADE_MAX_NS,
     T18bBaselineNs('TUI_BENCH_BASELINE_EDITOR_HL_NS',
       EDITOR_HL_UPGRADE_T00_NS));
+  LPageFrame := MeasureEditorPageFrameNs(GEditSess244, GEditBuf244,
+    'EDITOR_PAGE_FRAME');
+  T18bCheckGate('EDITOR_PAGE_FRAME', LPageFrame, 8,
+    EDITOR_PAGE_FRAME_MAX_NS,
+    T18bBaselineNs('TUI_BENCH_BASELINE_EDITOR_PAGE_FRAME_NS',
+      EDITOR_PAGE_FRAME_T00_NS));
+  LPageFrame963k := MeasureEditorPageFrameNs(GEditSess963, GEditBuf963,
+    'EDITOR_PAGE_FRAME_963K');
+  T18bCheckGate('EDITOR_PAGE_FRAME_963K', LPageFrame963k, 8,
+    EDITOR_PAGE_FRAME_963K_MAX_NS,
+    T18bBaselineNs('TUI_BENCH_BASELINE_EDITOR_PAGE_FRAME_963K_NS',
+      EDITOR_PAGE_FRAME_963K_T00_NS));
+  LTypeLatency := MeasureEditorTypeLatencyNs;
+  T18bCheckGate('EDITOR_TYPE_LATENCY', LTypeLatency, 8,
+    EDITOR_TYPE_LATENCY_MAX_NS,
+    T18bBaselineNs('TUI_BENCH_BASELINE_EDITOR_TYPE_LATENCY_NS',
+      EDITOR_TYPE_LATENCY_T00_NS));
 end;
 
 begin
@@ -1327,6 +1619,11 @@ begin
   GExportRoot := 0;
   MakeExportBenchFixture;
   MakeForkIndexBenchFixtures;
+  GTypePending := False;
+  BuildEditorBenchSession('build/fixtures/e3-10k-244k.txt', GEditSess244,
+    GEditBuf244, GEditLoop244, GEditFake244);
+  BuildEditorBenchSession('build/fixtures/e3-963k.txt', GEditSess963,
+    GEditBuf963, GEditLoop963, GEditFake963);
   try
     GSuite := TBenchSuite.Create('tui-render');
     GSuite
@@ -1367,12 +1664,23 @@ begin
       .Add('tui.F.cross-diff-degrade', @BenchFCrossDiffDegrade)
       .Add('tui.Editor.edit-apply', @BenchEditorEditApply)
       .Add('tui.Editor.highlight-upgrade', @BenchEditorHighlightUpgrade)
-      .Add('tui.Editor.undo-push', @BenchEditorUndoPush);
+      .Add('tui.Editor.undo-push', @BenchEditorUndoPush)
+      .Add('tui.Editor.page-frame', @BenchEditorPageFrame)
+      .Add('tui.Editor.page-frame-963k', @BenchEditorPageFrame963k)
+      .Add('tui.Editor.type-latency', @BenchEditorTypeLatency);
     GResults := GSuite.Run;
     DumpBenchStats(GResults);
     RunT18bGates;
     GResults := nil;
   finally
+    GEditBuf244.Free;
+    GEditBuf963.Free;
+    GEditLoop244.Free;
+    GEditLoop963.Free;
+    GEditSess244.Free;
+    GEditSess963.Free;
+    GEditFake244 := nil;
+    GEditFake963 := nil;
     GSbSnapshot := Default(TSessionSnapshot);
     GExportTree := Default(TResponseTree);
     try

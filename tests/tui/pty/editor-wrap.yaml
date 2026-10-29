@@ -1,0 +1,13 @@
+# E-EDITOR3 E3-T6 软换行/分段渲染场景：shipped 编辑页在 200 列长行上真断行（真二进制）
+# editor_probe --wrap 在测试夹具上驱动：断点纯算法（96+96+8）/段界/字节→段映射/
+# 分段渲染（续行 gutter 留白、非末段尾随 ↪、末段无标记、左缘列区间）。
+# 断言面 = 探针真实计算值（含失败自证：任一阶段不成立即 probe=FAIL + rc=1）。
+name: editor-wrap
+backend: tmux
+source: E-EDITOR3 E3-T6 editor_probe --wrap 真二进制（shipped 编辑页真路径：wrap 分段渲染；退出码非零即红）
+size: {cols: 240, rows: 40}
+command: 'build/bin/editor_probe tests/tui/fixtures/editor-long-line.pas --wrap; sleep 1'
+assert:
+  - contains: "probe=ok open=ok"
+  - contains: "wrap_segs=3 wrap_bounds_ok=1"
+  - contains: "wrap_map_ok=1 wrap_render_ok=1"

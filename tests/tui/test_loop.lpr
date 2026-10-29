@@ -37,6 +37,7 @@ uses
   code888.tui.app.status,
   code888.tui.loop,
   code888.tui.loop.services,
+  code888.tui.editor.filestate,
   code888.tui.udssnap,
   code888.tui.session.derive,
   code888.tui.session.view.review,
@@ -298,6 +299,127 @@ begin
     Br.Free;
   end;
   RemoveAll(RepoPath);
+end;
+
+{ E3-T7-α 文件指纹：真桥单次 stat 回 size + mtime(ns)。覆盖存在/尺寸
+  变化/同尺寸重写 mtime 前进/目录/缺失/删除后 → False 且出参归零。 }
+procedure TestWorkspaceStatFile;
+var
+  Br: TRuntimeBridge;
+  Dir, P: string;
+  Sz, Mt, Sz2, Mt2, Sz3, Mt3: Int64;
+begin
+  Dir := PathJoin2(GetTempDir, 'code888-bridge-statfile');
+  if Exists(Dir) then RemoveAll(Dir);
+  MkdirAll(Dir, PermDirDefault);
+  Br := TRuntimeBridge.Create(GHome, Dir);
+  try
+    P := PathJoin2(Dir, 'probe.txt');
+    WriteFileText(P, 'abcdef', PermDefault);
+    CheckTrue(Br.StatFile(P, Sz, Mt), 'stat existing file');
+    CheckEqual(Int64(6), Sz, 'size matches bytes written');
+    CheckTrue(Mt > 0, 'mtime in nanoseconds positive');
+    { 尺寸变化 → size 立即反映 }
+    WriteFileText(P, 'abcdefgh', PermDefault);
+    CheckTrue(Br.StatFile(P, Sz2, Mt2), 'stat grown file');
+    CheckEqual(Int64(8), Sz2, 'size tracks rewrite');
+    CheckTrue(Mt2 >= Mt, 'mtime non-decreasing');
+    { 同尺寸重写 → mtime 前进（内容变更的指纹腿） }
+    TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    WriteFileText(P, 'ABCDEFGH', PermDefault);
+    CheckTrue(Br.StatFile(P, Sz3, Mt3), 'stat same-size rewrite');
+    CheckEqual(Int64(8), Sz3, 'size unchanged on same-size rewrite');
+    CheckTrue(Mt3 > Mt2, 'mtime advances on same-size rewrite');
+    { 目录与缺失 → False，出参归零 }
+    CheckFalse(Br.StatFile(Dir, Sz, Mt), 'directory rejected');
+    CheckEqual(Int64(0), Sz, 'directory size zeroed');
+    CheckEqual(Int64(0), Mt, 'directory mtime zeroed');
+    CheckFalse(Br.StatFile(PathJoin2(Dir, 'missing.txt'), Sz, Mt),
+      'missing rejected');
+    CheckEqual(Int64(0), Sz, 'missing size zeroed');
+    { 删除后同路径 → False }
+    DeleteFile(P);
+    CheckFalse(Br.StatFile(P, Sz, Mt), 'deleted file rejected');
+  finally
+    Br.Free;
+  end;
+  try
+    RemoveAll(Dir);
+  except
+  end;
+end;
+
+{ E3-T7-α watcher 适配：真 core fs.watch 观察真盘改写（既有 tick 驱动
+  Poll 超时 0，零新线程）。覆盖 注册幂等 / 改写事件 / 注销后静默 /
+  缺失路径 False。 }
+procedure TestWorkspaceWatchAdapter;
+var
+  Br: TRuntimeBridge;
+  Dir, P, EvPath: string;
+  Kind: TTuiWatchKind;
+  Got: Boolean;
+  I, Quiet: Integer;
+begin
+  Dir := PathJoin2(GetTempDir, 'code888-bridge-watch');
+  if Exists(Dir) then RemoveAll(Dir);
+  MkdirAll(Dir, PermDirDefault);
+  Br := TRuntimeBridge.Create(GHome, Dir);
+  try
+    P := PathJoin2(Dir, 'watch.txt');
+    WriteFileText(P, 'one', PermDefault);
+    CheckTrue(Br.WatchAdd(P), 'watch add existing file');
+    CheckTrue(Br.WatchAdd(P), 'watch add idempotent');
+    { 注册后改写 → 轮询取到事件（宽限 2s 吸收文件系统投递延迟） }
+    WriteFileText(P, 'two', PermDefault);
+    Got := False;
+    EvPath := '';
+    Kind := twkNone;
+    for I := 1 to 100 do
+    begin
+      if Br.WatchPoll(EvPath, Kind) then
+      begin
+        Got := True;
+        Break;
+      end;
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+    CheckTrue(Got, 'rewrite observed');
+    CheckTrue(Pos('watch.txt', EvPath) > 0, 'event names watched file');
+    CheckTrue(Kind in [twkCreated, twkDeleted, twkModified, twkOther],
+      'event kind mapped');
+    { 排空遗留事件（连续 3 次空轮询视为静默，最多 2s）后再注销 }
+    Quiet := 0;
+    for I := 1 to 200 do
+    begin
+      if Br.WatchPoll(EvPath, Kind) then
+        Quiet := 0
+      else
+      begin
+        Inc(Quiet);
+        if Quiet >= 3 then
+          Break;
+      end;
+      TSleep.ForDuration(TDuration.FromMilliseconds(10));
+    end;
+    Br.WatchRemove(P);
+    WriteFileText(P, 'three', PermDefault);
+    Got := False;
+    for I := 1 to 20 do
+    begin
+      if Br.WatchPoll(EvPath, Kind) then
+        Got := True;
+      TSleep.ForDuration(TDuration.FromMilliseconds(10));
+    end;
+    CheckFalse(Got, 'no events after remove');
+    CheckFalse(Br.WatchAdd(PathJoin2(Dir, 'missing.txt')),
+      'missing path rejected');
+  finally
+    Br.Free;
+  end;
+  try
+    RemoveAll(Dir);
+  except
+  end;
 end;
 
 { M7×D19 刀 4：执行上下文固化——记录会话（meta 键有效）→ TUI resume
@@ -5235,6 +5357,144 @@ begin
     'idle floor value preserved when fully idle');
 end;
 
+{ E3-T3 泵双判据纯函数腿：合成值直驱 shipped 判据（边界 = 恰好到界即停；
+  非正界 fail-closed），并钉预算常量 = 1/4 流帧。 }
+procedure TestPumpShouldContinue;
+begin
+  CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS * 1000 div 4),
+    Int64(CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US),
+    'pump budget = quarter frame');
+  CheckTrue(PumpShouldContinue(0, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'start continues');
+  CheckTrue(PumpShouldContinue(
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US - 1,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES - 1,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES),
+    'just under budget and cap continues');
+  CheckFalse(PumpShouldContinue(
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'exactly at budget stops');
+  CheckFalse(PumpShouldContinue(
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US + 1, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'over budget stops');
+  CheckFalse(PumpShouldContinue(0,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'exactly at cap stops');
+  CheckFalse(PumpShouldContinue(0,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES + 1,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'over cap stops');
+  CheckFalse(PumpShouldContinue(0, 0, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'zero budget fail-closed');
+  CheckFalse(PumpShouldContinue(0, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US, 0), 'zero cap fail-closed');
+  CheckFalse(PumpShouldContinue(0, 0, -1,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES), 'negative budget fail-closed');
+  CheckFalse(PumpShouldContinue(0, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US, -1), 'negative cap fail-closed');
+end;
+
+{ E3-T3 泵双判据集成腿：10k 行（行帽顶档）真 TEditorFile 直驱——注入 1µs
+  预算确定性验证「一片即让帧」，再连拍推进证多拍欠账；生产预算逐拍排空，
+  每拍推进不超行数上限，全篇最终升到末行。 }
+procedure TestLoopPumpDualCriteria;
+const
+  kBigLines = 10000;
+  kBigLineLen = 88;
+  kPumpTickGuard = 2000;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Lp: TLoopEventCracker;
+  LEd: TEditorFile;
+  LText: string;
+  I, J, P: Integer;
+  LGuard, LFirstTickLines: Integer;
+  LBudgetBefore: Integer;
+begin
+  SetLength(LText, kBigLines * (kBigLineLen + 1));
+  P := 1;
+  for I := 1 to kBigLines do
+  begin
+    for J := 1 to kBigLineLen do
+    begin
+      LText[P] := 'x';
+      Inc(P);
+    end;
+    LText[P] := #10;
+    Inc(P);
+  end;
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, nil, nil, nil, Th);
+  try
+    CheckTrue(Sess.EditorOpen('big.pas', LText, tfrOk, Length(LText),
+      False, True, ''), 'big buffer opens');
+    LEd := Sess.EditorFile;
+    CheckTrue(LEd <> nil, 'editor file present');
+    CheckTrue(LEd.HasUpgrade, 'upgrade plane present at line cap');
+    CheckTrue(LEd.HighlightActive, 'cold open has pump debt');
+    CheckEqual(Int64(-1), Int64(LEd.Frontier), 'frontier -1 before pump');
+    { 1µs 预算：首片后即到界 → 恰好一次推进、一次预算让帧。 }
+    CheckEqual(Int64(CODE888_TUI_EDIT_HIGHLIGHT_SLICE),
+      Int64(Lp.PumpHighlightForTest(1)), 'tiny budget advances one slice');
+    CheckEqual(Int64(1), Int64(Lp.PumpTicks), 'tiny budget: one pump tick');
+    CheckEqual(Int64(1), Int64(Lp.PumpBudgetYields),
+      'tiny budget: budget yield counted');
+    CheckEqual(Int64(0), Int64(Lp.PumpCapYields),
+      'tiny budget: cap not the stopper');
+    CheckTrue(Lp.PumpLastTickUs >= 1, 'tick clock observed');
+    CheckTrue(LEd.HighlightActive, 'tiny budget leaves debt');
+    { 第二拍同预算再推进一片：多拍推进（真态机、真判据）。 }
+    CheckEqual(Int64(CODE888_TUI_EDIT_HIGHLIGHT_SLICE),
+      Int64(Lp.PumpHighlightForTest(1)), 'second tiny tick advances');
+    CheckEqual(Int64(2), Int64(Lp.PumpTicks), 'two pump ticks');
+    CheckEqual(Int64(2 * CODE888_TUI_EDIT_HIGHLIGHT_SLICE),
+      Int64(Lp.PumpLinesAdvanced), 'lines accumulate across ticks');
+    CheckTrue(LEd.HighlightActive, 'debt remains after two ticks');
+    { 非正预算 fail-closed：不发片、不前进（首片保证只管正预算）。 }
+    CheckEqual(Int64(0), Int64(Lp.PumpHighlightForTest(0)),
+      'zero budget advances nothing');
+    CheckEqual(Int64(2 * CODE888_TUI_EDIT_HIGHLIGHT_SLICE),
+      Int64(Lp.PumpLinesAdvanced), 'zero budget keeps progress');
+    CheckTrue(LEd.HighlightActive, 'zero budget leaves debt');
+    { 生产预算逐拍排空：每拍推进 ≤ 行数上限；单拍能排完时不再断言欠账
+      （墙钟相关），多拍时必有一次预算让帧（合成预算已用 1µs 手臂确定性
+      证明双判据本身）。 }
+    LFirstTickLines := 0;
+    LBudgetBefore := Lp.PumpBudgetYields;
+    LGuard := 0;
+    while LEd.HighlightActive and (LGuard < kPumpTickGuard) do
+    begin
+      Lp.FireTick;
+      Inc(LGuard);
+      CheckTrue(Lp.PumpLastLines <= CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES,
+        'tick lines <= per-tick cap');
+      if LGuard = 1 then
+        LFirstTickLines := Lp.PumpLastLines;
+    end;
+    CheckTrue(LGuard < kPumpTickGuard, 'production pump drains in guard');
+    CheckFalse(LEd.HighlightActive, 'production pump drains debt');
+    CheckTrue(LFirstTickLines > 0, 'production tick advances');
+    CheckTrue(LFirstTickLines > CODE888_TUI_EDIT_HIGHLIGHT_SLICE,
+      'budget lets a tick advance many slices');
+    CheckTrue((LGuard = 1) or (Lp.PumpBudgetYields > LBudgetBefore),
+      'multi-tick production drain yields on budget');
+    CheckEqual(Int64(LEd.LineCount - 1), Int64(LEd.Frontier),
+      'frontier reaches last line');
+    CheckEqual(Int64(LEd.LineCount), Int64(Lp.PumpLinesAdvanced),
+      'all lines eventually upgraded');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   GHome := PathJoin2(GetTempDir, 'code888-loop-' +
     IntToStr(Integer(GetTickCount64 mod 1000000)));
@@ -5242,6 +5502,8 @@ begin
   T.Test('initial mirror', @TestInitialMirror);
   T.Test('stream tail channel + phase (k67)', @TestStreamTailChannel);
   T.Test('workspace restored bound_main (M7xD19 knife-3)', @TestWorkspaceRestored);
+  T.Test('workspace stat file fingerprint (E3-T7a)', @TestWorkspaceStatFile);
+  T.Test('workspace watch adapter (E3-T7a)', @TestWorkspaceWatchAdapter);
   T.Test('exec context drift note (M7xD19 knife-4)', @TestExecContextDriftNote);
   T.Test('provider recorded on bound (B193)', @TestProviderRecordedOnBound);
   T.Test('provider drift note (B193)', @TestProviderDriftNote);
@@ -5304,6 +5566,8 @@ begin
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
   T.Test('loop arbitrate tick save tier (R25)', @TestLoopArbitrateSave);
+  T.Test('pump should-continue pure (E3-T3)', @TestPumpShouldContinue);
+  T.Test('pump dual criteria integration (E3-T3)', @TestLoopPumpDualCriteria);
   T.Test('loop services state pump snapshot+aux (t13a K67)', @TestLoopServicesStatePumpSnapshotAux);
   T.Test('resume switch sync pull (S24/K94)', @TestResumeSwitchSyncPull);
   T.Test('esc clears composer via effect wiring (t13o)', @TestEscClearComposerEffectWiring);

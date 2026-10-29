@@ -28,7 +28,16 @@ DEFAULT_SCENES = [
     "editor-open-first-paint",
     "editor-plan-undo",
     "editor-upgrade-save",
+    "editor-type",
 ]
+
+# E3-T4：场景端到端中位数上限（注入 → 断言全部命中）。只收有阈值的场景；
+# 未列场景维持只报告。editor-type = 进程启动 + 100 键→帧探针 + 断言输出，
+# 初值按本机实测中位数量级放宽到 ~4×（共享机 load 摆动容差），并按 K121
+# 形状先松后紧：故意改坏（--type 去掉、阈值调到不可达）即红。
+MEDIAN_MAX_MS = {
+    "editor-type": 300.0,
+}
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -128,6 +137,8 @@ def main() -> int:
 
     results = []
     rc = 0
+    timeout_failed = False
+    threshold_failed = False
     seq = 0
     for scene in scenes:
         rounds = []
@@ -138,6 +149,7 @@ def main() -> int:
                 print(f"TIMEOUT {scene['name']} round {len(rounds) + 1} (>{args.timeout_ms}ms)")
                 rounds.append(None)
                 rc = 1
+                timeout_failed = True
             else:
                 rounds.append(ms)
         good = [m for m in rounds if m is not None]
@@ -146,12 +158,23 @@ def main() -> int:
             print("ROUNDS %s %s" % (scene["name"], " ".join("%.2f" % m for m in rounds if m is not None)))
             print("MEDIAN %s %.2fms (min %.2f max %.2f n=%d)" % (
                 scene["name"], median, min(good), max(good), len(good)))
+            max_ms = MEDIAN_MAX_MS.get(scene["name"])
+            if max_ms is not None:
+                if median <= max_ms:
+                    print("THRESHOLD %s %.2fms <= %.2fms PASS" % (
+                        scene["name"], median, max_ms))
+                else:
+                    print("THRESHOLD %s %.2fms > %.2fms FAIL" % (
+                        scene["name"], median, max_ms))
+                    rc = 1
+                    threshold_failed = True
             results.append({
                 "scene": scene["name"],
                 "rounds": [round(m, 3) for m in good],
                 "median_ms": round(median, 3),
                 "min_ms": round(min(good), 3),
                 "max_ms": round(max(good), 3),
+                "max_median_ms": max_ms,
             })
         else:
             results.append({"scene": scene["name"], "rounds": [], "median_ms": None})
@@ -159,7 +182,9 @@ def main() -> int:
     if args.json:
         print("JSON " + json.dumps({"rounds": args.rounds, "results": results}, ensure_ascii=False))
     if rc != 0:
-        print("pty_scene_latency: FAILED (timeout)")
+        why = "threshold" if threshold_failed and not timeout_failed else (
+            "timeout" if timeout_failed and not threshold_failed else "timeout+threshold")
+        print("pty_scene_latency: FAILED (%s)" % why)
     else:
         print("pty_scene_latency: 全部命中 (scenes=%d rounds=%d)" % (len(scenes), args.rounds))
     return rc

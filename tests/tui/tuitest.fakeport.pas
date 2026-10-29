@@ -77,6 +77,19 @@ type
     FakeReadNote: string;
     { E2-T1 读面记录：每次调用路径（数组长度即调用数）。 }
     ReadFileTextCalls: array of string;
+    { E3-T7-α 指纹桩：预置 ok/size/mtime(ns)；False 时两出参归零（与桥同
+      契约）；调用路径记录。 }
+    FakeStatOk: Boolean;
+    FakeStatSize: Int64;
+    FakeStatMTime: Int64;
+    StatFileCalls: array of string;
+    { E3-T7-α watcher 桩：注册/注销记录 + 预置事件队列（先进先出；两数组
+      同长；Poll 弹队首）。缺省 FakeWatchAddOk=True、队列空。 }
+    FakeWatchAddOk: Boolean;
+    WatchAddCalls: array of string;
+    WatchRemoveCalls: array of string;
+    WatchEventPaths: array of string;
+    WatchEventKinds: array of TTuiWatchKind;
     { E2-T1 写面桩：预置 ok（constructor 置 True，失败注入须显式置 False）
       / note（恒回预置，缺省 ''，成功失败两路都可注入断言）。 }
     FakeFileSaveOk: Boolean;
@@ -183,6 +196,10 @@ type
     function ReadFileText(const APath: string; ACap: Int64; out AText: string;
       out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
       out ANote: string): TuiFileReadStatus;
+    function StatFile(const APath: string; out ASize, AMTime: Int64): Boolean;
+    function WatchAdd(const APath: string): Boolean;
+    function WatchPoll(out APath: string; out AKind: TTuiWatchKind): Boolean;
+    procedure WatchRemove(const APath: string);
     function FileSave(const APath, AText: string; out ANote: string): Boolean;
     function ExternalEditRun(const APath, ASeedText: string; ACap: Int64;
       out ANewText: string; out AExitCode: Integer;
@@ -201,6 +218,12 @@ begin
     先例）：读面默认无 NUL + 合法 UTF-8，外部编辑默认退出码 0。 }
   FakeReadStatus := tfrOk;
   FakeReadValidUtf8 := True;
+  { 指纹桩缺省「不存在」：预置文件须显式置 FakeStatOk，避免默认值被
+    既有用例误当已存在。 }
+  FakeStatOk := False;
+  FakeStatSize := 0;
+  FakeStatMTime := 0;
+  FakeWatchAddOk := True;
   FakeFileSaveOk := True;
   FakeFileSaveDelayMs := 0;
   FakeFileSaveToDisk := False;
@@ -590,6 +613,63 @@ begin
   AValidUtf8 := FakeReadValidUtf8;
   ANote := FakeReadNote;
   Result := FakeReadStatus;
+end;
+
+{ E3-T7-α 指纹桩（见接口注）：记路径，回预置；False 时两出参归零
+  （与 TRuntimeBridge.StatFile 同契约，调用方无须区分真假桥）。 }
+function TFakeRuntimePort.StatFile(const APath: string;
+  out ASize, AMTime: Int64): Boolean;
+begin
+  System.SetLength(StatFileCalls, System.Length(StatFileCalls) + 1);
+  StatFileCalls[System.Length(StatFileCalls) - 1] := APath;
+  if FakeStatOk then
+  begin
+    ASize := FakeStatSize;
+    AMTime := FakeStatMTime;
+  end
+  else
+  begin
+    ASize := 0;
+    AMTime := 0;
+  end;
+  Result := FakeStatOk;
+end;
+
+function TFakeRuntimePort.WatchAdd(const APath: string): Boolean;
+begin
+  System.SetLength(WatchAddCalls, System.Length(WatchAddCalls) + 1);
+  WatchAddCalls[System.Length(WatchAddCalls) - 1] := APath;
+  Result := FakeWatchAddOk;
+end;
+
+function TFakeRuntimePort.WatchPoll(out APath: string;
+  out AKind: TTuiWatchKind): Boolean;
+var
+  I: Integer;
+begin
+  APath := '';
+  AKind := twkNone;
+  Result := System.Length(WatchEventPaths) > 0;
+  if not Result then
+    Exit;
+  APath := WatchEventPaths[0];
+  if System.Length(WatchEventKinds) > 0 then
+    AKind := WatchEventKinds[0];
+  for I := 0 to System.Length(WatchEventPaths) - 2 do
+    WatchEventPaths[I] := WatchEventPaths[I + 1];
+  SetLength(WatchEventPaths, System.Length(WatchEventPaths) - 1);
+  if System.Length(WatchEventKinds) > 0 then
+  begin
+    for I := 0 to System.Length(WatchEventKinds) - 2 do
+      WatchEventKinds[I] := WatchEventKinds[I + 1];
+    SetLength(WatchEventKinds, System.Length(WatchEventKinds) - 1);
+  end;
+end;
+
+procedure TFakeRuntimePort.WatchRemove(const APath: string);
+begin
+  System.SetLength(WatchRemoveCalls, System.Length(WatchRemoveCalls) + 1);
+  WatchRemoveCalls[System.Length(WatchRemoveCalls) - 1] := APath;
 end;
 
 { E2-T1 写面桩（见接口注）：记路径+文本载荷，回预置 ok/note，不落盘；

@@ -74,6 +74,16 @@ type
       慢 tick 下多帧合并天然降级为最新一帧（不补中间帧）。 }
     FResizePending: TLoopResizeNote;
     FHasResizePending: Boolean;
+    { E3-T7 文件指纹泵（外部变更检测）：观察路径 + 基线 stat + 1s 节流。
+      事件只作「可能变了」信号，判据 = size/mtime 与基线不等；自写保存后
+      基线静默重锚（不误报自己）；关页注销。零新线程（tick 驱动）。 }
+    FWatchPath: string;
+    FWatchAdded: Boolean;                { WatchAdd 成功才需 WatchRemove }
+    FWatchSize, FWatchMTime: Int64;
+    FWatchBaseValid: Boolean;
+    FStatArmed: Boolean;
+    FLastStatMs: Double;
+    FStatCount: Int64;
     { U3 启动窗锚点（ElapsedMs 时钟；evPaste 噪声剥离仅窗内生效）。 }
     FStartupMs: QWord;
     { U3 首键窗一次闩：首个 evKey 即置位（吞/放均关窗，后续键直通）。 }
@@ -92,6 +102,15 @@ type
     FFollowAddr: string;
     FFollowPort: UInt16;
     FFollowTcp: Boolean;
+    { E3-T3 高亮泵观测面（整数计数，无分配；门测/探针断言用）。 }
+    FPumpTicks: Integer;
+    FPumpLinesAdvanced: Integer;
+    FPumpBudgetYields: Integer;
+    FPumpCapYields: Integer;
+    FPumpLastTickUs: Integer;
+    FPumpLastLines: Integer;
+    { E3-T3 泵计数归零（两条构造共用）。 }
+    procedure ResetPumpStats;
   protected
     { R836：run 请求踢一程（Enter/续跑同口）——置踢窗锚点并调
       SyncTickCadence：踢若只在 OnTick 里应用，事件的下一轮先按旧档位（空闲
@@ -119,6 +138,21 @@ type
       kEditorSaveFailNote，失败不静默）；返回 True = 本次交付了一笔
       （调用方求重渲）。 }
     function PumpEditorSave(AWait: Boolean = False): Boolean;
+    { E3-T7 指纹面：注册/换绑观察 + 基线采集（同路径只重锚基线，不抖
+      watcher）；注册失败按「无观察」继续（节流 stat 是兜底腿）。 }
+    procedure WatchArm(const APath: string);
+    { 注销观察 + 清基线（关页/换文件/析构；幂等）。 }
+    procedure WatchRelease;
+    { E3-T7 外部变更泵（OnTick 每拍）：排空观察事件（≤8/拍）+ 1s 节流
+      stat；size/mtime 与基线不等即置页面提示（同一变更只报一次）。返回
+      True = 本拍有新提示（调用方求重渲）。 }
+    function PumpEditorWatch(ANowMs: Double): Boolean;
+    { E3-T3 高亮泵（双判据；OnTick 与门测直驱同源，门测经
+      PumpHighlightForTest 传入预算）。拍内循环由纯函数 PumpShouldContinue
+      裁决：预算内且未到行数上限才推进下一片。返回本拍推进的前沿行数；
+      -1 = 本拍未起泵（无编辑面 / 无欠账 / 取件校验失败）。 }
+    function PumpEditorHighlight(
+      ABudgetUs: Integer = CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US): Integer;
     { S24/K94 换绑同步缝：Resume/NewSession 经桥 NewBound 后镜像已就绪，
       此处经与 OnTick 同一 PumpSnapshot 缝同步换装，下帧 Render 即见，
       不再等双闲 2000ms tick；无推新即无操作。 }
@@ -161,6 +195,11 @@ type
     function QuitEventForTest(const Ev: TEvent): Boolean;
     { T2 resize 记因只读探针（单测直驱用；空串 = 无异常记账）。 }
     function ResizeNoteForTest: string;
+    { E3-T7 指纹泵探针（单测直驱：真 loop + 假窄口；ANowMs 显示喂时钟）：
+      观察路径 / stat 次数 / 泵本体。 }
+    function EditorWatchPathForTest: string;
+    function EditorStatCountForTest: Int64;
+    function PumpEditorWatchForTest(ANowMs: Double): Boolean;
     { U3 启动窗只读探针（OnInit 锚定的 ElapsedMs；单测算窗用）。 }
     function StartupMsForTest: QWord;
     { U3 启动粘贴过滤探针（与 evPaste 同一函数；ANowMs 显示喂时钟）。 }
@@ -194,7 +233,25 @@ type
       const ATheme: TTuiTheme);
       deprecated 'use CreateWithPorts with narrow ports (REMOVAL_IN 0.2.0)';
     destructor Destroy; override;
+    { E3-T3 泵直驱探针：与 OnTick 同一个 PumpEditorHighlight（真判据、
+      真态机；只注入预算，不重实现循环）。 }
+    function PumpHighlightForTest(ABudgetUs: Integer): Integer;
+    { E3-T3 泵观测面（只读；纯整数计数）。PumpBudgetYields/PumpCapYields
+      只在本拍因对应判据让帧且仍有欠账时各计一次；PumpLastLines 为最近
+      一拍推进的前沿行数。 }
+    property PumpTicks: Integer read FPumpTicks;
+    property PumpLinesAdvanced: Integer read FPumpLinesAdvanced;
+    property PumpBudgetYields: Integer read FPumpBudgetYields;
+    property PumpCapYields: Integer read FPumpCapYields;
+    property PumpLastTickUs: Integer read FPumpLastTickUs;
+    property PumpLastLines: Integer read FPumpLastLines;
   end;
+
+{ E3-T3 泵双判据（纯函数；OnTick 泵与门测同源）：预算内（AElapsedUs <
+  ABudgetUs）且行数未到上限（ALinesDone < ACap）才继续；恰好到任一界即停
+  （到预算让帧优先）；非正预算/上限恒停（fail-closed）。 }
+function PumpShouldContinue(AElapsedUs, ALinesDone, ABudgetUs,
+  ACap: Integer): Boolean;
 
 { U3 启动粘贴过滤（纯函数；evPaste 与单测同源）。
   窗内（ANowMs-AStartupMs<=1500ms）且首 3 字节命中 LoopIsNoiseSeq
@@ -208,6 +265,8 @@ uses
   nextpas.core.exception,
   nextpas.core.text.conv,
   nextpas.core.text.strings,
+  { E3-T3 泵拍内预算计时（单调时钟；只读时钟面，无分配）。 }
+  nextpas.core.time.base,
   { 体-only：UDS 跟随链路节流判据（装配顶聚合允许全向；server 接触不出
     udssnap，D2-TUI-SERVER-USES 守卫）。 }
   code888.tui.udssnap,
@@ -236,6 +295,16 @@ const
   kPrefix = '__breakpoint__:';
 begin
   Result := System.Copy(ATool, 1, System.Length(kPrefix)) = kPrefix;
+end;
+
+procedure TuiAppLoop.ResetPumpStats;
+begin
+  FPumpTicks := 0;
+  FPumpLinesAdvanced := 0;
+  FPumpBudgetYields := 0;
+  FPumpCapYields := 0;
+  FPumpLastTickUs := 0;
+  FPumpLastLines := 0;
 end;
 
 constructor TuiAppLoop.CreateWithPorts(ASession: TuiSession;
@@ -280,9 +349,18 @@ begin
   FFold := TLoopFoldSync.Create;
   FPump := TLoopStatePump.Create;
   FSaveJob := TLoopSaveJob.Create;
+  ResetPumpStats;
   FStartupMs := 0;
   FStartupKeyDone := False;
   FTurnKickUntilMs := 0;
+  FWatchPath := '';
+  FWatchAdded := False;
+  FWatchSize := 0;
+  FWatchMTime := 0;
+  FWatchBaseValid := False;
+  FStatArmed := False;
+  FLastStatMs := 0;
+  FStatCount := 0;
   FUdsSock := '';
   FUdsToken := '';
   FUdsLastPollMs := 0;
@@ -340,9 +418,18 @@ begin
   FFold := TLoopFoldSync.Create;
   FPump := TLoopStatePump.Create;
   FSaveJob := TLoopSaveJob.Create;
+  ResetPumpStats;
   FStartupMs := 0;
   FStartupKeyDone := False;
   FTurnKickUntilMs := 0;
+  FWatchPath := '';
+  FWatchAdded := False;
+  FWatchSize := 0;
+  FWatchMTime := 0;
+  FWatchBaseValid := False;
+  FStatArmed := False;
+  FLastStatMs := 0;
+  FStatCount := 0;
   FUdsSock := '';
   FUdsToken := '';
   FUdsLastPollMs := 0;
@@ -425,6 +512,7 @@ begin
   { R25：在飞保存先排空（写盘跑完 + 交付一次），再停线放窄口。 }
   if FSaveJob <> nil then
     PumpEditorSave(True);
+  WatchRelease;                          { E3-T7：注销观察（幂等；窄口仍在） }
   FPump.Free;
   FFold.Free;
   FLinks.Free;
@@ -446,6 +534,21 @@ end;
 function TuiAppLoop.ResizeNoteForTest: string;
 begin
   Result := LoopResizeNoteText(FResizeNote);
+end;
+
+function TuiAppLoop.EditorWatchPathForTest: string;
+begin
+  Result := FWatchPath;
+end;
+
+function TuiAppLoop.EditorStatCountForTest: Int64;
+begin
+  Result := FStatCount;
+end;
+
+function TuiAppLoop.PumpEditorWatchForTest(ANowMs: Double): Boolean;
+begin
+  Result := PumpEditorWatch(ANowMs);
 end;
 
 function TuiAppLoop.StartupMsForTest: QWord;
@@ -476,6 +579,14 @@ begin
   if not LoopIsNoiseSeq(Head) then
     Exit;
   Result := Copy(AText, 4, Length(AText) - 3);
+end;
+
+{ E3-T3 泵双判据（严格小于才继续；到界即让帧；非正界 fail-closed）。 }
+function PumpShouldContinue(AElapsedUs, ALinesDone, ABudgetUs,
+  ACap: Integer): Boolean;
+begin
+  Result := (ABudgetUs > 0) and (ACap > 0) and
+    (AElapsedUs < ABudgetUs) and (ALinesDone < ACap);
 end;
 
 function TuiAppLoop.IsQuitEvent(const Ev: TEvent): Boolean;
@@ -700,7 +811,188 @@ begin
   if (not LOk) and (LNote = '') then
     LNote := kEditorSaveFailNote;
   if FSession <> nil then
+  begin
     FSession.EditorSaveFinished(LOk, LNote);
+    if LOk then
+      FWatchBaseValid := False;          { 自写落盘：下个 stat 拍静默重锚 }
+  end;
+end;
+
+{ E3-T7：注册/换绑观察 + 基线采集（同一路径只重锚基线，不抖 watcher）。
+  注册失败（文件缺失/watcher 不可用）按「无观察」继续——路径记为已观察但
+  不产生注销（FWatchAdded=False），1s 节流 stat 是兜底腿，观察失败不升级
+  为编辑页故障（CONTRACT §E1.6）。 }
+procedure TuiAppLoop.WatchArm(const APath: string);
+begin
+  FWatchBaseValid := False;
+  FStatArmed := False;                   { 下一拍重新锚定节流时钟 }
+  if (FWork = nil) or (APath = '') then
+    Exit;
+  if FWatchPath <> APath then
+  begin
+    WatchRelease;
+    { 注册失败仍记路径：观察腿降级为空，节流 stat 继续兜底；否则每拍都会
+      重试 WatchAdd + 重采基线（文件系统调用按帧率放大）。 }
+    FWatchPath := APath;
+    FWatchAdded := FWork.WatchAdd(APath);
+  end;
+  FWatchBaseValid := FWork.StatFile(APath, FWatchSize, FWatchMTime);
+end;
+
+procedure TuiAppLoop.WatchRelease;
+begin
+  if FWatchAdded and (FWatchPath <> '') and (FWork <> nil) then
+    FWork.WatchRemove(FWatchPath);
+  FWatchAdded := False;
+  FWatchPath := '';
+  FWatchSize := 0;
+  FWatchMTime := 0;
+  FWatchBaseValid := False;
+  FStatArmed := False;
+end;
+
+function TuiAppLoop.PumpEditorWatch(ANowMs: Double): Boolean;
+var
+  LPath, LEvPath: string;
+  LKind: TTuiWatchKind;
+  LSize, LMTime: Int64;
+  LDrain: Integer;
+begin
+  Result := False;
+  if FSession = nil then
+    Exit;
+  if not FSession.EditorActive then
+  begin
+    if FWatchPath <> '' then
+      WatchRelease;                      { 关页：注销（幂等），零 IO 早退 }
+    Exit;
+  end;
+  LPath := FSession.EditorPathText;
+  if LPath = '' then
+    Exit;
+  if FWatchPath <> LPath then
+    WatchArm(LPath);                     { 首开/换文件：注册 + 基线 }
+  if FWork = nil then
+    Exit;
+  { 排空观察事件（≤8/拍；积压由后续拍取完）。事件只作「可能变了」信号，
+    判据仍是下面的 stat 对比——事件合并/丢失时 stat 兜底不漏报。 }
+  LDrain := 0;
+  while LDrain < 8 do
+  begin
+    if not FWork.WatchPoll(LEvPath, LKind) then
+      Break;
+    Inc(LDrain);
+  end;
+  if not FStatArmed then
+  begin
+    FLastStatMs := ANowMs;               { 首拍只锚时钟，不额外 stat }
+    FStatArmed := True;
+    Exit;
+  end;
+  if ANowMs - FLastStatMs < CODE888_TUI_EDITOR_STAT_INTERVAL_MS then
+    Exit;                                { 节流：≥1s 才 stat 一次 }
+  FLastStatMs := ANowMs;
+  Inc(FStatCount);
+  if FWork.StatFile(FWatchPath, LSize, LMTime) then
+  begin
+    if not FWatchBaseValid then
+    begin
+      FWatchSize := LSize;               { 基线补齐（首开缺失/删除后重现） }
+      FWatchMTime := LMTime;
+      FWatchBaseValid := True;
+    end
+    else if (LSize <> FWatchSize) or (LMTime <> FWatchMTime) then
+    begin
+      FWatchSize := LSize;               { 基线前移：同一变更只报一次 }
+      FWatchMTime := LMTime;
+      FSession.EditorNoteExternalChange(True);
+      Result := True;
+    end;
+  end
+  else if FWatchBaseValid then
+  begin
+    FWatchBaseValid := False;            { 文件被删：报一次「外部已变更」 }
+    FSession.EditorNoteExternalChange(True);
+    Result := True;
+  end;
+end;
+
+{ E3-T3 泵双判据（OnTick 与门测同源）：提交/取件/五校验每拍一次；入拍后
+  按「预算 ∧ 行数上限」连推进多片，任一界到即停，让出本帧渲染。前沿推进按
+  UpgradeToLine 返回的真实干净前缀（冷启无缓存时 = 请求量子；状态稳定短路
+  可一次跳满整篇，属既有语义）。 }
+function TuiAppLoop.PumpEditorHighlight(ABudgetUs: Integer): Integer;
+var
+  LEd: TEditorFile;
+  LJob: THighlightJob;
+  LStart: TInstant;
+  LBefore, LMaxLine, LTarget, LStep, LClean: Integer;
+  LLinesDone, LElapsedUs: Integer;
+  LProceed: Boolean;
+begin
+  Result := -1;
+  if FSession = nil then
+    Exit;
+  LEd := FSession.EditorFile;
+  if (LEd = nil) or (not LEd.HighlightActive) then
+    Exit;
+  HighlightQueueSubmit(LEd.QueuePtr^, LEd.JobRec);
+  if not HighlightQueueTake(LEd.QueuePtr^, LJob) then
+    Exit;
+  if not LEd.AcceptJob(LJob) then
+    Exit;
+  LStart := TInstant.Now;
+  LLinesDone := 0;
+  LMaxLine := LEd.LineCount - 1;
+  while LEd.Frontier < LMaxLine do
+  begin
+    LElapsedUs := Integer(TInstant.Now.DurationSince(LStart).AsMicroseconds);
+    LProceed := PumpShouldContinue(LElapsedUs, LLinesDone, ABudgetUs,
+      CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES);
+    { 正预算首片保证：微秒级预算在负载下首检即可能到界，若首片也停则高亮
+      永久饥饿（无任何 tick 前进）；非正预算/零上限仍 fail-closed。 }
+    if (LLinesDone = 0) and (ABudgetUs > 0) and
+       (CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES > 0) then
+      LProceed := True;
+    if not LProceed then
+    begin
+      if (ABudgetUs > 0) and (LElapsedUs >= ABudgetUs) then
+        Inc(FPumpBudgetYields)
+      else
+        Inc(FPumpCapYields);
+      Break;
+    end;
+    { 请求量子：冷开（本次打开后尚无内容改动）按 SLICE 整块扫——整块都真
+      分词，世代可整块递增；一旦发生编辑改按 1 行步进，让 core 的状态稳定
+      短路在收敛行生效，逐行世代只动真正分词的行（打字 1 行 1 miss）。 }
+    LStep := CODE888_TUI_EDIT_HIGHLIGHT_SLICE;
+    if LEd.TokenRevision > 0 then
+      LStep := 1;
+    if LStep > CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES - LLinesDone then
+      LStep := CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES - LLinesDone;
+    LTarget := LEd.Frontier + LStep;
+    if LTarget > LMaxLine then
+      LTarget := LMaxLine;
+    LBefore := LEd.Frontier;
+    LClean := 0;
+    if LEd.Highlight <> nil then
+      LClean := LEd.Highlight.UpgradeToLine(LTarget);
+    if LClean > 0 then
+      LEd.AcceptAdvance(LClean - 1, LTarget);
+    if LEd.Frontier <= LBefore then
+      Break;                           { 无前进：防原地打转（fail-closed） }
+    Inc(LLinesDone, LEd.Frontier - LBefore);
+  end;
+  Inc(FPumpTicks);
+  Inc(FPumpLinesAdvanced, LLinesDone);
+  FPumpLastLines := LLinesDone;
+  FPumpLastTickUs := Integer(TInstant.Now.DurationSince(LStart).AsMicroseconds);
+  Result := LLinesDone;
+end;
+
+function TuiAppLoop.PumpHighlightForTest(ABudgetUs: Integer): Integer;
+begin
+  Result := PumpEditorHighlight(ABudgetUs);
 end;
 
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
@@ -1247,10 +1539,12 @@ begin
         LEditNul := False;
         LEditUtf8 := False;
         LEditNote := '';
-        LEditStatus := FWork.ReadFileText(E.Payload, CODE888_TUI_FILE_MAX_BYTES,
+        LEditStatus := FWork.ReadFileText(E.Payload,
+          CODE888_TUI_FILE_READONLY_MAX_BYTES,
           LEditText, LEditByteLen, LEditNul, LEditUtf8, LEditNote);
-        FSession.EditorOpen(E.Payload, LEditText, LEditStatus, LEditByteLen,
-          LEditNul, LEditUtf8, LEditNote);
+        if FSession.EditorOpen(E.Payload, LEditText, LEditStatus, LEditByteLen,
+          LEditNul, LEditUtf8, LEditNote) then
+          WatchArm(E.Payload);           { E3-T7：开面成功即注册观察 + 基线 }
       end;
     efFileSave:
       begin
@@ -1468,10 +1762,6 @@ var
   LNow: Double;
   LNeed: Boolean;
   LCachedW, LCachedH: Integer;
-  { E2-T1 高亮泵暂存（编辑页态机 + 取件记录 + 前沿目标/末行上界/干净前缀）。 }
-  LEd: TEditorFile;
-  LJob: THighlightJob;
-  LAdvance, LMaxLine, LClean: Integer;
 begin
   inherited OnTick;
   if FSession = nil then
@@ -1545,36 +1835,29 @@ begin
     状态行/页脚下一帧即见；在飞期间的快拍由下方仲裁第 5 参保证。 }
   if PumpEditorSave then
     LNeed := True;
-  { E2-T1 高亮泵（每拍；CONTRACT §E1.5）。编辑页不在场即零操作
+  { E3-T7 文件指纹泵：编辑面在场才注册观察 + 1s 节流 stat；命中即页面页头
+    提示（`外部已变更 F5 重载`），本拍求重渲。关页即注销，空闲零 IO。 }
+  if PumpEditorWatch(LNow) then
+    LNeed := True;
+  { E3-T3 高亮泵（每拍；CONTRACT §E1.5）。编辑页不在场即零操作
     （EditorFile=nil 早退）；**无欠账（前沿已到末行）同样早退**——欠账即泵，
     清完即停，否则每拍提交/取件会把「平面在场」变成永久 60fps 重渲。
-    ① 生产：提交现行任务记录（同 path latest-wins，幂等）；
-    ② 消费：取件 → 五校验（stale 丢弃）→ 目标行 = 前沿 + SLICE →
-       `UpgradeToLine` 返**真实干净前缀**（core `CleanLineCount`；状态稳定短路
-       可一次跳满整篇）→ 前沿按返回值推进（不再按目标行数估值）；
-       有推进即求重渲。
+    双判据：拍内循环由纯函数 PumpShouldContinue 裁决——
+    ① 时间预算 CODE888_TUI_EDIT_HIGHLIGHT_PUMP_BUDGET_US（1/4 帧 = 4ms），
+       预算内尽量连推进多片，到预算即让帧；
+    ② 行数上限 CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES（整篇行帽），防单拍
+       无限推进。
+    每拍：生产提交现行任务记录（同 path latest-wins 幂等）→ 取件 → 五校验
+    （stale 丢弃）；随后拍内按双判据连推多片，每片目标行 = 前沿 + SLICE →
+    `UpgradeToLine` 返**真实干净前缀**（core `CleanLineCount`；状态稳定短路
+    可一次跳满整篇）→ 前沿按返回值推进（不再按目标行数估值）。有推进即求重渲。
     内容改动已不再走整篇重建/重灌：改动落账按 core 改动跨度增量失效并回拉前沿
     （filestate.NoteEdited），本拍只推进前沿，故这里没有「内容脏」分支。
     节拍由下方仲裁第 4 参保证（欠账即 16ms 快拍，欠账清完回空闲闸）。 }
-  LEd := FSession.EditorFile;
-  if (LEd <> nil) and LEd.HighlightActive then
-  begin
-    HighlightQueueSubmit(LEd.QueuePtr^, LEd.JobRec);
-    if HighlightQueueTake(LEd.QueuePtr^, LJob) then
-      if LEd.AcceptJob(LJob) then
-      begin
-        LAdvance := LEd.Frontier + CODE888_TUI_EDIT_HIGHLIGHT_SLICE;
-        LMaxLine := LEd.LineCount - 1;
-        if LAdvance > LMaxLine then
-          LAdvance := LMaxLine;
-        LClean := 0;
-        if LEd.Highlight <> nil then
-          LClean := LEd.Highlight.UpgradeToLine(LAdvance);
-        if LClean > 0 then
-          LEd.AcceptAdvance(LClean - 1);
-        LNeed := True;
-      end;
-  end;
+  { 只有真实推进才求重渲：取件成功但本拍零前进（无新干净行）画面不变，
+    不触发整帧重渲（避免前沿停滞时被泵拖成 60fps 空转）。 }
+  if PumpEditorHighlight > 0 then
+    LNeed := True;
   { t13b 单点仲裁：滚动 16ms 优先于重试 250ms，互不覆盖；双闲回 -1
     （core 主循环即回落 IdleTickInterval；此处每 tick 按双闲/活跃同步该值，
     空闲关闸 0.1% 的真正生效点——IdlePollTimeoutMs 供单测直驱决策逻辑）。

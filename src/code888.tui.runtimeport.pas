@@ -30,6 +30,7 @@ uses
   nextpas.core.thread,
   nextpas.core.fs.base, { ListDir 签名公开 TDirEntryArray，接口必需 }
   nextpas.core.fs.dir,
+  nextpas.core.fs.watch, { E3-T7-α 观察器句柄字段类型（接口必需） }
   nextpas.core.git.intf,
   code888.protocol,
   code888.session,
@@ -98,6 +99,10 @@ type
     FErrCount: Integer;
     { FM-J：最近一次 ListDir 的 IO 失败粘滞（成功清零；loop 即查即用）。 }
     FListDirFailed: Boolean;
+    { E3-T7-α 外部变更观察（core fs.watch；懒创建 + 已注册路径表防重复
+      Add 双投递；FWatcher=nil 即未启用，Poll 直接 False）。 }
+    FWatcher: IFsWatcher;
+    FWatchPaths: array of string;
     FQuit: Boolean;
     { T-31 workflow 面：开关/上限在构造时从配置冻结（TUI 生命周期内不变）；
       取消位由 CancelRun 置位、runner 在步边界消费；完成回执单槽供
@@ -269,6 +274,12 @@ type
     function ReadFileText(const APath: string; ACap: Int64; out AText: string;
       out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
       out ANote: string): TuiFileReadStatus;
+    { E3-T7-α 文件指纹（port.pas 同批加性）：size + mtime(ns)；缺失/目录/异常
+      → False；不抛（W5b 外部变更提示的采集面）。 }
+    function StatFile(const APath: string; out ASize, AMTime: Int64): Boolean;
+    function WatchAdd(const APath: string): Boolean;
+    function WatchPoll(out APath: string; out AKind: TTuiWatchKind): Boolean;
+    procedure WatchRemove(const APath: string);
     function FileSave(const APath, AText: string; out ANote: string): Boolean;
     function ExternalEditRun(const APath, ASeedText: string; ACap: Int64;
       out ANewText: string; out AExitCode: Integer;
@@ -464,11 +475,18 @@ end;
   core fs.WriteAtomic（同目录临时 + fsync + rename）原子落盘；权限沿原文件
   Stat.Permission（新文件缺省 PermDefault）；失败即 False + ANote（调用方保
   buffer 与 dirty 态，不静默丢字）；全程不抛。R25 起本写入由 loop 的保存
-  作业线程调用（nextpas.core.tui.task），无共享态 → 线程内自洽。 }
+  作业线程调用（nextpas.core.tui.task），无共享态 → 线程内自洽。
+
+  E3-T7 备份：覆盖已有文件前侧写 `<path>.code888.bak`（最近 1 份、原子、帽内
+  ——源文件本身已在打开帽内；读失败/超帽/写失败一律不阻断主保存，备份是
+  附赠面）。成功备份在 ANote 里回「已备份」供页脚提示（成功本无行文，
+  调用方只在非空时显示）。 }
 function TuiFileSaveAtomic(const APath, AText: string;
   out ANote: string): Boolean;
 var
   LPerm: TFilePermission;
+  LInfo: TFileInfo;
+  LBak: string;
 begin
   ANote := '';
   Result := False;
@@ -480,7 +498,21 @@ begin
   try
     LPerm := PermDefault;
     if Exists(APath) then
-      LPerm := Stat(APath).Permission;
+    begin
+      LInfo := Stat(APath);
+      LPerm := LInfo.Permission;
+      { 备份当前盘上内容（= 上次保存版本）；任何异常都不影响主保存。 }
+      try
+        if LInfo.Size <= CODE888_TUI_FILE_MAX_BYTES then
+        begin
+          LBak := APath + CODE888_TUI_FILE_BAK_SUFFIX;
+          WriteAtomic(LBak, ReadFile(APath), PermDefault);
+          ANote := '已备份 ' + CODE888_TUI_FILE_BAK_SUFFIX;
+        end;
+      except
+        ANote := '';
+      end;
+    end;
     WriteAtomic(APath, StringToBytes(AText), LPerm);
     Result := True;
   except
@@ -1181,7 +1213,20 @@ destructor TRuntimeBridge.Destroy;
 var
   LJoined: Boolean;
 begin
-  { T-14：先封发布闸——在飞装载任务据此丢弃产物（不向正在销毁的桥换装），
+  { E3-T7-α：先停观察器（无自有线程，Close 只释放 L0 句柄；异常吞掉，
+    收尾路径不得被观察子系统打断）。 }
+  if FWatcher <> nil then
+  begin
+    try
+      FWatcher.Close;
+    except
+      on E: Exception do
+        ;
+    end;
+    FWatcher := nil;
+    FWatchPaths := nil;
+  end;
+  { T-14：再封发布闸——在飞装载任务据此丢弃产物（不向正在销毁的桥换装），
     随后 pool join 保证 worker 不再触任何字段。 }
   if FLock <> nil then
   begin
@@ -3156,6 +3201,123 @@ begin
       Result := tfrIoError;
     end;
   end;
+end;
+
+{ E3-T7-α 文件指纹（IWorkspacePort 窄口追加）：单次 stat 回 size + mtime(ns)；
+  缺失/目录/异常一律 False（不抛）。节流与「外部已变更」裁决在 loop/页面侧，
+  本函数只报事实。 }
+function TRuntimeBridge.StatFile(const APath: string;
+  out ASize, AMTime: Int64): Boolean;
+var
+  LInfo: TFileInfo;
+begin
+  ASize := 0;
+  AMTime := 0;
+  Result := False;
+  try
+    if (APath = '') or (not Exists(APath)) then
+      Exit;
+    LInfo := Stat(APath);
+    if LInfo.IsDir then
+      Exit;
+    ASize := LInfo.Size;
+    AMTime := LInfo.ModTime;
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      ASize := 0;
+      AMTime := 0;
+      Result := False;
+    end;
+  end;
+end;
+
+{ E3-T7-α 观察适配（IWorkspacePort 窄口追加；裁决=采纳 core fs.watch，
+  见 docs/tui/CONTRACT.md §E1.6）：懒建观察器 + 幂等注册；异常一律
+  False/静默（不把 inotify 故障升级成编辑页故障）。 }
+function TRuntimeBridge.WatchAdd(const APath: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (APath = '') or (not Exists(APath)) then
+    Exit;
+  try
+    for I := 0 to High(FWatchPaths) do
+      if FWatchPaths[I] = APath then
+        Exit(True);   { 幂等：重复 Add 会双投递（同 wd 复用），直接复用 }
+    if FWatcher = nil then
+      FWatcher := NewFsWatcher;
+    FWatcher.Add(APath);
+    SetLength(FWatchPaths, System.Length(FWatchPaths) + 1);
+    FWatchPaths[System.Length(FWatchPaths) - 1] := APath;
+    Result := True;
+  except
+    on E: Exception do
+      Result := False;
+  end;
+end;
+
+{ 非阻塞轮询（超时 0）：tick 每次取一条，积压由后续 tick 逐条取完；
+  主类型映射保持 core 语义（Overflow > Created > Deleted > Modified）。
+  空名 Other（Linux IN_IGNORED，Remove 后内核补投）不是文件变更，
+  丢弃并继续取下一条，避免注销后误报。 }
+function TRuntimeBridge.WatchPoll(out APath: string;
+  out AKind: TTuiWatchKind): Boolean;
+var
+  LEv: TFsWatchEvent;
+begin
+  APath := '';
+  AKind := twkNone;
+  Result := False;
+  if FWatcher = nil then
+    Exit;
+  try
+    repeat
+      Result := FWatcher.Poll(LEv, TDuration.FromMilliseconds(0));
+      if not Result then
+        Exit;
+    until (LEv.Name <> '') or (LEv.Kind <> fwkOther);
+    APath := LEv.Name;
+    case LEv.Kind of
+      fwkCreated: AKind := twkCreated;
+      fwkDeleted: AKind := twkDeleted;
+      fwkModified: AKind := twkModified;
+      fwkOverflow: AKind := twkOverflow;
+      fwkOther: AKind := twkOther;
+    else
+      AKind := twkNone;
+    end;
+  except
+    on E: Exception do
+    begin
+      APath := '';
+      AKind := twkNone;
+      Result := False;
+    end;
+  end;
+end;
+
+procedure TRuntimeBridge.WatchRemove(const APath: string);
+var
+  I, J: Integer;
+begin
+  if FWatcher <> nil then
+  try
+    FWatcher.Remove(APath);
+  except
+    on E: Exception do
+      ;   { 注销失败不抛：关页路径不得被子系统错误打断 }
+  end;
+  for I := 0 to High(FWatchPaths) do
+    if FWatchPaths[I] = APath then
+    begin
+      for J := I to High(FWatchPaths) - 1 do
+        FWatchPaths[J] := FWatchPaths[J + 1];
+      SetLength(FWatchPaths, System.Length(FWatchPaths) - 1);
+      Exit;
+    end;
 end;
 
 { E2-T1 写面（IRunPort 窄口追加；§31：写只经窄口）：体 = TuiFileSaveAtomic

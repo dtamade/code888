@@ -874,7 +874,7 @@ begin
   System.SetLength(LTicks, 0);
   if ApplyScrollBarHit(AKind, AButton, AX, AY - FViewport^.Top, LHit) then
     Exit(True);
-  for LI := 0 to System.Length(FNav^.Ticks) - 1 do
+  for LI := 0 to FNav^.TickCount - 1 do
   begin
     System.SetLength(LTicks, LI + 1);
     LTicks[LI].FirstPos := FNav^.Ticks[LI].FirstPos;

@@ -28,21 +28,53 @@ type
 
 function BuildNavTicks(ARootCount: Integer;
   const AStates: array of TReqSpanState): TNavTickArray;
+{ 复用版：把 tick 表写进调用方缓冲（容量不变时同长 SetLength 是 no-op，
+  稳态每帧零分配）；返回有效 tick 数。AStates 按根位直取。 }
+function BuildNavTicksInto(ARootCount: Integer;
+  const AStates: array of TReqSpanState; var ATicks: TNavTickArray): Integer;
+{ 复用版（根位 → 节点映射）：AStates 按节点下标，ARootIndex 把根位映射到
+  节点（会话环终态缓存按节点数分配的形状）；省掉每帧中间状态数组。 }
+function BuildNavTicksMappedInto(ARootCount: Integer;
+  const AStates: array of TReqSpanState; const ARootIndex: array of Integer;
+  var ATicks: TNavTickArray): Integer;
 function NavTickCell(ATick, ACount: Integer; out ADX, ADY: Integer): Boolean;
 function NavTickAt(ADX, ADY, ACount: Integer): Integer;
 
 implementation
 
-{ 钟面分桶（1:1 直映；超限 ceil 均匀分桶，桶态最重者胜） }
-function BuildNavTicks(ARootCount: Integer;
-  const AStates: array of TReqSpanState): TNavTickArray;
+{ 钟面分桶（1:1 直映；超限 ceil 均匀分桶，桶态最重者胜）。
+  根位状态取值：ARootIndex 非空（长度 > 根位）时按映射取节点态，
+  否则按根位直取。 }
+function NavMappedState(const AStates: array of TReqSpanState;
+  const ARootIndex: array of Integer; APos: Integer): TReqSpanState;
+var
+  LNode: Integer;
+begin
+  Result := rsDone;
+  if System.Length(ARootIndex) > APos then
+  begin
+    LNode := ARootIndex[APos];
+    if (LNode >= 0) and (LNode < System.Length(AStates)) then
+      Result := AStates[LNode];
+  end
+  else if (APos >= 0) and (APos < System.Length(AStates)) then
+    Result := AStates[APos];
+end;
+
+function BuildNavTicksMappedInto(ARootCount: Integer;
+  const AStates: array of TReqSpanState; const ARootIndex: array of Integer;
+  var ATicks: TNavTickArray): Integer;
 var
   I, J, N, LSize, LFirst, LLast: Integer;
-  LState: TReqSpanState;
+  LState, LRootState: TReqSpanState;
 begin
-  Result := nil;
+  Result := 0;
   if ARootCount <= 0 then
+  begin
+    if System.Length(ATicks) <> 0 then
+      System.SetLength(ATicks, 0);
     Exit;
+  end;
   if ARootCount <= kNavMaxTicks then
     N := ARootCount
   else
@@ -50,7 +82,8 @@ begin
     LSize := (ARootCount + kNavMaxTicks - 1) div kNavMaxTicks;
     N := (ARootCount + LSize - 1) div LSize;
   end;
-  System.SetLength(Result, N);
+  if System.Length(ATicks) <> N then
+    System.SetLength(ATicks, N);
   for I := 0 to N - 1 do
   begin
     if ARootCount <= kNavMaxTicks then
@@ -67,15 +100,33 @@ begin
     end;
     LState := rsDone;
     for J := LFirst to LLast do
-      if (J >= 0) and (J < System.Length(AStates)) then
-        if AStates[J] = rsFailed then
-          LState := rsFailed
-        else if (AStates[J] = rsActive) and (LState <> rsFailed) then
-          LState := rsActive;
-    Result[I].FirstPos := LFirst;
-    Result[I].LastPos := LLast;
-    Result[I].State := LState;
+    begin
+      LRootState := NavMappedState(AStates, ARootIndex, J);
+      if LRootState = rsFailed then
+        LState := rsFailed
+      else if (LRootState = rsActive) and (LState <> rsFailed) then
+        LState := rsActive;
+    end;
+    ATicks[I].FirstPos := LFirst;
+    ATicks[I].LastPos := LLast;
+    ATicks[I].State := LState;
   end;
+  Result := N;
+end;
+
+function BuildNavTicksInto(ARootCount: Integer;
+  const AStates: array of TReqSpanState; var ATicks: TNavTickArray): Integer;
+var
+  LNoMap: array of Integer;
+begin
+  LNoMap := nil;
+  Result := BuildNavTicksMappedInto(ARootCount, AStates, LNoMap, ATicks);
+end;
+
+function BuildNavTicks(ARootCount: Integer;
+  const AStates: array of TReqSpanState): TNavTickArray;
+begin
+  BuildNavTicksInto(ARootCount, AStates, Result);
 end;
 
 { 参数钟面格（-90° 起顺时针；Rx=4/Ry=2） }

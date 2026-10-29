@@ -1,0 +1,1 @@
+probe=ok open=ok lines=14 first_tokens=3 upgrade_tokens=1 undo_depth=1 find_hits=2 bar_ok=1 gutter_ok=1 hit_ok=1 goto_ok=1 replace_all=2 undo_ok=1 wrap_segs=3 wrap_bounds_ok=1 wrap_map_ok=1 wrap_render_ok=1

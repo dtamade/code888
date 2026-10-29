@@ -44,6 +44,8 @@ procedure SessionViewShimmerBand(AShimmer: Single; ATextLen: Integer;
 
 { 呼吸光标可见判定纯函数（文本+1 列仍在区间内；与旧内联逐字节一致）。 }
 function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolean;
+{ 长度版（渲染热路径直接给已组装 body 的字节长，不构造临时串）。 }
+function SessionViewStatusCursorOnLen(ATextLen, AAvail: Integer): Boolean;
 
 { T13 新消息 fade 纯函数（首 300ms 线性 0→1；终态恒全亮，对比度矩阵不受影响；
   装配点为 scrollback 新块首帧年龄 → 不透明度，后刀消费）。 }
@@ -104,7 +106,12 @@ end;
 
 function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolean;
 begin
-  Result := System.Length(AText) + 1 < AAvail;
+  Result := SessionViewStatusCursorOnLen(System.Length(AText), AAvail);
+end;
+
+function SessionViewStatusCursorOnLen(ATextLen, AAvail: Integer): Boolean;
+begin
+  Result := ATextLen + 1 < AAvail;
 end;
 
 function TuiMotionFade(AAgeMs: Integer): Single;

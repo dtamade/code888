@@ -638,7 +638,7 @@ if grep -rniE "syntect|tree-sitter" "$SRC" --include='*.pas' --include='*.lpr' >
   echo "DRIFT: src 内出现 syntect/tree-sitter 引用（E-EDITOR：对照仓只对照，禁引入第二套高亮引擎）"
   fail=1
 fi
-for f in "$SRC"/code888.tui.editor.*.pas; do
+for f in "$SRC"/code888.tui.editor.*.pas "$SRC"/code888.tui.session.editor.pas; do
   [ -f "$f" ] || continue
   case "$f" in *code888.tui.editor.highlight.pas) continue ;; esac
   body=$(strip "$f")
@@ -648,6 +648,37 @@ for f in "$SRC"/code888.tui.editor.*.pas; do
   fi
   if echo "$body" | grep -qiE "TThread|ThreadPool|BeginThread|CreateThread"; then
     echo "DRIFT: $f 自建线程（E-T4：后台泵走调用方既有 tick + core 面，禁 editor 内线程池）"
+    fail=1
+  fi
+done
+
+# 20b. E3-T3 W2a 单源行绘制收口：编辑页与 render.pas 只经 rowrender.TRowRenderService；
+# 旧 RenderRow 仅兼容壳（门测夹具），生产路径回退即红；编辑页禁直取 token 面
+# （token 供词只经 render.EditorTokensInto 注入行服务）。
+# 触发示例：session.editor 内写 `RenderRow(` / `TuiEditorLineTokens(` / `TokenizeLine(`
+# / `UpgradeTokens(`，或 render.pas 内写 `RenderRow(` 即红。
+if [ -f "$SRC/code888.tui.session.editor.pas" ]; then
+  body=$(strip "$SRC/code888.tui.session.editor.pas")
+  for sym in "RenderRow(" "TuiEditorLineTokens(" "TokenizeLine(" "UpgradeTokens("; do
+    if echo "$body" | grep -q "$sym"; then
+      echo "DRIFT: code888.tui.session.editor.pas 调 $sym —— 生产行绘制须走 rowrender.TRowRenderService 单源（E3-T3 W2a）"
+      fail=1
+    fi
+  done
+fi
+if [ -f "$SRC/code888.tui.render.pas" ]; then
+  if strip "$SRC/code888.tui.render.pas" | grep -q "RenderRow("; then
+    echo "DRIFT: code888.tui.render.pas 调 RenderRow( —— 生产行绘制须走 rowrender.TRowRenderService 单源（E3-T3 W2a）"
+    fail=1
+  fi
+fi
+
+# 20c. 行写核心唯一实现：TuiRowWriteMapped（token/选区/字素吸附）与 SnapUp
+# 只许在 rowrender.pas（W2a 单源）；别处复写即漂移。
+for sym in "procedure TuiRowWriteMapped" "function SnapUp"; do
+  n=$(grep -rl "$sym" "$SRC" --include='*.pas' 2>/dev/null | wc -l)
+  if [ "$n" != "1" ] || ! grep -q "$sym" "$SRC/code888.tui.rowrender.pas"; then
+    echo "DRIFT: $sym 实现须唯一在 code888.tui.rowrender.pas（E3-T3 W2a 行写单源）"
     fail=1
   fi
 done
@@ -668,31 +699,45 @@ for f in "$SRC"/*.pas; do
     fail=1
   fi
 done
-# 21. E-EDITOR2 T7/P7 渲染键双实现合一（remediation.md《E-EDITOR2 生产级代码编辑器性能与
-# 装配收口 Plan》§E2-1 P7→§E2-2 T7：render.pas DoRender 与 PaintContentRow 同判据
-# 双实现，改键必改两处 → 收敛单一 PaintContentRow 调用）。
-# DoRender 只留每帧编排（sticky/行循环骨架/chrome-dim/图片结算/shrink/LEvals 计数）；
-# 行缓存判据（FCache* 比较/回填）、选区哈希取值（SelRunsHash）、文本回读判据
-# （RowTextEquals）只允许在 PaintContentRow 实现体内（单调用点）。
-# 触发示例：DoRender 内写 `FCacheKind[I] = LKind` 或 `SelRunsHash(LView[I].SelRuns)` 即红；
-# shrink 尾的 `FCacheText[I] := ''` 属槽位清同步（非判据），不在禁列。
+# 21. E-EDITOR2 T7/P7 → E3-T3 W2a 渲染键/行写单源（remediation.md《E-EDITOR2 生产级
+# 代码编辑器性能与装配收口 Plan》§E2-1 P7→§E2-2 T7；W2a 迁移后按现状实现改锚）：
+# 判据锚点 = 编辑页 `TEditorPageCtl.PaintLine`（每行一次行服务调用）+ render.pas
+# `TScrollbackRenderer.PaintContentRow`（scrollback 行唯一绘制点）。
+#   · DoRender 只留每帧编排（sticky/行循环骨架/chrome-dim/图片结算/shrink/LEvals）；
+#     行缓存/token/选区判据/行写/回读只许在 PaintContentRow 实现体内。
+#   · PaintContentRow 实现体内必须**恰一次**调 `FService.RenderLine(`（单源行服务）；
+#     自写 TuiRowWrite/回读判据即红。
+#   · 编辑页只经 `FRowService.RenderLine(` 消费同一服务；禁第二套行缓存 /
+#     token 池 / 列映射 / O(n) 行取面（core LineStartByte/LineEndByte 是整篇前缀走查）。
+# 触发示例：DoRender 内写 `FService.RenderLine(` 或 `TuiRowWrite(`；编辑页声明
+# `FRowCache`、调 `LineStartByte(`、或直写 `TuiRowWrite(` 即红。
 RENDER_PAS="$SRC/code888.tui.render.pas"
+EDITOR_PAS="$SRC/code888.tui.session.editor.pas"
 if [ -f "$RENDER_PAS" ]; then
   DOBODY=$(awk 'BEGIN{p=0;f=0} /^implementation/{p=1} p==1 && index($0, "procedure TScrollbackRenderer.DoRender")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$RENDER_PAS" | strip /dev/stdin)
   if [ -z "$DOBODY" ]; then
     echo "DRIFT: code888.tui.render.pas 缺 DoRender 实现（E-EDITOR2 T7/P7 守卫失锚）"
     fail=1
   else
-    if echo "$DOBODY" | grep -qE "FCache(Text|Kind|SelHash|Dim)\[[A-Za-z_][A-Za-z0-9_]*\] *=[^=]|FCache(Text|Kind|SelHash|Dim)\[[A-Za-z_][A-Za-z0-9_]*\] := [^']"; then
-      echo "DRIFT: DoRender 回inline 行缓存判据（须走 PaintContentRow 单源，见 E-EDITOR2 T7/P7）"
+    for sym in "TuiRowWrite(" "TuiRowWriteMapped(" "FService.RenderLine(" "SelRunsHash" "RowTextEquals"; do
+      if echo "$DOBODY" | grep -q "$sym"; then
+        echo "DRIFT: DoRender inline $sym（须经 PaintContentRow → rowrender 单源，见 E3-T3 W2a）"
+        fail=1
+      fi
+    done
+  fi
+  PCBODY=$(awk 'BEGIN{p=0;f=0} /^implementation/{p=1} p==1 && index($0, "procedure TScrollbackRenderer.PaintContentRow")>0 {f=1} f==1{print} f==1 && $0=="end;"{exit}' "$RENDER_PAS" | strip /dev/stdin)
+  if [ -z "$PCBODY" ]; then
+    echo "DRIFT: code888.tui.render.pas 缺 PaintContentRow 实现（E3-T3 W2a 单源行服务守卫失锚）"
+    fail=1
+  else
+    SVC_CNT=$(echo "$PCBODY" | grep -o "FService\.RenderLine(" | wc -l)
+    if [ "$SVC_CNT" != "1" ]; then
+      echo "DRIFT: PaintContentRow 内 FService.RenderLine( 出现 $SVC_CNT 处（须恰 1，见 E3-T3 W2a）"
       fail=1
     fi
-    if echo "$DOBODY" | grep -q "RowTextEquals"; then
-      echo "DRIFT: DoRender 内联 RowTextEquals 文本回读（须走 PaintContentRow 单源，见 E-EDITOR2 T7/P7）"
-      fail=1
-    fi
-    if echo "$DOBODY" | grep -q "SelRunsHash"; then
-      echo "DRIFT: DoRender 内联选区哈希取值（须走 PaintContentRow 单源，见 E-EDITOR2 T7/P7）"
+    if echo "$PCBODY" | grep -qE "TuiRowWrite\(|TuiRowWriteMapped\("; then
+      echo "DRIFT: PaintContentRow 自写行写（须走 rowrender.TRowRenderService.RenderLine，见 E3-T3 W2a）"
       fail=1
     fi
   fi
@@ -701,6 +746,150 @@ if [ -f "$RENDER_PAS" ]; then
     echo "DRIFT: code888.tui.render.pas PaintContentRow( 出现 $PCR_CNT 处（声明/实现/调用须恰 3，见 E-EDITOR2 T7/P7）"
     fail=1
   fi
+fi
+# 编辑页单源消费面（E3-T3 W2a）：只经服务取 token/写行，禁第二套缓存与 O(n) 行取。
+if [ -f "$EDITOR_PAS" ]; then
+  EBODY=$(strip "$EDITOR_PAS")
+  if ! echo "$EBODY" | grep -q "FRowService\.RenderLine("; then
+    echo "DRIFT: code888.tui.session.editor.pas 未经 FRowService.RenderLine( 绘制（E3-T3 W2a 单源行服务）"
+    fail=1
+  fi
+  if ! echo "$EBODY" | grep -q "TRowRenderService"; then
+    echo "DRIFT: code888.tui.session.editor.pas 未持有 TRowRenderService（E3-T3 W2a 单源行服务）"
+    fail=1
+  fi
+  for sym in "TuiRowWrite(" "TuiRowWriteMapped(" "LineStartByte(" "LineEndByte(" "FRowCache" "FTokenPool" "FColMap" "FCacheText" "FViewCache"; do
+    if echo "$EBODY" | grep -q "$sym"; then
+      echo "DRIFT: code888.tui.session.editor.pas 出现 $sym —— 编辑页禁第二套行缓存/列映射/token 池/行取面（E3-T3 W2a）"
+      fail=1
+    fi
+  done
+fi
+
+# 22. E3-T9 memo 文本编辑单源：退格删末字符只许 code888.tui.memo.MemoEraseLastChar
+#（实现体单行转发 core text.utf8.UTF8TrimLastChar）；其它 src 单元禁再定义同名函数，
+# memoctl 只许调 MemoEraseLastChar（禁绕过直调 core 或自写字节截断）。
+MEMO_PAS="$SRC/code888.tui.memo.pas"
+MEMOCTL_PAS="$SRC/code888.tui.session.memoctl.pas"
+if [ -f "$MEMO_PAS" ]; then
+  MEMOBODY=$(strip "$MEMO_PAS")
+  if ! echo "$MEMOBODY" | grep -q "function MemoEraseLastChar(const S: string): string;"; then
+    echo "DRIFT: code888.tui.memo.pas 缺 MemoEraseLastChar 声明（E3-T9 单源）"
+    fail=1
+  fi
+  if ! echo "$MEMOBODY" | grep -q "UTF8TrimLastChar(S)"; then
+    echo "DRIFT: MemoEraseLastChar 未转调 core UTF8TrimLastChar（E3-T9 单源）"
+    fail=1
+  fi
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.memo.pas) continue ;; esac
+    if strip "$f" | grep -q "function MemoEraseLastChar("; then
+      echo "DRIFT: $f 重复定义 MemoEraseLastChar（E3-T9 单源 = code888.tui.memo）"
+      fail=1
+    fi
+  done
+fi
+if [ -f "$MEMOCTL_PAS" ]; then
+  MBODY=$(strip "$MEMOCTL_PAS")
+  if ! echo "$MBODY" | grep -q "MemoEraseLastChar("; then
+    echo "DRIFT: code888.tui.session.memoctl.pas 未消费 MemoEraseLastChar（E3-T9 单源）"
+    fail=1
+  fi
+  if echo "$MBODY" | grep -q "UTF8TrimLastChar("; then
+    echo "DRIFT: code888.tui.session.memoctl.pas 绕过 MemoEraseLastChar 直调 core（E3-T9 单源）"
+    fail=1
+  fi
+fi
+
+# 23. E3-T1 编辑缩进键面单源：Tab/反缩进/智能回车只许落在
+# code888.tui.editor.filestate（InsertTab/OutdentLine/EnterWithIndent），
+# 其它 src 单元禁自插 #9 / 自拼缩进 / 另起 undo 步；页脚键提示须覆盖键表
+# （Tab / Shift+Tab / Ctrl+S / Esc），CONTRACT §E1 键表须有 Tab/Shift+Tab/Enter 行。
+FSTATE_PAS="$SRC/code888.tui.editor.filestate.pas"
+if [ -f "$FSTATE_PAS" ]; then
+  FBODY=$(strip "$FSTATE_PAS")
+  for decl in "function TEditorFile.InsertTab: Boolean;" \
+              "function TEditorFile.OutdentLine: Boolean;" \
+              "procedure TEditorFile.EnterWithIndent;"; do
+    if ! echo "$FBODY" | grep -qF "$decl"; then
+      echo "DRIFT: code888.tui.editor.filestate.pas 缺 $decl（E3-T1 键面单源）"
+      fail=1
+    fi
+  done
+  if ! echo "$FBODY" | grep -A1 "kcEnter:" | grep -q "EnterWithIndent;"; then
+    echo "DRIFT: filestate KeyOp 缺 kcEnter → EnterWithIndent 臂（E3-T1）"
+    fail=1
+  fi
+  if ! echo "$FBODY" | grep -A1 "kcBackTab:" | grep -q "OutdentLine;"; then
+    echo "DRIFT: filestate KeyOp 缺 kcBackTab → OutdentLine 臂（E3-T1）"
+    fail=1
+  fi
+  if ! echo "$FBODY" | grep -A8 "kcTab:" | grep -q "InsertTab;"; then
+    echo "DRIFT: filestate KeyOp 缺裸 Tab → InsertTab 臂（E3-T1）"
+    fail=1
+  fi
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.editor.filestate.pas) continue ;; esac
+    BODY=$(strip "$f")
+    if echo "$BODY" | grep -qE "InsertTab\b|OutdentLine\b|EnterWithIndent\b"; then
+      echo "DRIFT: $f 调用编辑缩进入口（E3-T1 单源 = code888.tui.editor.filestate）"
+      fail=1
+    fi
+    if echo "$BODY" | grep -qE "InsertChar\(9\)|PasteText\(#9\)"; then
+      echo "DRIFT: $f 自插制表符（E3-T1 单源 = filestate InsertTab）"
+      fail=1
+    fi
+  done
+fi
+# 23b. 页脚键提示 ↔ 键表一致（grep 断言；提示行文案单源 kEditorIdleHint）
+SESSED_PAS="$SRC/code888.tui.session.editor.pas"
+if [ -f "$SESSED_PAS" ]; then
+  HINT=$(strip "$SESSED_PAS" | grep -o "kEditorIdleHint = '[^']*'" | head -1)
+  if [ -z "$HINT" ]; then
+    echo "DRIFT: code888.tui.session.editor.pas 缺 kEditorIdleHint 单源常量（E3-T1）"
+    fail=1
+  else
+    for key in "Tab" "Shift+Tab" "Ctrl+S" "Esc"; do
+      if ! echo "$HINT" | grep -qF "$key"; then
+        echo "DRIFT: 页脚键提示缺 $key（E3-T1：提示须覆盖键表）"
+        fail=1
+      fi
+    done
+  fi
+fi
+CONTRACT_MD="$ROOT/docs/tui/CONTRACT.md"
+if [ -f "$CONTRACT_MD" ]; then
+  # 固定串匹配（ERE 会把行首 | 当交替，锚点失效）；取编辑页行前缀以与树页同键行区分
+  for row in '| `Tab` | 编辑页' '| `Shift+Tab` / `BackTab` | 编辑页' '| `Enter` | 编辑页'; do
+    if ! grep -qF "$row" "$CONTRACT_MD"; then
+      echo "DRIFT: docs/tui/CONTRACT.md §E1.5 键表缺行 [$row]（E3-T1）"
+      fail=1
+    fi
+  done
+fi
+
+# 24. E3-T2 查找/替换/跳转匹配器单源：命中扫描唯一实现 =
+# code888.tui.editor.find（EditorFindAll/EditorReplaceHits/EditorReplaceAll），
+# 栏文本唯一出处 = EditorFindBarText，行跳转 = EditorJumpLineOf。其它 src 单元
+# 自带命中扫描特征（WordBounded 边界判定 / 折叠表 / 查询折叠上限）即红。
+FIND_PAS="$SRC/code888.tui.editor.find.pas"
+if [ -f "$FIND_PAS" ]; then
+  for decl in "function EditorFindAll(" "function EditorReplaceHits(" \
+              "function EditorReplaceAll(" "function EditorJumpLineOf(" \
+              "function EditorFindBarText("; do
+    if ! grep -qF "$decl" "$FIND_PAS"; then
+      echo "DRIFT: code888.tui.editor.find.pas 缺 $decl（E3-T2 匹配器/栏文本单源）"
+      fail=1
+    fi
+  done
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.editor.find.pas) continue ;; esac
+    BODY=$(strip "$f")
+    if echo "$BODY" | grep -qE "WordBounded|kFoldQueryCap|kAsciiFold"; then
+      echo "DRIFT: $f 自带命中扫描特征（E3-T2 匹配器单源 = code888.tui.editor.find）"
+      fail=1
+    fi
+  done
 fi
 
 if [ "$fail" -eq 0 ]; then

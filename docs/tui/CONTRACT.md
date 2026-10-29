@@ -2078,6 +2078,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   全族 1-based（pascal/diff/markdown/shell 逐家核实）→ 本域 `ByteFrom` 0-based
   （`Start - 1`）；缺换算会让升级面每个 token 的首字节落基色、色段右移一格
   （W1a 起潜伏至 R38 被 diff 行级 tint 腿抓出）。
+  **样式属性表（W2c T8-α）**：`SyntaxPalette` 元素由 `TColor` 升为
+  `TTuiSyntaxStyle = record Fg: TColor; Bold, Italic, Underline: Boolean end`；
+  五主题共用 `FillSyntaxPalette` 单源（keyword/type Bold、comment Italic，其余仅
+  色相）。渲染单点 `TuiRowStyleWith`（`rowrender`）：前景按 token 覆盖（`tkText`
+  保留基色），三属性以增量位并入（`WithModifier` 同时清同位 SubMod，token 显式
+  属性胜过基样式抑制）；选区反色保留属性位。行缓存键 `StyleKey` 逐位混入三属性
+  （改属性必换键，不假命中）；主题对比度校验只取 `Fg`（属性不改可读性判定，腿钉
+  「只改属性不触发校验」）。验收：五主题表腿（`test_tui_theme`）+ 属性位/换键/
+  选区保留腿（`test_rowrender`）。
 
 ### E1.2 窄口追加（`code888.tui.port`；桥只报事实，裁决留 TUI）
 
@@ -2250,7 +2259,23 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 |----|----|------|-------------------|-----------|
 | `Enter`（树页非目录行） | 树页 | `ekoNeedOpen` | `efFileOpen`（相对路径 = `PathJoin2(列表面板基, 条目名)`） | `FWork.ReadFileText(path, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorOpen(路径, 文本, 状态, 探测位, note)`（verdict 门 + 失败提示行） |
 | 编辑键（字符/移动/删除/撤销/Ctrl+V…） | 编辑页 | `ekoConsumed`（`IInputEditor.HandleKey`） | 零 effect | — |
+| `Tab` | 编辑页 | `ekoConsumed`（`TEditorFile.InsertTab`） | 零 effect | 插入恰一个 `#9`（**不经 `InsertChar`**：core 该口拒 `<32`；走 `PasteText` 漏斗 = 原样插入 + 选区替换 + 单撤销步）；文件域帽（`CODE888_TUI_FILE_MAX_BYTES`）外拒绝；`Ctrl/Alt+Tab` 不插空白（留给全局键表） |
+| `Shift+Tab` / `BackTab` | 编辑页 | `ekoConsumed`（`TEditorFile.OutdentLine`） | 零 effect | 逐行反缩进：行首 `#9` 去 1 字节 / 空格去至多 `CODE888_TUI_TAB_WIDTH` 个；选区跨行整段反缩进（`ReplaceContent` 单撤销步）；无前导即 no-op（零副作用、不置脏） |
+| `Enter` | 编辑页 | `ekoConsumed`（`TEditorFile.EnterWithIndent`） | 零 effect | `#10` + 前导空白继承 + 语言族块增量（`EditorEnterText`：Pascal 词表 / `:` / 左括号 / shell 词表；增量单位随文件缩进风格 = `#9` 或 4 空格）；单撤销步 |
+| `Alt+Up` / `Alt+Down` | 编辑页 | `ekoConsumed`（`EditorCommandOf` → `MoveLineUp/MoveLineDown`） | 零 effect | 当前行与相邻行整体换位，光标随行走；首/末行 no-op（零副作用）；局部跨度写 ⇒ core 单撤销步 + 增量行表/高亮 |
+| `Alt+Shift+Down` / `Ctrl+Shift+D`（kitty） | 编辑页 | `ekoConsumed`（`DuplicateLine`） | 零 effect | 复制当前行到其下（末行无行尾 LF 亦成立），光标随副本同偏移；单撤销步 |
+| `Ctrl+K` | 编辑页 | `ekoConsumed`（`DeleteToLineEnd`） | 零 effect | 删光标→行体尾（不含 LF）；已在行尾则删换行 = 与下一行接合；单撤销步 |
+| `Alt+K` / `Ctrl+Shift+K`（kitty） | 编辑页 | `ekoConsumed`（`DeleteLine`） | 零 effect | 删当前行含其行尾 LF（末行则连带前一行 LF），光标落补位行首；单撤销步 |
+| `Alt+J` / `Ctrl+Shift+J`（kitty） | 编辑页 | `ekoConsumed`（`JoinWithNext`） | 零 effect | 删换行 + 下一行前导空白，按需补一个空格；末行 no-op；单撤销步 |
+| `Alt+U` / `Ctrl+Shift+U`（kitty） | 编辑页 | `ekoConsumed`（`ToggleCaseSelection`） | 零 effect | 选区逐码点切大小写（`EditorToggleCaseText`，Simple Case Mapping 单源 = `nextpas.core.text.unicode.casefold`）；无选区 no-op；保持选区；单撤销步 |
 | `Ctrl+S` | 编辑页 | `ekoNeedSave` | `efFileSave`（空） | `FSession.EditorSaveBegin(path, text)` → `FSaveJob.Start(path, text, FRun, note)`（**R25 单飞**：TUI 侧只快照 + 派发，写盘在作业线程 `nextpas.core.tui.task`；在飞再按回 `保存未执行：上一次保存尚未完成`）→ 泵每拍 `PumpEditorSave` 非阻塞交付 → `FSession.EditorSaveFinished(ok, note)` |
+| `Ctrl+F` | 编辑页 | `ekoConsumed`（`TEditorPageCtl.BarOpen(ebkFind)`） | 零 effect | 页脚行开查找栏（`▸查询  3/17`）；单行选区预填查询，多行选区沿用上次查询；`FEd.FindBegin` 增量重算（每字符 p50 ≤1ms @10k 行/244KB） |
+| `Ctrl+H` | 编辑页 | `ekoConsumed`（`BarOpen(ebkReplace)`） | 零 effect | 查询 ⇄ 替换两段（`Tab`/`Shift+Tab` 切段，`▸` 标当前段）；`Enter` 单次替换（`ReplaceCurrent` = 单撤销步）；`Ctrl+Enter` 全部替换（命中复用 + 一次整替 = 单撤销步）；`Alt+W` 整词开关；`Ctrl+U` 清当前段；`Ctrl+Z/Y` 直达编辑面撤销/重做（替换后立即回退是主路径） |
+| `Ctrl+G` | 编辑页 | `ekoConsumed`（`BarOpen(ebkGoto)`） | 零 effect | 行号段只收 ASCII 数字（≤7 位）；`Enter` 跳转（1-based，clamp 到 `[1, LineCount]`，非法/空给栏 note）；跳转不改脏、不入撤销栈 |
+| `Enter`（查找栏开） | 编辑页 | `ekoConsumed`（`BarCommit`） | 零 effect | 光标落到当前命中并关栏；命中集保留 → `F3`/`Ctrl+N`/`Ctrl+P` 继续循环（首尾环绕）；空查询 = 关查找态 |
+| `F3` / `Shift+F3` | 编辑页 | `ekoConsumed`（`FindStep(±1)`） | 零 effect | 循环命中（环绕）；栏关时 `F3` 重新开栏并沿用上次查询 |
+| `Ctrl+N` / `Ctrl+P`（查找态） | 编辑页 | `ekoConsumed`（`FindStep(±1)`） | 零 effect | 同 `F3`/`Shift+F3`；仅查找态在场时接管 |
+| `Esc`（查找态） | 编辑页 | `ekoConsumed`（`FindClose`） | 零 effect | 清查找态与命中装饰（栏关、命中清空、当前索引 -1）；再按才进关页/丢弃臂 |
 | `Ctrl+E` | 编辑页 | `ekoNeedExternal` | `efFileExternalEdit`（空） | `FSession.EditorExternalSeed(path, seed)` → `FRun.ExternalEditRun(path, seed, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorExternalResult(…, 探测位, note)`（`ExternalEditDecide` 裁决；eeoApplied 即写回 buffer + 置脏） |
 | `Esc`（脏 ∧ 未 arm） | 编辑页 | `ekoConsumed` | 零 effect | 会话置丢弃提示（二次 Esc 才关） |
 | `Esc`（干净 ∨ 已 arm） | 编辑页 | `ekoClose` | 零 effect | 回树页（只读预览语义不变） |
@@ -2266,12 +2291,60 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   `TuiEditorLineTokens`/`RenderRow` + 光标块 + 页脚提示）。判定：与
   `code888.tui.session.filepane` / `session.view.panel` 同形——`session.*` 子面，
   计入 §31 窄口口径（本单元零 I/O、零 port 依赖，只吃会话装配投喂的数据）。
+- **页脚键提示单源（E3-T1）**：`session.editor.kEditorIdleHint`（对外只读面
+  `EditorIdleHint`）——文案按右栏净宽上限 `CODE888_LAYOUT_SIDE_MAX_W = 44` 列编排；
+  渲染经 `session.view.geom.ClipToWidth` **显示宽**截断（CJK 双列整字素丢弃；
+  旧 `SessionViewSideLineText` 字节截断会撕开多字节字素，已移除）。提示必含
+  Tab / Shift+Tab / Ctrl+S / Esc（`scripts/check-duplication.sh` 规则 23b 断言
+  提示 ↔ 键表一致）。
+- **缩进纯判据单源（E3-T1，`code888.tui.editor.doc`）**：`EditorLeadingWhite`
+  （前导空白）/ `EditorOutdentBytesP`（反缩进字节热路径 P/Len 面）/
+  `EditorOutdentBytes`（字符串面转发）/ `EditorEnterText`（回车增量）+
+  语言族映射 `IndentKindOfLang`（`filestate`：Pascal→词表、Python/YAML→`:`、
+  Shell→shell 词表、JSON/TOML→左括号、其余→无增量）。`TEditorFile` 只做
+  buffer/undo/脏态落地，不另写缩进判据。
+- **查找/替换栏单源（E3-T2）**：栏文由 `editor.find.EditorFindBarText`
+  （`TEditorFindBarState`：Query/Replace/Field/Hits/Cur/ReplaceMode/WholeWord/
+  Truncated/Width）唯一产出，格式 `▸query[→replace]  [W ]cur+1/hits[+]`
+  （`cur` 0-based 入、1-based 出；零命中 `0/0`；截断 `N+`；超宽 `…`）；
+  `TEditorPageCtl.BarText` 只做状态投影，`Render` 用 `session.view.geom.ClipToWidth`
+  按**显示宽**裁。栏 note（`未命中` / `行号无效` / `N 处已替换`）与栏文同面，
+  优先级：note > 段文。
+- **查找装饰（E3-T2）**：命中集视图 = `TEditorFile.FindHitPtr`（`PEditorFindHit`，
+  零拷贝）借给帧；`PaintHits` 用 `EditorFindFirstIntersectP` 二分到首个可能与本行
+  相交的命中，按 `RowDisplayColP` 映射显示列后**叠加** `ThemeStyleFindMatch`
+  （余命中轻 tint）/ `ThemeStyleFindCurrent`（当前命中 = `Fg=Bg, Bg=Primary` 反色）；
+  命中签名（count / cur / first.start / last.start）一变即整行缓存
+  `InvalidateAll`——装饰是行渲染后的叠加，缓存命中不回写缓冲，旧 tint 会残留。
 - **粘贴路由单点（R27）**：`evPaste` → `TuiSession.PasteTerminalText`（**改名**：
   原 `PasteToComposer`；loop 只报「终端粘贴」事实，不判去处）——编辑页在场 →
   `TEditorPageCtl.PasteText`（`TEditorFile.PasteAtCaret` 文件域帽拒绝不截断 +
   页脚 `EditorPasteOverCapNote`；成功粘贴只清自身行文，归一/保存失败等别类 note
   不动）；否则 composer 原路（`TPasteCtl.PasteTerminalText`，64K 帽拒绝不截断，
   行为不变）。composer 路观测面 `CopyHint`/note 语义零漂移。
+- **行命令键表单源（E3-T5）**：`EditorCommandOf(AEv)` 纯函数是唯一键表
+  （`KeyOp` 与门测共用，禁第二份 if 链）；legacy 可编码绑定 = `Alt+Up/Down`
+  （行移动）、`Alt+Shift+Down`（复制行）、`Ctrl+K`（删至行尾）、`Alt+K/J/U`
+  （删行/接合/切大小写）；kitty 键盘协议另给 `Ctrl+Shift+D/K/J/U` 别名
+  （legacy 终端把 `Ctrl+Shift+字母` 压成 `Ctrl+字母`，到不了命令面）。与 core
+  认领键集 `A/C/X/V/Z/Y/D` 零冲突；每条命令 = 一次局部跨度写（`SelectToByte`
+  合成选区 → `PasteText`/`DeleteSelected`）⇒ core 单撤销步。
+- **鼠标寻址（E3-T5）**：`TEditorPageCtl.ApplyMouse` → 左键按下落 caret
+  （`CaretAtPoint`，解除滚轮页顶驻留并记拖拽锚）/ 左键拖动 = 锚→点选区
+  （`SelectToByte`，逐字节校验、失配清选）/ 滚轮 = `ScrollPage(±3 行, 正文行数)`
+  （页顶驻留 `FPagePinned`，任意键或落点解除、恢复光标跟随）；编辑页带内一律
+  消化（头/脚行只吞不落点），带外照旧。坐标 = 正文显示列（已减
+  `EditorGutterWidth`）+ 相对 `TopRow` 的 0 基行；落点换算走
+  `code888.tui.selection.BytePosForColP`（显示宽单源，tab =
+  `CODE888_TUI_TAB_WIDTH` 列）。**core `ByteOffsetAt` 书面拒绝**：其列走查经
+  `CodepointWidth`，控制字符（含 `#9`）恒 0 列（core
+  `text.width.codepoint.pas:51-57`），与渲染面 tab 口径分家 ⇒ 点击 tab 之后
+  系统性落左（实测行见 `probes/e3t5_cmd_probe.lpr` 头注）。
+- **剪贴板单源（E3-T5）**：编辑页 `Ctrl+C/X` 在有选区时先经
+  `TEditorPageCtl.SetCopyHook`（会话注入 `CopyToClipboard`，OSC 52/hint 既有
+  单源）发射，随后照旧委派 core（其内建剪贴板同步，X 的裁剪为单撤销步）；
+  `TEditorFile.SelectedText` 与 core `SelectionSpan` 同坐标系。不自建
+  kill-ring（登记为 core 后继项）。
 - loop 侧：`EffectToPort` 增三分支（上表）。`OnTick` 增高亮泵（每拍）：
 
 ```pascal
@@ -2347,13 +2420,144 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   「无尾换行 n+1 行须拒绝」门测）、grok-build `EDIT_HL_MAX_LINES` 按
   「`\n` 数 + （不以 `\n` 收尾 ? 1 : 0）」。不满足 → 不建升级面，留首屏行级；
   分片步长 `CODE888_TUI_EDIT_HIGHLIGHT_SLICE`（T1 = 64 行；T2 收敛为时间预算）。
+  **正预算首片保证（W3c 修）**：微秒级预算在负载下首检即可能已到界，若首片也停
+  则高亮永久饥饿；故正预算 ∧ 正行帽时首片不判预算（非正预算/零帽仍 fail-closed
+  不推进），测试钉住 `PumpHighlightForTest(0) = 0` 与正预算至少一片。
 - **行表（W2a 换）**：caret 模型（行数 = 1 + #10 数，空文占 1 行，与 core
   `IInputEditor.LineCount`/`CursorRow` 同形 —— 旧模型「末换行不产空尾行」会让
   末行光标落在行表外），由 core `text.lineindex` 建（`LineIndexBuildEditor`
   冷开一次 O(全文)）与增量拼接（`LineIndexSplice`，O(改动 + 尾行)）维护，
   唯一写点 = `NoteEdited`；升级面同点按 `ApplySpan` 增量失效，前沿回拉
   `min(Frontier, 改动行 − 1)`，不再整篇重灌（实测 10k 行档：拼接 p50 0.014ms
-  vs 同数据整表重建 0.698ms，重建后逐项相等门测钉住）。
+  vs 同数据整表重建 0.698ms，重建后逐项相等门测钉住）。**整文替换快路
+  （E3-T2）**：跨度满足 `Row=0 ∧ RemovedLines ≥ LineCount−1` 时没有可平移的
+  尾巴，`ApplySpan` 直接 `TSyntaxDoc.ResetDoc(ANewLineCount)`（一次 FillChar +
+  池回收）替代 `NotifyDelete`+`NotifyInsert` 的逐行搬移与两次数组扩缩——10k 行
+  实测 0.5–0.7ms → 13–15µs，行数/失效语义与增量路径等价（`test_editor` 全跨
+  重置腿钉住：全替换/撤销后文档域行数与行表同长、首行按新文分词）。
+- **查找/替换/跳转语义（E3-T2）**：匹配器单源 = `code888.tui.editor.find`
+  （纯函数、零 I/O；`EditorFindAll` 大小写折叠表 + 首字节跳 + 不重叠前移，
+  命中上限 `CODE888_TUI_FIND_MAX_HITS=10000` 截断并置 `Truncated`）。口径：
+  **字面量**（非正则；`.`/`+` 不当元字符）+ smart-case（查询含 ASCII 大写 →
+  区分，否则折叠）+ 整词（`Alt+W`，词边界 = 标识符字符集 `EditorIsIdentChar`）
+  + 不重叠（命中后前进整个查询长）。命中区间是 `FSource` 的字节区间，与
+  caret/选区同坐标系。**替换只走 core 写漏斗**：单次 `ReplaceCurrent` =
+  `ReplaceContent`（整替，单撤销步，caret 落替换文末）；全部替换
+  `ReplaceAllOccurrences` = 命中集直接成文（`EditorReplaceHits`，复用当前命中
+  不重跑匹配器）+ 一次 `ReplaceContent` = **单撤销步**；两路都经 `NoteEdited`
+  单点维护镜像/行表/升级面，并触发查找态按新文重算。`Ctrl+G` 走
+  `EditorJumpLineOf`（纯解析，1..9999999）+ `GotoLine`（clamp 到
+  `[1, LineCount]`，只移光标：不置脏、不入撤销栈）。
+- **行号栏（E3-T2 裁决：自建）**：core `WithLineNumbers` **不消费**。书面理由：
+  ① 它只在 `IInputEditor.Render` 内绘制（`input_editor.pas:1440` 开关、
+  `:1483-1492` 定色 `TUI_DARK_GRAY` 固定、无当前行强调），而编辑页正文走
+  `TRowRenderService`（W2a 单源行渲染），从不调用 `IInputEditor.Render`
+  （全仓唯一调用点 = `code888.tui.session.composer.pas:68` 的聊天输入框）；
+  ② 宽度/样式/光标行强调都不可配，无法与本页主题属性表对齐。故 gutter 由
+  `TEditorPageCtl.PaintGutter` 自绘，**宽度单源** =
+  `max(3, digits(LineCount)+1)`（末列恒一个空格分隔正文），净宽
+  `Width - GutW < 8` 时整栏让位正文（`GutW=0`）；行号右对齐、光标行
+  `ThemeStylePrimary`、余行 `ThemeStyleDim`，底色与行底同源（光标行强调带贯通）。
+- **显示态：软换行 / 水平滚动（E3-T6，W6a）**：编辑页两态，**wrap 默认开**
+  （`TEditorFile.WrapOn`，`Alt+Z` 切）。断行算法单源 = `code888.tui.selection`
+  （`TuiWrapBreaksCols`/`TuiWrapSegment`/`TuiWrapSegOf`，按**字素边界**断行、
+  宽度走 `RowDisplayStep` 与渲染同口径；W6a 由 `rowrender` 迁入，使
+  `filestate` 的视口/鼠标映射与渲染面共用一份算法，不引入 feature→view
+  依赖）。断点缓存 = 行号 mod `CODE888_TUI_EDITOR_WRAP_CACHE_LINES`（64）
+  直接映射，键 = 行号 + 视口列宽 + 内容世代（`Rev`），命中零重算；段数 >
+  `CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS`（32768）的超长行不入缓存，每帧
+  经复用 scratch 全扫（正确性不变、不驻留常驻内存）。
+- **wrap 几何**：wrap 开时正文最右列让给续行标记 `↪`（`EditorWrapMarker`；
+  `WrapCols = 正文宽 − 1`），非末视觉段行体末列绘标记；末段与续行左侧
+  gutter 列留空（首段行号一次，续行不重复行号）。`LayoutViewport(ACols,
+  ACapacity, out rows)` 是渲染/鼠标/查找的**唯一视口映射单源**：返回
+  [页顶, 页顶+容量) 的 `TEditorVisualRow{Row, RowStart, ByteFrom, ByteTo,
+  ColFrom, MapCol, FirstSeg, LastSeg}`（ByteFrom/ByteTo 为行内坐标；
+  RowStart = 行首绝对字节，页内光标/选区换算直取该字段，页不再调行首面）；
+  页顶恒为源码行 + 段位
+  （`FTopRow`/`FTopSeg`），`FollowCursorVisual` 一帧一次跟随，光标出窗时按
+  视觉行步进回退/前移并把页底钉住（末段贴底不跳）。
+- **视觉行光标/选区**：`VisualMove` 出单步结果（不落 buffer），wrap 开时
+  Up/Down/PgUp/PgDn 走视觉行；上下移动保持屏幕列 `FWantCol`，`FWantCaret`
+  记录固定该列时的光标字节（光标被别处移动即失效重锚，防旧列跨跳转残留）；
+  Shift 变体同路径扩选。选区按视觉段 ∩ 行体投影，跨断点/跨行连续，`↪`
+  列不参与选区。鼠标 `ByteAtPoint` 与视口同源：wrap 开按页顶视觉行步进 +
+  `TuiWrapSegment` 定位段内字节，wrap 关用 `AX + ColOff` 经
+  `BytePosForColP`（显示宽单源）；单击落 caret、拖拽扩选、滚轮按视觉行步进。
+- **wrap 关水平滚动**：`FColOff` 列窗；`Alt+Left/Right` 步进
+  `CODE888_TUI_EDITOR_HSCROLL_STEP`（8）；`HScrollActive` = 已滚或可见行
+  超正文宽，页头显示 `· 列 from-to`（1-based 显示列，`EditorHeaderText`
+  单源）。左缘按字素**上取整**到边界（`BytePosAfterColP`，零拷贝 P/Len 面，
+  与字符串面同值门测钉住），左余列留空、宽字素不截半；映射原点 `MapCol` =
+  该字素真实列（`RowDisplayColP`），`TuiRowWrite` 以 `MapCol` 为列映射原点
+  （缺省 0 回落 `ColFrom`，兼容旧段视图）；wrap 开时 `MapCol = ColFrom`。
+- **只读降级（写帽 < 文件 ≤ 读帽，E3-T6）**：`FileOpenCheck` 加性裁决
+  `fovReadOnlyOverCap`（> `CODE888_TUI_FILE_MAX_BYTES` 1 MiB 且 ≤
+  `CODE888_TUI_FILE_READONLY_MAX_BYTES` 8 MiB；> 读帽仍 `fovOverCap` 拒开，
+  只读路径不做无界内存入口），`TEditorOpenVerdict.eovReadOnlyOverCap` 同口径，
+  `TEditorFile.ReadOnly` 置位。编辑/保存入口统一 fail-closed 并落
+  `EditorReadOnlyEditNote`（页脚，`只读面：编辑与保存已禁用（Esc 关闭）`），
+  浏览/选区/查找/复制照常；页头 `EditorReadOnlyHeaderNote`
+  （`只读：超出编辑帽`），两条文案各只有一份字面量（`filestate` 常量）。
+  只读面 `UndoBytes` 恒 0（首载那一步不是用户操作，页脚不亮撤销提示）。
+  缓冲行帽 `kBufferMaxLines = CODE888_TUI_FILE_MAX_BYTES + 1` 只门控
+  `InsertNewline`/粘贴类插入；整文装载走 core `ReplaceWhole`（不过行帽），
+  且只读面所有插入入口已 fail-closed，故 8 MiB 只读文件的正文不被行帽截断
+  （T6 复核：core `input_editor.pas:1191/1331` 仅插入路径判 `FMaxLines`，
+  `ReplaceWhole:837-864` 直设行数）。
+- **core 查找 setter 不消费（E3-T2 裁决）**：`SetFindHits`/`TFindHit`
+  （`input_editor.pas:518-530`）只在 `RenderContent`（`:1590-1619`）里被读，
+  同样因编辑页不调 `IInputEditor.Render` 而不可达——命中装饰由本页 `PaintHits`
+  叠加（见 §E1.5）。两条拒绝都保留 core 面不动（聊天输入框仍可用）。
+- **查找/替换性能（E3-T2 实测，10k 行/244KB，7 轮 p50）**：查找输入逐前缀
+  `754–888µs ≤ 1000µs`（`probes/e3t2_find_probe.lpr`，证据
+  `build/logs/e3t2-find.log`）；全部替换 `2444–2984µs` = 地板（成文
+  21µs + core 整替 650–700µs + 行表整建 735–813µs + 高亮整重置 13–15µs +
+  查找态重扫 695–734µs ≈ 2.1–2.2ms）+ 镜像同步/撤销快照/分配器开销
+  （实测 1.14–1.36×）。原判据「≤ 打开同文件的 1/3」低于单笔
+  `ReplaceContent` 实测，先验不可达 → 已按事实修订为
+  `≤ 地板 ×1.6 且 ≤ 页打开 ×2`（X-C 记录）。
+- **外部变更观察（E3-T7-α，W3c 裁决 = 采纳 core `fs.watch`）**：core
+  `origin/main` 已在位（`nextpas.core.fs.watch`：`IFsWatcher`/`NewFsWatcher`/
+  `Poll(out, TDuration)`）；**不启用 tick+stat 回退**。适配层为
+  `IWorkspacePort` 加性三法（`WatchAdd`/`WatchPoll`/`WatchRemove`）：懒建观察器、
+  同路径幂等注册（防 wd 复用双投递）、`Poll` 超时 0 由既有 tick 驱动（零新线程）、
+  空名 `fwkOther`（Linux IN_IGNORED，Remove 后内核补投）过滤不外报；路径缺失或
+  观察器异常 → False/静默，调用方按「无观察」继续。`StatFile`（size + mtime ns）
+  为独立指纹能力，W5b 的 ≥1s 节流提示与消失判定消费之。能力登记见
+  `scripts/core-required-symbols.txt`（`make check-core` 覆盖）。
+- **文件生命周期（E3-T7 / W5b 落码）**：
+  - **影子撤销**：`TEditorFile.Close` 把当前 buffer 转存影子（最近 1 个路径，
+    `FShadow`/`FShadowPath`）；再次 `Open` 同路径且盘上文本与 buffer 逐字节相等
+    → 复用同一 core `IInputEditor`（撤销/重做栈全在，caret 归 0），不同路径或
+    盘上文已变 → 弃影子新建（旧栈对不上新文，续用会撤出用户没见过的内容）。
+    纯内存、帽内（buffer 本受 1MiB 文件帽约束）；不落盘、不跨进程。
+  - **外部变更提示 + 重载**：`TEditorPageCtl.NoteExternalChange` 置页头尾注
+    `外部已变更 F5 重载`（页头文案按显示宽截断，CJK 双列安全）；成功 `Open`、
+    成功 `SaveFinished` 清注（自写覆盖盘面），失败保存不清。`F5`（`kcF`+F5）
+    在干净面复用 `efFileOpen` 效果（读盘仍走窄口，字节帽/NUL/UTF-8 判据同开面）；
+    脏面拒绝并落页脚 `有未保存改动：先保存（Ctrl+S）`，不吞键（0 effect）。
+  - **观察泵**：`TuiAppLoop.PumpEditorWatch` 每拍排空 `WatchPoll`（≤8 事件/拍，
+    事件只作信号）+ ≥1s 节流 `StatFile` 指纹对比
+    （`CODE888_TUI_EDITOR_STAT_INTERVAL_MS`）；size/mtime 变化或文件消失 → 报
+    一次并前移/失效基线；保存成功使基线失效（下一拍静默重锚，自写不误报）；
+    换文件重绑 watcher，关页/析构注销。`WatchAdd` 失败时路径仍被跟踪
+    （`FWatchAdded=False`，不产生 Remove），节流 stat 是唯一兜底腿（不按帧率
+    重试系统调用）。
+  - **保存前侧写**：`TuiFileSaveAtomic` 覆盖已有文件前侧写
+    `<path>.code888.bak`（`CODE888_TUI_FILE_BAK_SUFFIX`，原子写、同帽、保留最近
+    1 份）；侧写失败不阻断主保存、不产生 note；成功时保存行文 `已备份 …` 落在
+    页脚（绑内容世代，下一次编辑即回撤销/空闲变体）；启动不自动恢复。
+    `.bak` 属工作区产物，建议各项目 `.gitignore` 排除（本仓不改共享忽略源）。
+  - **撤销反馈**：页脚优先级 = 行文（失败/归一/外部/粘贴拒绝/脏面拒重载）>
+    保存成功行文（绑 `TokenRevision`）> `UndoBytes > 0` 的撤销变体
+    `Tab 缩进 · ↶ 撤销 · Ctrl+S 保存 · Esc 关闭` > 空闲提示。
+  - **页面铺底（E3-T6 起分帧两档）**：换手/开面/右栏尺寸变化的首帧对
+    `ALayout.Side` 整块按正文底样式 `FillRect`（缓冲区跨帧复用，顶替右栏其它
+    面板时旧字符不得残留）；稳态帧只铺头行、脚行与视口末行以下，正文行格跨帧
+    保留——行服务回读判据以此证明屏面仍为本页所写，整块铺底每帧执行会把探针格
+    清零（W6a 实测稳态命中率 2.1%；修后 100%）。门测 `page clears stale rows`
+    钉住换面首帧与文件尾行以下的清底。
 - **保存失败**：buffer 与 `fdsSaveFailed` 态保留 + 状态行 note（不静默）。
 - **外部编辑**：临时件 0600 + 结束删除；任一探测命中即保留原稿；`eeoApplied`
   只写回 buffer 并置脏（落盘仍走 `Ctrl+S`，写入路径单源）。
@@ -2390,6 +2594,31 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   （前沿内 = 升级面真分词、前沿外 = 首屏回落、cap 外不触发）+
   **caps 逻辑行数腿（W2a 收口新增）**：10000 行以 LF 收尾（行表 10001 行）必在
   行帽内并建成升级面、泵收敛到末行；再加一行（逻辑 10001）必出帽不建面。
+- **E3-T1 键面腿（W3a 新增）**：`editor tab/outdent/auto-indent`——纯表（回车增量
+  语言族/前导继承/词边界/空行、反缩进字节 tab=1 与空格≤一层、`IndentKindOfLang`
+  全语言 id）+ Tab 插入（字节保真 / caret / 脏标 / 行表 == core 重建 / 显示宽 4 列 /
+  单 Ctrl+Z / 行中插入 / 选区替换）+ 反缩进（tab 行 / 空格行 caret 落在删除前缀内
+  钳到行首 / 多行选区单撤销 / 无前导 False 且不脏）+ Enter 键路（`begin` → 一层 /
+  caret / 单撤销 / Python `:` / tab 缩进文件续 tab）+ 键路归属（BackTab、Shift+Tab、
+  Ctrl/Alt+Tab 不插空白、裸 Tab 插字节）+ `editor footer hint + display clip`（提示
+  覆盖 Tab/Shift+Tab/Ctrl+S/Esc 且显示宽 ≤44；44 列整段渲染；15 列边界与 core
+  `TruncateToWidth` 逐字节相等 = 整字素丢弃、无半字）。门禁：
+  `scripts/check-duplication.sh` 规则 23（缩进入口单源 + 提示 ↔ 键表一致）。
+- **E3-T2 查找/替换/跳转腿（新增）**：`find matcher single source (E3-T2)`——
+  默认折叠 / smart-case 大写敏感 / 整词 / 不重叠 / 空查询零命中 / 上限截断 /
+  二分相交四态 + 指针形一致 / 字面量非正则 / 命中集直拼四态（首尾命中、删空、
+  同长、多字节增长）/ 行号解析五态 / 栏文八态；`filestate find state (E3-T2)`——
+  命中计数 / 当前索引就近 / 前后环绕与 caret 落点 / 单次替换（内容 + caret +
+  单撤销）/ 全部替换（计数 + 内容 + 单撤销）+ **全跨重置腿**（文档域行数 ==
+  行表、首行按新文分词、缩行 2→1 与撤销回 2 行）/ Ctrl+G clamp 三态 / Esc 复位
+  四清 / 空查询保持活动零命中；`editor page find bar (E3-T2)`——Ctrl+F 开栏 /
+  单行选区预填 / 增量计数 / Enter 提交 / F3 与 Shift+F3 环绕 / Ctrl+N·P /
+  Alt+W / Ctrl+H 两段 Tab / 单次与 Ctrl+Enter 全部替换 + 栏文 note / Ctrl+G
+  合法与非法 / Esc 两段 / 栏开 Ctrl+Z 直达撤销；`editor page find render
+  (E3-T2)`——命中轻 tint 与当前命中反色 / 命中签名变化使行缓存失效 / gutter
+  宽度三态（10k 行 6 列、下限 3、窄栏让位 0）与行号计数。PTY `editor-find`
+  （shipped `editor_probe` 真二进制：`find_hits` / `bar_ok` / `gutter_ok` /
+  `hit_ok` / `goto_ok` / `replace_all` / `undo_ok` 逐项自证 + 快照入仓）。
 - **保存形状腿（R27 新增）**：`file eol detect`（首个行尾胜出 / 无行尾缺省 LF /
   孤立 CR 识别）+ `file eol encode + bom apply`（feCrLf 加长、feCr 等长、feLf 与
   无 #10 零改写、BOM 恰一个）+ `filestate save shape roundtrip`（CRLF 无编辑
@@ -2520,6 +2749,263 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 - **门测**：`test_slash` 12/0/0（22 条 + 内建不可注销）、`test_app` 37/0/0
   （解析/命名/`/rewind` 0/2/坏值 effect）、`test_phase1` 225/0/0
   （CLI e2e 同源语义）。
+
+---
+
+## 48. E-EDITOR3 core 能力登记指针（E3-T10，2026-10-19）
+
+> 编辑器内核能力（Tab/多光标/折叠）登记、词表粒度决策（F17）、自动配对排除（F31）、`config.watcher`/`fs.watch` 消费时序裁决与 `SplitCommandLine` 收敛判据的单源 = [nextpas-core-bridge.md §6.12](../nextpas-core-bridge.md)（标记 `E3-CORE1`/`E3-CORE2`/`E3-DEC`）；本文件只留指针，不复制内容。
+
+---
+
+## 49. E3-T3 单源行渲染服务接口冻结（W1a，2026-10-19）
+
+> 冻结面：E-EDITOR3 T3-β 新单元 `code888.tui.rowrender`（W1b 实现）+ 两处单源收敛
+> （W1a 已落地）。冻结后签名只允许按「先改 Plan 再改代码」修订；W2a 迁移
+> （`render.pas` / `render.row.pas` / `session.editor`）以本清单为界。
+
+**A. 单源收敛（已落地）**
+
+```pascal
+{ code888.tui.editor.filestate.pas —— 行体零拷贝视图（不复制、不拥有；越界/空行 → nil/0） }
+procedure LineView(AIndex: Integer; out AP: PAnsiChar; out ALen: Integer);
+{ 升级面世代（行缓存键的源标识；无升级面 = 0） }
+function Gen: Int64;
+{ code888.tui.selection.pas —— 字节偏移 → 显示列（P/Len 面单源；字符串面 RowDisplayCol 转发） }
+function RowDisplayColP(AP: PAnsiChar; ALen, AByte: Integer): Integer;
+```
+
+**B. 行渲染服务（`code888.tui.rowrender`）**
+
+```pascal
+type
+  TTuiSelRun = record ColFrom, ColTo: Integer; end;   { 布局同 TScrollbackSelRun }
+  PTuiSelRun = ^TTuiSelRun;
+  TColMapArray = array of Integer;                    { 列映射复用池（同旧同名类型） }
+  TTuiRowSource = (rsEditor, rsScrollback);
+  TTuiRowView = record                                { 零拷贝行视图（借用，不拥有） }
+    P: PAnsiChar; Len: Integer;
+    Tokens: PTuiTokenSpan; TokCount: Integer;
+    SelRuns: PTuiSelRun; SelCount: Integer; SelHash: QWord;
+    Source: TTuiRowSource; SourceTag: Int64;
+    Lang: TLangId; TokGen: Int64;
+    TokId: Int64;                                      { token 池行身份（0 = 无身份 → 内容键） }
+    CaretByte: Integer;  { CaretByte: -1 = 本行无光标 }
+  end;
+  TTuiTokensInto = procedure(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
+    AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer; out ANeeded: Integer) of object;
+  TTuiRowCounters = record TokCalls, TokHits, RowHits, RowMiss: Int64; end;
+
+function TuiSelRunsHash(ARuns: PTuiSelRun; ACount: Integer): QWord;
+function TuiRowInvertStyle(const A: TStyle): TStyle;
+function TuiRowTokId(ABlock, ALine, ASeg: Integer): Int64;  { 块/行/段 → 池身份；ABlock<0 → 0 }
+procedure TuiRowWrite(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle; const APalette: array of TColor;
+  var AColMap: TColMapArray; AFill: Boolean);        { AWidth ≤ 0 = 整行映射（旧等价） }
+
+TRowRenderService = class
+  constructor Create(ATokens: TTuiTokensInto);       { nil = token 取 ALine.Tokens 视图 }
+  destructor Destroy; override;
+  function RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+    const ALine: TTuiRowView; ABase: TStyle; const APalette: array of TColor;
+    AFill: Boolean; ASkipReadback: Boolean = False): Boolean;  { True = 命中，不触缓冲 }
+  procedure Invalidate(ARow: Integer);
+  procedure InvalidateAll;                           { 行槽 + token 池作废，计数器清零 }
+  function Counters: TTuiRowCounters;
+end;
+```
+
+**C. 不变量（W2a 迁移的验收锚）**
+
+- 行缓存键 = 全部渲染输入（内容哈希/长度/选区哈希/光标字节/源域+源标识/语言/语法世代/
+  行身份/基底样式/调色板哈希/行号+原点+宽度+填充位）；键全等且缓冲回读一致才命中——
+  命中不触缓冲、不取 token、不算列映射，故命中可证字节等价。回读抽检列一律按
+  **缓冲绝对列**（`AX + 相对列`）采集与比对。
+- 选区优先（与旧 `RenderRow` 同序）：`SelCount > 0` 时走选区反色路径，token 仅供
+  无选区行分色；`lgNone` / 零 token 行的选区同样反色（禁被基底直写吞掉）。
+- token 池按**行身份**定集、集内 8 路键查（键含内容哈希/长度/语言/语法世代/源域/
+  源标识），集数单源 `CODE888_TUI_ROWTOKEN_CACHE_CAP`（`version.pas`），总入口 =
+  集数 × 8；`TokId = 0` 退化为内容键（同集 8 路共享）。可见行数 ≤ 集数时滚动回看
+  零供词；同集超路只按路轮转换出（正确性不变）。逐槽缓冲复用 → 稳态零堆分配
+  （探针判据 ①）。
+- token 供词上下文由调用方在 `RenderLine` 边界设置（编辑页 `FTokLine/FTokFrontier`
+  经 `RowTokensInto` 读；滚动页 `TokenizeLineInto` 无上下文）；渲染永不触发同步分词。
+- 列映射窗口只在 `AWidth > 0` 启用；`AWidth ≤ 0` 与旧 `RenderRow` 逐字节等价（等价安全网腿钉死）。
+- 一页一实例（滚动页 / 编辑页各自持有），跨页禁共享别名；缓冲回读兜底跨页覆写。
+
+**D. W2a 迁移落地（2026-10-19；A–C 冻结签名零改）**
+
+- 迁移面：编辑页 `TEditorPageCtl.PaintLine` 与滚动页 `TScrollbackRenderer.PaintContentRow`
+  都只经 `TRowRenderService.RenderLine` 绘行；`render.row.RenderRow` 只留兼容壳
+  （门测夹具），生产路径回退即红（`check-duplication` 规则 20b）。
+- 守护锚点（规则 21）：`PaintContentRow(` 恰 3 处（声明/实现/调用）；其实现体内
+  `FService.RenderLine(` 恰 1 处、禁 `TuiRowWrite(`/`TuiRowWriteMapped(`；`DoRender`
+  禁行服务/行写/选区哈希取值/文本回读（只留每帧编排）。
+- 编辑页禁令（规则 21 追加）：禁 `RenderRow(` / `TuiEditorLineTokens(` / `TokenizeLine(` /
+  `UpgradeTokens(`（token 取词只有 `RowTokensInto → render.EditorTokensInto` 一条路）、
+  禁 `TuiRowWrite(`/`TuiRowWriteMapped(` 直写、禁 core `LineStartByte(`/`LineEndByte(`
+  （整篇前缀走查）、禁第二套 `FRowCache`/`FTokenPool`/`FColMap`/`FCacheText`/`FViewCache`。
+- 逐行 token 世代（编辑热路径键）：`filestate.LineTokGen(Line)` = 该行**真正被升级面
+  分词过**的世代；`AcceptAdvance(AClean, ATokenizedTo)` 只递增
+  `[Frontier+1 .. min(AClean, ATokenizedTo)]`。冷开按 `HIGHLIGHT_SLICE` 块递增；
+  编辑后（`TokenRevision > 0`）泵改 1 行步进，故打字只失效光标行（`miss ≤
+  该行当帧视觉段数`，wrap 关恒 1），不用全局内容世代全屏失效。`TokenRevision`
+  保留为「是否有过内容改动」的泵步长判据；旧一参调用 `AcceptAdvance(AValue)`
+  由缺省 `ATokenizedTo=High(Integer)` 兼容。
+- 回读抽检边界：光标块由页面在 `RenderLine` 之后叠加（行外叠加），该行回读期望必然
+  不同 → 编辑页对光标行传 `ASkipReadback=True`（键即真）；查找帧的命中 tint 同属
+  行后叠加（`FFrameFind` 时全行键即真）；wrap 开非末视觉段的 `↪` 标记写在行体
+  末列、覆盖行服务捕获的探针格 → 该行同样键即真。其余行与滚动页照旧回读，跨页/
+  外部覆写由它们兜底。
+- 页面铺底与回读前提（E3-T6）：编辑页稳态帧不清正文行格（只铺头行/脚行/视口末行
+  以下），整块铺底只发生在开面/换手/尺寸变化首帧；若页面每帧整块清底，回读探针
+  每帧必失配（W6a 门测实测 2.1% → 修后 100%）。水平滚动左缘被上取整让出的列由
+  `PaintLine` 按 `MapCol − ColOff` 铺底（wrap 开恒 0，wrap 关 ≤1 列）。
+- 行清底：`TuiRowWriteMapped` 只清行体右侧尾段（`FillRowSpaces`，256 字 ASCII 块经
+  `SetStringP` 快道、零分配）；行体覆盖列由写段负责（宽字残留由 `TextSpanWriteRow`
+  的 Prepare 清理）。47×200 格冷开不再整行白扫两遍。
+- 开面路径：`filestate.Open` 用 `TStringView.IndexOf(#13)`（SIMD）判 CR 混排；先
+  `LineIndexBuildEditor` 建表、再按行数备好 `FTokGens`（排空期零重分配）。
+- 滚动页视图缓存：`EnsureView` / `MeasureViewShortfall` 按（视口高、行窗、折叠选项）
+  复用，`SameFoldOptions` 定序比较，失效走 `ViewCacheDrop`——稳态零重建。
+- 探针落点（`make e3t3-rowrender-probe`，判据 ①–⑤ + 网格）：稳态每帧堆分配 0；
+  两档整帧 p50 ≤ W0×0.6 且 max ≤16ms；键→帧；冷开总墙钟 min ≤ W0×0.8（min
+  抗共享宿主负载噪声，p50 仅报告）且
+  tick p99 ≤16ms；行缓存稳态命中率 ≥90% + 打字 1 键 miss ≤ 光标行视觉段数；
+  迁移前后 cell 网格逐字节相等（`--grid-expect`；W6a 起网格含 wrap 末列预留与
+  稳态清底策略变化，`C76D737B255E7F87` 为 E3-T6 真二进制实测基线）。
+
+---
+
+## 50. E3-T8 行装饰层与语法属性（W6b，2026-10-28）
+
+> 范围：E3-T8 收口四件——①行装饰六位（gutter 在场 / 当前行 tint / 查找命中 /
+> 缩进参考线 / 空白点 / 括号匹配 + 围栏行 tint）以**列区间**进入行视图并进
+> 缓存键；②变更标记（`filestate` 行级脏位 + gutter 末列 `▎`）；③括号配对纯消费
+> 面（caret 面缓存）；④围栏行语言名可见化（`lgFenceLine` 三段着色）。
+> 落点：`rowrender`（位/值/写路径/键）、`filestate`（变更位 + 括号缓存）、
+> `session.editor`（接线/优先级/开关）、`theme`/`render`/`syntax`（配色与显示语言）。
+> **不改**：`TEditorFile` 内容/撤销/保存语义、core、scrollback 行文本。
+
+**A. 冻结面（只增不删旧签名；旧调用零变化）**
+
+```pascal
+{ code888.tui.rowrender.pas }
+type
+  TTuiRowDecorFlag = (rdGutter, rdCurrentRow, rdHit, rdGuide, rdWhitespace, rdMatch, rdFence);
+  TTuiRowDecor = set of TTuiRowDecorFlag;
+  TTuiRowDecorStyle = record CurrentRow, Fence, Hit, HitCurrent,
+    Guide, Whitespace, Match: TStyle; end;
+function TuiRowDecorStyleFor(const T: TTuiTheme): TTuiRowDecorStyle;
+function TuiColInRuns(ACol: Integer; ARuns: PTuiSelRun; ACount, AColOff: Integer): Boolean;
+procedure TuiRowWriteDecor(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const APalette: array of TTuiSyntaxStyle;
+  const ADecorStyle: TTuiRowDecorStyle; var AColMap: TColMapArray; AFill: Boolean);
+{ TRowRenderService：装饰面重载（ADecorStyle 参与行键） }
+function RenderLine(ABuf: TBuffer; ARow, AX, AWidth: Integer;
+  const ALine: TTuiRowView; ABase: TStyle;
+  const APalette: array of TTuiSyntaxStyle;
+  const ADecorStyle: TTuiRowDecorStyle; AFill: Boolean;
+  ASkipReadback: Boolean = False): Boolean; overload;
+{ TTuiRowView 追加（缺省全 0 = 旧「无装饰」语义） }
+Decor: TTuiRowDecor; HitRuns: PTuiSelRun; HitCount, HitCur: Integer;
+MatchRuns: PTuiSelRun; MatchCount: Integer;
+```
+
+```pascal
+{ code888.tui.editor.filestate.pas —— 纯显示态（零 I/O、零线程） }
+function Changed(ARow: Integer): Boolean;                   { 越界 = False }
+function BracketMatchAtCaret(out AOpenRow, AOpenOfs, ACloseRow,
+  ACloseOfs: Integer): Boolean;
+const kEditorBracketScanMax = 262144;                       { 字节距离上限 }
+
+{ code888.tui.syntax.pas —— 围栏标记单源 + 显示语言 }
+function IsFenceMarkerLineP(AP: PAnsiChar; ALen: Integer): Boolean;
+TLangId = (..., lgFenceLine);                               { 渲染授予，升级面不产 }
+```
+
+**B. 不变量**
+
+1. **装饰进键**：行缓存键 = 旧键 ∪ `Decor` 位集 ∪ 装饰配色哈希 ∪ 命中/匹配列区间
+   与当前命中下标。装饰变化只失效受影响行（同帧装饰相等必命中）；同键必命中。
+2. **优先级唯一实现**（行写路径自内向外）：命中 > 选区 > 括号匹配 > 参考线/空白点
+   > 当前行 tint / 围栏 tint > 基底。命中与匹配以列区间进视图，**不再行后叠加**
+   （旧 `FFrameFind` 全行失效路径已删除）。
+3. **当前行 tint** = `RowFocus` 底 + 正文前景；光标块 = `TuiRowInvertStyle(CurrentRow)`
+   （Fg/Bg 互换）；选区反色只交换 Fg/Bg，语法属性位原样保留。
+4. **变更标记**：`TEditorFile.FChanged` 与行表等长（容量几何增长，逐键不重分配），
+   编辑经 `TEditorEditSpan` 增量维护（行数增减平移尾段），打开/保存成功/外部变更
+   接受即清零；与 `FDoc` 脏态机独立（后者管保存形状）。gutter 末列画 `▎`（U+258E），
+   颜色 `Info`。
+5. **括号匹配**：caret 右侧字节优先、左侧次之；沿镜像字节面扫描，距离超
+   `kEditorBracketScanMax` 按不配处理（行为确定、不阻塞渲染）；结果按
+   `(caret, 内容世代)` 缓存，每帧至多一次扫描；页面只画本行配对端（各 1 列）。
+6. **围栏行**：围栏状态机与语言名仍由 `FenceToggle`/`DetectFenceLanguage` 单源判定，
+   授予显示语言 `lgFenceLine`；tokenizer 三段着色（``` = `tkOperator`、语言名 =
+   `tkType`、尾注 = `tkText`）；scrollback 与编辑页同 token 面，底色轻 tint
+   （`ThemeStyleFenceTint`）。升级面不得产 `lgFenceLine`（`EditorTokensInto` 过滤）。
+7. **语法属性**：`TTuiSyntaxStyle.Bold/Italic/Underline` 落 cell 且进 token 池键与
+   行键（逐位改属性必 miss、同键必命中）；`ThemeValidate` 对比度只取 Fg，属性全开
+   不触发 hard 门。
+8. **开关（本轮 env，构造读一次）**：`CODE888_TUI_EDITOR_GUIDES=0` 关缩进参考线
+   （默认开）、`CODE888_TUI_EDITOR_WHITESPACE=1` 开空白点（默认关）。遗留：这两项与
+   边距/gutter/行号模式/`tab_width`/cursorline 等应收敛为 `tui.editor.*` 配置键
+   （可定制层，未落地）。
+
+**C. 门测与证据（W6b 实测，2026-10-28）**
+
+- `test_editor` **64/0/0**（+3 腿：`editor changed marks (E3-T8)` /
+  `editor bracket match (E3-T8)` / `editor page decor (E3-T8)`）。
+- `test_rowrender` **16/0/0**（+6 腿：syntax attributes render / cache key、
+  selection invert keeps attributes、row decor glyphs / priority / cache key）。
+- `test_render` **35/0/0**（围栏行三段着色与块首回看）、`test_tui_syntax` **15/0/0**
+  （`fence line tokens (E3-T8)`）、`test_tui_theme` **90/0/0**（属性表 + fg-only 校验）。
+- `make test-tui` 全量套件绿（32 套件，见 `progress.md` R868 三数）。
+- 探针 `make e3t8-decor-probe`：`e3t8_decor_probe=PASS rows=200 visible=28
+  warm_miss=0 down_miss=2 up_miss=2`（判据：稳态预热 0 miss、光标上下各 ≤3）。
+- 模块边界：`filestate` 仍零 I/O/零 port；新面只经既有窄口；`rowrender` 不认识主题单元
+  （配色由调用方构值）。
+
+**D. 已知边界**
+
+- 行装饰覆盖编辑页六位；scrollback 只消费围栏 tint 与语法属性 token。
+- **撤销不撤行标记**：`Changed` 语义 = 「相对上次落盘变过的行」，撤销/重做同为编辑路径，
+  已标行保持已标（保存成功才全清）；宁可多标，不误报干净。
+- 行表与变更位对不上（未经 `NoteEdited` 的路径）时**整表重置为干净**：宁可少标，不误导。
+
+---
+
+## 51. E3-T9 大粘贴成本裁决（先测后判；W6c，2026-10-29）
+
+**A. 裁决**：编辑页大粘贴**不引入占位机制**。`TEditorFile.PasteAtCaret` 维持直插
+（`FEditor.PasteText` + 单撤销步），拒绝上限仍由 `CODE888_TUI_CLIP_PASTE_MAX_BYTES`
+在 `session.paste` 执行。`code888.tui.editor.paste` 纯面（`PasteNeedsPlaceholder` /
+`PastePlaceholderText` / `PasteExpand`）**保留为测试面**：生产零消费，不删、不接线。
+
+**B. 证据**（`probes/e3t9_paste_probe.lpr`，真 `TEditorFile.Open/PasteAtCaret`，7 轮；
+`make e3t9-paste-probe`；日志 `build/logs/e3t9-paste.log`）：
+
+| case | bytes | min | p50 |
+|---|---|---|---|
+| 4 KiB 进 244 KiB（10k 行） | 4087 | 444 µs | 453 µs |
+| 512 KiB 进 244 KiB | 524275 | 9696 µs | 9802 µs |
+| 512 KiB 进空文件 | 524275 | 8691 µs | 8729 µs |
+
+判据 = 单帧预算 16 ms；三档全部通过（最坏 p50 9.80 ms，余量约 6.2 ms）。首轮同码
+p50 9.90 / 8.86 ms（两轮摆动 <2%）。
+
+**C. 否决理由（收益-风险）**：占位机制的唯一收益是把一次 ≥4096B 的插入推迟到保存时，
+而实测该插入已在帧预算内；代价是三条数据安全面：① 占位符与原文的原子性（崩溃/强退时
+pending 表与缓冲区不同步）；② 撤销/重做跨越占位插入时产生孤儿占位或原文重复展开；
+③ 保存前展开失败必须新增 fail-closed 语义（拒绝保存），与既有 bak/影子撤销的交互面
+扩大。按「先测后判」原则，实测不成立即不落码。
+
+**D. 复评条件**：若将来单次粘贴成本 p50 超 16 ms（行表/语法行数组结构变化，或阈值上调到
+MiB 级），重开本裁决——探针先行，再决定占位或异步插入。
+
+**E. 不变**：`test_editor` 纯面腿（阈值/构造/展开）继续守 `editor.paste`；
+`PasteAtCaret` 对外语义与页脚提示不变。
 
 ---
 

@@ -108,11 +108,15 @@ type
     State: TReqSpanState; { S46：请求终态（header 字形 + 未来渐进弱化依据） }
   end;
 
+  { 折叠 span 数组单源：record 字段与 view.fold 的返回/复用参数同型，
+    跨单元 var 传递不产生异构数组类型。 }
+  TTreeFoldSpanArray = array of TTreeFoldSpan;
+
   TScrollbackFoldOptions = record
     ToolResultRows: Integer;
     GroupMax: Integer;
     Expanded: array of Int64;
-    TreeSpans: array of TTreeFoldSpan;
+    TreeSpans: TTreeFoldSpanArray;
     function IsExpanded(AIndex: Integer): Boolean;
   end;
 

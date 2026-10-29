@@ -80,6 +80,14 @@ procedure SelLine(const ALine: string; out AStart, ALen: Integer);
   **切点落在宽字符内部时向前（高字节）取整**：半截字符不能当起点。 }
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;
 
+{ `BytePosForCol` 的 P/Len 面（零拷贝；编辑页鼠标落点/选区端点用行视图
+  指针直接换算，不先构造行字符串）。ACol 按 [0, 行宽] 夹紧语义与字符串面
+  逐字节相同：ACol ≤ 0 → 0；超宽 → ALen。 }
+function BytePosForColP(AP: PAnsiChar; ALen, ACol: Integer): Integer;
+
+{ `BytePosAfterCol` 的 P/Len 面（零拷贝；水平滚动左缘按字素上取整）。 }
+function BytePosAfterColP(AP: PAnsiChar; ALen, ACol: Integer): Integer;
+
 { 字节偏移 → 显示列（BytePosForCol 的逆映射）。ABytePos 落在字符内部时
   **向下取整**到前一个 grapheme 边界——半个字符没有列号可言。
   双击选词/选行走这条路：SelWord/SelLine 出的是**字节**范围，选区坐标是
@@ -99,9 +107,42 @@ function BytePosAfterCol(const S: AnsiString; ACol: Integer): Integer;
 function RowDisplayStep(AStr: PAnsiChar; ALen, APos: Integer;
   out ABytes, AWidth: Integer): Boolean;
 
+{ 字节偏移 → 显示列（P/Len 面单源，零拷贝；字符串面 `RowDisplayCol` 转发
+  至此）。AByte 按 [0, ALen] 夹紧；ALen = 0 时 AP 可为 nil（不读）。 }
+function RowDisplayColP(AP: PAnsiChar; ALen, AByte: Integer): Integer;
+
 { 字节偏移 → 显示列（RowDisplayStep 累加）。AByte 按 [0, len] 夹紧；
   落字素内部时向上取整到该字素末端列（调用方应传字素边界）。 }
 function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
+
+type
+  { 软换行段起点（字节偏移，升序；[0] 恒 0）。复用调用方容量，稳态零分配。
+    E3-T6 起归本单元（宽度步进单源的同一坐标面）：行渲染服务与编辑态映射
+    共用一套断点算法，避免 feature → view 新边。 }
+  TTuiWrapBreaks = array of Integer;
+
+{ 软换行断点纯算法（E3-T6）：按显示列宽 ACols 求各段起始字节偏移，单遍走
+  `RowDisplayStep`。返回段数（≥1；空行 = 1 段）；ABreaks[0] = 0、升序、
+  数组容量 ≥ 返回值。断点只落字素边界；单字素本身宽于 ACols 时独占一段
+  （不产空段）；ACols <= 0 → 单段。`AColStarts[i]` = 第 i 段起点在本行内的
+  绝对显示列（续行渲染与列滚动共用同一列坐标）。
+  AMaxSegs > 0 → 至多产出 AMaxSegs+1 个起点即停（大行首屏只付可见宽）：
+  返回 AMaxSegs+1 时末段区间不可信，调用方只应渲染前 AMaxSegs 段。 }
+function TuiWrapBreaksCols(AP: PAnsiChar; ALen, ACols: Integer;
+  var ABreaks, AColStarts: TTuiWrapBreaks; AMaxSegs: Integer = 0): Integer;
+
+{ 字节面（不建列数组）：语义同 `TuiWrapBreaksCols`。 }
+function TuiWrapBreaks(AP: PAnsiChar; ALen, ACols: Integer;
+  var ABreaks: TTuiWrapBreaks; AMaxSegs: Integer = 0): Integer;
+
+{ 取第 ASeg 段字节区间 [AStartByte, AEndByte)：段 i 终点 = 段 i+1 起点，
+  末段终点 = ALen；ASeg 越界 → [ALen, ALen)（空段）。 }
+procedure TuiWrapSegment(const ABreaks: TTuiWrapBreaks; ASegCount,
+  ALen, ASeg: Integer; out AStartByte, AEndByte: Integer);
+
+{ 字节偏移 → 段号（二分查找；结果夹紧到 [0, ASegCount-1]）。 }
+function TuiWrapSegOf(const ABreaks: TTuiWrapBreaks; ASegCount,
+  AByte: Integer): Integer;
 
 implementation
 
@@ -183,41 +224,49 @@ begin
   Result := True;
 end;
 
-function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
+function RowDisplayColP(AP: PAnsiChar; ALen, AByte: Integer): Integer;
 var
-  LLen, LPos, LStepB, LStepW: Integer;
+  LPos, LStepB, LStepW: Integer;
 begin
-  LLen := System.Length(AText);
   if AByte < 0 then
     AByte := 0
-  else if AByte > LLen then
-    AByte := LLen;
+  else if AByte > ALen then
+    AByte := ALen;
   Result := 0;
   LPos := 0;
   while LPos < AByte do
   begin
-    if not RowDisplayStep(PAnsiChar(AText), LLen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
       Break;
     Inc(LPos, LStepB);
     Inc(Result, LStepW);
   end;
 end;
 
+function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
+begin
+  Result := RowDisplayColP(PAnsiChar(AText), System.Length(AText), AByte);
+end;
+
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;
+begin
+  Result := BytePosForColP(PAnsiChar(S), System.Length(S), ACol);
+end;
+
+function BytePosForColP(AP: PAnsiChar; ALen, ACol: Integer): Integer;
 var
-  LPos, LWidth, LLen, LStepB, LStepW: Integer;
+  LPos, LWidth, LStepB, LStepW: Integer;
 begin
   Result := 0;
-  if (ACol <= 0) or (System.Length(S) = 0) then
+  if (ACol <= 0) or (ALen <= 0) or (AP = nil) then
     Exit;
   { 单遍线性：逐显示步进累宽，宽超限即停（与二分语义等价，结果恒落 grapheme 边界；
     tab 记 CODE888_TUI_TAB_WIDTH 列——R27 单源，与渲染列映射同口径） }
-  LLen := System.Length(S);
   LPos := 0;
   LWidth := 0;
-  while LPos < LLen do
+  while LPos < ALen do
   begin
-    if not RowDisplayStep(PAnsiChar(S), LLen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
       Break;
     if LWidth + LStepW > ACol then
       Break;
@@ -254,18 +303,22 @@ begin
 end;
 
 function BytePosAfterCol(const S: AnsiString; ACol: Integer): Integer;
+begin
+  Result := BytePosAfterColP(PAnsiChar(S), System.Length(S), ACol);
+end;
+
+function BytePosAfterColP(AP: PAnsiChar; ALen, ACol: Integer): Integer;
 var
-  LPos, LWidth, LLen, LStepB, LStepW: Integer;
+  LPos, LWidth, LStepB, LStepW: Integer;
 begin
   Result := 0;
-  if (ACol <= 0) or (System.Length(S) = 0) then
+  if (ACol <= 0) or (ALen <= 0) or (AP = nil) then
     Exit;
-  LLen := System.Length(S);
   LPos := 0;
   LWidth := 0;
-  while LPos < LLen do
+  while LPos < ALen do
   begin
-    if not RowDisplayStep(PAnsiChar(S), LLen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
       Break;
     if LWidth + LStepW > ACol then
     begin
@@ -459,6 +512,141 @@ begin
     Exit;   { 起点非词（空白/标点）→ 空词，沿旧语义 }
   end;
   ALen := LPos - AStart;
+end;
+
+{ 断点表扩容：只为写入下标 AIndex 服务；容量翻倍复用（稳态零分配）。 }
+procedure WrapReserve(var AArr: TTuiWrapBreaks; AIndex: Integer);
+var
+  LCap: Integer;
+begin
+  LCap := System.Length(AArr);
+  if AIndex < LCap then
+    Exit;
+  if LCap < 8 then
+    LCap := 8;
+  while LCap <= AIndex do
+    LCap := LCap * 2;
+  System.SetLength(AArr, LCap);
+end;
+
+{ 单遍断点扫描（两个公开面的共同实现）：AWantCols 时同步写段起点绝对列。
+  AMaxSegs > 0 → 首次超出即停（返回 AMaxSegs+1 个起点，末段区间不可信）。 }
+function WrapScan(AP: PAnsiChar; ALen, ACols: Integer; AMaxSegs: Integer;
+  var ABreaks, AColStarts: TTuiWrapBreaks; AWantCols: Boolean): Integer;
+var
+  LPos, LStepB, LStepW, LSegW, LCount, LCol: Integer;
+begin
+  if (AP = nil) or (ALen < 0) then
+    ALen := 0;
+  LCount := 1;
+  LCol := 0;
+  WrapReserve(ABreaks, 0);
+  ABreaks[0] := 0;
+  if AWantCols then
+  begin
+    WrapReserve(AColStarts, 0);
+    AColStarts[0] := 0;
+  end;
+  if (ALen > 0) and (ACols > 0) then
+  begin
+    LPos := 0;
+    LSegW := 0;
+    while LPos < ALen do
+    begin
+      if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
+        Break;
+      { 段首（LSegW = 0）不断：宽于 ACols 的单字素独占一段，不产空段 }
+      if (LSegW > 0) and (LSegW + LStepW > ACols) then
+      begin
+        WrapReserve(ABreaks, LCount);
+        ABreaks[LCount] := LPos;
+        if AWantCols then
+        begin
+          WrapReserve(AColStarts, LCount);
+          AColStarts[LCount] := LCol;
+        end;
+        Inc(LCount);
+        LSegW := 0;
+        if (AMaxSegs > 0) and (LCount > AMaxSegs) then
+          Exit(LCount);
+      end;
+      Inc(LSegW, LStepW);
+      Inc(LCol, LStepW);
+      Inc(LPos, LStepB);
+    end;
+  end;
+  Result := LCount;
+end;
+
+function TuiWrapBreaksCols(AP: PAnsiChar; ALen, ACols: Integer;
+  var ABreaks, AColStarts: TTuiWrapBreaks; AMaxSegs: Integer): Integer;
+begin
+  Result := WrapScan(AP, ALen, ACols, AMaxSegs, ABreaks, AColStarts, True);
+end;
+
+function TuiWrapBreaks(AP: PAnsiChar; ALen, ACols: Integer;
+  var ABreaks: TTuiWrapBreaks; AMaxSegs: Integer): Integer;
+var
+  LUnused: TTuiWrapBreaks;
+begin
+  LUnused := nil;
+  Result := WrapScan(AP, ALen, ACols, AMaxSegs, ABreaks, LUnused, False);
+end;
+
+procedure TuiWrapSegment(const ABreaks: TTuiWrapBreaks; ASegCount,
+  ALen, ASeg: Integer; out AStartByte, AEndByte: Integer);
+var
+  LStart, LEnd: Integer;
+begin
+  if ALen < 0 then
+    ALen := 0;
+  { 越界段 = 行尾空段；数组短于声明段数时同样不越界读 }
+  if (ASegCount < 1) or (ASeg < 0) or (ASeg >= ASegCount) or
+    (ASeg >= System.Length(ABreaks)) then
+  begin
+    AStartByte := ALen;
+    AEndByte := ALen;
+    Exit;
+  end;
+  LStart := ABreaks[ASeg];
+  if LStart < 0 then
+    LStart := 0
+  else if LStart > ALen then
+    LStart := ALen;
+  if ASeg + 1 < ASegCount then
+    LEnd := ABreaks[ASeg + 1]
+  else
+    LEnd := ALen;
+  if LEnd < LStart then
+    LEnd := LStart
+  else if LEnd > ALen then
+    LEnd := ALen;
+  AStartByte := LStart;
+  AEndByte := LEnd;
+end;
+
+function TuiWrapSegOf(const ABreaks: TTuiWrapBreaks; ASegCount,
+  AByte: Integer): Integer;
+var
+  LLo, LHi, LMid, LCount: Integer;
+begin
+  LCount := ASegCount;
+  if LCount > System.Length(ABreaks) then
+    LCount := System.Length(ABreaks);
+  if LCount < 1 then
+    Exit(0);
+  { 找最后一个起点 <= AByte 的段：负字节落段 0，行尾/越界落末段 }
+  LLo := 0;
+  LHi := LCount - 1;
+  while LLo < LHi do
+  begin
+    LMid := (LLo + LHi + 1) div 2;
+    if ABreaks[LMid] <= AByte then
+      LLo := LMid
+    else
+      LHi := LMid - 1;
+  end;
+  Result := LLo;
 end;
 
 end.

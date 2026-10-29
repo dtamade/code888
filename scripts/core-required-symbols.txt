@@ -40,6 +40,7 @@ unit nextpas.core.text.compare;	-	比较
 unit nextpas.core.text.format;	-	格式化
 unit nextpas.core.text.grapheme;	-	字素簇
 unit nextpas.core.text.unicode;	-	Unicode 属性
+unit nextpas.core.text.unicode.casefold;	-	大小写映射（E3-T5 行命令切大小写单源）
 unit nextpas.core.text.utf8;	-	UTF-8 编解码
 unit nextpas.core.text.wildmatch;	-	通配匹配
 unit nextpas.core.text.strings;	-	字符串工具
@@ -124,6 +125,7 @@ unit nextpas.core.tui.ansi;	-	ANSI 序列
 ## 6. 最新消费面（符号级；第 2 列＝该符号在 core 的引入提交，advisory 追溯用）
 ##    这些是 app 侧真实调用点，也是跨仓最易漂移的一层（core 改签名/删符号 → app 编译红）。
 TEditorEditSpan	70454bbfcb 2026-10-16	编辑器编辑区间（R37/R38 接线面；本轮实测缺口就是它）
+MoveTo	a511bb7fa0 2026-08-17	光标按字节偏移定位（E3-T2 Ctrl+G 跳转行的落地入口）
 TokenizeLine	7fdcbc25d2 2026-10-18	语法高亮逐行分词
 TMarkdownHighlighter	7fdcbc25d2 2026-10-18	Markdown 高亮引擎
 TUnifiedDiffHighlighter	7fdcbc25d2 2026-10-18	统一 diff 高亮引擎
@@ -153,3 +155,9 @@ IGitRepository	-	git 接口
 TGitDiff	-	git diff 载体
 MessageText	-	消息文本提取
 ECore	-	core 异常基类
+unit nextpas.core.fs.watch;	-	外部变更观察 facade（T7 首选面；tick 驱动 Poll 超时 0）
+IFsWatcher	-	观察器接口（Add/Remove/Poll/Close）
+NewFsWatcher	-	观察器构造（懒建，零新线程）
+TFsWatchEvent	-	观察事件载体（Kind/Name/IsDir）
+UndoBytes	-	撤销/重做史驻留字节（E3-T7 页脚可用性反馈）
+ReadFile	-	整文件字节读取（E3-T7 保存前备份侧写）

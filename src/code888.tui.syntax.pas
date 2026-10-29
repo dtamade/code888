@@ -10,7 +10,7 @@ unit code888.tui.syntax;
  * 一期矩阵（E-EDITOR2 T3 立，R38 扩至 9 语言）：diff/markdown 自 R37 core
  * 引擎（`7fdcbc25d2`）+ R38 双面覆盖——首屏按行级构造近似（diff 行首形状
  * 定角色、markdown 行级构造；行内强调与围栏内态留升级面，收敛纠正），
- * 升级面对位 core 真引擎（逐行语义见 TokenizeDiffLine/TokenizeMdLine 头注）。
+ * 升级面对位 core 真引擎（逐行语义见 TokenizeDiffLineInto/TokenizeMdLineInto 头注）。
  * 跨行策略：本单元逐行无状态（首屏近似）；块内保 /
  * 跨块不保由文档域升级面承担（code888.tui.editor.highlight 头注）。
  * yaml 不借 toml 引擎（`key =` 与 `key:` 语义不同；错位裁决书面行见
@@ -43,9 +43,18 @@ type
   end;
   TTuiTokenArray = array of TTuiToken;
 
-  { 语言 id（无序列化、无按序号索引——增删成员安全；顺序 = 一期矩阵序） }
+  { Into 面 token 视图（E3-T3）：与 `TTuiToken` **同布局**（别名，不另立第二份
+    结构——Move 可整段搬运，9 值词表单源）。`PTuiTokenSpan` 指向调用方缓冲
+    （栈或服务池），供 `TokenizeLineInto` 零分配填充。 }
+  TTuiTokenSpan = TTuiToken;
+  PTuiTokenSpan = ^TTuiToken;
+
+  { 语言 id（无序列化、无按序号索引——增删成员安全；顺序 = 一期矩阵序）
+    lgFenceLine = E3-T8 围栏行（``` 行）专用着色 id：与 lgMermaidQuiet 同属
+    「渲染授予」的显示语言（不是内容语言），由 render 的围栏行判定授予，
+    升级面不使用（COB 消费者按 HasUpgrade 语言现货过滤）。 }
   TLangId = (lgNone, lgDiff, lgShell, lgJSON, lgYaml, lgToml, lgPascal, lgPython,
-    lgMarkdown, lgMermaidQuiet);
+    lgMarkdown, lgMermaidQuiet, lgFenceLine);
 
 const
   { 刀 39：mermaid affordance 行标签字节长（'◇ mermaid' = 3+1+7）。
@@ -56,12 +65,27 @@ const
 { 围栏检测：```lang 首行 → 语言（无 → lgNone） }
 function DetectFenceLanguage(const AFirstLine: string): TLangId;
 
+{ 围栏标记行判定（零分配 P 面）：行首可空、随后三反引号即真。与
+  `DetectFenceLanguage` 同一标记口径——编辑器逐行可见化复用，
+  scrollback 的围栏状态机亦以此为准。 }
+function IsFenceMarkerLineP(AP: PAnsiChar; ALen: Integer): Boolean;
+
 { 工具/文件名检测（UX §2.2：bash→shell，read/write *.json→json，git diff→diff） }
 function DetectLanguageByTool(const AToolName, AFileName: string): TLangId;
 
 { 行 token 化（每行独立、无跨行状态——首屏近似；跨行字符串不做——流式
-  行级语义。块内保 / 跨块不保由升级面承担，见 editor.highlight 头注） }
+  行级语义。块内保 / 跨块不保由升级面承担，见 editor.highlight 头注）。
+  本函数是 `TokenizeLineInto` 的字符串面薄包装（栈缓冲 + 超帽精确重放），
+  逐字节等价；渲染热路径走 Into 面（零分配）。 }
 function TokenizeLine(const ALine: string; ALang: TLangId): TTuiTokenArray;
+
+{ 行 token 化（P 面单源，**零分配**）：`AP[0..ALen-1]` 为行字节（不含行尾符；
+  ALen = 0 时 AP 可为 nil）。token 写入 `AOut[0..ACap-1]`，返回写入个数；
+  `ANeeded` = 完整 token 数——超帽时只计数不写（按 ANeeded 精确重放即可拿全，
+  输出永不截断）。`ByteFrom` 0 基字节偏移、`ByteLen` 字节长（与 `TokenizeLine`
+  同域）。 }
+function TokenizeLineInto(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
+  AOut: PTuiTokenSpan; ACap: Integer; out ANeeded: Integer): Integer;
 
 { 关键字集合 }
 function LangName(ALang: TLangId): string;
@@ -86,6 +110,20 @@ begin
   end;
 end;
 
+function IsFenceMarkerLineP(AP: PAnsiChar; ALen: Integer): Boolean;
+var
+  LI: Integer;
+begin
+  Result := False;
+  if (AP = nil) or (ALen < 3) then
+    Exit;
+  LI := 0;
+  while (LI < ALen) and (AP[LI] = ' ') do
+    Inc(LI);
+  Result := (ALen - LI >= 3) and (AP[LI] = '`') and (AP[LI + 1] = '`') and
+    (AP[LI + 2] = '`');
+end;
+
 function DetectFenceLanguage(const AFirstLine: string): TLangId;
 var
   LTrim: string;
@@ -93,13 +131,13 @@ var
   I: Integer;
 begin
   Result := lgNone;
+  if not IsFenceMarkerLineP(PAnsiChar(AFirstLine), System.Length(AFirstLine)) then
+    Exit;
   LTrim := AFirstLine;
   I := 1;
   while (I <= System.Length(LTrim)) and (LTrim[I] = ' ') do
     Inc(I);
   LTrim := System.Copy(LTrim, I, 60);
-  if System.Copy(LTrim, 1, 3) <> '```' then
-    Exit;
   { 本单元三处折叠均走 core.text.conv：ASCII-only、locale 无关（非 ASCII
     字节原样保留，围栏标签/工具名/文件名可含任意字节）——与旧 RTL 逐字节
     一致，256 单字节 + 65536 字节对零差分见 probes/t7_system_fold_probe.lpr }
@@ -167,61 +205,93 @@ begin
     Exit(lgDiff);
 end;
 
-{ 关键字判断（语言关键字表） }
-function IsKeyword(const AWord: string; ALang: TLangId): Boolean;
+{ ===== E3-T3 W1：行 token 化单源（P/Len 面，零分配） =====
+  本单元全部行 token 化实现都在 P/Len 面：`AP[0..ALen-1]` 即行字节（不含
+  行尾符；ALen = 0 时 AP 可为 nil），token 经 `SinkPush` 写入调用方缓冲——
+  不分配行字符串、不分配 token 数组。字符串面 `TokenizeLine` 是薄包装
+  （栈缓冲 + 超帽精确重放），对外行为逐字节不变。 }
+
+type
+  { 输出汇：满帽只计数不写。`Written` = 实际写入数、`Needed` = 完整 token 数；
+    超帽时调用方按 `Needed` 精确重放即可拿全（输出永不截断）。 }
+  TTuiTokSink = record
+    Out: PTuiTokenSpan;
+    Cap: Integer;
+    Written: Integer;
+    Needed: Integer;
+  end;
+
+{ 入流一个 token（空区间不入流——同旧 `AddToken` 判据；超帽只计数不写） }
+procedure SinkPush(var S: TTuiTokSink; AFrom, ALen: Integer;
+  AKind: TTuiTokenKind); inline;
+begin
+  if ALen <= 0 then
+    Exit;
+  Inc(S.Needed);
+  if S.Written >= S.Cap then
+    Exit;
+  S.Out[S.Written].ByteFrom := AFrom;
+  S.Out[S.Written].ByteLen := ALen;
+  S.Out[S.Written].Kind := AKind;
+  Inc(S.Written);
+end;
+
+{ 字节区段 ≡ 字面串（AFrom 为 1-based 列；逐字节、大小写敏感） }
+function PEqSpanLit(AP: PAnsiChar; AFrom, ALen: Integer;
+  const ALit: string): Boolean;
+var
+  I: Integer;
+begin
+  if System.Length(ALit) <> ALen then
+    Exit(False);
+  for I := 1 to ALen do
+    if AP[AFrom + I - 2] <> ALit[I] then
+      Exit(False);
+  Result := True;
+end;
+
 const
-  LShellKeys: array[0..13] of string =
+  { 关键字表（原 `IsKeyword` 内部常量上提单源，P 面与字符串面共用一份）。
+    线性扫描 ≤16 项快于哈希，刻意不用哈希；比较大小写敏感——与升级面
+    core 同口径：'Begin' 不是关键字。 }
+  kShellKeys: array[0..13] of string =
     ('if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'do', 'done',
      'case', 'esac', 'function', 'in', 'return');
-  LJsonKeys: array[0..0] of string = ('');
-  LPascalKeys: array[0..15] of string =
+  kJsonKeys: array[0..0] of string = ('');
+  kPascalKeys: array[0..15] of string =
     ('begin', 'end', 'procedure', 'function', 'var', 'type', 'if', 'then',
      'else', 'while', 'do', 'for', 'to', 'downto', 'uses', 'const');
-  LPythonKeys: array[0..15] of string =
+  kPythonKeys: array[0..15] of string =
     ('def', 'return', 'if', 'elif', 'else', 'for', 'while', 'import',
      'from', 'class', 'try', 'except', 'finally', 'with', 'as', 'lambda');
+
+{ 关键字判断（语言关键字表，P 面） }
+function IsKeywordP(AP: PAnsiChar; AFrom, ALen: Integer;
+  ALang: TLangId): Boolean;
 var
   I: Integer;
 begin
   case ALang of
     lgShell:
-      for I := 0 to High(LShellKeys) do
-        if AWord = LShellKeys[I] then
+      for I := 0 to High(kShellKeys) do
+        if PEqSpanLit(AP, AFrom, ALen, kShellKeys[I]) then
           Exit(True);
     lgJSON:
-      for I := 0 to High(LJsonKeys) do
-        if AWord = LJsonKeys[I] then
+      for I := 0 to High(kJsonKeys) do
+        if PEqSpanLit(AP, AFrom, ALen, kJsonKeys[I]) then
           Exit(True);
     lgPascal:
-      for I := 0 to High(LPascalKeys) do
-        if AWord = LPascalKeys[I] then
+      for I := 0 to High(kPascalKeys) do
+        if PEqSpanLit(AP, AFrom, ALen, kPascalKeys[I]) then
           Exit(True);
     lgPython:
-      for I := 0 to High(LPythonKeys) do
-        if AWord = LPythonKeys[I] then
+      for I := 0 to High(kPythonKeys) do
+        if PEqSpanLit(AP, AFrom, ALen, kPythonKeys[I]) then
           Exit(True);
   else
     ; { 其余语言无关键字表 → False }
   end;
   Result := False;
-end;
-
-{ 追加一个 token（跳过空区间；容量倍增均摊 O(1)，调用方收尾定长。
-  关键字表 ≤16 项，线性扫描快于哈希，刻意不用哈希） }
-procedure AddToken(var A: TTuiTokenArray; var AN: Integer; AFrom, ALen: Integer;
-  AKind: TTuiTokenKind);
-begin
-  if ALen <= 0 then
-    Exit;
-  if AN = System.Length(A) then
-    if System.Length(A) = 0 then
-      SetLength(A, 8)
-    else
-      SetLength(A, System.Length(A) * 2);
-  A[AN].ByteFrom := AFrom;
-  A[AN].ByteLen := ALen;
-  A[AN].Kind := AKind;
-  Inc(AN);
 end;
 
 { 词字符（ASCII 字母数字下划线） }
@@ -231,17 +301,26 @@ begin
     ((C >= '0') and (C <= '9')) or (C = '_');
 end;
 
+{ 操作符字符（紧凑标点串；Pascal := 等）。原实现入口判与 run 扫描各写一份
+  16 字面量表，W1 上提单源（同集合，逐字节等价） }
+function IsOpCh(C: AnsiChar): Boolean; inline;
+begin
+  Result := (C = '=') or (C = ':') or (C = '<') or (C = '>') or (C = '+') or
+    (C = '-') or (C = '*') or (C = '/') or (C = '&') or (C = '|') or
+    (C = '!') or (C = '~') or (C = '%') or (C = '^') or (C = '@') or (C = '$');
+end;
+
 { TOML 键判定：词后跳空格/制表遇 '=' 即键名（镜像 core `cdToml` 同判据，
   首屏与升级对同一行判键一致）。YAML 不适用（'key:' 冒号语义）——
   错位裁决见 editor.highlight.EditorHighlighterFor 书面行。 }
-function TomlKeyFollows(const ALine: string; ALen, AFrom: Integer): Boolean;
+function TomlKeyFollowsP(AP: PAnsiChar; ALen, AFrom: Integer): Boolean;
 var
   I: Integer;
 begin
   I := AFrom;
-  while (I <= ALen) and ((ALine[I] = ' ') or (ALine[I] = #9)) do
+  while (I <= ALen) and ((AP[I - 1] = ' ') or (AP[I - 1] = #9)) do
     Inc(I);
-  Result := (I <= ALen) and (ALine[I] = '=');
+  Result := (I <= ALen) and (AP[I - 1] = '=');
 end;
 
 { --- diff 首屏（R38）：core `DiffTokenizeLine` 的无状态子集 ---
@@ -255,76 +334,73 @@ end;
   必然面，书面在案。 }
 
 { 行首前缀匹配（逐字节；git 元数据行恒小写，大小写敏感同 core） }
-function DiffLineHasPrefix(const ALine: string; const APrefix: string): Boolean;
+function LineHasPrefixP(AP: PAnsiChar; ALen: Integer;
+  const APrefix: string): Boolean;
 begin
-  Result := (System.Length(ALine) >= System.Length(APrefix)) and
-    (System.Copy(ALine, 1, System.Length(APrefix)) = APrefix);
+  Result := (System.Length(APrefix) <= ALen) and
+    PEqSpanLit(AP, 1, System.Length(APrefix), APrefix);
 end;
 
-function DiffLineHasAnyPrefix(const ALine: string;
+function LineHasAnyPrefixP(AP: PAnsiChar; ALen: Integer;
   const APrefixes: array of string): Boolean;
 var
   I: Integer;
 begin
   for I := 0 to High(APrefixes) do
-    if DiffLineHasPrefix(ALine, APrefixes[I]) then
+    if LineHasPrefixP(AP, ALen, APrefixes[I]) then
       Exit(True);
   Result := False;
 end;
 
-function TokenizeDiffLine(const ALine: string): TTuiTokenArray;
+procedure TokenizeDiffLineInto(AP: PAnsiChar; ALen: Integer; var S: TTuiTokSink);
 var
-  LLen, LN, LI, LJ: Integer;
+  LI, LJ: Integer;
 begin
-  Result := nil;
-  LN := 0;
-  LLen := System.Length(ALine);
-  if LLen = 0 then
+  if ALen = 0 then
     Exit;
-  if DiffLineHasAnyPrefix(ALine, ['diff --git', 'diff --cc', 'diff --combined']) then
-    AddToken(Result, LN, 0, LLen, tkType)
-  else if (LLen >= 2) and (ALine[1] = '@') and (ALine[2] = '@') then
+  if LineHasAnyPrefixP(AP, ALen, ['diff --git', 'diff --cc', 'diff --combined']) then
+    SinkPush(S, 0, ALen, tkType)
+  else if (ALen >= 2) and (AP[0] = '@') and (AP[1] = '@') then
   begin
     { hunk 头：闭合 `@@` 本体 tkType、其后段节标题 tkComment（core
       DiffFindHunkClose 同判：自第 3 列起找 `@@` 对；未闭合整行 tkType） }
     LJ := 3;
-    while (LJ < LLen) and not ((ALine[LJ] = '@') and (ALine[LJ + 1] = '@')) do
+    while (LJ < ALen) and not ((AP[LJ - 1] = '@') and (AP[LJ] = '@')) do
       Inc(LJ);
-    if LJ < LLen then
+    if LJ < ALen then
     begin
-      AddToken(Result, LN, 0, LJ + 1, tkType);
+      SinkPush(S, 0, LJ + 1, tkType);
       LI := LJ + 2;
-      while (LI <= LLen) and ((ALine[LI] = ' ') or (ALine[LI] = #9)) do
+      while (LI <= ALen) and ((AP[LI - 1] = ' ') or (AP[LI - 1] = #9)) do
         Inc(LI);
-      if LI <= LLen then
-        AddToken(Result, LN, LI - 1, LLen - LI + 1, tkComment);
+      if LI <= ALen then
+        SinkPush(S, LI - 1, ALen - LI + 1, tkComment);
     end
     else
-      AddToken(Result, LN, 0, LLen, tkType);
+      SinkPush(S, 0, ALen, tkType);
   end
-  else if (LLen >= 3) and (ALine[1] = '-') and (ALine[2] = '-') and
-    (ALine[3] = '-') and ((LLen = 3) or (ALine[4] = ' ')) then
-    AddToken(Result, LN, 0, LLen, tkType)      { --- a/x 路径行 }
-  else if (LLen >= 3) and (ALine[1] = '+') and (ALine[2] = '+') and
-    (ALine[3] = '+') and ((LLen = 3) or (ALine[4] = ' ')) then
-    AddToken(Result, LN, 0, LLen, tkType)      { +++ b/x 路径行 }
-  else if DiffLineHasAnyPrefix(ALine,
+  else if (ALen >= 3) and (AP[0] = '-') and (AP[1] = '-') and (AP[2] = '-') and
+    ((ALen = 3) or (AP[3] = ' ')) then
+    SinkPush(S, 0, ALen, tkType)      { --- a/x 路径行 }
+  else if (ALen >= 3) and (AP[0] = '+') and (AP[1] = '+') and (AP[2] = '+') and
+    ((ALen = 3) or (AP[3] = ' ')) then
+    SinkPush(S, 0, ALen, tkType)      { +++ b/x 路径行 }
+  else if LineHasAnyPrefixP(AP, ALen,
     ['<<<<<<<', '|||||||', '=======', '>>>>>>>']) then
-    AddToken(Result, LN, 0, LLen, tkType)      { 冲突标记 }
-  else if DiffLineHasAnyPrefix(ALine, ['index ', 'old mode ', 'new mode ',
+    SinkPush(S, 0, ALen, tkType)      { 冲突标记 }
+  else if LineHasAnyPrefixP(AP, ALen, ['index ', 'old mode ', 'new mode ',
     'new file mode ', 'deleted file mode ', 'similarity index ',
     'dissimilarity index ', 'rename from ', 'rename to ', 'copy from ',
     'copy to ', 'Binary files ', 'GIT binary patch', '\ No newline', '-- ']) then
-    AddToken(Result, LN, 0, LLen, tkComment)   { 从属元数据（core 同表） }
-  else if ALine[1] = '+' then
-    AddToken(Result, LN, 0, LLen, tkAdded)
-  else if ALine[1] = '-' then
-    AddToken(Result, LN, 0, LLen, tkRemoved)
-  else if ALine[1] = '\' then
-    AddToken(Result, LN, 0, LLen, tkComment)
+    SinkPush(S, 0, ALen, tkComment)   { 从属元数据（core 同表） }
+  else if AP[0] = '+' then
+    SinkPush(S, 0, ALen, tkAdded)
+  else if AP[0] = '-' then
+    SinkPush(S, 0, ALen, tkRemoved)
+  else if AP[0] = '\' then
+    SinkPush(S, 0, ALen, tkComment)
   else
     ; { 上下文行（' ' 前缀）/ 其余：无 token（行基础色，core hunk 内同判） }
-  SetLength(Result, LN);
 end;
 
 { --- markdown 首屏（R38）：core `MdTokenizeLine` 的无状态子集 ---
@@ -339,39 +415,39 @@ end;
   围栏内态留升级面——其余行整行 tkText（覆盖性质保持：非空行必有 token）。 }
 
 { 同字符 run 长（AFrom 为 1-based 列） }
-function MdRunLen(const ALine: string; ALen, AFrom: Integer; ACh: AnsiChar): Integer;
+function MdRunLenP(AP: PAnsiChar; ALen, AFrom: Integer; ACh: AnsiChar): Integer;
 var
   LI: Integer;
 begin
   LI := AFrom;
-  while (LI <= ALen) and (ALine[LI] = ACh) do
+  while (LI <= ALen) and (AP[LI - 1] = ACh) do
     Inc(LI);
   Result := LI - AFrom;
 end;
 
 { 行首空格数（≤3、≤ALen；≡ 引用/围栏/列表的缩进钳制口径） }
-function MdIndentOf(const ALine: string; ALen: Integer): Integer;
+function MdIndentOfP(AP: PAnsiChar; ALen: Integer): Integer;
 begin
   Result := 0;
-  while (Result < ALen) and (Result < 3) and (ALine[Result + 1] = ' ') do
+  while (Result < ALen) and (Result < 3) and (AP[Result] = ' ') do
     Inc(Result);
 end;
 
 { 整行「单字符重复」族（分隔线 / setext 下划线）：≤3 列缩进后只含 ACh、
   空格、Tab，且该字符 ≥ AMin 个（core MdIsRuleLine 同判） }
-function MdIsRuleLine(const ALine: string; ALen: Integer; ACh: AnsiChar;
+function MdIsRuleLineP(AP: PAnsiChar; ALen: Integer; ACh: AnsiChar;
   AMin: Integer): Boolean;
 var
   LI, LIndent, LRun: Integer;
 begin
-  LIndent := MdIndentOf(ALine, ALen);
+  LIndent := MdIndentOfP(AP, ALen);
   LRun := 0;
   LI := LIndent + 1;
   while LI <= ALen do
   begin
-    if ALine[LI] = ACh then
+    if AP[LI - 1] = ACh then
       Inc(LRun)
-    else if (ALine[LI] <> ' ') and (ALine[LI] <> #9) then
+    else if (AP[LI - 1] <> ' ') and (AP[LI - 1] <> #9) then
       Exit(False);
     Inc(LI);
   end;
@@ -381,7 +457,7 @@ end;
 { ATX 标题标记（core MdAtxMarker 同判）：≤3 缩进 + 1..6 个 `#` + 行尾/空格/
   Tab（第 7 个 `#` 连排即非标题）。命中返回 run 长，AMarkCol/ATextCol 出参
   为标记列与首内容列（1-based；未命中归零/归 1） }
-function MdAtxMarker(const ALine: string; ALen: Integer; out AMarkCol,
+function MdAtxMarkerP(AP: PAnsiChar; ALen: Integer; out AMarkCol,
   ATextCol: Integer): Integer;
 var
   LI, LHash: Integer;
@@ -389,17 +465,17 @@ begin
   Result := 0;
   AMarkCol := 1;
   ATextCol := 1;
-  LI := MdIndentOf(ALine, ALen);
+  LI := MdIndentOfP(AP, ALen);
   LHash := 0;
-  while (LI + LHash < ALen) and (ALine[LI + LHash + 1] = '#') and (LHash < 6) do
+  while (LI + LHash < ALen) and (AP[LI + LHash] = '#') and (LHash < 6) do
     Inc(LHash);
   if LHash = 0 then
     Exit;
   { 第 7 个 # 连排 = 不是标题 }
-  if (LI + LHash < ALen) and (ALine[LI + LHash + 1] = '#') then
+  if (LI + LHash < ALen) and (AP[LI + LHash] = '#') then
     Exit;
-  if (LI + LHash < ALen) and (ALine[LI + LHash + 1] <> ' ') and
-    (ALine[LI + LHash + 1] <> #9) then
+  if (LI + LHash < ALen) and (AP[LI + LHash] <> ' ') and
+    (AP[LI + LHash] <> #9) then
     Exit;
   AMarkCol := LI + 1;
   ATextCol := LI + LHash + 1;
@@ -410,7 +486,7 @@ end;
   行尾) 或 (1..9 位数字 + '.'/')' + 空格或行尾；分隔符只认空格（Tab 不算，
   core 同）。命中返回 True；ACol=标记起始列、ANumLen=编号位数（bullet 为
   0）、AMarkLen=标记总字节长 }
-function MdListMarker(const ALine: string; ALen: Integer; out ACol, ANumLen,
+function MdListMarkerP(AP: PAnsiChar; ALen: Integer; out ACol, ANumLen,
   AMarkLen: Integer): Boolean;
 var
   LIndent, LI: Integer;
@@ -419,28 +495,27 @@ begin
   ACol := 1;
   ANumLen := 0;
   AMarkLen := 0;
-  LIndent := MdIndentOf(ALine, ALen);
+  LIndent := MdIndentOfP(AP, ALen);
   if LIndent >= ALen then
     Exit;
   ACol := LIndent + 1;
-  if (ALine[LIndent + 1] = '-') or (ALine[LIndent + 1] = '*') or
-    (ALine[LIndent + 1] = '+') then
+  if (AP[LIndent] = '-') or (AP[LIndent] = '*') or (AP[LIndent] = '+') then
   begin
-    if (LIndent + 1 >= ALen) or (ALine[LIndent + 2] = ' ') then
+    if (LIndent + 1 >= ALen) or (AP[LIndent + 1] = ' ') then
     begin
       AMarkLen := 1;
       Exit(True);
     end;
     Exit;
   end;
-  if not ((ALine[LIndent + 1] >= '0') and (ALine[LIndent + 1] <= '9')) then
+  if not ((AP[LIndent] >= '0') and (AP[LIndent] <= '9')) then
     Exit;
   LI := LIndent;
-  while (LI < ALen) and (ALine[LI + 1] >= '0') and (ALine[LI + 1] <= '9') and
+  while (LI < ALen) and (AP[LI] >= '0') and (AP[LI] <= '9') and
     (LI - LIndent < 9) do
     Inc(LI);
-  if (LI < ALen) and ((ALine[LI + 1] = '.') or (ALine[LI + 1] = ')')) and
-    ((LI + 1 >= ALen) or (ALine[LI + 2] = ' ')) then
+  if (LI < ALen) and ((AP[LI] = '.') or (AP[LI] = ')')) and
+    ((LI + 1 >= ALen) or (AP[LI + 1] = ' ')) then
   begin
     ANumLen := LI - LIndent;
     AMarkLen := ANumLen + 1;
@@ -448,34 +523,30 @@ begin
   end;
 end;
 
-function TokenizeMdLine(const ALine: string): TTuiTokenArray;
+procedure TokenizeMdLineInto(AP: PAnsiChar; ALen: Integer; var S: TTuiTokSink);
 var
-  LLen, LN, LI, LJ, LIndent, LFenceLen, LAtxRun, LMarkCol, LTextCol,
+  LI, LJ, LIndent, LFenceLen, LAtxRun, LMarkCol, LTextCol,
     LNumLen, LMarkLen: Integer;
   LC: AnsiChar;
   LIsFence: Boolean;
 begin
-  Result := nil;
-  LN := 0;
-  LLen := System.Length(ALine);
-  if LLen = 0 then
+  if ALen = 0 then
     Exit;
   { ① 围栏开启形（core ② 同判）：反引号围栏 info 含反引号即非围栏，落后续判 }
-  LIndent := MdIndentOf(ALine, LLen);
-  if (LIndent < LLen) and ((ALine[LIndent + 1] = '`') or
-    (ALine[LIndent + 1] = '~')) then
+  LIndent := MdIndentOfP(AP, ALen);
+  if (LIndent < ALen) and ((AP[LIndent] = '`') or (AP[LIndent] = '~')) then
   begin
-    LC := ALine[LIndent + 1];
-    LFenceLen := MdRunLen(ALine, LLen, LIndent + 1, LC);
+    LC := AP[LIndent];
+    LFenceLen := MdRunLenP(AP, ALen, LIndent + 1, LC);
     if LFenceLen >= 3 then
     begin
       LIsFence := True;
       if LC = '`' then
       begin
         LI := LIndent + LFenceLen + 1;
-        while LI <= LLen do
+        while LI <= ALen do
         begin
-          if ALine[LI] = '`' then
+          if AP[LI - 1] = '`' then
           begin
             LIsFence := False;
             Break;
@@ -485,140 +556,178 @@ begin
       end;
       if LIsFence then
       begin
-        AddToken(Result, LN, LIndent, LFenceLen, tkType);
+        SinkPush(S, LIndent, LFenceLen, tkType);
         LI := LIndent + LFenceLen + 1;
-        while (LI <= LLen) and ((ALine[LI] = ' ') or (ALine[LI] = #9)) do
+        while (LI <= ALen) and ((AP[LI - 1] = ' ') or (AP[LI - 1] = #9)) do
           Inc(LI);
-        if LI <= LLen then
-          AddToken(Result, LN, LI - 1, LLen - LI + 1, tkKeyword);
-        SetLength(Result, LN);
+        if LI <= ALen then
+          SinkPush(S, LI - 1, ALen - LI + 1, tkKeyword);
         Exit;
       end;
     end;
   end;
   { ② 分隔线 / setext 下划线（core ③ 同判）→ 整行 tkType }
-  if MdIsRuleLine(ALine, LLen, '-', 3) or MdIsRuleLine(ALine, LLen, '*', 3) or
-    MdIsRuleLine(ALine, LLen, '_', 3) or MdIsRuleLine(ALine, LLen, '=', 1) then
+  if MdIsRuleLineP(AP, ALen, '-', 3) or MdIsRuleLineP(AP, ALen, '*', 3) or
+    MdIsRuleLineP(AP, ALen, '_', 3) or MdIsRuleLineP(AP, ALen, '=', 1) then
   begin
-    AddToken(Result, LN, 0, LLen, tkType);
-    SetLength(Result, LN);
+    SinkPush(S, 0, ALen, tkType);
     Exit;
   end;
   { ③ ATX 标题：`#` run tkOperator（core tkSymbol）+ 标题文本 tkKeyword }
-  LAtxRun := MdAtxMarker(ALine, LLen, LMarkCol, LTextCol);
+  LAtxRun := MdAtxMarkerP(AP, ALen, LMarkCol, LTextCol);
   if LAtxRun > 0 then
   begin
-    AddToken(Result, LN, LMarkCol - 1, LAtxRun, tkOperator);
-    while (LTextCol <= LLen) and ((ALine[LTextCol] = ' ') or
-      (ALine[LTextCol] = #9)) do
+    SinkPush(S, LMarkCol - 1, LAtxRun, tkOperator);
+    while (LTextCol <= ALen) and ((AP[LTextCol - 1] = ' ') or
+      (AP[LTextCol - 1] = #9)) do
       Inc(LTextCol);
-    if LTextCol <= LLen then
-      AddToken(Result, LN, LTextCol - 1, LLen - LTextCol + 1, tkKeyword);
-    SetLength(Result, LN);
+    if LTextCol <= ALen then
+      SinkPush(S, LTextCol - 1, ALen - LTextCol + 1, tkKeyword);
     Exit;
   end;
   { ④ 引用：逐 `>` tkOperator + 内容 tkComment（core ⑤ 同判） }
-  LI := MdIndentOf(ALine, LLen);
-  if (LI < LLen) and (ALine[LI + 1] = '>') then
+  LI := MdIndentOfP(AP, ALen);
+  if (LI < ALen) and (AP[LI] = '>') then
   begin
-    while (LI < LLen) and (ALine[LI + 1] = '>') do
+    while (LI < ALen) and (AP[LI] = '>') do
     begin
-      AddToken(Result, LN, LI, 1, tkOperator);
+      SinkPush(S, LI, 1, tkOperator);
       Inc(LI);
-      if (LI < LLen) and ((ALine[LI + 1] = ' ') or (ALine[LI + 1] = #9)) then
+      if (LI < ALen) and ((AP[LI] = ' ') or (AP[LI] = #9)) then
         Inc(LI);
     end;
-    if LI < LLen then
-      AddToken(Result, LN, LI, LLen - LI, tkComment);
-    SetLength(Result, LN);
+    if LI < ALen then
+      SinkPush(S, LI, ALen - LI, tkComment);
     Exit;
   end;
   { ⑤ 列表标记 + 任务框；标记后余文整行 tkText（行内扫描留升级面） }
-  if MdListMarker(ALine, LLen, LMarkCol, LNumLen, LMarkLen) then
+  if MdListMarkerP(AP, ALen, LMarkCol, LNumLen, LMarkLen) then
   begin
     if LNumLen > 0 then
     begin
-      AddToken(Result, LN, LMarkCol - 1, LNumLen, tkNumber);
-      AddToken(Result, LN, LMarkCol + LNumLen - 1, 1, tkOperator);
+      SinkPush(S, LMarkCol - 1, LNumLen, tkNumber);
+      SinkPush(S, LMarkCol + LNumLen - 1, 1, tkOperator);
     end
     else
-      AddToken(Result, LN, LMarkCol - 1, 1, tkOperator);
+      SinkPush(S, LMarkCol - 1, 1, tkOperator);
     LI := LMarkCol + LMarkLen;
-    if (LI <= LLen) and (ALine[LI] = ' ') then
+    if (LI <= ALen) and (AP[LI - 1] = ' ') then
     begin
       LJ := LI + 1;
-      if (LJ + 2 <= LLen) and (ALine[LJ] = '[') and (ALine[LJ + 2] = ']') and
-        ((ALine[LJ + 1] = ' ') or (ALine[LJ + 1] = 'x') or
-          (ALine[LJ + 1] = 'X')) then
+      if (LJ + 2 <= ALen) and (AP[LJ - 1] = '[') and (AP[LJ + 1] = ']') and
+        ((AP[LJ] = ' ') or (AP[LJ] = 'x') or (AP[LJ] = 'X')) then
       begin
-        if ALine[LJ + 1] = ' ' then
-          AddToken(Result, LN, LJ - 1, 3, tkOperator)
+        if AP[LJ] = ' ' then
+          SinkPush(S, LJ - 1, 3, tkOperator)
         else
-          AddToken(Result, LN, LJ - 1, 3, tkKeyword);
+          SinkPush(S, LJ - 1, 3, tkKeyword);
         LI := LJ + 3;
       end;
     end;
-    if LI <= LLen then
-      AddToken(Result, LN, LI - 1, LLen - LI + 1, tkText);
-    SetLength(Result, LN);
+    if LI <= ALen then
+      SinkPush(S, LI - 1, ALen - LI + 1, tkText);
     Exit;
   end;
   { ⑥ 其余行：整行 tkText（覆盖性质：非空行必有 token） }
-  AddToken(Result, LN, 0, LLen, tkText);
-  SetLength(Result, LN);
+  SinkPush(S, 0, ALen, tkText);
 end;
 
-{ 通用扫描：逐字节分类 → token（单引号/双引号字符串、注释、数字、词、操作符） }
-function TokenizeLine(const ALine: string; ALang: TLangId): TTuiTokenArray;
+{ 通用扫描：逐字节分类 → token（单引号/双引号字符串、注释、数字、词、操作符）。
+  **终止性契约**：外层扫描每个分支都保证 LPos 前进 ≥1 字节、token 长度 ≥1——
+  任何新字符类未归类时会落到文本聚拢分支的前进保证上（退化为文本色），
+  绝不原地打转（F34：'#' 曾令未分类字符零长 token 死循环）。 }
+function TokenizeLineInto(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
+  AOut: PTuiTokenSpan; ACap: Integer; out ANeeded: Integer): Integer;
 var
-  LPos, LLen, LN: Integer;
-  LStart: Integer;
+  S: TTuiTokSink;
+  LPos, LStart: Integer;
   LCh: AnsiChar;
-  LWord: string;
   LKind: TTuiTokenKind;
   LInStr: AnsiChar;
   LCommentCh: Char;
 begin
-  Result := nil;
-  LN := 0;
+  S.Out := AOut;
+  S.Cap := ACap;
+  S.Written := 0;
+  S.Needed := 0;
   { 刀 39：mermaid affordance 行弱化（锚 grok mermaid_content.rs 标签
     gray_dim / media.rs paint_diagram_affordances 前景）——'◇ mermaid'
     标签 → tkComment（主题 Dim），gap + [Copy Source] → tkText（块基础色）。
     Lang 由 render.RenderSel 按 TuiIsMermaidAffordRow 授予。 }
   if ALang = lgMermaidQuiet then
   begin
-    AddToken(Result, LN, 0, kMermaidLabelBytes, tkComment);
-    AddToken(Result, LN, kMermaidLabelBytes, System.Length(ALine) - kMermaidLabelBytes,
-      tkText);
-    SetLength(Result, LN);
+    { 短行夹紧（E3-T3 F34 姊妹项）：调用方给的都是完整 afford 行（长度 ≥ 标签），
+      但截断行/空行会算出负长度尾 token（渲染侧区间溢出）——此处按行长夹紧，
+      完整行的输出逐字节不变，短行退化为「标签色 + 尾文本」无越界。 }
+    LStart := kMermaidLabelBytes;
+    if LStart > ALen then
+      LStart := ALen;
+    SinkPush(S, 0, LStart, tkComment);
+    if LStart < ALen then
+      SinkPush(S, LStart, ALen - LStart, tkText);
+    ANeeded := S.Needed;
+    Result := S.Written;
+    Exit;
+  end;
+  { E3-T8 围栏行（``` 行语言名可见化）：标记 / 语言名 / 尾注三段着色。
+    检测单源仍是 DetectFenceLanguage——本分支只着色，不做第二套围栏解析。 }
+  if ALang = lgFenceLine then
+  begin
+    LStart := 0;
+    while (LStart < ALen) and (AP[LStart] = ' ') do
+      Inc(LStart);
+    LPos := LStart + 3;                  { 标记 = 3 个反引号（行长处夹紧） }
+    if LPos > ALen then
+      LPos := ALen;
+    if LPos > LStart then
+      SinkPush(S, LStart, LPos - LStart, tkOperator);
+    LStart := LPos;
+    while (LStart < ALen) and (AP[LStart] = ' ') do
+      Inc(LStart);
+    LPos := LStart;
+    while (LPos < ALen) and (AP[LPos] <> ' ') do
+      Inc(LPos);
+    if LPos > LStart then
+      SinkPush(S, LStart, LPos - LStart, tkType);
+    if LPos < ALen then
+      SinkPush(S, LPos, ALen - LPos, tkText);
+    ANeeded := S.Needed;
+    Result := S.Written;
     Exit;
   end;
   { R38：diff/markdown 首屏专用行判（升级面收敛；见各函数头注） }
   if ALang = lgDiff then
-    Exit(TokenizeDiffLine(ALine));
-  if ALang = lgMarkdown then
-    Exit(TokenizeMdLine(ALine));
-  LLen := System.Length(ALine);
-  LPos := 1;
-  { 注释起始符（语言相关） }
-  while LPos <= LLen do
   begin
-    LCh := ALine[LPos];
+    TokenizeDiffLineInto(AP, ALen, S);
+    ANeeded := S.Needed;
+    Result := S.Written;
+    Exit;
+  end;
+  if ALang = lgMarkdown then
+  begin
+    TokenizeMdLineInto(AP, ALen, S);
+    ANeeded := S.Needed;
+    Result := S.Written;
+    Exit;
+  end;
+  LPos := 1;
+  while LPos <= ALen do
+  begin
+    LCh := AP[LPos - 1];
     { 注释 }
     LCommentCh := #0;
     case ALang of
       lgShell, lgPython, lgYaml, lgToml: if LCh = '#' then LCommentCh := '#';
       lgPascal:
-        if (LCh = '/') and (LPos < LLen) and (ALine[LPos + 1] = '/') then
+        if (LCh = '/') and (LPos < ALen) and (AP[LPos] = '/') then
           LCommentCh := '/';
     else
       ; { 其余语言无行注释符 }
     end;
     if LCommentCh <> #0 then
     begin
-      AddToken(Result, LN, LPos - 1, LLen - LPos + 1, tkComment);
-      SetLength(Result, LN);
-      Exit;
+      SinkPush(S, LPos - 1, ALen - LPos + 1, tkComment);
+      Break;
     end;
     { 字符串（单/双引号；Pascal 单引号） }
     if (LCh = '"') or (LCh = '''') then
@@ -626,77 +735,105 @@ begin
       LInStr := LCh;
       LStart := LPos;
       Inc(LPos);
-      while (LPos <= LLen) and (ALine[LPos] <> LInStr) do
+      while (LPos <= ALen) and (AP[LPos - 1] <> LInStr) do
       begin
-        if ALine[LPos] = '\' then
+        if AP[LPos - 1] = '\' then
           Inc(LPos);   { 转义跳过 }
         Inc(LPos);
       end;
-      if LPos <= LLen then
+      if LPos <= ALen then
         Inc(LPos);
-      AddToken(Result, LN, LStart - 1, LPos - LStart, tkString);
+      SinkPush(S, LStart - 1, LPos - LStart, tkString);
       Continue;
     end;
     { 数字 }
-    if ((LCh >= '0') and (LCh <= '9')) then
+    if (LCh >= '0') and (LCh <= '9') then
     begin
       LStart := LPos;
-      while (LPos <= LLen) and IsWordCh(ALine[LPos]) do
+      while (LPos <= ALen) and IsWordCh(AP[LPos - 1]) do
         Inc(LPos);
-      AddToken(Result, LN, LStart - 1, LPos - LStart, tkNumber);
+      SinkPush(S, LStart - 1, LPos - LStart, tkNumber);
       Continue;
     end;
     { 词（关键字/类型） }
     if IsWordCh(LCh) then
     begin
       LStart := LPos;
-      while (LPos <= LLen) and IsWordCh(ALine[LPos]) do
+      while (LPos <= ALen) and IsWordCh(AP[LPos - 1]) do
         Inc(LPos);
-      LWord := System.Copy(ALine, LStart, LPos - LStart);
-      if IsKeyword(LWord, ALang) then
+      if IsKeywordP(AP, LStart, LPos - LStart, ALang) then
         LKind := tkKeyword
       else if (ALang = lgJSON) and
-        ((LWord = 'true') or (LWord = 'false') or (LWord = 'null')) then
+        (PEqSpanLit(AP, LStart, LPos - LStart, 'true') or
+         PEqSpanLit(AP, LStart, LPos - LStart, 'false') or
+         PEqSpanLit(AP, LStart, LPos - LStart, 'null')) then
         LKind := tkType
-      else if (ALang = lgToml) and TomlKeyFollows(ALine, LLen, LPos) then
+      else if (ALang = lgToml) and TomlKeyFollowsP(AP, ALen, LPos) then
         LKind := tkKeyword
       else
         LKind := tkText;
-      AddToken(Result, LN, LStart - 1, LPos - LStart, LKind);
+      SinkPush(S, LStart - 1, LPos - LStart, LKind);
       Continue;
     end;
     { 操作符（紧凑标点串；Pascal := 等） }
-    if (LCh = '=') or (LCh = ':') or (LCh = '<') or (LCh = '>') or
-      (LCh = '+') or (LCh = '-') or (LCh = '*') or (LCh = '/') or
-      (LCh = '&') or (LCh = '|') or (LCh = '!') or (LCh = '~') or
-      (LCh = '%') or (LCh = '^') or (LCh = '@') or (LCh = '$') then
+    if IsOpCh(LCh) then
     begin
       LStart := LPos;
-      while (LPos <= LLen) and
-        ((ALine[LPos] = '=') or (ALine[LPos] = ':') or (ALine[LPos] = '<') or
-         (ALine[LPos] = '>') or (ALine[LPos] = '+') or (ALine[LPos] = '-') or
-         (ALine[LPos] = '*') or (ALine[LPos] = '/') or (ALine[LPos] = '&') or
-         (ALine[LPos] = '|') or (ALine[LPos] = '!') or (ALine[LPos] = '~') or
-         (ALine[LPos] = '%') or (ALine[LPos] = '^') or (ALine[LPos] = '@') or
-         (ALine[LPos] = '$')) do
+      while (LPos <= ALen) and IsOpCh(AP[LPos - 1]) do
         Inc(LPos);
-      AddToken(Result, LN, LStart - 1, LPos - LStart, tkOperator);
+      SinkPush(S, LStart - 1, LPos - LStart, tkOperator);
       Continue;
     end;
-    { 其他（空白/标点）→ 文本，逐个聚拢 }
-    LStart := LPos;
-    while (LPos <= LLen) and not IsWordCh(ALine[LPos]) and
-      (ALine[LPos] <> '"') and (ALine[LPos] <> '''') and (ALine[LPos] <> '#') and
-      (ALine[LPos] <> '=') and (ALine[LPos] <> ':') and (ALine[LPos] <> '<') and
-      (ALine[LPos] <> '>') and (ALine[LPos] <> '+') and (ALine[LPos] <> '-') and
-      (ALine[LPos] <> '*') and (ALine[LPos] <> '/') and (ALine[LPos] <> '&') and
-      (ALine[LPos] <> '|') and (ALine[LPos] <> '!') and (ALine[LPos] <> '~') and
-      (ALine[LPos] <> '%') and (ALine[LPos] <> '^') and (ALine[LPos] <> '@') and
-      (ALine[LPos] <> '$') and not ((ALine[LPos] >= '0') and (ALine[LPos] <= '9')) do
+    { '#'：Pascal 字符码（'#13'/'#$0A'）/JSON 非法字节 → 单字节符号 token
+      （对位 core TokenizePascal/JSON 的 1 字节 tkSymbol → 本域 tkOperator，
+      首屏与升级面同色）；无语言上下文归文本。此前该字符在本循环里无归属
+      分支、又被下方文本聚拢循环排除 → 零长 token + LPos 不前进 = 死循环
+      （E3-T3 探针实测：10k 行夹具第 13 行 '16#1F' 令编辑后首屏挂死）。 }
+    if LCh = '#' then
+    begin
+      if (ALang = lgPascal) or (ALang = lgJSON) then
+        SinkPush(S, LPos - 1, 1, tkOperator)
+      else
+        SinkPush(S, LPos - 1, 1, tkText);
       Inc(LPos);
-    AddToken(Result, LN, LStart - 1, LPos - LStart, tkText);
+      Continue;
+    end;
+    { 其他（空白/标点）→ 文本，逐个聚拢（`IsWordCh` 已覆盖数字） }
+    LStart := LPos;
+    while (LPos <= ALen) and not IsWordCh(AP[LPos - 1]) and
+      (AP[LPos - 1] <> '"') and (AP[LPos - 1] <> '''') and
+      (AP[LPos - 1] <> '#') and not IsOpCh(AP[LPos - 1]) do
+      Inc(LPos);
+    if LPos = LStart then
+      Inc(LPos); { 前进保证：上方未分类字符至少消费 1 字节——零长 token 会让
+                   外层 while 原地打转；宁可多一个文本 token，不可挂死 }
+    SinkPush(S, LStart - 1, LPos - LStart, tkText);
   end;
-  SetLength(Result, LN);
+  ANeeded := S.Needed;
+  Result := S.Written;
+end;
+
+{ 字符串面包装（对外行为逐字节不变）：栈缓冲 256 先行，超帽按 `ANeeded`
+  精确重放——既不截断，也不为常见行数付堆分配。 }
+function TokenizeLine(const ALine: string; ALang: TLangId): TTuiTokenArray;
+var
+  LBuf: array[0..255] of TTuiTokenSpan;
+  LN, LNeed, LGot, I: Integer;
+begin
+  Result := nil;
+  LN := System.Length(ALine);
+  TokenizeLineInto(PAnsiChar(ALine), LN, ALang, @LBuf[0], 256, LNeed);
+  if LNeed = 0 then
+    Exit;
+  if LNeed > 256 then
+  begin
+    SetLength(Result, LNeed);
+    TokenizeLineInto(PAnsiChar(ALine), LN, ALang, @Result[0], LNeed, LGot);
+    Exit; { 确定性重放：LGot = LNeed }
+  end;
+  SetLength(Result, LNeed);
+  for I := 0 to LNeed - 1 do
+    Result[I] := LBuf[I];
 end;
 
 end.

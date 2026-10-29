@@ -98,6 +98,10 @@ type
   首个暖机之后重复调用 Modal* 不得再增长（门测 test_modal 零分配项直驱）。 }
 function TuiScrollCtrlCreationsForTest: Integer;
 
+{ 共享无状态控制器：渲染/命中热路径复用（进程级单例，调用方不得 Free；
+  TUI 单线程，控制器无状态）。 }
+function TuiScrollCtrlShared: TuiScrollCtrl;
+
 implementation
 
 { G12 创建计数（单调，只增；TUI 单线程，调用方暖机后取差值断言零新增）。 }
@@ -114,6 +118,16 @@ begin
   inherited Create;
   Inc(GScrollCtrlCreations);
   FBar := TScrollbar.New;
+end;
+
+var
+  GSharedScrollCtrl: TuiScrollCtrl = nil;
+
+function TuiScrollCtrlShared: TuiScrollCtrl;
+begin
+  if GSharedScrollCtrl = nil then
+    GSharedScrollCtrl := TuiScrollCtrl.Create;
+  Result := GSharedScrollCtrl;
 end;
 
 procedure SessionScrollStateInit(var AState: TuiScrollState);
