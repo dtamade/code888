@@ -12870,3 +12870,23 @@
 - `make check-tui-snapshots` **59/59 PASS**（首轮 11 红全为三探针二进制缺失，补编 `layout-rect-probe`/`fork-picker-probe`/`editor-probe` 后全绿）；`make check-modules` / `docs-check` PASS。
 - `FULL=1 make bench-check`（main，两次）**session.open 段红**：`cold/63k` 138022µs / 1611994µs（thr 100000），`append-reopen/63k` 38109µs / 38334µs（thr 20000）；tui 段 38/38 PASS。隔离复跑三次：rc0（90.6ms WARN + 16.5ms）/ rc2（126.8ms + 38.8ms，p95 406ms）/ rc0（82.4ms + 15.6ms）。`src/code888.session*.pas` 自 `ba5b0c90` 零改动 ⇒ 共享机 I/O 敏感（磁盘 92% 占用），非合并回归；该段未接 `BENCH_REPEAT`，建议另刀重标定或接重复取优。
 - 处置说明：写者 B 先按 W7 口径补 T 类门（1130/1095/2065µs），写者 A 按 T-17 统一改为 R 门（400/400/1000µs，CAL 2026-10-29）并提交 `cff113b3`；最终以 R 门为准，T 类行已废止。
+
+## R873 T-56 收口：「后刀」回收（src 24 行 / 11 单元 → 0；接线 1 / 改写 3 / 立项 20）+ 零容忍门
+
+- 时间：开始 2026-10-29 22:50；结束 2026-10-30 00:05（CST）。
+- 目标：把 `src/` 内全部「后刀 / FOLLOW-UP」标记逐条处置（接线带门测 / 改写附理由 / 转 ROADMAP 编号带验收），落一条零容忍门禁，并跑完全量面。
+- 基数（只读证据）：`git grep -nE "后刀|FOLLOW-UP|FOLLOW_UP" 5b42cfd2 -- src` = **24 行 / 11 文件**；仓库面 25 = src 24 + `tests/provider/test_provider.lpr:5890` 1 行同源注释（随本轮同步改写）。
+- 改动（18 文件 +90/−44；core 零改动）：
+  - 接线 1 行 / 1 单元：`src/code888.tui.session.view.anim.pas` —— `SessionViewSpinnerChar` 改走 `SpinnerFrameRM`（RM 时恒首帧静态字形），`SessionViewAnimGate` 并入 `MotionAllowed`（RM 时整行动画门关闭）；`tests/tui/test_motion.lpr` 新增 4 条渲染侧断言（RM 关：spinner 推进 + 门放行；RM 开：spinner 静态 + 门拒绝）。偏好来源（config 键 + launch 注入）留 **P2-170**。
+  - 改写 3 行 / 3 单元：`tui.udssnap.pas`「全量方法后刀另立任务」→「不在 L1 范围」（口径 TUI CONTRACT §40.1）；`tui.loop.services.pas` U3 注释改为已接线事实（`loop.pas` evKey 首键窗 + evPaste）；`provider.http.pas` 排障叙述去标记词。
+  - 立项 20 行：其余逐条 re-anchor 到 ROADMAP **P2-161…P2-170**（UDS 长连接事件流 / mermaid 真 worker / 终端 doctor fix 执行 / 诊断产品面冲突裁决 / 主题 picker / roster 装配 / 折叠 Warn 展示 / `CoordPruneFinished` / fade 与 `▼N new` 消费 / ReducedMotion 偏好源），每项带范围与门测。
+  - 门禁：新增 `scripts/check-followup.sh`（口径 `grep -rnE "后刀|FOLLOW-UP|FOLLOW_UP" src --include='*.pas'`；命中逐行 `FOLLOWUP-MARKER:` 并 rc=1）；`Makefile` 新增 `check-followup` 目标并作为 `check-modules` 前置，`.PHONY` 同步。
+  - 文档：`docs/plans/ROADMAP.md` 插 P2 回收立项段（P2-161…P2-170）；`docs/tui/CONTRACT.md` §24 改「anim 口短路三处」+ 门测口径；`docs/tui/UX.md` §1.3 三行状态与消费面；`docs/remediation.md` T-56 落地结果 + G-26 口径（src 24 + tests 1）。
+- 验证（三数口径 = 通过/失败/跳过）：
+  - 负向红证：临时 `src/zz_followup_probe.pas`（含「后刀」）→ `sh scripts/check-followup.sh` rc=1 且逐行 `FOLLOWUP-MARKER:`；删除探针后 rc=0 `PASS`。正向 `grep` rc=1（零命中）。
+  - `FULL=1 make test` **rc=0 —— 72 套件 3395 passed / 0 failed / 6 skipped**（6 = `test_http` DEFERRED 既有；`ttest_entries=3402`；日志 `build/logs/r873-full-test-20261029b.log`）。首跑（`r873-full-test-20261029.log`）在编译 `test_provider` 时遇 FPC 内部 `EAccessViolation`（core `nextpas.core.git.native.repo.pas`），`make build/bin/test_provider` 单目标重编 rc=0，随后全量重跑全绿。
+  - 静态门：`check-modules` enforce PASS（`allowlist v2 [enforce] PASS — edges=2783 registered=2783 unregistered=0 expired=0 dead=0`）；`check-followup` PASS；`check-duplication` PASS；`docs-check` PASS（`light_binaries=72`、`ttest_entries=3402`、links OK）。
+  - `make check-core` PASS（`capabilities checked 130 = units 93 + symbols 37, missing 0`；checkout `775a87f02b` main @ 2026-10-29、src dirty 0；record `9a1b1a9e` 仅作追溯）。
+  - TUI 面：`make check-tui-snapshots` 首轮 `cross-diff-open` 漂移 → 手工按同捕获逻辑复现 **零 diff**，连续两轮 **59/59 PASS**（归因捕获时序：探针与渲染默认路径零改动，RM 默认关）；`make check-tui-pty` **59/59 PASS**。
+- 结论：T-56 完成标准达成 —— 25 行（src 24 + tests 1）全部有归宿，零容忍门带牙（负向红证），全量面与 TUI 门绿。诚实边界：ReducedMotion 偏好来源仍未接线（P2-170），渲染侧只完成「开关生效」；`check-followup` 只扫 `src/*.pas`，文档与测试不在门禁范围。
+- 下一步：P2 立项项按触发序排刀；优先候选 = `session.open` bench 重标定（接 `BENCH_REPEAT`，恢复 `FULL=1 make bench-check` 绿）或 P2-163 终端 doctor fix 执行面。提交 `1a8acee8`。
