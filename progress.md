@@ -12846,3 +12846,27 @@
   - 前序（merge 提交 `ef1fe7ec`）：`make code888` OK；`make -j8 test-tui` 32 套 **1106 passed / 0 failed / 0 skipped**。
 - 结论：landing 分支全链绿，三缺口在分支内修复并落盘；main 侧尚需一次 fix 提交（重生成 allowlist + 本分支 bench/bench-check 两文件 + 文档同步），待用户确认。
 - 下一步：经用户确认后在 main 落 fix 提交并跑 main 侧 bench 编译 + `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` + `make docs-check`；之后开 `tui.editor.*` 定制层。
+
+## R872 main 收口提交复验：E3 三缺口修复在 main 上全门通过
+
+- 时间：开始 2026-10-29 21:40；结束 2026-10-29 22:05（CST）。
+- 目标：把 landing 分支的三缺口修复落到 main（`cff113b3`），并在 main 上把 bench/allowlist/docs/测试/快照/PTY 全部重跑一遍。
+- 改动（main，7 文件 +96/−22；core 零改动）：`benchmarks/tui/bench_tui.lpr` 注释闭合；`scripts/bench-check.sh` 三行 T-17 R 门；`scripts/module-allowlist.txt` 重生成；`docs/module-registry.md` tui 行补 E-EDITOR3 簇；`docs/tui/PERFORMANCE.md` §4.4 标题恢复 + W7 行重写；`docs/remediation.md` 三处阈值口径；`progress.md` R871。
+- 并行写者处置（披露）：main 上另有一路 codex 进程在做同样三缺口，但其 bench-check 仍是旧 T 类行（1130/1095/2065）且丢 §4.4 标题；其改动前快照存 `~/.cache/gotmp/opencode/main-writer-snapshot-20261029/`，本轮采用与 T-17 一致的 R 门版本，保留其 bench_tui/allowlist/registry-tui-row 三项同源改动。
+- 验证（main `/home/dtamade/projects/code888` @ `cff113b3`，三数口径 = 通过/失败/跳过；证据 `build/logs/e3-main-*.log`）：
+  - `make -j8 test-tui` **rc=0，32 套件 / 1106 passed / 0 failed / 0 skipped**。
+  - `MODULES_ALLOWLIST_ENFORCE=1 sh scripts/check-modules.sh` rc=0：`allowlist v2 [enforce] PASS — edges=2783 registered=2783 unregistered=0 expired=0 dead=0`；全部规则 PASS。
+  - `make docs-check` rc=0：`light_binaries=72 ttest_entries=3402`、32 套件单源一致、链接 OK。
+  - `make bench-tui-bin` rc=0（增量 SKIP）；`BENCH_MIN_MS=80 build/bin/bench_tui` rc=0；`sh scripts/bench-check.sh` rc=0 → **checked=38 pass=38 warn=0 fail=0**；E3 三行 PASS（192.62/192.54/468.80µs ≤ 400/400/1000）。
+  - `make layout-rect-probe fork-picker-probe editor-probe` 后 `make check-tui-snapshots` **59/59 PASS rc=0**；`make check-tui-pty` **59/59 PASS rc=0**。
+- 结论：main 干净（`git status --porcelain` 空），E-EDITOR3 落地收口闭环；landing 分支 `3e3be149`/`05f5fa32` 与 main 内容等价（main 另含 T-51b registry 行），无需再合。
+- 下一步：开 `tui.editor.*` 可定制层（三仓对照已完成，见 R873）。
+
+
+### R872 补充（并行写者 B 的全量面证据，2026-10-29 22:40）
+
+- `FULL=1 make test` **rc=0 —— 72 套件 3395/0/6**（合并树 `0a4bca8a`；`cff113b3` 只动 bench/docs/allowlist，测试面不受影响；`ttest_entries=3402`；日志 `build/logs/r871-full-test-20261029.log`，末行 `FULL_RC=0`）。
+- `make check-duplication` rc=0；`make check-core` PASS（130 能力 = units 93 + symbols 37，missing 0；checkout `f5b5434f` main）。
+- `make check-tui-snapshots` **59/59 PASS**（首轮 11 红全为三探针二进制缺失，补编 `layout-rect-probe`/`fork-picker-probe`/`editor-probe` 后全绿）；`make check-modules` / `docs-check` PASS。
+- `FULL=1 make bench-check`（main，两次）**session.open 段红**：`cold/63k` 138022µs / 1611994µs（thr 100000），`append-reopen/63k` 38109µs / 38334µs（thr 20000）；tui 段 38/38 PASS。隔离复跑三次：rc0（90.6ms WARN + 16.5ms）/ rc2（126.8ms + 38.8ms，p95 406ms）/ rc0（82.4ms + 15.6ms）。`src/code888.session*.pas` 自 `ba5b0c90` 零改动 ⇒ 共享机 I/O 敏感（磁盘 92% 占用），非合并回归；该段未接 `BENCH_REPEAT`，建议另刀重标定或接重复取优。
+- 处置说明：写者 B 先按 W7 口径补 T 类门（1130/1095/2065µs），写者 A 按 T-17 统一改为 R 门（400/400/1000µs，CAL 2026-10-29）并提交 `cff113b3`；最终以 R 门为准，T 类行已废止。
