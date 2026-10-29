@@ -12380,3 +12380,31 @@
 - 结论：T-31 完成标准全部达成（两端可用 + 关/开双门测 + 文档同步）。`runtime.workflow.pas` 引擎语义零改；新产品面由 spec/run/exec/cli 四单元组合，journal/状态/执行均为单源。偏差与事实修正入 Plan D18；同轮修复 allowlist 漏登边 `code888.tui.runtimeport → code888.config`（enforce 下 U=0）。
 - 提交：`764243b7`（feat(workflow): T-31）；`docs(round): R851` 紧随。
 - 下一步：**L3 T-34/T-35/T-17**（tui 决策键/工具合同/阈值重标定）；T-11/T-42a/T-54a 的 core landing 与验证 worktree 清理仍待用户裁决。
+
+## R852 T-15 收口（补记指针：当轮记录仅落 ROADMAP §8 + CHANGELOG）
+
+- 时间：2026-10-27（明细见 `docs/plans/ROADMAP.md` §8 R852 行与 `CHANGELOG.md` 快照 `2d77ac1c`）。
+- 结论：T-15 接活完成，`test_session` 227/0/0，生产 find 100k 26.02 ms/op（p50 25.87 ms ≤ GATE-1000 50 ms）。当轮未写 progress 明细，本轮只补指针，不重述。
+
+## R853 T-17 收口：门限重标定 89 门 + 帧解耦 + 内建剖面（FULL 70 套件 3322/0/6）
+
+- 时间：2026-10-27 15:30 – 2026-10-29 09:05（CST，UTC+8；实现跨三日多段会话，本段为收口、全量门证据与提交）。
+- 目标：完成 T-17（G-08）全部验收——89 条阈值有标定记录与门类（R 回归 / T·S 目标·资源）、每条有牙（负向红证）、帧解耦三档、G-34 内建剖面开关（开=直方图 / 关=零开销）；同步文档与门禁后提交。
+- 改动：
+  - `scripts/bench-check.sh` 重写（268 行）：GATES 89 行单源（`name|kind|thr|cls|factor|measured|samples|iters|mean|note`）；R 类自检 ratio∈[1.95,3.05] 且 samples≥5（CAL-FAIL 即红），T/S 超阈即红，WARN 线（R×1.25 / T×0.90）只记数；新增 `UNREGISTERED`（未登记条目或仅均值行即红）与 `FRAME-DECOUPLE`（100k/10k、1m/10k 中位比 ≤1.5）硬检查；`--dump-gates` 单源导出。
+  - `benchmarks/bench_stats.inc`（32 行）：`DumpBenchStats` 显式消费 `IBenchResults` 统计面，输出 `BENCHSTAT median_us/p95_us/p99_us/mean_us/samples/iters`；phase1/reactor/sched/session_index/session_open/tui/turn/turn_real 八个 bench 接入。
+  - `benchmarks/tui/bench_tui.lpr`（+480）：ns 口径回归门 `DELTA_APPEND_10K_MAX_NS=210000`、`COMPLETE_2000_MAX_NS=9600`、`VIEWPORT_200R_MAX_NS=400000`、editor 三腿 350000/2200000/150000；新增 editor 腿与帧解耦三档 `tui.Frame.tail-10k/100k/1m`。
+  - 新单元 `src/code888.diag.profile.pas`（274 行，G-34）：`ProfileActive`/`ProfileNowNs`/`ProfileRecord`/`ProfileStageMark`；per-stage count/total/min/max/avg + 48 桶 2^k 直方图 + `TMutex` + finalization flush；env `CODE888_SPAN_PROFILE_OUT` 默认 off。落点：`tui.render` 六段、`scrollback.viewport.Build` 两段、`tui.loop` 三段、`runtime.RunTurnText` 两段（admit/run）；`server.diag.DiagSnapshot` 仅启用态尾部追加（off 态逐字不变）。
+  - `scripts/bench-check-selftest.sh`（101 行）：89 门合成越界逐条有牙 + false-red 反证 + UNREGISTERED/mean-only 双漏洞 + `BENCH_INJECT_DEGRADE=3` 活注入；`make bench-check-selftest` 入库（不进默认门）。
+  - `probes/t17_frame_tail_probe.lpr`（299 行）：帧热点归因六形态，VERDICT PASS（热点恒为 `tui.viewport.rows`，686–942 µs 近常数）。
+  - 门测/接线：`tests/server/test_diag_profile.lpr`（178 行，7 例）接入 `test-server`；`tests/session/test_session.lpr` ASCII 预筛首项断言改召回集（跨秒快照序假红）；`Makefile` 增 `test_diag_profile`、`bench-check-selftest`、session.open 门段；`scripts/check-modules.sh` `diag*`→layer 1；allowlist 2724 边。
+  - 文档：`docs/remediation.md` T-17 落地结果、`docs/testing.md` bench 判读口径、`docs/tui/PERFORMANCE.md` §4.3a、`docs/module-registry.md` `diag/profile` 行、`docs/plans/layer-mapping.md` layer 1、`probes/tui_load_gate.py` BENCHSTAT 输出。
+- 验证：
+  - 全量：`FULL=1 make test` **rc=0 —— 70 套件 3322 passed / 0 failed / 6 skipped**（`ttest_entries=3329`；6 = `test_http` DEFERRED；日志 `build/logs/t17-full-test-20261029.log`）。
+  - 性能门：`FULL=1 make bench-check` **PASS** —— 8 段合计 checked=88 / pass=87 / warn=1 / fail=0，登记 GATES=89（`build/logs/t17-full-bench-check.log`，2026-10-28 09:28）；唯一 WARN `session.open.cold/63k` 93861 µs ≤ 100000（T 门 WARN 线 ×0.90 记数）。
+  - 负向：`make bench-check-selftest` PASS（合成牙 + false-red + UNREGISTERED/mean-only + 活注入）。
+  - 分面：`test_diag_profile` **7/0/0**；TUI run3 **35/35 PASS 0 warn**（`build/logs/t17-tui-run3.txt`）；帧比 **1.007 / 1.048**；ThemeValidate 328.0 µs ≤ 680.8。
+  - 静态门：`check-modules` PASS（allowlist v2 edges=2724 registered=2724 unregistered=0 expired=0）、`check-duplication` PASS、`docs-check` all links OK、`gen-test-count` PASS、`check-core-negatives` PASS、`check-core` PASS（checkout `c761da31ba` main @ 2026-10-28、src dirty 0、122 能力）。
+- 结论：T-17 完成标准三条全部达成（标定表 + 有牙证据 + 帧解耦 + 剖面开关）。记录残留：① core `TBenchSuite.Run` 以自身空 filter 覆盖 `NEXTPAS_BENCH_FILTER`（core 侧另刀 worktree）；② `tui.Render.viewport-200r` 中位 160–170 µs 与同形探针 700–900 µs 的差异移交 T-43 帧预算；③ `session.open.cold` 单条 WARN 在 T 门容差内；④ `NEXTPAS_CORE.rev` 保持 `9a1b1a9e25`（advisory，pin/landing 随 T-11 裁决）。
+- 提交：`525fb495`（feat(bench): T-17）；`docs(round): R853` 紧随。
+- 下一步：**L4 T-32**（rewind + 运行层 journal 崩溃续跑），随后 T-51b/T-56/T-45；E-EDITOR3 归并裁决与 worktree 清理仍待用户定夺。
