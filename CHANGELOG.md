@@ -1,13 +1,14 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `42e2b4c+c9dafb1合并`，2026-10-01；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
+> 本文件为离线快照（HEAD `5cade05c`，2026-10-29；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-29（R853 T-17 收口；快照收录至 `525fb495`）。
+> fresh-until: 2026-10-29（R855 T-32 批 2 收口；快照收录至 `5cade05c`）。
 
-## 快照（HEAD 525fb495，2026-10-29；R853 T-17 门限重标定收录，最近 50 条）
+## 快照（HEAD 5cade05c，2026-10-29；R855 T-32 批 2 收录，最近 50 条）
 
-- 525fb495 2026-10-29 feat(bench): T-17 门限重标定（89 门 R/T/S + 帧解耦 + 内建剖面；FULL 70/3322/0/6）
+- 5cade05c 2026-10-29 feat(runtime): T-32 journal 崩溃续跑 + session recover（list/retry/abandon）
+- 506409e3 2026-10-29 feat(runtime): T-32 rewind CLI/TUI（--to n 轨迹回滚 + /rewind；config 键消费）
 - d6c91dcc 2026-10-27 docs(round): R852 T-15 收口记录 + CHANGELOG 滚动至 2d77ac1c
 - 2d77ac1c 2026-10-27 feat(session): T-15 检索接活（生产 find 100k 26.02 ms/op，GATE-1000 p50 25.87 ms）
 - fa77744b 2026-10-27 docs(tools): T-35 联网检索与读图边界裁决（G-19）

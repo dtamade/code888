@@ -12430,7 +12430,7 @@
   - 静态门：`make check-modules` PASS（allowlist v2 edges=2725 registered=2725 unregistered=0 expired=0）、`make docs-check` PASS、`gen-test-count` PASS（`ttest_entries=3333`）。
   - 真二进制冒烟（上一段）：两 replay turn 后 `state msgs=4`；`session rewind --to 1` rc 0 `dropped=1 kept=2 fs_restored=0 git_restored=0`，state `msgs=2`；`--to 0 --format json` 字段齐全；越界/未知/缺 `--to`/负值均 rc 1。
 - 结论：T-32 ①（rewind 接线）完成：配置键消费、CLI/TUI 双端可用、轨迹语义零改、FS/git 不恢复的边界在输出与文档中诚实标注。未完成：② 运行层 journal/崩溃续跑（批 2）。
-- 提交：`feat(runtime): T-32 rewind CLI/TUI`（本行随轮提交）；`docs(round): R854` 紧随。
+- 提交：`506409e3 feat(runtime): T-32 rewind CLI/TUI`；CHANGELOG 滚动并入 R855 docs(round)。
 - 下一步：**T-32 批 2**——`runtime.journal` 追加意图日志 + 恢复扫描 + 显式续跑/放弃 + kill -9 演练 + 幂等门测。
 
 ## R855 T-32 批 2：运行层 journal 崩溃续跑 + session recover（kill -9 恢复链）
@@ -12457,5 +12457,5 @@
   - 静态门：`check-modules` PASS（allowlist v2 edges=2741 registered=2741 unregistered=0 expired=0）、`docs-check` all links OK、`gen-test-count` PASS（ttest_entries=3345）、`check-core-negatives` PASS。
   - 手工 kill -9 演练（`CODE888_RUN_JOURNAL_HOLD_MS=8000`，1.5s 后 `kill -9`）：journal 见 t1 intent/done + t3 intent(messages=2)；`session recover` 列 `t3 messages=2 latest=1 prompt_cut=0 prompt=drill prompt`；`--retry t3` rc=0 输出 `fake-reply`，journal 追加 t3 resumed + t5 intent/done，list 变 `no unfinished turns`。
 - 结论：T-32 ② 完成；卡面完成标准全部达成（rewind CLI/TUI 可用 + kill-9 演练落盘 + CONTRACT 更新 + 幂等门测绿）。诚实边界：journal 是恢复提示非账本；默认不自动重放；retry 仅末条 intent；`-c` 提示仅本地路径。
-- 提交：`feat(runtime): T-32 journal 崩溃续跑 + session recover`（本行随轮提交）；`docs(round): R855` 紧随（含 R854 CHANGELOG 补滚）。
+- 提交：`5cade05c feat(runtime): T-32 journal 崩溃续跑 + session recover`（本行随轮提交）；`docs(round): R855` 紧随（含 R854 CHANGELOG 补滚）。
 - 下一步：**T-51b**（allowlist 转硬门 + 新单元登记）→ T-56 → T-45；E-EDITOR3 归并裁决与 worktree 清理仍待用户定夺。
