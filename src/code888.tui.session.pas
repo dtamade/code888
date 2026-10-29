@@ -82,6 +82,8 @@ uses
   { E2-T1 编辑态机类型直引（`TEditorFile` 出现在本类公开签名 EditorFile/
     EditorActive 上；类型单源不重导出，避免第二份别名）。 }
   code888.tui.editor.filestate,
+  { E4 编辑器可定制层解析终值（launch 经 ApplyEditorOptions 注入）。 }
+  code888.tui.editor.options,
   { S45d `/resume` 抽屉整块（条目镜像/过滤/删除/重命名/迁移/预览/整列
     渲染）已下沉本单元；`code888.tui.session.picker` 纯面由它消费。 }
   code888.tui.session.pickerctl,
@@ -665,6 +667,10 @@ type
       csOsc52 / csExternal → 显式强制（探测不可靠环境手动钉死）；
       csOff → cmNone 静默。须在任何复制事件前调用（装配点即完成）。 }
     procedure ApplyClipboard(const ASetting: TClipboardSetting);
+    { E4 编辑器可定制层注入（发布层 LaunchTui 消费 config `tui.editor.*`）：
+      解析/钳制/颜色校验已在 launch 完成，本口只转交编辑页控制器；须在首个
+      编辑页开面之前调用（装配点即完成）。 }
+    procedure ApplyEditorOptions(const AOpts: TTuiEditorOptions);
     { 刀 47：整图折叠切换（源 ∈ 折叠集 → 展开，否则折叠；写入
       FState.Mermaid.FoldKeys 并注入 model 重投影）。affordance 行标签区
       单击入口。 }
@@ -2655,6 +2661,12 @@ end;
 procedure TuiSession.ApplyClipboard(const ASetting: TClipboardSetting);
 begin
   FClipOpCtl.ApplyCfg(ASetting);
+end;
+
+procedure TuiSession.ApplyEditorOptions(const AOpts: TTuiEditorOptions);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SetOptions(AOpts);
 end;
 
 { 拷贝动作内联直调 CopyToClipboard（ModalActionAtRow 两分支）；

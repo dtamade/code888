@@ -173,6 +173,10 @@ const
     锚 grok-build textarea tab_width=4（与 scrollback appearance 同值）；
     拒 codex 三口径并存（composer 1 列 / diff 4 列 / transcript 8 列制表位）。 }
   CODE888_TUI_TAB_WIDTH = 4;
+  { E4 运行时可配 tab 宽（`tui.editor.tab_width`）合法区间：三处共读
+    （config schema / options 钳制 / selection 单源），禁第二套阈值。 }
+  CODE888_TUI_TAB_WIDTH_MIN = 1;
+  CODE888_TUI_TAB_WIDTH_MAX = 16;
   // TUI 循环与渲染几何（复用单源：流式 16ms / 倒计时 250ms / mermaid 列距 3 / 行距 2 / 序列间隙 2 / 内边 1 / token 千分位 1K/1M/1B/1T，锚 EVENTLOOP + LAYOUT + S42）
   CODE888_TUI_TICK_STREAM_MS = 16;
   CODE888_TUI_TICK_RETRY_MS = 250;

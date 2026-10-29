@@ -188,6 +188,22 @@ env overlay 白名单按同一张表放行。来源优先级：env（`CODE888_` 
 | `tui.scroll.step` | int | `3` | 滚轮单步行数（1..100） |
 | `tui.frame_min_interval_ms` | int | `16` | 帧最小间隔毫秒（0..1000；0 = 不限） |
 | `tui.frame_max_units` | int | `0` | 单帧最大脏单元数（0..1000000；0 = 不限） |
+| `tui.editor.line_numbers` | bool | `true` | 编辑页行号 |
+| `tui.editor.sign_column` | bool | `true` | 变更标记列 |
+| `tui.editor.gutter_pad` | int | `1` | 行号块与正文间空白列（0..8） |
+| `tui.editor.tab_width` | int | `4` | tab 显示宽（1..16；编辑器与 scrollback 同源） |
+| `tui.editor.cursorline` | bool | `true` | 当前行底色 tint |
+| `tui.editor.colorcolumn` | int | `0` | 第 N 列底色提示（1-based；0 = 关） |
+| `tui.editor.eol_marks` | bool | `false` | 行尾 ↵ 标记（末视觉段、非文件末行） |
+| `tui.editor.wrap` | bool | `true` | 软换行 |
+| `tui.editor.scrolloff` | int | `0` | 光标距视口边最少保留行（0..100） |
+| `tui.editor.highlight_max_lines` | int | `0` | 高亮行帽下调值（0 = core 硬顶 10000） |
+| `tui.editor.color.gutter` | str | `""` | gutter 行号前景色（`#rrggbb`；空 = 主题） |
+| `tui.editor.color.gutter_current` | str | `""` | 当前行行号前景色（空 = 主题） |
+| `tui.editor.color.cursorline` | str | `""` | 当前行底色（空 = 主题） |
+| `tui.editor.color.colorcolumn` | str | `""` | colorcolumn 底色（空 = 主题焦点层） |
+| `tui.editor.color.eol` | str | `""` | 行尾标记前景色（空 = 主题） |
+| `tui.editor.color.sign` | str | `""` | 变更标记前景色（空 = 主题） |
 <!-- code888:config-keys:end -->
 
 上表由 `make test-config` 中的 `T-25 key table single source` / `T-25 docs key table` 两组门测

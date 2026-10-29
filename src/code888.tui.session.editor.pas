@@ -45,7 +45,8 @@ uses
   code888.tui.session.view.geom,
   code888.tui.editor.doc,
   code888.tui.editor.find,
-  code888.tui.editor.filestate;
+  code888.tui.editor.filestate,
+  code888.tui.editor.options;
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;
@@ -102,8 +103,17 @@ function EditorIdleHint: string;
 
 { gutter 宽（显示列）单源（E3-T2 起）：行号位数 + 1（末列分隔空格），下限 3；
   正文至少留 8 列，否则整栏让位正文（0）。渲染与鼠标列寻址（E3-T5）同用
-  本函数——列坐标换算与绘制口径不得分叉。 }
+  本函数——列坐标换算与绘制口径不得分叉。
+  E4：`EditorGutterWidth` = 该函数 + `EditorOptionsDefault`（无配置逐字节同 E3）；
+  真实装配走 `EditorGutterWidthFor`，行号/符号列/pad 由解析终值决定。 }
 function EditorGutterWidth(AWidth, ALineCount: Integer): Integer;
+
+{ E4 gutter 宽（显示列）按配置终值：行号位数（`LineNumbers` 关则 0）+
+  `GutterPad`；`SignColumn` 关时变更标记列不存在，pad=0 且符号列开时单独
+  留 1 列（符号不压行号/正文）；两列都关时整栏为 0（pad 是间距不单独占宽）；
+  行号开时下限 3；正文至少 8 列否则整栏让位。 }
+function EditorGutterWidthFor(AWidth, ALineCount: Integer;
+  const AOpts: TTuiEditorOptions): Integer;
 
 type
   { 系统复制出口（E3-T5 剪贴板单源）：会话注入（@CopyToClipboard → core
@@ -168,6 +178,12 @@ type
       + 帧内命中/括号匹配 run 复用池（行间只扩不缩）。 }
     FDecorStyle: TTuiRowDecorStyle;
     FCaretBlockStyle: TStyle;               { 光标块 = 反色(当前行底)，即 fg=RowFocus / bg=Text }
+    { E4 编辑器可定制层解析终值 + 由它派生的四个样式（构造/SetOptions 时
+      重建一次；渲染热路径不再拼样式）。 }
+    FOpts: TTuiEditorOptions;
+    FGutterStyle, FGutterCurrentStyle: TStyle;
+    FSignStyle, FEolStyle, FColorColStyle: TStyle;
+    FCurrentRowStyle: TStyle;               { 当前行 tint（含 cursorline 色覆写） }
     FGuidesOn, FWhitespaceOn: Boolean;
     FHitRuns: array of TTuiSelRun;
     FMatchRuns: array of TTuiSelRun;
@@ -211,6 +227,9 @@ type
     procedure RowTokensInto(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
       AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer;
       out ANeeded: Integer);
+    { E4：样式派生与 tab 填充串重建（构造 + SetOptions 唯一写点）。 }
+    procedure ApplyOptionStyles;
+    procedure RebuildTabFill;
   public
     constructor Create(const ATheme: TSessionTheme);
     destructor Destroy; override;
@@ -233,6 +252,11 @@ type
     function UndoBytes: Int64;
     { E3-T5 剪贴板单源：会话注入唯一系统复制出口（nil = 只走 core 内建）。 }
     procedure SetCopyHook(AHook: TEditorCopyFn);
+    { E4 编辑器可定制层：装配点一次灌入解析终值（launch 在会话创建后、任何
+      开面之前调用）。钳制/颜色校验已在上游完成；本口只落值、重派样式、
+      刷新 tab 显示宽单源，并对已开面套用 wrap/scrolloff/行帽（启动期恒未
+      开面，此处只为门测与将来热切面自足）。 }
+    procedure SetOptions(const AOpts: TTuiEditorOptions);
     { E3-T5 鼠标面（编辑页在场时右栏整块归本页）：左键按下落 caret 并记
       拖拽锚、左键拖动 = 锚→点选区、滚轮 = 页滚 kEditorWheelRows 行；
       头/脚行只吞不落点。带外返回 False（调用方照旧）。 }
@@ -365,10 +389,8 @@ begin
   FFrameHits := nil;
   FFrameHitCount := 0;
   FFrameHitCur := -1;
-  FDecorStyle := TuiRowDecorStyleFor(FTheme);
-  { 光标块底色随当前行 tint（E3-T8：tint 独立于光标块，块面在其上反色）——
-    显式互换 Fg/Bg，避免 partial style 下块面落到终端默认前景。 }
-  FCaretBlockStyle := TuiRowInvertStyle(FDecorStyle.CurrentRow);
+  FOpts := EditorOptionsDefault;
+  ApplyOptionStyles;
   FHitRuns := nil;
   FMatchRuns := nil;
   FFrameMatch := False;
@@ -384,11 +406,77 @@ begin
   FDragAnchor := 0;
   FDragging := False;
   FCopy := nil;
-  { 光标 tab 块填充：空格串，宽 = CODE888_TUI_TAB_WIDTH（显示宽单源）。 }
-  if CODE888_TUI_TAB_WIDTH > 0 then
+  RebuildTabFill;
+end;
+
+{ 样式派生（构造 + SetOptions 唯一写点）：默认路径逐字段等于 E3 主题派生；
+  颜色覆写只改对应字段，不动其它视觉位。 }
+procedure TEditorPageCtl.ApplyOptionStyles;
+begin
+  FDecorStyle := TuiRowDecorStyleFor(FTheme);
+  FCurrentRowStyle := FDecorStyle.CurrentRow;
+  if FOpts.HasCursorLineBg then
   begin
-    System.SetLength(FTabFill, CODE888_TUI_TAB_WIDTH);
-    FillChar(FTabFill[1], CODE888_TUI_TAB_WIDTH, Ord(' '));
+    FCurrentRowStyle := FCurrentRowStyle.WithBg(FOpts.CursorLineBg);
+    FDecorStyle.CurrentRow := FCurrentRowStyle;
+  end;
+  if FOpts.CursorLine then
+    FCaretBlockStyle := TuiRowInvertStyle(FDecorStyle.CurrentRow)
+  else
+    { 无行 tint 时用「文本色反显」（fg=主题底、bg=文本色），与行内 token 色
+      区分仍清楚；不依赖终端 reverse 属性。 }
+    FCaretBlockStyle := StyleFgBg(FTheme.Bg, FTheme.Text);
+  FGutterStyle := ThemeStyleDim(FTheme);
+  if FOpts.HasGutterFg then
+    FGutterStyle := FGutterStyle.WithFg(FOpts.GutterFg);
+  FGutterCurrentStyle := ThemeStylePrimary(FTheme);
+  if FOpts.HasGutterCurrentFg then
+    FGutterCurrentStyle := FGutterCurrentStyle.WithFg(FOpts.GutterCurrentFg);
+  FSignStyle := ThemeStyleChangeMark(FTheme);
+  if FOpts.HasSignFg then
+    FSignStyle := FSignStyle.WithFg(FOpts.SignFg);
+  FEolStyle := ThemeStyleDim(FTheme);
+  if FOpts.HasEolFg then
+    FEolStyle := FEolStyle.WithFg(FOpts.EolFg);
+  FColorColStyle := StyleBg(FTheme.RowFocus);   { 缺省 tint = 主题焦点层 }
+  if FOpts.HasColorColumnBg then
+    FColorColStyle := StyleBg(FOpts.ColorColumnBg);
+end;
+
+{ tab 光标块填充：空格串，宽 = 运行时单源（行服务展开同宽）。 }
+procedure TEditorPageCtl.RebuildTabFill;
+var
+  LWidth: Integer;
+begin
+  LWidth := FOpts.TabWidth;
+  if LWidth < kEditorTabWidthMin then
+    LWidth := kEditorTabWidthMin
+  else if LWidth > kEditorTabWidthMax then
+    LWidth := kEditorTabWidthMax;
+  System.SetLength(FTabFill, LWidth);
+  if LWidth > 0 then
+    FillChar(FTabFill[1], LWidth, Ord(' '));
+end;
+
+procedure TEditorPageCtl.SetOptions(const AOpts: TTuiEditorOptions);
+var
+  LOpts: TTuiEditorOptions;
+begin
+  LOpts := AOpts;
+  EditorOptionsNormalize(LOpts);
+  FOpts := LOpts;
+  ApplyOptionStyles;
+  RebuildTabFill;
+  { tab 显示宽 = 全应用单源（行服务/选区/scrollback 同读）。运行期不热切，
+    启动期在开面前写一次；写后清行缓存，门测切宽也能立即全量重绘。 }
+  TuiTabWidthSet(FOpts.TabWidth);
+  FRowService.InvalidateAll;
+  FBlockDirty := True;
+  if FEd.IsOpen then
+  begin
+    FEd.SetScrollOff(FOpts.ScrollOff);
+    FEd.SetHighlightMaxLines(FOpts.HighlightMaxLines);
+    FEd.SetWrap(FOpts.Wrap);
   end;
 end;
 
@@ -436,7 +524,11 @@ begin
     不另写第二套扩展名表）。lgNone 即留首屏行级。 }
   LLang := code888.tui.syntax.DetectLanguageByTool('read', APath);
   { caps（字节/行数）与语言现货由态机内部一次裁清——旧面在这里多切一遍全文
-    只为算行数（W2a 去掉重复全文扫描） }
+    只为算行数（W2a 去掉重复全文扫描）
+    E4：scrolloff / 高亮行帽是编辑态参数，开面前注入（行帽在 Open 内判 caps，
+    scrolloff 在每帧跟随生效）。 }
+  FEd.SetScrollOff(FOpts.ScrollOff);
+  FEd.SetHighlightMaxLines(FOpts.HighlightMaxLines);
   Result := FEd.Open(APath, LText, LLang, LEol, LHasBom,
     LVerdict = eovReadOnlyOverCap);
   if not Result then
@@ -444,6 +536,7 @@ begin
     AFailNote := kEditorIoNote;
     Exit;
   end;
+  FEd.SetWrap(FOpts.Wrap);               { 启动期恒缺省 True = 旧行为 }
   FExternalChanged := False;             { 新面即新基线：旧提示不跨面残留 }
   FSaveHint := '';
   FBlockDirty := True;                   { 新面首帧整块铺底（顶替旧面板内容） }
@@ -988,15 +1081,34 @@ begin
   Result := LN;
 end;
 
-function EditorGutterWidth(AWidth, ALineCount: Integer): Integer;
+function EditorGutterWidthFor(AWidth, ALineCount: Integer;
+  const AOpts: TTuiEditorOptions): Integer;
 var
   LDigits: array[0..11] of AnsiChar;
 begin
-  Result := DecToChars(ALineCount, @LDigits[0]) + 1;
-  if Result < 3 then
+  Result := 0;
+  { 行号与符号列都关 = gutter 不存在；pad 是 gutter 与正文的间距，不单独占宽。 }
+  if not (AOpts.LineNumbers or AOpts.SignColumn) then
+    Exit;
+  if AOpts.LineNumbers then
+    Result := DecToChars(ALineCount, @LDigits[0]);
+  if AOpts.SignColumn then
+  begin
+    if Result = 0 then
+      Result := 1                    { 只画符号列 }
+    else if AOpts.GutterPad = 0 then
+      Inc(Result);                   { 符号列不压行号 }
+  end;
+  Inc(Result, AOpts.GutterPad);
+  if AOpts.LineNumbers and (Result < 3) then
     Result := 3;
   if AWidth - Result < 8 then
     Result := 0;
+end;
+
+function EditorGutterWidth(AWidth, ALineCount: Integer): Integer;
+begin
+  Result := EditorGutterWidthFor(AWidth, ALineCount, EditorOptionsDefault);
 end;
 
 procedure TEditorPageCtl.PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
@@ -1006,32 +1118,43 @@ const
   kChangeMark: array[0..2] of AnsiChar = #$E2#$96#$8E;
 var
   LDigits: array[0..11] of AnsiChar;
-  LN, LX: Integer;
+  LN, LX, LNumW, LRight: Integer;
   LStyle, LGutterBase: TStyle;
 begin
   { 底色铺满 gutter：E3-T8 起当前行 tint 与正文同源（RowFocus），
-    行号/标记叠在其上（gutter 与正文同一行带，视觉连续）。 }
-  if AIsCursorRow then
-    LGutterBase := ThemeStyleCurrentRow(FTheme)
+    行号/标记叠在其上（gutter 与正文同一行带，视觉连续）；E4 cursorline
+    关时无 tint（与正文同步）。 }
+  if AIsCursorRow and FOpts.CursorLine then
+    LGutterBase := FCurrentRowStyle
   else
     LGutterBase := ABase;
   ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ', LGutterBase);
-  LN := DecToChars(ALine + 1, @LDigits[0]);
-  { 右对齐到 AGutW-1 列（末列留给变更标记；无标记时即分隔空格）。防御：
-    位数超出槽宽（文件帽下不可达）时截高位，保证不越进正文。 }
-  if LN > AGutW - 1 then
-    LN := AGutW - 1;
-  LX := AX + AGutW - 1 - LN;
-  if LX < AX then
-    LX := AX;
-  if AIsCursorRow then
-    LStyle := ThemeStylePrimary(FTheme)
-  else
-    LStyle := ThemeStyleDim(FTheme);
-  ABuf.SetStringP(LX, ARow, @LDigits[0], LN, LN, LStyle);
-  if AChanged then
+  { E4 列预算：pad 列与符号列都在 gutter 右缘；pad=0 且符号列开时单独留
+    1 列（符号不压行号）。行号区宽 = AGutW - 右留列。 }
+  LRight := FOpts.GutterPad;
+  if FOpts.SignColumn and (LRight < 1) then
+    LRight := 1;
+  if FOpts.LineNumbers then
+  begin
+    LNumW := AGutW - LRight;
+    if LNumW < 1 then
+      LNumW := 1;
+    LN := DecToChars(ALine + 1, @LDigits[0]);
+    { 右对齐到行号区末列（防御：位数超出槽宽时截高位，不越进 pad/正文）。 }
+    if LN > LNumW then
+      LN := LNumW;
+    LX := AX + LNumW - LN;
+    if LX < AX then
+      LX := AX;
+    if AIsCursorRow and FOpts.CursorLine then
+      LStyle := FGutterCurrentStyle
+    else
+      LStyle := FGutterStyle;
+    ABuf.SetStringP(LX, ARow, @LDigits[0], LN, LN, LStyle);
+  end;
+  if AChanged and FOpts.SignColumn then
     ABuf.SetStringP(AX + AGutW - 1, ARow, @kChangeMark[0],
-      SizeOf(kChangeMark), 1, ThemeStyleChangeMark(FTheme));
+      SizeOf(kChangeMark), 1, FSignStyle);
 end;
 
 { 命中 run 构建（本视觉段）：命中集按 Start 升序二分到首个可能相交者，顺序
@@ -1128,6 +1251,9 @@ end;
 procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
   AStartByte, ACursorByte, AColOff: Integer; const AView: TEditorVisualRow;
   AIsCursorRow: Boolean);
+const
+  { E4 行尾标记 `↵`（U+21B5，1 显示列）。 }
+  kEolMark: array[0..2] of AnsiChar = #$E2#$86#$B5;
 var
   LP: PAnsiChar;
   LLen, LByteFrom, LByteTo, LCol, LCursorW, LBodyX, LBodyW: Integer;
@@ -1151,9 +1277,9 @@ begin
     if AView.FirstSeg then
       PaintGutter(ABuf, ARow, AX, AGutW, ALine, LBase, AIsCursorRow,
         FEd.Changed(ALine))
-    else if AIsCursorRow then
+    else if AIsCursorRow and FOpts.CursorLine then
       ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ',
-        ThemeStyleCurrentRow(FTheme))
+        FCurrentRowStyle)
     else
       ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ', LBase);
   end;
@@ -1211,8 +1337,8 @@ begin
   LRow.TokGen := FEd.LineTokGen(ALine);
   LRow.TokId := Int64(ALine) + 1;
   { R27 选区投影：帧内选区字节跨度 ∩ 本行行体 → 显示列区间（SelRuns）；
-    宽度步进 = selection.RowDisplayColP 单源（tab = CODE888_TUI_TAB_WIDTH 列，
-    与行服务展开一致）。行尾换行符不算行体：选过行尾只染到行体末列。
+    宽度步进 = selection.RowDisplayColP 单源（tab = 运行时 tab 宽，与行服务
+    展开一致）。行尾换行符不算行体：选过行尾只染到行体末列。
     E3-T6：run 仍按行内绝对显示列，行服务按视觉段自行裁剪/偏移。 }
   LHasSel := False;
   if FFrameHasSel and (FFrameSelStart < AStartByte + LLen) and
@@ -1248,7 +1374,7 @@ begin
   LRow.Decor := [];
   if AGutW > 0 then
     Include(LRow.Decor, rdGutter);
-  if AIsCursorRow then
+  if AIsCursorRow and FOpts.CursorLine then
     Include(LRow.Decor, rdCurrentRow);
   if FGuidesOn then
     Include(LRow.Decor, rdGuide);
@@ -1284,9 +1410,9 @@ begin
   begin
     if LCol > LBodyW then
       LCol := LBodyW;
-    if AIsCursorRow then
+    if AIsCursorRow and FOpts.CursorLine then
       ABuf.FillRect(TRect.Make(LBodyX, ARow, LCol, 1), ' ',
-        ThemeStyleCurrentRow(FTheme))
+        FCurrentRowStyle)
     else
       ABuf.FillRect(TRect.Make(LBodyX, ARow, LCol, 1), ' ', LBase);
   end;
@@ -1298,10 +1424,27 @@ begin
   if (not AView.LastSeg) and (LBodyW > 0) then
     ABuf.SetStringP(LBodyX + LBodyW - 1, ARow, PAnsiChar(EditorWrapMarker),
       System.Length(EditorWrapMarker), 1, ThemeStyleDim(FTheme));
+  { E4 colorcolumn：1-based 文件显示列，整列只叠底不夺字色（CellApplyStyle
+    只覆盖已设字段）。按段内列投影：wrap 段 / 水平滚动同一 AColOff 口径。 }
+  if FOpts.ColorColumn > 0 then
+  begin
+    LCol := FOpts.ColorColumn - 1 - AColOff;
+    if (LCol >= 0) and (LCol < LBodyW) then
+      ABuf.SetStyle(TRect.Make(LBodyX + LCol, ARow, 1, 1), FColorColStyle);
+  end;
+  { E4 EOL 标记：仅末视觉段、非文件末行（末行无行尾）、内容末列有空间时画
+    `↵`；光标块随后叠加（光标字符优先，标记让位）。 }
+  if FOpts.EolMarks and AView.LastSeg and (ALine < FEd.LineCount - 1) then
+  begin
+    LCol := RowDisplayColP(LP, LLen, LLen) - AColOff;
+    if (LCol >= 0) and (LCol < LBodyW) then
+      ABuf.SetStringP(LBodyX + LCol, ARow, @kEolMark[0], SizeOf(kEolMark), 1,
+        FEolStyle);
+  end;
   if not AIsCursorRow then
     Exit;
   { R27 光标块：列 = 离屏字节经 RowDisplayColP（宽度模型单源）；块面 =
-    该字素整显示宽（tab → CODE888_TUI_TAB_WIDTH 空格；行尾 → 1 空格）。
+    该字素整显示宽（tab → 运行时 tab 宽空格；行尾 → 1 空格）。
     E3-T6：光标只画在所在视觉段（段止字节仅末段含行尾位置）。 }
   if ACursorByte < 0 then
     Exit;
@@ -1319,8 +1462,9 @@ begin
   end;
   if LP[ACursorByte] = #9 then
   begin
-    ABuf.SetStringN(LBodyX + LCol, ARow, FTabFill, CODE888_TUI_TAB_WIDTH,
-      FCaretBlockStyle);
+    if System.Length(FTabFill) > 0 then
+      ABuf.SetStringN(LBodyX + LCol, ARow, FTabFill, System.Length(FTabFill),
+        FCaretBlockStyle);
     Exit;
   end;
   LGR := GraphemeNext(PByte(LP) + ACursorByte, SizeUInt(LLen - ACursorByte));
@@ -1390,8 +1534,8 @@ begin
   { E3-T2 gutter：宽 = 行号位数 + 1（末列分隔空格），下限 3；正文至少留 8 列，
     否则窄栏整体让位正文（右栏净宽下限 24 → 10k 行 6 列 + 18 列正文）。
     E3-T5 起本函数即鼠标列寻址的减项口径（单源）。E3-T6 起正文宽也是 wrap
-    断行与水平跟随的基准。 }
-  LGutW := EditorGutterWidth(LWidth, LLineCount);
+    断行与水平跟随的基准。E4：行号/符号列/pad 由解析终值决定（缺省同 E3）。 }
+  LGutW := EditorGutterWidthFor(LWidth, LLineCount, FOpts);
   FGutW := LGutW;
   LBodyW := LWidth - LGutW;
   if LBodyW < 1 then

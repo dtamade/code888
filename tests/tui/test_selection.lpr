@@ -460,6 +460,30 @@ begin
   CheckEqual(#$F0#$9F#$91#$A8, SelText(Lines, S), 'emoji selection whole');
 end;
 
+{ E4：运行时 tab 宽单源（默认 4；1..16 钳制；步进/列换算同读）。 }
+procedure TestTabWidthRuntime;
+var
+  B, W: Integer;
+begin
+  try
+    CheckEqual(4, TuiTabWidthGet, 'default tab width 4');
+    TuiTabWidthSet(8);
+    CheckEqual(8, TuiTabWidthGet, 'set tab width 8');
+    CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 1, B, W),
+      'runtime tab step ok');
+    CheckEqual(1, B, 'runtime tab 1 byte');
+    CheckEqual(8, W, 'runtime tab 8 cols');
+    CheckEqual(9, RowDisplayCol('a'#9'b', 2), 'runtime tab col after tab');
+    CheckEqual(2, BytePosAfterCol('a'#9'b', 2), 'runtime tab cut inside rounds to byte 2');
+    TuiTabWidthSet(0);
+    CheckEqual(1, TuiTabWidthGet, 'runtime tab clamp low');
+    TuiTabWidthSet(99);
+    CheckEqual(16, TuiTabWidthGet, 'runtime tab clamp high');
+  finally
+    TuiTabWidthSet(4);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui selection (M13 S13)');
   T.Test('begin/extend/clear (M13 S13)', @TestBeginExtendClear);
@@ -473,6 +497,7 @@ begin
   T.Test('byte pos after col (t13k)', @TestBytePosAfterCol);
   T.Test('sel text wide end (t13k)', @TestSelTextWideEnd);
   T.Test('row display step tab (R27)', @TestRowDisplayStepTab);
+  T.Test('runtime tab width (E4)', @TestTabWidthRuntime);
   T.Test('tab byte/col mapping (R27)', @TestTabByteColMapping);
   { E3-T3 F29：unicode 字素边界断言组（列映射 / 选区换算，先测后判） }
   T.Test('unicode 字素列映射 (E3-T3 F29)', @TestGraphemeColMapE3);

@@ -17,7 +17,8 @@ uses
   code888.tui.theme,
   code888.tui.launch.policy,
   code888.tui.app.status,
-  code888.tui.keybinds;
+  code888.tui.keybinds,
+  code888.tui.editor.options;
 
 type
   { 存量兼容别名（同类型；新代码直用 policy 单元，下一 Phase 移除） }
@@ -49,6 +50,9 @@ type
     Animations: Boolean;
     Mouse: Boolean;
     ScrollWheelLines: Integer;
+    { E4：`tui.editor.*` 十六键的解析终值（缺省 = E3 现状；颜色覆写带 Has
+      位，坏值沿主题并落 Problem）。 }
+    Editor: TTuiEditorOptions;
   end;
 
 { M13 S23: TUI 装配入口；ACfgObj 为不透明配置借用（cli 移交；nil=无配置）。
@@ -106,6 +110,7 @@ uses
   nextpas.core.io,
   nextpas.core.platform.console,
   nextpas.core.text.conv,
+  nextpas.core.tui.color,
   nextpas.core.tui.app,
   nextpas.core.tui.error,
   nextpas.core.tui.terminal,
@@ -138,6 +143,15 @@ begin
     Result := 'off';
 end;
 
+{ E4：面板颜色显示词——无覆写显示 `theme`（沿主题），否则回 #rrggbb。 }
+function EditorColorWord(const AColor: TColor; AHas: Boolean): string;
+begin
+  if AHas then
+    Result := string(ColorToHex(AColor))
+  else
+    Result := 'theme';
+end;
+
 function ResolvePresentation(const ACfgObj: TObject;
   ADefaultTheme: TTuiThemeId): TTuiPresentationCfg;
 var
@@ -147,6 +161,25 @@ var
   LDropped, LI: Integer;
   LItem: TStatusLineItem;
   LNames, LTheme: string;
+
+  { E4 编辑器颜色键单点：空串 = 沿主题（无声）；坏值 = 沿主题并落 Problem
+    （与 keybinds 同策：cli 能拦的坏值根本到不了装配点，这里兜非 CLI 调用）。 }
+  procedure ApplyEditorColor(const AKey: string; out AColor: TColor;
+    out AHas: Boolean);
+  var
+    LText: string;
+  begin
+    LText := C.GetStr(AKey, '');
+    if EditorOptionColorParse(LText, AColor, AHas) then
+      Exit;
+    AColor := UnsetColor;
+    AHas := False;
+    if Result.Problem <> '' then
+      Result.Problem := Result.Problem + '; ';
+    Result.Problem := Result.Problem + 'config `' + AKey + '` 值 "' + LText +
+      '" 不是颜色（#rrggbb/#rgb），已沿主题';
+  end;
+
 begin
   { 缺省先铺满（= 无配置启动的现状逐字段复刻），再逐键覆盖；这样「键存在
     但值为空串」与「键不存在」不必各写一条分支。段集也在这里铺成显式缺省
@@ -169,6 +202,7 @@ begin
   Result.Animations := True;
   Result.Mouse := True;
   Result.ScrollWheelLines := CODE888_TUI_SCROLL_WHEEL_LINES;
+  Result.Editor := EditorOptionsDefault;
   if ACfgObj = nil then
     Exit;
   C := TConfig(ACfgObj);
@@ -257,6 +291,43 @@ begin
   ResolveKeybind(C, 'subview_next', Result.Keybinds, Result.Problem);
   ResolveKeybind(C, 'scroll_top', Result.Keybinds, Result.Problem);
   ResolveKeybind(C, 'scroll_bottom', Result.Keybinds, Result.Problem);
+  { E4 `tui.editor.*` 十六键：行为键缺省/坏值都落 EditorOptionsDefault 的
+    同名字段（GetBool/GetInt 的缺省参数），颜色键走单点解析；最后统一钳制
+    （唯一钳制实现 = EditorOptionsNormalize）。Problem 只由颜色坏值产生。 }
+  Result.Editor.LineNumbers :=
+    C.GetBool(kConfigKeyTuiEditorLineNumbers, Result.Editor.LineNumbers);
+  Result.Editor.SignColumn :=
+    C.GetBool(kConfigKeyTuiEditorSignColumn, Result.Editor.SignColumn);
+  Result.Editor.GutterPad :=
+    Integer(C.GetInt(kConfigKeyTuiEditorGutterPad, Result.Editor.GutterPad));
+  Result.Editor.TabWidth :=
+    Integer(C.GetInt(kConfigKeyTuiEditorTabWidth, Result.Editor.TabWidth));
+  Result.Editor.CursorLine :=
+    C.GetBool(kConfigKeyTuiEditorCursorLine, Result.Editor.CursorLine);
+  Result.Editor.ColorColumn :=
+    Integer(C.GetInt(kConfigKeyTuiEditorColorColumn, Result.Editor.ColorColumn));
+  Result.Editor.EolMarks :=
+    C.GetBool(kConfigKeyTuiEditorEolMarks, Result.Editor.EolMarks);
+  Result.Editor.Wrap :=
+    C.GetBool(kConfigKeyTuiEditorWrap, Result.Editor.Wrap);
+  Result.Editor.ScrollOff :=
+    Integer(C.GetInt(kConfigKeyTuiEditorScrollOff, Result.Editor.ScrollOff));
+  Result.Editor.HighlightMaxLines :=
+    Integer(C.GetInt(kConfigKeyTuiEditorHighlightMaxLines,
+      Result.Editor.HighlightMaxLines));
+  ApplyEditorColor(kConfigKeyTuiEditorColorGutter, Result.Editor.GutterFg,
+    Result.Editor.HasGutterFg);
+  ApplyEditorColor(kConfigKeyTuiEditorColorGutterCurrent,
+    Result.Editor.GutterCurrentFg, Result.Editor.HasGutterCurrentFg);
+  ApplyEditorColor(kConfigKeyTuiEditorColorCursorLine,
+    Result.Editor.CursorLineBg, Result.Editor.HasCursorLineBg);
+  ApplyEditorColor(kConfigKeyTuiEditorColorColorColumn,
+    Result.Editor.ColorColumnBg, Result.Editor.HasColorColumnBg);
+  ApplyEditorColor(kConfigKeyTuiEditorColorEol, Result.Editor.EolFg,
+    Result.Editor.HasEolFg);
+  ApplyEditorColor(kConfigKeyTuiEditorColorSign, Result.Editor.SignFg,
+    Result.Editor.HasSignFg);
+  EditorOptionsNormalize(Result.Editor);
 end;
 
 procedure ResolveKeybind(const ACfgObj: TObject; const AActionName: string;
@@ -373,9 +444,45 @@ begin
   SettingsSetGlobalEffective('tui.mouse', OnOffWord(LPres.Mouse));
   SettingsSetGlobalEffective('tui.scroll.step',
     IntToStr(LPres.ScrollWheelLines));
+  { E4：`tui.editor.*` 十六键生效值同源登记（面板显示 = 实际装配值）。 }
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorLineNumbers,
+    OnOffWord(LPres.Editor.LineNumbers));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorSignColumn,
+    OnOffWord(LPres.Editor.SignColumn));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorGutterPad,
+    IntToStr(LPres.Editor.GutterPad));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorTabWidth,
+    IntToStr(LPres.Editor.TabWidth));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorCursorLine,
+    OnOffWord(LPres.Editor.CursorLine));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorColorColumn,
+    IntToStr(LPres.Editor.ColorColumn));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorEolMarks,
+    OnOffWord(LPres.Editor.EolMarks));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorWrap,
+    OnOffWord(LPres.Editor.Wrap));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorScrollOff,
+    IntToStr(LPres.Editor.ScrollOff));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorHighlightMaxLines,
+    IntToStr(LPres.Editor.HighlightMaxLines));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorColorGutter,
+    EditorColorWord(LPres.Editor.GutterFg, LPres.Editor.HasGutterFg));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorColorGutterCurrent,
+    EditorColorWord(LPres.Editor.GutterCurrentFg,
+    LPres.Editor.HasGutterCurrentFg));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorColorCursorLine,
+    EditorColorWord(LPres.Editor.CursorLineBg, LPres.Editor.HasCursorLineBg));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorColorColorColumn,
+    EditorColorWord(LPres.Editor.ColorColumnBg,
+    LPres.Editor.HasColorColumnBg));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorColorEol,
+    EditorColorWord(LPres.Editor.EolFg, LPres.Editor.HasEolFg));
+  SettingsSetGlobalEffective(kConfigKeyTuiEditorColorSign,
+    EditorColorWord(LPres.Editor.SignFg, LPres.Editor.HasSignFg));
   Sess.ConfigureStatusCommand(LPres.LineCommand, GetCwd, LPres.LineRefreshSec);
   Sess.UpdateViewport(Sess.State.View.Width, Sess.State.View.Height);
   Sess.ApplyClipboard(LPres.Clipboard);
+  Sess.ApplyEditorOptions(LPres.Editor);
   Sess.ApplyStatusLine(LPres.LineMode, LPres.LineItems, LPres.LinePadding);
   Sess.SetKeybinds(LPres.Keybinds);
   { T-34：三个新消费点（动画初始态 / 鼠标接管 / 滚轮步长）。 }

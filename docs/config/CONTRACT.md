@@ -122,7 +122,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 ## 12. env allowlist（C16：已落地）
 
-- `EnvOverlayAllowed` 纯谓词 + `Rebuild` 注入后过滤：非 allow 键从合并视图删除，丢弃数记 `FEnvDropped`（`GetEnvDropped` 可查）。allow 集：精确键（`permission.profile/model.small_provider/clipboard/render_mermaid/session.project_roots`）+ 前缀（`agent./hub./session./provider.retry_/tools./hooks./status_line*/keybinds.`）+ T-25 扩展键 14 个（`ExtendedConfigKeySpecs` 单源精确放行，见 §20）；`session.*` 全前缀允许（M9 S5 env 契约例 `CODE888_SESSION__MAX_BUDGET`，门测锁定）。既有 allow 键行为不变。
+- `EnvOverlayAllowed` 纯谓词 + `Rebuild` 注入后过滤：非 allow 键从合并视图删除，丢弃数记 `FEnvDropped`（`GetEnvDropped` 可查）。allow 集：精确键（`permission.profile/model.small_provider/clipboard/render_mermaid/session.project_roots`）+ 前缀（`agent./hub./session./provider.retry_/tools./hooks./status_line*/keybinds.`）+ T-25 扩展键 30 个（`ExtendedConfigKeySpecs` 单源精确放行，见 §20）；`session.*` 全前缀允许（M9 S5 env 契约例 `CODE888_SESSION__MAX_BUDGET`，门测锁定）。既有 allow 键行为不变。
 - 取舍书面（D3）：`provider.rate_/hedge_/fallback` 关闭——限流/熔断/ fallback 键只走文件层（经 `Validate` + 退出码 3 门），env 仅覆重试三元组；理由 fail-closed（env 注入无 `Validate` 门，限流误配直接改变出站行为）。`session.*` 全前缀保留——M9 S5 契约例 + 门测锁定，收窄即 breaking。`tools.*` 全前缀保留——数组键 env 注入仍经 `Validate` 类型门（坏值退出码 3）。schema 新增键必须同步评审本节 allowlist（双表一致由 `TestEnvAllowlistPolicy` + `T-25 key table single source` 钉住）。
 - 丢弃审计：`GetEnvDropped` 计数保持；`GetLastErr` 不记丢弃（丢弃非错误，属 fail-closed 过滤）。
 
@@ -202,7 +202,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 扩展键表单源在 `src/code888.config.pas`：`TConfigKeySpec` + `ExtendedConfigKeySpecs` 给出键名、类型、
 默认值、范围/枚举与说明；`TryExtendedConfigKeySpec` / `TryExtendedConfigRule` / `ExtendedConfigSchema`
 供 schema 与消费点复用；`EnvOverlayAllowed` 按 `IsExtendedConfigKey` 精确放行。`BuildCliConfigSchema`
-在既有 48 键之后追加这 14 键（共 62 键），键表顺序即本文档顺序。
+在既有 48 键之后追加这 30 键（共 78 键），键表顺序即本文档顺序。
 
 | 键 | 类型 | 缺省 | 钳制/枚举 | env |
 |---|---|---|---|---|
@@ -220,13 +220,30 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 | `tui.scroll.step` | int | `3` | 1..100 | `CODE888_TUI__SCROLL__STEP` |
 | `tui.frame_min_interval_ms` | int | `16` | 0..1000；0 = 不限 | `CODE888_TUI__FRAME_MIN_INTERVAL_MS` |
 | `tui.frame_max_units` | int | `0` | 0..1000000；0 = 不限 | `CODE888_TUI__FRAME_MAX_UNITS` |
+| `tui.editor.line_numbers` | bool | `true` | — | `CODE888_TUI__EDITOR__LINE_NUMBERS` |
+| `tui.editor.sign_column` | bool | `true` | — | `CODE888_TUI__EDITOR__SIGN_COLUMN` |
+| `tui.editor.gutter_pad` | int | `1` | 0..8 | `CODE888_TUI__EDITOR__GUTTER_PAD` |
+| `tui.editor.tab_width` | int | `4` | 1..16（`CODE888_TUI_TAB_WIDTH_MIN/MAX`） | `CODE888_TUI__EDITOR__TAB_WIDTH` |
+| `tui.editor.cursorline` | bool | `true` | — | `CODE888_TUI__EDITOR__CURSORLINE` |
+| `tui.editor.colorcolumn` | int | `0` | 0..1000；1-based，0 = 关 | `CODE888_TUI__EDITOR__COLORCOLUMN` |
+| `tui.editor.eol_marks` | bool | `false` | — | `CODE888_TUI__EDITOR__EOL_MARKS` |
+| `tui.editor.wrap` | bool | `true` | — | `CODE888_TUI__EDITOR__WRAP` |
+| `tui.editor.scrolloff` | int | `0` | 0..100；0 = 贴边 | `CODE888_TUI__EDITOR__SCROLLOFF` |
+| `tui.editor.highlight_max_lines` | int | `0` | 0..10000；只能下调 core 硬顶 | `CODE888_TUI__EDITOR__HIGHLIGHT_MAX_LINES` |
+| `tui.editor.color.gutter` | str | `""` | `^$\|^(#[0-9A-Fa-f]{3}\|#[0-9A-Fa-f]{6}\|[0-9A-Fa-f]{6})$` | `CODE888_TUI__EDITOR__COLOR__GUTTER` |
+| `tui.editor.color.gutter_current` | str | `""` | 同上 | `CODE888_TUI__EDITOR__COLOR__GUTTER_CURRENT` |
+| `tui.editor.color.cursorline` | str | `""` | 同上 | `CODE888_TUI__EDITOR__COLOR__CURSORLINE` |
+| `tui.editor.color.colorcolumn` | str | `""` | 同上 | `CODE888_TUI__EDITOR__COLOR__COLORCOLUMN` |
+| `tui.editor.color.eol` | str | `""` | 同上 | `CODE888_TUI__EDITOR__COLOR__EOL` |
+| `tui.editor.color.sign` | str | `""` | 同上 | `CODE888_TUI__EDITOR__COLOR__SIGN` |
 
 - 缺省即当前行为：键未配置时消费点按本表缺省取值；`Validate` 只校验已出现的键（缺省不物化条目）。
 - 未知键：默认校验容忍（保持既有前进兼容），strict 校验（`Validate(schema, True)`）报错、CLI 退出码 3。
 - env 映射：`CODE888_` 前缀 + 键内每个 `.` 写 `__`（core `LoadFromEnv` 规则）；值仍经 `Validate` 类型/范围门。
 - 消费分工：T-21（`context.*`）、T-23（`provider.model/effort`）、T-24（`mcp.servers`）、
   T-31（`workflow.*`）、T-32（`session.checkpoint_per_prompt`）、T-34（`tui.theme/animations/mouse/scroll.step`）、
-  T-43（`tui.frame_*`）。未接线前键可读可校验，消费任务落地后生效。
+  T-43（`tui.frame_*`）、E4（`tui.editor.*` 十六键：launch 解析终值 → 会话编辑页装配，
+  颜色串空 = 沿主题、坏值 = 沿主题 + 启动 Problem；边界在 `EditorOptionsNormalize` 单源钳制）。
 - `mcp.servers` 消费（T-24 已落地）：JSON 数组上限 64；项字段
   `name`（必填，`[A-Za-z0-9_-]` 且非空）、`transport`（`stdio`/空）、
   `command`（stdio 必填）、`args`（字符串数组）、`env`（字符串对象，键

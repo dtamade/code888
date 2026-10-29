@@ -86,8 +86,11 @@ function EditorHighlighterFor(ALang: TLangId): IHighlighter;
 
 { 双帽检查：字节 + **逻辑行数**（超任一即回落首屏纯文本，不升级）。
   ALogicalLines 是 caps 判定口径，由 `EditorLogicalLineCount` 归一——传 caret
-  行数会把「以 LF 收尾的 10000 行文件」判成 10001 行而整篇不升级。 }
-function HighlightCapsOk(AByteLen: Int64; ALogicalLines: Integer): Boolean;
+  行数会把「以 LF 收尾的 10000 行文件」判成 10001 行而整篇不升级。
+  AMaxLines > 0 时行帽再取 min(core 硬顶, AMaxLines)（配置
+  `tui.editor.highlight_max_lines` 只能**下调**，不能越过 core 硬顶）。 }
+function HighlightCapsOk(AByteLen: Int64; ALogicalLines: Integer;
+  AMaxLines: Integer = 0): Boolean;
 
 { caps 行数口径归一：caret 行数 → 逻辑行数（去掉尾部空行）。
   caret 模型下行数 = 1 + #10 数，故以 LF 收尾的文件恒多一个空尾行（末行可落
@@ -199,10 +202,16 @@ begin
   end;
 end;
 
-function HighlightCapsOk(AByteLen: Int64; ALogicalLines: Integer): Boolean;
+function HighlightCapsOk(AByteLen: Int64; ALogicalLines: Integer;
+  AMaxLines: Integer): Boolean;
+var
+  LLineCap: Integer;
 begin
+  LLineCap := CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES;
+  if (AMaxLines > 0) and (AMaxLines < LLineCap) then
+    LLineCap := AMaxLines;
   Result := (AByteLen <= CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES) and
-    (ALogicalLines <= CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES);
+    (ALogicalLines <= LLineCap);
 end;
 
 function EditorLogicalLineCount(ARowCount: Integer; ALastRowEmpty: Boolean): Integer;

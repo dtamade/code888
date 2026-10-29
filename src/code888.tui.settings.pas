@@ -175,7 +175,8 @@ const
   { T-34 决策表终态：**只有两种去向**——
     接线（进 config schema/env + 真实消费者 + 面板显示生效值）：
       tui.theme（launch 主题解析）、tui.animations（初始态）、
-      tui.mouse（终端鼠标模式 + 事件门）、tui.scroll.step（滚轮步长）。
+      tui.mouse（终端鼠标模式 + 事件门）、tui.scroll.step（滚轮步长）；
+      E4 追加 tui.editor.* 十六键（编辑页渲染/编辑态机/tab 宽单源）。
     撤下（无消费者/无实现，连展示一起删）：tui.editor.vim（无 Vim 实现）、
     tui.agent.autonomy（自主档位从未立项，真实面是 permission.profile）、
     tui.privacy.telemetry（本仓不做外发遥测，scope-rulings §2）、
@@ -183,7 +184,7 @@ const
     tui.advanced.debug（无调试日志开关）。
     每条接线键的生效值由 launch 在 `EnsureDefaultSettings` 后经
     SettingsSetEffective 写入，面板据此显示实际值。 }
-  SETTINGS_DEFAULTS: array[0..3] of TSettingDef = (
+  SETTINGS_DEFAULTS: array[0..19] of TSettingDef = (
     (Key: 'tui.theme'; Doc: '配色主题（grok-night/obsidian/atelier/catppuccin-mocha/tokyo-night）。';
      Owner: soPager; Category: scAppearance),
     (Key: 'tui.animations'; Doc: '界面动画总开关，关则首帧即终态。';
@@ -191,7 +192,41 @@ const
     (Key: 'tui.mouse'; Doc: '鼠标事件接管开关，含点击定位。';
      Owner: soShared; Category: scMouse),
     (Key: 'tui.scroll.step'; Doc: '滚轮单步行数（1..100），越界由装配侧钳制。';
-     Owner: soShared; Category: scMouse)
+     Owner: soShared; Category: scMouse),
+    { E4 编辑器可定制层：十六键全部有真实消费者（编辑页渲染/编辑态机/
+      运行期 tab 宽单源），生效值由 launch 装配时写入。 }
+    (Key: 'tui.editor.line_numbers'; Doc: '编辑页行号（开/关）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.sign_column'; Doc: '变更标记列（开/关）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.gutter_pad'; Doc: '行号块与正文间空白列（0..8，缺省 1）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.tab_width'; Doc: 'tab 显示宽（1..16，缺省 4；编辑器与 scrollback 同源）。';
+     Owner: soShared; Category: scEditor),
+    (Key: 'tui.editor.cursorline'; Doc: '当前行底色 tint（开/关）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.colorcolumn'; Doc: '第 N 列底色提示（1-based，0 = 关）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.eol_marks'; Doc: '行尾 ↵ 标记（开/关，缺省关）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.wrap'; Doc: '软换行（开/关，缺省开）。';
+     Owner: soShared; Category: scEditor),
+    (Key: 'tui.editor.scrolloff'; Doc: '光标距视口边最少保留行（0..100，缺省 0）。';
+     Owner: soShared; Category: scEditor),
+    (Key: 'tui.editor.highlight_max_lines'; Doc: '高亮行帽下调值（0 = core 硬顶 10000）。';
+     Owner: soShared; Category: scEditor),
+    (Key: 'tui.editor.color.gutter'; Doc: 'gutter 行号前景色（#rrggbb，空 = 主题）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.color.gutter_current'; Doc: '当前行行号前景色（#rrggbb，空 = 主题）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.color.cursorline'; Doc: '当前行底色（#rrggbb，空 = 主题）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.color.colorcolumn'; Doc: 'colorcolumn 底色（#rrggbb，空 = 主题）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.color.eol'; Doc: '行尾标记前景色（#rrggbb，空 = 主题）。';
+     Owner: soPager; Category: scEditor),
+    (Key: 'tui.editor.color.sign'; Doc: '变更标记前景色（#rrggbb，空 = 主题）。';
+     Owner: soPager; Category: scEditor)
   );
 
 var

@@ -59,6 +59,7 @@ uses
   code888.cli.support,
   code888.tui.launch,
   code888.tui.launch.policy,
+  nextpas.core.tui.color,
   code888.tui.theme,
   code888.tui.keybinds,
   code888.tui.port,
@@ -3591,7 +3592,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(62, Length(S), 'schema 62 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 14)');
+  CheckEqual(78, Length(S), 'schema 78 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 30)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3606,13 +3607,13 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(55, AllowedCount, 'fifty-five allowed keys (41 + T-25 14)');
+  CheckEqual(71, AllowedCount, 'seventy-one allowed keys (41 + T-25 30)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
   E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。
   M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。
-  T-25：扩展键 14 个由 ExtendedConfigSchema 追加（计数 62）。 }
+  T-25：扩展键 30 个由 ExtendedConfigSchema 追加（计数 78）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -3628,7 +3629,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(62, Length(S), 'nine keys in schema (F-B oom1 + T-25 14)');
+  CheckEqual(78, Length(S), 'nine keys in schema (F-B oom1 + T-25 30)');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
   CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
   CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');
@@ -4787,6 +4788,21 @@ var
     CheckTrue(AL.Mouse, AWhat + ' mouse default');
     CheckEqual(CODE888_TUI_SCROLL_WHEEL_LINES, AL.ScrollWheelLines,
       AWhat + ' wheel lines default');
+    { E4：编辑器可定制层缺省逐字段 = E3 现状 }
+    CheckTrue(AL.Editor.LineNumbers, AWhat + ' editor line numbers default');
+    CheckTrue(AL.Editor.SignColumn, AWhat + ' editor sign column default');
+    CheckEqual(1, AL.Editor.GutterPad, AWhat + ' editor gutter pad default');
+    CheckEqual(4, AL.Editor.TabWidth, AWhat + ' editor tab width default');
+    CheckTrue(AL.Editor.CursorLine, AWhat + ' editor cursorline default');
+    CheckEqual(0, AL.Editor.ColorColumn, AWhat + ' editor colorcolumn default');
+    CheckFalse(AL.Editor.EolMarks, AWhat + ' editor eol marks default');
+    CheckTrue(AL.Editor.Wrap, AWhat + ' editor wrap default');
+    CheckEqual(0, AL.Editor.ScrollOff, AWhat + ' editor scrolloff default');
+    CheckEqual(0, AL.Editor.HighlightMaxLines,
+      AWhat + ' editor highlight cap default');
+    CheckFalse(AL.Editor.HasGutterFg or AL.Editor.HasCursorLineBg or
+      AL.Editor.HasColorColumnBg or AL.Editor.HasEolFg or AL.Editor.HasSignFg,
+      AWhat + ' editor colors along theme default');
     CheckEqual('', AL.Problem, AWhat + ' no problem note');
   end;
 
@@ -4878,6 +4894,58 @@ begin
     'bad scroll_top value falls back to default');
   CheckTrue(Pos('keybinds.scroll_top', L.Problem) > 0, 'bad value noted in problem');
   CheckTrue(Pos('keybinds.cancel', L.Problem) = 0, 'good value not noted');
+  { E4：`tui.editor.*` 十六键经真实 TOML 直驱解析终值（行为键 + 颜色覆写）。 }
+  L := LoadOf('[tui.editor]' + #10 +
+    'line_numbers = false' + #10 +
+    'sign_column = false' + #10 +
+    'gutter_pad = 0' + #10 +
+    'tab_width = 8' + #10 +
+    'cursorline = false' + #10 +
+    'colorcolumn = 80' + #10 +
+    'eol_marks = true' + #10 +
+    'wrap = false' + #10 +
+    'scrolloff = 3' + #10 +
+    'highlight_max_lines = 500' + #10 +
+    '[tui.editor.color]' + #10 +
+    'gutter = "#112233"' + #10 +
+    'cursorline = "445566"' + #10 +
+    'sign = ""' + #10);
+  CheckFalse(L.Editor.LineNumbers, 'editor line numbers off from toml');
+  CheckFalse(L.Editor.SignColumn, 'editor sign column off from toml');
+  CheckEqual(0, L.Editor.GutterPad, 'editor gutter pad 0 from toml');
+  CheckEqual(8, L.Editor.TabWidth, 'editor tab width 8 from toml');
+  CheckFalse(L.Editor.CursorLine, 'editor cursorline off from toml');
+  CheckEqual(80, L.Editor.ColorColumn, 'editor colorcolumn 80 from toml');
+  CheckTrue(L.Editor.EolMarks, 'editor eol marks on from toml');
+  CheckFalse(L.Editor.Wrap, 'editor wrap off from toml');
+  CheckEqual(3, L.Editor.ScrollOff, 'editor scrolloff 3 from toml');
+  CheckEqual(500, L.Editor.HighlightMaxLines, 'editor cap 500 from toml');
+  CheckTrue(L.Editor.HasGutterFg, 'editor gutter color override');
+  CheckTrue(ColorEquals(L.Editor.GutterFg, RgbColor($11, $22, $33)),
+    'editor gutter color value');
+  CheckTrue(L.Editor.HasCursorLineBg, 'editor cursorline color override');
+  CheckTrue(ColorEquals(L.Editor.CursorLineBg, RgbColor($44, $55, $66)),
+    'editor cursorline color value');
+  CheckFalse(L.Editor.HasSignFg, 'empty editor color = along theme');
+  CheckEqual('', L.Problem, 'valid editor keys leave no problem note');
+
+  { 越界 → 解析期钳制（唯一钳制实现 = EditorOptionsNormalize） }
+  L := LoadOf('[tui.editor]' + #10 +
+    'gutter_pad = 99' + #10 +
+    'tab_width = 0' + #10 +
+    'scrolloff = 999' + #10 +
+    'highlight_max_lines = 99999' + #10);
+  CheckEqual(8, L.Editor.GutterPad, 'editor pad clamped high');
+  CheckEqual(1, L.Editor.TabWidth, 'editor tab clamped low');
+  CheckEqual(100, L.Editor.ScrollOff, 'editor scrolloff clamped high');
+  CheckEqual(10000, L.Editor.HighlightMaxLines, 'editor cap clamped high');
+
+  { 坏颜色 → 沿主题 + Problem（不阻断启动，与 keybinds 同策） }
+  L := LoadOf('[tui.editor.color]' + #10 + 'gutter = "bogus"' + #10);
+  CheckFalse(L.Editor.HasGutterFg, 'bad editor color falls back to theme');
+  CheckTrue(Pos('tui.editor.color.gutter', L.Problem) > 0,
+    'bad editor color noted in problem');
+
   { 只写别的键 → 键位表与默认表逐项等价（本刀零回归的底线） }
   L := LoadOf('[agent]' + #10 + 'max_rounds = 3' + #10);
   CheckTrue(MatchKeybind(L.Keybinds, KeyCharEvent(Ord('c'), [kmCtrl]).Key, Act13t),

@@ -1946,7 +1946,7 @@ end;
 
 procedure TestT25KeyTable;
 const
-  kExpected = 14;
+  kExpected = 30;
 var
   Specs: TConfigKeySpecArray;
   Schema: TConfigSchema;
@@ -1957,8 +1957,7 @@ begin
   Specs := ExtendedConfigKeySpecs;
   Schema := BuildCliConfigSchema;
   CheckEqual(kExpected, Length(Specs), 'T-25 spec count');
-  CheckEqual(kExpected + 48, Length(Schema), 'full schema = 48 legacy + T-25');
-  for I := 0 to High(Specs) do
+  CheckEqual(kExpected + 48, Length(Schema), 'full schema = 48 legacy + T-25');  for I := 0 to High(Specs) do
   begin
     CheckTrue(Specs[I].Key <> '', 'spec key non-empty');
     CheckTrue(Specs[I].Doc <> '', 'spec doc non-empty: ' + Specs[I].Key);
@@ -2006,6 +2005,19 @@ begin
   CheckEqual(Int64(3), ExtendedConfigKeyDefaultInt(kConfigKeyTuiScrollStep), 'default tui.scroll.step');
   CheckEqual(Int64(16), ExtendedConfigKeyDefaultInt(kConfigKeyTuiFrameMinIntervalMs), 'default tui.frame_min_interval_ms');
   CheckEqual(Int64(0), ExtendedConfigKeyDefaultInt(kConfigKeyTuiFrameMaxUnits), 'default tui.frame_max_units');
+  { E4：编辑器可定制层十六键缺省 = E3 现状 }
+  CheckTrue(ExtendedConfigKeyDefaultBool(kConfigKeyTuiEditorLineNumbers), 'default tui.editor.line_numbers');
+  CheckTrue(ExtendedConfigKeyDefaultBool(kConfigKeyTuiEditorSignColumn), 'default tui.editor.sign_column');
+  CheckEqual(Int64(1), ExtendedConfigKeyDefaultInt(kConfigKeyTuiEditorGutterPad), 'default tui.editor.gutter_pad');
+  CheckEqual(Int64(4), ExtendedConfigKeyDefaultInt(kConfigKeyTuiEditorTabWidth), 'default tui.editor.tab_width');
+  CheckTrue(ExtendedConfigKeyDefaultBool(kConfigKeyTuiEditorCursorLine), 'default tui.editor.cursorline');
+  CheckEqual(Int64(0), ExtendedConfigKeyDefaultInt(kConfigKeyTuiEditorColorColumn), 'default tui.editor.colorcolumn');
+  CheckFalse(ExtendedConfigKeyDefaultBool(kConfigKeyTuiEditorEolMarks), 'default tui.editor.eol_marks');
+  CheckTrue(ExtendedConfigKeyDefaultBool(kConfigKeyTuiEditorWrap), 'default tui.editor.wrap');
+  CheckEqual(Int64(0), ExtendedConfigKeyDefaultInt(kConfigKeyTuiEditorScrollOff), 'default tui.editor.scrolloff');
+  CheckEqual(Int64(0), ExtendedConfigKeyDefaultInt(kConfigKeyTuiEditorHighlightMaxLines), 'default tui.editor.highlight_max_lines');
+  CheckEqual('', ExtendedConfigKeyDefaultStr(kConfigKeyTuiEditorColorGutter), 'default tui.editor.color.gutter');
+  CheckEqual('', ExtendedConfigKeyDefaultStr(kConfigKeyTuiEditorColorSign), 'default tui.editor.color.sign');
   { 空配置：缺省由消费点按规范表取（本测只证明空档不报错且读取路径通） }
   P := PathJoinN([CfgBase(), 't25_defaults.toml']);
   WriteFileText(P, '', PermDefault);
@@ -2132,7 +2144,7 @@ begin
   CheckTrue(FileExists(kContract), 'config CONTRACT exists');
   Keys := T25DocKeys(kDoc,
     '<!-- code888:config-keys:begin -->', '<!-- code888:config-keys:end -->');
-  CheckEqual(14, Length(Keys), 'user-guide key table has 14 T-25 keys');
+  CheckEqual(30, Length(Keys), 'user-guide key table has 30 T-25 keys');
   Specs := ExtendedConfigKeySpecs;
   for I := 0 to High(Specs) do
   begin
@@ -2149,6 +2161,82 @@ begin
     CheckTrue(Pos(Token, Row) > 0, 'user-guide default matches spec: ' + Specs[I].Key);
     Row := T25DocRow(kContract, Specs[I].Key);
     CheckTrue(Row <> '', 'config CONTRACT row: ' + Specs[I].Key);
+  end;
+end;
+
+{ E4：编辑器十六键 schema 校验（范围 + 颜色 pattern；空串合法 = 沿主题）。 }
+procedure TestT25EditorKeysValidate;
+var
+  P: string;
+  C: TConfig;
+  Err: TStringArray;
+  I, Seen: Integer;
+begin
+  P := PathJoinN([CfgBase(), 't25_editor.toml']);
+  WriteFileText(P,
+    '[tui.editor]' + #10 +
+    'line_numbers = false' + #10 +
+    'sign_column = true' + #10 +
+    'gutter_pad = 0' + #10 +
+    'tab_width = 8' + #10 +
+    'cursorline = false' + #10 +
+    'colorcolumn = 80' + #10 +
+    'eol_marks = true' + #10 +
+    'wrap = false' + #10 +
+    'scrolloff = 3' + #10 +
+    'highlight_max_lines = 500' + #10 +
+    '[tui.editor.color]' + #10 +
+    'gutter = "#A1B2C3"' + #10 +
+    'gutter_current = "abcdef"' + #10 +
+    'cursorline = "112233"' + #10 +
+    'colorcolumn = ""' + #10 +
+    'eol = "#fff"' + #10 +
+    'sign = "#000000"' + #10,
+    PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildCliConfigSchema);
+    CheckEqual(0, Length(Err), 'editor keys all valid');
+    CheckFalse(C.GetBool(kConfigKeyTuiEditorLineNumbers, True),
+      'read tui.editor.line_numbers');
+    CheckEqual(Int64(8), C.GetInt(kConfigKeyTuiEditorTabWidth),
+      'read tui.editor.tab_width');
+    CheckEqual(Int64(80), C.GetInt(kConfigKeyTuiEditorColorColumn),
+      'read tui.editor.colorcolumn');
+    CheckEqual('#A1B2C3', C.GetStr(kConfigKeyTuiEditorColorGutter),
+      'read tui.editor.color.gutter');
+  finally
+    C.Free;
+  end;
+
+  P := PathJoinN([CfgBase(), 't25_editor_bad.toml']);
+  WriteFileText(P,
+    '[tui.editor]' + #10 +
+    'gutter_pad = 99' + #10 +
+    'tab_width = 0' + #10 +
+    'scrolloff = -1' + #10 +
+    'highlight_max_lines = 10001' + #10 +
+    '[tui.editor.color]' + #10 +
+    'gutter = "not-a-color"' + #10 +
+    'sign = "#12"' + #10,
+    PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(BuildCliConfigSchema);
+    CheckEqual(6, Length(Err), 'six invalid editor values reported');
+    Seen := 0;
+    for I := 0 to High(Err) do
+    begin
+      if Pos(kConfigKeyTuiEditorGutterPad, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyTuiEditorTabWidth, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyTuiEditorScrollOff, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyTuiEditorHighlightMaxLines, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyTuiEditorColorGutter, Err[I]) > 0 then Inc(Seen);
+      if Pos(kConfigKeyTuiEditorColorSign, Err[I]) > 0 then Inc(Seen);
+    end;
+    CheckEqual(6, Seen, 'each invalid editor key named once');
+  finally
+    C.Free;
   end;
 end;
 
@@ -2222,6 +2310,7 @@ begin
   T.Test('T-25 key table single source', @TestT25KeyTable);
   T.Test('T-25 key defaults', @TestT25Defaults);
   T.Test('T-25 key validation', @TestT25Validate);
+  T.Test('T-25 editor keys validation (E4)', @TestT25EditorKeysValidate);
   T.Test('T-25 docs key table', @TestT25DocsTable);
 
   if not T.Run then

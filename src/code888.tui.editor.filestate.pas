@@ -257,6 +257,11 @@ type
     FWantCol: Integer;
     FWantCaret: Integer;
     FVisRows: Integer;
+    { E4 编辑器可定制层的两个**编辑态**参数（其余参数是渲染面纯显示）：
+      FScrollOff = 光标距视口上下缘最少保留的视觉行（0 = 贴边，E3 现状）；
+      FHighlightMaxLines = 高亮行帽下调值（0 = 沿 core 硬顶）。启动期写一次。 }
+    FScrollOff: Integer;
+    FHighlightMaxLines: Integer;
     { 断点缓存：直接映射（行号 mod 条数）；键 = 行 + 列宽 + 内容世代。 }
     FWrapCache: array[0..CODE888_TUI_EDITOR_WRAP_CACHE_LINES - 1] of
       TEditorWrapEntry;
@@ -379,6 +384,9 @@ type
     { 回车落键：一次插入 `IndentTextForEnter` 结果（单撤销步，含块增量）。 }
     procedure EnterWithIndent;
     procedure ClampTop(AVisibleRows: Integer);   { 页顶钳制（越界回窗内） }
+    { E4 scrolloff：本帧生效边距（0 = 贴边）。窗高 ≤2 时归 0；否则最多
+      (窗高-1) div 2（不让上下边距在窄窗里互撞，光标仍可居中）。 }
+    function ScrollMargin(AVisibleRows: Integer): Integer;
     { 页顶跟随光标（EditorPageTop 单源 + ClampTop 收口；渲染每帧调用，
       ACursorRow = 本帧已取的 buffer 光标行——一帧只走一次光标查询）。
       唯一写点：契约 §E1.3 原面只给读口，装配期补写口见 §E1.3 补注。 }
@@ -404,6 +412,10 @@ type
     function WrapOn: Boolean;
     function WrapCols: Integer;
     function ColOff: Integer;
+    { E4：scrolloff / 高亮行帽下调值（启动期由页面 SetOptions 注入；
+      负值按 0 收口。高亮行帽在下一次 Open 生效——启动期写一次，无热切面）。 }
+    procedure SetScrollOff(AValue: Integer);
+    procedure SetHighlightMaxLines(AValue: Integer);
     { wrap 关且「已滚」或「可见行超出正文宽」：页头显示可见列区间。
       宽基准 = 最近一帧 LayoutViewport 已填入的 FVisRows 行。 }
     function HScrollActive(ACols: Integer): Boolean;
@@ -855,6 +867,8 @@ begin
   FReadOnly := False;
   FWrap := True;                         { E3-T6：软换行默认开（显示态） }
   FWrapCols := kDefaultWrapCols;
+  FScrollOff := 0;
+  FHighlightMaxLines := 0;
   FTopSeg := 0;
   FColOff := 0;
   FWantCol := -1;
@@ -921,7 +935,7 @@ begin
     永远拿不到升级面。 }
   if HighlightCapsOk(System.Length(FSource),
     EditorLogicalLineCount(System.Length(FStarts),
-      EditorSourceTailEmpty(FSource))) then
+      EditorSourceTailEmpty(FSource)), FHighlightMaxLines) then
   begin
     FHighlight := TEditorHighlight.Create(ALang, @GetLineP,
       System.Length(FStarts));
@@ -1814,10 +1828,35 @@ begin
     FTopRow := 0;
 end;
 
+function TEditorFile.ScrollMargin(AVisibleRows: Integer): Integer;
+begin
+  Result := FScrollOff;
+  if Result < 0 then
+    Result := 0;
+  if AVisibleRows < 3 then
+    Result := 0
+  else if Result > (AVisibleRows - 1) div 2 then
+    Result := (AVisibleRows - 1) div 2;
+end;
+
 procedure TEditorFile.FollowCursor(AVisibleRows, ACursorRow: Integer);
+var
+  LMargin: Integer;
 begin
   if not FPagePinned then
+  begin
     FTopRow := EditorPageTop(ACursorRow, FTopRow, AVisibleRows);
+    { E4 scrolloff：贴边跟随后再留边距（文件首尾钳制优先，边距不得把页顶
+      推到负行或越过末页）。 }
+    LMargin := ScrollMargin(AVisibleRows);
+    if LMargin > 0 then
+    begin
+      if ACursorRow - FTopRow < LMargin then
+        FTopRow := ACursorRow - LMargin
+      else if FTopRow + AVisibleRows - 1 - ACursorRow < LMargin then
+        FTopRow := ACursorRow - AVisibleRows + 1 + LMargin;
+    end;
+  end;
   ClampTop(AVisibleRows);
 end;
 
@@ -2247,6 +2286,20 @@ begin
   ClampTopVisual(FWrapCols);
 end;
 
+procedure TEditorFile.SetScrollOff(AValue: Integer);
+begin
+  if AValue < 0 then
+    AValue := 0;
+  FScrollOff := AValue;
+end;
+
+procedure TEditorFile.SetHighlightMaxLines(AValue: Integer);
+begin
+  if AValue < 0 then
+    AValue := 0;
+  FHighlightMaxLines := AValue;
+end;
+
 function TEditorFile.ToggleWrap: Boolean;
 begin
   SetWrap(not FWrap);
@@ -2456,6 +2509,7 @@ procedure TEditorFile.FollowCursorVisual(ACols, AVisibleRows, ACursorRow,
   ACaretByte: Integer);
 var
   LRow, LSeg, LTopRow, LTopSeg, LTailRow, LTailSeg, LI: Integer;
+  LMargin: Integer;
   LBelow: Boolean;
   LCol, LMax: Integer;
   LP: PAnsiChar;
@@ -2502,6 +2556,7 @@ begin
     Exit;
   if not SegmentOfByte(ACaretByte, ACols, LRow, LSeg) then
     Exit;
+  LMargin := ScrollMargin(AVisibleRows);
   LTopRow := FTopRow;
   LTopSeg := FTopSeg;
   LTailRow := LTopRow;
@@ -2512,19 +2567,22 @@ begin
   LBelow := (LRow > LTailRow) or ((LRow = LTailRow) and (LSeg > LTailSeg));
   if (LRow < LTopRow) or ((LRow = LTopRow) and (LSeg < LTopSeg)) then
   begin
-    { 光标在窗上：页顶回退到光标处（按视觉行步退，成本 = 跳距）。 }
-    while (LTopRow > LRow) or ((LTopRow = LRow) and (LTopSeg > LSeg)) do
-      if not StepVisualBack(LTopRow, LTopSeg, ACols) then
+    { 光标在窗上：页顶回退到光标前 LMargin 个视觉行（LMargin=0 即旧行为
+      「页顶 = 光标」；成本 = 边距）。 }
+    LTailRow := LRow;
+    LTailSeg := LSeg;
+    for LI := 1 to LMargin do
+      if not StepVisualBack(LTailRow, LTailSeg, ACols) then
         Break;
-    FTopRow := LTopRow;
-    FTopSeg := LTopSeg;
+    FTopRow := LTailRow;
+    FTopSeg := LTailSeg;
   end
   else if LBelow then
   begin
-    { 光标在窗下：页顶 = 光标前 (窗高-1) 个视觉行（成本 = 窗高）。 }
+    { 光标在窗下：页顶 = 光标前 (窗高-1-LMargin) 个视觉行（成本 = 窗高）。 }
     LTailRow := LRow;
     LTailSeg := LSeg;
-    for LI := 1 to AVisibleRows - 1 do
+    for LI := 1 to AVisibleRows - 1 - LMargin do
       if not StepVisualBack(LTailRow, LTailSeg, ACols) then
         Break;
     FTopRow := LTailRow;

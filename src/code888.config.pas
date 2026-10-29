@@ -21,7 +21,8 @@ uses
   nextpas.core.config,
   nextpas.core.config.watcher,
   nextpas.core.regex,
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  code888.version;
 
 type
   { core 底座配置对象（避免与 TConfig 同名遮蔽） }
@@ -43,6 +44,23 @@ const
   kConfigKeyTuiScrollStep = 'tui.scroll.step';
   kConfigKeyTuiFrameMinIntervalMs = 'tui.frame_min_interval_ms';
   kConfigKeyTuiFrameMaxUnits = 'tui.frame_max_units';
+  { E4 编辑器可定制层（默认值 = E3 现状；键表/文档/门测同源）。 }
+  kConfigKeyTuiEditorLineNumbers = 'tui.editor.line_numbers';
+  kConfigKeyTuiEditorSignColumn = 'tui.editor.sign_column';
+  kConfigKeyTuiEditorGutterPad = 'tui.editor.gutter_pad';
+  kConfigKeyTuiEditorTabWidth = 'tui.editor.tab_width';
+  kConfigKeyTuiEditorCursorLine = 'tui.editor.cursorline';
+  kConfigKeyTuiEditorColorColumn = 'tui.editor.colorcolumn';
+  kConfigKeyTuiEditorEolMarks = 'tui.editor.eol_marks';
+  kConfigKeyTuiEditorWrap = 'tui.editor.wrap';
+  kConfigKeyTuiEditorScrollOff = 'tui.editor.scrolloff';
+  kConfigKeyTuiEditorHighlightMaxLines = 'tui.editor.highlight_max_lines';
+  kConfigKeyTuiEditorColorGutter = 'tui.editor.color.gutter';
+  kConfigKeyTuiEditorColorGutterCurrent = 'tui.editor.color.gutter_current';
+  kConfigKeyTuiEditorColorCursorLine = 'tui.editor.color.cursorline';
+  kConfigKeyTuiEditorColorColorColumn = 'tui.editor.color.colorcolumn';
+  kConfigKeyTuiEditorColorEol = 'tui.editor.color.eol';
+  kConfigKeyTuiEditorColorSign = 'tui.editor.color.sign';
 
 type
   EConfigError = class(ECore);
@@ -81,6 +99,7 @@ type
     Min: Int64;
     Max: Int64;
     Enum: array of string;
+    Pattern: string;       { cvStr：正则（空=不限；E4 起由键表 Pattern 下发） }
     DefaultText: string;   { 规范缺省文本（'' 为空串/false/0 的显式写法） }
     Doc: string;           { 一句话语义；文档与消费点共用措辞 }
   end;
@@ -172,7 +191,8 @@ function EnvOverlayAllowed(const AKey: string): Boolean;
   - TryExtendedConfigRule：按表产 schema 规则（cli.support 直接并入）；
   - IsExtendedConfigKey：env allowlist 精确判定（新键全放行，不做宽前缀）；
   - ExtendedConfigKeyDefault*：消费点取规范缺省，避免任务各自写死默认值。
-  纯内存、无 IO；表构建 O(14)。 }
+  纯内存、无 IO；键表进程内只构建一次（E4：原先每次查找重建整表，
+  键数增长后 O(n^3) 放大；返回共享数组，调用方只读）。 }
 function ExtendedConfigKeySpecs: TConfigKeySpecArray;
 function TryExtendedConfigKeySpec(const AKey: string;
   out ASpec: TConfigKeySpec): Boolean;
@@ -974,8 +994,19 @@ end;
   - provider.model/effort 空 = 沿既有环境/装配缺省；
   - workflow.max_steps 0 = 不额外限步（引擎阶段上限保持 64）；
   - tui.frame_* 0 = 不限（现状），min_interval 16ms 与既有 60fps 帧节律一致；
+  - tui.editor.* 缺省 = E3 现状逐字段（无配置启动渲染逐字节等价）；
   - 其余缺省取各消费任务卡冻结值（T-21/T-24/T-31/T-32/T-34/T-43）。 }
-function ExtendedConfigKeySpecs: TConfigKeySpecArray;
+var
+  { E4：键表唯一一份（首次查找时构建；启动/env/schema/门测全走同一快照）。 }
+  GExtendedConfigSpecs: TConfigKeySpecArray;
+  GExtendedConfigSpecsBuilt: Boolean = False;
+
+function BuildExtendedConfigKeySpecs: TConfigKeySpecArray;
+
+const
+  { E4 颜色键值域：与 `EditorOptionColorParse` 单源一致（空串 = 沿主题；
+    #rrggbb / #rgb / rrggbb 三种写法同值）。 }
+  kEditorColorPattern = '^$|^(#[0-9A-Fa-f]{3}|#[0-9A-Fa-f]{6}|[0-9A-Fa-f]{6})$';
 
   procedure AddStr(const AKey, ADefault, ADoc: string);
   var
@@ -987,6 +1018,7 @@ function ExtendedConfigKeySpecs: TConfigKeySpecArray;
     Result[N].Kind := cvStr;
     Result[N].Min := 0;
     Result[N].Max := 0;
+    Result[N].Pattern := '';
     Result[N].DefaultText := ADefault;
     Result[N].Doc := ADoc;
   end;
@@ -1002,6 +1034,7 @@ function ExtendedConfigKeySpecs: TConfigKeySpecArray;
     Result[N].Kind := cvInt;
     Result[N].Min := AMin;
     Result[N].Max := AMax;
+    Result[N].Pattern := '';
     Result[N].DefaultText := ADefault;
     Result[N].Doc := ADoc;
   end;
@@ -1016,6 +1049,7 @@ function ExtendedConfigKeySpecs: TConfigKeySpecArray;
     Result[N].Kind := cvBool;
     Result[N].Min := 0;
     Result[N].Max := 0;
+    Result[N].Pattern := '';
     Result[N].DefaultText := ADefault;
     Result[N].Doc := ADoc;
   end;
@@ -1036,6 +1070,22 @@ function ExtendedConfigKeySpecs: TConfigKeySpecArray;
     System.SetLength(Result[N].Enum, System.Length(AValues));
     for J := 0 to High(AValues) do
       Result[N].Enum[J] := AValues[J];
+  end;
+
+  procedure SetPattern(const AKey, APattern: string);
+  var
+    I, N: Integer;
+  begin
+    N := -1;
+    for I := 0 to System.Length(Result) - 1 do
+      if Result[I].Key = AKey then
+      begin
+        N := I;
+        Break;
+      end;
+    if N < 0 then
+      Exit;
+    Result[N].Pattern := APattern;
   end;
 
 begin
@@ -1071,6 +1121,59 @@ begin
     '最小帧间隔毫秒；0 = 不限。');
   AddInt(kConfigKeyTuiFrameMaxUnits, 0, 1000000, '0',
     '每帧最大提交单元数；0 = 不限（现状）。');
+  { E4 编辑器可定制层：缺省逐字段 = E3 现状（关闭配置面零行为差异）。 }
+  AddBool(kConfigKeyTuiEditorLineNumbers, 'true',
+    '编辑页显示行号；关 = 正文左移，gutter 只留符号列/pad。');
+  AddBool(kConfigKeyTuiEditorSignColumn, 'true',
+    '编辑页显示变更标记列；关 = 标记列不再占宽。');
+  AddInt(kConfigKeyTuiEditorGutterPad, 0, 8, '1',
+    '行号块与正文之间的空白列（0..8）；符号列画在其末列。');
+  AddInt(kConfigKeyTuiEditorTabWidth, CODE888_TUI_TAB_WIDTH_MIN,
+    CODE888_TUI_TAB_WIDTH_MAX, '4',
+    'tab 显示宽列数（1..16）；编辑器/scrollback 同一单源。');
+  AddBool(kConfigKeyTuiEditorCursorLine, 'true',
+    '当前行底色 tint（含 gutter 同行带）；关 = 无当前行高亮。');
+  AddInt(kConfigKeyTuiEditorColorColumn, 0, 1000, '0',
+    '第 N 列底色提示（1-based 文件显示列）；0 = 关。');
+  AddBool(kConfigKeyTuiEditorEolMarks, 'false',
+    '行尾显示 ↵（仅末视觉段、不含文件末行）。');
+  AddBool(kConfigKeyTuiEditorWrap, 'true',
+    '软换行；关 = 单行 + 水平滚动。');
+  AddInt(kConfigKeyTuiEditorScrollOff, 0, 100, '0',
+    '光标距视口上下缘最少保留行；0 = 贴边（现状）。');
+  AddInt(kConfigKeyTuiEditorHighlightMaxLines, 0,
+    CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES, '0',
+    '高亮行帽下调值；0 = 沿 core 硬顶（只能下调）。');
+  AddStr(kConfigKeyTuiEditorColorGutter, '',
+    'gutter 行号前景色（#rrggbb）；空 = 沿主题。');
+  SetPattern(kConfigKeyTuiEditorColorGutter, kEditorColorPattern);
+  AddStr(kConfigKeyTuiEditorColorGutterCurrent, '',
+    '当前行行号前景色（#rrggbb）；空 = 沿主题。');
+  SetPattern(kConfigKeyTuiEditorColorGutterCurrent, kEditorColorPattern);
+  AddStr(kConfigKeyTuiEditorColorCursorLine, '',
+    '当前行底色（#rrggbb）；空 = 沿主题。');
+  SetPattern(kConfigKeyTuiEditorColorCursorLine, kEditorColorPattern);
+  AddStr(kConfigKeyTuiEditorColorColorColumn, '',
+    'colorcolumn 底色（#rrggbb）；空 = 沿主题。');
+  SetPattern(kConfigKeyTuiEditorColorColorColumn, kEditorColorPattern);
+  AddStr(kConfigKeyTuiEditorColorEol, '',
+    '行尾标记前景色（#rrggbb）；空 = 沿主题。');
+  SetPattern(kConfigKeyTuiEditorColorEol, kEditorColorPattern);
+  AddStr(kConfigKeyTuiEditorColorSign, '',
+    '变更标记前景色（#rrggbb）；空 = 沿主题。');
+  SetPattern(kConfigKeyTuiEditorColorSign, kEditorColorPattern);
+end;
+
+function ExtendedConfigKeySpecs: TConfigKeySpecArray;
+begin
+  { 单源快照：只构建一次，返回共享数组（动态数组写时复制，调用方只读）。
+    首次调用发生在进程启动主线程（env allowlist / schema）；运行期无写。 }
+  if not GExtendedConfigSpecsBuilt then
+  begin
+    GExtendedConfigSpecs := BuildExtendedConfigKeySpecs;
+    GExtendedConfigSpecsBuilt := True;
+  end;
+  Result := GExtendedConfigSpecs;
 end;
 
 function TryExtendedConfigKeySpec(const AKey: string;
@@ -1085,6 +1188,7 @@ begin
   ASpec.Kind := cvStr;
   ASpec.Min := 0;
   ASpec.Max := 0;
+  ASpec.Pattern := '';
   ASpec.DefaultText := '';
   ASpec.Doc := '';
   K := LowerCase(Trim(AKey));
@@ -1113,6 +1217,7 @@ begin
   ARule.Min := Spec.Min;
   ARule.Max := Spec.Max;
   ARule.Enum := Spec.Enum;
+  ARule.Pattern := Spec.Pattern;
 end;
 
 function IsExtendedConfigKey(const AKey: string): Boolean;
@@ -1135,6 +1240,7 @@ begin
     Result[I].Min := Specs[I].Min;
     Result[I].Max := Specs[I].Max;
     Result[I].Enum := Specs[I].Enum;
+    Result[I].Pattern := Specs[I].Pattern;
   end;
 end;
 

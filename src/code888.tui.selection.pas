@@ -16,9 +16,10 @@ unit code888.tui.selection;
  * 反哺候选（core 暂缺）。
  *
  * R27 显示宽度步进单源：RowDisplayStep/RowDisplayCol（tab 显示宽 =
- * CODE888_TUI_TAB_WIDTH，见 version.pas）。本单元三件映射 + render.row
- * 列映射 + scrollback 切片/选区 run 共用此步进，禁第二套宽度口径
- * （裸 GraphemeNext 会把 #9 记 0 列，与渲染面 4 列分家）。
+ * `TuiTabWidthGet`，默认 CODE888_TUI_TAB_WIDTH，见 version.pas；E4 起可在
+ * 配置 `tui.editor.tab_width` 启动期改为 1..16 的整应用单源）。本单元三件
+ * 映射 + render.row 列映射 + scrollback 切片/选区 run 共用此步进，禁第二套
+ * 宽度口径（裸 GraphemeNext 会把 #9 记 0 列，与渲染面分家）。
  *}
 
 {$mode objfpc}{$H+}
@@ -33,6 +34,13 @@ uses
 type
   TTuiSelectionMode = (smFlash, smHold, smWordSelect);
 
+const
+  { 运行时 tab 显示宽合法区间：本单元为宽度口径单源，配置 schema/解析/钳制
+    都引用 version 的这一对常量（禁第二套阈值）。 }
+  kTuiTabWidthMin = CODE888_TUI_TAB_WIDTH_MIN;
+  kTuiTabWidthMax = CODE888_TUI_TAB_WIDTH_MAX;
+
+type
   { 选区（Anchor/Head 无序；Normalize 后 Anchor = 左上） }
   TTextSelection = record
     Active: Boolean;
@@ -49,6 +57,15 @@ procedure SelExtend(var ASel: TTextSelection; const APos: TPosition);
 
 { 清除选区 }
 procedure SelClear(var ASel: TTextSelection);
+
+{ 运行时 tab 显示宽单源（E4 `tui.editor.tab_width`）：
+  - 默认 = 编译期 `CODE888_TUI_TAB_WIDTH`（4），与 E3 逐字节等价；
+  - Set 按 1..16 钳制（config schema 已限，这里是自足兜底）；
+  - 全应用唯一读口：RowDisplayStep（故 wrap 断点/scrollback 切片/行列换算
+    自动同宽），行渲染的面填充与缩进参考线也读同一值。
+  启动期写一次（launch 解析终值）；运行期不再变，故无需锁。 }
+function TuiTabWidthGet: Integer;
+procedure TuiTabWidthSet(AValue: Integer);
 
 { 归一化：Anchor 为左上角（列/行均有序） }
 function SelNormalize(const ASel: TTextSelection): TTextSelection;
@@ -101,7 +118,7 @@ function ColForBytePos(const S: AnsiString; ABytePos: Integer): Integer;
 function BytePosAfterCol(const S: AnsiString; ACol: Integer): Integer;
 
 { 显示宽度步进单源（R27）：AStr 中 0 基字节 APos 处单位的字节长与显示列宽。
-  #9 = 1 字节、CODE888_TUI_TAB_WIDTH 列；其余走 core 字素宽度模型
+  #9 = 1 字节、`TuiTabWidthGet` 列；其余走 core 字素宽度模型
   （含宽字符 2 列、零宽合成）。APos 越界返回 False。所有字节↔列换算
   （本单元三件 + 渲染列映射 + scrollback 切片/选区 run）必须经此。 }
 function RowDisplayStep(AStr: PAnsiChar; ALen, APos: Integer;
@@ -149,6 +166,27 @@ implementation
 uses
   nextpas.core.text.conv,
   nextpas.core.text.grapheme;
+
+var
+  { 0 = 未显式设置 → 沿编译期默认（避免单元初始化顺序影响缺省值）。 }
+  GTuiTabWidth: Integer = 0;
+
+function TuiTabWidthGet: Integer;
+begin
+  if GTuiTabWidth = 0 then
+    Result := CODE888_TUI_TAB_WIDTH
+  else
+    Result := GTuiTabWidth;
+end;
+
+procedure TuiTabWidthSet(AValue: Integer);
+begin
+  if AValue < kTuiTabWidthMin then
+    AValue := kTuiTabWidthMin
+  else if AValue > kTuiTabWidthMax then
+    AValue := kTuiTabWidthMax;
+  GTuiTabWidth := AValue;
+end;
 
 procedure SelBegin(var ASel: TTextSelection; const APos: TPosition);
 begin
@@ -210,8 +248,8 @@ begin
     Exit(False);
   if AStr[APos] = #9 then
   begin
-    ABytes := 1;                         { tab：1 字节、CODE888_TUI_TAB_WIDTH 列 }
-    AWidth := CODE888_TUI_TAB_WIDTH;
+    ABytes := 1;                         { tab：1 字节、运行时 tab 宽列 }
+    AWidth := TuiTabWidthGet;
     Exit(True);
   end;
   LGR := GraphemeNext(PByte(AStr) + APos, SizeUInt(ALen - APos));
