@@ -12890,3 +12890,39 @@
   - TUI 面：`make check-tui-snapshots` 首轮 `cross-diff-open` 漂移 → 手工按同捕获逻辑复现 **零 diff**，连续两轮 **59/59 PASS**（归因捕获时序：探针与渲染默认路径零改动，RM 默认关）；`make check-tui-pty` **59/59 PASS**。
 - 结论：T-56 完成标准达成 —— 25 行（src 24 + tests 1）全部有归宿，零容忍门带牙（负向红证），全量面与 TUI 门绿。诚实边界：ReducedMotion 偏好来源仍未接线（P2-170），渲染侧只完成「开关生效」；`check-followup` 只扫 `src/*.pas`，文档与测试不在门禁范围。
 - 下一步：P2 立项项按触发序排刀；优先候选 = `session.open` bench 重标定（接 `BENCH_REPEAT`，恢复 `FULL=1 make bench-check` 绿）或 P2-163 终端 doctor fix 执行面。提交 `1a8acee8`。
+## R874 E-EDITOR3 E4：编辑器可定制层 `tui.editor.*` 16 键 + config 键表记忆化
+
+- 时间：开始 2026-10-29 22:10；结束 2026-10-30 00:55（CST）。
+- 目标：落地 E4 定制层（行号 / 符号列 / gutter pad / tab 宽 / 当前行 / 参考线 / 行尾标记 / 软换行 / scrolloff / 高亮行帽 + 6 个颜色覆写，共 16 键），缺省逐字段等于 E3；并收口门禁暴露的 config 键表 O(n³) 退化。
+- 改动（app 仓；**core 零改动**）：
+  - 新 `src/code888.tui.editor.options.pas`（165 行）：`TTuiEditorOptions`（10 行为字段 + 6 组 `TColor`/`Has*`）、`EditorOptionsDefault`（= E3 现状）、`EditorOptionClampInt`、`EditorOptionsNormalize`、`EditorOptionColorParse`（空 = 沿主题；`#rgb`/`#rrggbb`/裸 `rrggbb`）；区间常量 `kEditorGutterPadMin/Max`、`kEditorTabWidthMin/Max`、`kEditorColorColumnMax`、`kEditorScrollOffMax`、`kEditorHighlightMaxLinesMax` 单源。
+  - `src/code888.config.pas`（+112）：`TConfigKeySpec.Pattern` + 16 条 `ExtendedConfigKeySpecs`（颜色 `kEditorColorPattern`）；**键表记忆化**——首次查找构建一次、返回只读共享数组（原实现每次查找重建整表，78 键 × 20 轮 × N 查找 → O(n³)）。
+  - `src/code888.tui.selection.pas`（+50）：运行时 tab 宽单源 `TuiTabWidthGet/Set`（`GTuiTabWidth=0` 表示未设 → 编译期 `CODE888_TUI_TAB_WIDTH`；钳 1..16），`RowDisplayStep` 改读运行时值，`BytePosAfterCol` 落在 tab 内取该 tab 起始字节。
+  - `src/code888.tui.rowrender.pas`（+39）：tab 展开改 `kTabFill` + `SetStringP` 空格块（`FillH` 走 `CellApplyStyle` 合并旧格，选中 tab 的 Fg=unset 会残留上一帧文本前景 → 反色不完整）；`ApplyRowDecor` 的 tab 字形/参考线用 `TuiTabWidthGet`；行缓存键并入 tab 宽；选区反色基于 `TuiRowInvertStyle(CurrentRow)`。
+  - `src/code888.tui.editor.filestate.pas`（+74）：`FScrollOff`/`FHighlightMaxLines`、`ScrollMargin`（窗高 ≤2 归 0，否则 `min(scrolloff,(rows-1) div 2)`）在 `FollowCursor`/`FollowCursorVisual` 双路径生效；`Open` 把行帽传入 `HighlightCapsOk`。
+  - `src/code888.tui.editor.highlight.pas`（+17）：`HighlightCapsOk(AByteLen, ALogicalLines, AMaxLines)` 取 `min(core 10000, 配置值)`，0 = 沿 core 硬顶（只降不升）。
+  - `src/code888.tui.session.editor.pas`（+234）：`SetOptions`（归一 → 应用样式/tab 宽 → 行缓存失效 → 打开态透传 scrolloff/行帽/wrap）；`EditorGutterWidthFor`（行号位数 + pad；只符号列 ≥1；行号+符号列且 pad=0 补 1 列；两列全关 = 0；行号开下限 3；正文净宽 <8 让位）；`ApplyOptionStyles`/`RebuildTabFill`；cursorline/colorcolumn/EOL/符号色接入绘制。
+  - `src/code888.tui.session.pas`（+12）：`ApplyEditorOptions` → 编辑页 `SetOptions`。
+  - `src/code888.tui.launch.pas`（+109）：`TTuiPresentationCfg.Editor`，`ResolvePresentation` 读 10 行为键 + 6 颜色键、钳制、坏色 → Problem + 沿主题；16 条 `SettingsSetGlobalEffective`；会话创建后、首个编辑页前 `Sess.ApplyEditorOptions`（启动快照，无热重载）。
+  - `src/code888.tui.settings.pas`（+41）：`SETTINGS_DEFAULTS` 20 条（16 新键入 `scEditor`）。
+  - `src/code888.version.pas`（+4）：`CODE888_TUI_TAB_WIDTH_MIN=1` / `MAX=16`。
+  - 测试：`test_editor` 3 腿（纯选项/gutter 矩阵/渲染）、`test_selection` 1 腿（运行时 tab 宽）、`test_config` 1 腿（T-25 键校验，键表 30 / schema 78）、`test_phase1` E4 呈现腿、`test_slash` 缺省 20 条。
+  - 文档：`docs/config/CONTRACT.md §20`、`docs/tui/CONTRACT.md §52`（三仓对照/键表/不变量 C.1–C.10/门/界）、`docs/user-guide.md` 16 行；`scripts/module-allowlist.txt` 重生成（+9 边）。
+- 验证（三数口径 = 通过/失败/跳过；证据 `build/logs/e4-*` 与本轮工具输出）：
+  - `make -j4 test-tui` **rc=0 —— 32 套件 1110 passed / 0 failed / 0 skipped**（日志 `build/logs/e4-test-tui-final-20261030.log`；`test_editor` 67、`test_selection` 15、`test_loop` 119、`test_rowrender` 16 全绿）。
+  - `make test_editor` **67/0/0**、`make test_rowrender` **16/0/0**、`make -j4 test-config` **70/0/0**、`make -j4 test-phase1` **226/0/0**。
+  - `make -j4 code888` EXIT=0；`./build/bin/code888 --version` → `code888 0.1.0 (phase6)`。
+  - `make docs-check` PASS（32 TUI 套件单源 + 链接）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` PASS（edges=2792 registered=2792 unregistered=0 expired=0 dead=0）；`make check-duplication` rc=0。
+  - `make check-tui-snapshots` 首轮 1 次 `FAIL cross-diff-open snapshot drift` → 手动 tmux 捕获与 `tests/tui/pty/snapshots/cross-diff-open.txt` 逐字节相同（`DIFF_RC=0`）→ 判定单拍捕获假红，整轮复跑 **59/59 PASS**；`make check-tui-pty` **59/59 PASS**。
+  - `FULL=1 make bench-check`：E4 热路径全 PASS —— `tui.Editor.page-frame` 187.32 µs ≤400、`page-frame-963k` 192.64 ≤400、`type-latency` 471.24 ≤1000、`edit-apply` 189.12、`highlight-upgrade` 102.19、`undo-push` 1096、`tui.Buffer.SetString.full` 395.27、`tui.Render.viewport-200r` 246.98、`config.Keys.extended` **502.92 ≤2300**（修前 3737 红，≈7.4× 改善；独立复跑 `build/logs/e4-bench-phase1-20261030.log`：**504.75 µs，samples=10，BENCHP1_RC=0**）；phase1 段 `checked=33 pass=32 warn=1 fail=0`（唯一 WARN `config.HotReload.rebuild 13149 µs`）。
+  - TUI 载入门 `python3 probes/tui_load_gate.py --rounds 5 --sizes empty,12,63k` **9/9 PASS**（first-frame 10.0–10.2 ms ≤90000、load 29.7–30.0 ms ≤100000、echo 3.5 ms ≤16000；日志 `build/logs/tui-load-bench-r873.txt`）。
+  - **诚实红**：`session.open.cold/63k` **151245 µs**（阈 100000）、`append-reopen/63k` **40089 µs**（阈 20000），日志 `build/logs/bench-session-open-gate-r873.txt`（loadavg 8.36–8.57）。该 bench 只链 `code888.session` + core，不引 config/editor → E4 零涉面；每样本复制 11 MB 夹具，共享机 IO 抖动（R853 同门 93861 µs WARN）；未验证为「E4 引起」，按环境性红报告。
+- 执行期订正与发现：
+  - **轮号避让**：main 并发会话已落 R872（E3 收口复验）与 R873（T-56 后刀回收），本轮顺延 **R874**（开工时按 R873 起草，合前核对 main 尾区后改名）。
+  - **config 键表 O(n³) 真缺陷**（E4 +16 键暴露）：`BenchConfigKeySpecs` 20 轮 × N 次查找，每次 `ExtendedConfigKeySpecs` 重建 78 键表（`SetLength` 追加重分配 + `SetEnum`/`SetPattern` 线性扫描）→ 3737 µs FAIL；改为进程内构建一次并返回共享数组（调用方只读，启动主线程首次构建），502.92 µs PASS。
+  - **tab 单元格样式残留**：`FillH` 合并旧格导致选中 tab 反色不完整（`test_rowrender` R27 腿红）→ 改 `SetStringP` 重置格再套样式。
+  - **gutter 公式口径**：两列全关时 pad 不单独占宽（gutter=0），pad-only 断言由 5 改 0；CONTRACT C.2 同步。
+  - **`BytePosAfterCol` 预期纠错**：显示列 2 落在 tab 内返回该 tab 起始字节 2（非 9），测试改为 `RowDisplayCol=9` + `BytePosAfterCol=2`。
+- 结论：E4 全项落地——16 键 schema/解析/钳制/样式/绘制/启动装配单源闭环，缺省渲染逐字节等于 E3（快照零漂移）；门禁发现并修复 config 键表退化。全链门禁绿（32 套件 1110/0/0、快照 59/59、PTY 59/59、docs/dup/modules/load 全 PASS），仅 session-open 绝对 SLO 在共享机 IO 下红（E4 零涉面，已留证据）。
+- CHANGELOG：不滚动——文件头约定「合并提交后重滚」，且本分支基线 `cff113b3` 不含 main 最新提交；合 main 时与快照一并重滚。
+- 下一步：分支 `feat/tui-editor-config-20261029` 合 main（**需用户批准**），合入时按文本协调 ROADMAP/progress 尾区（main 已有 R857–R873）。

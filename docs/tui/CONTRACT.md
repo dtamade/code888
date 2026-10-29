@@ -2953,9 +2953,9 @@ TLangId = (..., lgFenceLine);                               { 渲染授予，升
    行键（逐位改属性必 miss、同键必命中）；`ThemeValidate` 对比度只取 Fg，属性全开
    不触发 hard 门。
 8. **开关（本轮 env，构造读一次）**：`CODE888_TUI_EDITOR_GUIDES=0` 关缩进参考线
-   （默认开）、`CODE888_TUI_EDITOR_WHITESPACE=1` 开空白点（默认关）。遗留：这两项与
-   边距/gutter/行号模式/`tab_width`/cursorline 等应收敛为 `tui.editor.*` 配置键
-   （可定制层，未落地）。
+   （默认开）、`CODE888_TUI_EDITOR_WHITESPACE=1` 开空白点（默认关）。E4 起
+   行号/gutter/pad/`tab_width`/cursorline/colorcolumn/EOL/wrap/scrolloff/行帽已收敛为
+   `tui.editor.*` 配置键（见 §52）；guides/whitespace 两项仍为 env，未纳入本轮键表。
 
 **C. 门测与证据（W6b 实测，2026-10-28）**
 
@@ -3010,6 +3010,98 @@ MiB 级），重开本裁决——探针先行，再决定占位或异步插入�
 
 **E. 不变**：`test_editor` 纯面腿（阈值/构造/展开）继续守 `editor.paste`；
 `PasteAtCaret` 对外语义与页脚提示不变。
+
+## 52. E4 编辑器可定制层（`tui.editor.*`，2026-10-29）
+
+> 范围：把编辑页显示/编辑态参数收敛为 16 个配置键（行号 / 符号列 / gutter pad /
+> tab 宽 / 当前行 tint / colorcolumn / 行尾标记 / 软换行 / scrolloff / 高亮行帽 +
+> 6 个颜色覆写）。缺省逐字段 = E3 现状：**不写任何 `tui.editor.*` 时渲染逐字节
+> 等价**（§50 的基线不变）。不改 core，不改 `TEditorFile` 内容/撤销/保存语义。
+
+**A. 三仓对照与取舍**（`~/projects/codex` / `~/projects/opencode` /
+`~/projects/grok-build`，2026-10-29 快照）
+
+| 面 | 三仓观察 | 本仓取舍 |
+|---|---|---|
+| 配置形状 | grok-build 用 `[scrollback.display].tab_width` + `[scrollback.layout]` pad 分离段；codex 无显示层配置（diff gutter 硬编码）；opencode 仅 `diffs.wrap`，其余硬编码 | **单段 `[tui.editor]` 平铺 16 键**：消费点只有一个（编辑页），不复制 grok 的 scrollback/编辑器双段；scrollback 与编辑器共享 tab 宽单源，但不为其另开配置段 |
+| 未知键/坏值 | codex 严格拒未知键；opencode 整配置失败静默重置；grok 键缺省宽容 | **沿用 T-25 现状**：未知键默认容忍、strict 校验报错；数值越界按 `EditorOptionsNormalize` 钳到最近边界；颜色坏串 = 沿主题 + 启动 Problem（不阻断、不静默） |
+| 颜色写法 | grok 有 `OptionalColor` 解析（空 = 沿主题）；codex 无颜色覆写；opencode 无 | **`#rrggbb` / `#rgb` / `rrggbb`，空 = 沿主题，坏值 = 沿主题 + Problem**；解析归 `EditorOptionColorParse` 单源，schema 用同一正则 |
+| 行号/符号列 | grok 有 `dual_line_numbers` / `gutter_bg`（双行号与独立 gutter 底色）；codex 无开关；opencode 硬编码行号 | **两个布尔开关 + pad 列**；不做双行号（diff/原文双列的信息量在编辑页无消费面），gutter 底色只随 cursorline |
+| tab 宽 | grok `tab_width` 默认 4 且 scrollback 同值；codex 三口径并存（composer 1 / diff 4 / transcript 8）；opencode 硬编码 | **单源运行时值**（`selection.TuiTabWidthGet/Set`），默认 4 = 编译期常量；编辑器/scrollback/wrap 断点/列换算全读同一值，拒多口径 |
+| 高亮行帽 | codex 硬顶 512 KiB / 10k 行 / 单行 4 KiB；grok/opencode 无行帽配置 | **只允许下调**（`min(core 10000, 配置值)`）：安全方向单调，不允许越过 core 保护线 |
+| 生效时机 | grok 运行时主题/配置热更新；codex/opencode 启动解析 | **启动快照**：launch 解析终值 → 会话装配 → 打开首个编辑页前写一次；不做热重载（编辑态机字段无热切换语义，热切会与撤销/保存形状交互） |
+
+**B. 键表（16；schema 单源 `ExtendedConfigKeySpecs`，顺序即文档顺序）**
+
+| 键 | 缺省 | 区间/语义 |
+|---|---|---|
+| `tui.editor.line_numbers` | `true` | 行号列；关 = 正文左移 |
+| `tui.editor.sign_column` | `true` | 变更标记列；关 = 不占宽 |
+| `tui.editor.gutter_pad` | `1` | 0..8；行号块与正文间空白列，符号列画在 pad 末列 |
+| `tui.editor.tab_width` | `4` | 1..16；全应用显示宽单源 |
+| `tui.editor.cursorline` | `true` | 当前行 tint（含 gutter 同行带）；关 = 无 tint |
+| `tui.editor.colorcolumn` | `0` | 1-based 文件显示列；0 = 关 |
+| `tui.editor.eol_marks` | `false` | 末视觉段、非文件末行画 `↵` |
+| `tui.editor.wrap` | `true` | 软换行；关 = 单行 + 水平滚动 |
+| `tui.editor.scrolloff` | `0` | 0..100；光标距上下缘保留行 |
+| `tui.editor.highlight_max_lines` | `0` | 0..10000；0 = core 硬顶；只能下调 |
+| `tui.editor.color.gutter` | `""` | 行号前景色 |
+| `tui.editor.color.gutter_current` | `""` | 当前行行号前景色 |
+| `tui.editor.color.cursorline` | `""` | 当前行底色 |
+| `tui.editor.color.colorcolumn` | `""` | colorcolumn 底色（空 = 主题 `RowFocus`） |
+| `tui.editor.color.eol` | `""` | 行尾标记前景色 |
+| `tui.editor.color.sign` | `""` | 变更标记前景色 |
+
+**C. 不变量**
+
+1. **默认值/钳制单源**：`code888.tui.editor.options` 的 `EditorOptionsDefault` /
+   `EditorOptionsNormalize` 是唯一实现；launch 只做 config 读取与颜色解析，渲染面
+   不二次判值。颜色 `Has*` 位在解析期裁决，钳制不触碰。
+2. **gutter 宽公式**（`EditorGutterWidthFor`）：行号位数（行号关 = 0）+ pad；符号列
+   开且行号关时至少 1 列；符号列开、行号开、pad=0 时补 1 列分隔（符号不压行号）；
+   行号与符号列都关 = 0（pad 不单独占宽）；行号开时下限 3；正文净宽 < 8 时整栏
+   让位（0）。`EditorGutterWidth` = 同公式 + 缺省选项，旧签名/旧语义保留。
+3. **tab 宽单源**：`TuiTabWidthGet` 默认 `CODE888_TUI_TAB_WIDTH = 4`，`Set` 钳制
+   1..16；`selection.RowDisplayStep`、wrap 断点、scrollback 切片、行渲染填充与缩进
+   参考线全读同一值；行缓存键含 tab 宽（切宽后同缓冲重绘必 miss）。
+4. **当前行 tint**：cursorline 开 = `RowFocus` 底（颜色覆写只换 Bg，Fg 保持正文色），
+   光标块 = `TuiRowInvertStyle(CurrentRow)`；cursorline 关 = 无行 tint，光标块用
+   `StyleFgBg(主题底, 正文色)` 实心反显（不依赖终端 reverse）。gutter 当前行底色与
+   正文同源（含覆写）。
+5. **colorcolumn**：1-based 文件显示列按段内列投影（wrap/水平滚动同一 `AColOff` 口径），
+   只叠底不夺字色；无颜色覆写时 tint = 主题 `RowFocus`；越界列/窄正文不画。
+6. **EOL 标记**：仅末视觉段、非文件末行、内容末列有空间时画 `↵`；颜色覆写只改 Fg；
+   光标块随后叠加（光标字符优先）。
+7. **scrolloff**：窗高 ≤2 归 0，否则上限 `(窗高-1) div 2`；普通与 wrap 两条跟随路径
+   同用 `ScrollMargin`；文件首尾钳制优先（不把页顶推出合法区间）。
+8. **高亮行帽**：`HighlightCapsOk(..., AMaxLines)` 取 `min(10000, AMaxLines)`；
+   `0` = 沿 core 硬顶；只在下一次 `Open` 生效。
+9. **启动快照与面板一致**：launch 在会话创建后、首个编辑页开面前调用
+   `Sess.ApplyEditorOptions`，并把 16 键生效值经 `SettingsSetGlobalEffective` 写入
+   注册表（颜色空覆写显示 `theme`）；设置面板显示值 = 实际装配值。
+10. **env 遗留**：`CODE888_TUI_EDITOR_GUIDES` / `CODE888_TUI_EDITOR_WHITESPACE` 仍为
+    env 开关（本轮未纳入键表）；后续若纳入，走同一 options 单元扩展，不再另立阈值。
+
+**D. 门测**
+
+- `test_editor` +3 腿：`editor options pure (E4)`（默认/钳制/颜色串/行帽）、
+  `editor gutter options (E4)`（gutter 矩阵）、`editor options render (E4)`
+  （行号关/pad/tab 8/cursorline/colorcolumn/EOL/wrap/scrolloff/行帽）。
+- `test_selection` +1 腿：`runtime tab width (E4)`（默认 4 / set 8 / 1..16 钳制 /
+  `RowDisplayStep`·`RowDisplayCol`·`BytePosAfterCol` 同宽）。
+- `test_config` +1 腿：`T-25 editor keys validation (E4)`（范围 + 颜色正则 + 空串）；
+  `T-25 key table single source` 计数 30 / schema 78。
+- `test_phase1` `TestLaunchPresentation` 扩 E4：真实 TOML 直驱解析终值、越界钳制、
+  坏颜色 Problem、nil 配置全缺省。
+- `make test-tui` / `make test-config` / `make check-modules`（allowlist 重新生成）/
+  `make docs-check`；快照与 PTY 夹具不改（缺省路径逐字节等价）。
+
+**E. 已知边界**
+
+- colorcolumn 只染已绘制的行（文件末行以下留空）；不做跨全视口的列底。
+- 不做热重载；改配置需重启 TUI。
+- 颜色只支持 24-bit `#rrggbb` 家族；主题 token 名不接受。
+- 行帽下调只影响升级面（token 高亮），首屏行级纯文本仍按 caps 降级。
 
 ---
 

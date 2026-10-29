@@ -26,6 +26,7 @@ uses
   nextpas.core.time,
   nextpas.core.text.lineindex,
   nextpas.core.text.width,
+  nextpas.core.text.conv,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -49,6 +50,7 @@ uses
   code888.tui.editor.doc,
   code888.tui.editor.highlight,
   code888.tui.editor.filestate,
+  code888.tui.editor.options,
   code888.tui.editor.find,
   code888.tui.editor.paste,
   code888.tui.runtimeport,
@@ -4523,6 +4525,253 @@ begin
   end;
 end;
 
+{ ── E4 编辑器可定制层：解析终值纯面（默认逐字段 = E3 / 钳制 / 颜色串） ── }
+procedure TestEditorOptionsPure;
+var
+  O: TTuiEditorOptions;
+  C: TColor;
+  H: Boolean;
+begin
+  O := EditorOptionsDefault;
+  CheckTrue(O.LineNumbers, 'default line numbers on');
+  CheckTrue(O.SignColumn, 'default sign column on');
+  CheckTrue(O.CursorLine, 'default cursorline on');
+  CheckTrue(O.Wrap, 'default wrap on');
+  CheckFalse(O.EolMarks, 'default eol marks off');
+  CheckEqual(Int64(1), Int64(O.GutterPad), 'default gutter pad 1');
+  CheckEqual(Int64(4), Int64(O.TabWidth), 'default tab 4');
+  CheckEqual(Int64(0), Int64(O.ColorColumn), 'default colorcolumn off');
+  CheckEqual(Int64(0), Int64(O.ScrollOff), 'default scrolloff 0');
+  CheckEqual(Int64(0), Int64(O.HighlightMaxLines), 'default cap 0');
+  CheckFalse(O.HasGutterFg or O.HasGutterCurrentFg or O.HasCursorLineBg or
+    O.HasColorColumnBg or O.HasEolFg or O.HasSignFg,
+    'default no color overrides');
+
+  O.GutterPad := -3;
+  O.TabWidth := 0;
+  O.ColorColumn := -1;
+  O.ScrollOff := 101;
+  O.HighlightMaxLines := 99999;
+  EditorOptionsNormalize(O);
+  CheckEqual(Int64(0), Int64(O.GutterPad), 'pad clamp low');
+  CheckEqual(Int64(1), Int64(O.TabWidth), 'tab clamp low');
+  CheckEqual(Int64(0), Int64(O.ColorColumn), 'colorcolumn clamp low');
+  CheckEqual(Int64(100), Int64(O.ScrollOff), 'scrolloff clamp high');
+  CheckEqual(Int64(10000), Int64(O.HighlightMaxLines), 'cap clamp high');
+  O.GutterPad := 9;
+  O.TabWidth := 17;
+  O.ColorColumn := 1001;
+  EditorOptionsNormalize(O);
+  CheckEqual(Int64(8), Int64(O.GutterPad), 'pad clamp high');
+  CheckEqual(Int64(16), Int64(O.TabWidth), 'tab clamp high');
+  CheckEqual(Int64(1000), Int64(O.ColorColumn), 'colorcolumn clamp high');
+
+  CheckTrue(EditorOptionColorParse('', C, H), 'empty color accepted');
+  CheckFalse(H, 'empty color = theme');
+  CheckTrue(EditorOptionColorParse(' #A1B2C3 ', C, H),
+    'hex color trimmed + accepted');
+  CheckTrue(H, 'hex color has value');
+  CheckTrue(ColorEquals(C, RgbColor($A1, $B2, $C3)), 'hex color value');
+  CheckTrue(EditorOptionColorParse('#abc', C, H), 'short hex accepted');
+  CheckTrue(ColorEquals(C, RgbColor($AA, $BB, $CC)), 'short hex expands');
+  CheckTrue(EditorOptionColorParse('112233', C, H), 'bare hex accepted');
+  CheckTrue(ColorEquals(C, RgbColor($11, $22, $33)), 'bare hex value');
+  CheckFalse(EditorOptionColorParse('zzz', C, H), 'bad color rejected');
+  CheckFalse(H, 'bad color = theme');
+
+  CheckTrue(HighlightCapsOk(100, 5, 5), 'cap at limit ok');
+  CheckFalse(HighlightCapsOk(100, 6, 5), 'cap over limit refused');
+  CheckTrue(HighlightCapsOk(100, 6000, 0), 'cap 0 = core hard cap');
+end;
+
+{ ── E4 gutter 宽矩阵：行号/符号列/pad 三参组合（缺省 = E3 公式） ── }
+procedure TestEditorGutterOptions;
+var
+  O: TTuiEditorOptions;
+begin
+  O := EditorOptionsDefault;
+  CheckEqual(Int64(3), Int64(EditorGutterWidthFor(24, 10, O)),
+    'default gutter 3');
+  CheckEqual(Int64(6), Int64(EditorGutterWidthFor(44, 10000, O)),
+    'default 10k gutter 6');
+  CheckEqual(Int64(0), Int64(EditorGutterWidthFor(10, 10, O)),
+    'default narrow gives way');
+  O.LineNumbers := False;
+  O.SignColumn := False;
+  O.GutterPad := 0;
+  CheckEqual(Int64(0), Int64(EditorGutterWidthFor(24, 10, O)),
+    'no gutter when both off');
+  O.GutterPad := 5;
+  CheckEqual(Int64(0), Int64(EditorGutterWidthFor(24, 10, O)),
+    'pad alone does not open gutter');
+  O.SignColumn := True;
+  O.GutterPad := 0;
+  CheckEqual(Int64(1), Int64(EditorGutterWidthFor(24, 10, O)),
+    'sign-only gutter');
+  O.LineNumbers := True;
+  CheckEqual(Int64(3), Int64(EditorGutterWidthFor(24, 10, O)),
+    'sign + numbers pad0 keeps separator');
+  O.SignColumn := False;
+  CheckEqual(Int64(3), Int64(EditorGutterWidthFor(24, 10, O)),
+    'numbers only min 3');
+  O.GutterPad := 2;
+  CheckEqual(Int64(4), Int64(EditorGutterWidthFor(24, 10, O)),
+    'numbers + pad 2');
+end;
+
+{ ── E4 渲染消费：行号/符号列/pad/tab 宽/cursorline/colorcolumn/EOL/
+   wrap/scrolloff 逐项可观察，缺省路径与 E3 逐字节一致（前两组已锁） ── }
+procedure TestEditorOptionsRender;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LEd: TEditorFile;
+  L: TTuiLayout;
+  LB: TBuffer;
+  O: TTuiEditorOptions;
+  LFail, LText: string;
+  I: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 24, 8);       { 头 1 + 正文 6 + 脚 1 }
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 8), TCell(CELL_EMPTY));
+  try
+    { ① 行号 + 符号列全关：正文贴 x=0 }
+    O := EditorOptionsDefault;
+    O.LineNumbers := False;
+    O.SignColumn := False;
+    Ctl.SetOptions(O);
+    CheckTrue(Ctl.Open('g0.txt', 'abc'#10'def', tfrOk, 7, False, True, '',
+      LFail), 'options page opens');
+    Ctl.Render(LB, L);
+    CheckTrue(System.Copy(RowAsString(LB, 1), 1, 3) = 'abc',
+      'no gutter body starts at x0');
+
+    { ② pad=3 且无符号列：行号后 3 空格再接正文 }
+    O := EditorOptionsDefault;
+    O.SignColumn := False;
+    O.GutterPad := 3;
+    Ctl.SetOptions(O);
+    CheckTrue(Ctl.Open('g1.txt', 'x', tfrOk, 1, False, True, '', LFail),
+      'pad page opens');
+    Ctl.Render(LB, L);
+    CheckTrue(System.Copy(RowAsString(LB, 1), 1, 5) = '1   x',
+      'pad 3 after number: [' + System.Copy(RowAsString(LB, 1), 1, 6) + ']');
+
+    { ③ tab 宽 8：单 tab 展开 8 列（行服务与光标块同宽） }
+    O := EditorOptionsDefault;
+    O.LineNumbers := False;
+    O.SignColumn := False;
+    O.TabWidth := 8;
+    Ctl.SetOptions(O);
+    CheckTrue(Ctl.Open('g2.txt', #9'x', tfrOk, 2, False, True, '', LFail),
+      'tab page opens');
+    Ctl.Render(LB, L);
+    CheckEqual(Int64(8), Int64(TuiTabWidthGet), 'runtime tab width 8');
+    CheckTrue(System.Copy(RowAsString(LB, 1), 1, 9) = '        x',
+      'tab expands to 8 columns');
+
+    { ④ cursorline 关：光标行无 tint；开：回到 RowFocus }
+    O := EditorOptionsDefault;
+    O.LineNumbers := False;
+    O.SignColumn := False;
+    O.CursorLine := False;
+    Ctl.SetOptions(O);
+    CheckTrue(Ctl.Open('g3.txt', 'abc'#10'def', tfrOk, 7, False, True, '',
+      LFail), 'cursorline page opens');
+    Ctl.Render(LB, L);
+    CheckTrue(ColorEquals(LB.CellAt(1, 1)^.Bg, CELL_EMPTY.Bg),
+      'cursorline off leaves text base');
+    O.CursorLine := True;
+    Ctl.SetOptions(O);
+    Ctl.Render(LB, L);
+    CheckTrue(ColorEquals(LB.CellAt(1, 1)^.Bg,
+      ThemeStyleCurrentRow(Th).Bg), 'cursorline on tints row');
+
+    { ⑤ colorcolumn：指定列染底（覆写色 / 缺省 RowFocus），邻列不动 }
+    O := EditorOptionsDefault;
+    O.LineNumbers := False;
+    O.SignColumn := False;
+    O.ColorColumn := 2;
+    O.HasColorColumnBg := True;
+    O.ColorColumnBg := RgbColor($12, $34, $56);
+    Ctl.SetOptions(O);
+    CheckTrue(Ctl.Open('g4.txt', 'abcdef'#10'ghijkl', tfrOk, 13, False, True,
+      '', LFail), 'colorcolumn page opens');
+    Ctl.Render(LB, L);
+    CheckTrue(ColorEquals(LB.CellAt(1, 2)^.Bg, RgbColor($12, $34, $56)),
+      'colorcolumn override tint');
+    CheckTrue(ColorEquals(LB.CellAt(2, 2)^.Bg, CELL_EMPTY.Bg),
+      'neighbor column untouched');
+    O.HasColorColumnBg := False;
+    Ctl.SetOptions(O);
+    Ctl.Render(LB, L);
+    CheckTrue(ColorEquals(LB.CellAt(1, 2)^.Bg, Th.RowFocus),
+      'colorcolumn default tint = theme RowFocus');
+
+    { ⑥ EOL 标记：非末行末列有 ↵，文件末行无 }
+    O := EditorOptionsDefault;
+    O.LineNumbers := False;
+    O.SignColumn := False;
+    O.EolMarks := True;
+    Ctl.SetOptions(O);
+    CheckTrue(Ctl.Open('g5.txt', 'ab'#10'cd', tfrOk, 5, False, True, '',
+      LFail), 'eol page opens');
+    Ctl.Render(LB, L);
+    CheckTrue(CellGlyphAsString(LB.CellAt(2, 1)^) = '↵',
+      'eol mark on non-last line');
+    CheckTrue(CellGlyphAsString(LB.CellAt(2, 2)^) <> '↵',
+      'no eol mark on last line');
+
+    { ⑦ wrap 初始态来自配置：关 → 单行水平滚动 }
+    O := EditorOptionsDefault;
+    O.Wrap := False;
+    Ctl.SetOptions(O);
+    CheckTrue(Ctl.Open('g6.txt', 'abcdef', tfrOk, 6, False, True, '', LFail),
+      'wrap page opens');
+    CheckFalse(Ctl.Ed.WrapOn, 'wrap off applied on open');
+
+    { ⑧ scrolloff=2：窗高 6 → 边距 2，光标第 11 行时页顶 = 7 }
+    O := EditorOptionsDefault;
+    O.LineNumbers := False;
+    O.SignColumn := False;
+    O.ScrollOff := 2;
+    Ctl.SetOptions(O);
+    LText := '';
+    for I := 0 to 19 do
+    begin
+      if I > 0 then
+        LText := LText + #10;
+      LText := LText + 'r' + IntToStr(I);
+    end;
+    CheckTrue(Ctl.Open('g7.txt', LText, tfrOk, System.Length(LText), False,
+      True, '', LFail), 'scrolloff page opens');
+    Ctl.Ed.Editor.MoveTo(Ctl.Ed.LineStartByte(10));
+    Ctl.Render(LB, L);
+    CheckEqual(Int64(7), Int64(Ctl.Ed.TopRow), 'scrolloff keeps 2 rows below');
+  finally
+    LB.Free;
+    Ctl.Free;
+    TuiTabWidthSet(4);                     { 全局单源复位，避免跨用例串味 }
+  end;
+
+  { ⑨ highlight 行帽只下调：cap=5 拒 10 行升级；cap=0 沿 core 硬顶 }
+  LText := 'a'#10'b'#10'c'#10'd'#10'e'#10'f'#10'g'#10'h'#10'i'#10'j';
+  LEd := TEditorFile.Create;
+  try
+    LEd.SetHighlightMaxLines(5);
+    CheckTrue(LEd.Open('cap5.txt', LText, lgPascal), 'cap page opens');
+    CheckTrue(LEd.Highlight = nil, 'configured cap lowers hard cap');
+    LEd.SetHighlightMaxLines(0);
+    CheckTrue(LEd.Open('cap0.txt', LText, lgPascal), 'cap0 page opens');
+    CheckTrue(LEd.Highlight <> nil, 'cap 0 honors core hard cap');
+  finally
+    LEd.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui editor (E-EDITOR)');
   T.Test('file open gate', @TestFileOpenGate);
@@ -4596,6 +4845,9 @@ begin
   T.Test('editor footer undo/save hint (E3-T7)',
     @TestEditorFooterUndoAndSaveHint);
   T.Test('loop editor watch pump (E3-T7)', @TestLoopEditorWatchPump);
+  T.Test('editor options pure (E4)', @TestEditorOptionsPure);
+  T.Test('editor gutter options (E4)', @TestEditorGutterOptions);
+  T.Test('editor options render (E4)', @TestEditorOptionsRender);
 
   if not T.Run then
     Halt(1);

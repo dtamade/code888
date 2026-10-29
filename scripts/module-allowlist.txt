@@ -215,6 +215,7 @@ code888.cli.worktreeops	code888.cli.support	baseline	-
 code888.cli.worktreeops	code888.workspace.core	baseline	-
 code888.cli.worktreeops	code888.workspace.worktree	baseline	-
 code888.cli.worktreeops	code888.workspace.worktree.store	baseline	-
+code888.config	code888.version	baseline	-
 code888.config	nextpas.core.base	baseline	-
 code888.config	nextpas.core.config	baseline	-
 code888.config	nextpas.core.config.watcher	baseline	-
@@ -1701,6 +1702,10 @@ code888.tui.editor.highlight	code888.tui.syntax	baseline	-
 code888.tui.editor.highlight	code888.version	baseline	-
 code888.tui.editor.highlight	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.highlight	nextpas.core.tui.widget.syntax	baseline	-
+code888.tui.editor.options	code888.tui.selection	baseline	-
+code888.tui.editor.options	nextpas.core.text	baseline	-
+code888.tui.editor.options	nextpas.core.tui.base	baseline	-
+code888.tui.editor.options	nextpas.core.tui.color	baseline	-
 code888.tui.editor.paste	code888.version	baseline	-
 code888.tui.facade	code888.config	baseline	-
 code888.tui.facade	code888.tui.launch	baseline	-
@@ -1741,6 +1746,7 @@ code888.tui.keybinds	nextpas.core.tui.event	baseline	-
 code888.tui.launch	code888.config	baseline	-
 code888.tui.launch	code888.session	baseline	-
 code888.tui.launch	code888.tui.app.status	baseline	-
+code888.tui.launch	code888.tui.editor.options	baseline	-
 code888.tui.launch	code888.tui.keybinds	baseline	-
 code888.tui.launch	code888.tui.launch.policy	baseline	-
 code888.tui.launch	code888.tui.loop	baseline	-
@@ -1759,6 +1765,7 @@ code888.tui.launch	nextpas.core.io	baseline	-
 code888.tui.launch	nextpas.core.platform.console	baseline	-
 code888.tui.launch	nextpas.core.text.conv	baseline	-
 code888.tui.launch	nextpas.core.tui.app	baseline	-
+code888.tui.launch	nextpas.core.tui.color	baseline	-
 code888.tui.launch	nextpas.core.tui.error	baseline	-
 code888.tui.launch	nextpas.core.tui.terminal	baseline	-
 code888.tui.launch.policy	code888.config	baseline	-
@@ -2075,6 +2082,7 @@ code888.tui.session	code888.tui.app	baseline	-
 code888.tui.session	code888.tui.app.status	baseline	-
 code888.tui.session	code888.tui.complete	baseline	-
 code888.tui.session	code888.tui.editor.filestate	baseline	-
+code888.tui.session	code888.tui.editor.options	baseline	-
 code888.tui.session	code888.tui.filepane	baseline	-
 code888.tui.session	code888.tui.foldpersist	baseline	-
 code888.tui.session	code888.tui.keybinds	baseline	-
@@ -2193,6 +2201,7 @@ code888.tui.session.editor	code888.tui.app	baseline	-
 code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.filestate	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-
+code888.tui.session.editor	code888.tui.editor.options	baseline	-
 code888.tui.session.editor	code888.tui.layout	baseline	-
 code888.tui.session.editor	code888.tui.port	baseline	-
 code888.tui.session.editor	code888.tui.render	baseline	-

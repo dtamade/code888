@@ -53,7 +53,7 @@ type
     rdGutter = gutter 在场（行号/变更标记由消费页画，位仅占键面语义）；
     rdCurrentRow = 当前行 tint（基底换底，选区反色叠其上）；
     rdHit = 命中区间（HitRuns 列区间，当前命中反色 / 其余轻 tint）；
-    rdGuide = 缩进参考线（按 CODE888_TUI_TAB_WIDTH 取模列，仅前导空白）；
+    rdGuide = 缩进参考线（按 `TuiTabWidthGet` 取模列，仅前导空白）；
     rdWhitespace = 空白点（默认关，page 按开关置位）；
     rdMatch = 括号匹配（MatchRuns 列区间，Warn 底）；
     rdFence = 围栏行轻 tint（scrollback 围栏行）。 }
@@ -247,6 +247,11 @@ const
     定长 ASCII 块经 SetStringP 的 ASCII 快道一次写入，等价语义（宽字残留由
     TextSpanWriteRow 的 Prepare 清理），且不分配。 }
   kSpaceChunk = 256;
+  { tab 展开空格块（E4 运行时宽 1..CODE888_TUI_TAB_WIDTH_MAX）：经 SetStringP
+    写，单元格先重置再套样式——FillH 走 CellApplyStyle 合并旧格，选中 tab 的
+    Fg=unset 会残留上一帧文本前景，反色不完整。 }
+  kTabFill: array[1..CODE888_TUI_TAB_WIDTH_MAX] of AnsiChar =
+    '                ';
 
 var
   GSpaces: array[0..kSpaceChunk - 1] of AnsiChar;
@@ -507,8 +512,6 @@ procedure TuiRowWriteMapped(ABuf: TBuffer; ARow, AX, AWidth: Integer;
   const ADecorStyle: TTuiRowDecorStyle;
   var AColMap: TColMapArray; AScanned, AMapWidth: Integer; AFill: Boolean;
   AByteFrom, AByteTo, AColOff: Integer);
-const
-  kTabFill: array[1..CODE888_TUI_TAB_WIDTH] of AnsiChar = '    ';
 var
   I, LCol, LColTo, LByteCur, LByteTo: Integer;
   LRunFrom, LRunTo: Integer;
@@ -599,10 +602,10 @@ var
   end;
 
   { 写 [AByteFrom, AByteTo) 段：无 tab 行单次直写；含 tab 行段内按 #9 →
-    CODE888_TUI_TAB_WIDTH 空格，列推进按 AColMap（宽字符 2 列由映射保证）。 }
+    TuiTabWidthGet 空格，列推进按 AColMap（宽字符 2 列由映射保证）。 }
   procedure WriteSeg(AByteFrom, AByteTo, ACol: Integer; const AStyle: TStyle);
   var
-    K, J, LColAt: Integer;
+    K, J, LColAt, LTabW: Integer;
   begin
     { 窗口硬界：未扫后缀不写（AWidth<=0 时 AScanned=LLen，等价旧行为） }
     if AByteTo > AScanned then
@@ -621,12 +624,17 @@ var
     end;
     K := AByteFrom;
     LColAt := ACol;
+    LTabW := TuiTabWidthGet;
+    if LTabW < 1 then
+      LTabW := 1
+    else if LTabW > CODE888_TUI_TAB_WIDTH_MAX then
+      LTabW := CODE888_TUI_TAB_WIDTH_MAX;
     while K < AByteTo do
       if ALine.P[K] = #9 then
       begin
         ABuf.SetStringP(AX + LColAt, ARow, PAnsiChar(@kTabFill[1]),
-          CODE888_TUI_TAB_WIDTH, MaxInt, AStyle);
-        Inc(LColAt, CODE888_TUI_TAB_WIDTH);
+          LTabW, LTabW, AStyle);
+        Inc(LColAt, LTabW);
         Inc(K);
       end
       else
@@ -821,6 +829,7 @@ const
 var
   LBase, LStyle: TStyle;
   LOff, LEnd, LVisW, LCol, LI, LTo, LKW: Integer;
+  LTabW: Integer;
   LP: PAnsiChar;
   LLeading: Boolean;
 
@@ -876,6 +885,9 @@ begin
     Exit;
   if ALine.Decor = [] then
     Exit;
+  LTabW := TuiTabWidthGet;
+  if LTabW < 1 then
+    LTabW := 1;
   LBase := ABase;
   if rdCurrentRow in ALine.Decor then
     LBase.Bg := ADecorStyle.CurrentRow.Bg
@@ -916,10 +928,10 @@ begin
           PutGlyph(LCol, @kTabGlyph[0], SizeOf(kTabGlyph),
             ADecorStyle.Whitespace.Fg);
         if LLeading and (rdGuide in ALine.Decor) and
-          (LCol + CODE888_TUI_TAB_WIDTH - 1 < LEnd) then
+          (LCol + LTabW - 1 < LEnd) then
         begin
-          LKW := LCol + CODE888_TUI_TAB_WIDTH - 1;
-          if ((LKW + 1) mod CODE888_TUI_TAB_WIDTH = 0) and
+          LKW := LCol + LTabW - 1;
+          if ((LKW + 1) mod LTabW = 0) and
             (LKW > LCol) then
             PutGlyph(LKW, @kGuideGlyph[0], SizeOf(kGuideGlyph),
               ADecorStyle.Guide.Fg);
@@ -928,11 +940,11 @@ begin
       else if LP[LI] = ' ' then
       begin
         if (rdWhitespace in ALine.Decor) and (not LLeading or
-          ((LCol + 1) mod CODE888_TUI_TAB_WIDTH <> 0)) then
+          ((LCol + 1) mod LTabW <> 0)) then
           PutGlyph(LCol, @kDotGlyph[0], SizeOf(kDotGlyph),
             ADecorStyle.Whitespace.Fg);
         if LLeading and (rdGuide in ALine.Decor) and
-          ((LCol + 1) mod CODE888_TUI_TAB_WIDTH = 0) then
+          ((LCol + 1) mod LTabW = 0) then
           PutGlyph(LCol, @kGuideGlyph[0], SizeOf(kGuideGlyph),
             ADecorStyle.Guide.Fg);
       end
@@ -1306,6 +1318,9 @@ begin
   LKey := MixI(LKey, ALine.ByteTo);
   LKey := MixI(LKey, ALine.ColFrom);
   LKey := MixI(LKey, ALine.MapCol);
+  { tab 展开宽进键：运行期单源虽为启动期一次写，仍按键面自足（门测可切宽
+    后同缓冲重绘，旧格不会因缓存命中而留 4 列填充）。 }
+  LKey := MixI(LKey, TuiTabWidthGet);
   LKey := MixQ(LKey, DecorKey(ALine));
   LKey := MixQ(LKey, DecorStyleKey(ADecorStyle));
   if AFill then
