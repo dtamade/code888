@@ -12794,6 +12794,8 @@
 
 ## R870 E-EDITOR3 W7：E3-T4 度量收尾 —— bench 三行带门 + PTY 打字场景 + 同条件对拍（对端 `[未验证]`）
 
+- 门制说明（合并回填）：本节 THR 1130/1095/2065µs 与 t18b「绝对 16ms」为 W7 交付时口径；main T-17 门制落地后由 R871 重锚为 GATES R×2.0（400/400/1000µs）+ t18b 合计 3.2/3.2/8.0ms，历史数值保留不改。
+
 - 时间：开始 2026-10-29 19:05；结束 2026-10-29 20:05（CST）。
 - 目标（Plan X3 W7 = E3-T4）：① bench 三行（`page-frame`/`page-frame-963k`/`type-latency`）阈值落 t18b + THR；② PTY「编辑页打字 20 键」场景 + p99 ≤2×p50 判据 + 快照入仓；③ 本仓 vs grok-build 同条件对拍（不可复跑则如实 `[未验证]`）；④ `PERFORMANCE.md §4.4` 回写。
 - 改动（app 仓；**core 零改动**）：
@@ -12819,3 +12821,28 @@
   - **grok-build 同条件对拍 `[未验证]`**：其 pty harness（`crates/codegen/xai-grok-pager-pty-harness`，帧时标靠 `CSI ?2026 h/l`）需全量 Rust workspace + mock 推理服务，本机无 `target/`，按 E3-T4 卡内兜底路径交付（方法 + 本仓数字 + 对端标注），不虚构。
 - 结论：E3-T4 三项交付全落地——bench 三行带 t18b/THR 双门、PTY 打字场景 + 300ms 粗阈 + 探针 p50/p99 真门、§4.4 回写；E-EDITOR3 四任务波序（W0…W7）走完。全链门禁绿（32 套件 1091/0/0、快照 59/59、PTY 59/59、docs/dup/core/modules 全 PASS）。
 - 下一步：本分支合 main（**需用户批准**）；批准后落定制层（`tui.editor.*` 配置键：行号/符号列/边距/`tab_width`/当前行/参考线/EOL 标记/wrap/scrolloff/`highlight_max_lines`/配色覆盖），并处理已知缺陷（脏退出保护策略 A/B/C、保存去 BOM、`editor.paste` 死面、页内查找缺口）。
+
+## R871 E-EDITOR3 落地收尾：main 合并后三缺口修复 + T-17 门制重锚 + 全链复验
+
+- 时间：开始 2026-10-29 20:45（landing merge 提交）；修复与复验 21:00–21:50（CST）。
+- 目标：在 main 最新基线上收口 `landing/e-editor3-20261029`（`ef1fe7ec`，合入 E3 15 提交）：bench 可编译、E3 新单元进 allowlist、E3 三行进 T-17 GATES、文档与实测一致，并跑完 TUI/bench 全链门。
+- 背景事实（只读证据）：main `0a4bca8a`（2026-10-29 20:57）已把 `ef1fe7ec` 与 T-51b `ba5b0c90` 合并，但未带 W7 后的三处修复 → clean HEAD 三缺口：
+  1. `benchmarks/tui/bench_tui.lpr:149-150` 注释开括号重复（FPC `Comment level 2` 吞到 EOF → `bench_tui.lpr(1718) Fatal: Unexpected end of file`，scratch 编译复现 rc=1）；
+  2. `scripts/module-allowlist.txt` 无 E3 新单元登记（HEAD allowlist 硬门 rc=1：unregistered 39 / dead 8；工作树已重生成版本 rc=0）；
+  3. `scripts/bench-check.sh` 无 E3 三行 GATES（bench_tui 三行将 UNREGISTERED）。
+- 改动（landing 分支；core 零改动）：
+  - `benchmarks/tui/bench_tui.lpr`：重复注释开括号并为单行（代码零语义变化）。
+  - `scripts/bench-check.sh`：登记 T-17 R 门三行——`tui.Editor.page-frame` 400µs/192.235、`page-frame-963k` 400µs/196.677、`type-latency` 1000µs/474.236（samples=10，CAL 2026-10-29；ratio 2.08/2.03/2.11 ∈ [1.95,3.05]）。
+  - `docs/tui/PERFORMANCE.md`：恢复被 T-17 重写丢掉的 `### 4.4` 标题（§4.4 引用不再悬空）；E3-T4 W7 行按 T-17 重写（GATES R 门 + t18b 合计 3.2/3.2/8.0ms + merge 复跑证据）。
+  - `docs/remediation.md`：E3-T4 执行结果 / F22 / X-C W7 三处阈值口径改为 T-17 R 门，保留 W7 历史数值注记。
+  - `progress.md`：R870 加门制回填说明；本条 R871。
+- 验证（三数口径 = 通过/失败/跳过；证据 `build/logs/merge-*.log`）：
+  - `make bench-tui-bin` rc=0；`BENCH_MIN_MS=80 build/bin/bench_tui` rc=0，t18b 十闸全 PASS（`EDITOR_PAGE_FRAME` 1,497,817ns/8、`963K` 1,498,019ns/8、`TYPE` 3,694,807ns/8）。
+  - `FULL=1 make bench-check` rc=0：bench_tui rowsets **38/38 PASS，0 warn**（page-frame 192.13µs≤400 / 963k 191.12≤400 / type 480.94≤1000）；全量各段 checked 33/38/3/2/1/3/2/9 均 fail=0。
+  - `make bench-check-selftest` PASS（92 门）；`make check-core` PASS（130 能力，missing 0）。
+  - `make check-tui-snapshots` 首轮 9 漂移 → 归因探针二进制陈旧（9 场景全依赖 `editor_probe`/`fork_picker_probe`/`layout_rect_probe`，快照门不重建）→ `make layout-rect-probe fork-picker-probe editor-probe` 后复跑 **59/59 PASS**（首轮日志保留为归因证据）。
+  - `make check-tui-pty` **59/59 PASS**；`make pty-latency` 4 场景 ×5 轮 47.30/45.25/45.74/76.42ms（type ≤300ms PASS）。
+  - `make check-duplication` PASS；`make check-modules` PASS（report-only：39 条 E3 边未登记属 main T-51b 硬门前状态，main 侧以重生成 allowlist 收口）；`make docs-check` PASS（light_targets=20 / binaries=72 / ttest_entries=3402 / 32 suites / links OK）。
+  - 前序（merge 提交 `ef1fe7ec`）：`make code888` OK；`make -j8 test-tui` 32 套 **1106 passed / 0 failed / 0 skipped**。
+- 结论：landing 分支全链绿，三缺口在分支内修复并落盘；main 侧尚需一次 fix 提交（重生成 allowlist + 本分支 bench/bench-check 两文件 + 文档同步），待用户确认。
+- 下一步：经用户确认后在 main 落 fix 提交并跑 main 侧 bench 编译 + `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` + `make docs-check`；之后开 `tui.editor.*` 定制层。

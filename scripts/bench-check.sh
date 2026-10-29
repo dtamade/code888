@@ -101,6 +101,9 @@ tui.F.cross-diff-degrade|max|1500|R|2.0|747.5|10|576|731.4|R×2.0
 tui.Editor.edit-apply|max|467.6|R|2.0|233.8|10|1551|232.9|R×2.0
 tui.Editor.highlight-upgrade|max|191.9|R|2.0|95.93|10|2794|97.66|R×2.0
 tui.Editor.undo-push|max|2100|R|2.0|1072|10|281|1079|R×2.0
+tui.Editor.page-frame|max|400.0|R|2.0|192.235|10|431|192.615|R×2.0；E3 整帧 244KB（200×60，10k 行）；CAL 2026-10-29
+tui.Editor.page-frame-963k|max|400.0|R|2.0|196.677|10|419|198.351|R×2.0；E3 整帧 963KB；CAL 2026-10-29
+tui.Editor.type-latency|max|1000|R|2.0|474.236|10|169|471.921|R×2.0；E3 键→帧（编辑+渲染）；CAL 2026-10-29
 turn.Stats.snapshot|max|112.9|R|2.0|56.45|10|5130|57.28|R×2.0
 turn.Gate.acquire-release|max|265.6|R|2.0|132.8|10|2623|136.4|R×2.0
 turn.Retry.always-fail|max|689.1|R|2.0|344.5|10|910|383.6|R×2.0

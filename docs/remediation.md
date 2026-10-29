@@ -11178,9 +11178,12 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 - **映射到验收**：X5 §5（含 W7 收尾对拍）。
 - **执行结果（W7，2026-10-29；三项交付全部落地，对端一项按规程标 `[未验证]`）**：
   1. **bench 三行在位并带门**：`tui.Editor.page-frame` / `page-frame-963k` / `type-latency`
-     三行入 `bench_tui.lpr` Adds（32 项）+ t18b 常量（绝对 16ms + 相对 t00 ×1.10+1ms）
-     + `scripts/bench-check.sh` THR（1130/1095/2065µs）；`BENCH_MIN_MS=80` 三轮 rc=0、
-     三轮各 6/6 `t18b-gate: EDITOR_*` PASS、`bench-check` 三轮全断言通过。
+     三行入 `bench_tui.lpr` Adds（32 项）+ t18b 常量（**merge 时按 main T-17 重锚**：
+     8 帧/8 键合计 3.2ms / 3.2ms / 8.0ms，相对 t00 同值）
+     + `scripts/bench-check.sh` GATES R 门（校准中位 ×2.0：`page-frame` /
+     `page-frame-963k` 400µs、`type-latency` 1000µs，CAL 2026-10-29；W7 原
+     THR 1130/1095/2065µs 随 T-17 门制废止）；`BENCH_MIN_MS=80` 三轮 rc=0、
+     三轮各 6/6 `t18b-gate: EDITOR_*` PASS、`bench-check` 全断言通过。
   2. **PTY 阈值**：`tests/tui/pty/editor-type.yaml`（20 键连打 ×5 组 = 100 键）+
      快照 `snapshots/editor-type.txt` 入仓 + `e2e/pty_scene_latency.py` 场景登记与
      300ms 粗阈（≈4× 实测中位）；探针内真门 `--type` 腿 p50 ≤2ms、p99 ≤2×p50
@@ -11373,7 +11376,7 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 | F19 | 每帧 `System.Copy` 取行 | E3-T3 | 探针零分配 + `filestate` 行视图 API 存在 + 逐字节等价 |
 | F20 | 每帧整行列映射重建 | E3-T3 | 列窗口只覆盖可见列（探针：帧时间随行长增长系数 ≤0.6× 基线）+ 宽行夹具 |
 | F21 | 编辑页无行级缓存 | E3-T3 | 行缓存命中率 ≥90% 腿（打字 1 行走 1 行 miss）+ `FRowHits` 计数器断言 |
-| F22 | 度量未覆盖被测物 | E3-T4（**W7 收尾：已闭环**） | 3 条 bench 行（`page-frame`/`page-frame-963k`/`type-latency`）+ THR/t18b 阈值落盘 + PTY `editor-type` 新场景阈断言 + 快照入仓 + `[未验证]` 标注纪律（对端缺数不虚构）：三轮 bench best 188.33/186.45/460.59µs、探针 p50 281–334µs、PTY type 中位 74.95ms ≤300ms 粗阈（负向对照生效）；grok 对端 `[未验证]`（harness 需全量 Rust workspace + mock 服务） |
+| F22 | 度量未覆盖被测物 | E3-T4（**W7 收尾：已闭环**） | 3 条 bench 行（`page-frame`/`page-frame-963k`/`type-latency`）+ GATES R 门/t18b 阈值落盘 + PTY `editor-type` 新场景阈断言 + 快照入仓 + `[未验证]` 标注纪律（对端缺数不虚构）：校准中位 192.235/196.677/474.236µs（×2.0 门 400/400/1000µs，CAL 2026-10-29）、探针 p50 281–334µs、PTY type 中位 74.95ms ≤300ms 粗阈（负向对照生效）；grok 对端 `[未验证]`（harness 需全量 Rust workspace + mock 服务） |
 | F23 | 高亮泵固定 64 行/拍 | E3-T3（子项 T3-γ） | 双判据（时间预算 4ms + 行数上限）落码 + 10k 行冷开总墙钟 ≤ 基线 ×0.8（≥5 轮）+ 单帧 p99 ≤16ms + `build/logs/e3t3-pump-budget.log` |
 | F24 | scrollback token 缓存线性扫描 | E3-T3 | 索引化（命中 O(1)）腿 + `kTuiTokenCacheCap` 进 `version` + bench 零回归 |
 | F25 | 两条渲染路径分叉 | E3-T3 | 行渲染服务单源（grep 编辑页零直调 `TokenizeLine`/`UpgradeTokens`）+ `check-duplication` 规则 20/21 改锚后触发红记录 |
@@ -11528,7 +11531,7 @@ git -C ~/projects/nextPas status --porcelain | wc -l         # 56
 | W6b | 跨仓漂移订正（`test_img`） | core 多供给 inflate 落地后 4096 边可解，本树旧断言 `4096 blocked-on-core …` 过期（主仓已对齐）→ 同步 `4096 side usable (core multi-supply inflate)` + 注释重写 | `test_img` 22/0/0；与 W6b 代码分开提交 |
 | W6c | Plan 落地（E3-T9 ②③④⑤） | 套件清单单源 `scripts/tui-suites.txt` + `tui-suites-check.sh` 集合相等断言（并入 `docs-check` 链，`run-tui-shards.sh` 改读）；`MemoEraseLastChar` 收敛为 `memo.pas` owner 转发 core `UTF8TrimLastChar`（规则 22 守护）；F29 Unicode 断言组（组合符/keycap/ZWJ/CJK 对照 + 选区 run 投影）；GQ5 书面裁决（`tui.input` 保留 `TuiUcsToUtf8`，理由在 `docs/tui/forwarding-ruling.md`） | `make docs-check` rc=0（32 套件单源一致）；`test_memo` 四退格腿、`test_render` F29 腿、`test_editor` 纯面腿绿；`check-duplication` rc=0；GQ5 行在位 |
 | W6c | Plan 裁决否决（先测后判：大粘贴占位 ①） | `e3t9_paste_probe`（真 `TEditorFile.Open/PasteAtCaret`，7 轮）实测：512 KiB 粘贴进 244 KiB 文件 p50 **9.90 ms**（min 9.69）、进空文件 p50 **8.86 ms**（min 8.69）、4 KiB 0.44 ms——**全部 < 16 ms 帧预算**；占位收益不抵语义风险（占位原子性、撤销孤儿、保存展开失败） | 占位机制**书面否决**；`filestate.PasteAtCaret` 维持直插；`editor.paste` 纯面保留为测试面；证据 `build/logs/e3t9-paste.log`；裁决入 CONTRACT §51 |
-| W7 | Plan 落地（E3-T4 三项交付） | ① bench 三行在位带门（`page-frame`/`page-frame-963k`/`type-latency`：t18b 绝对 16ms＋相对 t00，THR 1130/1095/2065µs）；② PTY 打字面：`programs/editor_probe.lpr` 新增 `--type` 腿（5×20 键真 `KeyOp`+`Render`，p50 ≤2ms / p99 ≤2×p50）+ `tests/tui/pty/editor-type.yaml`（20 键 ×5 组，240 列）+ 快照入仓 + `e2e/pty_scene_latency.py` 场景登记与 300ms 粗阈；③ PERFORMANCE §4.4 回写（场景×中位×轮数×日期×指纹） | bench 三轮 best 188.33/186.45/460.59µs、三轮 6/6 t18b PASS、`bench-check` 三轮 rc=0；探针 p50 281–334µs / p99 360–413µs、`type_jank_ok=1 type_p50_ok=1`；PTY 四场景 ×5 轮 47.48/45.96/45.22/74.95ms（type ≤300ms PASS）；负向对照（阈值置 1.0ms）FAIL rc=1 |
+| W7 | Plan 落地（E3-T4 三项交付） | ① bench 三行在位带门（`page-frame`/`page-frame-963k`/`type-latency`：T-17 R 门 400/400/1000µs + t18b 合计 3.2ms/3.2ms/8.0ms，CAL 2026-10-29；原 THR 随 T-17 废止）；② PTY 打字面：`programs/editor_probe.lpr` 新增 `--type` 腿（5×20 键真 `KeyOp`+`Render`，p50 ≤2ms / p99 ≤2×p50）+ `tests/tui/pty/editor-type.yaml`（20 键 ×5 组，240 列）+ 快照入仓 + `e2e/pty_scene_latency.py` 场景登记与 300ms 粗阈；③ PERFORMANCE §4.4 回写（场景×中位×轮数×日期×指纹） | bench 校准中位 192.235/196.677/474.236µs（×2.0 门）、三轮 6/6 t18b PASS、`bench-check` rc=0；探针 p50 281–334µs / p99 360–413µs、`type_jank_ok=1 type_p50_ok=1`；PTY 四场景 ×5 轮 47.48/45.96/45.22/74.95ms（type ≤300ms PASS）；负向对照（阈值置 1.0ms）FAIL rc=1 |
 | W7 | 执行期真缺陷（`bench-check.sh` 命令注入） | THR 注释串里残留反引号 `` `make bench-slow` ``，被 dash 当命令替换**每次运行都执行**，触发 `FULL-GUARD: refuse bench bench-slow` 并让 `make` 报错混入输出（用 `sh -x` + 截断副本二分定位） | 去掉反引号改写为纯文本注释；修复后三轮 `bench-check` rc=0、输出干净、仅存量非编辑器 `tui.DiffInto.multi-dirty10 56.11µs` WARN |
 | W7 | 门禁假红（PTY 捕获时序） | `make check-tui-pty` 首轮 57/59，`cross-diff-open`/`fork-picker-open` 报缺针；两场景隔离 3/3 绿、整轮重跑 59/59 绿 ⇒ 共享机负载下 0.5s 单拍捕获截到启动空帧（探针本体 182–195ms，输出四针齐全） | `run-pty-scenes.sh` 加缺针重捕（250ms×4，只在会判红时多等）；控制用例 `slow-retry`（0.9s 后出针）在旧脚本 FAIL、新脚本 PASS；随后整轮 59/59 连绿两轮；`pty-harness-ruling §4` 同步 |
 | W7 | 范围外记录（不扩范围） | `tests/tui/pty/editor-type.yaml` 首版 `sleep 1` 使 tmux 会话先于 1.2s 捕获退出（"can't find pane"）；200 列下探针判据行换行撕断 `contains` 断言 | 场景改捕获时点 0.5s（采轮 cadencer）与 `cols: 240`；仅场景文件内调整，产品码零改 |

@@ -147,7 +147,6 @@ const
   COMPLETE_2000_T00_NS = 10000;
   VIEWPORT_200R_T00_NS = 500000;
   { E-T5 Editor 三门（只增；旧四门零改）：1KB 编辑应用 ×100 / 1KB 撤销对 ×200 /
-  { E-T5 Editor 三门（只增；旧四门零改）：1KB 编辑应用 ×100 / 1KB 撤销对 ×200 /
     200 行升级重分词。阈 = 实测 ×2.0–2.2（T-17），相对 t00 同值。 }
   EDITOR_EDIT_APPLY_MAX_NS = 350000;       { 实测 135290ns → ×2.59 }
   EDITOR_UNDO_PUSH_MAX_NS = 2200000;       { 实测 1024699ns → ×2.15 }
