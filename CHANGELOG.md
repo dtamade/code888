@@ -1,10 +1,63 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `298e960d`，2026-10-29；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
+> 本文件为离线快照（HEAD `443d8c5f`，2026-10-29；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-29（R856 T-51b 收口；快照收录至 `298e960d`）。
+> fresh-until: 2026-10-29（R871/R872 E-EDITOR3 落地收口；快照收录至 `443d8c5f`）。
 
+
+## 快照（HEAD 443d8c5f，2026-10-29；R871/R872 E-EDITOR3 落地收口收录，最近 50 条）
+
+- 443d8c5f 2026-10-29 docs(round): R871/R872 E-EDITOR3 落地记录收口 + 全量面证据
+- cff113b3 2026-10-29 fix(tui): main 落地收口 —— E3 bench 可编译 + allowlist + T-17 GATES 三行 + 文档重锚
+- 0a4bca8a 2026-10-29 merge: E-EDITOR3 落地 main（W0–W7 编辑器/行渲染/语法/主题 + PTY 夹具；T-51b 硬门基线之上）
+- ef1fe7ec 2026-10-29 merge: E-EDITOR3 W0–W7 into main 2aa4b836（冲突按双方保留 + T-17 门制适配 + 轮号回填）
+- ba5b0c90 2026-10-29 fix(modules): check-modules 硬门口径注释同步（T-51b 收尾）
+- 8734f2cb 2026-10-29 docs(round): R856 T-51b 收口记录 + CHANGELOG 滚动至 298e960d
+- 298e960d 2026-10-29 feat(shared): T-51b allowlist v2 硬门 + 脱敏/剖面/同意门下沉（G-21 清零 4/登记 2）
+- 4bf933c4 2026-10-29 test(tui): E-EDITOR3 W7 —— E3-T4 度量收尾（bench 三行带门 + PTY 打字场景 + §4.4 回写）
+- 2aa4b836 2026-10-29 docs(round): R855 T-32 批 2 收口记录 + CHANGELOG 滚动至 5cade05c
+- 5cade05c 2026-10-29 feat(runtime): T-32 journal 崩溃续跑 + session recover（list/retry/abandon）
+- 117d33bd 2026-10-29 feat(tui): E-EDITOR3 W6c —— 大粘贴占位先测后判否决 + E3-T9 收口（E3-T9）
+- 9bac2cb4 2026-10-29 feat(tui): E-EDITOR3 W6b —— 行装饰层 + 变更标记 + 括号匹配 + 围栏可见化 + 语法属性（E3-T8）
+- 7e16871e 2026-10-29 test(tui): 4096 边断言对齐 core 多供给 inflate（跨仓漂移收口）
+- 506409e3 2026-10-29 feat(runtime): T-32 rewind CLI/TUI（--to n 轨迹回滚 + /rewind；config 键消费）
+- 344d503e 2026-10-29 docs(round): R853 T-17 收口记录 + CHANGELOG 滚动至 525fb495
+- 525fb495 2026-10-29 feat(bench): T-17 门限重标定（89 门 R/T/S + 帧解耦 + 内建剖面；FULL 70/3322/0/6）
+- d6c91dcc 2026-10-27 docs(round): R852 T-15 收口记录 + CHANGELOG 滚动至 2d77ac1c
+- 2d77ac1c 2026-10-27 feat(session): T-15 检索接活（生产 find 100k 26.02 ms/op，GATE-1000 p50 25.87 ms）
+- fa77744b 2026-10-27 docs(tools): T-35 联网检索与读图边界裁决（G-19）
+- 907b8f77 2026-10-27 feat(tui): T-34 设置面板诚实化（G-18）
+- 42a36be1 2026-10-27 docs(round): R851 T-31 收口记录 + CHANGELOG 滚动至 764243b7
+- 764243b7 2026-10-27 feat(workflow): T-31 工作流产品面（规格文件 + CLI list/run/status + TUI /workflow）
+- e31f8d90 2026-10-26 docs(round): R850 T-21 收口记录 + CHANGELOG 滚动至 5ae11fcd
+- 5ae11fcd 2026-10-26 feat(context): T-21 系统提示与项目指令注入（root→cwd + override + 字节预算）
+- 43ebc682 2026-10-26 docs(round): R849 T-22 收口记录 + CHANGELOG 滚动至 ca68c250
+- ca68c250 2026-10-26 feat(runtime): T-22 能力驱动并行批（wave 规划/有界池/事件序确定）
+- 65c41893 2026-10-26 fix(test): zsh 补全命令表断言补 mcp（T-24 遗漏，test-phase1 221/0/0）
+- 942a8efb 2026-10-26 fix(test): test_img 4096 边断言随 core 多供给 inflate 恢复（22/0/0）
+- fd913d4f 2026-10-21 docs(round): R848 T-24 收口记录 + CHANGELOG 滚动至 f4dc57c2
+- f4dc57c2 2026-10-21 feat(mcp): T-24 用户闭环（配置/装配/逐工具注册/CLI+TUI/故障隔离）
+- ee1bcb35 2026-10-21 feat(tui): E-EDITOR3 W6a 软换行视觉行映射 + 水平滚动双态 + >1 MiB 只读降级（E3-T6）
+- 7f523b00 2026-10-21 docs(changelog): 快照滚动至 920806bb（R847 T-14 收口，最近 50 条）
+- 920806bb 2026-10-21 docs(round): R847 T-14 收口记录 + 门禁证据落盘
+- 80909a44 2026-10-21 feat(tui): T-14 首帧/加载交互门禁（异步首装 + 16ms 加载快拍；三档六指标全绿）
+- 27fd1cd4 2026-10-21 feat(tui): E-EDITOR3 W5b —— 文件生命周期 + 影子撤销 + bak + UndoBytes (E3-T7)
+- a9948e21 2026-10-21 feat(tui): 软换行断点纯算法（E3-T6 α 先行，W5c）
+- 260dd392 2026-10-21 feat(tui): E-EDITOR3 W5a —— 行命令组 + 鼠标寻址 + 剪贴板单源 (E3-T5)
+- 7199db6a 2026-10-21 docs(changelog): 快照滚动至 78745522（R846 T-58b 收口，最近 50 条）
+- 78745522 2026-10-21 docs(round): R846 T-58b 收口记录 + 计时证据落盘
+- 893270cb 2026-10-21 fix(test): T-23 切换计时腿 3 次交替取最好值（10 ms 硬界不变）
+- 24dae441 2026-10-21 feat(build): T-58b 逐目标源闭包（81 target；148 处全仓依赖清零）
+- 98f7327c 2026-10-21 feat(tui): E-EDITOR3 W4 —— 查找/替换/跳转/gutter + 匹配器单源 (E3-T2)
+- da3ee2b7 2026-10-21 docs(round): R845 T-23 收口记录 + CHANGELOG 滚动至 6586231a
+- 6586231a 2026-10-21 feat(provider): T-23 模型/强度选择面（三级来源 + /model + 状态栏；切换 16.70µs / 每轮装配 26.16µs）
+- 9862f3ba 2026-10-21 feat(tui): E-EDITOR3 W3a —— Tab/反缩进/智能回车 + 页脚键提示单源 (E3-T1)
+- 1c4b11e2 2026-10-21 chore(tui): E3-T9 memo 退格单源门禁（check-duplication 规则 22）
+- 077d734c 2026-10-21 feat(tui): E-EDITOR3 W3b/W3c —— 外部变更观察适配 + 高亮泵首片保证 (T7-α/T3-γ)
+- 8539e42f 2026-10-21 feat(tui): E-EDITOR3 W2b/W2c —— 编辑页整帧基准三行 + 主题样式属性表 (T4/T8-α)
+- 904d21de 2026-10-21 docs(round): R844 T-25 收口记录 + CHANGELOG 滚动至 c6b8a3b4
+- c6b8a3b4 2026-10-21 feat(config): T-25 配置键单源（14 键 / schema 62 / 四处一致）
 ## 快照（HEAD 298e960d，2026-10-29；R856 T-51b 收录，最近 50 条）
 
 - 298e960d 2026-10-29 feat(shared): T-51b allowlist v2 硬门 + 脱敏/剖面/同意门下沉（G-21 清零 4/登记 2）
