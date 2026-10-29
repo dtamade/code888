@@ -1048,8 +1048,8 @@ if [ "$fail" -eq 0 ]; then
 fi
 
 # ============================================================================
-# allowlist v2（T-51a）——实现见上方 allowlist_v2_gate()：同一张 uses 图 + 机器源比对
-#   （默认只报不拦；MODULES_ALLOWLIST_ENFORCE=1 转硬门；MODULES_ALLOWLIST_ONLY=1 只跑本相位）
+# allowlist v2（T-51a/T-51b）——实现见上方 allowlist_v2_gate()：同一张 uses 图 + 机器源比对
+#   （默认硬门；MODULES_ALLOWLIST_ENFORCE=0 退回只报不拦；MODULES_ALLOWLIST_ONLY=1 只跑本相位）
 # ============================================================================
 allowlist_v2_gate
 
