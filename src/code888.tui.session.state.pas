@@ -18,6 +18,7 @@ interface
 uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
+  nextpas.core.text.builder,
   code888.session.core,
   code888.runtime.retry,
   code888.tui.app,
@@ -209,6 +210,7 @@ type
     WasVisible: Boolean;
     Rect: TRect;
     Ticks: TNavTickArray;
+    TickCount: Integer;
     Current: Integer;
     HoverTick: Integer;
     RootStates: array of TReqSpanState;
@@ -424,6 +426,10 @@ function SessionConfirmAnswerPayloadAlways: string;
   （≤0 无尾——过渡瞬态不臆造数字）。 }
 function SessionStatusPreviewText(const AMode: TStatusLineMode;
   const AView: TSessionStatusPreview): string;
+{ 追加版单源（W2 零分配硬门）：稳态复用 builder 容量，不再产生前插/尾缀
+  临时串；SessionStatusPreviewText 是其一次性包装（逐字节同序）。 }
+procedure SessionStatusPreviewTextInto(const AMode: TStatusLineMode;
+  const AView: TSessionStatusPreview; var ABuilder: TBufStringBuilder);
 
 implementation
 
@@ -720,6 +726,7 @@ begin
   ANav.WasVisible := False;
   ANav.Rect := Default(TRect);
   ANav.Ticks := nil;
+  ANav.TickCount := 0;
   ANav.Current := -1;
   ANav.HoverTick := -1;
   ANav.RootStates := nil;
@@ -728,7 +735,8 @@ end;
 procedure SessionNavBeginFrame(var ANav: TSessionNavRing);
 begin
   ANav.Visible := False;
-  ANav.Ticks := nil;
+  { 保留 Ticks 容量（稳态每帧零分配）；有效数由 TickCount 记账。 }
+  ANav.TickCount := 0;
   ANav.Current := -1;
 end;
 
@@ -761,8 +769,7 @@ function SessionNavFrame(var ANav: TSessionNavRing;
   AScrollX, AScrollY, AScrollW, AScrollH: Integer;
   ALastRoot: Integer; ATurnActive: Boolean): Boolean;
 var
-  LStates: array of TReqSpanState;
-  LK, LCurPos, LI: Integer;
+  LK, LCurPos: Integer;
 begin
   Result := False;
   SessionNavBeginFrame(ANav);
@@ -785,10 +792,8 @@ begin
       Result := True;
     Exit;
   end;
-  System.SetLength(LStates, ARootCount);
-  for LI := 0 to ARootCount - 1 do
-    LStates[LI] := ANav.RootStates[ARootIndex[LI]];
-  ANav.Ticks := BuildNavTicks(ARootCount, LStates);
+  ANav.TickCount := BuildNavTicksMappedInto(ARootCount, ANav.RootStates,
+    ARootIndex, ANav.Ticks);
   if ARow0Root >= 0 then
   begin
     LCurPos := SessionNavLocateRoot(ARootIndex, ARow0Root);
@@ -948,7 +953,7 @@ begin
   if not ANav.Visible then
     Exit;
   Result := NavTickAt(AX - ANav.Rect.X, AY - ANav.Rect.Y,
-    System.Length(ANav.Ticks));
+    ANav.TickCount);
 end;
 
 procedure SessionViewportInit(var AView: TSessionViewport);
@@ -1201,25 +1206,51 @@ begin
   Result := 'approve-always';
 end;
 
+procedure SessionStatusPreviewTextInto(const AMode: TStatusLineMode;
+  const AView: TSessionStatusPreview; var ABuilder: TBufStringBuilder);
+begin
+  if AMode = slmOff then
+    Exit;
+  { 前插段序与旧串接表达式同序（CopyHint 最显著，其次 RetryNote）；
+    每段后随双空格分隔，base 为空时也保留该分隔——逐字节等价。 }
+  if (AView.CopyHint <> '') and (AView.NowSec < AView.CopyHintUntil) then
+  begin
+    ABuilder.AppendStr(AView.CopyHint);
+    ABuilder.AppendStr('  ');
+  end;
+  if AView.RetryNote <> '' then
+  begin
+    ABuilder.AppendStr(AView.RetryNote);
+    if AView.RetryRemainS > 0 then
+    begin
+      ABuilder.AppendStr(' · 等 ');
+      ABuilder.AppendInt(AView.RetryRemainS);
+      ABuilder.AppendChar('s');
+    end;
+    ABuilder.AppendStr('  ');
+  end;
+  TuiStatusLineItemsInto(AView.Status, AView.Items, AView.NowSec, ABuilder);
+  if AView.FollowNote <> '' then
+  begin
+    ABuilder.AppendStr('  ');
+    ABuilder.AppendStr(AView.FollowNote);
+  end;
+end;
+
 function SessionStatusPreviewText(const AMode: TStatusLineMode;
   const AView: TSessionStatusPreview): string;
 var
-  LRetry: string;
+  LBuilder: TBufStringBuilder;
 begin
   if AMode = slmOff then
     Exit('');
-  Result := TuiStatusLineItems(AView.Status, AView.Items, AView.NowSec);
-  if AView.RetryNote <> '' then
-  begin
-    LRetry := AView.RetryNote;
-    if AView.RetryRemainS > 0 then
-      LRetry := LRetry + ' · 等 ' + IntToStr(AView.RetryRemainS) + 's';
-    Result := LRetry + '  ' + Result;
+  LBuilder.Init(256);
+  try
+    SessionStatusPreviewTextInto(AMode, AView, LBuilder);
+    Result := LBuilder.ToString;
+  finally
+    LBuilder.Done;
   end;
-  if (AView.CopyHint <> '') and (AView.NowSec < AView.CopyHintUntil) then
-    Result := AView.CopyHint + '  ' + Result;
-  if AView.FollowNote <> '' then
-    Result := Result + '  ' + AView.FollowNote;
 end;
 
 end.

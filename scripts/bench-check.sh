@@ -123,7 +123,6 @@ tui.LoadGate.63k.first-frame|max|90000|T|-|26422|5|1|25234|首帧目标门 ≤90
 tui.LoadGate.63k.load|max|100000|S|-|66986|5|1|64634|加载完成 S2 ≤100ms
 tui.LoadGate.63k.echo-in-load|max|16000|T|-|4109|5|1|4586|加载期键入回显目标门 ≤16ms（帧预算）
 GATES_EOF
-
 if [ "$MODE" = "--dump-gates" ]; then
   cat "$GATES"
   exit 0

@@ -1,0 +1,42 @@
+# TUI 套件清单唯一来源（E3-T9 / F27）：每行一个套件二进制名，保留 test_ 前缀
+# （即 build/bin/<name> 的文件名）。`#` 注释与空行忽略，顺序即分片执行顺序。
+#
+# 消费：scripts/run-tui-shards.sh 逐行读取（未构建即 SKIP；任一红即停并指名，
+#       ran=0 视为真空失败 exit 2）；Makefile test-tui / test-tui-nested 的
+#       依赖与执行清单以本文件为准。
+# 校验：sh scripts/tui-suites-check.sh 断言集合相等——
+#       本文件 == Makefile test-tui ∪ test-tui-nested 两目标的套件集合，
+#       且 scripts/run-tui-shards.sh 不含第二份硬编码清单。
+# 新增套件：先落 Makefile 文件规则与目标依赖，再在此追加一行，最后跑校验脚本。
+test_tui_theme
+test_scrollback
+test_render
+test_layout
+test_link
+test_img
+test_scroll
+test_modal
+test_sessiontree
+test_selection
+test_tree
+test_tui_session
+test_tui_sel_session
+test_tui_blockrender
+test_tui_mermaid
+test_tui_motion
+test_tui_syntax
+test_tui_slash
+test_tui_review
+test_complete
+test_promptlib
+test_app
+test_foldpersist
+test_memo
+test_loop
+test_statusproc
+test_input
+test_runner
+test_terminal
+test_dirty
+test_editor
+test_rowrender

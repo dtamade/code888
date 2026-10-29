@@ -40,9 +40,28 @@ for f in "$DIR"/*.yaml; do
     sleep 0.3
   fi
   OUT=$(tmux capture-pane -p -t "$SESS" 2>/dev/null || true)
+  # 稳态捕获：重载场景（~50MB 二进制的真会话）首帧与分段输出受机器负载
+  # 影响，固定 0.5s 可能早于开画或拦在半程（历史两次假漂移即此）→ 轮询到
+  # 「非空且相隔 150ms 两次一致」为止（≤4s），快照取场景终态；仍空即
+  # FAIL 且永不写空快照（空结果不是任何场景的合法终态）。
+  WAIT=0
+  while [ "$WAIT" -lt 27 ]; do
+    sleep 0.15
+    NEXT=$(tmux capture-pane -p -t "$SESS" 2>/dev/null || true)
+    if [ -n "$OUT" ] && [ "$NEXT" = "$OUT" ]; then
+      break
+    fi
+    OUT="$NEXT"
+    WAIT=$((WAIT + 1))
+  done
   tmux kill-session -t "$SESS" 2>/dev/null || true
   RUN=$((RUN + 1))
   DEST="$SNAP/$NAME.txt"
+  if [ -z "$OUT" ]; then
+    echo "FAIL $NAME empty capture (scene never painted)"
+    FAIL=1
+    continue
+  fi
   if [ "$REGEN" -eq 1 ]; then
     printf '%s\n' "$OUT" > "$DEST"
     echo "REGEN $NAME"

@@ -111,24 +111,24 @@ begin
   CheckTrue(Pos('link', LowerCase(ThemeValidate(Bad))) > 0, 'link msg mentions link');
 end;
 
-{ K129：SyntaxPalette[tkOperator] 与 Bg 对比度 <3.0 → 校验报错（运算符符号可读性，WCAG 最低阈） }
+{ K129：SyntaxPalette[tkOperator].Fg 与 Bg 对比度 <3.0 → 校验报错（运算符符号可读性，WCAG 最低阈） }
 procedure TestThemeValidateOperator;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkOperator] := Bad.Bg; { operator 与 bg 同色 → 不可读 }
+  Bad.SyntaxPalette[tkOperator].Fg := Bad.Bg; { operator 与 bg 同色 → 不可读 }
   CheckTrue(ThemeValidate(Bad) <> '', 'operator not readable caught');
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'operator msg mentions operator');
 end;
 
-{ K130：SyntaxPalette[tkText] 与 Bg 对比度 <3.0 → 校验报错（普通文本 token 可读性，WCAG 最低阈；覆盖全 palette 完整性） }
+{ K130：SyntaxPalette[tkText].Fg 与 Bg 对比度 <3.0 → 校验报错（普通文本 token 可读性，WCAG 最低阈；覆盖全 palette 完整性） }
 procedure TestThemeValidateText;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkText] := Bad.Bg; { text 与 bg 同色 → 不可读 }
+  Bad.SyntaxPalette[tkText].Fg := Bad.Bg; { text 与 bg 同色 → 不可读 }
   CheckTrue(ThemeValidate(Bad) <> '', 'text not readable caught');
   CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'text msg mentions text');
 end;
@@ -363,212 +363,212 @@ begin
   CheckTrue(Pos('soft', LowerCase(ThemeValidate(Bad))) > 0, 'soft msg mentions soft');
 end;
 
-{ K151：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkComment] <2.0 → hard }
+{ K151：SyntaxPalette[tkKeyword].Fg vs SyntaxPalette[tkComment].Fg <2.0 → hard }
 procedure TestThemeValidateSyntaxKwVsComment;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkComment] := Bad.SyntaxPalette[tkKeyword];
+  Bad.SyntaxPalette[tkComment].Fg := Bad.SyntaxPalette[tkKeyword].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax kw vs comment caught');
   CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'kw vs comment msg mentions keyword');
 end;
 
-{ K152：SyntaxPalette[tkString] vs SyntaxPalette[tkComment] <2.5 → hard }
+{ K152：SyntaxPalette[tkString].Fg vs SyntaxPalette[tkComment].Fg <2.5 → hard }
 procedure TestThemeValidateSyntaxStrVsComment;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkComment];
+  Bad.SyntaxPalette[tkString].Fg := Bad.SyntaxPalette[tkComment].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax str vs comment caught');
   CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'str vs comment msg mentions string');
 end;
 
-{ K153：SyntaxPalette[tkNumber] vs SyntaxPalette[tkComment] <2.5 → hard }
+{ K153：SyntaxPalette[tkNumber].Fg vs SyntaxPalette[tkComment].Fg <2.5 → hard }
 procedure TestThemeValidateSyntaxNumberVsComment;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkNumber] := Bad.SyntaxPalette[tkComment];
+  Bad.SyntaxPalette[tkNumber].Fg := Bad.SyntaxPalette[tkComment].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax number vs comment caught');
   CheckTrue(Pos('number', LowerCase(ThemeValidate(Bad))) > 0, 'number vs comment msg mentions number');
 end;
 
-{ K154：SyntaxPalette[tkType] vs SyntaxPalette[tkComment] <2.0 → hard }
+{ K154：SyntaxPalette[tkType].Fg vs SyntaxPalette[tkComment].Fg <2.0 → hard }
 procedure TestThemeValidateSyntaxTypeVsComment;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkType] := Bad.SyntaxPalette[tkComment];
+  Bad.SyntaxPalette[tkType].Fg := Bad.SyntaxPalette[tkComment].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax type vs comment caught');
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'type vs comment msg mentions type');
 end;
 
-{ K155：SyntaxPalette[tkOperator] vs SyntaxPalette[tkComment] <2.0 → hard }
+{ K155：SyntaxPalette[tkOperator].Fg vs SyntaxPalette[tkComment].Fg <2.0 → hard }
 procedure TestThemeValidateSyntaxOperatorVsComment;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkOperator] := Bad.SyntaxPalette[tkComment];
+  Bad.SyntaxPalette[tkOperator].Fg := Bad.SyntaxPalette[tkComment].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax operator vs comment caught');
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'operator vs comment msg mentions operator');
 end;
 
-{ K156：SyntaxPalette[tkText] vs SyntaxPalette[tkComment] <3.0 → hard }
+{ K156：SyntaxPalette[tkText].Fg vs SyntaxPalette[tkComment].Fg <3.0 → hard }
 procedure TestThemeValidateSyntaxTextVsComment;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkText] := Bad.SyntaxPalette[tkComment];
+  Bad.SyntaxPalette[tkText].Fg := Bad.SyntaxPalette[tkComment].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax text vs comment caught');
   CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'text vs comment msg mentions text');
 end;
 
-{ K157：SyntaxPalette[tkOperator] vs SyntaxPalette[tkText] <1.2 → hard }
+{ K157：SyntaxPalette[tkOperator].Fg vs SyntaxPalette[tkText].Fg <1.2 → hard }
 procedure TestThemeValidateSyntaxOperatorVsText;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkOperator] := Bad.SyntaxPalette[tkText];
+  Bad.SyntaxPalette[tkOperator].Fg := Bad.SyntaxPalette[tkText].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax operator vs text caught');
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'operator vs text msg mentions operator');
 end;
 
-{ K158：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkText] <1.3 → hard }
+{ K158：SyntaxPalette[tkKeyword].Fg vs SyntaxPalette[tkText].Fg <1.3 → hard }
 procedure TestThemeValidateSyntaxKeywordVsText;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkText];
+  Bad.SyntaxPalette[tkKeyword].Fg := Bad.SyntaxPalette[tkText].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax keyword vs text caught');
   CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs text msg mentions keyword');
 end;
 
-{ K159：SyntaxPalette[tkType] vs SyntaxPalette[tkNumber] <1.15 → hard }
+{ K159：SyntaxPalette[tkType].Fg vs SyntaxPalette[tkNumber].Fg <1.15 → hard }
 procedure TestThemeValidateSyntaxTypeVsNumber;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkType] := Bad.SyntaxPalette[tkNumber];
+  Bad.SyntaxPalette[tkType].Fg := Bad.SyntaxPalette[tkNumber].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax type vs number caught');
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'type vs number msg mentions type');
   CheckTrue(Pos('number', LowerCase(ThemeValidate(Bad))) > 0, 'type vs number msg mentions number');
 end;
 
-{ K160：SyntaxPalette[tkType] vs SyntaxPalette[tkOperator] <1.10 → hard（T03统一） }
+{ K160：SyntaxPalette[tkType].Fg vs SyntaxPalette[tkOperator].Fg <1.10 → hard（T03统一） }
 procedure TestThemeValidateSyntaxTypeVsOperator;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkType] := Bad.SyntaxPalette[tkOperator];
+  Bad.SyntaxPalette[tkType].Fg := Bad.SyntaxPalette[tkOperator].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax type vs operator caught hard');
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'type vs operator msg mentions type');
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'type vs operator msg mentions operator');
   CheckTrue(ThemeValidateWarn(Bad) = '', 'type vs operator not warn');
 end;
 
-{ K161：SyntaxPalette[tkString] vs SyntaxPalette[tkNumber] <1.05 → warn（T02 warn/1.05） }
+{ K161：SyntaxPalette[tkString].Fg vs SyntaxPalette[tkNumber].Fg <1.05 → warn（T02 warn/1.05） }
 procedure TestThemeValidateSyntaxStringVsNumber;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkNumber];
+  Bad.SyntaxPalette[tkString].Fg := Bad.SyntaxPalette[tkNumber].Fg;
   CheckTrue(ThemeValidateWarn(Bad) <> '', 'syntax string vs number caught warn');
   CheckTrue(Pos('string', LowerCase(ThemeValidateWarn(Bad))) > 0, 'string vs number msg mentions string');
   CheckTrue(Pos('number', LowerCase(ThemeValidateWarn(Bad))) > 0, 'string vs number msg mentions number');
   CheckTrue(ThemeValidate(Bad) = '', 'string vs number not hard');
 end;
 
-{ K162：SyntaxPalette[tkType] vs SyntaxPalette[tkText] <1.06 → hard }
+{ K162：SyntaxPalette[tkType].Fg vs SyntaxPalette[tkText].Fg <1.06 → hard }
 procedure TestThemeValidateSyntaxTypeVsText;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkType] := Bad.SyntaxPalette[tkText];
+  Bad.SyntaxPalette[tkType].Fg := Bad.SyntaxPalette[tkText].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax type vs text caught');
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'type vs text msg mentions type');
   CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'type vs text msg mentions text');
 end;
 
-{ K163：SyntaxPalette[tkString] vs SyntaxPalette[tkOperator] <1.15 → hard }
+{ K163：SyntaxPalette[tkString].Fg vs SyntaxPalette[tkOperator].Fg <1.15 → hard }
 procedure TestThemeValidateSyntaxStringVsOperator;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkOperator] := Bad.SyntaxPalette[tkString];
+  Bad.SyntaxPalette[tkOperator].Fg := Bad.SyntaxPalette[tkString].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax string vs operator caught');
   CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'string vs operator msg mentions string');
   CheckTrue(Pos('operator', LowerCase(ThemeValidate(Bad))) > 0, 'string vs operator msg mentions operator');
 end;
 
-{ K164：SyntaxPalette[tkString] vs SyntaxPalette[tkType] <1.10 → hard（T03统一） }
+{ K164：SyntaxPalette[tkString].Fg vs SyntaxPalette[tkType].Fg <1.10 → hard（T03统一） }
 procedure TestThemeValidateSyntaxStringVsType;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkType];
+  Bad.SyntaxPalette[tkString].Fg := Bad.SyntaxPalette[tkType].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax string vs type caught hard');
   CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'string vs type msg mentions string');
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'string vs type msg mentions type');
 end;
 
-{ K165：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkType] <1.10 → hard（T03统一） }
+{ K165：SyntaxPalette[tkKeyword].Fg vs SyntaxPalette[tkType].Fg <1.10 → hard（T03统一） }
 procedure TestThemeValidateSyntaxKeywordVsType;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkType];
+  Bad.SyntaxPalette[tkKeyword].Fg := Bad.SyntaxPalette[tkType].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax keyword vs type caught hard');
   CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs type msg mentions keyword');
   CheckTrue(Pos('type', LowerCase(ThemeValidate(Bad))) > 0, 'keyword vs type msg mentions type');
 end;
 
-{ K166：SyntaxPalette[tkKeyword] vs SyntaxPalette[tkOperator] <1.05 → warn（T02 warn/1.05） }
+{ K166：SyntaxPalette[tkKeyword].Fg vs SyntaxPalette[tkOperator].Fg <1.05 → warn（T02 warn/1.05） }
 procedure TestThemeValidateSyntaxKeywordVsOperator;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkOperator];
+  Bad.SyntaxPalette[tkKeyword].Fg := Bad.SyntaxPalette[tkOperator].Fg;
   CheckTrue(ThemeValidateWarn(Bad) <> '', 'syntax keyword vs operator caught warn');
   CheckTrue(Pos('keyword', LowerCase(ThemeValidateWarn(Bad))) > 0, 'keyword vs operator msg mentions keyword');
   CheckTrue(Pos('operator', LowerCase(ThemeValidateWarn(Bad))) > 0, 'keyword vs operator msg mentions operator');
   CheckTrue(ThemeValidate(Bad) = '', 'keyword vs operator not hard');
 end;
 
-{ K167：SyntaxPalette[tkNumber] vs SyntaxPalette[tkText] <1.13 → hard }
+{ K167：SyntaxPalette[tkNumber].Fg vs SyntaxPalette[tkText].Fg <1.13 → hard }
 procedure TestThemeValidateSyntaxNumberVsText;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkNumber] := Bad.SyntaxPalette[tkText];
+  Bad.SyntaxPalette[tkNumber].Fg := Bad.SyntaxPalette[tkText].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax number vs text caught');
   CheckTrue(Pos('number', LowerCase(ThemeValidate(Bad))) > 0, 'number vs text msg mentions number');
   CheckTrue(Pos('text', LowerCase(ThemeValidate(Bad))) > 0, 'number vs text msg mentions text');
 end;
 
-{ K168：SyntaxPalette[tkString] vs SyntaxPalette[tkText] <1.05 → warn（T02 warn/1.05） }
+{ K168：SyntaxPalette[tkString].Fg vs SyntaxPalette[tkText].Fg <1.05 → warn（T02 warn/1.05） }
 procedure TestThemeValidateSyntaxStringVsText;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkText];
+  Bad.SyntaxPalette[tkString].Fg := Bad.SyntaxPalette[tkText].Fg;
   CheckTrue(ThemeValidateWarn(Bad) <> '', 'syntax string vs text caught warn');
   CheckTrue(Pos('string', LowerCase(ThemeValidateWarn(Bad))) > 0, 'string vs text msg mentions string');
   CheckTrue(Pos('text', LowerCase(ThemeValidateWarn(Bad))) > 0, 'string vs text msg mentions text');
@@ -848,24 +848,24 @@ begin
   CheckTrue(ThemeValidate(Bad) = '', 'selection vs disabled not hard');
 end;
 
-{ K190：R38 SyntaxPalette[tkAdded] vs-Bg 不可读 → hard（无 added↔removed 互区分门，独立可读性腿） }
+{ K190：R38 SyntaxPalette[tkAdded].Fg vs-Bg 不可读 → hard（无 added↔removed 互区分门，独立可读性腿） }
 procedure TestThemeValidateAddedReadable;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkAdded] := Bad.Bg;
+  Bad.SyntaxPalette[tkAdded].Fg := Bad.Bg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax added unreadable caught');
   CheckTrue(Pos('added', LowerCase(ThemeValidate(Bad))) > 0, 'added msg mentions added');
 end;
 
-{ K191：R38 SyntaxPalette[tkRemoved] vs-Bg 不可读 → hard（tkAdded 的孪生腿） }
+{ K191：R38 SyntaxPalette[tkRemoved].Fg vs-Bg 不可读 → hard（tkAdded 的孪生腿） }
 procedure TestThemeValidateRemovedReadable;
 var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkRemoved] := Bad.Bg;
+  Bad.SyntaxPalette[tkRemoved].Fg := Bad.Bg;
   CheckTrue(ThemeValidate(Bad) <> '', 'syntax removed unreadable caught');
   CheckTrue(Pos('removed', LowerCase(ThemeValidate(Bad))) > 0, 'removed msg mentions removed');
 end;
@@ -876,15 +876,15 @@ var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkNumber];
+  Bad.SyntaxPalette[tkString].Fg := Bad.SyntaxPalette[tkNumber].Fg;
   CheckTrue(Pos('string', LowerCase(ThemeValidateWarn(Bad))) > 0, 'T02 string-number warn');
   CheckTrue(ThemeValidate(Bad) = '', 'T02 string-number not hard');
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkOperator];
+  Bad.SyntaxPalette[tkKeyword].Fg := Bad.SyntaxPalette[tkOperator].Fg;
   CheckTrue(Pos('keyword', LowerCase(ThemeValidateWarn(Bad))) > 0, 'T02 kw-operator warn');
   CheckTrue(ThemeValidate(Bad) = '', 'T02 kw-operator not hard');
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkText];
+  Bad.SyntaxPalette[tkString].Fg := Bad.SyntaxPalette[tkText].Fg;
   CheckTrue(Pos('string', LowerCase(ThemeValidateWarn(Bad))) > 0, 'T02 string-text warn');
   CheckTrue(ThemeValidate(Bad) = '', 'T02 string-text not hard');
   Bad := TuiThemeBuild(ttGrokNight);
@@ -899,26 +899,26 @@ var
   Bad: TTuiTheme;
 begin
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkType];
+  Bad.SyntaxPalette[tkKeyword].Fg := Bad.SyntaxPalette[tkType].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'T03 kw-type hard');
   CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'T03 kw-type mentions keyword');
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkString] := Bad.SyntaxPalette[tkType];
+  Bad.SyntaxPalette[tkString].Fg := Bad.SyntaxPalette[tkType].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'T03 string-type hard');
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkType] := Bad.SyntaxPalette[tkOperator];
+  Bad.SyntaxPalette[tkType].Fg := Bad.SyntaxPalette[tkOperator].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'T03 type-operator hard');
   { 新增缺3 }
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkString];
+  Bad.SyntaxPalette[tkKeyword].Fg := Bad.SyntaxPalette[tkString].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'T03 kw-string hard');
   CheckTrue(Pos('keyword', LowerCase(ThemeValidate(Bad))) > 0, 'T03 kw-string mentions keyword');
   CheckTrue(Pos('string', LowerCase(ThemeValidate(Bad))) > 0, 'T03 kw-string mentions string');
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkKeyword] := Bad.SyntaxPalette[tkNumber];
+  Bad.SyntaxPalette[tkKeyword].Fg := Bad.SyntaxPalette[tkNumber].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'T03 kw-number hard');
   Bad := TuiThemeBuild(ttGrokNight);
-  Bad.SyntaxPalette[tkNumber] := Bad.SyntaxPalette[tkOperator];
+  Bad.SyntaxPalette[tkNumber].Fg := Bad.SyntaxPalette[tkOperator].Fg;
   CheckTrue(ThemeValidate(Bad) <> '', 'T03 number-operator hard');
 end;
 
@@ -983,23 +983,23 @@ begin
   for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
   begin
     Th := TuiThemeBuild(Id);
-    R := ContrastRatio(Th.SyntaxPalette[tkString], Th.SyntaxPalette[tkNumber]) / 1.01;
+    R := ContrastRatio(Th.SyntaxPalette[tkString].Fg, Th.SyntaxPalette[tkNumber].Fg) / 1.01;
     CheckTrue(R >= 1.00 - 1e-9, 'margin string-number warn >=1.00 (' + IntToStr(Ord(Id)) + ':' + FloatToStr(R) + ')');
-    R := ContrastRatio(Th.SyntaxPalette[tkKeyword], Th.SyntaxPalette[tkOperator]) / 1.005;
+    R := ContrastRatio(Th.SyntaxPalette[tkKeyword].Fg, Th.SyntaxPalette[tkOperator].Fg) / 1.005;
     CheckTrue(R >= 1.00 - 1e-9, 'margin kw-operator warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
-    R := ContrastRatio(Th.SyntaxPalette[tkString], Th.SyntaxPalette[tkText]) / 1.02;
+    R := ContrastRatio(Th.SyntaxPalette[tkString].Fg, Th.SyntaxPalette[tkText].Fg) / 1.02;
     CheckTrue(R >= 1.00 - 1e-9, 'margin string-text warn >=1.00 (' + IntToStr(Ord(Id)) + ')');
-    R := ContrastRatio(Th.SyntaxPalette[tkKeyword], Th.SyntaxPalette[tkType]) / 1.06;
+    R := ContrastRatio(Th.SyntaxPalette[tkKeyword].Fg, Th.SyntaxPalette[tkType].Fg) / 1.06;
     CheckTrue(R >= 1.00 - 1e-9, 'margin kw-type hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
-    R := ContrastRatio(Th.SyntaxPalette[tkString], Th.SyntaxPalette[tkType]) / 1.04;
+    R := ContrastRatio(Th.SyntaxPalette[tkString].Fg, Th.SyntaxPalette[tkType].Fg) / 1.04;
     CheckTrue(R >= 1.00 - 1e-9, 'margin string-type hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
-    R := ContrastRatio(Th.SyntaxPalette[tkType], Th.SyntaxPalette[tkOperator]) / 1.05;
+    R := ContrastRatio(Th.SyntaxPalette[tkType].Fg, Th.SyntaxPalette[tkOperator].Fg) / 1.05;
     CheckTrue(R >= 1.00 - 1e-9, 'margin type-operator hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
-    R := ContrastRatio(Th.SyntaxPalette[tkKeyword], Th.SyntaxPalette[tkString]) / 1.10;
+    R := ContrastRatio(Th.SyntaxPalette[tkKeyword].Fg, Th.SyntaxPalette[tkString].Fg) / 1.10;
     CheckTrue(R >= 1.00 - 1e-9, 'margin kw-string hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
-    R := ContrastRatio(Th.SyntaxPalette[tkKeyword], Th.SyntaxPalette[tkNumber]) / 1.07;
+    R := ContrastRatio(Th.SyntaxPalette[tkKeyword].Fg, Th.SyntaxPalette[tkNumber].Fg) / 1.07;
     CheckTrue(R >= 1.00 - 1e-9, 'margin kw-number hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
-    R := ContrastRatio(Th.SyntaxPalette[tkNumber], Th.SyntaxPalette[tkOperator]) / 1.03;
+    R := ContrastRatio(Th.SyntaxPalette[tkNumber].Fg, Th.SyntaxPalette[tkOperator].Fg) / 1.03;
     CheckTrue(R >= 1.00 - 1e-9, 'margin number-operator hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
     R := ContrastRatio(Th.Primary, Th.Secondary) / 1.03;
     CheckTrue(R >= 1.00 - 1e-9, 'margin primary-secondary hard >=1.00 (' + IntToStr(Ord(Id)) + ')');
@@ -1303,6 +1303,75 @@ begin
   end;
 end;
 
+{ E3-T8 F13：五主题逐 kind 属性表——Fg 语义不变，属性口径单源
+  （keyword/type Bold、comment Italic、其余常规；Underline 全表关）。 }
+procedure TestThemeSyntaxStyleTable;
+var
+  Id: TTuiThemeId;
+  Th: TTuiTheme;
+
+  procedure Expect(const ATag: string; const A: TTuiSyntaxStyle;
+    AFg: TColor; ABold, AItalic, AUnderline: Boolean);
+  begin
+    CheckTrue(ColorEquals(A.Fg, AFg), ATag + ' fg preserved');
+    CheckTrue(A.Bold = ABold, ATag + ' bold');
+    CheckTrue(A.Italic = AItalic, ATag + ' italic');
+    CheckTrue(A.Underline = AUnderline, ATag + ' underline');
+  end;
+
+begin
+  for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
+  begin
+    Th := TuiThemeBuild(Id);
+    Expect('keyword', Th.SyntaxPalette[tkKeyword], Th.Primary,
+      True, False, False);
+    Expect('string', Th.SyntaxPalette[tkString], Th.Ok,
+      False, False, False);
+    Expect('comment', Th.SyntaxPalette[tkComment], Th.Dim,
+      False, True, False);
+    Expect('number', Th.SyntaxPalette[tkNumber], Th.Warn,
+      False, False, False);
+    Expect('type', Th.SyntaxPalette[tkType], Th.Info,
+      True, False, False);
+    Expect('operator', Th.SyntaxPalette[tkOperator], Th.Soft,
+      False, False, False);
+    Expect('text', Th.SyntaxPalette[tkText], Th.Text,
+      False, False, False);
+    Expect('added', Th.SyntaxPalette[tkAdded], Th.Ok,
+      False, False, False);
+    Expect('removed', Th.SyntaxPalette[tkRemoved], Th.Err,
+      False, False, False);
+  end;
+end;
+
+{ E3-T8：ThemeValidate 对比度口径不变——属性全开不触发 hard 门；
+  Fg := Bg 对每个 kind 仍必须报红（逐 kind 独立腿）。 }
+procedure TestThemeSyntaxValidateFgOnly;
+var
+  Id: TTuiThemeId;
+  Th: TTuiTheme;
+  K: TTuiTokenKind;
+begin
+  for Id := Low(TTuiThemeId) to High(TTuiThemeId) do
+  begin
+    Th := TuiThemeBuild(Id);
+    for K := Low(TTuiTokenKind) to High(TTuiTokenKind) do
+    begin
+      Th.SyntaxPalette[K].Bold := True;
+      Th.SyntaxPalette[K].Italic := True;
+      Th.SyntaxPalette[K].Underline := True;
+    end;
+    CheckEqual('', ThemeValidate(Th), 'attributes do not affect contrast gates');
+    for K := Low(TTuiTokenKind) to High(TTuiTokenKind) do
+    begin
+      Th := TuiThemeBuild(Id);
+      Th.SyntaxPalette[K].Fg := Th.Bg;
+      CheckTrue(ThemeValidate(Th) <> '',
+        'fg=bg caught for kind ' + IntToStr(Ord(K)));
+    end;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui theme (M13 S1)');
   T.Test('theme builds (M13 S1)', @TestThemeBuild);
@@ -1384,6 +1453,8 @@ begin
   T.Test('theme rail contrast (Rail)', @TestThemeValidateRailContrast);
   T.Test('theme rail active distinct (Rail)', @TestThemeValidateRailActiveDistinct);
   T.Test('theme line/rail five hues (LineRail)', @TestThemeLineRailFiveHues);
+  T.Test('theme syntax style table (E3-T8)', @TestThemeSyntaxStyleTable);
+  T.Test('theme syntax attrs fg-only validate (E3-T8)', @TestThemeSyntaxValidateFgOnly);
   T.Test('theme styles (M13 S1)', @TestThemeStyles);
   T.Test('theme quant chain (K14)', @TestThemeQuantChain);
   T.Test('theme quant gate rollout (K14)', @TestThemeQuantGate);

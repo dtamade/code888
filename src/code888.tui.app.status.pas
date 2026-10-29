@@ -14,6 +14,7 @@ unit code888.tui.app.status;
 interface
 
 uses
+  nextpas.core.text.builder,
   nextpas.core.text.conv,
   nextpas.core.text.utils,
   nextpas.core.text.strings,
@@ -58,6 +59,11 @@ function TuiFormatDuration(ASeconds: Int64): string;
 function TuiStatusLine(const AInfo: TTuiStatusInfo): string;
 function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
   const AItems: TStatusLineItemArray; ANowSec: Double = -1): string;
+{ 段集追加单源（W2 零分配硬门）：稳态复用 builder 容量——渲染热路径
+  不再为每段拼接产生临时串；TuiStatusLineItems 是其一次性包装。 }
+procedure TuiStatusLineItemsInto(const AInfo: TTuiStatusInfo;
+  const AItems: TStatusLineItemArray; ANowSec: Double;
+  var ABuilder: TBufStringBuilder);
 { 预算占位条纯构造（▓ 已用按 BudgetPct/宽折算 + ░ 补齐；const 零拷贝；
   Length 字节语义与渲染旧内联循环逐字节一致）。 }
 function TuiBudgetBar(ABudgetPct, AWidth: Integer): string;
@@ -216,75 +222,179 @@ begin
     Result := Result + '░';
 end;
 
-function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
-  const AItems: TStatusLineItemArray; ANowSec: Double): string;
-var  I: Integer;
+procedure TuiStatusLineItemsInto(const AInfo: TTuiStatusInfo;
+  const AItems: TStatusLineItemArray; ANowSec: Double;
+  var ABuilder: TBufStringBuilder);
+const
+  { 默认段集静态表：稳态路径不再为默认项分配动态数组
+    （T-23：model 在默认段集末位；空模型无段，旧行文零扰动）。 }
+  kDefaultItems: array[0..5] of TStatusLineItem =
+    (slState, slSession, slCwd, slWs, slBudget, slModel);
+var
+  I, LCount: Integer;
   LItem: TStatusLineItem;
-  LSeg: string;
-  LItems: TStatusLineItemArray;
-begin
-  Result := '';
-  if System.Length(AItems) = 0 then
-    LItems := StatusLineItemsDefault
-  else
-    LItems := AItems;
-  for I := 0 to High(LItems) do
+  LHasSeg, LWsBase: Boolean;
+
+  procedure BeginSeg;
   begin
-    LSeg := '';
-    LItem := LItems[I];
+    if LHasSeg then
+      ABuilder.AppendChar(' ');
+    LHasSeg := True;
+  end;
+
+  procedure AddSeg(const S: string);
+  begin
+    if S = '' then
+      Exit;
+    BeginSeg;
+    ABuilder.AppendStr(S);
+  end;
+
+  procedure AddDuration(ASeconds: Int64);
+  begin
+    if ASeconds >= 60 then
+    begin
+      ABuilder.AppendInt(ASeconds div 60);
+      ABuilder.AppendStr('m ');
+      ABuilder.AppendInt(ASeconds mod 60);
+      ABuilder.AppendChar('s');
+    end
+    else
+    begin
+      ABuilder.AppendInt(ASeconds);
+      ABuilder.AppendChar('s');
+    end;
+  end;
+
+begin
+  LHasSeg := False;
+  if System.Length(AItems) = 0 then
+    LCount := System.Length(kDefaultItems)
+  else
+    LCount := System.Length(AItems);
+  for I := 0 to LCount - 1 do
+  begin
+    if System.Length(AItems) = 0 then
+      LItem := kDefaultItems[I]
+    else
+      LItem := AItems[I];
     case LItem of
       slState:
-        LSeg := '[' + AInfo.State + ']';
+        begin
+          BeginSeg;
+          ABuilder.AppendChar('[');
+          ABuilder.AppendStr(AInfo.State);
+          ABuilder.AppendChar(']');
+        end;
       slSession:
         if AInfo.SessionId <> '' then
-          LSeg := 'session=' + AInfo.SessionId;
+        begin
+          BeginSeg;
+          ABuilder.AppendStr('session=');
+          ABuilder.AppendStr(AInfo.SessionId);
+        end;
       slCwd:
         if AInfo.Root <> '' then
-          LSeg := 'root=' + AInfo.Root;
+        begin
+          BeginSeg;
+          ABuilder.AppendStr('root=');
+          ABuilder.AppendStr(AInfo.Root);
+        end;
       slWs:
         begin
+          { 未知 workspace 但带 note 时旧内联产出 ' | note'（前导竖线），
+            此处逐字节保留。 }
+          LWsBase := False;
           if AInfo.Workspace = 'bound_worktree' then
           begin
-            LSeg := 'ws=bound_worktree';
+            BeginSeg;
+            ABuilder.AppendStr('ws=bound_worktree');
+            LWsBase := True;
             if AInfo.WorkspaceActive <> '' then
-              LSeg := LSeg + ' active=' + AInfo.WorkspaceActive;
+            begin
+              ABuilder.AppendStr(' active=');
+              ABuilder.AppendStr(AInfo.WorkspaceActive);
+            end;
           end
           else if AInfo.Workspace = 'bound_main' then
-            LSeg := 'ws=bound_main'
+          begin
+            BeginSeg;
+            ABuilder.AppendStr('ws=bound_main');
+            LWsBase := True;
+          end
           else if AInfo.Workspace = 'loading' then
-            LSeg := 'ws=loading'
+          begin
+            BeginSeg;
+            ABuilder.AppendStr('ws=loading');
+            LWsBase := True;
+          end
           else if AInfo.Workspace = 'unavailable' then
-            LSeg := 'ws=unavailable';
+          begin
+            BeginSeg;
+            ABuilder.AppendStr('ws=unavailable');
+            LWsBase := True;
+          end;
           if AInfo.WorkspaceNote <> '' then
-            LSeg := LSeg + ' | ' + AInfo.WorkspaceNote;
+          begin
+            if not LWsBase then
+              BeginSeg;
+            ABuilder.AppendStr(' | ');
+            ABuilder.AppendStr(AInfo.WorkspaceNote);
+          end;
         end;
       slBudget:
         if AInfo.TokensLimit > 0 then
-          LSeg := 'budget=' + IntToStr(AInfo.TokensUsed) + '/' + IntToStr(AInfo.TokensLimit);
+        begin
+          BeginSeg;
+          ABuilder.AppendStr('budget=');
+          ABuilder.AppendInt(AInfo.TokensUsed);
+          ABuilder.AppendChar('/');
+          ABuilder.AppendInt(AInfo.TokensLimit);
+        end;
       slTimer:
         if (ANowSec >= 0) and (AInfo.TurnStartedAt > 0) then
-          LSeg := 'timer=' + TuiFormatDuration(Trunc(ANowSec - AInfo.TurnStartedAt));
+        begin
+          BeginSeg;
+          ABuilder.AppendStr('timer=');
+          AddDuration(Trunc(ANowSec - AInfo.TurnStartedAt));
+        end;
       slCommand:
-        if AInfo.CommandSeg <> '' then
-          LSeg := AInfo.CommandSeg;
+        AddSeg(AInfo.CommandSeg);
       slModel:
         begin
+          { T-23：model/effort 同段；空模型时空 effort 也不出段（旧行文零扰动）。
+            稳态零分配：分片追加，不拼临时串。 }
           if AInfo.ModelName <> '' then
-            LSeg := 'model=' + AInfo.ModelName;
+          begin
+            BeginSeg;
+            ABuilder.AppendStr('model=');
+            ABuilder.AppendStr(AInfo.ModelName);
+          end;
           if AInfo.Effort <> '' then
           begin
-            if LSeg <> '' then
-              LSeg := LSeg + ' ';
-            LSeg := LSeg + 'effort=' + AInfo.Effort;
+            if AInfo.ModelName <> '' then
+              ABuilder.AppendChar(' ')
+            else
+              BeginSeg;
+            ABuilder.AppendStr('effort=');
+            ABuilder.AppendStr(AInfo.Effort);
           end;
         end;
     end;
-    if LSeg <> '' then
-    begin
-      if Result <> '' then
-        Result := Result + ' ';
-      Result := Result + LSeg;
-    end;
+  end;
+end;
+
+function TuiStatusLineItems(const AInfo: TTuiStatusInfo;
+  const AItems: TStatusLineItemArray; ANowSec: Double): string;
+var
+  LBuilder: TBufStringBuilder;
+begin
+  LBuilder.Init(256);
+  try
+    TuiStatusLineItemsInto(AInfo, AItems, ANowSec, LBuilder);
+    Result := LBuilder.ToString;
+  finally
+    LBuilder.Done;
   end;
 end;
 
@@ -318,12 +428,11 @@ begin
 end;
 
 function TuiTurnActive(const AState: string): Boolean;
-var
-  LS: string;
 begin
-  LS := LowerCase(AState);
-  Result := (LS <> '') and (LS <> 'idle') and (LS <> 'cancelled') and
-    (LS <> 'failed') and (LS <> 'pausedworkspace');
+  { 热路径零分配：SameText 为 ASCII 大小写折叠的字节跨度比较（无临时串）。 }
+  Result := (AState <> '') and (not SameText(AState, 'idle')) and
+    (not SameText(AState, 'cancelled')) and (not SameText(AState, 'failed')) and
+    (not SameText(AState, 'pausedworkspace'));
 end;
 
 function TuiEffectiveStateText(const ASnapState: string; AThinkingPhase: Boolean): string;

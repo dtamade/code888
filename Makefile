@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate smoke-quick stress-quick purge worktrees \
+.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -107,6 +107,12 @@ check-core-negatives: dirs
 	@sh scripts/check-core-negatives.sh "$(NEXTPAS_CORE)"
 
 # 文档链接断裂检查（相对链接；http/mailto 跳过）
+# E3-T9 套件清单单源断言：scripts/tui-suites.txt == Makefile test-tui ∪
+# test-tui-nested 的套件集合，且 run-tui-shards.sh 不内嵌第二份清单
+# （E-EDITOR3 F27 收口；docs-check 已并入本断言）。
+tui-suites-check:
+	@sh scripts/tui-suites-check.sh
+
 docs-check:
 	@fail=0; \
 	for f in $$(find docs -name "*.md"); do \
@@ -134,6 +140,7 @@ docs-check:
 	for f in src/code888.server.daemon.pas docs/server/CONTRACT.md docs/server/README.md; do n=$$(grep -c "const ATenant: string = ''" "$$f"); \
 		[ "$$n" = "2" ] || { echo "SIG-DRIFT: ATenant tail param count in $$f = $$n"; fail=1; }; done; \
 	sh scripts/gen-test-count.sh --check || fail=1; \
+	sh scripts/tui-suites-check.sh || fail=1; \
 	if [ $$fail -eq 0 ]; then echo "docs: all relative links OK"; fi; \
 	exit $$fail
 
@@ -334,8 +341,10 @@ $(BIN_DIR)/test_input: $(call CLOSURE,test_input)
 	sh scripts/compile-pas.sh test_input $(BIN_DIR)/test_input tests/tui/test_input.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_input)
 $(BIN_DIR)/test_editor: $(call CLOSURE,test_editor)
 	sh scripts/compile-pas.sh test_editor $(BIN_DIR)/test_editor tests/tui/test_editor.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_editor)
+$(BIN_DIR)/test_rowrender: $(call CLOSURE,test_rowrender)
+	sh scripts/compile-pas.sh test_rowrender $(BIN_DIR)/test_rowrender tests/tui/test_rowrender.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_rowrender)
 
-test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor
+test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender
 	timeout 600 $(BIN_DIR)/test_link
 	timeout 600 $(BIN_DIR)/test_img
 	timeout 600 $(BIN_DIR)/test_scroll
@@ -363,6 +372,7 @@ test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_
 	timeout 600 $(BIN_DIR)/test_terminal
 	timeout 600 $(BIN_DIR)/test_dirty
 	timeout 600 $(BIN_DIR)/test_editor
+	timeout 600 $(BIN_DIR)/test_rowrender
 
 test-statusproc: dirs check-core $(BIN_DIR)/test_statusproc
 	timeout 600 $(BIN_DIR)/test_statusproc
@@ -587,9 +597,26 @@ bench-reactor: bench-reactor-bin
 	@sh scripts/full-guard.sh bench bench-reactor
 	$(BIN_DIR)/bench_reactor $(or $(REACTOR_CONNS),256) $(or $(REACTOR_REQS),4) $(or $(REACTOR_WORKERS),8)
 
+# E-EDITOR3 T4 编辑页 bench 夹具（确定性生成器；产物 build/fixtures/ gitignored
+# 不入仓）：已存在且 --check 通过即复用，不重生成；缺失/漂移才重生成。
+bench-fixtures:
+	@mkdir -p $(BUILD)/fixtures
+	@if python3 $(ROOT)/tests/tui/fixtures/gen_page_frame_fixture.py --lines 10000 --bytes 249856 --check $(BUILD)/fixtures/e3-10k-244k.txt >/dev/null 2>&1; then \
+	  echo "bench-fixtures: e3-10k-244k.txt reuse (check PASS)"; \
+	else \
+	  python3 $(ROOT)/tests/tui/fixtures/gen_page_frame_fixture.py --lines 10000 --bytes 249856 --out $(BUILD)/fixtures/e3-10k-244k.txt; \
+	fi
+	@if python3 $(ROOT)/tests/tui/fixtures/gen_page_frame_fixture.py --lines 10000 --bytes 986112 --check $(BUILD)/fixtures/e3-963k.txt >/dev/null 2>&1; then \
+	  echo "bench-fixtures: e3-963k.txt reuse (check PASS)"; \
+	else \
+	  python3 $(ROOT)/tests/tui/fixtures/gen_page_frame_fixture.py --lines 10000 --bytes 986112 --out $(BUILD)/fixtures/e3-963k.txt; \
+	fi
+
 # M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端，同上隔离）
-bench-tui-bin: dirs check-core
-	sh scripts/compile-pas.sh bench_tui $(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(call CLOSURE,bench_tui)
+# -Fu$(ROOT)/tests/tui：编辑页 bench 复用 TFakeRuntimePort 装配腿（同
+# e3t3-rowrender-probe 写法）；夹具经 bench-fixtures 先备好。
+bench-tui-bin: dirs check-core bench-fixtures
+	sh scripts/compile-pas.sh bench_tui $(BIN_DIR)/bench_tui $(TUI_BENCH_DIR)/bench_tui.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(ROOT)/tests/tui -- $(call CLOSURE,bench_tui)
 bench-tui: bench-tui-bin
 	@sh scripts/full-guard.sh bench bench-tui
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_tui
@@ -687,7 +714,7 @@ check-tui-pixels:
 check-tui-resize:
 	sh scripts/check-tui-resize.sh
 
-# K15 — PTY 场景库（59 场景：tmux 后端 56 跑 + pty-smoke 3 索引；量测 ~60s）
+# K15 — PTY 场景库（62 场景：tmux 后端 59 跑 + pty-smoke 3 索引；量测 ~60s）
 # FH-D2-①：fork/cross 双 yaml 由真探针二进制驱动（先编后跑；探针退出码非零即红）。
 check-tui-pty: layout-rect-probe fork-picker-probe editor-probe
 	sh scripts/run-pty-scenes.sh
@@ -723,7 +750,40 @@ w2a-hotpath-probe: dirs check-core
 k610-order-probe: dirs check-core
 	sh scripts/compile-pas.sh k610_order_probe $(BIN_DIR)/k610_order_probe probes/k610_order_probe.lpr $(FPC_FLAGS) -- $(call CLOSURE,k610_order_probe)
 
-# G26 — PTY 快照逐字节比对（56 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
+# E-EDITOR3 T3 行渲染服务探针（W0 基线 + 迁移后四判据：整帧 p50/max、稳态帧零堆
+# 分配、泵冷开总时长与 tick p99、网格字节哈希；夹具 build/fixtures/e3-10k-244k.txt
+# 与 e3-963k.txt 由 tests/tui/fixtures/gen_page_frame_fixture.py 生成）。
+# -Fu$(ROOT)/tests/tui：装配腿复用 TFakeRuntimePort（同 w2a-hotpath-probe）。
+# 用法/口径见 probes/e3t3_rowrender_probe.lpr 头注。
+e3t3-rowrender-probe: dirs check-core
+	sh scripts/compile-pas.sh e3t3_rowrender_probe $(BIN_DIR)/e3t3_rowrender_probe probes/e3t3_rowrender_probe.lpr $(FPC_FLAGS) -Fu$(ROOT)/tests/tui -- $(CODE888_SRC_ALL)
+
+# E3-T2 查找热路径证据探针（判据/用法见 probes/e3t2_find_probe.lpr 头注；
+# 证据 build/logs/e3t2-find.log）。夹具经 bench-fixtures 先备好。
+e3t2-find-probe: dirs check-core bench-fixtures
+	sh scripts/compile-pas.sh e3t2_find_probe $(BIN_DIR)/e3t2_find_probe probes/e3t2_find_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+# E3-T5 行命令 + 鼠标寻址热路径探针（判据/用法见 probes/e3t5_cmd_probe.lpr 头注；
+# 证据 build/logs/e3t5-cmd-perf.log）。夹具经 bench-fixtures 先备好。
+e3t5-cmd-probe: dirs check-core bench-fixtures
+	sh scripts/compile-pas.sh e3t5_cmd_probe $(BIN_DIR)/e3t5_cmd_probe probes/e3t5_cmd_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+# E3-T7 指纹 stat 成本探针（判据/用法见 probes/e3t7_stat_probe.lpr 头注；
+# 证据 build/logs/e3t7-stat.log）。真 core fs.Stat（窄口 StatFile 同一调用面）。
+e3t7-stat-probe: dirs check-core
+	sh scripts/compile-pas.sh e3t7_stat_probe $(BIN_DIR)/e3t7_stat_probe probes/e3t7_stat_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+# E3-T8 行装饰层证据探针（判据/用法见 probes/e3t8_decor_probe.lpr 头注；
+# 证据 build/logs/e3t8-decor-miss.log）。真 shipped 页面路径
+# `TEditorPageCtl.Open/Render/RowStats` + 真 TRowRenderService。
+e3t8-decor-probe: dirs check-core
+	sh scripts/compile-pas.sh e3t8_decor_probe $(BIN_DIR)/e3t8_decor_probe probes/e3t8_decor_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+# E3-T9 大粘贴成本证据探针（先测后判：占位机制必要性；用法见探针头注）
+e3t9-paste-probe: dirs check-core
+	sh scripts/compile-pas.sh e3t9_paste_probe $(BIN_DIR)/e3t9_paste_probe probes/e3t9_paste_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
+# G26 — PTY 快照逐字节比对（59 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
 	sh scripts/check-tui-snapshots.sh
 

@@ -1057,6 +1057,129 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 - 重入条件：core 侧 owner 开放新消费者评审，或某 bench 行出现可量握手热点（同路由复用命中可测）时，另立单模块刀走 A 分支（装配单源持有 + `PoolHit` 计数 + 门测 entry-relative 差值），反哺纪律按 §6.1–§6.3（core 改动先开 worktree）。
 - X8 判据冻结（2026-10-14，A-X8-1 口径）：A 分支重入三选一可量门——① core 侧 pool 锁开放评审通过，或 ② 同路由复用命中差值可测（同路由复用 vs 新建：握手/建连耗时差值 + `PoolHit` 计数 + entry-relative 门测），或 ③ 某 bench 行握手热点可量；任一满足即另立单模块刀（装配单源持有），否则 B 分支保持。
 
+### 6.12 E-EDITOR3 core 能力登记与决策书（E3-T10，2026-10-19，docs-only）
+
+> **编号说明**：E3-T10 成文时预计落「§6.10」；落盘时 §6.10/§6.11 已被 G 轮反哺队列与 T8 连接复用 defer 占用，按「纯追加、不改已有行」纪律落 **§6.12**——内容与验收 grep 锚点（`E3-CORE1`/`E3-CORE2`/`E3-DEC`）不变。
+> 本轮零 src / 零 scripts / 零 core 改动；全部结论来自只读取证。core 侧两个口径并列：**缺省检出** `/home/dtamade/projects/nextPas/.worktrees/code888-core-main/core` @ `9a1b1a9e25`（`scripts/core-resolve.sh` 选路口径）与 **`origin/main`** @ `e92e82723b`（本地 ref，未 fetch）。审计时间 2026-10-19。
+> 评审锚点：`grep -n "E3-CORE1\|E3-CORE2" docs/nextpas-core-bridge.md`；`grep -n "E3-DEC" docs/nextpas-core-bridge.md`。
+
+#### 6.12.1 登记条目 E3-CORE1：`IInputEditor.InsertChar` 放行 `#9`（Tab）
+
+| 要素 | 内容 |
+|---|---|
+| 能力名 | `nextpas.core.tui.widget.input_editor.IInputEditor.InsertChar(Cp)` 的 Tab（`#9`）白名单放行 |
+| core 现状 | **缺口（上游 `origin/main` 仍拒）**。命令：`grep -n 'Cp = 10\|Cp < 32' src/nextpas.core.tui.widget.input_editor.pas` → `1180: if Cp = 10 then begin InsertNewline; Exit; end;`、`1181: if Cp < 32 then Exit;`（缺省检出与 `origin/main` 同形）。在途反哺（并行写者，只读复核）：分支 `task/code888-core-tab-20261019` @ `72457e5983`（审计期间由 `origin/main` 前进至此），`git diff --stat origin/main...task/code888-core-tab-20261019` → `core/src/nextpas.core.tui.widget.input_editor.pas \| 4 +++-`（`if (Cp <> 9) and (Cp < 32) then Exit;`）+ `core/tests/…/test_tui_widget_input_editor.lpr \| 16 +++…`；**未落 `origin/main`**，不满足 §2.4.1 第 1 步 |
+| 立项判据 | 门测名 = `tests/nextpas.core.tui/test_tui_widget_input_editor/test_tui_widget_input_editor.lpr: InsertChar Tab whitelist`（在途提交新增 `TestEditorInsertCharTabWhitelist`：插入 `#9` 一字节 / caret +1 / `#7` 仍拒 / Tab 后续插入连续）。**pin 三要素**：① core 合入 `origin/main` 后 `make core-record` 刷新 rev/date；② 缺省检出更新到含该提交的 rev 且 core 门测绿（`scripts/core-resolve.sh` 选路，缺省检出当前落后于 `origin/main`）；③ `scripts/core-required-symbols.txt` 记账——单元行 `unit nextpas.core.tui.widget.input_editor;` 已在 `:118`，本轮为**行为变化**（无新符号），追溯以 ① 的 rev 记录为准 |
+| 消费面 | **E3-T1**（键面/缩进；该卡「core 反哺已落 `origin/main` + 登记 + `make check-core` 绿」为开工硬门）。**写者边界**：core worktree `/home/dtamade/projects/nextPas/.worktrees/code888-core-tab-20261019` @ `72457e5983`（`git status --porcelain` 空，清洁）；W3a 开工前按 `sh scripts/worktrees.sh` 复核，合流后复醒门测 |
+| 反哺优先级 | P1（E3-T1 关键路径前置；core 槽位按 X3 W0 起跑，AGENTS.md §7） |
+
+#### 6.12.2 登记条目 E3-CORE2：多光标 + 代码折叠内核面
+
+| 要素 | 内容 |
+|---|---|
+| 能力名 | `IInputEditor` 多光标（multi-caret）与代码折叠（fold）内核面（F12 core 子项 / DQ4） |
+| core 现状 | **缺口（零命中）**。命令：`grep -n 'MultiCaret\|AddCaret\|MultiCursor\|FoldRange\|Folded\|FoldToggle' src/nextpas.core.tui.widget.input_editor.pas` → **零命中（命令 + 空输出）**。正向形状（单点）：`FCurByte: Integer`（`:145`，单 caret）、`SetCaret(AOffset: Integer)`（`:209`）、`SelectionRange(out SelStart, SelEnd)`（`:192`）、`CollapseSelectionToStart/End`（`:193-194`，选区收缩，**非**代码折叠）；无多插入点、无折叠区间/可见行映射面 |
+| 立项判据 | 门测名 = `tests/nextpas.core.tui/test_tui_widget_input_editor/test_tui_widget_input_editor.lpr` 新增 `TestEditorMultiCaretEdit`（两 caret 同步插入 + 单撤销步）与 `TestEditorFoldToggle`（折叠区间求值 + 展开还原 + 可见行映射；落定名以 core 侧为准）。**pin 三要素**：① `make core-record` 刷新 rev/date；② core 落定门测绿 + `scripts/core-required-symbols.txt` 追加新公开符号（如 `AddCaret`，落定名以 core 侧为准）；③ 本仓 `TestE3ReentryMultiCaret` 在 `CODE888_TEST_CORE_MULTICARET` 在场放行 |
+| 消费面 | **登记不落码**：本轮 app 侧零消费（E3-T8 括号匹配只消费 caret 相邻字节，不依赖多光标）；到达后由 `tui.editor` 升级面消费，app 禁第二套引擎（DQ4） |
+| 反哺优先级 | P2（排队位：DQ1 → DQ2/DQ3 → 本项；三仓对照后立项） |
+
+#### 6.12.3 附表：F14②（markdown 围栏内嵌语言委托）四要素补齐
+
+> 主源 = §6.10 DQ1；本条**不另立 ID、不重复登记**，只补齐 E3-T10 要求的四要素审计。
+
+| 要素 | 内容 |
+|---|---|
+| 能力名 | markdown 围栏内嵌子语言委托面（`widget.markdown` 消费 `widget.syntax` 子高亮器） |
+| core 现状 | **缺口（零命中）**。命令 `grep -n 'syntax\|Highlighter' src/nextpas.core.tui.widget.markdown.pas` → **零命中（命令 + 空输出）**；`widget.syntax.pas` 只有自带 `TMarkdownHighlighter`（`:124`）行级近似，无「围栏 → 子语言高亮器」委托 |
+| 立项判据 | 门测名 = core `test_tui_widget_markdown` 新增 `TestFenceDelegatesToSubHighlighter`（围栏内 `rust` 块 token 序列 == 直接 `widget.syntax` 同源输出）；pin 三要素同 §6.12.2 |
+| 消费面 | E3-T8①（本轮只做围栏行语言名可见化，`DetectFenceLanguage` 单源）；委托面到达后由 `tui.editor.highlight` 升级面消费 |
+| 反哺优先级 | P2（队列 = DQ1） |
+
+#### 6.12.4 词表粒度决策书（F17，`E3-DEC-F17`）
+
+**现状（两端单源计数）**：core `TTokenKind` 9 值（`nextpas.core.tui.widget.syntax.pas:19`：`tkNormal/tkKeyword/tkString/tkComment/tkNumber/tkDirective/tkSymbol/tkAdded/tkRemoved`）；app `TTuiTokenKind` 9 值（`src/code888.tui.syntax.pas:29`：`tkText/tkKeyword/tkString/tkComment/tkNumber/tkType/tkOperator/tkAdded/tkRemoved`）；core→app 映射单点 = `src/code888.tui.render.pas:377-419`（`tkNormal→tkText`、`tkSymbol→tkOperator`、`tkDirective→tkType`，其余 1:1）。`tkFunction`/`tkParameter` **两端都不存在**。
+
+**三仓 scope→style 对照（只读 grep 证据）**：
+
+| 仓 | 机制 | 证据（grep + 行号） | 粒度结论 |
+|---|---|---|---|
+| codex | TextMate scope 树（syntect + `two_face` 主题）；代码只按 scope 名取色 | `codex-rs/tui/src/render/highlight.rs:360` `foreground_style_for_scopes(scope_names)`；调用点 `markdown_render.rs:1448` `&["entity.name.type","support.type","variable"]`、`analytics/activity_chart.rs:115` `&["constant.numeric","constant"]`、`:120` `&["comment"]`、`markdown_render/mermaid.rs:63-68`；diff 背景查 `markup.inserted/deleted`（`highlight.rs:328-347`） | 无固定枚举；scope 由 `.tmTheme` 决定，样式 = 主题 selector 查表 |
+| opencode | 显式 scope→style 规则表（opentui `SyntaxStyle.fromTheme`） | `packages/theme/src/tui/syntax.ts:5`；50 条 `rule(`、98 个 capture 串；`:28` `["keyword.function","function.method"]→syntax.function`；`:33` `["variable","variable.parameter","function.method.call","function.call","property","parameter","field"]→syntax.variable`；语义槽 9 值 = `packages/theme/src/tui/schema.ts:128-138` | scope 细节在规则表归并到 9 个语义槽（有 `function`/`variable` 槽，**无独立 `parameter` 槽**） |
+| grok-build | TextMate scope 树（syntect + `.tmTheme` 资产），无自建词表 | `crates/codegen/xai-grok-markdown/src/syntax.rs:24-38` `Syntect::new(theme_bytes)` + `highlight_lines_by_file_path`；主题资产 `assets/tokyo-night.tmTheme` 114 个 `<key>scope</key>` selector（含 `:397 entity.name.function`、`:408 variable.parameter`）；渲染只产出 `(SyntectStyle, text)` 段（`open_code_highlighter.rs:47`） | 无固定枚举；scope 由主题 selector 决定 |
+
+**append-only 扩词收益-改动量表（估算口径：`grep -c` 实测基数 + 逐语言产词启发式）**：
+
+| 新 kind | 产出行数（core + app 估算） | 消费点清单 | 风险 |
+|---|---|---|---|
+| `tkFunction` | core ≈60–100（enum 1 + `Styles`/`StyleFor` 2 + 3 语言产词启发式 ≈30–45 + core 门测 ≈40）；app ≈25–40（enum 1 + 映射 1 臂 + 主题填充 + 门测） | core：`widget.syntax.pas:19/175/593` + 118 处 `Emit`/`AddToken` 产词点（Pascal/Python/shell 需新增函数名判定）+ facade `nextpas.core.tui.full.pas:321`；app：`code888.tui.syntax.pas:29`、`render.pas:377-419`、`theme.pas:69` + 75 处 `SyntaxPalette[tk*]` 填充（`tkKeyword` 12 处）、`tests/tui/{test_syntax,test_render,test_tui_theme,test_editor}.lpr` | ① core 无 AST/scope 树（按行词法器），「函数定义 vs 调用 vs 方法」只能启发式 → 与三家口径分叉、双源风险；② 首屏行级回落面与新值并存 → 同一文件「升级面有色、首屏无色」的可见跳变；③ 除序号 append-only 外任何插入都会打乱 `array[TTokenKind]` 下标 |
+| `tkParameter` | core ≈40–80（形参位判定 3 语言 + 门测）；app ≈25–40（同上） | 同上（不新增消费面） | ① 形参 vs 局部变量 vs 调用实参边界模糊，单独做收益低；② 与 `tkFunction` 不同批做则语义不自洽（对照：opencode 把形参归并进 `variable` 槽而非独立槽） |
+| `tkProperty`/变量细分（合议项） | core ≈50–90；app ≈25–40 | 同上 | 与 `tkParameter` 语义重叠；三仓只有 opencode 显式 `property`/`field` 规则且仍归并到 `variable` 槽 → 收益最弱 |
+
+**结论行（`E3-DEC-F17`）**：**不做（条件做）**。理由：三家对照均以「语法/主题引擎的 scope 树」为真源（codex/grok-build 委托 syntect + `.tmTheme`，opencode 用 50 条规则把 98 个 capture 归并到 9 个语义槽），core 侧按行词法器、无 scope 树，扩词只能产出启发式且会与三家口径分叉；同时现值 9 个已被 `array[TTokenKind]`（core）与 `SyntaxPalette`（app）下标钉住，填充面广（core 118 处产词点、app 75 处填充、4 套门测），收益/改动比不成立。**到达条件（三者齐才立项）**：① E3-T8 属性层（`TTuiSyntaxStyle`）落地并稳定；② 出现 ≥2 个真实消费方需要区分函数名/形参（如 gutter 语义标记、查找命中分级、补全预览）；③ core 侧先按三家对照冻结判定规则（函数定义 vs 调用、形参 vs 变量），且新增仅 append-only（禁插入/重排）。在此之前维持 9 值；仅需配色区分时沿用 `tkKeyword`/`tkType`/`tkDirective` 近似口径（`widget.syntax.pas:1356` 既有「不扩 TTokenKind」契约注保持有效）。
+
+#### 6.12.5 F31 自动配对排除登记（`E3-DEC-F31`）
+
+| 项 | 内容 |
+|---|---|
+| 能力名 | 自动配对（autopair / `InsertPair` / pairchar） |
+| core 现状 | **缺口**。命令 `grep -rn 'autopair\|InsertPair\|pairchar\|AutoPair' src/`（core）→ 仅 3 处**无关**命中：`nextpas.core.lockfree.multimap.pas:37/140/160` `InsertPairIntoBuckets`（哈希桶，非文本配对）；同命令在 app `src/ tests/` → **零命中（命令 + 空输出）** |
+| 排除理由 | ① 与 F2 自动缩进叠加会改变输入语义（缩进 × 配对 × 越过已配对字符三重交互，需先有稳定缩进地基）；② core 无 pairing 契约（无「caret 紧邻已配对字符时跳过/包裹」语义面）；③ 本轮编辑页优先级在 F1/F2/F5 命令面。故**本轮不做落码** |
+| 到达条件 | 自动缩进（E3-T1 ②）落地并稳定后重估：回车缩进腿全绿且过一个验收周期无回退 → 再按三仓对照立项（含 skip-over / wrap-selection / 单撤销步三条语义判据） |
+| 消费面 | 登记不落码；到达后由 `tui.editor` 键面消费（app 禁第二套） |
+| 反哺优先级 | P2（排除期；触发条件未达） |
+
+#### 6.12.6 消费时序瑕疵裁决：`config.watcher` / `fs.watch`（`E3-DEC-T7`）
+
+**事实（2026-10-19 只读复核，命令与真实输出）**：
+
+```text
+$ git -C /home/dtamade/projects/nextPas branch -a --contains 9a1b1a9e25
+  code888/core-generic-capabilities
+  landing/db-sqlite-advanced-20261018
+  landing/tls-selfhold-20261018
+  task/code888-core-fsreadlines-20261019
+  task/code888-core-tab-20261019
+  task/code888-core-ws-fastpath-20261019
+  task/code888-t42a-t54a-20261019
+  wt-proxy888-followmain
+  remotes/origin/main                       ← 9a1b1a9e25 已在 origin/main 血缘内
+
+$ git -C /home/dtamade/projects/nextPas ls-tree origin/main -- \
+    core/src/nextpas.core.config.watcher.pas core/src/nextpas.core.fs.watch.pas
+100644 blob ec2337cc6f16f45d7e03126d76c00842639bf8b9  core/src/nextpas.core.config.watcher.pas
+100644 blob 1d0721dd8a9a6a4824c680b06efba1f6b18a533e  core/src/nextpas.core.fs.watch.pas
+
+$ grep -n 'IFsWatcher\|NewFsWatcher\|Poll' /home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src/nextpas.core.fs.watch.pas
+34:  IFsWatcher = interface
+45:    function Poll(out AEvent: TFsWatchEvent; const ATimeout: TDuration): Boolean;
+49:function NewFsWatcher: IFsWatcher;
+
+$ sed -n '22p' src/code888.config.pas
+  nextpas.core.config.watcher,
+
+$ grep -n 'watcher\|fs.watch' scripts/core-required-symbols.txt
+（零命中）
+```
+
+**裁决（`E3-DEC-T7`）**：**两者已在 `origin/main`**（本地 ref `e92e82723b`，未 fetch；`9a1b1a9e25` 为其祖先）→ E-EDITOR3 T7 卡「core 面在位但未落 `origin/main`」与 X-B #15 `[未验证]` **更正并结清**；`fs.watch` 首选路线的「落 `origin/main`」前置**已满足，不写回退**。残余瑕疵 = §2.4.1 第 2 步（登记）缺位：`scripts/core-required-symbols.txt` 无两者登记行（命令零命中），而 `src/code888.config.pas:22` 已在消费 `config.watcher` → 门禁对这两条能力失去牙。**动作归属**（本卡 docs-only，不改 scripts/core）：① E3-T7/W3c 落地时补 `nextpas.core.fs.watch` 登记行（单元臂 `unit nextpas.core.fs.watch;` + 符号 `IFsWatcher`/`NewFsWatcher`，第 2 列 rev 取落定提交、advisory）；② config 收口刀补 `unit nextpas.core.config.watcher;` 行；两行到位后 `make check-core` 能力面板逐条绿。**到达前 T7 开工硬门口径不变**（登记行在位 + `make check-core` 绿）。
+
+#### 6.12.7 `SplitCommandLine` 收敛判据留存（`E3-DEC-SPLIT`）
+
+```text
+$ grep -n '^implementation\|SplitCommandLine' /home/dtamade/projects/nextPas/.worktrees/code888-core-main/core/src/nextpas.core.process.pas
+325:implementation
+386:function SplitCommandLine(const S: string): TStringArray;
+424:  LOut := TCommand.New(APath).Args(SplitCommandLine(AParams))
+
+$ grep -n 'SplitCommandLine' src/code888.tui.runtimeport.pas
+2052:  逐字节对齐 core process.SplitCommandLine 语义）。core 该函数只存在于
+2055:function BridgeSplitCommandLine(const S: string): TStringArray;
+```
+
+**判据（一句）**：core 的 `SplitCommandLine` 位于 `implementation`（`:325`）之后的实现段、**未导出**（interface 无声明，且全 core `src/` 无第二处同义分词函数）→ app 无法单源消费；桥内 `BridgeSplitCommandLine`（`src/code888.tui.runtimeport.pas:2055`）保持为「已书面留痕的同形最小实现」，**收敛条件** = core 将 `SplitCommandLine` 移入 interface（或提供无 `process` 依赖的纯文本分词 facade）且 tui 域白名单可消费（`scripts/check-modules.sh:349,356` 已允许 `nextpas.core.process` 全局 allow），满足即删桥内副本 + `check-duplication` 加唯一规则；未满足前不得在别处复制第三份。
+
+**本轮取证方式**：以上全部为只读 `grep`/`git` 命令（逐条附输出行）；零 src/scripts/tests 改动；两个后续动作（T1 合流复醒、watcher/`fs.watch` 登记补行）均落在既有任务卡内，不新增任务。
+
 ---
 
 ## 7. 双仓协作检查清单

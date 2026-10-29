@@ -1,0 +1,16 @@
+# E-EDITOR3 E3-T4 编辑页打字场景：shipped 编辑页真键路 20 键 ×5 轮，逐键
+# 「KeyOp + 整帧 Render」计时（真二进制 editor_probe --type；100 个样本）。
+# 判据形状借 grok-build pty harness（jank = 帧 > 2×p50）：场景断言探针自算
+# 的 type_jank_ok / type_p50_ok（p50 ≤ 2000µs 且 p99 ≤ 2×p50），探针任一
+# 门不成立即 probe=FAIL + rc=1，本场景 contains 断言随之红。
+# 数字经 sed 归一成 N 以保快照逐字节稳定（真实数值取 build/logs 探针输出 +
+# PERFORMANCE §4.4 回写），门本身仍由探针内部按真值硬断言。
+name: editor-type
+backend: tmux
+source: E-EDITOR3 E3-T4 editor_probe --type 真二进制（shipped 编辑页真键路 100 键→帧样本；退出码非零即红）
+size: {cols: 240, rows: 40}
+command: 'set -o pipefail; build/bin/editor_probe tests/tui/fixtures/editor-sample.pas --type | sed -E "s/(type_p50_us|type_p99_us)=[0-9]+/\1=N/g"; sleep 1'
+assert:
+  - contains: "probe=ok"
+  - contains: "type_n=100"
+  - contains: "type_p50_us=N type_p99_us=N type_jank_ok=1 type_p50_ok=1"

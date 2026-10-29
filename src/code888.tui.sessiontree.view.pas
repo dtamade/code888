@@ -106,19 +106,18 @@ procedure TreeRenderPanel(ABuf: TBuffer; const ATree: TRect;
 
 implementation
 
+uses
+  nextpas.core.text.number;
+
 procedure TreePutRow(ABuf: TBuffer; AX, AY, AInnerR: Integer;
   const S: string; const AStyle: TStyle);
 var
-  T: string;
   W, I: Integer;
 begin
-  T := S;
-  W := Integer(StringDisplayWidth(T));
-  if W > AInnerR - AX + 1 then
-    T := TruncateToWidth(T, AInnerR - AX + 1);
-  if T <> '' then
-    ABuf.SetString(AX, AY, T, AStyle);
-  W := Integer(StringDisplayWidth(T));
+  { 宽截断交给 SetStringN（零临时串）：返回实际写入列数，随后补底到内右界。 }
+  if AInnerR < AX then
+    Exit;
+  W := ABuf.SetStringN(AX, AY, S, AInnerR - AX + 1, AStyle);
   for I := AX + W to AInnerR do
     ABuf.SetString(I, AY, ' ', AStyle);
 end;
@@ -220,7 +219,7 @@ const
 var
   LLabel, LText: string;
   LDimStyle, LTextStyle, LCurStyle: TStyle;
-  LAvail, LLabelW, LX: Integer;
+  LAvail, LLabelW, LTextW, LX: Integer;
 begin
   LDimStyle := StyleFgBg(ATheme.Dim, ATheme.Bg);
   LTextStyle := StyleFgBg(ATheme.Soft, ATheme.Bg);
@@ -246,19 +245,19 @@ begin
     Dec(LAvail, kSearchEscCells + 1);
   LLabelW := Integer(StringDisplayWidth(LLabel));
   { 标签整块画（定长短串，必放得下），只对过滤串按**显示宽**截断——
-    按字节 Copy 会切半个 CJK rune。 }
+    截断交给 SetStringN（宽字素安全、零临时串），返回写入列数。 }
   Dec(LAvail, LLabelW);
   if LAvail < 1 then
     LAvail := 1;
-  if Integer(StringDisplayWidth(LText)) > LAvail then
-    LText := TruncateToWidth(LText, LAvail);
   if LLabel <> '' then
     ABuf.SetString(AX, AY, LLabel, LDimStyle);
   if LText <> '' then
-    ABuf.SetString(AX + LLabelW, AY, LText, LTextStyle);
+    LTextW := ABuf.SetStringN(AX + LLabelW, AY, LText, LAvail, LTextStyle)
+  else
+    LTextW := 0;
   if not AActive then
     Exit;
-  LX := AX + LLabelW + Integer(StringDisplayWidth(LText));
+  LX := AX + LLabelW + LTextW;
   if LX > ARight - kSearchEscCells then
     LX := ARight - kSearchEscCells;
   LCurStyle := StyleFgBg(ATheme.Primary, ATheme.Bg);
@@ -306,6 +305,8 @@ var
   LRegion: TuiScrollRegion;
   LTrack: TRect;
   C: TuiScrollCtrl;
+  LNum: array[0..20] of AnsiChar;
+  LNumLen: Integer;
 
   procedure PutAt(ACol, ARow: Integer; const AText: string;
     const AStyle: TStyle);
@@ -345,100 +346,102 @@ begin
     AFilter, ASearchActive, AHot.Kind = thkSearch, ATheme);
   if LVisH < 1 then
     Exit;
-  C := TuiScrollCtrl.Create;
-  try
-    for LRow := 0 to LVisH - 1 do
+  for LRow := 0 to LVisH - 1 do
+  begin
+    LKind := TreeRowAt(AProjects, ASessions, ATop + LRow, LProj, LSess,
+      LSub);
+    if (LProj < 0) or (LProj > System.High(AProjects)) then
+      Continue;
+    if LKind = trkProject then
     begin
-      LKind := TreeRowAt(AProjects, ASessions, ATop + LRow, LProj, LSess,
-        LSub);
-      if (LProj < 0) or (LProj > System.High(AProjects)) then
-        Continue;
-      if LKind = trkProject then
-      begin
-        LArrow := '▼';
-        if AProjects[LProj].Collapsed then
-          LArrow := '▶';
-        { 短名 Soft、计数 ' ·N' Dim（design5 y=5）；指针悬停加下划线 }
-        LNameW := Integer(StringDisplayWidth(AProjects[LProj].ShortName));
-        LStyle := TreeProjectNameStyle(ATheme);
-        if (AHot.Kind = thkProject) and (AHot.Project = LProj) then
-          LStyle := TreeHotStyle(LStyle);
-        TreePutRow(ABuf, LX + kTreeBodyX, LY + kTreeChromeRows + LRow,
-          LInnerR, AProjects[LProj].ShortName, LStyle);
-        ABuf.SetString(LX + kTreeBodyX + LNameW, LY + kTreeChromeRows + LRow,
-          ' ·' + IntToStr(AProjects[LProj].Count), ThemeStyleDim(ATheme));
-        PutAt(kTreeGuideX, kTreeChromeRows + LRow, LArrow,
-          TreeArrowStyle(AProjects[LProj].Collapsed, ATheme));
-        PutAt(kTreeGuideX + 1, kTreeChromeRows + LRow, ' ',
-          ThemeStyleText(ATheme));
-        for LCol := LX + kTreeColInnerL to LX + kTreeGuideX - 1 do
-          ABuf.SetString(LCol, LY + kTreeChromeRows + LRow, ' ',
-            ThemeStyleText(ATheme));
-        continue;
-      end;
-      if (LSess < 0) or (LSess > System.High(ASessions)) then
-        Continue;
-      LLast := TreeProjectIndex(ASessions, AProjects[LProj].Key,
-        TreeProjectPos(ASessions, LSess) + 1) < 0;
-      LStyle := TreeTitleStyle(ASessions[LSess].State, ATheme);
-      if LSub <> 0 then
-        LStyle := TreeSummaryStyle(ASessions[LSess].State, ATheme);
-      LGuideStyle := TreeGuideStyle(LLast, ASel = LSess, ATheme)
-        .WithBg(LStyle.Bg);
-      { hover：命中该会话块任一行 → 整块文字下划线（三行同属一块，
-        悬停哪行都指向同一条会话，锚 grok 行级命中 + opencode hover≡选） }
-      if (AHot.Kind = thkSession) and (AHot.Session = LSess) then
+      LArrow := '▼';
+      if AProjects[LProj].Collapsed then
+        LArrow := '▶';
+      { 短名 Soft、计数 ' ·N' Dim（design5 y=5）；指针悬停加下划线 }
+      LNameW := Integer(StringDisplayWidth(AProjects[LProj].ShortName));
+      LStyle := TreeProjectNameStyle(ATheme);
+      if (AHot.Kind = thkProject) and (AHot.Project = LProj) then
         LStyle := TreeHotStyle(LStyle);
-      if LSub = 0 then
-      begin
-        LGuide := kTreeGuideMid;
-        if LLast then
-          LGuide := kTreeGuideLast;
-        LText := ASessions[LSess].Title;
-      end
-      else
-      begin
-        LGuide := kTreeGuideLine;
-        if LLast then
-          LGuide := kTreeGuideBlank;
-        if LSub = 1 then
-          LText := ASessions[LSess].Summary1
-        else
-          LText := ASessions[LSess].Summary2;
-      end;
-      TreeLineRow(ABuf, LX + kTreeGuideX, LY + kTreeChromeRows + LRow,
-        LX + kTreeTextX, LInnerR, LGuide, LText, LStyle, LGuideStyle);
-      { 内宽最左列补底（工作中 Selection 块从 x=1 起不断） }
+      TreePutRow(ABuf, LX + kTreeBodyX, LY + kTreeChromeRows + LRow,
+        LInnerR, AProjects[LProj].ShortName, LStyle);
+      { 计数 ' ·N' 分段写（常量 + 栈上十进制）：稳态零临时串。 }
+      ABuf.SetString(LX + kTreeBodyX + LNameW, LY + kTreeChromeRows + LRow,
+        ' ·', ThemeStyleDim(ATheme));
+      LNumLen := nextpas.core.text.number.AppendIntBase(
+        AProjects[LProj].Count, 10, @LNum[0]);
+      ABuf.SetStringP(LX + kTreeBodyX + LNameW + 2,
+        LY + kTreeChromeRows + LRow, @LNum[0], LNumLen, LNumLen,
+        ThemeStyleDim(ATheme));
+      PutAt(kTreeGuideX, kTreeChromeRows + LRow, LArrow,
+        TreeArrowStyle(AProjects[LProj].Collapsed, ATheme));
+      PutAt(kTreeGuideX + 1, kTreeChromeRows + LRow, ' ',
+        ThemeStyleText(ATheme));
       for LCol := LX + kTreeColInnerL to LX + kTreeGuideX - 1 do
-        ABuf.SetString(LCol, LY + kTreeChromeRows + LRow, ' ', LStyle);
-      if LSub = 0 then
-      begin
-        { 状态点：工作 Ok BOLD / 失败 Err BOLD / 空闲 Dim / 未加载 Border；
-          底随行样式（工作中铺 Selection） }
-        LDotStyle := TreeDotStyle(ASessions[LSess].State, ATheme)
-          .WithBg(LStyle.Bg);
-        PutAt(kTreeBodyX, kTreeChromeRows + LRow,
-          TreeDot(ASessions[LSess].State), LDotStyle);
-        PutAt(kTreeBodyX + 1, kTreeChromeRows + LRow, ' ', LStyle);
-      end;
+        ABuf.SetString(LCol, LY + kTreeChromeRows + LRow, ' ',
+          ThemeStyleText(ATheme));
+      continue;
     end;
-    if LScroll then
+    if (LSess < 0) or (LSess > System.High(ASessions)) then
+      Continue;
+    LLast := TreeProjectIndex(ASessions, AProjects[LProj].Key,
+      TreeProjectPos(ASessions, LSess) + 1) < 0;
+    LStyle := TreeTitleStyle(ASessions[LSess].State, ATheme);
+    if LSub <> 0 then
+      LStyle := TreeSummaryStyle(ASessions[LSess].State, ATheme);
+    LGuideStyle := TreeGuideStyle(LLast, ASel = LSess, ATheme)
+      .WithBg(LStyle.Bg);
+    { hover：命中该会话块任一行 → 整块文字下划线（三行同属一块，
+      悬停哪行都指向同一条会话，锚 grok 行级命中 + opencode hover≡选） }
+    if (AHot.Kind = thkSession) and (AHot.Session = LSess) then
+      LStyle := TreeHotStyle(LStyle);
+    if LSub = 0 then
     begin
-      LRegion.Total := LTotal;
-      LRegion.Visible := LVisH;
-      LRegion.Offset := ATop;
-      LTrack := TRect.Make(LInnerR, LY + kTreeChromeRows, 1, LVisH);
-      C.Render(ABuf, LTrack, LRegion, ATheme);
-      { hover 落在拇指段 → 拇指加下划线修饰（可点可拖的 affordance；
-        几何仍走 TuiScrollCtrl，视图不重算滑块） }
-      if (AHot.Kind = thkScrollTrack) and
-        (C.Hit(LRegion, LTrack, AHot.Y - kTreeChromeRows) = shThumb) then
-        ABuf.SetString(LTrack.X, LTrack.Y + C.ThumbStart(LRegion,
-          LTrack.Height), '█', TreeHotStyle(
-          StyleFgBg(ATheme.Primary, ATheme.Bg)));
+      LGuide := kTreeGuideMid;
+      if LLast then
+        LGuide := kTreeGuideLast;
+      LText := ASessions[LSess].Title;
+    end
+    else
+    begin
+      LGuide := kTreeGuideLine;
+      if LLast then
+        LGuide := kTreeGuideBlank;
+      if LSub = 1 then
+        LText := ASessions[LSess].Summary1
+      else
+        LText := ASessions[LSess].Summary2;
     end;
-  finally
-    C.Free;
+    TreeLineRow(ABuf, LX + kTreeGuideX, LY + kTreeChromeRows + LRow,
+      LX + kTreeTextX, LInnerR, LGuide, LText, LStyle, LGuideStyle);
+    { 内宽最左列补底（工作中 Selection 块从 x=1 起不断） }
+    for LCol := LX + kTreeColInnerL to LX + kTreeGuideX - 1 do
+      ABuf.SetString(LCol, LY + kTreeChromeRows + LRow, ' ', LStyle);
+    if LSub = 0 then
+    begin
+      { 状态点：工作 Ok BOLD / 失败 Err BOLD / 空闲 Dim / 未加载 Border；
+        底随行样式（工作中铺 Selection） }
+      LDotStyle := TreeDotStyle(ASessions[LSess].State, ATheme)
+        .WithBg(LStyle.Bg);
+      PutAt(kTreeBodyX, kTreeChromeRows + LRow,
+        TreeDot(ASessions[LSess].State), LDotStyle);
+      PutAt(kTreeBodyX + 1, kTreeChromeRows + LRow, ' ', LStyle);
+    end;
+  end;
+  if LScroll then
+  begin
+    C := TuiScrollCtrlShared;
+    LRegion.Total := LTotal;
+    LRegion.Visible := LVisH;
+    LRegion.Offset := ATop;
+    LTrack := TRect.Make(LInnerR, LY + kTreeChromeRows, 1, LVisH);
+    C.Render(ABuf, LTrack, LRegion, ATheme);
+    { hover 落在拇指段 → 拇指加下划线修饰（可点可拖的 affordance；
+      几何仍走 TuiScrollCtrl，视图不重算滑块） }
+    if (AHot.Kind = thkScrollTrack) and
+      (C.Hit(LRegion, LTrack, AHot.Y - kTreeChromeRows) = shThumb) then
+      ABuf.SetString(LTrack.X, LTrack.Y + C.ThumbStart(LRegion,
+        LTrack.Height), '█', TreeHotStyle(
+        StyleFgBg(ATheme.Primary, ATheme.Bg)));
   end;
 end;
 

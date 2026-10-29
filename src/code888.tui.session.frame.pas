@@ -46,6 +46,7 @@ uses
   code888.tui.modal,
   code888.tui.render,
   code888.tui.scrollback.model,
+  code888.tui.scrollback.types,
   code888.tui.selection,
   code888.tui.session.composer,
   code888.tui.session.escarm,
@@ -154,6 +155,21 @@ type
     procedure SlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout;
       ASlashMode: Boolean; const AFilter: string; ASel: Integer;
       const ATheme: code888.tui.theme.TTuiTheme);
+  private
+    { 工作台边框文本缓存：内容只随（宽, 优化态, 提示）变化，稳态每帧
+      不再拼串（W2 零分配硬门）。 }
+    FWBTop: string;
+    FWBTopW: Integer;
+    FWBTopOpt: Boolean;
+    FWBTopHint: string;
+    FWBTopValid: Boolean;
+    FWBBottom: string;
+    FWBBottomW: Integer;
+    FWBBottomValid: Boolean;
+    { 刻度格复用缓冲：容量不变时 SetLength 是同长 no-op（稳态零分配）。 }
+    FNavCells: array of TNavTickCellRec;
+    { 折叠选项复用：展开集/树 span 跨帧复用（稳态零分配）。 }
+    FFoldCache: TScrollbackFoldOptions;
   end;
 
 implementation
@@ -161,33 +177,33 @@ implementation
 procedure TFrameCtl.Viewport(ABuf: TBuffer; const ALayout: TSessionLayout;
   const AParams: TFrameParams);
 var
-  LCells: array of TNavTickCellRec;
   LI, LDX, LDY: Integer;
 begin
   { tick 绘制元组现算（NavTickCell 纯几何；view 不直引 tree.nav）。 }
-  System.SetLength(LCells, System.Length(AParams.PNav^.Ticks));
-  for LI := 0 to System.Length(AParams.PNav^.Ticks) - 1 do
-    if NavTickCell(LI, System.Length(AParams.PNav^.Ticks), LDX, LDY) then
+  if System.Length(FNavCells) <> AParams.PNav^.TickCount then
+    System.SetLength(FNavCells, AParams.PNav^.TickCount);
+  for LI := 0 to AParams.PNav^.TickCount - 1 do
+    if NavTickCell(LI, AParams.PNav^.TickCount, LDX, LDY) then
     begin
-      LCells[LI].State := AParams.PNav^.Ticks[LI].State;
-      LCells[LI].Hot := (LI = AParams.PNav^.Current) or (LI = AParams.PNav^.HoverTick);
-      LCells[LI].DX := LDX;
-      LCells[LI].DY := LDY;
+      FNavCells[LI].State := AParams.PNav^.Ticks[LI].State;
+      FNavCells[LI].Hot := (LI = AParams.PNav^.Current) or (LI = AParams.PNav^.HoverTick);
+      FNavCells[LI].DX := LDX;
+      FNavCells[LI].DY := LDY;
     end
     else
     begin
-      LCells[LI].State := AParams.PNav^.Ticks[LI].State;
-      LCells[LI].Hot := False;
-      LCells[LI].DX := -1;
-      LCells[LI].DY := -1;
+      FNavCells[LI].State := AParams.PNav^.Ticks[LI].State;
+      FNavCells[LI].Hot := False;
+      FNavCells[LI].DX := -1;
+      FNavCells[LI].DY := -1;
     end;
   { 整块单源见 session.view（ViewportRender 纯编排；与旧内联一致）。 }
   SessionViewViewportRender(ABuf, ALayout, AParams.PState^.View,
     AParams.PFollow^, AParams.PTree^, AParams.PNav^.RootStates,
     TuiTurnActive(AParams.PState^.Status.State), AParams.FModel,
-    AParams.FRenderer, AParams.PState^.Fold.Expanded,
+    AParams.FRenderer, FFoldCache, AParams.PState^.Fold.Expanded,
     AParams.PState^.Fold.Tree, AParams.FSel, AParams.PUnseen^,
-    AParams.PHoverState^, AParams.FLinkSpans, LCells, AParams.PNav^,
+    AParams.PHoverState^, AParams.FLinkSpans, FNavCells, AParams.PNav^,
     AParams.FViewport.H, AParams.FViewport.Top, AParams.FImagePixels,
     AParams.FTheme);
 end;
@@ -253,24 +269,39 @@ procedure TFrameCtl.WorkbenchFrame(ABuf: TBuffer;
   const ALayout: TSessionLayout;
   const AParams: TFrameParams);
 var
-  LBorder: string;
   LStyle: TStyle;
 begin
   if not AParams.FSubviewCtl.WorkbenchActive(ALayout) then
     Exit;
   LStyle := ThemeStyleBorder(AParams.FTheme);
-  { 顶边 + 标题单源见 session.view（WorkbenchTopText 纯函数）。 }
-  LBorder := SessionViewWorkbenchTopText(ALayout.Workbench.Width,
-    AParams.PState^.Composer.Optimizing, AParams.PState^.Composer.OptimizeHint);
-  ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Y, LBorder, LStyle);
+  { 顶边 + 标题单源见 session.view（WorkbenchTopText 纯函数）；文本按
+    （宽, 优化态, 提示）缓存，稳态每帧零分配。 }
+  if (not FWBTopValid) or (FWBTopW <> ALayout.Workbench.Width) or
+    (FWBTopOpt <> AParams.PState^.Composer.Optimizing) or
+    (FWBTopHint <> AParams.PState^.Composer.OptimizeHint) then
+  begin
+    FWBTop := SessionViewWorkbenchTopText(ALayout.Workbench.Width,
+      AParams.PState^.Composer.Optimizing,
+      AParams.PState^.Composer.OptimizeHint);
+    FWBTopW := ALayout.Workbench.Width;
+    FWBTopOpt := AParams.PState^.Composer.Optimizing;
+    FWBTopHint := AParams.PState^.Composer.OptimizeHint;
+    FWBTopValid := True;
+  end;
+  ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Y, FWBTop, LStyle);
   ABuf.SetString(ALayout.Workbench.Right, ALayout.Workbench.Y, '╮', LStyle);
   { 左右竖边单源见 session.view（WorkbenchSidesRender 纯编排）。 }
   SessionViewWorkbenchSidesRender(ABuf, ALayout.Workbench.X,
     ALayout.Workbench.Right, ALayout.Workbench.Y + 1,
     ALayout.Workbench.Bottom - 1, AParams.FTheme);
-  { 底边单源见 session.view（WorkbenchBottomText 纯函数）。 }
-  LBorder := SessionViewWorkbenchBottomText(ALayout.Workbench.Width);
-  ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Bottom - 1, LBorder,
+  { 底边单源见 session.view（WorkbenchBottomText 纯函数）；按宽缓存。 }
+  if (not FWBBottomValid) or (FWBBottomW <> ALayout.Workbench.Width) then
+  begin
+    FWBBottom := SessionViewWorkbenchBottomText(ALayout.Workbench.Width);
+    FWBBottomW := ALayout.Workbench.Width;
+    FWBBottomValid := True;
+  end;
+  ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Bottom - 1, FWBBottom,
     LStyle);
   { S20 切换条（HSep + 标签行）：状态行下方；激活子视图 accent 高亮
     （WORKBENCH §3.3：accent 底 20% 混入 surface + accent 文字） }

@@ -38,6 +38,10 @@ type
     FBlocks: TScrollbackBlockArray;
     FLayout: TScrollbackLayout;
     FGen: Int64;
+    { E3-T3 W2a：视口内容修订（每次可能改变视口行的变更 +1；与 Generation
+      解耦——尾部追加不增 Generation（滞留映射继续有效），但会改变视口行，
+      渲染器视图缓存必须按本值失效）。 }
+    FRev: Int64;
     FMermaid: TScrollbackMermaidFacade;
     FStreamThink: string;
     FStreamTail: string;
@@ -98,6 +102,11 @@ type
     { S46 世代：全量重排（快照/换宽/mermaid 重投影/折叠键）递增；尾部追加/
       流式文本不增（上方映射不变，滞留继续有效）。 }
     function Generation: Int64;
+    { E3-T3 W2a：视口内容修订（加性读口）。任何可能改变 ViewportLinesFold
+      输出的变更都递增（快照重投影/尾部追加/换宽/留存窗丢弃）；渲染器以
+      (Revision, Row0, Height, 列宽, 折叠指纹, 选区) 为视图缓存键，
+      稳态帧零重建、零堆分配。 }
+    function Revision: Int64;
   end;
 
 implementation
@@ -165,6 +174,7 @@ end;
 procedure TScrollbackModel.RecomputeTotal;
 begin
   Inc(FGen);
+  Inc(FRev);
   FLayout.RecomputeAll(FBlocks);
 end;
 
@@ -173,12 +183,19 @@ begin
   Result := FGen;
 end;
 
+function TScrollbackModel.Revision: Int64;
+begin
+  Result := FRev;
+end;
+
 procedure TScrollbackModel.ProjectSnapshot(const ASnap: TSessionSnapshot);
 { 快照装配编排委托：指纹前缀增量复用 + 流尾重建见 projection；
   行度量经 layout，行渲染在 viewport，本单元不做（解耦合）。 }
 begin
   ScrollbackBuildSnapshot(ASnap, FBlocks,
     FLayout, FMermaid, FProj, FStreamThink, FStreamTail, FGen);
+  { 快照重投影：视口行/流尾块可能整体变化（快路径亦然）→ 视图缓存失效 }
+  Inc(FRev);
   ApplyRetainWindow;
 end;
 
@@ -198,6 +215,7 @@ begin
   System.SetLength(FBlocks, FRetainBlocks);
   Inc(FRetainedDropped, LDrop);
   Inc(FGen);
+  Inc(FRev);
   FLayout.RecomputeAll(FBlocks);
 end;
 
@@ -285,6 +303,8 @@ begin
   Inc(FBlocks[LBlock].RowCount, LAdded);
   FLayout.ShiftOffsets(LBlock, FBlocks);
   FLayout.IncTotal(LAdded);
+  { E3-T3 W2a：尾部追加改变视口行（不动 Generation，滞留映射继续有效） }
+  Inc(FRev);
   { M-P2S：行追加同窗（新块把旧块挤出窗即忘；真源重建走 ProjectSnapshot） }
   ApplyRetainWindow;
 end;

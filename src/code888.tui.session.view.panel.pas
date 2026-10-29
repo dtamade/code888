@@ -30,6 +30,8 @@ uses
   code888.tui.theme,
   code888.version,
   nextpas.core.base,
+  nextpas.core.text,
+  nextpas.core.text.ascii,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.color,
@@ -50,11 +52,8 @@ function SessionViewUnseenText(AUnseen: Integer): string;
 function SessionViewWorkbenchTopText(AWidth: Integer; AOptimizing: Boolean;
   const AHint: string): string;
 
-{ 工作台底边纯函数（╰ + 补 ─ + ╯；与旧内联逐字节一致）。 }
+{ 工作台底边纯函数（╰ + 补 ─（按字节预算一次填充）+ ╯；与旧内联逐字节一致）。 }
 function SessionViewWorkbenchBottomText(AWidth: Integer): string;
-
-{ 切换条标签纯函数（[name]；与旧内联逐字节一致）。 }
-function SessionViewTabLabel(const AName: string): string;
 
 procedure SessionViewTabbarRender(ABuf: TBuffer; LRow, LWBX, LWBW, LWBRight: Integer;
   AActive: TTuiSubview; const ATheme: TTuiTheme);
@@ -160,8 +159,20 @@ begin
   Result := '▼ ' + IntToStr(AUnseen) + ' new（Ctrl+L 回底）';
 end;
 
+function SessionViewFillBudget(AWidth, ALen: Integer): Integer; inline;
+begin
+  { 旧内联按**字节**判长逐枚追加 `─`（3 字节/枚）；一次填充的枚数 =
+    ceil((AWidth-1-ALen)/3)，空预算回 0。 }
+  Result := AWidth - 1 - ALen;
+  if Result <= 0 then
+    Exit(0);
+  Result := (Result + 2) div 3;
+end;
+
 function SessionViewWorkbenchTopText(AWidth: Integer; AOptimizing: Boolean;
   const AHint: string): string;
+var
+  LFill: Integer;
 begin
   Result := '╭─ 工作台 · composer';
   if AOptimizing then
@@ -169,21 +180,20 @@ begin
   if AHint <> '' then
     Result := Result + ' ⓘ ' + AHint;
   Result := Result + ' ─';
-  while System.Length(Result) < AWidth - 1 do
-    Result := Result + '─';
+  LFill := SessionViewFillBudget(AWidth, System.Length(Result));
+  if LFill > 0 then
+    Result := Result + nextpas.core.text.ascii.RepeatString('─', LFill);
 end;
 
 function SessionViewWorkbenchBottomText(AWidth: Integer): string;
+var
+  LFill: Integer;
 begin
   Result := '╰';
-  while System.Length(Result) < AWidth - 1 do
-    Result := Result + '─';
+  LFill := SessionViewFillBudget(AWidth, System.Length(Result));
+  if LFill > 0 then
+    Result := Result + nextpas.core.text.ascii.RepeatString('─', LFill);
   Result := Result + '╯';
-end;
-
-function SessionViewTabLabel(const AName: string): string;
-begin
-  Result := '[' + AName + ']';
 end;
 
 procedure SessionViewTabbarRender(ABuf: TBuffer; LRow, LWBX, LWBW, LWBRight: Integer;
@@ -193,8 +203,7 @@ const
     ('composer', 'slash', 'todo', 'plan', 'subagents');
 var
   LS: TTuiSubview;
-  LX: Integer;
-  LText: string;
+  LX, LNameLen: Integer;
   LStyle: TStyle;
 begin
   ABuf.FillRect(TRect.Make(LWBX, LRow, LWBW, 1), ' ',
@@ -203,14 +212,17 @@ begin
   LX := LWBX + 4;
   for LS := Low(TTuiSubview) to High(TTuiSubview) do
   begin
-    LText := SessionViewTabLabel(kTabs[LS]);
+    { 标签三段直写（`[` + 名 + `]`）：与拼串逐字节一致，稳态零分配。 }
     if LS = AActive then
       LStyle := StyleFgBg(ATheme.Primary,
         ColorInterp(ATheme.Surface, ATheme.Primary, 0.2))
     else
       LStyle := StyleFg(ATheme.Soft);
-    ABuf.SetString(LX, LRow, LText, LStyle);
-    LX := LX + System.Length(LText) + 1;
+    LNameLen := System.Length(kTabs[LS]);
+    ABuf.SetString(LX, LRow, '[', LStyle);
+    ABuf.SetString(LX + 1, LRow, kTabs[LS], LStyle);
+    ABuf.SetString(LX + 1 + LNameLen, LRow, ']', LStyle);
+    LX := LX + LNameLen + 3;
     if LX > LWBRight - 10 then
       Break;
   end;
