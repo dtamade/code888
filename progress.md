@@ -12413,3 +12413,31 @@
   - 本轮零 src 改动，既有 `make test-tui` 32 套件 1091/0/0（R851）证据继续有效。
 - 结论：T9 全项收口——②③④⑤ 前轮已落地；① 经实测**否决**（512 KiB 最坏 p50 9.90 ms < 16 ms 帧预算，占位收益不抵语义风险）；`filestate.PasteAtCaret` 维持直插，`editor.paste` 纯面保留为测试面。
 - 下一步：W7（E3-T4 度量收尾：`tui.Editor.page-frame`/`page-frame-963k`/`type-latency` 三行 bench + t18b/THR 阈值 + PTY「编辑页打字 20 键」p99 ≤2×p50 + 同条件对拍 + `PERFORMANCE.md §4.4` 回写）；本分支合 main 需用户批准。
+
+## R853 E-EDITOR3 W7：E3-T4 度量收尾 —— bench 三行带门 + PTY 打字场景 + 同条件对拍（对端 `[未验证]`）
+
+- 时间：开始 2026-10-29 19:05；结束 2026-10-29 20:05（CST）。
+- 目标（Plan X3 W7 = E3-T4）：① bench 三行（`page-frame`/`page-frame-963k`/`type-latency`）阈值落 t18b + THR；② PTY「编辑页打字 20 键」场景 + p99 ≤2×p50 判据 + 快照入仓；③ 本仓 vs grok-build 同条件对拍（不可复跑则如实 `[未验证]`）；④ `PERFORMANCE.md §4.4` 回写。
+- 改动（app 仓；**core 零改动**）：
+  - `programs/editor_probe.lpr`：新增 `--type` 腿（真 `TEditorPageCtl.KeyOp`+`Render`，5 组 ×20 键 = 100 键；`PercentileUs` 取 p50/p99；判据 p50 ≤2000µs、p99 ≤2×p50；内容前缀逐字节回读校验；判据字段并入 verdict 行）。
+  - `tests/tui/pty/editor-type.yaml`（新场景，240×40，20 键连打 ×5 组，`sed` 抹掉绝对微秒数只留判据）+ `tests/tui/pty/snapshots/editor-type.txt`（`--regen` 入仓）。
+  - `e2e/pty_scene_latency.py`：`DEFAULT_SCENES` 增 `editor-type` + `MEDIAN_MAX_MS` 300ms 粗阈（≈4× 实测中位；只挡灾难级放大，真门在探针内）+ 失败原因区分 `threshold`/`timeout`。
+  - `scripts/bench-check.sh`：修 THR 注释串里的反引号命令注入（每次运行都在跑 `make bench-slow`，FULL-GUARD 报错混入输出）。
+  - `scripts/run-pty-scenes.sh`：捕获缺针重捕（250ms×4），治共享机启动空帧假红。
+  - `Makefile`：K15 计数 61→62 场景（tmux 59 + pty-smoke 3）、G26 快照 58→59。
+  - 文档：`docs/tui/PERFORMANCE.md §4.4`（W7 回写行：bench 三轮最值 + 探针 p50/p99 + PTY 四场景中位 + 指纹 + 对端 `[未验证]`）；`docs/tui/pty-harness-ruling.md §4`（pty-latency 四场景与 300ms 粗阈、run-pty-scenes 重捕）；`docs/remediation.md`（E3-T4 执行结果段、F22 闭环、X-B#5 结清、X-C 三条 W7 行、执行状态补 W7）。
+- 验证（三数口径 = 通过/失败/跳过；证据 `build/logs/w7-*.log`）：
+  - `make bench-tui-bin` rc=0 → `BENCH_MIN_MS=80 build/bin/bench_tui` **三轮 rc=0**：`page-frame` 188.33/194.73/189.53µs、`page-frame-963k` 198.07/195.56/186.45µs、`type-latency` 462.84/473.32/460.59µs（取最值 188.33/186.45/460.59）；三轮各 **6/6 `t18b-gate: EDITOR_*` PASS**（0–1ms ≤16ms）。
+  - `sh scripts/bench-check.sh` 三轮 **rc=0、全部断言通过**，新行 PASS（≤1130/1095/2065µs），仅存量非编辑器 `tui.DiffInto.multi-dirty10 56.11µs` WARN。
+  - `build/bin/editor_probe tests/tui/fixtures/editor-sample.pas --type` 三次：p50 **334/294/281µs**、p99 **395/403/360µs**，`type_n=100 type_jank_ok=1 type_p50_ok=1`。
+  - `make pty-latency`（5 轮）rc=0：`editor-open-first-paint 47.48ms`（44.36–54.44）/`editor-plan-undo 45.96ms`（45.07–48.32）/`editor-upgrade-save 45.22ms`（43.98–51.22）/`editor-type 74.95ms`（73.88–77.40，**≤300ms PASS**）。负向对照：阈值临时置 1.0ms → `FAIL rc=1`，还原即绿。
+  - `make check-tui-snapshots` **59/59 PASS，rc=0**（`--regen` 后仅新增 `editor-type`，58 既有场景零漂移）。
+  - `make check-tui-pty`：首轮 **57/59**（`cross-diff-open`/`fork-picker-open` 缺针）→ 隔离 3/3 绿、整轮重跑 59/59 绿 ⇒ 判定为 0.5s 单拍捕获假红；加重捕后整轮 **59/59 PASS 连绿两轮**（`w7-pty-r3/r4.log`）；控制用例 `slow-retry`（0.9s 后出针）旧脚本 FAIL、新脚本 PASS。
+  - `make test-tui` **32 套件 / 1091 passed / 0 failed / 0 skipped，rc=0**；`make docs-check` rc=0（32 套件单源一致 + 链接 OK）；`make check-duplication` rc=0；`make check-core` PASS（129 能力 = 93 units + 36 symbols，missing 0，core main `a06e6a5d9a`）；`make check-modules` + `MODULES_ALLOWLIST_ENFORCE=1` 均 PASS（edges=2614 registered=2614 unregistered=0 expired=0）。
+  - 机器指纹：code888 `117d33bd12` + core `a06e6a5d9a` + fpc 3.3.1 + 44 核 + 64135MB + tmux 3.5a + loadavg 11.57 + `editor_probe` sha256 `704cb03a…` / `bench_tui` sha256 `d071f612…`。
+- 执行期订正与发现：
+  - **`bench-check.sh` 命令注入真缺陷**：THR 注释串里的反引号被 dash 当命令替换，每次跑都在执行 `make bench-slow`（FULL-GUARD 拒绝并污染输出）→ 去反引号，三轮复跑干净。
+  - **PTY 捕获假红**：0.5s 单拍在共享机负载下截到启动空帧（探针本体 182–195ms，四针齐全）→ harness 加缺针重捕；控制用例证明旧脚本必红、新脚本转绿。
+  - **grok-build 同条件对拍 `[未验证]`**：其 pty harness（`crates/codegen/xai-grok-pager-pty-harness`，帧时标靠 `CSI ?2026 h/l`）需全量 Rust workspace + mock 推理服务，本机无 `target/`，按 E3-T4 卡内兜底路径交付（方法 + 本仓数字 + 对端标注），不虚构。
+- 结论：E3-T4 三项交付全落地——bench 三行带 t18b/THR 双门、PTY 打字场景 + 300ms 粗阈 + 探针 p50/p99 真门、§4.4 回写；E-EDITOR3 四任务波序（W0…W7）走完。全链门禁绿（32 套件 1091/0/0、快照 59/59、PTY 59/59、docs/dup/core/modules 全 PASS）。
+- 下一步：本分支合 main（**需用户批准**）；批准后落定制层（`tui.editor.*` 配置键：行号/符号列/边距/`tab_width`/当前行/参考线/EOL 标记/wrap/scrolloff/`highlight_max_lines`/配色覆盖），并处理已知缺陷（脏退出保护策略 A/B/C、保存去 BOM、`editor.paste` 死面、页内查找缺口）。

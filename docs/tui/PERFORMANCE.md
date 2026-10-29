@@ -233,6 +233,35 @@
   （live 输入注入）与 grok-build 对端数：仍 **`[未验证]`**（六场景 yaml 为
   断言式无输入序列，live 时序面归 `smoke_tui.py`；两侧同条件 harness 另刀，
   未达 5 轮不列数字）。
+- **E3-T4 W7 回写（2026-10-29；编辑器页 bench 3 行 + 探针打字门 + PTY 四场景 ×5 轮）**：
+  三条硬数与三处实测同轮落账。
+  ① **bench（渲染路径端）**：`BENCH_MIN_MS=80 build/bin/bench_tui` 3 轮取最值
+  （`scripts/bench-check.sh` 三轮 rc=0、全部断言通过，仅存量非编辑器
+  `tui.DiffInto.multi-dirty10 56.11µs WARN`）：`tui.Editor.page-frame 188.33µs`
+  （r1 188.33 / r2 194.73 / r3 189.53，THR ≤1130µs）/
+  `tui.Editor.page-frame-963k 186.45µs`（198.07 / 195.56 / 186.45，THR ≤1095µs）/
+  `tui.Editor.type-latency 460.59µs`（462.84 / 473.32 / 460.59，THR ≤2065µs）；
+  三行各带 t18b 绝对＋相对双门，三轮 6/6 PASS（0–1ms ≤16ms）。
+  ② **探针内打字门（进程内单键延迟）**：`programs/editor_probe.lpr --type`
+  5 轮 ×20 键 = 100 键，3 次运行 p50 **281–334µs** / p99 **360–413µs**，
+  `type_jank_ok=1 type_p50_ok=1`（判据 p99 ≤2×p50、p50 ≤2000µs；真门在此，
+  非 PTY 粗阈）。
+  ③ **PTY 端到端四场景 ×5 轮**（`make pty-latency`，240×40，tmux 3.5a）：
+  `editor-open-first-paint 47.48ms`（44.36–54.44）/
+  `editor-plan-undo 45.96ms`（45.07–48.32）/
+  `editor-upgrade-save 45.22ms`（43.98–51.22）/
+  新增 `editor-type 74.95ms`（73.88–77.40，100 键连打含每键渲染）——
+  唯一带阈场景，300ms 粗阈（≈4× 实测中位，只挡灾难级放大）**PASS**；
+  负向对照把阈值临时置 1.0ms 即 `FAIL` rc=1，门有效性已证。
+  ④ 机器指纹：code888 `117d33bd12` + core `a06e6a5d9a` + fpc 3.3.1 + 44 核 +
+  64135MB + tmux 3.5a + loadavg 11.57（共享机）+ `build/bin/editor_probe`
+  sha256 `704cb03a…` / `build/bin/bench_tui` sha256 `d071f612…`；
+  证据 `build/logs/w7-bench-r{1,2,3}.log`、`w7-type-probe.log`、
+  `w7-pty-latency.log`。
+  ⑤ grok-build 同条件端到端数：**`[未验证]`**——其 pty harness
+  （`crates/codegen/xai-grok-pager-pty-harness`，帧时标靠 `CSI ?2026 h/l`）
+  需全量 Rust workspace + mock 推理服务构建，本机无 `target/`，本轮不构；
+  口径与 remediation X-B#5 同源，不虚构数字。
 
 ## 5. 里程碑顺序（M13 切片）
 

@@ -172,7 +172,7 @@ tui.F.cross-diff-large:50000
 tui.F.cross-diff-degrade:50000
 # turn/reactor 快体（N11：bench_turn/bench_turn_real/bench_reactor 重型波形
 # 秒级波动不进门，快体经 TBench 输出 iters 行走本双层门；BENCH_FAST=1 跳波形）。
-# T10 分级（目标 8）：重型波形走 `make bench-slow` 手动档（全波形 + bench_sched
+# T10 分级（目标 8）：重型波形走 make bench-slow 手动档（全波形 + bench_sched
 # 全量，输出 build/bench-slow.log，参考阈值 benchmarks/bench-slow-thresholds.txt
 # 备查）；本默认门只跑快体，行为零变化。
 # 依据：200ms 门窗本机 4 轮最差值 ×5（证据本轮 bench_turn/real/reactor fast 日志）：

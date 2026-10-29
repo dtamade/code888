@@ -9,10 +9,12 @@ program editor_probe;
   Ctrl+H replace-all + single undo) -> wrap/hscroll visual-row stage
   (`--wrap`: E3-T6 soft-wrap breaks/segment bounds/byte->segment map and
   real segmented rendering: 200-col line on a 100x30 page = 96+96+8)
+  -> typing stage (`--type`: E3-T4 20 keys x5 bursts, per-key KeyOp + full
+  page Render; gates p50 <= 2ms and p99 <= 2*p50, PERFORMANCE §4.4)
   -> dirty machine -> save temp copy -> re-read verify.
   Prints one computed summary line; PTY scenes assert on its real values.
 
-  Usage: editor_probe <pas-file> [--wrap]
+  Usage: editor_probe <pas-file> [--wrap|--type]
   Exit 0 + `probe=ok` iff every stage holds; else exit 1 with `probe=FAIL`. }
 
 {$I nextpas.core.settings.inc}
@@ -24,6 +26,7 @@ uses
   nextpas.core.text.conv,
   nextpas.core.text.lineindex,
   nextpas.core.text.utf8,
+  nextpas.core.time.base,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -43,6 +46,16 @@ uses
   code888.tui.editor.doc,
   code888.tui.editor.filestate,
   code888.tui.editor.highlight;
+
+const
+  { E3-T4 typing stage：20 键 ×5 轮；阈值 = PERFORMANCE §4.4 行
+    （p50 ≤ 2ms 与 bench `tui.Editor.type-latency` THR 2065µs 同量级；
+     p99 ≤ 2×p50 = grok jank 判据形状）。 }
+  kTypeBurstKeys = 20;
+  kTypeBursts = 5;
+  kTypeP50MaxUs = 2000;
+  kTypeJankFactor = 2;
+  kTypeKeys = 'abcdefghijklmnopqrst';
 
 type
   { 行提供者：行文本存本类，按 TGetLineFunc 给高亮面逐行出指针（零拷贝） }
@@ -93,6 +106,15 @@ var
   LWrapPage: TEditorPageCtl;
   LWrapBuf: TBuffer;
   LWrapLay: TTuiLayout;
+  { E3-T4 typing stage（--type 才跑；逐键「KeyOp + 整帧 Render」计时） }
+  LTypeMode, LTypeJankOk, LTypeP50Ok: Boolean;
+  LTypePage: TEditorPageCtl;
+  LTypeBuf: TBuffer;
+  LTypeLay: TTuiLayout;
+  LTypeSamples: array of Int64;
+  LTypeN, LTypeP50, LTypeP99, LJ: Integer;
+  LTypeText, LTypeContent: string;
+  LTypeStart: TInstant;
 
 { 格内 glyph（UTF-8）：探针只读一格，不引入测试侧整行夹具。 }
 function ProbeGlyph(ABuf: TBuffer; AX, AY: Integer): string;
@@ -108,6 +130,40 @@ begin
   Result := '';
   for K := 0 to AWidth - 1 do
     Result := Result + ProbeGlyph(ABuf, AX + K, AY);
+end;
+
+{ 分位（µs）：插入排序（样本 ≤100，O(n²) 可忽略）；APct ∈ 1..100，
+  取 ceil(n×pct/100)-1 位（p99@100 = 第 99 位，不用极值，抗单次尖刺）。 }
+function PercentileUs(const AValues: array of Int64; APct: Integer): Int64;
+var
+  LTmp: array of Int64;
+  LCount, LI, LJ, LIdx: Integer;
+  LSwap: Int64;
+begin
+  Result := 0;
+  LCount := System.Length(AValues);
+  if LCount = 0 then
+    Exit;
+  SetLength(LTmp, LCount);
+  for LI := 0 to LCount - 1 do
+    LTmp[LI] := AValues[LI];
+  for LI := 1 to LCount - 1 do
+  begin
+    LSwap := LTmp[LI];
+    LJ := LI - 1;
+    while (LJ >= 0) and (LTmp[LJ] > LSwap) do
+    begin
+      LTmp[LJ + 1] := LTmp[LJ];
+      Dec(LJ);
+    end;
+    LTmp[LJ + 1] := LSwap;
+  end;
+  LIdx := (LCount * APct + 99) div 100 - 1;
+  if LIdx < 0 then
+    LIdx := 0;
+  if LIdx >= LCount then
+    LIdx := LCount - 1;
+  Result := LTmp[LIdx];
 end;
 
 { 源码行 → 正文屏幕行（0-based）：wrap 视口映射单源（本探针页 100×30，
@@ -376,6 +432,63 @@ begin
     end;
   end;
 
+  { E3-T4 typing stage（--type）：shipped 编辑页真键路 20 键 ×5 轮，逐键
+    「KeyOp + 整帧 Render」计时；内容自证 = 100 键落正文首部（非空转计时）。 }
+  LTypeMode := (ParamCount >= 2) and (ParamStr(2) = '--type');
+  LTypeN := 0;
+  LTypeP50 := 0;
+  LTypeP99 := 0;
+  LTypeJankOk := False;
+  LTypeP50Ok := False;
+  if LTypeMode then
+  begin
+    LTypePage := TEditorPageCtl.Create(TuiThemeBuild(ttGrokNight));
+    LTypeBuf := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30),
+      TCell(CELL_EMPTY));
+    try
+      LTypeLay := Default(TTuiLayout);
+      LTypeLay.Side := TRect.Make(0, 0, 100, 30);
+      if not LTypePage.Open(LPath, LText, tfrOk, System.Length(LText), False,
+        True, '', LFailNote) then
+        LOk := False;
+      LTypePage.Render(LTypeBuf, LTypeLay);
+      { 预热 2 键：token/行缓存进稳态，不计样本 }
+      LTypePage.KeyOp(KeyCharEvent(Ord('x'), []).Key, LEffects, LHandled);
+      LTypePage.Render(LTypeBuf, LTypeLay);
+      LTypePage.KeyOp(KeyCharEvent(Ord('y'), []).Key, LEffects, LHandled);
+      LTypePage.Render(LTypeBuf, LTypeLay);
+      SetLength(LTypeSamples, kTypeBurstKeys * kTypeBursts);
+      for LI := 0 to kTypeBursts - 1 do
+        for LJ := 0 to kTypeBurstKeys - 1 do
+        begin
+          LTypeStart := TInstant.Now;
+          LTypePage.KeyOp(KeyCharEvent(Ord(kTypeKeys[LJ + 1]), []).Key,
+            LEffects, LHandled);
+          LTypePage.Render(LTypeBuf, LTypeLay);
+          LTypeSamples[LI * kTypeBurstKeys + LJ] :=
+            TInstant.Now.DurationSince(LTypeStart).AsMicroseconds;
+        end;
+      LTypeN := System.Length(LTypeSamples);
+      LTypeP50 := PercentileUs(LTypeSamples, 50);
+      LTypeP99 := PercentileUs(LTypeSamples, 99);
+      LTypeJankOk := (LTypeP50 > 0) and
+        (LTypeP99 <= LTypeP50 * kTypeJankFactor);
+      LTypeP50Ok := (LTypeP50 > 0) and (LTypeP50 <= kTypeP50MaxUs);
+      LTypeText := 'xy';
+      for LI := 1 to kTypeBursts do
+        LTypeText := LTypeText + kTypeKeys;
+      LTypeContent := LTypePage.Ed.Editor.Content;
+      if System.Copy(LTypeContent, 1, System.Length(LTypeText)) <>
+        LTypeText then
+        LOk := False;
+      if not (LTypeJankOk and LTypeP50Ok) then
+        LOk := False;
+    finally
+      LTypeBuf.Free;
+      LTypePage.Free;
+    end;
+  end;
+
   { dirty machine }
   LDoc := FileDocClean;
   LDoc := FileDirtyMark(LDoc);
@@ -413,6 +526,13 @@ begin
       ' wrap_bounds_ok=' + IntToStr(Ord(LBoundsOk)) +
       ' wrap_map_ok=' + IntToStr(Ord(LMapOk)) +
       ' wrap_render_ok=' + IntToStr(Ord(LRenderOk));
+  if LTypeMode then
+    LVerdictLine := LVerdictLine +
+      ' type_n=' + IntToStr(LTypeN) +
+      ' type_p50_us=' + IntToStr(LTypeP50) +
+      ' type_p99_us=' + IntToStr(LTypeP99) +
+      ' type_jank_ok=' + IntToStr(Ord(LTypeJankOk)) +
+      ' type_p50_ok=' + IntToStr(Ord(LTypeP50Ok));
   if LOk and (LDoc.Dirty = fdsClean) then
     WriteLn('probe=ok' + LVerdictLine)
   else

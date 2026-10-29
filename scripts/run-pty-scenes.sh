@@ -9,6 +9,14 @@ ROOT="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 DIR="$ROOT/tests/tui/pty"
 FAIL=0
 RUN=0
+# 场景断言预检：全部 contains 针命中才真（供捕获重试用；缺针不打印，最终判红仍走
+# 逐针报告路径）。
+scene_needles_ok() {
+  printf '%s\n' "$2" | while IFS= read -r needle; do
+    [ -n "$needle" ] || continue
+    printf '%s' "$1" | grep -qF "$needle" || exit 1
+  done
+}
 run_scene() {
   F="$1"
   NAME=$(sed -n 's/^name: //p' "$F" | head -n 1)
@@ -34,9 +42,18 @@ run_scene() {
     sleep 0.3
   fi
   OUT=$(tmux capture-pane -p -t "$SESS" 2>/dev/null || true)
+  NEEDLES=$(sed -n 's/^  - contains: "\(.*\)"/\1/p' "$F")
+  # 共享机负载下 0.5s 单拍捕获会截到启动空帧（W7 实测 2/59 假红：同场景隔离
+  # 3/3 绿、整轮重跑全绿）：缺针时按 250ms 步进重捕至多 4 次——只在会判红时
+  # 多等，正常场景时序不变。
+  TRY=0
+  while [ "$TRY" -lt 4 ] && ! scene_needles_ok "$OUT" "$NEEDLES"; do
+    TRY=$((TRY + 1))
+    sleep 0.25
+    OUT=$(tmux capture-pane -p -t "$SESS" 2>/dev/null || true)
+  done
   tmux kill-session -t "$SESS" 2>/dev/null || true
   RUN=$((RUN + 1))
-  NEEDLES=$(sed -n 's/^  - contains: "\(.*\)"/\1/p' "$F")
   # shellcheck disable=SC2162
   echo "$NEEDLES" | while read -r needle; do
     [ -n "$needle" ] || continue

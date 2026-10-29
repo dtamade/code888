@@ -35,7 +35,10 @@
 ## 4. 落点
 
 - `tests/tui/pty/*.yaml`（场景库，覆盖既有三脚本全场景 + 三证据）。
-- `scripts/run-pty-scenes.sh`（tmux harness，任一红即停指名场景）。
+- `scripts/run-pty-scenes.sh`（tmux harness，任一红即停指名场景；捕获为
+  0.5s 单拍 + **缺针重捕**（250ms 步进至多 4 次）——共享机负载下启动空帧曾致
+  2/59 假红（W7 实测，同场景隔离 3/3 绿），重捕只在会判红时多等，正常时序不变）。
 - `e2e/pty_scene_latency.py` + `make pty-latency`（§4.4 端到端延迟量测单源；
-  缺省编辑器三场景 ×5 轮；量测非门，数字回写 PERFORMANCE §4.4）。
+  缺省编辑器四场景 ×5 轮；`editor-type` 带 300ms 粗阈（≈4× 实测中位，只挡
+  灾难级放大；真 p50/p99 门在探针内），其余场景量测非门、数字回写 PERFORMANCE §4.4）。
 - `Makefile: check-tui-pty` 接入；`docs/tui/CONTRACT.md §13` 冻结名。
