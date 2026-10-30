@@ -42,7 +42,9 @@ server/tui，需要协议与回放语义设计；W5/W6 改 core 单 caret/行模
 focused 套件 `test_tui_theme` 94、`test_app` 38、`test_tui_session` 237、
 `test_tui_slash` 12、`test_loop` 122 全绿，模块 allowlist 2815 边 PASS；契约见
 `docs/tui/CONTRACT.md` §55。已合 main `11681023`（2026-10-30），landing 收口三笔
-（loop fail-closed 门测 + tmux cwd 门修复）随后 ff；合并后主树复验见 progress R879。
+（`8d105443`/`76fd3192`/`b0ae8e02`，loop fail-closed 门测 + tmux cwd 门修复）随后 ff；
+合并后主树复验全绿（build/check-core/docs/dup/modules + `test_loop` 122/0/0 +
+快照/PTY 各 59/59），见 progress R879。
 
 **现状（勘察）**
 - `code888.tui.theme` 已有 G20 纯面：`TuiThemeName` / `TuiThemeIdOfAlias`

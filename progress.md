@@ -13073,10 +13073,14 @@
   - **收口发现（门禁真实缺陷）**：tmux 缺省沿用 server cwd（本机常驻 server 在主仓 `/home/dtamade/projects/code888`），worktree 里跑 `check-tui-snapshots`/`check-tui-pty` 实际执行主仓 `build/bin/*`。修法：两脚本 `tmux new-session` 加 `-c "$ROOT"`；修正后本树快照/PTY 各 **59/59**。此前首轮快照 9 红即主仓探针旧版所致，非本树漂移。
   - **全量两次红均为共享机争用**（load 16–21）：首红 `test_loop`「model sel: switch <= 10ms」23ms，模型选择路径零改动；次红 `test-session` 600s 外层 timeout（rc=124）。安静窗口复跑 **72 套件 3420/0/6 rc=0**；隔离 `test_loop` 复跑 3 次 2 绿 1 红同腿，判定环境抖动。
 - 结论：W1 全项落地；无 RTL；core 缺口经独立 worktree 反哺并已落 `origin/main`。landing 收口完成：`efThemeCommit` 非法载荷 fail-closed + 两条真 loop 门测 + 快照/PTY 门 tmux cwd 修正；本树全门绿（全量 3420/0/6、快照/PTY 各 59/59、edges=2815、ttest_entries=3427）。
-- 合并（2026-10-30）：W1 分支提交 `499ec24b` → main `11681023`（merge commit）。docs 冲突按双方保留：CONTRACT §54=P2-169、§55=主题选择器；ROADMAP P2 backlog 行同时保留 P2-165 DONE（R879）与 P2-169 DONE（R878），§8 记录 R878 在前；progress 同序接续。landing 收口三笔（`75564eb0`/`fd14b028`/`cad19c81`，变基至 `d924e025`）随后 ff 合 main（见后续记录）。
+- 合并（2026-10-30）：W1 分支提交 `499ec24b` → main `11681023`（merge commit）。docs 冲突按双方保留：CONTRACT §54=P2-169、§55=主题选择器；ROADMAP P2 backlog 行同时保留 P2-165 DONE（R879）与 P2-169 DONE（R878），§8 记录 R878 在前；progress 同序接续。landing 收口三笔初版 `75564eb0`/`fd14b028`/`cad19c81` 因 main 已独立合 W1（树等价）变基至 `d924e025`，重写为 `8d105443`/`76fd3192`/`b0ae8e02` 后 `git merge --ff-only` 合 main，更新 `d924e025..b0ae8e02`（ff）。
 - 合并后主树复验（首合，另一会话执行）：
   - `make -j4 code888` rc=0；`check-core` PASS（checkout=record `339302ab`，132 能力 missing 0）；`check-modules` PASS（edges=2815）；`check-duplication`/`docs-check` PASS。
   - 全量门 4 次尝试均落在两个负载敏感腿：`test_loop`「model sel: switch <= 10ms」3 次、`test-session` 600s 墙钟 1 次；`test-session` 独立 227/0/0（713s）；隔离 `test_loop` 6/6 绿，判共享机负载抖动（loadavg 12–19）。
   - 快照/PTY：同树先 59/59 / 59/59；高负载重跑单场景漂移（稳定采样窗口抖动）。
 - 收口复验（landing 树，修 tmux cwd 后）：`FULL=1 make test` 72 套件 **3420/0/6 rc=0**（`ttest_entries=3427`）；`test_loop` 122/0/0；快照/PTY 各 **59/59**；`check-modules` edges=2815；`check-duplication`/`docs-check`/`check-core` 绿。
+- 合并后主树复验（ff 收口，2026-10-30 20:44–20:50 CST，main `b0ae8e02`，树 `298553be` 与 landing 树一致）：
+  - `make -j4 code888` rc=0；`make check-core` **PASS**（132 能力 = 94 units + 38 symbols，missing 0）；`make docs-check` rc=0（`ttest_entries=3427`）；`make check-duplication` rc=0；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2815 registered=2815 unregistered=0 expired=0 dead=0）。
+  - `test_loop` 重建后首轮 **122/0/0 rc=0**（1 次通过，未触发重试）；`make check-tui-pty` **59/59**；`make check-tui-snapshots` **59/59**（均 `-c "$ROOT"` 修正版脚本）。
+  - 全量 72 套件证据沿用同树 landing 运行（树哈希一致，未重复跑）；主树仅补跑上述收尾门。
 - 下一步：W2 会话 roster（`docs/plans/tui-next-waves.md` W2）。残留 worktree（core `toml-edit-20261030`、app `theme-picker`、app `theme-picker-landing`）待用户批准删除。
