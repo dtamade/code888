@@ -40,6 +40,7 @@ const
   kConfigKeySessionCheckpointPerPrompt = 'session.checkpoint_per_prompt';
   kConfigKeyTuiTheme = 'tui.theme';
   kConfigKeyTuiAnimations = 'tui.animations';
+  kConfigKeyTuiReducedMotion = 'tui.reduced_motion';
   kConfigKeyTuiMouse = 'tui.mouse';
   kConfigKeyTuiScrollStep = 'tui.scroll.step';
   kConfigKeyTuiFrameMinIntervalMs = 'tui.frame_min_interval_ms';
@@ -1121,6 +1122,8 @@ begin
     ['grok-night', 'obsidian', 'atelier', 'catppuccin-mocha', 'tokyo-night']);
   AddBool(kConfigKeyTuiAnimations, 'true',
     'TUI 动画总开关；缺省与既有 /animations 初始态一致。');
+  AddBool(kConfigKeyTuiReducedMotion, 'false',
+    'TUI 无障碍：减少动态效果（spinner 静态 + 动画门关闭）；缺省关 = 现状。');
   AddBool(kConfigKeyTuiMouse, 'true',
     'TUI 鼠标事件接管开关；缺省与现状一致。');
   AddInt(kConfigKeyTuiScrollStep, 1, 100, '3',

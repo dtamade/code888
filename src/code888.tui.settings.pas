@@ -57,8 +57,8 @@ function SettingsSetEffective(var AReg: TSettingsRegistry;
 function SettingsSetGlobalEffective(const AKey, AValue: string): Boolean;
 
 { 默认播种：注册全分类有文档默认（tui.* 点分键），返回表内总数；
-  已存在键跳过，重复调用不翻倍。T-34 后只保留 4 个**有消费者**的键
-  （theme/animations/mouse/scroll.step）；无消费者的 5 键已撤下。 }
+  已存在键跳过，重复调用不翻倍。T-34 后只保留**有消费者**的键
+  （theme/animations/reduced_motion/mouse/scroll.step）；无消费者的 5 键已撤下。 }
 function SettingsEnsureDefaults(var AReg: TSettingsRegistry): Integer;
 function EnsureDefaultSettings: Integer;
 function DefaultSettings: TSettingsRegistry;
@@ -175,6 +175,7 @@ const
   { T-34 决策表终态：**只有两种去向**——
     接线（进 config schema/env + 真实消费者 + 面板显示生效值）：
       tui.theme（launch 主题解析）、tui.animations（初始态）、
+      tui.reduced_motion（P2-170：launch 注入 motion 全局开关）、
       tui.mouse（终端鼠标模式 + 事件门）、tui.scroll.step（滚轮步长）；
       E4 追加 tui.editor.* 十六键（编辑页渲染/编辑态机/tab 宽单源）。
     撤下（无消费者/无实现，连展示一起删）：tui.editor.vim（无 Vim 实现）、
@@ -184,10 +185,12 @@ const
     tui.advanced.debug（无调试日志开关）。
     每条接线键的生效值由 launch 在 `EnsureDefaultSettings` 后经
     SettingsSetEffective 写入，面板据此显示实际值。 }
-  SETTINGS_DEFAULTS: array[0..19] of TSettingDef = (
+  SETTINGS_DEFAULTS: array[0..20] of TSettingDef = (
     (Key: 'tui.theme'; Doc: '配色主题（grok-night/obsidian/atelier/catppuccin-mocha/tokyo-night）。';
      Owner: soPager; Category: scAppearance),
     (Key: 'tui.animations'; Doc: '界面动画总开关，关则首帧即终态。';
+     Owner: soPager; Category: scAppearance),
+    (Key: 'tui.reduced_motion'; Doc: '减少动态效果（开 = spinner 静态、动画门关闭）。';
      Owner: soPager; Category: scAppearance),
     (Key: 'tui.mouse'; Doc: '鼠标事件接管开关，含点击定位。';
      Owner: soShared; Category: scMouse),

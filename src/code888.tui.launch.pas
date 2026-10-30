@@ -48,6 +48,8 @@ type
     ThemeId: TTuiThemeId;
     ThemeName: string;
     Animations: Boolean;
+    { P2-170：`tui.reduced_motion` 解析终值（缺键/坏值 = False = 现状）。 }
+    ReducedMotion: Boolean;
     Mouse: Boolean;
     ScrollWheelLines: Integer;
     { E4：`tui.editor.*` 十六键的解析终值（缺省 = E3 现状；颜色覆写带 Has
@@ -122,6 +124,7 @@ uses
   code888.session,
   code888.tui.runtimeport,
   code888.tui.loop,
+  code888.tui.motion,
   code888.tui.terminal,
   { D-UDS-L1：启动决议经 udssnap 薄 helper（装配顶聚合允许全向；
     server 接触不出 udssnap，D2-TUI-SERVER-USES 守卫）。 }
@@ -200,6 +203,7 @@ begin
   Result.ThemeId := ADefaultTheme;
   Result.ThemeName := TuiThemeName(ADefaultTheme);
   Result.Animations := True;
+  Result.ReducedMotion := False;
   Result.Mouse := True;
   Result.ScrollWheelLines := CODE888_TUI_SCROLL_WHEEL_LINES;
   Result.Editor := EditorOptionsDefault;
@@ -219,6 +223,7 @@ begin
   end;
   Result.ThemeName := TuiThemeName(Result.ThemeId);
   Result.Animations := C.GetBool(kConfigKeyTuiAnimations, True);
+  Result.ReducedMotion := C.GetBool(kConfigKeyTuiReducedMotion, False);
   Result.Mouse := C.GetBool(kConfigKeyTuiMouse, True);
   { 步长在 Int64 空间钳（同 status_line_padding 纪律）：schema 已限 1..100，
     这里兜非 CLI 路径，渲染侧不再二次判。 }
@@ -417,6 +422,11 @@ begin
       { T-34：呈现配置（含 tui.theme）先解析，主题 Id 取配置解析终值；
         `AThemeId` 退化为「无配置/坏值」缺省，既有调用签名不变。 }
       LPres := ResolvePresentation(ACfgObj, AThemeId);
+      { P2-170：`tui.reduced_motion` → motion 全局开关（唯一生产写点）。
+        渲染侧 anim 口已接 SpinnerFrameRM/AnimGate；必须在会话创建与首帧前
+        生效。无条件写（含 False），故「关」与既有启动零差异、同进程重复
+        启动也不残留上一轮值。 }
+      SetReducedMotion(LPres.ReducedMotion);
       Th := TuiThemeBuild(LPres.ThemeId);
       Sess := TuiSession.Create(Th);
       try
@@ -441,6 +451,8 @@ begin
     WriteLn(StdErr, 'warning: settings registry has undocumented entries');
   SettingsSetGlobalEffective('tui.theme', LPres.ThemeName);
   SettingsSetGlobalEffective('tui.animations', OnOffWord(LPres.Animations));
+  SettingsSetGlobalEffective('tui.reduced_motion',
+    OnOffWord(LPres.ReducedMotion));
   SettingsSetGlobalEffective('tui.mouse', OnOffWord(LPres.Mouse));
   SettingsSetGlobalEffective('tui.scroll.step',
     IntToStr(LPres.ScrollWheelLines));

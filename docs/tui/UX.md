@@ -78,7 +78,8 @@ TMotionPalette = record  ... end;
 （流式光标 / 状态 shimmer / spinner）**同处一行**、共用一个动画门；后两个
 （新消息 fade / 新内容指示）**纯函数已落地**（`TuiMotionFade` / `TuiNewCountText`，
 见本节表；消费面见 ROADMAP P2-169），`▼ N new` 静态回底提示仍在 `view.panel`。
-ReducedMotion 渲染侧已接（spinner 静态字形 + 动画门关闭；偏好键见 ROADMAP P2-170）。
+ReducedMotion 渲染侧已接（spinner 静态字形 + 动画门关闭），偏好键
+`tui.reduced_motion` 经 launch 首帧前注入（P2-170）。
 三行
 同时动的极限就是 1，`kMotionMaxRows` 自然永不触发——这正是它被退役的实测依据。
 

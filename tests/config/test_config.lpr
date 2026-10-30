@@ -1946,7 +1946,7 @@ end;
 
 procedure TestT25KeyTable;
 const
-  kExpected = 30;
+  kExpected = 31;
 var
   Specs: TConfigKeySpecArray;
   Schema: TConfigSchema;
@@ -2001,6 +2001,7 @@ begin
   CheckTrue(not ExtendedConfigKeyDefaultBool(kConfigKeySessionCheckpointPerPrompt), 'default session.checkpoint_per_prompt');
   CheckEqual('grok-night', ExtendedConfigKeyDefaultStr(kConfigKeyTuiTheme), 'default tui.theme');
   CheckTrue(ExtendedConfigKeyDefaultBool(kConfigKeyTuiAnimations), 'default tui.animations');
+  CheckFalse(ExtendedConfigKeyDefaultBool(kConfigKeyTuiReducedMotion), 'default tui.reduced_motion');
   CheckTrue(ExtendedConfigKeyDefaultBool(kConfigKeyTuiMouse), 'default tui.mouse');
   CheckEqual(Int64(3), ExtendedConfigKeyDefaultInt(kConfigKeyTuiScrollStep), 'default tui.scroll.step');
   CheckEqual(Int64(16), ExtendedConfigKeyDefaultInt(kConfigKeyTuiFrameMinIntervalMs), 'default tui.frame_min_interval_ms');
@@ -2144,7 +2145,7 @@ begin
   CheckTrue(FileExists(kContract), 'config CONTRACT exists');
   Keys := T25DocKeys(kDoc,
     '<!-- code888:config-keys:begin -->', '<!-- code888:config-keys:end -->');
-  CheckEqual(30, Length(Keys), 'user-guide key table has 30 T-25 keys');
+  CheckEqual(31, Length(Keys), 'user-guide key table has 31 T-25 keys');
   Specs := ExtendedConfigKeySpecs;
   for I := 0 to High(Specs) do
   begin

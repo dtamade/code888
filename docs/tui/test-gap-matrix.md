@@ -15,7 +15,7 @@
 | 沙箱档 + hunk + fail-closed（F4） | T10 | `test_permission`（tui 侧 `test_session`）：tier-switch + fail-closed |
 | slash 注册 + status leaf 两层（F2） | T11 | `test_slash`: registry-reject-dup；status-raw-resolved |
 | resize 合并 + mermaid 封顶 + 45 场景 + 全链路（P1–P3） | T12 | `test_loop`: resize-coalesce；`test_layout`: invariant-20-300x5-60；mermaid 落源文案由 test_mermaid TestOversize 组合覆盖 |
-| ReducedMotion + fade/▼N（F8） | T13 | `test_motion`: reduced-motion-static-fallback |
+| ReducedMotion + fade/▼N（F8） | T13 | `test_motion`: reduced-motion-static-fallback；P2-170 偏好源：`test_phase1`（真实 TOML→解析→渲染口）+ `test_runner`（launch 注入缝）+ `test_slash`（面板 21 键） |
 | 搜索装配闭环 + Ctrl+G 触发（U1） | U1 | `test_session`: global-search-run-fallback；global-search-run-empty-noop；global-search-jump-noop |
 | worker 决策 + 超时档（U2） | U2 | `test_mermaid`: worker offload/refuse；worker timeout tiers |
 | 启动幽灵/噪声过滤（U3） | U3 | `test_loop`: startup typeahead filter；startup noise table |

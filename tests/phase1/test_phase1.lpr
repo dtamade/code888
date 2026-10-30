@@ -59,6 +59,8 @@ uses
   code888.cli.support,
   code888.tui.launch,
   code888.tui.launch.policy,
+  code888.tui.motion,
+  code888.tui.session.view.anim,
   nextpas.core.tui.color,
   code888.tui.theme,
   code888.tui.keybinds,
@@ -3592,7 +3594,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(78, Length(S), 'schema 78 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 30)');
+  CheckEqual(79, Length(S), 'schema 79 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 31)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3607,7 +3609,7 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(71, AllowedCount, 'seventy-one allowed keys (41 + T-25 30)');
+  CheckEqual(72, AllowedCount, 'seventy-two allowed keys (41 + T-25 31)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
@@ -3629,7 +3631,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(78, Length(S), 'nine keys in schema (F-B oom1 + T-25 30)');
+  CheckEqual(79, Length(S), 'nine keys in schema (F-B oom1 + T-25 31)');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
   CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
   CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');
@@ -4785,6 +4787,7 @@ var
     CheckTrue(AL.ThemeId = ttGrokNight, AWhat + ' theme id default');
     CheckEqual('grok-night', AL.ThemeName, AWhat + ' theme name default');
     CheckTrue(AL.Animations, AWhat + ' animations default');
+    CheckFalse(AL.ReducedMotion, AWhat + ' reduced motion default');
     CheckTrue(AL.Mouse, AWhat + ' mouse default');
     CheckEqual(CODE888_TUI_SCROLL_WHEEL_LINES, AL.ScrollWheelLines,
       AWhat + ' wheel lines default');
@@ -4864,15 +4867,29 @@ begin
   L := LoadOf('[tui]' + #10 +
     'theme = "tokyo-night"' + #10 +
     'animations = false' + #10 +
+    'reduced_motion = true' + #10 +
     'mouse = false' + #10 +
     '[tui.scroll]' + #10 +
     'step = 7' + #10);
   CheckTrue(L.ThemeId = ttTokyoNight, 'theme tokyo-night resolved');
   CheckEqual('tokyo-night', L.ThemeName, 'theme name for panel');
   CheckFalse(L.Animations, 'animations off from toml');
+  CheckTrue(L.ReducedMotion, 'reduced motion on from toml');
   CheckFalse(L.Mouse, 'mouse off from toml');
   CheckEqual(7, L.ScrollWheelLines, 'wheel lines 7 from toml');
   CheckEqual('', L.Problem, 'valid tui keys leave no problem note');
+  { P2-170：键值生效——解析终值就是 launch 注入的实参；写全局开关后渲染口
+    （spinner 静态 / 动画门拒）立即按 Reduced 形态工作，关回零差异。 }
+  SetReducedMotion(L.ReducedMotion);
+  CheckTrue(ReducedMotionEnabled, 'config reduced_motion drives motion switch');
+  CheckTrue(SessionViewSpinnerChar(7) = SessionViewSpinnerChar(0),
+    'reduced motion statics spinner via resolved key');
+  CheckTrue(not SessionViewAnimGate(True, False, True),
+    'reduced motion closes anim gate via resolved key');
+  SetReducedMotion(False);
+  CheckTrue(SessionViewSpinnerChar(7) <> SessionViewSpinnerChar(0),
+    'motion restored after reduced_motion off');
+  CheckTrue(SessionViewAnimGate(True, False, True), 'anim gate restored');
   L := LoadOf('[tui]' + #10 + 'theme = "atelier"' + #10);
   CheckTrue(L.ThemeId = ttAtelier, 'theme atelier resolved');
   CheckTrue(L.Animations, 'animations default kept beside theme');

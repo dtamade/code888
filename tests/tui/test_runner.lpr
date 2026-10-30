@@ -300,6 +300,17 @@ begin
     (CountSubStr(AStripped, 'Sess.SetKeybinds(DefaultKeybinds)') = 0);
 end;
 
+{ P2-170：装配点源文本上「reduced_motion 注入缝」判据。纯函数门测钉不住这一层：
+  删掉 `SetReducedMotion(LPres.ReducedMotion)` 后 ResolvePresentation 照样绿，
+  而 `tui.reduced_motion` 又变回没人读的死键（与 t13r 的 `ApplyClipboard(csAuto)`
+  同型）。判据认两件事：注入点存在、且实参来自解析终值（写死 True/False 即拒）。 }
+function LaunchReducedMotionSeamOK(const AStripped: string): Boolean;
+begin
+  Result := (CountSubStr(AStripped, 'SetReducedMotion(LPres.ReducedMotion)') >= 1) and
+    (CountSubStr(AStripped, 'SetReducedMotion(True)') = 0) and
+    (CountSubStr(AStripped, 'SetReducedMotion(False)') = 0);
+end;
+
 { 门测自证：白名单逻辑本身能拦深单元（非空断言，防门测恒绿）。 }
 procedure TestFacadeGateCatchesDeep;
 begin
@@ -497,6 +508,43 @@ begin
     't13t: launch injects resolved keybinds, not hardcoded defaults');
 end;
 
+{ P2-170：reduced-motion 注入缝判据自证（真形状 / 写死两态 / 整行缺失）。 }
+procedure TestLaunchReducedMotionSeamCatchesLiteral;
+begin
+  CheckTrue(LaunchReducedMotionSeamOK(
+    '  SetReducedMotion(LPres.ReducedMotion);' + #10),
+    'record-shaped seam accepted');
+  CheckFalse(LaunchReducedMotionSeamOK('  SetReducedMotion(True);' + #10),
+    'hardcoded true intercepted');
+  CheckFalse(LaunchReducedMotionSeamOK('  SetReducedMotion(False);' + #10),
+    'hardcoded false intercepted');
+  CheckFalse(LaunchReducedMotionSeamOK(
+    '  Sess.AnimationsEnabled := LPres.Animations;' + #10),
+    'write point missing -> rejected');
+end;
+
+{ P2-170：真源文本上跑同一条判据（读不到源文件即红，不静默放行）。 }
+procedure TestLaunchReducedMotionSeam;
+var
+  LPath, LText, LStripped: string;
+begin
+  LPath := FindLaunchSource;
+  if LPath = '' then
+  begin
+    CheckTrue(False, 'p2-170: launch source found');
+    Exit;
+  end;
+  try
+    LText := ReadFileText(LPath);
+  except
+    CheckTrue(False, 'p2-170: launch source readable: ' + LPath);
+    Exit;
+  end;
+  LStripped := StripPascalComments(LText);
+  CheckTrue(LaunchReducedMotionSeamOK(LStripped),
+    'p2-170: launch injects resolved reduced_motion, not a literal');
+end;
+
 { t18b 聚合实现见上 const 清单；下为路径解析与门测（复用 Exists/ReadFileText/
   StripPascalComments/CountSubStr 单遍扫描零二次拷贝；失败即红）。 }
 
@@ -589,6 +637,8 @@ begin
   T.Test('t13r launch presentation seam wired', @TestLaunchPresentationSeam);
   T.Test('t13t launch keybind seam catches literal', @TestLaunchKeybindSeamCatchesLiteral);
   T.Test('t13t launch keybind seam wired', @TestLaunchKeybindSeam);
+  T.Test('p2-170 launch reduced-motion seam catches literal', @TestLaunchReducedMotionSeamCatchesLiteral);
+  T.Test('p2-170 launch reduced-motion seam wired', @TestLaunchReducedMotionSeam);
   T.Test('t18b 31 lpr gates aggregated', @TestTuiGates27Lpr);
   T.Test('t18b 3 helper units aggregated', @TestTuiGateHelpers3);
   if not T.Run then

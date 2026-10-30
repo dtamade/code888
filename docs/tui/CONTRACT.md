@@ -2756,6 +2756,26 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 
 ---
 
+## 47.69 P2-170 ReducedMotion 偏好源（2026-10-30；§47.68 后追加，只增不改旧节）
+
+- **配置键**：`tui.reduced_motion`（bool，缺省 `false`）进
+  `ExtendedConfigKeySpecs` 单源表（schema/env/文档门测同源）；env
+  `CODE888_TUI__REDUCED_MOTION`。缺省关 = 与既有启动逐字节零差异。
+- **装配**：`TTuiPresentationCfg.ReducedMotion` 为解析终值（缺键/坏值 = False）；
+  launch 在 `ResolvePresentation` 之后、会话创建与首帧之前调
+  `SetReducedMotion(LPres.ReducedMotion)`——**唯一生产写点**，无条件写（含
+  False），故同进程重复启动不残留上一轮值。渲染侧既有接线不变：
+  `SessionViewSpinnerChar` → `SpinnerFrameRM`、`SessionViewAnimGate` 并入
+  `MotionAllowed`（CONTRACT §24）。
+- **设置面板**：注册表增 `tui.reduced_motion`（外观分类，21 键），launch 用
+  同一份 `LPres` 写生效值 `on/off`，面板与运行时零漂移。
+- **门测**：`test_config` 31 键（schema/缺省/文档表同源）；`test_phase1`
+  真实 TOML → 解析终值 → `SetReducedMotion` → 渲染口（spinner 静态 / 动画门
+  拒）→ 关回零差异；`test_runner` launch 注入缝（写死 True/False 即红）；
+  `test_slash` 面板 21 键与生效值行。
+
+---
+
 ## 48. E-EDITOR3 core 能力登记指针（E3-T10，2026-10-19）
 
 > 编辑器内核能力（Tab/多光标/折叠）登记、词表粒度决策（F17）、自动配对排除（F31）、`config.watcher`/`fs.watch` 消费时序裁决与 `SplitCommandLine` 收敛判据的单源 = [nextpas-core-bridge.md §6.12](../nextpas-core-bridge.md)（标记 `E3-CORE1`/`E3-CORE2`/`E3-DEC`）；本文件只留指针，不复制内容。

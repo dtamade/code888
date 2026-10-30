@@ -228,16 +228,16 @@ var
 begin
   R := SettingsRegistryInit;
   N1 := SettingsEnsureDefaults(R);
-  { E4：注册表 20 个有消费者的键（4 基础 + 16 `tui.editor.*`；无消费者的
-    键已撤下）。 }
-  CheckEqual(20, N1, 'defaults register exactly twenty wired keys');
+  { E4：注册表 21 个有消费者的键（5 基础 + 16 `tui.editor.*`；无消费者的
+    键已撤下；P2-170 追加 `tui.reduced_motion`）。 }
+  CheckEqual(21, N1, 'defaults register exactly twenty-one wired keys');
   N2 := SettingsEnsureDefaults(R);
   CheckEqual(N1, N2, 'second ensure adds nothing');
   CheckEqual(N1, System.Length(R.Entries), 'return equals table size');
   G1 := EnsureDefaultSettings;
   G2 := EnsureDefaultSettings;
   CheckEqual(G1, G2, 'global ensure idempotent');
-  CheckEqual(20, G1, 'global defaults twenty wired keys');
+  CheckEqual(21, G1, 'global defaults twenty-one wired keys');
 end;
 
 { U4 默认全文档（launch 文档门正常零输出零噪音的生产前提） }
@@ -247,13 +247,13 @@ var
 begin
   EnsureDefaultSettings;
   D := DefaultSettings;
-  CheckEqual(20, System.Length(D.Entries), 'twenty wired defaults present');
+  CheckEqual(21, System.Length(D.Entries), 'twenty-one wired defaults present');
   CheckEqual(0, SettingsUndocumentedCount(D), 'defaults fully documented');
   CheckTrue(SettingsLookup(D, 'tui.theme') >= 0, 'tui.theme registered');
 end;
 
 { U4 展示纯面：行数=表项数，分类序与 OrderedAll 同源，行含键与文档。
-  E4：注册表 20 个有消费者的键（4 基础 + 16 编辑器），分类末位为
+  E4：注册表 21 个有消费者的键（5 基础 + 16 编辑器），分类末位为
   [编辑器]（枚举序 外观→鼠标→编辑器）；生效值经 SettingsSetEffective 上屏。 }
 procedure TestSettingsHelpRowsOrder;
 var
@@ -265,20 +265,24 @@ var
 begin
   EnsureDefaultSettings;
   D := DefaultSettings;
-  CheckEqual(20, System.Length(D.Entries), 'twenty wired keys only');
+  CheckEqual(21, System.Length(D.Entries), 'twenty-one wired keys only');
   CheckTrue(SettingsSetEffective(D, 'tui.theme', 'tokyo-night'),
     'effective value written');
+  CheckTrue(SettingsSetEffective(D, 'tui.reduced_motion', 'on'),
+    'reduced motion effective value written');
   CheckFalse(SettingsSetEffective(D, 'tui.editor.vim', 'on'),
     'removed key not registered');
   Rows := SettingsHelpRows(D);
   CheckEqual(System.Length(D.Entries), System.Length(Rows), 'one row per entry');
   CheckTrue(System.Pos('[外观]', Rows[0]) = 1, 'appearance first');
   CheckTrue(System.Pos('tui.animations', Rows[0]) > 0, 'animations before theme');
-  CheckTrue(System.Pos('tui.theme', Rows[1]) > 0, 'theme row second');
-  CheckTrue(System.Pos('tui.theme = tokyo-night', Rows[1]) > 0,
+  CheckTrue(System.Pos('tui.reduced_motion = on', Rows[1]) > 0,
+    'reduced motion row second with effective value');
+  CheckTrue(System.Pos('tui.theme', Rows[2]) > 0, 'theme row third');
+  CheckTrue(System.Pos('tui.theme = tokyo-night', Rows[2]) > 0,
     'row shows effective theme value');
-  CheckTrue(System.Pos('[鼠标]', Rows[2]) = 1, 'mouse block after appearance');
-  CheckTrue(System.Pos('[编辑器]', Rows[4]) = 1, 'editor block after mouse');
+  CheckTrue(System.Pos('[鼠标]', Rows[3]) = 1, 'mouse block after appearance');
+  CheckTrue(System.Pos('[编辑器]', Rows[5]) = 1, 'editor block after mouse');
   CheckTrue(System.Pos('[编辑器]',
     Rows[System.Length(Rows) - 1]) = 1, 'editor last');
   Found := False;

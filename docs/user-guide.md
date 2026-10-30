@@ -184,6 +184,7 @@ env overlay 白名单按同一张表放行。来源优先级：env（`CODE888_` 
 | `session.checkpoint_per_prompt` | bool | `false` | 每轮提示后自动 checkpoint |
 | `tui.theme` | str | `grok-night` | TUI 主题；`grok-night`/`obsidian`/`atelier`/`catppuccin-mocha`/`tokyo-night` |
 | `tui.animations` | bool | `true` | TUI 动画开关 |
+| `tui.reduced_motion` | bool | `false` | 减少动态效果（spinner 静态、动画门关闭） |
 | `tui.mouse` | bool | `true` | TUI 鼠标支持开关 |
 | `tui.scroll.step` | int | `3` | 滚轮单步行数（1..100） |
 | `tui.frame_min_interval_ms` | int | `16` | 帧最小间隔毫秒（0..1000；0 = 不限） |
@@ -233,8 +234,9 @@ OpenAI/Anthropic 适配器编码）。模型侧不提供读取任意本地图片
 
 `Ctrl+,` 打开设置面板，按分类列出已接线的 `tui.*` 键、说明与**当前生效值**（`键 = 值`）。
 面板只读：值来自启动时解析的配置终值（`config.toml` 或 `CODE888_TUI__*` 环境变量），
-改值请编辑配置后重启。`tui.theme` / `tui.animations` / `tui.mouse` / `tui.scroll.step`
-四键均在运行时生效；面板不再列出无消费者的历史键。
+改值请编辑配置后重启。`tui.theme` / `tui.animations` / `tui.reduced_motion` /
+`tui.mouse` / `tui.scroll.step`
+五键均在运行时生效；面板不再列出无消费者的历史键。
 
 ### 工作流（`workflow.*`）
 

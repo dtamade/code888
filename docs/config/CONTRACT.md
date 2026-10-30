@@ -202,7 +202,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 扩展键表单源在 `src/code888.config.pas`：`TConfigKeySpec` + `ExtendedConfigKeySpecs` 给出键名、类型、
 默认值、范围/枚举与说明；`TryExtendedConfigKeySpec` / `TryExtendedConfigRule` / `ExtendedConfigSchema`
 供 schema 与消费点复用；`EnvOverlayAllowed` 按 `IsExtendedConfigKey` 精确放行。`BuildCliConfigSchema`
-在既有 48 键之后追加这 30 键（共 78 键），键表顺序即本文档顺序。
+在既有 48 键之后追加这 31 键（共 79 键），键表顺序即本文档顺序。
 
 | 键 | 类型 | 缺省 | 钳制/枚举 | env |
 |---|---|---|---|---|
@@ -216,6 +216,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 | `session.checkpoint_per_prompt` | bool | `false` | — | `CODE888_SESSION__CHECKPOINT_PER_PROMPT` |
 | `tui.theme` | str | `grok-night` | `grok-night\|obsidian\|atelier\|catppuccin-mocha\|tokyo-night` | `CODE888_TUI__THEME` |
 | `tui.animations` | bool | `true` | — | `CODE888_TUI__ANIMATIONS` |
+| `tui.reduced_motion` | bool | `false` | — | `CODE888_TUI__REDUCED_MOTION` |
 | `tui.mouse` | bool | `true` | — | `CODE888_TUI__MOUSE` |
 | `tui.scroll.step` | int | `3` | 1..100 | `CODE888_TUI__SCROLL__STEP` |
 | `tui.frame_min_interval_ms` | int | `16` | 0..1000；0 = 不限 | `CODE888_TUI__FRAME_MIN_INTERVAL_MS` |
@@ -243,7 +244,9 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - 消费分工：T-21（`context.*`）、T-23（`provider.model/effort`）、T-24（`mcp.servers`）、
   T-31（`workflow.*`）、T-32（`session.checkpoint_per_prompt`）、T-34（`tui.theme/animations/mouse/scroll.step`）、
   T-43（`tui.frame_*`）、E4（`tui.editor.*` 十六键：launch 解析终值 → 会话编辑页装配，
-  颜色串空 = 沿主题、坏值 = 沿主题 + 启动 Problem；边界在 `EditorOptionsNormalize` 单源钳制）。
+  颜色串空 = 沿主题、坏值 = 沿主题 + 启动 Problem；边界在 `EditorOptionsNormalize` 单源钳制）、
+  P2-170（`tui.reduced_motion`：launch 解析终值 → `SetReducedMotion` 首帧前注入
+  motion 全局开关；关 = 与既有启动零差异）。
 - `mcp.servers` 消费（T-24 已落地）：JSON 数组上限 64；项字段
   `name`（必填，`[A-Za-z0-9_-]` 且非空）、`transport`（`stdio`/空）、
   `command`（stdio 必填）、`args`（字符串数组）、`env`（字符串对象，键

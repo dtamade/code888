@@ -1750,6 +1750,7 @@ code888.tui.launch	code888.tui.editor.options	baseline	-
 code888.tui.launch	code888.tui.keybinds	baseline	-
 code888.tui.launch	code888.tui.launch.policy	baseline	-
 code888.tui.launch	code888.tui.loop	baseline	-
+code888.tui.launch	code888.tui.motion	baseline	-
 code888.tui.launch	code888.tui.port	baseline	-
 code888.tui.launch	code888.tui.runtimeport	baseline	-
 code888.tui.launch	code888.tui.session	baseline	-
