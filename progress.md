@@ -13040,3 +13040,35 @@
 - 结论：P2-169 DoD 达成——fade 由块出生毫秒驱动、跨增量/换宽/流尾重建保留、换会话不淡入；锚行闪 2 次后静态且文案单源；帧门四处收敛，动效关闭/ReducedMotion 退化为静态。无遗留缺陷。
 - 文档：`docs/tui/UX.md` §1.3/§1.4、`docs/tui/CONTRACT.md` §54、`docs/tui/test-gap-matrix.md` F8、`docs/plans/ROADMAP.md`（P2-169 DONE + §8 R878）、`scripts/module-allowlist.txt`。CHANGELOG 不滚动（文件头约定合并后重滚）。
 - 下一步：P2 回收立项余下八项（P2-161 UDS / P2-162 mermaid worker / P2-163 doctor / P2-164 诊断面 / P2-165 主题选择器 / P2-166 roster / P2-167 折叠 Warn / P2-168 CoordPruneFinished），一次一刀。
+## R879 W1 P2-165 主题选择器：`/theme` + 实时预览 + 持久化
+
+- 时间：开始 2026-10-30 15:32，结束 2026-10-30 17:55（CST）。
+- 目标：按 `docs/plans/tui-next-waves.md` W1 落地 `/theme` 列/切换、picker 实时预览、`Enter` 持久化、`Esc` 还原；热切换与冷启动逐帧一致；core 缺可变 TOML 面按 AGENTS §7 反哺。
+- 改动：
+  - core 反哺（worktree `.worktrees/toml-edit-20261030`，分支 `task/toml-edit-20261030`）：`nextpas.core.toml` 增 span 级 `TomlSetStringValue`（保留注释/键序/CRLF），提交 `0860eb14e3`，FF 合 core main 并推 `origin/main`；core TOML 回归 14 套件 **359/0/0**。worktree 保留待确认删除。
+  - 新 `src/code888.tui.themeconfig.pas`：`TuiThemeConfigPath` / `TuiThemePersist`（`$CODE888_HOME/config.toml` 读改写、原权限、`WriteAtomic`、坏 TOML fail-soft 不改文件）。
+  - `code888.tui.theme`：`TuiThemeCount/At/IndexOf/Description` 纯面（越界回 grok-night）。
+  - `code888.tui.app`：`tcTheme`、`/theme [list|<name>]` 解析/分派、`TTuiThemeState`（Current/Original/PickerOpen/PickerSel）、`efThemePreview/efThemeCommit`。
+  - `code888.tui.slash`：`/theme` 入 `sgSettings`（`◐`/「主题」）。
+  - `code888.tui.session.keyroute`：`KeyThemePicker` 独占键路（↑↓ 环形、Home/End、Enter、Esc，字符吞不落 composer）。
+  - `code888.tui.session.view.modal`：`SessionViewThemePickerRender`（≤56 列 × 9 行、名称 17 列对齐、预览行、页脚、滚动条）。
+  - `code888.tui.session`：`SetTheme`（当前名 + 编辑器正文/占位样式 + 10 控件）、`RenderThemePicker` 覆盖层优先于通用 modal。
+  - `code888.tui.loop`：`SetTheme` 唯一写点 + 两 effect 接线（nil-port 早退前消化）+ 状态行成功/失败提示。
+  - `code888.tui.launch`：会话创建后 `Sess.SetTheme(Th, LPres.ThemeName)`。
+  - 10 控件新增 `SetTheme`：picker/tree/editor/filepane/nodemodal/completion/review/memo/subview/statusbar。
+  - 测试：`test_tui_theme` +4 腿（picker 纯面 / 持久化 roundtrip / 保留布局与权限 / 坏配置）；`test_app` +`theme slash`；`test_tui_session` +picker 键路、热切换逐格等价，slash overlay 过滤词 `h→hp`；`test_slash` 表 22→23 与 registry 计数同步 + `/theme` 断言。
+  - `tests/tui/fork_picker_probe.lpr`：证明行改一次原子输出（分段打印在 fork 落盘停顿处被快照稳定采样截断，造成假漂移）。
+  - `scripts/check-modules.sh` + `docs/plans/tui-allowlist.md` + `scripts/module-allowlist.txt`：`themeconfig` 归 core-base，重生成 **2811 边**。
+  - `scripts/core-required-symbols.txt` 登记 `nextpas.core.toml` / `TomlSetStringValue`；`NEXTPAS_CORE.rev` 刷新至 `339302ab`。
+  - 文档：`docs/tui/CONTRACT.md` §55、`docs/user-guide.md`（`/theme` + 设置面板注记 + 命令表）、`docs/plans/ROADMAP.md` P2-165 DONE、`docs/plans/tui-next-waves.md` W1 完成。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `build/bin/test_tui_theme` **94/0/0**；`test_app` **38/0/0**；`test_tui_session` **237/0/0**；`test_tui_slash` **12/0/0**；`test_loop` **119/0/0**。
+  - `FULL=1 make test` **rc=0 —— 72 套件 3413/0/6**（6 = `test_http` DEFERRED；`ttest_entries=3420`）。
+  - `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2811 registered=2811 unregistered=0 expired=0 dead=0）；`make check-duplication` **rc=0**；`make docs-check` **PASS**；`make check-core` **PASS**（132 能力 = 94 units + 38 symbols，missing 0）。
+  - `make check-tui-snapshots` **59/59**；`make check-tui-pty` **59/59**。
+- 执行期订正与发现：
+  - 快照首轮 11 红 = `layout_rect_probe`/`editor_probe`/`fork_picker_probe` 未编（R877 同类）；补编后剩 2 红 → 定位 fork 探针分段打印被稳定采样在约 400ms 停顿处截断；改原子输出后双场景与全门复绿。
+  - 新增 `/theme` 后单字 `h` 同时命中 help/theme，session slash overlay 断言改用 `hp`；slash 表/注册表计数同步为 23。
+  - core 共享检出在验证期间前移（`65ce13d1` → `339302ab`），`make core-record` 后 `check-core` 复跑一致。
+- 结论：W1 全项落地；无 RTL；core 缺口经独立 worktree 反哺并已落 `origin/main`。
+- 下一步：提交 `feat(tui): …`；合并 main 待用户确认；随后开 W2 会话 roster。残留 worktree（core `toml-edit-20261030`、app `theme-picker`）待用户批准删除。

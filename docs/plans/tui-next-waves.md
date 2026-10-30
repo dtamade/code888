@@ -1,6 +1,6 @@
 # TUI 四方向分波计划（2026-10-30 起）
 
-> 状态：**执行中（W1）**。排期单源 = 本文件；条目定义：P2-161/165/166 见
+> 状态：**W1 完成（代码 + 门测 + 文档，focused 全绿；合并 main 待确认）**。排期单源 = 本文件；条目定义：P2-161/165/166 见
 > `docs/plans/ROADMAP.md` §3「P2 回收立项」，E6 为本轮新立项。
 > 节奏：一次一刀；每刀独立 worktree、独立验收；app-only 先行，core 相关后置。
 > 合并：每波全门绿后提交分支，**合并 main 待用户统一确认**（可一次批准多波）。
@@ -36,6 +36,12 @@ server/tui，需要协议与回放语义设计；W5/W6 改 core 单 caret/行模
 ## 2. W1 — P2-165 主题选择器
 
 **目标**：`/theme` 列主题与切换；picker 实时预览；选择持久化；`Esc` 恢复原主题。
+
+**状态（R879，2026-10-30）**：已落地 `/theme [list|<alias>]`、选择器（预览/提交/
+还原/独占键路）、`tui.themeconfig` 持久化桥与 core `TomlSetStringValue` 登记；
+focused 套件 `test_tui_theme` 94、`test_app` 38、`test_tui_session` 237、
+`test_tui_slash` 12、`test_loop` 119 全绿，模块 allowlist 2811 边 PASS；契约见
+`docs/tui/CONTRACT.md` §55。
 
 **现状（勘察）**
 - `code888.tui.theme` 已有 G20 纯面：`TuiThemeName` / `TuiThemeIdOfAlias`
@@ -158,7 +164,7 @@ app 折叠控制面（gutter/键/持久化文件）。渲染热路径仍走 `TRo
 
 | 波 | 条目 | 状态 | 轮次 | 分支/提交 |
 |---|---|---|---|---|
-| W1 | P2-165 主题选择器 | 执行中 | R878 | `feat/tui-theme-picker-20261030` |
+| W1 | P2-165 主题选择器 | 完成（待合 main） | R879 | `feat/tui-theme-picker-20261030` |
 | W2 | P2-166 会话 roster | 未开始 | — | — |
 | W3 | E6-A snippet + 自动配对 | 未开始 | — | — |
 | W4 | P2-161 UDS 长连接 | 未开始 | — | — |

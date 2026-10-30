@@ -62,6 +62,8 @@ type
       一个实例，数学全委托 core）。三者均不转移所有权。 }
     constructor Create(AState: PTuiState; const ATheme: TTuiTheme;
       AScrollCtrl: TSessionScrollCtrl);
+    { P2-165 热切换：树渲染配色换装（搜索域/抽屉内容同源）。 }
+    procedure SetTheme(const ATheme: TTuiTheme);
     destructor Destroy; override;
 
     { ── 数据面（loop 注入 / 首帧恢复）── }
@@ -169,6 +171,11 @@ begin
   FTreeHit := Default(TTreeHit);
   FTreeHit.Project := -1;
   FTreeHit.Session := -1;
+end;
+
+procedure TTreeCtl.SetTheme(const ATheme: TTuiTheme);
+begin
+  FTheme := ATheme;
 end;
 
 destructor TTreeCtl.Destroy;

@@ -80,6 +80,8 @@ type
       AScrollDragging: TScrollDraggingFn; AWorkbenchActive: TWorkbenchActiveFn;
       ACopyHint: TCopyHintFn; AEscHint: TEscHintFn;
       AFollowState: TFollowStateFn);
+    { P2-165 热切换：状态条渲染配色换装。 }
+    procedure SetTheme(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { 状态快照落账（loop 快照分支；K103 保留既有异步 CommandSeg） }
@@ -154,6 +156,11 @@ begin
   FEscHint := AEscHint;
   FFollowState := AFollowState;
   FLine.Init(256);
+end;
+
+procedure TStatusBarCtl.SetTheme(const ATheme: TSessionTheme);
+begin
+  FTheme := ATheme;
 end;
 
 destructor TStatusBarCtl.Destroy;

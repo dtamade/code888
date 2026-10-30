@@ -77,6 +77,8 @@ uses
     TTextSelection——FPC 不做单元名传递可见性，故显式引。 }
   code888.tui.selection,
   code888.tui.keybinds,
+  { P2-165：主题选择器枚举面（Count/At/Name）与预览态判据。 }
+  code888.tui.theme,
   code888.tui.tree;
 
 type
@@ -174,6 +176,10 @@ type
     function KeyReview(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeyNodeModal(const AHome, AWorkspaceKey: string; const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { P2-165 主题选择器段（开时独占；↑↓/Home/End 预览、Enter 提交、Esc 还原）。
+      置于 `/resume` 抽屉之前：两者都是模态，但主题 picker 是更近一次打开。 }
+    function KeyThemePicker(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeyPicker(const AHome: string; const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
@@ -324,6 +330,9 @@ begin
   if LHandled then
     Exit;
   Result := KeyNodeModal(AHome, FWorkspaceKey, AEv, AEffects, LHandled);
+  if LHandled then
+    Exit;
+  Result := KeyThemePicker(AEv, AEffects, LHandled);
   if LHandled then
     Exit;
   Result := KeyPicker(AHome, AEv, AEffects, LHandled);
@@ -671,6 +680,60 @@ begin
     mkoIgnore:
       Exit(0);
   end;
+end;
+
+{ P2-165 主题选择器键路：开时**独占**（其余键一律吞掉，不落编辑器/slash/
+  抽屉——模态内部按键不该产生旁路副作用）。
+
+  ↑↓ 在枚举面回绕并即时预览（发 efThemePreview；loop 只热切换、不落盘），
+  Home/End 跳首/尾同形；Enter 提交当前项（efThemeCommit：热切换 + 写用户
+  配置）；Esc 还原打开前主题（efThemePreview(Original)）。选择态落
+  `Theme.PickerSel`，预览态由 loop 回写 `Theme.Current`——本段不自己改
+  `Current`，避免「键路以为改了、渲染却仍是旧值」的双源。 }
+function TKeyRouteCtl.KeyThemePicker(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+var
+  LN: Integer;
+begin
+  AHandled := FState^.Theme.PickerOpen;
+  Result := 0;
+  if not AHandled then
+    Exit;
+  LN := TuiThemeCount;
+  if LN <= 0 then
+    Exit;
+  case AEv.Code of
+    kcUp:
+      FState^.Theme.PickerSel :=
+        (FState^.Theme.PickerSel + LN - 1) mod LN;
+    kcDown:
+      FState^.Theme.PickerSel :=
+        (FState^.Theme.PickerSel + 1) mod LN;
+    kcHome:
+      FState^.Theme.PickerSel := 0;
+    kcEnd:
+      FState^.Theme.PickerSel := LN - 1;
+    kcEnter:
+      begin
+        AEffects[0].Kind := efThemeCommit;
+        AEffects[0].Payload :=
+          TuiThemeName(TuiThemeAt(FState^.Theme.PickerSel));
+        FState^.Theme.PickerOpen := False;
+        Exit(1);
+      end;
+    kcEsc:
+      begin
+        AEffects[0].Kind := efThemePreview;
+        AEffects[0].Payload := FState^.Theme.Original;
+        FState^.Theme.PickerOpen := False;
+        Exit(1);
+      end;
+  else
+    Exit(0);
+  end;
+  AEffects[0].Kind := efThemePreview;
+  AEffects[0].Payload := TuiThemeName(TuiThemeAt(FState^.Theme.PickerSel));
+  Result := 1;
 end;
 
 { S45d 抽屉键路三段（重命名子模态 → 迁移子模态 → 抽屉主域）已下沉

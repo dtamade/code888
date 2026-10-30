@@ -3456,12 +3456,14 @@ begin
   CheckTrue(Pos('/', RowAsString(B, 26)) = 0, 'group header row (no slash)');
   CheckTrue(Pos('Esc', RowAsString(B, 28)) > 0, 'overlay hint row');
   CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'composer input preserved');
-  { fuzzy 过滤：h → 只剩 /help }
+  { fuzzy 过滤：hp → 只剩 /help（'h' 单字如今也命中 /theme，故用两字锁定） }
   Sess.ApplyMsg(TuiMsgTypeChar('h'), Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('p'), Fx);
   Sess.Render(B);
-  CheckTrue(Pos('help', RowAsString(B, 27)) > 0, 'filter h matches help');
-  CheckTrue(Pos('quit', RowAsString(B, 27)) = 0, 'filter h excludes quit');
-  CheckTrue(Pos('/ h', RowAsString(B, 25)) > 0, 'filter row shows input');
+  CheckTrue(Pos('help', RowAsString(B, 27)) > 0, 'filter hp matches help');
+  CheckTrue(Pos('theme', RowAsString(B, 27)) = 0, 'filter hp excludes theme');
+  CheckTrue(Pos('quit', RowAsString(B, 27)) = 0, 'filter hp excludes quit');
+  CheckTrue(Pos('/ hp', RowAsString(B, 25)) > 0, 'filter row shows input');
   { Esc 关闭 → 恢复 }
   Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   Sess.Render(B);
@@ -10534,6 +10536,89 @@ begin
   Sess.Free;
 end;
 
+{ W1 P2-165：picker 键路——↑↓/Home/End 预览、字符吞、Enter 提交、
+  Esc 还原快照（effect 由 runtime 应用，会话不自行改当前主题）。 }
+procedure TestThemePickerKeys;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MkTreeSnap('s0'));
+
+  N := Sess.ApplyMsg(TuiMsgSlashCommand('/theme'), Fx);
+  CheckEqual(0, N, 'slash opens picker with zero effect');
+  CheckTrue(Sess.State.Theme.PickerOpen, 'picker open');
+  CheckEqual('grok-night', Sess.State.Theme.Original, 'original snapshot');
+  CheckEqual(0, Sess.State.Theme.PickerSel, 'sel starts at current');
+
+  N := Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efThemePreview), 'up previews');
+  CheckEqual('tokyo-night', Fx[0].Payload, 'up wraps to last');
+  CheckEqual(4, Sess.State.Theme.PickerSel, 'up wraps sel');
+
+  N := Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efThemePreview) and
+    (Fx[0].Payload = 'grok-night'), 'home previews first');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckTrue((N = 1) and (Fx[0].Payload = 'obsidian'), 'down previews next');
+  CheckEqual(1, Sess.State.Theme.PickerSel, 'sel follows');
+
+  N := Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+  CheckEqual(0, N, 'char swallowed while picker open');
+  CheckTrue(Sess.State.Theme.PickerOpen, 'picker stays open on char');
+
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efThemePreview), 'esc previews');
+  CheckEqual('grok-night', Fx[0].Payload, 'esc restores original');
+  CheckFalse(Sess.State.Theme.PickerOpen, 'esc closes picker');
+
+  N := Sess.ApplyMsg(TuiMsgSlashCommand('/theme'), Fx);
+  CheckEqual(0, N, 'reopen picker');
+  Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efThemeCommit), 'enter commits');
+  CheckEqual('tokyo-night', Fx[0].Payload, 'enter payload last');
+  CheckTrue(Sess.State.Theme.PickerOpen = False, 'enter closes picker');
+  Sess.Free;
+end;
+
+{ W1 P2-165：热切换等价冷启动——同一文档/会话态下，热切后的整帧与
+  直接以新主题创建的会话逐格一致（防控件残留旧主题缓存）。 }
+procedure TestThemeHotSwitchMatchesColdStart;
+var
+  Hot, Cold: TuiSession;
+  BHot, BCold: TBuffer;
+  Y, X, LBad: Integer;
+begin
+  Hot := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Hot.SetSnapshot(MkTreeSnap('s0'));
+  Hot.SetTreeSessions(MkTreeMetas(3));
+  Hot.SetTheme(TuiThemeBuild(ttObsidian), 'obsidian');
+
+  Cold := TuiSession.Create(TuiThemeBuild(ttObsidian));
+  Cold.SetSnapshot(MkTreeSnap('s0'));
+  Cold.SetTreeSessions(MkTreeMetas(3));
+
+  BHot := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 40), TCell(CELL_EMPTY));
+  BCold := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 40), TCell(CELL_EMPTY));
+  Hot.Render(BHot);
+  Cold.Render(BCold);
+  LBad := 0;
+  for Y := 0 to 39 do
+    for X := 0 to 119 do
+      if not CellEquals(BHot.CellAt(X, Y)^, BCold.CellAt(X, Y)^) then
+        Inc(LBad);
+  CheckEqual(0, LBad, 'hot-switched frame equals cold start');
+  Hot.Free;
+  Cold.Free;
+  BHot.Free;
+  BCold.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -10761,6 +10846,8 @@ begin
   T.Test('settings-modal-esc-close', @TestSettingsModalEscClose);
   T.Test('settings-modal-orthogonal-search', @TestSettingsModalOrthogonalSearch);
 
+  T.Test('theme picker keys (W1)', @TestThemePickerKeys);
+  T.Test('theme hot switch equals cold start (W1)', @TestThemeHotSwitchMatchesColdStart);
   T.Test('file-pane-tab-cycle (FM-A)', @TestFilePaneTabCycle);
   T.Test('side-tab-titles (FM-A)', @TestSideTabTitles);
   T.Test('side-tab-pages (FM-A)', @TestSideTabPages);

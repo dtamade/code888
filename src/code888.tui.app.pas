@@ -28,7 +28,8 @@ uses
   code888.tui.app.view,
   code888.tui.escape,
   code888.tui.foldpersist,
-  code888.tui.port;
+  code888.tui.port,
+  code888.tui.theme;
 
 type
   { S20 todo 条目（WORKBENCH §4：runtime 待办投影；只读展示）。
@@ -139,6 +140,15 @@ type
     Sel: Integer;
     Filter: string;
   end;
+  { P2-165 主题选择器态。Current=当前生效主题的**规范名**（launch 与每次
+    预览/提交同步）；Original=打开 picker 时的生效名（Esc 还原）；PickerSel
+    = 枚举序下标（TuiThemeAt 单源）。 }
+  TTuiThemeState = record
+    Current: string;
+    Original: string;
+    PickerOpen: Boolean;
+    PickerSel: Integer;
+  end;
   { 左树导航态（SESSION-TREE.md §6）：Sel = 光标会话下标（0..Count-1，
     空表为 0，渲染以 Count=0 守卫）；Filter = 搜索框过滤串（会话侧按
     TreeFilter 重建后经 TreeCarrySel 保持，失配归零）；视口 Top 会话侧
@@ -231,6 +241,7 @@ type
     Fold: TTuiFoldState;
     Modal: TTuiModalState;
     Recent: TTuiRecentState;
+    Theme: TTuiThemeState;
     Mermaid: TTuiMermaidState;
   end;
 
@@ -308,7 +319,12 @@ type
       efRewindInfo：Payload 空 → IRewindPort.RewindUserTurns，回显计数 +
       `/rewind <n>` 用法；efRewindApply：Payload = n → RewindToTurn，
       回执（成功行/忙/越界原因）经 SetCopyHint 同一条反馈通路。 }
-    efRewindInfo, efRewindApply);
+    efRewindInfo, efRewindApply,
+    { P2-165 主题面两效果（末位追加，既有序号不动；枚举为内存序、非持久化
+      ABI）。efThemePreview：Payload=主题别名 → loop 热切换（不落盘）；
+      efThemeCommit：Payload=主题别名 → 热切换 + 写用户配置（成功/失败回执
+      经 SetCopyHint，与 /model 同一条反馈通路）。 }
+    efThemePreview, efThemeCommit);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;
@@ -347,10 +363,11 @@ type
   { T-24：tcMcps 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { T-31：tcWorkflow 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { T-32：tcRewind 末位追加（既有序号不动；parity 门测自动覆盖）。}
+  { P2-165：tcTheme 末位追加（既有序号不动；parity 门测自动覆盖）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
     tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs,
-    tcModel, tcMcps, tcWorkflow, tcRewind);
+    tcModel, tcMcps, tcWorkflow, tcRewind, tcTheme);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -505,7 +522,8 @@ begin
   else if LName = 'model' then Result := tcModel
   else if LName = 'mcps' then Result := tcMcps
   else if LName = 'workflow' then Result := tcWorkflow
-  else if LName = 'rewind' then Result := tcRewind;
+  else if LName = 'rewind' then Result := tcRewind
+  else if LName = 'theme' then Result := tcTheme;
 end;
 
 function TuiModelArgsParse(const AArgs: string; out AModel,
@@ -691,6 +709,7 @@ begin
     tcMcps: Result := '/mcps [list|status]';
     tcWorkflow: Result := '/workflow [list|status [name]|run <name>]';
     tcRewind: Result := '/rewind <n>';
+    tcTheme: Result := '/theme [list|<name>]';
     else Result := 'unknown';
   end;
 end;
@@ -717,6 +736,9 @@ begin
   Result.ScrollWheelLines := CODE888_TUI_SCROLL_WHEEL_LINES;
   Result.Tree.Sel := 0;
   Result.Tree.Filter := '';
+  { P2-165：launch 在会话创建后按配置解析终值覆写 Current；此处给可用的
+    缺省名，保证未走 launch 的单测/嵌入装配下 /theme 判据也自洽。 }
+  Result.Theme.Current := TuiThemeName(ttGrokNight);
   { K102：状态行运行时态初值——builtin + 空 items（渲染层默认全套兜底） }
   Result.StatusLine.Mode := slmBuiltin;
   Result.StatusLine.Padding := 0;
@@ -1078,6 +1100,7 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
     LEffortGiven: Boolean;
     LSub, LWorkflowName: string;
     LRewindTurn: Integer;
+    LThemeId: TTuiThemeId;
   begin
     AKeepMenu := False;
     case TuiCommandParse(ACmd) of
@@ -1200,6 +1223,34 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
         { Wave 4 刀 13：/review 开变更复核 overlay（effect 经 loop 直调
           OpenReviewDiff；session-accept 记忆命中时只开空态提示行） }
         Push(efReviewOpen, '');
+      tcTheme:
+        { P2-165：裸 /theme 开 picker（Enter=应用并保存 / Esc=还原）；
+          list 列当前+全集；具名走 commit（落盘 + 回执）。 }
+        begin
+          LArg := System.Copy(ACmd, 7, MaxInt);
+          while (System.Length(LArg) > 0) and (LArg[1] = ' ') do
+            System.Delete(LArg, 1, 1);
+          if LArg = '' then
+          begin
+            if not TuiThemeIdOfAlias(AState.Theme.Current, LThemeId) then
+              LThemeId := ttGrokNight;
+            AState.Theme.PickerSel := TuiThemeIndexOf(LThemeId);
+            AState.Theme.Original := TuiThemeName(LThemeId);
+            AState.Recent.Open := False;
+            AState.Theme.PickerOpen := True;
+          end
+          else if LArg = 'list' then
+          begin
+            LNames := 'theme: ' + AState.Theme.Current;
+            for LI2 := 0 to TuiThemeCount - 1 do
+              LNames := LNames + ' | ' + TuiThemeName(TuiThemeAt(LI2));
+            Push(efStatusNote, LNames);
+          end
+          else if TuiThemeIdOfAlias(LArg, LThemeId) then
+            Push(efThemeCommit, TuiThemeName(LThemeId))
+          else
+            Push(efStatusNote, 'usage: /theme [list|<name>]');
+        end;
       tcMemo:
         { M-memo：/memo 开备忘录 overlay（effect 经 loop 转会话 memo 控制器；
           reducer 只发效果，不持任何 memo 态——memo 态全在 memoctl 瞬态；

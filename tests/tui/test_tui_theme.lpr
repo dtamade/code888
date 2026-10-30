@@ -4,7 +4,11 @@ program test_tui_theme;
 
 uses
   nextpas.core.test,
+  nextpas.core.bytes,
+  nextpas.core.fs,
+  nextpas.core.os.env,
   nextpas.core.text.conv,
+  nextpas.core.time,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -20,6 +24,7 @@ uses
   code888.tui.session.view.panel,
   code888.tui.syntax,
   code888.tui.theme,
+  code888.tui.themeconfig,
   tuitest.rowasstring;
 
 var
@@ -1372,6 +1377,149 @@ begin
   end;
 end;
 
+{ W1 P2-165：picker 纯面——五套规范主题的计数/序/往返/描述/越界回退。 }
+procedure TestThemePickerFace;
+var
+  I: Integer;
+  Id, Got: TTuiThemeId;
+begin
+  CheckEqual(TuiThemeCount, 5, 'five canonical themes');
+  for I := 0 to TuiThemeCount - 1 do
+  begin
+    Id := TuiThemeAt(I);
+    CheckEqual(TuiThemeIndexOf(Id), I,
+      'index roundtrip (' + IntToStr(I) + ')');
+    CheckTrue(TuiThemeDescription(Id) <> '',
+      'description non-empty (' + TuiThemeName(Id) + ')');
+    CheckTrue(TuiThemeIdOfAlias(TuiThemeName(Id), Got) and (Got = Id),
+      'alias roundtrip through picker face (' + TuiThemeName(Id) + ')');
+  end;
+  CheckTrue(TuiThemeAt(-1) = ttGrokNight, 'below range falls back grok-night');
+  CheckTrue(TuiThemeAt(TuiThemeCount) = ttGrokNight,
+    'above range falls back grok-night');
+  CheckEqual(TuiThemeIndexOf(ttGrokNight), 0, 'grok-night leads the list');
+end;
+
+{ 持久化夹具：每次唯一临时 HOME，避免并发/残留互染 }
+function ThemeTestHome(const AName: string): string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-themeconf-' + AName + '-' +
+    IntToStr(GetTickCount64));
+end;
+
+{ 子串计数（断言单键重写不复制段落） }
+function CountNeedle(const ANeedle, AHay: string): Integer;
+var
+  LPos, LFrom: Integer;
+begin
+  Result := 0;
+  LFrom := 1;
+  while True do
+  begin
+    LPos := Pos(ANeedle, AHay, LFrom);
+    if LPos = 0 then
+      Break;
+    Inc(Result);
+    LFrom := LPos + System.Length(ANeedle);
+  end;
+end;
+
+{ W1 P2-165：全新 HOME 建目录 + 两次写入幂等（单键只留一处） }
+procedure TestThemePersistRoundTrip;
+var
+  LHome, LPath, LErr, LPrev, LText: string;
+  LHadPrev: Boolean;
+begin
+  LHome := ThemeTestHome('roundtrip');
+  LPath := PathJoin2(LHome, 'config.toml');
+  LHadPrev := HasEnv('CODE888_HOME');
+  LPrev := GetEnv('CODE888_HOME');
+  SetEnv('CODE888_HOME', LHome);
+  try
+    CheckEqual(LPath, TuiThemeConfigPath, 'config path under CODE888_HOME');
+    CheckTrue(TuiThemePersist('obsidian', LErr), 'fresh home write: ' + LErr);
+    CheckTrue(Exists(LPath), 'config.toml created');
+    LText := ReadFileText(LPath);
+    CheckTrue(Pos('[tui]', LText) > 0, 'tui section created');
+    CheckTrue(Pos('theme = "obsidian"', LText) > 0, 'theme value written');
+    CheckTrue(TuiThemePersist('tokyo-night', LErr), 'second write: ' + LErr);
+    LText := ReadFileText(LPath);
+    CheckTrue(Pos('theme = "tokyo-night"', LText) > 0, 'theme value replaced');
+    CheckEqual(1, CountNeedle('theme =', LText), 'single key survives rewrite');
+    CheckTrue(Pos('obsidian', LText) = 0, 'old value gone');
+  finally
+    if LHadPrev then
+      SetEnv('CODE888_HOME', LPrev)
+    else
+      UnsetEnv('CODE888_HOME');
+    RemoveAll(LHome);
+  end;
+end;
+
+{ W1 P2-165：read-modify-write 保留注释/未知键/顺序，权限保持 }
+procedure TestThemePersistKeepsLayout;
+const
+  kSeed = '# keep header' + #10 + '[tui]' + #10 +
+    'theme = "grok-night" # trailing' + #10 + 'other = 1' + #10;
+var
+  LHome, LPath, LErr, LText, LPrev: string;
+  LHadPrev: Boolean;
+begin
+  LHome := ThemeTestHome('layout');
+  LPath := PathJoin2(LHome, 'config.toml');
+  MkdirAll(LHome, PermDirDefault);
+  WriteAtomic(LPath, StringToBytes(kSeed), TFilePermission($180));
+  LHadPrev := HasEnv('CODE888_HOME');
+  LPrev := GetEnv('CODE888_HOME');
+  SetEnv('CODE888_HOME', LHome);
+  try
+    CheckTrue(TuiThemePersist('atelier', LErr), 'patch existing: ' + LErr);
+    LText := ReadFileText(LPath);
+    CheckTrue(Pos('# keep header', LText) > 0, 'comment header kept');
+    CheckTrue(Pos('other = 1', LText) > 0, 'unknown key kept');
+    CheckTrue(Pos('theme = "atelier"', LText) > 0, 'value replaced');
+    CheckEqual(1, CountNeedle('theme =', LText), 'single theme key');
+    CheckEqual(1, CountNeedle('[tui]', LText), 'single tui section');
+    CheckTrue(Stat(LPath).Permission = TFilePermission($180),
+      'file permission preserved');
+  finally
+    if LHadPrev then
+      SetEnv('CODE888_HOME', LPrev)
+    else
+      UnsetEnv('CODE888_HOME');
+    RemoveAll(LHome);
+  end;
+end;
+
+{ W1 P2-165：坏配置 fail-soft——返回 False、不改文件（不吞原内容） }
+procedure TestThemePersistBadConfig;
+const
+  kBad = '[tui' + #10 + 'theme = "grok-night"' + #10;
+var
+  LHome, LPath, LErr, LAfter, LPrev: string;
+  LHadPrev: Boolean;
+begin
+  LHome := ThemeTestHome('bad');
+  LPath := PathJoin2(LHome, 'config.toml');
+  MkdirAll(LHome, PermDirDefault);
+  WriteAtomic(LPath, StringToBytes(kBad), PermDefault);
+  LHadPrev := HasEnv('CODE888_HOME');
+  LPrev := GetEnv('CODE888_HOME');
+  SetEnv('CODE888_HOME', LHome);
+  try
+    CheckFalse(TuiThemePersist('obsidian', LErr), 'malformed config rejected');
+    CheckTrue(LErr <> '', 'failure reason reported');
+    LAfter := ReadFileText(LPath);
+    CheckEqual(kBad, LAfter, 'malformed config left untouched');
+  finally
+    if LHadPrev then
+      SetEnv('CODE888_HOME', LPrev)
+    else
+      UnsetEnv('CODE888_HOME');
+    RemoveAll(LHome);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui theme (M13 S1)');
   T.Test('theme builds (M13 S1)', @TestThemeBuild);
@@ -1463,6 +1611,10 @@ begin
   T.Test('theme alias roundtrip (G20)', @TestThemeAliasRoundtrip);
   T.Test('theme quant alert phase (G20)', @TestThemeQuantAlertPhase);
   T.Test('theme auto-custom-preview (G20)', @TestThemeAutoCustomPreview);
+  T.Test('theme picker face (W1)', @TestThemePickerFace);
+  T.Test('theme persist roundtrip (W1)', @TestThemePersistRoundTrip);
+  T.Test('theme persist keeps layout (W1)', @TestThemePersistKeepsLayout);
+  T.Test('theme persist bad config (W1)', @TestThemePersistBadConfig);
   T.Test('file-git-colors (FM-K)', @TestFileGitColors);
 
   if not T.Run then

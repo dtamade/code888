@@ -430,6 +430,9 @@ begin
       Th := TuiThemeBuild(LPres.ThemeId);
       Sess := TuiSession.Create(Th);
       try
+        { P2-165：把配置解析终值的规范别名回写会话态（picker 行首标记 /
+          持久化回执都读 State.Theme.Current；控件已按 Th 构造，等价换装）。 }
+        Sess.SetTheme(Th, LPres.ThemeName);
   { 呈现设置取缺省（nil 等价）；运行时装配经不透明桥，不直读 config }
   { 呈现配置装配面（t13r）：config `clipboard` + `status_line*` 六键一次
     灌齐。此前此处逐条写死（csAuto / '' / 缺省间隔 / 状态行压根不碰），而

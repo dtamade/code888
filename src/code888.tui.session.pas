@@ -125,6 +125,8 @@ uses
   code888.tui.session.view.coord,
   code888.tui.session.view.fold,
   code888.tui.session.view.frame,
+  { P2-165：主题选择器绘制段（view.modal 同单元，picker 外壳同形）。 }
+  code888.tui.session.view.modal,
   { S45m：`view.confirm` 与 `view.panel` 两条已随帧段绘制面下沉
     `code888.tui.session.frame` 而在本类零引用（`tools/dead_uses.py`
     实测 0/7 与 0/17 命中），故摘除——留着的 `uses` 死条目会让下一次
@@ -503,6 +505,8 @@ type
     procedure RenderSlashOverlay(ABuf: TBuffer; const ALayout: TSessionLayout);
     { L4 窄屏抽屉覆盖层（dim + ModalGeom 左钉盒 + 树内容复用；布局不动） }
     procedure RenderDrawer(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { P2-165 主题选择器覆盖层（模态同形；选中行实时预览由 loop 热切换）。 }
+    procedure RenderThemePicker(ABuf: TBuffer; const ALayout: TSessionLayout);
     { S26 picker 小写列缓存重建（FPicker.Metas 全量变更后调用；等长同步） }
     procedure RebuildPickerLowerCache;
   public
@@ -517,6 +521,12 @@ type
       AValue = canonical 词（'auto'/'on'/'off'；非法回退 auto）。 }
     procedure ApplyRenderMermaid(const AValue: string);
     function RenderMermaidMode: TSessionRenderMermaid;
+
+    { P2-165 热切换唯一会话写点：换 FTheme、同步 composer 文本/占位样式、
+      把新主题转发给十个自持主题的控件，并回写 `State.Theme.Current`
+      （规范别名；picker 行首标记与落盘回执都读它）。AName 由调用方保证
+      已是 `TuiThemeName` 规范名。 }
+    procedure SetTheme(const ATheme: TSessionTheme; const AName: string);
 
     { K102：瞬态反馈前插段写点提升 public——loop 的 efStatusNote 消费入口
       （/status 切换反馈），与刀 38 ApplyRenderMermaid 同构；复制（刀 50
@@ -2461,6 +2471,29 @@ begin
   FClipOpCtl.SetHint(AHint);
 end;
 
+{ P2-165：热切换唯一会话写点（loop 经 `TTuiLoop.SetTheme` 转调）。
+  控件自持的 FTheme 是构造期值拷贝，必须逐个换装；渲染缓存（loop）由
+  调用方 RequestRedraw 作废。composer 的文本/占位样式也随主题重算，
+  否则输入区是整屏唯一还停在旧主题的表面。 }
+procedure TuiSession.SetTheme(const ATheme: TSessionTheme; const AName: string);
+begin
+  FTheme := ATheme;
+  FState.Theme.Current := AName;
+  FEditor.WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface));
+  FEditor.WithPlaceholderStyle(StyleFgBg(FTheme.Dim, FTheme.Surface));
+  FPickerCtl.SetTheme(FTheme);
+  FTreeCtl.SetTheme(FTheme);
+  FEditorCtl.SetTheme(FTheme);
+  FFilePaneCtl.SetTheme(FTheme);
+  FNodeModalCtl.SetTheme(FTheme);
+  FCompletionCtl.SetTheme(FTheme);
+  FReviewCtl.SetTheme(FTheme);
+  if FMemoCtl <> nil then
+    FMemoCtl.SetTheme(FTheme);
+  FSubviewCtl.SetTheme(FTheme);
+  FStatusBarCtl.SetTheme(FTheme);
+end;
+
 function TuiSession.GetClipboardMethod: TClipboardMethod;
 begin
   Result := FClipOpCtl.Method;
@@ -3363,10 +3396,21 @@ begin
   FDrawerErase := TRect.Make(LG.X, LG.Y, LG.BoxW, LG.BoxH);
 end;
 
+{ P2-165：主题选择器覆盖层（绘制单源 view.modal；本方法只取态）。 }
+procedure TuiSession.RenderThemePicker(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
+  SessionViewThemePickerRender(ABuf, ALayout, FState.Theme.PickerSel,
+    FState.Theme.Current, FTheme);
+end;
+
 procedure TuiSession.FrameOverlaysCb(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
-  if FState.Modal.Root <> '' then
+  { 主题 picker 是最近一次打开的模态（键路也置于抽屉之前），绘制同序。 }
+  if FState.Theme.PickerOpen then
+    RenderThemePicker(ABuf, ALayout)
+  else if FState.Modal.Root <> '' then
     RenderModal(ABuf, ALayout)
   else if FState.Recent.Open then
     RenderRecentPicker(ABuf, ALayout)

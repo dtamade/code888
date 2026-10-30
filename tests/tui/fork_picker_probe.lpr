@@ -51,6 +51,7 @@ var
   Fx: array[0..3] of TTuiEffect;
   I, N: Integer;
   NewId: string;
+  Proof: string;
 begin
   Home := PathJoin2(GetTempDir, 'code888-probe-fork-' + IntToStr(Random(1000000)));
   WKey := '/ws/probefork';
@@ -90,7 +91,7 @@ begin
       Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
       Check(Sess.State.Modal.ForkOpen, 'fork-open');
       Check(Sess.ModalForkCandidateCountForTest = 3, 'fork-rows');
-      WriteLn('fork-picker-open rows=3 first=m3');
+      Proof := Proof + 'fork-picker-open rows=3 first=m3' + #10;
       { --- fork run：在 m1 处分叉（↓↓ 到最旧；子会话 1 条消息，与 pf/px
         任一比都有差异行，后续 cross 选首候选即有 rows>0，不依赖候选序） --- }
       Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
@@ -113,7 +114,7 @@ begin
       finally
         Dst.Free;
       end;
-      WriteLn('fork-run new-id-differs parent-linked');
+      Proof := Proof + 'fork-run new-id-differs parent-linked' + #10;
       { --- cross picker：↓×7 选 xdiff(7) → Enter（P3-bptui 后移一位） --- }
       Check(Sess.ModalOpenRoot('m1'), 'modal-reopen');
       for I := 1 to 7 do
@@ -123,12 +124,14 @@ begin
       Check(Sess.State.Modal.XOpen, 'cross-open');
       N := Sess.ModalCrossCandidateCountForTest;
       Check(N = 2, 'cross-cands');
-      WriteLn('cross-picker-open cands=2');
+      Proof := Proof + 'cross-picker-open cands=2' + #10;
       { --- cross result：Enter 出结果行 --- }
       Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
       Check(Sess.State.Modal.XResult, 'cross-result');
       Check(Sess.ModalCrossItemCountForTest > 0, 'cross-rows');
-      WriteLn('cross-result-built rows>0');
+      Proof := Proof + 'cross-result-built rows>0' + #10;
+      { 原子输出：分段打印会在 fork 落盘停顿处被快照稳定采样截断（假漂移）。 }
+      Write(Proof);
     finally
       Sess.Free;
       B.Free;

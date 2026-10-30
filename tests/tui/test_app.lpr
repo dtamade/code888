@@ -942,6 +942,44 @@ begin
   CheckEqual(1, St.Tree.Sel, 'nav tree apply');
 end;
 
+{ W1 P2-165：/theme 命令面——解析、裸命令开 picker（零 effect）、
+  list 列五套规范名、带名直发 commit、坏名回用法。 }
+procedure TestThemeSlash;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  CheckTrue(TuiCommandParse('/theme') = tcTheme, 'theme parsed');
+  CheckTrue(TuiCommandParse('/theme list') = tcTheme, 'theme list parsed');
+  CheckTrue(TuiCommandParse('/theme obsidian') = tcTheme, 'theme name parsed');
+  CheckEqual('/theme [list|<name>]', TuiCommandName(tcTheme), 'theme name');
+
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/theme'), Fx);
+  CheckEqual(0, N, 'bare /theme opens picker without effect');
+  CheckTrue(St.Theme.PickerOpen, 'picker open');
+  CheckEqual('grok-night', St.Theme.Original, 'original snapshot is default');
+  CheckEqual(0, St.Theme.PickerSel, 'selection starts at current');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/theme list'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'theme list note');
+  CheckEqual('theme: grok-night | grok-night | obsidian | atelier | ' +
+    'catppuccin-mocha | tokyo-night', Fx[0].Payload, 'theme list payload');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/theme tokyo-night'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efThemeCommit), 'theme commit effect');
+  CheckEqual('tokyo-night', Fx[0].Payload, 'commit canonical name');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/theme mocha'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efThemeCommit), 'alias resolves');
+  CheckEqual('catppuccin-mocha', Fx[0].Payload, 'alias canonicalized');
+
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/theme bogus'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efStatusNote), 'bad name usage note');
+  CheckTrue(Pos('usage: /theme', Fx[0].Payload) > 0, 'usage text');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui app (M13 S7)');
   T.Test('layout three band (M13 S7)', @TestLayout);
@@ -964,6 +1002,7 @@ begin
   T.Test('type dispatch (M13 S7)', @TestDispatchType);
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);
+  T.Test('theme slash (W1)', @TestThemeSlash);
   T.Test('escape modal over task (wave4 knife13)', @TestEscapeModalOverTask);
   T.Test('escape task over composer (wave4 knife13)', @TestEscapeTaskOverComposer);
   T.Test('escape composer and none (wave4 knife13)', @TestEscapeComposerAndNone);

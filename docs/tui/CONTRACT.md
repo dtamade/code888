@@ -3278,6 +3278,77 @@ EditorSignatureFormat(AName, AParams, AParamIndex): string
   相、`NeedsAnimationFrame` fade/blink 期间 True、800ms 与 follow 后 False）。
 - `test_loop`：`fade frame gate`（状态 idle 仅 fade 也要求重绘；动画请求在飞时轮询
   落 66ms；窗口过后回落 2000ms）。
+## 55. W1 P2-165 主题选择器与持久化（2026-10-30 落地；§54 后追加，只增不改旧节）
+
+**A. 命令面（`code888.tui.app`）**
+
+| 输入 | 行为 | effect |
+|---|---|---|
+| `/theme` | 打开选择器：`Theme.PickerOpen=True`、`Theme.Original=当前规范名`、`PickerSel=当前序号`；关 recent | 0 条（UI 私有态） |
+| `/theme list` | 状态注记 `theme: <当前> \| <五套规范名>` | `efStatusNote` |
+| `/theme <alias>` | 别名经 `TuiThemeIdOfAlias` 归一为规范名 | `efThemeCommit`（载荷 = 规范名） |
+| `/theme <bad>` | 用法提示 `usage: /theme [list\|<name>]` | `efStatusNote` |
+
+`tcTheme` 为 `TTuiCommand` 末位追加，命令名 `/theme [list|<name>]`；slash 表
+`/theme` 落 `sgSettings`（图标 `◐`，描述「主题」），表/枚举 parity 门测覆盖。
+
+**B. effect 与热切换（`code888.tui.loop`）**
+
+- `efThemePreview`：仅内存切换（picker 移动/`Esc` 还原），不写配置。
+- `efThemeCommit`：内存切换 + `TuiThemePersist` 落盘；成功状态行 `theme: <name> 已保存`，
+  失败 `theme: 内存已切换，保存失败（<原因>）`（fail-soft，不阻断 UI）。
+- 两 effect 在 `EffectToPort` nil-port 早退**之前**消化：无 runtime port 也可切主题。
+- 唯一写点 `TuiAppLoop.SetTheme(name)`：`TuiThemeIdOfAlias` 拒绝坏名 → 重建
+  `FTheme` → `TTuiSession.SetTheme` → `TLoopRenderCache.RequestRedraw`。
+- `TTuiSession.SetTheme(theme,name)` 同步 `FState.Theme.Current`、编辑器正文/占位样式
+  与十个控件（picker/tree/editor/filepane/nodemodal/completion/review/memo/subview/
+  statusbar）的主题引用；`TEditorPageCtl` 另重建选项样式缓存并置脏。
+- launch 在会话创建后立即 `Sess.SetTheme(Th, LPres.ThemeName)`，保证 `Current`
+  与解析终值（config/env/CLI）一致。
+
+**C. 选择器（`session.view.modal` + `session.keyroute`）**
+
+- 覆盖层优先级：theme picker 先于通用 modal；键路在 node modal 之后、通用 picker
+  之前独占（开时吞掉全部键，含可打印字符，不落 composer）。
+- 键位：`↑/↓` 环形移动、`Home/End` 首尾、`Enter` 提交并关闭、`Esc` 预览原主题并关闭；
+  每次移动发一条 `efThemePreview`。
+- 渲染：宽 `min(56, 滚动区宽)`、高至多 9 行；标题 ` theme · 选择并保存`；每套主题
+  `●/○ <规范名> <描述>`（名 17 列对齐）；末行 `  预览  <TuiThemePreviewText>`；
+  页脚 ` Enter=应用并保存   Esc=还原 `；超行走 `ModalListTop` + 滚动条。
+
+**D. 持久化（新单元 `code888.tui.themeconfig`）**
+
+- 路径：`TuiThemeConfigPath = <Code888Home>/config.toml`（`CODE888_HOME` 优先，
+  缺省 `~/.code888`）。
+- `TuiThemePersist(name, err)`：空名拒绝；文件存在则取原权限 + 读原文，缺失则
+  `MkdirAll(<Code888Home>)`；经 core `TomlSetStringValue(text,'tui.theme',name,…)`
+  span 级补丁（保留注释/键序/CRLF），`WriteAtomic` 原子写回原权限；解析失败或异常
+  → 返回 False + 原因，**原文件不动**。
+- core 能力登记：`scripts/core-required-symbols.txt` 记 `nextpas.core.toml` +
+  `TomlSetStringValue`（core `0860eb14e3`，span 级单键替换/插入）。
+- 环境变量 `CODE888_TUI__THEME` 仍按既有优先级覆盖启动终值；持久化只写配置文件。
+
+**E. 主题纯面（`code888.tui.theme`）**
+
+`TuiThemeCount`（5）、`TuiThemeAt(i)`（越界回 `ttGrokNight`）、`TuiThemeIndexOf(id)`、
+`TuiThemeDescription(id)`（中文一句）；与既有 `TuiThemeName`/`TuiThemeIdOfAlias` 同源。
+
+**F. 门测**
+
+- `test_tui_theme`：picker 纯面（计数/序/往返/描述/越界）+ 持久化（全新 HOME 建目录、
+  二次写单键不复制、注释/未知键/权限保留、坏 TOML fail-soft 不改文件）。
+- `test_app`：`/theme` 解析与四种输入 effect（裸开 picker 零 effect、list 精确载荷、
+  别名胜出、坏名用法）。
+- `test_tui_session`：picker 键路（↑ 回绕、Home/End、↓、字符吞、Esc 还原/关闭、
+  Enter 提交/关闭）+ 热切换整帧与「新主题冷启动」逐格一致（120×40 全缓冲）。
+- `test_slash`：命令表 23 条与枚举 parity、`/theme` 组/描述。
+- PTY 59 场景零副作用（未开 picker 时逐字节不变）由 `check-tui-pty` 覆盖。
+
+**G. 已知边界**
+
+- 选择器不提供搜索过滤；预览行只显示当前选中一套配色，不逐行着色。
+- `tui.theme=auto` 非选择器条目（自动检测仍只在启动解析链）。
+- 坏 TOML 配置下不尝试修复/覆盖，只 fail-soft。
 
 ---
 

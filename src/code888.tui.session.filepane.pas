@@ -52,6 +52,8 @@ type
   TFilePaneCtl = class
   public
     constructor Create(const ATheme: TSessionTheme);
+    { P2-165 热切换：页签/树/预览渲染配色换装。 }
+    procedure SetTheme(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { ── 数据面（loop/桥注入；首帧默认 tabFiles）── }
@@ -187,6 +189,11 @@ begin
   FSourceDir := nil;
   FBase := '';
   FRect := Default(TRect);
+end;
+
+procedure TFilePaneCtl.SetTheme(const ATheme: TSessionTheme);
+begin
+  FTheme := ATheme;
 end;
 
 destructor TFilePaneCtl.Destroy;

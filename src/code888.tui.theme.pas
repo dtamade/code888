@@ -206,6 +206,12 @@ function TuiThemePreviewText(const ATheme: TTuiTheme): string;
   （auto 非具体主题，由调用方经 TuiThemeAuto 解析，不存盘为 Id）。 }
 function TuiThemeName(AId: TTuiThemeId): string;
 function TuiThemeIdOfAlias(const AName: string; out AId: TTuiThemeId): Boolean;
+{ P2-165：选择器枚举面（顺序 = 枚举顺序；picker 与 /theme list 共用）。
+  Count/At/IndexOf 是纯索引运算；Description 是菜单一行说明。 }
+function TuiThemeCount: Integer; inline;
+function TuiThemeAt(AIndex: Integer): TTuiThemeId;
+function TuiThemeIndexOf(AId: TTuiThemeId): Integer;
+function TuiThemeDescription(AId: TTuiThemeId): string;
 { G20 QuantGate 告警阶段纯文本（真彩回空；256/16/Unknown 回弱终端告警串；
   只产文本，渲染不变；强制阶段等 G26 后补刀）。 }
 function ThemeQuantAlertText(ALevel: TTermColorLevel): string;
@@ -1307,6 +1313,34 @@ begin
     Exit(True);
   end;
   Result := False;
+end;
+
+function TuiThemeCount: Integer;
+begin
+  Result := Ord(High(TTuiThemeId)) - Ord(Low(TTuiThemeId)) + 1;
+end;
+
+function TuiThemeAt(AIndex: Integer): TTuiThemeId;
+begin
+  if (AIndex < 0) or (AIndex >= TuiThemeCount) then
+    Exit(ttGrokNight);
+  Result := TTuiThemeId(Ord(Low(TTuiThemeId)) + AIndex);
+end;
+
+function TuiThemeIndexOf(AId: TTuiThemeId): Integer;
+begin
+  Result := Ord(AId) - Ord(Low(TTuiThemeId));
+end;
+
+function TuiThemeDescription(AId: TTuiThemeId): string;
+begin
+  case AId of
+    ttGrokNight: Result := '深蓝夜色';
+    ttObsidian: Result := '石墨中性';
+    ttAtelier: Result := '暖褐工坊';
+    ttCatppuccinMocha: Result := '柔和暖灰';
+    ttTokyoNight: Result := '东京霓虹';
+  end;
 end;
 
 function ThemeQuantAlertText(ALevel: TTermColorLevel): string;
