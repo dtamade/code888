@@ -38,6 +38,10 @@
 - `scripts/run-pty-scenes.sh`（tmux harness，任一红即停指名场景；捕获为
   0.5s 单拍 + **缺针重捕**（250ms 步进至多 4 次）——共享机负载下启动空帧曾致
   2/59 假红（W7 实测，同场景隔离 3/3 绿），重捕只在会判红时多等，正常时序不变）。
+- `scripts/check-tui-snapshots.sh` / `scripts/run-pty-scenes.sh`：`tmux new-session`
+  必须带 `-c "$ROOT"` 固定会话工作目录——tmux 缺省沿用 server cwd（本机常驻
+  server 在主仓），worktree 门会误跑主仓 `build/bin/*`（R879 收口实测：旧脚本
+  在 landing worktree 实际执行主仓探针）。
 - `e2e/pty_scene_latency.py` + `make pty-latency`（§4.4 端到端延迟量测单源；
   缺省编辑器四场景 ×5 轮；`editor-type` 带 300ms 粗阈（≈4× 实测中位，只挡
   灾难级放大；真 p50/p99 门在探针内），其余场景量测非门、数字回写 PERFORMANCE §4.4）。

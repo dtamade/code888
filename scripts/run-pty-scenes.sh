@@ -33,7 +33,8 @@ run_scene() {
   [ -n "$ROWS" ] || ROWS=40
   [ -n "$CMD" ] || CMD='printf "pty-probe\n"; sleep 2'
   SESS="pty-$(echo "$NAME" | tr -c 'a-z0-9' '-')-$$"
-  tmux new-session -d -x "$COLS" -y "$ROWS" -s "$SESS" "bash -c '$CMD'" 2>/dev/null
+  # -c "$ROOT"：tmux 缺省用 server cwd（常是主仓），worktree 门会跑错树二进制。
+  tmux new-session -d -c "$ROOT" -x "$COLS" -y "$ROWS" -s "$SESS" "bash -c '$CMD'" 2>/dev/null
   sleep 0.5
   if [ -n "$RSTR" ]; then
     RW=$(echo "$RSTR" | cut -dx -f1)
