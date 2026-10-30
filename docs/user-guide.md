@@ -133,6 +133,29 @@ make install DESTDIR="$stage" PREFIX=/usr/local
 rm -rf "$stage"
 ```
 
+### 5.2 编辑页快捷键（TUI 右栏）
+
+| 键 | 行为 |
+|---|---|
+| `Ctrl+Space` | 手动打开补全（空前缀也开，清除 Esc 抑制） |
+| 直接输入 | 标识符前缀 ≥2 字符自动开补全；`CODE888_TUI_EDIT_COMPLETE_AUTO=0` 关闭自动开 |
+| `↑` `↓` / `Ctrl+N` `Ctrl+P` | 弹层内移动选中（环形） |
+| `PgUp` `PgDn` | 弹层内按页移动 |
+| `Tab` `Enter` | 接受选中候选（整文替换，单撤销步） |
+| `Esc` | 只关弹层；同一 token 不再自动重开，直到 token 变化或再按 `Ctrl+Space` |
+| `←` `→` `Home` `End` `Ctrl+A` | 先关弹层，再走原移动/选择语义 |
+| `Ctrl+Home` `Ctrl+End` | 跳到文档首/尾 |
+| `Ctrl+Shift+Home` `Ctrl+Shift+End` | 扩选到文档首/尾 |
+| `Ctrl+←` `Ctrl+→` | 按词左/右移 |
+| `Ctrl+Shift+←` `Ctrl+Shift+→` | 按词扩选 |
+| `Ctrl+Backspace` `Ctrl+Delete` | 删前/后一个词 |
+| 鼠标滚轮 / 左键 | 弹层内滚选中；点行 = 选中并接受；点外部 = 关闭 |
+
+补全候选来自 Pascal 关键字与当前文件词（以 caret 为中心最多 256 KiB 窗口，
+最多 200 条）。弹层内右列标注来源（`关键字` / `本文件`）。参数提示在 caret
+位于 `Name(` 内且本文件能解析到声明时显示在页脚；只读文件接受候选会被拒绝并
+提示。
+
 ## 6. 限制与安全默认
 
 - 无公网 LLM 默认 CI；真 provider（OpenAI/Anthropic 协议）已支持但需自配

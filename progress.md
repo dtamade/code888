@@ -12980,3 +12980,28 @@
   - 渲染级零差异：`make check-tui-snapshots` **59/59**、`make check-tui-pty` **59/59**（日志 `build/logs/r876-tui-gates.log`）；`make code888` 绿（`code888 0.1.0 (phase6)`，增量指纹命中去重编译）。
 - 结论：P2-170 DoD 达成——键值进入 schema/env/文档单源，解析终值经唯一写点首帧前注入；关态与既有启动在 59 场景快照 + 59 PTY 场景上逐字节一致；同进程重复启动不残留。无遗留缺陷。
 - 下一步：P2 回收立项余下八项按序（P2-161 UDS 事件流长连接 / P2-162 mermaid 真 worker / P2-163 终端 doctor fix / P2-164 诊断产品面 / P2-165 主题选择器 / P2-166 roster / P2-167 折叠 Warn / P2-168 `CoordPruneFinished` / P2-169 动效消费面），一次一刀；`CHANGELOG.md` 按文件头约定仍不滚动（main 直接提交，合并/ G28 总验收时统一重滚）。
+## R877 E5 编辑器智能层：补全弹层 + 参数提示 + 光标/选区补全
+
+- 时间：开始 2026-10-30 09:05；结束 2026-10-30 13:30（CST）。
+- 目标：按用户「编辑器要自动完成/提示/选择/光标处理，一切按最高标准」落地 E5——纯补全引擎 + 页内弹层 + 参数提示 + `Ctrl+Home/End`，并把 256 KiB 自动开面压进预算。
+- 改动（app 仓；**core 零改动**；worktree `.grok/worktrees/projects-code888/editor-intelligence`，分支 `feat/tui-editor-intelligence-20261030`，base `bf8ba4bb`（变基前 7d49b9f8））：
+  - 新 `src/code888.tui.editor.complete.pas`（1114 行）：`TEditorCompletionKind/Entry/Token`；`EditorCompletionTokenAt`（标识符回溯）；`ScoreSpan`（精确前缀 `10000-len` > CI 前缀 `8000-len` > 子序列 `200+100/命中+40 首+25 词界+15 连续(≤3)−2/跳跃(≤50)`，单字符不做模糊）；`ScorePrefixSpan`（缓冲扫描只认前缀）；`EditorCompletionCollect`（83 关键字 + caret 居中 256 KiB 窗口按行边界对齐、词长 2..64、跳过 caret token、首字符预筛、4096 槽区间去重、排序去重截断 200）；`EditorCompletionFilter`（快照内模糊重排）；`EditorCompletionApply`（`[Start,Start+Len)` 替换）；`EditorSignatureContext/Params/Format`（跳过字符串/注释、括号栈 64、顶层逗号计序号；声明空白折叠；`Name(params) · i/n`）。
+  - `src/code888.tui.session.editor.pas`（+718）：弹层状态（开/源快照/选中/start/len/prefix/抑制 token/revision/锚点/盒矩形/可见行/滚动顶）+ `CompKey`（Esc 抑制、`↑↓`/`Ctrl+N/P`、`PgUp/PgDn`、`Tab/Enter` 接受、`←/→/Home/End/Ctrl+A` 先关、可打印/退格委派后刷新）+ `CompAfterEdit`（前缀延伸走快照过滤，缩短/revision 变则重扫）+ `CompAccept`（`ApplyText` 单撤销；只读拒改带页脚提示）+ `CompRender`（≤60 列 ×≤8+2 行、caret 下方翻上、`ModalListTop`、边框/标题/来源列/滚动条、覆盖行失效）+ 鼠标（滚轮移选中、点行接受、点外关闭）+ 页脚参数提示与键提示优先级；`Ctrl+Space` 手动开面；`CODE888_TUI_EDIT_COMPLETE_AUTO=0` 关自动。
+  - `src/code888.tui.editor.filestate.pas`（+69）：`ApplyText`（只读拒改 + `ReplaceContent` 单撤销）、`CaretWindow`（caret 居中窗口切片）；`KeyOp` 增 `Ctrl+Home/End` 与 `Ctrl+Shift+Home/End`（扩选到 0/EOF）。
+  - `tests/tui/test_editor.lpr`（+397）：+3 腿（纯 / 页 / 词移动），修 `select-to-bof` 期望；纯腿含 2100 词饱和去重。
+  - `probes/e5t4_completion_perf_probe.lpr`（279 行）：自动开面/过滤/关闭键路三门 + 手动开面/裸扫描报告项；门禁口径 p50（可抢占宿主，200 样本 p99 取第 2 慢样本）。
+  - `Makefile`：新增 `e5t4-completion-probe` 目标（`$(FPC_FLAGS)` + `CODE888_SRC_ALL` 闭包，与 E3 探针同口径，产物进 `build/bin/`）。
+- 验证：
+  - `build/bin/test_editor` **71 passed / 0 failed / 0 skipped**。
+  - `build/bin/e5t4_completion_perf_probe` **VERDICT: PASS**：自动开面 p50 **1.36–1.38 ms**（p90 1.44、p99 1.5–1.7，预算 1.5）、过滤 p50 123 µs ≤300、关闭键路 0 ≤10；手动开面 2.9 ms、裸扫描地板 0.9 ms（报告项）。变基 main `bf8ba4bb` 后经 `make e5t4-completion-probe` 复跑：p50 **1332 µs** / 过滤 **119 µs** / 关闭键路 **0 µs**，仍 PASS。
+  - `FULL=1 make test` **72 套件 3406 passed / 0 failed / 6 skipped，rc=0**（变基 main `bf8ba4bb` 后；日志 `build/logs/e5-rebase-full-test-20261030b.log`；6 = `test_http` DEFERRED）。首跑 `build/logs/e5-rebase-full-test-20261030.log` 在 `runtimeport`「model selection bridge」计时腿 14ms > 10ms 红——`test_loop` 隔离复跑 119/0/0 ×2 不复现，判共享机负载抖动；全量复跑绿。
+  - `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2800 registered=2800 unregistered=0 expired=0 dead=0）；`make check-duplication` 首红 → 修后 rc=0；`make docs-check` PASS；`make check-tui-snapshots` **59/59**；`make check-tui-pty` **59/59**。
+- 执行期订正与发现：
+  - **自动开面超预算的根因链**（p99 6.4 ms → p50 1.37 ms）：逐词 `System.Copy` → 指针评分；逐字节函数调用 → 字符类查表；`CiHash/CiEqual` 走 ansistring 参数 → 每词一次受管临时 + 异常帧（callgrind `fpc_pushexceptaddr` 1.79M 次）→ 改区间哈希 + `Ptr/Len` 比较；缓冲扫描的逐词子序列模糊不可承受 → 前缀专用评分；8 字节混合哈希实验因编译器拒绝内联反而 3.1 ms，已回退。
+  - **去重集合容量语义**：缩到 1024 槽后空前缀手动开面 3.8 ms → 53 ms（半载 512 < 673 个不同词 → 重复候选灌到 8700 条再排序）；回 4096 槽并把「表满」从「照收」改「按已见丢弃」，手动开面回到 2.9 ms，排序集有界。
+  - **W2a 冻结红**：编辑页调 `FEd.LineStartByte` 被判第二套行取面 → 改 `CaretByte − token 长`（行前缀以 caret 结尾，O(1)），`check-duplication` rc=0。
+  - **快照首轮 11 红**：`layout_rect_probe`/`editor_probe`/`fork_picker_probe` 未编（与 R874 同类），补编后 59/59。
+  - **allowlist 重生成 +7 边**：新单元 3 边（core `base`/`text.ascii`/`text.conv`）+ `session.editor → editor.complete`/`modal` 等。
+- 结论：E5 全项落地（T1 纯引擎 / T2 弹层 / T3 光标与词移动 / T4 文档门禁），自动开面进入预算；无 core 改动、无 RTL。
+- 文档：`docs/plans/tui-editor-intelligence.md`（状态/D4/§4.1/§5）、`docs/tui/CONTRACT.md` §53、`docs/user-guide.md` §5.2、`docs/plans/tui-allowlist.md`、`scripts/module-allowlist.txt`。CHANGELOG 不滚动（文件头约定合并后重滚）。
+- 下一步：等用户确认后合并 `feat/tui-editor-intelligence-20261030` 到 main；worktree 保留待确认删除。

@@ -787,6 +787,11 @@ e3t8-decor-probe: dirs check-core
 e3t9-paste-probe: dirs check-core
 	sh scripts/compile-pas.sh e3t9_paste_probe $(BIN_DIR)/e3t9_paste_probe probes/e3t9_paste_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
+# E5-T4 补全热路径证据探针（自动开面 p50 ≤1500µs / 过滤 ≤300µs / 关闭键路
+# ≤10µs；判据与测法见 probes/e5t4_completion_perf_probe.lpr 头注）。
+e5t4-completion-probe: dirs check-core
+	sh scripts/compile-pas.sh e5t4_completion_perf_probe $(BIN_DIR)/e5t4_completion_perf_probe probes/e5t4_completion_perf_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
 # G26 — PTY 快照逐字节比对（59 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
 	sh scripts/check-tui-snapshots.sh

@@ -1679,6 +1679,9 @@ code888.tui.complete	nextpas.core.fs.base	baseline	-
 code888.tui.complete	nextpas.core.text.conv	baseline	-
 code888.tui.complete	nextpas.core.thread.intf	baseline	-
 code888.tui.dirty	nextpas.core.tui.buffer	baseline	-
+code888.tui.editor.complete	nextpas.core.base	baseline	-
+code888.tui.editor.complete	nextpas.core.text.ascii	baseline	-
+code888.tui.editor.complete	nextpas.core.text.conv	baseline	-
 code888.tui.editor.doc	code888.version	baseline	-
 code888.tui.editor.filestate	code888.tui.editor.doc	baseline	-
 code888.tui.editor.filestate	code888.tui.editor.find	baseline	-
@@ -2199,11 +2202,13 @@ code888.tui.session.derive	nextpas.core.json.types	baseline	-
 code888.tui.session.derive	nextpas.core.json.value	baseline	-
 code888.tui.session.derive	nextpas.core.text.conv	baseline	-
 code888.tui.session.editor	code888.tui.app	baseline	-
+code888.tui.session.editor	code888.tui.editor.complete	baseline	-
 code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.filestate	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-
 code888.tui.session.editor	code888.tui.editor.options	baseline	-
 code888.tui.session.editor	code888.tui.layout	baseline	-
+code888.tui.session.editor	code888.tui.modal	baseline	-
 code888.tui.session.editor	code888.tui.port	baseline	-
 code888.tui.session.editor	code888.tui.render	baseline	-
 code888.tui.session.editor	code888.tui.rowrender	baseline	-
@@ -2213,9 +2218,11 @@ code888.tui.session.editor	code888.tui.syntax	baseline	-
 code888.tui.session.editor	code888.tui.theme	baseline	-
 code888.tui.session.editor	code888.version	baseline	-
 code888.tui.session.editor	nextpas.core.os.env	baseline	-
+code888.tui.session.editor	nextpas.core.text.ascii	baseline	-
 code888.tui.session.editor	nextpas.core.text.conv	baseline	-
 code888.tui.session.editor	nextpas.core.text.grapheme	baseline	-
 code888.tui.session.editor	nextpas.core.text.utf8	baseline	-
+code888.tui.session.editor	nextpas.core.text.width	baseline	-
 code888.tui.session.editor	nextpas.core.tui.base	baseline	-
 code888.tui.session.editor	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.editor	nextpas.core.tui.event	baseline	-

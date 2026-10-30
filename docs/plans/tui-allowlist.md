@@ -97,4 +97,5 @@
 - `feature` 增补：`code888.tui.editor.highlight`（E-EDITOR2 E-T2 两阶段高亮装配纯面：首屏 `tui.syntax.TokenizeLine` + 文档域异步升级；实测 uses `code888.version` + `code888.tui.syntax` + core `tui.widget.input_editor`/`tui.widget.syntax`）
 - `feature` 增补：`code888.tui.editor.paste`（E-EDITOR E-T4 大粘贴占位纯面：阈值 + 占位构造 + 提交展开；实测 uses 仅 `code888.version`，零 I/O）
 - `feature` 增补：`code888.tui.editor.options`（E4 编辑器可定制层纯选项单元：`TTuiEditorOptions` + 默认/归一/钳制/颜色解析，区间常量与 `version`/`selection` 单源对齐；实测 uses `code888.tui.selection` + core `text`/`tui.base`/`tui.color`，零 I/O；供 `tui.launch` 解析装配与 `tui.session.editor` 消费）
+- `feature` 增补：`code888.tui.editor.complete`（E5 编辑智能纯单元：token 判定 + 前缀/CI/模糊评分 + 缓冲扫描/快照过滤 + 替换区间 + 参数提示解析；实测 uses core `base`/`text.ascii`/`text.conv`，零 I/O 零线程；供 `tui.session.editor` 弹层与页脚参数提示消费）
 - T7 深用守卫（`check-modules.sh` 失败码 `T7-EDITOR-DEEP`）：`tui.editor.*` 家族禁 `workspace.git`/`provider.*`/`runtime.*` 深依赖，R27 实测零命中已锁死；判据 `grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出（见 `docs/remediation.md` T7「禁 workspace.git 实现/深引 runtime/provider http」）

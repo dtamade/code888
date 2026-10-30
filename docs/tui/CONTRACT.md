@@ -3123,6 +3123,97 @@ MiB 级），重开本裁决——探针先行，再决定占位或异步插入�
 - 颜色只支持 24-bit `#rrggbb` 家族；主题 token 名不接受。
 - 行帽下调只影响升级面（token 高亮），首屏行级纯文本仍按 caps 降级。
 
+## 53. E5 编辑器智能层（补全 / 参数提示 / 光标与选区，2026-10-30）
+
+> 范围：右栏编辑页的补全弹层、参数提示、`Ctrl+Home/End` 与词移动门测。
+> 新增纯单元 `src/code888.tui.editor.complete.pas`（零 IO / 零线程 / 零全局态
+> 除字符类表）；页侧增量在 `code888.tui.session.editor`。不改渲染热路径，
+> 弹层关闭时键路零新增扫描。设计规格见 `docs/plans/tui-editor-intelligence.md`。
+
+**A. 三仓对照与取舍**
+
+| 面 | 三仓观察 | 本仓取舍 |
+|---|---|---|
+| 弹层生命周期 | codex `popup_state.rs` 单活跃 popup + `DismissedToken`（query/token/occurrence 三元身份） | **单活跃弹层 + token 文本抑制**：Esc 关闭后同一 token 不再自动重开，token 变化或 `Ctrl+Space` 解除；不做 occurrence 计数（编辑器单 caret，无多重出现语义） |
+| 候选排序 | opencode `autocomplete.tsx` 用 fuzzysort 全量模糊 | **前缀分层优先**：大小写敏感前缀 > CI 前缀 > 子序列模糊；缓冲扫描只收前缀（256 KiB 下逐词模糊超预算），模糊保留给关键字表与快照过滤 |
+| 弹层几何 | grok `completion_dropdown.rs` `MAX_VISIBLE_ROWS=6` + 选中项居中 + 标签/描述两列 | **≤8 行 + `ModalListTop` + 标签/描述两列**；宽 ≤60、不越右栏、空间不足翻上方 |
+| 替换区间 | grok `replace_range` + generation 栅栏 | **`[Start, Start+Len)` + `ReplaceContent` 整文替换**（单撤销步）；快照带 revision，编辑后失效过滤 |
+| 提示 | 三仓均有 footer/status 区 | **页脚优先级链**：行文 > 保存成功 > 补全键提示 > 参数提示 > 撤销提示 > 空闲；参数提示只读本文件声明，不猜类型 |
+
+**B. 纯单元 API（`code888.tui.editor.complete`）**
+
+```pascal
+TEditorCompletionKind = (eckKeyword, eckBuffer);
+TEditorCompletionEntry = record Text, Detail: string; Kind: ...; end;
+TEditorCompletionToken = record Active: Boolean; Start, Len: Integer; end;
+
+EditorCompletionTokenAt(AText, ACaret): TEditorCompletionToken
+EditorCompletionScore(ACandidate, APrefix): Integer
+EditorCompletionCollect(AText, APrefix, ACaret, AMax, out AEntries)
+EditorCompletionFilter(ASource, APrefix, AMax, out AEntries)
+EditorCompletionApply(AText, AToken, AEntry, out ANewText, ANewCaret): Boolean
+EditorSignatureContext(AText, ACaret, out AName, out AParamIndex): Boolean
+EditorSignatureParams(AText, AName): string
+EditorSignatureFormat(AName, AParams, AParamIndex): string
+```
+
+常量：`CODE888_TUI_EDIT_COMPLETE_MAX = 200`、`CODE888_TUI_EDIT_COMPLETE_SCAN = 262144`。
+
+**C. 不变量**
+
+1. **token 判定**：标识符字符 = `A-Z a-z 0-9 _`；token 从 caret 向前回溯到非标识符
+   或行首，`Start` 为 0-based 字节偏移，`Len` 为字节长；空 token 时 `Active=False`。
+2. **评分单源**：`ScoreSpan` 为唯一实现——精确前缀 `10000-Len`；CI 前缀
+   `8000-Len`；子序列 `200 + 100/命中 + 40 首字符 + 25 词界 + 15 连续(≤3) −
+   2/跳跃(≤50)`；前缀长 <2 不做模糊。`ScorePrefixSpan` 是缓冲扫描的只认前缀
+   子集，二者对前缀命中给同一分值。
+3. **扫描界**：窗口以 caret 为中心、最多 `262144` 字节，向两侧对齐到行边界后
+   重新钳制；词长 2..64、首字符必须为标识符起始；跳过 caret 正在编辑的那个
+   token；去重集合 4096 槽（半载 2048），表满后按「已见」丢弃。
+4. **快照与过滤**：`CompOpen` 建一次源快照（关键字 + 缓冲词）并记 revision；
+   输入只在快照内 `EditorCompletionFilter`；前缀变短（退格）或 revision 变化
+   时重扫。候选为空立即关闭弹层。
+5. **接受**：`EditorCompletionApply` 用 `[Start, Start+Len)` 替换，caret 落在插入
+   文本末尾；页侧经 `TEditorFile.ApplyText` → core `ReplaceContent`，**单撤销步**。
+   只读面 `ApplyText` 拒改并写页脚提示，接受不生效。
+6. **抑制**：Esc 关闭时记 `FCompSuppress = LowerCase(token 文本)`；自动开面要求
+   前缀 ≥2、非抑制 token、`CODE888_TUI_EDIT_COMPLETE_AUTO <> '0'`；`Ctrl+Space`
+   清抑制、允许空前缀手动开面。
+7. **键路归属**：弹层先于栏/查找/重载消化键。`↑/↓`、`Ctrl+N/P` 移动（环形）；
+   `PgUp/PgDn` 按页；`Tab`/`Enter` 接受；`Esc` 只关弹层；`←/→/Home/End/Ctrl+A`
+   先关再走原语义；可打印字符与退格照常落键后刷新。鼠标：滚轮在弹层内移选中，
+   左键点行 = 选中并接受，点弹层外 = 关闭后走原命中。
+8. **渲染**（`CompRender`）：宽 = `min(60, 侧栏宽)`，<20 时取侧栏宽，<4 不画；
+   高 = 可见行 + 2，可见行 ≤8 且 ≤正文高-1；锚 caret 下方，装不下翻上方，再
+   钳进正文；边框 `┌┐└┘─│`，标题 ` completion `（宽 ≥18 才画）；右列 detail
+   `关键字`/`本文件`；超行用 `ModalListTop` + 滚动条；覆盖行全部失效重绘。
+9. **页脚**：弹层开时显示 `Tab/Enter 接受 · ↑↓ 选择 · Esc 关闭`；参数提示在
+   caret 位于未闭合 `(` 内且本文件能解析到声明时显示 `Name(params) · i/n`
+   （无参 `Name()`），行文/save 成功优先。
+10. **光标/选区**：`Ctrl+Home/End` 文档首/尾，`Ctrl+Shift+Home/End` 扩选到首/尾
+    （`MoveTo` 清选区，扩选走 core 选择路径）；词移动/词选/词删沿用 core
+    `IInputEditor`，本刀只加门测。只读面移动允许、改文拒绝。
+
+**D. 门测**
+
+- `test_editor` 腿 `editor completion pure (E5)`：token 边界、前缀/CI/模糊排序、
+  2100 词饱和去重（`u0` 恰好一次）、快照过滤、替换区间、声明解析、参数序号。
+- `test_editor` 腿 `editor completion page (E5)`：Ctrl+Space、输入过滤、↑↓/
+  PgUp/PgDn、Tab/Enter 接受 + 单撤销、Esc 抑制、←/→ 关闭、滚轮/点选/点外关闭、
+  渲染含弹层且不越界。
+- `test_editor` 腿 `filestate word motions (E5)`：Ctrl+←/→、Ctrl+Shift+←/→、
+  Ctrl+Backspace/Delete、只读降级。
+- 探针 `probes/e5t4_completion_perf_probe.lpr`：自动开面 p50 ≤1500 µs、过滤
+  p50 ≤300 µs、关闭键路 p50 ≤10 µs；结果与统计口径见设计规格 §5。
+
+**E. 已知边界**
+
+- 无 LSP/语义补全、无类型检查、无多光标、无折叠、无项目级符号索引、无 ghost text。
+- 缓冲扫描只认前缀，模糊命中只在关键字表与已建快照内出现。
+- 去重表满（>2048 个不同候选）后新词被丢弃：候选仍可用，但不是全量。
+- 参数提示只读本文件 `procedure/function/constructor/destructor/operator` 声明，
+  跨单元/方法实现不解析。
+
 ---
 
 本文件作为 tui 层稳定契约。

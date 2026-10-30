@@ -53,6 +53,7 @@ uses
   code888.tui.editor.options,
   code888.tui.editor.find,
   code888.tui.editor.paste,
+  code888.tui.editor.complete,
   code888.tui.runtimeport,
   tuitest.fakeport,
   tuitest.rowasstring;
@@ -2743,6 +2744,118 @@ begin
   end;
 end;
 
+{ ── E5-T3 文档级移动/选择：Ctrl+Home/End 与 Ctrl+Shift+Home/End（只读面
+   同样可浏览扩选）；无 Ctrl 的 Home/End 仍走行端 ── }
+procedure TestEditorDocMotions;
+var
+  LEd: TEditorFile;
+  LS, LE: Integer;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('dm.txt', 'ab'#10'cd'#10'ef', lgNone), 'motion opens');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcEnd, [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+end consumed');
+    CheckEqual(Int64(8), Int64(LEd.CaretByte), 'ctrl+end reaches eof');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcHome, [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+home consumed');
+    CheckEqual(Int64(0), Int64(LEd.CaretByte), 'ctrl+home reaches bof');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcEnd, [kmCtrl, kmShift]).Key) = ekoConsumed,
+      'ctrl+shift+end consumed');
+    LEd.Editor.SelectionSpan(LS, LE);
+    CheckEqual(Int64(0), Int64(LS), 'select-to-eof start');
+    CheckEqual(Int64(8), Int64(LE), 'select-to-eof end');
+    CheckTrue(LEd.SelectedText = 'ab'#10'cd'#10'ef', 'select-to-eof text');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcHome, [kmCtrl]).Key) = ekoConsumed,
+      'plain ctrl+home after selection');
+    CheckFalse(LEd.Editor.HasSelection, 'ctrl+home clears selection');
+    { 非零锚：caret 在第二行尾（字节 5）→ Ctrl+Shift+Home 扩选到文首 }
+    CheckTrue(LEd.GotoLine(2), 'goto second line');
+    LEd.KeyOp(KeyCodeEvent(kcEnd, []).Key);
+    CheckEqual(Int64(5), Int64(LEd.CaretByte), 'caret at second line end');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcHome, [kmCtrl, kmShift]).Key) = ekoConsumed,
+      'ctrl+shift+home from mid-file consumed');
+    LEd.Editor.SelectionSpan(LS, LE);
+    CheckEqual(Int64(0), Int64(LS), 'select-to-bof start');
+    CheckEqual(Int64(5), Int64(LE), 'select-to-bof end');
+    CheckTrue(LEd.SelectedText = 'ab'#10'cd', 'select-to-bof text');
+    LEd.KeyOp(KeyCodeEvent(kcHome, [kmCtrl]).Key);
+    { 行端语义不变：End 只到行尾 }
+    LEd.KeyOp(KeyCodeEvent(kcEnd, []).Key);
+    CheckEqual(Int64(2), Int64(LEd.CaretByte), 'plain end stays line end');
+    { 只读面：Ctrl+End 可浏览到文末 }
+    CheckTrue(LEd.Open('dm2.txt', 'xy'#10'z', lgNone, feLf, False, True),
+      'read-only motion opens');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcEnd, [kmCtrl]).Key) = ekoConsumed,
+      'read-only ctrl+end consumed');
+    CheckEqual(Int64(4), Int64(LEd.CaretByte), 'read-only ctrl+end moves');
+    CheckTrue(LEd.EditorContent = 'xy'#10'z', 'read-only buffer untouched');
+  finally
+    LEd.Free;
+  end;
+end;
+
+{ ── E5-T3 词移动/词选/词删：沿用 core `IInputEditor` 既有能力（Ctrl+←/→、
+   Ctrl+Shift+←/→、Ctrl+Backspace/Delete），本刀只补门测 ── }
+procedure TestEditorWordMotions;
+var
+  LEd: TEditorFile;
+  LS, LE: Integer;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('wm.txt', 'abc def ghi', lgNone), 'word motion opens');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcRight, [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+right consumed');
+    CheckEqual(Int64(4), Int64(LEd.CaretByte), 'ctrl+right next word start');
+    LEd.KeyOp(KeyCodeEvent(kcRight, [kmCtrl]).Key);
+    CheckEqual(Int64(8), Int64(LEd.CaretByte), 'ctrl+right second word start');
+    LEd.KeyOp(KeyCodeEvent(kcLeft, [kmCtrl]).Key);
+    CheckEqual(Int64(4), Int64(LEd.CaretByte), 'ctrl+left previous word start');
+    { 词选：从词首扩到下一词首 / 从词前回扩到词首 }
+    LEd.Editor.MoveTo(0);
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcRight, [kmCtrl, kmShift]).Key) = ekoConsumed,
+      'ctrl+shift+right consumed');
+    LEd.Editor.SelectionSpan(LS, LE);
+    CheckEqual(Int64(0), Int64(LS), 'word extend start');
+    CheckEqual(Int64(4), Int64(LE), 'word extend end');
+    CheckTrue(LEd.SelectedText = 'abc ', 'word extend text');
+    LEd.Editor.MoveTo(8);
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcLeft, [kmCtrl, kmShift]).Key) = ekoConsumed,
+      'ctrl+shift+left consumed');
+    LEd.Editor.SelectionSpan(LS, LE);
+    CheckEqual(Int64(4), Int64(LS), 'word back-extend start');
+    CheckEqual(Int64(8), Int64(LE), 'word back-extend end');
+    CheckTrue(LEd.SelectedText = 'def ', 'word back-extend text');
+    { 词删：Ctrl+Backspace 删前一词（含尾随空格）+ 单撤销步 }
+    LEd.Editor.MoveTo(8);
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcBackspace, [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+backspace consumed');
+    CheckTrue(LEd.EditorContent = 'abc ghi', 'ctrl+backspace deletes prev word');
+    CheckEqual(Int64(4), Int64(LEd.CaretByte), 'ctrl+backspace caret');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'undo word delete consumed');
+    CheckTrue(LEd.EditorContent = 'abc def ghi', 'word delete is one undo step');
+    { Ctrl+Delete 删到下一词首 }
+    LEd.Editor.MoveTo(0);
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcDelete, [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+delete consumed');
+    CheckTrue(LEd.EditorContent = 'def ghi', 'ctrl+delete deletes next word');
+    CheckEqual(Int64(0), Int64(LEd.CaretByte), 'ctrl+delete caret');
+    { 只读面：词移动可浏览，词删拒写并落统一行文 }
+    CheckTrue(LEd.Open('wm2.txt', 'abc def', lgNone, feLf, False, True),
+      'read-only word opens');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcRight, [kmCtrl]).Key) = ekoConsumed,
+      'read-only ctrl+right consumed');
+    CheckEqual(Int64(4), Int64(LEd.CaretByte), 'read-only word motion moves');
+    LEd.KeyOp(KeyCodeEvent(kcBackspace, [kmCtrl]).Key);
+    CheckTrue(LEd.EditorContent = 'abc def', 'read-only word delete keeps bytes');
+    CheckTrue(LEd.NoteText <> '', 'read-only word delete notes');
+  finally
+    LEd.Free;
+  end;
+end;
+
 { ── E3-T8 变更标记：filestate 纯态（行级字节）+ gutter 渲染（▎ + 主题色）
   + 保存/换行/行合并三态 ── }
 procedure TestEditorChangedMarks;
@@ -4772,6 +4885,286 @@ begin
   end;
 end;
 
+{ ── E5 编辑页智能纯面：token / 评分 / 收集 / 过滤 / 写出 / 参数提示 ── }
+{ ── E5 编辑页智能层：自动补全开面/过滤/接受（单撤销步）/Esc 抑制/
+   Ctrl+Space 手动开面/参数提示页脚/弹层渲染与收层 ── }
+procedure TestEditorPageCompletion;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  LNote, LFirst: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 12);    { 头 1 + 正文 10 + 脚 1 }
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 12), TCell(CELL_EMPTY));
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    { ① 自动开面：'p' 不弹，'pr' 弹（前缀 ≥2），候选含 program/property/
+      procedure；继续打字 'o'/'c' 收窄到 procedure。 }
+    CheckTrue(Ctl.Open('c1.txt', '', tfrOk, 0, False, True, '', LFail),
+      'completion page opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.CompletionOpen(), 'one-char prefix stays closed');
+    Ctl.KeyOp(KeyCharEvent(Ord('r'), []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.CompletionOpen(), 'two-char prefix opens');
+    CheckTrue(Ctl.CompletionCount() >= 3, 'keyword candidates present');
+    Ctl.KeyOp(KeyCharEvent(Ord('o'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('c'), []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.CompletionOpen(), 'popup survives narrowing');
+    CheckTrue(Ctl.CompletionText() = 'procedure', 'narrowed to procedure');
+    CheckEqual(Int64(1), Int64(Ctl.CompletionCount()), 'single candidate');
+    { ② 渲染：贴 caret 的框 + 选中行焦点底 + 页脚键提示 }
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('procedure', RowAsString(LB, 3)) > 0,
+      'popup row shows candidate');
+    CheckTrue(Pos('┌', RowAsString(LB, 2)) > 0, 'popup top border drawn');
+    CheckTrue(ColorEquals(LB.CellAt(8, 3)^.Bg, ThemeStyleFocus(Th).Bg),
+      'selected row uses focus background');
+    CheckTrue(Pos('Tab/Enter', RowAsString(LB, 11)) > 0,
+      'footer shows completion keys');
+    { ③ Tab 接受：整词替换 + 关层 + 单撤销步 }
+    Ctl.KeyOp(KeyCodeEvent(kcTab, []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.Ed.EditorContent = 'procedure', 'tab accepts candidate');
+    CheckEqual(Int64(9), Int64(Ctl.Ed.CaretByte), 'caret after accepted word');
+    CheckFalse(Ctl.CompletionOpen(), 'accept closes popup');
+    Ctl.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.Ed.EditorContent = 'proc', 'accept is one undo step');
+    { ④ Esc 抑制：同 token 不再自动弹；换 token 即恢复 }
+    Ctl.Render(LB, L);
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.CompletionOpen(), 'esc closes popup');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('┌', RowAsString(LB, 2)) = 0, 'esc repaints covered rows');
+    Ctl.KeyOp(KeyCodeEvent(kcDown, []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcUp, []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.CompletionOpen(), 'suppressed token stays closed');
+    Ctl.KeyOp(KeyCharEvent(Ord('e'), []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.CompletionOpen(), 'new token reopens popup');
+    { ⑤ Ctrl+Space 手动开面（空前缀 = 关键字全集），Esc 后可再开 }
+    Ctl.Close;
+    CheckTrue(Ctl.Open('c2.txt', '', tfrOk, 0, False, True, '', LFail),
+      'manual page opens');
+    Ctl.KeyOp(KeyCharEvent(32, [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.CompletionOpen(), 'ctrl+space opens manually');
+    CheckTrue(Ctl.CompletionCount() > 10, 'manual open lists keywords');
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.CompletionOpen(), 'manual esc closes popup');
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    CheckTrue(LHandled, 'second esc still swallowed by page');
+    { ⑥ 参数提示：caret 在 Foo(1, 内 → 页脚声明 + 实参序号 }
+    Ctl.Close;
+    LNote := 'procedure Foo(A: Integer; B: string);'#10'begin'#10'  Foo(1, ';
+    CheckTrue(Ctl.Open('c3.txt', LNote, tfrOk, Int64(System.Length(LNote)),
+      False, True, '', LFail), 'signature page opens');
+    CheckTrue(Ctl.Ed.GotoLine(3), 'goto call line');
+    Ctl.KeyOp(KeyCodeEvent(kcEnd, []).Key, LEffects, LHandled);
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('Foo(A: Integer; B: string) · 2/2',
+      RowAsString(LB, 11)) > 0, 'footer shows signature hint');
+    { ⑦ 鼠标：滚轮移选中；点行 = 选中并接受；点层外只收层 }
+    Ctl.Close;
+    CheckTrue(Ctl.Open('c4.txt', '', tfrOk, 0, False, True, '', LFail),
+      'mouse completion opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('r'), []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.CompletionOpen(), 'mouse popup open');
+    LFirst := Ctl.CompletionText();
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('┌', RowAsString(LB, 2)) > 0, 'mouse popup box row');
+    CheckTrue(Ctl.ApplyMouse(mkScrollDown, mbNone, 8, 3),
+      'popup wheel consumed');
+    CheckTrue(Ctl.CompletionText() <> LFirst, 'wheel moves popup selection');
+    CheckTrue(Ctl.ApplyMouse(mkDown, mbLeft, 8, 3), 'popup row click consumed');
+    CheckFalse(Ctl.CompletionOpen(), 'row click accepts and closes');
+    CheckTrue(Ctl.Ed.EditorContent = LFirst,
+      'row click inserts first candidate');
+    { 点层外：先收层，落点照旧；空文不落字 }
+    Ctl.Close;
+    CheckTrue(Ctl.Open('c5.txt', '', tfrOk, 0, False, True, '', LFail),
+      'outside click page opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('r'), []).Key, LEffects, LHandled);
+    Ctl.Render(LB, L);
+    CheckTrue(Ctl.ApplyMouse(mkDown, mbLeft, 55, 10),
+      'outside click consumed by page');
+    CheckFalse(Ctl.CompletionOpen(), 'outside click closes popup');
+    CheckTrue(Ctl.Ed.EditorContent = 'pr', 'outside click keeps buffer');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
+procedure TestEditorCompletionPure;
+var
+  TK: TEditorCompletionToken;
+  E: TEditorCompletionEntryArray;
+  S, OutS: string;
+  I, J: Integer;
+begin
+  { ① caret token 切分（0-based 字节偏移） }
+  TK := EditorCompletionTokenAt('', 0);
+  CheckFalse(TK.Active, 'empty text inactive');
+  CheckEqual(Int64(0), Int64(TK.Len), 'empty text zero len');
+  TK := EditorCompletionTokenAt('foo bar_baz := 1;', 3);
+  CheckTrue(TK.Active, 'ident end active');
+  CheckEqual(Int64(0), Int64(TK.Start), 'ident start');
+  CheckEqual(Int64(3), Int64(TK.Len), 'ident len');
+  TK := EditorCompletionTokenAt('foo bar_baz := 1;', 7);
+  CheckTrue(TK.Active, 'second ident active');
+  CheckEqual(Int64(4), Int64(TK.Start), 'second ident start');
+  CheckEqual(Int64(3), Int64(TK.Len), 'second ident len');
+  TK := EditorCompletionTokenAt('a1_b', 99);
+  CheckTrue(TK.Active, 'caret clamps to end');
+  CheckEqual(Int64(4), Int64(TK.Len), 'clamped token len');
+  TK := EditorCompletionTokenAt('1abc', 4);
+  CheckFalse(TK.Active, 'digit start inactive');
+  TK := EditorCompletionTokenAt('abc def', 3);
+  CheckTrue(TK.Active, 'caret right after ident active');
+  CheckEqual(Int64(3), Int64(TK.Len), 'token stops at space');
+
+  { ② 评分：空前缀全量 / 前缀两档 / 子序列模糊 / 不匹配 }
+  CheckEqual(Int64(0), Int64(EditorCompletionScore('procedure', '')),
+    'empty prefix scores 0');
+  CheckEqual(Int64(9991), Int64(EditorCompletionScore('procedure', 'pro')),
+    'case-sensitive prefix top tier');
+  CheckEqual(Int64(7991), Int64(EditorCompletionScore('Procedure', 'pro')),
+    'case-insensitive prefix second tier');
+  CheckTrue(EditorCompletionScore('EditorCompletionCollect', 'ecc') > 0,
+    'subsequence fuzzy matches');
+  CheckTrue(EditorCompletionScore('program', 'pro') >
+    EditorCompletionScore('procedure', 'pro'), 'shorter candidate ranks higher');
+  CheckEqual(Int64(-1), Int64(EditorCompletionScore('procedure', 'xyz')),
+    'no match rejected');
+  CheckEqual(Int64(-1), Int64(EditorCompletionScore('abc', 'b')),
+    'single-char fuzzy rejected');
+  CheckEqual(Int64(-1), Int64(EditorCompletionScore('abc', 'abcd')),
+    'longer prefix rejected');
+
+  { ③ 收集：关键字优先 + 缓冲区词 + 关键字去重 + 上限 }
+  S := 'procedure Foo; begin Foo(1); end;';
+  EditorCompletionCollect(S, 'fo', System.Length(S), 0, E);
+  CheckTrue(System.Length(E) >= 2, 'collect returns candidates');
+  CheckEqual('for', E[0].Text, 'keyword before buffer word');
+  CheckTrue(E[0].Kind = eckKeyword, 'first kind keyword');
+  CheckTrue(E[1].Kind = eckBuffer, 'buffer word follows');
+  I := 0;
+  EditorCompletionCollect(S, 'pr', System.Length(S), 0, E);
+  for J := 0 to System.Length(E) - 1 do
+    if E[J].Text = 'procedure' then
+      Inc(I);
+  CheckEqual(Int64(1), Int64(I), 'keyword not duplicated from buffer');
+  EditorCompletionCollect(S, 'fo', System.Length(S), 1, E);
+  CheckEqual(Int64(1), Int64(System.Length(E)), 'max caps result');
+
+  { ④ 过滤：源快照按新前缀重排，不重扫文本 }
+  EditorCompletionCollect(S, 'f', System.Length(S), 0, E);
+  EditorCompletionFilter(E, 'fo', 0, E);
+  CheckTrue(System.Length(E) >= 1, 'filter keeps prefix hits');
+  CheckEqual('for', E[0].Text, 'filter reranks to prefix winner');
+  EditorCompletionFilter(E, 'zzz', 0, E);
+  CheckEqual(Int64(0), Int64(System.Length(E)), 'filter drops all misses');
+
+  { ⑤ 写出：区间替换 + caret；越界拒绝；输入输出必须异名 }
+  S := 'abc pro';
+  TK := EditorCompletionTokenAt(S, System.Length(S));
+  SetLength(E, 1);
+  E[0].Text := 'procedure';
+  E[0].Detail := 'kw';
+  E[0].Kind := eckKeyword;
+  CheckTrue(EditorCompletionApply(S, TK, E[0], OutS, I), 'apply accepts');
+  CheckEqual('abc procedure', OutS, 'apply replaces token');
+  CheckEqual(Int64(13), Int64(I), 'apply caret at end');
+  TK.Start := 99;
+  TK.Len := 3;
+  CheckFalse(EditorCompletionApply(S, TK, E[0], OutS, I),
+    'apply rejects out-of-range token');
+
+  { ⑤b 去重集饱和兜底：2100 个唯一词后再重复首词，排序后仍只留一份 }
+  S := '';
+  for J := 0 to 2099 do
+    S := S + 'u' + IntToStr(J) + ' ';
+  for J := 0 to 49 do
+    S := S + 'u0 ';
+  EditorCompletionCollect(S, '', System.Length(S), 0, E);
+  I := 0;
+  for J := 0 to System.Length(E) - 1 do
+    if E[J].Text = 'u0' then
+      Inc(I);
+  CheckEqual(Int64(1), Int64(I), 'saturated dedup keeps one copy');
+
+  { ⑥ 参数提示上下文：顶层逗号计数 + 嵌套/字符串/注释忽略 }
+  S := 'procedure Foo(A: Integer; B: string);'#10'begin Foo(1, ';
+  CheckTrue(EditorSignatureContext(S, System.Length(S), OutS, I),
+    'signature context inside call');
+  CheckEqual('Foo', OutS, 'signature name');
+  CheckEqual(Int64(2), Int64(I), 'second argument index');
+  S := 'begin Bar(Foo(1, 2), ';
+  CheckTrue(EditorSignatureContext(S, System.Length(S), OutS, I),
+    'nested call context');
+  CheckEqual('Bar', OutS, 'nested call name');
+  CheckEqual(Int64(2), Int64(I), 'nested comma counted at depth 0');
+  S := 'begin Bar(A[1, 2], ';
+  CheckTrue(EditorSignatureContext(S, System.Length(S), OutS, I),
+    'bracket context');
+  CheckEqual(Int64(2), Int64(I), 'bracket comma ignored');
+  S := 'begin Bar(''a,b'', ';
+  CheckTrue(EditorSignatureContext(S, System.Length(S), OutS, I),
+    'string context');
+  CheckEqual(Int64(2), Int64(I), 'string comma ignored');
+  S := 'begin Bar({a,b} ';
+  CheckTrue(EditorSignatureContext(S, System.Length(S), OutS, I),
+    'brace comment context');
+  CheckEqual(Int64(1), Int64(I), 'comment comma ignored');
+  S := 'begin Foo';
+  CheckFalse(EditorSignatureContext(S, System.Length(S), OutS, I),
+    'no open paren = no context');
+  S := 'begin Foo(1)';
+  CheckFalse(EditorSignatureContext(S, System.Length(S), OutS, I),
+    'closed paren = no context');
+
+  { ⑦ 参数提示声明：本文件声明查找 + 空白折叠 + 无声明空 }
+  S := 'procedure Foo(A: Integer; B: string);'#10'begin Foo(1, 2); end;';
+  CheckEqual('A: Integer; B: string', EditorSignatureParams(S, 'Foo'),
+    'declaration params found');
+  CheckEqual('A: Integer; B: string', EditorSignatureParams(S, 'foo'),
+    'declaration lookup case-insensitive');
+  S := 'function Baz(A: array of Integer): Integer;';
+  CheckEqual('A: array of Integer', EditorSignatureParams(S, 'Baz'),
+    'nested array params kept');
+  S := 'procedure W(A: Integer;'#10'  B: string);';
+  CheckEqual('A: Integer; B: string', EditorSignatureParams(S, 'W'),
+    'params whitespace collapsed');
+  S := 'begin Foo(1); end;';
+  CheckEqual('', EditorSignatureParams(S, 'Foo'),
+    'call site alone is not a declaration');
+
+  { ⑧ 提示行文：空参 / 分组名计数 / 序号钳制 / 截断 }
+  CheckEqual('Foo()', EditorSignatureFormat('Foo', '', 1),
+    'empty params format');
+  CheckEqual('Foo(A: Integer; B, C: string) · 2/3',
+    EditorSignatureFormat('Foo', 'A: Integer; B, C: string', 2),
+    'comma group counts as two params');
+  CheckEqual('Foo(A: Integer) · 1/1',
+    EditorSignatureFormat('Foo', 'A: Integer', 9),
+    'index clamps high');
+  CheckEqual('Foo(A: Integer) · 1/1',
+    EditorSignatureFormat('Foo', 'A: Integer', 0),
+    'index clamps low');
+  S := '';
+  for J := 1 to 300 do
+    S := S + 'a';
+  S := EditorSignatureFormat('Foo', S, 1);
+  CheckTrue(System.Length(S) <= 180, 'long params truncated');
+  CheckTrue(System.Pos('…', S) > 0, 'truncation marker kept');
+end;
+
 begin
   T := TTestSuite.Create('tui editor (E-EDITOR)');
   T.Test('file open gate', @TestFileOpenGate);
@@ -4819,6 +5212,8 @@ begin
   T.Test('filestate paste at caret (R27)', @TestFilestatePasteAtCaret);
   T.Test('editor page paste note (R27)', @TestEditorPagePasteNote);
   T.Test('filestate caret bytes + grapheme (R27)', @TestFilestateCaretBytes);
+  T.Test('filestate doc motions (E5)', @TestEditorDocMotions);
+  T.Test('filestate word motions (E5)', @TestEditorWordMotions);
 
   T.Test('find matcher single source (E3-T2)', @TestFindMatcher);
   T.Test('filestate find state (E3-T2)', @TestFilestateFind);
@@ -4848,6 +5243,8 @@ begin
   T.Test('editor options pure (E4)', @TestEditorOptionsPure);
   T.Test('editor gutter options (E4)', @TestEditorGutterOptions);
   T.Test('editor options render (E4)', @TestEditorOptionsRender);
+  T.Test('editor completion pure (E5)', @TestEditorCompletionPure);
+  T.Test('editor completion page (E5)', @TestEditorPageCompletion);
 
   if not T.Run then
     Halt(1);

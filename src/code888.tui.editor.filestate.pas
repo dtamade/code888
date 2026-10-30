@@ -367,6 +367,13 @@ type
       core 单撤销步；超帽**拒绝**不截断（返回 False，页脚行文由调用方落）。
       内容变更统一走 `NoteEdited`（镜像/行表/升级面/前沿单入口）。 }
     function PasteAtCaret(const AText: string): Boolean;
+    { E5 补全接受的写漏斗：新全文 + caret 一次落 buffer（单撤销步）；
+      只读拒写，内容变更统一走 `NoteEdited`（与 `PasteAtCaret` 同侧）。 }
+    function ApplyText(const ANewText: string; ANewCaret: Integer): Boolean;
+    { E5 参数提示取窗：caret 前后各 ABefore/AAfter 字节（钳到全文），
+      AStartByte 出窗口起点（0-based）；只读不改 buffer，不整篇复制。 }
+    function CaretWindow(ABefore, AAfter: Integer;
+      out AStartByte: Integer): string;
     { E3-T1 编辑语义：Tab 插 `#9`（文件保真；渲染展开 CODE888_TUI_TAB_WIDTH）。
       经 core 既有文本插入漏斗 `PasteText`（替换选区 + 单撤销步），不自建
       buffer 写路径（`InsertChar` 拒 <32，见 CONTRACT §E1.5 注）。 }
@@ -1512,6 +1519,28 @@ begin
       begin end;
     end;
   end;
+  { E5-T3 文档级移动：Ctrl+Home/End（Shift = 从当前锚扩选到文首/文末）。
+    core 的 Home/End 只认行端（Ctrl 修饰被忽略），故在委派前拦截；只读面
+    同样放行（纯浏览/选区动作，不碰 buffer）。 }
+  if ((AEv.Code = kcHome) or (AEv.Code = kcEnd)) and
+    (kmCtrl in AEv.Modifiers) and (not (kmAlt in AEv.Modifiers)) then
+  begin
+    FPagePinned := False;
+    FWantCol := -1;
+    FWantCaret := -1;
+    if kmShift in AEv.Modifiers then
+    begin
+      if AEv.Code = kcHome then
+        SelectToByte(SelAnchorByte, 0)
+      else
+        SelectToByte(SelAnchorByte, System.Length(FSource));
+    end
+    else if AEv.Code = kcHome then
+      FEditor.MoveTo(0)
+    else
+      FEditor.MoveTo(System.Length(FSource));
+    Exit(ekoConsumed);
+  end;
   FWantCol := -1;                        { 非垂直视觉移动：解除期望列 }
   FWantCaret := -1;
   { E3-T6 只读降级：只放行浏览/选区/复制键；编辑/保存/撤销/行命令一律
@@ -1643,6 +1672,46 @@ begin
   FCloseArmed := False;
   NoteEdited;
   Result := True;
+end;
+
+function TEditorFile.ApplyText(const ANewText: string; ANewCaret: Integer): Boolean;
+begin
+  Result := False;
+  if not FOpen then
+    Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;
+    Exit;
+  end;
+  if Int64(System.Length(ANewText)) > Int64(CODE888_TUI_FILE_MAX_BYTES) then
+    Exit;
+  FEditor.ReplaceContent(ANewText, ANewCaret);   { 单撤销步（core 整文替换） }
+  FCloseArmed := False;
+  NoteEdited;
+  Result := True;
+end;
+
+function TEditorFile.CaretWindow(ABefore, AAfter: Integer;
+  out AStartByte: Integer): string;
+var
+  LCaret, LFrom, LTo: Integer;
+begin
+  Result := '';
+  AStartByte := 0;
+  if (not FOpen) or (FEditor = nil) then
+    Exit;
+  LCaret := FEditor.CaretByte;
+  LFrom := LCaret - ABefore;
+  if LFrom < 0 then
+    LFrom := 0;
+  LTo := LCaret + AAfter;
+  if LTo > System.Length(FSource) then
+    LTo := System.Length(FSource);
+  if LTo <= LFrom then
+    Exit;
+  AStartByte := LFrom;
+  Result := System.Copy(FSource, LFrom + 1, LTo - LFrom);
 end;
 
 function TEditorFile.CaretLinePrefix: string;

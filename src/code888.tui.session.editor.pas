@@ -35,6 +35,8 @@ uses
   nextpas.core.os.env,
   nextpas.core.text.grapheme,
   nextpas.core.text.utf8,
+  nextpas.core.text.width,
+  nextpas.core.text.ascii,
   code888.version,
   code888.tui.app,
   code888.tui.theme,
@@ -42,11 +44,13 @@ uses
   code888.tui.port,
   code888.tui.syntax,
   code888.tui.rowrender,
+  code888.tui.modal,
   code888.tui.session.view.geom,
   code888.tui.editor.doc,
   code888.tui.editor.find,
   code888.tui.editor.filestate,
-  code888.tui.editor.options;
+  code888.tui.editor.options,
+  code888.tui.editor.complete;
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;
@@ -79,6 +83,14 @@ const
   kEditorDirtyReloadNote = '有未保存改动：先保存（Ctrl+S）';
   { E3-T6 只读降级页脚空闲提示（26 列 ≤44）：浏览/查找/关闭三件必显。 }
   kEditorReadOnlyHint = '只读面 · Ctrl+F 查找 · Esc 关闭';
+
+  { E5 补全弹层：可见行上限（grok-build completion_dropdown MAX_VISIBLE_ROWS=6，
+    本页 8 行以覆盖关键字面）；宽上限 60 列（右栏净宽 44 时按整栏让位）。 }
+  kEditorCompVisible = 8;
+  kEditorCompMaxW = 60;
+  kEditorCompMinW = 20;
+  { E5 弹层在场时的页脚键提示（Tab/Enter 接受是主路径，Esc 关闭）。 }
+  kEditorCompleteHint = 'Tab/Enter 接受 · ↑↓ 选择 · Esc 关闭';
 
   { E3-T5 滚轮步长（行/格）：每次滚轮事件页顶 ±3 行（VS Code 默认同量级）。 }
   kEditorWheelRows = 3;
@@ -169,6 +181,26 @@ type
     FBarNote: string;
     FBarWhole: Boolean;                    { 整词（Alt+W 切） }
     FBarWidth: Integer;
+    { E5 补全弹层（决策纯内核 = code888.tui.editor.complete）：源快照按打开
+      时内容世代一次建好，打字只过滤；候选过滤空即关。FCompPrefixLower 是
+      当前 token 的小写文本（Esc 抑制键）。FCompCaretX/Y 是最近一帧光标
+      屏幕锚点（弹层贴 caret 下方，空间不足翻上方）。 }
+    FCompOpen: Boolean;
+    FCompAuto: Boolean;                    { env 单源：CODE888_TUI_EDIT_COMPLETE_AUTO=0 关自动 }
+    FCompSource, FCompItems: TEditorCompletionEntryArray;
+    FCompSel: Integer;
+    FCompStart, FCompLen: Integer;
+    FCompPrefix, FCompSuppress: string;
+    FCompRev: Int64;
+    FCompCaretX, FCompCaretY: Integer;
+    FCompBoxX, FCompBoxY, FCompBoxW, FCompBoxH, FCompVis, FCompTop: Integer;
+    { E5 参数提示缓存：上下文按 (内容世代, caret) 双键，声明参数按
+      (内容世代, 名字) 双键——稳态帧零回扫。 }
+    FSigRev: Int64;
+    FSigCaret: Integer;
+    FSigHint: string;
+    FSigParamsRev: Int64;
+    FSigParamsName, FSigParamsText: string;
     { E3-T2 帧内查找装饰：命中集借用视图（帧内重算/编辑会换数组，故每帧取）。
       E3-T8 起命中以列区间进入行视图（参与行缓存键），不再行后叠加。 }
     FFrameHits: PEditorFindHit;
@@ -230,6 +262,26 @@ type
     { E4：样式派生与 tab 填充串重建（构造 + SetOptions 唯一写点）。 }
     procedure ApplyOptionStyles;
     procedure RebuildTabFill;
+    { E5 补全弹层键路/状态机：Close 只清在场态（抑制词保留）；Open 建源
+      快照（AManual 允许空前缀在任何位置插入）；Refresh 只在内容世代变化
+      后按前缀延伸过滤源快照，前缀缩短/换 token 时重扫；AfterEdit 是
+      编辑器吞键后的唯一自动触发点。 }
+    procedure CompClose;
+    function CompTokenFromLine(out AText: string; out AStart: Integer): Boolean;
+    function CompInLiteral(const ALinePrefix: string): Boolean;
+    procedure CompOpen(const APrefix: string; AManual: Boolean);
+    procedure CompRefresh(const APrefix: string);
+    procedure CompAfterEdit;
+    function CompKey(const AEv: TKeyEvent): Boolean;
+    procedure CompAccept;
+    procedure CompMove(ADelta: Integer; AWrap: Boolean);
+    { E5 弹层渲染：贴 caret 下方（空间不足翻上方），宽 ≤60 / 可见行 ≤8；
+      行 = label + detail 两列，溢出走 modal 滚动数学（ModalListTop/Thumb）。 }
+    procedure CompRender(ABuf: TBuffer; const ALayout: TSessionLayout;
+      ARows, LGutW: Integer);
+    { E5 参数提示（页脚）：caret 在未闭合 '(' 内 → `Name(params) · i/n`；
+      无声明/无上下文返回空串（页脚继续走撤销/空闲提示）。 }
+    function SignatureHint: string;
   public
     constructor Create(const ATheme: TSessionTheme);
     destructor Destroy; override;
@@ -268,6 +320,12 @@ type
     function BarKind: TEditorBarKind;
     function BarField: Integer;
     function BarText: string;
+
+    { E5 补全弹层读口（门测 + 会话探针）：是否在场 / 当前选中候选文本 /
+      候选条数（过滤结果）。 }
+    function CompletionOpen: Boolean;
+    function CompletionText: string;
+    function CompletionCount: Integer;
 
     { 键路（§E1.5 键路表）：编辑页在场一律吞键（含 Alt+PgUp/Dn 切页）；
       AHandled=False 只在编辑页不在场时回（调用方照走后续键路）。 }
@@ -386,6 +444,31 @@ begin
   FBarNote := '';
   FBarWhole := False;
   FBarWidth := 0;
+  FCompOpen := False;
+  { E5 自动弹层开关（env 单源，构造读一次）：默认开，`0` 关。 }
+  FCompAuto := GetEnv('CODE888_TUI_EDIT_COMPLETE_AUTO') <> '0';
+  FCompSource := nil;
+  FCompItems := nil;
+  FCompSel := 0;
+  FCompStart := 0;
+  FCompLen := 0;
+  FCompPrefix := '';
+  FCompSuppress := '';
+  FCompRev := -1;
+  FCompCaretX := 0;
+  FCompCaretY := 0;
+  FCompBoxX := 0;
+  FCompBoxY := 0;
+  FCompBoxW := 0;
+  FCompBoxH := 0;
+  FCompVis := 0;
+  FCompTop := 0;
+  FSigRev := -1;
+  FSigCaret := -1;
+  FSigHint := '';
+  FSigParamsRev := -1;
+  FSigParamsName := '';
+  FSigParamsText := '';
   FFrameHits := nil;
   FFrameHitCount := 0;
   FFrameHitCur := -1;
@@ -539,6 +622,10 @@ begin
   FEd.SetWrap(FOpts.Wrap);               { 启动期恒缺省 True = 旧行为 }
   FExternalChanged := False;             { 新面即新基线：旧提示不跨面残留 }
   FSaveHint := '';
+  CompClose;
+  FCompSuppress := '';
+  FSigRev := -1;
+  FSigParamsRev := -1;
   FBlockDirty := True;                   { 新面首帧整块铺底（顶替旧面板内容） }
   if LNormalized then
     FEd.SetNote(kEditorNormalizedNote);
@@ -547,6 +634,10 @@ end;
 procedure TEditorPageCtl.Close;
 begin
   FEd.Close;
+  CompClose;
+  FCompSuppress := '';
+  FSigRev := -1;
+  FSigParamsRev := -1;
   FExternalChanged := False;
   FSaveHint := '';
   FBarKind := ebkNone;
@@ -608,6 +699,35 @@ begin
     (AY >= Integer(FRect.Y) + Integer(FRect.Height)) then
     Exit;
   Result := True;                        { 编辑页占右栏整块：带内一律归本页 }
+  { E5 弹层命中优先：滚轮移动选中，左键点行 = 选中并接受；点弹层外只收
+    弹层，落点照旧走正文。 }
+  if FCompOpen and (FCompBoxW > 0) and
+    (AX >= FCompBoxX) and (AX < FCompBoxX + FCompBoxW) and
+    (AY >= FCompBoxY) and (AY < FCompBoxY + FCompBoxH) then
+  begin
+    case AKind of
+      mkScrollUp:
+        CompMove(-1, False);
+      mkScrollDown:
+        CompMove(1, False);
+      mkDown:
+        begin
+          LY := AY - (FCompBoxY + 1);
+          if (LY >= 0) and (LY < FCompVis) then
+          begin
+            FCompSel := FCompTop + LY;
+            if FCompSel >= System.Length(FCompItems) then
+              FCompSel := System.Length(FCompItems) - 1;
+            CompAccept;
+          end;
+        end;
+      mkDrag, mkUp, mkMoved:
+        begin end;
+    end;
+    Exit;
+  end;
+  if FCompOpen and (AKind = mkDown) then
+    CompClose;                           { 点弹层外：先收弹层，再照常落点 }
   LRows := Integer(FRect.Height) - 2;    { 头 1 + 脚 1 }
   if LRows < 1 then
     LRows := 1;
@@ -648,16 +768,28 @@ function TEditorPageCtl.KeyOp(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 var
   LOp: TEditorKeyOp;
+  LRevBefore: Int64;
 begin
   Result := 0;
   AHandled := False;
   if not FEd.IsOpen then
     Exit;                                { 无编辑面：会话自决，不吞键 }
   AHandled := True;                      { 编辑页在场：一律吞键（§E1.5 末行） }
+  { E5 补全弹层先于栏/重载/查找：弹层在场时 ↑↓/Tab/Enter/Esc 归它。返回
+    False 的键（可打印/退格）继续走编辑器，落键后由 CompAfterEdit 刷新。 }
+  if CompKey(AEv) then
+    Exit;
   if BarKey(AEv) then
     Exit;                                { 栏开：键全在栏内消化 }
   if BarShortcut(AEv) then
     Exit;
+  { E5 手动补全：Ctrl+Space（终端送 kcChar/Ch=32/kmCtrl）在任意位置开面。 }
+  if (AEv.Code = kcChar) and (AEv.Ch = 32) and (kmCtrl in AEv.Modifiers) and
+    (not (kmAlt in AEv.Modifiers)) then
+  begin
+    CompOpen('', True);
+    Exit;
+  end;
   { E3-T7 外部变更一键重载（F5）：干净面重走打开入口（窄口读盘 → verdict 门
     → 建面，读仍是 loop 的只读面，本单元不碰盘）；脏面拒绝并落页脚行文
     （保存前重载会丢改动，不静默）。}
@@ -717,7 +849,11 @@ begin
       Exit;
     end;
   end;
+  LRevBefore := FEd.TokenRevision;
   LOp := FEd.KeyOp(AEv);
+  { E5：内容真的变了才走补全自动触发（纯移动/无落键键零成本）。 }
+  if FEd.TokenRevision <> LRevBefore then
+    CompAfterEdit;
   case LOp of
     ekoNeedSave:
       if System.Length(AEffects) > 0 then
@@ -803,6 +939,7 @@ procedure TEditorPageCtl.BarOpen(AKind: TEditorBarKind);
 var
   LSel: string;
 begin
+  CompClose;                             { 栏与弹层互斥：栏开即收弹层 }
   FBarKind := AKind;
   FBarField := 0;
   FBarNote := '';
@@ -880,6 +1017,543 @@ begin
     FBarNote := kEditorBarNoHit
   else
     FBarNote := IntToStr(LN) + ' 处已替换';
+end;
+
+{ ---- E5 补全弹层 / 参数提示 ---- }
+
+{ 弹层关闭：只清在场态与源快照；抑制词保留（Esc 的语义是「这个词别再弹」）。
+  旧弹层覆盖的行全部失效——行缓存探针被弹层像素顶掉，但显式失效可保证
+  下一帧一定重绘，不依赖探针碰巧不同。 }
+procedure TEditorPageCtl.CompClose;
+var
+  LI: Integer;
+begin
+  if FCompBoxW > 0 then
+    for LI := FCompBoxY to FCompBoxY + FCompBoxH - 1 do
+      FRowService.Invalidate(LI);
+  FCompOpen := False;
+  FCompSource := nil;
+  FCompItems := nil;
+  FCompSel := 0;
+  FCompStart := 0;
+  FCompLen := 0;
+  FCompPrefix := '';
+  FCompBoxX := 0;
+  FCompBoxY := 0;
+  FCompBoxW := 0;
+  FCompBoxH := 0;
+  FCompVis := 0;
+  FCompTop := 0;
+end;
+
+{ caret 左侧 token（绝对字节坐标）：行前缀以 caret 结尾，故绝对起点 =
+  caret 字节 − token 长（O(1)；编辑页禁 `LineStartByte` 整篇前缀走查）。 }
+function TEditorPageCtl.CompTokenFromLine(out AText: string;
+  out AStart: Integer): Boolean;
+var
+  LLine: string;
+  LTok: TEditorCompletionToken;
+begin
+  AText := '';
+  AStart := 0;
+  Result := False;
+  if FEd.Editor = nil then
+    Exit;
+  LLine := FEd.CaretLinePrefix;
+  if LLine = '' then
+    Exit;
+  LTok := EditorCompletionTokenAt(LLine, System.Length(LLine));
+  if not LTok.Active then
+    Exit;
+  AText := System.Copy(LLine, LTok.Start + 1, LTok.Len);
+  AStart := FEd.Editor.CaretByte - LTok.Len;
+  Result := True;
+end;
+
+{ 行前缀是否落在字符串/注释内（自动弹层的抑制判据）。单行口径：双斜线注释、
+  花括号注释、圆括号星号注释与单引号串；跨行块注释不追踪（最多多弹一次，
+  不误写 buffer）。 }
+function TEditorPageCtl.CompInLiteral(const ALinePrefix: string): Boolean;
+var
+  LI: Integer;
+  LQuote: Boolean;
+  LC: Char;
+begin
+  LQuote := False;
+  LI := 1;
+  while LI <= System.Length(ALinePrefix) do
+  begin
+    LC := ALinePrefix[LI];
+    if LQuote then
+    begin
+      if LC = '''' then
+      begin
+        if (LI < System.Length(ALinePrefix)) and
+          (ALinePrefix[LI + 1] = '''') then
+          Inc(LI)                        { Pascal 串内 '' = 一个引号 }
+        else
+          LQuote := False;
+      end;
+    end
+    else if LC = '''' then
+      LQuote := True
+    else if (LC = '/') and (LI < System.Length(ALinePrefix)) and
+      (ALinePrefix[LI + 1] = '/') then
+      Exit(True)
+    else if LC = '{' then
+      Exit(True)
+    else if (LC = '(') and (LI < System.Length(ALinePrefix)) and
+      (ALinePrefix[LI + 1] = '*') then
+      Exit(True);
+    Inc(LI);
+  end;
+  Result := LQuote;
+end;
+
+{ 开弹层：源快照按当前内容世代一次建好（caret 附近帽内扫描），之后打字只
+  过滤。AManual = Ctrl+Space（允许空前缀、清抑制词）；自动开要求前缀 ≥2、
+  非字面量、非抑制词。候选空即关（不画空框）。 }
+procedure TEditorPageCtl.CompOpen(const APrefix: string; AManual: Boolean);
+var
+  LLine, LWin: string;
+  LStart, LCaretRel, LI, LN: Integer;
+  LTok: TEditorCompletionToken;
+  LSource: TEditorCompletionEntryArray;
+begin
+  if (not FEd.IsOpen) or FEd.ReadOnly or (FEd.Editor = nil) then
+    Exit;
+  if AManual then
+    FCompSuppress := '';
+  LLine := FEd.CaretLinePrefix;
+  LTok := EditorCompletionTokenAt(LLine, System.Length(LLine));
+  if not AManual then
+  begin
+    if not FCompAuto then
+      Exit;
+    if System.Length(APrefix) < 2 then
+      Exit;
+    if (FCompSuppress <> '') and (LowerCase(APrefix) = FCompSuppress) then
+      Exit;
+    if CompInLiteral(LLine) then
+      Exit;
+  end;
+  if not LTok.Active then
+  begin
+    LTok.Active := True;
+    LTok.Start := System.Length(LLine);
+    LTok.Len := 0;
+  end;
+  { 只取 caret 附近窗口：大文件不整篇复制进收集器。空文件窗口为空，
+    收集器仍会给出关键字全集（手动开面在空白处也成立）。 }
+  LWin := FEd.CaretWindow(CODE888_TUI_EDIT_COMPLETE_SCAN div 2,
+    CODE888_TUI_EDIT_COMPLETE_SCAN div 2, LStart);
+  LCaretRel := FEd.CaretByte - LStart;
+  EditorCompletionCollect(LWin, APrefix, LCaretRel,
+    CODE888_TUI_EDIT_COMPLETE_MAX, LSource);
+  { 自身精确等价项不弹（接受是空操作）；大小写变体保留（接受会改写大小写）。 }
+  LN := 0;
+  for LI := 0 to System.Length(LSource) - 1 do
+    if LSource[LI].Text <> APrefix then
+    begin
+      if LN <> LI then
+        LSource[LN] := LSource[LI];
+      Inc(LN);
+    end;
+  System.SetLength(LSource, LN);
+  if LN = 0 then
+  begin
+    CompClose;
+    Exit;
+  end;
+  FCompSource := LSource;
+  FCompItems := System.Copy(LSource, 0, LN);
+  FCompOpen := True;
+  FCompSel := 0;
+  FCompStart := FEd.Editor.CaretByte - LTok.Len;
+  FCompLen := LTok.Len;
+  FCompPrefix := APrefix;
+  FCompRev := FEd.TokenRevision;
+end;
+
+{ 打字路径：前缀延伸 → 在源快照内原地收窄（不重扫文本）；前缀缩短/换词
+  或内容世代变化但前缀未延 → 重建源快照。 }
+procedure TEditorPageCtl.CompRefresh(const APrefix: string);
+var
+  LItems: TEditorCompletionEntryArray;
+  LI, LN: Integer;
+begin
+  if not FCompOpen then
+    Exit;
+  if (APrefix = FCompPrefix) and (FEd.TokenRevision = FCompRev) then
+    Exit;
+  if (System.Length(APrefix) >= System.Length(FCompPrefix)) and
+    (System.Copy(APrefix, 1, System.Length(FCompPrefix)) = FCompPrefix) and
+    (FCompPrefix <> '') then
+  begin
+    EditorCompletionFilter(FCompSource, APrefix,
+      CODE888_TUI_EDIT_COMPLETE_MAX, LItems);
+    LN := 0;
+    for LI := 0 to System.Length(LItems) - 1 do
+      if LItems[LI].Text <> APrefix then
+      begin
+        if LN <> LI then
+          LItems[LN] := LItems[LI];
+        Inc(LN);
+      end;
+    System.SetLength(LItems, LN);
+    if LN = 0 then
+    begin
+      CompClose;
+      Exit;
+    end;
+    FCompItems := LItems;
+    if FCompSel >= LN then
+      FCompSel := LN - 1;
+    FCompStart := FCompStart + (System.Length(APrefix) - FCompLen);
+    FCompLen := System.Length(APrefix);
+    FCompPrefix := APrefix;
+    FCompRev := FEd.TokenRevision;
+    Exit;
+  end;
+  CompOpen(APrefix, True);
+end;
+
+{ 编辑器吞键后的唯一自动触发点：按新的 caret token 决定开/续/关。 }
+procedure TEditorPageCtl.CompAfterEdit;
+var
+  LPrefix: string;
+  LStart: Integer;
+begin
+  if not FEd.IsOpen then
+    Exit;
+  if not CompTokenFromLine(LPrefix, LStart) then
+  begin
+    if FCompOpen then
+      CompClose;
+    Exit;
+  end;
+  { 自动开的前缀门槛：手动空/单字开面后继续打字保持；回删到单字即收。 }
+  if FCompOpen and (System.Length(LPrefix) < 2) and (FCompLen >= 2) then
+  begin
+    CompClose;
+    Exit;
+  end;
+  if FCompOpen then
+  begin
+    if (LStart <> FCompStart) or
+      ((System.Length(LPrefix) < System.Length(FCompPrefix)) and
+       (System.Copy(FCompPrefix, 1, System.Length(LPrefix)) <> LPrefix)) then
+      CompOpen(LPrefix, True)
+    else
+      CompRefresh(LPrefix);
+  end
+  else if System.Length(LPrefix) >= 2 then
+    CompOpen(LPrefix, False);
+end;
+
+{ 弹层键路（在场才吞）：↑↓/Ctrl+N/P 选择，PgUp/PgDn 翻页，Tab/Enter 接受，
+  Esc 关闭并抑制当前词；左右/Home/End 关闭后交回编辑器；可打印/退格返回
+  False 由编辑器落键，随后 CompAfterEdit 刷新。 }
+function TEditorPageCtl.CompKey(const AEv: TKeyEvent): Boolean;
+begin
+  Result := True;
+  if not FCompOpen then
+    Exit(False);
+  if AEv.Code = kcEsc then
+  begin
+    FCompSuppress := LowerCase(FCompPrefix);
+    CompClose;
+    Exit;
+  end;
+  if (AEv.Code = kcUp) or
+    ((AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+     ((AEv.Ch = Ord('p')) or (AEv.Ch = Ord('P')))) then
+  begin
+    CompMove(-1, True);
+    Exit;
+  end;
+  if (AEv.Code = kcDown) or
+    ((AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+     ((AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')))) then
+  begin
+    CompMove(1, True);
+    Exit;
+  end;
+  if AEv.Code = kcPageUp then
+  begin
+    CompMove(-FCompVis, False);
+    Exit;
+  end;
+  if AEv.Code = kcPageDown then
+  begin
+    CompMove(FCompVis, False);
+    Exit;
+  end;
+  if (AEv.Code = kcTab) and (not (kmShift in AEv.Modifiers)) then
+  begin
+    CompAccept;
+    Exit;
+  end;
+  if (AEv.Code = kcEnter) and (AEv.Modifiers = []) then
+  begin
+    CompAccept;
+    Exit;
+  end;
+  if (AEv.Code = kcLeft) or (AEv.Code = kcRight) or
+    (AEv.Code = kcHome) or (AEv.Code = kcEnd) or
+    ((AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+     ((AEv.Ch = Ord('a')) or (AEv.Ch = Ord('A')))) then
+  begin
+    CompClose;                           { 横向移动/全选：弹层先收，键照走 }
+    Exit(False);
+  end;
+  Result := False;                       { 可打印/退格/删除等：编辑器落键 }
+end;
+
+{ 接受选中候选：整文替换走 TEditorFile.ApplyText（只读拒写、帽内、单撤销步），
+  抑制词 = 接受词（后续同词不再自动弹）。 }
+procedure TEditorPageCtl.CompAccept;
+var
+  LText, LNew: string;
+  LTok: TEditorCompletionToken;
+  LCaret: Integer;
+  LEntry: TEditorCompletionEntry;
+begin
+  if (not FCompOpen) or (FCompSel < 0) or
+    (FCompSel >= System.Length(FCompItems)) then
+    Exit;
+  LEntry := FCompItems[FCompSel];
+  LText := FEd.EditorContent;
+  LTok.Active := True;
+  LTok.Start := FCompStart;
+  LTok.Len := FCompLen;
+  FCompSuppress := LowerCase(LEntry.Text);
+  if EditorCompletionApply(LText, LTok, LEntry, LNew, LCaret) then
+    FEd.ApplyText(LNew, LCaret);
+  CompClose;
+  FCompRev := FEd.TokenRevision;
+end;
+
+procedure TEditorPageCtl.CompMove(ADelta: Integer; AWrap: Boolean);
+var
+  LN: Integer;
+begin
+  LN := System.Length(FCompItems);
+  if (not FCompOpen) or (LN <= 0) then
+  begin
+    CompClose;
+    Exit;
+  end;
+  FCompSel := FCompSel + ADelta;
+  if AWrap then
+  begin
+    while FCompSel < 0 do
+      Inc(FCompSel, LN);
+    while FCompSel >= LN do
+      Dec(FCompSel, LN);
+  end
+  else
+  begin
+    if FCompSel < 0 then
+      FCompSel := 0
+    else if FCompSel >= LN then
+      FCompSel := LN - 1;
+  end;
+end;
+
+{ 弹层渲染：贴 caret 下方（下方装不下翻上方），宽 ≤60 且不越右栏；行 = 候选
+  词 + 右列来源；溢出走 modal 滚动数学。弹层覆盖的行显式失效（行缓存探针
+  被覆盖，下一帧必须重绘底层行）。 }
+procedure TEditorPageCtl.CompRender(ABuf: TBuffer; const ALayout: TSessionLayout;
+  ARows, LGutW: Integer);
+var
+  LN, LVis, LTop, LBoxW, LBoxH, LX, LY, LI, LRowY: Integer;
+  LBodyTop, LBodyBottom, LMaxW, LContentW, LScrollX: Integer;
+  LBaseStyle, LDimStyle, LSelStyle, LBorderStyle, LTitleStyle: TStyle;
+  LLabel, LDetail, LTitle: string;
+  LCols: Integer;
+  LThumbOfs, LThumbH: Integer;
+begin
+  if (not FCompOpen) or (System.Length(FCompItems) = 0) or (ARows < 3) then
+  begin
+    if FCompBoxW > 0 then
+      CompClose;                         { 无空间/空列表：不留半框 }
+    Exit;
+  end;
+  LBodyTop := Integer(ALayout.Side.Y) + 1;
+  LBodyBottom := Integer(ALayout.Side.Bottom) - 2;   { 末行 = 页脚上一行 }
+  if LBodyBottom < LBodyTop then
+    Exit;
+  LN := System.Length(FCompItems);
+  LVis := LN;
+  if LVis > kEditorCompVisible then
+    LVis := kEditorCompVisible;
+  if LVis > LBodyBottom - LBodyTop - 1 then
+    LVis := LBodyBottom - LBodyTop - 1;              { 上下边框后至少 1 行 }
+  if LVis < 1 then
+    Exit;
+  LBoxH := LVis + 2;
+  LMaxW := Integer(ALayout.Side.Width);
+  if LMaxW < 4 then
+    Exit;
+  LBoxW := kEditorCompMaxW;
+  if LBoxW > LMaxW then
+    LBoxW := LMaxW;
+  if LBoxW < kEditorCompMinW then
+    LBoxW := LMaxW;
+  if LBoxW < 4 then
+    Exit;
+  { 水平锚点：caret 列；右侧越界左移，仍越界贴栏左。 }
+  LX := FCompCaretX;
+  if LX < Integer(ALayout.Side.X) then
+    LX := Integer(ALayout.Side.X);
+  if LX + LBoxW > Integer(ALayout.Side.X) + LMaxW then
+    LX := Integer(ALayout.Side.X) + LMaxW - LBoxW;
+  if LX < Integer(ALayout.Side.X) then
+    LX := Integer(ALayout.Side.X);
+  { 垂直锚点：caret 下一行；装不下翻上方；再不行贴正文顶。 }
+  LY := FCompCaretY + 1;
+  if (FCompCaretY < LBodyTop) or (LY + LBoxH - 1 > LBodyBottom) then
+    LY := FCompCaretY - LBoxH;
+  if LY < LBodyTop then
+    LY := LBodyTop;
+  if LY + LBoxH - 1 > LBodyBottom then
+    LY := LBodyBottom - LBoxH + 1;
+  if LY < LBodyTop then
+    Exit;
+  FCompBoxX := LX;
+  FCompBoxY := LY;
+  FCompBoxW := LBoxW;
+  FCompBoxH := LBoxH;
+  FCompVis := LVis;
+  LContentW := LBoxW - 2;
+  LBaseStyle := StyleFgBg(FTheme.Popup.Text, FTheme.Popup.Background);
+  LDimStyle := StyleFgBg(FTheme.Dim, FTheme.Popup.Background);
+  LSelStyle := ThemeStyleFocus(FTheme);
+  LBorderStyle := StyleFgBg(FTheme.Popup.Border, FTheme.Popup.Background);
+  LTitleStyle := StyleFgBg(FTheme.Popup.Title, FTheme.Popup.Background);
+  ABuf.FillRect(TRect.Make(LX, LY, LBoxW, LBoxH), ' ', LBaseStyle);
+  ABuf.FillH(LX + 1, LY, '─', LBoxW - 2, LBorderStyle);
+  ABuf.FillH(LX + 1, LY + LBoxH - 1, '─', LBoxW - 2, LBorderStyle);
+  ABuf.SetString(LX, LY, '┌', LBorderStyle);
+  ABuf.SetString(LX + LBoxW - 1, LY, '┐', LBorderStyle);
+  ABuf.SetString(LX, LY + LBoxH - 1, '└', LBorderStyle);
+  ABuf.SetString(LX + LBoxW - 1, LY + LBoxH - 1, '┘', LBorderStyle);
+  for LI := 1 to LBoxH - 2 do
+  begin
+    ABuf.SetString(LX, LY + LI, '│', LBorderStyle);
+    ABuf.SetString(LX + LBoxW - 1, LY + LI, '│', LBorderStyle);
+  end;
+  LTitle := ' completion ';
+  if LBoxW >= 18 then
+    ABuf.SetString(LX + 2, LY, ClipToWidth(LTitle, LBoxW - 4), LTitleStyle);
+  LTop := ModalListTop(FCompSel, LVis, LN);
+  FCompTop := LTop;
+  LScrollX := LX + LBoxW - 2;
+  if LN > LVis then
+    Dec(LContentW);
+  for LI := 0 to LVis - 1 do
+  begin
+    if LTop + LI >= LN then
+      Break;
+    LRowY := LY + 1 + LI;
+    LLabel := FCompItems[LTop + LI].Text;
+    LDetail := '';
+    case FCompItems[LTop + LI].Kind of
+      eckKeyword: LDetail := '关键字';
+      eckBuffer: LDetail := '本文件';
+    end;
+    if LTop + LI = FCompSel then
+    begin
+      ABuf.FillRect(TRect.Make(LX + 1, LRowY, LContentW, 1), ' ', LSelStyle);
+      LCols := ABuf.SetStringN(LX + 1, LRowY, LLabel, LContentW, LSelStyle);
+      if (LDetail <> '') and (LCols + 3 <= LContentW) then
+        ABuf.SetStringN(LX + 1 + LCols + 2, LRowY, LDetail,
+          LContentW - LCols - 2, LSelStyle);
+    end
+    else
+    begin
+      LCols := ABuf.SetStringN(LX + 1, LRowY, LLabel, LContentW, LBaseStyle);
+      if (LDetail <> '') and (LCols + 3 <= LContentW) then
+        ABuf.SetStringN(LX + 1 + LCols + 2, LRowY, LDetail,
+          LContentW - LCols - 2, LDimStyle);
+    end;
+  end;
+  if LN > LVis then
+  begin
+    LThumbOfs := ModalThumbStart(LN, LVis, LVis, LTop);
+    LThumbH := ModalThumbSize(LN, LVis, LVis);
+    if LThumbH < 1 then
+      LThumbH := 1;
+    for LI := 0 to LVis - 1 do
+      if (LI >= LThumbOfs) and (LI < LThumbOfs + LThumbH) then
+        ABuf.SetString(LScrollX, LY + 1 + LI, '█',
+          StyleFgBg(FTheme.Popup.ScrollbarThumb, FTheme.Popup.Background))
+      else
+        ABuf.SetString(LScrollX, LY + 1 + LI, '│',
+          StyleFgBg(FTheme.Popup.Scrollbar, FTheme.Popup.Background));
+  end;
+  { 弹层覆盖的行：行缓存必须失效（探针格已被弹层像素顶掉；显式失效让下一帧
+    一定重绘底层行，弹层移走/关闭不留残影）。 }
+  for LI := LY to LY + LBoxH - 1 do
+    FRowService.Invalidate(LI);
+end;
+
+{ 参数提示（页脚）：caret 在未闭合 '(' 内 → `Name(params) · i/n`。上下文按
+  (内容世代, caret) 缓存；声明参数按名字缓存（声明改动在下一次名字切换/重开
+  面时刷新——提示是辅助面，不做每次按键全篇回扫）。 }
+function TEditorPageCtl.SignatureHint: string;
+var
+  LCaret, LStart: Integer;
+  LWin, LName: string;
+  LIdx: Integer;
+begin
+  Result := '';
+  if (not FEd.IsOpen) or FEd.ReadOnly or (FEd.Editor = nil) then
+    Exit;
+  LCaret := FEd.CaretByte;
+  if (FSigRev = FEd.TokenRevision) and (FSigCaret = LCaret) then
+    Exit(FSigHint);
+  FSigRev := FEd.TokenRevision;
+  FSigCaret := LCaret;
+  FSigHint := '';
+  LWin := FEd.CaretWindow(CODE888_TUI_EDIT_SIGNATURE_BACK, 0, LStart);
+  if LWin = '' then
+    Exit;
+  if not EditorSignatureContext(LWin, LCaret - LStart, LName, LIdx) then
+    Exit;
+  if (FSigParamsName <> LName) or (FSigParamsRev < 0) then
+  begin
+    FSigParamsText := EditorSignatureParams(FEd.EditorContent, LName);
+    FSigParamsName := LName;
+    FSigParamsRev := FEd.TokenRevision;
+  end;
+  if FSigParamsText = '' then
+    Exit;
+  FSigHint := EditorSignatureFormat(LName, FSigParamsText, LIdx);
+  Result := FSigHint;
+end;
+
+function TEditorPageCtl.CompletionOpen: Boolean;
+begin
+  Result := FCompOpen;
+end;
+
+function TEditorPageCtl.CompletionText: string;
+begin
+  if FCompOpen and (FCompSel >= 0) and
+    (FCompSel < System.Length(FCompItems)) then
+    Result := FCompItems[FCompSel].Text
+  else
+    Result := '';
+end;
+
+function TEditorPageCtl.CompletionCount: Integer;
+begin
+  if FCompOpen then
+    Result := System.Length(FCompItems)
+  else
+    Result := 0;
 end;
 
 function TEditorPageCtl.BarKey(const AEv: TKeyEvent): Boolean;
@@ -998,6 +1672,7 @@ procedure TEditorPageCtl.PasteText(const AText: string);
 begin
   if not FEd.IsOpen then
     Exit;
+  CompClose;                             { 粘贴换内容：弹层状态不再可信 }
   if FEd.PasteAtCaret(AText) then
   begin
     if FEd.NoteText = EditorPasteOverCapNote then
@@ -1051,6 +1726,7 @@ begin
   end;
   if ExternalEditDecide(AExitCode, AStale, ANewOverCap, ANewBad) = eeoApplied then
   begin
+    CompClose;                           { 外部整文替换：弹层快照作废 }
     FEd.ApplyExternal(ANewText);         { 写回 buffer + 置脏（落盘仍走 Ctrl+S） }
     FEd.SetNote(ANote);
   end
@@ -1486,6 +2162,7 @@ var
   LWidth, LHeight, LRows, LLineCount, LCursorRow, LColUnused: Integer;
   LI, LViewCount, LCaretByte, LCursorByte, LGutW, LBodyW: Integer;
   LWrapCols, LColFrom, LColTo, LColOff: Integer;
+  LCol: Integer;
   LHScroll: Boolean;
   LHead, LNote, LPath, LExtNote: string;
   LView: TEditorVisualRow;
@@ -1627,6 +2304,9 @@ begin
     ABuf.SetString(ALayout.Side.X, ALayout.Side.Y, LHead,
       ThemeStyleFocus(FTheme));
   end;
+  { E5 弹层锚点：本帧光标块的屏幕位置（贴 caret 下方；不在视口内 = -1）。 }
+  FCompCaretX := -1;
+  FCompCaretY := -1;
   for LI := 0 to LViewCount - 1 do
   begin
     LView := FViewRows[LI];
@@ -1655,10 +2335,29 @@ begin
       end;
       LView.ColFrom := LColOff;
     end;
+    { E5 弹层锚点：光标所在视觉段 → 屏幕列；段尾（非末段）不算本段。 }
+    if LView.Row = LCursorRow then
+    begin
+      FEd.LineView(LView.Row, LP, LLen);
+      if (LCursorByte >= 0) and (LCursorByte >= LView.ByteFrom) and
+        (LCursorByte <= LView.ByteTo) and
+        ((LCursorByte < LView.ByteTo) or LView.LastSeg) then
+      begin
+        LCol := RowDisplayColP(LP, LLen, LCursorByte) - LColOff;
+        if LCol < 0 then
+          LCol := 0;
+        if LCol >= LBodyW then
+          LCol := LBodyW - 1;
+        FCompCaretX := Integer(ALayout.Side.X) + LGutW + LCol;
+        FCompCaretY := Integer(ALayout.Side.Y) + 1 + LI;
+      end;
+    end;
     PaintLine(ABuf, Integer(ALayout.Side.Y) + 1 + LI, Integer(ALayout.Side.X),
       LWidth, LGutW, LView.Row, LView.RowStart,
       LCursorByte, LColOff, LView, LView.Row = LCursorRow);
   end;
+  { E5 补全弹层：正文之后、页脚之前（不越页脚行）。 }
+  CompRender(ABuf, ALayout, LRows, LGutW);
   { E3-T2 页脚栏：栏开即整行强调带 + 栏文（含命中计数；行文优先），
     并让位静态提示/备忘。 }
   FBarWidth := LWidth;
@@ -1683,12 +2382,21 @@ begin
     else
     begin
       FSaveHint := '';                   { 世代已变：保存行文自然失效 }
-      if FEd.ReadOnly then
+      if FCompOpen then
+        LNote := kEditorCompleteHint
+      else if FEd.ReadOnly then
         LNote := kEditorReadOnlyHint
-      else if FEd.UndoBytes > 0 then
-        LNote := kEditorUndoHint
       else
-        LNote := kEditorIdleHint;
+      begin
+        LNote := SignatureHint;
+        if LNote = '' then
+        begin
+          if FEd.UndoBytes > 0 then
+            LNote := kEditorUndoHint
+          else
+            LNote := kEditorIdleHint;
+        end;
+      end;
     end;
   end;
   if (FFootNote <> LNote) or (FFootWidth <> LWidth) then
