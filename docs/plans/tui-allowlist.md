@@ -9,10 +9,12 @@
 
 ## 1. 四子域清单（104 文件全覆盖，2026-10-01 实测含 M-memo 3 单元；101 基线见 G16 2026-09-30 实测；分组口径同 §2 守护矩阵）
 
-- `core(12+2)`：`code888.tui.app`、`app.status`、`app.view`、`loop`、`loop.services`、
-  `port`、`facade`、`launch`、`launch.policy`、`runtimeport`、`runtimeport.cells`、`foldpersist`
+- `core(12+3)`：`code888.tui.app`、`app.status`、`app.view`、`loop`、`loop.services`、
+  `port`、`facade`、`launch`、`launch.policy`、`runtimeport`、`runtimeport.cells`、`foldpersist`、
+  `themeconfig`
   （+ `memo` codec 纯面、`memostore` 落盘桥：M-memo 新增，同 core-base 内聚，
-  `port/foldpersist` 同列；`runtimeport` 零改，行数封顶 1800 保持）
+  `port/foldpersist` 同列；`runtimeport` 零改，行数封顶 1800 保持；W1 新增
+  `themeconfig` 主题持久化桥，同 core-base 内聚）
 - `view(22+1)`：`blockrender`、`dirty`、`input`、`layout`、`modal`、`render`、`render.row`、`rowrender`、`review`,
   `scroll`、`scrollback.compat`、`scrollback.layout`、`scrollback.mermaid`、
   `scrollback.model`、`scrollback.projection`、`scrollback.types`、`scrollback.viewport`、
@@ -37,7 +39,7 @@
 
 ## 2. allowlist 矩阵（`tui_denied()` 可执行版）
 
-- `core-base(8)`（`port/foldpersist/memo/memostore/app.status/app.view/launch.policy/runtimeport.cells`）：
+- `core-base(9)`（`port/foldpersist/memo/memostore/themeconfig/app.status/app.view/launch.policy/runtimeport.cells`）：
   仅允 `core-base` 内聚；`→view/session/feature/app/装配顶` 一律红（叶须守叶）。
 - `app(1)` 中枢：允 `core-base/view/feature`；禁 `→session.*` 与 `→装配顶`
   （`loop/loop.services/launch/facade/runtimeport`），防 `app↔session` 成环。

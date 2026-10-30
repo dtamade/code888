@@ -165,6 +165,8 @@ type
       ADispatch: TDispatchMsgFn; ADispatchRaw: TDispatchRawFn;
       ACopyText: TCopyTextFn;
       AToggleFold: TToggleFoldFn; AFoldRoot: TFoldRootFn);
+    { P2-165 热切换：模态/picker 渲染配色换装（缓存只存文本，样式渲染期现取）。 }
+    procedure SetTheme(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { S22 模态开合与根定位 }
@@ -378,6 +380,11 @@ begin
   SessionModalCacheInit(FCache);
   SessionModalHitInit(FHit);
   FGlobalSearch := GlobalSearchInit;
+end;
+
+procedure TNodeModalCtl.SetTheme(const ATheme: TSessionTheme);
+begin
+  FTheme := ATheme;
 end;
 
 destructor TNodeModalCtl.Destroy;

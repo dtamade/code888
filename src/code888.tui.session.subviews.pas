@@ -44,6 +44,8 @@ type
   public
     constructor Create(AState: PTuiState; const ATheme: TSessionTheme;
       ATodoSel: PTSessionTodoSel);
+    { P2-165 热切换：子视图/tabbar 渲染配色换装。 }
+    procedure SetTheme(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { 工作台启用（非 narrow/short） }
@@ -76,6 +78,11 @@ begin
   FState := AState;
   FTheme := ATheme;
   PTodoSel := ATodoSel;
+end;
+
+procedure TSubviewCtl.SetTheme(const ATheme: TSessionTheme);
+begin
+  FTheme := ATheme;
 end;
 
 destructor TSubviewCtl.Destroy;

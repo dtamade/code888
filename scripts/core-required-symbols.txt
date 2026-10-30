@@ -31,6 +31,8 @@ unit nextpas.core.json;	-	JSON facade
 unit nextpas.core.json.value;	-	JSON 值模型
 unit nextpas.core.json.builder;	-	JSON 构建器
 unit nextpas.core.json.types;	-	JSON 类型面
+unit nextpas.core.toml;	0860eb14e3	TOML facade（主题持久化：保留注释/顺序的单键补丁）
+TomlSetStringValue	0860eb14e3	单键字符串值替换/插入（span 级、原子调用方落盘）
 unit nextpas.core.text;	-	文本 facade
 unit nextpas.core.text.width;	-	显示宽度（TUI 布局依赖）
 unit nextpas.core.text.lineindex;	-	行索引（编辑器依赖）

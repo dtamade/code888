@@ -166,6 +166,10 @@ type
     { P3-bptui：EffectToPort 直驱探针（门测经真 loop 落窄口；与
       QuitEventForTest 同形——真对象直驱，不重实现分派）。 }
     function FireEffectForTest(const E: TTuiEffect): Boolean;
+    { P2-165 热切换唯一 loop 写点：别名 → 构建主题 → 会话换装 → 整屏
+      重绘请求。别名非法即无操作（调用方已归一，防御性 fail-closed）。
+      预览与提交共用本方法，差别只在提交额外落盘。 }
+    procedure SetTheme(const AName: string);
   protected
     procedure OnInit; override;
     procedure Render(var Frame: TFrame); override;
@@ -280,7 +284,9 @@ uses
     不另写第二份文案）。 }
   code888.tui.session.editor,
   { G-34：帧装配三阶段计时（session-render / links-scan / cache-store）。 }
-  code888.diag.profile;
+  code888.diag.profile,
+  { P2-165：主题落盘（commit 分支专用；preview 零 IO）。 }
+  code888.tui.themeconfig;
 
 { P3-bptui 判据实现（值与 protocol.types.kBreakpointHitPrefix 同源；
   全限定调用保单源，见 CONTRACT §42；parity 由 test_loop 钉同值）。
@@ -529,6 +535,19 @@ end;
 function TuiAppLoop.FireEffectForTest(const E: TTuiEffect): Boolean;
 begin
   Result := EffectToPort(E);
+end;
+
+procedure TuiAppLoop.SetTheme(const AName: string);
+var
+  LId: TTuiThemeId;
+begin
+  if not TuiThemeIdOfAlias(AName, LId) then
+    Exit;
+  FTheme := TuiThemeBuild(LId);
+  FSession.SetTheme(FTheme, TuiThemeName(LId));
+  { 渲染缓存按「文本/行号」重放；主题换装只改样式不改文本，必须显式作废
+    整屏，否则首帧仍是旧配色的缓存副本。 }
+  FCache.RequestRedraw;
 end;
 
 function TuiAppLoop.ResizeNoteForTest: string;
@@ -1024,6 +1043,25 @@ begin
   { G12：全窄口 nil 即整效果无操作（兼容旧 `FBridge=nil` 早退语义）；
     部分窄口缺席只禁对应分支，其余照走（fail-closed 逐分支）。 }
   Result := False;
+  { P2-165 主题面不依赖任何窄口，必须放在 nil 早退之前：预览只热切换
+    （零 IO），提交热切换后落盘；落盘失败 fail-soft——内存已生效，回执
+    走 SetCopyHint 同一条状态行通路，不阻断 UI。 }
+  case E.Kind of
+    efThemePreview:
+      begin
+        SetTheme(E.Payload);
+        Exit(True);
+      end;
+    efThemeCommit:
+      begin
+        SetTheme(E.Payload);
+        if TuiThemePersist(E.Payload, LNote2) then
+          FSession.SetCopyHint('theme: ' + E.Payload + ' 已保存')
+        else
+          FSession.SetCopyHint('theme: 内存已切换，保存失败（' + LNote2 + '）');
+        Exit(True);
+      end;
+  end;
   if (FRun = nil) and (FSnap = nil) and (FFoldPort = nil) and
      (FWork = nil) and (FTreeFold = nil) and (FWf = nil) then
     Exit;

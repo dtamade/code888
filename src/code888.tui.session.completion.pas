@@ -48,6 +48,8 @@ type
   public
     constructor Create(AState: PTuiState; AEditor: IInputEditor;
       const ATheme: TSessionTheme; ASyncComposer: TSyncComposerFn);
+    { P2-165 热切换：候选面板渲染配色换装。 }
+    procedure SetTheme(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { 候选重建（编辑器文本 + slash 态打包） }
@@ -100,6 +102,11 @@ begin
   FTheme := ATheme;
   FSyncComposer := ASyncComposer;
   TuiCompletionBoxInit(FBox);
+end;
+
+procedure TCompletionCtl.SetTheme(const ATheme: TSessionTheme);
+begin
+  FTheme := ATheme;
 end;
 
 destructor TCompletionCtl.Destroy;

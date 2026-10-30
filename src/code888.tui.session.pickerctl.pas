@@ -65,6 +65,8 @@ type
       ASetCopyHint = 瞬态提示窄口。均不转移所有权。 }
     constructor Create(AState: PTuiState; const ATheme: TTuiTheme;
       ASetCopyHint: TSetCopyHintFn);
+    { P2-165 热切换：渲染配色换装（Rename/Move 共用编辑器的文本样式同步）。 }
+    procedure SetTheme(const ATheme: TTuiTheme);
     destructor Destroy; override;
 
     { 三个桥回调注入（loop 经 TuiSession 的 OnPicker* 属性写入） }
@@ -186,6 +188,13 @@ destructor TPickerCtl.Destroy;
 begin
   FRenameEditor := nil;
   inherited Destroy;
+end;
+
+procedure TPickerCtl.SetTheme(const ATheme: TTuiTheme);
+begin
+  FTheme := ATheme;
+  if FRenameEditor <> nil then
+    FRenameEditor.WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface));
 end;
 
 procedure TPickerCtl.SetDeleteFn(AFn: TDeleteSessionFn);

@@ -134,6 +134,8 @@ begin
   { T-23：/model（列出/切换模型与推理强度；sgSettings 设置组，
     animations 后；parity 门测自动覆盖枚举↔表一致）。 }
   Add('/model', sgSettings, '⌘', '模型与强度');
+  { P2-165：/theme（列出/切换主题；裸词开实时预览 picker）。 }
+  Add('/theme', sgSettings, '◐', '主题');
   Add('/help', sgSettings, '?', '帮助');
   Add('/quit', sgSettings, '✕', '退出');
 end;

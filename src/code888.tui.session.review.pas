@@ -54,6 +54,8 @@ type
     constructor Create(AState: PTuiState; const ATheme: TSessionTheme;
       AQuery: TReviewQueryFn; ADispatch: TDispatchMsgFn;
       ASessionAccept: PBoolean; AOnRestore: PTSessionReviewRestoreFn);
+    { P2-165 热切换：复核 overlay 渲染配色换装。 }
+    procedure SetTheme(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { 复核态只读出口（ApplyEvent 判开合、loop 消费行数） }
@@ -98,6 +100,11 @@ begin
   POnRestore := AOnRestore;
   FDispatch := ADispatch;
   PSessionAccept := ASessionAccept;
+end;
+
+procedure TReviewCtl.SetTheme(const ATheme: TSessionTheme);
+begin
+  FTheme := ATheme;
 end;
 
 destructor TReviewCtl.Destroy;

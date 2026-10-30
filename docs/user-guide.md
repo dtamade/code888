@@ -36,7 +36,7 @@ git --version && make --version
 | `code888 version` | 打印版本退出 |
 | `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
 | `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools`、`--provider <name>`、`--model <name>`、`--effort low\|medium\|high` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message`、`--local`（L2-A：bare + plain 且 daemon 可达时经 UDS 走 daemon turn，两步暖加载 + 本地兜底；`--local`/json 系/override 旗/显式 `--config` 在场走本地） |
-| `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/model` 列出/切换模型与推理强度；`/mcps [list\|status]` 查看 MCP server/工具快照；`/rewind [<n>]` 保留前 n 个 user turn（0 = 全丢）；`/quit` 退出回 0）；无可用终端 → 退出 2 |
+| `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/model` 列出/切换模型与推理强度；`/theme [list\|<name>]` 热切换主题并持久化；`/mcps [list\|status]` 查看 MCP server/工具快照；`/rewind [<n>]` 保留前 n 个 user turn（0 = 全丢）；`/quit` 退出回 0）；无可用终端 → 退出 2 |
 | `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1；`--tools` 开内置工具面 |
 | `code888 server daemon [--addr IP] [--port N] [--uds <path>]` | **TCP/UDS JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配）；`--uds <path>` 改用 Unix 域套接字（0600，control/ping|status|shutdown）；`--tools` 开内置工具面；重复 `--addr`/`--port`/`--uds` 或显式空 `--addr`/`--uds` → 退出 1；`--uds` 与 `--addr`/`--port` 同传 → 退出 1（UDS 恒胜，addr/port 会静默失效） |
 | `code888 server schema [--out <path>]` | 输出 JSON-RPC JSON Schema；`--out` 指定文件（写后打印路径），缺省打印到 stdout；重复 `--out`/显式空值 → 退出 1；落盘失败 → 退出 2（无 backtrace） |
@@ -241,6 +241,12 @@ meta，下一轮请求即生效。`/model effort <v>` 只改强度、模型保�
 `/model default` 清除会话模型选择并回落下一级来源。切换目标校验失败时不改动现状并给出
 原因/可用清单。状态行 `model` 段显示生效模型与强度（`/status` 可把 `model` 加入段集）。
 
+`/theme`（无参）打开主题选择器：`↑/↓`、`Home/End` 移动即实时预览，`Enter` 应用并写入
+`$CODE888_HOME/config.toml` 的 `[tui] theme`，`Esc` 还原进入前主题。`/theme list` 列出
+当前值与五套规范名；`/theme <name>` 直接切换并持久化（大小写、连字符/下划线/空格容忍，
+短名 `grok`/`mocha`/`tokyo` 可用）。持久化失败时主题仍在内存生效，状态行给出原因，
+原配置文件保持不变。环境变量 `CODE888_TUI__THEME` 仍在启动时覆盖配置终值。
+
 ### 联网检索与图片（明确边界）
 
 本版**不提供 `web_search`（联网检索）工具**：联网只经 `FetchUrl` 取 http/https 文本，
@@ -259,7 +265,8 @@ OpenAI/Anthropic 适配器编码）。模型侧不提供读取任意本地图片
 面板只读：值来自启动时解析的配置终值（`config.toml` 或 `CODE888_TUI__*` 环境变量），
 改值请编辑配置后重启。`tui.theme` / `tui.animations` / `tui.reduced_motion` /
 `tui.mouse` / `tui.scroll.step`
-五键均在运行时生效；面板不再列出无消费者的历史键。
+五键均在运行时生效；`tui.theme` 另有 `/theme` 选择器可热切换并持久化。面板不再列出
+无消费者的历史键。
 
 ### 工作流（`workflow.*`）
 

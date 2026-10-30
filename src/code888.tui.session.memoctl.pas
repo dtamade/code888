@@ -47,6 +47,8 @@ type
   TMemoCtl = class
   public
     constructor Create(const ATheme: TSessionTheme);
+    { P2-165 热切换：备忘录 overlay 渲染配色换装。 }
+    procedure SetTheme(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { 装配注入（值语义；home '' = 无盘可用→只读空态） }
@@ -118,6 +120,11 @@ begin
   FNote := '';
   FSessionId := '';
   FSessionOnly := False;
+end;
+
+procedure TMemoCtl.SetTheme(const ATheme: TSessionTheme);
+begin
+  FTheme := ATheme;
 end;
 
 destructor TMemoCtl.Destroy;

@@ -1648,6 +1648,7 @@ code888.tui.app	code888.tui.escape	baseline	-
 code888.tui.app	code888.tui.foldpersist	baseline	-
 code888.tui.app	code888.tui.port	baseline	-
 code888.tui.app	code888.tui.scrollback.types	baseline	-
+code888.tui.app	code888.tui.theme	baseline	-
 code888.tui.app	code888.version	baseline	-
 code888.tui.app	nextpas.core.base	baseline	-
 code888.tui.app	nextpas.core.text.conv	baseline	-
@@ -1798,6 +1799,7 @@ code888.tui.loop	code888.tui.session	baseline	-
 code888.tui.loop	code888.tui.session.editor	baseline	-
 code888.tui.loop	code888.tui.session.state	baseline	-
 code888.tui.loop	code888.tui.theme	baseline	-
+code888.tui.loop	code888.tui.themeconfig	baseline	-
 code888.tui.loop	code888.tui.udssnap	baseline	-
 code888.tui.loop	code888.version	baseline	-
 code888.tui.loop	nextpas.core.exception	baseline	-
@@ -2129,6 +2131,7 @@ code888.tui.session	code888.tui.session.tree	baseline	-
 code888.tui.session	code888.tui.session.view.coord	baseline	-
 code888.tui.session	code888.tui.session.view.fold	baseline	-
 code888.tui.session	code888.tui.session.view.frame	baseline	-
+code888.tui.session	code888.tui.session.view.modal	baseline	-
 code888.tui.session	code888.tui.session.view.seam	baseline	-
 code888.tui.session	code888.tui.sessiontree	baseline	-
 code888.tui.session	code888.tui.sessiontree.view	baseline	-
@@ -2312,6 +2315,7 @@ code888.tui.session.keyroute	code888.tui.session.state	baseline	-
 code888.tui.session.keyroute	code888.tui.session.tree	baseline	-
 code888.tui.session.keyroute	code888.tui.session.view.frame	baseline	-
 code888.tui.session.keyroute	code888.tui.session.view.sel	baseline	-
+code888.tui.session.keyroute	code888.tui.theme	baseline	-
 code888.tui.session.keyroute	code888.tui.tree	baseline	-
 code888.tui.session.keyroute	nextpas.core.base	baseline	-
 code888.tui.session.keyroute	nextpas.core.text.utf8	baseline	-
@@ -2741,6 +2745,13 @@ code888.tui.theme	nextpas.core.math	baseline	-
 code888.tui.theme	nextpas.core.tui.cell	baseline	-
 code888.tui.theme	nextpas.core.tui.color	baseline	-
 code888.tui.theme	nextpas.core.tui.style	baseline	-
+code888.tui.themeconfig	code888.session.core	baseline	-
+code888.tui.themeconfig	nextpas.core.base	baseline	-
+code888.tui.themeconfig	nextpas.core.bytes	baseline	-
+code888.tui.themeconfig	nextpas.core.exception	baseline	-
+code888.tui.themeconfig	nextpas.core.fs	baseline	-
+code888.tui.themeconfig	nextpas.core.path	baseline	-
+code888.tui.themeconfig	nextpas.core.toml	baseline	-
 code888.tui.tree	code888.protocol	baseline	-
 code888.tui.tree	code888.session	baseline	-
 code888.tui.tree	code888.shared.tokens	baseline	-

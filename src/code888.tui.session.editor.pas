@@ -284,6 +284,9 @@ type
     function SignatureHint: string;
   public
     constructor Create(const ATheme: TSessionTheme);
+    { P2-165 热切换：装饰/光标/ gutter 等派生样式全部重算（ApplyOptionStyles
+      是构造 + SetOptions 的唯一写点，主题换装复用同一路径）。 }
+    procedure SetTheme(const ATheme: TSessionTheme);
     destructor Destroy; override;
 
     { 打开：verdict 门 + 归一 + 建面（超帽/二进制/坏编码/IO 四拒不建面，
@@ -561,6 +564,15 @@ begin
     FEd.SetHighlightMaxLines(FOpts.HighlightMaxLines);
     FEd.SetWrap(FOpts.Wrap);
   end;
+end;
+
+procedure TEditorPageCtl.SetTheme(const ATheme: TSessionTheme);
+begin
+  FTheme := ATheme;
+  ApplyOptionStyles;
+  { 行服务缓存按文本/语法键，不按主题；但装饰/光标样式变了，强制整屏重绘
+    由 loop 的 RequestRedraw 负责，这里只保证下次渲染取到新样式。 }
+  FBlockDirty := True;
 end;
 
 destructor TEditorPageCtl.Destroy;

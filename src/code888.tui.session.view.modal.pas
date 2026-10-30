@@ -53,6 +53,14 @@ procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const ATree: TResponseTree; const AModel: TScrollbackModel;
   const ATheme: TTuiTheme);
 
+{ P2-165 主题选择器（app-only）：枚举面 + 描述行 + 选中项配色预览。
+  与既有 picker 同形（ModalGeom/Box/Track/Footer，宽 56、可见 9）；
+  ACurrent = 当前**已生效**主题的规范名，用于行首 ● 标记；
+  ATheme = 当前生效主题（每按一次 ↑↓ 已由 loop 热切换，故预览行与
+  选中项恒一致）。行文纯构造，绘制侧只读。 }
+procedure SessionViewThemePickerRender(ABuf: TBuffer; const ALayout: TTuiLayout;
+  ASel: Integer; const ACurrent: string; const ATheme: TTuiTheme);
+
 function SessionViewModalActionDispatch(AModalSel, AModalAct: Integer;
   const ACopy, AMarkdown: string; ARootNode: Integer;
   AOnCopy: TSessionCopyFn; ACloseScroll: TSessionCloseScrollFn;
@@ -503,6 +511,74 @@ begin
     space-toggle 形；空态仍只读，提示恒显）。 }
   ModalRenderFooter(ABuf, LG, ' [select]  [space=off]  [close] ',
     SessionExportModalSelectOn(LHitN), ATheme);
+end;
+
+{ P2-165 主题选择器行文：● = 当前已生效，○ = 其余；名字列按 17 列对齐
+  （最长 catppuccin-mocha = 16），描述兜尾。名字全 ASCII，按 Length 补齐
+  与显示宽度恒等。 }
+function ThemePickerRowText(const AId: TTuiThemeId;
+  AIsCurrent: Boolean): string;
+const
+  kNameCol = 17;
+var
+  LName: string;
+  LPad: Integer;
+begin
+  if AIsCurrent then
+    Result := '● '
+  else
+    Result := '○ ';
+  LName := TuiThemeName(AId);
+  Result := Result + LName;
+  LPad := kNameCol - System.Length(LName);
+  while LPad > 0 do
+  begin
+    Result := Result + ' ';
+    Dec(LPad);
+  end;
+  Result := Result + TuiThemeDescription(AId);
+end;
+
+{ P2-165 主题选择器：主题行 + 空行 + 预览行组成统一虚拟列表（矮终端下
+  滚动也覆盖预览行）；选中行高亮，其余走 Popup.Text；当前生效行首 ●。 }
+procedure SessionViewThemePickerRender(ABuf: TBuffer; const ALayout: TTuiLayout;
+  ASel: Integer; const ACurrent: string; const ATheme: TTuiTheme);
+var
+  LN, LContentN, LShow, LRow, LTop, LI: Integer;
+  LG: TModalGeom;
+  LText: string;
+begin
+  LN := TuiThemeCount;
+  LContentN := LN + 2;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
+  ModalRenderBox(ABuf, LG, ' theme · 选择并保存', ATheme);
+  LRow := LG.Y + 3;
+  LTop := 0;
+  if LG.ViewH > 0 then
+  begin
+    LShow := LContentN;
+    if LShow > LG.ViewH then
+      LShow := LG.ViewH;
+    LTop := ModalListTop(ASel, LShow, LContentN);
+    for LI := LTop to LTop + LShow - 1 do
+    begin
+      LText := '';
+      if LI < LN then
+      begin
+        LText := ThemePickerRowText(TuiThemeAt(LI),
+          TuiThemeName(TuiThemeAt(LI)) = ACurrent);
+      end
+      else if LI = LContentN - 1 then
+        LText := '  预览  ' + TuiThemePreviewText(ATheme);
+      SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LText,
+        LG.ContentW, ASel = LI, LI >= LN, ATheme);
+      Inc(LRow);
+    end;
+  end;
+  ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
+  ModalRenderFooter(ABuf, LG, ' Enter=应用并保存   Esc=还原 ',
+    SessionExportModalSelectOn(LN), ATheme);
 end;
 
 end.
