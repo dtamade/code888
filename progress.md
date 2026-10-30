@@ -13005,3 +13005,38 @@
 - 结论：E5 全项落地（T1 纯引擎 / T2 弹层 / T3 光标与词移动 / T4 文档门禁），自动开面进入预算；无 core 改动、无 RTL。
 - 文档：`docs/plans/tui-editor-intelligence.md`（状态/D4/§4.1/§5）、`docs/tui/CONTRACT.md` §53、`docs/user-guide.md` §5.2、`docs/plans/tui-allowlist.md`、`scripts/module-allowlist.txt`。CHANGELOG 不滚动（文件头约定合并后重滚）。
 - 下一步：已 ff 合 main `8b2e3053`（2026-10-30）并在主工作区复验（`check-core` PASS / `check-modules` edges=2800 / `check-duplication` / `docs-check` / `test_editor` 71/0/0 / 探针 PASS）；worktree 保留待确认删除。
+## R878 P2-169 动效消费面：新块 300ms fade + `▼N new` 闪烁锚
+
+- 时间：开始 2026-10-30 14:00（约，接 R877）；结束 2026-10-30 16:40（CST）。
+- 目标：把 UX §1.3 挂了很久的两个「文档写了、实现未跟上」动画真正消费掉——新到达的 scrollback 块首 300ms 线性淡入；follow 下 `▼N new` 锚闪 2 次（4 × 200ms）后静态；文案与 `SessionViewUnseenText` 单源；帧门扩到 fade/blink。
+- 改动（app 仓；**core 零改动**）：
+  - `src/code888.version.pas`：新增 `CODE888_MOTION_FADE_MS=300` / `CODE888_TUI_UNSEEN_BLINK_MS=800` / `CODE888_TUI_UNSEEN_BLINK_PHASE_MS=200`。
+  - `src/code888.tui.motion.pas`：纯面 `kMotionFadeMs` / `kUnseenBlinkMs` / `kUnseenBlinkPhaseMs` + `MotionFade(AAgeMs)`（负年龄钳 0、到期恒 1）+ `MotionBlinkOn(ASinceSec, ANowSec)`（4 相、奇相隐、800ms 后恒显）。
+  - `src/code888.tui.scrollback.types.pas`：`TScrollbackBlock.BornMs`（<0 = 无时间戳/不淡入）。
+  - `src/code888.tui.scrollback.projection.pas`：投影缓存增 `FBorn`（逐消息出生毫秒）+ `BirthAt`；`RememberFull`/`ExtendSuffix` 收 `ANowMs`，全量重建按 MessageId 保留既有出生、只给真正新消息盖章；增量后缀按缓存盖章；`__stream__` 尾块出生跨重建保留；首投影/换会话 `ANowMs=-1`。
+  - `src/code888.tui.scrollback.model.pas`：`FNowMs`/`FFadeEnabled`/`FSessionId`；`SetNowMs`/`SetFadeEnabled`/`BlockFade255`/`HasFadingBlocks`；`AppendLines` 用当前时钟盖章；`ProjectSnapshot` 会话切换清缓存且本次不盖章（载入历史不淡入）。
+  - `src/code888.tui.rowrender.pas`：`TTuiRowView.Fade`/`FadeBg`；`FadeTargetBg`/`FadeStyle`/`FadeDecorStyle` 在写格前预混 base/调色板/装饰（Ul unset 保持 unset），有效样式进缓存键——fade 变化自然失效行缓存，diff/脏位口径不变。
+  - `src/code888.tui.render.pas`：`TRenderTheme.Bg`（fade 目标底色）；`PaintContentRow` 按块取 `BlockFade255`。
+  - `src/code888.tui.session.state.pas`：`TSessionUnseen.SinceSec`/`Follow`；`SessionUnseenNoteRender(..., ANowSec)` 仅在计数增长时重起闪窗，follow 清零。
+  - `src/code888.tui.session.view.anim.pas`：`TuiUnseenText`（`▼N new（Ctrl+L 回底）` 单源）/`TuiNewCountText`/`TuiUnseenBlinkOn`/`TuiUnseenBlinkActive`；`TuiMotionFade` 转发 motion。
+  - `src/code888.tui.session.view.panel.pas`：`SessionViewUnseenText` 委托 `TuiUnseenText`（删第二套 `▼ N new`）。
+  - `src/code888.tui.session.view.frame.pas` / `session.frame.pas`：视口渲染收 `ANowSec` 并落账未读；normal/wide 锚行由 workbench Hint 行承担（可闪），窄/矮屏无 Hint 行退回主列首行静态（闪烁会擦掉底层 scrollback 行）。
+  - `src/code888.tui.session.pas`：`NeedsAnimationFrame`（turn 在飞 ∨ fade 窗内 ∨ 闪窗内；动效关/ReducedMotion 恒 False）；`SetNowSeconds` 同步模型时钟；`SetAnimationsEnabled` 同步模型门。
+  - `src/code888.tui.loop.pas` / `loop.services.pas`：帧门接 `Render`（`RequestAnimationFrame`）、`ShouldRepaint`、`IdlePollTimeoutMs`、`OnTick` 空闲档四处。
+  - `tests/tui/test_motion.lpr`（+2）、`test_scrollback.lpr`（+1）、`test_rowrender.lpr`（+1）、`test_loop.lpr`（+1）；`test_session.lpr` 重写未读指示段（锚行 20 / 相位 / 帧门）。
+  - `scripts/module-allowlist.txt` 重生成 +4 边（`scrollback.model→motion`、`session→view.anim`、`view.frame→view.anim`、`view.panel→view.anim`）。
+- 验证：
+  - 目标面：`test_rowrender` **17/0/0**、`test_tui_motion` **9/0/0**、`test_scrollback` **46/0/0**、`test_tui_session` **235/0/0**、`test_loop` **120/0/0**、`test_render` **35/0/0**。
+  - `FULL=1 make test` **rc=0 —— 72 套件 3411 passed / 0 failed / 6 skipped**（`ttest_entries=3418`；6 = `test_http` DEFERRED；日志 `build/logs/r878-full-test.log`；较 R877 3406 +5 = 本轮 5 条新注册）。
+  - `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2804 registered=2804 unregistered=0 expired=0 dead=0）；`make check-duplication` PASS；`make docs-check` PASS（`tui-suites-check` 32 套件）；`make check-core` PASS（checkout `9327a1e5c9` main、src dirty 0、capabilities 130 missing 0）。
+  - 渲染级：`make check-tui-snapshots` **59/59**、`make check-tui-pty` **59/59**（3 条 SKIP 由 `smoke_tui.py` 覆盖；fade 默认只在 300ms 窗内生效，快照/PTY 场景逐字节一致）。
+  - `FULL=1 make bench-tui` **rc=0 —— t18b-gate 全项 PASS**（`VIEWPORT_200R` 230.6 µs ≤400 µs、`COMPLETE_2000` 4.48 µs、`DELTA_10K` 9.43 ns/op、`EDITOR_*` 全过；`Frame.tail-10k/100k/1m` 275–280 µs 同档）；稳态行渲染不因 fade 分支回退。
+- 执行期订正与发现：
+  - **FPC 常量折叠成 Single**：`kUnseenBlinkMs / 1000.0` 在未类型化整数常量下折成 `0.8000000119`，`ANowSec-SinceSec < 0.8` 在边界假阴/假阳；改为全程毫秒比较 + `1e-6` 亚毫秒 ε（`10.2-10.0=199.999…ms` 也要归一到 200ms 相边界）。
+  - **fade 方向断言写反**：`test_rowrender` 首版断言「更小的 fade 更亮」，实际 `BlockFade255` 越小越接近底色（出生 1 → 全隐，254 → 全亮，0 = 不淡入）；订正为「更低 fade 更接近 Bg」。
+  - **宽字符撑宽**：`test_session` 用 `RowAsString` 断言锚行时 `▼1 new（Ctrl+L 回底）` 被按宽字符补空格（`▼1 new（ Ctrl+L 回 底 ）`），改为 `Pos('▼1 new')`/`Pos('Ctrl+L')` 分段断言。
+  - **帧门测试三次改口径**：`PollTimeoutMs` 实为 core `NextPollTimeout`；`OnInit` 未跑导致基线 200ms；最终统一走公开 `TuiAppLoop.IdleTimeoutForTest` + `TLoopEventCracker.FireInit`，并在 fade 段主动 `RequestAnimationFrame` 才拿到 66ms 动画档（空闲基线 2000ms）。
+  - **文档自相矛盾**：UX §1.3/§1.4 仍写「三行同时动的极限是 1」「唯一动画行是固定容器行」——P2-169 后动画集合扩到视口内 fade 块行 + Hint 锚行，已改写为「不卡行数、只卡节拍；视口剔除天然成立」。
+- 结论：P2-169 DoD 达成——fade 由块出生毫秒驱动、跨增量/换宽/流尾重建保留、换会话不淡入；锚行闪 2 次后静态且文案单源；帧门四处收敛，动效关闭/ReducedMotion 退化为静态。无遗留缺陷。
+- 文档：`docs/tui/UX.md` §1.3/§1.4、`docs/tui/CONTRACT.md` §54、`docs/tui/test-gap-matrix.md` F8、`docs/plans/ROADMAP.md`（P2-169 DONE + §8 R878）、`scripts/module-allowlist.txt`。CHANGELOG 不滚动（文件头约定合并后重滚）。
+- 下一步：P2 回收立项余下八项（P2-161 UDS / P2-162 mermaid worker / P2-163 doctor / P2-164 诊断面 / P2-165 主题选择器 / P2-166 roster / P2-167 折叠 Warn / P2-168 CoordPruneFinished），一次一刀。

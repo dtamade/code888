@@ -3214,6 +3214,71 @@ EditorSignatureFormat(AName, AParams, AParamIndex): string
 - 参数提示只读本文件 `procedure/function/constructor/destructor/operator` 声明，
   跨单元/方法实现不解析。
 
+## 54. P2-169 动效消费面（新块 fade + `▼N new` 闪烁锚，2026-10-30；§53 后追加，只增不改旧节）
+
+**A. 常量与纯函数（单源）**
+
+- `code888.version`：`CODE888_MOTION_FADE_MS = 300`、`CODE888_TUI_UNSEEN_BLINK_MS = 800`、
+  `CODE888_TUI_UNSEEN_BLINK_PHASE_MS = 200`；`code888.tui.motion` 以 `kMotionFadeMs` /
+  `kUnseenBlinkMs` / `kUnseenBlinkPhaseMs` 转出，改值先改 pin（version CONTRACT §5）。
+- `MotionFade(AAgeMs)`：`<=0 → 0`、`>=300 → 1`、其间线性 `age/300`；负年龄钳 0。
+- `MotionBlinkOn(ASinceSec, ANowSec)`：`SinceSec<0` 或年龄 `<=0` 或 `>=800ms` → True；
+  窗口内 `floor(age_ms/200)` 偶相 True / 奇相 False。秒→毫秒补亚毫秒 ε 归一边界
+  （避免 `10.2−10.0 = 199.999…` 落回偶相）。
+- `code888.tui.session.view.anim`：`TuiUnseenText(N, on)` = `▼N new（Ctrl+L 回底）`
+  （隐藏相 / `N<=0` → `''`）；`TuiNewCountText` 同源前缀；`TuiUnseenBlinkOn` 与
+  `TuiUnseenBlinkActive` 统一过 `AnimationsEnabled ∧ MotionAllowed` 门。
+
+**B. 块出生与 fade 值（`code888.tui.scrollback.*`）**
+
+- `TScrollbackBlock.BornMs`：`>=0` = 出生渲染时钟毫秒；`<0` = 无时间戳/不淡入。
+- `TScrollbackModel.SetNowMs` / `NowMs` 接线渲染时钟（session 每帧由 `SetNowSeconds`
+  注入）；`SetFadeEnabled` 与 `TuiSession.AnimationsEnabled` 同源。
+- `BlockFade255(idx)`：0 = 不淡入；1..254 = 淡入中（`age<=0 → 1`，随 age 增大趋近
+  254）；`age>=300ms` / 无出生 / 模型门关 → 0；**永不返回 255**。`HasFadingBlocks`
+  为帧门谓词。
+- 出生戳来源：新增消息 / 流尾块在投影时盖 `ANowMs`；同消息 Id 跨增量、全量重建
+  （换宽）保留原出生；会话切换（`ASnap.Id` 变）清投影缓存且本次不盖戳——载入历史
+  整屏淡入是噪音，新消息从下一帧起按当前时钟淡入。
+
+**C. 渲染预混（`code888.tui.rowrender` / `code888.tui.render`）**
+
+- `TTuiRowView.Fade` / `FadeBg`；`RenderLine` 在写 cell 前把 base/palette/decor 样式
+  按 `alpha=(255-Fade)/255` 线性混向目标底色（样式自带 Bg 优先，否则行级 `FadeBg`；
+  `Theme.Bg` 由 `PaintContentRow` 注入），修饰位保持原样；`Ul` unset 保持 unset。
+- fade 值经预混样式自然进入行缓存键：同 fade 命中、fade 变化必 miss；写后不改格，
+  diff/脏位口径不变。`Fade=0` 不预混；`Fade=255` 视为不淡入的 fail-safe（生产不产生）。
+
+**D. `▼N new` 状态与锚行**
+
+- `TSessionUnseen`：`SinceSec`（闪烁起点，`<0` = 无闪）、`Follow`；`SessionUnseenNoteRender`
+  在计数首次出现或继续增长时重起 `SinceSec`，计数不变不重起（闪 2 次后静态），
+  follow 时清零。
+- 锚行落点：normal/wide 用 workbench `Hint` 行（原恒空），文案 `TuiUnseenText`、
+  样式 `ThemeStyleFocus`、按行宽 `ClipToWidth`；narrow/short 无 Hint 行，退回主列
+  首行静态提示（不闪，避免擦掉底层 scrollback）。`SessionViewUnseenText` 委托
+  `TuiUnseenText(N, True)`，禁第二套文案。
+
+**E. 帧门**
+
+- `TuiSession.NeedsAnimationFrame` = 动画开 ∧（turn 活跃 ∨ `HasFadingBlocks` ∨
+  `TuiUnseenBlinkActive`）。四处消费单源：`Render` 的 `RequestAnimationFrame`、
+  `TLoopRenderCache.ShouldRepaint`、`IdlePollTimeoutMs` 空闲早退、`OnTick` 的
+  `IdleTickInterval` 赋值。关动画/ReducedMotion 时恒 False（模型与 anim 同门）。
+
+**F. 门测**
+
+- `test_motion`：`motion fade 300ms`（0/中点/端点/负年龄）+ `unseen blink + copy`
+  （4 相显隐、800ms 后静态、anim 门、`TuiUnseenBlinkActive` 五负例、文案单源）。
+- `test_scrollback`：`block fade 300ms + birth`（历史不淡入、新消息盖戳、150ms≈128、
+  300ms 归零、换宽重建保留、流尾保留、关动画、换会话不淡入）。
+- `test_rowrender`：`block fade row`（无 fade 全亮、128 中点混色、64 更接近底色、
+  缓存键参与）。
+- `test_session`：`status animation` 扩展（row 20 锚行、统一文案、0/0.2/0.4/0.6/0.8
+  相、`NeedsAnimationFrame` fade/blink 期间 True、800ms 与 follow 后 False）。
+- `test_loop`：`fade frame gate`（状态 idle 仅 fade 也要求重绘；动画请求在飞时轮询
+  落 66ms；窗口过后回落 2000ms）。
+
 ---
 
 本文件作为 tui 层稳定契约。

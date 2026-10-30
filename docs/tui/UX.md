@@ -76,30 +76,34 @@ TMotionPalette = record  ... end;
 
 **落点一栏是 t13i 实测的真相**：全仓逐帧变样式的只有状态行，所以前三个动画
 （流式光标 / 状态 shimmer / spinner）**同处一行**、共用一个动画门；后两个
-（新消息 fade / 新内容指示）**纯函数已落地**（`TuiMotionFade` / `TuiNewCountText`，
-见本节表；消费面见 ROADMAP P2-169），`▼ N new` 静态回底提示仍在 `view.panel`。
+（新消息 fade / 新内容指示）已全链消费（P2-169）：fade 由 scrollback 块出生
+毫秒驱动（`TuiMotionFade`），`▼N new` 在 workbench Hint 锚行闪 2 次
+（4 × 200ms）后静态常显（`TuiNewCountText`，文案与静态回底提示同源
+`▼N new（Ctrl+L 回底）`）；窄屏/矮屏无 Hint 行，退回主列首行静态提示。
 ReducedMotion 渲染侧已接（spinner 静态字形 + 动画门关闭），偏好键
 `tui.reduced_motion` 经 launch 首帧前注入（P2-170）。
-三行
-同时动的极限就是 1，`kMotionMaxRows` 自然永不触发——这正是它被退役的实测依据。
+t13i 实测时全仓逐帧变样式的只有状态行，`kMotionMaxRows` 自然永不触发——这
+正是它被退役的依据；P2-169 后 fade 块与 Hint 锚行也进入动画集合，仍按节拍
+治理、不设行数预算（§1.4）。
 
 | 动画 | 触发 | 表现 | 落点 | 状态 |
 |------|------|------|------|------|
 | 流式光标 | 流式输出中 | `▍` 呼吸（1s 周期 cos 明暗） | 状态行 | ✅ 已实现 |
 | 状态 shimmer | running | 状态文本微光扫描（2s 周期，band=5；codex shimmer 语义） | 状态行 | ✅ 已实现 |
 | 运行中 spinner | 工具运行 | `⠋⠙⠹⠸⠼⠴⠦⠧` 8 帧字符动画（无真彩回退；ReducedMotion 时首帧静态） | 状态行 | ✅ 已实现 |
-| 新消息 fade | 消息块进入 | 首 300ms 线性 0→1（终态恒全亮，对比度矩阵不受影响） | anim `TuiMotionFade` 纯函数（scrollback 首帧年龄消费面见 ROADMAP P2-169） | ✅ 纯函数已落地（T13） |
-| 新内容指示 | follow 时新行到达 | `▼N new`（调用方按节拍显隐；闪 2 次后静态由装配点定） | anim `TuiNewCountText` 纯函数（`▼N new` 行消费面见 ROADMAP P2-169；静态回底提示仍在 view.panel） | ✅ 纯函数已落地（T13） |
+| 新消息 fade | 消息块进入 | 首 300ms 线性 0→1（终态恒全亮，对比度矩阵不受影响） | scrollback `BornMs` + rowrender 预混（anim `TuiMotionFade`） | ✅ 已实现（P2-169） |
+| 新内容指示 | follow 时新行到达 | `▼N new`（闪 2 次后静态） | workbench Hint 锚行（anim `TuiNewCountText`）；窄/矮屏主列首行静态 | ✅ 已实现（P2-169） |
 
 ### 1.4 性能（与 S5 增量框架）
 
 - 动画行 = 每帧重算该行样式并写 buffer（S5 行缓存按帧失效）；
   静态行零成本。
-- **动画面就是一行，且是固定容器行**（t13i 实测）：全仓逐帧变样式的 cell 只有
-  状态行那两处（`view.status.pas` 呼吸底色 + 呼吸 `▍`，都在 `ALayout.Status.Y`）。
-  它不滚动、不可淘汰、不参与逐行预算——「动画行数上限 8，超限定格最老行」这条
-  策略在本仓**没有承载面**。**已退役** `kMotionMaxRows` / `MotionFrameOK` /
-  旧名转发 `MotionBudgetOK`。
+- **动画面不按行数设预算**（t13i 实测，P2-169 后仍成立）：t13i 时全仓逐帧变
+  样式的 cell 只有状态行那两处（`view.status.pas` 呼吸底色 + 呼吸 `▍`，都在
+  `ALayout.Status.Y`）；P2-169 把动画集合扩到「视口内 fade 块行 + Hint 锚行」，
+  但两者都由时钟驱动、按帧重算样式，没有「超限淘汰最老动画行」的语义——「动画
+  行数上限 8，超限定格最老行」这条策略在本仓**没有承载面**。**已退役**
+  `kMotionMaxRows` / `MotionFrameOK` / 旧名转发 `MotionBudgetOK`。
 - **三仓对照（t13i 逐条查证）**：codex 唯一的动画量级常量是
   `MAX_ANIMATION_FPS=60.0` 与 `MAX_PET_FRAMES=256`（`pets/model.rs:29-30`），
   **不数行**；opencode 只有全局 `maxFps=30`（`bg-pulse.tsx:76-87`），
@@ -111,8 +115,8 @@ ReducedMotion 渲染侧已接（spinner 静态字形 + 动画门关闭），偏�
   codex `pager_overlay.rs:812`；grok-build `needs_animation()`（`state/mod.rs:
   477-479`，注释原话「Redrawing an otherwise static screen at ~30fps is pure
   waste: the frame diff would be empty」）+ `TickDemand::{Fast,Slow,None}` /
-  `SLOW_TICK_INTERVAL=83ms`。**视口剔除对本仓不适用**：唯一动画行是固定容器行，
-  恒在视口内。
+  `SLOW_TICK_INTERVAL=83ms`。**视口剔除对本仓天然成立**：fade 只在
+  `PaintContentRow` 对可见行预混、离屏块零成本；Hint 锚行恒在视口内。
 - 实测代价（`probe_cost`，40 条消息深 scrollback，`Sess.Render` +
   `TLoopRenderCache.Store`）：152×36 **0.92ms/帧**、200×50 **1.61ms/帧**
   → 66ms 节拍折合单核 1.4% / 2.4%。
