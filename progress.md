@@ -13004,4 +13004,4 @@
   - **allowlist 重生成 +7 边**：新单元 3 边（core `base`/`text.ascii`/`text.conv`）+ `session.editor → editor.complete`/`modal` 等。
 - 结论：E5 全项落地（T1 纯引擎 / T2 弹层 / T3 光标与词移动 / T4 文档门禁），自动开面进入预算；无 core 改动、无 RTL。
 - 文档：`docs/plans/tui-editor-intelligence.md`（状态/D4/§4.1/§5）、`docs/tui/CONTRACT.md` §53、`docs/user-guide.md` §5.2、`docs/plans/tui-allowlist.md`、`scripts/module-allowlist.txt`。CHANGELOG 不滚动（文件头约定合并后重滚）。
-- 下一步：等用户确认后合并 `feat/tui-editor-intelligence-20261030` 到 main；worktree 保留待确认删除。
+- 下一步：已 ff 合 main `8b2e3053`（2026-10-30）并在主工作区复验（`check-core` PASS / `check-modules` edges=2800 / `check-duplication` / `docs-check` / `test_editor` 71/0/0 / 探针 PASS）；worktree 保留待确认删除。
