@@ -609,7 +609,8 @@ begin
     FPC 判重复定义；本函数供单测直驱与 OnTick 内决策，主循环实际超时走
     下方对 IdleTickInterval 的赋值。 }
   if (FSession <> nil) and (not FSession.ScrollStreamActive) and
-     (not FSession.RetryCountdownActive) then
+     (not FSession.RetryCountdownActive) and
+     (not FSession.NeedsAnimationFrame) then
     Exit(CODE888_TUI_TICK_IDLE_MS);
   Result := inherited NextPollTimeout;
 end;
@@ -680,8 +681,9 @@ begin
     门关（动画开关关 / turn 结束）即不再布请求 → AHasWork=False → core
     回落 CODE888_TUI_TICK_IDLE_MS，空闲 0.5/s 不变（grok TickDemand::None
     不续期、opencode dropLive 停表，同一语义）。 }
-  if (FSession <> nil) and FSession.AnimationsEnabled and
-     TuiTurnActive(FSession.State.Status.State) then
+  { P2-169：帧门扩为 turn 在飞 ∨ 块 fade ∨ `▼N new` 闪烁；关闭动效/
+    ReducedMotion 恒 False（模型与 anim 纯面同门）。 }
+  if (FSession <> nil) and FSession.NeedsAnimationFrame then
     RequestAnimationFrame;
   { S45 空闲帧跳过：画面未变则零拷贝清脏（core DiffInto 未脏行跳过 →
     零补丁零输出）；overlay 每帧重设。 }
@@ -1888,6 +1890,7 @@ begin
      (not FSession.AutoScrollActive) and
      (not FSession.RetryCountdownActive) and
      (not FSession.EditorHighlightActive) and
+     (not FSession.NeedsAnimationFrame) and
      (not FSaveJob.Busy) then
     IdleTickInterval := CODE888_TUI_TICK_IDLE_MS;
   if LNeed then

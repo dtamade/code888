@@ -328,10 +328,13 @@ type
   end;
   { UX §1.3 新内容指示装配（值语义；Render 每帧落账，视口消费）。
     LastSeen = 上次渲染已见行数；Unseen = follow 后新到达行数
-    （smFixed 时显示 ▼ N new）。 }
+    （smFixed 时显示 ▼N new）。SinceSec = 本轮闪烁起点（<0 = 未闪/无锚）；
+    Follow = 上次落账的 follow 态（帧门/锚行只读，不重算）。 }
   TSessionUnseen = record
     LastSeen: Int64;
     Unseen: Int64;
+    SinceSec: Double;
+    Follow: Boolean;
   end;
 
 { 跟随锚点初值（无滞留；余量 0；世代 -1 = 首帧必清）。 }
@@ -355,7 +358,7 @@ function SessionModalAffordZone(ALAffIdx, ACol: Integer): Integer;
 procedure SessionUnseenInit(var AUnseen: TSessionUnseen);
 { 未读落账（follow 消费增量；fixed 累计；调用方整体落账）。 }
 procedure SessionUnseenNoteRender(var AUnseen: TSessionUnseen;
-  AIsFollow: Boolean; ATotalRows: Int64);
+  AIsFollow: Boolean; ATotalRows: Int64; ANowSec: Double);
 { B4 todo 选中钳制纯函数（空清单 → 0；越界 → 首/尾；与 ClampTodoSel 同语义）。 }
 function SessionTodoClamp(ASel, ACount: Integer): Integer;
 type
@@ -1043,18 +1046,30 @@ procedure SessionUnseenInit(var AUnseen: TSessionUnseen);
 begin
   AUnseen.LastSeen := 0;
   AUnseen.Unseen := 0;
+  AUnseen.SinceSec := -1;
+  AUnseen.Follow := False;
 end;
 
 procedure SessionUnseenNoteRender(var AUnseen: TSessionUnseen;
-  AIsFollow: Boolean; ATotalRows: Int64);
+  AIsFollow: Boolean; ATotalRows: Int64; ANowSec: Double);
+var
+  LPrev: Int64;
 begin
+  AUnseen.Follow := AIsFollow;
   if AIsFollow then
   begin
     AUnseen.Unseen := 0;
     AUnseen.LastSeen := ATotalRows;
+    AUnseen.SinceSec := -1;
   end
   else if ATotalRows > AUnseen.LastSeen then
+  begin
+    LPrev := AUnseen.Unseen;
     AUnseen.Unseen := ATotalRows - AUnseen.LastSeen;
+    { 计数首次出现或继续增长 → 重起闪烁窗；计数不变不重起（闪 2 次后静态）。 }
+    if AUnseen.Unseen > LPrev then
+      AUnseen.SinceSec := ANowSec;
+  end;
 end;
 
 procedure SessionHoverInit(var AHover: TSessionHover);

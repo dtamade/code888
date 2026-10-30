@@ -37,6 +37,9 @@ uses
 type
   { 按块 Kind 的样式表 + 行特征样式（VIEWS.md §2.2 diff/header/note） }
   TRenderTheme = record
+    { P2-169 fade 目标底色：块淡入时文字向主题 Bg 收敛（样式自带 Bg
+      的面板面/选区底在行服务内优先）。 }
+    Bg: TColor;
     User: TStyle;
     Agent: TStyle;
     ToolCall: TStyle;
@@ -357,6 +360,7 @@ uses
 
 function DefaultRenderTheme(const T: TTuiTheme): TRenderTheme;
 begin
+  Result.Bg := T.Bg;
   Result.User := StyleFgBg(T.Text, T.Surface);
   Result.Agent := StyleFg(T.Text);
   Result.ToolCall := StyleFg(T.Dim);
@@ -827,6 +831,10 @@ begin
   LRow := Default(TTuiRowView);
   LRow.P := PAnsiChar(AView[AIdx].Text);
   LRow.Len := System.Length(AView[AIdx].Text);
+  { P2-169：块淡入不透明度按块出生毫秒逐帧取值；0 = 不淡入。 }
+  LRow.Fade := AModel.BlockFade255(AView[AIdx].BlockIndex);
+  if LRow.Fade > 0 then
+    LRow.FadeBg := ATheme.Bg;
   if System.Length(AView[AIdx].SelRuns) > 0 then
   begin
     { 布局同构（CONTRACT §49B：TTuiSelRun 与 TScrollbackSelRun 同序同宽），

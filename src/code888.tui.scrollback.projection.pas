@@ -42,6 +42,9 @@ type
     FIds: array of string;
     FHash: array of QWord;
     FMsgBlocks: array of Integer;
+    { P2-169：每条消息的 fade 出生毫秒（-1 = 无）。全量重建按 Id 保留，
+      新消息只在本轮盖章；首投影/换会话不淡入历史。 }
+    FBorn: array of Int64;
     FWrap: Integer;
     FAfford: Boolean;
     FFoldKeys: array of string;
@@ -52,10 +55,12 @@ type
       const AFoldKeys: array of string): Boolean;
     function KeepPrefix(const ASnap: TSessionSnapshot): Integer;
     function KeepBlockCount(AKeep: Integer): Integer;
+    function BirthAt(AIndex: Integer): Int64;
     procedure RememberFull(const ASnap: TSessionSnapshot; AWrap: Integer;
-      AShowAfford: Boolean; const AFoldKeys: array of string);
+      AShowAfford: Boolean; const AFoldKeys: array of string;
+      ANowMs: Int64);
     procedure ExtendSuffix(const ASnap: TSessionSnapshot; AKeep: Integer;
-      const ANewCnt: array of Integer);
+      const ANewCnt: array of Integer; ANowMs: Int64);
     procedure SetBlockCount(AIndex, AValue: Integer);
     procedure Clear;
   end;
@@ -68,7 +73,7 @@ function ScrollbackMessageHash(const AMsg: TMessage): QWord;
 procedure ScrollbackBuildSnapshot(const ASnap: TSessionSnapshot;
   var ABlocks: TScrollbackBlockArray; var ALayout: TScrollbackLayout;
   var AMermaid: TScrollbackMermaidFacade; var AProj: TScrollbackProjCache;
-  const AThink, ATail: string; var AGen: Int64);
+  const AThink, ATail: string; var AGen: Int64; ANowMs: Int64);
 
 { 逻辑行映射（低频显式跳转：拷贝/命中）：视口定位走 layout 二分 O(log n)，
   此处仅逻辑行↔块单遍 O(n)；零拷贝（索引运算，无行复制）。 }
@@ -994,18 +999,60 @@ begin
     Inc(Result, FMsgBlocks[J]);
 end;
 
-procedure TScrollbackProjCache.RememberFull(const ASnap: TSessionSnapshot;
-  AWrap: Integer; AShowAfford: Boolean; const AFoldKeys: array of string);
-var
-  J: Integer;
+function TScrollbackProjCache.BirthAt(AIndex: Integer): Int64;
 begin
+  if (AIndex >= 0) and (AIndex < System.Length(FBorn)) then
+    Result := FBorn[AIndex]
+  else
+    Result := -1;
+end;
+
+procedure TScrollbackProjCache.RememberFull(const ASnap: TSessionSnapshot;
+  AWrap: Integer; AShowAfford: Boolean; const AFoldKeys: array of string;
+  ANowMs: Int64);
+var
+  J, K, LOldCount: Integer;
+  LOldIds: array of string;
+  LOldBorn: array of Int64;
+  LWasCached: Boolean;
+begin
+  { 全量重建仍要保住既有消息的出生毫秒（换宽/折叠/配置脏都会走这里）；
+    只有真正新出现的消息才盖章，否则 300ms 淡入会重播到整段历史。 }
+  LWasCached := HasCache;
+  LOldCount := 0;
+  if LWasCached then
+  begin
+    LOldCount := System.Length(FIds);
+    if LOldCount > 0 then
+    begin
+      LOldIds := System.Copy(FIds, 0, LOldCount);
+      LOldBorn := System.Copy(FBorn, 0, LOldCount);
+    end;
+  end;
   System.SetLength(FIds, System.Length(ASnap.Messages));
   System.SetLength(FHash, System.Length(ASnap.Messages));
   System.SetLength(FMsgBlocks, System.Length(ASnap.Messages));
+  System.SetLength(FBorn, System.Length(ASnap.Messages));
   for J := 0 to System.Length(ASnap.Messages) - 1 do
+  begin
     FIds[J] := ASnap.Messages[J].Id;
-  for J := 0 to System.Length(ASnap.Messages) - 1 do
     FHash[J] := ScrollbackMessageHash(ASnap.Messages[J]);
+    FBorn[J] := -1;
+    if LWasCached then
+    begin
+      if (J < LOldCount) and (LOldIds[J] = ASnap.Messages[J].Id) then
+        FBorn[J] := LOldBorn[J]
+      else
+        for K := 0 to LOldCount - 1 do
+          if LOldIds[K] = ASnap.Messages[J].Id then
+          begin
+            FBorn[J] := LOldBorn[K];
+            Break;
+          end;
+      if (FBorn[J] < 0) and (ANowMs >= 0) then
+        FBorn[J] := ANowMs;
+    end;
+  end;
   FWrap := AWrap;
   FAfford := AShowAfford;
   System.SetLength(FFoldKeys, System.Length(AFoldKeys));
@@ -1014,7 +1061,7 @@ begin
 end;
 
 procedure TScrollbackProjCache.ExtendSuffix(const ASnap: TSessionSnapshot;
-  AKeep: Integer; const ANewCnt: array of Integer);
+  AKeep: Integer; const ANewCnt: array of Integer; ANowMs: Int64);
 var
   I: Integer;
 begin
@@ -1023,11 +1070,16 @@ begin
   System.SetLength(FIds, System.Length(ASnap.Messages));
   System.SetLength(FHash, System.Length(ASnap.Messages));
   System.SetLength(FMsgBlocks, System.Length(ASnap.Messages));
+  System.SetLength(FBorn, System.Length(ASnap.Messages));
   for I := AKeep to System.Length(ASnap.Messages) - 1 do
   begin
     FIds[I] := ASnap.Messages[I].Id;
     FHash[I] := ScrollbackMessageHash(ASnap.Messages[I]);
     FMsgBlocks[I] := ANewCnt[I - AKeep];
+    if ANowMs >= 0 then
+      FBorn[I] := ANowMs
+    else
+      FBorn[I] := -1;
   end;
 end;
 
@@ -1041,6 +1093,7 @@ begin
   FIds := nil;
   FHash := nil;
   FMsgBlocks := nil;
+  FBorn := nil;
   FFoldKeys := nil;
   FWrap := 0;
   FAfford := False;
@@ -1049,11 +1102,12 @@ end;
 procedure ScrollbackBuildSnapshot(const ASnap: TSessionSnapshot;
   var ABlocks: TScrollbackBlockArray; var ALayout: TScrollbackLayout;
   var AMermaid: TScrollbackMermaidFacade; var AProj: TScrollbackProjCache;
-  const AThink, ATail: string; var AGen: Int64);
+  const AThink, ATail: string; var AGen: Int64; ANowMs: Int64);
 var
   I, LCount, LBefore, LKeep, LKeepBlocks, LFirstNew, LAddedRows, K, LB: Integer;
   LTailFirst, LTailCount: Integer;
   LStreamAll: string;
+  LStreamBorn, LBlkBirth: Int64;
   LNewCnt: array of Integer;
   LToolIndex: TToolUseIndex;
   LToolBuilt: Boolean;
@@ -1066,11 +1120,17 @@ var
     LToolBuilt := True;
   end;
 
-  procedure BuildStreamOnly(var ABlk: TScrollbackBlock);
+  procedure BuildStreamOnly(var ABlk: TScrollbackBlock; ABornMs: Int64);
   begin
     ABlk := Default(TScrollbackBlock);
     ABlk.Kind := sbAgent;
     ABlk.MessageId := '__stream__';
+    if ABornMs >= 0 then
+      ABlk.BornMs := ABornMs
+    else if ANowMs >= 0 then
+      ABlk.BornMs := ANowMs
+    else
+      ABlk.BornMs := -1;
     if AThink <> '' then
     begin
       ABlk.Title := StreamThinkHeader(AThink);
@@ -1095,9 +1155,11 @@ begin
     ScrollbackCheckpointTail(LKeep, System.Length(ASnap.Messages), LTailFirst, LTailCount);
     if LTailFirst = AProj.Count then
     begin
+      LStreamBorn := -1;
       if (System.Length(ABlocks) > 0) and
         (ABlocks[System.Length(ABlocks) - 1].MessageId = '__stream__') then
       begin
+        LStreamBorn := ABlocks[System.Length(ABlocks) - 1].BornMs;
         ALayout.IncTotal(-Int64(ABlocks[System.Length(ABlocks) - 1].RowCount));
         ABlocks[System.Length(ABlocks) - 1] := Default(TScrollbackBlock);
         System.SetLength(ABlocks, System.Length(ABlocks) - 1);
@@ -1132,7 +1194,7 @@ begin
         begin
           if LCount + 8 >= System.Length(ABlocks) then
             System.SetLength(ABlocks, LCount + 32);
-          BuildStreamOnly(ABlocks[LCount]);
+          BuildStreamOnly(ABlocks[LCount], LStreamBorn);
           ALayout.RecomputeBlockRow(ABlocks, LCount);
           Inc(LAddedRows, Int64(ABlocks[LCount].RowCount));
           Inc(LCount);
@@ -1141,14 +1203,28 @@ begin
         ALayout.ShiftOffsets(LFirstNew, ABlocks);
         ALayout.IncTotal(LAddedRows);
         Inc(AGen);
-        AProj.ExtendSuffix(ASnap, LTailFirst, LNewCnt);
+        AProj.ExtendSuffix(ASnap, LTailFirst, LNewCnt, ANowMs);
+        { 新后缀块按消息盖章；重建 tail 的既有消息沿用缓存出生毫秒。 }
+        LB := LFirstNew;
+        for I := LTailFirst to System.Length(ASnap.Messages) - 1 do
+        begin
+          LBlkBirth := AProj.BirthAt(I);
+          for K := 0 to LNewCnt[I - LTailFirst] - 1 do
+            ABlocks[LB + K].BornMs := LBlkBirth;
+          Inc(LB, LNewCnt[I - LTailFirst]);
+        end;
         Exit;
       end;
     end;
   end;
+  LStreamBorn := -1;
+  for I := 0 to System.Length(ABlocks) - 1 do
+    if ABlocks[I].MessageId = '__stream__' then
+      LStreamBorn := ABlocks[I].BornMs;
   ABlocks := nil;
   LCount := 0;
-  AProj.RememberFull(ASnap, ALayout.WrapWidth, AMermaid.ShowAfford, AMermaid.FoldKeys);
+  AProj.RememberFull(ASnap, ALayout.WrapWidth, AMermaid.ShowAfford,
+    AMermaid.FoldKeys, ANowMs);
   for I := 0 to System.Length(ASnap.Messages) - 1 do
   begin
     if LCount + 8 >= System.Length(ABlocks) then
@@ -1159,12 +1235,15 @@ begin
     ProjectMessageIndexed(ASnap, I, ALayout.WrapWidth, ABlocks, LCount,
       AMermaid.ShowAfford, AMermaid.FoldKeys, LToolIndex);
     AProj.SetBlockCount(I, LCount - LBefore);
+    LBlkBirth := AProj.BirthAt(I);
+    for LB := LBefore to LCount - 1 do
+      ABlocks[LB].BornMs := LBlkBirth;
   end;
   if (ATail <> '') or (AThink <> '') then
   begin
     if LCount + 8 >= System.Length(ABlocks) then
       System.SetLength(ABlocks, LCount + 32);
-    BuildStreamOnly(ABlocks[LCount]);
+    BuildStreamOnly(ABlocks[LCount], LStreamBorn);
     Inc(LCount);
   end;
   System.SetLength(ABlocks, LCount);

@@ -1444,6 +1444,79 @@ begin
   end;
 end;
 
+{ P2-169：块出生毫秒 → 300ms fade 口径 + 增量/全量重建保留 + 换会话不淡入 }
+procedure TestBlockFade;
+var
+  Snap, Snap2: TSessionSnapshot;
+  M: TScrollbackModel;
+begin
+  Snap.Id := 's1';
+  AddTextMsg(Snap, 'u1', mrUser, 'hello');
+  AddTextMsg(Snap, 'a1', mrAssistant, 'world');
+  M := TScrollbackModel.Create;
+  try
+    M.SetNowMs(1000);
+    M.ProjectSnapshot(Snap);
+    { 首帧载入历史：整屏淡入是噪音，出生戳 -1 不淡入。 }
+    CheckEqual(Int64(-1), M.BlockAt(0).BornMs, 'loaded history no birth');
+    CheckEqual(Byte(0), M.BlockFade255(0), 'loaded history no fade');
+    CheckFalse(M.HasFadingBlocks, 'no fading after load');
+    CheckEqual(Int64(1000), M.NowMs, 'clock wired');
+
+    { 新消息：出生 = 当前时钟；age 0 → 1，150ms → ≈128，300ms → 0。 }
+    AddTextMsg(Snap, 'u2', mrUser, 'fresh');
+    M.SetNowMs(1100);
+    M.ProjectSnapshot(Snap);
+    CheckEqual(Int64(-1), M.BlockAt(0).BornMs, 'old block keeps no birth');
+    CheckEqual(Int64(1100), M.BlockAt(2).BornMs, 'new block stamped');
+    CheckEqual(Byte(1), M.BlockFade255(2), 'age 0 = nearly transparent');
+    CheckTrue(M.HasFadingBlocks, 'fade active');
+    M.SetNowMs(1250);
+    CheckEqual(Byte(128), M.BlockFade255(2), '150ms halfway');
+    M.SetNowMs(1400);
+    CheckEqual(Byte(0), M.BlockFade255(2), '300ms fully opaque');
+    CheckFalse(M.HasFadingBlocks, 'fade window closed');
+
+    { 全量重建（换宽触发）保留既有出生戳。 }
+    M.SetNowMs(1200);
+    AddTextMsg(Snap, 'a2', mrAssistant, 'more');
+    M.ProjectSnapshot(Snap);
+    M.SetWrapWidth(40);
+    M.ProjectSnapshot(Snap);
+    CheckEqual(Int64(1100), M.BlockAt(2).BornMs, 'wrap rebuild keeps birth');
+    CheckEqual(Int64(1200), M.BlockAt(3).BornMs, 'later block stamped once');
+
+    { 流尾块出生跨重建保留。 }
+    M.SetStreamTail('think', 'tail');
+    M.SetNowMs(1500);
+    M.ProjectSnapshot(Snap);
+    CheckEqual(Int64(1500), M.BlockAt(M.BlockCount - 1).BornMs,
+      'stream block born once');
+    M.SetNowMs(1600);
+    M.ProjectSnapshot(Snap);
+    CheckEqual(Int64(1500), M.BlockAt(M.BlockCount - 1).BornMs,
+      'stream birth preserved');
+
+    { 关闭动效：不淡入（模型门；流尾块 age 100ms 本应仍在窗内）。 }
+    CheckTrue(M.BlockFade255(M.BlockCount - 1) > 0, 'stream fading pre-off');
+    M.SetFadeEnabled(False);
+    CheckEqual(Byte(0), M.BlockFade255(M.BlockCount - 1), 'fade disabled');
+    CheckFalse(M.HasFadingBlocks, 'fade disabled no demand');
+    M.SetFadeEnabled(True);
+
+    { 换会话：历史整屏不淡入（出生戳不盖）。 }
+    Snap2.Id := 's2';
+    AddTextMsg(Snap2, 'x1', mrUser, 'other');
+    M.SetNowMs(2000);
+    M.ProjectSnapshot(Snap2);
+    CheckEqual(Int64(-1), M.BlockAt(0).BornMs, 'session switch no birth');
+    CheckEqual(Byte(0), M.BlockFade255(0), 'session switch no fade');
+    CheckFalse(M.HasFadingBlocks, 'session switch no demand');
+  finally
+    M.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -1491,6 +1564,7 @@ begin
   T.Test('retain window negative is zero (M-P2S)', @TestRetainWindowNegativeIsZero);
   T.Test('retain window viewport clamped (M-P2S)', @TestRetainWindowViewportClamped);
   T.Test('checkpoint incremental tail (B-wire)', @TestCheckpointIncrementalTail);
+  T.Test('block fade 300ms + birth (P2-169)', @TestBlockFade);
 
   if not T.Run then
     Halt(1);

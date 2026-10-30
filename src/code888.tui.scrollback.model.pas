@@ -52,6 +52,11 @@ type
     { 增量投影缓存收敛到 projection.TScrollbackProjCache（指纹/配置/块数前缀）；
       本类仅持有一个值语义缓存，零堆分配/零间接，前缀命中零拷贝复用。 }
     FProj: TScrollbackProjCache;
+    { P2-169 动效消费面：渲染时钟毫秒（<0 = 未接线，不淡入）；会话切换清
+      投影缓存，避免整段历史被当新块淡入。 }
+    FNowMs: Int64;
+    FFadeEnabled: Boolean;
+    FSessionId: string;
     procedure RecomputeBlockRow(ABlock: Integer);
     procedure RecomputeTotal;
     function FindBlockForRow(AViewRow0: Int64; out ABlock, AWithinRow: Integer): Boolean;
@@ -107,12 +112,25 @@ type
       (Revision, Row0, Height, 列宽, 折叠指纹, 选区) 为视图缓存键，
       稳态帧零重建、零堆分配。 }
     function Revision: Int64;
+    { P2-169：渲染时钟毫秒（<0 = 未接线）。仅影响块淡入外观，不动布局；
+      视口行缓存不因时钟推进失效（fade 在行绘制层逐帧重算）。 }
+    procedure SetNowMs(AMs: Int64);
+    function NowMs: Int64;
+    procedure SetFadeEnabled(AEnabled: Boolean);
+    function FadeEnabled: Boolean;
+    { 块淡入不透明度 255 口径：0 = 不淡入（出生未知/已过窗/动效关闭）；
+      1..254 = 淡入中；255 不出现（满不透明由 0 表示，省一次分支）。
+      200..255 行区间的渲染语义见 UX §1.3。 }
+    function BlockFade255(AIndex: Integer): Byte;
+    { 是否仍有块处于 fade 窗内（帧门/空转超时用；关闭动效即 False）。 }
+    function HasFadingBlocks: Boolean;
   end;
 
 implementation
 
 uses
   code888.version,
+  code888.tui.motion,
   code888.tui.scrollback.viewport;
 
 constructor TScrollbackModel.Create;
@@ -120,6 +138,8 @@ begin
   inherited Create;
   FLayout.Init(CODE888_SCROLL_WRAP_DEFAULT);
   FMermaid.Init;
+  FNowMs := -1;
+  FFadeEnabled := True;
 end;
 
 constructor TScrollbackModel.Create(const ASnap: TSessionSnapshot);
@@ -188,12 +208,82 @@ begin
   Result := FRev;
 end;
 
+procedure TScrollbackModel.SetNowMs(AMs: Int64);
+begin
+  if AMs = FNowMs then
+    Exit;
+  FNowMs := AMs;
+end;
+
+function TScrollbackModel.NowMs: Int64;
+begin
+  Result := FNowMs;
+end;
+
+procedure TScrollbackModel.SetFadeEnabled(AEnabled: Boolean);
+begin
+  FFadeEnabled := AEnabled;
+end;
+
+function TScrollbackModel.FadeEnabled: Boolean;
+begin
+  Result := FFadeEnabled;
+end;
+
+function TScrollbackModel.BlockFade255(AIndex: Integer): Byte;
+var
+  LAge: Int64;
+begin
+  Result := 0;
+  if (not FFadeEnabled) or (not MotionAllowed) then
+    Exit;
+  if (FNowMs < 0) or (AIndex < 0) or (AIndex >= System.Length(FBlocks)) then
+    Exit;
+  if FBlocks[AIndex].BornMs < 0 then
+    Exit;
+  LAge := FNowMs - FBlocks[AIndex].BornMs;
+  if LAge >= kMotionFadeMs then
+    Exit;
+  if LAge <= 0 then
+    Exit(1);
+  Result := Byte(Round(MotionFade(LAge) * 255));
+  if Result < 1 then
+    Result := 1;
+  if Result > 254 then
+    Result := 254;
+end;
+
+function TScrollbackModel.HasFadingBlocks: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (not FFadeEnabled) or (not MotionAllowed) or (FNowMs < 0) then
+    Exit;
+  for I := 0 to System.Length(FBlocks) - 1 do
+    if FBlocks[I].BornMs >= 0 then
+      if (FNowMs - FBlocks[I].BornMs) < kMotionFadeMs then
+        Exit(True);
+end;
+
 procedure TScrollbackModel.ProjectSnapshot(const ASnap: TSessionSnapshot);
 { 快照装配编排委托：指纹前缀增量复用 + 流尾重建见 projection；
   行度量经 layout，行渲染在 viewport，本单元不做（解耦合）。 }
+var
+  LNow: Int64;
 begin
+  { 会话切换：旧快照的块出生毫秒对新会话无意义。清缓存 + 本次投影不盖
+    出生戳（ANowMs=-1）——载入的历史整屏淡入是噪音，新消息从下一帧起
+    才按当前时钟淡入。 }
+  LNow := FNowMs;
+  if ASnap.Id <> FSessionId then
+  begin
+    FSessionId := ASnap.Id;
+    FProj.Clear;
+    LNow := -1;
+  end;
   ScrollbackBuildSnapshot(ASnap, FBlocks,
-    FLayout, FMermaid, FProj, FStreamThink, FStreamTail, FGen);
+    FLayout, FMermaid, FProj, FStreamThink, FStreamTail, FGen, LNow);
   { 快照重投影：视口行/流尾块可能整体变化（快路径亦然）→ 视图缓存失效 }
   Inc(FRev);
   ApplyRetainWindow;
@@ -266,6 +356,11 @@ begin
     FBlocks[LBlock] := Default(TScrollbackBlock);
     FBlocks[LBlock].Kind := sbAgent;
     FBlocks[LBlock].MessageId := AMessageId;
+    { P2-169：块出生毫秒 = 当前渲染时钟；未接线（<0）保持 -1 不淡入。 }
+    if FNowMs >= 0 then
+      FBlocks[LBlock].BornMs := FNowMs
+    else
+      FBlocks[LBlock].BornMs := -1;
     System.SetLength(FBlocks[LBlock].RowOffsets, 1);
     FBlocks[LBlock].RowOffsets[0] := 0;
   end;

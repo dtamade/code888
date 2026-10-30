@@ -47,13 +47,26 @@ function SessionViewStatusCursorOn(const AText: string; AAvail: Integer): Boolea
 { 长度版（渲染热路径直接给已组装 body 的字节长，不构造临时串）。 }
 function SessionViewStatusCursorOnLen(ATextLen, AAvail: Integer): Boolean;
 
-{ T13 新消息 fade 纯函数（首 300ms 线性 0→1；终态恒全亮，对比度矩阵不受影响；
-  装配点为 scrollback 新块首帧年龄 → 不透明度，消费面见 ROADMAP P2-169）。 }
+{ P2-169 新消息 fade 纯函数（首 300ms 线性 0→1；终态恒全亮，对比度矩阵不受影响；
+  装配点为 scrollback 新块出生毫秒 → 不透明度，消费面在 `scrollback.model`
+  `BlockFade255` 与 `render` 行样式）。 }
 function TuiMotionFade(AAgeMs: Integer): Single;
 
-{ T13 新内容指示文本纯函数（N≤0 或闪灭相 → 空串，调用方按节拍显隐；
-  装配点为 follow 锚 `▼N new` 行，消费面见 ROADMAP P2-169；静态回底提示仍在 view.panel）。 }
+{ P2-169 新内容指示统一文案源：`▼N new（Ctrl+L 回底）`。N≤0 或闪灭相回 ''；
+  `SessionViewUnseenText`（静态回底）与本单元锚行共用本函数，禁第二套文案。 }
+function TuiUnseenText(AN: Integer; AFlashOn: Boolean): string;
+
+{ 计数正文（`▼N new`，不含回底提示）：锚行与统一文案的构造原子；
+  闪灭相由调用方判定。 }
 function TuiNewCountText(AN: Integer; AFlashOn: Boolean): string;
+
+{ P2-169 闪烁相：动画关或 ReducedMotion 时恒显；否则 2 次闪灭后静态。 }
+function TuiUnseenBlinkOn(ASinceSec, ANowSec: Double;
+  AAnimEnabled: Boolean): Boolean;
+
+{ P2-169 帧门：未读锚是否仍在闪动窗口内（调用方另判 Unseen>0/非 follow）。 }
+function TuiUnseenBlinkActive(AN: Integer; AFollow: Boolean;
+  ASinceSec, ANowSec: Double; AAnimEnabled: Boolean): Boolean;
 
 implementation
 
@@ -118,12 +131,8 @@ end;
 
 function TuiMotionFade(AAgeMs: Integer): Single;
 begin
-  { 300ms 锚线性 ease：负年龄钳 0，≥300ms 恒 1.0（只用于首 300ms）。 }
-  if AAgeMs <= 0 then
-    Exit(0.0);
-  if AAgeMs >= 300 then
-    Exit(1.0);
-  Result := AAgeMs / 300;
+  { 纯转发 motion 单源；Integer 入口保留给既有调用面（块毫秒为 Int64）。 }
+  Result := MotionFade(AAgeMs);
 end;
 
 function TuiNewCountText(AN: Integer; AFlashOn: Boolean): string;
@@ -131,6 +140,30 @@ begin
   if (AN <= 0) or (not AFlashOn) then
     Exit('');
   Result := '▼' + IntToStr(AN) + ' new';
+end;
+
+function TuiUnseenText(AN: Integer; AFlashOn: Boolean): string;
+begin
+  Result := TuiNewCountText(AN, AFlashOn);
+  if Result <> '' then
+    Result := Result + '（Ctrl+L 回底）';
+end;
+
+function TuiUnseenBlinkOn(ASinceSec, ANowSec: Double;
+  AAnimEnabled: Boolean): Boolean;
+begin
+  Result := True;
+  if (not AAnimEnabled) or (not MotionAllowed) then
+    Exit;
+  Result := MotionBlinkOn(ASinceSec, ANowSec);
+end;
+
+function TuiUnseenBlinkActive(AN: Integer; AFollow: Boolean;
+  ASinceSec, ANowSec: Double; AAnimEnabled: Boolean): Boolean;
+begin
+  Result := AAnimEnabled and MotionAllowed and (AN > 0) and (not AFollow) and
+    (ASinceSec >= 0) and
+    ((ANowSec - ASinceSec) * 1000.0 + 1e-6 < kUnseenBlinkMs);
 end;
 
 end.

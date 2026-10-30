@@ -34,6 +34,11 @@ const
   kSpinnerFrames = '⠋⠙⠹⠸⠼⠴⠦⠧';
   kSpinnerCount = CODE888_TUI_SPINNER_COUNT;
 
+  { P2-169 消费面节拍：新块 fade 时长 + `▼N new` 闪 2 次的相宽/总长。 }
+  kMotionFadeMs = CODE888_MOTION_FADE_MS;
+  kUnseenBlinkMs = CODE888_TUI_UNSEEN_BLINK_MS;
+  kUnseenBlinkPhaseMs = CODE888_TUI_UNSEEN_BLINK_PHASE_MS;
+
 type
   { 缓动函数表（UX.md §1.2；cos = codex shimmer 0.5(1+cos) 语义） }
   TEasing = (eLinear, eInOut, eCosine);
@@ -63,6 +68,15 @@ function ShimmerScan(AFrame: QWord; APeriod: Double = 2.0): Single;
 { 呼吸明暗（流式光标 ▍；1s 周期 cos 明暗） }
 function BreathingT(AFrame: QWord; APeriod: Double = 1.0): Single;
 
+{ 新块 fade 进度（P2-169）：首 kMotionFadeMs 线性 0→1；负年龄钳 0，
+  到期恒 1。调用方以块出生毫秒与当前渲染时钟算年龄。 }
+function MotionFade(AAgeMs: Int64): Single;
+
+{ `▼N new` 闪烁相（P2-169）：SinceSec<0 = 无闪（常显）；自 SinceSec 起
+  4 × kUnseenBlinkPhaseMs 相（奇相隐、偶相显），总长 kUnseenBlinkMs 后
+  恒显（闪 2 次后静态）。纯函数，调用方按渲染时钟判断显隐。 }
+function MotionBlinkOn(ASinceSec, ANowSec: Double): Boolean;
+
 { T13 ReducedMotion 开关（默认关；开后各 RM 节拍函数取静态回退值，
   关闭零成本——调用方 anim 口据此短路，不推进帧）。 }
 function ReducedMotionEnabled: Boolean;
@@ -91,6 +105,32 @@ begin
     Exit(0.0);
   LPos := (AFrame / APeriod) + APhase;
   Result := LPos - Floor(LPos);
+end;
+
+function MotionFade(AAgeMs: Int64): Single;
+begin
+  if AAgeMs <= 0 then
+    Exit(0.0);
+  if AAgeMs >= kMotionFadeMs then
+    Exit(1.0);
+  Result := AAgeMs / kMotionFadeMs;
+end;
+
+function MotionBlinkOn(ASinceSec, ANowSec: Double): Boolean;
+var
+  LAgeMs: Double;
+begin
+  if ASinceSec < 0 then
+    Exit(True);
+  LAgeMs := (ANowSec - ASinceSec) * 1000.0;
+  if LAgeMs <= 0 then
+    Exit(True);
+  { 秒差转毫秒会落在相位边界内侧（10.2-10.0 → 199.999…），补亚毫秒 ε
+    归一到边界语义：200ms 即进奇相（隐），800ms 即出窗（恒显）。 }
+  LAgeMs := LAgeMs + 1e-6;
+  if LAgeMs >= kUnseenBlinkMs then
+    Exit(True);
+  Result := (Trunc(LAgeMs) div kUnseenBlinkPhaseMs) mod 2 = 0;
 end;
 
 function Ease(AT: Single; AEasing: TEasing): Single;

@@ -3502,6 +3502,61 @@ begin
   end;
 end;
 
+{ P2-169：块 fade 单独驱动帧门（状态 idle 也吃流节拍/重绘）；窗口过后
+  回落空闲。这是「动画门不只认 turn 活跃」的正面证据。 }
+procedure TestFadeFrameGate;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  C: TLoopRenderCache;
+  B: TBuffer;
+  Snap: TSessionSnapshot;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  C := TLoopRenderCache.Create;
+  B := MakeLoopBuffer(20, 10);
+  Lp := TLoopEventCracker.Create(Sess, nil, Th);
+  try
+    Lp.FireInit;
+    FillLoopSnapWithMsg(Snap, 's-fade');
+    Sess.NowSeconds := 10.0;
+    Sess.SetSnapshot(Snap);
+    C.Store(B);
+    CheckFalse(C.ShouldRepaint(Sess, 20, 10), 'idle baseline no repaint');
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.IdleTimeoutForTest),
+      'idle baseline 2000ms');
+
+    { 同会话第二条消息到达：块出生 = 10.0s；10.1s 仍在 300ms 窗内。 }
+    System.SetLength(Snap.Messages, 2);
+    Snap.Messages[1].Id := 'm2';
+    Snap.Messages[1].Role := mrAssistant;
+    System.SetLength(Snap.Messages[1].Parts, 1);
+    Snap.Messages[1].Parts[0].Kind := pkText;
+    Snap.Messages[1].Parts[0].Text := 'fresh';
+    Sess.NowSeconds := 10.0;
+    Sess.SetSnapshot(Snap);
+    Sess.NowSeconds := 10.1;
+    CheckTrue(C.ShouldRepaint(Sess, 20, 10), 'fade demands repaint');
+    { 真循环每拍先 Render（布动画请求）再问超时；此处显式布请求，
+      断言落到动画节拍而非空闲 2000ms。 }
+    Lp.RequestAnimationFrame;
+    CheckEqual(Int64(CODE888_TUI_TICK_ANIM_MS), Int64(Lp.IdleTimeoutForTest),
+      'fade poll drops to anim cadence');
+
+    Sess.NowSeconds := 10.4;
+    CheckFalse(C.ShouldRepaint(Sess, 20, 10), 'fade done no repaint');
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.IdleTimeoutForTest),
+      'fade done poll back to idle');
+  finally
+    Lp.Free;
+    C.Free;
+    B.Free;
+    Sess.Free;
+  end;
+end;
+
 { t13a：links overlay 下沉（nil 安全 + 空零回 + URL 命中 + t04 渲染不改行文） }
 procedure TestLoopServicesLinkOverlay;
 var
@@ -5563,6 +5618,7 @@ begin
   T.Test('loop sync retries on failure (补刀 M1)', @TestLoopSyncRetryOnFailure);
   T.Test('loop synctree retries on failure (补刀 M1)', @TestLoopSyncTreeRetryOnFailure);
   T.Test('loop services render cache (t13a S45+t07)', @TestLoopServicesRenderCache);
+  T.Test('fade frame gate (P2-169)', @TestFadeFrameGate);
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
   T.Test('loop arbitrate tick save tier (R25)', @TestLoopArbitrateSave);

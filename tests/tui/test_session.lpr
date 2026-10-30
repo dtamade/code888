@@ -3351,7 +3351,8 @@ begin
   R := RowAsString(B, 23);
   CheckTrue(Pos('⠋', R) = 0, 'spinner off when disabled');
   CheckTrue(Pos('▍', R) = 0, 'cursor off when disabled');
-  { 新内容指示：fixed 视口 + 新行到达 → ▼ N new }
+  { 新内容指示（P2-169）：锚行在 workbench Hint（100x30 → row 20），
+    文案与静态回底提示同源 `▼1 new（Ctrl+L 回底）`；闪 2 次后静态。 }
   Sess.AnimationsEnabled := True;
   Sess.ApplyMsg(TuiMsgSimple(taScrollTop), Fx);
   Sess.NowSeconds := 0;
@@ -3360,12 +3361,41 @@ begin
   System.SetLength(L, 1);
   L[0].Chars := 'new line!';
   Sess.Model.AppendLines('u1', L);
+  SInfo.State := 'idle';
+  Sess.UpdateStatus(SInfo);
   Sess.Render(B);
-  CheckTrue(Pos('▼ 1 new', RowAsString(B, 0)) > 0, 'unseen indicator');
+  CheckTrue((Pos('▼1 new', RowAsString(B, 20)) > 0) and
+    (Pos('Ctrl+L', RowAsString(B, 20)) > 0),
+    'unseen anchor row 20 + unified copy');
+  CheckTrue(Sess.NeedsAnimationFrame, 'frame demand during fade/blink');
+
+  Sess.NowSeconds := 0.2;
+  Sess.Render(B);
+  CheckTrue(Pos('▼', RowAsString(B, 20)) = 0, 'blink phase 1 hidden');
+  Sess.NowSeconds := 0.4;
+  Sess.Render(B);
+  CheckTrue(Pos('▼1 new', RowAsString(B, 20)) > 0, 'blink phase 2 visible');
+  CheckTrue(Sess.NeedsAnimationFrame, 'frame demand after fade, blink on');
+  Sess.NowSeconds := 0.6;
+  Sess.Render(B);
+  CheckTrue(Pos('▼', RowAsString(B, 20)) = 0, 'blink phase 3 hidden');
+  Sess.NowSeconds := 0.8;
+  Sess.Render(B);
+  CheckTrue(Pos('▼1 new', RowAsString(B, 20)) > 0, 'static after 800ms');
+  CheckFalse(Sess.NeedsAnimationFrame, 'no frame demand after windows');
+
+  { 关闭动效 → 常显不闪（同门） }
+  Sess.AnimationsEnabled := False;
+  Sess.NowSeconds := 1.0;
+  Sess.Render(B);
+  CheckTrue(Pos('▼1 new', RowAsString(B, 20)) > 0, 'static when anim off');
+  Sess.AnimationsEnabled := True;
+
   { 回底 → 指示消失，增量消费 }
   Sess.ApplyMsg(TuiMsgSimple(taScrollBottom), Fx);
   Sess.Render(B);
-  CheckTrue(Pos('▼', RowAsString(B, 0)) = 0, 'indicator gone when follow');
+  CheckTrue(Pos('▼', RowAsString(B, 20)) = 0, 'indicator gone when follow');
+  CheckFalse(Sess.NeedsAnimationFrame, 'no frame demand when following');
   B.Free;
   Sess.Free;
 end;

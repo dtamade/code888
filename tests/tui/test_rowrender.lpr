@@ -1442,6 +1442,58 @@ begin
   end;
 end;
 
+{ P2-169：块 fade 在写前预混样式（cell 级验证 + 缓存键参与） }
+procedure TestBlockFadeRow;
+var
+  Buf: TBuffer;
+  Svc: TRowRenderService;
+  Fake: TFakeTokens;
+  LRow: TTuiRowView;
+  LText: AnsiString;
+  LToks: TTuiTokenArray;
+  LBase: TStyle;
+  LPal: TTuiSyntaxStyleArray;
+begin
+  LBase := BaseStyle;
+  LPal := Palette;
+  LText := 'abc';
+  LToks := TokenizeLine(LText, lgNone);
+  LRow := MakeRow(LText, lgNone, 7, 1, LToks);
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, 16, 1), TCell(CELL_EMPTY));
+  Fake := TFakeTokens.Create;
+  Svc := TRowRenderService.Create(@Fake.Into);
+  try
+    LRow.Fade := 0;
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 16, LRow, LBase, LPal, False, True),
+      'no fade baseline miss');
+    CheckTrue(CellFgIs(Buf.CellAt(0, 0)^, LBase.Fg), 'no fade full fg');
+
+    LRow.Fade := 128;
+    LRow.FadeBg := LBase.Bg;
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 16, LRow, LBase, LPal, False, True),
+      'fade change must miss');
+    { (255-128)/255 线性混向底色：200→10 得 105，B 200→20 得 110。 }
+    CheckTrue(CellFgIs(Buf.CellAt(0, 0)^, RgbColor(105, 105, 110)),
+      'fade 128 blends halfway');
+    CheckTrue(Svc.RenderLine(Buf, 0, 0, 16, LRow, LBase, LPal, False, True),
+      'same fade hits');
+
+    LRow.Fade := 64;
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 16, LRow, LBase, LPal, False, True),
+      'fade value in cache key');
+    CheckTrue(Buf.CellAt(0, 0)^.Fg.R < 105, 'lower fade closer to bg');
+
+    LRow.Fade := 0;
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 16, LRow, LBase, LPal, False, True),
+      'clear fade must miss');
+    CheckTrue(CellFgIs(Buf.CellAt(0, 0)^, LBase.Fg), 'fade clear restores fg');
+  finally
+    Svc.Free;
+    Fake.Free;
+    Buf.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui rowrender (E3-T3 W1b)');
   T.Test('equivalence whole line (E3-T3)', @TestEquivalenceWholeLine);
@@ -1460,6 +1512,7 @@ begin
   T.Test('wrap breaks column-aware (E3-T6)', @TestWrapBreaksCols);
   T.Test('row span render (E3-T6)', @TestRowSpan);
   T.Test('row span segment edges (E3-T6)', @TestRowSpanSegmentEdges);
+  T.Test('block fade row (P2-169)', @TestBlockFadeRow);
   if not T.Run then
     Halt(1);
 end.

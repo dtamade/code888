@@ -25,6 +25,7 @@ uses
   code888.tui.scrollback.types,
   code888.tui.selection,
   code888.tui.session.state,
+  code888.tui.session.view.anim,
   code888.tui.session.view.coord,
   code888.tui.session.view.fold,
   code888.tui.session.view.geom,
@@ -81,6 +82,7 @@ procedure SessionViewViewportRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const ASpans: TTuiLinkOverlay; const ACells: array of TNavTickCellRec;
   const ANav: TSessionNavRing;
   AViewH, AViewTop: Integer;
+  ANowSec: Double;
   AImagePixels: Boolean; const ATheme: TTuiTheme);
 
 function SessionViewDispatchMsg(const AMsg: TTuiMsg; AIsEdit: Boolean;
@@ -220,6 +222,7 @@ procedure SessionViewViewportRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const ASpans: TTuiLinkOverlay; const ACells: array of TNavTickCellRec;
   const ANav: TSessionNavRing;
   AViewH, AViewTop: Integer;
+  ANowSec: Double;
   AImagePixels: Boolean; const ATheme: TTuiTheme);
 var
   LW: Integer;
@@ -267,8 +270,11 @@ begin
       SessionViewEmptyMainText(ALayout.Scrollback.Width),
       ThemeStyleDim(ATheme));
   SessionUnseenNoteRender(AUnseen, SessionViewIsFollow(AView),
-    AModel.TotalRows);
-  if (not SessionViewIsFollow(AView)) and (AUnseen.Unseen > 0) then
+    AModel.TotalRows, ANowSec);
+  { 锚行在 normal/wide 由 frame.Hint 承担（可闪烁）；narrow/short 无 Hint
+    行，退回主列首行静态提示（闪烁会擦掉底下的 scrollback 行，故不闪）。 }
+  if (ALayout.Hint.Height < 1) and (not SessionViewIsFollow(AView)) and
+    (AUnseen.Unseen > 0) then
     ABuf.SetString(ALayout.Scrollback.X, ALayout.Scrollback.Y,
       SessionViewUnseenText(AUnseen.Unseen),
       ThemeStyleFocus(ATheme));
@@ -345,7 +351,6 @@ begin
     SessionViewScrollTrack(L.Scrollback, LTrack, AScroll.Track)
   else
     LTrack := Default(TRect);
-  SessionUnseenNoteRender(AUnseen, SessionViewIsFollow(AView), LTotal);
   AOnNavRing(L);
   AOnViewport(ABuf, L);
   AOnTree(ABuf, L);

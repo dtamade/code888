@@ -78,6 +78,10 @@ type
     RawLines: TAnsiLineArray;
     IsThink: Boolean;
     ThinkMs: Int64;
+    { P2-169 fade 出生毫秒（渲染时钟口径；<0 = 无时间戳/不淡入）。
+      新块由 model/projection 在首次出现时盖章；既有块跨快照重建按 MessageId
+      保留（见 projection.TScrollbackProjCache.FBorn）。 }
+    BornMs: Int64;
   end;
 
   { 可增长块表（ProjectMessage 内 EnsureBlockCap 需 SetLength，开放数组参数不允许）。 }

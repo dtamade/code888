@@ -121,6 +121,7 @@ uses
   code888.tui.session.export,
   code888.tui.session.picker,
   code888.version,
+  code888.tui.session.view.anim,
   code888.tui.session.view.coord,
   code888.tui.session.view.fold,
   code888.tui.session.view.frame,
@@ -963,6 +964,10 @@ type
       out ACancelPeer: Boolean; out AUdsError: string);
     { 动画开关（UX §1.1；关闭退化为静态；装配属性桥） }
     property AnimationsEnabled: Boolean read GetAnimationsEnabled write SetAnimationsEnabled;
+    { P2-169 帧门：本帧是否必须再画一帧（turn 在飞 ∨ fade 窗内 ∨
+      `▼N new` 闪烁窗内）。ReducedMotion/关闭动效恒 False（退化为静态）。
+      loop 的 render/repaint/idle-timeout 三处共用本判据。 }
+    function NeedsAnimationFrame: Boolean;
     { T-34：`tui.mouse` / `tui.scroll.step` 装配写点（launch 启动一次）。
       鼠标关 = 两个鼠标入口直接返回 False（零状态变化）；步长钳 1..100。 }
     procedure SetScrollWheelLines(AValue: Integer);
@@ -1092,6 +1097,7 @@ begin
   FModel := TSessionModel.Create;
   FRenderer := TSessionRenderer.Create;
   FState := TuiStateInit;
+  FModel.SetFadeEnabled(FState.AnimationsEnabled);
   FEditor := TInputEditor.NewWithMaxLines(6)
     .WithTextStyle(StyleFgBg(FTheme.Text, FTheme.Surface))
     .WithPlaceholder('输入消息，Enter 发送 · Shift+Enter 换行')
@@ -2498,6 +2504,8 @@ end;
 procedure TuiSession.SetNowSeconds(const AValue: Double);
 begin
   FClock.NowSec := AValue;
+  { P2-169：块出生毫秒与 fade 年龄同源时钟；未接线时模型保持 -1 不淡入。 }
+  FModel.SetNowMs(Round(AValue * 1000));
 end;
 
 { t13w：arm/槽门测探针（按时钟现算；纯转发 escarm 纯面）。 }
@@ -2608,6 +2616,21 @@ end;
 procedure TuiSession.SetAnimationsEnabled(const AValue: Boolean);
 begin
   FState.AnimationsEnabled := AValue;
+  { P2-169：关闭动效即不淡入（模型侧同门；帧门亦读同一开关）。 }
+  FModel.SetFadeEnabled(AValue);
+end;
+
+function TuiSession.NeedsAnimationFrame: Boolean;
+begin
+  Result := False;
+  if not FState.AnimationsEnabled then
+    Exit;
+  if TuiTurnActive(FState.Status.State) then
+    Exit(True);
+  if FModel.HasFadingBlocks then
+    Exit(True);
+  Result := TuiUnseenBlinkActive(FUnseen.Unseen, FUnseen.Follow,
+    FUnseen.SinceSec, FClock.NowSec, FState.AnimationsEnabled);
 end;
 
 { T-34：滚轮步长装配写点。schema 已限 1..100，这里再钳一次兜住非 CLI

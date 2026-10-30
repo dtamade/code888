@@ -204,8 +204,8 @@ begin
     AParams.FRenderer, FFoldCache, AParams.PState^.Fold.Expanded,
     AParams.PState^.Fold.Tree, AParams.FSel, AParams.PUnseen^,
     AParams.PHoverState^, AParams.FLinkSpans, FNavCells, AParams.PNav^,
-    AParams.FViewport.H, AParams.FViewport.Top, AParams.FImagePixels,
-    AParams.FTheme);
+    AParams.FViewport.H, AParams.FViewport.Top, AParams.FClock.NowSec,
+    AParams.FImagePixels, AParams.FTheme);
 end;
 
 procedure TFrameCtl.Side(ABuf: TBuffer; const ALayout: TSessionLayout;
@@ -243,12 +243,28 @@ procedure TFrameCtl.Hint(ABuf: TBuffer; const ALayout: TSessionLayout;
   const AParams: TFrameParams);
 var
   LText: string;
+  LBlinkOn: Boolean;
 begin
-  if AParams.FSubviewCtl.WorkbenchActive(ALayout) then
-    Exit;
   if ALayout.Hint.Height < 1 then
     Exit;
   ABuf.ClearRect(ALayout.Hint);
+  if AParams.FSubviewCtl.WorkbenchActive(ALayout) then
+  begin
+    { P2-169 锚行：normal/wide 的 Hint 行原本恒空（旧代码在此提前退出），
+      现由 follow 锚占用——`▼N new` 闪 2 次后静态；follow 中/无未读即空行。
+      文案与静态回底提示同源（TuiUnseenText），禁第二套。 }
+    if (not AParams.PUnseen^.Follow) and (AParams.PUnseen^.Unseen > 0) then
+    begin
+      LBlinkOn := TuiUnseenBlinkOn(AParams.PUnseen^.SinceSec,
+        AParams.FClock.NowSec, AParams.PState^.AnimationsEnabled);
+      LText := TuiUnseenText(AParams.PUnseen^.Unseen, LBlinkOn);
+      LText := ClipToWidth(LText, ALayout.Hint.Width);
+      if LText <> '' then
+        ABuf.SetString(ALayout.Hint.X, ALayout.Hint.Y, LText,
+          ThemeStyleFocus(AParams.FTheme));
+    end;
+    Exit;
+  end;
   { 提示文本单源见 session.view（HintText 纯函数：常文 + 按宽截断）。
     t13x：与合并行同判据——arm 优先，其次空文有槽召回（grok
     shortcuts_bar 全替换同形）。整宽先取串（`kHintNoClip` = 不截断），

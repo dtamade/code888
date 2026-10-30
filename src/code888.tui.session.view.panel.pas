@@ -24,6 +24,7 @@ uses
   code888.tui.scroll,
   code888.tui.session.export,
   code888.tui.session.state,
+  code888.tui.session.view.anim,
   code888.tui.session.view.geom,
   code888.tui.session.view.modal,
   code888.tui.session.view.subview,
@@ -154,9 +155,8 @@ end;
 
 function SessionViewUnseenText(AUnseen: Integer): string;
 begin
-  if AUnseen <= 0 then
-    Exit('');
-  Result := '▼ ' + IntToStr(AUnseen) + ' new（Ctrl+L 回底）';
+  { 文案单源 = anim `TuiUnseenText`（锚行/静态提示同词；禁第二套）。 }
+  Result := TuiUnseenText(AUnseen, True);
 end;
 
 function SessionViewFillBudget(AWidth, ALen: Integer): Integer; inline;

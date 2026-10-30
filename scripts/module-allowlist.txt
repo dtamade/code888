@@ -2032,6 +2032,7 @@ code888.tui.scrollback.mermaid	nextpas.core.text.width	baseline	-
 code888.tui.scrollback.mermaid	nextpas.core.tui.ansi.parse	baseline	-
 code888.tui.scrollback.model	code888.protocol	baseline	-
 code888.tui.scrollback.model	code888.session	baseline	-
+code888.tui.scrollback.model	code888.tui.motion	baseline	-
 code888.tui.scrollback.model	code888.tui.scrollback.layout	baseline	-
 code888.tui.scrollback.model	code888.tui.scrollback.mermaid	baseline	-
 code888.tui.scrollback.model	code888.tui.scrollback.projection	baseline	-
@@ -2126,6 +2127,7 @@ code888.tui.session	code888.tui.session.statusbar	baseline	-
 code888.tui.session	code888.tui.session.stream	baseline	-
 code888.tui.session	code888.tui.session.subviews	baseline	-
 code888.tui.session	code888.tui.session.tree	baseline	-
+code888.tui.session	code888.tui.session.view.anim	baseline	-
 code888.tui.session	code888.tui.session.view.coord	baseline	-
 code888.tui.session	code888.tui.session.view.fold	baseline	-
 code888.tui.session	code888.tui.session.view.frame	baseline	-
@@ -2536,6 +2538,7 @@ code888.tui.session.view.frame	code888.tui.scrollback.model	baseline	-
 code888.tui.session.view.frame	code888.tui.scrollback.types	baseline	-
 code888.tui.session.view.frame	code888.tui.selection	baseline	-
 code888.tui.session.view.frame	code888.tui.session.state	baseline	-
+code888.tui.session.view.frame	code888.tui.session.view.anim	baseline	-
 code888.tui.session.view.frame	code888.tui.session.view.coord	baseline	-
 code888.tui.session.view.frame	code888.tui.session.view.fold	baseline	-
 code888.tui.session.view.frame	code888.tui.session.view.geom	baseline	-
@@ -2609,6 +2612,7 @@ code888.tui.session.view.panel	code888.tui.port	baseline	-
 code888.tui.session.view.panel	code888.tui.scroll	baseline	-
 code888.tui.session.view.panel	code888.tui.session.export	baseline	-
 code888.tui.session.view.panel	code888.tui.session.state	baseline	-
+code888.tui.session.view.panel	code888.tui.session.view.anim	baseline	-
 code888.tui.session.view.panel	code888.tui.session.view.geom	baseline	-
 code888.tui.session.view.panel	code888.tui.session.view.modal	baseline	-
 code888.tui.session.view.panel	code888.tui.session.view.subview	baseline	-

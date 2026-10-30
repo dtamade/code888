@@ -387,6 +387,7 @@ begin
     Exit(True);
   Result := FNeedRedraw or
     TuiTurnActive(ASession.State.Status.State) or
+    ASession.NeedsAnimationFrame or
     ASession.ScrollStreamActive or
     (FCache = nil) or (not FReplayWanted) or
     (FCache.Width <> AWidth) or (FCache.Height <> AHeight);

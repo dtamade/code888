@@ -125,6 +125,47 @@ begin
   CheckTrue(TuiNewCountText(5, False) = '', 'newcount flash-off hidden');
 end;
 
+{ P2-169 门测：300ms fade 端点/中点 + 负年龄钳 }
+procedure TestMotionFade;
+begin
+  CheckTrue(Abs(MotionFade(0)) < 1e-6, 'motionfade 0ms = 0');
+  CheckTrue(Abs(MotionFade(-9)) < 1e-6, 'motionfade negative = 0');
+  CheckTrue(Abs(MotionFade(150) - 0.5) < 1e-6, 'motionfade 150ms = 0.5');
+  CheckTrue(Abs(MotionFade(300) - 1.0) < 1e-6, 'motionfade 300ms = 1');
+  CheckTrue(Abs(MotionFade(9999) - 1.0) < 1e-6, 'motionfade past = 1');
+end;
+
+{ P2-169 门测：▼N new 闪 2 次（4×200ms 相）后静态 + 文案/显隐 }
+procedure TestUnseenBlink;
+begin
+  CheckTrue(MotionBlinkOn(-1, 100.0), 'no since = static visible');
+  CheckTrue(MotionBlinkOn(10.0, 10.0), 'phase 0 visible');
+  CheckTrue(not MotionBlinkOn(10.0, 10.2), 'phase 1 hidden');
+  CheckTrue(MotionBlinkOn(10.0, 10.4), 'phase 2 visible');
+  CheckTrue(not MotionBlinkOn(10.0, 10.6), 'phase 3 hidden');
+  CheckTrue(MotionBlinkOn(10.0, 10.8), 'after 800ms static visible');
+  CheckTrue(MotionBlinkOn(10.0, 99.0), 'long after static visible');
+
+  CheckTrue(TuiUnseenBlinkOn(10.0, 10.2, True) = False, 'anim gate hides phase 1');
+  CheckTrue(TuiUnseenBlinkOn(10.0, 10.2, False), 'anim off static visible');
+
+  CheckTrue(TuiUnseenBlinkActive(3, False, 10.0, 10.1, True),
+    'blink active in window');
+  CheckTrue(not TuiUnseenBlinkActive(3, False, 10.0, 10.8, True),
+    'blink inactive after window');
+  CheckTrue(not TuiUnseenBlinkActive(0, False, 10.0, 10.1, True),
+    'blink inactive without unseen');
+  CheckTrue(not TuiUnseenBlinkActive(3, True, 10.0, 10.1, True),
+    'blink inactive while following');
+  CheckTrue(not TuiUnseenBlinkActive(3, False, -1, 10.1, True),
+    'blink inactive without since');
+
+  CheckTrue(TuiUnseenText(1, True) = '▼1 new（Ctrl+L 回底）',
+    'unseen text single source');
+  CheckTrue(TuiUnseenText(1, False) = '', 'unseen text hidden phase');
+  CheckTrue(TuiUnseenText(0, True) = '', 'unseen text zero empty');
+end;
+
 begin
   T := TTestSuite.Create('tui motion (M13 S16a)');
   T.Test('frame advance', @TestFrame);
@@ -134,6 +175,8 @@ begin
   T.Test('shimmer + breath', @TestScan);
   T.Test('reduced-motion-static-fallback', @TestReducedMotion);
   T.Test('fade-newcount', @TestFadeNewCount);
+  T.Test('motion fade 300ms', @TestMotionFade);
+  T.Test('unseen blink + copy', @TestUnseenBlink);
   if not T.Run then
     Halt(1);
 end.

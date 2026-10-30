@@ -94,6 +94,11 @@ const
   CODE888_MERMAID_MAX_EDGES = 512;
   CODE888_MERMAID_MAX_CELLS = 1 shl 21;
   CODE888_MOTION_FPS = 15;   // 动效节拍上限（t13i：三仓一律卡节拍不卡行数，见 UX.md §1.4）
+  // P2-169 动效消费面：新块 fade 首 300ms 线性 0→1；新内容锚闪 2 次
+  // （4 × 200ms 相）后静态常显。改值先改 pin，见 version CONTRACT §5。
+  CODE888_MOTION_FADE_MS = 300;
+  CODE888_TUI_UNSEEN_BLINK_MS = 800;
+  CODE888_TUI_UNSEEN_BLINK_PHASE_MS = 200;
   // 选区拖到视口边缘的自滚（t13m）。锚 grok-build `EDGE_THRESHOLD = 2`
   // （scrollback/text_selection.rs:35）与速度阶梯上限（:69-77，裸字面量
   // 1·2·3·5）——三仓里只有 grok-build 实现了拖选边缘自滚（codex 无鼠标输入、

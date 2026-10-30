@@ -106,6 +106,11 @@ type
     HitCur: Integer;       { 当前命中在 HitRuns 的下标；-1 = 本行无当前命中 }
     MatchRuns: PTuiSelRun; { 括号匹配列区间（借用；单列区间，最多 2 段） }
     MatchCount: Integer;
+    { P2-169 块淡入：0 = 不淡入；1..254 = 线性淡入中（255 不出现，满
+      不透明用 0 表示）。FadeBg = 目标底色（主题 Bg；样式自带 Bg 时以
+      样式 Bg 为准）。两者行进缓存键，fade 每帧变化只重画受影响行。 }
+    Fade: Byte;
+    FadeBg: TColor;
   end;
 
   { 单源供词面：写满 ACap 前缀，报真实总数（可 > ACap → 调用方扩容重取） }
@@ -281,6 +286,41 @@ end;
 function MixI(ASeed: QWord; AValue: Integer): QWord; inline;
 begin
   Result := MixQ(ASeed, QWord(Cardinal(AValue)));
+end;
+
+{ P2-169 淡入：目标底色 = 样式自带 Bg（面板面/选区反色底）优先，
+  否则行级 FadeBg（主题 Bg）。只插值色相，修饰位保持原样。 }
+function FadeTargetBg(const S: TStyle; AFadeBg: TColor): TColor; inline;
+begin
+  if S.Bg.Kind = ckRgb then
+    Result := S.Bg
+  else
+    Result := AFadeBg;
+end;
+
+function FadeStyle(const S: TStyle; AFadeBg: TColor; AAlpha: Double): TStyle;
+var
+  LBg: TColor;
+begin
+  Result := S;
+  LBg := FadeTargetBg(S, AFadeBg);
+  Result.Fg := ColorInterp(S.Fg, LBg, AAlpha);
+  { Ul 未设 = 无下划线色；插值会把 unset 拉成底色，必须保持 unset。 }
+  if S.Ul.Kind <> ckUnset then
+    Result.Ul := ColorInterp(S.Ul, LBg, AAlpha);
+end;
+
+function FadeDecorStyle(const D: TTuiRowDecorStyle; AFadeBg: TColor;
+  AAlpha: Double): TTuiRowDecorStyle;
+begin
+  Result := D;
+  Result.CurrentRow := FadeStyle(D.CurrentRow, AFadeBg, AAlpha);
+  Result.Fence := FadeStyle(D.Fence, AFadeBg, AAlpha);
+  Result.Hit := FadeStyle(D.Hit, AFadeBg, AAlpha);
+  Result.HitCurrent := FadeStyle(D.HitCurrent, AFadeBg, AAlpha);
+  Result.Guide := FadeStyle(D.Guide, AFadeBg, AAlpha);
+  Result.Whitespace := FadeStyle(D.Whitespace, AFadeBg, AAlpha);
+  Result.Match := FadeStyle(D.Match, AFadeBg, AAlpha);
 end;
 
 function StyleKey(const ABase: TStyle;
@@ -1284,6 +1324,12 @@ var
   LLen, LTokCount: Integer;
   LTokPtr: PTuiTokenSpan;
   LHash, LSelHash, LKey: QWord;
+  LBase: TStyle;
+  LDecor: TTuiRowDecorStyle;
+  LPalette: array of TTuiSyntaxStyle;
+  LFading: Boolean;
+  LAlpha: Double;
+  I: Integer;
 begin
   Result := False;
   if (ABuf = nil) or (ARow < 0) or (ARow >= ABuf.Height) then
@@ -1292,6 +1338,27 @@ begin
   LLen := ALine.Len;
   if (ALine.P = nil) or (LLen < 0) then
     LLen := 0;
+  { P2-169：fade 在写前按不透明度预混样式（不写后改格，diff/脏位口径不变）。
+    0 = 不淡入；1..254 = 淡入中；越界按不淡入 fail-safe。 }
+  LFading := (ALine.Fade >= 1) and (ALine.Fade <= 254);
+  if LFading then
+  begin
+    LAlpha := (255 - ALine.Fade) / 255.0;
+    LBase := FadeStyle(ABase, ALine.FadeBg, LAlpha);
+    System.SetLength(LPalette, System.Length(APalette));
+    for I := 0 to System.Length(APalette) - 1 do
+    begin
+      LPalette[I] := APalette[I];
+      LPalette[I].Fg := ColorInterp(APalette[I].Fg,
+        FadeTargetBg(LBase, ALine.FadeBg), LAlpha);
+    end;
+    LDecor := FadeDecorStyle(ADecorStyle, ALine.FadeBg, LAlpha);
+  end
+  else
+  begin
+    LBase := ABase;
+    LDecor := ADecorStyle;
+  end;
   if LLen > 0 then
     LHash := Fnv1a64Of(ALine.P^, LLen)
   else
@@ -1309,8 +1376,13 @@ begin
   LKey := MixQ(LKey, QWord(ALine.SourceTag));
   LKey := MixQ(LKey, QWord(Ord(ALine.Lang)));
   LKey := MixQ(LKey, QWord(ALine.TokGen));
-  LKey := MixQ(LKey, QWord(ALine.TokId));
-  LKey := MixQ(LKey, StyleKey(ABase, APalette));
+  LKey := MixQ(LKey, QWord(Ord(ALine.TokId)));
+  { P2-169：fade 经预混样式自然进键（LBase/LPalette/LDecor 已含不透明度），
+    无需额外混入 Fade 数值——同值 fade 产出同键，帧间缓存仍生效。 }
+  if LFading then
+    LKey := MixQ(LKey, StyleKey(LBase, LPalette))
+  else
+    LKey := MixQ(LKey, StyleKey(LBase, APalette));
   LKey := MixI(LKey, ARow);
   LKey := MixI(LKey, AX);
   LKey := MixI(LKey, AWidth);
@@ -1322,7 +1394,7 @@ begin
     后同缓冲重绘，旧格不会因缓存命中而留 4 列填充）。 }
   LKey := MixI(LKey, TuiTabWidthGet);
   LKey := MixQ(LKey, DecorKey(ALine));
-  LKey := MixQ(LKey, DecorStyleKey(ADecorStyle));
+  LKey := MixQ(LKey, DecorStyleKey(LDecor));
   if AFill then
     LKey := MixQ(LKey, 1)
   else
@@ -1338,9 +1410,14 @@ begin
   Inc(FCounters.RowMiss);
   EnsureColMap(LSlot, ALine, LLen, AWidth, LHash);
   LTokPtr := TokensFor(ALine, LLen, LHash, LTokCount);
-  WriteCore(ABuf, ARow, AX, AWidth, ALine, LTokPtr, LTokCount,
-    ABase, APalette, ADecorStyle, LSlot^.ColMap, LSlot^.ColScanned,
-    LSlot^.ColWidth, AFill);
+  if LFading then
+    WriteCore(ABuf, ARow, AX, AWidth, ALine, LTokPtr, LTokCount,
+      LBase, LPalette, LDecor, LSlot^.ColMap, LSlot^.ColScanned,
+      LSlot^.ColWidth, AFill)
+  else
+    WriteCore(ABuf, ARow, AX, AWidth, ALine, LTokPtr, LTokCount,
+      LBase, APalette, LDecor, LSlot^.ColMap, LSlot^.ColScanned,
+      LSlot^.ColWidth, AFill);
   CaptureProbes(ABuf, ARow, AX, AWidth, LLen, ALine.ByteFrom, ALine.ByteTo,
     ALine.ColFrom, AFill, LSlot);
   LSlot^.Key := LKey;
