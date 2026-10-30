@@ -12960,3 +12960,23 @@
   - **诚实边界**：`session.open.cold/63k` 取优后仍高于 90000 的 WARN 线（94277–98834 µs），即共享机 I/O 水位仍偏高；门限按设计不放松，仅消除单轮毛刺假红。
 - 结论：`BENCH_REPEAT` 落地并接入 bench-check 单源判读；同窗三轮取优把该腿从「随机红」变为「稳定 WARN/PASS」，结构回归不被掩盖；全量门与全部静态门绿。
 - 下一步：按 ROADMAP P2 立项序推进（候选 P2-163 终端 doctor fix 执行面）；`CHANGELOG.md` 快照未滚（按文件头约定「合并提交后重滚 / G28 总验收时同步滚动」，本轮为 main 直接提交）。
+
+## R876 P2-170 ReducedMotion 偏好源：`tui.reduced_motion` 落地（关 = 现状零差异）
+
+- 时间：开始 2026-10-30 11:55（实现段 12:02–12:04）；结束 12:47（CST）。
+- 目标：ROADMAP P2-170——把已接线的 ReducedMotion 渲染侧（`SpinnerFrameRM`/`AnimGate`）接上偏好源：config `tui.reduced_motion` + launch `SetReducedMotion`；门测覆盖「键值生效 + 关闭零差异」。
+- 改动（app 仓；core 零改动；10 文件）：
+  - `src/code888.config.pas`：新增 `kConfigKeyTuiReducedMotion = 'tui.reduced_motion'` 与 `ExtendedConfigKeySpecs` 的 `AddBool(... 'false', ...)`；schema 78→79、T-25 30→31，env `CODE888_TUI__REDUCED_MOTION` 经 `IsExtendedConfigKey` 既有单源自动放行。
+  - `src/code888.tui.launch.pas`：`TTuiPresentationCfg` 增 `ReducedMotion`；`ResolvePresentation` 缺省 False、解析 `C.GetBool(kConfigKeyTuiReducedMotion, False)`；`LaunchTuiSock` 在 `ResolvePresentation` 后、会话创建与首帧前**无条件** `SetReducedMotion(LPres.ReducedMotion)`（唯一生产写点；含 False ⇒ 同进程重复启动不残留上一轮值）；同一份 `LPres` 写入 settings 生效值。
+  - `src/code888.tui.settings.pas`：注册表 20→21 键（外观分类 `tui.reduced_motion`），决策表/头注同步。
+  - 测试：`test_config` 31 键 + 缺省 False + 文档键表 31；`test_phase1` 真实 TOML（`reduced_motion = true`）→ 解析终值 → `SetReducedMotion` → `SessionViewSpinnerChar` 静态 / `SessionViewAnimGate` 拒 → 关回动态（7 条断言）；`test_runner` 新增 launch 源文本注入缝 2 条（认 `SetReducedMotion(LPres.ReducedMotion)`，拒写死 True/False / 缺写点）；`test_slash` 21 键与生效值行。
+  - 文档：`docs/config/CONTRACT.md`（79 键表 + 消费分工）、`docs/user-guide.md`（键表 + 面板五键）、`docs/tui/CONTRACT.md` §47.69、`docs/tui/UX.md` §1.3、`docs/tui/test-gap-matrix.md` F8、`docs/plans/ROADMAP.md` P2-170 DONE。
+  - `scripts/module-allowlist.txt`：重生成，唯一新增边 `code888.tui.launch → code888.tui.motion`。
+- 验证（三数口径 = 通过/失败/跳过）：
+  - 目标套件：`make test-config` **70/0/0**、`make test-phase1` **226/0/0**、`make test-runner` **14/0/0**、`test_tui_motion` **7/0/0**、`test_tui_slash` **12/0/0**。
+  - 静态门：`make check-modules` enforce PASS（edges=2793 registered=2793 unregistered=0 expired=0 dead=0；`check-followup` PASS）、`make check-duplication` rc=0、`make docs-check` rc=0（`ttest_entries=3409`、32 套件单源一致、links OK）、`gen-test-count --check` PASS。
+  - `make check-core` PASS：checkout `003f3f71c3`（main，src dirty 0；vs origin/main behind 0 / ahead 1——core 侧他人本地提交，本轮零涉面）、record `3e3188faec`、capabilities 130（units 93 + symbols 37）missing 0。
+  - 全量：`FULL=1 make test` **rc=0 —— 72 套件 3402 passed / 0 failed / 6 skipped**（`ttest_entries=3409`；6 = `test_http` DEFERRED；日志 `build/logs/r876-full-test.log`）。
+  - 渲染级零差异：`make check-tui-snapshots` **59/59**、`make check-tui-pty` **59/59**（日志 `build/logs/r876-tui-gates.log`）；`make code888` 绿（`code888 0.1.0 (phase6)`，增量指纹命中去重编译）。
+- 结论：P2-170 DoD 达成——键值进入 schema/env/文档单源，解析终值经唯一写点首帧前注入；关态与既有启动在 59 场景快照 + 59 PTY 场景上逐字节一致；同进程重复启动不残留。无遗留缺陷。
+- 下一步：P2 回收立项余下八项按序（P2-161 UDS 事件流长连接 / P2-162 mermaid 真 worker / P2-163 终端 doctor fix / P2-164 诊断产品面 / P2-165 主题选择器 / P2-166 roster / P2-167 折叠 Warn / P2-168 `CoordPruneFinished` / P2-169 动效消费面），一次一刀；`CHANGELOG.md` 按文件头约定仍不滚动（main 直接提交，合并/ G28 总验收时统一重滚）。
