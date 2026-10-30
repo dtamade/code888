@@ -12918,6 +12918,8 @@
   - `FULL=1 make bench-check`：E4 热路径全 PASS —— `tui.Editor.page-frame` 187.32 µs ≤400、`page-frame-963k` 192.64 ≤400、`type-latency` 471.24 ≤1000、`edit-apply` 189.12、`highlight-upgrade` 102.19、`undo-push` 1096、`tui.Buffer.SetString.full` 395.27、`tui.Render.viewport-200r` 246.98、`config.Keys.extended` **502.92 ≤2300**（修前 3737 红，≈7.4× 改善；独立复跑 `build/logs/e4-bench-phase1-20261030.log`：**504.75 µs，samples=10，BENCHP1_RC=0**）；phase1 段 `checked=33 pass=32 warn=1 fail=0`（唯一 WARN `config.HotReload.rebuild 13149 µs`）。
   - TUI 载入门 `python3 probes/tui_load_gate.py --rounds 5 --sizes empty,12,63k` **9/9 PASS**（first-frame 10.0–10.2 ms ≤90000、load 29.7–30.0 ms ≤100000、echo 3.5 ms ≤16000；日志 `build/logs/tui-load-bench-r873.txt`）。
   - landing 分支 bench 复跑（E4 合后基线 `fb869c12`）：`FULL=1 BENCH_MIN_MS=300 make bench-phase1` **P1BENCH_RC=0**（`config.Keys.extended` **488.92 µs ≤2300**，samples=10；`build/logs/e4-landing-bench-phase1.log`）；`make bench-tui-bin` **TUIBIN_RC=0**；`BENCH_MIN_MS=80 FULL=1 build/bin/bench_tui` **TUIBENCH_RC=0**（page-frame 192.645 / 963k 201.134 / type-latency 486.479 / edit-apply 186.154 / highlight 110.012 / undo 1087.225 µs，t18b 七闸全 PASS；`build/logs/e4-landing-bench-tui.log`）。
+  - main 合后门禁（HEAD `8aae8261`）：`make docs-check` PASS、`make check-modules` PASS（edges=2792 registered=2792 unregistered=0 expired=0 dead=0）、`make check-core` PASS（core main `3e3188fa`，capabilities 130/130 missing 0）。
+  - core main 已自 `567906d4` 前进到 `3e3188fa`：在 landing 干净树（= main HEAD）上对当前 core 复跑 `FULL=1 make test` **rc=0 —— 72 套件 3400 passed / 0 failed / 6 skipped**（日志 `build/logs/e4-main-ff-core3e31-full-test.log`）；`make core-record` 刷新 `NEXTPAS_CORE.rev` → `3e3188fa/2026-10-30`。
   - **诚实红**：`session.open.cold/63k` **151245 µs**（阈 100000）、`append-reopen/63k` **40089 µs**（阈 20000），日志 `build/logs/bench-session-open-gate-r873.txt`（loadavg 8.36–8.57）。该 bench 只链 `code888.session` + core，不引 config/editor → E4 零涉面；每样本复制 11 MB 夹具，共享机 IO 抖动（R853 同门 93861 µs WARN）；未验证为「E4 引起」，按环境性红报告。
 - 执行期订正与发现：
   - **轮号避让**：main 并发会话已落 R872（E3 收口复验）与 R873（T-56 后刀回收），本轮顺延 **R874**（开工时按 R873 起草，合前核对 main 尾区后改名）。
@@ -12929,4 +12931,4 @@
   - **`BytePosAfterCol` 预期纠错**：显示列 2 落在 tab 内返回该 tab 起始字节 2（非 9），测试改为 `RowDisplayCol=9` + `BytePosAfterCol=2`。
 - 结论：E4 全项落地——16 键 schema/解析/钳制/样式/绘制/启动装配单源闭环，缺省渲染逐字节等于 E3（快照零漂移）；门禁发现并修复 config 键表退化（并保持 D6 顶层函数冻结面零新增）。全链门禁绿（landing `FULL=1 make test` 72 套件 3400/0/6、快照 59/59、PTY 59/59、docs/dup/modules/load 全 PASS、landing phase1+tui bench 全 PASS），仅 session-open 绝对 SLO 在共享机 IO 下红（E4 零涉面，已留证据）。
 - CHANGELOG：不滚动——文件头约定「合并提交后重滚」，且本分支基线 `cff113b3` 不含 main 最新提交；合 main 时与快照一并重滚。
-- 下一步：分支 `feat/tui-editor-config-20261029` 合 main（**需用户批准**），合入时按文本协调 ROADMAP/progress 尾区（main 已有 R857–R873）。
+- 下一步：E4 已 ff 合 main `8aae8261`（2026-10-30，用户确认；与 main R857–R873 尾区共存）；`editor-config` / `editor-config-landing` worktree 清理待用户确认。
