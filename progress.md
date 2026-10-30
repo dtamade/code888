@@ -12932,3 +12932,31 @@
 - 结论：E4 全项落地——16 键 schema/解析/钳制/样式/绘制/启动装配单源闭环，缺省渲染逐字节等于 E3（快照零漂移）；门禁发现并修复 config 键表退化（并保持 D6 顶层函数冻结面零新增）。全链门禁绿（landing `FULL=1 make test` 72 套件 3400/0/6、快照 59/59、PTY 59/59、docs/dup/modules/load 全 PASS、landing phase1+tui bench 全 PASS），仅 session-open 绝对 SLO 在共享机 IO 下红（E4 零涉面，已留证据）。
 - CHANGELOG：不滚动——文件头约定「合并提交后重滚」，且本分支基线 `cff113b3` 不含 main 最新提交；合 main 时与快照一并重滚。
 - 下一步：E4 已 ff 合 main `8aae8261`（2026-10-30，用户确认；与 main R857–R873 尾区共存）；`editor-config` / `editor-config-landing` worktree 清理待用户确认。
+
+## R875 session.open 基准接「同窗重复取优」：`BENCH_REPEAT` 落地 + 全量门复绿
+
+- 时间：开始 2026-10-30 00:40（与并行会话的 R874 E4 landing 同时段）；首跑至 01:40；02:28 会话中断；接续复验与收尾 10:39–11:05（CST）。
+- 目标：把 `session.open` 腿接入同窗重复取优（`BENCH_REPEAT`），治理 R871/R872/R874 连续出现的「单轮 I/O 毛刺假红」，恢复 `FULL=1 make bench-check` 绿；门限与判读口径不放松（真实结构回归每轮都慢，最优轮同样红）。
+- 背景（只读证据）：该腿每轮只跑一次。R872 记录 main 两次全量门在此段红（cold 138 ms / 1.61 s、append 38 ms），隔离三跑 2 绿 1 红，而 `src/code888.session*.pas` 自 `ba5b0c90` 零改动；R874 收尾同门再红（cold 151245 µs、append 40089 µs，`build/logs/bench-session-open-gate-r873.txt`）。每样本复制 11 MB 夹具，共享机磁盘高水位时单轮即毛刺。
+- 改动（app 仓；core 零改动；6 文件 +76/−33）：
+  - `benchmarks/session/run_bench_open.sh`（+54/−12）：新增 `BENCH_REPEAT`（默认 3，硬卡 1..9，非法 rc=2）——同窗跑 N 轮、每轮独立 `build/logs/bench-session-open-<ts>-r<N>.log`；合成输出按 `## round N` 分段给全量 `BENCHSTAT`，交 `scripts/bench-check.sh` 按 case 取最优（`max` 取最小中位，与 `scripts/bench-repeat.sh` 同口径，判读单源仍在 gate）；任一轮 harness 非零立即红（不吞）。头注/步骤说明同步。
+  - `Makefile`（1 行）：bench-check 段透传 `BENCH_REPEAT=$(BENCH_REPEAT)`，其余四腿原样。
+  - `docs/tui/PERFORMANCE.md` §4.3a：新增「session.open 接重复取优」条（口径 + 实测三轮真值 + 不松门理由）。
+  - `docs/testing.md` 基准行：补「`session.open` 腿同窗 `BENCH_REPEAT` 轮取最优，判读仍由 gate 单源」。
+  - `docs/session/CONTRACT.md` 性能段：补「门禁口径（R875 起）」。
+  - `build/logs/tui-load-bench.txt`：随全量 bench-check 重生成（9 行真值，既有追踪证据文件）。
+- 验证（三数口径 = 通过/失败/跳过）：
+  - 参数红证：`BENCH_REPEAT=0|abc|10` → rc=2 + 明确报错；`1|9` → rc=0。
+  - 取优正确性（合成两轮）：cold 96173 / 93378 → gate 判读 **93378**（WARN ≤100000，WARN 线 90000），rc=0。
+  - 重建后三轮门（`build/logs/r875-session-open-gate.txt`，`BENCH_SAMPLES=9 MIN_MS=300`）：cold **95761 / 95079 / 94277 µs**、append **16679 / 17373 / 17052 µs** → 取优 cold 94277 ≤100000 **WARN**、append 16679 ≤20000 **PASS**；段 `checked=2 pass=1 warn=1 fail=0`，`GATE_RC=0`。
+  - 首轮全量门（`build/logs/r874-full-bench-check2.log`）：**BENCH_RC=0**；各段 38/3/2/1/3/9 全 PASS；session.open 三轮 cold 98834 / 154340 / 159375、append 17156 / 38538 / 38459 —— 单轮门在第 2/3 轮必红，取优后由红转 WARN/PASS，正是本轮目标场景。
+  - `make bench-check-selftest` **PASS**（92 门：teeth + false-red + unregistered + mean-only + live inject），rc=0。
+  - 收尾全量 `FULL=1 make test` **rc=0 —— 72 套件 3400 passed / 0 failed / 6 skipped**（`ttest_entries=3407`；6 = `test_http` DEFERRED 既有；`build/logs/r875-full-test2.log`）。
+  - 静态门：`check-modules` enforce PASS（`edges=2792 registered=2792 unregistered=0 expired=0 dead=0`）、`check-duplication` PASS、`docs-check` PASS（`light_targets=20 / light_binaries=72 / ttest_entries=3407`、32 套件单源一致、links OK；文档改名后单独复跑 rc=0）、`gen-test-count` PASS。
+- 执行期订正与发现：
+  - **`build/lib` 残留半写 `.ppu` → FPC 内部 `EAccessViolation`**：首轮全量门在 `make code888` 编译 core 时崩（`nextpas.core.git.native.repo.pas`「Compilation raised exception internally」），单目标重试仍在 `checkout.pas` 崩（每次换单元）；清 `build/lib`（219 MB / 3136 文件）后重建即绿。R873/R874 同征，属构建产物问题而非源码。
+  - **`build/lib-stress` 旧 `.ppu` 混合体 → stress worker 编译崩**：清 `build/lib` 后重跑全量，`test-worktree-store` 两条 stress 腿红（`STRESS-SETMETA`／`STRESS-STORE-UPSERT`「worker 编译失败」，FPC `EListError: List index exceeds bounds (3)`，隔离复跑必红）。根因：`build/lib-stress` 保留 10/26–10/28 的旧 `.ppu`，脚本又按「`nextpas.core.base.ppu` 缺失才播种」规则从新 `build/lib` 拷入单个新单元，形成跨版本混合。清 `build/lib-stress`（215 MB / 3111 文件）后 `make test-worktree-store` **28/0/0 rc=0**，全量门复跑绿。
+  - **轮号避让**：main 已由并行会话落 R874（E4 编辑器可定制层），本轮草稿里的三处「R874 起」文档口径同步改为 **R875**。
+  - **诚实边界**：`session.open.cold/63k` 取优后仍高于 90000 的 WARN 线（94277–98834 µs），即共享机 I/O 水位仍偏高；门限按设计不放松，仅消除单轮毛刺假红。
+- 结论：`BENCH_REPEAT` 落地并接入 bench-check 单源判读；同窗三轮取优把该腿从「随机红」变为「稳定 WARN/PASS」，结构回归不被掩盖；全量门与全部静态门绿。
+- 下一步：按 ROADMAP P2 立项序推进（候选 P2-163 终端 doctor fix 执行面）；`CHANGELOG.md` 快照未滚（按文件头约定「合并提交后重滚 / G28 总验收时同步滚动」，本轮为 main 直接提交）。
