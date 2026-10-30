@@ -13058,24 +13058,25 @@
   - 10 控件新增 `SetTheme`：picker/tree/editor/filepane/nodemodal/completion/review/memo/subview/statusbar。
   - 测试：`test_tui_theme` +4 腿（picker 纯面 / 持久化 roundtrip / 保留布局与权限 / 坏配置）；`test_app` +`theme slash`；`test_tui_session` +picker 键路、热切换逐格等价，slash overlay 过滤词 `h→hp`；`test_slash` 表 22→23 与 registry 计数同步 + `/theme` 断言。
   - `tests/tui/fork_picker_probe.lpr`：证明行改一次原子输出（分段打印在 fork 落盘停顿处被快照稳定采样截断，造成假漂移）。
-  - `scripts/check-modules.sh` + `docs/plans/tui-allowlist.md` + `scripts/module-allowlist.txt`：`themeconfig` 归 core-base，重生成 **2811 边**。
+  - `scripts/check-modules.sh` + `docs/plans/tui-allowlist.md` + `scripts/module-allowlist.txt`：`themeconfig` 归 core-base，重生成 **2815 边**（R879 收口合并后并集复测）。
   - `scripts/core-required-symbols.txt` 登记 `nextpas.core.toml` / `TomlSetStringValue`；`NEXTPAS_CORE.rev` 刷新至 `339302ab`。
   - 文档：`docs/tui/CONTRACT.md` §55、`docs/user-guide.md`（`/theme` + 设置面板注记 + 命令表）、`docs/plans/ROADMAP.md` P2-165 DONE、`docs/plans/tui-next-waves.md` W1 完成。
 - 验证（命令 / 通过 / 失败 / 跳过）：
-  - `build/bin/test_tui_theme` **94/0/0**；`test_app` **38/0/0**；`test_tui_session` **237/0/0**；`test_tui_slash` **12/0/0**；`test_loop` **119/0/0**。
-  - `FULL=1 make test` **rc=0 —— 72 套件 3413/0/6**（6 = `test_http` DEFERRED；`ttest_entries=3420`）。
-  - `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2811 registered=2811 unregistered=0 expired=0 dead=0）；`make check-duplication` **rc=0**；`make docs-check` **PASS**；`make check-core` **PASS**（132 能力 = 94 units + 38 symbols，missing 0）。
+  - `build/bin/test_tui_theme` **94/0/0**；`test_app` **38/0/0**；`test_tui_session` **237/0/0**；`test_tui_slash` **12/0/0**；`test_loop` **122/0/0**（收口补两腿：effect 经真 loop 全窄口 nil 分派 + 坏 HOME fail-soft）。
+  - `FULL=1 make test` **rc=0 —— 72 套件 3420/0/6**（6 = `test_http` DEFERRED；`ttest_entries=3427`；3420 = R878 基线 3411 + W1 净增 9，含本收口补的两腿）。
+  - `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2815 registered=2815 unregistered=0 expired=0 dead=0）；`make check-duplication` **rc=0**；`make docs-check` **PASS**（ttest_entries=3427）；`make check-core` **PASS**（132 能力 = 94 units + 38 symbols，missing 0）。
   - `make check-tui-snapshots` **59/59**；`make check-tui-pty` **59/59**。
 - 执行期订正与发现：
   - 快照首轮 11 红 = `layout_rect_probe`/`editor_probe`/`fork_picker_probe` 未编（R877 同类）；补编后剩 2 红 → 定位 fork 探针分段打印被稳定采样在约 400ms 停顿处截断；改原子输出后双场景与全门复绿。
   - 新增 `/theme` 后单字 `h` 同时命中 help/theme，session slash overlay 断言改用 `hp`；slash 表/注册表计数同步为 23。
   - core 共享检出在验证期间前移（`65ce13d1` → `339302ab`），`make core-record` 后 `check-core` 复跑一致。
-- 结论：W1 全项落地；无 RTL；core 缺口经独立 worktree 反哺并已落 `origin/main`。
-- 合并（2026-10-30）：分支提交 `499ec24b` → main `11681023`（merge commit）。docs 冲突按双方保留：CONTRACT §54=P2-169、§55=主题选择器；ROADMAP P2 backlog 行同时保留 P2-165 DONE（R879）与 P2-169 DONE（R878），§8 记录 R878 在前；progress 同序接续。
-- 合并后主树复验：
-  - `make -j4 code888` **rc=0**；`check-core` **PASS**（checkout=record `339302ab`，132 能力 missing 0）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2815 registered=2815 U/X/D=0，重生成并入 P2-169 的 +4 边）；`check-duplication`/`docs-check` **PASS**。
-  - 全量门 4 次尝试（`FULL=1 make test`）均落在两个负载敏感腿：`test_loop` 计时腿 `model sel: switch <= 10ms`（best-of-21 实测 37–49ms）3 次、`test-session` 600s 墙钟 1 次；第 4 次 `test-session` 通过，47 套件 **2384 passed / 1 failed**，唯一红仍是 `test_loop` 计时腿。该腿所在 `tui.runtimeport`/`provider.model` 与 `test_loop` 该段自基座 `52f2bc17` 零改动（`git log` 0 条）；隔离复跑 **6/6 绿**、此前 10 连跑 **8/10 绿**，判共享机负载抖动（同期 loadavg 12–19，另一分区多个 `make verify` 全量门在跑）。
-  - `test-session`：独立跑 **227/0/0**（墙钟 713s）；Makefile `timeout 600` 在高负载下按时杀（rc=124），属墙钟门限而非用例失败。
-  - 快照/PTY：同树同日先 **59/59 / 59/59** 全绿；高负载重跑各出现单场景漂移（`cross-diff-open`、`fork-picker-open`，每轮不同，属稳定采样窗口抖动）。
-  - 并行会话提醒：另一 agent 会话在 `theme-picker-landing` worktree 预演同分支落地（merge `1b467f7c`，树与 `11681023` 完全一致），另有未提交测试增强；本会话未触碰该 worktree。
-- 下一步：W2 会话 roster（`docs/plans/tui-next-waves.md` W2）。残留 worktree（core `toml-edit-20261030`、app `theme-picker`、app `theme-picker-landing`）待用户批准删除；因共享机负载，收尾全量门建议待负载回落后复跑一次。
+  - **收口发现（门禁真实缺陷）**：tmux 缺省沿用 server cwd（本机常驻 server 在主仓 `/home/dtamade/projects/code888`），worktree 里跑 `check-tui-snapshots`/`check-tui-pty` 实际执行主仓 `build/bin/*`。修法：两脚本 `tmux new-session` 加 `-c "$ROOT"`；修正后本树快照/PTY 各 **59/59**。此前首轮快照 9 红即主仓探针旧版所致，非本树漂移。
+  - **全量两次红均为共享机争用**（load 16–21）：首红 `test_loop`「model sel: switch <= 10ms」23ms，模型选择路径零改动；次红 `test-session` 600s 外层 timeout（rc=124）。安静窗口复跑 **72 套件 3420/0/6 rc=0**；隔离 `test_loop` 复跑 3 次 2 绿 1 红同腿，判定环境抖动。
+- 结论：W1 全项落地；无 RTL；core 缺口经独立 worktree 反哺并已落 `origin/main`。landing 收口完成：`efThemeCommit` 非法载荷 fail-closed + 两条真 loop 门测 + 快照/PTY 门 tmux cwd 修正；本树全门绿（全量 3420/0/6、快照/PTY 各 59/59、edges=2815、ttest_entries=3427）。
+- 合并（2026-10-30）：W1 分支提交 `499ec24b` → main `11681023`（merge commit）。docs 冲突按双方保留：CONTRACT §54=P2-169、§55=主题选择器；ROADMAP P2 backlog 行同时保留 P2-165 DONE（R879）与 P2-169 DONE（R878），§8 记录 R878 在前；progress 同序接续。landing 收口三笔（`75564eb0`/`fd14b028`/`cad19c81`，变基至 `d924e025`）随后 ff 合 main（见后续记录）。
+- 合并后主树复验（首合，另一会话执行）：
+  - `make -j4 code888` rc=0；`check-core` PASS（checkout=record `339302ab`，132 能力 missing 0）；`check-modules` PASS（edges=2815）；`check-duplication`/`docs-check` PASS。
+  - 全量门 4 次尝试均落在两个负载敏感腿：`test_loop`「model sel: switch <= 10ms」3 次、`test-session` 600s 墙钟 1 次；`test-session` 独立 227/0/0（713s）；隔离 `test_loop` 6/6 绿，判共享机负载抖动（loadavg 12–19）。
+  - 快照/PTY：同树先 59/59 / 59/59；高负载重跑单场景漂移（稳定采样窗口抖动）。
+- 收口复验（landing 树，修 tmux cwd 后）：`FULL=1 make test` 72 套件 **3420/0/6 rc=0**（`ttest_entries=3427`）；`test_loop` 122/0/0；快照/PTY 各 **59/59**；`check-modules` edges=2815；`check-duplication`/`docs-check`/`check-core` 绿。
+- 下一步：W2 会话 roster（`docs/plans/tui-next-waves.md` W2）。残留 worktree（core `toml-edit-20261030`、app `theme-picker`、app `theme-picker-landing`）待用户批准删除。
