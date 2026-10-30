@@ -651,7 +651,7 @@ bench-check: bench-phase1-bin bench-tui-bin bench-turn-bin bench-turn-real-bin b
 	@mkdir -p $(BUILD)/logs
 	@BENCH_MIN_MS=300 NEXTPAS_BENCH_MIN_SAMPLES=3 NEXTPAS_BENCH_MAX_ITERS=100 NEXTPAS_BENCH_TIMEOUT=600000 $(BIN_DIR)/bench_session_index > $(BUILD)/logs/bench-session-index.txt
 	@sh scripts/bench-check.sh < $(BUILD)/logs/bench-session-index.txt
-	@BENCH_SAMPLES=9 BENCH_MIN_MS=300 BENCH_TIMEOUT_MS=900000 sh benchmarks/session/run_bench_open.sh 63k cold,reopen > $(BUILD)/logs/bench-session-open-gate.txt
+	@BENCH_SAMPLES=9 BENCH_MIN_MS=300 BENCH_TIMEOUT_MS=900000 BENCH_REPEAT=$(BENCH_REPEAT) sh benchmarks/session/run_bench_open.sh 63k cold,reopen > $(BUILD)/logs/bench-session-open-gate.txt
 	@sh scripts/bench-check.sh < $(BUILD)/logs/bench-session-open-gate.txt
 	@python3 probes/tui_load_gate.py --rounds $(TUI_LOAD_ROUNDS) --sizes $(TUI_LOAD_SIZES) --bench-out $(BUILD)/logs/tui-load-bench.txt
 	@sh scripts/bench-check.sh < $(BUILD)/logs/tui-load-bench.txt

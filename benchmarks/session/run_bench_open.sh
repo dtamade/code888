@@ -9,6 +9,7 @@
 #     BENCH_SAMPLES=5      样本数，硬卡 [5,64]（框架地板 100 iters 不参与，cost 由样本数控）
 #     BENCH_MIN_MS=1       框架最小采样窗；NEXTPAS_BENCH_TIMEOUT 恒非零（缺省 900000）
 #     BENCH_TIMEOUT_MS     覆盖 NEXTPAS_BENCH_TIMEOUT
+#     BENCH_REPEAT=3       同窗重复轮数，硬卡 [1,9]；判读取每 case 最优（默认 3）
 #     BENCH_BIG=1          放行 >100k 的巨型夹具（如 1m）；未设即跳过该 size
 #     BENCH_KEEP=1         保留采样会话目录（--keep）
 #     BENCH_FIXTURE_SEED / BENCH_FIXTURE_PROFILE  生成夹具时的种子/画像
@@ -17,7 +18,9 @@
 #   1) 编译 gen_session_fixture + bench_session_open（scripts/compile-pas.sh，flags 与 Makefile
 #      bench-*-bin 同口径：$(FPC_MODE) -FU build/lib-bench -FE build/bin -Fu src -Fu core -Fi core）
 #   2) 缺夹具即按名生成（确定性：同 seed+count 字节一致）
-#   3) 跑 harness，输出整体落 build/logs/bench-session-open-<ts>.log，含环境与夹具 sha256
+#   3) 跑 harness（BENCH_REPEAT 轮，逐轮独立 log；判读输入合成每轮 BENCHSTAT，
+#      bench-check 按 case 取最优），输出整体落 build/logs/bench-session-open-<ts>.log，
+#      含环境与夹具 sha256
 set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -119,8 +122,14 @@ done
 TS=$(date -u '+%Y%m%dT%H%M%SZ')
 LOG="$LOG_DIR/bench-session-open-$TS.log"
 RC_FILE="$BUILD_DIR/.bench-session-open.rc"
+ROUNDS="${BENCH_REPEAT:-3}"
+case "$ROUNDS" in ''|*[!0-9]*) echo "run_bench_open: BENCH_REPEAT='$ROUNDS' illegal (need 1..9)" >&2; exit 2;; esac
+if [ "$ROUNDS" -lt 1 ] || [ "$ROUNDS" -gt 9 ]; then echo "run_bench_open: BENCH_REPEAT='$ROUNDS' illegal (need 1..9)" >&2; exit 2; fi
 
-{
+# 同窗重复取最优（与 scripts/bench-repeat.sh 同口径）：高负载机单轮 I/O 毛刺即红，
+# 跑 ROUNDS 轮、每轮独立 log；判读输入给全量 BENCHSTAT 行，由 bench-check.sh
+# 按 case 取最优（max 类取最小中位数）。真实结构回归每轮都慢，最优轮同样红。
+print_header() {
   echo "== run_bench_open =="
   echo "date_utc=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
   echo "host=$(uname -srm)"
@@ -133,21 +142,54 @@ RC_FILE="$BUILD_DIR/.bench-session-open.rc"
   echo "fpc_path=$(command -v fpc 2>/dev/null || echo '?')"
   echo "core=$NEXTPAS_CORE"
   echo "core_head=$(git -C "$NEXTPAS_CORE" rev-parse HEAD 2>/dev/null || echo '?')"
-  echo "sizes=$SIZES_CSV cases=$CASES samples=$SAMPLES min_ms=$MIN_MS timeout_ms=$TIMEOUT_MS"
+  echo "sizes=$SIZES_CSV cases=$CASES samples=$SAMPLES min_ms=$MIN_MS timeout_ms=$TIMEOUT_MS rounds=$ROUNDS"
   echo "keep=${BENCH_KEEP:-0} seed=$SEED profile=$PROFILE"
   for S in $ACCEPTED; do
     F="$FIXTURES_DIR/session-$S.jsonl"
     echo "fixture[$S] path=$F bytes=$(wc -c <"$F") lines=$(wc -l <"$F") sha256=$(sha256sum "$F" | cut -d' ' -f1)"
   done
-  echo "== harness output =="
-  BENCH_MIN_MS="$MIN_MS" NEXTPAS_BENCH_MIN_SAMPLES="$SAMPLES" NEXTPAS_BENCH_TIMEOUT="$TIMEOUT_MS" \
-    "$BIN_DIR/bench_session_open" --fixtures "$FIXTURES_DIR" --sizes "$SIZES_CSV" --cases "$CASES" \
-    ${BENCH_KEEP:+--keep}
-  echo "$?" > "$RC_FILE"
-  echo "== end =="
-} >"$LOG" 2>&1
+}
 
-RC=$(cat "$RC_FILE" 2>/dev/null || echo 1)
+ROUND=1
+while [ "$ROUND" -le "$ROUNDS" ]; do
+  RLOG="$LOG_DIR/bench-session-open-$TS-r$ROUND.log"
+  {
+    print_header
+    echo "== harness output =="
+    BENCH_MIN_MS="$MIN_MS" NEXTPAS_BENCH_MIN_SAMPLES="$SAMPLES" NEXTPAS_BENCH_TIMEOUT="$TIMEOUT_MS" \
+      "$BIN_DIR/bench_session_open" --fixtures "$FIXTURES_DIR" --sizes "$SIZES_CSV" --cases "$CASES" \
+      ${BENCH_KEEP:+--keep}
+    echo "$?" > "$RC_FILE"
+    echo "== end =="
+  } >"$RLOG" 2>&1
+  RC=$(cat "$RC_FILE" 2>/dev/null || echo 1)
+  if [ "$RC" -ne 0 ]; then
+    cat "$RLOG"
+    echo "run_bench_open: round $ROUND/$ROUNDS failed rc=$RC (log=$RLOG)" >&2
+    exit "$RC"
+  fi
+  ROUND=$((ROUND + 1))
+done
+
+{
+  print_header
+  echo "== harness output (best-of-$ROUNDS; bench-check 按 case 取最优 BENCHSTAT) =="
+  ROUND=1
+  while [ "$ROUND" -le "$ROUNDS" ]; do
+    RLOG="$LOG_DIR/bench-session-open-$TS-r$ROUND.log"
+    echo "## round $ROUND"
+    grep '^BENCHSTAT ' "$RLOG" || true
+    ROUND=$((ROUND + 1))
+  done
+  echo "== raw round logs =="
+  ROUND=1
+  while [ "$ROUND" -le "$ROUNDS" ]; do
+    echo "round$ROUND=$LOG_DIR/bench-session-open-$TS-r$ROUND.log"
+    ROUND=$((ROUND + 1))
+  done
+  echo "== end =="
+} >"$LOG"
+
 cat "$LOG"
-echo "run_bench_open: log=$LOG rc=$RC"
-exit "$RC"
+echo "run_bench_open: log=$LOG rounds=$ROUNDS rc=0"
+exit 0

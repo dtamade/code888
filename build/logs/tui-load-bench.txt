@@ -1,18 +1,18 @@
-tui.LoadGate.empty.first-frame 5 iters 10066.081 µs/op 0.099 Kops/s 0.000 stddev
-BENCHSTAT tui.LoadGate.empty.first-frame median_us=10066.081 p95_us=93644.183 p99_us=93644.183 mean_us=26656.534 samples=5 iters=1
-tui.LoadGate.empty.load 5 iters 29408.992 µs/op 0.034 Kops/s 0.000 stddev
-BENCHSTAT tui.LoadGate.empty.load median_us=29408.992 p95_us=112844.140 p99_us=112844.140 mean_us=46030.966 samples=5 iters=1
-tui.LoadGate.empty.echo-in-load 5 iters 2727.131 µs/op 0.367 Kops/s 0.000 stddev
-BENCHSTAT tui.LoadGate.empty.echo-in-load median_us=2727.131 p95_us=2876.090 p99_us=2876.090 mean_us=2728.796 samples=5 iters=1
-tui.LoadGate.12.first-frame 5 iters 9467.299 µs/op 0.106 Kops/s 0.000 stddev
-BENCHSTAT tui.LoadGate.12.first-frame median_us=9467.299 p95_us=10154.978 p99_us=10154.978 mean_us=9650.589 samples=5 iters=1
-tui.LoadGate.12.load 5 iters 28680.264 µs/op 0.035 Kops/s 0.000 stddev
-BENCHSTAT tui.LoadGate.12.load median_us=28680.264 p95_us=29255.278 p99_us=29255.278 mean_us=28670.148 samples=5 iters=1
-tui.LoadGate.12.echo-in-load 5 iters 2535.064 µs/op 0.394 Kops/s 0.000 stddev
-BENCHSTAT tui.LoadGate.12.echo-in-load median_us=2535.064 p95_us=3439.478 p99_us=3439.478 mean_us=2635.177 samples=5 iters=1
-tui.LoadGate.63k.first-frame 5 iters 9993.608 µs/op 0.100 Kops/s 0.000 stddev
-BENCHSTAT tui.LoadGate.63k.first-frame median_us=9993.608 p95_us=11129.581 p99_us=11129.581 mean_us=9933.051 samples=5 iters=1
-tui.LoadGate.63k.load 5 iters 29139.634 µs/op 0.034 Kops/s 0.000 stddev
-BENCHSTAT tui.LoadGate.63k.load median_us=29139.634 p95_us=30554.185 p99_us=30554.185 mean_us=29286.975 samples=5 iters=1
-tui.LoadGate.63k.echo-in-load 5 iters 2953.198 µs/op 0.339 Kops/s 0.000 stddev
-BENCHSTAT tui.LoadGate.63k.echo-in-load median_us=2953.198 p95_us=3873.930 p99_us=3873.930 mean_us=3000.514 samples=5 iters=1
+tui.LoadGate.empty.first-frame 5 iters 10325.987 µs/op 0.097 Kops/s 0.000 stddev
+BENCHSTAT tui.LoadGate.empty.first-frame median_us=10325.987 p95_us=478443.139 p99_us=478443.139 mean_us=104007.183 samples=5 iters=1
+tui.LoadGate.empty.load 5 iters 30424.520 µs/op 0.033 Kops/s 0.000 stddev
+BENCHSTAT tui.LoadGate.empty.load median_us=30424.520 p95_us=499702.057 p99_us=499702.057 mean_us=123965.364 samples=5 iters=1
+tui.LoadGate.empty.echo-in-load 5 iters 3722.471 µs/op 0.269 Kops/s 0.000 stddev
+BENCHSTAT tui.LoadGate.empty.echo-in-load median_us=3722.471 p95_us=4125.192 p99_us=4125.192 mean_us=3465.650 samples=5 iters=1
+tui.LoadGate.12.first-frame 5 iters 9948.281 µs/op 0.101 Kops/s 0.000 stddev
+BENCHSTAT tui.LoadGate.12.first-frame median_us=9948.281 p95_us=10586.364 p99_us=10586.364 mean_us=9991.123 samples=5 iters=1
+tui.LoadGate.12.load 5 iters 29562.863 µs/op 0.034 Kops/s 0.000 stddev
+BENCHSTAT tui.LoadGate.12.load median_us=29562.863 p95_us=30355.489 p99_us=30355.489 mean_us=29681.276 samples=5 iters=1
+tui.LoadGate.12.echo-in-load 5 iters 3017.994 µs/op 0.331 Kops/s 0.000 stddev
+BENCHSTAT tui.LoadGate.12.echo-in-load median_us=3017.994 p95_us=3550.471 p99_us=3550.471 mean_us=2984.373 samples=5 iters=1
+tui.LoadGate.63k.first-frame 5 iters 9623.786 µs/op 0.104 Kops/s 0.000 stddev
+BENCHSTAT tui.LoadGate.63k.first-frame median_us=9623.786 p95_us=9923.364 p99_us=9923.364 mean_us=9626.323 samples=5 iters=1
+tui.LoadGate.63k.load 5 iters 29476.612 µs/op 0.034 Kops/s 0.000 stddev
+BENCHSTAT tui.LoadGate.63k.load median_us=29476.612 p95_us=29781.505 p99_us=29781.505 mean_us=29433.811 samples=5 iters=1
+tui.LoadGate.63k.echo-in-load 5 iters 3481.814 µs/op 0.287 Kops/s 0.000 stddev
+BENCHSTAT tui.LoadGate.63k.echo-in-load median_us=3481.814 p95_us=3551.755 p99_us=3551.755 mean_us=3165.942 samples=5 iters=1
