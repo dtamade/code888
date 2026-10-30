@@ -2636,6 +2636,104 @@ begin
   end;
 end;
 
+{ W1 P2-165：主题 effect 经真 loop 分派（全窄口 nil 也必须应答）——
+  预览只热切换零落盘；提交热切换 + 写 $CODE888_HOME/config.toml 并回执；
+  非法载荷 fail-closed（不切换、不写脏值）。 }
+procedure TestThemeEffectsViaLoop;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  LHome, LPath, LPrev, LText: string;
+  LHadPrev: Boolean;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, nil, nil, nil, Th);
+  LHome := PathJoin2(GetTempDir, 'code888-loop-theme-' +
+    IntToStr(GetTickCount64));
+  LPath := PathJoin2(LHome, 'config.toml');
+  LHadPrev := HasEnv('CODE888_HOME');
+  LPrev := GetEnv('CODE888_HOME');
+  SetEnv('CODE888_HOME', LHome);
+  try
+    E.Kind := efThemePreview;
+    E.Payload := 'obsidian';
+    CheckTrue(Lp.FireEffectForTest(E), 'preview answers without ports');
+    CheckEqual('obsidian', Sess.State.Theme.Current,
+      'preview switches current');
+    CheckFalse(Exists(LPath), 'preview does not persist');
+
+    E.Kind := efThemeCommit;
+    E.Payload := 'tokyo-night';
+    CheckTrue(Lp.FireEffectForTest(E), 'commit answers without ports');
+    CheckEqual('tokyo-night', Sess.State.Theme.Current,
+      'commit switches current');
+    CheckTrue(Exists(LPath), 'commit writes config');
+    LText := ReadFileText(LPath);
+    CheckTrue(Pos('theme = "tokyo-night"', LText) > 0,
+      'canonical name persisted');
+    CheckTrue(Pos('已保存', Sess.CopyHint) > 0, 'success hint');
+
+    E.Kind := efThemeCommit;
+    E.Payload := 'definitely-not-a-theme';
+    CheckTrue(Lp.FireEffectForTest(E), 'unknown theme answers');
+    CheckEqual('tokyo-night', Sess.State.Theme.Current,
+      'unknown theme leaves current');
+    CheckTrue(Pos('未知主题', Sess.CopyHint) > 0, 'unknown theme hint');
+    LText := ReadFileText(LPath);
+    CheckTrue(Pos('definitely-not-a-theme', LText) = 0,
+      'unknown theme does not persist');
+  finally
+    if LHadPrev then
+      SetEnv('CODE888_HOME', LPrev)
+    else
+      UnsetEnv('CODE888_HOME');
+    RemoveAll(LHome);
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
+{ W1 P2-165：提交落盘 fail-soft——坏 HOME（目标为普通文件）下内存仍切换，
+  状态行给原因，不抛异常。 }
+procedure TestThemeCommitFailSoft;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  LBadHome, LPrev: string;
+  LHadPrev: Boolean;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, nil, nil, nil, Th);
+  LBadHome := PathJoin2(GetTempDir, 'code888-loop-theme-bad-' +
+    IntToStr(GetTickCount64));
+  WriteFileText(LBadHome, 'not a directory', PermDefault);
+  LHadPrev := HasEnv('CODE888_HOME');
+  LPrev := GetEnv('CODE888_HOME');
+  SetEnv('CODE888_HOME', LBadHome);
+  try
+    E.Kind := efThemeCommit;
+    E.Payload := 'atelier';
+    CheckTrue(Lp.FireEffectForTest(E), 'bad home commit answers');
+    CheckEqual('atelier', Sess.State.Theme.Current,
+      'memory switch survives write failure');
+    CheckTrue(Pos('保存失败', Sess.CopyHint) > 0, 'fail-soft hint');
+  finally
+    if LHadPrev then
+      SetEnv('CODE888_HOME', LPrev)
+    else
+      UnsetEnv('CODE888_HOME');
+    RemoveAll(LBadHome);
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestLoopWorkflowEffects;
 var
   Sess: TuiSession;
@@ -5619,6 +5717,8 @@ begin
   T.Test('loop synctree retries on failure (补刀 M1)', @TestLoopSyncTreeRetryOnFailure);
   T.Test('loop services render cache (t13a S45+t07)', @TestLoopServicesRenderCache);
   T.Test('fade frame gate (P2-169)', @TestFadeFrameGate);
+  T.Test('theme effects via loop (W1)', @TestThemeEffectsViaLoop);
+  T.Test('theme commit fail-soft (W1)', @TestThemeCommitFailSoft);
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
   T.Test('loop arbitrate tick save tier (R25)', @TestLoopArbitrateSave);

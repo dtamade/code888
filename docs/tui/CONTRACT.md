@@ -3295,7 +3295,9 @@ EditorSignatureFormat(AName, AParams, AParamIndex): string
 **B. effect 与热切换（`code888.tui.loop`）**
 
 - `efThemePreview`：仅内存切换（picker 移动/`Esc` 还原），不写配置。
-- `efThemeCommit`：内存切换 + `TuiThemePersist` 落盘；成功状态行 `theme: <name> 已保存`，
+- `efThemeCommit`：载荷先经 `TuiThemeIdOfAlias` 归一；非法名只回执
+  `theme: 未知主题（<name>）`，不切换、不写配置。合法名内存切换后按规范名
+  `TuiThemePersist` 落盘；成功状态行 `theme: <name> 已保存`，
   失败 `theme: 内存已切换，保存失败（<原因>）`（fail-soft，不阻断 UI）。
 - 两 effect 在 `EffectToPort` nil-port 早退**之前**消化：无 runtime port 也可切主题。
 - 唯一写点 `TuiAppLoop.SetTheme(name)`：`TuiThemeIdOfAlias` 拒绝坏名 → 重建
@@ -3342,6 +3344,9 @@ EditorSignatureFormat(AName, AParams, AParamIndex): string
 - `test_tui_session`：picker 键路（↑ 回绕、Home/End、↓、字符吞、Esc 还原/关闭、
   Enter 提交/关闭）+ 热切换整帧与「新主题冷启动」逐格一致（120×40 全缓冲）。
 - `test_slash`：命令表 23 条与枚举 parity、`/theme` 组/描述。
+- `test_loop`：`efThemePreview`/`efThemeCommit` 经真 loop 在**全窄口 nil** 下仍应答；
+  预览不落盘、提交按规范名写入 `$CODE888_HOME/config.toml` 并回执；坏 HOME
+  fail-soft（内存已切换 + 保存失败原因）；非法载荷不切换、不写脏值。
 - PTY 59 场景零副作用（未开 picker 时逐字节不变）由 `check-tui-pty` 覆盖。
 
 **G. 已知边界**
@@ -3349,6 +3354,8 @@ EditorSignatureFormat(AName, AParams, AParamIndex): string
 - 选择器不提供搜索过滤；预览行只显示当前选中一套配色，不逐行着色。
 - `tui.theme=auto` 非选择器条目（自动检测仍只在启动解析链）。
 - 坏 TOML 配置下不尝试修复/覆盖，只 fail-soft。
+- `--config <path>` 启动时主题从显式层解析；`/theme` 持久化固定写
+  `$CODE888_HOME/config.toml`，带同一 `--config` 重启时显式层仍可能覆盖该值。
 
 ---
 

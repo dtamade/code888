@@ -1019,6 +1019,8 @@ end;
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 var
   LTool2, LReason2, LNote2: string;
+  { P2-165 提交载荷校验暂存：别名归一后落盘，非法载荷不写配置。 }
+  LId2: TTuiThemeId;
   { P2-49 载荷显式位暂存（ParseEx 直出，缺省 True；跟随双臂 + 本地
     收敛全走本位，旧二段恒 on 兼容）。 }
   LOn2: Boolean;
@@ -1056,9 +1058,15 @@ begin
       end;
     efThemeCommit:
       begin
+        { 载荷先归一：非法名只回执、不切换也不写配置，避免脏值落盘。 }
+        if not TuiThemeIdOfAlias(E.Payload, LId2) then
+        begin
+          FSession.SetCopyHint('theme: 未知主题（' + E.Payload + '）');
+          Exit(True);
+        end;
         SetTheme(E.Payload);
-        if TuiThemePersist(E.Payload, LNote2) then
-          FSession.SetCopyHint('theme: ' + E.Payload + ' 已保存')
+        if TuiThemePersist(TuiThemeName(LId2), LNote2) then
+          FSession.SetCopyHint('theme: ' + TuiThemeName(LId2) + ' 已保存')
         else
           FSession.SetCopyHint('theme: 内存已切换，保存失败（' + LNote2 + '）');
         Exit(True);
