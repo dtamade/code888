@@ -1,10 +1,63 @@
 # CHANGELOG — code888
 
 > 真相源为 git 历史（`git log`）；叙事流水见 `docs/plans/ROADMAP.md` §8。
-> 本文件为离线快照（HEAD `613bf226`，2026-10-30；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
+> 本文件为离线快照（HEAD `10687391`，2026-10-30；最近 50 条，另含 G 轮基线 `3b45337` 2026-09-30 行按时间倒序并存），重新生成：
 > `git log --format='%h %ad %s' --date=short -50`（保留本头，只换快照段；合并提交后重滚；滚动纪律：G28 总验收时同步滚动）。
-> fresh-until: 2026-10-30（R874 E4 编辑器可定制层收口；快照收录至 `613bf226`）。
+> fresh-until: 2026-10-30（R877 E5 编辑器智能层收口；快照收录至 `10687391`）。
 
+
+## 快照（HEAD 10687391，2026-10-30；R877 E5 收口收录，最近 50 条）
+
+- 10687391 2026-10-30 docs(round): R877 收尾记录（E5 已 ff 合 main 8b2e3053 + 合并后主树复验）
+- 8b2e3053 2026-10-30 feat(tui): E5 编辑器智能层（补全弹层 / 参数提示 / 词级光标）
+- bf8ba4bb 2026-10-30 docs(round): R876 收尾记录（ROADMAP P2-170 DONE + progress）
+- e17cf6f3 2026-10-30 feat(tui): tui.reduced_motion 偏好源接 launch 首帧前注入（P2-170）
+- 1ef31967 2026-10-30 docs(round): R875 收尾记录（ROADMAP + progress）
+- d8956673 2026-10-30 fix(bench): session.open 腿接 BENCH_REPEAT 同窗取最优（R875）
+- 7d49b9f8 2026-10-30 docs(round): R874 落地 main 记录（ff 8aae8261 + 当前 core 复跑 3400/0/6）
+- caf957d6 2026-10-30 chore(core): NEXTPAS_CORE.rev 刷新至 3e3188fa（R874 全量绿）
+- 8aae8261 2026-10-30 docs(changelog): 快照滚动至 613bf226（R874 E4 收口，最近 50 条）
+- 613bf226 2026-10-30 merge: E4 R874 文档补证（landing bench + editor.options 单元登记）
+- e2d0d98e 2026-10-30 docs(round): R874 补 landing bench 证据与 editor.options 单元登记
+- ee2726df 2026-10-30 merge: E4 D6 冻结修复（键表记忆化并入单一白名单函数）
+- 2a50f09b 2026-10-30 fix(config): 键表记忆化保持单一顶层函数（D6 冻结白名单）
+- 8f63d334 2026-10-30 merge: E4 编辑器可定制层（tui.editor.* 16 键）落 main 基线 fb869c12
+- 83ef7ec6 2026-10-30 docs(round): R874 E4 收口记录（ROADMAP + progress）
+- ea2e935c 2026-10-30 feat(tui): E4 编辑器可定制层（tui.editor.* 16 键 + 运行时 tab 宽 + gutter/参考线/EOL/scrolloff）
+- fb869c12 2026-10-30 docs(changelog): 快照滚动至 3e62e41b（R873 T-56 收口，最近 50 条）
+- 3e62e41b 2026-10-30 docs(round): R873 T-56 收口记录（后刀归零 + P2-161…P2-170 立项 + 全量面证据）
+- 1a8acee8 2026-10-30 feat(tui): T-56 后刀回收 —— ReducedMotion 渲染侧接线 + src 标记清零 + check-followup 门
+- 5b42cfd2 2026-10-29 docs(changelog): 快照滚动至 443d8c5f（R871/R872 E-EDITOR3 落地收口，最近 50 条）
+- 443d8c5f 2026-10-29 docs(round): R871/R872 E-EDITOR3 落地记录收口 + 全量面证据
+- cff113b3 2026-10-29 fix(tui): main 落地收口 —— E3 bench 可编译 + allowlist + T-17 GATES 三行 + 文档重锚
+- 0a4bca8a 2026-10-29 merge: E-EDITOR3 落地 main（W0–W7 编辑器/行渲染/语法/主题 + PTY 夹具；T-51b 硬门基线之上）
+- ef1fe7ec 2026-10-29 merge: E-EDITOR3 W0–W7 into main 2aa4b836（冲突按双方保留 + T-17 门制适配 + 轮号回填）
+- ba5b0c90 2026-10-29 fix(modules): check-modules 硬门口径注释同步（T-51b 收尾）
+- 8734f2cb 2026-10-29 docs(round): R856 T-51b 收口记录 + CHANGELOG 滚动至 298e960d
+- 298e960d 2026-10-29 feat(shared): T-51b allowlist v2 硬门 + 脱敏/剖面/同意门下沉（G-21 清零 4/登记 2）
+- 4bf933c4 2026-10-29 test(tui): E-EDITOR3 W7 —— E3-T4 度量收尾（bench 三行带门 + PTY 打字场景 + §4.4 回写）
+- 2aa4b836 2026-10-29 docs(round): R855 T-32 批 2 收口记录 + CHANGELOG 滚动至 5cade05c
+- 5cade05c 2026-10-29 feat(runtime): T-32 journal 崩溃续跑 + session recover（list/retry/abandon）
+- 117d33bd 2026-10-29 feat(tui): E-EDITOR3 W6c —— 大粘贴占位先测后判否决 + E3-T9 收口（E3-T9）
+- 9bac2cb4 2026-10-29 feat(tui): E-EDITOR3 W6b —— 行装饰层 + 变更标记 + 括号匹配 + 围栏可见化 + 语法属性（E3-T8）
+- 7e16871e 2026-10-29 test(tui): 4096 边断言对齐 core 多供给 inflate（跨仓漂移收口）
+- 506409e3 2026-10-29 feat(runtime): T-32 rewind CLI/TUI（--to n 轨迹回滚 + /rewind；config 键消费）
+- 344d503e 2026-10-29 docs(round): R853 T-17 收口记录 + CHANGELOG 滚动至 525fb495
+- 525fb495 2026-10-29 feat(bench): T-17 门限重标定（89 门 R/T/S + 帧解耦 + 内建剖面；FULL 70/3322/0/6）
+- d6c91dcc 2026-10-27 docs(round): R852 T-15 收口记录 + CHANGELOG 滚动至 2d77ac1c
+- 2d77ac1c 2026-10-27 feat(session): T-15 检索接活（生产 find 100k 26.02 ms/op，GATE-1000 p50 25.87 ms）
+- fa77744b 2026-10-27 docs(tools): T-35 联网检索与读图边界裁决（G-19）
+- 907b8f77 2026-10-27 feat(tui): T-34 设置面板诚实化（G-18）
+- 42a36be1 2026-10-27 docs(round): R851 T-31 收口记录 + CHANGELOG 滚动至 764243b7
+- 764243b7 2026-10-27 feat(workflow): T-31 工作流产品面（规格文件 + CLI list/run/status + TUI /workflow）
+- e31f8d90 2026-10-26 docs(round): R850 T-21 收口记录 + CHANGELOG 滚动至 5ae11fcd
+- 5ae11fcd 2026-10-26 feat(context): T-21 系统提示与项目指令注入（root→cwd + override + 字节预算）
+- 43ebc682 2026-10-26 docs(round): R849 T-22 收口记录 + CHANGELOG 滚动至 ca68c250
+- ca68c250 2026-10-26 feat(runtime): T-22 能力驱动并行批（wave 规划/有界池/事件序确定）
+- 65c41893 2026-10-26 fix(test): zsh 补全命令表断言补 mcp（T-24 遗漏，test-phase1 221/0/0）
+- 942a8efb 2026-10-26 fix(test): test_img 4096 边断言随 core 多供给 inflate 恢复（22/0/0）
+- fd913d4f 2026-10-21 docs(round): R848 T-24 收口记录 + CHANGELOG 滚动至 f4dc57c2
+- f4dc57c2 2026-10-21 feat(mcp): T-24 用户闭环（配置/装配/逐工具注册/CLI+TUI/故障隔离）
 
 ## 快照（HEAD 613bf226，2026-10-30；R874 E4 收口收录，最近 50 条）
 
