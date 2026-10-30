@@ -13071,4 +13071,11 @@
   - 新增 `/theme` 后单字 `h` 同时命中 help/theme，session slash overlay 断言改用 `hp`；slash 表/注册表计数同步为 23。
   - core 共享检出在验证期间前移（`65ce13d1` → `339302ab`），`make core-record` 后 `check-core` 复跑一致。
 - 结论：W1 全项落地；无 RTL；core 缺口经独立 worktree 反哺并已落 `origin/main`。
-- 下一步：提交 `feat(tui): …`；合并 main 待用户确认；随后开 W2 会话 roster。残留 worktree（core `toml-edit-20261030`、app `theme-picker`）待用户批准删除。
+- 合并（2026-10-30）：分支提交 `499ec24b` → main `11681023`（merge commit）。docs 冲突按双方保留：CONTRACT §54=P2-169、§55=主题选择器；ROADMAP P2 backlog 行同时保留 P2-165 DONE（R879）与 P2-169 DONE（R878），§8 记录 R878 在前；progress 同序接续。
+- 合并后主树复验：
+  - `make -j4 code888` **rc=0**；`check-core` **PASS**（checkout=record `339302ab`，132 能力 missing 0）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2815 registered=2815 U/X/D=0，重生成并入 P2-169 的 +4 边）；`check-duplication`/`docs-check` **PASS**。
+  - 全量门 4 次尝试（`FULL=1 make test`）均落在两个负载敏感腿：`test_loop` 计时腿 `model sel: switch <= 10ms`（best-of-21 实测 37–49ms）3 次、`test-session` 600s 墙钟 1 次；第 4 次 `test-session` 通过，47 套件 **2384 passed / 1 failed**，唯一红仍是 `test_loop` 计时腿。该腿所在 `tui.runtimeport`/`provider.model` 与 `test_loop` 该段自基座 `52f2bc17` 零改动（`git log` 0 条）；隔离复跑 **6/6 绿**、此前 10 连跑 **8/10 绿**，判共享机负载抖动（同期 loadavg 12–19，另一分区多个 `make verify` 全量门在跑）。
+  - `test-session`：独立跑 **227/0/0**（墙钟 713s）；Makefile `timeout 600` 在高负载下按时杀（rc=124），属墙钟门限而非用例失败。
+  - 快照/PTY：同树同日先 **59/59 / 59/59** 全绿；高负载重跑各出现单场景漂移（`cross-diff-open`、`fork-picker-open`，每轮不同，属稳定采样窗口抖动）。
+  - 并行会话提醒：另一 agent 会话在 `theme-picker-landing` worktree 预演同分支落地（merge `1b467f7c`，树与 `11681023` 完全一致），另有未提交测试增强；本会话未触碰该 worktree。
+- 下一步：W2 会话 roster（`docs/plans/tui-next-waves.md` W2）。残留 worktree（core `toml-edit-20261030`、app `theme-picker`、app `theme-picker-landing`）待用户批准删除；因共享机负载，收尾全量门建议待负载回落后复跑一次。
