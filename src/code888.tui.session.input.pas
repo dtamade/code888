@@ -100,15 +100,20 @@ type
   { 会话 picker 键路决策（ApplyEvent picker 段单源；facet 纯决策零副作用，
     持有者据此执行唯一副作用：选中移动/过滤串/删除/子模态/恢复/关闭）。
     pkoPass = 非 picker 域 → 落后续共享键路；pkoIgnore = 吞键零 effect；
-    pkoEnterInvalid = 越界 Enter 吞键（先置零，零 effect）。 }
+    pkoEnterInvalid = 越界 Enter 吞键（先置零，零 effect）；
+    pkoFilterClear = 名册 Esc 两段式第一段（清过滤串、保持打开）。 }
   TSessionPickerKeyOp = (pkoPass, pkoIgnore, pkoUp, pkoDown, pkoHome,
     pkoEnd, pkoEnter, pkoEnterInvalid, pkoClose, pkoFilterBackspace,
-    pkoFilterAppend, pkoDelete, pkoRename, pkoMove);
+    pkoFilterAppend, pkoDelete, pkoRename, pkoMove, pkoFilterClear);
 
 { picker 键路决策（const 事件/过滤串零拷贝只读；选中与列表长度调用方传入
-  做钳制；坏参收敛 pkoPass/pkoIgnore）。 }
+  做钳制；坏参收敛 pkoPass/pkoIgnore）。AReadOnly=True 时跨会话写键
+  （Ctrl+D/R/O）一律 pkoIgnore（P2-166 名册）；AEscClearsFilter=True 时
+  过滤串非空则 Esc 先清串（pkoFilterClear），再按一次才 pkoClose。 }
 function SessionPickerKeyOp(APickerOpen: Boolean; const AEv: TKeyEvent;
-  ASel, AFilteredN: Integer; const AFilter: string): TSessionPickerKeyOp;
+  ASel, AFilteredN: Integer; const AFilter: string;
+  AReadOnly: Boolean = False;
+  AEscClearsFilter: Boolean = False): TSessionPickerKeyOp;
 type
   { slash 菜单键路决策（ApplyEvent slash 段单源；facet 纯决策零副作用，
     持有者据此执行唯一副作用：导航/关闭/空 filter 执行选中）。
@@ -809,7 +814,8 @@ begin
 end;
 
 function SessionPickerKeyOp(APickerOpen: Boolean; const AEv: TKeyEvent;
-  ASel, AFilteredN: Integer; const AFilter: string): TSessionPickerKeyOp;
+  ASel, AFilteredN: Integer; const AFilter: string;
+  AReadOnly: Boolean; AEscClearsFilter: Boolean): TSessionPickerKeyOp;
 begin
   if not APickerOpen then
     Exit(pkoPass);
@@ -828,15 +834,21 @@ begin
       else
         Exit(pkoEnterInvalid);
     kcEsc:
-      Exit(pkoClose);
+      if AEscClearsFilter and (AFilter <> '') then
+        Exit(pkoFilterClear)
+      else
+        Exit(pkoClose);
     kcBackspace:
       Exit(pkoFilterBackspace);
     kcChar:
       if kmCtrl in AEv.Modifiers then
       begin
         { K62：Ctrl+D 两段式删除；K84：Ctrl+R 重命名；K93：Ctrl+O 迁移；
-          其余 Ctrl 组合忽略（不进过滤串）。 }
-        if AEv.Ch = Ord('d') then
+          其余 Ctrl 组合忽略（不进过滤串）。P2-166：只读名册一律忽略，
+          不夺键也不产生跨会话写。 }
+        if AReadOnly then
+          Exit(pkoIgnore)
+        else if AEv.Ch = Ord('d') then
           Exit(pkoDelete)
         else if AEv.Ch = Ord('r') then
           Exit(pkoRename)

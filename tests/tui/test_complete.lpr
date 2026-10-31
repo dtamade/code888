@@ -530,6 +530,7 @@ procedure TestRosterFilterGroupsTitleCap;
 var
   Ids: array of string;
   Idx, Grp: TSessionPickerIndexArray;
+  Total, SelRow: Integer;
 begin
   SetLength(Ids, 3);
   Ids[0] := 's-one';
@@ -539,7 +540,21 @@ begin
   CheckEqual(2, System.Length(Idx), 'roster filter keeps 2');
   Grp := TuiRosterGroups(System.Length(Idx));
   CheckEqual(System.Length(Idx), System.Length(Grp), 'roster groups same length');
+  CheckEqual(-1, Grp[0], 'roster flat sentinel');
+  CheckEqual(-1, Grp[1], 'roster flat sentinel tail');
+  { 平坦名册：显示模型不着组头，显示行号 = 选中下标 }
+  TuiPickerDisplayModel(Grp, 1, Total, SelRow);
+  CheckEqual(2, Total, 'roster flat total');
+  CheckEqual(1, SelRow, 'roster flat sel row');
   CheckEqual(' roster [2] ', TuiRosterTitle(2), 'roster title shape');
+  CheckEqual(' roster [2] filter=ab ', TuiRosterTitle(2, 'ab'),
+    'roster title carries filter');
+  CheckEqual('(no sessions yet)', TuiRosterEmptyText(0, ''),
+    'roster empty text');
+  CheckEqual('(no matches)', TuiRosterEmptyText(0, 'x'),
+    'roster filter miss text');
+  CheckEqual('(no matches)', TuiRosterEmptyText(2, 'x'),
+    'roster filter miss with metas');
   CheckEqual(6, TuiRosterPreviewCap(99), 'roster cap clamps 6');
 end;
 

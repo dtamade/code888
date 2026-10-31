@@ -36,7 +36,7 @@ function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom: Integer;
 function SessionViewPickerListRows(ABuf: TBuffer; LX, LRow, ABottomEdge, LBoxW,
   LTop, LBottom, ASel: Integer; const AMetas: TSessionMetaArray;
   const AFiltered: array of Integer; const AGroups: array of Integer;
-  const ATheme: TTuiTheme): Integer;
+  const ATheme: TTuiTheme; const ACurrentId: string = ''): Integer;
 
 procedure SessionViewRecentPickerRender(ABuf: TBuffer;
   const ALayout: TTuiLayout; var AData: TSessionPickerData;
@@ -44,6 +44,12 @@ procedure SessionViewRecentPickerRender(ABuf: TBuffer;
   ARenameMode: Boolean; ARenameTarget: Integer; ARenameFailHint: Boolean;
   AMoveMode: Boolean; AMoveTarget: Integer; AMoveFailHint: Boolean;
   AMoveWithChanges: Boolean; const ATheme: TTuiTheme);
+
+{ P2-166 会话名册（只读）：平坦列表 + transcript 预览 + 空态/fail-soft
+  提示；过滤按 Id（无标题列）。决策面单源在 session.picker 的 TuiRoster*。 }
+procedure SessionViewRosterRender(ABuf: TBuffer;
+  const ALayout: TTuiLayout; var AData: TSessionPickerData;
+  const ARecent: TTuiRecentState; const ATheme: TTuiTheme);
 
 implementation
 
@@ -80,10 +86,10 @@ end;
 function SessionViewPickerListRows(ABuf: TBuffer; LX, LRow, ABottomEdge, LBoxW,
   LTop, LBottom, ASel: Integer; const AMetas: TSessionMetaArray;
   const AFiltered: array of Integer; const AGroups: array of Integer;
-  const ATheme: TTuiTheme): Integer;
+  const ATheme: TTuiTheme; const ACurrentId: string): Integer;
 var
   LI, LDisp, LPg, LG, LIdx, LXMeta: Integer;
-  LLeft, LMeta: string;
+  LLeft, LTitle, LMeta: string;
   LPopup: Boolean;
 begin
   Result := LRow;
@@ -118,12 +124,13 @@ begin
       LIdx := AFiltered[LI];
       LMeta := TuiPickerMetaText(AMetas[LIdx].UpdatedAt,
         AMetas[LIdx].MessageCount, LG);
-      SessionViewPickerEntryLayout(
-        TuiPickerDisplayTitle(AMetas[LIdx].Title, AMetas[LIdx].Id),
-        LMeta, LBoxW, LX, LLeft, LXMeta);
+      LLeft := TuiPickerDisplayTitle(AMetas[LIdx].Title, AMetas[LIdx].Id);
+      if (ACurrentId <> '') and (AMetas[LIdx].Id = ACurrentId) then
+        LLeft := '● ' + LLeft;
+      SessionViewPickerEntryLayout(LLeft, LMeta, LBoxW, LX, LTitle, LXMeta);
       if LPopup then
       begin
-        SessionViewModalPopupRow(ABuf, LX + 1, Result, LLeft, LBoxW - 2,
+        SessionViewModalPopupRow(ABuf, LX + 1, Result, LTitle, LBoxW - 2,
           LI = ASel, LI <> ASel, ATheme);
         if LMeta <> '' then
           ABuf.SetString(LXMeta, Result, LMeta,
@@ -131,7 +138,7 @@ begin
       end
       else if LI = ASel then
       begin
-        ABuf.SetString(LX + 2, Result, LLeft, ThemeStyleFocus(ATheme));
+        ABuf.SetString(LX + 2, Result, LTitle, ThemeStyleFocus(ATheme));
         ABuf.SetString(LXMeta, Result, LMeta, ThemeStyleSoft(ATheme));
       end
       else
@@ -204,6 +211,67 @@ begin
       AData.PreviewLines, ATheme);
   ModalRenderTrack(ABuf, LG, LTotal, AData.ScrollTop, ATheme);
   ModalRenderFooter(ABuf, LG, ' Enter=恢复  Esc=关闭  d=删除 ', True, ATheme);
+end;
+
+{ P2-166：名册渲染。几何/列表行/预览行全部复用 `/resume` 抽屉的既有纯
+  助手，差异只在决策面：Id-only 过滤、平坦列表（无组头）、固定标题、
+  空态/失败提示、只读页脚。 }
+procedure SessionViewRosterRender(ABuf: TBuffer;
+  const ALayout: TTuiLayout; var AData: TSessionPickerData;
+  const ARecent: TTuiRecentState; const ATheme: TTuiTheme);
+const
+  kVisRows = CODE888_TUI_PICKER_RECENT_VIS;
+var
+  LRow, LTop: Integer;
+  LTotal, LSelRow: Integer;
+  LGroups: TSessionPickerIndexArray;
+  LG: TModalGeom;
+  LContentN, LPrevN: Integer;
+  LEmpty, LFooter: string;
+begin
+  if not ARecent.Open then
+    Exit;
+  LGroups := TuiRosterGroups(System.Length(AData.Filtered));
+  TuiPickerDisplayModel(LGroups, ARecent.Sel, LTotal, LSelRow);
+  LPrevN := TuiRosterPreviewCap(System.Length(AData.PreviewLines));
+  if LPrevN > 0 then
+    LContentN := kVisRows + 1 + LPrevN
+  else
+    LContentN := kVisRows;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 64, kVisRows + 8,
+    LContentN);
+  AData.ScrollTop := TuiPickerFollowTop(AData.ScrollTop, LTotal, LSelRow);
+  LTop := AData.ScrollTop;
+  ModalRenderBox(ABuf, LG, TuiRosterTitle(System.Length(AData.Filtered),
+    ARecent.Filter), ATheme);
+  LRow := LG.Y + 3;
+  if ARecent.Hint <> '' then
+  begin
+    SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, ARecent.Hint,
+      LG.ContentW, False, True, ATheme);
+    Inc(LRow);
+  end
+  else if System.Length(AData.Filtered) = 0 then
+  begin
+    LEmpty := TuiRosterEmptyText(System.Length(AData.Metas), ARecent.Filter);
+    SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LEmpty,
+      LG.ContentW, False, True, ATheme);
+    Inc(LRow);
+  end
+  else
+    LRow := SessionViewPickerListRows(ABuf, LG.X, LRow, LG.Y + 3 + kVisRows,
+      LG.ContentW + 2, LTop, LTop + kVisRows - 1, ARecent.Sel,
+      AData.Metas, AData.Filtered, LGroups, ATheme, AData.CurrentId);
+  if (LPrevN > 0) and (ARecent.Hint = '') then
+    SessionViewPickerPreviewRows(ABuf, LG.X, LRow, LG.Y + 3 + LG.ViewH,
+      Copy(AData.PreviewLines, 0, LPrevN), ATheme);
+  ModalRenderTrack(ABuf, LG, LTotal, AData.ScrollTop, ATheme);
+  if ARecent.Filter <> '' then
+    LFooter := ' Enter=恢复  Esc=清过滤 '
+  else
+    LFooter := ' Enter=恢复  Esc=关闭 ';
+  ModalRenderFooter(ABuf, LG, LFooter, True, ATheme);
 end;
 
 end.

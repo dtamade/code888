@@ -2734,6 +2734,37 @@ begin
   end;
 end;
 
+{ P2-166：/sessions 经 efListSessions 'roster' 路由；快照口缺席时仍开
+  可见名册（fail-soft 提示），/resume 保持既有静默。 }
+procedure TestRosterUnavailableViaLoop;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, nil, nil, nil, Th);
+  try
+    E.Kind := efListSessions;
+    E.Payload := '';
+    Lp.FireEffectForTest(E);
+    CheckFalse(Sess.State.Recent.Open, 'resume stays silent without snapshot');
+
+    E.Kind := efListSessions;
+    E.Payload := 'roster';
+    Lp.FireEffectForTest(E);
+    CheckTrue(Sess.State.Recent.Open, 'roster opens fail-soft');
+    CheckTrue(Sess.State.Recent.Mode = rmRoster, 'roster mode via loop');
+    CheckTrue(Pos('unavailable', Sess.State.Recent.Hint) > 0,
+      'roster unavailable hint');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestLoopWorkflowEffects;
 var
   Sess: TuiSession;
@@ -5719,6 +5750,7 @@ begin
   T.Test('fade frame gate (P2-169)', @TestFadeFrameGate);
   T.Test('theme effects via loop (W1)', @TestThemeEffectsViaLoop);
   T.Test('theme commit fail-soft (W1)', @TestThemeCommitFailSoft);
+  T.Test('roster fail-soft via loop (W2)', @TestRosterUnavailableViaLoop);
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);
   T.Test('loop services state pump stream (t13a K65/66)', @TestLoopServicesStatePumpStream);
   T.Test('loop arbitrate tick save tier (R25)', @TestLoopArbitrateSave);

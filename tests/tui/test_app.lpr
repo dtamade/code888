@@ -113,6 +113,24 @@ begin
   CheckEqual(0, N, 'no io effect');
 end;
 
+{ P2-166：/sessions 只读名册命令——解析、帮助、分派载荷 'roster' 单源。 }
+procedure TestSessionsCommand;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  CheckTrue(TuiCommandParse('/sessions') = tcSessions, 'sessions parse');
+  CheckTrue(TuiCommandParse('/sessions list') = tcSessions,
+    'sessions args tolerated');
+  CheckEqual('/sessions', TuiCommandName(tcSessions), 'sessions help');
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/sessions'), Fx);
+  CheckEqual(1, N, 'sessions emits one effect');
+  CheckTrue(Fx[0].Kind = efListSessions, 'sessions list effect');
+  CheckEqual('roster', Fx[0].Payload, 'roster mode payload');
+end;
+
 { t13j：/animations [on|off] 运行时开关（UX §1.1）。单源在 reducer——
   渲染侧（状态行动画门 / loop 布帧）直读 AState.AnimationsEnabled，
   所以本测试不需要任何 effect 回灌，只需要断言状态与反馈。 }
@@ -1015,6 +1033,7 @@ begin
   T.Test('rewind slash (T-32)', @TestRewindSlash);
   T.Test('optimize dispatch (M13 S33b)', @TestOptimizeEffects);
   T.Test('panels toggle (M13 S11)', @TestPanelsToggle);
+  T.Test('sessions command (W2)', @TestSessionsCommand);
   T.Test('fold toggle (M13 S12)', @TestFoldToggle);
   T.Test('t10 typed msg + domains + snap handle', @TestT10TypedMsg);
   T.Test('scroll dispatch (M13 S7)', @TestScroll);

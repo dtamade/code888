@@ -36,7 +36,7 @@ git --version && make --version
 | `code888 version` | 打印版本退出 |
 | `code888 help` / `--help` / `-h` | 帮助（含退出码表） |
 | `code888 analyze <prompt…>` | **单轮分析**：用 fake provider 跑一个回合，打印最后一条助手消息；可接会话旗标、`--tools`、`--provider <name>`、`--model <name>`、`--effort low\|medium\|high` 与 `--format plain|json|jsonl`（非交互事件流）、`--allow/--deny <class…>`（权限规则参数）、`--output-last-message`、`--local`（L2-A：bare + plain 且 daemon 可达时经 UDS 走 daemon turn，两步暖加载 + 本地兜底；`--local`/json 系/override 旗/显式 `--config` 在场走本地） |
-| `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/model` 列出/切换模型与推理强度；`/theme [list\|<name>]` 热切换主题并持久化；`/mcps [list\|status]` 查看 MCP server/工具快照；`/rewind [<n>]` 保留前 n 个 user turn（0 = 全丢）；`/quit` 退出回 0）；无可用终端 → 退出 2 |
+| `code888 tui` | **真终端交互式 TUI**：三区 + slash 菜单 + 会话 picker（真实入口 src/code888.cli.pas:229-232/414-417，M13 S23，grok-night 主题；`/model` 列出/切换模型与推理强度；`/theme [list\|<name>]` 热切换主题并持久化；`/sessions` 打开只读会话名册并按 Id 过滤/恢复；`/mcps [list\|status]` 查看 MCP server/工具快照；`/rewind [<n>]` 保留前 n 个 user turn（0 = 全丢）；`/quit` 退出回 0）；无可用终端 → 退出 2 |
 | `code888 server lsp --stdio` | **LSP 服务**（stdio 传输；VSCode 插件用）。无 `--stdio` → 退出 1；`--tools` 开内置工具面 |
 | `code888 server daemon [--addr IP] [--port N] [--uds <path>]` | **TCP/UDS JSON-RPC 守护**：`--addr` 默认 `127.0.0.1`，`--port` 默认 0（系统分配）；`--uds <path>` 改用 Unix 域套接字（0600，control/ping|status|shutdown）；`--tools` 开内置工具面；重复 `--addr`/`--port`/`--uds` 或显式空 `--addr`/`--uds` → 退出 1；`--uds` 与 `--addr`/`--port` 同传 → 退出 1（UDS 恒胜，addr/port 会静默失效） |
 | `code888 server schema [--out <path>]` | 输出 JSON-RPC JSON Schema；`--out` 指定文件（写后打印路径），缺省打印到 stdout；重复 `--out`/显式空值 → 退出 1；落盘失败 → 退出 2（无 backtrace） |
@@ -248,6 +248,14 @@ meta，下一轮请求即生效。`/model effort <v>` 只改强度、模型保�
 原配置文件保持不变。环境变量 `CODE888_TUI__THEME` 仍在启动时覆盖配置终值。
 带 `--config <path>` 启动时主题按显式配置解析；`/theme` 的持久化仍写
 `$CODE888_HOME/config.toml`，显式层下次启动仍会覆盖该值。
+
+`/sessions`（无参）打开当前工作区的只读会话名册：标题为 `roster [N]`（过滤时追加
+`filter=<串>`），`↑/↓` 移动，键入字符按会话 Id 过滤，`Esc` 第一下清过滤、第二下关闭，
+`Enter` 恢复选中会话并关闭。当前会话行以 `● ` 前缀标出；选中当前会话按 `Enter` 只提示
+`sessions: 当前会话已在视图` 并关闭，不重开。名册在打开时读一次 `ListRecent` 只读快照，
+不轮询、不建线程；快照缺席或读失败分别提示 `sessions: list unavailable` /
+`sessions: read failed`。空库显示 `(no sessions yet)`，过滤无命中显示 `(no matches)`；
+恢复走既有 `efResumeSession` 路径。
 
 ### 联网检索与图片（明确边界）
 

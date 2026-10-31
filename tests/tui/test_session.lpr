@@ -55,6 +55,7 @@ uses
   code888.tui.session.state,
   code888.tui.session.nodemodal,
   code888.tui.settings,
+  code888.tui.slash,
   code888.tui.sessiontree,
   code888.tui.foldpersist,
   code888.tui.session.clipboard,
@@ -1558,6 +1559,111 @@ begin
   N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
   CheckTrue(N >= 0, 'esc on no-match handled');
   CheckFalse(Sess.State.Recent.Open, 'picker closed after esc');
+  Sess.Free;
+end;
+
+{ P2-166 会话名册（只读）：Id 过滤、平坦列表、Esc 两段式、当前会话空转、
+  空库与快照缺席 fail-soft 可见；渲染走 shipped SetRoster 入口。 }
+procedure TestRosterPicker;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+  Metas: TSessionMetaArray;
+  St: TTuiStatusInfo;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('roster'));
+  System.SetLength(Metas, 2);
+  Metas[0].Id := 's-one';
+  Metas[0].MessageCount := 4;
+  Metas[1].Id := 's-two';
+  Metas[1].MessageCount := 9;
+  Sess.SetRoster(Metas);
+  CheckTrue(Sess.State.Recent.Open, 'roster opens after injection');
+  CheckTrue(Sess.State.Recent.Mode = rmRoster, 'roster mode bit');
+  CheckEqual(0, Sess.State.Recent.Sel, 'roster selects first non-empty');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(AnyRowHas(B, 'roster[2]'), 'roster title row');
+  CheckTrue(AnyRowHas(B, 's-one'), 'roster first row');
+  B.Free;
+  { ↓ 到第二条，Enter 出 efResumeSession(s-two) 并关闭 }
+  N := Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  CheckTrue(N >= 0, 'roster down handled');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'roster enter emits one effect');
+  CheckEqual(Ord(efResumeSession), Ord(Fx[0].Kind), 'roster resume kind');
+  CheckEqual('s-two', Fx[0].Payload, 'roster picked second id');
+  CheckFalse(Sess.State.Recent.Open, 'roster closed after pick');
+  { 过滤按 Id：'s-t' 只留 s-two；Esc 第一段清串、第二段关闭 }
+  Sess.SetRoster(Metas);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('-'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('t'), []).Key, Fx);
+  CheckEqual('s-t', Sess.State.Recent.Filter, 'roster filter accumulated');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'filtered roster enter one effect');
+  CheckEqual('s-two', Fx[0].Payload, 'filtered roster maps to s-two');
+  Sess.SetRoster(Metas);
+  Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckTrue(Sess.State.Recent.Open, 'esc clears filter first');
+  CheckEqual('', Sess.State.Recent.Filter, 'roster filter cleared');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckFalse(Sess.State.Recent.Open, 'esc closes after filter empty');
+  { 只读：Ctrl+D 不夺键、不摘条目 }
+  Sess.SetRoster(Metas);
+  Sess.ApplyEvent(KeyCharEvent(Ord('d'), [kmCtrl]).Key, Fx);
+  CheckTrue(Sess.State.Recent.Open, 'readonly ctrl-d keeps open');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(AnyRowHas(B, 's-one'), 'readonly ctrl-d keeps rows');
+  B.Free;
+  { 当前会话预选 + 行首 ●；Enter 当前会话 = 空转 + 显式提示 }
+  St := Sess.State.Status;
+  St.SessionId := 's-two';
+  Sess.UpdateStatus(St);
+  Sess.SetRoster(Metas);
+  CheckEqual(1, Sess.State.Recent.Sel, 'roster preselects current session');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(AnyRowHas(B, '●s-two'), 'current session marker');
+  B.Free;
+  St := Sess.State.Status;
+  St.SessionId := 's-one';
+  Sess.UpdateStatus(St);
+  Sess.SetRoster(Metas);
+  CheckEqual(0, Sess.State.Recent.Sel, 'roster preselects s-one');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(0, N, 'current session enter emits no effect');
+  CheckFalse(Sess.State.Recent.Open, 'current session enter closes');
+  CheckTrue(Pos('当前会话', Sess.CopyHint) > 0, 'current session hint');
+  St := Sess.State.Status;
+  St.SessionId := '';
+  Sess.UpdateStatus(St);
+  { 空库：显式命令也开，空态可见，Enter 惰性 }
+  Sess.SetRoster(nil);
+  CheckTrue(Sess.State.Recent.Open, 'empty roster opens');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(AnyRowHas(B, 'nosessionsyet'), 'empty roster text');
+  B.Free;
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(0, N, 'empty roster enter inert');
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  { 快照缺席 fail-soft：开面板给原因，Esc 可关 }
+  Sess.SetRosterUnavailable('sessions: list unavailable');
+  CheckTrue(Sess.State.Recent.Open, 'unavailable roster opens');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(AnyRowHas(B, 'listunavailable'), 'unavailable hint row');
+  B.Free;
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckFalse(Sess.State.Recent.Open, 'unavailable esc closes');
   Sess.Free;
 end;
 
@@ -3937,7 +4043,7 @@ var
   Sess: TuiSession;
   Th: TTuiTheme;
   Fx: array[0..3] of TTuiEffect;
-  N: Integer;
+  N, I, LNew: Integer;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -3951,7 +4057,20 @@ begin
   CheckTrue(Sess.State.Slash.Sel = 2, 'down again');
   Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
   CheckTrue(Sess.State.Slash.Sel = 1, 'up selects prev');
-  { Enter 空 filter → 执行选中（SlashSel=1 → /new → efNewSession） }
+  { 表序单源：按名定位 /new（新增命令会移动下标，不写死位置） }
+  LNew := 0;
+  for I := 0 to System.Length(TuiSlashCommands) - 1 do
+    if TuiSlashCommands[I].Name = '/new' then
+    begin
+      LNew := I;
+      Break;
+    end;
+  while Sess.State.Slash.Sel < LNew do
+    Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+  while Sess.State.Slash.Sel > LNew do
+    Sess.ApplyEvent(KeyCodeEvent(kcUp, []).Key, Fx);
+  CheckTrue(Sess.State.Slash.Sel = LNew, 'sel at /new');
+  { Enter 空 filter（定位到 /new）→ efNewSession }
   N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(N = 1, 'enter executes selection');
   CheckTrue((N = 1) and (Fx[0].Kind = efNewSession),
@@ -10699,6 +10818,7 @@ begin
   T.Test('scroll stream to-row burst replaces target (B2)', @TestScrollStreamToRowBurst);
   T.Test('scroll stream instant break (k20)', @TestScrollStreamInstantBreak);
   T.Test('recent picker (S24)', @TestRecentPicker);
+  T.Test('roster picker (W2)', @TestRosterPicker);
   T.Test('completion path (S33)', @TestCompletionPath);
   T.Test('esc clears composer editor (t13o, t13w double-press)', @TestEscClearsComposerEditor);
   T.Test('esc arm+fire (t13w)', @TestEscArmFire);

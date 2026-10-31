@@ -135,10 +135,16 @@ type
     XResult: Boolean;
     XResSel: Integer;
   end;
+  { P2-166：/resume 抽屉与 /sessions 名册共用同一只读快照 picker 面。
+    Mode 决定过滤口径（名册按 Id，无标题列）、渲染（平坦列表）与键位
+    （名册只读）；Hint 承载 fail-soft/空态提示（仅名册）。 }
+  TTuiRecentMode = (rmRecent, rmRoster);
   TTuiRecentState = record
     Open: Boolean;
     Sel: Integer;
     Filter: string;
+    Mode: TTuiRecentMode;
+    Hint: string;
   end;
   { P2-165 主题选择器态。Current=当前生效主题的**规范名**（launch 与每次
     预览/提交同步）；Original=打开 picker 时的生效名（Esc 还原）；PickerSel
@@ -364,10 +370,11 @@ type
   { T-31：tcWorkflow 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { T-32：tcRewind 末位追加（既有序号不动；parity 门测自动覆盖）。}
   { P2-165：tcTheme 末位追加（既有序号不动；parity 门测自动覆盖）。}
+  { P2-166：tcSessions 末位追加（既有序号不动；parity 门测自动覆盖）。}
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
     tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs,
-    tcModel, tcMcps, tcWorkflow, tcRewind, tcTheme);
+    tcModel, tcMcps, tcWorkflow, tcRewind, tcTheme, tcSessions);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -523,7 +530,8 @@ begin
   else if LName = 'mcps' then Result := tcMcps
   else if LName = 'workflow' then Result := tcWorkflow
   else if LName = 'rewind' then Result := tcRewind
-  else if LName = 'theme' then Result := tcTheme;
+  else if LName = 'theme' then Result := tcTheme
+  else if LName = 'sessions' then Result := tcSessions;
 end;
 
 function TuiModelArgsParse(const AArgs: string; out AModel,
@@ -690,6 +698,7 @@ begin
     tcHelp: Result := '/help';
     tcNew: Result := '/new';
     tcResume: Result := '/resume <session>';
+    tcSessions: Result := '/sessions';
     tcContinue: Result := '/continue';
     tcCancel: Result := '/cancel';
     tcQuit: Result := '/quit';
@@ -1174,6 +1183,9 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           Push(efListSessions, '')
         else
           Push(efResumeSession, System.Copy(ACmd, 9, MaxInt));
+      tcSessions:
+        { P2-166：只读名册；载荷标模式，loop 据此选 roster 注入面 }
+        Push(efListSessions, 'roster');
       tcContinue: Push(efContinueRun, '');
       tcNew: Push(efNewSession, '');
       tcCancel: Push(efCancelRun, '');

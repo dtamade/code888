@@ -13084,3 +13084,35 @@
   - `test_loop` 重建后首轮 **122/0/0 rc=0**（1 次通过，未触发重试）；`make check-tui-pty` **59/59**；`make check-tui-snapshots` **59/59**（均 `-c "$ROOT"` 修正版脚本）。
   - 全量 72 套件证据沿用同树 landing 运行（树哈希一致，未重复跑）；主树仅补跑上述收尾门。
 - 下一步：W2 会话 roster（`docs/plans/tui-next-waves.md` W2）。残留 worktree（core `toml-edit-20261030`、app `theme-picker`、app `theme-picker-landing`）待用户批准删除。
+
+## R880 W2 P2-166 会话 roster：`/sessions` 只读名册 + 过滤 + 恢复
+
+- 时间：开始 2026-10-30 21:19（worktree 建立/在飞改动接管），结束 2026-10-31 12:20（CST）。
+- 目标：按 `docs/plans/tui-next-waves.md` W2 落地 `/sessions` 只读会话名册：打开、按 Id 过滤、选择恢复；复用 `ListRecent` 只读快照与既有 `efResumeSession`；不新增轮询/线程。
+- 改动：
+  - `code888.tui.app`：`TTuiRecentMode`（`rmRecent`/`rmRoster`）+ `TTuiRecentState.Mode`；`tcSessions` 末位追加；`/sessions` 解析/名称/分派（`efListSessions` 载荷 `'roster'`；`/resume` 仍 `''`）。
+  - `code888.tui.loop`：`efListSessions` 提前到「全窄口 nil」早退前；`RefreshSessionLists(ARoster)` 单源：roster 走 `SetRoster`/`SetRosterUnavailable`，抽屉走 `SetRecentPicker`/`SetCopyHint`，`ListRecent` 异常 fail-soft。
+  - `code888.tui.session.pickerctl`：`SetRoster` 预选（当前会话 > 首个非空 > 0）+ `RebuildFilter` 按 Id 锚定；当前会话 Enter 零 effect + 提示；`Render` 注入 `CurrentId`；roster 专属过滤/两段 Esc/只读键面。
+  - `code888.tui.session.picker`：`TSessionPickerData.CurrentId`；`TuiRosterGroups` 全 `-1`（平坦）、`TuiRosterTitle`、`TuiRosterEmptyText`、`TuiRosterFilteredIndices`（Id 小写子串）。
+  - `code888.tui.session.view.picker`：`SessionViewRosterRender`（标题/当前 `● ` 行/预览 cap 6/空态/页脚/滚动条）；`SessionViewPickerListRows` 增 `ACurrentId`。
+  - `code888.tui.session.input`：`pkoFilterClear` + `SessionPickerKeyOp` 的 `AReadOnly`/`AEscClearsFilter` 参数。
+  - `code888.tui.session`：`SetRoster`/`SetRosterUnavailable` 透出。
+  - `code888.tui.slash`：`/sessions` 入 `sgSession`（`☷`/「会话名册」）。
+  - 测试：`test_tui_session` +`TestRosterPicker`（打开/预选/平坦/标题/当前 Enter/过滤/两段 Esc/只读/空库/fail-soft）；`test_app` +`/sessions` 解析与载荷；`test_complete` +roster 纯面；`test_loop` +全窄口 nil 下 roster 消化；`test_slash` 表 23→24 与 registry 同步。
+  - 新 `tests/tui/roster_probe.lpr`：真落盘两会话 + shipped `SetRoster` 键路，输出四行证明；`Makefile` `check-tui-pty` 增 `roster-probe`；`tests/tui/pty/picker-roster-open.yaml` + 快照。
+  - 文档：`docs/tui/CONTRACT.md` §56；`docs/user-guide.md`（命令表 + `/sessions` 段）；`docs/plans/ROADMAP.md`（P2-166 DONE + 波次行 + §8 R880）；`docs/plans/tui-next-waves.md`（状态/W2 落地块/台账）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `build/bin/test_tui_session` **238/0/0**；`test_app` **39/0/0**；`test_complete` **25/0/0**；`test_tui_slash` **12/0/0**；`test_loop` **123/0/0**。
+  - `FULL=1 make test` **rc=0 —— 72 套件 3423/0/6**（6 = `test_http` DEFERRED；`ttest_entries=3430`；3423 = R879 基线 3420 + W2 净增 3）。
+  - `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2815 registered=2815 unregistered=0 expired=0 dead=0）；`make check-duplication` **rc=0**；`make docs-check` **PASS**（ttest_entries=3430，tui-suites 32，links OK）；`make check-core` **PASS**（132 能力 = 94 units + 38 symbols，missing 0）。
+  - `make check-tui-pty` **59/59**；`make check-tui-snapshots` **59/59**（复跑；首轮红见下）。
+- 执行期订正与发现：
+  - 快照门首轮 9 红（`cross-diff-open`/`editor-*`/`fork-picker-open`/`layout-rect-*`）= 探针二进制未编；`check-tui-pty` 随后编译 `layout_rect_probe`/`editor_probe`/`fork_picker_probe`/`roster_probe`，复跑快照 **59/59**。快照门自身不建探针，属既有顺序约束，非本树漂移。
+  - `roster_probe` 初版 `meta-count` 红：探针把裸根路径传给 `ListSessionsRecent`，而会话键是 `EncodeWorkspaceKey(Root)`；改传工作区键后绿。
+  - 当前会话行按 `TuiPickerDisplayTitle(Title, Id)` 渲染为 `● <标题>`（空格在断言中被剥离），断言改为 `●proberostertwo`。
+  - 过滤 `'r2'` 只剩当前会话时 Enter 走「当前会话已在视图」正确空转；探针改过滤非当前 `'r1'` 并断言恢复载荷 `'r1'`。
+  - `SessionViewPickerEntryLayout` 的 `out` 参数会清空同名字符串输入；新增 `LTitle` 输出变量后六个 picker 用例转绿。
+  - 插入 `/sessions` 使 slash 表 `/new` 下标后移；`TestSlashMenuArrowEnter` 改为按 `TuiSlashCommands[I].Name` 查找。
+  - `RebuildFilter` 初版无条件 `Sel := 0` 破坏预选；改为 `AKeepSel=False` 时钳位、`True` 时按 Id 锚定。
+- 结论：W2 全项落地；无 RTL；无 core 改动；不新增轮询/线程。分支 `feat/tui-session-roster-w2-20261030` 待提交与合并确认。
+- 下一步：提交 W2 分支；合并 main 待用户确认。残留 worktree（core `toml-edit-20261030`、app `theme-picker`、app `theme-picker-landing`、app 原 `session-roster`、本 W2 worktree）待用户批准删除。

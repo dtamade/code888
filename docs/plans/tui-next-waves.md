@@ -1,6 +1,6 @@
 # TUI 四方向分波计划（2026-10-30 起）
 
-> 状态：**W1 完成（代码 + 门测 + 文档，focused 全绿；合并 main 待确认）**。排期单源 = 本文件；条目定义：P2-161/165/166 见
+> 状态：**W1、W2 完成（代码 + 门测 + 文档，全门绿；合并 main 待确认）**。排期单源 = 本文件；条目定义：P2-161/165/166 见
 > `docs/plans/ROADMAP.md` §3「P2 回收立项」，E6 为本轮新立项。
 > 节奏：一次一刀；每刀独立 worktree、独立验收；app-only 先行，core 相关后置。
 > 合并：每波全门绿后提交分支，**合并 main 待用户统一确认**（可一次批准多波）。
@@ -93,6 +93,20 @@ fail-soft；快照（roster 帧）。
 
 **验收**：不新增轮询/线程；只在用户动作时读快照。
 
+**状态（R880，2026-10-31）**：已落地 `/sessions` 只读名册：`TTuiRecentMode`（`rmRecent` /
+`rmRoster`）复用单一 `ISnapshotPort.ListRecent` 源与既有 `efResumeSession` 恢复路径；
+`efListSessions` 载荷 `'roster'` 在窄口全 nil 早退前消化，快照缺席/读失败分别给出
+`sessions: list unavailable` / `sessions: read failed`；名册扁平无分组、当前会话 `● `
+前缀、`Enter` 当前会话零 effect 并提示 `sessions: 当前会话已在视图`、`Esc` 两段式
+（先清过滤再关闭）、按 Id 过滤且改过滤时按 Id 锚定选中。三仓对照见 CONTRACT §56：
+借 codex 只读守卫/禁轮询、opencode 当前标记/空态、grok-build 两段式 Esc/选择锚；
+拒分页/后台加载/服务端搜索/写操作/分组/仅 toast/失败导航/未守卫的同会话恢复。
+门测：`test_tui_session` 238、`test_app` 39、`test_complete` 25、`test_tui_slash` 12、
+`test_loop` 123 全绿；PTY `picker-roster-open` 四行证明 + 59/59；快照 59/59；
+静态门 `check-modules` edges=2815、`check-duplication`、`docs-check`
+（ttest_entries=3430）、`check-core`（132 能力 missing 0）全绿；全量
+`FULL=1 make test` 72 套件 3423/0/6 rc=0（6 = `test_http` DEFERRED）。
+
 ## 4. W3 — E6-A snippet 补全 + 自动括号配对
 
 **目标**：补全源扩展 snippet（纯表 + Tab stop 简化为顺序插入）；输入 `(`/`[`/`{`
@@ -168,7 +182,7 @@ app 折叠控制面（gutter/键/持久化文件）。渲染热路径仍走 `TRo
 | 波 | 条目 | 状态 | 轮次 | 分支/提交 |
 |---|---|---|---|---|
 | W1 | P2-165 主题选择器 | 完成（待合 main） | R879 | `feat/tui-theme-picker-20261030` |
-| W2 | P2-166 会话 roster | 未开始 | — | — |
+| W2 | P2-166 会话 roster | 完成（待合 main） | R880 | `feat/tui-session-roster-w2-20261030` |
 | W3 | E6-A snippet + 自动配对 | 未开始 | — | — |
 | W4 | P2-161 UDS 长连接 | 未开始 | — | — |
 | W5 | E6-B 多光标（core） | 未开始 | — | — |

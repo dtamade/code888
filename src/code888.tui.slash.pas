@@ -105,6 +105,8 @@ function TuiSlashCommands: TuiCommandMetaArray;
 begin
   Result := nil;
   Add('/resume', sgSession, '↻', '续跑会话');
+  { P2-166：/sessions（只读名册；与 /resume 抽屉共享快照面）。 }
+  Add('/sessions', sgSession, '☷', '会话名册');
   Add('/new', sgSession, '＋', '新会话');
   { T-32：/rewind（保留前 n 个 user turn；sgSession 会话组，new 后；
     parity 门测自动覆盖枚举↔表一致）。 }

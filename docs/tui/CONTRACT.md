@@ -3357,6 +3357,83 @@ EditorSignatureFormat(AName, AParams, AParamIndex): string
 - `--config <path>` 启动时主题从显式层解析；`/theme` 持久化固定写
   `$CODE888_HOME/config.toml`，带同一 `--config` 重启时显式层仍可能覆盖该值。
 
+## 56. W2 P2-166 会话 roster（`/sessions` 只读名册；2026-10-31 落地；§55 后追加，只增不改旧节）
+
+**A. 命令面（`code888.tui.app`）**
+
+| 输入 | 行为 | effect |
+|---|---|---|
+| `/sessions` | 打开只读会话名册（`Recent.Mode=rmRoster`） | 1 条 `efListSessions`，载荷 `'roster'` |
+
+`tcSessions` 为 `TTuiCommand` 末位追加（`tcTheme` 后），命令名 `/sessions`；
+slash 表落 `sgSession`（图标 `☷`，描述「会话名册」），表/枚举 parity 门测覆盖。
+`/resume` 仍发 `efListSessions` 载荷 `''`（抽屉模式），两命令共用同一只读数据源。
+
+**B. effect 与 loop 分派（`code888.tui.loop`）**
+
+- `efListSessions` 在 `EffectToPort` 的「全窄口 nil」早退**之前**消化：名册是
+  显式命令，快照口缺席时也要有可见反馈。`/resume` 保持既有静默。
+- `RefreshSessionLists(ARoster)`：`FSnap`/`FSession` 任一缺席 →
+  roster 走 `SetRosterUnavailable('sessions: list unavailable')`；`ListRecent`
+  抛异常 → roster `'sessions: read failed'`、抽屉 `SetCopyHint` 同文案；
+  成功 → roster `SetRoster(metas)`，抽屉 `SetRecentPicker(metas)`；两者随后
+  刷新 completion/tree 会话候选（同源）。
+- 只读：不新增轮询/线程，只在用户执行命令时读一次 `ISnapshotPort.ListRecent`。
+
+**C. 名册态（`code888.tui.session.pickerctl`）**
+
+- `Recent.Mode=rmRoster` 与抽屉 `rmRecent` 互斥；`SetRoster` 清过滤、滚动顶 0。
+- 预选：当前会话（`Status.SessionId` 命中）优先；否则首个 `MessageCount>0`；
+  都无则 0。当前会话行首渲染 `● `（`TSessionPickerData.CurrentId`）。
+- 当前会话 `Enter`：零 effect、关闭面板、提示 `sessions: 当前会话已在视图`
+  （不重复恢复）。
+- `Esc` 两段式：过滤串非空时先清串并保持打开；串空时关闭。
+- 只读键面：`Ctrl+D`/重命名/迁移不夺键、不改列表（`SessionPickerKeyOp` 的
+  `AReadOnly=True`）；`↑/↓`/`Home/End` 照常移动。
+- 过滤：按会话 Id 小写子串（`TuiRosterFilteredIndices`，不含标题列）；过滤串
+  变化按当前选中 Id 锚定（仍在结果内保持选中，否则回 0）。
+
+**D. 渲染（`code888.tui.session.view.picker`）**
+
+- `TuiRosterGroups` 全 `-1` 哨兵 → 平坦列表，无组头；显示行号与 `Filtered`
+  下标一致。
+- 标题 `TuiRosterTitle(count, filter)`：` roster [N] `；有过滤串时
+  ` roster [N] filter=<f> `。
+- 行：`● ` 当前标记 + `TuiPickerDisplayTitle(Title, Id)` + 既有时间/条数元列；
+  预览复用 `/resume` transcript 预览（cap 6）。
+- 空态 `TuiRosterEmptyText(metaCount, filter)`：无过滤且 `metaCount=0` →
+  `(no sessions yet)`；有过滤或元数据非空但无命中 → `(no matches)`；
+  fail-soft 时首行显示原因（`Recent.Hint`）。
+- 页脚：过滤串非空 ` Enter=恢复  Esc=清过滤 `；否则 ` Enter=恢复  Esc=关闭 `。
+
+**E. 门测**
+
+- `test_app`：`/sessions` 解析、名称、单条 `efListSessions` 载荷 `'roster'`。
+- `test_tui_slash`：命令表 24 条与枚举 parity、`/sessions` 组/描述。
+- `test_tui_session`：打开/模式位/平坦行/标题/当前预选与 `●`/当前 Enter 空转
+  提示/过滤/两段 Esc/只读/空库/fail-soft。
+- `test_complete`：`TuiRosterGroups` 全 `-1`、显示模型行号、标题/空态纯串。
+- `test_loop`：`efListSessions` 在全窄口 nil 下仍消化（roster 开 + 原因）；
+  `/resume` 保持静默。
+- PTY：`tests/tui/pty/picker-roster-open.yaml` 驱动 `roster_probe`
+  （真落盘两会话 + shipped `SetRoster` 键路），证明行见场景断言。
+
+**F. 三仓对照（design-conventions §0.3）**
+
+- 借鉴：codex `resume_picker` 的 Enter 当前会话「Already viewing」守卫与
+  无轮询单次读；opencode `/sessions` 的 current 标记/预选与
+  `emptyView`/`noMatchView` 分离；grok-build 的两段 Esc 与过滤后选择锚定。
+- 拒绝：分页/后台加载器、服务端搜索与防抖、删除/重命名/置顶/归档写面、
+  按 repo/source 分组、仅 toast 的空态、失败即离开面板、同会话无守卫恢复。
+- 差异：本仓名册为平坦列表（无分组/无分页），过滤只按 Id（名册无标题列），
+  数据源固定为既有 `ListRecent` 只读快照。
+
+**G. 已知边界**
+
+- 名册不分页；`ListRecent` 的量级由快照口决定（当前为最近列表）。
+- 过滤仅匹配 Id，不匹配标题/摘要。
+- fail-soft 只开面板给原因，不提供重试键；Esc 关闭后可再次执行 `/sessions`。
+
 ---
 
 本文件作为 tui 层稳定契约。

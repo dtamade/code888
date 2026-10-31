@@ -1,1 +1,4 @@
-roster-trigger-shown
+roster-open rows=2 current=r2 title=1 marker=1
+roster-filter id=r1 esc=clear
+roster-pick id=r1
+roster-current hint=1

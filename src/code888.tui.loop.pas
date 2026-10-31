@@ -159,7 +159,7 @@ type
     procedure PullSwitchSnapshot;
     { S24 三处会话列表同源注入（picker / completion / 左树）：一次
       ListRecent 读三处消费；左树与 picker 走同一只读面（SESSION-TREE §3）。 }
-    procedure RefreshSessionLists;
+    procedure RefreshSessionLists(ARoster: Boolean = False);
     { 左树单独刷新（换绑/启动时用；不打扰 picker 开关态） }
     procedure RefreshSessionTree;
   public
@@ -1056,6 +1056,13 @@ begin
         SetTheme(E.Payload);
         Exit(True);
       end;
+    efListSessions:
+      begin
+        { P2-166：载荷 'roster' = /sessions 只读名册；其余 = /resume 抽屉。
+          名册是显式命令，必须先于窄口早退消化：快照缺席也要有可见反馈。 }
+        RefreshSessionLists(E.Payload = 'roster');
+        Exit(True);
+      end;
     efThemeCommit:
       begin
         { 载荷先归一：非法名只回执、不切换也不写配置，避免脏值落盘。 }
@@ -1170,10 +1177,6 @@ begin
         { R836：续跑同请求路径——先踢一程，同 efRunRequest。 }
         ArmTurnKick;
         FRun.ContinueRun;
-      end;
-    efListSessions:
-      begin
-        RefreshSessionLists;
       end;
     efNeedDirList:
       begin
@@ -1663,14 +1666,34 @@ begin
   FSession.RefreshChanges;
 end;
 
-procedure TuiAppLoop.RefreshSessionLists;
+procedure TuiAppLoop.RefreshSessionLists(ARoster: Boolean);
 var
   LMetas: TSessionMetaArray;
 begin
   if (FSnap = nil) or (FSession = nil) then
+  begin
+    { P2-166 fail-soft：名册是显式命令，缺席也要有可见反馈；/resume 保持
+      既有静默（无快照时没有可恢复列表，弹面板只会误导）。 }
+    if (FSession <> nil) and ARoster then
+      FSession.SetRosterUnavailable('sessions: list unavailable');
     Exit;
-  LMetas := FSnap.ListRecent;
-  FSession.SetRecentPicker(LMetas);
+  end;
+  try
+    LMetas := FSnap.ListRecent;
+  except
+    on E: Exception do
+    begin
+      if ARoster then
+        FSession.SetRosterUnavailable('sessions: read failed')
+      else
+        FSession.SetCopyHint('sessions: read failed');
+      Exit;
+    end;
+  end;
+  if ARoster then
+    FSession.SetRoster(LMetas)
+  else
+    FSession.SetRecentPicker(LMetas);
   FSession.SetCompletionSessions(LMetas);
   FSession.SetTreeSessions(LMetas);
 end;

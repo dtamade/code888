@@ -720,7 +720,7 @@ check-tui-resize:
 
 # K15 — PTY 场景库（62 场景：tmux 后端 59 跑 + pty-smoke 3 索引；量测 ~60s）
 # FH-D2-①：fork/cross 双 yaml 由真探针二进制驱动（先编后跑；探针退出码非零即红）。
-check-tui-pty: layout-rect-probe fork-picker-probe editor-probe
+check-tui-pty: layout-rect-probe fork-picker-probe editor-probe roster-probe
 	sh scripts/run-pty-scenes.sh
 
 # FH-D2-① fork/cross 真驱动探针（shipped TuiSession 真键路；门测级证明行供 PTY contains 断言）
@@ -734,6 +734,12 @@ layout-rect-probe: dirs check-core
 	sh scripts/compile-pas.sh layout_rect_probe $(BIN_DIR)/layout_rect_probe tests/tui/layout_rect_probe.lpr $(FPC_FLAGS) -- $(call CLOSURE,layout_rect_probe)
 fork-picker-probe: dirs check-core
 	sh scripts/compile-pas.sh fork_picker_probe $(BIN_DIR)/fork_picker_probe tests/tui/fork_picker_probe.lpr $(FPC_FLAGS) -- $(call CLOSURE,fork_picker_probe)
+
+# P2-166 roster_probe：compile-only（执行经 check-tui-pty 由
+# tests/tui/pty/picker-roster-open.yaml 真跑）：落盘两会话 + shipped
+# TuiSession.SetRoster 真面（当前 ●/过滤两段 Esc/Enter 恢复/当前空转提示）。
+roster-probe: dirs check-core
+	sh scripts/compile-pas.sh roster_probe $(BIN_DIR)/roster_probe tests/tui/roster_probe.lpr $(FPC_FLAGS) -- $(call CLOSURE,roster_probe)
 
 # E-EDITOR editor_probe: headless shipped-code probe (open gate + first paint +
 # doc upgrade + core undo/redo + dirty + save temp copy + re-read verify).

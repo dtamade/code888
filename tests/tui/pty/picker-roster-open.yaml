@@ -1,7 +1,10 @@
 name: picker-roster-open
 backend: tmux
-source: G26 + G22 roster trigger display
+source: P2-166 roster_probe 真二进制（落盘两会话：shipped TuiSession.SetRoster 真面 → 当前 ●/预选、过滤两段 Esc、↑↓ Enter resume、当前会话空转提示；退出码非零即红）
 size: {cols: 120, rows: 40}
-command: 'printf "roster-trigger-shown\n"; sleep 2'
+command: 'build/bin/roster_probe; sleep 1'
 assert:
-  - contains: "roster-trigger-shown"
+  - contains: "roster-open rows=2 current=r2 title=1 marker=1"
+  - contains: "roster-filter id=r1 esc=clear"
+  - contains: "roster-pick id=r1"
+  - contains: "roster-current hint=1"

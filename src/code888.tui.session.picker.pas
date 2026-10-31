@@ -39,6 +39,8 @@ type
     DeleteFailHint: Boolean;
     PreviewId: string;
     PreviewLines: TStringArray;
+    { P2-166 名册当前会话 Id（行首 ● 标记；空 = 不标记，/resume 保持空）。 }
+    CurrentId: string;
   end;
 
 { picker 数据装配初值（滚动顶 0；武装 -1；其余空）。 }
@@ -164,10 +166,15 @@ function TuiFilePickerPreviewCap(ATotal: Integer): Integer;
   ROADMAP P2-166）。 }
 function TuiRosterFilteredIndices(const ALowerIds: array of string;
   const AFilterLower: string): TSessionPickerIndexArray;
-{ 单组分组序列纯构造（全 0；与 Filtered 等长；经 TuiPickerDisplayModel 复用）。 }
+{ 平坦名册分组序列纯构造（全 -1：显示模型以 -1 为首值哨兵，故不着组头行；
+  与 Filtered 等长；经 TuiPickerDisplayModel 复用）。 }
 function TuiRosterGroups(ACount: Integer): TSessionPickerIndexArray;
-{ 名册标题行纯串（固定形 ' roster [N] '，截断留调用方单点）。 }
-function TuiRosterTitle(ACount: Integer): string;
+{ 名册标题行纯串（固定形 ' roster [N] '；有过滤串时追加 filter=<f>，
+  截断留调用方单点）。 }
+function TuiRosterTitle(ACount: Integer; const AFilter: string = ''): string;
+{ 名册空态文案纯串（无过滤串 = 尚未有会话；有过滤串 = 无命中）。 }
+function TuiRosterEmptyText(AMetaCount: Integer;
+  const AFilter: string): string;
 { 名册预览行数上限（kFilePickerVisRows 同口径 6，不另起常量）。 }
 function TuiRosterPreviewCap(ATotal: Integer): Integer;
 { G22 compact/minimal 显示密度（in-place 切换，去边距，语义零变；
@@ -673,12 +680,23 @@ begin
     Exit;
   System.SetLength(Result, ACount);
   for LI := 0 to ACount - 1 do
-    Result[LI] := 0;
+    Result[LI] := -1;
 end;
 
-function TuiRosterTitle(ACount: Integer): string;
+function TuiRosterTitle(ACount: Integer; const AFilter: string): string;
 begin
   Result := ' roster [' + IntToStr(ACount) + '] ';
+  if AFilter <> '' then
+    Result := ' roster [' + IntToStr(ACount) + '] filter=' + AFilter + ' ';
+end;
+
+function TuiRosterEmptyText(AMetaCount: Integer;
+  const AFilter: string): string;
+begin
+  if (AFilter <> '') or (AMetaCount > 0) then
+    Result := '(no matches)'
+  else
+    Result := '(no sessions yet)';
 end;
 
 function TuiRosterPreviewCap(ATotal: Integer): Integer;

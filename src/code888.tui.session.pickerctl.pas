@@ -83,11 +83,22 @@ type
       传入而不是构造注入） }
     procedure SetMetas(const AMetas: TSessionMetaArray; const ANow,
       AHome: string);
+    { P2-166 会话名册：注入与 /resume 同源的只读 meta 镜像；空表也打开
+      （显式命令必须有可见反馈），过滤按 Id（名册无标题列） }
+    procedure SetRoster(const AMetas: TSessionMetaArray; const ANow,
+      AHome: string);
+    { P2-166 名册 fail-soft：ListRecent 缺席/异常时开一个只显示原因的空名册 }
+    procedure SetRosterUnavailable(const AReason: string);
     { 换绑 Home / 换列表后作废预览缓存（预览按 AHome 现取） }
     procedure InvalidatePreview;
     procedure RefreshPreview(const AHome: string);
     procedure RebuildLowerCache;
-    procedure RebuildFilter;
+    { S26：按过滤串重建 filtered 下标映射；无匹配时 clamp 选中到 0。
+      映射构造单源见 session.picker（TuiPickerFilteredIndices 纯构造）；
+      本方法仅持锁执行（武装解除 + 小写列失步自愈 + 整体赋回 + 选中钳制）。
+      AKeepSel：过滤串变化时按当前选中会话 Id 锚定（opencode/grok-build
+      同款；仅键路过滤用——结构性重载/删除后由 Index 钳制收敛）。 }
+    procedure RebuildFilter(AKeepSel: Boolean = False);
 
     { ── 判据/派生 ── }
     function SelectedId: string;
@@ -240,6 +251,8 @@ procedure TPickerCtl.SetMetas(const AMetas: TSessionMetaArray;
 var
   LI: Integer;
 begin
+  FState^.Recent.Mode := rmRecent;
+  FState^.Recent.Hint := '';
   FPicker.Metas := AMetas;
   RebuildLowerCache;
   FState^.Recent.Filter := '';
@@ -268,6 +281,65 @@ begin
   SetLength(FPicker.PreviewLines, 0);
 end;
 
+{ P2-166 名册注入：与 SetMetas 同构，差别只在模式位/过滤口径/空库行为。
+  空库也置 Open=True——`/sessions` 是显式命令，静默不开等于无响应。 }
+procedure TPickerCtl.SetRoster(const AMetas: TSessionMetaArray;
+  const ANow, AHome: string);
+var
+  LI, LC: Integer;
+begin
+  FState^.Recent.Mode := rmRoster;
+  FState^.Recent.Hint := '';
+  FPicker.Metas := AMetas;
+  RebuildLowerCache;
+  FState^.Recent.Filter := '';
+  FPicker.NowIso := ANow;
+  FPicker.ScrollTop := 0;
+  { 当前会话优先预选（名册里一眼看到「我在这」）；否则同 /resume 口径
+    选第一个非空会话（新开的空会话无恢复价值）。 }
+  LC := -1;
+  for LI := 0 to System.Length(FPicker.Metas) - 1 do
+    if (FPicker.Metas[LI].Id <> '') and
+      (FPicker.Metas[LI].Id = FState^.Status.SessionId) then
+    begin
+      LC := LI;
+      Break;
+    end;
+  if LC < 0 then
+    for LI := 0 to System.Length(FPicker.Metas) - 1 do
+      if FPicker.Metas[LI].MessageCount > 0 then
+      begin
+        LC := LI;
+        Break;
+      end;
+  if LC < 0 then
+    LC := 0;
+  FState^.Recent.Sel := LC;
+  FState^.Recent.Open := True;
+  RebuildFilter;
+  FPicker.PreviewId := '';
+  RefreshPreview(AHome);
+end;
+
+{ P2-166 fail-soft：快照口缺席/抛异常时不留白屏，也不落回新会话；
+  清空数据面并给一句原因，Esc 可正常关闭。 }
+procedure TPickerCtl.SetRosterUnavailable(const AReason: string);
+begin
+  FState^.Recent.Mode := rmRoster;
+  FState^.Recent.Filter := '';
+  FState^.Recent.Sel := 0;
+  FState^.Recent.Hint := AReason;
+  FState^.Recent.Open := True;
+  FPicker.Metas := nil;
+  FPicker.Filtered := nil;
+  FPicker.LowerIds := nil;
+  FPicker.LowerTitles := nil;
+  FPicker.ScrollTop := 0;
+  FPicker.NowIso := '';
+  FPicker.PreviewId := '';
+  SetLength(FPicker.PreviewLines, 0);
+end;
+
 { 小写列缓存重建单源见 session.picker（纯构造整体赋回）。 }
 procedure TPickerCtl.RebuildLowerCache;
 begin
@@ -277,19 +349,39 @@ end;
 { S26：按过滤串重建 filtered 下标映射；无匹配时 clamp 选中到 0。
   映射构造单源见 session.picker（TuiPickerFilteredIndices 纯构造）；
   本方法仅持锁执行（武装解除 + 小写列失步自愈 + 整体赋回 + 选中钳制）。 }
-procedure TPickerCtl.RebuildFilter;
+procedure TPickerCtl.RebuildFilter(AKeepSel: Boolean);
 var
-  LN: Integer;
+  LN, LI: Integer;
+  LKeepId: string;
 begin
   { K62 武装解除单源见 session.picker（Disarm 纯面：清武装+清瞬态提示）。 }
   SessionPickerDisarm(FPicker);
+  LKeepId := '';
+  if AKeepSel and (FState^.Recent.Sel >= 0) and
+    (FState^.Recent.Sel < System.Length(FPicker.Filtered)) then
+    LKeepId := FPicker.Metas[FPicker.Filtered[FState^.Recent.Sel]].Id;
   { 小写列失步自愈（等长不变量；异常路径重建后继续） }
   if System.Length(FPicker.LowerIds) <> System.Length(FPicker.Metas) then
     RebuildLowerCache;
-  FPicker.Filtered := TuiPickerFilteredIndices(FPicker.LowerIds,
-    FPicker.LowerTitles, LowerCase(FState^.Recent.Filter));
+  if FState^.Recent.Mode = rmRoster then
+    FPicker.Filtered := TuiRosterFilteredIndices(FPicker.LowerIds,
+      LowerCase(FState^.Recent.Filter))
+  else
+    FPicker.Filtered := TuiPickerFilteredIndices(FPicker.LowerIds,
+      FPicker.LowerTitles, LowerCase(FState^.Recent.Filter));
   LN := System.Length(FPicker.Filtered);
-  if FState^.Recent.Sel >= LN then
+  if AKeepSel then
+  begin
+    FState^.Recent.Sel := 0;
+    if LKeepId <> '' then
+      for LI := 0 to LN - 1 do
+        if FPicker.Metas[FPicker.Filtered[LI]].Id = LKeepId then
+        begin
+          FState^.Recent.Sel := LI;
+          Break;
+        end;
+  end
+  else if (FState^.Recent.Sel < 0) or (FState^.Recent.Sel >= LN) then
     FState^.Recent.Sel := 0;
 end;
 
@@ -414,6 +506,13 @@ procedure TPickerCtl.EnsureVisible;
 var
   LTotal, LSelRow: Integer;
 begin
+  if FState^.Recent.Mode = rmRoster then
+  begin
+    { 名册是平坦列表（无组头行）：显示行号 = 选中下标。 }
+    FPicker.ScrollTop := TuiPickerFollowTop(FPicker.ScrollTop,
+      System.Length(FPicker.Filtered), FState^.Recent.Sel);
+    Exit;
+  end;
   DisplayModel(LTotal, LSelRow);
   FPicker.ScrollTop := TuiPickerFollowTop(FPicker.ScrollTop, LTotal, LSelRow);
 end;
@@ -743,7 +842,8 @@ begin
     零 effect；此前这些路径不置 Result（Home/End 谎报 1），loop 按未定义
     计数消费 Fx（与 S39 NavigateRoot 同类崩溃机制）。 }
   case SessionPickerKeyOp(FState^.Recent.Open, AEv, FState^.Recent.Sel,
-    System.Length(FPicker.Filtered), FState^.Recent.Filter) of
+    System.Length(FPicker.Filtered), FState^.Recent.Filter,
+    FState^.Recent.Mode = rmRoster, FState^.Recent.Mode = rmRoster) of
     pkoPass:
       Exit(0);   { 域外 }
     pkoUp:
@@ -786,6 +886,17 @@ begin
       end;
     pkoEnter:
       begin
+        { P2-166：当前会话自身恢复 = 空转（左树 Enter 同义）：只关面板，
+          不产生切换 effect。 }
+        if FPicker.Metas[FPicker.Filtered[FState^.Recent.Sel]].Id =
+          FState^.Status.SessionId then
+        begin
+          if Assigned(FSetCopyHint) then
+            FSetCopyHint('sessions: 当前会话已在视图');
+          Result := ApplyMsg(TuiMsgSimple(taRecentClose), AEffects);
+          AHandled := True;
+          Exit;
+        end;
         Result := ApplyMsg(TuiMsgRecentAction(
           FPicker.Metas[FPicker.Filtered[FState^.Recent.Sel]].Id), AEffects);
         AHandled := True;
@@ -802,12 +913,21 @@ begin
         AHandled := True;
         Exit;
       end;
+    pkoFilterClear:
+      begin
+        { P2-166：名册 Esc 两段式第一段——清过滤串、保持面板打开。 }
+        FState^.Recent.Filter := '';
+        RebuildFilter(True);
+        RefreshPreview(AHome);
+        AHandled := True;
+        Exit(0);
+      end;
     pkoFilterBackspace:
       begin
         { S26：删过滤尾字符单源见 session.picker（FilterBackspace 纯面；
           空串删尾 no-op，关闭判定不在此）。 }
         SessionPickerFilterBackspace(FState^.Recent.Filter);
-        RebuildFilter;
+        RebuildFilter(True);
         RefreshPreview(AHome);
         AHandled := True;
         Exit(0);
@@ -818,7 +938,7 @@ begin
           空格保留；控制符忽略由决策侧守）。 }
         SessionPickerFilterAppend(FState^.Recent.Filter,
           UTF8EncodeToStr(AEv.Ch));
-        RebuildFilter;
+        RebuildFilter(True);
         RefreshPreview(AHome);
         AHandled := True;
         Exit(0);
@@ -855,12 +975,18 @@ end;
 
 procedure TPickerCtl.Render(ABuf: TBuffer; const ALayout: TSessionLayout);
 begin
-  { 整块单源见 session.view（RecentPickerRender 纯编排；与旧内联逐字节一致；
+  { 整块单源见 session.view（RecentPickerRender / RosterRender 纯编排；
     分组基准经 NowIso 注入，与旧 GroupOf 同源）。 }
-  SessionViewRecentPickerRender(ABuf, ALayout, FPicker, FState^.Recent,
-    NowIso, string(FRenameEditor.Content),
-    FRenameMode, FRenameTarget, FRenameFailHint,
-    FMoveMode, FMoveTarget, FMoveFailHint, FMoveWithChanges, FTheme);
+  if FState^.Recent.Mode = rmRoster then
+  begin
+    FPicker.CurrentId := FState^.Status.SessionId;
+    SessionViewRosterRender(ABuf, ALayout, FPicker, FState^.Recent, FTheme)
+  end
+  else
+    SessionViewRecentPickerRender(ABuf, ALayout, FPicker, FState^.Recent,
+      NowIso, string(FRenameEditor.Content),
+      FRenameMode, FRenameTarget, FRenameFailHint,
+      FMoveMode, FMoveTarget, FMoveFailHint, FMoveWithChanges, FTheme);
 end;
 
 end.

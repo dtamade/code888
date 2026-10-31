@@ -811,6 +811,11 @@ type
       刀 62：ANow = 分组基准时刻（'' = 实现内现取 core time） }
     procedure SetRecentPicker(const AMetas: TSessionMetaArray;
       const ANow: string = '');
+    { P2-166 会话名册（只读）：注入与 /resume 同源快照；空表也打开
+      （空态由渲染面给）。fail-soft 入口供 loop 在 ListRecent 缺席/异常时用。 }
+    procedure SetRoster(const AMetas: TSessionMetaArray;
+      const ANow: string = '');
+    procedure SetRosterUnavailable(const AReason: string);
     procedure RenderRecentPicker(ABuf: TBuffer; const ALayout: TSessionLayout);
     procedure RebuildPickerFilter;  { S26 按 RecentFilter 重建 filtered 映射 }
     { S45d 抽屉窄口转发：以下转发到 `code888.tui.session.pickerctl`
@@ -2001,6 +2006,17 @@ procedure TuiSession.SetRecentPicker(const AMetas: TSessionMetaArray;
   const ANow: string);
 begin
   FPickerCtl.SetMetas(AMetas, ANow, FSessionHome);
+end;
+
+procedure TuiSession.SetRoster(const AMetas: TSessionMetaArray;
+  const ANow: string);
+begin
+  FPickerCtl.SetRoster(AMetas, ANow, FSessionHome);
+end;
+
+procedure TuiSession.SetRosterUnavailable(const AReason: string);
+begin
+  FPickerCtl.SetRosterUnavailable(AReason);
 end;
 
 { S26：按过滤串重建 filtered 下标映射；无匹配时 clamp 选中到 0。
