@@ -4,6 +4,9 @@
 > 契约见 `docs/tui/CONTRACT.md` §53；实测见本文 §5。
 > 范围：M13 TUI 编辑器（右栏编辑页）的编辑智能面。渲染/高亮/键路基础见
 > `docs/tui/CONTRACT.md` §E1.5/§52、`docs/tui/PERFORMANCE.md` §4.4。
+>
+> 后续：E6-A（2026-10-31，R881）已按 D3 预留接入第三来源 `eckSnippet`
+> （片段模板），并同批落地自动括号配对；实现、不变量与边界见 CONTRACT §57。
 
 ## 0. 需求
 

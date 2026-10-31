@@ -3434,6 +3434,121 @@ slash 表落 `sgSession`（图标 `☷`，描述「会话名册」），表/枚�
 - 过滤仅匹配 Id，不匹配标题/摘要。
 - fail-soft 只开面板给原因，不提供重试键；Esc 关闭后可再次执行 `/sessions`。
 
+## 57. E6-A 编辑器片段补全与自动括号配对（2026-10-31 落地；§56 后追加，只增不改旧节）
+
+> 范围：右栏编辑页 app-only 增量，承 E5 纯引擎。改 `code888.tui.editor.complete`
+> （第三候选源 + `Body`/`CaretOffset`）、`code888.tui.editor.filestate`（自动配对
+> 决策与写入）、`code888.tui.session.editor`（来源标签/抑制词）。不改 core，
+> 不新增轮询/线程。本节**取代 §53 B 的 `TEditorCompletionKind` 两值枚举**与
+> §53 C.8 的右列 detail 两值清单；§53 其余不变量继续有效。
+
+**A. 三仓对照与取舍（design-conventions §0.3）**
+
+| 仓 | 观察 | 本仓取舍 |
+|---|---|---|
+| `~/projects/codex` | TUI 的括号能力集中在 vim 文本对象/动作层（读向移动与选择），提交路径是 bracketed paste 原文透传；无插入级自动配对，也无内置 snippet 模板 | **借鉴**：光标相对决策（已配对时只移动，不写 buffer）；**拒绝**：文本对象动作面（编辑页已有 core 选区/词移动，不另造第二套 motion） |
+| `~/projects/opencode` | prompt/editor 输入面只处理 bracketed paste 与按键路由，未见插入级自动闭符或模板插入 | **拒绝**：不做异步/AI 片段源；沿用 E5「单活跃弹层 + 快照过滤」，只加静态模板表 |
+| `~/projects/grok-build` | `completion_dropdown` 的标签/描述两列与固定可见行；粘贴按原文进入；无自动闭符 | **借鉴**：右列来源标签（新增 `片段`）；**拒绝**：ghost text/AI 建议与多行预览（编辑页零 IO） |
+
+结论：三仓均无「插入级自动配对 + 内置 snippet 模板」可直接照搬；本仓按
+E5 既有弹层契约扩展第三来源，自动配对用一次性纯决策 + 单写入实现，跨行
+词法状态机明确不做（见 D 已知边界）。
+
+**B. 片段源（`code888.tui.editor.complete`）**
+
+```pascal
+TEditorCompletionKind = (eckKeyword, eckBuffer, eckSnippet);
+TEditorCompletionEntry = record
+  Text: string;         { 弹层标签/匹配串；片段为单行标签 }
+  Detail: string;
+  Kind: TEditorCompletionKind;
+  Body: string;         { 片段插入体；非片段为空 }
+  CaretOffset: Integer; { 接受后 caret 相对插入体起点字节偏移；越界回退末尾 }
+end;
+```
+
+- 内置 4 条 Pascal 模板：`if … then`、`for … do`、`while … do`、
+  `procedure …`；Body 为多行骨架，CaretOffset 指首个 `do`/`then`/名后空位
+  （依次 3/4/6/10）。
+- 排序：关键字（rank 0）> 片段（rank 1）> 缓冲词（rank 2），层内仍按
+  `EditorCompletionScore` 降序、短标签优先、字典序；上限仍为
+  `CODE888_TUI_EDIT_COMPLETE_MAX`。
+- 去重键为 `(Text, Kind)`：同名关键字与片段各留一份；缓冲区里出现模板标签
+  也不会吞掉片段。
+- 接受：`EditorCompletionApply` 选 `Body`/`CaretOffset`（空 Body 拒绝），
+  页侧仍走 `TEditorFile.ApplyText` 整文替换，**单撤销步**。
+- **不做 Tab stop 跳转**：一次插入模板全文，caret 落首个占位点，其余位置由
+  用户继续输入；避免在 core 外新增第二套占位符状态机。
+- 抑制词取触发前缀（`FCompPrefix` 小写），不取含模板尾巴的展示标签，保证
+  接受后同前缀不再自动重开。
+
+**C. 自动括号配对（`code888.tui.editor.filestate`）**
+
+纯决策面：
+
+```pascal
+TEditorPairKind = (epkNone, epkPair, epkWrap, epkSkip);
+TEditorPairPlan = record Kind; Text: string; CaretDelta: Integer; end;
+
+EditorPairTrigger(ACh): Boolean
+EditorAutoPairPlan(ACh, ASelected, AInLiteral, ANext): TEditorPairPlan
+EditorBackspacePair(ALeft, ARight): Boolean
+EditorLineInLiteral(ALinePrefix): Boolean
+```
+
+- 触发字符仅 ASCII `(` `[` `{` `'` `"`；映射同型闭符。非触发字符不付行前缀
+  拷贝成本（`KeyOp` 先判 `EditorPairTrigger`）。
+- 决策顺序：字面量内 → 选区内 → 紧邻同类闭符 → Pascal `(*` 起手 → 成对。
+  1. 字面量内：只有 `ANext` 恰为同类闭符时 `epkSkip`（关闭引号），其余按普通
+     字符输入；
+  2. 选区非空：`epkWrap`，`Text = 开符 + 选文 + 闭符`，caret 落闭符后；
+  3. `ANext = 闭符`：`epkSkip`，caret 右移一字节，零内容变更、不置脏；
+  4. `(` 且 `ANext = '*'`：不配对，保证 Pascal `(*` 注释可输入；
+  5. 其余：`epkPair`，`Text = 开符 + 闭符`，caret 居中。
+- 字面量判定 `EditorLineInLiteral` 与补全自动开面**同源**：单行启发式识别
+  `//`、`{ }`、`(* *)` 与单引号串（`''` 转义）；只做行前缀扫描，无状态。
+- 写入：成对/包裹经 `PasteAtCaret` 一次写入（core 单撤销步）后 `MoveTo`；
+  跳过只 `MoveTo`；空对退格经 `EditRange` 一次删两字节（单撤销步）。有选区、
+  只读、非空对时退格交回 core 原语义。
+- 只读面：不写 buffer，落统一 `EditorReadOnlyEditNote`（页级只读闸在键路更早
+  处已拦截，本层为防御性兜底）。
+
+**D. 已知边界**
+
+- 跨行块注释不追踪：`{`/`(*` 未闭合跨到下一行后，后一行前缀按正常代码判定，
+  可能多配一次；不会写到 buffer 之外。
+- 粘贴为原文透传，不触发自动配对；只有直接键入触发。
+- 引号配对按「同类闭符即跳过」：Pascal 串内连续打两个引号表达转义时，第二次
+  会跳过一个闭引号而非插入两个；接受该交互简化，必要时可先删后输。
+- 退格只删**完全同型**空对（`()`/`[]`/`{}`/`''`/`""`）；异型相邻交 core。
+- 仅 ASCII 括号/引号；全角括号与非 ASCII 引号不配对。
+- 片段表为 Pascal 语言族静态表，不按文件语言切换；模板内占位符不做导航。
+
+**E. 门测与证据**
+
+- `test_editor` 75：新增 `editor snippet pure/page (E6-A)`、
+  `editor auto-pair pure (E6-A)`、`filestate auto pair (E6-A)`；覆盖成对/
+  跳过/包裹/字面量/`(*`/空对退格/只读/单撤销/跨行注释已知边界。
+- `test_tui_session` 238、`test_complete` 25 复跑全绿；补全既有页测改为
+  「关键字 + 片段」两候选并保持 Tab 接受 `procedure` 的断言。
+- E5 性能探针 `e5t4_completion_perf_probe`：auto-open p50 1373µs（预算
+  1500）、filter p50 136µs（预算 300）、closed-key 0µs（预算 10），PASS；
+  `editor_probe --type` p50 364µs / p99 535µs，jank 门 PASS。
+- 静态门：`check-modules` edges=2815、`check-duplication`、`docs-check`
+  （ttest_entries=3434）、`check-core`（132 能力 missing 0）全绿。
+- 收尾门：`check-tui-snapshots` **59/59**、`check-tui-pty` **59/59**、
+  `FULL=1 make test` **72 套件 3427/0/6 rc=0**（`ttest_entries=3434`；
+  6 = `test_http` DEFERRED）；`make code888` 强制重建绿（136 行，12.2 MB）。
+
+**F. 复用说明**
+
+- `EditorLineInLiteral` 同时服务补全自动开面与自动配对，禁止页侧另写行内
+  字面量判定；`EditorAutoPairPlan` 是唯一配对决策，UI/键路只消费计划。
+- 新增片段：在 `kSnippetLabels/Bodies/Carets` 同步加一条并保持三数组等长；
+  新增语言族应扩成按 `TLangId` 选表，而不是在页侧分支。
+- 新增配对字符：只改 `EditorPairTrigger` 映射与 `EditorBackspacePair` 判据，
+  写入仍走单次 `PasteAtCaret` / `EditRange`。
+
 ---
 
 本文件作为 tui 层稳定契约。

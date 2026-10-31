@@ -1,6 +1,6 @@
 # TUI 四方向分波计划（2026-10-30 起）
 
-> 状态：**W1、W2 已完成并合入 main（全门绿）**。排期单源 = 本文件；条目定义：P2-161/165/166 见
+> 状态：**W1、W2 已完成并合入 main（全门绿）；W3 已完成待合入**。排期单源 = 本文件；条目定义：P2-161/165/166 见
 > `docs/plans/ROADMAP.md` §3「P2 回收立项」，E6 为本轮新立项。
 > 节奏：一次一刀；每刀独立 worktree、独立验收；app-only 先行，core 相关后置。
 > 合并：每波全门绿后提交分支，**合并 main 待用户统一确认**（可一次批准多波）。
@@ -123,6 +123,28 @@ fail-soft；快照（roster 帧）。
 **门测**：纯函数边界（已配对不重复、选中包裹、空对退格、只读拒绝）；
 页级（弹层接受、撤销一步）；性能门不退化（E5 探针复跑）。
 
+**落地（2026-10-31，R881，分支 `feat/tui-editor-snippet-w3-20261031`）**
+
+- 片段源：`TEditorCompletionKind` 增 `eckSnippet`；条目增 `Body`/`CaretOffset`；
+  内置 4 条 Pascal 模板（if/for/while/procedure），排序关键字 > 片段 > 缓冲词，
+  去重键 `(Text, Kind)`，上限仍 200。接受走 `ApplyText` 整文替换（单撤销步），
+  caret 落首个占位点；**不做 Tab stop 跳转**。抑制词取触发前缀。
+- 自动配对：纯决策 `EditorPairTrigger` / `EditorAutoPairPlan` /
+  `EditorBackspacePair` / `EditorLineInLiteral` + 文件面 `AutoPairAtCaret` /
+  `BackspacePairAtCaret`。触发仅 ASCII `( [ { ' "`；紧邻同类闭符只跳过；
+  选区包裹；字面量内只跳同类闭符；`(*` 起手不补 `)`；成对/包裹经
+  `PasteAtCaret`、空对退格经 `EditRange`，均单撤销步。跨行块注释不追踪
+  （已知边界，换行后可能多配一次）。
+- 接线：`session.editor` 弹层右列来源增 `片段`；补全自动开面与配对共用
+  `EditorLineInLiteral` 单行启发式；粘贴仍原文透传不配对。
+- 证据：`test_editor` 75（新增 4 条 E6-A 腿）、`test_tui_session` 238、
+  `test_complete` 25；E5 探针 auto-open p50 1373µs / filter 136µs /
+  closed-key 0µs PASS；`editor_probe --type` p50 364µs / p99 535µs PASS；
+  静态门 `check-modules` edges=2815 / `check-duplication` / `docs-check`
+  （ttest_entries=3434）/ `check-core`（132 能力）全绿；收尾快照 **59/59**、
+  PTY **59/59**、`FULL=1 make test` **72 套件 3427/0/6 rc=0**、`make code888`
+  强制重建绿。详见 `progress.md` R881；契约见 CONTRACT §57。
+
 ## 5. W4 — P2-161 UDS 事件流长连接
 
 **目标**：server 事件流端点 + TUI 非阻塞单帧消费：首帧快照、心跳、256 条回放、
@@ -183,7 +205,7 @@ app 折叠控制面（gutter/键/持久化文件）。渲染热路径仍走 `TRo
 |---|---|---|---|---|
 | W1 | P2-165 主题选择器 | 完成（main `b0ae8e02`） | R879 | `feat/tui-theme-picker-landing-20261030` |
 | W2 | P2-166 会话 roster | 完成（main `03739452`） | R880 | `feat/tui-session-roster-w2-20261030` |
-| W3 | E6-A snippet + 自动配对 | 未开始 | — | — |
+| W3 | E6-A snippet + 自动配对 | 完成（分支 `feat/tui-editor-snippet-w3-20261031`，待合入） | R881 | `feat/tui-editor-snippet-w3-20261031` |
 | W4 | P2-161 UDS 长连接 | 未开始 | — | — |
 | W5 | E6-B 多光标（core） | 未开始 | — | — |
 | W6 | E6-C 折叠（core） | 未开始 | — | — |

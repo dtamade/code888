@@ -14,9 +14,9 @@ unit code888.tui.editor.complete;
   与固定可见行取 grok-build `completion_dropdown.rs` 的
   replace_range/MAX_VISIBLE_ROWS。
 
-  复用说明：Pascal 关键字表 + 缓冲区标识符两源；评分/排序/过滤/写出
-  全部集中本单元，UI 不写第二套匹配器。后续 LSP/snippet 源只扩
-  `TEditorCompletionKind` 与候选注入，不改编辑页键路/渲染契约。 }
+  复用说明：Pascal 关键字表 + 缓冲区标识符 + E6-A 内置片段表三源；评分/
+  排序/过滤/写出全部集中本单元，UI 不写第二套匹配器。片段不做 Tab 跳转：
+  接受时一次插入模板全文，caret 落在模板内首个占位点（顺序插入简化）。 }
 
 {$mode objfpc}{$H+}
 
@@ -36,13 +36,15 @@ const
   CODE888_TUI_EDIT_SIGNATURE_MAX = 160;
 
 type
-  { 候选来源：本刀只有关键字与缓冲区词；LSP/snippet 后续加枚举位。 }
-  TEditorCompletionKind = (eckKeyword, eckBuffer);
+  { 候选来源：本刀既有关键字与缓冲区词，E6-A 增片段（纯表）。 }
+  TEditorCompletionKind = (eckKeyword, eckBuffer, eckSnippet);
 
   TEditorCompletionEntry = record
-    Text: string;
+    Text: string;        { 弹层展示与匹配标签；片段为单行标签 }
     Detail: string;
     Kind: TEditorCompletionKind;
+    Body: string;        { 片段插入体；非片段为空 = 用 Text }
+    CaretOffset: Integer; { 片段插入后 caret 相对插入体起点的字节偏移；<0 = 末尾 }
   end;
   TEditorCompletionEntryArray = array of TEditorCompletionEntry;
 
@@ -66,9 +68,9 @@ function EditorCompletionTokenAt(const AText: string;
   长度 ≥2 的子序列模糊匹配；不匹配 = -1。分数只用于排序，无持久语义。 }
 function EditorCompletionScore(const ACandidate, APrefix: string): Integer;
 
-{ 收集候选（关键字 + 缓冲区词）：只扫 caret 附近 ≤SCAN 字节并向行边界
-  对齐；同一标识符大小写不敏感去重；结果为评分降序、关键字优先、
-  短词优先、字典序，最多 AMax 条（≤0 用缺省上限）。 }
+{ 收集候选（关键字 + 缓冲区词 + 片段）：只扫 caret 附近 ≤SCAN 字节并向行边界
+  对齐；同一标识符大小写不敏感去重；结果为评分降序、关键字优先、片段次之、
+  缓冲词最后，短标签优先、字典序，最多 AMax 条（≤0 用缺省上限）。 }
 procedure EditorCompletionCollect(const AText, APrefix: string; ACaret,
   AMax: Integer; out AEntries: TEditorCompletionEntryArray);
 
@@ -78,8 +80,9 @@ procedure EditorCompletionFilter(const ASource: TEditorCompletionEntryArray;
   const APrefix: string; AMax: Integer;
   var AEntries: TEditorCompletionEntryArray);
 
-{ 接受候选：把 token 区间替换为候选文本；返回新全文与 caret（单撤销步由
-  调用方 `ReplaceContent` 落）。越界 token 返回 False。`ANewText` 必须是
+{ 接受候选：把 token 区间替换为候选文本；片段用 Body 并落到 CaretOffset
+  （越界/空 Body 回退末尾）；返回新全文与 caret（单撤销步由调用方
+  `ReplaceContent` 落）。越界 token 返回 False。`ANewText` 必须是
   与 `AText` 不同的变量（out 参数在入口先终结，别名会丢输入）。 }
 function EditorCompletionApply(const AText: string;
   const AToken: TEditorCompletionToken; const AEntry: TEditorCompletionEntry;
@@ -118,6 +121,20 @@ const
     'to', 'true', 'try', 'type', 'unit', 'until', 'uses', 'var', 'while',
     'with', 'xor', 'integer', 'int64', 'longint', 'boolean', 'byte', 'word',
     'cardinal', 'qword', 'single', 'double', 'extended', 'char', 'ansistring');
+
+const
+  { E6-A 内置片段（Pascal 语言族）：标签单行展示/匹配，Body 为插入体，
+    CaretOffset 为接受后 caret 相对 Body 起点的字节偏移（首个占位点）。
+    不做 Tab stop 跳转；与关键字同前缀时关键字优先。 }
+  kSnippetN = 4;
+  kSnippetLabels: array[0..kSnippetN - 1] of string = (
+    'if … then', 'for … do', 'while … do', 'procedure …');
+  kSnippetBodies: array[0..kSnippetN - 1] of string = (
+    'if  then'#10'begin'#10'  '#10'end;',
+    'for  do'#10'begin'#10'  '#10'end;',
+    'while  do'#10'begin'#10'  '#10'end;',
+    'procedure '#10'begin'#10'  '#10'end;');
+  kSnippetCarets: array[0..kSnippetN - 1] of Integer = (3, 4, 6, 10);
 
 type
   TCand = record
@@ -319,11 +336,22 @@ end;
 function Better(const A, B: TCand): Boolean;
 var
   LCmp: Integer;
+
+  function KindRank(AKind: TEditorCompletionKind): Integer; inline;
+  begin
+    case AKind of
+      eckKeyword: Result := 0;
+      eckSnippet: Result := 1;
+    else
+      Result := 2;
+    end;
+  end;
+
 begin
   if A.Score <> B.Score then
     Exit(A.Score > B.Score);
   if A.Entry.Kind <> B.Entry.Kind then
-    Exit(A.Entry.Kind = eckKeyword);
+    Exit(KindRank(A.Entry.Kind) < KindRank(B.Entry.Kind));
   if System.Length(A.Entry.Text) <> System.Length(B.Entry.Text) then
     Exit(System.Length(A.Entry.Text) < System.Length(B.Entry.Text));
   LCmp := CiCompare(A.Entry.Text, B.Entry.Text);
@@ -449,6 +477,8 @@ begin
   A[AN].Entry.Text := AText;
   A[AN].Entry.Detail := ADetail;
   A[AN].Entry.Kind := AKind;
+  A[AN].Entry.Body := '';
+  A[AN].Entry.CaretOffset := 0;
   A[AN].Score := AScore;
   Inc(AN);
 end;
@@ -462,11 +492,12 @@ begin
   if AN <= 0 then
     Exit;
   SortCands(A, 0, AN - 1);
-  { 排序后同文本必然相邻：先压实去重再截断。长窗口下 `WordSetAdd` 表满
-    只保上限不保精度（见其注记），此处兜底，避免重复词挤占前 AMax 名额。 }
+  { 排序后同文本同来源必然相邻：先压实去重再截断。长窗口下 `WordSetAdd`
+    表满只保上限不保精度（见其注记），此处兜底，避免重复词挤占前 AMax 名额。 }
   LKeep := 1;
   for LI := 1 to AN - 1 do
-    if A[LI].Entry.Text <> A[LKeep - 1].Entry.Text then
+    if (A[LI].Entry.Text <> A[LKeep - 1].Entry.Text) or
+      (A[LI].Entry.Kind <> A[LKeep - 1].Entry.Kind) then
     begin
       if LKeep <> LI then
         A[LKeep] := A[LI];
@@ -527,6 +558,17 @@ begin
     LScore := EditorCompletionScore(kKeywords[LI], APrefix);
     if LScore >= 0 then
       AppendCand(LCand, LN, kKeywords[LI], 'kw', eckKeyword, LScore);
+  end;
+  { E6-A：片段标签参与同一评分/排序；Body 只在接受时使用。 }
+  for LI := 0 to kSnippetN - 1 do
+  begin
+    LScore := EditorCompletionScore(kSnippetLabels[LI], APrefix);
+    if LScore >= 0 then
+    begin
+      AppendCand(LCand, LN, kSnippetLabels[LI], 'snip', eckSnippet, LScore);
+      LCand[LN - 1].Entry.Body := kSnippetBodies[LI];
+      LCand[LN - 1].Entry.CaretOffset := kSnippetCarets[LI];
+    end;
   end;
   WordSetInit(LSet, 4096);
   { 关键字先入去重集：缓冲区里出现的 `procedure` 等词不再作为第二候选。 }
@@ -618,7 +660,8 @@ function EditorCompletionApply(const AText: string;
   const AToken: TEditorCompletionToken; const AEntry: TEditorCompletionEntry;
   out ANewText: string; out ANewCaret: Integer): Boolean;
 var
-  LLen: Integer;
+  LLen, LOff: Integer;
+  LIns: string;
 begin
   ANewText := AText;
   ANewCaret := 0;
@@ -626,9 +669,23 @@ begin
   if (AToken.Start < 0) or (AToken.Len < 0) or
     (AToken.Start + AToken.Len > LLen) then
     Exit(False);
-  ANewText := System.Copy(AText, 1, AToken.Start) + AEntry.Text +
+  if AEntry.Kind = eckSnippet then
+  begin
+    LIns := AEntry.Body;
+    if LIns = '' then
+      Exit(False);
+    LOff := AEntry.CaretOffset;
+    if (LOff < 0) or (LOff > System.Length(LIns)) then
+      LOff := System.Length(LIns);
+  end
+  else
+  begin
+    LIns := AEntry.Text;
+    LOff := System.Length(LIns);
+  end;
+  ANewText := System.Copy(AText, 1, AToken.Start) + LIns +
     System.Copy(AText, AToken.Start + AToken.Len + 1, LLen);
-  ANewCaret := AToken.Start + System.Length(AEntry.Text);
+  ANewCaret := AToken.Start + LOff;
   Result := True;
 end;
 

@@ -4918,7 +4918,8 @@ begin
     Ctl.KeyOp(KeyCharEvent(Ord('c'), []).Key, LEffects, LHandled);
     CheckTrue(Ctl.CompletionOpen(), 'popup survives narrowing');
     CheckTrue(Ctl.CompletionText() = 'procedure', 'narrowed to procedure');
-    CheckEqual(Int64(1), Int64(Ctl.CompletionCount()), 'single candidate');
+    CheckEqual(Int64(2), Int64(Ctl.CompletionCount()),
+      'keyword + snippet candidates');
     { ② 渲染：贴 caret 的框 + 选中行焦点底 + 页脚键提示 }
     Ctl.Render(LB, L);
     CheckTrue(Pos('procedure', RowAsString(LB, 3)) > 0,
@@ -5053,7 +5054,16 @@ begin
   CheckTrue(System.Length(E) >= 2, 'collect returns candidates');
   CheckEqual('for', E[0].Text, 'keyword before buffer word');
   CheckTrue(E[0].Kind = eckKeyword, 'first kind keyword');
-  CheckTrue(E[1].Kind = eckBuffer, 'buffer word follows');
+  CheckTrue(E[1].Kind = eckSnippet, 'snippet follows keywords');
+  CheckEqual('for … do', E[1].Text, 'snippet label');
+  CheckEqual('for  do'#10'begin'#10'  '#10'end;', E[1].Body, 'snippet body');
+  CheckEqual(Int64(4), Int64(E[1].CaretOffset), 'snippet caret offset');
+  J := -1;
+  for I := 0 to System.Length(E) - 1 do
+    if E[I].Kind = eckBuffer then
+      J := I;
+  CheckTrue(J > 1, 'buffer word after snippets');
+  CheckEqual('Foo', E[J].Text, 'buffer word text');
   I := 0;
   EditorCompletionCollect(S, 'pr', System.Length(S), 0, E);
   for J := 0 to System.Length(E) - 1 do
@@ -5165,6 +5175,300 @@ begin
   CheckTrue(System.Pos('…', S) > 0, 'truncation marker kept');
 end;
 
+{ ── E6-A 片段纯面：第三来源（表）/同前缀排序/Body+caret/边界 ── }
+procedure TestEditorCompletionSnippetPure;
+var
+  E: TEditorCompletionEntryArray;
+  TK: TEditorCompletionToken;
+  S, OutS: string;
+  I, Cnt: Integer;
+begin
+  { ① 收集：'proc' 命中片段 procedure，标签单行、Body 多行、caret 占位 }
+  EditorCompletionCollect('', 'proc', 0, 0, E);
+  Cnt := 0;
+  for I := 0 to System.Length(E) - 1 do
+    if E[I].Kind = eckSnippet then
+      Inc(Cnt);
+  CheckEqual(Int64(1), Int64(Cnt), 'one snippet for proc');
+  I := 0;
+  while (I < System.Length(E)) and (E[I].Kind <> eckSnippet) do
+    Inc(I);
+  CheckTrue(I < System.Length(E), 'snippet candidate present');
+  CheckEqual('procedure …', E[I].Text, 'snippet label');
+  CheckEqual('procedure '#10'begin'#10'  '#10'end;', E[I].Body,
+    'snippet body');
+  CheckEqual(Int64(10), Int64(E[I].CaretOffset), 'snippet caret offset');
+
+  { ② 同前缀：关键字在前、片段次之（关键字优先排序保持不变） }
+  EditorCompletionCollect('', 'for', 0, 0, E);
+  CheckEqual('for', E[0].Text, 'keyword wins same prefix');
+  CheckTrue(E[0].Kind = eckKeyword, 'keyword kind first');
+  CheckTrue(E[1].Kind = eckSnippet, 'snippet second');
+  CheckEqual('for … do', E[1].Text, 'for snippet label');
+
+  { ③ 应用：token 区间换成 Body，caret 落首个占位点 }
+  S := 'x pr';
+  TK := EditorCompletionTokenAt(S, System.Length(S));
+  System.SetLength(E, 1);
+  E[0].Text := 'procedure …';
+  E[0].Detail := 'snip';
+  E[0].Kind := eckSnippet;
+  E[0].Body := 'procedure '#10'begin'#10'  '#10'end;';
+  E[0].CaretOffset := 10;
+  CheckTrue(EditorCompletionApply(S, TK, E[0], OutS, I), 'snippet apply');
+  CheckEqual('x procedure '#10'begin'#10'  '#10'end;', OutS, 'body inserted');
+  CheckEqual(Int64(12), Int64(I), 'caret at body offset from token start');
+
+  { ④ 边界：空 Body 拒绝；caret 偏移越界回退 Body 末尾 }
+  E[0].Body := '';
+  CheckFalse(EditorCompletionApply(S, TK, E[0], OutS, I),
+    'empty snippet body rejected');
+  E[0].Body := 'ab';
+  E[0].CaretOffset := 99;
+  CheckTrue(EditorCompletionApply(S, TK, E[0], OutS, I),
+    'out-of-range caret accepted');
+  CheckEqual(Int64(4), Int64(I), 'caret clamped to body end');
+
+  { ⑤ 去重键含来源：关键字 'for' 与片段标签各留一份 }
+  EditorCompletionCollect('', 'for', 0, 0, E);
+  Cnt := 0;
+  for I := 0 to System.Length(E) - 1 do
+    if (E[I].Kind = eckKeyword) and (E[I].Text = 'for') then
+      Inc(Cnt);
+  CheckEqual(Int64(1), Int64(Cnt), 'keyword for kept once');
+  Cnt := 0;
+  for I := 0 to System.Length(E) - 1 do
+    if (E[I].Kind = eckSnippet) and (E[I].Text = 'for … do') then
+      Inc(Cnt);
+  CheckEqual(Int64(1), Int64(Cnt), 'snippet for kept once');
+end;
+
+{ ── E6-A 片段弹层面：来源标签 + 选中接受 + 单撤销步 ── }
+procedure TestEditorPageCompletionSnippet;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 12);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 12), TCell(CELL_EMPTY));
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl.Open('s1.txt', '', tfrOk, 0, False, True, '', LFail),
+      'snippet page opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('o'), []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.CompletionOpen(), 'fo opens popup');
+    CheckEqual('for', Ctl.CompletionText(), 'keyword row first');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('for … do', RowAsString(LB, 4)) > 0,
+      'snippet row visible');
+    CheckTrue(Pos('片', RowAsString(LB, 4)) > 0, 'snippet tag start');
+    CheckTrue(Pos('段', RowAsString(LB, 4)) > 0, 'snippet tag end');
+    Ctl.KeyOp(KeyCodeEvent(kcDown, []).Key, LEffects, LHandled);
+    CheckEqual('for … do', Ctl.CompletionText(), 'down selects snippet');
+    Ctl.KeyOp(KeyCodeEvent(kcTab, []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.Ed.EditorContent = 'for  do'#10'begin'#10'  '#10'end;',
+      'tab inserts snippet body');
+    CheckEqual(Int64(4), Int64(Ctl.Ed.CaretByte),
+      'caret at first placeholder');
+    CheckFalse(Ctl.CompletionOpen(), 'snippet accept closes popup');
+    Ctl.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckEqual('fo', Ctl.Ed.EditorContent, 'snippet accept is one undo step');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
+{ ── E6-A 自动配对纯面：触发/决策/空对/单行字面量启发式 ── }
+procedure TestEditorAutoPairPure;
+var
+  P: TEditorPairPlan;
+begin
+  { ① 触发字符集 }
+  CheckTrue(EditorPairTrigger('('), 'paren triggers');
+  CheckTrue(EditorPairTrigger('['), 'bracket triggers');
+  CheckTrue(EditorPairTrigger('{'), 'brace triggers');
+  CheckTrue(EditorPairTrigger(''''), 'single quote triggers');
+  CheckTrue(EditorPairTrigger('"'), 'double quote triggers');
+  CheckFalse(EditorPairTrigger(')'), 'closer does not trigger');
+  CheckFalse(EditorPairTrigger('a'), 'letter does not trigger');
+
+  { ② 成对 / 跳过 / 包裹 }
+  P := EditorAutoPairPlan('(', '', False, #0);
+  CheckTrue(P.Kind = epkPair, 'open paren pairs');
+  CheckEqual('()', P.Text, 'paren pair text');
+  CheckEqual(Int64(1), Int64(P.CaretDelta), 'paren caret inside');
+  P := EditorAutoPairPlan('(', '', False, ')');
+  CheckTrue(P.Kind = epkSkip, 'existing closer skips');
+  CheckEqual(Int64(1), Int64(P.CaretDelta), 'skip moves one byte');
+  P := EditorAutoPairPlan('[', 'abc', False, #0);
+  CheckTrue(P.Kind = epkWrap, 'selection wraps');
+  CheckEqual('[abc]', P.Text, 'wrap text');
+  CheckEqual(Int64(5), Int64(P.CaretDelta), 'wrap caret after closer');
+  P := EditorAutoPairPlan('{', '', False, #0);
+  CheckEqual('{}', P.Text, 'brace pair text');
+  P := EditorAutoPairPlan('''', '', False, #0);
+  CheckEqual('''''', P.Text, 'quote pair text');
+  P := EditorAutoPairPlan('"', '', False, #0);
+  CheckEqual('""', P.Text, 'double quote pair text');
+  P := EditorAutoPairPlan('x', '', False, #0);
+  CheckTrue(P.Kind = epkNone, 'unknown char no plan');
+
+  { ③ 字面量内：仅同类闭符跳过；Pascal 注释起手不补闭符 }
+  P := EditorAutoPairPlan('''', '', True, '''');
+  CheckTrue(P.Kind = epkSkip, 'literal closing quote skips');
+  P := EditorAutoPairPlan('''', '', True, 'x');
+  CheckTrue(P.Kind = epkNone, 'literal other char passes through');
+  P := EditorAutoPairPlan('(', '', True, #0);
+  CheckTrue(P.Kind = epkNone, 'literal paren passes through');
+  P := EditorAutoPairPlan('(', '', False, '*');
+  CheckTrue(P.Kind = epkNone, 'comment open paren not paired');
+
+  { ④ 空对退格判据 }
+  CheckTrue(EditorBackspacePair('(', ')'), 'paren pair deletes');
+  CheckTrue(EditorBackspacePair('[', ']'), 'bracket pair deletes');
+  CheckTrue(EditorBackspacePair('{', '}'), 'brace pair deletes');
+  CheckTrue(EditorBackspacePair('''', ''''), 'quote pair deletes');
+  CheckTrue(EditorBackspacePair('"', '"'), 'double quote pair deletes');
+  CheckFalse(EditorBackspacePair('(', ']'), 'mismatch does not delete');
+  CheckFalse(EditorBackspacePair('a', 'b'), 'plain chars do not delete');
+
+  { ⑤ 单行字面量：串/转义串/三类注释；闭串与空行不在内 }
+  CheckFalse(EditorLineInLiteral(''), 'empty line normal');
+  CheckFalse(EditorLineInLiteral('abc := 1'), 'code normal');
+  CheckTrue(EditorLineInLiteral('s := ''abc'), 'open string literal');
+  CheckFalse(EditorLineInLiteral('s := ''abc'''), 'closed string normal');
+  CheckTrue(EditorLineInLiteral('s := ''it''''s'), 'escaped quote stays open');
+  CheckTrue(EditorLineInLiteral('// note'), 'line comment literal');
+  CheckTrue(EditorLineInLiteral('x; { note'), 'brace comment literal');
+  CheckTrue(EditorLineInLiteral('x; (* note'), 'paren-star comment literal');
+end;
+
+{ ── E6-A 自动配对文件面：写入/跳过/包裹/退格/只读/边界 ── }
+procedure TestFilestateAutoPair;
+var
+  LEd: TEditorFile;
+begin
+  LEd := TEditorFile.Create;
+  try
+    { ① 空文成对：一次写入 + caret 居中 + 单撤销步 }
+    CheckTrue(LEd.Open('ap1.txt', '', lgPascal), 'pair file opens');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('('), []).Key) = ekoConsumed,
+      'paren consumed');
+    CheckEqual('()', LEd.EditorContent, 'paren pair inserted');
+    CheckEqual(Int64(1), Int64(LEd.Editor.CaretByte),
+      'caret between pair bytes');
+    CheckTrue(LEd.DirtyFlag = fdsDirty, 'pair dirties');
+    LEd.Editor.Undo;
+    CheckEqual('', LEd.EditorContent, 'pair is one undo step');
+    LEd.Close;
+
+    { ② 紧邻同类闭符：只跳过，零内容变更、不置脏 }
+    CheckTrue(LEd.Open('ap2.txt', ')', lgPascal), 'skip file opens');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('('), []).Key) = ekoConsumed,
+      'skip consumed');
+    CheckEqual(')', LEd.EditorContent, 'skip keeps buffer');
+    CheckEqual(Int64(1), Int64(LEd.Editor.CaretByte), 'caret after closer');
+    CheckTrue(LEd.DirtyFlag = fdsClean, 'skip stays clean');
+    LEd.Close;
+
+    { ③ 选区包裹：一次写入，caret 落闭符后，单撤销步 }
+    CheckTrue(LEd.Open('ap3.txt', 'abc', lgPascal), 'wrap file opens');
+    LEd.KeyOp(KeyCharEvent(Ord('a'), [kmCtrl]).Key);
+    CheckTrue(LEd.HasSelection, 'select all before wrap');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('['), []).Key) = ekoConsumed,
+      'wrap consumed');
+    CheckEqual('[abc]', LEd.EditorContent, 'selection wrapped');
+    CheckEqual(Int64(5), Int64(LEd.Editor.CaretByte), 'caret after wrapper');
+    LEd.Editor.Undo;
+    CheckEqual('abc', LEd.EditorContent, 'wrap is one undo step');
+    LEd.Close;
+
+    { ④ 引号：成对 → 空对退格一次删两字节；同类闭符跳过 }
+    CheckTrue(LEd.Open('ap4.txt', '', lgPascal), 'quote file opens');
+    LEd.KeyOp(KeyCharEvent(Ord(''''), []).Key);
+    CheckEqual('''''', LEd.EditorContent, 'quote pair inserted');
+    CheckEqual(Int64(1), Int64(LEd.Editor.CaretByte), 'caret inside quotes');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcBackspace, []).Key) = ekoConsumed,
+      'pair backspace consumed');
+    CheckEqual('', LEd.EditorContent, 'backspace removes empty pair');
+    LEd.Editor.Undo;
+    CheckEqual('''''', LEd.EditorContent, 'pair delete is one undo step');
+    LEd.Close;
+    CheckTrue(LEd.Open('ap5.txt', '''', lgPascal), 'closer file opens');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord(''''), []).Key) = ekoConsumed,
+      'quote skip consumed');
+    CheckEqual('''', LEd.EditorContent, 'quote skip keeps buffer');
+    CheckEqual(Int64(1), Int64(LEd.Editor.CaretByte), 'quote skip caret');
+    CheckTrue(LEd.DirtyFlag = fdsClean, 'quote skip stays clean');
+    LEd.Close;
+
+    { ⑤ 字面量内不配对：开串内 '(' 插入单字符；串内闭引号跳过 }
+    CheckTrue(LEd.Open('ap6.txt', 's := ''abc', lgPascal),
+      'literal file opens');
+    LEd.Editor.MoveTo(System.Length(LEd.EditorContent));
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('('), []).Key) = ekoConsumed,
+      'literal paren consumed');
+    CheckEqual('s := ''abc(', LEd.EditorContent,
+      'literal paren inserted alone');
+    LEd.Close;
+    CheckTrue(LEd.Open('ap7.txt', 's := ''abc''', lgPascal),
+      'closed string file opens');
+    LEd.Editor.MoveTo(9);                { 闭引号前 }
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord(''''), []).Key) = ekoConsumed,
+      'closing quote consumed');
+    CheckEqual('s := ''abc''', LEd.EditorContent, 'closing quote unchanged');
+    CheckEqual(Int64(10), Int64(LEd.Editor.CaretByte), 'caret past closer');
+    CheckTrue(LEd.DirtyFlag = fdsClean, 'closing quote stays clean');
+    LEd.Close;
+
+    { ⑥ 行注释内不配对；注释起手 `(*` 不补闭符 }
+    CheckTrue(LEd.Open('ap8.txt', '// x', lgPascal), 'comment file opens');
+    LEd.Editor.MoveTo(System.Length(LEd.EditorContent));
+    LEd.KeyOp(KeyCharEvent(Ord('('), []).Key);
+    CheckEqual('// x(', LEd.EditorContent, 'comment paren inserted alone');
+    LEd.Close;
+    CheckTrue(LEd.Open('ap9.txt', '*', lgPascal), 'star file opens');
+    LEd.KeyOp(KeyCharEvent(Ord('('), []).Key);
+    CheckEqual('(*', LEd.EditorContent, 'comment opener not paired');
+    LEd.Close;
+
+    { ⑦ 已知边界：跨行花括号注释不追踪（换行后按正常代码配对） }
+    CheckTrue(LEd.Open('ap10.txt', '{ '#10, lgPascal),
+      'cross-line comment opens');
+    LEd.Editor.MoveTo(System.Length(LEd.EditorContent));
+    LEd.KeyOp(KeyCharEvent(Ord('('), []).Key);
+    CheckEqual('{ '#10'()', LEd.EditorContent,
+      'cross-line brace not tracked (known limit)');
+    LEd.Close;
+
+    { ⑧ 只读面：配对与空对退格均拒写并落统一行文 }
+    CheckTrue(LEd.Open('ap11.txt', '()', lgPascal, feLf, False, True),
+      'read-only opens');
+    LEd.Editor.MoveTo(1);
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('('), []).Key) = ekoConsumed,
+      'read-only key consumed');
+    CheckEqual('()', LEd.EditorContent, 'read-only pair leaves buffer');
+    CheckEqual(EditorReadOnlyEditNote, LEd.NoteText, 'read-only pair note');
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcBackspace, []).Key) = ekoConsumed,
+      'read-only backspace consumed');
+    CheckEqual('()', LEd.EditorContent, 'read-only backspace leaves buffer');
+    CheckEqual(EditorReadOnlyEditNote, LEd.NoteText,
+      'read-only backspace note');
+    LEd.Close;
+  finally
+    LEd.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui editor (E-EDITOR)');
   T.Test('file open gate', @TestFileOpenGate);
@@ -5245,6 +5549,10 @@ begin
   T.Test('editor options render (E4)', @TestEditorOptionsRender);
   T.Test('editor completion pure (E5)', @TestEditorCompletionPure);
   T.Test('editor completion page (E5)', @TestEditorPageCompletion);
+  T.Test('editor snippet pure (E6-A)', @TestEditorCompletionSnippetPure);
+  T.Test('editor snippet page (E6-A)', @TestEditorPageCompletionSnippet);
+  T.Test('editor auto-pair pure (E6-A)', @TestEditorAutoPairPure);
+  T.Test('filestate auto pair (E6-A)', @TestFilestateAutoPair);
 
   if not T.Run then
     Halt(1);

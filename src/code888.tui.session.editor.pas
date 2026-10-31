@@ -268,7 +268,6 @@ type
       编辑器吞键后的唯一自动触发点。 }
     procedure CompClose;
     function CompTokenFromLine(out AText: string; out AStart: Integer): Boolean;
-    function CompInLiteral(const ALinePrefix: string): Boolean;
     procedure CompOpen(const APrefix: string; AManual: Boolean);
     procedure CompRefresh(const APrefix: string);
     procedure CompAfterEdit;
@@ -1082,49 +1081,10 @@ begin
   Result := True;
 end;
 
-{ 行前缀是否落在字符串/注释内（自动弹层的抑制判据）。单行口径：双斜线注释、
-  花括号注释、圆括号星号注释与单引号串；跨行块注释不追踪（最多多弹一次，
-  不误写 buffer）。 }
-function TEditorPageCtl.CompInLiteral(const ALinePrefix: string): Boolean;
-var
-  LI: Integer;
-  LQuote: Boolean;
-  LC: Char;
-begin
-  LQuote := False;
-  LI := 1;
-  while LI <= System.Length(ALinePrefix) do
-  begin
-    LC := ALinePrefix[LI];
-    if LQuote then
-    begin
-      if LC = '''' then
-      begin
-        if (LI < System.Length(ALinePrefix)) and
-          (ALinePrefix[LI + 1] = '''') then
-          Inc(LI)                        { Pascal 串内 '' = 一个引号 }
-        else
-          LQuote := False;
-      end;
-    end
-    else if LC = '''' then
-      LQuote := True
-    else if (LC = '/') and (LI < System.Length(ALinePrefix)) and
-      (ALinePrefix[LI + 1] = '/') then
-      Exit(True)
-    else if LC = '{' then
-      Exit(True)
-    else if (LC = '(') and (LI < System.Length(ALinePrefix)) and
-      (ALinePrefix[LI + 1] = '*') then
-      Exit(True);
-    Inc(LI);
-  end;
-  Result := LQuote;
-end;
-
 { 开弹层：源快照按当前内容世代一次建好（caret 附近帽内扫描），之后打字只
   过滤。AManual = Ctrl+Space（允许空前缀、清抑制词）；自动开要求前缀 ≥2、
-  非字面量、非抑制词。候选空即关（不画空框）。 }
+  不在抑制词回显、且行前缀不在字面量内（`EditorLineInLiteral` 单源）。
+  候选空即关（不画空框）。 }
 procedure TEditorPageCtl.CompOpen(const APrefix: string; AManual: Boolean);
 var
   LLine, LWin: string;
@@ -1146,7 +1106,7 @@ begin
       Exit;
     if (FCompSuppress <> '') and (LowerCase(APrefix) = FCompSuppress) then
       Exit;
-    if CompInLiteral(LLine) then
+    if EditorLineInLiteral(LLine) then
       Exit;
   end;
   if not LTok.Active then
@@ -1339,7 +1299,11 @@ begin
   LTok.Active := True;
   LTok.Start := FCompStart;
   LTok.Len := FCompLen;
-  FCompSuppress := LowerCase(LEntry.Text);
+  { 片段抑制词用触发前缀（展示标签含模板尾巴，用标签会漏抑制）。 }
+  if LEntry.Kind = eckSnippet then
+    FCompSuppress := LowerCase(FCompPrefix)
+  else
+    FCompSuppress := LowerCase(LEntry.Text);
   if EditorCompletionApply(LText, LTok, LEntry, LNew, LCaret) then
     FEd.ApplyText(LNew, LCaret);
   CompClose;
@@ -1474,6 +1438,7 @@ begin
     case FCompItems[LTop + LI].Kind of
       eckKeyword: LDetail := '关键字';
       eckBuffer: LDetail := '本文件';
+      eckSnippet: LDetail := '片段';
     end;
     if LTop + LI = FCompSel then
     begin

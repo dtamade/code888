@@ -208,6 +208,31 @@ function EditorPageTop(ACursorRow, ATopRow, AVisibleRows: Integer): Integer;
 function IndentKindOfLang(ALang: TLangId): TEditorIndentKind;
 
 type
+  { E6-A 自动配对决策（纯函数输出；调用方负责一次写入）。 }
+  TEditorPairKind = (epkNone, epkPair, epkWrap, epkSkip);
+  TEditorPairPlan = record
+    Kind: TEditorPairKind;
+    Text: string;        { epkPair/epkWrap 的一次插入体 }
+    CaretDelta: Integer; { 写入后 caret 相对写入起点的字节偏移 }
+  end;
+
+{ 触发字符：ASCII 圆括号、方括号、花括号与单/双引号。 }
+function EditorPairTrigger(ACh: AnsiChar): Boolean; inline;
+
+{ 配对决策：AInLiteral = caret 行前缀处于字符串/注释内（由
+  `EditorLineInLiteral` 判）；ANext = caret 右侧字节（0 = 文末）。 }
+function EditorAutoPairPlan(ACh: AnsiChar; const ASelected: string;
+  AInLiteral: Boolean; ANext: AnsiChar): TEditorPairPlan;
+
+{ 空对退格判据：左右两字节恰为同一对开/闭符。 }
+function EditorBackspacePair(ALeft, ARight: AnsiChar): Boolean; inline;
+
+{ 行前缀是否落在字符串/注释内（E5 自动弹层与 E6-A 自动配对共用的单行
+  启发式）：双斜线注释、花括号注释、圆括号星号注释与单引号串；跨行块注释
+  不追踪（已知边界，最多多配一次，不误写 buffer 之外的内容）。 }
+function EditorLineInLiteral(const ALinePrefix: string): Boolean;
+
+type
   { 打开的文件（buffer + 脏态机 + 升级面 + 行表四件套；会话持有，Free 释放） }
   TEditorFile = class
   private
@@ -367,6 +392,13 @@ type
       core 单撤销步；超帽**拒绝**不截断（返回 False，页脚行文由调用方落）。
       内容变更统一走 `NoteEdited`（镜像/行表/升级面/前沿单入口）。 }
     function PasteAtCaret(const AText: string): Boolean;
+    { E6-A 自动配对：ASCII 括号/引号在正常代码上下文插入成对闭符；选中时
+      包裹选区、紧邻同类闭符时只跳过。一次 `PasteAtCaret` + `MoveTo` =
+      单撤销步；跳过闭符零内容变更。字符串/注释内不配对。 }
+    function AutoPairAtCaret(ACh: LongWord): Boolean;
+    { E6-A 空对退格：caret 左右恰为同一对开/闭符时一次删两字节（单撤销步）；
+      有选区/只读/非空对回 False，交 core 原语义。 }
+    function BackspacePairAtCaret: Boolean;
     { E5 补全接受的写漏斗：新全文 + caret 一次落 buffer（单撤销步）；
       只读拒写，内容变更统一走 `NoteEdited`（与 `PasteAtCaret` 同侧）。 }
     function ApplyText(const ANewText: string; ANewCaret: Integer): Boolean;
@@ -598,6 +630,106 @@ begin
   else
     Result := #0;
   end;
+end;
+
+function EditorPairTrigger(ACh: AnsiChar): Boolean;
+begin
+  Result := (ACh = '(') or (ACh = '[') or (ACh = '{') or
+    (ACh = '''') or (ACh = '"');
+end;
+
+function EditorAutoPairPlan(ACh: AnsiChar; const ASelected: string;
+  AInLiteral: Boolean; ANext: AnsiChar): TEditorPairPlan;
+var
+  LClose: AnsiChar;
+begin
+  Result.Kind := epkNone;
+  Result.Text := '';
+  Result.CaretDelta := 0;
+  case ACh of
+    '(': LClose := ')';
+    '[': LClose := ']';
+    '{': LClose := '}';
+    '''': LClose := '''';
+    '"': LClose := '"';
+  else
+    Exit;
+  end;
+  { 已在字符串/注释内：只有紧邻同类闭符时跳过（关闭引号），否则按普通字符。 }
+  if AInLiteral then
+  begin
+    if ANext = LClose then
+    begin
+      Result.Kind := epkSkip;
+      Result.CaretDelta := 1;
+    end;
+    Exit;
+  end;
+  if ASelected <> '' then
+  begin
+    Result.Kind := epkWrap;
+    Result.Text := ACh + ASelected + LClose;
+    Result.CaretDelta := System.Length(Result.Text);
+    Exit;
+  end;
+  if ANext = LClose then
+  begin
+    Result.Kind := epkSkip;
+    Result.CaretDelta := 1;
+    Exit;
+  end;
+  { Pascal `(*` 注释起手：不自动补 `)`，保持注释语法可输入。 }
+  if (ACh = '(') and (ANext = '*') then
+    Exit;
+  Result.Kind := epkPair;
+  Result.Text := ACh + LClose;
+  Result.CaretDelta := 1;
+end;
+
+function EditorBackspacePair(ALeft, ARight: AnsiChar): Boolean;
+begin
+  Result := ((ALeft = '(') and (ARight = ')')) or
+    ((ALeft = '[') and (ARight = ']')) or
+    ((ALeft = '{') and (ARight = '}')) or
+    ((ALeft = '''') and (ARight = '''')) or
+    ((ALeft = '"') and (ARight = '"'));
+end;
+
+function EditorLineInLiteral(const ALinePrefix: string): Boolean;
+var
+  LI: Integer;
+  LQuote: Boolean;
+  LC: Char;
+begin
+  LQuote := False;
+  LI := 1;
+  while LI <= System.Length(ALinePrefix) do
+  begin
+    LC := ALinePrefix[LI];
+    if LQuote then
+    begin
+      if LC = '''' then
+      begin
+        if (LI < System.Length(ALinePrefix)) and
+          (ALinePrefix[LI + 1] = '''') then
+          Inc(LI)                        { Pascal 串内 '' = 一个引号 }
+        else
+          LQuote := False;
+      end;
+    end
+    else if LC = '''' then
+      LQuote := True
+    else if (LC = '/') and (LI < System.Length(ALinePrefix)) and
+      (ALinePrefix[LI + 1] = '/') then
+      Exit(True)
+    else if LC = '{' then
+      Exit(True)
+    else if (LC = '(') and (LI < System.Length(ALinePrefix)) and
+      (ALinePrefix[LI + 1] = '*') then
+      Exit(True);
+    Inc(LI);
+  end;
+  Result := LQuote;
 end;
 
 { Shift+键事件（合成选区用；core 的 Shift 移动臂 = 扩展选区）。 }
@@ -1627,7 +1759,14 @@ begin
           DelegateEdit(AEv);             { 剪/贴/撤/重/删行：委派 + 变更落账 }
       end
       else if not (kmAlt in AEv.Modifiers) then
-        DelegateEdit(AEv)                { 可打印字符（无 Ctrl/Alt）委派 }
+      begin
+        { E6-A：触发字符先走配对决策；非触发字符不付出行前缀拷贝成本。 }
+        if (AEv.Ch <= 127) and EditorPairTrigger(AnsiChar(AEv.Ch)) and
+          AutoPairAtCaret(AEv.Ch) then
+          { consumed }
+        else
+          DelegateEdit(AEv);             { 可打印字符（无 Ctrl/Alt）委派 }
+      end
       else
         begin end;                       { Alt+字符：不委派（吞键） }
     kcEnter:
@@ -1641,7 +1780,14 @@ begin
         InsertTab;
     kcBackTab:
       OutdentLine;
-    kcBackspace, kcDelete:
+    kcBackspace:
+      if (kmCtrl in AEv.Modifiers) or (kmAlt in AEv.Modifiers) then
+        DelegateEdit(AEv)                { 词删/修饰语义保持 core 原路 }
+      else if BackspacePairAtCaret then
+        { consumed }                     { E6-A 空对一次删两字节 }
+      else
+        DelegateEdit(AEv);
+    kcDelete:
       DelegateEdit(AEv);                 { 删除键委派 core 键路由 }
     kcLeft, kcRight, kcUp, kcDown, kcHome, kcEnd, kcPageUp, kcPageDown:
       FEditor.HandleKey(AEv);            { 移动/选区/词移：不改内容 }
@@ -1672,6 +1818,82 @@ begin
   FCloseArmed := False;
   NoteEdited;
   Result := True;
+end;
+
+function TEditorFile.AutoPairAtCaret(ACh: LongWord): Boolean;
+var
+  LBase, LLen, LNext, LLineStart, LSelStart, LSelEnd: Integer;
+  LPlan: TEditorPairPlan;
+  LSel, LLinePrefix: string;
+begin
+  Result := False;
+  if (not FOpen) or (FEditor = nil) then
+    Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;
+    Exit;
+  end;
+  if (ACh > 127) or (not EditorPairTrigger(AnsiChar(ACh))) then
+    Exit;
+  LLen := System.Length(FSource);
+  if HasSelection then
+  begin
+    FEditor.SelectionSpan(LSelStart, LSelEnd);
+    LBase := LSelStart;
+    LSel := System.Copy(FSource, LSelStart + 1, LSelEnd - LSelStart);
+  end
+  else
+  begin
+    LBase := FEditor.CaretByte;
+    LSel := '';
+  end;
+  if LBase < LLen then
+    LNext := Byte(FSource[LBase + 1])
+  else
+    LNext := 0;
+  LLineStart := LineStartByte(RowOfByte(LBase));
+  LLinePrefix := System.Copy(FSource, LLineStart + 1, LBase - LLineStart);
+  LPlan := EditorAutoPairPlan(AnsiChar(ACh), LSel,
+    EditorLineInLiteral(LLinePrefix), AnsiChar(LNext));
+  case LPlan.Kind of
+    epkNone:
+      Exit;
+    epkSkip:
+      begin
+        FEditor.MoveTo(FEditor.CaretByte + 1);  { 跳过已有闭符：零撤销步 }
+        Result := True;
+      end;
+    epkPair, epkWrap:
+      begin
+        if not PasteAtCaret(LPlan.Text) then
+          Exit;                          { 只读/帽拒绝：交回普通输入 }
+        FEditor.MoveTo(LBase + LPlan.CaretDelta);
+        Result := True;
+      end;
+  end;
+end;
+
+function TEditorFile.BackspacePairAtCaret: Boolean;
+var
+  LCaret: Integer;
+begin
+  Result := False;
+  if (not FOpen) or (FEditor = nil) then
+    Exit;
+  if FReadOnly then
+  begin
+    FNote := EditorReadOnlyEditNote;
+    Exit;
+  end;
+  if HasSelection then
+    Exit;                                { 有选区：交 core 删选区 }
+  LCaret := FEditor.CaretByte;
+  if (LCaret <= 0) or (LCaret >= System.Length(FSource)) then
+    Exit;
+  if not EditorBackspacePair(FSource[LCaret], FSource[LCaret + 1]) then
+    Exit;
+  Result := EditRange(LCaret - 1, LCaret + 1, '', LCaret - 1);
 end;
 
 function TEditorFile.ApplyText(const ANewText: string; ANewCaret: Integer): Boolean;
