@@ -13122,3 +13122,32 @@
   - 绝对路径目标强制重建（`Makefile` 的 `BIN_DIR` 为绝对路径，相对目标不触发重建）：`test_app` **39/0/0**、`test_complete` **25/0/0**、`test_tui_slash` **12/0/0**、`test_tui_session` **238/0/0**、`test_loop` 首轮 **122/1**（负载敏感腿）→ 隔离连续 3 次 **123/0/0**。
   - 全量 72 套件证据沿用同树 landing 运行（`03739452` 与合并前树一致，未重复跑）：**3423/0/6 rc=0**（`ttest_entries=3430`）。
 - 下一步：W3（`docs/plans/tui-next-waves.md` 下一波）。残留 worktree（core `toml-edit-20261030`、app `theme-picker`、app `theme-picker-landing`、app 原 `session-roster`、app `session-roster-w2`）待用户批准删除。
+
+## R881 — W3 E6-A 编辑器 snippet + 自动括号配对（2026-10-31 13:49–14:56 CST）
+
+- 时间：开始 2026-10-31 13:49；结束 2026-10-31 14:56（CST）。
+- 目标：在 E5 补全弹层上加第三来源「片段」，并实现 ASCII 括号/引号自动配对与空对退格；app-only、单撤销步、无新线程/轮询、不触 core。
+- 改动：
+  - `src/code888.tui.editor.complete.pas`：`TEditorCompletionKind` 增 `eckSnippet`；条目增 `Body`/`CaretOffset`；内置 4 条 Pascal 模板（if/for/while/procedure）；排序关键字 > 片段 > 缓冲词；去重键 `(Text, Kind)`；`EditorCompletionApply` 按 `Body` 插入并把 caret 夹到 `CaretOffset`（空 body 拒绝、越界钳位）。
+  - `src/code888.tui.editor.filestate.pas`：纯面 `TEditorPairKind`/`TEditorPairPlan` + `EditorPairTrigger`/`EditorAutoPairPlan`/`EditorBackspacePair`/`EditorLineInLiteral`；`TEditorFile.AutoPairAtCaret`/`BackspacePairAtCaret`；`KeyOp` 可打印字符先试配对、退格先试空对删除；成对/包裹 `PasteAtCaret`、跳过 `MoveTo`、空对 `EditRange`，均单撤销步；只读兜底 note。
+  - `src/code888.tui.session.editor.pas`：删私有 `CompInLiteral` 改调 `EditorLineInLiteral`（行内字面量判据单源）；`CompRender` 增 `片段` 标签；片段接受后的抑制词改用触发前缀（展示标签含模板尾巴）。
+  - `tests/tui/test_editor.lpr`：新增 4 条 E6-A 腿（snippet pure/page、auto-pair pure、filestate auto pair）；既有补全页测改为「关键字 + 片段」两候选，纯测按 Kind 查缓冲词。
+  - 文档：tui CONTRACT §57（API/决策序/不变量/已知界/门/复用）、`docs/user-guide.md` §5.2（配对/退格键 + 片段说明）、`docs/plans/tui-next-waves.md`（W3 落地块/台账）、`docs/plans/ROADMAP.md`（波次行 + R881）、`docs/plans/tui-editor-intelligence.md`（E6-A 指针）、本文件。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `build/bin/test_editor` **75/0/0**；`test_tui_session` **238/0/0**；`test_complete` **25/0/0**。
+  - `e5t4_completion_perf_probe` PASS：auto-open p50 **1373µs**（预算 1500）、filter p50 **136µs**（300）、closed-key **0µs**（10）；manual open 3019µs（报告项）。
+  - `editor_probe tests/tui/fixtures/editor-sample.pas --type` PASS：`type_p50_us=364`、`type_p99_us=535`。
+  - `MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2815 registered=2815 unregistered=0 expired=0 dead=0）；`make check-duplication` **rc=0**；`make docs-check` **PASS**（ttest_entries=3434，tui-suites 32，links OK）；`make check-core` **PASS**（132 能力 = 94 units + 38 symbols，missing 0；checkout `f33b158abe` main、src dirty 0）。
+  - `make check-tui-snapshots` **59/59**；`make check-tui-pty` **59/59**。
+  - `FULL=1 make test` **rc=0 —— 72 套件 3427/0/6**（6 = `test_http` DEFERRED；`ttest_entries=3434`；3427 = R880 基线 3423 + W3 净增 4）。
+  - `make -j4 code888` 首跑指纹命中 SKIP；删 `build/bin/code888` 强制重建 **rc=0**（Linking，12372 行，4.4s，12,211,040 bytes code）。
+- 执行期订正与发现：
+  - `filestate.pas(3592) Fatal: Unexpected end of file`：接口注释里写了字面量 `{`，FPC 的 `{ }` 注释可嵌套，吞掉后续源码；改写为「圆括号、方括号、花括号与单/双引号」后编译通过。
+  - 新增片段后既有补全页测 `proc` 由 1 候选变 2（关键字 + 片段），断言改为 2 且首项仍 `procedure`；纯测缓冲词排序后移，改为按 `Kind` 查找 `Foo`。
+  - 页测 `Pos('片段', RowAsString(...))` 失败：宽字符单元格在 `RowAsString` 中呈现为 `片 段`；改为分别断言 `片`、`段`。
+  - 快照门首轮 6 场景漂移（`cross-diff-open`/`fork-picker-open`/`layout-rect-*`/`picker-roster-open`）= 新 worktree 未编探针；补编 `layout-rect-probe`/`fork-picker-probe`/`roster-probe` 后 **59/59**。快照门自身不建探针，属既有顺序约束。
+  - `editor_probe` 无参输出 `probe=FAIL usage`；带 fixture 与 `--type` 后 PASS。
+  - `make -B code888` 仍被指纹门 SKIP；删产物后重建取得真实链接证据。
+  - 全量跑在最后两处注释整理之前；改动仅注释，随后重建 `test_editor` **75/0/0** 与 `code888` 绿，逻辑未变。
+- 结论：W3 全项落地；无 RTL、无 core 改动、无新增轮询/线程；`EditorLineInLiteral` 为补全自动开面与自动配对的唯一行内字面量判据。分支 `feat/tui-editor-snippet-w3-20261031` 提交 `c794bb38`（9 文件 +770/−72），未合并 main（待用户批准）。
+- 下一步：W4（P2-161 UDS 事件流长连接，server + tui）待 W3 合入后开工；残留 worktree（core `toml-edit-20261030`、app `theme-picker`、`theme-picker-landing`、`session-roster`、`session-roster-w2`、`editor-snippet-w3`）待用户批准删除。
