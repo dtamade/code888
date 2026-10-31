@@ -13087,7 +13087,7 @@
 
 ## R880 W2 P2-166 会话 roster：`/sessions` 只读名册 + 过滤 + 恢复
 
-- 时间：开始 2026-10-30 21:19（worktree 建立/在飞改动接管），结束 2026-10-31 12:20（CST）。
+- 时间：开始 2026-10-30 21:19（worktree 建立/在飞改动接管），结束 2026-10-31 13:05（CST，含合并与主树复验）。
 - 目标：按 `docs/plans/tui-next-waves.md` W2 落地 `/sessions` 只读会话名册：打开、按 Id 过滤、选择恢复；复用 `ListRecent` 只读快照与既有 `efResumeSession`；不新增轮询/线程。
 - 改动：
   - `code888.tui.app`：`TTuiRecentMode`（`rmRecent`/`rmRoster`）+ `TTuiRecentState.Mode`；`tcSessions` 末位追加；`/sessions` 解析/名称/分派（`efListSessions` 载荷 `'roster'`；`/resume` 仍 `''`）。
@@ -13114,5 +13114,11 @@
   - `SessionViewPickerEntryLayout` 的 `out` 参数会清空同名字符串输入；新增 `LTitle` 输出变量后六个 picker 用例转绿。
   - 插入 `/sessions` 使 slash 表 `/new` 下标后移；`TestSlashMenuArrowEnter` 改为按 `TuiSlashCommands[I].Name` 查找。
   - `RebuildFilter` 初版无条件 `Sel := 0` 破坏预选；改为 `AKeepSel=False` 时钳位、`True` 时按 Id 锚定。
-- 结论：W2 全项落地；无 RTL；无 core 改动；不新增轮询/线程。分支 `feat/tui-session-roster-w2-20261030` 待提交与合并确认。
-- 下一步：提交 W2 分支；合并 main 待用户确认。残留 worktree（core `toml-edit-20261030`、app `theme-picker`、app `theme-picker-landing`、app 原 `session-roster`、本 W2 worktree）待用户批准删除。
+- 结论：W2 全项落地；无 RTL；无 core 改动；不新增轮询/线程。分支 `feat/tui-session-roster-w2-20261030` 提交 `03739452`，已 ff-only 合入 main。
+- 合并（2026-10-31）：W2 worktree（`.grok/worktrees/projects-code888/session-roster-w2`）基于 main `1af14de8`，提交 `03739452`（22 文件 +860/−67）→ `git merge --ff-only` 更新 `1af14de8..03739452`（fast-forward），main 工作树干净。原停在飞 lane `session-roster`（`d924e025`，8 个未提交文件）全程只读，未改动。
+- 合并后主树复验（2026-10-31 12:35–13:05 CST，main `03739452`）：
+  - `make -j4 code888` rc=0（124576 行，14.9s）；`make check-core` **PASS**（132 能力 = 94 units + 38 symbols，missing 0）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2815 registered=2815 unregistered=0 expired=0 dead=0）；`make check-duplication` rc=0；`make docs-check` **PASS**（ttest_entries=3430，tui-suites 32，links OK）。
+  - `make check-tui-pty` **59/59**；`make check-tui-snapshots` **59/59**。
+  - 绝对路径目标强制重建（`Makefile` 的 `BIN_DIR` 为绝对路径，相对目标不触发重建）：`test_app` **39/0/0**、`test_complete` **25/0/0**、`test_tui_slash` **12/0/0**、`test_tui_session` **238/0/0**、`test_loop` 首轮 **122/1**（负载敏感腿）→ 隔离连续 3 次 **123/0/0**。
+  - 全量 72 套件证据沿用同树 landing 运行（`03739452` 与合并前树一致，未重复跑）：**3423/0/6 rc=0**（`ttest_entries=3430`）。
+- 下一步：W3（`docs/plans/tui-next-waves.md` 下一波）。残留 worktree（core `toml-edit-20261030`、app `theme-picker`、app `theme-picker-landing`、app 原 `session-roster`、app `session-roster-w2`）待用户批准删除。
