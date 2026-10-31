@@ -1,6 +1,6 @@
 # TUI 四方向分波计划（2026-10-30 起）
 
-> 状态：**W1、W2 已完成并合入 main（全门绿）；W3 已完成待合入**。排期单源 = 本文件；条目定义：P2-161/165/166 见
+> 状态：**W1、W2、W3 已完成并合入 main（全门绿）**。排期单源 = 本文件；条目定义：P2-161/165/166 见
 > `docs/plans/ROADMAP.md` §3「P2 回收立项」，E6 为本轮新立项。
 > 节奏：一次一刀；每刀独立 worktree、独立验收；app-only 先行，core 相关后置。
 > 合并：每波全门绿后提交分支，**合并 main 待用户统一确认**（可一次批准多波）。
@@ -123,7 +123,7 @@ fail-soft；快照（roster 帧）。
 **门测**：纯函数边界（已配对不重复、选中包裹、空对退格、只读拒绝）；
 页级（弹层接受、撤销一步）；性能门不退化（E5 探针复跑）。
 
-**落地（2026-10-31，R881，分支 `feat/tui-editor-snippet-w3-20261031`）**
+**落地（2026-10-31，R881，分支 `feat/tui-editor-snippet-w3-20261031` → main `b5e13594`）**
 
 - 片段源：`TEditorCompletionKind` 增 `eckSnippet`；条目增 `Body`/`CaretOffset`；
   内置 4 条 Pascal 模板（if/for/while/procedure），排序关键字 > 片段 > 缓冲词，
@@ -143,7 +143,9 @@ fail-soft；快照（roster 帧）。
   静态门 `check-modules` edges=2815 / `check-duplication` / `docs-check`
   （ttest_entries=3434）/ `check-core`（132 能力）全绿；收尾快照 **59/59**、
   PTY **59/59**、`FULL=1 make test` **72 套件 3427/0/6 rc=0**、`make code888`
-  强制重建绿。详见 `progress.md` R881；契约见 CONTRACT §57。
+  强制重建绿。合并后主树复验：build/check-core/modules/dup/docs 全绿、
+  `test_editor` 75、`test_tui_session` 238、`test_complete` 25、快照/PTY
+  各 59/59。详见 `progress.md` R881；契约见 CONTRACT §57。
 
 ## 5. W4 — P2-161 UDS 事件流长连接
 
@@ -205,7 +207,7 @@ app 折叠控制面（gutter/键/持久化文件）。渲染热路径仍走 `TRo
 |---|---|---|---|---|
 | W1 | P2-165 主题选择器 | 完成（main `b0ae8e02`） | R879 | `feat/tui-theme-picker-landing-20261030` |
 | W2 | P2-166 会话 roster | 完成（main `03739452`） | R880 | `feat/tui-session-roster-w2-20261030` |
-| W3 | E6-A snippet + 自动配对 | 完成（分支 `feat/tui-editor-snippet-w3-20261031`，待合入） | R881 | `feat/tui-editor-snippet-w3-20261031` |
+| W3 | E6-A snippet + 自动配对 | 完成（main `b5e13594`） | R881 | `feat/tui-editor-snippet-w3-20261031` |
 | W4 | P2-161 UDS 长连接 | 未开始 | — | — |
 | W5 | E6-B 多光标（core） | 未开始 | — | — |
 | W6 | E6-C 折叠（core） | 未开始 | — | — |

@@ -13149,5 +13149,12 @@
   - `editor_probe` 无参输出 `probe=FAIL usage`；带 fixture 与 `--type` 后 PASS。
   - `make -B code888` 仍被指纹门 SKIP；删产物后重建取得真实链接证据。
   - 全量跑在最后两处注释整理之前；改动仅注释，随后重建 `test_editor` **75/0/0** 与 `code888` 绿，逻辑未变。
-- 结论：W3 全项落地；无 RTL、无 core 改动、无新增轮询/线程；`EditorLineInLiteral` 为补全自动开面与自动配对的唯一行内字面量判据。分支 `feat/tui-editor-snippet-w3-20261031` 提交 `c794bb38`（9 文件 +770/−72），未合并 main（待用户批准）。
-- 下一步：W4（P2-161 UDS 事件流长连接，server + tui）待 W3 合入后开工；残留 worktree（core `toml-edit-20261030`、app `theme-picker`、`theme-picker-landing`、`session-roster`、`session-roster-w2`、`editor-snippet-w3`）待用户批准删除。
+- 结论：W3 全项落地；无 RTL、无 core 改动、无新增轮询/线程；`EditorLineInLiteral` 为补全自动开面与自动配对的唯一行内字面量判据。分支 `feat/tui-editor-snippet-w3-20261031` 提交 `c794bb38` + `b5e13594`（10 文件 +799/−72）。
+- 合并（2026-10-31 15:58 CST）：`git merge --ff-only` 更新 `93189eb1..b5e13594`（fast-forward）；main 保留既有未跟踪 `docs/tui/remediation.md`（未触碰）。
+- 合并后主树复验（2026-10-31 15:58–16:05 CST，main `b5e13594`）：
+  - `make -j4 code888` + `test_editor`/`test_tui_session`/`test_complete` + 四探针 rc=0；focused **75/0/0**、**238/0/0**、**25/0/0**。
+  - `make check-core` **PASS**（132 能力 = 94 units + 38 symbols，missing 0；checkout `f33b158abe` main、src dirty 0）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2815 registered=2815 unregistered=0 expired=0 dead=0）；`make check-duplication` **rc=0**；`make docs-check` **PASS**（ttest_entries=3434，tui-suites 32，links OK）。
+  - `make check-tui-snapshots` **59/59**；`make check-tui-pty` **59/59**。
+  - 全量 72 套件 **3427/0/6** 沿用同提交证据（`b5e13594` 与 W3 分支树一致，未重复跑）。
+- 清理（2026-10-31 16:05 CST）：已移除 app worktree `theme-picker`、`theme-picker-landing`、`session-roster-w2`、`session-roster`、`editor-snippet-w3`；`session-roster` 的 8 个未提交改动先存 `stash@{0}`（`pre-cleanup session-roster WIP 2026-10-31 (superseded by W2 roster)`）再移除。core `toml-edit-20261030` 无 worktree 登记且目录不存在，无需清理。5 个功能分支均已合入 main，保留待用户确认删除。
+- 下一步：W4（P2-161 UDS 事件流长连接，server + tui）。
