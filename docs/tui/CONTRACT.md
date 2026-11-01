@@ -421,33 +421,24 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   （预览/覆写/auto 皆纯函数不进 Validate 热路径）。
 - 门测：`test_terminal` +3（`probe-degrade-matrix/auto-custom-preview/quant-gate-stage`）。
 
-## 20. T8 快捷键 F6：leader 序列 + 全量重绑 + 帮助视图（2026-09-30 落地；§18 后追加，只增不改旧节）
+## 20. T8 快捷键 F6：全量重绑（leader/帮助视图待 T4.5 重设计；2026-09-30 落地，R882 修订）
 
 > 对照：grok `actions/defaults.rs ActionDef` + `key!` 宏 + `shortcuts_help`
-> （借「动作→键表 + 帮助视图」形；拒默认开 leader——本仓 leader 默认
-> Unbound，显式设才生效）+ opencode keybinds（借动作→键表义）。
-> 本节冻结 T8 leader/重绑/帮助语义；§4.1「拒 leader 序列」旧文到此被本节
-> 取代（旧节文字不动，语义以后节为准）；门测 `test_input`
-> `LeaderSequence (T8)/RebindRoundtrip (T8)/HelpView (T8)`。
+> （借「动作→键表 + 帮助视图」形）+ opencode keybinds（借动作→键表义）。
+> **R882 T0.6 修订**：leader/帮助视图从未接线（生产零消费者，仅门测直调），
+> 本轮撤下 `TKeybindMap.Leader`、`TLeaderState`、`KeybindLeader*`、
+> `KeybindHelpRows*`；`keybinds.leader` 不再是已落地能力。T4.5 以正式命令
+> 面板/帮助面设计重新引入，届时从命令注册表生成，不复用本轮 6 行文本函数。
+> 全量重绑语义保留。
 
-- **leader 语义**：`TKeybindMap.Leader: TKeySpec` 默认解绑（Unbound=True 即
-  默认关；`keybinds.leader` 经 `TrySetKeybind` 可设，空串 = 解绑回默认关——
-  与四动作 `t13t` 显式空同形）；两键序列（首键 == Leader 且次键命中四动作
-  任一绑定 → 该动作）；纯函数 `KeybindLeaderIsPrefix/KeybindLeaderMatch`
-  无时钟——超时由调用方 `session.keyroute` 既有时钟丢弃 Pending
-  （`TLeaderState{Pending, SinceMs}` 由调用方自持，本刀 keyroute 不动）。
 - **全量表**：`KeybindActionAll[0..3]`（cancel/subview_next/scroll_top/
-  scroll_bottom，与既有枚举同序；leader 是前缀键不是动作，不在表中）；
-  反查 `KeybindSpecText`（`ParseKeybindValue` 的逆：Unbound → 空串）+
-  `KeybindMapText`（四行 `动作名=键名字串`，LF 分隔；往返门测 Set → Text →
+  scroll_bottom，与既有枚举同序）；反查 `KeybindSpecText`
+  （`ParseKeybindValue` 的逆：Unbound → 空串）+ `KeybindMapText`（四行
+  `动作名=键名字串`，LF 分隔；往返门测 Set → Text →
   `TryParseKeybindAction`/`ParseKeybindValue` 回查）。
-- **帮助行口径**：`KeybindHelpRows` 纯函数（标题行 + 四动作行
-  `动作名 = 键名/已解绑` + leader 行，未设 leader 行文
-  `leader = 已解绑 (默认关)`；默认表下 6 行；装配点为调用方既有 modal 壳——
-  `code888.tui.modal` 几何 + session.view 装配，本函数只产行文本，不碰渲染面）。
 - **默认键位零变**：`DefaultKeybinds` 四动作值不变（cancel=ctrl+c /
   subview_next=tab / scroll_top=ctrl+home / scroll_bottom=ctrl+end）；
-  leader 默认 Unbound；`TuiMapKeyBinds`/`MatchKeybind` 既有语义不变。
+  `TuiMapKeyBinds`/`MatchKeybind` 既有语义不变。
 
 ## 21. T11 slash 注册表与状态行 leaf 契约（2026-09-30 落地；§20 后追加，只增不改旧节）
 
@@ -750,8 +741,8 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **快照门**（新增 `scripts/check-tui-snapshots.sh`）：tmux 场景全量输出与
   `tests/tui/pty/snapshots/*.txt` 逐字节比对；`--regen` 重写须作者确认；
   21 场景全绿（两次连续运行确定性已验证）。
-- **超越清单**（本仓已验证强项，不回退）：快捷键全量重绑 + leader
-  （grok 文档自认不可重映射；`keybinds` + `KeybindHelpRows`）+
+- **超越清单**（本仓已验证强项，不回退）：快捷键全量重绑（leader/帮助视图
+  待 T4.5；R882 T0.6 已撤下未接线 API）+
   主题 57 项 WCAG 对比度矩阵（`theme` + `ThemeValidate.throughput≤2000µs`）+
   布局全尺寸不变量属性测试（W20–300×H5–60；`test_layout`）+
   行级脏 diff/视口化硬 bench（`DELTA_10K≤50ms/VIEWPORT_200R≤16ms`）+

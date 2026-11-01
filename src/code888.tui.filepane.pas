@@ -124,7 +124,7 @@ function FileFocusSuffix(const AName: string; AIsDir, AExpanded,
 
 { 文件窗帮助行（FM-I；标题 + 移动/首尾/折叠/预览/过滤/切页 6 行；
   导航键是树同类结构键（固定，不进 keybinds 重绑表——与左树键同例；
-  可重绑四动作见 KeybindHelpRows），Ctrl+F 注明归左树。
+  可重绑四动作见 tui.keybinds），Ctrl+F 注明归左树。
   调用方设置浮层消费，见 nodemodal RenderOverlay）。 }
 function FilePaneHelpRows: TStringArray;
 

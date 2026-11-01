@@ -13230,4 +13230,8 @@
   - 改动：`TEditorFile.KeyOp` 的 Ctrl 分支把 Shift 纳入判定——`Ctrl+Shift+Z` 显式 `Redo`（core 也认 Shift，app 侧钉住语义）；新增 `Ctrl+W` = `DeleteWordBackward`、`Ctrl+U` = `EditRange(行首→caret)`，均单撤销步；CONTRACT §E1.5 键表补三行。
   - 测试：`test_editor` 新增 `filestate modifier keys (R882 T0.5)`（Ctrl+W 删词 → 撤销 → Ctrl+Shift+Z 重做 → Ctrl+Z/Ctrl+Y 重做 → Ctrl+U 删到行首 + 单撤销）；首跑红在 Ctrl+W，转绿。
   - 验证：`test_editor` **79/0/0**。
-- 下一步：T0.6 清理未接线 leader/help 死代码。
+- T0.6（DONE，2026-11-01）：清理未接线 leader/help 死代码。
+  - 改动：删除 `TKeybindMap.Leader`、`TLeaderState`、`KeybindLeaderIsPrefix/Match`、`TKeybindHelpRows`、`KeybindHelpRows`、`KeybindHelpRowsWorkbench`，以及 `TrySetKeybind` 的 `leader` 分支；`DefaultKeybinds` 不再初始化 Leader；`filepane` 注释与 CONTRACT §20/超越清单、README 同步为「T4.5 重设计」。
+  - 测试：`test_input` 删除 `LeaderSequence (T8)`/`HelpView (T8)` 两腿与 `TestBlockCardNavPark` 的 9 行断言（阻塞卡纯函数腿保留）；套件 15→13。
+  - 验证：`test_input` **13/0/0**；`grep` 残留仅历史注释。
+- 下一步：T0.7 文档矛盾止血与计划自检。

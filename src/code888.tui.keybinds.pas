@@ -8,17 +8,14 @@
  * 生效：TuiMapKeyBinds 先查自定义（命中即覆盖默认映射），否则回落
  * TuiMapKey（默认表零漂移）；装配见 tui.launch `keybinds.<动作>`。
  *
- * T8 裁决（F6 leader 序列 + 全量重绑 + 帮助视图；默认键位零变）：
- * v1 注记「拒 leader 序列」到此为止——leader 以「默认关的两键前缀」
- * 形态引入（`TKeybindMap.Leader` 默认 Unbound，`keybinds.leader` 可设；
- * 空串 = 解绑回默认关，与四动作 t13t 同形）。两键序列纯函数
- * （`KeybindLeaderIsPrefix/KeybindLeaderMatch` 无时钟）：超时/他键丢弃
- * Pending 由调用方 `session.keyroute` 既有时钟执行，本单元不持钟。
- * 全量表 `KeybindActionAll` + 反查 `KeybindSpecText/KeybindMapText` +
- * 帮助行 `KeybindHelpRows`（调用方既有 modal 壳消费，不新造框架）。
+ * T8 裁决（F6 全量重绑；leader 序列/帮助视图待 T4.5 重新设计）：
+ * 曾有 `TKeybindMap.Leader` + `KeybindLeaderIsPrefix/Match` + `TLeaderState`
+ * + `KeybindHelpRows*`，但生产零消费者（仅门测直调），R882 T0.6 已撤下；
+ * `keybinds.leader` 不再是已落地能力，T4.5 以正式命令面板/帮助面设计重新引入。
+ * 全量表 `KeybindActionAll` + 反查 `KeybindSpecText/KeybindMapText` 保留。
  *
  * 对照 opencode keybinds（借动作→键表义；leader 形借其前缀思想，
- * 拒绝默认开——本仓 leader 默认 Unbound，显式设才生效）。
+ * 拒绝默认开——T4.5 重新设计时再定默认）。
  *}
 
 {$mode objfpc}{$H+}
@@ -53,24 +50,10 @@ type
     SubviewNext: TKeySpec;
     ScrollTop: TKeySpec;
     ScrollBottom: TKeySpec;
-    { T8 leader 前缀键（默认解绑 Unbound=True 即默认关；`keybinds.leader`
-      可设；两键序列的首键。不是动作，故不在 KeybindAction 枚举内）。 }
-    Leader: TKeySpec;
   end;
-
-  { T8 leader 待决瞬态（调用方 keyroute 自持；Pending 由首键命中置位，
-    超时/他键由调用方既有时钟丢弃——本单元纯函数无时钟，见 LeaderMatch 注）。 }
-  TLeaderState = record
-    Pending: Boolean;
-    SinceMs: QWord;
-  end;
-
-  { T8 帮助行（标题 + 四动作 + leader；默认表下 6 行；调用方既有 modal
-    渲染面消费，装配点见 KeybindHelpRows 注）。 }
-  TKeybindHelpRows = array of string;
 
 { T8 全量表：四动作枚举序（与 KeybindActionName/TryParseKeybindAction 同序；
-  供帮助视图与往返门测遍历；leader 是前缀键不是动作，不在表中）。 }
+  供帮助视图与往返门测遍历）。 }
 const
   KeybindActionAll: array[0..3] of TKeybindAction =
     (kbaCancel, kbaSubviewNext, kbaScrollTop, kbaScrollBottom);
@@ -89,24 +72,13 @@ function DefaultKeybinds: TKeybindMap;
 { 单项覆盖（未知动作/非法键值=False，原表不动）。
   t13t：空串/纯空白值 = **显式解绑**（返回 True，原动作标 Unbound），不是拒绝。
   三仓一致：codex `[]`、opencode `false`/`"none"`——「关掉默认键」必须有写法，
-  否则用户永远去不掉 Ctrl+C；CONTRACT 原来写的「空值=未设」正是这个缺口。
-  T8：动作名另接受 'leader'（前缀键，不在四动作枚举内；空串 = 解绑回默认关）。 }
+  否则用户永远去不掉 Ctrl+C；CONTRACT 原来写的「空值=未设」正是这个缺口。 }
 function TrySetKeybind(var AMap: TKeybindMap; const AActionName,
   AValue: string): Boolean;
 
 { 键事件 → 自定义命中（命中置 True + 对应 TTuiAction；未命中 False） }
 function MatchKeybind(const AMap: TKeybindMap; const AKey: TKeyEvent;
   out AAction: TTuiAction): Boolean;
-
-{ T8 leader 前缀命中（键 == Leader 且 Leader 非 Unbound → True；纯函数） }
-function KeybindLeaderIsPrefix(const AMap: TKeybindMap;
-  const AKey: TKeyEvent): Boolean;
-
-{ T8 两键序列命中（首键 == Leader 且次键命中四动作任一绑定 → True + 动作；
-  长度非 2 / 首键非前缀 / 次键无绑定 → False。纯函数无时钟：超时由调用方
-  keyroute 既有时钟丢弃 Pending，见 TLeaderState 注）。 }
-function KeybindLeaderMatch(const AMap: TKeybindMap;
-  const ASeq: array of TKeyEvent; out AAction: TTuiAction): Boolean;
 
 { T8 单键值反查（ParseKeybindValue 的逆：Unbound → ''；
   其余按 ctrl+/alt+/具名/单字符回写；供 MapText 与帮助行） }
@@ -116,12 +88,6 @@ function KeybindSpecText(const ASpec: TKeySpec): string;
   供帮助视图与往返门测：Set → Text → TryParseKeybindAction /
   ParseKeybindValue 回查） }
 function KeybindMapText(const AMap: TKeybindMap): string;
-
-{ T8 帮助行（标题行 + 四动作行 `动作名 = 键名/已解绑` + leader 行；
-  leader 未设时行文 `leader = 已解绑 (默认关)`；默认表下 6 行。
-  装配点：调用方既有 modal 壳渲染（`code888.tui.modal` 几何 +
-  session.view 装配），本函数只产行文本，不碰渲染面。 }
-function KeybindHelpRows(const AMap: TKeybindMap): TKeybindHelpRows;
 
 { 带键位表的映射（自定义优先，回落 TuiMapKey；签名与 TuiMapKey 同构多一参） }
 function TuiMapKeyBinds(const AKey: TKeyEvent; AViewHeight: Integer;
@@ -143,8 +109,6 @@ function BlockCardRowNext(ACard: TBlockCardKind; ACount, ASel,
 { Esc 逐级 park 判据（文本优先于选中，其余 park；cancel 恒 park）。 }
 function BlockCardEscStep(ACard: TBlockCardKind; AHasText,
   AHasSel: Boolean): TBlockCardEscStep;
-{ G22 工作台帮助行（既有 6 行 + 三卡行；默认表下 9 行；调用方既有 modal 壳消费）。 }
-function KeybindHelpRowsWorkbench(const AMap: TKeybindMap): TKeybindHelpRows;
 
 implementation
 
@@ -257,10 +221,6 @@ begin
   Result.SubviewNext := SpecOf(kcTab, 0, False);
   Result.ScrollTop := SpecOf(kcHome, 0, True);
   Result.ScrollBottom := SpecOf(kcEnd, 0, True);
-  { T8：leader 默认解绑即默认关（Default 铺 record 时 Unbound 恒 False，
-    此处显式置 True；四动作默认键位零变）。 }
-  Result.Leader := Default(TKeySpec);
-  Result.Leader.Unbound := True;
 end;
 
 function TrySetKeybind(var AMap: TKeybindMap; const AActionName,
@@ -268,41 +228,31 @@ function TrySetKeybind(var AMap: TKeybindMap; const AActionName,
 var
   AAction: TKeybindAction;
   LSpec: TKeySpec;
-  { T8：leader 是前缀键不是动作——名在 Action 枚举外，单设。 }
-  LIsLeader: Boolean;
 begin
   Result := False;
-  LIsLeader := LowerCase(Trim(AActionName)) = 'leader';
-  if (not LIsLeader) and (not TryParseKeybindAction(AActionName, AAction)) then
+  if not TryParseKeybindAction(AActionName, AAction) then
     Exit;
   { t13t：显式空 = 解绑（见接口注）。注意是 Trim 后的空——`'  '` 与 `''` 同义，
     别让用户去猜要几个空格。 }
   if Trim(AValue) = '' then
   begin
-    if LIsLeader then
-      AMap.Leader.Unbound := True
-    else
-      case AAction of
-        kbaCancel: AMap.Cancel.Unbound := True;
-        kbaSubviewNext: AMap.SubviewNext.Unbound := True;
-        kbaScrollTop: AMap.ScrollTop.Unbound := True;
-        kbaScrollBottom: AMap.ScrollBottom.Unbound := True;
-      end;
+    case AAction of
+      kbaCancel: AMap.Cancel.Unbound := True;
+      kbaSubviewNext: AMap.SubviewNext.Unbound := True;
+      kbaScrollTop: AMap.ScrollTop.Unbound := True;
+      kbaScrollBottom: AMap.ScrollBottom.Unbound := True;
+    end;
     Result := True;
     Exit;
   end;
   if not ParseKeybindValue(AValue, LSpec) then
     Exit;
-  if LIsLeader then
-    { 解析值 Unbound 恒 False——设值即开，解绑只走上面的空串分支。 }
-    AMap.Leader := LSpec
-  else
-    case AAction of
-      kbaCancel: AMap.Cancel := LSpec;
-      kbaSubviewNext: AMap.SubviewNext := LSpec;
-      kbaScrollTop: AMap.ScrollTop := LSpec;
-      kbaScrollBottom: AMap.ScrollBottom := LSpec;
-    end;
+  case AAction of
+    kbaCancel: AMap.Cancel := LSpec;
+    kbaSubviewNext: AMap.SubviewNext := LSpec;
+    kbaScrollTop: AMap.ScrollTop := LSpec;
+    kbaScrollBottom: AMap.ScrollBottom := LSpec;
+  end;
   Result := True;
 end;
 
@@ -349,25 +299,6 @@ begin
     AAction := taScrollBottom
   else
     Result := False;
-end;
-
-function KeybindLeaderIsPrefix(const AMap: TKeybindMap;
-  const AKey: TKeyEvent): Boolean;
-begin
-  { Unbound 的 Leader 对任何键都不中——SpecMatches 首行已判 Unbound，
-    旧值残留不会命中（与 t13t 解绑同形）。 }
-  Result := SpecMatches(AMap.Leader, AKey);
-end;
-
-function KeybindLeaderMatch(const AMap: TKeybindMap;
-  const ASeq: array of TKeyEvent; out AAction: TTuiAction): Boolean;
-begin
-  Result := False;
-  if Length(ASeq) <> 2 then
-    Exit;
-  if not KeybindLeaderIsPrefix(AMap, ASeq[0]) then
-    Exit;
-  Result := MatchKeybind(AMap, ASeq[1], AAction);
 end;
 
 { T8：具名键反查（ParseKeybindValue 的 NamedCode 之逆；词表外 → False）。 }
@@ -445,27 +376,6 @@ begin
   end;
 end;
 
-function KeybindHelpRows(const AMap: TKeybindMap): TKeybindHelpRows;
-var
-  I: Integer;
-  LKey: string;
-begin
-  Result := nil;
-  SetLength(Result, 6);
-  Result[0] := 'Keybinds (快捷键)';
-  for I := 0 to 3 do
-  begin
-    LKey := KeybindSpecText(SpecOfAction(AMap, KeybindActionAll[I]));
-    if LKey = '' then
-      LKey := '已解绑';
-    Result[1 + I] := KeybindActionName(KeybindActionAll[I]) + ' = ' + LKey;
-  end;
-  LKey := KeybindSpecText(AMap.Leader);
-  if LKey = '' then
-    LKey := '已解绑 (默认关)';
-  Result[5] := 'leader = ' + LKey;
-end;
-
 function TuiMapKeyBinds(const AKey: TKeyEvent; AViewHeight: Integer;
   const ABinds: TKeybindMap): TTuiInputMap;
 var
@@ -505,20 +415,6 @@ begin
   if AHasSel then
     Exit(besClearSel);
   Result := besPark;
-end;
-
-function KeybindHelpRowsWorkbench(const AMap: TKeybindMap): TKeybindHelpRows;
-var
-  LBase: TKeybindHelpRows;
-  LI: Integer;
-begin
-  LBase := KeybindHelpRows(AMap);
-  System.SetLength(Result, System.Length(LBase) + 3);
-  for LI := 0 to System.Length(LBase) - 1 do
-    Result[LI] := LBase[LI];
-  Result[System.Length(LBase)] := 'question = Tab 走行 / Esc 逐级 park';
-  Result[System.Length(LBase) + 1] := 'permission = Tab 走行 / Esc 逐级 park';
-  Result[System.Length(LBase) + 2] := 'cancel = Esc park（关面板不停 turn）';
 end;
 
 end.

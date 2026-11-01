@@ -176,45 +176,6 @@ begin
     'unbound action matches nothing in the custom table');
 end;
 
-{ T8 leader 序列：默认 Unbound → 前缀 False；设 Leader 后两键命中/错序 False。
-  调用方 keyroute 不动（默认键位零变，leader 默认关）；超时丢弃 Pending 由
-  调用方既有时钟执行，本门测只钉纯函数语义。 }
-procedure TestLeaderSequence;
-var
-  Binds: TKeybindMap;
-  Seq: array of TKeyEvent;
-  Act: TTuiAction;
-begin
-  Binds := DefaultKeybinds;
-  CheckFalse(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('b'), True)),
-    'default leader unbound -> no prefix');
-  SetLength(Seq, 2);
-  Seq[0] := K16Key(kcChar, Ord('b'), True);
-  Seq[1] := K16Key(kcChar, 3, True);
-  CheckFalse(KeybindLeaderMatch(Binds, Seq, Act),
-    'default leader unbound -> sequence misses');
-  CheckTrue(TrySetKeybind(Binds, 'leader', 'ctrl+b'), 'leader set accepted');
-  CheckTrue(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('b'), True)),
-    'leader prefix hits');
-  CheckTrue(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('B'), True)),
-    'leader prefix case-insensitive');
-  CheckFalse(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('x'), False)),
-    'other key not prefix');
-  CheckTrue(KeybindLeaderMatch(Binds, Seq, Act), 'leader sequence hits');
-  CheckTrue(Act = taCancel, 'sequence resolves cancel');
-  Seq[0] := K16Key(kcChar, Ord('x'), False);
-  CheckFalse(KeybindLeaderMatch(Binds, Seq, Act), 'wrong first key misses');
-  Seq[0] := K16Key(kcChar, Ord('b'), True);
-  Seq[1] := K16Key(kcChar, Ord('x'), False);
-  CheckFalse(KeybindLeaderMatch(Binds, Seq, Act), 'unbound second key misses');
-  SetLength(Seq, 1);
-  Seq[0] := K16Key(kcChar, Ord('b'), True);
-  CheckFalse(KeybindLeaderMatch(Binds, Seq, Act), 'single key is no sequence');
-  CheckTrue(TrySetKeybind(Binds, 'leader', ''), 'leader unbind accepted');
-  CheckFalse(KeybindLeaderIsPrefix(Binds, K16Key(kcChar, Ord('b'), True)),
-    'leader unbound again -> no prefix');
-end;
-
 { T8 全量重绑往返：四动作 Set → MapText → 动作名/键值回查一致。 }
 procedure TestRebindRoundtrip;
 var
@@ -258,34 +219,8 @@ begin
   CheckTrue(SameSpec(LSpec, Binds.ScrollBottom), 'scroll_bottom roundtrips');
 end;
 
-{ T8 帮助视图：默认表下 6 行（标题 + 四动作 + leader 默认关）；
-  解绑动作行文案锁定为 `动作名 = 已解绑`。 }
-procedure TestHelpView;
-var
-  Binds: TKeybindMap;
-  Rows: TKeybindHelpRows;
-begin
-  Binds := DefaultKeybinds;
-  Rows := KeybindHelpRows(Binds);
-  CheckEqual(6, Length(Rows), 'default help row count');
-  CheckEqual('Keybinds (快捷键)', Rows[0], 'title row');
-  CheckEqual('cancel = ctrl+c', Rows[1], 'cancel row');
-  CheckEqual('subview_next = tab', Rows[2], 'subview_next row');
-  CheckEqual('scroll_top = ctrl+home', Rows[3], 'scroll_top row');
-  CheckEqual('scroll_bottom = ctrl+end', Rows[4], 'scroll_bottom row');
-  CheckEqual('leader = 已解绑 (默认关)', Rows[5], 'leader default-off row');
-  CheckTrue(TrySetKeybind(Binds, 'cancel', ''), 'unbind cancel');
-  CheckTrue(TrySetKeybind(Binds, 'leader', 'ctrl+b'), 'set leader');
-  Rows := KeybindHelpRows(Binds);
-  CheckEqual(6, Length(Rows), 'row count stable after change');
-  CheckEqual('cancel = 已解绑', Rows[1], 'unbound row text');
-  CheckEqual('leader = ctrl+b', Rows[5], 'leader bound row text');
-end;
-
 { G22 阻塞卡统一键盘契约（驱动真实函数；先红后绿） }
 procedure TestBlockCardNavPark;
-var
-  Rows: TKeybindHelpRows;
 begin
   CheckEqual(1, BlockCardRowNext(bcQuestion, 3, 0, 1), 'tab walks row');
   CheckEqual(0, BlockCardRowNext(bcQuestion, 3, 2, 1), 'tab wraps row');
@@ -299,8 +234,6 @@ begin
     'empty parks to scrollback');
   CheckTrue(BlockCardEscStep(bcCancel, True, True) = besPark,
     'cancel keeps running');
-  Rows := KeybindHelpRowsWorkbench(DefaultKeybinds);
-  CheckEqual(9, Length(Rows), 'workbench help 9 rows');
 end;
 
 { FM-I file-pane-keys：文件窗键路纯决策（Ctrl/Alt 穿透，空表吞键，
@@ -407,9 +340,7 @@ begin
   T.Test('KeybindOverrideReroute (k16)', @TestKeybindOverrideReroute);
   T.Test('KeybindUnbind (t13t)', @TestKeybindUnbind);
   T.Test('UnbindFallsThroughClean (t13t)', @TestUnbindFallsThroughClean);
-  T.Test('LeaderSequence (T8)', @TestLeaderSequence);
   T.Test('RebindRoundtrip (T8)', @TestRebindRoundtrip);
-  T.Test('HelpView (T8)', @TestHelpView);
   T.Test('BlockCardNavPark (G22)', @TestBlockCardNavPark);
   T.Test('file-pane-keys (FM-I)', @TestFilePaneKeys);
   T.Test('file-pane-ops (FM-I)', @TestFilePaneOps);
