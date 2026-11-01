@@ -2786,11 +2786,21 @@ end;
 function TuiSession.ApplyEvent(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect): Integer;
 var
-  LHandled: Boolean;
+  LHandled, LOverlayFirst: Boolean;
 begin
-  { E2-T1 编辑页最优先（§E1.5 键路表）：在场即吞全部键（含 Alt+PgUp/Dn
-    切页、Ctrl+S/Esc 两段），文件窗与全局映射一律不触——不留半可见态。
-    不在场 AHandled=False，照走下面两条，零回归。 }
+  { R882 T0.2 单一优先级：遮挡层 → 编辑页 → 文件窗 → 全局尾段。
+    遮挡层（confirm/review/memo/modals/theme/picker/tree drawer/slash/
+    settings/global search）在场时先吃键；未命中的键回落编辑页，再由
+    全局尾段收 composer 输入。无遮挡层时编辑页仍最优先（§E1.5 键路表：
+    在场即吞全部键，含 Alt+PgUp/Dn 切页、Ctrl+S/Esc 两段），行为零回归。 }
+  LOverlayFirst := FKeyRouteCtl.OverlayActive(
+    (FMemoCtl <> nil) and FMemoCtl.IsOpen);
+  if LOverlayFirst then
+  begin
+    Result := FKeyRouteCtl.KeyOp(FSessionHome, AEv, AEffects, LHandled);
+    if LHandled then
+      Exit;
+  end;
   if FEditorCtl <> nil then
   begin
     Result := FEditorCtl.KeyOp(AEv, AEffects, LHandled);
@@ -2805,7 +2815,10 @@ begin
     if LHandled then
       Exit;
   end;
-  Result := FKeyRouteCtl.KeyOp(FSessionHome, AEv, AEffects);
+  if LOverlayFirst then
+    Result := FKeyRouteCtl.KeyGlobalTail(AEv, AEffects, LHandled)
+  else
+    Result := FKeyRouteCtl.KeyOp(FSessionHome, AEv, AEffects, LHandled);
 end;
 
 { M-memo 备忘录键回调（keyroute 注入；memo 未开 = 直通） }

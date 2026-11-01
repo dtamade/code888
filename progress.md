@@ -13214,4 +13214,8 @@
   - 改动：`TEditorPageCtl.HasSelection` 只读 getter；`TuiSession.GrabsCtrlCFromQuit` 合并三处选区事实（composer / 编辑页 / scrollback）+ turn 在飞，判据仍单源 `SessionCtrlCNotQuit`；CONTRACT t13s 行同步。
   - 测试：`test_loop` 新增编辑页选区腿；`test_tui_session` 新增 scrollback 选区腿（先红：编辑页腿红；scrollback 腿初版因拿错套件未真跑，改用 `test_tui_session` 后红转绿）。
   - 验证：`build/bin/test_loop` **123/0/0**；`build/bin/test_tui_session` **239/0/0**。
-- 下一步：T0.2 输入优先级（模态先于编辑页）。
+- T0.2（DONE，2026-11-01）：输入优先级收敛为「遮挡层 → 编辑页 → 文件窗 → 全局尾段」。
+  - 改动：`TKeyRouteCtl.OverlayActive`（confirm/review/memo/node modal/theme/picker/tree drawer+search/slash/settings/global search；不含编辑页补全）+ `KeyOp` 增 `AHandled` 出参 + `KeyGlobalTail`（遮挡层未命中时只跑全局尾段，不重跑遮挡层）；`TuiSession.ApplyEvent` 按新优先级重排；CONTRACT §E1.5 同步。
+  - 测试：`test_tui_session` 新增 `TestEditorOverlayPriority`（编辑页在场：confirm y 只应答且 buffer 不变；theme picker 字符被吞且 buffer 不变），首跑红转绿。
+  - 验证：`test_tui_session` **240/0/0**；`test_loop` 123/0/0；`test_editor` 75/0/0；`test_modal` 15/0/0；`test_app` 39/0/0；`test_complete` 25/0/0；`test_input` 15/0/0。
+- 下一步：T0.3 终端粘贴按焦点路由。

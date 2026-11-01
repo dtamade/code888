@@ -135,9 +135,18 @@ type
     procedure EditorDispatch(const AMsg: TTuiMsg;
       out AEffects: array of TTuiEffect; out AHandled: Boolean);
     { 键路总入口：十一段域按固定优先级依次试，命中即返回（返回值 = effect
-      条数；域外继续落后一段）。AHome = 会话家目录（抽屉预览用，每键现取）。 }
+      条数；域外继续落后一段）。AHome = 会话家目录（抽屉预览用，每键现取）。
+      R882 T0.2：AHandled 供上层判定「遮挡层是否吃掉本键」，未命中时方可
+      回落编辑页（非模态浮层如 slash/搜索靠这条回落继续收字）。 }
     function KeyOp(const AHome: string; const AEv: TKeyEvent;
-      out AEffects: array of TTuiEffect): Integer;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { R882 T0.2：是否有键路遮挡层（不含编辑页补全——补全是页内状态）。
+      AMemoOpen 由会话传入（memoctl 不在本单元类型图内）。 }
+    function OverlayActive(AMemoOpen: Boolean): Boolean;
+    { R882 T0.2：全局尾段（编辑器前导航 + 编辑器/全局）。遮挡层先吃但
+      未命中时，页面回落之后只跑这一段，不重跑遮挡层。 }
+    function KeyGlobalTail(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     { U1：工作区键注入（会话 SetWorkRoot 转调；搜索索引复用，真源不动） }
     procedure SetWorkspaceKey(const AKey: string);
     { F-series Wave 3f: 测试探针（门测直驱，仿 IdleTimeoutForTest/QuitEventForTest） }
@@ -312,66 +321,139 @@ begin
 end;
 
 function TKeyRouteCtl.KeyOp(const AHome: string; const AEv: TKeyEvent;
-  out AEffects: array of TTuiEffect): Integer;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 var
   LHandled: Boolean;
 begin
+  AHandled := False;
   { 优先级顺序即模态由内到外：拒因框 → 复核 → 对话模态 → 抽屉 → 左树 →
     slash 菜单 → 补全面板 → todo 子视图 → **选区**（t13n）→ 编辑器前导航
     → 编辑器/全局。任一段 AHandled=True 即停（返回值已是该段的 effect 条数）。 }
   Result := KeyConfirm(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeyReview(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   { M-memo：备忘录 overlay 开时独占（复核同形；关时直通，不吞键）。 }
   Result := KeyMemo(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeyNodeModal(AHome, FWorkspaceKey, AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeyThemePicker(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeyPicker(AHome, AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeySessionTree(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeySlashMenu(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeyCompletion(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeyTodoSubview(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   { t13n 选区段：模态段之下、编辑器段之上。 }
   Result := KeySelection(AEv, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   { t13w arm 段：选区段之下、编辑器前导航之上。选区是更局部对象故先行；
     本段只接「落回阶梯命中 etComposer」的 Esc（空闲 + 草稿非空）与 Ctrl+S，
     其余键只做解标记（grok `pending.shortcut.matches else clear` 同形）。 }
   Result := KeyEscArm(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   { U1 全局搜索段：选区/arm 之后、编辑器前导航之前（具焦点浮层已在上游吞键）。 }
   { 设置段置搜索段之前：共存时后开（Ctrl+, 常晚于 Ctrl+G）优先 Esc 关。 }
   Result := KeySettings(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeyGlobalSearch(AHome, AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
+  Result := KeyGlobalTail(AEv, AEffects, AHandled);
+end;
+
+function TKeyRouteCtl.KeyGlobalTail(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+var
+  LHandled: Boolean;
+begin
+  AHandled := False;
   Result := KeyPreEdit(AEv, AEffects, LHandled);
   if LHandled then
+  begin
+    AHandled := True;
     Exit;
+  end;
   Result := KeyEditorGlobal(AEv, AEffects, LHandled);
+  AHandled := LHandled;
+end;
+
+{ R882 T0.2：遮挡层聚合。只列「会争抢键」的浮层；编辑页补全是页内状态，
+  不在此列（否则编辑页在补全开着时永远拿不到键）。memo 由会话传入。 }
+function TKeyRouteCtl.OverlayActive(AMemoOpen: Boolean): Boolean;
+begin
+  Result := PConfirm^.Open
+    or FReview.IsOpen
+    or AMemoOpen
+    or (FState^.Modal.Root <> '')
+    or FState^.Theme.PickerOpen
+    or FState^.Recent.Open
+    or FSessionTree.DrawerOpen
+    or FSessionTree.SearchActive
+    or (FState^.Mode = tmSlashMenu)
+    or FNodeModal.SettingsIsOpen
+    or (FNodeModal.GlobalSearchState.Phase <> gsEmpty);
 end;
 
 { B3a confirm 模态键路：决策单源见 session.input（SessionConfirmKeyOp

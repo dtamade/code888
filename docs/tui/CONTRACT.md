@@ -2290,11 +2290,18 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   `EditorExternalResult`、`EditorActive`，以及门测探针 `EditorPathText` /
   `EditorContentText` / `EditorDirtyKind`。
 - 编辑页面（新单元 `code888.tui.session.editor`，类 `TEditorPageCtl`）：持有
-  `TEditorFile` + 主题，负责键路 `KeyOp`（session `ApplyEvent` **先**问它，命中即
-  吞）、保存/外部编辑生命周期转发、以及**渲染**（页头 `EditorHeaderText` + 正文
+  `TEditorFile` + 主题，负责键路 `KeyOp`（session `ApplyEvent` 在**无遮挡层**
+  时先问它，命中即吞；有遮挡层时先走全局键路，未命中再回落编辑页——R882
+  T0.2 单一优先级：遮挡层 → 编辑页 → 文件窗 → 全局尾段）、保存/外部编辑
+  生命周期转发、以及**渲染**（页头 `EditorHeaderText` + 正文
   `TuiEditorLineTokens`/`RenderRow` + 光标块 + 页脚提示）。判定：与
   `code888.tui.session.filepane` / `session.view.panel` 同形——`session.*` 子面，
   计入 §31 窄口口径（本单元零 I/O、零 port 依赖，只吃会话装配投喂的数据）。
+- **键路优先级（R882 T0.2）**：`TuiSession.ApplyEvent` 单一优先级 = 遮挡层 →
+  编辑页 → 文件窗 → 全局尾段。遮挡层汇总在 `TKeyRouteCtl.OverlayActive`
+  （confirm/review/memo/node modal/theme picker/picker/tree drawer/search/
+  slash/settings/global search；**不含**编辑页补全）；遮挡层未命中的键回落
+  编辑页，避免 slash/搜索收字被绕过；编辑页补全仍是页内状态。
 - **页脚键提示单源（E3-T1）**：`session.editor.kEditorIdleHint`（对外只读面
   `EditorIdleHint`）——文案按右栏净宽上限 `CODE888_LAYOUT_SIDE_MAX_W = 44` 列编排；
   渲染经 `session.view.geom.ClipToWidth` **显示宽**截断（CJK 双列整字素丢弃；

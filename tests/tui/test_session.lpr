@@ -2554,6 +2554,48 @@ begin
   end;
 end;
 
+{ R882 T0.2：遮挡层先于编辑页。编辑页在场时，confirm 的 y/n/Esc 与主题
+  picker 的字符键必须先归 overlay；编辑页 buffer 零变化。 }
+procedure TestEditorOverlayPriority;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+
+  { confirm：y 只应答，不写文件 }
+  Sess := TuiSession.Create(Th);
+  try
+    CheckTrue(Sess.EditorOpen('overlay.pas', 'abc', tfrOk, 3, False, True, ''),
+      'editor page opens for confirm leg');
+    Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+    N := Sess.ApplyEvent(KeyCharEvent(Ord('y'), []).Key, Fx);
+    CheckTrue((N = 1) and (Fx[0].Kind = efAnswerConfirm),
+      'confirm gets y while editor page is open');
+    CheckFalse(Sess.ConfirmOpen, 'confirm closed after y');
+    CheckEqual('abc', Sess.EditorContentText, 'editor buffer untouched by confirm y');
+  finally
+    Sess.Free;
+  end;
+
+  { 主题 picker：字符键被吞，编辑页零变化 }
+  Sess := TuiSession.Create(Th);
+  try
+    CheckTrue(Sess.EditorOpen('overlay.pas', 'abc', tfrOk, 3, False, True, ''),
+      'editor page opens for picker leg');
+    Sess.ApplyMsg(TuiMsgSlashCommand('/theme'), Fx);
+    CheckTrue(Sess.State.Theme.PickerOpen, 'theme picker open');
+    N := Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+    CheckEqual(0, N, 'picker swallows char with zero effect');
+    CheckTrue(Sess.State.Theme.PickerOpen, 'picker stays open');
+    CheckEqual('abc', Sess.EditorContentText, 'editor buffer untouched by picker char');
+  finally
+    Sess.Free;
+  end;
+end;
+
 { 刀 57：整段粘贴本地图片路径 → `[Image #N: path]` 占位符；
   不存在文件/普通文本原样粘贴 }
 procedure TestPasteImagePath;
@@ -10865,6 +10907,7 @@ begin
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);
   T.Test('paste to terminal: composer route (S38+)', @TestPasteTerminalText);
   T.Test('paste to terminal: editor page route (R27)', @TestPasteEditorPageRouting);
+  T.Test('editor overlay priority (R882 T0.2)', @TestEditorOverlayPriority);
   T.Test('paste image path placeholder (k57)', @TestPasteImagePath);
   T.Test('clipboard image paste (k58)', @TestClipboardImagePaste);
   T.Test('composer clipboard both ways (t13q)', @TestComposerClipboard);
