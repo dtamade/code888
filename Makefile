@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak smoke-quick stress-quick purge worktrees \
+.PHONY: check-tui-pty-fast all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -496,7 +496,7 @@ check-quick:
 test-full:
 	@sh scripts/full-guard.sh test test-full
 	@$(MAKE) --no-print-directory FULL=$(FULL) test-full-inner
-test-full-inner: guard-test-full-inner test bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
+test-full-inner: guard-test-full-inner test bench-check smoke-tui check-tui-pty-fast check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
 guard-test-full-inner:
 	@sh scripts/full-guard.sh test test-full-inner
 
@@ -761,6 +761,10 @@ check-tui-resize:
 # FH-D2-①：fork/cross 双 yaml 由真探针二进制驱动（先编后跑；探针退出码非零即红）。
 check-tui-pty: layout-rect-probe fork-picker-probe editor-probe roster-probe
 	sh scripts/run-pty-scenes.sh
+
+# R882 T1.5：PTY 快速子集（3 个编辑器场景；≤30s，接入 test-full）
+check-tui-pty-fast: editor-probe editor-fixtures
+	@PTY_ONLY="editor-open-first-paint editor-find editor-type" sh scripts/run-pty-scenes.sh
 
 # FH-D2-① fork/cross 真驱动探针（shipped TuiSession 真键路；门测级证明行供 PTY contains 断言）
 # R-T5 fork_picker_probe：compile-only（本目标只编；执行经 check-tui-pty 由

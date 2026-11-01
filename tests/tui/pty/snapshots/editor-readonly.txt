@@ -1,0 +1,1 @@
+probe=mode=open file=build/fixtures/e3-8m-readonly.pas bytes=8388608 rounds=3 n=3 p50_us=N p99_us=N max_us=N rss_kb=N verdict=ok detail=lines=131073 readonly=1

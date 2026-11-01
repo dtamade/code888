@@ -1,9 +1,13 @@
-# E-EDITOR 文件编辑场景之二：plan 编辑 + undo + 脏态机（真二进制）
+# T1.5：撤销单独成景——编辑→Ctrl+Z 单步回退（每轮内容自证）
+# 断言面 = undo 模式 verdict + 轮数
 name: editor-plan-undo
 backend: tmux
-source: E-EDITOR editor_probe 真二进制（shipped editor 单元真路径：plan edit + undo + dirty save；退出码非零即红）
+source: R882 T1.5 editor_probe 真二进制（退出码受检）
 size: {cols: 200, rows: 40}
-command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas; sleep 1'
+command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas --undo | sed -E "s/(p50_us|p99_us|max_us|rss_kb)=[0-9]+/\1=N/g"'
+exit_code: 0
+timeout_ms: 15000
 assert:
-  - contains: "probe=ok"
-  - contains: "undo_depth=1"
+  - contains: "probe=mode=undo"
+  - contains: "verdict=ok"
+  - contains: "rounds=3"

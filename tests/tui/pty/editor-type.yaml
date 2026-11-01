@@ -10,6 +10,8 @@ backend: tmux
 source: E-EDITOR3 E3-T4 editor_probe --type 真二进制（shipped 编辑页真键路 100 键→帧样本；退出码非零即红）
 size: {cols: 240, rows: 40}
 command: 'set -o pipefail; build/bin/editor_probe tests/tui/fixtures/editor-sample.pas --type | sed -E "s/(type_p50_us|type_p99_us)=[0-9]+/\1=N/g"; sleep 1'
+exit_code: 0
+timeout_ms: 15000
 assert:
   - contains: "probe=ok"
   - contains: "type_n=100"

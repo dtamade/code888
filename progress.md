@@ -13295,4 +13295,11 @@
   - 新增 `scripts/check-editor-memory.sh` + Makefile `check-editor-memory`（1MiB+20 编辑峰值 ≤6×）与 `check-editor-leak`（100 轮开关 RSS ≤首轮×1.05）。
   - 基建：创建专用 core main 检出 `.worktrees/code888-core-main`（detach main）；Makefile 的 `NEXTPAS_CORE` 解析在 worktree 下也优先用它，避免落到他人 landing 分支。
   - 验证：`make check-editor-memory` **PASS**（peak 5 375 910 B = 5.13×，门 6× = 6 291 456）；`make check-editor-leak` **PASS**（100 轮 rss 15 748→15 796 KB，+0.3%，门 16 535 KB）；`test_editor` 79/0/0；`make check-editor-1m` 12 模式全 PASS（mem 行含 peak）。
-- 下一步：T1.5 PTY 场景去重与退出码（4 个重复场景改写 + `exit_code/timeout_ms` 解析 + `check-tui-pty-fast` 接入 test-full）。
+- T1.5（DONE，2026-11-02）：PTY 场景去重与退出码。
+  - 场景：4 个重复场景改为互斥模式——`editor-open-first-paint`（`--open`）/`editor-find`（`--find procedure`）/`editor-plan-undo`（`--undo`）/`editor-upgrade-save`（legacy 全链，断言 upgrade_tokens+undo_depth）；`editor-type`/`editor-wrap` 保留并补 exit_code。新增 6 景：replace / undo-redo / save / external-change / 1m / readonly（editor-*.yaml 共 12）。
+  - `scripts/run-pty-scenes.sh`：新增 `exit_code`（临时脚本 + `__PTY_EXIT__` 标记；未设字段的旧场景豁免，常驻场景仍按缺针重捕）、`timeout_ms`（外层 timeout + 组杀）、`PTY_ONLY` 过滤；等标记优先，短场景不再被 5s 重试窗收走。
+  - `scripts/check-tui-snapshots.sh`：命令改经临时脚本执行（内嵌单引号不再打断 `bash -c` 引号层）+ 末尾保活；快照输出口径不变。
+  - Makefile：`check-tui-pty-fast`（3 编辑器场景，实测 6.0s）接入 `test-full`。
+  - 快照：`--regen` 后变更仅限 3 个改写场景 + 6 个新场景（upgrade-save 不变），未波及其余 56 景。
+  - 验证：`make check-tui-pty` **65/65**（48s）；`make check-tui-snapshots` **65/65**；`make check-tui-pty-fast` **3/3**（6s）；负例：无标记/退出码不符/缺针均红（stall-long-idle 旧场景豁免后绿）。
+- 下一步：T1.6 计数与文档单源（`gen-test-count.sh` 生成块 + focused-gate/test-gap-matrix/ROADMAP §8 引用 + docs-check 校验）。

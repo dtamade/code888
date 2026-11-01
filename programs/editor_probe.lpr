@@ -1144,6 +1144,8 @@ begin
       Result.Detail := 'internal: legacy mode reached new runner';
     end;
   end;
+  if AVerdict = fovReadOnlyOverCap then
+    Result.Detail := Result.Detail + ' readonly=1';
 end;
 
 procedure EmitProbeResult(const R: TProbeResult; AJson: Boolean);

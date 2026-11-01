@@ -1,9 +1,13 @@
-# E-EDITOR 文件编辑场景之三：文档域升级分词 + 落盘行数（真二进制）
+# T1.5：保留 legacy 全链（doc upgrade + save 回读 + find/gutter 全阶段）
+# 断言面 = 升级 token 与撤销深度（与其它场景不重叠）
 name: editor-upgrade-save
 backend: tmux
-source: E-EDITOR editor_probe 真二进制（shipped editor 单元真路径：doc upgrade + save verify；退出码非零即红）
+source: R882 T1.5 editor_probe 真二进制（退出码受检）
 size: {cols: 200, rows: 40}
-command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas; sleep 1'
+command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas'
+exit_code: 0
+timeout_ms: 15000
 assert:
   - contains: "probe=ok"
   - contains: "upgrade_tokens=1"
+  - contains: "undo_depth=1"

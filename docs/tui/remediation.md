@@ -910,6 +910,13 @@ end;
 - **根因**：场景按文件名复制，断言未分化。
 - **目标形态**：每个场景断言不同行为；退出码受检；快速子集进 `test-full`，全量进 `release-check`。
 - **整改方案**：重写命令与快照相同的 `editor-find/editor-open-first-paint/editor-plan-undo/editor-upgrade-save`（type/wrap 已有差异，保留并补断言）；新增 replace/undo-redo/external-change/save/1MiB/readonly 场景；扩展 `scripts/run-pty-scenes.sh` 解析 `exit_code` 与 `timeout_ms`（现有 `contains`/`first_line_contains` 保留）；新增 `check-tui-pty-fast` 目标并把 3 个快速场景接入 `test-full`；快照重生成不在本卡范围，由 T8.5 统一处理。
+- **落地口径（R882 T1.5）**：4 个重复场景改为互斥模式
+  （open/find/undo/legacy-upgrade-save），新增 replace/undo-redo/save/
+  external-change/1m/readonly 六景（共 12 个编辑器场景）；`run-pty-scenes.sh`
+  新增 `exit_code`/`timeout_ms`（临时脚本 + `__PTY_EXIT__` 标记；未设
+  exit_code 的旧场景豁免）与 `PTY_ONLY` 过滤；`check-tui-pty-fast`（3 景
+  ~6s）接入 `test-full`。快照只重生成受影响的 3 改 + 6 新（`--regen` 后
+  仅这些文件变化；T8.5 的统一重生成不冲突）。
 - **涉及范围**：`tests/tui/pty/editor-*.yaml`、`scripts/run-pty-scenes.sh`、`Makefile`。
 - **API/架构调整**：无。
 - **实现顺序**：场景矩阵 → 去重 → 退出码 → 门禁接线。
