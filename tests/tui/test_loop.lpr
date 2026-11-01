@@ -3222,6 +3222,23 @@ begin
     缺口：Esc 清的是 scrollback 选区（t13n 那一段），**composer 编辑器
     选区没有 Esc 清**——core 的 TInputEditor.ClearSelection 在本仓没有调用
     点。所以这里不复用「Esc 清选区」来制造无选区态，直接换新会话。 }
+  { R882 T0.1：编辑页选区同样属于「选区在，不许退出」。 }
+  Sess := MakeLoopSession;
+  Lp := TuiAppLoop.Create(Sess, nil, Th);
+  try
+    CheckTrue(Sess.EditorOpen('sel.pas', 'abc', tfrOk, 3, False, True, ''),
+      'editor page opens for ctrl+c leg');
+    Sess.ApplyEvent(KeyCodeEvent(kcRight, [kmShift]).Key, Fx);
+    CheckTrue(Sess.EditorFile.HasSelection, 'editor selection exists');
+    CheckTrue(Sess.GrabsCtrlCFromQuit(Lc),
+      'session: editor selection makes it grab ctrl+c');
+    CheckFalse(Lp.QuitEventForTest(Lc),
+      'loop: ctrl+c with editor selection does NOT quit');
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+
   Sess := MakeLoopSession;
   Lp := TuiAppLoop.Create(Sess, nil, Th);
   try

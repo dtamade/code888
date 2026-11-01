@@ -2327,6 +2327,34 @@ begin
   Sess.Free;
 end;
 
+{ R882 T0.1：Ctrl+C 退出闸必须把 scrollback 选区算作「不让退」的事实。
+  编辑页/ composer 都不在场时，鼠标拖出的选区仍应接住 Ctrl+C，而不是退出。 }
+procedure TestCtrlCQuitScrollbackSelection;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('ctrlscroll'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  try
+    Sess.Render(B);
+    CheckEqual('', Sess.SelectionText, 'no scrollback selection before drag');
+    CheckFalse(Sess.GrabsCtrlCFromQuit(KeyCharEvent(Ord('c'), [kmCtrl])),
+      'no selection -> ctrl+c still quits');
+    Sess.ApplyMouse(mkDown, mbLeft, 1, 1, 1000);
+    Sess.ApplyMouse(mkDrag, mbLeft, 8, 1, 1010);
+    Sess.ApplyMouse(mkUp, mbLeft, 8, 1, 1020);
+    CheckTrue(System.Length(Sess.SelectionText) > 0,
+      'scrollback selection exists');
+    CheckTrue(Sess.GrabsCtrlCFromQuit(KeyCharEvent(Ord('c'), [kmCtrl])),
+      'scrollback selection grabs ctrl+c');
+  finally
+    B.Free;
+    Sess.Free;
+  end;
+end;
+
 { S33b：/optimize 结果回填——成功替换 composer 全文（标题态清除）、
   失败保留原文 + hint；Enter 提交 `/optimize` 空参 → 提示 }
 procedure TestOptimizeBackfill;
@@ -10831,6 +10859,7 @@ begin
   T.Test('sel esc op predicate (t13v)', @TestSelEscOpPredicate);
   T.Test('esc clears selection first (t13v)', @TestEscClearsComposerSelection);
   T.Test('esc composer wins over scrollback (t13v)', @TestEscComposerWinsOverScrollback);
+  T.Test('ctrl+c scrollback selection grabs (R882 T0.1)', @TestCtrlCQuitScrollbackSelection);
   T.Test('set image protocol (K23)', @TestSetImageProtocol);
   T.Test('completion command/session (S33)', @TestCompletionCommandSession);
   T.Test('optimize backfill (S33b)', @TestOptimizeBackfill);

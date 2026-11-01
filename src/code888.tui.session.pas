@@ -550,9 +550,10 @@ type
     function GetTickFullCount: Integer;
 
     { t13s：Ctrl+C 路由闸——「这次 Ctrl+C 该由会话阶梯接住吗」。判据单源在
-      session.input 的 SessionCtrlCNotQuit；两个事实（composer 选区 / turn
-      在飞）都是会话自持的瞬态态，装配层只问这一句，不自己再摸一遍 editor
-      与状态（**判据单源在纯面、事实取数在会话**——两处各算一次必然漂移）。
+      session.input 的 SessionCtrlCNotQuit；事实取数在会话（R882 起三处选区
+      —— composer / 编辑页 / scrollback —— 与 turn 在飞合并为一次布尔），
+      装配层只问这一句，不自己再摸一遍 editor 与状态（**判据单源在纯面、
+      事实取数在会话**——两处各算一次必然漂移）。
       消费点 = code888.tui.loop 的 IsQuitEvent 覆写。 }
     function GrabsCtrlCFromQuit(const AEv: TTuiCoreEvent): Boolean;
 
@@ -2722,8 +2723,18 @@ end;
 { t13s 路由闸实现：判据单源在 session.input，事实（选区 / turn 在飞）会话
   自持——装配层只问这一句。 }
 function TuiSession.GrabsCtrlCFromQuit(const AEv: TTuiCoreEvent): Boolean;
+var
+  LHasSel: Boolean;
 begin
-  Result := SessionCtrlCNotQuit(AEv, FEditor.HasSelection,
+  { 选区事实三处取数一次合并（这三处都是本会话自持的瞬态态）：composer、
+    编辑页、scrollback。任一处有选区即把 Ctrl+C 交给键阶梯（复制），不得
+    在分发前被 core 的 IsQuit 提前判退出。 }
+  LHasSel := FEditor.HasSelection;
+  if (FEditorCtl <> nil) and FEditorCtl.HasSelection then
+    LHasSel := True;
+  if FPointerCtl.Selection.Active then
+    LHasSel := True;
+  Result := SessionCtrlCNotQuit(AEv, LHasSel,
     TuiTurnActive(FState.Status.State));
 end;
 

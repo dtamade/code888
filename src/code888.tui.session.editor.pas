@@ -296,6 +296,9 @@ type
       out AFailNote: string): Boolean;
     procedure Close;
     function Active: Boolean;
+    { R882 T0.1：编辑页是否有活动选区（Ctrl+C 退出闸的事实源之一）。
+      文件未开/已关时恒 False。 }
+    function HasSelection: Boolean;
     function HighlightActive: Boolean;
     function Ed: TEditorFile;
     { E3-T7 外部变更提示（loop 指纹泵命中时置位）：页头尾注 `外部已变更
@@ -664,6 +667,11 @@ end;
 function TEditorPageCtl.Active: Boolean;
 begin
   Result := FEd.IsOpen;
+end;
+
+function TEditorPageCtl.HasSelection: Boolean;
+begin
+  Result := FEd.IsOpen and FEd.HasSelection;
 end;
 
 function TEditorPageCtl.HighlightActive: Boolean;

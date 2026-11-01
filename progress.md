@@ -13206,3 +13206,12 @@
   - **自愈缺口**：排队帽满时 `Request` 静默丢弃，占位行要等下一次重投影才消失（可能永久停留）。修法：`FNeedReproject` 标志——丢弃时置位、队列排空后泵主动触发一次重投影把源重新入队（只在完全空闲时做，避免重投影风暴）；`HasPending` 同时计入该标志，帧门不断链。
 - 结论：P2-162 全项落地；零 FPC RTL；无常驻线程；未改编辑器任何文件（`session*.pas` / `filestate` / `session.editor` / `test_session` / `test_editor` 零触碰）。
 - 下一步：合 main（待确认）→ 与 W4（R883）一并复验。
+## R882 — 编辑器 P0 止血（T0.1–T0.8，进行中）
+
+- 时间：开始 2026-11-01（CST），结束 —；worktree `.grok/worktrees/projects-code888/editor-p0-20261101`，分支 `feat/tui-editor-p0-20261101`（基线 `52066781`）。
+- 目标：按 `docs/tui/remediation.md` P0 收口——退出/模态/粘贴/替换/修饰键/死代码/文档矛盾/工具链八件；一刀一提交，先红测后实现。
+- T0.1（DONE，2026-11-01）：Ctrl+C 退出闸纳入编辑页与 scrollback 选区。
+  - 改动：`TEditorPageCtl.HasSelection` 只读 getter；`TuiSession.GrabsCtrlCFromQuit` 合并三处选区事实（composer / 编辑页 / scrollback）+ turn 在飞，判据仍单源 `SessionCtrlCNotQuit`；CONTRACT t13s 行同步。
+  - 测试：`test_loop` 新增编辑页选区腿；`test_tui_session` 新增 scrollback 选区腿（先红：编辑页腿红；scrollback 腿初版因拿错套件未真跑，改用 `test_tui_session` 后红转绿）。
+  - 验证：`build/bin/test_loop` **123/0/0**；`build/bin/test_tui_session` **239/0/0**。
+- 下一步：T0.2 输入优先级（模态先于编辑页）。
