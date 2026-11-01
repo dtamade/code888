@@ -3806,6 +3806,71 @@ begin
   end;
 end;
 
+{ R882 T0.3：终端粘贴按焦点路由——查找/替换/跳转栏开时写当前字段，
+  正文零变化；栏关才落正文。 }
+procedure TestEditorPageBarPaste;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl.Open('bp.txt', 'alpha beta'#10'alpha gamma'#10'alpha',
+      tfrOk, 32, False, True, '', LFail), 'bar paste page opens');
+
+    { 查找栏：粘贴写查询，命中重算，正文不动 }
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.BarText = '▸', 'find bar starts empty');
+    Ctl.PasteText('alp');
+    CheckTrue(Ctl.BarText = '▸alp  1/3', 'find paste lands in query');
+    CheckEqual('alpha beta'#10'alpha gamma'#10'alpha', Ctl.Ed.EditorContent,
+      'find paste leaves body untouched');
+    Ctl.PasteText('ha');
+    CheckTrue(Ctl.BarText = '▸alpha  1/3', 'find paste appends');
+    CheckEqual('alpha beta'#10'alpha gamma'#10'alpha', Ctl.Ed.EditorContent,
+      'find append leaves body untouched');
+
+    { 替换栏：查询字段与替换字段各归其位 }
+    Ctl.Close;
+    CheckTrue(Ctl.Open('bp.txt', 'alpha beta', tfrOk, 10, False, True, '',
+      LFail), 'replace page opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('h'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.PasteText('alp');
+    CheckTrue(Ctl.BarText = '▸alp→  1/1', 'replace paste lands in query');
+    Ctl.KeyOp(KeyCodeEvent(kcTab, []).Key, LEffects, LHandled);
+    Ctl.PasteText('X');
+    CheckTrue(Ctl.BarText = 'alp→▸X  1/1', 'replace paste lands in replace field');
+    CheckEqual('alpha beta', Ctl.Ed.EditorContent,
+      'replace paste leaves body untouched');
+
+    { 跳转栏：只收数字，8 位帽 }
+    Ctl.Close;
+    CheckTrue(Ctl.Open('bp.txt', 'a'#10'b'#10'c', tfrOk, 5, False, True, '',
+      LFail), 'goto page opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('g'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.PasteText('12');
+    CheckTrue(Ctl.BarText = '▸:12', 'goto paste takes digits');
+    Ctl.PasteText('a3');
+    CheckTrue(Ctl.BarText = '▸:123', 'goto paste filters non-digits');
+    Ctl.PasteText('45678901');
+    CheckTrue(Ctl.BarText = '▸:12345678', 'goto paste capped at 8 digits');
+    CheckEqual('a'#10'b'#10'c', Ctl.Ed.EditorContent,
+      'goto paste leaves body untouched');
+
+    { 栏关：粘贴回正文 }
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    Ctl.PasteText('ZZ');
+    CheckTrue(System.Pos('ZZ', Ctl.Ed.EditorContent) = 1,
+      'body paste resumes after bar closes');
+  finally
+    Ctl.Free;
+  end;
+end;
+
 { ── E3-T2 渲染面：gutter 行号（含 10k 行夹具）/ 命中山双色 / 关查找后
   tint 清除（行缓存失效）/ 页脚栏文 ── }
 procedure TestEditorPageFindRender;
@@ -5522,6 +5587,7 @@ begin
   T.Test('find matcher single source (E3-T2)', @TestFindMatcher);
   T.Test('filestate find state (E3-T2)', @TestFilestateFind);
   T.Test('editor page find bar (E3-T2)', @TestEditorPageFindBar);
+  T.Test('editor page bar paste (R882 T0.3)', @TestEditorPageBarPaste);
   T.Test('editor page find render (E3-T2)', @TestEditorPageFindRender);
   T.Test('filestate line commands (E3-T5)', @TestFilestateLineCommands);
   T.Test('editor command key table (E3-T5)', @TestEditorCommandKeys);

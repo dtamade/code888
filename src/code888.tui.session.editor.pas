@@ -255,6 +255,9 @@ type
     procedure BarReplaceAll;
     { 栏字段变动：AResearch 才重算命中（替换文编辑不重扫全文）。 }
     procedure BarChanged(AResearch: Boolean);
+    { R882 T0.3：终端粘贴按焦点路由（栏开时写当前字段，不落正文）。
+      True = 已被栏消费；False = 栏关，调用方走正文粘贴。 }
+    function BarPasteText(const AText: string): Boolean;
     { 行服务 token 供词：升级面前沿内真分词 / 前沿外首屏行级（render 单源）。 }
     procedure RowTokensInto(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
       AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer;
@@ -987,11 +990,97 @@ begin
   FBarNote := '';
 end;
 
+{ R882 T0.3：单行栏字段的粘贴归一——CR/LF 折成一个空格（不把多行字面
+  塞进单行字段），其余 UTF-8 字节原样保留。 }
+function EditorBarPasteSanitize(const AText: string): string;
+var
+  I, J, LN: Integer;
+  LPrevSpace: Boolean;
+begin
+  LN := System.Length(AText);
+  System.SetLength(Result, LN);
+  J := 0;
+  LPrevSpace := False;
+  for I := 1 to LN do
+  begin
+    if (AText[I] = #10) or (AText[I] = #13) then
+    begin
+      if (J > 0) and (not LPrevSpace) then
+      begin
+        Inc(J);
+        Result[J] := ' ';
+        LPrevSpace := True;
+      end;
+    end
+    else
+    begin
+      Inc(J);
+      Result[J] := AText[I];
+      LPrevSpace := False;
+    end;
+  end;
+  System.SetLength(Result, J);
+end;
+
+{ R882 T0.3：跳转栏只收 ASCII 数字，至多 AMax 位。 }
+function EditorBarPasteDigits(const AText: string; AMax: Integer): string;
+var
+  I, J: Integer;
+begin
+  Result := '';
+  if AMax <= 0 then
+    Exit;
+  System.SetLength(Result, AMax);
+  J := 0;
+  for I := 1 to System.Length(AText) do
+    if (AText[I] >= '0') and (AText[I] <= '9') then
+    begin
+      Inc(J);
+      Result[J] := AText[I];
+      if J >= AMax then
+        Break;
+    end;
+  System.SetLength(Result, J);
+end;
+
 procedure TEditorPageCtl.BarChanged(AResearch: Boolean);
 begin
   FBarNote := '';
   if AResearch and (FBarKind <> ebkGoto) then
     FEd.FindBegin(FBarQuery, FBarWhole);
+end;
+
+function TEditorPageCtl.BarPasteText(const AText: string): Boolean;
+var
+  LText: string;
+  LResearch: Boolean;
+begin
+  Result := FBarKind <> ebkNone;
+  if (not Result) or (AText = '') then
+    Exit;
+  if FBarKind = ebkGoto then
+  begin
+    LText := EditorBarPasteDigits(AText, 8 - System.Length(FBarGoto));
+    if LText = '' then
+      Exit;
+    FBarGoto := FBarGoto + LText;
+    BarChanged(False);
+    Exit;
+  end;
+  LText := EditorBarPasteSanitize(AText);
+  if LText = '' then
+    Exit;
+  if (FBarKind = ebkReplace) and (FBarField = 1) then
+  begin
+    FBarReplace := FBarReplace + LText;
+    LResearch := False;
+  end
+  else
+  begin
+    FBarQuery := FBarQuery + LText;
+    LResearch := True;
+  end;
+  BarChanged(LResearch);
 end;
 
 procedure TEditorPageCtl.BarCommit;
@@ -1658,6 +1747,9 @@ begin
   if not FEd.IsOpen then
     Exit;
   CompClose;                             { 粘贴换内容：弹层状态不再可信 }
+  { R882 T0.3：焦点在查找/替换/跳转栏时，粘贴写当前字段而非正文。 }
+  if BarPasteText(AText) then
+    Exit;
   if FEd.PasteAtCaret(AText) then
   begin
     if FEd.NoteText = EditorPasteOverCapNote then

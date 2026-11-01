@@ -13218,4 +13218,8 @@
   - 改动：`TKeyRouteCtl.OverlayActive`（confirm/review/memo/node modal/theme/picker/tree drawer+search/slash/settings/global search；不含编辑页补全）+ `KeyOp` 增 `AHandled` 出参 + `KeyGlobalTail`（遮挡层未命中时只跑全局尾段，不重跑遮挡层）；`TuiSession.ApplyEvent` 按新优先级重排；CONTRACT §E1.5 同步。
   - 测试：`test_tui_session` 新增 `TestEditorOverlayPriority`（编辑页在场：confirm y 只应答且 buffer 不变；theme picker 字符被吞且 buffer 不变），首跑红转绿。
   - 验证：`test_tui_session` **240/0/0**；`test_loop` 123/0/0；`test_editor` 75/0/0；`test_modal` 15/0/0；`test_app` 39/0/0；`test_complete` 25/0/0；`test_input` 15/0/0。
-- 下一步：T0.3 终端粘贴按焦点路由。
+- T0.3（DONE，2026-11-01）：终端粘贴按焦点路由。
+  - 改动：`TEditorPageCtl.PasteText` 先走 `BarPasteText`——find/replace 追加当前字段（`EditorBarPasteSanitize`：CR/LF 折一个空格，UTF-8 原样），goto 只收 ASCII 数字且 ≤8 位；栏关落正文 `PasteAtCaret`；栏内粘贴经 `BarChanged` 重算命中。CONTRACT §E1.5 同步。
+  - 测试：`test_editor` 新增 `editor page bar paste (R882 T0.3)`（find/replace/goto/栏关四腿）；临时禁用 `BarPasteText` 复跑红在首条断言，恢复后绿。
+  - 验证：`test_editor` **76/0/0**；`test_tui_session` 240/0/0；`test_loop` 123/0/0。
+- 下一步：T0.4 批量替换截断 fail-closed。
