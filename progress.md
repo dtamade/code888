@@ -13158,3 +13158,31 @@
   - 全量 72 套件 **3427/0/6** 沿用同提交证据（`b5e13594` 与 W3 分支树一致，未重复跑）。
 - 清理（2026-10-31 16:05 CST / 2026-11-01）：已移除 app worktree `theme-picker`、`theme-picker-landing`、`session-roster-w2`、`session-roster`、`editor-snippet-w3`；`session-roster` 的 8 个未提交改动先存 `stash@{0}`（`pre-cleanup session-roster WIP 2026-10-31 (superseded by W2 roster)`）再移除。core `toml-edit-20261030` 无 worktree 登记且目录不存在，无需清理。5 个功能分支（`feat/tui-editor-snippet-w3-20261031`、`feat/tui-session-roster-20261030`、`feat/tui-session-roster-w2-20261030`、`feat/tui-theme-picker-20261030`、`feat/tui-theme-picker-landing-20261030`）经确认后以 `git branch -d` 删除（均 `unique=0`，提交仍在 main/reflog）；`stash@{0}` 保留。
 - 下一步：W4（P2-161 UDS 事件流长连接，server + tui）。
+
+## R884 — P2-162 mermaid 真 worker 子进程链（2026-11-02）
+
+- 时间：开始 2026-11-02 00:10；结束 2026-11-02 02:10（CST）。
+- 轮号说明：R882 = 编辑器 P0 止血（独立会话）；R883 = W4 收口（分支 `feat/tui-uds-stream-w4-20261101`，待合）；本轮取 R884 避让。
+- 目标：兑现 CONTRACT §38「真 worker 书面 defer」——大图/超封顶源码改在子进程渲染，主循环永不 block；超时组杀 + 输出帽 + 失败回退源。
+- 改动：
+  - 新 `src/code888.tui.mermaid.worker.pas`（约 700 行）：自重入子进程生命周期、行协议编解码、正/负缓存 LRU 64、单飞、排队帽 8、父侧记时限 + `KillTree`、先 stat 后读 64KiB 输出帽、临时文件 I/O。
+  - `programs/code888.lpr`：新增 `--mermaid-render-child` 自重入位（先于 `RunCli`；与 `--landlock-confine-child` 同模式），子侧按**实际产物**过三重封顶；测试钩子 `--hang-ms` / `--flood` / `--in` / `--out`。
+  - `src/code888.tui.mermaid.pas`：抽 `MermaidEstimateDims` 单源（`TuiMermaidRender` 与 scrollback 裁决共用），零行为变化。
+  - `src/code888.tui.scrollback.mermaid.pas`：facade 持 worker；`ApplyMermaidFences` 第四参（缺省 nil=纯同步）+ 占位行 `⋯ mermaid 渲染中（后台）`；正/负缓存裁决。
+  - `src/code888.tui.scrollback.projection.pas`：`ProjectMessage`/`ProjectMessageIndexed` 透传 worker（缺省 nil，旧调用零改）。
+  - `src/code888.tui.scrollback.model.pas`：持有 worker；`PumpMermaid`（完成即 `ReprojectAll` + `RecomputeTotal`）、`HasPendingMermaid`。
+  - `src/code888.tui.loop.pas`：OnTick 每拍泵一次；帧门三处扩 `HasPendingMermaid`（在场 66ms 轮询，完成同拍重绘）。
+  - 测试：新 `tests/tui/test_mermaid_worker.lpr` 8 腿（含 facade 占位→换图集成腿）；`Makefile` + `scripts/tui-suites.txt` 登记（33 套件）。
+  - 文档：tui CONTRACT §59；ROADMAP P2-162 DONE。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_mermaid_worker` **8/0/0**：协议往返（CJK/尾空格/空行/带空格 caption）、坏包拒绝、facade 占位→完成后原地换图、真子进程渲染与进程内逐行等值、单飞（SpawnCount=1）、超帽拒绝（负缓存零 spawn）、超时组杀 **209ms**（200ms 覆盖档）、输出帽（70KiB 洪泛 → failed）。
+  - 回归：`test_tui_mermaid` **39/0/0**、`test_scrollback` **46/0/0**、`test_loop` **123/0/0**。
+  - 静态门：`check-modules` **PASS**（edges=2832 registered=2832 unregistered=0 expired=0 dead=0；allowlist 重生成 +17）；`check-duplication` rc=0；`docs-check` **PASS**（33 suites，links OK）。
+- 执行期订正与发现：
+  - **管道方案不可行**：`IChild.TryWait` 只排水、不执行 `Command.Timeout`；子进程写满管道即与父互锁（flood 用例实测永久挂起）。改为**临时文件 I/O + 父侧记时限**，超时与输出帽都成为确定行为，且零线程。
+  - 超时不再依赖 `Command.Timeout`（TryWait 路径不落实）：父侧比较逻辑时钟，到点 `KillTree`（`NewProcessGroup(True)` 恒开），下一拍收尸。
+  - 输出帽改为「先 `Stat` 后读」：坏子写超大文件不放大内存。
+  - worker 的真实价值被钉死为「按实际产物判封顶」：同步路径只能按源码预估拒绝，worker 先渲后判可救回被误伤的图。
+  - **自愈缺口**：排队帽满时 `Request` 静默丢弃，占位行要等下一次重投影才消失（可能永久停留）。修法：`FNeedReproject` 标志——丢弃时置位、队列排空后泵主动触发一次重投影把源重新入队（只在完全空闲时做，避免重投影风暴）；`HasPending` 同时计入该标志，帧门不断链。
+- 结论：P2-162 全项落地；零 FPC RTL；无常驻线程；未改编辑器任何文件（`session*.pas` / `filestate` / `session.editor` / `test_session` / `test_editor` 零触碰）。
+- 下一步：合 main（待确认）→ 与 W4（R883）一并复验。
