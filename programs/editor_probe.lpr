@@ -68,6 +68,50 @@ type
     procedure GetLine(LineIndex: Integer; out P: PAnsiChar; out Len: Integer);
   end;
 
+const
+  kProbeUsage =
+    'usage: editor_probe <file> [mode] [options]'#10 +
+    '  modes: --open (default with --json) / --type / --undo / --redo /'#10 +
+    '         --scroll N / --wrap / --find PAT [--word] / --replace FROM TO /'#10 +
+    '         --save PATH / --mem / --complete / --theme-cycle N'#10 +
+    '  options: --json --rounds N --keys N --help'#10 +
+    '  exit: 0 pass, 2 usage, 3 open rejected, 4 assertion fail';
+
+type
+  TProbeMode = (pmLegacy, pmOpen, pmType, pmUndo, pmRedo, pmScroll, pmWrap,
+    pmFind, pmReplace, pmSave, pmMem, pmComplete, pmThemeCycle);
+
+  TProbeOptions = record
+    Mode: TProbeMode;
+    Path: string;
+    LegacyFlag: string;                  { '--wrap' / '--type'（旧调用形状） }
+    Json: Boolean;
+    Rounds: Integer;
+    Keys: Integer;
+    ScrollN: Integer;
+    ThemeN: Integer;
+    FindPat: string;
+    ReplaceFrom: string;
+    ReplaceTo: string;
+    SavePath: string;
+    WholeWord: Boolean;
+    Help: Boolean;
+  end;
+
+  TProbeResult = record
+    Mode: string;
+    FilePath: string;
+    Bytes: Int64;
+    Rounds: Integer;
+    N: Integer;
+    P50Us: Int64;
+    P99Us: Int64;
+    MaxUs: Int64;
+    RssKb: Int64;
+    Ok: Boolean;
+    Detail: string;
+  end;
+
 var
   LPath, LText, LNew, LBack: string;
   LVerdict: TFileOpenVerdict;
@@ -115,6 +159,10 @@ var
   LTypeN, LTypeP50, LTypeP99, LJ: Integer;
   LTypeText, LTypeContent: string;
   LTypeStart: TInstant;
+  { R882 T1.2：CLI 解析 + 模式结果（legacy 路径不用 LProbeRes） }
+  LOpts: TProbeOptions;
+  LParseErr: string;
+  LProbeRes: TProbeResult;
 
 { 格内 glyph（UTF-8）：探针只读一格，不引入测试侧整行夹具。 }
 function ProbeGlyph(ABuf: TBuffer; AX, AY: Integer): string;
@@ -212,21 +260,933 @@ function VerdictText(V: TFileOpenVerdict): string;
 begin
   case V of
     fovOk: Result := 'ok';
+    fovReadOnlyOverCap: Result := 'readonly';
     fovOverCap: Result := 'overcap';
     fovBinary: Result := 'binary';
     fovBadEncoding: Result := 'badenc';
   end;
 end;
 
+
+function ProbeDefaultOptions: TProbeOptions;
 begin
-  LOk := True;
+  Result := Default(TProbeOptions);
+  Result.Mode := pmLegacy;
+  Result.Rounds := 3;
+  Result.Keys := 20;
+  Result.ScrollN := 100;
+  Result.ThemeN := 10;
+end;
+
+function ParsePositiveInt(const AText: string; out AValue: Integer): Boolean;
+var
+  LCode: Integer;
+begin
+  AValue := 0;
+  Val(AText, AValue, LCode);
+  Result := (LCode = 0) and (AValue > 0);
+end;
+
+{ CLI 解析（T1.2 冻结面）：互斥模式 + 选项；未知/非法一律 fail-closed。
+  --regex/--case 随 T4.1（显式正则/大小写开关）落地；--recover 随 T8.2
+  （editor.recovery）落地——在此之前明确拒绝，不做静默空转。 }
+function ParseProbeArgs(out O: TProbeOptions; out AErr: string): Boolean;
+var
+  LIndex, LValue: Integer;
+  LArg: string;
+  LModeSet: Boolean;
+
+  procedure Fail(const AMsg: string);
+  begin
+    if AErr = '' then
+      AErr := AMsg;
+  end;
+
+  procedure SetMode(AMode: TProbeMode; const AName: string);
+  begin
+    if LModeSet then
+    begin
+      Fail('conflicting mode: ' + AName);
+      Exit;
+    end;
+    O.Mode := AMode;
+    LModeSet := True;
+  end;
+
+begin
+  O := ProbeDefaultOptions;
+  AErr := '';
+  Result := False;
+  LModeSet := False;
   if ParamCount < 1 then
   begin
-    WriteLn('probe=FAIL usage');
-    Halt(1);
+    Fail('missing <file>');
+    Exit;
   end;
-  LPath := ParamStr(1);
-  LText := ReadFileText(LPath);
+  if ParamStr(1) = '--help' then
+  begin
+    O.Help := True;
+    Result := True;
+    Exit;
+  end;
+  if (ParamStr(1) = '') or (ParamStr(1)[1] = '-') then
+  begin
+    Fail('missing <file> before options');
+    Exit;
+  end;
+  O.Path := ParamStr(1);
+  LIndex := 2;
+  while LIndex <= ParamCount do
+  begin
+    LArg := ParamStr(LIndex);
+    if LArg = '--json' then
+      O.Json := True
+    else if LArg = '--help' then
+    begin
+      O.Help := True;
+      Result := True;
+      Exit;
+    end
+    else if (LArg = '--wrap') or (LArg = '--type') then
+    begin
+      if LModeSet then
+        Fail('conflicting mode: ' + LArg)
+      else
+      begin
+        O.Mode := pmLegacy;
+        O.LegacyFlag := LArg;
+        LModeSet := True;
+      end;
+    end
+    else if LArg = '--open' then SetMode(pmOpen, '--open')
+    else if LArg = '--undo' then SetMode(pmUndo, '--undo')
+    else if LArg = '--redo' then SetMode(pmRedo, '--redo')
+    else if LArg = '--mem' then SetMode(pmMem, '--mem')
+    else if LArg = '--complete' then SetMode(pmComplete, '--complete')
+    else if LArg = '--scroll' then
+    begin
+      Inc(LIndex);
+      if (LIndex > ParamCount) or
+        (not ParsePositiveInt(ParamStr(LIndex), O.ScrollN)) then
+        Fail('--scroll needs a positive integer')
+      else
+        SetMode(pmScroll, '--scroll');
+    end
+    else if LArg = '--theme-cycle' then
+    begin
+      Inc(LIndex);
+      if (LIndex > ParamCount) or
+        (not ParsePositiveInt(ParamStr(LIndex), O.ThemeN)) then
+        Fail('--theme-cycle needs a positive integer')
+      else
+        SetMode(pmThemeCycle, '--theme-cycle');
+    end
+    else if LArg = '--find' then
+    begin
+      Inc(LIndex);
+      if (LIndex > ParamCount) or (ParamStr(LIndex) = '') then
+        Fail('--find needs a non-empty PAT')
+      else
+      begin
+        O.FindPat := ParamStr(LIndex);
+        SetMode(pmFind, '--find');
+      end;
+    end
+    else if LArg = '--replace' then
+    begin
+      Inc(LIndex);
+      if LIndex + 1 > ParamCount then
+        Fail('--replace needs FROM and TO')
+      else
+      begin
+        O.ReplaceFrom := ParamStr(LIndex);
+        Inc(LIndex);
+        O.ReplaceTo := ParamStr(LIndex);
+        if O.ReplaceFrom = '' then
+          Fail('--replace FROM must be non-empty')
+        else
+          SetMode(pmReplace, '--replace');
+      end;
+    end
+    else if LArg = '--save' then
+    begin
+      Inc(LIndex);
+      if (LIndex > ParamCount) or (ParamStr(LIndex) = '') then
+        Fail('--save needs a PATH')
+      else
+      begin
+        O.SavePath := ParamStr(LIndex);
+        SetMode(pmSave, '--save');
+      end;
+    end
+    else if LArg = '--rounds' then
+    begin
+      Inc(LIndex);
+      if (LIndex > ParamCount) or
+        (not ParsePositiveInt(ParamStr(LIndex), O.Rounds)) then
+        Fail('--rounds needs a positive integer');
+    end
+    else if LArg = '--keys' then
+    begin
+      Inc(LIndex);
+      if (LIndex > ParamCount) or
+        (not ParsePositiveInt(ParamStr(LIndex), O.Keys)) then
+        Fail('--keys needs a positive integer');
+    end
+    else if LArg = '--word' then
+      O.WholeWord := True
+    else if LArg = '--regex' then
+      Fail('--regex lands with T4.1 (find is literal today)')
+    else if LArg = '--case' then
+      Fail('--case lands with T4.1 (explicit case toggle)')
+    else if LArg = '--recover' then
+      Fail('--recover lands with T8.2 (editor.recovery)')
+    else
+      Fail('unknown option: ' + LArg);
+    if AErr <> '' then
+      Exit;
+    Inc(LIndex);
+  end;
+  { --json 下 --type/--wrap 走新模式（旧调用形状无 --json，输出逐字节不变）。 }
+  if (AErr = '') and O.Json then
+  begin
+    if O.LegacyFlag = '--type' then
+      O.Mode := pmType
+    else if O.LegacyFlag = '--wrap' then
+      O.Mode := pmWrap;
+  end;
+  Result := AErr = '';
+end;
+
+function JsonEscape(const S: string): string;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := '';
+  for I := 1 to System.Length(S) do
+  begin
+    C := S[I];
+    case C of
+      '"': Result := Result + '\"';
+      '\': Result := Result + '\\';
+      #8: Result := Result + '\b';
+      #9: Result := Result + '\t';
+      #10: Result := Result + '\n';
+      #12: Result := Result + '\f';
+      #13: Result := Result + '\r';
+    else
+      if Ord(C) < 32 then
+        Result := Result + '?'
+      else
+        Result := Result + C;
+    end;
+  end;
+end;
+
+{ 进程 RSS（Linux /proc）；不可读时 0（探针仍可用）。 }
+function ProbeRssKb: Int64;
+var
+  LText: string;
+  LP, LE, LCode: Integer;
+  LVal: Int64;
+begin
+  Result := 0;
+  try
+    LText := ReadFileText('/proc/self/status');
+  except
+    Exit;
+  end;
+  LP := System.Pos('VmRSS:', LText);
+  if LP = 0 then
+    Exit;
+  Inc(LP, 6);
+  while (LP <= System.Length(LText)) and (LText[LP] in [' ', #9]) do
+    Inc(LP);
+  LE := LP;
+  while (LE <= System.Length(LText)) and (LText[LE] >= '0') and
+    (LText[LE] <= '9') do
+    Inc(LE);
+  if LE <= LP then
+    Exit;
+  Val(System.Copy(LText, LP, LE - LP), LVal, LCode);
+  if LCode = 0 then
+    Result := LVal;
+end;
+
+procedure ProbeInitResult(out R: TProbeResult; const AMode, APath: string;
+  ABytes: Int64);
+begin
+  R := Default(TProbeResult);
+  R.Mode := AMode;
+  R.FilePath := APath;
+  R.Bytes := ABytes;
+  R.Rounds := 1;
+  R.Ok := True;
+end;
+
+procedure ProbeStats(const AValues: array of Int64; out AP50, AP99, AMax: Int64;
+  out AN: Integer);
+var
+  I: Integer;
+begin
+  AN := System.Length(AValues);
+  AP50 := PercentileUs(AValues, 50);
+  AP99 := PercentileUs(AValues, 99);
+  AMax := 0;
+  for I := 0 to AN - 1 do
+    if AValues[I] > AMax then
+      AMax := AValues[I];
+end;
+
+function ProbeOpenPage(const O: TProbeOptions; const AText: string;
+  out APage: TEditorPageCtl; out ABuf: TBuffer; out ALay: TTuiLayout;
+  out AFail: string): Boolean;
+begin
+  Result := False;
+  AFail := '';
+  ALay := Default(TTuiLayout);
+  ALay.Side := TRect.Make(0, 0, 100, 30);
+  APage := TEditorPageCtl.Create(TuiThemeBuild(ttGrokNight));
+  ABuf := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  if not APage.Open(O.Path, AText, tfrOk, System.Length(AText),
+    FileHasNul(AText), UTF8ValidString(AText), '', AFail) then
+  begin
+    ABuf.Free;
+    APage.Free;
+    ABuf := nil;
+    APage := nil;
+    Exit;
+  end;
+  APage.Render(ABuf, ALay);
+  Result := True;
+end;
+
+procedure ProbeFreePage(var APage: TEditorPageCtl; var ABuf: TBuffer);
+begin
+  if ABuf <> nil then
+    ABuf.Free;
+  if APage <> nil then
+    APage.Free;
+  ABuf := nil;
+  APage := nil;
+end;
+
+procedure ProbeSendText(APage: TEditorPageCtl; const AText: string);
+var
+  I: Integer;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  for I := 1 to System.Length(AText) do
+    APage.KeyOp(KeyCharEvent(Ord(AText[I]), []).Key, LEffects, LHandled);
+end;
+
+function RunProbeOpen(const O: TProbeOptions; const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LSamples: array of Int64;
+  I: Integer;
+  LStart: TInstant;
+  LLines: Integer;
+begin
+  ProbeInitResult(Result, 'open', O.Path, System.Length(AText));
+  Result.Rounds := O.Rounds;
+  SetLength(LSamples, O.Rounds);
+  LLines := 0;
+  for I := 0 to O.Rounds - 1 do
+  begin
+    LStart := TInstant.Now;
+    if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+    begin
+      Result.Ok := False;
+      Result.Detail := 'open failed: ' + LFail;
+      Exit;
+    end;
+    LSamples[I] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+    if I = 0 then
+      LLines := LPage.Ed.LineCount;
+    ProbeFreePage(LPage, LBuf);
+  end;
+  ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+  Result.RssKb := ProbeRssKb;
+  if (Result.P50Us <= 0) or (LLines <= 0) then
+    Result.Ok := False;
+  Result.Detail := 'lines=' + IntToStr(LLines);
+end;
+
+function RunProbeType(const O: TProbeOptions; const AText: string): TProbeResult;
+const
+  kKeys = 'abcdefghijklmnopqrst';
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LSamples: array of Int64;
+  LI, LJ, LIdx: Integer;
+  LStart: TInstant;
+  LTyped, LContent: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  ProbeInitResult(Result, 'type', O.Path, System.Length(AText));
+  Result.Rounds := O.Rounds;
+  if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+  begin
+    Result.Ok := False;
+    Result.Detail := 'open failed: ' + LFail;
+    Exit;
+  end;
+  try
+    { 预热 2 键：行缓存/高亮进稳态，不计样本。 }
+    LPage.KeyOp(KeyCharEvent(Ord('x'), []).Key, LEffects, LHandled);
+    LPage.Render(LBuf, LLay);
+    LPage.KeyOp(KeyCharEvent(Ord('y'), []).Key, LEffects, LHandled);
+    LPage.Render(LBuf, LLay);
+    SetLength(LSamples, O.Rounds * O.Keys);
+    LIdx := 0;
+    for LI := 0 to O.Rounds - 1 do
+      for LJ := 0 to O.Keys - 1 do
+      begin
+        LStart := TInstant.Now;
+        LPage.KeyOp(KeyCharEvent(Ord(kKeys[LJ mod 20 + 1]), []).Key,
+          LEffects, LHandled);
+        LPage.Render(LBuf, LLay);
+        LSamples[LIdx] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+        Inc(LIdx);
+      end;
+    ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+    LTyped := 'xy';
+    for LI := 1 to O.Rounds do
+      for LJ := 0 to O.Keys - 1 do
+        LTyped := LTyped + kKeys[LJ mod 20 + 1];
+    LContent := LPage.Ed.Editor.Content;
+    if System.Copy(LContent, 1, System.Length(LTyped)) <> LTyped then
+      Result.Ok := False;
+    Result.RssKb := ProbeRssKb;
+    Result.Detail := 'typed=' + IntToStr(System.Length(LTyped));
+  finally
+    ProbeFreePage(LPage, LBuf);
+  end;
+end;
+
+function RunProbeUndoRedo(const O: TProbeOptions; const AText: string;
+  ADoRedo: Boolean): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LSamples: array of Int64;
+  LI: Integer;
+  LStart: TInstant;
+  LBase: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  if ADoRedo then
+    ProbeInitResult(Result, 'redo', O.Path, System.Length(AText))
+  else
+    ProbeInitResult(Result, 'undo', O.Path, System.Length(AText));
+  Result.Rounds := O.Rounds;
+  if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+  begin
+    Result.Ok := False;
+    Result.Detail := 'open failed: ' + LFail;
+    Exit;
+  end;
+  try
+    LBase := LPage.Ed.Editor.Content;
+    SetLength(LSamples, O.Rounds);
+    for LI := 0 to O.Rounds - 1 do
+    begin
+      { 准备态（不计时）：插一个字符 = 一个撤销步。 }
+      LPage.KeyOp(KeyCharEvent(Ord('x'), []).Key, LEffects, LHandled);
+      LPage.Render(LBuf, LLay);
+      if ADoRedo then
+      begin
+        LPage.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key, LEffects, LHandled);
+        LPage.Render(LBuf, LLay);
+      end;
+      LStart := TInstant.Now;
+      if ADoRedo then
+        LPage.KeyOp(KeyCharEvent(Ord('y'), [kmCtrl]).Key, LEffects, LHandled)
+      else
+        LPage.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key, LEffects, LHandled);
+      LPage.Render(LBuf, LLay);
+      LSamples[LI] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+      if ADoRedo then
+      begin
+        if LPage.Ed.Editor.Content = LBase then
+          Result.Ok := False;
+        { 复位到基态，下一轮重新准备。 }
+        LPage.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key, LEffects, LHandled);
+        LPage.Render(LBuf, LLay);
+      end
+      else if LPage.Ed.Editor.Content <> LBase then
+        Result.Ok := False;
+    end;
+    ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+    Result.RssKb := ProbeRssKb;
+    Result.Detail := 'rounds=' + IntToStr(O.Rounds);
+  finally
+    ProbeFreePage(LPage, LBuf);
+  end;
+end;
+
+function RunProbeScroll(const O: TProbeOptions; const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LSamples: array of Int64;
+  LI, LFromRow, LToRow: Integer;
+  LStart: TInstant;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  ProbeInitResult(Result, 'scroll', O.Path, System.Length(AText));
+  Result.Rounds := 1;
+  if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+  begin
+    Result.Ok := False;
+    Result.Detail := 'open failed: ' + LFail;
+    Exit;
+  end;
+  try
+    LFromRow := LPage.Ed.Editor.CursorRow;
+    SetLength(LSamples, O.ScrollN);
+    for LI := 0 to O.ScrollN - 1 do
+    begin
+      LStart := TInstant.Now;
+      LPage.KeyOp(KeyCodeEvent(kcPageDown, []).Key, LEffects, LHandled);
+      LPage.Render(LBuf, LLay);
+      LSamples[LI] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+    end;
+    LToRow := LPage.Ed.Editor.CursorRow;
+    ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+    Result.RssKb := ProbeRssKb;
+    if (Result.P50Us <= 0) or (LToRow <= LFromRow) then
+      Result.Ok := False;
+    Result.Detail := 'from_row=' + IntToStr(LFromRow) + ' to_row=' +
+      IntToStr(LToRow);
+  finally
+    ProbeFreePage(LPage, LBuf);
+  end;
+end;
+
+function RunProbeWrap(const O: TProbeOptions; const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LSamples: array of Int64;
+  LI, LFirstLen, LSegs, LCols: Integer;
+  LStart: TInstant;
+  LBreaks: TTuiWrapBreaks;
+  LColStarts: TTuiWrapBreaks;
+begin
+  ProbeInitResult(Result, 'wrap', O.Path, System.Length(AText));
+  Result.Rounds := O.Rounds;
+  SetLength(LSamples, O.Rounds);
+  LSegs := 0;
+  LCols := 0;
+  for LI := 0 to O.Rounds - 1 do
+  begin
+    LStart := TInstant.Now;
+    if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+    begin
+      Result.Ok := False;
+      Result.Detail := 'open failed: ' + LFail;
+      Exit;
+    end;
+    LSamples[LI] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+    if LI = 0 then
+    begin
+      LFirstLen := System.Pos(#10, AText) - 1;
+      if LFirstLen <= 0 then
+        LFirstLen := System.Length(AText);
+      LCols := LPage.Ed.WrapCols;
+      LSegs := TuiWrapBreaksCols(PAnsiChar(AText), LFirstLen, LCols,
+        LBreaks, LColStarts);
+    end;
+    ProbeFreePage(LPage, LBuf);
+  end;
+  ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+  Result.RssKb := ProbeRssKb;
+  if (Result.P50Us <= 0) or (LCols <= 0) or (LSegs < 1) then
+    Result.Ok := False;
+  Result.Detail := 'cols=' + IntToStr(LCols) + ' wrap_segs=' + IntToStr(LSegs);
+end;
+
+function RunProbeFind(const O: TProbeOptions; const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LSamples: array of Int64;
+  LI, LHits, LPrevHits: Integer;
+  LStart: TInstant;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  ProbeInitResult(Result, 'find', O.Path, System.Length(AText));
+  Result.Rounds := O.Rounds;
+  SetLength(LSamples, O.Rounds);
+  LHits := 0;
+  for LI := 0 to O.Rounds - 1 do
+  begin
+    if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+    begin
+      Result.Ok := False;
+      Result.Detail := 'open failed: ' + LFail;
+      Exit;
+    end;
+    LStart := TInstant.Now;
+    LPage.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    if O.WholeWord then
+      LPage.KeyOp(KeyCharEvent(Ord('w'), [kmAlt]).Key, LEffects, LHandled);
+    ProbeSendText(LPage, O.FindPat);
+    LPage.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    LSamples[LI] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+    LPrevHits := LPage.Ed.FindHitCount;
+    if (LPrevHits <= 0) or (not LPage.Ed.FindActive) then
+      Result.Ok := False;
+    if LI = 0 then
+      LHits := LPrevHits;
+    ProbeFreePage(LPage, LBuf);
+  end;
+  ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+  Result.RssKb := ProbeRssKb;
+  if Result.P50Us <= 0 then
+    Result.Ok := False;
+  Result.Detail := 'pat=' + O.FindPat + ' hits=' + IntToStr(LHits);
+end;
+
+function RunProbeReplace(const O: TProbeOptions;
+  const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LSamples: array of Int64;
+  LI, LHits: Integer;
+  LStart: TInstant;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  ProbeInitResult(Result, 'replace', O.Path, System.Length(AText));
+  Result.Rounds := O.Rounds;
+  SetLength(LSamples, O.Rounds);
+  LHits := 0;
+  for LI := 0 to O.Rounds - 1 do
+  begin
+    if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+    begin
+      Result.Ok := False;
+      Result.Detail := 'open failed: ' + LFail;
+      Exit;
+    end;
+    LPage.KeyOp(KeyCharEvent(Ord('h'), [kmCtrl]).Key, LEffects, LHandled);
+    ProbeSendText(LPage, O.ReplaceFrom);
+    LHits := LPage.Ed.FindHitCount;
+    LPage.KeyOp(KeyCodeEvent(kcTab, []).Key, LEffects, LHandled);
+    ProbeSendText(LPage, O.ReplaceTo);
+    LStart := TInstant.Now;
+    LPage.KeyOp(KeyCodeEvent(kcEnter, [kmCtrl]).Key, LEffects, LHandled);
+    LPage.Render(LBuf, LLay);
+    LSamples[LI] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+    if (LHits <= 0) or (LPage.Ed.FindHitCount <> 0) then
+      Result.Ok := False;
+    if System.Pos(O.ReplaceFrom, LPage.Ed.Editor.Content) <> 0 then
+      Result.Ok := False;
+    ProbeFreePage(LPage, LBuf);
+  end;
+  ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+  Result.RssKb := ProbeRssKb;
+  if Result.P50Us <= 0 then
+    Result.Ok := False;
+  Result.Detail := 'from=' + O.ReplaceFrom + ' to=' + O.ReplaceTo +
+    ' hits=' + IntToStr(LHits);
+end;
+
+function RunProbeSave(const O: TProbeOptions; const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail, LOutPath, LOutText, LBack: string;
+  LSamples: array of Int64;
+  LI: Integer;
+  LStart: TInstant;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  ProbeInitResult(Result, 'save', O.Path, System.Length(AText));
+  Result.Rounds := O.Rounds;
+  SetLength(LSamples, O.Rounds);
+  for LI := 0 to O.Rounds - 1 do
+  begin
+    if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+    begin
+      Result.Ok := False;
+      Result.Detail := 'open failed: ' + LFail;
+      Exit;
+    end;
+    { 脏面才起存（SaveBegin 仅 fdsDirty 起存）。 }
+    LPage.KeyOp(KeyCharEvent(Ord('x'), []).Key, LEffects, LHandled);
+    LPage.Render(LBuf, LLay);
+    LOutPath := PathJoin2(GetTempDir, 'editor-probe-save-' + IntToStr(LI) +
+      '.pas');
+    LStart := TInstant.Now;
+    if not LPage.SaveBegin(LOutText, LOutPath) then
+    begin
+      Result.Ok := False;
+      Result.Detail := 'save begin refused';
+      ProbeFreePage(LPage, LBuf);
+      Exit;
+    end;
+    if O.SavePath <> '' then
+      LOutPath := O.SavePath;
+    WriteFileText(LOutPath, LOutText);
+    LPage.SaveFinished(True, '');
+    LSamples[LI] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+    LBack := ReadFileText(LOutPath);
+    if LBack <> LOutText then
+      Result.Ok := False;
+    try
+      DeleteFile(LOutPath);
+    except
+    end;
+    ProbeFreePage(LPage, LBuf);
+  end;
+  ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+  Result.RssKb := ProbeRssKb;
+  if Result.P50Us <= 0 then
+    Result.Ok := False;
+  Result.Detail := 'path=' + O.SavePath;
+end;
+
+function RunProbeMem(const O: TProbeOptions; const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+begin
+  ProbeInitResult(Result, 'mem', O.Path, System.Length(AText));
+  Result.Rounds := 1;
+  if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+  begin
+    Result.Ok := False;
+    Result.Detail := 'open failed: ' + LFail;
+    Exit;
+  end;
+  try
+    Result.N := 1;
+    Result.RssKb := ProbeRssKb;
+    Result.Detail := 'content_bytes=' +
+      IntToStr(System.Length(LPage.Ed.Editor.Content)) +
+      ' lines=' + IntToStr(LPage.Ed.LineCount);
+    if System.Length(LPage.Ed.Editor.Content) <> System.Length(AText) then
+      Result.Ok := False;
+  finally
+    ProbeFreePage(LPage, LBuf);
+  end;
+end;
+
+function RunProbeComplete(const O: TProbeOptions;
+  const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LSamples: array of Int64;
+  LI, LCount: Integer;
+  LStart: TInstant;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  ProbeInitResult(Result, 'complete', O.Path, System.Length(AText));
+  Result.Rounds := O.Rounds;
+  SetLength(LSamples, O.Rounds);
+  LCount := 0;
+  for LI := 0 to O.Rounds - 1 do
+  begin
+    if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+    begin
+      Result.Ok := False;
+      Result.Detail := 'open failed: ' + LFail;
+      Exit;
+    end;
+    { 手动补全（Ctrl+Space）在文首空 token 上开面；计时 = 开面 + 整帧。 }
+    ProbeSendText(LPage, 'pro');
+    LStart := TInstant.Now;
+    LPage.KeyOp(KeyCharEvent(32, [kmCtrl]).Key, LEffects, LHandled);
+    LPage.Render(LBuf, LLay);
+    LSamples[LI] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+    LCount := LPage.CompletionCount;
+    if LCount <= 0 then
+      Result.Ok := False;
+    ProbeFreePage(LPage, LBuf);
+  end;
+  ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+  Result.RssKb := ProbeRssKb;
+  if Result.P50Us <= 0 then
+    Result.Ok := False;
+  Result.Detail := 'count=' + IntToStr(LCount);
+end;
+
+function RunProbeThemeCycle(const O: TProbeOptions;
+  const AText: string): TProbeResult;
+const
+  kThemeIds: array[0..4] of TTuiThemeId = (ttGrokNight, ttObsidian,
+    ttAtelier, ttCatppuccinMocha, ttTokyoNight);
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LSamples: array of Int64;
+  LI: Integer;
+  LStart: TInstant;
+  LTheme: TTuiTheme;
+begin
+  ProbeInitResult(Result, 'theme-cycle', O.Path, System.Length(AText));
+  Result.Rounds := 1;
+  if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+  begin
+    Result.Ok := False;
+    Result.Detail := 'open failed: ' + LFail;
+    Exit;
+  end;
+  try
+    SetLength(LSamples, O.ThemeN);
+    for LI := 0 to O.ThemeN - 1 do
+    begin
+      LStart := TInstant.Now;
+      LTheme := TuiThemeBuild(kThemeIds[LI mod 5]);
+      LPage.SetTheme(LTheme);
+      LPage.Render(LBuf, LLay);
+      LSamples[LI] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
+    end;
+    ProbeStats(LSamples, Result.P50Us, Result.P99Us, Result.MaxUs, Result.N);
+    Result.RssKb := ProbeRssKb;
+    if Result.P50Us <= 0 then
+      Result.Ok := False;
+    Result.Detail := 'cycles=' + IntToStr(O.ThemeN);
+  finally
+    ProbeFreePage(LPage, LBuf);
+  end;
+end;
+
+function RunProbeMode(const O: TProbeOptions; const AText: string;
+  AVerdict: TFileOpenVerdict): TProbeResult;
+begin
+  ProbeInitResult(Result, 'open', O.Path, System.Length(AText));
+  { 只读超帽仍可打开（read-only 降级）；binary/badenc/overcap 才拒。 }
+  if (AVerdict <> fovOk) and (AVerdict <> fovReadOnlyOverCap) then
+  begin
+    Result.Ok := False;
+    Result.Detail := 'open rejected: ' + VerdictText(AVerdict);
+    Exit;
+  end;
+  case O.Mode of
+    pmOpen: Result := RunProbeOpen(O, AText);
+    pmType: Result := RunProbeType(O, AText);
+    pmUndo: Result := RunProbeUndoRedo(O, AText, False);
+    pmRedo: Result := RunProbeUndoRedo(O, AText, True);
+    pmScroll: Result := RunProbeScroll(O, AText);
+    pmWrap: Result := RunProbeWrap(O, AText);
+    pmFind: Result := RunProbeFind(O, AText);
+    pmReplace: Result := RunProbeReplace(O, AText);
+    pmSave: Result := RunProbeSave(O, AText);
+    pmMem: Result := RunProbeMem(O, AText);
+    pmComplete: Result := RunProbeComplete(O, AText);
+    pmThemeCycle: Result := RunProbeThemeCycle(O, AText);
+  else
+    begin
+      Result.Ok := False;
+      Result.Detail := 'internal: legacy mode reached new runner';
+    end;
+  end;
+end;
+
+procedure EmitProbeResult(const R: TProbeResult; AJson: Boolean);
+var
+  LVerdict: string;
+begin
+  if R.Ok then
+    LVerdict := 'ok'
+  else
+    LVerdict := 'fail';
+  if AJson then
+    WriteLn('{"mode":"', JsonEscape(R.Mode), '","file":"',
+      JsonEscape(R.FilePath), '","bytes":', R.Bytes, ',"rounds":', R.Rounds,
+      ',"n":', R.N, ',"p50_us":', R.P50Us, ',"p99_us":', R.P99Us,
+      ',"max_us":', R.MaxUs, ',"rss_kb":', R.RssKb, ',"verdict":"',
+      LVerdict, '","detail":"', JsonEscape(R.Detail), '"}')
+  else
+    WriteLn('probe=mode=', R.Mode, ' file=', R.FilePath, ' bytes=', R.Bytes,
+      ' rounds=', R.Rounds, ' n=', R.N, ' p50_us=', R.P50Us,
+      ' p99_us=', R.P99Us, ' max_us=', R.MaxUs, ' rss_kb=', R.RssKb,
+      ' verdict=', LVerdict, ' detail=', R.Detail);
+end;
+
+begin
+  if not ParseProbeArgs(LOpts, LParseErr) then
+  begin
+    if LOpts.Help then
+    begin
+      WriteLn(kProbeUsage);
+      Halt(0);
+    end;
+    WriteLn('probe=FAIL usage ', LParseErr);
+    Halt(2);
+  end;
+  if LOpts.Help then
+  begin
+    WriteLn(kProbeUsage);
+    Halt(0);
+  end;
+  if LOpts.Mode <> pmLegacy then
+  begin
+    LPath := LOpts.Path;
+    { 逐字节原样读：坏 UTF-8 必须走到打开门（ReadFileText 会先解码，
+      把非法字节洗成合法 UTF-8，门形同虚设）。 }
+    try
+      LText := ReadFileTextVerbatim(LPath);
+    except
+      WriteLn('probe=FAIL io detail=read failed: ', LPath);
+      Halt(4);
+    end;
+    LVerdict := FileOpenCheck(System.Length(LText), FileHasNul(LText),
+      UTF8ValidString(LText));
+    LProbeRes := RunProbeMode(LOpts, LText, LVerdict);
+    EmitProbeResult(LProbeRes, LOpts.Json);
+    if (LVerdict <> fovOk) and (LVerdict <> fovReadOnlyOverCap) then
+      Halt(3);
+    if not LProbeRes.Ok then
+      Halt(4);
+    Halt(0);
+  end;
+  LOk := True;
+  LPath := LOpts.Path;
+  try
+    LText := ReadFileTextVerbatim(LPath);
+  except
+    WriteLn('probe=FAIL io detail=read failed: ', LPath);
+    Halt(4);
+  end;
   LVerdict := FileOpenCheck(System.Length(LText), FileHasNul(LText),
     UTF8ValidString(LText));
   LLang := DetectLanguageByTool('read', LPath);
@@ -375,7 +1335,7 @@ begin
   { E3-T6 wrap stage（--wrap）：shipped 编辑页在 100×30 屏上按正文宽断行
     （末列留给续行标记）。断点/段界/字节→段映射取纯算法真值，分段渲染取
     真缓冲：续行 gutter 留白、标记只在非末段、内容按 96/96/8 三段铺开。 }
-  LWrapMode := (ParamCount >= 2) and (ParamStr(2) = '--wrap');
+  LWrapMode := LOpts.LegacyFlag = '--wrap';
   LWrapSegs := 0;
   LBoundsOk := False;
   LMapOk := False;
@@ -434,7 +1394,7 @@ begin
 
   { E3-T4 typing stage（--type）：shipped 编辑页真键路 20 键 ×5 轮，逐键
     「KeyOp + 整帧 Render」计时；内容自证 = 100 键落正文首部（非空转计时）。 }
-  LTypeMode := (ParamCount >= 2) and (ParamStr(2) = '--type');
+  LTypeMode := LOpts.LegacyFlag = '--type';
   LTypeN := 0;
   LTypeP50 := 0;
   LTypeP99 := 0;
@@ -533,11 +1493,38 @@ begin
       ' type_p99_us=' + IntToStr(LTypeP99) +
       ' type_jank_ok=' + IntToStr(Ord(LTypeJankOk)) +
       ' type_p50_ok=' + IntToStr(Ord(LTypeP50Ok));
+  if LOpts.Json then
+  begin
+    LProbeRes := Default(TProbeResult);
+    LProbeRes.Mode := 'open';
+    if LTypeMode then
+      LProbeRes.Mode := 'type'
+    else if LWrapMode then
+      LProbeRes.Mode := 'wrap';
+    LProbeRes.FilePath := LPath;
+    LProbeRes.Bytes := System.Length(LText);
+    LProbeRes.Rounds := 1;
+    LProbeRes.RssKb := ProbeRssKb;
+    if LTypeMode then
+    begin
+      LProbeRes.N := LTypeN;
+      LProbeRes.P50Us := LTypeP50;
+      LProbeRes.P99Us := LTypeP99;
+      LProbeRes.MaxUs := LTypeP99;
+    end;
+    LProbeRes.Ok := LOk and (LDoc.Dirty = fdsClean);
+    LProbeRes.Detail := System.Copy(LVerdictLine, 2,
+      System.Length(LVerdictLine));
+    EmitProbeResult(LProbeRes, True);
+    if not LProbeRes.Ok then
+      Halt(4);
+    Halt(0);
+  end;
   if LOk and (LDoc.Dirty = fdsClean) then
     WriteLn('probe=ok' + LVerdictLine)
   else
   begin
     WriteLn('probe=FAIL' + LVerdictLine);
-    Halt(1);
+    Halt(4);
   end;
 end.

@@ -836,12 +836,16 @@ end;
   editor_probe <file> [模式] [选项]
   模式（互斥，缺省 --open）：
     --open / --type / --undo / --redo / --scroll N / --wrap
-    --find PAT [--regex] [--case] [--word] / --replace FROM TO / --save PATH / --mem / --recover
+    --find PAT [--word] / --replace FROM TO / --save PATH / --mem
     --complete / --theme-cycle N
   选项：--json --rounds N --keys N --help
   退出码：0 通过；2 用法错误；3 打开被门拒绝（预期）；4 断言失败
   --help 打印用法到 stdout 并退出 0，不得把 --help 当文件名。
   JSON 键：mode,file,bytes,rounds,n,p50_us,p99_us,max_us,rss_kb,verdict,detail
+
+  > 能力时序：`--regex`/`--case` 依赖 T4.1 的显式正则/大小写开关；
+  > `--recover` 依赖 T8.2 的 `editor.recovery`。未落地前显式 exit 2
+  > （fail-closed，不静默空转）；落地卡负责接线，不改本表其余模式。
   ```
 
 - **涉及范围**：`programs/editor_probe.lpr`、`Makefile`、`scripts/bench-check.sh`、`docs/tui/PERFORMANCE.md`、`build/fixtures/e3-cjk.pas`（CJK+emoji，T1.1 生成）、主题配置夹具。

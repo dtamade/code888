@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures smoke-quick stress-quick purge worktrees \
+.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -632,6 +632,14 @@ editor-fixtures: dirs
 
 check-editor-fixtures: dirs
 	@sh scripts/gen-editor-fixtures.sh --check
+
+# R882 T1.2：1MiB 编辑器基线门（open/type/undo/redo/scroll/wrap/find/replace/
+# save/complete/theme-cycle/mem；首版门限 = 实测 ×1.5，T2.9 收紧）。
+bench-editor-1m: editor-probe editor-fixtures
+	@sh scripts/check-editor-1m.sh --bench
+
+check-editor-1m: editor-probe editor-fixtures
+	@sh scripts/check-editor-1m.sh
 
 # M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端，同上隔离）
 # -Fu$(ROOT)/tests/tui：编辑页 bench 复用 TFakeRuntimePort 装配腿（同

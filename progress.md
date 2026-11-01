@@ -13271,4 +13271,13 @@
   - 验证：生成 **0.29s**（≤2s）；`make editor-fixtures` 8/8 OK；重复生成 hash 不变；负例=追加 1 字节 → rc=1 点名 `e3-cjk.pas`，缺目录 → rc=1 逐文件 missing。
   - 形状复核：`e3-10k.pas` `wc -l`=10000；`e3-1m.pas`=16384 行；LF 夹具 CR 数 0；`e3-crlf-bom.pas` 首 3 字节 `EF BB BF`；`e3-nul.bin` NUL=131；`e3-bad-utf8.bin` 解码抛 `UnicodeDecodeError`。
   - 文档：`tests/tui/fixtures/README.md` 新增 T1.1 节（产物/命令/负例/确定性口径）；remediation T1.2 范围行改指 `build/fixtures/e3-cjk.pas`。
-- 下一步：T1.2 `editor_probe` 扩展（open/type/undo/redo/scroll/wrap/find/replace/save/mem 模式 + JSON + 退出码 0/2/3/4）与 1MiB 基线。
+- T1.2（DONE，2026-11-02）：编辑器探针扩展与 1MiB 基线。
+  - `programs/editor_probe.lpr`：CLI 解析（互斥模式 + `--json --rounds --keys --help`）、12 模式（open/type/undo/redo/scroll/wrap/find/replace/save/mem/complete/theme-cycle）、JSON 键 `mode,file,bytes,rounds,n,p50_us,p99_us,max_us,rss_kb,verdict,detail`、退出码 0/2/3/4；旧调用形状（`<file>` / `<file> --wrap` / `<file> --type` 无 `--json`）输出逐字节不变。
+  - 计时：`nextpas.core.time.base` 单调时钟 + 预热 + p50/p99/max（现有 `PercentileUs` 复用）；每模式带内容/命中/行数自证，拒绝空转计时。
+  - 新增 `scripts/check-editor-1m.sh`（`--bench` 只出 JSON；缺省门限判定）+ Makefile `bench-editor-1m`/`check-editor-1m`；首版门限 = 实测 ×1.5。
+  - 文档：PERFORMANCE §4.4.1（机器指纹 + 12 模式基线表 + 3 次复现性 + 其他规模抽测）；remediation T1.2 CLI 冻结面订正（`--regex/--case` 随 T4.1、`--recover` 随 T8.2，未落地显式 exit 2）；fixtures README 更新退出码 3 实测。
+  - 执行期发现（重要）：`ReadFileText` 会先解码/转码，非法 UTF-8 被洗成合法串 → 打开门 badenc 臂对真文件形同虚设；探针改用 `ReadFileTextVerbatim`（逐字节原样）后 `e3-bad-utf8.bin` 正确 exit 3（`badenc`）。另：样本若以 `FF FE` 开头会被 verbatim 读面按 UTF-16 转码——已修 fixture seed 并重签清单。
+  - 验证：`make check-editor-1m` **PASS（12 模式）**——open p50 10244/p99 10917、type 1843/2047、undo 8990/9110、redo 9080/9365、scroll 1368/1506、wrap 10523/10804、find 35294/35408、replace 13324/13393、save 43/58、complete 4559/4600、theme 1027/1119、mem rss 14660KB/content 1048576B。
+  - 复现性：同输入 3 次独立进程 open CV≈1.4%、type≈0.6%、find≈1.2%（≤10%）。其他规模：244KiB open p50 3089µs；4KiB CJK open p50 2399µs；8MiB 只读 open p50 76551µs（仅留数）。
+  - 负例：`--help` exit 0 且夹具 sha 不变；无参/未知选项 exit 2；`--nul.bin`/`--bad-utf8.bin` exit 3；缺文件 exit 4；`EDITOR_1M_FIXTURE` 换成 CJK → 门红；`EDITOR_PROBE=/bin/false` → 门红。
+- 下一步：T1.3 bench 同名口径统一（`MeasureEditorEditApplyNs` 单源 + completion/theme bench 行 + `check-editor-complete`/`check-editor-theme`）。

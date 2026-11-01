@@ -71,7 +71,7 @@ make check-editor-fixtures    # 只校验既有产物（缺失/漂移即红）
 
 负例（已实测）：给任一产物追加 1 字节或删掉产物 → `check` 退出 1 并点名文件。
 坏样本的产品侧拒绝由 `test_editor` 的 `FileOpenCheck` 四态腿覆盖（nul/bad encoding）；
-R882 T1.2 的 `editor_probe` 管脚会以退出码 3 复证。
+R882 T1.2 的 `editor_probe --open` 已实测退出码 3（`binary` / `badenc`）。
 
 ## 确定性口径
 

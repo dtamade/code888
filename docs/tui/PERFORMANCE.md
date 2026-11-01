@@ -339,6 +339,52 @@
   **口径**：这是本侧单机 pty 实测（完整 App 帧循环 + 装载 + 键入路），
   grok-build 同条件整机对比仍 **`[未验证]`**（未跑同 harness，不列数字）。
 
+### 4.4.1 编辑器 1MiB 基线（R882 T1.2，2026-11-02）
+
+探针：`build/bin/editor_probe`（T1.2 扩展）。模式互斥：`--open`（缺省）/
+`--type` / `--undo` / `--redo` / `--scroll N` / `--wrap` / `--find PAT
+[--word]` / `--replace FROM TO` / `--save PATH` / `--mem` / `--complete` /
+`--theme-cycle N`；选项 `--json --rounds N --keys N`。JSON 键：`mode,file,
+bytes,rounds,n,p50_us,p99_us,max_us,rss_kb,verdict,detail`。退出码：0 通过 /
+2 用法 / 3 打开门拒绝 / 4 断言失败。`--regex/--case` 随 T4.1（产品显式
+正则/大小写开关）、`--recover` 随 T8.2（editor.recovery）落地；在此之前
+明确拒绝（exit 2），不做静默空转。
+
+夹具：`build/fixtures/e3-1m.pas`（1048576 B，16384 行 × 64 B，LF；T1.1
+清单 `sha256=e2a076dc…e71797`）。门禁：`make check-editor-1m`（首版门限 =
+本表实测 ×1.5，T2.9 接管后收紧）；`make bench-editor-1m` 只出 JSON。
+
+机器指纹（当轮）：FPC 3.3.1 / x86_64-linux / kernel 6.12.113 / 44 核 /
+core `fc18956b61` / 单进程 headless（100×30 缓冲，含整帧 Render）。
+
+| 模式 | rounds | n | p50 µs | p99 µs | 门限 p50/p99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| open（Create+Open+首帧） | 5 | 5 | 10 244 | 10 917 | 16 000 / 16 500 |
+| type（键+整帧） | 5 | 100 | 1 843 | 2 047 | 2 900 / 3 600 |
+| undo（含整帧） | 5 | 5 | 8 990 | 9 110 | 13 500 / 14 000 |
+| redo（含整帧） | 5 | 5 | 9 080 | 9 365 | 14 500 / 15 000 |
+| scroll（PageDown+整帧） | 1 | 100 | 1 368 | 1 506 | 2 000 / 2 300 |
+| wrap（Open+首帧；长行断行） | 5 | 5 | 10 523 | 10 804 | 15 600 / 16 100 |
+| find（Ctrl+F+输入+Enter） | 5 | 5 | 35 294 | 35 408 | 53 600 / 54 600 |
+| replace（Ctrl+H+全部替换+整帧） | 5 | 5 | 13 324 | 13 393 | 19 400 / 19 500 |
+| save（脏面 SaveBegin+落盘+回读） | 5 | 5 | 43 | 58 | 100 / 140 |
+| complete（Ctrl+Space 开面+整帧） | 5 | 5 | 4 559 | 4 600 | 7 200 / 7 500 |
+| theme-cycle（建主题+SetTheme+整帧） | 1 | 10 | 1 027 | 1 119 | 1 600 / 1 650 |
+| mem（RSS / 内容字节） | 1 | 1 | — | — | RSS 门随 T1.4（本表 rss 14 660 KB） |
+
+复现性（同一输入 3 次独立进程，`--rounds 5`）：open p50 10 597 / 10 365 /
+10 317（CV ≈ 1.4%）；type 1 882 / 1 859 / 1 872（≈ 0.6%）；find 34 617 /
+34 839 / 35 425（≈ 1.2%）——均 ≤ 10%。
+
+其他规模抽测（同轮）：244 KiB（`e3-10k-244k.txt`）open p50 **3 089 µs**；
+4 KiB CJK/emoji（`e3-cjk.pas`）open p50 **2 399 µs**；8 MiB 只读降级
+（`e3-8m-readonly.pas`）open p50 **76 551 µs**（超 1MiB 只读路径，非本门
+范围，仅留数）。
+
+读数注意：`--type/--undo/--redo/--scroll/--wrap/--replace/--theme-cycle`
+均含整帧 `Render`（用户可见延迟口径），不是纯模型操作；`--find` 含
+逐键增量重算 + Enter 提交，不含首帧 open。
+
 ## 5. 里程碑顺序（M13 切片）
 
 1. **S2 渲染管线压测** ✅ DONE：`benchmarks/tui/bench_tui.lpr` + `make bench-tui`；实测打字帧 2.08µs（62× 超 grok）、全屏 67.5µs（2.1× 超）；SetString/DrawPatches 基线落 §4.1（历史值；现行 ns 门见 §4.3a）
