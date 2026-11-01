@@ -163,7 +163,7 @@ follow）；协议向后兼容（旧客户端忽略新帧）；cursor 单调 + �
 **门测**：协议编解码纯面；真 UDS 夹具（断开→续传→不重投）；空闲帧计数；
 缺席回退；硬错不降级；`test-server`/`test-loop` 扩展。
 
-**落地（2026-11-01，R882，分支 `feat/tui-uds-stream-w4-20261101`）**
+**落地（2026-11-01，R883，分支 `feat/tui-uds-stream-w4-20261101`）**
 
 - server：新增 `code888.server.eventhub`（进程级 `TEventHub`：256 条/会话、
   32 会话 LRU、64 KiB 载荷帽、seq 从 1）+ `code888.server.eventstream`
@@ -182,7 +182,7 @@ follow）；协议向后兼容（旧客户端忽略新帧）；cursor 单调 + �
   `PumpUdsFollow` 增 `AStreamOwns`：流在场时短腿只刷快照，不冲排队/错行。
 - 证据：`test_agent` 149、`test_loop` 125（驱动 10 条 + 接线 1 条 +
   `AStreamOwns` 组）、`test_daemon` 85（真 daemon 真 UDS wire：首帧/续传/
-  心跳/reset/未知会话）；静态与收尾门见 `progress.md` R882。
+  心跳/reset/未知会话）；静态与收尾门见 `progress.md` R883。
 - 契约：server CONTRACT §9.40（协议/语义表/不变量）、tui CONTRACT §58
   （类型/状态机/归属/不变量）。
 
@@ -238,6 +238,6 @@ app 折叠控制面（gutter/键/持久化文件）。渲染热路径仍走 `TRo
 | W1 | P2-165 主题选择器 | 完成（main `b0ae8e02`） | R879 | `feat/tui-theme-picker-landing-20261030` |
 | W2 | P2-166 会话 roster | 完成（main `03739452`） | R880 | `feat/tui-session-roster-w2-20261030` |
 | W3 | E6-A snippet + 自动配对 | 完成（main `b5e13594`） | R881 | `feat/tui-editor-snippet-w3-20261031` |
-| W4 | P2-161 UDS 长连接 | 完成（分支待合入） | R882 | `feat/tui-uds-stream-w4-20261101` |
+| W4 | P2-161 UDS 长连接 | 完成（分支待合入） | R883 | `feat/tui-uds-stream-w4-20261101` |
 | W5 | E6-B 多光标（core） | 并入编辑器整改 T5.1 | — | 见 `docs/tui/remediation.md` |
 | W6 | E6-C 折叠（core） | 并入编辑器整改 T5.2 | — | 见 `docs/tui/remediation.md` |

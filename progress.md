@@ -13159,7 +13159,7 @@
 - 清理（2026-10-31 16:05 CST / 2026-11-01）：已移除 app worktree `theme-picker`、`theme-picker-landing`、`session-roster-w2`、`session-roster`、`editor-snippet-w3`；`session-roster` 的 8 个未提交改动先存 `stash@{0}`（`pre-cleanup session-roster WIP 2026-10-31 (superseded by W2 roster)`）再移除。core `toml-edit-20261030` 无 worktree 登记且目录不存在，无需清理。5 个功能分支（`feat/tui-editor-snippet-w3-20261031`、`feat/tui-session-roster-20261030`、`feat/tui-session-roster-w2-20261030`、`feat/tui-theme-picker-20261030`、`feat/tui-theme-picker-landing-20261030`）经确认后以 `git branch -d` 删除（均 `unique=0`，提交仍在 main/reflog）；`stash@{0}` 保留。
 - 下一步：W4（P2-161 UDS 事件流长连接，server + tui）。
 
-## R882 W4 P2-161 UDS 事件流长连接：首帧快照 + 心跳 + 256 回放 + cursor 续传
+## R883 W4 P2-161 UDS 事件流长连接：首帧快照 + 心跳 + 256 回放 + cursor 续传
 
 - 时间：开始 2026-11-01 08:30（前一 lane 落地）；交接核验与全量复跑 2026-11-01 21:25–22:05（CST）。
 - 目标：server 侧事件流端点 + TUI 侧单帧非阻塞消费；断线续传不重投、空闲不重绘、缺席回退本地、硬错不降级；不新增常驻线程。
