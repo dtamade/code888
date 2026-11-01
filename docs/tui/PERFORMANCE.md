@@ -72,9 +72,10 @@
 | **ANSI 解析吞吐**（10 万行脏文本） | **≥ 10 MB/s** | **12-19 MB/s**（208ms/5 ops 核心 + probe 峰值 149ms） | — | **达标** |
 | **ThemeValidate吞吐（T10）** | **≤2000µs/op** | **394µs/op**（2000µs阈，余量5.07×） | — | **5.07×超** |
 
+> 上表数值是 2026-08 历史基线（含 `2.08µs/帧`）；现行执行门以 §4.3a 的 ns 常量与 `scripts/bench-check.sh` 为准，历史值只作对照，不参与判红。
 > 阈来源：T10 2000µs = 实测394µs×5≈1970取整2000（PERFORMANCE§4.1 自适应，浮点µs取整防抖，bench-check按µs取整，gen-bench-thresholds校验余量≥1.20×）；手工阈关闸，生成器预警。
-> 口径统一（G16，零阈值改动）：执行真相 = `scripts/bench-check.sh` THR 表（5 轮最差×5，B115 `c5ef7a7`，有效 FAIL=THR×0.40 / WARN=THR×0.25）+ t18b ms 硬门（`bench_tui.lpr:96-103` 50/30/16ms）；K121 生成器（中位数×5）仅漂移预警，永不作为执行门；`ThemeValidate 1480` = B115 由 2000 按最差×5 收紧（`c5ef7a7`），与本表验收目标 2000µs/op 并存（验收目标是产品线，1480 是回归触发线）。
-> 项数谱系：`bench_tui.lpr` 32 Adds = 基础 12 + B134 4 + t18b 3（=19）+ Layout 1 + Wave5a 4（=24）+ FH-G 5（=29，M14-L4 冻结段零改）+ E-T5 Editor 3（=32，R29 追加：`tui.Editor.edit-apply/highlight-upgrade/undo-push`；阈值 K121 初值 ×5 转正，见 `scripts/bench-check.sh` E-T5 注）。
+> 口径统一（G16，零阈值改动）：执行真相 = `scripts/bench-check.sh` THR 表（5 轮最差×5，B115 `c5ef7a7`，有效 FAIL=THR×0.40 / WARN=THR×0.25）+ `bench_tui.lpr` 的 ns 门常量（`DELTA_APPEND_10K_MAX_NS` / `COMPLETE_2000_MAX_NS` / `VIEWPORT_200R_MAX_NS` 等，见 §4.3a）；K121 生成器（中位数×5）仅漂移预警，永不作为执行门；`ThemeValidate 1480` = B115 由 2000 按最差×5 收紧（`c5ef7a7`），与本表验收目标 2000µs/op 并存（验收目标是产品线，1480 是回归触发线）。旧 `50/30/16ms` 档已退役（「0 ms 恒过」伪门，见 §4.3a）。
+> 项数谱系：`bench_tui.lpr` Adds 项数以注册处为准（当前 32 = 基础 12 + B134 4 + t18b 3（=19）+ Layout 1 + Wave5a 4（=24）+ FH-G 5（=29，M14-L4 冻结段零改）+ E-T5 Editor 3（=32，R29 追加：`tui.Editor.edit-apply/highlight-upgrade/undo-push`；阈值 K121 初值 ×5 转正，见 `scripts/bench-check.sh` E-T5 注））。
 > 备注：`provider.Fake.ChatCompletion.deltas` / `tui.DiffInto.multi-dirty10` / `tui.Buffer.SetString.single-cell` / `tui.Scrollback.viewport-10k` / `tui.AnsiParse.CSI-only` 已由 B134 补齐阈值（`scripts/bench-check.sh` 550/50/215/25000/35，见 §4.1b），不再是 no-threshold 探针。
 > grok-build 实测方法：ratatui 0.29 `Buffer::diff`（grok 渲染路径等价：全 buffer 逐 cell 比较
 > + 每帧 diff Vec 分配），同机 release。打字帧 grok 无行级跳过——无论内容变几行都扫全屏，
@@ -244,7 +245,7 @@
 - **回写规则**：数字只追加到本节下列表（场景×中位数×轮数×日期×机器指纹），
   不改 §4.1 等价路径结论；任一端未达 5 轮即标 `[未验证]` 不得当事实。
 - **像素双轨裁决（G26，书面拒 + 理由）**：拒接 Playwright 第二轨。理由：① 本仓像素回归已有 tmux 三尺寸字节断言（`check-tui-pixels.sh` 盒角/mermaid/OSC8）+ 45 场景快照逐字节比对（`check-tui-snapshots.sh`），与 grok-build `paint_diagram_affordances` 三像素同效；② Playwright 轨测的是浏览器字体光栅，与终端 cell 语义无关，属不同被测物；③ 浏览器二进制 + 字体栈引入不可复现漂移源（CI 无 pin）。Firefox 手动轨保留为 CI 外可选（脚本内注释），不进门。
-- **本侧基线（U8 回写，2026-09-30；渲染路径端，非完整 App 全链路）**：
+- **本侧基线（U8 回写，2026-09-30；渲染路径端，非完整 App 全链路；历史值——现行 ns 门见 §4.3a）**：
   `BENCH_MIN_MS` 缺省 200 一轮 `make bench-tui` 全绿；
   t18b 硬门 `DELTA_10K 0ms PASS(≤50ms)` / `COMPLETE_2000 0ms PASS(≤30ms)` /
   `SELHASH 200/200 PASS(≤1/行)` / `VIEWPORT_200R 0ms PASS(≤16ms)`；
@@ -322,7 +323,7 @@
 
 ## 5. 里程碑顺序（M13 切片）
 
-1. **S2 渲染管线压测** ✅ DONE：`benchmarks/tui/bench_tui.lpr` + `make bench-tui`；实测打字帧 2.08µs（62× 超 grok）、全屏 67.5µs（2.1× 超）；SetString/DrawPatches 基线落 §4.1
+1. **S2 渲染管线压测** ✅ DONE：`benchmarks/tui/bench_tui.lpr` + `make bench-tui`；实测打字帧 2.08µs（62× 超 grok）、全屏 67.5µs（2.1× 超）；SetString/DrawPatches 基线落 §4.1（历史值；现行 ns 门见 §4.3a）
 2. **S3 TermSink ANSI 解析反哺 core** ✅ DONE：`nextpas.core.tui.ansi.parse`（CR 覆盖/erase/cursor 移动/SGR 全参数/宽字形 skip 尾列；30 测试绿，core `7a37ca23c`）
 3. **S4 虚拟 scrollback 视图模型** ✅ DONE：`code888.tui.scrollback`（块投影：user/agent/toolcall/toolresult/error；逻辑行 wrap + 行数前缀和缓存：定位二分 O(log N)/追加 O(1)；视口渲染 O(视口行)，10 万行 153µs/帧 = 60fps 余量 100×；7 门测绿）
 4. **S5 流式增量渲染** ✅ DONE：`code888.tui.render`（视口行缓存 + 块样式表；稳定前缀零重写、只重写变化行 → 下游单行 diff；流式帧 30.7µs；追加吞吐 3100 万 token/s；6 门测绿）

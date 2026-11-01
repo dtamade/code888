@@ -158,7 +158,7 @@ uses
 | ID | 候选 | 动机 | 到达条件 | 优先级 |
 |----|------|------|----------|--------|
 | E3-CORE1 | `IInputEditor.InsertChar` 放行 `#9`（Tab 白名单） | E-EDITOR3 F1：编辑页 Tab 现为 no-op（`Cp < 32 → Exit`）；core 反哺是 E3-T1 开工硬门 | core 合入 `origin/main`（在途分支 `task/code888-core-tab-20261019` @ `72457e5983`，含 `InsertChar Tab whitelist` 门测）+ `make core-record` + 缺省检出更新 + 本仓 `make check-core` 绿 | P1 |
-| E3-CORE2 | 多光标 + 代码折叠内核面（`IInputEditor`） | E-EDITOR3 F12 core 子项 / DQ4：单 caret 单选区，折叠零命中；app 禁第二套引擎 | core 三仓对照后立项 + 门测名落定（`TestEditorMultiCaretEdit`/`TestEditorFoldToggle` 暂拟）+ pin 三要素齐全；**登记不落码** | P2 |
+| E3-CORE2 | 多光标 + 代码折叠内核面（`IInputEditor`） | E-EDITOR3 F12 core 子项 / DQ4：单 caret 单选区，折叠零命中；app 禁第二套引擎 | **2026-11-01 起由 `docs/tui/remediation.md` T5.1（多光标）/ T5.2（折叠）承接**；旧「登记不落码」SUPERSEDED。core 三仓对照后立项 + 门测名落定 + pin 三要素齐全 | P2 |
 | E3-VOCAB | 词表 append-only 扩词（`tkFunction`/`tkParameter` 等） | E-EDITOR3 F17：9 值粒度粗；三仓均以 scope 树为真源，core 无 AST | ① E3-T8 属性层稳定；② ≥2 个真实消费方需要区分；③ core 侧判定规则冻结且仅尾部追加 | P2（条件做，结论 = 不做） |
-| E3-PAIR | 自动配对（autopair / `InsertPair`） | E-EDITOR3 F31：审出补记，core 无 pairing 契约 | 自动缩进（E3-T1 ②）落地并稳定后重估；排除理由见 bridge §6.12.5 | P2（本轮明确排除） |
+| E3-PAIR | 自动配对（autopair / `InsertPair`） | E-EDITOR3 F31：审出补记，core 无 pairing 契约 | **app 已落（E6-A，2026-10-31，CONTRACT §57）**；core 契约仍无，但不再阻塞编辑页。旧排除理由 SUPERSEDED | — |
 

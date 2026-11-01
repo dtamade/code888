@@ -2399,8 +2399,10 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 - **真文件读面注（R27 探查）**：桥面 `ReadFileText` → core `FsReadFileText` 已先剥
   UTF-8 BOM（并做 UTF-16→UTF-8 转码），故真盘面 BOM 在场事实需读面新增探测位才能
   上传（列为后续项）；行尾（core 读面原样保留 CRLF/CR）回写端到端生效。
-- **打开门**：`FileOpenCheck` 判据不变（> 1MiB 拒 / 含 NUL 拒 / 非 UTF-8 拒）；
-  读面超帽由桥**前置**判（不读入内存），TUI 侧 verdict 与 `fovOverCap` 同口径。
+- **打开门**：`FileOpenCheck` 三档：**≤1MiB 可编辑；>1MiB–8MiB 只读；
+  >8MiB 拒绝**（`CODE888_TUI_FILE_MAX_BYTES` / `CODE888_TUI_FILE_READONLY_MAX_BYTES`）；
+  含 NUL 拒 / 非 UTF-8 拒。读面超帽由桥**前置**判（不读入内存），TUI 侧
+  verdict 与 `fovOverCap` 同口径。
 - **光标/选区字节坐标（R27）**：core 加性面 `CaretByte` + `SelectionSpan(out
   SelStart, out SelEnd)`（半开区间 [start, end)，UTF-8 字节偏移，与 `CaretByte`
   同坐标系；无选区时 start = end = CaretByte；反向锚点归一为最小零宽）已落 core
@@ -3222,6 +3224,10 @@ EditorSignatureFormat(AName, AParams, AParamIndex): string
 - 去重表满（>2048 个不同候选）后新词被丢弃：候选仍可用，但不是全量。
 - 参数提示只读本文件 `procedure/function/constructor/destructor/operator` 声明，
   跨单元/方法实现不解析。
+
+> **E6 解禁（2026-11-01，R882）**：多光标/折叠不再按本节「非目标」处理，
+> 由 `docs/tui/remediation.md` T5.1/T5.2 承接；落地时须改写本节与 §53 E 的
+> 非目标清单（以及 §57 D 的已知边界），不得只改代码不改契约。
 
 ## 54. P2-169 动效消费面（新块 fade + `▼N new` 闪烁锚，2026-10-30；§53 后追加，只增不改旧节）
 

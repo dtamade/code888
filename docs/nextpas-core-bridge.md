@@ -1044,7 +1044,7 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | DQ1 | Markdown 围栏 + `IHighlighter` 一站式（E-EDITOR E-T5 登记 2026-10-16：core `widget.markdown` 无 syntax 引用，`widget.syntax` 无 markdown 引用，`TMarkdown` 无 `SetHighlighter` 面；code 日志全是代码块；code888 不得手搓 token 上色） | `tui.editor.highlight` 首屏外升级面 | 待 existence 审计，缺则排队；仓内禁第二套实现 |
 | DQ2 | 流式 tail-stick 语义（E-EDITOR E-T5 登记：`TScrollView`/`TVirtualList` 只有手动 `ScrollToBottom`/`EnsureVisible`/`Normalize`，无 stick 状态/API；推理流式狂刷场景） | `tui.editor` + scrollback 跟随 | 待 existence 审计，缺则排队 |
 | DQ3 | IME 组合输入 + 宽字符光标边界加固（E-EDITOR E-T5 登记：事件仅 key/mouse/resize/paste/focus，无 composition 面；`GraphemeNext/DisplayWidth` 单源已有） | tui 输入层 | 待 existence 审计，缺则排队 |
-| DQ4 | 折叠 / 多光标 / 括号匹配（E-EDITOR E-T5 登记：`TInputEditor` 单 caret 单选区，无 fold/multicursor 面；是否进 core 待三仓对照后立项） | `tui.editor` | 待 existence 审计，缺则排队；code888 禁第二套引擎 |
+| DQ4 | 折叠 / 多光标 / 括号匹配（E-EDITOR E-T5 登记：`TInputEditor` 单 caret 单选区，无 fold/multicursor 面） | `tui.editor` | **多光标/折叠由 `docs/tui/remediation.md` T5.1/T5.2 承接（core 先行）；括号匹配 app 已落 E6-A（CONTRACT §57）**；code888 禁第二套引擎 |
 | DQ5 | 可变行高 VirtualList / Markdown 增量解析（E-EDITOR E-T5 登记：provider 单串 + `SetSource` Render 时重解析；大会话先量后定） | scrollback 大文档面 | 未验证项先实测再立项 |
 | DQ6 | core 侧新语言高亮器（shell/diff/python/yaml/markdown — E-EDITOR2 T3 登记 2026-10-16：core 现货仅 `TPascal/TJson/TToml`；`lgYaml` 曾借 TOML 引擎，已裁决为错位（`key:` vs `key =` 语义），code888 侧不写第二套 token 上色，上述语言留首屏行级） | `tui.editor.highlight` 升级面（`EditorHighlighterFor`） | **shell/python/yaml 已结清**（R33 core 落地 `88656deb66`：`TShell/TPython/TYamlHighlighter` + `TLineState` 4→24 字节跨行扩展，core 门测 `test_tui_syntax` 79/0/0 + HEAPTRC OK；R35 app 接线：三语言对位 + `test_editor` 跨行腿 heredoc/块标量/三引号 + 语言矩阵腿）。**diff/markdown core 引擎已落地**（R37 core `7fdcbc25d2`，三仓对照后定稿：`TUnifiedDiffHighlighter`（langid `diff`）hunk 在位 `Flags` bit0 行级角色 + 元数据/地标二分 + 冲突标记；`TMarkdownHighlighter`（langid `markdown`）零新词 + 围栏跨行 `Mode/Delim/Aux`；`TTokenKind` append-only +2（`tkAdded`=7/`tkRemoved`=8，`Ord(tkSymbol)`=6 保持）+ facade 255/120 + 双主题补 fg；core 门测 `test_tui_syntax` 94/0/0 + facade 面 15/0/0 + facade-gen 822 refs）。**app 接线已结清**（R38：`lgMarkdown` 词表 + `.md/.markdown/.diff/.patch` 探测臂（`DetectLanguageByTool` 工具名臂，导出围栏回认同步）+ `EditorHighlighterFor` 两臂（`TMarkdownHighlighter`/`TUnifiedDiffHighlighter`）+ core→app 九值映射补 `tkAdded/tkRemoved`（`code888.tui.render.pas` 单点）+ 坐标换算修正（core `TToken.Start` 全族 1-based → app `ByteFrom` 0-based；W1a 起潜伏、diff tint 腿逮住）；app 门测 `test_editor` 38/0/0 + `test_syntax` 12/0/0 + `test_tui_theme` 88/0/0 + `test_render` 31/0/0 + RED 双负控）。markdown 增量解析面仍随 DQ5 观察） |
 | DQ7 | **E-EDITOR2 W2a 编辑器热路径 core 地基已落码待合流**（2026-10-17 登记：core worktree 分支 `task/code888-w2a-hotpath-20261016`（基线 `2569a31c68`）**5 提交**未合 core main —— `98bb8bbeca` `CursorRowCol` 单趟走查 + `CleanLineCount` 真干净前缀；`f3a63fbd3f` 新模块 `nextpas.core.text.lineindex`（`LineIndexBuildEditor`/O(改动) `LineIndexSplice`）；`ce74c5c67a` `TSyntaxDoc.ResetDoc` + 短路上界越界读修复；`d350ab6689` `input_editor` 唯一改动漏斗（`TEditorEditSpan`/O(1) `LineCount`/光标行缓存/锚定语法同步）；`b78fb61ea2` 撤销史字节预算（`UNDO_MAX_BYTES=4 MiB` + `UndoBytes` + 槽位主动释放）。app 侧已全量消费（`40668d89` R23 + R24 探针 D7 红→绿 19/19；R25 另消费 core main **既有**模块 `nextpas.core.tui.task`（`13da0da917` 引入、基线 `2569a31c68` 内含）做编辑器保存作业线程——无新反哺项） | `tui.editor` 热路径（`filestate`/`editor.highlight`/`loop`）+ `tui.syntax` + `text.lineindex` + `tui.task` | **已合流已消费**（R32 landing：候选 `landing/code888-w2a-hotpath-20261017` = `d26cca919a` + cherry-pick 任务线 6 提交（`bed9d7f4dc`…`2dfef11529`），landing-check PASS —— focused gate `test_tui_widget_input_editor` 64/0/0 + HEAPTRC OK + build-hygiene pass → **ff `origin/main` `d26cca919a` → `2dfef11529`** + tag `archive/code888-w2a-hotpath-landed-20261017`；主工作区扩大验证 `FULL=1 make test` 67 套件 3219/0/6 + `make test-tui-nested` 27 套件 852/0/0） |
@@ -1080,7 +1080,7 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | 能力名 | `IInputEditor` 多光标（multi-caret）与代码折叠（fold）内核面（F12 core 子项 / DQ4） |
 | core 现状 | **缺口（零命中）**。命令：`grep -n 'MultiCaret\|AddCaret\|MultiCursor\|FoldRange\|Folded\|FoldToggle' src/nextpas.core.tui.widget.input_editor.pas` → **零命中（命令 + 空输出）**。正向形状（单点）：`FCurByte: Integer`（`:145`，单 caret）、`SetCaret(AOffset: Integer)`（`:209`）、`SelectionRange(out SelStart, SelEnd)`（`:192`）、`CollapseSelectionToStart/End`（`:193-194`，选区收缩，**非**代码折叠）；无多插入点、无折叠区间/可见行映射面 |
 | 立项判据 | 门测名 = `tests/nextpas.core.tui/test_tui_widget_input_editor/test_tui_widget_input_editor.lpr` 新增 `TestEditorMultiCaretEdit`（两 caret 同步插入 + 单撤销步）与 `TestEditorFoldToggle`（折叠区间求值 + 展开还原 + 可见行映射；落定名以 core 侧为准）。**pin 三要素**：① `make core-record` 刷新 rev/date；② core 落定门测绿 + `scripts/core-required-symbols.txt` 追加新公开符号（如 `AddCaret`，落定名以 core 侧为准）；③ 本仓 `TestE3ReentryMultiCaret` 在 `CODE888_TEST_CORE_MULTICARET` 在场放行 |
-| 消费面 | **登记不落码**：本轮 app 侧零消费（E3-T8 括号匹配只消费 caret 相邻字节，不依赖多光标）；到达后由 `tui.editor` 升级面消费，app 禁第二套引擎（DQ4） |
+| 消费面 | **2026-11-01 起由 `docs/tui/remediation.md` T5.1/T5.2 承接**；旧「登记不落码」SUPERSEDED。到达后由 `tui.editor` 升级面消费，app 禁第二套引擎（DQ4） |
 | 反哺优先级 | P2（排队位：DQ1 → DQ2/DQ3 → 本项；三仓对照后立项） |
 
 #### 6.12.3 附表：F14②（markdown 围栏内嵌语言委托）四要素补齐
@@ -1122,10 +1122,10 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | 项 | 内容 |
 |---|---|
 | 能力名 | 自动配对（autopair / `InsertPair` / pairchar） |
-| core 现状 | **缺口**。命令 `grep -rn 'autopair\|InsertPair\|pairchar\|AutoPair' src/`（core）→ 仅 3 处**无关**命中：`nextpas.core.lockfree.multimap.pas:37/140/160` `InsertPairIntoBuckets`（哈希桶，非文本配对）；同命令在 app `src/ tests/` → **零命中（命令 + 空输出）** |
+| core 现状 | **SUPERSEDED（2026-10-31 E6-A 已落 app 侧；见 CONTRACT §57）**。原审计：core `grep` 仅 3 处无关 `InsertPairIntoBuckets`，app 零命中 |
 | 排除理由 | ① 与 F2 自动缩进叠加会改变输入语义（缩进 × 配对 × 越过已配对字符三重交互，需先有稳定缩进地基）；② core 无 pairing 契约（无「caret 紧邻已配对字符时跳过/包裹」语义面）；③ 本轮编辑页优先级在 F1/F2/F5 命令面。故**本轮不做落码** |
 | 到达条件 | 自动缩进（E3-T1 ②）落地并稳定后重估：回车缩进腿全绿且过一个验收周期无回退 → 再按三仓对照立项（含 skip-over / wrap-selection / 单撤销步三条语义判据） |
-| 消费面 | 登记不落码；到达后由 `tui.editor` 键面消费（app 禁第二套） |
+| 消费面 | app 已落 E6-A（`EditorAutoPairPlan` / `AutoPairAtCaret`，CONTRACT §57）；core 契约仍缺，但不再阻塞编辑页。旧「登记不落码」SUPERSEDED |
 | 反哺优先级 | P2（排除期；触发条件未达） |
 
 #### 6.12.6 消费时序瑕疵裁决：`config.watcher` / `fs.watch`（`E3-DEC-T7`）

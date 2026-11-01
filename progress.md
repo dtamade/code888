@@ -13234,4 +13234,8 @@
   - 改动：删除 `TKeybindMap.Leader`、`TLeaderState`、`KeybindLeaderIsPrefix/Match`、`TKeybindHelpRows`、`KeybindHelpRows`、`KeybindHelpRowsWorkbench`，以及 `TrySetKeybind` 的 `leader` 分支；`DefaultKeybinds` 不再初始化 Leader；`filepane` 注释与 CONTRACT §20/超越清单、README 同步为「T4.5 重设计」。
   - 测试：`test_input` 删除 `LeaderSequence (T8)`/`HelpView (T8)` 两腿与 `TestBlockCardNavPark` 的 9 行断言（阻塞卡纯函数腿保留）；套件 15→13。
   - 验证：`test_input` **13/0/0**；`grep` 残留仅历史注释。
-- 下一步：T0.7 文档矛盾止血与计划自检。
+- T0.7（DONE，2026-11-01）：文档矛盾止血与计划自检。
+  - 改动：CONTRACT §E1.6 打开门改三档（≤1MiB 可编辑 / >1MiB–8MiB 只读 / >8MiB 拒）；§53 补 E6 解禁注；`core-tui-gap` E3-CORE2/E3-PAIR 与 bridge DQ4/§6.12.2/§6.12.5 标 SUPERSEDED 并指向 T5.1/T5.2（配对指向 E6-A §57）；PERFORMANCE 旧 50/30/16ms 标退役、Adds 项数改「以 bench_tui 注册处为准」、历史 2.08µs 行加注；README 状态升 E1–E6-A + P0 进行中；`docs/remediation.md` 两处旧「登记不落码」改历史承接。
+  - 新增 `scripts/check-editor-plan.sh`（账本 129 / 卡 63 / 字段 12 / §9 覆盖 / §7 排期 / §10.10 追溯；支持 `EDITOR_PLAN_DOC` 负例），接入 `make docs-check`。
+  - 验证：`sh scripts/check-editor-plan.sh` **PASS**（129/129、63/63、字段缺 0、§9 缺/多 0、§7 悬空 0、§10.10 悬空 0）；负例删 T0.1 完成标准 → 红；`make docs-check` **PASS**（links OK + editor-plan PASS）；`grep "> 1MiB 拒" docs/tui/CONTRACT.md` 零命中。
+- 下一步：T0.8 工具链基线与 FPC AV 隔离。

@@ -141,6 +141,7 @@ docs-check:
 		[ "$$n" = "2" ] || { echo "SIG-DRIFT: ATenant tail param count in $$f = $$n"; fail=1; }; done; \
 	sh scripts/gen-test-count.sh --check || fail=1; \
 	sh scripts/tui-suites-check.sh || fail=1; \
+	sh scripts/check-editor-plan.sh || fail=1; \
 	if [ $$fail -eq 0 ]; then echo "docs: all relative links OK"; fi; \
 	exit $$fail
 
