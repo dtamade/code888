@@ -2305,6 +2305,11 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 - **终端粘贴路由（R882 T0.3）**：编辑页在场时 `PasteText` 先判查找栏焦点——
   find/replace 追加到当前字段（CR/LF 折一个空格），goto 只收 ASCII 数字且
   ≤8 位；栏关才落正文 `PasteAtCaret`。栏内粘贴重算命中，正文帽拒绝语义不变。
+- **批量替换截断 fail-closed（R882 T0.4）**：命中超过
+  `CODE888_TUI_FIND_MAX_HITS`（10000）时 `ReplaceAllOccurrences` 返回 0 且
+  `ATruncated=True`，正文零改动、零撤销步；查找栏提示
+  `命中达上限，请缩小范围`。恰好 10000 命中仍全替换（截断位来自
+  `EditorFindAllEx`，不是 `Length>=上限` 的猜测）。
 - **页脚键提示单源（E3-T1）**：`session.editor.kEditorIdleHint`（对外只读面
   `EditorIdleHint`）——文案按右栏净宽上限 `CODE888_LAYOUT_SIDE_MAX_W = 44` 列编排；
   渲染经 `session.view.geom.ClipToWidth` **显示宽**截断（CJK 双列整字素丢弃；

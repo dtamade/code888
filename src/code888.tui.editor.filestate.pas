@@ -299,6 +299,7 @@ type
     FFindFlags: TEditorFindFlags;
     FFindHits: TEditorFindHits;
     FFindCur: Integer;       { 当前命中下标；-1 = 无 }
+    FFindTruncated: Boolean; { 命中超过上限被截断（Ex 形精确位） }
     { E3-T8 变更标记：FChanged 为容量数组（几何增长，逐键不重分配），
       FChangedLen = 有效行数（= 行表长度）。字节位：0 干净 / 1 变更。 }
     FChanged: array of Byte;
@@ -555,7 +556,8 @@ type
     function FindBegin(const AQuery: string; AWholeWord: Boolean): Integer;
     function FindStep(ADelta: Integer): Boolean;
     function ReplaceCurrent(const AWithText: string): Boolean;
-    function ReplaceAllOccurrences(const AWithText: string): Integer;
+    function ReplaceAllOccurrences(const AWithText: string;
+      out ATruncated: Boolean): Integer;
     function GotoLine(ALine: Integer): Boolean;
     procedure FindClose;
     function FindActive: Boolean;
@@ -1144,6 +1146,7 @@ begin
   FFindFlags := [];
   FFindHits := nil;
   FFindCur := -1;
+  FFindTruncated := False;
 end;
 
 function TEditorFile.IsOpen: Boolean;
@@ -3405,7 +3408,7 @@ procedure TEditorFile.FindRefresh(APreferOffset: Integer);
 var
   LN: Integer;
 begin
-  FFindHits := EditorFindAll(FSource, FFindQuery, FFindFlags);
+  FFindHits := EditorFindAllEx(FSource, FFindQuery, FFindFlags, FFindTruncated);
   LN := System.Length(FFindHits);
   if LN = 0 then
     FFindCur := -1
@@ -3504,11 +3507,15 @@ begin
   Result := True;
 end;
 
-function TEditorFile.ReplaceAllOccurrences(const AWithText: string): Integer;
+function TEditorFile.ReplaceAllOccurrences(const AWithText: string;
+  out ATruncated: Boolean): Integer;
 var
   LNew: string;
 begin
   Result := 0;
+  ATruncated := FFindTruncated;
+  if ATruncated then
+    Exit;
   if (FEditor = nil) or (not FFindOn) then
     Exit;
   if FReadOnly then
@@ -3553,6 +3560,7 @@ begin
   FFindFlags := [];
   FFindHits := nil;
   FFindCur := -1;
+  FFindTruncated := False;
 end;
 
 function TEditorFile.FindActive: Boolean;
@@ -3585,7 +3593,7 @@ end;
 
 function TEditorFile.FindHitTruncated: Boolean;
 begin
-  Result := System.Length(FFindHits) >= CODE888_TUI_FIND_MAX_HITS;
+  Result := FFindTruncated;
 end;
 
 end.

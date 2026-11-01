@@ -980,6 +980,7 @@ var
   LB: TBuffer;
   LEffects: array[0..1] of TTuiEffect;
   LHandled: Boolean;
+  LTruncated: Boolean;
 begin
   LText := 'alpha beta'#10'gamma delta'#10'alpha omega';
   LEd := TEditorFile.Create;
@@ -1025,8 +1026,9 @@ begin
       'search works in read-only');
     CheckFalse(LEd.ReplaceCurrent('X'), 'replace refused');
     CheckTrue(LEd.EditorContent = LBefore, 'replace leaves buffer');
-    CheckEqual(Int64(0), Int64(LEd.ReplaceAllOccurrences('X')),
+    CheckEqual(Int64(0), Int64(LEd.ReplaceAllOccurrences('X', LTruncated)),
       'replace all refused');
+    CheckFalse(LTruncated, 'read-only refusal is not truncation');
     CheckTrue(LEd.GotoLine(2), 'goto works');
     { 外部写回 = 视图更新，不置脏 }
     LEd.ApplyExternal('new'#10'content');
@@ -3581,6 +3583,7 @@ procedure TestFilestateFind;
 var
   LEd: TEditorFile;
   LTok: array[0..15] of TToken;
+  LTruncated: Boolean;
 begin
   LEd := TEditorFile.Create;
   try
@@ -3623,8 +3626,9 @@ begin
     { 全部替换：计数 + 内容 + 单撤销步 }
     CheckEqual(Int64(4), Int64(LEd.FindBegin('abc', False)),
       'replace all re-find');
-    CheckEqual(Int64(4), Int64(LEd.ReplaceAllOccurrences('Z')),
+    CheckEqual(Int64(4), Int64(LEd.ReplaceAllOccurrences('Z', LTruncated)),
       'replace all count');
+    CheckFalse(LTruncated, 'small replace all not truncated');
     CheckTrue(LEd.Editor.Content = 'Z Z Z'#10'Z', 'replace all text');
     CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
       'replace all undo consumed');
@@ -3641,7 +3645,7 @@ begin
     { 缩行全替换（删掉唯一换行 → 2 行变 1 行）：行表/文档域/撤销三面同步 }
     CheckEqual(Int64(1), Int64(LEd.FindBegin(#10, False)),
       'shrink find newline');
-    CheckEqual(Int64(1), Int64(LEd.ReplaceAllOccurrences('')),
+    CheckEqual(Int64(1), Int64(LEd.ReplaceAllOccurrences('', LTruncated)),
       'shrink replace count');
     CheckTrue(LEd.EditorContent = 'abc abc abcabc', 'shrink text');
     CheckEqual(Int64(1), Int64(LEd.LineCount), 'shrink rows');
@@ -3673,6 +3677,50 @@ begin
       'find empty query stays active with zero hits');
     CheckTrue(LEd.FindActive, 'find empty query active flag');
     LEd.FindClose;
+  finally
+    LEd.Free;
+  end;
+end;
+
+{ R882 T0.4：批量替换命中超上限 fail-closed（不静默只替换前 10000）；
+  恰好 10000 命中仍全替换（截断位必须区分 > 上限与 = 上限）。 }
+procedure TestFilestateReplaceTruncation;
+var
+  LEd: TEditorFile;
+  LText, LBefore: string;
+  LTruncated: Boolean;
+  LN: Integer;
+begin
+  LEd := TEditorFile.Create;
+  try
+    System.SetLength(LText, CODE888_TUI_FIND_MAX_HITS + 1);
+    FillChar(LText[1], System.Length(LText), Ord('a'));
+    CheckTrue(LEd.Open('trunc.txt', LText, lgNone, feLf, False, False),
+      'truncated fixture opens');
+    LBefore := LEd.EditorContent;
+    CheckEqual(Int64(CODE888_TUI_FIND_MAX_HITS),
+      Int64(LEd.FindBegin('a', False)), '10001 hits capped at max');
+    CheckTrue(LEd.FindHitTruncated, '10001 hits marked truncated');
+    LN := LEd.ReplaceAllOccurrences('b', LTruncated);
+    CheckEqual(0, LN, 'truncated replace all refuses');
+    CheckTrue(LTruncated, 'truncated flag propagated');
+    CheckTrue(LEd.EditorContent = LBefore, 'buffer unchanged on truncated replace');
+    CheckEqual(Int64(0), Int64(LEd.UndoBytes), 'no undo step on refusal');
+
+    LEd.Close;
+    System.SetLength(LText, CODE888_TUI_FIND_MAX_HITS);
+    FillChar(LText[1], System.Length(LText), Ord('a'));
+    CheckTrue(LEd.Open('exact.txt', LText, lgNone, feLf, False, False),
+      'exact-cap fixture opens');
+    CheckEqual(Int64(CODE888_TUI_FIND_MAX_HITS),
+      Int64(LEd.FindBegin('a', False)), 'exactly max hits');
+    CheckFalse(LEd.FindHitTruncated, 'exactly max is not truncated');
+    LN := LEd.ReplaceAllOccurrences('b', LTruncated);
+    CheckEqual(Int64(CODE888_TUI_FIND_MAX_HITS), LN,
+      'exact cap replaces all hits');
+    CheckFalse(LTruncated, 'exact cap not truncated');
+    CheckEqual(Int64(0), Int64(System.Pos('a', LEd.EditorContent)),
+      'exact cap all replaced');
   finally
     LEd.Free;
   end;
@@ -3866,6 +3914,36 @@ begin
     Ctl.PasteText('ZZ');
     CheckTrue(System.Pos('ZZ', Ctl.Ed.EditorContent) = 1,
       'body paste resumes after bar closes');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ R882 T0.4 页级：命中超上限时 Ctrl+Enter 不执行替换，栏文显式提示。 }
+procedure TestEditorPageReplaceTruncation;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail, LText: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    System.SetLength(LText, CODE888_TUI_FIND_MAX_HITS + 1);
+    FillChar(LText[1], System.Length(LText), Ord('a'));
+    CheckTrue(Ctl.Open('tr.txt', LText, tfrOk, System.Length(LText), False,
+      True, '', LFail), 'truncated page opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('h'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.PasteText('a');
+    Ctl.KeyOp(KeyCodeEvent(kcTab, []).Key, LEffects, LHandled);
+    Ctl.PasteText('b');
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(System.Pos('上限', Ctl.BarText) > 0,
+      'truncated replace all shows cap note');
+    CheckTrue(Ctl.Ed.EditorContent = LText,
+      'truncated replace all leaves body untouched');
   finally
     Ctl.Free;
   end;
@@ -5586,8 +5664,10 @@ begin
 
   T.Test('find matcher single source (E3-T2)', @TestFindMatcher);
   T.Test('filestate find state (E3-T2)', @TestFilestateFind);
+  T.Test('filestate replace truncation (R882 T0.4)', @TestFilestateReplaceTruncation);
   T.Test('editor page find bar (E3-T2)', @TestEditorPageFindBar);
   T.Test('editor page bar paste (R882 T0.3)', @TestEditorPageBarPaste);
+  T.Test('editor page replace truncation (R882 T0.4)', @TestEditorPageReplaceTruncation);
   T.Test('editor page find render (E3-T2)', @TestEditorPageFindRender);
   T.Test('filestate line commands (E3-T5)', @TestFilestateLineCommands);
   T.Test('editor command key table (E3-T5)', @TestEditorCommandKeys);

@@ -49,6 +49,11 @@ function EditorFindFlagsOf(const AQuery: string; AWholeWord: Boolean): TEditorFi
 function EditorFindAll(const AText, AQuery: string;
   AFlags: TEditorFindFlags): TEditorFindHits;
 
+{ 全量匹配 + 截断位：ATruncated=True 表示命中超过
+  CODE888_TUI_FIND_MAX_HITS 被截断（恰好等于上限时仍为 False）。 }
+function EditorFindAllEx(const AText, AQuery: string;
+  AFlags: TEditorFindFlags; out ATruncated: Boolean): TEditorFindHits;
+
 { 全部替换：一次成文（单次分配 + 单遍填充），ACount 返回替换处数。
   与 EditorFindAll 同口径（禁第二套匹配）。 }
 function EditorReplaceAll(const AText, AQuery, AWithText: string;
@@ -156,11 +161,12 @@ const
 
 { 通用回退：超长查询（> kFoldQueryCap）逐字节比较（不折叠栈表）。 }
 function FindAllGeneric(const AText, AQuery: string; ACaseFold,
-  AWholeWord: Boolean): TEditorFindHits;
+  AWholeWord: Boolean; out ATruncated: Boolean): TEditorFindHits;
 var
   LTextLen, LQueryLen, LStart, LN, LCap: Integer;
   LP: PAnsiChar;
 begin
+  ATruncated := False;
   System.SetLength(Result, 0);
   LQueryLen := System.Length(AQuery);
   LTextLen := System.Length(AText);
@@ -176,7 +182,10 @@ begin
       ((not AWholeWord) or WordBounded(LP, LTextLen, LStart, LQueryLen)) then
     begin
       if LN >= CODE888_TUI_FIND_MAX_HITS then
+      begin
+        ATruncated := True;
         Break;
+      end;
       if LN >= LCap then
       begin
         if LCap = 0 then
@@ -203,12 +212,21 @@ end;
 function EditorFindAll(const AText, AQuery: string;
   AFlags: TEditorFindFlags): TEditorFindHits;
 var
+  LTruncated: Boolean;
+begin
+  Result := EditorFindAllEx(AText, AQuery, AFlags, LTruncated);
+end;
+
+function EditorFindAllEx(const AText, AQuery: string;
+  AFlags: TEditorFindFlags; out ATruncated: Boolean): TEditorFindHits;
+var
   LCaseFold, LWholeWord: Boolean;
   LTextLen, LQueryLen, LPos, LLimit, LN, LCap, LJ, LI: Integer;
   LP: PAnsiChar;
   LQ: array[0..kFoldQueryCap - 1] of Byte;
   LMap: array[0..255] of Byte;
 begin
+  ATruncated := False;
   System.SetLength(Result, 0);
   LQueryLen := System.Length(AQuery);
   LTextLen := System.Length(AText);
@@ -217,7 +235,7 @@ begin
   LCaseFold := not (effCaseSensitive in AFlags);
   LWholeWord := effWholeWord in AFlags;
   if LQueryLen > kFoldQueryCap then
-    Exit(FindAllGeneric(AText, AQuery, LCaseFold, LWholeWord));
+    Exit(FindAllGeneric(AText, AQuery, LCaseFold, LWholeWord, ATruncated));
   if LCaseFold then
     for LI := 0 to 255 do
       if (LI >= kAsciiUpperA) and (LI <= kAsciiUpperZ) then
@@ -251,7 +269,10 @@ begin
         ((not LWholeWord) or WordBounded(LP, LTextLen, LPos, LQueryLen)) then
       begin
         if LN >= CODE888_TUI_FIND_MAX_HITS then
+        begin
+          ATruncated := True;
           Break;
+        end;
         if LN >= LCap then
         begin
           if LCap = 0 then
@@ -287,7 +308,10 @@ begin
         ((not LWholeWord) or WordBounded(LP, LTextLen, LPos, LQueryLen)) then
       begin
         if LN >= CODE888_TUI_FIND_MAX_HITS then
+        begin
+          ATruncated := True;
           Break;
+        end;
         if LN >= LCap then
         begin
           if LCap = 0 then

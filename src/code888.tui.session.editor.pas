@@ -98,6 +98,8 @@ const
   { E3-T2 栏内行文（页脚栏优先于静态提示；失败不静默） }
   kEditorBarNoHit = '无命中';
   kEditorBarBadLine = '行号无效';
+  { R882 T0.4：批量替换命中超上限时 fail-closed（不静默部分替换）。 }
+  kEditorBarTooManyHits = '命中达上限，请缩小范围';
 
 { 裁决 → 行文（纯函数，门测直测面）：verdict 非 ok 按四态取文案，
   桥 note 非空即附「 · 」，ok 返回空串（调用方不写状态行）。 }
@@ -1119,9 +1121,12 @@ end;
 procedure TEditorPageCtl.BarReplaceAll;
 var
   LN: Integer;
+  LTruncated: Boolean;
 begin
-  LN := FEd.ReplaceAllOccurrences(FBarReplace);
-  if LN <= 0 then
+  LN := FEd.ReplaceAllOccurrences(FBarReplace, LTruncated);
+  if LTruncated then
+    FBarNote := kEditorBarTooManyHits
+  else if LN <= 0 then
     FBarNote := kEditorBarNoHit
   else
     FBarNote := IntToStr(LN) + ' 处已替换';

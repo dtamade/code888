@@ -13222,4 +13222,8 @@
   - 改动：`TEditorPageCtl.PasteText` 先走 `BarPasteText`——find/replace 追加当前字段（`EditorBarPasteSanitize`：CR/LF 折一个空格，UTF-8 原样），goto 只收 ASCII 数字且 ≤8 位；栏关落正文 `PasteAtCaret`；栏内粘贴经 `BarChanged` 重算命中。CONTRACT §E1.5 同步。
   - 测试：`test_editor` 新增 `editor page bar paste (R882 T0.3)`（find/replace/goto/栏关四腿）；临时禁用 `BarPasteText` 复跑红在首条断言，恢复后绿。
   - 验证：`test_editor` **76/0/0**；`test_tui_session` 240/0/0；`test_loop` 123/0/0。
-- 下一步：T0.4 批量替换截断 fail-closed。
+- T0.4（DONE，2026-11-01）：批量替换截断 fail-closed。
+  - 改动：`editor.find` 新增 `EditorFindAllEx(..., out ATruncated)`（恰好 10000 命中 = 未截断，>10000 才置位；通用回退同口径）；`TEditorFile` 持 `FFindTruncated`，`FindHitTruncated` 改读该精确位；`ReplaceAllOccurrences` 增 `out ATruncated` 并在截断时零改动返回 0；`BarReplaceAll` 置 `命中达上限，请缩小范围`。
+  - 测试：`test_editor` 新增 `filestate replace truncation`（10001 拒改/零撤销步；恰好 10000 全替换）与 `editor page replace truncation`（页级提示 + 正文不变）；临时禁用截断闸复跑红在两条断言，恢复后绿。
+  - 验证：`test_editor` **78/0/0**。
+- 下一步：T0.5 修饰键判定表与 redo。
