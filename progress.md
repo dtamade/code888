@@ -13238,4 +13238,9 @@
   - 改动：CONTRACT §E1.6 打开门改三档（≤1MiB 可编辑 / >1MiB–8MiB 只读 / >8MiB 拒）；§53 补 E6 解禁注；`core-tui-gap` E3-CORE2/E3-PAIR 与 bridge DQ4/§6.12.2/§6.12.5 标 SUPERSEDED 并指向 T5.1/T5.2（配对指向 E6-A §57）；PERFORMANCE 旧 50/30/16ms 标退役、Adds 项数改「以 bench_tui 注册处为准」、历史 2.08µs 行加注；README 状态升 E1–E6-A + P0 进行中；`docs/remediation.md` 两处旧「登记不落码」改历史承接。
   - 新增 `scripts/check-editor-plan.sh`（账本 129 / 卡 63 / 字段 12 / §9 覆盖 / §7 排期 / §10.10 追溯；支持 `EDITOR_PLAN_DOC` 负例），接入 `make docs-check`。
   - 验证：`sh scripts/check-editor-plan.sh` **PASS**（129/129、63/63、字段缺 0、§9 缺/多 0、§7 悬空 0、§10.10 悬空 0）；负例删 T0.1 完成标准 → 红；`make docs-check` **PASS**（links OK + editor-plan PASS）；`grep "> 1MiB 拒" docs/tui/CONTRACT.md` 零命中。
-- 下一步：T0.8 工具链基线与 FPC AV 隔离。
+- T0.8（DONE，2026-11-01）：工具链基线与 FPC AV 隔离。
+  - 新增 `scripts/check-toolchain.sh` + `make check-toolchain`：FPC 版本 ≥3.3.1、target x86_64/aarch64 + linux/darwin、core 检出、tmux（缺省告警，`CODE888_REQUIRE_TMUX=1` 红）。
+  - 基线：FPC 3.3.1 / x86_64-linux / tmux 3.5a / kernel 6.12.113；core `cb41fca9b8` dirty=0。
+  - `[环境限制]`：并行多目标 `make -j4` 共享 `build/lib` 时曾出现一次 FPC `EAccessViolation`；单目标串行重跑通过，随后 `-j4` 三目标干净重建通过 → 判为并发编译竞争；绕过 = 多目标 `-j1` 或失败目标单独重跑。已写入 PERFORMANCE §4.3b。
+  - 验证：`make check-toolchain` **PASS**；负例 `FPC=/bin/false` 红；`test_editor` 79/0/0、`test_tui_session` 240/0/0、`test_loop` 123/0/0、`test_input` 13/0/0。
+- P0 收口门（下一步）：focused 全绿 → `check-core` / `check-modules` / `check-duplication` / `docs-check` → 全量。

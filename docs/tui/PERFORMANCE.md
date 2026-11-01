@@ -214,6 +214,21 @@
 
 
 
+### 4.3b 工具链基线（R882 T0.8）
+
+- 基线（2026-11-01，`make check-toolchain`）：FPC **3.3.1**（2026/01/07）、
+  target **x86_64-linux**、tmux **3.5a**、kernel `Linux 6.12.113+deb13-amd64`；
+  core 检出 `cb41fca9b8`（dirty=0）。门禁脚本 `scripts/check-toolchain.sh`
+  校验 FPC 版本 ≥ `CODE888_FPC_MIN`（缺省 3.3.1）、目标三元组、core 检出；
+  缺 tmux 默认只告警，`CODE888_REQUIRE_TMUX=1` 时红。
+- **[环境限制] FPC 并发编译 AV**：2026-11-01 曾观察到一次
+  `Compilation raised exception internally` / `EAccessViolation`，发生在
+  `make -j4` 同时构建 5 个测试目标、共享 `build/lib` 输出目录时；同一命令
+  单目标串行重跑即通过，随后 `-j4` 三目标干净重建也通过。判定为并发编译
+  共享 `.ppu` 输出目录的偶发竞争（非源码缺陷）。**确定绕过**：多目标构建用
+  `make -j1`，或失败目标单独重跑；单目标 `-j4` 不受影响。新探针/bench 失败
+  时先按此口径排除，再查源码。
+
 ### 4.4 全链路实测方法（T12 P1 立项；数字待实测回写，不虚构）
 
 > 口径边界（§4.1 K4.3 延续）：§4.1 全部对比为**等价渲染路径同机对比**，

@@ -98,6 +98,10 @@ worktrees:
 check-core:
 	@sh scripts/check-core.sh "$(NEXTPAS_CORE)"
 
+# R882 T0.8：FPC/目标/core/tmux 前置基线（FPC 版本 + 目标三元组 + core 检出）
+check-toolchain:
+	@sh scripts/check-toolchain.sh
+
 # core-record：记录刷新（rev=/date= 两行；全量验证绿后跑，历史注释保留）
 core-record:
 	@sh scripts/core-record.sh "$(NEXTPAS_CORE)"
