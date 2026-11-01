@@ -6,8 +6,9 @@
 # 门限 = 2026-11-02 本机实测 p50/p99 × 1.5（见 THR 表注释）；T2.9 接管后收紧。
 #
 # 用法：
-#   sh scripts/check-editor-1m.sh           # 门限判定（红即 exit 1）
-#   sh scripts/check-editor-1m.sh --bench   # 只跑并打印 JSON（不判定）
+#   sh scripts/check-editor-1m.sh                 # 全模式门限判定（红即 exit 1）
+#   sh scripts/check-editor-1m.sh --bench         # 只跑并打印 JSON（不判定）
+#   sh scripts/check-editor-1m.sh --only complete # 单模式门（T1.3 两个门目标）
 #   EDITOR_1M_ROUNDS=3 sh scripts/check-editor-1m.sh
 # 退出：0=全过；1=缺产物/探针失败/超阈；2=用法错误。
 
@@ -15,9 +16,17 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 MODE=${1:-}
+ONLY=
 case "$MODE" in
   ""|--bench) ;;
-  *) echo "usage: sh scripts/check-editor-1m.sh [--bench]" >&2; exit 2 ;;
+  --only)
+    ONLY=${2:-}
+    [ -n "$ONLY" ] || {
+      echo "usage: sh scripts/check-editor-1m.sh [--bench|--only <mode>]" >&2
+      exit 2
+    }
+    ;;
+  *) echo "usage: sh scripts/check-editor-1m.sh [--bench|--only <mode>]" >&2; exit 2 ;;
 esac
 
 PROBE=${EDITOR_PROBE:-"$ROOT/build/bin/editor_probe"}
@@ -49,18 +58,26 @@ run() {
   fi
 }
 
-run open --open
-run type --type
-run undo --undo
-run redo --redo
-run scroll --scroll 100
-run wrap --wrap
-run find --find FixtureVal00001
-run replace --replace FixtureVal00001 FixtureVal99999
-run save --save "$TMP/save.pas"
-run mem --mem
-run complete --complete
-run theme-cycle --theme-cycle 10
+if [ -n "$ONLY" ]; then
+  case "$ONLY" in
+    complete) run complete --complete ;;
+    theme-cycle) run theme-cycle --theme-cycle 10 ;;
+    *) echo "check-editor-1m: unknown --only mode: $ONLY" >&2; exit 2 ;;
+  esac
+else
+  run open --open
+  run type --type
+  run undo --undo
+  run redo --redo
+  run scroll --scroll 100
+  run wrap --wrap
+  run find --find FixtureVal00001
+  run replace --replace FixtureVal00001 FixtureVal99999
+  run save --save "$TMP/save.pas"
+  run mem --mem
+  run complete --complete
+  run theme-cycle --theme-cycle 10
+fi
 
 if [ "$MODE" = "--bench" ]; then
   for f in "$TMP"/*.json; do
@@ -69,12 +86,13 @@ if [ "$MODE" = "--bench" ]; then
   exit "$fail"
 fi
 
-python3 - "$TMP" <<'PY'
+python3 - "$TMP" "$ONLY" <<'PY'
 import json
 import pathlib
 import sys
 
 tmp = pathlib.Path(sys.argv[1])
+only = sys.argv[2] if len(sys.argv) > 2 else ""
 
 # mode: (p50_max_us, p99_max_us, note)
 # 首版门限 = 2026-11-02 本机实测 × 1.5（实测值写在 note 里）；T2.9 收紧。
@@ -94,6 +112,8 @@ THR = {
 
 failed = 0
 for name in THR:
+    if only and name != only:
+        continue
     path = tmp / f"{name}.json"
     p50_max, p99_max, note = THR[name]
     if not path.exists():
@@ -126,10 +146,12 @@ for name in THR:
 
 # mem 模式：内容字节必须与夹具一致（RSS 门在 T1.4）。
 mem = tmp / "mem.json"
-if not mem.exists():
+if only and only != "mem":
+    mem = None
+if mem is not None and not mem.exists():
     print("FAIL mem: no JSON")
     failed += 1
-else:
+elif mem is not None:
     row = json.loads(mem.read_text(encoding="utf-8"))
     detail = row.get("detail", "")
     if row.get("bytes") != 1048576 or "content_bytes=1048576" not in detail:
@@ -141,5 +163,5 @@ else:
 if failed:
     print(f"check-editor-1m: FAILED ({failed} mode(s))")
     sys.exit(1)
-print("check-editor-1m: PASS (12 modes)")
+print("check-editor-1m: PASS" + (f" ({only})" if only else " (12 modes)"))
 PY

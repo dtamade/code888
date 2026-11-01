@@ -385,6 +385,14 @@ core `fc18956b61` / 单进程 headless（100×30 缓冲，含整帧 Render）。
 均含整帧 `Render`（用户可见延迟口径），不是纯模型操作；`--find` 含
 逐键增量重算 + Enter 提交，不含首帧 open。
 
+bench 行（T1.3，`scripts/bench-check.sh` THR，200 ms 单轮 2026-11-02）：
+`tui.Editor.open` 46.3 µs（Create+Open+Free）/ `edit-apply` 412 µs（100 键
+插删 50 对，Open 窗外）/ `highlight-upgrade` 104 µs（Create+Upgrade+Free）/
+`edit-apply-1m` 98.8 ms（1MiB×100 键）/ `page-frame-cjk` 57.2 µs /
+`page-frame-emoji` 54.8 µs / `completion-scan` 466.6 µs /
+`theme-switch` 717.1 µs；THR = 实测 ×2，注记写明范围。同名双范围已消除：
+edit-apply 两处均只计 100 键、highlight 两处均计 Create+Upgrade+Free。
+
 ## 5. 里程碑顺序（M13 切片）
 
 1. **S2 渲染管线压测** ✅ DONE：`benchmarks/tui/bench_tui.lpr` + `make bench-tui`；实测打字帧 2.08µs（62× 超 grok）、全屏 67.5µs（2.1× 超）；SetString/DrawPatches 基线落 §4.1（历史值；现行 ns 门见 §4.3a）

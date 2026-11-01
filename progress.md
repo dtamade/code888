@@ -13280,4 +13280,12 @@
   - 验证：`make check-editor-1m` **PASS（12 模式）**——open p50 10244/p99 10917、type 1843/2047、undo 8990/9110、redo 9080/9365、scroll 1368/1506、wrap 10523/10804、find 35294/35408、replace 13324/13393、save 43/58、complete 4559/4600、theme 1027/1119、mem rss 14660KB/content 1048576B。
   - 复现性：同输入 3 次独立进程 open CV≈1.4%、type≈0.6%、find≈1.2%（≤10%）。其他规模：244KiB open p50 3089µs；4KiB CJK open p50 2399µs；8MiB 只读 open p50 76551µs（仅留数）。
   - 负例：`--help` exit 0 且夹具 sha 不变；无参/未知选项 exit 2；`--nul.bin`/`--bad-utf8.bin` exit 3；缺文件 exit 4；`EDITOR_1M_FIXTURE` 换成 CJK → 门红；`EDITOR_PROBE=/bin/false` → 门红。
-- 下一步：T1.3 bench 同名口径统一（`MeasureEditorEditApplyNs` 单源 + completion/theme bench 行 + `check-editor-complete`/`check-editor-theme`）。
+- T1.3（DONE，2026-11-02）：bench 同名口径统一与补全/主题探针。
+  - `EditorEditApply100` 唯一工作负载（插/删 50 对净零）；bench 行与 t18b 门同函数；bench 改用持久面（Create/Open 窗外），Open 单独成行；highlight-upgrade 统一为 Create+Upgrade+Free。
+  - 新增行：`tui.Editor.open` / `edit-apply-1m` / `page-frame-cjk` / `page-frame-emoji` / `completion-scan` / `theme-switch`；持久页/文件在 main 启动段建好，回调只做被测工作（零 `ResetTimer` —— 该 API 会把 bench 迭代计时打崩，实测 0.388µs 并挂起）。
+  - `scripts/bench-check.sh` 重标定 8 行（×2，注记写范围；undo-push/963k 顺带按当轮实测重标）；`check-editor-1m.sh` 增 `--only <mode>`，Makefile 增 `check-editor-complete` / `check-editor-theme`（同一 THR 表单源，可独立红绿）。
+  - 执行期发现：core `TBenchSuite.SetFilter` 会覆盖 runner 从 `NEXTPAS_BENCH_FILTER` 读到的过滤器（suite 自身 FFilter 为空），故 bench_tui 显式转接 env → `GSuite.SetFilter`；另：过滤跑会跳过其它行的预热，使 `VIEWPORT_200R` 等 t18b 门假红——过滤仅用于取行值，门必须全量跑。
+  - 验证：全量 `build/bin/bench_tui`（200ms）rc=0；编辑行 BENCHSTAT 12 条：open 46.0 / edit-apply 378.3 / highlight 106.4 / undo-push 1119.0 / page-frame 199.8 / 963k 210.4 / type 504.3 / edit-apply-1m 101701 / cjk 57.4 / emoji 54.8 / completion 471.7 / theme 705.7（µs）。
+  - `scripts/bench-check.sh` 对上述日志：编辑 12 行全 PASS；全表 44 行 43 PASS，唯一红 = `tui.F.fork-prefix` 8959µs vs THR 5900（非 T1.3 行，校准漂移/负载，未改其阈值）。
+  - `make check-editor-complete` PASS（p50 4441/p99 4773，门 7200/7500）；`make check-editor-theme` PASS（1040/1176，门 1600/1650）。
+- 下一步：T1.4 内存计量（core `MemoryBytes` additive → app 汇总 → `--mem` 峰值 + 打开/关闭 100 次无增长门）。

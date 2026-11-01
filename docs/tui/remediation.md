@@ -863,6 +863,16 @@ end;
 - **根因**：bench 与 t18b 门槛各写一套计时范围。
 - **目标形态**：一个测量函数，bench 与门限共用；Open 单独成行。
 - **整改方案**：抽出 `MeasureEditorEditApplyNs` 为唯一实现；`BenchEditorEditApply` 调用它；`highlight-upgrade` 同法；`scripts/bench-check.sh` THR 行注明范围；新增 1MiB、`tui.Editor.completion-scan`、`page-frame-cjk`、`page-frame-emoji`、`theme-switch` 行；补全/主题行由 `editor_probe --complete/--theme-cycle` 与 bench 共享同一测量函数；新增 `make check-editor-complete`、`make check-editor-theme`（消费探针 JSON 与 bench 行）。
+- **口径落实（R882 T1.3）**：`EditorEditApplyKeys` 为编辑应用唯一工作负载，
+  bench 行与 t18b 门都只计键循环（Create/Open/Free 在计时窗外）；
+  `BenchEditorOpen` 单独成行（Create+Open，Free 窗外）；highlight-upgrade
+  统一为只计 `UpgradeToLine`（Create 窗外）。新增行：`tui.Editor.open`、
+  `tui.Editor.edit-apply-1m`、`tui.Editor.page-frame-cjk`、
+  `tui.Editor.page-frame-emoji`、`tui.Editor.completion-scan`、
+  `tui.Editor.theme-switch`；THR 注记写明范围。补全/主题门
+  `make check-editor-complete`/`check-editor-theme` 消费 `editor_probe
+  --complete/--theme-cycle` JSON（与 bench 行同 shipped 路径、同 THR 表单源），
+  两个目标可独立红/绿。
 - **涉及范围**：`benchmarks/tui/bench_tui.lpr`、`programs/editor_probe.lpr`、`scripts/bench-check.sh`、`scripts/gen-bench-thresholds.sh`、`Makefile`。
 - **API/架构调整**：无。
 - **实现顺序**：统一函数 → 重跑基线 → 更新 THR。
