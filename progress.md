@@ -13158,3 +13158,23 @@
   - 全量 72 套件 **3427/0/6** 沿用同提交证据（`b5e13594` 与 W3 分支树一致，未重复跑）。
 - 清理（2026-10-31 16:05 CST / 2026-11-01）：已移除 app worktree `theme-picker`、`theme-picker-landing`、`session-roster-w2`、`session-roster`、`editor-snippet-w3`；`session-roster` 的 8 个未提交改动先存 `stash@{0}`（`pre-cleanup session-roster WIP 2026-10-31 (superseded by W2 roster)`）再移除。core `toml-edit-20261030` 无 worktree 登记且目录不存在，无需清理。5 个功能分支（`feat/tui-editor-snippet-w3-20261031`、`feat/tui-session-roster-20261030`、`feat/tui-session-roster-w2-20261030`、`feat/tui-theme-picker-20261030`、`feat/tui-theme-picker-landing-20261030`）经确认后以 `git branch -d` 删除（均 `unique=0`，提交仍在 main/reflog）；`stash@{0}` 保留。
 - 下一步：W4（P2-161 UDS 事件流长连接，server + tui）。
+
+## R882 W4 P2-161 UDS 事件流长连接：首帧快照 + 心跳 + 256 回放 + cursor 续传
+
+- 时间：开始 2026-11-01 08:30（前一 lane 落地）；交接核验与全量复跑 2026-11-01 21:25–22:05（CST）。
+- 目标：server 侧事件流端点 + TUI 侧单帧非阻塞消费；断线续传不重投、空闲不重绘、缺席回退本地、硬错不降级；不新增常驻线程。
+- 改动：
+  - 新 `src/code888.server.eventhub.pas`（284 行）：进程级 per-session 单调 seq + 256 事件环 + 会话 LRU 帽 + payload 帽；cursor 过期 / seq 回退 → reset，不静默补洞。
+  - 新 `src/code888.server.eventstream.pas`（257 行）：append-only 方法 `code888/event/stream` 纯编解码（请求/结果/事件行），server 与 TUI 共用同一 codec；旧通知面零变。
+  - `server.daemon`（+59）：事件环按 daemon 段共享（`AEventHub` 可选参数，nil = 事件流仅快照）；`server.agent`（+139）handler 接线与发布；`server.udsrpc`（+290）流客户端与 wire；`server.schema`（+7）方法登记。
+  - `tui.udssnap`（+404）：`TTuiEventStreamDriver` 单帧非阻塞驱动（退避/心跳/去重/硬错粘滞/换会话重置）+ `TUdsStreamTransport`；`tui.loop`（+77）同一 tick 先驱动事件流，短连接腿降为列表 + 周期快照；`tui.loop.services`（+20）。
+  - 测试：`test_agent` +270（hub publish/since、环回绕与 reset、payload 帽 + LRU、codec、handler、no-hub）、`test_daemon` +201（真 UDS 线：首帧/事件/断线续传）、`test_loop` +268（驱动腿 + loop 接线）。
+  - 文档：server CONTRACT §9.40、tui CONTRACT §58、ROADMAP P2-161 与波次行、`tui-next-waves` W4 块与台账；module allowlist +15 边。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - focused：`test_agent` **149/0/0**、`test_daemon` **85/0/0**、`test_loop` **125/0/0**。
+  - 静态门：`check-modules` **PASS**（edges=2830 registered=2830 unregistered=0 expired=0 dead=0）；`check-duplication` rc=0；`docs-check` **PASS**（ttest_entries=3443，tui-suites 32，links OK）；`check-core` **PASS**（132 能力 = 94 units + 38 symbols，missing 0）。
+  - `FULL=1 make test` 第 1 轮 **EXIT=2**：仅 2 条时序敏感腿红（`C9 turn threads bounded` 16.13s、`SHUT abandoned pools reaped` 12s），W4 新增用例全绿；`test_daemon` 隔离连跑 3 次 **85/0/0** 不复现 ⇒ 判定为共享机负载抖动，非 W4 回归（未放松任何门限）。
+  - `FULL=1 make test` 第 2 轮 **EXIT=0 —— 72 套件 3436/0/6**（6 = `test_http` DEFERRED；`ttest_entries=3443`；R881 基线 3427 → 净增 9 = agent 6 + daemon 1 + loop 2）。
+- 执行期订正与发现：无代码订正；首轮全量红按「隔离复跑 + 用例归属」判定为环境性。四条 DoD 均有定向用例：心跳不重绘（`stream heartbeat no redraw`）、续传不重投（`stream replay deduped` + `stream reconnect resumes cursor`）、缺席回退本地（`stream absent local`）、硬错粘滞不重拨（`stream hard latched` / `stream hard no redial`）。
+- 结论：W4 全项落地；零 FPC RTL、无 core 改动、无新增常驻线程。
+- 下一步：合并 main（待用户确认）→ 主树复验 → W6 折叠（app-only）。
