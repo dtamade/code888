@@ -47,7 +47,7 @@ CLOSURE = $(if $(strip $(CLOSURE_$(1))),$(CLOSURE_$(1)),$(CODE888_SRC_ALL))
 # 修订序列、可回滚、不动共享检出；pin 的 rev 见 NEXTPAS_CORE.rev 注释）；其次 sibling
 # <parent>/nextPas/core；纵深布局（grok worktree 等）下退 $HOME/projects/nextPas/core。
 # 显式覆盖仍走 make NEXTPAS_CORE=/path/to/nextPas/core <target>。
-NEXTPAS_CORE ?= $(if $(wildcard $(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core/src),$(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core,$(if $(wildcard $(abspath $(ROOT)/../nextPas/core)/src),$(abspath $(ROOT)/../nextPas/core),$(HOME)/projects/nextPas/core))
+NEXTPAS_CORE ?= $(if $(wildcard $(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core/src),$(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core,$(if $(wildcard $(HOME)/projects/nextPas/.worktrees/code888-core-main/core/src),$(HOME)/projects/nextPas/.worktrees/code888-core-main/core,$(if $(wildcard $(abspath $(ROOT)/../nextPas/core)/src),$(abspath $(ROOT)/../nextPas/core),$(HOME)/projects/nextPas/core)))
 CORE_SRC     := $(NEXTPAS_CORE)/src
 
 FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme smoke-quick stress-quick purge worktrees \
+.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -647,6 +647,13 @@ check-editor-complete: editor-probe editor-fixtures
 
 check-editor-theme: editor-probe editor-fixtures
 	@sh scripts/check-editor-1m.sh --only theme-cycle
+
+# R882 T1.4：内存峰值门（1MiB ≤ 6×）与泄漏门（100 轮开关 RSS ±5%）
+check-editor-memory: editor-probe editor-fixtures
+	@sh scripts/check-editor-memory.sh
+
+check-editor-leak: editor-probe editor-fixtures
+	@sh scripts/check-editor-memory.sh --leak
 
 # M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端，同上隔离）
 # -Fu$(ROOT)/tests/tui：编辑页 bench 复用 TFakeRuntimePort 装配腿（同

@@ -981,26 +981,51 @@ var
   LBuf: TBuffer;
   LLay: TTuiLayout;
   LFail: string;
+  LI, LK: Integer;
+  LMem, LPeak, LRssFirst, LRssLast: Int64;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
 begin
   ProbeInitResult(Result, 'mem', O.Path, System.Length(AText));
-  Result.Rounds := 1;
-  if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+  Result.Rounds := O.Rounds;
+  Result.N := O.Rounds;
+  LPeak := 0;
+  LRssFirst := 0;
+  LRssLast := 0;
+  for LI := 0 to O.Rounds - 1 do
   begin
-    Result.Ok := False;
-    Result.Detail := 'open failed: ' + LFail;
-    Exit;
-  end;
-  try
-    Result.N := 1;
-    Result.RssKb := ProbeRssKb;
-    Result.Detail := 'content_bytes=' +
-      IntToStr(System.Length(LPage.Ed.Editor.Content)) +
-      ' lines=' + IntToStr(LPage.Ed.LineCount);
-    if System.Length(LPage.Ed.Editor.Content) <> System.Length(AText) then
+    if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+    begin
       Result.Ok := False;
-  finally
-    ProbeFreePage(LPage, LBuf);
+      Result.Detail := 'open failed: ' + LFail;
+      Exit;
+    end;
+    try
+      LMem := LPage.Ed.MemoryBytes;
+      if LMem > LPeak then
+        LPeak := LMem;
+      { T1.4：标准负载 = 每轮 O.Keys 次编辑（探针 --keys；内存峰值随
+        undo 快照增长取样）。 }
+      for LK := 1 to O.Keys do
+      begin
+        LPage.KeyOp(KeyCharEvent(Ord('x'), []).Key, LEffects, LHandled);
+        LMem := LPage.Ed.MemoryBytes;
+        if LMem > LPeak then
+          LPeak := LMem;
+      end;
+      LRssLast := ProbeRssKb;
+      if LI = 0 then
+        LRssFirst := LRssLast;
+    finally
+      ProbeFreePage(LPage, LBuf);
+    end;
   end;
+  Result.RssKb := LRssLast;
+  Result.Detail := 'content_bytes=' + IntToStr(System.Length(AText)) +
+    ' peak_bytes=' + IntToStr(LPeak) +
+    ' rss_first_kb=' + IntToStr(LRssFirst) +
+    ' rss_last_kb=' + IntToStr(LRssLast);
+  { 不比较正文长度（编辑后必然变化）；内容自证在每轮 Open 已做。 }
 end;
 
 function RunProbeComplete(const O: TProbeOptions;

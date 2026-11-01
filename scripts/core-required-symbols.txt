@@ -120,6 +120,7 @@ unit nextpas.core.tui.task;	-	TUI 任务
 unit nextpas.core.tui.terminal;	-	终端
 unit nextpas.core.tui.widget.input;	-	输入部件
 unit nextpas.core.tui.widget.input_editor;	-	编辑器部件（TEditorEditSpan 宿主）
+MemoryBytes	5e8f86375b	编辑器驻留字节（正文 + undo/redo 快照；R882 T1.4）
 unit nextpas.core.tui.widget.scrollbar;	-	滚动条
 unit nextpas.core.tui.widget.syntax;	-	语法高亮部件
 unit nextpas.core.tui.ansi;	-	ANSI 序列

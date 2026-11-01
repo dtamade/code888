@@ -370,7 +370,7 @@ core `fc18956b61` / 单进程 headless（100×30 缓冲，含整帧 Render）。
 | save（脏面 SaveBegin+落盘+回读） | 5 | 5 | 43 | 58 | 100 / 140 |
 | complete（Ctrl+Space 开面+整帧） | 5 | 5 | 4 559 | 4 600 | 7 200 / 7 500 |
 | theme-cycle（建主题+SetTheme+整帧） | 1 | 10 | 1 027 | 1 119 | 1 600 / 1 650 |
-| mem（RSS / 内容字节） | 1 | 1 | — | — | RSS 门随 T1.4（本表 rss 14 660 KB） |
+| mem（内容+undo+镜像/行表/wrap） | 3 | 3 | — | — | 峰值 **5 375 910 B = 5.13×**，门 ≤6×（T1.4） |
 
 复现性（同一输入 3 次独立进程，`--rounds 5`）：open p50 10 597 / 10 365 /
 10 317（CV ≈ 1.4%）；type 1 882 / 1 859 / 1 872（≈ 0.6%）；find 34 617 /
@@ -380,6 +380,14 @@ core `fc18956b61` / 单进程 headless（100×30 缓冲，含整帧 Render）。
 4 KiB CJK/emoji（`e3-cjk.pas`）open p50 **2 399 µs**；8 MiB 只读降级
 （`e3-8m-readonly.pas`）open p50 **76 551 µs**（超 1MiB 只读路径，非本门
 范围，仅留数）。
+
+内存口径（T1.4）：`TEditorFile.MemoryBytes` = core 正文+撤销史
+（`IInputEditor.MemoryBytes`，5e8f86375b）+ app 镜像 `FSource` + 行表 +
+查找命中集 + wrap 缓存/暂存；高亮 token 缓存归 core `TSyntaxDoc` 内部，
+无公开计量面，本轮不计（T2.4 `TTextBuffer` 落地后重新划分）。门：
+`make check-editor-memory`（1MiB+20 编辑峰值 ≤6×）与 `make
+check-editor-leak`（100 轮开关 RSS ≤首轮×1.05；实测 15 748→15 796 KB，
++0.3%）。
 
 读数注意：`--type/--undo/--redo/--scroll/--wrap/--replace/--theme-cycle`
 均含整帧 `Render`（用户可见延迟口径），不是纯模型操作；`--find` 含

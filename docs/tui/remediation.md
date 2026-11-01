@@ -888,6 +888,13 @@ end;
 - **根因**：各缓存独立分配，无汇总口。
 - **目标形态**：`TEditorFile.MemoryBytes` 汇总 buffer/undo/highlight/wrap/row cache；探针输出 peak；CI 门限。
 - **整改方案**：core `input_editor.pas` 增 additive `MemoryBytes`（统计文本与撤销快照）；app 的 `TEditorFile.MemoryBytes` 汇总 buffer/undo/highlight/wrap/row cache；`editor_probe --mem`；门限首版 ≤ 6× 文件字节，校准后收紧；新增 `make check-editor-memory`（峰值 ≤ 6×）与 `make check-editor-leak`（打开/关闭 100 次 RSS 无单调增长，允许 ±5% 抖动）。T2.4 后 `MemoryBytes` 转到 `TTextBuffer`。
+- **落地口径（R882 T1.4）**：core `5e8f86375b` 增 additive
+  `IInputEditor.MemoryBytes`（正文 + undo/redo 快照文本；固定槽位不计）；
+  app `TEditorFile.MemoryBytes` 汇总 core + 镜像 `FSource` + 行表 + 命中集
+  + wrap 缓存/暂存；高亮 token 缓存归 core `TSyntaxDoc` 内部（无公开计量面，
+  本轮不计，T2.4 重新划分）。探针 `--mem --rounds N --keys K` 给
+  `peak_bytes/rss_first_kb/rss_last_kb`；`make check-editor-memory`（峰值
+  ≤6×）与 `make check-editor-leak`（100 轮开关 RSS ±5%）两个独立门。
 - **涉及范围**：core `input_editor.pas`（T2.4 后 `text.buffer.pas`）、`filestate.pas`、`rowrender.pas`、`programs/editor_probe.lpr`、`Makefile`。
 - **API/架构调整**：additive `MemoryBytes`。
 - **实现顺序**：计量 → 探针 → 基线 → 门限。

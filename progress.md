@@ -13288,4 +13288,11 @@
   - 验证：全量 `build/bin/bench_tui`（200ms）rc=0；编辑行 BENCHSTAT 12 条：open 46.0 / edit-apply 378.3 / highlight 106.4 / undo-push 1119.0 / page-frame 199.8 / 963k 210.4 / type 504.3 / edit-apply-1m 101701 / cjk 57.4 / emoji 54.8 / completion 471.7 / theme 705.7（µs）。
   - `scripts/bench-check.sh` 对上述日志：编辑 12 行全 PASS；全表 44 行 43 PASS，唯一红 = `tui.F.fork-prefix` 8959µs vs THR 5900（非 T1.3 行，校准漂移/负载，未改其阈值）。
   - `make check-editor-complete` PASS（p50 4441/p99 4773，门 7200/7500）；`make check-editor-theme` PASS（1040/1176，门 1600/1650）。
-- 下一步：T1.4 内存计量（core `MemoryBytes` additive → app 汇总 → `--mem` 峰值 + 打开/关闭 100 次无增长门）。
+- T1.4（DONE，2026-11-02）：内存计量与预算。
+  - core（worktree `core-editor-memory-20261102`，已 ff 合 main `5e8f86375b`）：`IInputEditor.MemoryBytes` additive = 正文 + undo/redo 快照文本；core 套件新增 `Memory bytes additive (R882 T1.4)`，`test_tui_widget_input_editor` **67/0/0** + HEAPTRC OK。`scripts/core-required-symbols.txt` 登记 `MemoryBytes 5e8f86375b`，`make check-core` **PASS**（133 能力 missing 0）。
+  - app：`TEditorFile.MemoryBytes` 汇总 core + 镜像 `FSource` + 行表 + 查找命中集 + wrap 缓存/暂存；高亮 token 缓存归 core `TSyntaxDoc` 内部（无公开计量面，本轮不计，已写入口径）。
+  - 探针 `--mem` 扩为 `--rounds N --keys K`：每轮开面 + K 次编辑取样，输出 `peak_bytes/rss_first_kb/rss_last_kb`。
+  - 新增 `scripts/check-editor-memory.sh` + Makefile `check-editor-memory`（1MiB+20 编辑峰值 ≤6×）与 `check-editor-leak`（100 轮开关 RSS ≤首轮×1.05）。
+  - 基建：创建专用 core main 检出 `.worktrees/code888-core-main`（detach main）；Makefile 的 `NEXTPAS_CORE` 解析在 worktree 下也优先用它，避免落到他人 landing 分支。
+  - 验证：`make check-editor-memory` **PASS**（peak 5 375 910 B = 5.13×，门 6× = 6 291 456）；`make check-editor-leak` **PASS**（100 轮 rss 15 748→15 796 KB，+0.3%，门 16 535 KB）；`test_editor` 79/0/0；`make check-editor-1m` 12 模式全 PASS（mem 行含 peak）。
+- 下一步：T1.5 PTY 场景去重与退出码（4 个重复场景改写 + `exit_code/timeout_ms` 解析 + `check-tui-pty-fast` 接入 test-full）。
