@@ -321,6 +321,8 @@ $(BIN_DIR)/test_tui_blockrender: $(call CLOSURE,test_tui_blockrender)
 	sh scripts/compile-pas.sh test_tui_blockrender $(BIN_DIR)/test_tui_blockrender tests/tui/test_blockrender.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_blockrender)
 $(BIN_DIR)/test_tui_mermaid: $(call CLOSURE,test_tui_mermaid)
 	sh scripts/compile-pas.sh test_tui_mermaid $(BIN_DIR)/test_tui_mermaid tests/tui/test_mermaid.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_mermaid)
+$(BIN_DIR)/test_mermaid_worker: $(call CLOSURE,test_mermaid_worker)
+	sh scripts/compile-pas.sh test_mermaid_worker $(BIN_DIR)/test_mermaid_worker tests/tui/test_mermaid_worker.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_mermaid_worker)
 $(BIN_DIR)/test_tui_motion: $(call CLOSURE,test_tui_motion)
 	sh scripts/compile-pas.sh test_tui_motion $(BIN_DIR)/test_tui_motion tests/tui/test_motion.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_motion)
 $(BIN_DIR)/test_tui_syntax: $(call CLOSURE,test_tui_syntax)
@@ -348,7 +350,7 @@ $(BIN_DIR)/test_editor: $(call CLOSURE,test_editor)
 $(BIN_DIR)/test_rowrender: $(call CLOSURE,test_rowrender)
 	sh scripts/compile-pas.sh test_rowrender $(BIN_DIR)/test_rowrender tests/tui/test_rowrender.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_rowrender)
 
-test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender
+test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender
 	timeout 600 $(BIN_DIR)/test_link
 	timeout 600 $(BIN_DIR)/test_img
 	timeout 600 $(BIN_DIR)/test_scroll
@@ -360,6 +362,7 @@ test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_
 	timeout 600 $(BIN_DIR)/test_tui_sel_session
 	timeout 600 $(BIN_DIR)/test_tui_blockrender
 	timeout 600 $(BIN_DIR)/test_tui_mermaid
+	timeout 600 $(BIN_DIR)/test_mermaid_worker
 	timeout 600 $(BIN_DIR)/test_tui_motion
 	timeout 600 $(BIN_DIR)/test_tui_syntax
 	timeout 600 $(BIN_DIR)/test_tui_slash

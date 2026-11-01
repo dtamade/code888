@@ -3549,6 +3549,54 @@ EditorLineInLiteral(ALinePrefix): Boolean
 - 新增配对字符：只改 `EditorPairTrigger` 映射与 `EditorBackspacePair` 判据，
   写入仍走单次 `PasteAtCaret` / `EditRange`。
 
+## 59. P2-162 mermaid 真 worker 子进程链（2026-11-02 落地；§58 后追加，只增不改旧节）
+
+> 兑现 §38「真 worker 书面 defer」。来源：ROADMAP P2 回收队列 P2-162。
+> 对照沿用 §38 三仓表（grok `mermaid_worker.rs` 自重入 + 超时 kill + 进程组回收；
+> codex/opencode 无同形面）；本仓新增的两点取舍见下。
+
+- **形态 = 自重入**：父进程 exec 自身 `--mermaid-render-child`（与
+  `--landlock-confine-child` 同模式，先于 `RunCli` 分派）。**不新增二进制**，
+  `make package` / 安装面零改（对照 grok pager 重 exec `__mermaid-render`）。
+  子进程不初始化 CLI/终端；异常一律 exit 3（fail-closed，父侧回退源）。
+- **I/O = 临时文件，不是管道**：父写 `<tmp>/code888-mermaid-in*`，子写
+  `<tmp>/code888-mermaid-out*.txt`，父 `TryWait` 后按 stat 帽读取并删除两侧。
+  理由：`IChild.TryWait` 只排水不执行 `Command.Timeout`，管道写满会与子进程
+  互锁（实测 flood 70KiB 永久挂起）。文件面把「超时」与「输出帽」变成父侧
+  可判定的确定行为，且**零线程、零阻塞读**。
+- **超时 = 父侧记时限 + 整组杀**：`TryWait` 不落实 `Command.Timeout`，故父侧
+  以 `Pump(ANowMs)` 的逻辑时钟比较 `FChildTimeoutMs`（档位仍由
+  `MermaidWorkerTimeoutMs` 单源：3000/10000/20000ms），到点 `KillTree`
+  （`NewProcessGroup(True)` 恒开），下一拍收尸并落负缓存。
+- **输出帽 = 先 stat 再读**：`MermaidWorkerExecMaxOutputBytes`（64KiB 单源）；
+  坏子写超大文件不放大内存。子侧另有 `MermaidWorkerEncode` 超帽即整包作废。
+- **三重封顶按实际产物判**：子进程渲染后调 `TuiMermaidRowsLimitsOk(Rows)`
+  （200 列 / 60 行 / 48000 像素单源）；**这正是 worker 的价值**——同步路径
+  只能按源码预估计拒绝（`MermaidWorkerShouldOffload`），可能误伤；worker 可
+  先渲后判，实际尺寸合规即出图。
+- **缓存与单飞**：源码 FNV-1a64 → 产物，**正/负缓存** LRU 64（拒绝/超时/
+  解码失败也钉住，同源不反复 spawn）；在飞恒 1 个，排队帽 8（满即放弃，
+  下次投影重试，自愈）；命中即刷新 LRU，零 spawn。
+- **非阻塞与帧门**：无事务线程、无常驻线程；`TScrollbackModel.PumpMermaid`
+  每 tick 一次（`tui.loop` 的 OnTick 首段），有新产物即 `ReprojectAll` +
+  `RecomputeTotal`（Generation/Revision 递增）。帧门扩 `HasPendingMermaid`：
+  在场即请求动画帧（66ms 轮询），完成即同拍重绘；空闲仍回 2000ms。
+- **占位与回退**：未命中且需 offload 时画「源块 + `⋯ mermaid 渲染中（后台）`」，
+  完成后原地换图；任何失败（超时/输出帽/坏协议/非零退码/输入超帽）都回退
+  代码块（`FallbackArt`），与同步路径同一失败语义。
+- **单源复用**：`MermaidEstimateDims`（源维度估计）由门面导出，`TuiMermaidRender`
+  与 scrollback 裁决共用，不复制估计逻辑；`ApplyMermaidFences` 的 worker 参数
+  缺省 nil = 纯同步（旧调用点与门测零改）。
+- **门**：`test_mermaid_worker` **7/0/0**（协议往返/坏包拒绝/真子进程渲染与
+  逐行等值/单飞/超帽拒绝/超时组杀 209ms/输出帽）；`test_tui_mermaid` 39、
+  `test_scrollback` 46、`test_loop` 123 零回归；`check-modules` edges=2832
+  全登记（+17）。
+- **已知界**：在飞仅 1 个（大图串行）；缓存 64 条按条数不按字节；临时文件落
+  系统临时目录（进程被杀时残留由系统清理，非账本）；子进程本身不按语言/主题
+  分流（只产 art）。**offload 判据仍是 §38 冻结面**（超封顶/超 64KiB）：它覆盖
+  的是「本来会被拒绝」的输入；估计在帽内但布局昂贵的图仍走同步渲染（真挂起
+  风险未覆盖），成本估计 offload 另刀裁决（ROADMAP P2-162b）。
+
 ---
 
 本文件作为 tui 层稳定契约。

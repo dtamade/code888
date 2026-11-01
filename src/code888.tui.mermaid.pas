@@ -185,6 +185,9 @@ function MermaidInputRefused(ACols, ARows: Integer): Boolean;
   见 CONTRACT §38 与 docs/tui/mermaid-worker-ruling.md）。 }
 function MermaidWorkerExecNewProcessGroup: Boolean;
 function MermaidWorkerExecMaxOutputBytes: Int64;
+{ 源维度估计（offload 判定与超时档共用的唯一单源）：非空有效行的最大显示宽
+  （按 kMermaidMaxWidth 封顶）与有效行数；空源/全注释 = 0/0。 }
+procedure MermaidEstimateDims(const ASrc: string; out ACols, ARows: Integer);
 
 implementation
 
@@ -198,34 +201,43 @@ end;
 
 function TuiMermaidRender(const ASrc: string): TMermaidArt;
 var
-  LLines: TStringArray;
-  I, LEff, LW, LMaxW: Integer;
+  LEff, LMaxW: Integer;
 begin
   if ASrc <> '' then
   begin
-    { 源行按显示列估计，单行以画布宽封顶：标签截断至 kMermaidLabelWidth，
-      源行字节长无法预测列数；注释/空行零画布贡献，跳过以免误伤 }
-    LLines := code888.tui.mermaid.model.SplitSrcLines(ASrc);
-    LEff := 0;
-    LMaxW := 0;
-    for I := 0 to System.Length(LLines) - 1 do
-    begin
-      if code888.tui.mermaid.model.TrimStr(
-        code888.tui.mermaid.model.StripComment(LLines[I])) = '' then
-        Continue;
-      Inc(LEff);
-      LW := Integer(StringDisplayWidth(LLines[I]));
-      if LW > kMermaidMaxWidth then
-        LW := kMermaidMaxWidth;
-      if LW > LMaxW then
-        LMaxW := LW;
-    end;
+    MermaidEstimateDims(ASrc, LMaxW, LEff);
     if (LEff > 0) and (LMaxW > 0) then
       if MermaidWorkerShouldOffload(LMaxW, LEff,
         Int64(System.Length(ASrc))) then
         Exit(code888.tui.mermaid.model.FallbackArt(ASrc, True));
   end;
   Result := code888.tui.mermaid.render.TuiMermaidRender(ASrc);
+end;
+
+procedure MermaidEstimateDims(const ASrc: string; out ACols, ARows: Integer);
+var
+  LLines: TStringArray;
+  I, LW: Integer;
+begin
+  ACols := 0;
+  ARows := 0;
+  if ASrc = '' then
+    Exit;
+  { 源行按显示列估计，单行以画布宽封顶：标签截断至 kMermaidLabelWidth，
+    源行字节长无法预测列数；注释/空行零画布贡献，跳过以免误伤 }
+  LLines := code888.tui.mermaid.model.SplitSrcLines(ASrc);
+  for I := 0 to System.Length(LLines) - 1 do
+  begin
+    if code888.tui.mermaid.model.TrimStr(
+      code888.tui.mermaid.model.StripComment(LLines[I])) = '' then
+      Continue;
+    Inc(ARows);
+    LW := Integer(StringDisplayWidth(LLines[I]));
+    if LW > kMermaidMaxWidth then
+      LW := kMermaidMaxWidth;
+    if LW > ACols then
+      ACols := LW;
+  end;
 end;
 
 function TuiMermaidKindOf(const ALine: string): TMermaidKind;

@@ -13,8 +13,10 @@ unit code888.tui.scrollback.mermaid;
 interface
 
 uses
-  code888.tui.scrollback.types,
-  code888.tui.mermaid;
+  code888.tui.mermaid,
+  code888.tui.mermaid.model,
+  code888.tui.mermaid.worker,
+  code888.tui.scrollback.types;
 
 type
   TFoldKeysArray = array of string;
@@ -23,11 +25,15 @@ type
   private
     FRenderMermaid: TRenderMermaid;
     FFoldKeys: TFoldKeysArray;
+    FWorker: TMermaidWorker;
   public
     procedure Init;
     function ShowAfford: Boolean; inline;
     function RenderMermaid: TRenderMermaid; inline;
     procedure SetRenderMermaid(AMode: TRenderMermaid); inline;
+    { P2-162：worker 由模型持有并注入（nil = 纯同步路径，测试默认）。 }
+    procedure SetWorker(AValue: TMermaidWorker); inline;
+    function Worker: TMermaidWorker; inline;
     function SameKeys(const AKeys: array of string): Boolean;
     procedure AssignKeys(const AKeys: array of string);
     procedure ReprojectAll(var ABlocks: array of TScrollbackBlock);
@@ -36,7 +42,8 @@ type
 
 function ApplyMermaidFences(var ABlock: TScrollbackBlock;
   AShowAfford: Boolean;
-  const AFoldKeys: array of string): Boolean;
+  const AFoldKeys: array of string;
+  AWorker: TMermaidWorker = nil): Boolean;
 
 implementation
 
@@ -49,6 +56,17 @@ procedure TScrollbackMermaidFacade.Init;
 begin
   FRenderMermaid := rmAuto;
   FFoldKeys := nil;
+  FWorker := nil;
+end;
+
+procedure TScrollbackMermaidFacade.SetWorker(AValue: TMermaidWorker);
+begin
+  FWorker := AValue;
+end;
+
+function TScrollbackMermaidFacade.Worker: TMermaidWorker;
+begin
+  Result := FWorker;
 end;
 
 function TScrollbackMermaidFacade.ShowAfford: Boolean;
@@ -94,17 +112,19 @@ var
   I: Integer;
 begin
   for I := 0 to System.Length(ABlocks) - 1 do
-    ApplyMermaidFences(ABlocks[I], ShowAfford, FFoldKeys);
+    ApplyMermaidFences(ABlocks[I], ShowAfford, FFoldKeys, FWorker);
 end;
 
 function ApplyMermaidFences(var ABlock: TScrollbackBlock;
   AShowAfford: Boolean;
-  const AFoldKeys: array of string): Boolean;
+  const AFoldKeys: array of string;
+  AWorker: TMermaidWorker): Boolean;
 const
   kOpenFence = '```mermaid';
   kCloseFence = '```';
   kAffordRow = '◇ mermaid   [Copy Source]';
   kFoldSummaryPrefix = '◇ mermaid   ▸ ';
+  kPendingRow = '⋯ mermaid 渲染中（后台）';
 var
   I, J, K: Integer;
   LN: Integer;
@@ -119,6 +139,9 @@ var
   LNodeHits: array of TMermaidNodeHit;
   LNodeN: Integer;
   LFolded: Boolean;
+  LPlaceholder: Boolean;
+  LOutcome: TMermaidWorkerOutcome;
+  LEstCols, LEstRows: Integer;
   LSrcLines: TAnsiLineArray;
 begin
   Result := False;
@@ -157,7 +180,32 @@ begin
         LSrc := '';
         for K := LStart + 1 to J - 1 do
           LSrc := LSrc + LSrcLines[K].Chars + #10;
-        LArt := TuiMermaidRender(LSrc);
+        { P2-162 产物裁决：正/负缓存 → 直接画；未命中且需 offload → 后台渲染
+          + 占位（保持源块可见）；未命中且不需 offload → 同步渲染（现状零变）。 }
+        LPlaceholder := False;
+        if AWorker <> nil then
+        begin
+          if AWorker.Lookup(LSrc, LArt, LOutcome) then
+          begin
+            if LOutcome <> mwoOk then
+              LArt := code888.tui.mermaid.model.FallbackArt(LSrc, True);
+          end
+          else
+          begin
+            MermaidEstimateDims(LSrc, LEstCols, LEstRows);
+            if MermaidWorkerShouldOffload(LEstCols, LEstRows,
+              Int64(System.Length(LSrc))) then
+            begin
+              AWorker.Request(LSrc, LEstCols, LEstRows);
+              LArt := code888.tui.mermaid.model.FallbackArt(LSrc, True);
+              LPlaceholder := True;
+            end
+            else
+              LArt := TuiMermaidRender(LSrc);
+          end;
+        end
+        else
+          LArt := TuiMermaidRender(LSrc);
         LFolded := False;
         if System.Length(LArt.Rows) > 0 then
           for K := 0 to System.Length(AFoldKeys) - 1 do
@@ -188,6 +236,16 @@ begin
           for K := 0 to System.Length(LArt.Rows) - 1 do
           begin
             LNewLines[LN].Chars := LArt.Rows[K];
+            LNewHints[LN] := blhNoWrap;
+            Inc(LN);
+          end;
+          if LPlaceholder then
+          begin
+            if System.Length(LNewLines) < LN + 1 then
+              System.SetLength(LNewLines, LN + 17);
+            if System.Length(LNewHints) < LN + 1 then
+              System.SetLength(LNewHints, LN + 17);
+            LNewLines[LN].Chars := kPendingRow;
             LNewHints[LN] := blhNoWrap;
             Inc(LN);
           end;

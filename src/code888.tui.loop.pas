@@ -629,7 +629,8 @@ begin
     下方对 IdleTickInterval 的赋值。 }
   if (FSession <> nil) and (not FSession.ScrollStreamActive) and
      (not FSession.RetryCountdownActive) and
-     (not FSession.NeedsAnimationFrame) then
+     (not FSession.NeedsAnimationFrame) and
+     (not FSession.Model.HasPendingMermaid) then
     Exit(CODE888_TUI_TICK_IDLE_MS);
   Result := inherited NextPollTimeout;
 end;
@@ -702,7 +703,8 @@ begin
     不续期、opencode dropLive 停表，同一语义）。 }
   { P2-169：帧门扩为 turn 在飞 ∨ 块 fade ∨ `▼N new` 闪烁；关闭动效/
     ReducedMotion 恒 False（模型与 anim 纯面同门）。 }
-  if (FSession <> nil) and FSession.NeedsAnimationFrame then
+  if (FSession <> nil) and
+    (FSession.NeedsAnimationFrame or FSession.Model.HasPendingMermaid) then
     RequestAnimationFrame;
   { S45 空闲帧跳过：画面未变则零拷贝清脏（core DiffInto 未脏行跳过 →
     零补丁零输出）；overlay 每帧重设。 }
@@ -1844,6 +1846,8 @@ begin
   end;
   { T-14：先取装载回执（就绪那拍立刻让同拍快照泵换装；失败回显提示）。 }
   LNeed := PumpLoad;
+  { P2-162：后台 mermaid 渲染轮询（非阻塞 TryWait；完成即重投影并重排）。 }
+  FSession.Model.PumpMermaid(Int64(ElapsedMs));
   if FWork <> nil then
   begin
     LHome := FWork.SessionHome;
@@ -1960,6 +1964,7 @@ begin
      (not FSession.RetryCountdownActive) and
      (not FSession.EditorHighlightActive) and
      (not FSession.NeedsAnimationFrame) and
+     (not FSession.Model.HasPendingMermaid) and
      (not FSaveJob.Busy) then
     IdleTickInterval := CODE888_TUI_TICK_IDLE_MS;
   if LNeed then

@@ -21,7 +21,8 @@ uses
   code888.session,
   code888.tui.scrollback.types,
   code888.tui.scrollback.layout,
-  code888.tui.scrollback.mermaid;
+  code888.tui.scrollback.mermaid,
+  code888.tui.mermaid.worker;
 
 procedure SplitIntoLines(const AText: string; var ALines: TAnsiLineArray);
 function MessageBlockCount(const AMsg: TMessage): Integer;
@@ -31,7 +32,8 @@ procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
   AWrapWidth: Integer;
   var ABlocks: TScrollbackBlockArray; var ACount: Integer;
   AShowAfford: Boolean;
-  const AFoldKeys: array of string);
+  const AFoldKeys: array of string;
+  AWorker: TMermaidWorker = nil);
 
 type
   { 增量投影缓存：已投影消息 Id 前缀 + 内容指纹 + 每消息块数 + 配置指纹。
@@ -741,7 +743,8 @@ procedure ProjectMessageIndexed(const ASnap: TSessionSnapshot; AIndex: Integer;
   var ABlocks: TScrollbackBlockArray; var ACount: Integer;
   AShowAfford: Boolean;
   const AFoldKeys: array of string;
-  const AToolIndex: TToolUseIndex);
+  const AToolIndex: TToolUseIndex;
+  AWorker: TMermaidWorker = nil);
 var
   I: Integer;
   LBlk: TScrollbackBlock;
@@ -907,7 +910,7 @@ begin
         end;
       end;
   end;
-  ApplyMermaidFences(LBlk, AShowAfford, AFoldKeys);
+  ApplyMermaidFences(LBlk, AShowAfford, AFoldKeys, AWorker);
   PushBlock;
 end;
 
@@ -915,7 +918,8 @@ procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
   AWrapWidth: Integer;
   var ABlocks: TScrollbackBlockArray; var ACount: Integer;
   AShowAfford: Boolean;
-  const AFoldKeys: array of string);
+  const AFoldKeys: array of string;
+  AWorker: TMermaidWorker);
 var
   LIdx: TToolUseIndex;
 begin
@@ -923,7 +927,7 @@ begin
   if SnapMsgHasToolResult(ASnap.Messages[AIndex]) then
     BuildToolUseIndex(ASnap, LIdx);
   ProjectMessageIndexed(ASnap, AIndex, AWrapWidth, ABlocks, ACount,
-    AShowAfford, AFoldKeys, LIdx);
+    AShowAfford, AFoldKeys, LIdx, AWorker);
 end;
 
 function ScrollbackMessageHash(const AMsg: TMessage): QWord;
@@ -1182,7 +1186,7 @@ begin
           if SnapMsgHasToolResult(ASnap.Messages[I]) then
             EnsureToolIndex;
           ProjectMessageIndexed(ASnap, I, ALayout.WrapWidth, ABlocks, LCount,
-            AMermaid.ShowAfford, AMermaid.FoldKeys, LToolIndex);
+            AMermaid.ShowAfford, AMermaid.FoldKeys, LToolIndex, AMermaid.Worker);
           LNewCnt[I - LTailFirst] := LCount - LBefore;
           for LB := LBefore to LCount - 1 do
           begin
@@ -1233,7 +1237,7 @@ begin
     if SnapMsgHasToolResult(ASnap.Messages[I]) then
       EnsureToolIndex;
     ProjectMessageIndexed(ASnap, I, ALayout.WrapWidth, ABlocks, LCount,
-      AMermaid.ShowAfford, AMermaid.FoldKeys, LToolIndex);
+      AMermaid.ShowAfford, AMermaid.FoldKeys, LToolIndex, AMermaid.Worker);
     AProj.SetBlockCount(I, LCount - LBefore);
     LBlkBirth := AProj.BirthAt(I);
     for LB := LBefore to LCount - 1 do

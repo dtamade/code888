@@ -26,6 +26,7 @@ uses
   nextpas.core.tui.ansi.parse,
   code888.protocol,
   code888.session,
+  code888.tui.mermaid.worker,
   code888.tui.selection,
   code888.tui.scrollback.types,
   code888.tui.scrollback.layout,
@@ -43,6 +44,9 @@ type
       渲染器视图缓存必须按本值失效）。 }
     FRev: Int64;
     FMermaid: TScrollbackMermaidFacade;
+    { P2-162：mermaid 真 worker（自重入子进程；非阻塞 tick 轮询）。
+      本类持有生命周期；facade 只借指针做产物裁决。 }
+    FMermaidWorker: TMermaidWorker;
     FStreamThink: string;
     FStreamTail: string;
     { M-P2S 留存窗：0=不限（默认）；>0=最多保留尾部 N 块 }
@@ -124,6 +128,11 @@ type
     function BlockFade255(AIndex: Integer): Byte;
     { 是否仍有块处于 fade 窗内（帧门/空转超时用；关闭动效即 False）。 }
     function HasFadingBlocks: Boolean;
+    { P2-162：后台 mermaid 渲染泵（每 tick 一次；非阻塞 TryWait）。
+      有新产物即重投影 + 重排（Generation/Revision 递增）。 }
+    procedure PumpMermaid(ANowMs: Int64);
+    { 是否有在飞/排队 worker（帧门用：在场即请求动画帧，完成即重绘）。 }
+    function HasPendingMermaid: Boolean;
   end;
 
 implementation
@@ -138,6 +147,8 @@ begin
   inherited Create;
   FLayout.Init(CODE888_SCROLL_WRAP_DEFAULT);
   FMermaid.Init;
+  FMermaidWorker := TMermaidWorker.Create;
+  FMermaid.SetWorker(FMermaidWorker);
   FNowMs := -1;
   FFadeEnabled := True;
 end;
@@ -150,7 +161,26 @@ end;
 
 destructor TScrollbackModel.Destroy;
 begin
+  FMermaid.SetWorker(nil);
+  FMermaidWorker.Free;
   inherited Destroy;
+end;
+
+procedure TScrollbackModel.PumpMermaid(ANowMs: Int64);
+begin
+  if FMermaidWorker = nil then
+    Exit;
+  FMermaidWorker.Pump(ANowMs);
+  if FMermaidWorker.TakeChanged then
+  begin
+    FMermaid.ReprojectAll(FBlocks);
+    RecomputeTotal;
+  end;
+end;
+
+function TScrollbackModel.HasPendingMermaid: Boolean;
+begin
+  Result := (FMermaidWorker <> nil) and FMermaidWorker.HasPending;
 end;
 
 procedure TScrollbackModel.SetWrapWidth(AWidth: Integer);
@@ -382,7 +412,7 @@ begin
     end;
   end;
   if ApplyMermaidFences(FBlocks[LBlock], FMermaid.ShowAfford,
-    FMermaid.FoldKeys) then
+    FMermaid.FoldKeys, FMermaidWorker) then
   begin
     RecomputeBlockRow(LBlock);
     RecomputeTotal;
