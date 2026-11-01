@@ -48,6 +48,9 @@ unit code888.tui.udssnap;
 
 interface
 
+uses
+  code888.server.udsrpc;
+
 type
   { UDS 快照路由：本地兜底 / 走 daemon / 硬错（禁回退）。 }
   TUdsSnapRoute = (urLocal, urDaemon, urHardError);
@@ -154,6 +157,114 @@ function TuiUdsPollDue(ALastMs, ANowMs: QWord): Boolean;
 function TuiUdsPollFollow(const ASockPath, AToken, ASessionId: string;
   out AListJson, ASnapJson, AErr: string): TUdsSnapRoute;
 
+{ P2-161 W4 事件流长连接（server 面 `code888/event/stream` 的单帧消费）。
+
+  与上八腿的分工：短连接组负责列表 + 周期快照（queue/stale 等无事件
+  载体的状态），本驱动负责**事件**（cursor 续传、去重、断线重连）；
+  两者同拍可并存，投影缝 `LoopFollowQueueApply` 幂等。
+
+  传输缝：Open/Poll/Close 与 `code888.server.udsrpc.TUdsStreamClient`
+  同语义；分离出来是为了让驱动状态机（cursor/去重/退避/心跳）零 IO
+  可单测。生产装配 `TUdsStreamTransport`。
+
+  驱动不变量（门测钉住）：
+  - 单帧非阻塞：每拍至多消费一帧，无常驻线程、无阻塞读、无 Sleep 循环；
+  - cursor 续传：重连带 `FCursor`，服务端回放 `isReplay=true`；
+  - 去重：`seq <= FLastSeq` 一律丢弃（重投/回放不重复交付）；
+    快照/reset 把 `FLastSeq` 锚到快照边界；
+  - 断线（ussClosed）静默重连，不报错、不降级（既有真相保留）；
+  - 缺席（拨号失败/空 sock/空会话 id）→ urLocal，不记错；
+  - 硬错（坏帧/auth 错）粘滞 → urHardError，禁回退本地，不重试；
+  - 心跳帧（无快照无事件）不置 Changed（空闲不重绘）；
+  - 退避 250ms 起、倍增至 5000ms 封顶；活跃 100ms / 空闲 1000ms 轮询；
+    心跳窗 15s，超时视为死链静默重连。 }
+
+type
+  { 单事件（stream result 的 events 行投影；payload 为 raw JSON 原文）。 }
+TTuiStreamEvent = record
+  Seq: Int64;
+  Kind: string;
+  Payload: string;
+end;
+TTuiStreamEvents = array of TTuiStreamEvent;
+
+{ 一拍交付：Route 为路由终态；Changed 才需重渲（心跳/退避静默为 False）；
+  HasSnapshot 时 SnapshotJson 与短连接快照同形（同一 `LoopFollowQueueApply`
+  投影）；Events 已去重。 }
+TTuiStreamUpdate = record
+  Route: TUdsSnapRoute;
+  Changed: Boolean;
+  Cursor: Int64;
+  HasSnapshot: Boolean;
+  SnapshotJson: string;
+  Events: TTuiStreamEvents;
+  Err: string;
+end;
+
+{ 单帧轮询终态（TUI 侧命名；生产传输把 server.udsrpc.TUdsStreamState
+  映射到此，传输缝不泄漏 server 类型）。 }
+TTuiStreamState = (tssIdle, tssFrame, tssClosed, tssHardError);
+
+TTuiStreamTransport = class
+public
+  { True = 已发出首请求；False = 缺席或写失败（硬错经 LastError 带出）。 }
+  function Open(const ASockPath, AToken, ASessionId: string;
+    ACursor: Int64): Boolean; virtual; abstract;
+  function Poll(out AReplyJson, AErr: string): TTuiStreamState;
+    virtual; abstract;
+  procedure Close; virtual; abstract;
+  function LastError: string; virtual;
+end;
+
+{ 生产传输：包 `TUdsStreamClient`（唯一生产 UDS 客户端；本单元是
+  tui → server.* 的唯一例外，见 check-modules `D2-TUI-SERVER-USES`）。 }
+TUdsStreamTransport = class(TTuiStreamTransport)
+private
+  FClient: TUdsStreamClient;
+public
+  constructor Create;
+  destructor Destroy; override;
+  function Open(const ASockPath, AToken, ASessionId: string;
+    ACursor: Int64): Boolean; override;
+  function Poll(out AReplyJson, AErr: string): TTuiStreamState; override;
+  procedure Close; override;
+  function LastError: string; override;
+end;
+
+TTuiEventStreamDriver = class
+private
+  FTransport: TTuiStreamTransport;
+  FOwnsTransport: Boolean;
+  FCursor: Int64;
+  FLastSeq: Int64;
+  FSessionId: string;
+  FSockPath: string;
+  FToken: string;
+  FOpen: Boolean;
+  FHardError: string;
+  FBackoffMs: QWord;
+  FNextTryMs: QWord;
+  FLastFrameMs: QWord;
+  FNextPollMs: QWord;
+  FWasDaemon: Boolean;
+  procedure Drop(ANowMs: QWord);
+  procedure ScheduleRetry(ANowMs: QWord);
+  procedure ClearState;
+public
+  constructor Create(ATransport: TTuiStreamTransport;
+    AOwnsTransport: Boolean = True);
+  destructor Destroy; override;
+  { 一拍：True = 有可消费变化（AUpdate 有效）；False = 静默（退避/心跳/
+    无数据）。空 sock / 空会话 id 即本地，不记错。 }
+  function Poll(ANowMs: QWord; const ASockPath, AToken, ASessionId: string;
+    out AUpdate: TTuiStreamUpdate): Boolean;
+  { 显式复位（换链路/退出前）：关连接 + 清 cursor/去重/硬错/退避。 }
+  procedure Reset;
+  property Cursor: Int64 read FCursor;
+  property HardError: string read FHardError;
+  property IsOpen: Boolean read FOpen;
+end;
+
 { S5：快照 queue/cancel 纯解析（零 IO，可单测；daemon HandleStateGet 同形：
   `queue{position,waitMs,canCancel,order}` + `cancel{cancelled,by}` + `stale`；
   坏帧/缺键即 False，不抛；旧快照无键即缺省 idle，不误报排队）。 }
@@ -169,6 +280,12 @@ function TuiTcpUnreachableText: string; inline;
 const
   { 跟随轮询节流窗（状态面节律；TuiUdsPollDue 唯一消费处）。 }
   kUdsFollowPollMs = 5000;
+  { P2-161 W4 事件流驱动节律（驱动内单源；TUI 节拍只决定调用频率）。 }
+  kUdsStreamBackoffMinMs = 250;
+  kUdsStreamBackoffMaxMs = 5000;
+  kUdsStreamHeartbeatMs = 15000;
+  kUdsStreamActivePollMs = 100;
+  kUdsStreamIdlePollMs = 1000;
 
 implementation
 
@@ -181,7 +298,7 @@ uses
   code888.server.rpc,
   code888.server.client,
   code888.server.discover,
-  code888.server.udsrpc,
+  code888.server.eventstream,
   code888.server.tcprpc;
 
   { P2-150 跟随硬错文面叶常量唯一文本环（五件；
@@ -781,6 +898,291 @@ begin
     Result := True;
   except
     Result := False;
+  end;
+end;
+
+{ P2-161 W4 生产传输实现（薄包装；本单元是 tui → server.* 唯一例外）。 }
+
+constructor TUdsStreamTransport.Create;
+begin
+  inherited Create;
+  FClient := TUdsStreamClient.Create;
+end;
+
+destructor TUdsStreamTransport.Destroy;
+begin
+  FClient.Free;
+  inherited Destroy;
+end;
+
+function TUdsStreamTransport.Open(const ASockPath, AToken, ASessionId: string;
+  ACursor: Int64): Boolean;
+begin
+  Result := FClient.Open(ASockPath, AToken, ASessionId, ACursor);
+end;
+
+function TUdsStreamTransport.Poll(out AReplyJson,
+  AErr: string): TTuiStreamState;
+begin
+  case FClient.Poll(AReplyJson, AErr) of
+    ussIdle: Result := tssIdle;
+    ussFrame: Result := tssFrame;
+    ussClosed: Result := tssClosed;
+  else
+    Result := tssHardError;
+  end;
+end;
+
+procedure TUdsStreamTransport.Close;
+begin
+  FClient.Close;
+end;
+
+function TUdsStreamTransport.LastError: string;
+begin
+  Result := FClient.HardError;
+end;
+
+function TTuiStreamTransport.LastError: string;
+begin
+  Result := '';
+end;
+
+{ P2-161 W4 驱动实现（见接口注；零 IO 状态机，传输经缝注入）。 }
+
+constructor TTuiEventStreamDriver.Create(ATransport: TTuiStreamTransport;
+  AOwnsTransport: Boolean);
+begin
+  inherited Create;
+  FTransport := ATransport;
+  FOwnsTransport := AOwnsTransport;
+  ClearState;
+end;
+
+destructor TTuiEventStreamDriver.Destroy;
+begin
+  if FTransport <> nil then
+  begin
+    FTransport.Close;
+    if FOwnsTransport then
+      FTransport.Free;
+  end;
+  inherited Destroy;
+end;
+
+procedure TTuiEventStreamDriver.ClearState;
+begin
+  FCursor := 0;
+  FLastSeq := 0;
+  FSessionId := '';
+  FSockPath := '';
+  FToken := '';
+  FOpen := False;
+  FHardError := '';
+  FBackoffMs := kUdsStreamBackoffMinMs;
+  FNextTryMs := 0;
+  FLastFrameMs := 0;
+  FNextPollMs := 0;
+  FWasDaemon := False;
+end;
+
+procedure TTuiEventStreamDriver.Reset;
+begin
+  if FTransport <> nil then
+    FTransport.Close;
+  ClearState;
+end;
+
+procedure TTuiEventStreamDriver.Drop(ANowMs: QWord);
+begin
+  if FTransport <> nil then
+    FTransport.Close;
+  FOpen := False;
+  FNextPollMs := ANowMs;
+end;
+
+procedure TTuiEventStreamDriver.ScheduleRetry(ANowMs: QWord);
+begin
+  FNextTryMs := ANowMs + FBackoffMs;
+  FBackoffMs := FBackoffMs * 2;
+  if FBackoffMs > kUdsStreamBackoffMaxMs then
+    FBackoffMs := kUdsStreamBackoffMaxMs;
+end;
+
+function TTuiEventStreamDriver.Poll(ANowMs: QWord;
+  const ASockPath, AToken, ASessionId: string;
+  out AUpdate: TTuiStreamUpdate): Boolean;
+var
+  LReply, LErr: string;
+  LState: TTuiStreamState;
+  LRep: TEventStreamReply;
+  I, N: Integer;
+  LSeq, LMax: Int64;
+begin
+  AUpdate := Default(TTuiStreamUpdate);
+  AUpdate.Route := urLocal;
+  AUpdate.Cursor := FCursor;
+  Result := False;
+
+  { 空 sock / 空会话 id = 无远端可读：本地，不记错（与短连接组同口径；
+    空 id 早退防未绑会话时把 -32602 当硬错刷屏）。 }
+  if (Trim(ASockPath) = '') or (Trim(ASessionId) = '') then
+  begin
+    if FOpen then
+      Drop(ANowMs);
+    AUpdate.Changed := FWasDaemon;
+    FWasDaemon := False;
+    Exit(AUpdate.Changed);
+  end;
+
+  { 换链路/换会话：cursor 与去重态属旧会话，重连从 0 起（首帧即快照）。 }
+  if (FSessionId <> ASessionId) or (FSockPath <> ASockPath) or
+     (FToken <> AToken) then
+  begin
+    if FOpen then
+      Drop(ANowMs);
+    FCursor := 0;
+    FLastSeq := 0;
+    FSessionId := ASessionId;
+    FSockPath := ASockPath;
+    FToken := AToken;
+    FHardError := '';
+    FBackoffMs := kUdsStreamBackoffMinMs;
+    FNextTryMs := 0;
+  end;
+
+  { 硬错闩：不重试、不回退（换链路或显式 Reset 才解）。 }
+  if FHardError <> '' then
+  begin
+    AUpdate.Route := urHardError;
+    AUpdate.Err := FHardError;
+    AUpdate.Changed := FWasDaemon;
+    FWasDaemon := False;
+    Exit(AUpdate.Changed);
+  end;
+
+  if not FOpen then
+  begin
+    if ANowMs < FNextTryMs then
+      Exit(False);
+    if not FTransport.Open(FSockPath, FToken, FSessionId, FCursor) then
+    begin
+      if FTransport.LastError <> '' then
+      begin
+        FHardError := FTransport.LastError;
+        AUpdate.Route := urHardError;
+        AUpdate.Err := FHardError;
+        AUpdate.Changed := True;
+        FWasDaemon := False;
+        Exit(True);
+      end;
+      { 拨号缺席 → 本地（不记错）；退避后再试。 }
+      ScheduleRetry(ANowMs);
+      AUpdate.Changed := FWasDaemon;
+      FWasDaemon := False;
+      Exit(AUpdate.Changed);
+    end;
+    FOpen := True;
+    FLastFrameMs := ANowMs;
+    FBackoffMs := kUdsStreamBackoffMinMs;
+    FNextPollMs := ANowMs;
+    FWasDaemon := True;
+  end;
+
+  if ANowMs < FNextPollMs then
+    Exit(False);
+
+  LState := FTransport.Poll(LReply, LErr);
+  case LState of
+    tssIdle:
+      begin
+        if (ANowMs - FLastFrameMs) >= kUdsStreamHeartbeatMs then
+        begin
+          { 心跳超时 = 死链：静默重连（不降级、不报错）。 }
+          Drop(ANowMs);
+          ScheduleRetry(ANowMs);
+          Exit(False);
+        end;
+        FNextPollMs := ANowMs + kUdsStreamIdlePollMs;
+      end;
+    tssClosed:
+      begin
+        { 掉线属传输事件：保留既有真相，静默重连 + cursor 续传。 }
+        Drop(ANowMs);
+        ScheduleRetry(ANowMs);
+        Exit(False);
+      end;
+    tssHardError:
+      begin
+        FHardError := LErr;
+        if FHardError = '' then
+          FHardError := FTransport.LastError;
+        if FHardError = '' then
+          FHardError := 'uds: stream hard error';
+        Drop(ANowMs);
+        AUpdate.Route := urHardError;
+        AUpdate.Err := FHardError;
+        AUpdate.Changed := True;
+        FWasDaemon := False;
+        Exit(True);
+      end;
+    tssFrame:
+      begin
+        FLastFrameMs := ANowMs;
+        if not ParseEventStreamReply(LReply, LRep) then
+        begin
+          FHardError := 'uds: bad event stream frame';
+          Drop(ANowMs);
+          AUpdate.Route := urHardError;
+          AUpdate.Err := FHardError;
+          AUpdate.Changed := True;
+          FWasDaemon := False;
+          Exit(True);
+        end;
+        { 心跳（无快照无事件）= 空闲拍：按空闲节律续挂，不 100ms 空转；
+          真帧按活跃节律追平。 }
+        if LRep.Heartbeat and (not LRep.HasSnapshot) and
+           (Length(LRep.Events) = 0) then
+          FNextPollMs := ANowMs + kUdsStreamIdlePollMs
+        else
+          FNextPollMs := ANowMs + kUdsStreamActivePollMs;
+        FCursor := LRep.Cursor;
+        AUpdate.Route := urDaemon;
+        AUpdate.Cursor := FCursor;
+        if LRep.Reset then
+          FLastSeq := 0;
+        if LRep.HasSnapshot then
+        begin
+          { 快照即边界：其后 seq <= 边界的事件都是重投，不再交付。 }
+          FLastSeq := LRep.Cursor;
+          AUpdate.HasSnapshot := True;
+          AUpdate.SnapshotJson := LRep.Snapshot;
+          AUpdate.Changed := True;
+        end;
+        LMax := FLastSeq;
+        N := 0;
+        SetLength(AUpdate.Events, Length(LRep.Events));
+        for I := 0 to High(LRep.Events) do
+        begin
+          LSeq := LRep.Events[I].Seq;
+          if LSeq <= FLastSeq then
+            Continue; { isReplay 只说明来源，去重一律看 seq }
+          AUpdate.Events[N].Seq := LSeq;
+          AUpdate.Events[N].Kind := LRep.Events[I].Kind;
+          AUpdate.Events[N].Payload := LRep.Events[I].Payload;
+          Inc(N);
+          if LSeq > LMax then
+            LMax := LSeq;
+        end;
+        SetLength(AUpdate.Events, N);
+        if N > 0 then
+        begin
+          FLastSeq := LMax;
+          AUpdate.Changed := True;
+        end;
+        FWasDaemon := True;
+        Result := AUpdate.Changed;
+      end;
   end;
 end;
 

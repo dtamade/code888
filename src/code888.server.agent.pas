@@ -22,6 +22,7 @@ uses
   code888.server.gate,
   code888.server.approval,
   code888.server.conn,
+  code888.server.eventhub, { P2-161 W4：进程级会话事件环（接口签名需 TEventHub） }
   code888.server.ide,
   code888.server.commands,
   code888.server.agent.documents,
@@ -211,6 +212,9 @@ type
       上下文（BindEntry/ReloadEntry 锁内 BindSession），故不能共用表锁
       （非递归 → 重入死锁）。 }
     FSubMut: INativeMutex;
+    { P2-161 W4：进程级会话事件环（daemon 段共享；nil = 无 hub，事件流
+      退化为仅快照）。不 owns，生命周期归 daemon accept 段。 }
+    FEventHub: TEventHub;
     { P0-2 窄临界区耗时计数（FTableMut 守护；锁内累加，读端快照） }
     FCreateSlowPaths: Integer;
     FCreateContentionHits: Integer;
@@ -361,9 +365,17 @@ type
       ARt: TRuntime);
     { P3-bpui1 忙态只读判定（HoldMs 只读不占席；FGates=nil 恒不忙）。 }
     function BreakpointBusy(const ASessId: string): Boolean;
+    { P2-161 W4：state 快照 JSON 单源（state/get 与 event/stream 首帧/reset 共用）。 }
+    function BuildStateSnapshotJson(const SessId: string;
+      const Ent: TAgentEntryHandle): string;
     function HandleStateGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+    { P2-161 W4：事件流单帧（cursor 拉取；首帧/reset 附快照）。 }
+    function HandleEventStream(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
   public
     { S1 测试缝（尾位帧现算现推；生产调用方为收尾钩子与同步归还点）。 }
     procedure EmitQueueTail(const ASessId: string);
@@ -429,6 +441,9 @@ type
       不解析票据；统计/审计键用，不做准入）。 }
     procedure SetStatTenant(const AValue: string);
     function StatTenant: string;
+    { P2-161 W4：装配进程级事件环（daemon 段共享；nil = 关闭事件流共享，
+      事件流退化为仅快照）。不 owns。 }
+    procedure SetEventHub(AHub: TEventHub);
     { S1：出站槽位切换（daemon 握手后同实例切异步；会话句柄沿用，无悬空）。
       接口赋值原子；调用方保证切换时无在飞读写（测试直调串行）。 }
     procedure SetSink(const ASink: IConnSink);
@@ -596,6 +611,7 @@ uses
   code888.server.relay.audit,
   code888.server.relay.envelope,
   code888.server.relay.link,
+  code888.server.eventstream, { P2-161 W4：事件流编解码（server/TUI 共用单源） }
   code888.server.schema,
   { H-E2：泵门回调装配（`PumpSubmitAllowed` 经 `TRuntime.SetTurnAllowed`
     注入 runtime，阈值与泵门同源；仅实现段引用，daemon 接口段 uses
@@ -1012,6 +1028,12 @@ end;
 function TAgentServer.StatTenant: string;
 begin
   Result := FTenant;
+end;
+
+{ P2-161 W4：装配进程级事件环（daemon 段共享；不 owns）。 }
+procedure TAgentServer.SetEventHub(AHub: TEventHub);
+begin
+  FEventHub := AHub;
 end;
 
 { S1：出站槽位切换（见接口注记）。 }
@@ -3739,9 +3761,8 @@ begin
   RespondResult(AMsg, LPayload, AResponse, AHasResponse);
 end;
 
-function TAgentServer.HandleStateGet(const AMsg: TJsonRpcMessage;
-  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
-  const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+function TAgentServer.BuildStateSnapshotJson(const SessId: string;
+  const Ent: TAgentEntryHandle): string;
 var
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
@@ -3756,10 +3777,6 @@ var
   FastTicket: Int64;
   FastHeld: Boolean;
 begin
-  Result := False;
-  if AMsg.Method <> 'code888/state/get' then
-    Exit;
-  Result := True;
   FastTicket := -1;
   FastHeld := False;
   StaleSnap := False;
@@ -3848,7 +3865,103 @@ begin
   B.Key('stale');
   B.Bool(StaleSnap);
   B.EndObject;
-  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+  Result := B.ToString;
+end;
+
+function TAgentServer.HandleStateGet(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/state/get' then
+    Exit;
+  Result := True;
+  RespondResult(AMsg, BuildStateSnapshotJson(SessId, Ent), AResponse, AHasResponse);
+end;
+
+{ P2-161 W4：事件流单帧。语义见 code888.server.eventstream 单元头与
+  docs/server/CONTRACT.md §9.40：
+    - cursor=0 → 首帧快照（reset=false，cursor=hub 当前边界）；
+    - cursor>0 且在 256 环内 → 回放其后事件（isReplay=true）；
+    - cursor 过期/大于服务端 seq → reset=true + 快照（调用方清 dedupe）；
+    - 无快照且无事件 → heartbeat=true（TUI 心跳超时判据）。
+  快照先于 cursor 取值：期间新事件可能同时出现在快照与下一帧回放，
+  由 isReplay/seq 幂等消费吸收；反向取值会静默丢事件。 }
+function TAgentServer.HandleEventStream(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  LSess: string;
+  LCursor: Int64;
+  LMax: Integer;
+  LReply: TEventStreamReply;
+  LHubEvents: TEventHubEvents;
+  LReset: Boolean;
+  LSeq: Int64;
+  I: Integer;
+begin
+  Result := False;
+  if AMsg.Method <> kEventStreamMethod then
+    Exit;
+  Result := True;
+  if not ParseEventStreamParams(P.RawSlice.ToString, LSess, LCursor, LMax) then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'invalid params: sessionId required; cursor/max must be integers',
+      AResponse, AHasResponse);
+    Exit;
+  end;
+  if LSess <> SessId then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'invalid params: sessionId mismatch', AResponse, AHasResponse);
+    Exit;
+  end;
+  LReply := Default(TEventStreamReply);
+  LReply.TsMs := Int64(GetTickCount64);
+  if FEventHub = nil then
+  begin
+    { 无 hub（单元测试/旧装配）：仅快照，cursor 恒 0，事件空。 }
+    LReply.Cursor := 0;
+    LReply.Reset := False;
+    LReply.HasSnapshot := True;
+    LReply.Snapshot := BuildStateSnapshotJson(SessId, Ent);
+    LReply.Heartbeat := False;
+    RespondResult(AMsg, EncodeEventStreamReply(LReply), AResponse, AHasResponse);
+    Exit;
+  end;
+  if LCursor <= 0 then
+  begin
+    LReply.Cursor := FEventHub.CursorOf(SessId);
+    LReply.Reset := False;
+    LReply.HasSnapshot := True;
+    LReply.Snapshot := BuildStateSnapshotJson(SessId, Ent);
+  end
+  else
+  begin
+    LSeq := FEventHub.Since(SessId, LCursor, LMax, LHubEvents, LReset);
+    LReply.Cursor := LSeq;
+    LReply.Reset := LReset;
+    if LReset then
+    begin
+      LReply.HasSnapshot := True;
+      LReply.Snapshot := BuildStateSnapshotJson(SessId, Ent);
+    end
+    else
+    begin
+      SetLength(LReply.Events, Length(LHubEvents));
+      for I := 0 to High(LHubEvents) do
+      begin
+        LReply.Events[I].Seq := LHubEvents[I].Seq;
+        LReply.Events[I].Kind := LHubEvents[I].Kind;
+        LReply.Events[I].Payload := LHubEvents[I].Payload;
+        LReply.Events[I].IsReplay := True;
+      end;
+    end;
+  end;
+  LReply.Heartbeat := (not LReply.HasSnapshot) and (Length(LReply.Events) = 0);
+  RespondResult(AMsg, EncodeEventStreamReply(LReply), AResponse, AHasResponse);
 end;
 
 { L2-3 磁盘归属 key 查找本体（HandleSessionScoped 只读分支调用；
@@ -3910,6 +4023,7 @@ begin
   Result := False;
   if (AMsg.Method <> 'code888/turn/run') and (AMsg.Method <> 'code888/turn/cancel') and
      (AMsg.Method <> 'code888/state/get') and
+     (AMsg.Method <> kEventStreamMethod) and
      (AMsg.Method <> 'code888/approval/decide') and
      (AMsg.Method <> 'code888/breakpoint/set') and
      (AMsg.Method <> 'code888/breakpoint/clear') and
@@ -3988,7 +4102,8 @@ begin
       磁盘缺席 → -32602 'unknown session'（不创建，会话数零增长）；
       CreateOrGet 抛错（坏档等）→ 同码 -32602（文案带原因，
       CLI 同映退出码 1，不编造快照）。 }
-    if AMsg.Method = 'code888/state/get' then
+    if (AMsg.Method = 'code888/state/get') or
+       (AMsg.Method = kEventStreamMethod) then
     begin
       DWKey := FindDiskWorkspaceKey(SessId);
       if DWKey = '' then
@@ -4059,6 +4174,8 @@ begin
   if HandleJobsList(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
   if HandleStateGet(AMsg, AResponse, AHasResponse, SessId, Ent) then
+    Exit;
+  if HandleEventStream(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
 end;
 
@@ -4302,6 +4419,10 @@ var
   F: string;
   SubOK: Boolean;
 begin
+  { P2-161 W4：先发布到进程级事件环（跨连接跟随的真相源），再做本连接
+    订阅过滤。hub 只存 kind/payload 原文，不解释会话语义；nil = 无共享。 }
+  if FEventHub <> nil then
+    FEventHub.Publish(ASessId, AKind, APayload);
   if FWriteFn = nil then
     Exit;
   { M12 后置刀: per-connection 订阅过滤——白名单非空且不含该 kind 则丢弃。

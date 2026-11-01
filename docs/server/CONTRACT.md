@@ -655,6 +655,90 @@ function ParseIdentityParams(const P: TJsonValue;
 
 - **门测**：`test_daemon` 83/0/0（复跑 83/0/0 零 flake）+ `test_rpc` 24/0/0。
 
+## 9.40 事件流长连接（P2-161 W4，2026-11-01；§9.39 后追加，只增不改旧节）
+
+> 范围：新增 **append-only** 方法 `code888/event/stream`（请求/应答 + cursor 拉取面），
+> 进程级 per-session 事件环 `code888.server.eventhub`、编解码纯面
+> `code888.server.eventstream`、agent/daemon 接线与 UDS 长连接客户端
+> `code888.server.udsrpc.TUdsStreamClient`。既有方法面与 `code888/event` 通知
+> 一字不动（旧客户端零感知）。
+
+**A. 三仓对照与取舍（design-conventions §0.3）**
+
+| 仓 | 观察 | 本仓取舍 |
+|---|---|---|
+| `~/projects/codex` | app-server 走 `OutgoingMessageSender` 逐连接推送通知（`codex-rs/app-server/src/outgoing_message.rs`），无 per-session `seq`/replay 游标（`app-server/src` 无 seq/sequence 命中） | **借鉴**：JSON-RPC 请求/应答 + 通知同通道；**拒绝**：纯推送无边界的重放面（客户端断线只能整段重取，无法证明"不重投"） |
+| `~/projects/opencode` | `packages/core/src/bus.ts` 是**持久** per-aggregate 事件日志：`log({aggregateID, after, follow})`，"`follow: true` replays then transitions to live"，并有 `Synced` 水位标记 | **借鉴**：`after` 游标语义 + 回放→实时切换点；**拒绝**：持久日志（本仓 server 无独立事件库，落盘面会扩散 schema/迁移面），改内存环 + 显式 reset |
+| `~/projects/grok-build` | `crates/common/xai-tool-protocol/src/bot_relay.rs` 的 `bot.event` 信封：`seq` 为 **per-(connection, agent)** 从 1 起，文档明确"redelivered event gets a fresh seq"、resync 只由 `hub:resync_required`/重连信号，绝不由 seq 推断 | **借鉴**：显式 resync 信号（本仓 `reset` 布尔）+ per-session 单调 seq；**拒绝**：seq 按连接计数（跨连接续传失去可比性）与"重投换新 seq"（会让客户端无法按 seq 去重） |
+
+结论：三仓各有半边——codex 有通道无回放、opencode 有回放但需持久日志、grok-build
+有显式 resync 但 seq 不跨连接。本仓取 **内存环 + per-session 单调 seq + 显式
+reset**：断线续传可比、不重投、越界时明确要求整帧快照重锚。
+
+**B. 协议（新方法，append-only）**
+
+请求：
+
+```json
+{"jsonrpc":"2.0","id":"...","method":"code888/event/stream",
+ "params":{"sessionId":"<id>","cursor":0,"max":64}}
+```
+
+- `sessionId!`：必须与连接解析出的会话一致（不一致 -32602 `sessionId mismatch`）。
+- `cursor?`：上次回复的 `cursor`；`0`/缺省 = 首帧。
+- `max?`：本拍最多交付事件数，缺省 64，钳 `1..256`。
+
+结果：
+
+```json
+{"cursor":7,"reset":false,"heartbeat":false,"tsMs":1699999999999,
+ "snapshot":{...},"events":[{"seq":5,"kind":"turn-cancelled",
+ "payload":{...},"isReplay":true}]}
+```
+
+| 入参 cursor | 服务端行为 |
+|---|---|
+| `<= 0` | 快照锚边界：`snapshot` 在场、`events` 空、`cursor` = 会话当前尾 seq、`reset=false` |
+| `0 < cursor < 尾`（环内） | 只交 `seq > cursor` 的事件（最多 `max` 条），全部 `isReplay=true`（只标来源，去重仍按 seq） |
+| `cursor == 尾` | 心跳帧：`heartbeat=true`、无 `snapshot`、`events` 空 |
+| `cursor > 尾`（daemon 重启/seq 回退）或低于环内最老 | `reset=true` + `snapshot` 重锚 |
+| 无 hub（单元装配） | `cursor=0` + `snapshot`，`events` 空（旧装配退化面） |
+
+**C. 环与容量（`code888.server.eventhub`）**
+
+- `kEventHubRingMax=256`：每会话固定环，seq 自 1 单调递增；覆盖最老即被覆盖，
+  越界 cursor 触发 `reset`。
+- `kEventHubMaxSessions=32`：会话表 LRU 淘汰（按最近 `Publish`/`Since`）。
+- `kEventHubMaxPayloadBytes=65536`：单事件 payload 上限；超限时事件仍占 seq 与
+  环位，但 payload 置空（只留 kind 供触发，防单条巨型事件放大 256 环内存）。
+- 锁：单 mutex 覆盖表与环；`Publish`/`Since`/`CursorOf`/`Clear` 短临界区，不回调外部。
+
+**D. 接线（agent / daemon / schema）**
+
+- `code888.server.agent`：`SetEventHub` 注入；`EmitEvent` **先入环再发本连接**（环是
+  续传真源）；`HandleEventStream` 走既有 session 解析 + 白名单 + 盘上装载分支。
+- `code888.server.daemon`：accept 环创建**一个** hub，沿 `TConnArgs` 贯穿连接池/
+  poller/reactor 各装配点，池关闭后释放（无跨进程/跨环共享）。
+- `code888.server.schema`：方法计数 31→33（修正既有漂移）+ `code888/event/stream` 行。
+- UDS 客户端 `TUdsStreamClient`：单连接单飞——auth 与首请求 pipeline；**每消费一拍
+  回复后按最新 cursor 续挂下一拍**（服务端是请求/应答面，不续挂则首帧后静默）；
+  每拍重臂读限时（绝对 deadline 非滑动窗）；只交付 `result` 体；服务端 error
+  即硬错（禁回退）。
+
+**E. 不变量**
+
+- append-only：既有方法与 `code888/event` 通知字节形不变；旧客户端不认新方法即不调。
+- seq 单调 + 稳定：同一事件重投保持原 seq（与 grok-build 相反），客户端按 seq 去重。
+- 快照先于事件边界：`reset`/首帧的快照锚定 `cursor`，其后 `seq <= cursor` 均为重投。
+- 无 daemon 常住线程：流是请求/应答面，TUI 侧单帧非阻塞消费（见 tui CONTRACT §58）。
+
+**F. 门测**
+
+- `test_agent` 149/0/0（含 hub 纯面 + 流编解码 + agent 分发六腿）。
+- `test_daemon` 真 UDS wire（`TestUdsEventStreamWire`）：首帧快照无事件 → 新事件按
+  seq 增量 → 断线期间事件重连按 cursor 续传、gap 恰为 `cursor-LSeq` 条且无重投 →
+  齐尾回心跳零事件 → 越尾 `reset`+快照 → 未知会话硬错禁回退。
+
 ---
 
 本文件作为 server 层稳定契约。

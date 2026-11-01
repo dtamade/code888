@@ -34,6 +34,8 @@ uses
   code888.server.approval,
   code888.server.breakpoint,
   code888.server.conn,
+  code888.server.eventhub,
+  code888.server.eventstream,
   code888.server.diag,
   code888.server.schema,
   code888.server.commands,
@@ -667,6 +669,7 @@ begin
   CheckTrue(Pos('code888/documents', S) > 0, 'schema has documents');
   CheckTrue(Pos('code888/event/subscribe', S) > 0, 'schema has subscribe');
   CheckTrue(Pos('code888/event/unsubscribe', S) > 0, 'schema has unsubscribe');
+  CheckTrue(Pos('code888/event/stream', S) > 0, 'schema has event/stream');
   { Wave 4 刀 16：扩展面 Freeze 三方法（agent 已分发；客户端代码生成依据） }
   CheckTrue(Pos('code888/commands/list', S) > 0, 'schema has commands/list');
   CheckTrue(Pos('code888/ide/context', S) > 0, 'schema has ide/context');
@@ -1094,16 +1097,17 @@ end;
 
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
-{ schema 方法全集快照：32 个方法名 + 顺序钉死，增删改即红
+{ schema 方法全集快照：33 个方法名 + 顺序钉死，增删改即红
   （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1；
   L2-4 permission/rules +1，位置 approval 后/documents 前；
   P01 loopback freeze: code888/hello +1，位置 auth 后/session 前；
   P3-bpui1 断点管理三方法 +3，位置 approval 后/permission 前；
   P3-bpui2 逐次命中裁决 +1，位置 list 后/permission 前；
-  P2-8 jobs 只读面 +1，位置 decide 后/permission 前） }
+  P2-8 jobs 只读面 +1，位置 decide 后/permission 前；
+  P2-161 W4 事件流读面 +1，位置 unsubscribe 后/control 前） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..31] of string = (
+  Expected: array[0..32] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth', 'code888/hello',
     'code888/session/create', 'code888/session/bind',
@@ -1121,6 +1125,7 @@ const
     'code888/commands/list',
     'code888/ide/context', 'code888/ide/context/get',
     'code888/event/subscribe', 'code888/event/unsubscribe',
+    'code888/event/stream',
     'code888/control/ping', 'code888/control/status',
     'code888/control/shutdown');
 var
@@ -1132,8 +1137,11 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(32), Int64(Methods.ArrayLen), '32 methods frozen');
-  for I := 0 to 31 do
+  CheckEqual(Int64(33), Int64(Methods.ArrayLen), '33 methods frozen');
+  { hello 回显常量与表长同源锁死（main 上曾漂 31 vs 32）。 }
+  CheckEqual(Int64(kServerMethodCount), Int64(Methods.ArrayLen),
+    'kServerMethodCount equals table length');
+  for I := 0 to 32 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
@@ -5939,6 +5947,252 @@ begin
   end;
 end;
 
+{ ── P2-161 W4：事件环（进程级会话环）纯面 ─────────────────── }
+
+procedure TestEventHubPublishSince;
+var
+  H: TEventHub;
+  Evs: TEventHubEvents;
+  Reset: Boolean;
+  Seq: Int64;
+begin
+  H := TEventHub.Create;
+  try
+    CheckEqual(Int64(0), H.CursorOf('s1'), 'empty cursor 0');
+    CheckEqual(Int64(1), H.Publish('s1', 'a', '{"n":1}'), 'seq 1');
+    CheckEqual(Int64(2), H.Publish('s1', 'b', ''), 'seq 2');
+    CheckEqual(Int64(2), H.CursorOf('s1'), 'cursor 2');
+    Seq := H.Since('s1', 0, 64, Evs, Reset);
+    CheckEqual(Int64(2), Seq, 'since cursor');
+    CheckFalse(Reset, 'no reset');
+    CheckEqual(2, Length(Evs), 'two events');
+    CheckEqual(Int64(1), Evs[0].Seq, 'seq order 1');
+    CheckEqual('a', Evs[0].Kind, 'kind 1');
+    CheckEqual('{"n":1}', Evs[0].Payload, 'payload 1');
+    CheckEqual('b', Evs[1].Kind, 'kind 2');
+    Seq := H.Since('s1', 1, 64, Evs, Reset);
+    CheckEqual(1, Length(Evs), 'after cursor 1');
+    CheckEqual(Int64(2), Evs[0].Seq, 'next seq');
+    Seq := H.Since('s1', 2, 64, Evs, Reset);
+    CheckEqual(0, Length(Evs), 'caught up');
+    Seq := H.Since('s1', 99, 64, Evs, Reset);
+    CheckTrue(Reset, 'future cursor reset');
+    CheckEqual(Int64(0), H.CursorOf('other'), 'unknown session cursor 0');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestEventHubRingWrapAndReset;
+var
+  H: TEventHub;
+  Evs: TEventHubEvents;
+  Reset: Boolean;
+  I: Integer;
+  Seq: Int64;
+begin
+  H := TEventHub.Create;
+  try
+    for I := 1 to kEventHubRingMax + 10 do
+      H.Publish('s', 'k', IntToStr(I));
+    CheckEqual(Int64(kEventHubRingMax + 10), H.CursorOf('s'), 'seq total');
+    { 环覆盖 11..266；cursor=9 之后已无 10，必 reset。 }
+    Seq := H.Since('s', 9, 256, Evs, Reset);
+    CheckTrue(Reset, 'cursor 9 expired reset');
+    { cursor=10 仍可完整回放 11..266（256 条）。 }
+    Seq := H.Since('s', 10, 256, Evs, Reset);
+    CheckFalse(Reset, 'cursor 10 at ring boundary');
+    CheckEqual(256, Length(Evs), '256 events from 11..266');
+    CheckEqual(Int64(11), Evs[0].Seq, 'first replay seq');
+    CheckEqual(Int64(266), Evs[High(Evs)].Seq, 'last replay seq');
+    Seq := H.Since('s', 11, 1000, Evs, Reset);
+    CheckFalse(Reset, 'cursor 11 in ring');
+    CheckEqual(255, Length(Evs), '255 events from 12..266');
+    CheckEqual(Int64(12), Evs[0].Seq, 'first after 11');
+  finally
+    H.Free;
+  end;
+end;
+
+procedure TestEventHubPayloadCapAndLru;
+var
+  H: TEventHub;
+  Evs: TEventHubEvents;
+  Reset: Boolean;
+  Big: string;
+  I: Integer;
+  Seq: Int64;
+begin
+  H := TEventHub.Create;
+  try
+    Big := StringOfChar('x', kEventHubMaxPayloadBytes + 1);
+    H.Publish('s', 'big', Big);
+    H.Publish('s', 'small', '{"ok":true}');
+    Seq := H.Since('s', 0, 64, Evs, Reset);
+    CheckEqual(2, Length(Evs), 'two events');
+    CheckEqual('', Evs[0].Payload, 'oversize payload dropped');
+    CheckEqual('big', Evs[0].Kind, 'kind kept');
+    CheckEqual('{"ok":true}', Evs[1].Payload, 'small payload kept');
+    { 会话环 LRU 上限：建 kEventHubMaxSessions+1 个，最早被淘汰。 }
+    for I := 1 to kEventHubMaxSessions do
+      H.Publish('lr-' + IntToStr(I), 'k', '');
+    CheckEqual(kEventHubMaxSessions, H.SessionCount, 'lru cap holds');
+    CheckEqual(Int64(0), H.CursorOf('s'), 'oldest session evicted');
+  finally
+    H.Free;
+  end;
+end;
+
+{ ── P2-161 W4：事件流协议编解码 ───────────────────────────── }
+
+procedure TestEventStreamCodec;
+var
+  Sess: string;
+  Cur: Int64;
+  Max: Integer;
+  Reply, Back: TEventStreamReply;
+  S: string;
+begin
+  S := EventStreamParamsJson('s1', 7, 128);
+  CheckTrue(ParseEventStreamParams(S, Sess, Cur, Max), 'params parse');
+  CheckEqual('s1', Sess, 'sess roundtrip');
+  CheckEqual(Int64(7), Cur, 'cursor roundtrip');
+  CheckEqual(128, Max, 'max roundtrip');
+  CheckFalse(ParseEventStreamParams('{"cursor":1}', Sess, Cur, Max),
+    'missing sessionId rejected');
+  CheckFalse(ParseEventStreamParams('not-json', Sess, Cur, Max), 'bad json rejected');
+  CheckFalse(ParseEventStreamParams('[]', Sess, Cur, Max), 'non-object rejected');
+  CheckTrue(ParseEventStreamParams('{"sessionId":"s","max":9999}',
+    Sess, Cur, Max), 'clamp parse');
+  CheckEqual(256, Max, 'max clamped to 256');
+  CheckEqual(Int64(0), Cur, 'cursor default 0');
+
+  Reply := Default(TEventStreamReply);
+  Reply.Cursor := 9;
+  Reply.Reset := False;
+  Reply.Heartbeat := True;
+  Reply.TsMs := 123;
+  Reply.HasSnapshot := True;
+  Reply.Snapshot := '{"id":"s1","events":3}';
+  SetLength(Reply.Events, 2);
+  Reply.Events[0].Seq := 8;
+  Reply.Events[0].Kind := 'tool_use';
+  Reply.Events[0].Payload := '{"name":"read"}';
+  Reply.Events[0].IsReplay := True;
+  Reply.Events[1].Seq := 9;
+  Reply.Events[1].Kind := 'tool_result';
+  Reply.Events[1].IsReplay := True;
+  S := EncodeEventStreamReply(Reply);
+  CheckTrue(ParseEventStreamReply(S, Back), 'reply parse');
+  CheckEqual(Int64(9), Back.Cursor, 'cursor');
+  CheckTrue(Back.HasSnapshot, 'snapshot present');
+  CheckEqual('{"id":"s1","events":3}', Back.Snapshot, 'snapshot raw');
+  CheckEqual(2, Length(Back.Events), 'events count');
+  CheckEqual(Int64(8), Back.Events[0].Seq, 'event seq');
+  CheckEqual('{"name":"read"}', Back.Events[0].Payload, 'payload raw');
+  CheckTrue(Back.Events[0].IsReplay, 'isReplay');
+  CheckEqual('', Back.Events[1].Payload, 'empty payload omitted');
+  CheckFalse(ParseEventStreamReply('{"reset":true}', Back),
+    'missing cursor rejected');
+end;
+
+{ ── P2-161 W4：event/stream 方法面（快照/回放/心跳/reset） ────── }
+
+procedure TestEventStreamHandler;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-stream') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"w4-s1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    CheckEqual(Int64(1), Hub.CursorOf('w4-s1'), 'session_start published');
+
+    { 首帧：快照 + cursor=1，无事件、非心跳。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/event/stream","params":{"sessionId":"w4-s1"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'stream ok');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'first reply parses');
+    CheckTrue(Reply.HasSnapshot, 'first frame snapshot');
+    CheckEqual(Int64(1), Reply.Cursor, 'first cursor');
+    CheckFalse(Reply.Reset, 'first not reset');
+    CheckEqual(0, Length(Reply.Events), 'first no events');
+    CheckFalse(Reply.Heartbeat, 'first not heartbeat');
+
+    { turn/cancel 恒发 turn-cancelled → seq 2；cursor=1 回放 isReplay。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/turn/cancel","params":{"sessionId":"w4-s1"}}');
+    CheckTrue(D.Ok, 'cancel ok');
+    CheckEqual(Int64(2), Hub.CursorOf('w4-s1'), 'seq 2');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/event/stream","params":{"sessionId":"w4-s1","cursor":1}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'replay parses');
+    CheckEqual(1, Length(Reply.Events), 'one replay');
+    CheckEqual(Int64(2), Reply.Events[0].Seq, 'replay seq 2');
+    CheckEqual('turn-cancelled', Reply.Events[0].Kind, 'replay kind');
+    CheckTrue(Reply.Events[0].IsReplay, 'replay flag');
+    CheckFalse(Reply.HasSnapshot, 'replay no snapshot');
+    CheckFalse(Reply.Heartbeat, 'replay not heartbeat');
+
+    { 追平 → 心跳帧。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/event/stream","params":{"sessionId":"w4-s1","cursor":2}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'idle parses');
+    CheckTrue(Reply.Heartbeat, 'idle heartbeat');
+    CheckEqual(0, Length(Reply.Events), 'idle no events');
+    CheckEqual(Int64(2), Reply.Cursor, 'idle cursor');
+
+    { 未来 cursor → reset + 快照。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/event/stream","params":{"sessionId":"w4-s1","cursor":999}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'reset parses');
+    CheckTrue(Reply.Reset, 'future cursor reset');
+    CheckTrue(Reply.HasSnapshot, 'reset snapshot');
+    CheckEqual(Int64(2), Reply.Cursor, 'reset cursor');
+
+    { 坏 params：缺 sessionId → -32602。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":7,"method":"code888/event/stream","params":{"cursor":1}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing sessionId rejected');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, '-32602');
+  finally
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
+{ 无 hub 装配：事件流退化为仅快照，cursor 恒 0。 }
+procedure TestEventStreamNoHub;
+var
+  LocalServer: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-nohub') + IntToStr(GetTickCount64), @MemWrite);
+  try
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"w4-nh","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/event/stream","params":{"sessionId":"w4-nh","cursor":0}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'stream ok');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'reply parses');
+    CheckTrue(Reply.HasSnapshot, 'no-hub snapshot');
+    CheckEqual(Int64(0), Reply.Cursor, 'no-hub cursor 0');
+    CheckEqual(0, Length(Reply.Events), 'no-hub no events');
+  finally
+    LocalServer.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create(TestTmpRoot('agent-test'));
@@ -6088,6 +6342,12 @@ begin
   T.Test('gate patrol release (H S2)', @TestGatePatrolRelease);
   T.Test('W2 MCP dynamic disabled skips', @TestMcpDynamicDisabledSkips);
   T.Test('W2 MCP dynamic generation claims', @TestMcpDynamicGenerationClaims);
+  T.Test('event hub publish/since (P2-161 W4)', @TestEventHubPublishSince);
+  T.Test('event hub ring wrap/reset (P2-161 W4)', @TestEventHubRingWrapAndReset);
+  T.Test('event hub payload cap+lru (P2-161 W4)', @TestEventHubPayloadCapAndLru);
+  T.Test('event stream codec (P2-161 W4)', @TestEventStreamCodec);
+  T.Test('event stream handler (P2-161 W4)', @TestEventStreamHandler);
+  T.Test('event stream no hub (P2-161 W4)', @TestEventStreamNoHub);
   if not T.Run then
     Halt(1);
   GServer.Free;

@@ -105,6 +105,51 @@ function UdsSessionPrimeAndCall(const ASockPath, AToken, AMethod,
   长读限时见 kUdsTurnReadTimeoutMs，写限时与短命令同值）。 }
 function UdsAnalyzeTurn(const ASockPath, AToken, ASessionId, AText: string): TUdsRpcResult;
 
+type
+  { P2-161 W4：事件流长连接单帧轮询终态。
+  - ussIdle：本拍无终态帧（对端无数据）；连接仍健康。
+  - ussFrame：拿到一帧 `code888/event/stream` result 原文。
+  - ussClosed：对端关闭/读错/未打开（传输事件，不是硬错）。
+  - ussHardError：坏帧或 auth 错（粘滞，调用方禁回退本地）。 }
+TUdsStreamState = (ussIdle, ussFrame, ussClosed, ussHardError);
+
+{ P2-161 W4：事件流长连接（唯一生产级客户端；TUI 单帧非阻塞消费）。
+  - Open：拨号一次，pipeline 写 auth（有 token 时）+ 首个
+    `code888/event/stream` 请求（cursor 调用方给），不等响应；
+  - Poll：每拍至多消费一帧终态——先消费 auth 应答（错即 hard error），
+    余为 stream result 原文；无数据即 ussIdle；
+  - 零常驻线程、零阻塞读：读走 `ITcpStreamRuntime.TryRead`
+    （MSG_DONTWAIT），读限时每拍重臂（deadline 是绝对时刻，长连接空闲
+    会误判 `tsiorTimeout`）；
+  - 硬错（坏帧/auth 错）粘滞本对象，调用方禁回退本地（与 UdsRpcCall
+    同源语义）；对端掉线不算硬错（ussClosed，调用方重连 + cursor 续传）；
+  - 生命周期：Open 成功即持有连接，Close/Destroy 关闭；Open 前先 Close。 }
+TUdsStreamClient = class
+private
+  FConn: ITcpStream;
+  FBuf: string;
+  FBufPos: Integer;
+  FAuthPending: Boolean;
+  FHardError: string;
+  FErrorCode: Integer;
+  FSessionId: string;
+  FCursor: Int64;
+  FOutstanding: Boolean;
+  function SendNext: Boolean;
+public
+  constructor Create;
+  destructor Destroy; override;
+  { True = 已发出首请求；False = 拨号缺席（HardError=''）或写失败
+    （HardError 非空，调用方按硬错处理）。 }
+  function Open(const ASockPath, AToken, ASessionId: string;
+    ACursor: Int64): Boolean;
+  function Poll(out AReplyJson, AErr: string): TUdsStreamState;
+  procedure Close;
+  function IsOpen: Boolean;
+  property HardError: string read FHardError;
+  property ErrorCode: Integer read FErrorCode;
+end;
+
 { 帧事务单源（M14-L5-② T-X2：`server.tcprpc` 复用，不复制帧逻辑）。
   按需 auth（空 token 跳过；auth 错即停保帧对齐）+ 发请求收终态；
   True = 收到终态响应，False = 无响应/坏帧/EOF/读写错。 }
@@ -129,11 +174,15 @@ uses
   nextpas.core.json.types,
   nextpas.core.json.builder,
   code888.server.rpc,
-  code888.server.client;
+  code888.server.client,
+  code888.server.eventstream;
 
 const
   kUdsReadTimeoutMs = 15000;
   kUdsWriteTimeoutMs = 15000;
+  { P2-161 W4：事件流长连接读限时（TryRead 每拍重臂；deadline 过期即
+    tsiorTimeout，故取大于心跳窗的值，空闲不误判死链）。 }
+  kUdsStreamReadTimeoutMs = 60000;
   { L2-A：turn 专用读限时（LLM + 工具可数分钟，exec_cpu 缺省 60s；短命令
     15s 不动，见 D6）。写限时与短命令同值（请求体小，无需加长）。 }
   kUdsTurnReadTimeoutMs = 120000;
@@ -618,6 +667,245 @@ begin
   finally
     UdsClose(Conn);
   end;
+end;
+
+{ P2-161 W4 事件流长连接实现（见接口注）。 }
+
+constructor TUdsStreamClient.Create;
+begin
+  inherited Create;
+  FConn := nil;
+  FBuf := '';
+  FBufPos := 1;
+  FAuthPending := False;
+  FHardError := '';
+  FErrorCode := 0;
+  FSessionId := '';
+  FCursor := 0;
+  FOutstanding := False;
+end;
+
+destructor TUdsStreamClient.Destroy;
+begin
+  Close;
+  inherited Destroy;
+end;
+
+function TUdsStreamClient.IsOpen: Boolean;
+begin
+  Result := FConn <> nil;
+end;
+
+procedure TUdsStreamClient.Close;
+begin
+  if FConn <> nil then
+  begin
+    UdsClose(FConn);
+    FConn := nil;
+  end;
+  FBuf := '';
+  FBufPos := 1;
+  FAuthPending := False;
+  FOutstanding := False;
+end;
+
+{ 单飞续挂：服务端是请求/应答面（不做推送），故每消费一拍回复后按最新
+  cursor 再挂下一拍；不续挂则首帧后永远静默（心跳/新事件都收不到）。 }
+function TUdsStreamClient.SendNext: Boolean;
+var
+  LReq: string;
+begin
+  Result := False;
+  if FConn = nil then
+    Exit;
+  LReq := EncodeJsonRpcMessage(MakeJsonRpcRequest('tui-stream',
+    kEventStreamMethod, EventStreamParamsJson(FSessionId, FCursor, 0)));
+  try
+    UdsWriteAll(FConn, FramePayload(LReq));
+    FOutstanding := True;
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      FOutstanding := False;
+      Close;
+      Result := False;
+    end;
+  end;
+end;
+
+function TUdsStreamClient.Open(const ASockPath, AToken, ASessionId: string;
+  ACursor: Int64): Boolean;
+var
+  LReq: string;
+begin
+  Close;
+  FHardError := '';
+  FErrorCode := 0;
+  FSessionId := ASessionId;
+  FCursor := ACursor;
+  FConn := UdsDial(ASockPath, kUdsStreamReadTimeoutMs);
+  if FConn = nil then
+    Exit(False); { 缺席/拒连：调用方回退本地，不记错 }
+  try
+    { pipeline：auth 与首请求连发，省一次往返；响应按序消费。 }
+    if Trim(AToken) <> '' then
+    begin
+      UdsWriteAll(FConn, FramePayload(ClientAuth('uds-auth', Trim(AToken))));
+      FAuthPending := True;
+    end;
+    LReq := EncodeJsonRpcMessage(MakeJsonRpcRequest('tui-stream',
+      kEventStreamMethod, EventStreamParamsJson(ASessionId, ACursor, 0)));
+    UdsWriteAll(FConn, FramePayload(LReq));
+    FOutstanding := True;
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      FHardError := 'uds: ' + E.ClassName + ': ' + E.Message;
+      FErrorCode := JSONRPC_INTERNAL_ERROR;
+      Close;
+      Result := False;
+    end;
+  end;
+end;
+
+function TUdsStreamClient.Poll(out AReplyJson, AErr: string): TUdsStreamState;
+var
+  LPayload: string;
+  LFatal: Boolean;
+  LRep: TEventStreamReply;
+  LRt: ITcpStreamRuntime;
+  LR: TTcpStreamIOResult;
+  LN: SizeUInt;
+  LRem: Integer;
+  D: TJsonRpcDecodeResult;
+begin
+  AReplyJson := '';
+  AErr := '';
+  if FConn = nil then
+    Exit(ussClosed);
+  if FHardError <> '' then
+  begin
+    AErr := FHardError;
+    Exit(ussHardError);
+  end;
+  { 续挂：上拍回复已消费（无在飞请求）即按最新 cursor 再挂一拍。 }
+  if (not FOutstanding) and (not SendNext) then
+    Exit(ussClosed);
+  { 每拍重臂读限时（deadline 是绝对时刻，非滑动窗；不重臂即把健康空闲
+    当成 tsiorTimeout 死链）。 }
+  try
+    FConn.SetReadDeadline(TDeadline.After(
+      TDuration.FromMilliseconds(kUdsStreamReadTimeoutMs)));
+  except
+    on E: Exception do
+      ;
+  end;
+  repeat
+    if TryReadFrame(FBuf, FBufPos, LPayload, LFatal) then
+    begin
+      if LFatal then
+      begin
+        FHardError := 'uds: bad frame';
+        FErrorCode := JSONRPC_INTERNAL_ERROR;
+        AErr := FHardError;
+        Exit(ussHardError);
+      end;
+      D := DecodeJsonRpcMessage(LPayload);
+      if D.Ok and (D.Msg.Kind in [rkResult, rkError]) then
+      begin
+        if FAuthPending then
+        begin
+          FAuthPending := False;
+          if D.Msg.Kind = rkError then
+          begin
+            { auth 错即判死：token 陈旧/错配，禁回退本地（与 UdsTransact
+              的 fail-fast 同源）。 }
+            FHardError := D.Msg.Error.Message;
+            FErrorCode := D.Msg.Error.Code;
+            AErr := FHardError;
+            Exit(ussHardError);
+          end;
+          Continue;
+        end;
+        { 服务端错（会话不存在/参数不合）即判死：与 auth 同口径，禁回退。 }
+        if D.Msg.Kind = rkError then
+        begin
+          FHardError := D.Msg.Error.Message;
+          FErrorCode := D.Msg.Error.Code;
+          AErr := FHardError;
+          FOutstanding := False;
+          Exit(ussHardError);
+        end;
+        { 只交付 result 体（驱动侧按流回复解）；记 cursor 供下一拍续挂。 }
+        if not ParseEventStreamReply(D.Msg.Result, LRep) then
+        begin
+          FHardError := 'uds: bad event stream reply';
+          FErrorCode := JSONRPC_INTERNAL_ERROR;
+          AErr := FHardError;
+          FOutstanding := False;
+          Exit(ussHardError);
+        end;
+        FCursor := LRep.Cursor;
+        FOutstanding := False;
+        AReplyJson := D.Msg.Result;
+        Exit(ussFrame);
+      end;
+      Continue; { 通知/事件帧跳过（stream 是独立读面） }
+    end;
+    if LFatal then
+    begin
+      FHardError := 'uds: bad frame';
+      FErrorCode := JSONRPC_INTERNAL_ERROR;
+      AErr := FHardError;
+      Exit(ussHardError);
+    end;
+    { 精确扩展：只留未消费段 + 新读入（同 UdsRecvResponse）。 }
+    FBuf := Copy(FBuf, FBufPos, Length(FBuf) - FBufPos + 1);
+    FBufPos := 1;
+    LRem := Length(FBuf);
+    SetLength(FBuf, LRem + kUdsReadChunk);
+    LRt := nil;
+    try
+      FConn.QueryInterface(ITcpStreamRuntime, LRt);
+    except
+      LRt := nil;
+    end;
+    if LRt = nil then
+    begin
+      SetLength(FBuf, LRem);
+      Exit(ussClosed);
+    end;
+    try
+      LR := LRt.TryRead(FBuf[LRem + 1], kUdsReadChunk, LN);
+    except
+      on E: Exception do
+      begin
+        SetLength(FBuf, LRem);
+        Exit(ussClosed);
+      end;
+    end;
+    case LR of
+      tsiorOk:
+        begin
+          if LN = 0 then
+          begin
+            SetLength(FBuf, LRem);
+            Exit(ussClosed);
+          end;
+          SetLength(FBuf, LRem + Integer(LN));
+        end;
+      tsiorWouldBlock:
+        begin
+          SetLength(FBuf, LRem);
+          Exit(ussIdle);
+        end;
+    else
+      SetLength(FBuf, LRem);
+      Exit(ussClosed);
+    end;
+  until False;
 end;
 
 end.

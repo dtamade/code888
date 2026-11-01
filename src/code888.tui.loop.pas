@@ -25,6 +25,7 @@ uses
   code888.tui.app.status,
   code888.tui.port,
   code888.tui.loop.services,
+  code888.tui.udssnap,
   code888.session,
   code888.version;
 
@@ -102,6 +103,10 @@ type
     FFollowAddr: string;
     FFollowPort: UInt16;
     FFollowTcp: Boolean;
+    { P2-161 W4 事件流驱动（长连接单帧非阻塞；与短连接组正交：
+      短连接管列表/周期快照，本驱动管事件 + cursor 续传 + 去重）。
+      生命周期归 loop（析构释放）；门测可经 SetEventStreamForTest 换装。 }
+    FStream: TTuiEventStreamDriver;
     { E3-T3 高亮泵观测面（整数计数，无分配；门测/探针断言用）。 }
     FPumpTicks: Integer;
     FPumpLinesAdvanced: Integer;
@@ -221,10 +226,13 @@ type
       TCP 在场时四分支/pump 走 TCP 臂，UDS 字段保持本地空串）。 }
     procedure SetUdsLink(const ASockPath, AToken: string);
     procedure SetFollowTcp(const AAddr: string; APort: UInt16);
+    { P2-161 W4 事件流驱动注入缝（门测直驱真 loop 泵；所有权移交 loop，
+      析构释放。不注入即生产传输 `TUdsStreamTransport`）。 }
+    procedure SetEventStreamForTest(AStream: TTuiEventStreamDriver);
     { D-UDS-L1 跟随轮询节流泵（OnTick 调用；到点才拨一次短连接组，
-      经 FPump.PumpUdsFollow 进 surfaces；cursor 续传接入点见 ROADMAP
-      P2-161（长连接事件流，口径见 TUI CONTRACT §40.1）——当前按现绑
-      会话 id 声明，无断线续传）。 }
+      经 FPump.PumpUdsFollow 进 surfaces）。P2-161 W4 起：同一 tick 先驱
+      事件流长连接（TUI CONTRACT §58），短连接腿降为列表 + 周期快照刷新；
+      事件流在场（已连或硬错闩）时跟随/错行归事件流，短腿只刷快照。 }
     procedure PumpUdsLink;
     { 只读探针（单测直驱用；空串 = 未注入即 --local）。 }
     function UdsSockForTest: string;
@@ -271,9 +279,6 @@ uses
   nextpas.core.text.strings,
   { E3-T3 泵拍内预算计时（单调时钟；只读时钟面，无分配）。 }
   nextpas.core.time.base,
-  { 体-only：UDS 跟随链路节流判据（装配顶聚合允许全向；server 接触不出
-    udssnap，D2-TUI-SERVER-USES 守卫）。 }
-  code888.tui.udssnap,
   { E2-T1 高亮泵生产/消费边（队列 + 任务记录类型与纯函数单源，
     本单元不复制队列实现；消费侧 token 映射单源在 render.TuiEditorLineTokens）。 }
   code888.tui.editor.highlight,
@@ -355,6 +360,7 @@ begin
   FFold := TLoopFoldSync.Create;
   FPump := TLoopStatePump.Create;
   FSaveJob := TLoopSaveJob.Create;
+  FStream := TTuiEventStreamDriver.Create(TUdsStreamTransport.Create);
   ResetPumpStats;
   FStartupMs := 0;
   FStartupKeyDone := False;
@@ -424,6 +430,7 @@ begin
   FFold := TLoopFoldSync.Create;
   FPump := TLoopStatePump.Create;
   FSaveJob := TLoopSaveJob.Create;
+  FStream := TTuiEventStreamDriver.Create(TUdsStreamTransport.Create);
   ResetPumpStats;
   FStartupMs := 0;
   FStartupKeyDone := False;
@@ -450,6 +457,18 @@ begin
   FUdsSock := ASockPath;
   FUdsToken := AToken;
   FUdsLastPollMs := 0;
+  { P2-161 W4：换链路即丢旧链路的 cursor/去重/硬错态（首帧重取快照）。 }
+  if FStream <> nil then
+    FStream.Reset;
+end;
+
+{ P2-161 W4 事件流驱动注入缝（见接口注；所有权移交 loop）。 }
+procedure TuiAppLoop.SetEventStreamForTest(AStream: TTuiEventStreamDriver);
+begin
+  if FStream = AStream then
+    Exit;
+  FStream.Free;
+  FStream := AStream;
 end;
 
 { P2-30 TCP 臂注入实现（见接口注；与 SetUdsLink 正交）。 }
@@ -475,6 +494,9 @@ procedure TuiAppLoop.PumpUdsLink;
 var
   LNowMs: QWord;
   LSessId: string;
+  LUpd: TTuiStreamUpdate;
+  LNeed: Boolean;
+  I: Integer;
 begin
   if FSession = nil then
     Exit;
@@ -492,14 +514,52 @@ begin
       FUdsToken, LSessId) then
       FCache.RequestRedraw;
   end;
+  LSessId := FSession.State.Status.SessionId;
+  { P2-161 W4 事件流长连接（单帧非阻塞；与短连接组正交——短连接管列表 +
+    周期快照，本臂管事件 + cursor 续传）。驱动自带退避/心跳/去重，
+    空 sock 即本地零噪音。 }
+  if (FStream <> nil) and
+     FStream.Poll(ElapsedMs, FUdsSock, FUdsToken, LSessId, LUpd) then
+  begin
+    LNeed := LUpd.Changed;
+    case LUpd.Route of
+      urDaemon:
+        begin
+          if FSession.UdsError <> '' then
+            FSession.ClearUdsError;
+          { 快照与短连接快照同形：同一投影缝（幂等，双源不打架）。 }
+          if LUpd.HasSnapshot and
+             LoopFollowQueueApply(FSession, LUpd.SnapshotJson) then
+            LNeed := True;
+          { 对端取消事件：与快照 `cancel{cancelled}` 同一 latch 写点。 }
+          for I := 0 to High(LUpd.Events) do
+            if LUpd.Events[I].Kind = 'turn-cancelled' then
+              FSession.NotePeerCancel;
+        end;
+      urHardError:
+        { 硬错禁回退：错行常显（不降级本地）。 }
+        FSession.SetUdsError(LUpd.Err);
+      urLocal:
+        begin
+          if FSession.UdsError <> '' then
+            FSession.ClearUdsError;
+          if LoopFollowClear(FSession) then
+            LNeed := True;
+        end;
+    end;
+    if LNeed then
+      FCache.RequestRedraw;
+  end;
   if Trim(FUdsSock) = '' then
     Exit;
   LNowMs := ElapsedMs;
   if not TuiUdsPollDue(FUdsLastPollMs, LNowMs) then
     Exit;
   FUdsLastPollMs := LNowMs;
-  LSessId := FSession.State.Status.SessionId;
-  if FPump.PumpUdsFollow(FSession, FUdsSock, FUdsToken, LSessId) then
+  { 事件流在场（已连或硬错闩）即跟随/错行单源：短连接腿只做快照刷新，
+    防 5s 短拨在断线窗口把长连接刚写的排队/错行冲掉。 }
+  if FPump.PumpUdsFollow(FSession, FUdsSock, FUdsToken, LSessId,
+    (FStream <> nil) and (FStream.IsOpen or (FStream.HardError <> ''))) then
     FCache.RequestRedraw;
 end;
 
@@ -524,6 +584,7 @@ begin
   FLinks.Free;
   FCache.Free;
   FSaveJob.Free;
+  FStream.Free;
   inherited Destroy;
 end;
 

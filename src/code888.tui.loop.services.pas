@@ -162,8 +162,11 @@ type
       口径：daemon 清错行 + 快照 queue/stale/对端取消投影（P2-36/P2-37），
       硬错置错行禁回退，本地静默清错行 + 清排队/stale（无远端即无排队，
       双 cancel latch 正交不动）；返回是否需重渲）。 }
+    { AStreamOwns = 事件流长连接在场（已连或硬错闩）：跟随与错行归事件流，
+      本泵只做快照刷新（urDaemon 臂照常投影 queue/stale）；本地臂不本地清零、
+      硬错臂不写错行（防 5s 短拨把长连接刚写的态/错行冲掉，续传语义单源）。 }
     function PumpUdsFollow(ASession: TuiSession; const ASockPath, AToken,
-      ASessionId: string): Boolean;
+      ASessionId: string; AStreamOwns: Boolean = False): Boolean;
     { P2-30 TCP 臂跟随轮询泵（与 PumpUdsFollow 同口径，唯传输为 TCP；
       AHasTcp=False 即本地零噪音（泵内判，不抛）；拒连即硬错禁回退；
       P2-36 queue/stale 投影与 UDS 同形）。 }
@@ -1184,9 +1187,12 @@ end;
   （空路径即 --local，静默清错行 + 清排队/stale 无操作）。
   P2-36：daemon 臂经 `LoopFollowQueueApply` 投影快照 queue/stale
   （无快照即 `LoopFollowClear` 清零）；本地臂经 `LoopFollowClear`
-  （无远端即无排队）；硬错不动排队（无有效快照 fail-closed）。 }
+  （无远端即无排队）；硬错不动排队（无有效快照 fail-closed）。
+  P2-161 W4：AStreamOwns 即跟随/错行归事件流，本泵退化为快照刷新腿
+  （见接口注）。 }
 function TLoopStatePump.PumpUdsFollow(ASession: TuiSession;
-  const ASockPath, AToken, ASessionId: string): Boolean;
+  const ASockPath, AToken, ASessionId: string;
+  AStreamOwns: Boolean): Boolean;
 var
   LList, LSnap, LErr: string;
   R: TUdsSnapRoute;
@@ -1196,6 +1202,8 @@ begin
     Exit;
   if Trim(ASockPath) = '' then
   begin
+    if AStreamOwns then
+      Exit;
     if ASession.UdsError <> '' then
     begin
       ASession.ClearUdsError;
@@ -1209,25 +1217,27 @@ begin
   case R of
     urDaemon:
       begin
-        if ASession.UdsError <> '' then
+        if (not AStreamOwns) and (ASession.UdsError <> '') then
         begin
           ASession.ClearUdsError;
           Result := True;
         end;
         if Trim(LSnap) = '' then
         begin
-          if LoopFollowClear(ASession) then
+          if (not AStreamOwns) and LoopFollowClear(ASession) then
             Result := True;
         end
         else if LoopFollowQueueApply(ASession, LSnap) then
           Result := True;
       end;
     urHardError:
+      if not AStreamOwns then
       begin
         ASession.SetUdsError(LErr);
         Result := True;
       end;
     urLocal:
+      if not AStreamOwns then
       begin
         if ASession.UdsError <> '' then
         begin

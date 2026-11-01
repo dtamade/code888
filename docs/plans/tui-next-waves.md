@@ -1,7 +1,7 @@
 # TUI 四方向分波计划（2026-10-30 起）
 
-> 状态：**W1、W2、W3 已完成并合入 main（全门绿）**；**W5/W6 自 2026-11-01 起由
-> `docs/tui/remediation.md` T5.1/T5.2 承接，不再单独排期**。排期单源 = 本文件；条目定义：P2-161/165/166 见
+> 状态：**W1、W2、W3 已完成并合入 main（全门绿）；W4 已完成（分支待合入）**；
+> **W5/W6 自 2026-11-01 起由 `docs/tui/remediation.md` T5.1/T5.2 承接，不再单独排期**。排期单源 = 本文件；条目定义：P2-161/165/166 见
 > `docs/plans/ROADMAP.md` §3「P2 回收立项」，E6 为本轮新立项。
 > 节奏：一次一刀；每刀独立 worktree、独立验收；app-only 先行，core 相关后置。
 > 合并：每波全门绿后提交分支，**合并 main 待用户统一确认**（可一次批准多波）。
@@ -163,6 +163,29 @@ follow）；协议向后兼容（旧客户端忽略新帧）；cursor 单调 + �
 **门测**：协议编解码纯面；真 UDS 夹具（断开→续传→不重投）；空闲帧计数；
 缺席回退；硬错不降级；`test-server`/`test-loop` 扩展。
 
+**落地（2026-11-01，R883，分支 `feat/tui-uds-stream-w4-20261101`）**
+
+- server：新增 `code888.server.eventhub`（进程级 `TEventHub`：256 条/会话、
+  32 会话 LRU、64 KiB 载荷帽、seq 从 1）+ `code888.server.eventstream`
+  （`code888/event/stream` 编解码）；`agent` 增方法面与首帧快照/续传/心跳；
+  `daemon` 在 accept 循环建 hub 并贯穿连接；`schema` 32→33。
+  cursor 语义：≤0 首帧快照；环内回放全 `isReplay`；== 尾心跳；
+  \> 尾或低于最老 → `reset` + 快照；无 hub → `cursor=0` + 快照。
+- 传输：server 为请求/响应模型，客户端 `TUdsStreamClient` 采**单飞续挂**
+  （每拍消费完按最新 cursor 再请求一次）；只回 result 体；服务端 `error`
+  判硬错（与 auth 同口径，禁回退）；`SetReadDeadline` 每拍重挂绝对时刻。
+- tui：`udssnap` 增 `TTuiStreamEvent`/`TTuiStreamUpdate`/TUI 侧
+  `TTuiStreamState` + 抽象传输缝 `TTuiStreamTransport`（生产
+  `TUdsStreamTransport` 包 server 客户端）+ `TTuiEventStreamDriver`
+  （退避 250→5000ms、活跃 100ms / 空闲 1000ms、心跳窗 15s、seq 去重、
+  快照锚、硬错闩、换链路复位）。`loop` 同 tick 先流后短连接；
+  `PumpUdsFollow` 增 `AStreamOwns`：流在场时短腿只刷快照，不冲排队/错行。
+- 证据：`test_agent` 149、`test_loop` 125（驱动 10 条 + 接线 1 条 +
+  `AStreamOwns` 组）、`test_daemon` 85（真 daemon 真 UDS wire：首帧/续传/
+  心跳/reset/未知会话）；静态与收尾门见 `progress.md` R883。
+- 契约：server CONTRACT §9.40（协议/语义表/不变量）、tui CONTRACT §58
+  （类型/状态机/归属/不变量）。
+
 ## 6. W5 — E6-B 多光标（core 先行）
 
 > **2026-11-01 起**：本波由 `docs/tui/remediation.md` T5.1 承接；本文件保留原始
@@ -215,6 +238,6 @@ app 折叠控制面（gutter/键/持久化文件）。渲染热路径仍走 `TRo
 | W1 | P2-165 主题选择器 | 完成（main `b0ae8e02`） | R879 | `feat/tui-theme-picker-landing-20261030` |
 | W2 | P2-166 会话 roster | 完成（main `03739452`） | R880 | `feat/tui-session-roster-w2-20261030` |
 | W3 | E6-A snippet + 自动配对 | 完成（main `b5e13594`） | R881 | `feat/tui-editor-snippet-w3-20261031` |
-| W4 | P2-161 UDS 长连接 | 未开始 | — | — |
+| W4 | P2-161 UDS 长连接 | 完成（分支待合入） | R883 | `feat/tui-uds-stream-w4-20261101` |
 | W5 | E6-B 多光标（core） | 并入编辑器整改 T5.1 | — | 见 `docs/tui/remediation.md` |
 | W6 | E6-C 折叠（core） | 并入编辑器整改 T5.2 | — | 见 `docs/tui/remediation.md` |

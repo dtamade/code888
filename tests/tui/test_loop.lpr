@@ -5296,6 +5296,254 @@ begin
     'empty fails closed');
 end;
 
+type
+  { P2-161 W4：脚本化假事件流传输（零 IO；驱动状态机门测）。
+    Open/Poll/Close 与生产 TUdsStreamTransport 同语义，帧序列由测试给定。 }
+  TFakeStreamTransport = class(TTuiStreamTransport)
+  private
+    FScript: array of string;
+    FStates: array of TTuiStreamState;
+    FErrs: array of string;
+    FPos: Integer;
+  public
+    OpenOk: Boolean;
+    OpenErr: string;
+    OpenCalls: Integer;
+    CloseCalls: Integer;
+    LastOpenCursor: Int64;
+    LastOpenSession: string;
+    constructor Create;
+    procedure AddFrame(const AJson: string);
+    procedure AddState(AState: TTuiStreamState; const AErr: string = '');
+    function Open(const ASockPath, AToken, ASessionId: string;
+      ACursor: Int64): Boolean; override;
+    function Poll(out AReplyJson, AErr: string): TTuiStreamState; override;
+    procedure Close; override;
+    function LastError: string; override;
+  end;
+
+constructor TFakeStreamTransport.Create;
+begin
+  inherited Create;
+  OpenOk := True;
+  OpenErr := '';
+  FPos := 0;
+end;
+
+procedure TFakeStreamTransport.AddFrame(const AJson: string);
+var
+  N: Integer;
+begin
+  N := Length(FScript);
+  SetLength(FScript, N + 1);
+  SetLength(FStates, N + 1);
+  SetLength(FErrs, N + 1);
+  FScript[N] := AJson;
+  FStates[N] := tssFrame;
+  FErrs[N] := '';
+end;
+
+procedure TFakeStreamTransport.AddState(AState: TTuiStreamState;
+  const AErr: string);
+var
+  N: Integer;
+begin
+  N := Length(FScript);
+  SetLength(FScript, N + 1);
+  SetLength(FStates, N + 1);
+  SetLength(FErrs, N + 1);
+  FScript[N] := '';
+  FStates[N] := AState;
+  FErrs[N] := AErr;
+end;
+
+function TFakeStreamTransport.Open(const ASockPath, AToken, ASessionId: string;
+  ACursor: Int64): Boolean;
+begin
+  Inc(OpenCalls);
+  LastOpenCursor := ACursor;
+  LastOpenSession := ASessionId;
+  Result := OpenOk;
+end;
+
+function TFakeStreamTransport.Poll(out AReplyJson,
+  AErr: string): TTuiStreamState;
+begin
+  AReplyJson := '';
+  AErr := '';
+  if FPos > High(FStates) then
+    Exit(tssIdle);
+  Result := FStates[FPos];
+  AReplyJson := FScript[FPos];
+  AErr := FErrs[FPos];
+  Inc(FPos);
+end;
+
+procedure TFakeStreamTransport.Close;
+begin
+  Inc(CloseCalls);
+end;
+
+function TFakeStreamTransport.LastError: string;
+begin
+  Result := OpenErr;
+end;
+
+{ P2-161 W4 事件流驱动状态机（假传输；零 daemon）：
+  缺席→本地、退避重拨、首帧快照锚边界、心跳不重绘、seq 去重、
+  断线静默重连 + cursor 续传、硬错粘滞、换会话重置、心跳超时重连。 }
+procedure TestEventStreamDriver;
+var
+  FT: TFakeStreamTransport;
+  D: TTuiEventStreamDriver;
+  U: TTuiStreamUpdate;
+begin
+  FT := TFakeStreamTransport.Create;
+  D := TTuiEventStreamDriver.Create(FT, False);
+  try
+    { 空 sock / 空会话 id：本地静默，零拨号（防未绑会话 -32602 刷屏） }
+    CheckFalse(D.Poll(0, '', '', 's1', U), 'stream empty sock silent');
+    CheckTrue(U.Route = urLocal, 'stream empty sock local');
+    CheckEqual(0, FT.OpenCalls, 'stream empty sock no dial');
+    CheckFalse(D.Poll(0, '/x.sock', '', '', U), 'stream empty session silent');
+    CheckEqual(0, FT.OpenCalls, 'stream empty session no dial');
+
+    { 缺席：拨号失败 → 本地；退避窗内不重拨，窗外重拨 }
+    FT.OpenOk := False;
+    CheckFalse(D.Poll(100, '/x.sock', '', 's1', U), 'stream absent silent');
+    CheckTrue(U.Route = urLocal, 'stream absent local');
+    CheckEqual(1, FT.OpenCalls, 'stream absent dialed once');
+    CheckFalse(D.Poll(200, '/x.sock', '', 's1', U), 'stream backoff silent');
+    CheckEqual(1, FT.OpenCalls, 'stream backoff no redial');
+    CheckFalse(D.Poll(360, '/x.sock', '', 's1', U), 'stream retry window');
+    CheckEqual(2, FT.OpenCalls, 'stream backoff redial');
+
+    { 连上：首帧快照 → cursor 边界，Changed，零 cursor 起 }
+    FT.OpenOk := True;
+    FT.AddFrame('{"cursor":1,"reset":false,"heartbeat":false,"tsMs":1,' +
+      '"snapshot":{"id":"s1","queue":{"position":1,"waitMs":10}}}');
+    CheckTrue(D.Poll(1000, '/x.sock', '', 's1', U), 'stream snapshot changed');
+    CheckTrue(U.Route = urDaemon, 'stream snapshot daemon');
+    CheckTrue(U.HasSnapshot, 'stream snapshot present');
+    CheckEqual(Int64(1), U.Cursor, 'stream snapshot cursor');
+    CheckEqual(Int64(1), D.Cursor, 'stream driver cursor');
+    CheckEqual(Int64(0), FT.LastOpenCursor, 'stream first open cursor zero');
+
+    { 心跳帧：不重绘 }
+    FT.AddFrame('{"cursor":1,"reset":false,"heartbeat":true,"tsMs":2}');
+    CheckFalse(D.Poll(1200, '/x.sock', '', 's1', U),
+      'stream heartbeat no redraw');
+
+    { 事件 seq 2：交付 }
+    FT.AddFrame('{"cursor":2,"reset":false,"heartbeat":false,"tsMs":3,' +
+      '"events":[{"seq":2,"kind":"turn-cancelled","payload":{"by":"x"},' +
+      '"isReplay":false}]}');
+    CheckTrue(D.Poll(2300, '/x.sock', '', 's1', U), 'stream event changed');
+    CheckEqual(1, Length(U.Events), 'stream event delivered');
+    CheckEqual('turn-cancelled', U.Events[0].Kind, 'stream event kind');
+    CheckEqual(Int64(2), U.Cursor, 'stream event cursor');
+
+    { 重投同 seq（isReplay）：去重不交付 }
+    FT.AddFrame('{"cursor":2,"reset":false,"heartbeat":false,"tsMs":4,' +
+      '"events":[{"seq":2,"kind":"turn-cancelled","isReplay":true}]}');
+    CheckFalse(D.Poll(2400, '/x.sock', '', 's1', U), 'stream replay deduped');
+
+    { 断线：静默不降级；重连带 cursor 续传 }
+    FT.AddState(tssClosed);
+    CheckFalse(D.Poll(2500, '/x.sock', '', 's1', U), 'stream closed silent');
+    CheckFalse(D.IsOpen, 'stream closed dropped');
+    CheckFalse(D.Poll(3000, '/x.sock', '', 's1', U), 'stream reconnect silent');
+    CheckEqual(Int64(2), FT.LastOpenCursor, 'stream reconnect resumes cursor');
+
+    { 续传回放 seq 3：只交付新事件 }
+    FT.AddFrame('{"cursor":3,"reset":false,"heartbeat":false,"tsMs":5,' +
+      '"events":[{"seq":3,"kind":"session-start","isReplay":true}]}');
+    CheckTrue(D.Poll(4100, '/x.sock', '', 's1', U), 'stream resume delivers');
+    CheckEqual(Int64(3), U.Events[0].Seq, 'stream resume seq');
+
+    { 硬错：报一次、粘滞、禁回退、不重拨 }
+    FT.AddState(tssHardError, 'uds: bad frame');
+    CheckTrue(D.Poll(4300, '/x.sock', '', 's1', U), 'stream hard reported');
+    CheckTrue(U.Route = urHardError, 'stream hard route');
+    CheckEqual('uds: bad frame', U.Err, 'stream hard message');
+    CheckFalse(D.Poll(4900, '/x.sock', '', 's1', U), 'stream hard latched');
+    CheckTrue(U.Route = urHardError, 'stream hard stays');
+    CheckEqual(4, FT.OpenCalls, 'stream hard no redial');
+
+    { 换会话：重置 cursor/去重，重连从 0 起 }
+    CheckFalse(D.Poll(5100, '/x.sock', '', 's2', U), 'stream switch silent');
+    CheckEqual('s2', FT.LastOpenSession, 'stream switch session');
+    CheckEqual(Int64(0), FT.LastOpenCursor, 'stream switch cursor reset');
+
+    { 心跳超时（15s 无帧）：静默丢链重连 }
+    CheckTrue(D.IsOpen, 'stream open before heartbeat timeout');
+    CheckFalse(D.Poll(21100, '/x.sock', '', 's2', U),
+      'stream heartbeat timeout silent');
+    CheckFalse(D.IsOpen, 'stream heartbeat timeout dropped');
+
+    D.Reset;
+    CheckEqual(Int64(0), D.Cursor, 'stream reset cursor');
+    CheckEqual('', D.HardError, 'stream reset hard error');
+  finally
+    D.Free;
+    FT.Free;
+  end;
+end;
+
+{ P2-161 W4 loop 接线（真 loop + 假传输）：快照经投影缝进会话状态；
+  硬错置错行且不降级；复位后 daemon 成功清错行。 }
+procedure TestLoopEventStreamWiring;
+var
+  Sess: TuiSession;
+  Snap: TSessionSnapshot;
+  SInfo: TTuiStatusInfo;
+  Lp: TuiAppLoop;
+  Th: TTuiTheme;
+  FT: TFakeStreamTransport;
+  D: TTuiEventStreamDriver;
+begin
+  Sess := MakeLoopSession;
+  FillLoopSnapWithMsg(Snap, 's');
+  Sess.SetSnapshot(Snap);
+  SInfo := Default(TTuiStatusInfo);
+  SInfo.SessionId := 's';
+  Sess.UpdateStatus(SInfo);
+  Th := TuiThemeBuild(ttGrokNight);
+  FT := TFakeStreamTransport.Create;
+  D := TTuiEventStreamDriver.Create(FT, False);
+  Lp := TuiAppLoop.CreateWithPorts(Sess, nil, nil, nil, nil, nil, Th);
+  try
+    { 快照 → 会话排队写点（与短连接组同一投影缝） }
+    FT.AddFrame('{"cursor":1,"reset":false,"heartbeat":false,"tsMs":1,' +
+      '"snapshot":{"id":"s","messages":1,"events":1,"state":"Idle",' +
+      '"queue":{"position":2,"waitMs":400,"canCancel":true,"order":1},' +
+      '"cancel":{"cancelled":false,"by":""},"stale":false}}');
+    Lp.SetEventStreamForTest(D);
+    Lp.SetUdsLink('/x.sock', 'tok');
+    Lp.PumpUdsLink;
+    CheckTrue(Pos('排队 #2', Sess.StatusLinePreview) > 0,
+      'stream snapshot projects queue');
+
+    { 硬错 → 错行（禁回退本地） }
+    FT.AddState(tssHardError, 'uds: daemon: boom (code -32603)');
+    Lp.SetUdsLink('/x.sock', 'tok');
+    Lp.PumpUdsLink;
+    CheckTrue(Sess.UdsError <> '', 'stream hard sets uds error');
+    CheckTrue(Pos('boom', Sess.UdsError) > 0, 'stream hard message kept');
+
+    { 复位后 daemon 快照 → 清错行 }
+    FT.AddFrame('{"cursor":3,"reset":false,"heartbeat":false,"tsMs":9,' +
+      '"snapshot":{"id":"s","messages":1,"events":1,"state":"Idle"}}');
+    Lp.SetUdsLink('/x.sock', 'tok');
+    Lp.PumpUdsLink;
+    CheckEqual('', Sess.UdsError, 'stream daemon clears uds error');
+  finally
+    Lp.Free;
+    FT.Free;
+    Sess.Free;
+  end;
+end;
+
 { P2-36 跟随 queue 应用缝（快照 queue/stale → 会话写点；只读投影比对，
   变化即 True；nil/空帧/坏帧即 False 不触会话；idle 形即清排队；
   对端 cancel 归因无会话槽位不消费。） }
@@ -5385,6 +5633,24 @@ begin
         'tcp local queue cleared');
       CheckFalse(Pump.PumpTcpFollow(Sess, '', 0, False, '', ''),
         'clean local no redraw');
+      { P2-161 W4：事件流在场（已连/硬错闩）→ 本泵只做快照刷新腿，
+        本地臂不本地清零、不写/清错行（5s 短拨不得冲掉长连接态）。 }
+      Sess.SetFollowQueue(4, 1200);
+      Sess.SetUdsError('stream owns');
+      CheckFalse(Pump.PumpUdsFollow(Sess, '/tmp/c888-no-such.sock', '', '',
+        True), 'stream owns local silent');
+      CheckTrue(Pos('排队 #4', Sess.StatusLinePreview) > 0,
+        'stream owns keeps queue');
+      CheckEqual('stream owns', Sess.UdsError, 'stream owns keeps error');
+      CheckFalse(Pump.PumpUdsFollow(Sess, '', '', '', True),
+        'stream owns empty sock silent');
+      CheckTrue(Pos('排队 #4', Sess.StatusLinePreview) > 0,
+        'stream owns empty sock keeps queue');
+      CheckTrue(Pump.PumpUdsFollow(Sess, '/tmp/c888-no-such.sock', '', ''),
+        'local without stream clears');
+      CheckTrue(Pos('排队', Sess.StatusLinePreview) = 0,
+        'local without stream queue cleared');
+      CheckEqual('', Sess.UdsError, 'local without stream error cleared');
     finally
       Sess.Free;
     end;
@@ -5804,6 +6070,8 @@ begin
   T.Test('d uds pollfollow absent', @TestDUdsPollFollowAbsent);
   T.Test('d uds follow queue parse (H S5)', @TestDUdsParseFollowQueue);
   T.Test('follow queue apply (P2-36)', @TestFollowQueueApply);
+  T.Test('event stream driver (P2-161 W4)', @TestEventStreamDriver);
+  T.Test('event stream loop wiring (P2-161 W4)', @TestLoopEventStreamWiring);
   T.Test('follow pump queue clear (P2-36)', @TestFollowPumpQueueClear);
   T.Test('follow peer cancel (P2-37)', @TestFollowPeerCancel);
   T.Test('d uds loop link absent', @TestDUdsLoopLinkAbsent);
