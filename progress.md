@@ -13259,3 +13259,28 @@
   - 全量 73 套件 **3448/0/6** 沿用同提交树证据（ff 合并树逐字节一致，未重复跑）。
 - 结论：P0 八件全落；无 RTL、无 core 改动、无新增线程/轮询。分支 `feat/tui-editor-p0-20261101` 基于 main `752ede1e`，9 个提交（T0.1–T0.8 + 文档收编）。**已 ff 合入 main `9727598b`**（2026-11-02）。
 - 遗留：`[环境限制]` FPC AV（陈旧 ppu / 并发共享 `build/lib`；PERFORMANCE §4.3b）；P1 度量（T1.1–T1.7）未开始。
+
+## R885 — R883/R884 合入 main 与主树复验（2026-11-02）
+
+- 时间：开始 2026-11-02 03:05；结束 2026-11-02 05:05（CST）。
+- 目标：把 W4（P2-161 / R883）与 mermaid worker（P2-162 / R884）合入 main，并在主树完成 build / 静态门 / focused / 交互门 / 全量复验。
+- 合并：
+  - mermaid 分支 `git merge --ff-only`（`e00b4698`，14 文件 +1506/−39）。
+  - W4 分支 `git merge --no-ff`（`752ede1e`）；三处文档冲突按「双方保留」解：ROADMAP（P2-161 DONE R883 与 P2-162 DONE R884 + P2-162b 并链）、tui CONTRACT（§58 在前、§59 在后）、progress（R883 在前、R884 在后）。
+  - 编辑器会话随后把 R882 P0 合入 main（`9727598b` → `dfe50af3`，04:38）；本轮两条分支 tip（`5dd5a869` / `e00b4698`）均为 HEAD 祖先，§58/§59 未被他方改动。
+- 改动（本轮）：`docs/plans/ROADMAP.md` §8 补 R883 / R884 两条登记；本段台账。
+- 验证（主树，HEAD `dfe50af3`）：
+  - 构建：`make code888` **rc=0**。
+  - 静态门：`check-core` **PASS**（132 能力，missing 0）；`check-modules` **PASS**（edges=2847 registered=2847 unregistered=0 expired=0 dead=0）；`check-duplication` **rc=0**；`docs-check` **PASS**（33 suites、links OK）。
+  - focused：`test_mermaid_worker` **8/0/0**、`test_tui_mermaid` 39、`test_scrollback` 46、`test_agent` 149、`test_daemon` 85、`test_loop` **125/0/0**（负载 13 下连跑 3 次全绿）。
+  - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3448 通过 / 0 失败 / 6 跳过**（`ttest_entries=3455`；6 = `test_http` 的 6 条 gated reentry DEFERRED，需 `CODE888_TEST_HUB_URL` 等外部环境）。
+  - 交互门：`check-tui-snapshots` **59/59**；`check-tui-pty` **59/59**（负载 13–14）。
+  - 合并树 smoke：`./build/bin/code888 --mermaid-render-child --in … --out …` **rc=0**，产物 13 行。
+- 执行期订正与发现：
+  - **PTY 三条 picker 场景假红机理（定量）**：harness 捕获窗 = 0.5s 首拍 + 最多 4×250ms 重捕 = **1.5s**；同负载下探针实测 `fork_picker_probe` **2211ms**、`roster_probe` **6023ms** 才输出完四行 → 物理上不可能命中。手工 tmux 0.5s 捕获四行全出、rc=0；负载回落后整轮 **59/59**。判环境性，不改场景、不放松门限。
+  - **T-23 计时腿**：负载 15–18 时 best-of-21 仍 14–62ms 红；负载 13 时 125/0/0。该腿测 `Br.SelectModel`，两波改动均未触碰 `runtimeport`。判环境性。
+  - **FPC 坏 PPU（非源码问题）**：04:2x 编 `test_rpc` 报 `sync.channel.pas(22,14) No matching implementation … "SendTimeout(Pointer;const IsInvalid:System.Boolean;)"`——该签名在 core 源码不存在。净室编译（独立 `-FU`、同一 core 源）rc=0；同命令加 `-vt` 重跑 rc=0 且加载 fresh ppu。真因：另一 lane 在同一主树清空并重建 `build/lib`，与本轮编译并发（与其 R882 台账「清 build/lib 后重建」一致）。未改 core、未改门限；对方重建完成后恢复。
+  - 全量首轮在 T-23 处中止（48 套件 2399/1/0）；其余 25 套件按套件复跑 **1040/0/0**，负载回落后整轮重跑取到干净绿。两轮日志均在 `build/logs/`（`r885-main-full.log` / `r885-main-full2.log`）。
+- 结论：P2-161、P2-162 均已在 main；整合 HEAD 全门绿。无 RTL、无新增长驻线程、未触碰编辑器文件（`session*.pas` / `filestate` / `session.editor` / `test_session` / `test_editor` 零改动）。
+- 遗留：两条已合工作树 `uds-stream-w4`、`mermaid-worker-p2162` 待用户确认后清理；`P2-162b 成本估计 offload` 已立项（触发：实测同步渲染单帧 >100ms 的样例入库）。
+- 下一步：等确认清理已合工作树；按 ROADMAP 取下一刀。
