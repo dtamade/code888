@@ -13226,4 +13226,8 @@
   - 改动：`editor.find` 新增 `EditorFindAllEx(..., out ATruncated)`（恰好 10000 命中 = 未截断，>10000 才置位；通用回退同口径）；`TEditorFile` 持 `FFindTruncated`，`FindHitTruncated` 改读该精确位；`ReplaceAllOccurrences` 增 `out ATruncated` 并在截断时零改动返回 0；`BarReplaceAll` 置 `命中达上限，请缩小范围`。
   - 测试：`test_editor` 新增 `filestate replace truncation`（10001 拒改/零撤销步；恰好 10000 全替换）与 `editor page replace truncation`（页级提示 + 正文不变）；临时禁用截断闸复跑红在两条断言，恢复后绿。
   - 验证：`test_editor` **78/0/0**。
-- 下一步：T0.5 修饰键判定表与 redo。
+- T0.5（DONE，2026-11-01）：修饰键判定表与 redo。
+  - 改动：`TEditorFile.KeyOp` 的 Ctrl 分支把 Shift 纳入判定——`Ctrl+Shift+Z` 显式 `Redo`（core 也认 Shift，app 侧钉住语义）；新增 `Ctrl+W` = `DeleteWordBackward`、`Ctrl+U` = `EditRange(行首→caret)`，均单撤销步；CONTRACT §E1.5 键表补三行。
+  - 测试：`test_editor` 新增 `filestate modifier keys (R882 T0.5)`（Ctrl+W 删词 → 撤销 → Ctrl+Shift+Z 重做 → Ctrl+Z/Ctrl+Y 重做 → Ctrl+U 删到行首 + 单撤销）；首跑红在 Ctrl+W，转绿。
+  - 验证：`test_editor` **79/0/0**。
+- 下一步：T0.6 清理未接线 leader/help 死代码。

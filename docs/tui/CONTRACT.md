@@ -2269,6 +2269,9 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 | `Alt+Up` / `Alt+Down` | 编辑页 | `ekoConsumed`（`EditorCommandOf` → `MoveLineUp/MoveLineDown`） | 零 effect | 当前行与相邻行整体换位，光标随行走；首/末行 no-op（零副作用）；局部跨度写 ⇒ core 单撤销步 + 增量行表/高亮 |
 | `Alt+Shift+Down` / `Ctrl+Shift+D`（kitty） | 编辑页 | `ekoConsumed`（`DuplicateLine`） | 零 effect | 复制当前行到其下（末行无行尾 LF 亦成立），光标随副本同偏移；单撤销步 |
 | `Ctrl+K` | 编辑页 | `ekoConsumed`（`DeleteToLineEnd`） | 零 effect | 删光标→行体尾（不含 LF）；已在行尾则删换行 = 与下一行接合；单撤销步 |
+| `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | 编辑页 | `ekoConsumed` | 零 effect | 撤销 / 重做 / 重做；Shift 参与判定（R882 T0.5）。legacy 终端把 Ctrl+Shift+Z 压成 Ctrl+Z 时仍按 core 原义撤销——终端限制，见已知边界 |
+| `Ctrl+W` | 编辑页 | `ekoConsumed`（`DeleteWordBackward`） | 零 effect | 删光标前一词（core `PrevWordBoundary` 同源），单撤销步（R882 T0.5） |
+| `Ctrl+U` | 编辑页 | `ekoConsumed`（`EditRange` 行首→caret） | 零 effect | 删到行首；已在行首 no-op；单撤销步（R882 T0.5） |
 | `Alt+K` / `Ctrl+Shift+K`（kitty） | 编辑页 | `ekoConsumed`（`DeleteLine`） | 零 effect | 删当前行含其行尾 LF（末行则连带前一行 LF），光标落补位行首；单撤销步 |
 | `Alt+J` / `Ctrl+Shift+J`（kitty） | 编辑页 | `ekoConsumed`（`JoinWithNext`） | 零 effect | 删换行 + 下一行前导空白，按需补一个空格；末行 no-op；单撤销步 |
 | `Alt+U` / `Ctrl+Shift+U`（kitty） | 编辑页 | `ekoConsumed`（`ToggleCaseSelection`） | 零 effect | 选区逐码点切大小写（`EditorToggleCaseText`，Simple Case Mapping 单源 = `nextpas.core.text.unicode.casefold`）；无选区 no-op；保持选区；单撤销步 |

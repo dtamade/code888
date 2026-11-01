@@ -1592,6 +1592,7 @@ end;
 function TEditorFile.KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
 var
   LPage: Integer;
+  LCaret, LLineStart: Integer;
 begin
   if not FOpen then
     Exit(ekoPass);                       { 无编辑面在场：不吞键，会话自决 }
@@ -1747,6 +1748,29 @@ begin
     kcChar:
       if kmCtrl in AEv.Modifiers then
       begin
+        { R882 T0.5：Shift 参与判定。Ctrl+Shift+Z 显式重做（core 也认
+          Shift，但这里把键表语义钉在 app 侧，避免「忽略 Shift 当 undo」的
+          漂移）；Ctrl+W 删前一词、Ctrl+U 删到行首，均单撤销步。 }
+        if (kmShift in AEv.Modifiers) and CtrlLetterIs(AEv.Ch, 'z') then
+        begin
+          FEditor.Redo;
+          NoteEdited;
+          Exit(ekoConsumed);
+        end;
+        if (not (kmShift in AEv.Modifiers)) and CtrlLetterIs(AEv.Ch, 'w') then
+        begin
+          FEditor.DeleteWordBackward;
+          NoteEdited;
+          Exit(ekoConsumed);
+        end;
+        if (not (kmShift in AEv.Modifiers)) and CtrlLetterIs(AEv.Ch, 'u') then
+        begin
+          LCaret := FEditor.CaretByte;
+          LLineStart := LineStartByte(RowOfByte(LCaret));
+          if LCaret > LLineStart then
+            EditRange(LLineStart, LCaret, '', LLineStart);
+          Exit(ekoConsumed);
+        end;
         { Ctrl+S / Ctrl+E 先于 buffer 拦截（E1.5 两 effect）；其余 Ctrl+字母只认
           core 认领的 A/C/X/V/Z/Y/D，未认领的一律不委派（core 会把字母
           InsertChar 进 buffer，E1.6） }

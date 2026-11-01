@@ -1161,6 +1161,52 @@ begin
   end;
 end;
 
+{ R882 T0.5：修饰键判定表——Ctrl+Shift+Z 重做（不是再撤销）、Ctrl+Y
+  重做、Ctrl+W 删前一词、Ctrl+U 删到行首；每条单撤销步。 }
+procedure TestFilestateModifierKeys;
+var
+  LEd: TEditorFile;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('mod.txt', 'one two three'#10'abc', lgNone, feLf,
+      False, False), 'modifier fixture opens');
+    LEd.Editor.MoveTo(13);
+
+    { Ctrl+W：删前一词（core PrevWordBoundary 口径） }
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('w'), [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+w consumed');
+    CheckEqual('one two '#10'abc', LEd.EditorContent, 'ctrl+w deletes word back');
+
+    { Ctrl+Z：撤销；Ctrl+Shift+Z：重做而不是再撤销 }
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+z consumed');
+    CheckEqual('one two three'#10'abc', LEd.EditorContent, 'ctrl+z restores');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl, kmShift]).Key) =
+      ekoConsumed, 'ctrl+shift+z consumed');
+    CheckEqual('one two '#10'abc', LEd.EditorContent, 'ctrl+shift+z redoes');
+
+    { Ctrl+Y：重做（再撤一次后打） }
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+z again');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('y'), [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+y consumed');
+    CheckEqual('one two '#10'abc', LEd.EditorContent, 'ctrl+y redoes');
+
+    { Ctrl+U：删到行首（第二行） }
+    LEd.Editor.MoveTo(12);
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('u'), [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+u consumed');
+    CheckEqual('one two '#10, LEd.EditorContent, 'ctrl+u deletes to line start');
+    CheckEqual(Int64(9), Int64(LEd.Editor.CaretByte), 'ctrl+u caret at line start');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+u undo consumed');
+    CheckEqual('one two '#10'abc', LEd.EditorContent, 'ctrl+u single undo step');
+  finally
+    LEd.Free;
+  end;
+end;
+
 { ── E3-T1：Tab 插入 / 反缩进 / 回车智能缩进（纯表 + 键路 + 单撤销步） ── }
 procedure TestEditorTabIndent;
 var
@@ -5636,6 +5682,7 @@ begin
   T.Test('filestate open/close + plane', @TestFilestateOpenClose);
   T.Test('filestate read-only degrade (E3-T6)', @TestFilestateReadOnly);
   T.Test('filestate key decisions', @TestFilestateKeys);
+  T.Test('filestate modifier keys (R882 T0.5)', @TestFilestateModifierKeys);
   T.Test('editor tab/outdent/auto-indent (E3-T1)', @TestEditorTabIndent);
   T.Test('editor footer hint + display clip (E3-T1)', @TestEditorFooterHint);
   T.Test('filestate save lifecycle', @TestFilestateSave);
