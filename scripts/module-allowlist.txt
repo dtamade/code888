@@ -906,6 +906,8 @@ code888.server.agent	code888.server.commands	baseline	-
 code888.server.agent	code888.server.conn	baseline	-
 code888.server.agent	code888.server.daemon	baseline	-
 code888.server.agent	code888.server.diag	baseline	-
+code888.server.agent	code888.server.eventhub	baseline	-
+code888.server.agent	code888.server.eventstream	baseline	-
 code888.server.agent	code888.server.gate	baseline	-
 code888.server.agent	code888.server.ide	baseline	-
 code888.server.agent	code888.server.relay.audit	baseline	-
@@ -972,6 +974,7 @@ code888.server.daemon	code888.server.approval	baseline	-
 code888.server.daemon	code888.server.breakpoint	baseline	-
 code888.server.daemon	code888.server.conn	baseline	-
 code888.server.daemon	code888.server.diag	baseline	-
+code888.server.daemon	code888.server.eventhub	baseline	-
 code888.server.daemon	code888.server.gate	baseline	-
 code888.server.daemon	code888.server.http	baseline	-
 code888.server.daemon	code888.server.relay	baseline	-
@@ -1006,6 +1009,16 @@ code888.server.diag	nextpas.core.text.conv	baseline	-
 code888.server.discover	nextpas.core.base	baseline	-
 code888.server.discover	nextpas.core.fs	baseline	-
 code888.server.discover	nextpas.core.text.conv	baseline	-
+code888.server.eventhub	nextpas.core.base	baseline	-
+code888.server.eventhub	nextpas.core.sync	baseline	-
+code888.server.eventhub	nextpas.core.sync.base	baseline	-
+code888.server.eventhub	nextpas.core.time	baseline	-
+code888.server.eventstream	nextpas.core.base	baseline	-
+code888.server.eventstream	nextpas.core.json	baseline	-
+code888.server.eventstream	nextpas.core.json.builder	baseline	-
+code888.server.eventstream	nextpas.core.json.types	baseline	-
+code888.server.eventstream	nextpas.core.json.value	baseline	-
+code888.server.eventstream	nextpas.core.text	baseline	-
 code888.server.facade	code888.config	baseline	-
 code888.server.facade	code888.server.agent	baseline	-
 code888.server.facade	code888.server.auth	baseline	-
@@ -1137,6 +1150,7 @@ code888.server.transport	nextpas.core.sync.base	baseline	-
 code888.server.transport	nextpas.core.text.conv	baseline	-
 code888.server.transport	nextpas.core.time	baseline	-
 code888.server.udsrpc	code888.server.client	baseline	-
+code888.server.udsrpc	code888.server.eventstream	baseline	-
 code888.server.udsrpc	code888.server.rpc	baseline	-
 code888.server.udsrpc	nextpas.core.base	baseline	-
 code888.server.udsrpc	nextpas.core.errors	baseline	-

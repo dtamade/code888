@@ -25,7 +25,7 @@ const
 { Frozen method count (WriteMethod table length, hello included).
   Hello result echoes this; golden test_loopback_freeze pins table length. }
 const
-  kServerMethodCount = 31;
+  kServerMethodCount = 33;
 
 { 返回服务器 JSON-RPC 面 schema 文本（JsonBuilder 构造）。 }
 function BuildServerSchema: string;
@@ -203,6 +203,11 @@ begin
     [SF('kinds', 'array', False)], 'Null');
   WriteMethod(B, 'code888/event/unsubscribe',
     [SF('kinds', 'array', False)], 'Null');
+  { P2-161 W4：事件流长连接读面（append-only 新方法；旧客户端忽略）。
+    cursor 缺省 0=首帧快照；max 缺省 64、上限 256。 }
+  WriteMethod(B, 'code888/event/stream',
+    [SF('sessionId', 'string', True), SF('cursor', 'integer', False),
+     SF('max', 'integer', False)], 'EventStreamReply');
   { 控制面 }
   WriteMethod(B, 'code888/control/ping', [], 'Pong');
   WriteMethod(B, 'code888/control/status', [], 'StatusInfo');

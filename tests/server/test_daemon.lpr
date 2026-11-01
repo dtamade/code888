@@ -42,6 +42,7 @@ uses
   code888.server.relay.link,
   code888.server.client,
   code888.server.udsrpc,
+  code888.server.eventstream,
   code888.server.tcprpc,
   code888.server.superset,
   code888.tui.udssnap,
@@ -2201,6 +2202,205 @@ begin
     ClientClose(C);
   end;
   CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'dw daemon loop exited after shutdown');
+end;
+
+{ P2-161 W4 wire 辅助：等一帧事件流回复（有界 2s；idle 让出 5ms）。 }
+function UdsStreamWaitFrame(Ac: TUdsStreamClient;
+  out ARaw, AErr: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  ARaw := '';
+  AErr := '';
+  for I := 1 to 400 do
+  begin
+    case Ac.Poll(ARaw, AErr) of
+      ussFrame:
+        Exit(True);
+      ussIdle:
+        TSleep.ForDuration(TDuration.FromMilliseconds(5));
+    else
+      Exit(False);
+    end;
+  end;
+end;
+
+{ P2-161 W4 事件流长连接 wire（真 daemon + 真 UDS 客户端，非假传输）：
+  首帧快照锚 cursor 且无事件；游标后的新事件按 seq 增量交付（isReplay
+  只标来源）；断线期间的事件在重连按 cursor 续传且不重投已见 seq；
+  齐尾游标回心跳帧（零事件）；越过尾游标 → reset + 快照。 }
+procedure TestUdsEventStreamWire;
+const
+  W4_TOKEN = 'sekret-token';
+  W4_SESS = 'w4-wire';
+var
+  C: TClient;
+  I: Integer;
+  Cl1, Cl2, Cl3: TUdsStreamClient;
+  Raw, Err: string;
+  Rep: TEventStreamReply;
+  LCur, LSeq: Int64;
+  LGot: Boolean;
+
+  function CancelOnce(AId: Integer): Boolean;
+  begin
+    Result := ClientSend(C, '{"jsonrpc":"2.0","id":' + IntToStr(AId) +
+      ',"method":"code888/turn/cancel","params":{"sessionId":"' +
+      W4_SESS + '"}}') <> '';
+  end;
+
+begin
+  GUdsPath := '/tmp/code888-w4-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-w4-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  GUdsDone := Event;
+  Pool.Submit(@UdsDaemonTask);
+  C.Conn := nil;
+  C.Buf := '';
+  C.Pos := 1;
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'w4 stream daemon reachable');
+  if C.Conn = nil then
+  begin
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)),
+      'w4 daemon loop exited after shutdown');
+    Exit;
+  end;
+  ClientSend(C,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/auth","params":{"token":"' +
+    W4_TOKEN + '"}}');
+  CheckTrue(ClientSend(C,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":' +
+    '{"id":"' + W4_SESS + '","root":"/tmp"}}') <> '',
+    'w4 stream session created');
+
+  { 首帧：cursor 0 → 快照锚边界，无事件 }
+  Cl1 := TUdsStreamClient.Create;
+  try
+    CheckTrue(Cl1.Open(GUdsPath, W4_TOKEN, W4_SESS, 0),
+      'w4 stream open at cursor 0');
+    CheckTrue(UdsStreamWaitFrame(Cl1, Raw, Err),
+      'w4 stream first frame: ' + Err);
+    CheckTrue(ParseEventStreamReply(Raw, Rep), 'w4 first frame decodes');
+    CheckTrue(Rep.HasSnapshot, 'w4 first frame snapshot');
+    CheckFalse(Rep.Reset, 'w4 first frame no reset');
+    CheckEqual(0, Length(Rep.Events), 'w4 first frame no events');
+    LCur := Rep.Cursor;
+
+    { 新事件：对端取消 → 下一 seq 单事件 }
+    CheckTrue(CancelOnce(3), 'w4 cancel published');
+    CheckTrue(UdsStreamWaitFrame(Cl1, Raw, Err),
+      'w4 stream event frame: ' + Err);
+    CheckTrue(ParseEventStreamReply(Raw, Rep), 'w4 event frame decodes');
+    CheckEqual(1, Length(Rep.Events), 'w4 one event delivered');
+    CheckEqual(LCur + 1, Rep.Events[0].Seq, 'w4 event seq increments');
+    CheckEqual('turn-cancelled', Rep.Events[0].Kind, 'w4 event kind');
+    CheckTrue(Rep.Events[0].IsReplay, 'w4 event marked replay');
+    LSeq := Rep.Events[0].Seq;
+  finally
+    Cl1.Free;
+  end;
+
+  { 断线期间再落一事件：重连按 cursor 续传，只交付新 seq }
+  CheckTrue(CancelOnce(4), 'w4 cancel 2 published');
+  Cl2 := TUdsStreamClient.Create;
+  try
+    CheckTrue(Cl2.Open(GUdsPath, W4_TOKEN, W4_SESS, LSeq),
+      'w4 stream resume open');
+    CheckTrue(UdsStreamWaitFrame(Cl2, Raw, Err),
+      'w4 resume frame: ' + Err);
+    CheckTrue(ParseEventStreamReply(Raw, Rep), 'w4 resume decodes');
+    CheckFalse(Rep.Reset, 'w4 resume no reset');
+    { 一把 cancel 可能落多类事件（queue-changed + turn-cancelled），故断言
+      缺口语义：交付恰为 cursor-LSeq 条、从 LSeq+1 连号起、恒不重投旧 seq。 }
+    CheckTrue(Length(Rep.Events) >= 1, 'w4 resume non-empty');
+    CheckEqual(Rep.Cursor - LSeq, Int64(Length(Rep.Events)),
+      'w4 resume delivers exactly the gap');
+    if Length(Rep.Events) >= 1 then
+    begin
+      CheckEqual(LSeq + 1, Rep.Events[0].Seq, 'w4 resume starts after seen seq');
+      LGot := False;
+      for I := 0 to High(Rep.Events) do
+      begin
+        CheckTrue(Rep.Events[I].Seq > LSeq, 'w4 resume no re-delivery');
+        if Rep.Events[I].Kind = 'turn-cancelled' then
+          LGot := True;
+      end;
+      CheckTrue(LGot, 'w4 resume carries turn-cancelled');
+    end;
+    LSeq := Rep.Cursor;
+
+    { 齐尾游标：心跳帧零事件（空闲不重绘） }
+    CheckTrue(UdsStreamWaitFrame(Cl2, Raw, Err),
+      'w4 heartbeat frame: ' + Err);
+    CheckTrue(ParseEventStreamReply(Raw, Rep), 'w4 heartbeat decodes');
+    CheckTrue(Rep.Heartbeat, 'w4 heartbeat flagged');
+    CheckEqual(0, Length(Rep.Events), 'w4 heartbeat no events');
+  finally
+    Cl2.Free;
+  end;
+
+  { 越过尾游标（daemon 重启/seq 回退）：reset + 快照重锚 }
+  Cl3 := TUdsStreamClient.Create;
+  try
+    CheckTrue(Cl3.Open(GUdsPath, W4_TOKEN, W4_SESS, 9999),
+      'w4 stream ahead cursor open');
+    CheckTrue(UdsStreamWaitFrame(Cl3, Raw, Err),
+      'w4 ahead frame: ' + Err);
+    CheckTrue(ParseEventStreamReply(Raw, Rep), 'w4 ahead decodes');
+    CheckTrue(Rep.Reset, 'w4 ahead reset');
+    CheckTrue(Rep.HasSnapshot, 'w4 ahead snapshot');
+  finally
+    Cl3.Free;
+  end;
+
+  { 会话不存在：服务端错即硬错（禁回退本地），文案非空 }
+  Cl3 := TUdsStreamClient.Create;
+  try
+    CheckTrue(Cl3.Open(GUdsPath, W4_TOKEN, 'w4-nope-xyz', 0),
+      'w4 stream unknown session opens');
+    CheckFalse(UdsStreamWaitFrame(Cl3, Raw, Err),
+      'w4 unknown session not a frame');
+    CheckTrue(Cl3.HardError <> '', 'w4 unknown session hard error');
+  finally
+    Cl3.Free;
+  end;
+
+  { 收尾：直连 auth + shutdown 停 daemon；发完即关，ack 由循环退出见证 }
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  if C.Conn <> nil then
+  begin
+    C.Buf := '';
+    C.Pos := 1;
+    ClientSend(C,
+      '{"jsonrpc":"2.0","id":98,"method":"code888/auth","params":{"token":"' +
+      W4_TOKEN + '"}}');
+    ClientSend(C, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
+    ClientClose(C);
+  end;
+  CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)),
+    'w4 daemon loop exited after shutdown');
 end;
 
 { L2-2 通道件 E2E（export 形）：同连 create → 通道 UdsSessionExport 取 Doc
@@ -5551,6 +5751,7 @@ begin
   T.Test('L2-4 uds channel permission rules (codeServer888 L2)', @TestL24UdsChannelPermissionRules);
   T.Test('L2 uds channel absent falls back (codeServer888 L2)', @TestL2UdsChannelAbsent);
   T.Test('d uds wired pollfollow (D-UDS-L1 daemon-backed)', @TestDUDSWiredPollFollow);
+  T.Test('uds event stream wire (P2-161 W4)', @TestUdsEventStreamWire);
   T.Test('L2 daemon list render edges (codeServer888 L2)', @TestL2DaemonListRenderEdges);
   T.Test('discover paths (L1 codeServer888 §3b)', @TestDiscoverPaths);
   T.Test('stuck writer teardown bounded (B11)', @TestDaemonStuckWriterTeardownBounded);

@@ -3549,6 +3549,143 @@ EditorLineInLiteral(ALinePrefix): Boolean
 - 新增配对字符：只改 `EditorPairTrigger` 映射与 `EditorBackspacePair` 判据，
   写入仍走单次 `PasteAtCaret` / `EditRange`。
 
+## 58. W4 P2-161 UDS 事件流长连接（2026-11-01 落地；§57 后追加，只增不改旧节）
+
+> 范围：server 端点 + TUI 消费面。新增 `code888.server.eventhub`（进程级会话环
+> 缓冲）、`code888.server.eventstream`（编解码）；改 `code888.server.agent`
+> （方法面 + 首帧快照/续传/心跳）、`code888.server.daemon`（hub 装配）、
+> `code888.server.schema`（33 方法）、`code888.server.udsrpc`（单飞续挂 + 只回
+> result 体 + 服务端错判死）、`code888.tui.udssnap`（驱动 + 传输缝）、
+> `code888.tui.loop` / `code888.tui.loop.services`（接线 + 归属）。不改 core、
+> 不新增常驻线程或独立轮询。既有 `code888/event` 通知面与 5s 短连接腿保持原样
+> （append-only，旧客户端零感知）。
+
+**A. 三仓对照与取舍（design-conventions §0.3）**
+
+| 仓 | 观察 | 本仓取舍 |
+|---|---|---|
+| `~/projects/codex` | app-server 按连接推送事件，无 seq、无回放窗口；断线即丢帧 | **借鉴**：单连接单订阅、首帧即状态；**拒绝**：无 cursor 的纯推送（断线无法续传，与 DoD 冲突） |
+| `~/projects/opencode` | `bus.ts` 按聚合持久日志，`log({aggregateID, after, follow})` 先回放后转实时，`Synced` 水位标记 | **借鉴**：`after` 游标 + 「先回放、再实时」两段语义、`Synced` 锚点（本仓以快照锚 `FLastSeq := cursor` 落地）；**拒绝**：每聚合独立日志与常在 follow 推送（daemon 为请求/响应模型，不引入推送） |
+| `~/projects/grok-build` | `bot_relay.rs` 按 (connection, agent) 从 1 递增 seq，明示 seq 不作去重键，重同步只走 `hub:resync_required` | **借鉴**：seq 单调 + 显式重置信号（本仓 `reset=true`）；**拒绝**：seq 不作去重键（本仓以 seq 为唯一去重键） |
+
+结论：三家都做了「单调序号 + 某个边界」；本仓取 opencode 的 cursor 语义 + grok 的
+显式重置，按 daemon 的请求/响应模型实现为**单飞续挂**（每拍带最新 cursor 再请求一次），
+不引入服务端推送线程。
+
+**B. 协议面（append-only）**
+
+新方法 `code888/event/stream`；请求 `{sessionId!（非空）, cursor?（默认 0）, max?（1..256，默认 64）}`，
+结果：
+
+```json
+{"cursor": 7, "reset": false, "heartbeat": false, "tsMs": 1761955200000,
+ "snapshot": {"sessionId": "s1", "queue": {"position": 0}},
+ "events": [{"seq": 6, "kind": "turn-cancelled", "payload": {"cancelled": true}, "isReplay": true}]}
+```
+
+- `snapshot` 与 `code888/session/state` 同形（同一 `BuildStateSnapshotJson`），只在首帧或重置时出现。
+- `heartbeat=true` 且无快照无事件 = 空拍（判活，不触发重绘）。
+- 事件条目只增字段；旧客户端忽略新方法；旧 `code888/event` 通知不变。
+
+**C. TUI 侧类型与传输缝（`code888.tui.udssnap`）**
+
+```pascal
+TTuiStreamEvent = record Seq: Int64; Kind: string; Payload: string; end;
+TTuiStreamEvents = array of TTuiStreamEvent;
+TTuiStreamUpdate = record
+  Route: TUdsSnapRoute;        { urLocal / urDaemon / urHardError }
+  Changed: Boolean;            { 仅快照或有存活事件时为 True }
+  Cursor: Int64;
+  HasSnapshot: Boolean;
+  SnapshotJson: string;        { 与短连接快照同形 }
+  Events: TTuiStreamEvents;    { 已去重 }
+  Err: string;
+end;
+TTuiStreamState = (tssIdle, tssFrame, tssClosed, tssHardError);
+TTuiStreamTransport = class      { 抽象缝：Open/Poll/Close/LastError }
+TUdsStreamTransport = class(TTuiStreamTransport)  { 生产：包 TUdsStreamClient }
+TTuiEventStreamDriver = class    { Poll(ANowMs, sock, token, sessionId; out upd) }
+```
+
+- TUI 侧状态枚举独立命名：`code888.server.udsrpc.TUdsStreamState` 不外泄（imported
+  types 不 re-export）；`TUdsStreamTransport.Poll` 做 server→TUI 映射。
+- 传输缝供假传输单测（零 socket）；`code888.tui.udssnap` 仍是 tui→server 的唯一
+  例外（`D2-TUI-SERVER-USES`）。
+
+**D. 驱动状态机与节律**
+
+- 空 sock / 空 sessionId → `urLocal`，不记错、不发请求（防未绑会话时把 `-32602`
+  当硬错刷屏）。
+- 链路变化（sock/token/sessionId 任一）→ 关连接、`cursor=0`、清去重、解硬错、复位退避。
+- 未连且到点：`Open(sock, token, sessionId, cursor)`；拨号缺席 → `urLocal` + 退避；
+  写失败或鉴权错 → 硬错闩。
+- 单帧分支：
+  - `tssFrame`：解 stream result；心跳空拍 → 下一拍 1000ms，真帧 → 100ms。
+  - `tssIdle`：自上一帧超过 `kUdsStreamHeartbeatMs=15000` → 静默断开重连；否则 1000ms 后再问。
+  - `tssClosed`：静默断开 + 退避（不写错行，保留既有真相）。
+  - `tssHardError`：闩 `FHardError`，`urHardError`，不重试、不回退。
+- 退避 `kUdsStreamBackoffMinMs=250` 起倍增、`kUdsStreamBackoffMaxMs=5000` 封顶，连成即复位。
+- 节律四件：`kUdsStreamActivePollMs=100` / `kUdsStreamIdlePollMs=1000` /
+  `kUdsStreamHeartbeatMs=15000` / 退避两件；全部驱动内单源。UI 侧
+  `CODE888_TUI_TICK_STREAM_MS`、`CODE888_TUI_TICK_IDLE_MS` 只决定 tick 频率，
+  不改变驱动节律。
+
+**E. 去重与快照锚**
+
+- 去重只看 seq：`FLastSeq` 为已交付边界，`Seq <= FLastSeq` 一律丢弃；`isReplay`
+  只描述来源，不作判据。
+- 快照即锚：收到快照时 `FLastSeq := reply.Cursor`，同拍后续事件若 `Seq <= 边界`
+  亦丢弃（服务端首帧/重置本就不发事件，此处防未来混发）。
+- `reset=true` 先清 `FLastSeq` 再按快照（或空）重建，随后事件正常交付。
+- `Changed` 仅在快照或有存活事件时为 True：心跳、退避、掉线重连均不触发重绘
+  （空闲零重绘 DoD）。
+
+**F. loop 接线与归属（`code888.tui.loop`）**
+
+- `SetUdsLink` 末尾 `FStream.Reset`：换链路即清 cursor/去重/硬错/退避。
+- `PumpUdsLink` 同 tick 顺序：事件流驱动 → 短连接腿。`urDaemon` 清错行、快照走
+  `LoopFollowQueueApply`（与短连接同一幂等投影缝）、`turn-cancelled` 事件走
+  `NotePeerCancel`；`urHardError` 写错行；`urLocal` 清错行并按需 `LoopFollowClear`。
+- `PumpUdsFollow(..., AStreamOwns)`：事件流在场（`IsOpen` 或硬错闩）即
+  `AStreamOwns=True`，短腿只做快照刷新——本地臂不清跟随、硬错臂不写错行、空 sock
+  臂直接返回。防 5s 短拨在断线窗口冲掉长连接刚写的排队/错行（续传语义单源）。
+- 双源幂等：快照与事件都经 `LoopFollowQueueApply` / `NotePeerCancel`，短腿与长连接
+  重复应用同帧结果一致。
+- 无常驻线程：驱动只在 `OnTick` 被调用，每次至多一帧；5s 节流窗只约束短腿。
+
+**G. 不变量**
+
+1. 同一 `(sock, token, sessionId)` 下 cursor 单调不减；换链路即归零。
+2. 交付事件恒 `seq > 已交付边界`，无重投；断线重连按 cursor 续传。
+3. 硬错粘滞：不重试、不回退本地，换链路或 `Reset` 才解。
+4. 缺席（空 sock / 空会话 / 拨号失败）回退本地，不写错行。
+5. 心跳与退避拍不改 `Changed`、不重绘。
+6. 旧 `code888/event` 通知与 5s 短连接腿行为不变（append-only 兼容）。
+
+**H. 门测与证据**
+
+- `test_loop` **125/0/0**：`event stream driver (P2-161 W4)`（缺席退避、快照锚、心跳
+  不重绘、seq-2 事件、重放去重、掉线续传、硬错闩不重拨、换会话、心跳超时、`Reset`）
+  + `event stream loop wiring (P2-161 W4)`（快照投影排队、硬错错行、复位清错）
+  + `TestFollowPumpQueueClear` 新增 `AStreamOwns` 组（本地静默、保留排队、保留错行、
+  空 sock 静默）与 `AStreamOwns=False` 对照。
+- `test_daemon` **85/0/0**：`uds event stream wire (P2-161 W4)` 真 daemon + 真 UDS
+  客户端：cursor 0 首帧快照/无 reset/无事件 → cancel 后 `(cursor, 尾]` 交付
+  `turn-cancelled` 且 `isReplay` → 断开重连按 cursor 续传（缺口条数 == `cursor-LSeq`、
+  从 `LSeq+1` 连号、无重投）→ 等 cursor 心跳 → cursor 超前 `reset` + 快照 → 未知会话硬错。
+- `test_agent` **149/0/0**：编解码 + hub 环/重置/心跳纯面（六条新测）。
+- 静态与收尾门见 `progress.md` R882。
+
+**I. 复用说明**
+
+- `TEventHub` 是进程级唯一事件源：新事件类型只 `Publish(kind, payload)`，不要再造
+  第二个环或旁路通知。
+- 新传输（TCP 等）实现 `TTuiStreamTransport` 即可复用驱动的退避/心跳/去重；不要在
+  驱动内加传输分支。
+- 协议字段走 append-only：`ParseEventStreamReply` 缺键取缺省；旧 daemon 缺
+  `isReplay` 不影响交付（去重看 seq）。
+- 服务端新增方法须同步 `kServerMethodCount` 与 schema 行（门禁会抓漂移）。
+
 ---
 
 本文件作为 tui 层稳定契约。
