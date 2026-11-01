@@ -45,6 +45,34 @@ python3 tests/tui/fixtures/gen_page_frame_fixture.py \
     --check build/fixtures/e3-963k.txt --lines 10000 --bytes 986112
 ```
 
+## R882 T1.1 编辑器固定夹具（生成型，不提交）
+
+单源生成器：`gen_editor_fixtures.py`（Python 3 标准库，无网络、无第三方依赖）；入口
+`scripts/gen-editor-fixtures.sh`；期望 `(bytes, sha256)` 清单提交在同目录
+`editor-fixtures.sha256`。所有产物落 `build/fixtures/`（`/build/` gitignored）。
+
+| 产物 | 精确字节 | 特征 | 用途 |
+| --- | ---: | --- | --- |
+| `build/fixtures/e3-1m.pas` | 1048576 | UTF-8/LF/多行（16384 行，每行 64 B 含 LF） | 1MiB 主性能夹具 |
+| `build/fixtures/e3-1m-single.pas` | 1048576 | 单行、无 LF/CR | 长行 / 列投影 / 水平滚动 |
+| `build/fixtures/e3-10k.pas` | 640000 | 恰 10000 行（每行 64 B） | 行索引 / 滚动 |
+| `build/fixtures/e3-8m-readonly.pas` | 8388608 | UTF-8/LF/多行 | 8MiB 只读降级窗口 |
+| `build/fixtures/e3-cjk.pas` | 4096 | CJK + emoji + 组合字符 + tab，合法 UTF-8 | 宽度 / 选区 / 查找 |
+| `build/fixtures/e3-crlf-bom.pas` | 4096 | UTF-8 BOM + CRLF | 文件形状往返 |
+| `build/fixtures/e3-nul.bin` | 256 | 含 NUL | 二进制拒绝 |
+| `build/fixtures/e3-bad-utf8.bin` | 256 | 非法 UTF-8 字节 | 坏编码 fail-soft |
+
+生成 / 校验：
+
+```sh
+make editor-fixtures          # 生成并校验（幂等；同输入 hash 不变）
+make check-editor-fixtures    # 只校验既有产物（缺失/漂移即红）
+```
+
+负例（已实测）：给任一产物追加 1 字节或删掉产物 → `check` 退出 1 并点名文件。
+坏样本的产品侧拒绝由 `test_editor` 的 `FileOpenCheck` 四态腿覆盖（nul/bad encoding）；
+R882 T1.2 的 `editor_probe` 管脚会以退出码 3 复证。
+
 ## 确定性口径
 
 - 默认 `--seed 20261019`；生成器使用自实现的 SplitMix64，不依赖 Python `random` 的跨版本序列。

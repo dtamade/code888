@@ -844,7 +844,7 @@ end;
   JSON 键：mode,file,bytes,rounds,n,p50_us,p99_us,max_us,rss_kb,verdict,detail
   ```
 
-- **涉及范围**：`programs/editor_probe.lpr`、`Makefile`、`scripts/bench-check.sh`、`docs/tui/PERFORMANCE.md`、`tests/tui/fixtures/e3-cjk.pas`（CJK+emoji）、主题配置夹具。
+- **涉及范围**：`programs/editor_probe.lpr`、`Makefile`、`scripts/bench-check.sh`、`docs/tui/PERFORMANCE.md`、`build/fixtures/e3-cjk.pas`（CJK+emoji，T1.1 生成）、主题配置夹具。
 - **API/架构调整**：探针内部；无产品 API。
 - **实现顺序**：模式与 JSON → 单机基线 → 门限 → CI。
 - **前置依赖**：T0.8、T1.1。

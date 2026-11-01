@@ -13259,3 +13259,16 @@
   - 全量 73 套件 **3448/0/6** 沿用同提交树证据（ff 合并树逐字节一致，未重复跑）。
 - 结论：P0 八件全落；无 RTL、无 core 改动、无新增线程/轮询。分支 `feat/tui-editor-p0-20261101` 基于 main `752ede1e`，9 个提交（T0.1–T0.8 + 文档收编）。**已 ff 合入 main `9727598b`**（2026-11-02）。
 - 遗留：`[环境限制]` FPC AV（陈旧 ppu / 并发共享 `build/lib`；PERFORMANCE §4.3b）；P1 度量（T1.1–T1.7）未开始。
+
+## R885 — 编辑器 P1 度量与门禁（2026-11-02 起）
+
+- 时间：开始 2026-11-02（CST）；worktree `.grok/worktrees/projects-code888/editor-p1-20261102`，分支 `feat/tui-editor-p1-20261102`（基线 main `dfe50af3`）。
+- 目标：按 `docs/tui/remediation.md` W1 1A 推进（T1.1→T1.2→T1.3→T1.4），先夹具与探针基线，再统一 bench 口径与内存门。
+- T1.1（DONE，2026-11-02）：生成式 fixtures。
+  - 新增 `tests/tui/fixtures/gen_editor_fixtures.py`（确定性、零随机源、精确字节）与入口 `scripts/gen-editor-fixtures.sh`；提交 `tests/tui/fixtures/editor-fixtures.sha256`（8 条 `name/bytes/sha256`）。
+  - 产物（`build/fixtures/`，gitignored）：`e3-1m.pas` 1048576、`e3-1m-single.pas` 1048576、`e3-10k.pas` 640000（恰 10000 行）、`e3-8m-readonly.pas` 8388608、`e3-cjk.pas` 4096、`e3-crlf-bom.pas` 4096、`e3-nul.bin` 256、`e3-bad-utf8.bin` 256。
+  - Makefile：`editor-fixtures`（生成+校验，幂等）、`check-editor-fixtures`（只校验）；均已入 `.PHONY`。
+  - 验证：生成 **0.29s**（≤2s）；`make editor-fixtures` 8/8 OK；重复生成 hash 不变；负例=追加 1 字节 → rc=1 点名 `e3-cjk.pas`，缺目录 → rc=1 逐文件 missing。
+  - 形状复核：`e3-10k.pas` `wc -l`=10000；`e3-1m.pas`=16384 行；LF 夹具 CR 数 0；`e3-crlf-bom.pas` 首 3 字节 `EF BB BF`；`e3-nul.bin` NUL=131；`e3-bad-utf8.bin` 解码抛 `UnicodeDecodeError`。
+  - 文档：`tests/tui/fixtures/README.md` 新增 T1.1 节（产物/命令/负例/确定性口径）；remediation T1.2 范围行改指 `build/fixtures/e3-cjk.pas`。
+- 下一步：T1.2 `editor_probe` 扩展（open/type/undo/redo/scroll/wrap/find/replace/save/mem 模式 + JSON + 退出码 0/2/3/4）与 1MiB 基线。
