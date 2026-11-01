@@ -62,17 +62,35 @@ entries=$(grep -r --include='*.lpr' -o 'T\.Test(' "$ROOT/tests" 2>/dev/null | wc
 entries=$(printf '%s' "$entries" | tr -d ' ')
 case "$entries" in ''|*[!0-9]*) bad "cannot count T.Test entries";; *) :;; esac
 
+# T1.6：可粘贴的生成块（文档只引用本块；--check 校验所有块与当前计数一致）
+count_line="light_targets=$light_n light_binaries=$bin_n ttest_entries=$entries"
+if [ "${1:-}" = "--emit" ]; then
+  printf '<!-- GEN:TEST-COUNT:BEGIN -->\n%s\n<!-- GEN:TEST-COUNT:END -->\n' "$count_line"
+  exit "$fail"
+fi
 say "light_targets=$light_n"
 say "light_binaries=$bin_n"
 say "ttest_entries=$entries"
 say "light_list=$light"
 
+
 if [ "${1:-}" = "--check" ]; then
-  # testing.md 不得含手写数字（门测目标/二进制/条目数只准出现在 ROADMAP §8）
+  # testing.md 不得含手写数字（门测目标/二进制/条目数只准出现在 GEN 块）
   if grep -Eq '[0-9]+ *(个测试二进制|门测目标|条 T\.Test|套件| passed)' "$TESTING" 2>/dev/null; then
-    bad "docs/testing.md contains handwritten counts (see ROADMAP §8)"
+    bad "docs/testing.md contains handwritten counts (use the GEN:TEST-COUNT block)"
     grep -En '[0-9]+ *(个测试二进制|门测目标|条 T\.Test|套件| passed)' "$TESTING"
   fi
+  # T1.6：所有 GEN:TEST-COUNT 块必须与当前计数逐字一致（docs/**/*.md）
+  block_found=0
+  for f in $(find "$ROOT/docs" -name '*.md'); do
+    grep -q 'GEN:TEST-COUNT:BEGIN' "$f" || continue
+    block_found=1
+    got=$(sed -n '/GEN:TEST-COUNT:BEGIN/{n;p;}' "$f" | head -n 1)
+    if [ "$got" != "$count_line" ]; then
+      bad "stale GEN:TEST-COUNT in $f (got [$got], want [$count_line])"
+    fi
+  done
+  [ "$block_found" -eq 1 ] || bad "no GEN:TEST-COUNT block found under docs/"
 fi
 
 if [ "$fail" -ne 0 ]; then

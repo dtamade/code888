@@ -932,6 +932,14 @@ end;
 - **根因**：计数手写，缺少生成与校验。
 - **目标形态**：`scripts/gen-test-count.sh` 从测试注册与 Makefile 生成计数块；文档只引用该块；`docs-check` recipe 校验。
 - **整改方案**：扩展现有 `scripts/gen-test-count.sh` 扫描 `tests/**` 的 `T.Test(` 与 Makefile 套件列表，生成 HTML 注释块；`focused-gate.md`/`README.md`/`ROADMAP §8` 引用；`Makefile` 的 `docs-check` recipe 比对。
+- **落地口径（R882 T1.6）**：`gen-test-count.sh` 增 `--emit`（输出
+  `GEN:TEST-COUNT` 标记块）与 `--check` 的块校验（`docs/**/*.md`
+  内所有块必须与当前 `light_targets/light_binaries/ttest_entries` 逐字一致，
+  且至少存在一块）；`docs/testing.md` 持有唯一块，`focused-gate.md` 的
+  「38 腿」改为指向该块；`test-gap-matrix.md` 标注为历史台账（现行以本文件
+  T1.x 为准），leader 行改「T0.6 撤下 / T4.5 重设计」，E-EDITOR 行补
+  T1.2/T1.4/T1.5 门与 12 PTY 场景。负例：把块内数字改 99 → `--check`
+  rc=1 点名 stale；恢复后 PASS。
 - **涉及范围**：`scripts/gen-test-count.sh`、`Makefile`（`docs-check` recipe）、`docs/tui/tests/focused-gate.md`、`docs/tui/test-gap-matrix.md`、`docs/plans/ROADMAP.md`。
 - **API/架构调整**：无。
 - **实现顺序**：脚本 → 替换手写 → 校验 → 失败注入。

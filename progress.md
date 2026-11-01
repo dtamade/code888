@@ -13302,4 +13302,9 @@
   - Makefile：`check-tui-pty-fast`（3 编辑器场景，实测 6.0s）接入 `test-full`。
   - 快照：`--regen` 后变更仅限 3 个改写场景 + 6 个新场景（upgrade-save 不变），未波及其余 56 景。
   - 验证：`make check-tui-pty` **65/65**（48s）；`make check-tui-snapshots` **65/65**；`make check-tui-pty-fast` **3/3**（6s）；负例：无标记/退出码不符/缺针均红（stall-long-idle 旧场景豁免后绿）。
-- 下一步：T1.6 计数与文档单源（`gen-test-count.sh` 生成块 + focused-gate/test-gap-matrix/ROADMAP §8 引用 + docs-check 校验）。
+- T1.6（DONE，2026-11-02）：计数与文档单源。
+  - `scripts/gen-test-count.sh`：新增 `--emit`（`GEN:TEST-COUNT` 块）与 `--check` 块校验（`docs/**/*.md` 所有块必须逐字等于当前 `light_targets/light_binaries/ttest_entries`，且至少一块）。
+  - `docs/testing.md` 持有唯一块（20/73/3455）；`focused-gate.md` 的「38 腿」改为指向该块；`test-gap-matrix.md` 标为历史台账（现行以 remediation T1.x 为准），leader 行改「T0.6 撤下 / T4.5 重设计」，E-EDITOR 行补 T1.2/T1.4/T1.5 门与 12 个 PTY 场景。
+  - 负例：块内 `light_targets=20` 改 `99` → `--check` rc=1 点名 stale；恢复后 PASS；`make docs-check` PASS。
+- T1.7（DONE，随 T0 完成，无新代码）：P0 回归固化映射——T0.1 `test_session` `ctrl+c scrollback selection grabs (R882 T0.1)` + `test_loop` `ctrl+c quit routing (t13s)`；T0.2 `test_session` `editor overlay priority (R882 T0.2)`；T0.3 `test_editor` `editor page bar paste (R882 T0.3)`；T0.4 `test_editor` `filestate replace truncation` + `editor page replace truncation`；T0.5 `test_editor` `filestate modifier keys (R882 T0.5)`。均在 `make test-tui` 注册并随套件执行。
+- P1 收口（下一步）：focused 全绿 → `check-core`/`check-modules`/`check-duplication`/`docs-check`/`check-toolchain` → 快照/PTY → 全量 → 合并 main。

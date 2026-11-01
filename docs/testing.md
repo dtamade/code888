@@ -1,6 +1,13 @@
 # testing.md — code888 测试体系（方法单源；数字单源见 ROADMAP §8）
 
 > 门测入口与分级见 §6；计数法见 [`design-conventions.md`](./design-conventions.md) §6.3；
+>
+> 门测计数单源（`scripts/gen-test-count.sh --emit` 生成，`--check` 校验）：
+>
+<!-- GEN:TEST-COUNT:BEGIN -->
+light_targets=20 light_binaries=73 ttest_entries=3455
+<!-- GEN:TEST-COUNT:END -->
+
 > 通过条目数唯一记录见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本页不复制数字。
 > 测试框架唯一来源：`nextpas.core.test`（禁止手写第二套框架）。
 
