@@ -13240,7 +13240,15 @@
   - 验证：`sh scripts/check-editor-plan.sh` **PASS**（129/129、63/63、字段缺 0、§9 缺/多 0、§7 悬空 0、§10.10 悬空 0）；负例删 T0.1 完成标准 → 红；`make docs-check` **PASS**（links OK + editor-plan PASS）；`grep "> 1MiB 拒" docs/tui/CONTRACT.md` 零命中。
 - T0.8（DONE，2026-11-01）：工具链基线与 FPC AV 隔离。
   - 新增 `scripts/check-toolchain.sh` + `make check-toolchain`：FPC 版本 ≥3.3.1、target x86_64/aarch64 + linux/darwin、core 检出、tmux（缺省告警，`CODE888_REQUIRE_TMUX=1` 红）。
-  - 基线：FPC 3.3.1 / x86_64-linux / tmux 3.5a / kernel 6.12.113；core `cb41fca9b8` dirty=0。
-  - `[环境限制]`：并行多目标 `make -j4` 共享 `build/lib` 时曾出现一次 FPC `EAccessViolation`；单目标串行重跑通过，随后 `-j4` 三目标干净重建通过 → 判为并发编译竞争；绕过 = 多目标 `-j1` 或失败目标单独重跑。已写入 PERFORMANCE §4.3b。
+  - 基线：FPC 3.3.1 / x86_64-linux / tmux 3.5a / kernel 6.12.113；core `cb41fca9b8` dirty=0（收口时 core 已前进到 `edf6c3f685`，missing 0）。
+  - `[环境限制]`：FPC `EAccessViolation` 两类触发面——① 并行多目标 `make -j4` 共享 `build/lib`；② **rebase/换基后复用陈旧 `.ppu`**（本轮复现：同一目标连续两次单目标重建均在同一 core 单元 AV，`rm -rf build/lib` 后一次通过）。绕过 = 多目标 `-j1`，且换基后先清 `build/lib` 再编。已写入 PERFORMANCE §4.3b。
   - 验证：`make check-toolchain` **PASS**；负例 `FPC=/bin/false` 红；`test_editor` 79/0/0、`test_tui_session` 240/0/0、`test_loop` 123/0/0、`test_input` 13/0/0。
-- P0 收口门（下一步）：focused 全绿 → `check-core` / `check-modules` / `check-duplication` / `docs-check` → 全量。
+- P0 收口（2026-11-02，worktree `feat/tui-editor-p0-20261101`，已变基到 main `752ede1e`）：
+  - focused：`test_editor` **79/0/0**、`test_tui_session` **240/0/0**、`test_loop` **125/0/0**、`test_input` **13/0/0**、`test_modal` 15/0/0、`test_app` 39/0/0、`test_complete` 25/0/0。
+  - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3448/0/6**（6 = `test_http` DEFERRED；`ttest_entries=3455`；基中含 P2-162 mermaid worker 与 W4 UDS 两波）。
+  - 静态门：`check-core` **PASS**（132 能力 missing 0；checkout `edf6c3f685`）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2847 registered=2847 unregistered=0 expired=0 dead=0）；`check-duplication` rc=0；`docs-check` **PASS**（links OK + editor-plan PASS）；`make check-toolchain` **PASS**。
+  - 交互门：`check-tui-snapshots` **59/59**、`check-tui-pty` **59/59**（快照探针已随新基重编）。
+  - 构建：`make code888` rc=0（Linking，12,323,824 bytes code）。
+- 变基冲突处置（2026-11-02）：`progress.md` 保留 R884（mermaid）与 R882（本轮）两段，按轮号排序；`docs/plans/ROADMAP.md` 取本轮 R882 指针（W4 lane 在 main 上把编辑器整改误标为 R883，按 R884 记录的轮号口径 R882 = 编辑器 P0、R883 = W4，已纠回）。
+- 结论：P0 八件全落；无 RTL、无 core 改动、无新增线程/轮询。分支 `feat/tui-editor-p0-20261101` 基于 main `752ede1e`，9 个提交（T0.1–T0.8 + 文档收编）。**合并 main 待用户确认**。
+- 遗留：`[环境限制]` FPC AV（陈旧 ppu / 并发共享 `build/lib`；PERFORMANCE §4.3b）；P1 度量（T1.1–T1.7）未开始。
