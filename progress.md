@@ -13250,5 +13250,12 @@
   - 交互门：`check-tui-snapshots` **59/59**、`check-tui-pty` **59/59**（快照探针已随新基重编）。
   - 构建：`make code888` rc=0（Linking，12,323,824 bytes code）。
 - 变基冲突处置（2026-11-02）：`progress.md` 保留 R884（mermaid）与 R882（本轮）两段，按轮号排序；`docs/plans/ROADMAP.md` 取本轮 R882 指针（W4 lane 在 main 上把编辑器整改误标为 R883，按 R884 记录的轮号口径 R882 = 编辑器 P0、R883 = W4，已纠回）。
-- 结论：P0 八件全落；无 RTL、无 core 改动、无新增线程/轮询。分支 `feat/tui-editor-p0-20261101` 基于 main `752ede1e`，9 个提交（T0.1–T0.8 + 文档收编）。**合并 main 待用户确认**。
+- 合并（2026-11-02）：`git merge --ff-only` 更新 `752ede1e..9727598b`（fast-forward）。主树原有另一 lane 未提交的 `docs/plans/ROADMAP.md` R883/R884 日志两行：先 `git stash push` 保存（补丁备份 `~/.cache/gotmp/opencode/main-roadmap-w4wip-20261102.patch`），合并后 `git stash pop` 原样恢复，未改动其内容。
+- 合并后主树复验（2026-11-02，main `9727598b`）：
+  - 清 `build/lib` 后重建：`test_editor`/`test_tui_session`/`test_input`/`test_loop`/`code888` 全 Linking rc=0（避免陈旧 ppu AV）。
+  - focused：`test_editor` **79/0/0**、`test_tui_session` **240/0/0**、`test_input` **13/0/0**、`test_loop` **125/0/0**（首跑「model sel: switch <= 10ms」45ms 红，隔离连跑 3 次全绿，判共享机负载抖动）。
+  - 静态门：`check-core` **PASS**（132 能力 missing 0；core 已前进到 `fc18956b`）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**；`check-duplication` rc=0；`docs-check` **PASS**（links OK + editor-plan PASS）；`check-toolchain` **PASS**。
+  - 交互门：`check-tui-snapshots` **59/59**、`check-tui-pty` **59/59**（探针已随主树重编）。
+  - 全量 73 套件 **3448/0/6** 沿用同提交树证据（ff 合并树逐字节一致，未重复跑）。
+- 结论：P0 八件全落；无 RTL、无 core 改动、无新增线程/轮询。分支 `feat/tui-editor-p0-20261101` 基于 main `752ede1e`，9 个提交（T0.1–T0.8 + 文档收编）。**已 ff 合入 main `9727598b`**（2026-11-02）。
 - 遗留：`[环境限制]` FPC AV（陈旧 ppu / 并发共享 `build/lib`；PERFORMANCE §4.3b）；P1 度量（T1.1–T1.7）未开始。
