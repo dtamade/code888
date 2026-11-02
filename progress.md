@@ -13285,6 +13285,75 @@
 - 清理（2026-11-02 05:10，经用户确认）：`git worktree remove` 两条已合工作树 `uds-stream-w4`、`mermaid-worker-p2162`（删前 `status` 干净、`main..branch` unique=0），并以 `git branch -d` 删除 `feat/tui-uds-stream-w4-20261101`、`feat/tui-mermaid-worker-p2162-20261101`（提交仍在 main/reflog）。
 - 遗留：`P2-162b 成本估计 offload` 已立项（触发：实测同步渲染单帧 >100ms 的样例入库）。
 - 下一步：等确认清理已合工作树；按 ROADMAP 取下一刀。
+## R886 — 编辑器 P1 度量与门禁（2026-11-02 起；R885 已由 R883/R884 合流轮占用）
+
+- 时间：开始 2026-11-02（CST）；worktree `.grok/worktrees/projects-code888/editor-p1-20261102`，分支 `feat/tui-editor-p1-20261102`（基线 main `dfe50af3`）。
+- 目标：按 `docs/tui/remediation.md` W1 1A 推进（T1.1→T1.2→T1.3→T1.4），先夹具与探针基线，再统一 bench 口径与内存门。
+- T1.1（DONE，2026-11-02）：生成式 fixtures。
+  - 新增 `tests/tui/fixtures/gen_editor_fixtures.py`（确定性、零随机源、精确字节）与入口 `scripts/gen-editor-fixtures.sh`；提交 `tests/tui/fixtures/editor-fixtures.sha256`（8 条 `name/bytes/sha256`）。
+  - 产物（`build/fixtures/`，gitignored）：`e3-1m.pas` 1048576、`e3-1m-single.pas` 1048576、`e3-10k.pas` 640000（恰 10000 行）、`e3-8m-readonly.pas` 8388608、`e3-cjk.pas` 4096、`e3-crlf-bom.pas` 4096、`e3-nul.bin` 256、`e3-bad-utf8.bin` 256。
+  - Makefile：`editor-fixtures`（生成+校验，幂等）、`check-editor-fixtures`（只校验）；均已入 `.PHONY`。
+  - 验证：生成 **0.29s**（≤2s）；`make editor-fixtures` 8/8 OK；重复生成 hash 不变；负例=追加 1 字节 → rc=1 点名 `e3-cjk.pas`，缺目录 → rc=1 逐文件 missing。
+  - 形状复核：`e3-10k.pas` `wc -l`=10000；`e3-1m.pas`=16384 行；LF 夹具 CR 数 0；`e3-crlf-bom.pas` 首 3 字节 `EF BB BF`；`e3-nul.bin` NUL=131；`e3-bad-utf8.bin` 解码抛 `UnicodeDecodeError`。
+  - 文档：`tests/tui/fixtures/README.md` 新增 T1.1 节（产物/命令/负例/确定性口径）；remediation T1.2 范围行改指 `build/fixtures/e3-cjk.pas`。
+- T1.2（DONE，2026-11-02）：编辑器探针扩展与 1MiB 基线。
+  - `programs/editor_probe.lpr`：CLI 解析（互斥模式 + `--json --rounds --keys --help`）、12 模式（open/type/undo/redo/scroll/wrap/find/replace/save/mem/complete/theme-cycle）、JSON 键 `mode,file,bytes,rounds,n,p50_us,p99_us,max_us,rss_kb,verdict,detail`、退出码 0/2/3/4；旧调用形状（`<file>` / `<file> --wrap` / `<file> --type` 无 `--json`）输出逐字节不变。
+  - 计时：`nextpas.core.time.base` 单调时钟 + 预热 + p50/p99/max（现有 `PercentileUs` 复用）；每模式带内容/命中/行数自证，拒绝空转计时。
+  - 新增 `scripts/check-editor-1m.sh`（`--bench` 只出 JSON；缺省门限判定）+ Makefile `bench-editor-1m`/`check-editor-1m`；首版门限 = 实测 ×1.5。
+  - 文档：PERFORMANCE §4.4.1（机器指纹 + 12 模式基线表 + 3 次复现性 + 其他规模抽测）；remediation T1.2 CLI 冻结面订正（`--regex/--case` 随 T4.1、`--recover` 随 T8.2，未落地显式 exit 2）；fixtures README 更新退出码 3 实测。
+  - 执行期发现（重要）：`ReadFileText` 会先解码/转码，非法 UTF-8 被洗成合法串 → 打开门 badenc 臂对真文件形同虚设；探针改用 `ReadFileTextVerbatim`（逐字节原样）后 `e3-bad-utf8.bin` 正确 exit 3（`badenc`）。另：样本若以 `FF FE` 开头会被 verbatim 读面按 UTF-16 转码——已修 fixture seed 并重签清单。
+  - 验证：`make check-editor-1m` **PASS（12 模式）**——open p50 10244/p99 10917、type 1843/2047、undo 8990/9110、redo 9080/9365、scroll 1368/1506、wrap 10523/10804、find 35294/35408、replace 13324/13393、save 43/58、complete 4559/4600、theme 1027/1119、mem rss 14660KB/content 1048576B。
+  - 复现性：同输入 3 次独立进程 open CV≈1.4%、type≈0.6%、find≈1.2%（≤10%）。其他规模：244KiB open p50 3089µs；4KiB CJK open p50 2399µs；8MiB 只读 open p50 76551µs（仅留数）。
+  - 负例：`--help` exit 0 且夹具 sha 不变；无参/未知选项 exit 2；`--nul.bin`/`--bad-utf8.bin` exit 3；缺文件 exit 4；`EDITOR_1M_FIXTURE` 换成 CJK → 门红；`EDITOR_PROBE=/bin/false` → 门红。
+- T1.3（DONE，2026-11-02）：bench 同名口径统一与补全/主题探针。
+  - `EditorEditApply100` 唯一工作负载（插/删 50 对净零）；bench 行与 t18b 门同函数；bench 改用持久面（Create/Open 窗外），Open 单独成行；highlight-upgrade 统一为 Create+Upgrade+Free。
+  - 新增行：`tui.Editor.open` / `edit-apply-1m` / `page-frame-cjk` / `page-frame-emoji` / `completion-scan` / `theme-switch`；持久页/文件在 main 启动段建好，回调只做被测工作（零 `ResetTimer` —— 该 API 会把 bench 迭代计时打崩，实测 0.388µs 并挂起）。
+  - `scripts/bench-check.sh` 重标定 8 行（×2，注记写范围；undo-push/963k 顺带按当轮实测重标）；`check-editor-1m.sh` 增 `--only <mode>`，Makefile 增 `check-editor-complete` / `check-editor-theme`（同一 THR 表单源，可独立红绿）。
+  - 执行期发现：core `TBenchSuite.SetFilter` 会覆盖 runner 从 `NEXTPAS_BENCH_FILTER` 读到的过滤器（suite 自身 FFilter 为空），故 bench_tui 显式转接 env → `GSuite.SetFilter`；另：过滤跑会跳过其它行的预热，使 `VIEWPORT_200R` 等 t18b 门假红——过滤仅用于取行值，门必须全量跑。
+  - 验证：全量 `build/bin/bench_tui`（200ms）rc=0；编辑行 BENCHSTAT 12 条：open 46.0 / edit-apply 378.3 / highlight 106.4 / undo-push 1119.0 / page-frame 199.8 / 963k 210.4 / type 504.3 / edit-apply-1m 101701 / cjk 57.4 / emoji 54.8 / completion 471.7 / theme 705.7（µs）。
+  - `scripts/bench-check.sh` 对上述日志：编辑 12 行全 PASS；全表 44 行 43 PASS，唯一红 = `tui.F.fork-prefix` 8959µs vs THR 5900（非 T1.3 行，校准漂移/负载，未改其阈值）。
+  - `make check-editor-complete` PASS（p50 4441/p99 4773，门 7200/7500）；`make check-editor-theme` PASS（1040/1176，门 1600/1650）。
+- T1.4（DONE，2026-11-02）：内存计量与预算。
+  - core（worktree `core-editor-memory-20261102`，已 ff 合 main `5e8f86375b`）：`IInputEditor.MemoryBytes` additive = 正文 + undo/redo 快照文本；core 套件新增 `Memory bytes additive (R882 T1.4)`，`test_tui_widget_input_editor` **67/0/0** + HEAPTRC OK。`scripts/core-required-symbols.txt` 登记 `MemoryBytes 5e8f86375b`，`make check-core` **PASS**（133 能力 missing 0）。
+  - app：`TEditorFile.MemoryBytes` 汇总 core + 镜像 `FSource` + 行表 + 查找命中集 + wrap 缓存/暂存；高亮 token 缓存归 core `TSyntaxDoc` 内部（无公开计量面，本轮不计，已写入口径）。
+  - 探针 `--mem` 扩为 `--rounds N --keys K`：每轮开面 + K 次编辑取样，输出 `peak_bytes/rss_first_kb/rss_last_kb`。
+  - 新增 `scripts/check-editor-memory.sh` + Makefile `check-editor-memory`（1MiB+20 编辑峰值 ≤6×）与 `check-editor-leak`（100 轮开关 RSS ≤首轮×1.05）。
+  - 基建：创建专用 core main 检出 `.worktrees/code888-core-main`（detach main）；Makefile 的 `NEXTPAS_CORE` 解析在 worktree 下也优先用它，避免落到他人 landing 分支。
+  - 验证：`make check-editor-memory` **PASS**（peak 5 375 910 B = 5.13×，门 6× = 6 291 456）；`make check-editor-leak` **PASS**（100 轮 rss 15 748→15 796 KB，+0.3%，门 16 535 KB）；`test_editor` 79/0/0；`make check-editor-1m` 12 模式全 PASS（mem 行含 peak）。
+- T1.5（DONE，2026-11-02）：PTY 场景去重与退出码。
+  - 场景：4 个重复场景改为互斥模式——`editor-open-first-paint`（`--open`）/`editor-find`（`--find procedure`）/`editor-plan-undo`（`--undo`）/`editor-upgrade-save`（legacy 全链，断言 upgrade_tokens+undo_depth）；`editor-type`/`editor-wrap` 保留并补 exit_code。新增 6 景：replace / undo-redo / save / external-change / 1m / readonly（editor-*.yaml 共 12）。
+  - `scripts/run-pty-scenes.sh`：新增 `exit_code`（临时脚本 + `__PTY_EXIT__` 标记；未设字段的旧场景豁免，常驻场景仍按缺针重捕）、`timeout_ms`（外层 timeout + 组杀）、`PTY_ONLY` 过滤；等标记优先，短场景不再被 5s 重试窗收走。
+  - `scripts/check-tui-snapshots.sh`：命令改经临时脚本执行（内嵌单引号不再打断 `bash -c` 引号层）+ 末尾保活；快照输出口径不变。
+  - Makefile：`check-tui-pty-fast`（3 编辑器场景，实测 6.0s）接入 `test-full`。
+  - 快照：`--regen` 后变更仅限 3 个改写场景 + 6 个新场景（upgrade-save 不变），未波及其余 56 景。
+  - 验证：`make check-tui-pty` **65/65**（48s）；`make check-tui-snapshots` **65/65**；`make check-tui-pty-fast` **3/3**（6s）；负例：无标记/退出码不符/缺针均红（stall-long-idle 旧场景豁免后绿）。
+- T1.6（DONE，2026-11-02）：计数与文档单源。
+  - `scripts/gen-test-count.sh`：新增 `--emit`（`GEN:TEST-COUNT` 块）与 `--check` 块校验（`docs/**/*.md` 所有块必须逐字等于当前 `light_targets/light_binaries/ttest_entries`，且至少一块）。
+  - `docs/testing.md` 持有唯一块（20/73/3455）；`focused-gate.md` 的「38 腿」改为指向该块；`test-gap-matrix.md` 标为历史台账（现行以 remediation T1.x 为准），leader 行改「T0.6 撤下 / T4.5 重设计」，E-EDITOR 行补 T1.2/T1.4/T1.5 门与 12 个 PTY 场景。
+  - 负例：块内 `light_targets=20` 改 `99` → `--check` rc=1 点名 stale；恢复后 PASS；`make docs-check` PASS。
+- T1.7（DONE，随 T0 完成，无新代码）：P0 回归固化映射——T0.1 `test_session` `ctrl+c scrollback selection grabs (R882 T0.1)` + `test_loop` `ctrl+c quit routing (t13s)`；T0.2 `test_session` `editor overlay priority (R882 T0.2)`；T0.3 `test_editor` `editor page bar paste (R882 T0.3)`；T0.4 `test_editor` `filestate replace truncation` + `editor page replace truncation`；T0.5 `test_editor` `filestate modifier keys (R882 T0.5)`。均在 `make test-tui` 注册并随套件执行。
+- P1 收口（2026-11-02，worktree `feat/tui-editor-p1-20261102`，基 main `dfe50af3`）：
+  - focused：`test_editor` **79/0/0**、`test_tui_session` **240/0/0**、`test_loop` **125/0/0**、`test_input` **13/0/0**、`test_modal` 15/0/0、`test_app` 39/0/0、`test_complete` 25/0/0。
+  - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3448/0/6**（6 = `test_http` DEFERRED；`ttest_entries=3455`；日志 `~/.cache/gotmp/opencode/p1-full2.log`）。
+  - 静态门：`check-core` **PASS**（133 能力 missing 0，core `5e8f86375b`）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2847 全登记）；`check-duplication` rc=0；`docs-check` **PASS**（links OK + editor-plan 129/129、63/63 + GEN 块 20/73/3455）；`check-toolchain` **PASS**。
+  - 编辑器门：`check-editor-1m` **12/12 PASS**（open 10437/10850、type 1852/2093、undo 8996/9481、redo 9018/9452、scroll 1292/1433、wrap 10381/11191、find 34673/35075、replace 13168/13248、save 53/79、complete 4484/4554、theme 1048/1175、mem peak 5 375 910 B）；`check-editor-memory` PASS（5.13×，门 6×）；`check-editor-leak` PASS（100 轮 15 172→15 220 KB，+0.3%）；`check-editor-complete`/`check-editor-theme` PASS。
+  - 交互门：`check-tui-pty` **65/65**；`check-tui-snapshots` **65/65**；`check-tui-pty-fast` **3/3**。
+  - 构建：`make code888` **rc=0**（Linking，62 693 696 B）；`make core-record` 刷新 `NEXTPAS_CORE.rev` → `5e8f86375b`（2026-11-02）。
+- P1 收口期发现与修复：
+  - 首跑全量唯一红 = `test_mermaid_worker` 4 腿（11–124s）：干净 worktree 缺 `build/bin/code888`，而该套件以真二进制自重入 `--mermaid-render-child`；建二进制后隔离复跑 **8/8** 稳定绿。已给 `test-tui-nested` 补 `code888` 前置（`0926e3bd`），`docs/testing.md` 记口径；干净树全量不再假红。
+  - `/bin/sh` 为 dash 时场景脚本里的 `set -o pipefail` 静默失效（`editor-type` 的探针失败会被 sed 掩盖）；PTY/快照临时脚本改走 `bash`（`31d332b8`），复跑 PTY/快照各 65/65。
+  - `make code888` 首两次在 Linking 后报 `Fatal: Can't open executable`（同机另一 FPC 链接触发；手动同参编译通过），第三次干净通过；归入 PERFORMANCE §4.3b 的 FPC 环境限制，非源码缺陷。
+- 已知非本线红：`scripts/bench-check.sh` 全表唯一红 `tui.F.fork-prefix` 8 959µs vs THR 5 900（非编辑行，未改其阈值）。
+- 结论：P1 七卡（T1.1–T1.7）全落；core 反哺 1 笔（`MemoryBytes`，已 ff 合 core main `5e8f86375b` 并登记能力清单）；无 RTL、无新增线程/轮询。分支 9 个提交（T1.1–T1.7 六笔 + mermaid 前置 + bash 修正 + 收口文档）+ 1 个 main 合流提交。
+- 合并与主树复验（2026-11-02，main `c787624b`）：
+  - 合流：先把 main（`6f21e13c`，R883/R884 合流文档两笔）并入分支（`c787624b`，冲突仅 `progress.md`，按「R885 在前、R886 在后」排序）；再 `git merge --ff-only feat/tui-editor-p1-20261102` 更新 main `6f21e13c..c787624b`。分支与 main 的代码树逐字节一致（`git diff c5f6b641..c787624b --name-only` 仅 `docs/plans/ROADMAP.md` 与 `progress.md`）。
+  - 全量：合并树 `FULL=1 make test` 连跑两轮均在 `test_loop` T-23 计时腿红（26ms / 30ms vs 10ms 预算），其余 72 套件全绿；负载回落后隔离连跑 **125/0/0**。代码树与合并前 `FULL=1 make test` **rc=0 —— 73 套件 3448/0/6**（`ttest_entries=3455`）逐字节相同，判共享机负载抖动（与该腿在 R885 合流轮的记录同源），未改其阈值。
+  - 主树重建：清 `build/lib` 后 12 个关键目标 `make -j1` **rc=0**（7 测试 + code888 + 4 探针）。
+  - 主树 focused：`test_editor` 79、`test_tui_session` 240、`test_loop` 125、`test_input` 13、`test_modal` 15、`test_app` 39、`test_complete` 25（全 0 失败）。
+  - 主树静态门：`check-core` **PASS**（133 能力，record=`5e8f86375b`）、`check-toolchain` PASS、`check-modules` PASS（edges=2847）、`check-duplication` rc=0、`docs-check` PASS（editor-plan + links）。
+  - 主树编辑器门：`check-editor-1m` **12/12**、`check-editor-memory` 5.13×、`check-editor-leak` +0.3%、`check-editor-complete`/`check-editor-theme` PASS。
+  - 主树交互门：`check-tui-snapshots` **65/65**；`check-tui-pty` 首轮两景（fork-picker/roster picker）超 1.5s 捕获窗假红、隔离复跑绿，负载回落后整轮 **65/65**。
+- 遗留：`tui.F.fork-prefix` bench 红（非编辑行，未改阈值）；T-23 计时腿在共享机高负载下间歇红（既有环境面，非本线改动）。
 
 ## R887 — P2-163 终端 doctor fix 执行面（2026-11-02）
 

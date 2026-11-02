@@ -1,0 +1,1 @@
+probe=mode=replace file=tests/tui/fixtures/editor-sample.pas bytes=197 rounds=3 n=3 p50_us=N p99_us=N max_us=N rss_kb=N verdict=ok detail=from=procedure to=function hits=2

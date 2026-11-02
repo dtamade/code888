@@ -46,3 +46,17 @@
   缺省编辑器四场景 ×5 轮；`editor-type` 带 300ms 粗阈（≈4× 实测中位，只挡
   灾难级放大；真 p50/p99 门在探针内），其余场景量测非门、数字回写 PERFORMANCE §4.4）。
 - `Makefile: check-tui-pty` 接入；`docs/tui/CONTRACT.md §13` 冻结名。
+
+## 5. T1.5 场景字段与快速子集（2026-11-02）
+
+场景 YAML 在 `name/backend/size/command/assert` 之外新增两个可选字段（只对
+`backend: tmux` 生效；缺省不改变旧场景行为）：
+
+| 字段 | 语义 |
+|---|---|
+| `exit_code: N` | 命令期望退出码。设置了才检查：harness 用临时脚本在命令后打印 `__PTY_EXIT__=N` 标记，未捕获标记（超时/中止）或值不符即红。**未设置 = 旧场景不查退出码**（常驻/长睡场景如 `stall-long-idle` 仍按缺针重捕）。 |
+| `timeout_ms: N` | 单场景超时（缺省 10000；外层 `timeout <s>s`）。到点组杀 → 无标记 → 红。 |
+
+快速子集：`PTY_ONLY="name1 name2"`（空格/逗号分隔）只跑指定场景；`make
+check-tui-pty-fast` = `editor-open-first-paint editor-find editor-type`
+（3 个编辑器场景，实测 ~6s），已接入 `test-full`。快照门仍跑全量 65 场景。

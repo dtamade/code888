@@ -47,7 +47,7 @@ CLOSURE = $(if $(strip $(CLOSURE_$(1))),$(CLOSURE_$(1)),$(CODE888_SRC_ALL))
 # 修订序列、可回滚、不动共享检出；pin 的 rev 见 NEXTPAS_CORE.rev 注释）；其次 sibling
 # <parent>/nextPas/core；纵深布局（grok worktree 等）下退 $HOME/projects/nextPas/core。
 # 显式覆盖仍走 make NEXTPAS_CORE=/path/to/nextPas/core <target>。
-NEXTPAS_CORE ?= $(if $(wildcard $(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core/src),$(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core,$(if $(wildcard $(abspath $(ROOT)/../nextPas/core)/src),$(abspath $(ROOT)/../nextPas/core),$(HOME)/projects/nextPas/core))
+NEXTPAS_CORE ?= $(if $(wildcard $(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core/src),$(abspath $(ROOT)/../nextPas/.worktrees/code888-core-main)/core,$(if $(wildcard $(HOME)/projects/nextPas/.worktrees/code888-core-main/core/src),$(HOME)/projects/nextPas/.worktrees/code888-core-main/core,$(if $(wildcard $(abspath $(ROOT)/../nextPas/core)/src),$(abspath $(ROOT)/../nextPas/core),$(HOME)/projects/nextPas/core)))
 CORE_SRC     := $(NEXTPAS_CORE)/src
 
 FPC_FLAGS := $(FPC_MODE) -FU$(LIB_DIR) -FE$(BIN_DIR) \
@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures smoke-quick stress-quick purge worktrees \
+.PHONY: check-tui-pty-fast all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -355,7 +355,9 @@ $(BIN_DIR)/test_editor: $(call CLOSURE,test_editor)
 $(BIN_DIR)/test_rowrender: $(call CLOSURE,test_rowrender)
 	sh scripts/compile-pas.sh test_rowrender $(BIN_DIR)/test_rowrender tests/tui/test_rowrender.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_rowrender)
 
-test-tui-nested: dirs check-core $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender
+# R884 的 test_mermaid_worker 用真子进程自重入 build/bin/code888 --mermaid-render-child；
+# 干净树若不先建 code888，该套件会等超时假红（R882 P1 收口实测）。
+test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender
 	timeout 600 $(BIN_DIR)/test_link
 	timeout 600 $(BIN_DIR)/test_img
 	timeout 600 $(BIN_DIR)/test_scroll
@@ -496,7 +498,7 @@ check-quick:
 test-full:
 	@sh scripts/full-guard.sh test test-full
 	@$(MAKE) --no-print-directory FULL=$(FULL) test-full-inner
-test-full-inner: guard-test-full-inner test bench-check smoke-tui check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
+test-full-inner: guard-test-full-inner test bench-check smoke-tui check-tui-pty-fast check-idle-cpu check-server-e2e stress-setmeta check-cancel-feeder
 guard-test-full-inner:
 	@sh scripts/full-guard.sh test test-full-inner
 
@@ -624,6 +626,37 @@ bench-fixtures:
 	  python3 $(ROOT)/tests/tui/fixtures/gen_page_frame_fixture.py --lines 10000 --bytes 986112 --out $(BUILD)/fixtures/e3-963k.txt; \
 	fi
 
+# R882 T1.1 编辑器固定夹具（确定性生成器 + 提交的 bytes/sha256 清单；
+# 产物 build/fixtures/ gitignored 不入仓）。editor-fixtures = 生成并校验，
+# check-editor-fixtures = 只校验（CI 用，缺产物即红）。
+editor-fixtures: dirs
+	@sh scripts/gen-editor-fixtures.sh
+
+check-editor-fixtures: dirs
+	@sh scripts/gen-editor-fixtures.sh --check
+
+# R882 T1.2：1MiB 编辑器基线门（open/type/undo/redo/scroll/wrap/find/replace/
+# save/complete/theme-cycle/mem；首版门限 = 实测 ×1.5，T2.9 收紧）。
+bench-editor-1m: editor-probe editor-fixtures
+	@sh scripts/check-editor-1m.sh --bench
+
+check-editor-1m: editor-probe editor-fixtures
+	@sh scripts/check-editor-1m.sh
+
+# T1.3：补全/主题两个独立门目标（同一 THR 表单源）
+check-editor-complete: editor-probe editor-fixtures
+	@sh scripts/check-editor-1m.sh --only complete
+
+check-editor-theme: editor-probe editor-fixtures
+	@sh scripts/check-editor-1m.sh --only theme-cycle
+
+# R882 T1.4：内存峰值门（1MiB ≤ 6×）与泄漏门（100 轮开关 RSS ±5%）
+check-editor-memory: editor-probe editor-fixtures
+	@sh scripts/check-editor-memory.sh
+
+check-editor-leak: editor-probe editor-fixtures
+	@sh scripts/check-editor-memory.sh --leak
+
 # M13 S2 — TUI 渲染管线基准（buffer diff / ANSI 后端，同上隔离）
 # -Fu$(ROOT)/tests/tui：编辑页 bench 复用 TFakeRuntimePort 装配腿（同
 # e3t3-rowrender-probe 写法）；夹具经 bench-fixtures 先备好。
@@ -730,6 +763,10 @@ check-tui-resize:
 # FH-D2-①：fork/cross 双 yaml 由真探针二进制驱动（先编后跑；探针退出码非零即红）。
 check-tui-pty: layout-rect-probe fork-picker-probe editor-probe roster-probe
 	sh scripts/run-pty-scenes.sh
+
+# R882 T1.5：PTY 快速子集（3 个编辑器场景；≤30s，接入 test-full）
+check-tui-pty-fast: editor-probe editor-fixtures
+	@PTY_ONLY="editor-open-first-paint editor-find editor-type" sh scripts/run-pty-scenes.sh
 
 # FH-D2-① fork/cross 真驱动探针（shipped TuiSession 真键路；门测级证明行供 PTY contains 断言）
 # R-T5 fork_picker_probe：compile-only（本目标只编；执行经 check-tui-pty 由

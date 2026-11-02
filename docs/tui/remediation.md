@@ -836,15 +836,19 @@ end;
   editor_probe <file> [模式] [选项]
   模式（互斥，缺省 --open）：
     --open / --type / --undo / --redo / --scroll N / --wrap
-    --find PAT [--regex] [--case] [--word] / --replace FROM TO / --save PATH / --mem / --recover
+    --find PAT [--word] / --replace FROM TO / --save PATH / --mem
     --complete / --theme-cycle N
   选项：--json --rounds N --keys N --help
   退出码：0 通过；2 用法错误；3 打开被门拒绝（预期）；4 断言失败
   --help 打印用法到 stdout 并退出 0，不得把 --help 当文件名。
   JSON 键：mode,file,bytes,rounds,n,p50_us,p99_us,max_us,rss_kb,verdict,detail
+
+  > 能力时序：`--regex`/`--case` 依赖 T4.1 的显式正则/大小写开关；
+  > `--recover` 依赖 T8.2 的 `editor.recovery`。未落地前显式 exit 2
+  > （fail-closed，不静默空转）；落地卡负责接线，不改本表其余模式。
   ```
 
-- **涉及范围**：`programs/editor_probe.lpr`、`Makefile`、`scripts/bench-check.sh`、`docs/tui/PERFORMANCE.md`、`tests/tui/fixtures/e3-cjk.pas`（CJK+emoji）、主题配置夹具。
+- **涉及范围**：`programs/editor_probe.lpr`、`Makefile`、`scripts/bench-check.sh`、`docs/tui/PERFORMANCE.md`、`build/fixtures/e3-cjk.pas`（CJK+emoji，T1.1 生成）、主题配置夹具。
 - **API/架构调整**：探针内部；无产品 API。
 - **实现顺序**：模式与 JSON → 单机基线 → 门限 → CI。
 - **前置依赖**：T0.8、T1.1。
@@ -859,6 +863,16 @@ end;
 - **根因**：bench 与 t18b 门槛各写一套计时范围。
 - **目标形态**：一个测量函数，bench 与门限共用；Open 单独成行。
 - **整改方案**：抽出 `MeasureEditorEditApplyNs` 为唯一实现；`BenchEditorEditApply` 调用它；`highlight-upgrade` 同法；`scripts/bench-check.sh` THR 行注明范围；新增 1MiB、`tui.Editor.completion-scan`、`page-frame-cjk`、`page-frame-emoji`、`theme-switch` 行；补全/主题行由 `editor_probe --complete/--theme-cycle` 与 bench 共享同一测量函数；新增 `make check-editor-complete`、`make check-editor-theme`（消费探针 JSON 与 bench 行）。
+- **口径落实（R882 T1.3）**：`EditorEditApplyKeys` 为编辑应用唯一工作负载，
+  bench 行与 t18b 门都只计键循环（Create/Open/Free 在计时窗外）；
+  `BenchEditorOpen` 单独成行（Create+Open，Free 窗外）；highlight-upgrade
+  统一为只计 `UpgradeToLine`（Create 窗外）。新增行：`tui.Editor.open`、
+  `tui.Editor.edit-apply-1m`、`tui.Editor.page-frame-cjk`、
+  `tui.Editor.page-frame-emoji`、`tui.Editor.completion-scan`、
+  `tui.Editor.theme-switch`；THR 注记写明范围。补全/主题门
+  `make check-editor-complete`/`check-editor-theme` 消费 `editor_probe
+  --complete/--theme-cycle` JSON（与 bench 行同 shipped 路径、同 THR 表单源），
+  两个目标可独立红/绿。
 - **涉及范围**：`benchmarks/tui/bench_tui.lpr`、`programs/editor_probe.lpr`、`scripts/bench-check.sh`、`scripts/gen-bench-thresholds.sh`、`Makefile`。
 - **API/架构调整**：无。
 - **实现顺序**：统一函数 → 重跑基线 → 更新 THR。
@@ -874,6 +888,13 @@ end;
 - **根因**：各缓存独立分配，无汇总口。
 - **目标形态**：`TEditorFile.MemoryBytes` 汇总 buffer/undo/highlight/wrap/row cache；探针输出 peak；CI 门限。
 - **整改方案**：core `input_editor.pas` 增 additive `MemoryBytes`（统计文本与撤销快照）；app 的 `TEditorFile.MemoryBytes` 汇总 buffer/undo/highlight/wrap/row cache；`editor_probe --mem`；门限首版 ≤ 6× 文件字节，校准后收紧；新增 `make check-editor-memory`（峰值 ≤ 6×）与 `make check-editor-leak`（打开/关闭 100 次 RSS 无单调增长，允许 ±5% 抖动）。T2.4 后 `MemoryBytes` 转到 `TTextBuffer`。
+- **落地口径（R882 T1.4）**：core `5e8f86375b` 增 additive
+  `IInputEditor.MemoryBytes`（正文 + undo/redo 快照文本；固定槽位不计）；
+  app `TEditorFile.MemoryBytes` 汇总 core + 镜像 `FSource` + 行表 + 命中集
+  + wrap 缓存/暂存；高亮 token 缓存归 core `TSyntaxDoc` 内部（无公开计量面，
+  本轮不计，T2.4 重新划分）。探针 `--mem --rounds N --keys K` 给
+  `peak_bytes/rss_first_kb/rss_last_kb`；`make check-editor-memory`（峰值
+  ≤6×）与 `make check-editor-leak`（100 轮开关 RSS ±5%）两个独立门。
 - **涉及范围**：core `input_editor.pas`（T2.4 后 `text.buffer.pas`）、`filestate.pas`、`rowrender.pas`、`programs/editor_probe.lpr`、`Makefile`。
 - **API/架构调整**：additive `MemoryBytes`。
 - **实现顺序**：计量 → 探针 → 基线 → 门限。
@@ -889,6 +910,13 @@ end;
 - **根因**：场景按文件名复制，断言未分化。
 - **目标形态**：每个场景断言不同行为；退出码受检；快速子集进 `test-full`，全量进 `release-check`。
 - **整改方案**：重写命令与快照相同的 `editor-find/editor-open-first-paint/editor-plan-undo/editor-upgrade-save`（type/wrap 已有差异，保留并补断言）；新增 replace/undo-redo/external-change/save/1MiB/readonly 场景；扩展 `scripts/run-pty-scenes.sh` 解析 `exit_code` 与 `timeout_ms`（现有 `contains`/`first_line_contains` 保留）；新增 `check-tui-pty-fast` 目标并把 3 个快速场景接入 `test-full`；快照重生成不在本卡范围，由 T8.5 统一处理。
+- **落地口径（R882 T1.5）**：4 个重复场景改为互斥模式
+  （open/find/undo/legacy-upgrade-save），新增 replace/undo-redo/save/
+  external-change/1m/readonly 六景（共 12 个编辑器场景）；`run-pty-scenes.sh`
+  新增 `exit_code`/`timeout_ms`（临时脚本 + `__PTY_EXIT__` 标记；未设
+  exit_code 的旧场景豁免）与 `PTY_ONLY` 过滤；`check-tui-pty-fast`（3 景
+  ~6s）接入 `test-full`。快照只重生成受影响的 3 改 + 6 新（`--regen` 后
+  仅这些文件变化；T8.5 的统一重生成不冲突）。
 - **涉及范围**：`tests/tui/pty/editor-*.yaml`、`scripts/run-pty-scenes.sh`、`Makefile`。
 - **API/架构调整**：无。
 - **实现顺序**：场景矩阵 → 去重 → 退出码 → 门禁接线。
@@ -904,6 +932,14 @@ end;
 - **根因**：计数手写，缺少生成与校验。
 - **目标形态**：`scripts/gen-test-count.sh` 从测试注册与 Makefile 生成计数块；文档只引用该块；`docs-check` recipe 校验。
 - **整改方案**：扩展现有 `scripts/gen-test-count.sh` 扫描 `tests/**` 的 `T.Test(` 与 Makefile 套件列表，生成 HTML 注释块；`focused-gate.md`/`README.md`/`ROADMAP §8` 引用；`Makefile` 的 `docs-check` recipe 比对。
+- **落地口径（R882 T1.6）**：`gen-test-count.sh` 增 `--emit`（输出
+  `GEN:TEST-COUNT` 标记块）与 `--check` 的块校验（`docs/**/*.md`
+  内所有块必须与当前 `light_targets/light_binaries/ttest_entries` 逐字一致，
+  且至少存在一块）；`docs/testing.md` 持有唯一块，`focused-gate.md` 的
+  「38 腿」改为指向该块；`test-gap-matrix.md` 标注为历史台账（现行以本文件
+  T1.x 为准），leader 行改「T0.6 撤下 / T4.5 重设计」，E-EDITOR 行补
+  T1.2/T1.4/T1.5 门与 12 PTY 场景。负例：把块内数字改 99 → `--check`
+  rc=1 点名 stale；恢复后 PASS。
 - **涉及范围**：`scripts/gen-test-count.sh`、`Makefile`（`docs-check` recipe）、`docs/tui/tests/focused-gate.md`、`docs/tui/test-gap-matrix.md`、`docs/plans/ROADMAP.md`。
 - **API/架构调整**：无。
 - **实现顺序**：脚本 → 替换手写 → 校验 → 失败注入。
@@ -2166,6 +2202,7 @@ cards not in §10.10 []
 | v1.1 | 2026-11-01 | 修复完整性审查 F01–F33：补 16 语言覆盖、sticky/outline/breadcrumb、可访问性门、补全增量、LSP/AI 功能门、任务追溯；修订证据标签与 nvim/grok 取证；重排 W2/W4/W6 依赖；工期 159.5d/35.5 周 | §12 三轮审查记录；app HEAD `087af786`；nvim 0.11.6 实测；三仓路径复核 |
 | v1.2 | 2026-11-01 | 修复一致性审查：bench/探针口径统一、打开门三档统一、T4.7 改 core `encoding.utf16`、T2.9 拆分 p50/p99、W0–W7 写者与 Makefile 单写者链重排、§4/§9 任务列对齐、§11.3 不做清单补齐；总账 129 ID（C26/D20） | §12.2 编排者自审 C01–C22 与窄域复核；本轮结构自检 129/129、63 卡 |
 | v1.3 | 2026-11-01 | R882 基线复核：代码基线升 `ea4ef205`、core `f33b158abe`；C4 关闭（E6-A 已落）、T4.4 收敛为注释切换、test_editor 75、完成探针入 Makefile；声明 ROADMAP 北极星与 W5/W6 收敛关系 | R881 收口证据、CONTRACT §57、`build/bin/test_editor` 75/0/0 |
+| v1.5 | 2026-11-02 | **M-E2 度量完成**（T1.1–T1.7）：8 个确定性 fixtures + 清单；`editor_probe` 12 模式 + JSON + 退出码 0/2/3/4；bench 口径单源（`EditorEditApply100`）+ 6 新行 + THR 重标定；core `MemoryBytes` 反哺 + 峰值/泄漏门；PTY 12 景去重 + exit_code/timeout + 快速子集；计数 GEN 块；P0 回归映射 | worktree `feat/tui-editor-p1-20261102`（基 `dfe50af3`）；`FULL=1 make test` 73 套件 **3448/0/6**；`check-editor-1m` 12/12；memory 5.13×；leak +0.3%；PTY/快照 65/65；check-core/check-modules/check-duplication/docs-check/check-toolchain 全绿 |
 | v1.4 | 2026-11-02 | **M-E1 止血完成**（T0.1–T0.8）：退出闸三选区、遮挡层优先、粘贴按栏焦点、替换截断 fail-closed、修饰键/redo/Ctrl+W·U、leader/help 死代码撤下、文档矛盾与自检脚本、工具链门；tui CONTRACT §20/§E1.5/§E1.6/§53 同步 | worktree `feat/tui-editor-p0-20261101`（基 `752ede1e`）；focused 79/240/125/13；`FULL=1 make test` 73 套件 **3448/0/6**；快照/PTY 59/59；check-core/check-modules/check-duplication/docs-check/check-toolchain 全绿 |
 
 **维护规则**

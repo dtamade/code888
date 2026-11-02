@@ -30,9 +30,19 @@ for f in "$DIR"/*.yaml; do
   [ -n "$COLS" ] || COLS=120
   [ -n "$ROWS" ] || ROWS=40
   [ -n "$CMD" ] || CMD='printf "pty-probe\n"; sleep 2'
+  # T1.5：命令经临时脚本执行（含内嵌单引号的场景不再被 tmux 的 bash -c
+  # 引号层打断）；末尾 sleep 2 保活，短场景（探针单行即退）也有稳定终态。
+  SNAP_DIR="$ROOT/build/logs/snap-run"
+  mkdir -p "$SNAP_DIR"
+  SCRIPT="$SNAP_DIR/$NAME.sh"
+  {
+    echo '#!/usr/bin/env bash'
+    printf '%s\n' "$CMD"
+    echo 'sleep 2'
+  } > "$SCRIPT"
   SESS="snap-$(echo "$NAME" | tr -c 'a-z0-9' '-')-$$"
   # -c "$ROOT"：tmux 缺省用 server cwd（常是主仓），worktree 门会跑错树二进制。
-  tmux new-session -d -c "$ROOT" -x "$COLS" -y "$ROWS" -s "$SESS" "bash -c '$CMD'" 2>/dev/null
+  tmux new-session -d -c "$ROOT" -x "$COLS" -y "$ROWS" -s "$SESS" "timeout 30s bash '$SCRIPT'" 2>/dev/null
   sleep 0.5
   if [ -n "$RSTR" ]; then
     RW=$(echo "$RSTR" | cut -dx -f1)

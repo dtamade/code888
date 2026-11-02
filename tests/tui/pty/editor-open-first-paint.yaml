@@ -1,9 +1,14 @@
-# E-EDITOR 文件编辑场景之一：真实文件打开门 + 首屏行级 token（真二进制）
+# T1.5：打开首帧单独成景——只断言 open 模式（不再与 find/undo 场景共用命令）
+# 断言面 = editor_probe --open 的真实行数/字节数/verdict
 name: editor-open-first-paint
 backend: tmux
-source: E-EDITOR editor_probe 真二进制（shipped editor 单元真路径：open gate + first paint；退出码非零即红）
+source: R882 T1.5 editor_probe 真二进制（退出码受检）
 size: {cols: 200, rows: 40}
-command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas; sleep 1'
+command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas --open | sed -E "s/(p50_us|p99_us|max_us|rss_kb)=[0-9]+/\1=N/g"'
+exit_code: 0
+timeout_ms: 15000
 assert:
-  - contains: "probe=ok open=ok"
-  - contains: "first_tokens=22"
+  - contains: "probe=mode=open"
+  - contains: "verdict=ok"
+  - contains: "lines=16"
+  - contains: "bytes=197"

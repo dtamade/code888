@@ -360,6 +360,12 @@ type
     { E3-T7 撤销可用性反馈（非零即亮）：core 撤销/重做史当前驻留字节数
       （undo+redo 合计，`IInputEditor.UndoBytes` 原值透传；无面 = 0）。 }
     function UndoBytes: Int64;
+    { R882 T1.4 驻留字节汇总（additive；`editor_probe --mem` / 内存门用）：
+      core 正文+撤销史（`IInputEditor.MemoryBytes`）+ 本单元持有的镜像
+      `FSource` + 行表 + 查找命中集 + 软换行缓存/暂存。高亮 token 缓存归
+      core `TSyntaxDoc` 内部（无公开计量面），本函数不计——口径见
+      PERFORMANCE §4.4.1；T2.4 底座落地后随 `TTextBuffer` 重新划分。 }
+    function MemoryBytes: Int64;
     function IsOpen: Boolean;
     { E3-T6 只读降级（写帽 < 文件 ≤ 读帽）：编辑/保存入口统一 fail-closed，
       浏览/查找/复制/选区照常。页头由会话按本标志显式标注。 }
@@ -1160,6 +1166,25 @@ begin
   if (not FOpen) or (FEditor = nil) or FReadOnly then
     Exit(0);
   Result := FEditor.UndoBytes;
+end;
+
+function TEditorFile.MemoryBytes: Int64;
+var
+  LI: Integer;
+begin
+  Result := 0;
+  if FEditor <> nil then
+    Inc(Result, FEditor.MemoryBytes);
+  Inc(Result, System.Length(FSource));
+  Inc(Result, System.Length(FStarts) * SizeOf(SizeUInt));
+  Inc(Result, System.Length(FFindHits) * SizeOf(TEditorFindHit));
+  for LI := Low(FWrapCache) to High(FWrapCache) do
+  begin
+    Inc(Result, System.Length(FWrapCache[LI].Breaks) * SizeOf(Integer));
+    Inc(Result, System.Length(FWrapCache[LI].ColStarts) * SizeOf(Integer));
+  end;
+  Inc(Result, System.Length(FWrapScratch) * SizeOf(Integer));
+  Inc(Result, System.Length(FWrapScratchCols) * SizeOf(Integer));
 end;
 
 function TEditorFile.ReadOnly: Boolean;

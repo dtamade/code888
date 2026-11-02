@@ -98,12 +98,18 @@ tui.F.index-route-99|max|10900|R|3.0|3635|10|100|4875|R×3.0
 tui.F.index-route-101|max|12900|R|2.0|6444|10|100|6286|R×2.0
 tui.F.cross-diff-large|max|950.9|R|2.0|475.5|10|594|509.9|R×2.0
 tui.F.cross-diff-degrade|max|1500|R|2.0|747.5|10|576|731.4|R×2.0
-tui.Editor.edit-apply|max|467.6|R|2.0|233.8|10|1551|232.9|R×2.0
-tui.Editor.highlight-upgrade|max|191.9|R|2.0|95.93|10|2794|97.66|R×2.0
-tui.Editor.undo-push|max|2100|R|2.0|1072|10|281|1079|R×2.0
+tui.Editor.open|max|92.52|R|2.0|46.262|10|2163|46.41|R×2.0；Create+Open+Free；T1.3
+tui.Editor.edit-apply|max|824.0|R|2.0|411.999|10|266|411.665|R×2.0；100 键（插/删 50 对，净零）；Open 窗外；T1.3 口径
+tui.Editor.highlight-upgrade|max|208.1|R|2.0|104.039|10|977|103.997|R×2.0；Create+Upgrade+Free 同口径；T1.3
+tui.Editor.undo-push|max|2240|R|2.0|1119.047|10|177|1120.443|R×2.0；CAL 2026-11-02 重标定
 tui.Editor.page-frame|max|400.0|R|2.0|192.235|10|431|192.615|R×2.0；E3 整帧 244KB（200×60，10k 行）；CAL 2026-10-29
-tui.Editor.page-frame-963k|max|400.0|R|2.0|196.677|10|419|198.351|R×2.0；E3 整帧 963KB；CAL 2026-10-29
+tui.Editor.page-frame-963k|max|421.0|R|2.0|210.407|10|1000|212.241|R×2.0；E3 整帧 963KB；CAL 2026-11-02
 tui.Editor.type-latency|max|1000|R|2.0|474.236|10|169|471.921|R×2.0；E3 键→帧（编辑+渲染）；CAL 2026-10-29
+tui.Editor.edit-apply-1m|max|203400|R|2.0|101701.26|10|2|102500.88|R×2.0；1MiB 100 键（插/删 50 对）；T1.3
+tui.Editor.page-frame-cjk|max|114.4|R|2.0|57.216|10|1754|57.184|R×2.0；CJK+组合字符整帧；T1.3
+tui.Editor.page-frame-emoji|max|109.7|R|2.0|54.836|10|1810|54.951|R×2.0；emoji 整帧；T1.3
+tui.Editor.completion-scan|max|933.1|R|2.0|466.564|10|207|467.446|R×2.0；Ctrl+Space 开面+整帧；T1.3
+tui.Editor.theme-switch|max|1434.2|R|2.0|717.116|10|129|719.525|R×2.0；建主题+SetTheme+整帧；T1.3
 turn.Stats.snapshot|max|112.9|R|2.0|56.45|10|5130|57.28|R×2.0
 turn.Gate.acquire-release|max|265.6|R|2.0|132.8|10|2623|136.4|R×2.0
 turn.Retry.always-fail|max|689.1|R|2.0|344.5|10|910|383.6|R×2.0

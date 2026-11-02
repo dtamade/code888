@@ -14,6 +14,7 @@ uses
   nextpas.core.thread.init,
   {$endif}
   nextpas.core.text.conv,
+  nextpas.core.text.utf8,
   nextpas.core.time.cpu,
   nextpas.core.os.env,
   nextpas.core.platform.files,
@@ -55,6 +56,7 @@ uses
   code888.tui.editor.doc,
   code888.tui.editor.filestate,
   code888.tui.editor.highlight,
+  code888.tui.session.editor,
   code888.tui.editor.paste,
   tuitest.fakeport;
 
@@ -84,6 +86,7 @@ var
   GDevHandle: TPlatformFileHandle;
   GText: AnsiString;
   GSuite: IBenchSuite;
+  GFilter: string;
   GResults: IBenchResults;
   GAFrame, GBBuffer: TBuffer;
   GSbModel: TScrollbackModel;
@@ -129,6 +132,24 @@ var
   GEditFake244: TFakeRuntimePort;
   GEditFake963: TFakeRuntimePort;
   GTypePending: Boolean;
+  { T1.3：新增行的持久面（Open/建面在计时窗外；回调只做被测工作）。 }
+  GEditApplyF: TEditorFile;
+  GEdit1mF: TEditorFile;
+  GCjkPage: TEditorPageCtl;
+  GCjkBuf: TBuffer;
+  GCjkLay: TTuiLayout;
+  GCjkBytes: Int64;
+  GEmojiPage: TEditorPageCtl;
+  GEmojiBuf: TBuffer;
+  GEmojiLay: TTuiLayout;
+  GEmojiBytes: Int64;
+  GCompPage: TEditorPageCtl;
+  GCompBuf: TBuffer;
+  GCompLay: TTuiLayout;
+  GThemePage: TEditorPageCtl;
+  GThemeBuf: TBuffer;
+  GThemeLay: TTuiLayout;
+  GThemeIdx: Integer;
 
 const
   BW = 120;
@@ -852,22 +873,40 @@ end;
 { E-EDITOR E-T5：编辑应用缝（承接退役 plan 单替换行的角色；现单源 =
   TEditorFile → core 单漏斗键路 + NoteEdited：镜像/行表/升级面增量 + 前沿
   回拉）。1KB 档 ×100 键/轮；只测缝本身，不含文件 IO（路径仅作面标识）。 }
+{ T1.3：edit-apply 的唯一工作负载（bench 行与 t18b 门同源）。交替插入/退格
+  保持净零，可重复调用；Create/Open 在计时窗外（bench 用全局持久面）。 }
+procedure EditorEditApply100(F: TEditorFile);
+var
+  I: Integer;
+begin
+  for I := 1 to 50 do
+  begin
+    F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+    F.KeyOp(KeyCodeEvent(kcBackspace, []).Key);
+  end;
+end;
+
 procedure BenchEditorEditApply(const ACtx: IBenchContext);
+begin
+  EditorEditApply100(GEditApplyF);
+  BenchBlackBoxInt64(GEditApplyF.LineCount + GEditApplyF.Frontier);
+  ACtx.SetBytes(100 * 1024);
+end;
+
+{ T1.3：Open 单独成行（Create+Open+Free 全在行内；面小，Free 可忽略）。 }
+procedure BenchEditorOpen(const ACtx: IBenchContext);
 var
   F: TEditorFile;
-  I: Integer;
 begin
   F := TEditorFile.Create;
   try
-    if not F.Open('/bench/edit-apply.pas', BuildEditorSmallText, lgPascal) then
+    if not F.Open('/bench/open.pas', BuildEditorSmallText, lgPascal) then
       Halt(3);
-    for I := 1 to 100 do
-      F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
     BenchBlackBoxInt64(F.LineCount + F.Frontier);
   finally
     F.Free;
   end;
-  ACtx.SetBytes(100 * 1024);
+  ACtx.SetBytes(1024);
 end;
 
 { E-EDITOR E-T5：撤销入栈 + 回退（承接退役纯栈行；现撤销归 core 单源：
@@ -908,7 +947,6 @@ begin
   LSrc := TBenchLineSource.Create(LLines);
   H := TEditorHighlight.Create(lgPascal, @LSrc.GetLine, LSrc.LineCount);
   try
-    H.UpgradeToLine(199);
     BenchBlackBoxInt64(H.UpgradeToLine(199));
   finally
     H.Free;
@@ -1062,6 +1100,125 @@ begin
   GTypePending := not GTypePending;
   GEditSess244.Render(GEditBuf244);
   BenchBlackBoxInt64(GEditSess244.EditorFile.Frontier);
+  ACtx.SetBytes(1);
+end;
+
+function BuildEditor1mText: string;
+var
+  I, LPad: Integer;
+  LLine: string;
+begin
+  Result := '';
+  for I := 0 to 16383 do
+  begin
+    LLine := '  FixtureVal' + IntToStr(I) + ': Integer;';
+    LPad := 63 - System.Length(LLine);
+    while LPad > 0 do
+    begin
+      LLine := LLine + ' ';
+      Dec(LPad);
+    end;
+    Result := Result + LLine + #10;
+  end;
+end;
+
+function BuildEditorCjkText: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to 200 do
+    Result := Result + '  中文注释' + IntToStr(I) + '：宽字符与组合 e' +
+      #$CC#$81 + '；制表' + #9 + '列' + IntToStr(I) + ';' + #10;
+end;
+
+function BuildEditorEmojiText: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to 200 do
+    Result := Result + '  emoji 😀🚀✅ #' + IntToStr(I) +
+      ' tail ascii' + #10;
+end;
+
+procedure BenchPageOpen(const AText: string; out APage: TEditorPageCtl;
+  out ABuf: TBuffer; out ALay: TTuiLayout);
+var
+  LFail: string;
+begin
+  ALay := Default(TTuiLayout);
+  ALay.Side := TRect.Make(0, 0, 100, 30);
+  ABuf := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  APage := TEditorPageCtl.Create(TuiThemeBuild(ttGrokNight));
+  if not APage.Open('/bench/page.pas', AText, tfrOk, System.Length(AText),
+    FileHasNul(AText), UTF8ValidString(AText), '', LFail) then
+    Halt(3);
+  APage.Render(ABuf, ALay);            { 预热一帧（窗外） }
+end;
+
+procedure BenchSendText(APage: TEditorPageCtl; const AText: string);
+var
+  I: Integer;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  for I := 1 to System.Length(AText) do
+    APage.KeyOp(KeyCharEvent(Ord(AText[I]), []).Key, LEffects, LHandled);
+end;
+
+{ T1.3：1MiB 档编辑应用（与 `tui.Editor.edit-apply` 同一工作负载，
+  唯一差别是夹具 1MiB；Open 在计时窗外）。 }
+procedure BenchEditorEditApply1m(const ACtx: IBenchContext);
+begin
+  EditorEditApply100(GEdit1mF);
+  BenchBlackBoxInt64(GEdit1mF.Frontier);
+  ACtx.SetBytes(100 * 1024);
+end;
+
+procedure BenchEditorPageFrameCjk(const ACtx: IBenchContext);
+begin
+  GCjkPage.Render(GCjkBuf, GCjkLay);
+  BenchBlackBoxInt64(GCjkPage.Ed.LineCount);
+  ACtx.SetBytes(GCjkBytes);
+end;
+
+procedure BenchEditorPageFrameEmoji(const ACtx: IBenchContext);
+begin
+  GEmojiPage.Render(GEmojiBuf, GEmojiLay);
+  BenchBlackBoxInt64(GEmojiPage.Ed.LineCount);
+  ACtx.SetBytes(GEmojiBytes);
+end;
+
+{ T1.3：补全扫描（Ctrl+Space 开面 + 整帧；与 `editor_probe --complete`
+  同 shipped 路径）。 }
+procedure BenchEditorCompletionScan(const ACtx: IBenchContext);
+var
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  GCompPage.KeyOp(KeyCharEvent(32, [kmCtrl]).Key, LEffects, LHandled);
+  GCompPage.Render(GCompBuf, GCompLay);
+  if GCompPage.CompletionCount <= 0 then
+    Halt(3);
+  BenchBlackBoxInt64(GCompPage.CompletionCount);
+  ACtx.SetBytes(3);
+end;
+
+{ T1.3：主题热切换（建主题 + SetTheme + 整帧；与 `editor_probe
+  --theme-cycle` 同路径）。 }
+procedure BenchEditorThemeSwitch(const ACtx: IBenchContext);
+const
+  kThemeIds: array[0..4] of TTuiThemeId = (ttGrokNight, ttObsidian,
+    ttAtelier, ttCatppuccinMocha, ttTokyoNight);
+var
+  LTheme: TTuiTheme;
+begin
+  Inc(GThemeIdx);
+  LTheme := TuiThemeBuild(kThemeIds[GThemeIdx mod 5]);
+  GThemePage.SetTheme(LTheme);
+  GThemePage.Render(GThemeBuf, GThemeLay);
+  BenchBlackBoxInt64(GThemePage.Ed.LineCount);
   ACtx.SetBytes(1);
 end;
 
@@ -1322,8 +1479,7 @@ begin
       end;
       LLine0 := F.LineCount;
       T0 := TInstant.Now;
-      for I := 1 to 100 do
-        F.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+      EditorEditApply100(F);
       LNs := TInstant.Now.DurationSince(T0).AsNanoseconds;
       if F.LineCount <> LLine0 then
       begin
@@ -1623,6 +1779,22 @@ begin
     GEditBuf244, GEditLoop244, GEditFake244);
   BuildEditorBenchSession('build/fixtures/e3-963k.txt', GEditSess963,
     GEditBuf963, GEditLoop963, GEditFake963);
+  GEditApplyF := TEditorFile.Create;
+  if not GEditApplyF.Open('/bench/edit-apply.pas', BuildEditorSmallText,
+    lgPascal) then
+    Halt(3);
+  GEdit1mF := TEditorFile.Create;
+  if not GEdit1mF.Open('/bench/edit-apply-1m.pas', BuildEditor1mText,
+    lgPascal) then
+    Halt(3);
+  BenchPageOpen(BuildEditorCjkText, GCjkPage, GCjkBuf, GCjkLay);
+  GCjkBytes := System.Length(BuildEditorCjkText);
+  BenchPageOpen(BuildEditorEmojiText, GEmojiPage, GEmojiBuf, GEmojiLay);
+  GEmojiBytes := System.Length(BuildEditorEmojiText);
+  BenchPageOpen(BuildEditorSmallText, GCompPage, GCompBuf, GCompLay);
+  BenchSendText(GCompPage, 'pro');
+  BenchPageOpen(BuildEditorSmallText, GThemePage, GThemeBuf, GThemeLay);
+  GThemeIdx := 0;
   try
     GSuite := TBenchSuite.Create('tui-render');
     GSuite
@@ -1661,17 +1833,38 @@ begin
       .Add('tui.F.index-route-101', @BenchFIndexRoute101)
       .Add('tui.F.cross-diff-large', @BenchFCrossDiffLarge)
       .Add('tui.F.cross-diff-degrade', @BenchFCrossDiffDegrade)
+      .Add('tui.Editor.open', @BenchEditorOpen)
       .Add('tui.Editor.edit-apply', @BenchEditorEditApply)
       .Add('tui.Editor.highlight-upgrade', @BenchEditorHighlightUpgrade)
       .Add('tui.Editor.undo-push', @BenchEditorUndoPush)
       .Add('tui.Editor.page-frame', @BenchEditorPageFrame)
       .Add('tui.Editor.page-frame-963k', @BenchEditorPageFrame963k)
-      .Add('tui.Editor.type-latency', @BenchEditorTypeLatency);
+      .Add('tui.Editor.type-latency', @BenchEditorTypeLatency)
+      .Add('tui.Editor.edit-apply-1m', @BenchEditorEditApply1m)
+      .Add('tui.Editor.page-frame-cjk', @BenchEditorPageFrameCjk)
+      .Add('tui.Editor.page-frame-emoji', @BenchEditorPageFrameEmoji)
+      .Add('tui.Editor.completion-scan', @BenchEditorCompletionScan)
+      .Add('tui.Editor.theme-switch', @BenchEditorThemeSwitch);
+    { core suite 的 SetFilter 会覆盖 runner 从 env 读到的过滤器（suite 自身
+      FFilter 为空），故显式转接 NEXTPAS_BENCH_FILTER（如 'tui.Editor.*'）。 }
+    GFilter := GetEnvironmentVariable('NEXTPAS_BENCH_FILTER');
+    if GFilter <> '' then
+      GSuite.SetFilter(GFilter);
     GResults := GSuite.Run;
     DumpBenchStats(GResults);
     RunT18bGates;
     GResults := nil;
   finally
+    GEditApplyF.Free;
+    GEdit1mF.Free;
+    GCjkBuf.Free;
+    GCjkPage.Free;
+    GEmojiBuf.Free;
+    GEmojiPage.Free;
+    GCompBuf.Free;
+    GCompPage.Free;
+    GThemeBuf.Free;
+    GThemePage.Free;
     GEditBuf244.Free;
     GEditBuf963.Free;
     GEditLoop244.Free;

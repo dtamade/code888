@@ -1,0 +1,2 @@
+probe=mode=find file=build/pty-ext.pas bytes=197 rounds=3 n=3 p50_us=N p99_us=N max_us=N rss_kb=N verdict=ok detail=pat=procedure hits=2
+probe=mode=find file=build/pty-ext.pas bytes=213 rounds=3 n=3 p50_us=N p99_us=N max_us=N rss_kb=N verdict=ok detail=pat=EXTERNAL_CHANGE hits=1

@@ -1,0 +1,11 @@
+# T1.5：保存单独成景——脏面 SaveBegin + 落盘 + 回读逐字节相等
+name: editor-save
+backend: tmux
+source: R882 T1.5 editor_probe 真二进制（退出码受检）
+size: {cols: 200, rows: 40}
+command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas --save build/pty-save.pas | sed -E "s/(p50_us|p99_us|max_us|rss_kb)=[0-9]+/\1=N/g"'
+exit_code: 0
+timeout_ms: 15000
+assert:
+  - contains: "probe=mode=save"
+  - contains: "verdict=ok"

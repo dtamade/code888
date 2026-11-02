@@ -1,0 +1,13 @@
+# T1.5：全部替换单独成景——Ctrl+H 两段 + Ctrl+Enter 一次整替（单撤销步）
+name: editor-replace
+backend: tmux
+source: R882 T1.5 editor_probe 真二进制（退出码受检）
+size: {cols: 200, rows: 40}
+command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas --replace procedure function | sed -E "s/(p50_us|p99_us|max_us|rss_kb)=[0-9]+/\1=N/g"'
+exit_code: 0
+timeout_ms: 15000
+assert:
+  - contains: "probe=mode=replace"
+  - contains: "verdict=ok"
+  - contains: "from=procedure"
+  - contains: "hits=2"
