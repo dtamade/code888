@@ -1043,6 +1043,21 @@ end;
 - **兼容/迁移**：旧 `IInputEditor` 撤销语义保持；持久化默认关。
 - **完成标准**：1MiB 100 步可撤销；内存达标；测试全绿。
 
+> **T2.2 落地（2026-11-03，R892）**：core `nextpas.core.text.undo` 已落
+> `origin/main` `6b8a34cf74`。反向 patch + 事务：一个历史步 = 一个事务，
+> 条目存 pre-edit `StartByte` + 被删/插入文本，undo 逆序、redo 正序重放；
+> 默认深度 100 + patch 文本 4MiB，淘汰最旧 undo 再最旧 redo，保底 1 步；
+> 连续单 rune 插入合并到 256B，显式 `BeginTx/CommitTx/RollbackTx` 事务
+> 不自动合并，rollback 保留已提交历史与 redo；`SaveToBytes/LoadFromBytes`
+> 为纯内存格式（`NPU1` + version 1 + 文档 CRC32 + payload CRC32），core
+> 零 IO。门测 7/7（5 万随机事务对拍 + 100 步持久化 + 1MiB 100 步/整篇
+> 删除，heaptrc 0）；`text.buffer` 增补 `SnapEdit/SliceText`，buffer 门
+> 9/9。bench：1MiB push 1B p99 81.8µs（≤200µs）、undo p99 71.8µs、
+> redo p99 92.6µs（≤1ms）；100×10KiB 补丁 2,048,000B（≤4MiB）；
+> 100 步历史 save/load p50 598/682µs、序列化 2,624B。契约/README 见
+> `core/docs/text.undo/`。能力已登记 `scripts/core-required-symbols.txt`
+> （advisory `6b8a34cf74`）；下一卡 T2.3 `text.marks`。
+
 #### T2.3 core marks/extmarks（3d）
 
 - **问题**：诊断、断点、内联提示、折叠都缺少随文本调整的锚点。

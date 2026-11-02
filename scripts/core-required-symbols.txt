@@ -43,6 +43,16 @@ TBufferLineView	52f6cee669	零拷贝行视图（借用 + Gen）
 CheckedLineText	52f6cee669	失效视图防护
 TEXT_BUFFER_MAX_LEAF_BYTES	52f6cee669	整行叶打包上限
 TEXT_BUFFER_REBUILD_BYTES	52f6cee669	编辑重打包窗口
+SnapEdit	52f6cee669	编辑归一化（undo 快照共用单源）
+SliceText	52f6cee669	字节精确切片（undo 捕获被删文本）
+unit nextpas.core.text.undo;	6b8a34cf74	事务化撤销/重做（T2.2；编辑器历史）
+TTextUndo	6b8a34cf74	反向 patch 事务历史类
+TEXT_UNDO_DEFAULT_MAX_DEPTH	6b8a34cf74	默认深度帽（100 步）
+TEXT_UNDO_DEFAULT_MAX_BYTES	6b8a34cf74	默认字节帽（4MiB patch 文本）
+TEXT_UNDO_TYPING_RUN_BYTES	6b8a34cf74	连续单 rune 合并上限（256B）
+TEXT_UNDO_FORMAT_VERSION	6b8a34cf74	持久化格式版本
+SaveToBytes	6b8a34cf74	历史序列化（纯内存）
+LoadFromBytes	6b8a34cf74	历史反序列化（fail-soft）
 unit nextpas.core.text.builder;	-	文本构建
 unit nextpas.core.text.conv;	-	数值/文本转换
 unit nextpas.core.text.compare;	-	比较
