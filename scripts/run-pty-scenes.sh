@@ -57,7 +57,7 @@ run_scene() {
   mkdir -p "$SCENE_DIR"
   SCRIPT="$SCENE_DIR/$NAME.sh"
   {
-    echo '#!/bin/sh'
+    echo '#!/usr/bin/env bash'
     printf '%s\n' "$CMD"
     echo '__rc=$?'
     echo "printf '\\n__PTY_EXIT__=%d\\n' \"\$__rc\""
@@ -65,7 +65,7 @@ run_scene() {
   } > "$SCRIPT"
   SESS="pty-$(echo "$NAME" | tr -c 'a-z0-9' '-')-$$"
   # -c "$ROOT"：tmux 缺省用 server cwd（常是主仓），worktree 门会跑错树二进制。
-  tmux new-session -d -c "$ROOT" -x "$COLS" -y "$ROWS" -s "$SESS" "timeout ${TIMEOUT_S}s sh '$SCRIPT'" 2>/dev/null
+  tmux new-session -d -c "$ROOT" -x "$COLS" -y "$ROWS" -s "$SESS" "timeout ${TIMEOUT_S}s bash '$SCRIPT'" 2>/dev/null
   sleep 0.5
   if [ -n "$RSTR" ]; then
     RW=$(echo "$RSTR" | cut -dx -f1)
