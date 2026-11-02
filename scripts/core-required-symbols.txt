@@ -45,6 +45,12 @@ TEXT_BUFFER_MAX_LEAF_BYTES	52f6cee669	整行叶打包上限
 TEXT_BUFFER_REBUILD_BYTES	52f6cee669	编辑重打包窗口
 SnapEdit	52f6cee669	编辑归一化（undo 快照共用单源）
 SliceText	52f6cee669	字节精确切片（undo 捕获被删文本）
+unit nextpas.core.text.marks;	82edf75721	字节锚点 marks（T2.3；诊断/断点/提示/折叠）
+TTextMarks	82edf75721	锚点集合（bias/kind/命名空间/payload）
+TBufferMark	82edf75721	mark 记录（Id/Offset/Bias/Kind/Namespace/Payload）
+TMarkBias	82edf75721	插入点左/右 bias
+TMarkKind	82edf75721	generic/diagnostic/fold/inlineHint
+TEXT_MARKS_DEFAULT_NAMESPACE	82edf75721	默认命名空间（0）
 unit nextpas.core.text.undo;	6b8a34cf74	事务化撤销/重做（T2.2；编辑器历史）
 TTextUndo	6b8a34cf74	反向 patch 事务历史类
 TEXT_UNDO_DEFAULT_MAX_DEPTH	6b8a34cf74	默认深度帽（100 步）

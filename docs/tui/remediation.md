@@ -1073,6 +1073,23 @@ end;
 - **兼容/迁移**：新单元。
 - **完成标准**：属性测试通过；无位置漂移。
 
+> **T2.3 落地（2026-11-03，R893）**：core `nextpas.core.text.marks` 已落
+> `origin/main` `82edf75721`。`TTextMarks` 绑定 buffer，mark 存字节
+> offset + bias（左/右）+ kind（generic/diagnostic/fold/inlineHint）+
+> namespace + Int64 payload；纯插入点按 bias 停在插入文本前/后，删除覆盖时
+> generic/diagnostic 钳到删除起点、fold/inlineHint 整段删除（含两端），
+> 后缀按 inserted-removed 平移；每次编辑用 buffer 返回的 `TBufferEditSpan`
+> 调一次 `Adjust`。句柄为 `(generation, slot)`：复用 slot 时 generation+1，
+> 陈旧 id 永久失效。查询 `InRange`（半开）、`InRows`、`InNamespace`/
+> `RemoveNamespace`；offset 有序数组 + 惰性排序，范围查询 O(log n + k)，
+> 常规编辑不搬记录、只调整编辑点附近并平移后缀偏移。门测 6/6（含 2 万随机
+> 操作参考模型对拍 + 10k marks/1000 编辑逐 mark 校验，heaptrc 0）；bench：
+> 1MiB/10k marks adjust p50 13.5µs / p99 52.3µs（≤100µs）、4KiB 查询
+> p50 0.61µs（39 命中）、add+remove p50 43ns，marks 状态 735,480B
+> （≈73.5B/mark）。契约/README 见 `core/docs/text.marks/`。能力已登记
+> `scripts/core-required-symbols.txt`（advisory `82edf75721`）；下一卡
+> T2.10，随后 T2.4。
+
 #### T2.4 `IInputEditor` 适配新 buffer（3d）
 
 - **问题**：现有消费者依赖 `IInputEditor`；直接替换会破坏 composer 等调用方。
