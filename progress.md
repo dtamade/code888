@@ -13286,7 +13286,7 @@
 - 遗留：`P2-162b 成本估计 offload` 已立项（触发：实测同步渲染单帧 >100ms 的样例入库）。
 - 下一步：等确认清理已合工作树；按 ROADMAP 取下一刀。
 
-## R886 — P2-163 终端 doctor fix 执行面（2026-11-02）
+## R887 — P2-163 终端 doctor fix 执行面（2026-11-02）
 
 - 时间：开始 2026-11-02 05:20；05:45 会话服务重启中断；续 12:35；结束 2026-11-02 13:58（CST）。
 - 目标：兑现 ROADMAP P2-163——dry-run 预览 + 键盘确认 + 只写 tmux 持久配置；拒写零副作用。
@@ -13305,7 +13305,7 @@
   - `src/code888.tui.loop.pas`：`LoopDoctorScan`（唯一 env/IO 边界：core capability + `$TMUX`/`$SSH_*` 注入）；两效果处理（diag 只开面板，apply 才写）。
   - `src/code888.tui.slash.pas`：`/doctor` 表项（25 命令）；注册表注释同步 21→25。
   - 测试：`test_terminal` +5（全 issue 集合/路径优先级/缺行与合并/拒写零副作用+幂等/symlink+perm）；`test_app` +1（`/doctor` 只发诊断效果）；`test_loop` +1（面板→y 写入、Esc 零写、重复 apply 幂等）；`test_slash` 计数 24→25。
-  - 文档：tui CONTRACT §28 增 fix 执行面；ROADMAP P2-163 DONE + §8 R886。
+  - 文档：tui CONTRACT §28 增 fix 执行面；ROADMAP P2-163 DONE + §8 R887。
 - 验证（命令 / 通过 / 失败 / 跳过）：
   - focused：`test_terminal` **21/0/0**、`test_app` **40/0/0**、`test_loop` **126/0/0**、`test_tui_slash` **12/0/0**、`test_session` **227/0/0**。
   - 静态门：`check-modules` **PASS**（edges=2857 registered=2857 unregistered=0 expired=0 dead=0；allowlist 重生成 +10）；`check-duplication` **rc=0**；`docs-check` **PASS**；`check-followup` **PASS**。
