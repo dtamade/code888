@@ -13487,3 +13487,26 @@
 - 验证命令/结果（rebase 后复跑）：`make check-core` PASS（140 能力，missing 0）；`make docs-check` PASS；`sh scripts/check-editor-plan.sh` PASS；`make check-modules` PASS（edges=2866 全登记）；`git diff --check` 通过。
 - 结论：T2.1 core 能力、门测、bench、契约、core 注册与 app 能力登记全部落地；T2.4 适配消费前 `check-core` 已具备牙。
 - 下一步：待 P2-168 写者收口后先 ff 合本状态指针提交；随后按 remediation W3 3A 串行进 **T2.2 core undo/redo 事务**。
+
+## R891 — P2 队列剩余两项触发条件裁定（2026-11-03）
+
+- 时间：开始 2026-11-03 00:20；结束 2026-11-03 01:30（CST）。
+- 目标：P2-167 之后队列只剩 P2-162b 与 P2-168 两个**条件刀**，先判定触发条件，不为无收益项造代码。
+- 裁定 ①：**P2-162b（mermaid 成本估计 offload）不触发**。
+  - 取证：新探针 `probes/p2_162b_mermaid_cost_probe.lpr`（`make p2-162b-mermaid-cost-probe`）扫 `graph TD` × N=2..16 × fanout=2..8 × label=6..40 = **3675 组**；其中「估判据放行（不 refuse/不 offload）且真渲染成功（OK 且非 TooWide）」**2367 组**。
+  - 结果：fastest **39µs** / mean **≈305µs** / **slowest 949µs**（N=10 fanout=3 label_w=37，产物 28×58）；距 100ms 阈值约 **105 倍**。
+  - 测法教训（已写进探针头注防复发）：`TuiMermaidRowsLimitsOk` 事后钳**产物**（200 列/60 行/48000 像素），估判据作用在**源**；「源大产物超帽」直接 TooWide 回退、**不画图因而不贵**。初版探针手工挑大样例，7 例全员 `toowide=yes`，结论无效；真正耗时面只在「产物高度贴近 60 行」薄带，必须扫描。
+  - 决策：**不引入估计器**——帽内最贵 ~1ms，新增判据只有误伤面、无可测收益；§38/§59 冻结判据保持原样。探针退出码恒 0（未触发是合法结果），`RESULT=TRIGGERED` 即复发信号。
+- 裁定 ②：**P2-168（`CoordPruneFinished`）触发条件未成立，保持 QUEUED**。
+  - 取证：`grep -rn 'CoordAdmit\|CoordStart\|CoordFinish\|TSingleWriterCoord' src/` 除 `runtime.coord.pas` 自身定义外**零命中**。
+  - 决策：不为无调用方的协调器提前造剪枝函数（无被测面、无收益）；触发判据 = coord 出现首个生产消费者。
+- 改动：
+  - 新 `probes/p2_162b_mermaid_cost_probe.lpr`（全域扫描 + 有效性过滤 + 5s 护栏 + `--report`）。
+  - `Makefile`：新 `p2-162b-mermaid-cost-probe` 目标（`dirs check-core` 依赖，与 `e5t4-completion-probe` 同形）。
+  - 文档：tui CONTRACT §61（裁定 + 实测数据 + 复发入口 + 已知界）、ROADMAP P2-162b 与 P2-168 两行状态 + §8 R891、§59 尾注指向 §61。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `make -j1 p2-162b-mermaid-cost-probe` rc=0；`build/bin/p2_162b_mermaid_cost_probe` 输出 `scanned=3675 valid_renders=2367 excluded=1308`、`RESULT=NOT-TRIGGERED`；多轮复跑最慢值 823–993µs（同量级稳定）。
+  - `make docs-check` PASS。
+- 执行期订正：探针首版用 `Format()`（core 无此函数）→ 改手工拼接；`GetTickCount64` 不可用 → 改 core `TStopwatch`；`DisplayWidth` → `StringDisplayWidth`；初版样例全员 TooWide 回退 → 重写为全域扫描（见上）。
+- 结论：**T-56 P2 回收队列已清空到「无主动可开工项」**——P2-161…P2-167、P2-169、P2-170 全 DONE，P2-162b 与 P2-168 为条件刀待触发（各带取证入口与判据）。
+- 下一步：P2 队列无主动项，下一刀需按 ROADMAP §1.3 模块序或用户指定优先级（编辑器整改轨 R890 正在另一会话推进）。
