@@ -13556,3 +13556,20 @@
 - 验证命令/结果：`make check-core` PASS（156 能力，missing 0）；`make docs-check` PASS；`sh scripts/check-editor-plan.sh` PASS；`make check-modules` PASS；`git diff --check` 通过。
 - 结论：T2.3 core 能力、门测、bench、契约、core 注册与 app 能力登记全部落地；T2.10/T2.4 可继续按 3A 串行推进。
 - 下一步：T2.10（core 合并与符号登记后 T2.4 适配消费），再进 T2.4 `IInputEditor` 适配。
+
+## R894 — 编辑器 P2 T2.10 兼容与符号登记（2026-11-03）
+
+- 时间：开始 2026-11-03 04:42（CST）；结束 2026-11-03 04:55（CST）。
+- 目标：把 T2.1–T2.3 的 core 能力按跨仓消费时序收口——能力档案、迁移规则、负向门证据与旧接口兼容声明。
+- 改动：
+  - `docs/nextpas-core-bridge.md` §2.4.2「编辑面能力档案」：三单元落地 rev（advisory）+ 消费面 + 兼容/迁移；四条迁移规则（旧 `IInputEditor` 保留 additive、single edit funnel、登记先行、检出更新证据）。
+  - `docs/tui/CONTRACT.md` §62：已登记能力表、单编辑漏斗（`TTextUndo.Edit` → `LastEdit` → `TTextMarks.Adjust`）、视图/持久化/marks 生命周期、性能口径（buffer 编辑 p99 ≤1ms、undo push ≤200µs / undo-redo ≤1ms、marks adjust ≤100µs）、验收与负向门。
+  - `docs/tui/remediation.md` T2.10 卡补落地证据；ROADMAP P2 指针与 R894 另提交。
+- 验证命令/结果：
+  - `make check-core` PASS：**156 能力 = 97 units + 59 symbols，missing 0**（检出 `82edf75721`，src dirty 0，vs origin/main behind 0 / ahead 0）。
+  - 负向门：`CORE_REQUIRED_SYMBOLS=<含未知符号的临时清单> make check-core` → rc=2、`capabilities checked 3 … missing 1`、`check-core: FAILED`（吐「缺什么 + 修法」提示）。
+  - `make docs-check` PASS；`sh scripts/check-editor-plan.sh` PASS；`make check-modules` PASS（edges=2866）；`git diff --check` 通过。
+- 兼容：`IInputEditor` 与全部旧方法零改动；新增能力均为 additive 单元/符号。
+- 清理待确认（按 worktree 纪律不自行删除）：core `core-text-buffer-20261102`（T2.1，已合并）、`core-text-undo-20261103`（T2.2，已合并）、`core-text-marks-20261103`（T2.3，已合并）；app `editor-t21-20261103`（T2.1，已合并）；`core-editor-buffer-spike-20261102` 为 probe 证据建议保留。
+- 结论：T2.10 完成，跨仓消费链（落地 → 检出 → 登记 → 门禁 → 负向门）有文档与证据；T2.4 可开工。
+- 下一步：T2.4 `IInputEditor` 适配新 buffer（additive `LineView`/`LineText`/`LineVersion`/`Version`/`Edit(span)`；旧语义逐条对拍）。
