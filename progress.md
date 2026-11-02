@@ -13282,5 +13282,6 @@
   - **FPC 坏 PPU（非源码问题）**：04:2x 编 `test_rpc` 报 `sync.channel.pas(22,14) No matching implementation … "SendTimeout(Pointer;const IsInvalid:System.Boolean;)"`——该签名在 core 源码不存在。净室编译（独立 `-FU`、同一 core 源）rc=0；同命令加 `-vt` 重跑 rc=0 且加载 fresh ppu。真因：另一 lane 在同一主树清空并重建 `build/lib`，与本轮编译并发（与其 R882 台账「清 build/lib 后重建」一致）。未改 core、未改门限；对方重建完成后恢复。
   - 全量首轮在 T-23 处中止（48 套件 2399/1/0）；其余 25 套件按套件复跑 **1040/0/0**，负载回落后整轮重跑取到干净绿。两轮日志均在 `build/logs/`（`r885-main-full.log` / `r885-main-full2.log`）。
 - 结论：P2-161、P2-162 均已在 main；整合 HEAD 全门绿。无 RTL、无新增长驻线程、未触碰编辑器文件（`session*.pas` / `filestate` / `session.editor` / `test_session` / `test_editor` 零改动）。
-- 遗留：两条已合工作树 `uds-stream-w4`、`mermaid-worker-p2162` 待用户确认后清理；`P2-162b 成本估计 offload` 已立项（触发：实测同步渲染单帧 >100ms 的样例入库）。
+- 清理（2026-11-02 05:10，经用户确认）：`git worktree remove` 两条已合工作树 `uds-stream-w4`、`mermaid-worker-p2162`（删前 `status` 干净、`main..branch` unique=0），并以 `git branch -d` 删除 `feat/tui-uds-stream-w4-20261101`、`feat/tui-mermaid-worker-p2162-20261101`（提交仍在 main/reflog）。
+- 遗留：`P2-162b 成本估计 offload` 已立项（触发：实测同步渲染单帧 >100ms 的样例入库）。
 - 下一步：等确认清理已合工作树；按 ROADMAP 取下一刀。
