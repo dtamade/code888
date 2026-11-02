@@ -13455,7 +13455,7 @@
 - 改动：
   - `src/code888.tui.port.pas`：新增 `IFoldWarnPort`（`{…304102}`，`TakeFoldWarnNote: string`；可选口，缺席即无提示面）。
   - `src/code888.tui.runtimeport.cells.pas`：`FoldWarnText` / `FoldWarnDelta` / `FoldWarnAdd` 三纯函数（全零回 ''、回退按 0、增量累加）。
-  - `src/code888.tui.runtimeport.pas`：`TRuntimeBridge` 实现 `IFoldWarnPort`；新状态 `FFoldWarnSeen` / `FFoldWarnPending`；`FoldWarnObserve`（锁内差分入队）挂到 `FoldCacheLoad` / `TreeFoldCacheLoad` 完成回填处（`NewBound` 同步、`PublishBound` 异步，基线归零）与 `SaveUiFoldState` / `SaveTreeFoldJson` 写回处。
+  - `src/code888.tui.runtimeport.pas`：`TRuntimeBridge` 实现 `IFoldWarnPort`；新状态 `FFoldWarnSeen` / `FFoldWarnPending`；`FoldWarnObserve`（锁内差分入队）挂在两次换绑后（`NewBound` 同步 / `PublishBound` 异步，基线先归零 → 装载期告警入队）与两次写回后（`SaveUiFoldState` / `SaveTreeFoldJson` 世代复核回填处）。
   - `src/code888.tui.loop.pas`：`FFoldWarnPort`（`CreateWithPorts` 从折叠口 QI；兼容 `Create` 从桥 QI）；`OnTick` 每拍取一次，非空才 `SetCopyHint` + 求重渲。
   - 测试：`tests/tui/test_foldpersist.lpr` +1（文本/delta/add）；`tests/tui/test_loop.lpr` +2（`TTestFoldWarnPort` 单槽替身 + loop 边沿三拍；真桥坏 ui.json 边沿与新会话零噪音）。
   - 文档：tui CONTRACT §60、ROADMAP P2-167 DONE + §8 R889、`docs/testing.md`（3466→3469）。

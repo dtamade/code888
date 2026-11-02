@@ -3798,11 +3798,13 @@ TTuiEventStreamDriver = class    { Poll(ANowMs, sock, token, sessionId; out upd)
   - `FoldWarnAdd(A, AAdd)` —— 增量并入待交付队列。
 - **边沿交付（不是每拍重报）**：`IFoldWarnPort.TakeFoldWarnNote`（新增窄口，
   `{…304102}`；生产桥同体实现，**可选 QI**——旧 Fake 与装配点零改、缺席即
-  无提示面）。取走即清空，同一笔故障不刷屏；桥内 `FoldWarnObserve` 在**四个
-  落盘点**（`FoldCacheLoad` / `TreeFoldCacheLoad` / `FoldCacheSave` /
-  `TreeFoldCacheSave` 完成回填处）+ 两次换绑（`NewBound` 同步、
-  `PublishBound` 异步）差分入队——换绑时基线归零，装载期告警不会被旧会话的
-  高基线吃掉。
+  无提示面）。取走即清空，同一笔故障不刷屏。桥内 `FoldWarnObserve` 的调用点：
+  - **两次换绑后**（`NewBound` 同步 / `PublishBound` 异步）——装载期告警
+    （`FoldCacheLoad` / `TreeFoldCacheLoad` 的坏文件/超帽/IO 失败）在此入队，
+    且**基线先归零**，故新绑定的告警不会被旧会话高基线吃掉；
+  - **两次写回后**（`SaveUiFoldState` / `SaveTreeFoldJson` 按世代复核回填
+    处）——写盘失败（IO 失败/超帽）即入队。
+  两处都在 `FLock` 内、与 `FFold`/`FTreeFold` 同临界。
 - **loop 消费**：`OnTick` 每拍问一次口（`FFoldWarnPort` 由折叠窄口 QI，生产
   同体）；非空才 `SetCopyHint` + 求重渲，空则既不写提示也不覆盖既有提示。
 - **零值零噪音**：无告警/已取走 → `''` → 零 IO、零渲染、零覆盖。

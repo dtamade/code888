@@ -257,7 +257,9 @@ type
     { S45b 左栏折叠态：规范 JSON 原子写 tree/<wsKey>/fold.json（失败静默） }
     function SaveTreeFoldJson(const AJson: string): Boolean;
     { P2-167：折叠告警边沿交付（自上次取走以来的新增计数 → 行文；
-      '' = 无新增。取走即清空，同一笔故障不重复刷屏）。 }
+      '' = 无新增。取走即清空，同一笔故障不重复刷屏）。
+      观察点在两次换绑后（装载期告警；基线先归零）与两次写回后
+      （写盘失败），全在 FLock 内差分，见 FoldWarnObserve。 }
     function TakeFoldWarnNote: string;
     { M7×D19 刀 3：工作树恢复状态（状态条展示；nil 安全——'unavailable' 带 error） }
     function WorkspaceInfo: TTuiWorkspaceInfo;
