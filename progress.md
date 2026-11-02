@@ -13467,3 +13467,23 @@
 - 执行期订正：首次 `test_loop` 假红两条 —— ① 断言「空串不动既有提示」时用 `SetCopyHint('keep')` 预置，但 tick 内 `AdvanceCopyHint` 按进程单调钟判过期（新会话首次 tick 的 `ElapsedMs` 可能已远超 2s），改成断言「空串不写提示」；② 替身原用 `TakeNotes[i]` 数组按调用序返回，等价性差，改成与真桥同语义的**单槽 + 取走即清空**。
 - 结论：P2-167 全项落地；零值零噪音（无告警时零 IO/零渲染/零覆盖），坏折叠文件不再完全静默。
 - 下一步：待全量与交互门回填后提交；按 ROADMAP 取 P2-168（`CoordPruneFinished`，触发条件为 coord 首个生产消费者）。
+## R890 — 编辑器 P2 T2.1 core `text.buffer`（2026-11-03）
+
+- 时间：开始 2026-11-02（CST）；结束 2026-11-03。
+- 目标：按 `docs/tui/remediation.md` T2.1 落地 core `nextpas.core.text.buffer`（T2.0 选型：AVL 整行叶 + caret 行首数组增量 splice），完成 core 门测/bench/契约/符号登记。
+- core 实现（core worktree `nextPas/.worktrees/core-text-buffer-20261102`，分支 `task/core-text-buffer-20261102`，提交 `52f6cee669`，已 ff `origin/main`）：
+  - `core/src/nextpas.core.text.buffer.pas`：AVL rope 叶持整行文本块（≤4KiB/叶，长行独占一叶）；内部节点存子树字节/高度；行首数组复用 `text.lineindex` 的 caret 模型与 splice 口径（尾部行首按 inserted-removed 平移）；`Edit` 起始 floor / 尾端 ceil 到 UTF-8 边界；`LineView` 单段零拷贝 `TStringView` + `Gen` 失效；`LineVersion` 叶版本；`MemoryBytes` 模型计量。L1 仅依赖 base/lineindex/view，无 RTL。
+  - 叶碎片治理：每次编辑重建 ≥8KiB 整行窗口并用 `BuildLeaves` 重打包；10k 编辑后 1MiB 模型内存 **1.295×**（不重打包时 2.466×，且随编辑次数线性增长）。
+- 执行期根因（均已修，留作后续卡教训）：
+  - 跨行删除会把「重建区最后一行」与下一未动叶合并成一行 → 破坏整行叶不变量；重建窗口必须包含下一整行（现由 ≥8KiB 右扩统一覆盖）。
+  - `RowsRemoved` 在 `LineSplice` 之后用新行表算旧行号 → 前移到 splice 前求解。
+  - 删除尾端误用「floored 起点 + 长度」→ 起点回退后少删字节；改为「请求起点 + 长度」再 ceil。
+  - 主树复现用 debug 程序放在 `core/build/debug-t21/`（gitignored），未进提交。
+- core 门测（`make focused FOCUS=core/tests/nextpas.core.text.buffer/test_text_buffer`）：**8/8 pass，heaptrc 0**；空文/尾 LF/CRLF/无换行/lone CR/UTF-8 边界/视图失效/行版本/内存 + **10^6 随机编辑对拍**（每 10k 全量行表 + 每编辑行数/字节长度不变式）+ 1MiB 随机腿。共享行模型 `test_lineindex` 10/10 pass。
+- core bench（`make -C core/benchmarks/nextpas.core.text/bench_text_buffer run`，1MiB/16,384 行，10,000 次随机单编辑）：p50 **39.478µs** / p99 **82.047µs** / max 141.151µs；行查找 p50 **0.120µs**；`LineView` p50 **0.131µs**（零分配）；row/col p50 **0.262µs**；内存 **1.295×**。TBenchSuite 稳态行与 `benchmarks/nextpas.core.text/BASELINES.md` 已记录。
+- core 文档/注册：`core/docs/text.buffer/{README,CONTRACT}.md`；`docs/core-module-registry.md` + `docs/text/README.md` 登记；`sh scripts/registry-contract-check.sh` 4/4 PASS；`make landing-check BASE_REF=main ALLOW_PATHS="core/src core/tests core/benchmarks core/docs" FOCUS=...` → candidate=pass、behind=0、focused 8/8、hygiene pass；`origin/main` `22ecc34b67..52f6cee669` fast-forward。
+- app 侧：`scripts/core-required-symbols.txt` 登记 `unit nextpas.core.text.buffer;` + `TTextBuffer`/`TBufferEditSpan`/`TBufferLineView`/`CheckedLineText`/`TEXT_BUFFER_MAX_LEAF_BYTES`/`TEXT_BUFFER_REBUILD_BYTES`（advisory rev `52f6cee669`）；`make check-core` **PASS（140 能力 = 95 units + 45 symbols，missing 0；检出 52f6cee669，src dirty 0）**。`docs/tui/remediation.md` T2.1 卡补落地证据；ROADMAP P2 指针与 R890 轮次另提交。
+- 并行写者边界：app 主树曾有 P2-167/R889 未提交改动（含 `ROADMAP.md`/`progress.md`），未触碰、未 stash；T2.1 的 app 改动在独立 worktree `feat/tui-editor-t21-20261103`（基线 `cc583e26`）完成。P2-167 已收口 main `40d8ad65`（R889），本线 rebase 到该基线；A'（符号 + remediation）已 ff 落 main `5b1a09da`。本状态指针提交（ROADMAP/progress）落地前主树又出现 P2-168 写者的未提交 `ROADMAP.md`/`progress.md`，按写者边界保留本提交待其收口后 rebase/ff。
+- 验证命令/结果（rebase 后复跑）：`make check-core` PASS（140 能力，missing 0）；`make docs-check` PASS；`sh scripts/check-editor-plan.sh` PASS；`make check-modules` PASS（edges=2866 全登记）；`git diff --check` 通过。
+- 结论：T2.1 core 能力、门测、bench、契约、core 注册与 app 能力登记全部落地；T2.4 适配消费前 `check-core` 已具备牙。
+- 下一步：待 P2-168 写者收口后先 ff 合本状态指针提交；随后按 remediation W3 3A 串行进 **T2.2 core undo/redo 事务**。
