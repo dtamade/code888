@@ -13357,7 +13357,8 @@
 
 ## R887 — P2-163 终端 doctor fix 执行面（2026-11-02）
 
-- 时间：开始 2026-11-02 05:20；05:45 会话服务重启中断；续 12:35；结束 2026-11-02 13:58（CST）。
+- 时间：开始 2026-11-02 05:20；05:45 会话服务重启中断；续 12:35；结束 2026-11-02 14:35（CST）。
+- 轮号：R886 已由编辑器 P1 会话认领（c5f6b641），本刀避让取 **R887**。
 - 目标：兑现 ROADMAP P2-163——dry-run 预览 + 键盘确认 + 只写 tmux 持久配置；拒写零副作用。
 - 三仓对照（关键设计）：
   - grok `terminal/tmux_probe.rs`：只读探测 tmux 选项能力、不改运行态；持久配置走用户配置文件 → 借「只改持久文件」。
@@ -13378,11 +13379,13 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：
   - focused：`test_terminal` **21/0/0**、`test_app` **40/0/0**、`test_loop` **126/0/0**、`test_tui_slash` **12/0/0**、`test_session` **227/0/0**。
   - 静态门：`check-modules` **PASS**（edges=2857 registered=2857 unregistered=0 expired=0 dead=0；allowlist 重生成 +10）；`check-duplication` **rc=0**；`docs-check` **PASS**；`check-followup` **PASS**。
-  - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3456/0/6**（基线 3448 + 8 新腿；6 = `test_http` gated DEFERRED）。
-  - 交互门：`check-tui-pty` **59/59**；`check-tui-snapshots` 首轮 10 场景漂移（负载 ~11 下 `editor_probe` 的 `type_jank_ok` 等**探针内部门**翻转，非本刀改动），隔离单场景复跑 **PASS**、负载回落后整轮 **59/59**。
+  - 全量（合并 main 前，分支基 `6f21e13c`）：`FULL=1 make test` **rc=0 —— 73 套件 3456/0/6**。
+  - 合流（2026-11-02，main `e90c9a87` 含编辑器 R886 + PTY 脚本 bash 修正）：`git merge main`，唯一冲突 `progress.md` 按「双方保留」解（R886 在前、R887 在后）；连带 `docs/testing.md` GEN:TEST-COUNT 3455→3463。
+  - 合并树复验：`make -j1 code888` **rc=0**；`check-core` **PASS**（133 能力 missing 0）；`check-modules` **PASS**（edges=2857 全登记）；`check-duplication` **rc=0**；`docs-check` **PASS**；`gen-test-count --check` **PASS**；focused 七套件全绿（`test_terminal` 21、`test_app` 40、`test_loop` 126、`test_complete` 25、`test_tui_slash` 12、`test_session` 227、`test_mermaid_worker` 8）；全量 **73 套件 3456/0/6**（`ttest_entries=3463`）。
+  - 交互门（合并树，65 场景）：`check-tui-pty` **65/65**、`check-tui-snapshots` **65/65**。首跑 `editor-1m`/`editor-readonly` 红 = 缺 `build/fixtures/e3-1m.pas`（gitignored 生成物，非代码回归）；`make editor-fixtures` 后两门全绿。
 - 已知界：
   - 面板只显示「当前进程能探测到」的 issue；写完当前进程 caps 不变，需 `tmux source-file` 或重启 tmux 生效（回执已给命令）。
   - 只写一个持久文件（按 tmux 读取序取第一个存在的；均无则建 `~/.tmux.conf`），不碰 `/etc/tmux.conf`（系统级）。
   - 不做逐项勾选/回滚（一次写全集，幂等；已写行不重复追加）。
-- 结论：P2-163 全项落地；零 RTL、无新增长驻线程；编辑器文件零触碰。
-- 下一步：合 main 待确认；按 ROADMAP 取 P2-164（doctor --json 合并 env + 终端面）。
+- 结论：P2-163 全项落地并经合并 main 复验；零 RTL、无新增长驻线程；编辑器文件零触碰。
+- 下一步：合 main 待确认（分支 `feat/tui-doctor-fix-p2163-20261102`）；随后按 ROADMAP 取 P2-164（doctor --json 合并 env + 终端面）。
