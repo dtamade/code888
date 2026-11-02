@@ -13533,3 +13533,26 @@
 - 验证命令/结果：`make check-core` PASS（150 能力，missing 0）；`make docs-check` PASS；`sh scripts/check-editor-plan.sh` PASS；`make check-modules` PASS；`git diff --check` 通过。
 - 结论：T2.2 core 能力、门测、bench、契约、core 注册与 app 能力登记全部落地；`text.undo` 不持文件 IO，`editor.recovery` 接持久化前只差 app 适配。
 - 下一步：按 remediation W3 3A 串行进 **T2.3 core `text.marks`**，随后 T2.10、T2.4。
+
+## R893 — 编辑器 P2 T2.3 core `text.marks`（2026-11-03）
+
+- 时间：开始 2026-11-03 03:58（CST）；结束 2026-11-03 04:40（CST）。
+- 目标：按 `docs/tui/remediation.md` T2.3 落地 core `nextpas.core.text.marks`（字节锚点 + bias/kind + 命名空间 + 随编辑调整），完成 core 门测/bench/契约/符号登记。
+- core 实现（worktree `nextPas/.worktrees/core-text-marks-20261103`，分支 `task/core-text-marks-20261103`，提交 `82edf75721`，已 ff `origin/main`）：
+  - `core/src/nextpas.core.text.marks.pas`：mark = 字节 offset + `TMarkBias`（mbLeft/mbRight）+ `TMarkKind`（mkGeneric/mkDiagnostic/mkFold/mkInlineHint）+ `Namespace: Int64` + `Payload: Int64`；`TTextMarks` 绑定 `TTextBuffer`（不持有）。
+  - 调整：`Adjust(span)` 每次编辑调用一次。`offset < S` 不变；`offset > E` 平移 `I-R`；纯插入点按 bias（左停 S、右到 S+I）；删除覆盖时 generic/diagnostic 钳到 S，fold/inlineHint 整段删除（含 S/E 两端）；S/E 边界 generic 按 bias 收敛；后缀只改 offset 不搬记录。
+  - 句柄：`Id = (generation << 32) or slot`；Remove 释放 slot，复用时 generation+1，陈旧 id 永不命中新 mark；Add/Remove/Move O(1)。
+  - 查询：`InRange` 半开 `[start,end)`、`InRows`、`InNamespace`、`RemoveNamespace`、`Count`；offset 有序数组 + 惰性排序（Add/Remove/Move 置 dirty，下一次查询/Adjust 排一次），范围查询二分 O(log n + k)。
+  - 命名空间：`RegisterNamespace(name)` 稳定 intern（`''`→0），`NamespaceName`；`Clear` 清 marks 但保留命名空间注册表。
+  - 执行期根因（均已修，留作后续卡教训）：
+    - 结构性 mark 在 pass 1 被 drop 后只释放了 slot，记录仍留在 `FOrder`；pass 2 按 bias 又把它写回 scratch → 端点 inline hint 复活。pass 2 增加 drop 复检（`FreeSlotById` 幂等）。
+    - 初版 `Adjust` 每次全量 `UpdateSlots`（10k 随机写 → ~300µs）+ 无条件搬移后缀；改为「middle 大小不变则不搬后缀、只更新编辑点区间 slot，后缀只平移 offset」后 p50 13.5µs。
+    - 门测性能腿最初把 buffer 编辑与 adjust 一起计时，且夹具是单条 1MiB 长行（T2.1 已知长行整叶复制）→ p50 298µs 假红；改为 16k 行夹具、只计 `Adjust`（卡片预算本就是 adjust 本身），p99 52.3µs。
+    - `SliceText` 无关；本卡 `Move` 方法名与 RTL `Move` 冲突 → 块搬移走 `bytes.ops.BytesCopy`（单源 memmove）。
+- core 门测：`test_text_marks` **6/6 pass，heaptrc 0**（句柄/夹取/陈旧 id、插入 bias 头/点/尾、删除与替换按 kind、范围/行/命名空间查询、命名空间注册、2 万随机操作对拍（独立参考模型 + 扁平串文档）、10k marks/1000 编辑逐 mark 校验且 adjust p99 ≤ 100µs）；`test_text_buffer` 9/9、`test_text_undo` 7/7 复跑绿。
+- core bench（`make -C core/benchmarks/nextpas.core.text/bench_text_marks run`，1MiB/16k 行/10k marks）：adjust p50 **13.5µs** / p99 **52.3µs**（≤100µs；首次含一次性排序 max 1.24ms）、buffer 编辑 p50 36.1µs / p99 82.2µs、4KiB 查询 p50 **0.61µs** / p99 0.72µs（39 命中）、add+remove p50 **43ns**；marks 状态 **735,480B**（≈73.5B/mark），TBenchSuite 3 行与 BASELINES 已记录。
+- core 文档/注册：`core/docs/text.marks/{README,CONTRACT}.md`（三仓对照：codex 用 transient offset anchor + 渲染时解析 → 借 anchor/render 分离、拒逐帧重算；opencode/grok-build 无 byte-anchor 模型、装饰归控件 → 借 headless 分层、拒 line-key 作锚点；bias/gravity 与结构锚点随 span 失效按 remediation 引用的 extmark 语义）；`docs/core-module-registry.md` 新增 `text.marks` 行；`docs/text/README.md` 增行；BASELINES 增 T2.3 节。
+- app 侧：`scripts/core-required-symbols.txt` 登记 `unit nextpas.core.text.marks;` + `TTextMarks`/`TBufferMark`/`TMarkBias`/`TMarkKind`/`TEXT_MARKS_DEFAULT_NAMESPACE`（advisory `82edf75721`）；`make check-core` **PASS（156 能力 = 97 units + 59 symbols，missing 0；检出 82edf75721，src dirty 0）**。`docs/tui/remediation.md` T2.3 卡补落地证据；ROADMAP P2 指针与 R893 另提交。
+- 验证命令/结果：`make check-core` PASS（156 能力，missing 0）；`make docs-check` PASS；`sh scripts/check-editor-plan.sh` PASS；`make check-modules` PASS；`git diff --check` 通过。
+- 结论：T2.3 core 能力、门测、bench、契约、core 注册与 app 能力登记全部落地；T2.10/T2.4 可继续按 3A 串行推进。
+- 下一步：T2.10（core 合并与符号登记后 T2.4 适配消费），再进 T2.4 `IInputEditor` 适配。
