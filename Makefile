@@ -843,6 +843,11 @@ e3t9-paste-probe: dirs check-core
 e5t4-completion-probe: dirs check-core
 	sh scripts/compile-pas.sh e5t4_completion_perf_probe $(BIN_DIR)/e5t4_completion_perf_probe probes/e5t4_completion_perf_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
 
+# P2-162b 触发条件取证探针：全域扫描「估判据放行 + 真渲染成功」的 mermaid 源，
+# 报最慢单帧。退出码恒 0（条件刀：未触发是合法结果，见探针头注）。
+p2-162b-mermaid-cost-probe: dirs check-core
+	sh scripts/compile-pas.sh p2_162b_mermaid_cost_probe $(BIN_DIR)/p2_162b_mermaid_cost_probe probes/p2_162b_mermaid_cost_probe.lpr $(FPC_FLAGS) -- $(CODE888_SRC_ALL)
+
 # G26 — PTY 快照逐字节比对（59 场景快照；量测 ~60s；快照漂移即红，--regen 需作者确认）
 check-tui-snapshots:
 	sh scripts/check-tui-snapshots.sh
