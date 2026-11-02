@@ -13391,3 +13391,24 @@
 - 合入 main（2026-11-02 14:45，经用户确认）：`git merge --ff-only` → main `c246053c`；主树复验：`make -j1 code888` rc=0、静态门全绿（133 能力 / edges=2857 / dup rc=0 / docs / gen-test-count）、focused 七套件全绿、全量 **73 套件 3456/0/6**、`make editor-fixtures` 后 PTY **65/65**、快照 **65/65**。
 - 清理（2026-11-02 14:50）：`git worktree remove doctor-fix-p2163`（删前 clean、`main..branch` unique=0）+ `git branch -d feat/tui-doctor-fix-p2163-20261102`（提交仍在 main/reflog）。
 - 下一步：按 ROADMAP 取 P2-164（doctor --json 合并 env + 终端面）。
+
+## R887 — 编辑器 P2 T2.0 底座 spike（2026-11-02）
+
+- 时间：开始 2026-11-02（CST）；结束 2026-11-02。
+- 目标：按 `docs/tui/remediation.md` T2.0 用同一 workload 对 gap buffer / piece table / AVL rope 打分，给 T2.1 `text.buffer` 选型；不改 core main。
+- 侦察（三仓 + core）：
+  - codex `textarea.rs:143`：扁平 `String` + 全量 wrap 缓存 + 单条 kill buffer，无 undo；grok `editor.rs:212`：`EditBuffer` 扁平 `String` + 全量 wrap + 深度 100 快照 undo；两者服务几 KB 提示框，不能作为多 MB 源码模型。
+  - opencode 仓内无编辑缓冲（外部 `@opentui/core`）；唯一可借鉴的是 `read-filesystem.ts:332` 的 `{bytes, lines}` 只读增强 B 树（行→字节 O(log n)，但按请求重建）。
+  - core 现有 `text.lineindex`（行首数组 + `LineIndexSplice`）、`text.view`（零拷贝 `TStringView`、UTF-8 边界）、`text.utf8` 可复用；`lockfree.rope` 未平衡、读即重建、Int32、无行索引，判不可用。
+- 原型（core worktree `.worktrees/core-editor-buffer-spike-20261102`，分支 `task/core-editor-buffer-spike-20261102`，提交 `bb5c146656`）：
+  - `core/probes/editor-buffer-spike/`：`spike_gap.pas`（gap）、`spike_piece.pas`（只读原文 + 追加区 + piece 数组）、`spike_rope.pas`（AVL 叶文本块 + 子树字节权重）；共享 `spike_common.pas`（行首数组增量 splice、反向编辑 undo 深度 100、marks 基线、1MiB 夹具、SplitMix64、参考字符串对拍）；`bench_buffer_spike.lpr` 统一 workload；`debug_spike.lpr` 小文本/10k 编辑/行索引重建对拍。
+  - workload：1 MiB（16384×64B）固定种子 10 000 次 1 字节插/删；每 1000 次与参考字符串逐字节比较 + 结束比较；CJK/emoji UTF-8 边界对拍；100 undo 回 9900 状态；1000 行查找/视图；10k marks；模型内存。
+- 结果（3 次独立进程中位数；probe README 有完整表）：
+  - gap：typing p50 51.267 / p99 130.219 µs；undo 47.292；行查找 0.199 µs；视图 0.095 µs（1 段）；内存 1.379×。
+  - piece：typing 57.462 / 160.017 µs；undo 83.916；行查找 0.195 µs；视图 22.325 µs（1.9 段）；内存 1.633×。
+  - rope + 行数组：typing **30.344 / 78.918 µs**；undo **27.668**；行查找 **0.168 µs**；视图 **0.461 µs**（1.9 段）；内存 **2.648×**。
+  - 三者 `correct=1`、`utf8=1`、`view_ok=1000/1000`；全部满足 T2.0 门（typing p50 ≤500 / p99 ≤1000 µs、行查找 ≤1 µs、内存 ≤3×）。
+  - 执行期 bug（已修，留作 T2.1 教训）：gap 扩容/ToString 尾段长度误用 `FLen-FGapEnd`（应为 `FLen-FGapStart`）；行首数组 splice 只移动条目未平移尾部行首值；rope `LineStart` 对 1-based LF 下标多加 1。
+- 决策：选中 **AVL rope + `text.lineindex` 行首数组（增量 splice）**。拒绝 gap（O(n) 编辑、无结构共享）；拒绝 flat piece（线性 Locate 使视图 22–24 µs、undo 84 µs；加树索引即 piece tree，留作 T2.4 内存优化）。三仓对照与拒绝理由已回写 `docs/tui/remediation.md` §6.2；ROADMAP P2 指针更新。
+- 验证：`make clean && make build` 干净编译；3 次运行全 `correct=1 utf8=1`；`make docs-check` PASS（editor-plan 129/129、63/63）。
+- 下一步：T2.1 core `nextpas.core.text.buffer`（AVL rope + 行首数组 + UTF-8 边界 + 版本 + 内存计量；新 core worktree 从 main 起，probe 分支保留为证据）。

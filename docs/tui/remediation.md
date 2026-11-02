@@ -423,22 +423,45 @@ TuiAppLoop
 - L3 只做组合、渲染、键路与 effect 装配，不持有第二份文本。
 - `IInputEditor` 保留为 core 对外兼容适配器；新能力走新接口，旧消费者零改。
 
-### 6.2 目标底座形态（spike 后定稿）
+### 6.2 目标底座形态（T2.0 spike 后定稿，2026-11-02）
 
-首选 **piece table + 行索引 + 事务式 undo**：
+**选中：AVL rope（叶持文本块）+ `text.lineindex` 行首数组（增量 splice）**。
+T2.0 三原型实测见 core worktree `probes/editor-buffer-spike/`（分支
+`task/core-editor-buffer-spike-20261102`，提交 `bb5c146656`；probe 不进
+core 主线门）：1 MiB × 10 000 次随机编辑，3 次独立进程取中位数 ——
+typing p50 **30.3 µs** / p99 **78.9 µs**（门 500/1000）、行查找 p50
+**0.168 µs**（门 ≤1）、行视图 p50 **0.46 µs**（均值 1.90 段、零拷贝）、
+内存 **2.648×**（门 ≤3×）；10k 编辑/UTF-8/100 undo/1k 视图全部对拍通过。
+完整矩阵、gap/piece 对照与复现命令见 probe `README.md`。
 
-- 编辑 O(log n) 或 O(1) 均摊，避免每次按键全量复制。
-- 行视图零拷贝，行号/字节/列通过索引 O(log n)。
-- undo 以事务为单位，记录反向 patch，字节预算按实际增量而非全文快照。
-- marks/extmarks 挂在 buffer 上，编辑时按 span 调整。
-- 折叠范围是带 `mkFold` 类型的 mark，持久化与撤销天然一致。
+- 编辑/撤销 O(log n)，行视图零拷贝（≤8 段），行号/字节/列走行首数组二分。
+- undo 以事务为单位记录反向 patch（T2.2）；marks/extmarks 挂 buffer（T2.3）。
+- 叶合并/上限、去掉树内冗余 LF 权重（行数组成为唯一行源）、不可变块引用
+  计数是 T2.1 的实现优化项（预计把 2.648× 压到 ~2.0–2.3×）。
+- 行首数组 splice 与 `text.lineindex` 现行口径一致（O(行数) 平移；16k 行
+  ≈ 2–5 µs/编辑）；1M 行极端档若成为瓶颈，再评估 Fenwick/块索引（不在
+  T2.1 首发范围）。
 
-备选：
+**拒绝 gap buffer**：内存 1.379×、视图 1 段、实现最简单，但编辑 O(n)
+memmove（T2.1 目标 O(log n)）且无结构共享（快照/undo 需整篇复制，正是
+现行扁平字符串的缺陷）；仅作 RK3 降级兜底。
 
-- **gap buffer**：实现简单，单点编辑快；多光标/大块移动/行视图弱，适合作为 spike 对照。
-- **加固现有 rope**：`nextpas.core.lockfree.rope` 当前 `CollectText` O(n²)、无行索引/undo/marks；只有在修掉这些缺陷并证明 1MiB 指标后才可采用。
+**拒绝 flat piece table**：内存 1.633×、编辑 57 µs 达标，但线性 `Locate`
+使**随机行视图 22–24 µs**（rope 的 48×）、undo 84 µs；若加树索引即收敛
+为 piece tree——**T2.4 若内存成为瓶颈再作为首选优化**（只读原文 + 追加区
++ AVL 索引），不是 T2.1 首发。
 
-spike 结论回写本文件 §6.2，不新建散落文档。T2.0 结束当天必须给出选择与拒绝理由；未定稿不得开始 T2.1。若三方案均未达 1MiB 指标，触发 RK3 stop-loss：先降级到 gap buffer 并重定可测指标，不得静默放宽。
+**加固现有 `lockfree.rope` 不作候选**：`CollectText` O(n²)、读即重建树、
+Int32 位置、无行索引/UTF-8/marks；已由 T2.0 的新 AVL rope 取代。
+
+**三仓对照**：codex / grok-build 的扁平 `String` + 全量 wrap 缓存 + 快照
+undo 服务的是几 KB 提示框，**拒绝**；opencode `{bytes, lines}` 权重树
+（`read-filesystem.ts:332`）**借鉴**其行→字节 O(log n) 权重含义，**拒绝**
+其“每次请求重建树”的生命周期；grok `EditPlan/EditDelta/generation`
+（`editor.rs:158-176`、`514-575`）**借鉴**给 T2.2 的 plan→apply→delta。
+
+若三方案均未达 1 MiB 指标，触发 RK3 stop-loss：降级 gap buffer 并重定
+可测指标，不得静默放宽（本次三方案均达标，未触发）。
 
 ### 6.3 目标 API（提案，spike 验证后冻结）
 
