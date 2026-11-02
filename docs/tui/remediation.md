@@ -1019,6 +1019,15 @@ end;
 - **兼容/迁移**：新单元；登记 `core-required-symbols.txt`。
 - **完成标准**：core 测试全绿；bench 达标；无 RTL。
 
+> **T2.1 落地（2026-11-03，R890）**：core `nextpas.core.text.buffer` 已落
+> `origin/main` `52f6cee669`。AVL 整行叶（≤4KiB/叶）+ caret 行首数组增量
+> splice；`Edit` UTF-8 floor/ceil、零拷贝 `LineView`、版本/Gen、内存计量；
+> 每次编辑重建 ≥8KiB 整行窗口并重打包，10k 编辑后模型内存 1.295×。门测
+> 8/8（10^6 随机编辑对拍 + 1MiB 腿，heaptrc 0）；1MiB 10k 随机编辑
+> p50 39.478µs / p99 82.047µs、行查找 0.120µs、LineView 0.131µs
+> （零分配）。契约/README 见 `core/docs/text.buffer/`。能力已登记
+> `scripts/core-required-symbols.txt`；T2.4 适配消费。
+
 #### T2.2 core undo/redo 事务（4d）
 
 - **问题**：全量快照导致 1MiB 仅约 4 步撤销；无事务分组；无持久化。

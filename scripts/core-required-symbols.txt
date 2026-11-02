@@ -36,6 +36,13 @@ TomlSetStringValue	0860eb14e3	单键字符串值替换/插入（span 级、原�
 unit nextpas.core.text;	-	文本 facade
 unit nextpas.core.text.width;	-	显示宽度（TUI 布局依赖）
 unit nextpas.core.text.lineindex;	-	行索引（编辑器依赖）
+unit nextpas.core.text.buffer;	52f6cee669	可编辑文本缓冲（T2.1；编辑器底座）
+TTextBuffer	52f6cee669	AVL 整行叶缓冲类
+TBufferEditSpan	52f6cee669	编辑 span（字节/行）
+TBufferLineView	52f6cee669	零拷贝行视图（借用 + Gen）
+CheckedLineText	52f6cee669	失效视图防护
+TEXT_BUFFER_MAX_LEAF_BYTES	52f6cee669	整行叶打包上限
+TEXT_BUFFER_REBUILD_BYTES	52f6cee669	编辑重打包窗口
 unit nextpas.core.text.builder;	-	文本构建
 unit nextpas.core.text.conv;	-	数值/文本转换
 unit nextpas.core.text.compare;	-	比较
