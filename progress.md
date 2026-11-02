@@ -13344,4 +13344,13 @@
   - `/bin/sh` 为 dash 时场景脚本里的 `set -o pipefail` 静默失效（`editor-type` 的探针失败会被 sed 掩盖）；PTY/快照临时脚本改走 `bash`（`31d332b8`），复跑 PTY/快照各 65/65。
   - `make code888` 首两次在 Linking 后报 `Fatal: Can't open executable`（同机另一 FPC 链接触发；手动同参编译通过），第三次干净通过；归入 PERFORMANCE §4.3b 的 FPC 环境限制，非源码缺陷。
 - 已知非本线红：`scripts/bench-check.sh` 全表唯一红 `tui.F.fork-prefix` 8 959µs vs THR 5 900（非编辑行，未改其阈值）。
-- 结论：P1 七卡（T1.1–T1.7）全落；core 反哺 1 笔（`MemoryBytes`，已 ff 合 core main `5e8f86375b` 并登记能力清单）；无 RTL、无新增线程/轮询。分支 9 个提交（T1.1–T1.7 六笔 + mermaid 前置 + bash 修正 + 收口文档）。**合并 main 待用户确认**。
+- 结论：P1 七卡（T1.1–T1.7）全落；core 反哺 1 笔（`MemoryBytes`，已 ff 合 core main `5e8f86375b` 并登记能力清单）；无 RTL、无新增线程/轮询。分支 9 个提交（T1.1–T1.7 六笔 + mermaid 前置 + bash 修正 + 收口文档）+ 1 个 main 合流提交。
+- 合并与主树复验（2026-11-02，main `c787624b`）：
+  - 合流：先把 main（`6f21e13c`，R883/R884 合流文档两笔）并入分支（`c787624b`，冲突仅 `progress.md`，按「R885 在前、R886 在后」排序）；再 `git merge --ff-only feat/tui-editor-p1-20261102` 更新 main `6f21e13c..c787624b`。分支与 main 的代码树逐字节一致（`git diff c5f6b641..c787624b --name-only` 仅 `docs/plans/ROADMAP.md` 与 `progress.md`）。
+  - 全量：合并树 `FULL=1 make test` 连跑两轮均在 `test_loop` T-23 计时腿红（26ms / 30ms vs 10ms 预算），其余 72 套件全绿；负载回落后隔离连跑 **125/0/0**。代码树与合并前 `FULL=1 make test` **rc=0 —— 73 套件 3448/0/6**（`ttest_entries=3455`）逐字节相同，判共享机负载抖动（与该腿在 R885 合流轮的记录同源），未改其阈值。
+  - 主树重建：清 `build/lib` 后 12 个关键目标 `make -j1` **rc=0**（7 测试 + code888 + 4 探针）。
+  - 主树 focused：`test_editor` 79、`test_tui_session` 240、`test_loop` 125、`test_input` 13、`test_modal` 15、`test_app` 39、`test_complete` 25（全 0 失败）。
+  - 主树静态门：`check-core` **PASS**（133 能力，record=`5e8f86375b`）、`check-toolchain` PASS、`check-modules` PASS（edges=2847）、`check-duplication` rc=0、`docs-check` PASS（editor-plan + links）。
+  - 主树编辑器门：`check-editor-1m` **12/12**、`check-editor-memory` 5.13×、`check-editor-leak` +0.3%、`check-editor-complete`/`check-editor-theme` PASS。
+  - 主树交互门：`check-tui-snapshots` **65/65**；`check-tui-pty` 首轮两景（fork-picker/roster picker）超 1.5s 捕获窗假红、隔离复跑绿，负载回落后整轮 **65/65**。
+- 遗留：`tui.F.fork-prefix` bench 红（非编辑行，未改阈值）；T-23 计时腿在共享机高负载下间歇红（既有环境面，非本线改动）。
