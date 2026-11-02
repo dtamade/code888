@@ -13442,3 +13442,28 @@
 - 结论：P2-164 全项落地；plain 面零变化、JSON 向后兼容、启动行零噪音零副作用。
 - 轮号协调：编辑器 T2.0 的后续提交（`4c066dcd`）也标注 R887，与本刀之前的 R887（P2-163，`10477be0`）撞号；历史不改写，下一轮统一取 **R889**。
 - 下一步：按 ROADMAP 取 P2-167（折叠 Warn 展示面）。
+
+## R889 — P2-167 折叠 Warn 展示面（2026-11-02）
+
+- 时间：开始 2026-11-02 21:00；结束 2026-11-03 00:10（CST）。
+- 目标：兑现 P2-167（`TFoldWarn` 五计数只记不弹 → 接出可感知的展示面，零值零噪音）。
+- 三仓对照：
+  - grok `xai-grok-pager-render/src/clipboard/mod.rs`：`toast_message()` / `toast_ticks()`（失败才有文 + 有限 tick），`dashboard/state.rs` 的 `paint_dispatch_feedback_badge` 复用同一反馈位 → 借「短驻失败回执、不新造层」。
+  - codex `cli/doctor.rs`：诊断项分级 `status: warning` → 借「按类给稳定键、可机读」。
+  - opencode `packages/tui/src/ui/toast`：单一 toast 通道、`variant` 分级、新替旧 → 借「单通道 + 新替旧」。
+  - 三家都不为持久化降级单开状态栏段位 → 拒绝 `WorkspaceNote`（工作区语义段混域）。
+- 改动：
+  - `src/code888.tui.port.pas`：新增 `IFoldWarnPort`（`{…304102}`，`TakeFoldWarnNote: string`；可选口，缺席即无提示面）。
+  - `src/code888.tui.runtimeport.cells.pas`：`FoldWarnText` / `FoldWarnDelta` / `FoldWarnAdd` 三纯函数（全零回 ''、回退按 0、增量累加）。
+  - `src/code888.tui.runtimeport.pas`：`TRuntimeBridge` 实现 `IFoldWarnPort`；新状态 `FFoldWarnSeen` / `FFoldWarnPending`；`FoldWarnObserve`（锁内差分入队）挂到 `FoldCacheLoad` / `TreeFoldCacheLoad` 完成回填处（`NewBound` 同步、`PublishBound` 异步，基线归零）与 `SaveUiFoldState` / `SaveTreeFoldJson` 写回处。
+  - `src/code888.tui.loop.pas`：`FFoldWarnPort`（`CreateWithPorts` 从折叠口 QI；兼容 `Create` 从桥 QI）；`OnTick` 每拍取一次，非空才 `SetCopyHint` + 求重渲。
+  - 测试：`tests/tui/test_foldpersist.lpr` +1（文本/delta/add）；`tests/tui/test_loop.lpr` +2（`TTestFoldWarnPort` 单槽替身 + loop 边沿三拍；真桥坏 ui.json 边沿与新会话零噪音）。
+  - 文档：tui CONTRACT §60、ROADMAP P2-167 DONE + §8 R889、`docs/testing.md`（3466→3469）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - focused：`test_foldpersist` **30/0/0**、`test_loop` **128/0/0**。
+  - 静态门：`check-modules` PASS（edges=2866 全登记）、`check-duplication` rc=0、`docs-check` PASS（gen-test-count 3469）、`check-followup` PASS。
+  - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3462/0/6**（基线 3459 + 3 新腿；6 = `test_http` gated DEFERRED；`ttest_entries=3469`）。
+  - 交互门：`make editor-fixtures` 后 PTY **65/65**、快照 **65/65**（各 rc=0，零 FAIL）。
+- 执行期订正：首次 `test_loop` 假红两条 —— ① 断言「空串不动既有提示」时用 `SetCopyHint('keep')` 预置，但 tick 内 `AdvanceCopyHint` 按进程单调钟判过期（新会话首次 tick 的 `ElapsedMs` 可能已远超 2s），改成断言「空串不写提示」；② 替身原用 `TakeNotes[i]` 数组按调用序返回，等价性差，改成与真桥同语义的**单槽 + 取走即清空**。
+- 结论：P2-167 全项落地；零值零噪音（无告警时零 IO/零渲染/零覆盖），坏折叠文件不再完全静默。
+- 下一步：待全量与交互门回填后提交；按 ROADMAP 取 P2-168（`CoordPruneFinished`，触发条件为 coord 首个生产消费者）。
