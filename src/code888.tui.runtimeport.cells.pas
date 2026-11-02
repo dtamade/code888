@@ -186,6 +186,13 @@ function FoldIdsToJson(const AIds: array of string): string;
 function FoldTryIdsFromJson(const AJson: string; out AIds: TuiFoldIdArray;
   out AErr: string): Boolean;
 { 折叠盘缓存下沉（读一次/原子写；fail-soft，无抛穿透） }
+{ P2-167 折叠告警展示面纯函数（单源）：
+  - `FoldWarnText`：累计计数 → 单行文（全零 → ''；只列非零分类，顺序固定）；
+  - `FoldWarnDelta`：两快照差（计数单调递增；异常回退项按 0 处理）；
+  - `FoldWarnAdd`：增量并入待交付计数（桥侧边沿触发队列）。 }
+function FoldWarnText(const A: TFoldWarn): string;
+function FoldWarnDelta(const ANow, APrev: TFoldWarn): TFoldWarn;
+procedure FoldWarnAdd(var A: TFoldWarn; const AAdd: TFoldWarn);
 procedure FoldCacheLoad(var C: TFoldCache; const AHome, AKey, ASessId: string);
 function FoldCacheSave(var C: TFoldCache; const AHome, AKey, ASessId: string;
   const AIds: array of string): Boolean;
@@ -698,6 +705,67 @@ function FoldTryIdsFromJson(const AJson: string; out AIds: TuiFoldIdArray;
   out AErr: string): Boolean;
 begin
   Result := TuiTryFoldIdsFromJson(AJson, AIds, AErr);
+end;
+
+{ P2-167：告警计数 → 单行展示文。全零回 ''（零值零噪音：调用方无需再判）。
+  分类序固定 too-large → bad-json → non-object → bad-version → io-fail，
+  只列非零项；总量 = 五类之和。 }
+function FoldWarnText(const A: TFoldWarn): string;
+var
+  LParts: string;
+  LTotal: Integer;
+
+  procedure AddPart(const AName: string; ACount: Integer);
+  begin
+    if ACount <= 0 then
+      Exit;
+    if LParts <> '' then
+      LParts := LParts + ' ';
+    LParts := LParts + AName + '=' + IntToStr(ACount);
+    Inc(LTotal, ACount);
+  end;
+
+begin
+  LParts := '';
+  LTotal := 0;
+  AddPart('too-large', A.TooLarge);
+  AddPart('bad-json', A.BadJson);
+  AddPart('non-object', A.NonObject);
+  AddPart('bad-version', A.BadVersion);
+  AddPart('io-fail', A.IoFail);
+  if LTotal = 0 then
+    Exit('');
+  Result := 'fold: warn ' + IntToStr(LTotal) + ' (' + LParts + ')';
+end;
+
+{ P2-167：两快照差 = 自 Aprev 以来新增的告警（计数单调递增；若某类被
+  清零/回退（换绑重置）则按 0 计，绝不产出负数把展示面弄脏）。 }
+function FoldWarnDelta(const ANow, APrev: TFoldWarn): TFoldWarn;
+
+  function Diff(ANow, APrev: Integer): Integer; inline;
+  begin
+    if ANow > APrev then
+      Result := ANow - APrev
+    else
+      Result := 0;
+  end;
+
+begin
+  Result.TooLarge := Diff(ANow.TooLarge, APrev.TooLarge);
+  Result.BadJson := Diff(ANow.BadJson, APrev.BadJson);
+  Result.NonObject := Diff(ANow.NonObject, APrev.NonObject);
+  Result.BadVersion := Diff(ANow.BadVersion, APrev.BadVersion);
+  Result.IoFail := Diff(ANow.IoFail, APrev.IoFail);
+end;
+
+{ P2-167：增量并入待交付队列（桥侧每笔新告警只入队一次）。 }
+procedure FoldWarnAdd(var A: TFoldWarn; const AAdd: TFoldWarn);
+begin
+  Inc(A.TooLarge, AAdd.TooLarge);
+  Inc(A.BadJson, AAdd.BadJson);
+  Inc(A.NonObject, AAdd.NonObject);
+  Inc(A.BadVersion, AAdd.BadVersion);
+  Inc(A.IoFail, AAdd.IoFail);
 end;
 
 { 读绑定会话 ui.json → 缓存（不存在/坏文件/超帽 → 空；fail-soft，只记不弹） }

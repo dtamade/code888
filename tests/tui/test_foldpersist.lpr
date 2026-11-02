@@ -480,6 +480,45 @@ begin
   end;
 end;
 
+{ P2-167：折叠告警展示面纯函数——零值零噪音 + 分类序 + 差分/累加。 }
+procedure TestFoldWarnTextAndDelta;
+var
+  W, D: TFoldWarn;
+begin
+  W := Default(TFoldWarn);
+  CheckEqual('', FoldWarnText(W), 'zero warns -> empty text');
+
+  W.BadJson := 1;
+  CheckEqual('fold: warn 1 (bad-json=1)', FoldWarnText(W), 'single class');
+
+  W := Default(TFoldWarn);
+  W.TooLarge := 2;
+  W.BadJson := 1;
+  W.NonObject := 3;
+  W.BadVersion := 1;
+  W.IoFail := 4;
+  CheckEqual('fold: warn 11 (too-large=2 bad-json=1 non-object=3 bad-version=1 io-fail=4)',
+    FoldWarnText(W), 'all classes in fixed order');
+
+  { 差分：只取增量；回退项按 0（绝不产出负数）。 }
+  D := FoldWarnDelta(W, Default(TFoldWarn));
+  CheckEqual(W.TooLarge, D.TooLarge, 'delta from zero = now');
+  CheckEqual(W.IoFail, D.IoFail, 'delta io from zero');
+  D := FoldWarnDelta(W, W);
+  CheckEqual('', FoldWarnText(D), 'no change -> empty delta');
+  D := FoldWarnDelta(Default(TFoldWarn), W);
+  CheckEqual('', FoldWarnText(D), 'regression counted as zero');
+
+  { 累加：多笔并入同一队列。 }
+  D := Default(TFoldWarn);
+  D.BadJson := 2;
+  FoldWarnAdd(D, W);
+  CheckEqual(3, D.BadJson, 'add accumulates bad-json');
+  CheckEqual(2, D.TooLarge, 'add accumulates too-large');
+  CheckEqual(11 + 2, 2 + D.BadJson + D.NonObject + D.BadVersion + D.IoFail,
+    'add total matches sum');
+end;
+
 { S45b 坏文件计数：坏 JSON / 数组根 / v=2 各精确一笔 }
 procedure TestTreeCacheWarnCounts;
 var
@@ -641,6 +680,7 @@ begin
   T.Test('tree save io failure counts (补刀 M4)', @TestTreeSaveIoFailCounts);
   T.Test('fold empty bucket (S41)', @TestFoldEmptyBucket);
   T.Test('P2-156 reject texts single-source', @TestRejectTextsSingleSource);
+  T.Test('P2-167 fold warn text + delta', @TestFoldWarnTextAndDelta);
   if not T.Run then
     Halt(1);
 end.

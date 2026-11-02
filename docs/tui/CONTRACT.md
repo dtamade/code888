@@ -3776,6 +3776,49 @@ TTuiEventStreamDriver = class    { Poll(ANowMs, sock, token, sessionId; out upd)
   的是「本来会被拒绝」的输入；估计在帽内但布局昂贵的图仍走同步渲染（真挂起
   风险未覆盖），成本估计 offload 另刀裁决（ROADMAP P2-162b）。
 
+## 60. P2-167 折叠 Warn 展示面（2026-11-02 落地；§59 后追加，只增不改旧节）
+
+> 兑现 §「折叠缓存 fail-soft，Warn 只记不弹」（`TFoldWarn` 五计数自 S41/S45b
+> 起只累加、无出口）。来源：ROADMAP P2 回收队列 P2-167。
+
+- **问题**：折叠态（本会话 `ui.json` / 工作区 `tree/<wsKey>/fold.json`）读盘
+  失败（坏 JSON / 数组根 / v≠1 / >1MiB / IO 失败）一律 fail-soft：**不崩、
+  不弹、静默回落空集**。后果是用户看不到「折叠态没恢复」，只能自己撞到。
+- **通道裁决为什么不用 `WorkspaceNote`**：那是状态条 `slWs` 段的**工作区**
+  语义字段（`bound_worktree/bound_main/loading/unavailable` 的注记），折叠
+  缓存是**会话/工作区桶的持久化面**，混进去会让「工作区状态」一栏出现与
+  工作区无关的文案；也无法做「零值零提示」的边沿语义（它是常驻段）。
+  故走**同一条短驻提示通路** `SetCopyHint`（2s TTL，与 jobs 完成、
+  workflow 回执、会话装载失败同源），不新增状态条段位、不改布局与快照。
+- **纯函数单源**（`code888.tui.runtimeport.cells`）：
+  - `FoldWarnText(A: TFoldWarn): string` —— 全零回 `''`（零值零噪音，调用方
+    无需再判）；否则 `fold: warn <total> (too-large=… bad-json=…
+    non-object=… bad-version=… io-fail=…)`，分类序固定、只列非零项。
+  - `FoldWarnDelta(ANow, APrev)` —— 差分基线；**回退按 0**（换绑重置不产负数）。
+  - `FoldWarnAdd(A, AAdd)` —— 增量并入待交付队列。
+- **边沿交付（不是每拍重报）**：`IFoldWarnPort.TakeFoldWarnNote`（新增窄口，
+  `{…304102}`；生产桥同体实现，**可选 QI**——旧 Fake 与装配点零改、缺席即
+  无提示面）。取走即清空，同一笔故障不刷屏；桥内 `FoldWarnObserve` 在**四个
+  落盘点**（`FoldCacheLoad` / `TreeFoldCacheLoad` / `FoldCacheSave` /
+  `TreeFoldCacheSave` 完成回填处）+ 两次换绑（`NewBound` 同步、
+  `PublishBound` 异步）差分入队——换绑时基线归零，装载期告警不会被旧会话的
+  高基线吃掉。
+- **loop 消费**：`OnTick` 每拍问一次口（`FFoldWarnPort` 由折叠窄口 QI，生产
+  同体）；非空才 `SetCopyHint` + 求重渲，空则既不写提示也不覆盖既有提示。
+- **零值零噪音**：无告警/已取走 → `''` → 零 IO、零渲染、零覆盖。
+- **对照**：grok `clipboard/mod.rs` 的 `toast_message/toast_ticks`（失败才起
+  toast、有限 tick）+ `paint_dispatch_feedback_badge`（复用同一反馈位，不新
+  造层）→ 借「短驻提示失败回执」；codex `cli/doctor.rs` 的 `status: warning`
+  分级 → 借「按类给键、可机读」；opencode `toast.show({variant})` → 借
+  「单一 toast 通道、新替旧」。三家都不为持久化降级单开状态栏段位。
+- **门测**：`test_foldpersist` **30/0/0**（`FoldWarnText` 零值/单类/五类定序 +
+  delta 增量与回退按 0 + add 累加）；`test_loop` **128/0/0**（loop 边沿三拍：
+  空串不写、非空落 hint、取走不刷屏；真桥坏 `ui.json` 装载 → 取走一次含
+  `bad-json=1`，新会话零告警取走即空）。
+- **已知界**：只报**本轮新增**（取走后累计不重报）；若首次装载即告警但用户
+  正处在其它更重要的提示中，2s TTL 会自然让位（与既有 hint 同语义）；
+  完整分类累计仍只活在桥内存（不落盘、不进 `doctor`），跨进程不可见。
+
 ---
 
 本文件作为 tui 层稳定契约。

@@ -308,6 +308,16 @@ type
     function SaveTreeFoldJson(const AJson: string): Boolean;
   end;
 
+  { P2-167 折叠告警窄口（可选；缺席即无提示，旧 Fake 零改）。
+    折叠缓存是 fail-soft 的：坏文件/超帽/IO 失败都**不崩不弹**，但完全静默
+    等于用户看不到「折叠态没恢复」。本口把桥内累计计数按**边沿**交付一次
+    （取走即清空），loop 每拍泵一次 → 状态行提示。零值零噪音：无新告警即 ''。 }
+  IFoldWarnPort = interface
+    ['{7A1B2C3D-4E5F-4611-8A2B-0D1E2F304102}']
+    { 自上次取走以来新增的告警行文；'' = 无新增（全零）。取走即清空。 }
+    function TakeFoldWarnNote: string;
+  end;
+
   { T-14 加载窄口：会话装载相位 + 完成回执 + 异步换绑发起。
     Loop 经本口把换绑（`-r` / 新建 / `/resume` 选中）移出 UI 线程：
     Begin* 只置相位并投递池任务，立即返回；UI 每拍 TakeLoadCompletion

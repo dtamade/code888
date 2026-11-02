@@ -60,6 +60,9 @@ type
     FWf: IWorkflowPort;
     { T-32：rewind 窄口（可选；缺省即 /rewind 明确不可用）。 }
     FRw: IRewindPort;
+    { P2-167：折叠告警窄口（可选；同一桥 QI。缺省即无提示面，
+      旧 Fake/装配零改；有口时每拍取一次新增告警 → 状态行提示）。 }
+    FFoldWarnPort: IFoldWarnPort;
     FTheme: TTuiTheme;
     FCache: TLoopRenderCache;
     FLinks: TLoopLinkOverlay;
@@ -360,6 +363,11 @@ begin
   if (ASnap <> nil) and (ASnap.QueryInterface(IRewindPort, LRw) <> 0) then
     LRw := nil;
   FRw := LRw;
+  { P2-167：折叠告警口从折叠窄口实现 QI（生产桥同体；缺省 = 无提示面）。 }
+  FFoldWarnPort := nil;
+  if (AFold <> nil) and
+    (AFold.QueryInterface(IFoldWarnPort, FFoldWarnPort) <> 0) then
+    FFoldWarnPort := nil;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -398,6 +406,7 @@ var
   LLoad: ILoadPort;
   LWf: IWorkflowPort;
   LRw: IRewindPort;
+  LFw: IFoldWarnPort;
 begin
   inherited Create;
   { 兼容构造一次 QI 拆 narrow（QueryInterface；任一缺席即 nil
@@ -420,6 +429,8 @@ begin
       LWf := nil;
     if ABridge.QueryInterface(IRewindPort, LRw) <> 0 then
       LRw := nil;
+    if ABridge.QueryInterface(IFoldWarnPort, LFw) <> 0 then
+      LFw := nil;
   end;
   FSession := ASession;
   FRun := LRun;
@@ -430,6 +441,7 @@ begin
   FLoad := LLoad;
   FWf := LWf;
   FRw := LRw;
+  FFoldWarnPort := LFw;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -2002,6 +2014,19 @@ begin
   begin
     FSession.SetCopyHint(LNote);
     LNeed := True;
+  end;
+  { P2-167 折叠告警边沿：折叠缓存是 fail-soft 的（坏文件/超帽/IO 失败都
+    不崩不弹），但完全静默等于用户看不到「折叠态没恢复」。桥侧按边沿把
+    新增计数交一次（取走即清空），此处落同一条 hint 通路（2s TTL）；
+    零新增即 ''，不覆盖既有提示。 }
+  if FFoldWarnPort <> nil then
+  begin
+    LNote := FFoldWarnPort.TakeFoldWarnNote;
+    if LNote <> '' then
+    begin
+      FSession.SetCopyHint(LNote);
+      LNeed := True;
+    end;
   end;
   { t13m 拖选边缘自滚：每拍推进一格（滚完把选区头跟到新露出的行）。
     放在仲裁**之前**——仲裁要用到下面刚读到的 AutoScrollActive 语义。 }

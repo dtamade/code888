@@ -1757,6 +1757,44 @@ begin
   end;
 end;
 
+{ P2-167：真桥折叠告警边沿——坏 ui.json 装载期计数入队一次，取走即清空；
+  零告警会话（新会话）取走即空（零值零噪音）。 }
+procedure TestFoldWarnBridgeEdge;
+var
+  Br: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  SessId, LPath, LNote: string;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/foldwarn');
+  try
+    Br.RunRequest('fold warn edge');
+    WaitIdle(Br, Snap);
+    SessId := Snap.Id;
+    LPath := PathJoin2(
+      SessionPersistPath(GHome, EncodeWorkspaceKey('/ws/foldwarn'), SessId),
+      'ui.json');
+    WriteAtomic(LPath, StringToBytes('{not json'));
+  finally
+    Br.Free;
+  end;
+  Br := TRuntimeBridge.Create(GHome, '/ws/foldwarn');
+  try
+    Br.ResumeSession(SessId);
+    CheckTrue(Br.PollSnapshot(Snap), 'resumed with bad ui.json');
+    LNote := Br.TakeFoldWarnNote;
+    CheckTrue(Pos('fold: warn 1', LNote) > 0, 'edge note carries total');
+    CheckTrue(Pos('bad-json=1', LNote) > 0, 'edge note names class');
+    CheckEqual('', Br.TakeFoldWarnNote, 'taken once only (no re-surface)');
+
+    { 新会话无坏文件：装载零告警 → 取走即空。 }
+    Br.NewSession;
+    CheckTrue(Br.PollSnapshot(Snap), 'new session snapshot');
+    CheckEqual('', Br.TakeFoldWarnNote, 'clean session stays silent');
+  finally
+    Br.Free;
+  end;
+end;
+
 { M7×D19 刀 8: 信任档位确认覆盖（构造参数）——override 全链路生效：
   工具装配与 exec 上下文记录同源（同一生效档位），拒绝确认 →
   记录面=read-only 而非 config 的 workspace；无 override → config 值照旧 }
@@ -2265,6 +2303,48 @@ begin
     SavedIds[I] := AIds[I];
 end;
 
+{ P2-167：折叠告警窄口测试替身（同一实现兼 IFoldPort + IFoldWarnPort，
+  loop 从折叠口 QI 取告警口——生产桥同体形态）。Notes 逐拍消费。 }
+type
+  TTestFoldWarnPort = class(TInterfacedObject, IFoldPort, IFoldWarnPort)
+  public
+    { 单槽 + 取走即清空（与真桥同语义）：PendingNote 非空即下一拍交付。 }
+    PendingNote: string;
+    NoteCalls: Integer;
+    function TakeFoldIds: TuiFoldIdArray;
+    function SaveUiFoldState(const AIds: array of string): Boolean;
+    function TakeFoldWarnNote: string;
+    function _AddRef: LongInt; cdecl;
+    function _Release: LongInt; cdecl;
+  end;
+
+function TTestFoldWarnPort.TakeFoldIds: TuiFoldIdArray;
+begin
+  Result := nil;
+end;
+
+function TTestFoldWarnPort.SaveUiFoldState(const AIds: array of string): Boolean;
+begin
+  Result := True;
+end;
+
+function TTestFoldWarnPort.TakeFoldWarnNote: string;
+begin
+  Inc(NoteCalls);
+  Result := PendingNote;
+  PendingNote := '';
+end;
+
+function TTestFoldWarnPort._AddRef: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestFoldWarnPort._Release: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
 { D-T1/D-T2：S45b 树折叠测试替身（ITreeFoldPort 可控件） }
 type
   TTestTreeFoldPort = class(TInterfacedObject, ITreeFoldPort)
@@ -2437,6 +2517,50 @@ end;
 procedure TTestSnapPort.AnswerConfirmAlways;
 begin
   Inc(AnswerCalls);
+end;
+
+{ P2-167：折叠告警展示面——边沿交付走 OnTick → SetCopyHint；
+  零新增零噪音（'' 不写提示），有新增即落状态行；同一笔只交一次。 }
+function MakeLoopSession: TuiSession; forward;
+
+procedure TestLoopFoldWarnHint;
+var
+  Sess: TuiSession;
+  Fold: TTestFoldWarnPort;
+  FoldIf: IFoldPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fold := TTestFoldWarnPort.Create;
+  CheckTrue(Fold.GetInterface(IFoldPort, FoldIf), 'fold narrow QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, FoldIf, nil, nil, Th);
+  FoldIf := nil;
+  try
+    { 零新增：空串不写提示（零值零噪音）——首拍即验。 }
+    CheckEqual('', Sess.CopyHint, 'no hint before any tick');
+    Sess.SetCopyHint('');
+    Lp.FireTick;
+    CheckEqual('', Sess.CopyHint, 'empty note writes nothing');
+    CheckEqual(1, Fold.NoteCalls, 'port consulted once per tick');
+
+    { 有新增：边沿文落同一条 hint 通路（2s TTL 由会话侧保证）。 }
+    Fold.PendingNote := 'fold: warn 2 (bad-json=1 io-fail=1)';
+    Lp.FireTick;
+    CheckEqual('fold: warn 2 (bad-json=1 io-fail=1)', Sess.CopyHint,
+      'edge note surfaced as hint');
+
+    { 取走即清空：同一笔故障不再刷屏，也不冲掉仍未过期的既有提示。 }
+    Lp.FireTick;
+    CheckEqual('fold: warn 2 (bad-json=1 io-fail=1)', Sess.CopyHint,
+      'cleared slot does not overwrite live hint');
+    CheckEqual(3, Fold.NoteCalls, 'one consult per tick after edge');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fold := nil;
+  end;
 end;
 
 { P3-bptui 门测：断点面经真 loop EffectToPort 落窄口（Fake 全真源）—
@@ -6093,6 +6217,7 @@ begin
   T.Test('continue run', @TestContinueRun);
   T.Test('fold persist bridge (S41)', @TestFoldPersist);
   T.Test('fold persist fail-soft (S41)', @TestFoldPersistFailSoft);
+  T.Test('P2-167 fold warn bridge edge', @TestFoldWarnBridgeEdge);
   T.Test('profile override all-chain (M7xD19 knife-8)', @TestProfileOverride);
   T.Test('confirm approve channel (B3a)', @TestConfirmApprove);
   T.Test('confirm deny feedback carries (B69)', @TestConfirmDenyFeedbackCarries);
@@ -6169,6 +6294,7 @@ begin
   T.Test('follow pump queue clear (P2-36)', @TestFollowPumpQueueClear);
   T.Test('follow peer cancel (P2-37)', @TestFollowPeerCancel);
   T.Test('d uds loop link absent', @TestDUdsLoopLinkAbsent);
+  T.Test('P2-167 fold warn hint edge (P2-167)', @TestLoopFoldWarnHint);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

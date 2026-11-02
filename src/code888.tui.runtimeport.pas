@@ -69,8 +69,8 @@ type
 
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
-    ITreeFoldPort, IWorkspacePort, IWorkspaceRead, ILoadPort, IMcpStatusPort,
-    IWorkflowPort, IRewindPort, IRuntimePort)
+    ITreeFoldPort, IFoldWarnPort, IWorkspacePort, IWorkspaceRead, ILoadPort,
+    IMcpStatusPort, IWorkflowPort, IRewindPort, IRuntimePort)
   private
     FHome: string;
     FRoot: string;
@@ -119,6 +119,12 @@ type
     { 左栏折叠态分组（S45b：工作区桶、跨会话恒定，故读一次即可；
       写回由 efTreeFoldSave 驱动，每次折叠动作一次） }
     FTreeFold: TFoldCache;
+    { P2-167：折叠告警展示面状态（三件全在锁内）——
+      FSeen = 上次已观察到的累计计数（差分基线；换绑重置），
+      FPending = 自上次取走以来新增的计数（IFoldWarnPort 边沿交付），
+      两者与 FFold/FTreeFold 的 Warn 累加保持同步。 }
+    FFoldWarnSeen: TFoldWarn;
+    FFoldWarnPending: TFoldWarn;
     { confirm 值面分组（B3a：事件句柄留桥内，问询值面交 cells） }
     FConfirmEvent: IEvent;
     FConfirm: TConfirmBox;
@@ -158,6 +164,9 @@ type
     procedure ReapRetired;
     { T-23：有效 provider 族与当前模型（选择/清单/状态栏共用读面） }
     function EffectiveProviderFamily: string;
+    { P2-167：折叠告警观察（须在 FLock 内调用）——把 FFold/FTreeFold 的累计
+      计数与上次基线差分后并入待交付队列；同一笔故障只入队一次。 }
+    procedure FoldWarnObserve;
     function EffectiveSelectedModel: string;
     procedure SetMirror;
     procedure ResolvePendingConfirm(AApproved: Boolean;
@@ -247,6 +256,9 @@ type
     function TakeTreeFoldKeys: TuiFoldIdArray;
     { S45b 左栏折叠态：规范 JSON 原子写 tree/<wsKey>/fold.json（失败静默） }
     function SaveTreeFoldJson(const AJson: string): Boolean;
+    { P2-167：折叠告警边沿交付（自上次取走以来的新增计数 → 行文；
+      '' = 无新增。取走即清空，同一笔故障不重复刷屏）。 }
+    function TakeFoldWarnNote: string;
     { M7×D19 刀 3：工作树恢复状态（状态条展示；nil 安全——'unavailable' 带 error） }
     function WorkspaceInfo: TTuiWorkspaceInfo;
     { P3-bptui：断点面二法（IRunPort 写一 + ISnapshotPort 读一；
@@ -1365,6 +1377,10 @@ begin
     FWork := LSet.Work;
     FFold := LSet.Fold;
     FTreeFold := LSet.TreeFold;
+    { P2-167：换绑即换基线——新绑定装载期的坏文件/超帽告警算作「新告警」
+      （否则差分被旧会话的高基线吃掉，用户永远看不到）。 }
+    FFoldWarnSeen := Default(TFoldWarn);
+    FoldWarnObserve;
     LSet.Session := nil;
     LSet.Runtime := nil;
     SnapshotStore(FMirror, LSnap);
@@ -1432,6 +1448,9 @@ begin
       FWork := ASet.Work;
       FFold := ASet.Fold;
       FTreeFold := ASet.TreeFold;
+      { P2-167：同 NewBound——换绑后基线归零，装载期告警入队一次。 }
+      FFoldWarnSeen := Default(TFoldWarn);
+      FoldWarnObserve;
       ASet.Session := nil;
       ASet.Runtime := nil;
       SnapshotStore(FMirror, LSnap);
@@ -2868,7 +2887,10 @@ begin
   FLock.Acquire;
   try
     if FLoadGen = LGen then
+    begin
       FFold := LCache;
+      FoldWarnObserve;
+    end;
   finally
     FLock.Release;
   end;
@@ -2907,10 +2929,39 @@ begin
   FLock.Acquire;
   try
     if FLoadGen = LGen then
+    begin
       FTreeFold := LCache;
+      FoldWarnObserve;
+    end;
   finally
     FLock.Release;
   end;
+end;
+
+{ P2-167：折叠告警边沿交付。计数只在桥内累加（fail-soft 不弹不崩），
+  此处把「自上次取走以来的新增」交出去一次，取走即清空——同一笔故障
+  不会每拍刷屏，用户也不会永远看不到「折叠态没恢复」。 }
+function TRuntimeBridge.TakeFoldWarnNote: string;
+begin
+  FLock.Acquire;
+  try
+    Result := FoldWarnText(FFoldWarnPending);
+    FFoldWarnPending := Default(TFoldWarn);
+  finally
+    FLock.Release;
+  end;
+end;
+
+{ P2-167：把两条折叠缓存的累计计数与基线差分，并入待交付队列。
+  调用方须已持 FLock（与 FFold/FTreeFold 的读写同临界）。 }
+procedure TRuntimeBridge.FoldWarnObserve;
+var
+  LNow: TFoldWarn;
+begin
+  LNow := FFold.Warn;
+  FoldWarnAdd(LNow, FTreeFold.Warn);
+  FoldWarnAdd(FFoldWarnPending, FoldWarnDelta(LNow, FFoldWarnSeen));
+  FFoldWarnSeen := LNow;
 end;
 
 { S33：补全目录条目（只读单层；隐藏剔除；≤500；基 = 会话根内；单源 CODE888_TUI_RUNTIMEPORT_MAX_ENTRIES） }
