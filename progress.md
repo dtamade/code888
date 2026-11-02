@@ -13510,3 +13510,26 @@
 - 执行期订正：探针首版用 `Format()`（core 无此函数）→ 改手工拼接；`GetTickCount64` 不可用 → 改 core `TStopwatch`；`DisplayWidth` → `StringDisplayWidth`；初版样例全员 TooWide 回退 → 重写为全域扫描（见上）。
 - 结论：**T-56 P2 回收队列已清空到「无主动可开工项」**——P2-161…P2-167、P2-169、P2-170 全 DONE，P2-162b 与 P2-168 为条件刀待触发（各带取证入口与判据）。
 - 下一步：P2 队列无主动项，下一刀需按 ROADMAP §1.3 模块序或用户指定优先级（编辑器整改轨 R890 正在另一会话推进）。
+
+## R892 — 编辑器 P2 T2.2 core `text.undo`（2026-11-03）
+
+- 时间：开始 2026-11-03 01:40（CST）；结束 2026-11-03 03:55（CST）。
+- 目标：按 `docs/tui/remediation.md` T2.2 落地 core `nextpas.core.text.undo`（反向 patch + 事务 + 预算 + 纯内存持久化），完成 core 门测/bench/契约/符号登记。
+- core 实现（worktree `nextPas/.worktrees/core-text-undo-20261103`，分支 `task/core-text-undo-20261103`；提交 `a88bcaef17`，rebase 到 `8e4ddf4156` 后为 `6b8a34cf74`，已 ff `origin/main`）：
+  - `core/src/nextpas.core.text.undo.pas`：历史步 = 事务，条目存 pre-edit `StartByte` + `RemovedText` + `InsertedText`；undo 逆序 / redo 正序重放；`Edit` 先 `SnapEdit` 快照范围、`SliceText` 取被删文本、再应用 buffer 编辑并校验 span 一致（不一致即 `EInvalidOperation`，防历史与文档分叉）。
+  - 事务/合并：`BeginTx/CommitTx/RollbackTx`；空事务不产生步；rollback 原地还原且保留已提交历史与 redo；连续单 rune 插入合并到 256B（`TEXT_UNDO_TYPING_RUN_BYTES`），显式事务不自动合并；`BreakCoalesce` 切断词块；新编辑/提交清 redo；打开事务时 undo/redo/save/load fail-soft。
+  - 预算：默认深度 100 + patch 文本 4MiB；淘汰最旧 undo、再最旧 redo，保底 1 步；`UndoBytes` 含打开事务、不含元数据；`SetMaxDepth(0)` 为不限深度、`SetMaxBytes(0)` 为最小历史。
+  - 持久化：`SaveToBytes/LoadFromBytes`，magic `NPU1` + version 1 + 文档 CRC32 + payload CRC32（LE）；拒绝坏 magic/版本/文档不匹配/截断/尾随/计数越界/校验和不符且不改动现历史；core 零 IO。
+  - `TTextBuffer` 增补 additive `SnapEdit`/`SliceText`：`Edit` 复用同一归一化单源；`SliceText` 对负起点按「请求终点」裁剪，并对 `Low(Int64)`/`High(Int64)` 极值做溢出安全处理。
+- 执行期根因（已修，留作持久化格式教训）：
+  - 序列化写入端把 removed/inserted 两个长度都写在文本前，读取端按「长度→文本→长度→文本」交错解析 → 100 步 blob 首次 round-trip 报 `undo blob is truncated`。2/3 entry 的小 blob 因长度字节与文本错位后仍落在同一 32 位窗口内而“碰巧”通过；门测补 100 步 round-trip 后固化。格式未发布，保持 version 1 并改为交错写入。
+  - `Serialize` 的 `LTotal > High(SizeInt)` 恒假告警 → 删除该死分支；`Parse` 事务名先读长度再读文本（原先漏读长度导致 `LLen` 未初始化告警）。
+  - `SliceText` 初版用 `-AStartByte` 判断负起点，`Low(Int64)` 会溢出 → 改「与 `Low(Int64)+ALen` 比较」，并补极值门测。
+  - 首版 bench 用 `GBenchUndo.Version`（undo 无此成员）→ 改 `GBenchBuf.Version`；`BenchLoad` 在会被 `BenchPush` 改文档的框架行里永远文档不匹配 → load 移出框架行，只在文档未变的确定性 pass 测量。
+- core 门测：`test_text_undo` **7/7 pass，heaptrc 0**（基础/事务/rollback 保 redo/合并与 256B 切分/深度与字节预算保底 1 步/持久化含 100 步与多 entry/损坏 fail-soft/5 万随机事务对拍（独立全量快照 oracle）/1MiB 100 步与整篇删除）；`test_text_buffer` **9/9 pass，heaptrc 0**（新增 `SnapEdit/SliceText` 腿含极值）。
+- core bench（`make -C core/benchmarks/nextpas.core.text/bench_text_undo run`，1MiB/16,384 行）：push 1B p50 **51.0µs** / p99 **81.8µs**（≤200µs）；undo p50 **46.1µs** / p99 **71.8µs**；redo p50 **45.5µs** / p99 **92.6µs**（≤1ms）；100 次 10KiB 替换补丁 **2,048,000B**（≤4MiB；同历史全量快照约 100MiB）；100 步历史 save p50 **598µs** / load p50 **682µs** / 序列化 **2,624B**。TBenchSuite 4 行与 `benchmarks/nextpas.core.text/BASELINES.md` 已记录。
+- core 文档/注册：`core/docs/text.undo/{README,CONTRACT}.md`（含三仓对照：codex 全 draft 快照 → 借事务分组与「cancel 不逐出已提交历史」、拒整篇快照；opencode/grok-build undo 归编辑器控件/提示 UX → 借 headless 分层）；`core/docs/text.buffer/` 补 `SnapEdit/SliceText` 与 9 门测；`docs/core-module-registry.md` 新增 `text.undo` 行；`docs/text/README.md` 增行；BASELINES 增 T2.2 节。
+- app 侧：`scripts/core-required-symbols.txt` 登记 `unit nextpas.core.text.undo;` + `TTextUndo`/3 个默认常量/`TEXT_UNDO_FORMAT_VERSION`/`SaveToBytes`/`LoadFromBytes`（advisory `6b8a34cf74`），buffer 条补 `SnapEdit`/`SliceText`；`make check-core` **PASS（150 能力 = 96 units + 54 symbols，missing 0；检出 6b8a34cf74，src dirty 0）**。`docs/tui/remediation.md` T2.2 卡补落地证据；ROADMAP P2 指针与 R892 另提交。
+- 验证命令/结果：`make check-core` PASS（150 能力，missing 0）；`make docs-check` PASS；`sh scripts/check-editor-plan.sh` PASS；`make check-modules` PASS；`git diff --check` 通过。
+- 结论：T2.2 core 能力、门测、bench、契约、core 注册与 app 能力登记全部落地；`text.undo` 不持文件 IO，`editor.recovery` 接持久化前只差 app 适配。
+- 下一步：按 remediation W3 3A 串行进 **T2.3 core `text.marks`**，随后 T2.10、T2.4。
