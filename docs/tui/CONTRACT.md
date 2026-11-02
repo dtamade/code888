@@ -3853,3 +3853,49 @@ TTuiEventStreamDriver = class    { Poll(ANowMs, sock, token, sessionId; out upd)
 ---
 
 本文件作为 tui 层稳定契约。
+
+## 62. 编辑器 P2 底座 core 能力与迁移（T2.10；2026-11-03；§61 后追加，只增不改旧节）
+
+本节冻结编辑器整改 P2 底座（T2.1–T2.3）在 app 侧的消费契约；能力实现与性能证据
+在 core 仓（`core/docs/text.buffer|text.undo|text.marks/`），能力清单单源为
+`scripts/core-required-symbols.txt`，消费时序见 `docs/nextpas-core-bridge.md` §2.4.1–§2.4.2。
+
+### 62.1 已登记能力
+
+| core 单元 | 关键符号 | 角色 |
+|---|---|---|
+| `nextpas.core.text.buffer` | `TTextBuffer`、`TBufferEditSpan`、`TBufferLineView`、`SnapEdit`、`SliceText` | 可编辑缓冲：O(log n) 编辑、零拷贝行视图、UTF-8 边界、版本 |
+| `nextpas.core.text.undo` | `TTextUndo`、`TEXT_UNDO_*` 默认常量、`SaveToBytes`/`LoadFromBytes` | 反向 patch 事务历史；持久化只给字节（零 IO） |
+| `nextpas.core.text.marks` | `TTextMarks`、`TBufferMark`、`TMarkBias`、`TMarkKind` | 字节锚点：诊断/断点/内联提示/折叠；随 span 调整 |
+
+### 62.2 单编辑漏斗（T2.4 起强制）
+
+每次内容变更必须走同一条链路，三者共用 UTF-8 字节坐标与同一个 `TBufferEditSpan`：
+
+1. `TTextUndo.Edit(start, remove, insert)` 记录反向 patch 并应用 buffer 编辑；
+2. 取 `TTextUndo.LastEdit`（即本次应用的 span）；
+3. `TTextMarks.Adjust(span)` 调整所有锚点。
+
+禁止：绕开 undo 直接 `TTextBuffer.Edit`；先 adjust 后编辑；用行列坐标喂 marks/undo；
+在打开事务期间调用 undo/redo/save/load（core 已 fail-soft，但 app 不应依赖该错误路径）。
+
+### 62.3 兼容与迁移
+
+- **旧接口保留**：`IInputEditor` 现有方法与语义不变；T2.4 只增
+  `LineView`/`LineText`/`LineVersion`/`Version`/`Edit(span)` 等 additive 面。
+- **视图生命周期**：`TBufferLineView` 只在当前语句内有效（编辑即失效）；跨语句用
+  `LineText` 拷贝，或用 `CheckedLineText` 校验代次。
+- **持久化边界**：undo 的 `SaveToBytes` 只在检查点/自动保存用；路径、原子写、权限、
+  清理与崩溃恢复策略属于 app `editor.recovery`，core 不碰文件。
+- **marks 生命周期**：marks 为会话态，不持久化；折叠/提示在重开文件后按新文档重建。
+  结构性 mark（fold/inlineHint）被删除区间覆盖时由 core 移除，app 不得复用旧 id 猜测位置。
+- **性能口径**：buffer 编辑 p99 ≤ 1ms（1MiB）；undo push p99 ≤ 200µs、undo/redo ≤ 1ms；
+  marks adjust p99 ≤ 100µs（10k marks）。app 侧不得在每键路径调用 `Content` 或整篇扫描。
+
+### 62.4 验收与负向门
+
+- `make check-core` 必须绿，面板形如 `checked N (units A + symbols B …), missing 0`，
+  并打印 `checkout rev` 与 `vs origin/main`。
+- 负向门（本轮实测）：`CORE_REQUIRED_SYMBOLS=<清单含未知符号> make check-core` 必须
+  非零退出并给出 `missing 1` + `check-core: FAILED`。
+- 回归：`make docs-check`、`sh scripts/check-editor-plan.sh`、`make check-modules` 全绿。

@@ -1195,6 +1195,16 @@ end;
 - **兼容/迁移**：旧 `IInputEditor` 方法保留。
 - **完成标准**：登记完整；文档有迁移节。
 
+> **T2.10 落地（2026-11-03，R894）**：T2.1–T2.3 全部按「core worktree →
+> 自测 → 落 `origin/main` → 更新 app 消费检出 → 登记 → `make check-core`」
+> 完成。能力档案与三条迁移规则（旧 `IInputEditor` 保留、单编辑漏斗、登记
+> 先行）见 `docs/nextpas-core-bridge.md` §2.4.2；app 侧契约（单编辑漏斗、
+> 视图/持久化/marks 生命周期、性能口径、验收与负向门）见
+> `docs/tui/CONTRACT.md` §62。登记后 `make check-core` 面板 156 能力
+> （97 units + 59 symbols，missing 0，检出 `82edf75721` src dirty 0）；
+> 负向门实测：临时清单加未知符号 → `missing 1` + `check-core: FAILED`
+> （rc=2）。旧接口零改动，T2.4 以 additive 方式适配。
+
 ### 8.4 P3 结构拆分与复用
 
 #### T3.1 filestate 拆分（4d，与 T2.5 同写者）
