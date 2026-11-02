@@ -13412,3 +13412,32 @@
 - 决策：选中 **AVL rope + `text.lineindex` 行首数组（增量 splice）**。拒绝 gap（O(n) 编辑、无结构共享）；拒绝 flat piece（线性 Locate 使视图 22–24 µs、undo 84 µs；加树索引即 piece tree，留作 T2.4 内存优化）。三仓对照与拒绝理由已回写 `docs/tui/remediation.md` §6.2；ROADMAP P2 指针更新。
 - 验证：`make clean && make build` 干净编译；3 次运行全 `correct=1 utf8=1`；`make docs-check` PASS（editor-plan 129/129、63/63）。
 - 下一步：T2.1 core `nextpas.core.text.buffer`（AVL rope + 行首数组 + UTF-8 边界 + 版本 + 内存计量；新 core worktree 从 main 起，probe 分支保留为证据）。
+
+## R888 — P2-164 终端诊断产品面并入（2026-11-02）
+
+- 时间：开始 2026-11-02 14:55；结束 2026-11-02 15:55（CST）。
+- 目标：兑现 P2-164（先裁决「§28 cli doctor 仅 env」vs「terminal-ruling JSON 合并」）。
+- 三仓对照：grok `terminal/tmux_probe.rs`（探测与执行分层、只读）→ 借「探测/执行分离」；codex `cli/doctor.rs`（报告式只读）→ 借「默认不改系统」；opencode 无终端诊断面 → 无可借。
+- 裁决（已写入 tui CONTRACT §28 / terminal-ruling G19-3 / cli CONTRACT）：
+  - **plain 不变**：`code888 doctor` 仍只输出 env 自检行（守住人类可读面）。
+  - **JSON 追加**：`--format json` 顶层追加 `"terminal":{…}`（物理 `items` 不动 = 向后兼容）。
+  - **TUI 启动行**：有可修 issue 才向 stderr 写一行 `warning: … (fix: /doctor)`；零 issue 零输出；进 alt screen 前 `Flush(StdErr)`，退出后仍在 scrollback；不动 TUI 帧/状态/文件。
+- 改动：
+  - 新 `src/code888.tui.terminal.runtime.pas`：`TuiDoctorScanEnv`（env→caps→issue 单源；core `DetectCapabilityProfileFromEnv` + `$TMUX`/`$SSH_*` 两位）。
+  - `src/code888.tui.terminal.pas`：`TuiTermDoctorTopIssue` / `TuiTermDoctorIssueLine` / `TuiTermDoctorStartupTextFor`（按集合取最高优先级；空集回 ''）。
+  - `src/code888.tui.loop.pas`：`LoopDoctorScan` 改委托 runtime（删本地 env/caps 复制，判据仍单源）。
+  - `src/code888.tui.launch.pas`：启动行（stderr + flush；与既有 config warning 同位）；先经 `TuiDoctorPendingIssues` 按已落盘配置过滤（修完不再重复提示）。
+  - `src/code888.cli.pas` / `cli.sessionops.pas` / `cli.format.pas`：`doctor --format json` 追加 terminal；`DoctorDiagToJSON` 增可选参数（默认空 = 旧输出逐字节不变）。
+  - 测试：`test_terminal` +3（启动行文 / env→caps 扫描含 tmux/ssh/全能力零 issue / 已落盘过滤）；`test_review_fixes` 增 JSON 追加与非对象忽略两腿。
+  - 文档：tui CONTRACT §28 裁决节、terminal-ruling G19-3 标已落地、cli CONTRACT doctor 行、ROADMAP P2-164 DONE + §8 R888、docs/testing.md 计数块 3463→3465。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - focused：`test_terminal` **24/0/0**、`test_review_fixes` **11/0/0**、`test_loop` **126/0/0**、`test_phase1` **226/0/0**。
+  - 实跑：`code888 doctor --format json` 含 `terminal`（issue/tmux/ssh/colors/keyboard/osc/commands 全字段），plain 仍 8 行；tmux 内启动行 **87B** 并即时 flush；`env -u TMUX COLORTERM=truecolor TERM=xterm-256color` **0B**（零噪音）；三分支冒烟：全配置 **0B**、只配 passthrough → `warn: mouse-mode`（74B）、未配置 → `fail: tmux-no-dcs`（87B）。
+  - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3459/0/6**（基线 3456 + 3 新腿；6 = `test_http` gated DEFERRED；`ttest_entries=3466`）。
+  - 静态门：`check-modules` **PASS**（edges=2866 全登记；allowlist 重生成）；`check-duplication` rc=0；`docs-check` PASS；`gen-test-count --check` PASS；`check-followup` PASS。
+  - 交互门：PTY/快照各 65/65。
+- 已知界：
+  - 启动行只报「当前进程能探测到」的最高优先级 issue；完整列表与修复走 `/doctor`。
+  - JSON 的 `terminal` 是 env 提示级画像（COLORTERM/TERM/tmux/ssh），不是 DA2/OSC 查询结果；管道/无终端下同样输出，消费方需看 `tmux/ssh` 位。
+- 结论：P2-164 全项落地；plain 面零变化、JSON 向后兼容、启动行零噪音零副作用。
+- 下一步：合 main 待确认；按 ROADMAP 取 P2-167（折叠 Warn 展示面）。
