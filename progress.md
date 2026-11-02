@@ -13388,4 +13388,6 @@
   - 只写一个持久文件（按 tmux 读取序取第一个存在的；均无则建 `~/.tmux.conf`），不碰 `/etc/tmux.conf`（系统级）。
   - 不做逐项勾选/回滚（一次写全集，幂等；已写行不重复追加）。
 - 结论：P2-163 全项落地并经合并 main 复验；零 RTL、无新增长驻线程；编辑器文件零触碰。
-- 下一步：合 main 待确认（分支 `feat/tui-doctor-fix-p2163-20261102`）；随后按 ROADMAP 取 P2-164（doctor --json 合并 env + 终端面）。
+- 合入 main（2026-11-02 14:45，经用户确认）：`git merge --ff-only` → main `c246053c`；主树复验：`make -j1 code888` rc=0、静态门全绿（133 能力 / edges=2857 / dup rc=0 / docs / gen-test-count）、focused 七套件全绿、全量 **73 套件 3456/0/6**、`make editor-fixtures` 后 PTY **65/65**、快照 **65/65**。
+- 清理（2026-11-02 14:50）：`git worktree remove doctor-fix-p2163`（删前 clean、`main..branch` unique=0）+ `git branch -d feat/tui-doctor-fix-p2163-20261102`（提交仍在 main/reflog）。
+- 下一步：按 ROADMAP 取 P2-164（doctor --json 合并 env + 终端面）。
