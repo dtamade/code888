@@ -13260,7 +13260,7 @@
 - 结论：P0 八件全落；无 RTL、无 core 改动、无新增线程/轮询。分支 `feat/tui-editor-p0-20261101` 基于 main `752ede1e`，9 个提交（T0.1–T0.8 + 文档收编）。**已 ff 合入 main `9727598b`**（2026-11-02）。
 - 遗留：`[环境限制]` FPC AV（陈旧 ppu / 并发共享 `build/lib`；PERFORMANCE §4.3b）；P1 度量（T1.1–T1.7）未开始。
 
-## R885 — 编辑器 P1 度量与门禁（2026-11-02 起）
+## R886 — 编辑器 P1 度量与门禁（2026-11-02 起；R885 已由 R883/R884 合流轮占用）
 
 - 时间：开始 2026-11-02（CST）；worktree `.grok/worktrees/projects-code888/editor-p1-20261102`，分支 `feat/tui-editor-p1-20261102`（基线 main `dfe50af3`）。
 - 目标：按 `docs/tui/remediation.md` W1 1A 推进（T1.1→T1.2→T1.3→T1.4），先夹具与探针基线，再统一 bench 口径与内存门。
@@ -13307,4 +13307,16 @@
   - `docs/testing.md` 持有唯一块（20/73/3455）；`focused-gate.md` 的「38 腿」改为指向该块；`test-gap-matrix.md` 标为历史台账（现行以 remediation T1.x 为准），leader 行改「T0.6 撤下 / T4.5 重设计」，E-EDITOR 行补 T1.2/T1.4/T1.5 门与 12 个 PTY 场景。
   - 负例：块内 `light_targets=20` 改 `99` → `--check` rc=1 点名 stale；恢复后 PASS；`make docs-check` PASS。
 - T1.7（DONE，随 T0 完成，无新代码）：P0 回归固化映射——T0.1 `test_session` `ctrl+c scrollback selection grabs (R882 T0.1)` + `test_loop` `ctrl+c quit routing (t13s)`；T0.2 `test_session` `editor overlay priority (R882 T0.2)`；T0.3 `test_editor` `editor page bar paste (R882 T0.3)`；T0.4 `test_editor` `filestate replace truncation` + `editor page replace truncation`；T0.5 `test_editor` `filestate modifier keys (R882 T0.5)`。均在 `make test-tui` 注册并随套件执行。
-- P1 收口（下一步）：focused 全绿 → `check-core`/`check-modules`/`check-duplication`/`docs-check`/`check-toolchain` → 快照/PTY → 全量 → 合并 main。
+- P1 收口（2026-11-02，worktree `feat/tui-editor-p1-20261102`，基 main `dfe50af3`）：
+  - focused：`test_editor` **79/0/0**、`test_tui_session` **240/0/0**、`test_loop` **125/0/0**、`test_input` **13/0/0**、`test_modal` 15/0/0、`test_app` 39/0/0、`test_complete` 25/0/0。
+  - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3448/0/6**（6 = `test_http` DEFERRED；`ttest_entries=3455`；日志 `~/.cache/gotmp/opencode/p1-full2.log`）。
+  - 静态门：`check-core` **PASS**（133 能力 missing 0，core `5e8f86375b`）；`MODULES_ALLOWLIST_ENFORCE=1 make check-modules` **PASS**（edges=2847 全登记）；`check-duplication` rc=0；`docs-check` **PASS**（links OK + editor-plan 129/129、63/63 + GEN 块 20/73/3455）；`check-toolchain` **PASS**。
+  - 编辑器门：`check-editor-1m` **12/12 PASS**（open 10437/10850、type 1852/2093、undo 8996/9481、redo 9018/9452、scroll 1292/1433、wrap 10381/11191、find 34673/35075、replace 13168/13248、save 53/79、complete 4484/4554、theme 1048/1175、mem peak 5 375 910 B）；`check-editor-memory` PASS（5.13×，门 6×）；`check-editor-leak` PASS（100 轮 15 172→15 220 KB，+0.3%）；`check-editor-complete`/`check-editor-theme` PASS。
+  - 交互门：`check-tui-pty` **65/65**；`check-tui-snapshots` **65/65**；`check-tui-pty-fast` **3/3**。
+  - 构建：`make code888` **rc=0**（Linking，62 693 696 B）；`make core-record` 刷新 `NEXTPAS_CORE.rev` → `5e8f86375b`（2026-11-02）。
+- P1 收口期发现与修复：
+  - 首跑全量唯一红 = `test_mermaid_worker` 4 腿（11–124s）：干净 worktree 缺 `build/bin/code888`，而该套件以真二进制自重入 `--mermaid-render-child`；建二进制后隔离复跑 **8/8** 稳定绿。已给 `test-tui-nested` 补 `code888` 前置（`0926e3bd`），`docs/testing.md` 记口径；干净树全量不再假红。
+  - `/bin/sh` 为 dash 时场景脚本里的 `set -o pipefail` 静默失效（`editor-type` 的探针失败会被 sed 掩盖）；PTY/快照临时脚本改走 `bash`（`31d332b8`），复跑 PTY/快照各 65/65。
+  - `make code888` 首两次在 Linking 后报 `Fatal: Can't open executable`（同机另一 FPC 链接触发；手动同参编译通过），第三次干净通过；归入 PERFORMANCE §4.3b 的 FPC 环境限制，非源码缺陷。
+- 已知非本线红：`scripts/bench-check.sh` 全表唯一红 `tui.F.fork-prefix` 8 959µs vs THR 5 900（非编辑行，未改其阈值）。
+- 结论：P1 七卡（T1.1–T1.7）全落；core 反哺 1 笔（`MemoryBytes`，已 ff 合 core main `5e8f86375b` 并登记能力清单）；无 RTL、无新增线程/轮询。分支 9 个提交（T1.1–T1.7 六笔 + mermaid 前置 + bash 修正 + 收口文档）。**合并 main 待用户确认**。

@@ -143,5 +143,5 @@ origin=https://github.com/dtamade/nextPas.git
 # 较 R32/R35/R37 基线 3219/0/6 增 5 = R38 新增腿（test_syntax/editor/theme 注册）。
 # 按「全量门测绿后 core-record」语义刷新 rev/date；`make code888` 缺省路径同轮编译绿
 # （build-default.log，136 单元/4.2 s/RC=0）且 `--version` 两次一致。
-rev=339302abdd6328dbc7b30ab90823134b87b13d18
-date=2026-10-30
+rev=5e8f86375bf3f77adae759b8a7d9bcb307bda29b
+date=2026-11-02

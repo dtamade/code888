@@ -2202,6 +2202,7 @@ cards not in §10.10 []
 | v1.1 | 2026-11-01 | 修复完整性审查 F01–F33：补 16 语言覆盖、sticky/outline/breadcrumb、可访问性门、补全增量、LSP/AI 功能门、任务追溯；修订证据标签与 nvim/grok 取证；重排 W2/W4/W6 依赖；工期 159.5d/35.5 周 | §12 三轮审查记录；app HEAD `087af786`；nvim 0.11.6 实测；三仓路径复核 |
 | v1.2 | 2026-11-01 | 修复一致性审查：bench/探针口径统一、打开门三档统一、T4.7 改 core `encoding.utf16`、T2.9 拆分 p50/p99、W0–W7 写者与 Makefile 单写者链重排、§4/§9 任务列对齐、§11.3 不做清单补齐；总账 129 ID（C26/D20） | §12.2 编排者自审 C01–C22 与窄域复核；本轮结构自检 129/129、63 卡 |
 | v1.3 | 2026-11-01 | R882 基线复核：代码基线升 `ea4ef205`、core `f33b158abe`；C4 关闭（E6-A 已落）、T4.4 收敛为注释切换、test_editor 75、完成探针入 Makefile；声明 ROADMAP 北极星与 W5/W6 收敛关系 | R881 收口证据、CONTRACT §57、`build/bin/test_editor` 75/0/0 |
+| v1.5 | 2026-11-02 | **M-E2 度量完成**（T1.1–T1.7）：8 个确定性 fixtures + 清单；`editor_probe` 12 模式 + JSON + 退出码 0/2/3/4；bench 口径单源（`EditorEditApply100`）+ 6 新行 + THR 重标定；core `MemoryBytes` 反哺 + 峰值/泄漏门；PTY 12 景去重 + exit_code/timeout + 快速子集；计数 GEN 块；P0 回归映射 | worktree `feat/tui-editor-p1-20261102`（基 `dfe50af3`）；`FULL=1 make test` 73 套件 **3448/0/6**；`check-editor-1m` 12/12；memory 5.13×；leak +0.3%；PTY/快照 65/65；check-core/check-modules/check-duplication/docs-check/check-toolchain 全绿 |
 | v1.4 | 2026-11-02 | **M-E1 止血完成**（T0.1–T0.8）：退出闸三选区、遮挡层优先、粘贴按栏焦点、替换截断 fail-closed、修饰键/redo/Ctrl+W·U、leader/help 死代码撤下、文档矛盾与自检脚本、工具链门；tui CONTRACT §20/§E1.5/§E1.6/§53 同步 | worktree `feat/tui-editor-p0-20261101`（基 `752ede1e`）；focused 79/240/125/13；`FULL=1 make test` 73 套件 **3448/0/6**；快照/PTY 59/59；check-core/check-modules/check-duplication/docs-check/check-toolchain 全绿 |
 
 **维护规则**
