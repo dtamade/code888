@@ -190,6 +190,10 @@ type
       置于 `/resume` 抽屉之前：两者都是模态，但主题 picker 是更近一次打开。 }
     function KeyThemePicker(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { P2-163 终端 doctor 面板段（开时独占：y/Enter=写入、Esc=取消零副作用；
+      其余键吞掉，避免面板开着却改到底层态）。 }
+    function KeyDoctorPanel(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeyPicker(const AHome: string; const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeySessionTree(const AEv: TKeyEvent;
@@ -349,6 +353,12 @@ begin
     Exit;
   end;
   Result := KeyNodeModal(AHome, FWorkspaceKey, AEv, AEffects, LHandled);
+  if LHandled then
+  begin
+    AHandled := True;
+    Exit;
+  end;
+  Result := KeyDoctorPanel(AEv, AEffects, LHandled);
   if LHandled then
   begin
     AHandled := True;
@@ -772,6 +782,32 @@ end;
   配置）；Esc 还原打开前主题（efThemePreview(Original)）。选择态落
   `Theme.PickerSel`，预览态由 loop 回写 `Theme.Current`——本段不自己改
   `Current`，避免「键路以为改了、渲染却仍是旧值」的双源。 }
+function TKeyRouteCtl.KeyDoctorPanel(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+begin
+  AHandled := FState^.Doctor.Open;
+  Result := 0;
+  if not AHandled then
+    Exit;
+  case AEv.Code of
+    kcEnter, kcChar:
+      if (AEv.Code = kcEnter) or (AEv.Ch = Ord('y')) or
+        (AEv.Ch = Ord('Y')) then
+      begin
+        AEffects[0].Kind := efDoctorApply;
+        AEffects[0].Payload := '';
+        FState^.Doctor.Open := False;
+        FState^.Doctor.Rows := nil;
+        Result := 1;
+      end;
+    kcEsc:
+      begin
+        FState^.Doctor.Open := False;
+        FState^.Doctor.Rows := nil;
+      end;
+  end;
+end;
+
 function TKeyRouteCtl.KeyThemePicker(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 var

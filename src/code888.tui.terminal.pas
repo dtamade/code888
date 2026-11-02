@@ -104,12 +104,18 @@ type
     分级一则）。fix 本刀零执行：dry-run 语义，见 TuiTermDoctorFixable。 }
   TuiTermDoctorIssue = (tdiNone, tdiTmuxNoDCS, tdiTrueColorClamp,
     tdiMouseMode, tdiOsc52Blocked);
+  { P2-163：全部可修问题的集合（诊断单源；Diagnose 仍回优先级最高的一个）。 }
+  TuiTermDoctorIssueSet = set of TuiTermDoctorIssue;
 
 { 分级诊断（结合 T7 既有 Caps 字段 + tmux/SSH 环境位；纯函数无 IO）。
   优先级：tmux 下 DCS 缺失 > SSH 下 OSC52 受限 > 颜色钳制 >
   tmux 下传统键鼠协议；直连全能力即 tdiNone。 }
 function TuiTermDoctorDiagnose(const ACaps: TTermCaps; ATmux,
   ASsh: Boolean): TuiTermDoctorIssue;
+{ P2-163：全部可修问题（各判据独立，可同时成立；Diagnose 取优先级最高者，
+  判据单源——不在 Diagnose 里复写条件）。 }
+function TuiTermDoctorIssues(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): TuiTermDoctorIssueSet;
 { fix 可否：仅 4  concrete issue 各对等一项 tmux 持久配置，其余 false。
   tdiNone 必 false = 不碰 live server 契约；写文件执行面见 ROADMAP P2-163，须作者确认。 }
 function TuiTermDoctorFixable(AIssue: TuiTermDoctorIssue): Boolean;
@@ -331,18 +337,34 @@ end;
 
 { ── U6 doctor/恢复（纯面；fix 执行面本刀零实现） ── }
 
-function TuiTermDoctorDiagnose(const ACaps: TTermCaps; ATmux,
-  ASsh: Boolean): TuiTermDoctorIssue;
+function TuiTermDoctorIssues(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): TuiTermDoctorIssueSet;
 begin
+  Result := [];
   if ATmux and (ACaps.Osc = toLimited) then
-    Exit(tdiTmuxNoDCS);
+    Include(Result, tdiTmuxNoDCS);
   if ASsh and (ACaps.Osc = toLimited) then
-    Exit(tdiOsc52Blocked);
+    Include(Result, tdiOsc52Blocked);
   { 256 档可用不报；仅 16/未知视为需持久配置提级。 }
   if (ACaps.Colors = tclAnsi16) or (ACaps.Colors = tclUnknown) then
-    Exit(tdiTrueColorClamp);
+    Include(Result, tdiTrueColorClamp);
   if ATmux and (ACaps.Keyboard = tkLegacy) then
-    Exit(tdiMouseMode);
+    Include(Result, tdiMouseMode);
+end;
+
+function TuiTermDoctorDiagnose(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): TuiTermDoctorIssue;
+const
+  kPriority: array[0..3] of TuiTermDoctorIssue =
+    (tdiTmuxNoDCS, tdiOsc52Blocked, tdiTrueColorClamp, tdiMouseMode);
+var
+  LSet: TuiTermDoctorIssueSet;
+  I: Integer;
+begin
+  LSet := TuiTermDoctorIssues(ACaps, ATmux, ASsh);
+  for I := 0 to 3 do
+    if kPriority[I] in LSet then
+      Exit(kPriority[I]);
   Result := tdiNone;
 end;
 

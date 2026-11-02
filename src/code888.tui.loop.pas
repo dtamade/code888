@@ -291,7 +291,13 @@ uses
   { G-34：帧装配三阶段计时（session-render / links-scan / cache-store）。 }
   code888.diag.profile,
   { P2-165：主题落盘（commit 分支专用；preview 零 IO）。 }
-  code888.tui.themeconfig;
+  code888.tui.themeconfig,
+  { P2-163：终端 doctor 诊断/修复面（判据与命令文本单源在 terminal；
+    执行面在 terminal.fix；loop 只注入 env 与调用）。 }
+  nextpas.core.os.env,
+  nextpas.core.tui.capability,
+  code888.tui.terminal,
+  code888.tui.terminal.fix;
 
 { P3-bptui 判据实现（值与 protocol.types.kBreakpointHitPrefix 同源；
   全限定调用保单源，见 CONTRACT §42；parity 由 test_loop 钉同值）。
@@ -1079,6 +1085,40 @@ begin
   Result := PumpEditorHighlight(ABudgetUs);
 end;
 
+{ P2-163：doctor 探测与路径解析（loop 是 env/IO 唯一边界；判据/命令/
+  分级仍全在 tui.terminal 单源，本处只做注入与拼装）。 }
+function LoopDoctorScan(out APath: string): TuiTermDoctorIssueSet;
+var
+  LProfile: nextpas.core.tui.capability.TTuiTerminalCapabilityProfile;
+  LProbe: TTermProbe;
+  LCaps: TTermCaps;
+  LTerm, LKitty, LTmuxEnv: string;
+  LCount: Integer;
+  LTmux, LSsh: Boolean;
+begin
+  LProfile := nextpas.core.tui.capability.DetectCapabilityProfileFromEnv;
+  LTerm := nextpas.core.os.env.GetEnv('TERM');
+  LTmuxEnv := nextpas.core.os.env.GetEnv('TMUX');
+  if LProfile.Truecolor.Verified then
+    LCount := 16777216
+  else
+    LCount := 0;
+  if LProfile.KittyKeyboard.Verified then
+    LKitty := '1'
+  else
+    LKitty := '';
+  LProbe := TuiTermProbeOf(LTerm, LCount, LKitty, LTmuxEnv);
+  LCaps := TuiTermCapsOf(LProbe);
+  { TERM 以 tmux 开头同样算 tmux（probe 单源判据），避免 $TMUX 缺席时漏判。 }
+  LTmux := LProbe.Tmux;
+  LSsh := (nextpas.core.os.env.GetEnv('SSH_CONNECTION') <> '') or
+    (nextpas.core.os.env.GetEnv('SSH_CLIENT') <> '') or
+    (nextpas.core.os.env.GetEnv('SSH_TTY') <> '');
+  Result := TuiTermDoctorIssues(LCaps, LTmux, LSsh);
+  APath := TuiDoctorResolveConfigPath(nextpas.core.os.env.GetEnv('HOME'),
+    nextpas.core.os.env.GetEnv('XDG_CONFIG_HOME'));
+end;
+
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 var
   LTool2, LReason2, LNote2: string;
@@ -1106,6 +1146,9 @@ var
   LEditStatus: TuiFileReadStatus;
   LEditNul, LEditUtf8, LEditStale, LEditOver, LEditBad, LEditOk: Boolean;
   LEditExit: Integer;
+  { P2-163 doctor 暂存（diag/apply 两分支专用）。 }
+  LDocIssues2: TuiTermDoctorIssueSet;
+  LDocPath2: string;
 begin
   { G12：全窄口 nil 即整效果无操作（兼容旧 `FBridge=nil` 早退语义）；
     部分窄口缺席只禁对应分支，其余照走（fail-closed 逐分支）。 }
@@ -1139,6 +1182,26 @@ begin
           FSession.SetCopyHint('theme: ' + TuiThemeName(LId2) + ' 已保存')
         else
           FSession.SetCopyHint('theme: 内存已切换，保存失败（' + LNote2 + '）');
+        Exit(True);
+      end;
+    { P2-163：/doctor 诊断（只读；ok 走状态行，有问题开面板预览）。 }
+    efDoctorDiag:
+      begin
+        LDocIssues2 := LoopDoctorScan(LDocPath2);
+        FSession.DoctorClose;
+        if LDocIssues2 = [] then
+          FSession.SetCopyHint('doctor: ok — terminal full caps')
+        else
+          FSession.DoctorOpen(TuiDoctorRows(LDocIssues2, LDocPath2));
+        Exit(True);
+      end;
+    { P2-163：面板确认后写入；AConfirm=True 只在此路径出现（默认 dry-run）。 }
+    efDoctorApply:
+      begin
+        LDocIssues2 := LoopDoctorScan(LDocPath2);
+        FSession.DoctorClose;
+        FSession.SetCopyHint(TuiDoctorApplyNote(
+          TuiDoctorApply(LDocPath2, LDocIssues2, True)));
         Exit(True);
       end;
   end;

@@ -960,6 +960,23 @@ begin
   CheckEqual(1, St.Tree.Sel, 'nav tree apply');
 end;
 
+{ P2-163：/doctor 命令面——解析、只发诊断效果（reducer 零 IO）。 }
+procedure TestDoctorSlash;
+var
+  St: TTuiState;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+begin
+  CheckTrue(TuiCommandParse('/doctor') = tcDoctor, 'doctor parsed');
+  CheckEqual('/doctor', TuiCommandName(tcDoctor), 'doctor name');
+  St := TuiStateInit;
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/doctor'), Fx);
+  CheckEqual(1, N, 'doctor emits one effect');
+  CheckTrue(Fx[0].Kind = efDoctorDiag, 'doctor effect is diag');
+  CheckFalse(St.Doctor.Open, 'reducer does not open panel (loop probes)');
+  CheckEqual(Int64(0), Int64(System.Length(St.Doctor.Rows)), 'no rows in reducer');
+end;
+
 { W1 P2-165：/theme 命令面——解析、裸命令开 picker（零 effect）、
   list 列五套规范名、带名直发 commit、坏名回用法。 }
 procedure TestThemeSlash;
@@ -1021,6 +1038,7 @@ begin
   T.Test('enter dispatch (M13 S7)', @TestEnterDispatch);
   T.Test('slash dispatch (M13 S7)', @TestSlashEffects);
   T.Test('theme slash (W1)', @TestThemeSlash);
+  T.Test('doctor slash (P2-163)', @TestDoctorSlash);
   T.Test('escape modal over task (wave4 knife13)', @TestEscapeModalOverTask);
   T.Test('escape task over composer (wave4 knife13)', @TestEscapeTaskOverComposer);
   T.Test('escape composer and none (wave4 knife13)', @TestEscapeComposerAndNone);

@@ -507,6 +507,8 @@ type
     procedure RenderDrawer(ABuf: TBuffer; const ALayout: TSessionLayout);
     { P2-165 主题选择器覆盖层（模态同形；选中行实时预览由 loop 热切换）。 }
     procedure RenderThemePicker(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { P2-163 终端 doctor 面板覆盖层（预览行由 loop 探测后灌入；只画不写）。 }
+    procedure RenderDoctorPanel(ABuf: TBuffer; const ALayout: TSessionLayout);
     { S26 picker 小写列缓存重建（FPicker.Metas 全量变更后调用；等长同步） }
     procedure RebuildPickerLowerCache;
   public
@@ -533,6 +535,11 @@ type
       写 hint + 过期时刻，新替旧——同 grok show_toast）、迁移部分成功
       （K100）为既有调用方，三消费者共用同一 hint 槽。 }
     procedure SetCopyHint(const AHint: string);
+    { P2-163：doctor 面板写点（loop 探测 env/caps 后灌入预览行；只改状态，
+      零 IO、零落盘）。DoctorClose 清行并关面板。 }
+    procedure DoctorOpen(const ARows: TStringArray);
+    procedure DoctorClose;
+    function DoctorIsOpen: Boolean;
     { 剪贴板装配属性桥（record 字段经方法暴露；FPC 属性不可直写 record 成员）。 }
     function GetClipboardMethod: TClipboardMethod;
     procedure SetClipboardMethod(const AValue: TClipboardMethod);
@@ -2488,6 +2495,23 @@ begin
   FClipOpCtl.SetHint(AHint);
 end;
 
+procedure TuiSession.DoctorOpen(const ARows: TStringArray);
+begin
+  FState.Doctor.Rows := ARows;
+  FState.Doctor.Open := True;
+end;
+
+procedure TuiSession.DoctorClose;
+begin
+  FState.Doctor.Open := False;
+  FState.Doctor.Rows := nil;
+end;
+
+function TuiSession.DoctorIsOpen: Boolean;
+begin
+  Result := FState.Doctor.Open;
+end;
+
 { P2-165：热切换唯一会话写点（loop 经 `TTuiLoop.SetTheme` 转调）。
   控件自持的 FTheme 是构造期值拷贝，必须逐个换装；渲染缓存（loop）由
   调用方 RequestRedraw 作废。composer 的文本/占位样式也随主题重算，
@@ -3444,11 +3468,20 @@ begin
     FState.Theme.Current, FTheme);
 end;
 
+{ P2-163：doctor 面板覆盖层（绘制单源 view.modal；本方法只取态）。 }
+procedure TuiSession.RenderDoctorPanel(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
+  SessionViewDoctorRender(ABuf, ALayout, FState.Doctor.Rows, FTheme);
+end;
+
 procedure TuiSession.FrameOverlaysCb(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
-  { 主题 picker 是最近一次打开的模态（键路也置于抽屉之前），绘制同序。 }
-  if FState.Theme.PickerOpen then
+  { P2-163：doctor 面板是最近一次打开的模态（键路同序置顶）。 }
+  if FState.Doctor.Open then
+    RenderDoctorPanel(ABuf, ALayout)
+  else if FState.Theme.PickerOpen then
     RenderThemePicker(ABuf, ALayout)
   else if FState.Modal.Root <> '' then
     RenderModal(ABuf, ALayout)

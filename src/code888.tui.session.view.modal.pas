@@ -61,6 +61,12 @@ procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TTuiLayout;
 procedure SessionViewThemePickerRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   ASel: Integer; const ACurrent: string; const ATheme: TTuiTheme);
 
+{ P2-163 终端 doctor 面板（预览行由 loop 探测后灌入；本单元只画）。
+  行 = issue 分级行 / `    + <命令>` / `target: <路径>`；footer 固定
+  y/Enter 写入、Esc 取消。 }
+procedure SessionViewDoctorRender(ABuf: TBuffer; const ALayout: TTuiLayout;
+  const ARows: TStringArray; const ATheme: TTuiTheme);
+
 function SessionViewModalActionDispatch(AModalSel, AModalAct: Integer;
   const ACopy, AMarkdown: string; ARootNode: Integer;
   AOnCopy: TSessionCopyFn; ACloseScroll: TSessionCloseScrollFn;
@@ -579,6 +585,39 @@ begin
   ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
   ModalRenderFooter(ABuf, LG, ' Enter=应用并保存   Esc=还原 ',
     SessionExportModalSelectOn(LN), ATheme);
+end;
+
+procedure SessionViewDoctorRender(ABuf: TBuffer; const ALayout: TTuiLayout;
+  const ARows: TStringArray; const ATheme: TTuiTheme);
+var
+  LN, LContentN, LShow, LRow, LTop, LI: Integer;
+  LG: TModalGeom;
+begin
+  LN := System.Length(ARows);
+  LContentN := LN;
+  if LContentN < 1 then
+    LContentN := 1;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 76, 14, LContentN);
+  ModalRenderBox(ABuf, LG, ' doctor · 终端修复预览（未写）', ATheme);
+  LRow := LG.Y + 3;
+  LTop := 0;
+  if LG.ViewH > 0 then
+  begin
+    LShow := LContentN;
+    if LShow > LG.ViewH then
+      LShow := LG.ViewH;
+    for LI := LTop to LTop + LShow - 1 do
+    begin
+      if LI < LN then
+        SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, ARows[LI],
+          LG.ContentW, False, False, ATheme);
+      Inc(LRow);
+    end;
+  end;
+  ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
+  ModalRenderFooter(ABuf, LG, ' y/Enter=写入持久配置   Esc=取消（不写） ',
+    False, ATheme);
 end;
 
 end.

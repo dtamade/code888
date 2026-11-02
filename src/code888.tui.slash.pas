@@ -24,8 +24,8 @@ type
   TuiSlashGroupArray = array of TuiSlashGroup;
 
   { T11 — slash 注册表：第三方命令运行时注册面（默认关）。
-    Entries 初值 = 21 内置命令（经 TuiSlashCommands 装载，T-24 增 /mcps，
-    T-31 增 /workflow）；
+    Entries 初值 = 25 内置命令（经 TuiSlashCommands 装载，T-24 增 /mcps，
+    T-31 增 /workflow，P2-163 增 /doctor）；
     Open=False 默认关（第三方注册默认关；翻开 Open 的热更装配面本刀 defer，
     见 docs/tui/CONTRACT.md §20）。Entries 内 Name 唯一非空且具 / 前缀，
     由 SlashRegister 守门。 }
@@ -138,6 +138,8 @@ begin
   Add('/model', sgSettings, '⌘', '模型与强度');
   { P2-165：/theme（列出/切换主题；裸词开实时预览 picker）。 }
   Add('/theme', sgSettings, '◐', '主题');
+  { P2-163：/doctor（终端诊断 + tmux 修复预览；y/Enter 才写持久配置）。 }
+  Add('/doctor', sgSettings, '⚕', '终端诊断');
   Add('/help', sgSettings, '?', '帮助');
   Add('/quit', sgSettings, '✕', '退出');
 end;

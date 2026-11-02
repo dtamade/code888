@@ -2696,6 +2696,82 @@ begin
   end;
 end;
 
+{ P2-163：/doctor 效果面——探测开面板（零写）、Esc 取消零副作用、
+  y/Enter 写入持久配置、重复 apply 幂等同码。 }
+procedure TestDoctorEffectsViaLoop;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  Fx: array[0..3] of TTuiEffect;
+  LHome, LPath: string;
+  LPrevHome, LPrevXdg, LPrevTerm, LPrevTmux, LPrevColor: string;
+  LHadHome, LHadXdg, LHadTerm, LHadTmux, LHadColor: Boolean;
+  N: Integer;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, nil, nil, nil, Th);
+  LHome := PathJoin2(GetTempDir, 'code888-loop-doctor-' +
+    IntToStr(GetTickCount64));
+  LPath := PathJoin2(LHome, '.tmux.conf');
+  LHadHome := HasEnv('HOME');
+  LPrevHome := GetEnv('HOME');
+  LHadXdg := HasEnv('XDG_CONFIG_HOME');
+  LPrevXdg := GetEnv('XDG_CONFIG_HOME');
+  LHadTerm := HasEnv('TERM');
+  LPrevTerm := GetEnv('TERM');
+  LHadTmux := HasEnv('TMUX');
+  LPrevTmux := GetEnv('TMUX');
+  LHadColor := HasEnv('COLORTERM');
+  LPrevColor := GetEnv('COLORTERM');
+  SetEnv('HOME', LHome);
+  SetEnv('XDG_CONFIG_HOME', '');
+  SetEnv('TERM', 'xterm-256color');
+  SetEnv('TMUX', '1');
+  SetEnv('COLORTERM', '');
+  try
+    E.Kind := efDoctorDiag;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'diag answers');
+    CheckTrue(Sess.DoctorIsOpen, 'diag opens panel');
+    CheckTrue(System.Length(Sess.State.Doctor.Rows) >= 4,
+      'rows cover issue/command/target');
+    CheckTrue(Pos('allow-passthrough', Sess.State.Doctor.Rows[1]) > 0,
+      'preview lists tmux command');
+    CheckFalse(Exists(LPath), 'diag writes nothing (dry-run)');
+
+    N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckEqual(0, N, 'esc emits no effect');
+    CheckFalse(Sess.DoctorIsOpen, 'esc closes panel');
+    CheckFalse(Exists(LPath), 'esc writes nothing');
+
+    CheckTrue(Lp.FireEffectForTest(E), 'diag reopens');
+    N := Sess.ApplyEvent(KeyCharEvent(Ord('y'), []).Key, Fx);
+    CheckEqual(1, N, 'y emits apply');
+    CheckTrue(Fx[0].Kind = efDoctorApply, 'apply effect kind');
+    CheckTrue(Lp.FireEffectForTest(Fx[0]), 'apply answers');
+    CheckTrue(Exists(LPath), 'apply writes file');
+    CheckTrue(Pos('allow-passthrough on', ReadFileText(LPath)) > 0,
+      'file carries command');
+    CheckTrue(Pos('wrote', Sess.CopyHint) > 0, 'write receipt');
+
+    CheckTrue(Lp.FireEffectForTest(Fx[0]), 'second apply answers');
+    CheckTrue(Pos('already configured', Sess.CopyHint) > 0,
+      'idempotent receipt');
+  finally
+    if LHadHome then SetEnv('HOME', LPrevHome) else UnsetEnv('HOME');
+    if LHadXdg then SetEnv('XDG_CONFIG_HOME', LPrevXdg) else UnsetEnv('XDG_CONFIG_HOME');
+    if LHadTerm then SetEnv('TERM', LPrevTerm) else UnsetEnv('TERM');
+    if LHadTmux then SetEnv('TMUX', LPrevTmux) else UnsetEnv('TMUX');
+    if LHadColor then SetEnv('COLORTERM', LPrevColor) else UnsetEnv('COLORTERM');
+    RemoveAll(LHome);
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 { W1 P2-165：提交落盘 fail-soft——坏 HOME（目标为普通文件）下内存仍切换，
   状态行给原因，不抛异常。 }
 procedure TestThemeCommitFailSoft;
@@ -6032,6 +6108,7 @@ begin
   T.Test('loop services render cache (t13a S45+t07)', @TestLoopServicesRenderCache);
   T.Test('fade frame gate (P2-169)', @TestFadeFrameGate);
   T.Test('theme effects via loop (W1)', @TestThemeEffectsViaLoop);
+  T.Test('doctor effects via loop (P2-163)', @TestDoctorEffectsViaLoop);
   T.Test('theme commit fail-soft (W1)', @TestThemeCommitFailSoft);
   T.Test('roster fail-soft via loop (W2)', @TestRosterUnavailableViaLoop);
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);

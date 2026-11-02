@@ -135,6 +135,12 @@ type
     XResult: Boolean;
     XResSel: Integer;
   end;
+  { P2-163 终端 doctor 面板态：Open=模态独占；Rows=诊断+命令+目标行
+    （由 loop 效果面在探测后写入；reducer 不读环境、不碰文件）。 }
+  TTuiDoctorState = record
+    Open: Boolean;
+    Rows: TStringArray;
+  end;
   { P2-166：/resume 抽屉与 /sessions 名册共用同一只读快照 picker 面。
     Mode 决定过滤口径（名册按 Id，无标题列）、渲染（平坦列表）与键位
     （名册只读）；Hint 承载 fail-soft/空态提示（仅名册）。 }
@@ -248,6 +254,7 @@ type
     Modal: TTuiModalState;
     Recent: TTuiRecentState;
     Theme: TTuiThemeState;
+    Doctor: TTuiDoctorState;
     Mermaid: TTuiMermaidState;
   end;
 
@@ -330,7 +337,13 @@ type
       ABI）。efThemePreview：Payload=主题别名 → loop 热切换（不落盘）；
       efThemeCommit：Payload=主题别名 → 热切换 + 写用户配置（成功/失败回执
       经 SetCopyHint，与 /model 同一条反馈通路）。 }
-    efThemePreview, efThemeCommit);
+    efThemePreview, efThemeCommit,
+    { P2-163 终端 doctor 两效果（末位追加，既有序号不动；枚举为内存序、
+      非持久化 ABI）。efDoctorDiag：Payload 空 → loop 探测 env/caps 并
+      DoctorOpen（纯诊断；opened=False 时回 ok 行）；efDoctorApply：
+      Payload 空 → 重算诊断 + 原子写 tmux 持久配置（默认拒绝写只在
+      面板 y/Enter 后走到这里），回执经 SetCopyHint。 }
+    efDoctorDiag, efDoctorApply);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;
@@ -374,7 +387,9 @@ type
   TTuiCommand = (tcUnknown, tcHelp, tcNew, tcResume, tcContinue, tcCancel,
     tcQuit, tcStatus, tcCompact, tcPanels, tcOptimize, tcTodo, tcPlan,
     tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs,
-    tcModel, tcMcps, tcWorkflow, tcRewind, tcTheme, tcSessions);
+    tcModel, tcMcps, tcWorkflow, tcRewind, tcTheme, tcSessions,
+    { P2-163：tcDoctor 末位追加（既有序号不动；parity 门测自动覆盖）。 }
+    tcDoctor);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -531,7 +546,8 @@ begin
   else if LName = 'workflow' then Result := tcWorkflow
   else if LName = 'rewind' then Result := tcRewind
   else if LName = 'theme' then Result := tcTheme
-  else if LName = 'sessions' then Result := tcSessions;
+  else if LName = 'sessions' then Result := tcSessions
+  else if LName = 'doctor' then Result := tcDoctor;
 end;
 
 function TuiModelArgsParse(const AArgs: string; out AModel,
@@ -719,6 +735,7 @@ begin
     tcWorkflow: Result := '/workflow [list|status [name]|run <name>]';
     tcRewind: Result := '/rewind <n>';
     tcTheme: Result := '/theme [list|<name>]';
+    tcDoctor: Result := '/doctor';
     else Result := 'unknown';
   end;
 end;
@@ -1268,6 +1285,10 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           reducer 只发效果，不持任何 memo 态——memo 态全在 memoctl 瞬态；
           命令枚举末位，既有命令语义不动） }
         Push(efMemoOpen, '');
+      tcDoctor:
+        { P2-163：/doctor 只做预览（loop 探测 env/caps 后开面板）；
+          文件写入必须由面板 y/Enter 再发 efDoctorApply——reducer 不碰 IO。 }
+        Push(efDoctorDiag, '');
       tcBreakpoint:
         { P3-bptui：/breakpoint 参数式（裸词 ≡ list；`set` 开调用选择器；
           `clear <id>` 幂等清除）。

@@ -708,6 +708,20 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `TBufStringBuilder` 组装，零裸 ESC）。4 issue ↔ 4 项 tmux 持久配置
   （allow-passthrough/真彩/mouse/set-clipboard）；本刀 dry-run 交付，
   写持久配置须作者确认；cli doctor 仍只做 env 自检，终端面由本节补。
+- **fix 执行面（P2-163，2026-11-02 落地）**：`code888.tui.terminal.fix` 只做
+  「预览 → 确认 → 写持久文件」，诊断/命令文本仍全在 `terminal` 单源。
+  `/doctor` 默认 dry-run：loop 经 core `DetectCapabilityProfileFromEnv` +
+  `$TMUX`/`$SSH_*` 注入 caps，开面板列**全部**可修 issue（`TuiTermDoctorIssues`，
+  判据独立可并存；`TuiTermDoctorDiagnose` 仍回优先级最高者，行为零变）；
+  面板 `y`/`Enter` 才发 `efDoctorApply`，`Esc` 关闭且**零 IO**（拒绝写在任何
+  fs 调用之前返回）。写入目标按 tmux 读取序：已有 `~/.tmux.conf` → 它；否则
+  `$XDG_CONFIG_HOME/tmux/tmux.conf`；否则 `~/.config/tmux/tmux.conf`；皆无则建
+  `~/.tmux.conf`。幂等：仅追加缺失行（trim 等值），全在则不写、字节/mtime
+  不动；原子写（`WriteAtomic`）+ 先 `PathRealPath` 保留符号链接 + 保留原权限；
+  不碰 live server、不代跑 `tmux source-file`（回执给命令）。读入 >1MiB 按失败
+  处理，绝不截断用户配置。门测：`test_terminal` **21/0/0**（含拒写零副作用/
+  幂等/符号链接/权限）+ `test_loop` **126/0/0**（面板→y 写入、Esc 零写）+
+  `test_app` **40/0/0**（`/doctor` 只发诊断效果）。
 - **设置注册表**（新建 `code888.tui.settings`，feature 域零依赖纯单元）：
   `TSettingOwner=(soPager,soShell,soShared)` + `TSettingCategory`
   8 值（枚举序即 modal 渲染序）+ `TSettingDef(Key,Doc,Owner,Category)` +

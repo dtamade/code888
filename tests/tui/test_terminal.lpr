@@ -6,8 +6,24 @@ uses
   nextpas.core.base,
   nextpas.core.test,
   nextpas.core.tui.color,
+  nextpas.core.fs,
+  nextpas.core.fs.base,
   code888.tui.terminal,
+  code888.tui.terminal.fix,
   code888.tui.theme;
+
+function Lines1(const A: string): TStringArray;
+begin
+  System.SetLength(Result, 1);
+  Result[0] := A;
+end;
+
+function Lines2(const A, B: string): TStringArray;
+begin
+  System.SetLength(Result, 2);
+  Result[0] := A;
+  Result[1] := B;
+end;
 
 procedure TestGuardPair;
 var
@@ -382,6 +398,143 @@ begin
   CheckTrue(ColorEquals(Q.Bg, Th.Bg), 'stage off preserves bg');
 end;
 
+{ P2-163：全部可修问题集合（判据独立可并存；Diagnose 仍取优先级最高） }
+procedure TestDoctorIssuesSet;
+var
+  C: TTermCaps;
+  S: TuiTermDoctorIssueSet;
+begin
+  C.Colors := tclAnsi16;
+  C.Keyboard := tkLegacy;
+  C.Osc := toLimited;
+  S := TuiTermDoctorIssues(C, True, False);
+  CheckTrue(tdiTmuxNoDCS in S, 'tmux dcs in set');
+  CheckTrue(tdiTrueColorClamp in S, 'truecolor clamp in set');
+  CheckTrue(tdiMouseMode in S, 'mouse mode in set');
+  CheckFalse(tdiOsc52Blocked in S, 'osc52 not ssh');
+  CheckTrue(TuiTermDoctorDiagnose(C, True, False) = tdiTmuxNoDCS,
+    'diagnose priority unchanged (tmux dcs first)');
+  S := TuiTermDoctorIssues(C, True, True);
+  CheckTrue(tdiOsc52Blocked in S, 'osc52 in set when ssh');
+  CheckTrue(TuiTermDoctorDiagnose(C, True, True) = tdiTmuxNoDCS,
+    'diagnose priority unchanged with ssh');
+  C.Colors := tclTrueColor;
+  C.Keyboard := tkKitty;
+  C.Osc := toFull;
+  S := TuiTermDoctorIssues(C, False, False);
+  CheckFalse(tdiNone in S, 'none never in set');
+  CheckTrue(S = [], 'full caps -> empty set');
+  CheckTrue(TuiTermDoctorDiagnose(C, False, False) = tdiNone, 'full caps none');
+end;
+
+{ P2-163：tmux 配置路径优先级（纯；XDG 相对路径按规范忽略） }
+procedure TestDoctorPathPick;
+begin
+  CheckTrue(TuiDoctorPickConfigPath('/h', '/x', True, True, True) =
+    PathJoin2('/h', '.tmux.conf'), 'existing home conf wins');
+  CheckTrue(TuiDoctorPickConfigPath('/h', '/x', False, True, True) =
+    PathJoin2('/x', 'tmux/tmux.conf'), 'xdg conf next');
+  CheckTrue(TuiDoctorPickConfigPath('/h', '/x', False, False, True) =
+    PathJoin2('/h', '.config/tmux/tmux.conf'), 'xdg default next');
+  CheckTrue(TuiDoctorPickConfigPath('/h', '/x', False, False, False) =
+    PathJoin2('/h', '.tmux.conf'), 'none -> create home conf');
+  CheckTrue(TuiDoctorPickConfigPath('', '/x', True, True, True) = '',
+    'empty home unresolved');
+  CheckTrue(TuiDoctorPickConfigPath('/h', 'rel', False, False, False) =
+    PathJoin2('/h', '.tmux.conf'), 'relative xdg ignored');
+end;
+
+{ P2-163：缺行判定 + 合并文本（幂等/保留原内容/补行尾换行） }
+procedure TestDoctorMergeMissing;
+var
+  LEx, LMissing, LLines: TStringArray;
+  S: string;
+begin
+  LEx := Lines2('# user', 'set-option -g mouse on');
+  LLines := Lines2('set-option -g mouse on', 'set-option -g allow-passthrough on');
+  LMissing := TuiDoctorMissingLines(LEx, LLines);
+  CheckEqual(Int64(1), Int64(Length(LMissing)), 'only missing line kept');
+  CheckTrue(LMissing[0] = 'set-option -g allow-passthrough on',
+    'missing line exact');
+  LMissing := TuiDoctorMissingLines(LEx, Lines1('  set-option -g mouse on  '));
+  CheckEqual(Int64(0), Int64(Length(LMissing)), 'trimmed idempotence');
+  S := TuiDoctorMergeText('# user', Lines1('set-option -g mouse on'));
+  CheckTrue(Pos('# user', S) = 1, 'existing content preserved');
+  CheckTrue(Pos('set-option -g mouse on', S) > 0, 'new line appended');
+  S := TuiDoctorMergeText('# user' + #10, Lines1('set-option -g mouse on'));
+  CheckTrue(Pos('# user'#10#10, S) > 0, 'no double blank line at EOF');
+end;
+
+{ P2-163：写入面——拒绝零副作用 / 新建 / 幂等 / 空问题 noop }
+procedure TestDoctorApplyIo;
+var
+  LDir, LPath, LBefore: string;
+  R: TDoctorApplyResult;
+begin
+  LDir := TempDir('', 'code888-doctor');
+  LPath := PathJoin2(LDir, 'sub/tmux.conf');
+  R := TuiDoctorApply(LPath, [tdiTmuxNoDCS], False);
+  CheckTrue(R.Kind = dakRefused, 'refuse kind');
+  CheckFalse(Exists(LPath), 'refuse leaves file absent');
+  CheckFalse(IsDir(PathJoin2(LDir, 'sub')), 'refuse creates no dir');
+  R := TuiDoctorApply(LPath, [], True);
+  CheckTrue(R.Kind = dakNoop, 'empty issues noop');
+  R := TuiDoctorApply(LPath, [tdiTmuxNoDCS], True);
+  CheckTrue(R.Kind = dakWritten, 'write ok');
+  CheckEqual(Int64(1), Int64(R.Added), 'one line added');
+  CheckTrue(Exists(LPath), 'file created');
+  CheckTrue(Pos('allow-passthrough on', ReadFileText(LPath)) > 0,
+    'command persisted');
+  LBefore := ReadFileText(LPath);
+  R := TuiDoctorApply(LPath, [tdiTmuxNoDCS], True);
+  CheckTrue(R.Kind = dakAlready, 'second apply already');
+  CheckEqual(Int64(0), Int64(R.Added), 'second apply adds nothing');
+  CheckTrue(ReadFileText(LPath) = LBefore, 'second apply leaves bytes unchanged');
+end;
+
+{ P2-163：符号链接与权限保留（原子写换 inode 前先解析真实目标） }
+procedure TestDoctorApplySymlinkPerm;
+var
+  LDir, LTarget, LLink: string;
+  R: TDoctorApplyResult;
+begin
+  LDir := TempDir('', 'code888-doctor-link');
+  LTarget := PathJoin2(LDir, 'real.conf');
+  WriteFileText(LTarget, '# keep'#10, 384);
+  LLink := PathJoin2(LDir, 'link.conf');
+  Symlink(LTarget, LLink);
+  R := TuiDoctorApply(LLink, [tdiOsc52Blocked], True);
+  CheckTrue(R.Kind = dakWritten, 'symlink write ok');
+  CheckTrue(IsSymlink(LLink), 'symlink preserved');
+  CheckEqual(Int64(384), Int64(Stat(LTarget).Permission), 'mode preserved');
+  CheckTrue(Pos('# keep', ReadFileText(LTarget)) > 0, 'target content preserved');
+  CheckTrue(Pos('set-clipboard on', ReadFileText(LTarget)) > 0,
+    'target got command');
+end;
+
+{ P2-163：悬空符号链接保留（写穿到目标路径，不把链接换成普通文件）；
+  空 HOME 写失败回执可读。 }
+procedure TestDoctorApplyDanglingLink;
+var
+  LDir, LTarget, LLink: string;
+  R: TDoctorApplyResult;
+begin
+  LDir := TempDir('', 'code888-doctor-dangling');
+  LTarget := PathJoin2(LDir, 'future.conf');
+  LLink := PathJoin2(LDir, 'link.conf');
+  Symlink(LTarget, LLink);
+  CheckFalse(Exists(LTarget), 'dangling target absent');
+  R := TuiDoctorApply(LLink, [tdiMouseMode], True);
+  CheckTrue(R.Kind = dakWritten, 'dangling link write ok');
+  CheckTrue(IsSymlink(LLink), 'dangling link preserved');
+  CheckTrue(Exists(LTarget), 'target created');
+  CheckTrue(Pos('mouse on', ReadFileText(LTarget)) > 0, 'target got command');
+  R.Kind := dakFailed;
+  R.Path := '';
+  CheckTrue(Pos('HOME is empty', TuiDoctorApplyNote(R)) > 0,
+    'empty path note explains');
+end;
+
 begin
   T := TTestSuite.Create('terminal-guard');
   T.Test('Guard.Enter.Leave pair', @TestGuardPair);
@@ -399,6 +552,12 @@ begin
   T.Test('probe-ex-degrade-matrix (G19)', @TestProbeExDegradeMatrix);
   T.Test('doctor-severity-json (G19)', @TestDoctorSeverityJson);
   T.Test('fix-preview-hints (G19)', @TestFixPreviewHints);
+  T.Test('doctor all-issues set (P2-163)', @TestDoctorIssuesSet);
+  T.Test('doctor config path pick (P2-163)', @TestDoctorPathPick);
+  T.Test('doctor merge/missing (P2-163)', @TestDoctorMergeMissing);
+  T.Test('doctor apply io (P2-163)', @TestDoctorApplyIo);
+  T.Test('doctor apply symlink/perm (P2-163)', @TestDoctorApplySymlinkPerm);
+  T.Test('doctor apply dangling link (P2-163)', @TestDoctorApplyDanglingLink);
   if not T.Run then
     Halt(1);
 end.
