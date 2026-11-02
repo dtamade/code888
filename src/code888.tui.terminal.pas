@@ -127,9 +127,18 @@ function TuiTermDoctorFixCommands(AIssue: TuiTermDoctorIssue): TStringArray;
 function TuiTermDoctorSeverity(AIssue: TuiTermDoctorIssue): Integer;
 { issue 稳定英文键（JSON 与行文共用）。 }
 function TuiTermDoctorIssueName(AIssue: TuiTermDoctorIssue): string;
+{ 优先级最高 issue（判据单源；Diagnose 与启动行共用）。 }
+function TuiTermDoctorTopIssue(
+  const AIssues: TuiTermDoctorIssueSet): TuiTermDoctorIssue;
+{ 单 issue 分级行（warn:/fail: + 键 + hint；none 回空串）。 }
+function TuiTermDoctorIssueLine(AIssue: TuiTermDoctorIssue): string;
 { 分级行文（ok:/warn:/fail: 前缀 + 键 + hint；none 回 ok 全能力行）。 }
 function TuiTermDoctorRowText(const ACaps: TTermCaps; ATmux,
   ASsh: Boolean): string;
+{ P2-164 启动行文：按**已过滤的待办集合**取最高优先级 issue → 分级行 +
+  ` (fix: /doctor)`；空集 → ''。写 stderr 的单行建议（零待办零输出）。 }
+function TuiTermDoctorStartupTextFor(
+  const AIssues: TuiTermDoctorIssueSet): string;
 { JSON 机读串（issue/severity/fixable/tmux/ssh/colors/keyboard/key_proto/osc/
   commands；转义覆盖引号/反斜杠/控制字符；纯串无 IO）。 }
 function TuiTermDoctorToJson(const ACaps: TTermCaps; ATmux,
@@ -352,20 +361,24 @@ begin
     Include(Result, tdiMouseMode);
 end;
 
-function TuiTermDoctorDiagnose(const ACaps: TTermCaps; ATmux,
-  ASsh: Boolean): TuiTermDoctorIssue;
+function TuiTermDoctorTopIssue(
+  const AIssues: TuiTermDoctorIssueSet): TuiTermDoctorIssue;
 const
   kPriority: array[0..3] of TuiTermDoctorIssue =
     (tdiTmuxNoDCS, tdiOsc52Blocked, tdiTrueColorClamp, tdiMouseMode);
 var
-  LSet: TuiTermDoctorIssueSet;
   I: Integer;
 begin
-  LSet := TuiTermDoctorIssues(ACaps, ATmux, ASsh);
   for I := 0 to 3 do
-    if kPriority[I] in LSet then
+    if kPriority[I] in AIssues then
       Exit(kPriority[I]);
   Result := tdiNone;
+end;
+
+function TuiTermDoctorDiagnose(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): TuiTermDoctorIssue;
+begin
+  Result := TuiTermDoctorTopIssue(TuiTermDoctorIssues(ACaps, ATmux, ASsh));
 end;
 
 function TuiTermDoctorFixable(AIssue: TuiTermDoctorIssue): Boolean;
@@ -444,30 +457,50 @@ begin
     'on both ends, prefer direct connection for clipboard test';
 end;
 
-function TuiTermDoctorRowText(const ACaps: TTermCaps; ATmux,
-  ASsh: Boolean): string;
+function TuiTermDoctorIssueLine(AIssue: TuiTermDoctorIssue): string;
 var
-  Iss: TuiTermDoctorIssue;
   H: string;
 begin
-  Iss := TuiTermDoctorDiagnose(ACaps, ATmux, ASsh);
-  if Iss = tdiNone then
-    Exit('ok: terminal full caps');
-  H := TuiTermDoctorTmuxHint(Iss);
-  case TuiTermDoctorSeverity(Iss) of
+  if AIssue = tdiNone then
+    Exit('');
+  H := TuiTermDoctorTmuxHint(AIssue);
+  case TuiTermDoctorSeverity(AIssue) of
     1:
       begin
-        Result := 'warn: ' + TuiTermDoctorIssueName(Iss);
+        Result := 'warn: ' + TuiTermDoctorIssueName(AIssue);
         if H <> '' then
           Result := Result + ' — ' + H;
       end;
     else
       begin
-        Result := 'fail: ' + TuiTermDoctorIssueName(Iss);
+        Result := 'fail: ' + TuiTermDoctorIssueName(AIssue);
         if H <> '' then
           Result := Result + ' — ' + H;
       end;
   end;
+end;
+
+function TuiTermDoctorRowText(const ACaps: TTermCaps; ATmux,
+  ASsh: Boolean): string;
+var
+  Iss: TuiTermDoctorIssue;
+begin
+  Iss := TuiTermDoctorDiagnose(ACaps, ATmux, ASsh);
+  if Iss = tdiNone then
+    Exit('ok: terminal full caps');
+  Result := TuiTermDoctorIssueLine(Iss);
+end;
+
+{ P2-164：启动行（有 pending issue 才非空；零值零噪音）。 }
+function TuiTermDoctorStartupTextFor(
+  const AIssues: TuiTermDoctorIssueSet): string;
+var
+  LIssue: TuiTermDoctorIssue;
+begin
+  LIssue := TuiTermDoctorTopIssue(AIssues);
+  if LIssue = tdiNone then
+    Exit('');
+  Result := TuiTermDoctorIssueLine(LIssue) + ' (fix: /doctor)';
 end;
 
 { JSON 转义（引号/反斜杠/控制字符；命令文本含引号如 ",*:Tc"） }

@@ -8,8 +8,10 @@ uses
   nextpas.core.tui.color,
   nextpas.core.fs,
   nextpas.core.fs.base,
+  nextpas.core.os.env,
   code888.tui.terminal,
   code888.tui.terminal.fix,
+  code888.tui.terminal.runtime,
   code888.tui.theme;
 
 function Lines1(const A: string): TStringArray;
@@ -535,6 +537,115 @@ begin
     'empty path note explains');
 end;
 
+{ P2-164：启动行文——全能力零输出；有 issue 时带键与 /doctor 指路。 }
+procedure TestDoctorStartupText;
+var
+  S: string;
+begin
+  CheckEqual('', TuiTermDoctorStartupTextFor([]), 'empty set silent');
+  S := TuiTermDoctorStartupTextFor([tdiTmuxNoDCS]);
+  CheckTrue(Pos('tmux-no-dcs', S) > 0, 'issue named');
+  CheckTrue(Pos('/doctor', S) > 0, 'points to /doctor');
+  S := TuiTermDoctorStartupTextFor([tdiOsc52Blocked]);
+  CheckTrue(Pos('osc52-blocked', S) > 0, 'ssh issue named');
+  S := TuiTermDoctorStartupTextFor([tdiMouseMode, tdiTmuxNoDCS]);
+  CheckTrue(Pos('tmux-no-dcs', S) > 0, 'priority order in startup line');
+  CheckTrue(Pos('mouse-mode', S) = 0, 'only top issue shown');
+end;
+
+{ P2-164：env→caps 单源——tmux/ssh 会话位与 issue 集合一次装配。 }
+procedure TestDoctorScanEnv;
+var
+  C: TTermCaps;
+  LIssues: TuiTermDoctorIssueSet;
+  LTmux, LSsh: Boolean;
+  LPrevTerm, LPrevTmux, LPrevColor, LPrevSshC, LPrevSshT, LPrevSshTty,
+    LPrevKitty, LPrevProg: string;
+  LHadTerm, LHadTmux, LHadColor, LHadSshC, LHadSshT, LHadSshTty,
+    LHadKitty, LHadProg: Boolean;
+
+  procedure SaveEnv(const AName: string; out AHad: Boolean; out APrev: string);
+  begin
+    AHad := HasEnv(AName);
+    APrev := GetEnv(AName);
+  end;
+
+  procedure RestoreEnv(const AName: string; AHad: Boolean;
+    const APrev: string);
+  begin
+    if AHad then
+      SetEnv(AName, APrev)
+    else
+      UnsetEnv(AName);
+  end;
+
+begin
+  SaveEnv('TERM', LHadTerm, LPrevTerm);
+  SaveEnv('TMUX', LHadTmux, LPrevTmux);
+  SaveEnv('COLORTERM', LHadColor, LPrevColor);
+  SaveEnv('SSH_CONNECTION', LHadSshC, LPrevSshC);
+  SaveEnv('SSH_CLIENT', LHadSshT, LPrevSshT);
+  SaveEnv('SSH_TTY', LHadSshTty, LPrevSshTty);
+  SaveEnv('KITTY_WINDOW_ID', LHadKitty, LPrevKitty);
+  SaveEnv('TERM_PROGRAM', LHadProg, LPrevProg);
+  try
+    SetEnv('TERM', 'xterm-256color');
+    SetEnv('TMUX', '1');
+    SetEnv('COLORTERM', '');
+    SetEnv('KITTY_WINDOW_ID', '');
+    SetEnv('TERM_PROGRAM', '');
+    UnsetEnv('SSH_CONNECTION');
+    UnsetEnv('SSH_CLIENT');
+    UnsetEnv('SSH_TTY');
+    LIssues := TuiDoctorScanEnv(C, LTmux, LSsh);
+    CheckTrue(LTmux, 'tmux detected from $TMUX');
+    CheckFalse(LSsh, 'ssh absent');
+    CheckTrue(tdiTmuxNoDCS in LIssues, 'tmux dcs issue');
+    CheckFalse(tdiOsc52Blocked in LIssues, 'no ssh osc issue');
+
+    SetEnv('SSH_CONNECTION', '1.2.3.4 1 5.6.7.8 22');
+    LIssues := TuiDoctorScanEnv(C, LTmux, LSsh);
+    CheckTrue(LSsh, 'ssh detected');
+    CheckTrue(tdiOsc52Blocked in LIssues, 'ssh osc issue');
+
+    UnsetEnv('TMUX');
+    UnsetEnv('SSH_CONNECTION');
+    LIssues := TuiDoctorScanEnv(C, LTmux, LSsh);
+    CheckFalse(LTmux, 'tmux absent');
+    CheckFalse(LSsh, 'ssh absent again');
+    CheckTrue(LIssues = [], '256-color direct -> no issues');
+  finally
+    RestoreEnv('TERM', LHadTerm, LPrevTerm);
+    RestoreEnv('TMUX', LHadTmux, LPrevTmux);
+    RestoreEnv('COLORTERM', LHadColor, LPrevColor);
+    RestoreEnv('SSH_CONNECTION', LHadSshC, LPrevSshC);
+    RestoreEnv('SSH_CLIENT', LHadSshT, LPrevSshT);
+    RestoreEnv('SSH_TTY', LHadSshTty, LPrevSshTty);
+    RestoreEnv('KITTY_WINDOW_ID', LHadKitty, LPrevKitty);
+    RestoreEnv('TERM_PROGRAM', LHadProg, LPrevProg);
+  end;
+end;
+
+{ P2-164：启动行过滤——已落盘命令的 issue 不再提示；未确认路径保持提示。 }
+procedure TestDoctorPendingIssues;
+var
+  LDir, LPath: string;
+  S: TuiTermDoctorIssueSet;
+begin
+  LDir := TempDir('', 'code888-doctor-pending');
+  LPath := PathJoin2(LDir, '.tmux.conf');
+  S := TuiDoctorPendingIssues([tdiTmuxNoDCS], LPath);
+  CheckTrue(tdiTmuxNoDCS in S, 'no file -> pending');
+  WriteFileText(LPath, 'set-option -g allow-passthrough on'#10, 420);
+  S := TuiDoctorPendingIssues([tdiTmuxNoDCS], LPath);
+  CheckTrue(S = [], 'configured -> no pending');
+  S := TuiDoctorPendingIssues([tdiTmuxNoDCS, tdiMouseMode], LPath);
+  CheckFalse(tdiTmuxNoDCS in S, 'configured filtered');
+  CheckTrue(tdiMouseMode in S, 'other still pending');
+  CheckTrue(TuiDoctorPendingIssues([tdiMouseMode], '') = [tdiMouseMode],
+    'unresolved path keeps pending');
+end;
+
 begin
   T := TTestSuite.Create('terminal-guard');
   T.Test('Guard.Enter.Leave pair', @TestGuardPair);
@@ -558,6 +669,9 @@ begin
   T.Test('doctor apply io (P2-163)', @TestDoctorApplyIo);
   T.Test('doctor apply symlink/perm (P2-163)', @TestDoctorApplySymlinkPerm);
   T.Test('doctor apply dangling link (P2-163)', @TestDoctorApplyDanglingLink);
+  T.Test('doctor startup text (P2-164)', @TestDoctorStartupText);
+  T.Test('doctor scan env (P2-164)', @TestDoctorScanEnv);
+  T.Test('doctor pending issues (P2-164)', @TestDoctorPendingIssues);
   if not T.Run then
     Halt(1);
 end.

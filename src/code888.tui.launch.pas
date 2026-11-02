@@ -109,6 +109,7 @@ uses
   nextpas.core.base,
   nextpas.core.fs,
   nextpas.core.git,
+  nextpas.core.os.env,
   nextpas.core.io,
   nextpas.core.platform.console,
   nextpas.core.text.conv,
@@ -126,6 +127,8 @@ uses
   code888.tui.loop,
   code888.tui.motion,
   code888.tui.terminal,
+  code888.tui.terminal.runtime,
+  code888.tui.terminal.fix,
   { D-UDS-L1：启动决议经 udssnap 薄 helper（装配顶聚合允许全向；
     server 接触不出 udssnap，D2-TUI-SERVER-USES 守卫）。 }
   code888.tui.udssnap;
@@ -392,6 +395,10 @@ var
     非常见 bug 仍抛 backtrace；正常收尾后统一判，不扰释放顺序） }
   LEnterFailed: Boolean;
   LEnterErr: string;
+  { P2-164：终端诊断启动行（有 issue 才写；零 issue 零输出）。 }
+  LDocCaps: TTermCaps;
+  LDocIssues: TuiTermDoctorIssueSet;
+  LDocTmux, LDocSsh: Boolean;
 
   { K93：候选根追加（去重交给 TProjectRegistry 构建期） }
   procedure AddRoot(const R: string);
@@ -446,6 +453,21 @@ begin
     不会被帧覆盖掉。 }
   if LPres.Problem <> '' then
     WriteLn(StdErr, 'warning: ', LPres.Problem);
+  { P2-164：终端诊断启动行（低风险路径）——有可修 issue 才写一行；全能力
+    零输出。与上一条警告同位：进 alt screen 前写 stderr，退出后仍在
+    scrollback；不占 TUI 帧、不改状态、不写文件（修复走 /doctor）。 }
+  LDocIssues := TuiDoctorScanEnv(LDocCaps, LDocTmux, LDocSsh);
+  { 已按 /doctor 落盘的用户不再重复提示（文件里已有全部命令 = 无待办）。 }
+  if LDocIssues <> [] then
+    LDocIssues := TuiDoctorPendingIssues(LDocIssues,
+      TuiDoctorResolveConfigPath(GetEnv('HOME'), GetEnv('XDG_CONFIG_HOME')));
+  if LDocIssues <> [] then
+  begin
+    WriteLn(StdErr, 'warning: ',
+      TuiTermDoctorStartupTextFor(LDocIssues));
+    { stderr 重定向到文件时是块缓冲；启动行必须在进 alt screen 前可见。 }
+    Flush(StdErr);
+  end;
   { 设置注册表生产消费：默认播种后查文档联动门（全文档故正常零输出零噪音）。
     T-34：随后把四个接线键的**真实生效值**写入注册表，Ctrl+, 面板显示
     的就是这份值（同一份 LPres，杜绝面板与实际漂移）。 }

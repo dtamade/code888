@@ -39,7 +39,8 @@ function CliSessionRecover(const ARest: array of string;
   脱敏默认开；--share-link 走三态门；--out 落盘否则 stdout） }
 function CliExport(const ARest: array of string;
   const AShareCfg: string): Integer;
-function CliDoctor(const Fmt: string; ACfg: TConfig = nil): Integer;
+function CliDoctor(const Fmt: string; ACfg: TConfig = nil;
+  const ATerminalJson: string = ''): Integer;
 function CliCompletion(const ARest: array of string): Integer;
 { P2（surpass-final §5 刀 1）：permission rules 输出面（D33 审计导出行协议；
   M11 --allow/--deny 经 AAllowCls/ADenyCls 优先；零会话依赖，恒退出 0） }
@@ -310,7 +311,8 @@ begin
   Exit(0);
 end;
 
-function CliDoctor(const Fmt: string; ACfg: TConfig = nil): Integer;
+function CliDoctor(const Fmt: string; ACfg: TConfig = nil;
+  const ATerminalJson: string = ''): Integer;
 var
   Diag: TDiagItemArray;
   DCount, DIdx, Drc: Integer;
@@ -318,7 +320,7 @@ begin
   Diag := BuildDoctorDiag(ParamStr(0), Code888Home, GetCwd, ACfg);
   DCount := System.Length(Diag);
   if Fmt = 'json' then
-    WriteLn(DoctorDiagToJSON(Diag))
+    WriteLn(DoctorDiagToJSON(Diag, ATerminalJson))
   else
   begin
     for DIdx := 0 to DCount - 1 do

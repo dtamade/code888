@@ -17,7 +17,8 @@ function SessionMetaToPlain(const AList: TSessionMetaArray): string;
 function SessionMetaToJSON(const AList: TSessionMetaArray): string;
 function WorktreeEntriesToPlain(const AList: TWorktreeEntryArray): string;
 function DoctorRowText(const AItem: TDiagItem): string;
-function DoctorDiagToJSON(const ADiag: TDiagItemArray): string;
+function DoctorDiagToJSON(const ADiag: TDiagItemArray;
+  const ATerminalJson: string = ''): string;
 function CompletionCommandWords: string;
 function CompletionOptionWords: string;
 function CompletionBashWords: string;
@@ -177,7 +178,8 @@ begin
   AB.AppendChar('"');
 end;
 
-function DoctorDiagToJSON(const ADiag: TDiagItemArray): string;
+function DoctorDiagToJSON(const ADiag: TDiagItemArray;
+  const ATerminalJson: string = ''): string;
 var
   I: Integer;
   B: IStringBuilder;
@@ -202,7 +204,14 @@ begin
     AppendJsonStr(B, ADiag[I].Detail);
     B.AppendChar('}');
   end;
-  B.AppendStr(']}');
+  B.AppendChar(']');
+  { P2-164：终端面为**追加**字段（不动物理 items；空串 = 旧输出逐字节不变）。 }
+  if (ATerminalJson <> '') and (ATerminalJson[1] = '{') then
+  begin
+    B.AppendStr(',"terminal":');
+    B.AppendStr(ATerminalJson);
+  end;
+  B.AppendChar('}');
   Result := B.ToString;
 end;
 

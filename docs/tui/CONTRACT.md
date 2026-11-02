@@ -722,6 +722,19 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   处理，绝不截断用户配置。门测：`test_terminal` **21/0/0**（含拒写零副作用/
   幂等/符号链接/权限）+ `test_loop` **126/0/0**（面板→y 写入、Esc 零写）+
   `test_app` **40/0/0**（`/doctor` 只发诊断效果）。
+- **产品面裁决（P2-164，2026-11-02 落地）**：§28「cli doctor 仅 env」与
+  terminal-ruling G19-3「JSON 合并留后刀」的边界定为：**plain 面不变**
+  （`code888 doctor` 仍只输出 env 自检行）；**`--format json` 顶层追加
+  `"terminal":{…}`**（`TuiTermDoctorToJson` 单源；物理 items 不动 =
+  向后兼容）；**TUI 启动行** = 有可修 issue 时向 stderr 写一行
+  `warning: <fail|warn: key — hint> (fix: /doctor)`（零 issue 零输出；
+  进 alt screen 前写并 flush，退出后仍在 scrollback）；启动行先经
+  `TuiDoctorPendingIssues` 按**已落盘配置**过滤（文件里已有该 issue 的全部
+  命令即不再提示，避免 `/doctor` 修完后每次启动仍警告）。env→caps 装配收口在
+  `code888.tui.terminal.runtime.TuiDoctorScanEnv`（CLI / TUI loop / launch
+  三消费者共用，禁止各读一份 env）。门测：`test_terminal` **24/0/0**
+  （启动行文 + env→caps 扫描 + 已落盘过滤）+ `test_review_fixes` 11/0/0
+  （JSON 追加/非对象忽略）+ `test_loop` 126（效果面零回归）。
 - **设置注册表**（新建 `code888.tui.settings`，feature 域零依赖纯单元）：
   `TSettingOwner=(soPager,soShell,soShared)` + `TSettingCategory`
   8 值（枚举序即 modal 渲染序）+ `TSettingDef(Key,Doc,Owner,Category)` +

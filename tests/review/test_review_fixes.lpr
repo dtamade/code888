@@ -120,6 +120,11 @@ begin
   J := DoctorDiagToJSON(D);
   CheckEqual('{"items":[{"name":"paths","ok":false,"severe":true,"detail":"C:\\a\"b"}]}', J, 'escaped');
   CheckEqual('{"items":[]}', DoctorDiagToJSON(nil), 'empty items');
+  { P2-164：terminal 为追加字段；空串 = 旧输出逐字节不变；非对象忽略。 }
+  CheckEqual('{"items":[],"terminal":{"issue":"none"}}',
+    DoctorDiagToJSON(nil, '{"issue":"none"}'), 'terminal appended');
+  CheckEqual('{"items":[]}', DoctorDiagToJSON(nil, 'not-json'),
+    'non-object terminal ignored');
 end;
 
 { 回环判定 octet 范围 }

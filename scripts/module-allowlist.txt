@@ -75,6 +75,8 @@ code888.cli	code888.runtime	baseline	-
 code888.cli	code888.runtime.env	baseline	-
 code888.cli	code888.session	baseline	-
 code888.cli	code888.tui.facade	baseline	-
+code888.cli	code888.tui.terminal	baseline	-
+code888.cli	code888.tui.terminal.runtime	baseline	-
 code888.cli	code888.version	baseline	-
 code888.cli	code888.workspace.core	baseline	-
 code888.cli	code888.workspace.permission	baseline	-
@@ -1774,6 +1776,8 @@ code888.tui.launch	code888.tui.runtimeport	baseline	-
 code888.tui.launch	code888.tui.session	baseline	-
 code888.tui.launch	code888.tui.settings	baseline	-
 code888.tui.launch	code888.tui.terminal	baseline	-
+code888.tui.launch	code888.tui.terminal.fix	baseline	-
+code888.tui.launch	code888.tui.terminal.runtime	baseline	-
 code888.tui.launch	code888.tui.theme	baseline	-
 code888.tui.launch	code888.tui.udssnap	baseline	-
 code888.tui.launch	code888.version	baseline	-
@@ -1781,6 +1785,7 @@ code888.tui.launch	nextpas.core.base	baseline	-
 code888.tui.launch	nextpas.core.fs	baseline	-
 code888.tui.launch	nextpas.core.git	baseline	-
 code888.tui.launch	nextpas.core.io	baseline	-
+code888.tui.launch	nextpas.core.os.env	baseline	-
 code888.tui.launch	nextpas.core.platform.console	baseline	-
 code888.tui.launch	nextpas.core.text.conv	baseline	-
 code888.tui.launch	nextpas.core.tui.app	baseline	-
@@ -1814,6 +1819,7 @@ code888.tui.loop	code888.tui.session.editor	baseline	-
 code888.tui.loop	code888.tui.session.state	baseline	-
 code888.tui.loop	code888.tui.terminal	baseline	-
 code888.tui.loop	code888.tui.terminal.fix	baseline	-
+code888.tui.loop	code888.tui.terminal.runtime	baseline	-
 code888.tui.loop	code888.tui.theme	baseline	-
 code888.tui.loop	code888.tui.themeconfig	baseline	-
 code888.tui.loop	code888.tui.udssnap	baseline	-
@@ -1824,7 +1830,6 @@ code888.tui.loop	nextpas.core.text.conv	baseline	-
 code888.tui.loop	nextpas.core.text.strings	baseline	-
 code888.tui.loop	nextpas.core.time.base	baseline	-
 code888.tui.loop	nextpas.core.tui.app	baseline	-
-code888.tui.loop	nextpas.core.tui.capability	baseline	-
 code888.tui.loop	nextpas.core.tui.event	baseline	-
 code888.tui.loop	nextpas.core.tui.terminal	baseline	-
 code888.tui.loop.services	code888.runtime.breakpoint	baseline	-
@@ -2784,6 +2789,10 @@ code888.tui.terminal.fix	nextpas.core.exception	baseline	-
 code888.tui.terminal.fix	nextpas.core.fs	baseline	-
 code888.tui.terminal.fix	nextpas.core.fs.base	baseline	-
 code888.tui.terminal.fix	nextpas.core.text.conv	baseline	-
+code888.tui.terminal.runtime	code888.tui.terminal	baseline	-
+code888.tui.terminal.runtime	nextpas.core.base	baseline	-
+code888.tui.terminal.runtime	nextpas.core.os.env	baseline	-
+code888.tui.terminal.runtime	nextpas.core.tui.capability	baseline	-
 code888.tui.theme	code888.tui.syntax	baseline	-
 code888.tui.theme	code888.version	baseline	-
 code888.tui.theme	nextpas.core.math	baseline	-

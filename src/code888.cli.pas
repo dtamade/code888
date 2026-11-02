@@ -124,6 +124,9 @@ uses
   code888.cli.analyze,
   code888.cli.sessionops,
   code888.cli.mcp,
+  { P2-164：doctor --json 的终端面（env→caps 单源 + 纯 JSON 编解码）。 }
+  code888.tui.terminal,
+  code888.tui.terminal.runtime,
   code888.cli.workflow,
   code888.cli.serverops,
   code888.cli.worktreeops;
@@ -268,6 +271,17 @@ end;
 function TrustedServerProfileWarning(const ACfg: TConfig): string;
 begin
   Result := code888.cli.support.TrustedServerProfileWarning(ACfg);
+end;
+
+{ P2-164：终端面 JSON（纯编解码单源；env 读取经 terminal.runtime 收口）。
+  仅在 `doctor --format` 调用链上执行，plain 面不触碰。 }
+function CliDoctorTerminalJson: string;
+var
+  LCaps: TTermCaps;
+  LTmux, LSsh: Boolean;
+begin
+  TuiDoctorScanEnv(LCaps, LTmux, LSsh);
+  Result := TuiTermDoctorToJson(LCaps, LTmux, LSsh);
 end;
 
 function RunCli(const Args: array of string): Integer;
@@ -811,7 +825,9 @@ begin
     ccServerSchema:
       Exit(CliServerSchema(Rest));
     ccDoctor:
-      Exit(CliDoctor(Fmt, Cfg));
+      { P2-164：`--format json` 追加 terminal 对象（plain 仍纯 env 自检）。
+        JSON 由纯编解码单源产出，装配顶只做 env→caps 注入。 }
+      Exit(CliDoctor(Fmt, Cfg, CliDoctorTerminalJson));
     ccCompletion:
       Exit(CliCompletion(Rest));
     ccSessionList:

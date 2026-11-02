@@ -69,6 +69,12 @@ function TuiDoctorApply(const APath: string;
 { 回执文案（单源；UI 只消费）。 }
 function TuiDoctorApplyNote(const AResult: TDoctorApplyResult): string;
 
+{ 产品面提示过滤：返回「修复命令尚未全部落盘」的 issue（启动行用）。
+  路径空/文件不存在/读失败 = 原样返回（不能确认已配置，宁可提示）；
+  读取上限与写入面同源（>1MiB 不读，按未确认处理）。 }
+function TuiDoctorPendingIssues(const AIssues: TuiTermDoctorIssueSet;
+  const APath: string): TuiTermDoctorIssueSet;
+
 implementation
 
 const
@@ -348,6 +354,40 @@ begin
       Result.Kind := dakFailed;
       Result.Added := 0;
     end;
+  end;
+end;
+
+function TuiDoctorPendingIssues(const AIssues: TuiTermDoctorIssueSet;
+  const APath: string): TuiTermDoctorIssueSet;
+var
+  I: Integer;
+  LIssue: TuiTermDoctorIssue;
+  LCmds, LLines, LMissing: TStringArray;
+  LText, LReal: string;
+begin
+  Result := AIssues;
+  if (APath = '') or (not Exists(APath)) then
+    Exit;
+  try
+    LReal := APath;
+    if IsSymlink(LReal) then
+      LReal := PathRealPath(LReal);
+    if not TryReadFileText(LReal, LText, kDoctorReadCap) then
+      Exit;
+    LLines := SplitTextLines(LText);
+  except
+    Exit;
+  end;
+  Result := [];
+  for I := 0 to Ord(High(TuiTermDoctorIssue)) do
+  begin
+    LIssue := TuiTermDoctorIssue(I);
+    if (LIssue = tdiNone) or (not (LIssue in AIssues)) then
+      Continue;
+    LCmds := TuiTermDoctorFixCommands(LIssue);
+    LMissing := TuiDoctorMissingLines(LLines, LCmds);
+    if System.Length(LMissing) > 0 then
+      Include(Result, LIssue);
   end;
 end;
 

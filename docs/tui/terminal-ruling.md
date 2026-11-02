@@ -70,8 +70,10 @@
   token（`truecolor/256/16/unknown`、`kitty/legacy`、`kitty/modify-other/legacy`、
   `full/limited`）；`commands` 经 `TuiTermDoctorFixCommands` 同源；
   转义覆盖 `"`/`\`/`\b\t\n\f\r` + 其余 `<32` 经 `\u00XX`（builder 直写，
-  不引 SysUtils）；cli `doctor --json` 装配（env 面 + 本终端面合并）留后刀，
-  本刀只交付终端面纯函数，不碰 cli 文件。
+  不引 SysUtils）；cli `doctor --json` 装配（env 面 + 本终端面合并）**已落地
+  2026-11-02（R888 / P2-164）**：`--format json` 顶层追加 `"terminal":{…}`
+  （不动物理 items；plain 输出仍纯 env 自检），见 tui CONTRACT §28 与
+  cli CONTRACT doctor 行。
 
 ## G19-4 dry-run fix：只读文本，不写文件；写持久配置须作者确认
 
