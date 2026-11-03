@@ -111,6 +111,13 @@ type
       样式 Bg 为准）。两者行进缓存键，fade 每帧变化只重画受影响行。 }
     Fade: Byte;
     FadeBg: TColor;
+    { T2.6 行身份（编辑面）：LineVersioned=True 时
+      (SourceTag, row, LineId, LineVersion, Len) 即内容身份，行键可跳过
+      逐帧整行 FNV；LineId = core 行叶指针（未编辑行位移不变），版本 = 行叶
+      版本（内容改动必变）。scrollback 保留 False 走原内容哈希路径。 }
+    LineVersion: Int64;
+    LineId: QWord;
+    LineVersioned: Boolean;
   end;
 
   { 单源供词面：写满 ACap 前缀，报真实总数（可 > ACap → 调用方扩容重取） }
@@ -123,6 +130,8 @@ type
     TokHits: Int64;        { token 池命中（热路径零供词） }
     RowHits: Int64;        { 行缓存命中（键全等 + 回读一致；不触缓冲） }
     RowMiss: Int64;        { 行缓存未命中/回读不一致（重写） }
+    HashHits: Int64;       { 行内容哈希缓存命中（版本化行零整行 FNV） }
+    HashMiss: Int64;       { 行内容哈希缓存未命中/非版本化行（现算） }
   end;
 
 { 选区区间哈希（FNV-1a 64，零堆分配；空 = 偏移值，与 core 空输入同义） }
@@ -195,21 +204,37 @@ type
         Count: Integer;
         Tokens: array of TTuiTokenSpan;
       end;
+      { T2.6 行内容哈希缓存：键 = 源世代 + 屏幕行 + 行叶身份 + 行版本 + 长度。
+        版本化行重复渲染零 FNV；行内容/位移任一变化即换键重算。 }
+      THashEntry = record
+        Valid: Boolean;
+        Tag: Int64;
+        Row: Integer;
+        LineVersion: Int64;
+        LineId: QWord;
+        Len: Integer;
+        Hash: QWord;
+      end;
   const
     { 每集路数：集数 = CODE888_TUI_ROWTOKEN_CACHE_CAP（总入口 = CAP × 路数）。
       路数 ≥ 4 时，「可见行数 ≤ 集数」的滚动回看必然零供词（G11 口径）。 }
     kTokWays = 8;
+    { 行内容哈希缓存槽（屏幕行直接映射）：≥ 常见窗高，逐帧稳态全命中。 }
+    kHashSlots = 512;
   private
     FRows: array of TRowSlot;
     FCap: Integer;
     FTok: array of TTokEntry;
     FTokSets: Integer;
     FVictim: array of Byte;
+    FHash: array of THashEntry;
     FTokens: TTuiTokensInto;
     FCounters: TTuiRowCounters;
     function SlotOf(ARow: Integer): PRowSlot;
     function TokensFor(const ALine: TTuiRowView; ALen: Integer;
       AHash: QWord; out ACount: Integer): PTuiTokenSpan;
+    function ContentHashOf(ARow: Integer; const ALine: TTuiRowView;
+      ALen: Integer): QWord;
     procedure EnsureColMap(ASlot: PRowSlot; const ALine: TTuiRowView;
       ALen, AWidth: Integer; AHash: QWord);
     procedure CaptureProbes(ABuf: TBuffer; ARow, AX, AWidth: Integer;
@@ -1101,6 +1126,7 @@ begin
   System.SetLength(FVictim, FTokSets);
   for I := 0 to FTokSets - 1 do
     FVictim[I] := 0;
+  System.SetLength(FHash, kHashSlots);
   FillChar(FCounters, SizeOf(FCounters), 0);
 end;
 
@@ -1108,6 +1134,7 @@ destructor TRowRenderService.Destroy;
 begin
   System.SetLength(FVictim, 0);
   System.SetLength(FTok, 0);
+  System.SetLength(FHash, 0);
   System.SetLength(FRows, 0);
   inherited Destroy;
 end;
@@ -1120,6 +1147,40 @@ end;
 function TRowRenderService.Counters: TTuiRowCounters;
 begin
   Result := FCounters;
+end;
+
+function TRowRenderService.ContentHashOf(ARow: Integer;
+  const ALine: TTuiRowView; ALen: Integer): QWord;
+var
+  LSlot: ^THashEntry;
+begin
+  if not ALine.LineVersioned then
+  begin
+    Inc(FCounters.HashMiss);
+    if ALen > 0 then
+      Exit(Fnv1a64Of(ALine.P^, ALen));
+    Exit(FNV1A64_OFFSET);
+  end;
+  LSlot := @FHash[ARow mod kHashSlots];
+  if LSlot^.Valid and (LSlot^.Tag = ALine.SourceTag) and
+    (LSlot^.Row = ARow) and (LSlot^.LineVersion = ALine.LineVersion) and
+    (LSlot^.LineId = ALine.LineId) and (LSlot^.Len = ALen) then
+  begin
+    Inc(FCounters.HashHits);
+    Exit(LSlot^.Hash);
+  end;
+  Inc(FCounters.HashMiss);
+  if ALen > 0 then
+    Result := Fnv1a64Of(ALine.P^, ALen)
+  else
+    Result := FNV1A64_OFFSET;
+  LSlot^.Valid := True;
+  LSlot^.Tag := ALine.SourceTag;
+  LSlot^.Row := ARow;
+  LSlot^.LineVersion := ALine.LineVersion;
+  LSlot^.LineId := ALine.LineId;
+  LSlot^.Len := ALen;
+  LSlot^.Hash := Result;
 end;
 
 function TRowRenderService.TokensFor(const ALine: TTuiRowView;
@@ -1359,10 +1420,7 @@ begin
     LBase := ABase;
     LDecor := ADecorStyle;
   end;
-  if LLen > 0 then
-    LHash := Fnv1a64Of(ALine.P^, LLen)
-  else
-    LHash := FNV1A64_OFFSET;
+  LHash := ContentHashOf(ARow, ALine, LLen);
   LSelHash := ALine.SelHash;
   if (LSelHash = 0) and (ALine.SelCount > 0) then
     LSelHash := TuiSelRunsHash(ALine.SelRuns, ALine.SelCount);
@@ -1377,6 +1435,12 @@ begin
   LKey := MixQ(LKey, QWord(Ord(ALine.Lang)));
   LKey := MixQ(LKey, QWord(ALine.TokGen));
   LKey := MixQ(LKey, QWord(Ord(ALine.TokId)));
+  LKey := MixQ(LKey, QWord(ALine.LineVersion));
+  LKey := MixQ(LKey, ALine.LineId);
+  if ALine.LineVersioned then
+    LKey := MixQ(LKey, 1)
+  else
+    LKey := MixQ(LKey, 0);
   { P2-169：fade 经预混样式自然进键（LBase/LPalette/LDecor 已含不透明度），
     无需额外混入 Fade 数值——同值 fade 产出同键，帧间缓存仍生效。 }
   if LFading then
@@ -1449,6 +1513,8 @@ begin
     FTok[I].Key := 0;
     FTok[I].Count := 0;
   end;
+  for I := 0 to System.Length(FHash) - 1 do
+    FHash[I].Valid := False;
   FillChar(FCounters, SizeOf(FCounters), 0);
 end;
 

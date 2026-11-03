@@ -1150,6 +1150,21 @@ end;
 - **兼容/迁移**：文件格式不变；保存形状保持。
 - **完成标准**：镜像代码为零；往返测试绿。
 
+> **T2.6-A 落地（2026-11-04，R902）**：缓存键从「全局内容世代」改为
+> **行叶身份 + 行版本**。`TEditorWrapEntry` 键 = `(row, cols, LineId,
+> LineVersion)`（LineId = core `LineView` 行叶指针，未编辑行位移不变；
+> LineVersion 内容改动必变），并新增 `WrapCacheStats` 诊断口；实测行 0
+> 插入后行 500 仍命中、行 500 自身编辑只 miss 该行。`TTuiRowView` 增
+> `LineVersion/LineId/LineVersioned`；`TRowRenderService` 增行内容哈希
+> 缓存（512 槽，键 = 源世代 + 屏幕行 + 行叶 + 行版本 + 长度）与
+> `HashHits/HashMiss` 计数：稳态帧零整行 FNV，单行编辑只 miss 一行。
+> `TEditorFile.Gen` 改为**每次 Open 递增**（跨 Close 保留），作为行缓存
+> 的文档源标识，避免新文档撞旧键。证据：`test_editor` 82/82（新增
+> wrap cache line version 腿）、`test_rowrender` 18/18（新增 line version
+> hash cache 腿）、`test_render` 35、`test_scrollback` 46、`test_loop` 128；
+> `check-editor-structure`/`check-duplication`/`check-modules`/`docs-check`
+> PASS。余项：补全索引与 find span 增量（T2.6-B/C）。
+
 #### T2.6 失效粒度、缓存键与补全索引（4d）
 
 - **问题**：全局 `FTokRevision` 使包裹缓存全失效；行缓存按屏幕行取模且键含坐标，滚动即 miss；每帧整行 FNV；find 开时全量重算；补全扫描固定 262144 字节帽（`editor.complete.pas:32`），大文件后半段标识符不可见。

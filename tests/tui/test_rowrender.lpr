@@ -382,6 +382,83 @@ begin
   end;
 end;
 
+procedure TestLineVersionHashCache;
+var
+  Buf: TBuffer;
+  Svc: TRowRenderService;
+  Fake: TFakeTokens;
+  LTexts: array[0..9] of AnsiString;
+  LRows: array[0..9] of TTuiRowView;
+  LBase: TStyle;
+  LPal: TTuiSyntaxStyleArray;
+  LC: TTuiRowCounters;
+  I: Integer;
+begin
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, BH), CELL_EMPTY);
+  Fake := TFakeTokens.Create;
+  Svc := TRowRenderService.Create(@Fake.Into);
+  LBase := BaseStyle;
+  LPal := Palette;
+  try
+    for I := 0 to 9 do
+    begin
+      LTexts[I] := 'line ' + IToS(I);
+      LRows[I] := Default(TTuiRowView);
+      LRows[I].P := PAnsiChar(LTexts[I]);
+      LRows[I].Len := System.Length(LTexts[I]);
+      LRows[I].Source := rsEditor;
+      LRows[I].SourceTag := 77;
+      LRows[I].Lang := lgNone;
+      LRows[I].TokGen := 1;
+      LRows[I].CaretByte := -1;
+      LRows[I].LineVersion := 1;
+      LRows[I].LineId := QWord(PtrUInt(LRows[I].P));
+      LRows[I].LineVersioned := True;
+    end;
+    for I := 0 to 9 do
+      CheckFalse(Svc.RenderLine(Buf, I, 0, 0, LRows[I], LBase, LPal, False),
+        'first pass misses');
+    LC := Svc.Counters;
+    CheckEqual(Int64(10), LC.RowMiss, 'ten rows miss once');
+    CheckEqual(Int64(10), LC.HashMiss, 'ten hashes computed once');
+    CheckEqual(Int64(0), LC.HashHits, 'no hash hit yet');
+
+    for I := 0 to 9 do
+      CheckTrue(Svc.RenderLine(Buf, I, 0, 0, LRows[I], LBase, LPal, False),
+        'steady pass hits');
+    LC := Svc.Counters;
+    CheckEqual(Int64(10), LC.RowHits, 'ten row hits');
+    CheckEqual(Int64(10), LC.HashHits, 'ten hash hits');
+    CheckEqual(Int64(10), LC.HashMiss, 'hash misses unchanged');
+
+    { 单行编辑：只有该行键变化；未编辑行（含位移）零 miss。 }
+    LTexts[5] := 'line 5 changed';
+    LRows[5].P := PAnsiChar(LTexts[5]);
+    LRows[5].Len := System.Length(LTexts[5]);
+    LRows[5].LineVersion := 2;
+    LRows[5].LineId := QWord(PtrUInt(LRows[5].P));
+    for I := 0 to 9 do
+      Svc.RenderLine(Buf, I, 0, 0, LRows[I], LBase, LPal, False);
+    LC := Svc.Counters;
+    CheckEqual(Int64(11), LC.RowMiss, 'edit one row = one row miss');
+    CheckEqual(Int64(19), LC.RowHits, 'other rows still hit');
+    CheckEqual(Int64(11), LC.HashMiss, 'edit one row = one hash miss');
+    CheckEqual(Int64(19), LC.HashHits, 'other hashes still hit');
+    CheckTrue(Pos('changed', RowAsString(Buf, 5)) > 0, 'edited row redrawn');
+
+    { 非版本化行（scrollback）保持原语义：每帧现算 FNV。 }
+    LRows[5].LineVersioned := False;
+    Svc.RenderLine(Buf, 5, 0, 0, LRows[5], LBase, LPal, False);
+    Svc.RenderLine(Buf, 5, 0, 0, LRows[5], LBase, LPal, False);
+    LC := Svc.Counters;
+    CheckEqual(Int64(13), LC.HashMiss, 'unversioned hashes every render');
+  finally
+    Svc.Free;
+    Fake.Free;
+    Buf.Free;
+  end;
+end;
+
 procedure TestServiceZeroAlloc;
 var
   Buf: TBuffer;
@@ -1499,6 +1576,7 @@ begin
   T.Test('equivalence whole line (E3-T3)', @TestEquivalenceWholeLine);
   T.Test('column window (E3-T3)', @TestColumnWindow);
   T.Test('service hit invalidate (E3-T3)', @TestServiceHitInvalidate);
+  T.Test('line version hash cache (T2.6)', @TestLineVersionHashCache);
   T.Test('service zero alloc (E3-T3)', @TestServiceZeroAlloc);
   T.Test('tail fill right segment (E3-T3 W2a)', @TestTailFill);
   T.Test('syntax attributes render (E3-T8)', @TestSyntaxAttributesRender);

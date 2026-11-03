@@ -922,6 +922,58 @@ begin
   end;
 end;
 
+procedure TestWrapCacheLineVersion;
+var
+  LEd: TEditorFile;
+  LText: string;
+  LHits, LMiss: Int64;
+  I: Integer;
+begin
+  LText := '';
+  for I := 1 to 600 do
+    LText := LText + 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWX'#10;
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('wrap-cache.txt', LText, lgNone), 'cache fixture opens');
+    CheckEqual(Int64(3), Int64(LEd.SegCountOf(0, 20)), 'row 0 segments');
+    LEd.WrapCacheStats(LHits, LMiss);
+    CheckEqual(Int64(0), LHits, 'first row 0 miss');
+    CheckEqual(Int64(1), LMiss, 'one miss');
+    CheckEqual(Int64(3), Int64(LEd.SegCountOf(0, 20)), 'row 0 again');
+    LEd.WrapCacheStats(LHits, LMiss);
+    CheckEqual(Int64(1), LHits, 'row 0 hit');
+    CheckEqual(Int64(1), LMiss, 'miss unchanged');
+
+    CheckEqual(Int64(3), Int64(LEd.SegCountOf(500, 20)), 'row 500 segments');
+    CheckEqual(Int64(3), Int64(LEd.SegCountOf(500, 20)), 'row 500 again');
+    LEd.WrapCacheStats(LHits, LMiss);
+    CheckEqual(Int64(2), LHits, 'row 500 hit');
+    CheckEqual(Int64(2), LMiss, 'row 500 miss counted');
+
+    { 行 0 插入：后续未编辑行位移但行叶身份不变 → 行 500 仍命中。 }
+    CheckTrue(LEd.PasteAtCaret('x'), 'insert at row 0');
+    CheckEqual(Int64(3), Int64(LEd.SegCountOf(500, 20)), 'row 500 after shift');
+    LEd.WrapCacheStats(LHits, LMiss);
+    CheckEqual(Int64(3), LHits, 'shift keeps row 500 cache hit');
+    CheckEqual(Int64(2), LMiss, 'shift does not invalidate untouched row');
+
+    { 行 500 自身编辑：版本变化 → 该行 miss，其他行不受影响。 }
+    CheckTrue(LEd.GotoLine(501), 'goto row 500');
+    CheckTrue(LEd.PasteAtCaret('y'), 'edit row 500');
+    CheckEqual(Int64(4), Int64(LEd.SegCountOf(500, 20)), 'row 500 after edit');
+    LEd.WrapCacheStats(LHits, LMiss);
+    CheckEqual(Int64(3), LHits, 'hits unchanged by row 500 edit');
+    CheckEqual(Int64(3), LMiss, 'edited row 500 misses');
+    CheckEqual(Int64(4), Int64(LEd.SegCountOf(500, 20)), 'row 500 hit again');
+    CheckEqual(Int64(4), Int64(LEd.SegCountOf(0, 20)), 'row 0 after edits');
+    LEd.WrapCacheStats(LHits, LMiss);
+    CheckEqual(Int64(4), LHits, 'row 500 re-hit');
+    CheckEqual(Int64(4), LMiss, 'row 0 misses after edits');
+  finally
+    LEd.Free;
+  end;
+end;
+
 procedure TestFilestateOpenClose;
 var
   LEd: TEditorFile;
@@ -5744,6 +5796,7 @@ begin
   T.Test('editor row table + header', @TestFilestateRowTableHeader);
   T.Test('editor page top follow', @TestFilestatePageTop);
   T.Test('editor wrap viewport (E3-T6)', @TestFilestateWrapViewport);
+  T.Test('wrap cache line version (T2.6)', @TestWrapCacheLineVersion);
   T.Test('editor open/close + plane', @TestFilestateOpenClose);
   T.Test('editor read-only degrade (E3-T6)', @TestFilestateReadOnly);
   T.Test('editor key decisions', @TestFilestateKeys);

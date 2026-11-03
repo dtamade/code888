@@ -4,8 +4,9 @@ unit code888.tui.editor.wrap;
  * editor.wrap — 软换行几何与断点缓存（T3.1 拆分）。
  *
  * 只做「源码行 → 视觉段」的纯几何与缓存：断点、段计数、视觉步进、段内
- * 列→字节、页顶段钳制、可见行最大宽。内容世代 `FTokRevision` 是缓存键的
- * 一部分；超帽长行走 scratch，不驻留缓存。
+ * 列→字节、页顶段钳制、可见行最大宽。缓存键 = 行 + 列宽 + 行版本 + 行首
+ * 字节：单行编辑只失效该行，行位移由行首字节识别；超帽长行走 scratch，
+ * 不驻留缓存。
  *}
 
 {$mode objfpc}{$H+}
@@ -35,10 +36,12 @@ type
     FirstSeg, LastSeg: Boolean;
   end;
 
-  { wrap 断点缓存条目（键 = 行 + 视口列宽 + 内容世代）。 }
+  { wrap 断点缓存条目（键 = 行 + 视口列宽 + 行叶身份 + 行版本）。
+    行叶身份 = core LineView 指针（未编辑行位移不变）；行版本内容改动即变。 }
   TEditorWrapEntry = record
     Row, Cols, SegCount: Integer;
-    Rev: Int64;
+    LineVersion: Int64;
+    LineId: PtrUInt;
     Breaks, ColStarts: TTuiWrapBreaks;
   end;
 
@@ -55,6 +58,7 @@ type
       TEditorWrapEntry;
     FWrapScratch: TTuiWrapBreaks;
     FWrapScratchCols: TTuiWrapBreaks;
+    FWrapHits, FWrapMiss: Int64;         { 缓存命中/未命中计数（门测/诊断） }
 
     procedure AfterClose; override;
     procedure AddMemoryBytes(var ABytes: Int64); override;
@@ -71,6 +75,7 @@ type
   public
     constructor Create; override;
     function LineCount: Integer;
+    procedure WrapCacheStats(out AHits, AMiss: Int64);
   end;
 
 implementation
@@ -120,6 +125,12 @@ begin
   Inc(ABytes, System.Length(FWrapScratchCols) * SizeOf(Integer));
 end;
 
+procedure TEditorWrapBase.WrapCacheStats(out AHits, AMiss: Int64);
+begin
+  AHits := FWrapHits;
+  AMiss := FWrapMiss;
+end;
+
 function TEditorWrapBase.LineCount: Integer;
 begin
   if FEditor = nil then
@@ -131,12 +142,15 @@ procedure TEditorWrapBase.WrapCacheClear;
 var
   LI: Integer;
 begin
+  FWrapHits := 0;
+  FWrapMiss := 0;
   for LI := 0 to High(FWrapCache) do
   begin
     FWrapCache[LI].Row := -1;
     FWrapCache[LI].Cols := 0;
     FWrapCache[LI].SegCount := 0;
-    FWrapCache[LI].Rev := 0;
+    FWrapCache[LI].LineVersion := 0;
+    FWrapCache[LI].LineId := 0;
     System.SetLength(FWrapCache[LI].Breaks, 0);
     System.SetLength(FWrapCache[LI].ColStarts, 0);
   end;
@@ -159,15 +173,18 @@ begin
     ARow := LineCount - 1;
   if ARow < 0 then
     Exit(1);
+  LineView(ARow, LP, LLen);
   LSlot := @FWrapCache[ARow mod CODE888_TUI_EDITOR_WRAP_CACHE_LINES];
   if (LSlot^.Row = ARow) and (LSlot^.Cols = ACols) and
-    (LSlot^.Rev = FTokRevision) and (LSlot^.SegCount > 0) then
+    (LSlot^.LineVersion = FEditor.LineVersion(ARow)) and
+    (LSlot^.LineId = PtrUInt(LP)) and (LSlot^.SegCount > 0) then
   begin
+    Inc(FWrapHits);
     ABreaks := LSlot^.Breaks;
     AColStarts := LSlot^.ColStarts;
     Exit(LSlot^.SegCount);
   end;
-  LineView(ARow, LP, LLen);
+  Inc(FWrapMiss);
   Result := TuiWrapBreaksCols(LP, LLen, ACols, FWrapScratch, FWrapScratchCols,
     CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS);
   if Result > CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS then
@@ -183,7 +200,8 @@ begin
   WrapCopyCount(LSlot^.ColStarts, FWrapScratchCols, Result);
   LSlot^.Row := ARow;
   LSlot^.Cols := ACols;
-  LSlot^.Rev := FTokRevision;
+  LSlot^.LineVersion := FEditor.LineVersion(ARow);
+  LSlot^.LineId := PtrUInt(LP);
   LSlot^.SegCount := Result;
   ABreaks := LSlot^.Breaks;
   AColStarts := LSlot^.ColStarts;

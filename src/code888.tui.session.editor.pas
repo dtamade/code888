@@ -2054,6 +2054,14 @@ begin
   LRow.Len := LLen;
   LRow.Source := rsEditor;
   LRow.SourceTag := FEd.Gen;
+  { T2.6：行身份 = core 行版本 + 行首绝对字节；行服务据此缓存内容哈希，
+    稳态帧零整行 FNV，单行编辑只失效该行。 }
+  if FEd.Editor <> nil then
+  begin
+    LRow.LineVersion := FEd.Editor.LineVersion(ALine);
+    LRow.LineId := QWord(PtrUInt(LP));   { 行叶身份：未编辑行位移仍稳定 }
+    LRow.LineVersioned := True;
+  end;
   LRow.Lang := FEd.Lang;
   { E3-T8 围栏行可见化：markdown 文件内、行首（可空）三反引号 → 显示语言
     lgFenceLine。行文本前缀解析与 DetectFenceLanguage 同一标记口径（零分配

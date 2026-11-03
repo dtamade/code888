@@ -178,7 +178,6 @@ begin
   FShadow := nil;
   FShadowPath := '';
   FJobId := 0;
-  FGen := 0;
   FTokRevision := 0;
   FTokGens := nil;
   FFrontier := -1;
@@ -243,6 +242,7 @@ begin
   FReadOnly := AReadOnly;                { E3-T6 只读降级（写帽..读帽） }
   FDoc := FileDocClean;
   FOpen := True;
+  Inc(FGen);                             { 文档世代：每次打开唯一（行缓存源标识） }
   { 升级面在场条件 = caps（字节 ∧ **逻辑行数**）∧ 语言有 core 现货（pascal/json/
     toml/shell/python/yaml + R38 diff/markdown）；任一不满足即留首屏行级（E1.6：
     HasUpgrade 恒 False）。行数口径：buffer `LineCount` 是 caret 行数（含空
@@ -261,8 +261,7 @@ begin
     end
     else
     begin
-      Inc(FJobId);                       { 新任务（JobId/Gen 递增；零值永不接受） }
-      Inc(FGen);
+      Inc(FJobId);                       { 新任务（JobId 递增；零值永不接受） }
       FJob.JobId := FJobId;
       FJob.Path := APath;
       FJob.ThemeId := 0;                 { T1 无主题切换面：主题位恒 0（五校验留位） }
@@ -293,7 +292,6 @@ begin
   FJob := Default(THighlightJob);
   HighlightQueueInit(FQueue);
   FJobId := 0;
-  FGen := 0;
   FTokRevision := 0;
   FTokGens := nil;
   FFrontier := -1;

@@ -13751,3 +13751,20 @@
   - 首轮回归曾红 3 腿（find 命中重算 2 + 变更标记 1），根因为 `TEditorDecorBase` 未覆写 `AfterEdit` 回灌 `ChangedApplySpan`/`FindRefresh`；补钩子后 81/81 全绿。
 - 结论：T3.1 达标；公共 API 逐字保持，拆分后无循环依赖，结构门常驻。
 - 下一步：提交（`refactor(editor): T3.1 filestate 拆分`），随后 T2.6。
+
+## R902 — T2.6-A 行版本缓存键（2026-11-04）
+
+- 时间：开始 2026-11-04 09:00；结束 2026-11-04 10:30（CST）。
+- 目标：T2.6 第一刀——wrap/行缓存键从全局内容世代改为行叶身份 + 行版本，稳态帧跳过整行 FNV，单行编辑只失效该行。
+- 改动：
+  - `editor.wrap`：`TEditorWrapEntry` 键 `(row, cols, LineId, LineVersion)`；LineId = core `LineView` 行叶指针，LineVersion = `IInputEditor.LineVersion`；新增 `WrapCacheStats(out hits, miss)` 诊断口。行 0 插入导致后续行位移时，行叶身份不变 → 未编辑行保持命中。
+  - `rowrender`：`TTuiRowView` 增 `LineVersion/LineId/LineVersioned`；`TRowRenderService` 增 512 槽行内容哈希缓存（键 = SourceTag + 屏幕行 + 行叶 + 行版本 + 长度）与 `HashHits/HashMiss` 计数；版本化行稳态零整行 FNV，非版本化（scrollback）保持原内容哈希路径。
+  - `session.editor`：构造 `TTuiRowView` 时填 `LineVersion`/`LineId`（`QWord(PtrUInt(LP))`）/`LineVersioned`。
+  - `editor.document`：`Gen` 改为每次 Open 递增且跨 Close 保留（文档世代 = 行缓存源标识）；升级面 `JobRec.Gen` 仍只在建面时取当前值。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **82/82**（新增 `wrap cache line version (T2.6)`：行 0 插入后行 500 命中、行 500 编辑只 miss 该行）。
+  - `test_rowrender` **18/18**（新增 `line version hash cache (T2.6)`：10 行稳态 10 hash hit；单行编辑后 RowMiss/HashMiss 各 +1，其余 9 行仍命中；非版本化行每帧 HashMiss）。
+  - `test_render` 35/35、`test_scrollback` 46/46、`test_loop` 128/128。
+  - `check-editor-structure` PASS（负控生效）、`check-duplication` PASS、`check-modules` PASS、`docs-check` PASS（`ttest_entries=3477`）。
+- 结论：T2.6 缓存键半边完成；全量 page-frame 未退化（`editor-sample --type` p50 525µs / p99 636µs）。
+- 下一步：T2.6-B 补全索引（按行版本增量、取消 262144 全局帽）。
