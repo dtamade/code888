@@ -13593,3 +13593,49 @@
 - 验证命令/结果：`make check-core` PASS（**158 能力 = 97 units + 61 symbols，missing 0**，检出 `492521aa58` src dirty 0）；`make docs-check` PASS；`sh scripts/check-editor-plan.sh` PASS；`make check-modules` PASS；`git diff --check` 通过。
 - 结论：T2.4 完成，`IInputEditor` 旧方法语义保持，新面可供 T2.5 直接删除 app `FSource` 镜像；undo 预算/内存观测口径切换为 patch 货币并已写入契约。
 - 下一步：T2.5 `filestate` 去镜像与归一单源（与 T3.1 同写者，T2.5 先做）。
+
+## R896 — 编辑器 P2 T2.5 `filestate` 去镜像与归一单源（2026-11-03）
+
+- 时间：开始 2026-11-03 09:45（CST）；结束 2026-11-03 14:25（CST）。
+- 目标：删除 `filestate` 的整串内容镜像与独立行表；行视图/行索引委托 core buffer；打开/保存/外编共用 `TFileShape`；`shared.text`/`tools.truncate` 归一收敛到 core `text.newlines`。
+- core（worktree `nextPas/.worktrees/core-input-editor-lineindex-20261103`，分支 `task/core-input-editor-lineindex-20261103`，提交 `c0adc5f3a7` + `5bf4a43dec`，已 ff `origin/main`）：
+  - `src/nextpas.core.text.newlines.pas`：新增 `NormalizeToCR`（LF/CR/CRLF→CR；无 LF 零拷贝原样），覆盖 legacy Mac 线缆形；`test_text_newlines` 5/5（新增 to CR 腿），heaptrc 0。
+  - `src/nextpas.core.tui.widget.input_editor.pas`：`IInputEditor` 新增 additive 几何面 `ByteLen`（O(1)）、`LineStart(row)`（O(1)，越界 0）、`LineOfByte(offset)`（O(log n)，越界 clamp）、`TextSlice(start,len)`（所有权拷贝，越界 clamp），全部转发 `TTextBuffer`；`test_tui_widget_input_editor` 68/68（Buffer surface 扩 T2.5 腿）。
+  - 文档：`docs/text/{README,CONTRACT}.md` 登记 CR 线缆形；`docs/tui/widget.md` input_editor 节补 T2.5 几何面。
+- app 实现（主树干净，直接作业）：
+  - `src/code888.tui.editor.filestate.pas`：删除 `FSource`/`FStarts`/`SyncSource`/`SyncSourceFrom` 与 `text.lineindex` 依赖；`LineView` 取 `IInputEditor.LineView` 借用指针，`LineText` 取 buffer 行拷贝，`LineCount`/`LineStartByte`/`LineBodyEnd`/`RowOfByte`/`LineWindow` 全部委托 buffer 行索引；`NoteEdited` 删镜像/行表拼接，只留升级面跨度/前沿/变更标记。
+  - 命令级路径改一次快照：`OutdentLine`/查找/替换/大小写切换取 `FEditor.Content` 或 `TextSlice`；括号匹配改按行视图双向扫描（保留深度规则、262144 字节距离上限与缓存键），不再持有整串指针。
+  - `src/code888.tui.editor.doc.pas`：新增 `TFileEncoding`/`TFileShape`（Eol/HasBom/Encoding）与 `FileShapeCapture`/`FileShapeOf`/`FileShapeNormalize`/`FileShapeEncode`；`FileStripBom`/`FileEolOf`/`FileEolEncode`/`FileApplyBom` 改为 thin forward（detect/BOM 策略归 `shared.text`）。
+  - `src/code888.shared.text.pas`：`TextNormalizeToLF`/`TextConvertBackToEOL` 转发 core `text.newlines`（crlf/cr 两向），新增 `ApplyUtf8Bom`；`TextDetectLineEnding`/BOM/尾随剥离仍是 app 单源；删自写归一循环。
+  - `src/code888.tools.truncate.pas`：保持 thin re-export，注释明确零实现。
+  - `src/code888.tui.session.editor.pas`：`Open` 改用 `FileShapeCapture` + `FileShapeNormalize` + `TEditorFile.OpenShape`；外编 `ApplyExternal` 对盘上原始字节走同一 capture/normalize 并以新形状覆盖记录。
+  - `src/code888.tui.editor.filestate.pas` 公共 `Open` 保留旧签名（内部 `FileShapeOf` 组装），新增 `OpenShape`；`SaveBegin` 走 `FileShapeEncode`。
+- 门测/证据：
+  - `test_editor` **81/81**（新增 `filestate 1MiB open/save (T2.5)`：约 1MiB CRLF 往返 byte-exact + 单点编辑仍全 CRLF；`filestate external shape (T2.5)`：BOM+CRLF 外编归一/回写）；`test_input` 13/13、`test_complete` 25/25、`test_rowrender` 17/17、`test_tools` 388/388、`test_superset` 13/13、`test_app` 40/40。
+  - `make check-core` PASS：**164 能力 = 98 units + 66 symbols，missing 0**（检出 `5bf4a43dec`，src dirty 0，vs origin/main 0/0）。
+  - `make check-modules` PASS（allowlist v2 重建：edges=2866 registered=2866 unregistered=0 dead=0）；`make docs-check` PASS（GEN:TEST-COUNT 3471、链接/计划/套件表全绿）；`sh scripts/check-editor-plan.sh` PASS；`git diff --check` 通过。
+  - `grep -rn "SyncSource" src/` 零命中；`grep -n "FSource\|FStarts" src/code888.tui.editor.filestate.pas` 零命中。
+- 结论：T2.5 完成；`filestate` 不再保存第二份全文，行视图/行索引/切片全部走 buffer；文件形状在打开/保存/外编三径单源；归一方向由 core `text.newlines` 唯一提供。
+- 下一步：T3.1 `filestate` 拆分（与 T2.5 同写者；T2.5 已先做），之后 T2.6 失效粒度/缓存键/补全索引。
+
+## R896 — CLI 声明一致性门（2026-11-03）
+
+- 时间：开始 2026-11-03 02:00；结束 2026-11-03 02:50（CST）。
+- 目标：P2 队列清空后做产品自查；不写无收益的文档/代码，只做有实证价值的事。
+- 自查过程（三轮真机验证，全部无缺陷）：
+  1. **退出码**：`export/session state/session rewind/session recover --session nope` 均 `rc=1`（首次误读为 0，实为管道里 `head` 的退出码）。
+  2. **`--format` 矩阵**：`doctor` plain+json、jsonl→1 具名拒绝；`mcp list/status` plain+json；`workflow list` plain+json；`worktree list` 仅 plain（json→1 具名）；`session list` plain+json；均与 `--help`/CONTRACT §5 一致。
+  3. **错误可执行性**：`analyze`/`session state`/`breakpoint set`/`turn cancel`/`jobs list`/`workflow run` 的用法错误均给出用法行或修复指引（如 `workflow disabled (set workflow.enabled=true)`）。
+  4. 另查：`ListDirFailed` 已接线（`loop.pas:1302` → 文件窗失败占位，非缺口）；slash 注册表 25 命令 + 枚举↔表 parity 门已存在。
+- 发现（过程性，非产品缺陷）：这套「声明 vs 真机」核对此前**无自动化门**，全靠手敲；本轮一次 shell 变量展开事故（`--format json` 被吞成空值）一度误判「所有子命令都坏了」。→ 固化为门。
+- 改动：
+  - 新 `scripts/check_cli_contract.py`：45 项断言，四组（`--format` 矩阵 / 位置无关性 / `--format` 缺值 / 退出码分类）；零网络零落盘；每用例独立临时 `HOME`；不断言具体文案，只锁「拒绝形态 + 退出码」，**改矩阵或退出码即红**。
+  - `Makefile`：新 `check-cli-contract` 目标（轻门，不进 `full-guard` 节流——常量级耗时不该占用全量额度）+ 并入 `test-full-inner` 收尾重门。
+  - 文档：cli CONTRACT §5.20（门口径 + 负控实证 + 接线）、ROADMAP §8 R896。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `make check-cli-contract`：**PASS（45 项全一致）**。
+  - 负控 ①：谎称 `worktree list` 支持 json → `script_rc=1`，`FAIL 1/44`，报 `x worktree list --format json 应成功 — rc=1 out='error: worktree only supports --format plain in v1'`。
+  - 负控 ②：把 `completion` 的 5 谎称 1 → `script_rc=1`，`FAIL 1/45`，报 `x 退出码：… 应 rc=1 — rc=5`。
+  - `make docs-check` PASS。
+- 结论：产品行为与声明一致，无代码改动；新增的门把这类「文档说支持、实际不支持」的漂移变成常跑红灯。
+- 下一步：P2 队列仍为「条件刀待触发」（P2-162b/P2-168）；编辑器轨由另一会话推进（T2.4 已落）。下一刀需用户指定优先级或按 ROADMAP §1.3 模块序。
