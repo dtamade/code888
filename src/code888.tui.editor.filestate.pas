@@ -25,11 +25,12 @@ unit code888.tui.editor.filestate;
  * 单入口）。签名冻结面 = CONTRACT §E1.3；语义与配额 = §E1.6。
  *
  * §E1.6 逐条对应（W2a 热路径改：docs/remediation.md §T2 裁决 C）：
- * - 打开：`EditorTextNormalize` = BOM 剥离 + `CRLF/CR → LF`（内存编辑模型恒
- *   LF）；保存形状（**首个现存行尾** + BOM 在场；借 codex apply-patch
- *   `LineEnding` 首现口径）由调用方在归一前采集、经 `Open` 记录，`SaveBegin`
- *   按记录回写（LF/无 BOM 面零改写）。`Open` 只收已归一文本，并**在内部**裁 caps
- *   （调用方不再预扫全文自行切分——旧面每开一个文件多付一遍全文切分）。
+ * - 打开：调用方在归一前 `FileShapeCapture`（首个现存行尾 + BOM + 编码；
+ *   `editor.doc` 单源，借 codex apply-patch `LineEnding` 首现口径），再
+ *   `FileShapeNormalize` 剥 BOM + 归一 `CRLF/CR → LF`（core `text.newlines`；
+ *   内存编辑模型恒 LF），经 `OpenShape` 记录 `TFileShape`；`SaveBegin` 走
+ *   `FileShapeEncode` 按记录回写（LF/无 BOM 面零改写）。`Open` 只收已归一
+ *   文本，并**在内部**裁 caps（调用方不再预扫全文自行切分）。
  * - 打开门：`EditorOpenVerdictOf` 与 `editor.doc.FileOpenCheck` 单源（超帽恒判
  *   `AByteLen > ACap`）。
  * - 高亮：`HighlightCapsOk`（字节帽 = 文件帽（R28 并帽：消灭 512KiB–1MiB
