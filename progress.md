@@ -13672,5 +13672,28 @@
   - 缺陷 ③（JSON 面同源谎报）：plain 修好后复测发现 **JSON 面同样报 `message_count:0`**——`LocalSnapshotToJson` 是另一条路径，已一并修（meta 不可用也用真源重放补齐计数）。
 - 结论：**三处**缺陷同属「权威源在、派生缓存坏 → 系统说假话」类；修复后 plain 与 JSON 两面计数都诚实、异常分档与用户心智一致（1 = 你找错 id / 2 = 数据坏了）。
 - 轮号：编辑器会话已先落 R897（T2.5），本轮改记 **R898**（历史不改写）。
-- 交互门：PTY **65/65**、快照 **65/65**（各 rc=0）。
-- 下一步：提交。
+- 下一步：提交（列表面修复随 R899）。
+
+## R899 — 会话**列表面**缓存诚实性（R898 续；2026-11-03）
+
+- 时间：开始 2026-11-03 16:20；结束待回填（CST）。
+- 目标：按用户指令「按你建议做」——继续产品自查。R898 修的是单会话快照，本刀查同根因在列表面的路径。
+- 缺陷 ④（列表谎报空会话）：`ListSessions` 在 `meta.json` 缺失/损坏时把会话列成 `msgs=0 events=0`——实测把一个有 **6.7 万事件**的真实会话显示成空会话，用户会以为数据没了。铁证：meta 删除后 `session list` 报 `cli-analyze  msgs=0 events=0`，而该会话 `session state`（R898 已修）能重放出真实计数。
+- 成本实测与两级诚实裁决：
+  - 6.7 万事件真实会话：全量重放 **149ms**、整数组 `ReadFileLines` **102ms**、流式数行 **8ms**（进程启动地板 9ms）。
+  - 列表面遍历每个会话——若都全量重放，10 个大会话即秒级，列表卡死 → **不可接受**。
+  - 裁决：`events` 用**流式行数探针**补真值（廉价可得，且 `events>0` 即证明「有历史」）；`msgs` 必须重放才知道 → **保持 0，宁可缺也不编造**（需精确计数走 `session state`）。
+- 顺带优化：`CountEventLinesOnDisk` 由 `ReadFileLines`（整份 WAL 读成字符串数组）改为 `ScanFileLines` **流式逐行**（与 `SessionEventListPaged` 同源机制）；6.7 万事件 **102ms → 55ms**；语义（非空行计数、异常 fail-open 返 0）逐条不变。
+- 改动：
+  - `src/code888.session.core.pas`：`ListSessions` meta 不可用时流式行数探针补 `events`；`CountEventLinesOnDisk` 改流式。
+  - 测试：`test_session` +1（`LIST meta missing keeps events (R898)`）。
+  - 文档：cli CONTRACT §5.22（两级诚实裁决表 + 已知界）、`docs/testing.md` 3473→3474。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - 真机：meta 删除/损坏 → 列表仍列出且 `events=16`（真实值，修复前 0）；WAL 也删 → 诚实 0。
+  - 性能：6.7 万事件 `session list` meta 在 **8ms** / meta 缺 **67ms**（原整数组方案 102ms）。
+  - focused：`test_session` **229/0/0**、`test_superset` 14、`test_loop` 128。
+  - **负控**：移除探针 → 新腿红 **228/1**（`x LIST meta missing keeps events`），恢复 229/0/0。
+  - 静态门：edges=2866 / docs / gen-test-count / duplication / followup 全 PASS。
+  - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3467/0/6**（`ttest_entries=3474`）。
+- 结论：四处缺陷（R898 三处 + 本刀一处）同属「缓存坏 → 谎报」，现在快照与列表两面都诚实。
+- 下一步：提交；worktree 元数据损坏面另查（R899 勘察见 `CreateWorktree failed (recovery: verify_ref)` 需复核）。
