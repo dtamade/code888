@@ -13640,3 +13640,37 @@
 - 结论：T2.5 完成；`filestate` 不再保存第二份全文，行视图/行索引/切片全部走 buffer；文件形状在打开/保存/外编三径单源；归一方向由 core `text.newlines` 唯一提供。
 - 下一步：T3.1 `filestate` 拆分（与 T2.5 同写者；T2.5 已先做），之后 T2.6 失效粒度/缓存键/补全索引。
 
+
+## R898 — 会话快照「缓存 vs 真源」诚实性修复（2026-11-03；原拟 R897，让号给先落的编辑器 T2.5 轮）
+
+- 时间：开始 2026-11-03 14:40；结束待回填（CST）。
+- 目标：用户指令「修!」——对产品做高强度边界测试，找出并修复真实缺陷。
+- 探查路径（逐步排除，只留真缺陷）：
+  1. CLI 参数边界（空值/负数/超长数/`--` 透传）→ 全部正确具名报错。
+  2. config 坏形态四件（非 TOML/未闭合段/缺值/类型错）→ 全部 exit 3，值校验还列出允许值清单。
+  3. `--format` 矩阵/退出码 → 与声明一致（已由 R896 的门固化）。
+  4. **会话损坏恢复矩阵** → 命中两处真实缺陷（见下）。
+- 缺陷 ①（谎报 0）：`meta.json` 按 session CONTRACT §119 是**可重建缓存**（权威 = `events.jsonl` 重放），但 `LocalSnapshotToPlain` 在 meta 缺失/损坏时直接报 `msgs=0 events=0`。
+  - 铁证：同一会话删掉 `meta.json` → `session state` 说 `msgs=0 events=0`，但 `export` 仍完整重放出 2 条消息（目录在、真源完好）。
+  - 修法：新 `LocalSnapshotCounts`（`server.superset`）——缓存可用即用；不可用回退**真源重放**（`LoadSession`，与 export/rewind 同路径）；真源也坏才诚实 0/0（快照面 fail-soft 不抛）。
+  - 顺带：plain 行改用传入 `ASessId` 开头（旧实现缓存命中时用 `M.Id`，两者不同源时会「查 A 显示 B」）。
+- 缺陷 ②（损坏说成不存在）：`LoadSession` 在「目录在但 meta 与 events 都不存在」时抛 `ESessionNotFound`（CLI → 1），把**数据损坏**说成 **id 不存在**，会误导用户以为记错 id。
+  - 修法：改抛 `ESessionCorrupt`（CLI → 2）。
+  - 四档判据：目录不存在 → 1；目录在 + meta 缺失/损坏但真源好 → **0 且真实计数**；目录在 + 两文件都没了 → **2**；events 有坏行 → **2**（既有不变）。
+- 改动：
+  - `src/code888.server.superset.pas`：新 `LocalSnapshotCounts` + `LocalSnapshotToPlain` 重写。
+  - `src/code888.session.core.pas`：`LoadSession` 空目录改抛 `ESessionCorrupt`。
+  - 测试：`test_superset` +1（`L2-3 local snapshot meta rebuild (R898)`）；`test_session` +1（`ERR empty dir is corrupt (R898)`）。
+  - 文档：cli CONTRACT §5.21、session CONTRACT R898 异常分档注记、ROADMAP §8 R898、`docs/testing.md` 3471→3473。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - 真机四场景：正常 → `msgs=2 events=8` rc=0；meta 损坏/删除 → 仍 `msgs=2 events=8` rc=0（修复前 0/0）；两文件清空 → `session unreadable` rc=2（修复前 not found rc=1）；真不存在 → `session not found` rc=1。
+  - focused：`test_superset` **14/0/0**、`test_session` **228/0/0**、`test_loop` 128、`test_phase1` 226。
+  - **负控**：禁用回退 → `test_superset` **13/1**（新腿红 `x L2-3 local snapshot meta rebuild (R898)`），恢复后 14/0/0。
+  - 静态门：`check-modules` PASS（edges=2866）、`docs-check` PASS、`gen-test-count` PASS。
+  - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3466/0/6**（基线 3464 + 2 新腿；6 = `test_http` gated DEFERRED；`ttest_entries=3473`）。
+    - 首轮全量曾见 `test_loop` T-23 `model sel: switch <= 10ms` 红（24ms）——已知负载敏感假红：当时 load average **9.49/11.16/11.42**，隔离复跑 `test_loop` **3×128/0/0** 全绿，按纪律不放松门限、不掩盖。
+  - 缺陷 ③（JSON 面同源谎报）：plain 修好后复测发现 **JSON 面同样报 `message_count:0`**——`LocalSnapshotToJson` 是另一条路径，已一并修（meta 不可用也用真源重放补齐计数）。
+- 结论：**三处**缺陷同属「权威源在、派生缓存坏 → 系统说假话」类；修复后 plain 与 JSON 两面计数都诚实、异常分档与用户心智一致（1 = 你找错 id / 2 = 数据坏了）。
+- 轮号：编辑器会话已先落 R897（T2.5），本轮改记 **R898**（历史不改写）。
+- 交互门：PTY **65/65**、快照 **65/65**（各 rc=0）。
+- 下一步：提交。
