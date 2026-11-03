@@ -230,6 +230,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   ```
   不变量：任一提取失败即 `False + AErr`，无半输出；消息轨为内存窗口径 2000（与 meta 同口径）。自比语义：工具面全零（无工具调用时）+ 文本面全 keep（序列相等）；无差异空态由调用方经 `Total=Kept`（`Dropped+Added=0`）画 `'no differences'`（TUI S44 同文案；门测 `F cross-diff self-empty`）。
 - **DeleteSession**：硬删会话目录（不碰 worktree 物理树）  
+- **R898（2026-11-03）异常分档**：`LoadSession` 原先把「目录存在但 `meta.json` 与 `events.jsonl` 都不存在」也抛 `ESessionNotFound`，把**数据损坏**说成 **id 不存在**；现改为 `ESessionCorrupt`（CLI 退出 **2** 而非 **1**）。判据：目录不存在 → NotFound；目录在且两持久文件都没了 → Corrupt；目录在、meta 缺失/损坏但真源完好 → 正常重放加载（**0**）；events 有坏行 → Corrupt（既有）。门测 `test_session` `ERR empty dir is corrupt (R898)`。
 - **CountEventLinesOnDisk**：磁盘非空行探针；**DiskHasMoreEvents 按全量语义**：优先 `meta.event_count`（=`FEventTotal`）>`ALoaded`，meta 缺失/损坏才回退行数探针；`ALoaded` 应传全量口径（meta/`FEventTotal`/WAL 行数），**禁传内存窗口 `EventCount` 作总数比较**（截窗会话会误判历史完整性）
 - **只读 cursor（R3 L1a，`code888.session.cursor`）**：`SessionEventCursorFind` 仅 `ReadFileLines` + `TryEventFromJSON` + payload `id` 比对，零写盘（不截盘、不愈合 torn-tail）；返回命中行的磁盘物理行号（含空白行计数，与 `ForkSession` Keep 同口径），未找到/空参/非法 id/缺文件/读异常即 `0` 不抛；遇坏行即止（返回已见前缀，未见即 `0`），严格坏行语义仍走 `ForkSession`/`LoadSession` 的 `ESessionCorrupt(line)` 路径；行号非内存窗口下标，窗口外 id 仍可定位  
 - `LoadSession`：meta.json（core.json）+ 重放 events；坏行 → `ESessionCorrupt` **含 1-based 行号**  

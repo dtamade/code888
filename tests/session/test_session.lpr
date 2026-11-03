@@ -584,6 +584,64 @@ begin
   CheckTrue(Raised, 'not found');
 end;
 
+{ R898：目录在但两个持久文件都没了 = **损坏**（ESessionCorrupt），
+  不是「不存在」（ESessionNotFound）。区分理由：not found 是「id 找错了」，
+  而「id 对、目录在、文件被清空」需要用户去恢复数据。 }
+procedure TestLoadEmptyDirIsCorrupt;
+var
+  Home, WKey, Dir: string;
+  S: TSession;
+  GotCorrupt, GotNotFound: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-load-empty-dir');
+  if Exists(Home) then
+    RemoveAll(Home);
+  MkdirAll(Home);
+  WKey := EncodeWorkspaceKey('/ws/empty-dir');
+  S := TSession.Create('sess-empty-dir', '/ws/empty-dir');
+  try
+    S.EnablePersist(Home, WKey);
+    S.RecordMessage(MakeMessage(S.NextId('msg'), mrUser, [MakeTextPart('x')]));
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  Dir := SessionPersistPath(Home, WKey, 'sess-empty-dir');
+
+  { 清空两个持久文件（目录仍在） }
+  RemoveAll(PathJoin2(Dir, 'meta.json'));
+  RemoveAll(PathJoin2(Dir, 'events.jsonl'));
+
+  GotCorrupt := False;
+  GotNotFound := False;
+  try
+    LoadSession(Home, WKey, 'sess-empty-dir').Free;
+  except
+    on E: ESessionCorrupt do
+      GotCorrupt := True;
+    on E: ESessionNotFound do
+      GotNotFound := True;
+  end;
+  CheckTrue(GotCorrupt, 'empty dir -> corrupt (not not-found)');
+  CheckFalse(GotNotFound, 'empty dir must not be reported as not-found');
+
+  { 对照：目录都不存在仍是 not-found }
+  GotCorrupt := False;
+  GotNotFound := False;
+  try
+    LoadSession(Home, WKey, 'sess-never-existed').Free;
+  except
+    on E: ESessionCorrupt do
+      GotCorrupt := True;
+    on E: ESessionNotFound do
+      GotNotFound := True;
+  end;
+  CheckTrue(GotNotFound, 'absent dir -> not-found');
+  CheckFalse(GotCorrupt, 'absent dir must not be corrupt');
+
+  RemoveAll(Home);
+end;
+
 procedure TestEncodeWorkspaceKey;
 begin
   CheckEqual('_default', EncodeWorkspaceKey(''), 'empty');
@@ -9243,6 +9301,7 @@ begin
   T.Test('EDGE GetMessage/GetEvent bounds reject', @TestSessionBoundsRejectOutOfRange);
   T.Test('D19 persist load list rebuild', @TestPersistLoadList);
   T.Test('ERR session not found', @TestLoadNotFound);
+  T.Test('ERR empty dir is corrupt (R898)', @TestLoadEmptyDirIsCorrupt);
   T.Test('FUNC encode workspace key', @TestEncodeWorkspaceKey);
   T.Test('DEP Code888Home no SysUtils path', @TestNoSysUtils);
   T.Test('CODEC meta json', @TestMetaCodecRoundTrip);

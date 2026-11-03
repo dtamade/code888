@@ -221,6 +221,85 @@ begin
   end;
 end;
 
+{ R898：meta.json 是**可重建缓存**（session CONTRACT §119 权威 = events.jsonl
+  重放）。缓存缺失/损坏时快照必须回退真源取真实计数，绝不能谎报 0/0
+  （实测缺陷：删 meta 后 `session state` 说 msgs=0 events=0，而同一会话
+  `export` 能完整重放出 2 条消息）。 }
+procedure TestL23LocalSnapshotMetaRebuild;
+var
+  Home, WSKey, Dir, MetaP, Txt, J: string;
+  S: TSession;
+  Msg: TMessage;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-superset-meta-rebuild');
+  if Exists(Home) then
+    RemoveAll(Home);
+  MkdirAll(Home);
+  platform_env_set('CODE888_HOME', PAnsiChar(AnsiString(Home)));
+  try
+    WSKey := EncodeWorkspaceKey(TestTmpRoot('ws-meta-rebuild'));
+    S := TSession.Create('sess-meta-rebuild', TestTmpRoot('ws-meta-rebuild-raw'));
+    try
+      S.EnablePersist(Home, WSKey);
+      Msg := MakeMessage(S.NextId('msg'), mrUser, [MakeTextPart('hi')]);
+      S.RecordMessage(Msg);
+      Msg := MakeMessage(S.NextId('msg'), mrAssistant, [MakeTextPart('yo')]);
+      S.RecordMessage(Msg);
+      S.FlushPersist;
+    finally
+      S.Free;
+    end;
+
+    Dir := SessionPersistPath(Home, WSKey, 'sess-meta-rebuild');
+    MetaP := PathJoin2(Dir, 'meta.json');
+
+    { 基线：缓存在场 }
+    Txt := LocalSnapshotToPlain('sess-meta-rebuild', WSKey);
+    CheckTrue(Pos('msgs=2', Txt) > 0, 'baseline msgs=2');
+
+    { 缓存删除 → 回退真源重放，仍须真实计数（R898 修复点） }
+    if Exists(MetaP) then
+      RemoveAll(MetaP);
+    Txt := LocalSnapshotToPlain('sess-meta-rebuild', WSKey);
+    CheckTrue(Pos('msgs=2', Txt) > 0, 'meta removed -> msgs still 2 (replay)');
+    CheckFalse(Pos('msgs=0', Txt) > 0, 'meta removed -> never 0 lie');
+
+    { 缓存损坏（非法 JSON）→ 同样回退真源 }
+    WriteFileText(MetaP, '{not json', PermDefault);
+    Txt := LocalSnapshotToPlain('sess-meta-rebuild', WSKey);
+    CheckTrue(Pos('msgs=2', Txt) > 0, 'meta corrupt -> msgs still 2 (replay)');
+
+    { R898 第二面：**JSON 面同源修复**——meta 不可用时不得输出
+      message_count/event_count = 0（与 plain 面同一谎报模式）。 }
+    if Exists(MetaP) then
+      RemoveAll(MetaP);
+    J := LocalSnapshotToJson('sess-meta-rebuild', WSKey);
+    CheckTrue(Pos('"message_count":2', J) > 0,
+      'json face: meta gone -> message_count 2 (replay)');
+    CheckFalse(Pos('"message_count":0', J) > 0,
+      'json face: never reports 0 messages');
+    { event_count 非零即证重放生效（不钉具体数——事件数随记录路径可能变，
+      本腿只锁「不许是 0」这条诚实性）。 }
+    CheckFalse(Pos('"event_count":0', J) > 0,
+      'json face: event_count rebuilt (not 0)');
+
+    { 真源也坏（两个持久文件都没了）→ 诚实 0/0，不抛 }
+    if Exists(MetaP) then
+      RemoveAll(MetaP);
+    RemoveAll(PathJoin2(Dir, 'events.jsonl'));
+    Txt := LocalSnapshotToPlain('sess-meta-rebuild', WSKey);
+    CheckEqual('sess-meta-rebuild Idle msgs=0 events=0', Txt,
+      'both gone -> honest 0/0 (no throw)');
+
+    { 完全未知的 id → 同样 fail-soft 0/0（快照面不抛） }
+    Txt := LocalSnapshotToPlain('sess-absent-xyz', WSKey);
+    CheckTrue(Pos('msgs=0 events=0', Txt) > 0, 'absent id stays fail-soft');
+  finally
+    platform_env_unset('CODE888_HOME');
+    RemoveAll(Home);
+  end;
+end;
+
 { L2-3：快照 plain 缺键即 False（fail-closed，不编造行）。 }
 procedure TestL23SnapshotPlainEdges;
 var
@@ -389,6 +468,7 @@ begin
   T.Test('session child summary 2/1 1.5K', @TestSessionChildSummary);
   T.Test('L2-3 local snapshot renders (codeServer888 L2)', @TestL23LocalSnapshotRenders);
   T.Test('L2-3 snapshot plain edges (codeServer888 L2)', @TestL23SnapshotPlainEdges);
+  T.Test('L2-3 local snapshot meta rebuild (R898)', @TestL23LocalSnapshotMetaRebuild);
   T.Test('L2-4 rules text edges (codeServer888 L2)', @TestL24RulesTextEdges);
   T.Test('P2-127 daemon text single-source', @TestDaemonTextSingleSource);
   T.Test('shared tokens extra boundaries (D5)', @TestSharedTokensExtraBoundaries);

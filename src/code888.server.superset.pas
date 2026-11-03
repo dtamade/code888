@@ -491,13 +491,52 @@ begin
   Result := True;
 end;
 
+{ R898：meta.json 是**可重建缓存**（session CONTRACT §119：权威 =
+  events.jsonl 重放）。缓存缺失/损坏时绝不能报 0——那是谎报（实测：删掉
+  meta.json 后 `session state` 说 msgs=0 events=0，而同一会话 `export` 仍能
+  完整重放出 2 条消息）。此处回退真源重放取真实值；真源也坏才诚实报 0/0
+  （快照面 fail-soft，不抛）。 }
+function LocalSnapshotCounts(const ASessId, AWorkspaceKey: string;
+  out AMsgs, AEvents: Integer): Boolean;
+var
+  M: TSessionMeta;
+  Err: string;
+  Sess: TSession;
+begin
+  Result := False;
+  AMsgs := 0;
+  AEvents := 0;
+  if TryPeekSessionMeta(Code888Home, AWorkspaceKey, ASessId, M, Err) then
+  begin
+    AMsgs := M.MessageCount;
+    AEvents := M.EventCount;
+    Exit(True);
+  end;
+  { 缓存不可用 → 真源重放（与 export/rewind 同一条 LoadSession 路径）。 }
+  Sess := nil;
+  try
+    Sess := LoadSession(Code888Home, AWorkspaceKey, ASessId);
+    AMsgs := Sess.MessageCount;
+    AEvents := Sess.EventCount;
+    Result := True;
+  except
+    on E: ESessionError do
+      ;                    { 真源也坏：诚实 0/0，不抛 }
+    on E: ESessionNotFound do
+      ;
+  end;
+  Sess.Free;
+end;
+
+{ 只读 peek（坏档/缺席即最小行，不抛——调用方先判存在性定退出码，
+  渲染层不抢存在性判定）。R898：缓存不可用时用真源重放补齐计数，
+  不输出「看起来像空会话」的 0/0。 }
 function LocalSnapshotToJson(const ASessId, AWorkspaceKey: string): string;
 var
   M: TSessionMeta;
   Err: string;
+  LMsgs, LEvents: Integer;
 begin
-  { 只读 peek（坏档/缺席即最小行，不抛——调用方先判存在性定退出码，
-    渲染层不抢存在性判定）。 }
   if TryPeekSessionMeta(Code888Home, AWorkspaceKey, ASessId, M, Err) then
     Result := MetaToJSON(M)
   else
@@ -505,18 +544,26 @@ begin
     M := Default(TSessionMeta);
     M.Id := ASessId;
     M.WorkspaceKey := AWorkspaceKey;
+    { 真源可用 → 填真实计数；不可用则保持 0（诚实：确实读不到）。 }
+    if LocalSnapshotCounts(ASessId, AWorkspaceKey, LMsgs, LEvents) then
+    begin
+      M.MessageCount := LMsgs;
+      M.EventCount := LEvents;
+    end;
     Result := MetaToJSON(M);
   end;
 end;
 
+{ R898：plain 行以**传入的 ASessId** 开头（旧实现缓存命中时用 M.Id，
+  两者不同源会出现「查 A 显示 B」）；计数经 LocalSnapshotCounts 取，
+  缓存坏即真源重放，绝不谎报 0/0。 }
 function LocalSnapshotToPlain(const ASessId, AWorkspaceKey: string): string;
 var
-  M: TSessionMeta;
-  Err: string;
+  LMsgs, LEvents: Integer;
 begin
-  if TryPeekSessionMeta(Code888Home, AWorkspaceKey, ASessId, M, Err) then
-    Result := M.Id + ' Idle msgs=' + IntToStr(M.MessageCount) +
-      ' events=' + IntToStr(M.EventCount)
+  if LocalSnapshotCounts(ASessId, AWorkspaceKey, LMsgs, LEvents) then
+    Result := ASessId + ' Idle msgs=' + IntToStr(LMsgs) +
+      ' events=' + IntToStr(LEvents)
   else
     Result := ASessId + ' Idle msgs=0 events=0';
 end;

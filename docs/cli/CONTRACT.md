@@ -349,6 +349,40 @@ only supports --format plain in v1'`）；② 把 `completion` 的 5 谎称 1 �
 
 ---
 
+## 5.21 会话快照的「缓存 vs 真源」诚实性（R898，2026-11-03；§5.20 后追加）
+
+**缺陷（实测）**：`meta.json` 在 session CONTRACT §119 里明确是**可重建
+缓存**（权威 = `events.jsonl` 重放），但 `LocalSnapshotToPlain` 在 meta
+缺失/损坏时直接报 `msgs=0 events=0`。铁证：同一会话删掉 `meta.json` 后
+`session state` 说 `msgs=0 events=0`，而 `export` 能完整重放出 2 条消息；
+会话目录明明在、真源明明完好。
+
+**修法**：新增 `LocalSnapshotCounts`，缓存不可用即回退 **真源重放**
+（与 `export`/`session rewind` 同一条 `LoadSession` 路径）取真实计数；
+真源也坏才诚实报 0/0（快照面 fail-soft，不抛）。plain 行改为以传入的
+`ASessId` 开头（旧实现缓存命中时误用 `M.Id`，两者不同源时会出现「查询 A
+显示 B」的漂移）。
+
+**退出码语义分离（同一刀）**：`LoadSession` 原先在「目录在、但 meta 与
+events 都不存在」时抛 `ESessionNotFound`（CLI → **1**），把**数据损坏**
+说成**id 不存在**。现改为 `ESessionCorrupt`（CLI → **2**）。判据：
+
+| 情形 | 异常 | CLI |
+|---|---|---|
+| 会话目录不存在 | `ESessionNotFound` | **1**（你找错了 id） |
+| 目录在，meta 缺失/损坏，真源完好 | 正常加载（重放） | **0**（真实计数） |
+| 目录在，两个持久文件都没了 | `ESessionCorrupt` | **2**（数据坏了，去恢复） |
+| 目录在，events 有坏行 | `ESessionCorrupt` | **2**（既有行为不变） |
+
+**门测**：`test_superset` **14/0/0**（`L2-3 local snapshot meta rebuild
+(R898)`：meta 删除/损坏 → 仍 `msgs=2`、**绝不 `msgs=0`**；两文件都没了 →
+诚实 0/0 不抛；未知 id fail-soft）；`test_session` **228/0/0**（`ERR empty
+dir is corrupt (R898)`：空目录 → `ESessionCorrupt` 且**不是** NotFound；
+对照：目录都不存在仍是 NotFound）。负控实证：禁用回退 → `test_superset`
+13/1（新腿红），恢复后 14/0/0。
+
+---
+
 本文件作为 cli 层稳定契约。
 
 ## --config 旗标（M11）

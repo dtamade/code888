@@ -2774,8 +2774,13 @@ begin
   EventsP := PathJoin2(Dir, 'events.jsonl');
   if not Exists(Dir) then
     raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
+  { 目录在但两个持久文件都没有 = **损坏**，不是「不存在」。
+    区分两者的理由：`session not found`（CLI 退出 1）是「你找错了 id」，
+    而「id 对、目录在、文件被清空/丢失」是「数据坏了」（退出 2）——后者
+    需要用户去恢复/检查，把它报成「不存在」会引导用户以为记错了 id。
+    契约 §5：2 = 运行时错误 / 会话文件损坏。 }
   if (not Exists(MetaP)) and (not Exists(EventsP)) then
-    raise ESessionNotFound.Create('SessionNotFound: no meta/events for ' + ASessionId);
+    raise ESessionCorrupt.Create('SessionCorrupt: no meta/events for ' + ASessionId);
   Loaded := TSession.Create(ASessionId, '');
   Meta := Default(TSessionMeta);
   try
