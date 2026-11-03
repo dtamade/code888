@@ -28,6 +28,8 @@ uses
 const
   { 单次补全候选上限（弹层滚动与排序成本封顶）。 }
   CODE888_TUI_EDIT_COMPLETE_MAX = 200;
+  { 单次补全请求的视口行半径（T2.6：无全局字节帽；caret 行前后各 N 行）。 }
+  CODE888_TUI_EDIT_COMPLETE_VIEW_LINES = 512;
   { 参数提示回看窗（字节）：只在 caret 附近找未闭合 '('，不整篇回扫。 }
   CODE888_TUI_EDIT_SIGNATURE_BACK = 4096;
   { 参数提示声明列表显示上限（显示宽另由页脚 ClipToWidth 截断）。 }
@@ -62,8 +64,8 @@ type
   end;
   TCompletionWordArray = array of TCompletionWord;
 
-  { T2.6 补全索引：逐行存词条 + 行版本。调用方只在行版本变化时重扫该行，
-    请求期按全文件词条收集候选，不再有 262144 全文字节帽。 }
+  { T2.6 补全索引：逐行存词条 + 行版本。调用方只在行版本变化时重扫该行；
+    Collect 只扫 caret 行窗口（视口上限），不再有 262144 全文字节帽。 }
   TCompletionIndex = class
   private
     FTag: Int64;
@@ -77,7 +79,7 @@ type
     procedure UpdateLine(ARow: Integer; AVersion: Int64;
       const AText: string);
     procedure Collect(const APrefix: string; AMax: Integer;
-      ASkipRow, ASkipStart, ASkipLen: Integer;
+      AFromRow, AToRow, ASkipRow, ASkipStart, ASkipLen: Integer;
       out AEntries: TEditorCompletionEntryArray);
     property WordTotal: Integer read FWordTotal;
   end;
@@ -673,22 +675,19 @@ begin
 end;
 
 procedure TCompletionIndex.Collect(const APrefix: string; AMax: Integer;
-  ASkipRow, ASkipStart, ASkipLen: Integer;
+  AFromRow, AToRow, ASkipRow, ASkipStart, ASkipLen: Integer;
   out AEntries: TEditorCompletionEntryArray);
 var
   LCand: TCandArray;
   LN, LI, LJ, LSetSize, LScore, LPrefixLen, LFirstLower: Integer;
   LSet: TWordSet;
   LWord: TCompletionWord;
+  LLast: Integer;
 begin
   LCand := nil;
   LN := 0;
   AppendStaticCands(APrefix, LCand, LN);
   LSetSize := 4096;
-  while LSetSize < ((FWordTotal + 128) * 2) do
-    LSetSize := LSetSize * 2;
-  if LSetSize > (1 shl 20) then
-    LSetSize := 1 shl 20;
   WordSetInit(LSet, LSetSize);
   for LI := 0 to kKeywordN - 1 do
     WordSetAdd(LSet, kKeywords[LI]);
@@ -697,7 +696,15 @@ begin
     LFirstLower := GLowerByte[Byte(APrefix[1])]
   else
     LFirstLower := -1;
-  for LI := 0 to System.Length(FLines) - 1 do
+  if AFromRow < 0 then
+    AFromRow := 0;
+  LLast := System.Length(FLines) - 1;
+  if AToRow > LLast then
+    AToRow := LLast;
+  for LI := AFromRow to AToRow do
+  begin
+    if (LI < 0) or (LI > LLast) then
+      Continue;
     for LJ := 0 to System.Length(FLines[LI]) - 1 do
     begin
       LWord := FLines[LI][LJ];
@@ -712,6 +719,7 @@ begin
       if (LScore >= 0) and WordSetAdd(LSet, LWord.Text) then
         AppendCand(LCand, LN, LWord.Text, 'buf', eckBuffer, LScore);
     end;
+  end;
   FinishCands(LCand, LN, AMax, AEntries);
 end;
 

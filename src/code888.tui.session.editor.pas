@@ -1248,6 +1248,8 @@ begin
   SyncCompletionIndex;
   FEd.Editor.CursorRowCol(LRow, LCol);
   FCompIndex.Collect(APrefix, CODE888_TUI_EDIT_COMPLETE_MAX,
+    LRow - CODE888_TUI_EDIT_COMPLETE_VIEW_LINES,
+    LRow + CODE888_TUI_EDIT_COMPLETE_VIEW_LINES,
     LRow, LTok.Start, LTok.Len, LSource);
   { 自身精确等价项不弹（接受是空操作）；大小写变体保留（接受会改写大小写）。 }
   LN := 0;

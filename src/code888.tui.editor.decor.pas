@@ -32,6 +32,8 @@ type
     FFindHits: TEditorFindHits;
     FFindCur: Integer;
     FFindTruncated: Boolean;
+    FFindSpanApplies: Int64;               { T2.6 编辑走 span 增量的次数 }
+    FFindFullRefreshes: Int64;             { T2.6 全量 FindRefresh 的次数 }
     FChanged: array of Byte;
     FChangedLen: Integer;
     FBracketCaret: Integer;
@@ -51,6 +53,7 @@ type
     procedure ChangedApplySpan(const ASpan: TEditorEditSpan);
     procedure BracketCacheReset;
     procedure FindRefresh(APreferOffset: Integer);
+    procedure FindApplySpan(const ASpan: TEditorEditSpan);
   public
     function Changed(ARow: Integer): Boolean;
     function BracketMatchAtCaret(out AOpenRow, AOpenOfs, ACloseRow,
@@ -69,6 +72,8 @@ type
     function FindCursor: Integer;
     function FindHitPtr: PEditorFindHit;
     function FindHitTruncated: Boolean;
+    { T2.6 诊断口：编辑后增量应用次数 / 全量刷新次数（find 开时编辑应只增前者）。 }
+    procedure FindCacheStats(out ASpanApplies, AFullRefreshes: Int64);
   end;
 
 implementation
@@ -135,9 +140,9 @@ procedure TEditorDecorBase.AfterEdit(const ASpan: TEditorEditSpan);
 begin
   inherited AfterEdit(ASpan);
   ChangedApplySpan(ASpan);               { ⑤ 变更标记随跨度增量维护 }
-  { ⑥ 查找命中随内容失效：命中集是字节区间，编辑后必须按新文重算。 }
+  { ⑥ 查找命中随内容增量维护：只重扫编辑点附近窗口，其余命中平移/保留。 }
   if FFindOn then
-    FindRefresh(FEditor.CaretByte);
+    FindApplySpan(ASpan);
 end;
 
 procedure TEditorDecorBase.OnBaselineReset;
@@ -443,6 +448,7 @@ var
   LN: Integer;
   LText: string;
 begin
+  Inc(FFindFullRefreshes);
   FFindHits := nil;
   FFindCur := -1;
   if FEditor = nil then
@@ -461,6 +467,65 @@ begin
       FFindCur := 0;                     { 越过末命中 → 环绕回首命中 }
   end;
 end;
+
+procedure TEditorDecorBase.FindApplySpan(const ASpan: TEditorEditSpan);
+var
+  LStart, LRemoved, LInserted, LQueryLen, LWinStart, LWinEnd, LN: Integer;
+  LWin: string;
+  LNewHits: TEditorFindHits;
+  LTruncated: Boolean;
+begin
+  if (FEditor = nil) or (not FFindOn) then
+    Exit;
+  if FFindTruncated or (FFindQuery = '') then
+  begin
+    FindRefresh(FEditor.CaretByte);
+    Exit;
+  end;
+  LStart := Integer(ASpan.Offset);
+  if LStart < 0 then
+    LStart := 0
+  else if Int64(LStart) > FEditor.ByteLen then
+    LStart := Integer(FEditor.ByteLen);
+  LRemoved := Integer(ASpan.Removed);
+  if LRemoved < 0 then
+    LRemoved := 0;
+  LInserted := Integer(ASpan.Inserted);
+  if LInserted < 0 then
+    LInserted := 0;
+  LQueryLen := System.Length(FFindQuery);
+  { 匹配切片：重扫窗口 [edit-Q, edit_end+Q] 两侧再各留 Q+1 字节上下文，
+    保证整词边界判定不把切片端点当文首/文末。 }
+  LWinStart := LStart - (2 * LQueryLen) - 1;
+  if LWinStart < 0 then
+    LWinStart := 0;
+  LWinEnd := LStart + LInserted + (2 * LQueryLen) + 1;
+  if Int64(LWinEnd) > FEditor.ByteLen then
+    LWinEnd := Integer(FEditor.ByteLen);
+  if LWinEnd < LWinStart then
+    LWinEnd := LWinStart;
+  LWin := FEditor.TextSlice(LWinStart, LWinEnd - LWinStart);
+  if not EditorFindApplySpan(FFindHits, LWin, FFindQuery, FFindFlags,
+    LWinStart, Integer(FEditor.ByteLen), LStart, LRemoved, LInserted,
+    LNewHits, LTruncated) then
+  begin
+    FindRefresh(FEditor.CaretByte);
+    Exit;
+  end;
+  FFindHits := LNewHits;
+  FFindTruncated := LTruncated;
+  Inc(FFindSpanApplies);
+  LN := System.Length(FFindHits);
+  if LN = 0 then
+    FFindCur := -1
+  else
+  begin
+    FFindCur := EditorFindFirstIntersect(FFindHits, FEditor.CaretByte);
+    if FFindCur >= LN then
+      FFindCur := 0;
+  end;
+end;
+
 function TEditorDecorBase.FindBegin(const AQuery: string; AWholeWord: Boolean): Integer;
 var
   LPrefer: Integer;
@@ -626,5 +691,12 @@ end;
 function TEditorDecorBase.FindHitTruncated: Boolean;
 begin
   Result := FFindTruncated;
+end;
+
+procedure TEditorDecorBase.FindCacheStats(out ASpanApplies,
+  AFullRefreshes: Int64);
+begin
+  ASpanApplies := FFindSpanApplies;
+  AFullRefreshes := FFindFullRefreshes;
 end;
 end.

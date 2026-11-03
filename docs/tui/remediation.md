@@ -1166,13 +1166,33 @@ end;
 > PASS。余项：补全索引与 find span 增量（T2.6-B/C）。
 
 > **T2.6-B 落地（2026-11-04，R903）**：新增 `TCompletionIndex`（逐行词条 +
-> 行版本）：调用方只在 `IInputEditor.LineVersion` 变化时重扫该行，请求期按
-> 全文件词条收集候选；`CODE888_TUI_EDIT_COMPLETE_SCAN`（262144 字节全局帽）
-> 已删除，旧 `EditorCompletionCollect` 兼容入口也改为扫完整篇。索引按
-> `(FEd.Gen, TokenRevision)` 双层校验：内容未变时 `SyncCompletionIndex`
-> O(1) 返回。证据：`test_editor` 83/83（新增 completion index 腿：行版本
-> 增量、旧词移除、caret token 跳过、300KB 行尾词可见），页面补全既有腿
-> 全绿。余项：find span 增量（T2.6-C）。
+> 行版本）：调用方只在 `IInputEditor.LineVersion` 变化时重扫该行；单次请求
+> 只收集 caret 行 ±`CODE888_TUI_EDIT_COMPLETE_VIEW_LINES`（512）行的词条，
+> 保留卡片要求的「单次请求视口上限」；`CODE888_TUI_EDIT_COMPLETE_SCAN`
+> （262144 字节全局帽）已删除，旧 `EditorCompletionCollect` 兼容入口也改为
+> 扫完整篇。索引按 `(FEd.Gen, TokenRevision)` 双层校验：内容未变时
+> `SyncCompletionIndex` O(1) 返回。证据：`test_editor` 83/83（新增
+> completion index 腿：行版本增量、旧词移除、caret token 跳过、300KB 行尾
+> 词可见、视口内/外行为），页面补全既有腿全绿；1MiB `--complete` warm
+> p50 3881µs / p99 4211µs（n=5，gate 7200/7500；首建索引在探针计时外）。
+
+> **T2.6-C 落地（2026-11-04，R904；T2.6 收口）**：find 命中集从「每次编辑
+> 全量重扫」改为 **span 增量**。`editor.find.EditorFindApplySpan` 是纯函数：
+> 只在 `[edit−Q, edit_end+Q]`（Q = 查询长）重匹配，窗口内旧命中全弃、窗口外
+> 旧命中按 `Δ = inserted − removed` 平移或保留，再按左到右不重叠合并；
+> `TEditorDecorBase.FindApplySpan` 负责切窗口（两侧各留 `Q+1` 字节上下文，
+> 保证整词边界不把切片端点当文首/文末）并在「旧命中已截断 / 窗口命中截断 /
+> 合并超 `CODE888_TUI_FIND_MAX_HITS`」时回退全量 `FindRefresh`（fail-closed）。
+> 新增 `FindCacheStats` 诊断口（span 应用次数 vs 全量刷新次数）：测试断言
+> 首次命中内插入与整词边界前置标识符都只让 span 计数 +1、全量计数不变。
+> 证据：`test_editor` **84/84**（新增 `find span incremental (T2.6)`：命中内
+> 插入、文首插入、删除完整命中、跨命中替换、文末追加、整词边界前置标识符，
+> 每步都与 `FindBegin` 全量结果逐项比对）；`test_complete` 25/25、
+> `test_loop` 128/128。滚动命中率补齐：`test_rowrender` **19/19**（新增
+> `scroll token hit rate (T2.6)`：1000 行 × 40 行视口，TokCalls=1000、
+> TokHits=37440，命中率 97.4% ≥ 95%）。`CODE888_TUI_EDIT_COMPLETE_SCAN`
+> 在 `src/tests/probes/docs` 零引用。门禁：`check-editor-structure`（负控
+> 生效）/`check-duplication`/`check-modules`/`check-core`/`docs-check` PASS。
 
 #### T2.6 失效粒度、缓存键与补全索引（4d）
 

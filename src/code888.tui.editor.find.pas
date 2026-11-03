@@ -54,6 +54,16 @@ function EditorFindAll(const AText, AQuery: string;
 function EditorFindAllEx(const AText, AQuery: string;
   AFlags: TEditorFindFlags; out ATruncated: Boolean): TEditorFindHits;
 
+
+{ T2.6：编辑跨度 → 命中集增量。AWindowText = 新文在
+  [AWindowStart, AWindowStart+Length) 的切片（调用方按查询长向编辑点两侧
+  扩边）；函数只在该窗口重匹配，保留编辑点前未受影响命中、把编辑点后的
+  命中平移 Delta，并按左到右不重叠规则合并。返回 False = 需要调用方回退
+  全量 FindRefresh（旧命中已截断/窗口截断/结果超上限）。 }
+function EditorFindApplySpan(const AOldHits: TEditorFindHits;
+  const AWindowText, AQuery: string; AFlags: TEditorFindFlags;
+  AWindowStart, ANewLen, AEditStart, ARemoved, AInserted: Integer;
+  out ANewHits: TEditorFindHits; out ATruncated: Boolean): Boolean;
 { 全部替换：一次成文（单次分配 + 单遍填充），ACount 返回替换处数。
   与 EditorFindAll 同口径（禁第二套匹配）。 }
 function EditorReplaceAll(const AText, AQuery, AWithText: string;
@@ -205,6 +215,128 @@ begin
       Inc(LStart);
   end;
   System.SetLength(Result, LN);
+end;
+
+
+function EditorFindApplySpan(const AOldHits: TEditorFindHits;
+  const AWindowText, AQuery: string; AFlags: TEditorFindFlags;
+  AWindowStart, ANewLen, AEditStart, ARemoved, AInserted: Integer;
+  out ANewHits: TEditorFindHits; out ATruncated: Boolean): Boolean;
+var
+  LWinHits: TEditorFindHits;
+  LWinTrunc: Boolean;
+  LDelta, LEditEnd, LQueryLen, LRescanStart, LRescanEnd: Integer;
+  LBeforeN, LAfterI, LOldN, LWinN, LI, LN, LCap, LLastEnd: Integer;
+  IB, IA, IW, LStartAbs, LCandStart, LCandLen, LBest, LBestSrc: Integer;
+begin
+  Result := False;
+  ANewHits := nil;
+  ATruncated := False;
+  LQueryLen := System.Length(AQuery);
+  if LQueryLen = 0 then
+    Exit;
+  LDelta := AInserted - ARemoved;
+  LEditEnd := AEditStart + AInserted;
+  LWinHits := EditorFindAllEx(AWindowText, AQuery, AFlags, LWinTrunc);
+  if LWinTrunc then
+    Exit;
+
+  LOldN := System.Length(AOldHits);
+  LWinN := System.Length(LWinHits);
+  LRescanStart := AEditStart - LQueryLen;
+  if LRescanStart < 0 then
+    LRescanStart := 0;
+  LRescanEnd := LEditEnd + LQueryLen;
+  if LRescanEnd > ANewLen then
+    LRescanEnd := ANewLen;
+  LBeforeN := 0;
+  while (LBeforeN < LOldN) and
+    (AOldHits[LBeforeN].Start + AOldHits[LBeforeN].Len <= LRescanStart) do
+    Inc(LBeforeN);
+  LAfterI := LBeforeN;
+  while (LAfterI < LOldN) and
+    ((AOldHits[LAfterI].Start < LRescanEnd) or
+     (AOldHits[LAfterI].Start < AEditStart + ARemoved)) do
+    Inc(LAfterI);
+
+  LCap := LBeforeN + (LOldN - LAfterI) + LWinN;
+  if LCap > CODE888_TUI_FIND_MAX_HITS then
+    Exit;
+  if LCap = 0 then
+  begin
+    Result := True;
+    Exit;
+  end;
+  System.SetLength(ANewHits, LCap);
+
+  IB := 0;
+  IA := LAfterI;
+  IW := 0;
+  LN := 0;
+  LLastEnd := 0;
+  while (IB < LBeforeN) or (IA < LOldN) or (IW < LWinN) do
+  begin
+    { 窗口命中：只保留与编辑区间相交者（其余已在旧命中里）。 }
+    while IW < LWinN do
+    begin
+      LStartAbs := AWindowStart + LWinHits[IW].Start;
+      if (LStartAbs + LWinHits[IW].Len > LRescanStart) and
+        (LStartAbs < LRescanEnd) then
+        Break;
+      Inc(IW);
+    end;
+    LBest := High(Integer);
+    LBestSrc := 0;
+    if IB < LBeforeN then
+    begin
+      LBest := AOldHits[IB].Start;
+      LBestSrc := 1;
+    end;
+    if IA < LOldN then
+    begin
+      LCandStart := AOldHits[IA].Start + LDelta;
+      if LCandStart < LBest then
+      begin
+        LBest := LCandStart;
+        LBestSrc := 2;
+      end;
+    end;
+    if IW < LWinN then
+    begin
+      LCandStart := AWindowStart + LWinHits[IW].Start;
+      if LCandStart < LBest then
+      begin
+        LBest := LCandStart;
+        LBestSrc := 3;
+      end;
+    end;
+    if LBestSrc = 1 then
+    begin
+      LCandStart := AOldHits[IB].Start;
+      LCandLen := AOldHits[IB].Len;
+      Inc(IB);
+    end
+    else if LBestSrc = 2 then
+    begin
+      LCandStart := AOldHits[IA].Start + LDelta;
+      LCandLen := AOldHits[IA].Len;
+      Inc(IA);
+    end
+    else
+    begin
+      LCandStart := AWindowStart + LWinHits[IW].Start;
+      LCandLen := LWinHits[IW].Len;
+      Inc(IW);
+    end;
+    if LCandStart < LLastEnd then
+      Continue;                        { 合并后仍保持左到右不重叠 }
+    ANewHits[LN].Start := LCandStart;
+    ANewHits[LN].Len := LCandLen;
+    Inc(LN);
+    LLastEnd := LCandStart + LCandLen;
+  end;
+  System.SetLength(ANewHits, LN);
+  Result := True;
 end;
 
 { 单源匹配（热路径）：查询折叠进栈表 + 首字节快筛 + 命中后整段跳过。

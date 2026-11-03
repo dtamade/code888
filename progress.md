@@ -13811,3 +13811,21 @@
   - 旧的 `CODE888_TUI_EDIT_COMPLETE_SCAN` `grep src tests probes` 零命中。
 - 结论：T2.6 补全索引半边完成；1MiB 冷索引仍有成本，后续以 warm 增量证据收口。
 - 下一步：T2.6-C find span 增量。
+
+## R904 — T2.6-C find span 增量 + T2.6 收口（2026-11-04）
+
+- 时间：开始 2026-11-04 12:10；结束 2026-11-04 14:20（CST）。
+- 目标：find 开启时编辑不再全量重扫；补齐 T2.6 的滚动命中率与补全请求视口证据，收口 T2.6。
+- 改动：
+  - `editor.find`：新增纯函数 `EditorFindApplySpan`——窗口 `[edit−Q, edit_end+Q]` 重匹配、窗口内旧命中全弃、窗口外旧命中按 Δ 平移/保留，左到右不重叠合并；旧命中/窗口命中截断或超上限时返回 False 交调用方全量回退。
+  - `editor.decor`：`FindApplySpan` 切窗口时两侧各留 Q+1 字节上下文（整词边界正确），替换 `AfterEdit` 的全量 `FindRefresh`；`FindRefresh` 仍是回退路径。新增 `FindCacheStats` 诊断口（span 应用/全量刷新计数）。
+  - `editor.complete`：补全请求视口收口——`Collect` 增 `AFromRow/AToRow`，新增 `CODE888_TUI_EDIT_COMPLETE_VIEW_LINES = 512`；`session.editor.CompOpen` 传 caret 行 ±512。
+  - `docs/tui/CONTRACT.md`：同步 `TTuiRowView` 新字段、行缓存不变量、find 增量、补全索引 API 与常量（删除 `SCAN`）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **84/84**（新增 `find span incremental (T2.6)`：命中内插入、文首插入、删除完整命中、跨命中替换、文末追加、整词边界；每步与全量 `FindBegin` 逐项比对，且断言编辑只增 span 计数、全量刷新计数不变）。
+  - `test_rowrender` **19/19**（新增 `scroll token hit rate (T2.6)`：1000 行 × 40 行视口，TokCalls=1000、TokHits=37440 → 97.4% ≥ 95%）。
+  - `test_complete` 25/25、`test_loop` 128/128。
+  - `check-editor-1m.sh --only complete`：1MiB p50 3881µs / p99 4211µs（n=5，gate 7200/7500）PASS。
+  - `check-editor-structure` PASS（801 行 / 41 方法负控）、`check-duplication` rc=0、`check-modules` PASS、`check-core` PASS（164 能力，missing 0）、`docs-check` PASS（`ttest_entries=3481`）。
+- 结论：T2.6 完成。行版本缓存键、滚动命中率、单行失效、补全增量与 find span 增量均有测试证据；262144 全局帽代码零引用（文档仅记录删除事实）。
+- 下一步：T2.7 长行与 tab 停位。

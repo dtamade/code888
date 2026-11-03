@@ -2367,6 +2367,12 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   （余命中轻 tint）/ `ThemeStyleFindCurrent`（当前命中 = `Fg=Bg, Bg=Primary` 反色）；
   命中签名（count / cur / first.start / last.start）一变即整行缓存
   `InvalidateAll`——装饰是行渲染后的叠加，缓存命中不回写缓冲，旧 tint 会残留。
+- **查找增量（T2.6）**：`TEditorDecorBase.FindApplySpan` 在每次编辑跨度后只重扫
+  `[edit−Q, edit_end+Q]`（`Q` = 查询长），切片两侧再留 `Q+1` 字节上下文以保证整词
+  边界判定；`EditorFindApplySpan` 纯函数负责「窗口重匹配 + 窗口内旧命中全弃 + 窗口外
+  旧命中平移/保留」并按左到右不重叠合并。旧命中已截断、窗口内命中截断或结果超
+  `CODE888_TUI_FIND_MAX_HITS` 时返回 False，调用方回退全量 `FindRefresh`（fail-closed）。
+  `FindCacheStats(out span, out full)` 提供诊断计数（编辑后应只增 span）。
 - **粘贴路由单点（R27）**：`evPaste` → `TuiSession.PasteTerminalText`（**改名**：
   原 `PasteToComposer`；loop 只报「终端粘贴」事实，不判去处）——编辑页在场 →
   `TEditorPageCtl.PasteText`（`TEditorFile.PasteAtCaret` 文件域帽拒绝不截断 +
@@ -2868,10 +2874,19 @@ type
     Lang: TLangId; TokGen: Int64;
     TokId: Int64;                                      { token 池行身份（0 = 无身份 → 内容键） }
     CaretByte: Integer;  { CaretByte: -1 = 本行无光标 }
+    ByteFrom, ByteTo, ColFrom, MapCol: Integer;         { E3-T6 视觉段区间/列原点 }
+    Decor: TTuiRowDecor; HitRuns: PTuiSelRun; HitCount, HitCur: Integer;
+    MatchRuns: PTuiSelRun; MatchCount: Integer;
+    Fade: Byte; FadeBg: TColor;                         { P2-169 淡入 }
+    LineVersion: Int64; LineId: QWord; LineVersioned: Boolean;
+      { T2.6 行身份：编辑面 LineVersioned=True 时行键可跳过逐帧整行 FNV；
+        LineId = core 行叶指针，LineVersion = 行叶版本；scrollback 走内容哈希 }
   end;
   TTuiTokensInto = procedure(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
     AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer; out ANeeded: Integer) of object;
-  TTuiRowCounters = record TokCalls, TokHits, RowHits, RowMiss: Int64; end;
+  TTuiRowCounters = record
+    TokCalls, TokHits, RowHits, RowMiss, HashHits, HashMiss: Int64;
+  end;
 
 function TuiSelRunsHash(ARuns: PTuiSelRun; ACount: Integer): QWord;
 function TuiRowInvertStyle(const A: TStyle): TStyle;
@@ -2895,9 +2910,11 @@ end;
 **C. 不变量（W2a 迁移的验收锚）**
 
 - 行缓存键 = 全部渲染输入（内容哈希/长度/选区哈希/光标字节/源域+源标识/语言/语法世代/
-  行身份/基底样式/调色板哈希/行号+原点+宽度+填充位）；键全等且缓冲回读一致才命中——
-  命中不触缓冲、不取 token、不算列映射，故命中可证字节等价。回读抽检列一律按
-  **缓冲绝对列**（`AX + 相对列`）采集与比对。
+  行身份/行版本/基底样式/调色板哈希/行号+原点+宽度+填充位）；键全等且缓冲回读一致才
+  命中——命中不触缓冲、不取 token、不算列映射，故命中可证字节等价。回读抽检列一律按
+  **缓冲绝对列**（`AX + 相对列`）采集与比对。T2.6：`LineVersioned=True` 行的内容
+  哈希按 `(SourceTag, 屏幕行, LineId, LineVersion, Len)` 缓存在 512 槽，稳态零整行
+  FNV；`LineId` 为 core 行叶指针（未编辑行位移不变），单行编辑只使该行换键。
 - 选区优先（与旧 `RenderRow` 同序）：`SelCount > 0` 时走选区反色路径，token 仅供
   无选区行分色；`lgNone` / 零 token 行的选区同样反色（禁被基底直写吞掉）。
 - token 池按**行身份**定集、集内 8 路键查（键含内容哈希/长度/语言/语法世代/源域/
@@ -3200,6 +3217,11 @@ TEditorCompletionKind = (eckKeyword, eckBuffer);
 TEditorCompletionEntry = record Text, Detail: string; Kind: ...; end;
 TEditorCompletionToken = record Active: Boolean; Start, Len: Integer; end;
 
+TCompletionIndex                                     { T2.6 逐行词条目 + 行版本 }
+  Reset(ATag, ALineCount) / NeedsReset / NeedsLine
+  UpdateLine(ARow, AVersion, AText)                  { 仅变更行重扫 }
+  Collect(APrefix, AMax, AFromRow, AToRow, ASkipRow, ASkipStart, ASkipLen, out AEntries)
+EditorCompletionWordsOfLine(AText): TCompletionWordArray
 EditorCompletionTokenAt(AText, ACaret): TEditorCompletionToken
 EditorCompletionScore(ACandidate, APrefix): Integer
 EditorCompletionCollect(AText, APrefix, ACaret, AMax, out AEntries)
@@ -3210,7 +3232,7 @@ EditorSignatureParams(AText, AName): string
 EditorSignatureFormat(AName, AParams, AParamIndex): string
 ```
 
-常量：`CODE888_TUI_EDIT_COMPLETE_MAX = 200`、`CODE888_TUI_EDIT_COMPLETE_SCAN = 262144`。
+常量：`CODE888_TUI_EDIT_COMPLETE_MAX = 200`、`CODE888_TUI_EDIT_COMPLETE_VIEW_LINES = 512`（单次请求视口行半径）。
 
 **C. 不变量**
 
@@ -3220,12 +3242,15 @@ EditorSignatureFormat(AName, AParams, AParamIndex): string
    `8000-Len`；子序列 `200 + 100/命中 + 40 首字符 + 25 词界 + 15 连续(≤3) −
    2/跳跃(≤50)`；前缀长 <2 不做模糊。`ScorePrefixSpan` 是缓冲扫描的只认前缀
    子集，二者对前缀命中给同一分值。
-3. **扫描界**：窗口以 caret 为中心、最多 `262144` 字节，向两侧对齐到行边界后
-   重新钳制；词长 2..64、首字符必须为标识符起始；跳过 caret 正在编辑的那个
-   token；去重集合 4096 槽（半载 2048），表满后按「已见」丢弃。
+3. **扫描界**：T2.6 起无全局字节帽——生产路径 `TCompletionIndex` 按行版本增量
+   维护词条，单次请求只收集 caret 行 ±`CODE888_TUI_EDIT_COMPLETE_VIEW_LINES` 行；
+   兼容入口 `EditorCompletionCollect` 扫完整输入。词长 2..64、首字符必须为标识符
+   起始；跳过 caret 正在编辑的那个 token；去重集合 4096 槽（半载 2048），表满后
+   按「已见」丢弃。
 4. **快照与过滤**：`CompOpen` 建一次源快照（关键字 + 缓冲词）并记 revision；
    输入只在快照内 `EditorCompletionFilter`；前缀变短（退格）或 revision 变化
-   时重扫。候选为空立即关闭弹层。
+   时重扫。`SyncCompletionIndex` 按 `(Gen, TokenRevision)` 校验，内容未变 O(1)
+   返回，否则只对 `LineVersion` 变化的行 `UpdateLine`。候选为空立即关闭弹层。
 5. **接受**：`EditorCompletionApply` 用 `[Start, Start+Len)` 替换，caret 落在插入
    文本末尾；页侧经 `TEditorFile.ApplyText` → core `ReplaceContent`，**单撤销步**。
    只读面 `ApplyText` 拒改并写页脚提示，接受不生效。

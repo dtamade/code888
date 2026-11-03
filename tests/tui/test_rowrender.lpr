@@ -459,6 +459,63 @@ begin
   end;
 end;
 
+procedure TestScrollTokenHitRate;
+const
+  kLines = 1000;
+  kView = 40;
+var
+  Buf: TBuffer;
+  Svc: TRowRenderService;
+  Fake: TFakeTokens;
+  LTexts: array[0..kLines - 1] of AnsiString;
+  LRow: TTuiRowView;
+  LBase: TStyle;
+  LPal: TTuiSyntaxStyleArray;
+  LC: TTuiRowCounters;
+  LTop, LScr, I: Integer;
+  LTotal: Int64;
+begin
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, BW, kView), CELL_EMPTY);
+  Fake := TFakeTokens.Create;
+  Svc := TRowRenderService.Create(@Fake.Into);
+  LBase := BaseStyle;
+  LPal := Palette;
+  try
+    for I := 0 to kLines - 1 do
+      LTexts[I] := 'line ' + IToS(I) + ' value' + IToS(I * 7);
+    { 滚动 1000 行：每帧 40 屏行，39 行 token 复用上一帧，1 行新供词。 }
+    for LTop := 0 to kLines - kView do
+      for LScr := 0 to kView - 1 do
+      begin
+        I := LTop + LScr;
+        LRow := Default(TTuiRowView);
+        LRow.P := PAnsiChar(LTexts[I]);
+        LRow.Len := System.Length(LTexts[I]);
+        LRow.Source := rsEditor;
+        LRow.SourceTag := 11;
+        LRow.Lang := lgPascal;
+        LRow.TokGen := 1;
+        LRow.TokId := Int64(I) + 1;      { 文档行身份：跨屏稳定 }
+        LRow.CaretByte := -1;
+        LRow.LineVersion := 1;
+        LRow.LineId := QWord(PtrUInt(LRow.P));
+        LRow.LineVersioned := True;
+        Svc.RenderLine(Buf, LScr, 0, BW, LRow, LBase, LPal, False);
+      end;
+    LC := Svc.Counters;
+    LTotal := LC.TokHits + LC.TokCalls;
+    CheckEqual(Int64(kLines), LC.TokCalls, 'one token call per document line');
+    CheckEqual(Int64((kLines - kView) * (kView - 1)), LC.TokHits,
+      'scroll reuses previous frame tokens');
+    CheckTrue((LTotal > 0) and (LC.TokHits * 100 >= LTotal * 95),
+      'scroll token hit rate >= 95%');
+  finally
+    Svc.Free;
+    Fake.Free;
+    Buf.Free;
+  end;
+end;
+
 procedure TestServiceZeroAlloc;
 var
   Buf: TBuffer;
@@ -1577,6 +1634,7 @@ begin
   T.Test('column window (E3-T3)', @TestColumnWindow);
   T.Test('service hit invalidate (E3-T3)', @TestServiceHitInvalidate);
   T.Test('line version hash cache (T2.6)', @TestLineVersionHashCache);
+  T.Test('scroll token hit rate (T2.6)', @TestScrollTokenHitRate);
   T.Test('service zero alloc (E3-T3)', @TestServiceZeroAlloc);
   T.Test('tail fill right segment (E3-T3 W2a)', @TestTailFill);
   T.Test('syntax attributes render (E3-T8)', @TestSyntaxAttributesRender);

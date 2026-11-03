@@ -5482,6 +5482,95 @@ begin
 end;
 
 { ── E6-A 片段纯面：第三来源（表）/同前缀排序/Body+caret/边界 ── }
+procedure TestFindSpanIncremental;
+var
+  LEd: TEditorFile;
+  LText: string;
+  LSpan0, LSpan1, LFull0, LFull1: Int64;
+
+  procedure CheckAgainstFull(const AWhat: string; AWhole: Boolean = False);
+  var
+    LInc, LFull: TEditorFindHits;
+    LIncN, LFullN, LI: Integer;
+    LP: PEditorFindHit;
+  begin
+    LIncN := LEd.FindHitCount;
+    LP := LEd.FindHitPtr;
+    System.SetLength(LInc, LIncN);
+    for LI := 0 to LIncN - 1 do
+      LInc[LI] := LP[LI];
+    LFullN := LEd.FindBegin('foo', AWhole);
+    LP := LEd.FindHitPtr;
+    System.SetLength(LFull, LFullN);
+    for LI := 0 to LFullN - 1 do
+      LFull[LI] := LP[LI];
+    CheckEqual(Int64(LFullN), Int64(LIncN), AWhat + ': count');
+    for LI := 0 to LFullN - 1 do
+    begin
+      CheckEqual(Int64(LFull[LI].Start), Int64(LInc[LI].Start),
+        AWhat + ': start');
+      CheckEqual(Int64(LFull[LI].Len), Int64(LInc[LI].Len),
+        AWhat + ': len');
+    end;
+  end;
+
+begin
+  LText := 'foo foo foo'#10'bar foo';
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('find-span.txt', LText, lgNone), 'find span opens');
+    CheckEqual(Int64(4), Int64(LEd.FindBegin('foo', False)), 'initial hits');
+    CheckAgainstFull('initial');
+
+    { 命中内部插入：首命中失效，其余平移；必须走 span 而非全量重扫。 }
+    LEd.FindCacheStats(LSpan0, LFull0);
+    LEd.Editor.MoveTo(2);
+    CheckTrue(LEd.PasteAtCaret('X'), 'insert inside first hit');
+    LEd.FindCacheStats(LSpan1, LFull1);
+    CheckEqual(LSpan0 + 1, LSpan1, 'edit applies span increment');
+    CheckEqual(LFull0, LFull1, 'edit does not full refresh');
+    CheckAgainstFull('insert inside hit');
+
+    { 文首插入：全部命中平移。 }
+    LEd.Editor.MoveTo(0);
+    CheckTrue(LEd.PasteAtCaret('Z'), 'insert before hits');
+    CheckAgainstFull('insert before');
+
+    { 删除一个完整命中：计数减一，后续平移。 }
+    LEd.Editor.MoveTo(6);                 { 当前首个命中起点 }
+    CheckTrue(LEd.SelectToByte(6, 9), 'select first hit');
+    LEd.KeyOp(KeyCodeEvent(kcDelete, []).Key);
+    CheckAgainstFull('delete hit');
+
+    { 跨命中边界替换：单撤销步整文替换跨度。 }
+    LEd.Editor.MoveTo(2);
+    CheckTrue(LEd.SelectToByte(2, 8), 'select across hit');
+    CheckTrue(LEd.PasteAtCaret('QQ'), 'replace across hit');
+    CheckAgainstFull('replace across hit');
+
+    { 文末追加：前段命中不变，新命中入尾部。 }
+    LEd.Editor.MoveTo(LEd.Editor.ByteLen);
+    CheckTrue(LEd.PasteAtCaret(' foo'), 'append new hit');
+    CheckAgainstFull('append hit');
+
+    { 整词：边界随编辑改变时与全量一致。 }
+    CheckTrue(LEd.ApplyText('foo foobar foo', 0), 'whole-word fixture');
+    CheckEqual(Int64(2), Int64(LEd.FindBegin('foo', True)), 'whole initial');
+    LEd.FindCacheStats(LSpan0, LFull0);
+    LEd.Editor.MoveTo(0);
+    CheckTrue(LEd.PasteAtCaret('Z'), 'prepend ident char');
+    LEd.FindCacheStats(LSpan1, LFull1);
+    CheckEqual(LSpan0 + 1, LSpan1, 'whole boundary applies span');
+    CheckEqual(LFull0, LFull1, 'whole boundary no full refresh');
+    CheckAgainstFull('whole prepend', True);
+
+    { 回退到全量：截断/空查询仍可重算。 }
+    CheckEqual(Int64(0), Int64(LEd.FindBegin('', False)), 'empty query clears');
+  finally
+    LEd.Free;
+  end;
+end;
+
 procedure TestCompletionIndexPure;
 var
   Index: TCompletionIndex;
@@ -5502,7 +5591,7 @@ begin
     CheckEqual(Int64(6), Int64(Index.WordTotal), 'indexed word total');
     CheckFalse(Index.NeedsLine(1, 1), 'updated line fresh');
 
-    Index.Collect('far', 0, -1, 0, 0, E);
+    Index.Collect('far', 0, 0, 2, -1, 0, 0, E);
     LFound := False;
     for I := 0 to System.Length(E) - 1 do
       if (E[I].Text = 'FarWord') and (E[I].Kind = eckBuffer) then
@@ -5510,7 +5599,7 @@ begin
     CheckTrue(LFound, 'index collects far line word');
 
     { caret 当前 token 跳过：关键字 procedure 仍可来自静态表。 }
-    Index.Collect('pro', 0, 0, 0, 9, E);
+    Index.Collect('pro', 0, 0, 2, 0, 0, 9, E);
     LCount := 0;
     for I := 0 to System.Length(E) - 1 do
       if E[I].Text = 'procedure' then
@@ -5521,7 +5610,7 @@ begin
     { 行版本更新：旧词移除，新词入索引。 }
     Index.UpdateLine(1, 2, 'OtherWord');
     CheckEqual(Int64(6), Int64(Index.WordTotal), 'replace keeps total');
-    Index.Collect('far', 0, -1, 0, 0, E);
+    Index.Collect('far', 0, 0, 2, -1, 0, 0, E);
     LFound := False;
     for I := 0 to System.Length(E) - 1 do
       if E[I].Text = 'FarWord' then
@@ -5534,12 +5623,29 @@ begin
     FillChar(LText[1], 300000, ' ');
     LText := LText + 'BeyondWord';
     Index.UpdateLine(0, 1, LText);
-    Index.Collect('bey', 0, -1, 0, 0, E);
+    Index.Collect('bey', 0, 0, 0, -1, 0, 0, E);
     LFound := False;
     for I := 0 to System.Length(E) - 1 do
       if E[I].Text = 'BeyondWord' then
         LFound := True;
     CheckTrue(LFound, 'no global byte cap');
+
+    { 单次请求视口：远行默认不扫，caret 行窗口覆盖时可见。 }
+    Index.Reset(10, 3000);
+    Index.UpdateLine(0, 1, 'NearWord');
+    Index.UpdateLine(2500, 1, 'FarEndWord');
+    Index.Collect('far', 0, 0, 512, -1, 0, 0, E);
+    LFound := False;
+    for I := 0 to System.Length(E) - 1 do
+      if E[I].Text = 'FarEndWord' then
+        LFound := True;
+    CheckFalse(LFound, 'far row outside viewport');
+    Index.Collect('far', 0, 2000, 2999, -1, 0, 0, E);
+    LFound := False;
+    for I := 0 to System.Length(E) - 1 do
+      if E[I].Text = 'FarEndWord' then
+        LFound := True;
+    CheckTrue(LFound, 'far row inside viewport');
   finally
     Index.Free;
   end;
@@ -5925,6 +6031,7 @@ begin
   T.Test('editor options render (E4)', @TestEditorOptionsRender);
   T.Test('editor completion pure (E5)', @TestEditorCompletionPure);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
+  T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('editor completion page (E5)', @TestEditorPageCompletion);
   T.Test('editor snippet pure (E6-A)', @TestEditorCompletionSnippetPure);
   T.Test('editor snippet page (E6-A)', @TestEditorPageCompletionSnippet);
