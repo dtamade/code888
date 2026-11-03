@@ -13573,3 +13573,23 @@
 - 清理待确认（按 worktree 纪律不自行删除）：core `core-text-buffer-20261102`（T2.1，已合并）、`core-text-undo-20261103`（T2.2，已合并）、`core-text-marks-20261103`（T2.3，已合并）；app `editor-t21-20261103`（T2.1，已合并）；`core-editor-buffer-spike-20261102` 为 probe 证据建议保留。
 - 结论：T2.10 完成，跨仓消费链（落地 → 检出 → 登记 → 门禁 → 负向门）有文档与证据；T2.4 可开工。
 - 下一步：T2.4 `IInputEditor` 适配新 buffer（additive `LineView`/`LineText`/`LineVersion`/`Version`/`Edit(span)`；旧语义逐条对拍）。
+
+## R895 — 编辑器 P2 T2.4 `IInputEditor` 适配新 buffer（2026-11-03）
+
+- 时间：开始 2026-11-03 05:10（CST）；结束 2026-11-03 09:40（CST）。
+- 目标：把 core `TInputEditor` 的文档/历史换成 T2.1 `TTextBuffer` + T2.2 `TTextUndo`，加 additive 行视图/字节编辑面，旧 `IInputEditor` 消费者零改。
+- core 实现（worktree `nextPas/.worktrees/core-input-editor-buffer-20261103`，分支 `task/core-input-editor-buffer-20261103`，提交 `492521aa58`，已 ff `origin/main`）：
+  - `src/nextpas.core.tui.widget.input_editor.pas`：`FText`/快照栈删除，`FBuffer: TTextBuffer` + `FUndo: TTextUndo` 持有文档与历史；`UNDO_MAX=100` / `UNDO_MAX_BYTES=4MiB` 保留为 patch 文本预算；`SetAutoCoalesce(False)` 保持「一次编辑 = 一步」。
+  - `IInputEditor` additive：`LineView`（借用 `TBufferLineView`，零拷贝）、`LineText`、`LineVersion`、`Version`、`Edit(start, remove, insert)`（先 `SnapEdit` 规整 UTF-8 边界，再走同一漏斗，返回 `TBufferEditSpan`）、`ResetContent`（打开/重载基线：内容替换但不产生撤销步并清空历史）。
+  - 光标/选区恢复：`TTextUndo` 增步级 tag（`SetLastTag`/`LastUndoTag`）与 `StepSerial`（仅新建步时递增，合并/redo/淘汰不增）；适配器把 `(caret, anchor)` 打包进 tag，undo 还原；redo 用 LIFO 光标栈，字节预算淘汰时镜像从底部修剪。
+  - 行/列/字节：行号走 buffer 行索引（O(log n)），列/字素扫描走 `LineView` 的借用指针；`Prev/NextGraphemeByte`、`ByteOffsetAt`、`RowColToByte` 同口径；`Content` 仅保留整篇兼容路径。
+  - 渲染：`RenderContent` 逐行 `LineView`，语法 token 在行体内取指针，选区/查找命中列换算仍用 grapheme 宽度；空行与合成尾行按 buffer 行数绘制。
+  - 跨度：`TEditorEditSpan` 保持旧语义（`RemovedLines` = 旧文本区间 LF 数、`InsertedLines` = 插入串 LF 数）；buffer 的 `RowsRemoved/RowsInserted` 是 touched-row 口径，不直接透传。
+  - 执行期根因（均已修）：`Edit` 的 `Move` 方法名与 RTL `Move` 冲突 → 块搬移走 `bytes.ops.BytesCopy`；`Adjust` 无；`TEditorEditSpan` 初版直接透传 `RowsRemoved/RowsInserted` 导致 splice 合同红 → 恢复旧 LF 计数；`TTextUndo` tag 在合并/淘汰下的可见性用 `StepSerial` 判定，避免深度不变时漏标。
+- core 门测：`test_tui_widget_input_editor` **68/68 pass，heaptrc 0**（新增 `Buffer surface (T2.4)`：LineView/LineText/LineVersion/Version、字节 `Edit` 的 span/undo/redo/no-op、`ResetContent` 零历史、Content=行体+LF）；`test_text_undo` **8/8**（tag/serial：新建步递增、redo 不增、合并保留首 tag、淘汰后最新 tag 仍可读、持久化重置 tag）；`test_text_buffer` 9/9、`test_text_marks` 6/6 复跑绿。
+- app 侧（同一 core 检出上验证）：`src/code888.tui.editor.filestate.pas` 的 `Open` 改用 `ResetContent`（新开/换文件零历史；盘上文变化弃影子后 Ctrl+Z 为 no-op，不再回空文）；`tests/tui/test_editor.lpr` 更新影子撤销断言；patch 货币下 UndoBytes/内存腿改为真实预算断言（大块插入 40×200KiB 触发淘汰、5MB 单笔 patch 保底 1 步、新步淘汰巨块）。
+  - 结果：`test_editor` **79/79**、`test_input` **13/13**、`test_complete` **25/25**、`test_rowrender` **17/17**（均 rc=0）。
+- 文档/注册：`core/docs/text.undo/{README,CONTRACT}.md` 补 tag/serial 与 8 门；`core/docs/tui/widget.md` 增 `input_editor`（T2.4）节；`scripts/core-required-symbols.txt` 登记 `ResetContent`/`LineVersion`（advisory `492521aa58`）。
+- 验证命令/结果：`make check-core` PASS（**158 能力 = 97 units + 61 symbols，missing 0**，检出 `492521aa58` src dirty 0）；`make docs-check` PASS；`sh scripts/check-editor-plan.sh` PASS；`make check-modules` PASS；`git diff --check` 通过。
+- 结论：T2.4 完成，`IInputEditor` 旧方法语义保持，新面可供 T2.5 直接删除 app `FSource` 镜像；undo 预算/内存观测口径切换为 patch 货币并已写入契约。
+- 下一步：T2.5 `filestate` 去镜像与归一单源（与 T3.1 同写者，T2.5 先做）。
