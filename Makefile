@@ -488,7 +488,7 @@ test-parallel:
 	@$(MAKE) --no-print-directory FULL=$(FULL) test TEST_ONLY="$(MOD)"
 check:
 	@sh scripts/full-guard.sh check
-	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication docs-check check-core-negatives
+	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication docs-check check-core-negatives check-editor-structure
 check-full: check
 check-quick:
 	@$(MAKE) --no-print-directory check-modules

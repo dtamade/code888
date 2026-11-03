@@ -13746,6 +13746,7 @@
   - `make check-editor-structure`：PASS（负控 801 行/41 方法均判红；8 单元全绿）。
   - `test_editor` **81/81**、`test_loop` **128/128**、`test_app` **40/40**、`test_input` **13/13**、`test_complete` **25/25**、`test_rowrender` **17/17**。
   - `make check-duplication` PASS；`make check-modules` PASS（edges=2920 registered=2920 dead=0）；`make docs-check` PASS；`make check-core` PASS（164 能力 missing 0）。
+  - `FULL=1 make check` PASS（结构门已接入 G0 聚合：check-modules/check-duplication/docs-check/check-core-negatives/check-editor-structure）。
   - 真编译：`make code888` rc=0、`make editor-probe` rc=0。
   - 首轮回归曾红 3 腿（find 命中重算 2 + 变更标记 1），根因为 `TEditorDecorBase` 未覆写 `AfterEdit` 回灌 `ChangedApplySpan`/`FindRefresh`；补钩子后 81/81 全绿。
 - 结论：T3.1 达标；公共 API 逐字保持，拆分后无循环依赖，结构门常驻。
