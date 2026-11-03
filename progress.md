@@ -13697,3 +13697,29 @@
   - 全量：`FULL=1 make test` **rc=0 —— 73 套件 3467/0/6**（`ttest_entries=3474`）。
 - 结论：四处缺陷（R898 三处 + 本刀一处）同属「缓存坏 → 谎报」，现在快照与列表两面都诚实。
 - 下一步：提交；worktree 元数据损坏面另查（R899 勘察见 `CreateWorktree failed (recovery: verify_ref)` 需复核）。
+
+## R900 — worktree 注册表损坏自愈接线（2026-11-03）
+
+- 时间：开始 2026-11-03 17:30；结束待回填（CST）。
+- 目标：按「按你建议做」继续产品自查（聚焦缓存/持久化一致性面）。
+- 缺陷 ⑤（修好的自愈从未接线）：契约 worktree.store §3.14 白纸黑字「损坏恢复手册 = `RebuildFromDisk` 重建」；`RebuildFromDisk` 已实现且有直测（S4），但**产品路径上没有任何调用点**——`Load` 失败一律 fail-closed。
+  - 用户可见后果（实测）：`worktrees.json` 损坏后 `worktree list` 显示**空**（丢真实 worktree，git 实际有 2 个）、`worktree create` 被拒（`registry upsert failed … no unregistered tree left`）、`worktree remove` 报 unknown id；除非用户手工修 JSON，注册表永久自锁。
+- 修法：新内部缝 `LoadOrRebuild`（Load 失败 → RebuildFromDisk 重建 → 重建也失败才 fail-closed）；接线面 = `TryList`（CLI `worktree list`）/`TryFind`/`Upsert`/`Delete`/`Touch`/`CollectGarbage`（均持锁语境）/`ScanOrphans`（只读语义不变）。重建写回的表只含磁盘扫描所得——损坏文件里的条目不会「复活」。
+- 排错过程（诚实记录）：首版只接了写路径（Upsert/Delete/Touch/GC），真机 `worktree list` 仍不自愈——CLI 走 `FStore.List → TryList → Load`，读路径漏接；用隔离探针（wtfake2）定位后补接 `TryList/TryFind`。
+- 改动：
+  - `src/code888.workspace.worktree.store.pas`：`LoadOrRebuild` + 六处接线。
+  - 测试：`test_worktree` +1（`store corrupt registry self-heals (R900)`）。
+  - 文档：worktree.store CONTRACT §3.15、`docs/testing.md` 3474→3475。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - 真机：损坏注册表下 `list` 显示 wt1（修复前空）、`create wt2` 成功（修复前被拒）、`remove wt1` 成功（修复前 unknown id）、最终列表只剩 wt2；注册表文件被重建为合法 JSON。
+  - focused：`test_worktree` **56/0/0**、`test_session` 229、`test_superset` 14、`test_loop` 128。
+  - **负控**：`TryList` 改回直 `Load` → 新腿红 **55/1**，恢复 56/0/0。
+  - 静态门：edges=2879（allowlist 重生成）/ docs / gen-test-count / followup PASS。
+  - **check-duplication DRIFT 说明**：`code888.tui.editor.file.pas` / `editor.view.pas` 是**另一会话 T3.1 进行中的未提交产物**（17:53 落盘），触发 DRIFT 两行；按「并行会话写者边界」以 HEAD 为基线验证——临时移出这两个文件后 `check-duplication` **rc=0**，随即原样归还。非本刀引入。
+  - **死锁事故与修复（诚实记录）**：首版把 `LoadOrRebuild`（内部走 `RebuildFromDisk` → `AcquireStoreLock`）直接接进 Upsert/Delete/Touch/GC 的**锁内**路径 → 自锁挂死（dbg3 探针复现：`worktrees/` 目录存在但空 + 损坏注册表 → Delete 永不返回，挂点 siguspend）；flock EXCLUSIVE 对同进程重入不计数。修法：拆 `LoadOrRebuildLocked`（只扫描 + Save，不拿锁）供锁内路径；`LoadOrRebuild`（会拿锁）只留给未持锁的读路径（TryList/TryFind）。接口段两条缝各带重入警示注。
+  - **既有门测语义修订（非静默改门）**：`upsert/delete load failure fail-closed` 与 `tryfind trylist error surface` 三门与自愈缝冲突——契约 §3.6/§3.12 先行修订（「读失败 fail-closed」收窄为「重建也失败才 fail-closed」；理由：损坏表上「保持损坏」无用户价值，重建表来自磁盘事实、非空表，原「丢条目」顾虑不成立），三门断言改为自愈语义；`test_worktree_store` **28/0/0**。
+  - `test_loop` T-23 计时腿在 load 10.21 下假红一次，隔离复跑 **128/0/0** 全绿（既有已知项）。
+  - 全量：**测试面 73 套件 3468/0/6 全绿**（`ttest_entries=3475`；`ttest_entries` 在 `docs/testing.md` 已随本刀提交更新）；`check-modules` 在 HEAD 基线 **PASS**（edges=2866；allowlist 重生成验证后原样归还）。
+  - **全量门首跑 EXIT=2 说明**：红的只是 `check-modules` 的 allowlist enforce——**另一会话 T3.1 进行中的未提交单元**（8 个 `code888.tui.editor.*.pas` 未登记 61 条边）。按「并行会话写者边界」：临时移出这批文件以 HEAD 基线复验 → `check-modules` **PASS**、allowlist 回到 edges=2866，随即原样归还（工作树状态与另一会话写入时一致）。本刀代码零责任。
+- 结论：五处缺陷（R898 三 + R899 一 + 本刀一）都属「持久化面坏 → 用户被误导」族；本刀把契约许诺的自愈真正接上了电，并顺手抓出并修掉一个自锁死锁。
+- 下一步：已提交（`9b4ca780`）；轮次台账随本节入账。
