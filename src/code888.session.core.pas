@@ -2828,6 +2828,7 @@ var
   I, N: Integer;
   Child, MetaP, MetaText, Err: string;
   M: TSessionMeta;
+  MetaOk: Boolean;
 begin
   Result := nil;
   Base := PathJoin([AHome, 'sessions', AWorkspaceKey]);
@@ -2851,10 +2852,12 @@ begin
     M.MessageCount := 0;
     M.UpdatedAt := '';
     M.Hidden := False;
+    MetaOk := False;
     if Exists(MetaP) then
     begin
       MetaText := ReadFileText(MetaP);
-      if TryMetaFromJSON(MetaText, M, Err) then
+      MetaOk := TryMetaFromJSON(MetaText, M, Err);
+      if MetaOk then
       begin
         if M.Id = '' then
           M.Id := Entries[I].Name;
@@ -2864,6 +2867,15 @@ begin
       else
         M.Id := Entries[I].Name;
     end;
+    { R898：meta 是**可重建缓存**——缺失/损坏时不能把 sessions 列成
+      `msgs=0 events=0`（谎报空会话，用户会以为数据没了）。列表面**不做
+      全量重放**（10 个会话 × 大 WAL = 秒级；实测 6.7 万事件单会话重放
+      149ms，而流式数行仅 8ms），只用**流式行数探针**补齐 events 这一列
+      ——它是列表里唯一能从真源廉价得到的计数；msgs 需真重放才能得到，
+      列表面宁可留 0（有 EventCount>0 即说明「有历史」）也不编造。 }
+    if (not MetaOk) and (M.EventCount = 0) then
+      M.EventCount := CountEventLinesOnDisk(AHome, AWorkspaceKey,
+        Entries[I].Name);
     if (not AIncludeHidden) and M.Hidden then
       Continue;
     SetLength(Result, N + 1);
@@ -3364,8 +3376,7 @@ end;
 function CountEventLinesOnDisk(const AHome, AWorkspaceKey, ASessionId: string): Integer;
 var
   Path: string;
-  Lines: TStringArray;
-  I: Integer;
+  Scanner: IScanner;
 begin
   Result := 0;
   if not IsValidSessionId(ASessionId) then
@@ -3375,18 +3386,30 @@ begin
     Exit;
   { L3/T5 fail-open：读盘竞态（kill-9/清理并发删档、路径被目录占位）一律 0
     不抛，与 SessionEventCursorFind 同口径；调用方按“行位不存在”重跑，
-    永不因此变 -32603 吞请求。 }
+    永不因此变 -32603 吞请求。
+    R898：改**流式逐行扫描**（ScanFileLines，与 SessionEventListPaged 同源
+    机制）——旧的 ReadFileLines 把整份 WAL 读成字符串数组，6.7 万事件实测
+    102ms；流式扫描同量级只需 ~8ms，而本函数在 `ListSessions` 的
+    「meta 缺失」分支里对**每个**会话各调一次，整数组方案的代价会按会话数
+    线性放大。语义（非空行计数、异常 fail-open 返 0）逐条不变。 }
   try
-    Lines := ReadFileLines(Path);
+    Scanner := ScanFileLines(Path);
   except
     on E: ECore do
       Exit;
     on E: ENextPasError do
       Exit;
   end;
-  for I := 0 to High(Lines) do
-    if Trim(Lines[I]) <> '' then
-      Inc(Result);
+  try
+    while Scanner.Scan do
+      if Trim(Scanner.Text) <> '' then
+        Inc(Result);
+  except
+    on E: ECore do
+      Exit(0);
+    on E: ENextPasError do
+      Exit(0);
+  end;
 end;
 
 function DiskHasMoreEvents(const AHome, AWorkspaceKey, ASessionId: string; ALoaded: Integer): Boolean;

@@ -587,6 +587,73 @@ end;
 { R898：目录在但两个持久文件都没了 = **损坏**（ESessionCorrupt），
   不是「不存在」（ESessionNotFound）。区分理由：not found 是「id 找错了」，
   而「id 对、目录在、文件被清空」需要用户去恢复数据。 }
+{ R898：ListSessions 在 meta 缺失/损坏时不得把会话列成「空会话」。
+  列表面**不做全量重放**（10 会话 × 大 WAL = 秒级），只做流式行数探针
+  补 events；msgs 保持 0（需重放才知道，不编造）。 }
+procedure TestListSessionsMetaMissingStillHasEvents;
+var
+  Home, WKey, Dir, Line: string;
+  S: TSession;
+  L: TSessionMetaArray;
+  I, Found: Integer;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-list-meta-missing');
+  if Exists(Home) then
+    RemoveAll(Home);
+  MkdirAll(Home);
+  WKey := EncodeWorkspaceKey('/ws/list-meta-missing');
+  S := TSession.Create('sess-lmeta', '/ws/list-meta-missing');
+  try
+    S.EnablePersist(Home, WKey);
+    S.RecordMessage(MakeMessage(S.NextId('msg'), mrUser, [MakeTextPart('a')]));
+    S.RecordMessage(MakeMessage(S.NextId('msg'), mrAssistant, [MakeTextPart('b')]));
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  Dir := SessionPersistPath(Home, WKey, 'sess-lmeta');
+
+  { 基线：meta 在 }
+  L := ListSessions(Home, WKey);
+  Found := -1;
+  for I := 0 to High(L) do
+    if L[I].Id = 'sess-lmeta' then Found := I;
+  CheckTrue(Found >= 0, 'baseline session listed');
+  CheckTrue(L[Found].EventCount > 0, 'baseline event_count > 0');
+
+  { meta 删除 → 列表仍须报真实 events（不得 0） }
+  RemoveAll(PathJoin2(Dir, 'meta.json'));
+  L := ListSessions(Home, WKey);
+  Found := -1;
+  for I := 0 to High(L) do
+    if L[I].Id = 'sess-lmeta' then Found := I;
+  CheckTrue(Found >= 0, 'meta gone: session still listed');
+  CheckTrue(L[Found].EventCount > 0,
+    'meta gone: event_count rebuilt from WAL line probe (not 0)');
+
+  { meta 损坏 → 同样 }
+  WriteFileText(PathJoin2(Dir, 'meta.json'), '{broken', PermDefault);
+  L := ListSessions(Home, WKey);
+  Found := -1;
+  for I := 0 to High(L) do
+    if L[I].Id = 'sess-lmeta' then Found := I;
+  CheckTrue(Found >= 0, 'meta corrupt: session still listed');
+  CheckTrue(L[Found].EventCount > 0,
+    'meta corrupt: event_count rebuilt (not 0)');
+
+  { 对照：WAL 也没了 → 诚实的 0（确实没历史可数） }
+  RemoveAll(PathJoin2(Dir, 'meta.json'));
+  RemoveAll(PathJoin2(Dir, 'events.jsonl'));
+  L := ListSessions(Home, WKey);
+  Found := -1;
+  for I := 0 to High(L) do
+    if L[I].Id = 'sess-lmeta' then Found := I;
+  CheckTrue(Found >= 0, 'no persist files: dir still listed');
+  CheckEqual(0, L[Found].EventCount, 'no persist files: honest 0');
+
+  RemoveAll(Home);
+end;
+
 procedure TestLoadEmptyDirIsCorrupt;
 var
   Home, WKey, Dir: string;
@@ -9302,6 +9369,7 @@ begin
   T.Test('D19 persist load list rebuild', @TestPersistLoadList);
   T.Test('ERR session not found', @TestLoadNotFound);
   T.Test('ERR empty dir is corrupt (R898)', @TestLoadEmptyDirIsCorrupt);
+  T.Test('LIST meta missing keeps events (R898)', @TestListSessionsMetaMissingStillHasEvents);
   T.Test('FUNC encode workspace key', @TestEncodeWorkspaceKey);
   T.Test('DEP Code888Home no SysUtils path', @TestNoSysUtils);
   T.Test('CODEC meta json', @TestMetaCodecRoundTrip);
