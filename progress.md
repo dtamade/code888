@@ -13765,6 +13765,48 @@
   - `test_editor` **82/82**（新增 `wrap cache line version (T2.6)`：行 0 插入后行 500 命中、行 500 编辑只 miss 该行）。
   - `test_rowrender` **18/18**（新增 `line version hash cache (T2.6)`：10 行稳态 10 hash hit；单行编辑后 RowMiss/HashMiss 各 +1，其余 9 行仍命中；非版本化行每帧 HashMiss）。
   - `test_render` 35/35、`test_scrollback` 46/46、`test_loop` 128/128。
-  - `check-editor-structure` PASS（负控生效）、`check-duplication` PASS、`check-modules` PASS、`docs-check` PASS（`ttest_entries=3477`）。
+  - `check-editor-structure` PASS（负控生效）、`check-duplication` PASS、`check-modules` PASS、`docs-check` PASS（`ttest_entries=3478`）。
 - 结论：T2.6 缓存键半边完成；全量 page-frame 未退化（`editor-sample --type` p50 525µs / p99 636µs）。
 - 下一步：T2.6-B 补全索引（按行版本增量、取消 262144 全局帽）。
+
+## R901 — 读路径零写盘 + 失败路径保 meta（2026-11-04）
+
+- 时间：开始 2026-11-03 23:00；结束待回填（CST）。
+- 目标：按「继续」继续产品自查（持久化面扫尾：config 损坏 / checkpoint / replayindex / presence / 事件 WAL 各形态）。
+- 勘察面（多数无缺陷，诚实记录）：
+  - `config.toml` 损坏/半截 → rc=3 带行列定位，显式 fail 与契约一致（发现层 warn-skip 是已登记 defer，非本刀范围）。
+  - `checkpoints.json` / `fts.json` / 单 checkpoint `meta.json` 损坏 → 全部自愈或 fail-soft，D19 doctrine 落实。
+  - `events.idx` 旁车：损坏即 stale 丢弃 + 全量重建，语义正确。
+  - `presence.json` 损坏 → 空注册读侧自愈。
+  - `workflow list` 损坏 spec → 逐文件显错行，rc=0 诚实。
+  - 事件 WAL 尾部半行（torn tail）→ 正确愈合截断；中间坏行 → fail-closed ESessionCorrupt（rc=2，正确）。
+- **缺陷 ⑥（读污染最近序）**：任何只读命令（`session state`/`export`/`-c` 干跑）都把 `meta.updated_at` 刷成「现在」→ 列表按 updated_at 降序被污染 → **读一眼老会话就把它顶成「最近」，`-c` 随后续错会话**。实测：建 sessA→sessB，只读 sessA，`-c` 续到 sessA 而非真最近的 sessB。
+- **缺陷 ⑦（失败路径毁数据）**：WAL 损坏时 `session state` 报错退出 2 的同时把 `meta.json` 的 `event_count/message_count/provider_name/last_user_text/rounds/title` 全清成 0/空——读一次坏会话，元数据就没了。
+- 同源根因：`TSession.Destroy` 无条件 `FlushPersist`（= `FlushPendingOutside(True)` 强制快照 meta）。LoadSession 异常分支 `Loaded.Free` 在半初始化对象上刷盘（非派生字段全为构造缺省），把好 meta 覆写成空表。
+- 修法：新私有缝 `HasUnsavedPersistence`（待写行非空 / meta 脏位 / 未 sync 字节三者任一）；析构仅在真有未落盘工作时才 Flush，全无则零 IO。写路径零变（脏位照置、析构照常兜底刷盘）。
+- 改动：
+  - `src/code888.session.core.pas`：`HasUnsavedPersistence` + `Destroy` 守卫。
+  - 测试：`test_session` +1（`read-only no write + failed load keeps meta (R901)`：Load+Free 后 meta 逐字节不变 + 坏 WAL 抛错后 meta 逐字节不变 + title/provider 存活）。
+  - 文档：session CONTRACT（R901 条）、cli CONTRACT §5.23、`docs/testing.md` 3475→3478（全量数字以 gen-test-count 为准）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - 真机三验：① 纯读 meta md5 不变；② 读老会话后 `-c` 仍选真最近会话；③ 损坏会话读取后 meta 计数/provider/last_user_text 全保留。
+  - focused：`test_session` **230/0/0**、`test_superset` 14、`test_loop` 128、`test_worktree` 56。
+  - **负控**：析构改回无条件 `FlushPersist` → 新腿红 **229/1**，恢复 230/0/0。
+  - 静态门：check-modules PASS / check-duplication rc=0 / docs-check / gen-test-count / check-followup PASS。
+  - 全量：待回填。
+- 结论：六七两缺陷与 R898-R900 同属「持久化面」族，但根因不同——不是缓存坏，而是**读路径有写副作用**。「只读操作必须零写」是 session 层此前缺失的不变量，本刀立住并钉死。
+- 下一步：全量回填后提交。
+
+## R903 — T2.6-B 补全索引（2026-11-04）
+
+- 时间：开始 2026-11-04 10:40；结束 2026-11-04 12:00（CST）。
+- 目标：补全候选从「caret 附近 262144 字节窗口」改为全文按行版本增量索引，取消全局字节帽。
+- 改动：
+  - `editor.complete`：新增 `TCompletionIndex`（`FVersions` + 逐行 `TCompletionWordArray` + `FWordTotal`；`Reset/NeedsReset/NeedsLine/UpdateLine/Collect`）；新增 `EditorCompletionWordsOfLine`（整行词条提取，行内 CI 去重）与 `AppendStaticCands`/`ScoreWordPrefix` 单源辅助；删除 `CODE888_TUI_EDIT_COMPLETE_SCAN`，兼容入口 `EditorCompletionCollect` 改为扫完整篇。
+  - `session.editor`：`CompOpen` 改为 `SyncCompletionIndex` + `FCompIndex.Collect`；索引按 `(FEd.Gen, TokenRevision)` 校验，内容未变 O(1) 返回；只对 LineVersion 变化的行调用 `LineText` 重扫。新增 `FCompIndex/FCompIndexRev` 字段（构造/析构配对）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **83/83**（新增 `completion index (T2.6)`：行版本增量、旧词移除、caret token 跳过、300KB 行尾词可见）。
+  - `test_complete` 25/25；页面补全既有腿（自动开/过滤/接受/片段/参数提示）全绿。
+  - 旧的 `CODE888_TUI_EDIT_COMPLETE_SCAN` `grep src tests probes` 零命中。
+- 结论：T2.6 补全索引半边完成；1MiB 冷索引仍有成本，后续以 warm 增量证据收口。
+- 下一步：T2.6-C find span 增量。

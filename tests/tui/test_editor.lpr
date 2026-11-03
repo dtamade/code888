@@ -5482,6 +5482,69 @@ begin
 end;
 
 { ── E6-A 片段纯面：第三来源（表）/同前缀排序/Body+caret/边界 ── }
+procedure TestCompletionIndexPure;
+var
+  Index: TCompletionIndex;
+  E: TEditorCompletionEntryArray;
+  LText: string;
+  I, LCount: Integer;
+  LFound: Boolean;
+begin
+  Index := TCompletionIndex.Create;
+  try
+    Index.Reset(7, 3);
+    CheckFalse(Index.NeedsReset(7, 3), 'same tag/count no reset');
+    CheckTrue(Index.NeedsReset(8, 3), 'tag change resets');
+    CheckTrue(Index.NeedsLine(0, 0), 'fresh line stale');
+    Index.UpdateLine(0, 1, 'procedure Foo;');
+    Index.UpdateLine(1, 1, 'FarWord');
+    Index.UpdateLine(2, 1, 'the quick brown');
+    CheckEqual(Int64(6), Int64(Index.WordTotal), 'indexed word total');
+    CheckFalse(Index.NeedsLine(1, 1), 'updated line fresh');
+
+    Index.Collect('far', 0, -1, 0, 0, E);
+    LFound := False;
+    for I := 0 to System.Length(E) - 1 do
+      if (E[I].Text = 'FarWord') and (E[I].Kind = eckBuffer) then
+        LFound := True;
+    CheckTrue(LFound, 'index collects far line word');
+
+    { caret 当前 token 跳过：关键字 procedure 仍可来自静态表。 }
+    Index.Collect('pro', 0, 0, 0, 9, E);
+    LCount := 0;
+    for I := 0 to System.Length(E) - 1 do
+      if E[I].Text = 'procedure' then
+        Inc(LCount);
+    CheckEqual(Int64(1), Int64(LCount), 'current token skipped once');
+    CheckTrue(E[0].Kind = eckKeyword, 'keyword remains static source');
+
+    { 行版本更新：旧词移除，新词入索引。 }
+    Index.UpdateLine(1, 2, 'OtherWord');
+    CheckEqual(Int64(6), Int64(Index.WordTotal), 'replace keeps total');
+    Index.Collect('far', 0, -1, 0, 0, E);
+    LFound := False;
+    for I := 0 to System.Length(E) - 1 do
+      if E[I].Text = 'FarWord' then
+        LFound := True;
+    CheckFalse(LFound, 'removed word leaves index');
+
+    { 无全局字节帽：300KB 行尾词仍可见（旧 262144 窗口会漏）。 }
+    Index.Reset(9, 1);
+    System.SetLength(LText, 300000);
+    FillChar(LText[1], 300000, ' ');
+    LText := LText + 'BeyondWord';
+    Index.UpdateLine(0, 1, LText);
+    Index.Collect('bey', 0, -1, 0, 0, E);
+    LFound := False;
+    for I := 0 to System.Length(E) - 1 do
+      if E[I].Text = 'BeyondWord' then
+        LFound := True;
+    CheckTrue(LFound, 'no global byte cap');
+  finally
+    Index.Free;
+  end;
+end;
+
 procedure TestEditorCompletionSnippetPure;
 var
   E: TEditorCompletionEntryArray;
@@ -5861,6 +5924,7 @@ begin
   T.Test('editor gutter options (E4)', @TestEditorGutterOptions);
   T.Test('editor options render (E4)', @TestEditorOptionsRender);
   T.Test('editor completion pure (E5)', @TestEditorCompletionPure);
+  T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('editor completion page (E5)', @TestEditorPageCompletion);
   T.Test('editor snippet pure (E6-A)', @TestEditorCompletionSnippetPure);
   T.Test('editor snippet page (E6-A)', @TestEditorPageCompletionSnippet);

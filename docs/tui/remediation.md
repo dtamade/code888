@@ -1165,6 +1165,15 @@ end;
 > `check-editor-structure`/`check-duplication`/`check-modules`/`docs-check`
 > PASS。余项：补全索引与 find span 增量（T2.6-B/C）。
 
+> **T2.6-B 落地（2026-11-04，R903）**：新增 `TCompletionIndex`（逐行词条 +
+> 行版本）：调用方只在 `IInputEditor.LineVersion` 变化时重扫该行，请求期按
+> 全文件词条收集候选；`CODE888_TUI_EDIT_COMPLETE_SCAN`（262144 字节全局帽）
+> 已删除，旧 `EditorCompletionCollect` 兼容入口也改为扫完整篇。索引按
+> `(FEd.Gen, TokenRevision)` 双层校验：内容未变时 `SyncCompletionIndex`
+> O(1) 返回。证据：`test_editor` 83/83（新增 completion index 腿：行版本
+> 增量、旧词移除、caret token 跳过、300KB 行尾词可见），页面补全既有腿
+> 全绿。余项：find span 增量（T2.6-C）。
+
 #### T2.6 失效粒度、缓存键与补全索引（4d）
 
 - **问题**：全局 `FTokRevision` 使包裹缓存全失效；行缓存按屏幕行取模且键含坐标，滚动即 miss；每帧整行 FNV；find 开时全量重算；补全扫描固定 262144 字节帽（`editor.complete.pas:32`），大文件后半段标识符不可见。

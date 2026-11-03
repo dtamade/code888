@@ -28,8 +28,6 @@ uses
 const
   { 单次补全候选上限（弹层滚动与排序成本封顶）。 }
   CODE888_TUI_EDIT_COMPLETE_MAX = 200;
-  { 候选扫描窗（字节）：以 caret 为中心，向行边界对齐；大文件不整篇扫。 }
-  CODE888_TUI_EDIT_COMPLETE_SCAN = 262144;
   { 参数提示回看窗（字节）：只在 caret 附近找未闭合 '('，不整篇回扫。 }
   CODE888_TUI_EDIT_SIGNATURE_BACK = 4096;
   { 参数提示声明列表显示上限（显示宽另由页脚 ClipToWidth 截断）。 }
@@ -57,6 +55,37 @@ type
     Len: Integer;
   end;
 
+  { 索引内单行词条：Start = 行内 0-based 字节偏移（跳过 caret 当前 token 用）。 }
+  TCompletionWord = record
+    Text: string;
+    Start: Integer;
+  end;
+  TCompletionWordArray = array of TCompletionWord;
+
+  { T2.6 补全索引：逐行存词条 + 行版本。调用方只在行版本变化时重扫该行，
+    请求期按全文件词条收集候选，不再有 262144 全文字节帽。 }
+  TCompletionIndex = class
+  private
+    FTag: Int64;
+    FVersions: array of Int64;
+    FLines: array of TCompletionWordArray;
+    FWordTotal: Integer;
+  public
+    procedure Reset(ATag: Int64; ALineCount: Integer);
+    function NeedsReset(ATag: Int64; ALineCount: Integer): Boolean;
+    function NeedsLine(ARow: Integer; AVersion: Int64): Boolean;
+    procedure UpdateLine(ARow: Integer; AVersion: Int64;
+      const AText: string);
+    procedure Collect(const APrefix: string; AMax: Integer;
+      ASkipRow, ASkipStart, ASkipLen: Integer;
+      out AEntries: TEditorCompletionEntryArray);
+    property WordTotal: Integer read FWordTotal;
+  end;
+
+{ 整行标识符词条（行内唯一、大小写不敏感去重；长度 2..64、首字符为
+  标识符起始）。按出现顺序返回，Start = 行内 0-based 字节偏移。 }
+function EditorCompletionWordsOfLine(const AText: string): TCompletionWordArray;
+
 { ASCII 标识符字节（Pascal 标识符面；非 ASCII 字节视为分隔符）。 }
 function EditorIdentChar(ACh: AnsiChar): Boolean; inline;
 
@@ -68,9 +97,10 @@ function EditorCompletionTokenAt(const AText: string;
   长度 ≥2 的子序列模糊匹配；不匹配 = -1。分数只用于排序，无持久语义。 }
 function EditorCompletionScore(const ACandidate, APrefix: string): Integer;
 
-{ 收集候选（关键字 + 缓冲区词 + 片段）：只扫 caret 附近 ≤SCAN 字节并向行边界
-  对齐；同一标识符大小写不敏感去重；结果为评分降序、关键字优先、片段次之、
-  缓冲词最后，短标签优先、字典序，最多 AMax 条（≤0 用缺省上限）。 }
+{ 收集候选（关键字 + 缓冲区词 + 片段）：扫描完整输入（T2.6 起无全局字节帽；
+  编辑页生产路径走 `TCompletionIndex`，不复制全文）；同一标识符大小写不敏感
+  去重；结果为评分降序、关键字优先、片段次之、缓冲词最后，短标签优先、
+  字典序，最多 AMax 条（≤0 用缺省上限）。 }
 procedure EditorCompletionCollect(const AText, APrefix: string; ACaret,
   AMax: Integer; out AEntries: TEditorCompletionEntryArray);
 
@@ -513,6 +543,178 @@ begin
     AEntries[LI] := A[LI].Entry;
 end;
 
+{ 整行词条提取：最大标识符 run，首字符须为标识符起始；长度 2..64；
+  行内大小写不敏感去重。表满（>32768 唯一词）后只保已收词，仍扫完整行。 }
+function EditorCompletionWordsOfLine(const AText: string): TCompletionWordArray;
+var
+  LSet: TWordSet;
+  LSetSize, LI, LN, LStart, LRun: Integer;
+  LPC: PAnsiChar;
+begin
+  Result := nil;
+  LN := System.Length(AText);
+  if LN < 2 then
+    Exit;
+  LSetSize := 64;
+  while LSetSize < ((LN div 6) + 16) * 2 do
+    LSetSize := LSetSize * 2;
+  if LSetSize > 65536 then
+    LSetSize := 65536;
+  WordSetInit(LSet, LSetSize);
+  LPC := PAnsiChar(AText);
+  LI := 0;
+  while LI < LN do
+  begin
+    while (LI < LN) and (not GIdentChar[Byte(LPC[LI])]) do
+      Inc(LI);
+    LStart := LI;
+    while (LI < LN) and GIdentChar[Byte(LPC[LI])] do
+      Inc(LI);
+    LRun := LI - LStart;
+    if (LRun >= 2) and (LRun <= 64) and
+      GIdentStart[Byte(LPC[LStart])] then
+      if WordSetAddSpan(LSet, AText, LStart + 1, LRun) then
+      begin
+        System.SetLength(Result, System.Length(Result) + 1);
+        Result[System.Length(Result) - 1].Text :=
+          System.Copy(AText, LStart + 1, LRun);
+        Result[System.Length(Result) - 1].Start := LStart;
+      end;
+  end;
+end;
+
+{ 关键字 + 片段（评分/排序与原收集器同一单源）。 }
+procedure AppendStaticCands(const APrefix: string; var A: TCandArray;
+  var AN: Integer);
+var
+  LI, LScore: Integer;
+begin
+  for LI := 0 to kKeywordN - 1 do
+  begin
+    LScore := EditorCompletionScore(kKeywords[LI], APrefix);
+    if LScore >= 0 then
+      AppendCand(A, AN, kKeywords[LI], 'kw', eckKeyword, LScore);
+  end;
+  for LI := 0 to kSnippetN - 1 do
+  begin
+    LScore := EditorCompletionScore(kSnippetLabels[LI], APrefix);
+    if LScore >= 0 then
+    begin
+      AppendCand(A, AN, kSnippetLabels[LI], 'snip', eckSnippet, LScore);
+      A[AN - 1].Entry.Body := kSnippetBodies[LI];
+      A[AN - 1].Entry.CaretOffset := kSnippetCarets[LI];
+    end;
+  end;
+end;
+
+{ 缓冲词前缀分（与 ScorePrefixSpan 同口径，字符串面）：精确大小写优先，
+  其次 ASCII 折叠；不做子序列模糊。 }
+function ScoreWordPrefix(const AWord, APrefix: string): Integer;
+var
+  LI, LPrefixLen: Integer;
+begin
+  LPrefixLen := System.Length(APrefix);
+  if LPrefixLen = 0 then
+    Exit(0);
+  if System.Length(AWord) < LPrefixLen then
+    Exit(-1);
+  LI := 1;
+  while (LI <= LPrefixLen) and (AWord[LI] = APrefix[LI]) do
+    Inc(LI);
+  if LI > LPrefixLen then
+    Exit(10000 - System.Length(AWord));
+  LI := 1;
+  while (LI <= LPrefixLen) and
+    (GLowerByte[Byte(AWord[LI])] = GLowerByte[Byte(APrefix[LI])]) do
+    Inc(LI);
+  if LI > LPrefixLen then
+    Exit(8000 - System.Length(AWord));
+  Result := -1;
+end;
+
+procedure TCompletionIndex.Reset(ATag: Int64; ALineCount: Integer);
+var
+  LI: Integer;
+begin
+  FTag := ATag;
+  FWordTotal := 0;
+  System.SetLength(FVersions, ALineCount);
+  System.SetLength(FLines, ALineCount);
+  for LI := 0 to ALineCount - 1 do
+  begin
+    FVersions[LI] := -1;
+    FLines[LI] := nil;
+  end;
+end;
+
+function TCompletionIndex.NeedsReset(ATag: Int64; ALineCount: Integer): Boolean;
+begin
+  Result := (FTag <> ATag) or (System.Length(FVersions) <> ALineCount);
+end;
+
+function TCompletionIndex.NeedsLine(ARow: Integer; AVersion: Int64): Boolean;
+begin
+  Result := (ARow < 0) or (ARow >= System.Length(FVersions)) or
+    (FVersions[ARow] <> AVersion);
+end;
+
+procedure TCompletionIndex.UpdateLine(ARow: Integer; AVersion: Int64;
+  const AText: string);
+var
+  LWords: TCompletionWordArray;
+begin
+  if (ARow < 0) or (ARow >= System.Length(FVersions)) then
+    Exit;
+  Dec(FWordTotal, System.Length(FLines[ARow]));
+  LWords := EditorCompletionWordsOfLine(AText);
+  FLines[ARow] := LWords;
+  FVersions[ARow] := AVersion;
+  Inc(FWordTotal, System.Length(LWords));
+end;
+
+procedure TCompletionIndex.Collect(const APrefix: string; AMax: Integer;
+  ASkipRow, ASkipStart, ASkipLen: Integer;
+  out AEntries: TEditorCompletionEntryArray);
+var
+  LCand: TCandArray;
+  LN, LI, LJ, LSetSize, LScore, LPrefixLen, LFirstLower: Integer;
+  LSet: TWordSet;
+  LWord: TCompletionWord;
+begin
+  LCand := nil;
+  LN := 0;
+  AppendStaticCands(APrefix, LCand, LN);
+  LSetSize := 4096;
+  while LSetSize < ((FWordTotal + 128) * 2) do
+    LSetSize := LSetSize * 2;
+  if LSetSize > (1 shl 20) then
+    LSetSize := 1 shl 20;
+  WordSetInit(LSet, LSetSize);
+  for LI := 0 to kKeywordN - 1 do
+    WordSetAdd(LSet, kKeywords[LI]);
+  LPrefixLen := System.Length(APrefix);
+  if LPrefixLen > 0 then
+    LFirstLower := GLowerByte[Byte(APrefix[1])]
+  else
+    LFirstLower := -1;
+  for LI := 0 to System.Length(FLines) - 1 do
+    for LJ := 0 to System.Length(FLines[LI]) - 1 do
+    begin
+      LWord := FLines[LI][LJ];
+      if (ASkipLen > 0) and (LI = ASkipRow) and
+        (LWord.Start = ASkipStart) then
+        Continue;
+      if (LPrefixLen > 0) and
+        ((System.Length(LWord.Text) < LPrefixLen) or
+         (GLowerByte[Byte(LWord.Text[1])] <> LFirstLower)) then
+        Continue;
+      LScore := ScoreWordPrefix(LWord.Text, APrefix);
+      if (LScore >= 0) and WordSetAdd(LSet, LWord.Text) then
+        AppendCand(LCand, LN, LWord.Text, 'buf', eckBuffer, LScore);
+    end;
+  FinishCands(LCand, LN, AMax, AEntries);
+end;
+
 function EditorCompletionTokenAt(const AText: string;
   ACaret: Integer): TEditorCompletionToken;
 var
@@ -553,23 +755,7 @@ begin
     LFirstLower := GLowerByte[Byte(APrefix[1])]
   else
     LFirstLower := -1;
-  for LI := 0 to kKeywordN - 1 do
-  begin
-    LScore := EditorCompletionScore(kKeywords[LI], APrefix);
-    if LScore >= 0 then
-      AppendCand(LCand, LN, kKeywords[LI], 'kw', eckKeyword, LScore);
-  end;
-  { E6-A：片段标签参与同一评分/排序；Body 只在接受时使用。 }
-  for LI := 0 to kSnippetN - 1 do
-  begin
-    LScore := EditorCompletionScore(kSnippetLabels[LI], APrefix);
-    if LScore >= 0 then
-    begin
-      AppendCand(LCand, LN, kSnippetLabels[LI], 'snip', eckSnippet, LScore);
-      LCand[LN - 1].Entry.Body := kSnippetBodies[LI];
-      LCand[LN - 1].Entry.CaretOffset := kSnippetCarets[LI];
-    end;
-  end;
+  AppendStaticCands(APrefix, LCand, LN);
   WordSetInit(LSet, 4096);
   { 关键字先入去重集：缓冲区里出现的 `procedure` 等词不再作为第二候选。 }
   for LI := 0 to kKeywordN - 1 do
@@ -577,21 +763,10 @@ begin
   LX := System.Length(AText);
   if LX > 0 then
   begin
-    { 窗口：caret 两侧各半，向行边界对齐。 }
-    LFrom := ACaret - CODE888_TUI_EDIT_COMPLETE_SCAN div 2;
-    if LFrom < 1 then
-      LFrom := 1;
-    LTo := LFrom + CODE888_TUI_EDIT_COMPLETE_SCAN - 1;
-    if LTo > LX then
-      LTo := LX;
-    if (LTo - LFrom + 1) < CODE888_TUI_EDIT_COMPLETE_SCAN then
-      LFrom := LTo - CODE888_TUI_EDIT_COMPLETE_SCAN + 1;
-    if LFrom < 1 then
-      LFrom := 1;
-    while (LFrom > 1) and (AText[LFrom - 1] <> #10) do
-      Dec(LFrom);
-    while (LTo < LX) and (AText[LTo] <> #10) do
-      Inc(LTo);
+    { T2.6：取消 262144 全局字节帽——兼容入口也扫完整篇；编辑页已改走
+      `TCompletionIndex`（按行版本增量，不复制全文）。 }
+    LFrom := 1;
+    LTo := LX;
     LPStart := PAnsiChar(AText);
     LPC := LPStart + (LFrom - 1);
     LPStop := LPStart + (LTo - 1);

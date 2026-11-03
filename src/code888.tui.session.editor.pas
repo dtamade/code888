@@ -194,6 +194,8 @@ type
     FCompStart, FCompLen: Integer;
     FCompPrefix, FCompSuppress: string;
     FCompRev: Int64;
+    FCompIndex: TCompletionIndex;          { T2.6 全文词索引（按行版本增量） }
+    FCompIndexRev: Int64;                  { 索引已同步到的内容世代 }
     FCompCaretX, FCompCaretY: Integer;
     FCompBoxX, FCompBoxY, FCompBoxW, FCompBoxH, FCompVis, FCompTop: Integer;
     { E5 参数提示缓存：上下文按 (内容世代, caret) 双键，声明参数按
@@ -272,6 +274,7 @@ type
       后按前缀延伸过滤源快照，前缀缩短/换 token 时重扫；AfterEdit 是
       编辑器吞键后的唯一自动触发点。 }
     procedure CompClose;
+    procedure SyncCompletionIndex;
     function CompTokenFromLine(out AText: string; out AStart: Integer): Boolean;
     procedure CompOpen(const APrefix: string; AManual: Boolean);
     procedure CompRefresh(const APrefix: string);
@@ -422,6 +425,8 @@ begin
   FLastRect := TRect.Make(0, 0, 0, 0);
   FBlockDirty := True;
   FRowService := TRowRenderService.Create(@RowTokensInto);
+  FCompIndex := TCompletionIndex.Create;
+  FCompIndexRev := -1;
   FSelRuns := nil;
   FViewRows := nil;
   FFrameHasSel := False;
@@ -584,6 +589,7 @@ end;
 
 destructor TEditorPageCtl.Destroy;
 begin
+  FCompIndex.Free;
   FRowService.Free;
   FEd.Free;
   inherited Destroy;
@@ -1155,6 +1161,30 @@ begin
   FCompTop := 0;
 end;
 
+procedure TEditorPageCtl.SyncCompletionIndex;
+var
+  LRow, LCount: Integer;
+  LVer: Int64;
+begin
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  LCount := FEd.Editor.LineCount;
+  if FCompIndex.NeedsReset(FEd.Gen, LCount) then
+  begin
+    FCompIndex.Reset(FEd.Gen, LCount);
+    FCompIndexRev := -1;
+  end;
+  if FCompIndexRev = FEd.TokenRevision then
+    Exit;                                { 内容未变：索引已是当前 }
+  for LRow := 0 to LCount - 1 do
+  begin
+    LVer := FEd.Editor.LineVersion(LRow);
+    if FCompIndex.NeedsLine(LRow, LVer) then
+      FCompIndex.UpdateLine(LRow, LVer, FEd.LineText(LRow));
+  end;
+  FCompIndexRev := FEd.TokenRevision;
+end;
+
 { caret 左侧 token（绝对字节坐标）：行前缀以 caret 结尾，故绝对起点 =
   caret 字节 − token 长（O(1)；编辑页禁 `LineStartByte` 整篇前缀走查）。 }
 function TEditorPageCtl.CompTokenFromLine(out AText: string;
@@ -1185,8 +1215,8 @@ end;
   候选空即关（不画空框）。 }
 procedure TEditorPageCtl.CompOpen(const APrefix: string; AManual: Boolean);
 var
-  LLine, LWin: string;
-  LStart, LCaretRel, LI, LN: Integer;
+  LLine: string;
+  LRow, LCol, LI, LN: Integer;
   LTok: TEditorCompletionToken;
   LSource: TEditorCompletionEntryArray;
 begin
@@ -1213,13 +1243,12 @@ begin
     LTok.Start := System.Length(LLine);
     LTok.Len := 0;
   end;
-  { 只取 caret 附近窗口：大文件不整篇复制进收集器。空文件窗口为空，
-    收集器仍会给出关键字全集（手动开面在空白处也成立）。 }
-  LWin := FEd.CaretWindow(CODE888_TUI_EDIT_COMPLETE_SCAN div 2,
-    CODE888_TUI_EDIT_COMPLETE_SCAN div 2, LStart);
-  LCaretRel := FEd.CaretByte - LStart;
-  EditorCompletionCollect(LWin, APrefix, LCaretRel,
-    CODE888_TUI_EDIT_COMPLETE_MAX, LSource);
+  { T2.6：全文词索引按行版本增量维护，只重扫变更行；不再复制 caret 附近
+    的 262144 字节窗口，也不再受该全局字节帽限制。 }
+  SyncCompletionIndex;
+  FEd.Editor.CursorRowCol(LRow, LCol);
+  FCompIndex.Collect(APrefix, CODE888_TUI_EDIT_COMPLETE_MAX,
+    LRow, LTok.Start, LTok.Len, LSource);
   { 自身精确等价项不弹（接受是空操作）；大小写变体保留（接受会改写大小写）。 }
   LN := 0;
   for LI := 0 to System.Length(LSource) - 1 do
