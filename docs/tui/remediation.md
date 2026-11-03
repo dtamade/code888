@@ -1105,6 +1105,22 @@ end;
 - **兼容/迁移**：旧消费者零改；新消费者可用新方法。
 - **完成标准**：双跑全绿；无行为差异。
 
+> **T2.4 落地（2026-11-03，R895）**：core `TInputEditor` 已换底为
+> `nextpas.core.text.buffer` + `text.undo`（core `origin/main`
+> `492521aa58`）。历史改为反向 patch（深度 100 / patch 4MiB，关闭自动合并
+> 保持「一次编辑 = 一步」）；`IInputEditor` additive 面：`LineView`
+> （借用行视图、零拷贝）、`LineText`、`LineVersion`、`Version`、
+> `Edit(start, remove, insert)`（字节区间同漏斗、返回 `TBufferEditSpan`）、
+> `ResetContent`（打开/重载基线：不产生撤销步并清空历史）。撤销恢复
+> 光标/选区靠 `TTextUndo` 步级 tag（`SetLastTag`/`LastUndoTag`）+
+> `StepSerial`；redo 用 LIFO 光标栈。行/列/字节换算与渲染改走 buffer 行
+> 索引/行视图；`Content` 保留整篇兼容路径。门测 68/68（新增 buffer
+> additive 面 + `ResetContent` 腿，heaptrc 0），`test_text_undo` 8/8
+> （tag/serial 腿）。app 对照 T2.4 core 检出：`test_editor` 79/79、
+> `test_input` 13/13、`test_complete` 25/25、`test_rowrender` 17/17；
+> `filestate.Open` 改用 `ResetContent`（新开零历史）。预算/内存腿按 patch
+> 货币更新。下一卡 T2.5（与 T3.1 同写者）。
+
 #### T2.5 filestate 去镜像与归一单源（4d）
 
 - **问题**：`FSource` 全量镜像 + `SyncSource`；归一逻辑三份（core/shared/tools）；打开/保存/外编各自实现。

@@ -1063,7 +1063,9 @@ begin
     FShadow := nil;
     FShadowPath := '';
     FEditor := TInputEditor.NewWithMaxLines(kBufferMaxLines);
-    FEditor.ReplaceContent(AText, 0);    { 首载一条撤销步（一次 Undo 回空文） }
+    { T2.4：打开/重载是文档基线，不产生撤销步（旧快照模型的「首载步」
+      在 0 字节快照下不可见；patch 模型若保留会立刻点亮撤销提示）。 }
+    FEditor.ResetContent(AText, 0);
   end;
   FSpanGen := FEditor.EditSpan.Gen;      { 首载跨度已由行表/升级面直接建立 }
   FPath := APath;

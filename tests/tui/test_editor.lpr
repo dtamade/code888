@@ -4493,13 +4493,14 @@ begin
     LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
     CheckTrue(LEd.EditorContent = LBase,
       'ctrl+z after reopen restores pre-close content');
-    { 盘上文变了 → 影子作废：撤销栈只剩新 buffer 的首载步（回空文） }
+    { 盘上文变了 → 影子作废：新 buffer 以打开内容为基线，零历史 }
     LEd.Close;
     CheckTrue(LEd.Open('shadow.txt', 'other', lgPascal),
       'reopen with changed disk text');
     CheckEqual(Int64(0), LEd.UndoBytes, 'changed disk text drops shadow');
     LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
-    CheckTrue(LEd.EditorContent = '', 'fresh buffer undo goes to empty');
+    CheckTrue(LEd.EditorContent = 'other',
+      'fresh open has no undo history (undo is a no-op)');
     { 不同路径 → 影子同样作废 }
     LEd.Close;
     CheckTrue(LEd.Open('other.txt', LBase, lgPascal), 'reopen other path');
