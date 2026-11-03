@@ -1316,7 +1316,7 @@ code888.shared.redact	nextpas.core.text.builder	baseline	-
 code888.shared.redact	nextpas.core.text.conv	baseline	-
 code888.shared.shell	nextpas.core.base	baseline	-
 code888.shared.shell	nextpas.core.text.conv	baseline	-
-code888.shared.text	nextpas.core.text.conv	baseline	-
+code888.shared.text	nextpas.core.text.newlines	baseline	-
 code888.shared.tokens	code888.version	baseline	-
 code888.shared.tokens	nextpas.core.agent.resilience	baseline	-
 code888.shared.tokens	nextpas.core.async.cancellation	baseline	-
@@ -1699,6 +1699,7 @@ code888.tui.dirty	nextpas.core.tui.buffer	baseline	-
 code888.tui.editor.complete	nextpas.core.base	baseline	-
 code888.tui.editor.complete	nextpas.core.text.ascii	baseline	-
 code888.tui.editor.complete	nextpas.core.text.conv	baseline	-
+code888.tui.editor.doc	code888.shared.text	baseline	-
 code888.tui.editor.doc	code888.version	baseline	-
 code888.tui.editor.filestate	code888.tui.editor.doc	baseline	-
 code888.tui.editor.filestate	code888.tui.editor.find	baseline	-
@@ -1707,11 +1708,10 @@ code888.tui.editor.filestate	code888.tui.port	baseline	-
 code888.tui.editor.filestate	code888.tui.selection	baseline	-
 code888.tui.editor.filestate	code888.tui.syntax	baseline	-
 code888.tui.editor.filestate	code888.version	baseline	-
+code888.tui.editor.filestate	nextpas.core.text.buffer	baseline	-
 code888.tui.editor.filestate	nextpas.core.text.conv	baseline	-
-code888.tui.editor.filestate	nextpas.core.text.lineindex	baseline	-
 code888.tui.editor.filestate	nextpas.core.text.unicode.casefold	baseline	-
 code888.tui.editor.filestate	nextpas.core.text.utf8	baseline	-
-code888.tui.editor.filestate	nextpas.core.text.view	baseline	-
 code888.tui.editor.filestate	nextpas.core.text.width	baseline	-
 code888.tui.editor.filestate	nextpas.core.tui.event	baseline	-
 code888.tui.editor.filestate	nextpas.core.tui.widget.input_editor	baseline	-

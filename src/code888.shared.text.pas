@@ -2,9 +2,11 @@ unit code888.shared.text;
 
 {**
  * shared/text — 文本跨平台纯单源（X4；类比 shared/jsonscalar 纯函数底座）。
- * 换行 detect/normalize/convert-back + 尾随单剥 + BOM 剥离/保留判定 +
+ * 换行 detect/normalize/convert-back + 尾随单剥 + BOM 剥离/回填判定 +
  * 输出解码分级（ascii/utf8/binary 嗅探），全部纯函数，无 IO、无线程、
- * 零 code888 依赖（除 nextpas.core.text.conv 字符串原语）。
+ * 零 code888 依赖。归一方向（LF/CRLF/CR）**单源转发**
+ * `nextpas.core.text.newlines`（core owner），本单元只保留 detect（首个行尾
+ * 分类）与文件级 BOM/尾随策略，不写第二份归一循环。
  * tools.truncate 的 T4 三函数真源在此（truncate 仅一行转发，保持调用点零改）；
  * tui.cliptext 经 truncate 间接同源（tui 不直引 tools，防表层反向依赖）。
  * 对照 codex bytes_to_string_smart（分级思想）/ opencode BOM 保留 /
@@ -16,7 +18,7 @@ unit code888.shared.text;
 interface
 
 uses
-  nextpas.core.text.conv;
+  nextpas.core.text.newlines;
 
 { 换行种类（按首次命中；混合按首签；无则 none） }
 function TextDetectLineEnding(const S: string): string;
@@ -30,6 +32,8 @@ function StripOneTrailingNewline(const S: string): string;
 function HasUtf8Bom(const S: string): Boolean;
 { 剥 BOM（有则去首三字节，无则原样） }
 function StripUtf8Bom(const S: string): string;
+{ 回填 BOM（AHasBom 时在无 BOM 文本前恰置一个；否则原样） }
+function ApplyUtf8Bom(const S: string; AHasBom: Boolean): string;
 { 输出解码分级（纯嗅探：含 NUL 即 binary；余下 ascii/utf8 二态；
   UTF-16 含 NUL 亦判 binary，与 fs 拒收语义一致） }
 function SniffTextKind(const S: string): string;
@@ -57,74 +61,18 @@ begin
 end;
 
 function TextNormalizeToLF(const S: string): string;
-var
-  I, O: Integer;
 begin
-  SetLength(Result, Length(S));
-  O := 0;
-  I := 1;
-  while I <= Length(S) do
-  begin
-    if S[I] = #13 then
-    begin
-      if (I < Length(S)) and (S[I + 1] = #10) then
-        Inc(I);
-      Inc(O);
-      Result[O] := #10;
-    end
-    else
-    begin
-      Inc(O);
-      Result[O] := S[I];
-    end;
-    Inc(I);
-  end;
-  SetLength(Result, O);
+  Result := nextpas.core.text.newlines.NormalizeToLF(S);
 end;
 
 function TextConvertBackToEOL(const S, AEOL: string): string;
-var
-  I, O: Integer;
 begin
   if AEOL = 'crlf' then
-  begin
-    SetLength(Result, Length(S) * 2);
-    O := 0;
-    for I := 1 to Length(S) do
-      if S[I] = #10 then
-      begin
-        Inc(O);
-        Result[O] := #13;
-        Inc(O);
-        Result[O] := #10;
-      end
-      else if S[I] <> #13 then
-      begin
-        Inc(O);
-        Result[O] := S[I];
-      end;
-    SetLength(Result, O);
-    Exit;
-  end;
-  if AEOL = 'cr' then
-  begin
-    SetLength(Result, Length(S));
-    O := 0;
-    for I := 1 to Length(S) do
-      if S[I] = #10 then
-      begin
-        Inc(O);
-        Result[O] := #13;
-      end
-      else if S[I] <> #13 then
-      begin
-        Inc(O);
-        Result[O] := S[I];
-      end;
-    SetLength(Result, O);
-    Exit;
-  end;
-  Result := S;
+    Result := nextpas.core.text.newlines.NormalizeToCRLF(S)
+  else if AEOL = 'cr' then
+    Result := nextpas.core.text.newlines.NormalizeToCR(S)
+  else
+    Result := S;                         { lf/none/未知：内存形原样 }
 end;
 
 function StripOneTrailingNewline(const S: string): string;
@@ -145,7 +93,15 @@ end;
 function StripUtf8Bom(const S: string): string;
 begin
   if HasUtf8Bom(S) then
-    Result := Copy(S, 4, MaxInt)
+    Result := Copy(S, 4, Length(S) - 3)
+  else
+    Result := S;
+end;
+
+function ApplyUtf8Bom(const S: string; AHasBom: Boolean): string;
+begin
+  if AHasBom then
+    Result := #$EF#$BB#$BF + S
   else
     Result := S;
 end;

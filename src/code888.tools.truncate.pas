@@ -13,7 +13,8 @@ uses
 procedure TruncateToolResult(var AResult: TToolResult);
 function TruncationMarker(const AOmitted: Integer): string;
 
-{ T4 换行单源（委托 `shared.text`：detect→normalize→convert back）。
+{ T4 换行单源（thin re-export：本单元零实现，全部委托 `shared.text`；
+  normalize/convert 方向再由 `shared.text` 转发 core `text.newlines`）。
   语义见 `shared.text`（crlf/lf/cr 首签为准；调用方 Split 全文单 EOL 设计）。 }
 function DetectLineEnding(const S: string): string;
 function NormalizeToLF(const S: string): string;

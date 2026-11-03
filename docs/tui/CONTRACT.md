@@ -2188,13 +2188,16 @@ function EditorSourceTailEmpty(const AText: string): Boolean;
 
 ```pascal
     constructor Create;
-    { AText 已归一；保存形状（R27）由调用方在归一**前**采集并随开记录：
-      AEol = 首个现存行尾（`FileEolOf`；缺省 feLf 保持既有调用零漂移），
-      AHasBom = UTF-8 BOM 在场（`FileStripBom` 探测位）。**caps 在内部裁**
-      （行表建好即判，调用方不再预扫全文自行切分）：不建升级面的条件 =
-      caps（字节 ∧ 逻辑行数）不满足 ∨ 语言无 core 现货 }
+    { AText 已归一；形状（T2.5 `TFileShape`）由调用方在归一**前**用
+      `FileShapeCapture` 采集并随开记录（首个现存行尾 + UTF-8 BOM + 编码）。
+      **caps 在内部裁**（行索引即判，调用方不再预扫全文自行切分）：不建升级
+      面的条件 = caps（字节 ∧ 逻辑行数）不满足 ∨ 语言无 core 现货。
+      `Open` 保留旧 AEol/AHasBom 签名（内部 `FileShapeOf` 组装）；新装配走
+      `OpenShape`。 }
     function Open(const APath, AText: string; ALang: TLangId;
       AEol: TFileEol = feLf; AHasBom: Boolean = False): Boolean;
+    function OpenShape(const APath, AText: string; ALang: TLangId;
+      const AShape: TFileShape; AReadOnly: Boolean = False): Boolean;
     procedure Close;
     function IsOpen: Boolean;
     function PathText: string;
@@ -2414,15 +2417,19 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 
 ### E1.6 语义、配额与后续项
 
-- **打开（R27 起保存形状回写）**：先采集保存形状（`editor.doc` 纯面：`FileEolOf`
-  记**首个现存行尾**、`FileStripBom` 记 UTF-8 BOM 在场——必须在归一前取，归一后
-  不可逆），再 `EditorTextNormalize` 剥 BOM + `CRLF/CR → LF` 归一；内存编辑模型恒
-  LF（编辑模型不动）。**保存**经 `SaveBegin` 按记录回写：`FileEolEncode`（LF 缓冲
-  的每个 #10 → 目标行尾；feCrLf 加长、feCr 等长、feLf 零改写）+ `FileApplyBom`
-  （恰前置一个 BOM）。行尾口径 = **首现胜出**（无任何行尾 → feLf；孤立 CR 也算一种
-  行尾；借 codex apply-patch `LineEnding{Lf,CrLf,Cr}` 首现语义）；混行尾文件保存
-  统一为首现行尾（非多数票）。归一 note 只在真的发生剥 BOM/CRLF/CR 收敛时显示
-  （纯 LF 且无 BOM 不误报）。
+- **打开/保存/外编形状单源（T2.5）**：`editor.doc.TFileShape`（Eol + HasBom +
+  Encoding）是唯一记录。打开先 `FileShapeCapture` 在归一**前**采集**首个现存
+  行尾** + UTF-8 BOM 在场 + 编码，再由 `FileShapeNormalize` 剥 BOM + 归一
+  `CRLF/CR → LF`（归一方向转发 core `text.newlines`；内存编辑模型恒 LF）。
+  **保存**经 `SaveBegin` 走 `FileShapeEncode`（LF 缓冲的每个 #10 → 目标行尾；
+  feCrLf 加长、feCr 等长、feLf 零改写；再恰前置一个 BOM）。**外编**
+  `ApplyExternal` 收到盘上原始字节后走同一对 capture/normalize，并以新形状
+  覆盖记录（外编改了行尾/BOM 时后续保存按新形状回写）。行尾口径 = **首现
+  胜出**（无任何行尾 → feLf；孤立 CR 也算一种行尾；借 codex apply-patch
+  `LineEnding{Lf,CrLf,Cr}` 首现语义）；混行尾文件保存统一为首现行尾（非多数
+  票）。归一 note 只在真的发生剥 BOM/CRLF/CR 收敛时显示（纯 LF 且无 BOM 不误报）。
+  编辑器不再保留整串内容镜像或独立行表：行数/行首/字节→行/行体切片全部委托
+  core buffer（`LineCount`/`LineStart`/`LineOfByte`/`LineView`/`TextSlice`）。
 - **真文件读面注（R27 探查）**：桥面 `ReadFileText` → core `FsReadFileText` 已先剥
   UTF-8 BOM（并做 UTF-16→UTF-8 转码），故真盘面 BOM 在场事实需读面新增探测位才能
   上传（列为后续项）；行尾（core 读面原样保留 CRLF/CR）回写端到端生效。

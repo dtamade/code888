@@ -1608,6 +1608,70 @@ begin
   end;
 end;
 
+{ ── T2.5：1MiB 打开/保存（形状往返 + 单点编辑；去镜像后行索引仍 O(1)） ── }
+procedure TestFilestateMebibyteRoundtrip;
+const
+  kLine = '0123456789abcdef'#13#10;
+var
+  LEd: TEditorFile;
+  LRaw, LText, LPath: string;
+  LCount, I: Integer;
+begin
+  LCount := (1024 * 1024) div System.Length(kLine);
+  System.SetLength(LRaw, LCount * System.Length(kLine));
+  for I := 0 to LCount - 1 do
+    System.Move(kLine[1], LRaw[I * System.Length(kLine) + 1],
+      System.Length(kLine));
+  CheckTrue(System.Length(LRaw) >= 1024 * 1024 - 32, 'fixture ~1 MiB');
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(OpenSaveShape(LEd, 'mib.txt', LRaw), '1MiB opens');
+    CheckEqual(Int64(LCount + 1), Int64(LEd.LineCount), '1MiB row count');
+    CheckEqual(Int64(LCount * 17), Int64(System.Length(LEd.EditorContent)),
+      '1MiB buffer is LF-normalized');
+    CheckTrue(LEd.LineText(0) = '0123456789abcdef', '1MiB first row');
+    CheckTrue(LEd.LineText(LCount - 1) = '0123456789abcdef', '1MiB last row');
+    CheckTrue(SaveWithoutNetEdit(LEd, LText), '1MiB save begins');
+    CheckTrue(LText = LRaw, '1MiB roundtrip byte-exact');
+    { 单点编辑：保存仍全 CRLF，且首行插入可见 }
+    LEd.Editor.MoveTo(0);
+    LEd.KeyOp(KeyCharEvent(Ord('X'), []).Key);
+    CheckEqual(Int64(LCount * 17 + 1), Int64(System.Length(LEd.EditorContent)),
+      '1MiB edit grows buffer by one');
+    CheckTrue(LEd.SaveBegin(LPath, LText), '1MiB edited save begins');
+    CheckTrue(System.Length(LText) = System.Length(LRaw) + 1,
+      '1MiB edited save length');
+    CheckTrue(System.Copy(LText, 1, 2) = 'X0', '1MiB edited save first byte');
+    CheckFalse(HasBareLf(LText), '1MiB edited save no bare LF');
+  finally
+    LEd.Free;
+  end;
+end;
+
+{ ── T2.5：外编原始字节走打开同一形状 owner（BOM/CRLF 归一 + 回写） ── }
+procedure TestFilestateExternalShape;
+const
+  kBom = #$EF#$BB#$BF;
+var
+  LEd: TEditorFile;
+  LPath, LText: string;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('ext.txt', 'a'#10'b'#10, lgNone), 'ext opens');
+    LEd.ApplyExternal(kBom + 'x'#13#10'y'#13#10);
+    CheckTrue(LEd.EditorContent = 'x'#10'y'#10,
+      'external normalizes bom+crlf');
+    CheckTrue(LEd.DirtyFlag = fdsDirty, 'external marks dirty');
+    CheckTrue(LEd.SaveBegin(LPath, LText), 'external save begins');
+    CheckTrue(LText = kBom + 'x'#13#10'y'#13#10,
+      'external adopts captured shape');
+    CheckFalse(HasBareLf(LText), 'external save no bare lf');
+  finally
+    LEd.Free;
+  end;
+end;
+
 { ── 装载装配链（R27）：TEditorPageCtl.Open 归一前采集保存形状 + 行文告知，
   保存回写原形状（byte-exact） ── }
 procedure TestEditorPageSaveShapeAssembly;
@@ -5691,6 +5755,8 @@ begin
     @TestFilestateSaveShapeRoundtrip);
   T.Test('editor page save shape assembly (R27)',
     @TestEditorPageSaveShapeAssembly);
+  T.Test('filestate 1MiB open/save (T2.5)', @TestFilestateMebibyteRoundtrip);
+  T.Test('filestate external shape (T2.5)', @TestFilestateExternalShape);
   T.Test('filestate highlight pump', @TestFilestatePump);
   T.Test('filestate no-plane paths', @TestFilestateNoUpgrade);
   T.Test('filestate caps logical lines (W2a)', @TestFilestateCapsLogicalLines);

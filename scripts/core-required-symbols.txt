@@ -60,6 +60,8 @@ TEXT_UNDO_FORMAT_VERSION	6b8a34cf74	持久化格式版本
 SaveToBytes	6b8a34cf74	历史序列化（纯内存）
 LoadFromBytes	6b8a34cf74	历史反序列化（fail-soft）
 unit nextpas.core.text.builder;	-	文本构建
+unit nextpas.core.text.newlines;	5bf4a43dec	换行归一 owner（shared.text 转发）
+NormalizeToCR	5bf4a43dec	legacy CR 线缆形（文件形状回写）
 unit nextpas.core.text.conv;	-	数值/文本转换
 unit nextpas.core.text.compare;	-	比较
 unit nextpas.core.text.format;	-	格式化
@@ -145,6 +147,10 @@ unit nextpas.core.tui.widget.input;	-	输入部件
 unit nextpas.core.tui.widget.input_editor;	-	编辑器部件（TEditorEditSpan 宿主）
 ResetContent	492521aa58	打开/重载基线（不产生撤销步并清空历史）
 LineVersion	492521aa58	行叶版本（buffer 行视图失效粒度）
+ByteLen	5bf4a43dec	编辑器字节长（T2.5 去镜像）
+LineStart	5bf4a43dec	行首绝对字节（T2.5 行索引）
+LineOfByte	5bf4a43dec	字节→行（T2.5 行索引）
+TextSlice	5bf4a43dec	区间文本所有权拷贝（T2.5 去镜像）
 MemoryBytes	5e8f86375b	编辑器驻留字节（正文 + undo/redo 快照；R882 T1.4）
 unit nextpas.core.tui.widget.scrollbar;	-	滚动条
 unit nextpas.core.tui.widget.syntax;	-	语法高亮部件

@@ -597,9 +597,7 @@ var
   LText: string;
   LNormalized: Boolean;
   LLang: TLangId;
-  LBomProbe: string;
-  LEol: TFileEol;
-  LHasBom: Boolean;
+  LShape: TFileShape;
 begin
   AFailNote := '';
   Result := False;
@@ -615,13 +613,11 @@ begin
     AFailNote := EditorVerdictNote(LVerdict, ANote);
     Exit;
   end;
-  { 保存形状采集（§E1.6）：首个现存行尾 + UTF-8 BOM 在场——必须在归一**前**
-    从原始文本取（归一后信息不可逆）；BOM 剥后的文本由 EditorTextNormalize
-    单源再剥（此处只取在场事实） }
-  LEol := FileEolOf(AText);
-  LHasBom := FileStripBom(AText, LBomProbe);
-  { BOM 剥离 + CRLF/CR → LF（内存编辑模型恒 LF；保存按记录回写，§E1.6） }
-  LNormalized := EditorTextNormalize(AText, LText);
+  { T2.5 文件形状单源（§E1.6）：归一**前**从原始文本采集行尾/BOM/编码，
+    再由同一 owner 剥 BOM + CRLF/CR → LF（内存编辑模型恒 LF；保存按记录
+    回写）。打开/保存/外编共用 `TFileShape`。 }
+  LShape := FileShapeCapture(AText);
+  LNormalized := FileShapeNormalize(AText, LText);
   { 语言：复用 syntax 的扩展名单源（AToolName='read' = 按文件名判据支，
     不另写第二套扩展名表）。lgNone 即留首屏行级。 }
   LLang := code888.tui.syntax.DetectLanguageByTool('read', APath);
@@ -631,7 +627,7 @@ begin
     scrolloff 在每帧跟随生效）。 }
   FEd.SetScrollOff(FOpts.ScrollOff);
   FEd.SetHighlightMaxLines(FOpts.HighlightMaxLines);
-  Result := FEd.Open(APath, LText, LLang, LEol, LHasBom,
+  Result := FEd.OpenShape(APath, LText, LLang, LShape,
     LVerdict = eovReadOnlyOverCap);
   if not Result then
   begin

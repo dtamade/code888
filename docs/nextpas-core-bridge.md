@@ -173,7 +173,7 @@ git -C nextPas checkout --detach origin/main        # 跟随最新
 记录文件由 `.gitattributes` 钉 `text eol=lf`（CI 在 windows-latest 上要 `sed` 逐键解析；脚本侧另有 CRLF 容错，
 两处并存是「成因 + 兜底」：前者防 autocrlf 转 CRLF，后者保证老检出仍可解析）。
 
-### 2.4.2 编辑面能力档案（T2.1–T2.3，2026-11-03）
+### 2.4.2 编辑面能力档案（T2.1–T2.5，2026-11-03）
 
 编辑器 P2 底座的 core 能力按 §2.4.1 三步逐卡落地并登记；本表是**消费档案**，
 符号全集仍以 `scripts/core-required-symbols.txt` 为单源（本表不复制清单）。
@@ -183,12 +183,15 @@ git -C nextPas checkout --detach origin/main        # 跟随最新
 | `nextpas.core.text.buffer` | `52f6cee669` | `TTextBuffer`、`TBufferEditSpan`、`TBufferLineView`、`SnapEdit`/`SliceText` | 新增单元；旧 `IInputEditor` 不动，T2.4 在其内部适配 |
 | `nextpas.core.text.undo` | `6b8a34cf74` | `TTextUndo`、默认预算常量、`SaveToBytes`/`LoadFromBytes` | 新增单元；持久化只给字节，文件 IO 归 app `editor.recovery` |
 | `nextpas.core.text.marks` | `82edf75721` | `TTextMarks`、`TBufferMark`、`TMarkBias`、`TMarkKind` | 新增单元；marks 是会话态，无序列化 |
+| `nextpas.core.text.newlines` | `5bf4a43dec` | `NormalizeToLF`/`NormalizeToCRLF`（既有）、`NormalizeToCR`（T2.5 加法） | app `code888.shared.text`/`tools.truncate` 只做 detect/BOM 策略与转发，不再写第二份归一循环 |
+| `nextpas.core.tui.widget.input_editor` | `5bf4a43dec` | `ByteLen`/`LineStart`/`LineOfByte`/`TextSlice`（T2.5 加法） | `IInputEditor` 只读几何面；T2.5 删除 app 整串镜像与独立行表，行视图/行首/字节→行委托 buffer |
 
 迁移规则（T2.10 冻结）：
 
 1. **旧接口保留**：`IInputEditor` 的既有方法语义不变；新能力以 additive 方式接入
-   （T2.4 增 `LineView`/`LineText`/`LineVersion`/`Version`/`Edit(span)`），
-   不删旧方法、不改旧返回值。
+   （T2.4 增 `LineView`/`LineText`/`LineVersion`/`Version`/`Edit(span)`；
+   T2.5 增 `ByteLen`/`LineStart`/`LineOfByte`/`TextSlice`），不删旧方法、
+   不改旧返回值。
 2. **同一编辑漏斗**：buffer、undo、marks 必须由同一个编辑入口驱动——先取
    `TBufferEditSpan`，再 `TTextUndo.Edit` 记录/应用（其 `LastEdit` 即 span），
    最后 `TTextMarks.Adjust(span)`；三者坐标同为 UTF-8 字节，禁止混用行列坐标。

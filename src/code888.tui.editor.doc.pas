@@ -20,7 +20,8 @@ unit code888.tui.editor.doc;
 interface
 
 uses
-  code888.version;
+  code888.version,
+  code888.shared.text;
 
 type
   { 打开 verdict（按序判定：超帽 → 二进制 → 坏编码 → 可开） }
@@ -42,6 +43,18 @@ type
   { 文件行尾形状（codex apply-patch `LineEnding{Lf,CrLf,Cr}` 同形）：打开时按
     **首个出现的行尾**记录默认（无行尾 → feLf），保存按记录回写 }
   TFileEol = (feLf, feCrLf, feCr);
+
+  { 文件编码：当前打开门只收 UTF-8（含 BOM），保留显式字段供形状单源记录；
+    未来新增编码在此扩展，不在调用方各自推断。 }
+  TFileEncoding = (feUtf8);
+
+  { 文件形状（T2.5 单源）：打开/保存/外编共用同一记录。Eol = 首个现存行尾；
+    HasBom = 打开时 UTF-8 BOM 在场；Encoding = 打开门已确认的编码。 }
+  TFileShape = record
+    Eol: TFileEol;
+    HasBom: Boolean;
+    Encoding: TFileEncoding;
+  end;
 
 { 打开门（按序判定）：
   ① AByteLen > CODE888_TUI_FILE_READONLY_MAX_BYTES → OverCap（连只读也不开）；
@@ -66,6 +79,16 @@ function FileEolEncode(const AText: string; AEol: TFileEol): string;
 { BOM 回填：AHasBom 时在文本前恰置一个 UTF-8 BOM（输入须为无 BOM 的 buffer
   文本——打开时已剥），否则原样返回 }
 function FileApplyBom(const AText: string; AHasBom: Boolean): string;
+
+{ 形状采集（归一前，从原始盘上文本）：首个现存行尾 + BOM 在场 + 编码。
+  打开/外编共用；归一后信息不可逆。 }
+function FileShapeCapture(const ARawText: string): TFileShape;
+{ 旧签名 → 形状（调用方已分别采集 Eol/BOM 时用）。 }
+function FileShapeOf(AEol: TFileEol; AHasBom: Boolean): TFileShape;
+{ 形状归一：剥 BOM + 行尾 → LF；返回是否发生归一（BOM 剥离或 CR 在场）。 }
+function FileShapeNormalize(const ARawText: string; out AText: string): Boolean;
+{ 形状回写：LF buffer → 目标行尾 + BOM（保存/外编落盘前唯一编码入口）。 }
+function FileShapeEncode(const AText: string; const AShape: TFileShape): string;
 
 { 脏态机（纯转移；返回新态，调用方整体赋回） }
 function FileDocClean: TFileDoc;
@@ -131,79 +154,66 @@ end;
 
 function FileStripBom(const AText: string; out AStripped: string): Boolean;
 begin
-  if (System.Length(AText) >= 3) and (AText[1] = #$EF) and
-    (AText[2] = #$BB) and (AText[3] = #$BF) then
-  begin
-    AStripped := System.Copy(AText, 4, System.Length(AText) - 3);
-    Exit(True);
-  end;
-  AStripped := AText;
-  Result := False;
+  AStripped := StripUtf8Bom(AText);
+  Result := HasUtf8Bom(AText);
 end;
 
 function FileEolOf(const AText: string): TFileEol;
-var
-  I, LLen: Integer;
 begin
-  Result := feLf;                        { 无任何行尾 → LF 缺省 }
-  LLen := System.Length(AText);
-  for I := 1 to LLen do
-  begin
-    if AText[I] = #13 then
-    begin
-      if (I < LLen) and (AText[I + 1] = #10) then
-        Exit(feCrLf);
-      Exit(feCr);                        { 孤立 CR 也算一种行尾 }
-    end;
-    if AText[I] = #10 then
-      Exit(feLf);
+  case TextDetectLineEnding(AText) of
+    'crlf': Result := feCrLf;
+    'cr': Result := feCr;
+  else
+    Result := feLf;                      { lf / none：LF 缺省 }
+  end;
+end;
+
+function EolName(AEol: TFileEol): string;
+begin
+  case AEol of
+    feCrLf: Result := 'crlf';
+    feCr: Result := 'cr';
+  else
+    Result := 'lf';
   end;
 end;
 
 function FileEolEncode(const AText: string; AEol: TFileEol): string;
-var
-  I, J, LLen, LCount: Integer;
 begin
-  if AEol = feLf then
-    Exit(AText);                         { LF 目标：缓冲原样，零改写 }
-  LLen := System.Length(AText);
-  LCount := 0;
-  for I := 1 to LLen do
-    if AText[I] = #10 then
-      Inc(LCount);
-  if LCount = 0 then
-    Exit(AText);                         { 无 #10：两种目标都零改写 }
-  if AEol = feCr then
-    System.SetLength(Result, LLen)       { 每个 #10 → #13：等长 }
-  else
-    System.SetLength(Result, LLen + LCount);   { feCrLf：#10 → #13#10 }
-  J := 0;
-  for I := 1 to LLen do
-  begin
-    if AText[I] = #10 then
-    begin
-      Inc(J);
-      Result[J] := #13;
-      if AEol = feCrLf then
-      begin
-        Inc(J);
-        Result[J] := #10;
-      end;
-    end
-    else
-    begin
-      Inc(J);
-      Result[J] := AText[I];
-    end;
-  end;
+  Result := TextConvertBackToEOL(AText, EolName(AEol));
 end;
 
 function FileApplyBom(const AText: string; AHasBom: Boolean): string;
 begin
-  if AHasBom then
-    Result := #$EF#$BB#$BF + AText
-  else
-    Result := AText;
+  Result := ApplyUtf8Bom(AText, AHasBom);
+end;
+
+function FileShapeOf(AEol: TFileEol; AHasBom: Boolean): TFileShape;
+begin
+  Result.Eol := AEol;
+  Result.HasBom := AHasBom;
+  Result.Encoding := feUtf8;
+end;
+
+function FileShapeCapture(const ARawText: string): TFileShape;
+begin
+  Result := FileShapeOf(FileEolOf(ARawText), HasUtf8Bom(ARawText));
+end;
+
+function FileShapeNormalize(const ARawText: string; out AText: string): Boolean;
+var
+  LStripped: string;
+begin
+  LStripped := StripUtf8Bom(ARawText);
+  AText := TextNormalizeToLF(LStripped);
+  Result := HasUtf8Bom(ARawText) or (System.Pos(#13, ARawText) > 0);
+end;
+
+function FileShapeEncode(const AText: string; const AShape: TFileShape): string;
+begin
+  if AShape.Encoding <> feUtf8 then
+    Exit(AText);                         { 无编码转换路径：只收 UTF-8（fail-closed） }
+  Result := FileApplyBom(FileEolEncode(AText, AShape.Eol), AShape.HasBom);
 end;
 
 function FileDocClean: TFileDoc;

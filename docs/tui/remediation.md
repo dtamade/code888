@@ -1121,6 +1121,20 @@ end;
 > `filestate.Open` 改用 `ResetContent`（新开零历史）。预算/内存腿按 patch
 > 货币更新。下一卡 T2.5（与 T3.1 同写者）。
 
+> **T2.5 落地（2026-11-03，R897）**：app `filestate` 删除整串内容镜像、
+> 独立行表与逐键同步例程；行视图/行数/行首/字节→行/区间切片全部委托 core
+> buffer（T2.5 core 加法 `ByteLen`/`LineStart`/`LineOfByte`/`TextSlice`，
+> core `origin/main` `5bf4a43dec`）。归一单源：`code888.shared.text` 的
+> normalize/convert 转发 core `text.newlines`（新增 `NormalizeToCR` 覆盖
+> legacy CR 线缆形），`tools.truncate` 保持 thin re-export；`editor.doc`
+> 新增 `TFileShape`（Eol/HasBom/Encoding）+ `FileShapeCapture`/
+> `FileShapeNormalize`/`FileShapeEncode`，打开/保存/外编共用。门测：
+> `test_editor` **81/81**（新增 1MiB 打开/保存与外部形状腿）、`test_input`
+> 13/13、`test_complete` 25/25、`test_rowrender` 17/17、`test_tools` 388/388、
+> `test_superset` 13/13、`test_app` 40/40；`make check-core` PASS（164 能力 =
+> 98 units + 66 symbols，missing 0）；`check-modules`/`docs-check`/
+> `check-editor-plan` PASS；`grep SyncSource src/` 零命中。
+
 #### T2.5 filestate 去镜像与归一单源（4d）
 
 - **问题**：`FSource` 全量镜像 + `SyncSource`；归一逻辑三份（core/shared/tools）；打开/保存/外编各自实现。
