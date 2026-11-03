@@ -13793,9 +13793,10 @@
   - focused：`test_session` **230/0/0**、`test_superset` 14、`test_loop` 128、`test_worktree` 56。
   - **负控**：析构改回无条件 `FlushPersist` → 新腿红 **229/1**，恢复 230/0/0。
   - 静态门：check-modules PASS / check-duplication rc=0 / docs-check / gen-test-count / check-followup PASS。
-  - 全量：待回填。
+  - 全量：`FULL=1 make -k test` **73 套件 3473/0/6**（6 = test_http gated DEFERRED）。过程波折（诚实记录）：首跑 EXIT=2 编译期红 = 编辑器会话进行中改动（session.editor 引用未落地常量）；二跑同因；三跑唯一失败 = T-23 计时腿负载假红（load 8.13，隔离复跑 128/0/0 全绿）；`-k` 全跑 73 套件后 EXIT=2 仅剩 docs-check 计数漂移（编辑器会话未提交测试改变 emit；本刀提交只含自己的 +1 → testing.md=3479，其未提交 +1 归它）。
+  - 并行会话边界执行：两次等编辑器会话文件自洽后再全量；`git checkout` 暂取 HEAD 基线复验后由对方写回（stash 往返保全）；计数归属用 stash 差分实证（3479 = HEAD 3478 + 本刀 +1）。
 - 结论：六七两缺陷与 R898-R900 同属「持久化面」族，但根因不同——不是缓存坏，而是**读路径有写副作用**。「只读操作必须零写」是 session 层此前缺失的不变量，本刀立住并钉死。
-- 下一步：全量回填后提交。
+- 下一步：已提交（R901 fix）；收尾轮次台账。
 
 ## R903 — T2.6-B 补全索引（2026-11-04）
 
