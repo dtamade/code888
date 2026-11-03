@@ -1,6 +1,6 @@
 { E2-T1 — 右栏编辑页整块（组合面，CONTRACT §E1.5 装配表）。
 
-  归属：编辑页全场——文件态机（`code888.tui.editor.filestate.TEditorFile`：
+  归属：编辑页全场——文件态机（`code888.tui.editor.TEditorFile`：
   buffer + 脏态机 + 升级面三件套）+ 页装配三件（页顶跟随 / 键路映射 / 渲染）。
   持有什么：FEd（态机 owner）、FTheme（借用）、FRect（最近一帧落账 rect）、
   FRowService（单源行渲染服务，E3-T3 W2a；列映射/token 池/行缓存均在服务内）。
@@ -10,11 +10,11 @@
 
   纯度：零 I/O、零线程、零 fs——对外只有「文本注入」与「effect 出参」两条边。
 
-  复用说明：头行文案 = `editor.filestate.EditorHeaderText`；行 token 供词 =
+  复用说明：头行文案 = `editor.EditorHeaderText`；行 token 供词 =
   `render.EditorTokensInto`（升级面唯一消费点，§E1.4），经 `RowTokensInto`
   送单源行服务；行绘制 = `rowrender.TRowRenderService`（token 池 + 行缓存 +
   列映射窗口 + 回读判据；本单元不写第二套绘制器 / token 获取 / 行缓存）；
-  行体 = `filestate.LineView` 零拷贝视图（每帧零字符串分配）；行文截断 =
+  行体 = `editor.LineView` 零拷贝视图（每帧零字符串分配）；行文截断 =
   `session.view.geom.ClipToWidth`（显示宽口径：CJK 双列不被字节截断撕开）；光标块反色 =
   `rowrender.TuiRowInvertStyle`。
 
@@ -48,7 +48,7 @@ uses
   code888.tui.session.view.geom,
   code888.tui.editor.doc,
   code888.tui.editor.find,
-  code888.tui.editor.filestate,
+  code888.tui.editor,
   code888.tui.editor.options,
   code888.tui.editor.complete;
 
@@ -2017,7 +2017,7 @@ var
   LGR: TGraphemeResult;
   LSkip: Integer;
 begin
-  { 行体零拷贝视图（filestate 行首表区间；渲染期无编辑，视图有效）——
+  { 行体零拷贝视图（`editor` 行首表区间；渲染期无编辑，视图有效）——
     F19：热路径零字符串分配。 }
   FEd.LineView(ALine, LP, LLen);
   { E3-T8：当前行 tint 走装饰层（RowFocus 底），基底保持正文色；光标块

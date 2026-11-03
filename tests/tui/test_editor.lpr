@@ -2,7 +2,7 @@ program test_editor;
 
 { E-EDITOR E-T7 — 编辑器门测：file/highlight/paste 纯面 +
   真实文件往返（open real file → live edit → save → re-read）。
-  E-EDITOR2 E2-T1 — filestate 编辑态机纯面（打开裁决 / 归一 / 行切分 / 页顶
+  E-EDITOR2 E2-T1 — editor 编辑态机纯面（T3.1 拆分后门面）（打开裁决 / 归一 / 行切分 / 页顶
   跟随 / 键路决策 / 保存生命周期 / 升级泵）+ 升级 token 消费
   （TuiEditorLineTokens）+ 真装配链（文件窗 Enter → efFileOpen → loop 窄口
   读回 → 编辑面在场 → 渲染 / 保存 / 外部编辑 / Esc 回树页）经
@@ -49,7 +49,7 @@ uses
   code888.tui.loop,
   code888.tui.editor.doc,
   code888.tui.editor.highlight,
-  code888.tui.editor.filestate,
+  code888.tui.editor,
   code888.tui.editor.options,
   code888.tui.editor.find,
   code888.tui.editor.paste,
@@ -110,7 +110,7 @@ type
   TLineTexts = array of string;
 
   { 行提供者（升级面 W2a 形：宿主供指针，升级机不持行文本）。测试侧用 core
-    行表 + 文本镜像实现——与 filestate `GetLineP` 同形，避免测试自造第二套
+    行表 + 文本镜像实现——与 editor 门面 `GetLineP` 同形，避免测试自造第二套
     行模型（口径变化自动跟随 core）。 }
   TTestLines = class
   private
@@ -2968,7 +2968,7 @@ begin
   end;
 end;
 
-{ ── E3-T8 变更标记：filestate 纯态（行级字节）+ gutter 渲染（▎ + 主题色）
+{ ── E3-T8 变更标记：editor 纯态（行级字节）+ gutter 渲染（▎ + 主题色）
   + 保存/换行/行合并三态 ── }
 procedure TestEditorChangedMarks;
 var
@@ -3687,7 +3687,7 @@ begin
     'theme: match tint uses Surface bg');
 end;
 
-{ ── E3-T2 filestate 查找态：命中计数 / 循环环绕 / 单撤销步替换 /
+{ ── E3-T2 editor 查找态：命中计数 / 循环环绕 / 单撤销步替换 /
   全部替换单撤销步 / 行号 clamp / Esc 状态复位 ── }
 procedure TestFilestateFind;
 var
@@ -5739,53 +5739,53 @@ begin
   T.Test('highlight cross-line block state', @TestHighlightCrossLineBlock);
   T.Test('paste placeholder + expand', @TestPastePlaceholder);
   T.Test('real file roundtrip', @TestRealFileRoundtrip);
-  T.Test('filestate open verdict', @TestFilestateVerdict);
-  T.Test('filestate normalize bom/crlf', @TestFilestateNormalize);
-  T.Test('filestate row table + header', @TestFilestateRowTableHeader);
-  T.Test('filestate page top follow', @TestFilestatePageTop);
-  T.Test('filestate wrap viewport (E3-T6)', @TestFilestateWrapViewport);
-  T.Test('filestate open/close + plane', @TestFilestateOpenClose);
-  T.Test('filestate read-only degrade (E3-T6)', @TestFilestateReadOnly);
-  T.Test('filestate key decisions', @TestFilestateKeys);
-  T.Test('filestate modifier keys (R882 T0.5)', @TestFilestateModifierKeys);
+  T.Test('editor open verdict', @TestFilestateVerdict);
+  T.Test('editor normalize bom/crlf', @TestFilestateNormalize);
+  T.Test('editor row table + header', @TestFilestateRowTableHeader);
+  T.Test('editor page top follow', @TestFilestatePageTop);
+  T.Test('editor wrap viewport (E3-T6)', @TestFilestateWrapViewport);
+  T.Test('editor open/close + plane', @TestFilestateOpenClose);
+  T.Test('editor read-only degrade (E3-T6)', @TestFilestateReadOnly);
+  T.Test('editor key decisions', @TestFilestateKeys);
+  T.Test('editor modifier keys (R882 T0.5)', @TestFilestateModifierKeys);
   T.Test('editor tab/outdent/auto-indent (E3-T1)', @TestEditorTabIndent);
   T.Test('editor footer hint + display clip (E3-T1)', @TestEditorFooterHint);
-  T.Test('filestate save lifecycle', @TestFilestateSave);
-  T.Test('filestate save shape roundtrip (R27)',
+  T.Test('editor save lifecycle', @TestFilestateSave);
+  T.Test('editor save shape roundtrip (R27)',
     @TestFilestateSaveShapeRoundtrip);
   T.Test('editor page save shape assembly (R27)',
     @TestEditorPageSaveShapeAssembly);
-  T.Test('filestate 1MiB open/save (T2.5)', @TestFilestateMebibyteRoundtrip);
-  T.Test('filestate external shape (T2.5)', @TestFilestateExternalShape);
-  T.Test('filestate highlight pump', @TestFilestatePump);
-  T.Test('filestate no-plane paths', @TestFilestateNoUpgrade);
-  T.Test('filestate caps logical lines (W2a)', @TestFilestateCapsLogicalLines);
-  T.Test('filestate incremental realign (W2a)', @TestFilestateIncrementalRealign);
+  T.Test('editor 1MiB open/save (T2.5)', @TestFilestateMebibyteRoundtrip);
+  T.Test('editor external shape (T2.5)', @TestFilestateExternalShape);
+  T.Test('editor highlight pump', @TestFilestatePump);
+  T.Test('editor no-plane paths', @TestFilestateNoUpgrade);
+  T.Test('editor caps logical lines (W2a)', @TestFilestateCapsLogicalLines);
+  T.Test('editor incremental realign (W2a)', @TestFilestateIncrementalRealign);
   T.Test('render editor token consumption', @TestRenderEditorTokens);
   T.Test('loop editor assembly (fake port)', @TestLoopEditorAssembly);
   T.Test('loop editor quit drains save (R25)', @TestLoopEditorQuitDrainsSave);
   T.Test('loop editor real-disk save (R25)', @TestLoopEditorRealDiskSave);
   T.Test('loop editor no-port fail-closed', @TestLoopEditorNoPort);
-  T.Test('filestate line window (R27)', @TestFilestateLineWindow);
-  T.Test('filestate line view zero-copy (E3-T3 W1a)', @TestFilestateLineView);
-  T.Test('filestate per-line token gens (E3-T3 W2a)', @TestPerLineTokenGens);
+  T.Test('editor line window (R27)', @TestFilestateLineWindow);
+  T.Test('editor line view zero-copy (E3-T3 W1a)', @TestFilestateLineView);
+  T.Test('editor per-line token gens (E3-T3 W2a)', @TestPerLineTokenGens);
   T.Test('editor tokens into zero-alloc (E3-T3 W2a)', @TestEditorTokensInto);
-  T.Test('filestate paste at caret (R27)', @TestFilestatePasteAtCaret);
+  T.Test('editor paste at caret (R27)', @TestFilestatePasteAtCaret);
   T.Test('editor page paste note (R27)', @TestEditorPagePasteNote);
-  T.Test('filestate caret bytes + grapheme (R27)', @TestFilestateCaretBytes);
-  T.Test('filestate doc motions (E5)', @TestEditorDocMotions);
-  T.Test('filestate word motions (E5)', @TestEditorWordMotions);
+  T.Test('editor caret bytes + grapheme (R27)', @TestFilestateCaretBytes);
+  T.Test('editor doc motions (E5)', @TestEditorDocMotions);
+  T.Test('editor word motions (E5)', @TestEditorWordMotions);
 
   T.Test('find matcher single source (E3-T2)', @TestFindMatcher);
-  T.Test('filestate find state (E3-T2)', @TestFilestateFind);
-  T.Test('filestate replace truncation (R882 T0.4)', @TestFilestateReplaceTruncation);
+  T.Test('editor find state (E3-T2)', @TestFilestateFind);
+  T.Test('editor replace truncation (R882 T0.4)', @TestFilestateReplaceTruncation);
   T.Test('editor page find bar (E3-T2)', @TestEditorPageFindBar);
   T.Test('editor page bar paste (R882 T0.3)', @TestEditorPageBarPaste);
   T.Test('editor page replace truncation (R882 T0.4)', @TestEditorPageReplaceTruncation);
   T.Test('editor page find render (E3-T2)', @TestEditorPageFindRender);
-  T.Test('filestate line commands (E3-T5)', @TestFilestateLineCommands);
+  T.Test('editor line commands (E3-T5)', @TestFilestateLineCommands);
   T.Test('editor command key table (E3-T5)', @TestEditorCommandKeys);
-  T.Test('filestate mouse addressing (E3-T5)', @TestFilestateMouse);
+  T.Test('editor mouse addressing (E3-T5)', @TestFilestateMouse);
   T.Test('editor page mouse (E3-T5)', @TestEditorPageMouse);
   T.Test('editor page clipboard (E3-T5)', @TestEditorPageClipboard);
   T.Test('editor page render caret/tab/selection (R27)',
@@ -5797,7 +5797,7 @@ begin
   T.Test('editor page diff tint (R38)', @TestEditorPageDiffTint);
   T.Test('loop editor save fail keeps bytes (R27)',
     @TestLoopEditorSaveFailBytes);
-  T.Test('filestate shadow undo (E3-T7)', @TestFilestateShadowUndo);
+  T.Test('editor shadow undo (E3-T7)', @TestFilestateShadowUndo);
   T.Test('editor external change hint (E3-T7)', @TestEditorExternalChangeHint);
   T.Test('editor F5 reload (E3-T7)', @TestEditorF5Reload);
   T.Test('file save backup (E3-T7)', @TestFileSaveBackup);
@@ -5812,7 +5812,7 @@ begin
   T.Test('editor snippet pure (E6-A)', @TestEditorCompletionSnippetPure);
   T.Test('editor snippet page (E6-A)', @TestEditorPageCompletionSnippet);
   T.Test('editor auto-pair pure (E6-A)', @TestEditorAutoPairPure);
-  T.Test('filestate auto pair (E6-A)', @TestFilestateAutoPair);
+  T.Test('editor auto pair (E6-A)', @TestFilestateAutoPair);
 
   if not T.Run then
     Halt(1);

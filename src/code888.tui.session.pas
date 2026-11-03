@@ -81,7 +81,7 @@ uses
   code888.tui.session.editor,
   { E2-T1 编辑态机类型直引（`TEditorFile` 出现在本类公开签名 EditorFile/
     EditorActive 上；类型单源不重导出，避免第二份别名）。 }
-  code888.tui.editor.filestate,
+  code888.tui.editor,
   { E4 编辑器可定制层解析终值（launch 经 ApplyEditorOptions 注入）。 }
   code888.tui.editor.options,
   { S45d `/resume` 抽屉整块（条目镜像/过滤/删除/重命名/迁移/预览/整列

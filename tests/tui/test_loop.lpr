@@ -37,7 +37,7 @@ uses
   code888.tui.app.status,
   code888.tui.loop,
   code888.tui.loop.services,
-  code888.tui.editor.filestate,
+  code888.tui.editor,
   code888.tui.udssnap,
   code888.tui.session.derive,
   code888.tui.session.view.review,

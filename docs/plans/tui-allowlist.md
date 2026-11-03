@@ -94,7 +94,14 @@
 
 - `feature` 增补：`code888.tui.settings`（U4 设置注册表，feature 域纯单元，供 view/modal 消费）
 - `feature` 增补：`code888.tui.filepane`（FM 文件面薄适配，feature 域纯单元：模型 + 装配，零通用树库；供 session.frame/panel 消费，渲染经 core `widget.file_tree`）
-- `feature` 增补：`code888.tui.editor.filestate`（E2-T1 编辑状态机装配面，feature 域纯单元：打开裁决/归一/行表纯函数 + buffer(core `IInputEditor`)/脏态机(`editor.doc`)/升级面(`editor.highlight`) 三件套装配，零 I/O 零线程；供 session.editor 编辑页控制与 loop 高亮泵直取消费）
+- `feature` 增补：`code888.tui.editor`（E2-T1/T3.1 编辑状态机门面：继承链对外唯一入口，键路 `KeyOp` + 旧公共符号别名/纯函数转发；零 I/O 零线程；供 session.editor 编辑页控制与 loop 高亮泵直取消费）
+- `feature` 增补：`code888.tui.editor.document`（T3.1 文档层：buffer/脏态机/`TFileShape`/高亮升级面/行几何；打开·保存·外编单源）
+- `feature` 增补：`code888.tui.editor.wrap`（T3.1 软换行几何：断点缓存/视觉段/页顶段钳制）
+- `feature` 增补：`code888.tui.editor.view`（T3.1 视口层：滚动/页顶跟随/视口映射/光标选区读口）
+- `feature` 增补：`code888.tui.editor.command`（T3.1 编辑语义：插入/删除/缩进/行命令）
+- `feature` 增补：`code888.tui.editor.mouse`（T3.1 视觉寻址：保列上下移动/选区锚反推）
+- `feature` 增补：`code888.tui.editor.pair`（T3.1 E6-A 自动配对：成对插入/空对退格/选区包裹）
+- `feature` 增补：`code888.tui.editor.decor`（T3.1 行装饰：变更标记/括号匹配/查找替换状态）
 - `feature` 增补：`code888.tui.editor.doc`（E-EDITOR E-T1 编辑产品面纯判据：打开门 + 脏态机 + 外部回退，含 EOL/BOM 往返面；实测 uses 仅 `code888.version`，零 I/O）
 - `feature` 增补：`code888.tui.editor.highlight`（E-EDITOR2 E-T2 两阶段高亮装配纯面：首屏 `tui.syntax.TokenizeLine` + 文档域异步升级；实测 uses `code888.version` + `code888.tui.syntax` + core `tui.widget.input_editor`/`tui.widget.syntax`）
 - `feature` 增补：`code888.tui.editor.paste`（E-EDITOR E-T4 大粘贴占位纯面：阈值 + 占位构造 + 提交展开；实测 uses 仅 `code888.version`，零 I/O）

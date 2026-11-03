@@ -305,7 +305,12 @@ closure_of_roots() {
           [ -n "$h" ] && printf '%s\n' "$h" >> "$WORK/helpers" ;;
       esac
     done
-    [ -n "$seeds" ] || { echo "dep-closure: lpr 无 code888 单元播种: $(rel "$lpr")" >&2; return 2; }
+    [ -n "$seeds" ] || {
+      # core-only 探针（如 e3t7_stat_probe）：没有 app 单元可入闭包，闭包 = lpr 自身；
+      # 该 target 的编译配方用 $(CODE888_SRC_ALL) 兜底，不因无播种而失败。
+      echo "dep-closure: note: lpr 无 code888 单元播种（core-only）: $(rel "$lpr")" >&2
+      continue
+    }
     # 传递闭包（USES_GRAPH_EDGES 复用同一张图，禁二次解析）
     if ! USES_GRAPH_EDGES="$EDGES_FILE" sh "$GRAPH" closure $seeds "$ROOT" >> "$WORK/units"; then
       echo "dep-closure: uses-graph.sh closure 失败: $(rel "$lpr")" >&2

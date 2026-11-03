@@ -1237,17 +1237,44 @@ end;
 
 ### 8.4 P3 结构拆分与复用
 
+> **T3.1 落地（2026-11-03，R901）**：`code888.tui.editor.filestate`
+> （3701 行/121 方法声明）已删除，门面改为 `code888.tui.editor`，实现按
+> 继承链拆成 **8 个单元**（门面 + 7 层）：`editor.document`（723 行/40 常规
+> 方法：打开/保存/脏态/`TFileShape`/高亮/行几何）→ `editor.wrap`（334/9：
+> 软换行几何与断点缓存）→ `editor.view`（723/27：滚动/视口/光标选区读口）
+> → `editor.command`（643/16：编辑语义/行命令）→ `editor.mouse`（135/3：
+> 视觉保列寻址）→ `editor.pair`（255/3：E6-A 自动配对）→
+> `editor.decor`（630/19：变更标记/括号/查找）→ `editor.pas`（431/2：
+> `KeyOp` + 类型/文案/枚举别名 + 纯函数转发）。层次间只经虚钩子
+> `AfterOpen/AfterClose/AfterEdit/OnBaselineReset/AddMemoryBytes` 扩展，
+> 基类不反向依赖上层；字段单一所有者。
+>
+> 与原卡差异（书面裁决）：① `file` 是 FPC 保留字，底层单元改名
+> `editor.document`；② 单靠 file/view/command/decor 无法同时满足 ≤800 行
+> 与单类 ≤40 方法（view/command 原拆分仍 885/954 行），故按内聚面再拆
+> `wrap`/`mouse`/`pair`；③ 不保留 `filestate` thin re-export——所有消费者
+> （session/loop/tests/probes/bench）已迁到门面，二次门面会违反「不保留
+> 第二份门面」。
+>
+> 门与证据：`make check-editor-structure` 新增
+> `scripts/check-editor-structure.py`（8 单元 ≤800 行、类 ≤40 常规方法、
+> 字段单一所有者；内置 801 行与 41 方法负控，负控不红即门红）。
+> `test_editor` **81/81**、`test_loop` 128/128、`test_app` 40/40、
+> `test_input` 13/13、`test_complete` 25/25、`test_rowrender` 17/17；
+> `check-duplication`/`check-modules`/`docs-check`/`check-editor-plan`/
+> `check-core` 全 PASS；`code888` 主程序与 `editor_probe` 真编译通过。
+
 #### T3.1 filestate 拆分（4d，与 T2.5 同写者）
 
 - **问题**：`TEditorFile` 3369 行/117 方法，打开、视图、查找、命令、装饰、保存混在一个类。
 - **根因**：E3 时代按“能工作”堆叠，缺少按变化原因拆分。
-- **目标形态**：门面 + 五个内聚单元，单文件 ≤ 800 行、单类 ≤ 40 方法、字段单一所有者。
-- **整改方案**：拆为 `code888.tui.editor.file.pas`（打开/保存/脏态/文件形状）、`editor.view.pas`（包裹/滚动/gutter/列投影）、`editor.command.pas`（行命令/大小写/缩进/注释）、`editor.decor.pas`（括号/命中/匹配）、`editor.pas`（门面）；原 `filestate.pas` 在消费者迁移完成后删除，不保留第二份门面。
-- **涉及范围**：`src/code888.tui.editor.filestate.pas` 及新文件、`tests/tui/test_editor.lpr`、`check-duplication.sh`、`scripts/check-editor-structure.sh`、`Makefile`。
+- **目标形态**：门面 + 内聚单元继承链，单文件 ≤ 800 行、单类 ≤ 40 方法、字段单一所有者。
+- **整改方案**：拆为 `code888.tui.editor.document`（打开/保存/脏态/文件形状）、`editor.wrap`（软换行几何/断点缓存）、`editor.view`（滚动/视口/gutter/列投影）、`editor.command`（行命令/大小写/缩进/注释）、`editor.mouse`（视觉寻址）、`editor.pair`（自动配对）、`editor.decor`（括号/命中/匹配）、`editor`（门面）；原 `filestate.pas` 在消费者迁移完成后删除，不保留第二份门面。
+- **涉及范围**：`src/code888.tui.editor.filestate.pas` 及新文件、`tests/tui/test_editor.lpr`、`check-duplication.sh`、`scripts/check-editor-structure.py`、`Makefile`。
 - **API/架构调整**：`TEditorFile` 门面方法签名保持；内部字段迁移；新增单元登记 registry。
 - **实现顺序**：先抽 view（无状态依赖）→ command → decor → file → 门面 → 删旧。
 - **前置依赖**：T2.5 完成（避免同一文件双写）。
-- **测试与验证**：71 测试全绿；每步可独立编译；`check-duplication` 绿；`make check-editor-structure` 绿；故意把任一文件加到 801 行或单类 41 方法时红。
+- **测试与验证**：`test_editor` 81 全绿；每步可独立编译；`check-duplication` 绿；`make check-editor-structure` 绿；801 行/41 方法负控必红。
 - **性能要求**：拆分不改变热路径调用层级；page-frame 不退化。
 - **兼容/迁移**：对外类型/方法保持；旧单元若被引用，保留 thin re-export 一版。
 - **完成标准**：行数/方法数达标；结构门常驻 G0；无循环依赖；registry 更新。

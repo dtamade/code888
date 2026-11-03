@@ -52,7 +52,7 @@ uses
   code888.tui.theme,
   code888.tui.session,
   code888.tui.loop,
-  code888.tui.editor.filestate,
+  code888.tui.editor,
   code888.tui.editor.doc,
   tuitest.fakeport;
 

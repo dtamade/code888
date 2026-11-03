@@ -335,7 +335,7 @@ begin
 end;
 
 { 已知命中集 → 一次成文（单遍填充，不重跑匹配器）：调用方保证 AHits 是
-  AText 快照的命中（filestate 查找态的不变量）。与 EditorReplaceAll 同口径。 }
+  AText 快照的命中（`editor` 查找态的不变量）。与 EditorReplaceAll 同口径。 }
 function EditorReplaceHits(const AText, AWithText: string;
   const AHits: TEditorFindHits): string;
 var

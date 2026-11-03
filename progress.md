@@ -13723,3 +13723,30 @@
   - **全量门首跑 EXIT=2 说明**：红的只是 `check-modules` 的 allowlist enforce——**另一会话 T3.1 进行中的未提交单元**（8 个 `code888.tui.editor.*.pas` 未登记 61 条边）。按「并行会话写者边界」：临时移出这批文件以 HEAD 基线复验 → `check-modules` **PASS**、allowlist 回到 edges=2866，随即原样归还（工作树状态与另一会话写入时一致）。本刀代码零责任。
 - 结论：五处缺陷（R898 三 + R899 一 + 本刀一）都属「持久化面坏 → 用户被误导」族；本刀把契约许诺的自愈真正接上了电，并顺手抓出并修掉一个自锁死锁。
 - 下一步：已提交（`9b4ca780`）；轮次台账随本节入账。
+
+## R901 — T3.1 `filestate` 拆分收口（2026-11-03）
+
+- 时间：开始 2026-11-03 19:00；结束 2026-11-03 21:30（CST）。
+- 目标：按 `docs/tui/remediation.md` T3.1 删除 3701 行 `editor.filestate`，交付门面 + 内聚单元继承链，单文件 ≤800 行、单类 ≤40 常规方法、字段单一所有者；公共 API 与行为不变。
+- 改动：
+  - 新 `src/code888.tui.editor.pas`（门面，431 行）：`TEditorFile = class(TEditorDecorBase)` + `KeyOp` + 类型/文案/枚举别名 + 纯函数转发；消费者唯一入口。
+  - 新 `src/code888.tui.editor.document.pas`（723 行/40 常规方法）：core buffer、脏态机、`TFileShape`、高亮升级面、行几何、打开/保存/外编；虚钩子 `AfterOpen/AfterClose/AfterEdit/OnBaselineReset/AddMemoryBytes`。
+  - 新 `src/code888.tui.editor.wrap.pas`（334/9）：软换行断点缓存/视觉段/页顶段钳制。
+  - 新 `src/code888.tui.editor.view.pas`（723/27）：滚动/视口映射/光标选区读口/页头页顶纯函数。
+  - 新 `src/code888.tui.editor.command.pas`（643/16）：编辑语义/行命令/缩进。
+  - 新 `src/code888.tui.editor.mouse.pas`（135/3）：视觉保列移动/选区锚反推。
+  - 新 `src/code888.tui.editor.pair.pas`（255/3）：E6-A 自动配对 + 纯判据。
+  - 新 `src/code888.tui.editor.decor.pas`（630/19）：变更标记/括号匹配/查找替换状态。
+  - 删除 `src/code888.tui.editor.filestate.pas`；`session`/`session.editor`/`loop`/`test_editor`/`test_loop`/`editor_probe`/bench/6 个 probes 全部迁到门面。
+  - 新 `scripts/check-editor-structure.py` + `make check-editor-structure`：8 单元 ≤800 行、类 ≤40 常规方法（排除 ctor/dtor 与 5 钩子）、字段单一所有者；内置 801 行/41 方法负控。
+  - 文档：CONTRACT §E1.3 门面/拆分说明、remediation T3.1 落地块、ROADMAP 指针、tui-allowlist/module-registry 单元登记；`module-allowlist-regen.sh` 重建 body。
+  - 构建工具：`scripts/dep-closure.sh` 对 core-only 探针（`e3t7_stat_probe`）从「致命错」改为「跳过播种、闭包 = lpr 自身」——否则干净构建无法重生成闭包（既有阻塞，非本刀引入）；该 target 编译配方仍用 `$(CODE888_SRC_ALL)` 兜底。
+- 关键裁决：`file` 为 FPC 保留字，底层单元命名 `editor.document`；仅 file/view/command/decor 无法同时满足 800 行/40 方法（view 885、command 954），故按内聚面再拆 wrap/mouse/pair；不保留 filestate thin re-export（消费者已全迁，避免第二份门面）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `make check-editor-structure`：PASS（负控 801 行/41 方法均判红；8 单元全绿）。
+  - `test_editor` **81/81**、`test_loop` **128/128**、`test_app` **40/40**、`test_input` **13/13**、`test_complete` **25/25**、`test_rowrender` **17/17**。
+  - `make check-duplication` PASS；`make check-modules` PASS（edges=2920 registered=2920 dead=0）；`make docs-check` PASS；`make check-core` PASS（164 能力 missing 0）。
+  - 真编译：`make code888` rc=0、`make editor-probe` rc=0。
+  - 首轮回归曾红 3 腿（find 命中重算 2 + 变更标记 1），根因为 `TEditorDecorBase` 未覆写 `AfterEdit` 回灌 `ChangedApplySpan`/`FindRefresh`；补钩子后 81/81 全绿。
+- 结论：T3.1 达标；公共 API 逐字保持，拆分后无循环依赖，结构门常驻。
+- 下一步：提交（`refactor(editor): T3.1 filestate 拆分`），随后 T2.6。

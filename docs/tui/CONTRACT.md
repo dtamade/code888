@@ -2154,18 +2154,26 @@ type
 相对按会话根、绝对须在根内、逃逸回落根），故「列出得到的文件才打得开」是结构性
 事实，不由 TUI 侧白名单维持（fs 白名单结构卫生的 T7 展开面见 §E1.7 后继项）。
 
-### E1.3 编辑状态机（新单元 `code888.tui.editor.filestate`，feature 域；零 I/O）
+### E1.3 编辑状态机（门面 `code888.tui.editor`，feature 域；零 I/O）
 
-> 单元名注：本单元**不叫** `code888.tui.editor.file`——`file` 是 FPC 保留字，
-> 既不能作单元名（`Syntax error, "identifier" expected but "FILE" found`），
-> 加 `&` 转义也报 `Illegal unit name`。装配期实测后定为 `filestate`，
-> 域归属与 §E1.1 裁决一致（feature 域，零 I/O，`code888.tui.session.*` 之外）。
+> T3.1 拆分（2026-11-03，R901）：原 `code888.tui.editor.filestate`（3369 行/
+> 117 方法）已删除，公共门面改为 `code888.tui.editor`，实现按继承链拆成
+> `editor.document`（打开/保存/脏态/文件形状/高亮）→`editor.wrap`（软换行
+> 几何/断点缓存）→`editor.view`（滚动/视口）→`editor.command`（编辑语义）
+> →`editor.mouse`（视觉寻址）→`editor.pair`（自动配对）→`editor.decor`
+> （变更标记/括号/查找）。**公共 API 与拆分前逐字一致**；消费者只 `uses`
+> 门面，基类不反向依赖上层。
+>
+> 单元名注：`file` 是 FPC 保留字，既不能作单元名（`Syntax error,
+> "identifier" expected but "FILE" found`），加 `&` 转义也报
+> `Illegal unit name`；故底层单元定为 `editor.document`。
 
 ```pascal
 type
   { 打开裁决：超帽/二进制/非 UTF-8/IO 四拒 + ok（口径与 editor.doc.FileOpenCheck 单源：
     超帽恒判 AByteLen > ACap） }
-  TEditorOpenVerdict = (eovOk, eovOverCap, eovBinary, eovBadEncoding, eovIoError);
+  TEditorOpenVerdict = (eovOk, eovOverCap, eovReadOnlyOverCap, eovBinary,
+    eovBadEncoding, eovIoError);
   { 键路决策（session 侧映射为 effect；本单元零 app 域依赖） }
   TEditorKeyOp = (ekoPass, ekoConsumed, ekoNeedOpen, ekoNeedSave,
     ekoNeedExternal, ekoClose);
@@ -2836,7 +2844,7 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 **A. 单源收敛（已落地）**
 
 ```pascal
-{ code888.tui.editor.filestate.pas —— 行体零拷贝视图（不复制、不拥有；越界/空行 → nil/0） }
+{ code888.tui.editor.document.pas —— 行体零拷贝视图（不复制、不拥有；越界/空行 → nil/0） }
 procedure LineView(AIndex: Integer; out AP: PAnsiChar; out ALen: Integer);
 { 升级面世代（行缓存键的源标识；无升级面 = 0） }
 function Gen: Int64;
@@ -2983,7 +2991,7 @@ MatchRuns: PTuiSelRun; MatchCount: Integer;
 ```
 
 ```pascal
-{ code888.tui.editor.filestate.pas —— 纯显示态（零 I/O、零线程） }
+{ code888.tui.editor.wrap.pas / editor.view.pas —— 纯显示态（零 I/O、零线程） }
 function Changed(ARow: Integer): Boolean;                   { 越界 = False }
 function BracketMatchAtCaret(out AOpenRow, AOpenOfs, ACloseRow,
   ACloseOfs: Integer): Boolean;

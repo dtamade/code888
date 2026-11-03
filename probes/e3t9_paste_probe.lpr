@@ -19,7 +19,7 @@ uses
   nextpas.core.time.base,
   nextpas.core.text.conv,
   code888.tui.syntax,
-  code888.tui.editor.filestate;
+  code888.tui.editor;
 
 const
   kRounds = 7;

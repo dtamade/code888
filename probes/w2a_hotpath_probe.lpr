@@ -5,7 +5,7 @@ program w2a_hotpath_probe;
  *
  * 现状（W2a 后的真装配链，读码锚）：
  *   按键 → `TEditorFile.KeyOp` → `DelegateEdit`（core `HandleKey`）→ `NoteEdited`
- *   （src/code888.tui.editor.filestate.pas:488-508）——改动落账**帧内一次走完**：
+ *   （src/code888.tui.editor.pas:488-508）——改动落账**帧内一次走完**：
  *     ① `SyncSource` 镜像唯一副本（每改动一次 O(全文) 拷贝）；
  *     ② `LineIndexSplice` 行表按 core `EditSpan` 跨度增量拼接（O(改动 + 尾行)）；
  *     ③ `TEditorHighlight.ApplySpan` 文档域增量失效（core `NotifySyntaxRange`
@@ -37,7 +37,7 @@ program w2a_hotpath_probe;
  *   · 预热 1 轮吸收冷缓存 → 取样 6 轮；报 min/p50/max；比例 = p50(10k)/p50(2k)。
  *   · 排空口径 = 欠账（`HighlightActive` = 升级面在场 ∧ 前沿未到末行）按 16ms
  *     快拍连续 tick+帧直到无欠账（loop.pas:1221-1223 欠账即求重渲）。W2a 后
- *     **内容欠账已并入该判据**（内容改动回拉前沿，filestate.NoteEdited ④），
+ *     **内容欠账已并入该判据**（内容改动回拉前沿，editor.NoteEdited ④），
  *     旧面 `ContentDirty` 判据不存在；**无升级面（超 caps）档位无 tick 欠账**
  *     ——内容在帧内已同步落账（行表/镜像随改动更新），帧后即终态。
  *   · 前沿推进口径 = 泵按 `Frontier + SLICE` 取目标、`UpgradeToLine` 返真实
@@ -84,7 +84,7 @@ uses
   code888.tui.session,
   code888.tui.loop,
   code888.tui.syntax,
-  code888.tui.editor.filestate,
+  code888.tui.editor,
   code888.tui.editor.highlight,
   nextpas.core.tui.widget.syntax,
   nextpas.core.tui.widget.input_editor,

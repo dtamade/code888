@@ -51,7 +51,7 @@ uses
   code888.tui.syntax,
   code888.tui.editor.find,
   code888.tui.editor.highlight,
-  code888.tui.editor.filestate;
+  code888.tui.editor;
 
 const
   kQuery = 'procedure';       { 9 字符：逐前缀覆盖窄/宽查询两态 }
@@ -220,7 +220,7 @@ begin
   end;
   try
     LWorst := 0;
-    { 分量：纯匹配器（同文同查询）与 filestate 包装的差值即命中集刷新开销 }
+    { 分量：纯匹配器（同文同查询）与 editor 门面包装的差值即命中集刷新开销 }
     LSamples := nil;
     for LR := 1 to GRounds do
     begin
@@ -401,7 +401,7 @@ begin
   try
     LEd.FindBegin(kQuery, False);
     { 分量取证：纯成文（匹配 + 拼接） / core 整文替换（含单撤销快照） /
-      filestate 包装差值（= 镜像同步 + 行表增量 + 高亮失效） }
+      editor 门面包装差值（= 镜像同步 + 行表增量 + 高亮失效） }
     T0 := TInstant.Now;
     LPure := EditorReplaceAll(GText, kQuery, kReplaceWith, [], LPureCount);
     LPureUs := NowUs(T0);

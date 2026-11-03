@@ -54,7 +54,7 @@ uses
   code888.tui.session.nodemodal,
   code888.tui.syntax,
   code888.tui.editor.doc,
-  code888.tui.editor.filestate,
+  code888.tui.editor,
   code888.tui.editor.highlight,
   code888.tui.session.editor,
   code888.tui.editor.paste,

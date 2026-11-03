@@ -102,7 +102,7 @@ function ExternalEditDecide(AExitCode: Integer; AStale, ANewOverCap,
   ANewBad: Boolean): TExternalEditOutcome;
 
 type
-  { 自动缩进语言族（E3-T1）：由 app 语言 id 映射（映射在 `filestate`，本单元
+  { 自动缩进语言族（E3-T1）：由 app 语言 id 映射（映射在 `editor.command`，本单元
     零 `tui.syntax` 依赖）。触发判据 = 行前缀去尾空白后的末字符/末词。 }
   TEditorIndentKind = (eikNone, eikBrace, eikColon, eikPascal, eikShell);
 

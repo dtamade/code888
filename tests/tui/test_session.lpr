@@ -2532,7 +2532,7 @@ end;
 
 { R27：终端粘贴去处路由单点——编辑页在场进页 buffer（composer 不落），
   页不在场走 composer（上一腿即此行径）。插入点 = 页光标；开面光标在
-  字节 0（filestate ReplaceContent(...,0)），故粘贴落在文首。 }
+  字节 0（editor 门面 ReplaceContent(...,0)），故粘贴落在文首。 }
 procedure TestPasteEditorPageRouting;
 var
   Sess: TuiSession;

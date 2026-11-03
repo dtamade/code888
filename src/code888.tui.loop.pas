@@ -286,8 +286,8 @@ uses
     本单元不复制队列实现；消费侧 token 映射单源在 render.TuiEditorLineTokens）。 }
   code888.tui.editor.highlight,
   { E2-T1 编辑态机类型直引（泵直取 `FSession.EditorFile` 必须是具名类型；
-    类型单源在 filestate，不重导出）。 }
-  code888.tui.editor.filestate,
+    类型单源在门面 `code888.tui.editor`，不重导出）。 }
+  code888.tui.editor,
   { E2-T1 编辑页行文单源（打开/保存/外部编辑三处「无窄口」提示；
     不另写第二份文案）。 }
   code888.tui.session.editor,
@@ -2054,7 +2054,7 @@ begin
     `UpgradeToLine` 返**真实干净前缀**（core `CleanLineCount`；状态稳定短路
     可一次跳满整篇）→ 前沿按返回值推进（不再按目标行数估值）。有推进即求重渲。
     内容改动已不再走整篇重建/重灌：改动落账按 core 改动跨度增量失效并回拉前沿
-    （filestate.NoteEdited），本拍只推进前沿，故这里没有「内容脏」分支。
+    （`editor.NoteEdited`），本拍只推进前沿，故这里没有「内容脏」分支。
     节拍由下方仲裁第 4 参保证（欠账即 16ms 快拍，欠账清完回空闲闸）。 }
   { 只有真实推进才求重渲：取件成功但本拍零前进（无新干净行）画面不变，
     不触发整帧重渲（避免前沿停滞时被泵拖成 60fps 空转）。 }

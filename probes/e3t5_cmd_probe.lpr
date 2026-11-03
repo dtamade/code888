@@ -46,7 +46,7 @@ uses
   nextpas.core.tui.widget.input_editor,
   code888.tui.syntax,
   code888.tui.editor.highlight,
-  code888.tui.editor.filestate;
+  code888.tui.editor;
 
 const
   kRoundsDefault = 21;
