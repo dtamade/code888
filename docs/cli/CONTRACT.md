@@ -313,6 +313,42 @@ analyze 执行时：
 
 ---
 
+## 5.20 CLI 声明一致性门（R896，2026-11-03；§5 后追加，只增不改旧节）
+
+**问题**：`--help` 的 Options 段与本节 §5 的退出码表声明了每个子命令的
+`--format` 支持矩阵与退出码分类，但此前**没有任何自动化门**校验二者与
+真机一致。R896 人工逐条核对时全靠手敲，且手敲极易误判——本轮就因 shell
+变量展开把 `--format json` 吞成空值，一度得出「所有子命令都坏了」的错误
+结论（实际全部正常）。
+
+**门**：`scripts/check_cli_contract.py`（`make check-cli-contract`，约 10s，
+零网络零落盘，每个用例独立临时 `HOME`），45 项断言分四组：
+
+- **A `--format` 支持矩阵**（6 命令 × plain/json/jsonl）：声明支持的必须
+  `rc=0` 且输出可解析（`json` → 合法 JSON；`plain` → 不得是 `error:` 行）；
+  声明不支持的必须 `rc=1` **且**含具名拒绝 `only supports`。矩阵单源：
+  `doctor`/`mcp list`/`mcp status`/`workflow list`/`session list` = plain+json；
+  `worktree list` = **仅 plain**（v1 契约）。
+- **B 位置无关性**：`--format json doctor` ≡ `doctor --format json`（B174
+  先例的对外承诺），两形输出逐字节一致。
+- **C `--format` 缺值**：`rc=1` + 具名 `requires a value`。
+- **D 退出码分类**（§5 表）：用法错误 / 未知子命令 / 未知会话 → **1**；
+  `completion` 不支持的 shell → **5**。
+
+**只锁该锁的**：断言只说「拒绝形态」与「退出码」，不断言具体文案——改文案
+不误伤；**改支持矩阵或退出码即红**，那正是契约。
+
+**负控实证**（本刀执行期两轮）：① 把 `worktree list` 谎称为支持 `json`
+→ 红 1/44（`x worktree list --format json 应成功 — rc=1 out='error: worktree
+only supports --format plain in v1'`）；② 把 `completion` 的 5 谎称 1 → 红
+1/45（`x …应 rc=1 — rc=5 err=error: completion unsupported shell: tcsh`）。
+两轮均 `script_rc=1`，恢复后 45/45 PASS。
+
+**接线**：并入 `test-full-inner`（收尾重门），日常 `make check-cli-contract`
+可随时跑（无需 `FULL=1`——它是常量级轻门，不进 `full-guard` 资源节流）。
+
+---
+
 本文件作为 cli 层稳定契约。
 
 ## --config 旗标（M11）
