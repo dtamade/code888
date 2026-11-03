@@ -13594,7 +13594,29 @@
 - 结论：T2.4 完成，`IInputEditor` 旧方法语义保持，新面可供 T2.5 直接删除 app `FSource` 镜像；undo 预算/内存观测口径切换为 patch 货币并已写入契约。
 - 下一步：T2.5 `filestate` 去镜像与归一单源（与 T3.1 同写者，T2.5 先做）。
 
-## R896 — 编辑器 P2 T2.5 `filestate` 去镜像与归一单源（2026-11-03）
+## R896 — CLI 声明一致性门（2026-11-03）
+
+- 时间：开始 2026-11-03 02:00；结束 2026-11-03 02:50（CST）。
+- 目标：P2 队列清空后做产品自查；不写无收益的文档/代码，只做有实证价值的事。
+- 自查过程（三轮真机验证，全部无缺陷）：
+  1. **退出码**：`export/session state/session rewind/session recover --session nope` 均 `rc=1`（首次误读为 0，实为管道里 `head` 的退出码）。
+  2. **`--format` 矩阵**：`doctor` plain+json、jsonl→1 具名拒绝；`mcp list/status` plain+json；`workflow list` plain+json；`worktree list` 仅 plain（json→1 具名）；`session list` plain+json；均与 `--help`/CONTRACT §5 一致。
+  3. **错误可执行性**：`analyze`/`session state`/`breakpoint set`/`turn cancel`/`jobs list`/`workflow run` 的用法错误均给出用法行或修复指引（如 `workflow disabled (set workflow.enabled=true)`）。
+  4. 另查：`ListDirFailed` 已接线（`loop.pas:1302` → 文件窗失败占位，非缺口）；slash 注册表 25 命令 + 枚举↔表 parity 门已存在。
+- 发现（过程性，非产品缺陷）：这套「声明 vs 真机」核对此前**无自动化门**，全靠手敲；本轮一次 shell 变量展开事故（`--format json` 被吞成空值）一度误判「所有子命令都坏了」。→ 固化为门。
+- 改动：
+  - 新 `scripts/check_cli_contract.py`：45 项断言，四组（`--format` 矩阵 / 位置无关性 / `--format` 缺值 / 退出码分类）；零网络零落盘；每用例独立临时 `HOME`；不断言具体文案，只锁「拒绝形态 + 退出码」，**改矩阵或退出码即红**。
+  - `Makefile`：新 `check-cli-contract` 目标（轻门，不进 `full-guard` 节流——常量级耗时不该占用全量额度）+ 并入 `test-full-inner` 收尾重门。
+  - 文档：cli CONTRACT §5.20（门口径 + 负控实证 + 接线）、ROADMAP §8 R896。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `make check-cli-contract`：**PASS（45 项全一致）**。
+  - 负控 ①：谎称 `worktree list` 支持 json → `script_rc=1`，`FAIL 1/44`，报 `x worktree list --format json 应成功 — rc=1 out='error: worktree only supports --format plain in v1'`。
+  - 负控 ②：把 `completion` 的 5 谎称 1 → `script_rc=1`，`FAIL 1/45`，报 `x 退出码：… 应 rc=1 — rc=5`。
+  - `make docs-check` PASS。
+- 结论：产品行为与声明一致，无代码改动；新增的门把这类「文档说支持、实际不支持」的漂移变成常跑红灯。
+- 下一步：P2 队列仍为「条件刀待触发」（P2-162b/P2-168）；编辑器轨由另一会话推进（T2.4 已落）。下一刀需用户指定优先级或按 ROADMAP §1.3 模块序。
+
+## R897 — 编辑器 P2 T2.5 `filestate` 去镜像与归一单源（2026-11-03）
 
 - 时间：开始 2026-11-03 09:45（CST）；结束 2026-11-03 14:25（CST）。
 - 目标：删除 `filestate` 的整串内容镜像与独立行表；行视图/行索引委托 core buffer；打开/保存/外编共用 `TFileShape`；`shared.text`/`tools.truncate` 归一收敛到 core `text.newlines`。
@@ -13618,24 +13640,3 @@
 - 结论：T2.5 完成；`filestate` 不再保存第二份全文，行视图/行索引/切片全部走 buffer；文件形状在打开/保存/外编三径单源；归一方向由 core `text.newlines` 唯一提供。
 - 下一步：T3.1 `filestate` 拆分（与 T2.5 同写者；T2.5 已先做），之后 T2.6 失效粒度/缓存键/补全索引。
 
-## R896 — CLI 声明一致性门（2026-11-03）
-
-- 时间：开始 2026-11-03 02:00；结束 2026-11-03 02:50（CST）。
-- 目标：P2 队列清空后做产品自查；不写无收益的文档/代码，只做有实证价值的事。
-- 自查过程（三轮真机验证，全部无缺陷）：
-  1. **退出码**：`export/session state/session rewind/session recover --session nope` 均 `rc=1`（首次误读为 0，实为管道里 `head` 的退出码）。
-  2. **`--format` 矩阵**：`doctor` plain+json、jsonl→1 具名拒绝；`mcp list/status` plain+json；`workflow list` plain+json；`worktree list` 仅 plain（json→1 具名）；`session list` plain+json；均与 `--help`/CONTRACT §5 一致。
-  3. **错误可执行性**：`analyze`/`session state`/`breakpoint set`/`turn cancel`/`jobs list`/`workflow run` 的用法错误均给出用法行或修复指引（如 `workflow disabled (set workflow.enabled=true)`）。
-  4. 另查：`ListDirFailed` 已接线（`loop.pas:1302` → 文件窗失败占位，非缺口）；slash 注册表 25 命令 + 枚举↔表 parity 门已存在。
-- 发现（过程性，非产品缺陷）：这套「声明 vs 真机」核对此前**无自动化门**，全靠手敲；本轮一次 shell 变量展开事故（`--format json` 被吞成空值）一度误判「所有子命令都坏了」。→ 固化为门。
-- 改动：
-  - 新 `scripts/check_cli_contract.py`：45 项断言，四组（`--format` 矩阵 / 位置无关性 / `--format` 缺值 / 退出码分类）；零网络零落盘；每用例独立临时 `HOME`；不断言具体文案，只锁「拒绝形态 + 退出码」，**改矩阵或退出码即红**。
-  - `Makefile`：新 `check-cli-contract` 目标（轻门，不进 `full-guard` 节流——常量级耗时不该占用全量额度）+ 并入 `test-full-inner` 收尾重门。
-  - 文档：cli CONTRACT §5.20（门口径 + 负控实证 + 接线）、ROADMAP §8 R896。
-- 验证（命令 / 通过 / 失败 / 跳过）：
-  - `make check-cli-contract`：**PASS（45 项全一致）**。
-  - 负控 ①：谎称 `worktree list` 支持 json → `script_rc=1`，`FAIL 1/44`，报 `x worktree list --format json 应成功 — rc=1 out='error: worktree only supports --format plain in v1'`。
-  - 负控 ②：把 `completion` 的 5 谎称 1 → `script_rc=1`，`FAIL 1/45`，报 `x 退出码：… 应 rc=1 — rc=5`。
-  - `make docs-check` PASS。
-- 结论：产品行为与声明一致，无代码改动；新增的门把这类「文档说支持、实际不支持」的漂移变成常跑红灯。
-- 下一步：P2 队列仍为「条件刀待触发」（P2-162b/P2-168）；编辑器轨由另一会话推进（T2.4 已落）。下一刀需用户指定优先级或按 ROADMAP §1.3 模块序。
