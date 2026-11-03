@@ -209,6 +209,8 @@ type
     procedure TrimMessagesLocked;
     function SnapshotMetaLocked: TSessionMeta;
     procedure FlushPendingOutside(AForceSync: Boolean);
+    { R901：析构前判「是否有未落盘的工作」（待写行 / meta 脏位 / 未 sync 字节） }
+    function HasUnsavedPersistence: Boolean;
     procedure WriteMetaOutside(const AMeta: TSessionMeta; const AMetaPath: string);
     procedure RequireWritable(const Op: string);
     function NowTs: string;
@@ -743,8 +745,36 @@ begin
   SetLength(FEvents, 0);
 end;
 
+{ R901：析构只落「已赚到」的写入。
+  此前析构无条件 `FlushPersist`（= FlushPendingOutside(True)，强制快照 meta），
+  造成两个用户可见缺陷：
+    ① **纯读路径也写盘**：任何 `session state`/`export`/`-c` 干跑都会把
+       `meta.json.updated_at` 刷成「现在」→ 列表按 updated_at 降序被污染 →
+       读一眼老会话就把它顶成「最近」，`-c` 随后续错会话（实测复现）。
+    ② **失败路径毁数据**：`LoadSession` 里 `Loaded.Free`（异常分支）在半初始
+       化对象上刷盘，把 meta 中**不可从事件重放**的非派生字段（title /
+       provider / model / effort / parent_session_id / project_id /
+       bound_worktree_id / hidden / sandbox_*）连同计数一起清成空/0
+       （实测：读取损坏会话 → meta 的 event_count/message_count/provider/
+       last_user_text/rounds 全归零）。
+  判据 = 真有未落盘的工作：待写行非空 / meta 脏 / 事件字节未 sync。全无则零 IO。 }
+function TSession.HasUnsavedPersistence: Boolean;
+begin
+  { 构造失败路径 FMu 可能仍为 nil，先按 FPersist 早退（与 FlushPersist 同序） }
+  Result := False;
+  if not FPersist then
+    Exit;
+  FMu.Acquire;
+  try
+    Result := (Length(FPendingLines) > 0) or FMetaDirty or (FSyncPending > 0);
+  finally
+    FMu.Release;
+  end;
+end;
+
 destructor TSession.Destroy;
 begin
+  if HasUnsavedPersistence then
   try
     FlushPersist;
   except

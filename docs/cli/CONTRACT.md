@@ -428,3 +428,36 @@ dir is corrupt (R898)`：空目录 → `ESessionCorrupt` 且**不是** NotFound�
 - 成功静默（配置值消费见 runtime ApplyConfig）
 - **M9 S3**：无 `--config` 时自动发现并加载 用户级 `<Code888Home>/config.toml` + 项目级 `<cwd>/.code888/config.toml`（缺失跳过）；发现层坏 → 同样退出码 3
 - 退出码约定：0=ok · 1=usage/not found · 2=corrupt · **3=config error**
+
+
+## 5.23 读路径零写盘 + 失败路径保 meta（R901，2026-11-04；§5.22 后追加）
+
+§5.21/§5.22 修的是「派生缓存坏 → 报假数」；本刀收敛同面的另一族缺陷：
+**读命令自己把会话写坏**。根因单源 = `TSession.Destroy` 此前无条件
+`FlushPersist`（强制快照 meta，见 session CONTRACT「析构只落已赚到的写入」）。
+
+**缺陷 ⑥（读污染最近序）**：任何 `session state`/`export`/`-c` 干跑都把
+`meta.updated_at` 刷成「现在」→ 列表按 `updated_at` 降序被污染 → **读一眼
+老会话就把它顶成「最近」，`-c` 随后续错会话**（实测：建 sessA→sessB，
+只读 sessA，`-c` 续到 sessA 而非真最近的 sessB）。
+
+**缺陷 ⑦（失败路径毁数据）**：会话 WAL 损坏时 `session state` 报错退出 2
+的同时，把 `meta.json` 的 `event_count/message_count/provider_name/
+last_user_text/rounds/title` 全部清成 0/空——「读一次坏会话，元数据就没了」，
+破坏 §5.21 所依赖的 `LocalSnapshotCounts` 真源之一。
+
+**修复语义**（session CONTRACT R901 条）：析构仅在真有未落盘工作
+（待写行 / meta 脏位 / 未 sync 字节）时才 Flush；纯读零 IO；`LoadSession`
+异常分支不再在半初始化对象上写盘。写路径不变（脏位照置、析构照常兜底）。
+
+**门测**：`test_session` **230/0/0**（`read-only no write + failed load
+keeps meta (R901)`：Load+Free 后 meta **逐字节不变**；坏 WAL 抛
+`ESessionError` 后 meta **逐字节不变**，title/provider 存活）。负控：析构
+改回无条件 `FlushPersist` → 该腿红 **229/1**，恢复 230/0/0。真机三验：
+① 纯读 meta md5 不变；② 读老会话后 `-c` 仍选真最近会话；③ 损坏会话
+读取后 meta 计数/provider/last_user_text 全保留。
+
+**已知界**：daemon 在跑时 `session state` 走 RPC 面（不落本仓会话对象），
+本节语义只约束**本地直读**路径（daemon 缺席回退面）。
+
+---

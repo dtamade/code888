@@ -590,6 +590,71 @@ end;
 { R898：ListSessions 在 meta 缺失/损坏时不得把会话列成「空会话」。
   列表面**不做全量重放**（10 会话 × 大 WAL = 秒级），只做流式行数探针
   补 events；msgs 保持 0（需重放才知道，不编造）。 }
+{ R901：纯读不写盘 + 失败路径不清 meta。
+  同源缺陷（TSession.Destroy 无条件 FlushPersist）的两个用户可见后果：
+  ① 只读命令把 meta.updated_at 刷成「现在」→ 列表按 updated_at 降序被污染
+     → 读一眼老会话就把它顶成「最近」，`-c` 随后续错会话；
+  ② LoadSession 异常分支在半初始化对象上刷盘 → meta 里**不可从事件重放**
+     的非派生字段（provider/title/parent/…）与计数一起被清空。
+  本腿钉住：纯读零写盘 + 加载失败后 meta 逐字节不变。 }
+procedure TestReadOnlyNoWriteAndLoadFailureKeepsMeta;
+var
+  Home, WKey, Dir, MetaP, Before, After, EventsP, EvText: string;
+  S: TSession;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-r901-readonly');
+  if Exists(Home) then
+    RemoveAll(Home);
+  MkdirAll(Home);
+  WKey := EncodeWorkspaceKey('/ws/r901-readonly');
+  S := TSession.Create('sess-ro', '/ws/r901-readonly');
+  try
+    S.EnablePersist(Home, WKey);
+    S.Title := 'keep me';
+    S.RecordProvider('fake-x');
+    S.RecordMessage(MakeMessage(S.NextId('msg'), mrUser, [MakeTextPart('hi')]));
+    S.RecordMessage(MakeMessage(S.NextId('msg'), mrAssistant, [MakeTextPart('yo')]));
+    S.FlushPersist;
+  finally
+    S.Free;
+  end;
+  Dir := SessionPersistPath(Home, WKey, 'sess-ro');
+  MetaP := PathJoin2(Dir, 'meta.json');
+  EventsP := PathJoin2(Dir, 'events.jsonl');
+
+  { ① 纯读：LoadSession + Free 后 meta 必须逐字节不变（旧实现会刷 updated_at） }
+  Before := ReadFileText(MetaP);
+  S := LoadSession(Home, WKey, 'sess-ro');
+  try
+    CheckEqual(2, S.MessageCount, 'baseline messages');
+  finally
+    S.Free;
+  end;
+  After := ReadFileText(MetaP);
+  CheckEqual(Before, After, 'R901 read-only load must not rewrite meta');
+
+  { ② 坏 WAL → LoadSession 抛错，但 meta 必须原样保留（旧实现清空非派生字段） }
+  EvText := ReadFileText(EventsP);
+  WriteFileText(EventsP, '{"id":"ev-1","kind":"x"' + #10 + '{broken-line' + #10,
+    PermDefault);
+  try
+    try
+      S := LoadSession(Home, WKey, 'sess-ro');
+      S.Free;
+      CheckTrue(False, 'R901 corrupt WAL must raise');
+    except
+      on E: ESessionError do
+        ;
+    end;
+  finally
+    WriteFileText(EventsP, EvText, PermDefault);
+  end;
+  After := ReadFileText(MetaP);
+  CheckEqual(Before, After, 'R901 failed load must not rewrite meta');
+  CheckTrue(Pos('keep me', After) > 0, 'R901 non-derivable title survives');
+  CheckTrue(Pos('fake-x', After) > 0, 'R901 provider survives');
+end;
+
 procedure TestListSessionsMetaMissingStillHasEvents;
 var
   Home, WKey, Dir, Line: string;
@@ -9370,6 +9435,7 @@ begin
   T.Test('ERR session not found', @TestLoadNotFound);
   T.Test('ERR empty dir is corrupt (R898)', @TestLoadEmptyDirIsCorrupt);
   T.Test('LIST meta missing keeps events (R898)', @TestListSessionsMetaMissingStillHasEvents);
+  T.Test('read-only no write + failed load keeps meta (R901)', @TestReadOnlyNoWriteAndLoadFailureKeepsMeta);
   T.Test('FUNC encode workspace key', @TestEncodeWorkspaceKey);
   T.Test('DEP Code888Home no SysUtils path', @TestNoSysUtils);
   T.Test('CODEC meta json', @TestMetaCodecRoundTrip);
