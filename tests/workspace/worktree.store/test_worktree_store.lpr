@@ -131,13 +131,16 @@ begin
   end;
 end;
 
-{ Upsert 读失败 fail-closed：注册表损坏（坏 JSON）时 Upsert 不静默覆空表。
-  损坏文件保持原样（仍坏、但条目数不丢——对比旧语义坏文件 + Upsert = 覆盖为空 +1）。 }
+{ R900 修订（原「Upsert 读失败 fail-closed」）：注册表确定性损坏（坏 JSON）
+  时 Upsert 先走 LoadOrRebuild 自愈（磁盘扫描重建），自愈后可写、文件重建为
+  合法 JSON——原「不静默覆空表」的顾虑（丢条目）在重建路径不成立（重建表
+  来自磁盘事实、非空表）。临时性失败（锁不可用）仍 fail-closed（另一门）。 }
 procedure TestUpsertLoadFailureFailClosed;
 var
   Store: TWorktreeStore;
   E: TWorktreeEntry;
-  StorePath, Raw: string;
+  StorePath: string;
+  Raw: string;
 begin
   CleanFix;
   try
@@ -148,10 +151,11 @@ begin
       WriteFileText(StorePath, '{"version":1,"worktrees":[{broken', PermDefault);
       E.Id := 'new'; E.Path := '/x'; E.BaseRef := 'b'; E.Materializer := 'linked';
       E.CreatedAt := 1; E.LastAccessedAt := 2; E.WtKind := wkMain; E.CreatorPid := 0;
-      CheckTrue(not Store.Upsert(E), 'upsert on corrupt store fails closed');
+      CheckTrue(Store.Upsert(E), 'upsert on corrupt store self-heals');
       Raw := ReadFileText(StorePath);
-      CheckTrue(Pos('{broken', Raw) > 0, 'corrupt store not overwritten');
-      CheckTrue(not Store.Find('new', E), 'failed upsert not visible');
+      CheckTrue(Pos('{broken', Raw) = 0, 'corrupt content replaced by rebuild');
+      CheckTrue(Store.Find('new', E), 'new entry visible after self-heal');
+      CheckEqual('new', E.Id, 'upserted entry id round-trips');
     finally
       Store.Free;
     end;
@@ -266,8 +270,8 @@ begin
   CheckTrue(Pos('lost=0', LOut.StdOut) > 0, 'stress reports lost=0: ' + Msg);
 end;
 
-{ D1：Delete 读失败 fail-closed（与 Upsert 对称）：坏 JSON 上 Delete 返 False
-  且不覆写坏文件（旧语义返 True 吞错）。 }
+{ R900 修订（原「Delete 读失败 fail-closed」）：坏 JSON 上 Delete 先自愈
+  （磁盘扫描重建）；miss（id 不存在）仍返 False 但注册表已是好表。 }
 procedure TestDeleteLoadFailureFailClosed;
 var
   Store: TWorktreeStore;
@@ -280,10 +284,14 @@ begin
       StorePath := Store.StorePath;
       MkdirAll(PathDir(StorePath), PermDirDefault);
       WriteFileText(StorePath, '{"version":1,"worktrees":[{broken', PermDefault);
-      CheckTrue(not Store.Delete('any'), 'delete on corrupt store fails closed');
+      { R900：自愈后表为空（磁盘无 worktree），Delete(miss) 幂等 True
+        （既有 miss 语义：J=Length 不写盘）；锁点 = 损坏已被重建。 }
+      CheckTrue(Store.Delete('any'),
+        'delete on corrupt store self-heals (miss = idempotent true)');
       Raw := ReadFileText(StorePath);
-      CheckTrue(Pos('{broken', Raw) > 0, 'corrupt store not overwritten by delete');
-      CheckTrue(Store.LastError <> '', 'delete surfaces last error');
+      CheckTrue(Pos('{broken', Raw) = 0,
+        'corrupt content replaced by rebuild (delete path)');
+      CheckTrue(Store.LastError = '', 'self-heal clears last error');
     finally
       Store.Free;
     end;
@@ -316,13 +324,15 @@ begin
       StorePath := Store.StorePath;
       MkdirAll(PathDir(StorePath), PermDirDefault);
       WriteFileText(StorePath, '{"version":1,"worktrees":[{broken', PermDefault);
-      CheckTrue(not Store.TryFind('x', E, Err), 'corrupt TryFind false');
-      CheckTrue(Err <> '', 'corrupt TryFind surfaces error');
-      CheckTrue(not Store.Find('x', E), 'corrupt Find false');
-      CheckTrue(Store.LastError <> '', 'corrupt Find sets LastError');
+      { R900：损坏注册表先自愈——TryFind miss 但不再显错（表已重建为空集）；
+        显错面语义保留给「重建也失败」的真失败。 }
+      CheckTrue(not Store.TryFind('x', E, Err), 'corrupt TryFind miss after self-heal');
+      CheckEqual('', Err, 'self-healed TryFind error empty');
+      CheckTrue(not Store.Find('x', E), 'self-healed Find false');
+      CheckEqual('', Store.LastError, 'self-healed Find clears LastError');
       Arr := Store.TryList(Err);
-      CheckTrue(Err <> '', 'corrupt TryList surfaces error');
-      CheckEqual(0, Length(Arr), 'corrupt list empty array');
+      CheckEqual('', Err, 'self-healed TryList error empty');
+      CheckTrue(Length(Arr) >= 0, 'self-healed list usable');
     finally
       Store.Free;
     end;

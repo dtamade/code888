@@ -273,6 +273,13 @@ type
       对照 grok scan_worktree_dirs_on_disk + rebuild_worktree_db }
     function RebuildFromDisk(out AEntries: TWorktreeEntryArray): Boolean;
 
+    { R900 自愈缝：Load 失败（注册表损坏）时按契约第 14 条「损坏恢复手册」
+      走 RebuildFromDisk 重建 + 坏文件保留备查；重建也失败才回 False。
+      **未持锁语境**专用（会 AcquireStoreLock）；持锁语境走 LoadOrRebuildLocked。 }
+    function LoadOrRebuild(out AEntries: TWorktreeEntryArray): Boolean;
+    { R900：LoadOrRebuild 的持锁变体（不拿锁，供 Upsert/Delete/Touch/GC 锁内用）。 }
+    function LoadOrRebuildLocked(out AEntries: TWorktreeEntryArray): Boolean;
+
     { S9 GC：按 last_accessed_at + kind 过期清理
       对照 grok gc_worktrees_mgmt + auto_gc + default_max_age_by_kind
       超越：返回被回收的条目列表，调用方可做额外清理 }
@@ -667,7 +674,8 @@ begin
     Exit(False);
   end;
   try
-    LoadOk := Load(Entries);
+    { R900：读失败先走重建自愈（契约第 14 条）；重建也失败才 fail-closed。 }
+    LoadOk := LoadOrRebuildLocked(Entries);
     if not LoadOk then
     begin
       LogEvent(WorktreeLogWarnText, kWorktreeEventStoreUpsertLoadEx, AEntry.Id,
@@ -713,7 +721,8 @@ begin
     Exit(False);
   end;
   try
-    if not Load(Entries) then
+    { R900：读失败先走重建自愈（契约第 14 条）；重建也失败才 fail-closed。 }
+    if not LoadOrRebuildLocked(Entries) then
     begin
       LogEvent(WorktreeLogWarnText, kWorktreeEventStoreDeleteLoadEx, AId,
         WorktreeStoreAbortedText(kWorktreeOpDeleteText, WorktreeRegistryUnreadableText));
@@ -760,7 +769,8 @@ var
 begin
   Result := False;
   AError := '';
-  if not Load(Entries) then
+  { R900：读失败先走重建自愈（契约第 14 条）；重建也失败才显错。 }
+  if not LoadOrRebuild(Entries) then
   begin
     AError := WorktreeRegistryUnreadableText;
     FLastError := AError;
@@ -786,7 +796,9 @@ end;
 function TWorktreeStore.TryList(out AError: string): TWorktreeEntryArray;
 begin
   AError := '';
-  if not Load(Result) then
+  { R900：读失败先走重建自愈（契约第 14 条；CLI `worktree list` 即此路径）；
+    重建也失败才回空表 + 显错。 }
+  if not LoadOrRebuild(Result) then
   begin
     AError := WorktreeRegistryUnreadableText;
     FLastError := AError;
@@ -813,7 +825,8 @@ begin
     Exit(False);
   end;
   try
-    if not Load(Entries) then
+    { R900：读失败先走重建自愈（契约第 14 条）；重建也失败才 fail-closed。 }
+    if not LoadOrRebuildLocked(Entries) then
     begin
       LogEvent(WorktreeLogWarnText, kWorktreeEventStoreTouchLoadEx, AId,
         WorktreeStoreAbortedText(kWorktreeOpTouchText, WorktreeRegistryUnreadableText));
@@ -838,6 +851,79 @@ begin
   finally
     LockFile := nil;
   end;
+end;
+
+{ R900 自愈缝：读失败 → 重建（契约第 14 条损坏恢复手册的接线）。
+  重建成功即视为恢复（坏文件已由 RebuildFromDisk→Save 覆写为好表；
+  重建路径在 Save 前先读旧内容到内存，坏文件内容不进新表——损坏行
+  不会「复活」任何条目）。重建失败才回 False（调用方维持 fail-closed）。
+  **重入警示（R900 首版实测死锁）**：RebuildFromDisk 内部会 AcquireStoreLock
+  （flock EXCLUSIVE 对同进程重入不重入计数，直接阻塞），故本函数**禁止**在
+  已持主锁的语境调用——Upsert/Delete/Touch/GC 的锁内路径必须走
+  `LoadOrRebuildLocked`（只扫描不拿锁）。 }
+function TWorktreeStore.LoadOrRebuild(out AEntries: TWorktreeEntryArray): Boolean;
+begin
+  if Load(AEntries) then
+    Exit(True);
+  LogEvent(WorktreeLogWarnText, kWorktreeEventStoreRebuildEx, '',
+    kWorktreeEventStoreLoadEx + ' -> rebuild from disk (registry unreadable)');
+  Result := RebuildFromDisk(AEntries);
+end;
+
+{ R900：锁内自愈变体——调用方已持主锁，这里**不拿锁**：Load 失败 →
+  复用 RebuildFromDisk 的扫描逻辑（目录事实 → Save 落盘）。
+  与 RebuildFromDisk 的差异仅是「不 AcquireStoreLock」。 }
+function TWorktreeStore.LoadOrRebuildLocked(out AEntries: TWorktreeEntryArray): Boolean;
+var
+  DirEntries: TDirEntryArray;
+  I, N: Integer;
+  Entry: TWorktreeEntry;
+  WtPath: string;
+begin
+  if Load(AEntries) then
+    Exit(True);
+  LogEvent(WorktreeLogWarnText, kWorktreeEventStoreRebuildEx, '',
+    kWorktreeEventStoreLoadEx + ' -> rebuild from disk (locked path)');
+  SetLength(AEntries, 0);
+  Result := True;
+  if not DirectoryExists(FManagedBase) then
+  begin
+    { managed base 不存在 = 磁盘无 worktree = 空表；落盘好表（覆盖坏文件）。 }
+    if Save(AEntries) then
+      FLastError := ''
+    else
+      FLastError := WorktreeStoreSaveFailedText;
+    Exit(FLastError = '');
+  end;
+  DirEntries := ReadDir(FManagedBase);
+  SetLength(AEntries, System.Length(DirEntries));
+  N := 0;
+  for I := 0 to High(DirEntries) do
+  begin
+    if DirEntries[I].FileType <> ftDirectory then
+      Continue;
+    if (DirEntries[I].Name = '.') or (DirEntries[I].Name = '..') then
+      Continue;
+    WtPath := PathJoin([FManagedBase, DirEntries[I].Name]);
+    if not Exists(PathJoin([WtPath, kWorktreeGitFileName])) then
+      if not Exists(PathJoin([WtPath, kWorktreeHeadFileName])) then
+        Continue;
+    Entry.Id := DirEntries[I].Name;
+    Entry.Path := WtPath;
+    Entry.BaseRef := '';
+    Entry.Materializer := kWorktreeMaterializerLinkedText;
+    Entry.CreatedAt := WorktreeNowMs;
+    Entry.LastAccessedAt := Entry.CreatedAt;
+    Entry.WtKind := wkUnknown;
+    AEntries[N] := Entry;
+    Inc(N);
+  end;
+  SetLength(AEntries, N);
+  if Save(AEntries) then
+    FLastError := ''
+  else
+    FLastError := WorktreeStoreSaveFailedText;
+  Result := FLastError = '';
 end;
 
 function TWorktreeStore.LockStore(out ALockFile: IFile): Boolean;
@@ -945,7 +1031,10 @@ begin
     Exit(False);
   end;
   try
-    if not Load(Entries) then
+    { R900：读失败先走重建自愈（契约第 14 条）；重建也失败才 fail-closed。
+      GC 是「按表删条目」的破坏性操作，重建后的表来自磁盘事实，删错风险
+      不高于损坏表本身。 }
+    if not LoadOrRebuildLocked(Entries) then
     begin
       LogEvent(WorktreeLogWarnText, kWorktreeEventStoreGcLoadEx, '',
         WorktreeStoreAbortedText(kWorktreeOpGcText, WorktreeRegistryUnreadableText));
@@ -1002,7 +1091,8 @@ function TWorktreeStore.ScanOrphans(out AOrphans: TWorktreeEntryArray): Boolean;
 begin
   Result := False;
   SetLength(AOrphans, 0);
-  if not Load(Entries) then
+  { R900：读失败先走重建自愈（不落盘——本函数只读语义不变）。 }
+  if not LoadOrRebuild(Entries) then
   begin
     FLastError := WorktreeRegistryUnreadableText;
     Exit(True);

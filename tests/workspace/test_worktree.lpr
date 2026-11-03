@@ -783,6 +783,65 @@ begin
   end;
 end;
 
+{ R900：注册表损坏自愈——契约 worktree.store §3.14「损坏恢复手册 =
+  RebuildFromDisk 重建」此前在产品路径上无调用点：Load 失败一律
+  fail-closed，损坏注册表下 list 丢真实 worktree、create 被拒、remove
+  报 unknown id，除非手工修 JSON。本刀把 LoadOrRebuild 接进
+  List/TryList/TryFind/Upsert/Delete/Touch/GC/ScanOrphans。 }
+procedure TestStoreCorruptRegistrySelfHeals;
+var
+  RepoDir: string;
+  Store: TWorktreeStore;
+  Entries: TWorktreeEntryArray;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Id, Path, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      CheckTrue(LC.CreateWorktree('feat', '', 'linked', Id, Path, BaseRef, Failed),
+        'create for selfheal: ' + Failed.Error);
+
+      Store := TWorktreeStore.Create(RepoDir);
+      try
+        { 损坏注册表 }
+        WriteFileText(Store.StorePath, '{broken', PermDefault);
+
+        { List（产品路径）应自愈：报出真实 worktree 且 lasterr 清空 }
+        Entries := Store.List;
+        CheckTrue(System.Length(Entries) >= 1,
+          'corrupt registry: List self-heals (found worktree)');
+        if System.Length(Entries) >= 1 then
+          CheckEqual('feat', Entries[0].Id, 'self-healed entry id');
+        CheckEqual('', Store.LastError, 'self-heal clears LastError');
+
+        { 注册表文件应已被重建为合法 JSON（坏内容不复活） }
+        CheckTrue(Exists(Store.StorePath), 'rebuilt store file exists');
+
+        { 损坏注册表下 Upsert 应自愈并可写 }
+        CheckTrue(Store.Touch(Entries[0].Id),
+          'corrupt registry: Touch self-heals');
+
+        { 重建后内容仍是磁盘事实（feat 在表） }
+        Entries := Store.List;
+        CheckTrue(System.Length(Entries) >= 1, 'post-touch list still has feat');
+      finally
+        Store.Free;
+      end;
+    finally
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 { ── S7 CancelToken ─────────────────────────────────────────────────────── }
 
 procedure TestCancelBeforeCreate;
@@ -2222,6 +2281,7 @@ begin
   T.Test('store create/load/upsert/delete (S4)', @TestStoreCreateLoad);
   T.Test('store corrupt entries compacted (S4)', @TestStoreCorruptEntriesCompacted);
   T.Test('store rebuild from disk (S4)', @TestStoreRebuildFromDisk);
+  T.Test('store corrupt registry self-heals (R900)', @TestStoreCorruptRegistrySelfHeals);
   T.Test('cancel before create (S7)', @TestCancelBeforeCreate);
   T.Test('cancel post materialize (S7)', @TestCancelPostMaterialize);
   T.Test('cancel before remove (S7)', @TestCancelBeforeRemove);
