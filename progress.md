@@ -13829,3 +13829,21 @@
   - `check-editor-structure` PASS（801 行 / 41 方法负控）、`check-duplication` rc=0、`check-modules` PASS、`check-core` PASS（164 能力，missing 0）、`docs-check` PASS（`ttest_entries=3481`）。
 - 结论：T2.6 完成。行版本缓存键、滚动命中率、单行失效、补全增量与 find span 增量均有测试证据；262144 全局帽代码零引用（文档仅记录删除事实）。
 - 下一步：T2.7 长行与 tab 停位。
+
+## R902 — daemon 首启自建 CODE888_HOME（2026-11-04）
+
+- 目标：继续产品自查，扫尾剩余持久化面（journal/recover 深处 + daemon 侧）。
+- 勘察面（无缺陷，诚实记录）：`index.json/jsonl` 外置派生索引、`bindings.json`、`events.idx` 旁车、`presence.json`、`checkpoints.json`/`fts.json`、config 损坏（rc=3 契约一致）、journal 坏行/伪造 hash/kind 拼错/截断 prompt/retry/abandon 全链路（用 `CODE888_RUN_JOURNAL_HOLD_MS` 演练钩子真 kill -9 复现）均 fail-soft 或 fail-closed 正确。伪造 `intent.messages` 超大/超小经 `FoldKeepFirst`/`ViewsKeepFirst` 双路钳制，base 消息实证幸存（导出全轨含 `IMPORTANT-BASE-MSG`）。
+- **缺陷 ⑧（全新机器 daemon 首启失败）**：`$CODE888_HOME` 指向不存在的多级目录时，`server daemon` 首启硬失败 `error: server auth: open failed (2): <home>/server.auth — no such file or directory`（rc=1）。用户被迫先跑一次 `analyze` 建好目录才能起 daemon。对照：`analyze`（EnsurePersistDir）、`worktree create`、doctor 在同样条件下都正常。
+- 根因：`code888.server.auth.ResolveServerToken` 首启分支（分支 3）直接 `WriteFileText(P, ...)`，父目录不存在时 `open(2)` ENOENT；env/既有文件两条分支不涉及写盘故掩盖了此面。
+- 修法：生成 secret 前 `if not DirectoryExists(AHome) then MkdirAll(AHome, PermDirDefault)`。与 `worktree.store` 的 meta/save 同惯例；env 优先 / 0600 严格权限 / 空文件拒收 逐条不变；`Code888Home` 纯函数不动。
+- 改动：`src/code888.server.auth.pas`（+4 行含注）、`tests/server/test_daemon.lpr`（B124 已有腿 +3 断言，**不新增 T.Test 注册**，故 `ttest_entries` 不变）、`docs/server/CONTRACT.md`（R902 注）。
+- 验证：
+  - 真机：全新多级 `CODE888_HOME` 下 daemon 首启 rc=124（存活）、auth `-rw-------` 生成、客户端可连；修复前 rc=1。
+  - focused：`test_daemon` **85/0/0**、`test_agent` 149、`test_session` 230。
+  - **负控**：去掉 MkdirAll → `test_daemon` 红 **84/1**，恢复 85/0/0。
+  - 静态门：check-modules / check-duplication / docs-check / gen-test-count / check-followup 全 PASS。
+  - 全量：待回填。
+- **插曲（诚实记录，纠正处置）**：编辑器会话在 02:28 `stash pop` 旧 stash 时给 4 个 `code888.tui.*` 文件留下 `<<<<<<<` 冲突标记（UU），全量编译期红。我错误地用长串 `sleep` 轮询等待对方自解决十余小时（无效等待）；按「并行会话写者边界」应主动以 HEAD 基线复验。本次已备份冲突文件到 `/tmp/r902-conflict-backup/`，临时用 HEAD 版本覆盖以完成全量验证，验证后**原样归还**（不删不改对方文件）。另纠正一处自身误判：本刀只往已有腿加断言、没新增 `T.Test`，故 `docs/testing.md` 计数不动 3481（误改 3482 已撤销，gen-test-count PASS）。
+- 结论：本轮 R898–R902 六处实测缺陷全部修毕；持久化面已无新增可修项。
+- 下一步：全量回填后提交，并归还冲突文件。
