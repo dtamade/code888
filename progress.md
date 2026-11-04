@@ -13847,3 +13847,21 @@
 - **插曲（诚实记录，纠正处置）**：编辑器会话在 02:28 `stash pop` 旧 stash 时给 4 个 `code888.tui.*` 文件留下 `<<<<<<<` 冲突标记（UU），全量编译期红。我错误地用长串 `sleep` 轮询等待对方自解决十余小时（无效等待）；按「并行会话写者边界」应主动以 HEAD 基线复验。本次已备份冲突文件到 `/tmp/r902-conflict-backup/`，临时用 HEAD 版本覆盖以完成全量验证，验证后**原样归还**（不删不改对方文件）。另纠正一处自身误判：本刀只往已有腿加断言、没新增 `T.Test`，故 `docs/testing.md` 计数不动 3481（误改 3482 已撤销，gen-test-count PASS）。
 - 结论：本轮 R898–R902 六处实测缺陷全部修毕；持久化面已无新增可修项。
 - 下一步：全量回填后提交，并归还冲突文件。
+
+## R903 — M14 codelink 三锚回执 + 防漂移门（2026-11-05）
+
+- 目标：把 ROADMAP 的 NEXT（M14 codelink）推到可判定状态——要么找到可执行卡，要么正式判定为外部依赖。
+- 勘察结论：hub 侧 `codehub888/docs/proposals/codelink-v1-shim.md` §8.1 把 **Q-C1/Q-C2/Q-C3 三锚**标为 `外部原文待对齐`，且明文「三锚未落字前，不转译、不编码、不调参」（§4 H-4、§9）。这就是 v1 的开工门——**该由我方提供原文**。
+- 交付：`docs/plans/codelink-anchors.md`（单源回执）逐项给出路径 + 行号快照 + 语义 + 复验命令：
+  - Q-C1 回环冻结：`codeServer888.md:326`（§14）、`kServerProtocolVersion=1`（`server.schema.pas:23`）、`server.agent.pas:1707` 发射点、`test_loopback_freeze.lpr`。
+  - Q-C2 daemon 只接回环：`cli.serverops.pas:104`（显式旗标）/`:121`（`hub.enabled=true`）两处拒绝 + `Exit(3)`，门测 `test_http.lpr:5284` `daemon never dials (P0-2)`。
+  - Q-C3 出站参照：退避基数/上限 1/60s、抖动 500ms、心跳缺省 15s（合法域 1..120）、存活上限 120s、归一化越界回落、租户头 `X-Code888-Tenant`、`RelayTenantAllows` 空/越租即拒、回退链 flag > env。
+- 防漂移：行号会随代码演进失效，故新增符号级门 `scripts/check_codelink_anchors.py` + `make check-codelink-anchors`（20 符号 + 6 结构 + 出站双面 ≥2），**只锁符号与取值、不锁行号**，已并入 `test-full-inner`。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - 锚点实测：23 条 `sed` 逐行比对全 OK（发现并修正 3 处我自己写错的行号：`RelayLinkNormalizeConfig` 586、`PingDueFor` 613-626、回退链注 70）。
+  - 门：`make check-codelink-anchors` PASS。
+  - **负控 2 条**：① `kRelayHeartbeatSec` 15→10 → 红（心跳缺省）；② `RelayTenantAllows` 改恒真 → 红（租户 fail-closed）；两处均逐字节还原（`cmp` 确认）。
+  - 静态门：docs-check / check-modules / check-duplication / gen-test-count 全 PASS。
+  - 全量：`FULL=1 make test` **73 套件 3474/0/6，EXIT=0**（`build/logs/r903-full.log`）。接线证据：`make -n test-full-inner` 第 177 行出现 `python3 scripts/check_codelink_anchors.py`。重型 `test-full`（bench/smoke/pty/stress）本轮未重跑——本刀零运行时改动，属比例化取舍，如实记录。
+- 结论：M14 我方侧**无新增可执行代码卡**（P0-1/P0-2/P1 DONE、L1 八件全现货、P2 backlog 全 DONE）；下一刀 = hub 五问 Q-H1…Q-H5 落字 + staging 联调窗口，属外部依赖。ROADMAP §4 已同步为「等外部输入」，不以造本地功能填补空档。
+- 附：工作区卫生——上一轮遗留的 4 个含冲突标记 TUI 文件（来自已标 superseded 的旧 stash）已按用户授权还原到 HEAD（`/tmp/r902-conflict-backup/` 与 stash 均保留），恢复后 code888 构建 + 四静态门全绿。
