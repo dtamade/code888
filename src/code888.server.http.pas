@@ -123,7 +123,9 @@ var
 begin
   LDec := DecodeJsonRpcMessage(ABody);
   if not LDec.Ok then
-    LResp := MakeJsonRpcError('', LDec.ErrorCode, LDec.ErrorMessage, '')
+    { R904：与 stdio/daemon 同源构造（此前恒回 id:null，坏请求的 id 丢了，
+      客户端无法与在飞请求对账）。 }
+    LResp := MakeDecodeErrorResponse(ABody, LDec)
   else
   begin
     LHas := False;

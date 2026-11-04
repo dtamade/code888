@@ -13865,3 +13865,24 @@
   - 全量：`FULL=1 make test` **73 套件 3474/0/6，EXIT=0**（`build/logs/r903-full.log`）。接线证据：`make -n test-full-inner` 第 177 行出现 `python3 scripts/check_codelink_anchors.py`。重型 `test-full`（bench/smoke/pty/stress）本轮未重跑——本刀零运行时改动，属比例化取舍，如实记录。
 - 结论：M14 我方侧**无新增可执行代码卡**（P0-1/P0-2/P1 DONE、L1 八件全现货、P2 backlog 全 DONE）；下一刀 = hub 五问 Q-H1…Q-H5 落字 + staging 联调窗口，属外部依赖。ROADMAP §4 已同步为「等外部输入」，不以造本地功能填补空档。
 - 附：工作区卫生——上一轮遗留的 4 个含冲突标记 TUI 文件（来自已标 superseded 的旧 stash）已按用户授权还原到 HEAD（`/tmp/r902-conflict-backup/` 与 stash 均保留），恢复后 code888 构建 + 四静态门全绿。
+
+## R904 — daemon RPC 面实测：鉴权绕过 + 坏帧回包（2026-11-05）
+
+- 目标：对 daemon 的 UDS RPC 做对抗性探测（畸形帧 / 超限 / 鉴权绕过 / 重放），区分「正确的 fail-closed」与真实缺陷。
+- 探测面：帧头（截断 / 大于 / 小于 / 超限 / 负数 / 非数字 / 缺头 / 零长）、坏 JSON、顶层非对象、未知方法、hello 参数越界、未鉴权各方法、错误 token、重复 auth、已鉴权后错误 auth、32 路并发畸形帧、半关闭、空闲连接、8MB 灌流。
+- **缺陷 1（安全，已修）**：`TAgentServer.Handle` 的鉴权门在 `HandleNotification` **之后**。未鉴权客户端发 `textDocument/didOpen` 通知可写进文档表；同名方法作 request 被拒 -32001，作 notification 却执行。活体复现：未鉴权写入 `file:///tmp/r904-pwn.txt`（226B），鉴权后 `code888/documents` 可见；该文本会被已鉴权 turn 的 files 注入读入（`BuildInjectedText` → `GetOpenDocText`）。
+  - 修法：门前移到任何业务分发之前；通知不回包（JSON-RPC 2.0），未鉴权静默丢弃；请求仍 -32001；豁免仅 `code888/auth` + pre-auth `code888/hello`。
+- **缺陷 2（协议一致性，已修）**：同一坏帧（成帧合法、JSON-RPC 非法）三路语义分叉——stdio 回 -32700、HTTP `/rpc` 回错误、reactor daemon 静默丢弃（F11 只加计数）。客户端只能等超时；codelink888 走的就是 daemon 面。
+  - 修法：`server.rpc.MakeDecodeErrorResponse` 单源（parse error → `id:null`；能解出 string/int id 则保型回传），三路同调；daemon 仍不断连接（保留 F11 裁决），只补回包 + `WakeAcceptPoller`。
+  - **同轮隐藏 bug**：失败文档的 Root 视图不可直接 `ObjectGet`（core `JsonParse` 出错时 `Root.IsObject=True`，会读到上一次成功解析的残留 id）。门测实测读到 `'7'`；独立探针因无解析历史而漏报。单源构造先查 `Doc.HasError`。原 `transport.ExtractIdForError` 有同样隐患，随收敛一并消除。
+- 改动：`src/code888.server.agent.pas`、`server.daemon.pas`、`server.http.pas`、`server.rpc.pas`、`server.transport.pas`（另移除两个不再使用的 json 门面 uses）；`tests/server/test_agent.lpr`、`test_daemon.lpr`、`test_rpc.lpr`；`docs/server/CONTRACT.md`。
+- 验证：
+  - 单套件：`test_rpc` 25/0/0、`test_transport` 13/0/0、`test_agent` 150/0/0、`test_daemon` 85/0/0；`make test-server` 八套件 EXIT=0（`test_http` 87/0/6，6 = gated DEFERRED）。
+  - 活体：坏帧 → `-32700 id:null`；坏版本 → `-32600 id:7`（int 保型）/ `id:"abc"`（string 保型）；随后的 hello 正常；daemon 存活。未鉴权通知不再落库，鉴权后同一通知仍落库（正控）。
+  - **负控 2 条**：① 门退回通知之后 → `auth gate covers notifications` 红（`unauthenticated notification must not register document`）；② daemon 退回静默 → F11 红（`first frame after bad frames is an error response`，201ms 干净失败）。两处逐字节还原（`cmp`）。
+  - **门测自身修正**：F11 原设计以「无响应」当屏障，在红态会阻塞读挂死（负控实测 30min 超时）。改为「首帧必须是错误响应 + 计数到 ping 结果」，红态立即失败。
+  - **实测否证**：大帧分块 O(n²) 假设不成立（8MB 灌流 0.03s；并发 hello p50 0.4ms、p95 0.5ms、max 37.5ms），不修。
+  - **成本有界**：id 回传初版对 8MB 坏帧解析两遍，往返 1686ms；改为「非 parse error 且 ≤64KiB」才做第二次解析后 925ms（残下为既有单次解析），并发 hello 不受影响。
+  - 全量：`FULL=1 make test` **73 套件 3476/0/6，EXIT=0**（`build/logs/r904-full2.log`；基线 3474 + 本轮新增 2 条 = test_agent 1 + test_rpc 1；6 = `test_http` gated DEFERRED）。首轮全量（`r904-full.log`）73 套件同样 3476/0/6 但 `check-modules` 因我删掉 transport 的两个 json uses 变成 2 条 allowlist 死例外而红——已删登记后复跑绿。
+  - 静态门：docs-check / check-modules / check-duplication / check-followup / gen-test-count --check 全 PASS；`docs/testing.md` 计数快照由 3481 更新为 3483。
+- 结论：RPC 面其余探测项均为正确的 fail-closed（超限/非法头一律断连、未鉴权请求 -32001、未知方法 -32601、重复 auth 幂等、并发畸形帧不影响他连接）。

@@ -4197,18 +4197,24 @@ begin
   PrevNotifier := GAgentNotifier;
   GAgentNotifier := Self;
   try
-    if HandleNotification(AMsg, AStop) then Exit;
-    if AMsg.Kind <> rkRequest then Exit;
     { M12 后置刀: 鉴权——设了 token 的连接必须先经 code888/auth 放行（除 auth 外
-      任何方法未鉴权即拒绝 -32001；含 initialize）。未设 token = 内部/测试直连。
-      Loopback freeze (P01): code888/hello 与 auth 同为 pre-auth（版本握手先行）。 }
+      任何方法未鉴权即拒绝 -32001；含 initialize）。
+      Loopback freeze (P01): code888/hello 与 auth 同为 pre-auth（版本握手先行）。
+      R904：本门必须在**任何**业务分发之前，此前置于 HandleNotification 之后
+      → 未鉴权客户端可用 textDocument/didOpen 通知把任意文本写进文档表，
+      随后已鉴权 turn 的 files 注入会读到它（同名方法作 request 被拒 -32001、
+      作 notification 却执行，构成鉴权绕过）。通知按 JSON-RPC 2.0 不得回包，
+      未鉴权一律静默丢弃（fail-closed）；请求仍回 -32001。 }
     if (FAuthToken <> '') and (not FAuthed) and (AMsg.Method <> 'code888/auth') and
       (AMsg.Method <> 'code888/hello') then
     begin
-      RespondError(AMsg, JSONRPC_UNAUTHORIZED,
-        'unauthorized: call code888/auth first', AResponse, AHasResponse);
+      if AMsg.Kind = rkRequest then
+        RespondError(AMsg, JSONRPC_UNAUTHORIZED,
+          'unauthorized: call code888/auth first', AResponse, AHasResponse);
       Exit;
     end;
+    if HandleNotification(AMsg, AStop) then Exit;
+    if AMsg.Kind <> rkRequest then Exit;
     if HandleInitialize(AMsg, AResponse, AHasResponse) then Exit;
     if AMsg.Method = 'shutdown' then
     begin

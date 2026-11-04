@@ -91,11 +91,25 @@ const
 const
   RPC_MAX_FRAME_HEADER = CODE888_RPC_MAX_FRAME_HEADER;
 
+{ 解码失败回包时「尽力回传 id」的载荷上限（超过即回 null）：id 是锦上添花，
+  不值得为它对大帧做第二次解析（实测 8MB 单次解析 ~0.85s；JSON-RPC 2.0
+  允许 parse error / invalid request 回 id:null）。 }
+const
+  DECODE_ERROR_ID_MAX_PAYLOAD = 64 * 1024;
+
 function MakeJsonRpcRequest(const AId, AMethod, AParams: string): TJsonRpcMessage;
 function MakeJsonRpcNotification(const AMethod, AParams: string): TJsonRpcMessage;
 function MakeJsonRpcResult(const AId, AResult: string): TJsonRpcMessage;
 function MakeJsonRpcError(const AId: string; ACode: Integer;
   const AMessage, AData: string): TJsonRpcMessage;
+
+{ 解码失败的标准错误响应（单源）：JSON-RPC 2.0 §5 规定 parse error /
+  invalid request 必须回响应且 id 为 null；原消息若能解出 string/int id
+  则尽力回传（int 保持 int，不降级字符串）。stdio 循环、HTTP /rpc、
+  reactor daemon 三路共用，杜绝「同一坏帧在不同传输上有回包/静默丢弃
+  两种语义」（R904 实测：daemon 曾静默丢弃，客户端只能等超时）。 }
+function MakeDecodeErrorResponse(const APayload: string;
+  const ADecode: TJsonRpcDecodeResult): TJsonRpcMessage;
 
 { 编码：消息 → 紧凑 JSON 文本 }
 function EncodeJsonRpcMessage(const AMsg: TJsonRpcMessage): string;
@@ -153,6 +167,46 @@ begin
   Result.Error.Code := ACode;
   Result.Error.Message := AMessage;
   Result.Error.Data := AData;
+end;
+
+function MakeDecodeErrorResponse(const APayload: string;
+  const ADecode: TJsonRpcDecodeResult): TJsonRpcMessage;
+var
+  Doc: IJsonDocument;
+  Root, IdV: TJsonValue;
+begin
+  Result := MakeJsonRpcError('', ADecode.ErrorCode, ADecode.ErrorMessage, '');
+  { 两处不做第二次解析：
+    ① parse error（-32700）：JsonParse 本身已失败——没有可信 id，失败文档的
+       Root 视图还会指向上一次解析的残留（见下）；
+    ② 超大帧（>64 KiB）：id 回传是尽力而为，规范允许回 null，不值得为它把
+       8MB 坏帧的解析成本翻倍（实测单次 ~0.85s）。
+    **HasError 守卫仍保留**：调用方可能传入与 APayload 不匹配的 ADecode；
+    失败文档的 Root 视图不可信——直接 ObjectGet 会读到上一次成功解析的 id
+    （R904 门测实测读到 '7'），把错误响应的 id 张冠李戴。 }
+  if (ADecode.ErrorCode = JSONRPC_PARSE_ERROR) or
+    (Length(APayload) > DECODE_ERROR_ID_MAX_PAYLOAD) then
+    Exit;
+  Doc := JsonParse(APayload);
+  if Doc.HasError then
+    Exit;
+  Root := Doc.Root;
+  if not Root.IsObject then
+    Exit;
+  IdV := Root.ObjectGet('id');
+  if not IdV.IsValid or IdV.IsNull then
+    Exit;
+  if IdV.Kind = jnkString then
+  begin
+    Result.HasId := True;
+    Result.IdStr := IdV.AsStr.ToString;
+  end
+  else if IdV.Kind = jnkInt then
+  begin
+    Result.HasId := True;
+    Result.IdIsInt := True;
+    Result.IdInt := IdV.AsInt;
+  end;
 end;
 
 { ── 编码 ────────────────────────────────────────────────────────────────── }

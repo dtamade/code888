@@ -1145,8 +1145,6 @@ code888.server.tcprpc	nextpas.core.time	baseline	-
 code888.server.transport	code888.server.rpc	baseline	-
 code888.server.transport	nextpas.core.base	baseline	-
 code888.server.transport	nextpas.core.exception	baseline	-
-code888.server.transport	nextpas.core.json	baseline	-
-code888.server.transport	nextpas.core.json.value	baseline	-
 code888.server.transport	nextpas.core.sync	baseline	-
 code888.server.transport	nextpas.core.sync.base	baseline	-
 code888.server.transport	nextpas.core.text.conv	baseline	-

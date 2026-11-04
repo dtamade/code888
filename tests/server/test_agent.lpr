@@ -2451,6 +2451,38 @@ begin
   LocalServer.Free;
 end;
 
+{ R904：鉴权门必须覆盖**通知**。此前 HandleNotification 在门之前执行，
+  未鉴权客户端可用 textDocument/didOpen 把任意文本写进文档表（同名方法
+  作 request 被拒、作 notification 放行 = 鉴权绕过），后续已鉴权 turn 的
+  files 注入会读到它。本用例正反双断言：未鉴权不落库 + 鉴权后仍落库。 }
+procedure TestAuthGateCoversNotifications;
+var
+  D: TJsonRpcDecodeResult;
+  LocalServer: TAgentServer;
+begin
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test-auth-notify'),
+    @MemWrite, nil, nil, 'sekret-token');
+  { 未鉴权通知：不得落库 }
+  RunWith(LocalServer,
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///unauth.pas","text":"PWNED-BY-NOTIFICATION"}}}');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":1,"method":"code888/auth","params":{"token":"sekret-token"}}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'auth ok');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":2,"method":"code888/documents"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'documents ok');
+  CheckFalse(Pos('file:///unauth.pas', D.Msg.Result) > 0,
+    'unauthenticated notification must not register document');
+  { 正控：鉴权后同一通知必须落库（证明拦的是鉴权门，不是功能坏了） }
+  RunWith(LocalServer,
+    '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///auth.pas","text":"ok"}}}');
+  D := RunWith(LocalServer,
+    '{"jsonrpc":"2.0","id":3,"method":"code888/documents"}');
+  CheckTrue(Pos('file:///auth.pas', D.Msg.Result) > 0,
+    'authenticated notification still registers');
+  LocalServer.Free;
+end;
+
 procedure TestConstantTimeStrEq;
 begin
   { B90：鉴权 token 比较直测——真值表钉死，含长度差两腿（短/长方向各一） }
@@ -6269,6 +6301,7 @@ begin
   T.Test('session fork branch (M12 §4.2 knife-18)', @TestSessionFork);
   T.Test('auth required before other methods', @TestAuthRequiredBeforeOtherMethods);
   T.Test('auth happy path', @TestAuthHappyPath);
+  T.Test('auth gate covers notifications (R904)', @TestAuthGateCoversNotifications);
   T.Test('constant-time token compare (M12 auth)', @TestConstantTimeStrEq);
   T.Test('default server confirm policy (M12 S5)', @TestDefaultServerConfirm);
   T.Test('approval race first wins (S2 pure)', @TestApprovalRaceFirstWins);
