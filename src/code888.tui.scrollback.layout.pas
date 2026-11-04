@@ -41,7 +41,7 @@ type
 function WrappedRowCount(const ALine: TAnsiLine; AWidth: Integer;
   ANoWrap: Boolean): Integer;
 function SliceByWidth(const AStr: PAnsiChar; ALen: Integer;
-  AStart: Integer; AWidth: Integer): Integer;
+  AStart: Integer; AWidth: Integer; var AColBase: Integer): Integer;
 function NoWrapAt(const ABlock: TScrollbackBlock; ALine: Integer): Boolean;
 { U5 渲染抽象收敛：高度期望 O(1) 契约 + 部分可见裁剪（只新增，不改旧语义）。 }
 function ScrollbackDesiredHeight(AContentRows, AChromeRows: Integer;
@@ -107,7 +107,7 @@ begin
 end;
 
 function SliceByWidth(const AStr: PAnsiChar; ALen: Integer;
-  AStart: Integer; AWidth: Integer): Integer;
+  AStart: Integer; AWidth: Integer; var AColBase: Integer): Integer;
 var
   LCol, LI, LStepB, LStepW: Integer;
 begin
@@ -120,7 +120,7 @@ begin
   begin
     { R27：与渲染/选区投影同一步进（tab=4 列）——此前裸 GraphemeNext
       把 #9 按控制符 0 宽算，wrap 与渲染列口径不一致。 }
-    if not RowDisplayStep(AStr, ALen, LI, LStepB, LStepW) then
+    if not RowDisplayStep(AStr, ALen, LI, LCol, LStepB, LStepW) then
     begin
       Inc(LI);
       Continue;
@@ -131,12 +131,13 @@ begin
     Inc(LI, LStepB);
     Result := LI - AStart;
   end;
+  AColBase := LCol;
 end;
 
 function WrappedRowCount(const ALine: TAnsiLine; AWidth: Integer;
   ANoWrap: Boolean): Integer;
 var
-  LPos, LLen, LSeg: Integer;
+  LPos, LLen, LSeg, LColBase: Integer;
 begin
   Result := 0;
   if ANoWrap then
@@ -147,9 +148,11 @@ begin
   if LLen = 0 then
     Exit(1);
   LPos := 0;
+  LColBase := 0;
   while LPos < LLen do
   begin
-    LSeg := SliceByWidth(PAnsiChar(ALine.Chars), LLen, LPos, AWidth);
+    LSeg := SliceByWidth(PAnsiChar(ALine.Chars), LLen, LPos, AWidth,
+      LColBase);
     if LSeg <= 0 then
       LSeg := 1;
     Inc(Result);

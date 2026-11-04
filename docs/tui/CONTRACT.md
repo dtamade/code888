@@ -2367,6 +2367,11 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   （余命中轻 tint）/ `ThemeStyleFindCurrent`（当前命中 = `Fg=Bg, Bg=Primary` 反色）；
   命中签名（count / cur / first.start / last.start）一变即整行缓存
   `InvalidateAll`——装饰是行渲染后的叠加，缓存命中不回写缓冲，旧 tint 会残留。
+- **tab 停位（T2.7-A）**：`selection.RowDisplayStep` 增加 `ACurCol` 入参——
+  `#9` 宽 = `TabWidth - (ACurCol mod TabWidth)`（1..TabWidth），可打印 ASCII
+  在下一字节仍为 ASCII 时走 1 字节/1 列快路径。`RowDisplayColP`、
+  `BytePosForColP`、`BytePosAfterColP`、wrap 断点、行渲染列映射、scrollback
+  切片/选区 run、tab 展开与光标块均传当前绝对列；显示坐标只此一套。
 - **查找增量（T2.6）**：`TEditorDecorBase.FindApplySpan` 在每次编辑跨度后只重扫
   `[edit−Q, edit_end+Q]`（`Q` = 查询长），切片两侧再留 `Q+1` 字节上下文以保证整词
   边界判定；`EditorFindApplySpan` 纯函数负责「窗口重匹配 + 窗口内旧命中全弃 + 窗口外

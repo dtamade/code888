@@ -13829,3 +13829,18 @@
   - `check-editor-structure` PASS（801 行 / 41 方法负控）、`check-duplication` rc=0、`check-modules` PASS、`check-core` PASS（164 能力，missing 0）、`docs-check` PASS（`ttest_entries=3481`）。
 - 结论：T2.6 完成。行版本缓存键、滚动命中率、单行失效、补全增量与 find span 增量均有测试证据；262144 全局帽代码零引用（文档仅记录删除事实）。
 - 下一步：T2.7 长行与 tab 停位。
+
+## R905 — T2.7-A tab 停位与显示步进快路径（2026-11-04）
+
+- 时间：开始 2026-11-04 02:45；结束 2026-11-04 03:40（CST）。
+- 目标：T2.7 第一刀——修 tab 固定宽错误，收敛显示坐标单源，降低 1MiB 单行逐键成本。
+- 改动：
+  - `selection`：`RowDisplayStep` 增 `ACurCol`，`#9` 到下一停位；可打印 ASCII 单字节快速路径（下一字节非 ASCII 时回落 core `GraphemeNext`）；新增 `RowDisplayWidthBounded`/`RowDisplayColInSpanP` 窗口探测面（后续刀接线）。
+  - 全调用点：`RowDisplayColP`/`BytePosForColP`/`BytePosAfterColP`/`WrapScan`、rowrender 列映射 + tab 展开、scrollback 切片/选区、editor.wrap `SegByteAtCol`、session.editor 光标块均按绝对列传参。
+  - 测试/探针：适配 `RowDisplayStep` 新签名与 tab 停位预期；`test_selection` 增 tab 停位 0/1/3/4/5 五腿。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_selection` **15/15**、`test_rowrender` **19/19**、`test_scrollback` **46/46**、`test_editor` **84/84**、`test_complete` **25/25**、`test_loop` **128/128**。
+  - `check-editor-structure`（负控生效）/`check-duplication`/`check-modules`/`check-core`/`docs-check` PASS。
+  - `editor_probe --type --json --rounds 1 --keys 5` 1MiB 单行：基线 p50 295088µs → **145873µs**、p99 148006µs。
+- 结论：tab 显示从固定宽修复为制表位；Unicode 组合字素无回归；长行尚未达 ≤1ms，需继续做窗口化 wrap/哈希/高亮。
+- 下一步：T2.7-B 长行窗口化（wrap 可见窗、行身份哈希、EOL/MaxVisibleWidth 窗口化）。

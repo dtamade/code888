@@ -819,7 +819,7 @@ begin
   begin
     if LPos = AByte then
       Exit(True);
-    if not RowDisplayStep(PAnsiChar(AText), LLen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(PAnsiChar(AText), LLen, LPos, 0, LStepB, LStepW) then
       Break;
     Inc(LPos, LStepB);
   end;
@@ -835,7 +835,7 @@ begin
   LPos := AStartB;
   while LPos < AEndB do
   begin
-    if not RowDisplayStep(PAnsiChar(AText), System.Length(AText), LPos,
+    if not RowDisplayStep(PAnsiChar(AText), System.Length(AText), LPos, Result,
       LStepB, LStepW) then
       Break;
     Inc(Result, LStepW);
@@ -1031,15 +1031,14 @@ begin
   CheckEqual(Int64(6), Int64(LBreaks[1]), 'cols cjk break');
   CheckEqual(Int64(4), Int64(LCols[1]), 'cols cjk start col');
 
-  { tab 计 4 列：'a'#9'b' / 4 列 → 段起点列 0/1/5 }
+  { T2.7 tab 停位：'a'(col0) + tab(col1 宽 3 → col4) + 'b'(col4) / 4 列
+    → tab 正好填满首段，'b' 另起一段：段起点列 0/4。 }
   LText := 'a'#9'b';
   LCnt := TuiWrapBreaksCols(PAnsiChar(LText), System.Length(LText), 4,
     LBreaks, LCols);
-  CheckEqual(Int64(3), Int64(LCnt), 'cols tab count');
-  CheckEqual(Int64(1), Int64(LBreaks[1]), 'cols tab break 1');
-  CheckEqual(Int64(2), Int64(LBreaks[2]), 'cols tab break 2');
-  CheckEqual(Int64(1), Int64(LCols[1]), 'cols tab col 1');
-  CheckEqual(Int64(5), Int64(LCols[2]), 'cols tab col 2');
+  CheckEqual(Int64(2), Int64(LCnt), 'cols tab count');
+  CheckEqual(Int64(2), Int64(LBreaks[1]), 'cols tab break 1');
+  CheckEqual(Int64(4), Int64(LCols[1]), 'cols tab col 1');
 
   { 早停：10 字节 / 2 列，AMaxSegs = 2 → 3 个起点（0/2/4）即停；
     前 2 段区间完全可信（[0,2) [2,4)） }
@@ -1133,9 +1132,10 @@ begin
     LWidth := TuiRowMapSpan(PAnsiChar(LText), System.Length(LText), 1, 1, 4,
       LMap, LScanned);
     CheckEqual(Int64(4), Int64(LWidth), 'span map scanned width');
-    CheckEqual(Int64(2), Int64(LScanned), 'span map scanned bytes');
+    CheckEqual(Int64(3), Int64(LScanned), 'span map scanned bytes');
     CheckEqual(Int64(1), Int64(LMap[1]), 'span map start col');
-    CheckEqual(Int64(5), Int64(LMap[2]), 'span map tab end col');
+    CheckEqual(Int64(4), Int64(LMap[2]), 'span map tab end col');
+    CheckEqual(Int64(5), Int64(LMap[3]), 'span map b end col');
 
     { 宽字段：'汉字测试'[3..6) = '字'，屏幕列 0 起写一格宽字 }
     LText := '汉字测试';

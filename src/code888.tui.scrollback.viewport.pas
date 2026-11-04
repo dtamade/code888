@@ -213,10 +213,10 @@ begin
   LIn := False;
   while LI < AByteFrom + AByteLen do
   begin
-    { R27：宽度步进单源（tab=CODE888_TUI_TAB_WIDTH 列），与 render.row
-      展开列一致；此前 #9 按控制符 0 宽走位，选区与绘制错列。 }
+    { R27：宽度步进单源（tab 到下一停位），与 render.row 展开列一致；
+      此前 #9 按控制符 0 宽走位，选区与绘制错列。 }
     if not RowDisplayStep(PAnsiChar(AChars), System.Length(AChars),
-      LI, LStepB, LStepW) then
+      LI, LCol, LStepB, LStepW) then
       Break;
     if SelContains(ASel, PositionMake(LCol, AGlobalLine)) then
     begin
@@ -354,7 +354,7 @@ var
   LBlock, LWithin: Integer;
   LRowsLeft: Integer;
   LRow: Integer;
-  LPos, LLen, LSeg: Integer;
+  LPos, LLen, LSeg, LColBase: Integer;
   LRowOff: Integer;
   LMaxRows: Integer;
   LGroupRun: Integer;
@@ -548,13 +548,14 @@ begin
       else
       begin
         LSegIdx := 0;
+        LColBase := 0;
         while (LRowsLeft > 0) and (LPos < LLen) do
         begin
           if NoWrapAt(ABlocks[LBlock], LRow) then
             LSeg := LLen - LPos
           else
             LSeg := SliceByWidth(PAnsiChar(ABlocks[LBlock].Lines[LRow].Chars),
-              LLen, LPos, LWrapWidth);
+              LLen, LPos, LWrapWidth, LColBase);
           if LSeg <= 0 then
             LSeg := 1;
           if Result < System.Length(ALines) then

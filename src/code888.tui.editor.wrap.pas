@@ -288,7 +288,7 @@ end;
 function TEditorWrapBase.SegByteAtCol(AP: PAnsiChar; ALen, ACol: Integer;
   ALastSeg: Boolean): Integer;
 var
-  LPos, LStepB, LStepW, LLast: Integer;
+  LPos, LStepB, LStepW, LLast, LWidth: Integer;
 begin
   if ACol < 0 then
     ACol := 0;
@@ -299,12 +299,14 @@ begin
     （断点字节属于下一段；不吸附会让 Down 一次跳过一条视觉行）。 }
   LPos := 0;
   LLast := 0;
+  LWidth := 0;
   while LPos < ALen do
   begin
-    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, LWidth, LStepB, LStepW) then
       Break;
     LLast := LPos;
     Inc(LPos, LStepB);
+    Inc(LWidth, LStepW);
   end;
   Result := LLast;
 end;

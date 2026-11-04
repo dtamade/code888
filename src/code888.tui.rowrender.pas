@@ -516,7 +516,8 @@ begin
     { 窗口：已覆盖可见列右缘即停（不可见后缀不扫） }
     if (AWidth > 0) and (Result >= AWidth) then
       Break;
-    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, AColFrom + Result, LStepB,
+      LStepW) then
       Break;
     for I := 1 to LStepB do
       if LPos + I <= ALen then
@@ -651,7 +652,7 @@ var
     end;
     while AB > LSnapEnd do
     begin
-      if not RowDisplayStep(ALine.P, LLen, LSnapEnd, LB, LW) then
+      if not RowDisplayStep(ALine.P, LLen, LSnapEnd, 0, LB, LW) then
       begin
         LSnapPos := LLen;
         LSnapEnd := LLen;
@@ -667,10 +668,10 @@ var
   end;
 
   { 写 [AByteFrom, AByteTo) 段：无 tab 行单次直写；含 tab 行段内按 #9 →
-    TuiTabWidthGet 空格，列推进按 AColMap（宽字符 2 列由映射保证）。 }
+    到下一停位的空格（列映射同口径），不按固定宽展开。 }
   procedure WriteSeg(AByteFrom, AByteTo, ACol: Integer; const AStyle: TStyle);
   var
-    K, J, LColAt, LTabW: Integer;
+    K, J, LColAt, LTabW, LTabN: Integer;
   begin
     { 窗口硬界：未扫后缀不写（AWidth<=0 时 AScanned=LLen，等价旧行为） }
     if AByteTo > AScanned then
@@ -697,9 +698,11 @@ var
     while K < AByteTo do
       if ALine.P[K] = #9 then
       begin
+        { 起点绝对列 = 段原点 + 屏幕列；tab 到下一停位，不是固定宽。 }
+        LTabN := LTabW - ((MapOrigin + LColAt) mod LTabW);
         ABuf.SetStringP(AX + LColAt, ARow, PAnsiChar(@kTabFill[1]),
-          LTabW, LTabW, AStyle);
-        Inc(LColAt, LTabW);
+          LTabN, LTabN, AStyle);
+        Inc(LColAt, LTabN);
         Inc(K);
       end
       else

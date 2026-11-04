@@ -118,10 +118,12 @@ function ColForBytePos(const S: AnsiString; ABytePos: Integer): Integer;
 function BytePosAfterCol(const S: AnsiString; ACol: Integer): Integer;
 
 { 显示宽度步进单源（R27）：AStr 中 0 基字节 APos 处单位的字节长与显示列宽。
-  #9 = 1 字节、`TuiTabWidthGet` 列；其余走 core 字素宽度模型
-  （含宽字符 2 列、零宽合成）。APos 越界返回 False。所有字节↔列换算
-  （本单元三件 + 渲染列映射 + scrollback 切片/选区 run）必须经此。 }
-function RowDisplayStep(AStr: PAnsiChar; ALen, APos: Integer;
+  `ACurCol` = 该单位起点所在显示列（调用方坐标原点）：#9 宽 = 下一停位
+  （`TabW - ACurCol mod TabW`，1..TabW）；可打印 ASCII 走 1 字节/1 列快速
+  路径，其余走 core 字素宽度模型（含宽字符 2 列、零宽合成）。APos 越界
+  返回 False。所有字节↔列换算（本单元三件 + 渲染列映射 + scrollback
+  切片/选区 run）必须经此。 }
+function RowDisplayStep(AStr: PAnsiChar; ALen, APos, ACurCol: Integer;
   out ABytes, AWidth: Integer): Boolean;
 
 { 字节偏移 → 显示列（P/Len 面单源，零拷贝；字符串面 `RowDisplayCol` 转发
@@ -237,19 +239,36 @@ begin
   Result := True;
 end;
 
-function RowDisplayStep(AStr: PAnsiChar; ALen, APos: Integer;
+function RowDisplayStep(AStr: PAnsiChar; ALen, APos, ACurCol: Integer;
   out ABytes, AWidth: Integer): Boolean;
 var
   LGR: TGraphemeResult;
+  LTabW, LCh: Integer;
 begin
   ABytes := 0;
   AWidth := 0;
-  if (APos < 0) or (APos >= ALen) then
+  if (APos < 0) or (APos >= ALen) or (AStr = nil) then
     Exit(False);
   if AStr[APos] = #9 then
   begin
-    ABytes := 1;                         { tab：1 字节、运行时 tab 宽列 }
-    AWidth := TuiTabWidthGet;
+    LTabW := TuiTabWidthGet;
+    if LTabW < 1 then
+      LTabW := 1;
+    if ACurCol < 0 then
+      ACurCol := 0;
+    ABytes := 1;                         { tab：1 字节、宽到下一停位 }
+    AWidth := LTabW - (ACurCol mod LTabW);
+    Exit(True);
+  end;
+  LCh := Byte(AStr[APos]);
+  { 可打印 ASCII 单字节快速路径：仅在下一字节也是 ASCII（或行尾）时成立。
+    下一字节 >= $80 可能是组合符/VS16/ZWJ，必须走字素模型，否则会把
+    `e`+重音、`1`+键帽拆成两个步进。 }
+  if (LCh >= 32) and (LCh < 127) and
+    ((APos + 1 >= ALen) or (Byte(AStr[APos + 1]) < 128)) then
+  begin
+    ABytes := 1;
+    AWidth := 1;
     Exit(True);
   end;
   LGR := GraphemeNext(PByte(AStr) + APos, SizeUInt(ALen - APos));
@@ -274,7 +293,7 @@ begin
   LPos := 0;
   while LPos < AByte do
   begin
-    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, Result, LStepB, LStepW) then
       Break;
     Inc(LPos, LStepB);
     Inc(Result, LStepW);
@@ -284,6 +303,61 @@ end;
 function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
 begin
   Result := RowDisplayColP(PAnsiChar(AText), System.Length(AText), AByte);
+end;
+
+{ 窗口化宽度探测：从 AP[0] 扫到行尾，AStartCol = AP[0] 的绝对列。
+  ALimit > 0 且宽度达到 ALimit 即停并返回 False（AWidth = 停点）；
+  扫到行尾返回 True，AWidth = 行尾绝对列。 }
+function RowDisplayWidthBounded(AP: PAnsiChar; ALen, AStartCol, ALimit: Integer;
+  out AWidth: Integer): Boolean;
+var
+  LPos, LStepB, LStepW: Integer;
+begin
+  AWidth := AStartCol;
+  if (AP = nil) or (ALen <= 0) then
+    Exit(True);
+  LPos := 0;
+  while LPos < ALen do
+  begin
+    if not RowDisplayStep(AP, ALen, LPos, AWidth, LStepB, LStepW) then
+      Break;
+    Inc(LPos, LStepB);
+    Inc(AWidth, LStepW);
+    if (ALimit > 0) and (AWidth >= ALimit) then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+{ 视觉段内字节 → 绝对显示列：从 AByteFrom 起扫到 AByte，起点列 = AColFrom。
+  AByte 夹到 [AByteFrom, AByteTo] 且不越 [0, ALen]；只付段内宽度。 }
+function RowDisplayColInSpanP(AP: PAnsiChar; ALen, AByteFrom, AByteTo,
+  AColFrom, AByte: Integer): Integer;
+var
+  LPos, LStop, LStepB, LStepW: Integer;
+begin
+  if AByteFrom < 0 then
+    AByteFrom := 0
+  else if AByteFrom > ALen then
+    AByteFrom := ALen;
+  if AByteTo < AByteFrom then
+    AByteTo := AByteFrom
+  else if AByteTo > ALen then
+    AByteTo := ALen;
+  if AByte < AByteFrom then
+    AByte := AByteFrom
+  else if AByte > AByteTo then
+    AByte := AByteTo;
+  Result := AColFrom;
+  LPos := AByteFrom;
+  LStop := AByte;
+  while LPos < LStop do
+  begin
+    if not RowDisplayStep(AP, ALen, LPos, Result, LStepB, LStepW) then
+      Break;
+    Inc(LPos, LStepB);
+    Inc(Result, LStepW);
+  end;
 end;
 
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;
@@ -304,7 +378,7 @@ begin
   LWidth := 0;
   while LPos < ALen do
   begin
-    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, LWidth, LStepB, LStepW) then
       Break;
     if LWidth + LStepW > ACol then
       Break;
@@ -331,7 +405,7 @@ begin
     grapheme there, so a wide character is selected whole」。 }
   while LPos < ABytePos do
   begin
-    if not RowDisplayStep(PAnsiChar(S), LLen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(PAnsiChar(S), LLen, LPos, Result, LStepB, LStepW) then
       Break;
     if LPos + LStepB > ABytePos then
       Break;
@@ -356,7 +430,7 @@ begin
   LWidth := 0;
   while LPos < ALen do
   begin
-    if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
+    if not RowDisplayStep(AP, ALen, LPos, LWidth, LStepB, LStepW) then
       Break;
     if LWidth + LStepW > ACol then
     begin
@@ -591,7 +665,7 @@ begin
     LSegW := 0;
     while LPos < ALen do
     begin
-      if not RowDisplayStep(AP, ALen, LPos, LStepB, LStepW) then
+      if not RowDisplayStep(AP, ALen, LPos, LCol, LStepB, LStepW) then
         Break;
       { 段首（LSegW = 0）不断：宽于 ACols 的单字素独占一段，不产空段 }
       if (LSegW > 0) and (LSegW + LStepW > ACols) then

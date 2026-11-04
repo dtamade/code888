@@ -2042,6 +2042,7 @@ const
 var
   LP: PAnsiChar;
   LLen, LByteFrom, LByteTo, LCol, LCursorW, LBodyX, LBodyW: Integer;
+  LTabN: Integer;
   LBase: TStyle;
   LRow: TTuiRowView;
   LHasSel: Boolean;
@@ -2255,8 +2256,16 @@ begin
   end;
   if LP[ACursorByte] = #9 then
   begin
-    if System.Length(FTabFill) > 0 then
-      ABuf.SetStringN(LBodyX + LCol, ARow, FTabFill, System.Length(FTabFill),
+    { T2.7：块宽 = 该 tab 到下一停位的空格数（1..TabWidth），绝对列
+      = AColOff + LCol；光标块与行写、列映射同一 tab 停位口径。 }
+    LTabN := TuiTabWidthGet;
+    if LTabN < 1 then
+      LTabN := 1;
+    LTabN := LTabN - ((AColOff + LCol) mod LTabN);
+    if LTabN > System.Length(FTabFill) then
+      LTabN := System.Length(FTabFill);
+    if LTabN > 0 then
+      ABuf.SetStringN(LBodyX + LCol, ARow, FTabFill, LTabN,
         FCaretBlockStyle);
     Exit;
   end;

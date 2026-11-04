@@ -1209,6 +1209,18 @@ end;
 - **兼容/迁移**：缓存内部；无 API 变化。
 - **完成标准**：命中率与 miss 范围有测试证据；补全帽常量零引用。
 
+> **T2.7-A 落地（2026-11-04，R905）**：`selection.RowDisplayStep` 从
+> 「`#9` 恒 `TabWidth` 列」改为**按当前列到下一制表位**
+> （`TabWidth - (CurCol mod TabWidth)`），并新增可打印 ASCII 单字节快路径
+> （下一字节 ≥`$80` 时回落 core 字素模型，避免拆开组合符/键帽/ZWJ）。
+> 所有调用方（列↔字节换算、wrap 断点、rowrender 列映射与 tab 展开、
+> scrollback 切片/选区、光标块）统一传绝对列，保持单源坐标。证据：
+> `test_selection` 15/15、`test_rowrender` 19/19、`test_scrollback` 46/46、
+> `test_editor` 84/84、`test_complete` 25/25、`test_loop` 128/128；
+> `check-editor-structure`/`check-duplication`/`check-modules`/
+> `check-core`/`docs-check` PASS。1MiB 单行 `--type --json` p50 从
+> 295088µs 降到 145873µs（ASCII 快路径 + tab 停位口径；长行窗口化仍待做）。
+
 #### T2.7 长行与 tab 停位（2d）
 
 - **问题**：长行每帧 O(行宽)；tab 固定宽度；caret 列从行首扫；EOL 标记从行首扫。

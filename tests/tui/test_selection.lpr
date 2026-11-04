@@ -296,63 +296,80 @@ begin
   CheckFalse(SelContains(S, PositionMake(3, 3)), 'below');
 end;
 
-{ R27：显示宽度步进单源（tab = CODE888_TUI_TAB_WIDTH = 4 列）。
-  'a'#9'b' 布局：a=字节0/列0；tab=字节1/列1..4；b=字节2/列5。 }
+{ R27/T2.7：显示宽度步进单源（tab 到下一停位，默认 4 列）。
+  'a'#9'b' 布局：a=字节0/列0；tab=字节1/列1..4（宽 3）；b=字节2/列4。 }
 procedure TestRowDisplayStepTab;
 var
   B, W: Integer;
 begin
-  CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 0, B, W), 'step a ok');
+  CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 0, 0, B, W), 'step a ok');
   CheckEqual(1, B, 'a = 1 byte');
   CheckEqual(1, W, 'a = 1 col');
-  CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 1, B, W), 'step tab ok');
+  CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 1, 1, B, W), 'step tab ok');
   CheckEqual(1, B, 'tab = 1 byte');
-  CheckEqual(4, W, 'tab = 4 cols (CODE888_TUI_TAB_WIDTH)');
-  CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 2, B, W), 'step b ok');
+  CheckEqual(3, W, 'tab at col 1 -> next stop 4');
+  CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 2, 4, B, W), 'step b ok');
   CheckEqual(1, B, 'b = 1 byte');
   CheckEqual(1, W, 'b = 1 col');
-  CheckFalse(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 3, B, W), 'past end -> False');
-  CheckFalse(RowDisplayStep(PAnsiChar('a'#9'b'), 3, -1, B, W), 'negative -> False');
+  CheckFalse(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 3, 5, B, W),
+    'past end -> False');
+  CheckFalse(RowDisplayStep(PAnsiChar('a'#9'b'), 3, -1, 0, B, W),
+    'negative -> False');
+  { tab 停位：0→4、1→3、3→1、4→4、5→3（默认宽 4）。 }
+  CheckTrue(RowDisplayStep(PAnsiChar(#9), 1, 0, 0, B, W), 'stop at 0 step');
+  CheckEqual(4, W, 'tab col 0 -> 4');
+  CheckTrue(RowDisplayStep(PAnsiChar(#9), 1, 0, 1, B, W), 'stop at 1 step');
+  CheckEqual(3, W, 'tab col 1 -> 3');
+  CheckTrue(RowDisplayStep(PAnsiChar(#9), 1, 0, 3, B, W), 'stop at 3 step');
+  CheckEqual(1, W, 'tab col 3 -> 1');
+  CheckTrue(RowDisplayStep(PAnsiChar(#9), 1, 0, 4, B, W), 'stop at 4 step');
+  CheckEqual(4, W, 'tab col 4 -> 4');
+  CheckTrue(RowDisplayStep(PAnsiChar(#9), 1, 0, 5, B, W), 'stop at 5 step');
+  CheckEqual(3, W, 'tab col 5 -> 3');
   { 非 tab 仍走 core 字素宽度模型：'中' = 3 字节 2 列 }
-  CheckTrue(RowDisplayStep(PAnsiChar('中'), 3, 0, B, W), 'wide step ok');
+  CheckTrue(RowDisplayStep(PAnsiChar('中'), 3, 0, 0, B, W), 'wide step ok');
   CheckEqual(3, B, 'wide = 3 bytes');
   CheckEqual(2, W, 'wide = 2 cols');
   { RowDisplayCol 按步进累加（= render.row 列映射同口径） }
   CheckEqual(0, RowDisplayCol('a'#9'b', 0), 'col @byte0');
   CheckEqual(1, RowDisplayCol('a'#9'b', 1), 'col @tab start');
-  CheckEqual(5, RowDisplayCol('a'#9'b', 2), 'col @b = 5');
-  CheckEqual(6, RowDisplayCol('a'#9'b', 3), 'col @end = 6');
-  CheckEqual(6, RowDisplayCol('a'#9'b', 99), 'overflow clamps to end');
+  CheckEqual(4, RowDisplayCol('a'#9'b', 2), 'col @b = 4');
+  CheckEqual(5, RowDisplayCol('a'#9'b', 3), 'col @end = 5');
+  CheckEqual(5, RowDisplayCol('a'#9'b', 99), 'overflow clamps to end');
 end;
 
 { R27：tab 行字节↔列三件换算与渲染同口径。
-  'a'#9'bcd'：a=字节0/列0；tab=字节1/列1..4；bcd=字节2..4/列5..7。 }
+  'a'#9'bcd'：a=字节0/列0；tab=字节1/列1..3 → 停位4；bcd=字节2..4/列4..6。 }
 procedure TestTabByteColMapping;
 var
   S: TTextSelection;
   Lines: array of string;
   LTab: AnsiString;
 begin
-  { 起点：列落 tab 内部 → 向下取整到 tab 首字节（半单位不当起点） }
-  CheckEqual(1, BytePosForCol('a'#9'bcd', 4), 'col4 inside tab -> tab byte');
-  CheckEqual(2, BytePosForCol('a'#9'bcd', 5), 'col5 -> b');
-  CheckEqual(3, BytePosForCol('a'#9'bcd', 6), 'col6 -> c');
+  { T2.7 tab 停位：'a'(col0) + tab(col1，宽 3 → 停在 col4) + 'b'(col4)。
+    起点：列落 tab 内部 → 向下取整到 tab 首字节（半单位不当起点）。 }
+  CheckEqual(1, BytePosForCol('a'#9'bcd', 2), 'col2 inside tab -> tab byte');
+  CheckEqual(1, BytePosForCol('a'#9'bcd', 3), 'col3 inside tab -> tab byte');
+  CheckEqual(2, BytePosForCol('a'#9'bcd', 4), 'col4 clean stop -> b');
+  CheckEqual(3, BytePosForCol('a'#9'bcd', 5), 'col5 -> c');
   CheckEqual(5, BytePosForCol('a'#9'bcd', 9), 'overflow -> tail');
   { 逆映射 }
   CheckEqual(1, ColForBytePos('a'#9'b', 1), 'tab start col = 1');
-  CheckEqual(5, ColForBytePos('a'#9'b', 2), 'b col = 5');
-  CheckEqual(6, ColForBytePos('a'#9'b', 3), 'end col = 6');
+  CheckEqual(4, ColForBytePos('a'#9'b', 2), 'b col = 4');
+  CheckEqual(5, ColForBytePos('a'#9'b', 3), 'end col = 5');
   { 尾端：列落 tab 内部 → 向上取整到 tab 之后（整单位入选） }
   CheckEqual(2, BytePosAfterCol('a'#9'b', 2), 'inside tab rounds up past tab');
-  CheckEqual(2, BytePosAfterCol('a'#9'b', 5), 'clean boundary at b');
-  CheckEqual(3, BytePosAfterCol('a'#9'b', 6), 'after b');
+  CheckEqual(2, BytePosAfterCol('a'#9'b', 3), 'inside tab late rounds up');
+  CheckEqual(2, BytePosAfterCol('a'#9'b', 4), 'clean boundary at b');
+  CheckEqual(3, BytePosAfterCol('a'#9'b', 5), 'after b');
   { 整 tab 选区导出原文 #9（选区按列算，剪贴板保原始字节） }
   SetLength(Lines, 1);
   Lines[0] := 'a'#9'bcd';
   S := Default(TTextSelection);
   S.Mode := smWordSelect;
   SelBegin(S, PositionMake(1, 0));
-  SelExtend(S, PositionMake(4, 0));
+  SelExtend(S, PositionMake(3, 0));       { 列 1..3 = tab 的 3 格 }
+
   LTab := #9;
   CheckEqual(LTab, SelText(Lines, S), 'tab selection exports raw #9');
 end;
@@ -367,7 +384,7 @@ var
   LAccent, LKeycap, LZwj: AnsiString;
 begin
   { '中'：3 字节 2 列；字节 1/2 落字素内部 → 末列 2 }
-  CheckTrue(RowDisplayStep(PAnsiChar('中'), 3, 0, B, W), 'cjk step ok');
+  CheckTrue(RowDisplayStep(PAnsiChar('中'), 3, 0, 0, B, W), 'cjk step ok');
   CheckEqual(3, B, 'cjk = 3 bytes');
   CheckEqual(2, W, 'cjk = 2 cols');
   CheckEqual(0, RowDisplayCol('中', 0), 'cjk col @byte0');
@@ -383,7 +400,7 @@ begin
 
   { 组合符续段（宽 0）：'e'+U+0301 成一簇 [3 字节 1 列]，续段不另占列 }
   LAccent := 'e' + #$CC#$81;
-  CheckTrue(RowDisplayStep(PAnsiChar(LAccent), 3, 0, B, W), 'accent step ok');
+  CheckTrue(RowDisplayStep(PAnsiChar(LAccent), 3, 0, 0, B, W), 'accent step ok');
   CheckEqual(3, B, 'accent cluster = 3 bytes');
   CheckEqual(1, W, 'accent cluster = 1 col (combining width 0)');
   CheckEqual(1, RowDisplayCol(LAccent, 1), 'accent col @byte1 (inside)');
@@ -391,17 +408,17 @@ begin
 
   { keycap：'1'+VS16+U+20E3 = 7 字节 2 列 }
   LKeycap := '1' + #$EF#$B8#$8F + #$E2#$83#$A3;
-  CheckTrue(RowDisplayStep(PAnsiChar(LKeycap), 7, 0, B, W), 'keycap step ok');
+  CheckTrue(RowDisplayStep(PAnsiChar(LKeycap), 7, 0, 0, B, W), 'keycap step ok');
   CheckEqual(7, B, 'keycap = 7 bytes');
   CheckEqual(2, W, 'keycap = 2 cols (base width)');
   CheckEqual(2, RowDisplayCol(LKeycap, 1), 'keycap col @byte1 (inside)');
 
   { ZWJ：'a'+ZWJ 簇 1 列、emoji 簇 2 列，两段各自成字素 }
   LZwj := 'a' + #$E2#$80#$8D + #$F0#$9F#$91#$A8;
-  CheckTrue(RowDisplayStep(PAnsiChar(LZwj), 8, 0, B, W), 'zwj step @0 ok');
+  CheckTrue(RowDisplayStep(PAnsiChar(LZwj), 8, 0, 0, B, W), 'zwj step @0 ok');
   CheckEqual(4, B, 'a+ZWJ cluster = 4 bytes');
   CheckEqual(1, W, 'a+ZWJ cluster = 1 col');
-  CheckTrue(RowDisplayStep(PAnsiChar(LZwj), 8, 4, B, W), 'zwj step @4 ok');
+  CheckTrue(RowDisplayStep(PAnsiChar(LZwj), 8, 4, 0, B, W), 'zwj step @4 ok');
   CheckEqual(4, B, 'emoji = 4 bytes');
   CheckEqual(2, W, 'emoji = 2 cols');
   CheckEqual(1, RowDisplayCol(LZwj, 1), 'zwj col @byte1 (inside a+ZWJ)');
@@ -469,11 +486,11 @@ begin
     CheckEqual(4, TuiTabWidthGet, 'default tab width 4');
     TuiTabWidthSet(8);
     CheckEqual(8, TuiTabWidthGet, 'set tab width 8');
-    CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 1, B, W),
+    CheckTrue(RowDisplayStep(PAnsiChar('a'#9'b'), 3, 1, 1, B, W),
       'runtime tab step ok');
     CheckEqual(1, B, 'runtime tab 1 byte');
-    CheckEqual(8, W, 'runtime tab 8 cols');
-    CheckEqual(9, RowDisplayCol('a'#9'b', 2), 'runtime tab col after tab');
+    CheckEqual(7, W, 'runtime tab at col 1 -> stop 8');
+    CheckEqual(8, RowDisplayCol('a'#9'b', 2), 'runtime tab col after tab');
     CheckEqual(2, BytePosAfterCol('a'#9'b', 2), 'runtime tab cut inside rounds to byte 2');
     TuiTabWidthSet(0);
     CheckEqual(1, TuiTabWidthGet, 'runtime tab clamp low');

@@ -122,7 +122,7 @@ begin
   P := 0;
   while P < AByte do
   begin
-    if not RowDisplayStep(PAnsiChar(AText), System.Length(AText), P, B, W) then
+    if not RowDisplayStep(PAnsiChar(AText), System.Length(AText), P, 0, B, W) then
       Exit(False);
     Inc(P, B);
   end;
@@ -137,7 +137,7 @@ begin
   P := 0;
   while P < System.Length(AText) do
   begin
-    if not RowDisplayStep(PAnsiChar(AText), System.Length(AText), P, B, W) then
+    if not RowDisplayStep(PAnsiChar(AText), System.Length(AText), P, 0, B, W) then
       Break;
     WriteLn('    [', IStr(P), '..', IStr(P + B), ') w=', IStr(W),
       ' bytes="', VisBytes(System.Copy(AText, P + 1, B)), '" hex=',
