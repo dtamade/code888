@@ -13844,3 +13844,50 @@
   - `editor_probe --type --json --rounds 1 --keys 5` 1MiB 单行：基线 p50 295088µs → **145873µs**、p99 148006µs。
 - 结论：tab 显示从固定宽修复为制表位；Unicode 组合字素无回归；长行尚未达 ≤1ms，需继续做窗口化 wrap/哈希/高亮。
 - 下一步：T2.7-B 长行窗口化（wrap 可见窗、行身份哈希、EOL/MaxVisibleWidth 窗口化）。
+
+## R906 — T2.7-B 应用侧长行窗口化（2026-11-05）
+
+- 时间：开始 2026-11-04 04:00；结束 2026-11-05 06:20（CST）。
+- 目标：长行每帧只算可见窗口——行身份 O(1)、wrap 前缀窗口、ASCII 快路径、有界列探测、高亮/补全长行帽。
+- 改动：
+  - `rowrender`：版本化行身份键改 `(LineVersion, LineId, Len)`（零 FNV，非版本化 scrollback 仍内容哈希）；`TuiRowMapSpan` 窗口内纯可打印 ASCII 直填列映射，非 ASCII 回落逐字素。
+  - `selection`：新增 `RowDisplayAsciiSimpleP`（0x20..0x7E，tab/DEL/CJK/控制符一律 False）；新增 `TuiWrapBreaksAscii`（`k*ACols` 断点，截断语义与 `TuiWrapBreaksCols` 逐项等价，截断时多验下一段首字节保字素边界）。
+  - `editor.wrap`：`WrapPrefixOf`（视口前缀 + 4 槽缓存，按 Row/Cols/LineVersion/LineId 失效，未命中扫 AMaxSegs+8 且 ≥64 段）；`WrapBreaksOf` 整行 ASCII 直接算术生成；`MaxVisibleWidth(ALimit)` 有界探测。
+  - `editor.view`：`LayoutViewport`/`SegmentOfByte`（倍增前缀）/`StepVisual`/`ClampTopVisual`/`RowAtVisual`/`ByteAtPoint` 全部改窗口化，截断前缀只渲染前 `Result-1` 段并置 `LastSeg=False`。
+  - `render`：`EditorTokensInto` 入口先过 `HighlightLineCapsOk`，>4KiB 单行零 token（渲染帧不再二次词法）。
+  - `editor.complete`/`session.editor`：自动补全在 caret 行 >65536 字节时跳过整行词索引；手动 Ctrl+Space 不设限。
+  - 测试：`test_rowrender` +2（ASCII wrap 与 ASCII 列映射，含长度×列宽×截断帽等价矩阵），`test_selection` +1（窗口/段内投影），`test_editor` +1（长行自动补全跳过索引）；`test_render` 的 R27 tab 断言按 T2.7-A 停位口径订正（旧断言为固定 4 列遗留，`Cols[2]` 5→4、b 列 5→4、选区 1..4→1..3）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_selection` **16/16**、`test_rowrender` **21/21**、`test_editor` **85/85**、`test_render` **35/35**、`test_scrollback` 46/46、`test_complete` 25/25、`test_loop` 128/128。
+  - callgrind（1MiB 单行，2 键差分）：per-key 指令 **2.25M → 1.835M**（ASCII wrap + 前缀缓存 + 行身份键）；`TuiRowMapSpan` 自耗 132k→29.5k、`RowDisplayStep` 从 452k 降到 ~0（走 ASCII 快路径）。
+  - `editor_probe --type --json --rounds 10 --keys 20`（clean 二进制）本阶段 p50 507–541µs、p99 644–702µs——p99 已达标，p50 仍差 ~10%。
+- 结论：应用侧窗口化完成；剩余热点在 core 写路径（每格 Prepare/Put 两趟回调 + 1MiB 串编辑），进 core 反哺。
+- 下一步：core worktree 做 `TTextBuffer.Edit` 单叶原地快路径 + ASCII 整段写。
+
+## R907 — core 反哺 T2.7-B + 1MiB 门槛达标（2026-11-05）
+
+- 时间：开始 2026-11-05 06:20；结束 2026-11-05 07:20（CST）。
+- 目标：core 侧消掉 1MiB 编辑的三份整行副本与逐格双回调，使 p50 ≤500µs、p99 ≤1ms。
+- 改动（core worktree `/home/dtamade/.grok/worktrees/nextpas-core/t27-core-edit-20261105`，分支 `task/core-text-buffer-edit-20261105`，rebase 到 main `c78b8934fa`，落点 **`f09cdc780a`**）：
+  - `nextpas.core.text.buffer`：`Edit` 旧区间 LF 数改行表 O(1)（不再拼 `LTightRegion` 逐字节数）；**整行独占一叶时原地 `Delete/Insert`**（跳前缀/后缀/BuildRegion 三份副本，叶版本仍按行递增）；`BuildLeaves`/`LineBuild`/`LineSplice`/`CountLf` 换 `bytes.ops.FindByte`（SIMD memchr）。
+  - `nextpas.core.tui.text.span`：additive `TTextSpanWriteAsciiRun` 钩子（全 ASCII、`LHidden=0`、整段不超剩余可见列才走）；`nextpas.core.tui.buffer`：`PutAsciiRun` 模板 cell 一次取样式、40B 整块覆盖 + 宽字重叠清理，其余路径保持逐格 `APrepare/APut` 单源。
+  - 测试：core `test_text_buffer` +1（1 MiB 单行首/中/尾编辑，行数恒 1、内容回读）、`test_tui_buffer` +1（ASCII 整段覆盖旧宽字清头尾哨兵、控制符跳过不占列）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - core：`test_text_buffer` **10/10**、`test_tui_buffer` **52/52**、`test_tui_overlay` **31/31**、`test_tui_text` **19/19**、`test_tui_widget_input_editor` **68/68**（rebase 后全绿）。
+  - app：干净全量重建后 `make test-tui` **33 二进制全绿**（`test_editor` 85、`test_rowrender` 21、`test_selection` 16、`test_render` 35、`test_scrollback` 46、`test_loop` 128、`test_app` 40、`test_complete` 25）。
+  - 1MiB 单行 `editor_probe --type --json --rounds 10 --keys 20`（n=200，三跑）：**p50 277/284/288µs、p99 398/434/561µs**（门槛 500µs/1ms）；per-key callgrind delta **1.835M → 1.018M 指令**（`PutAsciiRun` 165k/16%，`Move` 234k 为 1MiB 串插入 memmove 固有）。
+  - 构建事故（诚实记录）：rebase 后增量 `build/lib` 混入旧 core PPU，FPC 在 `nextpas.core.net.async.tcp.pas` 内部 AV；清空 `build/lib` + `.fingerprints` 全量重建后恢复（37.4s），非源码缺陷。
+- 结论：T2.7 长行与 tab 停位达标；T2.9 的 1MiB typing 门槛已提前满足（p50 277–288µs、p99 398–561µs）。
+- 合并状态：core 已提交并 rebase 到 main 落点，但共享 main 工作树存在并行会话未提交的 `compiler/src/nextpas.compiler.ir.hir.model.pas` + 未跟踪 keccak 文件，按 AGENTS#7「合并前 main 干净」暂缓 ff 合并；`code888-core-main` 仍在 `5bf4a43dec`，`NEXTPAS_CORE.rev` 未刷新。app 不消费新 core 符号，缺省检出可编译，但性能门需 core 落 main 后进 CI。
+- 下一步：T2.8 高亮帽只读大文件窗口（若帽已在渲染入口，补 8MiB 场景证据）；T2.9 1MiB CI 门。
+
+### R907 收尾补刀（同日）
+
+- `session.editor` 装饰投影接线：`BuildHitRuns`/`BuildMatchRuns`/选区
+  SelRuns/光标块/补全弹层锚全部改 `RowDisplayColInSpanP`（段内起点列 =
+  `LRow.MapCol`）；EOL 标记改 `RowDisplayWidthBounded` 只探到
+  `AColOff+LBodyW+1`，越右缘即不画。长行装饰热路径不再从行首重扫。
+- 复验：`test_editor` 85/85、`test_render` 35/35、`test_rowrender` 21/21、
+  `test_selection` 16/16、`test_scrollback` 46/46；`test-tui` 33 二进制全绿。
+- 1MiB 单行复测（n=200，两跑）：**p50 262/275µs、p99 378/415µs**（较接线前
+  277–288/398–561 再降）。

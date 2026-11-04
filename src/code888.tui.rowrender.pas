@@ -132,6 +132,7 @@ type
     RowMiss: Int64;        { 行缓存未命中/回读不一致（重写） }
     HashHits: Int64;       { 行内容哈希缓存命中（版本化行零整行 FNV） }
     HashMiss: Int64;       { 行内容哈希缓存未命中/非版本化行（现算） }
+    HashBytes: Int64;      { 为行身份键实际读取的行体字节数（T2.7：版本化行须 0） }
   end;
 
 { 选区区间哈希（FNV-1a 64，零堆分配；空 = 偏移值，与 core 空输入同义） }
@@ -496,7 +497,7 @@ end;
 function TuiRowMapSpan(AP: PAnsiChar; ALen, AByteFrom, AColFrom, AWidth: Integer;
   var AColMap: TColMapArray; out AScanned: Integer): Integer;
 var
-  LPos, LStepB, LStepW, I: Integer;
+  LPos, LStepB, LStepW, I, LScanTo: Integer;
 begin
   if ALen < 0 then
     ALen := 0;
@@ -509,6 +510,26 @@ begin
   if System.Length(AColMap) < ALen + 1 then
     System.SetLength(AColMap, ALen + 1);
   AColMap[AByteFrom] := AColFrom;
+  if AWidth > 0 then
+  begin
+    LScanTo := AByteFrom + AWidth;
+    if LScanTo > ALen then
+      LScanTo := ALen;
+  end
+  else
+    LScanTo := ALen;
+  { T2.7 纯 ASCII 快路径：窗口内每字节 1 列，列映射 = 相对字节偏移；
+    省掉逐字素 `RowDisplayStep`（长行多段视口的映射热点）。非 ASCII
+    回退通用扫描。 }
+  if (LScanTo > AByteFrom) and
+    RowDisplayAsciiSimpleP(AP + AByteFrom, LScanTo - AByteFrom) then
+  begin
+    for LPos := AByteFrom to LScanTo - 1 do
+      AColMap[LPos] := AColFrom + (LPos - AByteFrom);
+    AColMap[LScanTo] := AColFrom + (LScanTo - AByteFrom);
+    AScanned := LScanTo;
+    Exit(LScanTo - AByteFrom);
+  end;
   LPos := AByteFrom;
   Result := 0;
   while LPos < ALen do
@@ -1160,6 +1181,7 @@ begin
   if not ALine.LineVersioned then
   begin
     Inc(FCounters.HashMiss);
+    Inc(FCounters.HashBytes, ALen);
     if ALen > 0 then
       Exit(Fnv1a64Of(ALine.P^, ALen));
     Exit(FNV1A64_OFFSET);
@@ -1173,10 +1195,12 @@ begin
     Exit(LSlot^.Hash);
   end;
   Inc(FCounters.HashMiss);
-  if ALen > 0 then
-    Result := Fnv1a64Of(ALine.P^, ALen)
-  else
-    Result := FNV1A64_OFFSET;
+  { T2.7：版本化行的内容身份已由 (源世代, 行叶, 行版本, 长度) 唯一确定，
+    FNV 只作为稳定混合键，不再逐帧整行读。旧缓存键对同身份线性等价。 }
+  Result := FNV1A64_OFFSET;
+  Result := MixQ(Result, QWord(ALine.LineVersion));
+  Result := MixQ(Result, ALine.LineId);
+  Result := MixI(Result, ALen);
   LSlot^.Valid := True;
   LSlot^.Tag := ALine.SourceTag;
   LSlot^.Row := ARow;

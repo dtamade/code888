@@ -1221,6 +1221,56 @@ end;
 > `check-core`/`docs-check` PASS。1MiB 单行 `--type --json` p50 从
 > 295088µs 降到 145873µs（ASCII 快路径 + tab 停位口径；长行窗口化仍待做）。
 
+> **T2.7-B 落地（2026-11-05，R906/R907）**：长行窗口化 + 行身份键 + ASCII
+> 快路径，1MiB 单行逐键跨过 T2.7/T2.9 门槛。
+>
+> app 侧：① `rowrender` 行身份键改 `(LineVersion, LineId, Len)`（版本化行
+> 零 FNV；非版本化 scrollback 仍内容哈希）；② `editor.wrap` 新增
+> `WrapPrefixOf`（视口前缀窗口 + 4 槽缓存，断点只扫到请求段数）与
+> `TuiWrapBreaksAscii`/`RowDisplayAsciiSimpleP`（纯可打印 ASCII 前缀按
+> `k*ACols` 算术生成，免逐字素 `RowDisplayStep`）；`LayoutViewport`/
+> `SegmentOfByte`/`StepVisual`/`ClampTopVisual`/`RowAtVisual`/`ByteAtPoint`
+> 全部改窗口化；`MaxVisibleWidth(ALimit)` 有界探测；③ `TuiRowMapSpan`
+> 窗口内 ASCII 列映射直填；④ `EditorTokensInto` 先过
+> `HighlightLineCapsOk`（>4KiB 单行直接纯文本，不跑第二遍词法）；
+> ⑤ 自动补全单行门限 `CODE888_TUI_EDIT_COMPLETE_AUTO_MAX_LINE_BYTES=65536`
+> （打字热路径跳过整行词索引，Ctrl+Space 手动仍可建）；⑥ `session.editor`
+> 的选区/命中/括号/EOL/caret/补全锚全部改用
+> `RowDisplayColInSpanP` 段内投影（EOL 额外用 `RowDisplayWidthBounded` 只
+> 探到正文右缘），长行装饰不再从行首重扫。
+>
+> core 侧（分支 `task/core-text-buffer-edit-20261105`，基于
+> `5bf4a43dec` 后 rebase 到 main `c78b8934fa`，落点 `f09cdc780a`）：
+> ① `TTextBuffer.Edit` 用行表 O(1) 得旧区间 LF 数、整行独占一叶时原地
+> `Delete/Insert`（不再构造前缀/后缀/BuildRegion 三份副本）；
+> `BuildLeaves`/`LineBuild`/`LineSplice`/`CountLf` 换 `bytes.ops.FindByte`
+> （SIMD memchr）；② `tui.text.span` 新增 additive
+> `TTextSpanWriteAsciiRun` 钩子，`TBuffer.SetStringP` 对全 ASCII、整段可见
+> 的串走 `PutAsciiRun`（模板 cell 一次取样式、整块覆盖、宽字重叠清理
+> 不变）；非 ASCII / 裁剪 / 隐藏列仍走原逐格单源。
+>
+> 证据（干净全量重建，1MiB 单行 `editor_probe --type --json --rounds 10
+> --keys 20`，n=200）：段内投影后两跑 **p50 262/275µs，p99 378/415µs**
+> （门槛 p50 ≤ 500µs、p99 ≤ 1ms；早前未接段内投影时 277–288/398–561）；
+> per-key callgrind delta
+> **1.83M → 1.02M 指令**（`PutAsciiRun` 165k = 16%，`Move` 234k = 1MiB
+> 串插入 memmove 固有）。测试：`test_editor` **85/85**（新增长行自动补全
+> 跳过索引）、`test_rowrender` **21/21**（新增 ASCII wrap + ASCII 列映射
+> 两腿）、`test_selection` **16/16**、`test_render` **35/35**（R27 的 tab
+> 预期按 T2.7-A 停位口径订正——旧断言是固定 4 列遗留）、`test-tui`
+> **33 二进制全绿**；core `test_text_buffer` **10/10**（新增 1MiB 单行
+> 编辑）、`test_tui_buffer` **52/52**（新增 ASCII run 宽字覆盖）、
+> `test_tui_overlay` **31/31**、`test_tui_text` **19/19**、
+> `test_tui_widget_input_editor` **68/68**。
+>
+> **core 合并状态（诚实记录）**：core 侧已提交并 rebase 到 main 落点
+> `f09cdc780a`，但共享 main 工作树有并行会话未提交的
+> `compiler/src/nextpas.compiler.ir.hir.model.pas` + 未跟踪 keccak 文件，
+> 按 AGENTS#7「合并前 main 干净」暂缓 ff 合并；消费检出
+> `code888-core-main` 仍在 `5bf4a43dec`，`NEXTPAS_CORE.rev` 未刷新。
+> app 改动不消费新 core 符号（仅复用既有 `SetStringP`/`TTextBuffer` 面），
+> 缺省检出可编译，但 1MiB p50 需 core 落 main 后才进 CI 门。
+
 #### T2.7 长行与 tab 停位（2d）
 
 - **问题**：长行每帧 O(行宽)；tab 固定宽度；caret 列从行首扫；EOL 标记从行首扫。

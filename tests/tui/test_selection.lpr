@@ -338,6 +338,38 @@ begin
   CheckEqual(5, RowDisplayCol('a'#9'b', 99), 'overflow clamps to end');
 end;
 
+{ T2.7：窗口化宽度探测与段内列投影（长行装饰不再从行首重扫）。 }
+procedure TestRowDisplayWindow;
+var
+  LWidth: Integer;
+  LText: AnsiString;
+begin
+  LText := StringOfChar('a', 100);
+  CheckFalse(RowDisplayWidthBounded(PAnsiChar(LText), 100, 0, 5, LWidth),
+    'bounded stops at limit');
+  CheckEqual(5, LWidth, 'bounded width at stop');
+  CheckTrue(RowDisplayWidthBounded(PAnsiChar(LText), 100, 0, 200, LWidth),
+    'bounded scans to end below limit');
+  CheckEqual(100, LWidth, 'bounded end width');
+  CheckTrue(RowDisplayWidthBounded(nil, 0, 7, 1, LWidth),
+    'nil line complete');
+  CheckEqual(7, LWidth, 'nil line keeps start col');
+
+  { 段 [10, 40) 起点列 10；段内字节 15/40/溢出均按段夹紧。 }
+  CheckEqual(15, RowDisplayColInSpanP(PAnsiChar(LText), 100, 10, 40, 10, 15),
+    'span col inside');
+  CheckEqual(40, RowDisplayColInSpanP(PAnsiChar(LText), 100, 10, 40, 10, 99),
+    'span col clamps to end');
+  CheckEqual(10, RowDisplayColInSpanP(PAnsiChar(LText), 100, 10, 40, 10, 0),
+    'span col clamps to start');
+  { tab 停位仍按绝对列传播：段起点列 1，tab 占 1..3 到停位 4。 }
+  LText := 'a'#9'b';
+  CheckEqual(4, RowDisplayColInSpanP(PAnsiChar(LText), 3, 1, 3, 1, 2),
+    'span tab uses absolute stop');
+  CheckEqual(5, RowDisplayColInSpanP(PAnsiChar(LText), 3, 1, 3, 1, 3),
+    'span tab end col');
+end;
+
 { R27：tab 行字节↔列三件换算与渲染同口径。
   'a'#9'bcd'：a=字节0/列0；tab=字节1/列1..3 → 停位4；bcd=字节2..4/列4..6。 }
 procedure TestTabByteColMapping;
@@ -514,6 +546,7 @@ begin
   T.Test('byte pos after col (t13k)', @TestBytePosAfterCol);
   T.Test('sel text wide end (t13k)', @TestSelTextWideEnd);
   T.Test('row display step tab (R27)', @TestRowDisplayStepTab);
+  T.Test('row display window (T2.7)', @TestRowDisplayWindow);
   T.Test('runtime tab width (E4)', @TestTabWidthRuntime);
   T.Test('tab byte/col mapping (R27)', @TestTabByteColMapping);
   { E3-T3 F29：unicode 字素边界断言组（列映射 / 选区换算，先测后判） }

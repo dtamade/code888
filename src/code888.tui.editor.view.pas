@@ -236,7 +236,7 @@ begin
   if ACols < 1 then
     ACols := 1;
   Result := FOpen and (not FWrap) and
-    ((FColOff > 0) or (MaxVisibleWidth > ACols));
+    ((FColOff > 0) or (MaxVisibleWidth(ACols + 1) > ACols));
 end;
 
 procedure TEditorViewBase.SetWrap(AOn: Boolean);
@@ -264,10 +264,11 @@ end;
 function TEditorViewBase.LayoutViewport(ACols, ACapacity: Integer;
   var ARows: array of TEditorVisualRow): Integer;
 var
-  LRow, LSeg, LCount, LSegStart, LSegEnd: Integer;
+  LRow, LSeg, LRawCount, LCount, LSegStart, LSegEnd: Integer;
   LP: PAnsiChar;
   LLen, LMaxW: Integer;
   LBreaks, LCols: TTuiWrapBreaks;
+  LComplete: Boolean;
 begin
   Result := 0;
   if ACols < 1 then
@@ -284,13 +285,30 @@ begin
   begin
     LineView(LRow, LP, LLen);
     if FWrap then
-      LCount := WrapBreaksOf(LRow, ACols, LBreaks, LCols)
+    begin
+      { 只扫页顶之后的视口前缀：容量 = 剩余屏行 + 1 个边界证明。 }
+      LRawCount := WrapPrefixOf(LRow, ACols,
+        LSeg + (ACapacity - Result) + 1, LBreaks, LCols, LComplete);
+      LCount := LRawCount;
+      if not LComplete then
+        Dec(LCount);
+    end
     else
+    begin
+      LRawCount := 1;
       LCount := 1;
+      LComplete := True;
+    end;
     while (LSeg < LCount) and (Result < ACapacity) do
     begin
       if FWrap then
-        TuiWrapSegment(LBreaks, LCount, LLen, LSeg, LSegStart, LSegEnd)
+      begin
+        LSegStart := LBreaks[LSeg];
+        if LSeg + 1 < LRawCount then
+          LSegEnd := LBreaks[LSeg + 1]
+        else
+          LSegEnd := LLen;
+      end
       else
       begin
         LSegStart := 0;
@@ -306,7 +324,8 @@ begin
         ARows[Result].ColFrom := 0;
       ARows[Result].MapCol := ARows[Result].ColFrom;
       ARows[Result].FirstSeg := LSeg = 0;
-      ARows[Result].LastSeg := LSeg = LCount - 1;
+      ARows[Result].LastSeg := (not FWrap) or
+        (LComplete and (LSeg = LCount - 1));
       Inc(Result);
       Inc(LSeg);
     end;
@@ -316,7 +335,7 @@ begin
   { wrap 关：横向偏移随内容缩短回钳（只在已滚动时付一次可见行扫描）。 }
   if (not FWrap) and (FColOff > 0) then
   begin
-    LMaxW := MaxVisibleWidth;
+    LMaxW := MaxVisibleWidth(FColOff + ACols + 1);
     if FColOff > LMaxW - ACols then
     begin
       if LMaxW - ACols > 0 then
@@ -331,6 +350,8 @@ function TEditorViewBase.RowAtVisual(AVisual, ACols: Integer;
   out ARow, ASeg: Integer): Boolean;
 var
   LCount: Integer;
+  LBreaks, LCols: TTuiWrapBreaks;
+  LComplete: Boolean;
 begin
   Result := False;
   ARow := 0;
@@ -349,7 +370,10 @@ begin
   ARow := 0;
   while ARow < LineCount do
   begin
-    LCount := SegCountOfRow(ARow, ACols);
+    LCount := WrapPrefixOf(ARow, ACols, AVisual + 1, LBreaks, LCols,
+      LComplete);
+    if not LComplete then
+      Dec(LCount);
     if AVisual < LCount then
     begin
       ASeg := AVisual;
@@ -373,7 +397,8 @@ function TEditorViewBase.SegmentOfByte(AByte, ACols: Integer;
   out ARow, ASeg: Integer): Boolean;
 var
   LBreaks, LCols: TTuiWrapBreaks;
-  LCount, LRel: Integer;
+  LCount, LRawCount, LRel, LNeed: Integer;
+  LComplete: Boolean;
 begin
   Result := False;
   ARow := 0;
@@ -386,7 +411,30 @@ begin
   if not FWrap then
     Exit(True);
   LRel := AByte - LineStartByte(ARow);
-  LCount := WrapBreaksOf(ARow, ACols, LBreaks, LCols);
+  if LRel < 0 then
+    LRel := 0;
+  { 用字节/列宽估前缀段数；宽字素/零宽/tab 使估算偏小或偏大，命中不足
+    即倍增。只扫到含 caret 的前缀，不随 1MiB 行全量展开。 }
+  LNeed := LRel div ACols + 2;
+  if LNeed < 2 then
+    LNeed := 2;
+  while True do
+  begin
+    LRawCount := WrapPrefixOf(ARow, ACols, LNeed, LBreaks, LCols, LComplete);
+    LCount := LRawCount;
+    if not LComplete then
+      Dec(LCount);
+    if LComplete or (LRel < LBreaks[LRawCount - 1]) then
+      Break;
+    if LNeed >= CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS then
+    begin
+      LCount := WrapBreaksOf(ARow, ACols, LBreaks, LCols);
+      Break;
+    end;
+    LNeed := LNeed * 2;
+    if LNeed > CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS then
+      LNeed := CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS;
+  end;
   ASeg := TuiWrapSegOf(LBreaks, LCount, LRel);
   if ASeg < 0 then
     ASeg := 0;
@@ -424,7 +472,7 @@ begin
         FColOff := LCol
       else if LCol >= FColOff + ACols then
         FColOff := LCol - ACols + 1;
-      LMax := MaxVisibleWidth;
+      LMax := MaxVisibleWidth(FColOff + ACols + 1);
       if FColOff > LMax - ACols then
       begin
         if LMax - ACols > 0 then
@@ -487,14 +535,18 @@ begin
     Exit;
   if ACols < 1 then
     ACols := 1;
-  LMax := MaxVisibleWidth - ACols;
-  if LMax < 0 then
-    LMax := 0;
   LNew := FColOff + ADelta;
   if LNew < 0 then
-    LNew := 0
-  else if LNew > LMax then
-    LNew := LMax;
+    LNew := 0;
+  if LNew > 0 then
+  begin
+    { 有界探测：只需知道目标偏移后是否还有可见列，不必扫完整行。 }
+    LMax := MaxVisibleWidth(LNew + ACols + 1) - ACols;
+    if LMax < 0 then
+      LMax := 0;
+    if LNew > LMax then
+      LNew := LMax;
+  end;
   if LNew <> FColOff then
   begin
     FColOff := LNew;
@@ -505,9 +557,11 @@ end;
 
 function TEditorViewBase.ByteAtPoint(AX, AY: Integer): Integer;
 var
-  LRow, LSeg, LCount, LLen, LSegStart, LSegEnd, LRel, LLineStart: Integer;
+  LRow, LSeg, LCount, LRawCount, LLen, LSegStart, LSegEnd, LRel,
+    LLineStart: Integer;
   LP: PAnsiChar;
   LBreaks, LCols: TTuiWrapBreaks;
+  LComplete: Boolean;
 begin
   Result := 0;
   if (not FOpen) or (LineCount <= 0) then
@@ -526,14 +580,22 @@ begin
       Dec(AY);
     end;
     LineView(LRow, LP, LLen);
-    LCount := WrapBreaksOf(LRow, FWrapCols, LBreaks, LCols);
+    LRawCount := WrapPrefixOf(LRow, FWrapCols, LSeg + 2, LBreaks, LCols,
+      LComplete);
+    LCount := LRawCount;
+    if not LComplete then
+      Dec(LCount);
     if LSeg > LCount - 1 then
       LSeg := LCount - 1;
     if LSeg < 0 then
       LSeg := 0;
-    TuiWrapSegment(LBreaks, LCount, LLen, LSeg, LSegStart, LSegEnd);
+    LSegStart := LBreaks[LSeg];
+    if LSeg + 1 < LRawCount then
+      LSegEnd := LBreaks[LSeg + 1]
+    else
+      LSegEnd := LLen;
     LRel := SegByteAtCol(LP + LSegStart, LSegEnd - LSegStart, AX,
-      LSeg = LCount - 1);
+      LComplete and (LSeg = LCount - 1));
     Result := LineStartByte(LRow) + LSegStart + LRel;
     Exit;
   end;

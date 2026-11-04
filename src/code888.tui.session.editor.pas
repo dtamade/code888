@@ -245,9 +245,9 @@ type
       视觉段求交 → 绝对显示列区间（裁剪到可见列窗），当前命中给出 run 下标；
       括号匹配只画本行的配对端（各 1 列）。 }
     function BuildHitRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
-      AByteTo, AColOff, ABodyW: Integer): Integer;
-    function BuildMatchRuns(ALine, ALen, AByteFrom, AByteTo, AColOff,
-      ABodyW: Integer; AP: PAnsiChar): Integer;
+      AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
+    function BuildMatchRuns(ALine, ALen, AByteFrom, AByteTo, AColFrom,
+      AColOff, ABodyW: Integer; AP: PAnsiChar): Integer;
     { 查找栏键路（栏开时全吞）：字段编辑 / Tab 切字段 / Enter 提交 /
       Ctrl+Enter 全部替换 / Alt+W 整词 / Esc 关栏并清查找态。 }
     function BarKey(const AEv: TKeyEvent): Boolean;
@@ -1219,6 +1219,8 @@ var
   LRow, LCol, LI, LN: Integer;
   LTok: TEditorCompletionToken;
   LSource: TEditorCompletionEntryArray;
+  LP: PAnsiChar;
+  LLen: Integer;
 begin
   if (not FEd.IsOpen) or FEd.ReadOnly or (FEd.Editor = nil) then
     Exit;
@@ -1243,10 +1245,18 @@ begin
     LTok.Start := System.Length(LLine);
     LTok.Len := 0;
   end;
+  FEd.Editor.CursorRowCol(LRow, LCol);
+  { T2.7：自动弹层在超长行上跳过整行词索引（打字热路径每键 O(行宽)）；
+    手动 Ctrl+Space 仍按请求建索引。 }
+  if not AManual then
+  begin
+    FEd.LineView(LRow, LP, LLen);
+    if LLen > CODE888_TUI_EDIT_COMPLETE_AUTO_MAX_LINE_BYTES then
+      Exit;
+  end;
   { T2.6：全文词索引按行版本增量维护，只重扫变更行；不再复制 caret 附近
     的 262144 字节窗口，也不再受该全局字节帽限制。 }
   SyncCompletionIndex;
-  FEd.Editor.CursorRowCol(LRow, LCol);
   FCompIndex.Collect(APrefix, CODE888_TUI_EDIT_COMPLETE_MAX,
     LRow - CODE888_TUI_EDIT_COMPLETE_VIEW_LINES,
     LRow + CODE888_TUI_EDIT_COMPLETE_VIEW_LINES,
@@ -1946,7 +1956,7 @@ end;
   扫到段止；字节区间 → 绝对显示列区间（行内绝对列，行服务按 AColOff 裁剪），
   右缘裁到可见列窗。当前命中 → FFrameHitCur 在本行 run 集里的下标（无 = -1）。 }
 function TEditorPageCtl.BuildHitRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
-  AByteTo, AColOff, ABodyW: Integer): Integer;
+  AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
 var
   LI, LEnd, LFrom, LTo, LColFrom, LColTo, LMax, LNeed: Integer;
   LHit: PEditorFindHit;
@@ -1973,8 +1983,11 @@ begin
       LTo := AByteTo;
     if LTo > LFrom then
     begin
-      LColFrom := RowDisplayColP(AP, ALen, LFrom);
-      LColTo := RowDisplayColP(AP, ALen, LTo);
+      { T2.7：命中列从视觉段起算（wrap 深段不再从行首重扫）。 }
+      LColFrom := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo, AColFrom,
+        LFrom);
+      LColTo := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo, AColFrom,
+        LTo);
       if LColFrom < 0 then
         LColFrom := 0;
       if LColTo > LMax then
@@ -1996,8 +2009,8 @@ begin
 end;
 
 { 括号匹配 run：只画本行配对端（各 1 显示列）；端点在视觉段外不画。 }
-function TEditorPageCtl.BuildMatchRuns(ALine, ALen, AByteFrom, AByteTo, AColOff,
-  ABodyW: Integer; AP: PAnsiChar): Integer;
+function TEditorPageCtl.BuildMatchRuns(ALine, ALen, AByteFrom, AByteTo, AColFrom,
+  AColOff, ABodyW: Integer; AP: PAnsiChar): Integer;
 var
   LOfs, LCol, LMax: Integer;
   LCount: Integer;
@@ -2008,7 +2021,8 @@ var
   begin
     if (AOfs < AByteFrom) or (AOfs >= AByteTo) or (AOfs < 0) or (AOfs >= ALen) then
       Exit;
-    LCol := RowDisplayColP(AP, ALen, AOfs);
+    { T2.7：括号端列同样从视觉段起算。 }
+    LCol := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo, AColFrom, AOfs);
     if (LCol + 1 <= AColOff) or (LCol >= LMax) then
       Exit;
     LRun := LCount + 1;
@@ -2042,6 +2056,7 @@ const
 var
   LP: PAnsiChar;
   LLen, LByteFrom, LByteTo, LCol, LCursorW, LBodyX, LBodyW: Integer;
+  LEndCol: Integer;
   LTabN: Integer;
   LBase: TStyle;
   LRow: TTuiRowView;
@@ -2148,8 +2163,11 @@ begin
     begin
       if System.Length(FSelRuns) < 1 then
         System.SetLength(FSelRuns, 1);
-      FSelRuns[0].ColFrom := RowDisplayColP(LP, LLen, LByteFrom);
-      FSelRuns[0].ColTo := RowDisplayColP(LP, LLen, LByteTo);
+      { T2.7：选区列从视觉段起算，深 wrap 段不再从行首扫。 }
+      FSelRuns[0].ColFrom := RowDisplayColInSpanP(LP, LLen, LRow.ByteFrom,
+        LRow.ByteTo, LRow.MapCol, LByteFrom);
+      FSelRuns[0].ColTo := RowDisplayColInSpanP(LP, LLen, LRow.ByteFrom,
+        LRow.ByteTo, LRow.MapCol, LByteTo);
       if FSelRuns[0].ColTo > FSelRuns[0].ColFrom then
       begin
         LRow.SelRuns := @FSelRuns[0];
@@ -2177,7 +2195,7 @@ begin
   if LRow.Lang = lgFenceLine then
     Include(LRow.Decor, rdFence);
   LRow.HitCount := BuildHitRuns(LP, LLen, AStartByte, LRow.ByteFrom,
-    LRow.ByteTo, AColOff, LBodyW);
+    LRow.ByteTo, LRow.MapCol, AColOff, LBodyW);
   if LRow.HitCount > 0 then
   begin
     LRow.HitRuns := @FHitRuns[0];
@@ -2187,7 +2205,7 @@ begin
   else
     LRow.HitCur := -1;
   LRow.MatchCount := BuildMatchRuns(ALine, LLen, LRow.ByteFrom, LRow.ByteTo,
-    AColOff, LBodyW, LP);
+    LRow.MapCol, AColOff, LBodyW, LP);
   if LRow.MatchCount > 0 then
   begin
     LRow.MatchRuns := @FMatchRuns[0];
@@ -2230,10 +2248,16 @@ begin
     `↵`；光标块随后叠加（光标字符优先，标记让位）。 }
   if FOpts.EolMarks and AView.LastSeg and (ALine < FEd.LineCount - 1) then
   begin
-    LCol := RowDisplayColP(LP, LLen, LLen) - AColOff;
-    if (LCol >= 0) and (LCol < LBodyW) then
-      ABuf.SetStringP(LBodyX + LCol, ARow, @kEolMark[0], SizeOf(kEolMark), 1,
-        FEolStyle);
+    { T2.7：EOL 列从视觉段起算，并只探测到正文右缘（长行不整行扫宽）；
+      探测越右缘 = 标记不可见，直接不画。 }
+    if RowDisplayWidthBounded(LP + LRow.ByteFrom, LRow.ByteTo - LRow.ByteFrom,
+      LRow.MapCol, AColOff + LBodyW + 1, LEndCol) then
+    begin
+      LCol := LEndCol - AColOff;
+      if (LCol >= 0) and (LCol < LBodyW) then
+        ABuf.SetStringP(LBodyX + LCol, ARow, @kEolMark[0], SizeOf(kEolMark), 1,
+          FEolStyle);
+    end;
   end;
   if not AIsCursorRow then
     Exit;
@@ -2246,7 +2270,8 @@ begin
     Exit;
   if (ACursorByte = LRow.ByteTo) and (not AView.LastSeg) then
     Exit;
-  LCol := RowDisplayColP(LP, LLen, ACursorByte) - AColOff;
+  LCol := RowDisplayColInSpanP(LP, LLen, LRow.ByteFrom, LRow.ByteTo,
+    LRow.MapCol, ACursorByte) - AColOff;
   if (LCol < 0) or (LCol >= LBodyW) then
     Exit;
   if ACursorByte >= LLen then
@@ -2469,7 +2494,9 @@ begin
         (LCursorByte <= LView.ByteTo) and
         ((LCursorByte < LView.ByteTo) or LView.LastSeg) then
       begin
-        LCol := RowDisplayColP(LP, LLen, LCursorByte) - LColOff;
+        { T2.7：弹层锚点列从视觉段起算（深 wrap 段不再整行扫）。 }
+        LCol := RowDisplayColInSpanP(LP, LLen, LView.ByteFrom, LView.ByteTo,
+          LView.MapCol, LCursorByte) - LColOff;
         if LCol < 0 then
           LCol := 0;
         if LCol >= LBodyW then

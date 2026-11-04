@@ -130,6 +130,22 @@ function RowDisplayStep(AStr: PAnsiChar; ALen, APos, ACurCol: Integer;
   至此）。AByte 按 [0, ALen] 夹紧；ALen = 0 时 AP 可为 nil（不读）。 }
 function RowDisplayColP(AP: PAnsiChar; ALen, AByte: Integer): Integer;
 
+{ 窗口化宽度探测（T2.7）：AStartCol = AP[0] 的绝对列；ALimit > 0 时
+  达到 ALimit 即停并返回 False（AWidth = 停点），扫到行尾 True。
+  长行 EOL/横向可滚判据只付可见宽。 }
+function RowDisplayWidthBounded(AP: PAnsiChar; ALen, AStartCol, ALimit: Integer;
+  out AWidth: Integer): Boolean;
+
+{ 视觉段内字节 → 绝对显示列（T2.7）：从 AByteFrom 起扫到 AByte，起点列
+  = AColFrom；字节夹到段内，长行装饰不再从行首重扫。 }
+function RowDisplayColInSpanP(AP: PAnsiChar; ALen, AByteFrom, AByteTo,
+  AColFrom, AByte: Integer): Integer;
+
+{ T2.7 前缀 ASCII 判定：AP[0..ALen) 全为可打印 ASCII（0x20..0x7E）时
+  每字节恰 1 列、无 tab/组合符；调用方可按 ACols 直接算断点。仅检查
+  请求前缀，不读后缀。AP=nil/ALen<=0 返回 True。 }
+function RowDisplayAsciiSimpleP(AP: PAnsiChar; ALen: Integer): Boolean;
+
 { 字节偏移 → 显示列（RowDisplayStep 累加）。AByte 按 [0, len] 夹紧；
   落字素内部时向上取整到该字素末端列（调用方应传字素边界）。 }
 function RowDisplayCol(const AText: AnsiString; AByte: Integer): Integer;
@@ -153,6 +169,14 @@ function TuiWrapBreaksCols(AP: PAnsiChar; ALen, ACols: Integer;
 { 字节面（不建列数组）：语义同 `TuiWrapBreaksCols`。 }
 function TuiWrapBreaks(AP: PAnsiChar; ALen, ACols: Integer;
   var ABreaks: TTuiWrapBreaks; AMaxSegs: Integer = 0): Integer;
+
+{ T2.7 纯可打印 ASCII 前缀快路径：每字节恰 1 列、无 tab/组合符，段起点即
+  k*ACols，跳过一次 `RowDisplayStep` 扫描。只检查生成前 AMaxSegs 段所需的
+  字节（截断时含下一段首字节，保证边界是字素起点）。返回 0 表示前缀含
+  tab/控制符/非 ASCII，调用方必须回退 `TuiWrapBreaksCols`；否则返回段数，
+  语义与 `TuiWrapBreaksCols` 完全一致（含 AMaxSegs 截断 = AMaxSegs+1）。 }
+function TuiWrapBreaksAscii(AP: PAnsiChar; ALen, ACols: Integer;
+  var ABreaks, AColStarts: TTuiWrapBreaks; AMaxSegs: Integer = 0): Integer;
 
 { 取第 ASeg 段字节区间 [AStartByte, AEndByte)：段 i 终点 = 段 i+1 起点，
   末段终点 = ALen；ASeg 越界 → [ALen, ALen)（空段）。 }
@@ -358,6 +382,35 @@ begin
     Inc(LPos, LStepB);
     Inc(Result, LStepW);
   end;
+end;
+
+function RowDisplayAsciiSimpleP(AP: PAnsiChar; ALen: Integer): Boolean;
+var
+  LPos: Integer;
+begin
+  if (AP = nil) or (ALen <= 0) then
+    Exit(True);
+  LPos := 0;
+  while LPos + 8 <= ALen do
+  begin
+    if (Byte(AP[LPos]) < 32) or (Byte(AP[LPos]) > 126) or
+      (Byte(AP[LPos + 1]) < 32) or (Byte(AP[LPos + 1]) > 126) or
+      (Byte(AP[LPos + 2]) < 32) or (Byte(AP[LPos + 2]) > 126) or
+      (Byte(AP[LPos + 3]) < 32) or (Byte(AP[LPos + 3]) > 126) or
+      (Byte(AP[LPos + 4]) < 32) or (Byte(AP[LPos + 4]) > 126) or
+      (Byte(AP[LPos + 5]) < 32) or (Byte(AP[LPos + 5]) > 126) or
+      (Byte(AP[LPos + 6]) < 32) or (Byte(AP[LPos + 6]) > 126) or
+      (Byte(AP[LPos + 7]) < 32) or (Byte(AP[LPos + 7]) > 126) then
+      Exit(False);
+    Inc(LPos, 8);
+  end;
+  while LPos < ALen do
+  begin
+    if (Byte(AP[LPos]) < 32) or (Byte(AP[LPos]) > 126) then
+      Exit(False);
+    Inc(LPos);
+  end;
+  Result := True;
 end;
 
 function BytePosForCol(const S: AnsiString; ACol: Integer): Integer;
@@ -703,6 +756,45 @@ var
 begin
   LUnused := nil;
   Result := WrapScan(AP, ALen, ACols, AMaxSegs, ABreaks, LUnused, False);
+end;
+
+function TuiWrapBreaksAscii(AP: PAnsiChar; ALen, ACols: Integer;
+  var ABreaks, AColStarts: TTuiWrapBreaks; AMaxSegs: Integer): Integer;
+var
+  LCheck, LCount, LI: Integer;
+begin
+  Result := 0;
+  if (AP = nil) or (ALen < 0) then
+    ALen := 0;
+  if ACols < 1 then
+    Exit;
+  if AMaxSegs < 0 then
+    AMaxSegs := 0;
+  if AMaxSegs > 0 then
+  begin
+    { 截断判定只需覆盖 AMaxSegs 段内容 + 下一段首字节（边界字素安全）。 }
+    LCheck := AMaxSegs * ACols + 1;
+    if LCheck > ALen then
+      LCheck := ALen;
+  end
+  else
+    LCheck := ALen;
+  if not RowDisplayAsciiSimpleP(AP, LCheck) then
+    Exit;
+  if (AMaxSegs > 0) and (ALen > AMaxSegs * ACols) then
+    LCount := AMaxSegs + 1           { 截断：末项仅是下一段边界 }
+  else if ALen = 0 then
+    LCount := 1
+  else
+    LCount := (ALen + ACols - 1) div ACols;
+  for LI := 0 to LCount - 1 do
+  begin
+    WrapReserve(ABreaks, LI);
+    WrapReserve(AColStarts, LI);
+    ABreaks[LI] := LI * ACols;
+    AColStarts[LI] := LI * ACols;
+  end;
+  Result := LCount;
 end;
 
 procedure TuiWrapSegment(const ABreaks: TTuiWrapBreaks; ASegCount,

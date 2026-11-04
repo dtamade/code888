@@ -30,6 +30,9 @@ const
   CODE888_TUI_EDIT_COMPLETE_MAX = 200;
   { 单次补全请求的视口行半径（T2.6：无全局字节帽；caret 行前后各 N 行）。 }
   CODE888_TUI_EDIT_COMPLETE_VIEW_LINES = 512;
+  { T2.7 自动补全单行门限：长行打字不每键重扫整行；超过此长度仍可
+    Ctrl+Space 手动建索引（显式请求，不占键入热路径）。 }
+  CODE888_TUI_EDIT_COMPLETE_AUTO_MAX_LINE_BYTES = 65536;
   { 参数提示回看窗（字节）：只在 caret 附近找未闭合 '('，不整篇回扫。 }
   CODE888_TUI_EDIT_SIGNATURE_BACK = 4096;
   { 参数提示声明列表显示上限（显示宽另由页脚 ClipToWidth 截断）。 }

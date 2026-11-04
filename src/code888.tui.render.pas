@@ -402,6 +402,11 @@ begin
   ANeeded := 0;
   if ACap < 0 then
     ACap := 0;
+  { T2.7：单行帽先行——超过 CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES 的
+    行直接回落纯文本（无 token），与 HighlightLineCapsOk 同一边界；
+    避免渲染帧内对 1MiB 单行做两遍词法扫描。 }
+  if not HighlightLineCapsOk(ALen) then
+    Exit;
   { 前沿外（含未建升级面/负行号）：回落首屏行级，渲染不触发同步分词。
     lgFenceLine 是显示专用语言（围栏行可见化，行文本前缀解析），升级面
     不产该语言 token——必须绕过平面走行级，否则两相着色漂移。 }

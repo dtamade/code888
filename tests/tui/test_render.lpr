@@ -938,9 +938,10 @@ begin
   CheckTrue(ColorEquals(B.Bg, A.Fg), 'invert bg takes fg');
 end;
 
-{ R27：tab 显示单源——render.row 把 #9 展开为 CODE888_TUI_TAB_WIDTH(4) 列
-  空格；列映射与 selection.RowDisplayCol 同口径；含 tab 段选区反色覆盖
-  整 4 列；文本保原始 #9 字节（展开只发生在 cell 写入）。 }
+{ R27 + T2.7-A：tab 显示单源——render.row 把 #9 展开到下一制表位
+  （TabWidth - (col mod TabWidth) 列，默认 4）；列映射与
+  selection.RowDisplayCol 同口径；含 tab 段选区反色覆盖整段；文本保原始
+  #9 字节（展开只发生在 cell 写入）。 }
 procedure TestTabDisplaySingleSource;
 var
   B: TBuffer;
@@ -960,24 +961,24 @@ begin
   RenderRow(B, 0, V, A, Syn, Cols);
   CheckEqual('a', CellGlyphAsString(B.CellAt(0, 0)^), 'col0 = a');
   CheckEqual(' ', CellGlyphAsString(B.CellAt(1, 0)^), 'tab col1 = space');
-  CheckEqual(' ', CellGlyphAsString(B.CellAt(4, 0)^), 'tab col4 = space');
-  CheckEqual('b', CellGlyphAsString(B.CellAt(5, 0)^), 'col5 = b (after 4-col tab)');
+  CheckEqual(' ', CellGlyphAsString(B.CellAt(3, 0)^), 'tab last col = space');
+  CheckEqual('b', CellGlyphAsString(B.CellAt(4, 0)^), 'col4 = b (tab stop)');
   CheckEqual(1, Cols[1], 'byte1 -> col1 (tab start)');
-  CheckEqual(5, Cols[2], 'byte2 -> col5');
-  CheckEqual(6, Cols[3], 'end -> col6');
-  CheckEqual(5, RowDisplayCol(LText, 2), 'map agrees with RowDisplayCol');
-  CheckEqual(6, RowDisplayCol(LText, 3), 'end agrees');
-  { 选区 (1,5) 即整 tab → 列 1..4 反色、列 5 正常 }
+  CheckEqual(4, Cols[2], 'byte2 -> col4');
+  CheckEqual(5, Cols[3], 'end -> col5');
+  CheckEqual(4, RowDisplayCol(LText, 2), 'map agrees with RowDisplayCol');
+  CheckEqual(5, RowDisplayCol(LText, 3), 'end agrees');
+  { 选区 (1,4) 即整 tab（列 1..3）→ 反色；列 4 的 b 正常 }
   SetLength(V.SelRuns, 1);
   V.SelRuns[0].ColFrom := 1;
-  V.SelRuns[0].ColTo := 5;
+  V.SelRuns[0].ColTo := 4;
   A.Fg := RgbColor(1, 2, 3);
   A.Bg := RgbColor(4, 5, 6);
   RenderRow(B, 1, V, A, Syn, Cols);
   CheckTrue(ColorEquals(B.CellAt(1, 1)^.Bg, A.Fg), 'tab run inverted col1');
-  CheckTrue(ColorEquals(B.CellAt(4, 1)^.Bg, A.Fg), 'tab run inverted col4');
-  CheckTrue(ColorEquals(B.CellAt(5, 1)^.Bg, A.Bg), 'col5 outside run');
-  CheckEqual('b', CellGlyphAsString(B.CellAt(5, 1)^), 'b intact after run');
+  CheckTrue(ColorEquals(B.CellAt(3, 1)^.Bg, A.Fg), 'tab run inverted col3');
+  CheckTrue(ColorEquals(B.CellAt(4, 1)^.Bg, A.Bg), 'col4 outside run');
+  CheckEqual('b', CellGlyphAsString(B.CellAt(4, 1)^), 'b intact after run');
   B.Free;
 end;
 

@@ -2754,6 +2754,21 @@ begin
       CheckEqual(Int64(0), S1.AllocCount - S0.AllocCount,
         'into: 40 calls zero heap allocations');
       CheckTrue(LSink > 0, 'into: measured rounds produced tokens');
+
+      { ⑤ T2.7 长行帽：>4KiB 行生产 token 面必须直接回落纯文本，不 tokenize。
+        与 HighlightLineCapsOk 同一边界（等于帽仍可升级，帽 +1 拒绝）。 }
+      System.SetLength(LLine0, CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES + 1);
+      FillChar(LLine0[1], System.Length(LLine0), Ord('a'));
+      LNeed := -1;
+      EditorTokensInto(nil, 0, -1, PAnsiChar(LLine0),
+        System.Length(LLine0), lgPascal, @LBuf[0], kCap, LNeed);
+      CheckEqual(Int64(0), Int64(LNeed),
+        'into: over-cap line returns no tokens');
+      System.SetLength(LLine0, CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES);
+      FillChar(LLine0[1], System.Length(LLine0), Ord('a'));
+      EditorTokensInto(nil, 0, -1, PAnsiChar(LLine0),
+        System.Length(LLine0), lgPascal, @LBuf[0], kCap, LNeed);
+      CheckTrue(LNeed > 0, 'into: cap boundary still tokenizes');
     finally
       H.Free;
     end;
@@ -5308,6 +5323,42 @@ begin
   end;
 end;
 
+{ T2.7：长行自动补全不得每键重扫整行；手动 Ctrl+Space 仍可按需建索引。 }
+procedure TestEditorPageCompletionLongLine;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail, LText: string;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 12);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 12), TCell(CELL_EMPTY));
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    LText := 'abcdefghij ' + StringOfChar(' ', 70000) + 'abcdefghij';
+    CheckTrue(Ctl.Open('long.txt', LText, tfrOk, 0, False, True, '', LFail),
+      'long completion page opens');
+    Ctl.Ed.Editor.MoveTo(0);
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('b'), []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.CompletionOpen(),
+      'auto completion skipped on >64KiB line');
+    Ctl.KeyOp(KeyCharEvent(32, [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.CompletionOpen(),
+      'manual completion still available on long line');
+    CheckTrue(Ctl.CompletionCount() > 0,
+      'manual long-line completion has line words');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
 procedure TestEditorCompletionPure;
 var
   TK: TEditorCompletionToken;
@@ -6033,6 +6084,8 @@ begin
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('editor completion page (E5)', @TestEditorPageCompletion);
+  T.Test('editor completion long line (T2.7)',
+    @TestEditorPageCompletionLongLine);
   T.Test('editor snippet pure (E6-A)', @TestEditorCompletionSnippetPure);
   T.Test('editor snippet page (E6-A)', @TestEditorPageCompletionSnippet);
   T.Test('editor auto-pair pure (E6-A)', @TestEditorAutoPairPure);

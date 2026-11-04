@@ -45,6 +45,17 @@ type
     Breaks, ColStarts: TTuiWrapBreaks;
   end;
 
+  { T2.7 视口前缀缓存：同一行/列宽/档位命中零扫描；MaxSegs 按请求向上
+    取余量，后续更大请求可在同一前缀上延长。Complete=False 时 RawCount
+    是「下一段边界」计数，只有前 RawCount-1 段可信。 }
+  TEditorWrapPrefixEntry = record
+    Row, Cols, MaxSegs, RawCount: Integer;
+    LineVersion: Int64;
+    LineId: PtrUInt;
+    Complete: Boolean;
+    Breaks, ColStarts: TTuiWrapBreaks;
+  end;
+
   { 软换行几何层（继承链：document → wrap → view → command …）。 }
   TEditorWrapBase = class(TEditorFileBase)
   protected
@@ -58,6 +69,8 @@ type
       TEditorWrapEntry;
     FWrapScratch: TTuiWrapBreaks;
     FWrapScratchCols: TTuiWrapBreaks;
+    FWrapPrefixCache: array[0..3] of TEditorWrapPrefixEntry;
+    FWrapPrefixNext: Integer;
     FWrapHits, FWrapMiss: Int64;         { 缓存命中/未命中计数（门测/诊断） }
 
     procedure AfterClose; override;
@@ -65,13 +78,21 @@ type
     procedure WrapCacheClear;
     function WrapBreaksOf(ARow, ACols: Integer;
       out ABreaks, AColStarts: TTuiWrapBreaks): Integer;
+    { T2.7 视口前缀：只扫到 AMaxSegs 段即停，返回断点起点数（同
+      TuiWrapBreaksCols 口径）。AComplete=True 时 Result 段全部可信；
+      False 时最后一项只是下一段边界，仅前 Result-1 段可渲染。 }
+    function WrapPrefixOf(ARow, ACols, AMaxSegs: Integer;
+      out ABreaks, AColStarts: TTuiWrapBreaks;
+      out AComplete: Boolean): Integer;
     function SegCountOfRow(ARow, ACols: Integer): Integer;
     function StepVisual(var ARow, ASeg, ACols: Integer): Boolean;
     function StepVisualBack(var ARow, ASeg, ACols: Integer): Boolean;
     procedure ClampTopVisual(ACols: Integer);
     function SegByteAtCol(AP: PAnsiChar; ALen, ACol: Integer;
       ALastSeg: Boolean): Integer;
-    function MaxVisibleWidth: Integer;
+    { ALimit > 0：有界探测，任一可见行达到 ALimit 即停（宽 = ALimit）；
+      0：精确最大宽（命令路径）。 }
+    function MaxVisibleWidth(ALimit: Integer = 0): Integer;
   public
     constructor Create; override;
     function LineCount: Integer;
@@ -96,6 +117,7 @@ begin
   FVisRows := 1;
   FWrapScratch := nil;
   FWrapScratchCols := nil;
+  FWrapPrefixNext := 0;
   WrapCacheClear;
 end;
 
@@ -108,6 +130,7 @@ begin
   FWrapCols := kDefaultWrapCols;
   FColOff := 0;
   FVisRows := 1;
+  FWrapPrefixNext := 0;
   WrapCacheClear;
 end;
 
@@ -123,6 +146,11 @@ begin
   end;
   Inc(ABytes, System.Length(FWrapScratch) * SizeOf(Integer));
   Inc(ABytes, System.Length(FWrapScratchCols) * SizeOf(Integer));
+  for LI := Low(FWrapPrefixCache) to High(FWrapPrefixCache) do
+  begin
+    Inc(ABytes, System.Length(FWrapPrefixCache[LI].Breaks) * SizeOf(Integer));
+    Inc(ABytes, System.Length(FWrapPrefixCache[LI].ColStarts) * SizeOf(Integer));
+  end;
 end;
 
 procedure TEditorWrapBase.WrapCacheStats(out AHits, AMiss: Int64);
@@ -153,6 +181,18 @@ begin
     FWrapCache[LI].LineId := 0;
     System.SetLength(FWrapCache[LI].Breaks, 0);
     System.SetLength(FWrapCache[LI].ColStarts, 0);
+  end;
+  for LI := 0 to High(FWrapPrefixCache) do
+  begin
+    FWrapPrefixCache[LI].Row := -1;
+    FWrapPrefixCache[LI].Cols := 0;
+    FWrapPrefixCache[LI].MaxSegs := 0;
+    FWrapPrefixCache[LI].RawCount := 0;
+    FWrapPrefixCache[LI].LineVersion := 0;
+    FWrapPrefixCache[LI].LineId := 0;
+    FWrapPrefixCache[LI].Complete := False;
+    System.SetLength(FWrapPrefixCache[LI].Breaks, 0);
+    System.SetLength(FWrapPrefixCache[LI].ColStarts, 0);
   end;
 end;
 
@@ -185,8 +225,13 @@ begin
     Exit(LSlot^.SegCount);
   end;
   Inc(FWrapMiss);
-  Result := TuiWrapBreaksCols(LP, LLen, ACols, FWrapScratch, FWrapScratchCols,
-    CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS);
+  { T2.7：整行纯 ASCII 时断点可算术生成，End/深滚动不再扫全行；非 ASCII
+    回退通用扫描（首个非 ASCII 字节即失败，前缀代价有界）。 }
+  Result := TuiWrapBreaksAscii(LP, LLen, ACols, FWrapScratch,
+    FWrapScratchCols, CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS);
+  if Result = 0 then
+    Result := TuiWrapBreaksCols(LP, LLen, ACols, FWrapScratch,
+      FWrapScratchCols, CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS);
   if Result > CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS then
   begin
     { 超帽长行：本次直接用 scratch，不驻留（草稿容量仍复用）；槽位作废。 }
@@ -207,6 +252,89 @@ begin
   AColStarts := LSlot^.ColStarts;
 end;
 
+function TEditorWrapBase.WrapPrefixOf(ARow, ACols, AMaxSegs: Integer;
+  out ABreaks, AColStarts: TTuiWrapBreaks; out AComplete: Boolean): Integer;
+var
+  LP: PAnsiChar;
+  LLen, LI, LMax: Integer;
+  LVersion: Int64;
+  LId: PtrUInt;
+  LSlot: ^TEditorWrapPrefixEntry;
+begin
+  ABreaks := nil;
+  AColStarts := nil;
+  AComplete := True;
+  if ACols < 1 then
+    ACols := 1;
+  if AMaxSegs < 1 then
+    AMaxSegs := 1
+  else if AMaxSegs > CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS then
+    AMaxSegs := CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS;
+  if ARow < 0 then
+    ARow := 0
+  else if ARow > LineCount - 1 then
+    ARow := LineCount - 1;
+  if ARow < 0 then
+    Exit(1);
+  LineView(ARow, LP, LLen);
+  LVersion := FEditor.LineVersion(ARow);
+  LId := PtrUInt(LP);
+  for LI := 0 to High(FWrapPrefixCache) do
+  begin
+    LSlot := @FWrapPrefixCache[LI];
+    if (LSlot^.Row = ARow) and (LSlot^.Cols = ACols) and
+      (LSlot^.LineVersion = LVersion) and (LSlot^.LineId = LId) and
+      ((LSlot^.Complete) or (LSlot^.RawCount >= AMaxSegs + 1)) then
+    begin
+      ABreaks := LSlot^.Breaks;
+      AColStarts := LSlot^.ColStarts;
+      AComplete := LSlot^.Complete;
+      if AComplete then
+        Exit(LSlot^.RawCount)
+      else
+        Exit(AMaxSegs + 1);
+    end;
+  end;
+  { 未命中：取空槽，否则轮转；多扫 8 段余量让同帧不同档位共享前缀。 }
+  LSlot := nil;
+  for LI := 0 to High(FWrapPrefixCache) do
+    if FWrapPrefixCache[LI].Row < 0 then
+    begin
+      LSlot := @FWrapPrefixCache[LI];
+      Break;
+    end;
+  if LSlot = nil then
+  begin
+    LSlot := @FWrapPrefixCache[FWrapPrefixNext];
+    FWrapPrefixNext := (FWrapPrefixNext + 1) mod System.Length(FWrapPrefixCache);
+  end;
+  LMax := AMaxSegs + 8;
+  if LMax < 64 then
+    LMax := 64;
+  if LMax > CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS then
+    LMax := CODE888_TUI_EDITOR_WRAP_CACHE_MAX_SEGS;
+  { T2.7 纯 ASCII 快路径：前缀可打印 ASCII 时段起点 = k*ACols，免
+    `RowDisplayStep` 扫描（代码行常见形态）；非 ASCII 回退通用扫描。 }
+  LSlot^.RawCount := TuiWrapBreaksAscii(LP, LLen, ACols, LSlot^.Breaks,
+    LSlot^.ColStarts, LMax);
+  if LSlot^.RawCount = 0 then
+    LSlot^.RawCount := TuiWrapBreaksCols(LP, LLen, ACols, LSlot^.Breaks,
+      LSlot^.ColStarts, LMax);
+  LSlot^.Complete := LSlot^.RawCount <= LMax;
+  LSlot^.MaxSegs := LMax;
+  LSlot^.Row := ARow;
+  LSlot^.Cols := ACols;
+  LSlot^.LineVersion := LVersion;
+  LSlot^.LineId := LId;
+  ABreaks := LSlot^.Breaks;
+  AColStarts := LSlot^.ColStarts;
+  AComplete := LSlot^.Complete;
+  if AComplete then
+    Exit(LSlot^.RawCount)
+  else
+    Exit(AMaxSegs + 1);
+end;
+
 function TEditorWrapBase.SegCountOfRow(ARow, ACols: Integer): Integer;
 var
   LBreaks, LCols: TTuiWrapBreaks;
@@ -217,11 +345,19 @@ end;
 function TEditorWrapBase.StepVisual(var ARow, ASeg, ACols: Integer): Boolean;
 var
   LCount: Integer;
+  LBreaks, LCols: TTuiWrapBreaks;
+  LComplete: Boolean;
 begin
   Result := False;
   if (ARow < 0) or (ARow > LineCount - 1) then
     Exit;
-  LCount := SegCountOfRow(ARow, ACols);
+  if ACols < 1 then
+    ACols := 1;
+  if ASeg < 0 then
+    ASeg := 0;
+  LCount := WrapPrefixOf(ARow, ACols, ASeg + 2, LBreaks, LCols, LComplete);
+  if not LComplete then
+    Dec(LCount);
   if ASeg + 1 < LCount then
   begin
     Inc(ASeg);
@@ -258,6 +394,8 @@ end;
 procedure TEditorWrapBase.ClampTopVisual(ACols: Integer);
 var
   LCount: Integer;
+  LBreaks, LCols: TTuiWrapBreaks;
+  LComplete: Boolean;
 begin
   if ACols < 1 then
     ACols := 1;
@@ -278,7 +416,11 @@ begin
   end;
   if FTopSeg < 0 then
     FTopSeg := 0;
-  LCount := SegCountOfRow(FTopRow, ACols);
+  { 页顶段本身已知即可，不必为钳制扫完整行。 }
+  LCount := WrapPrefixOf(FTopRow, ACols, FTopSeg + 1, LBreaks, LCols,
+    LComplete);
+  if not LComplete then
+    Dec(LCount);
   if FTopSeg > LCount - 1 then
     FTopSeg := LCount - 1;
   if FTopSeg < 0 then
@@ -311,7 +453,7 @@ begin
   Result := LLast;
 end;
 
-function TEditorWrapBase.MaxVisibleWidth: Integer;
+function TEditorWrapBase.MaxVisibleWidth(ALimit: Integer): Integer;
 var
   LRow, LLeft, LLen, LW: Integer;
   LP: PAnsiChar;
@@ -324,9 +466,17 @@ begin
   while (LRow < LineCount) and (LLeft > 0) do
   begin
     LineView(LRow, LP, LLen);
-    LW := RowDisplayColP(LP, LLen, LLen);
+    if ALimit > 0 then
+    begin
+      if not RowDisplayWidthBounded(LP, LLen, 0, ALimit, LW) then
+        LW := ALimit;
+    end
+    else
+      LW := RowDisplayColP(LP, LLen, LLen);
     if LW > Result then
       Result := LW;
+    if (ALimit > 0) and (Result >= ALimit) then
+      Exit;
     Inc(LRow);
     Dec(LLeft);
   end;

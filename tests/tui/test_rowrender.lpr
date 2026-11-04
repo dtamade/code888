@@ -422,6 +422,8 @@ begin
     CheckEqual(Int64(10), LC.RowMiss, 'ten rows miss once');
     CheckEqual(Int64(10), LC.HashMiss, 'ten hashes computed once');
     CheckEqual(Int64(0), LC.HashHits, 'no hash hit yet');
+    CheckEqual(Int64(0), LC.HashBytes,
+      'versioned identity reads no line bytes');
 
     for I := 0 to 9 do
       CheckTrue(Svc.RenderLine(Buf, I, 0, 0, LRows[I], LBase, LPal, False),
@@ -452,6 +454,8 @@ begin
     Svc.RenderLine(Buf, 5, 0, 0, LRows[5], LBase, LPal, False);
     LC := Svc.Counters;
     CheckEqual(Int64(13), LC.HashMiss, 'unversioned hashes every render');
+    CheckEqual(Int64(System.Length(LTexts[5]) * 2), LC.HashBytes,
+      'unversioned path reads content every render');
   finally
     Svc.Free;
     Fake.Free;
@@ -1092,6 +1096,134 @@ begin
     'wrap cols reuses col capacity');
 end;
 
+{ T2.7 纯 ASCII 前缀快路径：与 TuiWrapBreaksCols 逐项等价（长度 × 列宽 ×
+  截断帽），非 ASCII/tab/控制符/DEL 返回 0 让调用方回退。 }
+procedure TestWrapAsciiFastPath;
+var
+  LBreaks, LCols, LRefB, LRefC: TTuiWrapBreaks;
+  LAscii: AnsiString;
+  LCnt, LRefCnt, I, LW, LL: Integer;
+begin
+  LBreaks := nil;
+  LCols := nil;
+  LRefB := nil;
+  LRefC := nil;
+
+  { 空行恒 1 段、起点 0 }
+  LCnt := TuiWrapBreaksAscii(nil, 0, 10, LBreaks, LCols);
+  CheckEqual(Int64(1), Int64(LCnt), 'ascii empty count');
+  CheckEqual(Int64(0), Int64(LBreaks[0]), 'ascii empty break');
+  CheckEqual(Int64(0), Int64(LCols[0]), 'ascii empty col');
+
+  { 全长度 × 列宽组合与通用路径逐项等价（含整除/余数边界） }
+  LAscii := 'abcdefghijklmnopqrstuvwxyz0123456789';
+  for LW := 1 to 9 do
+    for LL := 0 to System.Length(LAscii) do
+    begin
+      LCnt := TuiWrapBreaksAscii(PAnsiChar(LAscii), LL, LW, LBreaks, LCols);
+      LRefCnt := TuiWrapBreaksCols(PAnsiChar(LAscii), LL, LW, LRefB, LRefC);
+      CheckEqual(Int64(LRefCnt), Int64(LCnt),
+        'ascii eq count w' + IToS(LW) + ' l' + IToS(LL));
+      for I := 0 to LCnt - 1 do
+      begin
+        CheckEqual(Int64(LRefB[I]), Int64(LBreaks[I]),
+          'ascii eq break w' + IToS(LW) + ' l' + IToS(LL) + ' i' + IToS(I));
+        CheckEqual(Int64(LRefC[I]), Int64(LCols[I]),
+          'ascii eq col w' + IToS(LW) + ' l' + IToS(LL) + ' i' + IToS(I));
+      end;
+    end;
+
+  { 截断帽语义与通用路径一致：返回 AMaxSegs+1，末项只是下一段边界 }
+  for LW := 1 to 5 do
+  begin
+    LCnt := TuiWrapBreaksAscii(PAnsiChar(LAscii), 36, LW, LBreaks, LCols, 3);
+    LRefCnt := TuiWrapBreaksCols(PAnsiChar(LAscii), 36, LW, LRefB, LRefC, 3);
+    CheckEqual(Int64(LRefCnt), Int64(LCnt),
+      'ascii cap eq count w' + IToS(LW));
+    for I := 0 to LCnt - 1 do
+    begin
+      CheckEqual(Int64(LRefB[I]), Int64(LBreaks[I]),
+        'ascii cap eq break w' + IToS(LW) + ' i' + IToS(I));
+      CheckEqual(Int64(LRefC[I]), Int64(LCols[I]),
+        'ascii cap eq col w' + IToS(LW) + ' i' + IToS(I));
+    end;
+  end;
+
+  { 非可打印 ASCII 一律回退（0）：tab / DEL / 控制符 / CJK / 组合符 }
+  LAscii := 'ab'#9'cd';
+  CheckEqual(Int64(0), Int64(TuiWrapBreaksAscii(PAnsiChar(LAscii),
+    System.Length(LAscii), 4, LBreaks, LCols)), 'ascii rejects tab');
+  LAscii := 'ab'#127'cd';
+  CheckEqual(Int64(0), Int64(TuiWrapBreaksAscii(PAnsiChar(LAscii),
+    System.Length(LAscii), 4, LBreaks, LCols)), 'ascii rejects del');
+  LAscii := 'ab'#1'cd';
+  CheckEqual(Int64(0), Int64(TuiWrapBreaksAscii(PAnsiChar(LAscii),
+    System.Length(LAscii), 4, LBreaks, LCols)), 'ascii rejects control');
+  LAscii := 'ab'#$E4#$B8#$AD'cd';
+  CheckEqual(Int64(0), Int64(TuiWrapBreaksAscii(PAnsiChar(LAscii),
+    System.Length(LAscii), 4, LBreaks, LCols)), 'ascii rejects cjk');
+  LAscii := 'aaaa'#$CC#$81'bbbb';
+  CheckEqual(Int64(0), Int64(TuiWrapBreaksAscii(PAnsiChar(LAscii),
+    System.Length(LAscii), 4, LBreaks, LCols)), 'ascii rejects combining');
+
+  { 截断检查窗只覆盖所需前缀：窗内非 ASCII 回退，窗外非 ASCII 不影响 }
+  LAscii := 'aaaaa'#$E4#$B8#$AD + StringOfChar('a', 35);
+  CheckEqual(Int64(0), Int64(TuiWrapBreaksAscii(PAnsiChar(LAscii),
+    System.Length(LAscii), 4, LBreaks, LCols, 2)),
+    'ascii rejects cjk inside cap window');
+  LAscii := StringOfChar('a', 40) + #$E4#$B8#$AD;
+  LCnt := TuiWrapBreaksAscii(PAnsiChar(LAscii), System.Length(LAscii), 4,
+    LBreaks, LCols, 9);
+  CheckEqual(Int64(10), Int64(LCnt), 'ascii cap window count');
+  CheckEqual(Int64(36), Int64(LBreaks[9]), 'ascii cap window boundary');
+  CheckEqual(Int64(36), Int64(LCols[9]), 'ascii cap window boundary col');
+end;
+
+{ T2.7 ASCII 列映射快路径：窗口内每字节 1 列、窗口边界停扫；非 ASCII
+  仍走字素步进（CJK 宽度 2 / 映射进末列）。 }
+procedure TestRowMapAsciiFastPath;
+var
+  LMap: TColMapArray;
+  LAscii, LText: AnsiString;
+  LW, LScanned, I: Integer;
+begin
+  LAscii := 'abcdefghij';
+  LMap := nil;
+
+  { 段首窗口 4 列：从字节 3 起 4 个字节，列 = 绝对列 3..6 }
+  LW := TuiRowMapSpan(PAnsiChar(LAscii), 10, 3, 3, 4, LMap, LScanned);
+  CheckEqual(Int64(4), Int64(LW), 'ascii map width');
+  CheckEqual(Int64(7), Int64(LScanned), 'ascii map scanned');
+  for I := 0 to 4 do
+    CheckEqual(Int64(3 + I), Int64(LMap[3 + I]),
+      'ascii map col ' + IToS(3 + I));
+
+  { 窗口越过行尾：扫到 ALen，宽度 = 剩余字节，行尾映射值 = 累计列 }
+  LW := TuiRowMapSpan(PAnsiChar(LAscii), 10, 8, 0, 10, LMap, LScanned);
+  CheckEqual(Int64(2), Int64(LW), 'ascii map tail width');
+  CheckEqual(Int64(10), Int64(LScanned), 'ascii map tail scanned');
+  CheckEqual(Int64(2), Int64(LMap[10]), 'ascii map tail boundary col');
+
+  { 整行映射（AWidth <= 0）与逐字节列一一对应 }
+  LW := TuiRowMapSpan(PAnsiChar(LAscii), 10, 0, 0, 0, LMap, LScanned);
+  CheckEqual(Int64(10), Int64(LW), 'ascii map whole width');
+  CheckEqual(Int64(10), Int64(LScanned), 'ascii map whole scanned');
+  for I := 0 to 10 do
+    CheckEqual(Int64(I), Int64(LMap[I]), 'ascii map whole col ' + IToS(I));
+
+  { 非 ASCII 回退：'中a' → 中宽 2（字节 0..2 进末列 2）、a 起 3 列 2 }
+  LText := '中a';
+  LW := TuiRowMapSpan(PAnsiChar(LText), System.Length(LText), 0, 0, 6, LMap,
+    LScanned);
+  CheckEqual(Int64(3), Int64(LW), 'cjk map width');
+  CheckEqual(Int64(4), Int64(LScanned), 'cjk map scanned');
+  CheckEqual(Int64(0), Int64(LMap[0]), 'cjk map col 0');
+  CheckEqual(Int64(2), Int64(LMap[1]), 'cjk map col 1');
+  CheckEqual(Int64(2), Int64(LMap[2]), 'cjk map col 2');
+  CheckEqual(Int64(2), Int64(LMap[3]), 'cjk map col 3');
+  CheckEqual(Int64(3), Int64(LMap[4]), 'cjk map col 4');
+end;
+
 { E3-T6 视觉段渲染：段外字符不写、段首映射为 0 列、token/选区按段裁剪、
   tab 与宽字在段内按整字素落格。 }
 procedure TestRowSpan;
@@ -1646,6 +1778,8 @@ begin
   T.Test('hashes and pins (E3-T3)', @TestHashes);
   T.Test('wrap breaks pure algorithm (E3-T6)', @TestWrapBreaksPure);
   T.Test('wrap breaks column-aware (E3-T6)', @TestWrapBreaksCols);
+  T.Test('wrap breaks ascii fast path (T2.7)', @TestWrapAsciiFastPath);
+  T.Test('row map ascii fast path (T2.7)', @TestRowMapAsciiFastPath);
   T.Test('row span render (E3-T6)', @TestRowSpan);
   T.Test('row span segment edges (E3-T6)', @TestRowSpanSegmentEdges);
   T.Test('block fade row (P2-169)', @TestBlockFadeRow);
