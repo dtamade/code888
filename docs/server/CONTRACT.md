@@ -244,6 +244,16 @@ procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False; const ATenant: string = '');  // UDS 控制面（S15）
 function ResolveServerToken(const AHome: string): string;  // env → server.auth 0600 → 首启生成（S15）
+{ R902（2026-11-04）：首启生成分支先 `MkdirAll(AHome, PermDirDefault)` 再写 token 文件。
+  此前全新机器（`$CODE888_HOME` 多级目录不存在）`server daemon` 首启硬失败
+  `server auth: open failed (2): <home>/server.auth — no such file or directory`
+  （rc=1，用户被迫先跑一次 `analyze` 建目录才能起 daemon）。对照同仓写惯例：
+  `session.EnablePersist`/`worktree.store` 的 meta/save 均先建父目录。既有
+  env 优先 / 0600 严格权限 / 空文件拒收 语义逐条不变；app 侧 `Code888Home`
+  纯函数不动。门测 `test_daemon` **85/0/0**（`server token resolve edges (B124)`
+  腿新增三断言：父目录整条缺失时仍生成 64 hex、文件存在、权限 0600）；
+  负控：去掉 MkdirAll → 该腿红 84/1。真机：全新多级 CODE888_HOME 下
+  daemon 首启存活（rc=124=超时存活）、auth 0600 生成、客户端可连。 }
 function BuildServerSchema: string;      // 静态 JSON Schema（S15）
 { S-identity: 显式身份参数解析 + 严格枚举校验（B71 门，B95 起公开以便门测直驱，
   实现零改动；create/turn 双入口共用 fail-closed 门） }

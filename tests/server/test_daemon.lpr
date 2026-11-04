@@ -3512,6 +3512,19 @@ begin
     end;
     CheckTrue(Raised, 'blank file raises');
 
+    { R902：首启时父目录整条不存在 → 先建目录再写（全新机器 daemon
+      首启不再 ENOENT 硬失败）。 }
+    if Exists(Home) then
+      RemoveAll(Home);
+    T1 := ResolveServerToken(Home);
+    CheckEqual(64, Length(T1), 'R902 missing parents: generated 64 hex');
+    CheckTrue(Exists(Home + '/server.auth'),
+      'R902 missing parents: token file created');
+    Info := Stat(Home + '/server.auth');
+    CheckEqual(Int64(PermOwnerRead or PermOwnerWrite),
+      Int64(Info.Permission and $1FF),
+      'R902 missing parents: token file strict 0600');
+
     { 首启：生成 64 hex 落盘严格 0600，二次调用同一值 }
     if Exists(Home + '/server.auth') then
       Remove(Home + '/server.auth');
