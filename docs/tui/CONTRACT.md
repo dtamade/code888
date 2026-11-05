@@ -4412,3 +4412,53 @@ Up 回查、goto 粘贴 8 位帽、页脚鼠标 down/drag/up、关栏清态；
 字面量对照仍走增量、非法正则经 FindBeginEx 空命中）。`test-tui` 33 全绿、
 `check-editor-1m` 12/12、`check-core` 186 missing 0、`check-modules`
 edges=2976 全登记、`docs-check`（3526）与静态门全绿。零 core 源码改动。
+
+## 71. T4.1 L5 探针 / 性能门 / 双尺度裁决收口（2026-11-06，R931）
+
+**`programs/editor_probe.lpr`**：`TProbeOptions` 增 `Regex/ExplicitCase`；
+`--regex`/`--case` 从 R927 前的 `Fail('lands with T4.1')` 改为真路径
+（置位 → `RunProbeFind` 按真用户键序发 `Alt+R`/`Alt+M` → 经
+`TEditorPageCtl` 栏模型落到 `editor.find` 的 `effRegex`/`effCaseSensitive`）；
+`--recover` 仍随 T8.2 明确拒绝。usage 与 `detail`（`regex=1 case=0`）同步。
+实测：`--find 'FixtureVal0000[12]' --regex` 走 core NFA、低命中 2 处、
+26ms；`--regex --case` 精确大小写 25ms；纯字面量 regex 走 core Teddy
+快路径 24ms；未命中 9ms；`--case` 大小写不匹配时 `hits=0` 探针按既有
+断言报 `verdict=fail`（合理，非 bug）。
+
+**`scripts/check-editor-1m.sh`**：新增第 13 条 THR 键 `find-regex`
+（`--find 'FixtureVal0000[12]' --regex`，门 **50000/50000µs** = 卡片
+`:1645` 1MiB 查找 ≤50ms），与既有字面量 `find`（53600/54600 回归线）
+各一轮，符合 `:2413`「字面量与正则各一轮」。`--only find-regex` 可单跑；
+PASS 文案改 `len(THR)` 动态。全量 12 THR 门 + mem 判定全绿。
+
+**性能取舍（诚实记录，不静默放宽）**：
+- 典型正则形状（低命中 NFA / 纯字面量 Teddy / 未命中）：
+  **25926/26716µs**，远低于 50ms 门。
+- **万命中截断形状**（`FixtureVal[0-9]+` → 10000 命中触截断帽）：
+  实测 **57549–60665µs > 50ms**。根因是 core `TRegex.FindAll(10001)`
+  对 10001 个命中的 NFA 逐命中搜索 + `TMatchArray` 分配（本仓 app 侧
+  的 `FindAllRegex` 已把结果数组一次预分配到 10000 消除 realloc，但
+  core 内部开销不受 app 控制）。按 AGENTS#7「core main 脏、本卡零 core
+  反哺」，**不通过改 core 绕过**；该形状属「截断特例」，不作为硬门形状，
+  实测值在此与 progress R931 明确记录。卡片「1MiB 查找 ≤50ms」由典型
+  形状（字面量 42ms / 正则 26ms）兑现，不以特例否定、也不以特例放宽门。
+- **预览增量 ≤4ms（§67 双尺度裁决）**：常规编辑文件（~2KB）逐键重扫
+  实测 **p50=8µs / p99=10µs**（`find preview increment (T4.1)` 腿），
+  远低于 4ms；按 T-23 教训不设共享负载硬门（只以 16ms 宽松上界证
+  「不阻塞 UI」并记录实测）。1MiB 全文扫描 ~42ms 属另一尺度，两者
+  并列记录、互不放宽。
+
+**T4.1 整卡验收（R927–R931）**：
+- 纯层 `editor.findbar`（薄封装 core `TLineEdit`）+ 匹配器三路径
+  + decor flags/回退 + session.editor 全接线 + 探针真路径 + 13 模式门。
+- `test_editor` **100/100**（L2 模型 / L3 匹配器 / L4 装配 / L5 预览
+  共 4 条新腿 + 既有 96 条零回归）；`test-tui` **33 全绿**；
+  `check-editor-1m` **12 THR 门 + mem PASS**（type 393/478µs、
+  find 41969/43658µs、find-regex 25926/26716µs、mem ≤6×）；
+  `check-core` **186** missing 0；`check-modules` edges=**2976**；
+  结构/重复/链接/docs-check（3527）全绿。负控 3 组（读面预转码
+  R925 沿袭、fold 偏移映射、decor 回退条件）均红→逐字节还原绿。
+- 零 core 源码改动；T5.1 仍暂缓（core main 脏，见 ROADMAP）。
+- **已知既有 flake**：T-23 `model selection bridge`（10ms 硬界，本轮
+  共享负载下实测 42ms/517ms/1.13s/1.88s），隔离复跑历史 3×132/0/0，
+  本轮 `test_loop` 132/1（唯一失败即该腿），**未改门限**。

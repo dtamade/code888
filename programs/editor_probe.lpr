@@ -72,9 +72,10 @@ const
   kProbeUsage =
     'usage: editor_probe <file> [mode] [options]'#10 +
     '  modes: --open (default with --json) / --type / --undo / --redo /'#10 +
-    '         --scroll N / --wrap / --find PAT [--word] / --replace FROM TO /'#10 +
-    '         --save PATH / --mem / --complete / --theme-cycle N'#10 +
-    '  options: --json --rounds N --keys N --help'#10 +
+    '         --scroll N / --wrap / --find PAT [--word] [--regex] [--case] /'#10 +
+    '         --replace FROM TO / --save PATH / --mem / --complete /'#10 +
+    '         --theme-cycle N'#10 +
+    '  options: --json --rounds N --keys N --regex --case --help'#10 +
     '  exit: 0 pass, 2 usage, 3 open rejected, 4 assertion fail';
 
 type
@@ -95,6 +96,8 @@ type
     ReplaceTo: string;
     SavePath: string;
     WholeWord: Boolean;
+    Regex: Boolean;                      { T4.1：--regex 走 core TRegex 路径 }
+    ExplicitCase: Boolean;              { T4.1：--case 显式区分大小写 }
     Help: Boolean;
   end;
 
@@ -278,6 +281,11 @@ begin
   Result.ThemeN := 10;
 end;
 
+function BoolStr(AB: Boolean): string; inline;
+begin
+  if AB then Result := '1' else Result := '0';
+end;
+
 function ParsePositiveInt(const AText: string; out AValue: Integer): Boolean;
 var
   LCode: Integer;
@@ -288,7 +296,8 @@ begin
 end;
 
 { CLI 解析（T1.2 冻结面）：互斥模式 + 选项；未知/非法一律 fail-closed。
-  --regex/--case 随 T4.1（显式正则/大小写开关）落地；--recover 随 T8.2
+  T4.1 起 --regex/--case 接真路径（Alt+R / Alt+M 经 TEditorPageCtl 栏模型
+  落到 editor.find 的 effRegex / effCaseSensitive）；--recover 仍随 T8.2
   （editor.recovery）落地——在此之前明确拒绝，不做静默空转。 }
 function ParseProbeArgs(out O: TProbeOptions; out AErr: string): Boolean;
 var
@@ -436,9 +445,9 @@ begin
     else if LArg = '--word' then
       O.WholeWord := True
     else if LArg = '--regex' then
-      Fail('--regex lands with T4.1 (find is literal today)')
+      O.Regex := True                    { T4.1：正则开关（Alt+R） }
     else if LArg = '--case' then
-      Fail('--case lands with T4.1 (explicit case toggle)')
+      O.ExplicitCase := True            { T4.1：显式大小写（Alt+M） }
     else if LArg = '--recover' then
       Fail('--recover lands with T8.2 (editor.recovery)')
     else
@@ -851,8 +860,13 @@ begin
     end;
     LStart := TInstant.Now;
     LPage.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    { T4.1：显式标志键先切，再送查询（与真用户键序一致，计时含开关） }
     if O.WholeWord then
       LPage.KeyOp(KeyCharEvent(Ord('w'), [kmAlt]).Key, LEffects, LHandled);
+    if O.Regex then
+      LPage.KeyOp(KeyCharEvent(Ord('r'), [kmAlt]).Key, LEffects, LHandled);
+    if O.ExplicitCase then
+      LPage.KeyOp(KeyCharEvent(Ord('m'), [kmAlt]).Key, LEffects, LHandled);
     ProbeSendText(LPage, O.FindPat);
     LPage.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
     LSamples[LI] := TInstant.Now.DurationSince(LStart).AsMicroseconds;
@@ -867,7 +881,8 @@ begin
   Result.RssKb := ProbeRssKb;
   if Result.P50Us <= 0 then
     Result.Ok := False;
-  Result.Detail := 'pat=' + O.FindPat + ' hits=' + IntToStr(LHits);
+  Result.Detail := 'pat=' + O.FindPat + ' hits=' + IntToStr(LHits) +
+    ' regex=' + BoolStr(O.Regex) + ' case=' + BoolStr(O.ExplicitCase);
 end;
 
 function RunProbeReplace(const O: TProbeOptions;

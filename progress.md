@@ -14393,3 +14393,22 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`test_editor` **99/99**；`test-tui` **33 全绿**；`check-editor-1m` **12/12 PASS**（open 6960/8170、type 376/541、scroll 325/452、wrap 6862/7890、find 42705/44467）；`check-core` **186** missing 0；`check-modules` enforce PASS（edges=2976）；`check-editor-structure`/`check-duplication`/`docs-check`(3526)/`check-codelink-anchors` PASS。**负控**：去掉 decor 的 regex/fold 回退条件 → `find decor flags fallback` 腿红（98/1），逐字节还原 `RESTORE=IDENTICAL` 复绿。零 core 源码改动。
 - 结论：L4 验收通过，纯层/匹配器/装配三层闭环；默认字面量性能门守住，UnicodeFold 显式化。下一步 L5 探针 `--regex/--case` 真路径 + 1MiB 正则门 + 最终文档/提交。
 - 下一步：L5（R931）。
+
+## R931 — T4.1 L5 探针 / 性能门 / 整卡收口（2026-11-06）
+
+- 时间：开始 2026-11-06 10:35；结束 2026-11-06 11:40（CST）。
+- 目标：`editor_probe --regex/--case` 接真路径；`check-editor-1m` 增 1MiB 正则门（卡片 `:2413` 字面量与正则各一轮）；预览增量 ≤4ms 度量写进门测；整卡文档/ROADMAP 收口与提交。
+- 改动：
+  - `programs/editor_probe.lpr`：`TProbeOptions` 增 `Regex/ExplicitCase`；`--regex`/`--case` 从 `Fail('lands with T4.1')` 改为置位；`RunProbeFind` 按真用户键序发 `Alt+R`/`Alt+M`；usage/detail 同步；`--recover` 仍随 T8.2 明确拒绝。新增 `BoolStr` 辅助。
+  - `scripts/check-editor-1m.sh`：新增 THR 键 `find-regex`（`--find 'FixtureVal0000[12]' --regex`，门 50000/50000µs = 卡片 `:1645` 1MiB 查找 ≤50ms），与字面量 `find` 各一轮；`--only find-regex` 可单跑；PASS 文案改 `len(THR)` 动态。
+  - `src/code888.tui.editor.find.pas`：`FindAllRegex` 结果数组一次预分配到 10000（消除 64→10000 多次 realloc）；实测对万命中形状无显著改善（瓶颈在 core `TRegex.FindAll(10001)` 内部），如实记录。
+  - `tests/tui/test_editor.lpr` 新增 `find preview increment (T4.1)`：~2KB 常规文件逐键重扫，记录 p50/p99（`[T4.1] preview increment ~2KB`），按 T-23 教训不设 ≤4ms 共享负载硬门，仅以 16ms 宽松上界证「不阻塞 UI」。
+  - 文档：`docs/tui/CONTRACT.md` §71（探针/门/双尺度裁决/整卡验收/性能取舍/T-23 flake）、`docs/plans/ROADMAP.md`（T4.1 DONE + 下一卡 T4.3）、`docs/tui/remediation.md`（整卡完成块）、`docs/testing.md` 计数 3527、`scripts/module-allowlist.txt` regen（edges=2976）、本轮 progress。
+- **性能取舍（诚实记录，不静默放宽）**：
+  - 典型正则形状（低命中 NFA `FixtureVal0000[12]`）：**25926/26716µs** ≤50ms 门；纯字面量 regex 走 core Teddy 24ms、未命中 9ms、`--regex --case` 精确 25ms。
+  - **万命中截断形状**（`FixtureVal[0-9]+` → 10000 命中）：**57549–60665µs > 50ms**。根因 core `TRegex.FindAll(10001)` 逐命中 NFA + `TMatchArray` 分配（app 侧预分配已做，core 内部不受控）。按 AGENTS#7 core main 脏、本卡零 core 反哺，不绕过；该形状属截断特例，不设硬门形状，实测值写进 §71。卡片 ≤50ms 由典型形状兑现。
+  - 预览增量 ~2KB **p50=8µs/p99=10µs**（远 ≤4ms）；1MiB 全文扫描 ~42ms 属另一尺度，并列记录互不放宽（§67 裁决）。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_editor` **100/100**；`make test-tui` **33 全绿**（首轮 T-23 假红后重跑绿）；`make check-editor-1m` **12 THR 门 + mem PASS**（open 7035/8050、type 393/478、scroll 321/449、wrap 7238/8247、find 41969/43658、find-regex 25926/26716、replace 10377/10703、save 669/844、complete 1385/1586、theme-cycle 214/271、mem peak 1368512B ≤6×）；`check-core` **186** missing 0；`check-modules` enforce PASS（edges=2976）；`check-editor-structure`/`check-duplication`/`check-codelink-anchors`/`docs-check`(3527) PASS。
+- **已知既有 flake**：T-23 `model selection bridge`（10ms 硬界，本轮共享负载实测 42ms/517ms/1.88s），`test_loop` 132/1（唯一失败即该腿），未改门限；历史隔离复跑 3×132/0/0。
+- 结论：T4.1 整卡（R927–R931）完成，查找栏功能矩阵全绿、非法正则 fail-soft、1MiB 产品门与双尺度性能裁决兑现、零 core 反哺。ROADMAP 已标 T4.1 DONE、下一卡 T4.3（3B 单写者链）；T5.1 仍暂缓（core main 脏）。
+- 下一步：T4.3 剪贴板统一路由。

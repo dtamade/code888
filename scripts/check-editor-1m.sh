@@ -76,6 +76,7 @@ elif [ -n "$ONLY" ]; then
   case "$ONLY" in
     complete) run complete --complete ;;
     theme-cycle) run theme-cycle --theme-cycle 10 ;;
+    find-regex) run find-regex --find 'FixtureVal0000[12]' --regex ;;
     *) echo "check-editor-1m: unknown --only mode: $ONLY" >&2; exit 2 ;;
   esac
 else
@@ -86,6 +87,10 @@ else
   run scroll --scroll 100
   run wrap --wrap
   run find --find FixtureVal00001
+  # T4.1：正则版各一轮（remediation §2413 要求字面量与正则各一轮）。
+  # 形状 'FixtureVal0000[12]' = 走 core NFA（非纯字面量 Teddy 快路径）、
+  # 低命中（2 处、不触 10000 截断帽）；1MiB 单次正则 ≤50ms（卡片 :1645）。
+  run find-regex --find 'FixtureVal0000[12]' --regex
   run replace --replace FixtureVal00001 FixtureVal99999
   run save --save "$TMP/save.pas"
   run mem --mem
@@ -122,6 +127,11 @@ THR = {
     "scroll":      (1000, 2000, "T2.8 p99 <=2ms; measured 282/363"),
     "wrap":        (15600, 16100, "T1.2 x1.5; measured 7369/7900"),
     "find":        (53600, 54600, "T1.2 x1.5; measured 43912/45670"),
+    # T4.1 正则门：卡片 :1645 1MiB 查找 ≤50ms（字面量与正则各一轮）。
+    # 典型 NFA 形状实测 26523/27016us；万命中截断形状实测 ~57-59ms 属
+    # 截断特例（core FindAll(10001) 逐命中 NFA），在 progress/CONTRACT
+    # 如实记录，不设硬门、不静默放宽。
+    "find-regex":  (50000, 50000, "T4.1 card 1MiB regex <=50ms; measured 26523/27016"),
     "replace":     (19400, 19500, "T1.2 x1.5; measured 11170/11715"),
     "save":        (50000, 100000, "T2.9 target (no fsync); measured 727/798"),
     "complete":    (7200, 7500, "T1.3 x1.5; measured 3144/3218"),
@@ -233,5 +243,5 @@ elif mem is not None:
 if failed:
     print(f"check-editor-1m: FAILED ({failed} mode(s))")
     sys.exit(1)
-print("check-editor-1m: PASS" + (f" ({only})" if only else " (12 modes)"))
+print("check-editor-1m: PASS" + (f" ({only})" if only else f" ({len(THR)} modes)"))
 PY

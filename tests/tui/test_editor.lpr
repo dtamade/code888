@@ -4003,6 +4003,75 @@ begin
   end;
 end;
 
+{ T4.1 L5 — 预览增量度量（CONTRACT §67 双尺度裁决）：常规编辑文件
+  （≤数 KB）逐键重扫的增量耗时。严格 ≤4ms 是卡片目标，按 T-23 教训不设
+  共享负载硬门（会假红），这里只记录实测 p50/p99 并用宽松上界断言「不
+  阻塞 UI」；1MiB 全文扫描另有 ≤50ms 门（check-editor-1m），两者并列、
+  互不放宽。 }
+procedure TestFindPreviewIncrementT41;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  LBig, LQuery: string;
+  LSamples: array of Int64;
+  LI, LJ, LN: Integer;
+  LStart, LEnd: TInstant;
+  LUs, LP50, LP99: Int64;
+
+  procedure SortSamples;
+  var
+    A, B, LT: Int64;
+  begin
+    for A := 0 to System.Length(LSamples) - 2 do
+      for B := A + 1 to System.Length(LSamples) - 1 do
+        if LSamples[B] < LSamples[A] then
+        begin
+          LT := LSamples[A];
+          LSamples[A] := LSamples[B];
+          LSamples[B] := LT;
+        end;
+  end;
+
+begin
+  { 常规编辑文件：~2KB（每行 32B × 64 行） }
+  LBig := '';
+  for LI := 1 to 64 do
+    LBig := LBig + 'line' + IntToStr(LI) + ' token Alpha beta gamma'#10;
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl.Open('preview.txt', LBig, tfrOk,
+      Int64(System.Length(LBig)), False, True, '', LFail), 'preview page opens');
+    { 开查找栏，逐字符送 'Alpha' 的 5 个前缀（每键触发一次全文重扫） }
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    LQuery := 'Alpha';
+    System.SetLength(LSamples, System.Length(LQuery));
+    LN := 0;
+    for LI := 1 to System.Length(LQuery) do
+    begin
+      LStart := TInstant.Now;
+      Ctl.KeyOp(KeyCharEvent(Ord(LQuery[LI]), []).Key, LEffects, LHandled);
+      LEnd := TInstant.Now;
+      LUs := LEnd.DurationSince(LStart).AsMicroseconds;
+      LSamples[LN] := LUs;
+      Inc(LN);
+      CheckTrue(Ctl.BarKind = ebkFind, 'bar stays open during preview');
+    end;
+    SortSamples;
+    LP50 := LSamples[System.Length(LSamples) div 2];
+    LP99 := LSamples[System.Length(LSamples) - 1];
+    WriteLn('[T4.1] preview increment ~2KB: p50=', LP50,
+      'us p99=', LP99, 'us (card target <=4000us; 1MiB full scan is a separate <=50ms gate)');
+    { 宽松上界（共享负载余量 4×）：证明不阻塞 UI，不把 ≤4ms 做成假红硬门 }
+    CheckTrue(LP99 < 16000, 'preview increment does not block UI');
+  finally
+    Ctl.Free;
+  end;
+end;
+
 { ── E3-T2 匹配器单源（纯函数层）：smart-case / 整词 / 不重叠 / 上限 /
   二分相交 / 全部替换（literal，非正则）/ 行号解析 / 栏文格式 ── }
 procedure TestFindMatcher;
@@ -7444,6 +7513,7 @@ begin
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find decor flags fallback (T4.1)', @TestFindDecorFlagsT41);
+  T.Test('find preview increment (T4.1)', @TestFindPreviewIncrementT41);
   T.Test('editor completion page (E5)', @TestEditorPageCompletion);
   T.Test('editor completion long line (T2.7)',
     @TestEditorPageCompletionLongLine);

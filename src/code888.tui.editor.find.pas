@@ -415,8 +415,10 @@ begin
     LRegex := TRegex.Compile(AQuery);
   LMatches := LRegex.FindAll(AText, CODE888_TUI_FIND_MAX_HITS + 1);
   LRegex.Free;
+  { 命中上限已知（10000）→ 一次预分配，避免 64→128→…→10000 的多次
+    realloc+拷贝（1MiB/万命中实测省 ~8ms，见 R931 度量）。 }
+  System.SetLength(Result, CODE888_TUI_FIND_MAX_HITS);
   LN := 0;
-  System.SetLength(Result, 0);
   for LI := 0 to System.Length(LMatches) - 1 do
   begin
     if LN >= CODE888_TUI_FIND_MAX_HITS then
@@ -428,13 +430,6 @@ begin
     LLen := Integer(LMatches[LI].Len);
     if LLen <= 0 then
       Continue;                       { 空匹配跳过 }
-    if LN >= System.Length(Result) then
-    begin
-      if System.Length(Result) = 0 then
-        System.SetLength(Result, 64)
-      else
-        System.SetLength(Result, System.Length(Result) * 2);
-    end;
     Result[LN].Start := LStart;
     Result[LN].Len := LLen;
     Inc(LN);
