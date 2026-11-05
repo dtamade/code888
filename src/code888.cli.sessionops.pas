@@ -1679,17 +1679,24 @@ begin
   Result := B.ToString;
 end;
 
+function IntegrityRepairJson(const R: TIntegrityReport;
+  const AApply: Boolean; const AActions: TIntegrityRepairActionArray;
+  const AErr: string): string; forward;
+procedure PrintRepairPlain(const AApply: Boolean;
+  const AActions: TIntegrityRepairActionArray; const AErr: string); forward;
+
 function CliSessionVerify(const ARest: array of string;
   const Fmt: string): Integer;
 var
-  SessId, Home, WKey, Dir, Err: string;
+  SessId, Home, WKey, Dir, Err, RepairErr: string;
   Sess: TSession;
-  R: TIntegrityReport;
+  R, R2: TIntegrityReport;
   J: TRunJournalAudit;
+  A: TIntegrityRepairActionArray;
   I: Integer;
-  BadJournal, Local: Boolean;
+  BadJournal, Local, PlanMode, ApplyMode: Boolean;
 begin
-  if not ParseStateOptions(ARest, SessId, Err) then
+  if not ParseVerifyOptions(ARest, SessId, PlanMode, ApplyMode, Err) then
   begin
     WriteLn(StdErr, 'error: session verify: ', Err);
     Exit(1);
@@ -1757,9 +1764,98 @@ begin
     if BadJournal then
       WriteLn('error journal integrity: damaged lines must not be silently skipped');
   end;
+  { R913：修复模式在完成体检报告后执行；默认 dry-run 零写，--apply 显式写。
+    修复后复跑只读体检，报告真实结果（不再沿用修复前的 error 计数）。 }
+  if PlanMode then
+  begin
+    { 真源有中段坏行 / 真源缺失时绝不猜修：体检已报 error，修复模式必须
+      明确拒修（退出 2），不能只说「没有可修项」让人误以为已安全。 }
+    if R.ErrorCount > 0 then
+    begin
+      RepairErr := 'event source has unrepairable findings; no safe repair';
+      if Fmt = 'json' then
+        WriteLn(IntegrityRepairJson(R, ApplyMode, A, RepairErr))
+      else
+        PrintRepairPlain(ApplyMode, A, RepairErr);
+      Exit(2);
+    end;
+    if not SessionIntegrityRepair(Dir, ApplyMode, A, RepairErr) then
+    begin
+      if Fmt = 'json' then
+        WriteLn(IntegrityRepairJson(R, ApplyMode, A, RepairErr))
+      else
+        PrintRepairPlain(ApplyMode, A, RepairErr);
+      Exit(2);
+    end;
+    if ApplyMode then
+      SessionIntegrityCheck(Home, WKey, SessId, Dir, R2)
+    else
+      R2 := R;
+    if Fmt = 'json' then
+      WriteLn(IntegrityRepairJson(R2, ApplyMode, A, ''))
+    else
+      PrintRepairPlain(ApplyMode, A, '');
+    if ApplyMode and (not R2.Ok) then
+      Exit(2);
+    Exit(0);
+  end;
   if R.Ok then
     Exit(0);
   Exit(2);
+end;
+
+function IntegrityRepairJson(const R: TIntegrityReport;
+  const AApply: Boolean; const AActions: TIntegrityRepairActionArray;
+  const AErr: string): string;
+var
+  B: IJsonBuilder;
+  I: Integer;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('ok'); B.Bool(AErr = '');
+  B.Key('session'); B.Str(R.SessionId);
+  B.Key('applied'); B.Bool(AApply);
+  if AErr <> '' then
+  begin
+    B.Key('error'); B.Str(AErr);
+  end;
+  B.Key('actions');
+  B.BeginArray;
+  for I := 0 to High(AActions) do
+  begin
+    B.BeginObject;
+    B.Key('face'); B.Str(AActions[I].Face);
+    B.Key('code'); B.Str(AActions[I].Code);
+    B.Key('applied'); B.Bool(AActions[I].Applied);
+    B.Key('detail'); B.Str(AActions[I].Detail);
+    B.EndObject;
+  end;
+  B.EndArray;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+procedure PrintRepairPlain(const AApply: Boolean;
+  const AActions: TIntegrityRepairActionArray; const AErr: string);
+var
+  I: Integer;
+begin
+  if AErr <> '' then
+  begin
+    WriteLn(StdErr, 'error: session verify: repair refused: ', AErr);
+    Exit;
+  end;
+  if Length(AActions) = 0 then
+  begin
+    WriteLn('no safe repairs available');
+    Exit;
+  end;
+  for I := 0 to High(AActions) do
+    WriteLn('repair ', AActions[I].Face, ' ', AActions[I].Code,
+      ' applied=', AActions[I].Applied, ': ', AActions[I].Detail);
+  if not AApply then
+    WriteLn('dry-run only (use --apply to write, backups are created first)');
 end;
 
 end.

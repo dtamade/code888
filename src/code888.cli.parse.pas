@@ -53,6 +53,10 @@ function ParseExportOptions(const ARest: array of string; out ASession,
   在场即 TCP 远端，调用方走 server.tcprpc 显式远端语义，不回退本地）。 }
 function ParseStateOptions(const ARest: array of string; out ASession: string;
   out AErr: string): Boolean;
+{ R913：session verify 修复旗标纯解析。--repair-plan 与 --apply 互斥；
+  两者皆缺 = 普通只读体检。其余旗标仍交 ParseStateOptions。 }
+function ParseVerifyOptions(const ARest: array of string; out ASession: string;
+  out APlan, AApply: Boolean; out AErr: string): Boolean;
 function ParseStateOptionsTcp(const ARest: array of string; out ASession: string;
   out AAddr: string; out APort: UInt16; out AHasTcp: Boolean;
   out AErr: string): Boolean;
@@ -1704,6 +1708,63 @@ var
   LHasTcp: Boolean;
 begin
   Result := ParseStateOptionsTcp(ARest, ASession, LAddr, LPort, LHasTcp, AErr);
+end;
+
+{ R913：先剔除两个修复旗标（重复/互斥即拒），余下交 ParseStateOptions
+  保持 strict 族不变；这样不会复制一份会话旗标解析。 }
+function ParseVerifyOptions(const ARest: array of string; out ASession: string;
+  out APlan, AApply: Boolean; out AErr: string): Boolean;
+var
+  Rest: array of string;
+  I, N: Integer;
+  PlanSeen, ApplySeen: Boolean;
+begin
+  Result := False;
+  ASession := '';
+  APlan := False;
+  AApply := False;
+  AErr := '';
+  PlanSeen := False;
+  ApplySeen := False;
+  SetLength(Rest, Length(ARest));
+  N := 0;
+  for I := 0 to High(ARest) do
+  begin
+    if ARest[I] = '--repair-plan' then
+    begin
+      if PlanSeen then
+      begin
+        AErr := CliDuplicateText('--repair-plan');
+        Exit;
+      end;
+      PlanSeen := True;
+    end
+    else if ARest[I] = '--apply' then
+    begin
+      if ApplySeen then
+      begin
+        AErr := CliDuplicateText('--apply');
+        Exit;
+      end;
+      ApplySeen := True;
+    end
+    else
+    begin
+      Rest[N] := ARest[I];
+      Inc(N);
+    end;
+  end;
+  SetLength(Rest, N);
+  if PlanSeen and ApplySeen then
+  begin
+    AErr := '--repair-plan and --apply are mutually exclusive';
+    Exit;
+  end;
+  if not ParseStateOptions(Rest, ASession, AErr) then
+    Exit;
+  APlan := PlanSeen or ApplySeen;
+  AApply := ApplySeen;
+  Result := True;
 end;
 
 { T-32：rewind 旗标纯解析实现（--session 必需 + --to 必需；n≥0）。

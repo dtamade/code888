@@ -145,6 +145,26 @@ def probe_exit_codes(binary, home, verbose):
         note(f"  ok   rc={want} {desc}", verbose)
 
 
+def probe_verify_repair_flags(binary, home, verbose):
+    """R913：--repair-plan/--apply 互斥与重复必须被具名拒绝（rc=1）。
+    EXIT_CASES 只锁 rc；这里额外锁语义文案，防止「互斥被当成会话不存在」。"""
+    cases = [
+        (["session", "verify", "--session", "no-such-session-x",
+          "--repair-plan", "--apply"], "mutually exclusive", "plan+apply 互斥"),
+        (["session", "verify", "--session", "no-such-session-x",
+          "--apply", "--apply"], "duplicate", "重复 --apply"),
+        (["session", "verify", "--session", "no-such-session-x",
+          "--repair-plan", "--repair-plan"], "duplicate", "重复 --repair-plan"),
+    ]
+    for args, needle, desc in cases:
+        r = run(binary, args, home)
+        joined = (r.stdout or "") + (r.stderr or "")
+        check(r.returncode == 1, f"{desc} 应 rc=1", f"rc={r.returncode}")
+        check(needle in joined, f"{desc} 应具名拒绝",
+              joined.strip()[:100])
+        note(f"  ok   {desc} named", verbose)
+
+
 def probe_format_missing_value(binary, home, verbose):
     r = run(binary, ["doctor", "--format"], home)
     check(r.returncode == 1, "--format 缺值应 rc=1", f"rc={r.returncode}")
@@ -174,6 +194,8 @@ def main():
         probe_format_missing_value(binary, home, args.verbose)
         print("check_cli_contract: 退出码分类")
         probe_exit_codes(binary, home, args.verbose)
+        print("check_cli_contract: verify 修复旗标互斥/重复")
+        probe_verify_repair_flags(binary, home, args.verbose)
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

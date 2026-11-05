@@ -55,11 +55,28 @@ type
     Findings: TIntegrityFindingArray;
   end;
 
+  { R913：显式修复计划/动作。默认只列计划，不写盘；--apply 才执行。 }
+  TIntegrityRepairAction = record
+    Face: string;
+    Code: string;
+    Detail: string;
+    Applied: Boolean;
+  end;
+  TIntegrityRepairActionArray = array of TIntegrityRepairAction;
+
 { 对一个已定位的持久目录做只读体检。AHome/AWorkspaceKey 用于 meta 与
   真源重放；APersistDir 用于旁车/飞行记录。异常一律作为 error finding，
   不向外抛（CLI 需要稳定退出码）。 }
 function SessionIntegrityCheck(const AHome, AWorkspaceKey, ASessionId,
   APersistDir: string; out AReport: TIntegrityReport): Boolean;
+
+{ R913：可证明安全的修复计划/执行。只处理两类：① 末行半写（无尾换行 +
+  torn 形状 + 前缀全部可解析）→ 备份原档后原子写回完整前缀；② events.idx
+  损坏/stale（派生缓存）→ 备份后删除，下次普通装载重建。
+  AApply=False = dry-run：只返回计划，零写。任何中段坏行 / 真源缺失 /
+  备份已存在 / 前缀不可解析一律 False + AErr，绝不猜。 }
+function SessionIntegrityRepair(const APersistDir: string; AApply: Boolean;
+  out AActions: TIntegrityRepairActionArray; out AErr: string): Boolean;
 
 function IntegritySeverityToStr(const S: TIntegritySeverity): string;
 
@@ -67,6 +84,8 @@ implementation
 
 uses
   nextpas.core.fs,
+  nextpas.core.bytes.ops,
+  nextpas.core.path,
   nextpas.core.text.ascii,
   code888.protocol,
   code888.session.replayindex,
@@ -296,6 +315,250 @@ begin
   else if Bad = 0 then
     AddFinding(R, isvInfo, 'flightrec', 'headers_ok',
       IntToStr(Length(Recs)) + ' recording header(s) verified');
+end;
+
+procedure AddAction(var A: TIntegrityRepairActionArray;
+  const AFace, ACode, ADetail: string; AApplied: Boolean);
+var
+  N: Integer;
+begin
+  N := Length(A);
+  SetLength(A, N + 1);
+  A[N].Face := AFace;
+  A[N].Code := ACode;
+  A[N].Detail := ADetail;
+  A[N].Applied := AApplied;
+end;
+
+{ 与 session.core 的 torn-tail 判定同源（花括号配平 + 字符串状态）。
+  只在「无尾换行」时调用，前缀逐行经生产 codec 校验；不把完整但非法
+  JSON 的尾行误判为可修。 }
+function IsTornTailShape(const ALine: string): Boolean;
+var
+  Depth, I: Integer;
+  InStr, Esc: Boolean;
+begin
+  Result := False;
+  if (Trim(ALine) = '') or (ALine[1] <> '{') then
+    Exit;
+  Depth := 0;
+  InStr := False;
+  Esc := False;
+  for I := 1 to Length(ALine) do
+  begin
+    if InStr then
+    begin
+      if Esc then
+        Esc := False
+      else if ALine[I] = '\' then
+        Esc := True
+      else if ALine[I] = '"' then
+        InStr := False;
+      Continue;
+    end;
+    if ALine[I] = '"' then
+      InStr := True
+    else if ALine[I] = '{' then
+      Inc(Depth)
+    else if ALine[I] = '}' then
+      Dec(Depth);
+  end;
+  Result := (Depth <> 0) or InStr or Esc;
+end;
+
+function PlanTornTail(const APersistDir: string; AApply: Boolean;
+  var AActions: TIntegrityRepairActionArray; out AErr: string): Boolean;
+var
+  P, Text, Prefix, Backup: string;
+  Lines: TStringArray;
+  I, CutAt: Integer;
+  E: TEvent;
+  Err: string;
+begin
+  Result := True;
+  AErr := '';
+  P := PathJoin2(APersistDir, 'events.jsonl');
+  if not FileExists(P) then
+    Exit;
+  try
+    Text := ReadFileTextVerbatim(P);
+  except
+    on Ex: TObject do
+    begin
+      Result := False;
+      AErr := 'cannot read events.jsonl: ' + Ex.ClassName;
+      Exit;
+    end;
+  end;
+  if (Text = '') or (Text[Length(Text)] = #10) then
+    Exit;
+  Lines := ReadFileLines(P);
+  if Length(Lines) = 0 then
+    Exit;
+  if not IsTornTailShape(Lines[High(Lines)]) then
+    Exit;
+  for I := 0 to High(Lines) - 1 do
+  begin
+    if Trim(Lines[I]) = '' then
+      Continue;
+    if not TryEventFromJSON(Lines[I], E, Err) then
+    begin
+      Result := False;
+      AErr := 'prefix line ' + IntToStr(I + 1) + ' is not parseable; refuse repair';
+      Exit;
+    end;
+  end;
+  CutAt := Length(Text) - Length(Lines[High(Lines)]);
+  if (CutAt < 0) or (CutAt > Length(Text)) then
+  begin
+    Result := False;
+    AErr := 'prefix length inconsistent; refuse repair';
+    Exit;
+  end;
+  Prefix := Copy(Text, 1, CutAt);
+  Backup := P + '.corrupt';
+  if FileExists(Backup) then
+  begin
+    Result := False;
+    AErr := 'backup exists; refuse to overwrite: ' + Backup;
+    Exit;
+  end;
+  if AApply then
+  begin
+    try
+      WriteAtomic(Backup, StringToBytes(Text), PermDefault);
+      WriteAtomic(P, StringToBytes(Prefix), PermDefault);
+    except
+      on Ex: TObject do
+      begin
+        Result := False;
+        AErr := 'repair write failed: ' + Ex.ClassName;
+        Exit;
+      end;
+    end;
+  end;
+  AddAction(AActions, 'events', 'torn_tail',
+    'drop ' + IntToStr(Length(Text) - CutAt) + ' unparseable tail byte(s); backup=' +
+    ExtractFileName(Backup), AApply);
+end;
+
+function PlanIndex(const APersistDir: string; AApply: Boolean;
+  var AActions: TIntegrityRepairActionArray; out AErr: string): Boolean;
+var
+  IdxPath, EventsP, Backup: string;
+  Idx: TReplayIndex;
+  Extended: Boolean;
+  LoadRes: TReplayIndexLoad;
+begin
+  Result := True;
+  AErr := '';
+  IdxPath := ReplayIndexPath(APersistDir);
+  EventsP := PathJoin2(APersistDir, 'events.jsonl');
+  if (IdxPath = '') or (not FileExists(IdxPath)) or (not FileExists(EventsP)) then
+    Exit;
+  try
+    LoadRes := ReplayIndexLoadFile(IdxPath, EventsP, Idx, Extended);
+  except
+    LoadRes := rilStale;
+  end;
+  if LoadRes = rilHit then
+    Exit;
+  Backup := IdxPath + '.corrupt';
+  if FileExists(Backup) then
+  begin
+    Result := False;
+    AErr := 'backup exists; refuse to overwrite: ' + Backup;
+    Exit;
+  end;
+  if AApply then
+  begin
+    try
+      WriteAtomic(Backup, StringToBytes(ReadFileText(IdxPath)), PermDefault);
+      if not ReplayIndexDrop(IdxPath) then
+      begin
+        Result := False;
+        AErr := 'events.idx removal failed';
+        Exit;
+      end;
+    except
+      on Ex: TObject do
+      begin
+        Result := False;
+        AErr := 'index repair failed: ' + Ex.ClassName;
+        Exit;
+      end;
+    end;
+  end;
+  AddAction(AActions, 'index', 'stale',
+    'drop derived events.idx; backup=' + ExtractFileName(Backup), AApply);
+end;
+
+{ R913：修复前置的 fail-closed 检查。任何「不可解析且不是可修 torn 尾行」
+  的事件行都拒修——包括以换行结尾的完整坏行、中段坏行、以及前缀坏行。
+  这样 owner 自身就不会把「真源已坏但恰好没有半写尾」误报成安全。 }
+function EventSourceHasUnrepairable(const APersistDir: string;
+  out AErr: string): Boolean;
+var
+  P, Text: string;
+  Lines: TStringArray;
+  I, LastNonBlank: Integer;
+  E: TEvent;
+  Err: string;
+  EndsNewline, TornTail: Boolean;
+begin
+  Result := False;
+  AErr := '';
+  P := PathJoin2(APersistDir, 'events.jsonl');
+  if not FileExists(P) then
+  begin
+    Result := True;
+    AErr := 'events.jsonl absent; refuse repair';
+    Exit;
+  end;
+  try
+    Text := ReadFileTextVerbatim(P);
+    Lines := ReadFileLines(P);
+  except
+    on Ex: TObject do
+    begin
+      Result := True;
+      AErr := 'cannot read events.jsonl: ' + Ex.ClassName;
+      Exit;
+    end;
+  end;
+  EndsNewline := (Text <> '') and (Text[Length(Text)] = #10);
+  LastNonBlank := -1;
+  for I := 0 to High(Lines) do
+    if Trim(Lines[I]) <> '' then
+      LastNonBlank := I;
+  for I := 0 to High(Lines) do
+  begin
+    if Trim(Lines[I]) = '' then
+      Continue;
+    if TryEventFromJSON(Lines[I], E, Err) then
+      Continue;
+    TornTail := (I = LastNonBlank) and (not EndsNewline) and
+      IsTornTailShape(Lines[I]);
+    if not TornTail then
+    begin
+      Result := True;
+      AErr := 'unrepairable event line ' + IntToStr(I + 1) + '; refuse repair';
+      Exit;
+    end;
+  end;
+end;
+
+function SessionIntegrityRepair(const APersistDir: string; AApply: Boolean;
+  out AActions: TIntegrityRepairActionArray; out AErr: string): Boolean;
+begin
+  AActions := nil;
+  AErr := '';
+  if EventSourceHasUnrepairable(APersistDir, AErr) then
+    Exit(False);
+  Result := PlanTornTail(APersistDir, AApply, AActions, AErr);
+  if not Result then
+    Exit;
+  Result := PlanIndex(APersistDir, AApply, AActions, AErr);
 end;
 
 function SessionIntegrityCheck(const AHome, AWorkspaceKey, ASessionId,

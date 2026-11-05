@@ -9874,6 +9874,74 @@ begin
   end;
 end;
 
+{ R913：修复必须 dry-run 零写、--apply 才动、中段坏行拒修。 }
+procedure TestSessionIntegrityRepair;
+var
+  Home, WKey, Dir, EvPath, IdxPath, Text, Err: string;
+  S: TSession;
+  A, A2: TIntegrityRepairActionArray;
+  R: TIntegrityReport;
+  I: Integer;
+  HasTorn, HasIndex: Boolean;
+begin
+  Home := FRDir('integrityrepair');
+  MkdirAll(Home, PermDirDefault);
+  S := CreatePersistedSession(Home, '/ws/repair', 'rep');
+  WKey := S.WorkspaceKey;
+  Dir := S.PersistDir;
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+  S.Free;
+  try
+    EvPath := PathJoin2(Dir, 'events.jsonl');
+    Text := ReadFileText(EvPath);
+    WriteFileText(EvPath, Text + '{"id":"half","kind":"x"');
+    IdxPath := ReplayIndexPath(Dir);
+    WriteFileText(IdxPath, 'CORRUPT-IDX');
+
+    CheckTrue(SessionIntegrityRepair(Dir, False, A, Err),
+      'dry-run plan ok: ' + Err);
+    HasTorn := False;
+    HasIndex := False;
+    for I := 0 to High(A) do
+    begin
+      CheckFalse(A[I].Applied, 'dry-run action not applied');
+      if A[I].Code = 'torn_tail' then
+        HasTorn := True;
+      if A[I].Code = 'stale' then
+        HasIndex := True;
+    end;
+    CheckTrue(HasTorn, 'torn tail planned');
+    CheckTrue(HasIndex, 'stale index planned');
+    CheckTrue(FileExists(IdxPath), 'dry-run kept index');
+    CheckEqual(Text + '{"id":"half","kind":"x"', ReadFileText(EvPath),
+      'dry-run kept event source byte-for-byte');
+
+    CheckTrue(SessionIntegrityRepair(Dir, True, A2, Err),
+      'apply ok: ' + Err);
+    CheckEqual(Length(A), Length(A2), 'same action count');
+    for I := 0 to High(A2) do
+      CheckTrue(A2[I].Applied, 'apply action marked applied');
+    CheckFalse(FileExists(IdxPath), 'stale index dropped');
+    CheckTrue(FileExists(IdxPath + '.corrupt'), 'index backup kept');
+    CheckTrue(FileExists(EvPath + '.corrupt'), 'events backup kept');
+    CheckEqual(Text, ReadFileText(EvPath), 'event source prefix restored');
+    CheckTrue(SessionIntegrityCheck(Home, WKey, 'rep', Dir, R),
+      'post-repair verify clean');
+    CheckEqual(Int64(0), Int64(R.WarnCount), 'post-repair no warnings');
+
+    { 中段坏行：前缀不可解析 → 拒修（已有 .corrupt 备份也拒覆盖）。 }
+    WriteFileText(EvPath, '{"broken":' + #10 + Text);
+    CheckFalse(SessionIntegrityRepair(Dir, True, A, Err),
+      'unparseable prefix refuses repair');
+    CheckTrue(Pos('refuse', Err) > 0, 'refusal reason: ' + Err);
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestFlightRecAbsentHonest;
 var
   Dir, Reason, Detail: string;
@@ -9902,6 +9970,7 @@ begin
   T.Test('R909 flightrec corrupt visible', @TestFlightRecCorruptVisible);
   T.Test('R910 session integrity check', @TestSessionIntegrityCheck);
   T.Test('R912 session verify is read-only', @TestSessionIntegrityReadOnly);
+  T.Test('R913 session integrity repair', @TestSessionIntegrityRepair);
   T.Test('T-11 line iter vs ReadFileLines oracle', @TestT11LineIterOracle);
   T.Test('T-11 fold live vs reload equivalence', @TestT11FoldEquivalenceLiveVsReload);
   T.Test('T-11 fold window beyond msg cap', @TestT11FoldWindowBeyondMsgCap);

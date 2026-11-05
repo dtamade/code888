@@ -14055,3 +14055,26 @@
 - 结论：`session verify` 现在名副其实只读；默认 `LoadSession` / 所有既有写路径零行为变化。
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3493 passed / 0 failed / 6 skipped**（`ttest_entries=3500`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r912-full2.log`）。首跑 `test_loop` T-23 计时腿在共享机负载下 18ms>10ms 假红（127/1/0），隔离复跑 **3×128/0/0** 全绿后重跑全量绿；门限未放松。
 - 下一步：显式列文件提交；之后回 M14 codelink（外部依赖仍阻塞）。
+
+## R913 — 会话完整性体检显式修复（2026-11-05）
+
+- 时间：开始 2026-11-05 21:00，结束 2026-11-05 22:30。
+- 目标：三仓审计确认 codex（坏尾只补换行不截断）、opencode（无 repair）、grok（坏行只跳过、无会话修复）都没有产品级会话修复命令。R910/R912 已把损坏变可见且零写；本刀闭环成「默认零写、显式批准才修」的 `session verify` 修复模式。
+- 设计：**只修可证明安全两类**，其余一律 fail-closed 拒修。① 无尾换行的半写尾行：前缀逐行经生产 `protocol.TryEventFromJSON` 校验 → 先写 `events.jsonl.corrupt` 原子备份 → 原子写回完整前缀（截断半写字节；拒 codex「补换行」那会把半写固化成完整非法行）；② 坏/stale 派生 `events.idx`：先写 `events.idx.corrupt` 备份再 `ReplayIndexDrop`，下次普通装载重建。`--repair-plan` = dry-run 零写，`--apply` 才写；两旗标互斥、重复即 1。拒修：中段坏行 / 完整但非法尾行 / 真源缺失 / 前缀不可解析 / 备份已存在 / 写失败 → 具名 `refuse repair` 且退出 2。不改 meta 漂移 / journal 坏行 / 飞行记录坏头 / 中段事件坏行（要么需用户决策，要么不可从真源安全重建）。
+- 改动：
+  - `src/code888.session.integrity.pas`：新增 `TIntegrityRepairAction` + `SessionIntegrityRepair` / `PlanTornTail` / `PlanIndex` / `IsTornTailShape` / `EventSourceHasUnrepairable`。**owner 层 fail-closed** 是同刀补的：初版只有 CLI 用 `R.ErrorCount>0` 兜住中段坏行，门测 `unparseable prefix refuses repair` 曾 242/1/0 变红，补 owner 前置扫描后转绿。
+  - `src/code888.cli.parse.pas`：新增 `ParseVerifyOptions`（剔除两旗标后复用 `ParseStateOptions` strict 族，不复制一份会话解析）。
+  - `src/code888.cli.sessionops.pas`：新增 `IntegrityRepairJson` / `PrintRepairPlain` / `CliSessionVerify` 修复分支（体检报告后执行、apply 后复跑只读体检、`R.ErrorCount>0` 拒修守卫）；两个 helper 用 `forward` 声明，避免与 `CliSessionVerify` 的定义顺序耦合。
+  - `src/code888.cli.format.pas`：help 增 `--repair-plan` / `--apply` 说明。
+  - `scripts/check_cli_contract.py`：新增 `probe_verify_repair_flags`（互斥 / 重复 `--apply` / 重复 `--repair-plan` 具名拒绝，rc=1）。
+  - `tests/session/test_session.lpr`：+1（dry-run 零写字节级不变、apply 后备份保留且 post-verify 零 warning、中段坏行拒修）、`tests/phase1/test_phase1.lpr`：+1（旗标互斥/重复/未知项矩阵）。
+- 验证：
+  - `test_session` **243 passed / 0 failed / 0 skipped**（+1）；`test_phase1` **228 passed / 0 failed / 0 skipped**（+1）；`ttest_entries=3502`。
+  - 真机正控：注入半写尾行 + `CORRUPT-IDX` → `--repair-plan` 输出两条 `applied=FALSE` + `dry-run only`，全目录 `size+mtime_ns+SHA256` 快照 **identical=True**；`--apply` 两条 `applied=TRUE`、post-verify `ok=True warnings=0 errors=0`、`events.idx` 已删、`events.jsonl` 以 `\n` 结束、`events.idx.corrupt` 与 `events.jsonl.corrupt` 均保留。
+  - 真机负控：中段坏行 `{"broken":` → `--repair-plan` 明确 `error: session verify: repair refused: event source has unrepairable findings; no safe repair` **退出 2**；`--repair-plan --apply` → **1**（`mutually exclusive`）；`--apply --apply` → **1**（`duplicate --apply`）。
+  - `make check-modules` enforce PASS（edges=2946/2946，新增 `nextpas.core.bytes.ops` / `nextpas.core.path` 已 regen 登记）、`make docs-check` / `gen-test-count --check` PASS。
+  - `make check-cli-contract` **53 项全一致**（+3 具名用例：互斥 / 重复 `--apply` / 重复 `--repair-plan`）；`make check-duplication` / `make check-followup` / `git diff --check` PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（`session verify` 是崩溃矩阵 oracle，R913 改 CLI 后仍全绿）。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3495 passed / 0 failed / 6 skipped**（`ttest_entries=3502`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r913-full2.log`）。首跑 `test_sched` D2-T2 `fast path zero wait expected 0 actual 1` 为共享机负载计时假红（19 套件处 1451/1/0），隔离 `build/bin/test_sched` **3×64/0/0** 全绿后复跑全量绿；门限未放松。
+- 结论：把「损坏可见」升级为「可逆、默认零写、显式批准才修」；owner 与 CLI 双层 fail-closed，不猜修任何不可证明安全的面。
+- 下一步：显式列文件提交 R913；之后优先评估「工具副作用 exactly-once / tool intent-commit」；M14 codelink 仅在外部依赖（hub 五问 + staging 联调窗口）解除后推进。

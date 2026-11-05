@@ -916,6 +916,27 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`scripts/check_crash_matrix.py`、`src/code888.runtime.journal.pas`（`RunJournalCrashProbe`）、`src/code888.runtime.turn.pas`（三处调用）、`Makefile`（`check-crash-matrix`）、`docs/testing.md`。
 
+### 3.34 完整性体检 → 显式修复（R913，2026-11-05）
+
+> 触发：§3.32 审计表「坏行处理」列——codex 读侧跳过坏行、只在尾部补换行（不截断）；opencode 损坏只报 decode error、无 integrity check/repair；grok 会话行无 checksum/序号、坏行只跳过（且其 workflow journal 的 StorageFull 隔离只针对 workflow 行，不修会话真源）。三仓都没有「产品级、默认零写、显式批准才修」的会话修复命令。
+
+| 维度 | codex | opencode | grok-build | code888 R913 |
+|---|---|---|---|---|
+| 坏行可见 | 跳过（无 checksum/序号） | decode error，无体检面 | 跳过（无 checksum/序号） | `session verify`（R910）逐行具名：中段=error、尾 torn=warn |
+| 修复动作 | 无产品命令（尾部只补换行，不截断半写） | 无 repair | 无 repair（StorageFull 隔离非会话修复） | `session verify --repair-plan`（dry-run）/`--apply`（显式写） |
+| 默认副作用 | 读侧可能自愈 | 无 | 无 | **默认零写**（R912 已封口），`--repair-plan` 亦零写；仅 `--apply` 写 |
+| 可修范围 | 不适用 | 不适用 | 不适用 | 只两类可证明安全：无尾换行的半写尾行（备份后原子写回完整前缀）、坏/stale 派生 `events.idx`（备份后删除，下次装载重建） |
+| 拒修（fail-closed） | 不适用 | 不适用 | 不适用 | 中段坏行 / 完整但非法尾行 / 真源缺失 / 前缀不可解析 / 备份已存在 / 写失败 → 具名 `refuse repair` 且退出 2 |
+| 可回滚性 | 不适用 | 不适用 | 不适用 | 先写 `<file>.corrupt` 原子备份再改；备份已存在即拒覆盖，不擅自丢弃用户证据 |
+
+**borrow / reject**：
+- **借** codex 「尾部补换行」的保守意图（不重写历史），但**拒**「补换行」本身——那会把半写坏行固化成一条完整但非法的事件；code888 是**截断**半写字节，写回可解析前缀。
+- **借** opencode 派生缓存可重建的思路，但**拒**静默重建：坏 `events.idx` 只在 `--apply` 下删除，且先备份。
+- **借** grok StorageFull 隔离的「保留坏档供人查」教训，但**拒**只隔离不修：给出显式、可逆、默认不写的产品动作。
+- **拒** 自动修 meta 漂移 / journal 坏行 / 飞行记录坏头 / 中段事件坏行：要么需用户决策，要么不可从事件真源安全重建（这三仓同样没有，且猜修会造数据）。
+
+**证据落点**：`src/code888.session.integrity.pas`（`SessionIntegrityRepair` / `PlanTornTail` / `PlanIndex` / `EventSourceHasUnrepairable`）、`src/code888.cli.parse.pas`（`ParseVerifyOptions`）、`src/code888.cli.sessionops.pas`（`IntegrityRepairJson` / `PrintRepairPlain` / CLI 拒修守卫）、`tests/session/test_session.lpr`、`tests/phase1/test_phase1.lpr`、`docs/cli/CONTRACT.md`。
+
 ---
 
 ## 6. 修订

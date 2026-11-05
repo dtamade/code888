@@ -1274,7 +1274,9 @@ code888.session.integrity	code888.session.core	baseline	-
 code888.session.integrity	code888.session.flightrec	baseline	-
 code888.session.integrity	code888.session.replayindex	baseline	-
 code888.session.integrity	nextpas.core.base	baseline	-
+code888.session.integrity	nextpas.core.bytes.ops	baseline	-
 code888.session.integrity	nextpas.core.fs	baseline	-
+code888.session.integrity	nextpas.core.path	baseline	-
 code888.session.integrity	nextpas.core.text.ascii	baseline	-
 code888.session.integrity	nextpas.core.text.view	baseline	-
 code888.session.migration	code888.protocol	baseline	-

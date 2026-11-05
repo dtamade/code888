@@ -3593,6 +3593,33 @@ begin
   CheckEqual('unknown replay flag: --bogus', Err, 'unknown flag text');
 end;
 
+{ R913：verify 修复旗标纯解析——dry-run 与 --apply 互斥；重复即拒；
+  两者皆缺 = 普通只读体检。 }
+procedure TestParseVerifyOptions;
+var
+  Sess, Err: string;
+  Plan, Apply: Boolean;
+begin
+  CheckTrue(ParseVerifyOptions(['--session', 's1'], Sess, Plan, Apply, Err)
+    and (Sess = 's1') and (not Plan) and (not Apply), 'plain verify');
+  CheckTrue(ParseVerifyOptions(['--session', 's1', '--repair-plan'],
+    Sess, Plan, Apply, Err) and Plan and (not Apply), 'repair-plan');
+  CheckTrue(ParseVerifyOptions(['--session', 's1', '--apply'],
+    Sess, Plan, Apply, Err) and Plan and Apply, 'apply');
+  CheckFalse(ParseVerifyOptions(['--session', 's1', '--repair-plan', '--apply'],
+    Sess, Plan, Apply, Err), 'plan+apply rejected');
+  CheckFalse(ParseVerifyOptions(['--session', 's1', '--repair-plan',
+    '--repair-plan'], Sess, Plan, Apply, Err), 'dup plan rejected');
+  CheckEqual(CliDuplicateText('--repair-plan'), Err, 'dup plan text');
+  CheckFalse(ParseVerifyOptions(['--session', 's1', '--apply', '--apply'],
+    Sess, Plan, Apply, Err), 'dup apply rejected');
+  CheckFalse(ParseVerifyOptions([], Sess, Plan, Apply, Err),
+    'missing session rejected');
+  CheckEqual(CliSessionRequiredText, Err, 'missing session text');
+  CheckFalse(ParseVerifyOptions(['--session', 's1', '--bogus'],
+    Sess, Plan, Apply, Err), 'unknown flag rejected');
+end;
+
 { B164 red: daemon 选项纯解析必须 strict——重复 last-wins 静默绑错端口/
   地址是真 bug（daemon 本体阻塞不可 e2e，纯函数直测；B161/B162 先例） }
 procedure TestParseServerDaemonOptions;
@@ -13432,6 +13459,7 @@ begin
   T.Test('cli state options tcp (M14-L5-2 T-X2)', @TestParseStateOptionsTcp);
   T.Test('cli rewind options (T-32)', @TestParseRewindOptions);
   T.Test('cli replay options (R906)', @TestParseReplayOptions);
+  T.Test('R913 verify repair options', @TestParseVerifyOptions);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('env allowlist schema consistency (D3)', @TestEnvAllowlistSchemaConsistency);
