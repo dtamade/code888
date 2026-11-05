@@ -65,11 +65,13 @@ type
     Work: TWorkspaceView;
     Fold: TFoldCache;
     TreeFold: TFoldCache;
+    NavJson: string;                     { T4.6：绑定时从 editor-nav.json 读一次 }
   end;
 
   { 运行时桥：IRuntimePort 真实现 + UI 侧轮询入口 }
   TRuntimeBridge = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
     ITreeFoldPort, IFoldWarnPort, IWorkspacePort, IWorkspaceRead, ILoadPort,
+    INavPort,
     IMcpStatusPort, IWorkflowPort, IRewindPort, IRuntimePort)
   private
     FHome: string;
@@ -116,6 +118,9 @@ type
     FOpt: TOptCell;
     { 折叠分组（S41：NewBound 读一次 + 写回同步） }
     FFold: TFoldCache;
+    { T4.6 导航态：绑定时读一次 editor-nav.json（LoadNavStateJson 取回），
+      写回由 INavPort.SaveNavStateJson 按指纹 diff 落盘。 }
+    FNavJson: string;
     { 左栏折叠态分组（S45b：工作区桶、跨会话恒定，故读一次即可；
       写回由 efTreeFoldSave 驱动，每次折叠动作一次） }
     FTreeFold: TFoldCache;
@@ -251,6 +256,10 @@ type
     function TakeFoldIds: TuiFoldIdArray;
     { S41 折叠持久化：差异写回当前绑定会话 ui.json（原子写；失败静默不崩） }
     function SaveUiFoldState(const AIds: array of string): Boolean;
+    { T4.6 编辑器导航态：换绑时读回的 JSON / 指纹 diff 后的原子写回。
+      读写都 fail-soft（坏文件/超帽/IO 失败不崩、不抛）。 }
+    function LoadNavStateJson: string;
+    function SaveNavStateJson(const AJson: string): Boolean;
     { S45b 左栏折叠态：工作区桶的折叠项目键集（取回；NewBound 读一次缓存，
       跨会话恒定故不随换绑重读） }
     function TakeTreeFoldKeys: TuiFoldIdArray;
@@ -926,6 +935,8 @@ begin
     FoldCacheLoad(ASet.Fold, AHome, EncodeWorkspaceKey(ARoot),
       ASet.Session.Id);
     TreeFoldCacheLoad(ASet.TreeFold, AHome, EncodeWorkspaceKey(ARoot));
+    ASet.NavJson := NavCacheLoad(AHome, EncodeWorkspaceKey(ARoot),
+      ASet.Session.Id);
   except
     on E: Exception do
     begin
@@ -1379,6 +1390,7 @@ begin
     FWork := LSet.Work;
     FFold := LSet.Fold;
     FTreeFold := LSet.TreeFold;
+    FNavJson := LSet.NavJson;
     { P2-167：换绑即换基线——新绑定装载期的坏文件/超帽告警算作「新告警」
       （否则差分被旧会话的高基线吃掉，用户永远看不到）。 }
     FFoldWarnSeen := Default(TFoldWarn);
@@ -1450,6 +1462,7 @@ begin
       FWork := ASet.Work;
       FFold := ASet.Fold;
       FTreeFold := ASet.TreeFold;
+      FNavJson := ASet.NavJson;
       { P2-167：同 NewBound——换绑后基线归零，装载期告警入队一次。 }
       FFoldWarnSeen := Default(TFoldWarn);
       FoldWarnObserve;
@@ -2893,6 +2906,48 @@ begin
       FFold := LCache;
       FoldWarnObserve;
     end;
+  finally
+    FLock.Release;
+  end;
+end;
+
+{ T4.6 导航态取回：绑定时从 editor-nav.json 读一次（锁内取拷贝；坏文件
+  已在 BridgeBuildBoundSet 处 fail-soft 归 ''，此处零 IO）。 }
+function TRuntimeBridge.LoadNavStateJson: string;
+begin
+  FLock.Acquire;
+  try
+    Result := FNavJson;
+  finally
+    FLock.Release;
+  end;
+end;
+
+{ T4.6 导航态写回：与 SaveUiFoldState 同形（装载中拒写；写盘锁外；
+  成功后按世代复核再回填 FNavJson，防旧会话写进新会话缓存）。
+  内容是纯 JSON 字符串，语义由 editor.navstate 单源；本面只做原子写。 }
+function TRuntimeBridge.SaveNavStateJson(const AJson: string): Boolean;
+var
+  LSessId: string;
+  LGen: Int64;
+begin
+  Result := True;
+  FLock.Acquire;
+  try
+    if (FPhase = tlpLoading) or (FSession = nil) then
+      Exit;
+    LSessId := FSession.Id;
+    LGen := FLoadGen;
+  finally
+    FLock.Release;
+  end;
+  Result := NavCacheSave(FHome, EncodeWorkspaceKey(FRoot), LSessId, AJson);
+  if not Result then
+    Exit;                               { 失败不推进指纹（loop.services 重试） }
+  FLock.Acquire;
+  try
+    if FLoadGen = LGen then
+      FNavJson := AJson;
   finally
     FLock.Release;
   end;

@@ -2337,6 +2337,8 @@ code888.tui.session.editor	code888.tui.editor	baseline	-
 code888.tui.session.editor	code888.tui.editor.complete	baseline	-
 code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-
+code888.tui.session.editor	code888.tui.editor.navkey	baseline	-
+code888.tui.session.editor	code888.tui.editor.navstate	baseline	-
 code888.tui.session.editor	code888.tui.editor.options	baseline	-
 code888.tui.session.editor	code888.tui.layout	baseline	-
 code888.tui.session.editor	code888.tui.modal	baseline	-

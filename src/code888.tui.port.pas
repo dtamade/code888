@@ -267,6 +267,15 @@ type
     function SaveUiFoldState(const AIds: array of string): Boolean;
   end;
 
+  { T4.6 编辑器导航态窄口：会话桶 editor-nav.json 的纯 JSON 读/写。
+    与 IFoldPort 同桥实现（loop 由 IFoldPort.QI 取得，缺席即 fail-soft 无操作）；
+    读侧换绑时由桥的 bound set 装载一次，写侧经 TLoopFoldSync 指纹 diff。 }
+  INavPort = interface
+    ['{7A1B2C3D-4E5F-4607-8A2B-0D1E2F304097}']
+    function LoadNavStateJson: string;
+    function SaveNavStateJson(const AJson: string): Boolean;
+  end;
+
   { t09 工作区窄口：IWorkspaceRead 只读仓储 + 目录/状态/根；只读不抛。 }
   IWorkspacePort = interface(IWorkspaceRead)
     ['{7A1B2C3D-4E5F-4604-8A2B-0D1E2F304094}']

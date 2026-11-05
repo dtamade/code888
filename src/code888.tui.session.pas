@@ -631,6 +631,10 @@ type
     { 编辑页行服务计数读口（E3-T3 判据③；未开面回 0）。 }
     procedure EditorRowStats(out AHits, AMisses: Int64);
     function EditorDirtyKind: Integer;
+    { T4.6 编辑器导航态会话出口：JSON 快照 / 回灌（纯转存到 FEditorCtl，
+      序列化与容错在 code888.tui.editor.navstate 单源）。 }
+    function EditorNavJson: string;
+    procedure RestoreEditorNav(const AJson: string);
     { FM-D/J：变更聚合刷新（DiffQuery 经 FWorkspaceRead 只读；
       刷新点 = 会话切换泵 + 复核打开；失败收敛失败旗 + 空聚合（与无变更
       区分占位），成功清旗，不抛）。 }
@@ -3163,6 +3167,19 @@ begin
   if (FEditorCtl = nil) or (not FEditorCtl.Active) then
     Exit(-1);                            { 未开面：-1（与 fdsClean=0 区分） }
   Result := Ord(FEditorCtl.Ed.DirtyFlag);
+end;
+
+function TuiSession.EditorNavJson: string;
+begin
+  if FEditorCtl = nil then
+    Exit('');
+  Result := FEditorCtl.NavStateJson;
+end;
+
+procedure TuiSession.RestoreEditorNav(const AJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.NavStateRestore(AJson);
 end;
 
 { FM-H：变更聚合刷新实现（判据见字段注；聚合纯面见 filepane；

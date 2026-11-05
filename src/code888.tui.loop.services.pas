@@ -103,6 +103,7 @@ type
     FBoundId: string;
     FSyncedJson: string;
     FTreeSyncedJson: string;
+    FNavSyncedJson: string;              { T4.6 导航态 JSON 指纹 }
   public
     procedure Restore(ASession: TuiSession; AFold: IFoldPort;
       const AHome, ARoot: string; const ASnap: TSessionSnapshot);
@@ -828,6 +829,7 @@ procedure TLoopFoldSync.Restore(ASession: TuiSession; AFold: IFoldPort;
   const AHome, ARoot: string; const ASnap: TSessionSnapshot);
 var
   LIds: TuiFoldIdArray;
+  LNav: INavPort;
 begin
   if (ASession = nil) or (AFold = nil) then
     Exit;
@@ -839,12 +841,20 @@ begin
   LIds := AFold.TakeFoldIds;
   ASession.RestoreFoldIds(LIds);
   FSyncedJson := TuiFoldIdsToJson(ASession.FoldTreeIds);
+  { T4.6：换绑时回灌编辑器导航态（同一桥由 IFoldPort QI 得 INavPort；
+    缺席即 fail-soft 不回灌）。FNavSyncedJson 取回灌后的规范 JSON，
+    坏/旧盘形会在首拍被规范写覆盖（与折叠同形）。 }
+  LNav := nil;
+  if AFold.QueryInterface(INavPort, LNav) = 0 then
+    ASession.RestoreEditorNav(LNav.LoadNavStateJson);
+  FNavSyncedJson := ASession.EditorNavJson;
 end;
 
 procedure TLoopFoldSync.Sync(ASession: TuiSession; AFold: IFoldPort);
 var
   LIds: TuiFoldIdArray;
-  LJson: string;
+  LJson, LNavJson: string;
+  LNav: INavPort;
 begin
   if (ASession = nil) or (AFold = nil) then
     Exit;
@@ -857,11 +867,20 @@ begin
     避免预归一 LJson 与盘上归一形分叉。 }
   LIds := TuiFoldSetNormalize(ASession.FoldTreeIds);
   LJson := TuiFoldIdsToJson(LIds);
-  if LJson = FSyncedJson then
-    Exit;
-  { 补刀 M1：落盘失败不推进指纹，下拍重试（Save 静默报 False，见 cells）。 }
-  if AFold.SaveUiFoldState(LIds) then
-    FSyncedJson := LJson;
+  if LJson <> FSyncedJson then
+    { 补刀 M1：落盘失败不推进指纹，下拍重试（Save 静默报 False，见 cells）。 }
+    if AFold.SaveUiFoldState(LIds) then
+      FSyncedJson := LJson;
+  { T4.6 导航态：同桥 QI INavPort（缺席 fail-soft 跳过）；JSON 指纹 diff
+    命中即零写，变化才原子落盘，失败不推进指纹（下拍重试）。 }
+  LNav := nil;
+  if AFold.QueryInterface(INavPort, LNav) = 0 then
+  begin
+    LNavJson := ASession.EditorNavJson;
+    if LNavJson <> FNavSyncedJson then
+      if LNav.SaveNavStateJson(LNavJson) then
+        FNavSyncedJson := LNavJson;
+  end;
 end;
 
 { S45b turn边界对账：只在turn结束拍调用；常态指纹命中零写 }

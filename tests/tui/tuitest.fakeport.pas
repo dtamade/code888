@@ -18,10 +18,16 @@ uses
 type
   { 测试桩：记录全部调用，供断言（t09：直实现四窄口；旧别名兼容保留）。 }
   TFakeRuntimePort = class(TInterfacedObject, IRunPort, ISnapshotPort, IFoldPort,
-    ITreeFoldPort, IWorkspacePort, IRuntimePort, IWorkspaceRead, IWorkflowPort)
+    ITreeFoldPort, IWorkspacePort, IRuntimePort, IWorkspaceRead, IWorkflowPort,
+    INavPort)
   public
     RunCalls: array of string;
     CancelCalls: Integer;
+    { T4.6 导航态桩：LoadNavStateJson 回灌值 + SaveNavStateJson 记录
+      （最后一次写入的 JSON + 调用次数）；测试据此做 round-trip 断言。 }
+    FakeNavJson: string;
+    NavSaveJson: string;
+    NavSaveCalls: Integer;
     ResumeCalls: array of string;
     OptimizeCalls: array of string;
     StatusCalls: Integer;
@@ -182,6 +188,8 @@ type
     function JobsTick: Integer;
     function TakeFoldIds: TuiFoldIdArray;
     function SaveUiFoldState(const AIds: array of string): Boolean;
+    function LoadNavStateJson: string;
+    function SaveNavStateJson(const AJson: string): Boolean;
     function TakeTreeFoldKeys: TuiFoldIdArray;
     function SaveTreeFoldJson(const AJson: string): Boolean;
     function WorkspaceInfo: TTuiWorkspaceInfo;
@@ -536,6 +544,18 @@ end;
 
 function TFakeRuntimePort.SaveUiFoldState(const AIds: array of string): Boolean;
 begin
+  Result := True;
+end;
+
+function TFakeRuntimePort.LoadNavStateJson: string;
+begin
+  Result := FakeNavJson;
+end;
+
+function TFakeRuntimePort.SaveNavStateJson(const AJson: string): Boolean;
+begin
+  NavSaveJson := AJson;
+  Inc(NavSaveCalls);
   Result := True;
 end;
 

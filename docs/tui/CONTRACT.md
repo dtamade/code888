@@ -2305,6 +2305,8 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 | `Alt+J` / `Ctrl+Shift+J`（kitty） | 编辑页 | `ekoConsumed`（`JoinWithNext`） | 零 effect | 删换行 + 下一行前导空白，按需补一个空格；末行 no-op；单撤销步 |
 | `Alt+U` / `Ctrl+Shift+U`（kitty） | 编辑页 | `ekoConsumed`（`ToggleCaseSelection`） | 零 effect | 选区逐码点切大小写（`EditorToggleCaseText`，Simple Case Mapping 单源 = `nextpas.core.text.unicode.casefold`）；无选区 no-op；保持选区；单撤销步 |
 | `Ctrl+/` | 编辑页 | `ekoConsumed`（`EditorCommandOf` → `ToggleComment`） | 零 effect | T4.4 注释切换：按语言表（`tui.langspec`）定界符，行注释语言按选区/当前行整段切换（全部已注释则去、否则补），HTML/markdown 切块注释；终端 `0x1F` 归一为 `Ctrl+'_'`、kitty 的 `Ctrl+'/'` 两形同判；空行/全空白不改写；`diff`/无语言零副作用；只读 fail-closed；单撤销步；caret 保持原行列、选区保留 |
+| `Alt+R/M/G` + `a-z` | 编辑页 | `ekoConsumed`（`TEditorPageCtl.NavKey`） | 零 effect（同文件）/ `efFileOpen`（跨文件） | T4.6 导航前缀：`Alt+R` 命名寄存器（有选区写 / 无选区粘贴，单撤销步）、`Alt+M` 置 mark、`Alt+G` 跳 mark；第二键字母、Esc 取消、非字母解臂且不吞键；**modeless 安全**（不用 Vim 的 `"`/`'`/`m` 可打印前缀，避免吞正文）；跨文件跳转发 `efFileOpen` + 待恢复字节；只读 fail-closed |
+| `Ctrl+O` / `Ctrl+I` | 编辑页 | `ekoConsumed`（`TEditorPageCtl.NavKey`） | 零 effect（同文件）/ `efFileOpen`（跨文件） | T4.6 jumplist 后退 / 前进（64 槽环形游标，O(1)）；大小写等价；会话态持久化到 `editor-nav.json`（见 §64） |
 | `Ctrl+S` | 编辑页 | `ekoNeedSave` | `efFileSave`（空） | `FSession.EditorSaveBegin(path, text)` → `FSaveJob.Start(path, text, FRun, note)`（**R25 单飞**：TUI 侧只快照 + 派发，写盘在作业线程 `nextpas.core.tui.task`；在飞再按回 `保存未执行：上一次保存尚未完成`）→ 泵每拍 `PumpEditorSave` 非阻塞交付 → `FSession.EditorSaveFinished(ok, note)` |
 | `Ctrl+F` | 编辑页 | `ekoConsumed`（`TEditorPageCtl.BarOpen(ebkFind)`） | 零 effect | 页脚行开查找栏（`▸查询  3/17`）；单行选区预填查询，多行选区沿用上次查询；`FEd.FindBegin` 增量重算（每字符 p50 ≤1ms @10k 行/244KB） |
 | `Ctrl+H` | 编辑页 | `ekoConsumed`（`BarOpen(ebkReplace)`） | 零 effect | 查询 ⇄ 替换两段（`Tab`/`Shift+Tab` 切段，`▸` 标当前段）；`Enter` 单次替换（`ReplaceCurrent` = 单撤销步）；`Ctrl+Enter` 全部替换（命中复用 + 一次整替 = 单撤销步）；`Alt+W` 整词开关；`Ctrl+U` 清当前段；`Ctrl+Z/Y` 直达编辑面撤销/重做（替换后立即回退是主路径） |
@@ -4058,4 +4060,61 @@ LineBodyEnd(last))` 区间，一次 `EditRange` = core 单撤销步；caret 保�
 零副作用）、真 `KeyOp` 装配（两种码形、单/多行选区、单撤销、HTML 块、
 只读、键表冲突面）。负控：摘掉行注释判定 → 两腿红；逐字节还原全绿。
 Tab stop 跳转为可选增强项，**本期不做**（不引入第二套占位符状态机）。
+
+## 64. T4.6 寄存器 / mark / jumplist + 会话持久化（2026-11-06，R923/R924）
+
+**A. 状态与坐标单源**：`code888.tui.editor.navstate.TEditorNavState`
+（会话级单例 `TEditorPageCtl.FNav` 持有，跨文件 `Open/Close` 存活；
+`TEditorFile` 每次 `OpenShape` 被重置，故状态绝不挂其上）。
+坐标 = `(PathText, CaretByte)` 单一 `TEditorNavPos`，mark 与 jumplist 共用，
+无第二套坐标。三件能力：
+
+| 能力 | 结构 | 语义 |
+|---|---|---|
+| 命名寄存器 `a-z` | 26 文本槽 | 有选区 → 写（截断 65536B）；无选区 → 粘贴（`PasteText` 单撤销步）；不碰系统剪贴板 |
+| mark `a-z` | 26 `(path,byte)` + 置位 | 置/取/清；跳转前把「原点 + 目标」依次入 jumplist |
+| jumplist | 64 槽环形 + 游标 | 尾部去重、新分支截断前进史、满环覆盖最旧；`Back/Forward` O(1) |
+
+**B. 键表（modeless 安全）**：`code888.tui.editor.navkey.EditorNavKey`。
+
+| 键 | 动作 |
+|---|---|
+| `Alt+R` + 字母 | 命名寄存器前缀 |
+| `Alt+M` + 字母 | 置 mark 前缀 |
+| `Alt+G` + 字母 | 跳 mark 前缀 |
+| `Ctrl+O` / `Ctrl+I` | jumplist 后退 / 前进 |
+
+前缀第二键只认 `a-z/A-Z`（大写归一），`Esc` 取消、非字母解臂且**不吞键**
+（交回正常键路）。**裁决**：不采用 Vim 的 `"`/`'`/`m` 可打印前缀——本编辑器
+无模态，普通 `m` 极常见；首轮实测该方案把 1MiB typing 探针打红
+（`typed=102`，正文 `m` 后 `n` 被吞成 mark 槽）。Alt 不产生可打印字符，
+不与正文输入、既有 `Ctrl+F/H/G` 栏快捷键、`Ctrl+O/I` 会话位冲突。
+`NavKey` 在 `TEditorPageCtl.KeyOp` 内、`FEd.KeyOp` 之前拦截；返回 -1 =
+未消费（交回正常键路），≥0 = 已消费且为写出的 effect 数。
+
+**C. 跨文件跳转**：`NavGoTo` 单源——同文件直接 `Editor.MoveTo`（钳到
+`ByteLen`）；跨文件发 `efFileOpen` + `FNavigateByte`，`Open` 成功返回后
+消费该字节恢复 caret（经 loop 窄口读回 → `EditorOpen` 重入，零新 effect）。
+只读面所有写入经 `EditRange` 总闸 fail-closed。
+
+**D. 持久化**（会话桶独立 `editor-nav.json`，与 `ui.json` 同目录、不互踩）：
+
+- 协议 `v:1`：`reg` / `marks` / `jump` / `jc`（`EditorNavStateToJson/
+  FromJson`；坏 JSON、根非对象、坏版本、超 1MiB → fail-soft 具名，缺字段兼容）。
+- 磁盘缝 `code888.tui.runtimeport.cells.NavCacheLoad/Save`（原子读/写、
+  字节帽、异常不穿透主循环）。
+- 窄口 `INavPort`（`LoadNavStateJson` / `SaveNavStateJson`）与 `IFoldPort`
+  同桥实现；loop 侧 `TLoopFoldSync.Sync` 从 `IFoldPort` QI 取得，缺席即
+  fail-soft 跳过（旧桩零改）。
+- `TRuntimeBridge` 绑定时经 `TBoundSet.NavJson` 读一次；写侧锁内取会话
+  Id/世代、锁外原子写、成功后按世代回填（同 `SaveUiFoldState`）。
+- `TuiSession.EditorNavJson/RestoreEditorNav` 转存到页控；
+  `TLoopFoldSync.Sync` 追加 nav JSON 指纹 diff（命中零写、变化才落盘、
+  失败不推进指纹下拍重试），`Restore` 换绑时回灌。
+
+**E. 验收**：`test_editor` 三组（纯状态/纯键/真装配）、`test_loop` 三组
+（真桥落盘回灌 / fail-soft / Sync 指纹），`check-editor-1m` 12/12（尤其
+`type` 腿钉住 modeless 键表不夺普通字符），静态门全绿。零 core 反哺
+（core `nextpas.core.text.marks` 明确「marks 为会话态不持久化」，故 app 侧
+自持 `(path,byte)` 协议）。
 

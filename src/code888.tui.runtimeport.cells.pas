@@ -203,6 +203,13 @@ procedure TreeFoldCacheLoad(var C: TFoldCache; const AHome, AKey: string);
 function TreeFoldCacheSave(var C: TFoldCache; const AHome, AKey: string;
   const AJson: string): Boolean;
 
+{ T4.6 编辑器导航态盘缓存：与 ui.json 同会话桶，独立文件
+  editor-nav.json（不扩 fold 协议、不互踩）。内容是纯 JSON 字符串，
+  语义解析/容错在 code888.tui.editor.navstate；本面只做原子读/写 +
+  字节帽 + fail-soft（不存/坏文件/IO 失败 → 空/False，异常不穿透主循环）。 }
+function NavCacheLoad(const AHome, AKey, ASessId: string): string;
+function NavCacheSave(const AHome, AKey, ASessId, AJson: string): Boolean;
+
 { 词法根内判定本地单源（core.path 纯串；不触 workspace.permission） }
 function CellPathWithinRoot(const ARoot, APath: string): Boolean; inline;
 { 补全基解析下沉（相对按会话根；绝对/逃逸回落根） }
@@ -990,6 +997,62 @@ begin
         Result := Result + M.Parts[LP].Text;
     if Result <> '' then
       Break;
+  end;
+end;
+
+
+{ ── T4.6 编辑器导航态盘缓存（同会话桶独立文件；纯 JSON 进出） ── }
+
+function NavCacheLoad(const AHome, AKey, ASessId: string): string;
+var
+  LPath: string;
+begin
+  Result := '';
+  if (ASessId = '') or (AHome = '') or (AKey = '') then
+    Exit;
+  LPath := PathJoin2(SessionPersistPath(AHome, AKey, ASessId),
+    'editor-nav.json');
+  try
+    if not Exists(LPath) then
+      Exit;
+    if FileSize(LPath) > kFoldMaxBytes then
+      Exit;
+    Result := ReadFileText(LPath);
+  except
+    on E: ECore do
+      Result := '';
+    on E: ENextPasError do
+      Result := '';
+    on E: Exception do
+      Result := '';
+  end;
+end;
+
+function NavCacheSave(const AHome, AKey, ASessId, AJson: string): Boolean;
+var
+  LDir, LPath: string;
+begin
+  Result := False;
+  if (ASessId = '') or (AHome = '') or (AKey = '') then
+  begin
+    Result := True;
+    Exit;
+  end;
+  if System.Length(AJson) > kFoldMaxBytes then
+    Exit;
+  LDir := SessionPersistPath(AHome, AKey, ASessId);
+  LPath := PathJoin2(LDir, 'editor-nav.json');
+  try
+    MkdirAll(LDir);
+    WriteAtomic(LPath, StringToBytes(AJson));
+    Result := True;
+  except
+    on E: ECore do
+      Result := False;
+    on E: ENextPasError do
+      Result := False;
+    on E: Exception do
+      Result := False;
   end;
 end;
 

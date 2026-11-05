@@ -100,7 +100,7 @@
 - `feature` 增补：`code888.tui.editor.view`（T3.1 视口层：滚动/页顶跟随/视口映射/光标选区读口）
 - `feature` 增补：`code888.tui.editor.command`（T3.1 编辑语义：插入/删除/缩进/行命令）
 - `feature` 增补：`code888.tui.editor.mouse`（T3.1 视觉寻址：保列上下移动/选区锚反推）
-- `feature` 增补：`code888.tui.editor.navstate`（T4.6 导航态纯数据层：命名寄存器 `a-z` / mark `(path,byte)` / jumplist 环形前后游标 + `nextpas.core.json` 协议序列化；实测 uses `nextpas.core.base` + `json`/`value`/`builder`，零 code888 依赖、零 IO，供 `tui.session.editor` 持有）
+- `feature` 增补：`code888.tui.editor.navstate`（T4.6 导航态纯数据层：命名寄存器 `a-z` / mark `(path,byte)` / jumplist 环形前后游标 + `nextpas.core.json` 协议序列化；实测 uses `nextpas.core.base` + `json`/`value`/`builder`，零 code888 依赖、零 IO，供 `tui.session.editor` 持有）；R924 起 `tui.session.editor` 消费（新增两条 feature 边），`tui.session` 经 `EditorNavJson/RestoreEditorNav` 转存，`tui.loop.services` 经 `IFoldPort` QI 得 `INavPort` 做指纹 diff，`tui.runtimeport.cells` 经 `NavCacheLoad/Save` 落 `editor-nav.json`
 - `feature` 增补：`code888.tui.editor.navkey`（T4.6 导航前缀键纯判据：`TEditorNavPending` 一拍态 + `EditorNavKey` 打表；实测 uses 仅 `nextpas.core.tui.event`，零 code888 依赖，供 `tui.session.editor` 键路消费）
 - `feature` 增补：`code888.tui.lex`（T3.3 词法判据单源：ASCII 标识符谓词 + `TTuiLexSpec` 参数化字符串/注释扫描状态机，Pascal/C-like/Hash/SQL/HTML/纯文本六张规格表；实测 uses 为空（零 code888/core 依赖），纯函数零分配零 I/O；供 `tui.syntax`/`editor.doc`/`editor.find`/`editor.complete`/`editor.pair` 消费，T3.4 语言表下沉 core 后本单元只换表源）
 - `feature` 增补：`code888.tui.editor.pair`（T3.1 E6-A 自动配对：成对插入/空对退格/选区包裹）

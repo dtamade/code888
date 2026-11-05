@@ -4454,14 +4454,21 @@ procedure TestEditorNavKeyPure;
 var
   R: TEditorNavKeyResult;
 begin
-  { ① 前缀起手：'"' / 'm' / '''（纯字符、无修饰） }
-  R := EditorNavKey(KeyCharEvent(Ord('"'), []).Key, npNone);
-  CheckTrue(R.Action = naArmRegister, 'quote arms register');
+  { ① 前缀起手：Alt+R / Alt+M / Alt+G（modeless 安全：不夺普通可打印字符） }
+  R := EditorNavKey(KeyCharEvent(Ord('r'), [kmAlt]).Key, npNone);
+  CheckTrue(R.Action = naArmRegister, 'alt+r arms register');
   CheckTrue(R.Pending = npRegister, 'register pending');
+  R := EditorNavKey(KeyCharEvent(Ord('m'), [kmAlt]).Key, npNone);
+  CheckTrue(R.Action = naArmMarkSet, 'alt+m arms mark set');
+  R := EditorNavKey(KeyCharEvent(Ord('g'), [kmAlt]).Key, npNone);
+  CheckTrue(R.Action = naArmMarkJump, 'alt+g arms mark jump');
+  { 普通可打印字符绝不夺键（1MiB typing 探针回归点） }
   R := EditorNavKey(KeyCharEvent(Ord('m'), []).Key, npNone);
-  CheckTrue(R.Action = naArmMarkSet, 'm arms mark set');
+  CheckTrue(R.Action = naNone, 'plain m stays typing');
+  R := EditorNavKey(KeyCharEvent(Ord('"'), []).Key, npNone);
+  CheckTrue(R.Action = naNone, 'plain quote stays typing');
   R := EditorNavKey(KeyCharEvent(Ord(''''), []).Key, npNone);
-  CheckTrue(R.Action = naArmMarkJump, 'apostrophe arms mark jump');
+  CheckTrue(R.Action = naNone, 'plain apostrophe stays typing');
 
   { ② 第二键：字母完成动作、大写归一、Esc 取消、其它解臂不吞 }
   R := EditorNavKey(KeyCharEvent(Ord('k'), []).Key, npRegister);
@@ -4493,14 +4500,115 @@ begin
   CheckTrue(R.Action = naNone, 'alt+o not nav');
   R := EditorNavKey(KeyCharEvent(Ord('o'), []).Key, npNone);
   CheckTrue(R.Action = naNone, 'plain o not nav');
-  R := EditorNavKey(KeyCharEvent(Ord('"'), [kmCtrl]).Key, npNone);
-  CheckTrue(R.Action = naNone, 'ctrl+quote not prefix');
+  R := EditorNavKey(KeyCharEvent(Ord('r'), [kmCtrl]).Key, npNone);
+  CheckTrue(R.Action = naNone, 'ctrl+r not nav prefix');
+  R := EditorNavKey(KeyCharEvent(Ord('m'), [kmAlt, kmShift]).Key, npNone);
+  CheckTrue(R.Action = naNone, 'alt+shift+m not nav prefix');
+  R := EditorNavKey(KeyCharEvent(Ord('R'), [kmAlt]).Key, npNone);
+  CheckTrue(R.Action = naArmRegister, 'alt+R arms register (upper)');
 
   { ④ 待决提示 }
   CheckTrue(EditorNavPendingNote(npRegister) <> '', 'register note');
   CheckTrue(EditorNavPendingNote(npMarkSet) <> '', 'mark set note');
   CheckTrue(EditorNavPendingNote(npMarkJump) <> '', 'mark jump note');
   CheckEqual('', EditorNavPendingNote(npNone), 'no pending note');
+end;
+
+
+{ T4.6 — 导航键真装配：`TEditorPageCtl.KeyOp` 前缀态 + 寄存器/粘贴 +
+  mark 置/跳 + jumplist effect + 跨文件恢复 + 会话 JSON 出口。 }
+procedure TestEditorNavWired;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  LFail, LJson: string;
+
+  procedure Press(ACh: LongWord; AMods: TKeyModifiers);
+  begin
+    Ctl.KeyOp(KeyCharEvent(ACh, AMods).Key, LEffects, LHandled);
+  end;
+
+  procedure SelectAll;
+  begin
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), [kmCtrl]).Key, LEffects, LHandled);
+  end;
+
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    CheckTrue(Ctl.Open('n.pas', 'alpha beta'#10'gamma', tfrOk, 17, False,
+      True, '', LFail), 'nav file opens');
+    CheckTrue(Ctl.NavPending = npNone, 'no pending initially');
+    CheckEqual(Int64(0), Int64(Ctl.NavJumpCount), 'no jumps initially');
+
+    { ① 寄存器：选区 → Alt+R,a 写入；清选区 → Alt+R,a 粘贴回 }
+    SelectAll;
+    Press(Ord('r'), [kmAlt]);
+    CheckTrue(Ctl.NavPending = npRegister, 'alt+r arms register in KeyOp');
+    Press(Ord('a'), []);
+    CheckTrue(Ctl.NavPending = npNone, 'register second key clears pending');
+    CheckTrue(Pos('寄存器', Ctl.Ed.NoteText) > 0, 'register store note');
+    Ctl.Ed.Editor.MoveTo(0);
+    Press(Ord('r'), [kmAlt]);
+    Press(Ord('a'), []);
+    CheckEqual('alpha beta'#10'gammaalpha beta'#10'gamma',
+      Ctl.Ed.EditorContent, 'register paste round-trip');
+    Ctl.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckEqual('alpha beta'#10'gamma', Ctl.Ed.EditorContent,
+      'register paste is one undo step');
+
+    { ② 非字母解臂：第二键不被吞，交回正常键路（'1' 应落 buffer） }
+    Ctl.Ed.Editor.MoveTo(0);
+    Press(Ord('r'), [kmAlt]);
+    Press(Ord('1'), []);
+    CheckTrue(Ctl.NavPending = npNone, 'non-letter disarms pending');
+    CheckEqual('1alpha beta'#10'gamma', Ctl.Ed.EditorContent,
+      'disarmed key reaches buffer');
+
+    { ③ mark 置/跳（同文件）：Alt+M,a 置 → 移动 → Alt+G,a 回到标记字节 }
+    Ctl.Ed.Editor.MoveTo(6);
+    Press(Ord('m'), [kmAlt]);
+    Press(Ord('a'), []);
+    Ctl.Ed.Editor.MoveTo(0);
+    Press(Ord('g'), [kmAlt]);
+    Press(Ord('a'), []);
+    CheckEqual(Int64(6), Int64(Ctl.Ed.CaretByte), 'mark jump restores byte');
+    CheckEqual(Int64(2), Int64(Ctl.NavJumpCount),
+      'mark jump records origin + target');
+
+    { ④ Ctrl+O：后退到跳前的位置（同文件 MoveTo，不产 effect） }
+    LEffects[0].Kind := efNone;
+    Press(Ord('o'), [kmCtrl]);
+    CheckEqual(Int64(0), Int64(Ctl.Ed.CaretByte), 'ctrl+o back to origin');
+    CheckTrue(LEffects[0].Kind = efNone, 'same-file back emits no effect');
+    Press(Ord('i'), [kmCtrl]);
+    CheckEqual(Int64(6), Int64(Ctl.Ed.CaretByte), 'ctrl+i forward again');
+
+    { ⑤ 跨文件跳转：经会话 JSON 回灌一条异路径 jumplist，令游标所在项
+      为另一文件；Ctrl+O 后退到它 → 产 efFileOpen + 待恢复字节。 }
+    LJson := Ctl.NavStateJson;
+    CheckTrue(Pos('"v":1', LJson) > 0, 'nav json version');
+    CheckTrue(Pos('alpha beta', LJson) > 0, 'nav json carries register');
+    Ctl.NavStateRestore('{"v":1,"jump":[' +
+      '{"p":"other.pas","b":3},' +
+      '{"p":"n.pas","b":6}],"jc":1}');
+    LEffects[0].Kind := efNone;
+    CheckEqual(Int64(1), Int64(Ctl.KeyOp(
+      KeyCharEvent(Ord('o'), [kmCtrl]).Key, LEffects, LHandled)),
+      'cross-file back returns one effect');
+    CheckTrue(LEffects[0].Kind = efFileOpen, 'cross-file back emits efFileOpen');
+    CheckEqual('other.pas', LEffects[0].Payload, 'cross-file payload path');
+
+    { ⑥ 坏 JSON 回灌 fail-soft：导航态保持（jumplist 仍 2 条） }
+    Ctl.NavStateRestore('{bad');
+    CheckEqual(Int64(2), Int64(Ctl.NavJumpCount),
+      'bad restore leaves nav state');
+  finally
+    Ctl.Free;
+  end;
 end;
 
 { T4.4 — 注释切换纯判据：`editor.doc` 两份函数（行/块）与 core 语言表定界符。 }
@@ -6567,6 +6675,7 @@ begin
   T.Test('lex single source (T3.3)', @TestLexSingleSource);
   T.Test('editor auto pair (E6-A)', @TestFilestateAutoPair);
   T.Test('editor nav state pure (T4.6)', @TestEditorNavStatePure);
+  T.Test('editor nav wired (T4.6)', @TestEditorNavWired);
   T.Test('editor nav key pure (T4.6)', @TestEditorNavKeyPure);
   T.Test('comment toggle pure (T4.4)', @TestCommentTogglePure);
   T.Test('comment toggle language matrix (T4.4)', @TestCommentToggleLanguageMatrix);

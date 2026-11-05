@@ -50,7 +50,9 @@ uses
   code888.tui.editor.find,
   code888.tui.editor,
   code888.tui.editor.options,
-  code888.tui.editor.complete;
+  code888.tui.editor.complete,
+  code888.tui.editor.navstate,
+  code888.tui.editor.navkey;
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;
@@ -231,6 +233,12 @@ type
     FGutW, FDragAnchor: Integer;
     FDragging: Boolean;
     FCopy: TEditorCopyFn;
+    { T4.6 导航态（会话级单例持有，跨文件 Open/Close 存活；纯数据层为
+      `editor.navstate`，键语法为 `editor.navkey`）。FNavigateByte >= 0 时
+      表示本次 Open 成功后要恢复的光标字节（跨文件跳转经 efFileOpen 重入）。 }
+    FNav: TEditorNavState;
+    FNavPending: TEditorNavPending;
+    FNavigateByte: Integer;
     { 单行绘制：行服务 RenderLine（底色铺满 + token 分色 + 选区反色 +
       E3-T8 行装饰）+ gutter + 光标块。R27：AStartByte = 行体绝对起始字节
       （选区投影坐标）；AIsCursorRow 时 ACursorByte = 光标离屏局部字节
@@ -290,6 +298,15 @@ type
     { E5 参数提示（页脚）：caret 在未闭合 '(' 内 → `Name(params) · i/n`；
       无声明/无上下文返回空串（页脚继续走撤销/空闲提示）。 }
     function SignatureHint: string;
+    { T4.6 导航键路：在 `FEd.KeyOp` 之前拦截（Alt+R/M/G 前缀与
+      Ctrl+O/I 在页控层消费；Alt 不产生可打印字符，不与正文输入冲突）。
+      返回 -1 = 未消费（交回正常键路），≥0 = 已消费且为写出的 effect 数。 }
+    function NavKey(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect): Integer;
+    { 目标落点单源：同文件直接 MoveTo（钳到 ByteLen），跨文件发 efFileOpen
+      + 待恢复字节（Open 成功后消费）。mark 跳与 Ctrl+O/I 共用。 }
+    procedure NavGoTo(const APath: string; AByte: Integer;
+      out AEffects: array of TTuiEffect);
   public
     constructor Create(const ATheme: TSessionTheme);
     { P2-165 热切换：装饰/光标/ gutter 等派生样式全部重算（ApplyOptionStyles
@@ -305,6 +322,13 @@ type
       out AFailNote: string): Boolean;
     procedure Close;
     function Active: Boolean;
+    { T4.6 会话持久化：导航态 JSON 出口/回灌入口（会话持有 persist 目录键；
+      纯序列化在 `editor.navstate`，本面只转存，不碰 IO）。 }
+    function NavStateJson: string;
+    procedure NavStateRestore(const AJson: string);
+    { T4.6 门测读口：当前待决态 / jumplist 条数。 }
+    function NavPending: TEditorNavPending;
+    function NavJumpCount: Integer;
     { R882 T0.1：编辑页是否有活动选区（Ctrl+C 退出闸的事实源之一）。
       文件未开/已关时恒 False。 }
     function HasSelection: Boolean;
@@ -427,6 +451,9 @@ begin
   FBlockDirty := True;
   FRowService := TRowRenderService.Create(@RowTokensInto);
   FCompIndex := TCompletionIndex.Create;
+  EditorNavStateInit(FNav);
+  FNavPending := npNone;
+  FNavigateByte := -1;
   FCompIndexRev := -1;
   FSelRuns := nil;
   FViewRows := nil;
@@ -642,6 +669,16 @@ begin
     Exit;
   end;
   FEd.SetWrap(FOpts.Wrap);               { 启动期恒缺省 True = 旧行为 }
+  { T4.6：跨文件跳转重入后恢复目标字节（OpenShape 会把新面 caret 置 0）；
+    钳到新面 ByteLen，避免旧位置超出文件内容。 }
+  if FNavigateByte >= 0 then
+  begin
+    if FNavigateByte > Integer(FEd.Editor.ByteLen) then
+      FNavigateByte := Integer(FEd.Editor.ByteLen);
+    FEd.Editor.MoveTo(FNavigateByte);
+    FNavigateByte := -1;
+  end;
+  FNavPending := npNone;                 { 开面即清待决（避免跨面挂起） }
   FExternalChanged := False;             { 新面即新基线：旧提示不跨面残留 }
   FSaveHint := '';
   CompClose;
@@ -796,6 +833,7 @@ function TEditorPageCtl.KeyOp(const AEv: TKeyEvent;
 var
   LOp: TEditorKeyOp;
   LRevBefore: Int64;
+  LNavEffects: Integer;
 begin
   Result := 0;
   AHandled := False;
@@ -810,6 +848,13 @@ begin
     Exit;                                { 栏开：键全在栏内消化 }
   if BarShortcut(AEv) then
     Exit;
+  { T4.6 导航键路：必须在 FEd.KeyOp 之前（Alt 前缀由页控层消费）。 }
+  LNavEffects := NavKey(AEv, AEffects);
+  if LNavEffects >= 0 then
+  begin
+    Result := LNavEffects;
+    Exit;
+  end;
   { E5 手动补全：Ctrl+Space（终端送 kcChar/Ch=32/kmCtrl）在任意位置开面。 }
   if (AEv.Code = kcChar) and (AEv.Ch = 32) and (kmCtrl in AEv.Modifiers) and
     (not (kmAlt in AEv.Modifiers)) then
@@ -900,6 +945,146 @@ begin
       Close;                             { 干净 ∨ 已 arm：回树页 }
   else
     begin end;                           { ekoConsumed：零 effect（键已落 buffer） }
+  end;
+end;
+
+function TEditorPageCtl.NavStateJson: string;
+begin
+  Result := EditorNavStateToJson(FNav);
+end;
+
+procedure TEditorPageCtl.NavStateRestore(const AJson: string);
+var
+  LNew: TEditorNavState;
+  LErr: string;
+begin
+  if EditorNavStateFromJson(AJson, LNew, LErr) then
+    FNav := LNew;                      { 坏输入 fail-soft：原态不动 }
+end;
+
+function TEditorPageCtl.NavPending: TEditorNavPending;
+begin
+  Result := FNavPending;
+end;
+
+function TEditorPageCtl.NavJumpCount: Integer;
+begin
+  Result := EditorNavJumpCount(FNav);
+end;
+
+procedure TEditorPageCtl.NavGoTo(const APath: string; AByte: Integer;
+  out AEffects: array of TTuiEffect);
+var
+  LClamped: Integer;
+begin
+  if APath = FEd.PathText then
+  begin
+    LClamped := AByte;
+    if LClamped > Integer(FEd.Editor.ByteLen) then
+      LClamped := Integer(FEd.Editor.ByteLen);
+    if LClamped < 0 then
+      LClamped := 0;
+    FEd.Editor.MoveTo(LClamped);
+    Exit;
+  end;
+  { 跨文件：efFileOpen 重入（loop 经窄口读回 → EditorOpen → Open）。
+    FNavigateByte 由 Open 成功后消费，恢复目标字节。 }
+  FNavigateByte := AByte;
+  if System.Length(AEffects) > 0 then
+  begin
+    AEffects[0].Kind := efFileOpen;
+    AEffects[0].Payload := APath;
+  end;
+end;
+
+function TEditorPageCtl.NavKey(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect): Integer;
+var
+  LR: TEditorNavKeyResult;
+  LPath: string;
+  LByte, LStart, LEnd: Integer;
+  LText: string;
+begin
+  Result := 0;                         { 默认：已消费、零 effect }
+  LR := EditorNavKey(AEv, FNavPending);
+  FNavPending := LR.Pending;
+  case LR.Action of
+    naNone:
+      { 非字母解臂：本键不吞，交回正常键路（含被解臂的那个键本身） }
+      Result := -1;
+    naPendingCancel:
+      ;                                { Esc 取消：吞键，不改 buffer }
+    naArmRegister, naArmMarkSet, naArmMarkJump:
+      FEd.SetNote(EditorNavPendingNote(FNavPending));
+    naJumpBack:
+    begin
+      if EditorNavJumpBack(FNav, LPath, LByte) then
+      begin
+        NavGoTo(LPath, LByte, AEffects);
+        if LPath <> FEd.PathText then
+          Result := 1;
+      end
+      else
+        FEd.SetNote('无更早跳转位置');
+    end;
+    naJumpForward:
+    begin
+      if EditorNavJumpForward(FNav, LPath, LByte) then
+      begin
+        NavGoTo(LPath, LByte, AEffects);
+        if LPath <> FEd.PathText then
+          Result := 1;
+      end
+      else
+        FEd.SetNote('无更新跳转位置');
+    end;
+    naRegister:
+    begin
+      { 有选区 = 写入命名寄存器；无选区 = 粘贴该寄存器（单撤销步）。
+        两者都不改缺省剪贴板，寄存器是独立会话态。 }
+      FEd.Editor.SelectionSpan(LStart, LEnd);
+      if LEnd > LStart then
+      begin
+        LText := FEd.Editor.TextSlice(LStart, LEnd - LStart);
+        EditorNavRegPut(FNav, LR.Slot, LText);
+        FEd.SetNote('寄存器 ' + UpCase(LR.Slot) + ' ← ' +
+          IntToStr(System.Length(LText)) + ' 字节');
+      end
+      else
+      begin
+        LText := EditorNavRegGet(FNav, LR.Slot);
+        if LText = '' then
+          FEd.SetNote('寄存器 ' + UpCase(LR.Slot) + ' 为空')
+        else
+        begin
+          PasteText(LText);
+          FEd.SetNote('寄存器 ' + UpCase(LR.Slot) + ' → ' +
+            IntToStr(System.Length(LText)) + ' 字节');
+        end;
+      end;
+    end;
+    naMarkSet:
+    begin
+      if EditorNavMarkPut(FNav, LR.Slot, FEd.PathText, FEd.CaretByte) then
+        FEd.SetNote('mark ' + LR.Slot + ' 已置')
+      else
+        FEd.SetNote('mark ' + LR.Slot + ' 置失败');
+    end;
+    naMarkJump:
+    begin
+      if EditorNavMarkGet(FNav, LR.Slot, LPath, LByte) then
+      begin
+        { 跳前把「当前位置」与「目标位置」依次入 jumplist，使 Ctrl+O
+          能回到原点、Ctrl+I 再前进（浏览器/Vim 同形）。 }
+        EditorNavJumpPush(FNav, FEd.PathText, FEd.CaretByte);
+        EditorNavJumpPush(FNav, LPath, LByte);
+        NavGoTo(LPath, LByte, AEffects);
+        if LPath <> FEd.PathText then
+          Result := 1;
+      end
+      else
+        FEd.SetNote('mark ' + LR.Slot + ' 未置');
+    end;
   end;
 end;
 

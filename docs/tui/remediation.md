@@ -1742,6 +1742,51 @@ end;
 - **兼容/迁移**：默认键位不变；新配置可选。
 - **完成标准**：面板/帮助/自定义三件可用。
 
+> **T4.6 落地（2026-11-06，R923 纯层 + R924 接线）**：三件能力全绿，持久化到会话。
+>
+> ① **纯数据层**（`code888.tui.editor.navstate`，零 FPC RTL）：`TEditorNavPos`
+> （`Path` + `Byte` 单一坐标）、`TEditorNavState`（26 寄存器 / 26 mark /
+> 64 槽 jumplist 环形游标）；`EditorNavRegPut/Get`（65536B 截断）、
+> `EditorNavMarkPut/Get/Clear`、`EditorNavJumpPush`（尾部去重 + 新分支截断
+> 前进史 + 满环覆盖最旧）、`EditorNavJumpBack/Forward`（O(1)）、
+> `EditorNavStateToJson/FromJson`（`v:1` + `reg`/`marks`/`jump`/`jc`，
+> 坏 JSON/根非对象/坏版本/超帽 fail-soft 具名，缺字段兼容）。
+> ② **纯键层**（`code888.tui.editor.navkey`）：`TEditorNavPending` 一拍态 +
+> `EditorNavKey` 打表。**键表裁决（本卡最关键）**：首轮照搬 Vim 的
+> `"`/`'`/`m` 可打印前缀，实测把 1MiB typing 探针打红（`typed=102`：
+> 正文 `m` 后的 `n` 被吞成 mark 槽）——无模态编辑器不能让普通字母变命令。
+> 改为 **Alt+R/M/G + 字母**（Alt 不产生可打印字符，不与正文/Ctrl+F/H/G
+> 栏快捷键/Ctrl+O/I 会话位冲突）；第二键字母、大写归一、Esc 取消、
+> 非字母解臂且不吞（交回正常键路）。
+> ③ **接线**（`tui.session.editor.TEditorPageCtl`，会话级单例）：持 `FNav`
+> + `FNavPending` + `FNavigateByte`；`KeyOp` 在 `FEd.KeyOp` 前调 `NavKey`
+> （返回 -1=未消费 / ≥0=已消费且 effect 数）；寄存器有选区写、无选区粘贴
+> （`PasteText` 单撤销步）；mark 置/跳（跳前把原点+目标依次入 jumplist）；
+> `NavGoTo` 单源处理同文件 `MoveTo`（钳 ByteLen）与跨文件 `efFileOpen` +
+> 待恢复字节（`Open` 成功后消费）；只读 fail-closed 经 `EditRange` 总闸。
+> ④ **持久化**（会话桶独立 `editor-nav.json`，不扩 fold 协议、不互踩）：
+> `runtimeport.cells.NavCacheLoad/Save`（原子读/写 + 1MiB 帽 + fail-soft）；
+> `INavPort`（新窄口，与 `IFoldPort` 同桥实现，loop 由 `IFoldPort` QI 取得，
+> 缺席 fail-soft）；`TRuntimeBridge` 绑定时经 `TBoundSet.NavJson` 读一次、
+> `LoadNavStateJson/SaveNavStateJson` 锁内取/锁外写（同 `SaveUiFoldState`
+> 世代守卫）；`TuiSession.EditorNavJson/RestoreEditorNav` 转存到页控；
+> `TLoopFoldSync.Sync` 追加 nav JSON 指纹 diff（命中零写、变化才原子落盘、
+> 失败不推进指纹下拍重试），`Restore` 换绑时回灌。
+>
+> 证据：`test_editor` **91/91**（纯层两组 + 真装配一组：寄存器读写/粘贴/
+> 单撤销、非字母解臂、mark 置跳、Ctrl+O/I 同文件、跨文件 `efFileOpen` +
+> 字节恢复、会话 JSON 出口与坏串 fail-soft）；`test_loop` **131/131**
+> （`editor nav persist bridge`：真桥落盘 → 重启 ResumeSession → 解析还原；
+> `editor nav persist fail-soft`：缺文件/坏串/超帽；`loop services nav sync`：
+> 换绑回灌 + 指纹零写/写一/第二拍零写/再换绑回灌）。
+> `make test-tui` 33 二进制全绿；`check-editor-1m` **12/12 PASS**
+> （open 7125/7783、type 398/456、scroll 354/415、wrap 7164/7707）——
+> 首轮 Vim 前缀曾令 `type` 红（`typed=102`），改 Alt 后复绿（负控即产品门本身）；
+> `check-modules` enforce PASS（edges=2957 全登记）、`check-duplication`/
+> `docs-check`（ttest_entries=3515）/`check-editor-structure`/
+> `check-codelink-anchors` PASS。零 core 反哺（core `text.marks` 无序列化，
+> app 侧 `(path,byte)` 会话态自持）。
+>
 #### T4.6 寄存器、mark、jumplist（2d）
 
 - **问题**：无命名寄存器、mark、跳转历史；大文件导航弱。

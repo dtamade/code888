@@ -27,6 +27,7 @@ uses
   code888.runtime.jobs,
   code888.workspace.permission,
   code888.tui.foldpersist,
+  code888.tui.editor.navstate,
   code888.tui.port,
   code888.tui.runtimeport,
   code888.tui.runtimeport.cells,
@@ -1717,6 +1718,91 @@ begin
   end;
 end;
 
+
+{ T4.6 编辑器导航态持久化（真桥 + tmp home）：SaveNavStateJson 落盘
+  editor-nav.json（与 ui.json 同会话目录）→ 重启桥 ResumeSession 同会话
+  → LoadNavStateJson 还原 → editor.navstate 解析出的寄存器/mark 全等。
+  与 fold 各用独立文件、互不覆盖。 }
+procedure TestEditorNavPersist;
+var
+  Br1, Br2: TRuntimeBridge;
+  Snap: TSessionSnapshot;
+  SessId, LPath, LText, LJson, LJson2, LErr: string;
+  S: TEditorNavState;
+  LPathOut: string;
+  LByte: Integer;
+begin
+  EditorNavStateInit(S);
+  EditorNavRegPut(S, 'a', 'hello nav');
+  EditorNavMarkPut(S, 'm', 'a.pas', 42);
+  EditorNavJumpPush(S, 'a.pas', 1);
+  EditorNavJumpPush(S, 'b.pas', 9);
+  LJson := EditorNavStateToJson(S);
+
+  Br1 := TRuntimeBridge.Create(GHome, '/ws/navpersist');
+  try
+    Br1.RunRequest('nav persist');
+    WaitIdle(Br1, Snap);
+    SessId := Snap.Id;
+    CheckTrue(SessId <> '', 'session id assigned');
+    CheckTrue(Br1.SaveNavStateJson(LJson), 'nav json save ok');
+  finally
+    Br1.Free;
+  end;
+
+  { 落盘内容断言：editor-nav.json 独立文件，ui.json 不受影响 }
+  LPath := PathJoin2(
+    SessionPersistPath(GHome, EncodeWorkspaceKey('/ws/navpersist'), SessId),
+    'editor-nav.json');
+  CheckTrue(Exists(LPath), 'editor-nav.json written to session dir');
+  LText := ReadFileText(LPath);
+  CheckTrue(Pos('hello nav', LText) > 0, 'editor-nav.json carries register');
+  CheckTrue(Pos('a.pas', LText) > 0, 'editor-nav.json carries mark path');
+
+  { 重启桥 → 恢复同会话 → LoadNavStateJson 还原 }
+  Br2 := TRuntimeBridge.Create(GHome, '/ws/navpersist');
+  try
+    Br2.ResumeSession(SessId);
+    CheckTrue(Br2.PollSnapshot(Snap), 'resumed snapshot present');
+    LJson2 := Br2.LoadNavStateJson;
+    CheckTrue(LJson2 <> '', 'nav json loaded');
+    CheckTrue(EditorNavStateFromJson(LJson2, S, LErr),
+      'loaded nav json parses');
+    CheckEqual('hello nav', EditorNavRegGet(S, 'a'), 'register restored');
+    CheckTrue(EditorNavMarkGet(S, 'm', LPathOut, LByte) and (LByte = 42),
+      'mark restored');
+    CheckEqual(Int64(2), Int64(EditorNavJumpCount(S)), 'jumplist restored');
+  finally
+    Br2.Free;
+  end;
+end;
+
+{ T4.6 编辑器导航态持久化 fail-soft（纯磁盘缝直测）：
+  不存在文件 → ''；坏 editor-nav.json 原样回串（判坏在 navstate 解析器，
+  不在此层伪装空）；超帽 Save 静默拒写返回 False；正常写入可读回。 }
+procedure TestEditorNavPersistFailSoft;
+var
+  LDir, LPath, LBig, LBack: string;
+begin
+  LDir := SessionPersistPath(GHome, 'navfail-direct', 'sess');
+  MkdirAll(LDir, PermDirDefault);
+  LPath := PathJoin2(LDir, 'editor-nav.json');
+  CheckEqual('', NavCacheLoad(GHome, 'navfail-direct', 'absent'),
+    'missing file loads empty');
+  WriteAtomic(LPath, StringToBytes('{broken'));
+  LBack := NavCacheLoad(GHome, 'navfail-direct', 'sess');
+  CheckTrue(LBack = '{broken', 'bad json returned verbatim for parser to reject');
+  { 超帽写入：>1MiB 拒（NavCacheSave 字节帽，不落盘不崩） }
+  System.SetLength(LBig, CODE888_FOLD_MAX_BYTES + 1);
+  FillChar(LBig[1], System.Length(LBig), Ord('x'));
+  CheckFalse(NavCacheSave(GHome, 'navfail-direct', 'sess', LBig),
+    'oversize nav json refused');
+  CheckTrue(NavCacheSave(GHome, 'navfail-direct', 'sess', '{"v":1}'),
+    'small nav json saved');
+  CheckEqual('{"v":1}', NavCacheLoad(GHome, 'navfail-direct', 'sess'),
+    'small nav json loads back');
+end;
+
 { S41 折叠持久化 fail-soft：手写坏 ui.json → 恢复空不崩；写回正常折叠
   后 /new 换绑 → 新会话折叠缓存归零（跨会话隔离） }
 procedure TestFoldPersistFailSoft;
@@ -2190,6 +2276,22 @@ type
     function _Release: LongInt; cdecl;
   end;
 
+  { T4.6：IFoldPort + INavPort 同体桩（真桥即此形；loop.services.Sync
+    从 IFoldPort QI 出 INavPort）。导航 JSON 指纹 diff 与回灌全可断言。 }
+  TTestNavPort = class(TInterfacedObject, IFoldPort, INavPort)
+  public
+    NavJson: string;
+    NavSaveJson: string;
+    NavSaveCalls: Integer;
+    NavLoadCalls: Integer;
+    function TakeFoldIds: TuiFoldIdArray;
+    function SaveUiFoldState(const AIds: array of string): Boolean;
+    function LoadNavStateJson: string;
+    function SaveNavStateJson(const AJson: string): Boolean;
+    function _AddRef: LongInt; cdecl;
+    function _Release: LongInt; cdecl;
+  end;
+
   TTestSnapPort = class(TInterfacedObject, ISnapshotPort)
   public
     HasSnap: Boolean;
@@ -2302,6 +2404,40 @@ begin
   for I := 0 to System.Length(AIds) - 1 do
     SavedIds[I] := AIds[I];
 end;
+
+function TTestNavPort._AddRef: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestNavPort._Release: LongInt; cdecl;
+begin
+  Result := -1;
+end;
+
+function TTestNavPort.TakeFoldIds: TuiFoldIdArray;
+begin
+  Result := nil;
+end;
+
+function TTestNavPort.SaveUiFoldState(const AIds: array of string): Boolean;
+begin
+  Result := True;
+end;
+
+function TTestNavPort.LoadNavStateJson: string;
+begin
+  Inc(NavLoadCalls);
+  Result := NavJson;
+end;
+
+function TTestNavPort.SaveNavStateJson(const AJson: string): Boolean;
+begin
+  NavSaveJson := AJson;
+  Inc(NavSaveCalls);
+  Result := True;
+end;
+
 
 { P2-167：折叠告警窄口测试替身（同一实现兼 IFoldPort + IFoldWarnPort，
   loop 从折叠口 QI 取告警口——生产桥同体形态）。Notes 逐拍消费。 }
@@ -3567,6 +3703,55 @@ begin
 end;
 
 { D-T1 退出双保险：写侧恒抛下 Destroy 不逃逸；坏文件缓存空恢复；efQuit 走通 }
+{ T4.6 loop.services 导航态 Sync：换绑回灌 + JSON 指纹 diff 零写/变化写一。 }
+procedure TestLoopServicesNavSync;
+var
+  Sess: TuiSession;
+  Fold: TLoopFoldSync;
+  Port: TTestNavPort;
+  FoldIf: IFoldPort;
+  Snap: TSessionSnapshot;
+  LJson: string;
+begin
+  Sess := MakeLoopSession;
+  Fold := TLoopFoldSync.Create;
+  Port := TTestNavPort.Create;
+  CheckTrue(Port.GetInterface(IFoldPort, FoldIf), 'combined port fold QI');
+  try
+    FillLoopSnapWithMsg(Snap, 'nav-s1');
+    Sess.SetSnapshot(Snap);
+    { 预置盘形导航 JSON（寄存器 a = 'seed'） }
+    Port.NavJson := '{"v":1,"reg":{"a":"seed"}}';
+    Fold.Restore(Sess, FoldIf, '/home/u', '/ws/nav', Snap);
+    CheckEqual(Int64(1), Int64(Port.NavLoadCalls), 'restore loads nav once');
+    CheckEqual(Int64(0), Int64(Port.NavSaveCalls), 'restore no nav write');
+    { 首拍 Sync：回灌后的规范 JSON == 指纹 → 零写 }
+    Fold.Sync(Sess, FoldIf);
+    CheckEqual(Int64(0), Int64(Port.NavSaveCalls), 'in-sync nav zero write');
+    { 改导航态：会话出口 JSON 变化 → Sync 落盘一次 }
+    Sess.RestoreEditorNav('{"v":1,"reg":{"b":"changed"}}');
+    Fold.Sync(Sess, FoldIf);
+    CheckEqual(Int64(1), Int64(Port.NavSaveCalls), 'nav diff writes once');
+    LJson := Port.NavSaveJson;
+    CheckTrue(Pos('changed', LJson) > 0, 'saved json carries new state');
+    Fold.Sync(Sess, FoldIf);
+    CheckEqual(Int64(1), Int64(Port.NavSaveCalls), 'second sync no write');
+    { 再换绑：重新回灌盘形（此时盘上是上次写的新 JSON） }
+    Port.NavJson := LJson;
+    FillLoopSnapWithMsg(Snap, 'nav-s2');
+    Sess.SetSnapshot(Snap);
+    Fold.Restore(Sess, FoldIf, '/home/u', '/ws/nav', Snap);
+    CheckTrue(Pos('changed', Sess.EditorNavJson) > 0,
+      'nav state restored on rebind');
+  finally
+    Snap := Default(TSessionSnapshot);
+    FoldIf := nil;
+    Port.Free;
+    Fold.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestLoopDestroyQuitFailSoft;
 var
   Sess: TuiSession;
@@ -6216,6 +6401,8 @@ begin
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);
   T.Test('fold persist bridge (S41)', @TestFoldPersist);
+  T.Test('editor nav persist bridge (T4.6)', @TestEditorNavPersist);
+  T.Test('editor nav persist fail-soft (T4.6)', @TestEditorNavPersistFailSoft);
   T.Test('fold persist fail-soft (S41)', @TestFoldPersistFailSoft);
   T.Test('P2-167 fold warn bridge edge', @TestFoldWarnBridgeEdge);
   T.Test('profile override all-chain (M7xD19 knife-8)', @TestProfileOverride);
@@ -6224,6 +6411,7 @@ begin
   T.Test('confirm cancel denies (B3a)', @TestConfirmCancelDenies);
   T.Test('fake confirm port (B3a)', @TestFakeConfirm);
   T.Test('loop services fold sync (t13a S41)', @TestLoopServicesFoldSync);
+  T.Test('loop services nav sync (T4.6)', @TestLoopServicesNavSync);
   T.Test('loop services fold sync rebind rejects (D-T1)', @TestLoopServicesFoldSyncRebindReject);
   T.Test('loop destroy+quit fail-soft (D-T1)', @TestLoopDestroyQuitFailSoft);
   T.Test('loop synctree self-heal (S45b)', @TestLoopSyncTreeSelfHeal);

@@ -14268,3 +14268,22 @@
   - `check-modules` enforce PASS（edges=2955 registered=2955 unregistered=0 expired=0 dead=0）、`check-duplication` PASS。
 - 结论：导航态与键语法纯层闭环，零 RTL、零 core 反哺（T2.3 `text.marks` 无序列化，故 app 侧 `(path,byte)` 方案）。
 - 下一步：R924 接线——`TEditorPageCtl` 持 `TEditorNavState` + 一拍 `FNavPending`，`KeyOp` 在 `FEd.KeyOp` 前拦截，跨文件跳转经 `efFileOpen` + `FPendingRestoreByte`，持久化接 `runtimeport.cells` 的 `ui.json` 同族缝。
+
+## R924 — T4.6 导航态接线与会话持久化（2026-11-06）
+
+- 时间：开始 2026-11-05 23:20；结束 2026-11-06 01:10（CST）。
+- 目标：把 R923 纯层接到真编辑页键路 + 跨文件跳转 + 会话持久化；修 modeless 键表回归。
+- 改动：
+  - **页控接线**（`tui.session.editor.TEditorPageCtl`，会话级单例）：新增 `FNav: TEditorNavState` + `FNavPending` + `FNavigateByte`；`NavKey`（在 `FEd.KeyOp` 前拦截，返回 -1=未消费 / ≥0=已消费且 effect 数）、`NavGoTo`（同文件 `Editor.MoveTo` 钳 ByteLen / 跨文件 `efFileOpen` + 待恢复字节）、`NavStateJson`/`NavStateRestore`/`NavPending`/`NavJumpCount`；`Open` 成功后消费 `FNavigateByte` 恢复 caret；寄存器读写/粘贴、mark 置跳（跳前原点+目标入 jumplist）、Ctrl+O/I 前后跳。
+  - **modeless 键表裁决（关键回归修复）**：R923 的 Vim 式 `"`/`'`/`m` 可打印前缀在 1MiB typing 探针里把正文 `m` 后的 `n` 吞成 mark 槽（`check-editor-1m` `type` 腿红 `typed=102`）。`tui.editor.navkey` 改为 **Alt+R/M/G + 字母** + `Ctrl+O/I`（Alt 不产生可打印字符，不与正文/Ctrl+F/H/G/Ctrl+O/I 冲突）；普通 `m`/`"`/`'` 保持原样输入。改后 12/12 复绿。
+  - **持久化通道**（会话桶独立 `editor-nav.json`，不扩 fold 协议）：`runtimeport.cells.NavCacheLoad/Save`（原子读/写 + 1MiB 帽 + fail-soft）；新窄口 `INavPort`（`port.pas`，与 `IFoldPort` 同桥）；`TRuntimeBridge` 加 `INavPort` 实现 + `TBoundSet.NavJson`（`BridgeBuildBoundSet` 读一次、两处 PublishBound 回填）+ `LoadNavStateJson/SaveNavStateJson`（锁内取/锁外写/世代守卫）；`TuiSession.EditorNavJson/RestoreEditorNav` 转存；`TLoopFoldSync` 加 `FNavSyncedJson` + `Restore` 换绑回灌 + `Sync` nav JSON 指纹 diff（从 `IFoldPort` QI 得 `INavPort`，缺席 fail-soft，命中零写/变化写一/失败重试）。
+  - **测试桩**：`tuitest.fakeport` 加 `INavPort`（`FakeNavJson`/`NavSaveJson`/`NavSaveCalls`）；`test_loop` 加 `TTestNavPort`（IFoldPort+INavPort 同体桩，模拟真桥）。
+  - 文档：`docs/tui/CONTRACT.md` 键表两行 + 新 §64；`docs/tui/remediation.md` T4.6 落地块；`docs/plans/ROADMAP.md` 状态；`docs/plans/tui-allowlist.md` R924 消费注记；`docs/testing.md` 计数 3515；`scripts/module-allowlist.txt` regen（edges=2957）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **91/91**（`editor nav wired (T4.6)`：寄存器选区写/无选区粘贴/单撤销、非字母解臂交回 buffer、mark 置跳、Ctrl+O/I 同文件、跨文件 `efFileOpen` + 字节恢复、会话 JSON 出口、坏串 fail-soft；纯层两组保持）。
+  - `test_loop` **131/131**（3 次隔离复跑；`editor nav persist bridge`：真桥落盘 → 重启 ResumeSession → `navstate` 解析还原寄存器/mark/jump 全等；`editor nav persist fail-soft`：缺文件/坏串原样回/超帽拒写/正常读写；`loop services nav sync`：换绑回灌 + 指纹零写/写一/第二拍零写/再换绑回灌）。
+  - **负控（产品门本身）**：Vim 式前缀令 `check-editor-1m type` 红（`typed=102`），改 Alt 后 **12/12 PASS**（type 398/456、open 7125/7783、scroll 354/415、wrap 7164/7707）。
+  - `make test-tui` **33 二进制全绿**；`check-core` capabilities 175 missing 0；`check-modules` enforce PASS（edges=2957 registered=2957）；`check-duplication`/`docs-check`/`check-editor-structure`/`check-codelink-anchors` PASS（`gen-test-count` 3515）。
+  - `test_loop` T-23 计时腿在共享负载下偶发假红（既有 flake，10ms 硬界），隔离复跑 3×131/0/0 全绿，未改门限。
+- 结论：T4.6 三件能力（寄存器/mark/jumplist）跨文件可用 + 会话持久化闭环；modeless 键表不夺普通输入，1MiB 产品门无回归。零 core 反哺。
+- 下一步：T4.7 编码支持。
