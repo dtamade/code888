@@ -9942,6 +9942,37 @@ begin
   end;
 end;
 
+{ R917：counts 与 findings 数组必须同源。CLI 追加 tool_ledger 结论与内部
+  Check* 都走 IntegrityAddFinding；曾出现 counts.warnings=1 但 findings
+  零 warn 的自相矛盾（plain 有手写行、json 无对应 finding）。 }
+procedure TestIntegrityFindingCountsSingleSource;
+var
+  R: TIntegrityReport;
+  I, W, E, Inf: Integer;
+begin
+  R := Default(TIntegrityReport);
+  IntegrityAddFinding(R, isvInfo, 'events', 'replay_ok', 'ok');
+  IntegrityAddFinding(R, isvWarn, 'toolledger', 'unresolved_call',
+    'call=call_1 (side-effect state UNDECIDED)');
+  IntegrityAddFinding(R, isvError, 'events', 'bad_line', 'line 3');
+  IntegrityAddFinding(R, isvWarn, 'meta', 'event_count', 'drift');
+  W := 0;
+  E := 0;
+  Inf := 0;
+  for I := 0 to High(R.Findings) do
+    case R.Findings[I].Severity of
+      isvInfo: Inc(Inf);
+      isvWarn: Inc(W);
+      isvError: Inc(E);
+    end;
+  CheckEqual(Int64(Length(R.Findings)), Int64(4), 'four findings');
+  CheckEqual(Int64(R.InfoCount), Int64(Inf), 'InfoCount = info findings');
+  CheckEqual(Int64(R.WarnCount), Int64(W), 'WarnCount = warn findings');
+  CheckEqual(Int64(R.ErrorCount), Int64(E), 'ErrorCount = error findings');
+  CheckTrue(R.ErrorCount + R.WarnCount + R.InfoCount = Length(R.Findings),
+    'counts sum equals findings length');
+end;
+
 procedure TestFlightRecAbsentHonest;
 var
   Dir, Reason, Detail: string;
@@ -9971,6 +10002,7 @@ begin
   T.Test('R910 session integrity check', @TestSessionIntegrityCheck);
   T.Test('R912 session verify is read-only', @TestSessionIntegrityReadOnly);
   T.Test('R913 session integrity repair', @TestSessionIntegrityRepair);
+  T.Test('R917 integrity finding counts single-source', @TestIntegrityFindingCountsSingleSource);
   T.Test('T-11 line iter vs ReadFileLines oracle', @TestT11LineIterOracle);
   T.Test('T-11 fold live vs reload equivalence', @TestT11FoldEquivalenceLiveVsReload);
   T.Test('T-11 fold window beyond msg cap', @TestT11FoldWindowBeyondMsgCap);

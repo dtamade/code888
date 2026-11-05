@@ -1778,27 +1778,38 @@ begin
   BadJournal := (J.BadJson > 0) or (J.BadHash > 0) or
     (J.BadVersion > 0) or (J.BadSeq > 0);
   if BadJournal then
-  begin
-    Inc(R.ErrorCount);
-    R.Ok := False;
-  end;
+    IntegrityAddFinding(R, isvError, 'journal', 'damaged',
+      'damaged rows must not be silently skipped');
   { R914 第六面：CLI 层直接问 runtime.tooljournal（依赖朝内合规），
-    in-flight = 未决（warn，人工对账），damage = 台账不可信（error）。 }
+    in-flight = 未决（warn，人工对账），damage = 台账不可信（error）。
+    R917：所有结论一律经 IntegrityAddFinding 追加，counts 与 findings
+    数组同源；plain 的 findings 循环会打印它们，不再手写重复行。 }
   ToolLedgerAudit(SessId, Dir, TL);
   LedgerBad := TL.BadJson + TL.BadHash + TL.BadVersion + TL.BadSeq +
     TL.OrphanCommit + TL.Duplicate;
   LedgerDamage := LedgerBad;
   if TL.InFlight > 0 then
   begin
-    { R914：in-flight 是「未决」，必须进报告计数（warn），交人工对账；
-      不是数据损坏，不改 Ok/退出码，但绝不能被静默吞掉。 }
-    Inc(R.WarnCount, TL.InFlight);
+    { R917：逐条进 findings（json 也带 call/tool/params_hash），不再只有
+      plain 手写行。WarnCount 由逐条数自然等于 TL.InFlight。 }
+    ToolLedgerInFlight(SessId, Dir, TLE);
+    for I := 0 to High(TLE) do
+      IntegrityAddFinding(R, isvWarn, 'toolledger', 'unresolved_call',
+        'call=' + TLE[I].CallId + ' tool=' + TLE[I].Tool +
+        ' params_hash=' + TLE[I].ParamsHash +
+        ' (side-effect state UNDECIDED; reconcile manually)');
   end;
+  if TL.Superseded > 0 then
+    IntegrityAddFinding(R, isvInfo, 'toolledger', 'superseded',
+      IntToStr(TL.Superseded) +
+      ' prior intent(s) replaced by explicit session recover --retry; ' +
+      'side-effect state is still UNKNOWN (not reported as committed)');
   if LedgerBad > 0 then
-  begin
-    Inc(R.ErrorCount);
-    R.Ok := False;
-  end;
+    IntegrityAddFinding(R, isvError, 'toolledger', 'damaged',
+      'ledger has ' + IntToStr(LedgerBad) +
+      ' bad/orphan/duplicate row(s); intent-commit evidence is not trustworthy');
+  { R917：Ok 与 ErrorCount 单源重算，杜绝手工 Inc 与 findings 漂移。 }
+  R.Ok := R.ErrorCount = 0;
   if Fmt = 'json' then
     WriteLn(IntegrityReportJson(R, J, TL))
   else
@@ -1817,30 +1828,11 @@ begin
         ' unfinished=', J.Unfinished)
     else
       WriteLn('info journal absent');
-    if BadJournal then
-      WriteLn('error journal integrity: damaged lines must not be silently skipped');
     if TL.Exists then
-    begin
       WriteLn('info tool_ledger intents=', TL.IntentCount,
         ' commits=', TL.CommitCount, ' committed=', TL.Committed,
         ' in_flight=', TL.InFlight, ' superseded=', TL.Superseded,
-        ' damage=', LedgerDamage);
-      if TL.Superseded > 0 then
-        WriteLn('info tool_ledger superseded: ', TL.Superseded,
-          ' prior intent(s) replaced by explicit session recover --retry; ',
-          'side-effect state is still UNKNOWN (not reported as committed)');
-      if TL.InFlight > 0 then
-      begin
-        ToolLedgerInFlight(SessId, Dir, TLE);
-        for I := 0 to High(TLE) do
-          WriteLn('warn tool_ledger unresolved_call call=', TLE[I].CallId,
-            ' tool=', TLE[I].Tool, ' params_hash=', TLE[I].ParamsHash,
-            ' (side-effect state UNDECIDED; reconcile manually)');
-      end;
-      if LedgerBad > 0 then
-        WriteLn('error tool_ledger integrity: bad/orphan/duplicate rows; ',
-          'intent-commit evidence is not trustworthy');
-    end
+        ' damage=', LedgerDamage)
     else
       WriteLn('info tool_ledger absent (R914 前的会话或无工具调用)');
   end;

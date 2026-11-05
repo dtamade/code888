@@ -79,6 +79,11 @@ function SessionIntegrityRepair(const APersistDir: string; AApply: Boolean;
   out AActions: TIntegrityRepairActionArray; out AErr: string): Boolean;
 
 function IntegritySeverityToStr(const S: TIntegritySeverity): string;
+{ R917：CLI 追加 tool_ledger 结论用。计数（Error/Warn/InfoCount）与
+  Findings 数组必须由同一处驱动，否则 json 会出现 counts.warnings=1 但
+  findings 零 warn 的自相矛盾（plain 有行、json 无对应 finding）。 }
+procedure IntegrityAddFinding(var R: TIntegrityReport;
+  const S: TIntegritySeverity; const AFace, ACode, ADetail: string);
 
 implementation
 
@@ -100,8 +105,11 @@ begin
   end;
 end;
 
-procedure AddFinding(var R: TIntegrityReport; const S: TIntegritySeverity;
-  const AFace, ACode, ADetail: string);
+{ R917：公开单源。计数（Error/Warn/InfoCount）与 Findings 数组由同一处
+  驱动，CLI 追加 tool_ledger 结论也走这里，避免 json 出现 counts 与
+  findings 自相矛盾。 }
+procedure IntegrityAddFinding(var R: TIntegrityReport;
+  const S: TIntegritySeverity; const AFace, ACode, ADetail: string);
 var
   N: Integer;
 begin
@@ -125,10 +133,10 @@ begin
   EventsP := PathJoin2(APersistDir, 'events.jsonl');
   MetaP := PathJoin2(APersistDir, 'meta.json');
   if not FileExists(EventsP) then
-    AddFinding(R, isvError, 'events', 'missing',
+    IntegrityAddFinding(R, isvError, 'events', 'missing',
       'events.jsonl absent; session has no authoritative source');
   if not FileExists(MetaP) then
-    AddFinding(R, isvWarn, 'meta', 'missing',
+    IntegrityAddFinding(R, isvWarn, 'meta', 'missing',
       'meta.json absent; rebuildable cache (counts fall back to events)');
 end;
 
@@ -151,7 +159,7 @@ begin
   except
     on Ex: TObject do
     begin
-      AddFinding(R, isvError, 'events', 'read_failed',
+      IntegrityAddFinding(R, isvError, 'events', 'read_failed',
         'events.jsonl read failed: ' + Ex.ClassName);
       Exit;
     end;
@@ -170,13 +178,13 @@ begin
       if (I = LastNonBlank) and IsTornTailLine(Lines[I]) then
       begin
         Inc(R.TornTailLines);
-        AddFinding(R, isvWarn, 'events', 'torn_tail',
+        IntegrityAddFinding(R, isvWarn, 'events', 'torn_tail',
           'line ' + IntToStr(I + 1) + ': truncated tail (production load heals)');
       end
       else
       begin
         Inc(R.BadEventLines);
-        AddFinding(R, isvError, 'events', 'bad_line',
+        IntegrityAddFinding(R, isvError, 'events', 'bad_line',
           'line ' + IntToStr(I + 1) + ': ' + Err);
       end;
     end;
@@ -196,18 +204,18 @@ var
   begin
     if not MetaOk then
     begin
-      AddFinding(R, isvWarn, 'meta', 'unreadable',
+      IntegrityAddFinding(R, isvWarn, 'meta', 'unreadable',
         'meta.json unreadable: ' + Err);
       Exit;
     end;
     if R.Events >= 0 then
     begin
       if M.EventCount <> R.Events then
-        AddFinding(R, isvWarn, 'meta', 'event_count',
+        IntegrityAddFinding(R, isvWarn, 'meta', 'event_count',
           'meta.event_count=' + IntToStr(M.EventCount) +
           ' vs replayed=' + IntToStr(R.Events));
       if M.MessageCount <> R.Messages then
-        AddFinding(R, isvWarn, 'meta', 'message_count',
+        IntegrityAddFinding(R, isvWarn, 'meta', 'message_count',
           'meta.message_count=' + IntToStr(M.MessageCount) +
           ' vs replayed=' + IntToStr(R.Messages));
     end;
@@ -229,7 +237,7 @@ begin
   except
     on E: TObject do
     begin
-      AddFinding(R, isvError, 'events', 'load_failed',
+      IntegrityAddFinding(R, isvError, 'events', 'load_failed',
         'LoadSession rejected the event source: ' + E.ClassName);
       ReportMeta;
       Exit;
@@ -239,11 +247,11 @@ begin
     Snap := S.SnapshotOf('integrity-check');
     R.Events := Snap.EventCount;
     R.Messages := Snap.MessageCount;
-    AddFinding(R, isvInfo, 'events', 'replay_ok',
+    IntegrityAddFinding(R, isvInfo, 'events', 'replay_ok',
       'event source replayed; events=' + IntToStr(R.Events) +
       ' messages=' + IntToStr(R.Messages));
     if S.LoadStats.ReplayIndexStale > 0 then
-      AddFinding(R, isvWarn, 'index', 'stale',
+      IntegrityAddFinding(R, isvWarn, 'index', 'stale',
         'events.idx was stale during load (rebuilt or ignored)');
   finally
     S.Free;
@@ -264,7 +272,7 @@ begin
     Exit;
   if not FileExists(IdxPath) then
   begin
-    AddFinding(R, isvInfo, 'index', 'absent',
+    IntegrityAddFinding(R, isvInfo, 'index', 'absent',
       'events.idx absent (derived cache; rebuilt on next load)');
     Exit;
   end;
@@ -275,19 +283,19 @@ begin
   except
     on E: TObject do
     begin
-      AddFinding(R, isvWarn, 'index', 'load_failed',
+      IntegrityAddFinding(R, isvWarn, 'index', 'load_failed',
         'events.idx load raised ' + E.ClassName);
       Exit;
     end;
   end;
   case LoadRes of
     rilHit:
-      AddFinding(R, isvInfo, 'index', 'ok',
+      IntegrityAddFinding(R, isvInfo, 'index', 'ok',
         'events.idx valid; records=' + IntToStr(Idx.Count));
     rilMissing:
-      AddFinding(R, isvInfo, 'index', 'absent', 'events.idx missing');
+      IntegrityAddFinding(R, isvInfo, 'index', 'absent', 'events.idx missing');
     rilStale:
-      AddFinding(R, isvWarn, 'index', 'stale',
+      IntegrityAddFinding(R, isvWarn, 'index', 'stale',
         'events.idx stale/corrupt; derived cache can be rebuilt');
   end;
 end;
@@ -303,17 +311,17 @@ begin
     if Recs[I].Corrupt then
       Inc(Bad);
   if Bad > 0 then
-    AddFinding(R, isvError, 'flightrec', 'corrupt_header',
+    IntegrityAddFinding(R, isvError, 'flightrec', 'corrupt_header',
       IntToStr(Bad) + ' recording(s) with damaged headers');
   for I := 0 to High(Recs) do
     if Recs[I].Truncated then
-      AddFinding(R, isvWarn, 'flightrec', 'truncated',
+      IntegrityAddFinding(R, isvWarn, 'flightrec', 'truncated',
         'turn=' + Recs[I].Assistant + ' reason=' + Recs[I].Reason);
   if Length(Recs) = 0 then
-    AddFinding(R, isvInfo, 'flightrec', 'absent',
+    IntegrityAddFinding(R, isvInfo, 'flightrec', 'absent',
       'no recordings (turns before R906 or persistence disabled)')
   else if Bad = 0 then
-    AddFinding(R, isvInfo, 'flightrec', 'headers_ok',
+    IntegrityAddFinding(R, isvInfo, 'flightrec', 'headers_ok',
       IntToStr(Length(Recs)) + ' recording header(s) verified');
 end;
 

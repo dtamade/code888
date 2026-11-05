@@ -127,7 +127,20 @@ def check_stage(binary, root, stage):
             f"stage {stage}: ledger evidence damaged: {tl}"
         assert doc["counts"]["warnings"] >= 1, \
             f"stage {stage}: in-flight must be a visible warning: {doc['counts']}"
+        # R917：counts 与 findings 数组必须同源。曾出现 counts.warnings=1
+        # 但 findings 零 warn（plain 有手写行、json 无对应 finding）。
+        warn_findings = [f for f in doc["findings"]
+                         if f["severity"] == "warn"]
+        assert len(warn_findings) == doc["counts"]["warnings"], \
+            f"stage {stage}: counts/findings disagree: {doc['counts']} vs {warn_findings}"
+        assert any(f["code"] == "unresolved_call" for f in warn_findings), \
+            f"stage {stage}: json missing per-call unresolved_call finding: {warn_findings}"
     else:
+        # R917：所有阶段（含无 in-flight 者）都须 counts/findings 自洽。
+        warn_findings = [f for f in doc["findings"]
+                         if f["severity"] == "warn"]
+        assert len(warn_findings) == doc["counts"]["warnings"], \
+            f"stage {stage}: counts/findings disagree: {doc['counts']} vs {warn_findings}"
         assert tl["in_flight"] == 0, \
             f"stage {stage}: unexpected in-flight tool intent: {tl}"
 

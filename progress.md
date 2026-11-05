@@ -14141,3 +14141,22 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3502 passed / 0 failed / 6 skipped**（`ttest_entries=3509`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r916-full2.log`）。首跑 `test_loop` T-23 计时腿共享机负载假红（28ms>10ms，48 套件处 2431/1/0），隔离 `build/bin/test_loop` **3×128/0/0** 全绿后复跑全量绿；门限未放松。
 - 诚实边界：supersede **不是 commit**——不把未决断言为已提交、不注入「未执行」合成结果；只表明「用户已显式批准重跑，副作用状态仍未知」。已写进 §3.35 R916 修订与各 CONTRACT。
 - 下一步：显式列文件提交 R916；之后继续架构现代化巡检。
+
+## R917 — 完整性报告 counts/findings 单源（2026-11-06）
+
+- 时间：开始 2026-11-06 02:10，结束 2026-11-06 03:00。
+- 目标：修 json 报告自相矛盾。R914/R916 让 CLI 把 tool_ledger 结论单独 `WriteLn` 并手工 `Inc(R.WarnCount)`：真机 `session verify --format json` 得到 `counts.warnings=1` 但 `findings` 里 0 条 warn（plain 有 `warn tool_ledger unresolved_call` 行、json 无对应 finding）。这是 opencode 审计点名的「读模型与事件源不一致」同族缺陷。
+- 改动：
+  - `src/code888.session.integrity.pas`：私有 `AddFinding` 公开为 `IntegrityAddFinding`（计数 `Error/Warn/InfoCount` 与 `Findings` 数组由同一处驱动）；20 处内部调用统一改名。
+  - `src/code888.cli.sessionops.pas`：删除 journal/ledger 的手工 `Inc(R.WarnCount/ErrorCount)` 与重复 `WriteLn`；journal damaged / ledger in-flight(逐条 `unresolved_call` 带 call/tool/params_hash) / superseded / damaged 全部经 `IntegrityAddFinding` 追加；`R.Ok := R.ErrorCount = 0` 单源重算；保留 `info journal lines=…` / `info tool_ledger intents=…` 数值摘要行。
+  - `tests/session/test_session.lpr`：+1 门测（counts 各 severity 与 findings 逐项相等、总数一致）。
+  - `scripts/check_crash_matrix.py`：四阶段加 `len(warn findings) == counts.warnings` 断言，`tool_inflight` 另断言 json 含 `unresolved_call`。
+- 验证：
+  - `test_session` **244 passed / 0 failed / 0 skipped**（+1）；`ttest_entries=3510`。
+  - 真机自洽：`counts.warnings=1` = findings warn 数，json 含逐条 `unresolved_call`，plain 输出由同一 findings 数组产生。
+  - 全矩阵 4 阶段 **RC=0**；负控：把逐条 finding 改回「只 `Inc(WarnCount)` 不加 finding」→ `counts/findings disagree: warnings=1 vs []` **RC=1**，逐字节还原后 **RC=0**。
+  - `make check-modules` enforce PASS（edges=2957/2957）、docs-check/gen-test-count PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3503 passed / 0 failed / 6 skipped**（`ttest_entries=3510`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r917-full.log`）。
+- 结论：plain 与 json 共用同一 findings 数组，计数不再有第二个来源；负控把「旧行为必须变红」钉死在常跑门里。
+- 下一步：显式列文件提交 R917；之后继续架构现代化巡检。
