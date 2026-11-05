@@ -14252,3 +14252,19 @@
   - `make test-tui` **33 二进制全绿**；`make check-editor-1m` **12/12 PASS**（open 7791/8616、type 393/516、scroll 360/435、wrap 7399/7698）；`check-modules` enforce PASS（edges=2950 全登记）、`check-duplication`/`docs-check`/`check-editor-structure`/`check-codelink-anchors` PASS。
 - 结论：注释切换按语言表单源落地，16 语言矩阵全绿；既有配对/片段腿无回归。
 - 下一步：T4.6 寄存器/mark/jumplist → T4.7 编码支持。
+
+## R923 — T4.6 导航态纯层（寄存器 / mark / jumplist / 键判据）（2026-11-05）
+
+- 时间：开始 2026-11-05 22:30；结束 2026-11-05 23:20（CST）。
+- 目标：把 T4.6 三件导航能力的数据与键语法抽成可独立门测的纯单元；不动接线层（下一轮）。
+- 改动：
+  - 新增 `src/code888.tui.editor.navstate.pas`（零 FPC RTL，uses `nextpas.core.base` + `json`/`value`/`builder`）：`TEditorNavPos`（`Path` + `Byte` 单一坐标）、`TEditorNavState`（26 寄存器 / 26 mark / 64 槽 jumplist 环形游标）；`EditorNavRegPut/Get`（65536B 截断）、`EditorNavMarkPut/Get/Clear`、`EditorNavJumpPush`（尾部去重 + 新分支截断前进史 + 满环覆盖最旧）、`EditorNavJumpBack/Forward`（O(1)）、`EditorNavStateToJson/FromJson`（`v:1` + `reg`/`marks`/`jump`/`jc`，坏 JSON/根非对象/坏版本/超帽 fail-soft 具名，缺字段兼容）。
+  - 新增 `src/code888.tui.editor.navkey.pas`（uses 仅 `nextpas.core.tui.event`）：`TEditorNavPending`（npNone/npRegister/npMarkSet/npMarkJump）+ `EditorNavKey` 打表——`"` 起寄存器、`m` 置 mark、`'` 跳 mark（第二键字母、大写归一、Esc 取消、非字母解臂且不吞）、`Ctrl+O/I` 后退/前进（大小写等价，Shift/Alt 不命中）、`EditorNavPendingNote`。
+  - 三仓对照：codex/opencode/grok-build TUI 无 Vim 式寄存器/mark 可借（只读取证）；持久化形状借鉴本仓 `code888.tui.foldpersist` 的 `v` + core json + fail-soft，不另起 IO 框架；键表同 `editor.command.EditorCommandOf` 单函数打表形。
+  - 登记：`docs/plans/tui-allowlist.md` 两单元、`scripts/module-allowlist.txt` regen（edges=2955）、`docs/module-registry.md` tui 行。
+  - 门测：`tests/tui/test_editor.lpr` 新增 `editor nav state pure (T4.6)`（槽位解析、寄存器读写/覆盖/截断/无效、mark 置取清/覆盖/非法、jumplist 去重/back/forward/新分支/环容量、JSON 全量 round-trip、五类 fail-soft）与 `editor nav key pure (T4.6)`（三前缀起手、第二键、Esc/非字母解臂、Ctrl+O/I 大小写、冲突面、待决提示）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **90/90**（新增 2 腿；首轮因测试里一行手滑错误断言 `c.pas` 红 89/1，删除后 90/0）。
+  - `check-modules` enforce PASS（edges=2955 registered=2955 unregistered=0 expired=0 dead=0）、`check-duplication` PASS。
+- 结论：导航态与键语法纯层闭环，零 RTL、零 core 反哺（T2.3 `text.marks` 无序列化，故 app 侧 `(path,byte)` 方案）。
+- 下一步：R924 接线——`TEditorPageCtl` 持 `TEditorNavState` + 一拍 `FNavPending`，`KeyOp` 在 `FEd.KeyOp` 前拦截，跨文件跳转经 `efFileOpen` + `FPendingRestoreByte`，持久化接 `runtimeport.cells` 的 `ui.json` 同族缝。

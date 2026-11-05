@@ -48,6 +48,8 @@ uses
   code888.tui.selection,
   code888.tui.loop,
   code888.tui.editor.doc,
+  code888.tui.editor.navstate,
+  code888.tui.editor.navkey,
   code888.tui.editor.highlight,
   code888.tui.editor,
   code888.tui.editor.options,
@@ -4339,6 +4341,168 @@ begin
 end;
 
 
+{ T4.6 — 导航态纯数据层：寄存器 / mark / jumplist / JSON round-trip。 }
+procedure TestEditorNavStatePure;
+var
+  S, S2: TEditorNavState;
+  LPath: string;
+  LByte, LI: Integer;
+  LJson, LErr: string;
+  LBig: string;
+begin
+  EditorNavStateInit(S);
+  CheckEqual(Int64(-1), Int64(EditorNavSlotOf('0')), 'slot non-letter');
+  CheckEqual(Int64(0), Int64(EditorNavSlotOf('a')), 'slot a');
+  CheckEqual(Int64(25), Int64(EditorNavSlotOf('z')), 'slot z');
+  CheckEqual(Int64(0), Int64(EditorNavSlotOf('A')), 'slot A folds');
+  CheckEqual(Int64(0), Int64(EditorNavJumpCount(S)), 'empty jumplist');
+
+  { ① 寄存器：读写、覆盖、无效槽、超长截断 }
+  CheckTrue(EditorNavRegPut(S, 'a', 'hello'), 'reg put a');
+  CheckEqual('hello', EditorNavRegGet(S, 'a'), 'reg get a');
+  CheckTrue(EditorNavRegPut(S, 'A', 'upper'), 'reg put A folds to a');
+  CheckEqual('upper', EditorNavRegGet(S, 'a'), 'reg folded overwrite');
+  CheckFalse(EditorNavRegPut(S, '1', 'x'), 'reg invalid slot');
+  CheckEqual('', EditorNavRegGet(S, '1'), 'reg invalid read empty');
+  System.SetLength(LBig, TUI_NAV_REG_MAX_BYTES + 10);
+  for LI := 1 to System.Length(LBig) do
+    LBig[LI] := 'x';
+  CheckTrue(EditorNavRegPut(S, 'b', LBig), 'reg put big');
+  CheckEqual(Int64(TUI_NAV_REG_MAX_BYTES),
+    Int64(System.Length(EditorNavRegGet(S, 'b'))), 'reg cap truncation');
+
+  { ② mark：置/取/清/覆盖/无效 }
+  CheckTrue(EditorNavMarkPut(S, 'm', 'a.pas', 42), 'mark put m');
+  CheckTrue(EditorNavMarkGet(S, 'M', LPath, LByte), 'mark get folds');
+  CheckEqual('a.pas', LPath, 'mark path');
+  CheckEqual(Int64(42), Int64(LByte), 'mark byte');
+  CheckFalse(EditorNavMarkGet(S, 'x', LPath, LByte), 'mark unset');
+  CheckFalse(EditorNavMarkPut(S, 'x', '', 1), 'mark empty path rejected');
+  CheckFalse(EditorNavMarkPut(S, 'x', 'a', -1), 'mark negative byte rejected');
+  CheckTrue(EditorNavMarkPut(S, 'm', 'b.pas', 7), 'mark overwrite');
+  CheckTrue(EditorNavMarkGet(S, 'm', LPath, LByte) and (LByte = 7),
+    'mark overwrite value');
+  CheckTrue(EditorNavMarkClear(S, 'm'), 'mark clear');
+  CheckFalse(EditorNavMarkGet(S, 'm', LPath, LByte), 'mark cleared read');
+  EditorNavMarkPut(S, 'm', 'a.pas', 42);
+
+  { ③ jumplist：push/back/forward/去重/新分支截断/环容量 }
+  EditorNavJumpPush(S, 'a.pas', 1);
+  EditorNavJumpPush(S, 'a.pas', 2);
+  EditorNavJumpPush(S, 'a.pas', 2);       { 与游标同位置：不入栈 }
+  CheckEqual(Int64(2), Int64(EditorNavJumpCount(S)), 'jump dedup tail');
+  EditorNavJumpPush(S, 'b.pas', 9);
+  CheckEqual(Int64(3), Int64(EditorNavJumpCount(S)), 'jump three');
+  CheckTrue(EditorNavJumpBack(S, LPath, LByte), 'jump back ok');
+  CheckEqual(Int64(2), Int64(LByte), 'jump back to byte 2');
+  CheckTrue(EditorNavJumpBack(S, LPath, LByte), 'jump back again');
+  CheckEqual(Int64(1), Int64(LByte), 'jump back to byte 1');
+  CheckFalse(EditorNavJumpBack(S, LPath, LByte), 'jump back at head');
+  CheckTrue(EditorNavJumpForward(S, LPath, LByte), 'jump forward ok');
+  CheckEqual(Int64(2), Int64(LByte), 'jump forward to byte 2');
+  CheckTrue(EditorNavJumpForward(S, LPath, LByte), 'jump forward again');
+  CheckEqual('b.pas', LPath, 'jump forward to b.pas');
+  CheckFalse(EditorNavJumpForward(S, LPath, LByte), 'jump forward at tail');
+  EditorNavJumpBack(S, LPath, LByte);
+  EditorNavJumpPush(S, 'c.pas', 5);        { 新分支：丢掉 b.pas 前进史 }
+  CheckEqual(Int64(3), Int64(EditorNavJumpCount(S)), 'new branch truncates');
+  CheckFalse(EditorNavJumpForward(S, LPath, LByte), 'no forward after branch');
+  CheckEqual('', EditorNavRegGet(S, 'q'), 'unrelated reg empty');
+
+  { ④ 环容量：灌满不越界、计数封顶 }
+  EditorNavStateInit(S2);
+  for LI := 0 to TUI_NAV_JUMP_CAP + 10 do
+    EditorNavJumpPush(S2, 'f.pas', LI);
+  CheckEqual(Int64(TUI_NAV_JUMP_CAP), Int64(EditorNavJumpCount(S2)),
+    'jump ring cap');
+  CheckTrue(EditorNavJumpBack(S2, LPath, LByte), 'ring back ok');
+
+  { ⑤ JSON round-trip：寄存器/mark/jump/游标全等 }
+  LJson := EditorNavStateToJson(S);
+  CheckTrue(EditorNavStateFromJson(LJson, S2, LErr), 'nav json parse');
+  CheckEqual('', LErr, 'nav json no error');
+  CheckEqual('upper', EditorNavRegGet(S2, 'a'), 'json reg round-trip');
+  CheckEqual(Int64(TUI_NAV_REG_MAX_BYTES),
+    Int64(System.Length(EditorNavRegGet(S2, 'b'))), 'json reg cap round-trip');
+  CheckTrue(EditorNavMarkGet(S2, 'm', LPath, LByte) and (LByte = 42),
+    'json mark round-trip');
+  CheckEqual(Int64(EditorNavJumpCount(S)), Int64(EditorNavJumpCount(S2)),
+    'json jump count round-trip');
+  CheckTrue(EditorNavJumpForward(S2, LPath, LByte) = False,
+    'json cursor at tail');
+
+  { ⑥ fail-soft：坏 JSON / 根非对象 / 坏版本 / 超帽 / 缺字段兼容 }
+  CheckFalse(EditorNavStateFromJson('{bad', S2, LErr), 'bad json rejected');
+  CheckEqual(TUI_NAV_BAD_JSON, LErr, 'bad json reason');
+  CheckFalse(EditorNavStateFromJson('[]', S2, LErr), 'array root rejected');
+  CheckEqual(TUI_NAV_ROOT_NOT_OBJECT, LErr, 'root reason');
+  CheckFalse(EditorNavStateFromJson('{"v":99}', S2, LErr), 'bad version rejected');
+  CheckEqual(TUI_NAV_BAD_VERSION, LErr, 'version reason');
+  System.SetLength(LBig, TUI_NAV_MAX_BYTES + 1);
+  for LI := 1 to System.Length(LBig) do
+    LBig[LI] := 'x';
+  CheckFalse(EditorNavStateFromJson(LBig, S2, LErr), 'too large rejected');
+  CheckEqual(TUI_NAV_TOO_LARGE, LErr, 'too large reason');
+  CheckTrue(EditorNavStateFromJson('{"v":1}', S2, LErr),
+    'missing fields tolerated');
+  CheckEqual(Int64(0), Int64(EditorNavJumpCount(S2)), 'missing fields empty');
+  CheckFalse(EditorNavMarkGet(S2, 'a', LPath, LByte), 'missing fields no mark');
+end;
+
+{ T4.6 — 导航键纯判据：前缀态机 + Ctrl+O/I + 冲突面。 }
+procedure TestEditorNavKeyPure;
+var
+  R: TEditorNavKeyResult;
+begin
+  { ① 前缀起手：'"' / 'm' / '''（纯字符、无修饰） }
+  R := EditorNavKey(KeyCharEvent(Ord('"'), []).Key, npNone);
+  CheckTrue(R.Action = naArmRegister, 'quote arms register');
+  CheckTrue(R.Pending = npRegister, 'register pending');
+  R := EditorNavKey(KeyCharEvent(Ord('m'), []).Key, npNone);
+  CheckTrue(R.Action = naArmMarkSet, 'm arms mark set');
+  R := EditorNavKey(KeyCharEvent(Ord(''''), []).Key, npNone);
+  CheckTrue(R.Action = naArmMarkJump, 'apostrophe arms mark jump');
+
+  { ② 第二键：字母完成动作、大写归一、Esc 取消、其它解臂不吞 }
+  R := EditorNavKey(KeyCharEvent(Ord('k'), []).Key, npRegister);
+  CheckTrue((R.Action = naRegister) and (R.Slot = 'k'), 'register second key');
+  CheckTrue(R.Pending = npNone, 'register pending cleared');
+  R := EditorNavKey(KeyCharEvent(Ord('Z'), []).Key, npMarkSet);
+  CheckTrue((R.Action = naMarkSet) and (R.Slot = 'z'), 'upper folds to slot');
+  R := EditorNavKey(KeyCharEvent(Ord('a'), []).Key, npMarkJump);
+  CheckTrue(R.Action = naMarkJump, 'mark jump second key');
+  R := EditorNavKey(KeyCodeEvent(kcEsc, []).Key, npRegister);
+  CheckTrue(R.Action = naPendingCancel, 'esc cancels pending');
+  R := EditorNavKey(KeyCharEvent(Ord('1'), []).Key, npRegister);
+  CheckTrue(R.Action = naNone, 'non-letter disarms without consuming');
+  R := EditorNavKey(KeyCharEvent(Ord('x'), [kmCtrl]).Key, npMarkSet);
+  CheckTrue(R.Action = naNone, 'ctrl+letter disarms');
+
+  { ③ Ctrl+O/I：大小写等价；Shift/Alt 不命中；裸键不命中 }
+  R := EditorNavKey(KeyCharEvent(Ord('o'), [kmCtrl]).Key, npNone);
+  CheckTrue(R.Action = naJumpBack, 'ctrl+o back');
+  R := EditorNavKey(KeyCharEvent(Ord('O'), [kmCtrl]).Key, npNone);
+  CheckTrue(R.Action = naJumpBack, 'ctrl+O back');
+  R := EditorNavKey(KeyCharEvent(Ord('i'), [kmCtrl]).Key, npNone);
+  CheckTrue(R.Action = naJumpForward, 'ctrl+i forward');
+  R := EditorNavKey(KeyCharEvent(Ord('I'), [kmCtrl]).Key, npNone);
+  CheckTrue(R.Action = naJumpForward, 'ctrl+I forward');
+  R := EditorNavKey(KeyCharEvent(Ord('o'), [kmCtrl, kmShift]).Key, npNone);
+  CheckTrue(R.Action = naNone, 'ctrl+shift+o not nav');
+  R := EditorNavKey(KeyCharEvent(Ord('o'), [kmAlt]).Key, npNone);
+  CheckTrue(R.Action = naNone, 'alt+o not nav');
+  R := EditorNavKey(KeyCharEvent(Ord('o'), []).Key, npNone);
+  CheckTrue(R.Action = naNone, 'plain o not nav');
+  R := EditorNavKey(KeyCharEvent(Ord('"'), [kmCtrl]).Key, npNone);
+  CheckTrue(R.Action = naNone, 'ctrl+quote not prefix');
+
+  { ④ 待决提示 }
+  CheckTrue(EditorNavPendingNote(npRegister) <> '', 'register note');
+  CheckTrue(EditorNavPendingNote(npMarkSet) <> '', 'mark set note');
+  CheckTrue(EditorNavPendingNote(npMarkJump) <> '', 'mark jump note');
+  CheckEqual('', EditorNavPendingNote(npNone), 'no pending note');
+end;
+
 { T4.4 — 注释切换纯判据：`editor.doc` 两份函数（行/块）与 core 语言表定界符。 }
 procedure TestCommentTogglePure;
 var
@@ -6402,6 +6566,8 @@ begin
   T.Test('editor auto-pair pure (E6-A)', @TestEditorAutoPairPure);
   T.Test('lex single source (T3.3)', @TestLexSingleSource);
   T.Test('editor auto pair (E6-A)', @TestFilestateAutoPair);
+  T.Test('editor nav state pure (T4.6)', @TestEditorNavStatePure);
+  T.Test('editor nav key pure (T4.6)', @TestEditorNavKeyPure);
   T.Test('comment toggle pure (T4.4)', @TestCommentTogglePure);
   T.Test('comment toggle language matrix (T4.4)', @TestCommentToggleLanguageMatrix);
   T.Test('comment toggle wired (T4.4)', @TestCommentToggleWired);

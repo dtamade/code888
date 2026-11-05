@@ -1780,6 +1780,11 @@ code888.tui.editor.mouse	code888.tui.port	baseline	-
 code888.tui.editor.mouse	code888.tui.selection	baseline	-
 code888.tui.editor.mouse	nextpas.core.text.width	baseline	-
 code888.tui.editor.mouse	nextpas.core.tui.widget.input_editor	baseline	-
+code888.tui.editor.navkey	nextpas.core.tui.event	baseline	-
+code888.tui.editor.navstate	nextpas.core.base	baseline	-
+code888.tui.editor.navstate	nextpas.core.json	baseline	-
+code888.tui.editor.navstate	nextpas.core.json.builder	baseline	-
+code888.tui.editor.navstate	nextpas.core.json.value	baseline	-
 code888.tui.editor.options	code888.tui.selection	baseline	-
 code888.tui.editor.options	nextpas.core.text	baseline	-
 code888.tui.editor.options	nextpas.core.tui.base	baseline	-

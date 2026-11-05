@@ -1,0 +1,466 @@
+unit code888.tui.editor.navstate;
+
+{**
+ * T4.6 — 编辑器导航态纯数据层：命名寄存器 / mark / jumplist + JSON 持久化。
+ *
+ * 为什么独立成单元：三件状态都是「会话级、跨文件存活」的纯值语义，与
+ * `TEditorPageCtl` 的渲染/栏/补全瞬态无关；抽成纯单元后可独立门测（含
+ * 持久化 round-trip），页控只负责接线，符合「公共能力下沉单源」纪律。
+ *
+ * 三仓对照（AGENTS#3）：
+ * - codex / opencode / grok-build 的 TUI 编辑面都不提供 Vim 式寄存器与
+ *   mark（审计 grep 无命中）；本卡是 code888 自有的产品增量，不抄异语言 API。
+ * - 持久化形状借鉴本仓 `code888.tui.foldpersist`（`ui.json` 的 `v` 版本 +
+ *   `nextpas.core.json` builder/value + 坏输入 fail-soft），不另起第二套
+ *   IO 或 JSON 框架。
+ *
+ * 零 FPC RTL：只用 `nextpas.core.json.*` + `nextpas.core.base`。纯函数、
+ * 零 IO、零全局可变状态（所有状态经 var AState 显式传入）。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  nextpas.core.base;
+
+const
+  { 26 个命名槽：'a'..'z'。越界/非 ASCII 一律无效（不抛异常）。 }
+  TUI_NAV_SLOT_COUNT = 26;
+  { jumplist 环形容量（前进/后退 O(1)；满后覆盖最旧）。 }
+  TUI_NAV_JUMP_CAP = 64;
+  { 单条寄存器文本上限（防无界粘贴撑爆会话文件）。 }
+  TUI_NAV_REG_MAX_BYTES = 65536;
+  { 持久化协议版本与字节帽（与折补丁同族；显式拒收未知版本）。 }
+  TUI_NAV_VERSION = 1;
+  TUI_NAV_MAX_BYTES = 1024 * 1024;
+  TUI_NAV_BAD_JSON = 'editor nav json parse error';
+  TUI_NAV_ROOT_NOT_OBJECT = 'editor nav root not object';
+  TUI_NAV_BAD_VERSION = 'editor nav bad version';
+  TUI_NAV_TOO_LARGE = 'editor nav json too large';
+
+type
+  { 位置键：文件 + 字节偏移（同一坐标口径 = `TEditorFile.PathText` +
+    `CaretByte`；mark/jump 共用，避免两套坐标）。 }
+  TEditorNavPos = record
+    Path: string;
+    Byte: Integer;
+  end;
+
+  { 导航态（值语义；调用方整体持有）。 }
+  TEditorNavState = record
+    Registers: array[0..TUI_NAV_SLOT_COUNT - 1] of string;
+    Marks: array[0..TUI_NAV_SLOT_COUNT - 1] of TEditorNavPos;
+    MarkSet: array[0..TUI_NAV_SLOT_COUNT - 1] of Boolean;
+    Jump: array[0..TUI_NAV_JUMP_CAP - 1] of TEditorNavPos;
+    JumpCount: Integer;          { 有效条数 ≤ TUI_NAV_JUMP_CAP }
+    JumpHead: Integer;           { 下一条写入位置（环形） }
+    JumpCursor: Integer;         { 当前游标：0..JumpCount-1，-1 = 无历史 }
+  end;
+
+{ 槽位解析：'a'..'z' → 0..25；其余 → -1。 }
+function EditorNavSlotOf(ACh: AnsiChar): Integer; inline;
+
+{ 初始/清空（不改版本常量）。 }
+procedure EditorNavStateInit(out AState: TEditorNavState);
+
+{ 寄存器：写入截断到 TUI_NAV_REG_MAX_BYTES；读回 '' 表示未写。
+  无效槽 → 读 ''、写 False。 }
+function EditorNavRegPut(var AState: TEditorNavState; ACh: AnsiChar;
+  const AText: string): Boolean;
+function EditorNavRegGet(const AState: TEditorNavState;
+  ACh: AnsiChar): string;
+
+{ mark：置/取/清；无效槽或未置 → False。 }
+function EditorNavMarkPut(var AState: TEditorNavState; ACh: AnsiChar;
+  const APath: string; AByte: Integer): Boolean;
+function EditorNavMarkGet(const AState: TEditorNavState; ACh: AnsiChar;
+  out APath: string; out AByte: Integer): Boolean;
+function EditorNavMarkClear(var AState: TEditorNavState;
+  ACh: AnsiChar): Boolean;
+
+{ jumplist：记录一条（去重尾部：与上一跳同位置不重复入栈）；
+  前进/后退各 O(1)，越界返回 False 不动游标。
+  新记录时截断「游标之后」的前进分支（浏览器式语义）。 }
+procedure EditorNavJumpPush(var AState: TEditorNavState;
+  const APath: string; AByte: Integer);
+function EditorNavJumpBack(var AState: TEditorNavState;
+  out APath: string; out AByte: Integer): Boolean;
+function EditorNavJumpForward(var AState: TEditorNavState;
+  out APath: string; out AByte: Integer): Boolean;
+function EditorNavJumpCount(const AState: TEditorNavState): Integer; inline;
+
+{ 序列化：`{"v":1,"reg":{...},"marks":{...},"jump":[...],"jc":N}`。
+  只写已写的寄存器与已置的 mark；jump 按环形逻辑顺序输出。 }
+function EditorNavStateToJson(const AState: TEditorNavState): string;
+
+{ 反序列化（fail-soft）：坏 JSON / 根非对象 / 版本不符 / 超帽 → False +
+  AErr 具名 + 空态；缺字段按缺省；坏元素跳过；jump 截断到容量。
+  AState 必须是与输入不同的变量（out 语义：入口先终结）。 }
+function EditorNavStateFromJson(const AJson: string;
+  out AState: TEditorNavState; out AErr: string): Boolean;
+
+implementation
+
+uses
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.json.builder;
+
+function EditorNavSlotOf(ACh: AnsiChar): Integer; inline;
+begin
+  if (ACh >= 'a') and (ACh <= 'z') then
+    Result := Ord(ACh) - Ord('a')
+  else if (ACh >= 'A') and (ACh <= 'Z') then
+    Result := Ord(ACh) - Ord('A')
+  else
+    Result := -1;
+end;
+
+procedure EditorNavStateInit(out AState: TEditorNavState);
+var
+  LI: Integer;
+begin
+  for LI := 0 to TUI_NAV_SLOT_COUNT - 1 do
+  begin
+    AState.Registers[LI] := '';
+    AState.Marks[LI].Path := '';
+    AState.Marks[LI].Byte := 0;
+    AState.MarkSet[LI] := False;
+  end;
+  for LI := 0 to TUI_NAV_JUMP_CAP - 1 do
+  begin
+    AState.Jump[LI].Path := '';
+    AState.Jump[LI].Byte := 0;
+  end;
+  AState.JumpCount := 0;
+  AState.JumpHead := 0;
+  AState.JumpCursor := -1;
+end;
+
+function EditorNavRegPut(var AState: TEditorNavState; ACh: AnsiChar;
+  const AText: string): Boolean;
+var
+  LSlot: Integer;
+  LText: string;
+begin
+  Result := False;
+  LSlot := EditorNavSlotOf(ACh);
+  if LSlot < 0 then
+    Exit;
+  LText := AText;
+  if System.Length(LText) > TUI_NAV_REG_MAX_BYTES then
+    System.SetLength(LText, TUI_NAV_REG_MAX_BYTES);
+  AState.Registers[LSlot] := LText;
+  Result := True;
+end;
+
+function EditorNavRegGet(const AState: TEditorNavState;
+  ACh: AnsiChar): string;
+var
+  LSlot: Integer;
+begin
+  LSlot := EditorNavSlotOf(ACh);
+  if LSlot < 0 then
+    Exit('');
+  Result := AState.Registers[LSlot];
+end;
+
+function EditorNavMarkPut(var AState: TEditorNavState; ACh: AnsiChar;
+  const APath: string; AByte: Integer): Boolean;
+var
+  LSlot: Integer;
+begin
+  Result := False;
+  LSlot := EditorNavSlotOf(ACh);
+  if (LSlot < 0) or (APath = '') or (AByte < 0) then
+    Exit;
+  AState.Marks[LSlot].Path := APath;
+  AState.Marks[LSlot].Byte := AByte;
+  AState.MarkSet[LSlot] := True;
+  Result := True;
+end;
+
+function EditorNavMarkGet(const AState: TEditorNavState; ACh: AnsiChar;
+  out APath: string; out AByte: Integer): Boolean;
+var
+  LSlot: Integer;
+begin
+  APath := '';
+  AByte := 0;
+  LSlot := EditorNavSlotOf(ACh);
+  if (LSlot < 0) or (not AState.MarkSet[LSlot]) then
+    Exit(False);
+  APath := AState.Marks[LSlot].Path;
+  AByte := AState.Marks[LSlot].Byte;
+  Result := True;
+end;
+
+function EditorNavMarkClear(var AState: TEditorNavState;
+  ACh: AnsiChar): Boolean;
+var
+  LSlot: Integer;
+begin
+  Result := False;
+  LSlot := EditorNavSlotOf(ACh);
+  if LSlot < 0 then
+    Exit;
+  AState.Marks[LSlot].Path := '';
+  AState.Marks[LSlot].Byte := 0;
+  AState.MarkSet[LSlot] := False;
+  Result := True;
+end;
+
+{ 逻辑序号 0..JumpCount-1 → 环形下标。 }
+function JumpIndex(const AState: TEditorNavState; ALog: Integer): Integer;
+begin
+  Result := (AState.JumpHead - AState.JumpCount + ALog +
+    TUI_NAV_JUMP_CAP * 2) mod TUI_NAV_JUMP_CAP;
+end;
+
+procedure EditorNavJumpPush(var AState: TEditorNavState;
+  const APath: string; AByte: Integer);
+var
+  LIdx, LLast: Integer;
+begin
+  if (APath = '') or (AByte < 0) then
+    Exit;
+  { 与当前游标所指位置相同 → 不重复入栈 }
+  if AState.JumpCursor >= 0 then
+  begin
+    LLast := JumpIndex(AState, AState.JumpCursor);
+    if (AState.Jump[LLast].Path = APath) and
+      (AState.Jump[LLast].Byte = AByte) then
+      Exit;
+  end;
+  { 新分支：丢掉游标之后的前进历史 }
+  if AState.JumpCursor + 1 < AState.JumpCount then
+    AState.JumpCount := AState.JumpCursor + 1;
+  if AState.JumpCount = TUI_NAV_JUMP_CAP then
+  begin
+    { 满环：整体左移一格（等价于覆盖最旧，O(cap) 仅此一次/满后每插） }
+    for LIdx := 0 to TUI_NAV_JUMP_CAP - 2 do
+      AState.Jump[LIdx] := AState.Jump[LIdx + 1];
+    AState.Jump[TUI_NAV_JUMP_CAP - 1].Path := APath;
+    AState.Jump[TUI_NAV_JUMP_CAP - 1].Byte := AByte;
+    AState.JumpHead := 0;
+    AState.JumpCount := TUI_NAV_JUMP_CAP;
+    AState.JumpCursor := TUI_NAV_JUMP_CAP - 1;
+    Exit;
+  end;
+  LIdx := AState.JumpHead;
+  AState.Jump[LIdx].Path := APath;
+  AState.Jump[LIdx].Byte := AByte;
+  AState.JumpHead := (AState.JumpHead + 1) mod TUI_NAV_JUMP_CAP;
+  Inc(AState.JumpCount);
+  AState.JumpCursor := AState.JumpCount - 1;
+end;
+
+function EditorNavJumpBack(var AState: TEditorNavState;
+  out APath: string; out AByte: Integer): Boolean;
+var
+  LIdx: Integer;
+begin
+  APath := '';
+  AByte := 0;
+  if (AState.JumpCount = 0) or (AState.JumpCursor <= 0) then
+    Exit(False);
+  Dec(AState.JumpCursor);
+  LIdx := JumpIndex(AState, AState.JumpCursor);
+  APath := AState.Jump[LIdx].Path;
+  AByte := AState.Jump[LIdx].Byte;
+  Result := True;
+end;
+
+function EditorNavJumpForward(var AState: TEditorNavState;
+  out APath: string; out AByte: Integer): Boolean;
+var
+  LIdx: Integer;
+begin
+  APath := '';
+  AByte := 0;
+  if (AState.JumpCount = 0) or
+    (AState.JumpCursor >= AState.JumpCount - 1) then
+    Exit(False);
+  Inc(AState.JumpCursor);
+  LIdx := JumpIndex(AState, AState.JumpCursor);
+  APath := AState.Jump[LIdx].Path;
+  AByte := AState.Jump[LIdx].Byte;
+  Result := True;
+end;
+
+function EditorNavJumpCount(const AState: TEditorNavState): Integer; inline;
+begin
+  Result := AState.JumpCount;
+end;
+
+function SlotName(ASlot: Integer): string;
+begin
+  Result := AnsiChar(Ord('a') + ASlot);
+end;
+
+function EditorNavStateToJson(const AState: TEditorNavState): string;
+var
+  B: IJsonBuilder;
+  LI, LLog, LIdx: Integer;
+begin
+  B := JsonBuilder(512);
+  B.BeginObject;
+  B.Key('v');
+  B.Int(TUI_NAV_VERSION);
+  B.Key('reg');
+  B.BeginObject;
+  for LI := 0 to TUI_NAV_SLOT_COUNT - 1 do
+    if AState.Registers[LI] <> '' then
+    begin
+      B.Key(SlotName(LI));
+      B.Str(AState.Registers[LI]);
+    end;
+  B.EndObject;
+  B.Key('marks');
+  B.BeginObject;
+  for LI := 0 to TUI_NAV_SLOT_COUNT - 1 do
+    if AState.MarkSet[LI] then
+    begin
+      B.Key(SlotName(LI));
+      B.BeginObject;
+      B.Key('p');
+      B.Str(AState.Marks[LI].Path);
+      B.Key('b');
+      B.Int(AState.Marks[LI].Byte);
+      B.EndObject;
+    end;
+  B.EndObject;
+  B.Key('jump');
+  B.BeginArray;
+  for LLog := 0 to AState.JumpCount - 1 do
+  begin
+    LIdx := JumpIndex(AState, LLog);
+    B.BeginObject;
+    B.Key('p');
+    B.Str(AState.Jump[LIdx].Path);
+    B.Key('b');
+    B.Int(AState.Jump[LIdx].Byte);
+    B.EndObject;
+  end;
+  B.EndArray;
+  B.Key('jc');
+  B.Int(AState.JumpCursor);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function EditorNavStateFromJson(const AJson: string;
+  out AState: TEditorNavState; out AErr: string): Boolean;
+var
+  Doc: IJsonDocument;
+  Root, VVers, Reg, Marks, Jump, Elem, VPath, VByte: TJsonValue;
+  LSlot, LI, LCount, LCursor: Integer;
+  LPath: string;
+  LByte: Integer;
+begin
+  EditorNavStateInit(AState);
+  AErr := '';
+  Result := False;
+  if System.Length(AJson) > TUI_NAV_MAX_BYTES then
+  begin
+    AErr := TUI_NAV_TOO_LARGE;
+    Exit;
+  end;
+  Doc := JsonParse(AJson);
+  if Doc.HasError then
+  begin
+    AErr := TUI_NAV_BAD_JSON;
+    Exit;
+  end;
+  Root := Doc.Root;
+  if not Root.IsObject then
+  begin
+    AErr := TUI_NAV_ROOT_NOT_OBJECT;
+    Exit;
+  end;
+  if Root.ObjectHas('v') then
+  begin
+    VVers := Root.ObjectGet('v');
+    if (not VVers.IsInt) or (Integer(VVers.AsInt) <> TUI_NAV_VERSION) then
+    begin
+      AErr := TUI_NAV_BAD_VERSION;
+      Exit;
+    end;
+  end;
+  { 寄存器：只收字符串值，超长截断，非法键跳过 }
+  if Root.ObjectHas('reg') and Root.ObjectGet('reg').IsObject then
+  begin
+    Reg := Root.ObjectGet('reg');
+    for LSlot := 0 to TUI_NAV_SLOT_COUNT - 1 do
+      if Reg.ObjectHas(SlotName(LSlot)) then
+      begin
+        Elem := Reg.ObjectGet(SlotName(LSlot));
+        if Elem.IsStr then
+          EditorNavRegPut(AState, AnsiChar(Ord('a') + LSlot),
+            Elem.AsStr.ToString);
+      end;
+  end;
+  { mark：对象值 {p:string,b:int}；坏元素跳过 }
+  if Root.ObjectHas('marks') and Root.ObjectGet('marks').IsObject then
+  begin
+    Marks := Root.ObjectGet('marks');
+    for LSlot := 0 to TUI_NAV_SLOT_COUNT - 1 do
+      if Marks.ObjectHas(SlotName(LSlot)) then
+      begin
+        Elem := Marks.ObjectGet(SlotName(LSlot));
+        if (not Elem.IsObject) or (not Elem.ObjectHas('p')) or
+          (not Elem.ObjectHas('b')) then
+          Continue;
+        VPath := Elem.ObjectGet('p');
+        VByte := Elem.ObjectGet('b');
+        if (not VPath.IsStr) or (not VByte.IsInt) then
+          Continue;
+        LPath := VPath.AsStr.ToString;
+        LByte := Integer(VByte.AsInt);
+        if (LPath <> '') and (LByte >= 0) then
+          EditorNavMarkPut(AState, AnsiChar(Ord('a') + LSlot), LPath, LByte);
+      end;
+  end;
+  { jumplist：数组，按逻辑顺序重建（环形下标从 0 起） }
+  if Root.ObjectHas('jump') and Root.ObjectGet('jump').IsArray then
+  begin
+    Jump := Root.ObjectGet('jump');
+    LCount := 0;
+    for LI := 0 to Integer(Jump.ArrayLen) - 1 do
+    begin
+      if LCount >= TUI_NAV_JUMP_CAP then
+        Break;
+      Elem := Jump.ArrayGet(LI);
+      if (not Elem.IsObject) or (not Elem.ObjectHas('p')) or
+        (not Elem.ObjectHas('b')) then
+        Continue;
+      VPath := Elem.ObjectGet('p');
+      VByte := Elem.ObjectGet('b');
+      if (not VPath.IsStr) or (not VByte.IsInt) then
+        Continue;
+      LPath := VPath.AsStr.ToString;
+      LByte := Integer(VByte.AsInt);
+      if (LPath = '') or (LByte < 0) then
+        Continue;
+      AState.Jump[LCount].Path := LPath;
+      AState.Jump[LCount].Byte := LByte;
+      Inc(LCount);
+    end;
+    AState.JumpCount := LCount;
+    AState.JumpHead := LCount mod TUI_NAV_JUMP_CAP;
+  end;
+  { 游标：钳到 [−1, JumpCount−1] }
+  LCursor := -1;
+  if Root.ObjectHas('jc') and Root.ObjectGet('jc').IsInt then
+    LCursor := Integer(Root.ObjectGet('jc').AsInt);
+  if LCursor >= AState.JumpCount then
+    LCursor := AState.JumpCount - 1;
+  if LCursor < -1 then
+    LCursor := -1;
+  AState.JumpCursor := LCursor;
+  Result := True;
+end;
+
+end.
