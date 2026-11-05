@@ -111,7 +111,7 @@ end;
 procedure TestGateShared;
 var
   R: TRuntimeRetry;
-  EOk, EBad: ELLMError;
+  EOk, EBad, EText, EHint, ERate, ETrans: ELLMError;
   A: Integer;
 begin
   R := TRuntimeRetry.Create;
@@ -130,6 +130,44 @@ begin
         CheckTrue(R.ShouldRetry(EOk, 0), 'method retryable');
         CheckFalse(R.ShouldRetry(EOk, 2), 'method budget');
         CheckFalse(R.ShouldRetry(EBad, 0), 'method terminal');
+        { R918 负控：终端码 + message 含 'timed out' 绝不可重试
+          （旧 ErrorRetryable 文本嗅探会误判 True，烧预算掩盖认证失败）。 }
+        EText := ELLMError.CreateEx(lecUnauthorized,
+          'HTTP 401: upstream timed out');
+        try
+          CheckFalse(R.ShouldRetry(EText, 0),
+            'terminal code + timeout text must NOT retry');
+        finally
+          EText.Free;
+        end;
+        { R918 负控：终端码带 RetryAfter hint 也不能变成可重试
+          （Retry-After 只决定等多久，不是可重试资格）。 }
+        EHint := ELLMError.CreateExRetry(lecOther, 'HTTP 400: bad request',
+          1000);
+        try
+          CheckFalse(R.ShouldRetry(EHint, 0),
+            'terminal code + retry-after hint must NOT retry');
+        finally
+          EHint.Free;
+        end;
+        { R918 正控：429/transport 带 hint 或 timeout 文面仍应重试
+          （纯类型判据不误伤瞬态错误）。 }
+        ERate := ELLMError.CreateExRetry(lecRateLimited,
+          '429 slow down', 1500);
+        try
+          CheckTrue(R.ShouldRetry(ERate, 0),
+            'rate-limited with retry-after stays retryable');
+        finally
+          ERate.Free;
+        end;
+        ETrans := ELLMError.CreateEx(lecTransport,
+          'connect timed out');
+        try
+          CheckTrue(R.ShouldRetry(ETrans, 0),
+            'transport with timeout text stays retryable');
+        finally
+          ETrans.Free;
+        end;
         CheckFalse(R.ShouldRetry(nil, 0), 'method nil safe');
         CheckTrue(R.ShouldRetryFold(True, 0), 'fold method open');
         CheckFalse(R.ShouldRetryFold(True, 2), 'fold method budget');

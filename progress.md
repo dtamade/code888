@@ -14160,3 +14160,23 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3503 passed / 0 failed / 6 skipped**（`ttest_entries=3510`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r917-full.log`）。
 - 结论：plain 与 json 共用同一 findings 数组，计数不再有第二个来源；负控把「旧行为必须变红」钉死在常跑门里。
 - 下一步：显式列文件提交 R917；之后继续架构现代化巡检。
+
+## R918 — 可重试错误分类单源（2026-11-06，非 session 轴）
+
+- 时间：开始 2026-11-06 03:10，结束 2026-11-06 04:10。
+- 目标：ROADMAP §4 的 M14 codelink 仍被外部依赖（hub 五问 Q-H1…Q-H5 原文 + staging 联调窗口）阻塞，按「不以造本地功能填补空档」纪律换轴。只读巡检 + 三仓对照确认非 session 轴最高价值缺口：`code888.runtime.retry.ErrorRetryable` 分类 fail-open。
+- 三仓对照（关键设计，已落 `docs/reference-codebases.md` §3.36）：codex `codex-client/src/retry.rs:16-41` 枚举+status 白名单、`http-client/src/transport_limit_tests.rs:242-293` 401+`Retry-After:7` 仍不重试；opencode `packages/ai/src/provider-error.ts:87-122` `_tag` switch + `Timeout→false` + `retryAfterMs` 仅 delay；grok `xai-grok-sampling-types/src/error.rs:410-425` `match self` + `xai-grok-sampler/src/events.rs:475-491` 400+关键字不重试、注释「Never reachable from a 4xx … whatever the message text」。三家一致：单一纯类型谓词、Retry-After 只作等待时长、终端 4xx 永不因文本/hint 重试。`docs/remediation.md:189` 既有「opencode retryable 类型化」结论升级为正式判据引用。
+- 缺陷：`ErrorRetryable` = 类型 OR `RetryAfterMs>=0` OR message 文本嗅探。`provider.pas:884` 把 HTTP 响应体原文拼进 message → 401 body 写 `upstream timed out` 即被 `runtime.request.pas:522 ShouldRetry` 静默重试 2 次；与 `BuildPolicy.RetryOn`/`LLMStatusIsRetryable`/core `IsRetryable` 三处纯类型分裂（`agentbridge` 把 `lecOther` 映射 `aecInvalidRequest` 判不可重试，同一错误两条路相反），违反 `docs/runtime/CONTRACT.md` S14「只重试 lecRateLimited/lecTransport」。
+- 改动：
+  - `src/code888.runtime.retry.pas`：`ErrorRetryable` 收敛为纯类型 `(E.Code = lecRateLimited) or (E.Code = lecTransport)`；删文本嗅探与 `RetryAfterMs>=0` 判据。`RetryDelayMs` 保留 hint（等待时长优先，非资格）。
+  - `tests/runtime/test_retry.lpr`：在 `TestGateShared` 加 2 条今必红负控（终端码+`timed out` 文面 / 终端码+`CreateExRetry` hint 均须 False）+ 2 条正控（429+hint / transport+timeout 仍 True）。
+  - 文档：`reference-codebases.md` §3.36 三仓对照表、`docs/runtime/CONTRACT.md` S14 口径（收敛 + Retry-After 解耦）。
+- 验证：
+  - 失败优先：先加负控跑 `make test-runtime` → **RC=2**，`x gate shared free fn and method / terminal code + timeout text must NOT retry`（`test_retry` 10/1/0）；收敛实现后 **11/0/0**。
+  - 实现级负控：把 `ErrorRetryable` 改回旧实现并重建 → **10/1/0**；逐字节还原 → **11/0/0**。
+  - 全 `src/` 扫描 `Pos('timeout'`/`Pos('timed out'` 零命中；`RetryAfterMs >= 0` 只剩 `RetryDelayMs`（等待）与 provider 429 构造（合法）。
+  - `make check-modules` enforce PASS（edges=2957/2957）、`make docs-check` / `gen-test-count --check` PASS（`ttest_entries=3510`，断言加入既有套件未增注册）。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3503 passed / 0 failed / 6 skipped**（`ttest_entries=3510`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r918-full.log`）。
+- 结论：把「是否可重试」从四方分裂 + 文本 fail-open 收敛为单一纯类型谓词，与三仓及自身 CONTRACT 同口径；`Retry-After` 降级为等待 hint。
+- 下一步：显式列文件提交 R918；候选 2（provider.http `RoundTrip` 吞体读异常 → 谎报 `lecProtocolMalformed`）为非 session 轴紧随的第二刀。

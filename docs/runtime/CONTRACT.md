@@ -852,6 +852,7 @@ function GetState: SessionSnapshot;
 - **M8 S13**：`MaxToolRounds` 步数上限耗尽时，剩余 tool_calls 以 `step limit reached` 错误回填，不再 re-infer
 - **M8 S14**：`SetProviderRetryPolicy(maxRetries, initialDelayMs, maxDelayMs)`（默认 2 / 2000 / 30000；0=不重试）
   - 只重试瞬态错误：`lecRateLimited` / `lecTransport`；`lecContextOverflow`、认证、协议坏帧、取消一律不重试（原样走 Failed + 抛出）
+  - **R918 收敛**：`ErrorRetryable` 是**单一纯类型谓词**（`E.Code = lecRateLimited | lecTransport`），与 `BuildPolicy.RetryOn` / `LLMStatusIsRetryable` / core `IsRetryable` 同口径；旧实现「类型 OR `RetryAfterMs>=0` OR message 含 `timeout`/`timed out`」是 fail-open——401 body 写 `upstream timed out` 会被静默重试（`provider.pas` 把响应体拼进 message），与三仓对照 §3.36 及本条冲突，已删净。`RetryAfterMs` 只在下一行决定等待时长，**不是可重试资格**（`docs/remediation.md:189` 的「Retry-After 优先」= 等待时长优先）。门测 `test_retry` 两条负控（终端码+timeout 文面 / 终端码+retry-after hint 均须 False）钉死。
   - 延迟：`ELLMError.RetryAfterMs ≥ 0` 优先；否则 `initialDelay * 2^(attempt-1)`，上限 `maxDelayMs`
   - 每次重试追加 `session_state` Event（payload：`state=Inferring, retry_attempt, retry_max, error_code, delay_ms, reason`；经 JsonBuilder 构造，不拼串）
   - 退避等待经 `nextpas.core.thread` 取消令牌；`Cancel` 立即打断等待、不再调用 Provider、状态 `Cancelled`（不落 Failed）

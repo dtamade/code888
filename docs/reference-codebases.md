@@ -960,7 +960,26 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 - **R916 修订**：`session recover --retry` 是用户显式批准的重跑（同族于 grok `turn_resumed` / 本仓 `ClaimResume` 的「显式动作留痕」）。初版遗留问题：重跑用新 turn id，旧 turn 的 in-flight intent 永久残留、verify 永远挂 warn，无法区分「未处理」与「已重试但仍未知」。R916 加 `supersede` 行（显式人工动作、不猜副作用），审计把 superseded 从 active 未决移到单独计数；verify 对 active in-flight 报 warn、对 superseded 报 info「已由显式重跑取代，副作用状态仍未知」。**借** grok `ClaimResume` 的留痕思路，**拒**其「注入未执行合成结果」——supersede 绝不把未决断言为已提交或确定未执行。
 - **R917 修订**：完整性报告的 `counts` 与 `findings[]` 必须单源。R914/R916 的 CLI 手写行 + 手工 `Inc(WarnCount)` 曾让 json 出现 `warnings=1` 但零 warn finding（opencode 审计点名的读模型/事件源不一致同族）。收敛到 `IntegrityAddFinding` 单一入口，并把逐条 `unresolved_call` 也放进 findings；崩溃矩阵四阶段加 `len(warn findings) == counts.warnings` 断言 + 负控。
 
----
+### 3.36 可重试错误分类单源（R918，2026-11-06）
+
+> 触发：非 session 轴巡检发现 `code888.runtime.retry.ErrorRetryable` 实现违反自身 `docs/runtime/CONTRACT.md` S14，且与仓内另外三处口径分裂。三个只读子代理逐仓核验「可重试错误分类」，结论一致：**三仓都是单一纯类型谓词，`Retry-After` 只作等待时长，终端 4xx 永不因文本/hint 被重试**。
+
+| 维度 | codex | opencode | grok-build | code888 R918 前（缺陷） | R918 后 |
+|---|---|---|---|---|---|
+| 判据 | `TransportError` 枚举 + 429/5xx 白名单（`codex-client/src/retry.rs:16-41`） | `AIErrorReason._tag` switch + 穷尽 `never`（`packages/ai/src/provider-error.ts:87-122`，`Timeout→false`） | `SamplingError` 枚举 + `RetryPolicy::should_retry(u16)`（`xai-grok-sampling-types/src/error.rs:410-425`、`xai-circuit-breaker/src/retry_policy.rs:52`） | 类型 OR `RetryAfterMs>=0` OR message 含 `timeout`/`timed out`（`runtime.retry.pas:179-186`） | 纯类型 `lecRateLimited | lecTransport` |
+| message 文本嗅探 | 无（主路径；rmcp 前缀解析也收敛到 status 白名单） | 无（正则只服务 context-overflow） | 无（重试路径）；相邻 `message_looks_overloaded` 被注释「Never reachable from a 4xx … whatever the message text」显式门控 | **有**：401 body 写 `upstream timed out` 即被静默重试 2 次 | 删净 |
+| `Retry-After` 充分条件 | 否（`http-client/src/transport_limit_tests.rs:242-293` 401+RA:7 不重试；`retry.rs:103` 先 `should_retry` 再 `retry_after()`） | 否（`packages/core/src/model-retry.ts:11-20` 仅 delay 下限，15min 封顶） | 否（`error.rs:434-441` 独立 accessor） | **是**（`RetryAfterMs>=0` 即判可重试） | 否，只在 `RetryDelayMs` 决定等多久 |
+| 终端 4xx + 关键字 | 401/400 不重试 | 类型化 Timeout/Authentication/InvalidRequest 全 false | `xai-grok-sampler/src/events.rs:475-491` 400+`context window exceeded` → `!is_retryable` | 401+`timed out` **被重试** | 不重试 |
+
+**四方口径分裂（R918 前）**：`ErrorRetryable`（文本+嗅探+hint） / `BuildPolicy.RetryOn = [aecRateLimited,aecTransport,aecTimeout,aecServer]`（纯类型） / `provider.LLMStatusIsRetryable`（纯类型，委托 core `HttpStatusIsRetryable`） / `agentbridge`→core `IsRetryable`（纯类型）。`agentbridge` 把 `lecOther` 映射 `aecInvalidRequest`（core 判不可重试），而 `runtime.retry` 对同一 `lecOther`+"timed out" 判可重试——**同一错误两条路结论相反**。CONTRACT S14 白纸黑字「只重试瞬态 `lecRateLimited`/`lecTransport`；`lecContextOverflow`、认证、协议坏帧、取消一律不重试」。
+
+**borrow / reject**：
+- **借** opencode `_tag` switch + `exhaustive: never` 的类型化穷尽、codex「先 `should_retry` 再取 `retry_after()`」的解耦、grok「4xx 不可达文本分类器」的显式门控注释。
+- **拒**「白名单 OR header OR 消息文本」多源 OR（codex 401+RA 反例、grok 400+关键字反例正是本缺陷形态）；**拒**把 `Retry-After`/hint 当可重试充分条件（`docs/remediation.md:189`「`Retry-After` 优先」应落实为**等待时长优先**）；**拒**任何文本嗅探外溢进可重试判定（opencode 正则/grok `Other` 遗留都严格限定在输入阶梯/容量分流）。
+- **不声称**：本仓 `TLLMErrorCode` 只有 6 码（无 `lecTimeout`/`lecServer`），CONTRACT 的二元口径与 `BuildPolicy.RetryOn` 的 core 四元不矛盾（后者是 agent 码域）；不引入 typed header override（三仓有，但本仓无必要性证据，维持最简纯类型）。
+
+**证据落点**：`src/code888.runtime.retry.pas`（`ErrorRetryable`）、`tests/runtime/test_retry.lpr`（+2 负控断言，今必红后转绿）、`docs/runtime/CONTRACT.md` S14。生产可达：`runtime.request.pas:488-522` `ShouldRetry` → `ErrorRetryable`；`provider.pas:884` 把 HTTP 响应体原文拼进 message，正是 401 body 含 `timed out` 的入口。
+
 
 ## 6. 修订
 
