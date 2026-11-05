@@ -748,6 +748,8 @@ var
   L: TRunJournalUnfinishedArray;
   E: TRunJournalUnfinished;
   I, Rc: Integer;
+  LedgerEntries: TToolLedgerEntryArray;
+  LedgerSeq: Int64;
   B: IJsonBuilder;
   Outp: TProcessOutput;
 begin
@@ -863,6 +865,24 @@ begin
     except
       WriteLn(StdErr, 'error: session recover: journal write failed');
       Exit(2);
+    end;
+    { R916：retry 是用户显式批准的重跑。把该 turn 的 in-flight 工具意图
+      逐条标为 supersede（显式留痕、不猜副作用），否则旧未决会永久挂在
+      session verify 的 warn 里，无法区分「未处理」与「已重试但仍未知」。
+      失败只警告不阻断 retry——台账是凭证，不是恢复前提。 }
+    try
+      ToolLedgerInFlight(Sess.Id, Sess.PersistDir, LedgerEntries);
+      LedgerSeq := ToolLedgerMaxSeq(Sess.Id, Sess.PersistDir);
+      for I := 0 to High(LedgerEntries) do
+        if LedgerEntries[I].Turn = Turn then
+        begin
+          Inc(LedgerSeq);
+          ToolLedgerSupersede(Sess.PersistDir, Sess.Id, Turn,
+            LedgerEntries[I].CallId, 'session recover --retry', LedgerSeq);
+        end;
+    except
+      on Ex: TObject do
+        ;
     end;
     { 残留折叠归 checkpoint 写侧单源（C1：cli 不直写消息轨）。 }
     try
@@ -1671,6 +1691,7 @@ begin
   B.Key('commits'); B.Int(ATool.CommitCount);
   B.Key('committed'); B.Int(ATool.Committed);
   B.Key('in_flight'); B.Int(ATool.InFlight);
+  B.Key('superseded'); B.Int(ATool.Superseded);
   B.Key('orphan_commit'); B.Int(ATool.OrphanCommit);
   B.Key('bad_json'); B.Int(ATool.BadJson);
   B.Key('bad_hash'); B.Int(ATool.BadHash);
@@ -1802,7 +1823,12 @@ begin
     begin
       WriteLn('info tool_ledger intents=', TL.IntentCount,
         ' commits=', TL.CommitCount, ' committed=', TL.Committed,
-        ' in_flight=', TL.InFlight, ' damage=', LedgerDamage);
+        ' in_flight=', TL.InFlight, ' superseded=', TL.Superseded,
+        ' damage=', LedgerDamage);
+      if TL.Superseded > 0 then
+        WriteLn('info tool_ledger superseded: ', TL.Superseded,
+          ' prior intent(s) replaced by explicit session recover --retry; ',
+          'side-effect state is still UNKNOWN (not reported as committed)');
       if TL.InFlight > 0 then
       begin
         ToolLedgerInFlight(SessId, Dir, TLE);

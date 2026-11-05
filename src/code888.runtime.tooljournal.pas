@@ -45,6 +45,7 @@ const
   kToolLedgerVersion = 1;
   kToolLedgerKindIntent = 'intent';
   kToolLedgerKindCommit = 'commit';
+  kToolLedgerKindSupersede = 'supersede';
 
 type
   { 只读审计结果。InFlight = 有 intent 无 commit（崩溃后未决，须人工对账）；
@@ -57,6 +58,10 @@ type
     CommitCount: Integer;
     Committed: Integer;
     InFlight: Integer;
+    { R916：已被 session recover --retry 显式重跑取代的旧未决项。
+      不再计入 active InFlight（避免永久挂 warn），但单独计数并在报告里
+      明示「副作用状态仍未知」——不谎报已提交、不确定未执行。 }
+    Superseded: Integer;
     OrphanCommit: Integer;
     BadJson: Integer;
     BadHash: Integer;
@@ -102,6 +107,11 @@ function ToolLedgerIntent(const APersistDir, ASession, ATurn, ACall,
   但会留下 in-flight 项由下次体检报出。 }
 function ToolLedgerCommit(const APersistDir, ASession, ATurn, ACall,
   AState: string; ASeq: Int64): Boolean;
+{ R916：显式重跑留痕。session recover --retry 在 spawn 前，对该 turn 的
+  每个 in-flight intent 落一条 supersede（reason 记明来源）。这不是 commit，
+  绝不把「未决」断言为已提交，只表明「用户已显式批准重跑」。 }
+function ToolLedgerSupersede(const APersistDir, ASession, ATurn, ACall,
+  AReason: string; ASeq: Int64): Boolean;
 { 只读逐行审计（坏行/坏 hash/坏 seq/版本不符/跨会话/重复具名计数；
   intent/commit 按 (turn,call) 配对）。 }
 function ToolLedgerAudit(const ASession, APersistDir: string;
@@ -295,6 +305,32 @@ begin
     B.ToString + #10);
 end;
 
+function ToolLedgerSupersede(const APersistDir, ASession, ATurn, ACall,
+  AReason: string; ASeq: Int64): Boolean;
+var
+  P: string;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if (APersistDir = '') or (ACall = '') or (ATurn = '') then
+    Exit;
+  P := ToolLedgerPath(APersistDir);
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('v'); B.Int(kToolLedgerVersion);
+  B.Key('seq'); B.Int(ASeq);
+  B.Key('kind'); B.Str(kToolLedgerKindSupersede);
+  B.Key('session'); B.Str(ASession);
+  B.Key('turn'); B.Str(ATurn);
+  B.Key('call'); B.Str(ACall);
+  B.Key('state'); B.Str(AReason);
+  B.Key('hash'); B.Str(ToolLedgerHashOf(kToolLedgerKindSupersede,
+    ASession, ATurn, ACall, AReason));
+  B.EndObject;
+  Result := AppendLineSync(PathJoin2(APersistDir, kToolLedgerDir), P,
+    B.ToString + #10);
+end;
+
 { 解析一行 → 有效则填 E 并 True；坏行/坏 hash/坏版本/跨会话/坏 seq/重复
   各自在 AAudit 里具名计数（不静默跳过）。 }
 function ParseLedgerLine(const ALine, ASession: string; ALineNo: Integer;
@@ -333,7 +369,8 @@ begin
   E.State := JsonFieldStr(Root, 'state');
   if E.Kind = kToolLedgerKindIntent then
     Value := E.Tool + #10 + E.ParamsHash
-  else if E.Kind = kToolLedgerKindCommit then
+  else if (E.Kind = kToolLedgerKindCommit) or
+    (E.Kind = kToolLedgerKindSupersede) then
     Value := E.State
   else
   begin
@@ -367,9 +404,9 @@ var
   I, P2: Integer;
   PrevSeq: Int64;
   E: TToolLedgerEntry;
-  Intents, Commits: TToolLedgerEntryArray;
-  UsedCommit: array of Boolean;
-  IntentN, CommitN, J: Integer;
+  Intents, Commits, Supersedes: TToolLedgerEntryArray;
+  UsedCommit, UsedSupersede: array of Boolean;
+  IntentN, CommitN, SupersedeN, J: Integer;
   Found: Boolean;
 begin
   AAudit := Default(TToolLedgerAudit);
@@ -386,8 +423,10 @@ begin
   end;
   Intents := nil;
   Commits := nil;
+  Supersedes := nil;
   IntentN := 0;
   CommitN := 0;
+  SupersedeN := 0;
   PrevSeq := 0;
   I := 1;
   while I <= Length(Text) do
@@ -410,6 +449,12 @@ begin
       Inc(IntentN);
       Inc(AAudit.IntentCount);
     end
+    else if E.Kind = kToolLedgerKindSupersede then
+    begin
+      SetLength(Supersedes, SupersedeN + 1);
+      Supersedes[SupersedeN] := E;
+      Inc(SupersedeN);
+    end
     else
     begin
       SetLength(Commits, CommitN + 1);
@@ -418,10 +463,12 @@ begin
       Inc(AAudit.CommitCount);
     end;
   end;
-  { 配对：按 (turn,call) 一一抵消（每个 commit 只服务一个 intent）。
-    抵消完剩下的 intent = InFlight；剩下的 commit = OrphanCommit。
-    这样同一 call_id 多轮重发（replay fixture 常见）也能正确逐对结算。 }
+  { 配对优先级：commit（结果已进真源）> supersede（用户显式重跑取代）
+     > in-flight（active 未决）。每类凭证一一抵消，不重复消费。
+     R916：被 supersede 的 intent 不再计入 InFlight，避免 `recover --retry`
+     后永久挂 warn；但仍单独计数，报告明示「副作用状态仍未知」。 }
   SetLength(UsedCommit, CommitN);
+  SetLength(UsedSupersede, SupersedeN);
   for I := 0 to IntentN - 1 do
   begin
     Found := False;
@@ -434,12 +481,28 @@ begin
         Break;
       end;
     if Found then
-      Inc(AAudit.Committed)
+    begin
+      Inc(AAudit.Committed);
+      Continue;
+    end;
+    for J := 0 to SupersedeN - 1 do
+      if (not UsedSupersede[J]) and (Supersedes[J].Turn = Intents[I].Turn) and
+        (Supersedes[J].CallId = Intents[I].CallId) then
+      begin
+        UsedSupersede[J] := True;
+        Found := True;
+        Break;
+      end;
+    if Found then
+      Inc(AAudit.Superseded)
     else
       Inc(AAudit.InFlight);
   end;
   for J := 0 to CommitN - 1 do
     if not UsedCommit[J] then
+      Inc(AAudit.OrphanCommit);
+  for J := 0 to SupersedeN - 1 do
+    if not UsedSupersede[J] then
       Inc(AAudit.OrphanCommit);
 end;
 
@@ -451,9 +514,9 @@ var
   I, P2, N, J: Integer;
   PrevSeq: Int64;
   E: TToolLedgerEntry;
-  Intents, Commits: TToolLedgerEntryArray;
-  UsedCommit: array of Boolean;
-  IntentN, CommitN: Integer;
+  Intents, Commits, Supersedes: TToolLedgerEntryArray;
+  UsedCommit, UsedSupersede: array of Boolean;
+  IntentN, CommitN, SupersedeN: Integer;
   Found: Boolean;
 begin
   AEntries := nil;
@@ -469,8 +532,10 @@ begin
   end;
   Intents := nil;
   Commits := nil;
+  Supersedes := nil;
   IntentN := 0;
   CommitN := 0;
+  SupersedeN := 0;
   PrevSeq := 0;
   I := 1;
   while I <= Length(Text) do
@@ -490,6 +555,12 @@ begin
       Intents[IntentN] := E;
       Inc(IntentN);
     end
+    else if E.Kind = kToolLedgerKindSupersede then
+    begin
+      SetLength(Supersedes, SupersedeN + 1);
+      Supersedes[SupersedeN] := E;
+      Inc(SupersedeN);
+    end
     else
     begin
       SetLength(Commits, CommitN + 1);
@@ -499,6 +570,7 @@ begin
   end;
   N := 0;
   SetLength(UsedCommit, CommitN);
+  SetLength(UsedSupersede, SupersedeN);
   for I := 0 to IntentN - 1 do
   begin
     Found := False;
@@ -507,6 +579,17 @@ begin
         (Commits[J].CallId = Intents[I].CallId) then
       begin
         UsedCommit[J] := True;
+        Found := True;
+        Break;
+      end;
+    if Found then
+      Continue;
+    { R916：已被显式重跑取代的 intent 不是 active 未决，不列出。 }
+    for J := 0 to SupersedeN - 1 do
+      if (not UsedSupersede[J]) and (Supersedes[J].Turn = Intents[I].Turn) and
+        (Supersedes[J].CallId = Intents[I].CallId) then
+      begin
+        UsedSupersede[J] := True;
         Found := True;
         Break;
       end;

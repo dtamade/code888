@@ -957,6 +957,7 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点（R914）**：`src/code888.runtime.tooljournal.pas`、`src/code888.runtime.turn.pas`（`DoTools` intent/commit 接线）、`src/code888.cli.sessionops.pas`（第六面）、`tests/runtime/test_journal.lpr`、`scripts/check_crash_matrix.py`、各 CONTRACT。
 - **R915 修订**：R914 初版把 seq 做成 turn 局部计数，跨 turn 断裂导致健康会话假红（真机两 turn → `damage=20`）；已改为 `ToolLedgerMaxSeq` 从会话级台账续写，并补跨 turn 门测。这正说明「审计严格 seq」必须配「写入侧同源续写」，否则严格性会反噬正确性。
+- **R916 修订**：`session recover --retry` 是用户显式批准的重跑（同族于 grok `turn_resumed` / 本仓 `ClaimResume` 的「显式动作留痕」）。初版遗留问题：重跑用新 turn id，旧 turn 的 in-flight intent 永久残留、verify 永远挂 warn，无法区分「未处理」与「已重试但仍未知」。R916 加 `supersede` 行（显式人工动作、不猜副作用），审计把 superseded 从 active 未决移到单独计数；verify 对 active in-flight 报 warn、对 superseded 报 info「已由显式重跑取代，副作用状态仍未知」。**借** grok `ClaimResume` 的留痕思路，**拒**其「注入未执行合成结果」——supersede 绝不把未决断言为已提交或确定未执行。
 
 ---
 

@@ -14124,3 +14124,20 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3501 passed / 0 failed / 6 skipped**（`ttest_entries=3508`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r915-full.log`）。
 - 结论：把「审计严格 seq」与「写入侧同源续写」配齐；否则严格性会反噬正确性。教训已写进 `docs/reference-codebases.md` §3.35 修订。
 - 下一步：显式列文件提交 R915；之后继续架构现代化巡检。
+
+## R916 — 显式重跑取代未决工具意图（2026-11-06）
+
+- 时间：开始 2026-11-06 01:20，结束 2026-11-06 02:05。
+- 目标：收口 R914 契约。`session recover --retry` 是用户显式批准的重跑（同族于 grok `turn_resumed` / 本仓 `ClaimResume` 显式动作留痕），但 R914 初版让重跑用新 turn id、旧 turn 的 in-flight intent 永久残留：`session verify` 永远挂 warn，无法区分「未处理」与「已重试但仍未知」。真机复现：SIGKILL at `tool_inflight` → `recover --retry` 成功后 `in_flight=1` 仍在、`warnings=1` 不消。
+- 改动：
+  - `src/code888.runtime.tooljournal.pas`：新增 `kToolLedgerKindSupersede` / `ToolLedgerSupersede`（reason 记明来源）；`TToolLedgerAudit` 增 `Superseded` 计数；`ParseLedgerLine` 接受 supersede kind（hash value=reason/state）；`ToolLedgerAudit` 配对优先级改为 `commit > supersede > in-flight`，被取代的 intent 从 `InFlight` 移到 `Superseded`，孤儿 supersede 计 `OrphanCommit`；`ToolLedgerInFlight` 只列 active 未决（排除 superseded）。
+  - `src/code888.cli.sessionops.pas`：`CliSessionRecover` 在 `J.Flush` 后、`DropResumePartial` 前，对该 turn 的每个 in-flight 项按 `ToolLedgerMaxSeq` 续写逐条落 supersede（失败只警告不阻断——台账是凭证非恢复前提）；`CliSessionVerify` json 增 `tool_ledger.superseded`、plain 增 `info tool_ledger superseded: … side-effect state is still UNKNOWN (not reported as committed)`。
+  - `tests/runtime/test_journal.lpr`：+1 门测（supersede 后 `InFlight=0 Superseded=1 Committed=0`、active 列表空、伪造 orphan 具名）。
+- 验证：
+  - `test_journal` **19 passed / 0 failed / 0 skipped**（+1）；`ttest_entries=3509`。
+  - 真机全链路：确定性 SIGKILL at `tool_inflight`（replay fixture 发 tool_use）→ `session verify` `in_flight=1 superseded=0 warnings=1` 且逐条 `warn unresolved_call`；`session recover --retry t1` 退出 0；重跑后 `session verify` `in_flight=0 superseded=1 warnings=0` 退出 0，且显式打印「side-effect state is still UNKNOWN (not reported as committed)」；json `tool_ledger` 块 `superseded=1`。
+  - `make check-modules` enforce PASS（edges=2957/2957）、docs-check/gen-test-count PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段，supersede 配对改动后 `tool_inflight` 仍成立）；`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3502 passed / 0 failed / 6 skipped**（`ttest_entries=3509`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r916-full2.log`）。首跑 `test_loop` T-23 计时腿共享机负载假红（28ms>10ms，48 套件处 2431/1/0），隔离 `build/bin/test_loop` **3×128/0/0** 全绿后复跑全量绿；门限未放松。
+- 诚实边界：supersede **不是 commit**——不把未决断言为已提交、不注入「未执行」合成结果；只表明「用户已显式批准重跑，副作用状态仍未知」。已写进 §3.35 R916 修订与各 CONTRACT。
+- 下一步：显式列文件提交 R916；之后继续架构现代化巡检。

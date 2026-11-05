@@ -500,6 +500,50 @@ begin
   end;
 end;
 
+{ R916：session recover --retry 显式重跑取代旧未决。
+  supersede 必须把 intent 从 active InFlight 移到 Superseded，
+  且**绝不**冒充 commit（Committed 不变），副作用状态仍未知。 }
+procedure TestToolLedgerSupersede;
+var
+  Dir, Session: string;
+  A: TToolLedgerAudit;
+  E: TToolLedgerEntryArray;
+begin
+  Dir := NewRoot('toolsupersede');
+  Session := 's-tool';
+  try
+    CheckTrue(ToolLedgerIntent(Dir, Session, 't1', 'call-a', 'bash',
+      '{"cmd":"echo"}', 1), 'intent (crash here)');
+    CheckTrue(ToolLedgerAudit(Session, Dir, A), 'audit pre-supersede');
+    CheckEqual(Int64(1), Int64(A.InFlight), 'one active in-flight');
+    CheckEqual(Int64(0), Int64(A.Superseded), 'nothing superseded yet');
+    CheckEqual(Int64(1), Int64(ToolLedgerInFlight(Session, Dir, E)),
+      'in-flight list has call-a');
+
+    CheckTrue(ToolLedgerSupersede(Dir, Session, 't1', 'call-a',
+      'session recover --retry', 2), 'supersede fsync ok');
+    CheckTrue(ToolLedgerAudit(Session, Dir, A), 'audit post-supersede');
+    CheckEqual(Int64(0), Int64(A.InFlight), 'no active in-flight');
+    CheckEqual(Int64(1), Int64(A.Superseded), 'one superseded');
+    CheckEqual(Int64(0), Int64(A.Committed),
+      'supersede is NOT a commit (no false "done")');
+    CheckEqual(Int64(0), Int64(A.OrphanCommit), 'supersede paired, not orphan');
+    CheckEqual(Int64(0), Int64(A.BadHash), 'supersede hash valid');
+    CheckEqual(Int64(0), Int64(A.BadSeq), 'supersede seq valid');
+    CheckEqual(Int64(0), Int64(ToolLedgerInFlight(Session, Dir, E)),
+      'active in-flight list empty after supersede');
+
+    { 负控：伪造 orphan supersede（无对应 intent）→ 必须具名 OrphanCommit }
+    CheckTrue(ToolLedgerSupersede(Dir, Session, 't9', 'ghost',
+      'forged', 3), 'orphan supersede written');
+    CheckTrue(ToolLedgerAudit(Session, Dir, A), 'audit with orphan');
+    CheckEqual(Int64(1), Int64(A.OrphanCommit), 'orphan supersede named');
+    CheckEqual(Int64(1), Int64(A.Superseded), 'real one still superseded');
+  finally
+    DropRoot(Dir);
+  end;
+end;
+
 procedure TestToolLedgerHashSingleSource;
 var
   H1, H2, P1, P2: string;
@@ -531,6 +575,7 @@ begin
   T.Test('R914 tool ledger damage named', @TestToolLedgerDamageNamed);
   T.Test('R914 tool ledger multi-round same call', @TestToolLedgerMultiRoundSameCall);
   T.Test('R915 tool ledger max seq across turns', @TestToolLedgerMaxSeqAcrossTurns);
+  T.Test('R916 tool ledger supersede', @TestToolLedgerSupersede);
   T.Test('R914 tool ledger hash single source', @TestToolLedgerHashSingleSource);
   T.Test('key stability', @TestKeyStability);
   T.Test('prompt cut', @TestPromptCut);
