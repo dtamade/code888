@@ -64,6 +64,14 @@ type
   end;
   TIntegrityRepairActionArray = array of TIntegrityRepairAction;
 
+{ R913：真源「不可修」判定的 owner 层单源（R922 公开给 CLI 复用，避免
+  造第二套事件解析、也不靠 R.ErrorCount 猜）。任何「不可解析且不是可修
+  torn 尾行」的事件行、或真源缺失/不可读都返回 True。CLI 修复资格判定
+  直接消费它：其它面（flightrec/journal/tool_ledger）的 error 不该被
+  谎报成「event source 不可修」而过度拒修。 }
+function EventSourceHasUnrepairable(const APersistDir: string;
+  out AErr: string): Boolean;
+
 { 对一个已定位的持久目录做只读体检。AHome/AWorkspaceKey 用于 meta 与
   真源重放；APersistDir 用于旁车/飞行记录。异常一律作为 error finding，
   不向外抛（CLI 需要稳定退出码）。 }

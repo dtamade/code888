@@ -1721,19 +1721,71 @@ function IntegrityRepairJson(const R: TIntegrityReport;
 procedure PrintRepairPlain(const AApply: Boolean;
   const AActions: TIntegrityRepairActionArray; const AErr: string); forward;
 
+{ R922：六面体检单源。SessionIntegrityCheck（真源/meta/idx/flightrec）
+  + CLI 追加的 journal / tool_ledger 两面，全部经 IntegrityAddFinding 入同一
+  R.Findings/counts，Ok 单源重算。前置报告与 --apply 后复跑共用本过程，
+  杜绝旧实现 R2 := SessionIntegrityCheck(...) 漏掉 CLI 追加面而谎报健康。 }
+procedure BuildVerifyReport(const AHome, AWKey, ASessId, ADir: string;
+  out AR: TIntegrityReport; out AJ: TRunJournalAudit;
+  out ATL: TToolLedgerAudit; out ALedgerDamage: Integer);
+var
+  I, LedgerBad: Integer;
+  BadJournal: Boolean;
+  TLE: TToolLedgerEntryArray;
+begin
+  SessionIntegrityCheck(AHome, AWKey, ASessId, ADir, AR);
+  if not RunJournalAudit(ASessId, ADir, AJ) then
+  begin
+    AJ := Default(TRunJournalAudit);
+    if FileExists(RunJournalPath(ADir)) then
+    begin
+      AJ.Exists := True;
+      AJ.BadJson := 1;
+    end;
+  end;
+  BadJournal := (AJ.BadJson > 0) or (AJ.BadHash > 0) or
+    (AJ.BadVersion > 0) or (AJ.BadSeq > 0);
+  if BadJournal then
+    IntegrityAddFinding(AR, isvError, 'journal', 'damaged',
+      'damaged rows must not be silently skipped');
+  ToolLedgerAudit(ASessId, ADir, ATL);
+  LedgerBad := ATL.BadJson + ATL.BadHash + ATL.BadVersion + ATL.BadSeq +
+    ATL.OrphanCommit + ATL.Duplicate;
+  ALedgerDamage := LedgerBad;
+  if ATL.InFlight > 0 then
+  begin
+    ToolLedgerInFlight(ASessId, ADir, TLE);
+    for I := 0 to High(TLE) do
+      IntegrityAddFinding(AR, isvWarn, 'toolledger', 'unresolved_call',
+        'call=' + TLE[I].CallId + ' tool=' + TLE[I].Tool +
+        ' params_hash=' + TLE[I].ParamsHash +
+        ' (side-effect state UNDECIDED; reconcile manually)');
+  end;
+  if ATL.Superseded > 0 then
+    IntegrityAddFinding(AR, isvInfo, 'toolledger', 'superseded',
+      IntToStr(ATL.Superseded) +
+      ' prior intent(s) replaced by explicit session recover --retry; ' +
+      'side-effect state is still UNKNOWN (not reported as committed)');
+  if LedgerBad > 0 then
+    IntegrityAddFinding(AR, isvError, 'toolledger', 'damaged',
+      'ledger has ' + IntToStr(LedgerBad) +
+      ' bad/orphan/duplicate row(s); intent-commit evidence is not trustworthy');
+  AR.Ok := AR.ErrorCount = 0;
+end;
+
 function CliSessionVerify(const ARest: array of string;
   const Fmt: string): Integer;
 var
   SessId, Home, WKey, Dir, Err, RepairErr: string;
   Sess: TSession;
   R, R2: TIntegrityReport;
-  J: TRunJournalAudit;
-  TL: TToolLedgerAudit;
-  TLE: TToolLedgerEntryArray;
-  LedgerDamage, LedgerBad: Integer;
+  J, J2: TRunJournalAudit;
+  TL, TL2: TToolLedgerAudit;
+  LedgerDamage, LedgerDamage2: Integer;
   A: TIntegrityRepairActionArray;
   I: Integer;
-  BadJournal, Local, PlanMode, ApplyMode, RepairOk: Boolean;
+  Local, PlanMode, ApplyMode, RepairOk: Boolean;
+  OwnerErr: string;
 begin
   if not ParseVerifyOptions(ARest, SessId, PlanMode, ApplyMode, Err) then
   begin
@@ -1765,51 +1817,7 @@ begin
         ;
     end;
   end;
-  SessionIntegrityCheck(Home, WKey, SessId, Dir, R);
-  if not RunJournalAudit(SessId, Dir, J) then
-  begin
-    J := Default(TRunJournalAudit);
-    if FileExists(RunJournalPath(Dir)) then
-    begin
-      J.Exists := True;
-      J.BadJson := 1;
-    end;
-  end;
-  BadJournal := (J.BadJson > 0) or (J.BadHash > 0) or
-    (J.BadVersion > 0) or (J.BadSeq > 0);
-  if BadJournal then
-    IntegrityAddFinding(R, isvError, 'journal', 'damaged',
-      'damaged rows must not be silently skipped');
-  { R914 第六面：CLI 层直接问 runtime.tooljournal（依赖朝内合规），
-    in-flight = 未决（warn，人工对账），damage = 台账不可信（error）。
-    R917：所有结论一律经 IntegrityAddFinding 追加，counts 与 findings
-    数组同源；plain 的 findings 循环会打印它们，不再手写重复行。 }
-  ToolLedgerAudit(SessId, Dir, TL);
-  LedgerBad := TL.BadJson + TL.BadHash + TL.BadVersion + TL.BadSeq +
-    TL.OrphanCommit + TL.Duplicate;
-  LedgerDamage := LedgerBad;
-  if TL.InFlight > 0 then
-  begin
-    { R917：逐条进 findings（json 也带 call/tool/params_hash），不再只有
-      plain 手写行。WarnCount 由逐条数自然等于 TL.InFlight。 }
-    ToolLedgerInFlight(SessId, Dir, TLE);
-    for I := 0 to High(TLE) do
-      IntegrityAddFinding(R, isvWarn, 'toolledger', 'unresolved_call',
-        'call=' + TLE[I].CallId + ' tool=' + TLE[I].Tool +
-        ' params_hash=' + TLE[I].ParamsHash +
-        ' (side-effect state UNDECIDED; reconcile manually)');
-  end;
-  if TL.Superseded > 0 then
-    IntegrityAddFinding(R, isvInfo, 'toolledger', 'superseded',
-      IntToStr(TL.Superseded) +
-      ' prior intent(s) replaced by explicit session recover --retry; ' +
-      'side-effect state is still UNKNOWN (not reported as committed)');
-  if LedgerBad > 0 then
-    IntegrityAddFinding(R, isvError, 'toolledger', 'damaged',
-      'ledger has ' + IntToStr(LedgerBad) +
-      ' bad/orphan/duplicate row(s); intent-commit evidence is not trustworthy');
-  { R917：Ok 与 ErrorCount 单源重算，杜绝手工 Inc 与 findings 漂移。 }
-  R.Ok := R.ErrorCount = 0;
+  BuildVerifyReport(Home, WKey, SessId, Dir, R, J, TL, LedgerDamage);
   { R921：json 修复模式只输出**修复信封**一个文档（原实现先无条件打印
     体检报告、再打印修复信封，stdout 两个 JSON 对象，json.load 报
     'Extra data'）。体检报告在非修复模式仍是唯一文档；plain 两种模式都
@@ -1847,14 +1855,17 @@ begin
     修复后复跑只读体检，报告真实结果（不再沿用修复前的 error 计数）。 }
   if PlanMode then
   begin
-    { 真源有中段坏行 / 真源缺失时绝不猜修：体检已报 error，修复模式必须
-      明确拒修（退出 2），不能只说「没有可修项」让人误以为已安全。
-      R921：json 修复模式只输出一个修复信封；其 ok 字段与退出码由同一个
-      RepairOk 驱动，旧实现「ok:=(AErr='') / 报告 ok / 退出码按 R2.Ok」
-      三套判据分叉（apply 后 R2.Ok=false 时信封仍 ok=true 却退出 2）。 }
-    if R.ErrorCount > 0 then
+    { R922：修复资格只取决于**真源**可修性，由 owner 层
+      EventSourceHasUnrepairable 单源判定（R913 自己的 fail-closed 检查）。
+      旧实现用 R.ErrorCount > 0 把 flightrec 坏头 / journal 坏行等非真源
+      error 一律写成「event source has unrepairable findings」，既谎报理由
+      又过度拒修一个不碰这些面的可修 torn tail。其它失败（备份已存在 /
+      写失败 / 前缀不可解析）由 SessionIntegrityRepair 自带 AErr 如实回传。
+      R921：ok 与退出码由同一 RepairOk 驱动。 }
+    if EventSourceHasUnrepairable(Dir, OwnerErr) then
     begin
-      RepairErr := 'event source has unrepairable findings; no safe repair';
+      RepairErr := 'event source has unrepairable findings; no safe repair: ' +
+        OwnerErr;
       if Fmt = 'json' then
         WriteLn(IntegrityRepairJson(R, ApplyMode, False, A, RepairErr))
       else
@@ -1870,10 +1881,15 @@ begin
       Exit(2);
     end;
     if ApplyMode then
-      SessionIntegrityCheck(Home, WKey, SessId, Dir, R2)
+      BuildVerifyReport(Home, WKey, SessId, Dir, R2, J2, TL2, LedgerDamage2)
     else
       R2 := R;
-    RepairOk := (not ApplyMode) or R2.Ok;
+    { R922：ok + rc 一律表**六面整体健康**，与动作是否执行解耦——plan
+      时 R2=R（修复前六面），apply 时 R2 为六面复跑。旧式
+      `(not ApplyMode) or R2.Ok` 会让 dry-run 在损坏会话上谎报
+      ok=true rc=0，与 R913（plan 遇 error 退出 2）及本轮契约矛盾。
+      动作结果由 applied / actions[].applied 独立表达。 }
+    RepairOk := R2.Ok;
     if Fmt = 'json' then
       WriteLn(IntegrityRepairJson(R2, ApplyMode, RepairOk, A, ''))
     else

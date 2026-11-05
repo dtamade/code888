@@ -239,6 +239,113 @@ def probe_verify_repair_json(binary, home, verbose):
     note("  ok   R921 json refuse single doc", verbose)
 
 
+def _new_session(binary, home, sid):
+    r = run(binary, ["analyze", "--local", "--provider", "fake",
+                     "-s", sid, "hello"], home)
+    if r.returncode != 0:
+        return None
+    root = os.path.join(home, ".code888", "sessions")
+    for dp, _, fs in os.walk(root):
+        if "events.jsonl" in fs and dp.rstrip(os.sep).endswith(sid):
+            return dp
+    return None
+
+
+def probe_verify_repair_scope(binary, home, verbose):
+    """R922：修复资格只取决于真源可修性（owner EventSourceHasUnrepairable
+    单源），其它面 error 不得被写成 'event source has unrepairable findings'
+    而过度拒修；--apply 后复跑必须六面同源（含 CLI 追加的 journal/
+    tool_ledger），不许谎报 session 健康。"""
+    # 场景 A：flightrec 坏头（非真源 error）+ 可修 torn tail
+    dir_a = _new_session(binary, home, "r922-a")
+    if not check(dir_a is not None, "R922 场景 A 建会话成功"):
+        return
+    with open(os.path.join(dir_a, "events.jsonl"), "a", encoding="utf-8") as f:
+        f.write('{"id":"half","kind":"x"')     # 无尾换行 torn tail（可修）
+    replay_dir = os.path.join(dir_a, ".replay")
+    recs = sorted(
+        os.path.join(replay_dir, n) for n in os.listdir(replay_dir)
+        if n.endswith(".json")) if os.path.isdir(replay_dir) else []
+    if recs:                                  # 坏飞行记录头 → 非真源 error
+        with open(recs[0], "w", encoding="utf-8") as f:
+            f.write('BROKEN-HEAD\n{"body":1}\n')
+    check(len(recs) > 0, "R922 场景 A 有飞行记录可注入", f"n={len(recs)}")
+
+    # 六面体检先确认 error 来自 flightrec、不是 events
+    r = run(binary, ["session", "verify", "--session", "r922-a",
+                     "--format", "json"], home)
+    pre = json.loads(r.stdout)
+    err_faces = [x["face"] for x in pre.get("findings", [])
+                 if x["severity"] == "error"]
+    check("flightrec" in err_faces and "events" not in err_faces,
+          "R922 场景 A error 来自非真源面", f"faces={err_faces}")
+
+    # plan：不得谎报 event source 不可修，且必须列出 torn_tail 计划
+    r = run(binary, ["session", "verify", "--session", "r922-a",
+                     "--format", "json", "--repair-plan"], home)
+    doc = json.loads(r.stdout)
+    codes = [a.get("code") for a in doc.get("actions", [])]
+    check("torn_tail" in codes,
+          "R922 非真源 error 不得过度拒修（须列 torn_tail 计划）",
+          f"codes={codes} error={doc.get('error')!r}")
+    check("event source has unrepairable" not in (doc.get("error") or ""),
+          "R922 plan 不得谎报 event source 不可修",
+          f"error={doc.get('error')!r}")
+    # R922 自洽：dry-run 的 ok+rc 也必须表六面整体健康（与 apply 同判据），
+    # 不得因「尚未写」就谎报 ok=true rc=0；但计划仍须列出（不拒修）。
+    check(doc.get("ok") is False and r.returncode == 2,
+          "R922 plan 损坏会话须报不健康（ok/rc 六面同源）",
+          f"ok={doc.get('ok')} rc={r.returncode}")
+    check(doc.get("ok") == (r.returncode == 0),
+          "R922 plan ok 与 rc 同源", f"ok={doc.get('ok')} rc={r.returncode}")
+    note("  ok   R922 plan torn_tail not refused", verbose)
+
+    # apply：六面仍不健康（flightrec 坏头），ok 必须与 rc 同源（不许
+    # 因 R2 漏 CLI 面而谎报 ok=true），但 torn_tail 确实被修复
+    r = run(binary, ["session", "verify", "--session", "r922-a",
+                     "--format", "json", "--apply"], home)
+    doc = json.loads(r.stdout)
+    applied_codes = [a.get("code") for a in doc.get("actions", [])
+                     if a.get("applied")]
+    check("torn_tail" in applied_codes,
+          "R922 apply 确实修了 torn_tail", f"applied={applied_codes}")
+    check(doc.get("ok") == (r.returncode == 0),
+          "R922 apply ok 与 rc 同源", f"ok={doc.get('ok')} rc={r.returncode}")
+    check(doc.get("ok") is False and r.returncode == 2,
+          "R922 其它面 error 未消除时必须报不健康（六面同源）",
+          f"ok={doc.get('ok')} rc={r.returncode}")
+    check("event source has unrepairable" not in (doc.get("error") or ""),
+          "R922 apply 不得谎报 event source 不可修",
+          f"error={doc.get('error')!r}")
+    note("  ok   R922 apply six-face honest", verbose)
+
+    # 场景 B：坏 journal 行（CLI 追加面 error）+ 真源健康无可修项
+    dir_b = _new_session(binary, home, "r922-b")
+    if not check(dir_b is not None, "R922 场景 B 建会话成功"):
+        return
+    jpath = os.path.join(dir_b, ".run", "journal.jsonl")
+    with open(jpath, "a", encoding="utf-8") as f:
+        f.write("GARBAGE-JOURNAL-LINE\n")
+    r = run(binary, ["session", "verify", "--session", "r922-b",
+                     "--format", "json"], home)
+    pre = json.loads(r.stdout)
+    check(pre.get("ok") is False and pre.get("journal", {}).get("bad_json", 0) > 0,
+          "R922 场景 B journal error 可见", f"ok={pre.get('ok')}")
+
+    r = run(binary, ["session", "verify", "--session", "r922-b",
+                     "--format", "json", "--apply"], home)
+    doc = json.loads(r.stdout)
+    check("event source has unrepairable" not in (doc.get("error") or ""),
+          "R922 场景 B 不得谎报 event source 不可修",
+          f"error={doc.get('error')!r}")
+    # 关键：R2 若只跑 SessionIntegrityCheck（漏 CLI journal/tool_ledger），
+    # 会误判健康 → ok=true rc=0。六面同源必须 ok=false rc=2。
+    check(doc.get("ok") is False and r.returncode == 2,
+          "R922 apply 复跑必须含 CLI 追加面（否则谎报健康）",
+          f"ok={doc.get('ok')} rc={r.returncode} error={doc.get('error')!r}")
+    note("  ok   R922 R2 includes CLI faces", verbose)
+
+
 def probe_format_missing_value(binary, home, verbose):
     r = run(binary, ["doctor", "--format"], home)
     check(r.returncode == 1, "--format 缺值应 rc=1", f"rc={r.returncode}")
@@ -272,6 +379,8 @@ def main():
         probe_verify_repair_flags(binary, home, args.verbose)
         print("check_cli_contract: verify 修复模式 json 单文档 / ok 同源")
         probe_verify_repair_json(binary, home, args.verbose)
+        print("check_cli_contract: verify 修复资格/六面同源（R922）")
+        probe_verify_repair_scope(binary, home, args.verbose)
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

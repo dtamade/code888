@@ -14238,3 +14238,27 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（`ttest_entries=3511`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r921-full.log`）。本轮一次全绿，无计时腿假红。
 - 结论：把「一次 `--format json` 调用 = 一个 stdout 文档」与「状态字段与退出码同源」两条 CLI 通例收口；R917 的单源纪律从报告内部扩到输出拓扑。
 - 下一步：显式列文件提交 R921；R922 优先修真机登记的「拒修理由谎报（flightrec 坏头 + 可修 torn tail）+ `R2` 漏 CLI 追加的 journal/tool_ledger findings」。
+
+## R922 — 修复资格单源 + 六面复跑同源（2026-11-06）
+
+- 时间：开始 2026-11-06 07:00，结束 2026-11-06 07:40。
+- 目标：R921 真机登记、按一次一刀纪律留到本轮的独立缺陷（R913 双重守卫 + R914/R916/R917 语义漂移）。
+- 真机复现（旧行为，两个场景）：
+  - 场景 A：`analyze` 会话注入「flightrec 坏头（非真源 error）+ 无尾换行 torn tail（可修）」→ `verify` 六面 `ok=false errors=1 error_faces=['flightrec/corrupt_header']`，但 `--repair-plan`/`--apply` 均输出 `error: event source has unrepairable findings; no safe repair` + `actions=[]` + rc=2 —— **过度拒修且谎报理由**。
+  - 场景 B：健康会话注入坏 journal 行（CLI 追加面 error）→ `--apply` 同样谎报 `event source has unrepairable findings`。
+  - 附带缺陷：`--apply` 后 `R2 := SessionIntegrityCheck(...)` 只跑前四面，漏 CLI 追加的 journal/tool_ledger findings（负控 B 实测会 `ok=True rc=0` 谎报健康）。
+- 改动（3 个源文件）：
+  - `src/code888.session.integrity.pas`：公开 `EventSourceHasUnrepairable`（R913 本就存在于 `SessionIntegrityRepair` 内部的逐行 fail-closed 单源），供 CLI 唯一资格判定，不造第二套事件解析。
+  - `src/code888.cli.sessionops.pas`：新增 `BuildVerifyReport` 六面单源（`SessionIntegrityCheck` 前四面 + journal + tool_ledger 两面全经 `IntegrityAddFinding`、`Ok` 单源重算），前置报告与 `--apply` 后 `R2` 共用；删掉 CLI 内联的六面装配块；`CliSessionVerify` 守卫从 `R.ErrorCount > 0` 改为 `EventSourceHasUnrepairable(Dir, OwnerErr)`，理由附 owner 具体行号；其它失败由 `SessionIntegrityRepair` 的 `AErr` 如实回传。
+  - `scripts/check_cli_contract.py`：新增 `probe_verify_repair_scope`（`_new_session` 辅助 + 场景 A/B 真机会话；断言 error face 非真源、plan 列 `torn_tail`、不谎报 event source、apply `torn_tail applied=true`、ok 与 rc 同源、其它面 error 未消除时 `ok=false rc=2`、R2 含 CLI 追加面）。
+  - 文档：`docs/server/CONTRACT.md` / `docs/session/CONTRACT.md` / `docs/cli/CONTRACT.md` / `docs/cli/README.md` / `docs/user-guide.md` R922 行、`docs/reference-codebases.md` §3.44（含把 §3.41「登记 R922」改为已闭环）。
+- 验证：
+  - 失败优先：先加 probe → `make check-cli-contract` **RC=2，5/89 红**（`torn_tail` 计划缺失 ×2、apply 未修 ×1、谎报理由 ×2）；修后 **89 项全一致**。
+  - 实现级负控 A：完整改回旧守卫 `R.ErrorCount>0` + 旧死理由 → **5/89 红**；负控 B：`R2` 改回裸 `SessionIntegrityCheck` → `R922 apply 复跑必须含 CLI 追加面 — ok=True rc=0` **1/89 红**；逐字节还原均 **91/91**；负控 C（`RepairOk` 改回 `(not ApplyMode) or R2.Ok`）→ `ok=True rc=0` 谎报 **1/91 红**，还原绿。
+  - 真机两场景全链路：A `--repair-plan` `ok=false applied=false actions=[torn_tail]` rc=2（列出计划不拒修，但 ok+rc 仍表六面不健康，与 apply 同判据）；`--apply` `ok=false applied=true actions=[torn_tail applied=true]` rc=2（动作成功 ≠ 会话健康）；post verify `warnings=0 errors=1`（torn tail 已修、flightrec 仍坏）；B `--apply` `ok=false rc=2 actions=[]`（六面同源不谎报健康）。
+  - R913 契约兼容：真源真坏（中段坏行）→ `--repair-plan` rc=2 + `error: … unrepairable event line 3; refuse repair`，plain 同行，R921 单文档/ok-rc 同源不变。
+  - `make check-modules` enforce PASS（edges=2957/2957）、`gen-test-count --check` PASS（`ttest_entries=3511` 无变化）、`make docs-check` / `check-cli-contract` **91 项全一致** / `check-duplication` / `check-followup` / `git diff --check` PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`FULL=1 make check-server-e2e` **RC=0**。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（RepairOk 收敛后复跑，日志 `~/.cache/gotmp/opencode/r922-full2.log`；6 = `test_http` gated DEFERRED）。本轮一次全绿，无计时腿假红。
+- 结论：把「修复资格」收敛到真源 owner 单源、把「六面报告装配」收敛到单一过程；明确区分 `applied/actions[].applied`（动作）与 `ok`+rc（整体健康），不再过度拒修、不再谎报理由、不再漏面谎报健康。
+- 下一步：显式列文件提交 R922；之后候选：集成审计候选 3（`docs/reference-codebases.md` §3.35–§3.38 旧 H 系列与新 R 系列双套编号歧义，纯文档整理），或新一轮非 session 轴缺陷审计。

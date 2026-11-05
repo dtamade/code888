@@ -1025,7 +1025,24 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.cli.sessionops.pas`（`CliSessionVerify` 报告输出 gate + `RepairOk` 单源 + `IntegrityRepairJson` 的 `AOk` 参数）、`scripts/check_cli_contract.py`（`probe_verify_repair_json`）、`docs/cli/CONTRACT.md` / `docs/server/CONTRACT.md` R921 行。负控：改回双写 → 3/58 红（`Extra data`）；拒修分支 `AOk` 改 True → `R921 拒修 ok=false — ok=True` 1/76 红；均逐字节还原转绿。
 
-**登记（本刀不摊，R922 目标）**：真机另发现 R913/R914 遗留独立语义缺陷——「flightrec 坏头（非真源 error）+ 可修 torn tail」时 CLI 守卫 `R.ErrorCount>0` 用写死理由 `event source has unrepairable findings` 过度拒修且谎报，且 `--apply` 后 `R2 := SessionIntegrityCheck(...)` 漏掉 CLI 追加的 journal/tool_ledger findings。证据 `~/.cache/gotmp/opencode/r921-r2`（`verify before errors=1 warnings=1`、`--apply` 输出 `ok=false` + `event source has unrepairable findings`）。按「一次一刀」纪律不摊半成品。
+**登记 → 已由 R922 闭环**：R921 真机发现的「flightrec 坏头（非真源 error）+ 可修 torn tail」时 CLI 守卫 `R.ErrorCount>0` 谎报 `event source has unrepairable findings` 过度拒修、且 `--apply` 后 `R2 := SessionIntegrityCheck(...)` 漏掉 CLI 追加的 journal/tool_ledger findings，已在 R922 修复（见 §3.44）。证据 `~/.cache/gotmp/opencode/r921-r2` / `r922-final-a` / `r922-final-b`。
+
+### 3.44 修复资格单源 + 六面复跑同源（R922，2026-11-06）
+
+> 触发：R921 真机登记的独立缺陷（R913 的双重守卫 + R914/R916/R917 把 CLI 追加面计入 `R.ErrorCount` 后语义漂移）。这是本仓多轮叠加的**职责边界回归**，与 R921 的输出拓扑正交、同属「单源」纪律。
+
+| 维度 | 三仓通例（审计口径） | code888 R922 前（缺陷） | R922 后 |
+|---|---|---|---|
+| 修复资格判定 | 只针对要动的数据面本身，不因旁车/观测面 error 拒绝对真源的安全修复（codex 尾部补换行、opencode 派生缓存重建、grok 坏行隔离均各管各面） | CLI `if R.ErrorCount > 0` 把 flightrec 坏头 / journal 坏行 / tool_ledger 未决等**非真源** error 一律写成死理由 `event source has unrepairable findings` → 过度拒修且谎报 | CLI 守卫改用 owner 层 `EventSourceHasUnrepairable`（R913 自己的逐行 fail-closed 单源），只拒真源真不可修，理由附具体行号；其它失败由 `SessionIntegrityRepair` 的 `AErr` 如实回传 |
+| 复跑完整性 | 报告面与决策面同源（同一套检查，不在两条路径各算一次） | `--apply` 后 `R2 := SessionIntegrityCheck(...)` 只跑四面，漏 CLI 追加的 journal/tool_ledger → 可谎报 `ok=true rc=0` | `BuildVerifyReport` 六面单源，前置体检与 apply 后 `R2` 共用 |
+| 动作成功 vs 会话健康 | 区分「本次动作」与「整体状态」，不互相冒充 | 拒修时 `actions=[]` 但称 event source 坏；修复后又可能称整体健康 | `applied/actions[].applied` 表动作，`ok` + rc 表六面整体健康；场景 A `applied=true` + `torn_tail applied=true` 但 `ok=false rc=2`（flightrec 仍坏） |
+
+**borrow / reject**：
+- **借** R913 owner 层 `EventSourceHasUnrepairable` 的 fail-closed 逐行判定（本就存在于 `SessionIntegrityRepair` 内部），把它提升为 CLI 唯一的资格判定；**拒** R913 当初「CLI 再叠一层 `R.ErrorCount>0`」的双守卫——两处判定随轮次演进必然漂移，且第二处只能用写死理由。
+- **借** R917 `IntegrityAddFinding` 的「counts 与 findings 同源」，把它从「一次报告内部」扩到「前置报告与复跑报告共用同一装配过程」；**拒**任何「复跑用简化路径」的捷径。
+- **不声称**：不自动修 flightrec 坏头 / journal 坏行 / tool_ledger 未决（R913 明确不碰这些面）；放宽守卫只意味着「不因它们而拒绝一个不碰它们的 torn-tail 修复」，它们仍使 `ok=false rc=2`，六面诚实性不打折。
+
+**证据落点**：`src/code888.session.integrity.pas`（公开 `EventSourceHasUnrepairable`）、`src/code888.cli.sessionops.pas`（`BuildVerifyReport` 六面单源 + 守卫收敛）、`scripts/check_cli_contract.py`（`probe_verify_repair_scope` 场景 A/B）。负控：完整改回旧守卫+旧理由 → 5/89 红；`R2` 改回裸 `SessionIntegrityCheck` → `ok=True rc=0` 1/89 红；逐字节还原均 89/89 绿。真源真坏（中段坏行）仍具名拒修 `unrepairable event line 3; refuse repair` 退出 2，R913/R921 契约兼容。
 
 ## 6. 修订
 
