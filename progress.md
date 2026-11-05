@@ -14106,3 +14106,21 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3500 passed / 0 failed / 6 skipped**（`ttest_entries=3507`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r914-full2.log`）。首跑门测全绿（3500/0/6）但 `check-modules` 因 `provider.replay` 两条新 uses 边未登记而红，regen allowlist 后复跑全绿；非产品缺陷、门限未放松。
 - 结论：把「工具副作用状态未知」从三仓的 at-least-once/谎报未执行，升级为「意图可判定 + 未决显式暴露 + 不自动重放」；诚实边界写进 CONTRACT 与用户文档。
 - 下一步：显式列文件提交 R914；之后继续架构现代化巡检（工具调用去重/取消语义、或 server 面一致性）。
+
+## R915 — 工具台账跨 turn seq 续写（2026-11-06）
+
+- 时间：开始 2026-11-06 00:30，结束 2026-11-06 01:15。
+- 目标：修 R914 的真实回归。R914 把 `FLedgerSeq` 放在 `TTurnMachine` 实例里、每 turn 从 0 起，但 `<PersistDir>/.run/toolcalls.jsonl` 是**会话级**文件，`ToolLedgerAudit` 要求 seq 严格 `PrevSeq+1`。跨 turn 必然断裂。
+- 复现证据：同一会话用 `CODE888_REPLAY_FIXTURE` 连跑两个带 tool 的 turn → 台账 40 行 seq 为 `1..20, 1..20`，`strictly_increasing=False`；`session verify` 报 `damage=20` + `error tool_ledger integrity` 退出 2（健康会话假红）。
+- 改动：
+  - `src/code888.runtime.tooljournal.pas`：新增 `ToolLedgerMaxSeq(ASession, APersistDir)`（只读扫描、只数本会话有效行、坏行/跨会话跳过、无文件=0）。
+  - `src/code888.runtime.turn.pas`：`LedgerIntentBatch` 每批开始时 `FLedgerSeq := ToolLedgerMaxSeq(S.Id, S.PersistDir)`，从文件级最大 seq 续写；批内 intent 1..N / commit N+1..2N 不变。
+  - `tests/runtime/test_journal.lpr`：+1 门测（模拟跨 turn 新实例续写 1..40 严格连续、20 对全 settled、零 BadSeq、`s-other` 返 0）。
+- 验证：
+  - `test_journal` **18 passed / 0 failed / 0 skipped**（+1）；`ttest_entries=3508`。
+  - 真机修复后：3 turn × 10 轮 = 60 行 `strictly=True max=60`；`session verify` `committed=30 in_flight=0 damage=0`、退出 0。
+  - `make check-modules` enforce PASS（edges=2957/2957）、docs-check/gen-test-count PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段，seq 续写改动后 `tool_inflight` 仍成立）；`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3501 passed / 0 failed / 6 skipped**（`ttest_entries=3508`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r915-full.log`）。
+- 结论：把「审计严格 seq」与「写入侧同源续写」配齐；否则严格性会反噬正确性。教训已写进 `docs/reference-codebases.md` §3.35 修订。
+- 下一步：显式列文件提交 R915；之后继续架构现代化巡检。

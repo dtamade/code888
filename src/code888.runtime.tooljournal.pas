@@ -83,6 +83,10 @@ type
 
 { 台账路径（PersistDir 空返回 ''）。 }
 function ToolLedgerPath(const APersistDir: string): string;
+{ R915：只读扫描当前最大 seq（坏行跳过；无文件/无有效行 = 0）。
+  跨 turn 续写用：新 turn 的 TTurnMachine 实例 seq 不能从 0 重来，
+  否则严格 seq 审计会把整个新 turn 判成 BadSeq（健康会话假红）。 }
+function ToolLedgerMaxSeq(const ASession, APersistDir: string): Int64;
 { hash 单源：kind + #10 + session + #10 + turn + #10 + call + #10 + value。 }
 function ToolLedgerHashOf(const AKind, ASession, ATurn, ACall,
   AValue: string): string;
@@ -121,6 +125,48 @@ begin
     Exit('');
   Result := PathJoin2(PathJoin2(APersistDir, kToolLedgerDir),
     kToolLedgerFileName);
+end;
+
+function ToolLedgerMaxSeq(const ASession, APersistDir: string): Int64;
+var
+  P, Text, Line: string;
+  I, P2: Integer;
+  Doc: IJsonDocument;
+  V: TJsonValue;
+  S: Int64;
+begin
+  Result := 0;
+  P := ToolLedgerPath(APersistDir);
+  if (P = '') or (not FileExists(P)) then
+    Exit;
+  try
+    Text := ReadFileText(P);
+  except
+    Exit;
+  end;
+  I := 1;
+  while I <= Length(Text) do
+  begin
+    P2 := I;
+    while (P2 <= Length(Text)) and (Text[P2] <> #10) do
+      Inc(P2);
+    Line := Trim(Copy(Text, I, P2 - I));
+    I := P2 + 1;
+    if Line = '' then
+      Continue;
+    Doc := JsonParse(Line);
+    if Doc.HasError then
+      Continue;
+    V := Doc.Root.Get('session');
+    if (not V.IsValid) or (V.AsStr.ToString <> ASession) then
+      Continue;
+    V := Doc.Root.Get('seq');
+    if not V.IsValid then
+      Continue;
+    S := V.AsInt;
+    if S > Result then
+      Result := S;
+  end;
 end;
 
 function ToolLedgerHashOf(const AKind, ASession, ATurn, ACall,

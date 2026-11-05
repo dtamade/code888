@@ -955,7 +955,8 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 - **借** codex 「从历史重建已见 id」的思路（`SeenIds::from_history`）作为恢复时对账凭证；但**拒** `persist_rollout_items` 失败仅 `error!` 不阻断（`session/mod.rs:4551`）的 best-effort 纪律——code888 的 intent 必须 fsync 成功才 dispatch。
 - **不声称**：工具副作用（写文件 / 执行命令 / 网络调用）本身无法被 code888 原子化或回滚，故 **不承诺 exactly-once**。三态 `intent`（已落盘、副作用状态未知）→ `commit`（工具结果已进事件轨，可判定）/ 崩溃后残留 in-flight = **未决**，进入显式待对账态；台账不自动重放工具、不由模型静默续跑。这是把「未知」诚实暴露并给出可判定凭证，而非消除未知。
 
-**证据落点**：`src/code888.runtime.tooljournal.pas`、`src/code888.runtime.turn.pas`（`DoTools` intent/commit 接线）、`src/code888.session.integrity.pas`（第六面）、`tests/runtime/test_tooljournal.lpr`、`scripts/check_crash_matrix.py`、各 CONTRACT。
+**证据落点（R914）**：`src/code888.runtime.tooljournal.pas`、`src/code888.runtime.turn.pas`（`DoTools` intent/commit 接线）、`src/code888.cli.sessionops.pas`（第六面）、`tests/runtime/test_journal.lpr`、`scripts/check_crash_matrix.py`、各 CONTRACT。
+- **R915 修订**：R914 初版把 seq 做成 turn 局部计数，跨 turn 断裂导致健康会话假红（真机两 turn → `damage=20`）；已改为 `ToolLedgerMaxSeq` 从会话级台账续写，并补跨 turn 门测。这正说明「审计严格 seq」必须配「写入侧同源续写」，否则严格性会反噬正确性。
 
 ---
 

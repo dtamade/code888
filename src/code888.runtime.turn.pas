@@ -2044,6 +2044,11 @@ begin
   S := FRunner.FCtx.Session;
   if (S = nil) or (S.PersistDir = '') then
     Exit;   { stdio / 无落盘会话：台账 no-op，零行为变化 }
+  { R915：seq 是台账文件级（会话级）连续值，不是 turn 局部。新
+    TTurnMachine 实例必须从文件当前最大 seq 续写；否则跨 turn 会把整个
+    新 turn 判成 BadSeq，健康会话假红（真机复现：两 turn 各 1..20 →
+    damage=20）。 }
+  FLedgerSeq := ToolLedgerMaxSeq(S.Id, S.PersistDir);
   SetLength(FLedgerCalls, Length(ACalls));
   for I := 0 to High(ACalls) do
     FLedgerCalls[I] := ACalls[I];

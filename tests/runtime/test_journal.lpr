@@ -452,6 +452,54 @@ begin
   end;
 end;
 
+{ R915 回归：seq 是台账文件级（会话级）连续值。模拟跨 turn 的新实例
+  从 ToolLedgerMaxSeq 续写，严格 seq 审计必须全绿（旧行为每 turn 从 0
+  重来 → 整个新 turn 被判 BadSeq，健康会话假红）。 }
+procedure TestToolLedgerMaxSeqAcrossTurns;
+var
+  Dir, Session: string;
+  A: TToolLedgerAudit;
+  Base, I: Int64;
+begin
+  Dir := NewRoot('toolmaxseq');
+  Session := 's-tool';
+  try
+    { 第一个 turn：10 轮 intent/commit }
+    Base := ToolLedgerMaxSeq(Session, Dir);
+    CheckEqual(Int64(0), Base, 'empty ledger max seq = 0');
+    for I := 1 to 10 do
+    begin
+      CheckTrue(ToolLedgerIntent(Dir, Session, 't1', 'call_1', 'bash',
+        '{"cmd":"echo"}', Base + I * 2 - 1), 't1 intent');
+      CheckTrue(ToolLedgerCommit(Dir, Session, 't1', 'call_1', 'ok',
+        Base + I * 2), 't1 commit');
+    end;
+    CheckEqual(Int64(20), ToolLedgerMaxSeq(Session, Dir), 'max seq after t1');
+    { 第二个 turn：新实例从 max 续写，不得从 1 重来 }
+    Base := ToolLedgerMaxSeq(Session, Dir);
+    CheckEqual(Int64(20), Base, 't2 starts at 20');
+    for I := 1 to 10 do
+    begin
+      CheckTrue(ToolLedgerIntent(Dir, Session, 't2', 'call_1', 'bash',
+        '{"cmd":"echo"}', Base + I * 2 - 1), 't2 intent');
+      CheckTrue(ToolLedgerCommit(Dir, Session, 't2', 'call_1', 'ok',
+        Base + I * 2), 't2 commit');
+    end;
+    CheckEqual(Int64(40), ToolLedgerMaxSeq(Session, Dir), 'max seq after t2');
+    CheckTrue(ToolLedgerAudit(Session, Dir, A), 'audit across turns');
+    CheckEqual(Int64(20), Int64(A.IntentCount), '20 intents');
+    CheckEqual(Int64(20), Int64(A.CommitCount), '20 commits');
+    CheckEqual(Int64(20), Int64(A.Committed), 'all settled');
+    CheckEqual(Int64(0), Int64(A.InFlight), 'no in-flight');
+    CheckEqual(Int64(0), Int64(A.BadSeq), 'no seq breaks across turns');
+    { 其它会话的行不得抬高本会话 seq（本夹具全是 s-tool 行） }
+    CheckEqual(Int64(0), ToolLedgerMaxSeq('s-other', Dir),
+      'foreign session sees zero');
+  finally
+    DropRoot(Dir);
+  end;
+end;
+
 procedure TestToolLedgerHashSingleSource;
 var
   H1, H2, P1, P2: string;
@@ -482,6 +530,7 @@ begin
   T.Test('R914 tool ledger in-flight visible', @TestToolLedgerInFlightVisible);
   T.Test('R914 tool ledger damage named', @TestToolLedgerDamageNamed);
   T.Test('R914 tool ledger multi-round same call', @TestToolLedgerMultiRoundSameCall);
+  T.Test('R915 tool ledger max seq across turns', @TestToolLedgerMaxSeqAcrossTurns);
   T.Test('R914 tool ledger hash single source', @TestToolLedgerHashSingleSource);
   T.Test('key stability', @TestKeyStability);
   T.Test('prompt cut', @TestPromptCut);
