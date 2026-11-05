@@ -152,6 +152,7 @@ code888.cli.sessionops	code888.cli.parse	baseline	-
 code888.cli.sessionops	code888.cli.support	baseline	-
 code888.cli.sessionops	code888.config	baseline	-
 code888.cli.sessionops	code888.protocol	baseline	-
+code888.cli.sessionops	code888.protocol.codec	baseline	-
 code888.cli.sessionops	code888.runtime.journal	baseline	-
 code888.cli.sessionops	code888.server.discover	baseline	-
 code888.cli.sessionops	code888.server.superset	baseline	-
@@ -160,6 +161,7 @@ code888.cli.sessionops	code888.server.udsrpc	baseline	-
 code888.cli.sessionops	code888.session	baseline	-
 code888.cli.sessionops	code888.session.export	baseline	-
 code888.cli.sessionops	code888.session.flightrec	baseline	-
+code888.cli.sessionops	code888.session.integrity	baseline	-
 code888.cli.sessionops	code888.workspace.permission	baseline	-
 code888.cli.sessionops	nextpas.core.base	baseline	-
 code888.cli.sessionops	nextpas.core.exception	baseline	-
@@ -1266,6 +1268,15 @@ code888.session.index	nextpas.core.json.types	baseline	-
 code888.session.index	nextpas.core.json.value	baseline	-
 code888.session.index	nextpas.core.path	baseline	-
 code888.session.index	nextpas.core.text.conv	baseline	-
+code888.session.integrity	code888.protocol	baseline	-
+code888.session.integrity	code888.protocol.types	baseline	-
+code888.session.integrity	code888.session.core	baseline	-
+code888.session.integrity	code888.session.flightrec	baseline	-
+code888.session.integrity	code888.session.replayindex	baseline	-
+code888.session.integrity	nextpas.core.base	baseline	-
+code888.session.integrity	nextpas.core.fs	baseline	-
+code888.session.integrity	nextpas.core.text.ascii	baseline	-
+code888.session.integrity	nextpas.core.text.view	baseline	-
 code888.session.migration	code888.protocol	baseline	-
 code888.session.migration	code888.session.core	baseline	-
 code888.session.migration	code888.session.export	baseline	-

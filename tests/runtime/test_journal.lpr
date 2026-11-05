@@ -158,6 +158,42 @@ begin
   end;
 end;
 
+{ R910：恢复列表可 fail-soft 跳过坏行，但完整性审计必须把它们数出来。 }
+procedure TestJournalAuditReportsDamage;
+var
+  Dir, Id: string;
+  J: TRunJournal;
+  A: TRunJournalAudit;
+begin
+  Dir := NewRoot('audit');
+  try
+    J := TRunJournal.Create('s1', Dir);
+    try
+      CheckTrue(J.BeginTurn('valid intent', 0, Id), 'intent');
+    finally
+      J.Free;
+    end;
+    CheckTrue(RunJournalAudit('s1', Dir, A), 'audit reads file');
+    CheckTrue(A.Exists, 'journal exists');
+    CheckEqual(Int64(1), Int64(A.Valid), 'one valid line');
+    CheckEqual(Int64(0), Int64(A.BadJson), 'no bad json yet');
+    CheckEqual(Int64(1), Int64(A.Unfinished), 'one unfinished turn');
+
+    AppendFileText(RunJournalPath(Dir), 'not json at all' + #10);
+    AppendFileText(RunJournalPath(Dir),
+      '{"v":1,"seq":99,"kind":"turn_intent","turn":"t98",' +
+      '"key":"x","session":"s1","prompt":"forged","state":"",' +
+      '"messages":0,"prompt_cut":false,"hash":"deadbeef"}' + #10);
+    CheckTrue(RunJournalAudit('s1', Dir, A), 'audit re-reads file');
+    CheckEqual(Int64(1), Int64(A.BadJson), 'bad json counted');
+    CheckEqual(Int64(1), Int64(A.BadHash), 'forged hash counted');
+    CheckEqual(Int64(0), Int64(A.BadSeq), 'invalid lines excluded from seq audit');
+    CheckEqual(Int64(2), Int64(A.Lines - A.Valid), 'all damaged lines visible');
+  finally
+    DropRoot(Dir);
+  end;
+end;
+
 procedure TestKeyStability;
 var
   A, B, C: string;
@@ -304,6 +340,7 @@ begin
   T.Test('abandon idempotent', @TestAbandonIdempotent);
   T.Test('claim resume idempotent', @TestClaimIdempotent);
   T.Test('corrupt line tolerated', @TestCorruptLineTolerated);
+  T.Test('R910 audit reports damage', @TestJournalAuditReportsDamage);
   T.Test('key stability', @TestKeyStability);
   T.Test('prompt cut', @TestPromptCut);
   T.Test('seq across reopen', @TestSeqAcrossReopen);

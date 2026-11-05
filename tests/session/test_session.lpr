@@ -25,6 +25,7 @@ uses
   code888.protocol.codec,
   code888.protocol.fold,
   code888.session.flightrec,
+  code888.session.integrity,
   code888.session,
   code888.session.core,
   code888.session.pure,
@@ -9760,6 +9761,73 @@ begin
   end;
 end;
 
+{ R910：完整性体检——健康会话绿；中段坏事件行 / meta 漂移 / 坏 journal
+  必须具名，且不能因为 LoadSession 抛错就只回一句 session corrupt。 }
+procedure TestSessionIntegrityCheck;
+var
+  Home, WKey, Dir, P, JPath: string;
+  S: TSession;
+  R: TIntegrityReport;
+  I, ErrN: Integer;
+  HasBadLine, HasLoadFailed: Boolean;
+begin
+  Home := FRDir('integrity');
+  MkdirAll(Home, PermDirDefault);
+  S := CreatePersistedSession(Home, '/ws/integrity', 'integ');
+  WKey := S.WorkspaceKey;
+  Dir := S.PersistDir;
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+  S.Free;
+  try
+    CheckTrue(SessionIntegrityCheck(Home, WKey, 'integ', Dir, R),
+      'healthy session passes');
+    CheckEqual(Int64(0), Int64(R.ErrorCount), 'healthy has no errors');
+    CheckTrue(R.Events > 0, 'healthy replayed events');
+
+    { meta 是可重建缓存：计数漂移 = warn，不是数据损坏 }
+    P := PathJoin2(Dir, 'meta.json');
+    WriteFileText(P, '{"broken":');
+    CheckTrue(SessionIntegrityCheck(Home, WKey, 'integ', Dir, R),
+      'bad meta is warn-only');
+    CheckEqual(Int64(0), Int64(R.ErrorCount), 'bad meta no error');
+    CheckTrue(R.WarnCount > 0, 'bad meta warned');
+
+    { 恢复 meta 后注入中段坏事件行：必须同时报 bad_line + load_failed }
+    S := CreatePersistedSession(Home, '/ws/integrity', 'integ2');
+    WKey := S.WorkspaceKey;
+    Dir := S.PersistDir;
+    S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+    S.Free;
+    P := PathJoin2(Dir, 'events.jsonl');
+    WriteFileText(P, ReadFileText(P) + '{"broken":' + #10);
+    { 追加在尾部且形似 torn？用中段插入更严格 }
+    WriteFileText(P, '{"id":"x","kind":"bad"' + #10 +
+      ReadFileText(P));
+    CheckFalse(SessionIntegrityCheck(Home, WKey, 'integ2', Dir, R),
+      'bad event source fails');
+    HasBadLine := False;
+    HasLoadFailed := False;
+    ErrN := 0;
+    for I := 0 to High(R.Findings) do
+      if R.Findings[I].Severity = isvError then
+      begin
+        Inc(ErrN);
+        if R.Findings[I].Code = 'bad_line' then
+          HasBadLine := True;
+        if R.Findings[I].Code = 'load_failed' then
+          HasLoadFailed := True;
+      end;
+    CheckTrue(HasBadLine, 'bad line named');
+    CheckTrue(HasLoadFailed, 'load failure named');
+    CheckTrue(ErrN >= 2, 'both error faces reported');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestFlightRecAbsentHonest;
 var
   Dir, Reason, Detail: string;
@@ -9786,6 +9854,7 @@ begin
   T.Test('R909 flightrec header tamper', @TestFlightRecHeaderTamper);
   T.Test('R909 flightrec torn byte matrix', @TestFlightRecTornMatrix);
   T.Test('R909 flightrec corrupt visible', @TestFlightRecCorruptVisible);
+  T.Test('R910 session integrity check', @TestSessionIntegrityCheck);
   T.Test('T-11 line iter vs ReadFileLines oracle', @TestT11LineIterOracle);
   T.Test('T-11 fold live vs reload equivalence', @TestT11FoldEquivalenceLiveVsReload);
   T.Test('T-11 fold window beyond msg cap', @TestT11FoldWindowBeyondMsgCap);

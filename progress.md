@@ -13994,3 +13994,24 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3490 passed / 0 failed / 6 skipped**（坏头可见性改动后的最终门；`ttest_entries=3497`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r909-full-final.log`）。此前一次 3489/0/6 为功能初版门，另一次被工具中断在 `test_editor` 编译（非产品失败）；最终门为 3490/0/6。
 - 结论：记录完整性的承诺从「体 CRC」升级为「头 + 体全字段」，逐字节截断矩阵排除部分写可读，坏档在列表与批量校验中不再被静默吞掉。
 - 下一步：显式列文件提交；之后评估崩溃矩阵（SIGKILL × 多时点）或 M14 codelink（外部依赖仍阻塞）。
+
+## R910 — 会话完整性体检（2026-11-05）
+
+- 时间：开始 2026-11-05 15:45，结束 2026-11-05 18:50。
+- 目标：三仓审计一致确认无「会话完整性自检」产品面（codex 读侧跳过坏行、无 checksum；opencode 损坏只报 decode error、无 integrity check/repair；grok 会话行无 checksum/序号、坏行只跳过）。本刀做 `session verify --session <id>` 五面只读体检。
+- 设计：**不造第二套事件解析器**——events 真源以生产 `LoadSession` 重放为 oracle；各面问各自 owner（meta / 旁车索引 / 飞行记录 / 运行 journal）。事实面绝不改写；`events.idx` 派生缓存沿用生产既有自愈（stale 即删、按需重建），不自动修 torn tail / 不退役 intent。
+- 改动：
+  - 新 `src/code888.session.integrity.pas`：`SessionIntegrityCheck` 返回 `TIntegrityReport`（info/warn/error findings + events/messages 计数）。events 逐行用 `protocol.TryEventFromJSON` 审计（中段坏行=error、尾 torn tail=warn），`LoadSession` 失败捕获为 `load_failed` 而不吞其余 findings；meta 与重放计数对账；旁车 `ReplayIndexLoadFile`；飞行记录 `FlightRecList` corrupt/truncated。
+  - `src/code888.runtime.journal.pas`：新增 `RunJournalAudit`——把 `RunJournalScan` 此前静默跳过的坏 JSON / 哈希失效 / 版本不符 / seq 空洞具名计数（`RunJournalAudit` 只读，不改恢复列表 fail-soft 语义）。
+  - `src/code888.cli.*` / `docs/cli/*` / `docs/user-guide.md` / `docs/session/CONTRACT.md` / `docs/server/CONTRACT.md`：新增 `ccSessionVerify` + `session verify --session <id>`，plain 逐行 findings / json 结构化信封；退出 0 无 error / 1 用法或会话不存在 / 2 数据损坏；登记 CLI 声明矩阵（check_cli_contract 47 项）。
+  - `scripts/check_server_e2e.py`：场景 B 追加 `session verify` 健康断言。
+  - 门测：`tests/runtime/test_journal.lpr` +1（坏行/伪造哈希具名计数）、`tests/session/test_session.lpr` +1（健康会话绿 / 坏 meta warn-only / 中段坏事件行同时报 bad_line+load_failed）。
+- 验证：
+  - `test_journal` **12/0/0**（+1）；`test_session` **241/0/0**（+1）；`check-modules` enforce PASS（edges=2944/2944）、docs-check / gen-test-count / check-cli-contract（47 项）PASS。
+  - 真机健康：fresh HOME + fake turn → `session verify` `ok=TRUE events=8 messages=2 errors=0 warnings=0` 退出 0；json 信封结构正确。
+  - 真机负控 1（多面同时损坏）：注入 bad journal + v1 flightrec 头 + meta 计数漂移 → `errors=2 warnings=1`，五面逐条具名，退出 2；json 同构。
+  - 真机负控 2（中段坏事件行）：`bad_line: line 3` + `load_failed: … ESessionCorrupt` 同时报出，退出 2（而非只回一句 session corrupt）。
+  - `python3 scripts/check_server_e2e.py`：全场景 PASS（含新增 `session verify` 断言）。
+- 结论：把「坏行静默跳过」变成可审计的产品面；健康/损坏/缓存漂移分级明确，修复动作仍归各 owner。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3492 passed / 0 failed / 6 skipped**（`ttest_entries=3499`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r910-full.log`）。
+- 下一步：显式列文件提交；之后回 M14 codelink（外部依赖仍阻塞）或继续 durability 轴。

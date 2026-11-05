@@ -119,6 +119,24 @@ function RunJournalMaxSeq(const APath: string): Int64;
 function RunJournalScan(const ASessionId, APersistDir: string)
   : TRunJournalUnfinishedArray;
 
+{ R910：完整性审计（只读，不修）。RunJournalScan 对坏行/哈希失效一律静默
+  跳过——恢复列表需要 fail-soft，但完整性体检必须把它们报出来。 }
+type
+  TRunJournalAudit = record
+    Exists: Boolean;
+    Lines: Integer;
+    Valid: Integer;
+    BadJson: Integer;
+    BadHash: Integer;
+    BadVersion: Integer;
+    BadSeq: Integer;
+    ForeignSession: Integer;
+    Unfinished: Integer;
+  end;
+
+function RunJournalAudit(const ASessionId, APersistDir: string;
+  out AAudit: TRunJournalAudit): Boolean;
+
 implementation
 
 function RunJournalPath(const APersistDir: string): string;
@@ -323,6 +341,102 @@ begin
       Result[N].Latest := Entries[K].Seq = MaxSeq;
     end;
 end;
+
+
+{ R910：逐行审计（与 RunJournalScan 同解析口径，但不静默吞坏行）。
+  BadSeq = 非正、重复或空洞；ForeignSession = 属于别的会话（合法但本会话不关心）。 }
+function RunJournalAudit(const ASessionId, APersistDir: string;
+  out AAudit: TRunJournalAudit): Boolean;
+var
+  Path, Text, Line, Kind, Turn, Session, Hash, ExpHash, State: string;
+  I, P: Integer;
+  Doc: IJsonDocument;
+  Root: TJsonValue;
+  Seq, PrevSeq: Int64;
+  Seen: array of Int64;
+  J: Integer;
+  Dup: Boolean;
+  Unfinished: TRunJournalUnfinishedArray;
+begin
+  AAudit := Default(TRunJournalAudit);
+  Path := RunJournalPath(APersistDir);
+  Result := FileExists(Path);
+  AAudit.Exists := Result;
+  if not Result then
+    Exit;
+  try
+    Text := ReadFileText(Path);
+  except
+    Result := False;
+    Exit;
+  end;
+  PrevSeq := 0;
+  I := 1;
+  while I <= Length(Text) do
+  begin
+    P := I;
+    while (P <= Length(Text)) and (Text[P] <> #10) do
+      Inc(P);
+    Line := Trim(Copy(Text, I, P - I));
+    I := P + 1;
+    if Line = '' then
+      Continue;
+    Inc(AAudit.Lines);
+    Doc := JsonParse(Line);
+    if Doc.HasError then
+    begin
+      Inc(AAudit.BadJson);
+      Continue;
+    end;
+    Root := Doc.Root;
+    if JsonFieldInt(Root, 'v') <> kRunJournalVersion then
+    begin
+      Inc(AAudit.BadVersion);
+      Continue;
+    end;
+    Session := JsonFieldStr(Root, 'session');
+    if Session <> ASessionId then
+    begin
+      Inc(AAudit.ForeignSession);
+      Continue;
+    end;
+    Kind := JsonFieldStr(Root, 'kind');
+    Turn := JsonFieldStr(Root, 'turn');
+    Hash := JsonFieldStr(Root, 'hash');
+    State := JsonFieldStr(Root, 'state');
+    if Kind = kRunJournalKindIntent then
+      ExpHash := RunJournalHashOf(Kind, Session + #10 + Turn + #10 +
+        JsonFieldStr(Root, 'prompt'))
+    else
+      ExpHash := RunJournalHashOf(Kind, Session + #10 + Turn + #10 + State);
+    if Hash <> ExpHash then
+    begin
+      Inc(AAudit.BadHash);
+      Continue;
+    end;
+    Seq := JsonFieldInt(Root, 'seq');
+    Dup := False;
+    for J := 0 to High(Seen) do
+      if Seen[J] = Seq then
+      begin
+        Dup := True;
+        Break;
+      end;
+    if (Seq <= 0) or Dup or (Seq <> PrevSeq + 1) then
+    begin
+      Inc(AAudit.BadSeq);
+      Continue;
+    end;
+    SetLength(Seen, Length(Seen) + 1);
+    Seen[High(Seen)] := Seq;
+    PrevSeq := Seq;
+    if (Kind <> '') and (Turn <> '') then
+      Inc(AAudit.Valid);
+  end;
+  Unfinished := RunJournalScan(ASessionId, APersistDir);
+  AAudit.Unfinished := Length(Unfinished);
+end;
+
 
 { TRunJournal }
 

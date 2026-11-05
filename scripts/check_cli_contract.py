@@ -53,6 +53,8 @@ EXIT_CASES = [
     (("analyze",), 1, "用法错误：缺 prompt"),
     (("session", "state"), 1, "用法错误：缺 --session"),
     (("session", "state", "--session", "no-such-session-x"), 1, "未知会话"),
+    (("session", "verify"), 1, "用法错误：缺 --session"),
+    (("session", "verify", "--session", "no-such-session-x"), 1, "未知会话"),
     (("export", "--session", "no-such-session-x"), 1, "未知会话"),
     (("jobs", "list"), 1, "用法错误：缺 --session"),
     (("turn", "cancel"), 1, "用法错误：缺 --session"),

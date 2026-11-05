@@ -288,6 +288,8 @@ begin
   WriteLn('                   byte-compare the assistant message (--list shows recorded turns;');
   WriteLn('                   --turn selects one; default = latest; --all verifies every turn;');
   WriteLn('                   --against-session also compares events.jsonl; plain|json)');
+  WriteLn('  session verify --session <id>  Integrity check across event source, meta, index,');
+  WriteLn('                   flight recorder and run journal (plain|json; exit 0/1/2)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
   WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]');
@@ -321,7 +323,7 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/mcp/workflow: plain|json; worktree: plain only)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/session verify/mcp/workflow: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');
