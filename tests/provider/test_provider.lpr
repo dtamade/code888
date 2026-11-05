@@ -6106,6 +6106,41 @@ begin
   Result := NewResponse(HTTP_STATUS_OK, NewHttpHeaders, TFailBodyReader.Create);
 end;
 
+{ R919：非流式 RoundTrip 体读异常不得静默成「200 + 空 body」。
+  旧 bare except 吞异常 → 下游 Parse*NonStream('') → lecProtocolMalformed
+  （谎报协议坏帧且丢瞬态重试）。流式 OpenSSE 已有 K69 收口，本腿镜像之。 }
+procedure TestRoundTripBodyReadFailureSurfacesError;
+var
+  Core: TFailBodyCore;
+  HttpT: THttpLLMTransport;
+  Req: TLLMHttpRequest;
+  Resp: TLLMHttpResponse;
+  ErrObj: ELLMError;
+begin
+  Core := TFailBodyCore.Create;
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Resp := HttpT.RoundTrip(Req);
+  CheckFalse(Resp.Status = 200, 'body read failure must NOT stay 200');
+  CheckTrue(Resp.Status >= 500, 'transport-class status for retry eligibility');
+  CheckTrue(Pos('body read failed', Resp.Body) > 0,
+    'error body carries copy cause: ' + Resp.Body);
+  CheckTrue(Pos('fallback copy', Resp.Body) > 0,
+    'fallback-copy text single source');
+  { 下游诚实性：体读失败必须归 lecTransport（瞬态可重试），
+    不得再被 Parse*NonStream('') 谎报成 lecProtocolMalformed。 }
+  ErrObj := MapHttpStatusToLLMError(Resp.Status, Resp.Body, -1);
+  try
+    CheckEqual(Ord(lecTransport), Ord(ErrObj.Code),
+      'body read failure maps to transport, not protocol-malformed');
+  finally
+    ErrObj.Free;
+  end;
+end;
+
 procedure TestFallbackCopyFailureSurfacesError;
 var
   Core: TFailBodyCore;
@@ -10143,6 +10178,7 @@ begin
   T.Test('K65 join timeout reclaims slot', @TestK65JoinTimeoutReclaimsSlot);
   T.Test('K65 opensse live non-200 body via sink', @TestK65OpenSSELiveNon200);
   T.Test('K69 opensse transport break probe', @TestK69OpenSSETransportBreak);
+  T.Test('R919 roundtrip body read failure surfaces error', @TestRoundTripBodyReadFailureSurfacesError);
   T.Test('fallback copy failure surfaces error', @TestFallbackCopyFailureSurfacesError);
   T.Test('sse idle timeout surfaces error', @TestSSEIdleTimeoutSurfacesError);
   T.Test('K69 live sse break openai sdkError', @TestK69LiveSseBreakOpenAI);

@@ -423,6 +423,8 @@ end;
   三腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住，
   改词即红；wire 零变。
 
+- **R919 非流式 `RoundTrip` 体读中断（K69 口径扩写到整包路径）**：`THttpLLMTransport.RoundTrip` 的 `ReadAllBody` 异常一律是**传输层中断**，不再以 bare `except Result.Body := ''` 静默成「200 + 空 body」（旧行为让下游 `Parse*NonStream('')` 谎报 `lecProtocolMalformed` 且丢瞬态重试）。三腿（ECore / ENextPasError / TObject 异类）统一 `Status := 500`（transport-class，与 `FCore` 抛异常 / nil core 既有惯例一致）+ `HttpFallbackCopyText`/`HttpFallbackCopyForeignText` 文面单源 + `text/plain`；下游 `RaiseStatusError(500,…)` → `MapHttpStatusToLLMError` 归 `lecTransport`（可重试）。正常干净 EOF 空 body 仍为 200，不与读失败混淆；解析阶段失败维持 `lecProtocolMalformed` 不变。三仓对照见 `reference-codebases.md §3.37`。
+
 - **通用传输错误单源（P2-133）**：
   feeder ECore/ENextPasError 双腿 + 异类 foreign 一腿 + RoundTrip 整包
   ECore/ENextPasError 双腿共五处手写收敛；

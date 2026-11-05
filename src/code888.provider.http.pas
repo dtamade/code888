@@ -1429,7 +1429,30 @@ begin
   try
     Result.Body := ReadAllBody(HttpResp.Body);
   except
-    Result.Body := '';
+    { R919：体读半途中断 = 传输层失败。旧 bare except 吞成「200 + 空 body」
+      → 下游 Parse*NonStream('') → lecProtocolMalformed（谎报协议坏帧且丢
+      瞬态重试）。与 FCore 抛异常 / nil core 的既有惯例一致：置 >=500 的
+      transport-class 状态 + 错误文面，让下游 RaiseStatusError 产 lecTransport。
+      文面复用 K69 流式 OpenSSE 收口的单源（HttpFallbackCopyText /
+      HttpFallbackCopyForeignText），异类同样封口（B10 同款）。 }
+    on E: ECore do
+    begin
+      Result.Status := 500;
+      Result.Body := HttpFallbackCopyText(E.Message);
+      Result.ContentType := 'text/plain';
+    end;
+    on E: ENextPasError do
+    begin
+      Result.Status := 500;
+      Result.Body := HttpFallbackCopyText(E.Message);
+      Result.ContentType := 'text/plain';
+    end;
+    on E: TObject do
+    begin
+      Result.Status := 500;
+      Result.Body := HttpFallbackCopyForeignText(CurrentExceptionMessage);
+      Result.ContentType := 'text/plain';
+    end;
   end;
   if HttpResp.Headers <> nil then
   begin

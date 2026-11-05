@@ -14180,3 +14180,22 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3503 passed / 0 failed / 6 skipped**（`ttest_entries=3510`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r918-full.log`）。
 - 结论：把「是否可重试」从四方分裂 + 文本 fail-open 收敛为单一纯类型谓词，与三仓及自身 CONTRACT 同口径；`Retry-After` 降级为等待 hint。
 - 下一步：显式列文件提交 R918；候选 2（provider.http `RoundTrip` 吞体读异常 → 谎报 `lecProtocolMalformed`）为非 session 轴紧随的第二刀。
+
+## R919 — 体读中断属传输错误、绝不静默空成功（2026-11-06）
+
+- 时间：开始 2026-11-06 04:15，结束 2026-11-06 05:05。
+- 目标：非 session 轴第二刀（R918 后按巡检候选 2）。`THttpLLMTransport.RoundTrip` 的 bare `except Result.Body := ''` 把响应体读中断吞成「200 + 空 body」，下游 `Parse*NonStream('')` 谎报 `lecProtocolMalformed`（终端、丢瞬态重试）；流式 `OpenSSE` 已有 K69 正确收口，非流式是同族漏网路径。
+- 三仓对照（关键设计，`docs/reference-codebases.md` §3.37）：codex `http-client/src/response.rs:43-83` `bytes()/text()` 全 `?` 上抛 + `exec-server/tests/http_client.rs:757-762`「terminal error instead of hanging」门测（`remote_legacy.rs:153` `unwrap_or_default()` 是同型反模式）；opencode `client.ts:2686-2694` 读失败 `Transport` / 解析失败 `MalformedResponse` 严格二分 + `fetch.ts:99-104` `controller.error(cause)` 非 `close()`；grok `error.rs:750-765` `is_body()` → 可重试、`flow.rs:435-446` `is_decode()` 先摘 decode 其余归 `TransportInterrupted`。三家一致：体读中断属传输错误，绝不静默空成功、不降级为协议解析错误；干净 EOF 空 body 与读失败二分。
+- 改动：
+  - `src/code888.provider.http.pas`：`RoundTrip` 的 `ReadAllBody` except 从 bare 吞改为三腿（ECore / ENextPasError / TObject 异类）统一 `Status:=500` + `HttpFallbackCopyText` / `HttpFallbackCopyForeignText`（复用 K69 文面单源）+ `text/plain`。与 `FCore` 抛异常 / nil core 既有惯例一致；下游 `RaiseStatusError(500,…)` → `MapHttpStatusToLLMError` 归 `lecTransport`（可重试）。
+  - `tests/provider/test_provider.lpr`：新增 `TestRoundTripBodyReadFailureSurfacesError`（复用 `TFailBodyCore`/`TFailBodyReader` 夹具）断言：不得 200、`Status>=500`、body 带 copy cause 与 fallback-copy 文面、`MapHttpStatusToLLMError` 归 `lecTransport` 而非 `lecProtocolMalformed`。
+  - 文档：`reference-codebases.md` §3.37、`docs/provider/CONTRACT.md` K69 口径扩写、`docs/testing.md` 计数 3511。
+- 不扩面：审计一度指认 `anthropic.pas:720` 同类谎报，实证不成立——那行是 `ParseAnthropicNonStream` 解析失败分支，且 `Resp.Status <> 200` 的 `RaiseStatusError` 在其前；修复后 Status=500 先归 `lecTransport`。本刀只动 `provider.http` 单文件 + 同簇门测 + 文档。
+- 验证：
+  - 失败优先：先加门测跑 `make test-provider` → **RC=2**，`x R919 roundtrip body read failure surfaces error / body read failure must NOT stay 200`（245/1/0）；修复后 **246/0/0**（其余 245 条含 K69 流式腿全保持）。
+  - 实现级负控：把 `RoundTrip` 改回 bare except 并重建 → **245/1/0**；逐字节还原 → **246/0/0**。
+  - `make check-modules` enforce PASS（edges=2957/2957）、`make docs-check` / `gen-test-count --check` PASS（`ttest_entries=3511`）。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（`ttest_entries=3511`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r919-full2.log`）。首跑 `test_loop` 两条计时/空闲敏感腿（T-23 16ms>10ms、`cancel` idle）共享机负载假红（48 套件处 2432/2/0），隔离 `build/bin/test_loop` **3×128/0/0** 全绿后复跑全量绿；门限未放松。
+- 结论：把「响应体读中断」从谎报协议坏帧 + 丢重试，恢复为诚实的 `lecTransport` 传输错误；传输/解析二分与三仓同口径。
+- 下一步：显式列文件提交 R919；之后继续架构现代化巡检（候选 3：server.rpc 解码接受无 result 畸形响应）。

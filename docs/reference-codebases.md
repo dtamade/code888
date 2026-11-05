@@ -980,6 +980,22 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.runtime.retry.pas`（`ErrorRetryable`）、`tests/runtime/test_retry.lpr`（+2 负控断言，今必红后转绿）、`docs/runtime/CONTRACT.md` S14。生产可达：`runtime.request.pas:488-522` `ShouldRetry` → `ErrorRetryable`；`provider.pas:884` 把 HTTP 响应体原文拼进 message，正是 401 body 含 `timed out` 的入口。
 
+### 3.37 体读中断属传输错误、绝不静默空成功（R919，2026-11-06）
+
+> 触发：非 session 轴巡检候选 2。本仓流式 `OpenSSE` 已有 K69 收口（体读失败落终端错误文面），但非流式 `THttpLLMTransport.RoundTrip` 的 bare `except Result.Body := ''` 把传输中断吞成「HTTP 200 + 空 body」，下游 `Parse*NonStream('')` → `lecProtocolMalformed`（谎报协议坏帧且丢瞬态重试）。三个只读子代理逐仓核验「HTTP 响应体读取中途失败」的处理，结论一致。
+
+| 维度 | codex | opencode | grok-build | code888 R919 前 | R919 后 |
+|---|---|---|---|---|---|
+| 体读失败分类 | `bytes()/text()/json()` 全 `?`/`map_err(HttpError::from)` 上抛传输错误（`http-client/src/response.rs:43-83`）；`exec-server/tests/http_client.rs:757-762` 门测「terminal error instead of hanging」 | `client.ts:2686-2694` `response.text()` catch → `ClientError("Transport")`，`JSON.parse`/`text===""` 才 `MalformedResponse`；`fetch.ts:99-104` 读失败 `controller.error(cause)` 非 `close()` | `error.rs:750-765` `is_retryable_reqwest` 的 `is_body()/is_request()` → `true`；`flow.rs:435-446` `is_decode()` 先摘 decode，其余 body-phase → `TransportInterrupted` | bare except 吞成空 body → `lecProtocolMalformed`（终端、不重试） | `Status>=500` + `HttpFallbackCopyText` 文面 → `lecTransport`（可重试） |
+| 干净 EOF 空 body | 合法成功（`cloud-config/src/service_tests.rs:760`） | `text===""` → MalformedResponse（与读失败二分） | `is_decode()` 例外 | 与读失败混淆 | 保持：只有读异常才置 500，正常空 body 仍是 200 |
+| 反模式 | `core-plugins/src/remote_legacy.rs:153` `unwrap_or_default()`（legacy，后续 decode 仍报错但语义已丢） | 无 | 无 | **bare except**（与 legacy 同型） | 删净 |
+
+**borrow / reject**：
+- **借** opencode 的 `Transport`/`MalformedResponse` 严格二分（按「错误发生在读字节阶段还是解析阶段」判定）、grok 的 `is_decode()` 例外（不把真 decode 误报成 transport）、codex 的干净 EOF 边界与终端错误门测。
+- **拒** bare except / `unwrap_or_default()` 静默空成功（丢失传输语义、原文指纹、可重试性）；**拒**一刀切降级为协议解析错误，也**拒**反向把真 decode 包装成 transport。R919 只对体读中断落传输文面，解析路径 `lecProtocolMalformed` 维持不变。
+- **不扩面**：审计一度指认 `anthropic.pas:720` 同类谎报，实证不成立——那行是 `ParseAnthropicNonStream` 解析失败分支，且 `Resp.Status <> 200` 的 `RaiseStatusError` 在其前；修复后 Status=500 先归 `lecTransport`。本刀只动 `code888.provider.http.pas` 单文件。
+
+**证据落点**：`src/code888.provider.http.pas`（`RoundTrip` 体读 except 三腿复用 K69 文面单源）、`tests/provider/test_provider.lpr`（`TestRoundTripBodyReadFailureSurfacesError`：非 200 / >=500 / 带 cause / `MapHttpStatusToLLMError` 归 `lecTransport`）、`docs/provider/CONTRACT.md` K69 口径扩写。实现级负控：改回 bare except → 245/1/0，还原 → 246/0/0。
 
 ## 6. 修订
 
