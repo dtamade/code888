@@ -14329,3 +14329,24 @@
   - `make test-tui` **33 二进制全绿**；`make check-tui-terminals` **PASS**（两 TERM 真 tmux PTY 绿、wezterm 本机装了补 env-hint 证据、kitty 未装标 [环境限制]）；`check-editor-1m` **12/12 PASS**（type 395/490µs、open 7546/8072、scroll 360/448、wrap 7158/8426，证明锁存是启动一次不扰 typing）；`check-core` capabilities 184 missing 0；`check-modules` enforce PASS（edges=2968 registered=2968）；`check-editor-structure`（736 行 / ≤40 方法）/`check-duplication`/`docs-check`（3522）/`check-codelink-anchors` PASS。
 - 结论：扩展/回退两套键表显式化并按终端能力启动锁存；legacy/tmux 7 行命令全套 Alt 可达、扩展别名物理不可达即整体关闭；真机矩阵两必测 TERM 绿、缺终端诚实标 [环境限制]；修正了 kitty env-hint 被误判 legacy 的既有 bug；core 零反哺、1MiB 产品门无回归。
 - 下一步：T5.1 多光标/多选区（core-first，须按 AGENTS#7 开 core worktree）。
+
+## R927 — T4.1 开工裁决与状态落盘（2026-11-06）
+
+- 时间：开始 2026-11-06 06:40；结束 2026-11-06 07:05（CST）。
+- 目标：纠正 ROADMAP 北极星指针（T5.1 暂缓原因 + T4.1 进行中），更正 T4.1 卡片过期信息，补 AGENTS#3 三仓对照与 CONTRACT 设计裁决，为 L2–L5 分层实现锁定单源/性能/fail-soft 口径。
+- 开工感知（只读）：app worktree HEAD `78ab1f9c`、工作树干净；app main `dirty=0`；core main `/home/dtamade/projects/nextPas` 有并行会话未提交改动（`compiler/.../hir.model.pas` M + `core/.../keccak.pas` ??），按 AGENTS#7 core-first 合并无法收口。
+- 探测结论（子代理勘探 + 主代理复核）：
+  - T5.1（ROADMAP 原「下一卡」）需反哺 `nextpas.core.text.selection`，被 core main 脏工作树阻塞；T4.1/T4.2/T4.3/T4.5 无落地块，属 W3 3B lane 未推进（T4.1→T4.3→T4.2 单写者链）。选 **T4.1**：app-only、零 core 反哺（core `regex`/`casefold`/`text.search`/`widget.lineedit` 均已在 main）、可独立收口。
+  - `BarKey` 实际在 `session.editor.pas:1921-2026`（卡片旧行号 1571-1630 漂移）；栏字段仅 4 个（无光标/选区/历史/regex/case）；`editor.find.pas` 匹配器仅 ASCII 字面量、`CODE888_TUI_FIND_MAX_HITS=10000`；`EditorFindApplySpan` 用固定 `Length(AQuery)` 窗口（regex/变长命中下失效）；`widget.lineedit` 未登记 core-required-symbols；`editor_probe --regex/--case` 仍 Fail；`test_syntax.lpr` 无 find 腿且其 ASCII-only fold 断言与 Unicode fold 相反（零改文件）；卡片旧名 `editor.filestate.pas` 已不存在（T3.1 拆分）。
+  - 三仓对照（AGENTS#3）：三家 TUI 无内置编辑页 → 按 3 个关键设计点分别对照：① 单行栏内核复用 core `TLineEdit`（拒自建状态机/多行 `TInputEditor`）；② 正则复用 core `TRegex.TryCompile/FindAll` + `config.pas` fail-soft 范式（拒自建引擎、澄清 §26「禁 regex」仅限全局搜索域）；③ 预览借 nvim `inccommand`、复用既有 `BuildHitRuns` 双色装饰（拒 Kakoune shell 过滤/正则子选择、拒后台线程/全量锁 UI）。
+- 改动：`docs/plans/ROADMAP.md`（T5.1 暂缓 + T4.1 进行中）、`docs/tui/remediation.md`（T4.1 卡顶部三仓对照表 + 涉及范围/根因/性能行更正，字段名保持 plan checker 可解析）、`docs/tui/CONTRACT.md` §67（开工设计裁决 A–G）、`progress.md` 本轮。
+- 关键裁决（写进 §67，避免静默放宽）：
+  - **单源**：`check-duplication.sh` 钉死命中扫描/栏文/行号解析只能在 `editor.find.pas`；新纯单元 `editor.findbar` 薄封装 core `TLineEdit`、零命中扫描、零第二套栏文。
+  - **Unicode fold 偏移不变量**：`TEditorFindHit.Start/Len` 是原文 UTF-8 字节偏移；full fold 变长（`ß→ss`）必须建「折叠串→原文字节」映射，否则装饰/替换错位（最大正确性风险）。
+  - **截断口径**：regex 路径同帽 10000、`FindAll` 传 10001 区分「恰好 10000」与「>10000」。
+  - **增量**：regex/fold 下 `FindApplySpan` fail-closed 回退 `FindRefresh`。
+  - **性能双尺度**：1MiB 查找 ≤50ms（字面量 + 正则各一轮）；预览增量 ≤4ms 按常规编辑文件（≤数 KB）度量，与 §E3-T2 逐前缀 754–888µs 同尺度；1MiB 全文重扫 ~44ms 属另一尺度，并列记录、互不放宽；无后台线程/全量锁 UI。
+  - **非法正则**：编译失败 → 清空命中 + `FBarNote` 显式错误态（复用 config.pas 范式），不抛不静默。
+- 验证：`make docs-check` PASS（check-editor-plan 全字段 + 出站链接 OK）；本轮零代码改动，`test_editor` 95/95 / `test-tui` 33 全绿沿用 R926 结论（未重跑，状态层）。
+- 结论：状态/裁决落盘完成，L1 验收通过；下一步 L2 纯层 `code888.tui.editor.findbar` + `widget.lineedit` 登记 + `check-core` + 纯层门测。
+- 下一步：L2 实现（R928）。

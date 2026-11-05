@@ -1631,18 +1631,32 @@ end;
 
 ### 8.5 P4 交互完整性
 
+> **T4.1 三仓对照（AGENTS#3 / design-conventions §0.3）**：三家 TUI 都经
+> `$VISUAL/$EDITOR` 调外部编辑器、无内置编辑页（§卡 171-174），故无直接对照物，
+> 按三个**关键设计点**分别打开比较、择优：
+>
+> | 设计点 | 借鉴 | 拒绝 | 理由 |
+> |---|---|---|---|
+> | 单行栏编辑内核 | core `nextpas.core.tui.widget.lineedit.TLineEdit`（反哺沉淀：搜索框/重命名/过滤查找统一内核，`TInputState` 字素感知 + 鼠标锚定/拖选 + `AWantPaste/AWantCopy` 出参，纯记录零 IO） | 自建第二套光标/选区状态机；误用多行 `TInputEditor` | 复用既有高复用能力（全局规则 §8），`HandleKey` 未消费键返回 False 恰好让宿主保留元键；多行编辑器语义不符 |
+> | 正则匹配 | core `nextpas.core.regex.TRegex.TryCompile/FindAll`（R1 `remediation:369`；app `code888.config.pas:1442` 已有「坏正则 fail-soft」范式）；字面量快路径保留 `editor.find` 既有 O(n) 内环 + `text.search` | 自建正则引擎；CONTRACT §26 的「禁 regex」结论（那是全局搜索域，R1 明确编辑器 find 复用 core regex）；两套匹配器并存 | 单源门禁 `check-duplication.sh` 钉死命中扫描只能在 `editor.find.pas`；1MiB 字面量门由内环保住 |
+> | 替换预览 | nvim `inccommand`（`options.txt:3317`，G4 `:353`）：命中装饰先只读展示 | Kakoune `s` 正则子选择 / `\|` shell 过滤（§6.4 明确不做 `:160`）；后台线程/全量锁 UI（CONTRACT §26 `:1087-1089` 拒绝 FTS5/ripgrep 线程模型） | 预览复用既有 `BuildHitRuns` + `ThemeStyleFind*` 双色装饰，零新增渲染层；同步纯函数不锁 UI |
+>
+> **R927 状态**：设计裁决落盘（本块 + CONTRACT §67），实现按 L2 纯层 → L3 匹配器 →
+> L4 接线 → L5 探针/门测推进。core 零反哺（`regex`/`casefold`/`text.search`/
+> `lineedit` 均已在 core main；仅登记消费符号 `widget.lineedit`）。
+>
 #### T4.1 查找栏完整编辑、正则与预览（4d）
 
 - **问题**：查找栏不能移动光标/Home/End/Delete/Ctrl+A/鼠标；无历史；无正则；无大小写显式开关；无增量预览。
-- **根因**：`BarKey` 只处理 Esc/Enter/Tab/Alt+W/Backspace/Ctrl+Z/Y/U/可打印（`session.editor.pas:1571-1630`）；匹配器只有字面量。
+- **根因**：`BarKey` 只处理 Esc/Enter/Tab/Alt+W/Backspace/Ctrl+Z/Y/U/可打印（`session.editor.pas:1921-2026`，卡片旧行号 1571-1630 已漂移）；栏状态仅 `FBarQuery/FBarReplace/FBarGoto/FBarWhole` 四字段、无光标/选区/历史/regex/case 标志；匹配器只有 ASCII 字面量（`editor.find.pas`）。
 - **目标形态**：查找栏是完整单行编辑器；支持正则（复用 `nextpas.core.regex`）、字面量快路径（`text.search`）、Unicode casefold、历史、预览高亮、命中计数/截断提示。
 - **整改方案**：抽 `TFindBarModel`（文本/光标/选区/历史）；键路补 Left/Right/Home/End/Delete/Ctrl+A/粘贴/鼠标；正则开关走 `TRegex`，非法模式行文；预览用 decor 高亮；`inccommand` 式替换预览先只读展示。
-- **涉及范围**：`editor.find.pas`、`editor.filestate.pas`、`session.editor.pas`（拆分后 findbar）、`tests/tui/test_editor.lpr`、`tests/tui/test_syntax.lpr`。
+- **涉及范围**：新纯单元 `code888.tui.editor.findbar`（薄封装 core `nextpas.core.tui.widget.lineedit.TLineEdit`）、`editor.find.pas`（正则/Unicode fold/截断/栏文单源）、`editor.decor.pas`（flags 与 regex/fold 增量回退）、`session.editor.pas`（BarKey/装配）、`tests/tui/test_editor.lpr`、`programs/editor_probe.lpr`、`scripts/check-editor-1m.sh`、`scripts/core-required-symbols.txt`（登记 `widget.lineedit`）。**卡片旧名 `editor.filestate.pas` 已不存在**（T3.1 拆分为 `editor.doc/document/view/decor`）；`test_syntax.lpr` 无任何 find 腿且其 `fold convergence (T7 ASCII-only)` 与 Unicode fold 语义相反，属**零改文件**。
 - **API/架构调整**：`TEditorFindFlags` 增 `effRegex/effUnicodeFold`；匹配器接口不变，内部双路径。
 - **实现顺序**：模型 → 键路 → 正则 → 预览 → 历史 → 测试。
 - **前置依赖**：T0.3、T3.2。
 - **测试与验证**：正则/字面量/全词/大小写/Unicode；10001 命中截断；预览高亮正确；栏内鼠标/粘贴。
-- **性能要求**：1MiB 查找 ≤ 50ms；预览增量 ≤ 4ms；不阻塞 UI。
+- **性能要求**：1MiB 查找 ≤ 50ms（字面量 + 正则各一轮，`editor_probe --regex`）；预览增量 ≤ 4ms 按**常规编辑文件**（≤数 KB）度量，与 CONTRACT §E3-T2 既有「逐前缀 754–888µs ≤1000µs」同尺度——1MiB 全文重扫（实测 ~44ms）属另一尺度，不互相放宽；regex/fold 下 `FindApplySpan` 固定查询长窗口失效 → fail-closed 回退 `FindRefresh`；不阻塞 UI（无后台线程/全量锁）。
 - **兼容/迁移**：默认字面量；正则需显式开启；键位文档更新。
 - **完成标准**：查找栏功能矩阵全绿；正则非法模式 fail-soft。
 

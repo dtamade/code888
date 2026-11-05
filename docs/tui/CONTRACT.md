@@ -4235,3 +4235,78 @@ tmux 强制回退 + kitty env-hint `.Detected` 回归）、`test_editor` 95/95
 `test-tui` 33 全绿、`check-tui-terminals` PASS、`check-editor-1m` 12/12
 （type 395/490µs，证明锁存是启动一次、逐键只读，不扰 typing）、
 `check-core` 184 missing 0、`check-modules` edges=2968 全登记、静态门全绿。
+
+## 67. T4.1 查找栏完整编辑、正则与预览 — 开工设计裁决（2026-11-06，R927）
+
+> 本节是**落地前的单源裁决**（AGENTS#3 三仓对照 + 全局规则 §8 高复用 +
+> §9 路线图纪律）；实现按 L2→L5 分层推进，逐层门测绿再进入下一层。
+> 三家 TUI 均无内置编辑页（remediation §三仓对照 171-174），对照结论与
+> 借鉴/拒绝/理由见 `docs/tui/remediation.md` T4.1 卡顶部对照表。
+
+**A. 为什么是 T4.1 而不是 ROADMAP 原指针 T5.1**：T5.1（多光标/多选区，
+core-first）需反哺 `nextpas.core.text.selection`，但 core main 工作树有并行
+会话的未提交改动（`compiler/.../hir.model.pas` M + `core/.../keccak.pas`
+??）；按 AGENTS#7「core 反哺对方工作树干净才可合；有未提交改动先停下来问」，
+合并无法收口，故 ROADMAP 标 T5.1 **暂缓**、转 W3 3B lane 首卡 T4.1（app-only、
+零 core 反哺、可独立收口）。T4.1→T4.3→T4.2 为单写者链（remediation
+`:679/:689/:2652`），本轮一次性收敛栏状态所有权。
+
+**B. 纯层单源 `code888.tui.editor.findbar`（新单元）**：薄封装 core
+`nextpas.core.tui.widget.lineedit.TLineEdit`（record、零 IO、`HandleKey` 未消费
+返回 False、`HandleMouse`/`ApplyPaste`/`SelVisibleCols`/`DrawSelection` 俱全），
+**不自建第二套光标/选区状态机**（全局规则 §8；多行 `TInputEditor` 语义不符）。
+模型只加：① 三型 Kind + 双字段路由；② `Regex/Case/WholeWord` 标志；③ 历史
+（Up/Down）；④ 文本变动出参（`Changed/Research/WantPaste/WantCopy`）。
+栏文仍调 `EditorFindBarText`（单源门禁 `check-duplication.sh:872-889` 钉死
+`EditorFindAll/ReplaceHits/ReplaceAll/EditorFindBarText/EditorJumpLineOf` 只能在
+`editor.find.pas`），只给 `TEditorFindBarState` 增 `Regex/Case` 字段。
+消费前置：`scripts/core-required-symbols.txt` 登记
+`unit nextpas.core.tui.widget.lineedit;`，`make check-core` 硬门绿。
+
+**C. 匹配器单源 `code888.tui.editor.find`（接口不变、内部双路径）**：
+`TEditorFindFlag` 增 `effRegex/effUnicodeFold`（append-only，旧集合值零变）；
+`EditorFindAllEx` 按 `effRegex` 分支：`TRegex.TryCompile(AQuery, R, Err)` →
+`R.FindAll(AText, CODE888_TUI_FIND_MAX_HITS + 1)` → `TMatch.Start/Len` 映射
+`TEditorFindHit`；**必须传 10001** 才能区分「恰好 10000」与「>10000」
+（`test_editor.lpr:3873-3888` 钉死）。字面量快路径保留既有 ASCII 折叠 O(n)
+内环（守 1MiB 门）。新增 `EditorFindTryCompile(const AQuery; AFlags;
+out AError): Boolean` 供栏重扫前判非法模式（不改 `decor.pas:459` 的
+`EditorFindAllEx` 签名）。
+
+**Unicode fold 偏移不变量**：`TEditorFindHit.Start/Len` 契约是**原文 UTF-8
+字节偏移**（§E3-T2 `:2585-2586`）；core `UTF8CaseFold` full fold 会改变字节
+长度（`ß→ss`），故折叠路径必须建「折叠串→原文字节」偏移映射（逐码点记录
+源起止），否则命中装饰/替换成文错位。这是本卡最大正确性风险，门测必须覆盖
+多字节 + 变长折叠。
+
+**D. 装配 / 增量 / 预览**：`session.editor.BarKey` 保留栏级元键
+（Esc/Enter/Ctrl+Enter/Tab/Ctrl+Z/Y 直达编辑面），其余编辑键委托模型；
+`Ctrl+A` 在栏内映射字段 `SelectAll`（不漏到正文全选）、`Alt+R`/`Alt+M`
+切正则/大小写（remediation `:1758` Alt 键位纪律）、Up/Down 历史、
+粘贴经 `Model.ApplyPaste` 插光标、页脚鼠标路由 `HandleMouse`。
+`decor.FindBegin(AQuery, AWholeWord)` 扩为 flags；`FindApplySpan` 在
+`effRegex`/`effUnicodeFold` 下**fail-closed 回退 `FindRefresh`**（固定
+`Length(AQuery)` 窗口在变长命中下不成立），仿 `:480-484` 已有回退分支。
+预览复用既有 `BuildHitRuns`（`session.editor.pas:2204-2255`）+ 
+`ThemeStyleFindMatch/Current` 双色装饰，零新增渲染层；替换预览先**只读展示**
+（借 nvim `inccommand`，拒 Kakoune shell 过滤/正则子选择 §6.4）。
+
+**E. 性能双尺度裁决（不静默放宽）**：
+- 1MiB 查找 ≤50ms：字面量与正则各一轮（`editor_probe --regex/--case` 接真
+  路径 + `check-editor-1m.sh` 新增 regex 门；卡 `:1645`/`:2413`）。
+- 预览增量 ≤4ms：按**常规编辑文件**（≤数 KB）度量，与 §E3-T2 既有
+  「逐前缀 754–888µs ≤1000µs」同尺度；1MiB 全文重扫（实测 ~44ms）属另一
+  尺度，两者并列记录、互不放宽。CONTRACT §26 拒绝后台线程/全量锁 UI 的约束
+  继续保持（同步纯函数 + 视口窗口化，不引第二套索引）。
+- 1MiB typing 门不碰：`BarKey` 只在栏开前置，逐键正文路径不变。
+
+**F. 非法正则 fail-soft**：复用 `code888.config.pas:1442-1453` 的 try/except
+范式与 `FBarNote` 优先显示（`session.editor.pas:1126-1127`）：编译失败 →
+清空命中集 + 显示错误 note（显式空态，合 §26 借鉴的 opencode 显式态），
+不抛、不静默、不写 buffer。
+
+**G. 验收（逐层）**：L2 纯层门测（栏编辑键/历史/鼠标/粘贴/标志/非法 note
+投影）；L3 匹配器门测（正则/字面量/全词/Unicode 变长折叠/10001 截断/
+非法 fail-soft）；L4 装配门测（`BarKey` 全矩阵 + `FindApplySpan` 回退 +
+预览高亮）；L5 `test_editor`/`test_loop`/`test-tui`/`check-editor-1m`(12/12
++ regex 门)/`check-core`/`check-modules`/`check-duplication`/静态门全绿后提交。
