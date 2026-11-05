@@ -4338,6 +4338,172 @@ begin
   end;
 end;
 
+
+{ T4.4 — 注释切换纯判据：`editor.doc` 两份函数（行/块）与 core 语言表定界符。 }
+procedure TestCommentTogglePure;
+var
+  LOut, LMid, LOpen, LClose: string;
+begin
+  { ① 行注释定界符：16 语言有/无（表单源 = core tui.langspec） }
+  CheckTrue(TuiCommentDelims(lgPascal, True, LOpen, LClose) and
+    (LOpen = '//') and (LClose = ''), 'pascal line comment //');
+  CheckTrue(TuiCommentDelims(lgPython, True, LOpen, LClose) and
+    (LOpen = '#'), 'python line comment #');
+  CheckTrue(TuiCommentDelims(lgSql, True, LOpen, LClose) and (LOpen = '--'),
+    'sql line comment --');
+  CheckTrue(TuiCommentDelims(lgC, True, LOpen, LClose) and (LOpen = '//'),
+    'c line comment //');
+  CheckFalse(TuiCommentDelims(lgDiff, True, LOpen, LClose), 'diff no line comment');
+  CheckFalse(TuiCommentDelims(lgNone, True, LOpen, LClose), 'none no comment');
+  { 块注释：HTML/markdown 走 CommentToggle 字段 }
+  CheckTrue(TuiCommentDelims(lgHtml, False, LOpen, LClose) and
+    (LOpen = '<!--') and (LClose = '-->'), 'html block comment');
+  CheckTrue(TuiCommentDelims(lgMarkdown, False, LOpen, LClose) and
+    (LOpen = '<!--') and (LClose = '-->'), 'markdown block comment');
+  CheckTrue(TuiCommentDelims(lgPascal, False, LOpen, LClose) and
+    (LOpen = '{') and (LClose = '}'), 'pascal block comment');
+
+  { ② 行切换：全补 → 全去 → 混合态只补未注释行 }
+  CheckTrue(EditorCommentToggleLines('a'#10'  b'#10'   ', '//', LMid),
+    'line toggle adds');
+  CheckEqual('// a'#10'  // b'#10'   ', LMid, 'line toggle adds shape');
+  CheckTrue(EditorCommentToggleLines(LMid, '//', LOut),
+    'line toggle strips');
+  CheckEqual('a'#10'  b'#10'   ', LOut, 'line toggle strips shape');
+  CheckTrue(EditorCommentToggleLines('// a'#10'b'#10'', '//', LOut),
+    'mixed line toggle');
+  CheckEqual('// a'#10'// b'#10'', LOut, 'mixed keeps commented row');
+  CheckFalse(EditorCommentToggleLines('   '#10'  ', '//', LOut),
+    'whitespace only no-op');
+  CheckFalse(EditorCommentToggleLines('a', '', LOut), 'empty prefix no-op');
+
+  { ③ 块切换：包裹/去包裹/空体/无定界符 }
+  CheckTrue(EditorCommentToggleBlock('x', '/*', '*/', LMid), 'block wraps');
+  CheckEqual('/* x */', LMid, 'block wrap shape');
+  CheckTrue(EditorCommentToggleBlock(LMid, '/*', '*/', LOut), 'block unwraps');
+  CheckEqual('x', LOut, 'block unwrap shape');
+  CheckTrue(EditorCommentToggleBlock('', '<!--', '-->', LOut), 'empty block');
+  CheckEqual('<!-- -->', LOut, 'empty block shape');
+  CheckFalse(EditorCommentToggleBlock('x', '', '', LOut), 'no delimiters no-op');
+end;
+
+{ T4.4 — 16 语言注释矩阵：每种内容语言「切换 → 再切」必须还原，
+  且首次切换必须有副作用；diff（语言表无注释定界符）零副作用。
+  行注释语言（有 LineComment）走行切换，HTML/markdown 走块切换，
+  定界符全部来自 core `tui.langspec` 单一表。 }
+procedure TestCommentToggleLanguageMatrix;
+const
+  kLangs: array[0..15] of TLangId = (
+    lgPascal, lgC, lgCpp, lgRust, lgGo, lgJavaScript, lgTypeScript,
+    lgPython, lgShell, lgJSON, lgYaml, lgToml, lgSql, lgHtml, lgMarkdown,
+    lgDiff);
+  kNames: array[0..15] of string = (
+    'pascal', 'c', 'cpp', 'rust', 'go', 'javascript', 'typescript',
+    'python', 'shell', 'json', 'yaml', 'toml', 'sql', 'html', 'markdown',
+    'diff');
+var
+  LEd: TEditorFile;
+  LI: Integer;
+  LSource, LOnce: string;
+begin
+  LSource := 'value := compute(1);';
+  LEd := TEditorFile.Create;
+  try
+    for LI := 0 to High(kLangs) do
+    begin
+      CheckTrue(LEd.Open('m.' + kNames[LI], LSource, kLangs[LI]),
+        'matrix open ' + kNames[LI]);
+      CheckTrue(LEd.ToggleComment = (kLangs[LI] <> lgDiff),
+        'matrix first toggle ' + kNames[LI]);
+      LOnce := LEd.EditorContent;
+      if kLangs[LI] = lgDiff then
+        CheckEqual(LSource, LOnce, 'matrix diff unchanged ' + kNames[LI])
+      else
+        CheckTrue(LOnce <> LSource, 'matrix changes text ' + kNames[LI]);
+      CheckTrue(LEd.ToggleComment = (kLangs[LI] <> lgDiff),
+        'matrix second toggle ' + kNames[LI]);
+      CheckEqual(LSource, LEd.EditorContent,
+        'matrix round-trip ' + kNames[LI]);
+      LEd.Close;
+    end;
+  finally
+    LEd.Free;
+  end;
+end;
+
+{ T4.4 — 真装配：行注释（单/多行/选区/撤销/只读）、块注释、键表两种码形。 }
+procedure TestCommentToggleWired;
+var
+  LEd: TEditorFile;
+  LOpen, LClose: string;
+begin
+  LEd := TEditorFile.Create;
+  try
+    { ① 单行：Ctrl+'_'（终端 Ctrl+/ 的 0x1F 归一形）→ 行注释 → 再按取消 }
+    CheckTrue(LEd.Open('c1.pas', 'x := 1;', lgPascal), 'line file opens');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('_'), [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+underscore consumed');
+    CheckEqual('// x := 1;', LEd.EditorContent, 'line comment added');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('/'), [kmCtrl]).Key) = ekoConsumed,
+      'ctrl+slash consumed');
+    CheckEqual('x := 1;', LEd.EditorContent, 'line comment removed');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'undo consumed');
+    CheckEqual('// x := 1;', LEd.EditorContent, 'toggle single undo step');
+    LEd.Close;
+
+    { ② 多行选区：两行都补、空行跳过；caret 保持相对列 }
+    LEd.Open('c2.py', 'a = 1'#10'  b = 2'#10'   '#10'c = 3', lgPython);
+    CheckTrue(LEd.SelectToByte(0, 20), 'select two rows');
+    CheckTrue(LEd.ToggleComment, 'toggle selection ok');
+    CheckEqual('# a = 1'#10'  # b = 2'#10'   '#10'# c = 3',
+      LEd.EditorContent, 'multi-row line comment shape');
+    CheckTrue(LEd.HasSelection, 'selection preserved');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'undo consumed');
+    CheckEqual('a = 1'#10'  b = 2'#10'   '#10'c = 3', LEd.EditorContent,
+      'multi-row single undo');
+    LEd.Close;
+
+    { ③ 块注释（HTML 无行注释前缀）：选区包裹 → 再按取消 }
+    LEd.Open('c3.html', '<div>hi</div>', lgHtml);
+    CheckTrue(LEd.SelectToByte(0, 3), 'block select <di');
+    CheckTrue(LEd.ToggleComment, 'block toggle wraps');
+    CheckEqual('<!-- <di -->v>hi</div>', LEd.EditorContent, 'block wrap shape');
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key) = ekoConsumed,
+      'undo consumed');
+    CheckEqual('<div>hi</div>', LEd.EditorContent, 'block single undo');
+    LEd.Close;
+
+    { ④ 无注释语言（diff）零副作用；只读面 fail-closed }
+    LEd.Open('c4.diff', 'a'#10'b', lgDiff);
+    CheckFalse(LEd.ToggleComment, 'diff has no comment toggle');
+    CheckEqual('a'#10'b', LEd.EditorContent, 'diff unchanged');
+    LEd.Close;
+    LEd.Open('c5.pas', 'x', lgPascal, feLf, False, True);
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('_'), [kmCtrl]).Key) = ekoConsumed,
+      'read-only key consumed');
+    CheckEqual('x', LEd.EditorContent, 'read-only toggle writes nothing');
+    CheckTrue(LEd.NoteText = EditorReadOnlyEditNote,
+      'read-only toggle note');
+    LEd.Close;
+
+    { ⑤ 键表：两种码形命中、裸 '/' 与 Alt 组合不命中 }
+    CheckTrue(EditorCommandOf(KeyCharEvent(Ord('_'), [kmCtrl]).Key) =
+      edcToggleComment, 'ctrl+underscore -> toggle comment');
+    CheckTrue(EditorCommandOf(KeyCharEvent(Ord('/'), [kmCtrl]).Key) =
+      edcToggleComment, 'ctrl+slash -> toggle comment');
+    CheckTrue(EditorCommandOf(KeyCharEvent(Ord('/'), []).Key) = edcNone,
+      'plain slash stays core');
+    CheckTrue(EditorCommandOf(KeyCharEvent(Ord('_'), [kmAlt]).Key) = edcNone,
+      'alt+underscore no command');
+    CheckTrue(TuiCommentDelims(lgShell, True, LOpen, LClose) and
+      (LOpen = '#'), 'shell line comment #');
+  finally
+    LEd.Free;
+  end;
+end;
+
 { ── E3-T5 键表：命令命中面（冲突面冻结）+ KeyOp 真路执行 ── }
 procedure TestEditorCommandKeys;
 var
@@ -6236,6 +6402,9 @@ begin
   T.Test('editor auto-pair pure (E6-A)', @TestEditorAutoPairPure);
   T.Test('lex single source (T3.3)', @TestLexSingleSource);
   T.Test('editor auto pair (E6-A)', @TestFilestateAutoPair);
+  T.Test('comment toggle pure (T4.4)', @TestCommentTogglePure);
+  T.Test('comment toggle language matrix (T4.4)', @TestCommentToggleLanguageMatrix);
+  T.Test('comment toggle wired (T4.4)', @TestCommentToggleWired);
 
   if not T.Run then
     Halt(1);

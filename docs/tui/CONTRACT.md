@@ -2304,6 +2304,7 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 | `Alt+K` / `Ctrl+Shift+K`（kitty） | 编辑页 | `ekoConsumed`（`DeleteLine`） | 零 effect | 删当前行含其行尾 LF（末行则连带前一行 LF），光标落补位行首；单撤销步 |
 | `Alt+J` / `Ctrl+Shift+J`（kitty） | 编辑页 | `ekoConsumed`（`JoinWithNext`） | 零 effect | 删换行 + 下一行前导空白，按需补一个空格；末行 no-op；单撤销步 |
 | `Alt+U` / `Ctrl+Shift+U`（kitty） | 编辑页 | `ekoConsumed`（`ToggleCaseSelection`） | 零 effect | 选区逐码点切大小写（`EditorToggleCaseText`，Simple Case Mapping 单源 = `nextpas.core.text.unicode.casefold`）；无选区 no-op；保持选区；单撤销步 |
+| `Ctrl+/` | 编辑页 | `ekoConsumed`（`EditorCommandOf` → `ToggleComment`） | 零 effect | T4.4 注释切换：按语言表（`tui.langspec`）定界符，行注释语言按选区/当前行整段切换（全部已注释则去、否则补），HTML/markdown 切块注释；终端 `0x1F` 归一为 `Ctrl+'_'`、kitty 的 `Ctrl+'/'` 两形同判；空行/全空白不改写；`diff`/无语言零副作用；只读 fail-closed；单撤销步；caret 保持原行列、选区保留 |
 | `Ctrl+S` | 编辑页 | `ekoNeedSave` | `efFileSave`（空） | `FSession.EditorSaveBegin(path, text)` → `FSaveJob.Start(path, text, FRun, note)`（**R25 单飞**：TUI 侧只快照 + 派发，写盘在作业线程 `nextpas.core.tui.task`；在飞再按回 `保存未执行：上一次保存尚未完成`）→ 泵每拍 `PumpEditorSave` 非阻塞交付 → `FSession.EditorSaveFinished(ok, note)` |
 | `Ctrl+F` | 编辑页 | `ekoConsumed`（`TEditorPageCtl.BarOpen(ebkFind)`） | 零 effect | 页脚行开查找栏（`▸查询  3/17`）；单行选区预填查询，多行选区沿用上次查询；`FEd.FindBegin` 增量重算（每字符 p50 ≤1ms @10k 行/244KB） |
 | `Ctrl+H` | 编辑页 | `ekoConsumed`（`BarOpen(ebkReplace)`） | 零 effect | 查询 ⇄ 替换两段（`Tab`/`Shift+Tab` 切段，`▸` 标当前段）；`Enter` 单次替换（`ReplaceCurrent` = 单撤销步）；`Ctrl+Enter` 全部替换（命中复用 + 一次整替 = 单撤销步）；`Alt+W` 整词开关；`Ctrl+U` 清当前段；`Ctrl+Z/Y` 直达编辑面撤销/重做（替换后立即回退是主路径） |
@@ -4018,3 +4019,43 @@ TTuiEventStreamDriver = class    { Poll(ANowMs, sock, token, sessionId; out upd)
 - 负向门（本轮实测）：`CORE_REQUIRED_SYMBOLS=<清单含未知符号> make check-core` 必须
   非零退出并给出 `missing 1` + `check-core: FAILED`。
 - 回归：`make docs-check`、`sh scripts/check-editor-plan.sh`、`make check-modules` 全绿。
+
+## 63. T4.4 注释切换（2026-11-05，R922）
+
+**A. 定界符单源**：`code888.tui.syntax.TuiCommentDelims(ALang, ALine,
+out AOpen, AClose)` 直读 core `nextpas.core.tui.langspec.TTuiLangSpec`：
+
+- 行模式（`ALine=True`）：`AOpen = LineComment`，`AClose = ''`。SQL 的
+  `LineComment2 = '#'` 只被高亮器识别为第二行注释前缀，**切换统一用规范
+  `--`**（避免两种前缀混写）。
+- 块模式（`ALine=False`）：`AOpen/AClose = BlockOpen/BlockClose`；该语言无
+  块对时回退 `CommentToggleOpen/Close`（HTML/markdown 的 `<!-- -->`；
+  Pascal 用 `{ }`）。
+- `lgDiff` / `lgNone` 无定界符 → `False` + 两参空 → 切换零副作用。
+
+**B. 纯判据**（`code888.tui.editor.doc`，零 I/O）：
+
+- `EditorCommentToggleLines(AText, APrefix, out ANewText): Boolean`：
+  AText 为行区间原文（`#10` 分隔、不含末尾 LF）。两遍扫描——所有非空行
+  已带 `APrefix` → 全部去前缀（并去掉前缀后的一个空格）；否则给未带前缀
+  的非空行在缩进后插 `APrefix + ' '`（混合态保留已注释行）。空行/纯空白
+  行不参与判定也不改写；行数不变；`ANewText` 必须与 AText 异名（out
+  参数入口终结，沿用本仓既有约定）。
+- `EditorCommentToggleBlock(ABody, AOpen, AClose, out ANewText): Boolean`：
+  已包裹（首 `AOpen`、尾 `AClose`）→ 去包裹并剥掉包裹时加的两侧单空格；
+  否则 `AOpen + ' ' + body + ' ' + AClose`（空体 = `AOpen + ' ' + AClose`）。
+
+**C. 真装配**（`editor.command.TEditorCommandBase.ToggleComment`）：
+行注释语言按选区（跨行取整行）/当前行取 `[LineStartByte(first),
+LineBodyEnd(last))` 区间，一次 `EditRange` = core 单撤销步；caret 保持原
+行列（前缀增删只在缩进位，按目标行长度差修正列；caret 在缩进内不动）；
+选区保留。块注释语言按选区包裹，或包裹当前行体（保留缩进）。只读面经
+`EditRange` 总闸 fail-closed 并落 `EditorReadOnlyEditNote`。键表
+`edcToggleComment` 命中 `Ctrl+/`（两形），裸 `/` / Alt 组合不命中。
+
+**D. 验收**：`test_editor` 三组腿——纯判据（定界符 16 语言有/无、行补/去/
+混合/全空白、块包裹/去包裹/空体）、16 语言「切→再切还原」矩阵（diff
+零副作用）、真 `KeyOp` 装配（两种码形、单/多行选区、单撤销、HTML 块、
+只读、键表冲突面）。负控：摘掉行注释判定 → 两腿红；逐字节还原全绿。
+Tab stop 跳转为可选增强项，**本期不做**（不引入第二套占位符状态机）。
+

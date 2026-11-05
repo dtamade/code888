@@ -34,7 +34,8 @@ type
 
   { E3-T5 行级命令（`EditorCommandOf` 的产出口）。 }
   TEditorCommand = (edcNone, edcDuplicateLine, edcMoveLineUp, edcMoveLineDown,
-    edcDeleteLine, edcDeleteToLineEnd, edcJoinLine, edcToggleCase);
+    edcDeleteLine, edcDeleteToLineEnd, edcJoinLine, edcToggleCase,
+    edcToggleComment);
 
   TEditorCommandBase = class(TEditorViewBase)
   protected
@@ -57,6 +58,7 @@ type
     function DeleteToLineEnd: Boolean;
     function JoinWithNext: Boolean;
     function ToggleCaseSelection: Boolean;
+    function ToggleComment: Boolean;
   end;
 
 function EditorCommandOf(const AEv: TKeyEvent): TEditorCommand;
@@ -472,6 +474,138 @@ begin
   Result := True;
 end;
 
+{ T4.4：新文本中第 ARow 行（0 基）的文本与相对偏移（用于 caret 复原）。 }
+function CommentToggleLineAt(const AText: string; ARow: Integer;
+  out AOffset: Integer): string;
+var
+  LI, LPos, LNext: Integer;
+begin
+  Result := '';
+  AOffset := 0;
+  LPos := 1;
+  for LI := 0 to ARow - 1 do
+  begin
+    while (LPos <= System.Length(AText)) and (AText[LPos] <> #10) do
+      Inc(LPos);
+    Inc(LPos);
+  end;
+  AOffset := LPos - 1;
+  LNext := LPos;
+  while (LNext <= System.Length(AText)) and (AText[LNext] <> #10) do
+    Inc(LNext);
+  Result := System.Copy(AText, LPos, LNext - LPos);
+end;
+
+function TEditorCommandBase.ToggleComment: Boolean;
+var
+  LOpen, LClose, LText, LNew, LLine, LNewLine, LBody: string;
+  LUseLine: Boolean;
+  LSelStart, LSelEnd, LCaret, LFirstRow, LLastRow, LRow: Integer;
+  LRangeStart, LRangeEnd, LIndent, LCaretRow, LCaretOff, LNewCaret: Integer;
+  LLineOffset, LOldLen: Integer;
+begin
+  Result := False;
+  if (not FOpen) or (FEditor = nil) then
+    Exit;
+  { 语言表：有行注释前缀优先行切换（SQL/Pascal/C-like…）；否则块注释
+    （HTML/XML/markdown）。两者都无（diff/纯文本）→ 无操作。 }
+  LUseLine := TuiCommentDelims(FLang, True, LOpen, LClose);
+  if (not LUseLine) and
+    (not TuiCommentDelims(FLang, False, LOpen, LClose)) then
+    Exit;
+  FEditor.SelectionSpan(LSelStart, LSelEnd);
+  LCaret := FEditor.CaretByte;
+
+  if LUseLine then
+  begin
+    if LSelEnd > LSelStart then
+    begin
+      LFirstRow := RowOfByte(LSelStart);
+      LLastRow := RowOfByte(LSelEnd - 1);
+    end
+    else
+    begin
+      LFirstRow := RowOfByte(LCaret);
+      LLastRow := LFirstRow;
+    end;
+    LRangeStart := LineStartByte(LFirstRow);
+    LRangeEnd := LineBodyEnd(LLastRow);
+    if LRangeEnd <= LRangeStart then
+      Exit;                              { 全空区间：无可切内容 }
+    LText := '';
+    for LRow := LFirstRow to LLastRow do
+    begin
+      if LRow > LFirstRow then
+        LText := LText + #10;
+      LText := LText + FEditor.LineText(LRow);
+    end;
+    if not EditorCommentToggleLines(LText, LOpen, LNew) then
+      Exit;
+    { caret：保持原行列；前缀增删只发生在缩进位，按目标行长度差修正列。
+      caret 落在缩进内（列 < 缩进）时不动，避免被推到前缀后面。 }
+    LCaretRow := RowOfByte(LCaret);
+    LCaretOff := LCaret - LineStartByte(LCaretRow);
+    LLine := FEditor.LineText(LCaretRow);
+    LIndent := 0;
+    while (LIndent < System.Length(LLine)) and
+      ((LLine[LIndent + 1] = ' ') or (LLine[LIndent + 1] = #9)) do
+      Inc(LIndent);
+    LNewLine := CommentToggleLineAt(LNew, LCaretRow - LFirstRow, LLineOffset);
+    if LCaretOff >= LIndent then
+      LCaretOff := LCaretOff + System.Length(LNewLine) - System.Length(LLine);
+    if LCaretOff < 0 then
+      LCaretOff := 0;
+    if LCaretOff > System.Length(LNewLine) then
+      LCaretOff := System.Length(LNewLine);
+    LNewCaret := LRangeStart + LLineOffset + LCaretOff;
+    if not EditRange(LRangeStart, LRangeEnd, LNew, LNewCaret) then
+      Exit;
+    if LSelEnd > LSelStart then
+      SelectToByte(LRangeStart, LRangeStart + System.Length(LNew));
+    Result := True;
+    Exit;
+  end;
+
+  { 块注释：有选区包裹选区文本；无选区包裹当前行体（保留缩进）。 }
+  if LSelEnd > LSelStart then
+  begin
+    LText := FEditor.TextSlice(LSelStart, LSelEnd - LSelStart);
+    if not EditorCommentToggleBlock(LText, LOpen, LClose, LNew) then
+      Exit;
+    if not EditRange(LSelStart, LSelEnd, LNew,
+      LSelStart + System.Length(LNew)) then
+      Exit;
+    SelectToByte(LSelStart, LSelStart + System.Length(LNew));
+    Result := True;
+    Exit;
+  end;
+
+  LRow := RowOfByte(LCaret);
+  LRangeStart := LineStartByte(LRow);
+  LRangeEnd := LineBodyEnd(LRow);
+  LLine := FEditor.LineText(LRow);
+  LIndent := 0;
+  while (LIndent < System.Length(LLine)) and
+    ((LLine[LIndent + 1] = ' ') or (LLine[LIndent + 1] = #9)) do
+    Inc(LIndent);
+  LBody := System.Copy(LLine, LIndent + 1, System.Length(LLine) - LIndent);
+  if not EditorCommentToggleBlock(LBody, LOpen, LClose, LNew) then
+    Exit;
+  LOldLen := System.Length(LBody);
+  LCaretOff := LCaret - (LRangeStart + LIndent);
+  if LCaretOff < 0 then
+    LCaretOff := 0;
+  if LCaretOff > LOldLen then
+    LCaretOff := LOldLen;
+  LNewCaret := LRangeStart + LIndent + LCaretOff +
+    (System.Length(LNew) - LOldLen);
+  if LNewCaret < LRangeStart + LIndent then
+    LNewCaret := LRangeStart + LIndent;
+  if not EditRange(LRangeStart + LIndent, LRangeEnd, LNew, LNewCaret) then
+    Exit;
+  Result := True;
+end;
+
 function TEditorCommandBase.EditRange(AStart, AEnd: Integer; const ARepl: string;
   ACaret: Integer): Boolean;
 var
@@ -547,7 +681,11 @@ begin
       begin
         { 唯一 Ctrl 字母：core 未认领 K（未认领 Ctrl+字母在 core 只会因 <32 被拒） }
         if CtrlLetterIs(AEv.Ch, 'k') then
-          Result := edcDeleteToLineEnd;
+          Result := edcDeleteToLineEnd
+        { T4.4 注释切换：Ctrl+/ 在多数终端发 0x1F → core 归一为 Ctrl+'_'；
+          kitty 等能区分时发 Ctrl+'/'，两形同判。 }
+        else if (AEv.Ch = Ord('/')) or (AEv.Ch = Ord('_')) then
+          Result := edcToggleComment;
       end
       else if LAlt and (not LCtrl) then
       begin

@@ -67,6 +67,7 @@ const
   edcDeleteToLineEnd = code888.tui.editor.command.edcDeleteToLineEnd;
   edcJoinLine = code888.tui.editor.command.edcJoinLine;
   edcToggleCase = code888.tui.editor.command.edcToggleCase;
+  edcToggleComment = code888.tui.editor.command.edcToggleComment;
 
   { 自动配对取值（单源 = editor.pair）。 }
   epkNone = code888.tui.editor.pair.epkNone;
@@ -273,6 +274,11 @@ begin
     edcToggleCase:
       begin
         ToggleCaseSelection;
+        Exit(ekoConsumed);
+      end;
+    edcToggleComment:
+      begin
+        ToggleComment;
         Exit(ekoConsumed);
       end;
   else

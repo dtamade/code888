@@ -126,6 +126,20 @@ function EditorOutdentBytes(const ALine: string): Integer;
   eikShell：then/do/else 或左花括号/左圆括号收尾。纯函数，零 I/O。 }
 function EditorEnterText(const APrefix: string; AKind: TEditorIndentKind): string;
 
+{ T4.4 注释切换纯判据（单源；`editor.command.ToggleComment` 消费）。
+  - `EditorCommentToggleLines`：AText 是行区间原文（行间 #10，不含末尾 LF）。
+    空行（全空白）不参与判定也不改写；所有非空行已带 APrefix →
+    全部去掉前缀（并去掉前缀后的一个空格）；否则给未带前缀的非空行在
+    缩进后插入 `APrefix + ' '`。返回是否改变，行数不变。
+  - `EditorCommentToggleBlock`：单行体块注释切换——已包裹（body 以 AOpen
+    开头、以 AClose 结尾）→ 去包裹并去掉包裹时加的两侧单空格；否则
+    `AOpen + ' ' + body + ' ' + AClose`（空 body 为 `AOpen + ' ' + AClose`）。
+  纯函数、零 I/O。 }
+function EditorCommentToggleLines(const AText, APrefix: string;
+  out ANewText: string): Boolean;
+function EditorCommentToggleBlock(const ABody, AOpen, AClose: string;
+  out ANewText: string): Boolean;
+
 implementation
 
 function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TEditorOpenVerdict;
@@ -353,6 +367,133 @@ begin
   for I := 0 to System.Length(AWords) - 1 do
     if L = AWords[I] then
       Exit(True);
+end;
+
+function CommentIndentLen(const ALine: string): Integer;
+var
+  LI: Integer;
+begin
+  LI := 1;
+  while (LI <= System.Length(ALine)) and
+    ((ALine[LI] = ' ') or (ALine[LI] = #9)) do
+    Inc(LI);
+  Result := LI - 1;
+end;
+
+function CommentPrefixAt(const ALine, APrefix: string; AAt: Integer): Boolean;
+begin
+  Result := (AAt + System.Length(APrefix) <= System.Length(ALine)) and
+    (System.Copy(ALine, AAt + 1, System.Length(APrefix)) = APrefix);
+end;
+
+function EditorCommentToggleLines(const AText, APrefix: string;
+  out ANewText: string): Boolean;
+var
+  LPos, LNext, LIndent, LNonBlank, LCommented: Integer;
+  LLine, LOut, LBody: string;
+  LStrip: Boolean;
+
+  procedure AppendLine(const ALineOut: string);
+  begin
+    if LOut <> '' then
+      LOut := LOut + #10;
+    LOut := LOut + ALineOut;
+  end;
+
+begin
+  ANewText := AText;
+  Result := False;
+  if APrefix = '' then
+    Exit;
+  { 第一遍：判定是「全部去注释」还是「补注释」 }
+  LNonBlank := 0;
+  LCommented := 0;
+  LPos := 1;
+  while LPos <= System.Length(AText) + 1 do
+  begin
+    LNext := LPos;
+    while (LNext <= System.Length(AText)) and (AText[LNext] <> #10) do
+      Inc(LNext);
+    LLine := System.Copy(AText, LPos, LNext - LPos);
+    LIndent := CommentIndentLen(LLine);
+    if LIndent < System.Length(LLine) then
+    begin
+      Inc(LNonBlank);
+      if CommentPrefixAt(LLine, APrefix, LIndent) then
+        Inc(LCommented);
+    end;
+    LPos := LNext + 1;
+    if LNext > System.Length(AText) then
+      Break;
+  end;
+  if LNonBlank = 0 then
+    Exit;                                { 全空白：零改变 }
+  LStrip := LCommented = LNonBlank;
+
+  { 第二遍：按判定改写 }
+  LOut := '';
+  LPos := 1;
+  while LPos <= System.Length(AText) + 1 do
+  begin
+    LNext := LPos;
+    while (LNext <= System.Length(AText)) and (AText[LNext] <> #10) do
+      Inc(LNext);
+    LLine := System.Copy(AText, LPos, LNext - LPos);
+    LIndent := CommentIndentLen(LLine);
+    if LIndent < System.Length(LLine) then
+    begin                       { 非空行：补/去注释；空行原样 }
+      if LStrip then
+      begin
+        LBody := System.Copy(LLine, 1, LIndent) +
+          System.Copy(LLine, LIndent + 1 + System.Length(APrefix),
+            System.Length(LLine) - LIndent - System.Length(APrefix));
+        if (System.Length(LBody) > LIndent) and (LBody[LIndent + 1] = ' ') then
+          LBody := System.Copy(LBody, 1, LIndent) +
+            System.Copy(LBody, LIndent + 2, System.Length(LBody) - LIndent - 1);
+        AppendLine(LBody);
+      end
+      else if CommentPrefixAt(LLine, APrefix, LIndent) then
+        AppendLine(LLine)             { 混合态：已注释行原样保留 }
+      else
+        AppendLine(System.Copy(LLine, 1, LIndent) + APrefix + ' ' +
+          System.Copy(LLine, LIndent + 1, System.Length(LLine) - LIndent));
+    end
+    else
+      AppendLine(LLine);
+    LPos := LNext + 1;
+    if LNext > System.Length(AText) then
+      Break;
+  end;
+  ANewText := LOut;
+  Result := ANewText <> AText;
+end;
+
+function EditorCommentToggleBlock(const ABody, AOpen, AClose: string;
+  out ANewText: string): Boolean;
+var
+  LInner: string;
+begin
+  ANewText := ABody;
+  if (AOpen = '') or (AClose = '') then
+    Exit(False);
+  if (System.Length(ABody) >= System.Length(AOpen) + System.Length(AClose)) and
+    (System.Copy(ABody, 1, System.Length(AOpen)) = AOpen) and
+    (System.Copy(ABody, System.Length(ABody) - System.Length(AClose) + 1,
+      System.Length(AClose)) = AClose) then
+  begin
+    LInner := System.Copy(ABody, System.Length(AOpen) + 1,
+      System.Length(ABody) - System.Length(AOpen) - System.Length(AClose));
+    if (LInner <> '') and (LInner[1] = ' ') then
+      LInner := System.Copy(LInner, 2, System.Length(LInner) - 1);
+    if (LInner <> '') and (LInner[System.Length(LInner)] = ' ') then
+      System.SetLength(LInner, System.Length(LInner) - 1);
+    ANewText := LInner;
+  end
+  else if ABody = '' then
+    ANewText := AOpen + ' ' + AClose
+  else
+    ANewText := AOpen + ' ' + ABody + ' ' + AClose;
+  Result := ANewText <> ABody;
 end;
 
 function EditorEnterText(const APrefix: string; AKind: TEditorIndentKind): string;

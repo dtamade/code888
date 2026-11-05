@@ -1676,6 +1676,42 @@ end;
 - **兼容/迁移**：行为从“内建剪贴板”改为“系统优先”，文档说明。
 - **完成标准**：三路可测；焦点路由一致。
 
+> **T4.4 落地（2026-11-05，R922）**：按语言表切换行/块注释（不做 Tab stop）。
+>
+> ① **定界符单源**：`tui.syntax.TuiCommentDelims(ALang, ALine, out AOpen, AClose)`
+> 直接读 core `tui.langspec` 的 `TTuiLangSpec`——行模式取 `LineComment`
+> （`//`/`#`/`--`，SQL 的 `LineComment2='#'` 只用于高亮识别，切换统一用
+> 规范 `--`）、块模式取 `BlockOpen/BlockClose`，无块对时回退
+> `CommentToggleOpen/Close`（HTML/markdown `<!-- -->`）。`diff`/`lgNone`
+> 无定界符 → 切换零副作用，不写 buffer。
+> ② **纯判据**（`editor.doc`）：`EditorCommentToggleLines` 两遍扫描——
+> 全非空行已带前缀则全部去前缀（含前缀后的一个空格），否则给未带的非空行
+> 在缩进后插入 `前缀 + ' '`；空行/纯空白行不判定不改写；行数不变。
+> `EditorCommentToggleBlock` 做单行体 `AOpen + ' ' + body + ' ' + AClose`
+> 包裹与逆操作（去包裹时剥两侧空格，空体为 `AOpen + ' ' + AClose`）。
+> `out ANewText` 与输入必须异名（延续本仓 out 参数约定）。
+> ③ **真装配**（`editor.command.TEditorCommandBase.ToggleComment`）：行语言
+> 按选区/当前行取行区间，一次 `EditRange`（core 单撤销步）；caret 保持原
+> 行列（前缀增删只发生在缩进位，按目标行长差修正列，缩进内不动）；选区
+> 保留。块语言按选区包裹或包裹当前行体（保留缩进）。只读面经 `EditRange`
+> 总闸 fail-closed，落 `EditorReadOnlyEditNote`。键表 `edcToggleComment`
+> 命中 `Ctrl+/`：终端发 `0x1F` 被 core 归一为 `Ctrl+'_'`，两形同判；
+> kitty 可发的 `Ctrl+'/'` 亦命中；裸 `/` 与 Alt 组合不命中。
+> ④ **门测**：`comment toggle pure (T4.4)`（定界符 16 语言有/无、行补/去/
+> 混合态/全空白、块包裹/去包裹/空体/无定界符）、
+> `comment toggle language matrix (T4.4)`（16 内容语言「切→再切」还原，
+> diff 零副作用）、`comment toggle wired (T4.4)`（真 `KeyOp` 两种码形、
+> 单行/多行选区/单撤销、HTML 块包裹、只读、键表冲突面）。
+>
+> 证据：`test_editor` **88/88**（新增 3 腿）；**负控**：摘掉
+> `TuiCommentDelims` 行模式 → 纯/装配两腿红（85/2），逐字节还原后
+> **87/0**（`cmp RESTORE=IDENTICAL`）；矩阵腿加入后 **88/88**。
+> `test-tui` 33 二进制全绿；`check-editor-1m` 12/12 PASS（open 7791/8616、
+> type 393/516、scroll 360/435、wrap 7399/7698）；
+> `check-modules` enforce PASS（edges=2950 全登记）、`check-duplication`/
+> `docs-check`（ttest_entries=3509）/`check-editor-structure`/
+> `check-codelink-anchors` PASS。既有配对/片段腿全绿（无回归）。
+>
 #### T4.4 注释切换（E6-A 已交付片段/配对，余下注释切换）（1.5d）
 
 - **问题**：无注释切换；E6-A 已交付片段补全与 ASCII 自动配对（CONTRACT §57），余下为注释切换与更完整的语言模板。

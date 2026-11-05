@@ -14235,3 +14235,20 @@
   - `make check-core` PASS（capabilities 175 = units 100 + symbols 75，missing 0）；`check-modules` enforce PASS（edges=2940 registered=2940）；`check-duplication`/`docs-check`/`check-editor-structure`/`check-codelink-anchors` PASS；`gen-test-count` 3500 PASS。
 - 结论：语言规则单源落地 core，16 语言覆盖，首帧/升级两阶段对拍可执行；既有 8 语言行为保持（JSON tkType 语义显式保留）。
 - 下一步：T4.4 注释切换（表已带 `CommentToggleOpen/Close`）→ T4.6 寄存器/mark/jumplist → T4.7 编码支持。
+
+## R922 — T4.4 注释切换（2026-11-05）
+
+- 时间：开始 2026-11-05 21:00；结束 2026-11-05 22:25（CST）。
+- 目标：按语言表切换行/块注释；不做 Tab stop（可选增强，不引入第二套占位符状态机）。
+- 改动：
+  - `tui.syntax.TuiCommentDelims`：从 core `tui.langspec` 表读定界符（行 = `LineComment`；块 = `BlockOpen/BlockClose`，缺省回退 `CommentToggleOpen/Close`）；SQL 的 `LineComment2='#'` 只用于高亮，切换统一 `--`；HTML/markdown `<!-- -->`；Pascal `{ }`。
+  - `editor.doc`：新增纯判据 `EditorCommentToggleLines`（两遍扫描、全去/补、空行跳过、缩进保留、行数不变）与 `EditorCommentToggleBlock`（包裹/去包裹/空体）。
+  - `editor.command`：`TEditorCommand` 增 `edcToggleComment`；`TEditorCommandBase.ToggleComment` 接线（行语言按选区/当前行整段切、块语言按选区/当前行体包裹、caret 保持、选区保留、单撤销步、只读 fail-closed）；键表 `Ctrl+/`（终端 0x1F → `Ctrl+'_'`，与 kitty 的 `Ctrl+'/'` 两形同判）。
+  - `tui.editor` 门面转发枚举值 + 键路分派臂。
+  - 文档：`docs/tui/CONTRACT.md` 键表行 + 新 §63；`docs/tui/remediation.md` T4.4 落地块；`docs/plans/ROADMAP.md` 状态；`docs/testing.md` 计数 3509。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **88/88**（新增 `comment toggle pure (T4.4)` / `comment toggle language matrix (T4.4)` / `comment toggle wired (T4.4)` 三腿：定界符 16 语言有/无、行补/去/混合/全空白、块包裹/去包裹/空体、16 语言切→再切还原矩阵、真 `KeyOp` 两种码形 + 单/多行选区 + 单撤销 + HTML 块 + 只读 + 键表冲突面）。
+  - **负控**：摘掉 `TuiCommentDelims` 行模式 → 纯/装配两腿红（85/2），逐字节还原后 87/0（`cmp RESTORE=IDENTICAL`）；矩阵腿加入后 88/88。
+  - `make test-tui` **33 二进制全绿**；`make check-editor-1m` **12/12 PASS**（open 7791/8616、type 393/516、scroll 360/435、wrap 7399/7698）；`check-modules` enforce PASS（edges=2950 全登记）、`check-duplication`/`docs-check`/`check-editor-structure`/`check-codelink-anchors` PASS。
+- 结论：注释切换按语言表单源落地，16 语言矩阵全绿；既有配对/片段腿无回归。
+- 下一步：T4.6 寄存器/mark/jumplist → T4.7 编码支持。

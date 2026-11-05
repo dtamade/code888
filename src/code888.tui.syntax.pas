@@ -82,6 +82,13 @@ function DetectLanguageByTool(const AToolName, AFileName: string): TLangId;
 function TuiCoreLang(ALang: TLangId): TTuiLangId;
 function TuiLangOfCore(AId: TTuiLangId): TLangId;
 
+{ T4.4：注释切换定界符（表单源 = core `tui.langspec`）。
+  ALine=True 取行注释前缀（AClose 恒 ''）；False 取块注释对（表内
+  BlockOpen/Close，缺省回退 CommentToggleOpen/Close，覆盖 markdown 的
+  `<!-- -->`）。该语言无此类注释 → False 且两参置空。 }
+function TuiCommentDelims(ALang: TLangId; ALine: Boolean;
+  out AOpen, AClose: string): Boolean;
+
 { 行 token 化（每行独立、无跨行状态——首屏近似；跨行字符串不做——流式
   行级语义。块内保 / 跨块不保由升级面承担，见 editor.highlight 头注）。
   本函数是 `TokenizeLineInto` 的字符串面薄包装（栈缓冲 + 超帽精确重放），
@@ -616,6 +623,30 @@ end;
   **终止性契约**：外层扫描每个分支都保证 LPos 前进 ≥1 字节、token 长度 ≥1——
   任何新字符类未归类时会落到文本聚拢分支的前进保证上（退化为文本色），
   绝不原地打转（F34：'#' 曾令未分类字符零长 token 死循环）。 }
+function TuiCommentDelims(ALang: TLangId; ALine: Boolean;
+  out AOpen, AClose: string): Boolean;
+var
+  LSpec: PTuiLangSpec;
+begin
+  AOpen := '';
+  AClose := '';
+  LSpec := TuiLangSpec(TuiCoreLang(ALang));
+  if ALine then
+  begin
+    AOpen := LSpec^.LineComment;
+    Result := AOpen <> '';
+    Exit;
+  end;
+  AOpen := LSpec^.BlockOpen;
+  AClose := LSpec^.BlockClose;
+  if AOpen = '' then
+  begin
+    AOpen := LSpec^.CommentToggleOpen;
+    AClose := LSpec^.CommentToggleClose;
+  end;
+  Result := (AOpen <> '') and (AClose <> '');
+end;
+
 { T3.4：表驱动高亮器按语言缓存（每语言一个实例，进程内复用）。
   高亮器本身无跨行实例状态（行状态由调用方 TLineState 传入），故共享安全；
   首屏热路径每行创建接口对象会在零分配门里直接红（见 test_tui_syntax 的
