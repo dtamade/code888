@@ -23,7 +23,9 @@ interface
 
 uses
   code888.version,
-  code888.tui.lex;
+  code888.tui.lex,
+  nextpas.core.tui.langspec,
+  nextpas.core.tui.widget.syntax;
 
 type
   { token 类型（映射主题 SyntaxPalette 下标） }
@@ -55,7 +57,9 @@ type
     「渲染授予」的显示语言（不是内容语言），由 render 的围栏行判定授予，
     升级面不使用（COB 消费者按 HasUpgrade 语言现货过滤）。 }
   TLangId = (lgNone, lgDiff, lgShell, lgJSON, lgYaml, lgToml, lgPascal, lgPython,
-    lgMarkdown, lgMermaidQuiet, lgFenceLine);
+    lgMarkdown, lgMermaidQuiet, lgFenceLine,
+    { T3.4：16 语言覆盖——新 8 语言追加在末尾（既有成员序不变）。 }
+    lgC, lgCpp, lgRust, lgGo, lgJavaScript, lgTypeScript, lgSql, lgHtml);
 
 const
   { 刀 39：mermaid affordance 行标签字节长（'◇ mermaid' = 3+1+7）。
@@ -73,6 +77,10 @@ function IsFenceMarkerLineP(AP: PAnsiChar; ALen: Integer): Boolean;
 
 { 工具/文件名检测（UX §2.2：bash→shell，read/write *.json→json，git diff→diff） }
 function DetectLanguageByTool(const AToolName, AFileName: string): TLangId;
+
+{ T3.4：app 语言 id ↔ core 语言规格 id 的唯一映射（两阶段共用的表）。 }
+function TuiCoreLang(ALang: TLangId): TTuiLangId;
+function TuiLangOfCore(AId: TTuiLangId): TLangId;
 
 { 行 token 化（每行独立、无跨行状态——首屏近似；跨行字符串不做——流式
   行级语义。块内保 / 跨块不保由升级面承担，见 editor.highlight 头注）。
@@ -96,19 +104,63 @@ implementation
 uses
   nextpas.core.text.conv;
 
-function LangName(ALang: TLangId): string;
+function TuiCoreLang(ALang: TLangId): TTuiLangId;
 begin
   case ALang of
-    lgDiff: Result := 'diff';
-    lgShell: Result := 'shell';
-    lgJSON: Result := 'json';
-    lgYaml: Result := 'yaml';
-    lgToml: Result := 'toml';
-    lgPascal: Result := 'pascal';
-    lgPython: Result := 'python';
-    lgMarkdown: Result := 'markdown';
-    else Result := '';
+    lgPascal: Result := tlPascal;
+    lgC: Result := tlC;
+    lgCpp: Result := tlCpp;
+    lgRust: Result := tlRust;
+    lgGo: Result := tlGo;
+    lgJavaScript: Result := tlJavaScript;
+    lgTypeScript: Result := tlTypeScript;
+    lgPython: Result := tlPython;
+    lgShell: Result := tlShell;
+    lgJSON: Result := tlJson;
+    lgYaml: Result := tlYaml;
+    lgToml: Result := tlToml;
+    lgSql: Result := tlSql;
+    lgHtml: Result := tlHtml;
+    lgMarkdown: Result := tlMarkdown;
+    lgDiff: Result := tlDiff;
+  else
+    Result := tlNone;
   end;
+end;
+
+function TuiLangOfCore(AId: TTuiLangId): TLangId;
+begin
+  case AId of
+    tlPascal: Result := lgPascal;
+    tlC: Result := lgC;
+    tlCpp: Result := lgCpp;
+    tlRust: Result := lgRust;
+    tlGo: Result := lgGo;
+    tlJavaScript: Result := lgJavaScript;
+    tlTypeScript: Result := lgTypeScript;
+    tlPython: Result := lgPython;
+    tlShell: Result := lgShell;
+    tlJson: Result := lgJSON;
+    tlYaml: Result := lgYaml;
+    tlToml: Result := lgToml;
+    tlSql: Result := lgSql;
+    tlHtml: Result := lgHtml;
+    tlMarkdown: Result := lgMarkdown;
+    tlDiff: Result := lgDiff;
+  else
+    Result := lgNone;
+  end;
+end;
+
+function LangName(ALang: TLangId): string;
+var
+  LC: TTuiLangId;
+begin
+  { T3.4：规范名单源 = core 语言表（大小写与别名不在 app 侧复写）。 }
+  LC := TuiCoreLang(ALang);
+  if LC = tlNone then
+    Exit('');
+  Result := TuiLangSpec(LC)^.Name;
 end;
 
 function IsFenceMarkerLineP(AP: PAnsiChar; ALen: Integer): Boolean;
@@ -149,58 +201,25 @@ begin
   L := System.Copy(L, 1, I - 1);
   if L = '' then
     Exit;
-  if (L = 'diff') or (L = 'git-diff') or (L = 'patch') then
-    Result := lgDiff
-  else if (L = 'bash') or (L = 'sh') or (L = 'shell') or (L = 'zsh') then
-    Result := lgShell
-  else if L = 'json' then
-    Result := lgJSON
-  else if (L = 'yaml') or (L = 'yml') then
-    Result := lgYaml
-  else if L = 'toml' then
-    Result := lgToml
-  else if (L = 'pascal') or (L = 'delphi') or (L = 'objectpascal') then
-    Result := lgPascal
-  else if (L = 'python') or (L = 'py') then
-    Result := lgPython
-  else if (L = 'markdown') or (L = 'md') then
-    Result := lgMarkdown;
+  { T3.4：围栏别名表单源 = core 语言表；'git-diff' 是本仓渲染惯例的别名，
+    core 表外补一条（其余别名/大小写折叠全在 core）。 }
+  Result := TuiLangOfCore(TuiLangIdOfFence(L));
+  if (Result = lgNone) and (L = 'git-diff') then
+    Result := lgDiff;
 end;
 
 function DetectLanguageByTool(const AToolName, AFileName: string): TLangId;
 var
-  LF: string;
   LT: string;
 begin
   Result := lgNone;
   LT := LowerCase(AToolName);
-  LF := LowerCase(AFileName);
   if LT = 'bash' then
     Exit(lgShell);
   if (LT = 'read') or (LT = 'write') or (LT = 'edit') then
   begin
-    if System.Copy(LF, System.Length(LF) - 4, 5) = '.json' then
-      Exit(lgJSON);
-    if System.Copy(LF, System.Length(LF) - 3, 4) = '.pas' then
-      Exit(lgPascal);
-    if System.Copy(LF, System.Length(LF) - 2, 3) = '.py' then
-      Exit(lgPython);
-    if System.Copy(LF, System.Length(LF) - 2, 3) = '.sh' then
-      Exit(lgShell);
-    if System.Copy(LF, System.Length(LF) - 4, 5) = '.yaml' then
-      Exit(lgYaml);
-    if System.Copy(LF, System.Length(LF) - 3, 4) = '.yml' then
-      Exit(lgYaml);
-    if System.Copy(LF, System.Length(LF) - 4, 5) = '.toml' then
-      Exit(lgToml);
-    if System.Copy(LF, System.Length(LF) - 2, 3) = '.md' then
-      Exit(lgMarkdown);
-    if System.Copy(LF, System.Length(LF) - 8, 9) = '.markdown' then
-      Exit(lgMarkdown);
-    if System.Copy(LF, System.Length(LF) - 4, 5) = '.diff' then
-      Exit(lgDiff);
-    if System.Copy(LF, System.Length(LF) - 5, 6) = '.patch' then
-      Exit(lgDiff);
+    { T3.4：扩展名表单源 = core 语言表（16 语言 + 路径/多点/大小写处理）。 }
+    Exit(TuiLangOfCore(TuiLangIdOfExtension(AFileName)));
   end;
   if (LT = 'git') then
     Exit(lgDiff);
@@ -251,48 +270,14 @@ begin
   Result := True;
 end;
 
-const
-  { 关键字表（原 `IsKeyword` 内部常量上提单源，P 面与字符串面共用一份）。
-    线性扫描 ≤16 项快于哈希，刻意不用哈希；比较大小写敏感——与升级面
-    core 同口径：'Begin' 不是关键字。 }
-  kShellKeys: array[0..13] of string =
-    ('if', 'then', 'else', 'elif', 'fi', 'for', 'while', 'do', 'done',
-     'case', 'esac', 'function', 'in', 'return');
-  kJsonKeys: array[0..0] of string = ('');
-  kPascalKeys: array[0..15] of string =
-    ('begin', 'end', 'procedure', 'function', 'var', 'type', 'if', 'then',
-     'else', 'while', 'do', 'for', 'to', 'downto', 'uses', 'const');
-  kPythonKeys: array[0..15] of string =
-    ('def', 'return', 'if', 'elif', 'else', 'for', 'while', 'import',
-     'from', 'class', 'try', 'except', 'finally', 'with', 'as', 'lambda');
-
-{ 关键字判断（语言关键字表，P 面） }
+{ 关键字判断（T3.4：表单源 = core 语言表；app 不持任何关键字副本）。
+  AFrom 为 1-based 列。 }
 function IsKeywordP(AP: PAnsiChar; AFrom, ALen: Integer;
   ALang: TLangId): Boolean;
-var
-  I: Integer;
 begin
-  case ALang of
-    lgShell:
-      for I := 0 to High(kShellKeys) do
-        if PEqSpanLit(AP, AFrom, ALen, kShellKeys[I]) then
-          Exit(True);
-    lgJSON:
-      for I := 0 to High(kJsonKeys) do
-        if PEqSpanLit(AP, AFrom, ALen, kJsonKeys[I]) then
-          Exit(True);
-    lgPascal:
-      for I := 0 to High(kPascalKeys) do
-        if PEqSpanLit(AP, AFrom, ALen, kPascalKeys[I]) then
-          Exit(True);
-    lgPython:
-      for I := 0 to High(kPythonKeys) do
-        if PEqSpanLit(AP, AFrom, ALen, kPythonKeys[I]) then
-          Exit(True);
-  else
-    ; { 其余语言无关键字表 → False }
-  end;
-  Result := False;
+  if (AP = nil) or (ALen <= 0) then
+    Exit(False);
+  Result := TuiLangIsKeywordP(TuiCoreLang(ALang), AP + (AFrom - 1), ALen);
 end;
 
 { 词字符谓词单源（T3.3）：`code888.tui.lex.TuiLexIsIdentChar`。 }
@@ -631,6 +616,54 @@ end;
   **终止性契约**：外层扫描每个分支都保证 LPos 前进 ≥1 字节、token 长度 ≥1——
   任何新字符类未归类时会落到文本聚拢分支的前进保证上（退化为文本色），
   绝不原地打转（F34：'#' 曾令未分类字符零长 token 死循环）。 }
+{ T3.4：表驱动高亮器按语言缓存（每语言一个实例，进程内复用）。
+  高亮器本身无跨行实例状态（行状态由调用方 TLineState 传入），故共享安全；
+  首屏热路径每行创建接口对象会在零分配门里直接红（见 test_tui_syntax 的
+  `Into 面整轮 0 次堆分配`）。未知语言返回 nil。 }
+var
+  GSpecHighlighter: array[TLangId] of IHighlighter;
+
+function SpecHighlighter(ALang: TLangId): IHighlighter;
+begin
+  if GSpecHighlighter[ALang] = nil then
+    GSpecHighlighter[ALang] := NewLangSpecHighlighter(TuiCoreLang(ALang));
+  Result := GSpecHighlighter[ALang];
+end;
+
+{ T3.4：8 个新语言的首帧行级 token 化直接消费 core 表驱动高亮器
+  （与升级面同一引擎同一张表）。core token 1-based Start → app 0-based
+  ByteFrom；kind 序数两套枚举在 0..8 一一对应（app tkType↔core tkDirective、
+  app tkOperator↔core tkSymbol），故按序转写。 }
+procedure TokenizeSpecLineInto(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
+  var S: TTuiTokSink);
+var
+  LHL: IHighlighter;
+  LState, LOut: TLineState;
+  LBuf: array[0..255] of TToken;
+  LDyn: array of TToken;
+  LN, LI: Integer;
+begin
+  LHL := SpecHighlighter(ALang);
+  if LHL = nil then
+    Exit;
+  LState := Default(TLineState);
+  LN := LHL.TokenizeLine(AP, ALen, LState, LOut, @LBuf[0], 256);
+  if LN > 256 then
+  begin
+    { 超帽：按 Needed 精确重放（与字符串面同一策略，输出永不截断）。 }
+    System.SetLength(LDyn, LN);
+    LState := Default(TLineState);
+    LN := LHL.TokenizeLine(AP, ALen, LState, LOut, @LDyn[0], LN);
+    for LI := 0 to LN - 1 do
+      SinkPush(S, LDyn[LI].Start - 1, LDyn[LI].Len,
+        TTuiTokenKind(Ord(LDyn[LI].Kind)));
+    Exit;
+  end;
+  for LI := 0 to LN - 1 do
+    SinkPush(S, LBuf[LI].Start - 1, LBuf[LI].Len,
+      TTuiTokenKind(Ord(LBuf[LI].Kind)));
+end;
+
 function TokenizeLineInto(AP: PAnsiChar; ALen: Integer; ALang: TLangId;
   AOut: PTuiTokenSpan; ACap: Integer; out ANeeded: Integer): Integer;
 var
@@ -705,6 +738,18 @@ begin
     Result := S.Written;
     Exit;
   end;
+  { T3.4：新 8 语言走 core 表驱动引擎（规则与升级面同一张表）。 }
+  case ALang of
+    lgC, lgCpp, lgRust, lgGo, lgJavaScript, lgTypeScript, lgSql, lgHtml:
+    begin
+      TokenizeSpecLineInto(AP, ALen, ALang, S);
+      ANeeded := S.Needed;
+      Result := S.Written;
+      Exit;
+    end;
+  else
+    ;
+  end;
   LPos := 1;
   while LPos <= ALen do
   begin
@@ -756,13 +801,16 @@ begin
       LStart := LPos;
       while (LPos <= ALen) and TuiLexIsIdentChar(AP[LPos - 1]) do
         Inc(LPos);
-      if IsKeywordP(AP, LStart, LPos - LStart, ALang) then
-        LKind := tkKeyword
-      else if (ALang = lgJSON) and
+      { JSON 的 true/false/null 在**首帧**保持 tkType（既有主题语义）；
+        core 的 JSON 规格表把它们登记为关键字，故类型判定必须先于
+        关键字判定，否则首帧会从 tkType 漂到 tkKeyword（T3.4 回归点）。 }
+      if (ALang = lgJSON) and
         (PEqSpanLit(AP, LStart, LPos - LStart, 'true') or
          PEqSpanLit(AP, LStart, LPos - LStart, 'false') or
          PEqSpanLit(AP, LStart, LPos - LStart, 'null')) then
         LKind := tkType
+      else if IsKeywordP(AP, LStart, LPos - LStart, ALang) then
+        LKind := tkKeyword
       else if (ALang = lgToml) and TomlKeyFollowsP(AP, ALen, LPos) then
         LKind := tkKeyword
       else

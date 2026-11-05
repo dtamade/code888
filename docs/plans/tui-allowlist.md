@@ -105,6 +105,7 @@
 - `feature` 增补：`code888.tui.editor.decor`（T3.1 行装饰：变更标记/括号匹配/查找替换状态）
 - `feature` 增补：`code888.tui.editor.doc`（E-EDITOR E-T1 编辑产品面纯判据：打开门 + 脏态机 + 外部回退，含 EOL/BOM 往返面；T3.3 起 uses `code888.version` + `code888.tui.lex`，零 I/O；T3.5 起打开裁决单枚举 `TEditorOpenVerdict` 的唯一声明在此）
 - `feature` 增补：`code888.tui.editor.highlight`（E-EDITOR2 E-T2 两阶段高亮装配纯面：首屏 `tui.syntax.TokenizeLine` + 文档域异步升级；实测 uses `code888.version` + `code888.tui.syntax` + core `tui.widget.input_editor`/`tui.widget.syntax`）
+- `feature` 增补（T3.4）：`code888.tui.syntax` 新增 core 边 `nextpas.core.tui.langspec`（16 语言规格表/检测/关键字判定/表驱动高亮器）与 `nextpas.core.tui.widget.syntax`（`NewLangSpecHighlighter` 工厂 + 值类型别名；`tui.syntax.base` 由 core 内部消费）；`code888.tui.editor.highlight` 的 8 个新语言升级面对位同一工厂，core 边集合不变
 - `feature` 增补：`code888.tui.editor.options`（E4 编辑器可定制层纯选项单元：`TTuiEditorOptions` + 默认/归一/钳制/颜色解析，区间常量与 `version`/`selection` 单源对齐；实测 uses `code888.tui.selection` + core `text`/`tui.base`/`tui.color`，零 I/O；供 `tui.launch` 解析装配与 `tui.session.editor` 消费）
 - `feature` 增补：`code888.tui.editor.complete`（E5 编辑智能纯单元：token 判定 + 前缀/CI/模糊评分 + 缓冲扫描/快照过滤 + 替换区间 + 参数提示解析；实测 uses core `base`/`text.ascii`/`text.conv`，零 I/O 零线程；供 `tui.session.editor` 弹层与页脚参数提示消费）
 - T7 深用守卫（`check-modules.sh` 失败码 `T7-EDITOR-DEEP`）：`tui.editor.*` 家族禁 `workspace.git`/`provider.*`/`runtime.*` 深依赖，R27 实测零命中已锁死；判据 `grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出（见 `docs/remediation.md` T7「禁 workspace.git 实现/深引 runtime/provider http」）

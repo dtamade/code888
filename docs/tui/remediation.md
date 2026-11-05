@@ -232,7 +232,7 @@ TuiAppLoop
 | B1 | 打字/镜像 O(n)；963KB 成本约为 244KB 的 3.7× | [测] | 缺陷 | S1 | T2.1–T2.7 |
 | B2 | 撤销深度塌缩：`UNDO_MAX_BYTES=4MiB`，1MiB 文件仅约 4 步 | [码] | 缺陷 | S1 | T2.2 |
 | B3 | 只读大文件无高亮（>1MiB 不走升级面） | [码] | 差距 | S2 | T2.8 |
-| B4 | 仅 8 种内容语言（diff/shell/json/yaml/toml/pascal/python/markdown）；目标 16 种，新增 C/C++/Rust/Go/JavaScript/TypeScript/SQL/HTML-XML | [码] | 差距 | S2 | T3.4 |
+| B4 | ~~仅 8 种内容语言~~ **T3.4 已扩到 16 种**（+C/C++/Rust/Go/JavaScript/TypeScript/SQL/HTML-XML） | [码] | 差距 | S2 | T3.4 |
 | B5 | 查找仅字面量/ASCII smart-case/全词；无正则、无 Unicode 折叠 | [码] | 差距 | S2 | T4.1 |
 | B6 | page-frame 244KB 201µs、963KB 200µs，帧预算充裕 | [测] | 保持 | — | T8.7 守护 |
 | B7 | undo-push 1KB 1.12ms，远高于编辑本身 | [测] | 缺陷 | S1 | T2.2 |
@@ -315,7 +315,7 @@ TuiAppLoop
 | E3 | ~~死代码 `editor.paste`（同 A8）~~ **T3.5 已删** | [码] | 缺陷 | S2 | T3.5 |
 | E4 | `TRowRenderService` 被编辑器与 scrollback 共享，行写单源 | [码] | 保持 | — | T8.7 守护 |
 | E5 | `selection.RowDisplayColP` 被多处共享 | [码] | 保持 | — | T8.7 守护 |
-| E6 | 双语法引擎（core highlighter + app 行 tokenizer）重复语言规则 | [码] | 缺陷 | S1 | T3.4 |
+| E6 | ~~双语法引擎重复语言规则~~ **T3.4 已单源**（语言表在 core `tui.langspec`，首帧与升级面同表同引擎） | [码] | 缺陷 | S1 | T3.4 |
 | E7 | 补全扫描最多 262144 字节（`editor.complete.pas:32`），大文件后半段标识符不可见 | [码] | 缺陷 | S2 | T2.6、T3.3 |
 | E8 | 查找自定义 Boyer-Moore，单源 | [码] | 保持 | — | T8.7 守护 |
 | E9 | 包裹映射与行映射各自维护，缺少统一列投影 | [码] | 缺陷 | S1 | T2.7 |
@@ -1492,6 +1492,47 @@ end;
 - **兼容/迁移**：内部 API。
 - **完成标准**：`grep` 单一定义；`check-duplication` 绿。
 
+> **T3.4 落地（2026-11-05，R917）**：语言表下沉 core + 16 语言覆盖 + 两阶段对拍。
+>
+> ① **core 侧（worktree `t34-langspec-20261105`，分支
+> `task/core-tui-langspec-20261105`，基 main `f1752650e7`，用户授权 ff）**：
+> - 新增 `nextpas.core.tui.syntax.base`：token kind/record、`TLineState`、
+>   `TGetLineFunc`、`IHighlighter` 下沉为值类型层（避免语言表反向依赖
+>   `tui.widget.syntax` 成环）；`tui.widget.syntax` 以类型别名 + 九个枚举值
+>   常量转发，既有消费者（`tui.full`/`input_editor`/`diffview`）逐字不变。
+> - 新增 `nextpas.core.tui.langspec`：`TTuiLangId`（16 内容语言 + none）+
+>   `TTuiLangSpec`（名/围栏别名/扩展名/shebang/关键字/注释/引号/转义/
+>   注释切换对/标签面）+ 检测 API + `TuiLangIsKeywordP`（每语言 256 槽
+>   开放寻址哈希）+ `TTuiLangSpecHighlighter`（表驱动行高亮器，跨行块注释/
+>   字符串状态、C 预处理、HTML 标签/属性/注释、SQL 两种行注释）。
+> - 删除 `tui.widget.syntax` 手写的 128 槽 Pascal 关键字表；
+>   `IsPascalKeywordP` 改为 `TuiLangIsKeywordP(tlPascal, ...)`。
+> - core 落点 **`e995e31284`**（ff 合入 core main）；消费检出
+>   `nextPas/.worktrees/code888-core-main` 同步到该 rev。
+> ② **app 侧**：`TLangId` 追加 `lgC…lgHtml` 八成员（既有序不变）；
+> `TuiCoreLang`/`TuiLangOfCore` 唯一映射；`DetectFenceLanguage` 走
+> `TuiLangIdOfFence`（`git-diff` 为 app 既有别名，表外补一条）、
+> `DetectLanguageByTool` 走 `TuiLangIdOfExtension`；关键字判定走
+> `TuiLangIsKeywordP`（app 关键字表全删）；新 8 语言首帧 `TokenizeLineInto`
+> 直接调 `NewLangSpecHighlighter`，升级面 `EditorHighlighterFor` 对位同一
+> 工厂；JSON 首帧 `true/false/null` 保持 `tkType`（类型判定先于关键字判定）。
+> ③ **两阶段对拍**：`test_tui_syntax` 新增 `16-language coverage (T3.4)`
+> （16 语言围栏/扩展名检测矩阵）与 `spec parity with core highlighter (T3.4)`
+> （8 新语言 + `#include` 指令 + 空行，首帧 token 与 core `IHighlighter`
+> 的 kind/偏移/长度逐项全等）。
+> ④ **零分配热路径**：表驱动高亮器按语言缓存（`tui.syntax` 内
+> `GSpecHighlighter[TLangId]`，高亮器无跨行实例状态故共享安全）；tricky
+> 语料集从 10 语言扩到 18 语言，`Into 面整轮 0 次堆分配` 腿覆盖新 8 语言。
+> **负控**：把缓存换成每行 `NewLangSpecHighlighter` → 该腿红（16/1），
+> 逐字节还原后 17/0（`cmp` 确认 `RESTORE=IDENTICAL`）。
+>
+> 证据：core 新套件 `test_tui_langspec` **6/6**（HEAPTRC OK）+ 回归
+> `test_tui_widget_syntax` 41/41、`test_tui_text` 19/19、`test_tui_buffer`
+> 52/52、`test_tui_widget_input_editor` 68/68、`test_tui_facade_surface` 15/15；
+> app `test_tui_syntax` **17/17**、`test_editor` **85/85**；`check-core`
+> capabilities 175（units 100 + symbols 75）missing 0；`check-modules`
+> edges=2940 全登记。
+>
 #### T3.4 双语法引擎单源与 16 语言覆盖（4d）
 
 - **问题**：core `tui.widget.syntax` 与 app `tui.syntax` 各自维护 8 语言规则；首帧与升级可能不一致；内容语言只有 8 种（账本 B4）。

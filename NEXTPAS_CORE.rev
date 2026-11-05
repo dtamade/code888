@@ -143,5 +143,12 @@ origin=https://github.com/dtamade/nextPas.git
 # 较 R32/R35/R37 基线 3219/0/6 增 5 = R38 新增腿（test_syntax/editor/theme 注册）。
 # 按「全量门测绿后 core-record」语义刷新 rev/date；`make code888` 缺省路径同轮编译绿
 # （build-default.log，136 单元/4.2 s/RC=0）且 `--version` 两次一致。
-rev=b71a7acbcc591f1b53e8b7a6811b934fc6b62d42
+# 2026-11-05 T3.4 语言规格表落 core main（e995e31284：`tui.syntax.base` 值类型层 +
+# `tui.langspec` 16 语言规格表/表驱动高亮器 + 删除 widget.syntax 手写 Pascal 关键字表；
+# worktree `t34-langspec-20261105` 自测 core 聚焦 6/6+41/41+19/19+52/52+68/68+15/15 全绿
+# 后经用户授权 ff 合入 main，消费检出 code888-core-main 同步到该 rev）。本轮 app 侧接线后
+# 全量验证在该检出上重跑绿：test-tui 33 二进制全绿（test_syntax 17/0、test_editor 85/0）、
+# check-editor-1m 12/12 PASS、check-modules edges=2940 全登记、check-duplication/docs-check/
+# check-editor-structure/check-core（capabilities 175 missing 0）全绿。
+rev=e995e31284cb1b8d2f6edc51ef7caa23254b7e4f
 date=2026-11-05

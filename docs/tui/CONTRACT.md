@@ -2548,6 +2548,32 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
     「出现即算」，见 `test_editor` 的 closed-comment 回归腿）。
   - 边界：块注释不支持嵌套（与三仓 TUI 一致）；`TuiLexStep` 越界/负下标返回
     False 且 `ANext` 原地（调用方据此收敛，不空转）。
+- **语言表单源与 16 语言覆盖（T3.4）**：语言「是什么」的唯一来源 = core
+  `nextpas.core.tui.langspec` 的 `TTuiLangSpec` 表；app 侧不再持围栏别名表、
+  扩展名表或任何关键字副本。
+  - **规格字段**：`Name`、`Fences`（围栏别名）、`Extensions`、`Shebangs`、
+    `Keywords`（每语言 256 槽开放寻址哈希，`CaseInsensitive` 决定折叠）、
+    `LineComment`/`LineComment2`、`BlockOpen`/`BlockClose`/`ParenStarComment`、
+    `Quotes`/`EscapeCh`/`DoubleQuoteEscape`、`CommentToggleOpen/Close`（T4.4
+    直接消费）、`TagMarkup`（HTML/XML 标签面）。
+  - **16 内容语言**：pascal / c / cpp / rust / go / javascript / typescript /
+    python / shell / json / yaml / toml / sql / html / markdown / diff。
+    app `TLangId` 追加 `lgC…lgHtml` 八个成员（既有成员序不变），
+    `TuiCoreLang`/`TuiLangOfCore` 是唯一映射表。
+  - **检测**：`DetectFenceLanguage` 先取围栏标签再走 `TuiLangIdOfFence`
+    （`git-diff` 为 app 既有渲染别名，表外补一条）；`DetectLanguageByTool`
+    的扩展名分支走 `TuiLangIdOfExtension`（路径/多点/大小写由 core 处理）。
+  - **两阶段同引擎**：新 8 语言的首帧 `TokenizeLineInto` 直接调用
+    `NewLangSpecHighlighter(TuiCoreLang(ALang))`（core 表驱动高亮器），
+    `editor.highlight.EditorHighlighterFor` 的升级面对位同一工厂——首帧与
+    升级 token 在 `test_tui_syntax` 中逐项对拍（kind/偏移/长度全等）。
+  - **既有 8 语言**：逐语言高亮器保留历史怪癖（JSON 键判定 / TOML 表头 /
+    YAML 块标量 / shell heredoc / diff-markdown 行级角色），关键字判定与
+    围栏/扩展名检测已改读同一张表；JSON 首帧的 `true/false/null` 仍是
+    `tkType`（类型判定先于关键字判定，保持既有主题语义）。
+  - **kind 映射**：两套九值枚举在 0..8 同构（app `tkText/tkType/tkOperator`
+    对位 core `tkNormal/tkDirective/tkSymbol`），表驱动输出按序转写，不做
+    名字分支。
 - **查找/替换/跳转语义（E3-T2）**：匹配器单源 = `code888.tui.editor.find`
   （纯函数、零 I/O；`EditorFindAll` 大小写折叠表 + 首字节跳 + 不重叠前移，
   命中上限 `CODE888_TUI_FIND_MAX_HITS=10000` 截断并置 `Truncated`）。口径：

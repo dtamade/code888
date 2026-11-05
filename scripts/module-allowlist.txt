@@ -2850,6 +2850,8 @@ code888.tui.statusproc	nextpas.core.time.base	baseline	-
 code888.tui.syntax	code888.tui.lex	baseline	-
 code888.tui.syntax	code888.version	baseline	-
 code888.tui.syntax	nextpas.core.text.conv	baseline	-
+code888.tui.syntax	nextpas.core.tui.langspec	baseline	-
+code888.tui.syntax	nextpas.core.tui.widget.syntax	baseline	-
 code888.tui.terminal	code888.tui.theme	baseline	-
 code888.tui.terminal	nextpas.core.base	baseline	-
 code888.tui.terminal	nextpas.core.text.builder	baseline	-

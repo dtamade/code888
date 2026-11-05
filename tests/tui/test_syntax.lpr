@@ -7,6 +7,9 @@ program test_syntax;
 uses
   nextpas.core.test,
   nextpas.core.bench.memtrack,
+  nextpas.core.text.conv,
+  nextpas.core.tui.langspec,
+  nextpas.core.tui.widget.syntax,
   code888.tui.syntax;
 
 var
@@ -107,6 +110,111 @@ procedure TestToolDetect;begin
   CheckTrue(DetectLanguageByTool('edit', 'fix.patch') = lgDiff, 'edit patch');
   CheckTrue(DetectLanguageByTool('git', '') = lgDiff, 'git tool');
   CheckTrue(DetectLanguageByTool('ls', '') = lgNone, 'unknown tool');
+end;
+
+
+{ T3.4 — 16 语言覆盖：新 8 语言的围栏别名与扩展名都经 core 语言表单源。 }
+procedure TestLangCoverage;
+begin
+  { 围栏别名（新 8 语言） }
+  CheckTrue(DetectFenceLanguage('```c') = lgC, 'c fence');
+  CheckTrue(DetectFenceLanguage('```cpp') = lgCpp, 'cpp fence');
+  CheckTrue(DetectFenceLanguage('```c++') = lgCpp, 'c++ fence');
+  CheckTrue(DetectFenceLanguage('```rust') = lgRust, 'rust fence');
+  CheckTrue(DetectFenceLanguage('```go') = lgGo, 'go fence');
+  CheckTrue(DetectFenceLanguage('```js') = lgJavaScript, 'js fence');
+  CheckTrue(DetectFenceLanguage('```javascript') = lgJavaScript, 'javascript fence');
+  CheckTrue(DetectFenceLanguage('```ts') = lgTypeScript, 'ts fence');
+  CheckTrue(DetectFenceLanguage('```typescript') = lgTypeScript, 'typescript fence');
+  CheckTrue(DetectFenceLanguage('```sql') = lgSql, 'sql fence');
+  CheckTrue(DetectFenceLanguage('```html') = lgHtml, 'html fence');
+  CheckTrue(DetectFenceLanguage('```xml') = lgHtml, 'xml fence');
+  CheckTrue(DetectFenceLanguage('```svg') = lgHtml, 'svg fence');
+  CheckTrue(DetectFenceLanguage('```git-diff') = lgDiff, 'git-diff alias');
+  CheckTrue(DetectFenceLanguage('```nonsense') = lgNone, 'unknown fence');
+
+  { 扩展名（工具面间接走 core 扩展名表；16 语言全覆盖） }
+  CheckTrue(DetectLanguageByTool('read', 'm.c') = lgC, 'ext c');
+  CheckTrue(DetectLanguageByTool('read', 'm.h') = lgC, 'ext h');
+  CheckTrue(DetectLanguageByTool('read', 'm.cpp') = lgCpp, 'ext cpp');
+  CheckTrue(DetectLanguageByTool('read', 'm.hpp') = lgCpp, 'ext hpp');
+  CheckTrue(DetectLanguageByTool('read', 'm.rs') = lgRust, 'ext rs');
+  CheckTrue(DetectLanguageByTool('read', 'm.go') = lgGo, 'ext go');
+  CheckTrue(DetectLanguageByTool('read', 'm.js') = lgJavaScript, 'ext js');
+  CheckTrue(DetectLanguageByTool('read', 'm.ts') = lgTypeScript, 'ext ts');
+  CheckTrue(DetectLanguageByTool('read', 'm.sql') = lgSql, 'ext sql');
+  CheckTrue(DetectLanguageByTool('read', 'm.html') = lgHtml, 'ext html');
+  CheckTrue(DetectLanguageByTool('read', 'm.xml') = lgHtml, 'ext xml');
+  CheckTrue(DetectLanguageByTool('read', 'm.json') = lgJSON, 'ext json');
+  CheckTrue(DetectLanguageByTool('read', 'm.yaml') = lgYaml, 'ext yaml');
+  CheckTrue(DetectLanguageByTool('read', 'm.toml') = lgToml, 'ext toml');
+  CheckTrue(DetectLanguageByTool('read', 'm.pas') = lgPascal, 'ext pas');
+  CheckTrue(DetectLanguageByTool('read', 'm.py') = lgPython, 'ext py');
+  CheckTrue(DetectLanguageByTool('read', 'm.sh') = lgShell, 'ext sh');
+  CheckTrue(DetectLanguageByTool('read', 'm.md') = lgMarkdown, 'ext md');
+  CheckTrue(DetectLanguageByTool('read', 'm.diff') = lgDiff, 'ext diff');
+  CheckTrue(DetectLanguageByTool('read', 'Makefile') = lgNone, 'no extension');
+end;
+
+{ T3.4 — 两阶段对拍：新 8 语言首帧 token 必须与 core 表驱动高亮器逐项一致
+  （同表同引擎；kind 序数两套枚举在 0..8 同构）。 }
+function AppTokenSig(const ALine: string; ALang: TLangId): string;
+var
+  F: TTuiTokenArray;
+  LI: Integer;
+begin
+  Result := '';
+  F := TokenizeLine(ALine, ALang);
+  for LI := 0 to System.Length(F) - 1 do
+  begin
+    if LI > 0 then
+      Result := Result + '|';
+    Result := Result + IntToStr(Ord(F[LI].Kind)) + '@' +
+      IntToStr(F[LI].ByteFrom) + '+' + IntToStr(F[LI].ByteLen);
+  end;
+end;
+
+function CoreTokenSig(const ALine: string; ALang: TLangId): string;
+var
+  LHL: IHighlighter;
+  LState, LOut: TLineState;
+  LBuf: array[0..255] of TToken;
+  LN, LI: Integer;
+begin
+  Result := '';
+  LHL := NewLangSpecHighlighter(TuiCoreLang(ALang));
+  Assert(LHL <> nil, 'core highlighter for parity sample');
+  LState := Default(TLineState);
+  LN := LHL.TokenizeLine(PAnsiChar(ALine), System.Length(ALine), LState, LOut,
+    @LBuf[0], 256);
+  for LI := 0 to LN - 1 do
+  begin
+    if LI > 0 then
+      Result := Result + '|';
+    Result := Result + IntToStr(Ord(LBuf[LI].Kind)) + '@' +
+      IntToStr(LBuf[LI].Start - 1) + '+' + IntToStr(LBuf[LI].Len);
+  end;
+end;
+
+procedure CheckParity(const ALine: string; ALang: TLangId; const ALabel: string);
+begin
+  CheckEqual(CoreTokenSig(ALine, ALang), AppTokenSig(ALine, ALang),
+    'parity ' + ALabel);
+end;
+
+procedure TestSpecParity;
+begin
+  CheckParity('/*c*/ int main(void) { return 42; }', lgC, 'c');
+  CheckParity('template <class T> T max(T a, T b);', lgCpp, 'cpp');
+  CheckParity('fn main() { let s = "a\"b"; } // tail', lgRust, 'rust');
+  CheckParity('var s := `a b` // tail', lgGo, 'go');
+  CheckParity('const m = new Map(); // tail', lgJavaScript, 'javascript');
+  CheckParity('interface X { readonly n: number; }', lgTypeScript, 'typescript');
+  CheckParity('SELECT * FROM t WHERE a = ''it''''s''; -- tail', lgSql, 'sql');
+  CheckParity('<!-- c --> <div class="a">42</div>', lgHtml, 'html');
+  CheckParity('#include "x.h"', lgC, 'c directive');
+  CheckParity('', lgRust, 'empty line');
+  CheckEqual('', AppTokenSig('', lgC), 'empty line has no tokens');
 end;
 
 { python：关键字/注释/字符串/数字 }
@@ -266,9 +374,12 @@ const
     '## md # heading',
     'plain # text ~^%$',
     '');
-  kTrickyLangs: array[0..9] of TLangId = (
+  kTrickyLangs: array[0..17] of TLangId = (
     lgNone, lgPascal, lgJSON, lgShell, lgPython, lgYaml, lgToml, lgMarkdown,
-    lgDiff, lgMermaidQuiet);
+    lgDiff, lgMermaidQuiet,
+    { T3.4：新 8 语言也进逐字节覆盖 + 足帽/小帽对拍 + 零分配门
+      （表驱动引擎首屏热路径必须在量测区外完成高亮器创建）。 }
+    lgC, lgCpp, lgRust, lgGo, lgJavaScript, lgTypeScript, lgSql, lgHtml);
 
 { E3-T3 夹具暴露的死循环回归（F34）：'#' 在 Pascal/JSON/无语言上下文里既不是
   词/引号/运算符/数字，又被文本聚拢循环排除 → 零长 token 且 LPos 不前进 =
@@ -541,6 +652,8 @@ end;
 begin
   T := TTestSuite.Create('tui syntax (M13 S17a)');
   T.Test('fence detect', @TestFence);
+  T.Test('16-language coverage (T3.4)', @TestLangCoverage);
+  T.Test('spec parity with core highlighter (T3.4)', @TestSpecParity);
   T.Test('fence line tokens (E3-T8)', @TestFenceLineTokens);
   T.Test('tool detect', @TestToolDetect);
   T.Test('python tokens', @TestPython);

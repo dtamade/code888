@@ -197,6 +197,11 @@ begin
       Result := TUnifiedDiffHighlighter.Create;
     lgMarkdown:
       Result := TMarkdownHighlighter.Create;
+    { T3.4：新 8 语言对位 core 表驱动高亮器——与首帧 `TokenizeLine`
+      同一张语言表、同一个引擎（`tui.langspec.TTuiLangSpecHighlighter`），
+      首帧与升级面不再可能漂移。 }
+    lgC, lgCpp, lgRust, lgGo, lgJavaScript, lgTypeScript, lgSql, lgHtml:
+      Result := NewLangSpecHighlighter(TuiCoreLang(ALang));
   else
     Result := nil;
   end;

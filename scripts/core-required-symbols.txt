@@ -154,6 +154,8 @@ TextSlice	5bf4a43dec	区间文本所有权拷贝（T2.5 去镜像）
 MemoryBytes	5e8f86375b	编辑器驻留字节（正文 + undo/redo 快照；R882 T1.4）
 unit nextpas.core.tui.widget.scrollbar;	-	滚动条
 unit nextpas.core.tui.widget.syntax;	-	语法高亮部件
+unit nextpas.core.tui.syntax.base;	e995e31284	高亮值类型（T3.4 抽出：token/行状态/IHighlighter）
+unit nextpas.core.tui.langspec;	e995e31284	16 语言规格表 + 表驱动高亮器（T3.4）
 unit nextpas.core.tui.ansi;	-	ANSI 序列
 
 ## 6. 最新消费面（符号级；第 2 列＝该符号在 core 的引入提交，advisory 追溯用）
@@ -164,6 +166,15 @@ TokenizeLine	7fdcbc25d2 2026-10-18	语法高亮逐行分词
 TMarkdownHighlighter	7fdcbc25d2 2026-10-18	Markdown 高亮引擎
 TUnifiedDiffHighlighter	7fdcbc25d2 2026-10-18	统一 diff 高亮引擎
 TTokenKind	88656deb66 2026-10-18	分词类别
+TTuiLangId	e995e31284 2026-11-05	语言 id（16 内容语言 + none）
+TTuiLangSpec	e995e31284 2026-11-05	语言规格记录（关键字/注释/字符串/检测别名）
+TuiLangSpec	e995e31284 2026-11-05	规格取用
+TuiLangIdOfFence	e995e31284 2026-11-05	围栏别名检测
+TuiLangIdOfExtension	e995e31284 2026-11-05	扩展名检测
+TuiLangIdOfShebang	e995e31284 2026-11-05	shebang 检测
+TuiLangIsKeywordP	e995e31284 2026-11-05	关键字判定（每语言哈希）
+TTuiLangSpecHighlighter	e995e31284 2026-11-05	表驱动行高亮器
+NewLangSpecHighlighter	e995e31284 2026-11-05	高亮器工厂（widget.syntax 导出）
 MkdirAll	6d8b43d0a4 2026-09-26	递归建目录
 IGitRepositoryExt	6d8b43d0a4 2026-09-26	git 扩展接口
 TCompletionRequest	167d63856e 2026-09-27	补全请求

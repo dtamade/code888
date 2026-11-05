@@ -14128,3 +14128,31 @@
   - `grep -rn 'TFileOpenVerdict|fov[A-Z]'` 与 `grep -rn 'PasteNeedsPlaceholder|PasteExpand|PASTE_PLACEHOLDER'` 均零命中。
 - 结论：死代码清零、开判据单枚举；公共 API 逐字不变（别名+值转发），无行为回归。
 - 下一步：T3.4 语言表下沉 core（新 worktree）+ 16 语言覆盖 + 两阶段 token 对拍。
+
+## R917 — T3.4 双语法引擎单源与 16 语言覆盖（2026-11-05）
+
+- 时间：开始 2026-11-05 18:10；结束 2026-11-05 20:40（CST）。
+- 目标：语言规则单源到 core 一张表，首帧 tokenizer 与升级面高亮器同表同引擎；内容语言 8 → 16；两阶段 token 可逐项对拍。
+- 改动：
+  - **core（worktree `/home/dtamade/.grok/worktrees/nextpas-core/t34-langspec-20261105`，分支 `task/core-tui-langspec-20261105`，基 main `f1752650e7`）**：
+    - 新增 `nextpas.core.tui.syntax.base`：token kind/record、`TLineState`、`TGetLineFunc`、`IHighlighter` 值类型层；`tui.widget.syntax` 用类型别名 + 九个枚举值常量转发，既有消费者逐字不变。
+    - 新增 `nextpas.core.tui.langspec`：`TTuiLangId`（16 内容语言 + none）、`TTuiLangSpec`（名/围栏别名/扩展名/shebang/关键字/注释/引号/转义/注释切换对/标签面）、`TuiLangSpec`、`TuiLangIdOfFence/OfExtension/OfShebang/OfFile`、`TuiLangIsKeywordP`（每语言 256 槽开放寻址哈希）、`TTuiLangSpecHighlighter`（跨行块注释/字符串状态、C 预处理、HTML 标签/属性/注释、SQL 两种行注释）。
+    - `tui.widget.syntax` 删除手写 128 槽 Pascal 关键字表，`IsPascalKeywordP` 改 `TuiLangIsKeywordP(tlPascal, ...)`；新增 `NewLangSpecHighlighter` 工厂。
+    - 新套件 `test_tui_langspec` 6/6（规格齐全 16 语言、检测矩阵、大小写敏感/不敏感关键字、C/Rust/Go/SQL/HTML token 流、跨行状态、Pascal `(* *)` 与双写引号）。
+    - core 聚焦回归：`test_tui_widget_syntax` 41/41、`test_tui_text` 19/19、`test_tui_buffer` 52/52、`test_tui_widget_input_editor` 68/68、`test_tui_facade_surface` 15/15（全 HEAPTRC OK）。
+    - 用户授权 ff 合入 core main（落点 `e995e31284`）；消费检出 `nextPas/.worktrees/code888-core-main` 同步到该 rev。
+  - **app**：
+    - `tui.syntax`：`TLangId` 追加 `lgC/lgCpp/lgRust/lgGo/lgJavaScript/lgTypeScript/lgSql/lgHtml`（既有成员序不变）；`TuiCoreLang`/`TuiLangOfCore` 唯一映射；`LangName` 读 core 规范名。
+    - `DetectFenceLanguage` 走 `TuiLangIdOfFence`（`git-diff` 为 app 既有别名，表外补一条）；`DetectLanguageByTool` 扩展名分支走 `TuiLangIdOfExtension`；`IsKeywordP` 走 `TuiLangIsKeywordP`，app 关键字表全删。
+    - 新 8 语言首帧 `TokenizeLineInto` 调 `NewLangSpecHighlighter`（core 表驱动引擎）；JSON 首帧 `true/false/null` 保持 `tkType`（类型判定先于关键字判定，修复 T3.4 首轮 14/15 的 `true as type` 失败）。
+    - `editor.highlight.EditorHighlighterFor` 为新 8 语言对位同一工厂（首帧与升级同一张表同一个引擎）。
+    - `tests/tui/test_syntax`：新增 `16-language coverage (T3.4)`（16 语言围栏别名 + 扩展名矩阵）与 `spec parity with core highlighter (T3.4)`（8 新语言 + `#include` + 空行，首帧 token 与 core `IHighlighter` 的 kind/偏移/长度逐项全等）；tricky 语料集从 10 语言扩到 18 语言，`Into 面整轮 0 次堆分配` 腿覆盖新 8 语言。
+    - `tui.syntax` 表驱动高亮器按语言缓存（`GSpecHighlighter[TLangId]`，高亮器无跨行实例状态故共享安全），避免首屏每行创建接口对象。
+    - 记账：`scripts/core-required-symbols.txt` 两个单元 + 9 符号；`scripts/module-allowlist.txt` regen（edges=2940）；`NEXTPAS_CORE.rev` 刷 `e995e31284`；`docs/nextpas-core-bridge.md` §4 tui 行 + 新 §6.13；`docs/tui/CONTRACT.md` 新增「语言表单源与 16 语言覆盖（T3.4）」；`docs/tui/remediation.md` T3.4 落地块 + B4/E6 标已解；`docs/module-registry.md` tui 行。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - core：`test_tui_langspec` 6/6、`test_tui_widget_syntax` 41/41、`test_tui_text` 19/19、`test_tui_buffer` 52/52、`test_tui_widget_input_editor` 68/68、`test_tui_facade_surface` 15/15（HEAPTRC OK）。
+  - app：`test_tui_syntax` **17/17**（含对拍与 18 语言零分配腿；负控：去掉高亮器缓存 → 零分配腿红 16/1，`cmp` 确认逐字节还原后 17/0）、`test_editor` **85/85**；`make test-tui` **33 二进制全绿**（`test_loop` T-23 计时腿在共享负载下两次假红——10ms 硬界、实测 667ms/11.13s，隔离复跑 128/128、128/128 两次全绿；既有 flake，与编辑器改动无关，未改门限）。
+  - `make check-editor-1m` **12/12 PASS**（open 7410/7538、type 397/579、scroll 359/583、wrap 7303/9989、mem 1.31×）。
+  - `make check-core` PASS（capabilities 175 = units 100 + symbols 75，missing 0）；`check-modules` enforce PASS（edges=2940 registered=2940）；`check-duplication`/`docs-check`/`check-editor-structure`/`check-codelink-anchors` PASS；`gen-test-count` 3500 PASS。
+- 结论：语言规则单源落地 core，16 语言覆盖，首帧/升级两阶段对拍可执行；既有 8 语言行为保持（JSON tkType 语义显式保留）。
+- 下一步：T4.4 注释切换（表已带 `CommentToggleOpen/Close`）→ T4.6 寄存器/mark/jumplist → T4.7 编码支持。
