@@ -1730,6 +1730,11 @@ end;
 > `TuiClipboardPasteText` 一步式）交付，门测 `clipboard routing pure`
 > 绿（101/101）。L3 装配接线、L4 验证续推。
 >
+> **L3 落地（2026-11-06，R934）**：`session.editor` 接系统读链
+> （正文/栏 Ctrl+V 系统优先 + 内建回退 + 焦点路由纯判据）+
+> `session` 装配注入 `ReadSystemClipboardText`；门测 `clipboard wired`
+> 绿（102/102），负控断开接线红→还原绿。L4 全量验证/文档/提交续推。
+>
 #### T4.3 剪贴板统一路由（2d）
 
 - **问题**：编辑页 Ctrl+V 走 core 内建剪贴板，系统剪贴板读路径不可达；复制有 OSC52/系统分支但入口不统一。

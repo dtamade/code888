@@ -54,6 +54,8 @@ uses
   code888.tui.editor.complete,
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
+  code888.tui.cliptext,               { T4.3：系统剪贴板读链单源 }
+  code888.tui.session.clipboard,     { T4.3：纯路由判据单源 }
   nextpas.core.time;   { T4.1：页脚鼠标多击时钟 GetTickCount64 }
 
 type
@@ -107,6 +109,8 @@ const
 
   { E3-T2 栏内行文（页脚栏优先于静态提示；失败不静默） }
   kEditorBarNoHit = '无命中';
+  { T4.3：栏内 Ctrl+V 系统读链无文本时的显式态（不静默） }
+  kEditorBarNoClipText = '剪贴板无文本 · 系统读取不可用';
   kEditorBarBadLine = '行号无效';
   { R882 T0.4：批量替换命中超上限时 fail-closed（不静默部分替换）。 }
   kEditorBarTooManyHits = '命中达上限，请缩小范围';
@@ -143,6 +147,10 @@ type
   { 系统复制出口（E3-T5 剪贴板单源）：会话注入（@CopyToClipboard → core
     TClipboard + hint 单源），编辑页只发不落。nil = 不发射（门测裸面）。 }
   TEditorCopyFn = procedure(const AText: string) of object;
+  { T4.3：系统剪贴板读钩子（与 FCopy 写出口对称）。nil = 不发射（门测
+    裸面）；生产由会话注入 @ReadClipboardText 薄包装。返回空串 = 读失败/
+    无文本 → 回退 core 内建 FClipboard。 }
+  TEditorPasteReadFn = function: string of object;
 
   { T4.1：栏型唯一声明下沉 `code888.tui.editor.findbar`（纯模型层），
     本单元类型别名导出保持既有公共 API；枚举字面量以 const 转发（T3.5
@@ -248,6 +256,7 @@ type
     FGutW, FDragAnchor: Integer;
     FDragging: Boolean;
     FCopy: TEditorCopyFn;
+    FPasteRead: TEditorPasteReadFn;     { T4.3：系统剪贴板读注入 }
     { T4.6 导航态（会话级单例持有，跨文件 Open/Close 存活；纯数据层为
       `editor.navstate`，键语法为 `editor.navkey`）。FNavigateByte >= 0 时
       表示本次 Open 成功后要恢复的光标字节（跨文件跳转经 efFileOpen 重入）。 }
@@ -360,6 +369,11 @@ type
     function UndoBytes: Int64;
     { E3-T5 剪贴板单源：会话注入唯一系统复制出口（nil = 只走 core 内建）。 }
     procedure SetCopyHook(AHook: TEditorCopyFn);
+    { T4.3：系统剪贴板读注入（会话装配点一次注入；门测注入假剪贴板） }
+    procedure SetPasteReadHook(AHook: TEditorPasteReadFn);
+    { T4.3：统一读入口——系统优先、内建兜底、纯判据单源。返回 False =
+      两路皆空（调用方据此落 hint，不静默）。 }
+    function ReadPasteText(out AText: string): Boolean;
     { E4 编辑器可定制层：装配点一次灌入解析终值（launch 在会话创建后、任何
       开面之前调用）。钳制/颜色校验已在上游完成；本口只落值、重派样式、
       刷新 tab 显示宽单源，并对已开面套用 wrap/scrolloff/行帽（启动期恒未
@@ -554,6 +568,7 @@ begin
   FDragAnchor := 0;
   FDragging := False;
   FCopy := nil;
+  FPasteRead := nil;
   RebuildTabFill;
 end;
 
@@ -789,6 +804,34 @@ begin
   FCopy := AHook;
 end;
 
+procedure TEditorPageCtl.SetPasteReadHook(AHook: TEditorPasteReadFn);
+begin
+  FPasteRead := AHook;
+end;
+
+function TEditorPageCtl.ReadPasteText(out AText: string): Boolean;
+var
+  LSys, LInternal: string;
+  LSysAvail, LInternalAvail: Boolean;
+  LKind: TuiClipboardReadKind;
+begin
+  AText := '';
+  LSys := '';
+  LSysAvail := FPasteRead <> nil;
+  if LSysAvail then
+    LSys := FPasteRead();               { 生产 = ReadClipboardText；门测 = 假剪贴板 }
+  { 内建兜底：core IInputEditor 的 FClipboard 无公开读口，故以「可回退」
+    标志位表达（执行面 = 不拦截、让 FEd.KeyOp 继续走 core Paste）。
+    纯判据只决定「是否该回退」，不在此读 core 内部字段。 }
+  LInternal := '';
+  LInternalAvail := True;
+  LKind := TuiClipboardPasteText(LSys, LInternal, LSysAvail,
+    LInternalAvail, AText);
+  Result := LKind <> rkEmpty;
+  { rkInternal（系统不可用/空）返回 False：调用方据此让 core 内建 Paste
+    兜底，而不是把空串写进 buffer。 }
+end;
+
 function TEditorPageCtl.ApplyMouse(AKind: TMouseEventKind;
   AButton: TMouseButton; AX, AY: Integer): Boolean;
 var
@@ -889,6 +932,7 @@ var
   LOp: TEditorKeyOp;
   LRevBefore: Int64;
   LNavEffects: Integer;
+  LPasteText: string;
 begin
   Result := 0;
   AHandled := False;
@@ -975,6 +1019,22 @@ begin
       FEd.FindClose;
       Exit;
     end;
+  end;
+  { T4.3 统一剪贴板读路径：正文 Ctrl+V 系统优先（ReadClipboardText 外部
+    命令链经会话注入），成功 → PasteText 按焦点/选区路由；失败/无文本 →
+    不拦截，让 FEd.KeyOp 走 core 内建 FClipboard 兜底（D17 修复：系统读
+    路径可达，同时保持内建回退，既有门测零回归）。 }
+  if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+     (not (kmAlt in AEv.Modifiers)) and
+     ((AEv.Ch = Ord('v')) or (AEv.Ch = Ord('V'))) and
+     (FBarKind = ebkNone) then
+  begin
+    if ReadPasteText(LPasteText) then
+    begin
+      PasteText(LPasteText);
+      Exit;
+    end;
+    { rkEmpty/rkInternal：落到 core Paste，不写空串、不静默 }
   end;
   LRevBefore := FEd.TokenRevision;
   LOp := FEd.KeyOp(AEv);
@@ -1982,6 +2042,7 @@ end;
 function TEditorPageCtl.BarKey(const AEv: TKeyEvent): Boolean;
 var
   R: TFindBarKeyResult;
+  LPasteText: string;
 begin
   Result := False;
   if FBarKind = ebkNone then
@@ -1999,8 +2060,17 @@ begin
   end;
   if R.WantPaste then
   begin
-    { 系统剪贴板由 loop/session 经 PasteText 窄口注入；栏内无直接通道，
-      保持既有语义：不落字段、不静默（后续 L5 可接 PasteText 回灌）。 }
+    { T4.3：栏内 Ctrl+V 接系统剪贴板读链（与正文同一门面）。
+      成功 → 写当前字段（BarPasteText 内按 goto/find/replace 收口），
+      查询段变动触发重扫；失败 → 落显式 note（栏内无 core 内建可回退，
+      不静默、不写空串）。 }
+    if ReadPasteText(LPasteText) then
+    begin
+      BarPasteText(LPasteText);
+      FBarModel.ClearNote;
+    end
+    else
+      FBarModel.SetNote(kEditorBarNoClipText);
     SyncBarFields;
     Exit;
   end;
@@ -2041,13 +2111,28 @@ begin
 end;
 
 procedure TEditorPageCtl.PasteText(const AText: string);
+var
+  LFocus: TuiClipboardPasteFocus;
+  LTarget: TuiClipboardPasteTarget;
 begin
   if not FEd.IsOpen then
     Exit;
   CompClose;                             { 粘贴换内容：弹层状态不再可信 }
-  { R882 T0.3：焦点在查找/替换/跳转栏时，粘贴写当前字段而非正文。 }
-  if BarPasteText(AText) then
+  { T4.3：焦点路由单源（session.clipboard 纯判据）。栏开 → cptField；
+    正文有选区 → cptReplaceSelection、无选区 → cptInsertCaret，两者都走
+    FEd.PasteAtCaret（core 写漏斗已按选区语义处理，单撤销步不变）。 }
+  case FBarKind of
+    ebkGoto: LFocus := cpfGotoBar;
+    ebkFind, ebkReplace: LFocus := cpfFindBar;
+  else
+    LFocus := cpfBody;
+  end;
+  LTarget := TuiClipboardPasteRoute(LFocus, FEd.HasSelection);
+  if LTarget = cptField then
+  begin
+    BarPasteText(AText);
     Exit;
+  end;
   if FEd.PasteAtCaret(AText) then
   begin
     if FEd.NoteText = EditorPasteOverCapNote then

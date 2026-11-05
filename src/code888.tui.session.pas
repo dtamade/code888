@@ -117,6 +117,7 @@ uses
   code888.tui.session.keyroute,
   code888.tui.session.state,
   code888.tui.session.clipboard,
+  code888.tui.cliptext,             { T4.3：系统剪贴板读链单源 }
   code888.tui.session.composer,
   code888.tui.session.export,
   code888.tui.session.picker,
@@ -446,6 +447,9 @@ type
       fd1 / cmExternal 管道工具）。五个复制路径（选区/模态拷贝/导出/mermaid
       源码/节点标签）全部收敛此处（单一 TClipboard 构造点）。 }
     procedure CopyToClipboard(const AText: string);
+    { T4.3：系统剪贴板读注入（编辑页 Ctrl+V / 栏内 Ctrl+V 共用）。
+      薄包装 cliptext.ReadClipboardText，与 CopyToClipboard 写出口对称。 }
+    function ReadSystemClipboardText: string;
     { 刀 44：hover 命中测试（视口坐标；与 ModalActionAtRow 同源映射——
       ViewRowToLogicalPos → 块 → 本地行 → TuiMermaidAffordHit；刀 46：
       未中按钮再查链接 span（上一帧 FLinkSpans）→ htLink；刀 47：再查
@@ -1158,6 +1162,9 @@ begin
     出口（会话自身方法，绑定本实例）——编辑页 Ctrl+C/X 只经此发射。 }
   FEditorCtl := TEditorPageCtl.Create(FTheme);
   FEditorCtl.SetCopyHook(@CopyToClipboard);
+  { T4.3：注入唯一系统剪贴板读出口（与写出口对称）；nil = 门测裸面 /
+    回退 core 内建 FClipboard。 }
+  FEditorCtl.SetPasteReadHook(@ReadSystemClipboardText);
   { S45e 指针控制器：注入 reducer 状态指针 / 只读投影源 / 渲染器 / 视口 /
     滚动控制器 / 左树派发口 / nav 环与主列左缘两个借用指针，以及五条跨
     关注点窄口（视口首行查询 / 根头点击 / 复制发射 / tick 跃迁 / 滚动
@@ -2749,6 +2756,11 @@ end;
 procedure TuiSession.CopyToClipboard(const AText: string);
 begin
   FClipOpCtl.Copy(AText);
+end;
+
+function TuiSession.ReadSystemClipboardText: string;
+begin
+  Result := ReadClipboardText;
 end;
 
 { t13s 路由闸实现：判据单源在 session.input，事实（选区 / turn 在飞）会话

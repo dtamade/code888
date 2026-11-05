@@ -4737,6 +4737,21 @@ begin
   Inc(Count);
 end;
 
+type
+  { T4.3 系统剪贴板读假件（of object hook；Text 可切换模拟可得/空/不可用） }
+  TPasteProvider = class
+  public
+    Text: string;
+    Calls: Integer;
+    function Read: string;
+  end;
+
+function TPasteProvider.Read: string;
+begin
+  Inc(Calls);
+  Result := Text;
+end;
+
 { ── E3-T5 行命令组：每条 = core 单撤销步；边界无操作 ── }
 procedure TestFilestateLineCommands;
 var
@@ -5817,6 +5832,75 @@ end;
 
 { ── E3-T5 剪贴板单源：Ctrl+C/X 有选区经会话注入出口发射；core 内建
    剪贴板同步与单撤销步不旁路 ── }
+{ T4.3 L3 - 装配层：系统剪贴板读链接线（正文/栏 Ctrl+V）+ 焦点
+  路由 + 失败回退。门测用 SetPasteReadHook 注入假剪贴板（与 CopyHook 对称）。 }
+procedure TestEditorClipboardWiredT43;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  Pv: TPasteProvider;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  Pv := TPasteProvider.Create;
+  try
+    Ctl.SetPasteReadHook(@Pv.Read);
+    CheckTrue(Ctl.Open('clip.txt', 'aaa bbb', tfrOk, 7, False, True, '', LFail),
+      'clipboard wired page opens');
+
+    { ① 正文 Ctrl+V 系统优先：注入 'XYZ' → 写入正文（不是 core 内建空回读） }
+    Pv.Text := 'XYZ';
+    Ctl.KeyOp(KeyCharEvent(Ord('v'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckEqual(Int64(1), Int64(Pv.Calls), 'body ctrl+v reads system clipboard');
+    CheckEqual('XYZaaa bbb', Ctl.Ed.EditorContent, 'body ctrl+v inserts system text');
+
+    { ② 焦点路由：开查找栏后 Ctrl+V 写查询字段、正文零变化 }
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    Pv.Text := 'needle';
+    Ctl.KeyOp(KeyCharEvent(Ord('v'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Pos('needle', Ctl.BarText) > 0,
+      'bar ctrl+v writes query field: ' + Ctl.BarText);
+    CheckEqual('XYZaaa bbb', Ctl.Ed.EditorContent, 'bar ctrl+v leaves body unchanged');
+
+    { ③ 替换栏第二字段：Tab 切段后 Ctrl+V 写替换文 }
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('h'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcTab, []).Key, LEffects, LHandled);
+    Pv.Text := 'repl';
+    Ctl.KeyOp(KeyCharEvent(Ord('v'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Pos('repl', Ctl.BarText) > 0,
+      'replace field ctrl+v writes replace text: ' + Ctl.BarText);
+
+    { ④ 系统读无文本 → 栏内落显式 note（不静默、不写空串） }
+    Pv.Text := '';
+    Ctl.KeyOp(KeyCharEvent(Ord('v'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Pos('剪贴板无文本', Ctl.BarText) > 0,
+      'empty system clipboard surfaces note: ' + Ctl.BarText);
+
+    { ⑤ 关栏后正文 Ctrl+V 系统空 → 回退 core 内建（不写空串到 buffer） }
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    Pv.Text := '';
+    Ctl.KeyOp(KeyCharEvent(Ord('v'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckEqual('XYZaaa bbb', Ctl.Ed.EditorContent,
+      'empty system -> internal fallback keeps body intact');
+
+    { ⑥ 焦点路由：栏开恒写字段即使正文有选区 }
+    CheckTrue(Ctl.Ed.SelectToByte(0, 3), 'select body text');
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    Pv.Text := 'Q';
+    Ctl.KeyOp(KeyCharEvent(Ord('v'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Pos('Q', Ctl.BarText) > 0,
+      'bar focus wins over body selection: ' + Ctl.BarText);
+    CheckEqual('XYZaaa bbb', Ctl.Ed.EditorContent, 'body unchanged with bar focus');
+  finally
+    Pv.Free;
+    Ctl.Free;
+  end;
+end;
+
 procedure TestEditorPageClipboard;
 var
   Th: TTuiTheme;
@@ -7541,6 +7625,7 @@ begin
   T.Test('editor mouse addressing (E3-T5)', @TestFilestateMouse);
   T.Test('editor page mouse (E3-T5)', @TestEditorPageMouse);
   T.Test('editor page clipboard (E3-T5)', @TestEditorPageClipboard);
+  T.Test('clipboard wired (T4.3)', @TestEditorClipboardWiredT43);
   T.Test('editor page render caret/tab/selection (R27)',
     @TestEditorPageRenderCaretTabSelection);
   T.Test('editor changed marks (E3-T8)', @TestEditorChangedMarks);

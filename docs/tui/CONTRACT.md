@@ -4529,3 +4529,50 @@ external/OSC52/Win32/none 三通道 + 读侧 external 命令链 + 内建兜底�
 优先于内建、系统空/不可用回退内建、两路皆空/不可用 rkEmpty、一步式
 转发、焦点路由 5 态）。`check-modules` PASS（edges=2976）、
 `docs-check`（3528）PASS、`check-core` 沿用 186 missing 0。零 core 源码改动。
+
+## 74. T4.3 L3 装配接线落地（2026-11-06，R934）
+
+**`code888.tui.session.editor`（主战场）**：
+- `TEditorPasteReadFn = function: string of object` 读钩子（与既有
+  `TEditorCopyFn` 写出口对称）+ `FPasteRead` 字段 + `SetPasteReadHook`
+  注入；`ReadPasteText(out text): Boolean` 统一读入口 —— 调注入的
+  系统读链，经 `TuiClipboardPasteText` 纯判据（系统可得且非空 →
+  `rkSystem`；否则 `rkInternal`/`rkEmpty` → False）。**core 内建
+  `FClipboard` 无公开读口**，故「内建兜底」由调用方在 `Result=False`
+  时不拦截、让 `FEd.KeyOp` 继续走 core `Paste` 表达（不写空串、不静默）。
+- 正文 Ctrl+V：在 `LOp := FEd.KeyOp(AEv)` 前拦截（与既有 Ctrl+C/X
+  拦截同段），系统读成功 → `PasteText(text)` + `Exit`；失败 →
+  落回 core 内建 `Paste`（D17 修复：系统路径可达 + 内建回退保住，
+  既有门测零回归）。栏开时不拦截（交给 `BarKey`）。
+- `BarKey.WantPaste`：从 T4.1 遗留的「空转 SyncBarFields」接成
+  `ReadPasteText → BarPasteText(text) + ClearNote`；读失败 → 模型
+  note `kEditorBarNoClipText`（`'剪贴板无文本 · 系统读取不可用'`，
+  显式态不静默）。
+- `PasteText`：焦点路由显式化 —— 把 `TEditorBarKind` 投影为
+  `TuiClipboardPasteFocus`，经 `TuiClipboardPasteRoute` 纯判据得
+  `cptField`（栏开 → `BarPasteText`）/ `cptReplaceSelection` /
+  `cptInsertCaret`（都走 `FEd.PasteAtCaret`，core 写漏斗按选区语义
+  处理、单撤销步不变）。
+
+**`code888.tui.session`（装配点）**：新增
+`ReadSystemClipboardText: string` 薄包装 `cliptext.ReadClipboardText`
+（uses 加 `code888.tui.cliptext`，同域先例 `session.paste` 已用），
+在 `FEditorCtl.SetCopyHook(@CopyToClipboard)` 旁注入
+`SetPasteReadHook(@ReadSystemClipboardText)`。生产读链可达；
+门测用 `TPasteProvider` 假剪贴板经 `SetPasteReadHook` 注入。
+
+**单源 / 零回归**：写侧 `CopyToClipboard → TClipOpCtl →
+session.clipboard` 零改；`cliptext`/`clipop`/`IRunPort`/`TFakeRuntimePort`
+零改；core 零改。OSC52 读仍不实现（§72/§115 三仓裁决）。
+1MiB 门零回归（无 copy/paste 模式，粘贴仍 `PasteAtCaret` 直插，
+无全文重扫）。
+
+**验收**：`test_editor` **102/102**（`clipboard wired (T4.3)`：正文
+Ctrl+V 读假系统剪贴板并写入、栏内 Ctrl+V 写查询字段且正文零变化、
+替换栏第二字段 Tab 后写入、系统空落显式 note、关栏后系统空回退
+内建保住正文、栏焦点压过正文选区；`TPasteProvider` 与 `TCopyCatcher`
+对称）。**负控**：断开 `BarKey.WantPaste` 的 `ReadPasteText` →
+该腿红（101/1），逐字节还原 `RESTORE=IDENTICAL` 复绿。
+`test-tui` 33 全绿、`check-editor-1m` 12 门 PASS、`check-core`
+186 missing 0、`check-modules` edges=**2979**、
+静态门/`docs-check`（3529）全绿。

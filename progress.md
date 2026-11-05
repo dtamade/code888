@@ -14441,3 +14441,16 @@
 - 验证：`test_editor` **101/101**；`check-modules` enforce PASS（edges=2976）；`docs-check`(3528) PASS；`check-core` 沿用 186 missing 0。零 core 源码改动。
 - 结论：L2 验收通过；下一步 L3 装配（`BarKey.WantPaste` 接系统读链 + 正文 Ctrl+V 改系统优先 + 焦点路由）+ 门测（含负控）。
 - 下一步：L3 实现（R934）。
+
+## R934 — T4.3 L3 装配接线（2026-11-06）
+
+- 时间：开始 2026-11-06 12:35；结束 2026-11-06 13:30（CST）。
+- 目标：把 T4.1 遗留 `BarKey.WantPaste` 空转 + 正文 Ctrl+V 走 core 内建回读（D17）收敛到统一门面；系统读链可达、内建兜底、焦点路由一致。
+- 改动：
+  - `src/code888.tui.session.editor.pas`：新增 `TEditorPasteReadFn`（与 `TEditorCopyFn` 对称）+ `FPasteRead`/`SetPasteReadHook`/`ReadPasteText`（调注入读链 + `TuiClipboardPasteText` 纯判据）；正文 Ctrl+V 在 `FEd.KeyOp` 前拦截，系统读成功→`PasteText`+Exit、失败→落回 core 内建 `Paste`；`BarKey.WantPaste` 接 `ReadPasteText→BarPasteText`、失败落 `kEditorBarNoClipText` 显式 note；`PasteText` 用 `TuiClipboardPasteRoute` 判据显式化焦点（栏→字段 / 正文选区→替换 / 无选区→插 caret）；uses 加 `cliptext`+`session.clipboard`。
+  - `src/code888.tui.session.pas`：新增 `ReadSystemClipboardText` 薄包装 `ReadClipboardText` + uses `cliptext`，装配点 `SetPasteReadHook(@ReadSystemClipboardText)`（与 `SetCopyHook(@CopyToClipboard)` 对称）。
+  - `tests/tui/test_editor.lpr`：新增 `TPasteProvider` 假剪贴板 + `clipboard wired (T4.3)` 腿（6 组断言）；`docs/testing.md` 计数 3529；`docs/tui/CONTRACT.md` §74；`docs/tui/remediation.md` L3 落地注；`scripts/module-allowlist.txt` regen（edges=2979）；本轮 progress。
+- 设计要点：**core 内建 `FClipboard` 无公开读口** → 「内建兜底」由调用方在 `ReadPasteText=False` 时不拦截、让 `FEd.KeyOp` 继续走 core `Paste` 表达（不写空串、不静默）；OSC52 读仍不实现（三仓裁决）；写侧 `CopyToClipboard→TClipOpCtl→session.clipboard` 零改；`IRunPort`/`TFakeRuntimePort`/core 零改。
+- 验证：`test_editor` **102/102**；**负控**：断开 `BarKey.WantPaste` 的 `ReadPasteText` → `clipboard wired` 腿红（101/1），逐字节还原 `RESTORE=IDENTICAL` 复绿；`test-tui` **33 全绿**；`check-editor-1m` **12 门 PASS**（1MiB 门零回归）；`check-core` **186** missing 0；`check-modules` enforce PASS（edges=2979）；`check-editor-structure`/`check-duplication`/`check-codelink-anchors`/`docs-check`(3529) PASS。
+- 结论：L3 验收通过，卡片「三路可测 / 焦点路由一致」核心兑现；下一步 L4 全量验证 + 整卡文档/ROADMAP 收口 + 提交。
+- 下一步：L4（R935）。

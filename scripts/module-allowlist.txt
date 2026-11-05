@@ -2230,6 +2230,7 @@ code888.tui.session	code888.protocol.types	baseline	-
 code888.tui.session	code888.session	baseline	-
 code888.tui.session	code888.tui.app	baseline	-
 code888.tui.session	code888.tui.app.status	baseline	-
+code888.tui.session	code888.tui.cliptext	baseline	-
 code888.tui.session	code888.tui.complete	baseline	-
 code888.tui.session	code888.tui.editor	baseline	-
 code888.tui.session	code888.tui.editor.options	baseline	-
@@ -2350,6 +2351,7 @@ code888.tui.session.derive	nextpas.core.json.types	baseline	-
 code888.tui.session.derive	nextpas.core.json.value	baseline	-
 code888.tui.session.derive	nextpas.core.text.conv	baseline	-
 code888.tui.session.editor	code888.tui.app	baseline	-
+code888.tui.session.editor	code888.tui.cliptext	baseline	-
 code888.tui.session.editor	code888.tui.editor	baseline	-
 code888.tui.session.editor	code888.tui.editor.complete	baseline	-
 code888.tui.session.editor	code888.tui.editor.doc	baseline	-
@@ -2364,6 +2366,7 @@ code888.tui.session.editor	code888.tui.port	baseline	-
 code888.tui.session.editor	code888.tui.render	baseline	-
 code888.tui.session.editor	code888.tui.rowrender	baseline	-
 code888.tui.session.editor	code888.tui.selection	baseline	-
+code888.tui.session.editor	code888.tui.session.clipboard	baseline	-
 code888.tui.session.editor	code888.tui.session.view.geom	baseline	-
 code888.tui.session.editor	code888.tui.syntax	baseline	-
 code888.tui.session.editor	code888.tui.theme	baseline	-
