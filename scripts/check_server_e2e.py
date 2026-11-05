@@ -217,6 +217,20 @@ def daemon_handshake(sockpath: str, home: str) -> None:
     finally:
         c.close()
 
+    env = dict(os.environ)
+    env["HOME"] = home
+    env["CODE888_HOME"] = os.path.join(home, ".code888")
+    q = subprocess.run([BIN, "session", "replay", "e2e-1", "--list"],
+                       capture_output=True, timeout=30, env=env)
+    out = q.stdout.decode(errors="replace")
+    assert q.returncode == 0 and "turn=" in out, \
+        f"R906 replay list failed: rc={q.returncode} out={out[:160]} err={q.stderr[:160]}"
+    q = subprocess.run([BIN, "session", "replay", "e2e-1", "--verify"],
+                       capture_output=True, timeout=30, env=env)
+    out = q.stdout.decode(errors="replace")
+    assert q.returncode == 0 and out.startswith("ok turn="), \
+        f"R906 replay verify failed: rc={q.returncode} out={out[:160]} err={q.stderr[:160]}"
+
 
 def breakpoint_namekey(sockpath: str, home: str) -> None:
     """D. 断点名键 live E2E（P2-18 落活 daemon）：无 input 即裸 tool 名键。

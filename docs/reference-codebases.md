@@ -863,6 +863,38 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 **拒** grok 式 unmap-first 字面照搬（Rust Arc 让摘出条目在在飞引用下合法存续，Pascal 无等价续命手段）。
 落到实现：`ServeAcceptLoop` 收尾末尾释门表；ConnGate 是接口持有（在飞引用续命），原位保留。
 
+### 3.32 确定性重放：模型流录制 → 零网络折叠校验（R906，2026-11-05）
+
+> 触发：目标是做出三仓都没有的产品能力。先审计「会话持久化的崩溃一致性 + 确定性重放」，再只选「确定性重放」一刀（崩溃 torture 另行立项）。
+> 方法：三个只读 explore 子代理逐仓核验；每条给路径 + 符号 + 反证，不接受「没看到 = 没有」。
+
+| 能力 | codex | opencode | grok-build | code888（R906） |
+|---|---|---|---|---|
+| 持久化形态 | append-only JSONL（`rollout/`），每 turn `write_all` + `flush` | SQLite WAL，单事件事务 + 投影同事务 | `updates.jsonl`/`chat_history.jsonl` + workflow `journal.jsonl` | `events.jsonl` 逐行 CRC + 旁车索引；`.replay/` 两行信封 |
+| 崩溃保证 | 进程级；**无 fsync**；半截行补 `\n` 后读取侧跳过 | 已终态 turn 不丢；`synchronous=NORMAL`，断电可能丢最近提交 | 会话 turn 有结束 barrier；`TurnCompleted` 在响应后 fire-and-forget | 原子写（临时文件+rename）；记录 CRC；坏档 fail-closed |
+| 完整性校验 | **无 checksum**（仅 ordinal 单调） | 无 session 行 checksum | 会话行无 checksum；journal 有 req_hash（请求，不是结果） | **CRC32 覆盖体**；头/体/截断分档拒载 |
+| 恢复语义 | 重建上下文 → **重新请求模型** | 重建上下文 → **重新请求模型**（provider 会重复请求） | 重建上下文 → **重新请求模型**；workflow 只回放 host-call 结果 | 可重建上下文；**另可零网络重放已录模型流** |
+| 产品级确定性重放 | **无**（仅 `debug trace-reduce` 离线归约） | **无**（`http-recorder` cassette 仅测试） | **无**（`conversation_replay` 仅测试脚本；workflow journal JSON 等值） | **有**：`session replay <id> [--list] [--turn] [--verify]` |
+| 重放粒度 | 诊断 trace 归约 | 测试用 HTTP/WS cassette | host-call 结果（不含 token 流/工具内部） | **原始 `TStreamDelta` 全序列 + 思考时长 + 折叠后消息 JSON** |
+| 校验强度 | 不适用 | 测试断言 | `serde_json::Value` 等值 | **逐字节**（`mismatch at byte …`） |
+| 工具副作用 | at-least-once | 不自动重放；模型可能重试 | at-least-once（先执行后 journal） | 明确不重放（`--verify` 只证流→消息折叠） |
+| 崩溃注入测试 | 无 SIGKILL/断电/ENOSPC | 无 mid-turn SIGKILL/半写/磁盘满 | 无 SIGKILL；有 torn-line/StorageFull 注入 | 原语已有（journal/kill -9 演练），矩阵另立 |
+
+**borrow / reject 决议**：
+- **借** grok workflow journal 的「dense seq + 原子追加 + fail-closed 不一致」纪律 → code888 用 `seq` 文件名 + CRC + `WriteAtomic`，但**不借用其「只记结果」的窄口径**。
+- **借** codex 的「先交付再落盘」观测面边界 → 记录器失败绝不反噬 turn（本仓 `DoAfterInfer` 内吞异常）。
+- **借** opencode 的「单事件原子提交」教训 → 每条记录整体原子替换，不写半条流；超限写显式截断标记。
+- **拒** opencode/codex 的「恢复 = 重新请求模型」作为唯一路径 → 那会重复计费/重复生成，且不能证明两次结果相同。
+- **拒** grok 的「JSON 等值即重放成功」→ 字节级差异（键序、数字格式、转义）会漏检；code888 用 `MessageToJSON` 逐字节比对。
+- **不声称**：不重放工具副作用，不保证 exactly-once；这是下一刀（崩溃矩阵/工具 intent-commit）的边界。
+
+**证据落点**：
+- 实现：`src/code888.session.flightrec.pas`、`src/code888.runtime.turn.pas`（`DoAfterInfer`）、`src/code888.cli.sessionops.pas`（`CliSessionReplay`）。
+- 门测：`tests/session/test_session.lpr`（R906 六条）、`tests/phase1/test_phase1.lpr`（`ParseReplayOptions`）。
+- 端到端：`scripts/check_server_e2e.py` 场景 B 的 daemon fake-provider turn 后 `session replay --verify`。
+- 真机负控：体字节翻转 → `crc_mismatch`（退出 2）；仅改 `expected` 并重算 CRC → `mismatch at byte 183`（退出 1）。
+- 审计原始结论见本轮 `progress.md` R906 与三仓路径（codex `rollout/src/recorder.rs`、opencode `packages/core/src/session/*`、grok `xai-workflow/src/journal.rs`）。
+
 ---
 
 ## 6. 修订

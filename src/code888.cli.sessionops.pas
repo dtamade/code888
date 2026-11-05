@@ -35,6 +35,13 @@ function CliSessionRewind(const ARest: array of string;
   journal 读写失败。 }
 function CliSessionRecover(const ARest: array of string;
   const Fmt: string): Integer;
+{ R906：确定性重放（本地只读；零网络）。`session replay <id> [--list]
+  [--turn <assistantId>] [--verify]`。--list 列飞行记录；缺省/--verify
+  重新折叠记录中的模型流并与记录时的消息 JSON 逐字节比对。
+  退出码：0 通过/列表成功；1 用法错/会话不存在/比对不一致/记录缺席；
+  2 会话损坏或记录损坏（crc/头/体/截断均 fail-closed）。 }
+function CliSessionReplay(const ARest: array of string;
+  const Fmt: string): Integer;
 { Wave 4 刀 18：脱敏导出（ARest 旗标 + AShareCfg=配置 share 串，可空；
   脱敏默认开；--share-link 走三态门；--out 落盘否则 stdout） }
 function CliExport(const ARest: array of string;
@@ -100,6 +107,7 @@ uses
   code888.cli.parse,
   code888.protocol,
   code888.session,
+  code888.session.flightrec,
   code888.session.export,
   code888.runtime.journal,
   code888.cli.format,
@@ -1366,6 +1374,133 @@ begin
   end;
   WriteLn('cancelled');
   Result := 0;
+end;
+
+function ReplayListJson(const ASession: string;
+  const ARecs: TFlightRecInfoArray): string;
+var
+  B: IJsonBuilder;
+  I: Integer;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('session'); B.Str(ASession);
+  B.Key('recordings');
+  B.BeginArray;
+  for I := 0 to High(ARecs) do
+  begin
+    B.BeginObject;
+    B.Key('seq'); B.Int(ARecs[I].Seq);
+    B.Key('turn'); B.Str(ARecs[I].Assistant);
+    B.Key('site'); B.Str(ARecs[I].Site);
+    B.Key('deltas'); B.Int(ARecs[I].DeltaCount);
+    B.Key('bytes'); B.Int(ARecs[I].Bytes);
+    B.Key('truncated'); B.Bool(ARecs[I].Truncated);
+    if ARecs[I].Reason <> '' then
+    begin
+      B.Key('reason'); B.Str(ARecs[I].Reason);
+    end;
+    B.EndObject;
+  end;
+  B.EndArray;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function ReplayVerifyJson(const ASession: string; AOk: Boolean;
+  const ADetail: string): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('ok'); B.Bool(AOk);
+  B.Key('session'); B.Str(ASession);
+  B.Key('detail'); B.Str(ADetail);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+{ 记录损坏与记录缺席分家：缺席 = 用法/选择问题（1）；crc/头/体/截断/
+  折叠失败 = 数据不可信（2），与 ESessionCorrupt 同口径 fail-closed。 }
+function ReplayFailExit(const ADetail: string): Integer;
+begin
+  if ADetail = 'load_failed:absent' then
+    Exit(1);
+  if Pos('load_failed:', ADetail) = 1 then
+    Exit(2);
+  if Pos('fold_failed:', ADetail) = 1 then
+    Exit(2);
+  Exit(1);
+end;
+
+function CliSessionReplay(const ARest: array of string;
+  const Fmt: string): Integer;
+var
+  SessId, Turn, Err, Detail: string;
+  ListMode, VerifyMode: Boolean;
+  Sess: TSession;
+  Recs: TFlightRecInfoArray;
+  I: Integer;
+begin
+  if not ParseReplayOptions(ARest, SessId, Turn, ListMode, VerifyMode, Err) then
+  begin
+    WriteLn(StdErr, 'error: session replay: ', Err);
+    Exit(1);
+  end;
+  try
+    Sess := LoadSessionById(Code888Home, SessId);
+  except
+    on E: ESessionNotFound do
+    begin
+      WriteLn(StdErr, 'error: session replay: session not found: ', SessId);
+      Exit(1);
+    end;
+    on E: ESessionCorrupt do
+    begin
+      WriteLn(StdErr, CliSessionCorruptText(E.Message));
+      Exit(2);
+    end;
+    on E: ESessionError do
+    begin
+      WriteLn(StdErr, CliSessionErrText(E.Message));
+      Exit(2);
+    end;
+  end;
+  try
+    if ListMode then
+    begin
+      Recs := FlightRecList(Sess.PersistDir);
+      if Fmt = 'json' then
+        WriteLn(ReplayListJson(Sess.Id, Recs))
+      else
+        for I := 0 to High(Recs) do
+        begin
+          Write('seq=', Recs[I].Seq, ' turn=', Recs[I].Assistant,
+            ' site=', Recs[I].Site, ' deltas=', Recs[I].DeltaCount,
+            ' bytes=', Recs[I].Bytes, ' truncated=', Recs[I].Truncated);
+          if Recs[I].Reason <> '' then
+            Write(' reason=', Recs[I].Reason);
+          WriteLn;
+        end;
+      Exit(0);
+    end;
+    if VerifyMode and FlightRecVerify(Sess.PersistDir, Turn, Detail) then
+    begin
+      if Fmt = 'json' then
+        WriteLn(ReplayVerifyJson(Sess.Id, True, Detail))
+      else
+        WriteLn(Detail);
+      Exit(0);
+    end;
+    if Fmt = 'json' then
+      WriteLn(ReplayVerifyJson(Sess.Id, False, Detail))
+    else
+      WriteLn(StdErr, 'error: session replay: ', Detail);
+    Exit(ReplayFailExit(Detail));
+  finally
+    Sess.Free;
+  end;
 end;
 
 end.

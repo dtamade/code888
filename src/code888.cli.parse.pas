@@ -67,6 +67,13 @@ function ParseRewindOptions(const ARest: array of string; out ASession: string;
   N，归一为 tN；重复/空值/非法/未知一律 False + AErr）。 }
 function ParseRecoverOptions(const ARest: array of string;
   out ASession, AAction, ATurn: string; out AErr: string): Boolean;
+{ R906：replay 旗标纯解析（--session 必需；--list 与 --verify 互斥且
+  皆缺 = verify 最近一条；--turn <assistantId> 仅 verify 用；位置参数
+  首个非旗标词也接受为 session id，便于 `session replay <id>`。
+  重复/空值/未知一律 False + AErr）。 }
+function ParseReplayOptions(const ARest: array of string;
+  out ASession, ATurn: string; out AList, AVerify: Boolean;
+  out AErr: string): Boolean;
 { M14-L5-② T-X2：远端端点纯解析（只认 --addr/--port；空 Rest 即本地态
   AHasTcp=False；未知项一律 False + AErr；--uds 禁止，互斥由调用方判）。 }
 function ParseTcpEndpointOptions(const ARest: array of string;
@@ -1065,6 +1072,17 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'replay') then
+    begin
+      { R906：session replay（确定性重放：--list 列记录 / --turn 选条 /
+        --verify 逐字节比对；旗标细解析下沉 ParseReplayOptions）。 }
+      Cmd := ccSessionReplay;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     Cmd := ccUnknown;
     Result := 1;
     Exit;
@@ -1879,6 +1897,119 @@ begin
     AErr := CliRecoverMutexText;
     Exit;
   end;
+  Result := True;
+end;
+
+{ R906：replay 旗标纯解析实现（见接口注）。 }
+function ParseReplayOptions(const ARest: array of string;
+  out ASession, ATurn: string; out AList, AVerify: Boolean;
+  out AErr: string): Boolean;
+var
+  I: Integer;
+  SessSeen, TurnSeen, ListSeen, VerifySeen: Boolean;
+begin
+  Result := False;
+  ASession := '';
+  ATurn := '';
+  AList := False;
+  AVerify := False;
+  AErr := '';
+  SessSeen := False;
+  TurnSeen := False;
+  ListSeen := False;
+  VerifySeen := False;
+  I := 0;
+  while I <= High(ARest) do
+  begin
+    if ARest[I] = '--session' then
+    begin
+      if SessSeen then
+      begin
+        AErr := CliDuplicateText('--session');
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := CliRequiresValueText('--session');
+        Exit;
+      end;
+      Inc(I);
+      if ARest[I] = '' then
+      begin
+        AErr := CliRequiresNonEmptyText('--session');
+        Exit;
+      end;
+      ASession := ARest[I];
+      SessSeen := True;
+    end
+    else if ARest[I] = '--turn' then
+    begin
+      if TurnSeen then
+      begin
+        AErr := CliDuplicateText('--turn');
+        Exit;
+      end;
+      if I >= High(ARest) then
+      begin
+        AErr := CliRequiresValueText('--turn');
+        Exit;
+      end;
+      Inc(I);
+      if Trim(ARest[I]) = '' then
+      begin
+        AErr := CliRequiresNonEmptyText('--turn');
+        Exit;
+      end;
+      ATurn := ARest[I];
+      TurnSeen := True;
+    end
+    else if ARest[I] = '--list' then
+    begin
+      if ListSeen then
+      begin
+        AErr := CliDuplicateText('--list');
+        Exit;
+      end;
+      ListSeen := True;
+    end
+    else if ARest[I] = '--verify' then
+    begin
+      if VerifySeen then
+      begin
+        AErr := CliDuplicateText('--verify');
+        Exit;
+      end;
+      VerifySeen := True;
+    end
+    else if (ARest[I] <> '') and (ARest[I][1] <> '-') then
+    begin
+      if SessSeen then
+      begin
+        AErr := 'unexpected argument: ' + ARest[I];
+        Exit;
+      end;
+      ASession := ARest[I];
+      SessSeen := True;
+    end
+    else
+    begin
+      AErr := 'unknown replay flag: ' + ARest[I];
+      Exit;
+    end;
+    Inc(I);
+  end;
+  if ASession = '' then
+  begin
+    AErr := CliSessionRequiredText;
+    Exit;
+  end;
+  if ListSeen and VerifySeen then
+  begin
+    AErr := '--list and --verify are mutually exclusive';
+    Exit;
+  end;
+  AList := ListSeen;
+  AVerify := VerifySeen or (not ListSeen);
   Result := True;
 end;
 

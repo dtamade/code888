@@ -13903,3 +13903,31 @@
   - **负控 3 条**：去掉 `/rpc` 标记 → `rpc bearer allows methods` 红（200 + `-32001`）；`/ws` 裸 Exit → `ws reject statuses honest` 红（200 非 401）；去掉 `/ws` 标记 → `ws bearer allows methods` 红（`-32001`）。三处同时回退后 87/3/6，逐字节还原后 90/0/6。
   - **夹具修正**：`HttpRoundTrip` 原先读到 EOF，遇到 keep-alive 会等 60s（实测 60.01s）；改为「头 + content-length 到齐即停」且先关客户端再 join。WS 夹具的 `ConnSniffHttp` 是非阻塞读，accept 线程在客户端发首包前调用会 False 并关连接（`unexpected end of stream`）；改为 5ms 短轮询等首包。
   - 全量：`FULL=1 make test` **73 套件 3479/0/6，EXIT=0**（`build/logs/r905-full.log`；R904 基线 3476 + 本轮 3 条 = test_http 87→90；6 = `test_http` gated DEFERRED）。静态门 docs-check / gen-test-count --check 全 PASS（`docs/testing.md` 3483→3486）。
+
+## R906 — 会话飞行记录器 + 确定性重放（2026-11-05）
+
+- 时间：开始 2026-11-05 上午（跨中断续作，起始时刻未逐分记录），结束 2026-11-05 11:57。
+- 目标：在三仓（codex / opencode / grok-build）均无产品级「确定性重放」的实证基础上，做出可证伪的旗舰能力：录制真实模型流 → 零网络重放 → 与记录时消息逐字节校验。
+- 三仓审计结论（只读，逐符号 + 反证）：
+  - codex：append-only JSONL，每 turn `write` 后 `flush`，**无 fsync/checksum/截断修复/崩溃注入**；产品恢复 = 重建上下文 + **重新请求模型**；流式 delta 明确不落盘（`policy.rs` transient）。
+  - opencode：SQLite WAL + 单事件事务 + 投影同事务 + claim 恢复；**无 turn 级事务、无持久化流式 delta、无产品级重放**；仅测试用 `@opencode/http-recorder` cassette。
+  - grok-build：workflow journal 有 dense seq + req_hash + `sync_data`，但只重放 **host-call 的 JSON 等值结果**，无模型 token 流/工具调用重放；会话行无 checksum/序号；无 SIGKILL 注入。
+- 改动：
+  - 新单元 `src/code888.session.flightrec.pas`：`FlightRecRecord/List/Load/Verify`；`<PersistDir>/.replay/r<seq>.json` 两行信封（头/体）、环形 16 条、单条 2 MiB、CRC32、`WriteAtomic`、坏档 fail-closed；失败绝不反噬 turn。
+  - `src/code888.runtime.turn.pas`：`TTurnMachine.DoAfterInfer` 在 `RecordMessage` 后录制（`InferSiteName` 标 first/steer/jobs/round）；uses 增 `code888.protocol.codec`、`code888.session.flightrec`。
+  - `src/code888.cli.parse.pas` / `cli.base.pas` / `cli.pas` / `cli.format.pas`：新增 `ccSessionReplay`，`session replay <id> [--list] [--turn <id>] [--verify]`；`ParseReplayOptions` 纯解析（位置 id / `--list`×`--verify` 互斥 / 重复与空值拒）。
+  - `src/code888.cli.sessionops.pas`：`CliSessionReplay` 本地只读；plain/json；退出码 0/1/2 分档；失败详情原样透出。
+  - `tests/session/test_session.lpr`：+6 门测（roundtrip / CRC 篡改 / expected 不一致 / 环淘汰 / 超限截断 / 缺席诚实）。
+  - `tests/phase1/test_phase1.lpr`：+1 解析门测。
+  - `scripts/check_server_e2e.py`：场景 B（真 daemon fake-provider turn）后追 `session replay --list/--verify` 断言。
+  - `scripts/module-allowlist.txt`：regen 登记 12 条新边 + 2 条消费边。
+- 验证：
+  - `make test-session`：**236 passed / 0 failed / 0 skipped**（+6）；13 分片 `ran=13 fail=0`。
+  - `make test-phase1`：**227 passed / 0 failed / 0 skipped**（+1）。
+  - 真机（fresh HOME + fake provider）：`session replay cli-analyze --list` → `seq=1 turn=msg-cli-analyze-8 site=first deltas=2 bytes=594 truncated=FALSE`；`--verify` → `ok turn=msg-cli-analyze-8 deltas=2`；`--format json` 结构正确。
+  - 真机负控 2 条：① 翻转体内字节 → `load_failed:crc_mismatch`，退出 **2**；② 只改 `expected` 并重算 CRC（完整性仍有效）→ `mismatch at byte 183 (expected 194B actual 191B)`，退出 **1**。
+  - `python3 scripts/check_server_e2e.py`：全场景 PASS（含新增 replay 断言），末行 `all server e2e checks green`。
+  - `make check-modules`：enforce **PASS** — edges=2933 registered=2933 unregistered=0 expired=0 dead=0。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3486 passed / 0 failed / 6 skipped**（R905 基线 3479 + 本轮 7 条；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r906-full.log`）。同轮 docs-check / check-duplication / check-followup / gen-test-count --check / check-cli-contract（45/45）全 PASS。
+- 结论：确定性重放产品链（录制 → 列 → 零网络重放 → 字节校验 → CLI 分档退出）打通；三仓缺口由「声称」变为「可运行证据」。诚实边界：只覆盖「模型流 → 消息」折叠确定性，不重放工具副作用。
+- 下一步：显式列文件提交；补齐 `docs/reference-codebases.md` 三仓对照小节已完成；下一刀回到 M14 codelink（外部依赖仍阻塞）或按 ROADMAP §4 另择增量。

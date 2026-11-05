@@ -159,6 +159,7 @@ code888.cli.sessionops	code888.server.tcprpc	baseline	-
 code888.cli.sessionops	code888.server.udsrpc	baseline	-
 code888.cli.sessionops	code888.session	baseline	-
 code888.cli.sessionops	code888.session.export	baseline	-
+code888.cli.sessionops	code888.session.flightrec	baseline	-
 code888.cli.sessionops	code888.workspace.permission	baseline	-
 code888.cli.sessionops	nextpas.core.base	baseline	-
 code888.cli.sessionops	nextpas.core.exception	baseline	-
@@ -814,6 +815,7 @@ code888.runtime.subagent.seeds	nextpas.core.text.conv	baseline	-
 code888.runtime.subagent.seeds	nextpas.core.thread.intf	baseline	-
 code888.runtime.turn	code888.hooks	baseline	-
 code888.runtime.turn	code888.protocol	baseline	-
+code888.runtime.turn	code888.protocol.codec	baseline	-
 code888.runtime.turn	code888.protocol.types	baseline	-
 code888.runtime.turn	code888.provider	baseline	-
 code888.runtime.turn	code888.runtime.breakpoint	baseline	-
@@ -828,6 +830,7 @@ code888.runtime.turn	code888.runtime.steer	baseline	-
 code888.runtime.turn	code888.runtime.subagent	baseline	-
 code888.runtime.turn	code888.runtime.turn.filelane	baseline	-
 code888.runtime.turn	code888.session	baseline	-
+code888.runtime.turn	code888.session.flightrec	baseline	-
 code888.runtime.turn	code888.tools.base	baseline	-
 code888.runtime.turn	code888.tools.errors	baseline	-
 code888.runtime.turn	code888.tools.flock	baseline	-
@@ -1238,6 +1241,18 @@ code888.session.export	nextpas.core.path	baseline	-
 code888.session.export	nextpas.core.platform.env	baseline	-
 code888.session.export	nextpas.core.text.builder	baseline	-
 code888.session.export	nextpas.core.text.conv	baseline	-
+code888.session.flightrec	code888.protocol.codec	baseline	-
+code888.session.flightrec	code888.protocol.fold	baseline	-
+code888.session.flightrec	code888.protocol.types	baseline	-
+code888.session.flightrec	nextpas.core.base	baseline	-
+code888.session.flightrec	nextpas.core.bytes.ops	baseline	-
+code888.session.flightrec	nextpas.core.checksum.crc32	baseline	-
+code888.session.flightrec	nextpas.core.fs	baseline	-
+code888.session.flightrec	nextpas.core.json	baseline	-
+code888.session.flightrec	nextpas.core.json.builder	baseline	-
+code888.session.flightrec	nextpas.core.json.types	baseline	-
+code888.session.flightrec	nextpas.core.json.value	baseline	-
+code888.session.flightrec	nextpas.core.text.conv	baseline	-
 code888.session.index	code888.protocol	baseline	-
 code888.session.index	code888.session.core	baseline	-
 code888.session.index	nextpas.core.base	baseline	-
