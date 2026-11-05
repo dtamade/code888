@@ -630,7 +630,8 @@ begin
     Exit(1);
   end;
   try
-    Sess := LoadSessionById(Code888Home, SessId);
+    Sess := LoadSessionByIdInWorkspace(Code888Home, EncodeWorkspaceKey(GetCwd),
+      SessId);
   except
     on E: ESessionNotFound do
     begin
@@ -749,7 +750,8 @@ begin
     Exit(1);
   end;
   try
-    Sess := LoadSessionById(Code888Home, SessId);
+    Sess := LoadSessionByIdInWorkspace(Code888Home, EncodeWorkspaceKey(GetCwd),
+      SessId);
   except
     on ENotFound: ESessionNotFound do
     begin
@@ -1501,7 +1503,8 @@ begin
     Exit(1);
   end;
   try
-    Sess := LoadSessionById(Code888Home, SessId);
+    Sess := LoadSessionByIdInWorkspace(Code888Home, EncodeWorkspaceKey(GetCwd),
+      SessId);
   except
     on E: ESessionNotFound do
     begin

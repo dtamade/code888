@@ -363,6 +363,12 @@ type
   end;
 function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean;
 function LoadSessionById(const AHome, ASessionId: string): TSession;
+{ R908：工作区优先解析。当前工作区存在同 id 会话（目录在即算，含损坏档，
+  避免损坏时静默漂到别的 workspace）→ 只认本地；本地没有 → 回退既有
+  跨 workspace 全枚举（保留 `-r` / 全局快照的便利语义）。
+  用于 rewind/recover/replay 等「会作用于本地会话」的命令。 }
+function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession;
 function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean = False): TSessionMetaArray;
 function ListSessionsRecent(const AHome, AWorkspaceKey: string; ALimit: Integer; AIncludeHidden: Boolean = False): TSessionMetaArray;
 procedure SortSessionsByUpdatedDesc(var Arr: TSessionMetaArray);
@@ -2986,6 +2992,17 @@ begin
   if not Found then
     raise ESessionNotFound.Create('SessionNotFound: ' + ASessionId);
   Result := LoadSession(AHome, BestWKey, ASessionId);
+end;
+
+function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession;
+begin
+  { 目录在即视为本地命中：损坏档必须本地报错，不能静默读到别的 workspace。 }
+  if (AWorkspaceKey <> '') and
+    IsDir(SessionPersistPath(AHome, AWorkspaceKey, ASessionId)) then
+    Result := LoadSession(AHome, AWorkspaceKey, ASessionId)
+  else
+    Result := LoadSessionById(AHome, ASessionId);
 end;
 
 { F-series Wave 1a: 事件行扫描单源——Fork/Cursor/Preview 同口径

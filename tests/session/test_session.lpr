@@ -1848,6 +1848,60 @@ begin
   end;
 end;
 
+{ R908：同名 id 跨 workspace 时，本地命令必须工作区优先；本地没有才回退
+  全局（保留 -r 便利）；本地目录在但损坏必须本地报错，不得静默漂走。 }
+procedure TestLoadSessionByIdInWorkspaceFirst;
+var
+  Home, WKeyOld, WKeyNew: string;
+  SOld, SNew, L: TSession;
+  Raised: Boolean;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-byidws-' + IntToStr(Random(1000000)));
+  SOld := CreatePersistedSession(Home, '/ws/old', 'same-id');
+  WKeyOld := SOld.WorkspaceKey;
+  SOld.RecordMessage(MakeTextMessage('m', mrUser, 'from-old'), 'test');
+  SOld.Free;
+  SNew := CreatePersistedSession(Home, '/ws/new', 'same-id');
+  WKeyNew := SNew.WorkspaceKey;
+  SNew.RecordMessage(MakeTextMessage('m', mrUser, 'from-new'), 'test');
+  SNew.Free;
+  try
+    L := LoadSessionByIdInWorkspace(Home, WKeyOld, 'same-id');
+    try
+      CheckEqual('/ws/old', L.Root, 'workspace-first wins over newer bucket');
+      CheckEqual('from-old', L.GetMessage(0).Parts[0].Text,
+        'workspace-first content');
+    finally
+      L.Free;
+    end;
+    { 本地没有该 id → 回退全局（跨 workspace 便利语义保留） }
+    SNew := CreatePersistedSession(Home, '/ws/new', 'only-new');
+    SNew.Free;
+    L := LoadSessionByIdInWorkspace(Home, WKeyOld, 'only-new');
+    try
+      CheckEqual('/ws/new', L.Root, 'fallback finds other workspace');
+    finally
+      L.Free;
+    end;
+    { 本地目录在但两个持久文件都没了 = 损坏；必须本地报错，不得回退 }
+    MkdirAll(SessionPersistPath(Home, WKeyOld, 'broken'), PermDirDefault);
+    Raised := False;
+    try
+      L := LoadSessionByIdInWorkspace(Home, WKeyOld, 'broken');
+      L.Free;
+    except
+      on E: ESessionCorrupt do
+        Raised := True;
+    end;
+    CheckTrue(Raised, 'corrupt local session must not fall back');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestBudgetCommitEmitsEvent;
 var
   S: TSession;
@@ -9674,6 +9728,7 @@ begin
   T.Test('FUNC SetTitle flushes meta', @TestSetTitleFlushesMeta);
   T.Test('FUNC load restores seq', @TestLoadRestoresSeqNoCollision);
   T.Test('FUNC LoadSessionById newest bucket', @TestLoadSessionByIdPicksNewestBucket);
+  T.Test('R908 workspace-first session lookup', @TestLoadSessionByIdInWorkspaceFirst);
   T.Test('FUNC budget commit emits event', @TestBudgetCommitEmitsEvent);
   T.Test('FUNC peek session meta', @TestPeekSessionMeta);
   T.Test('FUNC bind/unbind survives load', @TestBindUnbindSurvivesLoad);
