@@ -1868,6 +1868,49 @@ end;
 - **兼容/迁移**：默认 UTF-8；编码可选；保存保持原编码。
 - **完成标准**：编码矩阵绿；消费符号已登记；文档说明。（UTF-16 codec 本就在 core main，见落地块。）
 
+> **T4.8 落地（2026-11-06，R926）**：能力探测已在 core/app 分层存在
+> （core `TTerminal.TryNegotiateKittyKeyboard` 发 `CSI =5;1 u` + `CSI ? u`
+> 查询，env hint 门控；app `tui.terminal` 有 `TTermExtProbe`/`TuiTermKeyProtoOf`
+> 纯判据）。本卡补齐「显式双表 + 启动锁存 + 真机矩阵」，**core 零反哺**。
+>
+> ① **纯判据**（`code888.tui.terminal`）：新增 `TTermKeyTable`、
+> `TuiTermKeyTableOf(caps, ext)`（tmux/`Osc=toLimited` 无条件回退——CSI u
+> 不可靠穿透，RK9；否则 kitty/modifyOther → 扩展，legacy → 回退）、
+> `TuiTermKeyMatrixRow`（矩阵行文本单源）。
+> ② **两套键表**（新纯单元 `code888.tui.editor.keytables`）：扩展表
+> `Ctrl+Shift+D/K/J/U`，回退表 `Alt+↑/↓`(±Shift)/`Alt+K/J/U`/`Ctrl+K`/
+> `Ctrl+/` 覆盖全部 7 个行命令；`EditorCommandOfEx(ev, table)` 主判定。
+> `TEditorCommand`/`TEditorKeyTable` 枚举下沉 `editor.doc`（避免
+> document↔command 循环），`editor.command`（736 行）/门面以别名导出，公共
+> API 零改；`editor.command` 删去重复且有误的 `CtrlLetterIs` 本地实现。
+> ③ **启动锁存**（`TuiAppLoop.OnInit → LatchKeyTable`）：
+> `TuiDoctorScanEnv → TuiTermKeyTableOf → TuiSession.EditorSetKeyTable →
+> TEditorPageCtl.SetKeyTable → TEditorFile.FKeyTable`（门面层字段，不给最底层
+> 加常规方法触碰结构门）。逐键只读布尔枚举，不进 1MiB typing 热路径。
+> ④ **env 探测 bug 修复**：`TuiDoctorScanEnv` 原以 `KittyKeyboard.Verified`
+> 取 kitty hint，但 core env hint 只置 `Detected=True/Verified=False`
+> （Verified 等异步 `CSI ? u`；core `TryNegotiateKittyKeyboard` 门控也是
+> `Requested and Detected`）。改 `Detected or Verified` 后真 kitty 才被识别，
+> 扩展表可达、doctor JSON 不再误报 `keyboard:legacy`。
+> ⑤ **真机矩阵**（`tests/tui/pty/terminals.sh` + 可选 `make
+> check-tui-terminals`）：tmux 内 `TERM=xterm-256color`/`screen-256color`
+> 各跑 shipped `code888 doctor --format json`（真 PTY 时序 + 终端面证据），
+> 产出 `build/logs/tui-terminals.txt`；kitty/wezterm 按安装补证据或标
+> `[环境限制]`，缺失不判红。两必测 TERM 必须 legacy→回退、扩展键不可达、
+> 回退键可达、PTY 跑通。**负控**：强制错误表判定 → 脚本红；缺 shipped
+> 二进制 → fail-closed 红。
+>
+> 证据：`test_terminal` **25/25**（能力→表矩阵 5 类画像 + tmux 强制回退 +
+> kitty `.Detected` 回归）、`test_editor` **95/95**（两表纯矩阵 + 真 `KeyOp`
+> 选表执行 + 单参兼容重载）、`test_loop` **133/133**（`key table latch via
+> loop OnInit`：xterm/screen+tmux→回退、kitty 直连→扩展、kitty 内 tmux→
+> 回退，env 全保存/还原；3× 隔离复跑全绿）。`make test-tui` **33 全绿**、
+> `make check-tui-terminals` **PASS**（两 TERM 真 PTY 绿）、
+> `check-editor-1m` **12/12 PASS**（type 395/490µs，钉住锁存不扰 typing）、
+> `check-core` 184 missing 0、`check-modules` edges=**2968** 全登记、
+> `check-editor-structure`（736 行 / ≤40 方法）/`check-duplication`/
+> `docs-check`（3522）/`check-codelink-anchors` PASS。零 core 反哺。
+>
 #### T4.8 终端键位兼容矩阵（1.5d）
 
 - **问题**：扩展键（Ctrl+Shift+…）依赖 kitty protocol，当前未请求；不同终端 Alt/Ctrl 编码不一致。

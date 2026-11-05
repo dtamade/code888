@@ -630,6 +630,9 @@ type
     function EditorContentText: string;
     { 编辑页行服务计数读口（E3-T3 判据③；未开面回 0）。 }
     procedure EditorRowStats(out AHits, AMisses: Int64);
+    { T4.8：终端能力键位表（loop.OnInit 注入一次，转发到编辑页 FEd） }
+    procedure EditorSetKeyTable(ATable: TEditorKeyTable);
+    function EditorKeyTable: TEditorKeyTable;
     function EditorDirtyKind: Integer;
     { T4.6 编辑器导航态会话出口：JSON 快照 / 回灌（纯转存到 FEditorCtl，
       序列化与容错在 code888.tui.editor.navstate 单源）。 }
@@ -3139,6 +3142,25 @@ begin
   AMisses := 0;
   if FEditorCtl <> nil then
     FEditorCtl.RowStats(AHits, AMisses);
+end;
+
+
+procedure TuiSession.EditorSetKeyTable(ATable: TEditorKeyTable);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SetKeyTable(ATable);
+end;
+
+function TuiSession.EditorKeyTable: TEditorKeyTable;
+var
+  LDefault: TEditorKeyTable;
+begin
+  if FEditorCtl = nil then
+  begin
+    LDefault := Default(TEditorKeyTable);  { 零值 = ektFallback }
+    Exit(LDefault);
+  end;
+  Result := FEditorCtl.KeyTable;
 end;
 
 function TuiSession.EditorFile: TEditorFile;

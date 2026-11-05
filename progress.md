@@ -14307,3 +14307,25 @@
   - `make check-editor-1m` **12/12 PASS**（open 7923/8100、type 386/436、scroll 354/564、wrap 7384/7535）；`make test-tui` **33 二进制全绿**；`check-core` capabilities **184**（units 102 + symbols 82）missing 0；`check-modules` enforce PASS（edges=2964 registered=2964）；`check-duplication`/`docs-check`（3519）/`check-editor-structure`/`check-codelink-anchors` PASS。
 - 结论：五编码检测/展示/按原编码 byte-exact 回写闭环；不可映射码位 fail-soft 无损回落；读面预转码坑已由负控钉住；core 零反哺；1MiB 产品门与单次转换性能均达标。
 - 下一步：T4.8 终端键位兼容矩阵。
+
+## R926 — T4.8 终端键位兼容矩阵（2026-11-06）
+
+- 时间：开始 2026-11-06 04:55；结束 2026-11-06 06:40（CST）。
+- 目标：启动探测 kitty/modifyOtherKeys；不支持时提供等价回退键；真机矩阵覆盖 tmux 内 xterm-256color/screen-256color；kitty/wezterm 缺失标 [环境限制]；1MiB typing 门无回归。
+- 探测裁决：core/app 已有分层能力面（core `TTerminal.TryNegotiateKittyKeyboard` 发 `CSI =5;1 u` + `CSI ? u` 查询、env hint 门控；app `tui.terminal` 有 `TTermExtProbe`/`TuiTermKeyProtoOf` 纯判据），**core 零反哺**；真正缺口是「显式双表 + 启动锁存 + 真机矩阵」，且 `TuiDoctorScanEnv` 误用 `.Verified` 导致 kitty env-hint 被判 legacy（core env hint 只置 `Detected`）。
+- 改动：
+  - `tui.terminal`：新增 `TTermKeyTable` + `TuiTermKeyTableOf(caps, ext)`（tmux/`Osc=toLimited` 无条件回退——CSI u 不可靠穿透 RK9；否则 kitty/modifyOther→扩展、legacy→回退；K14 保持 base kitty）+ `TuiTermKeyMatrixRow`（矩阵行文本单源）。
+  - 新纯单元 `code888.tui.editor.keytables`（151 行）：`ExtendedCharCommand`（Ctrl+Shift+D/K/J/U 别名）/ `FallbackCommand`（Alt+↑/↓±Shift、Alt+K/J/U、Ctrl+K、Ctrl+/ 覆盖 7 行命令）/ `EditorCommandOfEx(ev, table)` 主判定 + 单参 `EditorCommandOf` 历史兼容 + `CtrlLetterIs` 单源。删去 `editor.command` 里重复且有误（`Ord(ALower)-32`）的本地实现，后者降为 736 行别名转发（结构门 ≤800）。
+  - 枚举下沉：`TEditorCommand`/`TEditorKeyTable` 唯一声明移到 `editor.doc`（最底层纯层，避免 `document↔command` 循环），`editor.command`/`editor` 门面以类型 + const 别名导出（T3.5 同形，公共 API 零改）。
+  - 启动锁存链：`TuiAppLoop.OnInit → LatchKeyTable → TuiDoctorScanEnv → TuiTermKeyTableOf → TuiSession.EditorSetKeyTable → TEditorPageCtl.SetKeyTable → TEditorFile.FKeyTable`（字段放门面层，不给最底层 `TEditorFileBase` 加常规方法触碰 40 方法上限；`TEditorFile.Create` 初始化缺省回退）。`KeyOp` 逐键只读 `EditorCommandOfEx(AEv, FKeyTable)`，O(1) 零分配，不进 typing 热路径。
+  - env 探测修复：`code888.tui.terminal.runtime.TuiDoctorScanEnv` 改 `KittyKeyboard.Detected or Verified`（core env hint 置 Detected=True/Verified=False，Verified 等异步 `CSI ? u` 应答；core `TryNegotiateKittyKeyboard` 门控也是 `Requested and Detected`）。
+  - 真机矩阵：`tests/tui/pty/terminals.sh` + 可选 `make check-tui-terminals`（不接 test-full/check 日常链）：tmux 内 `TERM=xterm-256color`/`screen-256color` 各跑 shipped `code888 doctor --format json`（真 PTY 时序 + 终端面证据，pane 内 unset TMUX 暴露自身 TERM 能力），产出 `build/logs/tui-terminals.txt`；kitty/wezterm 按安装补证据或标 `[环境限制]`，缺失不判红。两必测 TERM 必须 legacy→回退、扩展键不可达、回退键可达、PTY 跑通。
+  - 登记：`scripts/module-allowlist.txt` regen（edges=2968）、`docs/plans/tui-allowlist.md`、`docs/module-registry.md`；文档 `docs/tui/CONTRACT.md` §66、`docs/tui/terminal-ruling.md` T4.8 节 + G19-6 三行填真机证据、`docs/tui/remediation.md` T4.8 落地块、`docs/plans/ROADMAP.md` 状态、`docs/testing.md` 计数 3522。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_terminal` **25/25**（新增 `term key table matrix (T4.8)`：5 类终端画像 xterm/screen/kitty/wezterm/modifyOther → 表 + tmux 强制回退 + K14；`doctor scan env` 补 kitty `.Detected` 回归断言）。
+  - `test_editor` **95/95**（新增 `editor key table modes (T4.8)`：回退表 4 个扩展别名不命中 + 7 行命令 Alt/唯一 Ctrl 全套可达 + 扩展表别名与回退键同有效 + 单参兼容重载 + 真 `KeyOp` 选表执行）。
+  - `test_loop` **133/133**（新增 `key table latch via loop OnInit (T4.8)`：xterm+tmux / screen+tmux → 回退、kitty 直连 → 扩展、kitty 内 tmux → 回退；env 全保存/还原；3× 隔离复跑 133/0/0 全绿）。
+  - **负控**：`terminals.sh` 强制错误表判定 → 红（expected fallback table 断言）；缺 shipped 二进制 → fail-closed 红；`check-editor-structure` 自身负控 801 行/41 方法均判红。
+  - `make test-tui` **33 二进制全绿**；`make check-tui-terminals` **PASS**（两 TERM 真 tmux PTY 绿、wezterm 本机装了补 env-hint 证据、kitty 未装标 [环境限制]）；`check-editor-1m` **12/12 PASS**（type 395/490µs、open 7546/8072、scroll 360/448、wrap 7158/8426，证明锁存是启动一次不扰 typing）；`check-core` capabilities 184 missing 0；`check-modules` enforce PASS（edges=2968 registered=2968）；`check-editor-structure`（736 行 / ≤40 方法）/`check-duplication`/`docs-check`（3522）/`check-codelink-anchors` PASS。
+- 结论：扩展/回退两套键表显式化并按终端能力启动锁存；legacy/tmux 7 行命令全套 Alt 可达、扩展别名物理不可达即整体关闭；真机矩阵两必测 TERM 绿、缺终端诚实标 [环境限制]；修正了 kitty env-hint 被误判 legacy 的既有 bug；core 零反哺、1MiB 产品门无回归。
+- 下一步：T5.1 多光标/多选区（core-first，须按 AGENTS#7 开 core worktree）。

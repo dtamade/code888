@@ -107,7 +107,7 @@
 
 | # | 品牌/形态 | 探测位（本层可用） | 状态 |
 |---|-----------|-------------------|------|
-| 1 | xterm | TERM + colors | [未验证] |
+| 1 | xterm | TERM + colors | **T4.8 已验证**：tmux 内 `TERM=xterm-256color` 真 PTY → legacy SS3 → 回退表；回退键可达、扩展键不可达（`build/logs/tui-terminals.txt`） |
 | 2 | kitty | KITTY_WINDOW_ID/TERM_PROGRAM + CSI-u | [未验证] |
 | 3 | foot | TERM/TERM_PROGRAM | [未验证] |
 | 4 | alacritty | TERM/TERM_PROGRAM | [未验证] |
@@ -116,13 +116,36 @@
 | 7 | iTerm2 | TERM_PROGRAM | [未验证] |
 | 8 | Apple Terminal.app | TERM_PROGRAM/TERM | [未验证] |
 | 9 | Windows Terminal | TERM_PROGRAM/TERM | [未验证] |
-| 10 | tmux（复用器） | TMUX env/TERM 前缀 + DCS 透传 | [未验证] |
-| 11 | GNU screen | TERM 前缀 | [未验证] |
+| 10 | tmux（复用器） | TMUX env/TERM 前缀 + DCS 透传 | **T4.8 已验证（判据层）**：`Osc=toLimited` → `TuiTermKeyTableOf` 无条件回退（CSI u 不可靠穿透，RK9）；xterm/screen 两行真 PTY 绿。缺 kitty/wezterm GUI 标 [环境限制] |
+| 11 | GNU screen | TERM 前缀 | **T4.8 已验证**：tmux 内 `TERM=screen-256color` 真 PTY → legacy SS3 → 回退表；回退键可达、扩展键不可达（`build/logs/tui-terminals.txt`） |
 | 12 | VS Code integrated | TERM_PROGRAM | [未验证] |
 | 13 | contour | TERM/TERM_PROGRAM | [未验证] |
 | 14 | rio | TERM/TERM_PROGRAM | [未验证] |
 | 15 | konsole | TERM/TERM_PROGRAM | [未验证] |
 | 16 | gnome-terminal (VTE) | TERM/VTE hint | [未验证] |
+
+## T4.8 终端键位兼容矩阵落地（2026-11-06，R926）
+
+- 判据单源：`code888.tui.terminal.TuiTermKeyTableOf(caps, ext)` →
+  `ktFallback`/`ktExtended`；`TuiTermKeyMatrixRow` 产兼容矩阵行。
+- 两套键表纯单元：`code888.tui.editor.keytables`（扩展表
+  `Ctrl+Shift+D/K/J/U`；回退表 `Alt+↑/↓`、`Alt+K/J/U`、`Ctrl+K`、
+  `Ctrl+/` 覆盖 7 个行命令）。`EditorCommandOfEx` 主判定，
+  单参 `EditorCommandOf` 历史兼容。
+- 启动锁存：`TuiAppLoop.OnInit → LatchKeyTable → TuiDoctorScanEnv →
+  TuiTermKeyTableOf → TuiSession.EditorSetKeyTable → TEditorFile.FKeyTable`；
+  逐键只读，不进 1MiB typing 热路径。
+- env 探测修复：`TuiDoctorScanEnv` 改用
+  `KittyKeyboard.Detected or Verified`（core env hint 只置 Detected，
+  Verified 等异步 CSI ? u 应答），否则真 kitty 被误判 legacy。
+- 真机矩阵：`make check-tui-terminals`（可选门）→ `tests/tui/pty/terminals.sh`
+  在 tmux 内 `TERM=xterm-256color`/`screen-256color` 各跑 shipped
+  `code888 doctor --format json`，产出 `build/logs/tui-terminals.txt`；
+  kitty/wezterm 缺失标 `[环境限制]` 不判红。负控（错误表判定 / 缺二进制）
+  均 fail-closed 红。
+- 三仓对照沿用 §三仓对照：grok `probe/kitty_keyboard/da2` 借分级降级、
+  拒品牌硬编码；codex `terminal_palette` 借三档、拒运行时探测；本仓
+  CSI u 协商仍由 core `TTerminal` 持有（§G19-1），app 侧零 core 反哺。
 
 ## G19-7 新面默认关→显式开
 

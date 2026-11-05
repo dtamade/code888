@@ -309,6 +309,76 @@ begin
   CheckTrue(Pos('limited', D.Osc) > 0, 'tmux osc degrade mentions limited');
 end;
 
+{ T4.8 能力 → 键位表矩阵（纯判据单源；不依赖 tmux/PTY）。
+  五类终端画像：xterm / screen（tmux 内必测）、kitty、wezterm、xterm
+  modifyOtherKeys；外加「扩展探针默认关」「tmux 强制回退」两条边界。 }
+procedure TestTermKeyTableMatrix;
+var
+  Ex, ExKitty, ExMo: TTermExtProbe;
+  P: TTermProbe;
+  Caps: TTermCaps;
+  Row: string;
+begin
+  Ex := TuiTermExtProbeInit;
+  ExKitty := TuiTermExtProbeEnable(Ex, '', 'xterm-kitty', 'csi-u');
+  ExMo := TuiTermExtProbeEnable(Ex, '', '', 'modifyOtherKeys');
+
+  { ① legacy（xterm-256color / screen-256color 直连）：扩展探针默认关 → 回退 }
+  P := TuiTermProbeOf('xterm-256color', 256, '', '');
+  Caps := TuiTermCapsOf(P);
+  CheckTrue(TuiTermKeyTableOf(Caps, Ex) = ktFallback,
+    'xterm legacy -> fallback');
+  Row := TuiTermKeyMatrixRow('xterm-256color', Caps, Ex);
+  CheckTrue(Pos('legacy-SS3', Row) > 0, 'xterm row proto legacy');
+  CheckTrue(Pos('fallback', Row) > 0, 'xterm row table fallback');
+  CheckTrue(Pos('| no |', Row) > 0, 'xterm row ext keys unreachable');
+
+  P := TuiTermProbeOf('screen-256color', 256, '', '');
+  Caps := TuiTermCapsOf(P);
+  CheckTrue(TuiTermKeyTableOf(Caps, Ex) = ktFallback,
+    'screen legacy -> fallback');
+
+  { ② kitty 直连：base kitty（K14 保持）→ 扩展 }
+  P := TuiTermProbeOf('xterm-kitty', 256, '1', '');
+  Caps := TuiTermCapsOf(P);
+  CheckTrue(TuiTermKeyTableOf(Caps, Ex) = ktExtended,
+    'kitty -> extended');
+  Row := TuiTermKeyMatrixRow('xterm-kitty', Caps, Ex);
+  CheckTrue(Pos('kitty-csi-u', Row) > 0, 'kitty row proto');
+  CheckTrue(Pos('extended', Row) > 0, 'kitty row table extended');
+
+  { ③ wezterm（经 KittyEnv hint）→ 扩展 }
+  P := TuiTermProbeOf('xterm-256color', 256, '1', '');
+  Caps := TuiTermCapsOf(P);
+  CheckTrue(TuiTermKeyTableOf(Caps, Ex) = ktExtended,
+    'wezterm/kitty-env hint -> extended');
+
+  { ④ legacy base 但扩展探针显式判出 csi-u / modifyOtherKeys → 升级扩展 }
+  P := TuiTermProbeOf('xterm-256color', 256, '', '');
+  Caps := TuiTermCapsOf(P);
+  CheckTrue(TuiTermKeyTableOf(Caps, ExKitty) = ktExtended,
+    'legacy base + kitty hint -> extended');
+  CheckTrue(TuiTermKeyTableOf(Caps, ExMo) = ktExtended,
+    'legacy base + modifyOtherKeys hint -> extended');
+  CheckTrue(Pos('xterm-modifyOtherKeys',
+    TuiTermKeyMatrixRow('xterm-mo', Caps, ExMo)) > 0,
+    'modifyOtherKeys row proto');
+
+  { ⑤ tmux：即便外层 kitty（base kitty）也强制回退——CSI u 不可靠穿透（RK9） }
+  P := TuiTermProbeOf('tmux-256color', 256, '1', '/tmp/tmux-1');
+  Caps := TuiTermCapsOf(P);
+  CheckTrue(Caps.Osc = toLimited, 'tmux caps limited osc');
+  CheckTrue(TuiTermKeyTableOf(Caps, Ex) = ktFallback,
+    'tmux outer kitty -> fallback');
+  CheckTrue(TuiTermKeyTableOf(Caps, ExKitty) = ktFallback,
+    'tmux + kitty hint -> fallback');
+  Row := TuiTermKeyMatrixRow('tmux-256color', Caps, ExKitty);
+  CheckTrue(Pos('fallback', Row) > 0, 'tmux row table fallback');
+
+  { ⑥ 回退键（Alt 组合）任何终端都可达 }
+  CheckTrue(Pos('| yes', Row) > 0, 'tmux row fallback keys reachable');
+end;
+
 { G19 doctor 分级 + JSON 机读面：分级 0/1/2 + 稳定键 + 字段 + 转义同源 }
 procedure TestDoctorSeverityJson;
 var
@@ -614,6 +684,13 @@ begin
     CheckFalse(LTmux, 'tmux absent');
     CheckFalse(LSsh, 'ssh absent again');
     CheckTrue(LIssues = [], '256-color direct -> no issues');
+
+    { T4.8：env hint 的 kitty 只需 Detected（Verified 等异步 CSI ? u），
+      app 画像必须识别，否则扩展键表/doctor JSON 误判 legacy。 }
+    SetEnv('TERM', 'xterm-kitty');
+    SetEnv('KITTY_WINDOW_ID', '1');
+    LIssues := TuiDoctorScanEnv(C, LTmux, LSsh);
+    CheckTrue(C.Keyboard = tkKitty, 'kitty env-hint detected (not gated on Verified)');
   finally
     RestoreEnv('TERM', LHadTerm, LPrevTerm);
     RestoreEnv('TMUX', LHadTmux, LPrevTmux);
@@ -661,6 +738,7 @@ begin
   T.Test('fix commands peers (U6 wiring)', @TestFixCommandsPeers);
   T.Test('fix commands none empty (U6 wiring)', @TestFixCommandsNoneEmpty);
   T.Test('probe-ex-degrade-matrix (G19)', @TestProbeExDegradeMatrix);
+  T.Test('term key table matrix (T4.8)', @TestTermKeyTableMatrix);
   T.Test('doctor-severity-json (G19)', @TestDoctorSeverityJson);
   T.Test('fix-preview-hints (G19)', @TestFixPreviewHints);
   T.Test('doctor all-issues set (P2-163)', @TestDoctorIssuesSet);

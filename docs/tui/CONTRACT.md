@@ -4179,3 +4179,59 @@ CRLF + 回落；1MiB UTF-16/GBK 往返全等 + 耗时）、`test_loop`
 达标（-O2 实测 UTF-16 编码 24ms/解码 19ms、GBK 编码 30ms/解码 5ms）。
 `check-editor-1m` 12/12、test-tui 33 全绿、`check-core` 184 missing 0、
 `check-modules` edges=2964 全登记、静态门全绿。
+
+## 66. T4.8 终端键位兼容矩阵（2026-11-06，R926）
+
+**A. 能力→键位表（纯判据单源）**：`code888.tui.terminal`
+
+| 面 | 契约 |
+|---|---|
+| `TTermKeyTable = (ktFallback, ktExtended)` | 扩展/回退两套键表的唯一选择结果 |
+| `TuiTermKeyTableOf(caps, ext)` | `Osc=toLimited`（tmux）→ **无条件回退**（CSI u 不可靠穿透，RK9）；否则 `TuiTermCapsKeyProto` 判出 `tkpKitty`/`tkpModifyOther` → 扩展，其余回退。K14 保持：base kitty 恒扩展 |
+| `TuiTermKeyMatrixRow(term, caps, ext)` | `term \| key_proto \| table \| ext_keys \| fallback_keys`，纯文本；`terminals.sh` 与 doctor 共用同一判据，脚本不另写一套 |
+
+**B. 两套键表（纯单元 `code888.tui.editor.keytables`）**：`TEditorCommand`
+与 `TEditorKeyTable` 枚举唯一声明下沉 `editor.doc`（最底层，避免
+`document↔command` 循环），`editor.command`/`editor` 门面以类型/const 别名
+导出（T3.5 同形，公共 API 零改）。
+
+| 表 | 可达键 | 说明 |
+|---|---|---|
+| `ektExtended`（kitty CSI-u / modifyOtherKeys） | `Ctrl+Shift+D/K/J/U` 别名 **+** 全部回退键 | core `input` 的 `CSI u` 能携带 `kmShift+kmCtrl` |
+| `ektFallback`（legacy SS3 / tmux 内 xterm-256color、screen-256color） | `Alt+↑/↓`（±Shift）/ `Alt+K/J/U` / `Ctrl+K` / `Ctrl+/`（`Ctrl+_` 同形） | 7 个行命令全套可达；`Ctrl+Shift+字母` 被 `ParseSingleByte` 压成同一控制字节，**物理不可达**，故整体关闭扩展表，绝不假装可用 |
+
+`EditorCommandOfEx(ev, table)` 是主判定；单参 `EditorCommandOf(ev)` 保持
+历史兼容（同时认两种键形，真实 CSI u 事件到得了就命中）。`editor.command`
+只做别名转发（结构门 ≤800 行 / ≤40 方法）。
+
+**C. 启动锁存**：`TuiAppLoop.OnInit` 调 `LatchKeyTable` 一次 ——
+`TuiDoctorScanEnv`（env→caps 单源）→ `TuiTermExtProbeInit`（G19 默认关）
+→ `TuiTermKeyTableOf` → 映射 `ektExtended/ektFallback` →
+`TuiSession.EditorSetKeyTable` → `TEditorPageCtl.SetKeyTable` →
+`TEditorFile.FKeyTable`（门面层字段，不给最底层加常规方法）。`KeyOp`
+逐键只读该布尔枚举（O(1)，零分配），**不进 1MiB typing 热路径**。
+
+**D. 探测 bug 修复**：`code888.tui.terminal.runtime.TuiDoctorScanEnv` 原以
+`KittyKeyboard.Verified` 取 kitty hint，但 core
+`DetectCapabilityProfileFromEnv` 对 env hint 置 `Detected=True /
+Verified=False`（`Verified` 等异步 `CSI ? u` 应答，core
+`TryNegotiateKittyKeyboard` 门控也是 `Requested and Detected`）。改为
+`Detected or Verified`，否则真 kitty 终端在应答到达前永远被判 legacy，
+扩展键表不可达、doctor JSON 误报 `keyboard:legacy`。
+
+**E. 终端矩阵（可选门 `make check-tui-terminals`）**：
+`tests/tui/pty/terminals.sh` 在 tmux 内以 `TERM=xterm-256color` /
+`screen-256color` 各跑一次 shipped `code888 doctor --format json`（真 PTY
+时序 + 终端面证据），产出 `build/logs/tui-terminals.txt`；kitty/wezterm
+按安装情况补证据或标 `[环境限制]`，缺失不判红。两种 TERM 必须
+`legacy→fallback`、扩展键不可达、回退键可达、PTY 跑通。**负控**：
+强制错误表判定 → 脚本红；缺 shipped 二进制 → fail-closed 红。
+
+**F. 验收**：`test_terminal` 25/25（`term key table matrix`：5 类画像 +
+tmux 强制回退 + kitty env-hint `.Detected` 回归）、`test_editor` 95/95
+（`editor key table modes`：两表纯矩阵 + 真 `KeyOp` 选表执行 + 兼容重载）、
+`test_loop` 133/133（`key table latch via loop OnInit`：xterm/screen+tmux
+→回退、kitty 直连→扩展、kitty 内 tmux→回退，env 全保存/还原）、
+`test-tui` 33 全绿、`check-tui-terminals` PASS、`check-editor-1m` 12/12
+（type 395/490µs，证明锁存是启动一次、逐键只读，不扰 typing）、
+`check-core` 184 missing 0、`check-modules` edges=2968 全登记、静态门全绿。

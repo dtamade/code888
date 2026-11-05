@@ -334,6 +334,9 @@ type
     function HasSelection: Boolean;
     function HighlightActive: Boolean;
     function Ed: TEditorFile;
+    { T4.8：终端能力键位表（loop.OnInit 启动注入一次；转发到 FEd） }
+    procedure SetKeyTable(ATable: TEditorKeyTable);
+    function KeyTable: TEditorKeyTable;
     { E3-T7 外部变更提示（loop 指纹泵命中时置位）：页头尾注 `外部已变更
       F5 重载`；成功开面/保存完成即清（本页只持状态，检测在 loop）。 }
     procedure NoteExternalChange(AChanged: Boolean);
@@ -735,6 +738,16 @@ end;
 function TEditorPageCtl.Ed: TEditorFile;
 begin
   Result := FEd;
+end;
+
+procedure TEditorPageCtl.SetKeyTable(ATable: TEditorKeyTable);
+begin
+  FEd.SetKeyTable(ATable);
+end;
+
+function TEditorPageCtl.KeyTable: TEditorKeyTable;
+begin
+  Result := FEd.KeyTable;
 end;
 
 procedure TEditorPageCtl.NoteExternalChange(AChanged: Boolean);

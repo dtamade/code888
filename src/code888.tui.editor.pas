@@ -38,6 +38,10 @@ const
   { 只读文案（单源 = editor.document）。 }
   EditorReadOnlyHeaderNote = code888.tui.editor.document.EditorReadOnlyHeaderNote;
   EditorReadOnlyEditNote = code888.tui.editor.document.EditorReadOnlyEditNote;
+  { T4.8：键位表枚举字面量（唯一声明 editor.doc，门面 const 转发），
+    使 `uses code888.tui.editor` 的门测/调用方可写 ektFallback/ektExtended。 }
+  ektFallback = code888.tui.editor.doc.ektFallback;
+  ektExtended = code888.tui.editor.doc.ektExtended;
 
   { 续行标记（单源 = editor.wrap）。 }
   EditorWrapMarker = code888.tui.editor.wrap.EditorWrapMarker;
@@ -58,16 +62,16 @@ const
   ekoNeedExternal = code888.tui.editor.command.ekoNeedExternal;
   ekoClose = code888.tui.editor.command.ekoClose;
 
-  { 行命令取值（单源 = editor.command）。 }
-  edcNone = code888.tui.editor.command.edcNone;
-  edcDuplicateLine = code888.tui.editor.command.edcDuplicateLine;
-  edcMoveLineUp = code888.tui.editor.command.edcMoveLineUp;
-  edcMoveLineDown = code888.tui.editor.command.edcMoveLineDown;
-  edcDeleteLine = code888.tui.editor.command.edcDeleteLine;
-  edcDeleteToLineEnd = code888.tui.editor.command.edcDeleteToLineEnd;
-  edcJoinLine = code888.tui.editor.command.edcJoinLine;
-  edcToggleCase = code888.tui.editor.command.edcToggleCase;
-  edcToggleComment = code888.tui.editor.command.edcToggleComment;
+  { 行命令取值（T4.8：枚举唯一声明下沉 editor.doc，故从该单元转发）。 }
+  edcNone = code888.tui.editor.doc.edcNone;
+  edcDuplicateLine = code888.tui.editor.doc.edcDuplicateLine;
+  edcMoveLineUp = code888.tui.editor.doc.edcMoveLineUp;
+  edcMoveLineDown = code888.tui.editor.doc.edcMoveLineDown;
+  edcDeleteLine = code888.tui.editor.doc.edcDeleteLine;
+  edcDeleteToLineEnd = code888.tui.editor.doc.edcDeleteToLineEnd;
+  edcJoinLine = code888.tui.editor.doc.edcJoinLine;
+  edcToggleCase = code888.tui.editor.doc.edcToggleCase;
+  edcToggleComment = code888.tui.editor.doc.edcToggleComment;
 
   { 自动配对取值（单源 = editor.pair）。 }
   epkNone = code888.tui.editor.pair.epkNone;
@@ -85,17 +89,30 @@ type
   TEditorPairKind = code888.tui.editor.pair.TEditorPairKind;
   TEditorPairPlan = code888.tui.editor.pair.TEditorPairPlan;
   PHighlightQueue = code888.tui.editor.document.PHighlightQueue;
+  { T4.8：键位表类型唯一声明在 editor.doc，门面别名导出（session/loop
+    经既有 `uses code888.tui.editor` 即可见，不新增依赖边）。 }
+  TEditorKeyTable = code888.tui.editor.doc.TEditorKeyTable;
 
   { 打开的文件（继承链门面；公共 API 与 T3.1 前逐字一致）。 }
   TEditorFile = class(TEditorDecorBase)
+  private
+    FKeyTable: TEditorKeyTable;          { T4.8：终端能力锁存（缺省回退） }
   public
+    constructor Create; override;
     function KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
     { E4：高亮行帽下调值（启动期写一次；负值按 0 收口）。 }
     procedure SetHighlightMaxLines(AValue: Integer);
+    { T4.8：终端能力键位表（loop.OnInit 启动注入一次；字段在门面层，
+      避免给最底层 TEditorFileBase 加常规方法触碰结构门上限） }
+    procedure SetKeyTable(ATable: TEditorKeyTable);
+    function KeyTable: TEditorKeyTable;
   end;
 
 { 行命令键表（单源 = editor.command）。 }
 function EditorCommandOf(const AEv: TKeyEvent): TEditorCommand;
+{ T4.8 按终端键位表选表（ektFallback / ektExtended）。 }
+function EditorCommandOfEx(const AEv: TKeyEvent;
+  ATable: TEditorKeyTable): TEditorCommand;
 function EditorToggleCaseText(const AText: string): string;
 function EditorOpenVerdictOf(AStatus: TuiFileReadStatus; AByteLen, ACap: Int64;
   AHasNul, AValidUtf8: Boolean): TEditorOpenVerdict;
@@ -122,6 +139,12 @@ const
 function CtrlLetterIs(ACh: LongWord; ALower: Char): Boolean;
 begin
   Result := (ACh = Ord(ALower)) or (ACh = Ord(ALower) - 32);
+end;
+
+constructor TEditorFile.Create;
+begin
+  inherited Create;
+  FKeyTable := ektFallback;            { 安全缺省：legacy/tmux 全套回退键可达 }
 end;
 
 function TEditorFile.KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
@@ -240,7 +263,7 @@ begin
     Exit(ekoConsumed);
   end;
   { E3-T5 行命令组先于通用键路：命中即单撤销步完成并吞键。 }
-  case EditorCommandOf(AEv) of
+  case EditorCommandOfEx(AEv, FKeyTable) of
     edcDuplicateLine:
       begin
         DuplicateLine;
@@ -371,9 +394,25 @@ begin
   FHighlightMaxLines := AValue;
 end;
 
+procedure TEditorFile.SetKeyTable(ATable: TEditorKeyTable);
+begin
+  FKeyTable := ATable;
+end;
+
+function TEditorFile.KeyTable: TEditorKeyTable;
+begin
+  Result := FKeyTable;
+end;
+
 function EditorCommandOf(const AEv: TKeyEvent): TEditorCommand;
 begin
   Result := code888.tui.editor.command.EditorCommandOf(AEv);
+end;
+
+function EditorCommandOfEx(const AEv: TKeyEvent;
+  ATable: TEditorKeyTable): TEditorCommand;
+begin
+  Result := code888.tui.editor.command.EditorCommandOfEx(AEv, ATable);
 end;
 
 function EditorToggleCaseText(const AText: string): string;

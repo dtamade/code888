@@ -50,7 +50,12 @@ begin
     LCount := 16777216
   else
     LCount := 0;
-  if LProfile.KittyKeyboard.Verified then
+  { T4.8：core DetectCapabilityProfileFromEnv 对 env hint 置
+    Detected=True / Verified=False（Verified 等异步 CSI ? u 查询应答），
+    TryNegotiateKittyKeyboard 的门控也是 Requested and Detected。故 app
+    侧画像必须跟 Detected，不能等 Verified——否则真 kitty 终端在应答到达前
+    永远被判 legacy，扩展键表不可达、doctor JSON 也误报 keyboard:legacy。 }
+  if LProfile.KittyKeyboard.Detected or LProfile.KittyKeyboard.Verified then
     LKitty := '1'
   else
     LKitty := '';

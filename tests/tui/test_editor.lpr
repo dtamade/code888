@@ -5069,6 +5069,107 @@ begin
   end;
 end;
 
+{ T4.8 扩展/回退两套键表：纯判据矩阵 + 真 KeyOp 选表执行。
+  - 回退表（legacy/tmux）：Ctrl+Shift 别名不可达，7 个行命令全套经
+    Alt 组合命中；
+  - 扩展表（kitty CSI-u）：扩展别名与回退键同时有效；
+  - TEditorFile.SetKeyTable 启动锁存后逐键只读，不进 typing 热路径。 }
+procedure TestEditorKeyTableModes;
+var
+  LEd: TEditorFile;
+  R: TEditorCommand;
+  K: TKeyEvent;
+
+  function CmdOf(ATable: TEditorKeyTable; AEv: TKeyEvent): TEditorCommand;
+  begin
+    Result := EditorCommandOfEx(AEv, ATable);
+  end;
+
+begin
+  { ① 回退表：扩展别名全部不命中（硬钉「不可达」而非假能力） }
+  K := KeyCharEvent(Ord('d'), [kmCtrl, kmShift]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcNone,
+    'fallback: ctrl+shift+d unreachable');
+  K := KeyCharEvent(Ord('k'), [kmCtrl, kmShift]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcNone,
+    'fallback: ctrl+shift+k unreachable');
+  K := KeyCharEvent(Ord('j'), [kmCtrl, kmShift]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcNone,
+    'fallback: ctrl+shift+j unreachable');
+  K := KeyCharEvent(Ord('u'), [kmCtrl, kmShift]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcNone,
+    'fallback: ctrl+shift+u unreachable');
+
+  { ② 回退表：7 个行命令经 Alt/唯一 Ctrl 全套可达（矩阵核心验收） }
+  K := KeyCodeEvent(kcUp, [kmAlt]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcMoveLineUp, 'fallback: alt+up move');
+  K := KeyCodeEvent(kcDown, [kmAlt]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcMoveLineDown, 'fallback: alt+down move');
+  K := KeyCodeEvent(kcUp, [kmAlt, kmShift]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcDuplicateLine,
+    'fallback: alt+shift+up duplicate');
+  K := KeyCharEvent(Ord('K'), [kmAlt]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcDeleteLine, 'fallback: alt+k delete');
+  K := KeyCharEvent(Ord('k'), [kmCtrl]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcDeleteToLineEnd,
+    'fallback: ctrl+k delete to eol');
+  K := KeyCharEvent(Ord('j'), [kmAlt]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcJoinLine, 'fallback: alt+j join');
+  K := KeyCharEvent(Ord('u'), [kmAlt]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcToggleCase, 'fallback: alt+u toggle');
+  K := KeyCharEvent(Ord('_'), [kmCtrl]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcToggleComment,
+    'fallback: ctrl+/ toggle comment');
+
+  { ③ 扩展表：别名 + 回退键同时有效 }
+  K := KeyCharEvent(Ord('d'), [kmCtrl, kmShift]).Key;
+  CheckTrue(CmdOf(ektExtended, K) = edcDuplicateLine,
+    'extended: ctrl+shift+d duplicate');
+  K := KeyCharEvent(Ord('k'), [kmCtrl, kmShift]).Key;
+  CheckTrue(CmdOf(ektExtended, K) = edcDeleteLine,
+    'extended: ctrl+shift+k delete');
+  K := KeyCharEvent(Ord('j'), [kmCtrl, kmShift]).Key;
+  CheckTrue(CmdOf(ektExtended, K) = edcJoinLine,
+    'extended: ctrl+shift+j join');
+  K := KeyCharEvent(Ord('u'), [kmCtrl, kmShift]).Key;
+  CheckTrue(CmdOf(ektExtended, K) = edcToggleCase,
+    'extended: ctrl+shift+u toggle');
+  K := KeyCodeEvent(kcUp, [kmAlt]).Key;
+  CheckTrue(CmdOf(ektExtended, K) = edcMoveLineUp,
+    'extended: alt+up still works');
+  K := KeyCharEvent(Ord('k'), [kmCtrl]).Key;
+  CheckTrue(CmdOf(ektExtended, K) = edcDeleteToLineEnd,
+    'extended: ctrl+k still works');
+
+  { ④ 单参兼容重载：仍同时认两种键形（既有门测/门面零改） }
+  CheckTrue(EditorCommandOf(KeyCharEvent(Ord('d'), [kmCtrl, kmShift]).Key) =
+    edcDuplicateLine, 'compat overload keeps extended aliases');
+
+  { ⑤ 真 KeyOp：SetKeyTable 锁存后按表执行。回退表下唯一可达的扩展别名
+     判据由上面纯矩阵钉住（legacy 终端根本送不出 kmShift 事件）；这里验
+     物理可达的 Alt 回退键执行 + 切到扩展表后 Ctrl+Shift+D 命中。 }
+  LEd := TEditorFile.Create;
+  try
+    LEd.Open('kt.txt', 'aaa'#10'bbb'#10'ccc', lgPascal);
+    LEd.SetKeyTable(ektFallback);
+    LEd.Editor.MoveTo(5);
+    CheckTrue(LEd.KeyOp(KeyCodeEvent(kcUp, [kmAlt]).Key) = ekoConsumed,
+      'fallback: alt+up consumed');
+    CheckTrue(LEd.EditorContent = 'bbb'#10'aaa'#10'ccc',
+      'fallback: alt+up executed (reachable key)');
+    LEd.Editor.MoveTo(5);
+    { 切到扩展表：Ctrl+Shift+D 命中 DuplicateLine（复制当前行）。 }
+    LEd.SetKeyTable(ektExtended);
+    CheckTrue(LEd.KeyOp(KeyCharEvent(Ord('d'), [kmCtrl, kmShift]).Key) =
+      ekoConsumed, 'extended: ctrl+shift+d consumed');
+    CheckTrue(LEd.EditorContent =
+      'bbb'#10'aaa'#10'aaa'#10'ccc',
+      'extended: ctrl+shift+d duplicated current line');
+  finally
+    LEd.Free;
+  end;
+end;
+
 { ── E3-T5 鼠标寻址纯面：tab/宽字素列换算、点落 caret、拖拽选区、
    滚轮页滚 + 页顶驻留 ── }
 procedure TestFilestateMouse;
@@ -6875,6 +6976,7 @@ begin
   T.Test('editor page find render (E3-T2)', @TestEditorPageFindRender);
   T.Test('editor line commands (E3-T5)', @TestFilestateLineCommands);
   T.Test('editor command key table (E3-T5)', @TestEditorCommandKeys);
+  T.Test('editor key table modes (T4.8)', @TestEditorKeyTableModes);
   T.Test('editor mouse addressing (E3-T5)', @TestFilestateMouse);
   T.Test('editor page mouse (E3-T5)', @TestEditorPageMouse);
   T.Test('editor page clipboard (E3-T5)', @TestEditorPageClipboard);

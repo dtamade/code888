@@ -3030,6 +3030,69 @@ end;
 
 { P2-163：/doctor 效果面——探测开面板（零写）、Esc 取消零副作用、
   y/Enter 写入持久配置、重复 apply 幂等同码。 }
+{ T4.8：OnInit 启动锁存 env→caps→键位表（真 loop 缝，非纯函数重复）。
+  legacy/tmux → 回退表；kitty 直连（无 tmux）→ 扩展表。env 全程保存/还原，
+  不污染其他腿。 }
+procedure TestKeyTableLatchViaLoop;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Lp: TLoopEventCracker;
+  LHadTerm, LHadTmux, LHadTermProg, LHadKitty: Boolean;
+  LPrevTerm, LPrevTmux, LPrevTermProg, LPrevKitty: string;
+begin
+  LHadTerm := HasEnv('TERM');
+  LPrevTerm := GetEnv('TERM');
+  LHadTmux := HasEnv('TMUX');
+  LPrevTmux := GetEnv('TMUX');
+  LHadTermProg := HasEnv('TERM_PROGRAM');
+  LPrevTermProg := GetEnv('TERM_PROGRAM');
+  LHadKitty := HasEnv('KITTY_WINDOW_ID');
+  LPrevKitty := GetEnv('KITTY_WINDOW_ID');
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, nil, nil, nil, Th);
+  try
+    { ① xterm + tmux：legacy SS3 → 回退表 }
+    SetEnv('TERM', 'xterm-256color');
+    SetEnv('TMUX', '/tmp/tmux-1');
+    UnsetEnv('TERM_PROGRAM');
+    UnsetEnv('KITTY_WINDOW_ID');
+    Lp.FireInit;
+    CheckTrue(Sess.EditorKeyTable = ektFallback,
+      'xterm+tmux latches fallback');
+
+    { ② screen-256color + tmux：同回退 }
+    SetEnv('TERM', 'screen-256color');
+    Lp.FireInit;
+    CheckTrue(Sess.EditorKeyTable = ektFallback,
+      'screen+tmux latches fallback');
+
+    { ③ kitty 直连（无 tmux）：扩展表 }
+    SetEnv('TERM', 'xterm-kitty');
+    UnsetEnv('TMUX');
+    SetEnv('TERM_PROGRAM', 'kitty');
+    Lp.FireInit;
+    CheckTrue(Sess.EditorKeyTable = ektExtended,
+      'kitty direct latches extended');
+
+    { ④ 外层 kitty 但 tmux 内：RK9 强制回退（CSI u 不可靠穿透） }
+    SetEnv('TMUX', '/tmp/tmux-1');
+    Lp.FireInit;
+    CheckTrue(Sess.EditorKeyTable = ektFallback,
+      'kitty inside tmux still fallback');
+  finally
+    if LHadTerm then SetEnv('TERM', LPrevTerm) else UnsetEnv('TERM');
+    if LHadTmux then SetEnv('TMUX', LPrevTmux) else UnsetEnv('TMUX');
+    if LHadTermProg then SetEnv('TERM_PROGRAM', LPrevTermProg)
+      else UnsetEnv('TERM_PROGRAM');
+    if LHadKitty then SetEnv('KITTY_WINDOW_ID', LPrevKitty)
+      else UnsetEnv('KITTY_WINDOW_ID');
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestDoctorEffectsViaLoop;
 var
   Sess: TuiSession;
@@ -6495,6 +6558,7 @@ begin
   T.Test('fade frame gate (P2-169)', @TestFadeFrameGate);
   T.Test('theme effects via loop (W1)', @TestThemeEffectsViaLoop);
   T.Test('doctor effects via loop (P2-163)', @TestDoctorEffectsViaLoop);
+  T.Test('key table latch via loop OnInit (T4.8)', @TestKeyTableLatchViaLoop);
   T.Test('theme commit fail-soft (W1)', @TestThemeCommitFailSoft);
   T.Test('roster fail-soft via loop (W2)', @TestRosterUnavailableViaLoop);
   T.Test('loop services link overlay (t13a 刀21/46+t04)', @TestLoopServicesLinkOverlay);

@@ -32,6 +32,13 @@ type
   TEditorOpenVerdict = (eovOk, eovOverCap, eovReadOnlyOverCap, eovBinary,
     eovBadEncoding, eovIoError);
 
+  { T4.8：行命令枚举唯一声明下沉本单元（最底层纯层），使
+    `code888.tui.editor.keytables` 可独立判定键表而不反向依赖
+    `editor.command`。`editor.command` 以类型别名导出，公共 API 零改。 }
+  TEditorCommand = (edcNone, edcDuplicateLine, edcMoveLineUp, edcMoveLineDown,
+    edcDeleteLine, edcDeleteToLineEnd, edcJoinLine, edcToggleCase,
+    edcToggleComment);
+
   { 脏态（保存中收到新编辑时 PendingEdit 置位，存完落 dirty 而非 clean） }
   TFileDirtyFlag = (fdsClean, fdsDirty, fdsSaving, fdsSaveFailed);
 
@@ -61,6 +68,12 @@ type
     Encoding: TFileEncoding;
   end;
 
+  { T4.8 终端键位表选择（最底层纯枚举，避免 document↔command 循环依赖）：
+    ektFallback = legacy SS3 / tmux（扩展 Ctrl+Shift 别名不可达，全套 Alt
+    回退键）；ektExtended = kitty CSI-u / xterm modifyOtherKeys（扩展别名 +
+    回退键同时有效）。`tui.terminal.TTermKeyTable` 在 loop 装配点映射到此。 }
+  TEditorKeyTable = (ektFallback, ektExtended);
+
 const
   { T4.7：类型别名不转发枚举字面量，故按 T3.5 同形把 5 个编码值以 const
     别名导出，使只 `uses editor.doc` 的下游（document/session.editor/门测）
@@ -71,6 +84,9 @@ const
   feUtf16BE = code888.tui.editor.encoding.feUtf16BE;
   feGbk = code888.tui.editor.encoding.feGbk;
   feLatin1 = code888.tui.editor.encoding.feLatin1;
+  { T4.8：TEditorKeyTable / TEditorCommand 是本单元声明的枚举，其字面量
+    ekt*/edc* 在本单元及所有 `uses editor.doc` 的下游直接可见（枚举值随
+    单元导出），无需再以 const 转发；重复声明反而触发 Duplicate identifier。 }
 
 { 打开门（按序判定）：
   ① AByteLen > CODE888_TUI_FILE_READONLY_MAX_BYTES → OverCap（连只读也不开）；

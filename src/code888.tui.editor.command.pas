@@ -20,6 +20,7 @@ uses
   code888.tui.syntax,
   code888.tui.selection,
   code888.tui.editor.doc,
+  code888.tui.editor.keytables,
   code888.tui.editor.document,
   code888.tui.editor.view,
   nextpas.core.text.utf8,
@@ -32,10 +33,13 @@ type
   TEditorKeyOp = (ekoPass, ekoConsumed, ekoNeedOpen, ekoNeedSave,
     ekoNeedExternal, ekoClose);
 
-  { E3-T5 行级命令（`EditorCommandOf` 的产出口）。 }
-  TEditorCommand = (edcNone, edcDuplicateLine, edcMoveLineUp, edcMoveLineDown,
-    edcDeleteLine, edcDeleteToLineEnd, edcJoinLine, edcToggleCase,
-    edcToggleComment);
+  { E3-T5 行级命令：唯一声明在 `editor.doc`（T4.8 下沉以支持 keytables
+    纯单元独立判定），本单元类型别名导出，公共 API 零改。 }
+  TEditorCommand = code888.tui.editor.doc.TEditorCommand;
+
+  { T4.8：键位表类型唯一声明在 `editor.doc`（最底层，避免循环）；本单元
+    别名导出，保持 `EditorCommandOfEx` 的公共签名。 }
+  TEditorKeyTable = code888.tui.editor.doc.TEditorKeyTable;
 
   TEditorCommandBase = class(TEditorViewBase)
   protected
@@ -61,17 +65,18 @@ type
     function ToggleComment: Boolean;
   end;
 
+{ T4.8：键表判定单源在 `code888.tui.editor.keytables`（纯单元，独立门测）。
+  本单元只做别名转发，保持既有公共 API 与门面调用零改。 }
+function EditorCommandOfEx(const AEv: TKeyEvent;
+  ATable: TEditorKeyTable): TEditorCommand;
 function EditorCommandOf(const AEv: TKeyEvent): TEditorCommand;
 function EditorToggleCaseText(const AText: string): string;
 function IndentKindOfLang(ALang: TLangId): TEditorIndentKind;
 
 implementation
 
-{ Ctrl+字母比对（大小写等价：'a' 与 'A' 同判；非字母不命中）。 }
-function CtrlLetterIs(ACh: LongWord; ALower: Char): Boolean;
-begin
-  Result := (ACh = Ord(ALower)) or (ACh = Ord(ALower) - 32);
-end;
+{ T4.8：Ctrl+字母比对已下沉 `code888.tui.editor.keytables.CtrlLetterIs`
+  单源（本单元不再使用，删除重复实现）。 }
 
 procedure TEditorCommandBase.DelegateEdit(const AEv: TKeyEvent);
 begin
@@ -639,66 +644,16 @@ end;
 
 
 
-function EditorCommandOf(const AEv: TKeyEvent): TEditorCommand;
-var
-  LCtrl, LAlt, LShift: Boolean;
+{ T4.8：全部委托 keytables 纯单元（避免本单元超 800 行结构门）。 }
+function EditorCommandOfEx(const AEv: TKeyEvent;
+  ATable: TEditorKeyTable): TEditorCommand;
 begin
-  Result := edcNone;
-  LCtrl := kmCtrl in AEv.Modifiers;
-  LAlt := kmAlt in AEv.Modifiers;
-  LShift := kmShift in AEv.Modifiers;
-  case AEv.Code of
-    kcUp:
-      if LAlt and (not LCtrl) then
-      begin
-        if LShift then
-          Result := edcDuplicateLine
-        else
-          Result := edcMoveLineUp;
-      end;
-    kcDown:
-      if LAlt and (not LCtrl) then
-      begin
-        if LShift then
-          Result := edcDuplicateLine
-        else
-          Result := edcMoveLineDown;
-      end;
-    kcChar:
-      if LCtrl and LShift and (not LAlt) then
-      begin
-        { kitty 别名（legacy 终端把 Ctrl+Shift+字母压成 Ctrl+字母，到不了这里） }
-        if CtrlLetterIs(AEv.Ch, 'd') then
-          Result := edcDuplicateLine
-        else if CtrlLetterIs(AEv.Ch, 'k') then
-          Result := edcDeleteLine
-        else if CtrlLetterIs(AEv.Ch, 'j') then
-          Result := edcJoinLine
-        else if CtrlLetterIs(AEv.Ch, 'u') then
-          Result := edcToggleCase;
-      end
-      else if LCtrl and (not LAlt) and (not LShift) then
-      begin
-        { 唯一 Ctrl 字母：core 未认领 K（未认领 Ctrl+字母在 core 只会因 <32 被拒） }
-        if CtrlLetterIs(AEv.Ch, 'k') then
-          Result := edcDeleteToLineEnd
-        { T4.4 注释切换：Ctrl+/ 在多数终端发 0x1F → core 归一为 Ctrl+'_'；
-          kitty 等能区分时发 Ctrl+'/'，两形同判。 }
-        else if (AEv.Ch = Ord('/')) or (AEv.Ch = Ord('_')) then
-          Result := edcToggleComment;
-      end
-      else if LAlt and (not LCtrl) then
-      begin
-        if CtrlLetterIs(AEv.Ch, 'k') then
-          Result := edcDeleteLine
-        else if CtrlLetterIs(AEv.Ch, 'j') then
-          Result := edcJoinLine
-        else if CtrlLetterIs(AEv.Ch, 'u') then
-          Result := edcToggleCase;
-      end;
-  else
-    begin end;
-  end;
+  Result := code888.tui.editor.keytables.EditorCommandOfEx(AEv, ATable);
+end;
+
+function EditorCommandOf(const AEv: TKeyEvent): TEditorCommand;
+begin
+  Result := code888.tui.editor.keytables.EditorCommandOf(AEv);
 end;
 
 function EditorToggleCaseText(const AText: string): string;

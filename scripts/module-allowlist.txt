@@ -1735,6 +1735,7 @@ code888.tui.editor	nextpas.core.tui.event	baseline	-
 code888.tui.editor	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.command	code888.tui.editor.doc	baseline	-
 code888.tui.editor.command	code888.tui.editor.document	baseline	-
+code888.tui.editor.command	code888.tui.editor.keytables	baseline	-
 code888.tui.editor.command	code888.tui.editor.view	baseline	-
 code888.tui.editor.command	code888.tui.port	baseline	-
 code888.tui.editor.command	code888.tui.selection	baseline	-
@@ -1781,6 +1782,8 @@ code888.tui.editor.highlight	code888.tui.syntax	baseline	-
 code888.tui.editor.highlight	code888.version	baseline	-
 code888.tui.editor.highlight	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.highlight	nextpas.core.tui.widget.syntax	baseline	-
+code888.tui.editor.keytables	code888.tui.editor.doc	baseline	-
+code888.tui.editor.keytables	nextpas.core.tui.event	baseline	-
 code888.tui.editor.mouse	code888.tui.editor.command	baseline	-
 code888.tui.editor.mouse	code888.tui.editor.view	baseline	-
 code888.tui.editor.mouse	code888.tui.port	baseline	-
@@ -1904,6 +1907,7 @@ code888.tui.loop	code888.session	baseline	-
 code888.tui.loop	code888.tui.app	baseline	-
 code888.tui.loop	code888.tui.app.status	baseline	-
 code888.tui.loop	code888.tui.editor	baseline	-
+code888.tui.loop	code888.tui.editor.doc	baseline	-
 code888.tui.loop	code888.tui.editor.highlight	baseline	-
 code888.tui.loop	code888.tui.loop.services	baseline	-
 code888.tui.loop	code888.tui.port	baseline	-

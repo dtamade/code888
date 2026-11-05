@@ -86,6 +86,16 @@ type
     Osc: string;
   end;
 
+  { T4.8 键位表选择（能力 → 扩展/回退两套表的唯一判据）：
+    - ktExtended：kitty CSI-u 或 xterm modifyOtherKeys 可区分 Shift/Ctrl 组合，
+      `Ctrl+Shift+D/K/J/U` 别名可达，走扩展表；
+    - ktFallback：legacy SS3（含 tmux 下 xterm-256color/screen-256color），
+      `Ctrl+Shift+字母` 被压成同一控制字节（core input ParseSingleByte 无
+      Shift 区分），扩展键**不可达**，必须全套走 Alt 回退表。
+    纯值、无 IO；调用方（`TuiAppLoop.OnInit`）启动锁存一次，逐键只读布尔，
+    不进 typing 热路径。 }
+  TTermKeyTable = (ktFallback, ktExtended);
+
 function TuiTermProbeOf(const ATermEnv: string; AColorCount: Integer;
   const AKittyEnv, ATmuxEnv: string): TTermProbe;
 function TuiTermColorLevel(const AProbe: TTermProbe): TTermColorLevel;
@@ -98,6 +108,17 @@ function TuiTermCapsKeyProto(const ABase: TTermCaps;
   const AExt: TTermExtProbe): TTermKeyProto;
 function TuiTermDegradeOf(const ACaps: TTermCaps;
   const AExt: TTermExtProbe): TTermDegrade;
+{ T4.8：能力画像 + 扩展探针 → 键位表。K14 保持：base kitty 恒扩展；
+  legacy base 仅在扩展探针显式启用且判出 kitty/modifyOther 时升级为扩展，
+  否则回退。tmux（Osc=toLimited）强制回退——tmux 会吞/重写 CSI u，
+  外层 kitty 的扩展键也无法可靠穿透到 pane（RK9 兜底，宁可全走回退也不
+  让扩展键「看似可用实则不可达」）。 }
+function TuiTermKeyTableOf(const ACaps: TTermCaps;
+  const AExt: TTermExtProbe): TTermKeyTable;
+{ T4.8 兼容矩阵行（纯文本；terminals.sh 的 terminals.txt 与 doctor 共用同一
+  判据，避免脚本另写一套）：`TERM | key_proto | table | ext_keys | fallback_keys`。 }
+function TuiTermKeyMatrixRow(const ATerm: string; const ACaps: TTermCaps;
+  const AExt: TTermExtProbe): string;
 
 type
   { U6 终端 doctor 诊断面（T7 探测矩阵的报告层；对照 grok diagnostics
@@ -342,6 +363,52 @@ begin
     Result.Osc := 'full OSC52/11'
   else
     Result.Osc := 'limited (tmux DCS passthrough required)';
+end;
+
+{ ── T4.8 能力 → 键位表（纯面；判据单源，terminals.sh 与 loop 共用） ── }
+
+function TuiTermKeyTableOf(const ACaps: TTermCaps;
+  const AExt: TTermExtProbe): TTermKeyTable;
+var
+  K: TTermKeyProto;
+begin
+  { tmux 下扩展 CSI u 不可靠穿透（RK9）：无条件全走回退表。 }
+  if ACaps.Osc = toLimited then
+    Exit(ktFallback);
+  K := TuiTermCapsKeyProto(ACaps, AExt);
+  if (K = tkpKitty) or (K = tkpModifyOther) then
+    Result := ktExtended
+  else
+    Result := ktFallback;
+end;
+
+function TuiTermKeyMatrixRow(const ATerm: string; const ACaps: TTermCaps;
+  const AExt: TTermExtProbe): string;
+var
+  K: TTermKeyProto;
+  LTable: TTermKeyTable;
+  LProto, LTableStr, LExt, LFb: string;
+begin
+  K := TuiTermCapsKeyProto(ACaps, AExt);
+  case K of
+    tkpKitty: LProto := 'kitty-csi-u';
+    tkpModifyOther: LProto := 'xterm-modifyOtherKeys';
+    else LProto := 'legacy-SS3';
+  end;
+  LTable := TuiTermKeyTableOf(ACaps, AExt);
+  if LTable = ktExtended then
+  begin
+    LTableStr := 'extended';
+    LExt := 'yes';
+  end
+  else
+  begin
+    LTableStr := 'fallback';
+    LExt := 'no';
+  end;
+  LFb := 'yes';                          { 回退键（Alt 组合）任何终端都可达 }
+  Result := ATerm + ' | ' + LProto + ' | ' + LTableStr + ' | ' +
+    LExt + ' | ' + LFb;
 end;
 
 { ── U6 doctor/恢复（纯面；fix 执行面本刀零实现） ── }

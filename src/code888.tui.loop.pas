@@ -134,6 +134,8 @@ type
       的节拍」），全闲且无踢窗时不写（OnTick 的 -1 回落仍是权威）。 }
     procedure SyncTickCadence;
     function EffectToPort(const E: TTuiEffect): Boolean;
+    { T4.8：启动锁存终端键位表（env→caps→表， OnInit 调一次） }
+    procedure LatchKeyTable;
     { T-14：装载泵（每拍先于快照泵）——取完成回执并回显失败；就绪即求
       重渲（真快照由同拍 PumpSnapshot 消费）。True = 本拍有装载状态变化。 }
     function PumpLoad: Boolean;
@@ -300,7 +302,8 @@ uses
   nextpas.core.os.env,
   code888.tui.terminal,
   code888.tui.terminal.runtime,
-  code888.tui.terminal.fix;
+  code888.tui.terminal.fix,
+  code888.tui.editor.doc;   { T4.8：键位表枚举（loop.OnInit 装配映射） }
 
 { P3-bptui 判据实现（值与 protocol.types.kBreakpointHitPrefix 同源；
   全限定调用保单源，见 CONTRACT §42；parity 由 test_loop 钉同值）。
@@ -732,6 +735,12 @@ begin
   { U3 启动窗锚点：首帧前记 ElapsedMs，evPaste 噪声剥离以此算窗。 }
   FStartupMs := ElapsedMs;
   FStartupKeyDone := False;
+  { T4.8：终端能力 → 键位表，启动锁存一次（env→caps 单源在
+    terminal.runtime；判据单源在 tui.terminal.TuiTermKeyTableOf）。
+    扩展探针默认关（G19 纪律：无 DA2/XTVERSION 查询应答时按 env hint），
+    tmux 下强制回退，故 xterm/screen/tmux 场景全走 Alt 回退键。
+    逐键只读 FEd 上的布尔枚举，不进 typing 热路径、不每拍重算。 }
+  LatchKeyTable;
   if FWork <> nil then
   begin
     LHome := FWork.SessionHome;
@@ -1107,6 +1116,27 @@ begin
   Result := TuiDoctorScanEnv(LCaps, LTmux, LSsh);
   APath := TuiDoctorResolveConfigPath(nextpas.core.os.env.GetEnv('HOME'),
     nextpas.core.os.env.GetEnv('XDG_CONFIG_HOME'));
+end;
+
+procedure TuiAppLoop.LatchKeyTable;
+var
+  LCaps: TTermCaps;
+  LTmux, LSsh: Boolean;
+  LExt: TTermExtProbe;
+  LTable: TTermKeyTable;
+  LEditorTable: TEditorKeyTable;
+begin
+  TuiDoctorScanEnv(LCaps, LTmux, LSsh);
+  { G19：无完整 DA2/XTVERSION 状态机时扩展探针保持默认关；caps 由 env
+    hint 决定（与 core TryNegotiateKittyKeyboard 的 Detected 门控同源）。 }
+  LExt := TuiTermExtProbeInit;
+  LTable := TuiTermKeyTableOf(LCaps, LExt);
+  if LTable = ktExtended then
+    LEditorTable := code888.tui.editor.doc.ektExtended
+  else
+    LEditorTable := code888.tui.editor.doc.ektFallback;
+  if FSession <> nil then
+    FSession.EditorSetKeyTable(LEditorTable);
 end;
 
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
