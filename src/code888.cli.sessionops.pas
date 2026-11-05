@@ -1399,6 +1399,7 @@ begin
     B.Key('deltas'); B.Int(ARecs[I].DeltaCount);
     B.Key('bytes'); B.Int(ARecs[I].Bytes);
     B.Key('truncated'); B.Bool(ARecs[I].Truncated);
+    B.Key('corrupt'); B.Bool(ARecs[I].Corrupt);
     if ARecs[I].Reason <> '' then
     begin
       B.Key('reason'); B.Str(ARecs[I].Reason);
@@ -1443,6 +1444,7 @@ begin
     B.BeginObject;
     B.Key('turn'); B.Str(ARecs[I].Assistant);
     B.Key('ok'); B.Bool(Pos('ok turn=', ADetails[I]) = 1);
+    B.Key('corrupt'); B.Bool(ARecs[I].Corrupt);
     B.Key('detail'); B.Str(ADetails[I]);
     B.EndObject;
   end;
@@ -1534,6 +1536,7 @@ begin
           Write('seq=', Recs[I].Seq, ' turn=', Recs[I].Assistant,
             ' site=', Recs[I].Site, ' deltas=', Recs[I].DeltaCount,
             ' bytes=', Recs[I].Bytes, ' truncated=', Recs[I].Truncated);
+          Write(' corrupt=', Recs[I].Corrupt);
           if Recs[I].Reason <> '' then
             Write(' reason=', Recs[I].Reason);
           WriteLn;
@@ -1551,6 +1554,18 @@ begin
       FailExit := 0;
       for I := 0 to High(Recs) do
       begin
+        { R909：头损坏在列表中仍可见；批量校验必须显式失败，不能
+          把坏档当可验记录，也不能把「有损坏」说成 ok turns=0。 }
+        if Recs[I].Corrupt then
+        begin
+          Details[I] := 'corrupt:' + Recs[I].Reason;
+          if FailDetail = '' then
+          begin
+            FailDetail := Details[I];
+            FailExit := 2;
+          end;
+          Continue;
+        end;
         Cmp := '';
         if AgainstMode and
           (not SessionMessageJson(Sess, Recs[I].Assistant, Cmp)) then

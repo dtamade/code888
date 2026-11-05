@@ -872,7 +872,7 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 |---|---|---|---|---|
 | 持久化形态 | append-only JSONL（`rollout/`），每 turn `write_all` + `flush` | SQLite WAL，单事件事务 + 投影同事务 | `updates.jsonl`/`chat_history.jsonl` + workflow `journal.jsonl` | `events.jsonl` 逐行 CRC + 旁车索引；`.replay/` 两行信封 |
 | 崩溃保证 | 进程级；**无 fsync**；半截行补 `\n` 后读取侧跳过 | 已终态 turn 不丢；`synchronous=NORMAL`，断电可能丢最近提交 | 会话 turn 有结束 barrier；`TurnCompleted` 在响应后 fire-and-forget | 原子写（临时文件+rename）；记录 CRC；坏档 fail-closed |
-| 完整性校验 | **无 checksum**（仅 ordinal 单调） | 无 session 行 checksum | 会话行无 checksum；journal 有 req_hash（请求，不是结果） | **CRC32 覆盖体**；头/体/截断分档拒载 |
+| 完整性校验 | **无 checksum**（仅 ordinal 单调） | 无 session 行 checksum | 会话行无 checksum；journal 有 req_hash（请求，不是结果） | **CRC32 覆盖体 + hcrc32 覆盖头**（v2）；头/体/截断分档拒载 |
 | 恢复语义 | 重建上下文 → **重新请求模型** | 重建上下文 → **重新请求模型**（provider 会重复请求） | 重建上下文 → **重新请求模型**；workflow 只回放 host-call 结果 | 可重建上下文；**另可零网络重放已录模型流** |
 | 产品级确定性重放 | **无**（仅 `debug trace-reduce` 离线归约） | **无**（`http-recorder` cassette 仅测试） | **无**（`conversation_replay` 仅测试脚本；workflow journal JSON 等值） | **有**：`session replay <id> [--list] [--turn] [--verify]` |
 | 重放粒度 | 诊断 trace 归约 | 测试用 HTTP/WS cassette | host-call 结果（不含 token 流/工具内部） | **原始 `TStreamDelta` 全序列 + 思考时长 + 折叠后消息 JSON** |

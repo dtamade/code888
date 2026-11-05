@@ -13976,3 +13976,21 @@
   - 负控：修复前同一 probe 两工作区均 `ok`（已在目标/复现段记录）；修复后仅本地失败，证明判据不是「总是失败」。
 - 结论：本地会话命令现在按工作区解析；跨工作区 `-r` 便利保留；损坏档不再被「回退」掩盖。
 - 下一步：全量 `FULL=1 make test` + 提交；之后评估崩溃矩阵或 M14 codelink（外部依赖仍阻塞）。
+
+## R909 — 飞行记录头部完整性 + 全字节截断矩阵（2026-11-05）
+
+- 时间：开始 2026-11-05 14:30，结束 2026-11-05 15:38。
+- 目标：R906 的 CRC32 只覆盖体（行 2）；头部字段（assistant/site/delta_count/bytes/truncated…）被篡改时仍可能 `ok`。补齐头部完整性，并用逐字节截断矩阵证明「任何断点都读不出半条记录」。
+- 改动：
+  - `src/code888.session.flightrec.pas`：格式升 **v2**，新增 `hcrc32` 覆盖全部头字段（读写两侧都用「占位 hcrc 重建同形头」计算，字段含 v/seq/assistant/site/delta_count/bytes/crc32/truncated/reason）；`ParseHead` 失配报 `header_crc_mismatch`；v1 记录不再接受（fail-closed）；`FindRecording` 在头 CRC 失配但 id 可读时保留候选，让 Load 报明确原因而非伪装 `absent`。
+  - `tests/session/test_session.lpr`：+3 门测（头 `delta_count` 篡改 → `header_crc_mismatch`；0..N-1 逐字节截断矩阵，每个断点 load=False 且 reason 非空，恢复后 verify ok；坏头在 List 可见、单条 Load 不伪装 absent）。
+  - 文档：server CONTRACT R909 行、reference-codebases §3.32 完整性口径、testing 计数 3494→3497。
+- 验证：
+  - `test_session` **240 passed / 0 failed / 0 skipped**（+3）；13 分片 `ran=13 fail=0`。
+  - 真机：新记录头含 `"v":2,...,"crc32":"9B5338F1","hcrc32":"69C95763"`；`--verify` 先 `ok`；把 `"delta_count":2` 改成 `3` 后 → `load_failed:header_crc_mismatch`，退出 **2**。
+  - 负控：v1 记录现在会被 `bad_header` 拒绝（格式升级 fail-closed，不静默降级读）。
+  - `make code888` 绿；`check-modules` enforce PASS（edges 不变）；`docs-check` / `gen-test-count --check` PASS。
+  - **连带诚实性缺陷（同刀修）**：坏头（v1/坏 JSON/hcrc 失配）此前被 `FlightRecList` 静默跳过，`--all` 会把「有损坏」说成 `ok turns=0`，单条 Load 伪装 `absent`。修法：`TFlightRecInfo.Corrupt` + `Reason`，坏档仍进列表；`--all` 短路报 `corrupt:<reason>` 退出 2；`FindRecording` 对可辨认 id 的坏档保留候选、完全不可辨认的坏档在「查最近/无健康记录」时兜底；`ParseHead` 给 `unsupported_version` 等具名原因。活体：把 `"v":2` 改 `"v":1` → `--list` 显示 `corrupt=TRUE reason=unsupported_version`；`--all` → `corrupt:unsupported_version` 退出 2；单条 `--verify` → `load_failed:unsupported_version` 退出 2。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3490 passed / 0 failed / 6 skipped**（坏头可见性改动后的最终门；`ttest_entries=3497`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r909-full-final.log`）。此前一次 3489/0/6 为功能初版门，另一次被工具中断在 `test_editor` 编译（非产品失败）；最终门为 3490/0/6。
+- 结论：记录完整性的承诺从「体 CRC」升级为「头 + 体全字段」，逐字节截断矩阵排除部分写可读，坏档在列表与批量校验中不再被静默吞掉。
+- 下一步：显式列文件提交；之后评估崩溃矩阵（SIGKILL × 多时点）或 M14 codelink（外部依赖仍阻塞）。

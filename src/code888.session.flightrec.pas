@@ -13,12 +13,13 @@ unit code888.session.flightrec;
  *
  * 形状（两行，头小体大：list 只读首行）：
  *   行 1（头）：v / seq / assistant / site / delta_count / bytes / crc32 /
- *               truncated（可选 reason）
+ *               hcrc32 / truncated（可选 reason）
  *   行 2（体）：deltas 数组 / think_ms 数组 / expected（折叠后的消息 JSON）
  *
  * 纪律：
  *  - 原子写（core WriteAtomic：临时文件 + rename），崩溃不留半写；
- *  - crc32 覆盖行 2，损坏即拒（load 返回 False + reason，不猜）；
+ *  - crc32 覆盖行 2；hcrc32 覆盖行 1（v2，含全部头字段），任一失配即拒
+ *    （load 返回 False + reason，不猜）；v1 记录不再接受（fail-closed）；
  *  - 超限/坏 delta 一律写截断标记或拒载，绝不静默丢帧；
  *  - 记录器是**观测面**：任何失败都不得影响 turn（调用方吞异常）。
  *  - 不做工具执行重放：`--verify` 只证明「流 → 消息」折叠确定，工具副作用
@@ -39,7 +40,7 @@ const
   kFlightRecRing = 16;
   { 单条 payload 上限（字节）；超出写截断标记，不写半条流。 }
   kFlightRecMaxBytes = 2 * 1024 * 1024;
-  kFlightRecVersion = 1;
+  kFlightRecVersion = 2; { v2：头部 CRC（hcrc32）；v1 不再接受 }
 
 type
   TFlightRecInfo = record
@@ -49,6 +50,9 @@ type
     DeltaCount: Integer;
     Bytes: Int64;
     Truncated: Boolean;
+    { R909：头损坏（坏 JSON / v1 / hcrc 失配）仍进入列表，带可读原因；
+      否则 --all 会把「有损坏」静默说成「没有记录」。 }
+    Corrupt: Boolean;
     Reason: string;
     Path: string;
   end;
@@ -173,21 +177,23 @@ begin
   until False;
 end;
 
-function HeaderJson(const ASeq: Int64; const AAssistant, ASite: string;
-  ADeltaCount: Integer; ABytes: Int64; const ACrc: string;
+function HeaderJson(const AVersion: Integer; const ASeq: Int64;
+  const AAssistant, ASite: string;
+  ADeltaCount: Integer; ABytes: Int64; const ACrc, AHcrc: string;
   ATruncated: Boolean; const AReason: string): string;
 var
   B: IJsonBuilder;
 begin
   B := JsonBuilder(256);
   B.BeginObject;
-  B.Key('v'); B.Int(kFlightRecVersion);
+  B.Key('v'); B.Int(AVersion);
   B.Key('seq'); B.Int(ASeq);
   B.Key('assistant'); B.Str(AAssistant);
   B.Key('site'); B.Str(ASite);
   B.Key('delta_count'); B.Int(ADeltaCount);
   B.Key('bytes'); B.Int(ABytes);
   B.Key('crc32'); B.Str(ACrc);
+  B.Key('hcrc32'); B.Str(AHcrc);
   B.Key('truncated'); B.Bool(ATruncated);
   if AReason <> '' then
   begin
@@ -195,6 +201,22 @@ begin
   end;
   B.EndObject;
   Result := B.ToString();
+end;
+
+function CrcHex(const APayload: string): string; forward;
+
+{ 头部 CRC 单源：用占位 hcrc 重建与落盘完全同形的头，CRC32 覆盖全部头字段
+  （含 v/seq/assistant/site/delta_count/bytes/crc32/truncated/reason）。
+  读侧用解析出的字段同法重建，任何字段被篡改都会失配。 }
+function HeaderCrcOf(const AVersion: Integer; const ASeq: Int64;
+  const AAssistant, ASite: string; ADeltaCount: Integer; ABytes: Int64;
+  const ACrc: string; ATruncated: Boolean; const AReason: string): string;
+var
+  H: string;
+begin
+  H := HeaderJson(AVersion, ASeq, AAssistant, ASite, ADeltaCount, ABytes,
+    ACrc, '00000000', ATruncated, AReason);
+  Result := CrcHex(H);
 end;
 
 function PayloadJson(const AExpectedJson: string;
@@ -252,13 +274,19 @@ begin
     if Int64(Length(Payload)) > kFlightRecMaxBytes then
     begin
       { 超限：写可见的截断标记，不写半条流（replay 如实拒绝）。 }
-      Hdr := HeaderJson(Seq, AAssistantId, ASite, Length(ADeltas),
-        Int64(Length(Payload)), '', True, 'too_large');
+      Hdr := HeaderJson(kFlightRecVersion, Seq, AAssistantId, ASite,
+        Length(ADeltas), Int64(Length(Payload)), '',
+        HeaderCrcOf(kFlightRecVersion, Seq, AAssistantId, ASite,
+          Length(ADeltas), Int64(Length(Payload)), '', True, 'too_large'),
+        True, 'too_large');
       WriteAtomic(Path, StringToBytes(Hdr + #10), PermDefault);
       Exit;
     end;
-    Hdr := HeaderJson(Seq, AAssistantId, ASite, Length(ADeltas),
-      Int64(Length(Payload)), CrcHex(Payload), False, '');
+    Hdr := HeaderJson(kFlightRecVersion, Seq, AAssistantId, ASite,
+      Length(ADeltas), Int64(Length(Payload)), CrcHex(Payload),
+      HeaderCrcOf(kFlightRecVersion, Seq, AAssistantId, ASite,
+        Length(ADeltas), Int64(Length(Payload)), CrcHex(Payload), False, ''),
+      False, '');
     Text := Hdr + #10 + Payload;
     WriteAtomic(Path, StringToBytes(Text), PermDefault);
     Result := True;
@@ -276,8 +304,11 @@ type
     DeltaCount: Integer;
     Bytes: Int64;
     Crc: string;
+    Hcrc: string;
     Truncated: Boolean;
     Reason: string;
+    { 解析失败分类：bad_header / unsupported_version / header_crc_mismatch }
+    FailReason: string;
   end;
 
 function ParseHead(const AJson: string; out AHead: TFlightRecHead): Boolean;
@@ -289,13 +320,22 @@ begin
   AHead := Default(TFlightRecHead);
   Doc := JsonParse(AJson);
   if Doc.HasError then
+  begin
+    AHead.FailReason := 'bad_header';
     Exit;
+  end;
   Root := Doc.Root;
   if not Root.IsObject then
+  begin
+    AHead.FailReason := 'bad_header';
     Exit;
+  end;
   V := Root.ObjectGet('v');
   if not V.IsValid or (V.AsInt <> kFlightRecVersion) then
+  begin
+    AHead.FailReason := 'unsupported_version';
     Exit;
+  end;
   V := Root.ObjectGet('seq');
   if V.IsValid then
     AHead.Seq := V.AsInt;
@@ -314,12 +354,26 @@ begin
   V := Root.ObjectGet('crc32');
   if V.IsValid then
     AHead.Crc := V.AsStr.ToString;
+  V := Root.ObjectGet('hcrc32');
+  if not V.IsValid then
+  begin
+    AHead.FailReason := 'bad_header';
+    Exit;
+  end;
+  AHead.Hcrc := V.AsStr.ToString;
   V := Root.ObjectGet('truncated');
   if V.IsValid then
     AHead.Truncated := V.AsBool;
   V := Root.ObjectGet('reason');
   if V.IsValid then
     AHead.Reason := V.AsStr.ToString;
+  if AHead.Hcrc <> HeaderCrcOf(kFlightRecVersion, AHead.Seq, AHead.Assistant,
+    AHead.Site, AHead.DeltaCount, AHead.Bytes, AHead.Crc, AHead.Truncated,
+    AHead.Reason) then
+  begin
+    AHead.FailReason := 'header_crc_mismatch';
+    Exit;
+  end;
   Result := True;
 end;
 
@@ -370,11 +424,30 @@ begin
   begin
     if E[I].IsDir or (not SeqOfName(E[I].Name, S)) then
       Continue;
-    if not ReadTwoLines(PathJoin2(Dir, E[I].Name), Head, Body) then
-      Continue;
-    if not ParseHead(Head, H) then
-      Continue;
     Tmp := Default(TFlightRecInfo);
+    Tmp.Seq := S;
+    Tmp.Path := PathJoin2(Dir, E[I].Name);
+    if not ReadTwoLines(Tmp.Path, Head, Body) then
+    begin
+      Tmp.Corrupt := True;
+      Tmp.Reason := 'bad_header';
+      Result[N] := Tmp;
+      Inc(N);
+      Continue;
+    end;
+    if not ParseHead(Head, H) then
+    begin
+      { R909：坏头必须可见；否则 --all 会把「有损坏」说成「没有记录」。 }
+      Tmp.Corrupt := True;
+      Tmp.Seq := H.Seq;
+      if H.Seq = 0 then
+        Tmp.Seq := S;
+      Tmp.Assistant := H.Assistant;
+      Tmp.Reason := H.FailReason;
+      Result[N] := Tmp;
+      Inc(N);
+      Continue;
+    end;
     Tmp.Seq := H.Seq;
     Tmp.Assistant := H.Assistant;
     Tmp.Site := H.Site;
@@ -382,7 +455,6 @@ begin
     Tmp.Bytes := H.Bytes;
     Tmp.Truncated := H.Truncated;
     Tmp.Reason := H.Reason;
-    Tmp.Path := PathJoin2(Dir, E[I].Name);
     Result[N] := Tmp;
     Inc(N);
   end;
@@ -405,15 +477,21 @@ function FindRecording(const ADir, AAssistantId: string;
   out APath: string): Boolean;
 var
   E: TDirEntryArray;
-  I, Best: Integer;
-  S, BestSeq: Int64;
+  I, Best, BadMatch, Opaque, Healthy: Integer;
+  S, BestSeq, BadSeq, OpaqueSeq: Int64;
   Head, Body: string;
   H: TFlightRecHead;
+  HeadOk, ParseOk: Boolean;
 begin
   Result := False;
   APath := '';
   Best := -1;
+  BadMatch := -1;
+  Opaque := -1;
+  Healthy := 0;
   BestSeq := -1;
+  BadSeq := -1;
+  OpaqueSeq := -1;
   if not DirectoryExists(ADir) then
     Exit;
   E := ReadDir(ADir);
@@ -421,18 +499,43 @@ begin
   begin
     if E[I].IsDir or (not SeqOfName(E[I].Name, S)) then
       Continue;
-    if not ReadTwoLines(PathJoin2(ADir, E[I].Name), Head, Body) then
-      Continue;
-    if not ParseHead(Head, H) then
-      Continue;
-    if (AAssistantId <> '') and (H.Assistant <> AAssistantId) then
-      Continue;
-    if H.Seq > BestSeq then
+    HeadOk := ReadTwoLines(PathJoin2(ADir, E[I].Name), Head, Body);
+    ParseOk := False;
+    if HeadOk then
+      ParseOk := ParseHead(Head, H);
+    if ParseOk then
     begin
-      BestSeq := H.Seq;
-      Best := I;
+      Inc(Healthy);
+      if ((AAssistantId = '') or (H.Assistant = AAssistantId)) and
+        (H.Seq > BestSeq) then
+      begin
+        BestSeq := H.Seq;
+        Best := I;
+      end;
+      Continue;
+    end;
+    { 头损坏：若 assistant 仍可辨认且与请求 id 匹配，优先保留候选；
+      完全不可辨认的坏档只在「没有可读记录 / 查最近一条」时兜底。
+      两种情况都让 Load 报损坏原因，绝不伪装成 absent。 }
+    if (AAssistantId <> '') and HeadOk and (H.Assistant = AAssistantId) then
+    begin
+      if S > BadSeq then
+      begin
+        BadSeq := S;
+        BadMatch := I;
+      end;
+    end
+    else if ((AAssistantId = '') or (not HeadOk) or (H.Assistant = '')) and
+      (S > OpaqueSeq) then
+    begin
+      OpaqueSeq := S;
+      Opaque := I;
     end;
   end;
+  if Best < 0 then
+    Best := BadMatch;
+  if (Best < 0) and ((AAssistantId = '') or (Healthy = 0)) then
+    Best := Opaque;
   if Best >= 0 then
   begin
     APath := PathJoin2(ADir, E[Best].Name);
@@ -519,7 +622,9 @@ begin
     Exit;
   if not ParseHead(Head, H) then
   begin
-    AReason := 'bad_header';
+    AReason := H.FailReason;
+    if AReason = '' then
+      AReason := 'bad_header';
     Exit;
   end;
   if H.Truncated then

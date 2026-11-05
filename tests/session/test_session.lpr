@@ -9643,6 +9643,123 @@ begin
   end;
 end;
 
+{ R909：头部（assistant/site/delta_count/…）不在 v1 的 CRC 覆盖内；v2
+  加 hcrc32，任何头字段篡改都必须报 header_crc_mismatch。 }
+procedure TestFlightRecHeaderTamper;
+var
+  Dir, Expected, Detail, Reason, Path, Text, Old, New: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  T: TFlightRecTurn;
+  P: Integer;
+begin
+  Dir := FRDir('hcrc');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-1');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-1', 'round', Expected, Deltas, NoThink),
+      'record ok');
+    List := FlightRecList(Dir);
+    Path := List[0].Path;
+    Text := ReadFileText(Path);
+    Old := '"delta_count":2';
+    New := '"delta_count":3';
+    P := Pos(Old, Text);
+    CheckTrue(P > 0, 'header anchor found');
+    Text := Copy(Text, 1, P - 1) + New + Copy(Text, P + Length(Old), Length(Text));
+    WriteFileText(Path, Text);
+    CheckFalse(FlightRecLoad(Dir, 'msg-1', T, Reason),
+      'tampered header rejected');
+    CheckEqual('header_crc_mismatch', Reason, 'header reason');
+    CheckFalse(FlightRecVerify(Dir, 'msg-1', Detail),
+      'tampered header verify rejected');
+    CheckTrue(Pos('header_crc_mismatch', Detail) > 0,
+      'header verify detail: ' + Detail);
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+{ R909：逐字节截断矩阵——任何断点都不得读出半条记录。 }
+procedure TestFlightRecTornMatrix;
+var
+  Dir, Expected, Reason, Path, Text: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  T: TFlightRecTurn;
+  N: Integer;
+begin
+  Dir := FRDir('tornmat');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-1');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-1', 'round', Expected, Deltas, NoThink),
+      'record ok');
+    List := FlightRecList(Dir);
+    Path := List[0].Path;
+    Text := ReadFileText(Path);
+    CheckTrue(Length(Text) > 100, 'record has bytes');
+    for N := 0 to Length(Text) - 1 do
+    begin
+      WriteFileText(Path, Copy(Text, 1, N));
+      CheckFalse(FlightRecLoad(Dir, 'msg-1', T, Reason),
+        'truncated at ' + IntToStr(N) + ' must fail');
+      CheckTrue(Reason <> '', 'truncated at ' + IntToStr(N) + ' has reason');
+    end;
+    WriteFileText(Path, Text);
+    CheckTrue(FlightRecVerify(Dir, 'msg-1', Reason),
+      'restored record verifies: ' + Reason);
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+{ R909：坏头必须在 List 可见、--all 显式失败；单条 Load 也不得伪装 absent。 }
+procedure TestFlightRecCorruptVisible;
+var
+  Dir, Expected, Reason, Detail, Path, Text: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  T: TFlightRecTurn;
+  P: Integer;
+begin
+  Dir := FRDir('corruptvis');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-1');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-1', 'round', Expected, Deltas, NoThink),
+      'record ok');
+    List := FlightRecList(Dir);
+    Path := List[0].Path;
+    Text := ReadFileText(Path);
+    P := Pos('"v":2', Text);
+    CheckTrue(P > 0, 'version anchor found');
+    Text := Copy(Text, 1, P - 1) + '"v":1' +
+      Copy(Text, P + 5, Length(Text));
+    WriteFileText(Path, Text);
+    List := FlightRecList(Dir);
+    CheckEqual(1, Length(List), 'corrupt entry still listed');
+    CheckTrue(List[0].Corrupt, 'corrupt flag set');
+    CheckEqual('unsupported_version', List[0].Reason, 'corrupt reason');
+    CheckFalse(FlightRecLoad(Dir, 'msg-1', T, Reason), 'v1 load rejected');
+    CheckEqual('unsupported_version', Reason, 'v1 reason');
+    CheckFalse(FlightRecVerify(Dir, '', Detail), 'v1 verify rejected');
+    CheckTrue(Pos('unsupported_version', Detail) > 0,
+      'v1 verify detail: ' + Detail);
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
 procedure TestFlightRecAbsentHonest;
 var
   Dir, Reason, Detail: string;
@@ -9666,6 +9783,9 @@ begin
   T.Test('R906 flightrec ring keeps recent', @TestFlightRecRingKeepsRecent);
   T.Test('R906 flightrec oversize truncated', @TestFlightRecOversizeTruncated);
   T.Test('R906 flightrec absent honest', @TestFlightRecAbsentHonest);
+  T.Test('R909 flightrec header tamper', @TestFlightRecHeaderTamper);
+  T.Test('R909 flightrec torn byte matrix', @TestFlightRecTornMatrix);
+  T.Test('R909 flightrec corrupt visible', @TestFlightRecCorruptVisible);
   T.Test('T-11 line iter vs ReadFileLines oracle', @TestT11LineIterOracle);
   T.Test('T-11 fold live vs reload equivalence', @TestT11FoldEquivalenceLiveVsReload);
   T.Test('T-11 fold window beyond msg cap', @TestT11FoldWindowBeyondMsgCap);
