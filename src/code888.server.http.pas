@@ -168,15 +168,21 @@ begin
       try
         LBody := ReadRequestBody(AReq);
         LToken := THttpAgentBridge.ExtractAuthToken(AReq);
-        { Loopback freeze: hello pre-auth（传输门）；消息层门仍在 Handle 内，
-          /ws 升级门保持既有（bearer），以最小行为变更收敛。 }
-        if (AAuthToken <> '') and (LToken <> AAuthToken) and
+        { Loopback freeze: hello pre-auth（传输门）。R905：传输门通过后必须
+          把**消息层**门置为已放行——`/rpc` 每请求新建 TAgentServer
+          （FAuthed=False），否则带合法 bearer 的普通方法仍回 -32001，
+          HTTP 面除 hello/auth 外无方法可用（实测）。
+          常量时间比较与 UDS `code888/auth` 同源：同一 secret 不因入口降级。 }
+        if (AAuthToken <> '') and
+          (not ConstantTimeStrEq(LToken, AAuthToken)) and
           (not HttpRpcIsHello(LBody)) then
         begin
           WriteJsonText(AW, THttpStatus(401),
             '{"jsonrpc":"2.0","error":{"code":-32001,"message":"unauthorized"}}');
           Exit;
         end;
+        if (AAuthToken = '') or ConstantTimeStrEq(LToken, AAuthToken) then
+          LServer.MarkTransportAuthed;
         LRespText := THttpAgentBridge.HandleRpcJson(LBody, LServer);
         WriteJsonText(AW, THttpStatus(200), LRespText);
       finally
@@ -193,12 +199,22 @@ begin
       LRespText: string;
     begin
       LToken := THttpAgentBridge.ExtractAuthToken(AReq);
-      if (AAuthToken <> '') and (LToken <> AAuthToken) then
+      { R905：拒绝必须诚实——此前裸 Exit 让 core 默认回 200 OK（客户端
+        以为握手成功、实际未升级）；401/403 才是真话。 }
+      if (AAuthToken <> '') and (not ConstantTimeStrEq(LToken, AAuthToken)) then
+      begin
+        AW.WriteHeader(HTTP_STATUS_UNAUTHORIZED);
         Exit;
+      end;
       if AReq.Headers.Get('origin') = 'null' then
+      begin
+        AW.WriteHeader(HTTP_STATUS_FORBIDDEN);
         Exit;
+      end;
       LServer := TAgentServer.Create(AHome, nil, AGates, nil, AAuthToken, nil);
       try
+        if (AAuthToken = '') or ConstantTimeStrEq(LToken, AAuthToken) then
+          LServer.MarkTransportAuthed;
         LSock := UpgradeWebSocket(AReq, AW);
         try
           while LSock.IsOpen do
@@ -224,9 +240,9 @@ begin
       LWriter: ISSEEventWriter;
     begin
       LToken := THttpAgentBridge.ExtractAuthToken(AReq);
-      if (AAuthToken <> '') and (LToken <> AAuthToken) then
+      if (AAuthToken <> '') and (not ConstantTimeStrEq(LToken, AAuthToken)) then
       begin
-        AW.WriteHeader(THttpStatus(401));
+        AW.WriteHeader(HTTP_STATUS_UNAUTHORIZED);
         Exit;
       end;
       LWriter := StartSSE(AW);

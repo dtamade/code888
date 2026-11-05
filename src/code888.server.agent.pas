@@ -424,6 +424,12 @@ type
     { C9 修复：装配方（daemon）写入本连接所属 daemon 的停机事件；
       code888/control/shutdown 优先用它停**本** daemon 的 accept 循环。 }
     property StopEvent: IEvent read FStopEvent write FStopEvent;
+    { R905：传输层鉴权已通过（HTTP bearer / query token 等）——把消息层
+      鉴权门置为已放行。**只有已完成自身鉴权**的传输装配方可调用（HTTP 三
+      入口在各自门后调用）；裸 socket 路径不得调用，仍走 code888/auth。
+      动机：/rpc 每请求新建实例，bearer 只过传输门时消息层仍回 -32001，
+      导致除 hello/auth 外无方法可用（实测）。 }
+    procedure MarkTransportAuthed;
     { M14 R2: 跟随标记（置过 sessionIds 过滤即跟随连接，只读，不得 cancel）。 }
     function IsFollower: Boolean;
     { M12 S14: 异步 turn——在当前（池任务）线程执行 Handle 并响应入 FSink。
@@ -854,6 +860,11 @@ begin
   for I := 0 to High(FSubSessionIds) do
     if FSubSessionIds[I] = ASessId then
       Exit(True);
+end;
+
+procedure TAgentServer.MarkTransportAuthed;
+begin
+  FAuthed := True;
 end;
 
 function TAgentServer.IsFollower: Boolean;

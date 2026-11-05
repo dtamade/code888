@@ -13886,3 +13886,20 @@
   - 全量：`FULL=1 make test` **73 套件 3476/0/6，EXIT=0**（`build/logs/r904-full2.log`；基线 3474 + 本轮新增 2 条 = test_agent 1 + test_rpc 1；6 = `test_http` gated DEFERRED）。首轮全量（`r904-full.log`）73 套件同样 3476/0/6 但 `check-modules` 因我删掉 transport 的两个 json uses 变成 2 条 allowlist 死例外而红——已删登记后复跑绿。
   - 静态门：docs-check / check-modules / check-duplication / check-followup / gen-test-count --check 全 PASS；`docs/testing.md` 计数快照由 3481 更新为 3483。
 - 结论：RPC 面其余探测项均为正确的 fail-closed（超限/非法头一律断连、未鉴权请求 -32001、未知方法 -32601、重复 auth 幂等、并发畸形帧不影响他连接）。
+
+## R905 — HTTP/WS 面实测加固（2026-11-05）
+
+- 目标：按 R904 同一标准对抗探测 daemon 的同端口 HTTP 面（`/rpc` `/ws` `/event` `/healthz` `/readyz` `/ui`），区分 fail-closed 与真缺陷。
+- **缺陷 1（功能，最严重）**：`/rpc` 的 bearer 是死路。传输门校验 token 通过后，消息层门仍见 `FAuthed=False`（每请求新建 `TAgentServer`），带合法 bearer 的 `control/status` 回 `-32001 unauthorized: call code888/auth first`；而 `/rpc` 无连接态，先发 `code888/auth` 也无法为后续请求放行——HTTP 面除 `hello`/`auth` 外没有任何业务方法可用。这与 §14「UDS 主用 + TCP 回环回退 + HTTP 同端口 /rpc」的契约不符。
+  - 修法：新增 `TAgentServer.MarkTransportAuthed`（只有已完成自身鉴权的传输装配方可调用）；`/rpc` 与 `/ws` 在传输门通过后调用；裸 socket 路径不调用，仍走 `code888/auth`。
+- **缺陷 2（诚实性）**：`/ws` 鉴权失败 / `Origin: null` 走裸 `Exit`，core 默认回 **200 OK**（客户端以为握手成功，实际未升级）。改 401 / 403。
+- **缺陷 3（一致性）**：`/rpc` `/ws` `/event` 三处 token 比较用 `<>`，而 UDS `code888/auth` 用 `ConstantTimeStrEq`。同一 secret 不因入口降级，三处统一常量时间。
+- **实测非缺陷**（不修）：`/healthz` `/readyz` 仅 `{"status":"ok"}`（无信息泄露）；未鉴权大 body 由 core `MaxBodySize=4MiB` fail-closed 413（8MB/64MB 实测 RSS 仅 +356KB）；`hello`+`status` 重复 key 仍 401；`GET /rpc` 405；小写 `bearer` miss；`/event` 无 token 401。
+- **另见（未修）**：`/ui/*` 的装配函数在 `server.web`，但 `NewServerWebRouter` 零调用、daemon 未挂载，实测 `/ui/` 404；契约 §路由 行已如实标注「接线待后续刀」，不在本轮造 UI。
+- 改动：`src/code888.server.agent.pas`（`MarkTransportAuthed`）、`src/code888.server.http.pas`（三入口常量时间 + 传输门后放行 + WS 401/403）、`tests/server/test_http.lpr`（+3 门测 + 单连接 HTTP/WS 夹具）、`docs/server/CONTRACT.md`、`docs/testing.md`。
+- 验证：
+  - 活体（真 daemon TCP）：`status Bearer` / `?auth_token` → `authed:true`；`/ws` 无 token → 401；`/ws` Bearer 首帧 status → result（不必先 auth）；`/ws Origin:null` → 403；坏 bearer / 小写 bearer → 401；hello 无 token 仍 200。
+  - `test_http` 90/0/6（+3）；`test-server` 八套件 EXIT=0。
+  - **负控 3 条**：去掉 `/rpc` 标记 → `rpc bearer allows methods` 红（200 + `-32001`）；`/ws` 裸 Exit → `ws reject statuses honest` 红（200 非 401）；去掉 `/ws` 标记 → `ws bearer allows methods` 红（`-32001`）。三处同时回退后 87/3/6，逐字节还原后 90/0/6。
+  - **夹具修正**：`HttpRoundTrip` 原先读到 EOF，遇到 keep-alive 会等 60s（实测 60.01s）；改为「头 + content-length 到齐即停」且先关客户端再 join。WS 夹具的 `ConnSniffHttp` 是非阻塞读，accept 线程在客户端发首包前调用会 False 并关连接（`unexpected end of stream`）；改为 5ms 短轮询等首包。
+  - 全量：`FULL=1 make test` **73 套件 3479/0/6，EXIT=0**（`build/logs/r905-full.log`；R904 基线 3476 + 本轮 3 条 = test_http 87→90；6 = `test_http` gated DEFERRED）。静态门 docs-check / gen-test-count --check 全 PASS（`docs/testing.md` 3483→3486）。

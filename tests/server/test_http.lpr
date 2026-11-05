@@ -2914,6 +2914,271 @@ begin
   end;
 end;
 
+type
+  PAcceptServeTask = ^TAcceptServeTask;
+  TAcceptServeTask = record
+    Listener: ITcpListener;
+    Handler: IHttpHandler;
+    Err: string;
+  end;
+
+{ R905：后台 accept 一条连接并跑完 H1（WS 测试用：客户端先建连再握手）。
+  异常保留在 task.Err（调用方 join 后读取并释放），不静默吞。 }
+function AcceptServeProc(AData: Pointer): Pointer; cdecl;
+var
+  LArgs: PAcceptServeTask;
+  LConn: ITcpStream;
+  LSniff: string;
+  LTry: Integer;
+begin
+  Result := nil;
+  LArgs := PAcceptServeTask(AData);
+  try
+    try
+      LConn := LArgs^.Listener.Accept;
+      try
+        { ConnSniffHttp 是非阻塞读：客户端可能还没发首包（WS 客户端
+          Connect 后才写）。短轮询等首包，最多 2s；消费到的前缀交给
+          ServeHttpConn 重放。 }
+        LSniff := '';
+        LTry := 0;
+        while (LSniff = '') and (LTry < 400) do
+        begin
+          if ConnSniffHttp(LConn, LSniff) then
+            Break;
+          TSleep.ForDuration(TDuration.FromMilliseconds(5));
+          Inc(LTry);
+        end;
+        if LSniff <> '' then
+          ServeHttpConn(LConn, LArgs^.Handler, ServerHttpOptions, LSniff)
+        else
+          LArgs^.Err := 'sniff timeout';
+      finally
+        try
+          LConn.Close;
+        except
+          on E: TObject do
+            ;
+        end;
+      end;
+    except
+      on E: Exception do
+        LArgs^.Err := E.ClassName + ': ' + E.Message;
+    end;
+  finally
+    { 调用方释放：异常文本要留到 join 之后读 }
+  end;
+end;
+
+{ R905：响应是否已完整（头结束 + content-length 声明的 body 到齐）。
+  无 content-length 即视为头结束即完整（本组 401/403 响应无 body）。 }
+function HttpRespComplete(const AResp: string): Boolean;
+var
+  P, I, E, CL: Integer;
+  S: string;
+begin
+  P := Pos(#13#10#13#10, AResp);
+  if P = 0 then
+    Exit(False);
+  S := LowerCase(Copy(AResp, 1, P - 1));
+  I := Pos('content-length:', S);
+  if I = 0 then
+    Exit(True);
+  Inc(I, Length('content-length:'));
+  E := I;
+  while (E <= Length(S)) and (S[E] <> #13) and (S[E] <> #10) do
+    Inc(E);
+  CL := StrToIntDef(Trim(Copy(S, I, E - I)), 0);
+  Result := (Length(AResp) - (P + 3)) >= CL;
+end;
+
+{ R905：单连接 HTTP 往返（accept → ServeHttpConn → 响应完整即停）。
+  请求须自带 Host。返回原始响应（不依赖服务端关连接，避免 keep-alive 等待）。 }
+function HttpRoundTrip(const ARouter: IHttpRouter; const AReq: string): string;
+var
+  LListener: ITcpListener;
+  LClient, LServer: ITcpStream;
+  LSniff, LPiece: string;
+  LArgs: PServeTask;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+  LChunk: array[0..4095] of Byte;
+  N: SizeUInt;
+begin
+  Result := '';
+  LListener := TcpListen('127.0.0.1', 0);
+  try
+    LServer := nil;
+    LClient := TcpConnect('127.0.0.1', LListener.LocalAddr.Port);
+    try
+      LClient.Write(AReq[1], SizeUInt(Length(AReq)));
+      LServer := LListener.Accept;
+      CheckTrue(ConnSniffHttp(LServer, LSniff), 'sniff http');
+      New(LArgs);
+      LArgs^.Conn := LServer;
+      LArgs^.Handler := ARouter;
+      LArgs^.Opts := ServerHttpOptions;
+      LArgs^.Prefix := LSniff;
+      LServer := nil;
+      CheckTrue(platform_thread_create(LThread, @ServeTaskProc, LArgs) = 0,
+        'serve thread spawned');
+      try
+        LClient.SetReadDeadline(TDeadline.After(TDuration.FromSeconds(3)));
+        try
+          repeat
+            N := LClient.Read(LChunk[0], SizeOf(LChunk));
+            if N = 0 then
+              Break;
+            SetString(LPiece, PAnsiChar(@LChunk[0]), Integer(N));
+            Result := Result + LPiece;
+          until HttpRespComplete(Result);
+        except
+          on E: Exception do
+            ;
+        end;
+      finally
+        { 先关客户端：服务端 keep-alive 读会立即 EOF 退出，join 不被
+          60s 空闲超时拖住（旧序先 join 后关，实测整腿 60s）。 }
+        try
+          LClient.Close;
+        except
+          on E: TObject do
+            ;
+        end;
+        LArgs := nil;
+        platform_thread_join(LThread, LDummy);
+      end;
+    finally
+      if LServer <> nil then
+        LServer.Close;
+    end;
+  finally
+    LListener.Close;
+  end;
+end;
+
+{ R905：/rpc 的 bearer 必须真正放行普通方法。此前每请求新建 TAgentServer
+  （FAuthed=False），传输门过了、消息层仍回 -32001，HTTP 面除 hello/auth
+  外无方法可用。正控 + 反控双断言。 }
+procedure TestHttpRpcBearerAllowsMethods;
+const
+  STATUS_BODY = '{"jsonrpc":"2.0","id":1,"method":"code888/control/status"}';
+var
+  LGates: TSessionGateTable;
+  LRouter: IHttpRouter;
+  LReq, LResp: string;
+begin
+  LGates := TSessionGateTable.Create;
+  try
+    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, 'secret');
+    LReq := 'POST /rpc HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
+      'Authorization: Bearer secret'#13#10 +
+      'Content-Type: application/json'#13#10 +
+      'Content-Length: ' + IntToStr(Length(STATUS_BODY)) + #13#10 +
+      'Connection: close'#13#10#13#10 + STATUS_BODY;
+    LResp := HttpRoundTrip(LRouter, LReq);
+    CheckTrue(Pos(' 200 ', LResp) > 0, 'bearer rpc 200, got: ' + Copy(LResp, 1, 64));
+    CheckTrue(Pos('"authed":true', LResp) > 0,
+      'bearer auth reaches message layer, got: ' + Copy(LResp, 1, 200));
+
+    LReq := 'POST /rpc HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
+      'Authorization: Bearer nope'#13#10 +
+      'Content-Type: application/json'#13#10 +
+      'Content-Length: ' + IntToStr(Length(STATUS_BODY)) + #13#10 +
+      'Connection: close'#13#10#13#10 + STATUS_BODY;
+    LResp := HttpRoundTrip(LRouter, LReq);
+    CheckTrue(Pos(' 401 ', LResp) > 0, 'bad bearer 401, got: ' + Copy(LResp, 1, 64));
+  finally
+    LGates.Free;
+  end;
+end;
+
+{ R905：/ws 拒绝必须诚实——此前裸 Exit 让 core 默认回 200 OK（客户端以为
+  握手成功，实际没升级）。未鉴权 401、Origin:null 403。 }
+procedure TestHttpWsRejectStatuses;
+const
+  WS_REQ = 'GET /ws HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
+    'Upgrade: websocket'#13#10'Connection: Upgrade'#13#10 +
+    'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='#13#10 +
+    'Sec-WebSocket-Version: 13'#13#10'Connection: close'#13#10#13#10;
+var
+  LGates: TSessionGateTable;
+  LRouter: IHttpRouter;
+  LResp: string;
+begin
+  LGates := TSessionGateTable.Create;
+  try
+    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, 'secret');
+    LResp := HttpRoundTrip(LRouter, WS_REQ);
+    CheckTrue(Pos(' 401 ', LResp) > 0, 'ws without token 401, got: ' + Copy(LResp, 1, 64));
+
+    LResp := HttpRoundTrip(LRouter,
+      'GET /ws?auth_token=secret HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
+      'Upgrade: websocket'#13#10'Connection: Upgrade'#13#10 +
+      'Origin: null'#13#10 +
+      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=='#13#10 +
+      'Sec-WebSocket-Version: 13'#13#10'Connection: close'#13#10#13#10);
+    CheckTrue(Pos(' 403 ', LResp) > 0, 'ws origin null 403, got: ' + Copy(LResp, 1, 64));
+  finally
+    LGates.Free;
+  end;
+end;
+
+{ R905：/ws 传输层 token 通过后，普通方法直接可用（不必再发 code888/auth）。 }
+procedure TestHttpWsBearerAllowsMethods;
+var
+  LGates: TSessionGateTable;
+  LRouter: IHttpRouter;
+  LListener: ITcpListener;
+  LTask: PAcceptServeTask;
+  LThread: TPlatformThreadHandle;
+  LDummy: Pointer;
+  LWs: IWebSocket;
+  LFrame: TWebSocketFrame;
+  LResp: string;
+begin
+  LGates := TSessionGateTable.Create;
+  try
+    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, 'secret');
+    LListener := TcpListen('127.0.0.1', 0);
+    try
+      New(LTask);
+      LTask^.Listener := LListener;
+      LTask^.Handler := LRouter;
+      CheckTrue(platform_thread_create(LThread, @AcceptServeProc, LTask) = 0,
+        'accept thread');
+      try
+        LWs := nil;
+        try
+          LWs := ConnectWebSocket('ws://127.0.0.1:' +
+            IntToStr(LListener.LocalAddr.Port) + '/ws?auth_token=secret');
+          try
+            CheckTrue(LWs.IsOpen, 'ws upgraded with query token');
+            LWs.WriteText('{"jsonrpc":"2.0","id":1,"method":"code888/control/status"}');
+            LFrame := LWs.ReadMessage;
+            LResp := BytesToString(LFrame.Payload);
+            CheckTrue(Pos('"authed":true', LResp) > 0,
+              'ws transport auth reaches message layer, got: ' + Copy(LResp, 1, 200));
+          finally
+            LWs.Abort;
+          end;
+        except
+          on E: Exception do
+            CheckTrue(False, 'ws bearer: ' + E.ClassName + ': ' + E.Message);
+        end;
+      finally
+        platform_thread_join(LThread, LDummy);
+      end;
+      CheckTrue(LTask^.Err = '', 'ws server side: ' + LTask^.Err);
+      Dispose(LTask);
+    finally
+      LListener.Close;
+    end;
+  finally
+    LGates.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -5281,6 +5546,9 @@ begin
   T.Test('http prefix is method', @TestHttpPrefixIsMethod);
   T.Test('conn sniff http loopback', @TestConnSniffHttpLoopback);
   T.Test('serve http conn loopback', @TestServeHttpConnLoopback);
+  T.Test('rpc bearer allows methods (R905)', @TestHttpRpcBearerAllowsMethods);
+  T.Test('ws reject statuses honest (R905)', @TestHttpWsRejectStatuses);
+  T.Test('ws bearer allows methods (R905)', @TestHttpWsBearerAllowsMethods);
   T.Test('daemon never dials (P0-2)', @TestDaemonNeverDials);
   if not T.Run then
     Halt(1);
