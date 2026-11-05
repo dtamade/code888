@@ -1725,6 +1725,11 @@ end;
 > 核心缺口 = T4.1 遗留 `BarKey.WantPaste` 空转 + 正文 Ctrl+V 走内建
 > `FClipboard`（D17）。零 core 反哺、不碰 1MiB 门。
 >
+> **L2 落地（2026-11-06，R933）**：`session.clipboard` 纯路由判据
+> （`TuiClipboardReadDecide` 三路 + `TuiClipboardPasteRoute` 焦点 +
+> `TuiClipboardPasteText` 一步式）交付，门测 `clipboard routing pure`
+> 绿（101/101）。L3 装配接线、L4 验证续推。
+>
 #### T4.3 剪贴板统一路由（2d）
 
 - **问题**：编辑页 Ctrl+V 走 core 内建剪贴板，系统剪贴板读路径不可达；复制有 OSC52/系统分支但入口不统一。

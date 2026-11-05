@@ -58,6 +58,7 @@ uses
   code888.tui.editor.options,
   code888.tui.editor.find,
   code888.tui.editor.findbar,
+  code888.tui.session.clipboard,
   code888.tui.lex,
   code888.tui.editor.complete,
   code888.tui.runtimeport,
@@ -4072,6 +4073,56 @@ begin
   end;
 end;
 
+{ T4.3 L2 — 统一剪贴板读路径 / 焦点路由纯判据（零 IO，负控可摘）。
+  三路：系统优先 → 内建兜底 → 空；OSC52 读按三仓裁决不实现。 }
+procedure TestEditorClipboardRoutingPure;
+var
+  LKind: TuiClipboardReadKind;
+  LText: string;
+begin
+  { ① 系统可得且非空 → rkSystem（优先级最高，即使内建也有值） }
+  LKind := TuiClipboardReadDecide('sys-text', 'internal-text',
+    True, True, LText);
+  CheckTrue(LKind = rkSystem, 'system wins over internal');
+  CheckEqual('sys-text', LText, 'system text selected');
+
+  { ② 系统可得但空 → 回退内建 }
+  LKind := TuiClipboardReadDecide('', 'internal-text', True, True, LText);
+  CheckTrue(LKind = rkInternal, 'empty system falls back to internal');
+  CheckEqual('internal-text', LText, 'internal text selected');
+
+  { ③ 系统不可用 → 回退内建 }
+  LKind := TuiClipboardReadDecide('sys-text', 'internal-text',
+    False, True, LText);
+  CheckTrue(LKind = rkInternal, 'unavailable system falls back');
+  CheckEqual('internal-text', LText, 'internal text on unavailable');
+
+  { ④ 两路都不可得 / 都空 → rkEmpty }
+  LKind := TuiClipboardReadDecide('', '', True, True, LText);
+  CheckTrue(LKind = rkEmpty, 'both empty -> rkEmpty');
+  CheckEqual('', LText, 'rkEmpty text empty');
+  LKind := TuiClipboardReadDecide('sys', 'int', False, False, LText);
+  CheckTrue(LKind = rkEmpty, 'both unavailable -> rkEmpty');
+
+  { ⑤ 一步式 PasteText 同判据 }
+  LKind := TuiClipboardPasteText('sys', 'int', True, True, LText);
+  CheckTrue((LKind = rkSystem) and (LText = 'sys'), 'PasteText forwards Decide');
+  LKind := TuiClipboardPasteText('', '', False, False, LText);
+  CheckTrue((LKind = rkEmpty) and (LText = ''), 'PasteText empty safe');
+
+  { ⑥ 焦点路由：栏开恒写字段（正文选区不影响）；正文按选区/插 caret }
+  CheckTrue(TuiClipboardPasteRoute(cpfFindBar, False) = cptField,
+    'find bar focus -> field');
+  CheckTrue(TuiClipboardPasteRoute(cpfFindBar, True) = cptField,
+    'find bar focus -> field even with body selection');
+  CheckTrue(TuiClipboardPasteRoute(cpfGotoBar, True) = cptField,
+    'goto bar focus -> field');
+  CheckTrue(TuiClipboardPasteRoute(cpfBody, True) = cptReplaceSelection,
+    'body with selection -> replace');
+  CheckTrue(TuiClipboardPasteRoute(cpfBody, False) = cptInsertCaret,
+    'body no selection -> insert caret');
+end;
+
 { ── E3-T2 匹配器单源（纯函数层）：smart-case / 整词 / 不重叠 / 上限 /
   二分相交 / 全部替换（literal，非正则）/ 行号解析 / 栏文格式 ── }
 procedure TestFindMatcher;
@@ -7514,6 +7565,7 @@ begin
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find decor flags fallback (T4.1)', @TestFindDecorFlagsT41);
   T.Test('find preview increment (T4.1)', @TestFindPreviewIncrementT41);
+  T.Test('clipboard routing pure (T4.3)', @TestEditorClipboardRoutingPure);
   T.Test('editor completion page (E5)', @TestEditorPageCompletion);
   T.Test('editor completion long line (T2.7)',
     @TestEditorPageCompletionLongLine);

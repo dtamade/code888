@@ -50,6 +50,35 @@ procedure SessionCopyHintWrite(var AHint: TSessionCopyHint;
 function SessionCopyHintAdvance(var AHint: TSessionCopyHint;
   ANowSec: Double): Boolean;
 
+{ ── T4.3 统一剪贴板路由（纯判据单源，与 TuiCopyDecide 同层） ──
+  读侧三路：系统外部命令链优先 → core 内建 FClipboard 兜底 → 都不可得。
+  三仓裁决（CONTRACT §72/§115）：OSC52 读零命中，不实现 OSC52 读；
+  「写侧三通道 + 读侧 external 链 + 内建兜底」。本层零 IO：文本与
+  「可得性」由编排层传入，纯函数只做选择与路由。 }
+type
+  TuiClipboardReadKind = (rkSystem, rkInternal, rkEmpty);
+  { 粘贴焦点（调用方把 TEditorBarKind 投影到此，避免纯层反向依赖 findbar） }
+  TuiClipboardPasteFocus = (cpfBody, cpfFindBar, cpfGotoBar);
+  TuiClipboardPasteTarget = (cptField, cptReplaceSelection, cptInsertCaret);
+
+{ 读路径决策：系统可得且文本非空 → rkSystem；否则内建可得且非空 →
+  rkInternal；否则 rkEmpty。AText = 选中路的文本（rkEmpty 时为空）。
+  ASysAvailable/AInternalAvailable 由编排层按能力探测注入。 }
+function TuiClipboardReadDecide(const ASysText, AInternalText: string;
+  ASysAvailable, AInternalAvailable: Boolean;
+  out AText: string): TuiClipboardReadKind;
+
+{ 焦点路由：栏开 → 写当前字段；正文有选区 → 替换选区；正文无选区 →
+  插 caret。纯枚举，无副作用（执行面在 TEditorPageCtl.PasteText）。 }
+function TuiClipboardPasteRoute(AFocus: TuiClipboardPasteFocus;
+  AHasSelection: Boolean): TuiClipboardPasteTarget;
+
+{ 读 + 取最终文本一步式（宿主唯一调用面）：内部转发 ReadDecide，
+  rkEmpty → False + 空文本，不抛不静默（调用方可据此落 hint）。 }
+function TuiClipboardPasteText(const ASysText, AInternalText: string;
+  ASysAvailable, AInternalAvailable: Boolean;
+  out AText: string): TuiClipboardReadKind;
+
 { 刀 48：载荷是否可复制（纯函数）——cmNone 恒不可；cmOSC52 受上限
   （锚 codex OSC52_MAX_RAW_BYTES；超限拒绝防淹没终端）；cmExternal 不限。 }
 function TuiClipboardEligible(AMethod: TClipboardMethod; const AText: string): Boolean;
@@ -209,6 +238,49 @@ begin
   Result := SessionHintExpired(AHint.Hint, ANowSec, AHint.UntilSec);
   if Result then
     AHint.Hint := '';
+end;
+
+
+{ ── T4.3 统一剪贴板路由（纯函数实现） ── }
+
+function TuiClipboardReadDecide(const ASysText, AInternalText: string;
+  ASysAvailable, AInternalAvailable: Boolean;
+  out AText: string): TuiClipboardReadKind;
+begin
+  AText := '';
+  if ASysAvailable and (ASysText <> '') then
+  begin
+    AText := ASysText;
+    Exit(rkSystem);
+  end;
+  if AInternalAvailable and (AInternalText <> '') then
+  begin
+    AText := AInternalText;
+    Exit(rkInternal);
+  end;
+  Result := rkEmpty;
+end;
+
+function TuiClipboardPasteRoute(AFocus: TuiClipboardPasteFocus;
+  AHasSelection: Boolean): TuiClipboardPasteTarget;
+begin
+  case AFocus of
+    cpfFindBar, cpfGotoBar:
+      Result := cptField;               { 栏开：只写当前字段，正文零变化 }
+  else
+    if AHasSelection then
+      Result := cptReplaceSelection
+    else
+      Result := cptInsertCaret;
+  end;
+end;
+
+function TuiClipboardPasteText(const ASysText, AInternalText: string;
+  ASysAvailable, AInternalAvailable: Boolean;
+  out AText: string): TuiClipboardReadKind;
+begin
+  Result := TuiClipboardReadDecide(ASysText, AInternalText,
+    ASysAvailable, AInternalAvailable, AText);
 end;
 
 end.

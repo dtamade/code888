@@ -14429,3 +14429,15 @@
 - 验证：`make docs-check` PASS；本轮零代码改动，T4.1 收尾结论（test_editor 100/100、test-tui 33 全绿、check-editor-1m 12 门+mem PASS、check-core 186、check-modules edges=2976）沿用。
 - 结论：L1 验收通过；下一步 L2 纯判据 `TuiClipboardReadDecide`/`TuiClipboardPasteRoute` + 门测（R933）。
 - 下一步：L2 实现（R933）。
+
+## R933 — T4.3 L2 剪贴板路由纯判据（2026-11-06）
+
+- 时间：开始 2026-11-06 12:05；结束 2026-11-06 12:35（CST）。
+- 目标：交付纯层路由判据（三路读 + 焦点路由）并独立门测；接口冻结供 L3 装配/T4.2/T4.6 复用。
+- 改动：
+  - `src/code888.tui.session.clipboard.pas`：新增 `TuiClipboardReadKind(rkSystem/rkInternal/rkEmpty)`、`TuiClipboardPasteFocus/Target` 枚举、`TuiClipboardReadDecide`（系统可得且非空优先 → 内建兜底 → 空）、`TuiClipboardPasteRoute`（栏开恒写字段；正文按选区替换/插 caret）、`TuiClipboardPasteText`（一步式宿主调用面）。全部纯函数零 IO，文本与可得性由编排层注入；`TuiClipboardPasteFocus` 由调用方投影 `TEditorBarKind`，避免纯层反向依赖 `editor.findbar`。**不实现 OSC52 读**（三仓裁决）。
+  - `tests/tui/test_editor.lpr` 新增 `clipboard routing pure (T4.3)` 腿（系统优先、系统空/不可用回退内建、两路皆空/不可用 rkEmpty、一步式转发、焦点路由 5 态）+ uses `session.clipboard`。
+  - `docs/testing.md` 计数 3528、`docs/tui/CONTRACT.md` §73、`docs/tui/remediation.md` T4.3 L2 落地注、本轮 progress。
+- 验证：`test_editor` **101/101**；`check-modules` enforce PASS（edges=2976）；`docs-check`(3528) PASS；`check-core` 沿用 186 missing 0。零 core 源码改动。
+- 结论：L2 验收通过；下一步 L3 装配（`BarKey.WantPaste` 接系统读链 + 正文 Ctrl+V 改系统优先 + 焦点路由）+ 门测（含负控）。
+- 下一步：L3 实现（R934）。

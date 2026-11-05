@@ -4508,3 +4508,24 @@ PASS 文案改 `len(THR)` 动态。全量 12 THR 门 + mem 判定全绿。
 **E. 分层验收**：L1 状态/裁决（本轮）→ L2 纯判据 + 门测（R933）→
 L3 装配接线 + 门测（R934）→ L4 全量验证 + 文档 + 提交（R935）。逐层
 门测绿再进入下一层；负控至少一组（摘掉系统读接线 → 门测红）。
+
+## 73. T4.3 L2 剪贴板路由纯判据落地（2026-11-06，R933）
+
+**`code888.tui.session.clipboard`（纯决策单源，与 `TuiCopyDecide`/
+`TuiClipboardEligible` 同层，零 IO）** 新增：
+
+| 面 | 契约 |
+|---|---|
+| `TuiClipboardReadKind` | `rkSystem` / `rkInternal` / `rkEmpty` |
+| `TuiClipboardReadDecide(sys, internal; sysAvail, internalAvail; out text)` | 系统可得且非空 → rkSystem；否则内建可得且非空 → rkInternal；否则 rkEmpty。文本与可得性由编排层注入（本层不读外部命令/不碰 core `FClipboard`） |
+| `TuiClipboardPasteFocus` / `TuiClipboardPasteTarget` | `cpfBody/cpfFindBar/cpfGotoBar` → `cptField/cptReplaceSelection/cptInsertCaret`（调用方把 `TEditorBarKind` 投影进来，纯层不反向依赖 `editor.findbar`） |
+| `TuiClipboardPasteRoute(focus, hasSelection)` | 栏开恒写字段（正文选区不影响）；正文有选区替换、无选区插 caret |
+| `TuiClipboardPasteText` | 一步式读+取文本（宿主唯一调用面，内部转发 ReadDecide） |
+
+三仓裁决落地确认：**不实现 OSC52 读**（§72/§115 三家零命中）；「写侧
+external/OSC52/Win32/none 三通道 + 读侧 external 命令链 + 内建兜底」。
+
+**验收**：`test_editor` **101/101**（`clipboard routing pure (T4.3)`：系统
+优先于内建、系统空/不可用回退内建、两路皆空/不可用 rkEmpty、一步式
+转发、焦点路由 5 态）。`check-modules` PASS（edges=2976）、
+`docs-check`（3528）PASS、`check-core` 沿用 186 missing 0。零 core 源码改动。
