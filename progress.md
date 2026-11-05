@@ -14078,3 +14078,31 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3495 passed / 0 failed / 6 skipped**（`ttest_entries=3502`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r913-full2.log`）。首跑 `test_sched` D2-T2 `fast path zero wait expected 0 actual 1` 为共享机负载计时假红（19 套件处 1451/1/0），隔离 `build/bin/test_sched` **3×64/0/0** 全绿后复跑全量绿；门限未放松。
 - 结论：把「损坏可见」升级为「可逆、默认零写、显式批准才修」；owner 与 CLI 双层 fail-closed，不猜修任何不可证明安全的面。
 - 下一步：显式列文件提交 R913；之后优先评估「工具副作用 exactly-once / tool intent-commit」；M14 codelink 仅在外部依赖（hub 五问 + staging 联调窗口）解除后推进。
+
+## R914 — 工具 intent-commit 台账（2026-11-05/06）
+
+- 时间：开始 2026-11-05 22:40，结束 2026-11-06 00:25。
+- 目标：三仓对照 §3.32 登记的「工具副作用 exactly-once / tool intent-commit」边界。三仓只读子代理审计一致确认**都没有**产品级 per-tool-call intent-commit（codex 无 / opencode 部分但明说 at-least-once / grok 明确否认 exactly-once）。本刀做「可判定的凭证」，不谎报消除未知。
+- 设计（关键设计，三仓对照已先落 `docs/reference-codebases.md` §3.35）：
+  - **借** opencode 「durable intent 先提交、再 fork 副作用」硬时序；**拒**其 `running→aborted` 让 LLM 续跑（会重复副作用）。
+  - **借** grok `request_hash`/`Committed·NotCommitted` 二分；**拒**其「执行后写 result 日志」冒充 intent、以及「注入未执行合成结果」（把未知谎报为确定未执行）。
+  - **借** codex 「从历史重建已见 id」；**拒** `persist_rollout_items` 失败仅 error! 不阻断的 best-effort 纪律。
+  - **诚实边界**：工具写文件/执行命令/网络调用无法被 code888 原子化或回滚，故**不承诺 exactly-once 副作用**；只承诺「意图先 fsync 落盘 → 提交后可判定 → 崩溃后把未决显式暴露待人工对账」。
+- 改动：
+  - 新 `src/code888.runtime.tooljournal.pas`：`ToolLedgerPath` / `ToolLedgerHashOf` / `ToolParamsHash` / `ToolLedgerIntent`（fsync 硬门）/ `ToolLedgerCommit` / `ToolLedgerAudit`（坏行/坏 hash/坏 seq/版本不符/跨会话/孤儿 commit 具名计数，不静默跳过）/ `ToolLedgerInFlight`。格式 `<PersistDir>/.run/toolcalls.jsonl`，严格 seq + fnv64 hash 单源。
+  - `src/code888.runtime.turn.pas`：`TTurnMachine` 加 `FLedgerTurn`（与 journal 同源）/ `FLedgerSeq` / 批次 id 快照；`DoTools` 在 `ExecuteBatch` **之前**逐条落 intent（任一失败即整批不 dispatch 并回具名错误结果），`RecordMessage(FToolMsg)` **之后**逐条落 commit（state=ok/failed）；`hook 中止` 保持 in-flight 未决；新增 `tool_inflight` 崩溃注入探针（env 默认关、零开销）。
+  - `src/code888.cli.sessionops.pas`：第六面由 CLI 直接问 `runtime.tooljournal`（依赖朝内）；json 增 `tool_ledger` 块、plain 增 `info tool_ledger` + 逐条 `warn tool_ledger unresolved_call`；in-flight → warn（改 `R.WarnCount`，退出 0），坏档 → error（退出 2）。
+  - `src/code888.provider.replay.pas` / `assemble.pas`：新增 `CODE888_REPLAY_FIXTURE`（默认关）演练 env，可发 `tool_use_*` 帧；坏夹具退回纯文本，生产零行为变化。
+  - `tests/runtime/test_journal.lpr`：+5 门测（往返 / in-flight 可见 / 坏档具名 / 哈希单源 / 同 call 多轮逐对抵消）。
+  - `scripts/check_crash_matrix.py`：`tool_inflight` 第四阶段 + json 台账断言。
+- 验证：
+  - `test_journal` **17 passed / 0 failed / 0 skipped**（+5）；`test_runtime` 全组绿；`ttest_entries=3507`。
+  - 真机正控：`CODE888_REPLAY_FIXTURE` 发 tool_use 跑 turn → 台账 10 对 intent/commit 逐对结算，`session verify` `tool_ledger committed=10 in_flight=0 damage=0`、退出 0；json 块结构正确。
+  - 真机决定性负控：`FULL=1` 全矩阵 **4 阶段全绿**（`after_user` / `after_assistant` / `before_done` / `tool_inflight`）；`tool_inflight` 阶段在「intent 已 fsync、工具未 dispatch」窗口发真实 SIGKILL，崩溃后 `session verify` 报 `in_flight=1` + warn 可见 + 无 damage + 退出 0（未决非损坏）+ `recover` 仍可见未收尾 turn，且**不自动重放**。
+  - 真机发现并修掉的真实缺陷：初版把「同 `(turn,call)` 重复出现」误判 `Duplicate`（replay fixture 恒定重放 call_1 时 damage=18、verify 假红）；改为按严格 seq 逐对抵消配对，并补 `multi-round same call` 门测锁住。
+  - `make check-modules` enforce PASS（edges=2957/2957；结构门曾实锤拦下 `session.integrity`(L1) → `runtime.tooljournal`(L3) 反向依赖，已改由 CLI 组装）；`make docs-check` / `gen-test-count --check` / `check-followup` / `git diff --check` PASS。
+  - `make check-cli-contract` **53 项全一致**、`make check-duplication` PASS、`FULL=1 make check-crash-matrix` **RC=0**（四阶段全绿，新 `tool_inflight` 已进重门）。
+  - 负控：禁用 `tool_inflight` 注入探针并重建 → 矩阵 **RC=1**（`ready file never appeared`，旧行为必须变红）；逐字节还原后重建 → **RC=0**。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3500 passed / 0 failed / 6 skipped**（`ttest_entries=3507`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r914-full2.log`）。首跑门测全绿（3500/0/6）但 `check-modules` 因 `provider.replay` 两条新 uses 边未登记而红，regen allowlist 后复跑全绿；非产品缺陷、门限未放松。
+- 结论：把「工具副作用状态未知」从三仓的 at-least-once/谎报未执行，升级为「意图可判定 + 未决显式暴露 + 不自动重放」；诚实边界写进 CONTRACT 与用户文档。
+- 下一步：显式列文件提交 R914；之后继续架构现代化巡检（工具调用去重/取消语义、或 server 面一致性）。

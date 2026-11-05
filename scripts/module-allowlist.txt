@@ -154,6 +154,7 @@ code888.cli.sessionops	code888.config	baseline	-
 code888.cli.sessionops	code888.protocol	baseline	-
 code888.cli.sessionops	code888.protocol.codec	baseline	-
 code888.cli.sessionops	code888.runtime.journal	baseline	-
+code888.cli.sessionops	code888.runtime.tooljournal	baseline	-
 code888.cli.sessionops	code888.server.discover	baseline	-
 code888.cli.sessionops	code888.server.superset	baseline	-
 code888.cli.sessionops	code888.server.tcprpc	baseline	-
@@ -440,8 +441,10 @@ code888.provider.openai	nextpas.core.text.conv	baseline	-
 code888.provider.openai	nextpas.core.text.view	baseline	-
 code888.provider.replay	code888.protocol	baseline	-
 code888.provider.replay	code888.provider	baseline	-
+code888.provider.replay	nextpas.core.fs	baseline	-
 code888.provider.replay	nextpas.core.json	baseline	-
 code888.provider.replay	nextpas.core.json.value	baseline	-
+code888.provider.replay	nextpas.core.os.env	baseline	-
 code888.provider.replay	nextpas.core.text.conv	baseline	-
 code888.provider.reqmapping	code888.protocol	baseline	-
 code888.provider.reqmapping	code888.provider	baseline	-
@@ -815,6 +818,13 @@ code888.runtime.subagent.seeds	code888.runtime.steer	baseline	-
 code888.runtime.subagent.seeds	nextpas.core.json.builder	baseline	-
 code888.runtime.subagent.seeds	nextpas.core.text.conv	baseline	-
 code888.runtime.subagent.seeds	nextpas.core.thread.intf	baseline	-
+code888.runtime.tooljournal	nextpas.core.base	baseline	-
+code888.runtime.tooljournal	nextpas.core.checksum.fnv64	baseline	-
+code888.runtime.tooljournal	nextpas.core.fs	baseline	-
+code888.runtime.tooljournal	nextpas.core.json	baseline	-
+code888.runtime.tooljournal	nextpas.core.json.builder	baseline	-
+code888.runtime.tooljournal	nextpas.core.json.value	baseline	-
+code888.runtime.tooljournal	nextpas.core.text.ascii	baseline	-
 code888.runtime.turn	code888.hooks	baseline	-
 code888.runtime.turn	code888.protocol	baseline	-
 code888.runtime.turn	code888.protocol.codec	baseline	-
@@ -830,6 +840,7 @@ code888.runtime.turn	code888.runtime.sched	baseline	-
 code888.runtime.turn	code888.runtime.state	baseline	-
 code888.runtime.turn	code888.runtime.steer	baseline	-
 code888.runtime.turn	code888.runtime.subagent	baseline	-
+code888.runtime.turn	code888.runtime.tooljournal	baseline	-
 code888.runtime.turn	code888.runtime.turn.filelane	baseline	-
 code888.runtime.turn	code888.session	baseline	-
 code888.runtime.turn	code888.session.flightrec	baseline	-

@@ -117,6 +117,7 @@ uses
   code888.session.integrity,
   code888.session.export,
   code888.runtime.journal,
+  code888.runtime.tooljournal,
   code888.cli.format,
   code888.server.discover,
   code888.server.udsrpc,
@@ -1633,7 +1634,7 @@ begin
 end;
 
 function IntegrityReportJson(const R: TIntegrityReport;
-  const AJournal: TRunJournalAudit): string;
+  const AJournal: TRunJournalAudit; const ATool: TToolLedgerAudit): string;
 var
   B: IJsonBuilder;
   I: Integer;
@@ -1662,6 +1663,20 @@ begin
   B.Key('bad_seq'); B.Int(AJournal.BadSeq);
   B.Key('foreign_session'); B.Int(AJournal.ForeignSession);
   B.Key('unfinished'); B.Int(AJournal.Unfinished);
+  B.EndObject;
+  B.Key('tool_ledger');
+  B.BeginObject;
+  B.Key('exists'); B.Bool(ATool.Exists);
+  B.Key('intents'); B.Int(ATool.IntentCount);
+  B.Key('commits'); B.Int(ATool.CommitCount);
+  B.Key('committed'); B.Int(ATool.Committed);
+  B.Key('in_flight'); B.Int(ATool.InFlight);
+  B.Key('orphan_commit'); B.Int(ATool.OrphanCommit);
+  B.Key('bad_json'); B.Int(ATool.BadJson);
+  B.Key('bad_hash'); B.Int(ATool.BadHash);
+  B.Key('bad_version'); B.Int(ATool.BadVersion);
+  B.Key('bad_seq'); B.Int(ATool.BadSeq);
+  B.Key('duplicate'); B.Int(ATool.Duplicate);
   B.EndObject;
   B.Key('findings');
   B.BeginArray;
@@ -1692,6 +1707,9 @@ var
   Sess: TSession;
   R, R2: TIntegrityReport;
   J: TRunJournalAudit;
+  TL: TToolLedgerAudit;
+  TLE: TToolLedgerEntryArray;
+  LedgerDamage, LedgerBad: Integer;
   A: TIntegrityRepairActionArray;
   I: Integer;
   BadJournal, Local, PlanMode, ApplyMode: Boolean;
@@ -1743,8 +1761,25 @@ begin
     Inc(R.ErrorCount);
     R.Ok := False;
   end;
+  { R914 第六面：CLI 层直接问 runtime.tooljournal（依赖朝内合规），
+    in-flight = 未决（warn，人工对账），damage = 台账不可信（error）。 }
+  ToolLedgerAudit(SessId, Dir, TL);
+  LedgerBad := TL.BadJson + TL.BadHash + TL.BadVersion + TL.BadSeq +
+    TL.OrphanCommit + TL.Duplicate;
+  LedgerDamage := LedgerBad;
+  if TL.InFlight > 0 then
+  begin
+    { R914：in-flight 是「未决」，必须进报告计数（warn），交人工对账；
+      不是数据损坏，不改 Ok/退出码，但绝不能被静默吞掉。 }
+    Inc(R.WarnCount, TL.InFlight);
+  end;
+  if LedgerBad > 0 then
+  begin
+    Inc(R.ErrorCount);
+    R.Ok := False;
+  end;
   if Fmt = 'json' then
-    WriteLn(IntegrityReportJson(R, J))
+    WriteLn(IntegrityReportJson(R, J, TL))
   else
   begin
     WriteLn('session ', SessId, ' ok=', R.Ok,
@@ -1763,6 +1798,25 @@ begin
       WriteLn('info journal absent');
     if BadJournal then
       WriteLn('error journal integrity: damaged lines must not be silently skipped');
+    if TL.Exists then
+    begin
+      WriteLn('info tool_ledger intents=', TL.IntentCount,
+        ' commits=', TL.CommitCount, ' committed=', TL.Committed,
+        ' in_flight=', TL.InFlight, ' damage=', LedgerDamage);
+      if TL.InFlight > 0 then
+      begin
+        ToolLedgerInFlight(SessId, Dir, TLE);
+        for I := 0 to High(TLE) do
+          WriteLn('warn tool_ledger unresolved_call call=', TLE[I].CallId,
+            ' tool=', TLE[I].Tool, ' params_hash=', TLE[I].ParamsHash,
+            ' (side-effect state UNDECIDED; reconcile manually)');
+      end;
+      if LedgerBad > 0 then
+        WriteLn('error tool_ledger integrity: bad/orphan/duplicate rows; ',
+          'intent-commit evidence is not trustworthy');
+    end
+    else
+      WriteLn('info tool_ledger absent (R914 前的会话或无工具调用)');
   end;
   { R913：修复模式在完成体检报告后执行；默认 dry-run 零写，--apply 显式写。
     修复后复跑只读体检，报告真实结果（不再沿用修复前的 error 计数）。 }

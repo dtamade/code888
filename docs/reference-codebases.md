@@ -937,6 +937,26 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.session.integrity.pas`（`SessionIntegrityRepair` / `PlanTornTail` / `PlanIndex` / `EventSourceHasUnrepairable`）、`src/code888.cli.parse.pas`（`ParseVerifyOptions`）、`src/code888.cli.sessionops.pas`（`IntegrityRepairJson` / `PrintRepairPlain` / CLI 拒修守卫）、`tests/session/test_session.lpr`、`tests/phase1/test_phase1.lpr`、`docs/cli/CONTRACT.md`。
 
+### 3.35 工具 intent-commit 台账（R914，2026-11-05）
+
+> 触发：§3.32 把「工具副作用 exactly-once」列为下一刀边界。本轮三个只读子代理逐仓核验「工具执行前是否落持久化意图、崩溃恢复是否保证副作用不重复」，结论一致：**三仓都没有产品级 per-tool-call intent-commit**。
+
+| 维度 | codex | opencode | grok-build | code888 R914 |
+|---|---|---|---|---|
+| 执行前持久 intent | 无（`RolloutItem` 无 intent/commit 变体；`ExecCommandBegin` 等被 `policy.rs:160` 明列 "Transient, non-durable"） | **有**：`Tool.Called` durable event 单事务投影后才 fork（`step.ts:104` / `bus.ts:284`） | 无：workflow journal 是「执行后 result 日志」（`engine.rs:332` `record` 在 `blocking_recv()` 之后） | `<PersistDir>/.run/toolcalls.jsonl`，`intent` 行 **fsync 后才 dispatch** |
+| 幂等键 | 无（`SeenIds` 是 best-effort 元数据，不拦截执行） | `(sessionID, assistantMessageID, call.id, input)` 但 `call_id` 列无 UNIQUE | `seq+kind+req_hash`，**无 tool_call_id** | `(session, turn, call_id, params_hash)` 纯哈希单源 |
+| 崩溃恢复语义 | 空输入重驱动模型（`turn_input.rs:293`），不重放工具 | running→`aborted` 让 LLM 续跑（`llm.ts:409`）；`restart.ts:53` 明说 **at-least-once** | 注入「未执行」合成结果（`conversation.rs:2053`）；文档 `04-slash-commands.md:325` 明说 **"resume is not exactly-once"** | in-flight intent **显式暴露待人工对账**；不自动重跑、不谎报未执行 |
+| 明确否认 | `otel/README.md:152` "without an exactly-once guarantee"；`exec-server/README.md:49` "does not persist execution state" | `file-mutation.ts:134` TODO：「`Tool.Called` 与 durable settlement 之间没有 crash recovery / idempotency」 | 同上文档 | 不声称 exactly-once 副作用，只声称意图可判定 |
+| 现成相邻零件 | `SeenIds::from_history`（resume 重建已见 id）、`persist()/flush()` barrier | turn 级 write-ahead claim + `maxAttempts` 防 crash-loop | `request_hash(kind, canonical_json(payload))`、`Committed/NotCommitted` 二分、`ReplayBudget`、CAS-on-base-hash 幂等发布 | 借哈希与二分、拒其「执行后记录」冒充 intent |
+
+**borrow / reject**：
+- **借** opencode 「durable intent 先提交、再 fork 副作用」的硬时序（`step.ts:104` + `bus.commitDurableEvent` 单事务）；但**拒**它的 `running→aborted` 恢复语义——`restart.ts:53` 自认 at-least-once，`file-mutation.ts:134` 的 TODO 承认窗口无幂等；把「意图已落库」等同于「副作用已提交」，会在崩溃后把「已产生副作用但无成功结果」的调用重新交给模型 → 重复写文件/重复执行命令。
+- **借** grok `request_hash(kind, canonical_json(payload))`（`journal.rs:355`）作为 `params_hash` 口径、`Committed/NotCommitted` 二分、torn-line 隔离；但**拒**「执行后写 result 日志」冒充 intent（`engine.rs:332`），也**拒**「崩溃恢复注入合成『未执行』结果」——那是把「未知」谎报为「确定未执行」。
+- **借** codex 「从历史重建已见 id」的思路（`SeenIds::from_history`）作为恢复时对账凭证；但**拒** `persist_rollout_items` 失败仅 `error!` 不阻断（`session/mod.rs:4551`）的 best-effort 纪律——code888 的 intent 必须 fsync 成功才 dispatch。
+- **不声称**：工具副作用（写文件 / 执行命令 / 网络调用）本身无法被 code888 原子化或回滚，故 **不承诺 exactly-once**。三态 `intent`（已落盘、副作用状态未知）→ `commit`（工具结果已进事件轨，可判定）/ 崩溃后残留 in-flight = **未决**，进入显式待对账态；台账不自动重放工具、不由模型静默续跑。这是把「未知」诚实暴露并给出可判定凭证，而非消除未知。
+
+**证据落点**：`src/code888.runtime.tooljournal.pas`、`src/code888.runtime.turn.pas`（`DoTools` intent/commit 接线）、`src/code888.session.integrity.pas`（第六面）、`tests/runtime/test_tooljournal.lpr`、`scripts/check_crash_matrix.py`、各 CONTRACT。
+
 ---
 
 ## 6. 修订

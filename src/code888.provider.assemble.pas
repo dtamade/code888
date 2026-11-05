@@ -367,7 +367,7 @@ begin
   end;
   if Key = 'replay' then
   begin
-    EnsureReplayRegistered;
+    EnsureReplayRegisteredFromEnv;
     Exit(ResolveProvider('replay'));
   end;
   if Key = 'anthropic' then

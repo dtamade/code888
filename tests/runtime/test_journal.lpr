@@ -13,7 +13,8 @@ uses
   nextpas.core.fs,
   nextpas.core.test,
   nextpas.core.time,
-  code888.runtime.journal;
+  code888.runtime.journal,
+  code888.runtime.tooljournal;
 
 var
   T: TTestSuite;
@@ -332,6 +333,142 @@ begin
   end;
 end;
 
+{ R914：工具 intent-commit 台账。intent 先落盘、commit 后落盘；
+  只有 intent 无 commit = in-flight 未决，必须可列出交人工对账。 }
+procedure TestToolLedgerRoundTrip;
+var
+  Dir, Session: string;
+  A: TToolLedgerAudit;
+  E: TToolLedgerEntryArray;
+begin
+  Dir := NewRoot('toolledger');
+  Session := 's-tool';
+  try
+    CheckTrue(ToolLedgerIntent(Dir, Session, 't1', 'call-a', 'write_file',
+      '{"path":"a.txt"}', 1), 'intent 1 fsync ok');
+    CheckTrue(ToolLedgerCommit(Dir, Session, 't1', 'call-a', 'ok', 2),
+      'commit 1 fsync ok');
+    CheckTrue(ToolLedgerAudit(Session, Dir, A), 'audit reads ledger');
+    CheckTrue(A.Exists, 'ledger exists');
+    CheckEqual(Int64(1), Int64(A.IntentCount), 'one intent');
+    CheckEqual(Int64(1), Int64(A.CommitCount), 'one commit');
+    CheckEqual(Int64(1), Int64(A.Committed), 'call-a committed');
+    CheckEqual(Int64(0), Int64(A.InFlight), 'no in-flight');
+    CheckEqual(Int64(0), Int64(A.BadHash), 'no bad hash');
+    CheckEqual(Int64(0), Int64(A.OrphanCommit), 'no orphan commit');
+    CheckEqual(Int64(0), Int64(ToolLedgerInFlight(Session, Dir, E)),
+      'in-flight list empty');
+  finally
+    DropRoot(Dir);
+  end;
+end;
+
+procedure TestToolLedgerInFlightVisible;
+var
+  Dir, Session: string;
+  A: TToolLedgerAudit;
+  E: TToolLedgerEntryArray;
+begin
+  Dir := NewRoot('toolinflight');
+  Session := 's-tool';
+  try
+    CheckTrue(ToolLedgerIntent(Dir, Session, 't1', 'call-a', 'write_file',
+      '{"path":"a.txt"}', 1), 'call-a intent');
+    CheckTrue(ToolLedgerCommit(Dir, Session, 't1', 'call-a', 'ok', 2),
+      'call-a commit');
+    { call-b 模拟：intent 已 fsync，工具执行中进程被 SIGKILL，无 commit }
+    CheckTrue(ToolLedgerIntent(Dir, Session, 't1', 'call-b', 'exec',
+      '{"cmd":"make"}', 3), 'call-b intent (crash here)');
+    CheckTrue(ToolLedgerAudit(Session, Dir, A), 'audit after simulated crash');
+    CheckEqual(Int64(2), Int64(A.IntentCount), 'two intents');
+    CheckEqual(Int64(1), Int64(A.CommitCount), 'one commit');
+    CheckEqual(Int64(1), Int64(A.Committed), 'call-a committed');
+    CheckEqual(Int64(1), Int64(A.InFlight), 'call-b is in-flight');
+    CheckEqual(Int64(1), Int64(ToolLedgerInFlight(Session, Dir, E)),
+      'in-flight list has one');
+    CheckEqual('call-b', E[0].CallId, 'in-flight call id');
+    CheckEqual('exec', E[0].Tool, 'in-flight tool');
+    CheckEqual(ToolParamsHash('exec', '{"cmd":"make"}'), E[0].ParamsHash,
+      'in-flight params hash');
+  finally
+    DropRoot(Dir);
+  end;
+end;
+
+procedure TestToolLedgerDamageNamed;
+var
+  Dir, Session, P: string;
+  A: TToolLedgerAudit;
+begin
+  Dir := NewRoot('tooldamage');
+  Session := 's-tool';
+  try
+    CheckTrue(ToolLedgerIntent(Dir, Session, 't1', 'call-a', 'write_file',
+      '{"path":"a.txt"}', 1), 'valid intent');
+    P := ToolLedgerPath(Dir);
+    AppendFileText(P, 'not json at all' + #10);
+    AppendFileText(P,
+      '{"v":1,"seq":9,"kind":"commit","session":"s-tool","turn":"t1",' +
+      '"call":"ghost","state":"ok","hash":"deadbeef"}' + #10);
+    CheckTrue(ToolLedgerAudit(Session, Dir, A), 'audit reads damaged ledger');
+    CheckEqual(Int64(1), Int64(A.BadJson), 'bad json named');
+    CheckEqual(Int64(1), Int64(A.BadHash), 'forged hash named');
+    CheckEqual(Int64(0), Int64(A.OrphanCommit),
+      'forged row excluded from pairing');
+    CheckEqual(Int64(1), Int64(A.InFlight),
+      'valid intent without commit stays in-flight');
+  finally
+    DropRoot(Dir);
+  end;
+end;
+
+{ R914 真机回归：模型每轮重发同名 call_id 是合法多轮（replay fixture 恒
+  定重放 call_1）；逐对抵消后必须全 settled，不得误报 duplicate/damage。 }
+procedure TestToolLedgerMultiRoundSameCall;
+var
+  Dir, Session: string;
+  A: TToolLedgerAudit;
+  I: Integer;
+begin
+  Dir := NewRoot('toolmulti');
+  Session := 's-tool';
+  try
+    for I := 1 to 10 do
+    begin
+      CheckTrue(ToolLedgerIntent(Dir, Session, 't1', 'call_1', 'bash',
+        '{"cmd":"echo"}', I * 2 - 1), 'intent round ' + IntToStr(I));
+      CheckTrue(ToolLedgerCommit(Dir, Session, 't1', 'call_1', 'ok',
+        I * 2), 'commit round ' + IntToStr(I));
+    end;
+    CheckTrue(ToolLedgerAudit(Session, Dir, A), 'audit multi-round');
+    CheckEqual(Int64(10), Int64(A.IntentCount), '10 intents');
+    CheckEqual(Int64(10), Int64(A.CommitCount), '10 commits');
+    CheckEqual(Int64(10), Int64(A.Committed), 'all 10 settled');
+    CheckEqual(Int64(0), Int64(A.InFlight), 'no in-flight');
+    CheckEqual(Int64(0), Int64(A.Duplicate), 'same call_id not duplicate');
+    CheckEqual(Int64(0), Int64(A.OrphanCommit), 'no orphan');
+  finally
+    DropRoot(Dir);
+  end;
+end;
+
+procedure TestToolLedgerHashSingleSource;
+var
+  H1, H2, P1, P2: string;
+begin
+  H1 := ToolLedgerHashOf('intent', 's', 't1', 'c1', 'v');
+  H2 := ToolLedgerHashOf('intent', 's', 't1', 'c1', 'v');
+  CheckEqual(H1, H2, 'hash deterministic');
+  CheckFalse(H1 = ToolLedgerHashOf('commit', 's', 't1', 'c1', 'v'),
+    'kind scoped');
+  CheckFalse(H1 = ToolLedgerHashOf('intent', 's', 't1', 'c2', 'v'),
+    'call scoped');
+  P1 := ToolParamsHash('write_file', '{"path":"a"}');
+  P2 := ToolParamsHash('write_file', '{"path":"b"}');
+  CheckFalse(P1 = P2, 'params hash sensitive to input');
+  CheckFalse(P1 = ToolParamsHash('exec', '{"path":"a"}'), 'tool scoped');
+end;
+
 begin
   Randomize;
   T := TTestSuite.Create('runtime-journal');
@@ -341,6 +478,11 @@ begin
   T.Test('claim resume idempotent', @TestClaimIdempotent);
   T.Test('corrupt line tolerated', @TestCorruptLineTolerated);
   T.Test('R910 audit reports damage', @TestJournalAuditReportsDamage);
+  T.Test('R914 tool ledger round trip', @TestToolLedgerRoundTrip);
+  T.Test('R914 tool ledger in-flight visible', @TestToolLedgerInFlightVisible);
+  T.Test('R914 tool ledger damage named', @TestToolLedgerDamageNamed);
+  T.Test('R914 tool ledger multi-round same call', @TestToolLedgerMultiRoundSameCall);
+  T.Test('R914 tool ledger hash single source', @TestToolLedgerHashSingleSource);
   T.Test('key stability', @TestKeyStability);
   T.Test('prompt cut', @TestPromptCut);
   T.Test('seq across reopen', @TestSeqAcrossReopen);
