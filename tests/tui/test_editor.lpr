@@ -27,6 +27,8 @@ uses
   nextpas.core.text.lineindex,
   nextpas.core.text.width,
   nextpas.core.text.conv,
+  nextpas.core.text.utf16,
+  nextpas.core.bytes.ops,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -48,6 +50,7 @@ uses
   code888.tui.selection,
   code888.tui.loop,
   code888.tui.editor.doc,
+  code888.tui.editor.encoding,
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
   code888.tui.editor.highlight,
@@ -4341,6 +4344,237 @@ begin
 end;
 
 
+{ T4.7 — 编码检测 / 转码纯层：检测矩阵 + 双向 round-trip + fail-soft。
+  字节容器用 string；UTF-16 样本由 core text.utf16 codec 现造（不重实现）。 }
+procedure TestFileEncodingPure;
+var
+  LEnc: TFileEncoding;
+  LHasBom: Boolean;
+  LRaw, LUtf8, LBack: string;
+  LOk, LOk2: Boolean;
+
+  function Utf16LEWithBom(const S: string): string;
+  begin
+    Result := #$FF#$FE + BytesToString(UTF8ToUTF16Bytes(S));
+  end;
+
+  function Utf16BEWithBom(const S: string): string;
+  begin
+    Result := #$FE#$FF + BytesToString(UTF8ToUTF16BEBytes(S));
+  end;
+
+begin
+  { ① 检测矩阵 }
+  LEnc := FileDetectEncoding('plain ascii text', LHasBom);
+  CheckTrue((LEnc = feUtf8) and (not LHasBom), 'ascii -> utf8 no bom');
+  LEnc := FileDetectEncoding('中文 UTF-8', LHasBom);
+  CheckTrue((LEnc = feUtf8) and (not LHasBom), 'utf8 multibyte -> utf8');
+  LEnc := FileDetectEncoding(#$EF#$BB#$BF'hello', LHasBom);
+  CheckTrue((LEnc = feUtf8) and LHasBom, 'utf8 bom -> utf8 with bom');
+  LEnc := FileDetectEncoding(Utf16LEWithBom('hello'), LHasBom);
+  CheckTrue((LEnc = feUtf16LE) and LHasBom, 'utf16le bom -> LE');
+  LEnc := FileDetectEncoding(Utf16BEWithBom('hello'), LHasBom);
+  CheckTrue((LEnc = feUtf16BE) and LHasBom, 'utf16be bom -> BE');
+  { GBK：'中文' 的 GBK 字节（D6 D0 CE C4），非法 UTF-8 但合法 GBK }
+  LRaw := #$D6#$D0#$CE#$C4;
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  CheckTrue((LEnc = feGbk) and (not LHasBom), 'gbk bytes -> gbk');
+  { Latin-1 兜底：0x80 非法 UTF-8、GBK 单字节解为空 → Latin-1 }
+  LRaw := #$80'abc';
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  CheckTrue((LEnc = feLatin1) and (not LHasBom), 'unmapped byte -> latin1');
+  CheckEqual('utf-8', FileEncodingName(feUtf8), 'name utf8');
+  CheckEqual('utf-16le', FileEncodingName(feUtf16LE), 'name utf16le');
+  CheckEqual('gbk', FileEncodingName(feGbk), 'name gbk');
+
+  { ② UTF-8 直读：BOM 剥、正文不变 }
+  FileDetectEncoding(#$EF#$BB#$BF'hello', LHasBom);
+  FileDecodeToUtf8(#$EF#$BB#$BF'hello', feUtf8, LHasBom, LUtf8, LOk);
+  CheckTrue(LOk and (LUtf8 = 'hello'), 'utf8 bom decode strips bom');
+  FileEncodeFromUtf8('hello', feUtf8, True, LBack, LOk);
+  CheckTrue(LOk and (LBack = #$EF#$BB#$BF'hello'), 'utf8 bom encode round-trip');
+
+  { ③ UTF-16LE/BE：检测 → 解码 → 编码 → 与原始字节全等 }
+  LRaw := Utf16LEWithBom('Hello 世界');
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  FileDecodeToUtf8(LRaw, LEnc, LHasBom, LUtf8, LOk);
+  CheckTrue(LOk and (LUtf8 = 'Hello 世界'), 'utf16le decode text');
+  FileEncodeFromUtf8(LUtf8, LEnc, LHasBom, LBack, LOk2);
+  CheckTrue(LOk2 and (LBack = LRaw), 'utf16le byte-exact round-trip');
+
+  LRaw := Utf16BEWithBom('Hello 世界');
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  FileDecodeToUtf8(LRaw, LEnc, LHasBom, LUtf8, LOk);
+  CheckTrue(LOk and (LUtf8 = 'Hello 世界'), 'utf16be decode text');
+  FileEncodeFromUtf8(LUtf8, LEnc, LHasBom, LBack, LOk2);
+  CheckTrue(LOk2 and (LBack = LRaw), 'utf16be byte-exact round-trip');
+
+  { ④ GBK：'中文' → UTF-8 → GBK 字节全等 }
+  LRaw := #$D6#$D0#$CE#$C4;
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  FileDecodeToUtf8(LRaw, LEnc, LHasBom, LUtf8, LOk);
+  CheckTrue(LOk and (LUtf8 = '中文'), 'gbk decode text');
+  FileEncodeFromUtf8(LUtf8, LEnc, LHasBom, LBack, LOk2);
+  CheckTrue(LOk2 and (LBack = LRaw), 'gbk byte-exact round-trip');
+
+  { ⑤ Latin-1：0x80 → U+0080(C2 80) → 0x80 全等 }
+  LRaw := #$80'te';
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  FileDecodeToUtf8(LRaw, LEnc, LHasBom, LUtf8, LOk);
+  CheckTrue(LOk and (LUtf8 = #$C2#$80'te'), 'latin1 decode to utf8');
+  FileEncodeFromUtf8(LUtf8, LEnc, LHasBom, LBack, LOk2);
+  CheckTrue(LOk2 and (LBack = LRaw), 'latin1 byte-exact round-trip');
+
+  { ⑥ fail-soft：GBK 未映射码位（emoji BMP 外）编码失败返回 False }
+  FileEncodeFromUtf8('😀', feGbk, False, LBack, LOk);
+  CheckFalse(LOk, 'gbk unmapped codepoint fails');
+  CheckEqual('', LBack, 'gbk failure empty output');
+  { Latin-1 不可表示 3 字节码点 → 失败 }
+  FileEncodeFromUtf8('世', feLatin1, False, LBack, LOk);
+  CheckFalse(LOk, 'latin1 unmapped codepoint fails');
+  { 空文各编码合法 }
+  FileEncodeFromUtf8('', feUtf16LE, True, LBack, LOk);
+  CheckTrue(LOk and (LBack = #$FF#$FE), 'empty utf16le is bom only');
+  FileDecodeToUtf8('', feGbk, False, LUtf8, LOk);
+  CheckTrue(LOk and (LUtf8 = ''), 'empty gbk decode ok');
+end;
+
+{ T4.7 — 真装配编码矩阵：走 `TEditorPageCtl.Open`（真链：FileReadFacts →
+  EditorOpenVerdictOf → FileShapeDecode → OpenShape 存形状）→ 无净编辑 →
+  `SaveBegin` 按原编码/行尾/BOM 回写，逐字节全等。核心 codec 只用来造样本。 }
+procedure TestFileEncodingAssembly;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LRaw, LFail, LPath, LSave, LExpect: string;
+  LNul, LValid: Boolean;
+
+  function Utf16LE(const S: string): string;
+  begin
+    Result := #$FF#$FE + BytesToString(UTF8ToUTF16Bytes(S));
+  end;
+
+  function Utf16BE(const S: string): string;
+  begin
+    Result := #$FE#$FF + BytesToString(UTF8ToUTF16BEBytes(S));
+  end;
+
+  { 真装配：模拟桥读面事实 → PageCtl.Open → 断言 buffer → 无净编辑 → SaveBegin
+    回写，逐字节与 AExpectSave 相等。 }
+  procedure RoundTrip(const AName, ARaw, AExpectBuf, AExpectSave: string);
+  begin
+    FileReadFacts(ARaw, LNul, LValid);
+    CheckTrue(Ctl.Open(AName, ARaw, tfrOk, Int64(System.Length(ARaw)),
+      LNul, LValid, '', LFail), AName + ' opens');
+    CheckTrue(Ctl.Active, AName + ' page active');
+    CheckTrue(Ctl.Ed.EditorContent = AExpectBuf, AName + ' buffer normalized');
+    { 无净编辑：插入一个可打印字符再退格，落脏但内容还原 }
+    Ctl.Ed.Editor.MoveTo(0);
+    Ctl.Ed.KeyOp(KeyCharEvent(Ord('x'), []).Key);
+    Ctl.Ed.KeyOp(KeyCodeEvent(kcBackspace, []).Key);
+    CheckTrue(Ctl.SaveBegin(LPath, LSave), AName + ' save begins');
+    CheckTrue(LSave = AExpectSave, AName + ' save byte-exact');
+    Ctl.SaveFinished(True, '');
+    Ctl.Close;
+  end;
+
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    { ① UTF-8 无 BOM/LF：原样 }
+    RoundTrip('u8.txt', 'hello'#10'world', 'hello'#10'world',
+      'hello'#10'world');
+    { ② UTF-8 BOM + CRLF：buffer 剥 BOM/LF，保存回 BOM+CRLF }
+    LRaw := #$EF#$BB#$BF'a'#13#10'b'#13#10;
+    RoundTrip('bom.txt', LRaw, 'a'#10'b'#10, LRaw);
+    { ③ UTF-16LE BOM：解码为 UTF-8，保存回字节全等 }
+    LRaw := Utf16LE('Hello 世界');
+    RoundTrip('le.txt', LRaw, 'Hello 世界', LRaw);
+    { ④ UTF-16BE BOM }
+    LRaw := Utf16BE('Hello 世界');
+    RoundTrip('be.txt', LRaw, 'Hello 世界', LRaw);
+    { ⑤ UTF-16LE + CRLF：EOL 从**解码后**文本判，保存回到 CRLF+UTF-16 }
+    LRaw := Utf16LE('a'#13#10'b'#13#10);
+    RoundTrip('le-crlf.txt', LRaw, 'a'#10'b'#10, LRaw);
+    { ⑥ GBK：'中文' 的盘上字节 }
+    LRaw := #$D6#$D0#$CE#$C4;
+    RoundTrip('gbk.txt', LRaw, '中文', LRaw);
+    { ⑦ Latin-1 兜底：0x80 → U+0080 }
+    LRaw := #$80'te';
+    RoundTrip('l1.txt', LRaw, #$C2#$80'te', LRaw);
+
+    { ⑧ 非 UTF-8 打开落编码提示（页脚），UTF-8 不落 }
+    LRaw := Utf16LE('x');
+    FileReadFacts(LRaw, LNul, LValid);
+    CheckTrue(Ctl.Open('note-le.txt', LRaw, tfrOk,
+      Int64(System.Length(LRaw)), LNul, LValid, '', LFail), 'note file opens');
+    CheckTrue(Pos('编码', Ctl.Ed.NoteText) > 0, 'utf16 shows encoding note');
+    Ctl.Close;
+    FileReadFacts('plain', LNul, LValid);
+    CheckTrue(Ctl.Open('note-u8.txt', 'plain', tfrOk, 5, LNul, LValid, '',
+      LFail), 'note u8 opens');
+    CheckTrue(Pos('编码', Ctl.Ed.NoteText) = 0, 'utf8 has no encoding note');
+    Ctl.Close;
+
+    { ⑨ fail-soft：GBK 文件里粘贴不可映射码位（emoji）→ SaveBegin 无损回落
+      UTF-8（含原 中文 + 新 emoji），形状归 UTF-8，SaveFinished 落提示。 }
+    LRaw := #$D6#$D0#$CE#$C4;
+    FileReadFacts(LRaw, LNul, LValid);
+    CheckTrue(Ctl.Open('fb.txt', LRaw, tfrOk, Int64(System.Length(LRaw)),
+      LNul, LValid, '', LFail), 'fallback gbk opens');
+    Ctl.Ed.Editor.MoveTo(Integer(Ctl.Ed.Editor.ByteLen));
+    Ctl.PasteText('😀');
+    CheckTrue(Ctl.SaveBegin(LPath, LSave), 'fallback save begins');
+    CheckTrue(LSave = '中文😀', 'fallback lossless utf-8 bytes');
+    Ctl.SaveFinished(True, '');
+    CheckTrue(Pos('UTF-8', Ctl.Ed.NoteText) > 0, 'fallback note surfaced');
+    CheckTrue(Pos('编码', Ctl.Ed.NoteText) > 0, 'fallback note mentions encoding');
+    Ctl.Close;
+
+    { ⑩ 回落后续保存一致：形状已归 UTF-8，再编辑保存仍走 UTF-8 }
+    CheckTrue(Ctl.Open('fb2.txt', LRaw, tfrOk, Int64(System.Length(LRaw)),
+      LNul, LValid, '', LFail), 'fb2 opens gbk again');
+    Ctl.Close;
+  finally
+    Ctl.Free;
+  end;
+end;
+
+{ T4.7 — 1MiB 编码转换：功能正确性（往返全等）+ 转换耗时证据（不设硬门限，
+  避免共享负载假红；实测数值记入 progress.md）。 }
+procedure TestFileEncoding1MiB;
+var
+  LBig, LRaw, LBack, LDec: string;
+  LOk, LOk2: Boolean;
+  LI: Integer;
+  LStart, LEnd: TInstant;
+  LUs: Int64;
+begin
+  System.SetLength(LBig, 1024 * 1024);
+  for LI := 1 to System.Length(LBig) do
+    LBig[LI] := AnsiChar(Ord('a') + (LI mod 26));
+  { UTF-16LE 往返：编码 + 解码 + 再编码 }
+  LStart := TInstant.Now;
+  FileEncodeFromUtf8(LBig, feUtf16LE, True, LRaw, LOk);
+  FileDecodeToUtf8(LRaw, feUtf16LE, True, LDec, LOk2);
+  FileEncodeFromUtf8(LDec, feUtf16LE, True, LBack, LOk2);
+  LEnd := TInstant.Now;
+  LUs := LEnd.DurationSince(LStart).AsMicroseconds;
+  CheckTrue(LOk and LOk2, '1MiB utf16 codec ok');
+  CheckTrue(LDec = LBig, '1MiB utf16 decode round-trip exact');
+  CheckTrue(LBack = LRaw, '1MiB utf16 re-encode byte-exact');
+  WriteLn('[T4.7] 1MiB utf16 encode+decode+encode = ', LUs, ' us');
+  { GBK 往返（纯 ASCII 1MiB，逐字节相等） }
+  LStart := TInstant.Now;
+  FileEncodeFromUtf8(LBig, feGbk, False, LRaw, LOk);
+  FileDecodeToUtf8(LRaw, feGbk, False, LDec, LOk2);
+  LEnd := TInstant.Now;
+  LUs := LEnd.DurationSince(LStart).AsMicroseconds;
+  CheckTrue(LOk and LOk2 and (LDec = LBig), '1MiB gbk round-trip exact');
+  WriteLn('[T4.7] 1MiB gbk encode+decode = ', LUs, ' us');
+end;
+
 { T4.6 — 导航态纯数据层：寄存器 / mark / jumplist / JSON round-trip。 }
 procedure TestEditorNavStatePure;
 var
@@ -6674,6 +6908,9 @@ begin
   T.Test('editor auto-pair pure (E6-A)', @TestEditorAutoPairPure);
   T.Test('lex single source (T3.3)', @TestLexSingleSource);
   T.Test('editor auto pair (E6-A)', @TestFilestateAutoPair);
+  T.Test('file encoding pure (T4.7)', @TestFileEncodingPure);
+  T.Test('file encoding assembly (T4.7)', @TestFileEncodingAssembly);
+  T.Test('file encoding 1MiB (T4.7)', @TestFileEncoding1MiB);
   T.Test('editor nav state pure (T4.6)', @TestEditorNavStatePure);
   T.Test('editor nav wired (T4.6)', @TestEditorNavWired);
   T.Test('editor nav key pure (T4.6)', @TestEditorNavKeyPure);

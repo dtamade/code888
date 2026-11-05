@@ -30,6 +30,9 @@ const
   { E3-T6 只读降级：页头原因与编辑拒绝的唯一文案源。 }
   EditorReadOnlyHeaderNote = '只读：超出编辑帽';
   EditorReadOnlyEditNote = '只读面：编辑与保存已禁用（Esc 关闭）';
+  { T4.7 回写 fail-soft：目标编码不可映射新码位（GBK/Latin-1）→ 无损回落
+    UTF-8，形状归 UTF-8，页脚明确提示（不静默丢字）。 }
+  EditorEncodingFallbackNote = '原编码无法表示新字符 · 已无损改存为 UTF-8';
 
   { 编辑缓冲行帽：行数 ≤ 字节数 + 1（每行至少 0 字节，末行可无换行）。 }
   kBufferMaxLines = CODE888_TUI_FILE_MAX_BYTES + 1;
@@ -66,6 +69,7 @@ type
     FCloseArmed: Boolean;
     FReadOnly: Boolean;
     FHighlightMaxLines: Integer;
+    FSaveEncodingFallback: Boolean;      { T4.7：本次保存触发编码回落 }
 
     { 上层钩子（本层不反向依赖）。 }
     procedure AfterOpen; virtual;
@@ -198,6 +202,7 @@ begin
   FShape := FileShapeOf(feLf, False);
   FReadOnly := False;
   FHighlightMaxLines := 0;
+  FSaveEncodingFallback := False;
 end;
 
 destructor TEditorFileBase.Destroy;
@@ -540,7 +545,7 @@ end;
 
 function TEditorFileBase.SaveBegin(out APath, AText: string): Boolean;
 var
-  LStarted: Boolean;
+  LStarted, LEncodeOk: Boolean;
 begin
   APath := '';
   AText := '';
@@ -556,9 +561,17 @@ begin
   if not LStarted then
     Exit;                                { 仅 fdsDirty 起存（saving/失败/clean 不重入） }
   APath := FPath;
-  { 保存形状回写（E1.6）：buffer 恒 LF/无 BOM → 按打开记录编码；LF/无 BOM 面
-    零改写，产出即落盘字节（调用方经窄口原字节直写，不再变换） }
-  AText := FileShapeEncode(EditorContent, FShape);
+  { T4.7 保存形状回写（E1.6）：buffer 恒 LF/无 BOM → 目标行尾 → 原编码字节。
+    FileShapeEncodeChecked 在目标编码不可映射新码位时 AOk=False 并无损回落
+    UTF-8 字节；此时把 FShape 归 UTF-8/无 BOM（后续保存一致），置回落旗标，
+    SaveFinished 落提示——fail-soft 绝不静默丢字。 }
+  AText := FileShapeEncodeChecked(EditorContent, FShape, LEncodeOk);
+  if not LEncodeOk then
+  begin
+    FShape.Encoding := feUtf8;
+    FShape.HasBom := False;
+  end;
+  FSaveEncodingFallback := not LEncodeOk;
   FCloseArmed := False;
   Result := True;
 end;
@@ -571,27 +584,41 @@ begin
   FCloseArmed := False;
   if AOk then
   begin
-    FNote := '';
+    if FSaveEncodingFallback then
+      FNote := EditorEncodingFallbackNote   { T4.7：回落提示不被成功清空 }
+    else
+      FNote := '';
+    FSaveEncodingFallback := False;
     OnBaselineReset;
   end
   else
+  begin
     FNote := ANote;
+    FSaveEncodingFallback := False;
+  end;
 end;
 
 procedure TEditorFileBase.ExternalSeed(out APath, AText: string);
+var
+  LOk: Boolean;
 begin
   APath := '';
   AText := '';
   if not FOpen then
     Exit;
   APath := FPath;
-  AText := EditorContent;                { 种子 = 当前 buffer（stale 指纹由桥侧判） }
+  { T4.7：种子按**文件原编码/行尾/BOM**回写（与保存同一 FileShapeEncodeChecked
+    单源），外部编辑器看到的是文件原生字节；读回经 ApplyExternal →
+    FileShapeDecode 恢复同一形状。UTF-8/LF/无 BOM 面零改写（既有门测
+    「seed = current buffer」仍成立）。编码回落时同样 lossless。 }
+  AText := FileShapeEncodeChecked(EditorContent, FShape, LOk);
 end;
 
 procedure TEditorFileBase.ApplyExternal(const ANewText: string);
 var
   LText: string;
   LShape: TFileShape;
+  LDecodeOk: Boolean;
 begin
   if not FOpen then
     Exit;
@@ -599,8 +626,12 @@ begin
     形状（行尾/BOM/编码）再归一到 LF；保存按新形状回写。只写回 buffer 并
     置脏：落盘仍走 Ctrl+S（写入路径单源，E1.6）。ReplaceContent 单撤销步
     （一次 Undo 回写回前全文）；光标位归 0。 }
-  LShape := FileShapeCapture(ANewText);
-  FileShapeNormalize(ANewText, LText);
+  { T4.7：与打开同一单源（原始字节 → 检测/解码/形状/归一）。FileShapeDecode
+    的 Result 是「是否归一」而非「是否成功」，故显式接收；AOk=False（解码失败）
+    时 fail-soft 保留原稿：不写 buffer、不改形状、不置脏。 }
+  FileShapeDecode(ANewText, LShape, LText, LDecodeOk);
+  if not LDecodeOk then
+    Exit;
   FShape := LShape;
   FEditor.ReplaceContent(LText, 0);
   FCloseArmed := False;

@@ -4118,3 +4118,64 @@ Tab stop 跳转为可选增强项，**本期不做**（不引入第二套占位�
 （core `nextpas.core.text.marks` 明确「marks 为会话态不持久化」，故 app 侧
 自持 `(path,byte)` 协议）。
 
+
+## 65. T4.7 文件编码支持（2026-11-06，R925）
+
+**A. 探测结论纠偏**：整改卡片与 C06 曾写「core 缺 UTF-16 codec、需新增
+`nextpas.core.encoding.utf16` 并走 core worktree/合并」——**相对当前 core
+main 已过期**：`nextpas.core.text.utf16`（UTF-16/UTF-32 编解码，ERROR_MODEL
+L0：孤立代理项/截断尾映射 U+FFFD）与 `nextpas.core.encoding.gbk`
+（`GbkToUtf8`/`TryUtf8ToGbk`/`GbkBytesToUtf8Bytes`）均已在 core main。
+本卡 **零 core 反哺、零 worktree**，只在 `scripts/core-required-symbols.txt`
+登记消费符号。真正缺口在 app 读面被 core `FsReadFileText` 预转码。
+
+**B. 纯层单源 `code888.tui.editor.encoding`（零 RTL）**：
+
+| 面 | 契约 |
+|---|---|
+| `TFileEncoding` | `feUtf8(0)/feUtf16LE/feUtf16BE/feGbk/feLatin1`；`feUtf8` 保持 0，`TFileShape` 零值语义不变 |
+| `FileDetectEncoding(raw, out HasBom)` | UTF-16 BOM(`FF FE`/`FE FF`) → UTF-8 BOM(`EF BB BF`) → `UTF8ValidString` → GBK 可整体解码 → Latin-1 兜底（永不拒，覆盖任意字节）。UTF-16 **仅经 BOM** 识别 |
+| `FileDecodeToUtf8` | 剥该编码 BOM → UTF-8；UTF-16 宽容解码（不预置 `UTF16IsValid` 门，避免丢内容）；空文合法 |
+| `FileEncodeFromUtf8` | UTF-8 → 目标编码字节 + 回填 BOM；GBK/Latin-1 不可映射码位 `AOk=False` + 空输出（fail-soft） |
+| `FileReadFacts` | 读面二值：UTF-16 的 `0x00` 是合法码元不算 NUL；五种编码恒可解码 → `AValidUtf8=True`（`eovBadEncoding` 对桥读面不再触发，枚举保留供自定义窄口/门测） |
+
+`string` 在本层一律是**字节容器**；`BytesToString`/`StringToBytes` 逐字节同形。
+
+**C. 形状单源（`code888.tui.editor.doc`，T3.5 同形：类型别名 + 枚举值常量
+转发）**：
+
+- `FileShapeDecode(raw, out Shape, out Utf8Text, out AOk): Boolean`（T4.7 打开
+  /外编唯一入口）：检测 → 解码 → **在解码后 UTF-8 文本上判 EOL**（UTF-16 原
+  始字节的 `0x0A` 是码元低字节，原文判 EOL 会误判）→ `TextNormalizeToLF`。
+  `Shape = (Eol, HasBom, Encoding)`；`Result` = 是否归一（BOM/CR），`AOk` =
+  解码成功。`FileShapeCapture`/`FileShapeNormalize` 委托单源（既有签名零变）。
+- `FileShapeEncodeChecked(text, Shape, out AOk): string`：LF → `FileEolEncode`
+  → `FileEncodeFromUtf8`（原编码字节 + BOM）。`AOk=False` → 无损回落 UTF-8
+  字节（保留行尾）；调用方把形状归 UTF-8、置回落旗标、落页脚提示
+  `EditorEncodingFallbackNote`，**绝不静默丢字**。`FileShapeEncode` 委托同单源。
+- `FileShapeEncodingNote`：非 UTF-8 打开的页脚提示（UTF-8 回 `''`，不改既有
+  `kEditorNormalizedNote` 行尾归一提示）。
+
+**D. 读/写/外编接线**：
+
+- `TRuntimeBridge.ReadFileText`：`Stat`+帽 → **`ReadFile(APath): TBytes` 逐字节
+  直读**（`TryReadFileText`/`FsReadFileTextVerbatim` 都会剥 BOM/转 UTF-16/
+  Latin-1 恒等回退，均非 byte-exact，弃用）→ stat→read 增长复检 →
+  `FileReadFacts` 报事实。保存链 `WriteAtomic(StringToBytes(AText))` 本就
+  byte-exact，签名零改。外部编辑临时副本读与 `ExternalSeed`（按
+  `FileShapeEncodeChecked` 回写原生字节）同口径。
+- `session.editor.Open`：一次 `FileShapeDecode`（替代 Capture+Normalize 双
+  检），`AOk=False` → `kEditorBadEncNote` 拒；非 UTF-8 落编码提示。
+- `document.SaveBegin`：`FileShapeEncodeChecked` + 回落旗标，
+  `SaveFinished(True)` 落回落提示（不被成功清空）；`ApplyExternal` 与打开同一
+  单源、解码失败 fail-soft 保留原稿。
+
+**E. 验收**：`test_editor` 三组（纯层检测/双向/未映射；真装配
+`TEditorPageCtl.Open`→无净编辑→`SaveBegin` 逐字节往返覆盖 5 编码 + BOM +
+CRLF + 回落；1MiB UTF-16/GBK 往返全等 + 耗时）、`test_loop`
+`bridge read raw bytes`（真桥 5 编码原始字节读、UTF-16 不误判 binary、真
+二进制 NUL 仍 `eovBinary`、超帽拒；**负控**：读面改回 `TryReadFileText`
+→ 腿红，逐字节还原 `RESTORE=IDENTICAL` 复绿）。1MiB **单次转换 ≤50ms**
+达标（-O2 实测 UTF-16 编码 24ms/解码 19ms、GBK 编码 30ms/解码 5ms）。
+`check-editor-1m` 12/12、test-tui 33 全绿、`check-core` 184 missing 0、
+`check-modules` edges=2964 全登记、静态门全绿。

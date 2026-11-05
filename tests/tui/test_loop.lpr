@@ -14,6 +14,7 @@ uses
   nextpas.core.time,
   nextpas.core.time.base,
   nextpas.core.text.conv,
+  nextpas.core.text.utf16,
   nextpas.core.os.env,
   nextpas.core.git,
   code888.provider,
@@ -1718,6 +1719,77 @@ begin
   end;
 end;
 
+
+{ T4.7 真桥读面：ReadFileText 必须回**原始盘上字节**（不剥 BOM、不把
+  UTF-16 预转 UTF-8、不做 Latin-1 恒等回退），并正确区分 UTF-16 的合法
+  0x00 与真二进制 NUL。core TryReadFileText/FsReadFileTextVerbatim 会做上述
+  三种预转码，故此腿钉住 T4.7 改用 ReadFile(TBytes) 的窄口契约。 }
+procedure TestBridgeReadFileTextRaw;
+var
+  Br: TRuntimeBridge;
+  LDir, LPath, LRaw, LText, LNote: string;
+  LByteLen: Int64;
+  LHasNul, LValid: Boolean;
+  LStatus: TuiFileReadStatus;
+begin
+  LDir := PathJoin2(GHome, 'raw-read');
+  MkdirAll(LDir, PermDirDefault);
+  Br := TRuntimeBridge.Create(GHome, '/ws/raw-read');
+  try
+    { ① UTF-8 BOM 文件：BOM 三字节必须原样在 AText 首部 }
+    LRaw := #$EF#$BB#$BF'hello';
+    LPath := PathJoin2(LDir, 'bom.txt');
+    WriteFile(LPath, StringToBytes(LRaw), PermDefault);
+    LStatus := Br.ReadFileText(LPath, CODE888_TUI_FILE_READONLY_MAX_BYTES,
+      LText, LByteLen, LHasNul, LValid, LNote);
+    CheckTrue(LStatus = tfrOk, 'utf8 bom read ok');
+    CheckEqual(LRaw, LText, 'utf8 bom delivered verbatim (not stripped)');
+    CheckEqual(Int64(System.Length(LRaw)), LByteLen, 'utf8 bom byte len');
+    CheckFalse(LHasNul, 'utf8 bom no nul');
+
+    { ② UTF-16LE BOM 文件：含大量 0x00，属合法码元 → 不得被判 binary }
+    LRaw := #$FF#$FE + BytesToString(UTF8ToUTF16Bytes('Hi 世界'));
+    LPath := PathJoin2(LDir, 'le.txt');
+    WriteFile(LPath, StringToBytes(LRaw), PermDefault);
+    LStatus := Br.ReadFileText(LPath, CODE888_TUI_FILE_READONLY_MAX_BYTES,
+      LText, LByteLen, LHasNul, LValid, LNote);
+    CheckTrue(LStatus = tfrOk, 'utf16le read ok');
+    CheckEqual(LRaw, LText, 'utf16le delivered verbatim (not pre-decoded)');
+    CheckFalse(LHasNul, 'utf16le zero bytes are not binary nul');
+    CheckTrue(LValid, 'utf16le decodable');
+
+    { ③ GBK 非法 UTF-8 字节：原样交付，AValidUtf8=True（Latin-1/GKB 兜底可解码） }
+    LRaw := #$D6#$D0#$CE#$C4;
+    LPath := PathJoin2(LDir, 'gbk.txt');
+    WriteFile(LPath, StringToBytes(LRaw), PermDefault);
+    LStatus := Br.ReadFileText(LPath, CODE888_TUI_FILE_READONLY_MAX_BYTES,
+      LText, LByteLen, LHasNul, LValid, LNote);
+    CheckTrue(LStatus = tfrOk, 'gbk read ok');
+    CheckEqual(LRaw, LText, 'gbk delivered verbatim');
+    CheckTrue(LValid, 'gbk no bad-encoding verdict');
+
+    { ④ 真二进制（无 UTF-16 BOM 且含 NUL）：binary 门仍生效 }
+    LRaw := 'ab' + #0 + 'cd';
+    LPath := PathJoin2(LDir, 'bin.dat');
+    WriteFile(LPath, StringToBytes(LRaw), PermDefault);
+    LStatus := Br.ReadFileText(LPath, CODE888_TUI_FILE_READONLY_MAX_BYTES,
+      LText, LByteLen, LHasNul, LValid, LNote);
+    CheckTrue(LStatus = tfrOk, 'binary read ok');
+    CheckTrue(LHasNul, 'real binary nul detected');
+    CheckTrue(EditorOpenVerdictOf(tfrOk, LByteLen,
+      CODE888_TUI_FILE_MAX_BYTES, LHasNul, LValid) = eovBinary,
+      'binary verdict refuses open');
+
+    { ⑤ 超帽：stat→read 增长 / 大文件 fail-closed 不读入 }
+    LPath := PathJoin2(LDir, 'tiny.txt');
+    WriteFile(LPath, StringToBytes('x'), PermDefault);
+    LStatus := Br.ReadFileText(LPath, 0, LText, LByteLen, LHasNul, LValid,
+      LNote);
+    CheckTrue(LStatus = tfrTooLarge, 'over-cap read refused');
+  finally
+    Br.Free;
+  end;
+end;
 
 { T4.6 编辑器导航态持久化（真桥 + tmp home）：SaveNavStateJson 落盘
   editor-nav.json（与 ui.json 同会话目录）→ 重启桥 ResumeSession 同会话
@@ -6401,6 +6473,7 @@ begin
   T.Test('new session', @TestNewSession);
   T.Test('continue run', @TestContinueRun);
   T.Test('fold persist bridge (S41)', @TestFoldPersist);
+  T.Test('bridge read raw bytes (T4.7)', @TestBridgeReadFileTextRaw);
   T.Test('editor nav persist bridge (T4.6)', @TestEditorNavPersist);
   T.Test('editor nav persist fail-soft (T4.6)', @TestEditorNavPersistFailSoft);
   T.Test('fold persist fail-soft (S41)', @TestFoldPersistFailSoft);

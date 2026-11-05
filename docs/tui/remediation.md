@@ -1802,20 +1802,71 @@ end;
 - **兼容/迁移**：新增；默认键位文档化。
 - **完成标准**：三件可用；测试绿。
 
+> **T4.7 落地（2026-11-06，R925）**：core **零反哺**（卡片与下方 C06 的
+> 「core 缺 UTF-16 codec、需新增 `nextpas.core.encoding.utf16`」是相对当前
+> core main 的过期结论——`nextpas.core.text.utf16` 与
+> `nextpas.core.encoding.gbk` 早已在 core main，已登记进
+> `scripts/core-required-symbols.txt`）。真正难点是 app 读面
+> `TRuntimeBridge.ReadFileText` 经 `TryReadFileText`（core `FsReadFileText`）
+> 会**预剥 UTF-8 BOM / 预转 UTF-16 / Latin-1 恒等回退**，下游拿不到盘上真
+> 字节；`ReadFileTextVerbatim` 同样剥 BOM/转 UTF-16，也不是 byte-exact。
+>
+> ① **纯层单源**（新 `code888.tui.editor.encoding`，零 RTL）：
+> `TFileEncoding` 五值（`feUtf8/feUtf16LE/feUtf16BE/feGbk/feLatin1`、
+> `feUtf8` 保持 0 使旧 `TFileShape` 零值语义不变）；`FileDetectEncoding`
+> 检测序 = UTF-16 BOM → UTF-8 BOM → 合法 UTF-8 → GBK → Latin-1 兜底（永不
+> 拒、覆盖任意字节）；`FileDecodeToUtf8`/`FileEncodeFromUtf8` 双向转码；
+> `FileReadFacts` 供读面报 binary/可解码二值（UTF-16 的 `0x00` 是合法码元，
+> 不当 NUL 拒）。UTF-16 只经 BOM 识别（无 BOM 且含 NUL 走 binary 门）。
+> ② **形状单源**（`editor.doc`，T3.5 同形：类型别名 + 枚举值常量转发，
+> `TFileShape.Encoding` 字段早已存在）：新增 `FileShapeDecode`（原始字节 →
+> 检测 → 解码 → **在解码后 UTF-8 文本上判 EOL** → LF 归一 → 形状），
+> `FileShapeEncodeChecked`（LF → 目标行尾 → 原编码字节 + BOM；GBK/Latin-1
+> 不可映射码位 `AOk=False` → 无损回落 UTF-8 + 形状归 UTF-8 + 页脚提示，
+> 绝不静默丢字）、`FileShapeEncodingNote`；`Capture/Normalize/Encode` 全部
+> 委托单源（既有 public 签名零变）。
+> ③ **读面**：`TRuntimeBridge.ReadFileText` 改 `ReadFile(TBytes)` 逐字节直读
+> （stat 帽后 + stat→read 增长复检），丢掉 core 预转码；`AHasNul`/
+> `AValidUtf8` 由 `FileReadFacts` 从**原始字节**重定（五种编码恒可解码，
+> `eovBadEncoding` 对桥读面不再触发，枚举保留供自定义窄口）。外部编辑
+> 临时副本读同口径；`ExternalSeed` 按 `FileShapeEncodeChecked` 回写原生字节。
+> ④ **接线**：`session.editor.Open` 一次 `FileShapeDecode`（替代 Capture+
+> Normalize 双检），非 UTF-8 落编码提示；`SaveBegin` 走
+> `FileShapeEncodeChecked` + 回落旗标（SaveFinished 落提示）；`ApplyExternal`
+> 与打开同一单源、解码失败 fail-soft 保留原稿。保存链
+> `WriteAtomic(StringToBytes(AText))` 本就 byte-exact，零签名改动。
+>
+> 证据：`test_editor` **94/94**（`file encoding pure`：检测矩阵+双向
+> round-trip+GBK/Latin-1 未映射 fail-soft；`file encoding assembly`：真
+> `TEditorPageCtl.Open`→无净编辑→`SaveBegin` 逐字节往返，覆盖 UTF-8/BOM/
+> CRLF/UTF-16LE/BE（含 CRLF）/GBK/Latin-1 + 编码提示 + 回落；`file
+> encoding 1MiB`：UTF-16/GBK 往返全等 + 耗时）。`test_loop` **132/132**
+> （`bridge read raw bytes`：真桥落盘 5 编码 → `ReadFileText` 回原始字节、
+> UTF-16 不误判 binary、真二进制 NUL 仍由 `eovBinary` 拒、超帽拒；
+> **负控**：读面改回 `TryReadFileText` → 该腿红（130/2），逐字节还原后
+> 复绿 `RESTORE=IDENTICAL`；T-23 计时腿共享负载偶发假红，隔离复跑
+> 3×132/0/0）。`check-editor-1m` **12/12 PASS**（open 7923/8100、type
+> 386/436、scroll 354/564、wrap 7384/7535）；1MiB **单次转换均 ≤50ms**
+> （-O2 实测 UTF-16 编码 24ms/解码 19ms、GBK 编码 30ms/解码 5ms；
+> 94 腿里的合并往返 231ms 是 -O1/heaptrc 门测构建下的两次编码+解码总和）。
+> `test-tui` 33 全绿、`check-core` capabilities **184**（units 102 + symbols
+> 82）missing 0、`check-modules` edges=**2964** 全登记、`check-duplication`/
+> `docs-check`（3519）/`check-editor-structure`/`check-codelink-anchors` PASS。
+>
 #### T4.7 编码支持（2d）
 
 - **问题**：仅 UTF-8；非 UTF-8 文件直接拒绝；core 已有 GBK 转换，缺 UTF-16 codec。
 - **根因**：打开门把编码检测与转换混在一起。
 - **目标形态**：UTF-8 直读；GBK 与 UTF-16LE/BE（含 BOM）可检测并转换展示；默认保存按原编码回写，另提供显式“另存为编码”命令。
-- **整改方案**：`TFileEncoding` 检测（BOM/UTF-8 校验/GBK 回退）；GBK 转换用 core `encoding.gbk`；UTF-16 由 core 新增 `nextpas.core.encoding.utf16`（`TryUtf16ToUtf8/TryUtf8ToUtf16`），在 worktree 完成、合并回 core main 并登记符号；保存记录原编码；无法转换 fail-soft。
-- **涉及范围**：`editor.doc.pas`、`editor.file.pas`（T3.1 拆分后）、`code888.shared.text.pas`、core `src/nextpas.core.encoding.utf16.pas`、`scripts/core-required-symbols.txt`、`tests/tui/test_editor.lpr`。
-- **API/架构调整**：`TFileShape` 增 encoding；打开裁决增 `eovBadEncoding` 语义；core 新增编码门面。
-- **实现顺序**：检测 → GBK → UTF-16（core worktree/合并/登记）→ 保存 → 测试。
-- **前置依赖**：T2.5；core 改动按 worktree/合并/登记流程。
+- **整改方案**：`TFileEncoding` 检测（BOM/UTF-8 校验/GBK/Latin-1 回退）；GBK 用 core `encoding.gbk`、UTF-16 用 core 既有 `text.utf16`（**均已在 core main，零新增单元/零 worktree**）；app 侧纯层 `editor.encoding` 消费 + 登记消费符号；保存按原编码回写；不可映射码位 fail-soft。
+- **涉及范围**：新 `src/code888.tui.editor.encoding.pas`、`editor.doc.pas`、`editor.document.pas`、`session.editor.pas`、`runtimeport.pas`、`scripts/core-required-symbols.txt`、`tests/tui/test_editor.lpr`、`tests/tui/test_loop.lpr`。（T3.1 后无 `editor.file.pas`；`code888.shared.text.pas` 未改。）
+- **API/架构调整**：`TFileShape.Encoding` 字段早已存在（T2.5），本卡填充为五值；`eovBadEncoding` 对桥读面不再触发（Latin-1 兜底恒可解码），枚举保留；core 无新增门面。
+- **实现顺序**：纯层检测/转码 → 形状单源 → 读面逐字节直读 → 保存/外编接线 → 测试 → 符号/allowlist 登记。
+- **前置依赖**：T2.5（文件形状单源）；**core 零改动**（既有能力 + 消费符号登记）。
 - **测试与验证**：UTF-8/GBK/UTF-16LE/BE/BOM/坏字节；保存 round-trip；不支持的编码明确拒绝。
 - **性能要求**：1MiB 转换 ≤ 50ms。
 - **兼容/迁移**：默认 UTF-8；编码可选；保存保持原编码。
-- **完成标准**：编码矩阵绿；UTF-16 codec 已在 core main 并登记；文档说明。
+- **完成标准**：编码矩阵绿；消费符号已登记；文档说明。（UTF-16 codec 本就在 core main，见落地块。）
 
 #### T4.8 终端键位兼容矩阵（1.5d）
 
@@ -2550,7 +2601,7 @@ build/verify/2026-11-15-M-E3/
 | C03 | 打开门三处表述冲突（“1–8MiB 只读”“>1MiB 拒编辑”） | 全文统一“≤1MiB 可编辑；>1MiB–8MiB 只读；>8MiB 拒绝；NUL/坏 UTF-8 拒” |
 | C04 | T2.9 的 open/save 只写单一数值 | 拆为 `open p50 ≤ 50ms、p99 ≤ 100ms`；`save p50 ≤ 50ms、p99 ≤ 100ms` |
 | C05 | T2.4 目标形态写 `EditSpan`，与 §6.3 的 `Edit(...): TBufferEditSpan` 不一致 | 统一为 `Edit(AStartByte, ARemoveLen, AInsert): TBufferEditSpan` |
-| C06 | T4.7 依赖不存在的 core `text.convert` 做编码转换 | 改为新增 `nextpas.core.encoding.utf16`（`TryUtf16ToUtf8/TryUtf8ToUtf16`），走 core worktree/合并/符号登记 |
+| C06 | T4.7 依赖不存在的 core `text.convert` 做编码转换 | **R925 纠偏**：core 已有 `nextpas.core.text.utf16`（UTF-16/UTF-32 编解码）与 `nextpas.core.encoding.gbk`；改为 app 侧纯单元 `code888.tui.editor.encoding` 消费这两个既有 facade + 登记消费符号，**零 core 反哺/零 worktree**（原「新增 encoding.utf16」结论相对当前 core main 已过期） |
 | C07 | §6.3 `TryTakeResponse` 注释“阻塞”与接口非阻塞语义冲突 | 改“非阻塞；无响应返回 False”；`IEditorPredictionPort.TryTake` 同步 |
 | C08 | §10.5 leader 键验收与 T0.6/T4.5 的“leader 未接线/命令面板”冲突 | 改为“命令面板与帮助快捷键可用”，不再把 leader 当已落地能力 |
 | C09 | §11.3 写“宏市场”，§6.4 写“宏录制” | 统一为“宏录制” |

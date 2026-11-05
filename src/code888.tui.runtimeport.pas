@@ -408,13 +408,14 @@ uses
   nextpas.core.exception,
   nextpas.core.text.conv,
   nextpas.core.time,
-  { E2-T1 三法体-only 依赖：读面 UTF-8 校验（text.utf8）+ 写面 string→bytes
-    （bytes.ops 单源）+ 外部编辑（process 原语/env 读面）。接口面零新增。 }
+  { E2-T1 三法体-only 依赖：写面 string→bytes（bytes.ops 单源）+ 外部编辑
+    （process 原语/env 读面）；T4.7 读面事实改由 editor.encoding.FileReadFacts
+    单源（原始字节直读 + UTF-16 BOM 感知的 binary 门），接口面零新增。 }
   nextpas.core.bytes.ops,
   nextpas.core.os.env,
   nextpas.core.process,
   nextpas.core.process.base,
-  nextpas.core.text.utf8,
+  code888.tui.editor.encoding,   { T4.7：FileReadFacts 读侧 binary 门单源 }
   code888.runtime.jobs,
   code888.config,
   code888.runtime.workflow.exec,
@@ -3266,6 +3267,7 @@ function TRuntimeBridge.ReadFileText(const APath: string; ACap: Int64;
   out ANote: string): TuiFileReadStatus;
 var
   LInfo: TFileInfo;
+  LBytes: TBytes;
 begin
   { 五 out 先取安全缺省（空文本视作无 NUL 的合法 UTF-8）：任何早退分支都留
     可判读的回包形状。 }
@@ -3290,16 +3292,22 @@ begin
       ANote := 'size ' + IntToStr(LInfo.Size) + ' over cap ' + IntToStr(ACap);
       Exit(tfrTooLarge);
     end;
-    if not TryReadFileText(APath, AText, SizeUInt(ACap)) then
+    { T4.7：读**原始盘上字节**（逐字节直读，不预转码）。core
+      TryReadFileText/FsReadFileTextVerbatim 会剥 UTF-8 BOM、把 UTF-16 BOM
+      转成 UTF-8、把非 UTF-8 按 Latin-1 恒等回退——那样下游
+      `editor.doc.FileShapeDecode` 就拿不到真字节，无法按原编码回写。
+      编码检测/转码/形状统一收敛到打开侧单源（session.editor.Open →
+      FileShapeDecode），本窄口只负责把盘上字节原样交付 + 报读侧事实。 }
+    LBytes := ReadFile(APath);
+    AText := BytesToString(LBytes);
+    AByteLen := System.Length(AText);
+    if AByteLen > ACap then          { stat→read 之间增长：fail-closed 拒 }
     begin
-      { 读失败仍回 Stat 实测字节数（观测值不丢）。 }
       AText := '';
-      ANote := 'read failed: ' + APath;
-      Exit(tfrIoError);
+      ANote := 'size grown over cap ' + IntToStr(ACap);
+      Exit(tfrTooLarge);
     end;
-    AByteLen := Length(AText);
-    AHasNul := System.Pos(#0, AText) > 0;
-    AValidUtf8 := UTF8ValidString(AText);
+    FileReadFacts(AText, AHasNul, AValidUtf8);
     Result := tfrOk;
   except
     on E: Exception do
@@ -3494,7 +3502,8 @@ var
   LEditor, LExe, LDir, LPattern, LTempPath: string;
   LArgv, LArgs: TStringArray;
   LBefore, LAfter: TFileInfo;
-  LSeed: TBytes;
+  LSeed, LTempBytes: TBytes;
+  LNewNul, LNewValid: Boolean;
   LTempFile: IFile;
   LOut: TProcessOutput;
   LHad, LNow: Boolean;
@@ -3598,11 +3607,20 @@ begin
           ANewOverCap := True;
           ANote := ANote + '; new text over cap';
         end
-        else if TryReadFileText(LTempPath, ANewText, SizeUInt(ACap)) then
-          ANewBad := (System.Pos(#0, ANewText) > 0) or
-            (not UTF8ValidString(ANewText))
         else
-          ANote := ANote + '; temp read failed';
+        begin
+          { T4.7：与打开读面同口径——原始字节直读 + FileReadFacts（UTF-16
+            BOM 感知）。ANewBad 只认 binary；编码检测/转码交 ApplyExternal →
+            FileShapeDecode 单源，避免在这里用 UTF-8 校验误拒 GBK/Latin-1。 }
+          LTempBytes := ReadFile(LTempPath);
+          ANewText := BytesToString(LTempBytes);
+          LNewNul := False;
+          if System.Length(ANewText) > ACap then
+            ANewOverCap := True
+          else
+            FileReadFacts(ANewText, LNewNul, LNewValid);
+          ANewBad := LNewNul;
+        end
       end;
     except
       on E: Exception do

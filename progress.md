@@ -14287,3 +14287,23 @@
   - `test_loop` T-23 计时腿在共享负载下偶发假红（既有 flake，10ms 硬界），隔离复跑 3×131/0/0 全绿，未改门限。
 - 结论：T4.6 三件能力（寄存器/mark/jumplist）跨文件可用 + 会话持久化闭环；modeless 键表不夺普通输入，1MiB 产品门无回归。零 core 反哺。
 - 下一步：T4.7 编码支持。
+
+## R925 — T4.7 文件编码支持（2026-11-06）
+
+- 时间：开始 2026-11-06 01:10；结束 2026-11-06 04:55（CST）。
+- 目标：UTF-8/GBK/UTF-16LE/BE（含 BOM）/Latin-1 可检测并转码展示，默认保存按原编码 byte-exact 回写；1MiB 单次转换 ≤50ms；1MiB 产品门无回归。
+- 探测裁决（关键）：卡片与 C06 的「core 缺 UTF-16 codec、需新增 `nextpas.core.encoding.utf16` 并走 worktree/合并」相对当前 core main **已过期**——`nextpas.core.text.utf16`（UTF-16/UTF-32，ERROR_MODEL L0）与 `nextpas.core.encoding.gbk` 均已在 core main。故 **core 零反哺/零 worktree**，只在 `scripts/core-required-symbols.txt` 登记消费符号。真正缺口：`TRuntimeBridge.ReadFileText` 经 `TryReadFileText`（core `FsReadFileText`）会预剥 UTF-8 BOM/预转 UTF-16/Latin-1 恒等回退；`ReadFileTextVerbatim` 也剥 BOM/转 UTF-16，均非 byte-exact。
+- 改动：
+  - 新纯单元 `src/code888.tui.editor.encoding.pas`（零 RTL；uses `code888.shared.text` + core `base`/`bytes.ops`/`text.utf8`/`text.utf16`/`encoding.gbk`）：`TFileEncoding` 五值（`feUtf8` 保持 0）、`FileEncodingName`、`FileDetectEncoding`（UTF-16 BOM → UTF-8 BOM → 合法 UTF-8 → GBK → Latin-1 兜底；UTF-16 仅经 BOM 识别）、`FileDecodeToUtf8`/`FileEncodeFromUtf8`（双向 + BOM 剥/回填；GBK/Latin-1 不可映射码位 `AOk=False` fail-soft）、`FileReadFacts`（UTF-16 的 0x00 不算 NUL；五编码恒可解码）。Latin-1 编解码 O(n) 预分配，UTF-16 宽容解码（不预置 IsValid 门，避免丢内容）。
+  - `editor.doc`（T3.5 同形：类型别名 + 5 个枚举值常量转发）：新增 `FileShapeDecode`（原始字节→检测→解码→**在解码后 UTF-8 文本判 EOL**→LF→形状，打开/外编唯一入口）、`FileShapeEncodeChecked`（LF→目标行尾→原编码字节+BOM；不可映射码位无损回落 UTF-8 + `AOk=False`）、`FileShapeEncodingNote`；`Capture`/`Normalize`/`Encode` 全部委托单源（既有 public 签名零变）。
+  - `runtimeport.ReadFileText`：`Stat`+帽 → `ReadFile(TBytes): BytesToString` 逐字节直读 + stat→read 增长复检 → `FileReadFacts` 报事实（弃用 `TryReadFileText` 预转码）；外部编辑临时副本读同口径；`ExternalSeed`（document）按 `FileShapeEncodeChecked` 回写原生字节。保存链 `WriteAtomic(StringToBytes(AText))` 本就 byte-exact，签名零改。
+  - `session.editor.Open`：一次 `FileShapeDecode`（替代 Capture+Normalize 双检），`AOk=False` 拒 + 非 UTF-8 落编码提示；`document.SaveBegin` 走 `FileShapeEncodeChecked` + 回落旗标（`SaveFinished(True)` 落 `EditorEncodingFallbackNote`，形状归 UTF-8）；`document.ApplyExternal` 与打开同一单源、解码失败 fail-soft 保留原稿。
+  - 登记：`scripts/core-required-symbols.txt` +9 行（2 单元 + 7 符号）；`scripts/module-allowlist.txt` regen（edges=2964）；`docs/plans/tui-allowlist.md`、`docs/module-registry.md` 注册新单元与 runtimeport→encoding 单向边。
+  - 文档：`docs/tui/CONTRACT.md` §65；`docs/tui/remediation.md` T4.7 落地块 + C06 纠偏 + 卡片过期行改注；`docs/plans/ROADMAP.md` 状态；`docs/testing.md` 计数 3519。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **94/94**（新增 `file encoding pure (T4.7)` 检测矩阵+双向 round-trip+未映射 fail-soft、`file encoding assembly (T4.7)` 真 `TEditorPageCtl.Open`→无净编辑→`SaveBegin` 逐字节往返：UTF-8/BOM/CRLF/UTF-16LE/BE（含 CRLF）/GBK/Latin-1 + 编码提示 + 回落、`file encoding 1MiB (T4.7)` UTF-16/GBK 往返全等 + 耗时）。
+  - `test_loop` **132/132**（新增 `bridge read raw bytes (T4.7)`：真桥落盘 5 编码 → `ReadFileText` 回原始字节、UTF-16 不误判 binary、真二进制 NUL 仍 `eovBinary`、超帽拒）。**负控**：读面改回 `TryReadFileText` → 该腿红（130/2），逐字节还原后复绿 `RESTORE=IDENTICAL`。T-23 计时腿共享负载（load ~11-15）偶发假红，隔离复跑 3×132/0/0 全绿，未改门限。
+  - 1MiB **单次转换均 ≤50ms**（-O2 独立探针：UTF-16 编码 24ms/解码 19ms、GBK 编码 30ms/解码 5ms；94 腿里合并往返 231ms 是 -O1/heaptrc 门测构建下两次编码+解码总和，非单次转换）。
+  - `make check-editor-1m` **12/12 PASS**（open 7923/8100、type 386/436、scroll 354/564、wrap 7384/7535）；`make test-tui` **33 二进制全绿**；`check-core` capabilities **184**（units 102 + symbols 82）missing 0；`check-modules` enforce PASS（edges=2964 registered=2964）；`check-duplication`/`docs-check`（3519）/`check-editor-structure`/`check-codelink-anchors` PASS。
+- 结论：五编码检测/展示/按原编码 byte-exact 回写闭环；不可映射码位 fail-soft 无损回落；读面预转码坑已由负控钉住；core 零反哺；1MiB 产品门与单次转换性能均达标。
+- 下一步：T4.8 终端键位兼容矩阵。

@@ -629,7 +629,7 @@ function TEditorPageCtl.Open(const APath, AText: string; AStatus: TuiFileReadSta
 var
   LVerdict: TEditorOpenVerdict;
   LText: string;
-  LNormalized: Boolean;
+  LNormalized, LDecodeOk: Boolean;
   LLang: TLangId;
   LShape: TFileShape;
 begin
@@ -647,11 +647,16 @@ begin
     AFailNote := EditorVerdictNote(LVerdict, ANote);
     Exit;
   end;
-  { T2.5 文件形状单源（§E1.6）：归一**前**从原始文本采集行尾/BOM/编码，
-    再由同一 owner 剥 BOM + CRLF/CR → LF（内存编辑模型恒 LF；保存按记录
-    回写）。打开/保存/外编共用 `TFileShape`。 }
-  LShape := FileShapeCapture(AText);
-  LNormalized := FileShapeNormalize(AText, LText);
+  { T4.7 文件形状单源（§E1.6）：原始盘上字节 → 检测编码 → 解码到 UTF-8 →
+    行尾/BOM 形状 + 归一到 LF（内存编辑模型恒 LF；保存按记录回写）。
+    `FileShapeDecode` 一次完成检测+解码+形状+归一，打开/外编共用，避免
+    Capture/Normalize 两次检测与「在 UTF-16 原始字节上判 EOL」的错判。 }
+  LNormalized := FileShapeDecode(AText, LShape, LText, LDecodeOk);
+  if not LDecodeOk then
+  begin
+    AFailNote := kEditorBadEncNote;
+    Exit;
+  end;
   { 语言：复用 syntax 的扩展名单源（AToolName='read' = 按文件名判据支，
     不另写第二套扩展名表）。lgNone 即留首屏行级。 }
   LLang := code888.tui.syntax.DetectLanguageByTool('read', APath);
@@ -686,7 +691,10 @@ begin
   FSigRev := -1;
   FSigParamsRev := -1;
   FBlockDirty := True;                   { 新面首帧整块铺底（顶替旧面板内容） }
-  if LNormalized then
+  { 非 UTF-8 打开优先展示编码提示（保存按原编码回写）；其余沿用行尾归一提示。 }
+  if LShape.Encoding <> feUtf8 then
+    FEd.SetNote(FileShapeEncodingNote(LShape))
+  else if LNormalized then
     FEd.SetNote(kEditorNormalizedNote);
 end;
 

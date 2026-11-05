@@ -22,7 +22,8 @@ interface
 uses
   code888.version,
   code888.shared.text,
-  code888.tui.lex;
+  code888.tui.lex,
+  code888.tui.editor.encoding;
 
 type
   { 打开裁决单枚举（T3.5）：全仓唯一声明；`FileOpenCheck` 产出前五臂，
@@ -47,17 +48,29 @@ type
     **首个出现的行尾**记录默认（无行尾 → feLf），保存按记录回写 }
   TFileEol = (feLf, feCrLf, feCr);
 
-  { 文件编码：当前打开门只收 UTF-8（含 BOM），保留显式字段供形状单源记录；
-    未来新增编码在此扩展，不在调用方各自推断。 }
-  TFileEncoding = (feUtf8);
+  { 文件编码（T4.7）：唯一声明下沉 `code888.tui.editor.encoding`（纯检测/转码
+    层），本单元别名导出，保持既有 `TFileShape.Encoding` API 与零值语义
+    （feUtf8 = 0，缺省形状零变化）。UTF-8/UTF-16LE/UTF-16BE/GBK/Latin-1 五值。 }
+  TFileEncoding = code888.tui.editor.encoding.TFileEncoding;
 
   { 文件形状（T2.5 单源）：打开/保存/外编共用同一记录。Eol = 首个现存行尾；
-    HasBom = 打开时 UTF-8 BOM 在场；Encoding = 打开门已确认的编码。 }
+    HasBom = 打开时该编码 BOM 在场；Encoding = 打开时检测出的编码。 }
   TFileShape = record
     Eol: TFileEol;
     HasBom: Boolean;
     Encoding: TFileEncoding;
   end;
+
+const
+  { T4.7：类型别名不转发枚举字面量，故按 T3.5 同形把 5 个编码值以 const
+    别名导出，使只 `uses editor.doc` 的下游（document/session.editor/门测）
+    无需再直接依赖 editor.encoding 即可判 `= feUtf8` 等。单源仍是
+    `code888.tui.editor.encoding.TFileEncoding`。 }
+  feUtf8 = code888.tui.editor.encoding.feUtf8;
+  feUtf16LE = code888.tui.editor.encoding.feUtf16LE;
+  feUtf16BE = code888.tui.editor.encoding.feUtf16BE;
+  feGbk = code888.tui.editor.encoding.feGbk;
+  feLatin1 = code888.tui.editor.encoding.feLatin1;
 
 { 打开门（按序判定）：
   ① AByteLen > CODE888_TUI_FILE_READONLY_MAX_BYTES → OverCap（连只读也不开）；
@@ -90,8 +103,26 @@ function FileShapeCapture(const ARawText: string): TFileShape;
 function FileShapeOf(AEol: TFileEol; AHasBom: Boolean): TFileShape;
 { 形状归一：剥 BOM + 行尾 → LF；返回是否发生归一（BOM 剥离或 CR 在场）。 }
 function FileShapeNormalize(const ARawText: string; out AText: string): Boolean;
-{ 形状回写：LF buffer → 目标行尾 + BOM（保存/外编落盘前唯一编码入口）。 }
+{ 形状回写：LF buffer → 目标行尾 + BOM + 原编码字节（保存/外编落盘前唯一编码
+  入口）。T4.7 起按 AShape.Encoding 转码；不可映射码位 → FileShapeEncodeChecked
+  的 AOk=False 时 fail-soft 回落 UTF-8 无损字节（本面保留旧签名，AOk 丢弃）。 }
 function FileShapeEncode(const AText: string; const AShape: TFileShape): string;
+
+{ T4.7 打开/外编单源：原始盘上字节 → 形状 + UTF-8（无 BOM、恒 LF）buffer。
+  检测编码 → 解码到 UTF-8 → 在**解码后**文本上判行尾 → 归一到 LF。
+  AShape.Eol 从解码文本判（UTF-16 原始字节含 0x0A 码元，不能在原文判）。
+  AOk = 解码是否成功（检测出的 5 编码恒可解码；防御未来严格编码）。
+  Result = 是否发生展示归一（BOM 在场或解码文本含 CR），供页脚行尾提示；
+  非 UTF-8 编码另由 FileShapeEncodingNote 提示，二者不混。 }
+function FileShapeDecode(const ARawText: string; out AShape: TFileShape;
+  out AText: string; out AOk: Boolean): Boolean;
+{ 编码提示（非 UTF-8 文件打开后页脚展示；UTF-8 回 ''，不改既有归一提示）。 }
+function FileShapeEncodingNote(const AShape: TFileShape): string;
+{ 形状回写（带状态）：LF buffer → 目标行尾 → 原编码字节（含 BOM）。
+  AOk=False（GBK/Latin-1 不可映射码位）→ 回落 UTF-8 无损字节；调用方据此把
+  FShape 归 UTF-8 并提示，绝不静默丢字。 }
+function FileShapeEncodeChecked(const AText: string; const AShape: TFileShape;
+  out AOk: Boolean): string;
 
 { 脏态机（纯转移；返回新态，调用方整体赋回） }
 function FileDocClean: TFileDoc;
@@ -205,28 +236,83 @@ function FileShapeOf(AEol: TFileEol; AHasBom: Boolean): TFileShape;
 begin
   Result.Eol := AEol;
   Result.HasBom := AHasBom;
-  Result.Encoding := feUtf8;
+  Result.Encoding := feUtf8;             { 直接 Open(EOL,BOM) 旧面恒 UTF-8 }
+end;
+
+function FileShapeDecode(const ARawText: string; out AShape: TFileShape;
+  out AText: string; out AOk: Boolean): Boolean;
+var
+  LEnc: TFileEncoding;
+  LBom: Boolean;
+  LDecoded: string;
+begin
+  AText := '';
+  AOk := False;
+  { 检测单源 = editor.encoding.FileDetectEncoding（BOM → UTF-8 校验 → GBK →
+    Latin-1）；解码单源 = FileDecodeToUtf8（剥该编码 BOM）。 }
+  LEnc := FileDetectEncoding(ARawText, LBom);
+  FileDecodeToUtf8(ARawText, LEnc, LBom, LDecoded, AOk);
+  if not AOk then
+  begin
+    AShape := FileShapeOf(feLf, False);
+    AText := ARawText;                    { fail-soft：原稿不下沉 }
+    Exit(False);
+  end;
+  { EOL 必须从**解码后 UTF-8**判：UTF-16 原始字节里 0x0A 是码元低字节，
+    在原文上判会把 UTF-16 误判成 LF/CRLF。 }
+  AShape.Eol := FileEolOf(LDecoded);
+  AShape.HasBom := LBom;
+  AShape.Encoding := LEnc;
+  { 行尾归一（内存编辑模型恒 LF）；归一判据 = BOM 在场或解码文本含 CR。 }
+  Result := LBom or (System.Pos(#13, LDecoded) > 0);
+  AText := TextNormalizeToLF(LDecoded);
 end;
 
 function FileShapeCapture(const ARawText: string): TFileShape;
+var
+  LText: string;
+  LOk: Boolean;
 begin
-  Result := FileShapeOf(FileEolOf(ARawText), HasUtf8Bom(ARawText));
+  { 委托单源（丢弃解码文本）：保持既有 public API + 编码/EOL 语义一致。 }
+  FileShapeDecode(ARawText, Result, LText, LOk);
 end;
 
 function FileShapeNormalize(const ARawText: string; out AText: string): Boolean;
 var
-  LStripped: string;
+  LShape: TFileShape;
+  LOk: Boolean;
 begin
-  LStripped := StripUtf8Bom(ARawText);
-  AText := TextNormalizeToLF(LStripped);
-  Result := HasUtf8Bom(ARawText) or (System.Pos(#13, ARawText) > 0);
+  { 委托单源（EditorTextNormalize / 纯测试保持旧行为：UTF-8 BOM 剥 + LF）。 }
+  Result := FileShapeDecode(ARawText, LShape, AText, LOk);
+end;
+
+function FileShapeEncodingNote(const AShape: TFileShape): string;
+begin
+  if AShape.Encoding = feUtf8 then
+    Exit('');
+  Result := '编码 ' + FileEncodingName(AShape.Encoding) + ' · 保存按原编码写回';
+end;
+
+function FileShapeEncodeChecked(const AText: string; const AShape: TFileShape;
+  out AOk: Boolean): string;
+var
+  LEolText, LEncoded: string;
+begin
+  { 先按记录行尾还原 CRLF/CR，再转回原编码字节（含该编码 BOM）。 }
+  LEolText := FileEolEncode(AText, AShape.Eol);
+  FileEncodeFromUtf8(LEolText, AShape.Encoding, AShape.HasBom, LEncoded, AOk);
+  if AOk then
+    Exit(LEncoded);
+  { fail-soft：目标编码不可映射（GBK/Latin-1 的新码位）→ 回落 UTF-8 无损
+    字节（保留已还原行尾），调用方把 FShape 归 UTF-8 并落提示。 }
+  Result := FileApplyBom(LEolText, False);
 end;
 
 function FileShapeEncode(const AText: string; const AShape: TFileShape): string;
+var
+  LOk: Boolean;
 begin
-  if AShape.Encoding <> feUtf8 then
-    Exit(AText);                         { 无编码转换路径：只收 UTF-8（fail-closed） }
-  Result := FileApplyBom(FileEolEncode(AText, AShape.Eol), AShape.HasBom);
+  Result := FileShapeEncodeChecked(AText, AShape, LOk);
 end;
 
 function FileDocClean: TFileDoc;

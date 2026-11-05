@@ -96,6 +96,8 @@
 - `feature` 增补：`code888.tui.filepane`（FM 文件面薄适配，feature 域纯单元：模型 + 装配，零通用树库；供 session.frame/panel 消费，渲染经 core `widget.file_tree`）
 - `feature` 增补：`code888.tui.editor`（E2-T1/T3.1 编辑状态机门面：继承链对外唯一入口，键路 `KeyOp` + 旧公共符号别名/纯函数转发；零 I/O 零线程；供 session.editor 编辑页控制与 loop 高亮泵直取消费）
 - `feature` 增补：`code888.tui.editor.document`（T3.1 文档层：buffer/脏态机/`TFileShape`/高亮升级面/行几何；打开·保存·外编单源）
+- `feature` 增补：`code888.tui.editor.encoding`（T4.7 编码检测/转码纯层：`TFileEncoding` 五值 + `FileDetectEncoding`/`FileDecodeToUtf8`/`FileEncodeFromUtf8`/`FileReadFacts`；实测 uses 仅 `code888.shared.text` + `nextpas.core.base`/`bytes.ops`/`text.utf8`/`text.utf16`/`encoding.gbk`，零 code888 深依赖；供 `editor.doc` 装配形状单源 + `runtimeport` 读面事实消费）
+- `core` 域 `code888.tui.runtimeport` 新增对 `feature` 域 `code888.tui.editor.encoding` 的单向依赖边（T4.7 读面 `FileReadFacts`；装配顶允许全向，由 feature 域禁回指装配顶保证无环）
 - `feature` 增补：`code888.tui.editor.wrap`（T3.1 软换行几何：断点缓存/视觉段/页顶段钳制）
 - `feature` 增补：`code888.tui.editor.view`（T3.1 视口层：滚动/页顶跟随/视口映射/光标选区读口）
 - `feature` 增补：`code888.tui.editor.command`（T3.1 编辑语义：插入/删除/缩进/行命令）

@@ -1757,6 +1757,7 @@ code888.tui.editor.decor	code888.tui.syntax	baseline	-
 code888.tui.editor.decor	nextpas.core.text.buffer	baseline	-
 code888.tui.editor.decor	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.doc	code888.shared.text	baseline	-
+code888.tui.editor.doc	code888.tui.editor.encoding	baseline	-
 code888.tui.editor.doc	code888.tui.lex	baseline	-
 code888.tui.editor.doc	code888.version	baseline	-
 code888.tui.editor.document	code888.tui.editor.doc	baseline	-
@@ -1766,6 +1767,12 @@ code888.tui.editor.document	code888.tui.syntax	baseline	-
 code888.tui.editor.document	code888.version	baseline	-
 code888.tui.editor.document	nextpas.core.text.buffer	baseline	-
 code888.tui.editor.document	nextpas.core.tui.widget.input_editor	baseline	-
+code888.tui.editor.encoding	code888.shared.text	baseline	-
+code888.tui.editor.encoding	nextpas.core.base	baseline	-
+code888.tui.editor.encoding	nextpas.core.bytes.ops	baseline	-
+code888.tui.editor.encoding	nextpas.core.encoding.gbk	baseline	-
+code888.tui.editor.encoding	nextpas.core.text.utf16	baseline	-
+code888.tui.editor.encoding	nextpas.core.text.utf8	baseline	-
 code888.tui.editor.find	code888.tui.editor.doc	baseline	-
 code888.tui.editor.find	code888.tui.lex	baseline	-
 code888.tui.editor.find	nextpas.core.text.conv	baseline	-
@@ -2094,6 +2101,7 @@ code888.tui.runtimeport	code888.runtime.workflow.spec	baseline	-
 code888.tui.runtimeport	code888.session	baseline	-
 code888.tui.runtimeport	code888.tools.mcp.runtime	baseline	-
 code888.tui.runtimeport	code888.tools.mcp.store	baseline	-
+code888.tui.runtimeport	code888.tui.editor.encoding	baseline	-
 code888.tui.runtimeport	code888.tui.img	baseline	-
 code888.tui.runtimeport	code888.tui.port	baseline	-
 code888.tui.runtimeport	code888.tui.runtimeport.cells	baseline	-
@@ -2118,7 +2126,6 @@ code888.tui.runtimeport	nextpas.core.process	baseline	-
 code888.tui.runtimeport	nextpas.core.process.base	baseline	-
 code888.tui.runtimeport	nextpas.core.sync	baseline	-
 code888.tui.runtimeport	nextpas.core.text.conv	baseline	-
-code888.tui.runtimeport	nextpas.core.text.utf8	baseline	-
 code888.tui.runtimeport	nextpas.core.thread	baseline	-
 code888.tui.runtimeport	nextpas.core.time	baseline	-
 code888.tui.runtimeport.cells	code888.protocol	baseline	-

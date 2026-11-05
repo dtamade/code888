@@ -84,6 +84,15 @@ unit nextpas.core.errors;	-	错误面
 unit nextpas.core.exception;	-	异常基座
 unit nextpas.core.config;	-	配置面
 unit nextpas.core.encoding;	-	编码
+unit nextpas.core.text.utf16;	-	T4.7 UTF-16/UTF-32 codec（UTF16BytesToUTF8 / UTF8ToUTF16Bytes / BE 对）
+unit nextpas.core.encoding.gbk;	-	T4.7 GBK 转码（GbkToUtf8 / TryUtf8ToGbk / GbkBytesToUtf8Bytes）
+UTF8ToUTF16Bytes	-	T4.7 保存 UTF-16LE 回写
+UTF16BytesToUTF8	-	T4.7 打开 UTF-16LE 解码
+UTF8ToUTF16BEBytes	-	T4.7 保存 UTF-16BE 回写
+UTF16BEBytesToUTF8	-	T4.7 打开 UTF-16BE 解码
+GbkToUtf8	-	T4.7 打开 GBK 解码
+TryUtf8ToGbk	-	T4.7 保存 GBK 回写（不可映射 fail-soft）
+GbkBytesToUtf8Bytes	-	T4.7 GBK 检测（合法 GBK 序列）
 unit nextpas.core.encoding.url;	-	URL 编解码
 unit nextpas.core.regex;	-	正则
 unit nextpas.core.vfs;	-	虚拟文件系统
