@@ -14412,3 +14412,20 @@
 - **已知既有 flake**：T-23 `model selection bridge`（10ms 硬界，本轮共享负载实测 42ms/517ms/1.88s），`test_loop` 132/1（唯一失败即该腿），未改门限；历史隔离复跑 3×132/0/0。
 - 结论：T4.1 整卡（R927–R931）完成，查找栏功能矩阵全绿、非法正则 fail-soft、1MiB 产品门与双尺度性能裁决兑现、零 core 反哺。ROADMAP 已标 T4.1 DONE、下一卡 T4.3（3B 单写者链）；T5.1 仍暂缓（core main 脏）。
 - 下一步：T4.3 剪贴板统一路由。
+
+## R932 — T4.3 开工裁决与状态落盘（2026-11-06）
+
+- 时间：开始 2026-11-06 11:40；结束 2026-11-06 12:05（CST）。
+- 目标：纠正 ROADMAP 指针（T4.3 进行中），更正 T4.3 卡片过期文件名，补 AGENTS#3 三仓对照与 CONTRACT 设计裁决，冻结 `TEditorClipboard` 门面接口供下游 T4.2/T4.6 复用；为 L2–L4 分层实现锁定单源/读链/焦点路由口径。
+- 开工感知：app HEAD `d54a77b7`（T4.1 整卡完成）、工作树干净；ROADMAP 指「下一卡 T4.3」；T5.1 仍因 core main 脏暂缓。
+- 勘探结论（子代理 + 主代理复核）：
+  - **核心缺口**：T4.1 遗留 `session.editor.pas:2000-2006` 的 `BarKey.WantPaste` 分支空转（只 `SyncBarFields; Exit`，注释自认「后续 L5 可接」）；正文 Ctrl+V 委派 core `input_editor.HandleKey` → `Paste→DoPaste(FClipboard)` 内建回读（D17 `remediation:304`）；Ctrl+C/X 是 `FCopy`(系统) + core 内建 `CopySelection/CutSelection` 双写。
+  - **写侧已收敛**：`session.pas:2749 CopyToClipboard` → `clipop.pas:133 TClipOpCtl.Copy` → `session.clipboard` 纯决策单源；`FCopy` 注入编辑页/查找栏/composer 等五路径。
+  - **读侧已有单源**：`cliptext.ReadClipboardText`（`wl-paste→xclip→pbpaste`、只读 CLIPBOARD、`GClipboardTextReader` 门测注入、出口剥尾换行、65536B 帽）；`clipimage` 图片链；core `TClipboard` 的 OSC52 **只写不读**。
+  - **三仓裁决**：OSC52 读三家零命中（CONTRACT §115）→ 卡片字面「读系统/OSC52/内建」解释为「写侧 external/OSC52/Win32/none 三通道 + 读侧 external 命令链 + 内建 `FClipboard` 兜底」，**不实现 OSC52 读**（最大设计陷阱）。
+  - `IRunPort` 无剪贴板方法（不应新增）；`TFakeRuntimePort` 零桩（门测用 `GClipboardTextReader`/`FCopySink`/`SetCopyHook`）；卡片 `editor.filestate.pas` 已不存在（T3.1 拆分）；`check-editor-1m` 无 copy/paste 模式（1MiB 门零回归）。
+  - 纯路由判据可抽 `session.clipboard.pas`（与 `TuiCopyDecide` 同层纯函数）独立门测；门面接口 `Read/Write/Route` 先冻结避免 T4.2（中键前置）/T4.6（寄存器门面复用）返工。
+- 改动：`docs/plans/ROADMAP.md`（T4.3 进行中）、`docs/tui/remediation.md`（卡片涉及范围更正 + 三仓对照块 + R932 状态）、`docs/tui/CONTRACT.md` §72（A 路线 / B 四设计点对照 / C 门面接口冻结 / D 不变量与性能 / E 分层验收）、本轮 progress。
+- 验证：`make docs-check` PASS；本轮零代码改动，T4.1 收尾结论（test_editor 100/100、test-tui 33 全绿、check-editor-1m 12 门+mem PASS、check-core 186、check-modules edges=2976）沿用。
+- 结论：L1 验收通过；下一步 L2 纯判据 `TuiClipboardReadDecide`/`TuiClipboardPasteRoute` + 门测（R933）。
+- 下一步：L2 实现（R933）。

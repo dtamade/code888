@@ -1708,13 +1708,30 @@ end;
 - **兼容/迁移**：新增手势，不破坏单击/拖选。
 - **完成标准**：手势矩阵绿。
 
+> **T4.3 三仓对照（R932）**：三家 TUI 无内置编辑页 → 按设计点比较：
+> ① 统一复制出口借 grok `clipboard.rs`（OSC52/tmux DCS/remote-session）+
+> codex `clipboard_copy.rs` OSC52 上限，本仓 `session.clipboard`/`clipop`/
+> `CopyToClipboard` 已收敛、不重写；拒 opencode web `navigator.clipboard`（TUI 无实现）。
+> ② 系统读链借 codex `clipboard_paste.rs` + 本仓 `cliptext.ReadClipboardText`
+> （外部命令链、只读 CLIPBOARD）；**拒 OSC52 读**（三仓零命中，CONTRACT §115）——
+> 卡片「读系统/OSC52/内建」按已落地裁决解释为「写侧三通道 + 读侧 external
+> 链 + 内建 `FClipboard` 兜底」，硬做 OSC52 读是本卡最大设计陷阱。
+> ③ 焦点路由借 opencode interceptor「让开之后必须真有人接」+ 本仓 T0.3
+> `PasteText`；拒正文 Ctrl+V 继续走 core 内建回读（D17 根因）。
+> ④ 栏剪贴板复用 core `TLineEdit` 的 `WantPaste/WantCopy` 出参，纯层零 IO。
+> 详见 `CONTRACT.md` §72（门面接口冻结供 T4.2/T4.6 复用）。
+>
+> **R932 状态**：裁决落盘，实现按 L2 纯判据 → L3 装配 → L4 验证推进。
+> 核心缺口 = T4.1 遗留 `BarKey.WantPaste` 空转 + 正文 Ctrl+V 走内建
+> `FClipboard`（D17）。零 core 反哺、不碰 1MiB 门。
+>
 #### T4.3 剪贴板统一路由（2d）
 
 - **问题**：编辑页 Ctrl+V 走 core 内建剪贴板，系统剪贴板读路径不可达；复制有 OSC52/系统分支但入口不统一。
 - **根因**：核心编辑器自带剪贴板，页面复制出口另建。
 - **目标形态**：一个 `TEditorClipboard` 门面：读系统/OSC52/内建按能力回退；Ctrl+C/X/V 与中键共用；粘贴按焦点路由。
 - **整改方案**：抽门面；读优先系统（`TClipboard` 能力探测），失败回退内建；复制走会话注入；粘贴文本/图片分流；测试假剪贴板。
-- **涉及范围**：`session.editor.pas`、`session.clipboard.pas`、`editor.filestate.pas`、`tests/tui/test_editor.lpr`。
+- **涉及范围**：`session.editor.pas`（栏 WantPaste 接线 + 正文 Ctrl+V 读链 + 焦点路由）、`session.clipboard.pas`（新增纯路由判据）、`tests/tui/test_editor.lpr`。**卡片旧名 `editor.filestate.pas` 已不存在**（T3.1 拆分为 editor.doc/document/view/decor/command 等）；`cliptext.pas`/`clipop.pas`/`session.pas` 既有单源零改或小改；core 零改。
 - **API/架构调整**：`TEditorClipboard` 接口；页面注入。
 - **实现顺序**：门面 → 读路径 → 写路径 → 图片 → 测试。
 - **前置依赖**：T0.3。

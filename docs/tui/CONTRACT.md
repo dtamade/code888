@@ -4462,3 +4462,49 @@ PASS 文案改 `len(THR)` 动态。全量 12 THR 门 + mem 判定全绿。
 - **已知既有 flake**：T-23 `model selection bridge`（10ms 硬界，本轮
   共享负载下实测 42ms/517ms/1.13s/1.88s），隔离复跑历史 3×132/0/0，
   本轮 `test_loop` 132/1（唯一失败即该腿），**未改门限**。
+
+## 72. T4.3 剪贴板统一路由 — 开工设计裁决（2026-11-06，R932）
+
+**A. 路线状态**：ROADMAP（唯一北极星）在 T4.1 DONE 后指「下一卡 T4.3
+剪贴板统一路由」（W3 3B 单写者链 `T4.1→T4.3→T4.2`；T4.8 已完成，3C
+剩 T4.5）。T5.1（core-first）仍因 core main 工作树脏暂缓（§67）。本卡
+**app-only、零 core 反哺**（core `tui.clipboard`/`tui.widget.lineedit`/
+`input_editor` 均已在 main 且已登记消费符号），按 AGENTS#7 不开 worktree。
+
+**B. 三仓对照（AGENTS#3 / design-conventions §0.3）**：三家 TUI 都经
+`$VISUAL/$EDITOR` 调外部编辑器、无内置编辑页（remediation §三仓对照
+171-175），故按三个关键设计点分别比较：
+
+| 设计点 | 借鉴 | 拒绝 | 理由 |
+|---|---|---|---|
+| 统一复制出口 | grok `clipboard.rs` 的 `is_remote_session`→OSC52 + tmux DCS 信封 + 统一 `CopyToClipboard`（本仓已落地：`session.clipboard` 纯决策 + `session.clipop` 编排 + `CopyToClipboard` 单点）；codex `clipboard_copy.rs` 的 OSC52_MAX_RAW_BYTES 上限 | opencode（web console `navigator.clipboard`，TUI 无剪贴板实现→拒）；另起第二套复制语义 | 既有出口已把选区/模态/导出/mermaid/节点标签五路径收敛，T4.3 只补**读侧**与**路由**，不重写写侧 |
+| 系统读链 | codex `clipboard_paste.rs` / 本仓 `cliptext.ReadClipboardText`（`wl-paste→xclip→pbpaste`，只读 CLIPBOARD 不回退 PRIMARY，deadline + 65536B 帽） | **OSC52 读**（三仓零命中，CONTRACT §115 明确「OSC 52 的读三家零命中，读文本只有外部命令/框架 API 一条路」）；PRIMARY 回退 | 卡片字面「读系统/OSC52/内建按能力回退」按已落地裁决解释为：**写侧** external/OSC52/Win32/none 三通道 + **读侧** external 命令链 + 内建 `FClipboard` 兜底；硬做 OSC52 读会违背三仓裁决（本卡最大设计陷阱） |
+| 焦点路由 | opencode 的 interceptor 形状（「让开之后必须真有人接」）；本仓 T0.3 已落地 `PasteText` 按焦点写栏/正文 | 正文 Ctrl+V 继续走 core `input_editor.HandleKey` 的 `Paste→DoPaste(FClipboard)` 内建回读（= D17 `remediation:304`） | 系统剪贴板读链不可达正是本卡根因 |
+| 单行栏剪贴板出参 | core `TLineEdit.HandleKey` 的 `AWantPaste/AWantCopy` 出参（组件纯净、动作交宿主） | 在纯层内直接读写系统剪贴板 | 保持 `editor.findbar` 零 IO；宿主 `BarKey` 接 `ReadClipboardText→BarPasteText` |
+
+**C. 门面接口冻结（下游 T4.2 中键 / T4.6 寄存器门面复用，避免返工）**：
+纯判据落 `code888.tui.session.clipboard`（与 `TuiCopyDecide`/
+`TuiClipboardEligible` 同层，纯函数零副作用）：
+
+| 面 | 契约 |
+|---|---|
+| `TuiClipboardReadResult` | `rkSystem`（系统文本可得）/ `rkInternal`（回退 core 内建 `FClipboard`）/ `rkEmpty`（都不可得） |
+| `TuiClipboardReadDecide(ASysText, AInternalText; ASysAvailable, AInternalAvailable)` | 系统优先：系统可得且非空 → rkSystem；否则内建可得 → rkInternal；否则 rkEmpty。**纯函数**，不读盘不调外部命令（执行面在编排层） |
+| `TuiClipboardPasteRoute(AFocus: TEditorBarKind; AHasSelection)` | 焦点路由判据：栏开 → 写当前字段（不碰正文）；正文 → 替换选区/插 caret。纯枚举输出 |
+
+编排/执行面：
+- 读侧 `ReadClipboardText`（`cliptext.pas`，零改）+ 内建兜底（`FEd.KeyOp` 的 core `Paste`）→ `TClipOpCtl` 增薄 `Read` 或页面直接装配。
+- 写侧既有 `CopyToClipboard`（`session.pas:2749`）→ `TClipOpCtl`（`clipop.pas:133`）→ `session.clipboard` 纯决策，零改。
+- `TEditorPageCtl.BarKey.WantPaste` 从「空转 SyncBarFields」接成「`ReadClipboardText` → `BarPasteText`」（T4.1 遗留核心缺口）；正文 Ctrl+V 改走系统读链 → `PasteText`；Ctrl+C/X 保持 `FCopy` 系统出口 + core 内建同步（双写收敛为「系统优先、内建兜底」，不改 core）。
+
+**D. 不变量 / 性能 / 兼容**：
+- 1MiB 产品门零回归：`check-editor-1m` 无 copy/paste 模式；门面不得在 1MiB 文件上「读全文→再判定」（引 T4.6 首轮 Vim 前缀打红 typing 门的教训）；粘贴仍走 `PasteAtCaret` 直插（E3-T9 大粘贴不引入占位机制）。
+- 复制 O(选区) / 粘贴 O(文本)（卡片 `:1722`），无全文重扫。
+- 行为迁移：从「内建剪贴板」改为「系统优先」，文档说明（卡片 `:1723`）。
+- 中键（T4.2 前置 `:1705`）：本卡只冻结门面读口，不实现 T4.2 手势本身。
+- `IRunPort` 零新增剪贴板方法（系统剪贴板是终端/进程外能力，非 runtime port 职责）；`TFakeRuntimePort` 零桩，门测用 `GClipboardTextReader` / `FCopySink` / `SetCopyHook` 既有注入点。
+- `editor.filestate.pas` 已不存在（T3.1 拆分），卡片 `:1717` 该行过期，实改 `session.editor.pas` / `session.clipboard.pas` / `test_editor.lpr`。
+
+**E. 分层验收**：L1 状态/裁决（本轮）→ L2 纯判据 + 门测（R933）→
+L3 装配接线 + 门测（R934）→ L4 全量验证 + 文档 + 提交（R935）。逐层
+门测绿再进入下一层；负控至少一组（摘掉系统读接线 → 门测红）。
