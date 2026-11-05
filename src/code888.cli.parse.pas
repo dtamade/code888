@@ -1073,6 +1073,16 @@ begin
         Rest[I - 2] := Positional[I];
       Exit;
     end;
+    if (PCount >= 2) and (Positional[1] = 'verify') then
+    begin
+      { R910：session verify（会话完整性体检；旗标复用 ParseStateOptions）。 }
+      Cmd := ccSessionVerify;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
     if (PCount >= 2) and (Positional[1] = 'replay') then
     begin
       { R906：session replay（确定性重放：--list 列记录 / --turn 选条 /

@@ -42,6 +42,11 @@ function CliSessionRecover(const ARest: array of string;
   2 会话损坏或记录损坏（crc/头/体/截断均 fail-closed）。 }
 function CliSessionReplay(const ARest: array of string;
   const Fmt: string): Integer;
+{ R910：会话完整性体检（本地只读；`session verify --session <id>`）。
+  报告事件真源 / meta / 旁车索引 / 飞行记录 / 运行 journal 五面；
+  plain 逐行，json 信封。退出码：0 无 error；1 用法/会话不存在；2 数据损坏。 }
+function CliSessionVerify(const ARest: array of string;
+  const Fmt: string): Integer;
 { Wave 4 刀 18：脱敏导出（ARest 旗标 + AShareCfg=配置 share 串，可空；
   脱敏默认开；--share-link 走三态门；--out 落盘否则 stdout） }
 function CliExport(const ARest: array of string;
@@ -109,6 +114,7 @@ uses
   code888.protocol.codec,
   code888.session,
   code888.session.flightrec,
+  code888.session.integrity,
   code888.session.export,
   code888.runtime.journal,
   code888.cli.format,
@@ -1399,6 +1405,7 @@ begin
     B.Key('deltas'); B.Int(ARecs[I].DeltaCount);
     B.Key('bytes'); B.Int(ARecs[I].Bytes);
     B.Key('truncated'); B.Bool(ARecs[I].Truncated);
+    B.Key('corrupt'); B.Bool(ARecs[I].Corrupt);
     if ARecs[I].Reason <> '' then
     begin
       B.Key('reason'); B.Str(ARecs[I].Reason);
@@ -1443,6 +1450,7 @@ begin
     B.BeginObject;
     B.Key('turn'); B.Str(ARecs[I].Assistant);
     B.Key('ok'); B.Bool(Pos('ok turn=', ADetails[I]) = 1);
+    B.Key('corrupt'); B.Bool(ARecs[I].Corrupt);
     B.Key('detail'); B.Str(ADetails[I]);
     B.EndObject;
   end;
@@ -1534,6 +1542,7 @@ begin
           Write('seq=', Recs[I].Seq, ' turn=', Recs[I].Assistant,
             ' site=', Recs[I].Site, ' deltas=', Recs[I].DeltaCount,
             ' bytes=', Recs[I].Bytes, ' truncated=', Recs[I].Truncated);
+          Write(' corrupt=', Recs[I].Corrupt);
           if Recs[I].Reason <> '' then
             Write(' reason=', Recs[I].Reason);
           WriteLn;
@@ -1551,6 +1560,18 @@ begin
       FailExit := 0;
       for I := 0 to High(Recs) do
       begin
+        { R909：头损坏在列表中仍可见；批量校验必须显式失败，不能
+          把坏档当可验记录，也不能把「有损坏」说成 ok turns=0。 }
+        if Recs[I].Corrupt then
+        begin
+          Details[I] := 'corrupt:' + Recs[I].Reason;
+          if FailDetail = '' then
+          begin
+            FailDetail := Details[I];
+            FailExit := 2;
+          end;
+          Continue;
+        end;
         Cmp := '';
         if AgainstMode and
           (not SessionMessageJson(Sess, Recs[I].Assistant, Cmp)) then
@@ -1609,6 +1630,136 @@ begin
   finally
     Sess.Free;
   end;
+end;
+
+function IntegrityReportJson(const R: TIntegrityReport;
+  const AJournal: TRunJournalAudit): string;
+var
+  B: IJsonBuilder;
+  I: Integer;
+begin
+  B := JsonBuilder(512);
+  B.BeginObject;
+  B.Key('ok'); B.Bool(R.Ok);
+  B.Key('session'); B.Str(R.SessionId);
+  B.Key('dir'); B.Str(R.PersistDir);
+  B.Key('events'); B.Int(R.Events);
+  B.Key('messages'); B.Int(R.Messages);
+  B.Key('counts');
+  B.BeginObject;
+  B.Key('errors'); B.Int(R.ErrorCount);
+  B.Key('warnings'); B.Int(R.WarnCount);
+  B.Key('infos'); B.Int(R.InfoCount);
+  B.EndObject;
+  B.Key('journal');
+  B.BeginObject;
+  B.Key('exists'); B.Bool(AJournal.Exists);
+  B.Key('lines'); B.Int(AJournal.Lines);
+  B.Key('valid'); B.Int(AJournal.Valid);
+  B.Key('bad_json'); B.Int(AJournal.BadJson);
+  B.Key('bad_hash'); B.Int(AJournal.BadHash);
+  B.Key('bad_version'); B.Int(AJournal.BadVersion);
+  B.Key('bad_seq'); B.Int(AJournal.BadSeq);
+  B.Key('foreign_session'); B.Int(AJournal.ForeignSession);
+  B.Key('unfinished'); B.Int(AJournal.Unfinished);
+  B.EndObject;
+  B.Key('findings');
+  B.BeginArray;
+  for I := 0 to High(R.Findings) do
+  begin
+    B.BeginObject;
+    B.Key('severity'); B.Str(IntegritySeverityToStr(R.Findings[I].Severity));
+    B.Key('face'); B.Str(R.Findings[I].Face);
+    B.Key('code'); B.Str(R.Findings[I].Code);
+    B.Key('detail'); B.Str(R.Findings[I].Detail);
+    B.EndObject;
+  end;
+  B.EndArray;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+function CliSessionVerify(const ARest: array of string;
+  const Fmt: string): Integer;
+var
+  SessId, Home, WKey, Dir, Err: string;
+  Sess: TSession;
+  R: TIntegrityReport;
+  J: TRunJournalAudit;
+  I: Integer;
+  BadJournal, Local: Boolean;
+begin
+  if not ParseStateOptions(ARest, SessId, Err) then
+  begin
+    WriteLn(StdErr, 'error: session verify: ', Err);
+    Exit(1);
+  end;
+  Home := Code888Home;
+  WKey := EncodeWorkspaceKey(GetCwd);
+  Dir := SessionPersistPath(Home, WKey, SessId);
+  Local := DirectoryExists(Dir);
+  if not Local then
+  begin
+    { 本地没有：沿用 R908 的跨工作区回退；异常不抢在体检前抛。 }
+    try
+      Sess := LoadSessionById(Home, SessId);
+      try
+        WKey := Sess.WorkspaceKey;
+        Dir := Sess.PersistDir;
+      finally
+        Sess.Free;
+      end;
+    except
+      on E: ESessionNotFound do
+      begin
+        WriteLn(StdErr, 'error: session verify: session not found: ', SessId);
+        Exit(1);
+      end;
+      on E: ESessionError do
+        ;
+    end;
+  end;
+  SessionIntegrityCheck(Home, WKey, SessId, Dir, R);
+  if not RunJournalAudit(SessId, Dir, J) then
+  begin
+    J := Default(TRunJournalAudit);
+    if FileExists(RunJournalPath(Dir)) then
+    begin
+      J.Exists := True;
+      J.BadJson := 1;
+    end;
+  end;
+  BadJournal := (J.BadJson > 0) or (J.BadHash > 0) or
+    (J.BadVersion > 0) or (J.BadSeq > 0);
+  if BadJournal then
+  begin
+    Inc(R.ErrorCount);
+    R.Ok := False;
+  end;
+  if Fmt = 'json' then
+    WriteLn(IntegrityReportJson(R, J))
+  else
+  begin
+    WriteLn('session ', SessId, ' ok=', R.Ok,
+      ' events=', R.Events, ' messages=', R.Messages,
+      ' errors=', R.ErrorCount, ' warnings=', R.WarnCount);
+    for I := 0 to High(R.Findings) do
+      WriteLn(IntegritySeverityToStr(R.Findings[I].Severity), ' ',
+        R.Findings[I].Face, ' ', R.Findings[I].Code, ': ',
+        R.Findings[I].Detail);
+    if J.Exists then
+      WriteLn('info journal lines=', J.Lines, ' valid=', J.Valid,
+        ' bad_json=', J.BadJson, ' bad_hash=', J.BadHash,
+        ' bad_version=', J.BadVersion, ' bad_seq=', J.BadSeq,
+        ' unfinished=', J.Unfinished)
+    else
+      WriteLn('info journal absent');
+    if BadJournal then
+      WriteLn('error journal integrity: damaged lines must not be silently skipped');
+  end;
+  if R.Ok then
+    Exit(0);
+  Exit(2);
 end;
 
 end.

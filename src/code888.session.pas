@@ -105,6 +105,9 @@ function SessionLifeToStr(L: TSessionLife): string; inline;
 function IsValidSessionId(const AId: string): Boolean; inline;
 procedure RequireValidSessionId(const AId, ACtx: string); inline;
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession; inline;
+{ R912：只读体检装载（同一生产折叠路径，禁止任何磁盘写）。 }
+function LoadSessionReadOnly(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession; inline;
 { S-T5 写路径增量：fork 经 ForkSessionEx 单 upsert 点（失败降级读侧重建，不抛） }
 function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
 { F-series Wave 4a: 命名 fork 薄转发（ATitle='' 即默认 Title+' (fork)'；实现单源 core） }
@@ -238,6 +241,13 @@ end;
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession; inline;
 begin
   Result := code888.session.core.LoadSession(AHome, AWorkspaceKey, ASessionId);
+end;
+
+function LoadSessionReadOnly(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession; inline;
+begin
+  Result := code888.session.core.LoadSessionReadOnly(AHome, AWorkspaceKey,
+    ASessionId);
 end;
 
 function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;

@@ -25,6 +25,8 @@ uses
   code888.protocol.codec,
   code888.protocol.fold,
   code888.session.flightrec,
+  code888.session.integrity,
+  code888.session.replayindex,
   code888.session,
   code888.session.core,
   code888.session.pure,
@@ -9643,6 +9645,235 @@ begin
   end;
 end;
 
+{ R909：头部（assistant/site/delta_count/…）不在 v1 的 CRC 覆盖内；v2
+  加 hcrc32，任何头字段篡改都必须报 header_crc_mismatch。 }
+procedure TestFlightRecHeaderTamper;
+var
+  Dir, Expected, Detail, Reason, Path, Text, Old, New: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  T: TFlightRecTurn;
+  P: Integer;
+begin
+  Dir := FRDir('hcrc');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-1');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-1', 'round', Expected, Deltas, NoThink),
+      'record ok');
+    List := FlightRecList(Dir);
+    Path := List[0].Path;
+    Text := ReadFileText(Path);
+    Old := '"delta_count":2';
+    New := '"delta_count":3';
+    P := Pos(Old, Text);
+    CheckTrue(P > 0, 'header anchor found');
+    Text := Copy(Text, 1, P - 1) + New + Copy(Text, P + Length(Old), Length(Text));
+    WriteFileText(Path, Text);
+    CheckFalse(FlightRecLoad(Dir, 'msg-1', T, Reason),
+      'tampered header rejected');
+    CheckEqual('header_crc_mismatch', Reason, 'header reason');
+    CheckFalse(FlightRecVerify(Dir, 'msg-1', Detail),
+      'tampered header verify rejected');
+    CheckTrue(Pos('header_crc_mismatch', Detail) > 0,
+      'header verify detail: ' + Detail);
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+{ R909：逐字节截断矩阵——任何断点都不得读出半条记录。 }
+procedure TestFlightRecTornMatrix;
+var
+  Dir, Expected, Reason, Path, Text: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  T: TFlightRecTurn;
+  N: Integer;
+begin
+  Dir := FRDir('tornmat');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-1');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-1', 'round', Expected, Deltas, NoThink),
+      'record ok');
+    List := FlightRecList(Dir);
+    Path := List[0].Path;
+    Text := ReadFileText(Path);
+    CheckTrue(Length(Text) > 100, 'record has bytes');
+    for N := 0 to Length(Text) - 1 do
+    begin
+      WriteFileText(Path, Copy(Text, 1, N));
+      CheckFalse(FlightRecLoad(Dir, 'msg-1', T, Reason),
+        'truncated at ' + IntToStr(N) + ' must fail');
+      CheckTrue(Reason <> '', 'truncated at ' + IntToStr(N) + ' has reason');
+    end;
+    WriteFileText(Path, Text);
+    CheckTrue(FlightRecVerify(Dir, 'msg-1', Reason),
+      'restored record verifies: ' + Reason);
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+{ R909：坏头必须在 List 可见、--all 显式失败；单条 Load 也不得伪装 absent。 }
+procedure TestFlightRecCorruptVisible;
+var
+  Dir, Expected, Reason, Detail, Path, Text: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  T: TFlightRecTurn;
+  P: Integer;
+begin
+  Dir := FRDir('corruptvis');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-1');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-1', 'round', Expected, Deltas, NoThink),
+      'record ok');
+    List := FlightRecList(Dir);
+    Path := List[0].Path;
+    Text := ReadFileText(Path);
+    P := Pos('"v":2', Text);
+    CheckTrue(P > 0, 'version anchor found');
+    Text := Copy(Text, 1, P - 1) + '"v":1' +
+      Copy(Text, P + 5, Length(Text));
+    WriteFileText(Path, Text);
+    List := FlightRecList(Dir);
+    CheckEqual(1, Length(List), 'corrupt entry still listed');
+    CheckTrue(List[0].Corrupt, 'corrupt flag set');
+    CheckEqual('unsupported_version', List[0].Reason, 'corrupt reason');
+    CheckFalse(FlightRecLoad(Dir, 'msg-1', T, Reason), 'v1 load rejected');
+    CheckEqual('unsupported_version', Reason, 'v1 reason');
+    CheckFalse(FlightRecVerify(Dir, '', Detail), 'v1 verify rejected');
+    CheckTrue(Pos('unsupported_version', Detail) > 0,
+      'v1 verify detail: ' + Detail);
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+{ R910：完整性体检——健康会话绿；中段坏事件行 / meta 漂移 / 坏 journal
+  必须具名，且不能因为 LoadSession 抛错就只回一句 session corrupt。 }
+procedure TestSessionIntegrityCheck;
+var
+  Home, WKey, Dir, P, JPath: string;
+  S: TSession;
+  R: TIntegrityReport;
+  I, ErrN: Integer;
+  HasBadLine, HasLoadFailed: Boolean;
+begin
+  Home := FRDir('integrity');
+  MkdirAll(Home, PermDirDefault);
+  S := CreatePersistedSession(Home, '/ws/integrity', 'integ');
+  WKey := S.WorkspaceKey;
+  Dir := S.PersistDir;
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+  S.Free;
+  try
+    CheckTrue(SessionIntegrityCheck(Home, WKey, 'integ', Dir, R),
+      'healthy session passes');
+    CheckEqual(Int64(0), Int64(R.ErrorCount), 'healthy has no errors');
+    CheckTrue(R.Events > 0, 'healthy replayed events');
+
+    { meta 是可重建缓存：计数漂移 = warn，不是数据损坏 }
+    P := PathJoin2(Dir, 'meta.json');
+    WriteFileText(P, '{"broken":');
+    CheckTrue(SessionIntegrityCheck(Home, WKey, 'integ', Dir, R),
+      'bad meta is warn-only');
+    CheckEqual(Int64(0), Int64(R.ErrorCount), 'bad meta no error');
+    CheckTrue(R.WarnCount > 0, 'bad meta warned');
+
+    { 恢复 meta 后注入中段坏事件行：必须同时报 bad_line + load_failed }
+    S := CreatePersistedSession(Home, '/ws/integrity', 'integ2');
+    WKey := S.WorkspaceKey;
+    Dir := S.PersistDir;
+    S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+    S.Free;
+    P := PathJoin2(Dir, 'events.jsonl');
+    WriteFileText(P, ReadFileText(P) + '{"broken":' + #10);
+    { 追加在尾部且形似 torn？用中段插入更严格 }
+    WriteFileText(P, '{"id":"x","kind":"bad"' + #10 +
+      ReadFileText(P));
+    CheckFalse(SessionIntegrityCheck(Home, WKey, 'integ2', Dir, R),
+      'bad event source fails');
+    HasBadLine := False;
+    HasLoadFailed := False;
+    ErrN := 0;
+    for I := 0 to High(R.Findings) do
+      if R.Findings[I].Severity = isvError then
+      begin
+        Inc(ErrN);
+        if R.Findings[I].Code = 'bad_line' then
+          HasBadLine := True;
+        if R.Findings[I].Code = 'load_failed' then
+          HasLoadFailed := True;
+      end;
+    CheckTrue(HasBadLine, 'bad line named');
+    CheckTrue(HasLoadFailed, 'load failure named');
+    CheckTrue(ErrN >= 2, 'both error faces reported');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
+{ R912：session verify 必须真正零写。放一个损坏 events.idx 后做体检：
+  旧 LoadSession 会 ReplayIndexDrop 把它删掉；只读装载必须保留坏档并报 stale。 }
+procedure TestSessionIntegrityReadOnly;
+var
+  Home, WKey, Dir, IdxPath, Before, After: string;
+  S: TSession;
+  R: TIntegrityReport;
+  I, WarnN: Integer;
+  HasStale: Boolean;
+begin
+  Home := FRDir('integrityro');
+  MkdirAll(Home, PermDirDefault);
+  S := CreatePersistedSession(Home, '/ws/readonly', 'ro');
+  WKey := S.WorkspaceKey;
+  Dir := S.PersistDir;
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+  S.Free;
+  try
+    IdxPath := ReplayIndexPath(Dir);
+    WriteFileText(IdxPath, 'CORRUPT-INDEX');
+    Before := ReadFileText(IdxPath);
+    CheckTrue(SessionIntegrityCheck(Home, WKey, 'ro', Dir, R),
+      'stale derived cache is warn-only');
+    CheckTrue(FileExists(IdxPath), 'readonly verify must not delete stale index');
+    After := ReadFileText(IdxPath);
+    CheckEqual(Before, After, 'stale index bytes untouched');
+    HasStale := False;
+    WarnN := 0;
+    for I := 0 to High(R.Findings) do
+    begin
+      if R.Findings[I].Severity = isvWarn then
+        Inc(WarnN);
+      if R.Findings[I].Code = 'stale' then
+        HasStale := True;
+    end;
+    CheckTrue(HasStale, 'stale index reported');
+    CheckTrue(WarnN >= 2, 'both load-side and direct index checks report stale');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestFlightRecAbsentHonest;
 var
   Dir, Reason, Detail: string;
@@ -9666,6 +9897,11 @@ begin
   T.Test('R906 flightrec ring keeps recent', @TestFlightRecRingKeepsRecent);
   T.Test('R906 flightrec oversize truncated', @TestFlightRecOversizeTruncated);
   T.Test('R906 flightrec absent honest', @TestFlightRecAbsentHonest);
+  T.Test('R909 flightrec header tamper', @TestFlightRecHeaderTamper);
+  T.Test('R909 flightrec torn byte matrix', @TestFlightRecTornMatrix);
+  T.Test('R909 flightrec corrupt visible', @TestFlightRecCorruptVisible);
+  T.Test('R910 session integrity check', @TestSessionIntegrityCheck);
+  T.Test('R912 session verify is read-only', @TestSessionIntegrityReadOnly);
   T.Test('T-11 line iter vs ReadFileLines oracle', @TestT11LineIterOracle);
   T.Test('T-11 fold live vs reload equivalence', @TestT11FoldEquivalenceLiveVsReload);
   T.Test('T-11 fold window beyond msg cap', @TestT11FoldWindowBeyondMsgCap);
