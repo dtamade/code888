@@ -1449,6 +1449,34 @@ end;
 - **兼容/迁移**：会话装配点只改构造；外部 API 不变。
 - **完成标准**：单文件 ≤ 800 行；测试全绿。
 
+> **T3.3 落地（2026-11-05，R915）**：新增 `code888.tui.lex`（纯函数、零分配、
+> 零 IO、无 UI 依赖），四份标识符谓词与三份临时扫描状态机收敛为一份。
+>
+> ① **谓词**：`TuiLexIsIdentChar`（`[A-Za-z0-9_]`）+ `TuiLexIsIdentStart`
+> （`[A-Za-z_]`），UTF-8 多字节按分隔符；`syntax.TokenizeLineInto`、
+> `editor.doc.EditorLastWord`、`editor.find` 整词边界、
+> `editor.complete` token/声明/词表扫描全部直取；`complete` 的 256 项字符类
+> 表降级为谓词展开缓存，删掉 `IsWordCh`/`EditorIsIdentChar`/
+> `EditorIdentChar`/`EditorIdentStart` 四个定义（`grep` 只剩本单元）。
+> ② **扫描状态机**：`TTuiLexSpec`（≤2 行注释前缀 / ≤3 组块注释 / ≤2 种引号 /
+> 可选转义字节 / 双写引号）+ `TuiLexStep`（0 基单步，返回「是否代码面」并
+> 给出下一位置）+ `TuiLexScanRange`/`TuiLexEndsInLiteral`；六张规格表
+> （Plain/Pascal/CLike/Hash/Sql/Html）覆盖现有与 T3.4 待补语言。
+> ③ **替换**：`complete.OpenParenAt`（括号栈）与
+> `EditorSignatureContext`（顶层实参计数）共用状态机；
+> `pair.EditorLineInLiteral` 改为「行前缀结束时仍在字面量/注释内」——
+> 已闭合的 `{...}`/`(*...*)`/字符串不再永久抑制自动补对（旧实现「出现即算」）。
+>
+> 证据：`test_editor` **86/86**（新增 `lex single source (T3.3)` 六组腿：
+> 谓词边界、Pascal 双写引号、C-like 转义、HTML 4 字节定界符、逐字节代码面
+> 计数、越界收敛；auto-pair ⑤ 追加三条 closed-comment 回归）。**负控**：
+> 去掉 Pascal `(* *)` 块注释对 → `test_editor` **85/1**（`paren-star comment
+> literal` 红），逐字节还原后 **86/0** 且 `cmp` 确认 `RESTORE=IDENTICAL`。
+> `test-tui` **33 二进制全绿**；`check-editor-1m` 12/12 PASS（type 416/547、
+> open 7433/7892、scroll 369/468、wrap 7006/7589）；`check-modules` enforce
+> PASS（edges=2939 全登记，新单元零 code888/core 依赖）、`check-duplication`
+> PASS、`docs-check` PASS。
+>
 #### T3.3 词法判据单源（2d）
 
 - **问题**：`IsWordCh`、`EditorIsIdentChar`、`EditorIdentChar`、`CompInLiteral`、`TScanState` 各一份。

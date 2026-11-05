@@ -152,6 +152,7 @@ code888.cli.sessionops	code888.cli.parse	baseline	-
 code888.cli.sessionops	code888.cli.support	baseline	-
 code888.cli.sessionops	code888.config	baseline	-
 code888.cli.sessionops	code888.protocol	baseline	-
+code888.cli.sessionops	code888.protocol.codec	baseline	-
 code888.cli.sessionops	code888.runtime.journal	baseline	-
 code888.cli.sessionops	code888.server.discover	baseline	-
 code888.cli.sessionops	code888.server.superset	baseline	-
@@ -1733,6 +1734,7 @@ code888.tui.editor.command	nextpas.core.text.unicode.casefold	baseline	-
 code888.tui.editor.command	nextpas.core.text.utf8	baseline	-
 code888.tui.editor.command	nextpas.core.tui.event	baseline	-
 code888.tui.editor.command	nextpas.core.tui.widget.input_editor	baseline	-
+code888.tui.editor.complete	code888.tui.lex	baseline	-
 code888.tui.editor.complete	nextpas.core.base	baseline	-
 code888.tui.editor.complete	nextpas.core.text.ascii	baseline	-
 code888.tui.editor.complete	nextpas.core.text.conv	baseline	-
@@ -1745,6 +1747,7 @@ code888.tui.editor.decor	code888.tui.syntax	baseline	-
 code888.tui.editor.decor	nextpas.core.text.buffer	baseline	-
 code888.tui.editor.decor	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.doc	code888.shared.text	baseline	-
+code888.tui.editor.doc	code888.tui.lex	baseline	-
 code888.tui.editor.doc	code888.version	baseline	-
 code888.tui.editor.document	code888.tui.editor.doc	baseline	-
 code888.tui.editor.document	code888.tui.editor.highlight	baseline	-
@@ -1754,6 +1757,7 @@ code888.tui.editor.document	code888.version	baseline	-
 code888.tui.editor.document	nextpas.core.text.buffer	baseline	-
 code888.tui.editor.document	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.find	code888.tui.editor.doc	baseline	-
+code888.tui.editor.find	code888.tui.lex	baseline	-
 code888.tui.editor.find	nextpas.core.text.conv	baseline	-
 code888.tui.editor.find	nextpas.core.text.width	baseline	-
 code888.tui.editor.highlight	code888.tui.syntax	baseline	-
@@ -1773,6 +1777,7 @@ code888.tui.editor.options	nextpas.core.tui.color	baseline	-
 code888.tui.editor.pair	code888.tui.editor.command	baseline	-
 code888.tui.editor.pair	code888.tui.editor.document	baseline	-
 code888.tui.editor.pair	code888.tui.editor.mouse	baseline	-
+code888.tui.editor.pair	code888.tui.lex	baseline	-
 code888.tui.editor.pair	code888.tui.port	baseline	-
 code888.tui.editor.pair	code888.version	baseline	-
 code888.tui.editor.pair	nextpas.core.text.utf8	baseline	-
@@ -2843,6 +2848,7 @@ code888.tui.statusproc	nextpas.core.sync	baseline	-
 code888.tui.statusproc	nextpas.core.text.conv	baseline	-
 code888.tui.statusproc	nextpas.core.thread.channel	baseline	-
 code888.tui.statusproc	nextpas.core.time.base	baseline	-
+code888.tui.syntax	code888.tui.lex	baseline	-
 code888.tui.syntax	code888.version	baseline	-
 code888.tui.syntax	nextpas.core.text.conv	baseline	-
 code888.tui.terminal	code888.tui.theme	baseline	-

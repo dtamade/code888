@@ -21,7 +21,8 @@ interface
 
 uses
   code888.version,
-  code888.shared.text;
+  code888.shared.text,
+  code888.tui.lex;
 
 type
   { 打开 verdict（按序判定：超帽 → 二进制 → 坏编码 → 可开） }
@@ -122,10 +123,6 @@ function EditorOutdentBytes(const ALine: string): Integer;
   eikPascal：begin/then/do/repeat/record/case/try/finally/except/else/of 收尾；
   eikShell：then/do/else 或左花括号/左圆括号收尾。纯函数，零 I/O。 }
 function EditorEnterText(const APrefix: string; AKind: TEditorIndentKind): string;
-
-{ 标识符字符（整词边界单源，E3-T2 查找复用）：[A-Za-z0-9_]。
-  只认 ASCII——非 ASCII 字节一律视作边界（与 smart-case 的 ASCII 口径一致）。 }
-function EditorIsIdentChar(C: AnsiChar): Boolean;
 
 implementation
 
@@ -330,12 +327,6 @@ begin
   Result := System.Copy(S, 1, L);
 end;
 
-function EditorIsIdentChar(C: AnsiChar): Boolean;
-begin
-  Result := (C in ['A'..'Z']) or (C in ['a'..'z']) or (C in ['0'..'9']) or
-    (C = '_');
-end;
-
 { 末词（标识符字符 run）：`begin` / `then` / `end`；非标识符收尾 → 空串 }
 function EditorLastWord(const S: string): string;
 var
@@ -343,7 +334,7 @@ var
 begin
   L := System.Length(S);
   I := L;
-  while (I > 0) and EditorIsIdentChar(S[I]) do
+  while (I > 0) and TuiLexIsIdentChar(S[I]) do
     Dec(I);
   Result := System.Copy(S, I + 1, L - I);
 end;

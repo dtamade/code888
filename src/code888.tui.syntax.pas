@@ -22,7 +22,8 @@ unit code888.tui.syntax;
 interface
 
 uses
-  code888.version;
+  code888.version,
+  code888.tui.lex;
 
 type
   { token 类型（映射主题 SyntaxPalette 下标） }
@@ -294,13 +295,7 @@ begin
   Result := False;
 end;
 
-{ 词字符（ASCII 字母数字下划线） }
-function IsWordCh(C: AnsiChar): Boolean;
-begin
-  Result := ((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or
-    ((C >= '0') and (C <= '9')) or (C = '_');
-end;
-
+{ 词字符谓词单源（T3.3）：`code888.tui.lex.TuiLexIsIdentChar`。 }
 { 操作符字符（紧凑标点串；Pascal := 等）。原实现入口判与 run 扫描各写一份
   16 字面量表，W1 上提单源（同集合，逐字节等价） }
 function IsOpCh(C: AnsiChar): Boolean; inline;
@@ -750,16 +745,16 @@ begin
     if (LCh >= '0') and (LCh <= '9') then
     begin
       LStart := LPos;
-      while (LPos <= ALen) and IsWordCh(AP[LPos - 1]) do
+      while (LPos <= ALen) and TuiLexIsIdentChar(AP[LPos - 1]) do
         Inc(LPos);
       SinkPush(S, LStart - 1, LPos - LStart, tkNumber);
       Continue;
     end;
     { 词（关键字/类型） }
-    if IsWordCh(LCh) then
+    if TuiLexIsIdentChar(LCh) then
     begin
       LStart := LPos;
-      while (LPos <= ALen) and IsWordCh(AP[LPos - 1]) do
+      while (LPos <= ALen) and TuiLexIsIdentChar(AP[LPos - 1]) do
         Inc(LPos);
       if IsKeywordP(AP, LStart, LPos - LStart, ALang) then
         LKind := tkKeyword
@@ -800,7 +795,7 @@ begin
     end;
     { 其他（空白/标点）→ 文本，逐个聚拢（`IsWordCh` 已覆盖数字） }
     LStart := LPos;
-    while (LPos <= ALen) and not IsWordCh(AP[LPos - 1]) and
+    while (LPos <= ALen) and not TuiLexIsIdentChar(AP[LPos - 1]) and
       (AP[LPos - 1] <> '"') and (AP[LPos - 1] <> '''') and
       (AP[LPos - 1] <> '#') and not IsOpCh(AP[LPos - 1]) do
       Inc(LPos);

@@ -53,6 +53,7 @@ uses
   code888.tui.editor.options,
   code888.tui.editor.find,
   code888.tui.editor.paste,
+  code888.tui.lex,
   code888.tui.editor.complete,
   code888.tui.runtimeport,
   tuitest.fakeport,
@@ -5926,6 +5927,119 @@ begin
   CheckTrue(EditorLineInLiteral('// note'), 'line comment literal');
   CheckTrue(EditorLineInLiteral('x; { note'), 'brace comment literal');
   CheckTrue(EditorLineInLiteral('x; (* note'), 'paren-star comment literal');
+  { T3.3：判据改为「行末仍在字面量/注释内」——已闭合的注释不再抑制补对。 }
+  CheckFalse(EditorLineInLiteral('x; { note }'), 'closed brace comment normal');
+  CheckFalse(EditorLineInLiteral('x; (* note *)'), 'closed paren-star normal');
+  CheckFalse(EditorLineInLiteral('s := ''abc''; {c}'), 'trailing closed comment');
+end;
+
+{ T3.3 — 词法判据单源：谓词 + 规格表状态机（Pascal/C-like/HTML）。
+  一次性钉住三处历史副本的行为面：标识符、行内引号/注释、已闭合回归。 }
+procedure TestLexSingleSource;
+var
+  LSpec: TTuiLexSpec;
+  LState: TTuiLexState;
+  LKind: TTuiLexKind;
+  LPos, LNext, LEnd, I, LCodeCount: Integer;
+  LText: AnsiString;
+begin
+  { ① 谓词：ASCII 标识符面（数字可续不可起）；非 ASCII/控制符一律边界 }
+  CheckTrue(TuiLexIsIdentChar('a'), 'ident a');
+  CheckTrue(TuiLexIsIdentChar('Z'), 'ident Z');
+  CheckTrue(TuiLexIsIdentChar('0'), 'ident digit');
+  CheckTrue(TuiLexIsIdentChar('_'), 'ident underscore');
+  CheckFalse(TuiLexIsIdentChar(' '), 'ident space');
+  CheckFalse(TuiLexIsIdentChar('-'), 'ident dash');
+  CheckFalse(TuiLexIsIdentChar(#9), 'ident tab');
+  CheckFalse(TuiLexIsIdentChar(#127), 'ident del');
+  CheckTrue(TuiLexIsIdentStart('a'), 'start a');
+  CheckTrue(TuiLexIsIdentStart('_'), 'start underscore');
+  CheckFalse(TuiLexIsIdentStart('0'), 'start digit rejected');
+  CheckFalse(TuiLexIsIdentStart(' '), 'start space rejected');
+
+  { ② Pascal 规格：字符串/三类注释；双写引号不提前闭合 }
+  LSpec := TuiLexSpecPascal;
+  CheckFalse(TuiLexEndsInLiteral(PAnsiChar('abc := 1'), 8, 0, 8, LSpec),
+    'pascal code normal');
+  LText := 's := ''abc';
+  CheckTrue(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'pascal open string');
+  LText := 's := ''abc''';
+  CheckFalse(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'pascal closed string');
+  LText := 's := ''it''''s';
+  CheckTrue(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'pascal doubled quote stays open');
+  LText := 's := ''it''''s''';
+  CheckFalse(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'pascal doubled quote closes');
+  LText := 'a // tail';
+  LKind := TuiLexScanRange(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec, LState);
+  CheckTrue(LKind = lkLineComment, 'pascal line comment state');
+
+  { ③ C-like 规格：反斜杠转义 + /* */ + // }
+  LSpec := TuiLexSpecCLike;
+  LText := 'x := "a\"b"';
+  CheckFalse(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'c-like escaped quote closes');
+  LText := 'x := "a\"';
+  CheckTrue(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'c-like escape keeps string open');
+  LText := 'a /* b */ c';
+  CheckFalse(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'c-like closed block');
+  LText := 'a /* b';
+  CheckTrue(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'c-like open block');
+
+  { ④ HTML 规格：4 字节定界符 <!-- / -->；引号内的 <!-- 不算注释 }
+  LSpec := TuiLexSpecHtml;
+  LText := '<!-- x -->';
+  CheckFalse(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'html closed comment');
+  LText := '<!-- x';
+  CheckTrue(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'html open comment');
+  LText := 'a="<!--"';
+  CheckFalse(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'html comment opener inside attr');
+
+  { ⑤ 单步面：逐字节代码/字面量标记 + 越界收敛 }
+  LSpec := TuiLexSpecPascal;
+  LText := '''ab''; c';
+  LState := TuiLexStateInit;
+  LCodeCount := 0;
+  LPos := 0;
+  LEnd := System.Length(LText);
+  while LPos < LEnd do
+  begin
+    if TuiLexStep(PAnsiChar(LText), LEnd, LPos, LSpec, LState, LNext) then
+      Inc(LCodeCount);
+    if LNext <= LPos then
+      Inc(LPos)
+    else
+      LPos := LNext;
+  end;
+  { 代码字节 = ';' + ' ' + 'c'（3 个）；引号与串内容均非代码面 }
+  CheckEqual(Int64(3), Int64(LCodeCount), 'step code byte count');
+  CheckTrue(LState.Kind = lkCode, 'step ends in code');
+  CheckFalse(TuiLexStep(nil, 0, 0, LSpec, LState, LNext), 'step nil safe');
+  CheckEqual(Int64(0), Int64(LNext), 'step nil next unchanged');
+  LPos := 0;
+  CheckFalse(TuiLexStep(PAnsiChar(LText), LEnd, -1, LSpec, LState, LNext),
+    'step negative pos');
+  CheckEqual(Int64(-1), Int64(LNext), 'step negative next unchanged');
+  I := LEnd;
+  CheckFalse(TuiLexStep(PAnsiChar(LText), LEnd, I, LSpec, LState, LNext),
+    'step past end');
+  CheckEqual(Int64(I), Int64(LNext), 'step past end next unchanged');
+
+  { ⑥ 纯文本规格：一律代码面（无注释无引号） }
+  LSpec := TuiLexSpecPlain;
+  LText := '"//x" {y}';
+  CheckFalse(TuiLexEndsInLiteral(PAnsiChar(LText), System.Length(LText), 0,
+    System.Length(LText), LSpec), 'plain spec never literal');
 end;
 
 { ── E6-A 自动配对文件面：写入/跳过/包裹/退格/只读/边界 ── }
@@ -6139,6 +6253,7 @@ begin
   T.Test('editor snippet pure (E6-A)', @TestEditorCompletionSnippetPure);
   T.Test('editor snippet page (E6-A)', @TestEditorPageCompletionSnippet);
   T.Test('editor auto-pair pure (E6-A)', @TestEditorAutoPairPure);
+  T.Test('lex single source (T3.3)', @TestLexSingleSource);
   T.Test('editor auto pair (E6-A)', @TestFilestateAutoPair);
 
   if not T.Run then

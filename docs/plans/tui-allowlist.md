@@ -100,6 +100,7 @@
 - `feature` 增补：`code888.tui.editor.view`（T3.1 视口层：滚动/页顶跟随/视口映射/光标选区读口）
 - `feature` 增补：`code888.tui.editor.command`（T3.1 编辑语义：插入/删除/缩进/行命令）
 - `feature` 增补：`code888.tui.editor.mouse`（T3.1 视觉寻址：保列上下移动/选区锚反推）
+- `feature` 增补：`code888.tui.lex`（T3.3 词法判据单源：ASCII 标识符谓词 + `TTuiLexSpec` 参数化字符串/注释扫描状态机，Pascal/C-like/Hash/SQL/HTML/纯文本六张规格表；实测 uses 为空（零 code888/core 依赖），纯函数零分配零 I/O；供 `tui.syntax`/`editor.doc`/`editor.find`/`editor.complete`/`editor.pair` 消费，T3.4 语言表下沉 core 后本单元只换表源）
 - `feature` 增补：`code888.tui.editor.pair`（T3.1 E6-A 自动配对：成对插入/空对退格/选区包裹）
 - `feature` 增补：`code888.tui.editor.decor`（T3.1 行装饰：变更标记/括号匹配/查找替换状态）
 - `feature` 增补：`code888.tui.editor.doc`（E-EDITOR E-T1 编辑产品面纯判据：打开门 + 脏态机 + 外部回退，含 EOL/BOM 往返面；实测 uses 仅 `code888.version`，零 I/O）

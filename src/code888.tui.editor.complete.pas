@@ -23,7 +23,8 @@ unit code888.tui.editor.complete;
 interface
 
 uses
-  nextpas.core.base;
+  nextpas.core.base,
+  code888.tui.lex;
 
 const
   { 单次补全候选上限（弹层滚动与排序成本封顶）。 }
@@ -94,9 +95,6 @@ type
 { 整行标识符词条（行内唯一、大小写不敏感去重；长度 2..64、首字符为
   标识符起始）。按出现顺序返回，Start = 行内 0-based 字节偏移。 }
 function EditorCompletionWordsOfLine(const AText: string): TCompletionWordArray;
-
-{ ASCII 标识符字节（Pascal 标识符面；非 ASCII 字节视为分隔符）。 }
-function EditorIdentChar(ACh: AnsiChar): Boolean; inline;
 
 { caret 左侧连续标识符 token；越界 caret 先钳到 [0, Length(AText)]。 }
 function EditorCompletionTokenAt(const AText: string;
@@ -190,22 +188,9 @@ type
     Count: Integer;
   end;
 
-function EditorIdentChar(ACh: AnsiChar): Boolean; inline;
-begin
-  Result := ((ACh >= 'a') and (ACh <= 'z')) or
-    ((ACh >= 'A') and (ACh <= 'Z')) or
-    ((ACh >= '0') and (ACh <= '9')) or (ACh = '_');
-end;
-
-function EditorIdentStart(ACh: AnsiChar): Boolean; inline;
-begin
-  Result := ((ACh >= 'a') and (ACh <= 'z')) or
-    ((ACh >= 'A') and (ACh <= 'Z')) or (ACh = '_');
-end;
-
 var
-  { 热循环用字符类表：256 KiB 扫描下逐字节函数调用是主要成本。表与
-    `EditorIdentChar`/`EditorIdentStart` 同判据（initialization 建一次）。 }
+  { 热循环用字符类表：256 KiB 扫描下逐字节函数调用是主要成本。表只是
+    `tui.lex` 谓词的展开缓存（T3.3：判据单源，initialization 建一次）。 }
   GIdentChar: array[0..255] of Boolean;
   GIdentStart: array[0..255] of Boolean;
   GLowerByte: array[0..255] of Byte;
@@ -216,11 +201,8 @@ var
 begin
   for LI := 0 to 255 do
   begin
-    GIdentChar[LI] := ((LI >= Ord('a')) and (LI <= Ord('z'))) or
-      ((LI >= Ord('A')) and (LI <= Ord('Z'))) or
-      ((LI >= Ord('0')) and (LI <= Ord('9'))) or (LI = Ord('_'));
-    GIdentStart[LI] := ((LI >= Ord('a')) and (LI <= Ord('z'))) or
-      ((LI >= Ord('A')) and (LI <= Ord('Z'))) or (LI = Ord('_'));
+    GIdentChar[LI] := TuiLexIsIdentChar(AnsiChar(LI));
+    GIdentStart[LI] := TuiLexIsIdentStart(AnsiChar(LI));
     if (LI >= Ord('A')) and (LI <= Ord('Z')) then
       GLowerByte[LI] := LI + 32
     else
@@ -261,7 +243,7 @@ function IsWordBoundary(const AText: string; APos: Integer): Boolean;
 begin
   if APos <= 1 then
     Exit(True);
-  Result := (not EditorIdentChar(AText[APos - 1])) or
+  Result := (not TuiLexIsIdentChar(AText[APos - 1])) or
     ((AText[APos - 1] >= 'a') and (AText[APos - 1] <= 'z') and
     (AText[APos] >= 'A') and (AText[APos] <= 'Z'));
 end;
@@ -816,12 +798,12 @@ begin
   Result.Start := ACaret;
   Result.Len := 0;
   LI := ACaret;
-  while (LI > 0) and EditorIdentChar(AText[LI]) do
+  while (LI > 0) and TuiLexIsIdentChar(AText[LI]) do
     Dec(LI);
   Result.Start := LI;
   Result.Len := ACaret - LI;
   Result.Active := (Result.Len > 0) and
-    EditorIdentStart(AText[Result.Start + 1]);
+    TuiLexIsIdentStart(AText[Result.Start + 1]);
 end;
 
 procedure EditorCompletionCollect(const AText, APrefix: string; ACaret,
@@ -952,80 +934,44 @@ begin
   Result := True;
 end;
 
-{ 前向轻量扫描：从窗口起点到 ACaret，跳过字符串/注释，维护括号栈。
+{ 前向扫描：从窗口起点到 ACaret，跳过字符串/注释（判据单源 =
+  `code888.tui.lex` 的 Pascal 规格表），维护括号栈。
   返回栈顶未闭合 '(' 的 1-based 位置（0 = 无）。 }
 function OpenParenAt(const AText: string; ACaret, AWindowStart: Integer): Integer;
-type
-  TScanState = (ssNormal, ssQuote, ssLine, ssBrace, ssParen);
 var
   LStack: array[0..63] of Integer;
-  LTop, LI, LEnd: Integer;
-  LState: TScanState;
-  LC, LN: AnsiChar;
+  LTop, LPos, LNext, LLen, LEnd: Integer;
+  LState: TTuiLexState;
+  LSpec: TTuiLexSpec;
 begin
   Result := 0;
   LTop := 0;
-  LState := ssNormal;
-  LI := AWindowStart;
+  LLen := System.Length(AText);
   LEnd := ACaret;
-  if LEnd > System.Length(AText) then
-    LEnd := System.Length(AText);
-  while LI <= LEnd do
+  if LEnd > LLen then
+    LEnd := LLen;
+  LSpec := TuiLexSpecPascal;
+  LState := TuiLexStateInit;
+  LPos := AWindowStart;
+  while LPos <= LEnd do
   begin
-    LC := AText[LI];
-    LN := #0;
-    if LI < LEnd then
-      LN := AText[LI + 1];
-    case LState of
-      ssQuote:
-        if LC = '''' then
-        begin
-          if LN = '''' then
-            Inc(LI)
-          else
-            LState := ssNormal;
-        end;
-      ssLine:
-        if LC = #10 then
-          LState := ssNormal;
-      ssBrace:
-        if LC = '}' then
-          LState := ssNormal;
-      ssParen:
-        if (LC = '*') and (LN = ')') then
-        begin
-          LState := ssNormal;
-          Inc(LI);
-        end;
-    else
-      case LC of
-        '''':
-          LState := ssQuote;
-        '{':
-          LState := ssBrace;
-        '/':
-          if LN = '/' then
-          begin
-            LState := ssLine;
-            Inc(LI);
-          end;
+    { TuiLexStep 用 0 基偏移；AText 是 1 基字符串，进出各换算一次。 }
+    if TuiLexStep(PAnsiChar(AText), LLen, LPos - 1, LSpec, LState, LNext) then
+      case AText[LPos] of
         '(':
-          if LN = '*' then
+          if LTop < System.Length(LStack) then
           begin
-            LState := ssParen;
-            Inc(LI);
-          end
-          else if LTop < System.Length(LStack) then
-          begin
-            LStack[LTop] := LI;
+            LStack[LTop] := LPos;
             Inc(LTop);
           end;
         ')':
           if LTop > 0 then
             Dec(LTop);
       end;
-    end;
-    Inc(LI);
+    if LNext <= LPos - 1 then
+      Inc(LPos)
+    else
+      LPos := LNext + 1;
   end;
   if LTop > 0 then
     Result := LStack[LTop - 1];
@@ -1035,8 +981,9 @@ function EditorSignatureContext(const AText: string; ACaret: Integer;
   out AName: string; out AParamIndex: Integer): Boolean;
 var
   LOpen, LI, LNameStart, LNameEnd, LDepth, LBrack, LEnd, LFrom: Integer;
-  LState: (ssNormal, ssQuote, ssLine, ssBrace, ssParen);
-  LC, LN: AnsiChar;
+  LPos, LNext, LLen: Integer;
+  LState: TTuiLexState;
+  LSpec: TTuiLexSpec;
 begin
   AName := '';
   AParamIndex := 1;
@@ -1055,66 +1002,30 @@ begin
   while (LI >= 1) and ((AText[LI] = ' ') or (AText[LI] = #9)) do
     Dec(LI);
   LNameEnd := LI;
-  while (LI >= 1) and EditorIdentChar(AText[LI]) do
+  while (LI >= 1) and TuiLexIsIdentChar(AText[LI]) do
     Dec(LI);
   LNameStart := LI + 1;
-  if (LNameEnd < LNameStart) or (not EditorIdentStart(AText[LNameStart])) then
+  if (LNameEnd < LNameStart) or (not TuiLexIsIdentStart(AText[LNameStart])) then
     Exit;
   AName := System.Copy(AText, LNameStart, LNameEnd - LNameStart + 1);
   { 顶层实参序号：从 '(' 后扫到 caret，跳过字符串/注释与嵌套 ()/[]，
-    深度 0 的 ',' 计数（Pascal 调用实参以逗号分隔）。 }
+    深度 0 的 ',' 计数（Pascal 调用实参以逗号分隔）。状态机与
+    `OpenParenAt` 同一实现（`tui.lex` 单源）。 }
   LDepth := 0;
   LBrack := 0;
-  LState := ssNormal;
-  LI := LOpen + 1;
+  LLen := System.Length(AText);
+  LSpec := TuiLexSpecPascal;
+  LState := TuiLexStateInit;
+  LPos := LOpen + 1;
   LEnd := ACaret;
-  while LI <= LEnd do
+  if LEnd > LLen then
+    LEnd := LLen;
+  while LPos <= LEnd do
   begin
-    LC := AText[LI];
-    LN := #0;
-    if LI < LEnd then
-      LN := AText[LI + 1];
-    case LState of
-      ssQuote:
-        if LC = '''' then
-        begin
-          if LN = '''' then
-            Inc(LI)
-          else
-            LState := ssNormal;
-        end;
-      ssLine:
-        if LC = #10 then
-          LState := ssNormal;
-      ssBrace:
-        if LC = '}' then
-          LState := ssNormal;
-      ssParen:
-        if (LC = '*') and (LN = ')') then
-        begin
-          LState := ssNormal;
-          Inc(LI);
-        end;
-    else
-      case LC of
-        '''':
-          LState := ssQuote;
-        '{':
-          LState := ssBrace;
-        '/':
-          if LN = '/' then
-          begin
-            LState := ssLine;
-            Inc(LI);
-          end;
+    if TuiLexStep(PAnsiChar(AText), LLen, LPos - 1, LSpec, LState, LNext) then
+      case AText[LPos] of
         '(':
-          if LN = '*' then
-          begin
-            LState := ssParen;
-            Inc(LI);
-          end
-          else
-            Inc(LDepth);
+          Inc(LDepth);
         ')':
           if LDepth > 0 then
             Dec(LDepth)
@@ -1129,8 +1040,10 @@ begin
           if (LDepth = 0) and (LBrack = 0) then
             Inc(AParamIndex);
       end;
-    end;
-    Inc(LI);
+    if LNext <= LPos - 1 then
+      Inc(LPos)
+    else
+      LPos := LNext + 1;
   end;
   Result := True;
 end;
@@ -1175,7 +1088,7 @@ begin
     (ALowText[LI] = #10) or (ALowText[LI] = #13)) do
     Dec(LI);
   LEnd := LI;
-  while (LI >= 1) and EditorIdentChar(ALowText[LI]) do
+  while (LI >= 1) and TuiLexIsIdentChar(ALowText[LI]) do
     Dec(LI);
   if LEnd <= LI then
     Exit;
@@ -1284,8 +1197,8 @@ begin
       Break;
     LA := LPos;
     LB := LPos + System.Length(LNeedle) - 1;
-    if ((LA = 1) or (not EditorIdentChar(LLow[LA - 1]))) and
-      ((LB >= System.Length(LLow)) or (not EditorIdentChar(LLow[LB + 1]))) and
+    if ((LA = 1) or (not TuiLexIsIdentChar(LLow[LA - 1]))) and
+      ((LB >= System.Length(LLow)) or (not TuiLexIsIdentChar(LLow[LB + 1]))) and
       PrecedingKeyword(LLow, LA) then
     begin
       LOpen := LB + 1;

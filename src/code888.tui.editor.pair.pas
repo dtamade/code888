@@ -14,6 +14,7 @@ uses
   code888.tui.editor.document,
   code888.tui.editor.command,
   code888.tui.editor.mouse,
+  code888.tui.lex,
   nextpas.core.text.utf8,
   nextpas.core.tui.event,
   nextpas.core.tui.widget.input_editor;
@@ -216,40 +217,13 @@ begin
 end;
 
 function EditorLineInLiteral(const ALinePrefix: string): Boolean;
-var
-  LI: Integer;
-  LQuote: Boolean;
-  LC: Char;
 begin
-  LQuote := False;
-  LI := 1;
-  while LI <= System.Length(ALinePrefix) do
-  begin
-    LC := ALinePrefix[LI];
-    if LQuote then
-    begin
-      if LC = '''' then
-      begin
-        if (LI < System.Length(ALinePrefix)) and
-          (ALinePrefix[LI + 1] = '''') then
-          Inc(LI)                        { Pascal 串内 '' = 一个引号 }
-        else
-          LQuote := False;
-      end;
-    end
-    else if LC = '''' then
-      LQuote := True
-    else if (LC = '/') and (LI < System.Length(ALinePrefix)) and
-      (ALinePrefix[LI + 1] = '/') then
-      Exit(True)
-    else if LC = '{' then
-      Exit(True)
-    else if (LC = '(') and (LI < System.Length(ALinePrefix)) and
-      (ALinePrefix[LI + 1] = '*') then
-      Exit(True);
-    Inc(LI);
-  end;
-  Result := LQuote;
+  { T3.3：字面量判据单源——`tui.lex` 的 Pascal 规格表（`//`、`{ }`、
+    `(* *)`、单引号双写）走到前缀末尾；结束态非代码面 = 仍在字面量/注释内。
+    已闭合的注释/字符串按代码面处理（此前「出现即算」会永久抑制补对）。 }
+  Result := TuiLexEndsInLiteral(PAnsiChar(ALinePrefix),
+    System.Length(ALinePrefix), 0, System.Length(ALinePrefix),
+    TuiLexSpecPascal);
 end;
 
 end.

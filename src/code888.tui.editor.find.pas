@@ -4,7 +4,7 @@ unit code888.tui.editor.find;
 
   裁决（2026-10-21，见 docs/remediation.md E3-T2「匹配器单源裁决」）：
   - **匹配在 app 侧单源**：本单元是唯一匹配实现（literal 子串、ASCII 折叠、
-    整词边界复用 `editor.doc.EditorIsIdentChar`）。core 侧只有命中**渲染 setter**
+    整词边界复用 `tui.lex.TuiLexIsIdentChar`）。core 侧只有命中**渲染 setter**
     `SetFindHits`，无匹配算法；且该 setter 只在 `IInputEditor.Render` 内生效，
     编辑页走行渲染服务、不经 core Render（core 侧无 `SetFindHits` 消费者可达），
     故不消费——理由与证据记入 CONTRACT §E1.6。
@@ -25,7 +25,8 @@ interface
 uses
   nextpas.core.text.width,
   nextpas.core.text.conv,
-  code888.tui.editor.doc;
+  code888.tui.editor.doc,
+  code888.tui.lex;
 
 type
   TEditorFindFlag = (effCaseSensitive, effWholeWord);
@@ -158,10 +159,10 @@ end;
 
 function WordBounded(const AP: PAnsiChar; ATextLen, AStart, ALen: Integer): Boolean;
 begin
-  if (AStart > 0) and EditorIsIdentChar(AnsiChar(AP[AStart - 1])) then
+  if (AStart > 0) and TuiLexIsIdentChar(AnsiChar(AP[AStart - 1])) then
     Exit(False);
   if (AStart + ALen < ATextLen) and
-    EditorIsIdentChar(AnsiChar(AP[AStart + ALen])) then
+    TuiLexIsIdentChar(AnsiChar(AP[AStart + ALen])) then
     Exit(False);
   Result := True;
 end;

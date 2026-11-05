@@ -14091,3 +14091,23 @@
   - `make test-tui`：首轮 32/33 套件绿，`test_loop` 的 `model selection bridge (T-23)` 单次失败；同二进制复跑 **128/128** 全绿，判定为共享负载下的既有时序抖动，与本次核心/编辑器改动无关。
 - 结论：core 反哺已落 main，消费检出与记录同步；默认环境下 1MiB 产品门与编辑器测试均达标。
 - 下一步：app 分支 rebase 到最新 main、复验后 ff 合入 app main；报告 worktree/分支/合并状态，等用户确认删除；随后回 T3/T4 主线。
+
+## R915 — T3.3 词法判据单源（2026-11-05）
+
+- 时间：开始 2026-11-05 16:05；结束 2026-11-05 17:20（CST）。
+- 目标：消掉四份标识符谓词与三份临时扫描状态机，语言差异改走参数表；行为不回归。
+- 改动：
+  - 新增 `src/code888.tui.lex.pas`（纯函数、零分配、零 IO、无 UI 依赖）：`TuiLexIsIdentChar`/`TuiLexIsIdentStart`；`TTuiLexSpec`（≤2 行注释前缀、≤3 组块注释、≤2 引号、转义字节、双写引号）+ `TTuiLexState` + `TuiLexStep`（0 基单步，返回是否代码面并给下一位置）+ `TuiLexScanRange` + `TuiLexEndsInLiteral`；六张表 `TuiLexSpecPlain/Pascal/CLike/Hash/Sql/Html`。
+  - `tui.syntax`：删 `IsWordCh`，`TokenizeLineInto` 三处直取 `TuiLexIsIdentChar`。
+  - `editor.doc`：删 `EditorIsIdentChar`（`EditorLastWord` 改用 lex）。
+  - `editor.find`：整词边界改 `TuiLexIsIdentChar`，不再经 doc 转发。
+  - `editor.complete`：删 `EditorIdentChar`/`EditorIdentStart`；字符类表改为谓词展开缓存；`OpenParenAt` 与 `EditorSignatureContext` 的字符串/注释跳过改用同一状态机（括号栈/实参计数逻辑保留）。
+  - `editor.pair.EditorLineInLiteral`：改为 `TuiLexEndsInLiteral`（行末仍在字面量/注释内）；已闭合的 `{...}`/`(*...*)`/字符串不再抑制补对。
+  - 登记：`docs/module-registry.md` tui 行、`docs/plans/tui-allowlist.md` 新单元、`scripts/module-allowlist.txt` regen（edges=2939）；`docs/tui/CONTRACT.md` 新增「词法判据单源（T3.3）」节并订正整词边界引用。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **86/86**（新增 `lex single source (T3.3)`：谓词边界、Pascal 双写引号、C-like 反斜杠转义、HTML 4 字节定界符、逐字节代码面计数、nil/负下标/越界收敛；auto-pair 追加 closed-brace/closed-paren-star/trailing-closed-comment 三腿）。
+  - **负控**：删 Pascal `(* *)` 块注释对 → `test_editor` **85 passed / 1 failed**（`paren-star comment literal`），还原后 **86/0**，`cmp` 确认文件逐字节相同（`RESTORE=IDENTICAL`）。
+  - `make test-tui` **33 二进制全绿**；`make check-editor-1m` **12/12 PASS**（type 416/547、open 7433/7892、scroll 369/468、wrap 7006/7589、mem 1.31×）。
+  - `check-modules` enforce PASS（edges=2939 registered=2939 unregistered=0 expired=0 dead=0）、`check-duplication` PASS、`docs-check` PASS（`ttest_entries=3499`）。
+- 结论：词法判据与扫描状态单源落地；三处行为对拍由 `test_editor` 覆盖，性能门无回归。
+- 下一步：T3.4（core `TLangSpec` 语言表 + 两阶段 token 对拍 + 16 语言覆盖）。

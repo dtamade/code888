@@ -2531,11 +2531,28 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
   池回收）替代 `NotifyDelete`+`NotifyInsert` 的逐行搬移与两次数组扩缩——10k 行
   实测 0.5–0.7ms → 13–15µs，行数/失效语义与增量路径等价（`test_editor` 全跨
   重置腿钉住：全替换/撤销后文档域行数与行表同长、首行按新文分词）。
+- **词法判据单源（T3.3）**：`code888.tui.lex` 是标识符谓词与「字符串/注释」扫描
+  状态的唯一实现（纯函数、零分配、零 IO、无 UI 依赖）。
+  - 谓词：`TuiLexIsIdentChar`（`[A-Za-z0-9_]`）与 `TuiLexIsIdentStart`
+    （`[A-Za-z_]`）；UTF-8 多字节一律按分隔符处理（标识符面为 ASCII）。
+    `syntax`/`editor.doc`/`editor.find`/`editor.complete` 不再各持副本；
+    `complete` 的 256 项字符类表只是谓词展开缓存。
+  - 状态机：`TTuiLexSpec`（≤2 个行注释前缀、≤3 组块注释、≤2 种引号、可选转义
+    字节与双写引号）+ `TuiLexStep`（0 基单步，返回「是否代码面」并给出下一
+    位置）+ `TuiLexScanRange`/`TuiLexEndsInLiteral`。语言差异只换表：
+    `TuiLexSpecPlain/Pascal/CLike/Hash/Sql/Html`。
+  - 消费面：`editor.complete` 的 `OpenParenAt`（括号栈）与
+    `EditorSignatureContext`（顶层实参计数）共用同一状态机；
+    `editor.pair.EditorLineInLiteral` 语义收敛为「行前缀结束时仍在字面量/注释
+    内」——已闭合的 `{...}`/`(*...*)`/字符串不再永久抑制自动补对（旧实现
+    「出现即算」，见 `test_editor` 的 closed-comment 回归腿）。
+  - 边界：块注释不支持嵌套（与三仓 TUI 一致）；`TuiLexStep` 越界/负下标返回
+    False 且 `ANext` 原地（调用方据此收敛，不空转）。
 - **查找/替换/跳转语义（E3-T2）**：匹配器单源 = `code888.tui.editor.find`
   （纯函数、零 I/O；`EditorFindAll` 大小写折叠表 + 首字节跳 + 不重叠前移，
   命中上限 `CODE888_TUI_FIND_MAX_HITS=10000` 截断并置 `Truncated`）。口径：
   **字面量**（非正则；`.`/`+` 不当元字符）+ smart-case（查询含 ASCII 大写 →
-  区分，否则折叠）+ 整词（`Alt+W`，词边界 = 标识符字符集 `EditorIsIdentChar`）
+  区分，否则折叠）+ 整词（`Alt+W`，词边界 = 标识符字符集 `tui.lex.TuiLexIsIdentChar`）
   + 不重叠（命中后前进整个查询长）。命中区间是 `FSource` 的字节区间，与
   caret/选区同坐标系。**替换只走 core 写漏斗**：单次 `ReplaceCurrent` =
   `ReplaceContent`（整替，单撤销步，caret 落替换文末）；全部替换
