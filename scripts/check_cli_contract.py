@@ -165,6 +165,80 @@ def probe_verify_repair_flags(binary, home, verbose):
         note(f"  ok   {desc} named", verbose)
 
 
+def probe_verify_repair_json(binary, home, verbose):
+    """R921：--format json 修复模式必须输出**单个** JSON 文档，且 ok 与
+    退出码同源。旧行为串行打印体检报告 + 修复信封两个对象，json.loads
+    报 'Extra data'；且修复信封 ok=(AErr='') 与退出码(按 R2.Ok)分叉。
+    本 probe 在脚本自身的临时 HOME 内建一个最小会话（finally 统一清理），
+    并用真实产品命令做 oracle。"""
+    sid = "cli-contract-repair"
+    r = run(binary, ["analyze", "--local", "--provider", "fake",
+                     "-s", sid, "hello"], home)
+    if not check(r.returncode == 0, "R921 建最小会话成功",
+                 f"rc={r.returncode} err={(r.stderr or '')[:120]!r}"):
+        return
+
+    # 健康会话：plan / apply 都必须是单文档，且 ok 与 rc 同源
+    for flag in ("--repair-plan", "--apply"):
+        r = run(binary, ["session", "verify", "--session", sid,
+                         "--format", "json", flag], home)
+        try:
+            doc = json.loads(r.stdout)
+        except Exception as exc:       # noqa: BLE001
+            check(False, f"R921 json {flag} 必须是单个 JSON 文档",
+                  f"{type(exc).__name__}: {exc}; out={r.stdout[:120]!r}")
+            continue
+        check(doc.get("ok") == (r.returncode == 0),
+              f"R921 json {flag} ok 与退出码同源",
+              f"ok={doc.get('ok')} rc={r.returncode}")
+        check("actions" in doc and "applied" in doc,
+              f"R921 json {flag} 是修复信封",
+              f"keys={sorted(doc.keys())}")
+        # 修复模式不得混入体检报告字段（防「合并成一个大对象」偷懒实现）
+        for report_key in ("counts", "findings", "journal", "tool_ledger"):
+            check(report_key not in doc,
+                  f"R921 json {flag} 不得混入 {report_key}",
+                  f"keys={sorted(doc.keys())}")
+        check(doc.get("applied") == (flag == "--apply"),
+              f"R921 json {flag} applied 与旗标一致",
+              f"applied={doc.get('applied')} flag={flag}")
+        note(f"  ok   R921 json {flag} single doc", verbose)
+
+    # 拒修场景：中段坏行 → 单文档 + ok=false + rc=2 + 具名 error
+    sessions_root = os.path.join(home, ".code888", "sessions")
+    events_path = None
+    for dp, _, fs in os.walk(sessions_root):
+        if "events.jsonl" in fs and dp.rstrip(os.sep).endswith(sid):
+            events_path = os.path.join(dp, "events.jsonl")
+            break
+    if not check(events_path is not None, "R921 定位会话事件真源",
+                 f"root={sessions_root}"):
+        return
+    with open(events_path, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+    lines.insert(1, '{"broken":\n')     # 中段坏行（不可修）
+    with open(events_path, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+    r = run(binary, ["session", "verify", "--session", sid,
+                     "--format", "json", "--repair-plan"], home)
+    try:
+        doc = json.loads(r.stdout)
+    except Exception as exc:           # noqa: BLE001
+        check(False, "R921 json 拒修必须是单个 JSON 文档",
+              f"{type(exc).__name__}: {exc}; out={r.stdout[:120]!r}")
+        return
+    check(r.returncode == 2, "R921 拒修应 rc=2", f"rc={r.returncode}")
+    check(doc.get("ok") is False, "R921 拒修 ok=false",
+          f"ok={doc.get('ok')}")
+    check("event source" in (doc.get("error") or ""),
+          "R921 拒修具名 error", f"error={doc.get('error')!r}")
+    for report_key in ("counts", "findings", "journal", "tool_ledger"):
+        check(report_key not in doc,
+              f"R921 拒修不得混入 {report_key}",
+              f"keys={sorted(doc.keys())}")
+    note("  ok   R921 json refuse single doc", verbose)
+
+
 def probe_format_missing_value(binary, home, verbose):
     r = run(binary, ["doctor", "--format"], home)
     check(r.returncode == 1, "--format 缺值应 rc=1", f"rc={r.returncode}")
@@ -196,6 +270,8 @@ def main():
         probe_exit_codes(binary, home, args.verbose)
         print("check_cli_contract: verify 修复旗标互斥/重复")
         probe_verify_repair_flags(binary, home, args.verbose)
+        print("check_cli_contract: verify 修复模式 json 单文档 / ok 同源")
+        probe_verify_repair_json(binary, home, args.verbose)
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

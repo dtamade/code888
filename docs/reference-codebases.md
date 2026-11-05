@@ -1011,6 +1011,22 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.server.rpc.pas`（result 分支补 `V.IsValid` 门）、`tests/server/test_rpc.lpr`（`TestRejectInvalid` +2：`response without result rejected` / `result:null` 正控；`TestK67ClientClassify` +1：畸形帧 → `cakBadFrame`）、`docs/server/CONTRACT.md` S2/R920 行。实现级负控：改回旧兜底 → 23/2/0，还原 → 25/0/0；6 个 `DecodeJsonRpcMessage` 生产调用点（transport/udsrpc/tcprpc/http/daemon/client）零改动，行为自动收紧。
 
+### 3.41 CLI json 输出单文档 + ok/退出码同源（R921，2026-11-06）
+
+> 触发：R904–R920 多轮改动后的**集成一致性审查**（非逐仓缺口）。`session verify --format json --repair-plan/--apply` 在 R913 加修复信封、R917 单源化体检报告之后，变成串行两次 `WriteLn` 输出两个 JSON 对象；本仓所有其它 `--format json` 子命令及 `check_crash_matrix.py` 均按单文档消费。
+
+| 维度 | 三仓 CLI 通例 | code888 R921 前（缺陷） | R921 后 |
+|---|---|---|---|
+| `--format json` stdout | codex/opencode/grok 的结构化输出均为**单个**可解析文档（JSON / JSONL 明确分域，不混流）；单次调用不拼接两个顶层对象 | 修复模式先打印体检报告再打印修复信封 → `json.load` 报 `Extra data` | 修复模式**只输出修复信封一个文档**；非修复模式仍是单个完整报告；plain 保留报告 + 修复行 |
+| `ok` 语义 | 状态字段与进程退出码同源（成功 0 / 失败非 0） | 修复信封 `ok:=(AErr='')`、报告 `ok:=ErrorCount=0`、退出码按 `R.Ok/R2.Ok` —— **三套判据**；apply 成功但复跑体检不 ok 时信封 `ok=true` 却退出 2 | 单一 `RepairOk` 同时驱动信封 `ok` 与退出码 |
+| 失败可见 | 拒修带具名原因 + 非 0 | 双文档中第一个 `ok=false`、第二个 `ok=true`，消费者难判 | 拒修单文档 `ok=false` + rc=2 + 具名 `error` |
+
+**为何无需逐仓异构对照**：这是本仓多轮叠加后的**输出拓扑回归**，不是新的产品级设计抉择——「一个 `--format json` 调用 = 一个 stdout 文档」「状态字段与退出码同源」是 CLI 契约通例，三仓均遵守（本仓其它 json 子命令亦遵守，故 `check_crash_matrix.py` 用 `json.loads(r.stdout)` 直接消费）。以仓内一致性 + 既有 fail-closed 传统为据。**borrow**：沿用 R917 的「单源」纪律，把它从「报告内部 counts/findings」扩到「报告面 vs 修复面的输出拓扑 + ok/退出码」。**拒**：把两个语义不同的 JSON 文档拼在同一个 stdout（即便各自合法也破坏单文档消费）；**拒**任何「ok 字段与 rc 各算各的」。
+
+**证据落点**：`src/code888.cli.sessionops.pas`（`CliSessionVerify` 报告输出 gate + `RepairOk` 单源 + `IntegrityRepairJson` 的 `AOk` 参数）、`scripts/check_cli_contract.py`（`probe_verify_repair_json`）、`docs/cli/CONTRACT.md` / `docs/server/CONTRACT.md` R921 行。负控：改回双写 → 3/58 红（`Extra data`）；拒修分支 `AOk` 改 True → `R921 拒修 ok=false — ok=True` 1/76 红；均逐字节还原转绿。
+
+**登记（本刀不摊，R922 目标）**：真机另发现 R913/R914 遗留独立语义缺陷——「flightrec 坏头（非真源 error）+ 可修 torn tail」时 CLI 守卫 `R.ErrorCount>0` 用写死理由 `event source has unrepairable findings` 过度拒修且谎报，且 `--apply` 后 `R2 := SessionIntegrityCheck(...)` 漏掉 CLI 追加的 journal/tool_ledger findings。证据 `~/.cache/gotmp/opencode/r921-r2`（`verify before errors=1 warnings=1`、`--apply` 输出 `ok=false` + `event source has unrepairable findings`）。按「一次一刀」纪律不摊半成品。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

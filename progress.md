@@ -14218,3 +14218,23 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（`ttest_entries=3511`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r920-full2.log`）。首跑 `test_loop` T-23 计时腿共享机负载假红（17ms>10ms，48 套件处 2433/1/0），隔离 `build/bin/test_loop` **3×128/0/0** 全绿后复跑全量绿；门限未放松。
 - 结论：把「无 result 的畸形响应」从谎报成功结果收敛为具名 `-32600` 坏帧；与 R904/F11 的 fail-closed 传统及 spec 对齐。
 - 下一步：显式列文件提交 R920；之后继续架构现代化巡检（非 session 轴候选已用尽，回到 ROADMAP §4 确认下一阶段或派新一轮只读审计）。
+
+## R921 — 修复模式 json 单文档 + ok/退出码同源（2026-11-06）
+
+- 时间：开始 2026-11-06 05:55，结束 2026-11-06 06:55。
+- 目标：R920 后并行派两只读审计（新一轮非 session 缺口 + R904–R920 集成一致性）。优先修集成审计候选 1：本仓多轮叠加后 `session verify --format json --repair-plan/--apply` 输出两个 JSON 文档，且 `ok` 三套判据。
+- 真机复现（旧行为）：`--format json --repair-plan` stdout `lines=2` = 完整体检报告 + `{ok:true,session,applied:false,actions:[]}`；`json.loads` 报 `JSONDecodeError: Extra data: line 2 column 1 (char 905)`；`--apply` 同样。`IntegrityRepairJson.ok := (AErr='')`（1888）、报告 `ok := R.ErrorCount=0`（1812/1664）、退出码按 `R.Ok/R2.Ok`（1870/1874）——三套判据；apply 成功但复跑体检不 ok 时信封 `ok=true` 却退出 2。
+- 改动（仅 2 个源文件）：
+  - `src/code888.cli.sessionops.pas`：`CliSessionVerify` 的 json 报告输出 gate 改为「非 PlanMode 才输出完整报告」；修复模式 json 只输出修复信封；plain 两模式保留完整报告 + 修复行（文本流不受单文档约束）。`IntegrityRepairJson` 增加 `AOk` 参数，`ok` 不再自算；`CliSessionVerify` 引入单一 `RepairOk := (not ApplyMode) or R2.Ok`，同时驱动信封 `ok` 与退出码；拒修分支 `AOk=False`。
+  - `scripts/check_cli_contract.py`：新增 `probe_verify_repair_json`——在脚本临时 HOME 建最小会话（finally 统一清理），对健康 `--repair-plan`/`--apply` 断言单 `json.loads` 成功、信封键白名单（不得混入 `counts/findings/journal/tool_ledger`）、`applied` 与旗标一致、`ok == (rc==0)`；再注入中段坏行断言拒修单文档 `ok=false` + rc=2 + 具名 `error` 且不含报告键。
+  - 文档：`docs/cli/CONTRACT.md`、`docs/server/CONTRACT.md`、`docs/cli/README.md`、`docs/user-guide.md`、`docs/reference-codebases.md` §3.41。
+- 不扩面（登记 R922）：真机另发现「flightrec 坏头（非真源 error）+ 可修 torn tail」时 `R.ErrorCount>0` 守卫用写死理由 `event source has unrepairable findings` 过度拒修且谎报（`verify before errors=1 warnings=1`、`--apply` 输出 `ok=false` + 该理由、`actions=[]`），且 `--apply` 后 `R2 := SessionIntegrityCheck(...)` 漏 CLI 追加的 journal/tool_ledger findings。这要改 R913 fail-closed 语义与 post-apply `ok` 定义，属独立一刀，证据 `~/.cache/gotmp/opencode/r921-r2`，本轮不动、不摊半成品。
+- 验证：
+  - 失败优先：先加 probe → `make check-cli-contract` **RC=2，3/58 红**（plan/apply/拒修三处 `Extra data`）；修后 **76/76 全一致**。
+  - 实现级负控 A：改回双写 → **3/58 红**；逐字节还原 → 76/76。负控 B：仅拒修分支 `AOk` 改 True → `x R921 拒修 ok=false — ok=True` **1/76 红**；还原 → 76/76。
+  - 真机 6 组合：plain 无旗标/plan 均 6–7 行完整报告（+修复行）；json 无旗标 = 1 行完整报告；json plan = 1 行 `{ok:true,applied:false,actions:[]}`；json apply = 1 行 `{ok:true,applied:true,actions:[]}`；jsonl plan = rc=1 且 stdout 空。`json.load(plan.json)` 单文档成功。
+  - `make check-modules` enforce PASS（edges=2957/2957）、`gen-test-count --check` PASS（`ttest_entries=3511`，无新增 `T.Test` 注册）、`make docs-check` / `check-cli-contract` **76 项全一致** / `check-duplication` / `check-followup` / `git diff --check` PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段，`session verify` 是 oracle，json 门改动后仍全绿）、`FULL=1 make check-server-e2e` **RC=0**。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（`ttest_entries=3511`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r921-full.log`）。本轮一次全绿，无计时腿假红。
+- 结论：把「一次 `--format json` 调用 = 一个 stdout 文档」与「状态字段与退出码同源」两条 CLI 通例收口；R917 的单源纪律从报告内部扩到输出拓扑。
+- 下一步：显式列文件提交 R921；R922 优先修真机登记的「拒修理由谎报（flightrec 坏头 + 可修 torn tail）+ `R2` 漏 CLI 追加的 journal/tool_ledger findings」。

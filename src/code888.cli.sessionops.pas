@@ -1716,7 +1716,7 @@ begin
 end;
 
 function IntegrityRepairJson(const R: TIntegrityReport;
-  const AApply: Boolean; const AActions: TIntegrityRepairActionArray;
+  const AApply, AOk: Boolean; const AActions: TIntegrityRepairActionArray;
   const AErr: string): string; forward;
 procedure PrintRepairPlain(const AApply: Boolean;
   const AActions: TIntegrityRepairActionArray; const AErr: string); forward;
@@ -1733,7 +1733,7 @@ var
   LedgerDamage, LedgerBad: Integer;
   A: TIntegrityRepairActionArray;
   I: Integer;
-  BadJournal, Local, PlanMode, ApplyMode: Boolean;
+  BadJournal, Local, PlanMode, ApplyMode, RepairOk: Boolean;
 begin
   if not ParseVerifyOptions(ARest, SessId, PlanMode, ApplyMode, Err) then
   begin
@@ -1810,8 +1810,15 @@ begin
       ' bad/orphan/duplicate row(s); intent-commit evidence is not trustworthy');
   { R917：Ok 与 ErrorCount 单源重算，杜绝手工 Inc 与 findings 漂移。 }
   R.Ok := R.ErrorCount = 0;
+  { R921：json 修复模式只输出**修复信封**一个文档（原实现先无条件打印
+    体检报告、再打印修复信封，stdout 两个 JSON 对象，json.load 报
+    'Extra data'）。体检报告在非修复模式仍是唯一文档；plain 两种模式都
+    保留完整报告 + 修复行（文本流不受单文档约束）。 }
   if Fmt = 'json' then
-    WriteLn(IntegrityReportJson(R, J, TL))
+  begin
+    if not PlanMode then
+      WriteLn(IntegrityReportJson(R, J, TL));
+  end
   else
   begin
     WriteLn('session ', SessId, ' ok=', R.Ok,
@@ -1841,12 +1848,15 @@ begin
   if PlanMode then
   begin
     { 真源有中段坏行 / 真源缺失时绝不猜修：体检已报 error，修复模式必须
-      明确拒修（退出 2），不能只说「没有可修项」让人误以为已安全。 }
+      明确拒修（退出 2），不能只说「没有可修项」让人误以为已安全。
+      R921：json 修复模式只输出一个修复信封；其 ok 字段与退出码由同一个
+      RepairOk 驱动，旧实现「ok:=(AErr='') / 报告 ok / 退出码按 R2.Ok」
+      三套判据分叉（apply 后 R2.Ok=false 时信封仍 ok=true 却退出 2）。 }
     if R.ErrorCount > 0 then
     begin
       RepairErr := 'event source has unrepairable findings; no safe repair';
       if Fmt = 'json' then
-        WriteLn(IntegrityRepairJson(R, ApplyMode, A, RepairErr))
+        WriteLn(IntegrityRepairJson(R, ApplyMode, False, A, RepairErr))
       else
         PrintRepairPlain(ApplyMode, A, RepairErr);
       Exit(2);
@@ -1854,7 +1864,7 @@ begin
     if not SessionIntegrityRepair(Dir, ApplyMode, A, RepairErr) then
     begin
       if Fmt = 'json' then
-        WriteLn(IntegrityRepairJson(R, ApplyMode, A, RepairErr))
+        WriteLn(IntegrityRepairJson(R, ApplyMode, False, A, RepairErr))
       else
         PrintRepairPlain(ApplyMode, A, RepairErr);
       Exit(2);
@@ -1863,13 +1873,14 @@ begin
       SessionIntegrityCheck(Home, WKey, SessId, Dir, R2)
     else
       R2 := R;
+    RepairOk := (not ApplyMode) or R2.Ok;
     if Fmt = 'json' then
-      WriteLn(IntegrityRepairJson(R2, ApplyMode, A, ''))
+      WriteLn(IntegrityRepairJson(R2, ApplyMode, RepairOk, A, ''))
     else
       PrintRepairPlain(ApplyMode, A, '');
-    if ApplyMode and (not R2.Ok) then
-      Exit(2);
-    Exit(0);
+    if RepairOk then
+      Exit(0);
+    Exit(2);
   end;
   if R.Ok then
     Exit(0);
@@ -1877,7 +1888,7 @@ begin
 end;
 
 function IntegrityRepairJson(const R: TIntegrityReport;
-  const AApply: Boolean; const AActions: TIntegrityRepairActionArray;
+  const AApply, AOk: Boolean; const AActions: TIntegrityRepairActionArray;
   const AErr: string): string;
 var
   B: IJsonBuilder;
@@ -1885,7 +1896,9 @@ var
 begin
   B := JsonBuilder(256);
   B.BeginObject;
-  B.Key('ok'); B.Bool(AErr = '');
+  { R921：ok 由调用方单一 RepairOk 传入（与退出码同源），不再按
+    AErr='' 自算——那会让「apply 成功但复跑体检不 ok」信封谎报成功。 }
+  B.Key('ok'); B.Bool(AOk);
   B.Key('session'); B.Str(R.SessionId);
   B.Key('applied'); B.Bool(AApply);
   if AErr <> '' then
