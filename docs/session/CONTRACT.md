@@ -182,6 +182,7 @@ function  TSession.SnapshotOf(const StateName: string): TSessionSnapshot;  // �
 // 自由函数（Load/List/Fork 等）
 function  LoadSession(home, workspaceKey, sessionId): TSession;
 function  LoadSessionById(home, sessionId): TSession;  // 跨 workspace 扫描（CLI -r）
+function  LoadSessionByIdInWorkspace(home, workspaceKey, sessionId): TSession; // R908：本地优先，缺席才全局回退
 function  ListSessions(home, workspaceKey): TSessionMetaArray; // updated_at 降序
 function  FindRecentSessionId(home, workspaceKey): string;
 function  SessionExists(home, workspaceKey, sessionId): Boolean;
@@ -205,6 +206,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - **id 安全**：拒空、`/` `\`、`..`、控制字符（路径穿越）；合法字符集含 `:` 等跨平台保留字符——id 由 `NewSessionId` 生成（`s-…` 形），手工 `-s` 指定 exotic id 在 Windows 上可能不可建文件，调用方自负  
 - **Load 后 FSeq**：`FSeq := FEventTotal`（全量序号，不随 2000 窗口缩水），避免 NextId 与历史碰撞  
 - **LoadSessionById**：同 id 多 workspace-key 时取 `updated_at` **最新**桶  
+- **LoadSessionByIdInWorkspace（R908）**：同 id 多 workspace-key 时**本地目录在即认本地**（损坏也本地抛，不静默漂到别的 workspace）；本地没有该 id 才回退 `LoadSessionById` 全局最新桶。`session rewind` / `session recover` / `session replay` 走这条（会作用于本地会话的命令）；`-r` / `session state` / `export` 仍走全局语义。门测 `test_session` R908（本地优先 + 缺席回退 + 本地损坏不回退）
 - **BudgetCommitReserved** → 可选 `budget_updated` Event（用量可观测）  
 - **Terminate** → `session_state` Terminated + Load 恢复 life  
 - **增量重放预研（2026-08-14 登记，P2）**：`LoadEventsSince(home, workspaceKey, id, afterSeq)` / `ApplyEventsSince(session, events)` —— 按 `afterSeq` 追尾重放，供多连接追尾（server S13 已有 reload 判定）与 resume 用量回放复用；**接口形状预留、不排期**（避免 server 侧重造）  

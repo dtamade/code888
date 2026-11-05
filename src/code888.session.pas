@@ -115,6 +115,9 @@ type
   TForkPreview = code888.session.core.TForkPreview;
 function ForkPreview(const AHome, ASourceId, ABeforeMessageId: string; out P: TForkPreview): Boolean; inline;
 function LoadSessionById(const AHome, ASessionId: string): TSession; inline;
+{ R908：工作区优先解析（本地目录在即认本地；否则回退全局）。 }
+function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession; inline;
 function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean = False): TSessionMetaArray; inline;
 function ListSessionsRecent(const AHome, AWorkspaceKey: string; ALimit: Integer; AIncludeHidden: Boolean = False): TSessionMetaArray; inline;
 procedure SortSessionsByUpdatedDesc(var Arr: TSessionMetaArray); inline;
@@ -296,6 +299,13 @@ end;
 function LoadSessionById(const AHome, ASessionId: string): TSession; inline;
 begin
   Result := code888.session.core.LoadSessionById(AHome, ASessionId);
+end;
+
+function LoadSessionByIdInWorkspace(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession; inline;
+begin
+  Result := code888.session.core.LoadSessionByIdInWorkspace(AHome,
+    AWorkspaceKey, ASessionId);
 end;
 
 function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean): TSessionMetaArray; inline;

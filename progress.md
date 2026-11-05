@@ -13954,7 +13954,29 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3486 passed / 0 failed / 6 skipped**（6 = `test_http` gated DEFERRED；`ttest_entries=3493` 不变，本轮只加断言未加 T.Test；日志 `~/.cache/gotmp/opencode/r907-full.log`）。
 - 结论：`session replay` 现在既能单条诊断，也能 CI 批量校验，并能区分「记录自洽」与「记录仍是会话事实」。诚实边界不变：不重放工具副作用。
 - 下一步：显式列文件提交；之后评估崩溃矩阵（SIGKILL × 多时点）或回 M14 codelink（外部依赖仍阻塞）。
-## R908 — T2.7-A tab 停位与显示步进快路径（2026-11-04）
+
+## R908 — 同名会话跨工作区解析修复（2026-11-05）
+
+- 时间：开始 2026-11-05 13:35，结束 2026-11-05 14:20。
+- 目标：修复 R907 测试中暴露的真缺陷——不同工作区同名 session id 时，本地命令可能读到另一个工作区的会话。
+- 复现（修复前，隔离 HOME）：wsA/wsB 各建 `-s dup`；篡改 wsA 的 `.replay` 记录后，wsA 与 wsB 的 `session replay dup --verify` **都报 ok**（实际读的是 wsB 的完好记录）。`session rewind --session dup` 也会改到另一工作区。
+- 根因：`LoadSessionById` 全局枚举 `sessions/<wsKey>/<id>`，按 `meta.updated_at` 取最新桶（为跨目录 `-r` 设计）；rewind/recover/replay 等本地命令直接用它，没有「当前工作区优先」入口。
+- 改动：
+  - `src/code888.session.core.pas`：新增 `LoadSessionByIdInWorkspace(Home, WorkspaceKey, Id)`——当前 workspace-key 的会话**目录在即认本地**（损坏也在本地抛 `ESessionCorrupt`，不静默漂走）；本地没有才回退既有全局 `LoadSessionById`。
+  - `src/code888.session.pas`：门面 inline 转发（`cli.sessionops` 只经门面）。
+  - `src/code888.cli.sessionops.pas`：`session rewind` / `session recover` / `session replay` 三处改走工作区优先；`-r`（CliResume）/ `session state` / `export` 的全局语义保持不变。
+  - `tests/session/test_session.lpr`：+1 门测（本地优先胜过更新的远桶 + 本地缺席回退全局 + 本地目录损坏不回退）。
+  - 文档：session CONTRACT 函数表 + R908 条、server CONTRACT R908 行、`docs/testing.md` 计数 3493→3494。
+- 验证：
+  - `test_session` **237 passed / 0 failed / 0 skipped**（+1）；13 分片 `ran=13 fail=0`。
+  - 活体正控（修复后）：篡改 wsA 记录 → wsA `--verify` 报 `load_failed:crc_mismatch` 退出 **2**；wsB 同 id 仍 `ok` 退出 0。
+  - 活体 rewind 作用域：wsA `rewind --to 0` 后 wsA `message_count=0`，wsB 仍 `2`（修复前会打错工作区）。
+  - `make code888` 绿；`make check-modules` enforce PASS（edges=2934/2934，U/E/D=0）；`docs-check` / `gen-test-count --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3487 passed / 0 failed / 6 skipped**（`ttest_entries=3494`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r908-full2.log`）。首跑在 `test_memo` 撞 FPC 内部 `EAccessViolation`（`build/lib` 半写 `.ppu` 的已知环境性故障，非本轮改动），`rm -rf build/lib` 重建后全绿。
+  - 负控：修复前同一 probe 两工作区均 `ok`（已在目标/复现段记录）；修复后仅本地失败，证明判据不是「总是失败」。
+- 结论：本地会话命令现在按工作区解析；跨工作区 `-r` 便利保留；损坏档不再被「回退」掩盖。
+- 下一步：全量 `FULL=1 make test` + 提交；之后评估崩溃矩阵或 M14 codelink（外部依赖仍阻塞）。
+## R909 — T2.7-A tab 停位与显示步进快路径（2026-11-04）
 
 - 时间：开始 2026-11-04 02:45；结束 2026-11-04 03:40（CST）。
 - 目标：T2.7 第一刀——修 tab 固定宽错误，收敛显示坐标单源，降低 1MiB 单行逐键成本。
@@ -13969,7 +13991,7 @@
 - 结论：tab 显示从固定宽修复为制表位；Unicode 组合字素无回归；长行尚未达 ≤1ms，需继续做窗口化 wrap/哈希/高亮。
 - 下一步：T2.7-B 长行窗口化（wrap 可见窗、行身份哈希、EOL/MaxVisibleWidth 窗口化）。
 
-## R909 — T2.7-B 应用侧长行窗口化（2026-11-05）
+## R910 — T2.7-B 应用侧长行窗口化（2026-11-05）
 
 - 时间：开始 2026-11-04 04:00；结束 2026-11-05 06:20（CST）。
 - 目标：长行每帧只算可见窗口——行身份 O(1)、wrap 前缀窗口、ASCII 快路径、有界列探测、高亮/补全长行帽。
@@ -13988,7 +14010,7 @@
 - 结论：应用侧窗口化完成；剩余热点在 core 写路径（每格 Prepare/Put 两趟回调 + 1MiB 串编辑），进 core 反哺。
 - 下一步：core worktree 做 `TTextBuffer.Edit` 单叶原地快路径 + ASCII 整段写。
 
-## R910 — core 反哺 T2.7-B + 1MiB 门槛达标（2026-11-05）
+## R911 — core 反哺 T2.7-B + 1MiB 门槛达标（2026-11-05）
 
 - 时间：开始 2026-11-05 06:20；结束 2026-11-05 07:20（CST）。
 - 目标：core 侧消掉 1MiB 编辑的三份整行副本与逐格双回调，使 p50 ≤500µs、p99 ≤1ms。
@@ -14005,7 +14027,7 @@
 - 合并状态：core 已提交并 rebase 到 main 落点，但共享 main 工作树存在并行会话未提交的 `compiler/src/nextpas.compiler.ir.hir.model.pas` + 未跟踪 keccak 文件，按 AGENTS#7「合并前 main 干净」暂缓 ff 合并；`code888-core-main` 仍在 `5bf4a43dec`，`NEXTPAS_CORE.rev` 未刷新。app 不消费新 core 符号，缺省检出可编译，但性能门需 core 落 main 后进 CI。
 - 下一步：T2.8 高亮帽只读大文件窗口（若帽已在渲染入口，补 8MiB 场景证据）；T2.9 1MiB CI 门。
 
-### R910 收尾补刀（同日）
+### R911 收尾补刀（同日）
 
 - `session.editor` 装饰投影接线：`BuildHitRuns`/`BuildMatchRuns`/选区
   SelRuns/光标块/补全弹层锚全部改 `RowDisplayColInSpanP`（段内起点列 =
@@ -14016,7 +14038,7 @@
 - 1MiB 单行复测（n=200，两跑）：**p50 262/275µs、p99 378/415µs**（较接线前
   277–288/398–561 再降）。
 
-## R911 — T2.8 高亮帽接线与 8MiB 只读窗口（2026-11-05）
+## R912 — T2.8 高亮帽接线与 8MiB 只读窗口（2026-11-05）
 
 - 时间：开始 2026-11-05 07:20；结束 2026-11-05 08:00（CST）。
 - 目标：帽有生产调用点；8MiB 只读场景有打开/滚动证据，内存不随文件线性增长。
@@ -14031,7 +14053,7 @@
 - 结论：T2.8 完成；8MiB 只读不建全篇 token，打开/滚动均远低于门槛。
 - 下一步：T2.9 1MiB CI 门（bench 行 + THR + `make check-editor-1m` + PERFORMANCE 基线）。
 
-## R912 — T2.9 1MiB 性能门与补全索引增量（2026-11-05）
+## R913 — T2.9 1MiB 性能门与补全索引增量（2026-11-05）
 
 - 时间：开始 2026-11-05 08:00；结束 2026-11-05 09:10（CST）。
 - 目标：1MiB typing 达 p50 ≤500µs/p99 ≤1ms，门限收紧进 CI，bench 行单独标定。
@@ -14053,7 +14075,7 @@
 - 合并状态：core 已 rebase 到 main 落点 `ba1f6b1cdf`，共享 main 工作树仍有并行会话未提交改动，按 AGENTS#7 暂缓 ff 合并；消费检出/`NEXTPAS_CORE.rev` 待 core 落 main 后刷新。
 - 下一步：等待 core main 干净后 ff 合并 + 更新消费检出 + 刷新 `NEXTPAS_CORE.rev`；随后回 T3/T4 主线（按 ROADMAP）。
 
-## R913 — core 落 main + 消费检出/记录刷新（2026-11-05）
+## R914 — core 落 main + 消费检出/记录刷新（2026-11-05）
 
 - 时间：开始 2026-11-05 09:20；结束 2026-11-05 10:05（CST）。
 - 目标：把 core T2.7 反哺落到共享 main，刷新消费检出与 `NEXTPAS_CORE.rev`，并在默认检出复验 1MiB 门。
