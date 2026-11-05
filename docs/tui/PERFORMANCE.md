@@ -404,8 +404,8 @@ edit-apply 两处均只计 100 键、highlight 两处均计 Create+Upgrade+Free�
 ### 4.4.2 编辑器 1MiB 产品门（T2.9，2026-11-05）
 
 机器指纹：FPC 3.3.1 / x86_64-linux / 44 核共享机（loadavg 3–6，
-schedutil 实测 1.2 GHz 相位）/ core 分支 `ba1f6b1cdf`（rebase 到 main
-`c78b8934fa`，待 ff 合并）/ app `5919310e`。同一探针与 100×30 缓冲。
+schedutil 实测 1.2 GHz 相位）/ core `b71a7acbcc`（已 ff 落 main）/
+app `060f45ea`。同一探针与 100×30 缓冲。
 
 门限（`scripts/check-editor-1m.sh`，`make check-editor-1m`；CI 已接线）：
 

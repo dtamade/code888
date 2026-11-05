@@ -13928,3 +13928,20 @@
 - 结论：T2.9 达标并进 CI；T2.7–T2.9 编辑器性能主线收口。
 - 合并状态：core 已 rebase 到 main 落点 `ba1f6b1cdf`，共享 main 工作树仍有并行会话未提交改动，按 AGENTS#7 暂缓 ff 合并；消费检出/`NEXTPAS_CORE.rev` 待 core 落 main 后刷新。
 - 下一步：等待 core main 干净后 ff 合并 + 更新消费检出 + 刷新 `NEXTPAS_CORE.rev`；随后回 T3/T4 主线（按 ROADMAP）。
+
+## R910 — core 落 main + 消费检出/记录刷新（2026-11-05）
+
+- 时间：开始 2026-11-05 09:20；结束 2026-11-05 10:05（CST）。
+- 目标：把 core T2.7 反哺落到共享 main，刷新消费检出与 `NEXTPAS_CORE.rev`，并在默认检出复验 1MiB 门。
+- 处置：
+  - core 分支从 `c78b8934fa` 再 rebase 到最新 main `e221a2f485`，落点 **`b71a7acbcc`**；core 五套聚焦测试在 rebase 后全绿（`test_text_buffer` 10/10、`test_tui_buffer` 52/52、`test_tui_overlay` 31/31、`test_tui_text` 19/19、`test_tui_widget_input_editor` 68/68）。
+  - 共享 main 主工作树仍有并行会话 2 处未提交改动（`compiler/src/nextpas.compiler.ir.hir.model.pas`、未跟踪 `core/src/nextpas.core.hash.keccak.pas`，均约 30 小时前且与本次提交零路径重叠）。按 AGENTS#7 先向用户确认，获「允许 ff 合并」后执行 `git merge --ff-only b71a7acbcc`；两处并行改动原样保留、未被触碰。
+  - `nextPas/.worktrees/code888-core-main` 同步到 `b71a7acbcc`（detached，src dirty 0）。
+  - app 侧 `make core-record`：`NEXTPAS_CORE.rev` 5e8f8637→**b71a7acbcc**（date 2026-11-05）。
+- 默认检出复验（无 `NEXTPAS_CORE` 覆盖）：
+  - `make check-core` PASS：checkout `b71a7acbcc`、src dirty 0、capabilities 164（units 98 + symbols 66）missing 0。
+  - `test_editor` **85/85**。
+  - `make check-editor-1m` **12/12 PASS**：type **405/561**、open 7521/8077、save 716/758、scroll 267/312、mem peak 1.31×。
+  - `make test-tui`：首轮 32/33 套件绿，`test_loop` 的 `model selection bridge (T-23)` 单次失败；同二进制复跑 **128/128** 全绿，判定为共享负载下的既有时序抖动，与本次核心/编辑器改动无关。
+- 结论：core 反哺已落 main，消费检出与记录同步；默认环境下 1MiB 产品门与编辑器测试均达标。
+- 下一步：app 分支 rebase 到最新 main、复验后 ff 合入 app main；报告 worktree/分支/合并状态，等用户确认删除；随后回 T3/T4 主线。

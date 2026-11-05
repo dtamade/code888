@@ -1263,13 +1263,17 @@ end;
 > `test_tui_overlay` **31/31**、`test_tui_text` **19/19**、
 > `test_tui_widget_input_editor` **68/68**。
 >
-> **core 合并状态（诚实记录）**：core 侧已提交并 rebase 到 main 落点
-> `ba1f6b1cdf`，但共享 main 工作树有并行会话未提交的
-> `compiler/src/nextpas.compiler.ir.hir.model.pas` + 未跟踪 keccak 文件，
-> 按 AGENTS#7「合并前 main 干净」暂缓 ff 合并；消费检出
-> `code888-core-main` 仍在 `5bf4a43dec`，`NEXTPAS_CORE.rev` 未刷新。
-> app 改动不消费新 core 符号（仅复用既有 `SetStringP`/`TTextBuffer` 面），
-> 缺省检出可编译，但 1MiB p50 需 core 落 main 后才进 CI 门。
+> **core 合并状态（2026-11-05 已落 main）**：core 侧提交经两次 rebase
+> （`5bf4a43dec` → `c78b8934fa` → `e221a2f485`）最终落点
+> **`b71a7acbcc`**，已 ff 合入 core `main`；共享主工作树那 2 处并行会话
+> 未提交改动（compiler hir model + 未跟踪 keccak，约 30 小时停滞）与本次
+> 提交零路径重叠，经用户明确授权后 ff 未触碰它们。消费检出
+> `nextPas/.worktrees/code888-core-main` 已同步到 `b71a7acbcc`（src dirty 0），
+> `NEXTPAS_CORE.rev` 由 `make core-record` 刷新为
+> `b71a7acbcc591f1b53e8b7a6811b934fc6b62d42`（date 2026-11-05）。
+> 默认检出复验：`make check-core` 164 能力 missing 0；
+> `test_editor` 85/85；`check-editor-1m` 12/12 PASS（type 405/561、
+> open 7521/8077、save 716/758、scroll 267/312、mem 1.31×）。
 
 #### T2.7 长行与 tab 停位（2d）
 
