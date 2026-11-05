@@ -25,9 +25,11 @@ uses
   code888.tui.lex;
 
 type
-  { 打开 verdict（按序判定：超帽 → 二进制 → 坏编码 → 可开） }
-  TFileOpenVerdict = (fovOk, fovReadOnlyOverCap, fovOverCap, fovBinary,
-    fovBadEncoding);
+  { 打开裁决单枚举（T3.5）：全仓唯一声明；`FileOpenCheck` 产出前五臂，
+    `editor.document.EditorOpenVerdictOf` 追加 IO 失败臂并别名导出。
+    按序判定：帽（读帽外拒绝 / 写帽外只读降级）→ 二进制 → 坏编码 → 可开。 }
+  TEditorOpenVerdict = (eovOk, eovOverCap, eovReadOnlyOverCap, eovBinary,
+    eovBadEncoding, eovIoError);
 
   { 脏态（保存中收到新编辑时 PendingEdit 置位，存完落 dirty 而非 clean） }
   TFileDirtyFlag = (fdsClean, fdsDirty, fdsSaving, fdsSaveFailed);
@@ -61,7 +63,7 @@ type
   ① AByteLen > CODE888_TUI_FILE_READONLY_MAX_BYTES → OverCap（连只读也不开）；
   ② AByteLen > CODE888_TUI_FILE_MAX_BYTES → ReadOnlyOverCap（只读降级打开）；
   ③ AHasNul → Binary；④ 非 AValidUtf8 → BadEncoding；否则 Ok。 }
-function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TFileOpenVerdict;
+function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TEditorOpenVerdict;
 
 { 样本 NUL 扫描（binary 门；只扫调用方传入的头部样本，不读盘） }
 function FileHasNul(const ASample: string): Boolean;
@@ -126,17 +128,17 @@ function EditorEnterText(const APrefix: string; AKind: TEditorIndentKind): strin
 
 implementation
 
-function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TFileOpenVerdict;
+function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TEditorOpenVerdict;
 begin
   if AByteLen > CODE888_TUI_FILE_READONLY_MAX_BYTES then
-    Exit(fovOverCap);
+    Exit(eovOverCap);
   if AByteLen > CODE888_TUI_FILE_MAX_BYTES then
-    Exit(fovReadOnlyOverCap);
+    Exit(eovReadOnlyOverCap);
   if AHasNul then
-    Exit(fovBinary);
+    Exit(eovBinary);
   if not AValidUtf8 then
-    Exit(fovBadEncoding);
-  Result := fovOk;
+    Exit(eovBadEncoding);
+  Result := eovOk;
 end;
 
 function FileHasNul(const ASample: string): Boolean;

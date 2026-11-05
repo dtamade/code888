@@ -3124,8 +3124,10 @@ TLangId = (..., lgFenceLine);                               { 渲染授予，升
 
 **A. 裁决**：编辑页大粘贴**不引入占位机制**。`TEditorFile.PasteAtCaret` 维持直插
 （`FEditor.PasteText` + 单撤销步），拒绝上限仍由 `CODE888_TUI_CLIP_PASTE_MAX_BYTES`
-在 `session.paste` 执行。`code888.tui.editor.paste` 纯面（`PasteNeedsPlaceholder` /
-`PastePlaceholderText` / `PasteExpand`）**保留为测试面**：生产零消费，不删、不接线。
+在 `session.paste` 执行。原 `code888.tui.editor.paste` 纯面（`PasteNeedsPlaceholder` /
+`PastePlaceholderText` / `PasteExpand`）**已随 T3.5（2026-11-05）删除**：裁决为
+「不引入占位机制」，仅测试面属死代码；本节的实测结论、否决理由与探针继续有效，
+不因删码失效。
 
 **B. 证据**（`probes/e3t9_paste_probe.lpr`，真 `TEditorFile.Open/PasteAtCaret`，7 轮；
 `make e3t9-paste-probe`；日志 `build/logs/e3t9-paste.log`）：
@@ -3148,8 +3150,9 @@ pending 表与缓冲区不同步）；② 撤销/重做跨越占位插入时产�
 **D. 复评条件**：若将来单次粘贴成本 p50 超 16 ms（行表/语法行数组结构变化，或阈值上调到
 MiB 级），重开本裁决——探针先行，再决定占位或异步插入。
 
-**E. 不变**：`test_editor` 纯面腿（阈值/构造/展开）继续守 `editor.paste`；
-`PasteAtCaret` 对外语义与页脚提示不变。
+**E. 不变**：`PasteAtCaret` 对外语义与页脚提示不变；占位阈值常量
+`CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES` 随单元一并删除（无消费者）。
+`test_editor` 的直插/超帽腿继续守真实粘贴路径。
 
 ## 52. E4 编辑器可定制层（`tui.editor.*`，2026-10-29）
 

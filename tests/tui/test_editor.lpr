@@ -52,7 +52,6 @@ uses
   code888.tui.editor,
   code888.tui.editor.options,
   code888.tui.editor.find,
-  code888.tui.editor.paste,
   code888.tui.lex,
   code888.tui.editor.complete,
   code888.tui.runtimeport,
@@ -253,19 +252,19 @@ end;
 { ── file：打开门四 verdict（E3-T6 加只读降级带） ── }
 procedure TestFileOpenGate;
 begin
-  CheckTrue(FileOpenCheck(10, False, True) = fovOk, 'small utf8 ok');
+  CheckTrue(FileOpenCheck(10, False, True) = eovOk, 'small utf8 ok');
   CheckTrue(FileOpenCheck(CODE888_TUI_FILE_MAX_BYTES + 1, False, True) =
-    fovReadOnlyOverCap, 'over write cap -> read-only');
+    eovReadOnlyOverCap, 'over write cap -> read-only');
   CheckTrue(FileOpenCheck(CODE888_TUI_FILE_READONLY_MAX_BYTES, False, True) =
-    fovReadOnlyOverCap, 'read cap edge -> read-only');
+    eovReadOnlyOverCap, 'read cap edge -> read-only');
   CheckTrue(FileOpenCheck(CODE888_TUI_FILE_READONLY_MAX_BYTES + 1, False,
-    True) = fovOverCap, 'over read cap -> refused');
+    True) = eovOverCap, 'over read cap -> refused');
   CheckTrue(FileOpenCheck(CODE888_TUI_FILE_READONLY_MAX_BYTES + 1, True,
-    False) = fovOverCap, 'read cap precedes nul/encoding');
-  CheckTrue(FileOpenCheck(CODE888_TUI_FILE_MAX_BYTES, False, True) = fovOk,
+    False) = eovOverCap, 'read cap precedes nul/encoding');
+  CheckTrue(FileOpenCheck(CODE888_TUI_FILE_MAX_BYTES, False, True) = eovOk,
     'cap edge ok');
-  CheckTrue(FileOpenCheck(10, True, True) = fovBinary, 'nul binary');
-  CheckTrue(FileOpenCheck(10, False, False) = fovBadEncoding, 'bad encoding');
+  CheckTrue(FileOpenCheck(10, True, True) = eovBinary, 'nul binary');
+  CheckTrue(FileOpenCheck(10, False, False) = eovBadEncoding, 'bad encoding');
   CheckTrue(FileHasNul('ab' + #0 + 'cd'), 'nul found');
   CheckFalse(FileHasNul('plain text'), 'no nul');
 end;
@@ -616,23 +615,6 @@ begin
   end;
 end;
 
-{ ── paste：阈值 + 占位形状 + 展开 + 缺席 ── }
-procedure TestPastePlaceholder;
-var
-  LNew: string;
-begin
-  CheckFalse(PasteNeedsPlaceholder(100), 'small direct');
-  CheckTrue(PasteNeedsPlaceholder(CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES),
-    'threshold placeholders');
-  CheckTrue(PastePlaceholderText(5000, 3) = '[Pasted 5000 chars](#3)',
-    'placeholder shape');
-  CheckTrue(PasteExpand('ab[Pasted 5 chars](#1)cd', '[Pasted 5 chars](#1)',
-    'HELLO', LNew), 'expand ok');
-  CheckTrue(LNew = 'abHELLOcd', 'expand splices');
-  CheckFalse(PasteExpand('abc', '[Pasted 5 chars](#1)', 'HELLO', LNew),
-    'absent placeholder false');
-end;
-
 { ── 真实文件往返：open real file → live buffer 整文替换 + Undo/Redo → save →
   re-read（R27：plan 单元退役，编辑腿改驱 core `IInputEditor`） ── }
 procedure TestRealFileRoundtrip;
@@ -647,7 +629,7 @@ begin
   try
     LText := ReadFileText(LPath);
     CheckTrue(FileOpenCheck(System.Length(LText), FileHasNul(LText), True) =
-      fovOk, 'roundtrip opens');
+      eovOk, 'roundtrip opens');
     LEd := TEditorFile.Create;
     try
       CheckTrue(LEd.Open(LPath, LText, lgPascal), 'roundtrip buffer opens');
@@ -6173,7 +6155,6 @@ begin
   T.Test('highlight lang adjudication (toml in / yaml out)',
     @TestHighlightLangAdjudication);
   T.Test('highlight cross-line block state', @TestHighlightCrossLineBlock);
-  T.Test('paste placeholder + expand', @TestPastePlaceholder);
   T.Test('real file roundtrip', @TestRealFileRoundtrip);
   T.Test('editor open verdict', @TestFilestateVerdict);
   T.Test('editor normalize bom/crlf', @TestFilestateNormalize);

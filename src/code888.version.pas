@@ -324,8 +324,8 @@ const
   CODE888_TUI_FILE_PREVIEW_MAX_ROWS = 32;
   CODE888_TUI_FILE_PREVIEW_MAX_BYTES = 32768;
   CODE888_TUI_FILE_FLATTEN_MAX = 100000;
-  // E-EDITOR 文件编辑与高亮配额（复用单源：editor.doc/editor.document 打开与粘贴帽
-  // + editor.highlight 双帽 + editor.paste 占位阈；高亮行帽/行长帽锚 codex
+  // E-EDITOR 文件编辑与高亮配额（复用单源：editor.doc/editor.document 打开帽
+  // + editor.highlight 双帽；高亮行帽/行长帽锚 codex
   // MAX_HIGHLIGHT_LINES/LINE_BYTES；字节帽**并文件帽**（R28 裁决：消灭
   // 「可开面但无升级面」的 512KiB–1MiB 死带；每拍成本 O(SLICE) 有界，
   // band 顶档实测见 build/logs/r28-band-probe.log）；撤销史上下限由 core
@@ -343,7 +343,6 @@ const
   // UNKNOWN-DEP code888.bak）。
   CODE888_TUI_FILE_BAK_SUFFIX = '.code888' + '.bak';
   CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES = 4096;
-  CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES = 4096;
   // E2-T1 高亮泵分片步长（复用单源：loop 泵每次 UpgradeToLine 请求的前沿
   // 行数量子；E3-T3 起拍内可连推进多片，见下条预算；改值先改 pin）
   CODE888_TUI_EDIT_HIGHLIGHT_SLICE = 64;

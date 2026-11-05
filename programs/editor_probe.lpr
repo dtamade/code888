@@ -114,7 +114,7 @@ type
 
 var
   LPath, LText, LNew, LBack: string;
-  LVerdict: TFileOpenVerdict;
+  LVerdict: TEditorOpenVerdict;
   LDoc: TFileDoc;
   LStarted: Boolean;
   LEd: IInputEditor;
@@ -256,14 +256,14 @@ begin
     P := @FLines[LineIndex][1];
 end;
 
-function VerdictText(V: TFileOpenVerdict): string;
+function VerdictText(V: TEditorOpenVerdict): string;
 begin
   case V of
-    fovOk: Result := 'ok';
-    fovReadOnlyOverCap: Result := 'readonly';
-    fovOverCap: Result := 'overcap';
-    fovBinary: Result := 'binary';
-    fovBadEncoding: Result := 'badenc';
+    eovOk: Result := 'ok';
+    eovReadOnlyOverCap: Result := 'readonly';
+    eovOverCap: Result := 'overcap';
+    eovBinary: Result := 'binary';
+    eovBadEncoding: Result := 'badenc';
   end;
 end;
 
@@ -1115,11 +1115,11 @@ begin
 end;
 
 function RunProbeMode(const O: TProbeOptions; const AText: string;
-  AVerdict: TFileOpenVerdict): TProbeResult;
+  AVerdict: TEditorOpenVerdict): TProbeResult;
 begin
   ProbeInitResult(Result, 'open', O.Path, System.Length(AText));
   { 只读超帽仍可打开（read-only 降级）；binary/badenc/overcap 才拒。 }
-  if (AVerdict <> fovOk) and (AVerdict <> fovReadOnlyOverCap) then
+  if (AVerdict <> eovOk) and (AVerdict <> eovReadOnlyOverCap) then
   begin
     Result.Ok := False;
     Result.Detail := 'open rejected: ' + VerdictText(AVerdict);
@@ -1144,7 +1144,7 @@ begin
       Result.Detail := 'internal: legacy mode reached new runner';
     end;
   end;
-  if AVerdict = fovReadOnlyOverCap then
+  if AVerdict = eovReadOnlyOverCap then
     Result.Detail := Result.Detail + ' readonly=1';
 end;
 
@@ -1200,7 +1200,7 @@ begin
       UTF8ValidString(LText));
     LProbeRes := RunProbeMode(LOpts, LText, LVerdict);
     EmitProbeResult(LProbeRes, LOpts.Json);
-    if (LVerdict <> fovOk) and (LVerdict <> fovReadOnlyOverCap) then
+    if (LVerdict <> eovOk) and (LVerdict <> eovReadOnlyOverCap) then
       Halt(3);
     if not LProbeRes.Ok then
       Halt(4);

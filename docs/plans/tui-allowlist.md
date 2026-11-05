@@ -103,9 +103,8 @@
 - `feature` 增补：`code888.tui.lex`（T3.3 词法判据单源：ASCII 标识符谓词 + `TTuiLexSpec` 参数化字符串/注释扫描状态机，Pascal/C-like/Hash/SQL/HTML/纯文本六张规格表；实测 uses 为空（零 code888/core 依赖），纯函数零分配零 I/O；供 `tui.syntax`/`editor.doc`/`editor.find`/`editor.complete`/`editor.pair` 消费，T3.4 语言表下沉 core 后本单元只换表源）
 - `feature` 增补：`code888.tui.editor.pair`（T3.1 E6-A 自动配对：成对插入/空对退格/选区包裹）
 - `feature` 增补：`code888.tui.editor.decor`（T3.1 行装饰：变更标记/括号匹配/查找替换状态）
-- `feature` 增补：`code888.tui.editor.doc`（E-EDITOR E-T1 编辑产品面纯判据：打开门 + 脏态机 + 外部回退，含 EOL/BOM 往返面；实测 uses 仅 `code888.version`，零 I/O）
+- `feature` 增补：`code888.tui.editor.doc`（E-EDITOR E-T1 编辑产品面纯判据：打开门 + 脏态机 + 外部回退，含 EOL/BOM 往返面；T3.3 起 uses `code888.version` + `code888.tui.lex`，零 I/O；T3.5 起打开裁决单枚举 `TEditorOpenVerdict` 的唯一声明在此）
 - `feature` 增补：`code888.tui.editor.highlight`（E-EDITOR2 E-T2 两阶段高亮装配纯面：首屏 `tui.syntax.TokenizeLine` + 文档域异步升级；实测 uses `code888.version` + `code888.tui.syntax` + core `tui.widget.input_editor`/`tui.widget.syntax`）
-- `feature` 增补：`code888.tui.editor.paste`（E-EDITOR E-T4 大粘贴占位纯面：阈值 + 占位构造 + 提交展开；实测 uses 仅 `code888.version`，零 I/O）
 - `feature` 增补：`code888.tui.editor.options`（E4 编辑器可定制层纯选项单元：`TTuiEditorOptions` + 默认/归一/钳制/颜色解析，区间常量与 `version`/`selection` 单源对齐；实测 uses `code888.tui.selection` + core `text`/`tui.base`/`tui.color`，零 I/O；供 `tui.launch` 解析装配与 `tui.session.editor` 消费）
 - `feature` 增补：`code888.tui.editor.complete`（E5 编辑智能纯单元：token 判定 + 前缀/CI/模糊评分 + 缓冲扫描/快照过滤 + 替换区间 + 参数提示解析；实测 uses core `base`/`text.ascii`/`text.conv`，零 I/O 零线程；供 `tui.session.editor` 弹层与页脚参数提示消费）
 - T7 深用守卫（`check-modules.sh` 失败码 `T7-EDITOR-DEEP`）：`tui.editor.*` 家族禁 `workspace.git`/`provider.*`/`runtime.*` 深依赖，R27 实测零命中已锁死；判据 `grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出（见 `docs/remediation.md` T7「禁 workspace.git 实现/深引 runtime/provider http」）

@@ -81,7 +81,7 @@ TuiAppLoop
 | `code888.tui.editor.find.pas` | 478 | — | 字面匹配、全词、大小写、批量替换 | `[码]` |
 | `code888.tui.editor.highlight.pas` | 389 | — | 两段高亮、升级前沿、帽判据 | `[码]` |
 | `code888.tui.editor.options.pas` | 165 | — | 选项默认值/归一/颜色解析 | `[码]` |
-| `code888.tui.editor.paste.pas` | 66 | — | 粘贴占位符（生产零引用） | `[码]` |
+| ~~`code888.tui.editor.paste.pas`~~ | 66 | — | 粘贴占位符（生产零引用；**T3.5 已删除**） | `[码]` |
 
 ### 1.3 已实现能力（带证据）
 
@@ -216,7 +216,7 @@ TuiAppLoop
 | A5 | 单缓冲；影子撤销仅最后路径（`FShadow/FShadowPath`） | [码] | 差距 | S2 | T5.3、T2.2 |
 | A6 | 编辑全部在 UI 线程同步执行；无事务批处理 | [码] | 缺陷 | S1 | T2.2、T2.6 |
 | A7 | `IInputEditor` 过窄，`TEditorFile` 以 3369 行/117 方法补偿 | [码] | 缺陷 | S1 | T3.1、T2.4 |
-| A8 | `editor.paste.pas` 66 行，生产零引用（仅测试） | [码] | 缺陷 | S2 | T3.5 |
+| A8 | ~~`editor.paste.pas` 66 行，生产零引用（仅测试）~~ **T3.5 已删** | [码] | 缺陷 | S2 | T3.5 |
 | A9 | 词法判据重复：`syntax.IsWordCh`、`doc.EditorIsIdentChar`、`complete.EditorIdentChar`、`CompInLiteral`、`TScanState` | [码] | 缺陷 | S1 | T3.3 |
 | A10 | 巨型单元：filestate 3369 行/117 方法；session.editor 2424 行/52 方法 | [码] | 缺陷 | S1 | T3.1、T3.2 |
 | A11 | 模块注册表只登记 E-EDITOR2 簇，缺 `editor.options/complete/paste` | [码] | 缺陷 | S2 | T3.7 |
@@ -238,7 +238,7 @@ TuiAppLoop
 | B7 | undo-push 1KB 1.12ms，远高于编辑本身 | [测] | 缺陷 | S1 | T2.2 |
 | B8 | 已有行缓存/token 池/包裹缓存 | [码] | 保持 | — | T8.7 守护 |
 | B9 | 包裹缓存 64 行、全局 `FTokRevision` 失效，长行易绕缓存 | [码] | 缺陷 | S1 | T2.6、T2.7 |
-| B10 | 粘贴占位符设计被拒，代码仍保留 | [码] | 差距 | S2 | T3.5 |
+| B10 | ~~粘贴占位符设计被拒，代码仍保留~~ **T3.5 已删** | [码] | 差距 | S2 | T3.5 |
 | B11 | 无内存预算/计量 | [码] | 缺陷 | S1 | T1.4、T8.4 |
 | B12 | 无打开延迟门 | [码] | 缺陷 | S1 | T1.2、T2.9 |
 | B13 | 行缓存槽按屏幕行取模（`rowrender.pas:1115`），键含 `ARow/AX/AWidth`，滚动即 miss | [码] | 缺陷 | S1 | T2.6 |
@@ -312,7 +312,7 @@ TuiAppLoop
 |---|---|---|---|---|
 | E1 | 巨型单元（同 A10） | [码] | 缺陷 | S1 | T3.1、T3.2 |
 | E2 | 词法判据重复（同 A9） | [码] | 缺陷 | S1 | T3.3 |
-| E3 | 死代码 `editor.paste`（同 A8） | [码] | 缺陷 | S2 | T3.5 |
+| E3 | ~~死代码 `editor.paste`（同 A8）~~ **T3.5 已删** | [码] | 缺陷 | S2 | T3.5 |
 | E4 | `TRowRenderService` 被编辑器与 scrollback 共享，行写单源 | [码] | 保持 | — | T8.7 守护 |
 | E5 | `selection.RowDisplayColP` 被多处共享 | [码] | 保持 | — | T8.7 守护 |
 | E6 | 双语法引擎（core highlighter + app 行 tokenizer）重复语言规则 | [码] | 缺陷 | S1 | T3.4 |
@@ -321,9 +321,9 @@ TuiAppLoop
 | E9 | 包裹映射与行映射各自维护，缺少统一列投影 | [码] | 缺陷 | S1 | T2.7 |
 | E10 | 页头/页脚截断逻辑多处重复 | [码] | 缺陷 | S2 | T3.8 |
 | E11 | 影子撤销是缓冲缓存，非重复实现 | [码] | 保持 | — | T5.3 扩展 |
-| E12 | 双开判据枚举：`TFileOpenVerdict` 与 `TEditorOpenVerdict` | [码] | 缺陷 | S2 | T3.5 |
+| E12 | ~~双开判据枚举：`TFileOpenVerdict` 与 `TEditorOpenVerdict`~~ **T3.5 已并** | [码] | 缺陷 | S2 | T3.5 |
 | E13 | 归一职责分散（打开、保存、外编各一份） | [码] | 缺陷 | S1 | T2.5 |
-| E14 | 粘贴死代码（同 A8/E3） | [码] | 缺陷 | S2 | T3.5 |
+| E14 | ~~粘贴死代码（同 A8/E3）~~ **T3.5 已删** | [码] | 缺陷 | S2 | T3.5 |
 | E15 | `editor.options` 默认值/归一单源 | [码] | 保持 | — | T8.7 守护 |
 | E16 | 补全弹层手绘边框/滚动条，`modal` 已有 `ModalRenderBox` | [码] | 缺陷 | S2 | T3.6 |
 | E17 | 未接线 leader/help API（`tui.keybinds.pas:15-18,63-70,102-147`）无生产调用者，CONTRACT 暗示已落地 | [码] | 缺陷 | S2 | T0.6 |
@@ -1507,6 +1507,27 @@ end;
 - **兼容/迁移**：token kind 映射不变；主题不变。
 - **完成标准**：规则单源；16 语言样本与对拍测试绿；无 app 侧规则副本。
 
+> **T3.5 落地（2026-11-05，R916）**：死代码清零 + 开判据单枚举。
+>
+> ① **删除粘贴占位死面**：`src/code888.tui.editor.paste.pas`（66 行，生产零
+> 引用，仅 `test_editor` 纯面腿）整单元删除；`test_editor` 的
+> `paste placeholder + expand` 腿与 uses 一并删除；孤儿常量
+> `CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES` 及其 `test_version` 两个钉值腿
+> 删除（`grep` 全仓零命中）。CONTRACT §51 改写：裁决不变（不引入占位机制），
+> 明确「仅测试面属死代码、随 T3.5 删除」，实测证据继续有效。
+> ② **单枚举**：`TEditorOpenVerdict`（六臂含 `eovIoError`）唯一声明下沉到
+> `editor.doc`；`FileOpenCheck` 直接返回该类型（`eovOverCap` 读帽外 /
+> `eovReadOnlyOverCap` 写帽外只读降级 / `eovBinary` / `eovBadEncoding`）；
+> `editor.document` 以类型别名 + 枚举值常量转发保持既有 `document.eov*` /
+> `editor.eov*` 调用点逐字不变；`TFileOpenVerdict`/`fov*` 六个成员名全删
+> （`grep` 零命中，探针 `editor_probe` 改用统一枚举）。
+>
+> 证据：`test_editor` **85/85**（少 1 条已删占位腿）、`test_version` **21/21**、
+> `editor_probe --open` 正常（1MiB p50 8.3ms）；`check-modules` enforce PASS
+> （paste 边消失）、`check-duplication`/`docs-check` PASS；`grep -rn
+> 'TFileOpenVerdict\|fov[A-Z]'` 与 `grep -rn 'PasteNeedsPlaceholder\|
+> PasteExpand\|PASTE_PLACEHOLDER'` 均零命中。
+>
 #### T3.5 死代码与双枚举清理（1d）
 
 - **问题**：`editor.paste.pas` 生产零引用；`TFileOpenVerdict` 与 `TEditorOpenVerdict` 双份。

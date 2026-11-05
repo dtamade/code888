@@ -35,9 +35,9 @@ const
   kBufferMaxLines = CODE888_TUI_FILE_MAX_BYTES + 1;
 
 type
-  { 打开裁决（TuiFileReadStatus 由桥只报事实，裁决留 TUI）。 }
-  TEditorOpenVerdict = (eovOk, eovOverCap, eovReadOnlyOverCap, eovBinary,
-    eovBadEncoding, eovIoError);
+  { 打开裁决单枚举（T3.5）：唯一声明在 `editor.doc`（下层），本单元别名
+    导出以保持既有消费者 API；`EditorOpenVerdictOf` 追加 IO 失败臂。 }
+  TEditorOpenVerdict = code888.tui.editor.doc.TEditorOpenVerdict;
 
   { 合流队列指针别名（队列记录与纯函数归 editor.highlight）。 }
   PHighlightQueue = ^THighlightQueue;
@@ -130,6 +130,15 @@ type
   end;
 
 { 打开裁决（纯函数；editor.doc.FileOpenCheck 单源）。 }
+const
+  { 枚举值转发（Pascal 类型别名不导出成员；保持 `document.eov*` 旧调用点）。 }
+  eovOk = code888.tui.editor.doc.eovOk;
+  eovOverCap = code888.tui.editor.doc.eovOverCap;
+  eovReadOnlyOverCap = code888.tui.editor.doc.eovReadOnlyOverCap;
+  eovBinary = code888.tui.editor.doc.eovBinary;
+  eovBadEncoding = code888.tui.editor.doc.eovBadEncoding;
+  eovIoError = code888.tui.editor.doc.eovIoError;
+
 function EditorOpenVerdictOf(AStatus: TuiFileReadStatus; AByteLen, ACap: Int64;
   AHasNul, AValidUtf8: Boolean): TEditorOpenVerdict;
 
@@ -700,10 +709,10 @@ begin
     读帽外拒）；调用方 ACap 更窄时超出部分同样按只读降级（不再整卡拒绝）。
     NUL/编码两门不变，判定序 = 帽 → NUL → 编码。 }
   case FileOpenCheck(AByteLen, AHasNul, AValidUtf8) of
-    fovOverCap: Result := eovOverCap;
-    fovReadOnlyOverCap: Result := eovReadOnlyOverCap;
-    fovBinary: Result := eovBinary;
-    fovBadEncoding: Result := eovBadEncoding;
+    eovOverCap: Result := eovOverCap;
+    eovReadOnlyOverCap: Result := eovReadOnlyOverCap;
+    eovBinary: Result := eovBinary;
+    eovBadEncoding: Result := eovBadEncoding;
   else
     if AByteLen > ACap then
       Result := eovReadOnlyOverCap

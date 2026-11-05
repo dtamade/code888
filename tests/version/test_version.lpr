@@ -213,13 +213,11 @@ begin
     'no dead band (highlight bytes == file cap)');
   CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES = 10000, 'highlight lines 10000');
   CheckTrue(CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES = 4096, 'highlight line bytes 4KiB');
-  CheckTrue(CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES = 4096, 'paste placeholder min 4KiB');
   CheckTrue(CODE888_TUI_TAB_WIDTH = 4, 'tab width 4 cols');
   CheckTrue((CODE888_TUI_FILE_MAX_BYTES > 0) and
     (CODE888_TUI_EDIT_HIGHLIGHT_MAX_BYTES > 0) and
     (CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES > 0) and
     (CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES > 0) and
-    (CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES > 0) and
     (CODE888_TUI_TAB_WIDTH > 0), 'editor caps positive');
 end;
 

@@ -14111,3 +14111,20 @@
   - `check-modules` enforce PASS（edges=2939 registered=2939 unregistered=0 expired=0 dead=0）、`check-duplication` PASS、`docs-check` PASS（`ttest_entries=3499`）。
 - 结论：词法判据与扫描状态单源落地；三处行为对拍由 `test_editor` 覆盖，性能门无回归。
 - 下一步：T3.4（core `TLangSpec` 语言表 + 两阶段 token 对拍 + 16 语言覆盖）。
+
+## R916 — T3.5 死代码与双枚举清理（2026-11-05）
+
+- 时间：开始 2026-11-05 17:20；结束 2026-11-05 18:10（CST）。
+- 目标：删掉生产零引用的粘贴占位面；开判据收敛为单枚举；不留孤儿常量/转发。
+- 改动：
+  - 删除 `src/code888.tui.editor.paste.pas`（66 行）；`test_editor` 删 `paste placeholder + expand` 腿与 uses 引用；`TEditorOrder`? 不涉。
+  - 删除孤儿常量 `CODE888_TUI_PASTE_PLACEHOLDER_MIN_BYTES` 与 `test_version` 两个钉值腿；`version` 的配额注释去掉 paste 项。
+  - 单枚举：`TEditorOpenVerdict`（六臂，含 `eovIoError`）唯一声明移到 `editor.doc`；`FileOpenCheck` 返回该类型并用 `eov*` 值；`editor.document` 改成类型别名 + 六个枚举值常量转发（保持 `document.eov*`/`editor.eov*` 调用点不变）；`TFileOpenVerdict` 与 `fov*` 全仓删除；`editor_probe` 改用统一枚举。
+  - 文档：CONTRACT §51 明确「不引入占位机制；仅测试面属死代码，随 T3.5 删除」，§51 证据保留；`tui-allowlist` 删 paste 行、`editor.doc` 行补 lex/单枚举；remediation inventory/A8/B10/E3/E12/E14 行标注已删/已并；`module-allowlist` regen（edges=2938）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **85/85**（删除 1 条占位腿后）、`test_version` **21/21**、`test-tui` **33 二进制全绿**（`test_loop` T-23 计时腿在共享负载下首轮偶发假红，隔离复跑 128/128 全绿，与编辑器改动无关，沿既有记录不放松门限）。
+  - `editor_probe --open` 1MiB p50 8334µs（正常）。
+  - `check-modules` enforce PASS（edges=2938 registered=2938 unregistered=0 expired=0 dead=0）、`check-duplication` PASS、`docs-check` PASS（`ttest_entries=3498`）。
+  - `grep -rn 'TFileOpenVerdict|fov[A-Z]'` 与 `grep -rn 'PasteNeedsPlaceholder|PasteExpand|PASTE_PLACEHOLDER'` 均零命中。
+- 结论：死代码清零、开判据单枚举；公共 API 逐字不变（别名+值转发），无行为回归。
+- 下一步：T3.4 语言表下沉 core（新 worktree）+ 16 语言覆盖 + 两阶段 token 对拍。

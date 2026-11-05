@@ -1783,7 +1783,6 @@ code888.tui.editor.pair	code888.version	baseline	-
 code888.tui.editor.pair	nextpas.core.text.utf8	baseline	-
 code888.tui.editor.pair	nextpas.core.tui.event	baseline	-
 code888.tui.editor.pair	nextpas.core.tui.widget.input_editor	baseline	-
-code888.tui.editor.paste	code888.version	baseline	-
 code888.tui.editor.view	code888.tui.editor.wrap	baseline	-
 code888.tui.editor.view	code888.tui.port	baseline	-
 code888.tui.editor.view	code888.tui.selection	baseline	-
