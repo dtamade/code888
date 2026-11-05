@@ -2374,6 +2374,7 @@ code888.tui.session.editor	nextpas.core.text.conv	baseline	-
 code888.tui.session.editor	nextpas.core.text.grapheme	baseline	-
 code888.tui.session.editor	nextpas.core.text.utf8	baseline	-
 code888.tui.session.editor	nextpas.core.text.width	baseline	-
+code888.tui.session.editor	nextpas.core.time	baseline	-
 code888.tui.session.editor	nextpas.core.tui.base	baseline	-
 code888.tui.session.editor	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.editor	nextpas.core.tui.event	baseline	-

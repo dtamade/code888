@@ -60,6 +60,10 @@ type
       ACloseOfs: Integer): Boolean;
 
     function FindBegin(const AQuery: string; AWholeWord: Boolean): Integer;
+    { T4.1：flags 装配版（正则/Unicode fold/显式大小写/整词）。旧 2 参
+      签名保留（门测与既有调用零改），内部委托 EditorFindFlagsOf 同口径。 }
+    function FindBeginEx(const AQuery: string;
+      AFlags: TEditorFindFlags): Integer;
     function FindStep(ADelta: Integer): Boolean;
     function ReplaceCurrent(const AWithText: string): Boolean;
     function ReplaceAllOccurrences(const AWithText: string;
@@ -477,7 +481,11 @@ var
 begin
   if (FEditor = nil) or (not FFindOn) then
     Exit;
-  if FFindTruncated or (FFindQuery = '') then
+  { T4.1：regex / Unicode fold 命中长度可变，EditorFindApplySpan 的固定
+    |AQuery| 窗口不再成立 → fail-closed 回退全量 FindRefresh（与截断/空查询
+    同一臂），绝不交付损坏的命中集。 }
+  if FFindTruncated or (FFindQuery = '') or
+     (effRegex in FFindFlags) or (effUnicodeFold in FFindFlags) then
   begin
     FindRefresh(FEditor.CaretByte);
     Exit;
@@ -527,12 +535,18 @@ begin
 end;
 
 function TEditorDecorBase.FindBegin(const AQuery: string; AWholeWord: Boolean): Integer;
+begin
+  Result := FindBeginEx(AQuery, EditorFindFlagsOf(AQuery, AWholeWord));
+end;
+
+function TEditorDecorBase.FindBeginEx(const AQuery: string;
+  AFlags: TEditorFindFlags): Integer;
 var
   LPrefer: Integer;
 begin
   FFindOn := True;
   FFindQuery := AQuery;
-  FFindFlags := EditorFindFlagsOf(AQuery, AWholeWord);
+  FFindFlags := AFlags;
   LPrefer := 0;
   if FEditor <> nil then
     LPrefer := FEditor.CaretByte;

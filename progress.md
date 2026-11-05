@@ -14377,3 +14377,19 @@
 - 验证：`test_editor` **97/97**；**负控**：破坏 `FoldLookup` 偏移映射（`OEnd:=OStart+1`）→ 新腿红（96/1），逐字节还原 `RESTORE=IDENTICAL` 复绿；`make check-editor-1m` **12/12 PASS**（find p50=45309/p99=45712µs，字面量门零回归）；`check-core` **186** capabilities（units 104 + symbols 82）missing 0；`check-modules` enforce PASS（edges=2975）；`check-duplication`/`check-codelink-anchors`/`docs-check`(3524) PASS。零 core 源码改动。
 - 结论：L3 验收通过，正则/Unicode fold/截断/fail-soft/栏文单源闭环；下一步 L4 `decor` flags 与 `session.editor` 接线（不同文件可并行），L5 探针/1MiB 正则门。
 - 下一步：L4 实现（R930）。
+
+## R930 — T4.1 L4 装配接线（2026-11-06）
+
+- 时间：开始 2026-11-06 09:10；结束 2026-11-06 10:35（CST）。
+- 目标：`decor` flags 与增量回退 + `session.editor` 栏接线（真装配层），从纯模型/匹配器走到可交互编辑器；1MiB 产品门零回归。
+- 改动：
+  - `src/code888.tui.editor.decor.pas`：新增 `FindBeginEx(query, flags)` 重载（旧 2 参 `FindBegin` 保留并委托，10 处既有门测零改）；`FindApplySpan` 在 `effRegex`/`effUnicodeFold` 下 fail-closed 回退 `FindRefresh`（固定 `Length(AQuery)` 窗口在变长命中下不成立）。
+  - `src/code888.tui.session.editor.pas`：新增 `FBarModel: TFindBarModel` 真状态源 + `ResearchFind`/`SyncBarFields` 私有面；`BarKey` 全权委托模型按 `TFindBarKeyResult` 位执行副作用；`BarText/BarOpen/BarClose/BarChanged/BarPasteText` 投影新 flags/note；`ApplyMouse` 页脚行路由 `FBarModel.HandleMouse`（`GetTickCount64` 多击时钟）。非法正则 → `FEd.FindClose` + 模型 note `'非法正则：...'` 显式空态。
+  - `src/code888.tui.editor.findbar.pas`：`fbUnicodeFold` 显式标志 + `Alt+F` 切换 + `UnicodeFold()` 读口（初稿无此开关导致性能回归，见下）。
+  - `src/code888.tui.editor.find.pas`：`TEditorFindBarState` 增 `UnicodeFold`，栏文 `F ` 标。
+  - `tests/tui/test_editor.lpr` 新增 `find bar wired (T4.1)` 与 `find decor flags fallback (T4.1)` 两腿 + L2/L3 补 Alt+F 断言；`scripts/core-required-symbols.txt`（`nextpas.core.time` 原已登记）、`module-allowlist.txt` regen（edges=2976）、`docs/testing.md` 3526、`docs/tui/CONTRACT.md` §70、`docs/tui/remediation.md` L4 落地注、本轮 progress。
+- **关键裁决修正（真实性能回归驱动）**：L3 后 L4 初稿把「非 regex 且非显式大小写」**恒启用** `effUnicodeFold`，导致 `check-editor-1m` 的 1MiB 字面量 `find` 也走 `BuildFoldMap` 全文逐码点折叠 → **p50 100312µs > 门 53600（2.2× 回归，12/12 门红）**。违反 §67「字面量快路径保留、1MiB 门零回归」。修正：UnicodeFold 改为显式开关（`fbUnicodeFold` + `Alt+F`，栏文 `F ` 标），默认关 → 默认走 ASCII 字面量快路径。修正后 find **42705/44467µs**（比基线略快）、12/12 PASS。另修 `EditorFindFlagsOfEx` 形参错位（曾把 `ExplicitCase` 误放 `AUnicodeFold` 位）。
+- 调试记录：① `BarKey` 脚本首次锚点失败 → 改分段式 slice 替换；② 门测 `KeyOp` 需 `array of TTuiEffect` + `LHandled`（`LEffectsDummy` 未声明）；③ `'▸alpha  3/4'` 期望错（实为 `1/3`，Cur+1/Hits）；④ `Home+Delete` 后 `'lpha'` 仍是 `alpha` 子串（3 命中正确），不是 0——测试期望错；⑤ `IInputEditor` 无 `InsertText`，改 `PasteAtCaret`；⑥ goto 粘贴断言改精确 `'▸:12345678'`；⑦ `HasAsciiUpper` 是 `editor.find` 私有 → 不自行判定，交给 `EditorFindFlagsOfEx` 单源。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_editor` **99/99**；`test-tui` **33 全绿**；`check-editor-1m` **12/12 PASS**（open 6960/8170、type 376/541、scroll 325/452、wrap 6862/7890、find 42705/44467）；`check-core` **186** missing 0；`check-modules` enforce PASS（edges=2976）；`check-editor-structure`/`check-duplication`/`docs-check`(3526)/`check-codelink-anchors` PASS。**负控**：去掉 decor 的 regex/fold 回退条件 → `find decor flags fallback` 腿红（98/1），逐字节还原 `RESTORE=IDENTICAL` 复绿。零 core 源码改动。
+- 结论：L4 验收通过，纯层/匹配器/装配三层闭环；默认字面量性能门守住，UnicodeFold 显式化。下一步 L5 探针 `--regex/--case` 真路径 + 1MiB 正则门 + 最终文档/提交。
+- 下一步：L5（R931）。

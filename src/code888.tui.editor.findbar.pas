@@ -35,7 +35,7 @@ type
 
   { 标志：fbRegex 正则 / fbExplicitCase 显式区分大小写（覆盖 smart-case）/
     fbWholeWord 整词。宿主把 fb* 映射到 editor.find.TEditorFindFlag。 }
-  TFindBarFlag = (fbRegex, fbExplicitCase, fbWholeWord);
+  TFindBarFlag = (fbRegex, fbExplicitCase, fbWholeWord, fbUnicodeFold);
   TFindBarFlags = set of TFindBarFlag;
 
   { 栏键处理结果（宿主按位执行副作用）。 }
@@ -93,9 +93,11 @@ type
     function WholeWord: Boolean;
     function Regex: Boolean;
     function ExplicitCase: Boolean;
+    function UnicodeFold: Boolean;
     procedure ToggleWholeWord;
     procedure ToggleRegex;
     procedure ToggleCase;
+    procedure ToggleUnicodeFold;
 
     { 栏开时键路入口。元键（Esc/Enter/Tab/Alt+W/R/M/Ctrl+Z/Y/U/A +
       Up/Down 历史 + goto 数字）在本层处理；其余编辑键全权委托
@@ -369,6 +371,19 @@ begin
     Include(FFlags, fbExplicitCase);
 end;
 
+function TFindBarModel.UnicodeFold: Boolean;
+begin
+  Result := fbUnicodeFold in FFlags;
+end;
+
+procedure TFindBarModel.ToggleUnicodeFold;
+begin
+  if fbUnicodeFold in FFlags then
+    Exclude(FFlags, fbUnicodeFold)
+  else
+    Include(FFlags, fbUnicodeFold);
+end;
+
 { ── 键路 ── }
 
 function TFindBarModel.HandleKey(const AEv: TKeyEvent): TFindBarKeyResult;
@@ -432,6 +447,11 @@ begin
     else if (LCh = Ord('m')) or (LCh = Ord('M')) then
     begin
       ToggleCase;
+      Result.Research := True;
+    end
+    else if (LCh = Ord('f')) or (LCh = Ord('F')) then
+    begin
+      ToggleUnicodeFold;
       Result.Research := True;
     end;
     Exit;                              { 其余 Alt 组合不落字段（防串键） }

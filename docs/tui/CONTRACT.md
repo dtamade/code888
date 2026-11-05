@@ -4373,3 +4373,42 @@ fail-soft 返回错误 + 空命中；flags 装配；栏文 R/C 标旧态零变�
 allowlist edges=**2975** 全登记；`docs-check`（3524）PASS；
 `check-editor-1m` **12/12**（find 45309/45712µs）；`find.pas` 897 行属纯
 函数层（不在结构门 8 态机单元名单内，合规）。零 core 源码改动。
+
+## 70. T4.1 L4 装配接线（2026-11-06，R930）
+
+**`code888.tui.editor.decor`**：新增 `FindBeginEx(query, flags)` 重载
+（旧 2 参 `FindBegin` 保留、内部委托 `EditorFindFlagsOf` 同口径，10 处既有
+门测零改）；`FindApplySpan` 在 `effRegex`/`effUnicodeFold` 下 **fail-closed
+回退 `FindRefresh`**（与截断/空查询同一臂）——固定 `Length(AQuery)` 窗口在
+变长命中下不成立，绝不交付损坏命中集。负控：去掉该条件 →
+`find decor flags fallback` 腿红（98/1），逐字节还原复绿。
+
+**`code888.tui.session.editor`**：栏真状态源切到 `FBarModel: TFindBarModel`
+（L2 纯层），`FBar*` 旧字段作兼容投影（`SyncBarFields`）。
+`BarKey` 全权委托 `FBarModel.HandleKey`，按 `TFindBarKeyResult` 位执行
+副作用（`UndoRedo`→`FEd.KeyOp`、`WantCopy`→`FCopy`、`CloseBar/Commit/
+ReplaceAll`、`Research`→`ResearchFind`）；`BarText/BarOpen/BarClose/
+BarChanged/BarPasteText/BarCommit/BarReplaceAll` 投影新 flags 与 note；
+`ApplyMouse` 页脚行（`AY = FRect.Y+Height-1`）路由 `FBarModel.HandleMouse`
+（`GetTickCount64` 多击时钟，滚轮/悬停仍归宿主）。
+`ResearchFind` = `EditorFindFlagsOfEx` 装配 + `EditorFindTryCompile`
+预检 → 非法正则 `FEd.FindClose` + 模型 note `'非法正则：...'`（显式空态），
+合法则 `FEd.FindBeginEx(query, flags)`。
+
+**关键裁决修正（性能回归实测驱动）**：R929 的 L3 与 L4 初稿把
+「非 regex 且非显式大小写」**恒启用** `effUnicodeFold`，导致
+`check-editor-1m` 的 1MiB 字面量 `find` 也走 `BuildFoldMap` 全文逐码点折叠，
+**p50 从 45ms 涨到 100ms（2.2×，find 门红：100312>53600）**。这违反 §67
+「字面量快路径保留、1MiB 门零回归」裁决。修正：UnicodeFold 改为**显式开关**
+（`TFindBarModel.fbUnicodeFold` + `Alt+F`，栏文 `F ` 标），默认关 → 默认
+走既有 ASCII 字面量快路径。修正后 `find` **42705/44467µs**（比基线
+43912/45670 略快），12/12 PASS；`type 376/541µs` 不扰。
+
+**验收**：`test_editor` **99/99**（新增 `find bar wired (T4.1)`：真
+`TEditorPageCtl` 栏编辑键/Home+Delete/Ctrl+A 全选替换、Alt+R 正则标、
+非法正则 note 显式态、编辑清 note、Alt+M 大小写标、Alt+F fold 标、历史
+Up 回查、goto 粘贴 8 位帽、页脚鼠标 down/drag/up、关栏清态；
+`find decor flags fallback (T4.1)`：regex/fold 编辑走全量刷新不增量、
+字面量对照仍走增量、非法正则经 FindBeginEx 空命中）。`test-tui` 33 全绿、
+`check-editor-1m` 12/12、`check-core` 186 missing 0、`check-modules`
+edges=2976 全登记、`docs-check`（3526）与静态门全绿。零 core 源码改动。

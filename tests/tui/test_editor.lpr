@@ -3728,6 +3728,10 @@ begin
   CheckTrue(M.ExplicitCase and R.Research, 'alt+m toggles explicit case');
   R := M.HandleKey(KeyCharEvent(Ord('r'), [kmAlt]).Key);
   CheckFalse(M.Regex, 'alt+r toggles regex off');
+  R := M.HandleKey(KeyCharEvent(Ord('f'), [kmAlt]).Key);
+  CheckTrue(M.UnicodeFold and R.Research, 'alt+f toggles unicode fold');
+  R := M.HandleKey(KeyCharEvent(Ord('f'), [kmAlt]).Key);
+  CheckFalse(M.UnicodeFold, 'alt+f toggles fold off');
   CheckTrue(fbWholeWord in M.Flags, 'flags projection');
 
   { ── 历史接线：Enter 入栈 → Up/Down 翻 ── }
@@ -3890,6 +3894,113 @@ begin
   CheckEqual('▸foo  C R 3/3', EditorFindBarText(LS), 'bar case+regex markers');
   LS.WholeWord := True;
   CheckEqual('▸foo  C R W 3/3', EditorFindBarText(LS), 'bar all markers');
+  LS.UnicodeFold := True;
+  CheckEqual('▸foo  F C R W 3/3', EditorFindBarText(LS), 'bar fold marker');
+end;
+
+{ T4.1 L4 — 真装配层：TEditorPageCtl 栏键路委托模型 + flags 投影 +
+  非法正则 fail-soft + 栏文 R/C 标 + 粘贴插光标 + 历史。 }
+procedure TestFindBarWiredT41;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  LFail, LText: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  L: TTuiLayout;
+  LB: TBuffer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  try
+    Ctl.Open('wired.txt', 'alpha'#10'beta'#10'alpha'#10'ALPHA', tfrOk, 25,
+      False, True, '', LFail);
+    { ① 开查找栏 + 编辑键（Left/Right/Home/End/Delete/Ctrl+A 委托 core） }
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.BarKind = ebkFind, 'ctrl+f opens find bar (wired)');
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('l'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('h'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), []).Key, LEffects, LHandled);
+    CheckEqual('▸alpha  1/3', Ctl.BarText, 'literal smart-case 3 hits');
+    { Home + Delete 删首字符 → 'lpha' 无命中 }
+    Ctl.KeyOp(KeyCodeEvent(kcHome, []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcDelete, []).Key, LEffects, LHandled);
+    CheckEqual('lpha', Ctl.Ed.FindQuery, 'find query synced');
+    { 'lpha' 仍是 alpha 的子串（smart-case 小写），3 命中正确 }
+    CheckEqual(Int64(3), Int64(Ctl.Ed.FindHitCount), 'lpha substring hits');
+    CheckEqual('▸lpha  1/3', Ctl.BarText, 'home+delete re-research');
+    { Ctrl+A 全选后打字替换 → 'z' 无命中 }
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('z'), []).Key, LEffects, LHandled);
+    CheckEqual('▸z  0/0', Ctl.BarText, 'ctrl+a select-all then replace');
+
+    { ② Alt+R 正则开关 + 栏文 R 标 }
+    Ctl.KeyOp(KeyCharEvent(Ord('r'), [kmAlt]).Key, LEffects, LHandled);
+    CheckTrue(Pos('R ', Ctl.BarText) > 0, 'alt+r shows regex marker');
+    { 输入正则 'a.*a' → 命中 alpha/beta?/alpha/ALPHA }
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('.'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('*'), []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), []).Key, LEffects, LHandled);
+    LText := Ctl.BarText;
+    CheckTrue(Pos('R ', LText) > 0, 'regex marker persists');
+    CheckTrue(Pos('0/0', LText) = 0, 'regex has hits');
+
+    { ③ 非法正则 fail-soft：'[' 单字符 → note 显式态 + 命中清零 }
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('['), []).Key, LEffects, LHandled);
+    CheckTrue(Pos('非法正则', Ctl.BarText) > 0, 'illegal regex note surfaced');
+
+    { ④ 修回合法正则 → note 自动清 }
+    Ctl.KeyOp(KeyCodeEvent(kcBackspace, []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), []).Key, LEffects, LHandled);
+    CheckTrue(Pos('非法正则', Ctl.BarText) = 0, 'note cleared on edit');
+
+    { ⑤ Alt+M 显式大小写 → C 标 + 命中数变化 }
+    Ctl.KeyOp(KeyCharEvent(Ord('m'), [kmAlt]).Key, LEffects, LHandled);
+    CheckTrue(Pos('C ', Ctl.BarText) > 0, 'alt+m shows case marker');
+
+    { ⑤b Alt+F 显式 UnicodeFold（默认关，保 1MiB 字面量快路径） }
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmAlt]).Key, LEffects, LHandled);
+    CheckTrue(Pos('F ', Ctl.BarText) > 0, 'alt+f shows fold marker');
+
+    { ⑥ 历史：Enter 入栈 → 重开栏 Up 翻 }
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCodeEvent(kcUp, []).Key, LEffects, LHandled);
+    CheckTrue(Pos('▸', Ctl.BarText) = 1, 'history recalled query');
+
+    { ⑦ goto 段粘贴 8 位帽（纯模型收口） }
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    Ctl.KeyOp(KeyCharEvent(Ord('g'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.PasteText('12x34567890');
+    LText := Ctl.BarText;
+    CheckTrue(Pos('▸:', LText) = 1, 'goto bar text');
+    CheckEqual('▸:12345678', LText, 'goto paste digit-filtered + 8-char cap: ' + LText);
+
+    { ⑧ 页脚鼠标路由：Render 设 Rect 后点/拖页脚行 → 模型 HandleMouse }
+    L := Default(TTuiLayout);
+    L.Side := TRect.Make(0, 0, 24, 8);     { 头 1 + 正文 6 + 脚 1 }
+    LB := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 8), TCell(CELL_EMPTY));
+    try
+      Ctl.Render(LB, L);
+      CheckTrue(Ctl.Rect.Width = 24, 'wired rect landed');
+      CheckTrue(Ctl.ApplyMouse(mkDown, mbLeft, 3, 7), 'footer mouse down consumed');
+      CheckTrue(Ctl.ApplyMouse(mkDrag, mbLeft, 6, 7), 'footer mouse drag consumed');
+      CheckTrue(Ctl.ApplyMouse(mkUp, mbLeft, 6, 7), 'footer mouse up consumed');
+    finally
+      LB.Free;
+    end;
+
+    { ⑨ 关栏清态 }
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.BarKind = ebkNone, 'esc closes wired bar');
+  finally
+    Ctl.Free;
+  end;
 end;
 
 { ── E3-T2 匹配器单源（纯函数层）：smart-case / 整词 / 不重叠 / 上限 /
@@ -6570,6 +6681,61 @@ begin
 end;
 
 { ── E6-A 片段纯面：第三来源（表）/同前缀排序/Body+caret/边界 ── }
+{ T4.1 L4 — decor：FindBeginEx flags 投影 + regex/UnicodeFold 下
+  FindApplySpan fail-closed 回退 FindRefresh（固定 |query| 窗口在变长命中下
+  不成立，绝不交付损坏命中集）。用 FindCacheStats 取真实计数证据。 }
+procedure TestFindDecorFlagsT41;
+var
+  LEd: TEditorFile;
+  LF: TEditorFindFlags;
+  LSpan0, LFull0, LSpan1, LFull1: Int64;
+  LTrunc: Boolean;
+begin
+  LEd := TEditorFile.Create;
+  try
+    LEd.Open('decor.txt', 'aaa'#10'bbb'#10'aaa', lgPascal);
+
+    { ① FindBeginEx：regex flags 投影 }
+    LF := [effRegex];
+    CheckEqual(Int64(2), Int64(LEd.FindBeginEx('a+', LF)),
+      'regex find via FindBeginEx');
+    LEd.FindCacheStats(LSpan0, LFull0);
+    { 编辑正文 → FindApplySpan 应回退全量（regex 变长命中） }
+    LEd.Editor.MoveTo(0);
+    LEd.PasteAtCaret('x');
+    LEd.FindCacheStats(LSpan1, LFull1);
+    CheckTrue(LFull1 > LFull0, 'regex edit -> full refresh');
+    CheckEqual(LSpan0, LSpan1, 'regex edit -> no span apply');
+
+    { ② UnicodeFold flags 投影 + 同样回退 }
+    LF := [effUnicodeFold];
+    CheckTrue(LEd.FindBeginEx('AAA', LF) >= 0,
+      'unicode fold find via FindBeginEx');
+    LEd.FindCacheStats(LSpan0, LFull0);
+    LEd.Editor.MoveTo(0);
+    LEd.PasteAtCaret('y');
+    LEd.FindCacheStats(LSpan1, LFull1);
+    CheckTrue(LFull1 > LFull0, 'fold edit -> full refresh');
+    CheckEqual(LSpan0, LSpan1, 'fold edit -> no span apply');
+
+    { ③ 字面量路径仍走增量（对照：不因 T4.1 退化） }
+    CheckEqual(Int64(2), Int64(LEd.FindBegin('aaa', False)),
+      'literal find baseline');
+    LEd.FindCacheStats(LSpan0, LFull0);
+    LEd.Editor.MoveTo(0);
+    LEd.PasteAtCaret('z');
+    LEd.FindCacheStats(LSpan1, LFull1);
+    CheckTrue(LSpan1 > LSpan0, 'literal edit keeps span incremental');
+
+    { ④ 非法正则经 FindBeginEx 不抛、空命中（fail-closed 兜底） }
+    LF := [effRegex];
+    CheckEqual(Int64(0), Int64(LEd.FindBeginEx('[unclosed', LF)),
+      'illegal regex via FindBeginEx -> empty hits');
+  finally
+    LEd.Free;
+  end;
+end;
+
 procedure TestFindSpanIncremental;
 var
   LEd: TEditorFile;
@@ -7277,6 +7443,7 @@ begin
   T.Test('editor completion pure (E5)', @TestEditorCompletionPure);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
+  T.Test('find decor flags fallback (T4.1)', @TestFindDecorFlagsT41);
   T.Test('editor completion page (E5)', @TestEditorPageCompletion);
   T.Test('editor completion long line (T2.7)',
     @TestEditorPageCompletionLongLine);
@@ -7296,6 +7463,7 @@ begin
   T.Test('comment toggle wired (T4.4)', @TestCommentToggleWired);
   T.Test('find bar model pure (T4.1)', @TestFindBarModelPure);
   T.Test('find matcher regex/fold (T4.1)', @TestFindMatcherT41);
+  T.Test('find bar wired (T4.1)', @TestFindBarWiredT41);
 
   if not T.Run then
     Halt(1);

@@ -1656,6 +1656,14 @@ end;
 > fail-soft + 栏文 R/C 标交付；「折叠串→原文字节」偏移映射由负控钉住；
 > 门测 `find matcher regex/fold` 绿（97/97）。L4 接线、L5 探针/门测续推。
 >
+> **L4 落地（2026-11-06，R930）**：`decor.FindBeginEx` + regex/fold
+> 增量 fail-closed 回退；`session.editor` 栏真源切 `TFindBarModel`，
+> `BarKey/BarText/BarOpen/Close/Changed/PasteText/ApplyMouse` 全接线；
+> 非法正则 note 显式态、页脚鼠标路由。**关键裁决修正**：UnicodeFold 由
+> 「默认自动」改为「Alt+F 显式开关」——初稿令 1MiB 字面量 find 退化到
+> 100ms（门红），修正后回到 42.7ms（12/12 PASS）。门测 99/99。
+> L5 探针/1MiB 正则门续推。
+>
 #### T4.1 查找栏完整编辑、正则与预览（4d）
 
 - **问题**：查找栏不能移动光标/Home/End/Delete/Ctrl+A/鼠标；无历史；无正则；无大小写显式开关；无增量预览。

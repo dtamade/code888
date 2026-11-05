@@ -116,6 +116,7 @@ type
     WholeWord: Boolean;
     Regex: Boolean;           { T4.1：正则模式标（栏文显示 `R `） }
     ExplicitCase: Boolean;    { T4.1：显式大小写标（栏文显示 `C `） }
+    UnicodeFold: Boolean;     { T4.1：Unicode fold 标（栏文显示 `F `） }
     Truncated: Boolean;       { 命中集达上限（计数显示 `N+`） }
     Width: Integer;           { 0 = 不裁剪；>0 = 目标显示宽 }
   end;
@@ -881,6 +882,8 @@ begin
       LTail := 'R ' + LTail;
     if S.ExplicitCase then
       LTail := 'C ' + LTail;
+    if S.UnicodeFold then
+      LTail := 'F ' + LTail;
     LTail := '  ' + LTail;
   end;
   Result := LHead + LMid + LTail;
