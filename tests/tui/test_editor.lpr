@@ -3781,6 +3781,117 @@ begin
   CheckEqual('', M.NoteText, 'close clears note');
 end;
 
+{ T4.1 — 匹配器三路径（regex / Unicode fold / 字面量快路径）+ 截断 +
+  非法 fail-soft + 栏文 R/C 标。命中区间恒为原文 UTF-8 字节偏移。 }
+procedure TestFindMatcherT41;
+var
+  LHits: TEditorFindHits;
+  LFlags, LF: TEditorFindFlags;
+  LS: TEditorFindBarState;
+  LTrunc, LOk: Boolean;
+  LErr, LOut: string;
+  LI, LCount: Integer;
+begin
+  { ── ① 字面量快路径零回归（'.' 不当元字符） ── }
+  LF := [];
+  LHits := EditorFindAllEx('a.b aXb a.b', '.', LF, LTrunc);
+  CheckEqual(Int64(2), Int64(System.Length(LHits)), 'literal dot is not regex');
+  CheckFalse(LTrunc, 'literal no truncation');
+  CheckEqual(Int64(1), Int64(LHits[0].Start), 'literal hit offset');
+  CheckEqual(Int64(1), Int64(LHits[0].Len), 'literal hit len');
+
+  { ── ② 正则路径：元字符 / 字符类 / 大小写 / 空匹配过滤 ── }
+  LF := [effRegex];
+  LHits := EditorFindAllEx('a.b aXb a.b', 'a.b', LF, LTrunc);
+  CheckEqual(Int64(3), Int64(System.Length(LHits)), 'regex dot matches any');
+  LHits := EditorFindAllEx('cat dog cow', 'c[ao]t|cow', LF, LTrunc);
+  CheckEqual(Int64(2), Int64(System.Length(LHits)), 'regex alternation');
+  { 大小写：smart-case 无大写 → case-insensitive }
+  LHits := EditorFindAllEx('Apple apple APPLE', 'apple', LF, LTrunc);
+  CheckEqual(Int64(3), Int64(System.Length(LHits)), 'regex case-insensitive by default');
+  { 显式大小写：effCaseSensitive 只命中精确形 }
+  LF := [effRegex, effCaseSensitive];
+  LHits := EditorFindAllEx('Apple apple APPLE', 'apple', LF, LTrunc);
+  CheckEqual(Int64(1), Int64(System.Length(LHits)), 'regex explicit case');
+  CheckEqual(Int64(6), Int64(LHits[0].Start), 'regex explicit case offset');
+  { 空匹配过滤（'x*' 会产生大量 Len=0 匹配）：不进命中集 }
+  LF := [effRegex];
+  LHits := EditorFindAllEx('abc', 'x*', LF, LTrunc);
+  CheckEqual(Int64(0), Int64(System.Length(LHits)), 'regex zero-length matches filtered');
+
+  { ── ③ Unicode full casefold + 「折叠串→原文字节」偏移映射 ── }
+  { 'Straße'：ß(U+00DF,2B) fold → 'ss'(2B)；'STRASSE' 全大写应命中同一词 }
+  LF := [effUnicodeFold];
+  LHits := EditorFindAllEx('Straße STRASSE straße', 'STRASSE', LF, LTrunc);
+  CheckEqual(Int64(3), Int64(System.Length(LHits)), 'unicode fold 3 hits');
+  CheckEqual(Int64(0), Int64(LHits[0].Start), 'fold hit 1 offset');
+  CheckEqual(Int64(7), Int64(LHits[0].Len), 'fold hit 1 len = 7 bytes (Straße, ß=2B)');
+  CheckEqual(Int64(8), Int64(LHits[1].Start), 'fold hit 2 offset (7B + space)');
+  CheckEqual(Int64(7), Int64(LHits[1].Len), 'fold hit 2 len = 7 bytes (STRASSE)');
+  CheckEqual(Int64(16), Int64(LHits[2].Start), 'fold hit 3 offset');
+  CheckEqual(Int64(7), Int64(LHits[2].Len), 'fold hit 3 len = 7 bytes (straße)');
+  { 多字节非 ASCII：'Ä' U+00C4(2B) fold → 'ä' U+00E4(2B)，偏移须按原文 }
+  LHits := EditorFindAllEx('xÄy xäy', 'ä', LF, LTrunc);
+  CheckEqual(Int64(2), Int64(System.Length(LHits)), 'fold multibyte 2 hits');
+  CheckEqual(Int64(1), Int64(LHits[0].Start), 'fold Ä offset 1');
+  CheckEqual(Int64(2), Int64(LHits[0].Len), 'fold Ä len 2 bytes');
+  { fold + 整词：边界在原文上判 }
+  LF := [effUnicodeFold, effWholeWord];
+  LHits := EditorFindAllEx('Straße straßen STRASSE', 'STRASSE', LF, LTrunc);
+  CheckEqual(Int64(2), Int64(System.Length(LHits)), 'fold wholeword excludes suffixed');
+  { fold 显式大小写：退化为逐字节，不折叠 }
+  LF := [effUnicodeFold, effCaseSensitive];
+  LHits := EditorFindAllEx('ä Ä', 'ä', LF, LTrunc);
+  CheckEqual(Int64(1), Int64(System.Length(LHits)), 'fold explicit-case no fold');
+
+  { ── ④ 截断口径：恰好 10000 不截断，10001 截断（regex 路径同样） ── }
+  LOut := '';
+  for LI := 1 to 10000 do
+    LOut := LOut + 'a';
+  LF := [effRegex];
+  LHits := EditorFindAllEx(LOut, 'a', LF, LTrunc);
+  CheckEqual(Int64(10000), Int64(System.Length(LHits)), 'regex exactly 10000 hits');
+  CheckFalse(LTrunc, 'regex 10000 not truncated');
+  LHits := EditorFindAllEx(LOut + 'a', 'a', LF, LTrunc);
+  CheckEqual(Int64(10000), Int64(System.Length(LHits)), 'regex 10001 capped');
+  CheckTrue(LTrunc, 'regex 10001 truncated');
+
+  { ── ⑤ 非法正则 fail-soft（EditorFindTryCompile 单源） ── }
+  LF := [effRegex];
+  LOk := EditorFindTryCompile('[unclosed', LF, LErr);
+  CheckFalse(LOk, 'invalid regex rejected');
+  CheckTrue(LErr <> '', 'invalid regex has error text');
+  CheckTrue(EditorFindTryCompile('valid.*', LF, LErr), 'valid regex ok');
+  CheckTrue(EditorFindTryCompile('', LF, LErr), 'empty query ok (not invalid)');
+  CheckTrue(EditorFindTryCompile('[unclosed', [], LErr), 'non-regex never validated');
+  { 非法模式经 Ex 不抛、返回空命中（fail-closed 兜底） }
+  LHits := EditorFindAllEx('abc', '[unclosed', LF, LTrunc);
+  CheckEqual(Int64(0), Int64(System.Length(LHits)), 'invalid regex -> empty hits');
+
+  { ── ⑥ flags 装配单源 ── }
+  LF := EditorFindFlagsOfEx('foo', False, True, False, False);
+  CheckTrue((effRegex in LF) and (not (effUnicodeFold in LF)), 'flags regex wins over fold');
+  CheckFalse(effCaseSensitive in LF, 'flags smart-case lowercase -> fold');
+  LF := EditorFindFlagsOfEx('Foo', False, False, True, False);
+  CheckTrue((effUnicodeFold in LF) and (effCaseSensitive in LF), 'flags fold + smart-case');
+  LF := EditorFindFlagsOfEx('foo', True, False, False, True);
+  CheckTrue((effCaseSensitive in LF) and (effWholeWord in LF), 'flags explicit case + wholeword');
+
+  { ── ⑦ 栏文 R/C 标（默认 False 时旧 8 态字符串零变） ── }
+  LS := Default(TEditorFindBarState);
+  LS.Query := 'foo';
+  LS.Hits := 3;
+  LS.Cur := 2;
+  LOut := EditorFindBarText(LS);
+  CheckEqual('▸foo  3/3', LOut, 'bar text unchanged with flags off');
+  LS.Regex := True;
+  CheckEqual('▸foo  R 3/3', EditorFindBarText(LS), 'bar regex marker');
+  LS.ExplicitCase := True;
+  CheckEqual('▸foo  C R 3/3', EditorFindBarText(LS), 'bar case+regex markers');
+  LS.WholeWord := True;
+  CheckEqual('▸foo  C R W 3/3', EditorFindBarText(LS), 'bar all markers');
+end;
+
 { ── E3-T2 匹配器单源（纯函数层）：smart-case / 整词 / 不重叠 / 上限 /
   二分相交 / 全部替换（literal，非正则）/ 行号解析 / 栏文格式 ── }
 procedure TestFindMatcher;
@@ -7184,6 +7295,7 @@ begin
   T.Test('comment toggle language matrix (T4.4)', @TestCommentToggleLanguageMatrix);
   T.Test('comment toggle wired (T4.4)', @TestCommentToggleWired);
   T.Test('find bar model pure (T4.1)', @TestFindBarModelPure);
+  T.Test('find matcher regex/fold (T4.1)', @TestFindMatcherT41);
 
   if not T.Run then
     Halt(1);

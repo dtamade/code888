@@ -4342,3 +4342,34 @@ Tab 切段 + Ctrl+Enter/Enter/Esc；Alt+W/R/M 三标志 + Research；Enter 入�
 →Up/Down 翻；goto 数字/字母拒/8 位帽/无历史；粘贴插光标、鼠标拖选、
 错误 note 显式态、Close 清态）。`check-modules` PASS、`check-core` PASS、
 `docs-check` PASS（3523）。零 core 源码改动。
+
+## 69. T4.1 L3 匹配器三路径落地（2026-11-06，R929）
+
+**`code888.tui.editor.find`（匹配器接口不变、内部三路径）**：
+`TEditorFindFlag` append-only 增 `effRegex/effUnicodeFold`（旧集合值零变）；
+`EditorFindAllEx` 顶部分派：regex 优先 → Unicode fold 次之 → 既有 ASCII
+字面量快路径（1MiB 门零回归，`find` p50=45309/p99=45712µs 仍在门内）。
+
+| 面 | 契约 |
+|---|---|
+| `EditorFindFlagsOfEx` | 栏标志 → 匹配器 flags 装配单源（regex 优先不叠 fold；`AExplicitCase` 覆盖 smart-case） |
+| `EditorFindTryCompile` | 非法正则 fail-soft 判据单源：`TRegex.TryCompile` 失败 → `AError` + False；非 regex/空查询恒 True |
+| `FindAllRegex` | `TRegex.FindAll(AText, 10001)` → `TMatch.Start/Len`（**原文 UTF-8 字节偏移**，与 `TEditorFindHit` 同坐标系）→ 过滤 `Len=0` 空匹配、不重叠由 core 保证、10000 帽同口径 |
+| `BuildFoldMap`/`FoldLookup` | 「折叠串字节 → 原文 UTF-8 字节起止」映射：逐码点 `UTF8CaseFold`（ASCII 用本单元 `AsciiLower` 单源），full fold 变长（`ß→ss`、`İ→i̇`）时每个折叠字节都记所属码点整体区间；命中反查原文 `[OrigStart,OrigEnd)`，整词边界在原文上判 |
+| `FindAllUnicodeFold` | 折叠串上字面量匹配（查询同折叠）+ **原文偏移闸 `OStart>=LLastEnd`** 保证不重叠（不能按折叠串查询长跳，变长折叠会越过下一词） |
+| `TEditorFindBarState` | 增 `Regex/ExplicitCase`；`EditorFindBarText` 在 `W ` 前追加 `R `/`C ` 标（默认 False 时旧 8 态字符串逐字零变） |
+
+**正确性证据**：`test_editor` **97/97**（`find matcher regex/fold (T4.1)`：
+字面量 `.` 非元字符；regex 元字符/alternation/大小写/空匹配过滤；
+Unicode fold `Straße/STRASSE/straße` 三命中且 `Len=7`（`ß`=2 字节）、
+`Ä/ä` 2 字节偏移、整词排除派生词、显式大小写退化；
+恰好 10000 不截断 / 10001 截断（regex 路径同帽）；非法 `[unclosed`
+fail-soft 返回错误 + 空命中；flags 装配；栏文 R/C 标旧态零变）。
+**负控**：破坏 `FoldLookup` 偏移映射（`OEnd:=OStart+1`）→ 该腿红
+（96/1），逐字节还原 `RESTORE=IDENTICAL` 复绿，证明映射不是摆设。
+
+**登记**：`core-required-symbols.txt` 增 `nextpas.core.regex.base`（`regex`/
+`casefold`/`utf8` 原已登记），`check-core` **186** capabilities missing 0；
+allowlist edges=**2975** 全登记；`docs-check`（3524）PASS；
+`check-editor-1m` **12/12**（find 45309/45712µs）；`find.pas` 897 行属纯
+函数层（不在结构门 8 态机单元名单内，合规）。零 core 源码改动。

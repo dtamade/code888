@@ -14364,3 +14364,16 @@
 - 验证：`test_editor` **96/96**（新增腿绿）；`make check-core` **185** capabilities（units 103 + symbols 82）missing 0；`make check-modules` enforce PASS（edges=2971 registered=2971）；`make docs-check` PASS（gen-test-count 3523）；`check-editor-structure`/`check-duplication`/`check-codelink-anchors` 沿用全绿（本轮新单元 474 行/record 无类方法，未触结构门上限）。零 core 源码改动。
 - 结论：L2 验收通过，栏状态所有权收敛到纯层；下一步 L3 `editor.find.pas` 正则/Unicode fold/截断/栏文单源 + 门测。
 - 下一步：L3 实现（R929）。
+
+## R929 — T4.1 L3 匹配器三路径（2026-11-06）
+
+- 时间：开始 2026-11-06 07:55；结束 2026-11-06 09:10（CST）。
+- 目标：`editor.find.pas` 增正则/Unicode full casefold/截断/栏文单源，匹配器接口不变、内部双路径；1MiB 字面量门零回归；非法正则 fail-soft。
+- 改动：
+  - `src/code888.tui.editor.find.pas`（897 行，纯函数层不受结构门 8 单元 800 行约束）：`TEditorFindFlag` append-only 增 `effRegex/effUnicodeFold`；`EditorFindAllEx` 顶部分派 regex→fold→既有 ASCII 字面量快路径。新增 `EditorFindFlagsOfEx`（栏标志装配单源）、`EditorFindTryCompile`（`TRegex.TryCompile` fail-soft 判据）、`FindAllRegex`（`FindAll(10001)` + 空匹配过滤 + 10000 帽 + 字节偏移直映）、`BuildFoldMap`/`FoldLookup`（逐码点折叠 + 「折叠串字节→原文字节起止」映射，ASCII 用 `AsciiLower` 单源）、`FindAllUnicodeFold`（原文偏移闸 `OStart>=LLastEnd` 保证变长折叠下不重叠）。`TEditorFindBarState` 增 `Regex/ExplicitCase`；`EditorFindBarText` 追加 `R `/`C ` 标（默认 False 旧 8 态逐字零变）。
+  - **关键调试**（诚实记录）：① helper 初次误插进 interface → 两次重排后回滚 `git checkout` 并用一次性干净脚本重写；② `regex.base` 的 `rfCaseInsensitive` 需显式 uses；③ 首次 fold 只命中 1/3：单字节 ASCII 被跳过折叠（`S` 未→`s`）→ 改用 `AsciiLower`；④ 第二次仍 1/3：不重叠按 `LQLen` 跳在 `ß→ss` 变长下越过下一词 → 改原文偏移闸；⑤ 门测期望把 `Straße` 误算成 6 字节（实为 7，ß=2B）→ 修正期望；⑥ 修完后 3/3 命中、偏移 `[0,7)/[8,7)/[16,7)` 全对。
+  - `tests/tui/test_editor.lpr` 新增 `find matcher regex/fold (T4.1)` 腿（字面量、regex 元字符/alternation/大小写/空匹配过滤、Unicode fold 三命中+多字节偏移+整词+显式大小写、10000/10001 截断、非法 fail-soft、flags 装配、栏文 R/C 标）。
+  - `scripts/core-required-symbols.txt` 登记 `nextpas.core.regex.base`；`scripts/module-allowlist.txt` regen（edges=2975）；`docs/testing.md` 计数 3524；`docs/tui/CONTRACT.md` §69；`docs/tui/remediation.md` T4.1 L3 落地注；本轮 progress。
+- 验证：`test_editor` **97/97**；**负控**：破坏 `FoldLookup` 偏移映射（`OEnd:=OStart+1`）→ 新腿红（96/1），逐字节还原 `RESTORE=IDENTICAL` 复绿；`make check-editor-1m` **12/12 PASS**（find p50=45309/p99=45712µs，字面量门零回归）；`check-core` **186** capabilities（units 104 + symbols 82）missing 0；`check-modules` enforce PASS（edges=2975）；`check-duplication`/`check-codelink-anchors`/`docs-check`(3524) PASS。零 core 源码改动。
+- 结论：L3 验收通过，正则/Unicode fold/截断/fail-soft/栏文单源闭环；下一步 L4 `decor` flags 与 `session.editor` 接线（不同文件可并行），L5 探针/1MiB 正则门。
+- 下一步：L4 实现（R930）。

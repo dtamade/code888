@@ -25,11 +25,18 @@ interface
 uses
   nextpas.core.text.width,
   nextpas.core.text.conv,
+  nextpas.core.text.utf8,
+  nextpas.core.text.unicode.casefold,
+  nextpas.core.regex,
+  nextpas.core.regex.base,
   code888.tui.editor.doc,
   code888.tui.lex;
 
 type
-  TEditorFindFlag = (effCaseSensitive, effWholeWord);
+  { T4.1：append-only 扩展（旧集合值零变）。effRegex = 正则（core TRegex）；
+    effUnicodeFold = Unicode full casefold（带折叠串→原文字节偏移映射）。
+    regex 优先于 fold，二者不叠。 }
+  TEditorFindFlag = (effCaseSensitive, effWholeWord, effRegex, effUnicodeFold);
   TEditorFindFlags = set of TEditorFindFlag;
 
   { 命中区间：UTF-8 字节偏移（0-based 半开 [Start, Start+Len)）。 }
@@ -45,6 +52,17 @@ const
 
 { smart-case 口径：查询含 ASCII 大写 → effCaseSensitive；AWholeWord → 整词。 }
 function EditorFindFlagsOf(const AQuery: string; AWholeWord: Boolean): TEditorFindFlags;
+
+{ T4.1：栏标志 → 匹配器 flags 装配单源（regex 优先，不叠 fold）。
+  AExplicitCase=True 覆盖 smart-case 恒区分大小写。 }
+function EditorFindFlagsOfEx(const AQuery: string; AWholeWord, ARegex,
+  AUnicodeFold, AExplicitCase: Boolean): TEditorFindFlags;
+
+{ T4.1：正则编译预检（fail-soft 判据单源）。非 regex 模式/空查询恒 True；
+  core TRegex.TryCompile 失败 → AError 编译错误、Result=False，调用方清空
+  命中集并显示 note（不抛、不静默、不写 buffer）。 }
+function EditorFindTryCompile(const AQuery: string; AFlags: TEditorFindFlags;
+  out AError: string): Boolean;
 
 { 全量匹配（单源）。空查询 → 空命中集。 }
 function EditorFindAll(const AText, AQuery: string;
@@ -96,6 +114,8 @@ type
     Field: Integer;
     ReplaceMode: Boolean;
     WholeWord: Boolean;
+    Regex: Boolean;           { T4.1：正则模式标（栏文显示 `R `） }
+    ExplicitCase: Boolean;    { T4.1：显式大小写标（栏文显示 `C `） }
     Truncated: Boolean;       { 命中集达上限（计数显示 `N+`） }
     Width: Integer;           { 0 = 不裁剪；>0 = 目标显示宽 }
   end;
@@ -218,6 +238,235 @@ begin
   System.SetLength(Result, LN);
 end;
 
+
+{ ── T4.1 正则 / Unicode fold 匹配（单源：命中扫描仍只在本单元） ── }
+
+type
+  TFoldMapEntry = record
+    OrigStart, OrigEnd: Integer;
+  end;
+  TFoldMap = array of TFoldMapEntry;
+
+{ 逐码点折叠 AText → AFoldText 并建「折叠串字节 → 原文 UTF-8 字节起止」映射。
+  full casefold 会改变字节长度（'ß' U+00DF → 'ss'、'İ' → 'i̇'），故折叠串
+  每个字节都要记录其所属原文码点的整体区间；命中 [FStart,FStart+FLen) 经
+  FoldLookup 反查原文 [OrigStart,OrigEnd)。ASCII/单字节折叠恒等，跳过 core。 }
+procedure BuildFoldMap(const AText: string; out AFoldText: string;
+  out AMap: TFoldMap);
+var
+  LI, LN, LFoldLen, LByteLen, LJ: Integer;
+  LDec: TUTF8DecodeResult;
+  LRawCp, LFold, LOut: string;
+begin
+  AFoldText := '';
+  AMap := nil;
+  LN := System.Length(AText);
+  if LN = 0 then
+    Exit;
+  System.SetLength(LOut, LN + LN div 2 + 8);
+  System.SetLength(AMap, System.Length(LOut));
+  LFoldLen := 0;
+  LI := 0;
+  while LI < LN do
+  begin
+    LDec := UTF8Decode(PByte(@AText[LI + 1]), SizeUInt(LN - LI));
+    if LDec.ByteLen <= 0 then
+      LByteLen := 1
+    else
+      LByteLen := LDec.ByteLen;
+    LRawCp := System.Copy(AText, LI + 1, LByteLen);
+    if LByteLen = 1 then
+    begin
+      { ASCII/单字节：也要折叠大小写（S→s），不能原样保留；用本单元
+        AsciiLower 单源，避免对每个 ASCII 字节走 core 全表 }
+      System.SetLength(LFold, 1);
+      LFold[1] := AnsiChar(AsciiLower(Byte(LRawCp[1])));
+    end
+    else
+      LFold := UTF8CaseFold(LRawCp);
+    if LFold = '' then
+      LFold := LRawCp;
+    while LFoldLen + System.Length(LFold) > System.Length(LOut) do
+    begin
+      System.SetLength(LOut, System.Length(LOut) * 2);
+      System.SetLength(AMap, System.Length(LOut));
+    end;
+    for LJ := 1 to System.Length(LFold) do
+    begin
+      LOut[LFoldLen + LJ] := LFold[LJ];
+      AMap[LFoldLen + LJ - 1].OrigStart := LI;
+      AMap[LFoldLen + LJ - 1].OrigEnd := LI + LByteLen;
+    end;
+    Inc(LFoldLen, System.Length(LFold));
+    Inc(LI, LByteLen);
+  end;
+  System.SetLength(LOut, LFoldLen);
+  System.SetLength(AMap, LFoldLen);
+  AFoldText := LOut;
+end;
+
+function FoldLookup(const AMap: TFoldMap; AStart, ALen: Integer;
+  out OStart, OEnd: Integer): Boolean;
+begin
+  OStart := 0;
+  OEnd := 0;
+  Result := False;
+  if (ALen <= 0) or (AStart < 0) or (AStart >= System.Length(AMap)) or
+     (AStart + ALen - 1 >= System.Length(AMap)) then
+    Exit;
+  OStart := AMap[AStart].OrigStart;
+  OEnd := AMap[AStart + ALen - 1].OrigEnd;
+  Result := OEnd > OStart;
+end;
+
+{ 折叠串上跑字面量匹配（查询同折叠），命中反查原文偏移。与
+  EditorFindAllEx 字面量快路径同口径：不重叠、整词、10000 帽。
+  ACaseSensitive=True 时正文不折叠，退化为通用逐字节（ByteEq 同口径）。 }
+function FindAllUnicodeFold(const AText, AQuery: string; AWholeWord,
+  ACaseSensitive: Boolean; out ATruncated: Boolean): TEditorFindHits;
+var
+  LFoldText, LQ: string;
+  LMap: TFoldMap;
+  LFLen, LQLen, LPos, LLimit, LN, LLastEnd: Integer;
+  OStart, OEnd: Integer;
+  LP: PAnsiChar;
+begin
+  ATruncated := False;
+  Result := nil;
+  if (AQuery = '') or (AText = '') then
+    Exit;
+  if ACaseSensitive then
+    Exit(FindAllGeneric(AText, AQuery, False, AWholeWord, ATruncated));
+  BuildFoldMap(AText, LFoldText, LMap);
+  LQ := UTF8CaseFold(AQuery);
+  LFLen := System.Length(LFoldText);
+  LQLen := System.Length(LQ);
+  if (LQLen = 0) or (LFLen < LQLen) then
+    Exit;
+  LP := PAnsiChar(LFoldText);
+  LLimit := LFLen - LQLen;
+  LN := 0;
+  LPos := 0;
+  LLastEnd := 0;                     { 已收命中集的原文结束偏移（不重叠闸） }
+  while LPos <= LLimit do
+  begin
+    if (LP[LPos] = LQ[1]) and
+       (System.CompareByte(LP[LPos], PAnsiChar(LQ)^, SizeUInt(LQLen)) = 0) then
+    begin
+      if FoldLookup(LMap, LPos, LQLen, OStart, OEnd) and
+        (OStart >= LLastEnd) and     { full fold 变长：不能按折叠串查询长跳，
+                                       改用原文偏移闸保证不重叠 }
+        ((not AWholeWord) or WordBounded(PAnsiChar(AText),
+          System.Length(AText), OStart, OEnd - OStart)) then
+      begin
+        if LN >= CODE888_TUI_FIND_MAX_HITS then
+        begin
+          ATruncated := True;
+          Break;
+        end;
+        if LN >= System.Length(Result) then
+        begin
+          if System.Length(Result) = 0 then
+            System.SetLength(Result, 64)
+          else
+            System.SetLength(Result, System.Length(Result) * 2);
+        end;
+        Result[LN].Start := OStart;
+        Result[LN].Len := OEnd - OStart;
+        Inc(LN);
+        LLastEnd := OEnd;
+        { 逐折叠字节推进（不按 LQLen 跳）；同原文码点的多折叠字节会再命中，
+          但 OStart>=LLastEnd 闸把它们挡下 }
+        Inc(LPos);
+        Continue;
+      end;
+    end;
+    Inc(LPos);
+  end;
+  System.SetLength(Result, LN);
+end;
+
+{ 正则路径：core TRegex.FindAll 的 TMatch.Start/Len 是**原文 UTF-8 字节偏移**
+  （PAnsiChar(AInput)+Length(AInput) 字节扫描），与 TEditorFindHit 同坐标系。
+  必须传 CODE888_TUI_FIND_MAX_HITS+1 区分「恰好 10000」与「>10000」；
+  过滤空匹配（Len=0）避免装饰/替换错位；不重叠由 core FindAll 自身保证。 }
+function FindAllRegex(const AText, AQuery: string; AFlags: TEditorFindFlags;
+  out ATruncated: Boolean): TEditorFindHits;
+var
+  LRegex: TRegex;
+  LErr: string;
+  LMatches: TMatchArray;
+  LI, LN, LStart, LLen: Integer;
+  LRFlags: TRegexFlags;
+begin
+  ATruncated := False;
+  Result := nil;
+  if (AQuery = '') or (AText = '') then
+    Exit;
+  if not TRegex.TryCompile(AQuery, LRegex, LErr) then
+    Exit;                             { fail-soft：调用方预检，此处再守一次 }
+  LRFlags := [];
+  if not (effCaseSensitive in AFlags) then
+    Include(LRFlags, rfCaseInsensitive);
+  if LRFlags <> [] then
+    LRegex := TRegex.Compile(AQuery, LRFlags)
+  else
+    LRegex := TRegex.Compile(AQuery);
+  LMatches := LRegex.FindAll(AText, CODE888_TUI_FIND_MAX_HITS + 1);
+  LRegex.Free;
+  LN := 0;
+  System.SetLength(Result, 0);
+  for LI := 0 to System.Length(LMatches) - 1 do
+  begin
+    if LN >= CODE888_TUI_FIND_MAX_HITS then
+    begin
+      ATruncated := True;
+      Break;
+    end;
+    LStart := Integer(LMatches[LI].Start);
+    LLen := Integer(LMatches[LI].Len);
+    if LLen <= 0 then
+      Continue;                       { 空匹配跳过 }
+    if LN >= System.Length(Result) then
+    begin
+      if System.Length(Result) = 0 then
+        System.SetLength(Result, 64)
+      else
+        System.SetLength(Result, System.Length(Result) * 2);
+    end;
+    Result[LN].Start := LStart;
+    Result[LN].Len := LLen;
+    Inc(LN);
+  end;
+  System.SetLength(Result, LN);
+end;
+
+function EditorFindFlagsOfEx(const AQuery: string; AWholeWord, ARegex,
+  AUnicodeFold, AExplicitCase: Boolean): TEditorFindFlags;
+begin
+  Result := [];
+  if ARegex then
+    Include(Result, effRegex)
+  else if AUnicodeFold then
+    Include(Result, effUnicodeFold);
+  if AExplicitCase or HasAsciiUpper(AQuery) then
+    Include(Result, effCaseSensitive);
+  if AWholeWord then
+    Include(Result, effWholeWord);
+end;
+
+function EditorFindTryCompile(const AQuery: string; AFlags: TEditorFindFlags;
+  out AError: string): Boolean;
+var
+  LRegex: TRegex;
+begin
+  AError := '';
+  if (not (effRegex in AFlags)) or (AQuery = '') then
+    Exit(True);
+  Result := TRegex.TryCompile(AQuery, LRegex, AError);
+  if Result then
+    LRegex.Free;
+end;
 
 function EditorFindApplySpan(const AOldHits: TEditorFindHits;
   const AWindowText, AQuery: string; AFlags: TEditorFindFlags;
@@ -363,7 +612,16 @@ begin
   System.SetLength(Result, 0);
   LQueryLen := System.Length(AQuery);
   LTextLen := System.Length(AText);
-  if (LQueryLen = 0) or (LTextLen < LQueryLen) then
+  if (LQueryLen = 0) or (LTextLen = 0) then
+    Exit;
+  { T4.1 三路径分派（匹配器接口不变）：regex 优先；Unicode fold 次之；
+    其余保留既有 ASCII 字面量快路径（1MiB 门零回归）。 }
+  if effRegex in AFlags then
+    Exit(FindAllRegex(AText, AQuery, AFlags, ATruncated));
+  if effUnicodeFold in AFlags then
+    Exit(FindAllUnicodeFold(AText, AQuery, effWholeWord in AFlags,
+      effCaseSensitive in AFlags, ATruncated));
+  if LTextLen < LQueryLen then
     Exit;
   LCaseFold := not (effCaseSensitive in AFlags);
   LWholeWord := effWholeWord in AFlags;
@@ -619,6 +877,10 @@ begin
       LTail := '0/' + LTail;
     if S.WholeWord then
       LTail := 'W ' + LTail;
+    if S.Regex then
+      LTail := 'R ' + LTail;
+    if S.ExplicitCase then
+      LTail := 'C ' + LTail;
     LTail := '  ' + LTail;
   end;
   Result := LHead + LMid + LTail;

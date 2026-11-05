@@ -95,6 +95,7 @@ TryUtf8ToGbk	-	T4.7 保存 GBK 回写（不可映射 fail-soft）
 GbkBytesToUtf8Bytes	-	T4.7 GBK 检测（合法 GBK 序列）
 unit nextpas.core.encoding.url;	-	URL 编解码
 unit nextpas.core.regex;	-	正则
+unit nextpas.core.regex.base;	-	T4.1 正则 flags/匹配类型（rfCaseInsensitive / TMatch / TRegexFlags）
 unit nextpas.core.tui.widget.lineedit;	-	T4.1 单行输入编辑内核（查找栏复用 TLineEdit.HandleKey/HandleMouse/ApplyPaste）
 unit nextpas.core.vfs;	-	虚拟文件系统
 unit nextpas.core.bytes.ops;	-	字节工具

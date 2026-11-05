@@ -1776,7 +1776,11 @@ code888.tui.editor.encoding	nextpas.core.text.utf16	baseline	-
 code888.tui.editor.encoding	nextpas.core.text.utf8	baseline	-
 code888.tui.editor.find	code888.tui.editor.doc	baseline	-
 code888.tui.editor.find	code888.tui.lex	baseline	-
+code888.tui.editor.find	nextpas.core.regex	baseline	-
+code888.tui.editor.find	nextpas.core.regex.base	baseline	-
 code888.tui.editor.find	nextpas.core.text.conv	baseline	-
+code888.tui.editor.find	nextpas.core.text.unicode.casefold	baseline	-
+code888.tui.editor.find	nextpas.core.text.utf8	baseline	-
 code888.tui.editor.find	nextpas.core.text.width	baseline	-
 code888.tui.editor.findbar	nextpas.core.tui.event	baseline	-
 code888.tui.editor.findbar	nextpas.core.tui.widget.lineedit	baseline	-
