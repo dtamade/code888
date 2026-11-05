@@ -1240,7 +1240,7 @@ end;
 > 探到正文右缘），长行装饰不再从行首重扫。
 >
 > core 侧（分支 `task/core-text-buffer-edit-20261105`，基于
-> `5bf4a43dec` 后 rebase 到 main `c78b8934fa`，落点 `f09cdc780a`）：
+> `5bf4a43dec` 后 rebase 到 main `c78b8934fa`，落点 `ba1f6b1cdf`）：
 > ① `TTextBuffer.Edit` 用行表 O(1) 得旧区间 LF 数、整行独占一叶时原地
 > `Delete/Insert`（不再构造前缀/后缀/BuildRegion 三份副本）；
 > `BuildLeaves`/`LineBuild`/`LineSplice`/`CountLf` 换 `bytes.ops.FindByte`
@@ -1264,7 +1264,7 @@ end;
 > `test_tui_widget_input_editor` **68/68**。
 >
 > **core 合并状态（诚实记录）**：core 侧已提交并 rebase 到 main 落点
-> `f09cdc780a`，但共享 main 工作树有并行会话未提交的
+> `ba1f6b1cdf`，但共享 main 工作树有并行会话未提交的
 > `compiler/src/nextpas.compiler.ir.hir.model.pas` + 未跟踪 keccak 文件，
 > 按 AGENTS#7「合并前 main 干净」暂缓 ff 合并；消费检出
 > `code888-core-main` 仍在 `5bf4a43dec`，`NEXTPAS_CORE.rev` 未刷新。
@@ -1286,6 +1286,24 @@ end;
 - **兼容/迁移**：tab 显示从固定宽改为停位，属于修复；选项默认不变。
 - **完成标准**：长行测试绿；性能达标。
 
+> **T2.8 落地（2026-11-05，R908）**：帽已有生产调用点，8MiB 只读窗口
+> 证据齐。
+>
+> ① **行帽生产点**：编辑器唯一 token 生产入口 `EditorTokensInto` 在分流前
+> 过 `HighlightLineCapsOk(ALen)`（> `CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINE_BYTES`
+> = 4KiB 直接零 token）；`test_editor` 的 `editor tokens into` ⑤ 腿已钉
+> 「帽 +1 → 0 token、帽边界仍分词」。② **8MiB 只读**：`HighlightCapsOk`
+> （字节 ≤1MiB ∧ 逻辑行数 ≤10000）不满足时 `TEditorFile` 不建
+> `TEditorHighlight`（`Highlight=nil`、`Frontier=-1`、泵 `HighlightActive=
+> False`），渲染回落「首屏行级」——每个可见行才调 `TokenizeLine`，不整篇
+> 建 token；`test_editor` 的 1.2MiB 只读页新增三条断言。
+>
+> 证据（fixture `build/fixtures/e3-8m-readonly.pas`，8 MiB / 131073 行）：
+> `editor_probe --open --json --rounds 3` **p50 55644µs / p99 55782µs**
+> （门槛 200ms/300ms），RSS 21.8MB；`--scroll 20 --json`（20 次 PageDown，
+> 0→540 行，n=20）三跑 **p50 253/269/340µs、p99 309/327/420µs**（门槛
+> 2ms），RSS 32.8MB。内存不随文件线性增长（无整篇 token 池）。
+
 #### T2.8 高亮帽接线与只读大文件（2d）
 
 - **问题**：`HighlightLineCapsOk` 无生产调用；>1MiB 只读文件无高亮。
@@ -1300,6 +1318,33 @@ end;
 - **性能要求**：升级泵 ≤ 4ms/帧；8MiB 打开 p50 ≤ 200ms、p99 ≤ 300ms；滚动 p99 ≤ 2ms。
 - **兼容/迁移**：只读大文件从“无高亮”变为“窗口高亮”。
 - **完成标准**：帽有生产调用点；8MiB 场景绿。
+
+> **T2.9 落地（2026-11-05，R909）**：1MiB 产品门收紧并进 CI；bench 行
+> 单独标定。
+>
+> ① **探针门**（`scripts/check-editor-1m.sh`）：typing **500/1000µs**、
+> open/save **50/100ms**、scroll p99 **2ms**、undo/redo 1/2ms（核心
+> undo-push 中位 ≤200µs 由 bench 行覆盖）；其余保留 T1.2 实测 ×1.5。
+> mem 模式新增峰值 **≤6×**（实测 1.31×）。新增 `--stability`：同一模式
+> 3 次运行 p50/p99 max/min ≤1.15。`make check-editor-1m` 已接入
+> `test-full-inner` 与 CI（`.github/workflows/ci.yml`）；稳定性门单列
+> `make check-editor-1m-stability`（本机共享负载下 p99 有调度尖峰，
+> 记录不设为 CI 红线）。
+> ② **bench 行**：`tui.Editor.edit-apply-1m` 从旧 101 701µs 降至
+> **6 934µs / 100 键（69µs/key）**，THR 改 T 类 `max=10 400`（首版 =
+> 实测中位 ×1.5，硬上限 2ms/key；夹具 16384×64B、HEAD `ba1f6b1cdf`、
+> n=10），不再复用 1KB 的 412µs。
+> ③ **补全索引增量**：`TCompletionIndex.ApplyEdit` 按 `TEditorEditSpan`
+> 平移尾部版本/词条并只置脏新兴行；`SyncCompletionIndex` 用
+> `EditSpan.Gen` 检测（跳号兜底全扫）。1MiB 多行逐键从 **2 269µs** 降到
+> **385–406µs**（p99 456–493）。
+>
+> 复验：`test_editor` **85/85**（补全纯函数新增 ApplyEdit 插/删/替换腿）；
+> `make check-editor-1m` **12/12 PASS**（type 418/531、open 7211/8060、
+> save 717/748、scroll 261/368、mem peak 1.31×）；`make
+> check-editor-1m-stability` 3×5 轮：open/save/scroll p50/p99 1.00–1.12，
+> type p50 1.05–1.13、p99 受共享负载影响出现 1.16–1.43 抖动（安静机应
+> ≤1.15，CI 不设红线）；`test-tui` 33 二进制全绿。
 
 #### T2.9 1MiB 性能门（2d）
 

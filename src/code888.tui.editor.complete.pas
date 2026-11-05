@@ -81,6 +81,10 @@ type
     function NeedsLine(ARow: Integer; AVersion: Int64): Boolean;
     procedure UpdateLine(ARow: Integer; AVersion: Int64;
       const AText: string);
+    { T2.9 编辑跨度增量：按 `TEditorEditSpan` 的 (Row, RemovedLines,
+      InsertedLines) 平移尾部条目并把新兴行区间置为待扫（版本 -1）。
+      只 O(尾部行数) 搬指针，不再每键对全文件逐行取 LineVersion。 }
+    procedure ApplyEdit(ARow, ARemovedLines, ARInsertedLines: Integer);
     procedure Collect(const APrefix: string; AMax: Integer;
       AFromRow, AToRow, ASkipRow, ASkipStart, ASkipLen: Integer;
       out AEntries: TEditorCompletionEntryArray);
@@ -675,6 +679,79 @@ begin
   FLines[ARow] := LWords;
   FVersions[ARow] := AVersion;
   Inc(FWordTotal, System.Length(LWords));
+end;
+
+procedure TCompletionIndex.ApplyEdit(ARow, ARemovedLines,
+  ARInsertedLines: Integer);
+var
+  LOldLen, LNewLen, LKeep, LI: Integer;
+begin
+  LOldLen := System.Length(FVersions);
+  if ARow < 0 then
+    ARow := 0
+  else if ARow > LOldLen then
+    ARow := LOldLen;
+  if ARemovedLines < 0 then
+    ARemovedLines := 0;
+  if ARInsertedLines < 0 then
+    ARInsertedLines := 0;
+  if ARow + ARemovedLines + 1 > LOldLen then
+    ARemovedLines := LOldLen - ARow - 1;
+  if ARemovedLines < 0 then
+    ARemovedLines := 0;
+  { 被替换旧行 = [ARow, ARow+RemovedLines]（含端点，共 RemovedLines+1 行）
+    的词数先扣掉；新兴行由后续 UpdateLine 再计。 }
+  for LI := ARow to ARow + ARemovedLines do
+    Dec(FWordTotal, System.Length(FLines[LI]));
+  LNewLen := LOldLen - ARemovedLines + ARInsertedLines;
+  { 尾部：旧 [ARow+RemovedLines+1, LOldLen) → 新 [ARow+InsertedLines+1,
+    LNewLen)。托管数组只能逐项引用赋值；增长先扩容、收缩后截断，
+    避免先释放尾部再读源下标。 }
+  LKeep := LOldLen - (ARow + ARemovedLines + 1);
+  if (LKeep > 0) and (ARemovedLines <> ARInsertedLines) then
+  begin
+    if LNewLen > LOldLen then
+    begin
+      System.SetLength(FVersions, LNewLen);
+      System.SetLength(FLines, LNewLen);
+      for LI := LKeep - 1 downto 0 do
+      begin
+        FLines[ARow + ARInsertedLines + 1 + LI] :=
+          FLines[ARow + ARemovedLines + 1 + LI];
+        FVersions[ARow + ARInsertedLines + 1 + LI] :=
+          FVersions[ARow + ARemovedLines + 1 + LI];
+      end;
+    end
+    else
+    begin
+      for LI := 0 to LKeep - 1 do
+      begin
+        FLines[ARow + ARInsertedLines + 1 + LI] :=
+          FLines[ARow + ARemovedLines + 1 + LI];
+        FVersions[ARow + ARInsertedLines + 1 + LI] :=
+          FVersions[ARow + ARemovedLines + 1 + LI];
+      end;
+      if LNewLen <> LOldLen then
+      begin
+        System.SetLength(FVersions, LNewLen);
+        System.SetLength(FLines, LNewLen);
+      end;
+    end;
+  end
+  else if LNewLen <> LOldLen then
+  begin
+    System.SetLength(FVersions, LNewLen);
+    System.SetLength(FLines, LNewLen);
+  end;
+  { 新兴行区间置脏：版本 -1、词条 nil；FWordTotal 已扣旧行。 }
+  for LI := ARow to ARow + ARInsertedLines do
+  begin
+    if (LI >= 0) and (LI < LNewLen) then
+    begin
+      FLines[LI] := nil;
+      FVersions[LI] := -1;
+    end;
+  end;
 end;
 
 procedure TCompletionIndex.Collect(const APrefix: string; AMax: Integer;

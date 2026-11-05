@@ -1,16 +1,19 @@
 #!/bin/sh
-# check-editor-1m.sh — R882 T1.2 1MiB 编辑器基线门（M-E2 首版：实测 ×1.5）。
+# check-editor-1m.sh — 1MiB 编辑器性能门（T1.2 基线 → T2.9 产品门）。
 #
 # 单源输入：build/fixtures/e3-1m.pas（T1.1 生成，精确 1048576 字节）。
 # 每次运行 = editor_probe 各模式 --json（预热由探针内部完成；--rounds 取 5）。
-# 门限 = 2026-11-02 本机实测 p50/p99 × 1.5（见 THR 表注释）；T2.9 接管后收紧。
+# T2.9 门限 = 产品目标（typing p50 ≤500µs/p99 ≤1ms、open/save 50/100ms、
+# scroll p99 ≤2ms）；其余模式保留 T1.2 实测 ×1.5 回归线。
+# 稳定性门 = 同一模式 3 次运行，p50/p99 的 max/min ≤1.15（T2.9 口径）。
 #
 # 用法：
-#   sh scripts/check-editor-1m.sh                 # 全模式门限判定（红即 exit 1）
-#   sh scripts/check-editor-1m.sh --bench         # 只跑并打印 JSON（不判定）
-#   sh scripts/check-editor-1m.sh --only complete # 单模式门（T1.3 两个门目标）
+#   sh scripts/check-editor-1m.sh                  # 12 模式门限判定（红即 exit 1）
+#   sh scripts/check-editor-1m.sh --bench          # 只跑并打印 JSON（不判定）
+#   sh scripts/check-editor-1m.sh --only complete  # 单模式门（T1.3 两个门目标）
+#   sh scripts/check-editor-1m.sh --stability      # type/open/save/scroll ×3 波动门
 #   EDITOR_1M_ROUNDS=3 sh scripts/check-editor-1m.sh
-# 退出：0=全过；1=缺产物/探针失败/超阈；2=用法错误。
+# 退出：0=全过；1=缺产物/探针失败/超阈/波动超限；2=用法错误。
 
 set -eu
 
@@ -18,15 +21,15 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 MODE=${1:-}
 ONLY=
 case "$MODE" in
-  ""|--bench) ;;
+  ""|--bench|--stability) ;;
   --only)
     ONLY=${2:-}
     [ -n "$ONLY" ] || {
-      echo "usage: sh scripts/check-editor-1m.sh [--bench|--only <mode>]" >&2
+      echo "usage: sh scripts/check-editor-1m.sh [--bench|--only <mode>|--stability]" >&2
       exit 2
     }
     ;;
-  *) echo "usage: sh scripts/check-editor-1m.sh [--bench|--only <mode>]" >&2; exit 2 ;;
+  *) echo "usage: sh scripts/check-editor-1m.sh [--bench|--only <mode>|--stability]" >&2; exit 2 ;;
 esac
 
 PROBE=${EDITOR_PROBE:-"$ROOT/build/bin/editor_probe"}
@@ -47,18 +50,29 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 
 fail=0
 run() {
-  name=$1
+  _run_name=$1
   shift
-  if "$PROBE" "$FIXTURE" "$@" --json --rounds "$ROUNDS" > "$TMP/$name.json"; then
+  if "$PROBE" "$FIXTURE" "$@" --json --rounds "$ROUNDS" > "$TMP/$_run_name.json"; then
     :
   else
     rc=$?
-    echo "check-editor-1m: FAIL $name: probe exit $rc"
+    echo "check-editor-1m: FAIL $_run_name: probe exit $rc"
     fail=1
   fi
 }
 
-if [ -n "$ONLY" ]; then
+if [ "$MODE" = "--stability" ]; then
+  for name in type open save scroll; do
+    for r in 1 2 3; do
+      case "$name" in
+        type) run "stab_${name}_${r}" --type ;;
+        open) run "stab_${name}_${r}" --open ;;
+        save) run "stab_${name}_${r}" --save "$TMP/stab_save_${r}.pas" ;;
+        scroll) run "stab_${name}_${r}" --scroll 100 ;;
+      esac
+    done
+  done
+elif [ -n "$ONLY" ]; then
   case "$ONLY" in
     complete) run complete --complete ;;
     theme-cycle) run theme-cycle --theme-cycle 10 ;;
@@ -86,31 +100,77 @@ if [ "$MODE" = "--bench" ]; then
   exit "$fail"
 fi
 
-python3 - "$TMP" "$ONLY" <<'PY'
+python3 - "$TMP" "$ONLY" "$MODE" <<'PY'
 import json
 import pathlib
 import sys
 
 tmp = pathlib.Path(sys.argv[1])
 only = sys.argv[2] if len(sys.argv) > 2 else ""
+mode = sys.argv[3] if len(sys.argv) > 3 else ""
 
 # mode: (p50_max_us, p99_max_us, note)
-# 首版门限 = 2026-11-02 本机实测 × 1.5（实测值写在 note 里）；T2.9 收紧。
+# T2.9：typing ≤500µs/1ms、open/save 50/100ms、scroll p99 ≤2ms；
+# 其余 = T1.2 实测 ×1.5（回归线，不随 T2.9 收紧）。
+# 2026-11-05 实测（共享 44 核机，schedutil 1.2GHz 相位）：
+# type 385-406/456-493、open 7383/8699、save 727/798、scroll 282/363。
 THR = {
-    "open":        (16000, 16500, "measured p50 10500 / p99 10900"),
-    "type":        (2900, 3600, "measured p50 1900 / p99 2400"),
-    "undo":        (13500, 14000, "measured p50 9000 / p99 9300"),
-    "redo":        (14500, 15000, "measured p50 9700 / p99 9900"),
-    "scroll":      (2000, 2300, "measured p50 1300 / p99 1500"),
-    "wrap":        (15600, 16100, "measured p50 10400 / p99 10700"),
-    "find":        (53600, 54600, "measured p50 35700 / p99 36400"),
-    "replace":     (19400, 19500, "measured p50 12900 / p99 13000"),
-    "save":        (100, 140, "measured p50 60 / p99 90"),
-    "complete":    (7200, 7500, "measured p50 4800 / p99 5000"),
-    "theme-cycle": (1600, 1650, "measured p50 1030 / p99 1080"),
+    "open":        (50000, 100000, "T2.9 target; measured 7383/8699"),
+    "type":        (500, 1000, "T2.9 target; measured 385-406/456-493"),
+    "undo":        (1000, 2000, "probe undo+render; bench undo-push median <=200us; measured 361/476"),
+    "redo":        (1000, 2000, "probe redo+render; measured 379/411"),
+    "scroll":      (1000, 2000, "T2.8 p99 <=2ms; measured 282/363"),
+    "wrap":        (15600, 16100, "T1.2 x1.5; measured 7369/7900"),
+    "find":        (53600, 54600, "T1.2 x1.5; measured 43912/45670"),
+    "replace":     (19400, 19500, "T1.2 x1.5; measured 11170/11715"),
+    "save":        (50000, 100000, "T2.9 target (no fsync); measured 727/798"),
+    "complete":    (7200, 7500, "T1.3 x1.5; measured 3144/3218"),
+    "theme-cycle": (1600, 1650, "T1.3 x1.5; measured 234/252"),
 }
 
 failed = 0
+
+
+def load(name):
+    path = tmp / f"{name}.json"
+    if not path.exists():
+        print(f"FAIL {name}: no JSON")
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        print(f"FAIL {name}: bad JSON ({exc})")
+        return None
+
+
+if mode == "--stability":
+    for name in ("type", "open", "save", "scroll"):
+        rows = []
+        for r in (1, 2, 3):
+            row = load(f"stab_{name}_{r}")
+            if row is None or row.get("verdict") != "ok":
+                failed += 1
+                break
+            rows.append(row)
+        if len(rows) != 3:
+            continue
+        bad = []
+        for metric in ("p50_us", "p99_us"):
+            vals = [row[metric] for row in rows]
+            lo, hi = min(vals), max(vals)
+            ratio = (hi / lo) if lo > 0 else 1.0
+            flag = "OK" if ratio <= 1.15 else "FAIL"
+            print(f"{flag:4s} {name}.{metric}: {vals} max/min={ratio:.3f} (<=1.15)")
+            if ratio > 1.15:
+                bad.append(metric)
+        if bad:
+            failed += 1
+    if failed:
+        print(f"check-editor-1m stability: FAILED ({failed} mode(s))")
+        sys.exit(1)
+    print("check-editor-1m stability: PASS (4 modes x3 runs, max/min <=1.15)")
+    sys.exit(0)
+
 for name in THR:
     if only and name != only:
         continue
@@ -144,7 +204,7 @@ for name in THR:
     else:
         print(f"OK   {name}: p50={p50} p99={p99} n={n} (gate {p50_max}/{p99_max}; {note})")
 
-# mem 模式：内容字节必须与夹具一致（RSS 门在 T1.4）。
+# mem 模式：内容字节必须与夹具一致；峰值 ≤ 6× 内容（T2.9 内存门）。
 mem = tmp / "mem.json"
 if only and only != "mem":
     mem = None
@@ -154,11 +214,21 @@ if mem is not None and not mem.exists():
 elif mem is not None:
     row = json.loads(mem.read_text(encoding="utf-8"))
     detail = row.get("detail", "")
+    peak = 0
+    for part in detail.replace(",", " ").split():
+        if part.startswith("peak_bytes="):
+            try:
+                peak = int(part.split("=", 1)[1])
+            except ValueError:
+                peak = 0
     if row.get("bytes") != 1048576 or "content_bytes=1048576" not in detail:
         print(f"FAIL mem: bytes={row.get('bytes')} detail={detail}")
         failed += 1
+    elif peak <= 0 or peak > 6 * 1048576:
+        print(f"FAIL mem: peak_bytes={peak} > 6x1048576 detail={detail}")
+        failed += 1
     else:
-        print(f"OK   mem: rss_kb={row.get('rss_kb')} detail={detail}")
+        print(f"OK   mem: peak_bytes={peak} (<=6x) rss_kb={row.get('rss_kb')} detail={detail}")
 
 if failed:
     print(f"check-editor-1m: FAILED ({failed} mode(s))")

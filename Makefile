@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: check-tui-pty-fast all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure smoke-quick stress-quick purge worktrees \
+.PHONY: check-tui-pty-fast all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-1m-stability check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
@@ -498,7 +498,7 @@ check-quick:
 test-full:
 	@sh scripts/full-guard.sh test test-full
 	@$(MAKE) --no-print-directory FULL=$(FULL) test-full-inner
-test-full-inner: guard-test-full-inner test bench-check smoke-tui check-tui-pty-fast check-idle-cpu check-cli-contract check-server-e2e stress-setmeta check-cancel-feeder
+test-full-inner: guard-test-full-inner test bench-check check-editor-1m smoke-tui check-tui-pty-fast check-idle-cpu check-cli-contract check-server-e2e stress-setmeta check-cancel-feeder
 guard-test-full-inner:
 	@sh scripts/full-guard.sh test test-full-inner
 
@@ -642,6 +642,10 @@ bench-editor-1m: editor-probe editor-fixtures
 
 check-editor-1m: editor-probe editor-fixtures
 	@sh scripts/check-editor-1m.sh
+
+# T2.9：3 次运行 p50/p99 波动门（本机共享负载下 p99 可能抖动；本地诊断/CI 专用）
+check-editor-1m-stability: editor-probe editor-fixtures
+	@sh scripts/check-editor-1m.sh --stability
 
 # T1.3：补全/主题两个独立门目标（同一 THR 表单源）
 check-editor-complete: editor-probe editor-fixtures

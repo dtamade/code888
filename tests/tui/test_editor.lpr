@@ -1106,6 +1106,12 @@ begin
       Int64(System.Length(LBig)), False, True, '', LFail),
       '1.2 MiB read-only open succeeds');
     CheckTrue(Ctl.Ed.ReadOnly, 'page is read-only');
+    { T2.8：超编辑帽的只读文件不建文档升级面（不整篇建 token），渲染只
+      对视口行走首屏行级；前沿保持 -1 表示泵无欠账。 }
+    CheckTrue(Ctl.Ed.Highlight = nil, 'over-cap read-only: no upgrade plane');
+    CheckFalse(Ctl.Ed.HighlightActive, 'over-cap read-only: pump idle');
+    CheckEqual(Int64(-1), Int64(Ctl.Ed.Frontier),
+      'over-cap read-only: frontier untouched');
     Ctl.Render(LB, L);
     CheckTrue(Pos('只读：超出编辑帽', LB.RowAsString(0)) > 0,
       'header marks read-only cap');
@@ -5697,6 +5703,50 @@ begin
       if E[I].Text = 'FarEndWord' then
         LFound := True;
     CheckTrue(LFound, 'far row inside viewport');
+
+    { T2.9 编辑跨度增量：ApplyEdit 只置脏新兴行并平移尾部版本；词总数与
+      收集结果和逐行重建一致。 }
+    Index.Reset(11, 4);
+    Index.UpdateLine(0, 10, 'Alpha');
+    Index.UpdateLine(1, 11, 'Beta');
+    Index.UpdateLine(2, 12, 'Gamma');
+    Index.UpdateLine(3, 13, 'Delta');
+    Index.ApplyEdit(1, 0, 0);
+    CheckTrue(Index.NeedsLine(1, 11), 'apply edit marks row stale');
+    CheckFalse(Index.NeedsLine(2, 12), 'apply edit keeps tail version');
+    Index.UpdateLine(1, 21, 'Zeta');
+    CheckEqual(Int64(4), Int64(Index.WordTotal), 'apply edit row total');
+    { 插行（row1 拆两行）：旧 row2/3 → 新 row3/4，脏区仅 1..2 }
+    Index.ApplyEdit(1, 0, 1);
+    CheckTrue(Index.NeedsLine(1, 21), 'insert marks new row 1');
+    CheckTrue(Index.NeedsLine(2, 999), 'insert marks new row 2');
+    CheckFalse(Index.NeedsLine(3, 12), 'insert keeps gamma version');
+    CheckFalse(Index.NeedsLine(4, 13), 'insert keeps delta version');
+    CheckEqual(Int64(3), Int64(Index.WordTotal), 'insert drops split row words');
+    Index.UpdateLine(1, 31, 'NewOne');
+    Index.UpdateLine(2, 32, 'NewTwo');
+    CheckEqual(Int64(5), Int64(Index.WordTotal), 'insert refreshed total');
+    Index.Collect('gam', 0, 0, 4, -1, 0, 0, E);
+    LFound := False;
+    for I := 0 to System.Length(E) - 1 do
+      if E[I].Text = 'Gamma' then
+        LFound := True;
+    CheckTrue(LFound, 'insert shifted gamma found');
+    { 删行（合并 row1/2）：旧 row3/4 → 新 row2/3；脏区仅 row1 }
+    Index.ApplyEdit(1, 1, 0);
+    CheckFalse(Index.NeedsLine(2, 12), 'delete shifts gamma to row2');
+    CheckFalse(Index.NeedsLine(3, 13), 'delete shifts delta to row3');
+    CheckEqual(Int64(3), Int64(Index.WordTotal), 'delete drops merged row words');
+    Index.UpdateLine(1, 41, 'Merged');
+    CheckEqual(Int64(4), Int64(Index.WordTotal), 'delete refreshed total');
+    Index.Collect('del', 0, 0, 3, -1, 0, 0, E);
+    LFound := False;
+    for I := 0 to System.Length(E) - 1 do
+      if E[I].Text = 'Delta' then
+        LFound := True;
+    CheckTrue(LFound, 'delete shifted delta found');
+    CheckTrue(Index.NeedsReset(11, 3), 'line count change requests reset');
+    CheckFalse(Index.NeedsReset(11, 4), 'same line count keeps index');
   finally
     Index.Free;
   end;

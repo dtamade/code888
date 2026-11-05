@@ -105,7 +105,7 @@ tui.Editor.undo-push|max|2240|R|2.0|1119.047|10|177|1120.443|R×2.0；CAL 2026-1
 tui.Editor.page-frame|max|400.0|R|2.0|192.235|10|431|192.615|R×2.0；E3 整帧 244KB（200×60，10k 行）；CAL 2026-10-29
 tui.Editor.page-frame-963k|max|421.0|R|2.0|210.407|10|1000|212.241|R×2.0；E3 整帧 963KB；CAL 2026-11-02
 tui.Editor.type-latency|max|1000|R|2.0|474.236|10|169|471.921|R×2.0；E3 键→帧（编辑+渲染）；CAL 2026-10-29
-tui.Editor.edit-apply-1m|max|203400|R|2.0|101701.26|10|2|102500.88|R×2.0；1MiB 100 键（插/删 50 对）；T1.3
+tui.Editor.edit-apply-1m|max|10400|T|-|6934.48|10|29|6926.76|T2.9 首版 = 实测中位 ×1.5（2026-11-05，夹具 16384×64B，100 键插/删，HEAD ba1f6b1cdf）；硬上限 2ms/key
 tui.Editor.page-frame-cjk|max|114.4|R|2.0|57.216|10|1754|57.184|R×2.0；CJK+组合字符整帧；T1.3
 tui.Editor.page-frame-emoji|max|109.7|R|2.0|54.836|10|1810|54.951|R×2.0；emoji 整帧；T1.3
 tui.Editor.completion-scan|max|933.1|R|2.0|466.564|10|207|467.446|R×2.0；Ctrl+Space 开面+整帧；T1.3

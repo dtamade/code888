@@ -52,6 +52,8 @@ jobs:
         run: make test
       - name: make bench-check
         run: make bench-check
+      - name: make check-editor-1m (T2.9 1MiB product gate)
+        run: make check-editor-1m
       - name: make docs-check
         run: make docs-check
       - name: make check-modules

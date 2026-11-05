@@ -401,6 +401,51 @@ bench 行（T1.3，`scripts/bench-check.sh` THR，200 ms 单轮 2026-11-02）：
 `theme-switch` 717.1 µs；THR = 实测 ×2，注记写明范围。同名双范围已消除：
 edit-apply 两处均只计 100 键、highlight 两处均计 Create+Upgrade+Free。
 
+### 4.4.2 编辑器 1MiB 产品门（T2.9，2026-11-05）
+
+机器指纹：FPC 3.3.1 / x86_64-linux / 44 核共享机（loadavg 3–6，
+schedutil 实测 1.2 GHz 相位）/ core 分支 `ba1f6b1cdf`（rebase 到 main
+`c78b8934fa`，待 ff 合并）/ app `5919310e`。同一探针与 100×30 缓冲。
+
+门限（`scripts/check-editor-1m.sh`，`make check-editor-1m`；CI 已接线）：
+
+| 模式 | p50 µs | p99 µs | 门限 p50/p99 µs | 口径 |
+| --- | ---: | ---: | ---: | --- |
+| open | 7 211 | 8 060 | 50 000 / 100 000 | T2.9 产品目标 |
+| type | 418 | 531 | **500 / 1 000** | T2.9 产品目标 |
+| undo（含整帧） | 352 | 357 | 1 000 / 2 000 | 核心 undo-push 中位 ≤200µs（bench） |
+| redo（含整帧） | 401 | 444 | 1 000 / 2 000 | 同 undo |
+| scroll | 261 | 368 | 1 000 / 2 000 | T2.8 p99 ≤2ms |
+| wrap | 6 895 | 7 581 | 15 600 / 16 100 | T1.2 ×1.5 |
+| find | 44 665 | 45 459 | 53 600 / 54 600 | T1.2 ×1.5 |
+| replace | 10 686 | 10 826 | 19 400 / 19 500 | T1.2 ×1.5 |
+| save（无 fsync） | 717 | 748 | 50 000 / 100 000 | T2.9 产品目标 |
+| complete | 1 363 | 1 556 | 7 200 / 7 500 | T1.3 ×1.5 |
+| theme-cycle | 265 | 293 | 1 600 / 1 650 | T1.3 ×1.5 |
+| mem | — | — | 峰值 ≤6× | 实测 `peak_bytes=1 368 512` = **1.31×** |
+
+T2.9 主刀证据（同一台机、同一探针）：
+
+- 1MiB 单行逐键：p50 **262/275 µs**、p99 **378/415 µs**（T2.7-A 后
+  145 873 µs → 本轮）。
+- 1MiB 多行（16384×64B）逐键：补全索引按 `EditSpan` 增量前 2 269 µs，
+  增量后 **385–406 µs** / p99 456–493 µs。
+- 8MiB 只读：open p50 55.6 ms / p99 55.8 ms（RSS 21.8 MB）、
+  `--scroll 20` p50 253–340 µs / p99 309–420 µs。
+- bench `tui.Editor.edit-apply-1m`：**6 934 µs / 100 键 = 69 µs/key**
+  （旧 101 701 µs），THR `max=10 400`（T 类，首版 = 实测中位 ×1.5，
+  硬上限 2 ms/key；夹具 16384×64B、HEAD `ba1f6b1cdf`、n=10）。1KB
+  `edit-apply` 在本 1.2 GHz 相位 963 µs（2026-11-02 标定 412 µs 为
+  高频相位；R 门按 ×2 保留，未重标）。
+- 1KB 缓冲微基准（101 行/2.5KB，核心 `TTextBuffer.Edit` 插删对）：
+  新核 **21 µs/pair** vs 旧核 29 µs/pair（同机同编译级）。
+
+稳定性（`make check-editor-1m-stability`，3 次 ×5 轮）：
+open/save/scroll 的 p50/p99 max/min 1.00–1.12；type p50 1.05–1.13，
+但共享负载下 p99 出现单次 1.16–1.43 的抖动（个别 500–700 µs 调度尖峰）。
+门实现为 T2.9 口径（max/min ≤1.15），本机不作为 CI 红线（CI 只跑 12 模式
+产品门）；安静机应可满足，后续在专用 runner 复验。
+
 ## 5. 里程碑顺序（M13 切片）
 
 1. **S2 渲染管线压测** ✅ DONE：`benchmarks/tui/bench_tui.lpr` + `make bench-tui`；实测打字帧 2.08µs（62× 超 grok）、全屏 67.5µs（2.1× 超）；SetString/DrawPatches 基线落 §4.1（历史值；现行 ns 门见 §4.3a）

@@ -196,6 +196,7 @@ type
     FCompRev: Int64;
     FCompIndex: TCompletionIndex;          { T2.6 全文词索引（按行版本增量） }
     FCompIndexRev: Int64;                  { 索引已同步到的内容世代 }
+    FCompIndexEditGen: Integer;            { 索引已应用的 EditSpan.Gen（T2.9） }
     FCompCaretX, FCompCaretY: Integer;
     FCompBoxX, FCompBoxY, FCompBoxW, FCompBoxH, FCompVis, FCompTop: Integer;
     { E5 参数提示缓存：上下文按 (内容世代, caret) 双键，声明参数按
@@ -1163,21 +1164,60 @@ end;
 
 procedure TEditorPageCtl.SyncCompletionIndex;
 var
-  LRow, LCount: Integer;
+  LRow, LCount, LDirtyFrom, LDirtyTo: Integer;
+  LSpanGen, LSpanRow, LSpanRemoved, LSpanInserted: Integer;
   LVer: Int64;
+  LFull: Boolean;
 begin
   if (not FEd.IsOpen) or (FEd.Editor = nil) then
     Exit;
   LCount := FEd.Editor.LineCount;
+  { T2.9：不新增 document 方法（T3.1 结构门 ≤40 方法），直接读 core 跨度
+    字段；未打开时 Editor 已在上面的守卫里排除。 }
+  LSpanGen := FEd.Editor.EditSpan.Gen;
+  LSpanRow := FEd.Editor.EditSpan.Row;
+  LSpanRemoved := FEd.Editor.EditSpan.RemovedLines;
+  LSpanInserted := FEd.Editor.EditSpan.InsertedLines;
+  LFull := False;
   if FCompIndex.NeedsReset(FEd.Gen, LCount) then
   begin
     FCompIndex.Reset(FEd.Gen, LCount);
     FCompIndexRev := -1;
+    FCompIndexEditGen := LSpanGen;
+    LFull := True;
   end;
   if FCompIndexRev = FEd.TokenRevision then
     Exit;                                { 内容未变：索引已是当前 }
-  for LRow := 0 to LCount - 1 do
+  LDirtyFrom := 0;
+  LDirtyTo := -1;
+  if not LFull then
   begin
+    { T2.9：只按最近一次 EditSpan 平移/置脏，不再每键对全文件逐行取
+      LineVersion。跨度世代跳号（多次编辑未同步）即兜底全扫。 }
+    if LSpanGen <> FCompIndexEditGen then
+    begin
+      if LSpanGen = FCompIndexEditGen + 1 then
+      begin
+        FCompIndex.ApplyEdit(LSpanRow, LSpanRemoved, LSpanInserted);
+        LDirtyFrom := LSpanRow;
+        LDirtyTo := LSpanRow + LSpanInserted;
+      end
+      else
+        LFull := True;
+      FCompIndexEditGen := LSpanGen;
+    end
+    else
+      LFull := True;                     { 世代未动却报改动：fail-safe 全扫 }
+  end;
+  if LFull then
+  begin
+    LDirtyFrom := 0;
+    LDirtyTo := LCount - 1;
+  end;
+  for LRow := LDirtyFrom to LDirtyTo do
+  begin
+    if (LRow < 0) or (LRow >= LCount) then
+      Continue;
     LVer := FEd.Editor.LineVersion(LRow);
     if FCompIndex.NeedsLine(LRow, LVer) then
       FCompIndex.UpdateLine(LRow, LVer, FEd.LineText(LRow));

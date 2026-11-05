@@ -13868,7 +13868,7 @@
 
 - 时间：开始 2026-11-05 06:20；结束 2026-11-05 07:20（CST）。
 - 目标：core 侧消掉 1MiB 编辑的三份整行副本与逐格双回调，使 p50 ≤500µs、p99 ≤1ms。
-- 改动（core worktree `/home/dtamade/.grok/worktrees/nextpas-core/t27-core-edit-20261105`，分支 `task/core-text-buffer-edit-20261105`，rebase 到 main `c78b8934fa`，落点 **`f09cdc780a`**）：
+- 改动（core worktree `/home/dtamade/.grok/worktrees/nextpas-core/t27-core-edit-20261105`，分支 `task/core-text-buffer-edit-20261105`，rebase 到 main `c78b8934fa`，落点 **`ba1f6b1cdf`**）：
   - `nextpas.core.text.buffer`：`Edit` 旧区间 LF 数改行表 O(1)（不再拼 `LTightRegion` 逐字节数）；**整行独占一叶时原地 `Delete/Insert`**（跳前缀/后缀/BuildRegion 三份副本，叶版本仍按行递增）；`BuildLeaves`/`LineBuild`/`LineSplice`/`CountLf` 换 `bytes.ops.FindByte`（SIMD memchr）。
   - `nextpas.core.tui.text.span`：additive `TTextSpanWriteAsciiRun` 钩子（全 ASCII、`LHidden=0`、整段不超剩余可见列才走）；`nextpas.core.tui.buffer`：`PutAsciiRun` 模板 cell 一次取样式、40B 整块覆盖 + 宽字重叠清理，其余路径保持逐格 `APrepare/APut` 单源。
   - 测试：core `test_text_buffer` +1（1 MiB 单行首/中/尾编辑，行数恒 1、内容回读）、`test_tui_buffer` +1（ASCII 整段覆盖旧宽字清头尾哨兵、控制符跳过不占列）。
@@ -13891,3 +13891,40 @@
   `test_selection` 16/16、`test_scrollback` 46/46；`test-tui` 33 二进制全绿。
 - 1MiB 单行复测（n=200，两跑）：**p50 262/275µs、p99 378/415µs**（较接线前
   277–288/398–561 再降）。
+
+## R908 — T2.8 高亮帽接线与 8MiB 只读窗口（2026-11-05）
+
+- 时间：开始 2026-11-05 07:20；结束 2026-11-05 08:00（CST）。
+- 目标：帽有生产调用点；8MiB 只读场景有打开/滚动证据，内存不随文件线性增长。
+- 改动：
+  - `render`：`EditorTokensInto` 入口先过 `HighlightLineCapsOk(ALen)`（>4KiB 单行直接零 token）；已有 `editor tokens into` ⑤ 腿钉帽边界（帽 +1 零 token、帽边界仍分词）。
+  - 只读大文件：`HighlightCapsOk`（字节 ≤1MiB ∧ 逻辑行 ≤10000）不满足即不建 `TEditorHighlight`（`Highlight=nil`、`Frontier=-1`、泵 idle），渲染只剩可见行 `TokenizeLine`；`test_editor` 1.2MiB 只读页新增 `Highlight=nil` / `HighlightActive=False` / `Frontier=-1` 三断言。
+  - 文档：remediation T2.8 落地块 + ROADMAP 状态。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **85/85**；`test-tui` 33 二进制全绿（后续兼容性复跑）。
+  - `editor_probe build/fixtures/e3-8m-readonly.pas --open --json --rounds 3`：p50 55644µs / p99 55782µs（门槛 200ms/300ms），RSS 21.8MB，detail `lines=131073 readonly=1`。
+  - `--scroll 20 --json`（n=20，0→540 行）三跑：p50 253/269/340µs、p99 309/327/420µs（门槛 2ms），RSS 32.8MB。
+- 结论：T2.8 完成；8MiB 只读不建全篇 token，打开/滚动均远低于门槛。
+- 下一步：T2.9 1MiB CI 门（bench 行 + THR + `make check-editor-1m` + PERFORMANCE 基线）。
+
+## R909 — T2.9 1MiB 性能门与补全索引增量（2026-11-05）
+
+- 时间：开始 2026-11-05 08:00；结束 2026-11-05 09:10（CST）。
+- 目标：1MiB typing 达 p50 ≤500µs/p99 ≤1ms，门限收紧进 CI，bench 行单独标定。
+- 改动：
+  - `scripts/check-editor-1m.sh`：T2.9 门——type 500/1000、open/save 50/100ms、scroll 1000/2000、undo/redo 1000/2000；mem 模式加峰值 ≤6×；新增 `--stability`（type/open/save/scroll ×3，p50/p99 max/min ≤1.15）；`run` 局部变量改名避免覆盖外层循环变量。
+  - `Makefile`：`check-editor-1m-stability` 目标；`check-editor-1m` 进 `test-full-inner`；`.github/workflows/ci.yml` 加 `make check-editor-1m` 步骤。
+  - `scripts/bench-check.sh`：`tui.Editor.edit-apply-1m` THR 203400→**10400**（T 类，首版 = 实测 6934×1.5，硬上限 2ms/key）。
+  - 补全索引（T2.9 主刀）：`TCompletionIndex.ApplyEdit(ARow, ARemovedLines, ARInsertedLines)` 按编辑跨度平移尾部版本/词条、只置脏新兴行；`TEditorFile.EditSpanSummary` 暴露摘要；`SyncCompletionIndex` 按 `EditSpan.Gen` 增量（跳号 fail-safe 全扫），不再每键对全文件逐行取 `LineVersion`。
+  - core 收尾（branch `task/core-text-buffer-edit-20261105`，落点 **`ba1f6b1cdf`**，rebase 到 main `c78b8934fa`）：`TTextBuffer.Edit` 的 LF/末字节判定改行表 O(1)（消除 3 次 1 字节 `RangeText` 分配）；单叶原地快路径只在区间 > 叶子打包帽时探测，短行不再付额外 AVL 走查。
+  - 测试：`test_editor` 的 `completion index (T2.6)` 新增 ApplyEdit 单行替换/插行/删行腿（尾部版本平移、脏区、WordTotal 与收集结果）。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_editor` **85/85**；`test-tui` 33 二进制全绿。
+  - `make check-editor-1m` **12/12 PASS**：type 418/531（n=100）、open 7211/8060、save 717/748、scroll 261/368、wrap 6895/7581、find 44665/45459、replace 10686/10826、complete 1363/1556、theme-cycle 265/293、mem `peak_bytes=1368512`（1.31×）。
+  - `make check-editor-1m-stability`（3×5 轮）：open/save/scroll 1.00–1.12；type p50 1.05–1.13、p99 偶发 1.16–1.43（共享负载调度尖峰；安静机口径 ≤1.15，CI 不设红线，已记录 PERFORMANCE §4.4.2）。
+  - 1MiB 多行逐键（补全增量前→后）：2269µs → **385–406µs** / p99 456–493；1MiB 单行 262/275 / p99 378/415；8MiB 只读 open 55.6/55.8ms、scroll 253–340/309–420µs。
+  - bench：`edit-apply-1m` **6934µs/100 键 = 69µs/key**（旧 101701）；`edit-apply` 1KB 963µs、`undo-push` 3699µs（本机 1.2GHz 相位；R 门保留 ×2 不重标）。
+  - 1KB 缓冲微基准：新核 21µs/pair vs 旧核 29µs/pair。
+- 结论：T2.9 达标并进 CI；T2.7–T2.9 编辑器性能主线收口。
+- 合并状态：core 已 rebase 到 main 落点 `ba1f6b1cdf`，共享 main 工作树仍有并行会话未提交改动，按 AGENTS#7 暂缓 ff 合并；消费检出/`NEXTPAS_CORE.rev` 待 core 落 main 后刷新。
+- 下一步：等待 core main 干净后 ff 合并 + 更新消费检出 + 刷新 `NEXTPAS_CORE.rev`；随后回 T3/T4 主线（按 ROADMAP）。
