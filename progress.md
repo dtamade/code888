@@ -14199,3 +14199,22 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（`ttest_entries=3511`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r919-full2.log`）。首跑 `test_loop` 两条计时/空闲敏感腿（T-23 16ms>10ms、`cancel` idle）共享机负载假红（48 套件处 2432/2/0），隔离 `build/bin/test_loop` **3×128/0/0** 全绿后复跑全量绿；门限未放松。
 - 结论：把「响应体读中断」从谎报协议坏帧 + 丢重试，恢复为诚实的 `lecTransport` 传输错误；传输/解析二分与三仓同口径。
 - 下一步：显式列文件提交 R919；之后继续架构现代化巡检（候选 3：server.rpc 解码接受无 result 畸形响应）。
+
+## R920 — 畸形 JSON-RPC 响应帧 fail-closed（2026-11-06）
+
+- 时间：开始 2026-11-06 05:10，结束 2026-11-06 05:50。
+- 目标：非 session 轴第三刀（R919 后按巡检候选 3）。`DecodeJsonRpcMessage` result 兜底分支 `V := Root.ObjectGet('result'); if V.IsValid then …; Result.Ok := True` 不要求 result 成员存在，`{"jsonrpc":"2.0","id":1}` 被判 `rkResult + 空结果` 成功，`ClientClassify` → `cakResult`：完整但畸形/被截断的响应帧被报成成功结果。
+- 依据：JSON-RPC 2.0 spec「Response MUST 含 result 或 error，成功时 result REQUIRED」；本仓编码器 `rkResult` 恒写 `result`（`RawJsonValid` 假 → `B.Null`），合法空结果是 `result:null` 而非缺席。本仓已有 S2 严格校验 / R904 坏帧回包单源 / F11 解码失败计数的 fail-closed 传统，R920 是自然延伸；三家均用标准 JSON-RPC 库天然合规，以 spec + 仓内对称性 + 既有对照段为据（`docs/reference-codebases.md` §3.38），不另起异构子代理。
+- 改动：
+  - `src/code888.server.rpc.pas`：result 分支补 `if not V.IsValid then FailDecode(JSONRPC_INVALID_REQUEST, 'response without result', Result)`。
+  - `tests/server/test_rpc.lpr`：`TestRejectInvalid` +2（拒无 result 响应 / `result:null` 合法空结果正控）、`TestK67ClientClassify` +1（畸形帧 → `cakBadFrame`）。
+  - 文档：`reference-codebases.md` §3.38、`docs/server/CONTRACT.md` S2/R920 行。
+- 不扩面：6 个 `DecodeJsonRpcMessage` 生产调用点（transport/udsrpc/tcprpc/http/daemon/client）只读、零改动；`tests/server/test_daemon.lpr` 的 `ResultJson=''` 断言经审计确认是「absent socket」路径，与 decoder 无关。
+- 验证：
+  - 失败优先：先加门测 → `test_rpc` **23/2/0**（`response without result rejected` + `malformed response classified as bad frame` 今必红）；修复后 **25/0/0**。
+  - 实现级负控：把 result 分支改回旧 `if V.IsValid` → **23/2/0**；逐字节还原 → **25/0/0**。
+  - `make test-server` 全套绿；`make check-modules` enforce PASS（edges=2957/2957）、`make docs-check` / `gen-test-count --check` PASS（`ttest_entries=3511`）。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`FULL=1 make check-server-e2e` **RC=0**（收紧解码器未误伤真响应）、`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（`ttest_entries=3511`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r920-full2.log`）。首跑 `test_loop` T-23 计时腿共享机负载假红（17ms>10ms，48 套件处 2433/1/0），隔离 `build/bin/test_loop` **3×128/0/0** 全绿后复跑全量绿；门限未放松。
+- 结论：把「无 result 的畸形响应」从谎报成功结果收敛为具名 `-32600` 坏帧；与 R904/F11 的 fail-closed 传统及 spec 对齐。
+- 下一步：显式列文件提交 R920；之后继续架构现代化巡检（非 session 轴候选已用尽，回到 ROADMAP §4 确认下一阶段或派新一轮只读审计）。

@@ -409,8 +409,14 @@ begin
   Result.Msg.IdStr := IdV.AsStr.ToString;
   Result.Msg.IdInt := IdV.AsInt;
   V := Root.ObjectGet('result');
-  if V.IsValid then
-    Result.Msg.Result := JsonStringify(V);
+  { R920：JSON-RPC 2.0 Response MUST 含 result 或 error。error/method 分流
+    已在上方处理，走到这里必须有 result；旧代码 `if V.IsValid` 让
+    {"jsonrpc":"2.0","id":1} 掉进 rkResult + 空结果（ClientClassify →
+    cakResult），把畸形/被截断的响应帧谎报成成功。合法空结果是
+    result:null（编码器 rkResult 的 B.Null 同形），不是「result 缺席」。 }
+  if not V.IsValid then
+    Exit(FailDecode(JSONRPC_INVALID_REQUEST, 'response without result', Result));
+  Result.Msg.Result := JsonStringify(V);
   Result.Ok := True;
 end;
 

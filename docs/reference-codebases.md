@@ -997,6 +997,20 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.provider.http.pas`（`RoundTrip` 体读 except 三腿复用 K69 文面单源）、`tests/provider/test_provider.lpr`（`TestRoundTripBodyReadFailureSurfacesError`：非 200 / >=500 / 带 cause / `MapHttpStatusToLLMError` 归 `lecTransport`）、`docs/provider/CONTRACT.md` K69 口径扩写。实现级负控：改回 bare except → 245/1/0，还原 → 246/0/0。
 
+### 3.38 畸形 JSON-RPC 响应帧 fail-closed（R920，2026-11-06）
+
+> 触发：非 session 轴巡检候选 3。`DecodeJsonRpcMessage` 的 result 兜底分支只校验 `id`，不要求 `result` 成员存在——`{"jsonrpc":"2.0","id":1}`（既无 method、无 error、无 result）被判 `Ok=True, Kind=rkResult, Result=''`，`ClientClassify` → `cakResult`：完整但畸形的响应帧被报成成功结果。
+
+| 维度 | JSON-RPC 2.0 spec | 本仓编码器 | 本仓旧解码器 | R920 后 |
+|---|---|---|---|---|
+| Response 成员 | **MUST** 含 `result` 或 `error`；成功时 `result` REQUIRED | `rkResult` 恒写 `result`（`RawJsonValid` 假 → `B.Null`），即合法空结果 = `result:null` | 兜底分支 `if V.IsValid then …; Ok:=True` → result 缺席也算成功 | 要求 `result` 成员存在，缺席 → `-32600 response without result` |
+| 坏帧可见性 | 客户端应识别非法响应 | — | `cakResult + ResultJson=''` | `cakBadFrame` |
+| 既有 fail-closed 传统 | — | S2 严格校验（缺 jsonrpc / 非对象 / error 缺 code/message / result+error 并存 / 非法 id）已钉；R904 坏帧回包单源、F11 解码失败计数 | 唯独漏「result 缺席」一格 | 补齐，与 S2 同族 |
+
+**为何无需逐仓异构对照**：这是 spec 的 MUST 条款 + 本仓编解码对称性缺陷，三家（codex/opencode/grok）各自用标准 JSON-RPC 库，天然要求 response 含 result/error；本仓已有 R904（坏帧回包单源）与 F11（解码失败有数可查）的 fail-closed 传统，R920 是其自然延伸，不是新的产品级设计抉择，故以 spec + 仓内对称性 + 既有对照段为据，不另起三仓子代理。**borrow**：沿用 S2/R904 的「严格校验 + 具名错误码」纪律。**拒**：把「无 result」宽容当成功（会让被截断/畸形帧静默变成功结果，与 R919「绝不静默空成功」同族）；也**拒**过度收紧——合法空结果 `result:null` 必须继续接受（门测正控钉住，与编码器 `B.Null` 对称）。
+
+**证据落点**：`src/code888.server.rpc.pas`（result 分支补 `V.IsValid` 门）、`tests/server/test_rpc.lpr`（`TestRejectInvalid` +2：`response without result rejected` / `result:null` 正控；`TestK67ClientClassify` +1：畸形帧 → `cakBadFrame`）、`docs/server/CONTRACT.md` S2/R920 行。实现级负控：改回旧兜底 → 23/2/0，还原 → 25/0/0；6 个 `DecodeJsonRpcMessage` 生产调用点（transport/udsrpc/tcprpc/http/daemon/client）零改动，行为自动收紧。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

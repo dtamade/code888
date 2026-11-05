@@ -114,6 +114,18 @@ begin
 
   D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":true,"method":"m"}');
   CheckFalse(D.Ok, 'bool id rejected');
+
+  { R920：JSON-RPC 2.0 Response MUST 含 result 或 error。
+    旧 decoder 把「无 result 无 error 有 id」的畸形帧当 rkResult + 空结果成功。 }
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":1}');
+  CheckFalse(D.Ok, 'response without result rejected');
+  CheckEqual(JSONRPC_INVALID_REQUEST, D.ErrorCode, 'invalid request code');
+
+  { 正控：合法空结果是 result:null，不得被误拒（与编码器 B.Null 对称）。 }
+  D := DecodeJsonRpcMessage('{"jsonrpc":"2.0","id":1,"result":null}');
+  CheckTrue(D.Ok, 'result:null is a valid empty result');
+  CheckTrue(D.Msg.Kind = rkResult, 'kind result');
+  CheckEqual('null', D.Msg.Result, 'null result carried verbatim');
 end;
 
 { R821：JSON-RPC 版本文面单源（编码 + 校验 + 错误文面三腿同词；round-trip 真路） }
@@ -355,6 +367,9 @@ begin
   CheckTrue(Pos('bad params', A.ErrorMessage) > 0, 'message carried');
   A := ClientClassify('this is not json');
   CheckTrue(A.Kind = cakBadFrame, 'bad frame classified');
+  { R920：完整但畸形的响应帧（无 result/error）不得被分类为成功结果。 }
+  A := ClientClassify('{"jsonrpc":"2.0","id":1}');
+  CheckTrue(A.Kind = cakBadFrame, 'malformed response classified as bad frame');
 end;
 
 { P2-29：TCP 期望 id 纯面（请求文取终态 id；bp-1 主请求此前被硬编码
