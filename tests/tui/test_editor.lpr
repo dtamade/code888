@@ -57,6 +57,7 @@ uses
   code888.tui.editor,
   code888.tui.editor.options,
   code888.tui.editor.find,
+  code888.tui.editor.findbar,
   code888.tui.lex,
   code888.tui.editor.complete,
   code888.tui.runtimeport,
@@ -3617,6 +3618,169 @@ begin
   end;
 end;
 
+{ T4.1 — 查找栏纯模型（薄封装 core TLineEdit）：键路/历史/标志/鼠标/
+  粘贴/选区。零命中扫描、零栏文格式化（单源门禁），只验模型自身状态。 }
+procedure TestFindBarModelPure;
+var
+  M: TFindBarModel;
+  R: TFindBarKeyResult;
+  H: TFindBarHistory;
+  LS: string;
+  LFrom, LTo, LI: Integer;
+begin
+  { ── 历史纯函数：环形追加 + Up/Down 步进 + 越界回草稿 ── }
+  H.Items := nil;
+  H.Cursor := -1;
+  H.Draft := '';
+  H.InHistory := False;
+  FindBarHistoryPush(H, 'alpha', 3);
+  FindBarHistoryPush(H, 'beta', 3);
+  FindBarHistoryPush(H, 'gamma', 3);
+  FindBarHistoryPush(H, 'delta', 3);   { 超帽：挤掉最旧 'alpha' }
+  CheckEqual(Int64(3), Int64(System.Length(H.Items)), 'history cap 3');
+  CheckEqual('delta', H.Items[0], 'history newest first');
+  CheckEqual('gamma', H.Items[1], 'history second');
+  CheckEqual('beta', H.Items[2], 'history oldest kept');
+  FindBarHistoryPush(H, 'delta', 3);   { 去重 }
+  CheckEqual(Int64(3), Int64(System.Length(H.Items)), 'history dedup');
+  H.Draft := 'draft';
+  CheckTrue(FindBarHistoryStep(H, 1, LS), 'history up enters');
+  CheckEqual('delta', LS, 'history up -> newest');
+  CheckTrue(FindBarHistoryStep(H, 1, LS), 'history up again');
+  CheckEqual('gamma', LS, 'history up -> older');
+  CheckTrue(FindBarHistoryStep(H, -1, LS), 'history down');
+  CheckEqual('delta', LS, 'history down -> newer');
+  CheckTrue(FindBarHistoryStep(H, -1, LS), 'history down past newest');
+  CheckEqual('draft', LS, 'history returns draft');
+  CheckFalse(H.InHistory, 'history draft state');
+
+  { ── 模型：开栏 / 编辑键（core TLineEdit 委托） ── }
+  M.Init;
+  CheckTrue(M.Kind = ebkNone, 'model init closed');
+  M.Open(ebkFind, '');
+  CheckTrue(M.Kind = ebkFind, 'model opens find');
+  CheckEqual('', M.QueryText, 'query empty');
+  R := M.HandleKey(KeyCharEvent(Ord('a'), []).Key);
+  CheckTrue(R.Changed and R.Research, 'char changes query + research');
+  R := M.HandleKey(KeyCharEvent(Ord('b'), []).Key);
+  R := M.HandleKey(KeyCharEvent(Ord('c'), []).Key);
+  CheckEqual('abc', M.QueryText, 'query abc');
+  R := M.HandleKey(KeyCodeEvent(kcLeft, []).Key);
+  CheckFalse(R.Changed, 'left is pure move');
+  R := M.HandleKey(KeyCodeEvent(kcDelete, []).Key);
+  CheckTrue(R.Changed, 'delete consumed');
+  CheckEqual('ab', M.QueryText, 'delete at cursor');
+  R := M.HandleKey(KeyCodeEvent(kcHome, []).Key);
+  R := M.HandleKey(KeyCodeEvent(kcDelete, []).Key);
+  CheckEqual('b', M.QueryText, 'home + delete removes first');
+  R := M.HandleKey(KeyCodeEvent(kcEnd, []).Key);
+  R := M.HandleKey(KeyCharEvent(Ord('x'), []).Key);
+  CheckEqual('bx', M.QueryText, 'end + append');
+  R := M.HandleKey(KeyCodeEvent(kcBackspace, []).Key);
+  CheckEqual('b', M.QueryText, 'backspace removes last');
+  { Ctrl+A 全选（经公开 Home+Shift+End，不碰 private FState） }
+  M.Open(ebkFind, 'hello');
+  M.SelectAllBar;
+  CheckTrue(M.HasSelection, 'ctrl+a selects whole field');
+  CheckEqual('hello', M.SelectedText, 'selected text full field');
+  R := M.HandleKey(KeyCharEvent(Ord('z'), []).Key);
+  CheckEqual('z', M.QueryText, 'typing replaces selection');
+  CheckFalse(M.HasSelection, 'selection cleared after replace');
+  { Ctrl+U 清字段 / Ctrl+Z 交还编辑面 / Ctrl+V,C 出参 }
+  M.Open(ebkFind, 'query');
+  R := M.HandleKey(KeyCharEvent(Ord('u'), [kmCtrl]).Key);
+  CheckTrue(R.Changed and R.Research, 'ctrl+u clears query');
+  CheckEqual('', M.QueryText, 'ctrl+u empty');
+  R := M.HandleKey(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
+  CheckTrue(R.UndoRedo, 'ctrl+z routed to editor undo');
+  CheckFalse(R.Changed, 'ctrl+z no field change');
+  R := M.HandleKey(KeyCharEvent(Ord('v'), [kmCtrl]).Key);
+  CheckTrue(R.WantPaste, 'ctrl+v paste requested');
+  R := M.HandleKey(KeyCharEvent(Ord('c'), [kmCtrl]).Key);
+  CheckTrue(R.WantCopy, 'ctrl+c copy requested');
+
+  { ── 元键：Esc / Enter / Ctrl+Enter / Tab 切段 ── }
+  M.Open(ebkReplace, 'q');
+  R := M.HandleKey(KeyCodeEvent(kcTab, []).Key);
+  CheckEqual(Int64(1), Int64(M.Field), 'tab switches to replace field');
+  R := M.HandleKey(KeyCharEvent(Ord('r'), []).Key);
+  CheckEqual('r', M.ReplaceText, 'replace field typed');
+  CheckEqual('q', M.QueryText, 'query untouched in replace field');
+  CheckFalse(R.Research, 'replace field does not research');
+  R := M.HandleKey(KeyCodeEvent(kcEnter, [kmCtrl]).Key);
+  CheckTrue(R.ReplaceAll, 'ctrl+enter requests replace all');
+  R := M.HandleKey(KeyCodeEvent(kcEnter, []).Key);
+  CheckTrue(R.Commit, 'enter commits');
+  R := M.HandleKey(KeyCodeEvent(kcEsc, []).Key);
+  CheckTrue(R.CloseBar, 'esc closes');
+
+  { ── 标志：Alt+W/R/M 切换 + Research ── }
+  M.Init;
+  M.Open(ebkFind, 'x');
+  CheckFalse(M.WholeWord, 'wholeword default off');
+  CheckFalse(M.Regex, 'regex default off');
+  CheckFalse(M.ExplicitCase, 'explicit case default off');
+  R := M.HandleKey(KeyCharEvent(Ord('w'), [kmAlt]).Key);
+  CheckTrue(M.WholeWord and R.Research, 'alt+w toggles wholeword');
+  R := M.HandleKey(KeyCharEvent(Ord('r'), [kmAlt]).Key);
+  CheckTrue(M.Regex and R.Research, 'alt+r toggles regex');
+  R := M.HandleKey(KeyCharEvent(Ord('m'), [kmAlt]).Key);
+  CheckTrue(M.ExplicitCase and R.Research, 'alt+m toggles explicit case');
+  R := M.HandleKey(KeyCharEvent(Ord('r'), [kmAlt]).Key);
+  CheckFalse(M.Regex, 'alt+r toggles regex off');
+  CheckTrue(fbWholeWord in M.Flags, 'flags projection');
+
+  { ── 历史接线：Enter 入栈 → Up/Down 翻 ── }
+  M.Init;
+  M.Open(ebkFind, '');
+  for LI := 1 to 3 do
+    M.HandleKey(KeyCharEvent(Ord('a'), []).Key);
+  M.HandleKey(KeyCodeEvent(kcEnter, []).Key);   { push 'aaa' }
+  M.Open(ebkFind, '');
+  R := M.HandleKey(KeyCodeEvent(kcUp, []).Key);
+  CheckTrue(R.Changed and R.Research, 'up recalls history');
+  CheckEqual('aaa', M.QueryText, 'up -> aaa');
+  R := M.HandleKey(KeyCodeEvent(kcDown, []).Key);
+  CheckTrue(R.Changed, 'down returns draft');
+  CheckEqual('', M.QueryText, 'down -> empty draft');
+
+  { ── goto 段：只收数字、不研究 ── }
+  M.Init;
+  M.Open(ebkGoto, '');
+  R := M.HandleKey(KeyCharEvent(Ord('a'), []).Key);
+  CheckEqual('', M.GotoText, 'goto rejects letters');
+  R := M.HandleKey(KeyCharEvent(Ord('7'), []).Key);
+  CheckEqual('7', M.GotoText, 'goto accepts digit');
+  CheckFalse(R.Research, 'goto never researches');
+  M.ApplyPaste('12a34567890');
+  CheckEqual('71234567', M.GotoText, 'goto paste filters digits + 8-char cap');
+  R := M.HandleKey(KeyCodeEvent(kcUp, []).Key);
+  CheckFalse(R.Changed, 'goto has no history');
+
+  { ── 粘贴插光标 + 鼠标选区 + 错误 note 显式态 ── }
+  M.Init;
+  M.Open(ebkFind, 'ac');
+  M.HandleKey(KeyCodeEvent(kcHome, []).Key);
+  M.HandleKey(KeyCodeEvent(kcRight, []).Key);  { caret between a and c }
+  M.ApplyPaste('B');
+  CheckEqual('aBc', M.QueryText, 'paste inserts at caret (not append)');
+  M.SetNote('bad regex');
+  CheckEqual('bad regex', M.NoteText, 'note readable');
+  R := M.HandleKey(KeyCharEvent(Ord('x'), []).Key);
+  CheckEqual('', M.NoteText, 'editing clears error note');
+  M.Open(ebkFind, 'hello world');
+  CheckTrue(M.HandleMouse(2, 20, 1000, mkDown), 'mouse down consumed');
+  CheckTrue(M.HandleMouse(8, 20, 1001, mkDrag), 'mouse drag consumed');
+  CheckTrue(M.HasSelection, 'mouse drag selects');
+  LS := M.SelectedText;
+  CheckTrue(LS <> '', 'mouse selection non-empty');
+  CheckTrue(M.HandleMouse(8, 20, 1002, mkUp), 'mouse up consumed');
+  CheckTrue(M.SelVisibleCols(20, LFrom, LTo), 'selvisible true with selection');
+  M.Close;
+  CheckTrue(M.Kind = ebkNone, 'model closed');
+  CheckEqual('', M.NoteText, 'close clears note');
+end;
+
 { ── E3-T2 匹配器单源（纯函数层）：smart-case / 整词 / 不重叠 / 上限 /
   二分相交 / 全部替换（literal，非正则）/ 行号解析 / 栏文格式 ── }
 procedure TestFindMatcher;
@@ -7019,6 +7183,7 @@ begin
   T.Test('comment toggle pure (T4.4)', @TestCommentTogglePure);
   T.Test('comment toggle language matrix (T4.4)', @TestCommentToggleLanguageMatrix);
   T.Test('comment toggle wired (T4.4)', @TestCommentToggleWired);
+  T.Test('find bar model pure (T4.1)', @TestFindBarModelPure);
 
   if not T.Run then
     Halt(1);

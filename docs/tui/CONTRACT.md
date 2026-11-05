@@ -4310,3 +4310,35 @@ out AError): Boolean` 供栏重扫前判非法模式（不改 `decor.pas:459` �
 非法 fail-soft）；L4 装配门测（`BarKey` 全矩阵 + `FindApplySpan` 回退 +
 预览高亮）；L5 `test_editor`/`test_loop`/`test-tui`/`check-editor-1m`(12/12
 + regex 门)/`check-core`/`check-modules`/`check-duplication`/静态门全绿后提交。
+
+## 68. T4.1 L2 查找栏纯模型落地（2026-11-06，R928）
+
+**纯单元 `code888.tui.editor.findbar`**（`{$modeswitch advancedrecords}`，
+record `TFindBarModel`，零 IO / 零命中扫描 / 零栏文格式化 / 零第二套光标·
+选区状态机）：100% 复用 core `nextpas.core.tui.widget.lineedit.TLineEdit`
+（`HandleKey`/`HandleMouse`/`ApplyPaste`/`SelectedText`/`SelVisibleCols`），
+本单元只加：三型 Kind + 双字段路由 + `Regex/Case/WholeWord` 标志 + 64 槽历史
+环 + 错误 note + `TFindBarKeyResult` 出参（`Changed/Research/UndoRedo/
+WantPaste/WantCopy/CloseBar/Commit/ReplaceAll`）。
+
+- 键路：元键（Esc/Enter/Ctrl+Enter/Tab/Alt+W/R/M/Ctrl+Z/Y/U/A + Up/Down
+  历史 + goto 数字）在本层；其余编辑键全权委托 `TLineEdit.HandleKey`。
+  `Ctrl+A` 字段全选只经公开的 `Home + Shift+End` 组合达成（不碰 core
+  `TLineEdit` 的 private `FState`）；`Ctrl+Z/Y` 以 `UndoRedo` 出参交还编辑面。
+- goto 段：只收 ASCII 数字 + **8 位帽在纯层收口**（`ApplyPaste` 内过滤并
+  钳制，宿主不再另写第二份 `EditorBarPasteDigits` 语义）。
+- 状态：`TEditorBarKind` 唯一声明下沉本单元（`ebkNone=0` append-only），
+  `session.editor` 以类型别名 + const 转发导出（T3.5 同形，公共 API 零改）。
+- 错误 note 显式态：编辑即清、开栏/关栏清；`SetNote` 供 L3 非法正则投影。
+- 消费登记：`scripts/core-required-symbols.txt` 增
+  `unit nextpas.core.tui.widget.lineedit;`，`make check-core` **185**
+  capabilities（units 103 + symbols 82）missing 0；allowlist regen
+  edges=**2971** 全登记（新边 findbar→event/lineedit、session.editor→findbar）。
+
+**验收**：`test_editor` **96/96**（`find bar model pure (T4.1)`：历史环
+3 槽+去重+Up/Down 回草稿；可打印/Left/Right/Home/End/Delete/Backspace
+委托；Ctrl+A 全选替换、Ctrl+U 清字段、Ctrl+Z/Y 出参、Ctrl+V/C 出参；
+Tab 切段 + Ctrl+Enter/Enter/Esc；Alt+W/R/M 三标志 + Research；Enter 入栈
+→Up/Down 翻；goto 数字/字母拒/8 位帽/无历史；粘贴插光标、鼠标拖选、
+错误 note 显式态、Close 清态）。`check-modules` PASS、`check-core` PASS、
+`docs-check` PASS（3523）。零 core 源码改动。

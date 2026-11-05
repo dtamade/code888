@@ -1645,6 +1645,12 @@ end;
 > L4 接线 → L5 探针/门测推进。core 零反哺（`regex`/`casefold`/`text.search`/
 > `lineedit` 均已在 core main；仅登记消费符号 `widget.lineedit`）。
 >
+> **L2 落地（2026-11-06，R928）**：纯单元 `code888.tui.editor.findbar`
+> 交付（薄封装 core `TLineEdit`，零命中扫描/零栏文/零第二套状态机）；
+> `TEditorBarKind` 单源下沉并以别名导出；`widget.lineedit` 登记消费符号；
+> 门测 `find bar model pure` 绿（96/96）。L3（匹配器正则/Unicode fold）
+> / L4（decor + session.editor 接线）/ L5（探针与 1MiB 门）按序推进。
+>
 #### T4.1 查找栏完整编辑、正则与预览（4d）
 
 - **问题**：查找栏不能移动光标/Home/End/Delete/Ctrl+A/鼠标；无历史；无正则；无大小写显式开关；无增量预览。

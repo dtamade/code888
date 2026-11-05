@@ -14350,3 +14350,17 @@
 - 验证：`make docs-check` PASS（check-editor-plan 全字段 + 出站链接 OK）；本轮零代码改动，`test_editor` 95/95 / `test-tui` 33 全绿沿用 R926 结论（未重跑，状态层）。
 - 结论：状态/裁决落盘完成，L1 验收通过；下一步 L2 纯层 `code888.tui.editor.findbar` + `widget.lineedit` 登记 + `check-core` + 纯层门测。
 - 下一步：L2 实现（R928）。
+
+## R928 — T4.1 L2 查找栏纯模型（2026-11-06）
+
+- 时间：开始 2026-11-06 07:05；结束 2026-11-06 07:55（CST）。
+- 目标：交付纯层 `code888.tui.editor.findbar`（薄封装 core `TLineEdit`），登记消费符号，`check-core` 硬门绿，纯层门测绿；为 L3/L4 接线提供单源状态所有权。
+- 改动：
+  - 新纯单元 `src/code888.tui.editor.findbar.pas`（advancedrecords record `TFindBarModel`）：三型 Kind + 双字段路由 + `Regex/Case/WholeWord` 标志 + 64 槽历史环 + 错误 note + `TFindBarKeyResult` 八出参；编辑键全权委托 `TLineEdit.HandleKey/HandleMouse/ApplyPaste`，元键（Esc/Enter/Ctrl+Enter/Tab/Alt+W/R/M/Ctrl+Z/Y/U/A/Up/Down/goto 数字）本层处理。`Ctrl+A` 字段全选只经公开 `Home+Shift+End` 组合（不碰 core private `FState`）；goto 8 位帽 + 数字过滤**在纯层收口**（宿主不再另写第二份）；编辑即清错误 note（显式态）。
+  - `src/code888.tui.session.editor.pas`：`TEditorBarKind` 改类型别名 + const 转发（T3.5 同形，公共 API 零改），唯一声明下沉 findbar。
+  - `scripts/core-required-symbols.txt` 登记 `unit nextpas.core.tui.widget.lineedit;`；`scripts/module-allowlist.txt` regen（edges=2971）；`docs/plans/tui-allowlist.md` / `docs/module-registry.md` 注册新单元与三条新边；`docs/testing.md` 计数 3523；`docs/tui/CONTRACT.md` §68；`docs/tui/remediation.md` T4.1 L2 落地注；本轮 progress。
+  - `tests/tui/test_editor.lpr` 新增 `find bar model pure (T4.1)` 腿（历史环 cap/去重/Up/Down 回草稿；Left/Right/Home/End/Delete/Backspace 委托；Ctrl+A 全选替换、Ctrl+U/Z/Y/V/C 出参；Tab 切段 + Enter/Ctrl+Enter/Esc；Alt+W/R/M 标志；历史接线；goto 数字/字母拒/8 位帽/无历史；粘贴插光标、鼠标拖选、错误 note、Close 清态）。
+- 过程中修正：① record 带 private 方法需 `{$modeswitch advancedrecords}`；② 历史分支原草案会调用 `HistoryStep` 两次，改为单次按方向步进；③ `TEditorBarKind` 双声明导致门测类型冲突 → 下沉单源 + 别名；④ 门测暴露 goto 粘贴绕过 8 位帽 → 把帽子收进纯层（与既有 `EditorBarPasteDigits` 同口径），断言改 `'71234567'`。
+- 验证：`test_editor` **96/96**（新增腿绿）；`make check-core` **185** capabilities（units 103 + symbols 82）missing 0；`make check-modules` enforce PASS（edges=2971 registered=2971）；`make docs-check` PASS（gen-test-count 3523）；`check-editor-structure`/`check-duplication`/`check-codelink-anchors` 沿用全绿（本轮新单元 474 行/record 无类方法，未触结构门上限）。零 core 源码改动。
+- 结论：L2 验收通过，栏状态所有权收敛到纯层；下一步 L3 `editor.find.pas` 正则/Unicode fold/截断/栏文单源 + 门测。
+- 下一步：L3 实现（R929）。

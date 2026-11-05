@@ -48,6 +48,7 @@ uses
   code888.tui.session.view.geom,
   code888.tui.editor.doc,
   code888.tui.editor.find,
+  code888.tui.editor.findbar,
   code888.tui.editor,
   code888.tui.editor.options,
   code888.tui.editor.complete,
@@ -59,6 +60,12 @@ type
   TSessionTheme = code888.tui.theme.TTuiTheme;
 
 const
+  { T4.1：栏型枚举字面量（唯一声明 editor.findbar，门面 const 转发） }
+  ebkNone = code888.tui.editor.findbar.ebkNone;
+  ebkFind = code888.tui.editor.findbar.ebkFind;
+  ebkReplace = code888.tui.editor.findbar.ebkReplace;
+  ebkGoto = code888.tui.editor.findbar.ebkGoto;
+
   { 打开拒绝行文（verdict 四态 + 窄口缺席；§E1.6「失败不静默」）。
     文案进状态行（会话 SetCopyHint），不是编辑页脚——拒绝时无页面可挂脚。 }
   kEditorOverCapNote = '打开失败：超过大小上限';
@@ -136,10 +143,14 @@ type
     TClipboard + hint 单源），编辑页只发不落。nil = 不发射（门测裸面）。 }
   TEditorCopyFn = procedure(const AText: string) of object;
 
-  { E3-T2 页脚查找/替换/跳转栏（一栏三型；栏开时键路全在本页消化）：
-    ebkFind = Ctrl+F（单查询字段）；ebkReplace = Ctrl+H（查询/替换两字段，
-    Tab 切换）；ebkGoto = Ctrl+G（行号单字段，Enter 跳转）。 }
-  TEditorBarKind = (ebkNone, ebkFind, ebkReplace, ebkGoto);
+  { T4.1：栏型唯一声明下沉 `code888.tui.editor.findbar`（纯模型层），
+    本单元类型别名导出保持既有公共 API；枚举字面量以 const 转发（T3.5
+    同形），使门测/调用方 `uses session.editor` 即可判 `= ebkFind` 等。
+    语义：ebkFind = Ctrl+F 单查询字段；ebkReplace = Ctrl+H 查询/替换两字段
+    （Tab 切换）；ebkGoto = Ctrl+G 行号单字段（Enter 跳转）。栏开时键路
+    全在本页消化。 }
+  TEditorBarKind = code888.tui.editor.findbar.TEditorBarKind;
+
 
   { 编辑页控制器（会话持有；Free 释放 FEd） }
   TEditorPageCtl = class
