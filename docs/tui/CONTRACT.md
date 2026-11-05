@@ -4576,3 +4576,40 @@ Ctrl+V 读假系统剪贴板并写入、栏内 Ctrl+V 写查询字段且正文�
 `test-tui` 33 全绿、`check-editor-1m` 12 门 PASS、`check-core`
 186 missing 0、`check-modules` edges=**2979**、
 静态门/`docs-check`（3529）全绿。
+
+## 75. T4.3 整卡收口与取舍裁决（2026-11-06，R935）
+
+**完成标准核验（卡片 `:1724`「三路可测；焦点路由一致」）**：
+
+| 验收项 | 证据 |
+|---|---|
+| 系统文本路 | `clipboard wired (T4.3)`：`TPasteProvider` 假剪贴板注入 → 正文/栏 Ctrl+V 写入（R934） |
+| 内建兜底路 | 同腿：`ReadPasteText=False` → 不拦截 → core `Paste` 回退、正文不被空串破坏（R934） |
+| OSC52 路 | **写侧**：`test_session.lpr:6102-6108` `TuiClipboardEligible(cmOSC52/cmExternal/cmNone)` + `:6585-6590` `TuiCopyHintText` 三态 + `:8201` `TuiCopyDecide`；经既有 `CopyToClipboard→TClipOpCtl→session.clipboard` 单源发射。**读侧按三仓裁决不实现**（§72/§115 三家零命中），故卡片字面「读系统/OSC52/内建」= 写侧三通道 + 读侧 external 链 + 内建兜底 |
+| 焦点路由一致 | `TuiClipboardPasteRoute` 纯判据 5 态（R933）+ `clipboard wired` 栏/正文/替换第二字段/栏压过正文选区（R934） |
+| 无选区 Ctrl+C / Ctrl+X 单撤销 | `TestEditorPageClipboard`（E3-T5 既有腿，`test_editor.lpr`）零回归 |
+| 测试假剪贴板 | `TPasteProvider`（读）/ `TCopyCatcher`（写）/ `FCopySink`（会话写）三注入点对称 |
+
+**取舍裁决（不静默跳过卡片项）**：
+- **图片占位符**：卡片 `:1721` 的「图片占位符」属 **composer `TPasteCtl`
+  既有链**（`session.paste.pas:166 TryPasteClipboardImage`：
+  `ReadClipboardImageBytes`→魔数 mime→占位符），编辑页右栏是**纯文本
+  buffer**，无图片表示；把占位符塞进文件正文会破坏 E3-T9「大粘贴不引入
+  占位机制」裁决且无渲染面。故本卡按会话 `PasteTerminalText`（`:2906`
+  按焦点分流：编辑页在场 → `FEditorCtl.PasteText` 文本；否则 →
+  `FPasteCtl` 图片/文本链）保持分流，**不新增编辑页图片语义**。该取舍
+  在卡片完成块与 progress R935 明确记录。
+- **中键（T4.2 前置 `:1705`）**：本卡只冻结门面 `Read/Write/Route`
+  三口（§72），不实现 T4.2 手势本身；T4.2 复用同一 `ReadPasteText`
+  即可，避免返工。
+- **双写收敛**：Ctrl+C/X 保持 `FCopy`（系统出口）+ core 内建
+  `CopySelection/CutSelection` 同步（CONTRACT §E3-T5 `:2436`），语义
+  为「系统优先、内建兜底」，不改 core、不删既有单撤销步。
+
+**整卡验收（R932–R935）**：`test_editor` **102/100→102**、
+`test_session` **242/242**、`test_loop` **3×133/0/0**、
+`test-tui` **33 全绿**、`check-editor-1m` **12 门 + mem PASS**、
+`check-core` **186** missing 0、`check-modules` edges=**2979**、
+结构/重复/链接/docs-check（3529）全绿。负控 2 组（纯路由 L2 判据
+可摘 + L3 `BarKey.WantPaste` 断开）均红→逐字节还原绿。零 core
+源码改动、零 1MiB 门回归、零 `IRunPort`/`TFakeRuntimePort` 改动。

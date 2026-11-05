@@ -14454,3 +14454,14 @@
 - 验证：`test_editor` **102/102**；**负控**：断开 `BarKey.WantPaste` 的 `ReadPasteText` → `clipboard wired` 腿红（101/1），逐字节还原 `RESTORE=IDENTICAL` 复绿；`test-tui` **33 全绿**；`check-editor-1m` **12 门 PASS**（1MiB 门零回归）；`check-core` **186** missing 0；`check-modules` enforce PASS（edges=2979）；`check-editor-structure`/`check-duplication`/`check-codelink-anchors`/`docs-check`(3529) PASS。
 - 结论：L3 验收通过，卡片「三路可测 / 焦点路由一致」核心兑现；下一步 L4 全量验证 + 整卡文档/ROADMAP 收口 + 提交。
 - 下一步：L4（R935）。
+
+## R935 — T4.3 L4 全量验证与整卡收口（2026-11-06）
+
+- 时间：开始 2026-11-06 13:30；结束 2026-11-06 14:10（CST）。
+- 目标：T4.3 整卡全量验证、完成标准核验、取舍裁决落盘、ROADMAP 收口与提交。
+- 完成标准核验（卡片 `:1724`）：三路可测（系统文本假剪贴板 / 内建兜底回退 / OSC52 写侧 `test_session.lpr:6102-6108,6585-6590,8201` 既有三态腿；**OSC52 读按三仓裁决不实现**）+ 焦点路由一致（纯判据 5 态 + 装配 4 腿）。无选区 Ctrl+C / Ctrl+X 单撤销由 `TestEditorPageClipboard` 既有腿零回归覆盖。
+- **取舍裁决（不静默跳过卡片项）**：① 图片占位符属 composer `TPasteCtl.TryPasteClipboardImage` 既有链（`session.paste.pas:166`），编辑页右栏是纯文本 buffer 无图片表示，塞占位符会破坏 E3-T9「大粘贴不引入占位机制」→ 由会话 `PasteTerminalText`（`:2906`）按焦点分流（编辑页→文本 `PasteText`；composer→图片/文本链），**不新增编辑页图片语义**；② 中键手势属 T4.2（前置 `:1705`），本卡只冻结门面 `Read/Write/Route` 三口供复用；③ Ctrl+C/X 保持 `FCopy` 系统出口 + core 内建同步（§E3-T5），语义「系统优先、内建兜底」，不改 core/单撤销步。
+- 改动：文档收口（`docs/tui/CONTRACT.md` §75、`docs/plans/ROADMAP.md` T4.3 DONE + 下一卡 T4.2、`docs/tui/remediation.md` 整卡完成块）、本轮 progress。零代码改动（L3 已交付）。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_editor` **102/102**、`test_session` **242/242**（改了 session.pas 故重编重跑）、`test_loop` **3×133/0/0 全绿**（本轮 T-23 未命中）、`make test-tui` **33 全绿**、`make check-editor-1m` **12 门 + mem PASS**（1MiB 零回归）、`check-core` **186** missing 0、`check-modules` enforce PASS（edges=2979）、`check-editor-structure`/`check-duplication`/`check-codelink-anchors`/`docs-check`(3529) PASS、冲突标记零。**负控 2 组**（L2 纯判据可摘 / L3 `BarKey.WantPaste` 断开）均红→逐字节还原 `RESTORE=IDENTICAL` 绿。
+- 结论：T4.3 整卡（R932–R935）完成，D17 修复、T4.1 遗留 WantPaste 补齐、三路/焦点路由一致、零 core 反哺、零 1MiB 门回归。ROADMAP 已标 T4.3 DONE、下一卡 T4.2（3B 单写者链末卡）；T5.1 仍暂缓（core main 脏）。
+- 下一步：T4.2 鼠标完整性。

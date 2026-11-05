@@ -1735,6 +1735,20 @@ end;
 > `session` 装配注入 `ReadSystemClipboardText`；门测 `clipboard wired`
 > 绿（102/102），负控断开接线红→还原绿。L4 全量验证/文档/提交续推。
 >
+> **T4.3 整卡完成（2026-11-06，R932–R935）**：完成标准核验
+> 「三路可测」（系统文本 `clipboard wired` 假剪贴板 / 内建兜底回退分支 /
+> OSC52 写侧 `test_session.lpr` 既有 `TuiClipboardEligible`/`TuiCopyDecide`
+> 三态腿；OSC52 读按三仓裁决不实现）+「焦点路由一致」（`TuiClipboardPasteRoute`
+> 5 态 + 栏/正文/替换字段/栏压过选区 4 装配腿）。无选区 Ctrl+C、Ctrl+X
+> 单撤销由 `TestEditorPageClipboard` 既有腿零回归覆盖。
+> **取舍如实记录**：图片占位符属 composer `TPasteCtl` 既有链、编辑页是纯
+> 文本 buffer 不新增（避免破坏 E3-T9）；中键手势属 T4.2，本卡只冻结
+> `Read/Write/Route` 门面口。证据：test_editor 102/102、test_session
+> 242/242、test_loop 3×133/0/0、test-tui 33 全绿、check-editor-1m 12 门
+> +mem PASS、check-core 186、check-modules edges=2979、静态门全绿、
+> 负控 2 组红→逐字节还原绿；零 core 反哺。详见 `CONTRACT.md` §§72–75。
+> 下一卡按 3B 单写者链 = **T4.2 鼠标完整性**。
+>
 #### T4.3 剪贴板统一路由（2d）
 
 - **问题**：编辑页 Ctrl+V 走 core 内建剪贴板，系统剪贴板读路径不可达；复制有 OSC52/系统分支但入口不统一。
