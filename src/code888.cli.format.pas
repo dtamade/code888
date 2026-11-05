@@ -286,7 +286,8 @@ begin
   WriteLn('  session replay <id> [--list] [--turn <assistantId>] [--verify]');
   WriteLn('                   Deterministic replay: re-fold the recorded model stream offline and');
   WriteLn('                   byte-compare the assistant message (--list shows recorded turns;');
-  WriteLn('                   --turn selects one; default = latest; plain|json)');
+  WriteLn('                   --turn selects one; default = latest; --all verifies every turn;');
+  WriteLn('                   --against-session also compares events.jsonl; plain|json)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
   WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]');

@@ -13931,3 +13931,26 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3486 passed / 0 failed / 6 skipped**（R905 基线 3479 + 本轮 7 条；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r906-full.log`）。同轮 docs-check / check-duplication / check-followup / gen-test-count --check / check-cli-contract（45/45）全 PASS。
 - 结论：确定性重放产品链（录制 → 列 → 零网络重放 → 字节校验 → CLI 分档退出）打通；三仓缺口由「声称」变为「可运行证据」。诚实边界：只覆盖「模型流 → 消息」折叠确定性，不重放工具副作用。
 - 下一步：显式列文件提交；补齐 `docs/reference-codebases.md` 三仓对照小节已完成；下一刀回到 M14 codelink（外部依赖仍阻塞）或按 ROADMAP §4 另择增量。
+
+## R907 — 重放批量校验 + 会话真源对账（2026-11-05）
+
+- 时间：开始 2026-11-05 12:05，结束 2026-11-05 13:23。
+- 目标：把 R906 的单条「记录内部自洽」升级为 CI 可用的批量校验，并补上「记录是否仍是会话事实」的对账，防止记录自洽但与 `events.jsonl` 真源漂移。
+- 改动：
+  - `src/code888.session.flightrec.pas`：`FlightRecVerify` 增可选 `ACompareJson`（默认空，旧调用零改）；折叠结果先比 expected（`mismatch`），再比传入的会话真源 JSON（`durable_mismatch at byte …`）。
+  - `src/code888.cli.parse.pas`：`ParseReplayOptions` 增 `--all` / `--against-session`；`--all` 与 `--turn`/`--list` 互斥，`--against-session` 仅 verify 用；重复/未知仍拒。
+  - `src/code888.cli.sessionops.pas`：`--all` 遍历 `FlightRecList` 逐条校验（不早停，逐条报失败，退出码取首条失败分类；成功 `ok turns=N`）；`--against-session` 按 assistant id 从 `TSession.GetMessage` 取同一条消息并 `MessageToJSON` 对账，已被 rewind 移除 → `not_in_track:<id>`；批量 JSON `{"ok","session","turns","results":[…]}`。
+  - `src/code888.cli.format.pas` / `docs/cli/*` / `docs/user-guide.md` / `docs/server/CONTRACT.md`：帮助与契约同步。
+  - `tests/session/test_session.lpr`：roundtrip 测试追加 durable mismatch / equal 两腿（不新增 T.Test）。
+  - `tests/phase1/test_phase1.lpr`：解析测试追加 `--all` / `--against-session` 正反例（不新增 T.Test）。
+  - `scripts/check_server_e2e.py`：场景 B 追加 `session replay e2e-1 --all --against-session` 断言。
+- 验证：
+  - `test_session` **236 passed / 0 failed / 0 skipped**（durable 两腿在 roundtrip 内）；`test_phase1` **227 passed / 0 failed / 0 skipped**。
+  - 真机 batch：两 turn 后 `--all` → `ok turns=2`；`--all --against-session` → `ok turns=2`；JSON 两条 results 均为 ok。
+  - 真机负控 1（批量 CRC）：翻转旧记录体 → `--all` 报 `turn=msg-cli-analyze-8 load_failed:crc_mismatch`，另一条仍 ok，退出 **2**；JSON 同一结果 `ok:false` 且逐条 results 保留。
+  - 真机负控 2（真源对账）：rewind 丢弃一条消息后，同条不带 `--against-session` 仍 `ok`；带 `--against-session` → `not_in_track:<id>`，退出 **1**（证明对账是独立判据，不靠内部自洽冒充）。
+  - `python3 scripts/check_server_e2e.py`：全场景 PASS，末行 `all server e2e checks green`。
+  - `make check-modules`：enforce **PASS** — edges=2934 registered=2934 unregistered=0 expired=0 dead=0；`docs-check` / `gen-test-count --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3486 passed / 0 failed / 6 skipped**（6 = `test_http` gated DEFERRED；`ttest_entries=3493` 不变，本轮只加断言未加 T.Test；日志 `~/.cache/gotmp/opencode/r907-full.log`）。
+- 结论：`session replay` 现在既能单条诊断，也能 CI 批量校验，并能区分「记录自洽」与「记录仍是会话事实」。诚实边界不变：不重放工具副作用。
+- 下一步：显式列文件提交；之后评估崩溃矩阵（SIGKILL × 多时点）或回 M14 codelink（外部依赖仍阻塞）。

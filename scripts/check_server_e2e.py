@@ -230,6 +230,12 @@ def daemon_handshake(sockpath: str, home: str) -> None:
     out = q.stdout.decode(errors="replace")
     assert q.returncode == 0 and out.startswith("ok turn="), \
         f"R906 replay verify failed: rc={q.returncode} out={out[:160]} err={q.stderr[:160]}"
+    q = subprocess.run([BIN, "session", "replay", "e2e-1", "--all",
+                        "--against-session"], capture_output=True, timeout=30,
+                       env=env)
+    out = q.stdout.decode(errors="replace")
+    assert q.returncode == 0 and out.startswith("ok turns="), \
+        f"R907 replay batch failed: rc={q.returncode} out={out[:160]} err={q.stderr[:160]}"
 
 
 def breakpoint_namekey(sockpath: str, home: str) -> None:

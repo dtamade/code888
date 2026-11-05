@@ -51,7 +51,7 @@ git --version && make --version
 | `code888 worktree apply <id> [--mode commits\|patch\|dirty\|three_way]` | **应用托管树**：缺省 `commits`（ worktree 内 staged 变更提交）；`patch` 落盘 `.code888/patches/<id>.patch`；`dirty` 默认禁用 → 退出 2（附启用提示）；未知 id → 退出 1；重复 `--mode`/显式空值/坏词面 → 退出 1；v1 仅 plain |
 | `code888 session rewind --session <id> --to <n>` | **回滚到第 n 个 user turn（T-32）**：保留前 n 个 user turn，`0` = 全丢；只追加 `checkpoint_rolled_back` 标记与 pre-rollback 点，不改写 `events.jsonl`；plain `rewound … dropped=… kept=… fs_restored=0 git_restored=0`，`--format json` 同字段；退出 0/1（用法/未知/越界/无可回滚）/2（损坏或回滚失败） |
 | `code888 session recover --session <id> [--retry <turn> \| --abandon <turn>]` | **崩溃续跑（T-32）**：缺省列出 kill -9 后未收尾 turn（`tN messages=… latest=… prompt_cut=… prompt=…`；`--format json` 同字段）；`--retry <turn>` 仅限末条 intent，折叠残留消息后以独立进程重跑原始 prompt 并回传退出码；`--abandon <turn>` 幂等退役；退出 0/1（用法/未知/无此 turn/门禁拒绝）/2（损坏或 journal 读写失败）；`jsonl` → 1 |
-| `code888 session replay <id> [--list] [--turn <assistantId>] [--verify]` | **确定性重放（R906）**：零网络重折已录模型流并逐字节校验；`--list` 列记录（`seq=… turn=… site=… deltas=… bytes=… truncated=…`，json 信封 `{"session","recordings":[…]}`）；缺省/`--verify` 成功 `ok turn=… deltas=…`；不一致 `mismatch at byte …`；退出 0（通过/列表）/1（用法/缺席/不一致）/2（记录损坏）；`jsonl` → 1 |
+| `code888 session replay <id> [--list] [--turn <assistantId>] [--verify] [--all] [--against-session]` | **确定性重放（R906/R907）**：零网络重折已录模型流并逐字节校验；`--list` 列记录（`seq=… turn=… site=… deltas=… bytes=… truncated=…`，json 信封 `{"session","recordings":[…]}`）；缺省/`--verify` 成功 `ok turn=… deltas=…`；不一致 `mismatch at byte …`；`--all` 全量校验（成功 `ok turns=N`，json 带 results）；`--against-session` 追加与 `events.jsonl` 真源对账（`durable_mismatch` / `not_in_track`）；退出 0（通过/列表）/1（用法/缺席/不一致）/2（记录损坏）；`jsonl` → 1 |
 
 ### 2.1 会话旗标（全局，互斥，可与子命令组合）
 

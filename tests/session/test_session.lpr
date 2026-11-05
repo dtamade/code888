@@ -9456,6 +9456,13 @@ begin
     CheckFalse(List[0].Truncated, 'not truncated');
     CheckTrue(FlightRecVerify(Dir, 'msg-1', Detail), 'verify ok: ' + Detail);
     CheckTrue(Pos('deltas=2', Detail) > 0, 'verify detail: ' + Detail);
+    { R907：自洽记录与会话真源不一致时必须报 durable_mismatch }
+    CheckFalse(FlightRecVerify(Dir, 'msg-1', Detail, '{"id":"wrong"}'),
+      'durable mismatch rejected');
+    CheckTrue(Pos('durable_mismatch at byte', Detail) > 0,
+      'durable mismatch detail: ' + Detail);
+    CheckTrue(FlightRecVerify(Dir, 'msg-1', Detail, Expected),
+      'durable equal passes: ' + Detail);
     CheckTrue(FlightRecLoad(Dir, 'msg-1', T, Reason), 'load ok: ' + Reason);
     CheckEqual(2, Length(T.Deltas), 'loaded deltas');
     CheckEqual(Expected, T.Expected, 'expected preserved');

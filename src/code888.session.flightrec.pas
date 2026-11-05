@@ -77,9 +77,10 @@ function FlightRecLoad(const APersistDir, AAssistantId: string;
   out ATurn: TFlightRecTurn; out AReason: string): Boolean;
 
 { 折叠重放并逐字节比对（零网络）。成功 = 记录中的模型流重新折叠后与
-  记录时的 assistant 消息 JSON 完全一致。 }
+  记录时的 assistant 消息 JSON 完全一致。ACompareJson 非空时再与会话
+  真源（events.jsonl 折叠出的同 id 消息）对账（R907）。 }
 function FlightRecVerify(const APersistDir, AAssistantId: string;
-  out ADetail: string): Boolean;
+  out ADetail: string; const ACompareJson: string = ''): Boolean;
 
 { 目录路径（空 persist dir → ''；调用方可先判空）。 }
 function FlightRecDir(const APersistDir: string): string;
@@ -550,7 +551,7 @@ begin
 end;
 
 function FlightRecVerify(const APersistDir, AAssistantId: string;
-  out ADetail: string): Boolean;
+  out ADetail: string; const ACompareJson: string): Boolean;
 var
   T: TFlightRecTurn;
   Reason, Err, Actual: string;
@@ -570,15 +571,25 @@ begin
     Exit;
   end;
   Actual := MessageToJSON(M);
-  if Actual = T.Expected then
+  if Actual <> T.Expected then
   begin
-    ADetail := 'ok turn=' + T.Info.Assistant + ' deltas=' +
-      IntToStr(Length(T.Deltas));
-    Exit(True);
+    I := FirstDiff(T.Expected, Actual);
+    ADetail := 'mismatch at byte ' + IntToStr(I) + ' (expected ' +
+      IntToStr(Length(T.Expected)) + 'B actual ' + IntToStr(Length(Actual)) + 'B)';
+    Exit;
   end;
-  I := FirstDiff(T.Expected, Actual);
-  ADetail := 'mismatch at byte ' + IntToStr(I) + ' (expected ' +
-    IntToStr(Length(T.Expected)) + 'B actual ' + IntToStr(Length(Actual)) + 'B)';
+  { R907：与会话真源对账（可选）。记录体折叠结果必须与 events.jsonl 折叠
+    出的同 id 消息逐字节一致；否则记录虽然自洽，却已不是该会话的事实。 }
+  if (ACompareJson <> '') and (Actual <> ACompareJson) then
+  begin
+    I := FirstDiff(ACompareJson, Actual);
+    ADetail := 'durable_mismatch at byte ' + IntToStr(I) + ' (track ' +
+      IntToStr(Length(ACompareJson)) + 'B folded ' + IntToStr(Length(Actual)) + 'B)';
+    Exit;
+  end;
+  ADetail := 'ok turn=' + T.Info.Assistant + ' deltas=' +
+    IntToStr(Length(T.Deltas));
+  Result := True;
 end;
 
 end.

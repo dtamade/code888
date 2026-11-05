@@ -67,12 +67,13 @@ function ParseRewindOptions(const ARest: array of string; out ASession: string;
   N，归一为 tN；重复/空值/非法/未知一律 False + AErr）。 }
 function ParseRecoverOptions(const ARest: array of string;
   out ASession, AAction, ATurn: string; out AErr: string): Boolean;
-{ R906：replay 旗标纯解析（--session 必需；--list 与 --verify 互斥且
-  皆缺 = verify 最近一条；--turn <assistantId> 仅 verify 用；位置参数
-  首个非旗标词也接受为 session id，便于 `session replay <id>`。
+{ R906/R907：replay 旗标纯解析（--session 必需；--list 与 --verify 互斥且
+  皆缺 = verify 最近一条；--turn <assistantId> 仅 verify 用；--all 校验
+  全部记录（与 --turn/--list 互斥）；--against-session 追加与 events
+  真源对账（仅 verify 用）；位置参数首个非旗标词也接受为 session id。
   重复/空值/未知一律 False + AErr）。 }
 function ParseReplayOptions(const ARest: array of string;
-  out ASession, ATurn: string; out AList, AVerify: Boolean;
+  out ASession, ATurn: string; out AList, AVerify, AAll, AAgainst: Boolean;
   out AErr: string): Boolean;
 { M14-L5-② T-X2：远端端点纯解析（只认 --addr/--port；空 Rest 即本地态
   AHasTcp=False；未知项一律 False + AErr；--uds 禁止，互斥由调用方判）。 }
@@ -1900,24 +1901,28 @@ begin
   Result := True;
 end;
 
-{ R906：replay 旗标纯解析实现（见接口注）。 }
+{ R906/R907：replay 旗标纯解析实现（见接口注）。 }
 function ParseReplayOptions(const ARest: array of string;
-  out ASession, ATurn: string; out AList, AVerify: Boolean;
+  out ASession, ATurn: string; out AList, AVerify, AAll, AAgainst: Boolean;
   out AErr: string): Boolean;
 var
   I: Integer;
-  SessSeen, TurnSeen, ListSeen, VerifySeen: Boolean;
+  SessSeen, TurnSeen, ListSeen, VerifySeen, AllSeen, AgainstSeen: Boolean;
 begin
   Result := False;
   ASession := '';
   ATurn := '';
   AList := False;
   AVerify := False;
+  AAll := False;
+  AAgainst := False;
   AErr := '';
   SessSeen := False;
   TurnSeen := False;
   ListSeen := False;
   VerifySeen := False;
+  AllSeen := False;
+  AgainstSeen := False;
   I := 0;
   while I <= High(ARest) do
   begin
@@ -1981,6 +1986,24 @@ begin
       end;
       VerifySeen := True;
     end
+    else if ARest[I] = '--all' then
+    begin
+      if AllSeen then
+      begin
+        AErr := CliDuplicateText('--all');
+        Exit;
+      end;
+      AllSeen := True;
+    end
+    else if ARest[I] = '--against-session' then
+    begin
+      if AgainstSeen then
+      begin
+        AErr := CliDuplicateText('--against-session');
+        Exit;
+      end;
+      AgainstSeen := True;
+    end
     else if (ARest[I] <> '') and (ARest[I][1] <> '-') then
     begin
       if SessSeen then
@@ -2008,8 +2031,25 @@ begin
     AErr := '--list and --verify are mutually exclusive';
     Exit;
   end;
+  if AllSeen and ListSeen then
+  begin
+    AErr := '--list and --all are mutually exclusive';
+    Exit;
+  end;
+  if AllSeen and TurnSeen then
+  begin
+    AErr := '--all and --turn are mutually exclusive';
+    Exit;
+  end;
+  if AgainstSeen and ListSeen then
+  begin
+    AErr := '--against-session requires verify';
+    Exit;
+  end;
   AList := ListSeen;
   AVerify := VerifySeen or (not ListSeen);
+  AAll := AllSeen;
+  AAgainst := AgainstSeen;
   Result := True;
 end;
 

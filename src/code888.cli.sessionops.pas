@@ -106,6 +106,7 @@ uses
   nextpas.core.text.utf8,
   code888.cli.parse,
   code888.protocol,
+  code888.protocol.codec,
   code888.session,
   code888.session.flightrec,
   code888.session.export,
@@ -1421,6 +1422,55 @@ begin
   Result := B.ToString;
 end;
 
+function ReplayBatchJson(const ASession: string;
+  const ARecs: TFlightRecInfoArray; const ADetails: TStringArray;
+  AAllOk: Boolean): string;
+var
+  B: IJsonBuilder;
+  I: Integer;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('ok'); B.Bool(AAllOk);
+  B.Key('session'); B.Str(ASession);
+  B.Key('turns'); B.Int(Length(ARecs));
+  B.Key('results');
+  B.BeginArray;
+  for I := 0 to High(ARecs) do
+  begin
+    B.BeginObject;
+    B.Key('turn'); B.Str(ARecs[I].Assistant);
+    B.Key('ok'); B.Bool(Pos('ok turn=', ADetails[I]) = 1);
+    B.Key('detail'); B.Str(ADetails[I]);
+    B.EndObject;
+  end;
+  B.EndArray;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+{ 会话真源里按 id 找消息并编码（R907 对账用；只复制命中的一条）。 }
+function SessionMessageJson(const S: TSession; const AId: string;
+  out AJson: string): Boolean;
+var
+  I: Integer;
+  M: TMessage;
+begin
+  Result := False;
+  AJson := '';
+  if AId = '' then
+    Exit;
+  for I := S.MessageCount - 1 downto 0 do
+  begin
+    M := S.GetMessage(I);
+    if M.Id = AId then
+    begin
+      AJson := MessageToJSON(M);
+      Exit(True);
+    end;
+  end;
+end;
+
 { 记录损坏与记录缺席分家：缺席 = 用法/选择问题（1）；crc/头/体/截断/
   折叠失败 = 数据不可信（2），与 ESessionCorrupt 同口径 fail-closed。 }
 function ReplayFailExit(const ADetail: string): Integer;
@@ -1437,13 +1487,15 @@ end;
 function CliSessionReplay(const ARest: array of string;
   const Fmt: string): Integer;
 var
-  SessId, Turn, Err, Detail: string;
-  ListMode, VerifyMode: Boolean;
+  SessId, Turn, Err, Detail, Cmp, FailDetail: string;
+  ListMode, VerifyMode, AllMode, AgainstMode: Boolean;
   Sess: TSession;
   Recs: TFlightRecInfoArray;
-  I: Integer;
+  Details: TStringArray;
+  I, FailExit: Integer;
 begin
-  if not ParseReplayOptions(ARest, SessId, Turn, ListMode, VerifyMode, Err) then
+  if not ParseReplayOptions(ARest, SessId, Turn, ListMode, VerifyMode,
+    AllMode, AgainstMode, Err) then
   begin
     WriteLn(StdErr, 'error: session replay: ', Err);
     Exit(1);
@@ -1485,7 +1537,60 @@ begin
         end;
       Exit(0);
     end;
-    if VerifyMode and FlightRecVerify(Sess.PersistDir, Turn, Detail) then
+
+    { R907：批量校验全部记录（CI 用）。失败不早停：逐条报告，退出码取
+      首条失败的分类。 }
+    if AllMode then
+    begin
+      Recs := FlightRecList(Sess.PersistDir);
+      SetLength(Details, Length(Recs));
+      FailDetail := '';
+      FailExit := 0;
+      for I := 0 to High(Recs) do
+      begin
+        Cmp := '';
+        if AgainstMode and
+          (not SessionMessageJson(Sess, Recs[I].Assistant, Cmp)) then
+        begin
+          Details[I] := 'not_in_track:' + Recs[I].Assistant;
+          if FailDetail = '' then
+          begin
+            FailDetail := Details[I];
+            FailExit := 1;
+          end;
+          Continue;
+        end;
+        if FlightRecVerify(Sess.PersistDir, Recs[I].Assistant, Details[I], Cmp) then
+          Continue;
+        if FailDetail = '' then
+        begin
+          FailDetail := Details[I];
+          FailExit := ReplayFailExit(Details[I]);
+        end;
+      end;
+      if Fmt = 'json' then
+        WriteLn(ReplayBatchJson(Sess.Id, Recs, Details, FailDetail = ''))
+      else if FailDetail = '' then
+        WriteLn('ok turns=', Length(Recs))
+      else
+        for I := 0 to High(Recs) do
+          if Pos('ok turn=', Details[I]) <> 1 then
+            WriteLn(StdErr, 'error: session replay: turn=',
+              Recs[I].Assistant, ' ', Details[I]);
+      Exit(FailExit);
+    end;
+
+    Cmp := '';
+    if AgainstMode and (not SessionMessageJson(Sess, Turn, Cmp)) then
+    begin
+      Detail := 'not_in_track:' + Turn;
+      if Fmt = 'json' then
+        WriteLn(ReplayVerifyJson(Sess.Id, False, Detail))
+      else
+        WriteLn(StdErr, 'error: session replay: ', Detail);
+      Exit(1);
+    end;
+    if VerifyMode and FlightRecVerify(Sess.PersistDir, Turn, Detail, Cmp) then
     begin
       if Fmt = 'json' then
         WriteLn(ReplayVerifyJson(Sess.Id, True, Detail))
