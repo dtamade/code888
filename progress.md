@@ -14037,3 +14037,21 @@
   - 全量中门：`FULL=1 make test` **rc=0 — 73 套件 3492 passed / 0 failed / 6 skipped**（`ttest_entries=3499`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r911-full.log`）。
 - 结论：三仓共同缺口由「审计结论」变成可重复的常跑门；崩溃后真相由产品命令而非内部夹具判定。诚实边界：不覆盖断电/ENOSPC/fsync 失败，不重放工具副作用，`before_done` 只证明事件齐 + intent 未收尾可见。
 - 下一步：显式列文件提交；之后回 M14 codelink（外部依赖仍阻塞）。
+
+## R912 — 会话完整性体检真正零写（2026-11-05）
+
+- 时间：开始 2026-11-05 20:00，结束 2026-11-05 20:35。
+- 目标：修 R910 留下的诚实性缺口。R910 文档写「事实面只读、派生缓存沿用生产自愈」，但 `session verify` 调 `LoadSession` 时仍可能：建目录、截断 torn tail、删除 stale `events.idx`、回写重建索引、析构 flush。这与 R901「纯读路径不写盘」是同族缺陷（opencode 审计也点名「读一眼老会话刷新 updated_at」）。
+- 改动：
+  - `src/code888.session.core.pas`：新增内部位 `FReadOnlyLoad` 与 `LoadSessionReadOnly`（与 `LoadSession` 共用一个 `LoadSessionInternal`，默认 False 逐字不变）；逐写点封口：`EnablePersist` 不 `MkdirAll`、`HealTornTail` 不 `Truncate`、`TryLoadFromReplayIndex` 不 `ReplayIndexDrop`/`ReplayIndexStore`、全量装载不 `ReplayIndexStore`、析构不 `FlushPersist`。
+  - `src/code888.session.pas`：门面 inline 转发。
+  - `src/code888.session.integrity.pas`：`CheckTruth` 改走只读装载，头注口径更正。
+  - `tests/session/test_session.lpr`：+1 门测（放坏 `events.idx` 后体检：文件仍在、字节不变、stale 双 warn）。
+  - 文档：server/session/cli CONTRACT 把 R910 的「派生缓存沿用自愈」更正为 R912 零写；reference-codebases §3.33 补 R912 修订；testing 计数 3500。
+- 验证：
+  - `test_session` **242 passed / 0 failed / 0 skipped**（+1）；`check-modules` enforce PASS（edges=2944/2944）、docs-check / gen-test-count PASS。
+  - 活体零写（健康）：对会话目录全部文件做 `size + mtime_ns + SHA256` 快照，`session verify` 前后 **identical=True**（4 文件）；`verify ok=TRUE` 退出 0。
+  - 活体零写（坏索引）：手工放 `events.idx = CORRUPT-INDEX`，`session verify` 报两条 `warn index stale`，**坏档仍在且字节不变**，前后快照 **identical=True**（5 文件）；负控 = R910 初版行为会删掉坏索引。
+- 结论：`session verify` 现在名副其实只读；默认 `LoadSession` / 所有既有写路径零行为变化。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3493 passed / 0 failed / 6 skipped**（`ttest_entries=3500`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r912-full2.log`）。首跑 `test_loop` T-23 计时腿在共享机负载下 18ms>10ms 假红（127/1/0），隔离复跑 **3×128/0/0** 全绿后重跑全量绿；门限未放松。
+- 下一步：显式列文件提交；之后回 M14 codelink（外部依赖仍阻塞）。

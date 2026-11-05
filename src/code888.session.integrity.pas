@@ -11,10 +11,9 @@ unit code888.session.integrity;
  *    SnapshotOf（与 export/rewind/state 同一条生产折叠路径）；
  *  - 各面问各自 owner：meta 经 TryPeekSessionMeta，旁车经
  *    ReplayIndexLoadFile，飞行记录经 FlightRecList，CLI 侧组装 journal；
- *  - 事实面（events/meta/journal/flightrec）只读，绝不改写；派生缓存
- *    events.idx 沿用生产 LoadSession 的既有自愈（stale 即删、全量装载后
- *    按需重建）——这不是本单元新增的修复动作，不谎称零 IO；
- *    截断 torn tail / 退役 intent 归各 owner，本单元只报告；
+ *  - R912：全路径只读（events/meta/journal/flightrec 与派生缓存均不写）——
+ *    经 LoadSessionReadOnly 关闭建目录 / torn-tail 截断 / events.idx 删除与
+ *    重建 / 析构 flush；截断 torn tail / 退役 intent 归各 owner，本单元只报告；
  *  - 分级：error = 数据不可信；warn = 可重建缓存/派生面不一致；
  *    info = 正常但值得知道的状态（如缺席旁车）。
  *  - 禁用 FPC RTL；IO/JSON 只经 nextpas.core.* 与既有 code888 面。
@@ -207,7 +206,7 @@ begin
     Exit;
   end;
   try
-    S := LoadSession(AHome, AWorkspaceKey, ASessionId);
+    S := LoadSessionReadOnly(AHome, AWorkspaceKey, ASessionId);
   except
     on E: TObject do
     begin

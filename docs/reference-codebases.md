@@ -912,6 +912,7 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 - **借** grok 手工 torn-line 的「显式构造字节」思路，但**拒**只构造字节——那测不到「进程在写点被杀」的时序。
 - **借** opencode SQLite 单事务的「已提交不丢」目标，但**拒**把数据库当唯一 oracle：本仓以产品命令对五面同时体检。
 - **不声称**：不覆盖断电 / ENOSPC / 磁盘 fsync 失败（三仓同样没有，另立后继）；不重放工具副作用；`before_done` 窗口只证明「事件齐 + intent 未收尾」诚实可见，不声称 exactly-once。
+- **R912 修订**：R910 初版 `session verify` 仍经 `LoadSession` 自愈 `events.idx`（读一眼会删坏索引），已改为 `LoadSessionReadOnly` 全路径零写；完整性体检现在名副其实。
 
 **证据落点**：`scripts/check_crash_matrix.py`、`src/code888.runtime.journal.pas`（`RunJournalCrashProbe`）、`src/code888.runtime.turn.pas`（三处调用）、`Makefile`（`check-crash-matrix`）、`docs/testing.md`。
 

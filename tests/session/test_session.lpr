@@ -26,6 +26,7 @@ uses
   code888.protocol.fold,
   code888.session.flightrec,
   code888.session.integrity,
+  code888.session.replayindex,
   code888.session,
   code888.session.core,
   code888.session.pure,
@@ -9828,6 +9829,51 @@ begin
   end;
 end;
 
+{ R912：session verify 必须真正零写。放一个损坏 events.idx 后做体检：
+  旧 LoadSession 会 ReplayIndexDrop 把它删掉；只读装载必须保留坏档并报 stale。 }
+procedure TestSessionIntegrityReadOnly;
+var
+  Home, WKey, Dir, IdxPath, Before, After: string;
+  S: TSession;
+  R: TIntegrityReport;
+  I, WarnN: Integer;
+  HasStale: Boolean;
+begin
+  Home := FRDir('integrityro');
+  MkdirAll(Home, PermDirDefault);
+  S := CreatePersistedSession(Home, '/ws/readonly', 'ro');
+  WKey := S.WorkspaceKey;
+  Dir := S.PersistDir;
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+  S.Free;
+  try
+    IdxPath := ReplayIndexPath(Dir);
+    WriteFileText(IdxPath, 'CORRUPT-INDEX');
+    Before := ReadFileText(IdxPath);
+    CheckTrue(SessionIntegrityCheck(Home, WKey, 'ro', Dir, R),
+      'stale derived cache is warn-only');
+    CheckTrue(FileExists(IdxPath), 'readonly verify must not delete stale index');
+    After := ReadFileText(IdxPath);
+    CheckEqual(Before, After, 'stale index bytes untouched');
+    HasStale := False;
+    WarnN := 0;
+    for I := 0 to High(R.Findings) do
+    begin
+      if R.Findings[I].Severity = isvWarn then
+        Inc(WarnN);
+      if R.Findings[I].Code = 'stale' then
+        HasStale := True;
+    end;
+    CheckTrue(HasStale, 'stale index reported');
+    CheckTrue(WarnN >= 2, 'both load-side and direct index checks report stale');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestFlightRecAbsentHonest;
 var
   Dir, Reason, Detail: string;
@@ -9855,6 +9901,7 @@ begin
   T.Test('R909 flightrec torn byte matrix', @TestFlightRecTornMatrix);
   T.Test('R909 flightrec corrupt visible', @TestFlightRecCorruptVisible);
   T.Test('R910 session integrity check', @TestSessionIntegrityCheck);
+  T.Test('R912 session verify is read-only', @TestSessionIntegrityReadOnly);
   T.Test('T-11 line iter vs ReadFileLines oracle', @TestT11LineIterOracle);
   T.Test('T-11 fold live vs reload equivalence', @TestT11FoldEquivalenceLiveVsReload);
   T.Test('T-11 fold window beyond msg cap', @TestT11FoldWindowBeyondMsgCap);

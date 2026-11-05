@@ -181,6 +181,10 @@ type
     { 持久 }
     FPersistDir: string;
     FPersist: Boolean;
+    { R912：只读装载（session verify）。True 时装载路径禁止任何磁盘写：
+      不建目录、不截断 torn tail、不删/重建 events.idx。默认 False，
+      LoadSession 等既有调用逐字不变。 }
+    FReadOnlyLoad: Boolean;
     FEventFile: IFile;
     FSyncPending: Integer;
     { P0 锁外落盘：WAL 行装配队列（锁内入队，锁外批量刷盘，steal 零拷贝） }
@@ -329,6 +333,11 @@ function IsValidSessionId(const AId: string): Boolean; inline;
 procedure RequireValidSessionId(const AId, ACtx: string);
 
 function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
+{ R912：只读体检装载。与 LoadSession 同一条生产折叠路径，但禁止任何磁盘写
+  （不建目录、不截断 torn tail、不删/重建 events.idx、析构不 flush）。
+  用于 session verify；默认 LoadSession 行为逐字不变。 }
+function LoadSessionReadOnly(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession;
 function ForkSession(const AHome, ASourceId, ABeforeMessageId: string): TSession;
 { F-series Wave 4a: 命名 fork（ATitle='' 即默认 Title+' (fork)'；旧三参 ForkSession 薄转发，server/CLI 零改） }
 function ForkSessionEx(const AHome, ASourceId, ABeforeMessageId, ATitle: string): TSession;
@@ -744,6 +753,7 @@ begin
   FLoadStats := Default(TSessionLoadStats);
   FPendingLines := nil;
   FMetaDirty := False;
+  FReadOnlyLoad := False;
   FEventTotal := 0;
   FMu := RecursiveMutex;
   FFlushMu := Mutex;
@@ -780,7 +790,7 @@ end;
 
 destructor TSession.Destroy;
 begin
-  if HasUnsavedPersistence then
+  if (not FReadOnlyLoad) and HasUnsavedPersistence then
   try
     FlushPersist;
   except
@@ -825,7 +835,8 @@ begin
     FWorkspaceKey := EncodeWorkspaceKey(FRoot);
   FPersistDir := SessionPersistPath(AHome, FWorkspaceKey, FId);
   FPersist := True;
-  EnsurePersistDir;
+  if not FReadOnlyLoad then
+    EnsurePersistDir;
 end;
 
 { P0 锁外落盘：WAL 行装配纯函数（锁外调用，无 IO；EventToJSON+换行）
@@ -2068,14 +2079,15 @@ begin
     begin
       Inc(FLoadStats.ReplayIndexStale);
       { 派生缓存不可用（损坏/尺寸缩小/被替换/尾巴半写）即删：后续打开不再
-        重复校验同一坏档；全量路径按需重建。 }
-      ReplayIndexDrop(IdxPath);
+        重复校验同一坏档；全量路径按需重建。R912：只读装载只报告 stale。 }
+      if not FReadOnlyLoad then
+        ReplayIndexDrop(IdxPath);
     end;
     Exit;
   end;
   { 索引落后（旁路追加）：内存扩展已补齐，best-effort 回写一次，
     后续打开不再重复扫增量。失败只影响下次扩展，不影响本次语义。 }
-  if Extended then
+  if Extended and (not FReadOnlyLoad) then
     ReplayIndexStore(IdxPath, APath, Idx);
   if Idx.Count <= 0 then
     Exit;
@@ -2275,6 +2287,8 @@ var
     LTorn := Int64(ATornLine.Len);
     if (ASize <= 0) or (LTorn <= 0) or (LTorn > ASize) then
       Exit;
+    if FReadOnlyLoad then
+      Exit;   { R912：只读体检不得截断真源；内存按前缀折叠即可 }
     try
       Truncate(APath, ASize - LTorn);
       ASize := ASize - LTorn;
@@ -2406,8 +2420,8 @@ var
     { T-12 旁车重建：小会话不落旁车（既有打开口径保持零额外状态）；
       达到一个快照间隔的会话在全量一遍后原子发布 events.idx，下次打开
       即「校验 + 最近快照 + 微尾」。写失败只影响下次打开成本。 }
-    if FPersist and (FPersistDir <> '') and (VN >= ReplaySnapshotEvery) and
-      (System.Length(Snaps) > 0) then
+    if FPersist and (not FReadOnlyLoad) and (FPersistDir <> '') and
+      (VN >= ReplaySnapshotEvery) and (System.Length(Snaps) > 0) then
     begin
       IdxPath := ReplayIndexPath(FPersistDir);
       if IdxPath <> '' then
@@ -2798,7 +2812,8 @@ begin
   Arr := TmpArr;
 end;
 
-function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
+function LoadSessionInternal(const AHome, AWorkspaceKey,
+  ASessionId: string; AReadOnly: Boolean): TSession;
 var
   Dir, MetaP, EventsP, MetaText, Err: string;
   Loaded: TSession;
@@ -2820,6 +2835,7 @@ begin
   Loaded := TSession.Create(ASessionId, '');
   Meta := Default(TSessionMeta);
   try
+    Loaded.FReadOnlyLoad := AReadOnly;
     Loaded.FWorkspaceKey := AWorkspaceKey;
     Loaded.EnablePersist(AHome, AWorkspaceKey);
     if Exists(MetaP) then
@@ -2855,6 +2871,17 @@ begin
     raise;
   end;
   Result := Loaded;
+end;
+
+function LoadSession(const AHome, AWorkspaceKey, ASessionId: string): TSession;
+begin
+  Result := LoadSessionInternal(AHome, AWorkspaceKey, ASessionId, False);
+end;
+
+function LoadSessionReadOnly(const AHome, AWorkspaceKey,
+  ASessionId: string): TSession;
+begin
+  Result := LoadSessionInternal(AHome, AWorkspaceKey, ASessionId, True);
 end;
 
 function ListSessions(const AHome, AWorkspaceKey: string; AIncludeHidden: Boolean): TSessionMetaArray;
