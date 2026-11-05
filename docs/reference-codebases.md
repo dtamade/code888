@@ -878,7 +878,7 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 | 重放粒度 | 诊断 trace 归约 | 测试用 HTTP/WS cassette | host-call 结果（不含 token 流/工具内部） | **原始 `TStreamDelta` 全序列 + 思考时长 + 折叠后消息 JSON** |
 | 校验强度 | 不适用 | 测试断言 | `serde_json::Value` 等值 | **逐字节**（`mismatch at byte …`） |
 | 工具副作用 | at-least-once | 不自动重放；模型可能重试 | at-least-once（先执行后 journal） | 明确不重放（`--verify` 只证流→消息折叠） |
-| 崩溃注入测试 | 无 SIGKILL/断电/ENOSPC | 无 mid-turn SIGKILL/半写/磁盘满 | 无 SIGKILL；有 torn-line/StorageFull 注入 | 原语已有（journal/kill -9 演练），矩阵另立 |
+| 崩溃注入测试 | 无 SIGKILL/断电/ENOSPC | 无 mid-turn SIGKILL/半写/磁盘满 | 无 SIGKILL；有 torn-line/StorageFull 注入 | **R911 三写点确定性 SIGKILL 矩阵**（`after_user`/`after_assistant`/`before_done`），见 §3.33 |
 
 **borrow / reject 决议**：
 - **借** grok workflow journal 的「dense seq + 原子追加 + fail-closed 不一致」纪律 → code888 用 `seq` 文件名 + CRC + `WriteAtomic`，但**不借用其「只记结果」的窄口径**。
@@ -894,6 +894,26 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 - 端到端：`scripts/check_server_e2e.py` 场景 B 的 daemon fake-provider turn 后 `session replay --verify`。
 - 真机负控：体字节翻转 → `crc_mismatch`（退出 2）；仅改 `expected` 并重算 CRC → `mismatch at byte 183`（退出 1）。
 - 审计原始结论见本轮 `progress.md` R906 与三仓路径（codex `rollout/src/recorder.rs`、opencode `packages/core/src/session/*`、grok `xai-workflow/src/journal.rs`）。
+
+### 3.33 真实 SIGKILL 崩溃矩阵（R911，2026-11-05）
+
+> 触发：§3.32 表把「崩溃注入测试」列为三仓共同缺口（codex 无 SIGKILL/断电/ENOSPC；opencode 无 mid-turn SIGKILL/半写/磁盘满；grok 无 SIGKILL，只有手工 torn-line / StorageFull）。R911 把这项从「另立」变成常跑门。
+
+| 维度 | 三仓现状 | code888 R911 |
+|---|---|---|
+| turn 进行中杀进程 | 三仓均无测试（审计反证见 R906 三份子代理报告） | `after_user` / `after_assistant` / `before_done` 三写点，外部 `os.kill(SIGKILL)` |
+| 时点确定性 | 不适用 | **就绪文件**，不用墙钟猜：env 选阶段 → 到达写点写 ready → 外部见 ready 才杀 → 删除 ready |
+| 崩溃后 oracle | 不适用 | 产品命令（非内部夹具）：`session verify`（R910）/`session recover`（T-32）/`session replay --all`（R907） |
+| 断言 | 不适用 | verify 零 error；未收尾 intent 可见；飞行记录数与阶段一致（`after_user`=0，其余=1） |
+| 门位置 | 无 | `FULL=1 make check-crash-matrix`（进 `test-full-inner`） |
+| 负控 | 不适用 | 禁用注入探针 → ready 永不出现 → 矩阵 RC=1（旧行为必须变红） |
+
+**borrow / reject**：
+- **借** grok 手工 torn-line 的「显式构造字节」思路，但**拒**只构造字节——那测不到「进程在写点被杀」的时序。
+- **借** opencode SQLite 单事务的「已提交不丢」目标，但**拒**把数据库当唯一 oracle：本仓以产品命令对五面同时体检。
+- **不声称**：不覆盖断电 / ENOSPC / 磁盘 fsync 失败（三仓同样没有，另立后继）；不重放工具副作用；`before_done` 窗口只证明「事件齐 + intent 未收尾」诚实可见，不声称 exactly-once。
+
+**证据落点**：`scripts/check_crash_matrix.py`、`src/code888.runtime.journal.pas`（`RunJournalCrashProbe`）、`src/code888.runtime.turn.pas`（三处调用）、`Makefile`（`check-crash-matrix`）、`docs/testing.md`。
 
 ---
 

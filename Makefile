@@ -74,7 +74,7 @@ TEST_ALL := test-protocol test-session test-provider test-permission test-git te
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
 .PHONY: check-tui-pty-fast all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure smoke-quick stress-quick purge worktrees \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
+	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder
 
 all: code888
 
@@ -498,7 +498,7 @@ check-quick:
 test-full:
 	@sh scripts/full-guard.sh test test-full
 	@$(MAKE) --no-print-directory FULL=$(FULL) test-full-inner
-test-full-inner: guard-test-full-inner test bench-check smoke-tui check-tui-pty-fast check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e stress-setmeta check-cancel-feeder
+test-full-inner: guard-test-full-inner test bench-check smoke-tui check-tui-pty-fast check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix stress-setmeta check-cancel-feeder
 guard-test-full-inner:
 	@sh scripts/full-guard.sh test test-full-inner
 
@@ -744,6 +744,12 @@ check-codelink-anchors:
 check-server-e2e: code888
 	@sh scripts/full-guard.sh e2e check-server-e2e
 	python3 scripts/check_server_e2e.py
+
+# R911 — 真实 SIGKILL × 多时点崩溃矩阵（确定性注入：就绪文件 + 外部 kill -9；
+# 崩溃后经 session verify / recover / replay 产品命令断言）。重型，仅 FULL=1。
+check-crash-matrix: code888
+	@sh scripts/full-guard.sh e2e check-crash-matrix
+	python3 scripts/check_crash_matrix.py
 
 # N11 — SetMeta 跨进程并发压测（P0-G5 钉子：8 进程 × 20 key 零丢更新，
 # meta_version == 总写次数；量测 ~30s；只走真实 SetMeta 路径，不触公网）

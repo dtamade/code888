@@ -44,6 +44,13 @@ const
   kRunJournalPromptMax = 65536;
   { 门测/演练钩子：intent 落盘后休眠 N ms（0=关；生产默认不设）。 }
   kRunJournalHoldEnv = 'CODE888_RUN_JOURNAL_HOLD_MS';
+  { R911：确定性崩溃注入探针（默认关；两项同时设置才生效）。
+    CODE888_CRASH_STAGE = 目标阶段名；CODE888_CRASH_READY_FILE = 就绪文件。
+    到达该阶段时写就绪文件并停住，外部见文件即可 SIGKILL；删除就绪文件
+    即放行（有上限兜底，避免遗留进程永久挂住）。生产不设 env ⇒ 立即返回。 }
+  kCrashProbeStageEnv = 'CODE888_CRASH_STAGE';
+  kCrashProbeReadyEnv = 'CODE888_CRASH_READY_FILE';
+  kCrashProbeMaxWaitMs = 30000;
 
   kRunJournalKindIntent = 'turn_intent';
   kRunJournalKindDone = 'turn_done';
@@ -115,6 +122,11 @@ function RunJournalKeyOf(const ASessionId, ATurnId,
 function RunJournalHashOf(const AKind, AValue: string): string;
 { 文件内最大 seq（坏行跳过；无文件=0）。 }
 function RunJournalMaxSeq(const APath: string): Int64;
+{ R911：确定性崩溃注入探针。AStage 与 env CODE888_CRASH_STAGE 一致时，写
+  CODE888_CRASH_READY_FILE（内容=阶段名）并等文件消失（最多
+  kCrashProbeMaxWaitMs）；env 未设 / 阶段不符 = 立即返回零开销。
+  只用于演练与门测：正常路径不会写任何文件，也不改变 turn 状态。 }
+procedure RunJournalCrashProbe(const AStage: string);
 { 只读扫描（CLI `-c` 提示 / `session recover` 列表）；无文件即空。 }
 function RunJournalScan(const ASessionId, APersistDir: string)
   : TRunJournalUnfinishedArray;
@@ -198,6 +210,33 @@ type
     PromptCut: Boolean;
     Retired: Boolean;
   end;
+
+procedure RunJournalCrashProbe(const AStage: string);
+var
+  Want, Ready, Waited: string;
+  N: Integer;
+begin
+  Want := Trim(GetEnv(kCrashProbeStageEnv));
+  if (Want = '') or (Want <> AStage) then
+    Exit;
+  Ready := Trim(GetEnv(kCrashProbeReadyEnv));
+  if Ready = '' then
+    Exit;
+  try
+    WriteFileText(Ready, AStage);
+  except
+    on E: TObject do
+      Exit;
+  end;
+  { 外部见就绪文件即可 SIGKILL；若选择放行，删除文件后进程继续。
+    上限兜底：无外部动作时 30s 后自动继续，绝不永久挂住。 }
+  N := 0;
+  while (N < kCrashProbeMaxWaitMs) and Exists(Ready) do
+  begin
+    MsSleep(10);
+    Inc(N, 10);
+  end;
+end;
 
 function RunJournalMaxSeq(const APath: string): Int64;
 var

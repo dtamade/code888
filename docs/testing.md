@@ -78,13 +78,14 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 
 - **快门**：`make test-<mod>`（单模块；改哪块验哪块，日常默认）。
 - **中门**：`FULL=1 make test`（轻门 = 全部 `test-*` 单元门测 + `check-modules`/`check-duplication`/`docs-check`/`check-core-negatives` + `gen-test-count --check`；跨模块改动、改 `uses`/门面签名、改共享单源时跑）。
-- **重门**：`FULL=1 make test-full`（中门 + `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`stress-setmeta`/`check-cancel-feeder`，见 Makefile `test-full` 行）；`FULL=1 make release-check`（重门 + 入口构建/version 双跑/安装冒烟，仅发布前跑）。
+- **重门**：`FULL=1 make test-full`（中门 + `bench-check`/`smoke-tui`/`check-idle-cpu`/`check-server-e2e`/`check-crash-matrix`/`stress-setmeta`/`check-cancel-feeder`，见 Makefile `test-full` 行）；`FULL=1 make release-check`（重门 + 入口构建/version 双跑/安装冒烟，仅发布前跑）。
 - **基准**：`nextpas.core.bench`（不在快门/中门路径内，重型仅重门承担）；性能回归门 `FULL=1 make bench-check`（判读值取 `BENCHSTAT` 的 median，阈值与标定记录单源 `scripts/bench-check.sh`；提交/发布前跑；`session.open` 腿经 `benchmarks/session/run_bench_open.sh` 同窗 `BENCH_REPEAT`（默认 3，硬卡 1..9）轮取最优，逐轮 log 落盘，判读仍由 gate 单源按 case 取最优，见 PERFORMANCE §4.3a）。负向红证 `make bench-check-selftest`（逐条合成越界 + 真 bench 退化注入；不进默认门）。
 - **按范围选验证**：单模块改动跑该模块快门；跨模块/门面/运行时改动跑中门；发布前与公共接口变化时跑重门/发布门并扩大范围验证。
 - **子进程套件前置**：`test-tui-nested` 依赖 `code888`（R884 mermaid worker 以真二进制自重入
   `--mermaid-render-child`）。干净树全量会先建该二进制；缺它时 worker 场景会等超时假红
   （R882 P1 收口实测，非代码缺陷）。
 - **G16 调用规则（TUI 四项留门外）**：`check-tui-pixels`/`check-tui-resize`/`check-tui-pty`/`check-tui-snapshots`不进日常门（tmux 依赖与分钟级耗时；见 Makefile `G16 lane` 裁决注）；调用时机为 G28 验收显式调用，日常回归不重复跑。
+- **崩溃矩阵（R911 起）**：`FULL=1 make check-crash-matrix` = 真实 SIGKILL × `after_user`/`after_assistant`/`before_done` 三写点；每阶段独立 fresh HOME，确定性注入（`CODE888_CRASH_STAGE` + 就绪文件，外部见文件即 `os.kill(SIGKILL)`），不用墙钟猜时点；崩溃后以产品命令 `session verify` / `session recover` / `session replay --all` 为 oracle（完整性零 error、未收尾 intent 可见、飞行记录数与阶段一致）。负控：禁用注入探针后 ready 文件永不出现，矩阵 RC=1。仅重门承担（三阶段约 2s，但含真进程 kill）。
 - **session 分片复检恒跑**：`make test-session`权威为全量单进程一次；`run-session-shards.sh`逐片复核恒跑（无跳过旋钮：分片非零即红，零命中片即红，空参数真空通过）。
 - **bench 口径（T-17 起）**：判读值只取 `BENCHSTAT` 行 median（`min` 类为 Kops/s），控制台均值不参与判定；统计面经 `benchmarks/bench_stats.inc` 显式消费 `IBenchResults`（samples×iters×median/p95/p99）。未登记条目或仅均值行 `UNREGISTERED` 即红；R 回归门自检 ratio∈[1.95,3.05] 且 samples≥5（`CAL-FAIL` 即红），T/S 目标门超阈即红，WARN 只记数；`BENCH_MIN_MS<300` 降档仍硬拒绝（日常小窗走 `bench-quick`）。
 
@@ -92,7 +93,7 @@ T.ExpectTrue(Pred, '描述');             // 谓词
 
 - 规则引言：非必要不得全量门禁/全量基准/全量测试；全量默认锁死，需 `FULL=1` 显式放行，仅限收尾/发布；日常走增量子集；构建缓存默认受保护；多任务并行不拖死机器。
 - 日常子集命令：`make test TEST_ONLY=<mod>`、`make test-quick MOD=<mod>`、`make test-parallel MOD=<mod> JOBS=1..8`（编译仍串行）、`make check-quick`、`make bench-quick`（ROUNDS=1..10 重复轮数，默认 1）、`make smoke-quick`、`make stress-quick`（2 进程×5 key，ROUNDS=1..10 重复轮数，默认 1）；非法 `JOBS`/`ROUNDS` 直接失败。
-- 收尾全量表：`FULL=1 make test`、`FULL=1 make test-full`、`FULL=1 make bench-check`、`FULL=1 make bench-slow`、`FULL=1 make smoke-tui`、`FULL=1 make check-idle-cpu`、`FULL=1 make check-server-e2e`、`FULL=1 make stress-setmeta`、`FULL=1 make release-check`、`FULL=1 make purge`（全清持锁独占；日常用 `make clean` 只清二进制与临时并保留共享缓存）。
+- 收尾全量表：`FULL=1 make test`、`FULL=1 make test-full`、`FULL=1 make bench-check`、`FULL=1 make bench-slow`、`FULL=1 make smoke-tui`、`FULL=1 make check-idle-cpu`、`FULL=1 make check-server-e2e`、`FULL=1 make check-crash-matrix`、`FULL=1 make stress-setmeta`、`FULL=1 make release-check`、`FULL=1 make purge`（全清持锁独占；日常用 `make clean` 只清二进制与临时并保留共享缓存）。
 - 增量构建：每个 target 只依赖其传递 `uses` 闭包（`build/closures.mk`，`scripts/dep-closure.sh --all` 从 `scripts/uses-graph.sh` 同一张图生成；Makefile `include` 后自动重生成）。指纹三部分 = 该 target 闭包清单哈希（stat 纳秒快筛 + 命中后验全内容哈希） + 选项/编译器版本哈希 + 依赖 HEAD/脏状态/mtime；删文件/换选项/依赖脏/内容漂移全部失效；改动无关源文件不再触发重编。编译+指纹回写同一 `build/.build.lock` 内原子完成（锁内重读去重，SKIP 路径不回写），锁文件不被 `clean` 删除。首轮闭包生成约 4–5 s，结构未变时 `--prev` 复用约 0.2–1 s；片段缺失/失败回退 `CODE888_SRC_ALL`。
 - 脚本节流：`--only`/`--quick`/`--seeds`（1..64）/`--events`（1..5000）/`--cycles`（1..5），空输入/超限/缺二进制 `exit 2`；每轮独立临时目录（成功即删、失败保留并打印路径）；输出缓冲 8MB 上限（截断标注）；失败保留证据文件；可复用产物加文件锁（锁内重读去重）。
 

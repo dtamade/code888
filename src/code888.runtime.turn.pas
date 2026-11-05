@@ -1860,6 +1860,8 @@ begin
   FRunner.FCtx.SetStateByEnum(1); // asPreparing
   FRunner.FBudget.BudgetMgr.ResetTurn;
   FRunner.FCtx.Session.RecordMessage(FUserMsg, 'runtime');
+  { R911：确定性崩溃注入点（env 未设即零开销）。 }
+  RunJournalCrashProbe('after_user');
   { 刀 7：上轮遗留的后台完成项先并入上下文（首轮推理即见） }
   if FRunner.FDrain.DrainJobs(FJobMsg) then
     FRunner.FCtx.Session.RecordMessage(FJobMsg, 'runtime');
@@ -1959,6 +1961,7 @@ begin
     on E: TObject do
       ;
   end;
+  RunJournalCrashProbe('after_assistant');
   case FSite of
     isFirst:
       begin
@@ -2094,6 +2097,9 @@ begin
     FRunner.FCtx.SetStateByEnum(7); // asCompleting
     FRunner.FCtx.SetStateByEnum(0); // asIdle
   end;
+  { R911：事件已 FlushPersist、journal 终态尚未写——最窄的「数据齐但
+    恢复提示未收尾」窗口。 }
+  RunJournalCrashProbe('before_done');
   StopNow;
 end;
 

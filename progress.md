@@ -14015,3 +14015,25 @@
 - 结论：把「坏行静默跳过」变成可审计的产品面；健康/损坏/缓存漂移分级明确，修复动作仍归各 owner。
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3492 passed / 0 failed / 6 skipped**（`ttest_entries=3499`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r910-full.log`）。
 - 下一步：显式列文件提交；之后回 M14 codelink（外部依赖仍阻塞）或继续 durability 轴。
+
+## R911 — 真实 SIGKILL × 多时点崩溃矩阵（2026-11-05）
+
+- 时间：开始 2026-11-05 19:00，结束 2026-11-05 19:45。
+- 目标：三仓审计共同缺口「turn 进行中 SIGKILL，再恢复并断言」（codex/opencode/grok 均无；本仓此前只有 T-32 单点 intent 后演练）。把 §3.32 表中「矩阵另立」变成常跑门。
+- 设计：**确定性注入，不用墙钟猜时点**。`CODE888_CRASH_STAGE=<stage>` + `CODE888_CRASH_READY_FILE=<path>` 两个 env 同时设置才生效；到达目标写点时写就绪文件并等待（最多 30s 兜底），外部脚本见 ready 即 `os.kill(pid, SIGKILL)`，删除 ready 即放行。生产不设 env ⇒ 一次 `GetEnv` + 比较后立即返回，零文件、零状态变化。
+  - 三写点：`after_user`（用户消息已落事件轨、尚未推理）、`after_assistant`（消息 + 飞行记录已落、尚未工具/收尾）、`before_done`（`FlushPersist` 已跑、journal 终态尚未写，最窄窗口）。
+  - 探针实现在 `runtime.journal`（已有 fs/time 依赖，零新增模块边），`runtime.turn` 只各调一行。
+- 改动：
+  - `src/code888.runtime.journal.pas`：`RunJournalCrashProbe` + 三个 env 常量（默认关）。
+  - `src/code888.runtime.turn.pas`：`DoPrepare` / `DoAfterInfer` / `DoFinish` 三处调用。
+  - 新 `scripts/check_crash_matrix.py`：每阶段独立 fresh HOME；崩溃后用**产品命令**做 oracle——`session verify`（零 error）、`session recover`（未收尾 intent 可见且 prompt 正确）、`session replay --all`（`after_user` 应为 `ok turns=0`，其余 `ok turns=1`）。支持 `--only` 子集，非法阶段/空输入 → 2；失败保留证据目录。
+  - `Makefile`：`check-crash-matrix`（经 `full-guard.sh e2e` 默认拒绝，仅 `FULL=1`）+ 并入 `test-full-inner`。
+  - `docs/testing.md` 重门口径、`docs/reference-codebases.md` 新增 §3.33 对照表并回填 §3.32 表「崩溃注入测试」行。
+- 验证：
+  - 正控：`python3 scripts/check_crash_matrix.py` **RC=0**，三阶段逐条 PASS（verify clean / intent visible / replay honest），末行 `PASS: crash matrix all stages green`。
+  - 负控：把三处 `RunJournalCrashProbe` 调用注释掉并重建 → 首阶段 `ready file never appeared`，矩阵 **RC=1**（旧行为必须变红）；逐字节还原后重建，正控复跑 **RC=0**。
+  - `make check-modules` enforce PASS（edges=2944/2944，探针零新增边）；`make docs-check` / `gen-test-count` PASS。
+  - 新门 guard：无 `FULL` → 拒绝（RC=1，打印子集/收尾命令）；`FULL=1 make check-crash-matrix` **RC=0**，三阶段 PASS。
+  - 全量中门：`FULL=1 make test` **rc=0 — 73 套件 3492 passed / 0 failed / 6 skipped**（`ttest_entries=3499`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r911-full.log`）。
+- 结论：三仓共同缺口由「审计结论」变成可重复的常跑门；崩溃后真相由产品命令而非内部夹具判定。诚实边界：不覆盖断电/ENOSPC/fsync 失败，不重放工具副作用，`before_done` 只证明事件齐 + intent 未收尾可见。
+- 下一步：显式列文件提交；之后回 M14 codelink（外部依赖仍阻塞）。
