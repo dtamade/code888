@@ -22,6 +22,9 @@ uses
   nextpas.core.platform.env,
   code888.protocol,
   code888.protocol.types,
+  code888.protocol.codec,
+  code888.protocol.fold,
+  code888.session.flightrec,
   code888.session,
   code888.session.core,
   code888.session.pure,
@@ -9397,10 +9400,218 @@ begin
   end;
 end;
 
+{ ── R906 飞行记录器：记录/列/载/校验/环/截断 ─────────────────────── }
+
+function FRTextDelta(const AText: string): TStreamDelta;
+begin
+  Result := Default(TStreamDelta);
+  Result.Kind := sdkTextDelta;
+  Result.Text := AText;
+end;
+
+function FREndDelta: TStreamDelta;
+begin
+  Result := Default(TStreamDelta);
+  Result.Kind := sdkMessageEnd;
+  Result.Done := True;
+end;
+
+function FRExpected(const ADeltas: array of TStreamDelta;
+  const AId: string): string;
+var
+  M: TMessage;
+  Err: string;
+begin
+  FoldStreamDeltas(ADeltas, AId, M, Err);
+  Result := MessageToJSON(M);
+end;
+
+function FRDir(const ATag: string): string;
+begin
+  Result := PathJoin2(GetTempDir, 'code888-flightrec-' + ATag + '-' +
+    IntToStr(GetTickCount64) + '-' + IntToStr(Random(100000)));
+end;
+
+procedure TestFlightRecRoundtrip;
+var
+  Dir, Expected, Detail, Reason: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  T: TFlightRecTurn;
+begin
+  Dir := FRDir('rt');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-1');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-1', 'round', Expected, Deltas, NoThink),
+      'record ok');
+    List := FlightRecList(Dir);
+    CheckEqual(1, Length(List), 'one recording');
+    CheckEqual('msg-1', List[0].Assistant, 'assistant id');
+    CheckEqual('round', List[0].Site, 'site');
+    CheckEqual(2, List[0].DeltaCount, 'delta count');
+    CheckFalse(List[0].Truncated, 'not truncated');
+    CheckTrue(FlightRecVerify(Dir, 'msg-1', Detail), 'verify ok: ' + Detail);
+    CheckTrue(Pos('deltas=2', Detail) > 0, 'verify detail: ' + Detail);
+    { R907：自洽记录与会话真源不一致时必须报 durable_mismatch }
+    CheckFalse(FlightRecVerify(Dir, 'msg-1', Detail, '{"id":"wrong"}'),
+      'durable mismatch rejected');
+    CheckTrue(Pos('durable_mismatch at byte', Detail) > 0,
+      'durable mismatch detail: ' + Detail);
+    CheckTrue(FlightRecVerify(Dir, 'msg-1', Detail, Expected),
+      'durable equal passes: ' + Detail);
+    CheckTrue(FlightRecLoad(Dir, 'msg-1', T, Reason), 'load ok: ' + Reason);
+    CheckEqual(2, Length(T.Deltas), 'loaded deltas');
+    CheckEqual(Expected, T.Expected, 'expected preserved');
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+procedure TestFlightRecCrcRejectsTamper;
+var
+  Dir, Expected, Detail, Reason, Path, Text, Body: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  T: TFlightRecTurn;
+  P: Integer;
+begin
+  Dir := FRDir('crc');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-1');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-1', 'round', Expected, Deltas, NoThink),
+      'record ok');
+    List := FlightRecList(Dir);
+    Path := List[0].Path;
+    Text := ReadFileText(Path);
+    P := Pos('hello', Text);
+    CheckTrue(P > 0, 'tamper anchor found');
+    Text := Copy(Text, 1, P - 1) + 'hellx' +
+      Copy(Text, P + 5, Length(Text) - P - 4);
+    WriteFileText(Path, Text);
+    CheckFalse(FlightRecLoad(Dir, 'msg-1', T, Reason), 'tamper load rejected');
+    CheckEqual('crc_mismatch', Reason, 'crc reason');
+    CheckFalse(FlightRecVerify(Dir, 'msg-1', Detail), 'tamper verify rejected');
+    CheckTrue(Pos('crc_mismatch', Detail) > 0, 'verify reason: ' + Detail);
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+procedure TestFlightRecExpectedMismatch;
+var
+  Dir, Detail: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+begin
+  Dir := FRDir('mismatch');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  try
+    { 故意写错 expected：CRC 仍有效，但折叠结果对不上 → 必须报 mismatch }
+    CheckTrue(FlightRecRecord(Dir, 'msg-1', 'round',
+      '{"id":"msg-1","role":"assistant","parts":[]}', Deltas, NoThink),
+      'record ok');
+    CheckFalse(FlightRecVerify(Dir, 'msg-1', Detail), 'mismatch rejected');
+    CheckTrue(Pos('mismatch at byte', Detail) > 0, 'mismatch detail: ' + Detail);
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+procedure TestFlightRecRingKeepsRecent;
+var
+  Dir, Id, Expected, Detail: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  I: Integer;
+begin
+  Dir := FRDir('ring');
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  try
+    for I := 1 to 20 do
+    begin
+      Id := 'msg-' + IntToStr(I);
+      Expected := FRExpected(Deltas, Id);
+      FlightRecRecord(Dir, Id, 'round', Expected, Deltas, NoThink);
+    end;
+    List := FlightRecList(Dir);
+    CheckEqual(kFlightRecRing, Length(List), 'ring size');
+    CheckEqual('msg-20', List[0].Assistant, 'newest kept');
+    CheckEqual('msg-5', List[High(List)].Assistant, 'oldest kept');
+    CheckTrue(FlightRecVerify(Dir, 'msg-20', Detail), 'newest verify: ' + Detail);
+    CheckFalse(FlightRecVerify(Dir, 'msg-1', Detail), 'evicted turn absent');
+    CheckTrue(Pos('absent', Detail) > 0, 'evicted reason: ' + Detail);
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+procedure TestFlightRecOversizeTruncated;
+var
+  Dir, Expected, Reason, Detail: string;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  List: TFlightRecInfoArray;
+  T: TFlightRecTurn;
+begin
+  Dir := FRDir('big');
+  NoThink := nil;
+  Deltas[0] := Default(TStreamDelta);
+  Deltas[0].Kind := sdkTextDelta;
+  SetLength(Deltas[0].Text, kFlightRecMaxBytes + 1024);
+  if Length(Deltas[0].Text) > 0 then
+    FillChar(Deltas[0].Text[1], Length(Deltas[0].Text), Ord('x'));
+  Deltas[1] := FREndDelta;
+  Expected := '{"id":"msg-big","role":"assistant","parts":[]}';
+  try
+    CheckFalse(FlightRecRecord(Dir, 'msg-big', 'round', Expected, Deltas, NoThink),
+      'oversize not recorded as full');
+    List := FlightRecList(Dir);
+    CheckEqual(1, Length(List), 'marker written');
+    CheckTrue(List[0].Truncated, 'marker truncated');
+    CheckFalse(FlightRecLoad(Dir, 'msg-big', T, Reason), 'truncated load rejected');
+    CheckTrue(Pos('truncated:too_large', Reason) > 0, 'truncated reason: ' + Reason);
+    CheckFalse(FlightRecVerify(Dir, 'msg-big', Detail), 'truncated verify rejected');
+  finally
+    if DirectoryExists(Dir) then RemoveAll(Dir);
+  end;
+end;
+
+procedure TestFlightRecAbsentHonest;
+var
+  Dir, Reason, Detail: string;
+  T: TFlightRecTurn;
+begin
+  Dir := FRDir('absent');
+  CheckEqual(0, Length(FlightRecList(Dir)), 'absent list empty');
+  CheckFalse(FlightRecLoad(Dir, 'x', T, Reason), 'absent load false');
+  CheckEqual('absent', Reason, 'absent reason');
+  CheckFalse(FlightRecVerify(Dir, 'x', Detail), 'absent verify false');
+  CheckTrue(Pos('load_failed:absent', Detail) > 0, 'absent detail: ' + Detail);
+end;
+
 begin
   Randomize;
   GHome := '';
   T := TTestSuite.Create('code888.session');
+  T.Test('R906 flightrec roundtrip', @TestFlightRecRoundtrip);
+  T.Test('R906 flightrec crc rejects tamper', @TestFlightRecCrcRejectsTamper);
+  T.Test('R906 flightrec expected mismatch', @TestFlightRecExpectedMismatch);
+  T.Test('R906 flightrec ring keeps recent', @TestFlightRecRingKeepsRecent);
+  T.Test('R906 flightrec oversize truncated', @TestFlightRecOversizeTruncated);
+  T.Test('R906 flightrec absent honest', @TestFlightRecAbsentHonest);
   T.Test('T-11 line iter vs ReadFileLines oracle', @TestT11LineIterOracle);
   T.Test('T-11 fold live vs reload equivalence', @TestT11FoldEquivalenceLiveVsReload);
   T.Test('T-11 fold window beyond msg cap', @TestT11FoldWindowBeyondMsgCap);

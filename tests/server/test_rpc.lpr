@@ -424,6 +424,47 @@ begin
   CheckTrue(Pos('"enabled":false', A) > 0, 'enabled false carried');
 end;
 
+{ R904：坏帧错误响应单源（三条传输共用）——id 尽力回传且保型；
+  语法坏到取不到 id 才回落 null。 }
+procedure TestDecodeErrorResponseShared;
+var
+  D: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  E: string;
+begin
+  { 语法坏：id null }
+  D := DecodeJsonRpcMessage('{not json');
+  CheckFalse(D.Ok, 'syntax bad rejected');
+  R := MakeDecodeErrorResponse('{not json', D);
+  CheckTrue(R.Kind = rkError, 'error kind');
+  CheckEqual(JSONRPC_PARSE_ERROR, R.Error.Code, '-32700');
+  CheckFalse(R.HasId, 'unparseable -> id null');
+
+  { 结构坏但 id 可解：int id 必须保型 }
+  E := '{"jsonrpc":"1.0","id":7,"method":"x"}';
+  D := DecodeJsonRpcMessage(E);
+  CheckFalse(D.Ok, 'bad jsonrpc rejected');
+  R := MakeDecodeErrorResponse(E, D);
+  CheckTrue(R.HasId and R.IdIsInt, 'int id preserved as int');
+  CheckEqual(7, R.IdInt, 'int id value');
+  CheckEqual(JSONRPC_INVALID_REQUEST, R.Error.Code, '-32600');
+
+  { 结构坏但 id 可解：string id 保型 }
+  E := '{"jsonrpc":"1.0","id":"abc","method":"x"}';
+  D := DecodeJsonRpcMessage(E);
+  CheckFalse(D.Ok, 'bad jsonrpc rejected (string id)');
+  R := MakeDecodeErrorResponse(E, D);
+  CheckTrue(R.HasId and (not R.IdIsInt), 'string id preserved');
+  CheckEqual('abc', R.IdStr, 'string id value');
+
+  { id 为 null → 仍回 null（不是 "null" 字符串） }
+  E := '{"jsonrpc":"2.0","id":null,"method":"x"}';
+  D := DecodeJsonRpcMessage(E);
+  CheckFalse(D.Ok, 'null id rejected as request id');
+  R := MakeDecodeErrorResponse(E, D);
+  CheckFalse(R.HasId, 'null id stays null');
+end;
+
 var
   T: TTestSuite;
 
@@ -433,6 +474,7 @@ begin
   T.Test('notification roundtrip', @TestEncodeDecodeNotification);
   T.Test('result roundtrip', @TestEncodeDecodeResult);
   T.Test('error roundtrip', @TestEncodeDecodeError);
+  T.Test('decode error response single-source (R904)', @TestDecodeErrorResponseShared);
   T.Test('int id roundtrip', @TestIntIdRoundtrip);
   T.Test('strict rejection', @TestRejectInvalid);
   T.Test('R821 jsonrpc-version single-source', @TestJsonRpcVersionSingleSource);

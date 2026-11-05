@@ -283,6 +283,11 @@ begin
   WriteLn('  session recover --session <id> [--retry <turn> | --abandon <turn>]');
   WriteLn('                   Inspect/retry/abandon turns left unfinished by a killed process');
   WriteLn('                   (--retry drops the partial tail and reruns the stored prompt; plain|json)');
+  WriteLn('  session replay <id> [--list] [--turn <assistantId>] [--verify]');
+  WriteLn('                   Deterministic replay: re-fold the recorded model stream offline and');
+  WriteLn('                   byte-compare the assistant message (--list shows recorded turns;');
+  WriteLn('                   --turn selects one; default = latest; --all verifies every turn;');
+  WriteLn('                   --against-session also compares events.jsonl; plain|json)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
   WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]');
@@ -316,7 +321,7 @@ begin
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
-  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session recover/mcp/workflow: plain|json; worktree: plain only)');
+  WriteLn('  --format plain|json|jsonl  Output format (analyze: all three; doctor/session list/session rewind/session recover/session replay/mcp/workflow: plain|json; worktree: plain only)');
   WriteLn('  --allow/--deny <class>     Permission class override (read|write|exec|net|meta|pure)');
   WriteLn('  --profile <p>              Explicit exec identity (read-only|workspace|full-access; analyze only,');
   WriteLn('                             mismatch with session record -> reject)');

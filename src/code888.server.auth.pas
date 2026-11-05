@@ -76,8 +76,13 @@ begin
         'server auth: ' + P + ' is empty (delete it to regenerate)');
     Exit;
   end;
-  { 3. 首启：生成随机 secret 落盘 0600 }
+  { 3. 首启：生成随机 secret 落盘 0600。
+    R902：父目录可能不存在（全新机器 CODE888_HOME 多级缺）——先 MkdirAll
+    再写，否则 open(2) ENOENT 硬失败（实测：daemon 首启 rc=1，用户被迫
+    先跑一次 analyze 才能起 daemon）。与 worktree.store meta/save 同惯例。 }
   Result := RandomHexToken;
+  if not DirectoryExists(AHome) then
+    MkdirAll(AHome, PermDirDefault);
   WriteFileText(P, Result, TOKEN_PERM);
   { WriteFileText 带权限创建；已存在路径经上面分支排除，此处不重复 Chmod }
 end;

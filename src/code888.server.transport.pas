@@ -13,8 +13,6 @@ interface
 uses
   nextpas.core.base,
   nextpas.core.exception,
-  nextpas.core.json,
-  nextpas.core.json.value,
   nextpas.core.sync,
   nextpas.core.sync.base,
   nextpas.core.text.conv,
@@ -300,23 +298,9 @@ begin
     AIo.WriteFn(F[1], SizeUInt(Length(F)));
 end;
 
-{ decode 失败时尽力取 id（非法 JSON 无 id → null） }
-function ExtractIdForError(const AJson: string): string;
-var
-  Doc: IJsonDocument;
-  Root, IdV: TJsonValue;
-begin
-  Result := '';
-  { 持有 Doc 到函数结束——TJsonValue 是借视图，临时接口会悬垂（FDoc 已释放） }
-  Doc := JsonParse(AJson);
-  Root := Doc.Root;
-  if not Root.IsObject then
-    Exit;
-  IdV := Root.ObjectGet('id');
-  if IdV.IsValid then
-    Result := IdV.AsStr.ToString;
-end;
-
+{ decode 失败：回 -32700（尽力取 id）——响应构造与本文件无关，
+  单源在 `code888.server.rpc.MakeDecodeErrorResponse`（stdio/HTTP/reactor
+  三路同形；R904 收敛，防同一坏帧语义分叉）。 }
 procedure RunJsonRpcLoop(const AIo: TJsonRpcIo; const AHandler: TJsonRpcHandler;
   const AUserData: Pointer);
 var
@@ -333,7 +317,7 @@ procedure RunJsonRpcLoopProgress(const AIo: TJsonRpcIo;
   const AHandler: TJsonRpcHandler; var AProgress: TTransportReadProgress;
   const AUserData: Pointer);
 var
-  Payload, IdForErr: string;
+  Payload: string;
   Buffer: string;
   FramePos: Integer;
   AEOF, AFatal: Boolean;
@@ -352,9 +336,8 @@ begin
     D := DecodeJsonRpcMessage(Payload);
     if not D.Ok then
     begin
-      { decode 失败：回 -32700（尽力取 id）}
-      IdForErr := ExtractIdForError(Payload);
-      Resp := MakeJsonRpcError(IdForErr, JSONRPC_PARSE_ERROR, D.ErrorMessage, '');
+      { decode 失败：回 -32700（单源构造，尽力取 id）}
+      Resp := MakeDecodeErrorResponse(Payload, D);
       TransportWriteFrame(AIo, EncodeJsonRpcMessage(Resp));
       Continue;
     end;

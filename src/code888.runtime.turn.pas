@@ -22,8 +22,10 @@ uses
   nextpas.core.sync.intf,
   code888.protocol,
   code888.protocol.types,
+  code888.protocol.codec,
   code888.provider,
   code888.session,
+  code888.session.flightrec,
   code888.tools.base,
   code888.tools.errors,
   code888.tools.flock,
@@ -1928,6 +1930,18 @@ begin
   FPhase := tmAfterInfer;
 end;
 
+function InferSiteName(const ASite: TInferSite): string;
+begin
+  case ASite of
+    isFirst: Result := 'first';
+    isSteer: Result := 'steer';
+    isJobs: Result := 'jobs';
+    isRound: Result := 'round';
+  else
+    Result := 'unknown';
+  end;
+end;
+
 procedure TTurnMachine.DoAfterInfer;
 var
   S: TSession;
@@ -1935,6 +1949,16 @@ var
 begin
   S := FRunner.FCtx.Session;
   S.RecordMessage(FAsst, 'runtime');
+  { R906 飞行记录器：本轮模型流随消息落盘（环形 16 条 / 单条 2 MiB）。
+    观测面：任何失败都不得影响 turn；缺席时 replay 如实报 absent。
+    PersistDir 空（stdio/无落盘会话）自动 no-op。 }
+  try
+    FlightRecRecord(S.PersistDir, FAsst.Id, InferSiteName(FSite),
+      MessageToJSON(FAsst), FDeltas, FThinkMsList);
+  except
+    on E: TObject do
+      ;
+  end;
   case FSite of
     isFirst:
       begin

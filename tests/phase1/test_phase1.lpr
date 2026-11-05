@@ -3512,6 +3512,87 @@ begin
     'unknown flag text');
 end;
 
+{ R906/R907：replay 旗标纯解析——位置 id / --session 二选一，--list 与
+  --verify 互斥，缺省 = verify 最新一条；--all 全量校验，--against-session
+  追加会话真源对账。 }
+procedure TestParseReplayOptions;
+var
+  Sess, Turn, Err: string;
+  List, Verify, All, Against: Boolean;
+begin
+  CheckTrue(ParseReplayOptions(['idea'], Sess, Turn, List, Verify, All,
+    Against, Err), 'positional session passes');
+  CheckEqual('idea', Sess, 'positional session value');
+  CheckFalse(List, 'positional default not list');
+  CheckTrue(Verify, 'positional default verify');
+  CheckFalse(All, 'positional default not all');
+  CheckFalse(Against, 'positional default not against');
+
+  CheckTrue(ParseReplayOptions(['--session', 's1', '--list'],
+    Sess, Turn, List, Verify, All, Against, Err) and (Sess = 's1') and List and
+    (not Verify) and (Turn = ''), 'list mode passes');
+
+  CheckTrue(ParseReplayOptions(['s1', '--turn', 'm1'],
+    Sess, Turn, List, Verify, All, Against, Err) and (Sess = 's1') and
+    (Turn = 'm1') and Verify, 'turn selection passes');
+
+  CheckTrue(ParseReplayOptions(['--session', 's1', '--verify'],
+    Sess, Turn, List, Verify, All, Against, Err) and Verify,
+    'explicit verify passes');
+
+  CheckTrue(ParseReplayOptions(['s1', '--all'],
+    Sess, Turn, List, Verify, All, Against, Err) and All and Verify and
+    (not List), 'all mode passes');
+
+  CheckTrue(ParseReplayOptions(['s1', '--all', '--against-session'],
+    Sess, Turn, List, Verify, All, Against, Err) and All and Against and
+    Verify, 'all + against passes');
+
+  CheckTrue(ParseReplayOptions(['s1', '--against-session'],
+    Sess, Turn, List, Verify, All, Against, Err) and Against and Verify,
+    'single against passes');
+
+  CheckFalse(ParseReplayOptions([], Sess, Turn, List, Verify, All,
+    Against, Err), 'missing session rejected');
+  CheckEqual(CliSessionRequiredText, Err, 'missing session text');
+
+  CheckFalse(ParseReplayOptions(['--session', 's1', 's2'],
+    Sess, Turn, List, Verify, All, Against, Err), 'two sessions rejected');
+  CheckFalse(ParseReplayOptions(['--session', 's1', '--session', 's2'],
+    Sess, Turn, List, Verify, All, Against, Err), 'dup session rejected');
+  CheckEqual(CliDuplicateText('--session'), Err, 'dup session text');
+  CheckFalse(ParseReplayOptions(['s1', '--turn', 'm1', '--turn', 'm2'],
+    Sess, Turn, List, Verify, All, Against, Err), 'dup turn rejected');
+  CheckEqual(CliDuplicateText('--turn'), Err, 'dup turn text');
+  CheckFalse(ParseReplayOptions(['s1', '--list', '--list'],
+    Sess, Turn, List, Verify, All, Against, Err), 'dup list rejected');
+  CheckFalse(ParseReplayOptions(['s1', '--verify', '--verify'],
+    Sess, Turn, List, Verify, All, Against, Err), 'dup verify rejected');
+  CheckFalse(ParseReplayOptions(['s1', '--all', '--all'],
+    Sess, Turn, List, Verify, All, Against, Err), 'dup all rejected');
+  CheckEqual(CliDuplicateText('--all'), Err, 'dup all text');
+  CheckFalse(ParseReplayOptions(['s1', '--against-session',
+    '--against-session'], Sess, Turn, List, Verify, All, Against, Err),
+    'dup against rejected');
+  CheckFalse(ParseReplayOptions(['s1', '--list', '--verify'],
+    Sess, Turn, List, Verify, All, Against, Err), 'list+verify rejected');
+  CheckFalse(ParseReplayOptions(['s1', '--all', '--list'],
+    Sess, Turn, List, Verify, All, Against, Err), 'all+list rejected');
+  CheckFalse(ParseReplayOptions(['s1', '--all', '--turn', 'm1'],
+    Sess, Turn, List, Verify, All, Against, Err), 'all+turn rejected');
+  CheckFalse(ParseReplayOptions(['s1', '--list', '--against-session'],
+    Sess, Turn, List, Verify, All, Against, Err), 'list+against rejected');
+  CheckFalse(ParseReplayOptions(['s1', '--turn'],
+    Sess, Turn, List, Verify, All, Against, Err), 'missing turn value rejected');
+  CheckEqual(CliRequiresValueText('--turn'), Err, 'missing turn value text');
+  CheckFalse(ParseReplayOptions(['s1', '--turn', ''],
+    Sess, Turn, List, Verify, All, Against, Err), 'empty turn rejected');
+  CheckEqual(CliRequiresNonEmptyText('--turn'), Err, 'empty turn text');
+  CheckFalse(ParseReplayOptions(['s1', '--bogus'],
+    Sess, Turn, List, Verify, All, Against, Err), 'unknown flag rejected');
+  CheckEqual('unknown replay flag: --bogus', Err, 'unknown flag text');
+end;
+
 { B164 red: daemon 选项纯解析必须 strict——重复 last-wins 静默绑错端口/
   地址是真 bug（daemon 本体阻塞不可 e2e，纯函数直测；B161/B162 先例） }
 procedure TestParseServerDaemonOptions;
@@ -13350,6 +13431,7 @@ begin
   T.Test('cli tui uds override dispatch (P2-15)', @TestTuiUdsDispatch);
   T.Test('cli state options tcp (M14-L5-2 T-X2)', @TestParseStateOptionsTcp);
   T.Test('cli rewind options (T-32)', @TestParseRewindOptions);
+  T.Test('cli replay options (R906)', @TestParseReplayOptions);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('env allowlist schema consistency (D3)', @TestEnvAllowlistSchemaConsistency);

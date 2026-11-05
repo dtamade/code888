@@ -3512,6 +3512,19 @@ begin
     end;
     CheckTrue(Raised, 'blank file raises');
 
+    { R902：首启时父目录整条不存在 → 先建目录再写（全新机器 daemon
+      首启不再 ENOENT 硬失败）。 }
+    if Exists(Home) then
+      RemoveAll(Home);
+    T1 := ResolveServerToken(Home);
+    CheckEqual(64, Length(T1), 'R902 missing parents: generated 64 hex');
+    CheckTrue(Exists(Home + '/server.auth'),
+      'R902 missing parents: token file created');
+    Info := Stat(Home + '/server.auth');
+    CheckEqual(Int64(PermOwnerRead or PermOwnerWrite),
+      Int64(Info.Permission and $1FF),
+      'R902 missing parents: token file strict 0600');
+
     { 首启：生成 64 hex 落盘严格 0600，二次调用同一值 }
     if Exists(Home + '/server.auth') then
       Remove(Home + '/server.auth');
@@ -5199,6 +5212,7 @@ var
   L: ITcpListener;
   B0, B1: TReactorBench;
   I: Integer;
+  NErr: Integer;
   Home, Payload: string;
   Stopped, ShutSent: Boolean;
   C, Sh: TClient;
@@ -5223,15 +5237,31 @@ begin
     Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
     TSleep.ForDuration(TDuration.FromMilliseconds(200));
 
-    { K framing-valid, JSON-RPC-illegal frames, no reads; bad frames draw
-      no response, so the barrier ping's pong proves they all drained. }
+    { K framing-valid, JSON-RPC-illegal frames. R904：每帧必须回 -32700
+      （JSON-RPC 2.0 §5，id null）且连接不断。屏障用 ping 的**响应**（保证
+      会到），不用「无响应」：旧行为（静默丢弃）下首帧即 ping 结果，
+      断言立刻红而不是阻塞读挂死。 }
     PoolClientOpen(C, L);
     for I := 1 to BAD_N do
       SendAsync(C, '{not json ' + IntToStr(I));
     Payload := ClientSend(C,
       '{"jsonrpc":"2.0","id":1,"method":"code888/control/ping"}');
     D := DecodeJsonRpcMessage(Payload);
-    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ping answered after bad frames');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError),
+      'first frame after bad frames is an error response');
+    CheckEqual(JSONRPC_PARSE_ERROR, D.Msg.Error.Code, '-32700 parse error');
+    CheckFalse(D.Msg.HasId, 'parse error id is null');
+    NErr := 1;
+    while D.Ok and (D.Msg.Kind = rkError) and (NErr < BAD_N + 2) do
+    begin
+      Payload := ClientRecv(C);
+      D := DecodeJsonRpcMessage(Payload);
+      if D.Ok and (D.Msg.Kind = rkError) then
+        Inc(NErr);
+    end;
+    CheckEqual(BAD_N, NErr, 'every bad frame answered, none silently dropped');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult) and D.Msg.IdIsInt and
+      (D.Msg.IdInt = 1), 'ping answered after bad frames');
 
     B1 := ReactorBenchStats;
     WriteLn('  F11 decode-fail check: decodefail=',

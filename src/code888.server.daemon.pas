@@ -3021,15 +3021,28 @@ begin
   D := DecodeJsonRpcMessage(APayload);
   if not D.Ok then
   begin
-    { F11：解码失败计数（成帧正确但 JSON-RPC 非法；F8/F9/F10/C11 之后
-      入站侧最后一个无名黑洞）。连接不断：垃圾断连接等于给任何客户端
-      一把杀会话的刀，且单帧解码成本低。只计数，无阈值无摘除。 }
+    { F11：解码失败计数（成帧正确但 JSON-RPC 非法）。R904 补齐：坏帧
+      **必须回 -32700**（JSON-RPC 2.0 §5；此前静默丢弃，客户端只能等超时，
+      且与 stdio/HTTP 两路语义分叉）。回包构造单源
+      `MakeDecodeErrorResponse`（id 尽力回传，取不到即 null）。
+      连接仍**不断**：F11 原裁决保留——垃圾断连接等于给任何客户端一把
+      杀会话的刀；回包不含该风险，且单帧成本有界。 }
     StatsMu.Acquire;
     try
       Inc(GF2DecodeFail);
     finally
       StatsMu.Release;
     end;
+    F := FramePayload(EncodeJsonRpcMessage(
+      MakeDecodeErrorResponse(APayload, D)));
+    if Length(F) > 0 then
+      try
+        ConnWrite(F[1], SizeUInt(Length(F)));
+      except
+        on E: TObject do
+          ;
+      end;
+    WakeAcceptPoller;
     Exit;
   end;
   if (D.Msg.Kind = rkRequest) or (D.Msg.Kind = rkNotification) then
