@@ -14450,3 +14450,30 @@
   - `ttest_entries=3533`（+5）。
 - 结论：长度截断从「静默成功」收敛为「具名失败 + 部分正文保留」；工具轮保持 R925 恢复能力，压缩摘要不再写回半截内容。
 - 下一步：静态门 + `FULL=1 check-crash-matrix` / `check-server-e2e` + 显式列文件提交 R929；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象时 core 丢弃导致 code888 无法区分「无约束」与「远端坏 schema」——需 core 反哺；或 `session verify` 的 against-session 真源对账：verify 目前只验录制自洽，未与 events.jsonl 折叠结果比）。
+
+## R930 — 飞行记录与真源对账（2026-11-06）
+
+- 时间：开始 2026-11-06 18:15，结束 2026-11-06 19:08。
+- 目标：`session verify` 对「录制自洽但不是该会话事实」的假阴性；与 `replay --against-session` 对账口径对齐，并区分派生残留与同 id 说谎。
+- 真机复现（旧行为）：fake provider 会话录制后，把录制 deltas 与 expected 一起改成 `tampered-reply` 并重算 `bytes/crc32/hcrc32`（录制完全自洽）→ `session verify` **EXIT=0**、`ok=True errors=0`、`flightrec headers_ok`；`session replay --all` 仍 `ok turns=1`，只有 `--against-session` 报 `durable_mismatch at byte 171`（EXIT=1）。
+- 三仓依据（§3.53）：codex rollout 行唯一真源 + 类型化解码（`rollout/src/tests.rs:105-108`）；opencode 事件行唯一真源 + projector 修剪 stale parts（`session/projector.ts:302-303`）；grok JSONL chat history 唯一真源 + 不可解析行具名 warn/`*.corrupt`（`storage/jsonl/mod.rs:1075-1095`）。派生录制必须与真源对账。
+- 改动：
+  - `src/code888.session.flightrec.pas`：`FlightRecProbe` 增加可选 `ACompareJson`；expected 自洽校验后再与真源 JSON 逐字节对账，失败 `durable_mismatch at byte N`（`FirstDiff` 同源）。
+  - `src/code888.session.integrity.pas`：`CheckTruth` 输出同 id 折叠 JSON 真源（`TIntegrityTruth`）；`CheckFlightRec` 逐条传真相：同 id 不同 → error `durable_mismatch`；真源缺席（rewind/compaction 派生残留）→ warn `not_in_track` 并计数、抑制 `headers_ok`；真源加载失败时不做 durable 判定。
+  - `tests/session/test_session.lpr`：新增 `R930 durable mismatch` / `R930 not in track`；R926 健康腿改为用同一 deltas 生产折叠后落轨（phase=final_answer），断言零 warn。
+- 验证：
+  - 失败优先：R930 两腿先红 **0/2**；实现后 **2/2**。
+  - 实现级负控：① `CheckFlightRec` 不传 `ACompareJson` → durable 1 红、orphan 仍绿；② `not_in_track` 判据置 False → orphan 1 红、durable 仍绿；逐字节还原后 **2/0/0**；R926 健康腿 **1/0/0**。
+  - 完整 `build/bin/test_session` **248/0/0**；R926/R928 旧腿保持绿。
+  - 真机正控：
+    - 自洽改文：verify **EXIT=2**、`ok=false errors=1`、`flightrec durable_mismatch detail='turn=msg-r930d-8 reason=durable_mismatch at byte 171'`；`replay --all` **EXIT=0**（自洽）；`replay --all --against-session` **EXIT=1** 同字节。
+    - orphan 录制：verify **EXIT=0**、`ok=true warnings=1`、`flightrec not_in_track detail='turn=msg-r930-orphan ...'`；`replay --all` **EXIT=0**；`--against-session` **EXIT=1** `not_in_track:msg-r930-orphan`。
+  - 全量（复合绿；执行时外部 load 9–11）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1408/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **248/0/0**（`SESSION_FULL_RC=0`，含 R930 新门）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3528 passed / 0 failed / 6 skipped**（= R929 3526 + R930 净 +2）。日志 `r930-pre.log` / `r930-tui-post.log` / `r930-session.log` / `r930-session-full.log`。
+  - `ttest_entries=3535`（+2）。
+- 结论：verify 的录制面从「自洽」升级为「与事件真源一致」；派生残留 warn、同 id 说谎 error，严格 CI 仍由 `replay --against-session` 兜底。
+- 下一步：静态门 + `FULL=1 check-crash-matrix` / `check-server-e2e` + 显式列文件提交 R930；之后继续下一最大痛点（候选：verify 真源 map 全量 `MessageToJSON` 的内存/CPU 优化；MCP `inputSchema` 非对象需 core 反哺；或新一轮非 session 轴审计）。

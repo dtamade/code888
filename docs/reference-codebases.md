@@ -1175,6 +1175,24 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.protocol.types.pas`（`TURN_TRUNCATED_*` + `StreamDeltasFinalFinish/Truncated`）、`src/code888.runtime.turn.pas`（部分正文保留 + Failed + 具名错误）、`src/code888.runtime.subagent.pas`（text-only → `soFoldError`）、`src/code888.runtime.compact.pas`（摘要/收尾长度截断不可用）。门测：`R929 stream finish classification`、`R929 length truncated text fails turn`、`R929 k78 truncated text`、`R929 compact summary length truncation`、`R929 summarize length truncation`。负控：runtime 主 turn / subagent / compact 三处分别移除判据 → 对应门测红；逐字节还原全绿。真机：text-only length → verify `ok=true`、`replay --all ok turns=1`、analyze EXIT=1 + 具名错误 + Failed + 部分正文保留。
 
+### 3.53 派生录制必须与真源对账（R930，2026-11-06）
+
+> 触发：R926/R928 已验录制自洽（头/body CRC/JSON/deltas/expected），但自洽 ≠ 该会话事实。真机把录制 deltas 与 expected 一起改成另一段自洽正文（重算 bytes/crc32/hcrc32）后，`session verify` 仍 `ok=true` + `headers_ok`，而 `session replay --all --against-session` 报 `durable_mismatch at byte 171`（EXIT=1）。录制是事件真源的派生旁车，却没有与真源对账。
+
+| 维度 | 三仓真源行为 | code888 R930 前 | R930 后 |
+|---|---|---|---|
+| 权威真源 vs 派生面 | **codex**：rollout 行是唯一真源，`decode_rollout_line` 按类型解码、坏 payload 即 Err（`codex-rs/rollout/src/tests.rs:105-108`）；**opencode**：事件行是唯一真源，projector 把派生投影逐条对账并从真源修剪 stale parts（`packages/core/src/session/projector.ts:302-303` 删除 `existing.slice(content.length)` 的陈旧 ordinal）；**grok**：JSONL chat history 是唯一真源，不可解析行具名 warn + 保留 `*.corrupt`（`session/storage/jsonl/mod.rs:1075-1095`） | `.replay` 录制自成一档：只验自洽，不碰 events 真源；同 id 内容不同也报健康 | 真源重放后把同 id 折叠 JSON 交给录制 probe，逐字节对账；自洽但不同 = **error** `durable_mismatch`；录制不在当前消息窗 = **warn** `not_in_track` |
+| 派生残留语义 | **opencode** 投影由真源修剪；**codex/grok** 无独立旁车，不存在 stale 第三态 | 无区分：任何录制都当独立可验对象 | rewind/compaction 后录制仍在 ring 中是合法派生残留 → warn，不失败；同 id 内容不同才是数据说谎 → error（退出 2） |
+| 与严格回放入口分工 | 三家均以真源解码失败为硬错 | `replay --against-session` 已严格（not_in_track 也 exit 1），verify 不知道 | verify 做「健康体检 + 残留告警」，`--against-session` 保持严格 CI 门；两者共享 `MessageToJSON` + 首差字节口径 |
+
+**borrow / reject**：
+- **借** codex/grok 的「唯一真源 + 解码失败即不可信」、opencode 的「派生投影对账并按真源修剪 stale 行」：录制只能作为真源的派生旁车，不能自证健康。
+- **拒** 把 `not_in_track` 直接判 error：rewind/compaction 会合法留下旧录制（派生 ring），判 error 会让正常回滚后的 verify 永远红；warn 可见且不改变 `ok`，严格 CI 走 `replay --against-session`。
+- **拒** verify 自动删除/重写 stale 录制：R913 明确飞行记录不自动改写；本刀只报告。也拒用 `R.ErrorCount>0` 推断真源可修（R922 已单源 `EventSourceHasUnrepairable`）。
+- **不声称** 三家有同款体检命令：这里是「按真源对账派生缓存」原则的跨仓对齐，不是照搬某个 API。
+
+**证据落点**：`src/code888.session.flightrec.pas`（`FlightRecProbe` 可选 `ACompareJson` 与 `durable_mismatch at byte N`）、`src/code888.session.integrity.pas`（真源 id→JSON、`durable_mismatch` error / `not_in_track` warn、`headers_ok` 抑制）、`tests/session/test_session.lpr`（`R930 durable mismatch` / `R930 not in track`，R926 健康腿改生产折叠同形）。负控：不传真源 → durable 红；关 not_in_track 判据 → orphan 红；还原绿。真机：自洽改文 → verify EXIT=2 + `durable_mismatch at byte 171`，`replay --all` 仍 ok、`--against-session` 同字节失败；orphan → verify EXIT=0 + warn `not_in_track`，`--against-session` exit 1。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

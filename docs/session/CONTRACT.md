@@ -702,3 +702,9 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - text-only `frLength` 失败轮仍把已流出的部分 assistant 正文记入会话（无正文则不留空 assistant），再把 session_state 置 `Failed`；`turn_finished` 不新增 reason 枚举。
 - 该形态是「失败轮含部分 assistant」：`session verify` 的健康判据不变（事件真源、meta、index、录制自洽均通过即为健康），`session replay --all` 可重放该录制；消费方不能用「有 assistant 消息」推断 turn 成功，必须以 session_state / CLI 退出码为准。
 - 门测 `R929 length truncated text fails turn` 钉住「状态 Failed + assistant 部分正文保留」；真机 replay 夹具验证 `session verify ok=true`、`replay --all ok turns=1`。
+
+## R930 飞行记录与真源对账（2026-11-06；只增不改旧节）
+
+- 触发：R926/R928 已验录制自洽（头/body CRC/JSON/deltas/expected），但自洽 ≠ 该会话事实。真机把录制 deltas 与 expected 一起改成另一段自洽正文（重算 bytes/crc32/hcrc32）后，`session verify` 仍 `ok=true` + `headers_ok`，而 `session replay --all --against-session` 报 `durable_mismatch at byte 171`（EXIT=1）。
+- 修法：`CheckTruth` 在真源重放成功后把同 id 折叠 JSON 交给 `CheckFlightRec`；`FlightRecProbe` 增加可选 `ACompareJson`，在自洽校验后再与真源逐字节对账（首差同源）。同 id 内容不一致 → **error** `flightrec durable_mismatch`（detail `turn=<id> reason=durable_mismatch at byte N`，退出 2）；录制不在当前消息窗（rewind/compaction 后的派生残留）→ **warn** `flightrec not_in_track`（不改变 `ok`，但抑制 `headers_ok`）。`replay --against-session` 保持严格（not_in_track 仍 exit 1），两者意图不同：verify 区分「派生残留」与「同 id 说谎」。
+- 证据：门测 `R930 flightrec durable mismatch` / `R930 flightrec not in track`（先红后绿）；负控不传真源 → durable 1 红、not_in_track 判据关闭 → orphan 1 红，逐字节还原绿；R926 健康腿改为用生产折叠同形 assistant 落轨，断言零 warn。真机：自洽改文 → verify **EXIT=2** + `ok=false errors=1` + `code=durable_mismatch detail='turn=msg-r930d-8 reason=durable_mismatch at byte 171'`；`replay --all` 仍 `ok turns=1`，`--against-session` 同字节失败；orphan 录制 → verify **EXIT=0** + `warnings=1` + `code=not_in_track`，`replay --against-session` exit 1。

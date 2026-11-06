@@ -199,14 +199,38 @@ begin
   end;
 end;
 
+type
+  { R930：同一次真源重放产出的消息真源（id → 折叠 JSON），供飞行记录
+    durable 对账；只读、只在本单元内流转。 }
+  TIntegrityTruthMessage = record
+    Id: string;
+    Json: string;
+  end;
+  TIntegrityTruth = array of TIntegrityTruthMessage;
+
+function TruthJsonOf(const ATruth: TIntegrityTruth;
+  const AId: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  if AId = '' then
+    Exit;
+  for I := 0 to High(ATruth) do
+    if ATruth[I].Id = AId then
+      Exit(ATruth[I].Json);
+end;
+
 procedure CheckTruth(const AHome, AWorkspaceKey, ASessionId: string;
-  var R: TIntegrityReport);
+  var R: TIntegrityReport; out ATruth: TIntegrityTruth;
+  out ATruthKnown: Boolean);
 var
   S: TSession;
   Snap: TSessionSnapshot;
   M: TSessionMeta;
   Err: string;
   MetaOk: Boolean;
+  I: Integer;
 
   procedure ReportMeta;
   begin
@@ -230,6 +254,8 @@ var
   end;
 
 begin
+  ATruth := nil;
+  ATruthKnown := False;
   { meta 是独立可重建缓存：即使事件真源已坏、生产 LoadSession 抛错，
     也必须单独报告它，不能因为一个面失败就吞掉其余体检结果。 }
   MetaOk := TryPeekSessionMeta(AHome, AWorkspaceKey, ASessionId, M, Err);
@@ -255,6 +281,14 @@ begin
     Snap := S.SnapshotOf('integrity-check');
     R.Events := Snap.EventCount;
     R.Messages := Snap.MessageCount;
+    { R930：真源已成功重放，保留同 id 折叠 JSON 供录制 durable 对账。 }
+    ATruthKnown := True;
+    SetLength(ATruth, Length(Snap.Messages));
+    for I := 0 to High(Snap.Messages) do
+    begin
+      ATruth[I].Id := Snap.Messages[I].Id;
+      ATruth[I].Json := MessageToJSON(Snap.Messages[I]);
+    end;
     IntegrityAddFinding(R, isvInfo, 'events', 'replay_ok',
       'event source replayed; events=' + IntToStr(R.Events) +
       ' messages=' + IntToStr(R.Messages));
@@ -308,12 +342,14 @@ begin
   end;
 end;
 
-procedure CheckFlightRec(const APersistDir: string; var R: TIntegrityReport);
+procedure CheckFlightRec(const APersistDir: string;
+  const ATruth: TIntegrityTruth; ATruthKnown: Boolean;
+  var R: TIntegrityReport);
 var
   Recs: TFlightRecInfoArray;
   Probe: TFlightRecInfo;
-  Reason: string;
-  I, Bad, BadBody: Integer;
+  Reason, LTruth: string;
+  I, Bad, BadBody, Orphans: Integer;
 begin
   Recs := FlightRecList(APersistDir);
   Bad := 0;
@@ -332,18 +368,40 @@ begin
     逐条走 owner 层 FlightRecProbe；坏 body 是 error（录制不可回放，
     与 R909 坏头同级），truncated 仍是 warn（崩溃半写，R911 预期）。 }
   BadBody := 0;
+  Orphans := 0;
   for I := 0 to High(Recs) do
     if (not Recs[I].Corrupt) and (not Recs[I].Truncated) then
-      if not FlightRecProbe(Recs[I].Path, Probe, Reason) then
+    begin
+      LTruth := '';
+      if ATruthKnown then
+        LTruth := TruthJsonOf(ATruth, Recs[I].Assistant);
+      if not FlightRecProbe(Recs[I].Path, Probe, Reason, LTruth) then
       begin
         Inc(BadBody);
-        IntegrityAddFinding(R, isvError, 'flightrec', 'bad_payload',
-          'turn=' + Recs[I].Assistant + ' reason=' + Reason);
+        { R930：自洽但与真源不一致是 error（录制不是该会话事实）；其余
+          body/预期损坏沿用 R926/R928 的 bad_payload。 }
+        if Pos('durable_mismatch', Reason) = 1 then
+          IntegrityAddFinding(R, isvError, 'flightrec', 'durable_mismatch',
+            'turn=' + Recs[I].Assistant + ' reason=' + Reason)
+        else
+          IntegrityAddFinding(R, isvError, 'flightrec', 'bad_payload',
+            'turn=' + Recs[I].Assistant + ' reason=' + Reason);
+      end
+      else if ATruthKnown and (LTruth = '') then
+      begin
+        { R930：录制不在当前消息窗（rewind/compact 后的派生残留）是
+          warn——不能与「同 id 内容不同」同级报 error；replay --against
+          仍保持严格。 }
+        Inc(Orphans);
+        IntegrityAddFinding(R, isvWarn, 'flightrec', 'not_in_track',
+          'turn=' + Recs[I].Assistant +
+          ' (recording not in current message window; rewind/compaction)');
       end;
+    end;
   if Length(Recs) = 0 then
     IntegrityAddFinding(R, isvInfo, 'flightrec', 'absent',
       'no recordings (turns before R906 or persistence disabled)')
-  else if (Bad = 0) and (BadBody = 0) then
+  else if (Bad = 0) and (BadBody = 0) and (Orphans = 0) then
     IntegrityAddFinding(R, isvInfo, 'flightrec', 'headers_ok',
       IntToStr(Length(Recs)) + ' recording header(s) verified');
 end;
@@ -594,15 +652,18 @@ end;
 
 function SessionIntegrityCheck(const AHome, AWorkspaceKey, ASessionId,
   APersistDir: string; out AReport: TIntegrityReport): Boolean;
+var
+  Truth: TIntegrityTruth;
+  TruthKnown: Boolean;
 begin
   AReport := Default(TIntegrityReport);
   AReport.SessionId := ASessionId;
   AReport.PersistDir := APersistDir;
   CheckFiles(APersistDir, AReport);
   CheckEventLines(APersistDir, AReport);
-  CheckTruth(AHome, AWorkspaceKey, ASessionId, AReport);
+  CheckTruth(AHome, AWorkspaceKey, ASessionId, AReport, Truth, TruthKnown);
   CheckIndex(APersistDir, AReport);
-  CheckFlightRec(APersistDir, AReport);
+  CheckFlightRec(APersistDir, Truth, TruthKnown, AReport);
   AReport.Ok := AReport.ErrorCount = 0;
   Result := AReport.Ok;
 end;

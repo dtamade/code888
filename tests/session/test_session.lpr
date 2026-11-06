@@ -9805,6 +9805,94 @@ begin
   end;
 end;
 
+{ R930：录制自洽（CRC/JSON/expected 全部正确）但正文不是该会话当前真源
+  的同 id 消息 → verify 必须报 durable_mismatch error（replay --against
+  已能发现）；旧实现只验录制自身，给 headers_ok 假阴性。 }
+procedure TestR930IntegrityDurableMismatch;
+var
+  Home, WKey, Dir: string;
+  S: TSession;
+  R: TIntegrityReport;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  Expected: string;
+  I: Integer;
+  Found: Boolean;
+begin
+  Home := FRDir('r930durable');
+  MkdirAll(Home, PermDirDefault);
+  S := CreatePersistedSession(Home, '/ws/r930durable', 'r930d');
+  WKey := S.WorkspaceKey;
+  Dir := S.PersistDir;
+  { 真源消息与录制同 id，但正文不同：录制自洽却已不是会话事实。 }
+  S.RecordMessage(MakeTextMessage('msg-r930', mrAssistant, 'track text'),
+    'test');
+  S.Free;
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('recording text');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-r930');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-r930', 'round', Expected, Deltas,
+      NoThink), 'record ok');
+    CheckFalse(SessionIntegrityCheck(Home, WKey, 'r930d', Dir, R),
+      'durable mismatch fails verify');
+    Found := False;
+    for I := 0 to High(R.Findings) do
+      if (R.Findings[I].Severity = isvError) and
+         (R.Findings[I].Face = 'flightrec') and
+         (R.Findings[I].Code = 'durable_mismatch') and
+         (Pos('turn=msg-r930', R.Findings[I].Detail) > 0) then
+        Found := True;
+    CheckTrue(Found, 'named durable_mismatch finding');
+  finally
+    if DirectoryExists(Home) then RemoveAll(Home);
+  end;
+end;
+
+{ R930：录制不在当前消息窗（rewind/compaction 后的派生残留）→ warn
+  not_in_track，整体仍健康；不能与「同 id 内容不同」同级报 error。 }
+procedure TestR930IntegrityNotInTrack;
+var
+  Home, WKey, Dir: string;
+  S: TSession;
+  R: TIntegrityReport;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  Expected: string;
+  I: Integer;
+  Found: Boolean;
+begin
+  Home := FRDir('r930orphan');
+  MkdirAll(Home, PermDirDefault);
+  S := CreatePersistedSession(Home, '/ws/r930orphan', 'r930o');
+  WKey := S.WorkspaceKey;
+  Dir := S.PersistDir;
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+  S.Free;
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('orphan recording');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-r930-orphan');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-r930-orphan', 'round', Expected,
+      Deltas, NoThink), 'record ok');
+    CheckTrue(SessionIntegrityCheck(Home, WKey, 'r930o', Dir, R),
+      'orphan recording is not an error');
+    CheckEqual(Int64(0), Int64(R.ErrorCount), 'no error');
+    Found := False;
+    for I := 0 to High(R.Findings) do
+      if (R.Findings[I].Severity = isvWarn) and
+         (R.Findings[I].Face = 'flightrec') and
+         (R.Findings[I].Code = 'not_in_track') and
+         (Pos('turn=msg-r930-orphan', R.Findings[I].Detail) > 0) then
+        Found := True;
+    CheckTrue(Found, 'named not_in_track warning');
+  finally
+    if DirectoryExists(Home) then RemoveAll(Home);
+  end;
+end;
+
 { R926：飞行记录 body 损坏必须让 session verify 报 error——旧实现只看
   头，给出 headers_ok 假阴性；session replay 已能报 crc_mismatch。 }
 procedure TestR926IntegrityFlightRecBody;
@@ -9815,6 +9903,8 @@ var
   Deltas: array[0..1] of TStreamDelta;
   NoThink: TInt64Array;
   Expected: string;
+  TruthMsg: TMessage;
+  FoldErr: string;
   List: TFlightRecInfoArray;
   I, P: Integer;
   HasCrc: Boolean;
@@ -9825,17 +9915,23 @@ begin
   WKey := S.WorkspaceKey;
   Dir := S.PersistDir;
   S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
-  S.Free;
   NoThink := nil;
   Deltas[0] := FRTextDelta('hello');
   Deltas[1] := FREndDelta;
   Expected := FRExpected(Deltas, 'msg-r926');
+  { R930：真源里的 assistant 必须是生产折叠同形（phase=final_answer）；
+    用同一 deltas 折叠后落轨，健康分支应零 warn。 }
+  CheckTrue(FoldStreamDeltas(Deltas, 'msg-r926', TruthMsg, FoldErr),
+    'truth fold: ' + FoldErr);
+  S.RecordMessage(TruthMsg, 'test');
+  S.Free;
   try
     CheckTrue(FlightRecRecord(Dir, 'msg-r926', 'round', Expected, Deltas,
       NoThink), 'record ok');
     CheckTrue(SessionIntegrityCheck(Home, WKey, 'r926i', Dir, R),
       'healthy passes');
     CheckEqual(Int64(0), Int64(R.ErrorCount), 'healthy no error');
+    CheckEqual(Int64(0), Int64(R.WarnCount), 'healthy no warning');
     List := FlightRecList(Dir);
     CheckEqual(1, Length(List), 'one recording');
     Path := List[0].Path;
@@ -10097,6 +10193,8 @@ begin
   T.Test('R910 session integrity check', @TestSessionIntegrityCheck);
   T.Test('R926 flightrec body integrity', @TestR926IntegrityFlightRecBody);
   T.Test('R928 flightrec expected mismatch', @TestR928IntegrityExpectedMismatch);
+  T.Test('R930 flightrec durable mismatch', @TestR930IntegrityDurableMismatch);
+  T.Test('R930 flightrec not in track', @TestR930IntegrityNotInTrack);
   T.Test('R912 session verify is read-only', @TestSessionIntegrityReadOnly);
   T.Test('R913 session integrity repair', @TestSessionIntegrityRepair);
   T.Test('R917 integrity finding counts single-source', @TestIntegrityFindingCountsSingleSource);
