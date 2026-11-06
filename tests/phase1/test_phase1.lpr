@@ -3923,8 +3923,9 @@ end;
 
 { 刀 40：status_line 键 schema——模式枚举两值（builtin/off）通过 + 非法枚举/
   类型 → 退出码 3；status_line_items 数组通过（元素宽容——未知段名 TUI 层
-  跳过，不 CLI 拦截；数组键沿 code888 cvStrArray 惯例不做类型校验——
-  坏类型 GetStrArray 空 → 默认段集 fail-safe） }
+  跳过，不 CLI 拦截）。R923：数组键的类型门与 cvInt/cvBool 同口径（D3
+  契约「坏值退出码 3」）——标量/数字配到数组键不再静默回落到默认段集，
+  而是 fail-closed 报 expected array。 }
 procedure TestCliStatusLineSchema;
 var
   Home: string;
@@ -3954,10 +3955,11 @@ begin
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line_items = ["state", "timer", "bogus"]' + #10, PermDefault);
     CheckEqual(Int64(0), Int64(RunCli(['version'])), 'items array -> 0');
-    { 类型不符：数组键不做类型校验（cvStrArray 惯例）——CLI 不拦截，通过 }
+    { R923：数组键类型不符 → 3（与 cvInt/cvBool 同口径，D3 契约兑现） }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line_items = 12' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'items wrong type lenient');
+    CheckEqual(Int64(3), Int64(RunCli(['version'])),
+      'items wrong type rejected with exit 3 (R923)');
   finally
     platform_env_unset(PAnsiChar(NameAnsi));
     try

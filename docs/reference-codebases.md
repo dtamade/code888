@@ -1044,6 +1044,20 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.session.integrity.pas`（公开 `EventSourceHasUnrepairable`）、`src/code888.cli.sessionops.pas`（`BuildVerifyReport` 六面单源 + 守卫收敛）、`scripts/check_cli_contract.py`（`probe_verify_repair_scope` 场景 A/B）。负控：完整改回旧守卫+旧理由 → 5/89 红；`R2` 改回裸 `SessionIntegrityCheck` → `ok=True rc=0` 1/89 红；逐字节还原均 89/89 绿。真源真坏（中段坏行）仍具名拒修 `unrepairable event line 3; refuse repair` 退出 2，R913/R921 契约兼容。
 
+### 3.46 配置类型门零 fail-open（R923，2026-11-06）
+
+> 触发：新一轮非 session 轴审计候选 1。`TConfig.Validate` 的五个 `TConfigValueKind` 中 `cvInt/cvFloat/cvBool` 各用 `TryGet*` 报 `expected int/number/bool`、`cvStr` 做枚举/正则，**唯独 `cvStrArray` 是空语句** `:1456`。7 个安全键因此 fail-open。
+
+| 维度 | 仓内既有单源 | R923 前（缺陷） | R923 后 |
+|---|---|---|---|
+| 五 kind 类型校验 | `TryGetInt/Float/Bool` + `cvStr` 枚举/正则；错误形状 `<key>: expected …; got "…"`（`ActualSuffix` 脱敏单源） | `cvStrArray` 空分支，标量/数字/布尔配到数组键零错误 | 同口径 `expected array` + 同一 `ActualSuffix` |
+| 数组键表示 | core flatten 把数组扁平为 `key.0` 下标键，`Has(key)=False`（C19 注）；显式空数组与缺席同形 | 产品命令 `--config bad.toml` **exit 0** 静默放行（真机取证 `tools.exec_allowlist = "not-an-array"` / `hooks.trusted_sources = 42`） | **exit 3** + `error: config: tools.exec_allowlist: expected array; got "not-an-array"` |
+| 合法数组 | 非空数组 / 空数组 / 缺席都按「缺失」段放过 | — | 逐字不变（门测 3 正控钉住） |
+
+**为何无需逐仓异构对照**：这是仓内 `Validate` 五个 kind 的**对称性缺口 + C19 已记录语义**，不是新的产品级设计抉择；`docs/config/CONTRACT.md` §6 的错误形状与 D3「数组键 env 注入仍经 `Validate` 类型门（坏值退出码 3）」早已书面承诺，本刀只是让实现兑现既有契约。**borrow**：沿用 `cvInt/cvBool` 的 `TryGet`/`ActualSuffix` 单源形状。**拒**：把「数组元素类型」也纳入校验（注释自称 `GetStrArray 已处理`，本刀只补「值必须是数组」这一层，不扩面）；**拒**误伤 C19 空数组/缺席语义。
+
+**证据落点**：`src/code888.config.pas`（`cvStrArray` 分支）、`tests/config/test_config.lpr`（`TestStrArrayTypeMismatch` 5 形状）、`scripts/check_cli_contract.py`（`probe_config_strarray_type` 5 产品命令用例）、`docs/config/CONTRACT.md` §6/S4。负控：改回空分支 → 单元 70/1/0 + 契约 6/99 红，逐字节还原 → 71/0/0 + 99/99 绿。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

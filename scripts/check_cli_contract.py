@@ -346,6 +346,45 @@ def probe_verify_repair_scope(binary, home, verbose):
     note("  ok   R922 R2 includes CLI faces", verbose)
 
 
+def probe_config_strarray_type(binary, home, verbose):
+    """R923：cvStrArray 键配成标量/数字必须被 Validate 拒（exit 3 +
+    'expected array'）。旧实现 cvStrArray 是空分支，7 个安全键
+    fail-open（exit 0 静默放行）。合法数组/空数组必须继续放过。"""
+    cfg_dir = tempfile.mkdtemp(prefix="code888-cfg-contract-")
+    try:
+        cases = [
+            ('tools.exec_allowlist = "not-an-array"\n', False,
+             "exec_allowlist 标量字符串"),
+            ('hooks.trusted_sources = 42\n', False,
+             "trusted_sources 数字"),
+            ('tools.exec_allowlist = ["ls", "cat"]\n', True,
+             "合法非空数组"),
+            ('tools.exec_allowlist = []\n', True,
+             "显式空数组（C19）"),
+            ('tools.sandbox_writable = false\n', False,
+             "sandbox_writable 布尔"),
+        ]
+        for idx, (content, want_ok, desc) in enumerate(cases):
+            path = os.path.join(cfg_dir, "c%d.toml" % idx)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            r = run(binary, ["analyze", "--local", "--provider", "fake",
+                            "--config", path, "probe"], home)
+            joined = ((r.stdout or "") + (r.stderr or ""))
+            if want_ok:
+                check(r.returncode == 0,
+                      f"R923 {desc} 应放行", f"rc={r.returncode} out={joined[:100]!r}")
+            else:
+                check(r.returncode == 3,
+                      f"R923 {desc} 应 exit 3", f"rc={r.returncode} out={joined[:100]!r}")
+                check("expected array" in joined and "error: config:" in joined,
+                      f"R923 {desc} 应具名 expected array",
+                      joined.strip()[:140])
+            note(f"  ok   R923 {desc}", verbose)
+    finally:
+        shutil.rmtree(cfg_dir, ignore_errors=True)
+
+
 def probe_format_missing_value(binary, home, verbose):
     r = run(binary, ["doctor", "--format"], home)
     check(r.returncode == 1, "--format 缺值应 rc=1", f"rc={r.returncode}")
@@ -381,6 +420,8 @@ def main():
         probe_verify_repair_json(binary, home, args.verbose)
         print("check_cli_contract: verify 修复资格/六面同源（R922）")
         probe_verify_repair_scope(binary, home, args.verbose)
+        print("check_cli_contract: config cvStrArray 类型门（R923）")
+        probe_config_strarray_type(binary, home, args.verbose)
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

@@ -1087,6 +1087,85 @@ begin
   end;
 end;
 
+{ R923：cvStrArray 必须做类型校验。旧 Validate 的 cvStrArray 是空分支，
+  7 个安全键（exec_allowlist / net_allowed_domains / trusted_sources /
+  sandbox_writable / project_roots / provider.fallback / status_line_items）
+  配成标量/数字也零错误放行（fail-open）。合法数组（含空数组）与缺席
+  必须继续放过（C19：空数组无下标键、读作缺席）。 }
+procedure TestStrArrayTypeMismatch;
+var
+  P: string;
+  C: TConfig;
+  S: TConfigSchema;
+  R: TConfigRule;
+  Err: TStringArray;
+begin
+  R := SchemaRule('tools.exec_allowlist', cvStrArray);
+  SetLength(S, 1);
+  S[0] := R;
+
+  { 标量字符串：必须报 expected array（旧行为 0 错误） }
+  P := PathJoinN([CfgBase(), 'strarr_scalar.toml']);
+  WriteFileText(P, 'tools.exec_allowlist = "not-an-array"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(1, Length(Err), 'scalar string rejected for str array');
+    if Length(Err) > 0 then
+    begin
+      CheckTrue(Pos('tools.exec_allowlist', Err[0]) > 0, 'key in error');
+      CheckTrue(Pos('expected array', Err[0]) > 0,
+        'expected array in error: ' + Err[0]);
+    end;
+  finally
+    C.Free;
+  end;
+
+  { 数字：同样必须报 expected array }
+  P := PathJoinN([CfgBase(), 'strarr_int.toml']);
+  WriteFileText(P, 'tools.exec_allowlist = 42' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(1, Length(Err), 'int rejected for str array');
+    if Length(Err) > 0 then
+      CheckTrue(Pos('expected array', Err[0]) > 0, 'expected array (int)');
+  finally
+    C.Free;
+  end;
+
+  { 合法非空数组：放过 }
+  P := PathJoinN([CfgBase(), 'strarr_ok.toml']);
+  WriteFileText(P, 'tools.exec_allowlist = ["ls", "cat"]' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(0, Length(Err), 'valid array passes');
+  finally
+    C.Free;
+  end;
+
+  { 显式空数组 + 缺席：C19 语义，都放过 }
+  P := PathJoinN([CfgBase(), 'strarr_empty.toml']);
+  WriteFileText(P, 'tools.exec_allowlist = []' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(0, Length(Err), 'empty array passes (C19)');
+  finally
+    C.Free;
+  end;
+  P := PathJoinN([CfgBase(), 'strarr_absent.toml']);
+  WriteFileText(P, 'other.key = "x"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Err := C.Validate(S);
+    CheckEqual(0, Length(Err), 'absent optional array passes');
+  finally
+    C.Free;
+  end;
+end;
+
 { === C2 补齐：Pattern 正则命中 + 失配两例 === }
 procedure TestPatternOkAndBad;
 var
@@ -2285,6 +2364,7 @@ begin
   T.Test('get float ok+bad (C2)', @TestGetFloatOkAndBad);
   T.Test('float bounds (C2/C12)', @TestFloatBounds);
   T.Test('strarray empty vs missing (C2)', @TestStrArrayEmptyVsMissing);
+  T.Test('R923 strarray type mismatch', @TestStrArrayTypeMismatch);
   T.Test('pattern ok+bad (C2)', @TestPatternOkAndBad);
   T.Test('strict case-insensitive (C2/C7)', @TestStrictCaseInsensitive);
   T.Test('error carries actual (C2/C8)', @TestErrorCarriesActual);

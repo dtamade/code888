@@ -1454,8 +1454,24 @@ begin
           end;
         end;
       cvStrArray:
-        { 数组值不校验元素类型（GetStrArray 已处理） }
-        ;
+        begin
+          { R923：能到达此分支说明外层 `not FCfg.Has(key)` 未命中，即键上
+            挂的是**标量值**——合法数组被 core 扁平为 `key.0` 下标键，
+            `Has(key)` 为 False，已按 C19 语义在「缺失」段放过（含显式
+            空数组 / 缺席）。标量配到数组键是 fail-open（7 个安全键：
+            exec_allowlist / net_allowed_domains / trusted_sources /
+            sandbox_writable / project_roots / provider.fallback /
+            status_line_items），必须与 cvInt/cvBool/cvFloat 同口径报
+            expected array。保留 Has 判定作防御：若外层将来改用
+            KeyPresent（含数组前缀扫）也不误伤合法数组。 }
+          if FCfg.Has(ASchema[I].Key) then
+          begin
+            SetLength(Result, N + 1);
+            Result[N] := ASchema[I].Key + ': expected array' +
+              ActualSuffix(ASchema[I].Key);
+            Inc(N);
+          end;
+        end;
     end;
   end;
   { 严格模式：schema 外的未知键（D7：复用 AllKeys 快照）。 }

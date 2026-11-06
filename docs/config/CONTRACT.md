@@ -74,7 +74,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 4. 文件缺失/坏 TOML/目录路径加载 → `EConfigError`
 5. 任何层改动必须先读此 CONTRACT
 6. 配置加载不可阻塞 Agent（C5 轮询形状：`Watch` 非阻塞注册 + `CheckReload` 短临界轮询；watcher 只盯顶层；合并成功才发射回调；真多线程门测 defer，见 §9）
-7. **M9 S4**：`Validate(ASchema, AStrict)` 值校验——已存在的坏类型/越界/非法枚举 → 返回错误；缺失非必填不报错（不变量 3 保持）；`AStrict` 时 schema 外未知键报错；显式违规不静默
+7. **M9 S4**：`Validate(ASchema, AStrict)` 值校验——已存在的坏类型/越界/非法枚举 → 返回错误；缺失非必填不报错（不变量 3 保持）；`AStrict` 时 schema 外未知键报错；显式违规不静默。**R923**：`cvStrArray`（旧空分支）补齐类型门——键上挂标量值即报 `expected array`；合法数组被 core 扁平为 `key.0` 下标键（`Has(key)=False`）按 C19「缺失」语义放过，显式空数组/缺席不受影响。7 个安全键（`tools.exec_allowlist` / `tools.net_allowed_domains` / `hooks.trusted_sources` / `tools.sandbox_writable` / `session.project_roots` / `provider.fallback` / `status_line_items`）不再 fail-open。
 8. **环境变量优先于文件**（2026-08-14 登记）：env overlay 层（M9 S5）覆盖一切文件层；不确定时不得「现场拍板」
 9. **每层稳定指纹**（2026-08-14 登记）：各层来源打稳定指纹（路径/env，不触发 IO 追溯——纯已加载数据，供 `GetOrigin` 审计；内容哈希为候选，见 §11）
 
@@ -86,7 +86,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 ## 6. 错误形状（C8：已落地）
 
-- `Validate` 返回 `"<key>: <reason>"`（`missing required` / `expected int|number|bool` / `out of range [Min,Max]` / `invalid value (expected one of: …)` / `does not match pattern` / `invalid pattern` / `unknown key`），**附加实际值**（截断 120 字，密钥键经脱敏面 `ConfigRedactValue` 掩码后四位以外）；前缀 `<key>: <reason>` 保持，附加 `; got "…"` 后缀（调用方打印容忍后缀）。
+- `Validate` 返回 `"<key>: <reason>"`（`missing required` / `expected int|number|bool|array` / `out of range [Min,Max]` / `invalid value (expected one of: …)` / `does not match pattern` / `invalid pattern` / `unknown key`），**附加实际值**（截断 120 字，密钥键经脱敏面 `ConfigRedactValue` 掩码后四位以外）；前缀 `<key>: <reason>` 保持，附加 `; got "…"` 后缀（调用方打印容忍后缀）。
 - 首坏层定位已有：`Rebuild` 任一层失败即 `EConfigError('config load failed: ' + LayerPath + ': ' + CoreErr)`；行列透出已确认（D8）：core 只报行列 + 解析原因，不回显源码行/密钥明文（`TestBadTomlErrorRedacted` 钉住）。
 - 重载错误查询 `GetLastErr` 已落地（纯内存，不触发 IO；成功不清除）；`CheckReload` except 内快照恢复 + `Result:=False`，不回调，失败原因记 `FLastErr`。
 
@@ -239,6 +239,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 | `tui.editor.color.sign` | str | `""` | 同上 | `CODE888_TUI__EDITOR__COLOR__SIGN` |
 
 - 缺省即当前行为：键未配置时消费点按本表缺省取值；`Validate` 只校验已出现的键（缺省不物化条目）。
+- **R923 行为变更 / 迁移**：`cvStrArray` 键（7 个安全键）配成标量/数字/布尔时，由「静默放行 + `GetStrArray` 回落默认/空集」改为 **`Validate` 报 `expected array` → CLI 退出 3**。合法数组（含显式空数组 `[]`）与缺席行为逐字不变；数组元素类型仍不校验（未知段名由 TUI/消费点跳过）。升级后若既有配置误把数组键写成标量，启动时会出现 `error: config: <key>: expected array; got "…"`——把值改为 TOML 数组（如 `tools.exec_allowlist = ["ls", "cat"]`）即可，无需改代码。此变更兑现 D3 既有书面承诺「数组键 env 注入仍经 `Validate` 类型门（坏值退出码 3）」，受影响门测 `TestCliStatusLineSchema` 已同步。
 - 未知键：默认校验容忍（保持既有前进兼容），strict 校验（`Validate(schema, True)`）报错、CLI 退出码 3。
 - env 映射：`CODE888_` 前缀 + 键内每个 `.` 写 `__`（core `LoadFromEnv` 规则）；值仍经 `Validate` 类型/范围门。
 - 消费分工：T-21（`context.*`）、T-23（`provider.model/effort`）、T-24（`mcp.servers`）、

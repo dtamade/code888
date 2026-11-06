@@ -14262,3 +14262,24 @@
   - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（RepairOk 收敛后复跑，日志 `~/.cache/gotmp/opencode/r922-full2.log`；6 = `test_http` gated DEFERRED）。本轮一次全绿，无计时腿假红。
 - 结论：把「修复资格」收敛到真源 owner 单源、把「六面报告装配」收敛到单一过程；明确区分 `applied/actions[].applied`（动作）与 `ok`+rc（整体健康），不再过度拒修、不再谎报理由、不再漏面谎报健康。
 - 下一步：显式列文件提交 R922；之后候选：集成审计候选 3（`docs/reference-codebases.md` §3.35–§3.38 旧 H 系列与新 R 系列双套编号歧义，纯文档整理），或新一轮非 session 轴缺陷审计。
+
+## R923 — 配置类型门零 fail-open（2026-11-06）
+
+- 时间：开始 2026-11-06 08:00，结束 2026-11-06 08:40。
+- 目标：新一轮非 session 轴审计候选 1。`TConfig.Validate` 的 `cvStrArray` 是五个 kind 中唯一零校验的空分支，7 个安全键类型错误 fail-open。
+- 真机复现（旧行为）：`analyze --local --provider fake --config bad.toml "hello"`（内含 `tools.exec_allowlist = "not-an-array"` / `hooks.trusted_sources = 42`）→ **EXIT=0** + `fake-reply`（静默放行）；对照 `tools.exec_timeout_ms = "nope"`（`cvInt`）→ **EXIT=3** + `error: config: ... expected int; got "nope"`。
+- 依据：core `nextpas.core.config.flatten` 把 TOML/JSON 数组扁平为 `key.0` / `key.1` 下标键，`Has(key)` 对数组返 False（`docs/config/CONTRACT.md` C19 注已记录，显式空数组无下标条目读作缺席）；`Validate` 外层 `if not FCfg.Has(key) then Continue` 因此只放合法数组过去，**能到达 `cvStrArray` case 就说明键上挂标量值**。仓内 `cvInt/cvBool/cvFloat` 的 `TryGet*` + `ActualSuffix` 是现成单源形状；`docs/config/CONTRACT.md` §6 错误形状与 D3「数组键 env 注入仍经 Validate 类型门（坏值退出码 3）」早已书面承诺。属仓内对称性修复，不另起三仓异构对照（§3.46 书面）。
+- 改动：
+  - `src/code888.config.pas`：`cvStrArray` 空分支改为 `if FCfg.Has(key) then` 报 `ASchema[I].Key + ': expected array' + ActualSuffix(...)`；保留 `Has` 判定作防御（若外层将来改用 `KeyPresent` 前缀扫也不误伤合法数组）。不碰数组元素类型（注释自称 `GetStrArray 已处理`，不扩面）。
+  - `tests/config/test_config.lpr`：+1 `TestStrArrayTypeMismatch`（标量字符串 / 数字 → 各 1 条 `expected array`；合法非空数组 / 显式空数组 / 缺席 → 零错误）。
+  - `scripts/check_cli_contract.py`：`probe_config_strarray_type` 5 个产品命令用例（exec_allowlist 标量、trusted_sources 数字、sandbox_writable 布尔 → exit 3 + `error: config:` + `expected array`；合法非空数组、显式空数组 → exit 0）。
+  - 文档：`docs/config/CONTRACT.md`（§6 `expected …|array`、S4 R923 行）、`docs/reference-codebases.md` §3.46、`docs/testing.md` 计数 3512、`docs/plans/ROADMAP.md`。
+- 验证：
+  - 失败优先：先加门测 → `test_config` **70/1/0**（`scalar string rejected for str array` 红）、`check_cli_contract` **6/99 红**（3 个坏值各 2 条：rc=0 且无 `expected array`）；修后 **71/0/0** + **99/99**。
+  - 实现级负控：把 `cvStrArray` 改回空分支并重建 → 单元 **70/1/0**、契约 **6/99 红**；逐字节还原 → 71/0/0 + 99/99 全绿。
+  - 真机正控：坏 TOML → **EXIT=3** + 两行 `error: config: … expected array; got "…"`；合法数组/空数组 → **EXIT=0**。
+  - 全量首跑 68 套件处命中 1 红：`x cli status_line schema (K40) — items wrong type lenient: expected 0 actual 3`。定位为**测试显式钉住旧 fail-open**（注释原文「数组键沿 code888 cvStrArray 惯例不做类型校验」），与 `docs/config/CONTRACT.md` D3 既有书面承诺「数组键经 Validate 类型门（坏值退出码 3）」矛盾；按契约同步更新该断言为 exit 3 并改写注释，CONTRACT 补「R923 行为变更/迁移」说明（改值成 TOML 数组即可，无需改代码）。重跑全量绿。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3505 passed / 0 failed / 6 skipped**（`ttest_entries=3512`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r923-full2.log`）。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`FULL=1 make check-server-e2e` **RC=0**、`make docs-check` / `gen-test-count --check` / `check-cli-contract` **99/99** / `check-duplication` / `check-followup` / `git diff --check` PASS、`check-modules` enforce PASS（edges=2957/2957）。
+- 结论：把「数组键类型」从 7 个安全键的 fail-open 收敛为与 `cvInt/cvBool` 同口径的 `expected array` 门；C19 空数组/缺席语义不变。
+- 下一步：显式列文件提交 R923；之后继续新一轮「最大痛点」审计（非 session 轴剩余候选 / 已修改面的二次交叉验证）。
