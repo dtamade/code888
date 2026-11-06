@@ -1693,18 +1693,39 @@ end;
 - **兼容/迁移**：默认字面量；正则需显式开启；键位文档更新。
 - **完成标准**：查找栏功能矩阵全绿；正则非法模式 fail-soft。
 
+> **T4.2 三仓对照（AGENTS#3 / design-conventions §0.3）**：三家 TUI 都经
+> `$VISUAL/$EDITOR` 调外部编辑器、无内置编辑页（§三仓对照 171-174），故按
+> 三个**关键设计点**分别打开比较、择优：
+>
+> | 设计点 | 借鉴 | 拒绝 | 理由 |
+> |---|---|---|---|
+> | 多击 / 词行边界 | core `TLineEdit.HandleMouse`（500ms 同列累加：1 单击 / 2 双击词 / 3 三击全选）+ 本仓 `SessionClickDown`（`session.state.pas:707`，同一 500ms 语义）+ `selection.SelWord/SelLine`（tmux 三分类、CJK 与 ASCII 同类；`BytePosForCol` 宽字符感知） | 自建第三套点击计数状态机；误用 `tui.lex.TuiLexIsIdentChar`（那是 ASCII 标识符/配对/补全判据，不用于双击选词）；core `TInputEditor` 无 `SelectWordAt/SelectLine`，不臆造 | 全局规则 §8 高复用：既有 `SessionClickDown` 已是「同位 500ms 累加」唯一 owner，编辑页与消息/scrollback 面共用；词边界单源在 `selection.pas` 已含 CJK/宽字符修正（t13k/t13l） |
+> | 中键粘贴 | T4.3 刚冻结的 `TEditorPageCtl.ReadPasteText` 门面（`session.editor.pas`，系统 CLIPBOARD 读链 + 内建兜底）+ `code888.tui.cliptext` 只读 CLIPBOARD 不碰 PRIMARY（`CONTRACT.md:358/:964` 既有裁决） | 新建第二套中键读链；X11 PRIMARY（中键瞬态选择，误读会把框选当源）；OSC52 读（三仓零命中，§72/§115） | 卡片前置依赖 T4.3 正是为此；门面 `Read/Write/Route` 已冻结供本卡复用，零返工 |
+> | 拖出自滚 / 横向 | grok-build `compute_autoscroll`（scrollback/text_selection.rs:40-77：EDGE_THRESHOLD=2 绝对常量、速度阶梯 1/2/3/5 硬上限）+ 本仓 `SessionViewSelAutoScroll`（`session.view.sel.pas:60`，同形已落地）+ `TuiAdvanceScroll` 16ms cadence（`reference-codebases.md:107` 刀 20 已覆盖）；横向复用 `editor.view.ScrollColumns(ADelta, ACols)` | 定时器线程 / 后台全量锁 UI；tick 侧回写方向/速度（会在边界自激抖动，grok 为此有 `drag_autoscroll_no_bounce_pty.rs` 回归）；自建第二套滚动流 | O(1) 帧驱动、pointer-move 与 tick 单写者分离，既满足卡片「≤1 帧」又不破坏 scroll p99 ≤2ms 门 |
+>
+> **R936 状态裁决（core 反哺暂缓）**：卡片要求 core `TMouseEvent` additive
+> `DeltaX: Integer` / `ClickCount: Byte` + `nextpas.core.tui.input` SGR 解析填充 +
+> 登记 `core-required-symbols.txt`。core main 工作树仍脏（`compiler/.../hir.model.pas` M
+> + `core/.../keccak.pas` ??，多人共享仓），按 AGENTS#7 core 反哺无法安全收口 →
+> **横向滚轮 / 终端原生 ClickCount 真路径暂缓**，待 core main 干净后开 worktree 回补
+> （与 T5.1 同因）。本轮推进 **app-only 子集**：双击选词 / 三击选行 / Shift 扩选 /
+> 中键粘贴 / 拖出 O(1) 帧驱动，全部零 core 反哺、可独立收口；单元层手势矩阵落
+> `tests/tui/test_editor.lpr`。`tests/tui/pty/` 无鼠标场景，卡片 `:2564` 的 8 手势
+> 自动化只能做单元层，PTY/手工矩阵如实标「不可用项有 `[环境限制]` 证据」。
+> 实现按 L2 纯判据 → L3 装配 → L4 验证/负控推进。
+>
 #### T4.2 鼠标完整性（2d）
 
 - **问题**：无双击选词、三击选行、Shift+点击、中键、横向滚轮；拖出编辑区停止更新。
 - **根因**：鼠标路径只处理基础按下/拖动/滚轮。
 - **目标形态**：双击词选、三击行选、Shift 扩展、中键粘贴、横向滚轮、拖出自动滚动。
 - **整改方案**：点击计数与时间窗；Shift 锚点；中键走系统剪贴板；滚轮 deltaX；拖动越界定时器/帧驱动自动滚动。core `TMouseEvent` 增 additive `DeltaX: Integer`、`ClickCount: Byte`（worktree 实现、合并、登记 `core-required-symbols.txt`）；终端解析填充。
-- **涉及范围**：core `tui.event.pas`（worktree）、`scripts/core-required-symbols.txt`、`session.editor.pas`、`selection.pas`、`tests/tui/test_sel_session.lpr`。
+- **涉及范围**：core `tui.event.pas`（worktree，**core 反哺暂缓**，见下）、`scripts/core-required-symbols.txt`（core 干净后登记）、`session.editor.pas`、`selection.pas`（**存在**，`SelWord/SelLine/BytePosForCol` 单源，零改）、`tests/tui/test_editor.lpr`（编辑页鼠标门测主文件）。**卡片旧名 `tests/tui/test_sel_session.lpr` 是消息/scrollback 选区面**（S13b 连击/拖选/复制文本/宽字符），不是编辑页鼠标面；T4.2 编辑页手势矩阵应落 `test_editor.lpr`。
 - **API/架构调整**：鼠标事件增 deltaX/clickCount；旧字段保持。
 - **实现顺序**：双击/三击 → Shift → 中键 → 横向 → 越界。
 - **前置依赖**：T4.3（中键剪贴板）。
 - **测试与验证**：各手势断言；越界拖动仍更新；窄屏/滚动条。
-- **性能要求**：事件处理 O(1)；自动滚动 ≤ 1 帧。
+- **性能要求**：事件处理 O(1)（手势判据纯函数、不全文重扫）；自动滚动 ≤ 1 帧（复用 `SessionViewSelAutoScroll` 每拍方向/速度 + `TuiAdvanceScroll` 16ms cadence 单源，pointer-move 只算方向/速度、tick 侧只读不回写，照抄 grok `drag_autoscroll_no_bounce` 教训）；1MiB 产品门不碰（`check-editor-1m` 无鼠标模式，typing/scroll 门零回归）。
 - **兼容/迁移**：新增手势，不破坏单击/拖选。
 - **完成标准**：手势矩阵绿。
 

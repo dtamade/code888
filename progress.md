@@ -14465,3 +14465,22 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`test_editor` **102/102**、`test_session` **242/242**（改了 session.pas 故重编重跑）、`test_loop` **3×133/0/0 全绿**（本轮 T-23 未命中）、`make test-tui` **33 全绿**、`make check-editor-1m` **12 门 + mem PASS**（1MiB 零回归）、`check-core` **186** missing 0、`check-modules` enforce PASS（edges=2979）、`check-editor-structure`/`check-duplication`/`check-codelink-anchors`/`docs-check`(3529) PASS、冲突标记零。**负控 2 组**（L2 纯判据可摘 / L3 `BarKey.WantPaste` 断开）均红→逐字节还原 `RESTORE=IDENTICAL` 绿。
 - 结论：T4.3 整卡（R932–R935）完成，D17 修复、T4.1 遗留 WantPaste 补齐、三路/焦点路由一致、零 core 反哺、零 1MiB 门回归。ROADMAP 已标 T4.3 DONE、下一卡 T4.2（3B 单写者链末卡）；T5.1 仍暂缓（core main 脏）。
 - 下一步：T4.2 鼠标完整性。
+
+## R936 — T4.2 开工裁决与状态落盘（2026-11-06）
+
+- 时间：开始 2026-11-06 14:10；结束 2026-11-06 14:45（CST）。
+- 目标：纠正 ROADMAP 北极星指针（T4.2 进行中 + core 反哺暂缓原因），更正 T4.2 卡片过期信息，补 AGENTS#3 三仓对照与 CONTRACT 设计裁决，为 L2–L4 分层实现锁定单源/手势语义/范围口径。
+- 开工感知（只读）：app HEAD `5aaa5298`（T4.3 收口）、工作树干净；ROADMAP 指「下一卡 T4.2」；core main `/home/dtamade/projects/nextPas` 仍脏（`compiler/.../hir.model.pas` M + `core/.../keccak.pas` ??，且有 20+ 个并行 worktree），按 AGENTS#7 core-first 合并无法收口。
+- 只读取证结论（子代理勘探 + 主代理复核）：
+  - T4.2 卡片要求 core `TMouseEvent` additive `DeltaX: Integer`/`ClickCount: Byte` + `nextpas.core.tui.input` SGR 解析填充 + 登记 `core-required-symbols.txt`；当前 `TMouseEvent = packed record Kind; Button; X,Y; Modifiers; end;`，`MouseEvent()` 用 `FillChar` 清零后填 5 字段，`TMouseEventKind = (mkDown, mkUp, mkMoved, mkDrag, mkScrollUp, mkScrollDown)` 无横向值；`tui.input.pas` SGR 解析 `Param1 and 64` 只做上/下滚轮，`mbMiddle` 的 `mkDown/mkDrag/mkUp` 已产生但编辑页 `ApplyMouse` 吞掉且空转。
+  - **core 反哺暂缓**（与 T5.1 同因）：横向滚轮 / 终端原生 ClickCount 真路径待 core main 干净后开 worktree 回补。本轮推进 **app-only 子集**：双击选词 / 三击选行 / Shift 扩选 / 中键粘贴 / 拖出 O(1) 帧驱动，零 core 反哺、可独立收口。
+  - 可复用单源齐备：`selection.pas` 存在（零改，`SelWord` tmux 三分类 CJK/ASCII 同类、`SelLine`、`BytePosForCol` 宽字符）；`session.state.pas:707 SessionClickDown`（同位 500ms 累加）；`session.view.sel.pas:60 SessionViewSelAutoScroll`（grok `compute_autoscroll` 同形，EDGE_THRESHOLD=2、速度阶梯 1/2/3/5）；`editor.view.pas:58 ScrollColumns`；T4.3 `TEditorPageCtl.ReadPasteText`/`PasteText` 门面；`TuiAdvanceScroll` 16ms cadence（刀 20 已覆盖）。
+  - **过期信息**：卡片 `tests/tui/test_sel_session.lpr` 是消息/scrollback 选区面（S13b），不是编辑页鼠标面 → 门测落 `test_editor.lpr`；`editor.filestate.pas` 已不存在（T3.1 拆分）；`tui.lex.TuiLexIsIdentChar` 是 ASCII 标识符/配对/补全判据，**不用于双击选词**（用 `selection.SelWord`）。
+  - `TuiSession.ApplyMouse/ApplyMouseEffect` 签名已有 `ANowMs: Int64`（loop `evMouse` 已传 `Int64(ElapsedMs)`），但 `FEditorCtl.ApplyMouse(AKind, AButton, AX, AY)` 未透传 → L3 需扩展 5 参重载（旧 4 参委托 + `GetTickCount64`）。
+  - `tests/tui/pty/` 无鼠标场景；卡片 `:2564` 的 8 手势为手工矩阵，自动化只能单元层，PTY/手工矩阵如实标「不可用项有 `[环境限制]` 证据」。
+  - 三仓对照（AGENTS#3）：三家 TUI 无内置编辑页 → 按 3 设计点对照：① 多击/词行边界复用 `TLineEdit` 500ms + `SessionClickDown` + `SelWord/SelLine`（拒自建第三套状态机、拒误用 `TuiLexIsIdentChar`、core `IInputEditor` 无 `SelectWordAt` 不臆造）；② 中键复用 T4.3 `ReadPasteText` 门面（拒第二套读链 / X11 PRIMARY / OSC52 读）；③ 拖出自滚借 grok `compute_autoscroll` + 本仓 `SessionViewSelAutoScroll` + `TuiAdvanceScroll`（拒定时器线程 / tick 回写自激 / 第二套滚动流）。
+- 改动：`docs/plans/ROADMAP.md`（T4.2 进行中 + core 反哺暂缓原因 + app-only 子集）、`docs/tui/remediation.md`（T4.2 卡顶部三仓对照表 + R936 状态块 + 涉及范围/性能行更正，字段名保持 plan checker 可解析）、`docs/tui/CONTRACT.md` §76（A 范围裁决 / B 纯层单源 / C 装配接线 / D ≥4 击与中键语义 / E 不变量与性能 / F 分层验收）、本轮 progress。
+- 关键裁决（写进 §76，避免静默跳卡）：core 反哺**暂缓不隐藏**，横向滚轮/终端 ClickCount 真路径待 core 干净回补；≥4 击显式定义为重新计单击（与 `TLineEdit` 栏面一致，`SessionClickDown` 消息面零改）；中键读 CLIPBOARD 不碰 PRIMARY、不实现 OSC52 读；事件 O(1) 单行取词边界不全文重扫；自滚 pointer-move 只算方向/速度、tick 只读不回写；§6.4 不做项不进验收。
+- 验证：`make docs-check` PASS（check-editor-plan 全字段 + 出站链接 OK）；本轮零代码改动，T4.3 收尾结论（test_editor 102/102、test_session 242/242、test_loop 3×133/0/0、test-tui 33 全绿、check-editor-1m 12 门+mem PASS、check-core 186、check-modules edges=2979）沿用。
+- 结论：状态/裁决落盘完成，L1 验收通过；下一步 L2 纯层 `code888.tui.editor.mouse.gesture` 手势判据 + 门测。
+- 下一步：L2 实现（R937）。

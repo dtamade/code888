@@ -4613,3 +4613,83 @@ Ctrl+V 读假系统剪贴板并写入、栏内 Ctrl+V 写查询字段且正文�
 结构/重复/链接/docs-check（3529）全绿。负控 2 组（纯路由 L2 判据
 可摘 + L3 `BarKey.WantPaste` 断开）均红→逐字节还原绿。零 core
 源码改动、零 1MiB 门回归、零 `IRunPort`/`TFakeRuntimePort` 改动。
+
+## 76. T4.2 鼠标完整性 — 开工设计裁决（2026-11-06，R936）
+
+> 本节是**落地前的单源裁决**（AGENTS#3 三仓对照 + 全局规则 §8 高复用 +
+> §6.4 范围纪律）；实现按 L2→L4 分层推进，逐层门测绿再进入下一层。
+> 三家 TUI 均无内置编辑页（remediation §三仓对照 171-174），对照结论与
+> 借鉴/拒绝/理由见 `docs/tui/remediation.md` T4.2 卡顶部对照表。
+
+**A. 为什么先做 app-only 子集而不是卡片的 core 反哺**：卡片要求 core
+`TMouseEvent` additive `DeltaX: Integer` / `ClickCount: Byte` +
+`nextpas.core.tui.input` SGR 解析填充 + 登记 `scripts/core-required-symbols.txt`。
+core main 工作树仍脏（`compiler/src/nextpas.compiler.ir.hir.model.pas` M +
+`core/src/nextpas.core.hash.keccak.pas` ??，多人共享仓），按 AGENTS#7「core
+反哺对方工作树干净才可合；有未提交改动先停下来问」——合并无法安全收口，
+与 T5.1 同因暂缓。ROADMAP 标 **横向滚轮 / 终端原生 ClickCount 真路径待 core
+main 干净后开 worktree 回补**；本轮交付 app-only 子集（零 core 反哺、可独立
+收口），不写无法验证的 core 半成品、不静默跳卡。
+
+**B. 纯层单源 `code888.tui.editor.mouse.gesture`（拟新增，零 IO）**：
+手势判据集中为纯函数，避免第二套状态机（全局规则 §8）：
+
+| 面 | 契约 |
+|---|---|
+| 多击 | **复用** `code888.tui.session.state.SessionClickDown(TSessionClick, ANowMs, TPosition, AViewY)`（同位 500ms 累加）；本层只把「连击数 → 手势」映射为 `mgSingle/mgDoubleWord/mgTripleLine/mgMore`，**不重写计时/同位判定**。≥4 击显式定义（见 D） |
+| 词/行边界 | **复用** `code888.tui.selection.SelWord(ALine, ACol, out AStart, ALen)` / `SelLine(ALine, out AStart, ALen)`（tmux 三分类、CJK 与 ASCII 同类、宽字符列↔字节 `BytePosForCol` 单源）；**拒用** `tui.lex.TuiLexIsIdentChar`（ASCII 标识符/配对/补全判据，不是词选择边界） |
+| Shift 扩选 | 纯判据输出「锚点 = 既有选区起点 / 新点 = 目标」；执行面复用 `editor.view.SelectToByte(AAnchor, ATarget)`（core 写漏斗同一单撤销步） |
+| 中键 | 纯判据输出「读系统剪贴板 → 按焦点路由粘贴」；执行面**复用 T4.3 `TEditorPageCtl.ReadPasteText(out AText)` + `PasteText(AText)`**（`session.editor.pas`，门面 §72/§74 已冻结），零第二套读链、零 PRIMARY、零 OSC52 读 |
+| 拖出自滚 | **复用** `code888.tui.session.view.sel.SessionViewSelAutoScroll(ARow, ATop, ABottom, out ADir, ASpeed)`（grok `compute_autoscroll` 同形：EDGE_THRESHOLD=2、速度阶梯 1/2/3/5 硬上限、pointer-move 只算方向/速度、tick 只读不回写）；执行面 `TuiAdvanceScroll` 16ms cadence（`reference-codebases.md:107` 刀 20） |
+
+**C. 装配 / 接线**：
+- `TuiSession.ApplyMouse` / `ApplyMouseEffect` 的签名**已有** `ANowMs: Int64`（loop
+  `evMouse` 已传 `Int64(ElapsedMs)`），但转发 `FEditorCtl.ApplyMouse(AKind,
+  AButton, AX, AY)` **未透传** → L3 把 `ANowMs` 传入编辑页 `ApplyMouse` 扩展参数
+  （保持既有 4 参重载/调用点零改：新增 5 参重载，旧 4 参委托 5 参 + `GetTickCount64`）。
+- `TEditorPageCtl.ApplyMouse` 在正文 `mkDown` 上按 `SessionClickDown` 连击数分支：
+  1 单击 → 现有 `FDragAnchor/FDragging` 拖选（**兼容不破坏**）；2 → `SelWord` 选词；
+  3 → `SelLine` 选行；Shift → 锚点扩选；`mbMiddle` → `ReadPasteText` + `PasteText`；
+  `mkDrag` 越界 → `SessionViewSelAutoScroll` 每帧推进 ≤1 帧。
+- 页脚栏鼠标由 T4.1 `FBarModel.HandleMouse` 处理（core `TLineEdit` 自带多击，
+  内部用 `GetTickCount64()`），**正文手势与栏手势分流不变**：正文 `AY` 在
+  `[FRect.Y+1, FRect.Y+Height-2)`，页脚 `AY = FRect.Y+Height-1`。
+- 横向滚轮 `ScrollColumns(ADelta, ACols)` 只在 core `TMouseEvent.DeltaX` 就绪后接
+  （当前 `TMouseEventKind` 只有 `mkScrollUp/mkScrollDown`，无横向枚举值；core
+  `tui.input.pas` 的 SGR 解析 `Param1 and 64` 只区分上下）→ 本轮**不接**。
+
+**D. 语义裁决（避免三套状态机分歧）**：
+- `SessionClickDown` 三击后继续递增（4、5…）；`TLineEdit.HandleMouse` 三击后
+  `FClickCount := 0`（回到单击）。两者都是既有单源、语义不同。编辑页纯判据
+  **显式定义 ≥4 击 = 重新计为单击**（与 `TLineEdit` 栏面一致、可预期），
+  并在门测覆盖 1/2/3/4 击；消息面 `SessionClickDown` 原语义零改。
+- 双击空白（无词）：按 `SelWord` 的「空白连续段」语义选中该空白段（tmux 同形），
+  不置拖选位；门测覆盖空行/纯空白行。
+- 中键读 **CLIPBOARD**（`cliptext` 既有裁决 `CONTRACT.md:358/:964`），不读 X11
+  PRIMARY（中键瞬态选择，误读会把框选当源）；不实现 OSC52 读（三仓零命中）。
+- 中键在**栏开**时按 T4.3 焦点路由写当前字段（不落正文）；栏收时写正文 caret。
+
+**E. 不变量 / 性能 / 范围**：
+- 事件处理 O(1)：判据纯函数 + `LineText(ARow)` 单行取词边界，**不全文重扫**
+  （1MiB typing/scroll 门零回归；`check-editor-1m` 无鼠标模式，typing p50
+  ≤500µs / p99 ≤1ms、scroll p99 ≤2ms 不碰）。
+- 自动滚动 ≤1 帧：pointer-move 只算方向/速度、tick 侧只读不回写（照抄
+  grok `drag_autoscroll_no_bounce_pty.rs` 的边界自激教训）；不引入定时器线程/
+  后台全量锁 UI（§26 约束保持）。
+- §6.4 明确不做：正则子选择 / shell 过滤（属 T5.1）、插件生态、终端模拟器、
+  全屏独立编辑器产品化——**不进 T4.2 验收**。
+- `tests/tui/pty/` 无鼠标场景、卡片 `:2564` 的 8 手势是手工矩阵：自动化只能
+  在**单元层**（`test_editor.lpr` 手势矩阵）做，PTY/手工矩阵如实标
+  「不可用项有 `[环境限制]` 证据」，不伪称 PTY 覆盖。
+- `selection.pas` 已存在（零改）；`editor.filestate.pas` 已不存在（T3.1 拆分）；
+  `test_sel_session.lpr` 是消息/scrollback 选区面（零改），编辑页鼠标门测落
+  `test_editor.lpr`。core `tui.event/tui.input` 本轮零改。
+
+**F. 验收（逐层）**：L2 纯判据门测（499/500/501ms 边界、同位/异位、1/2/3/4 击、
+CJK/宽字符词边界、空行/纯空白行、中键三态、越界方向与速度阶梯）；
+L3 装配门测（真 `TEditorPageCtl` 手势矩阵 + `ANowMs` 透传 + 中键 `ReadPasteText`
+复用 + 栏/正文分流兼容既有 `TestEditorPageMouse`）；L4 负控（断开 `ANowMs`
+透传 / 中键 `ReadPasteText` 应红）+ 全量验证（`test_editor`/`test_session`/
+`test_loop`/`test-tui`/`check-editor-1m`/`check-core`/`check-modules`/
+结构·重复·链接·docs-check）+ 文档同步 + 提交。core 干净后另开 worktree 回补
+横向滚轮与终端 ClickCount 真路径（登记 `core-required-symbols.txt`）。
