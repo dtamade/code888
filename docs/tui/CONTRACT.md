@@ -4877,6 +4877,16 @@ test_loop / test-tui / check-editor-1m / check-core / check-modules /
 `middle up does not pollute left click count`（双击选词），修复后 104/104。
 ⑩ 自滚组相应后移 8300 起（>500ms 空窗），避免测试自身连击串扰。
 
+**E. 页外释放清态（稳定性）**：拖拽在编辑页 rect 外松开时，原有
+`ApplyMouse` 的 rect 早退不会清 `FDragging/FAutoDir`——tick 消费者上线后
+会按最后方向**永续自滚**。修法：rect 外 `mkUp` 先清拖拽/自滚态（左键照常
+`SessionClickUp`），再 `Exit(False)` 让其他鼠标面处理该 up（不消费）。
+门测 ⑫：页内拖出（装订）→ 在 `x=24`（24 宽 rect 外）松开 →
+`AutoScrollActive`/`TickAutoScroll` 均 False；负控回退该块精确红在
+`outside mouse up disarms autoscroll`（103/1），逐字节还原绿。该修复在
+独立 HEAD worktree（`4da75e31` + 本文件对）验证 104/104，不依赖并发
+T4.5 L3 WIP。
+
 ## 80. T4.5 命令面板 / 帮助 / 键位自定义 — 开工设计裁决（2026-11-06，R940）
 
 > 三仓实证对照（R940）：grok `Ctrl+P` 命令面板（slash 命令与动作同列，

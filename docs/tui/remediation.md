@@ -1763,6 +1763,14 @@ end;
 > （`middle up does not pollute left click count`）后绿，`test_editor`
 > 104/104。详见 `CONTRACT.md` §80 D。
 >
+> **R940c 页外释放补修（2026-11-06）**：拖拽在编辑页 rect 外松开时原
+> `ApplyMouse` 早退不清自滚态，tick 会按最后方向永续滚动。改为 rect 外
+> `mkUp` 先清 `FDragging/FAutoDir/FAutoSpeed/FAutoX`（左键照常
+> `SessionClickUp`）再返回 False（其他鼠标面照常处理）。门测 ⑫ 负控
+> 回退该块精确红在 `outside mouse up disarms autoscroll`（103/1），
+> 还原后 104/104；隔离 HEAD worktree 验证，不依赖 T4.5 L3 WIP。
+> 详见 `CONTRACT.md` §80 E。
+>
 #### T4.2 鼠标完整性（2d）
 
 - **问题**：无双击选词、三击选行、Shift+点击、中键、横向滚轮；拖出编辑区停止更新。
