@@ -1723,6 +1723,15 @@ end;
 > `editor gesture pure` 绿（103/103），allowlist edges=2980。
 > L3 装配接线、L4 验证/负控续推。
 >
+> **L3 落地（2026-11-06，R938）**：`session.editor.ApplyMouse` 5/6 参重载
+> （旧 4/5 参零改）+ 连击/Shift/词行/中键/越界自滚全接线；`TuiSession`
+> 鼠标入口 `AModifiers` 默认参数（旧调用零改），loop 透传
+> `Ev.Mouse.Modifiers`。**三处实测修正**：三击误入 caret 臂（LineRange
+> 不改手势变量）、带内拖选被自滚二次改端点（3 条既有门测红 → 越界闸）、
+> `LineStartByte` 触发 E3-T3 W2a 架构门（改 core `IInputEditor.LineStart`
+> O(log n)）。门测 `editor page gestures` 绿（104/104），负控 2 组红→
+> 逐字节还原绿。L4 整卡收口续推。
+>
 #### T4.2 鼠标完整性（2d）
 
 - **问题**：无双击选词、三击选行、Shift+点击、中键、横向滚轮；拖出编辑区停止更新。

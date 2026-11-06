@@ -4730,3 +4730,47 @@ Shift 优先、中键三态、CLIPBOARD-only 源、ASCII 词 / 空白段零长 /
 Shift 端点规范化、无选区回退）。`check-core` **186** missing 0（`tui.event`
 原已登记）、`check-modules` edges=**2980** 全登记、
 结构/重复/`docs-check`（3530）PASS。零 core 源码改动。
+
+## 78. T4.2 L3 鼠标手势装配接线落地（2026-11-06，R938）
+
+**`code888.tui.session.editor`（主战场）**：
+- `ApplyMouse` 新增 **5 参（+ANowMs）与 6 参（+AModifiers）重载**；既有 4 参
+  委托 5 参 + `GetTickCount64`，5 参委托 6 参 + `[]`——**既有调用点零改**。
+  `TuiSession.ApplyMouse`/`ApplyMouseEffect` 的 `AModifiers` 用**默认参数 `[]`**
+  （既有门测/调用零改），loop `evMouse` 显式传 `Ev.Mouse.Modifiers`。
+- 正文 `mkDown` 按 `SessionClickDown(FClick, ANowMs, (LX,LY), LY)` 取连击数
+  （同位 500ms 单源，编辑页自持 `FClick`，与消息面 S13x 实例互不干扰），
+  再 `EditorGestureDecide` 分支：
+  - `egWord/egLine`：点击点 → `IInputEditor.LineOfByte` → `LineText` →
+    `IInputEditor.LineStart`（**O(log n) 行索引**）→ `ColForBytePos` →
+    `EditorGestureWordDecide`/`EditorGestureLineRange` → `SelectToByte`。
+    **实测修正 1**：`EditorGestureLineRange` 只写 out 参数、不改
+    `LGesture`，首版 `if LGesture = egWord ... else caret` 把三击误送进
+    caret 臂（门测当场红）；改为按「词/行成功」`(egWord or egLine)` 分支。
+  - `egExtend`：锚 = 既有选区远端（caret 在起点侧取 End、否则取 Start），
+    目标 = 点击字节 → `SelectToByte`；无既有选区回落起拖选。
+  - `egCaret`：既有单击行为**零改**（`CaretAtPoint` + `FDragAnchor`/`FDragging`）。
+  - `egMiddlePaste`：`ReadPasteText`（T4.3 门面）→ `PasteText`（按焦点路由）；
+    读失败落显式 note `kEditorBarNoClipText`。栏开时同样复用于页脚行。
+- `mkDrag`：既有带内拖选 `SelectToByte` **零改**；**只在越界**
+  （`LY < 0` 或 `LY >= LRows`）时 `SessionViewSelAutoScroll` 判方向/速度 +
+  推进 ≤ 1 帧 + 选区头跟到新同屏点。`mkUp` 清零自滚态 + `SessionClickUp`。
+  **实测修正 2**：首版对带内也推进自滚，把既有 3 条拖选门测（`editor page
+  mouse`/`editor page wrap render`/`loop editor assembly`）打红——边缘带内
+  正常拖选不该滚动；改为越界闸后全绿。
+- `check-duplication` **实测修正 3（架构门禁）**：首版用 app 层
+  `FEd.LineStartByte` 求行起点 → DRIFT（E3-T3 W2a 禁编辑页第二套 O(n) 行取面）；
+  改用 core `IInputEditor.LineStart`（行索引 O(log n)）后 PASS。
+
+**验收**：`test_editor` **104/104**（新增 `editor page gestures (T4.2)`：
+单击兼容/双击选词 `[0,5)`/三击选行 `[0,15)`/≥4 击重置/501ms 超窗/异位复位/
+Shift 扩选/中键读系统剪贴板并写入/栏内中键写字段且正文零变/拖出越界仍更新）；
+`test_session` **242/242**（`ApplyMouse` 默认参数兼容）、`test-tui` **33 全绿**
+（含 `test_sel_session` 旧签名零改）、`test_loop` 3×（133/0/0、132/1/0
+唯一失败为既有 T-23 共享负载 flake、133/0/0）、`check-editor-1m` **12 门 PASS**
+（type 396/601µs、scroll 360/425µs、find 44353/44741µs、
+find-regex 26967/27653µs）、`check-core` **186** missing 0、
+`check-modules` edges=**2983** 全登记、结构/重复/codelink/`docs-check`（3531）
+全绿。**负控 2 组**：① 6 参版忽略 `ANowMs`（传 0）→ 手势腿红（103/1）；
+② 断开中键 `ReadPasteText` → 红（103/1）；均逐字节还原
+`RESTORE=IDENTICAL` 复绿。零 core 源码改动。

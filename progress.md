@@ -14497,3 +14497,22 @@
 - 验证：`test_editor` **103/103**；`check-core` **186** missing 0（`tui.event` 原已登记）；`check-modules` enforce PASS（edges=2980）；`check-editor-structure`/`check-duplication`/`docs-check`(3530) PASS。零 core 源码改动。
 - 结论：L2 验收通过，手势决策/词行范围/中键源全部纯函数化且单源复用；下一步 L3 `session.editor.ApplyMouse` 接线 + `TuiSession` 透传 `ANowMs` + 真 `TEditorPageCtl` 手势矩阵。
 - 下一步：L3 实现（R938）。
+
+## R938 — T4.2 L3 鼠标手势装配接线（2026-11-06）
+
+- 时间：开始 2026-11-06 15:25；结束 2026-11-06 17:05（CST）。
+- 目标：把 L2 纯判据接进真编辑页（双击选词/三击选行/Shift/中键/越界自滚），`ANowMs` 与修饰键透传，既有单击/拖选零回归。
+- 改动：
+  - `src/code888.tui.session.editor.pas`：`ApplyMouse` 增 5 参（+ANowMs）/6 参（+AModifiers）重载（旧 4 参委托 5 参 + `GetTickCount64`；5 参委托 6 参 + `[]`）；`FClick: TSessionClick` + `FAutoDir/FAutoSpeed` 字段（构造与 Open/Close 复位）；正文 `mkDown` 按 `SessionClickDown` 连击 + `EditorGestureDecide` 分支（`egWord/egLine` → `IInputEditor.LineOfByte`→`LineText`→`LineStart`（O(log n)）→`ColForBytePos`→`SelectToByte`；`egExtend` 锚=选区远端；`egCaret` 既有行为零改；`egMiddlePaste` → `ReadPasteText`+`PasteText`，失败显式 note；页脚行中键复用于字段）；`mkDrag` 带内零改、**只在越界**时 `SessionViewSelAutoScroll` 推进 ≤1 帧；`mkUp` 清自滚 + `SessionClickUp`；uses 加 `editor.mouse`/`session.state`/`session.view.sel`。
+  - `src/code888.tui.session.pas`：`ApplyMouse`/`ApplyMouseEffect` 增 `const AModifiers: TKeyModifiers = []`（**默认参数，旧调用零改**），两处 `FEditorCtl.ApplyMouse` 透传 `ANowMs, AModifiers`。
+  - `src/code888.tui.loop.pas`：`evMouse` 显式传 `Ev.Mouse.Modifiers`。
+  - `tests/tui/test_editor.lpr`：新增 `editor page gestures (T4.2)` 腿（10 组断言，确定性 ANowMs 驱动 500ms 窗口；组间 >500ms 空窗、组内 100ms 连击）。
+  - `docs/testing.md` 计数 3531；`docs/tui/CONTRACT.md` §78；`docs/tui/remediation.md` L3 落地注；`scripts/module-allowlist.txt` regen（edges=2983）；本轮 progress。
+- **三处实测修正（诚实记录，全部由门禁/门测驱动）**：
+  1. 三击误入 caret 臂：`EditorGestureLineRange` 只写 out 参数、不改 `LGesture`，首版 `if LGesture = egWord ... else caret` 把 `egLine` 送进降级臂 → 改按 `(egWord or egLine)` 分支。
+  2. 带内拖选被自滚二次改端点：首版对「边缘带内」也推进 `ScrollPage`+二次 `SelectToByte`，打红既有 `editor page mouse`/`editor page wrap render`/`loop editor assembly` 三条拖选门测 → 改为**只在越界**（`LY<0` 或 `LY>=LRows`）推进。
+  3. `check-duplication` DRIFT：首版用 app 层 `FEd.LineStartByte`（O(n) 前缀走查，E3-T3 W2a 禁编辑页第二套行取面）→ 改 core `IInputEditor.LineStart`（行索引 O(log n)）后 PASS。
+  - 另记：一次 103/1「中键未粘贴」经排查是**负控还原后未重建的陈旧二进制**，重建后 3× 104/0/0，非代码 flake。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_editor` **104/104**（重建后 3×+2× 复跑均 0 失败）；`test_session` **242/242**；`make test-tui` **33 全绿**（首轮仅 T-23 假红，重跑 33）；`test_loop` 3×（133/0/0、132/1/0=既有 T-23 共享负载 flake、133/0/0，load 34.76，门限未改）；`check-editor-1m` **12 门 PASS**（open 7391/7774、type 396/601、scroll 360/425、find 44353/44741、find-regex 26967/27653）；`check-core` **186** missing 0；`check-modules` enforce PASS（edges=2983）；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`(3531) PASS。**负控 2 组**：忽略 `ANowMs` → 103/1；断开中键 `ReadPasteText` → 103/1；均逐字节还原 `RESTORE=IDENTICAL` 复绿。零 core 源码改动。
+- 结论：L3 验收通过；双击/三击/Shift/中键/越界自滚全部真装配层可达且既有单击/拖选零回归。下一步 L4：T4.2 整卡完成标准核验（8 手势矩阵对照 + `[环境限制]` 记录）+ ROADMAP 收口 + 提交。
+- 下一步：L4（R939）。

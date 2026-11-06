@@ -745,13 +745,15 @@ type
       刀 44：返回「画面可能已变 → 需要重渲」；mkMoved（hover）只在目标/行
       变化时返回 True（S45：高频运动事件不触发无谓重渲），其余恒 True。 }
     function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
-      AX, AY: Integer; ANowMs: Int64): Boolean;
+      AX, AY: Integer; ANowMs: Int64;
+      const AModifiers: TKeyModifiers = []): Boolean;
     { SESSION-TREE 鼠标面：与 ApplyMouse 同入口，多带一个 effect 出口
       （点会话行发 efResumeSession、点 '[+]' 发 efNewSession，走同一窄口
       与键路）。返回「画面可能已变 → 需要重渲」。}
     function ApplyMouseEffect(AKind: TMouseEventKind; AButton: TMouseButton;
       AX, AY: Integer; ANowMs: Int64;
-      out AEffects: array of TTuiEffect): Boolean;
+      out AEffects: array of TTuiEffect;
+      const AModifiers: TKeyModifiers = []): Boolean;
     { 左树带命中（按最近一帧 FTreeRect；无浮层争用才归树）}
     function TreeMouseAt(AX, AY: Integer): Boolean;
     { 四类浮层开合（补全/抽屉/模态/确认）——树带命中的语境，随判据下传 }
@@ -1422,7 +1424,8 @@ end;
 
 
 function TuiSession.ApplyMouse(AKind: TMouseEventKind;
-  AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64): Boolean;
+  AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64;
+  const AModifiers: TKeyModifiers): Boolean;
 var
   Fx: array[0..3] of TTuiEffect;
 begin
@@ -1438,7 +1441,7 @@ begin
     滚动与编辑页正交）。 }
   if FEditorCtl.Active then
   begin
-    if FEditorCtl.ApplyMouse(AKind, AButton, AX, AY) then
+    if FEditorCtl.ApplyMouse(AKind, AButton, AX, AY, ANowMs, AModifiers) then
       Exit(True);
     if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
       Exit(False);
@@ -1460,7 +1463,8 @@ end;
   分轨）；带外照旧走消息面装配（nav tick / 滚动条 / 选区 / 模态五回调）。 }
 function TuiSession.ApplyMouseEffect(AKind: TMouseEventKind;
   AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64;
-  out AEffects: array of TTuiEffect): Boolean;
+  out AEffects: array of TTuiEffect;
+  const AModifiers: TKeyModifiers): Boolean;
 begin
   { T-34：同 ApplyMouse——配置关即整入口失活。 }
   if not FState.MouseEnabled then
@@ -1471,7 +1475,7 @@ begin
     直接改文件态机，effect 面零新 effect）。 }
   if FEditorCtl.Active then
   begin
-    if FEditorCtl.ApplyMouse(AKind, AButton, AX, AY) then
+    if FEditorCtl.ApplyMouse(AKind, AButton, AX, AY, ANowMs, AModifiers) then
       Exit(True);
     if (FFilePaneCtl <> nil) and FFilePaneCtl.MouseAt(FilePaneOverlays, AX, AY) then
       Exit(False);

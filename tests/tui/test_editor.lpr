@@ -5858,6 +5858,133 @@ end;
 
 { ── E3-T5 页级鼠标：带外不消费、单击落 caret、拖拽双向选区、滚轮页滚
    （经真渲染 rect） ── }
+{ T4.2 L3 — 真 TEditorPageCtl 手势矩阵（ANowMs 透传 + 纯判据接线）。
+  覆盖双击选词/三击选行/≥4 击/Shift 扩选/中键/越界自滚/栏分流/单击兼容。
+  用确定性 ANowMs 驱动 500ms 连击窗口（SessionClickDown 单源）。 }
+procedure TestEditorPageGesturesT42;
+const
+  kGut = 3;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LFail, LText: string;
+  Pv: TPasteProvider;
+  LStart, LEnd: Integer;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  Pv := TPasteProvider.Create;
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 24, 8);       { 头 1 + 正文 6 + 脚 1 }
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 8), TCell(CELL_EMPTY));
+  try
+    Ctl.SetPasteReadHook(@Pv.Read);
+    LText := 'hello world foo'#10'second line bar'#10'third baz qux';
+    CheckTrue(Ctl.Open('g.txt', LText, tfrOk, System.Length(LText), False,
+      True, '', LFail), 'gesture page opens');
+    Ctl.Render(LB, L);
+
+    { ① 单击（兼容）：落 caret、无选区；ANowMs=1000 }
+    CheckTrue(Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 1000, []),
+      'single down consumed');
+    CheckFalse(Ctl.Ed.HasSelection, 'single click clears selection');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 1010, []);
+
+    { ② 双击选词：组间留 >500ms 空窗清连击，组内 100ms 同位连击。
+      SessionClickDown 判据 = ANowMs - LastUp < 500 且同位；LastUp 由
+      SessionClickUp(mkUp) 写入，故每组独立起算。 }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 1600, []);   { 1600-1010=590 → 复位 1 }
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 1610, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 1700, []);   { 1700-1610=90 → 2 }
+    Ctl.Ed.Editor.SelectionSpan(LStart, LEnd);
+    CheckTrue(Ctl.Ed.HasSelection, 'double click selects word');
+    CheckEqual(Int64(0), Int64(LStart), 'double click word start');
+    CheckEqual(Int64(5), Int64(LEnd), 'double click word end (hello)');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 1710, []);
+
+    { ③ 三击选行：空窗 590ms 复位后，组内 3 连击 → 整行 [0,15) }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 2300, []);   { 2300-1710=590 → 1 }
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 2310, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 2400, []);   { → 2 }
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 2410, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 2500, []);   { → 3 选行 }
+    Ctl.Ed.Editor.SelectionSpan(LStart, LEnd);
+    CheckTrue(Ctl.Ed.HasSelection, 'triple click selects line');
+    CheckEqual(Int64(0), Int64(LStart), 'triple click line start');
+    CheckEqual(Int64(15), Int64(LEnd), 'triple click line end');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 2510, []);
+
+    { ④ ≥4 击重置单击：空窗复位后第 4 连击 → 不再选行/选词 }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 3100, []);   { 3100-2510=590 → 1 }
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 3110, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 3200, []);   { → 2 }
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 3210, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 3300, []);   { → 3 }
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 3310, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 3400, []);   { → 4 重置单击 }
+    CheckFalse(Ctl.Ed.HasSelection, '>=4 clicks resets to caret');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 3410, []);
+
+    { ⑤ 501ms 超窗 → 连击复位为单击（时间边界） }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 4000, []);
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 4010, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 4511, []);   { 4511-4010=501 → 复位 }
+    CheckFalse(Ctl.Ed.HasSelection, '501ms gap resets click count');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 4520, []);
+
+    { ⑥ 异位 → 连击复位（同列判据） }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 5100, []);
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 5110, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 8, 1, 5200, []);   { 同位判定失败 → 1 }
+    CheckFalse(Ctl.Ed.HasSelection, 'different position resets click count');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 8, 1, 5210, []);
+
+    { ⑦ Shift+单击扩选：空窗复位 → 双击选 'hello' → Shift+点更远扩选 }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 5800, []);   { 5800-5210=590 → 1 }
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 5810, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 5900, []);   { → 2 选词 [0,5) }
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 5910, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 12, 1, 6000, [kmShift]);
+    CheckTrue(Ctl.Ed.HasSelection, 'shift click extends selection');
+    Ctl.Ed.Editor.SelectionSpan(LStart, LEnd);
+    CheckTrue(LEnd > 5, 'shift click extends beyond word');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 12, 1, 6010, [kmShift]);
+
+    { ⑧ 中键：系统剪贴板读链（T4.3 门面）→ 按焦点写正文 }
+    Pv.Text := 'ZZ';
+    Ctl.ApplyMouse(mkDown, mbMiddle, kGut + 2, 1, 6300, []);
+    CheckEqual(Int64(1), Int64(Pv.Calls),
+      'middle click reads system clipboard once');
+    CheckTrue(Pos('ZZ', Ctl.Ed.EditorContent) > 0,
+      'middle click pastes system clipboard');
+    Ctl.ApplyMouse(mkUp, mbMiddle, kGut + 2, 1, 6310, []);
+
+    { ⑨ 中键在栏开时按焦点写查询字段（正文零变化） }
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    Pv.Text := 'MM';
+    Ctl.ApplyMouse(mkDown, mbMiddle, 3, 7, 7000, []);
+    CheckTrue(Pos('MM', Ctl.BarText) > 0,
+      'middle click in bar writes field: ' + Ctl.BarText);
+    CheckTrue(Pos('ZZ', Ctl.Ed.EditorContent) > 0,
+      'bar middle leaves body text');
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+
+    { ⑩ 拖出矩形仍更新：mkDrag 越界触发 1 帧自滚（既有带内拖选零回归） }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 8000, []);
+    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 7, 8010, []);  { LY=6 越界 }
+    CheckTrue(Ctl.Ed.HasSelection, 'drag out of band keeps selection');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 7, 8020, []);
+  finally
+    LB.Free;
+    Pv.Free;
+    Ctl.Free;
+  end;
+end;
+
 procedure TestEditorPageMouse;
 const
   kGut = 3;
@@ -7724,6 +7851,7 @@ begin
   T.Test('editor key table modes (T4.8)', @TestEditorKeyTableModes);
   T.Test('editor mouse addressing (E3-T5)', @TestFilestateMouse);
   T.Test('editor page mouse (E3-T5)', @TestEditorPageMouse);
+  T.Test('editor page gestures (T4.2)', @TestEditorPageGesturesT42);
   T.Test('editor page clipboard (E3-T5)', @TestEditorPageClipboard);
   T.Test('clipboard wired (T4.3)', @TestEditorClipboardWiredT43);
   T.Test('editor gesture pure (T4.2)', @TestEditorGesturePureT42);

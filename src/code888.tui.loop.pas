@@ -1959,7 +1959,7 @@ begin
           Fx[I] := Default(TTuiEffect);
         if FSession.ApplyMouseEffect(Ev.Mouse.Kind, Ev.Mouse.Button,
           Integer(Ev.Mouse.X), Integer(Ev.Mouse.Y), Int64(ElapsedMs),
-          Fx) then
+          Fx, Ev.Mouse.Modifiers) then
           FCache.RequestRedraw;
         for I := 0 to 3 do
           if Fx[I].Kind <> efNone then

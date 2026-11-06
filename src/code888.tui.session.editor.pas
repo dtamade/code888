@@ -56,6 +56,9 @@ uses
   code888.tui.editor.navkey,
   code888.tui.cliptext,               { T4.3：系统剪贴板读链单源 }
   code888.tui.session.clipboard,     { T4.3：纯路由判据单源 }
+  code888.tui.editor.mouse,          { T4.2：鼠标手势纯判据单源 }
+  code888.tui.session.state,        { T4.2：SessionClickDown 500ms 连击单源 }
+  code888.tui.session.view.sel,     { T4.2：SessionViewSelAutoScroll 帧驱动单源 }
   nextpas.core.time;   { T4.1：页脚鼠标多击时钟 GetTickCount64 }
 
 type
@@ -255,6 +258,11 @@ type
       （按下时 caret 字节）+ 拖拽中标志；复制出口由会话注入。 }
     FGutW, FDragAnchor: Integer;
     FDragging: Boolean;
+    { T4.2：连击装配（SessionClickDown 单源；与消息面 S13b 同形，
+      编辑页自持实例、互不干扰）+ 拖出自滚每帧方向/速度（pointer-move
+      只算、tick 只读不回写，CONTRACT §76）。 }
+    FClick: TSessionClick;
+    FAutoDir, FAutoSpeed: Integer;
     FCopy: TEditorCopyFn;
     FPasteRead: TEditorPasteReadFn;     { T4.3：系统剪贴板读注入 }
     { T4.6 导航态（会话级单例持有，跨文件 Open/Close 存活；纯数据层为
@@ -383,7 +391,17 @@ type
       拖拽锚、左键拖动 = 锚→点选区、滚轮 = 页滚 kEditorWheelRows 行；
       头/脚行只吞不落点。带外返回 False（调用方照旧）。 }
     function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
-      AX, AY: Integer): Boolean;
+      AX, AY: Integer): Boolean; overload;
+    { T4.2：ANowMs 显式透传版（TuiSession.ApplyMouse/Effect 从 loop 的
+      Int64(ElapsedMs) 传入；门测可给确定性时间）。旧 4 参委托本版 +
+      GetTickCount64，既有调用点零改。 }
+    function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+      AX, AY: Integer; ANowMs: Int64): Boolean; overload;
+    { T4.2：完整版（+ 修饰键，Shift 扩选判据）。5 参版委托本版 + []。
+      会话转发从 Ev.Mouse.Modifiers 透传；门测可直接给 [kmShift]。 }
+    function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
+      AX, AY: Integer; ANowMs: Int64;
+      const AModifiers: TKeyModifiers): Boolean; overload;
 
     { E3-T2 栏状态读口（门测 + 会话探针）：栏型 / 字段焦点 / 当前栏文
       （含命中计数；行文优先；未渲染过时按不裁剪构造）。 }
@@ -567,6 +585,9 @@ begin
   FGutW := 0;
   FDragAnchor := 0;
   FDragging := False;
+  SessionClickInit(FClick);
+  FAutoDir := 0;
+  FAutoSpeed := 0;
   FCopy := nil;
   FPasteRead := nil;
   RebuildTabFill;
@@ -751,6 +772,9 @@ begin
   FBlockDirty := True;                   { 关面后右栏可能换手：下次开面重铺 }
   FDragging := False;
   FDragAnchor := 0;
+  SessionClickInit(FClick);
+  FAutoDir := 0;
+  FAutoSpeed := 0;
   FGutW := 0;
 end;
 
@@ -834,8 +858,30 @@ end;
 
 function TEditorPageCtl.ApplyMouse(AKind: TMouseEventKind;
   AButton: TMouseButton; AX, AY: Integer): Boolean;
+begin
+  { 兼容重载：既有 4 参调用点（会话旧入口/门测）零改；时间取单调时钟。 }
+  Result := ApplyMouse(AKind, AButton, AX, AY, Int64(GetTickCount64()));
+end;
+
+function TEditorPageCtl.ApplyMouse(AKind: TMouseEventKind;
+  AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64): Boolean;
+begin
+  { 5 参兼容版：既有会话旧入口/门测零改，修饰键缺省空集。 }
+  Result := ApplyMouse(AKind, AButton, AX, AY, ANowMs, []);
+end;
+
+function TEditorPageCtl.ApplyMouse(AKind: TMouseEventKind;
+  AButton: TMouseButton; AX, AY: Integer; ANowMs: Int64;
+  const AModifiers: TKeyModifiers): Boolean;
 var
-  LRows, LX, LY: Integer;
+  LRows, LX, LY, LByte, LRow, LLineStart, LCol, LStartByte, LLenByte: Integer;
+  LLine: string;
+  LPos: TPosition;
+  LClickCount, LAnchor, LTarget, LFrom, LTo: Integer;
+  LGesture: TEditorGesture;
+  LSrc: TEditorMiddleSource;
+  LDir, LSpeed, LSafeY: Integer;
+  LPasteText: string;
 begin
   Result := False;
   if (not FEd.IsOpen) or (FRect.Width = 0) or (FRect.Height = 0) then
@@ -848,10 +894,23 @@ begin
   Result := True;                        { 编辑页占右栏整块：带内一律归本页 }
   { T4.1：栏开且点/拖落在页脚行 → 路由到纯模型 HandleMouse（core
     TLineEdit 单击锚定/拖选/双击词/三击全选；滚轮仍留给宿主列表滚动）。
-    ARelX 相对栏文首列（'▸' 前缀 1 列 + 文本），FBarWidth 为净宽。 }
+    ARelX 相对栏文首列（'▸' 前缀 1 列 + 文本），FBarWidth 为净宽。
+    T4.2：中键在页脚行也复用系统读链（写当前字段），不由栏模型吞掉。 }
   if (FBarKind <> ebkNone) and
      (AY = Integer(FRect.Y) + Integer(FRect.Height) - 1) then
   begin
+    if (AKind = mkDown) and EditorGestureMiddle(AButton, LSrc) then
+    begin
+      if ReadPasteText(LPasteText) then
+      begin
+        BarPasteText(LPasteText);
+        FBarModel.ClearNote;
+      end
+      else
+        FBarModel.SetNote(kEditorBarNoClipText);
+      SyncBarFields;
+      Exit;
+    end;
     case AKind of
       mkDown, mkDrag, mkUp:
         FBarModel.HandleMouse(AX - Integer(FRect.X) - 1, FBarWidth,
@@ -893,6 +952,19 @@ begin
   LRows := Integer(FRect.Height) - 2;    { 头 1 + 脚 1 }
   if LRows < 1 then
     LRows := 1;
+
+  { T4.2 中键：系统剪贴板读链（T4.3 门面）+ 按焦点路由粘贴。
+    mbMiddle 的 down/drag/up 均已由 core SGR 解析产出（本卡 core 反哺
+    只涉及 DeltaX/ClickCount，中键无需 core 改动）。 }
+  if (AKind = mkDown) and EditorGestureMiddle(AButton, LSrc) then
+  begin
+    if ReadPasteText(LPasteText) then
+      PasteText(LPasteText)
+    else
+      FEd.SetNote(kEditorBarNoClipText);
+    Exit;
+  end;
+
   case AKind of
     mkScrollUp:
       FEd.ScrollPage(-kEditorWheelRows, LRows);
@@ -905,10 +977,78 @@ begin
         if (LY >= 0) and (LY < LRows) then
         begin
           LX := AX - (Integer(FRect.X) + FGutW);
-          if FEd.CaretAtPoint(LX, LY) then
-          begin
-            FDragAnchor := FEd.CaretByte;
-            FDragging := True;
+          LByte := FEd.ByteAtPoint(LX, LY);
+          { T4.2：连击计时复用既有 SessionClickDown（同位 500ms 累加），
+            纯层只接连击数；TPosition 用 (LX, LY) 作为同位判据。 }
+          LPos.X := LX;
+          LPos.Y := LY;
+          LClickCount := SessionClickDown(FClick, ANowMs, LPos, LY);
+          LGesture := EditorGestureDecide(LClickCount,
+            kmShift in AModifiers, AButton);
+          case LGesture of
+            egWord, egLine:
+              begin
+                { 点击点 → 行内显示列（既有单源组合，O(log n) 单行、不全文
+                  重扫）：ByteAtPoint 绝对字节 → RowOfByte → LineText →
+                  ColForBytePos（字节→显示列）。 }
+                { RowOfByte 是 TEditorFileBase protected；用公开
+                  FEd.Editor: IInputEditor 的 LineOfByte（同一 O(log n)
+                  实现，RowOfByte 内部即调它），避免改 core 可见性。 }
+                LRow := FEd.Editor.LineOfByte(LByte);
+                LLine := FEd.Editor.LineText(LRow);
+                { 行起点用 core IInputEditor.LineStart（行索引 O(log n)）；
+                  app 层 LineStartByte 是 O(n) 前缀走查、E3-T3 W2a 禁编辑页
+                  第二套行取面。 }
+                LLineStart := Integer(FEd.Editor.LineStart(LRow));
+                LCol := ColForBytePos(LLine, LByte - LLineStart);
+                if LGesture = egWord then
+                  LGesture := EditorGestureWordDecide(LLine, LCol,
+                    LStartByte, LLenByte)
+                else
+                  EditorGestureLineRange(LLine, LStartByte, LLenByte);
+                { 注意：LineRange 只写 out 参数、不改 LGesture——必须按
+                  「词/行成功」而不是单判 egWord，否则三击会误入 caret 臂。 }
+                if (LGesture = egWord) or (LGesture = egLine) then
+                begin
+                  FEd.SelectToByte(LLineStart + LStartByte,
+                    LLineStart + LStartByte + LLenByte);
+                  FDragging := False;     { 选词/选行不起拖选 }
+                end
+                else
+                begin
+                  { 降级 egCaret（双击空白/空行）：落 caret、起拖选锚 }
+                  if FEd.CaretAtPoint(LX, LY) then
+                  begin
+                    FDragAnchor := FEd.CaretByte;
+                    FDragging := True;
+                  end;
+                end;
+              end;
+            egExtend:
+              begin
+                { Shift 扩选：锚 = 既有选区远端，目标 = 点击点字节 }
+                LAnchor := FEd.SelectionStart;
+                LTarget := FEd.SelectionEnd;
+                if FEd.CaretByte <= LAnchor then
+                  LAnchor := FEd.SelectionEnd
+                else
+                  LAnchor := FEd.SelectionStart;
+                if EditorGestureExtend(Ord(FEd.HasSelection), LAnchor,
+                  LByte, LFrom, LTo) then
+                  FEd.SelectToByte(LFrom, LTo)
+                else if FEd.CaretAtPoint(LX, LY) then
+                begin
+                  FDragAnchor := FEd.CaretByte;
+                  FDragging := True;
+                end;
+              end;
+          else
+            { egCaret（单击 / ≥4 击 / 空白降级）：既有行为零改 }
+            if FEd.CaretAtPoint(LX, LY) then
+            begin
+              FDragAnchor := FEd.CaretByte;
+              FDragging := True;
+            end;
           end;
         end;
       end;
@@ -917,10 +1057,44 @@ begin
       begin
         LY := AY - (Integer(FRect.Y) + 1);
         LX := AX - (Integer(FRect.X) + FGutW);
+        { 既有拖选零改：带内只落一次 SelectToByte(锚, 当前点)。 }
         FEd.SelectToByte(FDragAnchor, FEd.ByteAtPoint(LX, LY));
+        { T4.2 拖出矩形 O(1) 帧驱动自滚：复用 SessionViewSelAutoScroll
+          （grok compute_autoscroll 同形，EDGE_THRESHOLD=2、速度 1/2/3/5）。
+          **只在越界（LY < 0 或 LY >= LRows）时推进 ≤1 帧**——带内边缘
+          带里的正常拖选不推进（否则会二次改选区端点，实测打红 3 条既有
+          拖选门测）；pointer-move 只算方向/速度、tick 只读不回写
+          （CONTRACT §76 E），不引入定时器状态机。 }
+        if (LY < 0) or (LY >= LRows) then
+        begin
+          if SessionViewSelAutoScroll(LY, 0, LRows, LDir, LSpeed) then
+          begin
+            FAutoDir := LDir;
+            FAutoSpeed := LSpeed;
+            FEd.ScrollPage(LDir * LSpeed, LRows);
+            { 滚动一帧后把选区头跟到新的同屏点（越界拖出仍持续更新）。 }
+            FEd.SelectToByte(FDragAnchor, FEd.ByteAtPoint(LX,
+              LY - LDir * LSpeed));
+          end
+          else
+          begin
+            FAutoDir := 0;
+            FAutoSpeed := 0;
+          end;
+        end
+        else
+        begin
+          FAutoDir := 0;
+          FAutoSpeed := 0;
+        end;
       end;
     mkUp:
-      FDragging := False;
+      begin
+        FDragging := False;
+        FAutoDir := 0;
+        FAutoSpeed := 0;
+        SessionClickUp(FClick, ANowMs);
+      end;
     mkMoved:
       begin end;
   end;

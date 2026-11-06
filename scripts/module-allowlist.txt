@@ -2358,6 +2358,7 @@ code888.tui.session.editor	code888.tui.editor.complete	baseline	-
 code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-
 code888.tui.session.editor	code888.tui.editor.findbar	baseline	-
+code888.tui.session.editor	code888.tui.editor.mouse	baseline	-
 code888.tui.session.editor	code888.tui.editor.navkey	baseline	-
 code888.tui.session.editor	code888.tui.editor.navstate	baseline	-
 code888.tui.session.editor	code888.tui.editor.options	baseline	-
@@ -2368,7 +2369,9 @@ code888.tui.session.editor	code888.tui.render	baseline	-
 code888.tui.session.editor	code888.tui.rowrender	baseline	-
 code888.tui.session.editor	code888.tui.selection	baseline	-
 code888.tui.session.editor	code888.tui.session.clipboard	baseline	-
+code888.tui.session.editor	code888.tui.session.state	baseline	-
 code888.tui.session.editor	code888.tui.session.view.geom	baseline	-
+code888.tui.session.editor	code888.tui.session.view.sel	baseline	-
 code888.tui.session.editor	code888.tui.syntax	baseline	-
 code888.tui.session.editor	code888.tui.theme	baseline	-
 code888.tui.session.editor	code888.version	baseline	-
