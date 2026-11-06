@@ -14624,3 +14624,18 @@
 - 验证（最终树，沿用 R942 收口证据并补命令口径）：`make test-tui` **33 套件全绿**（含 `test_tui_session` **241/241**、`test_editor` 104/104、`test_input` 19/19）；`test_tui_session` 隔离 2× 241/241；`test_phase1` **227/227**；`test_config` **70/70**；`test_runner` **14/14**；`test_loop` 3×**133/0/0**；`check-editor-1m` **12 门 + mem PASS**（type 378/460µs、scroll 362/440、find 43674/44281、find-regex 27029/27703；mem peak 1 368 512B ≤6×）；`check-core` **186** missing 0；`check-modules` edges=**3001** 全登记；结构/重复/codelink/`docs-check`/`gen-test-count`(3538) PASS；负控 4 组红→逐字节还原绿。零 core 反哺、零 1MiB 回归。
 - 结论：T4.5 整卡（R940–R943）完成，W3 3C 链 `T4.5→T4.8` 全部完成，3B 链亦完成。**下一卡裁决**：T5.1 仍被 core main 脏工作树阻塞（AGENTS#7），T5.2 前置 T5.1、T5.3 前置 T5.2，均顺延；按依赖表选 **T6.0 LSP 端口契约、分层登记与假 server**（P6 首卡，前置「无」、app-only、core 零反哺，1.5d）。
 - 下一步：T6.0 L0 取证与开工裁决（R944）。
+
+## R944 — T6.0 LSP 端口契约、分层登记与假 server（2026-11-06）
+
+- 时间：开始 2026-11-06 22:20；结束 2026-11-07 00:05（CST）。
+- 目标：落盘编辑器 LSP 窄口（§6.3 精确类型、零 IO/线程）、登记 `code888.lsp*` 层位与 TUI 域归属、提供确定性假 server 与骨架测试，为 T6.1 铺路。
+- 改动：
+  - `src/code888.tui.editor.lsp.pas`（新，L2 纯契约）：`TEditorLspChange`（UTF-8 字节坐标）、`TEditorLspCapability` 11 值 + 集合、`IEditorLspPort` 9 方法（非阻塞 `TryTakeResponse/TryTakeNotification`）、`TEditorLspNullPort` 零开销兜底、`EditorLspChangeMake`/`EditorLspCapabilityName`/`EditorLspCapabilitySetToText`；零 code888/core 依赖。
+  - `scripts/check-modules.sh`：`layer()` 增 `code888.lsp* → 3`；`tui_dom`/`tui_denied` 把 `code888.tui.editor.lsp` 归 feature（两处列表 + 头部注释 23→24）。
+  - `docs/plans/layer-mapping.md` 第 3 层登记 `lsp*`（禁 tui）；`docs/plans/tui-allowlist.md` feature 列表加 `editor.lsp`；`docs/module-registry.md` `tui` 行登记端口 + 计划行 `lsp`（L3，禁 tui，页面适配在 L4 bridge）。
+  - `tests/tui/lsp/fake_server.py`（新）：LSP stdio framing，六模式 ok/timeout/crash/bad-json/slow/huge；`--selftest` 逐模式子进程验证（11 断言，含启动 ≤500ms、退出码 3、bad-json、2MiB 大帧）。
+  - `tests/tui/test_lsp_client.lpr`（新骨架，5 腿）+ `Makefile` `$(BIN_DIR)/test_lsp_client`/`test-lsp-client` 目标（并跑 fake `--selftest`），骨架并入 `test-tui-nested`（33→34 套件），`scripts/tui-suites.txt` 同步。
+  - `docs/testing.md` GEN 计数更新（light_binaries 73→74、ttest_entries 3538→3543）。
+- 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-client` **5/5**；`python3 tests/tui/lsp/fake_server.py --selftest` **11 断言 / 6 modes PASS**；接口单编译 **0 warning / 0 error**；`make test-tui` **34 套件全绿**（含 `test_lsp_client` 5/5）；`check-modules` enforce PASS（edges=3001 registered=3001 unregistered=0 expired=0 dead=0）；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`（`tui-suites-check` 34、`gen-test-count` 3543）PASS；`check-core` 186 missing 0（核心树未动）。**负控 1 组**：`TEditorLspNullPort.TryTakeResponse` 不清出参 → 4/1（红在 `null response id cleared`），逐字节 `RESTORE=IDENTICAL` 后 5/0 复绿。零 core 反哺。
+- 结论：T6.0 完成标准全部达成（接口编译、两层登记、假 server 可脚本化）；T6.1（异步 client）前置已满足，可开工。
+- 下一步：T6.1 L0 取证与开工裁决（R945）。

@@ -5195,3 +5195,69 @@ core `nextpas.core.tui.input` 把控制字节 1..26 归一为
 `test_tui_session` 真 `TuiSession` 渲染与键路），真终端手工按键矩阵标
 `[环境限制]`，不伪称 PTY 覆盖。**证据口径**：TUI 会话套件 = `test_tui_session`；
 `test_session` 属 `tests/session`（详见 §83 F 更正）。
+
+## 85. T6.0 LSP 端口契约、分层登记与假 server（2026-11-06，R944）
+
+**A. 三方对照（AGENTS#3）**
+
+| 设计点 | 借鉴 | 拒绝 | 理由 |
+|---|---|---|---|
+| 端口/实现分层 | grok-build `implementations/lsp/client.rs`：`async_lsp` client 独占 spawn/握手/超时/取消/诊断 store，UI 侧只读状态 | 把 IO/线程塞进端口 | 本仓 `code888.lsp.*` 取 `layer()=3`，页面适配 L4 bridge 实现端口（4→3 合法），UI 线程零阻塞 |
+| LSP 开关默认值 | opencode `docs/lsp.mdx`：LSP **默认关**、按扩展名自动起、诊断作 agent 反馈 | LSP 常开/自动装服务器 | 默认零开销 + fail-soft；`TEditorLspNullPort` 是默认兜底，T6.1 装配决定是否启用 |
+| 编辑器端口 vs agent tools | codex `codex-rs` **无编辑器 LSP 端口**（仅 agent 工具面）；grok 另有独立 LSP 工具实现 | 复用 `code888.tools.lsp` 的同步阻塞调用 | 工具面按「一次调用」设计，编辑器要长生命周期会话；两者分层、`tools.lsp` 行为不变 |
+| 测试替身 | grok `tests/mock_servers.rs`：Python mock server 覆盖 full/incremental、push/pull 等形状 | 依赖真实语言服务器 | 本仓 `fake_server.py` 六模式、stdlib only、确定性、`--selftest` 自检 |
+
+**B. 端口契约（`code888.tui.editor.lsp`，L2 纯单元）**
+
+| 面 | 契约 |
+|---|---|
+| `TEditorLspChange` | `StartByte: Int64` / `OldLen: Int64` / `NewText: string`；坐标为 **UTF-8 字节**（bridge 在 T6.1 转 UTF-16 line/character） |
+| `TEditorLspCapability` | 11 值（completion/hover/signature/definition/references/rename/codeAction/format/semanticTokens/inlayHints/diagnostics），集合类型；`EditorLspCapabilityName`/`SetToText` 按枚举序稳定输出 |
+| `IEditorLspPort`（9 方法） | `DidOpen/DidChange/DidSave/DidClose` 只入队；`Request` 返 id、`Cancel`；`TryTakeResponse`/`TryTakeNotification` **非阻塞轮询**（无数据 False 且清出参）；`Capabilities` 为服务器声明快照 |
+| `TEditorLspNullPort` | 未启用/缺失服务器的零开销实现：写方法 no-op、`Request=0`、轮询恒 False 且清出参、能力空集 |
+| 依赖 | **零 code888 依赖、零 IO/线程/文件策略**；不 `uses` `tools.lsp`，不改其行为 |
+
+**C. 分层与方向**
+
+- `scripts/check-modules.sh` `layer()` 增 `code888.lsp* → 3`（runtime 同层）；
+  `docs/plans/layer-mapping.md` 第 3 层登记，**禁依赖 tui/页面**。
+- T6.1 的 `code888.lsp.transport/client` 落 layer 3；`code888.tui.lsp.bridge`
+  （L4）实现 `IEditorLspPort` 并注入页面——`bridge(4) → lsp(3)` 朝内合法；
+  client **不得**回指 tui。
+- `code888.tui.editor.lsp` 在 `tui_dom`/`tui_denied` 归 **feature**（纯叶），
+  `tui-allowlist.md` feature 列表同步；新单元零边，allowlist edges 仍 3001。
+- `docs/module-registry.md`：`tui` 行登记端口；新增计划行 `lsp`（L3，
+  transport/client 依赖 core.process/sync/thread/json + code888.lsp.codec，
+  **禁 tui**，页面适配在 L4）。
+
+**D. 假 server（`tests/tui/lsp/fake_server.py`）**
+
+| 模式 | 行为 |
+|---|---|
+| `ok` | initialize→capabilities（11 项）/ hover / didOpen→publishDiagnostics / shutdown→null / exit→0 |
+| `timeout` | 收 initialize 后永不响应（T6.1 超时门测） |
+| `crash` | initialize 时 stderr `boom` + 退出码 **3** |
+| `bad-json` | 正确 `Content-Length` + 非法 JSON 体（codec fail-closed 用） |
+| `slow` | `--delay-ms`（默认 300）后响应（超时/背压用） |
+| `huge` | initialize 结果含 2 MiB 字符串（framing/大帧用） |
+
+`--selftest` 逐模式子进程验证：ok 启动 ≤500ms + id/capabilities/诊断通知 +
+干净退出；timeout 300ms 静默；crash 退出码/`boom`；bad-json 解析失败；
+slow ≥delay；huge 帧 >1 MiB 且 JSON 合法。**11 断言全 PASS**。
+
+**E. 骨架测试与可脚本化**
+
+`tests/tui/test_lsp_client.lpr`（5 腿）：change 构造、11 能力名非空且已知、
+集合文本枚举序、空端口全方法/轮询清出参/能力空集、接口赋值/释放。
+`Makefile` 增 `$(BIN_DIR)/test_lsp_client` 与 `test-lsp-client` 目标
+（5 腿 + fake `--selftest`）；该二进制已并入 `test-tui-nested` 与
+`scripts/tui-suites.txt`（**34 套件**，纯契约 <1s，T6.1 扩 transport 后
+自动享受聚合覆盖）。
+证据：`make test-lsp-client` **5/5** + fake `--selftest` **6 modes PASS**；
+接口单编译**零警告**（独立 `ppcx64 -Mobjfpc -Sh -O2 -gw -gl -vewn` 实测
+188 行 0 warning/0 note）；负控 1 组（`TryTakeResponse` 不清出参 → 4/1，
+逐字节还原 `RESTORE=IDENTICAL` 后 5/0 复绿）。
+
+**F. 范围纪律**：T6.0 只落端口/分层/假 server/骨架；transport、线程、
+生命周期、请求表/超时/取消、诊断 UI、页面接线均在 T6.1+，本卡零触碰。
+`code888.tools.lsp` 行为不变；LSP 未启用时零开销（空端口/ nil）。

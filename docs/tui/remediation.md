@@ -2217,6 +2217,29 @@ end;
 
 ### 8.7 P6 LSP（异步服务 + 编辑器集成）
 
+> **T6.0 完成（2026-11-06，R944，app-only）**：`code888.tui.editor.lsp`
+> 落盘（§6.3 精确类型：`TEditorLspChange` 字节偏移、11 能力集、`IEditorLspPort`
+> 9 方法、`TEditorLspNullPort` 零开销兜底）；`code888.lsp* → layer 3`
+> 且禁 tui 依赖（页面适配由 T6.1 L4 bridge 实现端口，4→3 合法）；
+> `tests/tui/lsp/fake_server.py` 六模式 + `--selftest`（stdlib only、
+> 确定性、启动 ≤500ms 断言）；骨架 `test_lsp_client.lpr` 5/5 +
+> `make test-lsp-client`。三方对照：grok async_lsp client + Python mock
+> server、opencode LSP 默认关/自动起（文档面）、codex 无编辑器 LSP 端口。
+> 证据：接口零警告、selftest 6 modes PASS、check-modules edges=3001、
+> 静态门全绿、负控 1 组红→逐字节还原绿；零 core 反哺。T6.1 可开工。
+>
+> **T6.0 完成（2026-11-06，R944，app-only）**：`code888.tui.editor.lsp`
+> 落盘（§6.3 精确类型：`TEditorLspChange` 字节偏移、11 能力集、`IEditorLspPort`
+> 9 方法、`TEditorLspNullPort` 零开销兜底）；`code888.lsp* → layer 3`
+> 且禁 tui 依赖（页面适配由 T6.1 L4 bridge 实现端口，4→3 合法）；
+> `tests/tui/lsp/fake_server.py` 六模式 + `--selftest`（stdlib only、
+> 确定性、启动 ≤500ms 断言）；骨架 `test_lsp_client.lpr` 5/5 +
+> `make test-lsp-client`（并跑 selftest），已并入 `test-tui`（33→34 套件）。
+> 三方对照：grok async_lsp client + Python mock server、opencode LSP 默认关/
+> 自动起（文档面）、codex 无编辑器 LSP 端口。
+> 证据：接口零警告、selftest 6 modes PASS、check-modules edges=3001、
+> 静态门全绿、负控 1 组红→逐字节还原绿；零 core 反哺。T6.1 可开工。
+>
 #### T6.0 LSP 端口契约、分层登记与假 server（1.5d）
 
 - **问题**：`IEditorLspPort` 只在 §6.3 提案中，无落盘契约；`code888.lsp.*` 未在 `check-modules.sh` 登记，新增即 `UNKNOWN-LAYER`；无确定性假 server。

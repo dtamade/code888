@@ -26,8 +26,8 @@
 - `session.view.approval` 新增（T4 泛化真源；`question/plan/permission` 各一行转发 + deprecated，REMOVAL_IN 0.2.0；渲染仍走 `view.confirm`；T-51b 起 `ConsentLegible`/`ConsentCanAccept` 直取 `shared.consent`，不再拉入 `workspace.permission`）
 - `feature(18+mermaid6)`：`mermaid`、`mermaid.canvas`、`mermaid.draw`、`mermaid.graph`、
   `mermaid.layout`、`mermaid.model`、`mermaid.render`、`syntax`、`complete`、`slash`、
-  `motion`、`statusproc`、`theme`、`img`、`link`、`keybinds`、`escape`、`clipimage`（+ `cliptext` 文链伴生，按实现归 feature；+ `udssnap` L1 UDS 快照订阅客户端面，D2 新增，只读使用 server.udsrpc/discover/rpc/client，不改 server 行为；D-UDS-L1 起含启动决议 `TuiUdsResolveSock/UdsLocalToken` + 节流 `TuiUdsPollDue` + 跟随轮询 `TuiUdsPollFollow` 三薄 helper，消费方为 `launch/loop.services`，仍禁第二处 server 引用）
-- 总数：`ls src/code888.tui.* | wc -l` = 101（G16 实测；`wc -l` 合计约 43863 行；最大 `session:2519/runtimeport:1674`）；基线冻结见 `docs/tui/T0-baseline.md`。
+  `motion`、`statusproc`、`theme`、`img`、`link`、`keybinds`、`escape`、`clipimage`、`editor.lsp`（T6.0 LSP 窄口纯契约；+ `cliptext` 文链伴生，按实现归 feature；+ `udssnap` L1 UDS 快照订阅客户端面，D2 新增，只读使用 server.udsrpc/discover/rpc/client，不改 server 行为；D-UDS-L1 起含启动决议 `TuiUdsResolveSock/UdsLocalToken` + 节流 `TuiUdsPollDue` + 跟随轮询 `TuiUdsPollFollow` 三薄 helper，消费方为 `launch/loop.services`，仍禁第二处 server 引用）
+- 总数：`ls src/code888.tui.* | wc -l` = 135（T6.0 实测 2026-11-06；`wc -l src/code888.tui.*.pas` 合计 80045 行；最大 `session:3668/runtimeport:3641/session.editor:3133`）；G16 基线冻结见 `docs/tui/T0-baseline.md`。
 
 归属注：`foldpersist` 为 `port` 底座归 `core-base`；`memo` codec 纯面与
 `memostore` 落盘桥同列归 `core-base`（M-memo 新增，仅依 `port/foldpersist`
