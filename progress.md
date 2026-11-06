@@ -14670,5 +14670,10 @@
   - **Stop 禁用无超时 `IChild.Wait`**：KillTree 后仍不退会卡关闭路径；改 10ms×20 有界 `TryWait`，到点显式 `Detach`（T1-3 join-or-detach）。
   - stderr 环裁剪点落 UTF-8 续字节时前移到 lead byte；负控 B 红在 `ring skips whole split char`。
 - 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-client` **16/16**（T6.0 5 + L1 11；连跑 2× 稳定，fake `--selftest` 6 modes 同日通过）；transport 单编译 **0 warning / 0 error**；`check-core` **190** capabilities missing 0；`check-modules` enforce PASS **edges=3009** registered=3009 unregistered=0 expired=0 dead=0；`check-duplication`/`check-editor-structure`（含两组负控）/`docs-check`/`gen-test-count`(3554) PASS。**负控 3 组**：A 帧帽双检全摘 → 15/1（`frame cap`）；B UTF-8 对齐摘除 → 15/1（`ring skips whole split char`）；C 0 预算不 poll → 15/1（3.2s 后 `zero-budget poll`）；均逐字节 `RESTORE=IDENTICAL` 后重建 16/0 复绿。零 core 反哺。
+- 接管复核（R946b，同轮独立复验）：
+  - `make -B build/bin/test_lsp_client` 重建后 **16/16 ×2**；`make test-lsp-client` 16/16 + fake `--selftest` **6 modes PASS**；三组负控 A/B/C 独立重跑，红点与 R946 记录逐字一致，`RESTORE_A/B/C=IDENTICAL` 后终态 16/0。
+  - 测试作用域补修：`IntToStr` 在 `{$mode objfpc}` 下不自动可见，补 `nextpas.core.text.conv`（导出 `IntToStr(Int64)/UIntToStr`）；否则重建红在 `Identifier not found "IntToStr"`（非 transport 代码缺陷）。
+  - 聚合门口径（如实）：`make test-tui` 在既有 **T-23** 时间门中断（`model sel: switch <= 10ms (27ms)`，当时 load 29.85，非 L1 路径）；`test_loop` 隔离 **133/133**（load 10.85），tail 8 套件逐个全绿（statusproc 26、input 19、runner 14、terminal 25、dirty 7、editor 104、rowrender 21、lsp 16）→ 34 套件均有本轮实测覆盖，不伪称一次聚合全绿。
+  - `check-modules` **304 单元 / edges=3009**、`check-core` **190** missing 0、`docs-check`（3554 / 74 二进制 / 34 套件）复验 PASS；L1 收口时 `git diff --check` 干净（其后同 lane 写者转入 L2：`lsp.client`/envelope/factory WIP，不在本条目内）。
 - 结论：L1 完成，`TLspTransportBase` 窄口为 L2 client 提供可测试缝；实现顺序进入 client（worker 线程 + 有界队列 + 请求表/超时/取消/重启）。
 - 下一步：L2 `code888.lsp.client`（R947）。
