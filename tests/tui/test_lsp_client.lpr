@@ -2074,6 +2074,85 @@ begin
   end;
 end;
 
+procedure TestBridge1MiBEditLatency;
+const
+  kLines = 10000;
+  kLineLen = 100;
+  kEdits = 500;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  Text, LParams: string;
+  I, J, LLen: Integer;
+  SW: TStopwatch;
+  Samples: array of Int64;
+  Start: Int64;
+
+  procedure SortSamples;
+  var A, B: Integer; T: Int64;
+  begin
+    for A := 1 to High(Samples) do
+    begin
+      T := Samples[A]; B := A - 1;
+      while (B >= 0) and (Samples[B] > T) do
+      begin
+        Samples[B + 1] := Samples[B];
+        Dec(B);
+      end;
+      Samples[B + 1] := T;
+    end;
+  end;
+
+begin
+  { 构造 1MiB / 10k 行的确定性文本（O(n) 填充，不走 RTL）。 }
+  SetLength(Text, kLines * (kLineLen + 1));
+  for I := 0 to kLines - 1 do
+  begin
+    for J := 1 to kLineLen do
+      Text[I * (kLineLen + 1) + J] := 'a';
+    Text[I * (kLineLen + 1) + kLineLen + 1] := #10;
+  end;
+  CheckEqual(Int64(1010000), Int64(Length(Text)), '1MiB fixture size');
+
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    Port.DidOpen('big.pas', Text, 'text');
+    SetLength(Samples, kEdits);
+    for I := 0 to kEdits - 1 do
+    begin
+      { 每行一次插入；I 之前的插入都在本行之前，偏移补 +I。 }
+      Start := Int64(I) * (kLineLen + 1) + 50 + I;
+      SW := TStopwatch.StartNew;
+      Port.DidChange('big.pas', I + 1, EditorLspChangeMake(Start, 0, 'x'));
+      Samples[I] := SW.Elapsed.AsNanoseconds;
+    end;
+    SortSamples;
+    LLen := Samples[kEdits div 2];
+    CheckTrue(LLen <= 100000, '1MiB bridge p50 <= 100us (ns=' +
+      IntToStr(LLen) + ')');
+    LLen := Samples[(kEdits * 99) div 100];
+    { 产品门是 p99 <=100us（探针实测 57us）；此腿留 5x 余量只防 O(n)
+      回归：旧全文 splice/扫描实现是毫秒级，不是微秒级。 }
+    CheckTrue(LLen <= 500000, '1MiB bridge p99 regression guard <= 500us (ns=' +
+      IntToStr(LLen) + ')');
+
+    { 10k 行索引：第 9000 行 col 50；前 500 次插入都在它之前。 }
+    Start := Int64(9000) * (kLineLen + 1) + 50 + kEdits;
+    Port.DidChange('big.pas', kEdits + 1, EditorLspChangeMake(Start, 0, 'y'));
+    LParams := Fake.LastParams('textDocument/didChange');
+    CheckTrue(Pos('"start":{"line":9000,"character":50}', LParams) > 0,
+      '1MiB bridge line index 9000');
+    CheckTrue(Pos('"end":{"line":9000,"character":50}', LParams) > 0,
+      '1MiB bridge line index end');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -2123,6 +2202,7 @@ begin
   T.Test('lsp bridge responses/filters (T6.1)',
     @TestBridgeResponsesAndFilters);
   T.Test('lsp bridge not-ready deferral (T6.1)', @TestBridgeNotReady);
+  T.Test('lsp bridge 1MiB edit latency (T6.1)', @TestBridge1MiBEditLatency);
   T.Test('lsp bridge resync/idempotence (T6.1)',
     @TestBridgeResyncAndIdempotence);
   if not T.Run then
