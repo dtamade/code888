@@ -78,6 +78,70 @@ def frame(payload: str) -> bytes:
     return f"Content-Length: {len(b)}\r\n\r\n".encode() + b
 
 
+def _complete_frames(data: bytes) -> list:
+    """按 LSP Content-Length 切出已完整的帧 body 字节。"""
+    import re
+    out = []
+    i = 0
+    while True:
+        j = data.find(b"\r\n\r\n", i)
+        if j < 0:
+            break
+        m = re.search(rb"Content-Length:\s*(\d+)", data[i:j], re.I)
+        if not m:
+            break
+        n = int(m.group(1))
+        start = j + 4
+        end = start + n
+        if len(data) < end:
+            break
+        out.append(data[start:end])
+        i = end
+    return out
+
+
+def _has_response(frames: list, req_id: int) -> bool:
+    import json
+    for body in frames:
+        try:
+            doc = json.loads(body)
+        except Exception:
+            continue
+        if doc.get("id") == req_id:
+            return True
+    return False
+
+
+def _read_rpc(sock, req_id: int, want: int, deadline_s: float = 10.0) -> bytes:
+    """读到「本次请求 id 的响应完整到达」且完整帧数 ≥ want，或到截止时间。
+
+    事件帧（daemon 的 session_state/message/session_start）会先于响应帧
+    到达；只按帧数收敛会把事件当响应（R928 复现：turn 已完成并 Idle，
+    客户端只拿到首个事件帧）。响应 id 是唯一可靠收敛条件；want 保留
+    create 等路径「等事件 + 响应都到」的语义。"""
+    data = b""
+    deadline = time.time() + deadline_s
+    sock.settimeout(0.25)
+    try:
+        while time.time() < deadline:
+            try:
+                chunk = sock.recv(65536)
+            except socket.timeout:
+                frames = _complete_frames(data)
+                if _has_response(frames, req_id) and len(frames) >= want:
+                    break
+                continue
+            if not chunk:
+                break
+            data += chunk
+            frames = _complete_frames(data)
+            if _has_response(frames, req_id) and len(frames) >= want:
+                break
+    finally:
+        sock.settimeout(2)
+    return data
+
+
 class RpcClient:
     """UDS 上的 LSP Content-Length 帧 JSON-RPC 客户端（对齐 core rpc 帧）。"""
 
@@ -88,33 +152,8 @@ class RpcClient:
         self.id = 0
 
     def _read_frames(self, want: int, idle_rounds: int = 3) -> bytes:
-        """读到凑齐 want 个完整帧，或连续 idle_rounds 轮 0.2s 超时无新字节。
-
-        原先“sleep 0.4s 后读到超时为止”在读端恰被调度出去时，会把
-        分两批到达的事件帧+响应帧只读到第一批（第二批尚在出站队列），
-        造成偶发 `create: no session_start event` 误红；此处按帧数收敛，
-        数字仍小（want=1/2），无长等待风险。"""
-        import re
-
-        data = b""
-        quiet = 0
-        self.s.settimeout(0.2)
-        try:
-            while quiet < idle_rounds:
-                try:
-                    chunk = self.s.recv(65536)
-                except socket.timeout:
-                    quiet += 1
-                    continue
-                if not chunk:
-                    break
-                data += chunk
-                quiet = 0
-                if len(re.findall(rb"Content-Length:", data)) >= want:
-                    break
-        finally:
-            self.s.settimeout(2)
-        return data
+        """共享帧读器（响应 id 收敛；idle_rounds 保留兼容签名）。"""
+        return _read_rpc(self.s, self.id, want)
 
     def rpc(self, method: str, params=None, want: int = 1) -> str:
         self.id += 1
@@ -159,6 +198,16 @@ def run_stdio(tools: bool, with_config: bool) -> tuple[int, str]:
     else:
         import shutil
         shutil.rmtree(home, ignore_errors=True)
+
+
+def wait_exit(p, timeout: float = 10.0) -> int:
+    """等 daemon 退出；超时就杀掉并返回 -9，避免单个失败检查中断矩阵。"""
+    try:
+        return p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait(timeout=5)
+        return -9
 
 
 def wait_sock(sockpath: str, timeout: float = SOCK_WAIT) -> bool:
@@ -402,27 +451,8 @@ class TcpRpcClient:
         self.id = 0
 
     def _read_frames(self, want: int, idle_rounds: int = 3) -> bytes:
-        import re
-
-        data = b""
-        quiet = 0
-        self.s.settimeout(0.2)
-        try:
-            while quiet < idle_rounds:
-                try:
-                    chunk = self.s.recv(65536)
-                except socket.timeout:
-                    quiet += 1
-                    continue
-                if not chunk:
-                    break
-                data += chunk
-                quiet = 0
-                if len(re.findall(rb"Content-Length:", data)) >= want:
-                    break
-        finally:
-            self.s.settimeout(2)
-        return data
+        """与 UDS 客户端同一收敛条件（响应 id；事件帧先到不算响应）。"""
+        return _read_rpc(self.s, self.id, want)
 
     def rpc(self, method: str, params=None, want: int = 1) -> str:
         self.id += 1
@@ -634,7 +664,7 @@ def main(argv=None) -> int:
             except (socket.error, OSError) as e:
                 print(f"FAIL: daemon connect: {e}")
                 ok = False
-            rc = p.wait(timeout=10)
+            rc = wait_exit(p)
             b1 = rc == 0
             print(f"{'PASS' if b1 else 'FAIL'}: daemon shutdown exit 0 (rc={rc}, "
                   f"刀 14 退出码修复)")
@@ -662,7 +692,7 @@ def main(argv=None) -> int:
             except AssertionError as e:
                 print(f"FAIL: daemon no-tools handshake: {e}")
                 ok = False
-            rc = p.wait(timeout=10)
+            rc = wait_exit(p)
             err = p.stderr.read().decode(errors="replace")
             c1 = "warning" not in err
             print(f"{'PASS' if c1 else 'FAIL'}: daemon no-tools -> no warning"
@@ -695,7 +725,7 @@ def main(argv=None) -> int:
             except (socket.error, OSError) as e:
                 print(f"FAIL: daemon breakpoint connect: {e}")
                 ok = False
-            rc = p.wait(timeout=10)
+            rc = wait_exit(p)
             d1 = rc == 0
             print(f"{'PASS' if d1 else 'FAIL'}: daemon breakpoint shutdown "
                   f"exit 0 (rc={rc})")
@@ -725,7 +755,7 @@ def main(argv=None) -> int:
             except AssertionError as e:
                 print(f"FAIL: cli cross-process preload: {e}")
                 ok = False
-            rc = p.wait(timeout=10)
+            rc = wait_exit(p)
             e1 = rc == 0
             print(f"{'PASS' if e1 else 'FAIL'}: cli-preload shutdown "
                   f"exit 0 (rc={rc})")
@@ -758,7 +788,7 @@ def main(argv=None) -> int:
             except (socket.error, OSError) as e:
                 print(f"FAIL: cli tcp connect: {e}")
                 ok = False
-            rc = p.wait(timeout=10)
+            rc = wait_exit(p)
             e1 = rc == 0
             print(f"{'PASS' if e1 else 'FAIL'}: tcp-preload shutdown "
                   f"exit 0 (rc={rc})")
@@ -787,7 +817,7 @@ def main(argv=None) -> int:
             except AssertionError as e:
                 print(f"FAIL: cli turn cancel: {e}")
                 ok = False
-            rc = p.wait(timeout=10)
+            rc = wait_exit(p)
             e1 = rc == 0
             print(f"{'PASS' if e1 else 'FAIL'}: cli-cancel shutdown "
                   f"exit 0 (rc={rc})")
@@ -819,7 +849,7 @@ def main(argv=None) -> int:
             except (socket.error, OSError) as e:
                 print(f"FAIL: cli tcp cancel connect: {e}")
                 ok = False
-            rc = p.wait(timeout=10)
+            rc = wait_exit(p)
             e1 = rc == 0
             print(f"{'PASS' if e1 else 'FAIL'}: tcp-cancel shutdown "
                   f"exit 0 (rc={rc})")
