@@ -657,6 +657,8 @@ begin
   LB.EndObject;
   LB.Key('workspace');
   LB.BeginObject;
+  { 已实现 workspace/configuration：必须声明能力，否则服务器不会请求。 }
+  LB.Key('configuration'); LB.Bool(True);
   LB.Key('workspaceFolders'); LB.Bool(False);
   LB.EndObject;
   LB.EndObject;

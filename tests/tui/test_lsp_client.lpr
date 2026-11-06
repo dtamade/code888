@@ -864,6 +864,8 @@ begin
       'initialize result cached');
     CheckTrue(Fake.HasSentText('"rootUri":"file:///work"'),
       'rootUri carried into initialize');
+    CheckTrue(Fake.HasSentText('"configuration":true'),
+      'workspace.configuration advertised');
     CheckTrue(WaitSentMethod(Fake, 'initialized', 2000),
       'initialized notification sent');
 
