@@ -237,8 +237,11 @@ begin
     end;
     if not FoldStreamDeltas(Deltas, ASession.NextId('msg'), Asst, Err) then
       Exit(False);
-    { R927：内容过滤摘要不可用——被过滤残文不得当摘要写回上下文。 }
+    { R927：内容过滤摘要不可用——被过滤残文不得当摘要写回上下文。
+      R929：长度截断摘要同样不可用（半截摘要会污染上下文）。 }
     if StreamDeltasContentFiltered(Deltas) then
+      Exit(False);
+    if StreamDeltasTruncated(Deltas) then
       Exit(False);
     ASummary := CompactConcatTextParts(Asst.Parts);
     Result := ASummary <> '';
@@ -341,8 +344,14 @@ begin
     D.State.CancelPending;
     Exit;
   end;
-  { R927：收尾摘要被内容过滤 → 失败终态，不记录被过滤残文。 }
+  { R927：收尾摘要被内容过滤 → 失败终态，不记录被过滤残文。
+    R929：长度截断的收尾摘要同样不可用，不记录半截 assistant。 }
   if StreamDeltasContentFiltered(Deltas) then
+  begin
+    D.State.SetState(seFailed);
+    Exit;
+  end;
+  if StreamDeltasTruncated(Deltas) then
   begin
     D.State.SetState(seFailed);
     Exit;

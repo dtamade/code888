@@ -75,6 +75,12 @@ procedure SetProviderRetryPolicy(maxRetries: Integer;
 //   压缩摘要同判据：CompactSummarizeOpts 返回 False（不把过滤残文当摘要
 //   写回）；CompactFinishWithText 置 Failed + False（不记录残文）。
 //   取消优先：CancelPending 时走既有 Cancelled 路径。
+// —— R929：长度截断终态（frLength）——
+//   text-only（无工具调用）的 frLength 不是正常完成：主 turn 记录部分 assistant
+//   （空响应不记录）后置 Failed 并抛 TURN_TRUNCATED_TEXT；带工具调用的 frLength
+//   继续工具循环（完整调用可执行，不完整参数走 R925 可重试工具错误）。subagent
+//   同判据 → soFoldError。压缩摘要/收尾遇 frLength 一律不可用（不写回半截摘要）。
+//   判据单源 StreamDeltasTruncated（最后一条 message_end 的 FinishReason）。
 
 // —— M8 S15：上下文压缩——
 procedure SetCompactionBudget(max: Integer);

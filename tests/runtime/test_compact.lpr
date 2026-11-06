@@ -194,6 +194,7 @@ type
     FailFirstOverflow: Boolean;
     FailedOnce: Boolean;
     GateSummary: Boolean;
+    SummaryTruncated: Boolean;
     Entered: IEvent;
     ReleaseEv: IEvent;
     SummaryInput: TMessageArray;
@@ -303,6 +304,11 @@ begin
       ReleaseEv.Wait;
     end;
     D := JText(SummaryText);
+    if SummaryTruncated and (Length(D) > 0) then
+    begin
+      D[High(D)].FinishReason := frLength;
+      D[High(D)].Done := True;
+    end;
   end
   else
   begin
@@ -793,6 +799,7 @@ type
     FState: TRuntimeState;
   public
     ContentFilter: Boolean;
+    Truncated: Boolean;
     constructor Create(ASess: TSession; ARetry: TRuntimeRetry;
       AState: TRuntimeState);
     function Session: TSession;
@@ -845,6 +852,11 @@ begin
     if ContentFilter then
     begin
       D[High(D)].FinishReason := frContentFilter;
+      D[High(D)].Done := True;
+    end
+    else if Truncated then
+    begin
+      D[High(D)].FinishReason := frLength;
       D[High(D)].Done := True;
     end
     else
@@ -1008,6 +1020,106 @@ begin
   end;
 end;
 
+{ R929：长度截断的收尾摘要不可用——不记录半截 assistant。 }
+procedure TestR929FinishTextTruncated;
+var
+  Sess: TSession;
+  Budget: TRuntimeBudget;
+  Env: TRuntimeEnv;
+  State: TRuntimeState;
+  Retry: TRuntimeRetry;
+  Host: TStubFinishRequestHost;
+  D: TCompactDeps;
+  I, AssistantMsgs: Integer;
+begin
+  Sess := TSession.Create('r929-compact-length');
+  Budget := TRuntimeBudget.Create;
+  Env := TRuntimeEnv.Create;
+  State := TRuntimeState.Create;
+  Retry := TRuntimeRetry.Create;
+  try
+    Sess.InitBudget(10, 100);
+    Budget.BindSession(Sess);
+    Env.BindSession(Sess);
+    State.BindSession(Sess);
+    Host := TStubFinishRequestHost.Create(Sess, Retry, State);
+    try
+      Host.Truncated := True;
+      D := Default(TCompactDeps);
+      D.Session := Sess;
+      D.Budget := Budget;
+      D.State := State;
+      D.Retry := Retry;
+      D.Env := Env;
+      D.Request := TRequestRunner.Create(Host);
+      try
+        CheckFalse(CompactFinishWithText(D, 'max_steps'),
+          'truncated summary fails');
+      finally
+        D.Request.Free;
+      end;
+      CheckEqual('Failed', State.StateStr, 'state Failed');
+      AssistantMsgs := 0;
+      for I := 0 to Sess.MessageCount - 1 do
+        if Sess.GetMessage(I).Role = mrAssistant then
+          Inc(AssistantMsgs);
+      CheckEqual(0, AssistantMsgs, 'truncated assistant not recorded');
+    finally
+      Host := nil;
+    end;
+  finally
+    Retry.Free;
+    State.Free;
+    Env.Free;
+    Budget.Free;
+    Sess.Free;
+  end;
+end;
+
+{ R929：长度截断的摘要调用不可用——Summary 必须为空，不把半截摘要交回
+  压缩路径写回上下文。 }
+procedure TestR929TruncatedSummaryUnusable;
+var
+  Sess: TSession;
+  Prov: TJCompactProvider;
+  Host: TStubFinishRequestHost;
+  State: TRuntimeState;
+  Retry: TRuntimeRetry;
+  Request: TRequestRunner;
+  Summary: string;
+  Msgs: array[0..1] of TMessage;
+begin
+  Sess := TSession.Create('r929-summary-length');
+  Prov := TJCompactProvider.Create;
+  State := TRuntimeState.Create;
+  Retry := TRuntimeRetry.Create;
+  try
+    Prov.SummaryTruncated := True;
+    Host := TStubFinishRequestHost.Create(Sess, Retry, State);
+    try
+      Request := TRequestRunner.Create(Host);
+      try
+        Msgs[0] := MakeTextMessage('sys', mrSystem,
+          'Summarize the conversation so far');
+        Msgs[1] := MkUser('u1', 'hello');
+        Summary := 'sentinel';
+        CheckFalse(CompactSummarizeOpts(Prov, Request, Sess, Msgs,
+          DefaultCompletionOptions, Summary), 'truncated summary unusable');
+        CheckEqual('', Summary, 'no partial summary text');
+      finally
+        Request.Free;
+      end;
+    finally
+      Host := nil;
+    end;
+  finally
+    Retry.Free;
+    State.Free;
+    Prov := nil;
+    Sess.Free;
+  end;
+end;
+
 procedure TestCompactHookKindTextSingleSource;
 var
   Sess: TSession;
@@ -1061,6 +1173,8 @@ begin
   T.Test('R826 finish-text budget-hook single-source',
     @TestFinishTextBudgetHookSingleSource);
   T.Test('R927 compact summary content filter', @TestR927FinishTextContentFilter);
+  T.Test('R929 compact summary length truncation', @TestR929FinishTextTruncated);
+  T.Test('R929 summarize length truncation', @TestR929TruncatedSummaryUnusable);
   T.Test('R832 compact hook kinds single-source',
     @TestCompactHookKindTextSingleSource);
   if not T.Run then

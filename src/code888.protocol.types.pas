@@ -78,6 +78,12 @@ const
   TURN_CONTENT_FILTER_REASON = 'content_filter';
   TURN_CONTENT_FILTER_TEXT =
     'provider blocked the response (content_filter)';
+  { R929：输出长度截断终态的具名原因/文面（主 turn/subagent/压缩共用；
+    三家均不把 text-only Length 当正常完成：codex 发 stream error、
+    grok LengthPolicy 默认 Fail、opencode 继续两次后 output-limit 失败）。 }
+  TURN_TRUNCATED_REASON = 'length';
+  TURN_TRUNCATED_TEXT =
+    'provider output was truncated at the token limit (length)';
 
 type
   { Owned JSON 文本（对象/数组/标量均可）。空串 = 未设置；赋值即引用持有，须经 validate 门控。 }
@@ -367,6 +373,12 @@ function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean;
   的 FinishReason=frContentFilter）。runtime 主 turn 与 subagent 共用；
   无 message_end 返回 False（交给既有缺失终态路径处理）。 }
 function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean;
+{ R929：最后一次 message_end 的终态（无 message_end = frUnknown）与
+  长度截断判定单源；runtime 主 turn/subagent/压缩共用。 }
+function StreamDeltasFinalFinish(
+  const ADeltas: array of TStreamDelta): TFinishReason;
+function StreamDeltasTruncated(
   const ADeltas: array of TStreamDelta): Boolean;
 
 function ToolStatusToStr(S: TToolStatus): string;
@@ -910,15 +922,29 @@ begin
   end;
 end;
 
-function StreamDeltasContentFiltered(
-  const ADeltas: array of TStreamDelta): Boolean;
+function StreamDeltasFinalFinish(
+  const ADeltas: array of TStreamDelta): TFinishReason;
 var
   I: Integer;
 begin
-  Result := False;
+  { 最后一次 message_end 的终态；无 message_end = frUnknown（交给既有
+    缺失终态路径，不在这里冒充任何具体终态）。 }
+  Result := frUnknown;
   for I := High(ADeltas) downto 0 do
     if ADeltas[I].Kind = sdkMessageEnd then
-      Exit(ADeltas[I].FinishReason = frContentFilter);
+      Exit(ADeltas[I].FinishReason);
+end;
+
+function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean;
+begin
+  Result := StreamDeltasFinalFinish(ADeltas) = frContentFilter;
+end;
+
+function StreamDeltasTruncated(
+  const ADeltas: array of TStreamDelta): Boolean;
+begin
+  Result := StreamDeltasFinalFinish(ADeltas) = frLength;
 end;
 
 function FinishReasonToStr(R: TFinishReason): string;

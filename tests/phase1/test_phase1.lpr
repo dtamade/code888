@@ -10403,6 +10403,73 @@ begin
   end;
 end;
 
+{ R929：文本被输出上限截断（finish_reason=length）不是正常完成——部分正文
+  保留入会话，但整轮必须具名失败，不能静默 Idle。真机旧行为：EXIT=0、状态
+  Idle、无任何错误。 }
+procedure TestR929LengthTruncatedTextFailsTurn;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Raised: Boolean;
+  ErrText: string;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+  SetLength(D1, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'truncated partial answer';
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frLength;
+  D.Done := True;
+  D1[1] := D;
+  Prov := TMultiTurnProvider.Create(D1, D2);
+  Sess := TSession.Create('r929-length-text');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+    Raised := False;
+    ErrText := '';
+    try
+      Rt.RunTurnText('answer');
+    except
+      on E: ERuntimeError do
+      begin
+        Raised := True;
+        ErrText := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'length truncation fails the turn');
+    CheckTrue(Pos('length', ErrText) > 0, 'named length error: ' + ErrText);
+    CheckEqual('Failed', Rt.GetState.State, 'state Failed');
+    CheckEqual(2, Sess.MessageCount, 'partial assistant kept (user + asst)');
+    CheckEqual('truncated partial answer', Sess.GetMessage(1).Parts[0].Text,
+      'partial text preserved');
+    CheckEqual(1, Prov.CallCount, 'single inference');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 { R927：内容过滤响应必须失败整轮且不落被过滤正文（真机旧行为：EXIT=0、
   原文打印、状态 Idle；带工具时还进审批）。 }
 procedure TestR927ContentFilterFailsTurn;
@@ -12172,6 +12239,24 @@ begin
         ADeltas[I].Usage.InputTokens);
 end;
 
+{ R929：长度截断的文本子代理响应——父级拿工具错误，不把半截答案当完成。 }
+function K78TruncatedTextDeltas: TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  Result := nil;
+  SetLength(Result, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'half an answer';
+  Result[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frLength;
+  D.Done := True;
+  Result[1] := D;
+end;
+
 { K78 deltas 辅助：文本收尾 / 工具发起 / 确定性 Fold 失败 }
 function K78TextDeltas(const ATxt: string): TStreamDeltaArray;
 var
@@ -12270,6 +12355,32 @@ begin
     CheckEqual(0, H.RetryEvents, 'no retry events');
     CheckEqual(RestartBase, K78RestartCount, 'no restarts');
     CheckEqual('', Err, 'no error');
+  finally
+    H.Free;
+  end;
+end;
+
+{ R929：子代理文本被长度截断 → soFoldError（父级不把半截答案当完成）。 }
+procedure TestK78ResilientTruncatedText;
+var
+  H: TK78StubHost;
+  Msgs: TMessageArray;
+  Specs: TToolSpecArray;
+  Asst: TMessage;
+  Deltas: specialize TArray<TStreamDelta>;
+  ThinkMs: TInt64Array;
+  Err: string;
+begin
+  H := TK78StubHost.Create;
+  try
+    SetLength(Specs, 0);
+    H.PushComp(K78TruncatedTextDeltas);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m0', mrUser, 'hi');
+    CheckEqual(Ord(soFoldError), Ord(SubagentResilient(H, Msgs, Specs, Asst,
+      Deltas, ThinkMs, Err)), 'length truncation is not ok');
+    CheckTrue(Pos('length', Err) > 0, 'named reason: ' + Err);
+    CheckEqual(1, H.ChatCount, 'single chat call');
   finally
     H.Free;
   end;
@@ -13851,6 +13962,7 @@ begin
   T.Test('R924 malformed input skips approval', @TestRuntimeMalformedToolInputNoConfirm);
   T.Test('R925 runtime incomplete tool input', @TestRuntimeIncompleteToolInput);
   T.Test('R927 content filter fails turn', @TestR927ContentFilterFailsTurn);
+  T.Test('R929 length truncated text fails turn', @TestR929LengthTruncatedTextFailsTurn);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
@@ -13868,6 +13980,7 @@ begin
   T.Test('K72 subagent non-transport not retried', @TestK72SubagentNonTransportNotRetried);
   T.Test('K78 resilient first try ok', @TestK78ResilientFirstTryOk);
   T.Test('R927 k78 content filter', @TestK78ResilientContentFilter);
+  T.Test('R929 k78 truncated text', @TestK78ResilientTruncatedText);
   T.Test('K78 resilient fold error no retry', @TestK78ResilientFoldErrorNoRetry);
   T.Test('K78 resilient transport retry then ok', @TestK78ResilientTransportRetryThenOk);
   T.Test('K78 run text no tools placeholder', @TestK78RunTextNoToolsPlaceholder);

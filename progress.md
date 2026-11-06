@@ -14420,3 +14420,33 @@
   - `ttest_entries=3528`（+1）。
 - 结论：verify 的飞行记录面从「语法/CRC 可解析」升级为「可回放」——与 replay 共用 fold/expected 判据，不再一个录制两个结论。
 - 下一步：静态门 + 显式列文件提交 R928 / e2e 修复；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象时 core 丢弃导致 code888 无法区分「无约束」与「远端坏 schema」——需 core 反哺 `InputSchemaInvalid`/原文保留；或 `session verify` 的 against-session 真源对账：verify 目前只验录制自洽，尚未与 events.jsonl 折叠结果比（replay --against 已做））。
+
+## R929 — 长度截断必须具名失败（2026-11-06）
+
+- 时间：开始 2026-11-06 17:12，结束 2026-11-06 18:03。
+- 目标：text-only `finish_reason=length` 被静默当正常完成（半截答案交付、状态 Idle、verify 干净）；与 codex/opencode/grok 的截断终态口径对齐。
+- 真机复现（旧行为）：replay 夹具 `text_delta("this answer was cut off at the token lim")` + `message_end(finish_reason=length)` → `analyze` **EXIT=0**、stdout 空（部分文本已流出）、stderr 空、状态 `Preparing/Inferring/Completing/Idle`、assistant 1 条、`session verify ok=True errors=0`。
+- 三仓依据（§3.52）：
+  - codex `codex-rs/codex-api/src/sse/responses.rs:427-435`：`response.completed|incomplete` 的 `incomplete_details.reason` 除 `content_filter` 特判外，非 `interrupted` 一律 `ApiError::Stream("Incomplete response returned, reason: …")`（含 `max_output_tokens`）。
+  - opencode `packages/core/src/session/runner/step.ts:280` `length` → `Outcome.OutputLimit`；`runner/llm.ts:336-365` 续写至多两次后 `StepFailedError` type `output-limit`；`session/compaction.ts:810-814` 摘要 `length` → `unusable`。
+  - grok `crates/codegen/xai-grok-sampling-types/src/conversation.rs:561-615` `LengthPolicy`：默认 `CompleteToolCalls`，text-only Length 判 `Fail`（`MaxTokensTruncation`），完整参数工具调用可 salvage，不完整参数 Fail；`CompletePartial` 才保留部分文本。
+- 改动：
+  - `src/code888.protocol.types.pas`：`TURN_TRUNCATED_REASON/TEXT`；`StreamDeltasFinalFinish`（最后一次 `message_end`，无则 `frUnknown`）单源；`StreamDeltasContentFiltered` 改为其具名谓词，新增 `StreamDeltasTruncated`；`code888.protocol` 门面透传。
+  - `src/code888.runtime.turn.pas`：`DoAfterInfer` 对 text-only `frLength`（无工具调用、未取消）保留部分 assistant（空响应不记录）后 `SetStateByEnum(9)` + `FEarlyStop` + 抛 `ERuntimeError(TURN_TRUNCATED_TEXT)`；带工具调用仍走工具循环（完整调用执行，不完整参数由 R925 合成可重试工具错误）。
+  - `src/code888.runtime.subagent.pas`：fold 成功后 text-only `frLength` → `soFoldError`（父级工具错误，不把半截答案当结果）。
+  - `src/code888.runtime.compact.pas`：`CompactSummarizeOpts` / `CompactFinishWithText` 遇 `frLength` → False / Failed，不写回半截摘要。
+  - 门测 +5：protocol 1、phase1 2（主 turn + K78 subagent）、compact 2（收尾 + 摘要）。
+- 验证：
+  - 失败优先：新增 protocol 测试在实现前因 `StreamDeltasFinalFinish/Truncated` 缺失编译红；实现后 protocol `1/0/0`。runtime/subagent/compact 采用逐腿负控证明判据必要。
+  - 实现级负控：① turn 判据置 False → `R929 length truncated text fails turn` 红；② 移除 subagent 判据 → `R929 k78 truncated text` 红；③ 移除 compact 两处判据 → compact 2 红；逐字节还原后分别 2/0/0、2/0/0（phase1/compact）。
+  - 受影响套件：protocol **81/0/0**、phase1 **235/0/0**、compact **21/0/0**、`make test-runtime` **14 套件 279/0/0**（`RUNTIME_RC=0`）。
+  - 真机正控：text-only length → **EXIT=1**、stderr `error: turn failed: provider output was truncated at the token limit (length)`、状态 `Preparing/Inferring/Failed`、assistant 部分正文 1 条保留、`session verify ok=true errors=0`、`session replay --all` → `ok turns=1`。
+  - 全量（复合绿；执行时外部 load 10–16）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1408/0/0**（protocol 81、runtime 内 compact 21 等）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **246/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：第 1 次因已知负载敏感的 T-23 `switch <= 10ms`（实测 61ms，load≈15）失败；**第 2 次即绿**，33 套件 **1172/0/0**（T-23 461ms 通过）；门限未放宽。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated；phase1 235 含 +2）。
+    - 复合统计：**73 套件 3526 passed / 0 failed / 6 skipped**（= R928 3521 + R929 净 +5）。日志 `r929-pre.log` / `r929-tui-post.log` / `r929-session.log` / `r929-session-full.log`。
+  - `ttest_entries=3533`（+5）。
+- 结论：长度截断从「静默成功」收敛为「具名失败 + 部分正文保留」；工具轮保持 R925 恢复能力，压缩摘要不再写回半截内容。
+- 下一步：静态门 + `FULL=1 check-crash-matrix` / `check-server-e2e` + 显式列文件提交 R929；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象时 core 丢弃导致 code888 无法区分「无约束」与「远端坏 schema」——需 core 反哺；或 `session verify` 的 against-session 真源对账：verify 目前只验录制自洽，未与 events.jsonl 折叠结果比）。

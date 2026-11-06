@@ -241,6 +241,16 @@ Anthropic `refusal`、Gemini safety/recitation/blocklist 等审核截断映射�
 与其中的工具调用均不落会话、不执行；subagent 同判据走 `soFoldError`。判据单源
 `StreamDeltasContentFiltered(deltas)`（最后一条 `message_end` 的 `FinishReason`）。
 
+**R929 长度截断语义**：`frLength` 是**输出上限截断**，不是正常停止。适配器必须把
+OpenAI `length`、Responses `incomplete_details.reason=max_output_tokens`、
+Anthropic `max_tokens`、Gemini `MAX_TOKENS` 映射到 `frLength`。runtime 对
+**text-only** 的 `frLength` 具名失败（`TURN_TRUNCATED_TEXT`，状态 Failed，部分正文
+保留入会话）；带工具调用时仍走工具循环（完整调用可执行，不完整参数按 R925 合成可重试
+工具错误）。subagent 同判据走 `soFoldError`；压缩摘要/收尾遇 `frLength` 一律不可用
+（不写回半截摘要）。终态判据单源 `StreamDeltasFinalFinish(deltas)`（无 `message_end`
+= `frUnknown`），`StreamDeltasContentFiltered` / `StreamDeltasTruncated` 只是它的
+两个具名谓词。
+
 ### 2.7 TokenUsage（学 opencode Usage 精神）
 
 ```pascal

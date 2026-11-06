@@ -1154,6 +1154,27 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.session.flightrec.pas`（`FlightRecProbe` 语义对账）、`src/code888.session.integrity.pas`（沿用 `flightrec bad_payload` error）、`tests/session/test_session.lpr`（`R928 flightrec expected mismatch`）。负控：移除语义对账 → 门测 1 红，还原绿。真机：verify EXIT=2 + `expected_mismatch at byte 8`，replay 同 `mismatch at byte 8`。
 
+### 3.52 长度截断必须具名失败（R929，2026-11-06）
+
+> 触发：真机 replay 夹具 `text_delta` + `message_end(finish_reason=length)` → `analyze`
+> **EXIT=0**、状态 `Preparing/Inferring/Completing/Idle`、stderr 空、`session verify`
+> 干净——用户看到半截答案且无任何截断信号。R927 修了内容过滤，长度截断仍被当正常完成。
+
+| 维度 | 三仓真源行为 | code888 R929 前 | R929 后 |
+|---|---|---|---|
+| text-only `length` 终态 | **codex**：`response.incomplete` 且 reason 不是 `interrupted` 时，除 `content_filter` 外的原因（含 `max_output_tokens`）一律 `ApiError::Stream("Incomplete response returned, reason: …")`（`codex-rs/codex-api/src/sse/responses.rs:427-435`）；**opencode**：`record.finish.finish === "length"` → `Outcome.OutputLimit`（`session/runner/step.ts:280`），续写两次后 `StepFailedError` type `output-limit`（`session/runner/llm.ts:336-365`）；**grok**：`LengthPolicy` 默认 `CompleteToolCalls`，text-only `Length` → `LengthVerdict::Fail`（`MaxTokensTruncation`）（`xai-grok-sampling-types/src/conversation.rs:561-615`） | 静默成功（EXIT=0/Idle），半截正文照常当答案 | 部分正文保留入会话（空响应不留空 assistant），状态 `Failed`，抛 `ERuntimeError(TURN_TRUNCATED_TEXT)`；CLI 退出 1 |
+| 带工具调用的 `length` | **grok**：完整参数的工具调用可 salvage（`CompleteToolCalls`），不完整参数 → Fail（`conversation.rs:600-615`）；**codex** 在流层直接报错（不执行） | R925 已把不完整参数合成为可重试工具错误；完整调用照常执行但终态无信号 | 完整/不完整工具调用路径保持 R925（不收回既有恢复能力）；text-only 才走 R929 失败，避免误杀可恢复工具轮 |
+| 压缩摘要 | **opencode**：`case "length"` → `unusable({type:"compaction.failed", message:"Compaction summary reached the output token limit"})`（`session/compaction.ts:810-814`） | `CompactSummarizeOpts` 直接拼接文本；`CompactFinishWithText` 直接记录 | 两处同判据 → False / Failed，不把半截摘要写回上下文 |
+| 判据单源 | 三家均有一个终态判定点 | 无长度谓词；`StreamDeltasContentFiltered` 自带倒扫 | `StreamDeltasFinalFinish` 单源（最后一次 `message_end`，无则 `frUnknown`）；`StreamDeltasContentFiltered` / `StreamDeltasTruncated` 为具名谓词 |
+
+**borrow / reject**：
+- **借** codex 的「任何非 interrupted 的 incomplete 原因都具名失败」、grok 的「text-only Length 默认 Fail、完整工具调用可 salvage」、opencode 的「named output-limit + 压缩摘要长度截断不可用」。
+- **拒** code888 旧行为（静默 Idle）：它把被截断的答案交付给用户，且 `session verify`/`replay` 都看不出问题。
+- **本轮不借** opencode 的自动续写（synthetic prompt 续写两次）：这是独立的 UX/预算策略，涉及 turn-loop 合成消息与续写上限；先保证不静默成功，续写另行评估（codex 也不续写，grok 默认 Fail）。
+- **保留** R925 的不完整工具参数恢复（比 grok 更宽容：合成可重试工具错误让模型拆小重发）；R929 只关闭「无工具调用的静默截断」，不改变 R925 契约。
+
+**证据落点**：`src/code888.protocol.types.pas`（`TURN_TRUNCATED_*` + `StreamDeltasFinalFinish/Truncated`）、`src/code888.runtime.turn.pas`（部分正文保留 + Failed + 具名错误）、`src/code888.runtime.subagent.pas`（text-only → `soFoldError`）、`src/code888.runtime.compact.pas`（摘要/收尾长度截断不可用）。门测：`R929 stream finish classification`、`R929 length truncated text fails turn`、`R929 k78 truncated text`、`R929 compact summary length truncation`、`R929 summarize length truncation`。负控：runtime 主 turn / subagent / compact 三处分别移除判据 → 对应门测红；逐字节还原全绿。真机：text-only length → verify `ok=true`、`replay --all ok turns=1`、analyze EXIT=1 + 具名错误 + Failed + 部分正文保留。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

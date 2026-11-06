@@ -32,6 +32,10 @@ const
     code888.protocol.types.TURN_CONTENT_FILTER_REASON;
   TURN_CONTENT_FILTER_TEXT =
     code888.protocol.types.TURN_CONTENT_FILTER_TEXT;
+  TURN_TRUNCATED_REASON =
+    code888.protocol.types.TURN_TRUNCATED_REASON;
+  TURN_TRUNCATED_TEXT =
+    code888.protocol.types.TURN_TRUNCATED_TEXT;
 
 // —— 类型透传（types）——
 type
@@ -220,6 +224,10 @@ function FinishReasonToStr(R: TFinishReason): string; inline;
 function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean; inline;
 function StreamDeltasContentFiltered(
   const ADeltas: array of TStreamDelta): Boolean; inline;
+function StreamDeltasTruncated(
+  const ADeltas: array of TStreamDelta): Boolean; inline;
+function StreamDeltasFinalFinish(
+  const ADeltas: array of TStreamDelta): TFinishReason; inline;
 function ToolStatusToStr(S: TToolStatus): string; inline;
 function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean; inline;
 function PermissionClassToStr(C: TPermissionClass): string; inline;
@@ -506,6 +514,18 @@ function StreamDeltasContentFiltered(
   const ADeltas: array of TStreamDelta): Boolean;
 begin
   Result := code888.protocol.types.StreamDeltasContentFiltered(ADeltas);
+end;
+
+function StreamDeltasTruncated(
+  const ADeltas: array of TStreamDelta): Boolean;
+begin
+  Result := code888.protocol.types.StreamDeltasTruncated(ADeltas);
+end;
+
+function StreamDeltasFinalFinish(
+  const ADeltas: array of TStreamDelta): TFinishReason;
+begin
+  Result := code888.protocol.types.StreamDeltasFinalFinish(ADeltas);
 end;
 
 function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean;

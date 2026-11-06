@@ -1970,6 +1970,7 @@ procedure TTurnMachine.DoAfterInfer;
 var
   S: TSession;
   I: Integer;
+  LTruncated: Boolean;
 begin
   S := FRunner.FCtx.Session;
   { R927：provider 内容过滤是终态失败，不是正常完成。必须在记录/执行前
@@ -1983,18 +1984,38 @@ begin
     FPhase := tmDone;
     raise ERuntimeError.Create(TURN_CONTENT_FILTER_TEXT);
   end;
-  S.RecordMessage(FAsst, 'runtime');
-  { R906 飞行记录器：本轮模型流随消息落盘（环形 16 条 / 单条 2 MiB）。
-    观测面：任何失败都不得影响 turn；缺席时 replay 如实报 absent。
-    PersistDir 空（stdio/无落盘会话）自动 no-op。 }
-  try
-    FlightRecRecord(S.PersistDir, FAsst.Id, InferSiteName(FSite),
-      MessageToJSON(FAsst), FDeltas, FThinkMsList);
-  except
-    on E: TObject do
-      ;
+  { R929：长度截断且没有工具调用 = 文本答案被截断，不能静默当完成。
+    codex 对 incomplete/max_output_tokens 发 stream error；grok 的
+    LengthPolicy 默认对 text-only Length 判 Fail；opencode 续写两次后
+    以 output-limit 失败。code888 选择立即具名失败；部分正文保留入会话
+    （opencode 同形），空响应不留空 assistant。带完整工具调用的 Length
+    仍按 grok CompleteToolCalls 语义继续执行；不完整工具调用由 R925
+    合成为可重试工具错误。取消优先，不把已取消轮次谎报成截断。 }
+  LTruncated := StreamDeltasTruncated(FDeltas) and
+    (Length(CollectToolUses(FAsst)) = 0) and
+    (not FRunner.FCtx.CancelPending);
+  if (not LTruncated) or (Length(FAsst.Parts) > 0) then
+  begin
+    S.RecordMessage(FAsst, 'runtime');
+    { R906 飞行记录器：本轮模型流随消息落盘（环形 16 条 / 单条 2 MiB）。
+      观测面：任何失败都不得影响 turn；缺席时 replay 如实报 absent。
+      PersistDir 空（stdio/无落盘会话）自动 no-op。 }
+    try
+      FlightRecRecord(S.PersistDir, FAsst.Id, InferSiteName(FSite),
+        MessageToJSON(FAsst), FDeltas, FThinkMsList);
+    except
+      on E: TObject do
+        ;
+    end;
   end;
   RunJournalCrashProbe('after_assistant');
+  if LTruncated then
+  begin
+    FRunner.FCtx.SetStateByEnum(9); // asFailed
+    FEarlyStop := True;
+    FPhase := tmDone;
+    raise ERuntimeError.Create(TURN_TRUNCATED_TEXT);
+  end;
   case FSite of
     isFirst:
       begin

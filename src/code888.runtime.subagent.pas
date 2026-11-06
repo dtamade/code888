@@ -792,6 +792,16 @@ begin
         AErr := TURN_CONTENT_FILTER_TEXT;
         Exit(soFoldError);
       end;
+      { R929：文本-only 长度截断不得当完成（父级会把半截答案当结果）；
+        带工具调用的 Length 仍走工具循环（grok CompleteToolCalls 语义，
+        不完整参数由 R925 合成为可重试工具错误）。 }
+      if StreamDeltasTruncated(ADeltas) and
+        (Length(CollectToolUses(AAsst)) = 0) and
+        (not AH.CancelPendingNow) then
+      begin
+        AErr := TURN_TRUNCATED_TEXT;
+        Exit(soFoldError);
+      end;
       Exit(soOk);
     end;
     { 主子共用执行器门控（与 RequestAndFoldResilient 同函数 RetryShouldRetryFold；

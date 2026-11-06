@@ -1023,6 +1023,32 @@ begin
     'incomplete reason');
 end;
 
+{ R929：流终态分类单源——长度截断与内容过滤必须可区分；无 message_end
+  视为未知（交给既有缺失终态路径），不得被当成 truncated。 }
+procedure TestR929StreamFinishClassification;
+var
+  D: array[0..1] of TStreamDelta;
+begin
+  D[0] := InitDelta;
+  D[0].Kind := sdkTextDelta;
+  D[0].Text := 'cut';
+  D[1] := InitDelta;
+  D[1].Kind := sdkMessageEnd;
+  D[1].FinishReason := frLength;
+  D[1].Done := True;
+  CheckEqual(Ord(frLength), Ord(StreamDeltasFinalFinish(D)), 'final=length');
+  CheckTrue(StreamDeltasTruncated(D), 'length truncated');
+  CheckFalse(StreamDeltasContentFiltered(D), 'length not filter');
+  D[1].FinishReason := frContentFilter;
+  CheckTrue(StreamDeltasContentFiltered(D), 'filter detected');
+  CheckFalse(StreamDeltasTruncated(D), 'filter not truncated');
+  D[1].FinishReason := frStop;
+  CheckFalse(StreamDeltasTruncated(D), 'stop not truncated');
+  CheckEqual(Ord(frStop), Ord(StreamDeltasFinalFinish(D)), 'final=stop');
+  CheckEqual(Ord(frUnknown), Ord(StreamDeltasFinalFinish(D[0..0])),
+    'no message_end = unknown');
+end;
+
 { R925：cancel/error 终态不合成——不能把取消/错误伪装成可重试工具错误。 }
 procedure TestFoldIncompleteToolCancelHardFails;
 var
@@ -2043,6 +2069,7 @@ begin
   T.Test('FUNC TryMakeTextMessage strict role', @TestTryMakeTextMessageStrict);
   T.Test('FUNC OwnedJson validate', @TestOwnedJsonValidate);
   T.Test('R925 fold incomplete tool recoverable', @TestFoldIncompleteToolRecoverable);
+  T.Test('R929 stream finish classification', @TestR929StreamFinishClassification);
   T.Test('R925 fold incomplete tool cancel hard fails', @TestFoldIncompleteToolCancelHardFails);
   T.Test('MOCK full turn e2e-equivalent', @TestMockFullTurn);
   T.Test('S8 cap default', @TestToolCapabilitiesDefault);

@@ -696,3 +696,9 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 触发：R926 已验 body CRC/JSON/deltas 解析，但 `expected` 与 deltas 折叠结果不一致时 `session verify` 仍 `headers_ok`；真机构造 CRC 自洽、`expected={"id":"wrong"}` 的录制后，verify `ok=True` 而 `session replay --all` 报 `mismatch at byte 8`。
 - 修法：`FlightRecProbe` 在 `ParsePayload` 成功后调用与 `FlightRecVerify` 相同的 `FoldStreamDeltas` + `MessageToJSON`，把折叠结果与录制 `expected` 逐字节对账；失败原因 `fold_failed:<err>` / `expected_mismatch at byte <N>`（首差单源 `FirstDiff`），由 `CheckFlightRec` 落 `flightrec bad_payload` error（退出 2）。与 replay 的 expected 对账同判据，不再两套。
 - 证据：门测 `R928 flightrec expected mismatch`（先红后绿）；负控移除语义对账 → 1 红，逐字节还原绿。真机：verify **EXIT=2**、`ok=false errors=1`、`detail=turn=msg-r928-8 reason=expected_mismatch at byte 8`；`session replay --all` 同 `mismatch at byte 8`（EXIT=1）。健康录制/R926 body tamper 腿均保持绿。
+
+## R929 长度截断的会话形态（2026-11-06；只增不改旧节）
+
+- text-only `frLength` 失败轮仍把已流出的部分 assistant 正文记入会话（无正文则不留空 assistant），再把 session_state 置 `Failed`；`turn_finished` 不新增 reason 枚举。
+- 该形态是「失败轮含部分 assistant」：`session verify` 的健康判据不变（事件真源、meta、index、录制自洽均通过即为健康），`session replay --all` 可重放该录制；消费方不能用「有 assistant 消息」推断 turn 成功，必须以 session_state / CLI 退出码为准。
+- 门测 `R929 length truncated text fails turn` 钉住「状态 Failed + assistant 部分正文保留」；真机 replay 夹具验证 `session verify ok=true`、`replay --all ok turns=1`。

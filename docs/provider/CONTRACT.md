@@ -38,7 +38,9 @@
    Responses `incomplete_details.reason=content_filter`、Anthropic `refusal`、
    Gemini safety 系；不得映射 `frLength`/`frStop`。Responses `refusal.delta`
    只作终态信号、不上送正文；`incomplete_details.reason=max_output_tokens`
-   仍映射 `frLength`。
+   仍映射 `frLength`。**R929**：输出上限截断必须映射 `frLength`——OpenAI
+   `length`、Anthropic `max_tokens`、Gemini `MAX_TOKENS`；runtime 据此对
+   text-only 截断具名失败，适配器不得改写成 `frStop`/`frUnknown` 掩盖。
 4. Fake/Replay 与真适配器 **同一** ILLMCompletion 形状。  
 5. 仅 `uses` core.http + core.json；无 SDK。
 
