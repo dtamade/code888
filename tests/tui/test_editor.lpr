@@ -5989,8 +5989,8 @@ begin
     Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 7730, []);
 
     { ⑩ 拖出矩形：mouse-drag 只装订自滚，tick 推进并持续更新选区头 }
-    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 8000, []);
-    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 7, 8010, []);  { LY=6=LRows 越界 }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 8300, []);
+    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 7, 8310, []);  { LY=6=LRows 越界 }
     CheckTrue(Ctl.Ed.HasSelection, 'drag out of band keeps selection');
     CheckTrue(Ctl.AutoScrollActive, 'drag out of band arms autoscroll');
     LTopBefore := Ctl.Ed.TopRow;
@@ -6002,7 +6002,7 @@ begin
     Ctl.Ed.Editor.SelectionSpan(LStart, LEnd);
     CheckTrue(LEnd > LEndBefore, 'autoscroll tick grows selection head');
     CheckTrue(Ctl.TickAutoScroll, 'second autoscroll tick scrolls');
-    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 7, 8020, []);
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 7, 8320, []);
     CheckFalse(Ctl.AutoScrollActive, 'mouse up disarms autoscroll');
     CheckFalse(Ctl.TickAutoScroll, 'tick inert after mouse up');
 
