@@ -135,7 +135,9 @@ type
     function FileUri(AIndex: Integer): string;
     function FileDiagnosticCount(AIndex: Integer): Integer;
     function FileDiagnostic(AIndex, AItemIndex: Integer): TEditorDiagnostic;
-    { 扁平读取（组序 + 组内序；O(组数) 定位，组数=打开文件数）。 }
+    { 扁平读取（组序 + 组内序）。注意：逐条 Get 为 O(n) 定位；批量消费者
+      （问题面板等）应使用 FileCount/FileUri/FileDiagnosticCount/
+      FileDiagnostic 按组遍历，避免 O(n²)。 }
     function Get(AIndex: Integer): TEditorDiagnostic;
     function CountBySeverity(ASeverity: TEditorDiagnosticSeverity): Integer;
     { 该 LSP 行（诊断 start line）的最高严重度；无 → False。gutter sign 用。 }

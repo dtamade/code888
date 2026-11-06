@@ -331,6 +331,10 @@ $(BIN_DIR)/test_diagnostics: $(call CLOSURE,test_diagnostics)
 	sh scripts/compile-pas.sh test_diagnostics $(BIN_DIR)/test_diagnostics tests/tui/test_diagnostics.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_diagnostics)
 test-diagnostics: $(BIN_DIR)/test_diagnostics
 	timeout 600 $(BIN_DIR)/test_diagnostics
+$(BIN_DIR)/test_problems: $(call CLOSURE,test_problems)
+	sh scripts/compile-pas.sh test_problems $(BIN_DIR)/test_problems tests/tui/test_problems.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_problems)
+test-problems: $(BIN_DIR)/test_problems
+	timeout 600 $(BIN_DIR)/test_problems
 $(BIN_DIR)/test_tui_blockrender: $(call CLOSURE,test_tui_blockrender)
 	sh scripts/compile-pas.sh test_tui_blockrender $(BIN_DIR)/test_tui_blockrender tests/tui/test_blockrender.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_blockrender)
 $(BIN_DIR)/test_tui_mermaid: $(call CLOSURE,test_tui_mermaid)
@@ -366,7 +370,7 @@ $(BIN_DIR)/test_rowrender: $(call CLOSURE,test_rowrender)
 
 # R884 的 test_mermaid_worker 用真子进程自重入 build/bin/code888 --mermaid-render-child；
 # 干净树若不先建 code888，该套件会等超时假红（R882 P1 收口实测）。
-test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client $(BIN_DIR)/test_diagnostics
+test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client $(BIN_DIR)/test_diagnostics $(BIN_DIR)/test_problems
 	timeout 600 $(BIN_DIR)/test_link
 	timeout 600 $(BIN_DIR)/test_img
 	timeout 600 $(BIN_DIR)/test_scroll
@@ -398,6 +402,7 @@ test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_im
 	timeout 600 $(BIN_DIR)/test_rowrender
 	timeout 600 $(BIN_DIR)/test_lsp_client
 	timeout 600 $(BIN_DIR)/test_diagnostics
+	timeout 600 $(BIN_DIR)/test_problems
 
 test-statusproc: dirs check-core $(BIN_DIR)/test_statusproc
 	timeout 600 $(BIN_DIR)/test_statusproc

@@ -2313,6 +2313,8 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 | `Ctrl+G` | 编辑页 | `ekoConsumed`（`BarOpen(ebkGoto)`） | 零 effect | 行号段只收 ASCII 数字（≤7 位）；`Enter` 跳转（1-based，clamp 到 `[1, LineCount]`，非法/空给栏 note）；跳转不改脏、不入撤销栈 |
 | `Enter`（查找栏开） | 编辑页 | `ekoConsumed`（`BarCommit`） | 零 effect | 光标落到当前命中并关栏；命中集保留 → `F3`/`Ctrl+N`/`Ctrl+P` 继续循环（首尾环绕）；空查询 = 关查找态 |
 | `F3` / `Shift+F3` | 编辑页 | `ekoConsumed`（`FindStep(±1)`） | 零 effect | 循环命中（环绕）；栏关时 `F3` 重新开栏并沿用上次查询 |
+| `F8` / `Shift+F8` | 编辑页 | `ekoConsumed`（`ProblemStep(±1)`） | 零 effect（同文件）/ `efFileOpen`（跨文件） | T6.2 L3 问题循环：按稳定序（URI→StartByte）跳下/上一个诊断，首尾环绕；**同文件**用 LSP `line/character` 在当前 buffer 重算字节（编辑后、下一次 publish 前也不跳旧字节），**跨文件**发 `efFileOpen` + 待恢复字节；无问题 no-op |
+| `Alt+P` / `Ctrl+Shift+M` | 编辑页 | `ekoConsumed`（`ToggleProblems`） | 零 effect | T6.2 L3 问题面板开合（模态）：开时关补全/查找栏；`↑↓/PgUp/PgDn/Home/End` 选择、`Enter` 跳转并关面板、`1-4` 翻转 severity 过滤、`a` 全开、`Esc`/同键关闭；面板在场时键盘/鼠标全吞（可打印字符不落正文），空态/过滤无命中显式行文 |
 | `Ctrl+N` / `Ctrl+P`（查找态） | 编辑页 | `ekoConsumed`（`FindStep(±1)`） | 零 effect | 同 `F3`/`Shift+F3`；仅查找态在场时接管 |
 | `Esc`（查找态） | 编辑页 | `ekoConsumed`（`FindClose`） | 零 effect | 清查找态与命中装饰（栏关、命中清空、当前索引 -1）；再按才进关页/丢弃臂 |
 | `Ctrl+E` | 编辑页 | `ekoNeedExternal` | `efFileExternalEdit`（空） | `FSession.EditorExternalSeed(path, seed)` → `FRun.ExternalEditRun(path, seed, CODE888_TUI_FILE_MAX_BYTES, …)` → `FSession.EditorExternalResult(…, 探测位, note)`（`ExternalEditDecide` 裁决；eeoApplied 即写回 buffer + 置脏） |
@@ -5778,3 +5780,42 @@ L2：诊断 → `TTextMarks`/sign/underline 渲染（复用既有行渲染 `FSig
 L3：问题面板（复用 picker 形态）+ severity 过滤 + 跳转 + 增量刷新；L4：
 session/loop 装配（LSP 端口轮询 → store → 页绑定/面板）与按语言服务器
 配置。T6.3 特性请求不在本卡。
+
+## 92. T6.2 L3 问题面板（过滤 + 跳转，2026-11-06，R951）
+
+**A. 分层**
+
+| 单元 | 职责 | 依赖 |
+|---|---|---|
+| `code888.tui.editor.problems` | 纯模型：store 快照、severity 过滤、稳定排序、位置索引/环绕、URI→路径、行文/标题/空态 | feature 叶：`editor.diagnostics` + core（collections.algorithms/encoding.url/path/text.compare/conv）；零 IO/线程 |
+| `code888.tui.session.view.problems` | 纯绘制：复用 `modal` 五函数 + `SessionViewModalPopupRow`，画标题/severity 首列/行/滚动条/页脚；矮栏整块让位 | view/session 叶：problems + modal + view.modal + layout/theme；零状态 |
+| `code888.tui.session.editor` | 页控：开合/选中/过滤键路、同文件/跨文件跳转、模态拦截 | 单向消费上述两单元 |
+
+**B. 数据与导航契约**
+
+- 快照：按 store 组遍历（`FileCount/FileUri/FileDiagnosticCount/FileDiagnostic`，O(n)），**不用**扁平 `Get(i)` 逐条（其为 O(n) 定位，n 条会退化成 O(n²)）；`Get` 注释已改为「逐条 O(n)，批量走组 API」。
+- 排序：URI → StartByte → EndByte → severity rank → message（`collections.algorithms.Sort<T>` 单源）；发布序已有序时跳过排序（单文件常见路径），乱序发布仍排序。
+- 过滤：`TEditorProblemSeverities` 位图；空集 = 0 条（不是全显）。`1-4` 翻 error/warning/information/hint，`a` 全开；过滤只影响面板/导航，不改 gutter sign/下划线（诊断仍全量渲染）。
+- 导航：`PositionOf(Uri, Byte)` = 排序序中第一个 `(Uri, StartByte) >=` 位置，无 → Count；`StepFrom(±1)` 首尾环绕；`InitialIndex` 越过末尾回 0。F8 从光标字节 +1 起找，Shift+F8 从光标位置 -1 起找。
+- 跳转：同文件（路径或绑定 URI 命中）用 LSP `line/character` 经 `ResolveDiagPosition` 在**当前** buffer 重算字节后在 `MoveTo`，不信任可能过期的发布字节；跨文件用发布时 `StartByte` + `NavGoTo` → `efFileOpen`（`Open` 消费 `FNavigateByte`，越界钳文末）。非 `file://`/远端 host 不跳（不静默乱跳）。
+- URI→路径：`file://` 空 host / `localhost`，`PercentDecode`（`+` 保字面），Windows `/C:/x` 去前导斜杠；远端 host / 非 file / 空路径 → `''`。
+- 开合：`Alt+P` 或 `Ctrl+Shift+M`；开时关补全/查找栏、初始选中 = 光标处或之后第一条、整页行缓存失效（模态覆盖过正文行）；关时同样整页失效（防残影）。面板在场时 `KeyOp` 全吞、鼠标带内全吞；Close/Open 页清空面板与快照。
+- 页脚：诊断存在且无保存/撤销提示时显示 `F8 问题 · Alt+P 面板 · Esc 关闭`（发现性）；面板开时显示面板键提示。
+
+**C. 门测**
+
+| 腿 | 覆盖 |
+|---|---|
+| `test_problems` 4 腿 | 过滤/总数/稳定排序（乱序发布）、失效契约（未 Invalidate 旧快照）、位置/前进/后退/环绕/跨 URI/空列表、URI→路径 8 态、行文/标题/空态、空 store |
+| `test_editor` editor page problems | Alt+P 开、初始选中、标题/行/severity 色、模态吞可打印键、`4` 过滤 + `a` 恢复、↓+Enter 跳转、F8/Shift+F8 环绕、Ctrl+Shift+M 开合、光标中间开面初始选中、空态 `无诊断`、关面收面板、页脚 F8 提示 |
+
+**D. 验收与证据**
+
+- `test_problems` **4/4**、`test_editor` **106/106**、`test_diagnostics` **7/7**、`test_rowrender` **22/22**（各连跑 2×）。
+- **负控 5 组**：A 过滤失效 → problems 2/2（`error-only count` 5≠2，空集也漏出 1 条）；B 不做 percent decode → 3/1（`percent space`）；C 前进不环绕 → 3/1（`next wraps to first` 4≠0）；D Enter 不移动 caret → editor 105/1（`enter jumps to warning` 0≠4）；E 面板模态拦截移除 → editor 105/1（`printable does not edit body`，正文被写入）；均逐字节 `RESTORE=IDENTICAL` 后复绿。
+- **性能探针**（1MiB / 1000 行，1000 诊断，视口 38 行，n=500，3×）：面板开 p50 **404–422µs** / p99 **473–576µs**；面板关 p50 256–261µs / p99 314–343µs（最终 3×）。4096 诊断开面板重建（含快照/排序/路径）p50 **≈2.6ms**（已排序快速路径）/ **≈5.4ms**（乱序全排序），一次性开面成本，非逐帧。
+- `check-modules` **309 单元 / edges=3051**（新增 problems/view 两单元及其消费边）；`check-core` **190**；`docs-check` 计数 **3597 / 76 二进制 / 36 套件**；`check-editor-1m` 12/12；`make test-tui` **36 套件全绿**。
+
+**E. 下一步**
+
+L4：session/loop 装配（LSP 端口轮询 → 共享 store → 页绑定/面板），按语言服务器发现与多文件诊断；随后 T6.3 特性请求。

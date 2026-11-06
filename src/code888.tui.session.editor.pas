@@ -53,8 +53,10 @@ uses
   code888.tui.editor.options,
   code888.tui.editor.complete,
   code888.tui.editor.diagnostics,     { T6.2 L2：诊断模型（sign/underline 消费） }
+  code888.tui.editor.problems,        { T6.2 L3：问题面板纯模型 }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
+  code888.tui.session.view.problems,  { T6.2 L3：问题面板纯绘制面 }
   code888.tui.cliptext,               { T4.3：系统剪贴板读链单源 }
   code888.tui.session.clipboard,     { T4.3：纯路由判据单源 }
   code888.tui.editor.mouse,          { T4.2：鼠标手势纯判据单源 }
@@ -99,6 +101,8 @@ const
   kEditorDirtyReloadNote = '有未保存改动：先保存（Ctrl+S）';
   { E3-T6 只读降级页脚空闲提示（26 列 ≤44）：浏览/查找/关闭三件必显。 }
   kEditorReadOnlyHint = '只读面 · Ctrl+F 查找 · Esc 关闭';
+  { T6.2 L3 有诊断时的页脚提示（面板发现性；保存/撤销提示仍优先）。 }
+  kEditorProblemHint = 'F8 问题 · Alt+P 面板 · Esc 关闭';
 
   { E5 补全弹层：可见行上限（grok-build completion_dropdown MAX_VISIBLE_ROWS=6，
     本页 8 行以覆盖关键字面）；宽上限 60 列（右栏净宽 44 时按整栏让位）。 }
@@ -107,6 +111,11 @@ const
   kEditorCompMinW = 20;
   { E5 弹层在场时的页脚键提示（Tab/Enter 接受是主路径，Esc 关闭）。 }
   kEditorCompleteHint = 'Tab/Enter 接受 · ↑↓ 选择 · Esc 关闭';
+
+  { T6.2 L3 问题面板在场时的页脚键提示（面板自带页脚，这里补全局入口）。 }
+  kEditorProblemsHint = 'Enter 跳转 · 1-4 筛选 · Esc 关闭';
+  { 面板 PgUp/PgDn 步长（无帧高上下文，固定 8 行；↑↓ 仍逐条）。 }
+  kEditorProblemsPage = 8;
 
   { E3-T5 滚轮步长（行/格）：每次滚轮事件页顶 ±3 行（VS Code 默认同量级）。 }
   kEditorWheelRows = 3;
@@ -261,6 +270,12 @@ type
     FDiagRuns: array of TTuiDiagRun;
     FDiagSpans: array of TEditorDiagnosticSpan;
     FDiagSignStyles: array[0..3] of TStyle;
+    { T6.2 L3 问题面板：FProblems 是 store 的过滤/排序投影（借用 store）；
+      FProbOpen/FProbSel 是页控瞬态；过滤集合归模型。面板不给行缓存留
+      stale 探针：开/关都整页失效（模态覆盖过的行必须重绘）。 }
+    FProblems: TEditorProblems;
+    FProbOpen: Boolean;
+    FProbSel: Integer;
     FFrameMatch: Boolean;
     FMatchOpenRow, FMatchOpenOfs, FMatchCloseRow, FMatchCloseOfs: Integer;
     { E3-T5 鼠标面：gutter 宽（最近一帧渲染口径，列寻址减它）+ 拖拽锚
@@ -307,6 +322,15 @@ type
     function ResolveDiagPosition(ALine, ACharacter: Integer): Int64;
     function BuildDiagRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
       AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
+    { T6.2 L3 问题面板：模态键路（面板开时全吞）、选中跳转、F8 循环、
+      绘制（模型快照 + view 纯绘制）。 }
+    function ProblemsKey(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect): Integer;
+    function ProblemJumpIndex(AIndex: Integer;
+      out AEffects: array of TTuiEffect): Boolean;
+    function ProblemStep(ADelta: Integer;
+      out AEffects: array of TTuiEffect): Boolean;
+    procedure ProblemRender(ABuf: TBuffer; const ALayout: TSessionLayout);
     { 查找栏键路（栏开时全吞）：字段编辑 / Tab 切字段 / Enter 提交 /
       Ctrl+Enter 全部替换 / Alt+W 整词 / Esc 关栏并清查找态。 }
     function BarKey(const AEv: TKeyEvent): Boolean;
@@ -395,6 +419,18 @@ type
       out ASeverity: TEditorDiagnosticSeverity): Boolean;
     { 诊断 store 读口（会话/问题面板；per-URI 全量）。 }
     function Diagnostics: TEditorDiagnosticStore;
+    { T6.2 L3 问题面板公开面：面板开合/过滤/选中/跳转。面板开时键路全吞
+      （模态）；关闭态 F8/Shift+F8 循环跳转，Alt+P / Ctrl+Shift+M 开合。 }
+    function ProblemsOpen: Boolean;
+    procedure OpenProblems;
+    procedure CloseProblems;
+    procedure ToggleProblems;
+    function Problems: TEditorProblems;
+    function ProblemCount: Integer;
+    function ProblemTotal: Integer;
+    function ProblemSelected: Integer;
+    procedure SetProblemFilter(AMask: TEditorProblemSeverities);
+    function ProblemFilter: TEditorProblemSeverities;
     { T4.8：终端能力键位表（loop.OnInit 启动注入一次；转发到 FEd） }
     procedure SetKeyTable(ATable: TEditorKeyTable);
     function KeyTable: TEditorKeyTable;
@@ -613,6 +649,10 @@ begin
   FDiagUri := '';
   FDiagRuns := nil;
   FDiagSpans := nil;
+  { T6.2 L3：问题列表借用 store；过滤全开，首次读取才重建。 }
+  FProblems := TEditorProblems.Create(FDiag);
+  FProbOpen := False;
+  FProbSel := 0;
   FFrameMatch := False;
   FMatchOpenRow := -1;
   FMatchOpenOfs := 0;
@@ -722,6 +762,7 @@ end;
 
 destructor TEditorPageCtl.Destroy;
 begin
+  FProblems.Free;
   FDiag.Free;
   FCompIndex.Free;
   FRowService.Free;
@@ -795,6 +836,10 @@ begin
     URI 由装配点在开面后重新绑定（未绑定则诊断不显示）。 }
   FDiag.ClearAll;
   FDiagUri := '';
+  { T6.2 L3：诊断清空 → 问题快照失效；面板开合态不跨面（旧选中下标无意义）。 }
+  FProblems.Invalidate;
+  FProbOpen := False;
+  FProbSel := 0;
   FSaveHint := '';
   CompClose;
   FCompSuppress := '';
@@ -822,6 +867,10 @@ begin
   { T6.2 L2：关面即清诊断绑定与内容（跨文件不残留旧 URI 的 sign）。 }
   FDiag.ClearAll;
   FDiagUri := '';
+  { T6.2 L3：关面同时收面板，快照失效。 }
+  FProblems.Invalidate;
+  FProbOpen := False;
+  FProbSel := 0;
   CompClose;
   FCompSuppress := '';
   FSigRev := -1;
@@ -897,6 +946,8 @@ begin
     Exit;
   Result := FDiag.ApplyPublishEx(AParamsJson, FDiagUri,
     @ResolveDiagPosition);
+  if Result then
+    FProblems.Invalidate;                { L3：面板快照按需重建，不逐帧扫描 }
 end;
 
 procedure TEditorPageCtl.ClearDiagnostics;
@@ -905,6 +956,7 @@ begin
     FDiag.Clear(FDiagUri)
   else
     FDiag.ClearAll;
+  FProblems.Invalidate;
 end;
 
 function TEditorPageCtl.DiagnosticSignAt(ALine: Integer;
@@ -919,6 +971,263 @@ end;
 function TEditorPageCtl.Diagnostics: TEditorDiagnosticStore;
 begin
   Result := FDiag;
+end;
+
+function TEditorPageCtl.ProblemsOpen: Boolean;
+begin
+  Result := FProbOpen;
+end;
+
+procedure TEditorPageCtl.OpenProblems;
+var
+  LByte: Int64;
+begin
+  if not FEd.IsOpen then
+    Exit;
+  FProblems.Rebuild;
+  LByte := 0;
+  if FEd.Editor <> nil then
+    LByte := FEd.Editor.CaretByte;
+  FProbSel := FProblems.InitialIndex(FDiagUri, LByte);
+  FProbOpen := True;
+  { 开面板即结束任何正文拖拽/自滚装订（否则 tick 会在模态后继续滚正文）。 }
+  FLeftDown := False;
+  FDragging := False;
+  FAutoDir := 0;
+  FAutoSpeed := 0;
+  FAutoX := 0;
+  CompClose;                             { 面板与补全/栏互斥 }
+  if FBarKind <> ebkNone then
+    BarClose(False);
+  { 面板覆盖过的正文行必须重绘（行缓存探针被模态字覆盖）。 }
+  FRowService.InvalidateAll;
+end;
+
+procedure TEditorPageCtl.CloseProblems;
+begin
+  if not FProbOpen then
+    Exit;
+  FProbOpen := False;
+  FRowService.InvalidateAll;
+end;
+
+procedure TEditorPageCtl.ToggleProblems;
+begin
+  if FProbOpen then
+    CloseProblems
+  else
+    OpenProblems;
+end;
+
+function TEditorPageCtl.Problems: TEditorProblems;
+begin
+  Result := FProblems;
+end;
+
+function TEditorPageCtl.ProblemCount: Integer;
+begin
+  Result := FProblems.Count;
+end;
+
+function TEditorPageCtl.ProblemTotal: Integer;
+begin
+  Result := FProblems.TotalCount;
+end;
+
+function TEditorPageCtl.ProblemSelected: Integer;
+begin
+  Result := FProbSel;
+end;
+
+procedure TEditorPageCtl.SetProblemFilter(AMask: TEditorProblemSeverities);
+var
+  LCount: Integer;
+begin
+  FProblems.SetFilter(AMask);
+  FProblems.Rebuild;
+  LCount := FProblems.Count;
+  if FProbSel >= LCount then
+    FProbSel := LCount - 1;
+  if FProbSel < 0 then
+    FProbSel := 0;
+end;
+
+function TEditorPageCtl.ProblemFilter: TEditorProblemSeverities;
+begin
+  Result := FProblems.Filter;
+end;
+
+function TEditorPageCtl.ProblemJumpIndex(AIndex: Integer;
+  out AEffects: array of TTuiEffect): Boolean;
+var
+  LP: TEditorProblem;
+  LPath: string;
+  LByte: Int64;
+begin
+  Result := False;
+  if (AIndex < 0) or (AIndex >= FProblems.Count) then
+    Exit;
+  LP := FProblems.Get(AIndex);
+  CompClose;                             { 跳转换位置：补全弹层状态不再可信 }
+  LPath := LP.Path;
+  if LPath = '' then
+    LPath := EditorProblemUriToPath(LP.Uri);
+  { 同文件：按 LSP 行列在**当前** buffer 重新换算（编辑后、下一次 publish
+    前也不跳旧字节）；跨文件才用发布时字节（目标文件打开后钳到文末）。 }
+  if ((LPath <> '') and (LPath = FEd.PathText)) or
+    ((LP.Uri <> '') and (LP.Uri = FDiagUri)) then
+  begin
+    if FEd.Editor = nil then
+      Exit;
+    LByte := ResolveDiagPosition(LP.Line, LP.Character);
+    if LByte > FEd.Editor.ByteLen then
+      LByte := FEd.Editor.ByteLen;
+    if LByte < 0 then
+      LByte := 0;
+    FEd.Editor.MoveTo(Integer(LByte));
+    Exit(True);
+  end;
+  if LPath = '' then
+    Exit;                                { 远程/非 file URI：不静默乱跳 }
+  NavGoTo(LPath, Integer(LP.StartByte), AEffects);
+  Result := True;
+end;
+
+function TEditorPageCtl.ProblemStep(ADelta: Integer;
+  out AEffects: array of TTuiEffect): Boolean;
+var
+  LByte: Int64;
+  LIdx: Integer;
+begin
+  Result := False;
+  FProblems.Rebuild;
+  if FProblems.Count <= 0 then
+    Exit;
+  LByte := 0;
+  if FEd.Editor <> nil then
+    LByte := FEd.Editor.CaretByte;
+  LIdx := FProblems.StepFrom(FDiagUri, LByte, ADelta);
+  if LIdx < 0 then
+    Exit;
+  Result := ProblemJumpIndex(LIdx, AEffects);
+end;
+
+function TEditorPageCtl.ProblemsKey(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect): Integer;
+var
+  LDelta, LCount: Integer;
+  LFilterChanged: Boolean;
+begin
+  Result := 0;
+  if AEv.Code = kcEsc then
+  begin
+    CloseProblems;
+    Exit;
+  end;
+  { Ctrl+Shift+M 在面板内也作开合（与全局入口同键）。 }
+  if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+    (kmShift in AEv.Modifiers) and
+    ((AEv.Ch = Ord('m')) or (AEv.Ch = Ord('M'))) then
+  begin
+    CloseProblems;
+    Exit;
+  end;
+  if AEv.Code = kcEnter then
+  begin
+    if ProblemJumpIndex(FProbSel, AEffects) then
+    begin
+      if System.Length(AEffects) > 0 then
+        Result := 1;
+      CloseProblems;
+    end;
+    Exit;
+  end;
+  LDelta := 0;
+  if AEv.Code = kcUp then
+    LDelta := -1
+  else if AEv.Code = kcDown then
+    LDelta := 1
+  else if (AEv.Code = kcF) and (AEv.F = 8) then
+  begin
+    if kmShift in AEv.Modifiers then
+      LDelta := -1
+    else
+      LDelta := 1;
+  end
+  else if AEv.Code = kcPageUp then
+    LDelta := -kEditorProblemsPage
+  else if AEv.Code = kcPageDown then
+    LDelta := kEditorProblemsPage
+  else if AEv.Code = kcHome then
+  begin
+    FProbSel := 0;
+    Exit;
+  end
+  else if AEv.Code = kcEnd then
+  begin
+    FProbSel := FProblems.Count - 1;
+    if FProbSel < 0 then
+      FProbSel := 0;
+    Exit;
+  end;
+  if LDelta <> 0 then
+  begin
+    LCount := FProblems.Count;
+    if LCount > 0 then
+    begin
+      FProbSel := (FProbSel + LDelta) mod LCount;
+      if FProbSel < 0 then
+        Inc(FProbSel, LCount);
+    end;
+    Exit;
+  end;
+  { 1-4 翻转 severity；a/A 全开。 }
+  if (AEv.Code = kcChar) and (not (kmCtrl in AEv.Modifiers)) and
+    (not (kmAlt in AEv.Modifiers)) then
+  begin
+    LFilterChanged := True;
+    case AEv.Ch of
+      Ord('1'): FProblems.ToggleSeverity(edsError);
+      Ord('2'): FProblems.ToggleSeverity(edsWarning);
+      Ord('3'): FProblems.ToggleSeverity(edsInformation);
+      Ord('4'): FProblems.ToggleSeverity(edsHint);
+      Ord('a'), Ord('A'):
+        FProblems.SetFilter(EditorProblemAllSeverities);
+    else
+      LFilterChanged := False;
+    end;
+    if LFilterChanged then
+    begin
+      FProblems.Rebuild;
+      LCount := FProblems.Count;
+      if FProbSel >= LCount then
+        FProbSel := LCount - 1;
+      if FProbSel < 0 then
+        FProbSel := 0;
+    end;
+  end;
+  { 其余键全吞：面板是模态（不把可打印字符写进正文）。 }
+end;
+
+procedure TEditorPageCtl.ProblemRender(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+var
+  LItems: TEditorProblemArray;
+  LTitle, LEmpty: string;
+  LCount: Integer;
+begin
+  FProblems.Rebuild;
+  LCount := FProblems.Count;
+  if FProbSel >= LCount then
+    FProbSel := LCount - 1;
+  if FProbSel < 0 then
+    FProbSel := 0;
+  LItems := FProblems.Items;
+  LTitle := EditorProblemTitle(LCount, FProblems.TotalCount,
+    FProblems.Filter);
+  LEmpty := EditorProblemEmptyText(FDiag.Count > 0);
+  SessionViewProblemsRender(ABuf, ALayout.Side, LItems, FProbSel, FDiagUri,
+    LTitle, LEmpty, FTheme);
 end;
 
 procedure TEditorPageCtl.SetKeyTable(ATable: TEditorKeyTable);
@@ -1028,6 +1337,10 @@ begin
     (AY >= Integer(FRect.Y) + Integer(FRect.Height)) then
     Exit;                                { 页外不消费：上面的收口已执行 }
   Result := True;                        { 编辑页占右栏整块：带内一律归本页 }
+  { T6.2 L3 问题面板是模态：带内鼠标全吞，不把点击落到面板后的正文/gutter
+    （键盘已由 ProblemsKey 全吞）；面板关闭后下一帧重绘自然恢复。 }
+  if FProbOpen then
+    Exit;
   { T4.1：栏开且点/拖落在页脚行 → 路由到纯模型 HandleMouse（core
     TLineEdit 单击锚定/拖选/双击词/三击全选；滚轮仍留给宿主列表滚动）。
     ARelX 相对栏文首列（'▸' 前缀 1 列 + 文本），FBarWidth 为净宽。
@@ -1267,6 +1580,13 @@ begin
   if not FEd.IsOpen then
     Exit;                                { 无编辑面：会话自决，不吞键 }
   AHandled := True;                      { 编辑页在场：一律吞键（§E1.5 末行） }
+  { T6.2 L3 问题面板是模态：开时 ↑↓/PgUp/PgDn/Home/End/Enter/Esc/1-4/a 全归
+    面板，其余键也吞（不把可打印字符写进正文）。 }
+  if FProbOpen then
+  begin
+    Result := ProblemsKey(AEv, AEffects);
+    Exit;
+  end;
   { E5 补全弹层先于栏/重载/查找：弹层在场时 ↑↓/Tab/Enter/Esc 归它。返回
     False 的键（可打印/退格）继续走编辑器，落键后由 CompAfterEdit 刷新。 }
   if CompKey(AEv) then
@@ -1280,6 +1600,28 @@ begin
   if LNavEffects >= 0 then
   begin
     Result := LNavEffects;
+    Exit;
+  end;
+  { T6.2 L3：F8/Shift+F8 循环问题并跳转；Alt+P 或 Ctrl+Shift+M 开合问题
+    面板。放在导航键之后：Alt+P 不是 R/M/G 前缀，NavKey 解臂后原键照走。 }
+  if (AEv.Code = kcF) and (AEv.F = 8) then
+  begin
+    if kmShift in AEv.Modifiers then
+      ProblemStep(-1, AEffects)
+    else
+      ProblemStep(1, AEffects);
+    if System.Length(AEffects) > 0 then
+      Result := 1;
+    Exit;
+  end;
+  if ((AEv.Code = kcChar) and (kmAlt in AEv.Modifiers) and
+      (not (kmCtrl in AEv.Modifiers)) and
+      ((AEv.Ch = Ord('p')) or (AEv.Ch = Ord('P')))) or
+     ((AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+      (kmShift in AEv.Modifiers) and
+      ((AEv.Ch = Ord('m')) or (AEv.Ch = Ord('M')))) then
+  begin
+    ToggleProblems;
     Exit;
   end;
   { E5 手动补全：Ctrl+Space（终端送 kcChar/Ch=32/kmCtrl）在任意位置开面。 }
@@ -2445,6 +2787,9 @@ var
 begin
   if not FEd.IsOpen then
     Exit;
+  { T6.2 L3：问题面板是模态——终端粘贴（evPaste 直达本口）同样不落正文。 }
+  if FProbOpen then
+    Exit;
   CompClose;                             { 粘贴换内容：弹层状态不再可信 }
   { T4.3：焦点路由单源（session.clipboard 纯判据）。栏开 → cptField；
     正文有选区 → cptReplaceSelection、无选区 → cptInsertCaret，两者都走
@@ -3256,6 +3601,10 @@ begin
   end;
   { E5 补全弹层：正文之后、页脚之前（不越页脚行）。 }
   CompRender(ABuf, ALayout, LRows, LGutW);
+  { T6.2 L3 问题面板：正文/补全之后、页脚之前；底锚由 ModalGeom 留出页脚
+    行，页头仍可见（面板只覆盖正文区）。 }
+  if FProbOpen then
+    ProblemRender(ABuf, ALayout);
   { E3-T2 页脚栏：栏开即整行强调带 + 栏文（含命中计数；行文优先），
     并让位静态提示/备忘。 }
   FBarWidth := LWidth;
@@ -3273,7 +3622,9 @@ begin
     （`UndoBytes` 非零），最后静态键提示。备忘键 = (行文, 宽)；稳态复用同一
     字符串（每帧零分配）。截断走显示宽（CJK 双列；字节截断会撕开多字节字素）。 }
   LNote := FEd.NoteText;
-  if LNote = '' then
+  if FProbOpen then
+    LNote := kEditorProblemsHint       { 面板开：全局键提示优先于旧备忘 }
+  else if LNote = '' then
   begin
     if (FSaveHint <> '') and (FSaveHintTok = FEd.TokenRevision) then
       LNote := FSaveHint
@@ -3291,6 +3642,8 @@ begin
         begin
           if FEd.UndoBytes > 0 then
             LNote := kEditorUndoHint
+          else if FDiag.Count > 0 then
+            LNote := kEditorProblemHint
           else
             LNote := kEditorIdleHint;
         end;

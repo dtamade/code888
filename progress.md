@@ -14760,3 +14760,36 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`make test-diagnostics` **7/7 ×2**、`make test-rowrender` **22/22 ×2**、`make test-editor` **105/105 ×2**。**负控 4 组**：A `LineSign` 排名失效 → 6/1（`line0 has sign`）；B severity 取色退化为 error → 21/1（`info underline uses info color`）；C `DecorKey` 不含 diag runs → 21/1（`severity change must miss`）；D sign 接线短路 → 104/1（`error sign drawn in gutter`）；均逐字节 `RESTORE=IDENTICAL` 后复绿。**1000 诊断 × 1MiB 逐帧探针**（1000 行×1024B，视口 38 行，n=500，3×）：有诊断 p50 **258–312µs** / p99 **423–467µs**；无诊断 p50 53µs / p99 68–97µs（均 << 16.7ms 一帧）。`check-modules` **307 单元 / edges=3032**；`check-core` 190 missing 0；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`/`gen-test-count`(3592)/`tui-suites-check`(35) PASS；`check-editor-1m` **12/12 PASS**；`make test-tui` **35 套件全绿**（含 test_loop 133/0、lsp 45/0）。零 core 反哺。
 - 结论：诊断 sign/underline 已接入编辑页；L1 store 的 URI 过滤/行窗查询/位置回调成为 L3 面板与 L4 装配的稳定消费面。
 - 下一步：T6.2 L3 问题面板（复用 picker 形态）+ severity 过滤 + 跳转 + 增量刷新；随后 LSP 页面装配/按语言服务器发现。
+
+## R951 — T6.2 L3 问题面板（过滤 + 跳转，2026-11-06）
+
+- 时间：开始 2026-11-06 20:37；结束 2026-11-06 21:35（CST）。
+- 目标：把诊断 store 变成可导航问题面板——severity 过滤、选中、同文件/跨文件跳转、模态键/鼠标拦截；保持模块化与逐帧零额外成本（面板关时零重建）。
+- 改动：
+  - `src/code888.tui.editor.problems.pas`（新，feature 叶）：`TEditorProblems`（借用 store，`SetFilter/ToggleSeverity/Invalidate/Rebuild/Count/TotalCount/Get/Items/PositionOf/StepFrom/InitialIndex`）；`TEditorProblem` 快照含 Uri/Path/Severity/0-based Line/Character/StartByte/EndByte/Message/Source/Code；`EditorProblemUriToPath`（空 host/localhost/percent decode/Windows 盘符/远端拒绝）、`EditorProblemLineCol`、`EditorProblemRowText`、`EditorProblemTitle`、`EditorProblemEmptyText`。
+  - `src/code888.tui.session.view.problems.pas`（新，session.view 叶）：`SessionViewProblemsRender` 复用 `ModalGeom/ModalRenderBox/ModalListTop/ModalRenderTrack/ModalRenderFooter` + `SessionViewModalPopupRow`；severity 首列独立上色（选中行底 = Focus）；矮栏（<8 行）整块让位。
+  - `src/code888.tui.session.editor.pas`：`FProblems/FProbOpen/FProbSel`；public `ProblemsOpen/OpenProblems/CloseProblems/ToggleProblems/Problems/ProblemCount/ProblemTotal/ProblemSelected/SetProblemFilter/ProblemFilter`；private `ProblemsKey/ProblemJumpIndex/ProblemStep/ProblemRender`。开面板关补全/栏、初始选中 = 光标处/之后第一条、整页行缓存失效；面板键 `↑↓/PgUp/PgDn/Home/End/Enter/1-4/a/Esc`，键盘/鼠标全吞；全局 `F8/Shift+F8` 环绕、`Alt+P`/`Ctrl+Shift+M` 开合；同文件按 LSP line/character 在当前 buffer 重算字节，跨文件 `NavGoTo`/`efFileOpen`；有诊断时页脚 `F8 问题 · Alt+P 面板 · Esc 关闭`。
+  - `src/code888.tui.editor.diagnostics.pas`：修正 `Get` 的误导注释（逐条 O(n)，批量走组 API）；行为零改。
+  - `tests/tui/test_problems.lpr`（新，4 腿）+ Makefile `test_problems`/`test-problems`/`test-tui-nested` + `scripts/tui-suites.txt`（35→36）。
+  - `tests/tui/test_editor.lpr`：新增 `editor page problems` 腿（Alt+P/标题/行/severity 色/模态吞键/`4` 过滤/`a` 恢复/↓+Enter 跳转/F8/Shift+F8 环绕/Ctrl+Shift+M/光标中间初始选中/空态/关面收面板/页脚 F8 提示）。
+  - 登记/文档：`scripts/check-modules.sh` feature 域 + 注释、allowlist regen edges=3051、`docs/plans/tui-allowlist.md`（139 单元/82684 行/feature problems/session.view 22）、`docs/module-registry.md`、CONTRACT §92 + §E1.5 键表、remediation L3、ROADMAP T6.2 L3、`docs/testing.md` 3597/76/36、本轮 progress。
+- 关键裁决：
+  - 模型/视图/页控三分：模型零 TUI 状态，视图零状态，页控只接线；面板关闭时 `FProblems` 不重建（publish 只标脏），逐帧成本仅在 `FDiag.Count` 的 O(文件组数) 页脚判断。
+  - store 快照改按组遍历（`FileCount/FileDiagnosticCount/FileDiagnostic` O(n)），不用扁平 `Get(i)`（O(n) 定位 → n 条 O(n²)）；发布序已有序时跳过排序（常见单文件路径），乱序仍走 core `Sort<T>`。
+  - 跳转不信发布时字节：同文件用 LSP 行列在当前 buffer 重算（编辑后、下一次 publish 前不跳旧位置）；跨文件才用发布字节并靠 `Open` 的 `FNavigateByte` 钳文末。
+  - 过滤只影响面板/导航，不改 gutter sign/正文下划线（编辑器仍显示全量诊断）；空集 = 0 条，不是全显。
+  - 面板是模态：`KeyOp` 首拦截、鼠标带内全吞；开/关都 `InvalidateAll`，防模态覆盖过的正文行 cache hit 留残影。
+- 实测修正（非猜测）：
+  - 本轮 `ProblemsKey` 新注释首版误用 `*/` 关闭 `{` 注释（复制了 R950 的坏模式），FPC 报 `Unexpected end of file`；改 `}` 后单元/测试编译通过（教训：`{ ... */` 在本仓任何新注释都要 grep）。
+  - 单测 `zero delta = at or after` 首版期望 2，实际 4；按设计语义（跨 URI 后继）修正期望，不改实现。
+  - 4096 诊断开面板首次探针 p50 **11.5ms**：定位到 `TEditorDiagnosticStore.Get` 逐条 O(n) → Rebuild O(n²)；改组 API 后 5.2ms，再加「已排序跳过 Sort」后 2.6ms。
+  - 聚合门中途多次仅 T-23 `model sel: switch <= 10ms` 红（共享机负载 18–47，ppcx64 抢核）；隔离 `test_loop` 在空闲核 `taskset -c 40` 133/0，负载回落后未 pin 连跑 2× 均 133/0，最终 `make test-tui` **36 套件全绿**——按环境噪声如实记录，未改 T-23 阈值。
+  - 负控 E 首轮构建遇 stale core net PPU 内部 AV，实际跑的是上一轮二进制（红在 D 的断言）；清 `build/lib/nextpas.core.net.*` 后重建，E 正确红在 `printable does not edit body`，还原复绿。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - `test_problems` **4/4 ×2**、`test_editor` **106/106 ×2**、`test_diagnostics` **7/7 ×2**、`test_rowrender` **22/22 ×2**（最终二进制）。
+  - **负控 5 组**：A 过滤失效 → problems 2/2（`error-only count` 5≠2）；B 无 percent decode → 3/1（`percent space`）；C 前进不环绕 → 3/1（`next wraps to first` 4≠0）；D Enter 不移动 caret → editor 105/1（`enter jumps to warning` 0≠4）；E 面板模态拦截移除 → editor 105/1（`printable does not edit body`）；均逐字节 `RESTORE=IDENTICAL` 后复绿。
+  - **性能探针**（1MiB / 1000 行，1000 诊断，视口 38 行，n=500，最终 3×）：面板开 p50 **404–422µs** / p99 **473–576µs**；面板关 p50 256–261µs / p99 314–343µs。4096 诊断开面板重建（含快照/排序/路径）p50 **≈2.6ms**（有序快速路径）/ **≈5.4ms**（乱序全排序），一次性开面，非逐帧。
+  - `make test-tui` **36 套件全绿**（最终未 pin；含 test_loop 133/0、lsp 45/0、editor 106/0、problems 4/0、diagnostics 7/0、rowrender 22/0）。
+  - `check-modules` **309 单元 / edges=3051**；`check-core` **190 missing 0**；`check-editor-structure`/`check-duplication`/`check-codelink-anchors`/`check-followup`/`docs-check`/`gen-test-count`(3597/76/36) PASS；`check-editor-1m` **12/12 + mem PASS**。
+- 结论：T6.2 L3 完成——问题面板/severity 过滤/同文件与跨文件跳转/模态拦截/空态均已落，模型与视图可独立测试；L4 只需把 store 数据源接到端口轮询与共享诊断，不改本卡消费面。
+- 下一步：T6.2 L4 —— session/loop 装配（LSP 端口轮询 → 共享 store → 页绑定/面板）、按语言服务器发现（`LspLanguageForFile`/可执行查找/启动决议），再做 T6.3 特性请求。

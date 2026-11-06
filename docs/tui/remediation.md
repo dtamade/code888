@@ -2355,6 +2355,22 @@ end;
 > 190、计数 3592/75/35、`check-editor-1m` 12/12；`make test-tui` **35 套件全绿**
 > （test_loop 133/0、lsp 45/0）。下一步 L3：问题面板 +
 > 过滤/跳转；L4：端口轮询与按语言服务器装配。
+>
+> **L3 落地（2026-11-06，R951）**：新增纯模型 `editor.problems`（store 组
+> API 快照 / severity 位图 / 稳定排序 / 位置索引环绕 / URI→路径 / 行文）
+> 与纯绘制 `session.view.problems`（复用 modal 五函数 + 共用行写），页控
+> 接 `Alt+P`·`Ctrl+Shift+M` 开合、`1-4` 过滤、`↑↓/Enter` 选中跳转、
+> `F8/Shift+F8` 环绕跳转；同文件用 LSP 行列在当前 buffer 重算字节，跨文件
+> 走 `NavGoTo`/`efFileOpen`；面板为模态（键盘/鼠标全吞，不开后门编辑）。
+> 快照按组遍历 O(n)（不逐条 `Get` 的 O(n²)），发布序已有序时跳过排序。
+> 证据：`test_problems` **4/4**、`test_editor` **106/106**、`test_diagnostics`
+> **7/7**、`test_rowrender` **22/22**（各 2×）；负控 5 组（过滤/percent/
+> 环绕/Enter 跳转/模态拦截）逐字节还原后复绿；1000 诊断 × 1MiB 面板开
+> p50 **404–422µs** / p99 **473–576µs**（n=500，3×）；4096 重建 p50
+> ≈2.6ms（有序）/≈5.4ms（乱序）一次性。`check-modules` **309 单元 /
+> edges=3051**、`check-core` 190、`check-editor-1m` 12/12、`make test-tui`
+> **36 套件全绿**。下一步 L4：端口轮询 → 共享 store → 页绑定/面板 +
+> 按语言服务器发现。
 
 #### T6.3 补全、hover、签名、跳转、重命名、code action、格式化、outline（7d）
 

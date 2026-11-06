@@ -59,6 +59,7 @@ uses
   code888.tui.editor.find,
   code888.tui.editor.findbar,
   code888.tui.editor.diagnostics,
+  code888.tui.editor.problems,
   code888.tui.editor.mouse,
   code888.tui.session.clipboard,
   code888.tui.lex,
@@ -7947,6 +7948,163 @@ begin
   end;
 end;
 
+{ T6.2 L3：问题面板 —— 过滤/选中/跳转/模态吞噬/空态，键路走真实
+  KeyOp（Alt+P 开合、1-4 过滤、Enter 跳转、F8/Shift+F8 循环）。 }
+procedure TestEditorPageProblems;
+const
+  kText = 'abc'#10'def'#10'ghi';
+  kUri = 'file:///diag.pas';
+  kJson = '{"uri":"' + kUri + '","diagnostics":['
+    + '{"range":{"start":{"line":0,"character":1},'
+    + '"end":{"line":0,"character":3}},"severity":1,"message":"boom"},'
+    + '{"range":{"start":{"line":1,"character":0},'
+    + '"end":{"line":1,"character":2}},"severity":2,"message":"warn"},'
+    + '{"range":{"start":{"line":2,"character":1},'
+    + '"end":{"line":2,"character":1}},"severity":4,"message":"hint"}]}';
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LFail, LBefore, LTitleRow: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  LRow, LProbRow: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 40, 12);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 12), TCell(CELL_EMPTY));
+  try
+    CheckTrue(Ctl.Open('diag.pas', kText, tfrOk, Int64(System.Length(kText)),
+      False, True, '', LFail), 'problems page opens');
+    Ctl.SetDiagnosticUri(kUri);
+    CheckTrue(Ctl.ApplyDiagnosticPublish(kJson), 'problems publish applied');
+    CheckEqual(3, Ctl.ProblemTotal, 'three problems total');
+    CheckEqual(3, Ctl.ProblemCount, 'three problems visible');
+    CheckFalse(Ctl.ProblemsOpen, 'panel closed initially');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('F8', LB.RowAsString(11)) > 0,
+      'footer advertises problem keys: ' + LB.RowAsString(11));
+
+    { Alt+P：开面板；初始选中 = 光标处/之后第一条（光标 0 → error）。 }
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), [kmAlt]).Key, LEffects, LHandled);
+    CheckTrue(LHandled, 'alt+p consumed');
+    CheckTrue(Ctl.ProblemsOpen, 'alt+p opens panel');
+    CheckEqual(0, Ctl.ProblemSelected, 'initial selection first');
+
+    Ctl.Render(LB, L);
+    LProbRow := -1;
+    for LRow := 0 to 11 do
+      if Pos('boom', LB.RowAsString(LRow)) > 0 then
+        LProbRow := LRow;
+    CheckTrue(LProbRow >= 0, 'problem row rendered');
+    if LProbRow >= 2 then
+      LTitleRow := LB.RowAsString(LProbRow - 2)
+    else
+      LTitleRow := '';
+    CheckTrue(Pos('问题', LTitleRow) > 0, 'panel title rendered: ' + LTitleRow);
+    CheckTrue(Pos('1:2', LB.RowAsString(LProbRow)) > 0, 'line:col rendered');
+    CheckTrue(CellGlyphAsString(LB.CellAt(1, LProbRow)^) = 'E',
+      'error sign in panel');
+    CheckTrue(ColorEquals(LB.CellAt(1, LProbRow)^.Fg, Th.Err),
+      'error sign uses error color');
+    LRow := -1;
+    for LProbRow := 0 to 11 do
+      if Pos('warn', LB.RowAsString(LProbRow)) > 0 then
+        LRow := LProbRow;
+    CheckTrue(LRow >= 0, 'warning row rendered');
+    if LRow >= 0 then
+    begin
+      CheckTrue(CellGlyphAsString(LB.CellAt(1, LRow)^) = 'W',
+        'warning sign in panel');
+      CheckTrue(ColorEquals(LB.CellAt(1, LRow)^.Fg, Th.Warn),
+        'warning sign uses warning color');
+    end;
+
+    { 面板是模态：可打印键不落正文，面板保持开。 }
+    LBefore := Ctl.Ed.EditorContent;
+    Ctl.KeyOp(KeyCharEvent(Ord('x'), []).Key, LEffects, LHandled);
+    CheckTrue(Ctl.ProblemsOpen, 'printable keeps panel open');
+    CheckEqual(LBefore, Ctl.Ed.EditorContent, 'printable does not edit body');
+    Ctl.PasteText('zz');
+    CheckEqual(LBefore, Ctl.Ed.EditorContent, 'paste ignored while panel open');
+
+    { 4 = 关 hint 过滤；标题显示 EW，计数 2。 }
+    Ctl.KeyOp(KeyCharEvent(Ord('4'), []).Key, LEffects, LHandled);
+    CheckEqual(2, Ctl.ProblemCount, 'hint filtered out');
+    Ctl.Render(LB, L);
+    LTitleRow := '';
+    LRow := 0;
+    for LProbRow := 0 to 11 do
+    begin
+      if Pos('问题', LB.RowAsString(LProbRow)) > 0 then
+        LTitleRow := LB.RowAsString(LProbRow);
+      if Pos('hint', LB.RowAsString(LProbRow)) > 0 then
+        Inc(LRow);
+    end;
+    CheckTrue(Pos('· EW', LTitleRow) > 0, 'filter letters in title: ' + LTitleRow);
+    CheckTrue(Pos('H', LTitleRow) = 0, 'hidden severity absent from title');
+    CheckEqual(0, LRow, 'hint row hidden from panel');
+    Ctl.KeyOp(KeyCharEvent(Ord('a'), []).Key, LEffects, LHandled);
+    CheckEqual(3, Ctl.ProblemCount, 'a restores all severities');
+
+    { ↓ 选中 warning，Enter 跳 line1 char0 → 字节 4；面板关闭。 }
+    Ctl.KeyOp(KeyCodeEvent(kcDown, []).Key, LEffects, LHandled);
+    CheckEqual(1, Ctl.ProblemSelected, 'down selects warning');
+    Ctl.KeyOp(KeyCodeEvent(kcEnter, []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.ProblemsOpen, 'enter closes panel');
+    CheckEqual(Int64(4), Int64(Ctl.Ed.CaretByte), 'enter jumps to warning');
+
+    { F8/Shift+F8 循环（面板关）：4 → hint 9 → wrap error 1 → prev 9。 }
+    Ctl.KeyOp(KeyFunctionEvent(8, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(9), Int64(Ctl.Ed.CaretByte), 'F8 next hint');
+    Ctl.KeyOp(KeyFunctionEvent(8, []).Key, LEffects, LHandled);
+    CheckEqual(Int64(1), Int64(Ctl.Ed.CaretByte), 'F8 wraps to error');
+    Ctl.KeyOp(KeyFunctionEvent(8, [kmShift]).Key, LEffects, LHandled);
+    CheckEqual(Int64(9), Int64(Ctl.Ed.CaretByte), 'shift+F8 wraps back');
+
+    { Ctrl+Shift+M 开合。 }
+    Ctl.KeyOp(KeyCharEvent(Ord('m'), [kmCtrl, kmShift]).Key,
+      LEffects, LHandled);
+    CheckTrue(Ctl.ProblemsOpen, 'ctrl+shift+m opens');
+    Ctl.KeyOp(KeyCharEvent(Ord('m'), [kmCtrl, kmShift]).Key,
+      LEffects, LHandled);
+    CheckFalse(Ctl.ProblemsOpen, 'ctrl+shift+m closes');
+
+    { 光标在中间时开面板：初始选中 = 之后第一条（hint）。 }
+    Ctl.Ed.Editor.MoveTo(7);
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), [kmAlt]).Key, LEffects, LHandled);
+    CheckEqual(2, Ctl.ProblemSelected, 'initial selection near caret');
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.ProblemsOpen, 'esc closes panel');
+
+    { 清空诊断：空态诚实；面板仍可打开。 }
+    Ctl.ClearDiagnostics;
+    CheckEqual(0, Ctl.ProblemCount, 'clear empties problems');
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), [kmAlt]).Key, LEffects, LHandled);
+    CheckTrue(Ctl.ProblemsOpen, 'empty panel still opens');
+    Ctl.Render(LB, L);
+    LProbRow := -1;
+    for LRow := 0 to 11 do
+      if Pos('无诊断', LB.RowAsString(LRow)) > 0 then
+        LProbRow := LRow;
+    CheckTrue(LProbRow >= 0, 'honest empty state rendered');
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.ProblemsOpen, 'esc closes empty panel');
+
+    { 关面同时收面板。 }
+    Ctl.KeyOp(KeyCharEvent(Ord('p'), [kmAlt]).Key, LEffects, LHandled);
+    Ctl.Close;
+    CheckFalse(Ctl.ProblemsOpen, 'close page closes panel');
+    CheckEqual(0, Ctl.ProblemTotal, 'close clears diagnostic snapshot');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui editor (E-EDITOR)');
   T.Test('file open gate', @TestFileOpenGate);
@@ -8062,6 +8220,7 @@ begin
   T.Test('find matcher regex/fold (T4.1)', @TestFindMatcherT41);
   T.Test('find bar wired (T4.1)', @TestFindBarWiredT41);
   T.Test('editor page diagnostics (T6.2)', @TestEditorPageDiagnostics);
+  T.Test('editor page problems (T6.2)', @TestEditorPageProblems);
 
   if not T.Run then
     Halt(1);

@@ -1838,6 +1838,13 @@ code888.tui.editor.pair	code888.version	baseline	-
 code888.tui.editor.pair	nextpas.core.text.utf8	baseline	-
 code888.tui.editor.pair	nextpas.core.tui.event	baseline	-
 code888.tui.editor.pair	nextpas.core.tui.widget.input_editor	baseline	-
+code888.tui.editor.problems	code888.tui.editor.diagnostics	baseline	-
+code888.tui.editor.problems	nextpas.core.base	baseline	-
+code888.tui.editor.problems	nextpas.core.collections.algorithms	baseline	-
+code888.tui.editor.problems	nextpas.core.encoding.url	baseline	-
+code888.tui.editor.problems	nextpas.core.path	baseline	-
+code888.tui.editor.problems	nextpas.core.text.compare	baseline	-
+code888.tui.editor.problems	nextpas.core.text.conv	baseline	-
 code888.tui.editor.view	code888.tui.editor.wrap	baseline	-
 code888.tui.editor.view	code888.tui.port	baseline	-
 code888.tui.editor.view	code888.tui.selection	baseline	-
@@ -2398,6 +2405,7 @@ code888.tui.session.editor	code888.tui.editor.mouse	baseline	-
 code888.tui.session.editor	code888.tui.editor.navkey	baseline	-
 code888.tui.session.editor	code888.tui.editor.navstate	baseline	-
 code888.tui.session.editor	code888.tui.editor.options	baseline	-
+code888.tui.session.editor	code888.tui.editor.problems	baseline	-
 code888.tui.session.editor	code888.tui.layout	baseline	-
 code888.tui.session.editor	code888.tui.modal	baseline	-
 code888.tui.session.editor	code888.tui.port	baseline	-
@@ -2407,6 +2415,7 @@ code888.tui.session.editor	code888.tui.selection	baseline	-
 code888.tui.session.editor	code888.tui.session.clipboard	baseline	-
 code888.tui.session.editor	code888.tui.session.state	baseline	-
 code888.tui.session.editor	code888.tui.session.view.geom	baseline	-
+code888.tui.session.editor	code888.tui.session.view.problems	baseline	-
 code888.tui.session.editor	code888.tui.session.view.sel	baseline	-
 code888.tui.session.editor	code888.tui.syntax	baseline	-
 code888.tui.session.editor	code888.tui.theme	baseline	-
@@ -2853,6 +2862,16 @@ code888.tui.session.view.picker	nextpas.core.tui.base	baseline	-
 code888.tui.session.view.picker	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.view.plan	code888.tui.session.view.approval	baseline	-
 code888.tui.session.view.plan	nextpas.core.base	baseline	-
+code888.tui.session.view.problems	code888.tui.editor.diagnostics	baseline	-
+code888.tui.session.view.problems	code888.tui.editor.problems	baseline	-
+code888.tui.session.view.problems	code888.tui.layout	baseline	-
+code888.tui.session.view.problems	code888.tui.modal	baseline	-
+code888.tui.session.view.problems	code888.tui.session.view.modal	baseline	-
+code888.tui.session.view.problems	code888.tui.theme	baseline	-
+code888.tui.session.view.problems	nextpas.core.tui.base	baseline	-
+code888.tui.session.view.problems	nextpas.core.tui.buffer	baseline	-
+code888.tui.session.view.problems	nextpas.core.tui.color	baseline	-
+code888.tui.session.view.problems	nextpas.core.tui.style	baseline	-
 code888.tui.session.view.question	code888.tui.session.view.approval	baseline	-
 code888.tui.session.view.question	nextpas.core.base	baseline	-
 code888.tui.session.view.review	code888.protocol	baseline	-

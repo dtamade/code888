@@ -22,12 +22,12 @@
 - `session(10+19)`：`session`、`session.clipboard`、`session.composer`、`session.derive`、
   `session.export`、`session.input`、`session.mermaid`、`session.picker`、
   `session.state`、`session.view`（聚合口）+ `session.commands/clipop/pickerctl/pointerctl/keyroute/stream/tree/review/statusbar/subviews/frame/fold/escarm/navring/paste/completion/nodemodal/memoctl/loop.services直连`（S 切片下沉，聚合内聚；G16 补登记 `paste/completion/nodemodal` 三单元，`ls` 实测 101；M-memo 新增 `memoctl`）
-- `session.view(21 二级)`：`seam/frame/coord/geom/hover/sel/anim/confirm/modal/commands/picker/slash/status/subview/image/question/plan/permission/review/panel/fold`（T4 裁决对象，见 `docs/tui/view-ruling.md`；单源委托保留，纯透传壳删除）
+- `session.view(22 二级)`：`seam/frame/coord/geom/hover/sel/anim/confirm/modal/commands/problems/picker/slash/status/subview/image/question/plan/permission/review/panel/fold`（T4 裁决对象，见 `docs/tui/view-ruling.md`；单源委托保留，纯透传壳删除）
 - `session.view.approval` 新增（T4 泛化真源；`question/plan/permission` 各一行转发 + deprecated，REMOVAL_IN 0.2.0；渲染仍走 `view.confirm`；T-51b 起 `ConsentLegible`/`ConsentCanAccept` 直取 `shared.consent`，不再拉入 `workspace.permission`）
 - `feature(18+mermaid6)`：`mermaid`、`mermaid.canvas`、`mermaid.draw`、`mermaid.graph`、
   `mermaid.layout`、`mermaid.model`、`mermaid.render`、`syntax`、`complete`、`slash`、
-  `motion`、`statusproc`、`theme`、`img`、`link`、`keybinds`、`escape`、`clipimage`、`editor.lsp`（T6.0 LSP 窄口纯契约）、`editor.diagnostics`（T6.2 L1 纯诊断模型：publishDiagnostics→跨行 UTF-16 range→UTF-8 字节/severity/source/code，per-file 整组替换+帽，零 IO/线程）、`lsp.bridge`（T6.1 L4 编辑器语义桥：UTF-16/影子文档/能力/重放；+ `cliptext` 文链伴生，按实现归 feature；+ `udssnap` L1 UDS 快照订阅客户端面，D2 新增，只读使用 server.udsrpc/discover/rpc/client，不改 server 行为；D-UDS-L1 起含启动决议 `TuiUdsResolveSock/UdsLocalToken` + 节流 `TuiUdsPollDue` + 跟随轮询 `TuiUdsPollFollow` 三薄 helper，消费方为 `launch/loop.services`，仍禁第二处 server 引用）
-- 总数：`ls src/code888.tui.* | wc -l` = 137（T6.2 L2 实测 2026-11-06；`wc -l src/code888.tui.*.pas` 合计 81763 行；最大 `session:3668/runtimeport:3641/session.editor:3310`）；G16 基线冻结见 `docs/tui/T0-baseline.md`。
+  `motion`、`statusproc`、`theme`、`img`、`link`、`keybinds`、`escape`、`clipimage`、`editor.lsp`（T6.0 LSP 窄口纯契约）、`editor.diagnostics`（T6.2 L1 纯诊断模型：publishDiagnostics→跨行 UTF-16 range→UTF-8 字节/severity/source/code，per-file 整组替换+帽，零 IO/线程）、`editor.problems`（T6.2 L3 问题面板纯模型：store 组 API O(n) 快照/severity 位图/稳定排序/位置索引环绕/URI→路径/行文，零 IO/线程）、`lsp.bridge`（T6.1 L4 编辑器语义桥：UTF-16/影子文档/能力/重放；+ `cliptext` 文链伴生，按实现归 feature；+ `udssnap` L1 UDS 快照订阅客户端面，D2 新增，只读使用 server.udsrpc/discover/rpc/client，不改 server 行为；D-UDS-L1 起含启动决议 `TuiUdsResolveSock/UdsLocalToken` + 节流 `TuiUdsPollDue` + 跟随轮询 `TuiUdsPollFollow` 三薄 helper，消费方为 `launch/loop.services`，仍禁第二处 server 引用）
+- 总数：`ls src/code888.tui.* | wc -l` = 139（T6.2 L3 实测 2026-11-06；`wc -l src/code888.tui.*.pas` 合计 82684 行；最大 `session:3668/session.editor:3653/runtimeport:3641`）；G16 基线冻结见 `docs/tui/T0-baseline.md`。
 
 归属注：`foldpersist` 为 `port` 底座归 `core-base`；`memo` codec 纯面与
 `memostore` 落盘桥同列归 `core-base`（M-memo 新增，仅依 `port/foldpersist`
@@ -117,4 +117,5 @@
 - `feature` 增补：`code888.tui.editor.options`（E4 编辑器可定制层纯选项单元：`TTuiEditorOptions` + 默认/归一/钳制/颜色解析，区间常量与 `version`/`selection` 单源对齐；实测 uses `code888.tui.selection` + core `text`/`tui.base`/`tui.color`，零 I/O；供 `tui.launch` 解析装配与 `tui.session.editor` 消费）
 - `feature` 增补：`code888.tui.editor.complete`（E5 编辑智能纯单元：token 判定 + 前缀/CI/模糊评分 + 缓冲扫描/快照过滤 + 替换区间 + 参数提示解析；实测 uses core `base`/`text.ascii`/`text.conv`，零 I/O 零线程；供 `tui.session.editor` 弹层与页脚参数提示消费）
 - `feature` 增补：`code888.tui.editor.diagnostics`（T6.2 L1 纯诊断模型；T6.2 L2 起 `tui.session.editor` 单向消费：绑定 URI、publish 过滤、sign E/W/I/H、正文 severity 下划线；store 零 code888 依赖，页面经 `IInputEditor` 行表回调换算字节，不建第二套行表）
+- `feature` 增补：`code888.tui.editor.problems`（T6.2 L3 问题面板纯模型；`session.editor` 单向消费 + `session.view.problems` 纯绘制：severity 位图过滤、稳定排序/位置索引环绕、file:// URI→路径、选中/跳转目标；零 IO/线程、零 TUI 状态）
 - T7 深用守卫（`check-modules.sh` 失败码 `T7-EDITOR-DEEP`）：`tui.editor.*` 家族禁 `workspace.git`/`provider.*`/`runtime.*` 深依赖，R27 实测零命中已锁死；判据 `grep -rn "workspace\.git" src/code888.tui.editor.*.pas` 零检出（见 `docs/remediation.md` T7「禁 workspace.git 实现/深引 runtime/provider http」）
