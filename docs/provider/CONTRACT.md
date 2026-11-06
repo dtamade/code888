@@ -34,6 +34,11 @@
 1. 遵守对应 **mappings/** 附录（openai_compat / anthropic_messages）。  
 2. **工具流拼装**在适配器内完成（index 桶 → start/delta/end）；runtime 不拼 JSON。  
 3. `message_end` 尽量携带 **FinishReason**；有 usage 则 **HasUsage=true** 并填 `TTokenUsage`。  
+   **R927**：审核/内容过滤必须映射 `frContentFilter`——OpenAI `content_filter`、
+   Responses `incomplete_details.reason=content_filter`、Anthropic `refusal`、
+   Gemini safety 系；不得映射 `frLength`/`frStop`。Responses `refusal.delta`
+   只作终态信号、不上送正文；`incomplete_details.reason=max_output_tokens`
+   仍映射 `frLength`。
 4. Fake/Replay 与真适配器 **同一** ILLMCompletion 形状。  
 5. 仅 `uses` core.http + core.json；无 SDK。
 

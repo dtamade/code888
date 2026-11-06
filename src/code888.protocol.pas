@@ -28,6 +28,10 @@ const
     code888.protocol.types.TOOL_INPUT_INCOMPLETE_REASON;
   TOOL_INPUT_LENGTH_REASON =
     code888.protocol.types.TOOL_INPUT_LENGTH_REASON;
+  TURN_CONTENT_FILTER_REASON =
+    code888.protocol.types.TURN_CONTENT_FILTER_REASON;
+  TURN_CONTENT_FILTER_TEXT =
+    code888.protocol.types.TURN_CONTENT_FILTER_TEXT;
 
 // —— 类型透传（types）——
 type
@@ -214,6 +218,8 @@ function TryStrToStreamDeltaKind(const S: string;
   out K: TStreamDeltaKind): Boolean; inline;
 function FinishReasonToStr(R: TFinishReason): string; inline;
 function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean; inline;
+function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean; inline;
 function ToolStatusToStr(S: TToolStatus): string; inline;
 function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean; inline;
 function PermissionClassToStr(C: TPermissionClass): string; inline;
@@ -494,6 +500,12 @@ end;
 function FinishReasonToStr(R: TFinishReason): string;
 begin
   Result := code888.protocol.types.FinishReasonToStr(R);
+end;
+
+function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean;
+begin
+  Result := code888.protocol.types.StreamDeltasContentFiltered(ADeltas);
 end;
 
 function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean;

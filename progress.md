@@ -14366,3 +14366,33 @@
   - `ttest_entries=3522`（+1）。
 - 结论：把 `session verify` 的飞行记录面从「只看头」升级为「逐条 body 深检」，与 `session replay` 的失败面同源；truncated（崩溃预期）与损坏（error）分级不变。
 - 下一步：显式列文件提交 R926；之后继续下一最大痛点（候选：`McpSchemaOrEmpty` 远端坏 schema 降级 `{}`（需 MCP 状态面决策）/ hooks `hdBlock` 把策略拦截谎报成超时 / provider 新版截断 finish reason 矩阵）。
+
+## R927 — 内容过滤必须显式失败（2026-11-06）
+
+- 时间：开始 2026-11-06 15:12，结束 2026-11-06 16:10。
+- 目标：`frContentFilter` 被当正常停止的静默成功；Responses 流式审核截断误判 `frLength`；Anthropic `refusal` 误判 `frUnknown`。
+- 真机复现（旧行为）：
+  - 文本夹具：`analyze` **EXIT=0**、stdout 打印 `partial answer from a blocked response`、状态 `Completing→Idle`、`session verify ok=True`。
+  - 工具夹具（`ReadFile` + `content_filter`）：进入 `ToolPending`/审批轨（`--tools` 下出现 `user denied`/step limit），证明过滤响应里的工具调用仍被尝试执行。
+- 三仓依据（§3.50）：opencode `publish-llm-event.ts:578-580` failAssistant + `provider.content-filter`；codex `client.rs:3760` 具名 stream error、`model_messages.rs:57` guidance、`responses_retry.rs:68` 专门分支；grok `types.rs:482` `StopReason::ContentFilter`、`responses.rs:657-659,1007-1012`「never Length / not salvaged」、`messages.rs:424` `Refusal → ContentFilter`。
+- 改动：
+  - `src/code888.protocol.types.pas`：`TURN_CONTENT_FILTER_REASON/TEXT` + `StreamDeltasContentFiltered`（最后一次 `message_end` 判据单源）；`code888.protocol` 门面透传。
+  - `src/code888.runtime.turn.pas`：`DoAfterInfer` 在记录 assistant/飞行记录前判内容过滤 → `SetStateByEnum(9)`（Failed）+ `FEarlyStop` + 抛 `ERuntimeError(TURN_CONTENT_FILTER_TEXT)`；取消优先。
+  - `src/code888.runtime.subagent.pas`：`SubagentResilient` fold 成功后同判据 → `soFoldError`（父级工具错误，不执行过滤响应中的工具）。
+  - `src/code888.provider.responses.pas`：`response.refusal.delta` 累积不上送正文；`response.incomplete` 读 `incomplete_details.reason`（content_filter→frContentFilter，`max_output_tokens`→frLength）；completed 时 refusal 升级 frContentFilter。
+  - `src/code888.provider.anthropic.pas`：`MapAnthropicStop('refusal') → frContentFilter`。
+  - `src/code888.runtime.compact.pas`：`CompactSummarizeOpts` 内容过滤 → False（不把残文当摘要写回）；`CompactFinishWithText` 内容过滤 → `SetState(seFailed)` + False（不记录 assistant）。
+  - 门测 +5：`tests/provider` 2（Responses 流 reason/refusal、Anthropic refusal）、`tests/phase1` 2（runtime 主 turn 失败、K78 subagent soFoldError）、`tests/runtime/test_compact` 1（收尾摘要过滤）。
+- 验证：
+  - 失败优先：provider **246/2**（两个 R927 红）、phase1 **231/2**（主 turn + K78 红）；修后 provider **248/0/0**、phase1 **233/0/0**。compress 腿：先红（`R927 compact summary content filter` 0/1）→ 修后 1/0/0。
+  - 实现级负控：① runtime 主/子代理两处退回静默 → `R927 content filter fails turn` + `R927 k78 content filter` 2 红；② provider Responses/Anthropic 两处退回 → `R927 responses stream filters` + `R927 anthropic refusal stream` 2 红；③ 压缩两处退回 → `R927 compact summary content filter` 1 红；逐字节还原后分别 2/0/0、2/0/0、1/0/0。
+  - 真机正控：主 turn **EXIT=1**、stderr `error: turn failed: provider blocked the response (content_filter)`；状态事件 `Preparing/Inferring/Failed`；`message_appended role=assistant` 计数 0；被过滤文本不出现在 stdout；`session verify ok=True errors=0`。带工具夹具 **EXIT=1**、tool_result 计数 0、文件内容零泄露。
+  - 全量（复合绿；执行时外部 load 2–13）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1405/0/0**（含 provider 248、runtime 内的 compact 新增 1）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **245/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**（T-23 299ms 通过）。
+    - post 8 目标：**POST_RC=0**，14 套件 **698/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3520 passed / 0 failed / 6 skipped**（= R926 3515 + R927 净 +5）。日志 `r927b-pre.log` / `r927-session.log` / `r927-session-full.log` / `r927b-tui-post.log`。
+  - `ttest_entries=3527`（+5）。
+- 结论：内容过滤从「静默成功」收敛为「具名失败 + 内容不落盘 + 工具不执行」，并让两家 provider 的流式终态与非流 core 口径一致。
+- 下一步：静态门 + `FULL=1 check-crash-matrix` / `check-server-e2e` + 显式列文件提交 R927；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象时 core 丢弃导致 code888 无法区分「无约束」与「远端坏 schema」——需 core 反哺 `InputSchemaInvalid`/原文保留；或 `session verify` 对录制做 `expected`/fold 语义比对）。

@@ -67,6 +67,15 @@ procedure SetProviderRetryPolicy(maxRetries: Integer;
   // 延迟 RetryAfterMs 优先；否则指数退避封顶。等待可被 Cancel 打断。
   // maxRetries=0 禁用重试。
 
+// —— R927：内容过滤终态——
+//   deltas 最后一条 message_end 为 frContentFilter（单源
+//   StreamDeltasContentFiltered）→ 主 turn 在记录/执行前抛 ERuntimeError
+//   TURN_CONTENT_FILTER_TEXT，状态 Failed；被过滤正文与工具调用均不落会话、
+//   不执行。subagent 同判据 → soFoldError（父级拿工具错误，不执行）。
+//   压缩摘要同判据：CompactSummarizeOpts 返回 False（不把过滤残文当摘要
+//   写回）；CompactFinishWithText 置 Failed + False（不记录残文）。
+//   取消优先：CancelPending 时走既有 Cancelled 路径。
+
 // —— M8 S15：上下文压缩——
 procedure SetCompactionBudget(max: Integer);
   // lecContextOverflow → 摘要压缩（mrSystem + Compact(12)）后重试。

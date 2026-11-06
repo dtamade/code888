@@ -1114,6 +1114,29 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.session.flightrec.pas`（`FlightRecProbe`）、`src/code888.session.integrity.pas`（`CheckFlightRec` 逐条 probe + `headers_ok` 条件）、`tests/session/test_session.lpr`（`R926 flightrec body integrity`）、`docs/cli/CONTRACT.md` verify 行。负控：移除 probe 调用 → 门测 1 红，还原绿。真机：坏 body verify EXIT=2 + `bad_payload detail=…crc_mismatch`；健康仍 ok；crash matrix RC=0。
 
+### 3.50 内容过滤必须显式失败（R927，2026-11-06）
+
+> 触发：真机 replay 夹具 `message_end(finish_reason=content_filter)` + 一段文本 →
+> `analyze` **EXIT=0**、被过滤文本照常打印、状态 `Idle`；带 `ReadFile` 调用时还进入
+> 审批/执行轨。Responses 流式把 `response.incomplete` 一律当 `frLength`，
+> Anthropic `refusal` 落到 `frUnknown`，两者都与非流 core 解码口径不一致。
+
+| 维度 | 三仓真源行为 | code888 R927 前 | R927 后 |
+|---|---|---|---|
+| 内容过滤终态 | **opencode**：`publish-llm-event.ts:578-580` 在 `finish=content-filter` 时 `failAssistant(contentFilterError("Provider blocked the response", …))`，SessionError 类型 `provider.content-filter`（`session/to-session-error.ts:100-106`）；**codex**：`content_filter` 作为 incomplete 原因发具名 stream error（`core/tests/suite/client.rs:3760`），并有 `CONTENT_FILTER_GUIDANCE`（`prompts/src/model_messages.rs:57`）与专门重试分支（`responses_retry.rs:68`）；**grok**：`StopReason::ContentFilter` 独立枚举（`xai-grok-sampling-types/src/types.rs:482`），Responses 侧明确「moderation cut maps to ContentFilter, never Length: must not be salvaged/continued by LengthPolicy」（`xai-grok-sampler/src/stream/responses.rs:657-659,1007-1012`），Anthropic `Refusal → ContentFilter`（`stream/messages.rs:424`） | 主 turn 静默成功（EXIT=0/Idle），被过滤正文落会话并执行其中工具调用；Responses 流 `incomplete` 一律 `frLength`；Anthropic `refusal → frUnknown` | 主 turn 记录前抛 `ERuntimeError`（`provider blocked the response (content_filter)`）、状态 `Failed`、正文/工具零落盘零执行；subagent 同判据 → `soFoldError`；Responses 解析 `incomplete_details.reason`（content_filter→frContentFilter，max_output_tokens→frLength）+ `refusal.delta` 累积升级；Anthropic `refusal→frContentFilter` |
+| 压缩摘要 | **opencode**：`session/compaction.ts:815-816` 对 `content-filter` 返回 `unusable(contentFilterError("Compaction summary was blocked by the provider", …))`，不采用残文 | `CompactSummarizeOpts` 直接拼接文本；`CompactFinishWithText` 直接记录 assistant | 两处同判据：摘要 False（不写回）、收尾 SetState(Failed)+False（不记录） |
+| 流式/非流一致 | 三仓都是同一终态词汇 | Responses/Anthropic 流式与非流 core 解码分叉（非流 core 已正确） | 流式 mapper 对齐 core 非流口径；判据单源 `StreamDeltasContentFiltered` |
+| 取消竞态 | 取消是终态 | — | 取消优先：CancelPending 时不谎报内容过滤 |
+
+**borrow / reject**：
+- **借** opencode 的「具名失败、消息不再当成功」、codex 的「明确 guidance + 不当作可续写长度」、grok 的「ContentFilter ≠ Length，禁止 LengthPolicy 续写」。三家一致：审核截断不是正常完成。
+- **拒** code888 旧行为（静默 `Idle`）：会把被过滤内容当答案交付，还会执行过滤响应里的工具调用。
+- **拒**把 `content_filter` 降成 `frLength`：R925 的截断文面会建议「拆小 payload 重发」，正好诱导绕过过滤（grok 注释点名此风险）。
+- **不声称**自动重试/改写：内容过滤是策略终态；只保证失败可见、内容不落盘、工具不执行。
+- **保留** `frUnknown` 的既有语义：Anthropic `pause_turn` 等未知值不在本轮扩大范围（避免把可续写状态误判失败）。
+
+**证据落点**：`src/code888.protocol.types.pas`（`TURN_CONTENT_FILTER_*` + `StreamDeltasContentFiltered`）、`src/code888.runtime.turn.pas`（记录/执行前失败）、`src/code888.runtime.subagent.pas`（soFoldError）、`src/code888.runtime.compact.pas`（摘要/收尾过滤）、`src/code888.provider.responses.pas`（refusal.delta + incomplete reason）、`src/code888.provider.anthropic.pas`（refusal）。门测：`R927 responses stream filters`、`R927 anthropic refusal stream`、`R927 content filter fails turn`、`R927 k78 content filter`、`R927 compact summary content filter`。负控：runtime 两处退回静默 → 2 红；provider 两处退回 → 2 红；压缩两处退回 → 1 红；逐字节还原全绿。真机：EXIT=1 + 具名错误 + Failed + 零 assistant/零 tool_result；`session verify` 干净。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

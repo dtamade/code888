@@ -792,6 +792,7 @@ type
     FRetry: TRuntimeRetry;
     FState: TRuntimeState;
   public
+    ContentFilter: Boolean;
     constructor Create(ASess: TSession; ARetry: TRuntimeRetry;
       AState: TRuntimeState);
     function Session: TSession;
@@ -841,10 +842,18 @@ begin
   D := JText('the-summary');
   if Length(D) > 0 then
   begin
-    { 摘要带 usage：加权 10*4+1=41 > 限 10 → 收尾 Deduct 命中发货 }
-    D[High(D)].HasUsage := True;
-    D[High(D)].Usage.InputTokens := 1;
-    D[High(D)].Usage.OutputTokens := 10;
+    if ContentFilter then
+    begin
+      D[High(D)].FinishReason := frContentFilter;
+      D[High(D)].Done := True;
+    end
+    else
+    begin
+      { 摘要带 usage：加权 10*4+1=41 > 限 10 → 收尾 Deduct 命中发货 }
+      D[High(D)].HasUsage := True;
+      D[High(D)].Usage.InputTokens := 1;
+      D[High(D)].Usage.OutputTokens := 10;
+    end;
   end;
   Result := TBufferedCompletion.Create(D);
 end;
@@ -943,6 +952,62 @@ end;
 { R832/R833：pre/post_compact 两 kind 的生产真路（此前全仓零覆盖）——
   真实自动压缩路径按 hook 类型分列捕获，各自断言 kind 等值叶常量
   （常量全文钉在 test_phase1；分型捕获拦两常量同时互调换位）。 }
+{ R927：收尾摘要被内容过滤 → 失败终态，不记录被过滤残文。 }
+procedure TestR927FinishTextContentFilter;
+var
+  Sess: TSession;
+  Budget: TRuntimeBudget;
+  Env: TRuntimeEnv;
+  State: TRuntimeState;
+  Retry: TRuntimeRetry;
+  Host: TStubFinishRequestHost;
+  D: TCompactDeps;
+  I, AssistantMsgs: Integer;
+begin
+  Sess := TSession.Create('r927-compact-filter');
+  Budget := TRuntimeBudget.Create;
+  Env := TRuntimeEnv.Create;
+  State := TRuntimeState.Create;
+  Retry := TRuntimeRetry.Create;
+  try
+    Sess.InitBudget(10, 100);
+    Budget.BindSession(Sess);
+    Env.BindSession(Sess);
+    State.BindSession(Sess);
+    Host := TStubFinishRequestHost.Create(Sess, Retry, State);
+    try
+      Host.ContentFilter := True;
+      D := Default(TCompactDeps);
+      D.Session := Sess;
+      D.Budget := Budget;
+      D.State := State;
+      D.Retry := Retry;
+      D.Env := Env;
+      D.Request := TRequestRunner.Create(Host);
+      try
+        CheckFalse(CompactFinishWithText(D, 'max_steps'),
+          'filtered summary fails');
+      finally
+        D.Request.Free;
+      end;
+      CheckEqual('Failed', State.StateStr, 'state Failed');
+      AssistantMsgs := 0;
+      for I := 0 to Sess.MessageCount - 1 do
+        if Sess.GetMessage(I).Role = mrAssistant then
+          Inc(AssistantMsgs);
+      CheckEqual(0, AssistantMsgs, 'filtered assistant not recorded');
+    finally
+      Host := nil;
+    end;
+  finally
+    Retry.Free;
+    State.Free;
+    Env.Free;
+    Budget.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestCompactHookKindTextSingleSource;
 var
   Sess: TSession;
@@ -995,6 +1060,7 @@ begin
   T.Test('cancel mid summary', @TestCancelMidSummary);
   T.Test('R826 finish-text budget-hook single-source',
     @TestFinishTextBudgetHookSingleSource);
+  T.Test('R927 compact summary content filter', @TestR927FinishTextContentFilter);
   T.Test('R832 compact hook kinds single-source',
     @TestCompactHookKindTextSingleSource);
   if not T.Run then

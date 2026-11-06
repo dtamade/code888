@@ -233,6 +233,14 @@ type TFinishReason = (
 
 厂商专有值（如 `function_call`）由 **适配器**归一到本枚举；无法映射 → `frUnknown`。
 
+**R927 内容过滤语义**：`frContentFilter` 是**失败终态**，不是正常停止。适配器必须把
+OpenAI `content_filter`、Responses `incomplete_details.reason=content_filter`、
+Anthropic `refusal`、Gemini safety/recitation/blocklist 等审核截断映射到
+`frContentFilter`，不得落到 `frLength`（否则工具截断文面会误导模型拆小重发被过滤内容）
+或 `frStop`（静默成功）。runtime 主 turn 在记录/执行前以具名错误失败整轮，被过滤正文
+与其中的工具调用均不落会话、不执行；subagent 同判据走 `soFoldError`。判据单源
+`StreamDeltasContentFiltered(deltas)`（最后一条 `message_end` 的 `FinishReason`）。
+
 ### 2.7 TokenUsage（学 opencode Usage 精神）
 
 ```pascal

@@ -237,6 +237,9 @@ begin
     end;
     if not FoldStreamDeltas(Deltas, ASession.NextId('msg'), Asst, Err) then
       Exit(False);
+    { R927：内容过滤摘要不可用——被过滤残文不得当摘要写回上下文。 }
+    if StreamDeltasContentFiltered(Deltas) then
+      Exit(False);
     ASummary := CompactConcatTextParts(Asst.Parts);
     Result := ASummary <> '';
   except
@@ -336,6 +339,12 @@ begin
   if not D.Request.RequestAndFoldResilient(Msgs, NoTools, Asst, Deltas, ThinkMsList) then
   begin
     D.State.CancelPending;
+    Exit;
+  end;
+  { R927：收尾摘要被内容过滤 → 失败终态，不记录被过滤残文。 }
+  if StreamDeltasContentFiltered(Deltas) then
+  begin
+    D.State.SetState(seFailed);
     Exit;
   end;
   D.Session.RecordMessage(Asst, 'runtime');

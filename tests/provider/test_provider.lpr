@@ -7914,6 +7914,64 @@ begin
   CheckEqual(Ord(frToolCalls), Ord(Acc[High(Acc)].FinishReason), 'tool finish');
 end;
 
+{ R927：Responses 流式终态必须区分内容过滤与长度截断；refusal 文本
+  只作终态信号（不上送正文），completed 时升级 frContentFilter。
+  真机/三仓：grok responses.rs 注释明确 moderation cut 不得当 Length；
+  opencode content-filter → provider.content-filter 具名失败。 }
+procedure TestR927ResponsesStreamFilters;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  I, Texts: Integer;
+begin
+  Body :=
+    'data: {"type":"response.incomplete","response":{"incomplete_details":' +
+    '{"reason":"content_filter"}}}' + #10#10;
+  CheckTrue(ParseResponsesSSE(Body, Acc, Err), 'sse cf: ' + Err);
+  CheckEqual(Ord(frContentFilter), Ord(Acc[High(Acc)].FinishReason),
+    'incomplete content_filter is not length');
+
+  Body :=
+    'data: {"type":"response.incomplete","response":{"incomplete_details":' +
+    '{"reason":"max_output_tokens"}}}' + #10#10;
+  CheckTrue(ParseResponsesSSE(Body, Acc, Err), 'sse len: ' + Err);
+  CheckEqual(Ord(frLength), Ord(Acc[High(Acc)].FinishReason),
+    'max_output_tokens stays length');
+
+  Body :=
+    'data: {"type":"response.refusal.delta","delta":"I cannot "}' + #10#10 +
+    'data: {"type":"response.refusal.delta","delta":"help with that."}' + #10#10 +
+    'data: {"type":"response.completed","response":{}}' + #10#10;
+  CheckTrue(ParseResponsesSSE(Body, Acc, Err), 'sse refusal: ' + Err);
+  CheckEqual(Ord(frContentFilter), Ord(Acc[High(Acc)].FinishReason),
+    'refusal completed upgrades to content_filter');
+  Texts := 0;
+  for I := 0 to High(Acc) do
+    if Acc[I].Kind = sdkTextDelta then
+      Inc(Texts);
+  CheckEqual(0, Texts, 'refusal text is not emitted as content');
+end;
+
+{ R927：Anthropic 流式 stop_reason=refusal 与 core 非流/拒答口径一致。 }
+procedure TestR927AnthropicRefusalStream;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+begin
+  Body :=
+    'event: content_block_delta' + #10 +
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"no"}}' + #10#10 +
+    'event: message_delta' + #10 +
+    'data: {"type":"message_delta","delta":{"stop_reason":"refusal"}}' + #10#10 +
+    'event: message_stop' + #10 +
+    'data: {"type":"message_stop"}' + #10#10;
+  CheckTrue(ParseAnthropicSSE(Body, Acc, Err), 'sse: ' + Err);
+  CheckEqual(Ord(frContentFilter), Ord(Acc[High(Acc)].FinishReason),
+    'anthropic refusal is content_filter');
+end;
+
 procedure TestResponsesSSEFailed;
 var
   P: TResponsesProvider;
@@ -10221,6 +10279,8 @@ begin
   T.Test('Responses SSE text parse', @TestResponsesSSETextParse);
   T.Test('Responses SSE tool parse', @TestResponsesSSEToolParse);
   T.Test('Responses SSE failed', @TestResponsesSSEFailed);
+  T.Test('R927 responses stream filters', @TestR927ResponsesStreamFilters);
+  T.Test('R927 anthropic refusal stream', @TestR927AnthropicRefusalStream);
   T.Test('Responses provider scripted', @TestResponsesProviderScripted);
   T.Test('Responses unauthorized', @TestResponsesUnauthorized);
   T.Test('Responses registered', @TestResponsesRegistered);

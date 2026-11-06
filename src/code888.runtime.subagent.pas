@@ -783,7 +783,17 @@ begin
     if AH.CancelPendingNow then
       Exit(soAbort);
     if FoldStreamDeltas(ADeltas, AH.NextMessageId, AAsst, AErr, AThinkMsList) then
+    begin
+      { R927：内容过滤不得当正常完成（否则父级会继续执行被过滤响应里的
+        工具调用）；soFoldError 出口 = 父级拿工具错误、不执行。 }
+      if StreamDeltasContentFiltered(ADeltas) and
+        (not AH.CancelPendingNow) then
+      begin
+        AErr := TURN_CONTENT_FILTER_TEXT;
+        Exit(soFoldError);
+      end;
       Exit(soOk);
+    end;
     { 主子共用执行器门控（与 RequestAndFoldResilient 同函数 RetryShouldRetryFold；
       确定性 Fold 失败与预算尽出口语义保持：S32 tool_result 错误串） }
     if not RetryShouldRetryFold(StreamDeltasTransportBroken(ADeltas),

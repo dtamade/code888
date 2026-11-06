@@ -72,6 +72,9 @@ type
     FReported: Integer;
     FStopped: Boolean;    { Handle False 后置位；Finish 只封口不合成 }
     FSealed: Boolean;
+    { R927：refusal.delta 累积——与 core 非流/流式同口径：拒答文本只作
+      终态信号，不上送为正文；completed 时升级 frContentFilter。 }
+    FRefusal: string;
   public
     constructor Create;
     { 喂一个 data payload（JSON 文本）；False = 流应中止 }
@@ -356,13 +359,14 @@ begin
   FReported := 0;
   FStopped := False;
   FSealed := False;
+  FRefusal := '';
 end;
 
 function TResponsesStreamMapper.Handle(const APayload: string): Boolean;
 var
   Doc: IJsonDocument;
   Root, Item, Usage, Rsp, E: TJsonValue;
-  Typ, Frag, Id, Nm, Cid: string;
+  Typ, Frag, Id, Nm, Cid, Rev: string;
   BIdx: Integer;
   D: TStreamDelta;
 begin
@@ -396,7 +400,14 @@ begin
     Exit;
   end;
   Typ := ViewToStr(Root.ObjectGet('type').AsStr);
-  if Typ = 'response.output_text.delta' then
+  { R927：拒答分片只累积，不产出正文（core 同口径；grok/codex 同语义）。 }
+  if Typ = 'response.refusal.delta' then
+  begin
+    Frag := ViewToStr(Root.ObjectGet('delta').AsStr);
+    if Frag <> '' then
+      FRefusal := FRefusal + Frag;
+  end
+  else if Typ = 'response.output_text.delta' then
   begin
     Frag := ViewToStr(Root.ObjectGet('delta').AsStr);
     if Frag <> '' then
@@ -523,9 +534,23 @@ begin
     D := EmptyStreamDelta;
     D.Kind := sdkMessageEnd;
     if Typ = 'response.incomplete' then
-      D.FinishReason := frLength
+    begin
+      { R927：incomplete_details.reason=content_filter 是审核截断，不是
+        输出上限（grok responses.rs 明确 moderation cut 不得当 Length，
+        否则 tool 截断文面会误导模型「拆小重发被过滤内容」）。 }
+      Rev := '';
+      if Rsp.IsObject then
+        Rev := ViewToStr(Rsp.ObjectGet('incomplete_details')
+          .ObjectGet('reason').AsStr);
+      if Rev = TURN_CONTENT_FILTER_REASON then
+        D.FinishReason := frContentFilter
+      else
+        D.FinishReason := frLength;
+    end
     else if FSawTool then
       D.FinishReason := frToolCalls
+    else if FRefusal <> '' then
+      D.FinishReason := frContentFilter
     else
       D.FinishReason := frStop;
     D.Done := True;

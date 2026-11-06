@@ -1972,6 +1972,17 @@ var
   I: Integer;
 begin
   S := FRunner.FCtx.Session;
+  { R927：provider 内容过滤是终态失败，不是正常完成。必须在记录/执行前
+    拦下——被过滤正文不得进入会话，也不得继续执行该响应里的工具调用。
+    取消优先：已取消的轮次走既有 Cancelled 路径，不谎报内容过滤。 }
+  if StreamDeltasContentFiltered(FDeltas) and
+    (not FRunner.FCtx.CancelPending) then
+  begin
+    FRunner.FCtx.SetStateByEnum(9); // asFailed
+    FEarlyStop := True;
+    FPhase := tmDone;
+    raise ERuntimeError.Create(TURN_CONTENT_FILTER_TEXT);
+  end;
   S.RecordMessage(FAsst, 'runtime');
   { R906 飞行记录器：本轮模型流随消息落盘（环形 16 条 / 单条 2 MiB）。
     观测面：任何失败都不得影响 turn；缺席时 replay 如实报 absent。

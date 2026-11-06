@@ -73,6 +73,11 @@ const
   TOOL_INPUT_LENGTH_REASON =
     'tool call arguments were not completed before the output token limit; ' +
     'break large payloads into smaller calls';
+  { R927：provider 内容过滤终态的具名原因/文面（runtime 主 turn 与
+    subagent 共用；三仓均把 content filter 当失败而非正常停止）。 }
+  TURN_CONTENT_FILTER_REASON = 'content_filter';
+  TURN_CONTENT_FILTER_TEXT =
+    'provider blocked the response (content_filter)';
 
 type
   { Owned JSON 文本（对象/数组/标量均可）。空串 = 未设置；赋值即引用持有，须经 validate 门控。 }
@@ -357,6 +362,12 @@ function TryStrToStreamDeltaKind(const S: string;
 
 function FinishReasonToStr(R: TFinishReason): string;
 function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean;
+
+{ R927：折叠后流是否以 provider 内容过滤终态收束（最后一次 message_end
+  的 FinishReason=frContentFilter）。runtime 主 turn 与 subagent 共用；
+  无 message_end 返回 False（交给既有缺失终态路径处理）。 }
+function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean;
 
 function ToolStatusToStr(S: TToolStatus): string;
 function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean;
@@ -897,6 +908,17 @@ begin
     K := sdkTextDelta;
     Result := False;
   end;
+end;
+
+function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := High(ADeltas) downto 0 do
+    if ADeltas[I].Kind = sdkMessageEnd then
+      Exit(ADeltas[I].FinishReason = frContentFilter);
 end;
 
 function FinishReasonToStr(R: TFinishReason): string;
