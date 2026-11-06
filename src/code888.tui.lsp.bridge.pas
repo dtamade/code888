@@ -788,6 +788,8 @@ var
 begin
   ARequestId := 0;
   APayloadJson := '';
+  { 只轮询响应的消费方也要能把 deferred didOpen/重放推出去。 }
+  RefreshReady;
   if not FClient.TryTakeResponse(LResp) then
     Exit(False);
   ARequestId := LResp.Id;

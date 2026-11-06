@@ -1072,7 +1072,8 @@ begin
     CheckTrue(Client.Start(LErr), 'string-id client starts: ' + LErr);
     CheckTrue(Client.WaitReady(3000), 'string-id client ready');
     Fake.EnqueueBody('{"jsonrpc":"2.0","id":"cfg-1",' +
-      '"method":"workspace/configuration","params":{"items":[]}}');
+      '"method":"workspace/configuration",' +
+      '"params":{"items":[{},{"key":"x"},{}]}}');
 
     LStart := GetTickCount64;
     while (not Fake.HasSentText('"id":"cfg-1"')) and
@@ -1080,8 +1081,8 @@ begin
       MsSleep(10);
     CheckTrue(Fake.HasSentText('"id":"cfg-1"'),
       'string id echoed in response');
-    CheckTrue(Fake.HasSentText('"result":[]'),
-      'workspace/configuration answered');
+    CheckTrue(Fake.HasSentText('"result":[null,null,null]'),
+      'workspace/configuration answered one null per item');
 
     LSeen := False;
     LStart := GetTickCount64;
@@ -2036,6 +2037,8 @@ procedure TestBridgeNotReady;
 var
   Fake: TFakeLspClient;
   Port: IEditorLspPort;
+  LId: Int64;
+  LPayload: string;
 begin
   Fake := TFakeLspClient.Create;
   Fake.SetState(lcsHandshake);
@@ -2050,9 +2053,14 @@ begin
 
     Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
     Fake.SetState(lcsReady);
+    { 只轮询响应的消费方也必须触发 deferred didOpen 刷新。 }
+    CheckFalse(Port.TryTakeResponse(LId, LPayload),
+      'not-ready response poll empty');
+    CheckEqual(1, Fake.CountSent('textDocument/didOpen'),
+      'deferred open flushed by response poll');
     CheckTrue(elcHover in Port.Capabilities, 'caps after ready');
     CheckEqual(1, Fake.CountSent('textDocument/didOpen'),
-      'deferred open replayed');
+      'deferred open replayed once');
     Port := nil;
   finally
     Fake.Free;

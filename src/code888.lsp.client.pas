@@ -881,11 +881,37 @@ function TLspClient.HandleServerRequest(const AIdJson, AMethod,
 var
   LB: IJsonBuilder;
   LResult, LErr, LNoteParams: string;
+  LDoc: IJsonDocument;
+  LItems: TJsonValue;
+  LCount, LI: Integer;
 begin
-  { 不实现完整能力协商：workspace/configuration 回空数组（服务器按
-    「无配置」继续），其余回 null。请求本身以通知入队供观测。 }
+  { 不实现完整能力协商：workspace/configuration 按 items 数量回等长
+    null 数组（LSP 要求一项一个配置；恒回 [] 会让严格服务器越界），
+    上限 1024 防服务器用超大 items 打爆内存；其余请求回 null。请求
+    本身以通知入队供观测。 }
   if AMethod = 'workspace/configuration' then
-    LResult := '[]'
+  begin
+    LCount := 0;
+    if AParamsJson <> '' then
+    begin
+      LDoc := JsonParse(AParamsJson);
+      if (not LDoc.HasError) and LDoc.Root.IsObject and
+        LDoc.Root.ObjectHas('items') then
+      begin
+        LItems := LDoc.Root.ObjectGet('items');
+        if LItems.IsArray then
+          LCount := Integer(LItems.ArrayLen);
+      end;
+    end;
+    if LCount > 1024 then
+      LCount := 1024;
+    LB := JsonBuilder(64 + LCount * 5);
+    LB.BeginArray;
+    for LI := 1 to LCount do
+      LB.RawJson('null');
+    LB.EndArray;
+    LResult := LB.ToString;
+  end
   else
     LResult := 'null';
 
