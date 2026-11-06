@@ -2246,6 +2246,12 @@ end;
 
 #### T6.1 异步 LSP client 服务（6d）
 
+> **L0 开工裁决（2026-11-06，R945）**：见 `CONTRACT.md` §86。复用
+> `code888.tools.lsp.codec` 纯叶（不复制 framing、不搬单元）；transport/client
+> 落 layer 3、bridge 落 L4；worker 线程 + 有界队列，UI 只轮询；重启由 client
+> 发 `code888/serverRestarted`、bridge 在 UI 线程重放 didOpen（避免跨线程
+> 影子）。实现按 transport → client → bridge 分层推进，逐层门测绿。
+
 - **问题**：现有 `code888.tools.lsp` 是 agent 工具面，同步阻塞、无 timeout/cancel；编辑器未接 LSP。
 - **根因**：LSP 只按“工具调用”设计，没有面向编辑器的长生命周期会话。
 - **目标形态**：`code888.lsp.client` 独立服务：stdio JSON-RPC、request id、超时、取消、背压、服务器崩溃重启、非阻塞轮询；复用 `code888.lsp.codec`。

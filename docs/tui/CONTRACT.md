@@ -5261,3 +5261,136 @@ slow ≥delay；huge 帧 >1 MiB 且 JSON 合法。**11 断言全 PASS**。
 **F. 范围纪律**：T6.0 只落端口/分层/假 server/骨架；transport、线程、
 生命周期、请求表/超时/取消、诊断 UI、页面接线均在 T6.1+，本卡零触碰。
 `code888.tools.lsp` 行为不变；LSP 未启用时零开销（空端口/ nil）。
+
+## 86. T6.1 异步 LSP client — 开工设计裁决（2026-11-06，R945）
+
+> 三仓对照沿用 §85（grok `client.rs/documents.rs`、opencode 文档面、
+> codex 无编辑器 LSP 端口）。本节只裁决 T6.1 的 transport/client/bridge；
+> T6.2 诊断 UI、T6.3 特性请求不在本卡。所有复用判断均来自本仓源码与
+> core 现货，不臆造原语。
+
+**A. 为什么不能把既有同步 transport 搬上 UI 线程**
+
+`code888.tools.lsp.TStdioLspTransport`（`tools.lsp.pas:665+`）已具备
+spawn/pipe/`LspFrameDecode`/`WriteAll` 机制，但 `ReadFrame` 在
+`FReader.Read` 上阻塞、`Request` 循环读到匹配 id；服务器慢/卡/大帧时
+UI 冻结，直接违反 T6.0 端口「UI 线程零阻塞」契约。T6.1 **复用其机制**
+（`Command`+`stPiped`+`LspFrameDecode`+`WriteAll`），把阻塞读写移入
+worker 线程；UI 只轮询 `TryTake*`。既有 `stderr=stNull` 丢弃服务器日志，
+T6.1 改 `stPiped` + 64KiB 环形缓冲（诊断/重启归因）。
+
+**B. 单元与分层（layer 数字见 `layer-mapping.md`）**
+
+| 单元 | 层 | 职责 | 明确不做 |
+|---|---|---|---|
+| `code888.lsp.transport` | 3 | spawn/pipe/写帧/读帧（带 `PipeWaitReadable` 超时）/`TryWait` 子进程/`KillTree`/stderr 环 | 协议状态、请求表、线程、队列 |
+| `code888.lsp.client` | 3 | worker 线程、生命周期、请求表/超时/取消、有界入/出队、重启、能力 JSON 缓存 | 不 `uses` `editor.lsp`/任何 `tui.*`（3→4 是 REVERSE-DEP，层门会红） |
+| `code888.tui.lsp.bridge` | 4 | 实现 `IEditorLspPort`；UTF-8 字节 change→UTF-16 range；影子文档；能力 JSON→`TEditorLspCapabilities`；重启重放 | 不碰进程/线程/协议编解码 |
+
+依赖方向：transport/client(3) → `tools.lsp.codec`(2)/core（朝内）；
+bridge(4) → client(3) + `editor.lsp`(4，同层)（朝内/同层）。client 只
+暴露原始 JSON API，不依赖编辑器类型。
+
+**C. 协议单源：复用 `code888.tools.lsp.codec`，不复制 framing**
+
+该单元已是纯叶：`LspFrameEncode/Decode`、`LspBuildRequest/Notify`、
+`LspParseResponse`（tools-impl 叶，零 IO）。T6.1 直接复用，并 additive
+增两个纯函数（行为不变、可单测）：
+
+- `LspParseEnvelope(const ABody: string; out AKind; out AId: Int64;
+  out AMethod, AParamsJson, AResultJson, AErrorJson: string): Boolean`
+  —— 统一分派 response / server-request / notification / invalid；
+  现有 `LspParseResponse` 只按已知 id 取 result，无法处理
+  `workspace/configuration` 等服务器请求。
+- （能力解析**不放** codec：`TEditorLspCapability` 在 layer 4，codec(2)
+  → editor.lsp(4) 是 outward；改由 bridge 用 core.json 解析 initialize
+  result，纯函数 + 门测。）
+
+卡片写的 `code888.lsp.codec` 是目标命名；**本轮裁决不搬单元**——搬移会
+迫使 tools(2) → lsp(3)（非法）或给 `layer()` 开 codec 例外，而复用纯叶
+零重复、零行为变更。若未来搬移，必须先把 `code888.lsp.codec*` 特判为
+layer 2 并同步 registry/allowlist，单独立刀，不在 T6.1 夹带。
+
+**D. 线程与队列（一个有界 worker，UI 零等待）**
+
+- 每 client 一个 `TWorkerThread`（core.thread.base；T1-3 join/detach
+  显式收口）。共享态一把 mutex：
+  - 出队 `TOutbound` 帽 1024：`Request` 入队返回 id；队满返回 **0**
+    （未入队，不阻塞、不静默丢已承诺的 id）。`Notify` 队满时合并/丢弃
+    最旧非生命周期帧并计数；`DidChange` 按 path 只保留最新 version
+    （旧变更被新变更覆盖是允许的，LSP 增量语义要求版本连续时由 bridge
+    保证；client 只在队列层合并同 path 连续未发帧）。
+  - 响应帽 1024、通知帽 256（诊断洪泛丢最旧 + `FDropped` 计数）；
+    `TryTake*` O(1) 取头。
+- worker 循环：取一帧出队 → 写（阻塞只在 worker）→
+  `PipeWaitReadable(stdout, 20ms)` 有数据则读块进 buffer、循环
+  `LspFrameDecode`+`LspParseEnvelope` 分派 → `PipeWaitReadable(stderr, 0)`
+  抽日志 → `TryWait` 查退出 → 扫请求 deadline（最近者决定等待上界，
+  空闲 20ms 上限）。
+- 请求超时：合成 `-32001` 错误响应入响应队（调用方拿到确定失败，不
+  永久挂起）；`Cancel(id)` 发 `$/cancelRequest` 并立即合成 `-32800`，
+  之后同 id 的真响应按未知 id 丢弃。
+- 服务器请求（如 `workspace/configuration`、`client/registerCapability`）：
+  T6.1 统一回 `null`/空结果并作为通知入队（可观测），不实现完整能力协商
+  （T6.3 视需要扩展）。
+- 内存帽：单帧 16MiB（沿用 `tools.lsp` 的 `lsp: frame too large` 口径），
+  超帽 fail-soft 关连接而不是 OOM；stderr 环 64KiB。
+
+**E. 生命周期、取消与重启**
+
+- 状态机：`lsStopped → lsStarting → lsHandshake → lsReady → lsStopping`，
+  异常分支 `lsFailed`（可重试）。`Start` 在 worker 内发 initialize（id 1）
+  并等 `kLspInitTimeoutMs=5000`；成功缓存 result JSON，发 initialized。
+- 优雅停：shutdown 请求（2s）→ exit 通知 → `TryWait` 2s → `KillTree` →
+  `WaitForTimeout`；超时仍 join 失败才 `Detach`（TWorkerThread 生命周期
+  规则，不静默 detach）。
+- 意外退出：所有 pending 合成 `-32002`（server exited）；若
+  `AutoRestart` 且非 stopping，按 250/500/1000/2000ms 退避重启。
+- **重启重放不在 client 做**：client 发 `code888/serverRestarted` 通知，
+  bridge 在 UI 线程用影子文档重发 didOpen（避免 worker 跨线程读 UI
+  影子）。bridge 收到该通知时重放且不向页面透传为普通诊断通知。
+- LSP 未启用/启动失败：bridge 可退回 `TEditorLspNullPort` 语义（或
+  让 client `Start` 失败、页面保持本地能力）；不因服务器缺失阻塞打开文件。
+
+**F. UTF-16 bridge（L4）**
+
+- 影子文档 `TDoc{Path,Text,LangId,Version}`（打开文档数线性查找，量小）。
+  `DidOpen` 存全文；`DidChange` 用**改动前**影子算 range：
+  `StartByte`→(line, character)，`StartByte+OldLen`→(line, character)，
+  `character` 以 **UTF-16 code unit** 计（4 字节 UTF-8 → 2 units，
+  surrogate pair；1–3 字节 → 1）；构造
+  `contentChanges:[{range,text:NewText}]`，发 `textDocument/didChange`，
+  再原位 splice 影子。越界（`StartByte<0` 或 `StartByte+OldLen>长度`）
+  fail-closed 丢弃 + 计数，不污染服务器文档版本。
+- 列转换 O(行内字节)，**不**对整文件做 `UTF8ToUTF16Bytes`（1MiB 逐键
+  会退化）；纯函数 `EditorLspUtf16ColOfByte(const ALinePrefix: string;
+  AByteCol: Integer): Integer` 放 bridge，门测覆盖 ASCII/CJK/emoji/
+  combining。
+- 能力：bridge 解析 initialize result 的
+  `completionProvider/hoverProvider/.../diagnosticProvider` → 11 项集合；
+  未知键忽略，结果缓存到下次重启。
+
+**G. 测试矩阵（T6.1 门测）**
+
+- 纯层：envelope 分派（response/request/notification/invalid）、UTF-16 列
+  （CJK/emoji/surrogate/combining）、影子 apply（插入/删除/替换/边界）、
+  能力解析、队列帽/合并/丢弃计数（假 transport 脚本帧，不起进程）。
+- 进程层（`fake_server.py`）：ok 握手/请求；`slow --delay-ms 5000` +
+  客户端 200ms 超时 → `-32001`；`timeout` 握手 → Start 在 5s 内失败；
+  `crash` → pending `-32002` + 退避重启 + bridge 重放；`bad-json` →
+  解析 fail-soft 不崩；`huge` → 帧帽 fail-soft；`ok` 的
+  didOpen→publishDiagnostics → 通知轮询可取。
+- 线程/泄漏：Stop 后 `WaitFor` 归零；重启多轮不增线程；UI 线程零阻塞
+  （测试用可控时钟注入，不 sleep 真实 5s 以外）。
+
+**H. 性能与兼容**
+
+- 入队 p99 ≤1ms、UI `TryTake*` O(1)、worker 空闲等待 20ms；1MiB 文件
+  逐键 bridge 成本按行内字节计，目标 p99 ≤100µs/键（T6.1 实测记录，
+  不预写通过）。`check-editor-1m` 必跑，LSP 关闭时零开销。
+- `code888.tools.lsp` 行为保持不变（只 additive codec 纯函数）；
+  `tools.lsp` 的同步 transport 不删（agent 工具面继续用），T6.1 新
+  client 不复用它上 UI 线程。
+
+**I. 范围纪律**：本卡只落 transport/client/bridge + 门测；诊断渲染/问题
+面板（T6.2）、补全/hover/goto/rename/format/outline（T6.3）不在本卡。

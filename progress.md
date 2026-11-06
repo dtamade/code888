@@ -14639,3 +14639,18 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-client` **5/5**；`python3 tests/tui/lsp/fake_server.py --selftest` **11 断言 / 6 modes PASS**；接口单编译 **0 warning / 0 error**；`make test-tui` **34 套件全绿**（含 `test_lsp_client` 5/5）；`check-modules` enforce PASS（edges=3001 registered=3001 unregistered=0 expired=0 dead=0）；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`（`tui-suites-check` 34、`gen-test-count` 3543）PASS；`check-core` 186 missing 0（核心树未动）。**负控 1 组**：`TEditorLspNullPort.TryTakeResponse` 不清出参 → 4/1（红在 `null response id cleared`），逐字节 `RESTORE=IDENTICAL` 后 5/0 复绿。零 core 反哺。
 - 结论：T6.0 完成标准全部达成（接口编译、两层登记、假 server 可脚本化）；T6.1（异步 client）前置已满足，可开工。
 - 下一步：T6.1 L0 取证与开工裁决（R945）。
+
+## R945 — T6.1 L0 开工裁决（2026-11-06）
+
+- 时间：开始 2026-11-06 16:33；结束 2026-11-06 16:40（CST）。
+- 目标：动工前锁定 T6.1 的单元/分层、codec 复用、线程/队列、生命周期/重启、UTF-16 桥与测试矩阵，避免 UI 线程阻塞与第二套 framing。
+- 只读取证：
+  - 既有 `TStdioLspTransport`（`src/code888.tools.lsp.pas:665+`）的 spawn/pipe/`LspFrameDecode`/`WriteAll` 机制可复用；但 `ReadFrame` 在 `IReader.Read` 上阻塞、`Request` 循环读匹配 id，不能搬上 UI 线程。
+  - `code888.tools.lsp.codec` 已是纯叶（Content-Length framing + JSON-RPC 组包/解包 + 纯解析），零 IO；直接复用，不复制第二套。
+  - core 现货：`TWorkerThread`（join/detach 显式收口）、`PipeWaitReadable`、`TChild.TryWait/KillTree`、`sync.mutex`、`json.value`、`text.utf16`——无缺口，零 core 反哺。
+  - 层门：client(3) 若 `uses editor.lsp`(4) 是 REVERSE-DEP；故 client 只暴露原始 JSON，能力解析/UTF-16 转换放 bridge(4)。
+  - 既有 `stderr=stNull` 丢弃服务器日志；T6.1 transport 改 `stPiped` + 64KiB 环。
+- 裁决（写入 `CONTRACT.md` §86 A–I）：transport/client layer 3、bridge layer 4；一个有界 worker + 1024 出队/响应帽、256 通知帽；请求超时合成 `-32001`、取消合成 `-32800`、崩溃 pending 合成 `-32002` + 250/500/1000/2000ms 退避重启；重启由 client 发 `code888/serverRestarted`、bridge 在 UI 线程重放 didOpen（避免跨线程影子）；UTF-16 列按行内字节 O(n)，禁止整文件转码。
+- 验证（命令 / 通过 / 失败 / 跳过）：纯文档/只读取证，无代码改动；`docs-check` 待本轮跑（§86 新增 + remediation/ROADMAP/progress 同步）。
+- 结论：T6.1 设计与复用边界冻结，可进入 L1 transport。
+- 下一步：L1 `code888.lsp.transport`（spawn/pipe/读超时/stderr 环）+ 假 server 冒烟；L2 client worker/队列/超时/取消；L3 bridge UTF-16/重放；L4 门测与收口。
