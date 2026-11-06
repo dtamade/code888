@@ -74,6 +74,16 @@ function LspBuildRequest(AId: Integer; const AMethod,
   AParamsJson: string): string;
 function LspBuildNotify(const AMethod, AParamsJson: string): string;
 function ViewStr(const V: TJsonValue): string;
+{ 统一信封分派（T6.1）：response / server-request / notification / invalid。
+  现有 LspParseResponse 只能按已知 id 取 result，无法处理
+  `workspace/configuration` 等**服务器发起的请求**；本函数只做分类与字段
+  抽取（result/error 为 JSON 串），不做业务解释。解析失败返回 False。 }
+type
+  TLspEnvelopeKind = (lekResponse, lekRequest, lekNotification, lekInvalid);
+
+function LspParseEnvelope(const ABody: string; out AKind: TLspEnvelopeKind;
+  out AId: Int64; out AMethod, AParamsJson, AResultJson,
+  AErrorJson: string): Boolean;
 function LspParseResponse(const AFrameBody: string; AId: Integer;
   out AResultJson: string; out Err: string): Boolean;
 function UriToRel(const AUri: string): string;
@@ -267,6 +277,51 @@ end;
 function ViewStr(const V: TJsonValue): string;
 begin
   Result := V.AsStr.ToString;
+end;
+
+function LspParseEnvelope(const ABody: string; out AKind: TLspEnvelopeKind;
+  out AId: Int64; out AMethod, AParamsJson, AResultJson,
+  AErrorJson: string): Boolean;
+var
+  Doc: IJsonDocument;
+  R: TJsonValue;
+begin
+  Result := False;
+  AKind := lekInvalid;
+  AId := 0;
+  AMethod := '';
+  AParamsJson := '';
+  AResultJson := '';
+  AErrorJson := '';
+  Doc := JsonParse(ABody);
+  if Doc.HasError then
+    Exit;
+  R := Doc.Root;
+  if not R.IsObject then
+    Exit;
+  if R.ObjectHas('method') then
+    AMethod := ViewStr(R.ObjectGet('method'));
+  if R.ObjectHas('params') then
+    AParamsJson := JsonStringify(R.ObjectGet('params'));
+  if R.ObjectHas('result') then
+    AResultJson := JsonStringify(R.ObjectGet('result'));
+  if R.ObjectHas('error') then
+    AErrorJson := JsonStringify(R.ObjectGet('error'));
+  if R.ObjectHas('id') then
+  begin
+    AId := R.ObjectGet('id').AsInt;
+    if AMethod <> '' then
+      AKind := lekRequest
+    else if R.ObjectHas('result') or R.ObjectHas('error') then
+      AKind := lekResponse
+    else
+      AKind := lekInvalid;
+  end
+  else if AMethod <> '' then
+    AKind := lekNotification
+  else
+    AKind := lekInvalid;
+  Result := True;
 end;
 
 function LspParseResponse(const AFrameBody: string; AId: Integer;

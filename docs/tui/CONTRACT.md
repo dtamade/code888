@@ -5473,3 +5473,92 @@ byte（代价 ≤3 字节），诊断日志不为半个码位开天窗。`PollSt
 - **范围纪律**：本层只有 IO 机制；协议状态/线程/队列/超时合成/取消/重启在
   L2 client，UTF-16/影子文档/能力映射在 L4 bridge。`code888.tools.lsp` 行为
   不变（未改一行），LSP 未启用时零开销。
+
+## 88. T6.1 L2 异步 client 落地（2026-11-06，R947）
+
+**A. 单元/API（`code888.lsp.client`，layer 3）**
+
+| 面 | 契约 |
+|---|---|
+| `TLspClient` | `Create(IFactory, RequestTimeoutMs)`；`Start(out Err)` 只负责 spawn + 起 worker（握手异步）；`Stop` 请求异步停止；`WaitReady/WaitStopped` 轮询；`Request/Cancel/Notify/NotifyVersioned`；`TryTakeResponse/TryTakeNotification`；`State/InitResultJson/LastError` + 丢弃/未知/坏帧/重启计数 |
+| `TLspClientState` | `lcsStopped → lcsStarting → lcsHandshake → lcsReady → lcsStopping`，异常终态 `lcsFailed`（可再次 `Start`） |
+| `TLspClientResponse` | `Id/ResultJson/ErrorCode/ErrorMessage`；超时 `-32001`、取消 `-32800`、服务器退出/停止 `-32002`、JSON-RPC 错误码原样 |
+| 队列（独立类，可纯测） | `TLspOutboundQueue`（1024，满则 `Request=0`；通知满丢最旧**非生命周期**帧；同 MergeKey 只留最新 version 且**已出队后仍拒绝旧版本**）；`TLspResponseQueue`（1024，满丢最旧）；`TLspNotificationQueue`（256，满丢最旧）；三者 `Dropped` 计数 |
+| 线程 | 每 client 一个 `TWorkerThread`；worker 独占 transport；UI 只调公开 API；共享态一把 `INativeMutex`，持锁零 IO；`WaitStopped`/析构显式 join（5s 后强制 `WaitFor`，不 detach 悬空 Self） |
+| 依赖 | `code888.lsp.transport`（L3 同层）+ `code888.tools.lsp.codec`（L2）+ core base/json/builder/sync/thread.base/time/exception；**零 tui/editor 依赖** |
+
+**B. 生命周期与重启**
+
+- `Start`：spawn transport → worker 内发 `initialize(id=1)`，5s 内等响应（`InitTimeoutMs` 可注入）；成功缓存 result JSON、发 `initialized`、`lcsReady`；失败 `lcsFailed` + `LastError`。`initialize` 参数由 `JsonBuilder` 生成（`rootUri` 可配，空为 null）。
+- `Stop`：置停止标志（≤20ms 被 worker 看到）→ worker `shutdown`（等 2s）→ `exit` → 有界收尸；未退出由 transport `Stop` 击杀。`WaitStopped` join 后才算完成。
+- 异常退出（EOF/读错误/写失败/`TryWait` 真）：全部 pending 合成 `-32002`，清出队（旧连接帧不再发），`AutoRestart` 且此前已 ready 时按 **250/500/1000/2000ms** 退避重启（退避可被 Stop 以 20ms 粒度打断）；成功发 `code888/serverRestarted` 通知（params `{"attempt":N}`），bridge 据此在 UI 线程重放 didOpen。重启 4 次仍失败 → `lcsFailed`。
+- 服务器请求（`workspace/configuration` 等）：`workspace/configuration` 回 `[]`，其余回 `null`，并以 `code888/serverRequest` 通知入队（可观测）；**不做完整能力协商**（T6.3 按需扩展）。
+
+**C. 请求语义（可确定性门测）**
+
+- `Request`：单调 id（从 2 起，initialize 占 1）；入队满返回 **0**（未入队，不承诺 id）；pending 记 deadline。
+- `ScanTimeouts`：每 worker 循环扫一次，超时移除 + 合成 `-32001`（调用方拿到确定失败，不永久挂起）。
+- `Cancel`：移除 pending + 立即合成 `-32800` + 发 `$/cancelRequest`；之后同 id 真响应按未知 id 丢弃并计入 `UnknownResponses`（不覆盖已合成的取消结果）。
+- 停止时 pending 统一 `-32002`；启动失败时已排队的请求同样 `-32002`（不悬空）。
+
+**D. 背压与合并**
+
+- 出队满：`Request` 返回 0；`Notify` 扫描丢最旧非生命周期帧（`initialize/initialized/shutdown/exit/$/cancelRequest` + `textDocument/didOpen|didClose` 永不丢）+ `Dropped` 计数；若队列全是受保护帧则 `Notify=False`。didOpen/didClose 丢一次会让服务器文档状态永久缺失（后续 didChange/诊断全失效），故与生命周期同列；didSave 丢只影响保存动作，didChange 走版本合并。
+- `NotifyVersioned(MergeKey, Version, ...)`：同 key 未发帧新版本覆盖旧帧；已发出后仍用 per-key 最后版本记录拒绝回退（LSP didChange 版本单调）。版本历史在 `Clear`（新连接）重置。
+- 响应/通知队列满：丢最旧 + 计数（诊断洪泛不无限增长）。
+
+**E. 门测（`test_lsp_client` 29/29；L2 新增 13 腿）**
+
+| 腿 | 覆盖 |
+|---|---|
+| envelope dispatch | response / error-response / server-request / notification / invalid 五分类 |
+| outbound queue policy | 满拒绝、丢最旧非生命周期、生命周期 + didOpen/didClose 保护、版本合并、**已出队后旧版本拒绝** |
+| response/notification queues | 两队列满丢最旧 + 计数 |
+| client handshake/request | 假 transport 握手、`rootUri` 透传、initialized、hover 响应按 id、didOpen 通知 |
+| client request timeout | 100ms 超时 → `-32001` |
+| client cancel | `-32800` 立即、`$/cancelRequest` 已发、晚到真响应丢弃 |
+| client stop pending | shutdown/exit 已发、停止状态、pending `-32002` |
+| client restart | 首个 transport 初始化后退出 → 第二个接手、`serverRestarted` 通知、`RestartCount=1` |
+| client handshake timeout | 150ms 注入 → `lcsFailed` + `LastError` 含 timeout |
+| client bad frame/server request | 坏 JSON 计数不崩、`workspace/configuration` 回 `[]`、诊断通知可取 |
+| client notification cap | 400 帧洪泛 → 队列 ≤256、丢弃计数 ≥100 |
+| client real fake server | **真实子进程**：initialize/hover/didOpen→publishDiagnostics/优雅停止 |
+| start/stop cycles | 3 轮 Start→Ready→Stop→Stopped，3 个 transport，线程无泄漏 |
+
+**F. 实测修正（集成才发现，非猜测）**
+
+`LspInitializeParams` 改用 `JsonBuilder` 后少写一个 `EndObject`，params 少最后一个
+`}`；`LspFrameEncode` 的 `Content-Length` 按错误长度（少 1）发出，fake server
+按长度截断后把尾部当下一帧解析并退出（`server closed stdout`）。修复根对象
+闭合；由 `client real fake server` 腿钉住（该腿在修复前红、修复后绿）。
+**教训**：手工数 builder 嵌套不可靠，跨进程真交互腿必须保留。
+
+**G. 验收与证据**
+
+- `make test-lsp-client` **29/29**（连跑 3× 稳定；含真实 fake server + 3 轮启停）。
+- 入队实测（`TStopwatch`，n=10000/1000）：`Notify` avg 36.8µs / p50 52µs /
+  **p99 86µs** / max 156µs（满队丢最旧路径）；`Request` avg 2.3µs / p50 2.1µs /
+  **p99 8.9µs** / max 20.8µs——均 < 1ms 目标；测试为洪泛压力口径，不是稳态。
+- `check-modules` **edges=3019** 全登记（client 10 条边）；`check-core` **190**
+  capabilities missing 0（无新增 core 能力）；`check-duplication`/
+  `check-editor-structure`/`check-codelink-anchors`/`docs-check`/计数 **3567** PASS。
+- **负控 3 组**：A 超时扫描失效 → `request timeout` 红；B Cancel 不合成 →
+  `client cancel` 红；C 重启不发 `serverRestarted` → `client restart` 红；均
+  逐字节 `RESTORE=IDENTICAL` 后 29/0 复绿。
+- **R947b 独立复核**（同轮，最终代码）：`make -B` 重建后 **29/29 ×3**；独立探针
+  （同真实 `Notify/Request` 入队路径 + 假 transport worker 竞争，n=10000/1000）
+  三跑 **Notify p99 80–82µs / Request p99 3–16µs**（与首测 86/8.9 同量级，均远低于
+  1ms）；负控逐字复现：A `timeout response synthesized`、B `cancel code -32800`
+  （-32800→-32000）、C `restart notification`，各自 28/1，`RESTORE=IDENTICAL` 后
+  29/0。
+- **复核加固**：`didOpen/didClose` 纳入出队不可丢集合——队列满时若只剩它们，
+  `PushOrDropOldest` 返回 False 而非挤掉文档打开/关闭帧（丢失会让服务器文档状态
+  永久缺失）；`outbound queue policy` 腿新增断言钉住。29/29 复绿。
+- **聚合门口径（如实）**：`make test-tui` 在既有 **T-23** 时间门中断
+  （`model sel: switch <= 10ms (20ms)`，load 9.14，非 LSP 路径）；`test_loop`
+  隔离 **133/133**，tail 8 套件逐个全绿（statusproc 26、input 19、runner 14、
+  terminal 25、dirty 7、editor 104、rowrender 21、lsp 29）；`check-editor-1m`
+  **12/12 PASS**。不伪称一次聚合全绿。
+- **范围纪律**：诊断渲染/问题面板（T6.2）、补全/hover UI/goto/rename/format/
+  outline（T6.3）、UTF-16 列转换/影子文档/能力映射/重放（L4 bridge）不在本层；
+  `tools.lsp` 行为未改；LSP 未启用时零开销。

@@ -2262,6 +2262,22 @@ end;
 > 0 预算/有界停止/fail-soft），负控 3 组红→逐字节还原绿；`check-modules`
 > edges=3009、`check-core` 190 missing 0。下一步 L2 client（worker/队列/
 > 请求表/超时/取消/重启）。
+>
+> **L2 落地（2026-11-06，R947）**：`code888.lsp.client` 完成——一个有界
+> worker（出队 1024/响应 1024/通知 256，满丢最旧 + 计数；Request 满返回 0）、
+> 生命周期（initialize id 1/initialized → ready，shutdown/exit → stopped）、
+> 请求表（超时 `-32001`、取消 `-32800`、退出/停止 `-32002`、晚到响应丢弃）、
+> 崩溃退避重启（250/500/1000/2000ms，发 `code888/serverRestarted` 交 bridge
+> 重放）、服务器请求回空结果并记 `code888/serverRequest`、didChange 版本合并
+> （已出队后仍拒绝旧版本）。**集成实测修正**：initialize 参数 builder 少一个
+> `EndObject` 导致 Content-Length 少 1、服务器按错长度截帧后退出；真实 fake
+> server 腿修复前红、修复后绿。**复核加固（R947b）**：`didOpen/didClose` 与
+> 生命周期同列不可丢（队列满时不挤掉文档状态帧），`outbound queue policy` 腿
+> 新增断言；独立重建 29/29 ×3，入队三跑 Notify p99 80–82µs / Request p99
+> 3–16µs（<1ms）。`test_lsp_client` **29/29**（L2 13 腿，含真实
+> 子进程与 3 轮启停）；负控 3 组红→逐字节还原绿；`check-modules` edges=3019、
+> `check-core` 190 missing 0；聚合门 T-23 负载抖动已隔离复跑，尾 8 套件全绿。
+> 下一步 L4 bridge（UTF-16 列/影子文档/能力映射/重启重放/页面注入）。
 
 - **问题**：现有 `code888.tools.lsp` 是 agent 工具面，同步阻塞、无 timeout/cancel；编辑器未接 LSP。
 - **根因**：LSP 只按“工具调用”设计，没有面向编辑器的长生命周期会话。

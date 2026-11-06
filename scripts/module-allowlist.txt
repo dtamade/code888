@@ -267,6 +267,16 @@ code888.hooks.runner	nextpas.core.base	baseline	-
 code888.hooks.runner	nextpas.core.platform.thread	baseline	-
 code888.hooks.runner	nextpas.core.sync	baseline	-
 code888.hooks.runner	nextpas.core.thread.channel	baseline	-
+code888.lsp.client	code888.lsp.transport	baseline	-
+code888.lsp.client	code888.tools.lsp.codec	baseline	-
+code888.lsp.client	nextpas.core.base	baseline	-
+code888.lsp.client	nextpas.core.exception	baseline	-
+code888.lsp.client	nextpas.core.json	baseline	-
+code888.lsp.client	nextpas.core.json.builder	baseline	-
+code888.lsp.client	nextpas.core.json.value	baseline	-
+code888.lsp.client	nextpas.core.sync	baseline	-
+code888.lsp.client	nextpas.core.thread.base	baseline	-
+code888.lsp.client	nextpas.core.time	baseline	-
 code888.lsp.transport	code888.tools.lsp.codec	baseline	-
 code888.lsp.transport	nextpas.core.base	baseline	-
 code888.lsp.transport	nextpas.core.exception	baseline	-

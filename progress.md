@@ -14677,3 +14677,25 @@
   - `check-modules` **304 单元 / edges=3009**、`check-core` **190** missing 0、`docs-check`（3554 / 74 二进制 / 34 套件）复验 PASS；L1 收口时 `git diff --check` 干净（其后同 lane 写者转入 L2：`lsp.client`/envelope/factory WIP，不在本条目内）。
 - 结论：L1 完成，`TLspTransportBase` 窄口为 L2 client 提供可测试缝；实现顺序进入 client（worker 线程 + 有界队列 + 请求表/超时/取消/重启）。
 - 下一步：L2 `code888.lsp.client`（R947）。
+
+## R947 — T6.1 L2 异步 client（2026-11-06）
+
+- 时间：开始 2026-11-06 17:05；结束 2026-11-06 17:45（CST，R947b 复核收口）。
+- 目标：交付长生命周期 LSP client 服务——worker 线程、有界队列、请求表/超时/取消、崩溃退避重启、非阻塞轮询；用脚本化假 transport + 真实 fake server 双层取证。
+- 改动：
+  - `src/code888.lsp.client.pas`（新，layer 3）：`TLspClientState` 六态；`TLspClientResponse`；三个有界队列类（`TLspOutboundQueue` 1024 + 生命周期保护 + 版本合并/历史、`TLspResponseQueue` 1024、`TLspNotificationQueue` 256）；`TLspClient`（worker 线程、互斥保护共享态、initialize/handshake、shutdown/exit、请求表/超时扫描/Cancel、退避重启 + `code888/serverRestarted`、服务器请求回空结果 + `code888/serverRequest`、stderr 排水、统计计数、WaitReady/WaitStopped/显式 join）；`RootUri/RequestTimeoutMs/InitTimeoutMs/AutoRestart` 可注入。
+  - `src/code888.lsp.transport.pas`：增 `ILspTransportFactory` + `TLspStdioTransportFactory`（client 重启需新实例；门测假工厂）。
+  - `src/code888.tools.lsp.codec.pas`：additive `TLspEnvelopeKind` + `LspParseEnvelope`（response/server-request/notification/invalid 分类；不改既有函数行为）。
+  - `tests/tui/test_lsp_client.lpr`：uses 加 `thread.init`/`client`/`sync`；新增脚本化 `TFakeTransport`/`TFakeFactory` + 13 条 L2 腿（envelope/出队策略/响应通知队列/client 握手请求/超时/取消/停止 pending/重启/握手超时/坏帧+服务器请求/通知帽/真实 fake server/3 轮启停）；`RootUri` 透传断言。
+  - 文档：CONTRACT §88、remediation L2 块、ROADMAP L2 证据 + 下一步 bridge、module-registry `lsp` 行、`docs/testing.md` 计数 3567、allowlist regen edges=3019、本轮 progress。
+- 实测修正（集成才发现）：
+  - `LspInitializeParams` 改 `JsonBuilder` 后少写一个 `EndObject`，params 少最后一个 `}`，`Content-Length` 比真实 body 少 1；fake server 按错误长度截断后把尾部当下一帧解析而退出（`server closed stdout`）。补齐根对象闭合后 `client real fake server` 腿由红转绿，该腿保留为跨进程真交互承重测试。
+  - 出队 `PushVersioned` 初始只在未出队帧里查版本，已发出的旧版本仍可重排——补 per-key 最后版本历史（`Clear` 重置），纯队列腿先红后绿。
+- 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-client` **29/29**（连跑 3× 稳定；含真实 fake server 与 3 轮 Start/Stop）；入队压力实测（`TStopwatch` n=10000/1000）：Notify avg 36.8µs / p50 52µs / p99 **86µs** / max 156µs；Request avg 2.3µs / p50 2.1µs / p99 **8.9µs** / max 20.8µs（均 <1ms）；`check-modules` enforce PASS **edges=3019** registered=3019 unregistered=0 expired=0 dead=0；`check-core` **190** capabilities missing 0；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`/`gen-test-count`(3567) PASS。**负控 3 组**：A 超时扫描失效 → 28/1（`request timeout`）；B Cancel 不合成 → 28/1（`cancel synthesized response`）；C 重启不发 `serverRestarted` → 28/1（`restart notification`）；均逐字节 `RESTORE=IDENTICAL` 后 29/0 复绿。零 core 反哺。
+- 接管复核（R947b，同轮独立复验，最终代码）：
+  - `make -B` 重建后 **29/29 ×3**；独立探针（真实 `Notify/Request` 入队路径 + 假 transport worker 竞争，n=10000/1000）三跑 **Notify p99 80–82µs / Request p99 3–16µs**（与首测 86/8.9 同量级，均远低于 1ms）。
+  - 负控逐字复现：A 超时扫描失效 → 28/1（`timeout response synthesized`）；B Cancel `-32800`→`-32000` → 28/1（`cancel code -32800`）；C 重启不发通知 → 28/1（`restart notification`）；均 `RESTORE=IDENTICAL` 后 29/0。
+  - 复核加固：把 `textDocument/didOpen|didClose` 纳入出队不可丢集合（队列满且只剩受保护帧时 `PushOrDropOldest=False`），`outbound queue policy` 腿新增断言；29/29 复绿。理由：didOpen 丢一次会让服务器永远不知道文档存在，didClose 丢会泄漏服务器文档状态，均非幂等可重放。
+  - 聚合门（如实）：`make test-tui` 在既有 T-23 时间门中断（`switch <= 10ms (20ms)`，load 9.14，非 LSP 路径）；`test_loop` 隔离 **133/133**，tail 8 套件全绿（statusproc 26、input 19、runner 14、terminal 25、dirty 7、editor 104、rowrender 21、lsp 29）；`check-editor-1m` **12/12 PASS**；静态门 **305 单元 / edges=3019 / docs 3567 / check-core 190** 全绿。
+- 结论：L2 完成；client 可作为 L4 bridge 的后端。下一步 L4 `code888.tui.lsp.bridge`（实现 `IEditorLspPort`：UTF-8 字节 change→UTF-16 range、影子文档、能力 JSON→11 项集合、重启重放、页面注入）与全量门收口。
+- 下一步：L4 bridge（R948）。

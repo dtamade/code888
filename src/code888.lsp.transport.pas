@@ -71,6 +71,25 @@ type
     function StderrDroppedBytes: Int64; virtual; abstract;
   end;
 
+  { 传输工厂：client 在启动/崩溃重启时都需要**新实例**（旧管道不可复用）；
+    门测用假工厂返回脚本化 transport，不起进程。 }
+  ILspTransportFactory = interface
+    ['{B7D2F4A1-3C8E-4A69-8D52-1F0C9E7B6A43}']
+    function CreateTransport(out AErr: string): TLspTransportBase;
+  end;
+
+  { stdio 传输工厂（真实实现；假工厂在门测里实现同一接口）。 }
+  TLspStdioTransportFactory = class(TInterfacedObject, ILspTransportFactory)
+  private
+    FExe: string;
+    FArgs: TStringArray;
+    FWorkDir: string;
+  public
+    constructor Create(const AExe: string; const AArgs: array of string;
+      const AWorkDir: string = '');
+    function CreateTransport(out AErr: string): TLspTransportBase;
+  end;
+
   { stdio 传输。非线程安全：同一实例只允许一个 worker 线程调用。 }
   TLspStdioTransport = class(TLspTransportBase)
   private
@@ -126,6 +145,26 @@ type
   end;
 
 implementation
+
+constructor TLspStdioTransportFactory.Create(const AExe: string;
+  const AArgs: array of string; const AWorkDir: string);
+var
+  LI: Integer;
+begin
+  inherited Create;
+  FExe := AExe;
+  SetLength(FArgs, System.Length(AArgs));
+  for LI := 0 to High(AArgs) do
+    FArgs[LI] := AArgs[LI];
+  FWorkDir := AWorkDir;
+end;
+
+function TLspStdioTransportFactory.CreateTransport(
+  out AErr: string): TLspTransportBase;
+begin
+  AErr := '';
+  Result := TLspStdioTransport.Create(FExe, FArgs, FWorkDir);
+end;
 
 function LspStderrRingAppend(var ARing: TLspStderrRing;
   const AChunk: string; ACapBytes: Integer): Boolean;
