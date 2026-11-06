@@ -5,7 +5,7 @@
 > 门测计数单源（`scripts/gen-test-count.sh --emit` 生成，`--check` 校验）：
 >
 <!-- GEN:TEST-COUNT:BEGIN -->
-light_targets=20 light_binaries=74 ttest_entries=3567
+light_targets=20 light_binaries=74 ttest_entries=3579
 <!-- GEN:TEST-COUNT:END -->
 
 > 通过条目数唯一记录见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本页不复制数字。

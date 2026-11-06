@@ -176,6 +176,10 @@ type
       virtual; abstract;
     function InitResultJson: string; virtual; abstract;
     function LastError: string; virtual; abstract;
+    { 会话代际：每次新连接（首次 Start / 重启成功）单调 +1。L4 桥据此在
+      任何入口发现「换了服务器」，丢弃上一连接的关闭墓碑并全量重放，
+      不依赖 serverRestarted 通知的轮询时序。 }
+    function SessionGeneration: Int64; virtual; abstract;
   end;
 
   TLspClient = class(TLspClientBase)
@@ -208,6 +212,7 @@ type
     FUnknownResponses: Int64;
     FBadFrames: Int64;
     FRestartCount: Integer;
+    FSessionGeneration: Int64;
     procedure Lock;
     procedure Unlock;
     function StopRequested: Boolean;
@@ -266,6 +271,7 @@ type
     function UnknownResponses: Int64;
     function BadFrames: Int64;
     function RestartCount: Integer;
+    function SessionGeneration: Int64; override;
 
     property AutoRestart: Boolean read FAutoRestart write FAutoRestart;
     property RequestTimeoutMs: Int64 read FRequestTimeoutMs
@@ -1150,6 +1156,7 @@ begin
       Lock;
       try
         FRestartCount := LAttempt;
+        Inc(FSessionGeneration);
       finally
         Unlock;
       end;
@@ -1369,6 +1376,12 @@ begin
     Exit;
   end;
   FTransport := LTransport;
+  Lock;
+  try
+    Inc(FSessionGeneration);
+  finally
+    Unlock;
+  end;
   FWorker := TLspClientWorker.Create(Self);
   FWorker.Start;
   Result := True;
@@ -1680,6 +1693,16 @@ begin
   Lock;
   try
     Result := FRestartCount;
+  finally
+    Unlock;
+  end;
+end;
+
+function TLspClient.SessionGeneration: Int64;
+begin
+  Lock;
+  try
+    Result := FSessionGeneration;
   finally
     Unlock;
   end;

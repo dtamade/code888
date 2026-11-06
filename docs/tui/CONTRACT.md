@@ -5562,3 +5562,89 @@ byte（代价 ≤3 字节），诊断日志不为半个码位开天窗。`PollSt
 - **范围纪律**：诊断渲染/问题面板（T6.2）、补全/hover UI/goto/rename/format/
   outline（T6.3）、UTF-16 列转换/影子文档/能力映射/重放（L4 bridge）不在本层；
   `tools.lsp` 行为未改；LSP 未启用时零开销。
+
+## 89. T6.1 L3 `tui.lsp.bridge` 落地（2026-11-06，R948）
+
+> 本层是 `IEditorLspPort` 的**唯一实现**（layer 4，`code888.tui.lsp.bridge`），
+> 把编辑器语义（UTF-8 字节/版本/影子文档）接到 L3 `code888.lsp.client`；
+> 不碰进程/线程/管道。页面装配点（创建 client、按语言起服务器、轮询队列并
+> 注入 session）留到 T6.2/T6.3，避免在诊断/特性消费方未就绪时引入常驻子进程。
+
+**A. 单元/API**
+
+| 面 | 契约 |
+|---|---|
+| 纯函数 | `LspPathToUri`（Windows 盘符归一 + 非保留字符 `%XX`）；`LspApplyByteChange`（UTF-8 字节 change，越界/码位中间 fail-closed）；`LspUtf16ColOfByte`（行内前缀 → UTF-16 code units，4 字节码位 = 2）；`LspPositionOfByte`（全文任意字节偏移 → line/character，CRLF 归一行）；`LspRangeJson` / `LspRangeJsonForBuffer`（跨行 range；后者走 `TTextBuffer` 行索引）；`LspCapabilitiesFromInitialize`（11 项 provider 键 → 集合，未知键忽略） |
+| `TEditorLspBridge` | `IEditorLspPort` 实现：影子文档 `TEditorLspDoc{Path, Buf: TTextBuffer(owned), LangId, Uri, Version, Sent, NeedClose, Closed}`；`LspEditorBridgeCreate(const AClient: TLspClientBase): IEditorLspPort`；client **借用**（bridge 不 Stop/Free）；所有方法 UI 线程调用，零 IO/线程 |
+| 依赖 | `code888.lsp.client`(3) + `code888.tui.editor.lsp`(4 同层) + core.base/json/builder/value/text.buffer；**无进程/管道/线程单元** |
+
+影子文档用 core `TTextBuffer`（AVL rope + 行首索引）：`DidChange` 的 range 在
+**改动前** buffer 上 `SnapEdit` 校验 + `LspRangeJsonForBuffer` 计算（O(log n +
+行内字节)），再 `Edit` 推进；不对整文件转码，不建第二套行表。
+
+**B. 语义（实测修正后的最终形态）**
+
+- `DidOpen`：同路径同内容/语言重复打开**幂等**（不重发 didOpen，LSP 不允许对
+  已打开文档重复 open）；内容变化或此前关闭未确认 → `NeedClose=True`，先
+  didClose 再 didOpen 全量。
+- `DidChange`：版本必须严格递增；`SnapEdit` 归一化后的 range 与请求不一致
+  （越界/码位中间）→ `BadChanges++` fail-closed；range 基于改动前 buffer，
+  character 为 UTF-16 code units；增量 didChange 精确入队（`NotifyExact`，满则
+  False）。**队列满**：影子已推进，置 `Sent=False + NeedClose=True`，下一拍
+  `FlushUnsentDocs` 先 didClose 再 didOpen 全量重放（同一连接重复 didOpen 是
+  协议违规）。此路径由 `resync/idempotence` 腿钉住（去掉 `Sent=False` 时
+  精确红在 `resync closes old doc`）。
+- `DidSave`：精确入队；失败只 `SavesDropped++`，不把文档标记为未开（否则会
+  对已打开文档重复 didOpen；保存动作丢失不影响文档状态一致性）。
+- `DidClose`：精确入队；失败保留墓碑 `Closed=True + NeedClose=True`，由
+  `FlushUnsentDocs` 补发成功后移除；服务器从未见过的文档直接移除，不发帧。
+- **重启重放**：client 新增 `SessionGeneration`（首次 Start/重启成功单调 +1）。
+  bridge 在**任何入口**发现代际变化即 `ResetForNewSession`：丢弃上一连接的
+  关闭墓碑、清 `NeedClose`、重解析能力、全量 didOpen；`code888/serverRestarted`
+  通知也被消费（不透传页面）。`TryTakeNotification` **先消费 client 通知再
+  RefreshReady**，避免把旧连接的 didClose 补发到新服务器（`restart tombstone`
+  腿钉住）。
+- 响应：成功透传 result JSON；错误包成 `{"error":{"code","message"}}` 供页面
+  统一处理。通知：`code888/serverRequest` 由 client 回空结果后吞掉；
+  `code888/serverRestarted` 由 bridge 消费；其余原样透传（含 publishDiagnostics）。
+- 未就绪：所有发送延后到 client `lcsReady`；影子文档先累积，ready 后全量
+  didOpen（`close while not ready` 腿：未 ready 就关闭的文档一颗帧都不发）。
+
+**C. 门测（`test_lsp_client` 41/41；L3 12 腿）**
+
+| 腿 | 覆盖 |
+|---|---|
+| utf16 columns/apply | ASCII/CJK/emoji/combining/clamp；字节 change 替换/插入/删除/越界/码位中间 |
+| capability/uri parse | 11 provider 键、bool/object、未知键忽略；Unix/Windows URI 转义 |
+| bridge open/change/save/close | didOpen 文本/语言、didChange range/text、didSave、didClose |
+| bridge utf16 changes | CJK/emoji 增量 range 的 UTF-16 列 |
+| bridge multiline change | 删除跨行 `b\nc` → start line0/char1、end line1/char0；CRLF 同形 |
+| bridge lifecycle | 幂等 open、close 墓碑补发、失败 close 后重开先 close、didSave 失败不重开 |
+| bridge close while not ready | 未 ready 打开再关闭：零 didOpen/零 didClose |
+| bridge restart tombstone | 重启丢弃旧连接关闭墓碑，不向新服务器发 stale didClose |
+| bridge restart replay | 重启后两文档全量 didOpen、能力刷新、后续诊断透传 |
+| bridge responses/filters | 成功/错误响应包装、serverRequest/serverRestarted 过滤 |
+| bridge not-ready deferral | 未 ready 请求返回 0、文档累积、ready 后重放 |
+| bridge resync/idempotence | 重复 open 幂等、内容变化先关后开、队列满 close+open 全量重放、didSave 失败不重开、close 墓碑补发后重开无需二次 close |
+
+**D. 验收与证据**
+
+- `make test-lsp-client` **41/41**（连跑 2×；含 29 条 L1/L2 + 12 条 L3）。
+- **负控 3 组**：A UTF-16 surrogate 加 2 改为加 1 → 40/1（`utf16 emoji surrogate pair`）；
+  B 换行不记 line → 39/2（`range multiline end` + `bridge multiline end`）；
+  C didChange 队列满不清 `Sent` → 40/1（`resync closes old doc`）；均逐字节
+  `RESTORE=IDENTICAL` 后 41/0 复绿。
+- **1MiB 逐键探针**（真实 `DidChange` 路径 + 黑 hole client，1000 行 ×1024B，
+  n=10000，3×）：p50 **10µs**、p99 **27–28µs**、max 62–66µs——满足 §86 H 的
+  ≤100µs/键目标（LSP 未接线时对编辑器零开销）。
+- `check-modules` **306 单元 / edges=3026** 全登记（bridge 7 条边：
+  client + editor.lsp + core.base/json/builder/value/text.buffer）；
+  `check-core` **190** capabilities missing 0；`check-duplication`/
+  `check-editor-structure`/`check-codelink-anchors`/`docs-check`/计数 **3579** PASS。
+- 聚合门（如实）：`make test-tui` 在既有 **T-23** 时间门中断（`switch <= 10ms
+  (11ms)`，load 10.05，非 LSP 路径）；`test_loop` 隔离 **133/133**，tail 8 套件
+  全绿（statusproc 26、input 19、runner 14、terminal 25、dirty 7、editor 104、
+  rowrender 21、lsp 41）；`check-editor-1m` **12/12 PASS**。
+- **范围纪律**：诊断渲染/问题面板（T6.2）、补全/hover/goto/rename/format/outline
+  （T6.3）、按语言发现/启动服务器与页面注入（装配）不在本层；`tools.lsp` 与
+  编辑器页面行为未改；LSP 未启用时零开销。零 core 反哺。

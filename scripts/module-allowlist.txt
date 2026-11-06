@@ -1972,6 +1972,13 @@ code888.tui.loop.services	nextpas.core.tui.buffer	baseline	-
 code888.tui.loop.services	nextpas.core.tui.cell	baseline	-
 code888.tui.loop.services	nextpas.core.tui.task	baseline	-
 code888.tui.loop.services	nextpas.core.tui.terminal	baseline	-
+code888.tui.lsp.bridge	code888.lsp.client	baseline	-
+code888.tui.lsp.bridge	code888.tui.editor.lsp	baseline	-
+code888.tui.lsp.bridge	nextpas.core.base	baseline	-
+code888.tui.lsp.bridge	nextpas.core.json	baseline	-
+code888.tui.lsp.bridge	nextpas.core.json.builder	baseline	-
+code888.tui.lsp.bridge	nextpas.core.json.value	baseline	-
+code888.tui.lsp.bridge	nextpas.core.text.buffer	baseline	-
 code888.tui.memo	code888.version	baseline	-
 code888.tui.memo	nextpas.core.base	baseline	-
 code888.tui.memo	nextpas.core.checksum.fnv64	baseline	-

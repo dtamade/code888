@@ -25,7 +25,8 @@ uses
   code888.tools.lsp.codec,
   code888.lsp.transport,
   code888.lsp.client,
-  code888.tui.editor.lsp;
+  code888.tui.editor.lsp,
+  code888.tui.lsp.bridge;
 
 procedure TestChangeMake;
 var
@@ -1328,6 +1329,751 @@ begin
   end;
 end;
 
+{ ── T6.1 L4：假 client + 编辑器桥 ── }
+
+type
+  TFakeLspNote = record
+    Method: string;
+    ParamsJson: string;
+  end;
+
+  TFakeLspClient = class(TLspClientBase)
+  private
+    FState: TLspClientState;
+    FInit: string;
+    FLastError: string;
+    FSentMethods: array of string;
+    FSentParams: array of string;
+    FNotes: array of TFakeLspNote;
+    FNoteHead: Integer;
+    FResps: array of TLspClientResponse;
+    FRespHead: Integer;
+    FNextId: Int64;
+    FSessionGeneration: Int64;
+  public
+    AllowNotify: Boolean;
+    constructor Create;
+    function Start(out AErr: string): Boolean; override;
+    procedure Stop; override;
+    function WaitReady(ATimeoutMs: Int32): Boolean; override;
+    function WaitStopped(ATimeoutMs: Int32): Boolean; override;
+    function State: TLspClientState; override;
+    function Request(const AMethod, AParamsJson: string): Int64; override;
+    procedure Cancel(ARequestId: Int64); override;
+    function NotifyExact(const AMethod, AParamsJson: string): Boolean; override;
+    function TryTakeResponse(out AResponse: TLspClientResponse): Boolean; override;
+    function TryTakeNotification(out AMethod, AParamsJson: string): Boolean; override;
+    function InitResultJson: string; override;
+    function LastError: string; override;
+    function SessionGeneration: Int64; override;
+    procedure SetState(AState: TLspClientState);
+    procedure BumpGeneration;
+    procedure SetInit(const AInit: string);
+    procedure PushNotification(const AMethod, AParamsJson: string);
+    procedure PushResponse(const AResponse: TLspClientResponse);
+    function SentCount: Integer;
+    function CountSent(const AMethod: string): Integer;
+    function SentMethodAt(AIndex: Integer): string;
+    function SentParamsAt(AIndex: Integer): string;
+    function LastParams(const AMethod: string): string;
+  end;
+
+constructor TFakeLspClient.Create;
+begin
+  inherited Create;
+  FState := lcsStopped;
+  FInit := '';
+  FLastError := '';
+  FSentMethods := nil;
+  FSentParams := nil;
+  FNotes := nil;
+  FNoteHead := 0;
+  FResps := nil;
+  FRespHead := 0;
+  FNextId := 2;
+  FSessionGeneration := 0;
+  AllowNotify := True;
+end;
+
+function TFakeLspClient.Start(out AErr: string): Boolean;
+begin
+  AErr := '';
+  FState := lcsReady;
+  Result := True;
+end;
+
+procedure TFakeLspClient.Stop;
+begin
+  FState := lcsStopped;
+end;
+
+function TFakeLspClient.WaitReady(ATimeoutMs: Int32): Boolean;
+begin
+  Result := FState = lcsReady;
+end;
+
+function TFakeLspClient.WaitStopped(ATimeoutMs: Int32): Boolean;
+begin
+  Result := FState in [lcsStopped, lcsFailed];
+end;
+
+function TFakeLspClient.State: TLspClientState;
+begin
+  Result := FState;
+end;
+
+function TFakeLspClient.Request(const AMethod,
+  AParamsJson: string): Int64;
+begin
+  Result := FNextId;
+  Inc(FNextId);
+end;
+
+procedure TFakeLspClient.Cancel(ARequestId: Int64);
+begin
+end;
+
+function TFakeLspClient.NotifyExact(const AMethod,
+  AParamsJson: string): Boolean;
+begin
+  if not AllowNotify then
+    Exit(False);
+  SetLength(FSentMethods, System.Length(FSentMethods) + 1);
+  SetLength(FSentParams, System.Length(FSentParams) + 1);
+  FSentMethods[High(FSentMethods)] := AMethod;
+  FSentParams[High(FSentParams)] := AParamsJson;
+  Result := True;
+end;
+
+function TFakeLspClient.TryTakeResponse(
+  out AResponse: TLspClientResponse): Boolean;
+begin
+  AResponse := Default(TLspClientResponse);
+  if FRespHead >= System.Length(FResps) then
+    Exit(False);
+  AResponse := FResps[FRespHead];
+  Inc(FRespHead);
+  Result := True;
+end;
+
+function TFakeLspClient.TryTakeNotification(out AMethod,
+  AParamsJson: string): Boolean;
+begin
+  AMethod := '';
+  AParamsJson := '';
+  if FNoteHead >= System.Length(FNotes) then
+    Exit(False);
+  AMethod := FNotes[FNoteHead].Method;
+  AParamsJson := FNotes[FNoteHead].ParamsJson;
+  Inc(FNoteHead);
+  Result := True;
+end;
+
+function TFakeLspClient.InitResultJson: string;
+begin
+  Result := FInit;
+end;
+
+function TFakeLspClient.LastError: string;
+begin
+  Result := FLastError;
+end;
+
+function TFakeLspClient.SessionGeneration: Int64;
+begin
+  Result := FSessionGeneration;
+end;
+
+procedure TFakeLspClient.BumpGeneration;
+begin
+  Inc(FSessionGeneration);
+end;
+
+procedure TFakeLspClient.SetState(AState: TLspClientState);
+begin
+  FState := AState;
+end;
+
+procedure TFakeLspClient.SetInit(const AInit: string);
+begin
+  FInit := AInit;
+end;
+
+procedure TFakeLspClient.PushNotification(const AMethod,
+  AParamsJson: string);
+begin
+  SetLength(FNotes, System.Length(FNotes) + 1);
+  FNotes[High(FNotes)].Method := AMethod;
+  FNotes[High(FNotes)].ParamsJson := AParamsJson;
+end;
+
+procedure TFakeLspClient.PushResponse(const AResponse: TLspClientResponse);
+begin
+  SetLength(FResps, System.Length(FResps) + 1);
+  FResps[High(FResps)] := AResponse;
+end;
+
+function TFakeLspClient.SentCount: Integer;
+begin
+  Result := System.Length(FSentMethods);
+end;
+
+function TFakeLspClient.CountSent(const AMethod: string): Integer;
+var
+  LI: Integer;
+begin
+  Result := 0;
+  for LI := 0 to High(FSentMethods) do
+    if FSentMethods[LI] = AMethod then
+      Inc(Result);
+end;
+
+function TFakeLspClient.SentMethodAt(AIndex: Integer): string;
+begin
+  if (AIndex >= 0) and (AIndex < System.Length(FSentMethods)) then
+    Result := FSentMethods[AIndex]
+  else
+    Result := '';
+end;
+
+function TFakeLspClient.SentParamsAt(AIndex: Integer): string;
+begin
+  if (AIndex >= 0) and (AIndex < System.Length(FSentParams)) then
+    Result := FSentParams[AIndex]
+  else
+    Result := '';
+end;
+
+function TFakeLspClient.LastParams(const AMethod: string): string;
+var
+  LI: Integer;
+begin
+  Result := '';
+  for LI := 0 to High(FSentMethods) do
+    if FSentMethods[LI] = AMethod then
+      Result := FSentParams[LI];
+end;
+
+procedure TestLspUtf16AndApply;
+var
+  LNew: string;
+  LRes: TLspApplyResult;
+begin
+  CheckEqual(Int64(0), Int64(LspUtf16ColOfByte('abc', 0)), 'utf16 ascii 0');
+  CheckEqual(Int64(3), Int64(LspUtf16ColOfByte('abc', 3)), 'utf16 ascii 3');
+  CheckEqual(Int64(1), Int64(LspUtf16ColOfByte(#$E4#$B8#$AD, 3)),
+    'utf16 CJK one unit');
+  CheckEqual(Int64(2), Int64(LspUtf16ColOfByte('a' + #$E4#$B8#$AD, 4)),
+    'utf16 ascii + CJK');
+  { U+1F600 = F0 9F 98 80 → 2 UTF-16 code units。 }
+  CheckEqual(Int64(2), Int64(LspUtf16ColOfByte(#$F0#$9F#$98#$80, 4)),
+    'utf16 emoji surrogate pair');
+  CheckEqual(Int64(3),
+    Int64(LspUtf16ColOfByte('a' + #$F0#$9F#$98#$80 + 'b', 5)),
+    'utf16 ascii + emoji');
+  CheckEqual(Int64(4),
+    Int64(LspUtf16ColOfByte('a' + #$F0#$9F#$98#$80 + 'b', 6)),
+    'utf16 ascii + emoji + ascii');
+  { e + U+0301（combining）是两个码位 → 2 units。 }
+  CheckEqual(Int64(2),
+    Int64(LspUtf16ColOfByte('e' + #$CC#$81, 3)), 'utf16 combining');
+  CheckEqual(Int64(3), Int64(LspUtf16ColOfByte('abc', 99)),
+    'utf16 clamps overlong');
+
+  LRes := LspApplyByteChange('abc', EditorLspChangeMake(1, 1, 'X'), LNew);
+  CheckEqual(Int64(Ord(larApplied)), Int64(Ord(LRes)), 'apply replace ok');
+  CheckEqual('aXc', LNew, 'apply replace text');
+  LRes := LspApplyByteChange('abc', EditorLspChangeMake(3, 0, 'Z'), LNew);
+  CheckEqual('abcZ', LNew, 'apply insert tail');
+  LRes := LspApplyByteChange('abc', EditorLspChangeMake(1, 2, ''), LNew);
+  CheckEqual('a', LNew, 'apply delete range');
+  LRes := LspApplyByteChange('abc', EditorLspChangeMake(4, 0, 'x'), LNew);
+  CheckEqual(Int64(Ord(larInvalidRange)), Int64(Ord(LRes)),
+    'apply overlong range rejected');
+  LRes := LspApplyByteChange(#$E4#$B8#$AD, EditorLspChangeMake(2, 0, 'x'),
+    LNew);
+  CheckEqual(Int64(Ord(larInvalidUtf8)), Int64(Ord(LRes)),
+    'apply split codepoint rejected');
+  LRes := LspApplyByteChange(#$E4#$B8#$AD, EditorLspChangeMake(0, 1, 'x'),
+    LNew);
+  CheckEqual(Int64(Ord(larInvalidUtf8)), Int64(Ord(LRes)),
+    'apply partial first byte rejected');
+
+  CheckTrue(Pos('"start":{"line":0,"character":1}',
+    LspRangeJson('a' + #$E4#$B8#$AD, 1, 4)) > 0,
+    'range start ascii');
+  CheckTrue(Pos('"end":{"line":0,"character":2}',
+    LspRangeJson('a' + #$E4#$B8#$AD, 1, 4)) > 0,
+    'range end CJK');
+  CheckTrue(Pos('"character":1',
+    LspRangeJson('a' + #$F0#$9F#$98#$80 + 'b', 1, 5)) > 0,
+    'range emoji start');
+  CheckTrue(Pos('"character":3',
+    LspRangeJson('a' + #$F0#$9F#$98#$80 + 'b', 1, 5)) > 0,
+    'range emoji end');
+
+  { 多行：行号与行内 UTF-16 列都要正确，不是固定 line 0。 }
+  CheckTrue(Pos('"start":{"line":0,"character":1}',
+    LspRangeJson('ab' + #10 + 'cd', 1, 3)) > 0, 'range multiline start');
+  CheckTrue(Pos('"end":{"line":1,"character":0}',
+    LspRangeJson('ab' + #10 + 'cd', 1, 3)) > 0, 'range multiline end');
+  CheckTrue(Pos('"end":{"line":2,"character":1}',
+    LspRangeJson('a' + #10 + 'b' + #10 + 'cd', 0, 5)) > 0,
+    'range two newlines');
+  { CRLF：偏移落在 \r / \n 上都算上一行行尾。 }
+  CheckTrue(Pos('"end":{"line":1,"character":0}',
+    LspRangeJson('ab' + #13#10 + 'cd', 1, 4)) > 0, 'range CRLF end');
+  CheckTrue(Pos('"end":{"line":0,"character":2}',
+    LspRangeJson('ab' + #13#10 + 'cd', 1, 2)) > 0, 'range CRLF at CR');
+  { 孤立 \r 也是换行。 }
+  CheckTrue(Pos('"start":{"line":1,"character":0}',
+    LspRangeJson('ab' + #13 + 'cd', 3, 5)) > 0, 'range lone CR line');
+  { 跨行 + emoji：第二行行内 UTF-16 列按 surrogate 计。 }
+  CheckTrue(Pos('"end":{"line":1,"character":2}',
+    LspRangeJson('x' + #10 + #$F0#$9F#$98#$80 + 'y', 0, 6)) > 0,
+    'range multiline emoji');
+  { 偏移落在码位中间：钳到码位起点（fail-soft，不抛异常）。 }
+  CheckTrue(Pos('"character":1',
+    LspRangeJson('a' + #$F0#$9F#$98#$80, 3, 3)) > 0,
+    'range split codepoint clamps');
+end;
+
+procedure TestLspCapabilitiesParse;
+var
+  LInit: string;
+  LCaps: TEditorLspCapabilities;
+begin
+  LInit := '{"capabilities":{"completionProvider":{"triggerCharacters":["."]},' +
+    '"hoverProvider":true,"signatureHelpProvider":{},"definitionProvider":true,' +
+    '"referencesProvider":true,"renameProvider":true,"codeActionProvider":true,' +
+    '"documentFormattingProvider":true,"semanticTokensProvider":{},"inlayHintProvider":{},' +
+    '"diagnosticProvider":{"interFileDependencies":true},"unknownProvider":true,' +
+    '"workspace":{"workspaceFolders":true}}}';
+  LCaps := LspCapabilitiesFromInitialize(LInit);
+  CheckTrue(elcCompletion in LCaps, 'cap completion');
+  CheckTrue(elcHover in LCaps, 'cap hover');
+  CheckTrue(elcSignature in LCaps, 'cap signature');
+  CheckTrue(elcDefinition in LCaps, 'cap definition');
+  CheckTrue(elcReferences in LCaps, 'cap references');
+  CheckTrue(elcRename in LCaps, 'cap rename');
+  CheckTrue(elcCodeAction in LCaps, 'cap codeAction');
+  CheckTrue(elcFormat in LCaps, 'cap format');
+  CheckTrue(elcSemanticTokens in LCaps, 'cap semanticTokens');
+  CheckTrue(elcInlayHints in LCaps, 'cap inlayHints');
+  CheckTrue(elcDiagnostics in LCaps, 'cap diagnostics');
+
+  LCaps := LspCapabilitiesFromInitialize(
+    '{"capabilities":{"hoverProvider":false,"definitionProvider":true}}');
+  CheckFalse(elcHover in LCaps, 'cap false provider ignored');
+  CheckTrue(elcDefinition in LCaps, 'cap true provider kept');
+  CheckTrue(LspCapabilitiesFromInitialize('') = [], 'cap empty init');
+  CheckTrue(LspCapabilitiesFromInitialize('not json') = [], 'cap bad json');
+
+  CheckEqual('file:///a/b%20c.pas', LspPathToUri('/a/b c.pas'), 'uri space');
+  CheckEqual('file:///C:/x/y.pas', LspPathToUri('C:\x\y.pas'), 'uri windows');
+end;
+
+procedure TestBridgeOpenChangeSaveClose;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    CheckTrue(elcHover in Port.Capabilities, 'bridge caps from init');
+
+    Port.DidOpen('a.pas', 'abc', 'pascal');
+    CheckEqual(1, Fake.CountSent('textDocument/didOpen'),
+      'bridge didOpen sent once');
+    CheckTrue(Pos('"text":"abc"', Fake.LastParams('textDocument/didOpen')) > 0,
+      'bridge didOpen carries text');
+    CheckTrue(Pos('"languageId":"pascal"', Fake.LastParams(
+      'textDocument/didOpen')) > 0, 'bridge didOpen carries language');
+
+    Port.DidChange('a.pas', 1, EditorLspChangeMake(1, 1, 'X'));
+    CheckEqual(1, Fake.CountSent('textDocument/didChange'),
+      'bridge didChange sent');
+    CheckTrue(Pos('"start":{"line":0,"character":1}',
+      Fake.LastParams('textDocument/didChange')) > 0, 'bridge range start');
+    CheckTrue(Pos('"end":{"line":0,"character":2}',
+      Fake.LastParams('textDocument/didChange')) > 0, 'bridge range end');
+    CheckTrue(Pos('"text":"X"', Fake.LastParams('textDocument/didChange')) > 0,
+      'bridge change text');
+
+    Port.DidSave('a.pas');
+    CheckEqual(1, Fake.CountSent('textDocument/didSave'), 'bridge didSave');
+    Port.DidClose('a.pas');
+    CheckEqual(1, Fake.CountSent('textDocument/didClose'), 'bridge didClose');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure TestBridgeUtf16Changes;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  LParams: string;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    Port.DidOpen('u.pas', 'a' + #$E4#$B8#$AD + #$F0#$9F#$98#$80 + 'z',
+      'text');
+    Port.DidChange('u.pas', 1, EditorLspChangeMake(1, 3, 'X'));
+    LParams := Fake.LastParams('textDocument/didChange');
+    CheckTrue(Pos('"start":{"line":0,"character":1}', LParams) > 0,
+      'utf16 change start');
+    CheckTrue(Pos('"end":{"line":0,"character":2}', LParams) > 0,
+      'utf16 change end (CJK one unit)');
+
+    { 影子现在是 aX😀z；emoji 从 0-based byte 2 起，占 4 字节/2 units。 }
+    Port.DidChange('u.pas', 2, EditorLspChangeMake(2, 4, 'Y'));
+    LParams := Fake.LastParams('textDocument/didChange');
+    CheckTrue(Pos('"start":{"line":0,"character":2}', LParams) > 0,
+      'utf16 emoji change start');
+    CheckTrue(Pos('"end":{"line":0,"character":4}', LParams) > 0,
+      'utf16 emoji change end surrogate');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure TestBridgeMultiLineChange;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  LParams: string;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    { 删除 "b\nc"（byte 1..3）插入 "X"：range 必须跨 line 0→1。 }
+    Port.DidOpen('m.pas', 'abc' + #10 + 'def', 'text');
+    Port.DidChange('m.pas', 1, EditorLspChangeMake(1, 3, 'X'));
+    LParams := Fake.LastParams('textDocument/didChange');
+    CheckTrue(Pos('"start":{"line":0,"character":1}', LParams) > 0,
+      'bridge multiline start');
+    CheckTrue(Pos('"end":{"line":1,"character":0}', LParams) > 0,
+      'bridge multiline end');
+
+    { CRLF 文档：删除 "b\r\nc" 同样跨行。 }
+    Port.DidOpen('w.pas', 'ab' + #13#10 + 'cd', 'text');
+    Port.DidChange('w.pas', 1, EditorLspChangeMake(1, 3, 'Y'));
+    LParams := Fake.LastParams('textDocument/didChange');
+    CheckTrue(Pos('"start":{"line":0,"character":1}', LParams) > 0,
+      'bridge CRLF start');
+    CheckTrue(Pos('"end":{"line":1,"character":0}', LParams) > 0,
+      'bridge CRLF end');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure TestBridgeLifecycle;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  LMethod, LParams: string;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    { 幂等：同内容重复 DidOpen 不再发 didOpen。 }
+    Port.DidOpen('a.pas', 'abc', 'text');
+    Port.DidOpen('a.pas', 'abc', 'text');
+    CheckEqual(1, Fake.CountSent('textDocument/didOpen'),
+      'repeat didOpen is idempotent');
+
+    { 关闭入队失败：保留墓碑，不立即移除；恢复后补发 didClose 并移除。 }
+    Fake.AllowNotify := False;
+    Port.DidClose('a.pas');
+    CheckEqual(0, Fake.CountSent('textDocument/didClose'),
+      'close not sent while queue full');
+    CheckEqual(1, Fake.CountSent('textDocument/didOpen'),
+      'close failure keeps doc tombstone');
+    Fake.AllowNotify := True;
+    CheckFalse(Port.TryTakeNotification(LMethod, LParams),
+      'flush tombstone does not fabricate notification');
+    CheckEqual(1, Fake.CountSent('textDocument/didClose'),
+      'tombstone close retried');
+    Port.DidOpen('a.pas', 'abc', 'text');
+    CheckEqual(2, Fake.CountSent('textDocument/didOpen'),
+      'reopen after removed close sends fresh didOpen');
+    CheckEqual(1, Fake.CountSent('textDocument/didClose'),
+      'reopen after close removal needs no extra didClose');
+
+    { 关闭失败后同路径重开：必须先 didClose 再 didOpen。 }
+    Fake.AllowNotify := False;
+    Port.DidClose('a.pas');
+    Fake.AllowNotify := True;
+    Port.DidOpen('a.pas', 'xyz', 'text');
+    CheckEqual(2, Fake.CountSent('textDocument/didClose'),
+      'reopen after failed close sends didClose');
+    CheckEqual(3, Fake.CountSent('textDocument/didOpen'),
+      'reopen after failed close sends didOpen');
+    CheckEqual('textDocument/didClose', Fake.SentMethodAt(Fake.SentCount - 2),
+      'close precedes reopen');
+    CheckEqual('textDocument/didOpen', Fake.SentMethodAt(Fake.SentCount - 1),
+      'reopen follows close');
+
+    { didSave 入队失败只计数，不把文档标记为未开（避免重复 didOpen）。 }
+    Fake.AllowNotify := False;
+    Port.DidSave('a.pas');
+    Fake.AllowNotify := True;
+    Port.DidSave('a.pas');
+    CheckEqual(3, Fake.CountSent('textDocument/didOpen'),
+      'save failure does not duplicate didOpen');
+    CheckEqual(1, Fake.CountSent('textDocument/didSave'),
+      'save retried after queue recovers');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure TestBridgeCloseWhileNotReady;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  LMethod, LParams: string;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsHandshake);
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    Port.DidOpen('n.pas', 'abc', 'text');
+    Port.DidClose('n.pas');
+    Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+    Fake.SetState(lcsReady);
+    CheckTrue(elcHover in Port.Capabilities, 'not-ready close: caps ready');
+    CheckEqual(0, Fake.CountSent('textDocument/didOpen'),
+      'closed before ready is never opened');
+    CheckEqual(0, Fake.CountSent('textDocument/didClose'),
+      'closed before ready needs no didClose');
+    CheckFalse(Port.TryTakeNotification(LMethod, LParams),
+      'no synthetic notification');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure TestBridgeRestartDropsClosedTombstone;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  LMethod, LParams: string;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    Port.DidOpen('r.pas', 'abc', 'text');
+    Fake.AllowNotify := False;
+    Port.DidClose('r.pas'); { 关闭未入队：墓碑 }
+    Fake.AllowNotify := True;
+    Fake.BumpGeneration;
+    Fake.PushNotification('code888/serverRestarted', '{"attempt":1}');
+    CheckFalse(Port.TryTakeNotification(LMethod, LParams),
+      'restart swallowed');
+    CheckEqual(0, Fake.CountSent('textDocument/didClose'),
+      'new server gets no stale didClose');
+    CheckEqual(1, Fake.CountSent('textDocument/didOpen'),
+      'closed tombstone not replayed after restart');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure TestBridgeRestartReplay;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  LBefore: Integer;
+  LMethod, LParams: string;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    Port.DidOpen('a.pas', 'one', 'text');
+    Port.DidOpen('b.pas', 'two', 'text');
+    CheckEqual(2, Fake.CountSent('textDocument/didOpen'), 'two opens');
+    LBefore := Fake.CountSent('textDocument/didOpen');
+
+    Fake.BumpGeneration;
+    Fake.PushNotification('code888/serverRestarted', '{"attempt":1}');
+    CheckFalse(Port.TryTakeNotification(LMethod, LParams),
+      'restart notification swallowed');
+    CheckEqual(LBefore + 2, Fake.CountSent('textDocument/didOpen'),
+      'both docs replayed after restart');
+    CheckTrue(elcHover in Port.Capabilities, 'caps refreshed after restart');
+
+    Fake.PushNotification('textDocument/publishDiagnostics',
+      '{"uri":"file:///a.pas"}');
+    CheckTrue(Port.TryTakeNotification(LMethod, LParams),
+      'diagnostics after restart delivered');
+    CheckEqual('textDocument/publishDiagnostics', LMethod,
+      'diagnostics method');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure TestBridgeResponsesAndFilters;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  LResp: TLspClientResponse;
+  LId: Int64;
+  LPayload, LMethod, LParams: string;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    LResp := Default(TLspClientResponse);
+    LResp.Id := 7;
+    LResp.ErrorCode := -32001;
+    LResp.ErrorMessage := 'Request timed out';
+    Fake.PushResponse(LResp);
+    CheckTrue(Port.TryTakeResponse(LId, LPayload), 'bridge error response');
+    CheckEqual(Int64(7), LId, 'bridge error id');
+    CheckTrue(Pos('"code":-32001', LPayload) > 0, 'bridge error code');
+    CheckTrue(Pos('Request timed out', LPayload) > 0, 'bridge error message');
+
+    Fake.PushNotification('code888/serverRequest',
+      '{"method":"workspace/configuration"}');
+    Fake.PushNotification('textDocument/publishDiagnostics', '{"uri":"u"}');
+    CheckTrue(Port.TryTakeNotification(LMethod, LParams),
+      'serverRequest filtered, next notification kept');
+    CheckEqual('textDocument/publishDiagnostics', LMethod,
+      'filtered notification method');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure TestBridgeNotReady;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsHandshake);
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    Port.DidOpen('a.pas', 'abc', 'text');
+    CheckEqual(0, Fake.CountSent('textDocument/didOpen'),
+      'open deferred while not ready');
+    CheckEqual(Int64(0), Port.Request('textDocument/hover', '{}'),
+      'request refused while not ready');
+    CheckTrue(Port.Capabilities = [], 'caps empty while not ready');
+
+    Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+    Fake.SetState(lcsReady);
+    CheckTrue(elcHover in Port.Capabilities, 'caps after ready');
+    CheckEqual(1, Fake.CountSent('textDocument/didOpen'),
+      'deferred open replayed');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
+procedure TestBridgeResyncAndIdempotence;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  LI, LLastClose, LLastOpen: Integer;
+begin
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    { 同内容重复 DidOpen 幂等：不重复发 didOpen。 }
+    Port.DidOpen('same.pas', 'abc', 'pascal');
+    Port.DidOpen('same.pas', 'abc', 'pascal');
+    CheckEqual(1, Fake.CountSent('textDocument/didOpen'),
+      'duplicate open is idempotent');
+
+    { 同路径内容变化：必须先 didClose 再 didOpen（协议不允许重复 open）。 }
+    Port.DidOpen('same.pas', 'abcd', 'pascal');
+    CheckEqual(1, Fake.CountSent('textDocument/didClose'),
+      'changed open closes first');
+    CheckEqual(2, Fake.CountSent('textDocument/didOpen'),
+      'changed open reopens');
+    LLastClose := -1;
+    LLastOpen := -1;
+    for LI := 0 to Fake.SentCount - 1 do
+      if Fake.SentMethodAt(LI) = 'textDocument/didClose' then
+        LLastClose := LI
+      else if Fake.SentMethodAt(LI) = 'textDocument/didOpen' then
+        LLastOpen := LI;
+    CheckTrue(LLastClose < LLastOpen, 'close precedes reopen');
+
+    { didChange 精确入队失败：影子推进，恢复后 close+open 全量重放。 }
+    Fake.AllowNotify := False;
+    Port.DidChange('same.pas', 1, EditorLspChangeMake(4, 0, '!'));
+    CheckEqual(0, Fake.CountSent('textDocument/didChange'),
+      'full queue rejects change');
+    Fake.AllowNotify := True;
+    CheckTrue(elcHover in Port.Capabilities, 'refresh after queue recovery');
+    CheckEqual(2, Fake.CountSent('textDocument/didClose'),
+      'resync closes old doc');
+    CheckEqual(3, Fake.CountSent('textDocument/didOpen'), 'resync reopens');
+    CheckTrue(Pos('"text":"abcd!"',
+      Fake.LastParams('textDocument/didOpen')) > 0,
+      'resync carries full shadow text');
+
+    { didSave 入队失败只丢保存动作，不回退文档态/不重开。 }
+    Fake.AllowNotify := False;
+    Port.DidSave('same.pas');
+    Fake.AllowNotify := True;
+    CheckTrue(elcHover in Port.Capabilities, 'refresh after save drop');
+    CheckEqual(3, Fake.CountSent('textDocument/didOpen'),
+      'save drop does not reopen');
+    CheckEqual(0, Fake.CountSent('textDocument/didSave'),
+      'save drop not sent');
+
+    { didClose 入队失败：保留墓碑，恢复后补发；再开无需额外 close。 }
+    Fake.AllowNotify := False;
+    Port.DidClose('same.pas');
+    Fake.AllowNotify := True;
+    CheckTrue(elcHover in Port.Capabilities, 'refresh after close retry');
+    CheckEqual(3, Fake.CountSent('textDocument/didClose'),
+      'close retried from tombstone');
+    Port.DidOpen('same.pas', 'z', 'pascal');
+    CheckEqual(4, Fake.CountSent('textDocument/didOpen'),
+      'reopen after tombstone');
+    CheckEqual(3, Fake.CountSent('textDocument/didClose'),
+      'reopen after close needs no second close');
+  finally
+    Port := nil;
+    Fake.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -1363,6 +2109,22 @@ begin
   T.Test('lsp client notification cap (T6.1)', @TestClientNotificationCap);
   T.Test('lsp client real fake server (T6.1)', @TestClientRealFakeServer);
   T.Test('lsp client start/stop cycles (T6.1)', @TestClientStartStopCycles);
+  T.Test('lsp utf16 columns/apply (T6.1)', @TestLspUtf16AndApply);
+  T.Test('lsp capability/uri parse (T6.1)', @TestLspCapabilitiesParse);
+  T.Test('lsp bridge open/change/save/close (T6.1)',
+    @TestBridgeOpenChangeSaveClose);
+  T.Test('lsp bridge utf16 changes (T6.1)', @TestBridgeUtf16Changes);
+  T.Test('lsp bridge multiline change (T6.1)', @TestBridgeMultiLineChange);
+  T.Test('lsp bridge lifecycle (T6.1)', @TestBridgeLifecycle);
+  T.Test('lsp bridge close while not ready (T6.1)', @TestBridgeCloseWhileNotReady);
+  T.Test('lsp bridge restart tombstone (T6.1)',
+    @TestBridgeRestartDropsClosedTombstone);
+  T.Test('lsp bridge restart replay (T6.1)', @TestBridgeRestartReplay);
+  T.Test('lsp bridge responses/filters (T6.1)',
+    @TestBridgeResponsesAndFilters);
+  T.Test('lsp bridge not-ready deferral (T6.1)', @TestBridgeNotReady);
+  T.Test('lsp bridge resync/idempotence (T6.1)',
+    @TestBridgeResyncAndIdempotence);
   if not T.Run then
     Halt(1);
 end.

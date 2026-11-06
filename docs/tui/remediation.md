@@ -2278,6 +2278,24 @@ end;
 > 子进程与 3 轮启停）；负控 3 组红→逐字节还原绿；`check-modules` edges=3019、
 > `check-core` 190 missing 0；聚合门 T-23 负载抖动已隔离复跑，尾 8 套件全绿。
 > 下一步 L4 bridge（UTF-16 列/影子文档/能力映射/重启重放/页面注入）。
+>
+> **L3 落地（2026-11-06，R948）**：`code888.tui.lsp.bridge` 完成（layer 4，
+> `IEditorLspPort` 唯一实现）——影子文档用 core `TTextBuffer`（owned，AVL
+> rope + 行索引），`DidChange` 在**改动前** buffer 上 `SnapEdit` 校验 +
+> `LspRangeJsonForBuffer` 跨行 UTF-16 range（O(log n + 行内字节)），再 `Edit`
+> 推进；`DidOpen` 幂等、内容变化/队列满重放走 **didClose→didOpen**（不重复
+> open）；didSave 入队失败只计数不回退文档态；didClose 失败保留墓碑补发；
+> client 新增 `SessionGeneration`，bridge 在任何入口发现新一代即丢弃旧连接
+> 墓碑、清 NeedClose、重解析能力并全量重放（`serverRestarted` 通知也在
+> `TryTakeNotification` 先消费后刷新，避免 stale didClose 发给新服务器）。
+> **复核修正**：didChange 队列满只置 `NeedClose` 未清 `Sent`，Flush 永远不
+> 重同步；补 `Sent=False` 后 `resync/idempotence` 腿由红转绿。证据：
+> `test_lsp_client` **41/41**（L3 12 腿，连跑 2×）；负控 3 组（UTF-16
+> surrogate / 跨行换行 / resync Sent）40/1、39/2、40/1 → 逐字节还原 41/0；
+> 1MiB 逐键探针 p50 10µs / p99 27–28µs（n=10000，3×，目标 ≤100µs）；
+> `check-modules` edges=3026、`check-core` 190 missing 0、`check-editor-1m`
+> 12/12。页面装配点（按语言起服务器/注入 session）留 T6.2/T6.3，避免在消费方
+> 未就绪时常驻进程。下一步 T6.2 诊断与问题面板。
 
 - **问题**：现有 `code888.tools.lsp` 是 agent 工具面，同步阻塞、无 timeout/cancel；编辑器未接 LSP。
 - **根因**：LSP 只按“工具调用”设计，没有面向编辑器的长生命周期会话。

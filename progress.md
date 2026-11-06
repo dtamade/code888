@@ -14699,3 +14699,20 @@
   - 聚合门（如实）：`make test-tui` 在既有 T-23 时间门中断（`switch <= 10ms (20ms)`，load 9.14，非 LSP 路径）；`test_loop` 隔离 **133/133**，tail 8 套件全绿（statusproc 26、input 19、runner 14、terminal 25、dirty 7、editor 104、rowrender 21、lsp 29）；`check-editor-1m` **12/12 PASS**；静态门 **305 单元 / edges=3019 / docs 3567 / check-core 190** 全绿。
 - 结论：L2 完成；client 可作为 L4 bridge 的后端。下一步 L4 `code888.tui.lsp.bridge`（实现 `IEditorLspPort`：UTF-8 字节 change→UTF-16 range、影子文档、能力 JSON→11 项集合、重启重放、页面注入）与全量门收口。
 - 下一步：L4 bridge（R948）。
+
+## R948 — T6.1 L3 `tui.lsp.bridge` 编辑器语义桥（2026-11-06）
+
+- 时间：开始 2026-11-06 17:45；结束 2026-11-06 18:42（CST）。
+- 目标：交付 `IEditorLspPort` 唯一实现——UTF-8 字节变更 → UTF-16 跨行 range、`TTextBuffer` 影子文档、能力解析、重启/队列满重放；不碰进程/线程/页面装配。
+- 改动：
+  - `src/code888.tui.lsp.bridge.pas`（新，layer 4）：`LspPathToUri`（Windows 盘符/百分号转义）、`LspApplyByteChange`（越界/码位中间 fail-closed）、`LspUtf16ColOfByte`（surrogate pair=2）、`LspPositionOfByte`（跨行/CRLF）、`LspRangeJson`/`LspRangeJsonForBuffer`、`LspCapabilitiesFromInitialize`（11 provider 键）、`TEditorLspBridge` + `LspEditorBridgeCreate`；影子文档持 owned `TTextBuffer`（AVL rope + 行索引），`DidChange` 在改动前 buffer 上 `SnapEdit` 校验 + range 计算再 `Edit` 推进；`DidOpen` 幂等/内容变化先关后开；didChange 队列满置 `Sent=False + NeedClose=True` 走 close+全量 didOpen；didSave 失败只 `SavesDropped`；didClose 失败保留墓碑补发；错误响应包 `{"error":...}`；serverRequest/serverRestarted 过滤；未 ready 只累积影子。
+  - `src/code888.lsp.client.pas`：新增 `SessionGeneration`（首次 Start/重启成功 +1）并纳入 `TLspClientBase`；bridge 在任何入口发现代际变化即丢弃旧连接墓碑、清 NeedClose、重解析能力、全量重放（不再只依赖通知轮询时序）。
+  - `tests/tui/test_lsp_client.lpr`：L3 新增 12 腿（utf16/apply、capability/uri、open/change/save/close、utf16 changes、multiline、lifecycle、close while not ready、restart tombstone、restart replay、responses/filters、not-ready deferral、resync/idempotence）；`TFakeLspClient` 实现 `SessionGeneration`/`BumpGeneration`。
+  - 文档：CONTRACT §89、remediation L3 块、ROADMAP T6.1 DONE + T6.2 下一卡、module-registry `lsp`/`tui` 行、`docs/testing.md` 计数 **3579**、allowlist regen **edges=3026**、本轮 progress。
+- 实测修正（非猜测）：
+  - **didChange 队列满未清 `Sent`**：只置 `NeedClose=True` 时 `FlushUnsentDocs` 仍走 `if not Sent` 分支，永远不会重同步；补 `Sent=False` 后 `resync/idempotence` 腿由红转绿，负控（删该行）精确红在 `resync closes old doc`（40/1）。
+  - **重启墓碑时序**：`TryTakeNotification` 若先 RefreshReady 再消费 `serverRestarted`，会把旧连接的 didClose 补发到新服务器；改为先消费通知、再刷新，并加 `SessionGeneration` 兜底（`restart tombstone` 腿由红转绿）。
+  - **跨行 range**：单行 `LspRangeJson(ALinePrefix...)` 无法表达 `b\nc` 删除；升级为 `LspPositionOfByte`/`LspRangeJsonForBuffer`（LF/CRLF 归一行），`multiline change` 腿钉住 line0→line1。
+- 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-client` **41/41**（29 L1/L2 + 12 L3，连跑 2×；含真实 fake server 与 3 轮启停）；**负控 3 组**：A UTF-16 surrogate 加 2→加 1 → 40/1（`utf16 emoji surrogate pair`）；B 换行不记 line → 39/2（`range multiline end` + `bridge multiline end`）；C didChange 满队不清 `Sent` → 40/1（`resync closes old doc`）；均逐字节 `RESTORE=IDENTICAL` 后 41/0。**1MiB 逐键探针**（真实 DidChange + 黑 hole client，1000 行×1024B，n=10000，3×）：p50 **10µs** / p99 **27–28µs** / max 62–66µs（目标 ≤100µs）。`check-modules` **306 单元 / edges=3026** 全登记；`check-core` 190 missing 0；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`/`gen-test-count`(3579) PASS；`check-editor-1m` **12/12 PASS**。**聚合门如实**：`make test-tui` 在既有 T-23 时间门中断（`switch <= 10ms (11ms)`，load 10.05，非 LSP 路径）；`test_loop` 隔离 **133/133**，tail 8 套件全绿（statusproc 26、input 19、runner 14、terminal 25、dirty 7、editor 104、rowrender 21、lsp 41）。零 core 反哺。
+- 结论：T6.1 transport/client/bridge 三层完成；bridge 可作为页面端口注入，但按语言发现/启动服务器与 session 注入留 T6.2/T6.3（避免消费方未就绪时常驻进程）。
+- 下一步：T6.2 诊断与问题面板（3d）。
