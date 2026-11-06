@@ -1771,6 +1771,14 @@ end;
 > 还原后 104/104；隔离 HEAD worktree 验证，不依赖 T4.5 L3 WIP。
 > 详见 `CONTRACT.md` §80 E。
 >
+> **R940d 左键释放单点收口（2026-11-06）**：页脚栏/补全弹层吞掉 `mkUp`
+> 时，正文 `FDragging/FAutoDir` 会泄漏——底边带装订自滚后进入页脚松开，
+> tick 永续；后续无按下 `mkDrag` 仍改选区。新增 `FLeftDown`（仅正文左键
+> 按下置位），任意左键 up 在最前面清拖拽/自滚态 + 记 `SessionClickUp`，
+> 再走 rect/栏/弹层路由；正文 `mkUp` no-op。门测 ⑬（页脚栏接管）绿，
+> 负控保留 `SessionClickUp` 去掉清态 → 红在 ⑩ `mouse up disarms
+> autoscroll`，还原绿；隔离 HEAD worktree 104/104。详见 §80 F。
+>
 #### T4.2 鼠标完整性（2d）
 
 - **问题**：无双击选词、三击选行、Shift+点击、中键、横向滚轮；拖出编辑区停止更新。

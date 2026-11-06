@@ -4887,6 +4887,19 @@ test_loop / test-tui / check-editor-1m / check-core / check-modules /
 独立 HEAD worktree（`4da75e31` + 本文件对）验证 104/104，不依赖并发
 T4.5 L3 WIP。
 
+**F. 左键释放单点收口（R941 复核，随 T4.2 收口合入）**：页外释放只覆盖
+了 rect 外；**页脚栏 / 补全弹层**的早退同样会吞掉 `mkUp`——正文按下后拖到
+底边带（已装订自滚）再进入页脚，栏分支消费 drag/up，正文
+`FDragging/FAutoDir` 不清 → tick 永续，且后续无按下的 `mkDrag` 仍会改选区。
+修法：新增 `FLeftDown`（只在正文左键按下置位）；**任意左键 up 在最前面
+单点收口**——清拖拽/自滚态 + 记 `SessionClickUp`——再做 rect/栏/弹层路由；
+正文 `mkUp` 变为 no-op。栏/补层仍各做自身模型的事；页外仍返回 False 让
+其他鼠标面处理。中键/右键 up 不触发收口（不污染连击窗口）。
+门测 ⑬：正文按下 → 底边带 `mkDrag`（装订）→ 页脚 `mkDrag/mkUp`（栏分支）
+→ `AutoScrollActive`/`TickAutoScroll` 均 False，且无按下的 `mkDrag` 不再
+移动 `SelectionEnd`。负控（保留 `SessionClickUp`、去掉清态）红在 ⑩
+`mouse up disarms autoscroll`，逐字节还原绿；独立 HEAD worktree 104/104。
+
 ## 80. T4.5 命令面板 / 帮助 / 键位自定义 — 开工设计裁决（2026-11-06，R940）
 
 > 三仓实证对照（R940）：grok `Ctrl+P` 命令面板（slash 命令与动作同列，
