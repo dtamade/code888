@@ -905,7 +905,21 @@ begin
     (AX >= Integer(FRect.X) + Integer(FRect.Width)) or
     (AY < Integer(FRect.Y)) or
     (AY >= Integer(FRect.Y) + Integer(FRect.Height)) then
+  begin
+    { T4.2：拖拽在页外释放——rect 外事件不进入正文分支，但必须清自滚态，
+      否则 tick 会按最后方向永续滚动（页外释放 = 无拖拽意图）。这里
+      返回 False，让其他鼠标面照常处理本次 up；不消费事件。 }
+    if AKind = mkUp then
+    begin
+      FDragging := False;
+      FAutoDir := 0;
+      FAutoSpeed := 0;
+      FAutoX := 0;
+      if AButton = mbLeft then
+        SessionClickUp(FClick, ANowMs);
+    end;
     Exit;
+  end;
   Result := True;                        { 编辑页占右栏整块：带内一律归本页 }
   { T4.1：栏开且点/拖落在页脚行 → 路由到纯模型 HandleMouse（core
     TLineEdit 单击锚定/拖选/双击词/三击全选；滚轮仍留给宿主列表滚动）。

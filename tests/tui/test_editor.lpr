@@ -6014,6 +6014,16 @@ begin
     CheckTrue(Ctl.TickAutoScroll, 'autoscroll tick scrolls up');
     CheckTrue(Ctl.Ed.TopRow < LTopBefore, 'autoscroll tick moves top row up');
     Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 0, 9020, []);
+
+    { ⑫ 页外释放：拖出后在编辑页 rect 外松开也必须清自滚态，否则 tick
+      会按最后方向永续滚动（rect 外事件不进入正文分支）。 }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 9400, []);
+    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 7, 9410, []);
+    CheckTrue(Ctl.AutoScrollActive, 'outside-release drag arms autoscroll');
+    Ctl.ApplyMouse(mkUp, mbLeft, 24, 1, 9420, []);  { x=24 在 24 宽 rect 外 }
+    CheckFalse(Ctl.AutoScrollActive,
+      'outside mouse up disarms autoscroll');
+    CheckFalse(Ctl.TickAutoScroll, 'outside mouse up stops tick');
   finally
     LB.Free;
     Pv.Free;
