@@ -5154,3 +5154,44 @@ core `nextpas.core.tui.input` 把控制字节 1..26 归一为
 门测：`test_input` `CommandHelp` 增「冲突追加恰一行 + 行文含 `冲突：`」；
 `test_phase1` 真实 TOML `help = "ctrl+c"` → `Problem` 含 `键位冲突` 且点名
 `cancel`/`help`、`KeybindSpecText(L.Keybinds.Help) = 'ctrl+c'`（未被拒）。
+
+## 84. T4.5 整卡收口：完成标准对照与证据（2026-11-06，R943）
+
+**完成标准逐项对照**（卡片 §T4.5）：
+
+| 卡片要求 | 落地 | 证据 |
+|---|---|---|
+| `Ctrl+Shift+P` 命令面板 | `taCommandPalette` → `TTuiCommandState.Open`；`KeyCommandPalette`；`SessionViewCommandPaletteRender` | `test_tui_session` 新腿 ①–④、⑧；`test_input` 默认键/往返 |
+| `Ctrl+K` 帮助 overlay | `taHelpOverlay`；`KeyHelpOverlay`；`SessionViewHelpRender` | 新腿 ⑤–⑦；编辑器聚焦仍可达（chrome 前置） |
+| 命令注册表（id/标题/可用性/执行） | **复用** `slash.TuiSlashCommands`（Name/Group/Icon/Desc）+ `TSlashRegistry`；`TuiCommandSet` 活动集 | `test_input` `CommandFilter/CommandHelp`；`test_slash` 既有目录 parity |
+| 面板复用过滤/列表 + `ModalRenderBox` | `TuiSlashMatch`（`TuiCommandFiltered`）+ `ModalGeom/Box/ListTop/PopupRow/Footer` + `TuiPickerFollowTop` | 新腿 ②（查询/渲染/页脚）、⑧（方向键） |
+| 帮助从注册表生成 | `TuiHelpRows(Cmds, AMap)`：键位段 6 + 命令段；改键后帮助跟随 | `test_input` `CommandHelp`（含 rebind 跟随、冲突行） |
+| 键位配置可覆盖 | `keybinds.command_palette`/`keybinds.help`：cli schema + `cvStr` 分支 + launch `ResolveKeybind` 6 键；默认键不变 | `test_phase1` 真实 TOML（覆盖/解绑/旧键释放）；`test_config` schema 81 |
+| 冲突检测 | `KeybindConflictText` 纯函数 + launch `Problem`（只报不拒）+ 帮助行 | `test_input` 正反例/解绑/Shift 区分；`test_phase1` 冲突 Problem 且配置保留 |
+| 禁用命令不显示 | **活动注册集** = 内置 + 已 `SlashRegister` 的第三方；`Open` 为热更策略位，不在读取侧过滤（本仓无运行态禁用命令概念，不臆造） | `TuiCommandSet` 单源；CONTRACT §81 A |
+| 打开面板 ≤1 帧；过滤 O(命令数) | 纯状态翻转 + 一次渲染；25 量级 fuzzy，每键重算 | `check-editor-1m` type 378/460µs（全局键前置未伤 typing）；无新分配热点 |
+| 默认键位不变；新配置可选 | 4 旧动作默认/匹配零变；`/help` 保持 S37 slash 菜单 | `test_input` `KeybindDefaults`（`ctrl+shift+c` 仍 cancel）；`test_tui_session` 未触碰 `/help` |
+
+**整卡验收命令与结果（最终树）**：
+
+| 命令 | 结果 |
+|---|---|
+| `make test-tui` | **33 套件全绿**（含 `test_tui_session` **241/241**、`test_editor` 104/104、`test_input` 19/19、`test_loop`/`test_app`/…） |
+| `test_tui_session` 隔离 2× | **241/241** 两次 |
+| `test_phase1` | **227/227**（真实 TOML 覆盖/解绑/冲突 Problem） |
+| `test_config` | **70/70**（schema 79→81、allowed 72→74 机械新增） |
+| `test_runner` | **14/14** |
+| `test_loop` 3× | **133/0/0** ×3 |
+| `make check-editor-1m` | **12 门 + mem PASS**：open 7127/7758、type 378/460、undo 361/373、redo 345/383、scroll 362/440、wrap 7478/8086、find 43674/44281、find-regex 27029/27703、replace 10534/10886、save 710/771、complete 1316/1415、theme 239/283µs；mem peak 1 368 512B ≤6× |
+| `make check-core` | **186** capabilities missing **0**（src dirty 0） |
+| `make check-modules` | enforce PASS，edges=**3001** 全登记 |
+| 结构/重复/codelink/`docs-check`/`gen-test-count` | 全 PASS（3538） |
+| 负控（4 组） | Enter 派发 / chrome 前置 / `OverlayActive` / 旧盒擦除，各自红在目标腿 → 逐字节 `RESTORE=IDENTICAL` → 复绿 |
+
+**范围与兼容**：§6.4 非目标（正则子选择/shell 过滤、插件生态、终端模拟器、
+全屏独立编辑器产品化）零触碰；`/help`、slash 菜单、4 个既有可重绑动作、
+1MiB 产品门零变；core 源码零改动。**手工/PTY 边界**：`tests/tui/pty/` 无
+命令面板/帮助的交互场景，卡片三件为**单元 + buffer 级渲染**证据（
+`test_tui_session` 真 `TuiSession` 渲染与键路），真终端手工按键矩阵标
+`[环境限制]`，不伪称 PTY 覆盖。**证据口径**：TUI 会话套件 = `test_tui_session`；
+`test_session` 属 `tests/session`（详见 §83 F 更正）。

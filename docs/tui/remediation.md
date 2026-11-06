@@ -1947,6 +1947,28 @@ end;
 > 不拒载）+ 帮助键位段一行（`TuiHelpRows`/`KeyHelpOverlay` 行数同步），
 > 纯函数不再「有检测无出口」。L4 全量验证/收口续推。
 >
+> **T4.5 整卡完成（2026-11-06，R940–R943，app-only）**：三件全可用——
+> ① `Ctrl+Shift+P` 命令面板（复用 `slash` 目录 + `TuiSlashMatch`，Enter 走既有
+> `SlashPush`，↑↓/字符/退格/Esc/同键开合）；② `Ctrl+K` 帮助 overlay（键位段 6
+> 动作 + 命令段，同一目录/键位表机械生成，滚动/同键关）；③ 键位配置可覆盖
+> （`keybinds.command_palette`/`keybinds.help` 经 cli schema + launch 解析，
+> 默认键不变），冲突检测有生产出口（launch `Problem` 只报不拒 + 帮助行）。
+> **完成标准对照**：可搜索/执行 ✓；帮助与键位一致（构造保证）✓；冲突检测
+> ✓；禁用命令不显示 = 仅在活动注册集内（内置 + 已注册第三方，无运行态禁用
+> 概念，不臆造）✓；打开 ≤1 帧（纯状态 + 一次渲染）、过滤 O(命令数) ✓；
+> 既有 4 动作默认键与 `/help`（S37）零变 ✓。
+> **实测修正**：内容区铺 Popup 底；关/换面擦上一帧盒区（负控 D）；chrome
+> 键前置（`Ctrl+K` kill-line 与 composer `HandleKey` 冲突，负控 B）；legacy
+> 不可表达 `ctrl+shift+p`（改绑出口，能力边界）。
+> 证据：`test_tui_session` 241/241、`test-tui` 33 全绿、`test_editor` 104/104、
+> `test_input` 19/19、`test_phase1` 227/227、`test_config` 70/70、
+> `test_runner` 14/14、`test_loop` 3×133/0/0、`check-editor-1m` 12 门+mem PASS、
+> `check-core` 186、`check-modules` edges=3001、静态门全绿；负控 4 组红→逐字节
+> 还原绿；零 core 反哺、零 1MiB 回归。**证据口径更正**：TUI 会话套件二进制 =
+> `test_tui_session`（此前「test_session 242」为 `tests/session` 套件口径错配）。
+> W3 3C 链 `T4.5→T4.8` 完成；下一卡 = **T6.0 LSP 端口契约/分层/假 server**
+> （前置无）；T5.1–T5.3 因 core main 脏/依赖链顺延。
+>
 #### T4.5 命令面板、帮助与键位自定义（3d）
 
 - **问题**：无命令面板/帮助/键位自定义；leader 帮助未接线（T0.6 删除）。

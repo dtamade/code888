@@ -14614,3 +14614,13 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`make -B build/bin/test_tui_session` 编译 0 错误；`test_tui_session` **241/241**（新增腿 `command palette/help overlay (T4.5)` 通过；连跑 2× 稳定，含残影断言）；`check-modules` enforce PASS（edges=**3000** registered=3000 unregistered=0 expired=0 dead=0；含 `session.commands` 3 边 + `session.view.commands` 9 边）；`test_phase1` **227/227**（新增 TOML 腿 + 冲突 Problem 腿）、`test_config` **70/70**（schema 计数按机械新增 79→81、allowed 72→74）、`test_runner` **14/14**；帮助冲突行与 keyroute 行数同步由 `test_input` 19/19 覆盖；`gen-test-count` **3538** PASS。**负控 4 组**：A 断开 Enter 派发 → 240/1；B 去掉 chrome 前置 → 240/1（首红 `ctrl+shift+p opens palette`）；C `OverlayActive` 去掉两开关 → 240/1（首红 `esc closes help on editor page`）；D 去掉旧盒擦除 → 240/1（首红 `help chrome erased on the frame after close`）；均逐字节 `RESTORE=IDENTICAL` 后重建复绿。零 core 改动。
 - 结论：L3 验收通过；面板/帮助/键位三件在装配层可达且互斥，执行复用既有 SlashPush。下一步 L4：全量门（`test-tui` 33、`test_editor`、`test_input`、`test_loop` 3×、`check-editor-1m`、`check-core`、静态门）+ ROADMAP 收口 + 提交。
 - 下一步：L4（R943）。
+
+## R943 — T4.5 L4 整卡收口与下一卡裁决（2026-11-06）
+
+- 时间：开始 2026-11-06 21:35；结束 2026-11-06 22:20（CST）。
+- 目标：按卡片完成标准逐项核验命令面板/帮助/键位自定义三件，固化整卡证据，更新 ROADMAP 并裁决下一卡。
+- 完成标准核验（卡片 §T4.5）：**9/9 达标**——Ctrl+Shift+P 面板、Ctrl+K 帮助、注册表复用（slash 目录 + TSlashRegistry）、面板复用过滤/外框、帮助由注册表生成、键位配置可覆盖（6 动作双通路）、冲突检测有出口（Problem 只报不拒 + 帮助行）、禁用命令不显示=活动注册集（无运行态禁用概念，不臆造）、打开 ≤1 帧/过滤 O(命令数)；兼容项（4 旧动作默认、`/help` S37、1MiB 门）零变。
+- 改动：`docs/plans/ROADMAP.md`（T4.5 DONE + 实测修正/证据 + 下一卡 T6.0 + T5.x 顺延理由）、`docs/tui/CONTRACT.md` §84（完成标准对照表 + 整卡验收命令/结果 + 范围/PTY 边界/证据口径）、`docs/tui/remediation.md` T4.5 整卡完成块、本轮 progress。零代码改动。
+- 验证（最终树，沿用 R942 收口证据并补命令口径）：`make test-tui` **33 套件全绿**（含 `test_tui_session` **241/241**、`test_editor` 104/104、`test_input` 19/19）；`test_tui_session` 隔离 2× 241/241；`test_phase1` **227/227**；`test_config` **70/70**；`test_runner` **14/14**；`test_loop` 3×**133/0/0**；`check-editor-1m` **12 门 + mem PASS**（type 378/460µs、scroll 362/440、find 43674/44281、find-regex 27029/27703；mem peak 1 368 512B ≤6×）；`check-core` **186** missing 0；`check-modules` edges=**3001** 全登记；结构/重复/codelink/`docs-check`/`gen-test-count`(3538) PASS；负控 4 组红→逐字节还原绿。零 core 反哺、零 1MiB 回归。
+- 结论：T4.5 整卡（R940–R943）完成，W3 3C 链 `T4.5→T4.8` 全部完成，3B 链亦完成。**下一卡裁决**：T5.1 仍被 core main 脏工作树阻塞（AGENTS#7），T5.2 前置 T5.1、T5.3 前置 T5.2，均顺延；按依赖表选 **T6.0 LSP 端口契约、分层登记与假 server**（P6 首卡，前置「无」、app-only、core 零反哺，1.5d）。
+- 下一步：T6.0 L0 取证与开工裁决（R944）。
