@@ -2249,6 +2249,7 @@ code888.tui.session	code888.tui.scrollback.types	baseline	-
 code888.tui.session	code888.tui.selection	baseline	-
 code888.tui.session	code888.tui.session.clipboard	baseline	-
 code888.tui.session	code888.tui.session.clipop	baseline	-
+code888.tui.session	code888.tui.session.commands	baseline	-
 code888.tui.session	code888.tui.session.completion	baseline	-
 code888.tui.session	code888.tui.session.composer	baseline	-
 code888.tui.session	code888.tui.session.derive	baseline	-
@@ -2275,6 +2276,7 @@ code888.tui.session	code888.tui.session.stream	baseline	-
 code888.tui.session	code888.tui.session.subviews	baseline	-
 code888.tui.session	code888.tui.session.tree	baseline	-
 code888.tui.session	code888.tui.session.view.anim	baseline	-
+code888.tui.session	code888.tui.session.view.commands	baseline	-
 code888.tui.session	code888.tui.session.view.coord	baseline	-
 code888.tui.session	code888.tui.session.view.fold	baseline	-
 code888.tui.session	code888.tui.session.view.frame	baseline	-
@@ -2461,6 +2463,7 @@ code888.tui.session.keyroute	code888.tui.keybinds	baseline	-
 code888.tui.session.keyroute	code888.tui.port	baseline	-
 code888.tui.session.keyroute	code888.tui.review	baseline	-
 code888.tui.session.keyroute	code888.tui.selection	baseline	-
+code888.tui.session.keyroute	code888.tui.session.commands	baseline	-
 code888.tui.session.keyroute	code888.tui.session.completion	baseline	-
 code888.tui.session.keyroute	code888.tui.session.composer	baseline	-
 code888.tui.session.keyroute	code888.tui.session.escarm	baseline	-
@@ -2468,12 +2471,14 @@ code888.tui.session.keyroute	code888.tui.session.export	baseline	-
 code888.tui.session.keyroute	code888.tui.session.input	baseline	-
 code888.tui.session.keyroute	code888.tui.session.nodemodal	baseline	-
 code888.tui.session.keyroute	code888.tui.session.paste	baseline	-
+code888.tui.session.keyroute	code888.tui.session.picker	baseline	-
 code888.tui.session.keyroute	code888.tui.session.pickerctl	baseline	-
 code888.tui.session.keyroute	code888.tui.session.review	baseline	-
 code888.tui.session.keyroute	code888.tui.session.state	baseline	-
 code888.tui.session.keyroute	code888.tui.session.tree	baseline	-
 code888.tui.session.keyroute	code888.tui.session.view.frame	baseline	-
 code888.tui.session.keyroute	code888.tui.session.view.sel	baseline	-
+code888.tui.session.keyroute	code888.tui.slash	baseline	-
 code888.tui.session.keyroute	code888.tui.theme	baseline	-
 code888.tui.session.keyroute	code888.tui.tree	baseline	-
 code888.tui.session.keyroute	nextpas.core.base	baseline	-
@@ -2670,6 +2675,16 @@ code888.tui.session.view.anim	nextpas.core.base	baseline	-
 code888.tui.session.view.anim	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.view.approval	code888.shared.consent	baseline	-
 code888.tui.session.view.approval	nextpas.core.base	baseline	-
+code888.tui.session.view.commands	code888.tui.layout	baseline	-
+code888.tui.session.view.commands	code888.tui.modal	baseline	-
+code888.tui.session.view.commands	code888.tui.session.commands	baseline	-
+code888.tui.session.view.commands	code888.tui.session.picker	baseline	-
+code888.tui.session.view.commands	code888.tui.session.view.modal	baseline	-
+code888.tui.session.view.commands	code888.tui.slash	baseline	-
+code888.tui.session.view.commands	code888.tui.theme	baseline	-
+code888.tui.session.view.commands	nextpas.core.tui.base	baseline	-
+code888.tui.session.view.commands	nextpas.core.tui.buffer	baseline	-
+code888.tui.session.view.commands	nextpas.core.tui.style	baseline	-
 code888.tui.session.view.confirm	code888.protocol.types	baseline	-
 code888.tui.session.view.confirm	code888.tui.port	baseline	-
 code888.tui.session.view.confirm	code888.tui.session.view.geom	baseline	-

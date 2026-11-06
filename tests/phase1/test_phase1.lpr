@@ -3675,7 +3675,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(79, Length(S), 'schema 79 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 31)');
+  CheckEqual(81, Length(S), 'schema 81 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 31 + T4.5 keybinds2)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3690,13 +3690,14 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(72, AllowedCount, 'seventy-two allowed keys (41 + T-25 31)');
+  CheckEqual(74, AllowedCount, 'seventy-four allowed keys (41 + T-25 31 + T4.5 2)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
   E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。
   M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。
-  T-25：扩展键 30 个由 ExtendedConfigSchema 追加（计数 78）。 }
+  T-25：扩展键 30 个由 ExtendedConfigSchema 追加（计数 78）。
+  T4.5：keybinds.command_palette / keybinds.help 两键（计数 81）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -3712,7 +3713,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(79, Length(S), 'nine keys in schema (F-B oom1 + T-25 31)');
+  CheckEqual(81, Length(S), 'schema 81 keys (F-B oom1 + T-25 31 + T4.5 2)');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
   CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
   CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');
@@ -4992,6 +4993,28 @@ begin
     'bad scroll_top value falls back to default');
   CheckTrue(Pos('keybinds.scroll_top', L.Problem) > 0, 'bad value noted in problem');
   CheckTrue(Pos('keybinds.cancel', L.Problem) = 0, 'good value not noted');
+  { T4.5：新增两动作同样走真实 TOML——command_palette 覆盖生效、help 显式空
+    解绑；键位配置文件覆盖面与纯层 6 动作表一致（schema 两键已登记）。 }
+  L := LoadOf('[keybinds]' + #10 +
+    'command_palette = "alt+p"' + #10 +
+    'help = ""' + #10);
+  CheckTrue(MatchKeybind(L.Keybinds, KeyCharEvent(Ord('p'), [kmAlt]).Key, Act13t)
+    and (Act13t = taCommandPalette),
+    'command_palette rebound from toml');
+  CheckFalse(MatchKeybind(L.Keybinds,
+    KeyCharEvent(Ord('p'), [kmCtrl, kmShift]).Key, Act13t),
+    'old ctrl+shift+p released after toml override');
+  CheckFalse(MatchKeybind(L.Keybinds, KeyCharEvent(Ord('k'), [kmCtrl]).Key, Act13t),
+    'help unbound by empty string in toml');
+  CheckTrue(L.Keybinds.Help.Unbound, 'help unbound flag from toml');
+  CheckEqual('', L.Problem, 'new keybind keys parse clean');
+  { T4.5：冲突只报不拒——配置原值保留，Problem 载可操作行文（启动写 stderr）。 }
+  L := LoadOf('[keybinds]' + #10 + 'help = "ctrl+c"' + #10);
+  CheckTrue(Pos('键位冲突', L.Problem) > 0, 'conflict reported in problem');
+  CheckTrue(Pos('cancel', L.Problem) > 0, 'conflict names cancel');
+  CheckTrue(Pos('help', L.Problem) > 0, 'conflict names help');
+  CheckEqual('ctrl+c', KeybindSpecText(L.Keybinds.Help),
+    'conflicting config kept (advise, do not reject)');
   { E4：`tui.editor.*` 十六键经真实 TOML 直驱解析终值（行为键 + 颜色覆写）。 }
   L := LoadOf('[tui.editor]' + #10 +
     'line_numbers = false' + #10 +

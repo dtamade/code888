@@ -108,6 +108,16 @@ type
     Sel: Integer;
     Items: array of string;
   end;
+  { T4.5：命令面板 / 帮助 overlay 子态（默认全关；打开时面板先于编辑器
+    吃键）。Filter 只存面板查询串，Selected 是过滤后下标（渲染/键路每次
+    用 TuiCommandFiltered 重算，不缓存陈旧映射）。HelpTop 是帮助内容首行。 }
+  TTuiCommandState = record
+    Open: Boolean;
+    Filter: string;
+    Sel: Integer;
+    HelpOpen: Boolean;
+    HelpTop: Integer;
+  end;
   TTuiFoldState = record
     Expanded: array of Int64;
     Tree: array of string;
@@ -231,6 +241,7 @@ type
     Mode: TTuiMode;
     Subview: TTuiSubview;
     Slash: TTuiSlashState;
+    Command: TTuiCommandState;
     Todo: TTodoItemArray;
     Plan: string;
     Side: TTuiSideExt;
@@ -1684,6 +1695,24 @@ begin
     taFilePaneNext, taFilePanePrev:
       { FM-A：页签切换落会话文件窗控制器（reducer 不持页签态；
         会话侧 ApplyMsg 转调，与左树 NavKeyOp 同构）。 } ;
+    taCommandPalette:
+      { T4.5：命令面板开合。开=重置查询/选中，并与帮助互斥（同一时刻只有
+        一个 chrome overlay 吃键）；关=清查询。纯状态翻转，零 effect。 }
+      begin
+        AState.Command.Open := not AState.Command.Open;
+        AState.Command.Filter := '';
+        AState.Command.Sel := 0;
+        if AState.Command.Open then
+          AState.Command.HelpOpen := False;
+      end;
+    taHelpOverlay:
+      { T4.5：帮助 overlay 开合（内容由命令目录 + 键位表机械生成）。 }
+      begin
+        AState.Command.HelpOpen := not AState.Command.HelpOpen;
+        AState.Command.HelpTop := 0;
+        if AState.Command.HelpOpen then
+          AState.Command.Open := False;
+      end;
     taToggleFold:
       if LArg >= 0 then
       begin

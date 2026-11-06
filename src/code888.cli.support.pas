@@ -121,6 +121,7 @@ begin
     'session.project_roots', 'clipboard',
     'keybinds.cancel', 'keybinds.subview_next',
     'keybinds.scroll_top', 'keybinds.scroll_bottom',
+    'keybinds.command_palette', 'keybinds.help',
     'tools.review_high_risk', 'agent.budget_warn_threshold',
     'runtime.doom_loop_threshold', 'share',
     'hub.enabled', 'hub.url', 'hub.transport', 'hub.heartbeat_s',
@@ -244,14 +245,16 @@ begin
       R.Enum[2] := 'external';
       R.Enum[3] := 'off';
     end
-    { t13t：`keybinds.<动作>` 四键只登记存在性（cvStr，值不校验）。
+    { t13t：`keybinds.<动作>` 六键只登记存在性（cvStr，值不校验）。
       合法键串的词表在 keybinds 单元（ParseKeybindValue），schema 侧复刻一份
       必然漂移；未知动作名由 TrySetKeybind 结构层拒。空串合法 = 显式解绑，
       故这里不能设 Enum（Enum 会把空串拦在启动前）。 }
     else if (Keys[I] = 'keybinds.cancel') or
             (Keys[I] = 'keybinds.subview_next') or
             (Keys[I] = 'keybinds.scroll_top') or
-            (Keys[I] = 'keybinds.scroll_bottom') then
+            (Keys[I] = 'keybinds.scroll_bottom') or
+            (Keys[I] = 'keybinds.command_palette') or
+            (Keys[I] = 'keybinds.help') then
     begin
       R := SchemaRule(Keys[I], cvStr);
     end

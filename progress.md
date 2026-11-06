@@ -14542,14 +14542,14 @@
   - `tui.keybinds` 现有 4 动作（cancel/subview_next/scroll_top/scroll_bottom）+ `TKeySpec{Ctrl,Alt,Unbound}`（**无 Shift**）+ `ParseKeybindValue`/`SpecMatches`/`KeybindSpecText`/`KeybindMapText`；`T0.6` 撤下了零消费者的 leader/help API（`KeybindActionAll` 4 项保留）。
   - **卡片过期名**：`tui.picker` 不存在（实际 `session.picker`/`session.pickerctl`/`session.view.picker`）；门测纯层落 `test_input.lpr`、装配落 `test_session.lpr`。
   - 三仓实证（AGENTS#3）：grok `Ctrl+P` 命令面板（slash 命令与动作同列，`?` 备选）；opencode `ctrl+p` 搜索式面板；codex TUI 无面板，但 `keymap.rs` 具「确定性优先级 + 运行时唯一性强制 + 带配置路径的可操作错误」——冲突检测直接借该模型。
-- 裁决（写进 CONTRACT §80）：
+- 裁决（写进 CONTRACT §81）：
   - **注册表单源**：复用 `code888.tui.slash`；「禁用命令不显示」= 只在活动注册集内（内置 + `Open` 时第三方），不臆造运行态门控。
   - **执行单源**：面板 Enter → `TuiMsgSlashCommand`→`SlashPush`（同一路径）。
   - **键位 additive**：`TKeySpec.Shift` + `kbaCommandPalette`/`kbaHelp` + `shift+` 解析 + 默认 `ctrl+shift+p`/`ctrl+k`，既有 4 动作默认零变；`KeybindConflictText` 纯判据（借 codex 模型，冲突提示不拒绝加载）。
   - **纯层新单元** `session.commands`：活动集/过滤（复用 `TuiSlashMatch`）/跟随（转发 `TuiPickerFollowTop`）/帮助行（键位段 + 命令段，机械一致）。
   - **装配**：`TTuiState.Command{Open,Filter,Sel,HelpOpen,HelpTop}` + reducer 两动作 + `KeyCommandPalette`/`KeyHelpOverlay`（`KeyThemePicker` 同级）+ `session.view.commands` 渲染（`ModalRenderBox`）+ `OverlayActive`。
   - **性能/兼容**：打开 ≤1 帧、过滤 O(命令数)、1MiB 门零回归、既有 slash/`/help`/4 动作键位零变、core 零反哺。
-- 改动：`docs/plans/ROADMAP.md`（T4.5 进行中 + 架构裁决 + 三仓实证）、`docs/tui/remediation.md`（卡片顶部三仓对照/R940 状态/涉及范围更正，字段名保持 plan checker 可解析）、`docs/tui/CONTRACT.md` §80（A 注册表 / B 键位扩展 / C 纯层 / D 装配 / E 性能兼容 / F 验收）、本轮 progress。
+- 改动：`docs/plans/ROADMAP.md`（T4.5 进行中 + 架构裁决 + 三仓实证）、`docs/tui/remediation.md`（卡片顶部三仓对照/R940 状态/涉及范围更正，字段名保持 plan checker 可解析）、`docs/tui/CONTRACT.md` §81（A 注册表 / B 键位扩展 / C 纯层 / D 装配 / E 性能兼容 / F 验收）、本轮 progress。
 - 验证：`make docs-check` PASS（check-editor-plan 全字段 + 出站链接 OK）；本轮零代码改动，T4.2 收尾证据（test_editor 104/104、test_session 242/242、test-tui 33 全绿、check-editor-1m 12 门+mem PASS、check-core 186、check-modules edges=2983）沿用。
 - 结论：L1 验收通过；下一步 L2 纯层（keybinds Shift/两动作/冲突 + `session.commands`）+ `test_input.lpr` 门测。
 - 下一步：L2 实现（R941）。
@@ -14563,7 +14563,7 @@
   - `src/code888.tui.keybinds.pas`：`TKeybindAction` 追加 `kbaCommandPalette`/`kbaHelp`；`KeybindActionAll` 6 项；`TKeySpec.Shift`（末尾）；`TKeybindMap.CommandPalette/Help`；`DefaultKeybinds` = `ctrl+shift+p`/`ctrl+k`；`ParseKeybindValue` 支持 `shift+`（任意前缀序）；`KeybindSpecText` 规范序回写；`SpecMatches` 仅声明 Shift 时要求 `kmShift`（未声明忽略，`ctrl+shift+c` 仍 cancel 兼容）；`MatchKeybind` 两新分支；`KeybindMapText` 改 `0..High(KeybindActionAll)`；新纯函数 `KeybindConflictText`（只报不拒，借 codex `keymap.rs` 唯一性模型）。
   - `src/code888.tui.session.commands.pas`（新纯单元）：`TuiCommandSet`（注册表活动集）、`TuiCommandFiltered`（复用 `TuiSlashMatch` fuzzy，空过滤全量保序）、`TuiCommandFollowTop`（转发 `TuiPickerFollowTop`）、`TuiHelpRows`（键位段 6 行 + 命令段，机械一致）、`TuiCommandConflictText`（转发）、`TuiCommandEmptyFilter`。
   - `tests/tui/test_input.lpr`：uses 加 `slash`/`session.picker`/`session.commands`；新增 6 腿（`KeybindShiftParse`/`KeybindDefaults`/`KeybindOverride`/`KeybindConflict`/`CommandFilter`/`CommandHelp`）；`RebindRoundtrip` 的 `MapText` 期望按 6 动作更新（合法契约变更，`SameSpec` 未含 Shift——新动作默认键无 Shift 冲突，仍安全）。
-  - 文档：`docs/plans/tui-allowlist.md` session 区 `(10+18)→(10+19)` 加 `session.commands`；`docs/module-registry.md` `tui` 行登记；`docs/tui/CONTRACT.md` §81；`docs/tui/remediation.md` L2 落地注；`docs/testing.md` 计数 3537；`scripts/module-allowlist.txt` regen（edges=2986）；本轮 progress。
+  - 文档：`docs/plans/tui-allowlist.md` session 区 `(10+18)→(10+19)` 加 `session.commands`；`docs/module-registry.md` `tui` 行登记；`docs/tui/CONTRACT.md` §82；`docs/tui/remediation.md` L2 落地注；`docs/testing.md` 计数 3537；`scripts/module-allowlist.txt` regen（edges=2986）；本轮 progress。
 - 验证（命令 / 通过 / 失败 / 跳过）：`test_input` **19/19**（新增 6 腿全绿；首轮 2 红为 `RebindRoundtrip` 旧 4 行期望 + `/resume` 是目录首项（`>0` 应为 `>=0`），均按真实语义修正后复绿）；`check-modules` enforce PASS（edges=**2986** registered=2986 unregistered=0 expired=0 dead=0；新边 commands→keybinds/session.picker/slash）；`gen-test-count` **3537** PASS；`check-duplication`/`check-editor-structure`/`docs-check` PASS。零 core 改动。
 - 结论：L2 验收通过；键位扩展既有 4 动作默认键/匹配零变（`ctrl+shift+c` 兼容门测钉住），命令纯层零第二套注册表/匹配器/跟随逻辑。下一步 L3 装配（`TTuiState.Command` + reducer 两动作 + `KeyCommandPalette`/`KeyHelpOverlay` + `session.view.commands` 渲染 + `TFrameCtl`/`session.pas` 装配 + `test_session` 装配门测）。
 - 下一步：L3（R942）。
@@ -14590,3 +14590,27 @@
 - 提交：`ac383550`（随 T4.5 开工提交带入 tick/顶部修正）、`32a09fa2`（随 L2 提交带入按钮域修正）、`ca94f0e2`（⑩ 时间空窗收尾）、`1877de8f`（页外释放清态 + ⑫）、`7c695515`（左键释放单点收口 + ⑬）。**过程如实记录**：并发写者两次用 `git commit -a` 把我未提交的改动扫入其提交，导致归属分散；内容与测试完整，后续以本 entry 统一记账。
 - 结论：R939 的「拖出持续更新」从事件驱动补成真 tick 驱动，顶部越界可达；中键不再污染左键连击。T4.2 app-only 子集收口维持 7/8（横向滚轮/原生 ClickCount 仍 core 暂缓）。
 - 下一步：T4.5 L3（R942，由并发 lane 写者续推）；机器空闲后补跑 `test_loop`/`check-editor-1m`/`test-tui` 计时门。
+
+## R942 — T4.5 L3 命令面板/帮助全链装配（2026-11-06）
+
+- 时间：开始 2026-11-06 18:55；结束 2026-11-06 21:05（CST）。
+- 目标：把 L2 纯层接成可用面——全局键位→reducer→keyroute→渲染→会话装配；面板可搜索/执行，帮助与键位一致，编辑器聚焦时仍可达。
+- 改动：
+  - `src/code888.tui.app.pas`：`TTuiCommandState`（Open/Filter/Sel/HelpOpen/HelpTop）+ `TTuiState.Command`；reducer `taCommandPalette`/`taHelpOverlay` 两分支（互斥开关、清查询、零 effect）。
+  - `src/code888.tui.session.keyroute.pas`：构造注入 `FCommands: TuiCommandMetaArray`（唯一调用点）；新 `KeyCommandPalette`（字符/退格走 `SessionPickerFilterAppend/Backspace` 单源、↑↓/Home/End 钳制、Enter 先关面板再 `TuiMsgSlashCommand`→既有 `SlashPush`、Esc/同键关、无匹配 Enter no-op）、`KeyHelpOverlay`（↑↓/PageUp/PageDown±10/Home/End、Esc/同键关）、`KeyGlobalChrome`（仅 `taCommandPalette`/`taHelpOverlay` 前置派发）；`KeyOp` 在 memo 后、node modal 前插入两段；`OverlayActive` 纳入两开关。
+  - `src/code888.tui.session.view.commands.pas`（新 view 叶）：`SessionViewCommandPaletteRender`（`ModalGeom` 56×12 + `ModalRenderBox`/`ModalPopupRow`/`ModalListTop`/`ModalTrack`/`ModalFooter`，标题带查询、零命中空态、渲染侧钳 Sel）、`SessionViewHelpRender`（76×16，行文由调用方 `TuiHelpRows` 生成，`ATop` 渲染侧钳制）。
+  - `src/code888.tui.session.pas`：`FCommandReg: TSlashRegistry` + `FCommands`（Create 时 `SlashRegistryInit`/`TuiCommandSet`）；`RenderCommandPalette`/`RenderHelpOverlay`（返回盒矩形）；`FrameOverlaysCb` 两段置顶 + 上一帧 `FCommandErase` 盒区先擦；`ApplyEvent` 在编辑页/全局尾段前调 `KeyGlobalChrome`。
+  - 配置通路（实测发现四键白名单，非猜测）：`src/code888.cli.support.pas` schema 键表与 `cvStr` 规则分支各 +2；`src/code888.tui.launch.pas` `ResolveKeybind` +2（`command_palette`/`help`）——不补则新键写 config.toml 无反应。
+  - `tests/phase1/test_phase1.lpr`：真实 TOML 新腿（`command_palette="alt+p"` 生效/旧键释放/`help=""` 解绑+Unbound+Problem 空）；schema 计数 79→81、allowed 72→74；`tests/config/test_config.lpr` 同步 79→81（legacy 48+T4.5 2）。
+  - 冲突上报（纯函数此前生产零调用）：`src/code888.tui.launch.pas` 在 6 个 `ResolveKeybind` 后把 `KeybindConflictText` 追加进 `Problem`（不拒载，启动写 stderr）；`src/code888.tui.session.commands.pas` `TuiHelpRows` 键位段尾部加 `冲突：<行文>`，`session.keyroute` `KeyHelpOverlay` 行数同步 +1。`tests/tui/test_input.lpr` `CommandHelp` 加冲突行断言；`tests/phase1` 加冲突 TOML（Problem 点名 + 配置原值保留）。
+  - `tests/tui/test_session.lpr`：新增 `TestCommandOverlayT45`（开/过滤/退格/渲染/Enter 执行 `/panels`/无匹配/同键关/帮助内容与滚动/编辑器聚焦可达/面板吃字符/关后恢复/方向键独占）。
+  - 文档：`docs/plans/tui-allowlist.md` `session.view(20→21 二级)` 加 `commands`；`docs/module-registry.md` L3 装配登记；`docs/tui/CONTRACT.md` §83；`docs/tui/remediation.md` L3 落地注；`docs/testing.md` 计数 3538；allowlist regen edges=3000；本轮 progress。
+- **实测裁决（关键）**：chrome 键必须前置到编辑页与全局映射之前。证据：① 编辑页 fallback 表 `Ctrl+K` = `edcDeleteToLineEnd`；② 无遮挡层时 `KeyEditorGlobal` 先调 composer `IInputEditor.HandleKey`，`Ctrl+Shift+P` 被吞（负控 B 去掉前置后首条门测即红）。代价：帮助绑定期间 `Ctrl+K` 不再 kill-line；可经 `keybinds.help` 改绑/解绑释放，冲突检测只报不拒。只前置这两个动作，Tab/Ctrl+C 等仍先给编辑器。
+- **视觉 QA 两处实测修正（同轮，探针驱动）**：
+  1. 内容区铺底：`ModalRenderBox` 只填标题行、内容 interior 归调用方，而 `SessionViewModalPopupRow` 只写文本 cell——同 buffer 面板→帮助会透出面板文本；`session.view.commands` 在画行前铺 `(X+1,Y+3,ContentW,ViewH)` 的 Popup 底色。
+  2. 旧盒擦除：换面/关闭时布局可能变宽（`/panels` 切换 scrollback 宽度），新盒盖不住旧盒，而视口按文本缓存跳过重画 → 旧像素滞留；会话新增 `FCommandErase: TRect`（view 返回盒矩形），`FrameOverlaysCb` 每帧先以主题底色填掉上一帧盒区再画（drawer `FDrawerErase` 同形）。稳定开启时擦完即被覆盖，无可见空帧。
+  - 门测补两条残影断言（同 buffer 面板→帮助不得出现 `命令·panels`/`Enter=执行`；Esc 关帮助后下一帧不得出现 `帮助·键位与命令`）；**负控 D**（去掉旧盒擦除）恰红在后者，证明承重。
+- **证据口径更正（诚实记录）**：`build/bin/test_session` 是 `tests/session/test_session.lpr` 套件（242 条）；TUI 会话套件二进制是 `build/bin/test_tui_session`（`tests/tui/test_session.lpr`，本轮 240→241）。此前若干轮把「test_session 242/242」当 TUI 套件证据属口径错配；`make test-tui` 33 套件确实覆盖 TUI 会话套件，但数字口径应记 `test_tui_session`。本轮起一律用正确二进制。
+- 验证（命令 / 通过 / 失败 / 跳过）：`make -B build/bin/test_tui_session` 编译 0 错误；`test_tui_session` **241/241**（新增腿 `command palette/help overlay (T4.5)` 通过；连跑 2× 稳定，含残影断言）；`check-modules` enforce PASS（edges=**3000** registered=3000 unregistered=0 expired=0 dead=0；含 `session.commands` 3 边 + `session.view.commands` 9 边）；`test_phase1` **227/227**（新增 TOML 腿 + 冲突 Problem 腿）、`test_config` **70/70**（schema 计数按机械新增 79→81、allowed 72→74）、`test_runner` **14/14**；帮助冲突行与 keyroute 行数同步由 `test_input` 19/19 覆盖；`gen-test-count` **3538** PASS。**负控 4 组**：A 断开 Enter 派发 → 240/1；B 去掉 chrome 前置 → 240/1（首红 `ctrl+shift+p opens palette`）；C `OverlayActive` 去掉两开关 → 240/1（首红 `esc closes help on editor page`）；D 去掉旧盒擦除 → 240/1（首红 `help chrome erased on the frame after close`）；均逐字节 `RESTORE=IDENTICAL` 后重建复绿。零 core 改动。
+- 结论：L3 验收通过；面板/帮助/键位三件在装配层可达且互斥，执行复用既有 SlashPush。下一步 L4：全量门（`test-tui` 33、`test_editor`、`test_input`、`test_loop` 3×、`check-editor-1m`、`check-core`、静态门）+ ROADMAP 收口 + 提交。
+- 下一步：L4（R943）。

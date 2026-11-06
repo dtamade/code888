@@ -518,6 +518,16 @@ begin
        (Pos('alt+p', Rows[LI]) > 0) then
       LHasPalette := True;
   CheckTrue(LHasPalette, 'help follows rebind (single source)');
+  { 冲突只报不拒：帮助键位段追加一行「冲突：…」，行数与 keyroute 计数同源。 }
+  CheckTrue(TrySetKeybind(M, 'help', 'ctrl+c'), 'conflicting help accepted');
+  Rows := TuiHelpRows(Cmds, M);
+  CheckEqual(Int64(10 + System.Length(Cmds)), Int64(System.Length(Rows)),
+    'conflict adds exactly one help row');
+  LHasPalette := False;
+  for LI := 0 to System.Length(Rows) - 1 do
+    if Pos('冲突：', Rows[LI]) > 0 then
+      LHasPalette := True;
+  CheckTrue(LHasPalette, 'help shows keybind conflict line');
 end;
 
 var T: TTestSuite;

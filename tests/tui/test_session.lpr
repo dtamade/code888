@@ -10727,6 +10727,143 @@ end;
 
 { W1 P2-165：picker 键路——↑↓/Home/End 预览、字符吞、Enter 提交、
   Esc 还原快照（effect 由 runtime 应用，会话不自行改当前主题）。 }
+{ T4.5：命令面板 / 帮助 overlay 装配——键位→reducer→keyroute→渲染单源。
+  覆盖 Ctrl+Shift+P 开面板/过滤/Enter 走既有 SlashPush/Esc 关/同键关、
+  Ctrl+K 帮助/滚动/同键关、编辑器聚焦时 chrome 键仍可达且正文零变。 }
+procedure TestCommandOverlayT45;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  N: Integer;
+  LWasPanels: Boolean;
+  LText: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MkTreeSnap('s0'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 30), TCell(CELL_EMPTY));
+  try
+    { ① Ctrl+Shift+P 开面板：零 effect、查询/选中复位 }
+    CheckFalse(Sess.State.Command.Open, 'palette starts closed');
+    N := Sess.ApplyEvent(KeyCharEvent(Ord('p'), [kmCtrl, kmShift]).Key, Fx);
+    CheckEqual(0, N, 'palette open is state-only');
+    CheckTrue(Sess.State.Command.Open, 'ctrl+shift+p opens palette');
+    CheckEqual('', Sess.State.Command.Filter, 'palette filter empty');
+    CheckEqual(0, Sess.State.Command.Sel, 'palette sel first');
+
+    { ② 查询：字符逐字入串（退格删尾），渲染行含命中命令与页脚 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('p'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+    CheckEqual('pa', Sess.State.Command.Filter, 'chars append to filter');
+    Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
+    CheckEqual('p', Sess.State.Command.Filter, 'backspace trims filter');
+    Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('e'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('l'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('s'), []).Key, Fx);
+    CheckEqual('panels', Sess.State.Command.Filter, 'full query typed');
+    Sess.Render(B);
+    LText := AllText(B);
+    CheckTrue(Pos('命令', LText) > 0, 'palette box painted');
+    CheckTrue(Pos('panels', LText) > 0, 'palette row shows matched command');
+    CheckTrue(Pos('Esc=关闭', LText) > 0, 'palette footer hint painted');
+
+    { ③ Enter：走既有 SlashPush（/panels 切换状态），面板关闭、零 effect }
+    LWasPanels := Sess.State.PanelsVisible;
+    N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckEqual(0, N, 'enter dispatches state-only command');
+    CheckTrue(Sess.State.PanelsVisible <> LWasPanels,
+      'enter executed /panels through existing SlashPush');
+    CheckFalse(Sess.State.Command.Open, 'enter closes palette');
+    CheckEqual('', Sess.State.Command.Filter, 'enter clears filter');
+
+    { ④ 无匹配：Enter 零动作且不关面板；同键再按关闭（toggle） }
+    Sess.ApplyEvent(KeyCharEvent(Ord('p'), [kmCtrl, kmShift]).Key, Fx);
+    CheckTrue(Sess.State.Command.Open, 'reopen palette');
+    Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCharEvent(Ord('z'), []).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+    CheckTrue(Sess.State.Command.Open, 'enter with no match keeps palette');
+    N := Sess.ApplyEvent(KeyCharEvent(Ord('p'), [kmCtrl, kmShift]).Key, Fx);
+    CheckEqual(0, N, 'same key toggles palette off');
+    CheckFalse(Sess.State.Command.Open, 'same key closes palette');
+
+    { ⑤ Ctrl+K 帮助：内容 = 同一命令目录 + 当前键位表 }
+    N := Sess.ApplyEvent(KeyCharEvent(Ord('k'), [kmCtrl]).Key, Fx);
+    CheckEqual(0, N, 'help open is state-only');
+    CheckTrue(Sess.State.Command.HelpOpen, 'ctrl+k opens help');
+    CheckEqual(0, Sess.State.Command.HelpTop, 'help starts at top');
+    Sess.Render(B);
+    LText := AllText(B);
+    CheckTrue(Pos('帮助', LText) > 0, 'help box painted');
+    CheckTrue(Pos('command_palette', LText) > 0, 'help lists keybind action');
+    CheckTrue(Pos('ctrl+shift+p', LText) > 0, 'help derives palette key');
+    CheckTrue(Pos('/resume', LText) > 0, 'help lists command catalogue');
+    { 残影回归（R942 实测修复）：同一 buffer 上先画面板再画帮助，帮助盒内
+      不得残留面板标题/页脚（ModalRenderBox 内容 interior 归调用方，
+      view.commands 已整盒铺 Popup 底）。注意帮助内容合法含「命令·」
+      （命令段行文），故只断言面板独有的 '命令·panels' 与 'Enter=执行'。 }
+    CheckTrue(Pos('命令·panels', LText) = 0,
+      'no palette title residue inside help overlay');
+    CheckTrue(Pos('Enter=执行', LText) = 0,
+      'no palette footer residue inside help overlay');
+
+    { ⑥ 帮助滚动：Down/PageDown/Home/End 改 HelpTop；渲染不越界 }
+    Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    CheckEqual(1, Sess.State.Command.HelpTop, 'help down scrolls one');
+    Sess.ApplyEvent(KeyCodeEvent(kcPageDown, []).Key, Fx);
+    CheckEqual(11, Sess.State.Command.HelpTop, 'help pagedown +10');
+    Sess.ApplyEvent(KeyCodeEvent(kcHome, []).Key, Fx);
+    CheckEqual(0, Sess.State.Command.HelpTop, 'help home');
+    Sess.ApplyEvent(KeyCodeEvent(kcEnd, []).Key, Fx);
+    CheckTrue(Sess.State.Command.HelpTop > 0, 'help end moves to last');
+    Sess.Render(B);
+    CheckTrue(Pos('帮助', AllText(B)) > 0, 'help still painted after scroll');
+    N := Sess.ApplyEvent(KeyCharEvent(Ord('k'), [kmCtrl]).Key, Fx);
+    CheckEqual(0, N, 'same key toggles help off');
+    CheckFalse(Sess.State.Command.HelpOpen, 'same key closes help');
+    { 关后下一帧不得残留帮助盒：视口按文本缓存跳过重画，旧盒必须由
+      会话侧显式擦除（drawer 同形）。 }
+    Sess.Render(B);
+    CheckTrue(Pos('帮助·键位与命令', AllText(B)) = 0,
+      'help chrome erased on the frame after close');
+
+    { ⑦ 编辑器聚焦：chrome 键仍可达（先于编辑页），正文零变；关后编辑恢复 }
+    CheckTrue(Sess.EditorOpen('help.txt', 'abc', tfrOk, 3, False, True, ''),
+      'editor page opens for chrome precedence');
+    CheckTrue(Sess.EditorActive, 'editor page active');
+    Sess.ApplyEvent(KeyCharEvent(Ord('k'), [kmCtrl]).Key, Fx);
+    CheckTrue(Sess.State.Command.HelpOpen,
+      'ctrl+k reaches help even when editor page focused');
+    CheckEqual('abc', Sess.EditorContentText, 'help key does not edit body');
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckFalse(Sess.State.Command.HelpOpen, 'esc closes help on editor page');
+    Sess.ApplyEvent(KeyCharEvent(Ord('p'), [kmCtrl, kmShift]).Key, Fx);
+    CheckTrue(Sess.State.Command.Open,
+      'ctrl+shift+p reaches palette even when editor page focused');
+    Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+    CheckEqual('x', Sess.State.Command.Filter, 'palette owns chars while open');
+    CheckEqual('abc', Sess.EditorContentText, 'palette chars do not edit body');
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckFalse(Sess.State.Command.Open, 'esc closes palette on editor page');
+    Sess.ApplyEvent(KeyCharEvent(Ord('x'), []).Key, Fx);
+    CheckEqual('xabc', Sess.EditorContentText, 'editor typing resumes after close');
+
+    { ⑧ 面板独占方向键：空过滤下 ↓ 只移动面板选中 }
+    Sess.ApplyEvent(KeyCharEvent(Ord('p'), [kmCtrl, kmShift]).Key, Fx);
+    Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
+    CheckEqual(1, Sess.State.Command.Sel, 'palette owns arrow keys');
+    Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+    CheckFalse(Sess.State.Command.Open, 'final esc closes palette');
+  finally
+    B.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestThemePickerKeys;
 var
   Sess: TuiSession;
@@ -11039,6 +11176,7 @@ begin
   T.Test('settings-modal-orthogonal-search', @TestSettingsModalOrthogonalSearch);
 
   T.Test('theme picker keys (W1)', @TestThemePickerKeys);
+  T.Test('command palette/help overlay (T4.5)', @TestCommandOverlayT45);
   T.Test('theme hot switch equals cold start (W1)', @TestThemeHotSwitchMatchesColdStart);
   T.Test('file-pane-tab-cycle (FM-A)', @TestFilePaneTabCycle);
   T.Test('side-tab-titles (FM-A)', @TestSideTabTitles);

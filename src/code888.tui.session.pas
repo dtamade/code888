@@ -41,6 +41,9 @@ uses
   code888.tui.scrollback.types,
   code888.tui.selection,
   code888.tui.slash,
+  { T4.5：命令面板/帮助纯层（活动集/过滤/跟随/帮助行）+ 绘制叶。 }
+  code888.tui.session.commands,
+  code888.tui.session.view.commands,
   code888.tui.render,
   { 分层：会话类型一律经 session 门面（含 migration 类型/枚举重导出，
     B113 门面唯一入口，实现节亦不直连 migration）；
@@ -393,6 +396,13 @@ type
     { Wave 4 刀 16：全局键位表（默认=SessionViewDefaultKeybinds；launch 经 SetKeybinds
       注入 config；view 转接 SessionViewMapKey + KeyOp 尾 KeyEditorGlobal 经 TuiMapKeyBinds 查询） }
     FKeybinds: TSessionKeybinds;
+    { T4.5：命令目录快照（内置 + 已注册第三方；注册面只增，构造时取一次，
+      面板/帮助/键路共用，避免每帧/每键重建）。 }
+    FCommandReg: TSlashRegistry;
+    FCommands: TuiCommandMetaArray;
+    { T4.5：上一帧面板/帮助盒矩形；开合或换面时先擦旧盒（布局变化会让
+      新盒盖不住旧盒，视口按文本缓存跳过重画 → 不擦会留残影）。 }
+    FCommandErase: TRect;
     FImagePixels: Boolean;          { 刀 23：终端支持 kitty f=100 → 图片块像素直传 }
     { K102：状态行运行时态迁入 AState（/status reducer 真源；launch 经
       ApplyStatusLine 注入 config 初值） }
@@ -511,6 +521,12 @@ type
     procedure RenderDrawer(ABuf: TBuffer; const ALayout: TSessionLayout);
     { P2-165 主题选择器覆盖层（模态同形；选中行实时预览由 loop 热切换）。 }
     procedure RenderThemePicker(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { T4.5：命令面板 / 帮助 overlay（绘制单源在 session.view.commands；
+      本处只取态/目录/键位）。 }
+    function RenderCommandPalette(ABuf: TBuffer;
+      const ALayout: TSessionLayout): TRect;
+    function RenderHelpOverlay(ABuf: TBuffer;
+      const ALayout: TSessionLayout): TRect;
     { P2-163 终端 doctor 面板覆盖层（预览行由 loop 探测后灌入；只画不写）。 }
     procedure RenderDoctorPanel(ABuf: TBuffer; const ALayout: TSessionLayout);
     { S26 picker 小写列缓存重建（FPicker.Metas 全量变更后调用；等长同步） }
@@ -1150,6 +1166,9 @@ begin
   { S19/刀 45 视口装配初值（单源见 session.state Init）。 }
   SessionViewportInit(FViewport);
   FKeybinds := SessionViewDefaultKeybinds;
+  { T4.5：命令目录单源 = 既有 slash 注册表（不造第二套命令表）。 }
+  FCommandReg := SlashRegistryInit;
+  FCommands := TuiCommandSet(FCommandReg);
   FImagePixels := False;
   FScrollCtrl := TSessionScrollCtrl.Create;
   { S45c 左树控制器：注入 reducer 状态指针 / 主题 / 滚动控制器（三者均
@@ -1234,7 +1253,7 @@ begin
   { S45o 流式尾控制器：零自持态、构造不注入（借用面每次调用时按记录传入）。 }
   FStreamCtl := TStreamCtl.Create;
   FKeyRouteCtl := TKeyRouteCtl.Create(@FState, @FConfirm, @FTodoSel, @FTree,
-    @FViewport, @FKeybinds, FEditor, FCompletionCtl, FNodeModalCtl,
+    @FViewport, @FKeybinds, FCommands, FEditor, FCompletionCtl, FNodeModalCtl,
     FReviewCtl, @MemoKeyCb, FPickerCtl, FTreeCtl, FPasteCtl,
     FPointerCtl.SelectionP, @FEscArm, @ApplyMsg,
     @JumpToRootPos, @GetNowSeconds);
@@ -2854,6 +2873,15 @@ begin
     if LHandled then
       Exit;
   end;
+  { T4.5：chrome 键（命令面板/帮助）先于编辑页与全局映射。两处都会吞：
+    ① 编辑页 fallback 表把 Ctrl+K 绑成 kill-line；② 无遮挡层时
+    KeyEditorGlobal 也先问 composer 的 IInputEditor.HandleKey，Ctrl+Shift+P
+    这类带修饰字符同样可能被吃（负控 B 实测：去掉本前置后首条
+    「ctrl+shift+p opens palette」即红）。只前置这两个动作，
+    Tab/Ctrl+C 等其余全局键仍先给编辑器。 }
+  Result := FKeyRouteCtl.KeyGlobalChrome(AEv, AEffects, LHandled);
+  if LHandled then
+    Exit(Result);
   if FEditorCtl <> nil then
   begin
     Result := FEditorCtl.KeyOp(AEv, AEffects, LHandled);
@@ -3529,6 +3557,22 @@ begin
     FState.Theme.Current, FTheme);
 end;
 
+{ T4.5：命令面板（过滤列表每帧按当前查询重算，与键路同一纯面）。 }
+function TuiSession.RenderCommandPalette(ABuf: TBuffer;
+  const ALayout: TSessionLayout): TRect;
+begin
+  Result := SessionViewCommandPaletteRender(ABuf, ALayout, FCommands,
+    FState.Command.Filter, FState.Command.Sel, FTheme);
+end;
+
+{ T4.5：帮助 overlay（行文 = 同一命令目录 + 当前键位表机械生成）。 }
+function TuiSession.RenderHelpOverlay(ABuf: TBuffer;
+  const ALayout: TSessionLayout): TRect;
+begin
+  Result := SessionViewHelpRender(ABuf, ALayout,
+    TuiHelpRows(FCommands, FKeybinds), FState.Command.HelpTop, FTheme);
+end;
+
 { P2-163：doctor 面板覆盖层（绘制单源 view.modal；本方法只取态）。 }
 procedure TuiSession.RenderDoctorPanel(ABuf: TBuffer;
   const ALayout: TSessionLayout);
@@ -3539,8 +3583,21 @@ end;
 procedure TuiSession.FrameOverlaysCb(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
+  { T4.5：上一帧面板/帮助盒先擦（drawer 同形）。布局变化或换面时新盒可能
+    盖不住旧盒，而视口按文本缓存跳过重画 → 不擦会留残影；稳定开启时擦完
+    立即由本次绘制覆盖，无可见空帧。至多一帧收敛。 }
+  if (FCommandErase.Width > 0) and (FCommandErase.Height > 0) then
+  begin
+    ABuf.FillRect(FCommandErase, ' ', StyleBg(FTheme.Bg));
+    FCommandErase := Default(TRect);
+  end;
+  { 命令面板 / 帮助 overlay 是最上层 chrome 面（二者互斥由 reducer 守）。 }
+  if FState.Command.Open then
+    FCommandErase := RenderCommandPalette(ABuf, ALayout)
+  else if FState.Command.HelpOpen then
+    FCommandErase := RenderHelpOverlay(ABuf, ALayout)
   { P2-163：doctor 面板是最近一次打开的模态（键路同序置顶）。 }
-  if FState.Doctor.Open then
+  else if FState.Doctor.Open then
     RenderDoctorPanel(ABuf, ALayout)
   else if FState.Theme.PickerOpen then
     RenderThemePicker(ABuf, ALayout)

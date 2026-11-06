@@ -1911,7 +1911,7 @@ end;
 > | 键位冲突 | codex `keymap.rs`「确定性优先级 + 运行时唯一性强制 + 带配置路径的可操作错误行文」 | 静默后写覆盖 / 只告警不检测 | 卡片要求冲突检测；codex 是可操作错误的最佳对照 |
 > | 帮助生成 | 从同一注册表 + 键位表机械生成（帮助与键位一致） | 手写帮助文本 | 「帮助与键位一致」由构造保证，门测钉住 |
 >
-> **R940 状态**：裁决落盘（本节 + `CONTRACT.md` §80），实现按 L2 纯层（keybinds 扩展 +
+> **R940 状态**：裁决落盘（本节 + `CONTRACT.md` §81），实现按 L2 纯层（keybinds 扩展 +
 > `session.commands`）→ L3 装配（state/keyroute/view/reducer）→ L4 全量验证推进。
 > 零 core 反哺；面板打开 ≤1 帧（纯状态翻转 + 一次渲染）、过滤 O(命令数)。
 >
@@ -1924,6 +1924,28 @@ end;
 > + `keybinds` 冲突行文，帮助行与键位由同一 `AMap` 构造保证一致。
 > 门测 `test_input` **19/19**（6 条新腿），allowlist edges=2986、计数 3537。
 > L3 装配（state/keyroute/view/reducer）续推。
+>
+> **L3 落地（2026-11-06，R942）**：全链装配完成——`TTuiCommandState`
+> （Open/Filter/Sel/HelpOpen/HelpTop）+ reducer 两动作（互斥开关、零 effect）；
+> keyroute `KeyCommandPalette`（字符/退格/↑↓/Home/End，Enter 走既有
+> `TuiMsgSlashCommand`→`SlashPush`，Esc/同键关）、`KeyHelpOverlay`（滚动/
+> 同键关）、`KeyGlobalChrome`（只前置两个 chrome 动作）；`OverlayActive`
+> 纳入；渲染落新 view 叶 `session.view.commands`（`ModalGeom`/`ModalRenderBox`/
+> `ModalListTop`/`ModalPopupRow`，面板 56×12、帮助 76×16）；会话装配
+> `FCommands` 快照 + `FrameOverlaysCb` 置顶。**关键实测裁决**：编辑器
+> fallback 表 Ctrl+K=kill-line，且 `KeyEditorGlobal` 先问 composer
+> `HandleKey` 会吞 Ctrl+Shift+P → 两个 chrome 键必须前置（负控 B 证明），
+> 代价是帮助绑定期间 Ctrl+K 不再 kill-line，可改绑释放。门测
+> `test_tui_session` **241/241**（新增装配腿 20+ 断言），负控 3 组红→
+> 逐字节还原绿。视觉 QA 另修两处残影：内容区先铺 Popup 底（`ModalRenderBox`
+> 内容 interior 归调用方）、关/换面先擦上一帧盒区（drawer 同形，负控 D
+> 证明承重）。**配置通路同步补全**：cli schema/launch 的 `keybinds.<动作>`
+> 白名单 4→6（不补则新键写 config.toml 无反应），phase1 真实 TOML 腿 +
+> schema 计数断言（79→81 / allowed 72→74）按机械新增更新。终端边界：
+> legacy 可达 `ctrl+k`（core 归一控制字节），`ctrl+shift+p` 需扩展协议，
+> 可经配置改绑。**冲突上报**：冲突行文进 launch `Problem`（启动 stderr，
+> 不拒载）+ 帮助键位段一行（`TuiHelpRows`/`KeyHelpOverlay` 行数同步），
+> 纯函数不再「有检测无出口」。L4 全量验证/收口续推。
 >
 #### T4.5 命令面板、帮助与键位自定义（3d）
 

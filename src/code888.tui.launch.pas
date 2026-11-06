@@ -39,7 +39,7 @@ type
     LineCommand: string;
     LineRefreshSec: Integer;
     Problem: string;
-    { t13t：`keybinds.<动作>` 四键的解析终值（默认表 + 逐项覆盖）。
+    { t13t：`keybinds.<动作>` 六键的解析终值（默认表 + 逐项覆盖）。
       缺键 = 沿默认（TrySet 不调）；显式空 = 解绑（Unbound，见 keybinds 注）；
       坏值 = 拒收沿默认（Warn 落 Problem，如 status_line_items 同例）。 }
     Keybinds: TKeybindMap;
@@ -166,7 +166,7 @@ var
   LRaw: TStringArray;
   LDropped, LI: Integer;
   LItem: TStatusLineItem;
-  LNames, LTheme: string;
+  LNames, LTheme, LKeyConflict: string;
 
   { E4 编辑器颜色键单点：空串 = 沿主题（无声）；坏值 = 沿主题并落 Problem
     （与 keybinds 同策：cli 能拦的坏值根本到不了装配点，这里兜非 CLI 调用）。 }
@@ -291,7 +291,7 @@ begin
   else if LPad > CODE888_INTERVAL_MAX_SEC then
     LPad := CODE888_INTERVAL_MAX_SEC;
   Result.LineRefreshSec := Integer(LPad);
-  { t13t：`keybinds.<动作>` 四键。schema 只登记存在性（cvStr，值不校验——
+  { t13t：`keybinds.<动作>` 六键。schema 只登记存在性（cvStr，值不校验——
     合法键串的词表在 keybinds 单元，schema 侧复刻一份必然漂移；未知动作名
     由 TrySetKeybind 结构层拒，同样不经 schema）。缺键 = 不调 TrySet = 沿默认；
     显式空 = 解绑；坏值 = 拒收沿默认 + Problem 逐条记（装配点写 stderr）。 }
@@ -299,6 +299,17 @@ begin
   ResolveKeybind(C, 'subview_next', Result.Keybinds, Result.Problem);
   ResolveKeybind(C, 'scroll_top', Result.Keybinds, Result.Problem);
   ResolveKeybind(C, 'scroll_bottom', Result.Keybinds, Result.Problem);
+  ResolveKeybind(C, 'command_palette', Result.Keybinds, Result.Problem);
+  ResolveKeybind(C, 'help', Result.Keybinds, Result.Problem);
+  { T4.5：键位冲突只报不拒（codex keymap.rs 运行时唯一性模型）——配置原值
+    保留，启动 Problem 载一行可操作行文，装配点写 stderr。 }
+  LKeyConflict := KeybindConflictText(Result.Keybinds);
+  if LKeyConflict <> '' then
+  begin
+    if Result.Problem <> '' then
+      Result.Problem := Result.Problem + '; ';
+    Result.Problem := Result.Problem + LKeyConflict;
+  end;
   { E4 `tui.editor.*` 十六键：行为键缺省/坏值都落 EditorOptionsDefault 的
     同名字段（GetBool/GetInt 的缺省参数），颜色键走单点解析；最后统一钳制
     （唯一钳制实现 = EditorOptionsNormalize）。Problem 只由颜色坏值产生。 }

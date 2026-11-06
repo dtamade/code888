@@ -3,7 +3,7 @@ unit code888.tui.session.commands;
 {**
  * T4.5 — 命令面板/帮助纯层（零 IO、零第二套注册表）。
  *
- * 单源（CONTRACT §80）：
+ * 单源（CONTRACT §81）：
  *   · 命令目录 = `code888.tui.slash.TuiSlashCommands` + `TSlashRegistry`
  *     （25+ 内置命令已具 Name/Group/Icon/Desc；`SlashRegister` 守门第三方）。
  *   · 过滤 = `TuiSlashMatch`（命令名 ASCII 子序列 fuzzy，忽略 '/'；空过滤
@@ -106,7 +106,7 @@ function TuiHelpRows(const ACmds: TuiCommandMetaArray;
   const AMap: TKeybindMap): TuiCommandRows;
 var
   LI, LN: Integer;
-  LKey: string;
+  LKey, LConflict: string;
 
   procedure Add(const S: string);
   begin
@@ -144,6 +144,10 @@ begin
   Add('键位');
   for LI := 0 to High(KeybindActionAll) do
     Add(KeybindRow(KeybindActionAll[LI]));
+  { 冲突只报不拒：键位段尾部一行可操作提示（同一 AMap，与配置 Problem 同源）。 }
+  LConflict := KeybindConflictText(AMap);
+  if LConflict <> '' then
+    Add('  冲突：' + LConflict);
   Add('');
   Add('命令');
   LN := System.Length(ACmds);

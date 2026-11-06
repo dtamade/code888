@@ -4900,7 +4900,7 @@ T4.5 L3 WIP。
 移动 `SelectionEnd`。负控（保留 `SessionClickUp`、去掉清态）红在 ⑩
 `mouse up disarms autoscroll`，逐字节还原绿；独立 HEAD worktree 104/104。
 
-## 80. T4.5 命令面板 / 帮助 / 键位自定义 — 开工设计裁决（2026-11-06，R940）
+## 81. T4.5 命令面板 / 帮助 / 键位自定义 — 开工设计裁决（2026-11-06，R940）
 
 > 三仓实证对照（R940）：grok `Ctrl+P` 命令面板（slash 命令与动作同列，
 > `?` 备选绑定，`docs/user-guide/04-slash-commands.md`）；opencode `ctrl+p`
@@ -4965,7 +4965,7 @@ Enter/Esc，Enter → `FDispatch(TuiMsgSlashCommand(name))`）；
 滚动、Esc 关；OverlayActive 生效）。负控至少一组（断开 Enter 执行/冲突检测
 应红）。L4 全量门 + 文档 + 提交。
 
-## 81. T4.5 L2 纯层落地：键位 additive 扩展 + `session.commands`（2026-11-06，R941）
+## 82. T4.5 L2 纯层落地：键位 additive 扩展 + `session.commands`（2026-11-06，R941）
 
 **A. `code888.tui.keybinds` additive 扩展（既有 4 动作默认键零变）**
 
@@ -5010,3 +5010,147 @@ picker 家族为 `session.picker`（纯跟随/过滤映射）/`session.pickerctl
 帮助含 `command_palette`+`ctrl+shift+p`、含 `/resume`、改键后帮助行跟随）。
 `check-modules` edges=**2986**（新边 commands→keybinds/session.picker/slash
 三条）、结构/重复/`docs-check`（3537）PASS。零 core 改动。
+
+## 83. T4.5 L3 装配落地：命令面板 / 帮助 overlay 全链（2026-11-06，R942）
+
+**A. reducer 子态（`code888.tui.app`）**
+
+`TTuiCommandState = record Open: Boolean; Filter: string; Sel: Integer;
+HelpOpen: Boolean; HelpTop: Integer; end;`，作为 `TTuiState.Command`。
+`TTuiAction` 的两个尾值由 reducer 处理：
+
+| 动作 | 语义 |
+|---|---|
+| `taCommandPalette` | `Open := not Open`；开时清 `Filter`/`Sel` 并关 `HelpOpen`；关时清 `Filter`。纯状态、零 effect |
+| `taHelpOverlay` | `HelpOpen := not HelpOpen`；开时 `HelpTop := 0` 并关 `Open`。纯状态、零 effect |
+
+二者**互斥**（同一时刻只有一个 chrome overlay 吃键），`TuiMsgFromLegacy`
+走无载荷 `else` 桶（Arg=0/Text=''）。
+
+**B. keyroute（`code888.tui.session.keyroute`）**
+
+- 构造注入 `FCommands: TuiCommandMetaArray`（会话在 Create 时用
+  `TuiCommandSet(SlashRegistryInit)` 取一次；面板/帮助/键路共用，不每键
+  重建）。会话是唯一构造点，签名变更零扩散。
+- `KeyCommandPalette`（开时独占）：字符 → `SessionPickerFilterAppend`、
+  退格 → `SessionPickerFilterBackspace`（picker 单源）；↑↓/Home/End 在
+  过滤后长度内钳制；Enter → 先落关闭态再 `FDispatch(
+  TuiMsgSlashCommand(名称))`（**同一 `SlashPush` 路径**，无第二执行器）；
+  Esc 与「同开关键再按」→ `TuiMsgSimple(taCommandPalette)` 关；无匹配时
+  Enter 零动作且不关面板。
+- `KeyHelpOverlay`（开时独占）：↑↓/PageUp/PageDown(±10)/Home/End 改
+  `HelpTop`（按内容行数封顶）；Esc/同开关键关；其余键吞掉。
+- `KeyOp` 在 `KeyMemo` 之后、`KeyNodeModal` 之前插入两段；`OverlayActive`
+  纳入 `Command.Open`/`Command.HelpOpen`。
+
+**C. chrome 键前置（实测驱动，关键裁决）**
+
+`KeyGlobalChrome` 只在键解析结果为 `taCommandPalette`/`taHelpOverlay` 时
+置 `AHandled` 并派发；`TuiSession.ApplyEvent` 在编辑页与全局尾段之前调用。
+**为什么必须前置（负控 B 实测）**：① 编辑页 fallback 键表把 `Ctrl+K` 绑成
+`edcDeleteToLineEnd`；② 即使编辑页未开，`KeyEditorGlobal` 也先问 composer 的
+`IInputEditor.HandleKey`，`Ctrl+Shift+P` 这类带修饰字符同样被吞。去掉前置
+后门测首条「ctrl+shift+p opens palette」即红。**代价与出口**：帮助键绑定
+期间 `Ctrl+K` 不再触发 kill-line；用户可用 `keybinds.help` 改绑/解绑释放
+（冲突检测只报不拒）。只前置这两个动作，`Tab`/`Ctrl+C` 等其余全局键仍先给
+编辑器（门测 ⑦/⑧ 钉住）。
+
+**D. 渲染（`code888.tui.session.view.commands`，view 叶）**
+
+- 面板：`ModalGeom(..., 56, 12, 过滤后数)` + `ModalRenderBox` +
+  `SessionViewModalPopupRow` + `ModalListTop` + `ModalRenderTrack` +
+  `ModalRenderFooter(' Enter=执行   ↑↓ 选择   Esc=关闭 ')`；标题
+  `' 命令'`（有查询时 `' 命令 · <查询>'`）；命中行 `图标 名称  描述`；
+  零命中画 `无匹配命令` 空态；`ASel` 越界在渲染侧钳制。
+- 帮助：同套 chrome，`76 × 16`，行文由 `TuiHelpRows(FCommands, FKeybinds)`
+  生成（键位段 6 + 两表头 + 空行 + 命令段）；`ATop` 在渲染侧按
+  `[0, 内容数-可见]` 钳制；`ModalRenderFooter(' ↑↓ 滚动   Esc 关闭 ')`。
+- 两段都**不持状态、不缓存过滤映射**（目录/键位可运行时重绑）。
+
+**E. 会话装配（`code888.tui.session`）**
+
+`FCommandReg: TSlashRegistry` + `FCommands: TuiCommandMetaArray`（Create 时
+初始化）；`RenderCommandPalette`/`RenderHelpOverlay` 只取态；`FrameOverlaysCb`
+把两段放在最前（palette → help → doctor → theme → modal → recent → drawer →
+completion/slash），与键路优先级同序。打开 ≤1 帧（纯状态翻转 + 一次渲染），
+过滤 O(命令数)，渲染行数 ≤12/16。
+
+**F. 验收与证据口径更正**
+
+- `build/bin/test_tui_session` **241/241**（新增 `command palette/help
+  overlay (T4.5)`：开面板/字符过滤/退格/渲染含 `命令`+`panels`+页脚/Enter
+  执行 `/panels` 且关面板/无匹配 Enter 不关/同键关/Ctrl+K 帮助与内容
+  （`command_palette`+`ctrl+shift+p`+`/resume`）/Down/PageDown/Home/End 滚动/
+  同键关/编辑器聚焦时两 chrome 键仍可达且正文零变/面板吃字符而编辑器不变/
+  Esc 后编辑恢复/面板独占方向键）。
+- **负控 3 组**（均红 → 逐字节 `RESTORE=IDENTICAL`）：A 断开 Enter 派发
+  （240/1）；B 去掉 chrome 前置（240/1，首红 `ctrl+shift+p opens palette`）；
+  C `OverlayActive` 去掉两开关（240/1，首红 `esc closes help on editor page`）。
+- **证据口径更正（诚实记录）**：`build/bin/test_session` 是
+  `tests/session/test_session.lpr` 套件（242 条），TUI 会话套件的二进制是
+  `build/bin/test_tui_session`（`tests/tui/test_session.lpr`，本轮 240→241）。
+  此前若干轮把「test_session 242/242」当作 TUI 套件证据，属**口径错配**；
+  那些轮的 `make test-tui` 33 套件确实覆盖了 TUI 会话套件（含 session.pas
+  编译与运行），但数字应按下表口径记：TUI = `test_tui_session`。本轮起
+  一律按正确二进制取证。
+
+**G. 渲染残影两处实测修正（R942 同轮，视觉 QA 驱动）**
+
+1. **内容区铺底**：`ModalRenderBox` 契约是「边框 + 标题行底；内容 interior
+   归调用方」，而 `SessionViewModalPopupRow` 只写文本 cell（不填到
+   `ContentW`）。同 buffer 上先画面板再画帮助时，面板文本会从帮助行文之外
+   透出。`session.view.commands` 在画行前对
+   `(X+1, Y+3, ContentW, ViewH)` 铺 `StyleBg(Popup.Background)` 修复。
+2. **旧盒擦除**：切换/关闭 overlay 时布局可能变宽（`/panels` 切换改
+   scrollback 宽度），新盒盖不住旧盒；而视口按文本缓存跳过未变行的重画，
+   旧盒像素会长期滞留。会话新增 `FCommandErase: TRect`（view 渲染返回盒
+   矩形）：`FrameOverlaysCb` 每帧先以主题底色填掉上一帧盒区再画新盒
+   （drawer `FDrawerErase` 同形）。稳定开启时擦完立即被本次绘制覆盖，无
+   可见空帧；换面/关闭时至多一帧收敛。
+3. **门测**：`command palette/help overlay (T4.5)` 增两条残影断言——
+   同 buffer 面板→帮助后不得出现 `命令·panels`/`Enter=执行`；Esc 关帮助
+   后下一帧不得出现 `帮助·键位与命令`。**负控 D**（去掉旧盒擦除）恰红在
+   `help chrome erased on the frame after close`，证明擦除是承重的。
+
+**H. 键位配置通路补全（4→6 动作，配置覆盖真正可达）**
+
+纯层扩了 6 动作后，配置侧仍有两处硬编码四键白名单（**实测 grep 发现，
+不是猜测**）：`code888.cli.support` 的 schema 键表与 `cvStr` 规则分支、
+`code888.tui.launch.ResolvePresentation` 的 `ResolveKeybind` 调用串。
+不补则 `keybinds.command_palette` / `keybinds.help` 写进 config.toml
+无任何反应（与 t13t 修过的「schema 有键、装配层写死」同型）。本轮三处
+同步扩到 6：schema 键表 +2、`cvStr` 分支 +2、launch 解析 +2；值词表仍只在
+`keybinds.ParseKeybindValue`（schema 侧不复制，空串仍合法=解绑）。
+`code888.config` 的 `keybinds.` 前缀准入零改（已覆盖）。
+门测：`test_phase1` 真实 TOML 新腿（`command_palette = "alt+p"` 生效、
+旧 `ctrl+shift+p` 释放、`help = ""` 解绑 + Unbound + Problem 空）；
+schema 计数断言按既有口径更新（legacy 48 + T4.5 2 = 50；test_config
+`79→81`、allowed `72→74`），**不是放宽**，是新增两键的机械结果。
+
+**I. 终端可达性（能力边界，非实现缺口）**
+
+core `nextpas.core.tui.input` 把控制字节 1..26 归一为
+`KeyCharEvent('a'..'z', [kmCtrl])`（实测 `B + Ord('a') - 1`），故
+`ctrl+k` 在 legacy 终端可达。`Ctrl+Shift+P` 必须终端能送出 Shift 位
+（kitty CSI-u / xterm modifyOtherKeys 等扩展协议）；legacy 只能发 0x10
+（Ctrl+P，无 Shift），此时命令面板默认键不可达。出口：`keybinds.help` /
+`keybinds.command_palette` 已可从配置改绑（如 `alt+p`/`ctrl+p`），冲突
+检测只报不拒。帮助键不受影响。
+
+**J. 冲突检测上报告面（只报不拒）**
+
+`KeybindConflictText` 此前只有纯函数与门测，生产无调用者等于「检测不可见」。
+本轮接两条真实出口（同一行文单源）：
+
+1. **启动 Problem**：`code888.tui.launch.ResolvePresentation` 在 6 个
+   `ResolveKeybind` 之后追加 `KeybindConflictText(Result.Keybinds)` 到
+   `Result.Problem`；既有装配点把它写 stderr。配置**原值保留**（不拒载），
+   用户修好前的行为 = `MatchKeybind` 的确定性首匹配（`KeybindActionAll`
+   枚举序）。
+2. **帮助 overlay**：`TuiHelpRows` 在键位段尾部追加 `  冲突：<行文>`；
+   `KeyHelpOverlay` 的内容行数同步 +1（同一 `KeybindConflictText` 判据），
+   滚动封顶不漂移。
+
+门测：`test_input` `CommandHelp` 增「冲突追加恰一行 + 行文含 `冲突：`」；
+`test_phase1` 真实 TOML `help = "ctrl+c"` → `Problem` 含 `键位冲突` 且点名
+`cancel`/`help`、`KeybindSpecText(L.Keybinds.Help) = 'ctrl+c'`（未被拒）。

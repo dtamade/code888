@@ -22,7 +22,7 @@
 - `session(10+19)`：`session`、`session.clipboard`、`session.composer`、`session.derive`、
   `session.export`、`session.input`、`session.mermaid`、`session.picker`、
   `session.state`、`session.view`（聚合口）+ `session.commands/clipop/pickerctl/pointerctl/keyroute/stream/tree/review/statusbar/subviews/frame/fold/escarm/navring/paste/completion/nodemodal/memoctl/loop.services直连`（S 切片下沉，聚合内聚；G16 补登记 `paste/completion/nodemodal` 三单元，`ls` 实测 101；M-memo 新增 `memoctl`）
-- `session.view(20 二级)`：`seam/frame/coord/geom/hover/sel/anim/confirm/modal/picker/slash/status/subview/image/question/plan/permission/review/panel/fold`（T4 裁决对象，见 `docs/tui/view-ruling.md`；单源委托保留，纯透传壳删除）
+- `session.view(21 二级)`：`seam/frame/coord/geom/hover/sel/anim/confirm/modal/commands/picker/slash/status/subview/image/question/plan/permission/review/panel/fold`（T4 裁决对象，见 `docs/tui/view-ruling.md`；单源委托保留，纯透传壳删除）
 - `session.view.approval` 新增（T4 泛化真源；`question/plan/permission` 各一行转发 + deprecated，REMOVAL_IN 0.2.0；渲染仍走 `view.confirm`；T-51b 起 `ConsentLegible`/`ConsentCanAccept` 直取 `shared.consent`，不再拉入 `workspace.permission`）
 - `feature(18+mermaid6)`：`mermaid`、`mermaid.canvas`、`mermaid.draw`、`mermaid.graph`、
   `mermaid.layout`、`mermaid.model`、`mermaid.render`、`syntax`、`complete`、`slash`、

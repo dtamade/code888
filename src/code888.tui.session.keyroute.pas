@@ -77,6 +77,10 @@ uses
     TTextSelection——FPC 不做单元名传递可见性，故显式引。 }
   code888.tui.selection,
   code888.tui.keybinds,
+  { T4.5：命令面板的目录类型 + 过滤/跟随纯面（单源复用，不写第二套）。 }
+  code888.tui.slash,
+  code888.tui.session.picker,
+  code888.tui.session.commands,
   { P2-165：主题选择器枚举面（Count/At/Name）与预览态判据。 }
   code888.tui.theme,
   code888.tui.tree;
@@ -118,6 +122,7 @@ type
     constructor Create(AState: PTuiState; AConfirm: PTSessionConfirmBox;
       ATodoSel: PTSessionTodoSel; ATree: PTSessionResponseTree;
       AViewport: PTSessionViewport; AKeybinds: PTSessionKeybinds;
+      const ACommands: TuiCommandMetaArray;
       AEditor: IInputEditor; ACompletion: TCompletionCtl;
       ANodeModal: TNodeModalCtl; AReview: TReviewCtl; AMemoKey: TMemoKeyFn;
       APicker: TPickerCtl; ASessionTree: TTreeCtl; APaste: TPasteCtl;
@@ -147,6 +152,13 @@ type
       未命中时，页面回落之后只跑这一段，不重跑遮挡层。 }
     function KeyGlobalTail(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { T4.5：全局 chrome 键先行（命令面板/帮助）。无遮挡层时编辑器先吃键：
+      编辑页把 Ctrl+K 绑成 kill-line（fallback 表），全局映射前的
+      `FEditor.HandleKey` 也会吞带修饰字符（负控实测 Ctrl+Shift+P 被吞）。
+      只有这两个动作享有前置：其余全局键（Tab 缩进/Ctrl+C 等）仍先给
+      编辑器。 }
+    function KeyGlobalChrome(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     { U1：工作区键注入（会话 SetWorkRoot 转调；搜索索引复用，真源不动） }
     procedure SetWorkspaceKey(const AKey: string);
     { F-series Wave 3f: 测试探针（门测直驱，仿 IdleTimeoutForTest/QuitEventForTest） }
@@ -160,6 +172,9 @@ type
     PSel: PTSessionSelection;   { t13n：借指针，只读 Active + 清（无所有权转移） }
     PViewport: PTSessionViewport;
     PKeybinds: PTSessionKeybinds;
+    { T4.5：活动命令集（会话在构造时用 TuiCommandSet 生成；注册面只增，
+      面板/帮助/键路共用同一份，避免每键重建目录）。 }
+    FCommands: TuiCommandMetaArray;
     FEditor: IInputEditor;
     FCompletion: TCompletionCtl;
     FNodeModal: TNodeModalCtl;
@@ -189,6 +204,15 @@ type
     { P2-165 主题选择器段（开时独占；↑↓/Home/End 预览、Enter 提交、Esc 还原）。
       置于 `/resume` 抽屉之前：两者都是模态，但主题 picker 是更近一次打开。 }
     function KeyThemePicker(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { T4.5：命令面板段（开时独占：字符/退格改查询、↑↓/Home/End 移动、
+      Enter 经 `TuiMsgSlashCommand` 走既有 SlashPush、Esc 关；无匹配时
+      Enter 零动作不关面板）。 }
+    function KeyCommandPalette(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { T4.5：帮助段（开时独占：↑↓/PageUp/PageDown/Home/End 滚动、Esc 关；
+      其余键吞掉，避免面板开着改到底层态）。 }
+    function KeyHelpOverlay(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     { P2-163 终端 doctor 面板段（开时独占：y/Enter=写入、Esc=取消零副作用；
       其余键吞掉，避免面板开着却改到底层态）。 }
@@ -276,7 +300,8 @@ const
 constructor TKeyRouteCtl.Create(AState: PTuiState;
   AConfirm: PTSessionConfirmBox; ATodoSel: PTSessionTodoSel;
   ATree: PTSessionResponseTree; AViewport: PTSessionViewport;
-  AKeybinds: PTSessionKeybinds; AEditor: IInputEditor;
+  AKeybinds: PTSessionKeybinds; const ACommands: TuiCommandMetaArray;
+  AEditor: IInputEditor;
   ACompletion: TCompletionCtl; ANodeModal: TNodeModalCtl;
   AReview: TReviewCtl; AMemoKey: TMemoKeyFn; APicker: TPickerCtl;
   ASessionTree: TTreeCtl;
@@ -292,6 +317,7 @@ begin
   PTree := ATree;
   PViewport := AViewport;
   PKeybinds := AKeybinds;
+  FCommands := ACommands;
   FEditor := AEditor;
   FCompletion := ACompletion;
   FNodeModal := ANodeModal;
@@ -347,6 +373,20 @@ begin
   end;
   { M-memo：备忘录 overlay 开时独占（复核同形；关时直通，不吞键）。 }
   Result := KeyMemo(AEv, AEffects, LHandled);
+  if LHandled then
+  begin
+    AHandled := True;
+    Exit;
+  end;
+  { T4.5：命令面板 / 帮助（全局 chrome 面；先于节点模态/doctor/theme 等
+    更局部的浮层——它们是最近一次显式打开的全局面，且互斥由 reducer 守）。 }
+  Result := KeyCommandPalette(AEv, AEffects, LHandled);
+  if LHandled then
+  begin
+    AHandled := True;
+    Exit;
+  end;
+  Result := KeyHelpOverlay(AEv, AEffects, LHandled);
   if LHandled then
   begin
     AHandled := True;
@@ -433,6 +473,167 @@ begin
   Result := KeyGlobalTail(AEv, AEffects, AHandled);
 end;
 
+function TKeyRouteCtl.KeyGlobalChrome(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+var
+  LAction: TTuiAction;
+  LArg: Int64;
+  LArgStr: string;
+begin
+  AHandled := False;
+  Result := 0;
+  if not SessionViewMapKey(AEv, PViewport^.H, PKeybinds^, LAction, LArg,
+    LArgStr) then
+    Exit;
+  { 只前置两个 chrome 动作；其余全局键保持「编辑器先看」的既有优先级。 }
+  if (LAction <> taCommandPalette) and (LAction <> taHelpOverlay) then
+    Exit;
+  AHandled := True;
+  Result := FDispatch(TuiMsgFromLegacy(LAction, LArg, LArgStr), AEffects);
+end;
+
+function TKeyRouteCtl.KeyCommandPalette(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+var
+  LIdx: TSessionPickerIndexArray;
+  LN, LSel: Integer;
+  LActTmp: TTuiAction;
+begin
+  AHandled := FState^.Command.Open;
+  Result := 0;
+  if not AHandled then
+    Exit;
+  { 同一开关键再按一次 = 关（与 grok `?`/opencode 面板同形；Esc 仍是
+    通用退出）。 }
+  if MatchKeybind(PKeybinds^, AEv, LActTmp) and
+     (LActTmp = taCommandPalette) then
+    Exit(FDispatch(TuiMsgSimple(taCommandPalette), AEffects));
+  { 每键以当前查询重算（目录/查询任一变化都不沿用陈旧映射）。 }
+  LIdx := TuiCommandFiltered(FCommands, FState^.Command.Filter);
+  LN := System.Length(LIdx);
+  LSel := FState^.Command.Sel;
+  if LSel >= LN then
+    LSel := LN - 1;
+  if LSel < 0 then
+    LSel := 0;
+  case AEv.Code of
+    kcEsc:
+      Exit(FDispatch(TuiMsgSimple(taCommandPalette), AEffects));
+    kcEnter:
+      begin
+        if LN > 0 then
+        begin
+          { 先落关闭态再派发：命令自身可能再开别的 overlay（/theme 等），
+            本面板只清自己的查询/选中。 }
+          FState^.Command.Open := False;
+          FState^.Command.Filter := '';
+          FState^.Command.Sel := 0;
+          Exit(FDispatch(TuiMsgSlashCommand(FCommands[LIdx[LSel]].Name),
+            AEffects));
+        end;
+        Exit(0);
+      end;
+    kcUp:
+      begin
+        if LSel > 0 then
+          Dec(LSel);
+        FState^.Command.Sel := LSel;
+      end;
+    kcDown:
+      begin
+        if LSel < LN - 1 then
+          Inc(LSel);
+        FState^.Command.Sel := LSel;
+      end;
+    kcHome:
+      FState^.Command.Sel := 0;
+    kcEnd:
+      begin
+        if LN > 0 then
+          FState^.Command.Sel := LN - 1
+        else
+          FState^.Command.Sel := 0;
+      end;
+    kcBackspace:
+      begin
+        SessionPickerFilterBackspace(FState^.Command.Filter);
+        FState^.Command.Sel := 0;
+      end;
+    kcChar:
+      begin
+        { Ctrl/Alt 组合不落查询（Ctrl+C 等仍由上层/关闭语义处理，不当文本）；
+          可打印字符经 picker 过滤串单源追加（UTF-8 原样）。 }
+        if not (kmCtrl in AEv.Modifiers) and
+           not (kmAlt in AEv.Modifiers) then
+        begin
+          SessionPickerFilterAppend(FState^.Command.Filter,
+            UTF8EncodeToStr(AEv.Ch));
+          FState^.Command.Sel := 0;
+        end;
+      end;
+  else
+    Exit(0);
+  end;
+end;
+
+function TKeyRouteCtl.KeyHelpOverlay(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+var
+  LTotal, LTop, LStep: Integer;
+  LActTmp: TTuiAction;
+begin
+  AHandled := FState^.Command.HelpOpen;
+  Result := 0;
+  if not AHandled then
+    Exit;
+  if MatchKeybind(PKeybinds^, AEv, LActTmp) and (LActTmp = taHelpOverlay) then
+    Exit(FDispatch(TuiMsgSimple(taHelpOverlay), AEffects));
+  { 内容行数 = 6 键位 + 2 表头 + 1 空行 + 命令数（与 TuiHelpRows 同构；
+    渲染侧再按盒高钳 LTop——键路只按内容行封顶，不复制可见高度）。 }
+  LTotal := 9 + System.Length(FCommands);
+  { 帮助键位段在存在冲突时多一行「冲突：…」（与 TuiHelpRows 同构）。 }
+  if KeybindConflictText(PKeybinds^) <> '' then
+    Inc(LTotal);
+  LTop := FState^.Command.HelpTop;
+  case AEv.Code of
+    kcEsc:
+      Exit(FDispatch(TuiMsgSimple(taHelpOverlay), AEffects));
+    kcUp:
+      if LTop > 0 then
+        Dec(LTop);
+    kcDown:
+      if LTop < LTotal - 1 then
+        Inc(LTop);
+    kcPageUp:
+      begin
+        LStep := 10;
+        if LStep > LTop then
+          LStep := LTop;
+        Dec(LTop, LStep);
+      end;
+    kcPageDown:
+      begin
+        LStep := 10;
+        if LTop + LStep > LTotal - 1 then
+          LStep := LTotal - 1 - LTop;
+        if LStep < 0 then
+          LStep := 0;
+        Inc(LTop, LStep);
+      end;
+    kcHome:
+      LTop := 0;
+    kcEnd:
+      LTop := LTotal - 1;
+  else
+    Exit(0);
+  end;
+  if LTop < 0 then
+    LTop := 0;
+  if LTop > LTotal - 1 then
+    LTop := LTotal - 1;
+  FState^.Command.HelpTop := LTop;
+end;
+
 function TKeyRouteCtl.KeyGlobalTail(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 var
@@ -458,6 +659,8 @@ begin
     or AMemoOpen
     or (FState^.Modal.Root <> '')
     or FState^.Theme.PickerOpen
+    or FState^.Command.Open
+    or FState^.Command.HelpOpen
     or FState^.Recent.Open
     or FSessionTree.DrawerOpen
     or FSessionTree.SearchActive
