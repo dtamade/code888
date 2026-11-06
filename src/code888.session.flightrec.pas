@@ -74,6 +74,13 @@ function FlightRecRecord(const APersistDir, AAssistantId, ASite: string;
 { 列出已记录条目（按 seq 降序；只读首行）。目录缺席/空 → 空数组。 }
 function FlightRecList(const APersistDir: string): TFlightRecInfoArray;
 
+{ R926：按路径做完整性探针（只读；与 FlightRecLoad 共用 ParseHead/
+  CrcHex/ParsePayload 单源）。True=头 + body CRC + deltas 全部可解析。
+  False 时 AReason 同 FlightRecLoad：bad_header / truncated:<why> /
+  crc_mismatch / bad_payload / bad_delta:<err>；AInfo 填头信息（含 Path）。 }
+function FlightRecProbe(const APath: string; out AInfo: TFlightRecInfo;
+  out AReason: string): Boolean;
+
 { 按 assistant id 载入（assistant 空 = 最近一条）。失败给 AReason：
   absent / truncated:<why> / crc_mismatch / bad_header / bad_payload /
   bad_delta:<err>。 }
@@ -602,6 +609,51 @@ begin
   ATurn.Info.Truncated := False;
   AReason := '';
   Result := True;
+end;
+
+function FlightRecProbe(const APath: string; out AInfo: TFlightRecInfo;
+  out AReason: string): Boolean;
+var
+  Head, Body: string;
+  H: TFlightRecHead;
+  Turn: TFlightRecTurn;
+begin
+  AInfo := Default(TFlightRecInfo);
+  AInfo.Path := APath;
+  AReason := 'bad_header';
+  Result := False;
+  if not ReadTwoLines(APath, Head, Body) then
+    Exit;
+  if not ParseHead(Head, H) then
+  begin
+    AInfo.Corrupt := True;
+    AInfo.Seq := H.Seq;
+    AInfo.Assistant := H.Assistant;
+    AInfo.Reason := H.FailReason;
+    if H.FailReason <> '' then
+      AReason := H.FailReason;
+    Exit;
+  end;
+  AInfo.Seq := H.Seq;
+  AInfo.Assistant := H.Assistant;
+  AInfo.Site := H.Site;
+  AInfo.DeltaCount := H.DeltaCount;
+  AInfo.Bytes := H.Bytes;
+  AInfo.Truncated := H.Truncated;
+  AInfo.Reason := H.Reason;
+  if H.Truncated then
+  begin
+    AReason := 'truncated:' + H.Reason;
+    Exit;
+  end;
+  if CrcHex(Body) <> UpperCase(H.Crc) then
+  begin
+    AReason := 'crc_mismatch';
+    Exit;
+  end;
+  Result := ParsePayload(Body, H.Assistant, H, Turn, AReason);
+  if (not Result) and (AReason = '') then
+    AReason := 'bad_payload';
 end;
 
 function FlightRecLoad(const APersistDir, AAssistantId: string;

@@ -1097,6 +1097,23 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.protocol.fold.pas`（`ApplyMessageEnd` 合成 + `frCancelled/frError` 硬门 + `ApplyToolUseStart`/`SyncOpenToolMirror` 清 `InputError`）、`src/code888.protocol.types.pas`（`TOOL_INPUT_INCOMPLETE_REASON` / `TOOL_INPUT_LENGTH_REASON`）、`tests/protocol`（fold 两腿）、`tests/phase1`（runtime 截断腿）。负控：退回硬失败 → 协议 1 红 + phase1 1 红；逐字节还原 80/0/0 + 231/0/0。真机：EXIT=0、events 含 length 文面、`replay --all ok turns=2`、`verify ok=True errors=0 warnings=0`。
 
+### 3.49 飞行记录 body 深检（R926，2026-11-06）
+
+> 触发：`session verify` 的飞行记录面只消费 `FlightRecList`（头），不读 body；真机把录制 body 改成非法 JSON 后 verify 报 `headers_ok` / `ok=true`，而 `session replay --all` 报 `crc_mismatch` / RC=2。五面体检对「头健康、body 坏」假阴性。
+
+| 维度 | 三仓真源行为 | code888 R926 前 | R926 后 |
+|---|---|---|---|
+| 已持久化记录不可解码 | **codex**：`decode_rollout_line` 对 malformed 行返回 `Err`（`codex-rs/rollout/src/tests.rs:105-108`），resume/load 不得静默当健康；**opencode**：`Session.MessageDecodeError`「Failed to decode message … in session …」（`packages/core/src/session/error.ts:41`）；**grok**：JSONL chat history 跳过不可解析行时具名 warn + 保留 `*.corrupt`（`xai-grok-shell/src/session/storage/jsonl/mod.rs:1075-1095`），并有 `x.ai/session/repair` 损坏历史修复面 | `FlightRecList` 只读头；body CRC/JSON/delta 坏 → `headers_ok` 假阴性 | `FlightRecProbe` 逐条验头 + body CRC + payload/deltas；坏 → error `bad_payload`（detail 具名），verify 退出 2 |
+| 崩溃半写 vs 数据损坏 | grok 区分「torn/interleaved append」与坏内容；codex/opencode 对可解码记录有严格 decode | truncated 已是 warn（R911） | 保持 truncated warn（SIGKILL 预期）；body 损坏才 error（与 R909 坏头同级），不误报崩溃半写 |
+| 单源 | — | `FlightRecLoad` 有 CRC/ParsePayload，但 verify 不用 | `FlightRecList`（列表）+ `FlightRecProbe`（深检）+ `FlightRecLoad`（载入）共用 `ParseHead`/`CrcHex`/`ParsePayload`，无第二套解析 |
+
+**borrow / reject**：
+- **借** codex/opencode 的「不可解码的持久化记录必须显式报错」与 grok 的「torn 与损坏区分处理」：`truncated` 是崩溃预期（warn），body CRC/JSON/delta 损坏是 error。
+- **拒**把 body 损坏也降为 warn（会让 `session verify` 继续对 `session replay` 必失败的录制说「健康」）；**拒**在 verify 里新写一套 JSON 解析（复用 `ParsePayload` 单源）。
+- **不声称** 自动修复录制 body：R913 明确不自动修 flightrec；verify 只报错，用户可删派生录制或靠 replay/重录。
+
+**证据落点**：`src/code888.session.flightrec.pas`（`FlightRecProbe`）、`src/code888.session.integrity.pas`（`CheckFlightRec` 逐条 probe + `headers_ok` 条件）、`tests/session/test_session.lpr`（`R926 flightrec body integrity`）、`docs/cli/CONTRACT.md` verify 行。负控：移除 probe 调用 → 门测 1 红，还原绿。真机：坏 body verify EXIT=2 + `bad_payload detail=…crc_mismatch`；健康仍 ok；crash matrix RC=0。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

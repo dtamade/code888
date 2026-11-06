@@ -14341,3 +14341,28 @@
     - 复合统计：**73 套件 3514 passed / 0 failed / 6 skipped**（25+1+33+14；= R924 3512 + R925 净 +2）。日志 `r925-pre.log` / `r925-session.log` / `r925-tui.log` / `r925-post.log`。
 - 结论：把「参数在 end 前截断」从整轮 abort 收敛为可重试的工具错误；取消/错误终态仍硬失败，录制/会话保持合法。
 - 下一步：显式列文件提交 R925；之后继续下一最大痛点（候选：`McpSchemaOrEmpty` 远端坏 schema 降级 / `session verify` 飞行记录 body 深解析 / 新一代 provider 截断矩阵）。
+
+## R926 — 飞行记录 body 深检（2026-11-06）
+
+- 时间：开始 2026-11-06 14:45，结束 2026-11-06 15:05。
+- 目标：`session verify` 五面体检的飞行记录面只查头，body 损坏时假阴性。
+- 真机复现（旧行为）：fake provider 会话 `.replay/r*.json` 第二行改成 `{"broken":`（头 CRC 不变）→ `session verify --format json` `ok=True errors=0 warnings=0` + `info flightrec headers_ok`（EXIT=0）；`session replay --all` 同会话 `load_failed:crc_mismatch`（EXIT=2）。
+- 三仓依据（§3.49）：codex `decode_rollout_line` malformed → Err（`rollout/src/tests.rs:105-108`）；opencode `Session.MessageDecodeError`（`session/error.ts:41`）；grok JSONL 不可解析行具名 warn + 保留 `*.corrupt`（`session/storage/jsonl/mod.rs:1075-1095`），区分 torn 与损坏。
+- 改动：
+  - `src/code888.session.flightrec.pas`：新增 `FlightRecProbe(path, out info, out reason)`——`ReadTwoLines` + `ParseHead` + `CrcHex(Body)` + `ParsePayload`（头/body CRC/JSON/deltas 全解析）；失败 reason 与 `FlightRecLoad` 同词（`bad_header`/`truncated:*`/`crc_mismatch`/`bad_payload`/`bad_delta:*`）。
+  - `src/code888.session.integrity.pas`：`CheckFlightRec` 对每条头健康且未 truncated 的录制调用 probe；失败 → `IntegrityAddFinding(isvError, 'flightrec', 'bad_payload', 'turn=… reason=…')`；`headers_ok` 仅在坏头=0 且坏 body=0 时出现；truncated 仍 warn。
+  - `tests/session/test_session.lpr`：`R926 flightrec body integrity`——健康 pass；篡改 body 后 `SessionIntegrityCheck` 必须 False 且 findings 含 `flightrec`/`bad_payload`/`crc_mismatch`。
+- 验证：
+  - 失败优先：加测试后 `build/bin/test_session --filter="R926"` **0/1/0**（`body tamper fails verify`）；修后 **1/0/0**。
+  - 实现级负控：移除 `CheckFlightRec` 的 probe 调用 → `body tamper fails verify` **1 红**；逐字节还原 → 1/0/0 绿。
+  - 真机正控：坏 body verify **EXIT=2**、`ok=false errors=1`、`flightrec bad_payload detail='turn=msg-r926-8 reason=crc_mismatch'`；健康会话 `ok=true errors=0 warnings=0` + `headers_ok`。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段；崩溃半写录制仍 truncated warn，不误报）。
+  - 全量（复合绿；执行时外部 load 8–11）：
+    - `FULL=1 make test TEST_ONLY="protocol provider permission git workspace worktree tools runtime hooks config"`：**PRE_RC=0**，25 套件 **1402/0/0**，日志 0 红。
+    - session：不设 30min 上限的 13 分片长跑 **13/13 PASS**（`SESSION_LONG_RC=0`）；另跑完整 `build/bin/test_session` 取权威计数 **245/0/0**（`SESSION_FULL_RC=0`，含 `R926 flightrec body integrity`）。
+    - `make test-tui` **第 1 次即绿**：33 套件 **1172/0/0**，`test_loop` 128/0/0（T-23 288ms 通过）。
+    - post-TUI 8 目标：**POST_RC=0**，14 套件 **696/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3515 passed / 0 failed / 6 skipped**（= R925 3514 + R926 净 +1）。日志 `r926-pre.log` / `r926-session.log` / `r926-session-full.log` / `r926-tui-post.log` / `r926-crash.log`。
+  - `ttest_entries=3522`（+1）。
+- 结论：把 `session verify` 的飞行记录面从「只看头」升级为「逐条 body 深检」，与 `session replay` 的失败面同源；truncated（崩溃预期）与损坏（error）分级不变。
+- 下一步：显式列文件提交 R926；之后继续下一最大痛点（候选：`McpSchemaOrEmpty` 远端坏 schema 降级 `{}`（需 MCP 状态面决策）/ hooks `hdBlock` 把策略拦截谎报成超时 / provider 新版截断 finish reason 矩阵）。

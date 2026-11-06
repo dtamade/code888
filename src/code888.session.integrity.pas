@@ -311,7 +311,9 @@ end;
 procedure CheckFlightRec(const APersistDir: string; var R: TIntegrityReport);
 var
   Recs: TFlightRecInfoArray;
-  I, Bad: Integer;
+  Probe: TFlightRecInfo;
+  Reason: string;
+  I, Bad, BadBody: Integer;
 begin
   Recs := FlightRecList(APersistDir);
   Bad := 0;
@@ -325,10 +327,23 @@ begin
     if Recs[I].Truncated then
       IntegrityAddFinding(R, isvWarn, 'flightrec', 'truncated',
         'turn=' + Recs[I].Assistant + ' reason=' + Recs[I].Reason);
+  { R926：头健康还要验 body——旧实现只看头，body CRC/JSON/delta 坏时
+    verify 报 headers_ok 假阴性（session replay 已能报 crc_mismatch）。
+    逐条走 owner 层 FlightRecProbe；坏 body 是 error（录制不可回放，
+    与 R909 坏头同级），truncated 仍是 warn（崩溃半写，R911 预期）。 }
+  BadBody := 0;
+  for I := 0 to High(Recs) do
+    if (not Recs[I].Corrupt) and (not Recs[I].Truncated) then
+      if not FlightRecProbe(Recs[I].Path, Probe, Reason) then
+      begin
+        Inc(BadBody);
+        IntegrityAddFinding(R, isvError, 'flightrec', 'bad_payload',
+          'turn=' + Recs[I].Assistant + ' reason=' + Reason);
+      end;
   if Length(Recs) = 0 then
     IntegrityAddFinding(R, isvInfo, 'flightrec', 'absent',
       'no recordings (turns before R906 or persistence disabled)')
-  else if Bad = 0 then
+  else if (Bad = 0) and (BadBody = 0) then
     IntegrityAddFinding(R, isvInfo, 'flightrec', 'headers_ok',
       IntToStr(Length(Recs)) + ' recording header(s) verified');
 end;

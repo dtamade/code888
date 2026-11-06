@@ -9764,6 +9764,60 @@ end;
 
 { R910：完整性体检——健康会话绿；中段坏事件行 / meta 漂移 / 坏 journal
   必须具名，且不能因为 LoadSession 抛错就只回一句 session corrupt。 }
+{ R926：飞行记录 body 损坏必须让 session verify 报 error——旧实现只看
+  头，给出 headers_ok 假阴性；session replay 已能报 crc_mismatch。 }
+procedure TestR926IntegrityFlightRecBody;
+var
+  Home, WKey, Dir, Path, Text: string;
+  S: TSession;
+  R: TIntegrityReport;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  Expected: string;
+  List: TFlightRecInfoArray;
+  I, P: Integer;
+  HasCrc: Boolean;
+begin
+  Home := FRDir('r926integrity');
+  MkdirAll(Home, PermDirDefault);
+  S := CreatePersistedSession(Home, '/ws/r926integrity', 'r926i');
+  WKey := S.WorkspaceKey;
+  Dir := S.PersistDir;
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+  S.Free;
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('hello');
+  Deltas[1] := FREndDelta;
+  Expected := FRExpected(Deltas, 'msg-r926');
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-r926', 'round', Expected, Deltas,
+      NoThink), 'record ok');
+    CheckTrue(SessionIntegrityCheck(Home, WKey, 'r926i', Dir, R),
+      'healthy passes');
+    CheckEqual(Int64(0), Int64(R.ErrorCount), 'healthy no error');
+    List := FlightRecList(Dir);
+    CheckEqual(1, Length(List), 'one recording');
+    Path := List[0].Path;
+    Text := ReadFileText(Path);
+    P := Pos('hello', Text);
+    CheckTrue(P > 0, 'tamper anchor');
+    Text := Copy(Text, 1, P - 1) + 'hellx' +
+      Copy(Text, P + 5, Length(Text) - P - 4);
+    WriteFileText(Path, Text);
+    CheckFalse(SessionIntegrityCheck(Home, WKey, 'r926i', Dir, R),
+      'body tamper fails verify');
+    HasCrc := False;
+    for I := 0 to High(R.Findings) do
+      if (R.Findings[I].Severity = isvError) and
+         (R.Findings[I].Face = 'flightrec') and
+         (Pos('crc_mismatch', R.Findings[I].Detail) > 0) then
+        HasCrc := True;
+    CheckTrue(HasCrc, 'named crc_mismatch finding');
+  finally
+    if DirectoryExists(Home) then RemoveAll(Home);
+  end;
+end;
+
 procedure TestSessionIntegrityCheck;
 var
   Home, WKey, Dir, P, JPath: string;
@@ -10000,6 +10054,7 @@ begin
   T.Test('R909 flightrec torn byte matrix', @TestFlightRecTornMatrix);
   T.Test('R909 flightrec corrupt visible', @TestFlightRecCorruptVisible);
   T.Test('R910 session integrity check', @TestSessionIntegrityCheck);
+  T.Test('R926 flightrec body integrity', @TestR926IntegrityFlightRecBody);
   T.Test('R912 session verify is read-only', @TestSessionIntegrityReadOnly);
   T.Test('R913 session integrity repair', @TestSessionIntegrityRepair);
   T.Test('R917 integrity finding counts single-source', @TestIntegrityFindingCountsSingleSource);
