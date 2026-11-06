@@ -5976,6 +5976,18 @@ begin
       'bar middle leaves body text');
     Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
 
+    { ⑨b 中键释放不得污染左键连击窗口：左键基线 7200/7210 → 中键同位
+      7500/7510 → 左键 7720（距左键基线 510ms、距中键释放 210ms）。
+      未修复时 SessionClickUp 把 LastMs 推到 7510 → 误判双击选词。 }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 7200, []);
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 7210, []);
+    Ctl.ApplyMouse(mkDown, mbMiddle, kGut + 2, 1, 7500, []);
+    Ctl.ApplyMouse(mkUp, mbMiddle, kGut + 2, 1, 7510, []);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 7720, []);
+    CheckFalse(Ctl.Ed.HasSelection,
+      'middle up does not pollute left click count');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 1, 7730, []);
+
     { ⑩ 拖出矩形：mouse-drag 只装订自滚，tick 推进并持续更新选区头 }
     Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 8000, []);
     Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 7, 8010, []);  { LY=6=LRows 越界 }

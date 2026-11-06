@@ -4931,3 +4931,49 @@ Enter/Esc，Enter → `FDispatch(TuiMsgSlashCommand(name))`）；
 （Ctrl+Shift+P 开面板、过滤、Enter 执行 slash 命令、Esc 关；Ctrl+K 开帮助、
 滚动、Esc 关；OverlayActive 生效）。负控至少一组（断开 Enter 执行/冲突检测
 应红）。L4 全量门 + 文档 + 提交。
+
+## 81. T4.5 L2 纯层落地：键位 additive 扩展 + `session.commands`（2026-11-06，R941）
+
+**A. `code888.tui.keybinds` additive 扩展（既有 4 动作默认键零变）**
+
+| 面 | 契约 |
+|---|---|
+| `TKeySpec.Shift` | 末尾追加。旧解析恒 False。**匹配兼容规则**：声明 `Shift=True` 时要求事件带 `kmShift`；声明 `False` 时**忽略**事件 Shift——既有 `ctrl+shift+c` 仍命中 `cancel`（门测钉住），零行为变化 |
+| `TKeybindAction` | 末尾追加 `kbaCommandPalette`、`kbaHelp`；`KeybindActionAll` 扩到 `array[0..5]`；`KeybindActionName`/`TryParseKeybindAction` 同步（`command_palette`/`help`） |
+| `ParseKeybindValue` | 新增 `shift+` 前缀（与 `ctrl+`/`alt+` 任意顺序，循环剥离）；`shift+` 悬空仍 False（`LKey=''` fail-closed）。`KeybindSpecText` 规范序回写 `ctrl+shift+p` |
+| `TKeybindMap` | 末尾追加 `CommandPalette`/`Help`；`DefaultKeybinds` = `ctrl+shift+p` / `ctrl+k`；`KeybindMapText` 改 `0..High(KeybindActionAll)`（不再硬编码 4） |
+| `MatchKeybind` | 两新分支 → `TTuiAction.taCommandPalette`/`taHelpOverlay`（port 枚举末尾追加，内存序、非持久化 ABI） |
+| `KeybindConflictText(const AMap): string` | 纯函数：两非 `Unbound` 动作 `Code/Ch/Ctrl/Alt/Shift` 全同 → 一行可操作行文（两动作名 + 键名；多组 `；` 连接）；无冲突 `''`。**只报不拒**（配置保留原值，状态行提示），借 codex `keymap.rs` 运行时唯一性模型 |
+
+**B. `code888.tui.session.commands`（新纯单元，零 IO）**
+
+| 面 | 契约 |
+|---|---|
+| `TuiCommandSet(AReg)` | 活动命令集 = `TSlashRegistry.Entries`（内置 25+ 已注册第三方；`Open` 是热更策略位，不在读取侧过滤，注册门由 `SlashRegister` 守） |
+| `TuiCommandFiltered(ACmds, AFilter)` | 复用 `TuiSlashMatch`（命令名 ASCII 子序列、忽略 `/`、大小写折叠走 core `text.conv`）；空过滤 = 全量且保序；返回 `TSessionPickerIndexArray`（指向目录下标） |
+| `TuiCommandFollowTop(...)` | 一行转发 `session.picker.TuiPickerFollowTop`（**单源**，不写第二套跟随） |
+| `TuiHelpRows(ACmds, AMap)` | 键位段（`KeybindActionAll` 6 行：名 + `KeybindSpecText`，空 = `（未绑定）`）+ 空行 + 命令段（`图标 名称  描述`）。帮助与键位一致**由构造保证**（同一 `AMap`/同一目录） |
+| `TuiCommandConflictText(AMap)` | 一行转发 `KeybindConflictText` |
+| `TuiCommandEmptyFilter` | 打开面板的初值单源（`''`） |
+
+**C. 复用裁决（全局规则 §8）**：卡片旧名 `tui.picker` 不存在，实际
+picker 家族为 `session.picker`（纯跟随/过滤映射）/`session.pickerctl`
+（装配）/`session.view.picker`（渲染）；本卡只复用其**纯跟随函数**，
+不新建第二套列表模型。命令目录/匹配/注册面全部来自 `code888.tui.slash`，
+`session.commands` 只做组合与转发。
+
+**D. 验收（L2）**：`test_input` **19/19**——新增 6 腿：
+`KeybindShiftParse`（`ctrl+shift+p` 往返、`shift+ctrl+p` 归一、具名键
+`ctrl+shift+home`、`shift+k`、悬空 `shift+` 拒绝）、
+`KeybindDefaults`（6 动作、两新默认键、4 旧默认键零变、`MapText`、
+`ctrl+shift+p`→palette / `ctrl+k`→help / `ctrl+p` 不命中 /
+`ctrl+shift+c` 仍 cancel 兼容）、
+`KeybindOverride`（`alt+p` 覆盖后旧键释放、空串解绑、未知动作/非法值拒绝）、
+`KeybindConflict`（默认表零冲突；`help=ctrl+c` 冲突行文含两动作名与键名；
+解绑后消失；`palette=ctrl+k` 与 `help` 同键报冲突）、
+`CommandFilter`（空过滤全量保序 / 无命中空 / `res` 命中 `/resume` 且下标回指
+目录 / 大小写不敏感 / `thm` 子序列命中 `/theme` / 跟随转发单源）、
+`CommandHelp`（活动集 = 内置、行数 = 9 + 命令数、键位表头/命令表头、
+帮助含 `command_palette`+`ctrl+shift+p`、含 `/resume`、改键后帮助行跟随）。
+`check-modules` edges=**2986**（新边 commands→keybinds/session.picker/slash
+三条）、结构/重复/`docs-check`（3537）PASS。零 core 改动。

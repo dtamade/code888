@@ -91,7 +91,12 @@ type
     { FM-A：右栏页签切换（末位追加，既有序号不动；Context 保底面经
       页签态直达，不经窄口）。 }
     taFilePaneNext,
-    taFilePanePrev
+    taFilePanePrev,
+    { T4.5：命令面板/帮助 overlay（末位追加，既有序号不动；内存序、
+      非持久化 ABI）。reducer 只翻 TTuiState.Command 标志，导航键路在
+      keyroute 的 KeyCommandPalette/KeyHelpOverlay。 }
+    taCommandPalette,
+    taHelpOverlay
   );
 
   { t01 只读仓储面：复核 diff 经本面查询，不直连 workspace.git；

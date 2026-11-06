@@ -31,7 +31,8 @@ uses
   code888.tui.input;
 
 type
-  TKeybindAction = (kbaCancel, kbaSubviewNext, kbaScrollTop, kbaScrollBottom);
+  TKeybindAction = (kbaCancel, kbaSubviewNext, kbaScrollTop, kbaScrollBottom,
+    kbaCommandPalette, kbaHelp);
 
   { 解析后键型（与 TKeyEvent 同形子集） }
   TKeySpec = record
@@ -39,6 +40,10 @@ type
     Ch: LongWord;            { kcChar 有效 }
     Ctrl: Boolean;
     Alt: Boolean;
+    { T4.5：Shift 修饰（additive；旧解析恒 False）。SpecMatches 兼容规则：
+      声明 Shift=True 时要求事件带 kmShift；声明 False 时**忽略**事件
+      Shift（既有 ctrl+shift+c 仍命中 cancel，行为零变）。 }
+    Shift: Boolean;
     { t13t：显式解绑标记——`keybinds.cancel = ""` 表示「关掉这个动作」，
       而不是「没配」。record 铺 Default 时恒 False，只有 TrySetKeybind 的
       空串分支能置 True；MatchKeybind 遇 True 直接判不中（见该函数注）。 }
@@ -50,13 +55,17 @@ type
     SubviewNext: TKeySpec;
     ScrollTop: TKeySpec;
     ScrollBottom: TKeySpec;
+    { T4.5：命令面板 / 帮助 overlay（默认 ctrl+shift+p / ctrl+k）。 }
+    CommandPalette: TKeySpec;
+    Help: TKeySpec;
   end;
 
-{ T8 全量表：四动作枚举序（与 KeybindActionName/TryParseKeybindAction 同序；
-  供帮助视图与往返门测遍历）。 }
+{ T8 全量表：动作枚举序（与 KeybindActionName/TryParseKeybindAction 同序；
+  供帮助视图与往返门测遍历）。T4.5 追加 command_palette/help 两动作。 }
 const
-  KeybindActionAll: array[0..3] of TKeybindAction =
-    (kbaCancel, kbaSubviewNext, kbaScrollTop, kbaScrollBottom);
+  KeybindActionAll: array[0..5] of TKeybindAction =
+    (kbaCancel, kbaSubviewNext, kbaScrollTop, kbaScrollBottom,
+     kbaCommandPalette, kbaHelp);
 
 function KeybindActionName(AAction: TKeybindAction): string;
 function TryParseKeybindAction(const AName: string;
@@ -89,6 +98,12 @@ function KeybindSpecText(const ASpec: TKeySpec): string;
   ParseKeybindValue 回查） }
 function KeybindMapText(const AMap: TKeybindMap): string;
 
+{ T4.5：冲突检测（纯函数，借 codex keymap.rs「运行时唯一性」模型）。
+  两个非 Unbound 动作解析到同一键（Code/Ch/Ctrl/Alt/Shift 全同）→ 返回
+  一行可操作行文（列出两动作名与键名，多组以 '；' 连接）；无冲突 = ''。
+  只报不拒：配置保留用户原值，状态行提示冲突。 }
+function KeybindConflictText(const AMap: TKeybindMap): string;
+
 { 带键位表的映射（自定义优先，回落 TuiMapKey；签名与 TuiMapKey 同构多一参） }
 function TuiMapKeyBinds(const AKey: TKeyEvent; AViewHeight: Integer;
   const ABinds: TKeybindMap): TTuiInputMap;
@@ -119,6 +134,8 @@ begin
     kbaSubviewNext: Result := 'subview_next';
     kbaScrollTop: Result := 'scroll_top';
     kbaScrollBottom: Result := 'scroll_bottom';
+    kbaCommandPalette: Result := 'command_palette';
+    kbaHelp: Result := 'help';
   end;
 end;
 
@@ -133,6 +150,8 @@ begin
   else if L = 'subview_next' then AAction := kbaSubviewNext
   else if L = 'scroll_top' then AAction := kbaScrollTop
   else if L = 'scroll_bottom' then AAction := kbaScrollBottom
+  else if L = 'command_palette' then AAction := kbaCommandPalette
+  else if L = 'help' then AAction := kbaHelp
   else Result := False;
 end;
 
@@ -158,7 +177,7 @@ end;
 function ParseKeybindValue(const AValue: string; out ASpec: TKeySpec): Boolean;
 var
   L, LKey: string;
-  LCtrl, LAlt: Boolean;
+  LCtrl, LAlt, LShift: Boolean;
 
   function TakePrefix(var S: string; const APrefix: string): Boolean;
   begin
@@ -175,12 +194,15 @@ begin
     Exit;
   LCtrl := False;
   LAlt := False;
+  LShift := False;
   while True do
   begin
     if TakePrefix(L, 'ctrl+') then
       LCtrl := True
     else if TakePrefix(L, 'alt+') then
       LAlt := True
+    else if TakePrefix(L, 'shift+') then
+      LShift := True
     else
       Break;
   end;
@@ -203,16 +225,19 @@ begin
     Exit;
   ASpec.Ctrl := LCtrl;
   ASpec.Alt := LAlt;
+  ASpec.Shift := LShift;
   Result := True;
 end;
 
-function SpecOf(ACode: TKeyCodeKind; ACh: LongWord; ACtrl: Boolean): TKeySpec;
+function SpecOf(ACode: TKeyCodeKind; ACh: LongWord; ACtrl: Boolean;
+  AShift: Boolean = False): TKeySpec;
 begin
   Result := Default(TKeySpec);
   Result.Code := ACode;
   Result.Ch := ACh;
   Result.Ctrl := ACtrl;
   Result.Alt := False;
+  Result.Shift := AShift;
 end;
 
 function DefaultKeybinds: TKeybindMap;
@@ -221,6 +246,9 @@ begin
   Result.SubviewNext := SpecOf(kcTab, 0, False);
   Result.ScrollTop := SpecOf(kcHome, 0, True);
   Result.ScrollBottom := SpecOf(kcEnd, 0, True);
+  { T4.5：新增两动作默认键（既有 4 动作默认键零变）。 }
+  Result.CommandPalette := SpecOf(kcChar, Ord('p'), True, True);
+  Result.Help := SpecOf(kcChar, Ord('k'), True, False);
 end;
 
 function TrySetKeybind(var AMap: TKeybindMap; const AActionName,
@@ -241,6 +269,8 @@ begin
       kbaSubviewNext: AMap.SubviewNext.Unbound := True;
       kbaScrollTop: AMap.ScrollTop.Unbound := True;
       kbaScrollBottom: AMap.ScrollBottom.Unbound := True;
+      kbaCommandPalette: AMap.CommandPalette.Unbound := True;
+      kbaHelp: AMap.Help.Unbound := True;
     end;
     Result := True;
     Exit;
@@ -252,6 +282,8 @@ begin
     kbaSubviewNext: AMap.SubviewNext := LSpec;
     kbaScrollTop: AMap.ScrollTop := LSpec;
     kbaScrollBottom: AMap.ScrollBottom := LSpec;
+    kbaCommandPalette: AMap.CommandPalette := LSpec;
+    kbaHelp: AMap.Help := LSpec;
   end;
   Result := True;
 end;
@@ -268,6 +300,10 @@ begin
   if (kmCtrl in AKey.Modifiers) <> ASpec.Ctrl then
     Exit;
   if (kmAlt in AKey.Modifiers) <> ASpec.Alt then
+    Exit;
+  { T4.5：仅当动作显式声明 Shift 时要求 kmShift；未声明时忽略事件 Shift
+    （兼容既有行为：ctrl+shift+c 仍命中 cancel）。 }
+  if ASpec.Shift and (not (kmShift in AKey.Modifiers)) then
     Exit;
   if ASpec.Code = kcChar then
   begin
@@ -297,6 +333,10 @@ begin
     AAction := taScrollTop
   else if SpecMatches(AMap.ScrollBottom, AKey) then
     AAction := taScrollBottom
+  else if SpecMatches(AMap.CommandPalette, AKey) then
+    AAction := taCommandPalette
+  else if SpecMatches(AMap.Help, AKey) then
+    AAction := taHelpOverlay
   else
     Result := False;
 end;
@@ -336,6 +376,8 @@ begin
     Result := Result + 'ctrl+';
   if ASpec.Alt then
     Result := Result + 'alt+';
+  if ASpec.Shift then
+    Result := Result + 'shift+';
   if ASpec.Code = kcChar then
   begin
     { 解析时已小写归一（LowerCase(Trim)），此处直写；不可见码点兜底 '?'。 }
@@ -357,6 +399,8 @@ begin
     kbaCancel: Result := AMap.Cancel;
     kbaSubviewNext: Result := AMap.SubviewNext;
     kbaScrollTop: Result := AMap.ScrollTop;
+    kbaCommandPalette: Result := AMap.CommandPalette;
+    kbaHelp: Result := AMap.Help;
   else
     Result := AMap.ScrollBottom;
   end;
@@ -367,13 +411,42 @@ var
   I: Integer;
 begin
   Result := '';
-  for I := 0 to 3 do
+  for I := 0 to High(KeybindActionAll) do
   begin
     if I > 0 then
       Result := Result + #10;
     Result := Result + KeybindActionName(KeybindActionAll[I]) + '=' +
       KeybindSpecText(SpecOfAction(AMap, KeybindActionAll[I]));
   end;
+end;
+
+function SpecSameKey(const A, B: TKeySpec): Boolean;
+begin
+  Result := (not A.Unbound) and (not B.Unbound) and
+    (A.Code = B.Code) and (A.Ch = B.Ch) and
+    (A.Ctrl = B.Ctrl) and (A.Alt = B.Alt) and (A.Shift = B.Shift);
+end;
+
+function KeybindConflictText(const AMap: TKeybindMap): string;
+var
+  LI, LJ: Integer;
+  LA, LB: TKeybindAction;
+begin
+  Result := '';
+  for LI := 0 to High(KeybindActionAll) - 1 do
+    for LJ := LI + 1 to High(KeybindActionAll) do
+    begin
+      LA := KeybindActionAll[LI];
+      LB := KeybindActionAll[LJ];
+      if SpecSameKey(SpecOfAction(AMap, LA), SpecOfAction(AMap, LB)) then
+      begin
+        if Result <> '' then
+          Result := Result + '；';
+        Result := Result + '键位冲突：' + KeybindActionName(LA) + ' 与 ' +
+          KeybindActionName(LB) + ' 同为 ' +
+          KeybindSpecText(SpecOfAction(AMap, LA));
+      end;
+    end;
 end;
 
 function TuiMapKeyBinds(const AKey: TKeyEvent; AViewHeight: Integer;

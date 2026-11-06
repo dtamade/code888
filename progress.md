@@ -14553,3 +14553,17 @@
 - 验证：`make docs-check` PASS（check-editor-plan 全字段 + 出站链接 OK）；本轮零代码改动，T4.2 收尾证据（test_editor 104/104、test_session 242/242、test-tui 33 全绿、check-editor-1m 12 门+mem PASS、check-core 186、check-modules edges=2983）沿用。
 - 结论：L1 验收通过；下一步 L2 纯层（keybinds Shift/两动作/冲突 + `session.commands`）+ `test_input.lpr` 门测。
 - 下一步：L2 实现（R941）。
+
+## R941 — T4.5 L2 键位扩展 + 命令纯层（2026-11-06）
+
+- 时间：开始 2026-11-06 18:05；结束 2026-11-06 18:55（CST）。
+- 目标：交付键位 additive 扩展（Shift + 两动作 + 冲突检测）与命令面板纯层（活动集/过滤/跟随/帮助行），复用既有 slash 目录与 picker 跟随单源，独立门测绿。
+- 改动：
+  - `src/code888.tui.port.pas`：`TTuiAction` 末尾追加 `taCommandPalette`/`taHelpOverlay`（内存序、非持久化 ABI）。
+  - `src/code888.tui.keybinds.pas`：`TKeybindAction` 追加 `kbaCommandPalette`/`kbaHelp`；`KeybindActionAll` 6 项；`TKeySpec.Shift`（末尾）；`TKeybindMap.CommandPalette/Help`；`DefaultKeybinds` = `ctrl+shift+p`/`ctrl+k`；`ParseKeybindValue` 支持 `shift+`（任意前缀序）；`KeybindSpecText` 规范序回写；`SpecMatches` 仅声明 Shift 时要求 `kmShift`（未声明忽略，`ctrl+shift+c` 仍 cancel 兼容）；`MatchKeybind` 两新分支；`KeybindMapText` 改 `0..High(KeybindActionAll)`；新纯函数 `KeybindConflictText`（只报不拒，借 codex `keymap.rs` 唯一性模型）。
+  - `src/code888.tui.session.commands.pas`（新纯单元）：`TuiCommandSet`（注册表活动集）、`TuiCommandFiltered`（复用 `TuiSlashMatch` fuzzy，空过滤全量保序）、`TuiCommandFollowTop`（转发 `TuiPickerFollowTop`）、`TuiHelpRows`（键位段 6 行 + 命令段，机械一致）、`TuiCommandConflictText`（转发）、`TuiCommandEmptyFilter`。
+  - `tests/tui/test_input.lpr`：uses 加 `slash`/`session.picker`/`session.commands`；新增 6 腿（`KeybindShiftParse`/`KeybindDefaults`/`KeybindOverride`/`KeybindConflict`/`CommandFilter`/`CommandHelp`）；`RebindRoundtrip` 的 `MapText` 期望按 6 动作更新（合法契约变更，`SameSpec` 未含 Shift——新动作默认键无 Shift 冲突，仍安全）。
+  - 文档：`docs/plans/tui-allowlist.md` session 区 `(10+18)→(10+19)` 加 `session.commands`；`docs/module-registry.md` `tui` 行登记；`docs/tui/CONTRACT.md` §81；`docs/tui/remediation.md` L2 落地注；`docs/testing.md` 计数 3537；`scripts/module-allowlist.txt` regen（edges=2986）；本轮 progress。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_input` **19/19**（新增 6 腿全绿；首轮 2 红为 `RebindRoundtrip` 旧 4 行期望 + `/resume` 是目录首项（`>0` 应为 `>=0`），均按真实语义修正后复绿）；`check-modules` enforce PASS（edges=**2986** registered=2986 unregistered=0 expired=0 dead=0；新边 commands→keybinds/session.picker/slash）；`gen-test-count` **3537** PASS；`check-duplication`/`check-editor-structure`/`docs-check` PASS。零 core 改动。
+- 结论：L2 验收通过；键位扩展既有 4 动作默认键/匹配零变（`ctrl+shift+c` 兼容门测钉住），命令纯层零第二套注册表/匹配器/跟随逻辑。下一步 L3 装配（`TTuiState.Command` + reducer 两动作 + `KeyCommandPalette`/`KeyHelpOverlay` + `session.view.commands` 渲染 + `TFrameCtl`/`session.pas` 装配 + `test_session` 装配门测）。
+- 下一步：L3（R942）。

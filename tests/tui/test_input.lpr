@@ -3,6 +3,7 @@ program test_input;
 uses nextpas.core.test, nextpas.core.base, nextpas.core.tui.base,
   nextpas.core.tui.event, code888.tui.port, code888.tui.complete,
   code888.tui.input, code888.tui.app, code888.tui.keybinds,
+  code888.tui.slash, code888.tui.session.picker, code888.tui.session.commands,
   code888.tui.filepane;
 
 procedure TestUcsSurrogate;
@@ -202,8 +203,10 @@ begin
   CheckTrue(TrySetKeybind(Binds, 'scroll_bottom', 'ctrl+end'),
     'set scroll_bottom');
   Txt := KeybindMapText(Binds);
+  { T4.5：全量表 additive 扩到 6 动作（新动作默认键保留） }
   CheckEqual('cancel=ctrl+x' + #10 + 'subview_next=x' + #10 +
-    'scroll_top=alt+home' + #10 + 'scroll_bottom=ctrl+end', Txt,
+    'scroll_top=alt+home' + #10 + 'scroll_bottom=ctrl+end' + #10 +
+    'command_palette=ctrl+shift+p' + #10 + 'help=ctrl+k', Txt,
     'map text shape');
   CheckTrue(TryParseKeybindAction('cancel', LAct), 'name parses back');
   CheckTrue(LAct = kbaCancel, 'name resolves cancel');
@@ -328,6 +331,195 @@ begin
   CheckTrue(E.Source = csFile, 'completion file source visible');
 end;
 
+{ ── T4.5：键位 shift 解析/默认表/覆盖/冲突（纯层） ── }
+procedure TestKeybindShiftParseT45;
+var
+  S: TKeySpec;
+begin
+  CheckTrue(ParseKeybindValue('ctrl+shift+p', S), 'ctrl+shift+p parses');
+  CheckTrue(S.Ctrl and S.Shift, 'ctrl+shift+p modifiers');
+  CheckTrue(S.Code = kcChar, 'ctrl+shift+p is char');
+  CheckEqual('ctrl+shift+p', KeybindSpecText(S), 'round-trip ctrl+shift+p');
+  CheckTrue(ParseKeybindValue('shift+ctrl+p', S), 'prefix order free');
+  CheckEqual('ctrl+shift+p', KeybindSpecText(S), 'canonical prefix order');
+  CheckTrue(ParseKeybindValue('shift+ctrl+home', S), 'named key with shift');
+  CheckEqual('ctrl+shift+home', KeybindSpecText(S), 'round-trip named shift');
+  CheckTrue(ParseKeybindValue('shift+k', S), 'shift+k parses');
+  CheckTrue((not S.Ctrl) and S.Shift, 'shift only');
+  CheckEqual('shift+k', KeybindSpecText(S), 'round-trip shift+k');
+  CheckFalse(ParseKeybindValue('shift+', S), 'dangling shift rejected');
+end;
+
+procedure TestKeybindDefaultsT45;
+var
+  M: TKeybindMap;
+  LText: string;
+  LA: TTuiAction;
+begin
+  M := DefaultKeybinds;
+  CheckEqual('ctrl+shift+p', KeybindSpecText(M.CommandPalette),
+    'default command palette key');
+  CheckEqual('ctrl+k', KeybindSpecText(M.Help), 'default help key');
+  { 既有 4 动作默认键零变 }
+  CheckEqual('ctrl+c', KeybindSpecText(M.Cancel), 'cancel unchanged');
+  CheckEqual('tab', KeybindSpecText(M.SubviewNext), 'subview unchanged');
+  CheckEqual('ctrl+home', KeybindSpecText(M.ScrollTop), 'scrolltop unchanged');
+  CheckEqual('ctrl+end', KeybindSpecText(M.ScrollBottom), 'scrollbottom unchanged');
+  { 6 动作全量表 }
+  CheckEqual(Int64(6), Int64(System.Length(KeybindActionAll)),
+    'six bindable actions');
+  LText := KeybindMapText(M);
+  CheckTrue(Pos('command_palette=ctrl+shift+p', LText) > 0,
+    'map text has command_palette');
+  CheckTrue(Pos('help=ctrl+k', LText) > 0, 'map text has help');
+  { 匹配：新键各命中，旧键零变 }
+  CheckTrue(MatchKeybind(M, KeyCharEvent(Ord('p'), [kmCtrl, kmShift]).Key,
+    LA) and (LA = taCommandPalette), 'ctrl+shift+p -> command palette');
+  CheckTrue(MatchKeybind(M, KeyCharEvent(Ord('k'), [kmCtrl]).Key, LA) and
+    (LA = taHelpOverlay), 'ctrl+k -> help');
+  CheckTrue(MatchKeybind(M, KeyCharEvent(Ord('c'), [kmCtrl]).Key, LA) and
+    (LA = taCancel), 'ctrl+c still cancel');
+  CheckFalse(MatchKeybind(M, KeyCharEvent(Ord('p'), [kmCtrl]).Key, LA),
+    'plain ctrl+p not command palette');
+  { 兼容：未声明 Shift 的旧动作忽略事件 Shift（ctrl+shift+c 仍取消） }
+  CheckTrue(MatchKeybind(M, KeyCharEvent(Ord('c'), [kmCtrl, kmShift]).Key, LA)
+    and (LA = taCancel), 'ctrl+shift+c still cancel (compat)');
+end;
+
+procedure TestKeybindOverrideT45;
+var
+  M: TKeybindMap;
+  LA: TTuiAction;
+begin
+  M := DefaultKeybinds;
+  CheckTrue(TrySetKeybind(M, 'command_palette', 'alt+p'), 'override palette');
+  CheckEqual('alt+p', KeybindSpecText(M.CommandPalette), 'override round-trip');
+  CheckTrue(MatchKeybind(M, KeyCharEvent(Ord('p'), [kmAlt]).Key, LA) and
+    (LA = taCommandPalette), 'alt+p -> palette');
+  CheckFalse(MatchKeybind(M, KeyCharEvent(Ord('p'), [kmCtrl, kmShift]).Key, LA),
+    'old ctrl+shift+p released after override');
+  { 显式解绑 }
+  CheckTrue(TrySetKeybind(M, 'help', ''), 'unbind help');
+  CheckTrue(M.Help.Unbound, 'help unbound flag');
+  CheckEqual('', KeybindSpecText(M.Help), 'unbound spec text empty');
+  CheckFalse(MatchKeybind(M, KeyCharEvent(Ord('k'), [kmCtrl]).Key, LA),
+    'unbound help no longer matches');
+  CheckFalse(TrySetKeybind(M, 'nope', 'ctrl+x'), 'unknown action rejected');
+  CheckFalse(TrySetKeybind(M, 'help', 'ctrl+foo'), 'bad value rejected');
+end;
+
+procedure TestKeybindConflictT45;
+var
+  M: TKeybindMap;
+  LText: string;
+begin
+  M := DefaultKeybinds;
+  CheckEqual('', KeybindConflictText(M), 'default map has no conflict');
+  { help 覆盖成 ctrl+c -> 与 cancel 冲突（只报不拒） }
+  CheckTrue(TrySetKeybind(M, 'help', 'ctrl+c'), 'conflicting override accepted');
+  LText := KeybindConflictText(M);
+  CheckTrue(Pos('键位冲突', LText) > 0, 'conflict text present');
+  CheckTrue(Pos('cancel', LText) > 0, 'conflict names cancel');
+  CheckTrue(Pos('help', LText) > 0, 'conflict names help');
+  CheckTrue(Pos('ctrl+c', LText) > 0, 'conflict shows key');
+  { 解绑后冲突消失 }
+  CheckTrue(TrySetKeybind(M, 'help', ''), 'unbind clears conflict');
+  CheckEqual('', KeybindConflictText(M), 'no conflict after unbind');
+  { ctrl+k 与 ctrl+shift+k 不视为冲突（Shift 位不同） }
+  M := DefaultKeybinds;
+  CheckTrue(TrySetKeybind(M, 'command_palette', 'ctrl+k'), 'palette -> ctrl+k');
+  LText := KeybindConflictText(M);
+  CheckTrue(Pos('command_palette', LText) > 0, 'same key conflicts');
+end;
+
+{ ── T4.5：命令面板过滤/跟随/帮助行（纯层，复用 slash 目录） ── }
+procedure TestCommandFilterT45;
+var
+  Cmds: TuiCommandMetaArray;
+  Idx: TSessionPickerIndexArray;
+  LI, LHits, LResume: Integer;
+  LFound: Boolean;
+begin
+  Cmds := TuiSlashCommands;
+  CheckTrue(System.Length(Cmds) > 20, 'slash catalogue non-trivial');
+  Idx := TuiCommandFiltered(Cmds, '');
+  CheckEqual(Int64(System.Length(Cmds)), Int64(System.Length(Idx)),
+    'empty filter = all commands');
+  CheckEqual(Int64(0), Int64(Idx[0]), 'empty filter keeps order');
+  Idx := TuiCommandFiltered(Cmds, 'zzzznomatch');
+  CheckEqual(Int64(0), Int64(System.Length(Idx)), 'no match -> empty');
+  Idx := TuiCommandFiltered(Cmds, 'res');
+  LFound := False;
+  LResume := -1;
+  for LI := 0 to System.Length(Idx) - 1 do
+    if Cmds[Idx[LI]].Name = '/resume' then
+    begin
+      LFound := True;
+      LResume := Idx[LI];
+    end;
+  CheckTrue(LFound, 'filter res finds /resume');
+  CheckTrue(LResume >= 0, 'filtered index points into catalogue');
+  { 大小写不敏感（fuzzy 单源 LowerCase） }
+  Idx := TuiCommandFiltered(Cmds, 'RES');
+  CheckTrue(System.Length(Idx) > 0, 'filter case-insensitive');
+  { 子序列：'/theme' 应被 'thm' 命中 }
+  Idx := TuiCommandFiltered(Cmds, 'thm');
+  LFound := False;
+  for LI := 0 to System.Length(Idx) - 1 do
+    if Cmds[Idx[LI]].Name = '/theme' then
+      LFound := True;
+  CheckTrue(LFound, 'subsequence thm matches /theme');
+  { 跟随滚动转发单源 }
+  CheckEqual(Int64(TuiPickerFollowTop(0, 100, 50)),
+    Int64(TuiCommandFollowTop(0, 100, 50)), 'follow top forwards single source');
+end;
+
+procedure TestCommandHelpT45;
+var
+  Reg: TSlashRegistry;
+  Cmds: TuiCommandMetaArray;
+  Rows: TuiCommandRows;
+  M: TKeybindMap;
+  LI: Integer;
+  LHasPalette, LHasResume, LHasHelpHdr: Boolean;
+begin
+  Reg := SlashRegistryInit;
+  Cmds := TuiCommandSet(Reg);
+  CheckEqual(Int64(System.Length(TuiSlashCommands)), Int64(System.Length(Cmds)),
+    'active set = builtins');
+  CheckEqual(Int64(0), Int64(TuiCommandEmptyFilter), 'empty filter constant');
+  M := DefaultKeybinds;
+  Rows := TuiHelpRows(Cmds, M);
+  CheckEqual(Int64(9 + System.Length(Cmds)), Int64(System.Length(Rows)),
+    'help rows = header + 6 keybinds + blank + header + commands');
+  CheckEqual('键位', Rows[0], 'help keybind header');
+  LHasHelpHdr := False;
+  LHasPalette := False;
+  LHasResume := False;
+  for LI := 0 to System.Length(Rows) - 1 do
+  begin
+    if Rows[LI] = '命令' then
+      LHasHelpHdr := True;
+    if (Pos('command_palette', Rows[LI]) > 0) and
+       (Pos('ctrl+shift+p', Rows[LI]) > 0) then
+      LHasPalette := True;
+    if Pos('/resume', Rows[LI]) > 0 then
+      LHasResume := True;
+  end;
+  CheckTrue(LHasHelpHdr, 'help command header');
+  CheckTrue(LHasPalette, 'help derives palette key from keybind map');
+  CheckTrue(LHasResume, 'help lists command catalogue');
+  { 帮助与键位一致：改键后帮助行跟随 }
+  CheckTrue(TrySetKeybind(M, 'command_palette', 'alt+p'), 'rebind for help');
+  Rows := TuiHelpRows(Cmds, M);
+  LHasPalette := False;
+  for LI := 0 to System.Length(Rows) - 1 do
+    if (Pos('command_palette', Rows[LI]) > 0) and
+       (Pos('alt+p', Rows[LI]) > 0) then
+      LHasPalette := True;
+  CheckTrue(LHasPalette, 'help follows rebind (single source)');
+end;
+
 var T: TTestSuite;
 begin
   T := TTestSuite.Create('tui-input-fail-closed');
@@ -341,6 +533,12 @@ begin
   T.Test('KeybindUnbind (t13t)', @TestKeybindUnbind);
   T.Test('UnbindFallsThroughClean (t13t)', @TestUnbindFallsThroughClean);
   T.Test('RebindRoundtrip (T8)', @TestRebindRoundtrip);
+  T.Test('KeybindShiftParse (T4.5)', @TestKeybindShiftParseT45);
+  T.Test('KeybindDefaults (T4.5)', @TestKeybindDefaultsT45);
+  T.Test('KeybindOverride (T4.5)', @TestKeybindOverrideT45);
+  T.Test('KeybindConflict (T4.5)', @TestKeybindConflictT45);
+  T.Test('CommandFilter (T4.5)', @TestCommandFilterT45);
+  T.Test('CommandHelp (T4.5)', @TestCommandHelpT45);
   T.Test('BlockCardNavPark (G22)', @TestBlockCardNavPark);
   T.Test('file-pane-keys (FM-I)', @TestFilePaneKeys);
   T.Test('file-pane-ops (FM-I)', @TestFilePaneOps);

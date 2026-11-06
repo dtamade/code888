@@ -1102,7 +1102,11 @@ begin
         FAutoDir := 0;
         FAutoSpeed := 0;
         FAutoX := 0;
-        SessionClickUp(FClick, ANowMs);
+        { 连击窗口只由左键参与：SessionClickDown 只在 mbLeft 按下调用；
+          中键/右键释放若也写 LastMs，会把 500ms 窗口往前推，令紧随的
+          同位左键被误判双击（门测 ⑨b 钉住）。 }
+        if AButton = mbLeft then
+          SessionClickUp(FClick, ANowMs);
       end;
     mkMoved:
       begin end;

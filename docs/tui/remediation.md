@@ -1893,6 +1893,16 @@ end;
 > `session.commands`）→ L3 装配（state/keyroute/view/reducer）→ L4 全量验证推进。
 > 零 core 反哺；面板打开 ≤1 帧（纯状态翻转 + 一次渲染）、过滤 O(命令数)。
 >
+> **L2 落地（2026-11-06，R941）**：键位 additive 扩展完成——`TKeySpec.Shift`、
+> `kbaCommandPalette`/`kbaHelp`（`KeybindActionAll` 6 项）、`shift+` 解析与
+> 规范序回写、默认 `ctrl+shift+p`/`ctrl+k`（既有 4 动作零变）、
+> `KeybindConflictText` 只报不拒；**兼容规则**：未声明 Shift 的动作忽略事件
+> Shift，故 `ctrl+shift+c` 仍 cancel。新纯单元 `code888.tui.session.commands`
+> 组合复用 `slash` 目录/`TuiSlashMatch` + `session.picker.TuiPickerFollowTop`
+> + `keybinds` 冲突行文，帮助行与键位由同一 `AMap` 构造保证一致。
+> 门测 `test_input` **19/19**（6 条新腿），allowlist edges=2986、计数 3537。
+> L3 装配（state/keyroute/view/reducer）续推。
+>
 #### T4.5 命令面板、帮助与键位自定义（3d）
 
 - **问题**：无命令面板/帮助/键位自定义；leader 帮助未接线（T0.6 删除）。
