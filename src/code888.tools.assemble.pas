@@ -185,6 +185,20 @@ begin
 end;
 
 { 胖实现窄桥接（Net 域；LogicalRoot/Cancel 取 Net 侧，裁决面取 Net 侧）。 }
+function AssembleFetchToolCtx(const ACtx: TToolContext;
+  const AInput: TJsonValue; out AResult: TToolResult): Boolean;
+var
+  LNet: TNetCtx;
+begin
+  { R931：FetchUrl 是重载函数（TNetCtx/TToolContext 两形）。胖桥若直接
+    对 `@ToolFetchUrl` 做 TToolInvoke 强转，FPC 会绑定到先声明的 TNetCtx
+    重载，把 TToolContext 内存按 TNetCtx 解读——裁决面读成空 allowlist /
+    profile=0，生产路径所有 fetch 都被误拒（门测只走窄签名，长期未暴露）。
+    这里显式投影后再调窄重载，注册表只存本适配器。 }
+  LNet := NetCtxFromToolCtx(ACtx);
+  Result := code888.tools.fetch.ToolFetchUrl(LNet, AInput, AResult);
+end;
+
 function AssembleImageGenerateNet(const ACtx: TNetCtx; const AInput: TJsonValue; out AResult: TToolResult): Boolean;
 var
   LExec: TExecCtx;
@@ -419,7 +433,7 @@ begin
   if not AReg.RegisterFatBridge(TOOL_LSP, TToolInvoke(@code888.tools.lsp.ToolLsp)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_LSPDIAGNOSTICS, TToolInvoke(@code888.tools.lsp.ToolLspDiagnostics)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_SKILL, TToolInvoke(@code888.tools.skill.ToolSkill)) then Result := False;
-  if not AReg.RegisterFatBridge(TOOL_FETCHURL, TToolInvoke(@code888.tools.fetch.ToolFetchUrl)) then Result := False;
+  if not AReg.RegisterFatBridge(TOOL_FETCHURL, TToolInvoke(@AssembleFetchToolCtx)) then Result := False;
   if not AReg.RegisterFatBridge(TOOL_IMAGE_GENERATE, TToolInvoke(@code888.tools.media.ToolImageGenerate)) then Result := False;
   if not DeclarePhase3Lanes(AReg) then Result := False;
 end;

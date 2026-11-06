@@ -14477,3 +14477,39 @@
   - `ttest_entries=3535`（+2）。
 - 结论：verify 的录制面从「自洽」升级为「与事件真源一致」；派生残留 warn、同 id 说谎 error，严格 CI 仍由 `replay --against-session` 兜底。
 - 下一步：静态门 + `FULL=1 check-crash-matrix` / `check-server-e2e` + 显式列文件提交 R930；之后继续下一最大痛点（候选：verify 真源 map 全量 `MessageToJSON` 的内存/CPU 优化；MCP `inputSchema` 非对象需 core 反哺；或新一轮非 session 轴审计）。
+
+## R931 — FetchUrl SSRF 后验接线 + 重定向每跳接管（2026-11-06）
+
+- 时间：开始 2026-11-06 19:10，结束 2026-11-06 20:21。
+- 目标：`FetchUrl` 的 SSRF 防护与 allowlist 在生产路必须真实生效；DNS 解析后验、重定向目标复核、生产入口字段传递三处缺口一次收口。
+- 审计发现（真机/代码）：
+  - `FetchDnsPostcheckAllows` 有定义、有纯测试，但 `ToolFetchUrl` 生产路从未调用：公网名解析到 10/8/127/169.254 仍交给传输面。
+  - `TCoreHttpFetchTransport.Get` 用 `HttpGetString` 自动跟随重定向；allowlist/SSRF 只保护首跳，302 可把请求带到任意主机。
+  - 补真机门测时发现生产胖桥 `RegisterFatBridge(TOOL_FETCHURL, TToolInvoke(@ToolFetchUrl))` 把 `TToolContext` 当 `TNetCtx` 调（FPC 重载 `@` 绑定到先声明的窄签名）：`DBGGATE allow=0 profile=0`，而同一轮 env 是 `allow=1 profile=2`。后果是受 allowlist 管理的 fetch 全部被误拒（报 `empty allowlist`），不是 SSRF 绕过；门测长期只走窄签名，未覆盖生产胖桥。
+- 三仓依据（§3.54）：
+  - grok `web_fetch/ssrf.rs:80-160` 解析后任一方非公网即拒、`allow_local` 只放显式回环；`client.rs:358-440` 手工同 host 重定向，每跳重跑 `check_ssrf`，跨 host 返回 `CrossHostRedirect`。
+  - opencode `tool/plugin/webfetch.ts:75-105` `redirect: "manual"` 手工循环，每跳先 `check(next)` 权限复核，最多 10 跳。
+  - codex 核心无 fetch 工具；私网目的策略在 exec sandbox/proxy 边界（`exec-server/process_sandbox.rs:132`、`runtime_options.rs:62-64`）。
+- 改动：
+  - `src/code888.tools.fetch.pas`：
+    - `SetFetchResolver` / `DefaultFetchResolve`：默认 core `NetResolveAll`，测试可注入确定性解析；生产不设置。
+    - `FetchHostDnsAllows`：字面量内网快拒（不查 DNS）→ 解析（失败/空结果拒）→ `FetchDnsPostcheckAllows(..., False)` 单源；无 `allow_local` 通路，显式回环也拒；两条具名文面 `kFetchSsrfResolvedText` / `kFetchDnsFailedText`。
+    - `ToolFetchUrl` 在入口门之后、传输之前调用 `FetchHostDnsAllows`，拒绝时传输零调用。
+    - `FetchRedirectPolicy` + 传输客户端 `WithMaxRedirects(10)` + `WithRedirectPolicy`：精确同 host、拒绝 https→http 降级、每跳重跑 DNS 后验；跨 host/降级/预算尽/非 http 一律 `rdStop`；策略 `try/except → rdStop` 不向 core 抛。
+  - `src/code888.tools.assemble.pas`：新增 `AssembleFetchToolCtx`（显式 `NetCtxFromToolCtx` 后调 `ToolFetchUrl(TNetCtx)`），胖桥注册只存适配器，删除重载直转。
+  - `tests/tools/test_tools.lpr`：新增 R931 三门（DNS 后验/重定向同 host/重定向 DNS 复检）+ 胖桥携带 allowlist 回归；R753 文面单源补两条。
+- 验证：
+  - 失败优先：三门在实现前编译红（缺 `SetFetchResolver`/`FetchRedirectPolicy`/`kFetchRedirectMax`）；胖桥腿在适配器前运行红（`fat bridge carries net allowlist`）。
+  - 实现级负控：① 移除入口 DNS 后验 → `R931 fetch dns postcheck blocks private` 红；② 移除策略内 DNS 后验 → `R931 fetch redirect dns recheck` 红；③ 恢复重载直转 → 胖桥腿红；逐字节还原后 **3/0/0**。
+  - 受影响：`build/bin/test_tools` **393/0/0**。
+  - 真机：workspace profile + allowlist 命中 `10.0.0.5` 后，`FetchUrl` 仍以 `endpoint resolves to a non-public address (SSRF guard)` 拒绝；`session verify ok=true errors=0`。修复前同一夹具报误导性的 `empty allowlist`（胖桥误绑）。
+  - 全量（复合绿；执行时外部 load 6–14）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1411/0/0**（tools 393 含 R931 +3）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **248/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3531 passed / 0 failed / 6 skipped**（= R930 3528 + R931 净 +3）。日志 `r931-pre.log` / `r931-tui-post.log` / `r931-session.log` / `r931-session-full.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3538`（+3）。
+- 结论：SSRF 后验从「有函数未接线」变为「传输前强制后验」；重定向从隐式全跟随变为同 host 每跳复核；生产胖桥字段传递修复，allowlist/profile 真正到达入口门。
+- 下一步：全量复合门（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R931；之后继续下一最大痛点（候选：审计其他重载工具的胖桥注册是否存在同类 `@` 误绑；`verify` 真源 map 惰性序列化；MCP `inputSchema` 非对象需 core 反哺）。

@@ -1468,6 +1468,7 @@ code888.tools.fetch	nextpas.core.http.base	baseline	-
 code888.tools.fetch	nextpas.core.json	baseline	-
 code888.tools.fetch	nextpas.core.json.types	baseline	-
 code888.tools.fetch	nextpas.core.json.value	baseline	-
+code888.tools.fetch	nextpas.core.net	baseline	-
 code888.tools.fetch	nextpas.core.text.conv	baseline	-
 code888.tools.flock	nextpas.core.base	baseline	-
 code888.tools.flock	nextpas.core.json	baseline	-

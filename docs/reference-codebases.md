@@ -1193,6 +1193,31 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.session.flightrec.pas`（`FlightRecProbe` 可选 `ACompareJson` 与 `durable_mismatch at byte N`）、`src/code888.session.integrity.pas`（真源 id→JSON、`durable_mismatch` error / `not_in_track` warn、`headers_ok` 抑制）、`tests/session/test_session.lpr`（`R930 durable mismatch` / `R930 not in track`，R926 健康腿改生产折叠同形）。负控：不传真源 → durable 红；关 not_in_track 判据 → orphan 红；还原绿。真机：自洽改文 → verify EXIT=2 + `durable_mismatch at byte 171`，`replay --all` 仍 ok、`--against-session` 同字节失败；orphan → verify EXIT=0 + warn `not_in_track`，`--against-session` exit 1。
 
+### 3.54 FetchUrl 的 SSRF 后验与重定向接管（R931，2026-11-06）
+
+> 触发（真机）：`FetchDnsPostcheckAllows` 有定义、有纯测试，但 `ToolFetchUrl` 生产路从未调用；
+> 公网名解析到 10/8/127/169.254 仍会交给传输面。`TCoreHttpFetchTransport.Get` 还用
+> `HttpGetString` 自动跟随重定向，目标 host 不复核。补真机门测时又发现胖桥把
+> `TToolContext` 当 `TNetCtx` 调（重载 `@` 绑定先声明的窄签名），生产入口的
+> allowlist/profile 实际读成空值——不是 SSRF 绕过，而是所有受 allowlist 管理的 fetch
+> 被误拒；门测长期只走窄签名，未覆盖生产胖桥。
+
+| 维度 | 三仓真源行为 | code888 R931 前 | R931 后 |
+|---|---|---|---|
+| 解析后 SSRF | **grok**：`check_ssrf` 解析 host，任一非公网地址即拒；`allow_local` 只放显式回环主机，公名解出回环仍拒（`web_fetch/ssrf.rs:80-160`）；**opencode**：webfetch 每跳重跑权限 `check(next)`（`tool/plugin/webfetch.ts:88-102`）；**codex**：核心无 fetch 工具，私网目的策略在 exec sandbox/proxy 边界（`exec-server/process_sandbox.rs:132`、`runtime_options.rs:62-64`） | 纯函数在，生产路未接线；字面量内网可拒，具名公网名解析到内网不拒 | 工具入口在传输前解析并后验，字面量快拒、解析失败/空结果/任一非公网 IP 一律拒，传输零调用；无 `allow_local` 通路，显式回环也拒 |
+| 重定向 | **grok**：禁用自动跟随，手工循环，同 host 才继续，每跳先 `check_ssrf`；跨 host 返回 `CrossHostRedirect`（`web_fetch/client.rs:358-440`）；**opencode**：`redirect: "manual"` 手工循环，每跳先跑权限 `check(next)`，最多 10 跳（`webfetch.ts:75-105`） | core HTTP 自动跟随，目标 host 不经门/解析后验；allowlist/SSRF 实际只保护首跳 | `WithMaxRedirects(10)` + `WithRedirectPolicy`：精确同 host、拒绝 https→http 降级、每跳重跑 DNS 后验；跨 host/降级/预算耗尽一律 `rdStop`，3xx 由 `HttpEnsureSuccess` 具名失败 |
+| 入口类型安全 | 三仓均为单一入口签名，无重载互转 | `RegisterFatBridge(TOOL_FETCHURL, TToolInvoke(@ToolFetchUrl))` 在重载间误绑，`TToolContext` 内存按 `TNetCtx` 读，裁决面为空 | `AssembleFetchToolCtx` 显式 `NetCtxFromToolCtx` 后调用 `ToolFetchUrl(TNetCtx)`；胖桥只存适配器 |
+| 失败语义 | grok/opencode 均具名拒绝 | SSRF 后验缺席时请求照发；胖桥空 allowlist 报误导性的 `empty allowlist` | 拒绝具名（`non-public address` / `could not be resolved` / 3xx 状态失败），传输零调用可断言 |
+
+**borrow / reject**：
+- **借** grok 的「同 host 手工重定向 + 每跳 SSRF」与 opencode 的「`redirect: manual` + 每跳权限复核」；本仓取两者交集且更严：跨 host 不自动跟随（opencode 会复核后跨 host 跟随，grok 返回跨 host 结果，code888 直接 3xx 失败，交调用方重新发起新请求）。
+- **借** grok 的「`allow_local` 只放显式回环、公名解出回环仍拒」形状，但**本轮不接 `allow_local` 配置**：没有显式产品配置前一律 fail-closed，避免模型输入翻转本地访问。
+- **拒** 把代理/CDN 重定向当透明跟随：allowlist 是 host 级策略，自动跨 host 会把请求带到未授权主机。
+- **拒** 在本单元自写 DNS/套接字（core facade 单源）；解析用 `nextpas.core.net.NetResolveAll`。
+- **明确边界**：DNS 后验与真实连接各解析一次，是部分 TOCTOU 缓解，不声称 pin IP 连接；与 grok 文档自述一致。
+
+**证据落点**：`src/code888.tools.fetch.pas`（`SetFetchResolver` / `DefaultFetchResolve` / `FetchHostDnsAllows` / `FetchRedirectPolicy` / 传输重定向接线）、`src/code888.tools.assemble.pas`（`AssembleFetchToolCtx`）、`tests/tools/test_tools.lpr`（R931 三门 + R753 文面单源）。负控：移除入口后验 → DNS 腿红；移除策略后验 → 重定向 DNS 腿红；恢复重载直转 → 胖桥腿红；逐字节还原绿。真机：`https://10.0.0.5/secret` 在 workspace allowlist 命中后仍以 `endpoint resolves to a non-public address (SSRF guard)` 拒绝，工具结果具名、`session verify ok=true`。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

@@ -28,6 +28,7 @@ uses
   nextpas.core.json.types,
   nextpas.core.http,
   nextpas.core.http.base,
+  nextpas.core.net,
   code888.protocol,
   code888.tools.base,
   code888.workspace.permission;
@@ -46,11 +47,21 @@ const
   kFetchDeniedText = 'endpoint denied by denylist (configure tools.net_denied_domains)';
   kFetchReadOnlyText = 'fetch refused under read-only profile';
   kFetchNotAllowedText = 'endpoint not allowed (empty allowlist; configure tools.net_allowed_domains)';
+  { R931 SSRF DNS 后验文面单源：非公网解析 / 解析失败两腿；真机失败必须
+    具名归因，不能只说 fetch failed。 }
+  kFetchSsrfResolvedText =
+    'endpoint resolves to a non-public address (SSRF guard)';
+  kFetchDnsFailedText =
+    'endpoint host could not be resolved (SSRF guard)';
+  { 重定向预算：与 core.http 缺省同值 10；策略侧再钉一次，避免默认漂移。 }
+  kFetchRedirectMax = 10;
 function FetchEmptyUrlText: string;
 function FetchBadHostText: string;
 function FetchDeniedText: string;
 function FetchReadOnlyText: string;
 function FetchNotAllowedText: string;
+function FetchSsrfResolvedText: string;
+function FetchDnsFailedText: string;
 
 { R818 回环字面量单源（本单元 `'127.'`/`'::1'`/`'::ffff:127.0.0.1'` 两腿手写：
   FetchIsExplicitLocalHost + FetchResolvedIsLoopback（SSRF 显式门 + 解析后验门），
@@ -69,6 +80,24 @@ type
   end;
 
   TFetchTransportFactory = function: IFetchTransport;
+
+  { R931：DNS 解析注入缝。生产不设置（默认 core NetResolveAll）；
+    测试设确定性桩以覆盖「公网名解析到私网」而无需真实 DNS。
+    返回 False = 解析失败；空数组同样按失败处理（fail-closed）。 }
+  TFetchResolver = function(const AHost: string;
+    out AIPs: TStringArray): Boolean;
+
+{ 设置/清除解析桩；nil = 恢复 core NetResolveAll。 }
+procedure SetFetchResolver(AResolver: TFetchResolver);
+
+{ R931：重定向每跳准入（core.http THttpRedirectPolicy 实现）。
+  只跟随同 host（精确相等）且不降级 https→http 的目标；目标 host 每跳
+  重跑 DNS 后验（公网名解析到内网/解析失败/字面量内网一律 rdStop）。
+  跨 host 不自动跟随：调用方看到 3xx 失败，而不是被带到未过 allowlist
+  的另一台主机。策略绝不抛异常（core 契约：抛异常中止为 hekRedirect）。 }
+function FetchRedirectPolicy(const AMethod: string;
+  const AUrl, ARedirectUrl: string; const AStatus: THttpStatus;
+  const ARedirectCount: Int32): THttpRedirectDecision;
 
 { 窄主路（P1-B2：Net 切片；const 引用零拷贝）。旧 TToolContext 重载仅
   deprecated 转发一轮（经 NetCtxFromToolCtx），下一轮删除。 }
@@ -161,6 +190,7 @@ type
 
 var
   GFetchFactory: TFetchTransportFactory = nil;
+  GFetchResolver: TFetchResolver = nil;
 
 function DefaultFetchTransport: IFetchTransport;
 begin
@@ -170,6 +200,104 @@ end;
 procedure SetFetchTransportFactory(AFactory: TFetchTransportFactory);
 begin
   GFetchFactory := AFactory;
+end;
+
+procedure SetFetchResolver(AResolver: TFetchResolver);
+begin
+  GFetchResolver := AResolver;
+end;
+
+{ 生产解析：core net facade（平台 getaddrinfo / 字面量短路）。
+  异常与空结果都收敛 False，调用方按 fail-closed 拒。 }
+function DefaultFetchResolve(const AHost: string;
+  out AIPs: TStringArray): Boolean;
+var
+  Addrs: specialize TArray<TNetAddress>;
+  I: Integer;
+begin
+  AIPs := nil;
+  try
+    Addrs := NetResolveAll(AHost);
+  except
+    on E: TObject do
+      Exit(False);
+  end;
+  for I := 0 to High(Addrs) do
+  begin
+    SetLength(AIPs, System.Length(AIPs) + 1);
+    AIPs[High(AIPs)] := Addrs[I].IP;
+  end;
+  Result := System.Length(AIPs) > 0;
+end;
+
+{ R931：工具入口的 DNS 后验（无 allow_local 通路，恒 False = fail-closed）。
+  字面量内网不解析直接拒（快拒先于 DNS）；具名主机解析后复用
+  FetchDnsPostcheckAllows 单源。 }
+function FetchHostDnsAllows(const AHost: string; out Err: string): Boolean;
+var
+  IPs: TStringArray;
+  R: TFetchResolver;
+begin
+  Err := '';
+  if Trim(AHost) = '' then
+  begin
+    Err := kFetchDnsFailedText;
+    Exit(False);
+  end;
+  if NetHostIsLiteralIntranet(AHost) then
+  begin
+    Err := kFetchSsrfResolvedText;
+    Exit(False);
+  end;
+  R := GFetchResolver;
+  if not Assigned(R) then
+    R := @DefaultFetchResolve;
+  if not R(AHost, IPs) then
+  begin
+    Err := kFetchDnsFailedText;
+    Exit(False);
+  end;
+  if not FetchDnsPostcheckAllows(AHost, IPs, False) then
+  begin
+    Err := kFetchSsrfResolvedText;
+    Exit(False);
+  end;
+  Result := True;
+end;
+
+function FetchRedirectPolicy(const AMethod: string;
+  const AUrl, ARedirectUrl: string; const AStatus: THttpStatus;
+  const ARedirectCount: Int32): THttpRedirectDecision;
+var
+  FromEp, ToEp: TNetEndpoint;
+  FromHost, ToHost, DnsErr: string;
+begin
+  { fail-closed 默认：任何解析/判定异常都不跟随。 }
+  Result := rdStop;
+  try
+    if ARedirectCount >= kFetchRedirectMax then
+      Exit;
+    FromEp := FetchHostFromUrl(AUrl);
+    ToEp := FetchHostFromUrl(ARedirectUrl);
+    if (FromEp.Host = '') or (ToEp.Host = '') then
+      Exit;
+    FromHost := LowerCase(Trim(FromEp.Host));
+    ToHost := LowerCase(Trim(ToEp.Host));
+    { 精确同 host：不剥 www、不按父域收敛——不同 DNS 标签各自有 A 记录。 }
+    if ToHost <> FromHost then
+      Exit;
+    { 不允许 https→http 降级；http→https 升级放行。 }
+    if (LowerCase(FromEp.Scheme) = 'https') and
+      (LowerCase(ToEp.Scheme) <> 'https') then
+      Exit;
+    { 每跳重跑 DNS 后验：首跳通过后改指内网同样停（部分 TOCTOU 缓解，
+      与 grok 每跳 check_ssrf 同义）。 }
+    if not FetchHostDnsAllows(ToHost, DnsErr) then
+      Exit;
+    Result := rdFollow;
+  except
+    Result := rdStop;
+  end;
 end;
 function FetchEmptyUrlText: string;
 begin
@@ -191,6 +319,14 @@ function FetchNotAllowedText: string;
 begin
   Result := kFetchNotAllowedText;
 end;
+function FetchSsrfResolvedText: string;
+begin
+  Result := kFetchSsrfResolvedText;
+end;
+function FetchDnsFailedText: string;
+begin
+  Result := kFetchDnsFailedText;
+end;
 
 function ActiveTransport: IFetchTransport;
 begin
@@ -208,7 +344,12 @@ begin
   ABody := '';
   Err := '';
   try
-    Client := NewHttpClient.WithTimeout(ATimeoutMs);
+    { R931：重定向不再交给 core 隐式跟随——策略逐跳复核（同 host + 不降级
+      + DNS 后验）；跨 host 一律 rdStop，3xx 由 HttpEnsureSuccess 具名失败。
+      否则 allowlist/SSRF 只保护首跳，302 可把请求带到任意主机。 }
+    Client := NewHttpClient.WithTimeout(ATimeoutMs)
+      .WithMaxRedirects(kFetchRedirectMax)
+      .WithRedirectPolicy(@FetchRedirectPolicy);
     ABody := HttpGetString(Client, AUrl);
     Result := True;
   except
@@ -358,6 +499,15 @@ begin
   end;
   Url := AInput.ObjectGet('url').AsStr.ToString;
   if not FetchGateCheck(Url, ACtx, GateErr) then
+  begin
+    AResult := MakeErrResultCtx(TOOL_FETCHURL, ACtx.LogicalRoot, AInput,
+      GateErr);
+    Exit(False);
+  end;
+  { R931：allowlist 通过不等于可安全连接——公网名可解析到 10/8/127/169.254
+    等内网（SSRF/DNS rebinding）。入口在传输前做解析后验，fail-closed；
+    无 allow_local 通路（显式回环也拒），需要本地抓取时另行设计显式配置。 }
+  if not FetchHostDnsAllows(FetchHostFromUrl(Url).Host, GateErr) then
   begin
     AResult := MakeErrResultCtx(TOOL_FETCHURL, ACtx.LogicalRoot, AInput,
       GateErr);

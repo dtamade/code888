@@ -299,7 +299,7 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 | **plan_exit** | Meta | 静态 NeedsConfirm=True | **Wave 4 刀 14** | plan 完工问询切 build（批准=切 build 标记；拒绝/无通道由裁决层 fail-closed；审计沿 plan 轨名区分；plan 只读模式放行） |
 | **skill** | Read | Parallel+Idempotent+ReadOnly | **Wave 4 刀 15** | 按需加载：`{name}` → SKILL.md 正文（项目 `.code888/skills` + 全局，项目优先去重；全局基经 `SkillGlobalBase` 回退链 CODE888_HOME→HOME→USERPROFILE→APPDATA，全空具名可诊断；名大小写不敏感；64KB 帽；缺失/超限具名失败） |
 | **Exec** | Exec | NeedsConfirm+Streamable | **3 必达（桩可）** | **受控例外 / fallback**（D2），非主模型；须白名单；**Wave 4 刀 14 (D35)**：高风险命令（rm -rf 系/mkfs/dd 落盘/fork 炸弹/关机重启/drop database + Windows 集 del /s·/f、format、rd /s、Remove-Item、Invoke-Expression/iex）先过第二模型复核（`ReviewHighRisk` 门 + `OnReviewCommand` 通道；无通道/故障/ verdict 不过一律 fail-closed；verdict 保守 `APPROVE` 开头；`tools.review_high_risk` 可配关，默认开）；shell 启动经 `ExecShellStartArgs` 纯表（posix→`-c`，powershell→`-NoProfile -Command`，cmd→`/c`，未知 fail-closed；绝不经 sh 隐式执行；裁决三档见 permission CONTRACT §4.7（read-only/workspace/full-access），冒烟与全量测试默认 workspace 档（codeServer888 §6b）） |
-| **FetchUrl** | Net | 串行（Net） | **K3** | 取 URL 文本；input `{url, max_bytes?, timeout_ms?}`；裁决经 `StrategyNet` pcNet 三道闸（deny 先行→allowlist→档位底线，空表即拒，`full-access` 显式放行除外；与工具入口门复用同一 `FetchUrlAllowed`，双门同语义）+ 工具入口门二次复核（defense in depth：复核面 `NetAllowlist/NetDenylist/NetProfile` 由 `TToolContext` 携带，生产经 `InjectToolContextPerTool` 从同一裁决面盖章，直调无复核面即拒，无测试后门）；超时/字节按“显式输入 > 上下文配置 > 内置缺省”解析；传输经 `nextpas.core.http` 实现内（唯一收敛 `code888.tools.fetch`）；截断复用 S4 输出帽，取消经 `TToolContext.Cancel`；失败 fail-closed 具名错误。三仓：借 opencode fetch 单工具形，拒云 relay/self-host 前缀等服务端形态。 |
+| **FetchUrl** | Net | 串行（Net） | **K3** | 取 URL 文本；input `{url, max_bytes?, timeout_ms?}`；裁决经 `StrategyNet` pcNet 三道闸（deny 先行→allowlist→档位底线，空表即拒，`full-access` 显式放行除外；与工具入口门复用同一 `FetchUrlAllowed`，双门同语义）+ 工具入口门二次复核（defense in depth：复核面 `NetAllowlist/NetDenylist/NetProfile` 由 `TToolContext` 携带，生产经 `InjectToolContextPerTool` 从同一裁决面盖章，直调无复核面即拒，无测试后门）；超时/字节按“显式输入 > 上下文配置 > 内置缺省”解析；传输经 `nextpas.core.http` 实现内（唯一收敛 `code888.tools.fetch`）；截断复用 S4 输出帽，取消经 `TToolContext.Cancel`；失败 fail-closed 具名错误。三仓：借 opencode fetch 单工具形，拒云 relay/self-host 前缀等服务端形态。**R931**：allowlist 通过后再做 DNS 解析后验（`FetchHostDnsAllows`，默认 core `NetResolveAll`，字面量内网快拒、解析失败 fail-closed；无 `allow_local` 通路，显式回环亦拒），拒绝发生在传输前；重定向由 `FetchRedirectPolicy` 接管——只跟随精确同 host、拒绝 https→http 降级、每跳重跑 DNS 后验，跨 host 返回 3xx 失败而不自动跟随；生产胖桥经 `AssembleFetchToolCtx` 显式投影，避免 `TToolContext`→`TNetCtx` 重载误绑。 |
 | WorktreeCreate / Apply 等 | Meta 或专用 | 待定 | **后移** | 优先走 WorkspaceCommand，不一定暴露为 LLM Tool |
 
 ### 4.1a K12 close 纯谓词（2026-09-29 落地）
@@ -340,6 +340,45 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 - **固件**：`tests/tools/fixtures/image/`（`valid.png` 1×1 真图 / `truncated.png` 前 20B /
   `notimage.bin` 文本 / `denied.qoi` 魔数 / `large.bmp` 5000×5000 头（探针帽先拦，仍 fail-closed））。
   voice 管道仍后移（网关侧已拒）。
+
+### 4.1c R931 SSRF DNS 后验接线 + 重定向每跳接管（2026-11-06）
+
+> 触发（真机）：`FetchUrl` 的生产路径从未调用 `FetchDnsPostcheckAllows`——纯函数与纯测试都在，
+> 但 `ToolFetchUrl` 拿到 URL 后直接交给传输面；公网名解析到 10/8/127/169.254 仍会被请求。
+> 同时 `TCoreHttpFetchTransport.Get` 用 `HttpGetString` 自动跟随重定向，目标 host 不复核。
+> 另发现生产胖桥把 `TToolContext` 当 `TNetCtx` 调（重载 `@` 绑定到先声明的窄签名），
+> 裁决面读成空 allowlist / profile=0：不是放行绕过，而是所有受 allowlist 管理的 fetch
+> 被误拒（门测只走窄签名，长期未暴露）。R931 一并收口。
+
+- **入口 DNS 后验**：`ToolFetchUrl` 在 `FetchGateCheck` 之后、传输之前调用
+  `FetchHostDnsAllows(Host, Err)`。字面量内网不解析直接拒（`NetHostIsLiteralIntranet`）；
+  具名主机经解析器取 IP，再复用 `FetchDnsPostcheckAllows(..., False)` 单源。
+  无解析结果、解析异常、任一 IP 落非公网 → 具名拒绝
+  （`endpoint resolves to a non-public address (SSRF guard)` /
+  `endpoint host could not be resolved (SSRF guard)`），传输零调用。
+  当前**无 `allow_local` 配置通路**：`localhost`/127/8/`::1` 同样拒（fail-closed）；
+  需要本地抓取时必须另行设计显式配置，不得由模型输入翻转。
+  解析器经 `SetFetchResolver` 注入（生产不设置，默认 core `NetResolveAll`；测试桩
+  只替换解析，不绕过门）。
+- **重定向接管**：传输客户端改为 `WithMaxRedirects(10)` + `WithRedirectPolicy(@FetchRedirectPolicy)`。
+  策略逐跳判定：① 预算耗尽 → `rdStop`；② 源/目标 URL 必须可解析为 http(s)；
+  ③ host 精确相等（不剥 `www`、不按父域收敛）；④ 拒绝 https→http 降级（http→https 放行）；
+  ⑤ 目标 host 每跳重跑 `FetchHostDnsAllows`（首跳后改指内网同样停）；
+  否则 `rdStop`。跨 host 不自动跟随：客户端收到 3xx，由 `HttpEnsureSuccess` 具名失败
+  （不是把请求带到未过 allowlist 的另一台主机）。策略全路径 `try/except → rdStop`，
+  绝不向 core 抛异常（core 契约：抛异常中止为 `hekRedirect`）。
+- **入口单源**：`code888.tools.assemble.AssembleFetchToolCtx` 显式
+  `NetCtxFromToolCtx` 后调用 `ToolFetchUrl(TNetCtx)`；胖桥注册只存本适配器。
+  禁止再对重载 `ToolFetchUrl` 直接做 `TToolInvoke(@...)` 强转——FPC 会绑定先声明
+  的 `TNetCtx` 重载，造成记录布局误读。
+- **边界**：DNS 后验与真实连接各自解析一次，属部分 TOCTOU 缓解（grok 明示同一限制）；
+  不声称 pin IP 连接。重定向同 host 才跟随是有意收紧（grok 同形）；跨 host 由调用方
+  另行发起新请求，届时重新走 allowlist + DNS 门。
+- **证据**：门测 `R931 fetch dns postcheck blocks private`（私网解析/解析失败/字面量
+  三腿均传输零调用 + 公网正控 + 胖桥携带 allowlist）、`R931 fetch redirect same-host only`
+  （同 host/升级放行；跨 host/降级/预算/非 http 停）、`R931 fetch redirect dns recheck`
+  （同 host 解析转私网或解析失败即停）；负控分别移除入口后验、策略后验、胖桥适配器 →
+  对应腿红，逐字节还原绿。
 
 ### 4.2 不变量（目录级）
 
@@ -592,7 +631,7 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 - 执行上限内核强制（L6 codeServer888 §5b，2026-10-04 落地）：`tools.exec_mem_limit_mb`（0→512M 缺省，显式值 64..8192，界外 pre-spawn 拒，子进程永不建）经 `TRuntimeEnv.BuildExecCtx` → 窄片 → `ToolExec` → `ExecRun` 落字节面 `ICommand.MemoryLimitBytes`（core.process 反哺，core 跟随最新 main，记录见 `NEXTPAS_CORE.rev`；Linux RLIMIT_AS/Windows Job Objects（core `supported` 判定：Linux/Android 与 Windows 真布防，其余平台 `False` 走裁决层 policy-only；macOS RLIMIT_AS 实测有效性未在本轮验证，以 core 门面为准）；0=不布防）。`ExecRun` 双路径恒 `NewProcessGroup(True)`——超时/取消击杀含孙进程（core group-means-group）。超限内核杀子进程 → `TProcessOutput.OutOfMemory`（S0 修正：仅布防下信号死亡置位——内核 OOM-killer/RLIMIT 突破/abort 类；退出码路径无耗尽证据恒走普通失败分支）→ 具名失败 `out of memory (limit NMB): …`（`tools.errors.OOM_ERROR_PREFIX` 单源，判定 `IsOomToolError` 认包含；`TimedOut/Cancelled` 之后、`ExitCode` 之前判定，永不伪装超时）+ post-tool 域 `oom_killed` hook part（主 turn 路 + 嵌套 subagent 路双触发，`HookPayloadOomKilled`，沿 `budget_exhausted` 纯构形；分发走 `htPostToolUse`，不新增 `THookType` 维度）。CPU 帽冻结语义：`CPU 帽 = turn 级超时上限 min()`（F-G 单源 owner `ExecTimeoutCpuMin` 纯面，`ApplyCpuTimeoutCap` 一行转发，条件唯一出处；配置超时>0 且 CPU 界内且 cpu×1000 更严才收紧；env 胖门经同一纯面收敛，见 check-duplication 规则 15）。独立 CPU 带宽配额（E-series T-E9 + M14-L6 F-A）：`tools.exec_cpu_quota_pct`（0=关；1..400 界内）经 `BuildExecCtx` 盖入窄片尾部 → `ToolExec` 经 `ExecCpuQuotaPctResolve` 有效化 + 界外 pre-spawn 拒（`ExecLimitDeniedReason('quota')` 单源）→ `ExecRun` 经 `ICommand.CpuQuotaPct` 传 core（Q1 内核 + F-A Linux cgroup v2 配额池真节流：16 槽 quota-affinity，池就绪翻转 `cpu_limit_supported`；Win Job CPU rate 真布防；余者 policy-only fail-closed；节流非杀，永不记 `OutOfMemory`）。子进程 OOM 分级（F-B）：`tools.exec_oom_score_adj`（0=继承不写；显式 -1000..1000 界内）经 `BuildExecCtx` 盖入窄片尾部 → `ToolExec` 经 base `OomScoreAdjResolve` 单源有效化 + 界外 pre-spawn 拒（`ExecLimitDeniedReason('oom')` 单源）→ `ExecRun` 经 `ICommand.OomScoreAdj` 传 core spawn_opts 子臂确定性写入（core reland + 链式面；0 不写继承）。引擎自保：启动链 `ApplyEngineOomProtection` 调一次（-200，fail-soft 不拒启，重入幂等）。输出联动：`ExecRun MaxOutput=min(64MiB, memCap)`（`ExecMaxOutputFor` 纯面；0=不限守 64MiB 默认；下游 64KiB `TruncateToolResult` 不变）。并发联动：RAM 乘法准入见 runtime CONTRACT §3.8（`(running+1)×mem ≤ RAM×60%`，超限排队再 shed）。超时杀 grace（M14-L6 F-C 落地）：`ExecRun` 双路径恒带 `TimeoutGrace(1000ms)`——到期先整树 TERM，宽限内干净退出即收尸，耗尽再整树 KILL；超时判定 TermKill 形（信号死亡 True，捕获者干净退出 False，永不伪装 OOM；门测 `exec timeout kills long run` 钉住超时字面 + 非 OOM）。沙箱（M14-L6 F-D 落地，D6 收尾硬化）：bwrap 优先 → Landlock 自重入 confine（`--landlock-confine-child`，父永不自限；内协议父传完整规格计数定宽 argv，子经 `SandboxLandlockRestrict` 单源映射 restrict，与 bwrap 臂同策略）→ 双拒因 fail-closed（`landlock confine failed` / `landlock unavailable`，mac/win 走后者；门测 `sandbox dual refusal wording` 钉住字面）。进入 confine 前 true-目标 5s 预检探针（LSelf 须实现 confine 协议，否则拒收——门测二进制等非宿主零 spawn 确定性拒绝；子异常一律收拢 exit 125）。doctor 第 6 行带内核态后缀（`kernel=rlimit` vs `kernel=policy-only` + `kernel=cpu:rlimit` vs `kernel=cpu:policy-only`）。
 - config 键（cli schema 校验）：`tools.exec_timeout_ms`（0..3600000）、`tools.exec_allowlist`（Exec 命令主名）、`tools.net_allowed_domains`（Net 域名，FetchUrl 复用，空=全 deny）、`tools.fetch_timeout_ms`（0..120000，K3）、`tools.fetch_max_bytes`（0..1048576，K3）
 - 异常收拢（B17）：`ToolExec` 除 `EProcessError` 具名分支外加 `TObject` 兜底（B10 先例，`CurrentExceptionMessage` 取因）——spawn 块与 `OnStream` 投递皆在保护内；异类异常落 `tool_result`（`exec failed: foreign: …`）而非杀 turn（daemon 池 worker 无 except、`TurnTaskProc` 仅 finally，逃逸=丢 worker + 客户端悬挂）
-- 接线：`runtime.ApplyConfig` 读 `tools.exec_timeout_ms` → 每轮工具调用注入 `FToolCtx.ExecTimeoutMs`；`tools.fetch_timeout_ms/max_bytes` → `TRuntimeEnv.FetchTimeoutMs/FetchMaxBytes`（0=未配；钳制由工具侧 `ResolveFetch*` 执行，显式输入优先）→ `InjectToolContextPerTool` 盖章进 `FToolCtx.FetchTimeoutMs/FetchMaxBytes`；联网裁决面（`FPermCtx.NetAllowlist/NetDenylist/Profile`）同点盖章进 `FToolCtx`（FetchUrl 入口门复用同一面二次复核）；cli `analyze --tools` 组装点把两个白名单键读入 `PermissionContext.ExecAllowlist/NetAllowlist`（空=全 deny 不变）
+- 接线：`runtime.ApplyConfig` 读 `tools.exec_timeout_ms` → 每轮工具调用注入 `FToolCtx.ExecTimeoutMs`；`tools.fetch_timeout_ms/max_bytes` → `TRuntimeEnv.FetchTimeoutMs/FetchMaxBytes`（0=未配；钳制由工具侧 `ResolveFetch*` 执行，显式输入优先）→ `InjectToolContextPerTool` 盖章进 `FToolCtx.FetchTimeoutMs/FetchMaxBytes`；联网裁决面（`FPermCtx.NetAllowlist/NetDenylist/Profile`）同点盖章进 `FToolCtx`（FetchUrl 入口门复用同一面二次复核；R931 胖桥经 `AssembleFetchToolCtx` 显式投影到 `TNetCtx`，禁止重载 `@` 直转）；cli `analyze --tools` 组装点把两个白名单键读入 `PermissionContext.ExecAllowlist/NetAllowlist`（空=全 deny 不变）
 - 白名单**不**进工具层（工具无此语境；对照 code888 工具/权限分离，见 permission CONTRACT）
 
 > 队尾 defer（E-series T-E10 冻结，本轮不做；入队条件见右列）：
@@ -800,7 +839,7 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 | 编码 | UTF-8 模型面；UTF-16 亦拒（有意语义，具名错误保持） |
 | 执行 | shell 启动表见 Exec 行；Windows 高危集见 Exec 行；`TryLookPath` 经 core `pathresolve`（PATHEXT/盘符语义以 core 为准）；`bwrap` 缺席 fail-closed（mac/win 无替代隔离面，书面） |
 | LSP | 可执行查找经 `LspFindExeWithSuffixes`（PATH 经 `platform_env_get_str` 与 skill 同源；Windows 后缀表由调用方传入）；URI 经 `FilePathToUri` 单源（空格/`%`/`#`/盘符转义；`rootUri` 经 `JsonQuote` 组包）；POSIX 行为零变 |
-| 联网 | 字面量内网门以 `NetHostIsLiteralIntranet` 为准（10/8、172.16/12、192.168/16、回环、链路本地、未指定、组播、保留、CGNAT 全覆盖，无需 tools 侧第二表）；zone（含 `%`）主机与 IP 永不经 `allow_local` 放行；取消语义冻结（执行前已取消即拒；超时即取消） |
+| 联网 | 字面量内网门以 `NetHostIsLiteralIntranet` 为准（10/8、172.16/12、192.168/16、回环、链路本地、未指定、组播、保留、CGNAT 全覆盖，无需 tools 侧第二表）；**R931** DNS 解析后验已接入生产路（具名主机解析后任一 IP 落内网即拒，解析失败亦拒，传输零调用；无 `allow_local` 通路，显式回环同样拒）；重定向只跟随精确同 host 且每跳重跑 DNS 后验，跨 host/降级一律不跟随；zone（含 `%`）主机与 IP 永不经 `allow_local` 放行；取消语义冻结（执行前已取消即拒；超时即取消） |
 | 文件 | 覆盖保留原 mode（经 core `Stat` 门面；新建/读失败走默认；Windows 语义以 core 为准；门测 `T8 write preserves exec`）；空设备单源（`/dev/null`、`dev/null`、`NUL` 大小写不敏感；`patch.IsDevNull` 与 `flock.PatchFirstPath` 同义） |
 | 全局发现 | 见 skill 行回退链 |
 
