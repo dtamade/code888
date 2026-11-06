@@ -2338,6 +2338,23 @@ end;
 > `check-core` 190、计数 3585/75/35、`check-editor-1m` 12/12。聚合门
 > T-23 负载假红已隔离（test_loop 132/1 仅 T-23，tail 9 套件全绿，含
 > diagnostics 6）。下一步 L2：marks/sign/underline 渲染。
+>
+> **L2 落地（2026-11-06，R950）**：诊断接入 `session.editor` 渲染——
+> `TEditorPageCtl` 持有 `TEditorDiagnosticStore` + 绑定 URI；publish 只消费
+> 绑定 URI，字节换算走 `IInputEditor` 行表回调（不建第二套行表）；gutter
+> sign 按行最高 severity 画 E/W/I/H（**优先于变更标记**，不新增列）；正文
+> 下划线以 `TTuiDiagRun{ColFrom,ColTo,Severity}` 进入 `TTuiRowView`/行缓存键
+> （`rdDiag` + `DecorKey` 哈希 + `DecorStyleKey` 的 `Diag[0..3]`），
+> `ApplyRowDecor` 最后只叠 `Ul`，token 前景/命中底色/选区反色全保留。Open/
+> Close 清绑定与诊断，旧偏移不跨内容复用；`FDiagUri=''` 时零开销。
+> 证据：`test_diagnostics` **7/7**、`test_rowrender` **22/22**、`test_editor`
+> **105/105**（各 2×）；负控 4 组（LineSign 排名 / severity 取色 / DecorKey
+> 缺 diag runs / sign 短路）分别 6/1、21/1、21/1、104/1，逐字节还原后复绿；
+> 1000 诊断 × 1MiB 逐帧探针 p50 **258–312µs** / p99 **423–467µs**（n=500，
+> 3×；无诊断 p50 53µs）；`check-modules` 307 单元/edges=3032、`check-core`
+> 190、计数 3592/75/35、`check-editor-1m` 12/12；`make test-tui` **35 套件全绿**
+> （test_loop 133/0、lsp 45/0）。下一步 L3：问题面板 +
+> 过滤/跳转；L4：端口轮询与按语言服务器装配。
 
 #### T6.3 补全、hover、签名、跳转、重命名、code action、格式化、outline（7d）
 

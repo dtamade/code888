@@ -282,6 +282,127 @@ begin
   end;
 end;
 
+type
+  TDiagResolver = class
+  public
+    Buf: TTextBuffer;
+    function Resolve(ALine, ACharacter: Integer): Int64;
+  end;
+
+function TDiagResolver.Resolve(ALine, ACharacter: Integer): Int64;
+begin
+  Result := EditorDiagnosticByteOfPosition(Buf, ALine, ACharacter);
+end;
+
+procedure TestSignSpansAndResolver;
+const
+  kSpanText = 'abcdef'#10'ghij';
+  kUri = 'file:///span.pas';
+  kSpans = '{"uri":"' + kUri + '","diagnostics":['
+    + '{"range":{"start":{"line":0,"character":1},'
+    + '"end":{"line":0,"character":3}},"severity":1,"message":"e1"},'
+    + '{"range":{"start":{"line":0,"character":3},'
+    + '"end":{"line":0,"character":5}},"severity":2,"message":"w"},'
+    + '{"range":{"start":{"line":0,"character":5},'
+    + '"end":{"line":0,"character":6}},"severity":1,"message":"e2"},'
+    + '{"range":{"start":{"line":1,"character":1},'
+    + '"end":{"line":1,"character":1}},"severity":4,"message":"h"}]}';
+  kOther = '{"uri":"file:///other.pas","diagnostics":['
+    + '{"range":{"start":{"line":0,"character":0},'
+    + '"end":{"line":0,"character":1}},"severity":1},'
+    + '{"range":{"start":{"line":0,"character":1},'
+    + '"end":{"line":0,"character":2}},"severity":1}]}';
+  kMerge = '{"uri":"' + kUri + '","diagnostics":['
+    + '{"range":{"start":{"line":0,"character":0},'
+    + '"end":{"line":0,"character":1}},"severity":1},'
+    + '{"range":{"start":{"line":0,"character":1},'
+    + '"end":{"line":0,"character":2}},"severity":1}]}';
+var
+  Buf: TTextBuffer;
+  Res: TDiagResolver;
+  Store, Store2, LCapped: TEditorDiagnosticStore;
+  Spans: TEditorDiagnosticSpanArray;
+  N: Integer;
+  Sev: TEditorDiagnosticSeverity;
+begin
+  CheckEqual(Int64(Ord('E')),
+    Int64(Ord(EditorDiagnosticSeveritySign(edsError))), 'sign E');
+  CheckEqual(Int64(Ord('W')),
+    Int64(Ord(EditorDiagnosticSeveritySign(edsWarning))), 'sign W');
+  CheckEqual(Int64(Ord('I')),
+    Int64(Ord(EditorDiagnosticSeveritySign(edsInformation))), 'sign I');
+  CheckEqual(Int64(Ord('H')),
+    Int64(Ord(EditorDiagnosticSeveritySign(edsHint))), 'sign H');
+
+  CheckEqual(Int64(10), EditorDiagnosticByteOfLineText('中文x', 4, 2),
+    'line text resolver CJK units');
+
+  Buf := TTextBuffer.Create(kSpanText);
+  Res := TDiagResolver.Create;
+  Res.Buf := Buf;
+  Store := TEditorDiagnosticStore.Create;
+  Store2 := TEditorDiagnosticStore.Create;
+  LCapped := TEditorDiagnosticStore.Create(1);
+  try
+    CheckTrue(Store.ApplyPublishEx(kSpans, kUri, @Res.Resolve),
+      'apply publish ex');
+    CheckEqual(4, Store.Count, 'four diagnostics');
+    CheckEqual(Int64(1), Store.Get(0).StartByte, 'mapped start byte');
+    CheckEqual(Int64(3), Store.Get(0).EndByte, 'mapped end byte');
+    CheckEqual(Int64(8), Store.Get(3).StartByte, 'zero-width start byte');
+    CheckEqual(Int64(8), Store.Get(3).EndByte, 'zero-width end byte');
+
+    CheckTrue(Store.LineSign(kUri, 0, Sev), 'line0 has sign');
+    CheckEqual(Int64(Ord(edsError)), Int64(Ord(Sev)),
+      'line0 sign picks error');
+    CheckTrue(Store.LineSign(kUri, 1, Sev), 'line1 has sign');
+    CheckEqual(Int64(Ord(edsHint)), Int64(Ord(Sev)),
+      'line1 sign picks hint');
+    CheckFalse(Store.LineSign(kUri, 2, Sev), 'line2 has no sign');
+    CheckFalse(Store.LineSign('file:///none.pas', 0, Sev),
+      'unknown uri has no sign');
+
+    N := Store.LineSpansInto(kUri, 0, 6, Spans);
+    CheckEqual(3, N, 'line0 three spans');
+    CheckEqual(Int64(1), Spans[0].StartByte, 'span0 start');
+    CheckEqual(Int64(3), Spans[0].EndByte, 'span0 end');
+    CheckEqual(Int64(Ord(edsError)), Int64(Ord(Spans[0].Severity)),
+      'span0 error');
+    CheckEqual(Int64(3), Spans[1].StartByte, 'span1 start');
+    CheckEqual(Int64(Ord(edsWarning)), Int64(Ord(Spans[1].Severity)),
+      'span1 warning');
+    CheckEqual(Int64(5), Spans[2].StartByte, 'span2 start');
+    CheckEqual(Int64(6), Spans[2].EndByte, 'span2 end');
+
+    N := Store.LineSpansInto(kUri, 7, 11, Spans);
+    CheckEqual(1, N, 'line1 one span');
+    CheckEqual(Int64(8), Spans[0].StartByte, 'zero-width expanded start');
+    CheckEqual(Int64(9), Spans[0].EndByte, 'zero-width expanded end');
+    CheckEqual(Int64(Ord(edsHint)), Int64(Ord(Spans[0].Severity)),
+      'span hint');
+
+    CheckFalse(Store2.ApplyPublishEx(kOther, kUri, @Res.Resolve),
+      'uri filter rejects other file');
+    CheckEqual(0, Store2.Count, 'uri filter keeps store empty');
+    CheckFalse(LCapped.ApplyPublishEx(kOther, kUri, @Res.Resolve),
+      'uri filter rejects on capped store');
+    CheckEqual(Int64(0), LCapped.Dropped,
+      'uri filter has no dropped side effect');
+    CheckTrue(Store2.ApplyPublishEx(kMerge, kUri, @Res.Resolve),
+      'merge publish applies');
+    N := Store2.LineSpansInto(kUri, 0, 6, Spans);
+    CheckEqual(1, N, 'adjacent same-severity spans merge');
+    CheckEqual(Int64(0), Spans[0].StartByte, 'merged start');
+    CheckEqual(Int64(2), Spans[0].EndByte, 'merged end');
+  finally
+    LCapped.Free;
+    Store2.Free;
+    Store.Free;
+    Res.Free;
+    Buf.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -293,6 +414,7 @@ begin
   T.Test('diagnostic replace/clear/files (T6.2)', @TestReplaceClearAndFiles);
   T.Test('diagnostic malformed keeps data (T6.2)', @TestMalformedKeepsData);
   T.Test('diagnostic cap/many (T6.2)', @TestCapAndMany);
+  T.Test('diagnostic sign/spans/resolver (T6.2)', @TestSignSpansAndResolver);
   if not T.Run then
     Halt(1);
 end.

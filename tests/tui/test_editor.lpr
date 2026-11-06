@@ -58,6 +58,7 @@ uses
   code888.tui.editor.options,
   code888.tui.editor.find,
   code888.tui.editor.findbar,
+  code888.tui.editor.diagnostics,
   code888.tui.editor.mouse,
   code888.tui.session.clipboard,
   code888.tui.lex,
@@ -7851,6 +7852,101 @@ begin
   end;
 end;
 
+{ T6.2 L2：诊断接入 session.editor —— publish 只消费绑定 URI；sign 列
+  诊断优先于变更标记；正文按 severity 下划线（Ul 叠加，token 色保留）。 }
+procedure TestEditorPageDiagnostics;
+const
+  kText = 'abc'#10'def'#10'ghi';
+  kUri = 'file:///diag.pas';
+  kOtherUri = 'file:///other.pas';
+  kJson = '{"uri":"' + kUri + '","diagnostics":['
+    + '{"range":{"start":{"line":0,"character":1},'
+    + '"end":{"line":0,"character":3}},"severity":1,"message":"boom"},'
+    + '{"range":{"start":{"line":1,"character":0},'
+    + '"end":{"line":1,"character":2}},"severity":2,"message":"warn"}]}';
+  kOtherJson = '{"uri":"' + kOtherUri + '","diagnostics":['
+    + '{"range":{"start":{"line":0,"character":0},'
+    + '"end":{"line":0,"character":1}},"severity":1}]}';
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  L: TTuiLayout;
+  LB: TBuffer;
+  LFail: string;
+  LSev: TEditorDiagnosticSeverity;
+  LGutW: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 40, 8);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 40, 8), TCell(CELL_EMPTY));
+  try
+    CheckTrue(Ctl.Open('diag.pas', kText, tfrOk, Int64(System.Length(kText)),
+      False, True, '', LFail), 'diagnostic page opens');
+    CheckTrue(Ctl.DiagnosticUri = '', 'no diagnostic uri bound initially');
+    CheckFalse(Ctl.ApplyDiagnosticPublish(kJson),
+      'publish rejected without bound uri');
+
+    Ctl.SetDiagnosticUri(kUri);
+    CheckTrue(Ctl.DiagnosticUri = kUri, 'diagnostic uri bound');
+    CheckFalse(Ctl.ApplyDiagnosticPublish(kOtherJson),
+      'publish for another uri rejected');
+    CheckEqual(0, Ctl.Diagnostics.Count, 'mismatched publish stores nothing');
+
+    CheckTrue(Ctl.ApplyDiagnosticPublish(kJson), 'publish applied');
+    CheckEqual(2, Ctl.Diagnostics.Count, 'two diagnostics stored');
+    CheckTrue(Ctl.DiagnosticSignAt(0, LSev), 'line0 has sign');
+    CheckEqual(Int64(Ord(edsError)), Int64(Ord(LSev)),
+      'line0 sign picks error');
+    CheckTrue(Ctl.DiagnosticSignAt(1, LSev), 'line1 has sign');
+    CheckEqual(Int64(Ord(edsWarning)), Int64(Ord(LSev)),
+      'line1 sign picks warning');
+    CheckFalse(Ctl.DiagnosticSignAt(2, LSev), 'line2 has no sign');
+
+    Ctl.Render(LB, L);
+    LGutW := EditorGutterWidthFor(40, 3, EditorOptionsDefault);
+    CheckTrue(LGutW >= 1, 'gutter present');
+    CheckTrue(CellGlyphAsString(LB.CellAt(LGutW - 1, 1)^) = 'E',
+      'error sign drawn in gutter');
+    CheckTrue(CellGlyphAsString(LB.CellAt(LGutW - 1, 2)^) = 'W',
+      'warning sign drawn in gutter');
+    CheckTrue(ColorEquals(LB.CellAt(LGutW + 1, 1)^.Ul, Th.Err),
+      'error underline at range start');
+    CheckTrue(ColorEquals(LB.CellAt(LGutW + 2, 1)^.Ul, Th.Err),
+      'error underline at range end');
+    CheckFalse(ColorEquals(LB.CellAt(LGutW, 1)^.Ul, Th.Err),
+      'outside diagnostic range has no underline');
+    CheckTrue(ColorEquals(LB.CellAt(LGutW, 2)^.Ul, Th.Warn),
+      'warning underline at line start');
+    CheckTrue(ColorEquals(LB.CellAt(LGutW + 1, 2)^.Ul, Th.Warn),
+      'warning underline second column');
+
+    Ctl.ClearDiagnostics;
+    CheckEqual(0, Ctl.Diagnostics.Count, 'clear removes bound diagnostics');
+    Ctl.Render(LB, L);
+    CheckFalse(CellGlyphAsString(LB.CellAt(LGutW - 1, 1)^) = 'E',
+      'sign cleared from gutter');
+    CheckFalse(ColorEquals(LB.CellAt(LGutW + 1, 1)^.Ul, Th.Err),
+      'underline cleared from body');
+
+    Ctl.SetDiagnosticUri(kOtherUri);
+    CheckTrue(Ctl.ApplyDiagnosticPublish(kOtherJson),
+      'publish after rebinding applies');
+    CheckEqual(1, Ctl.Diagnostics.Count, 'other uri diagnostic stored');
+    Ctl.Render(LB, L);
+    CheckTrue(CellGlyphAsString(LB.CellAt(LGutW - 1, 1)^) = 'E',
+      'rebound document shows new uri sign');
+
+    Ctl.Close;
+    CheckTrue(Ctl.DiagnosticUri = '', 'close clears uri binding');
+    CheckEqual(0, Ctl.Diagnostics.Count, 'close clears diagnostics');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui editor (E-EDITOR)');
   T.Test('file open gate', @TestFileOpenGate);
@@ -7965,6 +8061,7 @@ begin
   T.Test('find bar model pure (T4.1)', @TestFindBarModelPure);
   T.Test('find matcher regex/fold (T4.1)', @TestFindMatcherT41);
   T.Test('find bar wired (T4.1)', @TestFindBarWiredT41);
+  T.Test('editor page diagnostics (T6.2)', @TestEditorPageDiagnostics);
 
   if not T.Run then
     Halt(1);

@@ -52,6 +52,7 @@ uses
   code888.tui.editor,
   code888.tui.editor.options,
   code888.tui.editor.complete,
+  code888.tui.editor.diagnostics,     { T6.2 L2：诊断模型（sign/underline 消费） }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
   code888.tui.cliptext,               { T4.3：系统剪贴板读链单源 }
@@ -252,6 +253,14 @@ type
     FGuidesOn, FWhitespaceOn: Boolean;
     FHitRuns: array of TTuiSelRun;
     FMatchRuns: array of TTuiSelRun;
+    { T6.2 L2 诊断：打开文档绑定 LSP URI + per-URI store（UI 线程独占，与
+      影子文档同线程）。FDiagRuns 是行内 underline 复用池；FDiagSpans 是
+      store 行窗查询复用池（帧间只扩不缩，稳态零分配）。 }
+    FDiag: TEditorDiagnosticStore;
+    FDiagUri: string;
+    FDiagRuns: array of TTuiDiagRun;
+    FDiagSpans: array of TEditorDiagnosticSpan;
+    FDiagSignStyles: array[0..3] of TStyle;
     FFrameMatch: Boolean;
     FMatchOpenRow, FMatchOpenOfs, FMatchCloseRow, FMatchCloseOfs: Integer;
     { E3-T5 鼠标面：gutter 宽（最近一帧渲染口径，列寻址减它）+ 拖拽锚
@@ -293,6 +302,11 @@ type
       AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
     function BuildMatchRuns(ALine, ALen, AByteFrom, AByteTo, AColFrom,
       AColOff, ABodyW: Integer; AP: PAnsiChar): Integer;
+    { T6.2 L2 诊断：位置换算回调（IInputEditor 行表；store 只收回调）+
+      本视觉段诊断下划线 run 构建（字节区间 → 绝对显示列区间）。 }
+    function ResolveDiagPosition(ALine, ACharacter: Integer): Int64;
+    function BuildDiagRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
+      AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
     { 查找栏键路（栏开时全吞）：字段编辑 / Tab 切字段 / Enter 提交 /
       Ctrl+Enter 全部替换 / Alt+W 整词 / Esc 关栏并清查找态。 }
     function BarKey(const AEv: TKeyEvent): Boolean;
@@ -370,6 +384,17 @@ type
     function HasSelection: Boolean;
     function HighlightActive: Boolean;
     function Ed: TEditorFile;
+    { T6.2 L2 诊断面：打开/切换文档后由装配点绑定该文件对应的 LSP URI（空 =
+      未绑定，诊断不显示）。publish 只消费绑定 URI 的组，字节换算走当前
+      IInputEditor 行表；Clear 只清绑定 URI。 }
+    procedure SetDiagnosticUri(const AUri: string);
+    function DiagnosticUri: string;
+    function ApplyDiagnosticPublish(const AParamsJson: string): Boolean;
+    procedure ClearDiagnostics;
+    function DiagnosticSignAt(ALine: Integer;
+      out ASeverity: TEditorDiagnosticSeverity): Boolean;
+    { 诊断 store 读口（会话/问题面板；per-URI 全量）。 }
+    function Diagnostics: TEditorDiagnosticStore;
     { T4.8：终端能力键位表（loop.OnInit 启动注入一次；转发到 FEd） }
     procedure SetKeyTable(ATable: TEditorKeyTable);
     function KeyTable: TEditorKeyTable;
@@ -583,6 +608,11 @@ begin
   ApplyOptionStyles;
   FHitRuns := nil;
   FMatchRuns := nil;
+  { T6.2 L2：诊断 store 构造即建；URI 在开面后由装配点绑定。 }
+  FDiag := TEditorDiagnosticStore.Create;
+  FDiagUri := '';
+  FDiagRuns := nil;
+  FDiagSpans := nil;
   FFrameMatch := False;
   FMatchOpenRow := -1;
   FMatchOpenOfs := 0;
@@ -631,6 +661,11 @@ begin
   FSignStyle := ThemeStyleChangeMark(FTheme);
   if FOpts.HasSignFg then
     FSignStyle := FSignStyle.WithFg(FOpts.SignFg);
+  { T6.2 L2：诊断 sign 色（severity 单字符 E/W/I/H）；变更标记在其下。 }
+  FDiagSignStyles[0] := ThemeStyleErr(FTheme);
+  FDiagSignStyles[1] := ThemeStyleWarn(FTheme);
+  FDiagSignStyles[2] := ThemeStyleInfo(FTheme);
+  FDiagSignStyles[3] := ThemeStyleDim(FTheme);
   FEolStyle := ThemeStyleDim(FTheme);
   if FOpts.HasEolFg then
     FEolStyle := FEolStyle.WithFg(FOpts.EolFg);
@@ -687,6 +722,7 @@ end;
 
 destructor TEditorPageCtl.Destroy;
 begin
+  FDiag.Free;
   FCompIndex.Free;
   FRowService.Free;
   FEd.Free;
@@ -755,6 +791,10 @@ begin
   end;
   FNavPending := npNone;                 { 开面即清待决（避免跨面挂起） }
   FExternalChanged := False;             { 新面即新基线：旧提示不跨面残留 }
+  { T6.2 L2：新面 = 新诊断基线——旧 publish 的字节偏移不可跨内容复用；
+    URI 由装配点在开面后重新绑定（未绑定则诊断不显示）。 }
+  FDiag.ClearAll;
+  FDiagUri := '';
   FSaveHint := '';
   CompClose;
   FCompSuppress := '';
@@ -779,6 +819,9 @@ end;
 procedure TEditorPageCtl.Close;
 begin
   FEd.Close;
+  { T6.2 L2：关面即清诊断绑定与内容（跨文件不残留旧 URI 的 sign）。 }
+  FDiag.ClearAll;
+  FDiagUri := '';
   CompClose;
   FCompSuppress := '';
   FSigRev := -1;
@@ -818,6 +861,64 @@ end;
 function TEditorPageCtl.Ed: TEditorFile;
 begin
   Result := FEd;
+end;
+
+procedure TEditorPageCtl.SetDiagnosticUri(const AUri: string);
+begin
+  { 绑定切换只改「哪组诊断属于本面」；旧组留在 store（问题面板可跨文件读），
+    渲染键含 DiagCount，下一帧自然失效受影响行。 }
+  FDiagUri := AUri;
+end;
+
+function TEditorPageCtl.DiagnosticUri: string;
+begin
+  Result := FDiagUri;
+end;
+
+function TEditorPageCtl.ResolveDiagPosition(ALine,
+  ACharacter: Integer): Int64;
+begin
+  Result := 0;
+  if FEd.Editor = nil then
+    Exit;
+  if ALine < 0 then
+    ALine := 0;
+  if ALine >= FEd.Editor.LineCount then
+    Exit(FEd.Editor.ByteLen);
+  Result := EditorDiagnosticByteOfLineText(FEd.Editor.LineText(ALine),
+    FEd.Editor.LineStart(ALine), ACharacter);
+end;
+
+function TEditorPageCtl.ApplyDiagnosticPublish(
+  const AParamsJson: string): Boolean;
+begin
+  Result := False;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) or (FDiagUri = '') then
+    Exit;
+  Result := FDiag.ApplyPublishEx(AParamsJson, FDiagUri,
+    @ResolveDiagPosition);
+end;
+
+procedure TEditorPageCtl.ClearDiagnostics;
+begin
+  if FDiagUri <> '' then
+    FDiag.Clear(FDiagUri)
+  else
+    FDiag.ClearAll;
+end;
+
+function TEditorPageCtl.DiagnosticSignAt(ALine: Integer;
+  out ASeverity: TEditorDiagnosticSeverity): Boolean;
+begin
+  ASeverity := edsHint;
+  if FDiagUri = '' then
+    Exit(False);
+  Result := FDiag.LineSign(FDiagUri, ALine, ASeverity);
+end;
+
+function TEditorPageCtl.Diagnostics: TEditorDiagnosticStore;
+begin
+  Result := FDiag;
 end;
 
 procedure TEditorPageCtl.SetKeyTable(ATable: TEditorKeyTable);
@@ -2483,6 +2584,8 @@ var
   LDigits: array[0..11] of AnsiChar;
   LN, LX, LNumW, LRight: Integer;
   LStyle, LGutterBase: TStyle;
+  LSeverity: TEditorDiagnosticSeverity;
+  LSign: AnsiChar;
 begin
   { 底色铺满 gutter：E3-T8 起当前行 tint 与正文同源（RowFocus），
     行号/标记叠在其上（gutter 与正文同一行带，视觉连续）；E4 cursorline
@@ -2515,9 +2618,19 @@ begin
       LStyle := FGutterStyle;
     ABuf.SetStringP(LX, ARow, @LDigits[0], LN, LN, LStyle);
   end;
-  if AChanged and FOpts.SignColumn then
-    ABuf.SetStringP(AX + AGutW - 1, ARow, @kChangeMark[0],
-      SizeOf(kChangeMark), 1, FSignStyle);
+  if FOpts.SignColumn then
+  begin
+    { T6.2 L2：诊断 sign 优先于变更标记（同一列；E/W/I/H 按最高严重度）。 }
+    if DiagnosticSignAt(ALine, LSeverity) then
+    begin
+      LSign := EditorDiagnosticSeveritySign(LSeverity);
+      ABuf.SetStringP(AX + AGutW - 1, ARow, @LSign, 1, 1,
+        FDiagSignStyles[Ord(LSeverity)]);
+    end
+    else if AChanged then
+      ABuf.SetStringP(AX + AGutW - 1, ARow, @kChangeMark[0],
+        SizeOf(kChangeMark), 1, FSignStyle);
+  end;
 end;
 
 { 命中 run 构建（本视觉段）：命中集按 Start 升序二分到首个可能相交者，顺序
@@ -2613,6 +2726,61 @@ begin
       AddAt(FMatchCloseOfs);
   end;
   Result := LCount;
+end;
+
+{ T6.2 L2：本视觉段的诊断下划线 run。store 按行窗给绝对字节区间（已裁剪、
+  零宽扩 1 字节、同严重度合并）；这里只做字节 → 绝对显示列（与选区/命中
+  同一 `RowDisplayColInSpanP` 单源），同严重度相邻列区间再合并。 }
+function TEditorPageCtl.BuildDiagRuns(AP: PAnsiChar; ALen, AStartByte,
+  AByteFrom, AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
+var
+  LSpans, LI, LFrom, LTo, LColFrom, LColTo: Integer;
+  LSeverity: Byte;
+begin
+  Result := 0;
+  if (FDiagUri = '') or (FDiag = nil) or (ALen <= 0) then
+    Exit;
+  if (AByteTo <= AByteFrom) or (ABodyW <= 0) then
+    Exit;
+  LSpans := FDiag.LineSpansInto(FDiagUri, AStartByte,
+    AStartByte + ALen, FDiagSpans);
+  if LSpans <= 0 then
+    Exit;
+  for LI := 0 to LSpans - 1 do
+  begin
+    LFrom := Integer(FDiagSpans[LI].StartByte - AStartByte);
+    LTo := Integer(FDiagSpans[LI].EndByte - AStartByte);
+    if LFrom < 0 then
+      LFrom := 0;
+    if LTo > ALen then
+      LTo := ALen;
+    if LTo <= LFrom then
+      Continue;
+    { 与行服务同域：从视觉段起算的绝对显示列（续行不重扫行首）。 }
+    LColFrom := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo,
+      AColFrom, LFrom);
+    LColTo := RowDisplayColInSpanP(AP, ALen, AByteFrom, AByteTo,
+      AColFrom, LTo);
+    if (LColTo <= LColFrom) or (LColFrom >= AColOff + ABodyW) or
+      (LColTo <= AColOff) then
+      Continue;
+    LSeverity := Byte(Ord(FDiagSpans[LI].Severity));
+    if (Result > 0) and (FDiagRuns[Result - 1].Severity = LSeverity) and
+      (LColFrom <= FDiagRuns[Result - 1].ColTo) then
+    begin
+      if LColTo > FDiagRuns[Result - 1].ColTo then
+        FDiagRuns[Result - 1].ColTo := LColTo;
+    end
+    else
+    begin
+      if System.Length(FDiagRuns) <= Result then
+        System.SetLength(FDiagRuns, Result + 8);
+      FDiagRuns[Result].ColFrom := LColFrom;
+      FDiagRuns[Result].ColTo := LColTo;
+      FDiagRuns[Result].Severity := LSeverity;
+      Inc(Result);
+    end;
+  end;
 end;
 
 procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
@@ -2778,6 +2946,15 @@ begin
   begin
     LRow.MatchRuns := @FMatchRuns[0];
     Include(LRow.Decor, rdMatch);
+  end;
+  { T6.2 L2：诊断下划线以列 run 进入行缓存键（发布/清除/编辑只失效受影响
+    行；不做行后叠画）。 }
+  LRow.DiagCount := BuildDiagRuns(LP, LLen, AStartByte, LRow.ByteFrom,
+    LRow.ByteTo, LRow.MapCol, AColOff, LBodyW);
+  if LRow.DiagCount > 0 then
+  begin
+    LRow.DiagRuns := @FDiagRuns[0];
+    Include(LRow.Decor, rdDiag);
   end;
   { 光标行：本函数据行缓存命中后仍要写光标块（行外叠加），回读抽检必然
     与缓存期望不同——该行按「键即真」跳回读。E3-T6 续行标记同属行外

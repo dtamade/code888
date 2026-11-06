@@ -44,6 +44,14 @@ type
   end;
   PTuiSelRun = ^TTuiSelRun;
 
+  { T6.2 L2 诊断下划线区间：列区间 + severity（0=error..3=hint，取
+    `TTuiRowDecorStyle.Diag[Severity]` 的下划线色）。行视图借用，不拥有。 }
+  TTuiDiagRun = record
+    ColFrom, ColTo: Integer;
+    Severity: Byte;
+  end;
+  PTuiDiagRun = ^TTuiDiagRun;
+
   { 列映射复用池（列 → 显示列；同旧 TColMapArray 语义） }
   TColMapArray = array of Integer;
 
@@ -56,9 +64,10 @@ type
     rdGuide = 缩进参考线（按 `TuiTabWidthGet` 取模列，仅前导空白）；
     rdWhitespace = 空白点（默认关，page 按开关置位）；
     rdMatch = 括号匹配（MatchRuns 列区间，Warn 底）；
-    rdFence = 围栏行轻 tint（scrollback 围栏行）。 }
+    rdFence = 围栏行轻 tint（scrollback 围栏行）；
+    rdDiag = 诊断下划线（DiagRuns 列区间，按 severity 取 Diag[..] 的 Ul）。 }
   TTuiRowDecorFlag = (rdGutter, rdCurrentRow, rdHit, rdGuide, rdWhitespace,
-    rdMatch, rdFence);
+    rdMatch, rdFence, rdDiag);
   TTuiRowDecor = set of TTuiRowDecorFlag;
 
   { 装饰配色（页面按主题构建一次，逐行只传值；行服务不依赖主题单元语义）。 }
@@ -70,6 +79,10 @@ type
     Guide: TStyle;
     Whitespace: TStyle;
     Match: TStyle;
+    { T6.2 L2：诊断下划线（只设 Ul，Token 前景/底色保持）。索引 =
+      TEditorDiagnosticSeverity（0 error / 1 warning / 2 info / 3 hint）；
+      行服务不依赖诊断单元语义，按 run 的 Severity 直接取色。 }
+    Diag: array[0..3] of TStyle;
   end;
 
   { 零拷贝行视图：所有指针/数组均为**借用**，调用期内有效。
@@ -106,6 +119,8 @@ type
     HitCur: Integer;       { 当前命中在 HitRuns 的下标；-1 = 本行无当前命中 }
     MatchRuns: PTuiSelRun; { 括号匹配列区间（借用；单列区间，最多 2 段） }
     MatchCount: Integer;
+    DiagRuns: PTuiDiagRun; { T6.2 L2 诊断下划线列区间（借用；按 severity 取色） }
+    DiagCount: Integer;
     { P2-169 块淡入：0 = 不淡入；1..254 = 线性淡入中（255 不出现，满
       不透明用 0 表示）。FadeBg = 目标底色（主题 Bg；样式自带 Bg 时以
       样式 Bg 为准）。两者行进缓存键，fade 每帧变化只重画受影响行。 }
@@ -347,6 +362,10 @@ begin
   Result.Guide := FadeStyle(D.Guide, AFadeBg, AAlpha);
   Result.Whitespace := FadeStyle(D.Whitespace, AFadeBg, AAlpha);
   Result.Match := FadeStyle(D.Match, AFadeBg, AAlpha);
+  Result.Diag[0] := FadeStyle(D.Diag[0], AFadeBg, AAlpha);
+  Result.Diag[1] := FadeStyle(D.Diag[1], AFadeBg, AAlpha);
+  Result.Diag[2] := FadeStyle(D.Diag[2], AFadeBg, AAlpha);
+  Result.Diag[3] := FadeStyle(D.Diag[3], AFadeBg, AAlpha);
 end;
 
 function StyleKey(const ABase: TStyle;
@@ -384,6 +403,26 @@ begin
   begin
     Result := Fnv1a64Update(Result, @ARuns[I].ColFrom, SizeOf(ARuns[I].ColFrom));
     Result := Fnv1a64Update(Result, @ARuns[I].ColTo, SizeOf(ARuns[I].ColTo));
+  end;
+  N := ACount;
+  Result := Fnv1a64Update(Result, @N, SizeOf(N));
+end;
+
+{ 诊断 run 哈希（列区间 + severity；行缓存键用）。 }
+function TuiDiagRunsHash(ARuns: PTuiDiagRun; ACount: Integer): QWord;
+var
+  I: Integer;
+  N: SizeInt;
+begin
+  Result := FNV1A64_OFFSET;
+  if (ARuns = nil) or (ACount <= 0) then
+    Exit;
+  for I := 0 to ACount - 1 do
+  begin
+    Result := Fnv1a64Update(Result, @ARuns[I].ColFrom, SizeOf(ARuns[I].ColFrom));
+    Result := Fnv1a64Update(Result, @ARuns[I].ColTo, SizeOf(ARuns[I].ColTo));
+    Result := Fnv1a64Update(Result, @ARuns[I].Severity,
+      SizeOf(ARuns[I].Severity));
   end;
   N := ACount;
   Result := Fnv1a64Update(Result, @N, SizeOf(N));
@@ -433,6 +472,11 @@ begin
   Result.Guide := ThemeStyleGuide(T);
   Result.Whitespace := ThemeStyleWhitespace(T);
   Result.Match := ThemeStyleBracketMatch(T);
+  { 诊断下划线只设 Ul：token 前景/底色不动，severity 只改下划线色。 }
+  Result.Diag[0] := StyleDefault.WithUnderline(T.Err);
+  Result.Diag[1] := StyleDefault.WithUnderline(T.Warn);
+  Result.Diag[2] := StyleDefault.WithUnderline(T.Info);
+  Result.Diag[3] := StyleDefault.WithUnderline(T.Dim);
 end;
 
 function TuiColInRuns(ACol: Integer; ARuns: PTuiSelRun;
@@ -468,6 +512,10 @@ begin
   Result := OneStyle(Result, D.Guide);
   Result := OneStyle(Result, D.Whitespace);
   Result := OneStyle(Result, D.Match);
+  Result := OneStyle(Result, D.Diag[0]);
+  Result := OneStyle(Result, D.Diag[1]);
+  Result := OneStyle(Result, D.Diag[2]);
+  Result := OneStyle(Result, D.Diag[3]);
 end;
 
 function DecorKey(const ALine: TTuiRowView): QWord;
@@ -492,6 +540,9 @@ begin
   Result := MixQ(Result, QWord(Cardinal(ALine.MatchCount)));
   if ALine.MatchCount > 0 then
     Result := MixQ(Result, TuiSelRunsHash(ALine.MatchRuns, ALine.MatchCount));
+  Result := MixQ(Result, QWord(Cardinal(ALine.DiagCount)));
+  if ALine.DiagCount > 0 then
+    Result := MixQ(Result, TuiDiagRunsHash(ALine.DiagRuns, ALine.DiagCount));
 end;
 
 function TuiRowMapSpan(AP: PAnsiChar; ALen, AByteFrom, AColFrom, AWidth: Integer;
@@ -1066,6 +1117,26 @@ begin
     ApplyRuns(ALine.HitRuns, ALine.HitCount, ADecorStyle.Hit, False);
     if (ALine.HitCur >= 0) and (ALine.HitCur < ALine.HitCount) then
       ApplyRuns(ALine.HitRuns + ALine.HitCur, 1, ADecorStyle.HitCurrent, True);
+  end;
+  { T6.2 L2 诊断下划线：最后叠，只设 Ul（token 前景/命中底色/选区反色全
+    保留）；severity → Diag[..] 的下划线色。被裁剪到可见列窗。 }
+  if (rdDiag in ALine.Decor) and (ALine.DiagCount > 0) then
+  begin
+    for LI := 0 to ALine.DiagCount - 1 do
+    begin
+      LCol := ALine.DiagRuns[LI].ColFrom - AColOff;
+      LTo := ALine.DiagRuns[LI].ColTo - AColOff;
+      if LCol < 0 then
+        LCol := 0;
+      if LTo > LVisW then
+        LTo := LVisW;
+      if LTo <= LCol then
+        Continue;
+      LStyle := Default(TStyle);
+      LStyle.Ul := ADecorStyle.Diag[ALine.DiagRuns[LI].Severity and 3].Ul;
+      if ColorIsSet(LStyle.Ul) then
+        ABuf.SetStyle(TRect.Make(AX + LCol, ARow, LTo - LCol, 1), LStyle);
+    end;
   end;
 end;
 

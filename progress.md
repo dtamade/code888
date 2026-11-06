@@ -14735,16 +14735,28 @@
 - 结论：诊断模型可供 L2 marks/underline 与 L3 面板消费；尚未接线渲染/端口轮询（按卡分层）。
 - 下一步：L2 诊断 → `TTextMarks`/sign/underline（复用既有 `FSignStyle` 行渲染单源）。
 
-## R948b–g — LSP 协议健壮性与 1MiB 热路径复核（2026-11-06）
+## R950 — T6.2 L2 诊断渲染（sign + 下划线，2026-11-06）
 
-- 时间：开始 2026-11-06 18:10；结束 2026-11-06 20:35（CST）。
-- 目标：T6.1 三层落地后的独立加固——性能门、随机差分、JSON-RPC id 保真、configuration 形状、畸形帧头 fail-fast、能力声明闭环。
-- 改动（每项单独提交）：
-  - **R948b** `test(lsp)`：1MiB/10k 行真实 `IEditorLspPort.DidChange` 回归腿——500 次跨行插入，p50 ≤100µs、p99 ≤500µs（5× 仅防 O(n) 回归），并断言第 9000 行 line/character 正确。独立探针同路径 **p50 41.2µs / p99 57.0µs**（n=2000；旧全文 splice/扫描实现 p99≈14ms）。
-  - **R948c** `test(lsp)`：1000 次确定性随机差分——随机 UTF-8 边界插入/删除/替换（ASCII/CJK/emoji/CRLF，不拆 CRLF），逐次比对 bridge range 与纯函数参考，并用 `SessionGeneration` 重放核对全文影子。负控强制 line=0 时 multiline/1MiB/random 三腿精确红。
-  - **R948d** `fix(lsp)`：`LspParseEnvelopeEx` 输出原始 id JSON；服务器请求的 string id（如 `"cfg-1"`）回包与 `code888/serverRequest` 通知原样回显，不再强转成 0。
-  - **R948e** `fix(lsp)`：`workspace/configuration` 按 `params.items` 数量回等长 `null` 数组（帽 1024）；`TryTakeResponse` 也触发 `RefreshReady`，只轮询响应的消费方不会永久卡住 deferred didOpen。
-  - **R948f** `fix(lsp)`：`LspFrameDecodeEx` 三态（need-more/frame/bad-header）；畸形/重复/超长/缺 Content-Length 立即 `lroError`，不再留在缓冲里反复解析。fake server 增 `--mode bad-header`（发坏头后保持连接），纯层 + 进程层门测 <500ms。
-  - **R948g** `fix(lsp)`：initialize 声明 `workspace.configuration=true`，让已实现的 configuration 处理真正可达。
-- 验证：`make test-lsp-client` **45/45**（连跑 3×；fake selftest **7 modes PASS**）；R948b/c/e/f/g 各自负控红→逐字节 `RESTORE=IDENTICAL`→复绿；`check-modules` **edges=3032** 全登记；`docs-check` PASS；提交态计数经 `git archive` 独立 `gen-test-count --check` PASS（3589）。
-- 结论：LSP 协议面在性能、随机正确性、id 类型、configuration 形状、framing fail-fast、能力声明六处闭合；T6.2 诊断/页面注入仍由后续卡承接。
+- 时间：开始 2026-11-06 19:10；结束 2026-11-06 20:35（CST）。
+- 目标：把 L1 诊断模型接进 `session.editor` 渲染——gutter severity sign、正文诊断下划线、清除/重绑/缓存失效；不改 LSP 传输与页面布局。
+- 改动：
+  - `src/code888.tui.editor.diagnostics.pas`：新增 `EditorDiagnosticSeveritySign`（E/W/I/H）、`EditorDiagnosticByteOfLineText`（行文本 + 行起点 → UTF-8 字节，`ByteOfPosition` 复用）、`TEditorDiagnosticSpan`/`TEditorDiagnosticPositionResolver`；`ParsePublish` 与 `ApplyPublish`/`ApplyPublishEx` 分离（URI 过滤先于建组/帽，异 URI 零副作用）；`LineSign`（行最高 severity）；`LineSpansInto`（行窗裁剪、零宽扩 1 字节、同 severity 合并、复用调用方数组）。
+  - `src/code888.tui.rowrender.pas`：`rdDiag` + `TTuiDiagRun{ColFrom,ColTo,Severity}` + `TTuiRowView.DiagRuns/DiagCount`；`TTuiRowDecorStyle.Diag[0..3]` 只设 Ul（Err/Warn/Info/Dim）；`TuiRowDecorStyleFor`/`FadeDecorStyle`/`DecorStyleKey`/`DecorKey`/`ApplyRowDecor` 全链纳入；下划线最后叠、不夺前景/底色。
+  - `src/code888.tui.session.editor.pas`：`FDiag`/`FDiagUri`/`FDiagRuns`/`FDiagSpans`/`FDiagSignStyles`；public `SetDiagnosticUri/DiagnosticUri/ApplyDiagnosticPublish/ClearDiagnostics/DiagnosticSignAt/Diagnostics`；`ResolveDiagPosition` 走 `IInputEditor` 行表回调；`PaintGutter` 诊断 sign 优先于变更标记；`PaintLine` 构建 `TTuiDiagRun` 并入 `rdDiag`；Open/Close 清绑定与内容。
+  - `tests/tui/test_diagnostics.lpr`：新增 sign/spans/resolver 腿（7/7）。
+  - `tests/tui/test_rowrender.lpr`：新增 row diag underline 腿（22/22）。
+  - `tests/tui/test_editor.lpr`：新增 editor page diagnostics 腿（105/105）；uses 加 `editor.diagnostics`。
+  - 登记/文档：allowlist regen edges=3032（新增 `session.editor → editor.diagnostics`）、`docs/plans/tui-allowlist.md`（81763 行 / session.editor 3310）、`docs/module-registry.md`、计数 **3592**、CONTRACT §91、remediation L2 块、ROADMAP T6.2 L2、本轮 progress。
+- 关键裁决：
+  - 页面不建第二套行表：store 只收 `TEditorDiagnosticPositionResolver` 回调，session 用 `IInputEditor.LineText/LineStart/LineCount/ByteLen` 适配；`TTextBuffer` 路径继续由 `ApplyPublish` 复用。
+  - publish 只消费**绑定 URI**：编辑器页只映射自己打开的文档，避免把别的文件 UTF-16 位置按本文件行表换算；异 URI 在解析早期拒绝（含 `Dropped` 计数零副作用）。
+  - 诊断下划线进入行缓存键（`rdDiag` + 列/severity 哈希 + `Diag[0..3]` 样式键），不做行后覆盖：发布/清除/severity 变化只失效受影响行，稳态命中。
+  - 下划线只设 `Ul`：token 前景、命中底色、选区反色全部保留；`ApplyRowDecor` 最后叠，保证可见。
+  - sign 与变更标记同列，诊断优先；仍受 `SignColumn`/`GutterPad` 既有列预算，不新增列。
+- 实测修正（非猜测）：
+  - `BuildDiagRuns` 首版用 `*/` 关闭 `{` 注释，FPC 报 `Unexpected end of file`；改为 `}` 后单元/测试编译通过（bisect 定位到该注释，非逻辑错误）。
+  - 首版测试把「无绑定」与「重绑到其它 URI」混在一起，导致 `unbound document shows no other-file sign` 误红；重绑语义是「当前文档改用新 URI」，修正为断言新 sign 出现。
+  - 合并腿最初复用 cap=1 的 store，第二条诊断被帽丢弃导致误红；拆出 capped store 专测 URI 过滤无 Dropped 副作用。
+- 验证（命令 / 通过 / 失败 / 跳过）：`make test-diagnostics` **7/7 ×2**、`make test-rowrender` **22/22 ×2**、`make test-editor` **105/105 ×2**。**负控 4 组**：A `LineSign` 排名失效 → 6/1（`line0 has sign`）；B severity 取色退化为 error → 21/1（`info underline uses info color`）；C `DecorKey` 不含 diag runs → 21/1（`severity change must miss`）；D sign 接线短路 → 104/1（`error sign drawn in gutter`）；均逐字节 `RESTORE=IDENTICAL` 后复绿。**1000 诊断 × 1MiB 逐帧探针**（1000 行×1024B，视口 38 行，n=500，3×）：有诊断 p50 **258–312µs** / p99 **423–467µs**；无诊断 p50 53µs / p99 68–97µs（均 << 16.7ms 一帧）。`check-modules` **307 单元 / edges=3032**；`check-core` 190 missing 0；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`/`gen-test-count`(3592)/`tui-suites-check`(35) PASS；`check-editor-1m` **12/12 PASS**；`make test-tui` **35 套件全绿**（含 test_loop 133/0、lsp 45/0）。零 core 反哺。
+- 结论：诊断 sign/underline 已接入编辑页；L1 store 的 URI 过滤/行窗查询/位置回调成为 L3 面板与 L4 装配的稳定消费面。
+- 下一步：T6.2 L3 问题面板（复用 picker 形态）+ severity 过滤 + 跳转 + 增量刷新；随后 LSP 页面装配/按语言服务器发现。

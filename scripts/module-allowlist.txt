@@ -2390,6 +2390,7 @@ code888.tui.session.editor	code888.tui.app	baseline	-
 code888.tui.session.editor	code888.tui.cliptext	baseline	-
 code888.tui.session.editor	code888.tui.editor	baseline	-
 code888.tui.session.editor	code888.tui.editor.complete	baseline	-
+code888.tui.session.editor	code888.tui.editor.diagnostics	baseline	-
 code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-
 code888.tui.session.editor	code888.tui.editor.findbar	baseline	-

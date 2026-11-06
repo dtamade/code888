@@ -11,8 +11,9 @@ unit code888.tui.editor.diagnostics;
  *   · per-URI **整组替换**（LSP 语义：publish 是该文档当前全量诊断），空数组
  *     即清除；per-file 帽 + 累计 Dropped，防诊断洪泛无限增长。
  *
- * 不渲染、不碰 marks、不轮询端口：marks/underline/问题面板在后续 L2/L3；
- * 本单元零 code888 依赖，可被 session.editor / 面板 / 门测直接复用。
+ * 不渲染、不轮询端口：L2 消费面（gutter sign / 行内下划线 / 问题面板）
+ * 只经 `LineSign` + `LineSpansInto` 读取，渲染细节留在 session.editor /
+ * rowrender；本单元零 code888 依赖，可被 session.editor / 面板 / 门测复用。
  *
  * 位置换算：
  *   · line 超出 buffer 行数 → 钳到 ByteEnd（文末）；
@@ -71,10 +72,30 @@ function EditorDiagnosticSeverityOfLsp(AValue: Int64): TEditorDiagnosticSeverity
 function EditorDiagnosticSeverityName(ASeverity: TEditorDiagnosticSeverity): string;
 { 排序用：error=0, warning=1, information=2, hint=3。 }
 function EditorDiagnosticSeverityRank(ASeverity: TEditorDiagnosticSeverity): Integer;
+{ gutter 符号列单字符：E / W / I / H（T6.2 L2）。 }
+function EditorDiagnosticSeveritySign(ASeverity: TEditorDiagnosticSeverity): AnsiChar;
+
+{ 行内前缀（UTF-16 code units）→ UTF-8 字节偏移；ALineStartByte 由调用方
+  行表给（TTextBuffer.LineStart / IInputEditor.LineStart 同一语义）。 }
+function EditorDiagnosticByteOfLineText(const ALineText: string;
+  ALineStartByte: Int64; ACharacter: Integer): Int64;
 
 { LSP (line, character) → 当前 buffer 的 UTF-8 字节偏移；越界按上述规则钳制。 }
 function EditorDiagnosticByteOfPosition(const ABuf: TTextBuffer;
   ALine, ACharacter: Integer): Int64;
+
+type
+  { 行内可见诊断区间（文件绝对字节，已裁到目标行；L2 underline 消费）。 }
+  TEditorDiagnosticSpan = record
+    StartByte, EndByte: Int64;
+    Severity: TEditorDiagnosticSeverity;
+  end;
+  TEditorDiagnosticSpanArray = array of TEditorDiagnosticSpan;
+
+  { 位置换算回调：session.editor 的文档是 IInputEditor（无 TTextBuffer 影子），
+    用其 LineText/LineStart 适配；store 不持有第二套行表。 }
+  TEditorDiagnosticPositionResolver = function(ALine, ACharacter: Integer): Int64
+    of object;
 
 type
   { per-URI 诊断组。非线程安全：UI 线程独占（与编辑器影子文档同线程）。 }
@@ -93,12 +114,20 @@ type
     procedure ReplaceGroup(const AUri: string;
       const AItems: TEditorDiagnosticArray);
     procedure RemoveGroup(AIndex: Integer);
+    { 解析 params → uri + 未映射字节的诊断组；AOnlyUri 非空时 uri 不等即
+      False（不产生任何副作用）。caps/Dropped 在本函数内收口。 }
+    function ParsePublish(const AParamsJson, AOnlyUri: string;
+      out AUri: string; out AItems: TEditorDiagnosticArray): Boolean;
   public
     constructor Create(AMaxPerFile: Integer = kEditorDiagnosticMaxPerFile);
     { 解析 publishDiagnostics params 并整组替换该 URI；畸形/缺 uri/
       非数组 → False 且不改旧数据。diagnostics=null/[] → 清除该 URI。 }
     function ApplyPublish(const AParamsJson: string;
       const ABuf: TTextBuffer): Boolean;
+    { 同上，位置换算走调用方回调；AOnlyUri 非空时只消费该 URI 的 publish
+      （编辑器页只映射自己打开文档，避免用错行表换算别的文件）。 }
+    function ApplyPublishEx(const AParamsJson: string; const AOnlyUri: string;
+      AResolve: TEditorDiagnosticPositionResolver): Boolean;
     procedure Clear(const AUri: string);
     procedure ClearAll;
     function Count: Integer;
@@ -109,6 +138,15 @@ type
     { 扁平读取（组序 + 组内序；O(组数) 定位，组数=打开文件数）。 }
     function Get(AIndex: Integer): TEditorDiagnostic;
     function CountBySeverity(ASeverity: TEditorDiagnosticSeverity): Integer;
+    { 该 LSP 行（诊断 start line）的最高严重度；无 → False。gutter sign 用。 }
+    function LineSign(const AUri: string; ALine: Integer;
+      out ASeverity: TEditorDiagnosticSeverity): Boolean;
+    { 与 [ALineStartByte, ALineEndByte) 相交的诊断区间（裁到行窗、按发布序；
+      零宽诊断在该行内扩为 1 字节；同严重度相邻/重叠区间合并）。复用
+      ASpans 容量，稳态零分配；返回区间数。 }
+    function LineSpansInto(const AUri: string;
+      ALineStartByte, ALineEndByte: Int64;
+      var ASpans: TEditorDiagnosticSpanArray): Integer;
     { 累计因 per-file 帽丢弃的条数（ClearAll 归零）。 }
     property Dropped: Int64 read FDropped;
     property MaxPerFile: Integer read FMaxPerFile;
@@ -154,26 +192,32 @@ begin
   Result := Ord(ASeverity);
 end;
 
-function EditorDiagnosticByteOfPosition(const ABuf: TTextBuffer;
-  ALine, ACharacter: Integer): Int64;
+function EditorDiagnosticSeveritySign(
+  ASeverity: TEditorDiagnosticSeverity): AnsiChar;
+begin
+  case ASeverity of
+    edsError: Result := 'E';
+    edsWarning: Result := 'W';
+    edsInformation: Result := 'I';
+  else
+    Result := 'H';
+  end;
+end;
+
+function EditorDiagnosticByteOfLineText(const ALineText: string;
+  ALineStartByte: Int64; ACharacter: Integer): Int64;
 var
-  LText: string;
   LLen, LI, LStep, LB, LUnits: Integer;
 begin
-  if ABuf = nil then
-    Exit(0);
-  if ALine < 0 then
-    ALine := 0;
-  if ALine >= ABuf.LineCount then
-    Exit(ABuf.ByteLen);
-  LText := ABuf.LineText(ALine);
-  LLen := System.Length(LText);
+  if ACharacter < 0 then
+    ACharacter := 0;
+  LLen := System.Length(ALineText);
   LI := 1;
   LUnits := 0;
   { character 是 UTF-16 code units：1-3 字节码位算 1，4 字节码位算 2。 }
   while (LI <= LLen) and (LUnits < ACharacter) do
   begin
-    LB := Ord(LText[LI]);
+    LB := Ord(ALineText[LI]);
     if LB < $80 then
       LStep := 1
     else if (LB and $E0) = $C0 then
@@ -192,7 +236,20 @@ begin
       Inc(LUnits);
     Inc(LI, LStep);
   end;
-  Result := ABuf.LineStart(ALine) + Int64(LI - 1);
+  Result := ALineStartByte + Int64(LI - 1);
+end;
+
+function EditorDiagnosticByteOfPosition(const ABuf: TTextBuffer;
+  ALine, ACharacter: Integer): Int64;
+begin
+  if ABuf = nil then
+    Exit(0);
+  if ALine < 0 then
+    ALine := 0;
+  if ALine >= ABuf.LineCount then
+    Exit(ABuf.ByteLen);
+  Result := EditorDiagnosticByteOfLineText(ABuf.LineText(ALine),
+    ABuf.LineStart(ALine), ACharacter);
 end;
 
 constructor TEditorDiagnosticStore.Create(AMaxPerFile: Integer);
@@ -246,18 +303,18 @@ begin
   SetLength(FGroups, System.Length(FGroups) - 1);
 end;
 
-function TEditorDiagnosticStore.ApplyPublish(const AParamsJson: string;
-  const ABuf: TTextBuffer): Boolean;
+function TEditorDiagnosticStore.ParsePublish(const AParamsJson,
+  AOnlyUri: string; out AUri: string; out AItems: TEditorDiagnosticArray): Boolean;
 var
   LDoc: IJsonDocument;
   LRoot, LArr, LItem, LRange, LStart, LEnd, LCode: TJsonValue;
-  LUri: string;
-  LItems: TEditorDiagnosticArray;
   LI, LCount: Integer;
   LN: UInt32;
   LD: TEditorDiagnostic;
 begin
   Result := False;
+  AUri := '';
+  AItems := nil;
   if AParamsJson = '' then
     Exit;
   LDoc := JsonParse(AParamsJson);
@@ -266,21 +323,20 @@ begin
   LRoot := LDoc.Root;
   if not LRoot.ObjectHas('uri') then
     Exit;
-  LUri := JsonText(LRoot.ObjectGet('uri'));
-  if LUri = '' then
+  AUri := JsonText(LRoot.ObjectGet('uri'));
+  if AUri = '' then
+    Exit;
+  { URI 过滤先于建组：非本文件的 publish 不产生任何副作用（含 Dropped）。 }
+  if (AOnlyUri <> '') and (AUri <> AOnlyUri) then
     Exit;
   if not LRoot.ObjectHas('diagnostics') then
     Exit;
   LArr := LRoot.ObjectGet('diagnostics');
   if LArr.IsNull then
-  begin
-    ReplaceGroup(LUri, nil);
-    Exit(True);
-  end;
+    Exit(True);                          { null = 清除该 URI }
   if not LArr.IsArray then
     Exit;
 
-  LItems := nil;
   LN := LArr.ArrayLen;
   LCount := 0;
   for LI := 0 to Integer(LN) - 1 do
@@ -294,7 +350,7 @@ begin
       Break;
     end;
     LD := Default(TEditorDiagnostic);
-    LD.Uri := LUri;
+    LD.Uri := AUri;
     LD.Severity := edsInformation;
     if LItem.ObjectHas('range') then
     begin
@@ -349,16 +405,55 @@ begin
       else if LCode.IsStr then
         LD.Code := LCode.AsStr.ToString;
     end;
-    LD.StartByte := EditorDiagnosticByteOfPosition(ABuf, LD.StartLine,
-      LD.StartCharacter);
-    LD.EndByte := EditorDiagnosticByteOfPosition(ABuf, LD.EndLine,
-      LD.EndCharacter);
-    if LD.EndByte < LD.StartByte then
-      LD.EndByte := LD.StartByte;
-    SetLength(LItems, LCount + 1);
-    LItems[LCount] := LD;
+    SetLength(AItems, LCount + 1);
+    AItems[LCount] := LD;
     Inc(LCount);
   end;
+  Result := True;
+end;
+
+function TEditorDiagnosticStore.ApplyPublish(const AParamsJson: string;
+  const ABuf: TTextBuffer): Boolean;
+var
+  LUri: string;
+  LItems: TEditorDiagnosticArray;
+  LI: Integer;
+begin
+  if not ParsePublish(AParamsJson, '', LUri, LItems) then
+    Exit(False);
+  for LI := 0 to System.High(LItems) do
+  begin
+    LItems[LI].StartByte := EditorDiagnosticByteOfPosition(ABuf,
+      LItems[LI].StartLine, LItems[LI].StartCharacter);
+    LItems[LI].EndByte := EditorDiagnosticByteOfPosition(ABuf,
+      LItems[LI].EndLine, LItems[LI].EndCharacter);
+    if LItems[LI].EndByte < LItems[LI].StartByte then
+      LItems[LI].EndByte := LItems[LI].StartByte;
+  end;
+  ReplaceGroup(LUri, LItems);
+  Result := True;
+end;
+
+function TEditorDiagnosticStore.ApplyPublishEx(const AParamsJson: string;
+  const AOnlyUri: string;
+  AResolve: TEditorDiagnosticPositionResolver): Boolean;
+var
+  LUri: string;
+  LItems: TEditorDiagnosticArray;
+  LI: Integer;
+begin
+  if not ParsePublish(AParamsJson, AOnlyUri, LUri, LItems) then
+    Exit(False);
+  if Assigned(AResolve) then
+    for LI := 0 to System.High(LItems) do
+    begin
+      LItems[LI].StartByte := AResolve(LItems[LI].StartLine,
+        LItems[LI].StartCharacter);
+      LItems[LI].EndByte := AResolve(LItems[LI].EndLine,
+        LItems[LI].EndCharacter);
+      if LItems[LI].EndByte < LItems[LI].StartByte then
+        LItems[LI].EndByte := LItems[LI].StartByte;
+    end;
   ReplaceGroup(LUri, LItems);
   Result := True;
 end;
@@ -446,6 +541,83 @@ begin
     for LJ := 0 to System.High(FGroups[LI].Items) do
       if FGroups[LI].Items[LJ].Severity = ASeverity then
         Inc(Result);
+end;
+
+function TEditorDiagnosticStore.LineSign(const AUri: string; ALine: Integer;
+  out ASeverity: TEditorDiagnosticSeverity): Boolean;
+var
+  LI, LJ, LBest: Integer;
+begin
+  Result := False;
+  ASeverity := edsHint;
+  LI := GroupIndex(AUri);
+  if LI < 0 then
+    Exit;
+  LBest := High(Integer);
+  for LJ := 0 to System.High(FGroups[LI].Items) do
+    if (FGroups[LI].Items[LJ].StartLine = ALine) and
+      (EditorDiagnosticSeverityRank(FGroups[LI].Items[LJ].Severity) < LBest) then
+    begin
+      LBest := EditorDiagnosticSeverityRank(FGroups[LI].Items[LJ].Severity);
+      ASeverity := FGroups[LI].Items[LJ].Severity;
+      Result := True;
+    end;
+end;
+
+function TEditorDiagnosticStore.LineSpansInto(const AUri: string;
+  ALineStartByte, ALineEndByte: Int64;
+  var ASpans: TEditorDiagnosticSpanArray): Integer;
+var
+  LG, LI, LCount: Integer;
+  LFrom, LTo: Int64;
+begin
+  Result := 0;
+  if ALineEndByte < ALineStartByte then
+    Exit;
+  LG := GroupIndex(AUri);
+  if LG < 0 then
+    Exit;
+  LCount := 0;
+  for LI := 0 to System.High(FGroups[LG].Items) do
+  begin
+    LFrom := FGroups[LG].Items[LI].StartByte;
+    if LFrom < ALineStartByte then
+      LFrom := ALineStartByte;
+    LTo := FGroups[LG].Items[LI].EndByte;
+    if LTo > ALineEndByte then
+      LTo := ALineEndByte;
+    if LTo <= LFrom then
+    begin
+      { 零宽诊断：行内点 → 扩 1 字节；行尾/行外不画（下一行行首也不重复）。 }
+      if (FGroups[LG].Items[LI].StartByte =
+        FGroups[LG].Items[LI].EndByte) and
+        (FGroups[LG].Items[LI].StartByte >= ALineStartByte) and
+        (FGroups[LG].Items[LI].StartByte < ALineEndByte) then
+        LTo := LFrom + 1
+      else
+        Continue;
+    end;
+    if (LCount > 0) and
+      (ASpans[LCount - 1].Severity = FGroups[LG].Items[LI].Severity) and
+      (LFrom <= ASpans[LCount - 1].EndByte) and
+      (LTo >= ASpans[LCount - 1].StartByte) then
+    begin
+      if LFrom < ASpans[LCount - 1].StartByte then
+        ASpans[LCount - 1].StartByte := LFrom;
+      if LTo > ASpans[LCount - 1].EndByte then
+        ASpans[LCount - 1].EndByte := LTo;
+    end
+    else
+    begin
+      if System.Length(ASpans) <= LCount then
+        System.SetLength(ASpans, LCount + 8);
+      ASpans[LCount].StartByte := LFrom;
+      ASpans[LCount].EndByte := LTo;
+      ASpans[LCount].Severity := FGroups[LG].Items[LI].Severity;
+      Inc(LCount);
+    end;
+  end;
+  Result := LCount;
 end;
 
 end.

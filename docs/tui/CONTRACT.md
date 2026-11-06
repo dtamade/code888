@@ -5716,3 +5716,65 @@ L2：诊断 → `TTextMarks`/sign/underline 渲染（复用既有行渲染 `FSig
 单源），L3：问题面板（复用 picker/confirm 模式）+ 过滤/跳转，L4：session
 装配（端口轮询 → store → marks/面板）与按语言服务器配置。T6.3 特性请求不在
 本卡。
+
+## 91. T6.2 L2 诊断渲染（sign + 下划线，2026-11-06，R950）
+
+**A. 接线面**
+
+| 面 | 契约 |
+|---|---|
+| `TEditorPageCtl.SetDiagnosticUri` | 打开/切换文档后由装配点绑定该文件 LSP URI；空 = 未绑定（诊断不显示）。Open/Close 清空绑定与内容，旧 publish 的字节偏移不跨内容复用。 |
+| `ApplyDiagnosticPublish` | 仅当页已开面、绑定 URI 非空、且 params.uri == 绑定 URI 时消费；位置换算走 `ResolveDiagPosition`（`IInputEditor.LineText/LineStart/LineCount/ByteLen`），store 不建第二套行表。异 URI / 未绑定 / 畸形一律 False 且零副作用。 |
+| `DiagnosticSignAt` | 该行（LSP start line）最高 severity；E/W/I/H；无诊断 False。 |
+| `ClearDiagnostics` | 清绑定 URI 的组（未绑定则 ClearAll）；不碰其它文件组。 |
+| `Diagnostics` | store 读口（L3 问题面板/状态栏复用）。 |
+
+**B. 行渲染**
+
+- `TTuiRowView.DiagRuns/DiagCount` + `TTuiRowDecorFlag.rdDiag`；
+  `TTuiDiagRun{ColFrom, ColTo, Severity}`；`TTuiRowDecorStyle.Diag[0..3]`
+  只设 `Ul`（Err/Warn/Info/Dim），token 前景/底色不动。
+- `BuildDiagRuns`：store `LineSpansInto` 已按行窗裁剪、零宽诊断扩 1 字节、
+  同 severity 合并；页面只做字节 → 绝对显示列（`RowDisplayColInSpanP` 与
+  选区/命中同一单源），再合并同 severity 相邻列区间。wrap 段按
+  ByteFrom/ByteTo/MapCol 投影，跨段诊断不重复也不漏。
+- `DecorKey` 混入 `DiagCount` + 列/severity 哈希，`DecorStyleKey` 混入
+  `Diag[0..3]`；发布/清除/severity 变化只失效受影响行，稳态行缓存命中。
+- 下划线在 `ApplyRowDecor` **最后**叠（只设 Ul）：命中底色、选区反色、
+  token 前景全部保留；无下划线色的默认装饰样式不写 Ul。
+- sign 绘制顺序：诊断 sign → 变更标记（同一列，诊断优先）；sign 列宽仍由
+  既有 `SignColumn`/`GutterPad` 预算决定，不新增列、不改既有布局。
+- 未接线零开销：`FDiagUri=''` 时 `BuildDiagRuns`/`DiagnosticSignAt` 立即
+  返回，无 store 遍历、无字符串分配。
+
+**C. 门测**
+
+| 腿 | 覆盖 |
+|---|---|
+| `test_diagnostics` sign/spans/resolver | E/W/I/H；行 sign 最高 severity；零宽扩 1 字节；跨行裁剪；同 severity 合并；URI 过滤无 Dropped 副作用；resolver 字节映射 |
+| `test_rowrender` row diag underline | 只叠 Ul；severity 取色（error/info/warning）；前景/底色保留；severity 变化与清除换键重绘（无 stale underline） |
+| `test_editor` editor page diagnostics | 未绑定拒绝、异 URI 拒绝、绑定后应用、sign 列 E/W、正文两行下划线、清除、重绑、Close 清空 |
+
+**D. 验收与证据**
+
+- `test_diagnostics` **7/7**、`test_rowrender` **22/22**、`test_editor`
+  **105/105**（各连跑 2×）。
+- **负控 4 组**：A `LineSign` 排名失效 → 6/1（`line0 has sign`）；
+  B severity 取色退化为 error → 21/1（`info underline uses info color`）；
+  C `DecorKey` 不含 diag runs → 21/1（`severity change must miss`，旧下划线
+  假命中）；D sign 接线短路 → 104/1（`error sign drawn in gutter`）；均
+  逐字节 `RESTORE=IDENTICAL` 后复绿。
+- **1000 诊断 × 1MiB 逐帧探针**（1000 行 ×1024B，视口 38 行，n=500，3×）：
+  有诊断 p50 **258–312µs** / p99 **423–467µs**；无诊断 p50 53µs / p99
+  68–97µs——均远低于一帧 16.7ms。
+- `check-modules` **307 单元 / edges=3032**（新增
+  `session.editor → editor.diagnostics` 一条边）；`check-core` 190
+  missing 0；`check-duplication`/`check-editor-structure`/
+  `check-codelink-anchors`/`docs-check`/计数 **3592 / 75 二进制 / 35 套件**
+  PASS；`check-editor-1m` 12/12。
+
+**E. 下一步**
+
+L3：问题面板（复用 picker 形态）+ severity 过滤 + 跳转 + 增量刷新；L4：
+session/loop 装配（LSP 端口轮询 → store → 页绑定/面板）与按语言服务器
+配置。T6.3 特性请求不在本卡。

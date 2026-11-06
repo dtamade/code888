@@ -1760,6 +1760,78 @@ begin
   end;
 end;
 
+{ T6.2 L2：诊断下划线 run 只设 Ul（token 前景/底色保留），按 severity
+  取色；run 变化/清除必须换缓存键并重绘。 }
+procedure TestDiagUnderline;
+var
+  Buf: TBuffer;
+  Svc: TRowRenderService;
+  Fake: TFakeTokens;
+  Th: TTuiTheme;
+  DS: TTuiRowDecorStyle;
+  LRow: TTuiRowView;
+  LText: AnsiString;
+  LToks: TTuiTokenArray;
+  LBase: TStyle;
+  LPal: TTuiSyntaxStyleArray;
+  Runs: array[0..1] of TTuiDiagRun;
+begin
+  LBase := BaseStyle;
+  LPal := nil;
+  Th := TuiThemeBuild(ttGrokNight);
+  DS := TuiRowDecorStyleFor(Th);
+  Buf := TBuffer.CreateFilled(TRect.Make(0, 0, 24, 2), TCell(CELL_EMPTY));
+  Fake := TFakeTokens.Create;
+  Svc := TRowRenderService.Create(@Fake.Into);
+  try
+    LText := 'abcdef';
+    LToks := TokenizeLine(LText, lgNone);
+    LRow := MakeRow(LText, lgNone, 7, 1, LToks);
+    Runs[0].ColFrom := 1;
+    Runs[0].ColTo := 3;
+    Runs[0].Severity := 0;
+    Runs[1].ColFrom := 4;
+    Runs[1].ColTo := 6;
+    Runs[1].Severity := 2;
+    LRow.Decor := [rdDiag];
+    LRow.DiagRuns := @Runs[0];
+    LRow.DiagCount := 2;
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'diag first render misses');
+    CheckTrue(ColorEquals(Buf.CellAt(1, 0)^.Ul, DS.Diag[0].Ul),
+      'error underline at run start');
+    CheckTrue(ColorEquals(Buf.CellAt(2, 0)^.Ul, DS.Diag[0].Ul),
+      'error underline at run end');
+    CheckFalse(ColorEquals(Buf.CellAt(0, 0)^.Ul, DS.Diag[0].Ul),
+      'outside run keeps no error underline');
+    CheckTrue(ColorEquals(Buf.CellAt(4, 0)^.Ul, DS.Diag[2].Ul),
+      'info underline uses info color');
+    CheckTrue(ColorEquals(Buf.CellAt(1, 0)^.Fg, Buf.CellAt(0, 0)^.Fg),
+      'diagnostic keeps foreground');
+    CheckTrue(ColorEquals(Buf.CellAt(1, 0)^.Bg, LBase.Bg),
+      'diagnostic keeps background');
+    CheckTrue(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'diag row caches on repeat');
+
+    Runs[1].Severity := 1;
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'severity change must miss');
+    CheckTrue(ColorEquals(Buf.CellAt(4, 0)^.Ul, DS.Diag[1].Ul),
+      'warning underline repainted');
+
+    LRow.DiagCount := 0;
+    LRow.Decor := [];
+    CheckFalse(Svc.RenderLine(Buf, 0, 0, 12, LRow, LBase, LPal, DS, True),
+      'diag clear must miss');
+    CheckFalse(ColorEquals(Buf.CellAt(4, 0)^.Ul, DS.Diag[1].Ul),
+      'diag clear removes underline');
+  finally
+    Svc.Free;
+    Fake.Free;
+    Buf.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui rowrender (E3-T3 W1b)');
   T.Test('equivalence whole line (E3-T3)', @TestEquivalenceWholeLine);
@@ -1775,6 +1847,7 @@ begin
   T.Test('row decor glyphs (E3-T8)', @TestDecorGlyphs);
   T.Test('row decor priority (E3-T8)', @TestDecorPriority);
   T.Test('row decor cache key (E3-T8)', @TestDecorCacheKey);
+  T.Test('row diag underline (T6.2)', @TestDiagUnderline);
   T.Test('hashes and pins (E3-T3)', @TestHashes);
   T.Test('wrap breaks pure algorithm (E3-T6)', @TestWrapBreaksPure);
   T.Test('wrap breaks column-aware (E3-T6)', @TestWrapBreaksCols);
