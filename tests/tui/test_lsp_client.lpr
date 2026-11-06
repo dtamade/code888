@@ -18,6 +18,8 @@ uses
   nextpas.core.base,
   nextpas.core.test,
   nextpas.core.fs,
+  nextpas.core.json,
+  nextpas.core.json.value,
   nextpas.core.platform.env,
   nextpas.core.sync,
   nextpas.core.text.conv,
@@ -2153,6 +2155,114 @@ begin
   end;
 end;
 
+procedure TestBridgeRandomizedShadow;
+const
+  kEdits = 1000;
+var
+  Fake: TFakeLspClient;
+  Port: IEditorLspPort;
+  Ref, LNew, LRange, LParams, LIns, LActual: string;
+  Boundaries: array of Int64;
+  Inserts: array[0..7] of string;
+  Seed: Int64;
+  I, LStartIdx, LEndIdx, LInsIdx: Integer;
+  LStart, LEnd, LVersion: Int64;
+  LBefore: Integer;
+  LDoc: IJsonDocument;
+  LRoot: TJsonValue;
+
+  function NextRand: Int64;
+  begin
+    Seed := (Seed * 1103515245 + 12345) and $7FFFFFFF;
+    Result := Seed;
+  end;
+
+  procedure RebuildBoundaries;
+  var P, LLen: Integer;
+  begin
+    LLen := Length(Ref);
+    SetLength(Boundaries, 0);
+    for P := 0 to LLen do
+      if (P = 0) or (P = LLen) or
+        ((Ord(Ref[P + 1]) and $C0) <> $80) then
+        { 不把编辑点放进 CRLF 中间：否则会造出孤立 \r，而 LSP 服务器
+          对孤立 \r 是否换行并无统一口径；编辑器真实操作也不会拆 CRLF。 }
+        if not ((P > 0) and (P < LLen) and (Ref[P] = #13) and
+          (Ref[P + 1] = #10)) then
+        begin
+          SetLength(Boundaries, Length(Boundaries) + 1);
+          Boundaries[High(Boundaries)] := P;
+        end;
+  end;
+
+begin
+  Ref := 'ab' + #$E4#$B8#$AD + 'c' + #13#10 + 'de' + #10 +
+    #$F0#$9F#$98#$80 + 'f' + #10 + 'ghi';
+  Inserts[0] := '';
+  Inserts[1] := 'x';
+  Inserts[2] := 'ab';
+  Inserts[3] := #$E4#$B8#$AD;
+  Inserts[4] := #$F0#$9F#$98#$80;
+  Inserts[5] := #13#10;
+  Inserts[6] := 'a' + #10 + 'b';
+  Inserts[7] := 'XYZ';
+  Seed := 20261106;
+
+  Fake := TFakeLspClient.Create;
+  Fake.SetState(lcsReady);
+  Fake.SetInit('{"capabilities":{"hoverProvider":true}}');
+  Port := LspEditorBridgeCreate(Fake);
+  try
+    Port.DidOpen('rand.pas', Ref, 'text');
+    LVersion := 0;
+    for I := 1 to kEdits do
+    begin
+      RebuildBoundaries;
+      LStartIdx := Integer(NextRand mod Length(Boundaries));
+      LEndIdx := Integer(NextRand mod Length(Boundaries));
+      if LStartIdx > LEndIdx then
+      begin
+        LInsIdx := LStartIdx;
+        LStartIdx := LEndIdx;
+        LEndIdx := LInsIdx;
+      end;
+      LStart := Boundaries[LStartIdx];
+      LEnd := Boundaries[LEndIdx];
+      LInsIdx := Integer(NextRand mod Length(Inserts));
+      LIns := Inserts[LInsIdx];
+      LRange := LspRangeJson(Ref, LStart, LEnd);
+      CheckTrue(LspApplyByteChange(Ref,
+        EditorLspChangeMake(LStart, LEnd - LStart, LIns), LNew) =
+        larApplied, 'random reference apply #' + IntToStr(I));
+      Inc(LVersion);
+      LBefore := Fake.SentCount;
+      Port.DidChange('rand.pas', LVersion,
+        EditorLspChangeMake(LStart, LEnd - LStart, LIns));
+      CheckTrue(Fake.SentCount = LBefore + 1,
+        'random didChange sent #' + IntToStr(I));
+      LParams := Fake.SentParamsAt(Fake.SentCount - 1);
+      CheckTrue(Pos('"range":' + LRange, LParams) > 0,
+        'random range #' + IntToStr(I) + ' start=' + IntToStr(LStart) +
+        ' end=' + IntToStr(LEnd));
+      Ref := LNew;
+    end;
+
+    { 代际重启：bridge 必须用影子 buffer 全量重放，内容与参考串一致。 }
+    Fake.BumpGeneration;
+    CheckTrue(Port.Capabilities <> [], 'random caps after generation bump');
+    LParams := Fake.LastParams('textDocument/didOpen');
+    LDoc := JsonParse(LParams);
+    CheckFalse(LDoc.HasError, 'random replay params parse');
+    LRoot := LDoc.Root;
+    LActual := ViewStr(LRoot.ObjectGet('textDocument').ObjectGet('text'));
+    CheckEqual(Ref, LActual, 'random shadow equals reference after ' +
+      IntToStr(kEdits) + ' edits');
+    Port := nil;
+  finally
+    Fake.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -2203,6 +2313,7 @@ begin
     @TestBridgeResponsesAndFilters);
   T.Test('lsp bridge not-ready deferral (T6.1)', @TestBridgeNotReady);
   T.Test('lsp bridge 1MiB edit latency (T6.1)', @TestBridge1MiBEditLatency);
+  T.Test('lsp bridge randomized shadow (T6.1)', @TestBridgeRandomizedShadow);
   T.Test('lsp bridge resync/idempotence (T6.1)',
     @TestBridgeResyncAndIdempotence);
   if not T.Run then
