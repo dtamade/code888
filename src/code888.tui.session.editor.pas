@@ -258,6 +258,10 @@ type
       （按下时 caret 字节）+ 拖拽中标志；复制出口由会话注入。 }
     FGutW, FDragAnchor: Integer;
     FDragging: Boolean;
+    { T4.2：本页左键按下态——只有正文按下才置位；左键释放单点收口据此
+      决定是否清拖拽/自滚态并记 SessionClickUp，避免栏/弹层/页外吞 up
+      后留下泄漏态或污染连击窗口。 }
+    FLeftDown: Boolean;
     { T4.2：连击装配（SessionClickDown 单源；与消息面 S13b 同形，
       编辑页自持实例、互不干扰）+ 拖选自滚装订态（pointer-move 只写
       方向/速度/指针列，tick 只读不写，CONTRACT §76）。 }
@@ -591,6 +595,7 @@ begin
   FGutW := 0;
   FDragAnchor := 0;
   FDragging := False;
+  FLeftDown := False;
   SessionClickInit(FClick);
   FAutoDir := 0;
   FAutoSpeed := 0;
@@ -758,6 +763,7 @@ begin
   FBlockDirty := True;                   { 新面首帧整块铺底（顶替旧面板内容） }
   { T4.2：新面即新鼠标基线——旧拖拽/自滚装订态不得跨文件复活。 }
   FDragging := False;
+  FLeftDown := False;
   FDragAnchor := 0;
   SessionClickInit(FClick);
   FAutoDir := 0;
@@ -785,6 +791,7 @@ begin
   FRect := TRect.Make(0, 0, 0, 0);
   FBlockDirty := True;                   { 关面后右栏可能换手：下次开面重铺 }
   FDragging := False;
+  FLeftDown := False;
   FDragAnchor := 0;
   SessionClickInit(FClick);
   FAutoDir := 0;
@@ -901,25 +908,24 @@ begin
   Result := False;
   if (not FEd.IsOpen) or (FRect.Width = 0) or (FRect.Height = 0) then
     Exit;
+  { T4.2：左键释放单点收口——无论 up 落在正文/页脚栏/补全弹层/页外，
+    先清编辑页拖拽/自滚态并记 SessionClickUp（仅当本页确有正文左键按下），
+    各分支随后只做自身模型的事。否则栏/弹层/页外的早退会留下
+    FDragging/FAutoDir 泄漏：tick 永续自滚，或无按下的 mkDrag 仍改选区。 }
+  if (AKind = mkUp) and (AButton = mbLeft) and FLeftDown then
+  begin
+    FLeftDown := False;
+    FDragging := False;
+    FAutoDir := 0;
+    FAutoSpeed := 0;
+    FAutoX := 0;
+    SessionClickUp(FClick, ANowMs);
+  end;
   if (AX < Integer(FRect.X)) or
     (AX >= Integer(FRect.X) + Integer(FRect.Width)) or
     (AY < Integer(FRect.Y)) or
     (AY >= Integer(FRect.Y) + Integer(FRect.Height)) then
-  begin
-    { T4.2：拖拽在页外释放——rect 外事件不进入正文分支，但必须清自滚态，
-      否则 tick 会按最后方向永续滚动（页外释放 = 无拖拽意图）。这里
-      返回 False，让其他鼠标面照常处理本次 up；不消费事件。 }
-    if AKind = mkUp then
-    begin
-      FDragging := False;
-      FAutoDir := 0;
-      FAutoSpeed := 0;
-      FAutoX := 0;
-      if AButton = mbLeft then
-        SessionClickUp(FClick, ANowMs);
-    end;
-    Exit;
-  end;
+    Exit;                                { 页外不消费：上面的收口已执行 }
   Result := True;                        { 编辑页占右栏整块：带内一律归本页 }
   { T4.1：栏开且点/拖落在页脚行 → 路由到纯模型 HandleMouse（core
     TLineEdit 单击锚定/拖选/双击词/三击全选；滚轮仍留给宿主列表滚动）。
@@ -1005,6 +1011,7 @@ begin
         LY := AY - (Integer(FRect.Y) + 1);
         if (LY >= 0) and (LY < LRows) then
         begin
+          FLeftDown := True;             { 正文左键按下：up 单点收口的依据 }
           LX := AX - (Integer(FRect.X) + FGutW);
           LByte := FEd.ByteAtPoint(LX, LY);
           { T4.2：连击计时复用既有 SessionClickDown（同位 500ms 累加），
@@ -1111,17 +1118,7 @@ begin
         end;
       end;
     mkUp:
-      begin
-        FDragging := False;
-        FAutoDir := 0;
-        FAutoSpeed := 0;
-        FAutoX := 0;
-        { 连击窗口只由左键参与：SessionClickDown 只在 mbLeft 按下调用；
-          中键/右键释放若也写 LastMs，会把 500ms 窗口往前推，令紧随的
-          同位左键被误判双击（门测 ⑨b 钉住）。 }
-        if AButton = mbLeft then
-          SessionClickUp(FClick, ANowMs);
-      end;
+      begin end;                         { 左键 up 已由顶部单点收口处理 }
     mkMoved:
       begin end;
   end;

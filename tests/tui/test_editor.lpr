@@ -6024,6 +6024,25 @@ begin
     CheckFalse(Ctl.AutoScrollActive,
       'outside mouse up disarms autoscroll');
     CheckFalse(Ctl.TickAutoScroll, 'outside mouse up stops tick');
+
+    { ⑬ 页脚栏接管：正文按下 → 底边带（装订自滚）→ 页脚由栏分支消费
+      drag/up。左键 up 单点收口必须清正文拖拽/自滚态；否则 tick 永续，
+      且无按下的后续 mkDrag 仍会改选区。 }
+    Ctl.KeyOp(KeyCharEvent(Ord('f'), [kmCtrl]).Key, LEffects, LHandled);
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 10000, []);
+    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 6, 10010, []);  { LY=5 底边带 }
+    CheckTrue(Ctl.AutoScrollActive, 'footer takeover arms at bottom edge');
+    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 7, 10015, []);  { 页脚→栏分支 }
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 7, 10020, []);    { 栏分支吞 up }
+    CheckFalse(Ctl.AutoScrollActive, 'footer bar up clears autoscroll');
+    CheckFalse(Ctl.TickAutoScroll, 'footer bar up stops tick');
+    Ctl.Ed.Editor.SelectionSpan(LStart, LEnd);
+    LEndBefore := LEnd;
+    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 3, 10030, []);  { 无按下，必须惰性 }
+    Ctl.Ed.Editor.SelectionSpan(LStart, LEnd);
+    CheckEqual(Int64(LEndBefore), Int64(LEnd),
+      'footer bar up clears stale drag');
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
   finally
     LB.Free;
     Pv.Free;
