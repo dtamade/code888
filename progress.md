@@ -14734,3 +14734,17 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`make test-diagnostics` **6/6**（连跑 2×）；**负控 3 组**：A severity 1→information → 3/3（`lsp 1 error`）；B surrogate 不计 2 → 4/2（`byte pos after emoji surrogate pair` 17→18）；C per-file 帽失效 → 5/1（`cap keeps two` 2→4）；均逐字节 `RESTORE=IDENTICAL` 后 6/0。`check-modules` **307 单元 / edges=3031** 全登记；`check-core` 190 missing 0；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`/`gen-test-count`(3585)/`tui-suites-check`(35) PASS；`check-editor-1m` **12/12 PASS**。**聚合门如实**：`make test-tui` 在 load 27.67 下 test_loop 5 条超时假红（T-23 76ms 等）；隔离复跑 test_loop 132/1（仅 T-23 38ms，load 81.43），tail 9 套件全绿（statusproc 26、input 19、runner 14、terminal 25、dirty 7、editor 104、rowrender 21、lsp 41、diagnostics 6）。零 core 反哺。
 - 结论：诊断模型可供 L2 marks/underline 与 L3 面板消费；尚未接线渲染/端口轮询（按卡分层）。
 - 下一步：L2 诊断 → `TTextMarks`/sign/underline（复用既有 `FSignStyle` 行渲染单源）。
+
+## R948b–g — LSP 协议健壮性与 1MiB 热路径复核（2026-11-06）
+
+- 时间：开始 2026-11-06 18:10；结束 2026-11-06 20:35（CST）。
+- 目标：T6.1 三层落地后的独立加固——性能门、随机差分、JSON-RPC id 保真、configuration 形状、畸形帧头 fail-fast、能力声明闭环。
+- 改动（每项单独提交）：
+  - **R948b** `test(lsp)`：1MiB/10k 行真实 `IEditorLspPort.DidChange` 回归腿——500 次跨行插入，p50 ≤100µs、p99 ≤500µs（5× 仅防 O(n) 回归），并断言第 9000 行 line/character 正确。独立探针同路径 **p50 41.2µs / p99 57.0µs**（n=2000；旧全文 splice/扫描实现 p99≈14ms）。
+  - **R948c** `test(lsp)`：1000 次确定性随机差分——随机 UTF-8 边界插入/删除/替换（ASCII/CJK/emoji/CRLF，不拆 CRLF），逐次比对 bridge range 与纯函数参考，并用 `SessionGeneration` 重放核对全文影子。负控强制 line=0 时 multiline/1MiB/random 三腿精确红。
+  - **R948d** `fix(lsp)`：`LspParseEnvelopeEx` 输出原始 id JSON；服务器请求的 string id（如 `"cfg-1"`）回包与 `code888/serverRequest` 通知原样回显，不再强转成 0。
+  - **R948e** `fix(lsp)`：`workspace/configuration` 按 `params.items` 数量回等长 `null` 数组（帽 1024）；`TryTakeResponse` 也触发 `RefreshReady`，只轮询响应的消费方不会永久卡住 deferred didOpen。
+  - **R948f** `fix(lsp)`：`LspFrameDecodeEx` 三态（need-more/frame/bad-header）；畸形/重复/超长/缺 Content-Length 立即 `lroError`，不再留在缓冲里反复解析。fake server 增 `--mode bad-header`（发坏头后保持连接），纯层 + 进程层门测 <500ms。
+  - **R948g** `fix(lsp)`：initialize 声明 `workspace.configuration=true`，让已实现的 configuration 处理真正可达。
+- 验证：`make test-lsp-client` **45/45**（连跑 3×；fake selftest **7 modes PASS**）；R948b/c/e/f/g 各自负控红→逐字节 `RESTORE=IDENTICAL`→复绿；`check-modules` **edges=3032** 全登记；`docs-check` PASS；提交态计数经 `git archive` 独立 `gen-test-count --check` PASS（3589）。
+- 结论：LSP 协议面在性能、随机正确性、id 类型、configuration 形状、framing fail-fast、能力声明六处闭合；T6.2 诊断/页面注入仍由后续卡承接。
