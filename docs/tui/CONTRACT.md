@@ -5394,3 +5394,82 @@ layer 2 并同步 registry/allowlist，单独立刀，不在 T6.1 夹带。
 
 **I. 范围纪律**：本卡只落 transport/client/bridge + 门测；诊断渲染/问题
 面板（T6.2）、补全/hover/goto/rename/format/outline（T6.3）不在本卡。
+
+## 87. T6.1 L1 stdio transport 落地（2026-11-06，R946）
+
+**A. 单元与 API（`code888.lsp.transport`，layer 3）**
+
+| 面 | 契约 |
+|---|---|
+| `TLspTransportBase` | 抽象基类，client 只依赖此窄口；门测用脚本化子类覆盖队列/超时/取消/重启，**不起进程**。方法：`Start/Stop/IsRunning/TryWait/SendFrame/ReadFrame/PollStderr/StderrText/StderrDroppedBytes` |
+| `TLspStdioTransport` | 具体实现：`Command` + 三管道（stdin/stdout/stderr 全 `stPiped`）+ 默认 `NewProcessGroup(True)`；`SendFrame` 收**已成帧**字符串（framing 单源仍是 `code888.tools.lsp.codec`）；`ReadFrame(ATimeoutMs, out body, out err)` 返回 `lroFrame/lroTimeout/lroEof/lroError`；超时**保留半帧**，下次续读 |
+| `TLspStderrRing` | 64 KiB 尾环 + 累计丢弃字节；纯函数 `LspStderrRingAppend` 门测直驱 |
+| 线程契约 | `IChild`/管道非线程安全；同一实例只允许一个 worker 线程调用（client L2 负责） |
+| 依赖 | `nextpas.core.process*`（含 `process.pipe.PipeWaitReadable`）+ `code888.tools.lsp.codec`（layer 2）；零 tui/editor 依赖 |
+
+`SendFrame` 之所以收预成帧串而非 body：帧构造（`LspBuildRequest/LspBuildNotify`）
+已由 codec 单源提供，传输层再做一次 encode 会形成第二套 framing；client 侧
+调用即 `SendFrame(LspBuildRequest(id, method, params))`。写侧 `WriteAll` 循环
+处理短写，0 字节即显式失败。
+
+**B. 读帧预算（关键语义）**
+
+- 每次 `ReadFrame` 有**总预算**（`GetTickCount64` 起算），不是「每块 read 各等
+  一次」；预算内循环 `LspFrameDecode(FBuffer)` → `PipeWaitReadable(remaining)` →
+  `Read`，一次 read 可带回多帧（后续调用先吃缓冲）。
+- **0 预算 = 非阻塞 poll 一次**：先给 `PipeWaitReadable(0)` 机会再判超时。
+  不修则「管道里已有数据但 FBuffer 为空」会永远误报 `lroTimeout`（负控 C
+  精确红在 `zero-budget poll consumes available frame`）。
+- 超时返回 `lroTimeout` 且**不丢半帧**；EOF（read=0）返回 `lroEof`；读异常
+  返回 `lroError`。
+- **帧帽 16 MiB**：既查缓冲长度（防半帧无限增长），也在**解码成功后**再查
+  body 长度（最后一读可能恰好凑齐整帧，只查缓冲会漏）。超帽清缓冲 + 显式
+  `frame too large`，不 OOM、不假装成功（负控 A）。
+
+**C. 有界停止（稳定性修正）**
+
+`Stop`：先置 `FStdin=nil`（EOF 让服务器自行退出）→ `KillTree` → 10ms × 20
+有界 `TryWait` 收尸 → 仍未退出则显式 `Detach`。**不用 `IChild.Wait`**：core
+的 `Wait` 无超时，KillTree 后仍不退会卡住 worker/关闭路径；到点 Detach 是
+T1-3「join-or-detach 显式二选一」的 detach 分支。stderr 环不因 Stop 清空，
+供崩溃事后归因；重复 Stop 幂等。
+
+**D. stderr 环**
+
+64 KiB 尾环；裁剪点落在 UTF-8 续字节（`10xxxxxx`）时前移到下一个 lead
+byte（代价 ≤3 字节），诊断日志不为半个码位开天窗。`PollStderr` 非阻塞循环
+排水（服务端 stderr 写满会反压，client worker 每拍调用）；EOF/无数据即返回，
+不阻塞。
+
+**E. 门测（`test_lsp_client` 16/16，其中 T6.1 L1 11 腿）**
+
+| 腿 | 覆盖 |
+|---|---|
+| `transport handshake` | ok 模式真进程：initialize 响应按 id 解析 + 能力字段、shutdown 响应、exit 后干净退出码 0 |
+| `transport read timeout` | timeout 模式 300ms 无响应 → `lroTimeout`、`AErr=''`、服务器仍活 |
+| `transport crash stderr` | crash 模式 stdout EOF、stderr 含 `boom`、丢弃 0、退出码 3 |
+| `transport frame cap` | huge 模式 + 1 MiB 帽 → `lroError` + `frame too large` |
+| `stderr ring pure` | 尾环裁剪/丢弃计数/空块/cap 0/UTF-8 对齐两档 |
+| `transport bad-json` | 正确 framing + 非法 JSON：传输层**原样透传**不校验（协议判断归 client） |
+| `transport slow` | `--delay-ms 250`：帧最终到达且耗时 ≥180ms |
+| `transport huge under cap` | 2 MiB 合法帧在默认 16 MiB 帽下完整交付 |
+| `transport zero-budget poll` | 数据已在管道后 `ReadFrame(0)` 必须消费（负控 C 承重） |
+| `transport stop bounded` | timeout 模式 Stop <1s、重复 Stop 幂等 |
+| `transport fail-soft` | 未启动/可执行不存在：`SendFrame` 显式 `not started`、`Start` 显式 `spawn failed`、`IsRunning=False` |
+
+**F. 验收与证据**
+
+- `make test-lsp-client` **16/16**（11 条新腿全绿，连跑稳定；fake `--selftest`
+  6 modes 仍在同一目标内）。
+- 接口单编译 **0 warning / 0 error**；`check-modules` **edges=3009** 全登记
+  （transport 8 条边：codec + core base/exception/io.intf/process/process.base/
+  process.pipe/time）；`check-core` **190** capabilities（+4：process.pipe 单元、
+  `PipeWaitReadable`、thread.base 单元、`TWorkerThread`）missing 0；
+  `check-duplication`/`check-editor-structure`/`docs-check`/计数 3554 PASS。
+- **负控 3 组**：A 去掉帧帽两处检查 → `frame cap` 红；B 去掉 UTF-8 对齐 →
+  `stderr ring pure` 红（`ring skips whole split char`）；C 0 预算不 poll →
+  `zero-budget poll` 红（3.2s 后断言失败）。均逐字节 `RESTORE=IDENTICAL`
+  后重建复绿。
+- **范围纪律**：本层只有 IO 机制；协议状态/线程/队列/超时合成/取消/重启在
+  L2 client，UTF-16/影子文档/能力映射在 L4 bridge。`code888.tools.lsp` 行为
+  不变（未改一行），LSP 未启用时零开销。

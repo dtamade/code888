@@ -267,6 +267,14 @@ code888.hooks.runner	nextpas.core.base	baseline	-
 code888.hooks.runner	nextpas.core.platform.thread	baseline	-
 code888.hooks.runner	nextpas.core.sync	baseline	-
 code888.hooks.runner	nextpas.core.thread.channel	baseline	-
+code888.lsp.transport	code888.tools.lsp.codec	baseline	-
+code888.lsp.transport	nextpas.core.base	baseline	-
+code888.lsp.transport	nextpas.core.exception	baseline	-
+code888.lsp.transport	nextpas.core.io.intf	baseline	-
+code888.lsp.transport	nextpas.core.process	baseline	-
+code888.lsp.transport	nextpas.core.process.base	baseline	-
+code888.lsp.transport	nextpas.core.process.pipe	baseline	-
+code888.lsp.transport	nextpas.core.time	baseline	-
 code888.promptlib	code888.tools.skill	baseline	-
 code888.promptlib	nextpas.core.text.conv	baseline	-
 code888.promptlib	nextpas.core.text.utf8	baseline	-

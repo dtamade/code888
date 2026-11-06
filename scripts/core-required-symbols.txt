@@ -124,6 +124,10 @@ unit nextpas.core.platform.thread;	-	平台线程
 unit nextpas.core.platform.process.spawn;	-	进程 spawn
 unit nextpas.core.process;	-	进程 facade
 unit nextpas.core.process.child;	-	子进程
+unit nextpas.core.process.pipe;	-	管道就绪/排水（T6.1 LSP transport）
+PipeWaitReadable	-	单管道可读等待（T6.1 LSP transport 读帧预算）
+unit nextpas.core.thread.base;	-	TWorkerThread（T6.1 LSP client worker）
+TWorkerThread	-	显式 join/detach worker（T6.1 LSP client）
 unit nextpas.core.process.pty;	-	PTY
 unit nextpas.core.process.sandbox;	-	沙箱
 

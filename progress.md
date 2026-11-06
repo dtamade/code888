@@ -14654,3 +14654,21 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：纯文档/只读取证，无代码改动；`docs-check` 待本轮跑（§86 新增 + remediation/ROADMAP/progress 同步）。
 - 结论：T6.1 设计与复用边界冻结，可进入 L1 transport。
 - 下一步：L1 `code888.lsp.transport`（spawn/pipe/读超时/stderr 环）+ 假 server 冒烟；L2 client worker/队列/超时/取消；L3 bridge UTF-16/重放；L4 门测与收口。
+
+## R946 — T6.1 L1 stdio transport（2026-11-06）
+
+- 时间：开始 2026-11-06 16:40；结束 2026-11-06 18:05（CST）。
+- 目标：落 LSP stdio 传输叶——spawn/三管道/预成帧写/总预算读帧/stderr 环/有界停止，并对确定性假 server 六模式取证，供 L2 client 独占调用。
+- 改动：
+  - `src/code888.lsp.transport.pas`（新，layer 3）：`TLspTransportBase` 抽象窄口（client 只依赖它；L2 门测用脚本化假 transport 不起进程）+ `TLspStdioTransport`（`Command` 三管道 `stPiped` + 默认独立进程组；`SendFrame` 收预成帧串，framing 单源仍是 codec；`ReadFrame` 总预算 + `lroFrame/lroTimeout/lroEof/lroError` + 半帧保留；16MiB 帧帽；64KiB stderr 环 + UTF-8 对齐裁剪；`Stop` 有界 reap 后 Detach）。
+  - `tests/tui/test_lsp_client.lpr`：uses 扩 transport/codec/env/time/fs；假 server 路径根相对 + `build/bin/../..` 回退；新增 11 条 L1 腿（handshake/read timeout/crash stderr/frame cap/stderr ring pure/bad-json/slow/huge under cap/zero-budget poll/stop bounded/fail-soft），`python3` 可经 `CODE888_PYTHON` 覆盖。
+  - `scripts/core-required-symbols.txt`：登记 `nextpas.core.process.pipe`、`PipeWaitReadable`、`nextpas.core.thread.base`、`TWorkerThread`（client L2 将用）。
+  - 文档：CONTRACT §87（API/读预算/有界停止/stderr 环/门测矩阵/负控）、remediation T6.1 L1 块、ROADMAP T6.1 进行中 + L1 证据、module-registry `lsp` 行 transport 已落、`docs/testing.md` 计数 3554、allowlist regen edges=3009、本轮 progress。
+- 实测修正（非猜测）：
+  - **0 预算 must poll**：原实现先判 `elapsed >= timeout` 再 poll，`ReadFrame(0)` 即使管道有数据也恒 `lroTimeout`；改为预算 0 先给一次 `PipeWaitReadable(0)`，负控 C 精确红在 `zero-budget poll consumes available frame`。
+  - **帧帽解码后再验**：最后一读可能恰好凑齐整帧，只查 `FBuffer` 长度会漏超帽 body；改双检，负控 A 两项全摘后 `frame cap` 红。
+  - **Stop 禁用无超时 `IChild.Wait`**：KillTree 后仍不退会卡关闭路径；改 10ms×20 有界 `TryWait`，到点显式 `Detach`（T1-3 join-or-detach）。
+  - stderr 环裁剪点落 UTF-8 续字节时前移到 lead byte；负控 B 红在 `ring skips whole split char`。
+- 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-client` **16/16**（T6.0 5 + L1 11；连跑 2× 稳定，fake `--selftest` 6 modes 同日通过）；transport 单编译 **0 warning / 0 error**；`check-core` **190** capabilities missing 0；`check-modules` enforce PASS **edges=3009** registered=3009 unregistered=0 expired=0 dead=0；`check-duplication`/`check-editor-structure`（含两组负控）/`docs-check`/`gen-test-count`(3554) PASS。**负控 3 组**：A 帧帽双检全摘 → 15/1（`frame cap`）；B UTF-8 对齐摘除 → 15/1（`ring skips whole split char`）；C 0 预算不 poll → 15/1（3.2s 后 `zero-budget poll`）；均逐字节 `RESTORE=IDENTICAL` 后重建 16/0 复绿。零 core 反哺。
+- 结论：L1 完成，`TLspTransportBase` 窄口为 L2 client 提供可测试缝；实现顺序进入 client（worker 线程 + 有界队列 + 请求表/超时/取消/重启）。
+- 下一步：L2 `code888.lsp.client`（R947）。

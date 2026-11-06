@@ -2251,6 +2251,17 @@ end;
 > 落 layer 3、bridge 落 L4；worker 线程 + 有界队列，UI 只轮询；重启由 client
 > 发 `code888/serverRestarted`、bridge 在 UI 线程重放 didOpen（避免跨线程
 > 影子）。实现按 transport → client → bridge 分层推进，逐层门测绿。
+>
+> **L1 落地（2026-11-06，R946）**：`code888.lsp.transport` 完成——抽象基类
+> `TLspTransportBase`（client 只依赖此窄口，门测假 transport 不起进程）+
+> `TLspStdioTransport`（三管道、进程组、预成帧写、**总预算**读帧、半帧保留、
+> 16MiB 帧帽、64KiB stderr 环、有界 Stop）。关键实测修正：0 预算必须 poll
+> 一次（否则管道有数据也误报超时）、帧帽要在**解码后**再验 body、Stop 禁用
+> 无超时 `IChild.Wait`（200ms 后显式 Detach）。`test_lsp_client` **16/16**
+> （L1 11 腿：ok 握手/超时/崩溃 stderr/帧帽/环纯函数/bad-json/slow/huge/
+> 0 预算/有界停止/fail-soft），负控 3 组红→逐字节还原绿；`check-modules`
+> edges=3009、`check-core` 190 missing 0。下一步 L2 client（worker/队列/
+> 请求表/超时/取消/重启）。
 
 - **问题**：现有 `code888.tools.lsp` 是 agent 工具面，同步阻塞、无 timeout/cancel；编辑器未接 LSP。
 - **根因**：LSP 只按“工具调用”设计，没有面向编辑器的长生命周期会话。
