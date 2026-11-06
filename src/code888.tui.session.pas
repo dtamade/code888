@@ -1369,12 +1369,18 @@ end;
 
 function TuiSession.AutoScrollActive: Boolean;
 begin
-  Result := FPointerCtl.AutoScrollActive;
+  { T4.2：编辑页与消息/scrollback 选区自滚各自装订、由鼠标落点互斥；
+    两路任一活跃都必须进 16ms 档，否则边缘拖动会掉到空闲节拍。 }
+  Result := FEditorCtl.AutoScrollActive or FPointerCtl.AutoScrollActive;
 end;
 
 function TuiSession.TickAutoScroll: Boolean;
 begin
-  Result := FPointerCtl.TickAutoScroll;
+  { 同一 tick 单源：先推进编辑页（若装订），再推进消息面；两者互斥，
+    合并结果供 loop 求重渲。方向/速度只读不回写在各自 owner 内。 }
+  Result := FEditorCtl.TickAutoScroll;
+  if FPointerCtl.TickAutoScroll then
+    Result := True;
 end;
 
 function TuiSession.ViewRow0(AHeight: Integer): Int64;

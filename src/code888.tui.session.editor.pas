@@ -259,10 +259,10 @@ type
     FGutW, FDragAnchor: Integer;
     FDragging: Boolean;
     { T4.2：连击装配（SessionClickDown 单源；与消息面 S13b 同形，
-      编辑页自持实例、互不干扰）+ 拖出自滚每帧方向/速度（pointer-move
-      只算、tick 只读不回写，CONTRACT §76）。 }
+      编辑页自持实例、互不干扰）+ 拖选自滚装订态（pointer-move 只写
+      方向/速度/指针列，tick 只读不写，CONTRACT §76）。 }
     FClick: TSessionClick;
-    FAutoDir, FAutoSpeed: Integer;
+    FAutoDir, FAutoSpeed, FAutoX: Integer;
     FCopy: TEditorCopyFn;
     FPasteRead: TEditorPasteReadFn;     { T4.3：系统剪贴板读注入 }
     { T4.6 导航态（会话级单例持有，跨文件 Open/Close 存活；纯数据层为
@@ -402,6 +402,12 @@ type
     function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
       AX, AY: Integer; ANowMs: Int64;
       const AModifiers: TKeyModifiers): Boolean; overload;
+
+    { T4.2 拖选自滚：pointer-move 只装订方向/速度与指针列；tick 只读
+      这些值、先滚再用存下的指针列重命中选区头（grok/pointerctl 同序，
+      方向速度不回写以避免边界自激）。会话 TickAutoScroll 单源调用。 }
+    function AutoScrollActive: Boolean;
+    function TickAutoScroll: Boolean;
 
     { E3-T2 栏状态读口（门测 + 会话探针）：栏型 / 字段焦点 / 当前栏文
       （含命中计数；行文优先；未渲染过时按不裁剪构造）。 }
@@ -588,6 +594,7 @@ begin
   SessionClickInit(FClick);
   FAutoDir := 0;
   FAutoSpeed := 0;
+  FAutoX := 0;
   FCopy := nil;
   FPasteRead := nil;
   RebuildTabFill;
@@ -749,6 +756,13 @@ begin
   FSigRev := -1;
   FSigParamsRev := -1;
   FBlockDirty := True;                   { 新面首帧整块铺底（顶替旧面板内容） }
+  { T4.2：新面即新鼠标基线——旧拖拽/自滚装订态不得跨文件复活。 }
+  FDragging := False;
+  FDragAnchor := 0;
+  SessionClickInit(FClick);
+  FAutoDir := 0;
+  FAutoSpeed := 0;
+  FAutoX := 0;
   { 非 UTF-8 打开优先展示编码提示（保存按原编码回写）；其余沿用行尾归一提示。 }
   if LShape.Encoding <> feUtf8 then
     FEd.SetNote(FileShapeEncodingNote(LShape))
@@ -775,6 +789,7 @@ begin
   SessionClickInit(FClick);
   FAutoDir := 0;
   FAutoSpeed := 0;
+  FAutoX := 0;
   FGutW := 0;
 end;
 
@@ -880,7 +895,7 @@ var
   LClickCount, LAnchor, LTarget, LFrom, LTo: Integer;
   LGesture: TEditorGesture;
   LSrc: TEditorMiddleSource;
-  LDir, LSpeed, LSafeY: Integer;
+  LDir, LSpeed, LScrollRow: Integer;
   LPasteText: string;
 begin
   Result := False;
@@ -1059,28 +1074,21 @@ begin
         LX := AX - (Integer(FRect.X) + FGutW);
         { 既有拖选零改：带内只落一次 SelectToByte(锚, 当前点)。 }
         FEd.SelectToByte(FDragAnchor, FEd.ByteAtPoint(LX, LY));
-        { T4.2 拖出矩形 O(1) 帧驱动自滚：复用 SessionViewSelAutoScroll
-          （grok compute_autoscroll 同形，EDGE_THRESHOLD=2、速度 1/2/3/5）。
-          **只在越界（LY < 0 或 LY >= LRows）时推进 ≤1 帧**——带内边缘
-          带里的正常拖选不推进（否则会二次改选区端点，实测打红 3 条既有
-          拖选门测）；pointer-move 只算方向/速度、tick 只读不回写
-          （CONTRACT §76 E），不引入定时器状态机。 }
-        if (LY < 0) or (LY >= LRows) then
+        { T4.2 拖选自滚：pointer-move 只装订方向/速度（grok
+          compute_autoscroll 同形，EDGE_THRESHOLD=2、速度阶梯 1/2/3/5），
+          真正推进在 TickAutoScroll（tick 只读不回写，避免边界自激）。
+          顶部越界（页头 LY<0）先钳到 0 再判——SessionViewSelAutoScroll
+          只拒「内容带之上」，不钳则顶部自滚永远不可达（实测缺陷）。
+          边缘带内（0/1 与 LRows-2/LRows-1）也装订：指针停在带上即持续
+          滚，是编辑器惯例；tick 前不会二次改选区，故既有拖选门测零回归。 }
+        FAutoX := LX;
+        LScrollRow := LY;
+        if LScrollRow < 0 then
+          LScrollRow := 0;
+        if SessionViewSelAutoScroll(LScrollRow, 0, LRows, LDir, LSpeed) then
         begin
-          if SessionViewSelAutoScroll(LY, 0, LRows, LDir, LSpeed) then
-          begin
-            FAutoDir := LDir;
-            FAutoSpeed := LSpeed;
-            FEd.ScrollPage(LDir * LSpeed, LRows);
-            { 滚动一帧后把选区头跟到新的同屏点（越界拖出仍持续更新）。 }
-            FEd.SelectToByte(FDragAnchor, FEd.ByteAtPoint(LX,
-              LY - LDir * LSpeed));
-          end
-          else
-          begin
-            FAutoDir := 0;
-            FAutoSpeed := 0;
-          end;
+          FAutoDir := LDir;
+          FAutoSpeed := LSpeed;
         end
         else
         begin
@@ -1093,11 +1101,41 @@ begin
         FDragging := False;
         FAutoDir := 0;
         FAutoSpeed := 0;
+        FAutoX := 0;
         SessionClickUp(FClick, ANowMs);
       end;
     mkMoved:
       begin end;
   end;
+end;
+
+function TEditorPageCtl.AutoScrollActive: Boolean;
+begin
+  Result := FEd.IsOpen and FDragging and (FAutoDir <> 0) and
+    (FAutoSpeed > 0);
+end;
+
+function TEditorPageCtl.TickAutoScroll: Boolean;
+var
+  LRows, LEdgeY: Integer;
+begin
+  Result := False;
+  if not AutoScrollActive then
+    Exit;
+  LRows := Integer(FRect.Height) - 2;    { 头 1 + 脚 1，与 ApplyMouse 同口径 }
+  if LRows < 1 then
+    Exit;
+  { 先滚、再用存下的指针列重命中选区头（pointerctl / grok 同序：
+    「scroll first, then re-hit-test the head」）。滚到内容尽头时
+    ScrollPage 返回 False → 本拍无实际位移，不报重绘。 }
+  if not FEd.ScrollPage(FAutoDir * FAutoSpeed, LRows) then
+    Exit;
+  if FAutoDir < 0 then
+    LEdgeY := 0
+  else
+    LEdgeY := LRows - 1;
+  FEd.SelectToByte(FDragAnchor, FEd.ByteAtPoint(FAutoX, LEdgeY));
+  Result := True;
 end;
 
 function TEditorPageCtl.KeyOp(const AEv: TKeyEvent;

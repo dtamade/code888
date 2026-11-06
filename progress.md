@@ -14531,3 +14531,25 @@
 - 验证：`make docs-check` PASS（check-editor-plan 全字段 + 出站链接 OK）。R938 收尾证据沿用：test_editor 104/104、test_session 242/242、test-tui 33 全绿、test_loop 3×（唯一失败为既有 T-23 共享负载 flake）、check-editor-1m 12 门+mem PASS、check-core 186 missing 0、check-modules edges=2983、结构/重复/codelink PASS；负控 2 组红→`RESTORE=IDENTICAL` 绿。
 - 结论：T4.2 整卡（R936–R939）完成（app-only 7/8，core 项带证据暂缓）；W3 3B 链 `T4.1→T4.3→T4.2` 全部完成。ROADMAP 下一卡 = **T4.5 命令面板、帮助与键位自定义**（3C 剩卡）；T5.1 仍暂缓。
 - 下一步：T4.5（R940 起）。
+
+## R940 — T4.5 开工裁决与状态落盘（2026-11-06）
+
+- 时间：开始 2026-11-06 17:35；结束 2026-11-06 18:05（CST）。
+- 目标：纠正 ROADMAP 指针（T4.2 DONE → T4.5 进行中），更正 T4.5 卡片过期名，补 AGENTS#3 三仓实证对照与 CONTRACT 设计裁决，锁定命令面板/帮助/键位自定义的单源与范围。
+- 只读取证结论：
+  - **命令目录已存在**：`code888.tui.slash` 提供 `TuiSlashCommands`（25+ 命令：Name/Group/Icon/Desc）、`TuiSlashMatch` fuzzy、`TSlashRegistry` 第三方注册面（`Open=False` 默认关）；执行路径 `TuiMsgSlashCommand`→`SlashPush` 与 slash 菜单 Enter 同一 reducer 路径。→ 命令面板**复用既有目录与执行路径**，不造第二套注册表。
+  - `/help` 现为 S37「打开 slash 菜单」（`app.pas:1449`）；T4.5 的 Ctrl+K 帮助 overlay 新增且与目录/键位同源，`/help` 语义保持兼容。
+  - `tui.keybinds` 现有 4 动作（cancel/subview_next/scroll_top/scroll_bottom）+ `TKeySpec{Ctrl,Alt,Unbound}`（**无 Shift**）+ `ParseKeybindValue`/`SpecMatches`/`KeybindSpecText`/`KeybindMapText`；`T0.6` 撤下了零消费者的 leader/help API（`KeybindActionAll` 4 项保留）。
+  - **卡片过期名**：`tui.picker` 不存在（实际 `session.picker`/`session.pickerctl`/`session.view.picker`）；门测纯层落 `test_input.lpr`、装配落 `test_session.lpr`。
+  - 三仓实证（AGENTS#3）：grok `Ctrl+P` 命令面板（slash 命令与动作同列，`?` 备选）；opencode `ctrl+p` 搜索式面板；codex TUI 无面板，但 `keymap.rs` 具「确定性优先级 + 运行时唯一性强制 + 带配置路径的可操作错误」——冲突检测直接借该模型。
+- 裁决（写进 CONTRACT §80）：
+  - **注册表单源**：复用 `code888.tui.slash`；「禁用命令不显示」= 只在活动注册集内（内置 + `Open` 时第三方），不臆造运行态门控。
+  - **执行单源**：面板 Enter → `TuiMsgSlashCommand`→`SlashPush`（同一路径）。
+  - **键位 additive**：`TKeySpec.Shift` + `kbaCommandPalette`/`kbaHelp` + `shift+` 解析 + 默认 `ctrl+shift+p`/`ctrl+k`，既有 4 动作默认零变；`KeybindConflictText` 纯判据（借 codex 模型，冲突提示不拒绝加载）。
+  - **纯层新单元** `session.commands`：活动集/过滤（复用 `TuiSlashMatch`）/跟随（转发 `TuiPickerFollowTop`）/帮助行（键位段 + 命令段，机械一致）。
+  - **装配**：`TTuiState.Command{Open,Filter,Sel,HelpOpen,HelpTop}` + reducer 两动作 + `KeyCommandPalette`/`KeyHelpOverlay`（`KeyThemePicker` 同级）+ `session.view.commands` 渲染（`ModalRenderBox`）+ `OverlayActive`。
+  - **性能/兼容**：打开 ≤1 帧、过滤 O(命令数)、1MiB 门零回归、既有 slash/`/help`/4 动作键位零变、core 零反哺。
+- 改动：`docs/plans/ROADMAP.md`（T4.5 进行中 + 架构裁决 + 三仓实证）、`docs/tui/remediation.md`（卡片顶部三仓对照/R940 状态/涉及范围更正，字段名保持 plan checker 可解析）、`docs/tui/CONTRACT.md` §80（A 注册表 / B 键位扩展 / C 纯层 / D 装配 / E 性能兼容 / F 验收）、本轮 progress。
+- 验证：`make docs-check` PASS（check-editor-plan 全字段 + 出站链接 OK）；本轮零代码改动，T4.2 收尾证据（test_editor 104/104、test_session 242/242、test-tui 33 全绿、check-editor-1m 12 门+mem PASS、check-core 186、check-modules edges=2983）沿用。
+- 结论：L1 验收通过；下一步 L2 纯层（keybinds Shift/两动作/冲突 + `session.commands`）+ `test_input.lpr` 门测。
+- 下一步：L2 实现（R941）。

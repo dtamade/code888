@@ -1745,6 +1745,18 @@ end;
 > W3 3B 链 `T4.1→T4.3→T4.2` 全部完成；下一卡按 3C = **T4.5 命令面板、
 > 帮助与键位自定义**（T4.8 已完成）。T5.1 仍暂缓（core main 脏）。
 >
+> **R940 复核修正（2026-11-06）**：R939「拖出矩形持续更新」在实现层只做到
+> **每个鼠标事件推进一帧**——`FAutoDir/FAutoSpeed` 只写不读、无 tick 消费者，
+> 指针停在带外后不再推进；且顶部 `LY=-1` 被 `SessionViewSelAutoScroll` 的
+> `ATop=0` 拒绝，顶部自滚不可达。R940 按 pointerctl 范式补齐：`mkDrag` 只
+> 装订方向/速度/指针列（顶部钳到 0，底部保留超调走 1/2/3/5 阶梯），
+> `TEditorPageCtl.TickAutoScroll` 先滚再用存下的 X 重命中选区头（只读不回写）；
+> `TuiSession.AutoScrollActive/TickAutoScroll` 把编辑页并入既有单源，loop
+> `SyncTickCadence` 分派后立即进 16ms 档（零新定时器）。门测 `editor page
+> gestures` ⑩⑪ 覆盖 tick 前进/选区增长/松手失活/顶部越界；负控删顶部钳制
+> 精确红在 `top overshoot arms autoscroll`（103/1）→ 逐字节还原绿。
+> 详见 `CONTRACT.md` §80；自滚语义以 §80 为准。
+>
 #### T4.2 鼠标完整性（2d）
 
 - **问题**：无双击选词、三击选行、Shift+点击、中键、横向滚轮；拖出编辑区停止更新。
@@ -1867,13 +1879,27 @@ end;
 - **兼容/迁移**：新增注释键位；配对已默认开，行为不变。
 - **完成标准**：注释矩阵绿；`test_editor` 既有 75 腿不回归。
 
+> **T4.5 三仓对照（R940，AGENTS#3）**：三家 TUIs 都有或曾讨论命令面，按设计点择优：
+>
+> | 设计点 | 借鉴 | 拒绝 | 理由 |
+> |---|---|---|---|
+> | 面板键位与内容 | grok `Ctrl+P` 命令面板（slash 命令与动作同列，`?` 备选绑定）+ opencode `ctrl+p` 搜索式面板 | codex（TUI 无面板）；自建第二套命令表 | 面板默认键按本卡 `Ctrl+Shift+P`（可配置），内容直接复用既有 slash 目录 |
+> | 命令注册表 | 本仓 `code888.tui.slash`（`TuiSlashCommands` + `TSlashRegistry` + `TuiSlashMatch` fuzzy + Group/Icon/Desc） | 新注册表 / 重写匹配器 | 25+ 命令已具备完整元数据与第三方注册面（默认关），全局规则 §8 单源 |
+> | 执行路径 | `TuiMsgSlashCommand`→`SlashPush`（与 slash 菜单 Enter 同一 reducer 路径） | 面板另建执行器 | 同一命令同一语义，零双实现；`/help` 保持 S37 打开 slash 菜单（兼容），Ctrl+K overlay 新增且同源 |
+> | 键位冲突 | codex `keymap.rs`「确定性优先级 + 运行时唯一性强制 + 带配置路径的可操作错误行文」 | 静默后写覆盖 / 只告警不检测 | 卡片要求冲突检测；codex 是可操作错误的最佳对照 |
+> | 帮助生成 | 从同一注册表 + 键位表机械生成（帮助与键位一致） | 手写帮助文本 | 「帮助与键位一致」由构造保证，门测钉住 |
+>
+> **R940 状态**：裁决落盘（本节 + `CONTRACT.md` §80），实现按 L2 纯层（keybinds 扩展 +
+> `session.commands`）→ L3 装配（state/keyroute/view/reducer）→ L4 全量验证推进。
+> 零 core 反哺；面板打开 ≤1 帧（纯状态翻转 + 一次渲染）、过滤 O(命令数)。
+>
 #### T4.5 命令面板、帮助与键位自定义（3d）
 
 - **问题**：无命令面板/帮助/键位自定义；leader 帮助未接线（T0.6 删除）。
 - **根因**：键位系统只有固定映射。
 - **目标形态**：`Ctrl+Shift+P` 命令面板；`Ctrl+K` 帮助 overlay；键位配置文件可覆盖；冲突检测。
 - **整改方案**：命令注册表（id/标题/可用性/执行）；面板复用 `tui.picker` 的过滤/列表与 `ModalRenderBox` 外框；帮助从注册表生成；键位解析复用 `tui.keybinds`；冲突行文。
-- **涉及范围**：`tui.keybinds.pas`、`session.keyroute.pas`、`session.pas`、`tui.picker`、`tests/tui/test_input.lpr`。
+- **涉及范围**：`tui.keybinds.pas`（additive 扩展 Shift + 两动作 + 冲突纯判据）、`session.keyroute.pas`（`KeyCommandPalette`/`KeyHelpOverlay`）、`session.pas`（渲染装配）、`app.pas`（`TTuiState.Command` 子态 + reducer 分支 + `TTuiAction` 两值）、`session.view.commands`（新纯渲染单元；卡片旧名 **`tui.picker` 不存在**，实际 picker 家族为 `session.picker`/`session.pickerctl`/`session.view.picker`，本卡只复用其纯跟随函数）、`tests/tui/test_input.lpr`（纯层：shift 解析/冲突/过滤/帮助行）+ `test_session.lpr`（装配：开关/过滤/Enter 执行/Esc）。命令目录复用 `code888.tui.slash`（零改）。
 - **API/架构调整**：新增命令注册接口；键位配置 schema。
 - **实现顺序**：注册表 → 面板 → 帮助 → 配置 → 冲突。
 - **前置依赖**：T3.2。

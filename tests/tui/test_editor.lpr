@@ -5871,7 +5871,7 @@ var
   LB: TBuffer;
   LFail, LText: string;
   Pv: TPasteProvider;
-  LStart, LEnd: Integer;
+  LStart, LEnd, LI, LTopBefore, LEndBefore: Integer;
   LEffects: array[0..1] of TTuiEffect;
   LHandled: Boolean;
 begin
@@ -5884,6 +5884,9 @@ begin
   try
     Ctl.SetPasteReadHook(@Pv.Read);
     LText := 'hello world foo'#10'second line bar'#10'third baz qux';
+    { 自滚门测需要 >1 屏内容：追加 40 行填充（前 3 行断言保持不变）。 }
+    for LI := 1 to 40 do
+      LText := LText + #10 + 'filler ' + IntToStr(LI);
     CheckTrue(Ctl.Open('g.txt', LText, tfrOk, System.Length(LText), False,
       True, '', LFail), 'gesture page opens');
     Ctl.Render(LB, L);
@@ -5973,11 +5976,32 @@ begin
       'bar middle leaves body text');
     Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
 
-    { ⑩ 拖出矩形仍更新：mkDrag 越界触发 1 帧自滚（既有带内拖选零回归） }
+    { ⑩ 拖出矩形：mouse-drag 只装订自滚，tick 推进并持续更新选区头 }
     Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 1, 8000, []);
-    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 7, 8010, []);  { LY=6 越界 }
+    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 7, 8010, []);  { LY=6=LRows 越界 }
     CheckTrue(Ctl.Ed.HasSelection, 'drag out of band keeps selection');
+    CheckTrue(Ctl.AutoScrollActive, 'drag out of band arms autoscroll');
+    LTopBefore := Ctl.Ed.TopRow;
+    Ctl.Ed.Editor.SelectionSpan(LStart, LEnd);
+    LEndBefore := LEnd;
+    CheckTrue(Ctl.TickAutoScroll, 'autoscroll tick scrolls down');
+    CheckTrue(Ctl.Ed.TopRow > LTopBefore,
+      'autoscroll tick advances top row');
+    Ctl.Ed.Editor.SelectionSpan(LStart, LEnd);
+    CheckTrue(LEnd > LEndBefore, 'autoscroll tick grows selection head');
+    CheckTrue(Ctl.TickAutoScroll, 'second autoscroll tick scrolls');
     Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 7, 8020, []);
+    CheckFalse(Ctl.AutoScrollActive, 'mouse up disarms autoscroll');
+    CheckFalse(Ctl.TickAutoScroll, 'tick inert after mouse up');
+
+    { ⑪ 顶部越界：页头 LY=-1 也装订（钳到 0），tick 向上滚（实测缺陷回归） }
+    Ctl.ApplyMouse(mkDown, mbLeft, kGut + 2, 4, 9000, []);
+    Ctl.ApplyMouse(mkDrag, mbLeft, kGut + 2, 0, 9010, []);  { LY=-1 页头 }
+    CheckTrue(Ctl.AutoScrollActive, 'top overshoot arms autoscroll');
+    LTopBefore := Ctl.Ed.TopRow;
+    CheckTrue(Ctl.TickAutoScroll, 'autoscroll tick scrolls up');
+    CheckTrue(Ctl.Ed.TopRow < LTopBefore, 'autoscroll tick moves top row up');
+    Ctl.ApplyMouse(mkUp, mbLeft, kGut + 2, 0, 9020, []);
   finally
     LB.Free;
     Pv.Free;

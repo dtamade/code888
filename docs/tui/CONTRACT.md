@@ -4822,3 +4822,112 @@ missing 0、`check-modules` edges=**2983**、结构/重复/codelink/`docs-check`
 （3531）全绿。**负控 2 组**（忽略 `ANowMs` / 断开中键 `ReadPasteText`）
 均红 → 逐字节还原 `RESTORE=IDENTICAL` 复绿。零 core 源码改动、
 零 1MiB 门回归、零既有单击/拖选回归。
+
+> **R940 复核修正**：上表「拖出矩形持续更新 ✅」在 R939 时仅做到「每个鼠标
+> 事件推进一帧」——`FAutoDir/FAutoSpeed` 无 tick 消费者，指针停在带外即停；
+> 且顶部 `LY=-1` 被 `ATop=0` 拒绝（顶部自滚不可达）。R940 已补 tick 消费侧
+> 与顶部钳制，见 §80；自滚语义以 §80 为准。
+
+## 80. T4.2 L3.1 自滚 tick 消费侧与顶部越界修正（2026-11-06，R940）
+
+> R939 收口复核发现两处真实缺口（不静默维持「已完成」）：① `mkDrag` 只在
+> 鼠标事件到达时 `ScrollPage` 一帧，`FAutoDir/FAutoSpeed` 只写不读、无 tick
+> 消费者——指针停在带外后不再推进，「拖出持续更新」名不副实；②
+> `SessionViewSelAutoScroll(LY, 0, LRows, ...)` 的 `ATop=0` 把页头
+> `LY=-1` 判为「内容带之上」直接拒绝，**顶部自滚不可达**。R940 按
+> `session.pointerctl` 成熟范式补齐，既有手势/选区语义零改。
+
+**A. 装订与推进分离（pointer-move 只写，tick 只读）**：
+- `mkDrag` 只做三件事：既有 `SelectToByte(锚, ByteAtPoint(LX, LY))` 零改；
+  `FAutoX := LX`；`SessionViewSelAutoScroll(clamp(LY, 0), 0, LRows, ...)`
+  写 `FAutoDir/FAutoSpeed`。**不在事件里 `ScrollPage`**，避免事件与 tick
+  双推进。
+- `TickAutoScroll`：先 `ScrollPage(FAutoDir * FAutoSpeed, LRows)`，再以
+  `FAutoX` + 边缘行（上 0 / 下 `LRows-1`）重新命中并 `SelectToByte`——
+  「scroll first, then re-hit-test the head」与 pointerctl/grok 同序。
+  方向/速度只读不回写（边界自激教训同 `drag_autoscroll_no_bounce`）。
+- 顶部越界：`LY < 0` 先钳到 0 再判（页头那 1 行仍属顶部边缘带）；底部保留
+  超调距离，1/2/3/5 阶梯可达（实测 `LY=LRows` → 距离 3 → 2 行/拍）。
+- `mkUp` / `Open` / `Close` 清 `FAutoDir/FAutoSpeed/FAutoX`；删除未用变量
+  `LSafeY`。边缘带（上 0/1、下 `LRows-2/LRows-1`）也装订：tick 前不改选区，
+  故既有 3 条带内拖选门测零回归；tick 后才持续滚，是编辑器惯例。
+
+**B. 会话 / loop 单源（零新定时器）**：
+- `TuiSession.AutoScrollActive := FEditorCtl.AutoScrollActive or
+  FPointerCtl.AutoScrollActive`（两路由鼠标落点互斥）；
+- `TuiSession.TickAutoScroll` 先推编辑页、再推消息面，合并结果供 loop 求重渲；
+- loop 既有 `SyncTickCadence`（分派后调用）与 `OnTick` 直接消费该单源 →
+  拖拽事件后立即进 16ms 档，**不新增 loop 分支/线程/定时器**。
+
+**C. 验收**：`test_editor` **104/104**（`editor page gestures` ⑩ 新增
+`AutoScrollActive`/tick 前进/选区头增长/松手失活；⑪ 顶部页头越界装订 +
+tick 上滚）；**负控**：删除顶部钳制 → 精确红在
+`top overshoot arms autoscroll`（103/1），逐字节还原
+`RESTORE=IDENTICAL` 复绿。其余门禁见 R940 progress（test_session /
+test_loop / test-tui / check-editor-1m / check-core / check-modules /
+结构·重复·codelink·docs-check）。零 core 反哺、零 1MiB 门回归。
+
+## 80. T4.5 命令面板 / 帮助 / 键位自定义 — 开工设计裁决（2026-11-06，R940）
+
+> 三仓实证对照（R940）：grok `Ctrl+P` 命令面板（slash 命令与动作同列，
+> `?` 备选绑定，`docs/user-guide/04-slash-commands.md`）；opencode `ctrl+p`
+> 搜索式命令面板（`packages/web/src/content/docs/tui.mdx:413`）；codex TUI
+> **无**命令面板，但其 `codex-rs/tui/src/keymap.rs` 以「确定性优先级
+> （context→global fallback→defaults）+ 运行时唯一性强制 + 带配置路径的
+> 可操作错误」解析键位——本卡冲突检测直接借该模型。
+
+**A. 命令注册表 = 复用既有 slash 目录（不造第二套）**：
+`code888.tui.slash.TuiSlashCommands` 已提供 25+ 内置命令的
+`Name/Group/Icon/Desc`、`TuiSlashMatch` fuzzy 匹配、`TSlashRegistry`
+第三方注册面（`Open=False` 默认关）；面板与帮助都从**同一目录**取数。
+「禁用命令不显示」判据 = **只在活动注册集内**（内置 + `Open` 时的第三方），
+不臆造运行态门控。执行 = `TuiMsgSlashCommand(name)` →
+既有 `SlashPush`（与 slash 菜单 Enter 完全同路径，零第二执行器）。
+`/help` 保持 S37「打开 slash 菜单」语义不变（兼容）；`Ctrl+K` 帮助
+overlay 是新增面，内容与 slash 目录/键位表同源。
+
+**B. 键位 additive 扩展（`code888.tui.keybinds`，既有 4 动作默认零变）**：
+- `TKeySpec` 末尾增 `Shift: Boolean`（旧构造 `SpecOf` 恒 False；
+  `Unbound` 语义不变）。
+- `TKeybindAction` 末尾增 `kbaCommandPalette`、`kbaHelp`；`KeybindActionAll`
+  扩到 6；`KeybindActionName`/`TryParseKeybindAction` 同步。
+- `ParseKeybindValue` 接受 `shift+`（与 ctrl/alt 任意顺序）；`SpecMatches`
+  纳入 Shift；`KeybindSpecText` 回写 `shift+`。
+- `TKeybindMap` 末尾增 `CommandPalette`/`Help`；`DefaultKeybinds` 置
+  `ctrl+shift+p` / `ctrl+k`。
+- `MatchKeybind` 映射到 `TTuiAction.taCommandPalette`/`taHelpOverlay`
+  （追加到枚举尾部，内存序、非持久化 ABI）。
+- 冲突检测纯函数 `KeybindConflictText(const AMap): string`：同一键被两个
+  非 Unbound 动作占用 → 返回一行可操作行文（列出两动作名 + 键名），否则
+  `''`。默认表无冲突（门测钉住）；配置覆盖产生冲突时状态行提示但**不拒绝**
+  加载（保留用户配置，可操作提示）。
+
+**C. 纯层 `code888.tui.session.commands`（新单元，零 IO）**：
+| 面 | 契约 |
+|---|---|
+| `TuiCommandSet(const AReg: TSlashRegistry): TuiCommandMetaArray` | 活动命令集（内置 + `Open` 时第三方） |
+| `TuiCommandFiltered(const ACmds; const AFilter): TSessionPickerIndexArray` | 复用 `TuiSlashMatch` fuzzy；空过滤 = 全量 |
+| `TuiCommandFollowTop(ACurTop, ATotal, ASelRow): Integer` | 转发 `session.picker.TuiPickerFollowTop`（单源） |
+| `TuiHelpRows(const ACmds; const AMap): TStringArray` | 帮助行 = 键位段（6 动作 `名 键`）+ 命令段（`图标 名称 描述`）；帮助与键位一致由构造保证 |
+
+**D. 装配**：`TTuiState.Command` 子态 `{Open, Filter, Sel, HelpOpen, HelpTop}`
+（默认全关）；reducer 处理 `taCommandPalette`/`taHelpOverlay` 翻标志；
+`TKeyRouteCtl.KeyCommandPalette` 吞键（chars/Backspace/Up/Down/Home/End/
+Enter/Esc，Enter → `FDispatch(TuiMsgSlashCommand(name))`）；
+`KeyHelpOverlay`（Esc 关、Up/Down/PageUp/PageDown 滚）。两者插在
+`KeyOp` 的已开浮层段（`KeyThemePicker` 同级，先于编辑器/全局），并纳入
+`OverlayActive`。渲染 `session.view.commands`（`ModalRenderBox` 外框 +
+`TuiCommandFiltered` + `TuiCommandFollowTop`；行文截断复用既有显示宽单源），
+经 `TFrameCtl` 转发、`session.pas` 在既有 overlay 装配点调用。
+
+**E. 性能 / 兼容 / 范围**：
+- 打开面板 ≤1 帧：纯状态翻转 + 一次渲染；过滤 O(命令数)（25 量级 fuzzy）。
+- 1MiB 产品门零回归：面板/帮助不触碰编辑正文/行取面。
+- 既有 slash 菜单、`/help`、4 个可重绑动作默认键**零变**；新配置可选。
+- §6.4 不做项不进本卡；core 零反哺。
+
+**F. 验收**：L2 `test_input.lpr`（shift 解析/往返、6 动作默认表、冲突检测
+正反例、过滤 fuzzy/空过滤、跟随、帮助行与键位一致）；L3 `test_session.lpr`
+（Ctrl+Shift+P 开面板、过滤、Enter 执行 slash 命令、Esc 关；Ctrl+K 开帮助、
+滚动、Esc 关；OverlayActive 生效）。负控至少一组（断开 Enter 执行/冲突检测
+应红）。L4 全量门 + 文档 + 提交。
