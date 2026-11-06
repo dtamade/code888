@@ -211,6 +211,7 @@ begin
 end;
 
 function CrcHex(const APayload: string): string; forward;
+function FirstDiff(const A, B: string): Integer; forward;
 
 { 头部 CRC 单源：用占位 hcrc 重建与落盘完全同形的头，CRC32 覆盖全部头字段
   （含 v/seq/assistant/site/delta_count/bytes/crc32/truncated/reason）。
@@ -617,6 +618,8 @@ var
   Head, Body: string;
   H: TFlightRecHead;
   Turn: TFlightRecTurn;
+  M: TMessage;
+  Err, Actual: string;
 begin
   AInfo := Default(TFlightRecInfo);
   AInfo.Path := APath;
@@ -651,9 +654,28 @@ begin
     AReason := 'crc_mismatch';
     Exit;
   end;
-  Result := ParsePayload(Body, H.Assistant, H, Turn, AReason);
-  if (not Result) and (AReason = '') then
-    AReason := 'bad_payload';
+  if not ParsePayload(Body, H.Assistant, H, Turn, AReason) then
+  begin
+    if AReason = '' then
+      AReason := 'bad_payload';
+    Exit;
+  end;
+  { R928：body 可解析不等于可回放——与 FlightRecVerify/session replay 同判据：
+    deltas 折叠结果必须等于录制里的 expected。旧实现只看 body 解析，写入方
+    写错 expected / 录制被重写（CRC 自洽）时 verify 仍报 headers_ok。 }
+  if not FoldStreamDeltas(Turn.Deltas, H.Assistant, M, Err, Turn.ThinkMs) then
+  begin
+    AReason := 'fold_failed:' + Err;
+    Exit;
+  end;
+  Actual := MessageToJSON(M);
+  if Actual <> Turn.Expected then
+  begin
+    AReason := 'expected_mismatch at byte ' +
+      IntToStr(FirstDiff(Turn.Expected, Actual));
+    Exit;
+  end;
+  Result := True;
 end;
 
 function FlightRecLoad(const APersistDir, AAssistantId: string;

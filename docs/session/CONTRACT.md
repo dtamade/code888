@@ -690,3 +690,9 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 触发：真机把 `.replay/r*.json` 的 body 改成非法 JSON（头 CRC 不变）后，`session verify` 仍 `ok=True errors=0 warnings=0` + `info flightrec headers_ok`，而 `session replay --all` 报 `load_failed:crc_mismatch` RC=2——五面体检对录制 body 假阴性。
 - 修法：owner 层新增 `FlightRecProbe(path, out info, out reason)`（只读；与 `FlightRecLoad` 共用 `ParseHead`/`CrcHex`/`ParsePayload` 单源）：头 + body CRC + JSON + deltas 全解析。`CheckFlightRec` 对每条头健康且未 truncated 的录制调用它；失败 → **error** `flightrec bad_payload`（detail `turn=… reason=crc_mismatch|bad_payload|bad_delta:…`），与 R909 坏头同级（录制不可回放）；`truncated` 仍是 warn（SIGKILL 半写，R911 预期）。`headers_ok` 仅在坏头=0 且坏 body=0 时出现。
 - 证据：门测 `R926 flightrec body integrity`（先红后绿）；真机坏 body `session verify --format json` → `ok=false errors=1` + `flightrec bad_payload detail=turn=msg-r926-8 reason=crc_mismatch` **EXIT=2**；健康会话仍 `ok=true` + `headers_ok`；`FULL=1 make check-crash-matrix` RC=0（崩溃半写录制仍按 truncated warn，不误报）。负控：移除 probe 调用 → 门测 `body tamper fails verify` 红，还原绿。
+
+## R928 飞行记录语义对账（2026-11-06；只增不改旧节）
+
+- 触发：R926 已验 body CRC/JSON/deltas 解析，但 `expected` 与 deltas 折叠结果不一致时 `session verify` 仍 `headers_ok`；真机构造 CRC 自洽、`expected={"id":"wrong"}` 的录制后，verify `ok=True` 而 `session replay --all` 报 `mismatch at byte 8`。
+- 修法：`FlightRecProbe` 在 `ParsePayload` 成功后调用与 `FlightRecVerify` 相同的 `FoldStreamDeltas` + `MessageToJSON`，把折叠结果与录制 `expected` 逐字节对账；失败原因 `fold_failed:<err>` / `expected_mismatch at byte <N>`（首差单源 `FirstDiff`），由 `CheckFlightRec` 落 `flightrec bad_payload` error（退出 2）。与 replay 的 expected 对账同判据，不再两套。
+- 证据：门测 `R928 flightrec expected mismatch`（先红后绿）；负控移除语义对账 → 1 红，逐字节还原绿。真机：verify **EXIT=2**、`ok=false errors=1`、`detail=turn=msg-r928-8 reason=expected_mismatch at byte 8`；`session replay --all` 同 `mismatch at byte 8`（EXIT=1）。健康录制/R926 body tamper 腿均保持绿。

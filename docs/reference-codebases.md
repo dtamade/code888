@@ -1137,6 +1137,23 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.protocol.types.pas`（`TURN_CONTENT_FILTER_*` + `StreamDeltasContentFiltered`）、`src/code888.runtime.turn.pas`（记录/执行前失败）、`src/code888.runtime.subagent.pas`（soFoldError）、`src/code888.runtime.compact.pas`（摘要/收尾过滤）、`src/code888.provider.responses.pas`（refusal.delta + incomplete reason）、`src/code888.provider.anthropic.pas`（refusal）。门测：`R927 responses stream filters`、`R927 anthropic refusal stream`、`R927 content filter fails turn`、`R927 k78 content filter`、`R927 compact summary content filter`。负控：runtime 两处退回静默 → 2 红；provider 两处退回 → 2 红；压缩两处退回 → 1 红；逐字节还原全绿。真机：EXIT=1 + 具名错误 + Failed + 零 assistant/零 tool_result；`session verify` 干净。
 
+### 3.51 飞行记录语义对账（R928，2026-11-06）
+
+> 触发：R926 的 `FlightRecProbe` 验了头 + body CRC + JSON + deltas 解析，但不折叠、不比对 `expected`。真机构造「CRC 自洽、body 合法、expected 写错」的录制后，`session verify` 仍 `ok=true`/`headers_ok`，而 `session replay --all` 报 `mismatch at byte 8`——完整性命令对「语法可解析但语义不可回放」的录制假阴性。
+
+| 维度 | 三仓真源行为 | code888 R928 前 | R928 后 |
+|---|---|---|---|
+| 持久化记录可解码 | **codex**：`decode_rollout_line` 走类型化解码，payload 语义不合法即 `Err`（`rollout/src/tests.rs:105-108`）；**opencode**：`decodeMessageRow` 对每行做 schema 解码（`session/history.ts:207`），不是只看 JSON；**grok**：JSONL 历史按类型反序列化，不可解析行具名 warn + `*.corrupt`（`session/storage/jsonl/mod.rs:1075-1095`） | body 解析通过即判健康；expected/fold 不验 | probe 折叠 deltas 并与 expected 逐字节对账，失败原因与 replay 同词（`fold_failed:*` / `expected_mismatch at byte N`） |
+| verify 与 replay 判据 | 一套解码/校验 | `FlightRecVerify` 有 fold/expected，`FlightRecProbe` 没有——同一录制两个结论 | probe 复用 `FoldStreamDeltas`/`MessageToJSON`/`FirstDiff`，verify 与 replay 同判据 |
+| 健康/损坏边界 | 语法损坏与语义损坏都不可当健康 | R926 只收语法/CRC | 语法/CRC（R926）+ 语义 expected（R928）双层；truncated 仍 warn |
+
+**borrow / reject**：
+- **借**三家「持久化记录必须按类型/语义解码成功才算可载入」：JSON 可解析只是必要非充分。
+- **拒**在 verify 里新写一套 fold/比较：直接复用 `FlightRecVerify` 已在用的 `FoldStreamDeltas` + `MessageToJSON` + `FirstDiff`，一套判据两个入口。
+- **不声称**自动修复语义不一致录制：verify 只报错退出 2；用户可删派生录制或重录（R913 明确不自动改 flightrec）。
+
+**证据落点**：`src/code888.session.flightrec.pas`（`FlightRecProbe` 语义对账）、`src/code888.session.integrity.pas`（沿用 `flightrec bad_payload` error）、`tests/session/test_session.lpr`（`R928 flightrec expected mismatch`）。负控：移除语义对账 → 门测 1 红，还原绿。真机：verify EXIT=2 + `expected_mismatch at byte 8`，replay 同 `mismatch at byte 8`。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

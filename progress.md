@@ -14396,3 +14396,27 @@
   - `ttest_entries=3527`（+5）。
 - 结论：内容过滤从「静默成功」收敛为「具名失败 + 内容不落盘 + 工具不执行」，并让两家 provider 的流式终态与非流 core 口径一致。
 - 下一步：静态门 + `FULL=1 check-crash-matrix` / `check-server-e2e` + 显式列文件提交 R927；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象时 core 丢弃导致 code888 无法区分「无约束」与「远端坏 schema」——需 core 反哺 `InputSchemaInvalid`/原文保留；或 `session verify` 对录制做 `expected`/fold 语义比对）。
+
+## R928 — 飞行记录语义对账（2026-11-06）
+
+- 时间：开始 2026-11-06 16:18，结束 2026-11-06 16:55。
+- 目标：`session verify` 对飞行记录「body 可解析 + CRC 正确但 expected 与 deltas 折叠结果不一致」的假阴性；与 `session replay` 判据对齐。
+- 真机复现（旧行为）：fake provider 会话录制后，用脚本重写 `expected={"id":"wrong"}` 并重算 `bytes`/`crc32`/`hcrc32`（CRC 自洽）→ `session verify` **EXIT=0**、`ok=True errors=0`、`flightrec headers_ok`；`session replay --all` 报 `mismatch at byte 8` **EXIT=1**。
+- 三仓依据（§3.51）：codex `decode_rollout_line` 类型化解码（`rollout/src/tests.rs:105-108`）；opencode `decodeMessageRow` 逐行 schema 解码（`session/history.ts:207`）；grok JSONL 按类型反序列化 + 不可解析行具名 warn/`*.corrupt`（`session/storage/jsonl/mod.rs:1075-1095`）。三家都要求语义解码成功，非仅 JSON 可解析。
+- 改动：
+  - `src/code888.session.flightrec.pas`：`FlightRecProbe` 在 `ParsePayload` 成功后 `FoldStreamDeltas` + `MessageToJSON`，与 `Turn.Expected` 逐字节比对；失败 `fold_failed:<err>` / `expected_mismatch at byte <N>`（`FirstDiff` 前向声明复用）；`CheckFlightRec` 既有 `bad_payload` error 路径自动承接。
+  - `tests/session/test_session.lpr`：`R928 flightrec expected mismatch`（录制 expected 写错 → `SessionIntegrityCheck` False + `flightrec`/`bad_payload`/`expected_mismatch` finding）。
+- 验证：
+  - 失败优先：`build/bin/test_session --filter="R928"` **0/1/0**（`expected mismatch fails verify`）；修后 **1/0/0**；R926 body tamper 腿仍 1/0/0。
+  - 实现级负控：移除 probe 语义对账 → R928 1 红；逐字节还原 → 1/0/0 绿。
+  - 真机正控：CRC 自洽 + 错 expected → verify **EXIT=2**、`ok=false errors=1`、`flightrec bad_payload detail='turn=msg-r928-8 reason=expected_mismatch at byte 8'`；`session replay --all` 同 `mismatch at byte 8`（EXIT=1）；健康会话 `headers_ok`。
+  - 全量（外部 load 8–11）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1405/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **246/0/0**（`SESSION_FULL_RC=0`，含 R928 新门）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**（T-23 524ms 通过）。
+    - post 8 目标：**POST_RC=0**，14 套件 **698/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3521 passed / 0 failed / 6 skipped**（= R927 3520 + R928 净 +1）。日志 `r928-pre.log` / `r928-session.log` / `r928-session-full.log` / `r928-tui-post.log`。
+  - e2e 基础设施（本轮旁证，独立提交）：`scripts/check_server_e2e.py` 的 `RpcClient._read_frames` 旧实现按「凑够 N 个帧」收敛，daemon 事件帧先到会被当成响应（失败 HOME 里 turn 已完成并 Idle；手动完整握手 `turn/run` 0.065s 正常）。改为共享 `_read_rpc`：以本次 JSON-RPC 响应 id 为唯一收敛条件，`want` 仅保留「事件+响应都到」的 create 语义；UDS/TCP 两客户端同源；`wait_exit` 在 daemon 未退出时 kill 并返回 -9，避免单个检查中断矩阵。加固后连续 **4 次** `FULL=1 make check-server-e2e` 全 **RC=0**（日志 `r928-e2e-stable-{1..4}.log`）。
+  - `ttest_entries=3528`（+1）。
+- 结论：verify 的飞行记录面从「语法/CRC 可解析」升级为「可回放」——与 replay 共用 fold/expected 判据，不再一个录制两个结论。
+- 下一步：静态门 + 显式列文件提交 R928 / e2e 修复；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象时 core 丢弃导致 code888 无法区分「无约束」与「远端坏 schema」——需 core 反哺 `InputSchemaInvalid`/原文保留；或 `session verify` 的 against-session 真源对账：verify 目前只验录制自洽，尚未与 events.jsonl 折叠结果比（replay --against 已做））。

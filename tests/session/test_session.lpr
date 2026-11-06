@@ -9764,6 +9764,47 @@ end;
 
 { R910：完整性体检——健康会话绿；中段坏事件行 / meta 漂移 / 坏 journal
   必须具名，且不能因为 LoadSession 抛错就只回一句 session corrupt。 }
+{ R928：body 可解析 + CRC 正确，但 expected 与 deltas 折叠结果不一致
+  （写入方 bug / 被重写录制）→ verify 必须报错，与 session replay 的
+  expected 对账同判据；旧实现只解析 body，给 headers_ok 假阴性。 }
+procedure TestR928IntegrityExpectedMismatch;
+var
+  Home, WKey, Dir: string;
+  S: TSession;
+  R: TIntegrityReport;
+  Deltas: array[0..1] of TStreamDelta;
+  NoThink: TInt64Array;
+  I: Integer;
+  Found: Boolean;
+begin
+  Home := FRDir('r928expected');
+  MkdirAll(Home, PermDirDefault);
+  S := CreatePersistedSession(Home, '/ws/r928expected', 'r928e');
+  WKey := S.WorkspaceKey;
+  Dir := S.PersistDir;
+  S.RecordMessage(MakeTextMessage('m', mrUser, 'hello'), 'test');
+  S.Free;
+  NoThink := nil;
+  Deltas[0] := FRTextDelta('actual');
+  Deltas[1] := FREndDelta;
+  try
+    CheckTrue(FlightRecRecord(Dir, 'msg-r928', 'round', '{"id":"wrong"}',
+      Deltas, NoThink), 'record ok');
+    CheckFalse(SessionIntegrityCheck(Home, WKey, 'r928e', Dir, R),
+      'expected mismatch fails verify');
+    Found := False;
+    for I := 0 to High(R.Findings) do
+      if (R.Findings[I].Severity = isvError) and
+         (R.Findings[I].Face = 'flightrec') and
+         (R.Findings[I].Code = 'bad_payload') and
+         (Pos('expected_mismatch', R.Findings[I].Detail) > 0) then
+        Found := True;
+    CheckTrue(Found, 'named expected_mismatch finding');
+  finally
+    if DirectoryExists(Home) then RemoveAll(Home);
+  end;
+end;
+
 { R926：飞行记录 body 损坏必须让 session verify 报 error——旧实现只看
   头，给出 headers_ok 假阴性；session replay 已能报 crc_mismatch。 }
 procedure TestR926IntegrityFlightRecBody;
@@ -10055,6 +10096,7 @@ begin
   T.Test('R909 flightrec corrupt visible', @TestFlightRecCorruptVisible);
   T.Test('R910 session integrity check', @TestSessionIntegrityCheck);
   T.Test('R926 flightrec body integrity', @TestR926IntegrityFlightRecBody);
+  T.Test('R928 flightrec expected mismatch', @TestR928IntegrityExpectedMismatch);
   T.Test('R912 session verify is read-only', @TestSessionIntegrityReadOnly);
   T.Test('R913 session integrity repair', @TestSessionIntegrityRepair);
   T.Test('R917 integrity finding counts single-source', @TestIntegrityFindingCountsSingleSource);
