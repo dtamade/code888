@@ -1795,6 +1795,7 @@ code888.tui.editor.mouse	code888.tui.editor.view	baseline	-
 code888.tui.editor.mouse	code888.tui.port	baseline	-
 code888.tui.editor.mouse	code888.tui.selection	baseline	-
 code888.tui.editor.mouse	nextpas.core.text.width	baseline	-
+code888.tui.editor.mouse	nextpas.core.tui.event	baseline	-
 code888.tui.editor.mouse	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.navkey	nextpas.core.tui.event	baseline	-
 code888.tui.editor.navstate	nextpas.core.base	baseline	-

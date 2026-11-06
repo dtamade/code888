@@ -58,6 +58,7 @@ uses
   code888.tui.editor.options,
   code888.tui.editor.find,
   code888.tui.editor.findbar,
+  code888.tui.editor.mouse,
   code888.tui.session.clipboard,
   code888.tui.lex,
   code888.tui.editor.complete,
@@ -4123,6 +4124,105 @@ begin
     'body no selection -> insert caret');
 end;
 
+{ T4.2 L2 — 编辑页鼠标手势纯判据（零 IO / 零第二套状态机）。
+  连击计时由装配层调 SessionClickDown（本腿只喂连击数）；词/行边界
+  转发 selection.SelWord/SelLine（含 CJK 与宽字符、空行、纯空白行）。 }
+procedure TestEditorGesturePureT42;
+var
+  G: TEditorGesture;
+  LSrc: TEditorMiddleSource;
+  LStart, LLen, LFrom, LTo: Integer;
+  LB: Boolean;
+begin
+  { ① 连击数 → 手势：1 单击 / 2 选词 / 3 选行 / ≥4 重置单击 / 0 单击 }
+  CheckTrue(EditorGestureDecide(1, False, mbLeft) = egCaret, '1 click -> caret');
+  CheckTrue(EditorGestureDecide(2, False, mbLeft) = egWord, '2 clicks -> word');
+  CheckTrue(EditorGestureDecide(3, False, mbLeft) = egLine, '3 clicks -> line');
+  CheckTrue(EditorGestureDecide(4, False, mbLeft) = egCaret,
+    '>=4 clicks resets to caret (CONTRACT 76 D)');
+  CheckTrue(EditorGestureDecide(5, False, mbLeft) = egCaret, '5 clicks -> caret');
+  CheckTrue(EditorGestureDecide(0, False, mbLeft) = egCaret, '0 clicks -> caret');
+
+  { ② Shift 优先于多击；中键优先于一切；右键/无按钮 = 无动作 }
+  CheckTrue(EditorGestureDecide(2, True, mbLeft) = egExtend,
+    'shift wins over double click');
+  CheckTrue(EditorGestureDecide(3, True, mbLeft) = egExtend,
+    'shift wins over triple click');
+  CheckTrue(EditorGestureDecide(1, False, mbMiddle) = egMiddlePaste,
+    'middle button -> paste');
+  CheckTrue(EditorGestureDecide(3, True, mbMiddle) = egMiddlePaste,
+    'middle wins over shift/clicks');
+  CheckTrue(EditorGestureDecide(1, False, mbRight) = egNone, 'right -> none');
+  CheckTrue(EditorGestureDecide(1, False, mbNone) = egNone, 'no button -> none');
+
+  { ③ 中键源：恒 CLIPBOARD，不碰 PRIMARY / OSC52 读 }
+  CheckTrue(EditorGestureMiddle(mbMiddle, LSrc), 'middle source ok');
+  CheckTrue(LSrc = emsClipboard, 'middle source = clipboard only');
+  CheckFalse(EditorGestureMiddle(mbLeft, LSrc), 'left is not middle');
+  CheckFalse(EditorGestureMiddle(mbRight, LSrc), 'right is not middle');
+
+  { ④ 双击选词：ASCII 词 / 空白段 / 分隔符 / CJK 与 ASCII 同类 / 宽字符列 }
+  EditorGestureWordRange('foo bar baz', 5, LStart, LLen);
+  CheckEqual(Int64(4), Int64(LStart), 'word bar start byte');
+  CheckEqual(Int64(3), Int64(LLen), 'word bar len');
+  { 空白段点击：SelWord 既定语义 = 无词不选 [0,0)（纯层只转发、不改写）；
+    装配层据此退化为单击（CONTRACT §76 D「双击空白」= 落 caret） }
+  EditorGestureWordRange('foo   bar', 4, LStart, LLen);
+  CheckEqual(Int64(0), Int64(LStart), 'whitespace click -> no word start');
+  CheckEqual(Int64(0), Int64(LLen), 'whitespace click -> zero len');
+  { 'a界b'：CJK 与 ASCII 同类 → 整段 [0,5)（5 字节 = a 1 + 界 3 + b 1，
+    selection t13l 语义；字节范围非显示列） }
+  EditorGestureWordRange('a界b', 1, LStart, LLen);
+  CheckEqual(Int64(0), Int64(LStart), 'CJK+ASCII same-class start');
+  CheckEqual(Int64(5), Int64(LLen), 'CJK+ASCII same-class byte len');
+  { 宽字符：'ab中文cd' 点显示列 4 → 同类整段 [0,10)（10 字节），
+    证明 ACol 按列而非字节解析 }
+  EditorGestureWordRange('ab中文cd', 4, LStart, LLen);
+  CheckEqual(Int64(0), Int64(LStart), 'wide-char word start (col not byte)');
+  CheckEqual(Int64(10), Int64(LLen), 'wide-char word full byte run');
+  { 空行 / 纯空白行：无词可选（Len=0，装配层退化为单击） }
+  EditorGestureWordRange('', 0, LStart, LLen);
+  CheckEqual(Int64(0), Int64(LLen), 'empty line no word');
+  EditorGestureWordRange('   ', 1, LStart, LLen);
+  CheckEqual(Int64(0), Int64(LStart), 'blank line no word start');
+  CheckEqual(Int64(0), Int64(LLen), 'blank line no word len');
+
+  { ④b 双击空白显式降级（纯函数，装配层不自己判零长） }
+  CheckTrue(EditorGestureWordDecide('foo   bar', 4, LStart, LLen) = egCaret,
+    'double-click whitespace degrades to caret');
+  CheckTrue(EditorGestureWordDecide('foo bar baz', 5, LStart, LLen) = egWord,
+    'double-click real word stays egWord');
+  CheckEqual(Int64(4), Int64(LStart), 'WordDecide returns word start');
+  CheckEqual(Int64(3), Int64(LLen), 'WordDecide returns word len');
+  CheckTrue(EditorGestureWordDecide('', 0, LStart, LLen) = egCaret,
+    'double-click empty line -> caret');
+  CheckTrue(EditorGestureWordDecide('   ', 1, LStart, LLen) = egCaret,
+    'double-click blank line -> caret');
+
+  { ⑤ 三击选行：整行范围（含多字节） }
+  EditorGestureLineRange('hello world', LStart, LLen);
+  CheckEqual(Int64(0), Int64(LStart), 'line start 0');
+  CheckEqual(Int64(11), Int64(LLen), 'line len ASCII');
+  EditorGestureLineRange('a中b', LStart, LLen);
+  CheckEqual(Int64(0), Int64(LStart), 'line start multibyte');
+  CheckEqual(Int64(5), Int64(LLen), 'line len bytes (a+3+b)');
+  EditorGestureLineRange('', LStart, LLen);
+  CheckEqual(Int64(0), Int64(LLen), 'empty line len 0');
+
+  { ⑥ Shift 扩选：规范化端点 + 无选区标记 }
+  LB := EditorGestureExtend(1, 10, 3, LFrom, LTo);
+  CheckTrue(LB, 'extend has existing selection');
+  CheckEqual(Int64(3), Int64(LFrom), 'extend normalizes from');
+  CheckEqual(Int64(10), Int64(LTo), 'extend normalizes to');
+  LB := EditorGestureExtend(1, 3, 10, LFrom, LTo);
+  CheckTrue(LB, 'extend forward');
+  CheckEqual(Int64(3), Int64(LFrom), 'extend forward from');
+  CheckEqual(Int64(10), Int64(LTo), 'extend forward to');
+  LB := EditorGestureExtend(0, 7, 7, LFrom, LTo);
+  CheckFalse(LB, 'no selection -> caret fallback');
+  CheckEqual(Int64(7), Int64(LFrom), 'caret fallback from');
+end;
+
 { ── E3-T2 匹配器单源（纯函数层）：smart-case / 整词 / 不重叠 / 上限 /
   二分相交 / 全部替换（literal，非正则）/ 行号解析 / 栏文格式 ── }
 procedure TestFindMatcher;
@@ -7626,6 +7726,7 @@ begin
   T.Test('editor page mouse (E3-T5)', @TestEditorPageMouse);
   T.Test('editor page clipboard (E3-T5)', @TestEditorPageClipboard);
   T.Test('clipboard wired (T4.3)', @TestEditorClipboardWiredT43);
+  T.Test('editor gesture pure (T4.2)', @TestEditorGesturePureT42);
   T.Test('editor page render caret/tab/selection (R27)',
     @TestEditorPageRenderCaretTabSelection);
   T.Test('editor changed marks (E3-T8)', @TestEditorChangedMarks);

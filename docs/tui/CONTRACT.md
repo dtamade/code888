@@ -4663,8 +4663,12 @@ main 干净后开 worktree 回补**；本轮交付 app-only 子集（零 core �
   `FClickCount := 0`（回到单击）。两者都是既有单源、语义不同。编辑页纯判据
   **显式定义 ≥4 击 = 重新计为单击**（与 `TLineEdit` 栏面一致、可预期），
   并在门测覆盖 1/2/3/4 击；消息面 `SessionClickDown` 原语义零改。
-- 双击空白（无词）：按 `SelWord` 的「空白连续段」语义选中该空白段（tmux 同形），
-  不置拖选位；门测覆盖空行/纯空白行。
+- 双击空白（无词）：**实测修正（R937）**——既有 `selection.SelWord` 对空白/
+  分隔符段点击返回 `[0,0)`（只选词类段，tmux 三分类里空白段不入选区），
+  纯层只转发不改写既有单源；故装配层在 `ALenByte=0` 时**退化为单击**
+  （落 caret、不置拖选位），不做「选中空白段」。门测覆盖空行/纯空白行/
+  空白段点击，断言 `[0,0)` 与决策回退。"
+  
 - 中键读 **CLIPBOARD**（`cliptext` 既有裁决 `CONTRACT.md:358/:964`），不读 X11
   PRIMARY（中键瞬态选择，误读会把框选当源）；不实现 OSC52 读（三仓零命中）。
 - 中键在**栏开**时按 T4.3 焦点路由写当前字段（不落正文）；栏收时写正文 caret。
@@ -4693,3 +4697,36 @@ L3 装配门测（真 `TEditorPageCtl` 手势矩阵 + `ANowMs` 透传 + 中键 `
 `test_loop`/`test-tui`/`check-editor-1m`/`check-core`/`check-modules`/
 结构·重复·链接·docs-check）+ 文档同步 + 提交。core 干净后另开 worktree 回补
 横向滚轮与终端 ClickCount 真路径（登记 `core-required-symbols.txt`）。
+
+## 77. T4.2 L2 鼠标手势纯判据落地（2026-11-06，R937）
+
+**归属裁决（高复用，全局规则 §8）**：不新建 `editor.mouse.gesture` 单元——
+既有 `code888.tui.editor.mouse`（E3-T5 视觉行寻址）**已 uses
+`code888.tui.selection`**，词边界单源同文件；纯判据直接落该单元 interface，
+零新单元、零新增 `tui.event` 之外的 allowlist 边（只有
+`editor.mouse → nextpas.core.tui.event` 一条，因 `TMouseButton` 需要）。
+
+| 面 | 契约 |
+|---|---|
+| `TEditorGesture` | `egNone/egCaret/egWord/egLine/egExtend/egMiddlePaste/egAutoScroll` |
+| `EditorGestureDecide(AClickCount, AShift, AButton)` | 中键优先 → `egMiddlePaste`；非左键 → `egNone`；Shift 优先于多击 → `egExtend`；1/2/3 击 → `egCaret/egWord/egLine`；**≥4 击显式重置 `egCaret`**（与 core `TLineEdit.HandleMouse` 三击后 `FClickCount:=0` 的栏面语义一致，`SessionClickDown` 消息面零改）。计时仍由装配层调既有 `SessionClickDown`（同位 500ms），纯层只接「连击数」，不复制计时常量 |
+| `EditorGestureWordRange` / `EditorGestureLineRange` | 直接转发 `selection.SelWord` / `SelLine`（**零第二套边界**）；`SelWord` 的 `ACol` 是显示列、返回**字节**范围（CJK 与 ASCII 同类、宽字符感知） |
+| `EditorGestureWordDecide` | 装配层唯一调用面：`WordRange` 零长 → `egCaret`（见下修正），否则 `egWord` |
+| `EditorGestureExtend` | 规范化 `(anchor, target)` 端点 + 无既有选区标记（执行面 `SelectToByte`） |
+| `EditorGestureMiddle` | 恒 `emsClipboard`（CLIPBOARD only，不碰 PRIMARY / OSC52 读） |
+| `egAutoScroll` / 越界方向速度 | **不重写**：装配层直接调既有 `SessionViewSelAutoScroll`（grok `compute_autoscroll` 同形，EDGE_THRESHOLD=2、速度 1/2/3/5、pointer-move 只算、tick 只读） |
+
+**实测修正（§76 D 双击空白裁决更新）**：探针实证 `selection.SelWord` 对
+空白/分隔符段点击返回 `[0,0)`（只选**词类**段），并非原先设想的「选中
+空白连续段」。按「不改既有单源、纯层只转发」原则，改为 **`ALenByte=0`
+→ 退化为单击 `egCaret`**（不选中空白段），并把该降级收敛到纯函数
+`EditorGestureWordDecide`（装配层不自己判零长）。门测覆盖空行 / 纯空白行 /
+空白段点击；`'a界b'` 实测 `[0,5)`（5 字节）、`'ab中文cd'` 列 4 实测
+`[0,10)`，均按 `SelWord` 真实语义断言（字节范围非列、ACol 按列解析）。
+
+**验收**：`test_editor` **103/103**（`editor gesture pure (T4.2)`：1/2/3/4/5/0 击、
+Shift 优先、中键三态、CLIPBOARD-only 源、ASCII 词 / 空白段零长 / CJK+ASCII
+同类 / 宽字符列↔字节 / 空行 / 纯空白行、`WordDecide` 降级、整行字节范围、
+Shift 端点规范化、无选区回退）。`check-core` **186** missing 0（`tui.event`
+原已登记）、`check-modules` edges=**2980** 全登记、
+结构/重复/`docs-check`（3530）PASS。零 core 源码改动。

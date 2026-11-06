@@ -1714,6 +1714,15 @@ end;
 > 自动化只能做单元层，PTY/手工矩阵如实标「不可用项有 `[环境限制]` 证据」。
 > 实现按 L2 纯判据 → L3 装配 → L4 验证/负控推进。
 >
+> **L2 落地（2026-11-06，R937）**：纯手势判据落既有
+> `code888.tui.editor.mouse`（复用同单元 `selection` 词边界单源，零新单元）；
+> `EditorGestureDecide`（连击/Shift/中键，≥4 击重置单击）、
+> `EditorGestureWordRange/LineRange`（转发 `SelWord/SelLine`）、
+> `EditorGestureWordDecide`（空白零长降级单击，实测修正 §76 D）、
+> `EditorGestureExtend/Middle`（CLIPBOARD-only）。门测
+> `editor gesture pure` 绿（103/103），allowlist edges=2980。
+> L3 装配接线、L4 验证/负控续推。
+>
 #### T4.2 鼠标完整性（2d）
 
 - **问题**：无双击选词、三击选行、Shift+点击、中键、横向滚轮；拖出编辑区停止更新。

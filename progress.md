@@ -14484,3 +14484,16 @@
 - 验证：`make docs-check` PASS（check-editor-plan 全字段 + 出站链接 OK）；本轮零代码改动，T4.3 收尾结论（test_editor 102/102、test_session 242/242、test_loop 3×133/0/0、test-tui 33 全绿、check-editor-1m 12 门+mem PASS、check-core 186、check-modules edges=2979）沿用。
 - 结论：状态/裁决落盘完成，L1 验收通过；下一步 L2 纯层 `code888.tui.editor.mouse.gesture` 手势判据 + 门测。
 - 下一步：L2 实现（R937）。
+
+## R937 — T4.2 L2 鼠标手势纯判据（2026-11-06）
+
+- 时间：开始 2026-11-06 14:45；结束 2026-11-06 15:25（CST）。
+- 目标：交付零 IO 纯手势判据（连击→手势 / 词·行范围 / 中键·Shift·越界决策），复用既有单源不写第二套状态机，独立门测绿。
+- 归属裁决（高复用）：**不新建 `editor.mouse.gesture`**——既有 `code888.tui.editor.mouse` 已 uses `code888.tui.selection`（词边界单源同文件，属 `other` 域不受四子域约束），纯判据直接落其 interface；只新增一条 allowlist 边 `editor.mouse → nextpas.core.tui.event`（`TMouseButton` 需要）。避免 other→session 新边：计时由装配层调既有 `SessionClickDown`，纯层只接「连击数」；越界自滚由装配层调既有 `SessionViewSelAutoScroll`，纯层不重写。
+- 改动：
+  - `src/code888.tui.editor.mouse.pas`：新增 `TEditorGesture`（7 态）、`TEditorMiddleSource(emsClipboard)`、`CODE888_TUI_GESTURE_CLICK_RESET=4`，以及 `EditorGestureDecide`（中键优先 / Shift 优先 / 1-2-3 击 / ≥4 重置单击）、`EditorGestureWordRange`/`LineRange`（转发 `SelWord`/`SelLine`）、`EditorGestureWordDecide`（零长降级单击）、`EditorGestureExtend`（端点规范化）、`EditorGestureMiddle`（CLIPBOARD-only）。uses 加 `nextpas.core.tui.event`。
+  - `tests/tui/test_editor.lpr` 新增 `editor gesture pure (T4.2)` 腿（+ uses `editor.mouse`）；`docs/testing.md` 计数 3530；`docs/tui/CONTRACT.md` §77；`docs/tui/remediation.md` T4.2 L2 落地注；`scripts/module-allowlist.txt` regen（edges=2980）；本轮 progress。
+- **实测修正（诚实记录）**：`selection.SelWord` 对空白/分隔符段点击返回 `[0,0)`（只选词类段），并非 §76 D 原设想的「选中空白连续段」；`'a界b'` 实为 `[0,5)`（5 字节）、`'ab中文cd'` 列 4 实为 `[0,10)`。按「不改既有单源、纯层只转发」把裁决改为「双击空白 → 退化为单击」并收敛成纯函数 `EditorGestureWordDecide`（装配层不自己判零长）；门测按真实语义断言、覆盖空行/纯空白行/CJK+ASCII 同类/宽字符列↔字节。过程中另修一次 impl 误插 interface 的声明重复（删错误块、移入 implementation 区）。
+- 验证：`test_editor` **103/103**；`check-core` **186** missing 0（`tui.event` 原已登记）；`check-modules` enforce PASS（edges=2980）；`check-editor-structure`/`check-duplication`/`docs-check`(3530) PASS。零 core 源码改动。
+- 结论：L2 验收通过，手势决策/词行范围/中键源全部纯函数化且单源复用；下一步 L3 `session.editor.ApplyMouse` 接线 + `TuiSession` 透传 `ANowMs` + 真 `TEditorPageCtl` 手势矩阵。
+- 下一步：L3 实现（R938）。
