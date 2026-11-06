@@ -1078,6 +1078,25 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.protocol.types.pas`（`InputError` + `TOOL_INPUT_INVALID_JSON_REASON`）、`src/code888.protocol.codec.pas`（`input_error` 编解码 + `tool_input_raw`）、`src/code888.protocol.fold.pas`（坏参数转 InputError）、`src/code888.tools.validate.pas`（`PrepareToolInput` / `tool_schema_invalid`）、`src/code888.runtime.turn.pas` / `runtime.subagent.pas`（权限门前拦截 + 单一参数入口）。门测：`R924 fold bad tool input recoverable`、`R924 tool input error codec`、`R924 stream delta bad input JSON safe`、`R924 validate input bad schema`、`R924 prepare tool input`、`R924 runtime malformed tool input`、`R924 malformed input skips approval`。负控：fold 退回硬失败 → 协议 1 红 + phase1 2 红；bad schema 退回放行 → tools 1 红；去掉审批前拦截 → phase1 `malformed input skips approval` 1 红；逐字节还原全绿。
 
+### 3.48 截断工具调用可恢复（R925，2026-11-06）
+
+> 触发：R924 同轴的第四种坏模型输出——流在 `tool_use_end` 前结束（长参数撞输出上限 / 干净断开），`message_end` 时仍有 open tool。真机 replay 夹具旧行为 `EXIT=1` + `error: turn failed: FoldStreamDeltas failed: ApplyStreamDelta: message_end with open tool_use`，整轮丢失且模型收不到任何工具错误。OpenAI 侧 `FlushOpenToolBuckets` 会补 `tool_use_end`（其不完全 args 由 R924 坏 JSON 路径兜底），Anthropic 侧 `Finish` 不 flush → 必现。
+
+| 维度 | 三仓真源行为 | code888 R925 前 | R925 后 |
+|---|---|---|---|
+| 参数在 end 前截断 | **opencode**：`INPUT_FAILURES.length` / `.incomplete`（`publish-llm-event.ts:42-57`）明确「not executed … break large payloads … reissue」；`:398-403` `failIncompleteTools` 把未调用工具统一失败；**codex**：不完整 args 落到 `parse_arguments` 失败 → `RespondToModel("failed to parse function arguments: …")`，transcript 回灌且 `needs_follow_up=true`（`stream_events_utils.rs:400`）；**grok**：`arguments: serde_json::Value` 在帧边界要求完整 JSON（`xai-tool-protocol/src/frames.rs:30`），不完整帧在解码层 fail-closed | fold 硬失败 `message_end with open tool_use` → `ERuntimeError` 终止整轮 | fold 合成 `tsPending` part：`Input={}` + `InputError`；`frLength` 专门文面「break large payloads into smaller calls」；runtime 权限门前回 `tool_input_invalid`，turn 继续 |
+| 取消/错误终态 | 取消是终态，不伪装成可重试工具错误 | 硬失败 | 仍硬失败（`frCancelled`/`frError`）；仅正常/截断/未知 finish 走可恢复 |
+| 会话/录制合法性 | 三家均不持久化半截原始 args | 无 message 可持久化（fold 失败） | `Input={}` 合法 JSON；`expected` 含 `input_error`，`replay --all` 逐字节对账 |
+| 权限/审批 | 未执行调用不进入执行门 | 无可执行调用 | `InputError` 在权限/审批/断点前拦截（零人工确认） |
+
+**为何选「合成可恢复调用」而不是其它**：
+- **拒静默丢弃 open tool**：会留下无 tool_result 的 dangling tool_use，下一轮 provider 请求结构不完整；opencode 明确把未调用工具统一失败（`failIncompleteTools`）。
+- **拒持久化半截 args**：不是合法 JSON，会让 events / 录制 / provider 请求全部不可用（R924 已证 `RawJson` 自伤）；`{}` + `InputError` 是唯一同时满足「会话合法 + 录制可回放 + 模型可纠正」的形态。
+- **拒整轮重发**：截断往往发生在长参数上，重发会再次撞上限并浪费 token；opencode/codex 都选择回灌工具错误让模型拆分调用。**借**其「不执行 + 具名 incomplete/length 文面 + 让模型重发」。
+- **拒把 cancel/error 也合成**：取消/终止不是模型可纠正的截断，合成会掩盖真实终态；保留硬失败。
+
+**证据落点**：`src/code888.protocol.fold.pas`（`ApplyMessageEnd` 合成 + `frCancelled/frError` 硬门 + `ApplyToolUseStart`/`SyncOpenToolMirror` 清 `InputError`）、`src/code888.protocol.types.pas`（`TOOL_INPUT_INCOMPLETE_REASON` / `TOOL_INPUT_LENGTH_REASON`）、`tests/protocol`（fold 两腿）、`tests/phase1`（runtime 截断腿）。负控：退回硬失败 → 协议 1 红 + phase1 1 红；逐字节还原 80/0/0 + 231/0/0。真机：EXIT=0、events 含 length 文面、`replay --all ok turns=2`、`verify ok=True errors=0 warnings=0`。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

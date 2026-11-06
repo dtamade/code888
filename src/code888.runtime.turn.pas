@@ -603,8 +603,12 @@ begin
     权限/审批门（不执行、不浪费人工确认），模型可重发。 }
   if ACall.InputError <> '' then
   begin
-    APart := MakeToolResultPart(MakeToolResultError(ACall.Id, esExecuting,
-      code888.tools.validate.ToolInputErrorText(ACall.Name, ACall.InputError)));
+    { 与 S11 schema 拦截腿同形：tool 错误 part + post-tool 观测 hook（不执行）。 }
+    ToolRes := MakeToolResultError(ACall.Id, esExecuting,
+      code888.tools.validate.ToolInputErrorText(ACall.Name, ACall.InputError));
+    APart := MakeToolResultPart(ToolRes);
+    FHook.FireHook(htPostToolUse, kHookKindToolResult,
+      HookPayloadToolResult(ACall.Name, ToolRes));
     Exit(False);
   end;
   FoundSpec := RegistryFindSpec(ACall.Name, ASpec);

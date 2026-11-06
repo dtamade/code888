@@ -989,7 +989,42 @@ begin
   CheckFalse(ValidateToolCall(C, Err), 'tool input bad json');
 end;
 
-procedure TestFoldRejectsOpenTool;
+{ R925：message_end 时仍有 open tool（流在 tool_use_end 前截断 / 输出
+  上限）→ 合成带 InputError 的调用，不炸整轮；frLength 给专门文面。 }
+procedure TestFoldIncompleteToolRecoverable;
+var
+  Deltas: array of TStreamDelta;
+  D: TStreamDelta;
+  M: TMessage;
+  Err: string;
+  Calls: TToolCallArray;
+begin
+  SetLength(Deltas, 2);
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 't';
+  D.ToolName := 'X';
+  Deltas[0] := D;
+  D := InitDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frLength;
+  D.Done := True;
+  Deltas[1] := D;
+  AssertOk(FoldStreamDeltas(Deltas, 'a1', M, Err), Err, 'truncated tool fold');
+  Calls := CollectToolUses(M);
+  CheckEqual(1, Length(Calls), 'one incomplete call');
+  CheckEqual('{}', string(Calls[0].Input), 'input sanitized');
+  CheckEqual(TOOL_INPUT_LENGTH_REASON, Calls[0].InputError, 'length reason');
+  Deltas[1].FinishReason := frStop;
+  AssertOk(FoldStreamDeltas(Deltas, 'a2', M, Err), Err, 'stop open tool fold');
+  Calls := CollectToolUses(M);
+  CheckEqual(1, Length(Calls), 'one incomplete call (stop)');
+  CheckEqual(TOOL_INPUT_INCOMPLETE_REASON, Calls[0].InputError,
+    'incomplete reason');
+end;
+
+{ R925：cancel/error 终态不合成——不能把取消/错误伪装成可重试工具错误。 }
+procedure TestFoldIncompleteToolCancelHardFails;
 var
   Deltas: array of TStreamDelta;
   D: TStreamDelta;
@@ -1004,11 +1039,14 @@ begin
   Deltas[0] := D;
   D := InitDelta;
   D.Kind := sdkMessageEnd;
-  D.FinishReason := frStop;
+  D.FinishReason := frCancelled;
   D.Done := True;
   Deltas[1] := D;
-  CheckFalse(FoldStreamDeltas(Deltas, 'a1', M, Err), 'open tool at end');
-  CheckContains(Err, 'open tool', 'err');
+  CheckFalse(FoldStreamDeltas(Deltas, 'a3', M, Err), 'cancelled open tool fails');
+  CheckContains(Err, 'open tool', 'cancel err');
+  Deltas[1].FinishReason := frError;
+  CheckFalse(FoldStreamDeltas(Deltas, 'a4', M, Err), 'error open tool fails');
+  CheckContains(Err, 'open tool', 'error err');
 end;
 
 { K68：FoldStreamDeltas 可选 AThinkMs 盖章首个 pkThinking part
@@ -2004,7 +2042,8 @@ begin
   T.Test('CODEC part round-trip', @TestPartCodecRoundTrip);
   T.Test('FUNC TryMakeTextMessage strict role', @TestTryMakeTextMessageStrict);
   T.Test('FUNC OwnedJson validate', @TestOwnedJsonValidate);
-  T.Test('FUNC fold rejects open tool', @TestFoldRejectsOpenTool);
+  T.Test('R925 fold incomplete tool recoverable', @TestFoldIncompleteToolRecoverable);
+  T.Test('R925 fold incomplete tool cancel hard fails', @TestFoldIncompleteToolCancelHardFails);
   T.Test('MOCK full turn e2e-equivalent', @TestMockFullTurn);
   T.Test('S8 cap default', @TestToolCapabilitiesDefault);
   T.Test('S8 cap codec round-trip', @TestToolCapabilitiesCodecRoundTrip);

@@ -24,6 +24,10 @@ const
   { R924：坏工具参数原因（types 单源；tools.validate 经本门面消费）。 }
   TOOL_INPUT_INVALID_JSON_REASON =
     code888.protocol.types.TOOL_INPUT_INVALID_JSON_REASON;
+  TOOL_INPUT_INCOMPLETE_REASON =
+    code888.protocol.types.TOOL_INPUT_INCOMPLETE_REASON;
+  TOOL_INPUT_LENGTH_REASON =
+    code888.protocol.types.TOOL_INPUT_LENGTH_REASON;
 
 // —— 类型透传（types）——
 type

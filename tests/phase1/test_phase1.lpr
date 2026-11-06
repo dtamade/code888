@@ -10403,6 +10403,77 @@ begin
   end;
 end;
 
+{ R925：流在 message_end 前截断（tool_use 未闭合）→ 合成带 InputError
+  的调用，runtime 回工具错误，turn 继续（旧行为 FoldStreamDeltas 硬失败
+  → ERuntimeError）。用 WriteFile：参数只到一半就遇 output limit。 }
+procedure TestRuntimeIncompleteToolInput;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+  SetLength(D1, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_trunc';
+  D.ToolName := TOOL_WRITEFILE;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frLength;
+  D.Done := True;
+  D1[1] := D;
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'recovered';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+  Prov := TMultiTurnProvider.Create(D1, D2);
+  Sess := TSession.Create('r925-incomplete');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+    Rt.RunTurnText('write');
+    CheckEqual(2, Prov.CallCount, 'turn recovered after truncated tool');
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'truncated tool rejected');
+    CheckTrue(Pos('tool_input_invalid', ToolResults[0].Error) > 0,
+      'input error prefix: ' + ToolResults[0].Error);
+    CheckTrue(Pos('output token limit', ToolResults[0].Error) > 0,
+      'length reason: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 { R924：坏参数必须在权限/审批门之前被拦下——Exec 声明 NeedsConfirm，
   旧时序会先弹人工确认再报 schema 错；坏参数根本不可能执行，不能浪费
   人工确认。断言确认回调零调用 + 工具错误具名。 }
@@ -13669,6 +13740,7 @@ begin
   T.Test('runtime invalid tool input (S11)', @TestRuntimeInvalidToolInput);
   T.Test('R924 runtime malformed tool input', @TestRuntimeMalformedToolInput);
   T.Test('R924 malformed input skips approval', @TestRuntimeMalformedToolInputNoConfirm);
+  T.Test('R925 runtime incomplete tool input', @TestRuntimeIncompleteToolInput);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);

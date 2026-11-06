@@ -584,6 +584,7 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   - `ValidateToolInput` 对坏 schema（不可解析 / 根不是 object）→ `tool_schema_invalid`，与 `ValidateToolSpec` 注册门口径一致；旧实现三处 `Exit` 放行属 fail-open，已删。
   - fold 边界：坏参数不再炸整轮（旧行为 `FoldStreamDeltas failed` 终止 turn），而是 `TToolCall.InputError` + `Input={}`；runtime 在权限/审批门之前拦下，不浪费人工确认（门测 `R924 malformed input skips approval`）。
   - 成功路径调用方必须让 `doc` 活到 Invoke 结束（`input` 是根视图）。
+- **R925 截断调用可恢复（2026-11-06）**：`message_end` 时 `tool_use_end` 未到（长参数撞输出上限 / 干净断开）→ fold 为每个 open tool 合成 `tsPending` part（`Input={}` + `InputError`；`frLength` 用专门文面「break large payloads into smaller calls」），runtime 在权限/审批门前回 `tool_input_invalid`；`frCancelled`/`frError` 仍硬失败。旧行为 `FoldStreamDeltas failed: message_end with open tool_use` 终止整轮，已删。
 
 ### 10.2 per-tool 参数化（S12，2026-08-15 落地）
 

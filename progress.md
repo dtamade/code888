@@ -14313,3 +14313,31 @@
   - `McpSchemaOrEmpty` 对远端 MCP 的坏 `inputSchema` 仍降级 `{}`（注册侧 fail-open；本刀只收口调用侧）。修它需要 MCP 状态面决策（跳过注册 vs 标记不可用），留给 R925。
   - `session verify` 的飞行记录面目前只看头/截断，不深解析 body；pre-R924 产生的 `bad_payload` 录制不会被 verify 标 error（`session replay` 会）。属 R910 五面体检的独立缺口，留给后续。
 - 下一步：显式列文件提交 R924；之后继续找下一最大痛点（优先 R925 候选：`McpSchemaOrEmpty` 远端坏 schema 降级 `{}` / `session verify` 飞行记录 body 深解析）。
+
+## R925 — 截断工具调用可恢复（2026-11-06）
+
+- 时间：开始 2026-11-06 10:35，结束 2026-11-06 14:35（期间服务器重启导致执行中断，非工作内容）。
+- 目标：R924 同轴第四种坏模型输出——流在 `tool_use_end` 前结束（长参数撞输出上限 / 干净断开），`message_end` 时仍有 open tool。旧行为整轮 abort。
+- 真机复现（旧行为）：replay 夹具 `tool_use_start(WriteFile)` + `tool_use_delta(部分 args)` + `message_end(finish_reason=length)` → `analyze` **EXIT=1** + `error: turn failed: FoldStreamDeltas failed: ApplyStreamDelta: message_end with open tool_use`；无 assistant message、无工具错误。
+- 三仓依据（§3.48）：opencode `INPUT_FAILURES.length` / `.incomplete` + `failIncompleteTools`（「not executed … break large payloads into smaller tool calls … reissue」）；codex 不完整 args → `parse_arguments` 失败 → `RespondToModel` 回灌 transcript + `needs_follow_up`；grok `arguments: serde_json::Value` 帧边界 fail-closed。三家都不 abort 整轮。
+- 改动：
+  - `src/code888.protocol.types.pas`：`TOOL_INPUT_INCOMPLETE_REASON` / `TOOL_INPUT_LENGTH_REASON`。
+  - `src/code888.protocol.pas`：两常量门面别名。
+  - `src/code888.protocol.fold.pas`：`ApplyMessageEnd` 对 `frStop/frLength/frToolCalls/frContentFilter/frUnknown` 的 open tools 合成 `tsPending` part（`Input={}` + `InputError`；`frLength` 专门文面）；`frCancelled/frError` 保留硬失败；`ApplyToolUseStart` 清复用槽位的 `InputError`；`SyncOpenToolMirror` 清空用 `Default(TToolCall)`。
+  - `src/code888.runtime.turn.pas`：`InputError` 审批前拦截补 `htPostToolUse` 观测 hook（与 S11 schema 拦截腿同形；不执行、不浪费人工确认）。
+  - 门测 +3：`tests/protocol` 2（可恢复两 finish 文面、cancel/error 硬失败）、`tests/phase1` 1（runtime 截断可恢复，断言工具错误含 `output token limit`）。
+- 验证：
+  - 失败优先：协议 **79/1/0**（`truncated tool fold: message_end with open tool_use`）、phase1 **230/1/0**（`unexpected exception: FoldStreamDeltas failed …`）；修后协议 **80/0/0**、phase1 **231/0/0**。
+  - 实现级负控：`ApplyMessageEnd` 退回硬失败 → 协议 `R925 fold incomplete tool recoverable` 1 红、phase1 `R925 runtime incomplete tool input` `unexpected exception` 1 红；逐字节还原全绿。
+  - 真机正控：同一 replay 夹具 **EXIT=0**、stderr 空；events 含 `{"kind":"tool_use",...,"input":{},"input_error":"tool call arguments were not completed before the output token limit; break large payloads into smaller calls","status":"pending"}` 与工具结果 `tool_input_invalid: ... [tool=WriteFile]`；`session replay --all` → `ok turns=2` **RC=0**；`session verify` `ok=True errors=0 warnings=0`。
+  - `ttest_entries=3521`（净 +2：新增 3 条、替换 1 条旧「rejects open tool」断言）。
+  - 聚焦：`test-provider` 246/0/0 + mapper 5/0/0 **RC=0**；`test-tools` 390/0/0 + k8 7/0/0 **RC=0**；`test-session` 首次聚焦在外部 load 21+ 下撞 `timeout 1800`（make 错误 124，非测试红），定向 T-11/replay/flightrec/fold 分别 7/5/9/8 全绿；不设 30min 上限的 session 长跑 **13 分片全 PASS**（`SESSION_LONG_RC=0`，日志 `r925-session.log`）。
+  - 重门：`FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`FULL=1 make check-server-e2e` **RC=0**；post-TUI 套件 `test-server/test-phase1/test-version/test-promptlib-contract/test-worktree-util/test-worktree-store/test-review/test-examples` **POST_RC=0**（phase1 231/0/0）。
+  - 全量（复合绿；外部 load 15–29，另有本仓 `tui-editor-t27` worktree 的 `test_session` 并发）：
+    - `FULL=1 make test TEST_ONLY="protocol provider permission git workspace worktree tools runtime hooks config"`：**25 套件 1402/0/0**，日志 **0 红**；make 在末尾 check-modules 后被服务器重启打断（未写 `PRE_RC`），但 10 个 test 目标均已完成，`check-modules` PASS。
+    - `test-session` 长跑（不设 30min 外限）：**13 分片全 PASS**，`SESSION_LONG_RC=0`；authoritative 244/0/0（与 R924 同一测试集；首次 `make test-session` 在 load 21+ 下撞 `timeout 1800` → make 错误 124，非测试红）。
+    - `make test-tui` **第 1 次即绿**：33 套件 1172/0/0，`test_loop` 128/0/0（T-23 通过）。
+    - post-TUI 8 目标：**14 套件 696/0/6**，`POST_RC=0`（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3514 passed / 0 failed / 6 skipped**（25+1+33+14；= R924 3512 + R925 净 +2）。日志 `r925-pre.log` / `r925-session.log` / `r925-tui.log` / `r925-post.log`。
+- 结论：把「参数在 end 前截断」从整轮 abort 收敛为可重试的工具错误；取消/错误终态仍硬失败，录制/会话保持合法。
+- 下一步：显式列文件提交 R925；之后继续下一最大痛点（候选：`McpSchemaOrEmpty` 远端坏 schema 降级 / `session verify` 飞行记录 body 深解析 / 新一代 provider 截断矩阵）。

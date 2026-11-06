@@ -310,6 +310,7 @@ end;
 3. 孤儿 `tool_use_delta`（具 `ToolId`、无 open）容忍且不产出 part，后续同 `ToolId` 经 start→end 成功时 part 载荷以 `tool_use_end.ToolInput` 为准；孤儿 `tool_use_end`（无 open）拒绝（门测 `TestFoldOrphanDeltaTolerated` / `TestFoldOrphanEndRejected`）。  
 4. 正常流以 **message_end** 结束（`Done=True`）。Cancel → `error` 或 `message_end(frCancelled)`。
 4b. **R924 坏参数可恢复**：`tool_use_end` 的 `ToolInput` 非空但不是合法 JSON 时，fold **不失败**——`Input` 规范化为 `{}`、`InputError` 记 `TOOL_INPUT_INVALID_JSON_REASON`；runtime 在权限/审批门之前返回 `tool_input_invalid` 工具错误，模型可重发（对照 codex `RespondToModel`、opencode `tool.input-json`、grok `ToolError::invalid_arguments`）。字段仅非空时上送，旧存档缺键默认空。
+4c. **R925 截断调用可恢复**：`message_end` 时仍有 open tool（`tool_use_end` 未到；输出上限/干净断开）→ 为每个未闭合调用合成 `tsPending` part（`Input={}` + `InputError=TOOL_INPUT_INCOMPLETE_REASON`，`frLength` 用 `TOOL_INPUT_LENGTH_REASON`），runtime 同 4b 回具名工具错误；`frCancelled`/`frError` 终态仍硬失败（不把取消/错误伪装成可重试）。
 5. Delta **不是** `events.jsonl` 权威行；落盘仍以 Event 为主（D7/D19）。  
 6. Fake / Replay **必须**能发出同形状 delta（D22）。  
 7. kind 决定有效字段；实现可用 `ClearDeltaUnused` 对称 Part 矩阵。

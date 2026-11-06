@@ -678,3 +678,9 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 触发：R924 让 fold 容忍模型坏参数后，真机 `session replay --all` 报 `bad_payload`。根因在 `StreamDeltaToJSON`：`tool_input` 用 `B.RawJson` 直写，坏原文让**整个飞行记录 body 变成非法 JSON**（录制器自伤），`FlightRecVerify` 解析即失败。
 - 修法：坏原文改走 `tool_input_raw` **字符串键**（`B.Str` 负责转义）；读侧 `TryStreamDeltaFromJSON` 优先识别 `tool_input_raw` 并还原原文，再交 fold 生成 `InputError`。合法值仍走 `tool_input` 对象旧形状，旧录制逐字节兼容。
 - 证据：真机 replay 夹具发坏 `ReadFile` 参数 → `analyze` EXIT=0、会话含 `tool_input_invalid: arguments are not valid JSON [tool=ReadFile]`、两条录制 body 均 `json.loads` 成功且 `tool_input_raw=True`、`session replay --all` → `ok turns=2` RC=0、`session verify` `ok=True errors=0 warnings=0`；门测 `R924 stream delta bad input JSON safe`。
+
+## R925 截断工具调用不再炸整轮（2026-11-06；只增不改旧节）
+
+- 触发：真机 replay 夹具「`tool_use_start` + 部分 args + `message_end(frLength)`」旧行为 `EXIT=1` + `error: turn failed: FoldStreamDeltas failed: ApplyStreamDelta: message_end with open tool_use`。Anthropic 适配器 `Finish` 不 flush open tool，长 `WriteFile` 参数撞输出上限即触发；OpenAI 侧 `FlushOpenToolBuckets` 会补 end（其不完全参数由 R924 坏 JSON 路径兜底）。
+- 修法：`ApplyMessageEnd` 在 `frStop/frLength/frToolCalls/frContentFilter/frUnknown` 下把每个未闭合调用合成 `tsPending` part（`Input={}` + `InputError`；`frLength` 专门文面），runtime 在权限/审批门前回 `tool_input_invalid`；`frCancelled/frError` 仍硬失败。记录的 `expected` 含 `input_error`，`session replay --all` 可逐字节对账。
+- 证据：真机 `analyze` EXIT=0、events 含 `tool call arguments were not completed before the output token limit; break large payloads into smaller calls`、`session replay --all` → `ok turns=2` RC=0、`session verify` 干净；门测 `R925 fold incomplete tool recoverable` / `R925 fold incomplete tool cancel hard fails` / `R925 runtime incomplete tool input`；负控退回硬失败 → 协议 1 红 + phase1 1 红。

@@ -67,6 +67,12 @@ const
   JSON_EMPTY_OBJECT = '{}';
   { R924：坏工具参数的具名原因（fold 写入 InputError，runtime 拼 tool_input_invalid）。 }
   TOOL_INPUT_INVALID_JSON_REASON = 'arguments are not valid JSON';
+  { R925：message_end 时 tool_use 仍未闭合（截断/输出上限）的具名原因。 }
+  TOOL_INPUT_INCOMPLETE_REASON =
+    'tool call arguments were not completed (stream ended before tool_use_end)';
+  TOOL_INPUT_LENGTH_REASON =
+    'tool call arguments were not completed before the output token limit; ' +
+    'break large payloads into smaller calls';
 
 type
   { Owned JSON 文本（对象/数组/标量均可）。空串 = 未设置；赋值即引用持有，须经 validate 门控。 }
