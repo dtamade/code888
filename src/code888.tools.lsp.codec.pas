@@ -20,6 +20,9 @@ uses
 
 const
   kLspMaxItems = 50; { 单次结果上限（截断 marker；lsp 单源） }
+  { 帧头/帧体上限：头 64KiB、体 64MiB（transport 读侧另有 16MiB 缓冲帽）。 }
+  kLspMaxHeaderBytes = 64 * 1024;
+  kLspMaxFrameBytes = 64 * 1024 * 1024;
   kLspPrefix = 'lsp: ';
   { R820 JSON-RPC 版本文面单源（LspBuildRequest + LspBuildNotify 两腿手写
     '2.0'，改词须两改；此处叶常量唯一文本环，两腿同词消费，门测同词钉住）。 }
@@ -69,6 +72,13 @@ function LspLanguageForFile(const AFileName: string): string;
 function LspOperationFromStr(const S: string; out AOp: TLspOperation): Boolean;
 function LspOperationToStr(AOp: TLspOperation): string;
 function LspFrameEncode(const ABody: string): string;
+{ 帧头解码三态：need-more 保留半帧继续等；frame 成功；bad-header 必须
+  fail-fast（畸形/重复/超长 Content-Length），否则 worker 会永久等待。 }
+type
+  TLspFrameDecodeResult = (lfdNeedMore, lfdFrame, lfdBadHeader);
+
+function LspFrameDecodeEx(var ABuffer: string;
+  out ABody: string): TLspFrameDecodeResult;
 function LspFrameDecode(var ABuffer: string; out ABody: string): Boolean;
 function LspBuildRequest(AId: Integer; const AMethod,
   AParamsJson: string): string;
@@ -186,57 +196,75 @@ begin
     ABody;
 end;
 
-function LspFrameDecode(var ABuffer: string; out ABody: string): Boolean;
+function LspFrameDecodeEx(var ABuffer: string;
+  out ABody: string): TLspFrameDecodeResult;
 var
-  HdrEnd, I: Integer;
-  N: Integer;
+  HdrEnd, I, N: Integer;
   Code: Int64;
   Num: string;
+  LSeenLength: Boolean;
 begin
-  Result := False;
   ABody := '';
   HdrEnd := Pos(#13#10#13#10, ABuffer);
   if HdrEnd = 0 then
-    Exit;
+  begin
+    { 头未收全：超过头帽即坏头，避免只发头不发的服务器撑爆缓冲。 }
+    if Length(ABuffer) > kLspMaxHeaderBytes then
+      Exit(lfdBadHeader);
+    Exit(lfdNeedMore);
+  end;
+  if HdrEnd > kLspMaxHeaderBytes then
+    Exit(lfdBadHeader);
+
   N := 0;
-  { 头只认 Content-Length（大小写不敏感；其余忽略） }
+  LSeenLength := False;
   I := 1;
   while I < HdrEnd do
   begin
     if (I + 14 < HdrEnd) and
       (LowerCase(Copy(ABuffer, I, 15)) = 'content-length:') then
     begin
+      if LSeenLength then
+        Exit(lfdBadHeader); { 重复 Content-Length：拒绝，不猜哪个生效 }
+      LSeenLength := True;
       Num := '';
       I := I + 15;
-      while (I < HdrEnd) and (ABuffer[I] in [' ', #9]) do Inc(I);
+      while (I < HdrEnd) and (ABuffer[I] in [' ', #9]) do
+        Inc(I);
       while (I < HdrEnd) and (ABuffer[I] in ['0'..'9']) do
       begin
         Num := Num + ABuffer[I];
         Inc(I);
       end;
-      if not TryStrToInt64(Num, Code) then Exit(False);
-      { 帧上限 64MB（防恶意 Content-Length；读侧另有 16MB 缓冲帽） }
-      if (Code < 0) or (Code > 64 * 1024 * 1024) then
-      begin
-        Delete(ABuffer, 1, HdrEnd + 3);
-        Exit(False);
-      end;
+      if not TryStrToInt64(Num, Code) then
+        Exit(lfdBadHeader);
+      { 数字后只允许空白再 CR/LF；"12x" 这类垃圾值必须拒绝。 }
+      while (I < HdrEnd) and (ABuffer[I] in [' ', #9]) do
+        Inc(I);
+      if (I <= HdrEnd) and (ABuffer[I] <> #13) and (ABuffer[I] <> #10) then
+        Exit(lfdBadHeader);
+      if (Code < 0) or (Code > kLspMaxFrameBytes) then
+        Exit(lfdBadHeader);
       N := Integer(Code);
-      Break;
+      { 不 Break：继续扫完头部，重复 Content-Length 必须判坏头。 }
     end;
-    while (I < HdrEnd) and (ABuffer[I] <> #10) do Inc(I);
+    while (I < HdrEnd) and (ABuffer[I] <> #10) do
+      Inc(I);
     Inc(I);
   end;
   if N <= 0 then
-  begin
-    Delete(ABuffer, 1, HdrEnd + 3);
-    Exit(False);
-  end;
+    Exit(lfdBadHeader); { 有头终止符却没有可用 Content-Length }
+
   if Length(ABuffer) < HdrEnd + 3 + N then
-    Exit;
+    Exit(lfdNeedMore);
   ABody := Copy(ABuffer, HdrEnd + 4, N);
   Delete(ABuffer, 1, HdrEnd + 3 + N);
-  Result := True;
+  Result := lfdFrame;
+end;
+
+function LspFrameDecode(var ABuffer: string; out ABody: string): Boolean;
+begin
+  Result := LspFrameDecodeEx(ABuffer, ABody) = lfdFrame;
 end;
 
 function LspBuildRequest(AId: Integer; const AMethod,

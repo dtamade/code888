@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 
-MODES = ("ok", "timeout", "crash", "bad-json", "slow", "huge")
+MODES = ("ok", "timeout", "crash", "bad-json", "slow", "huge", "bad-header")
 CRASH_EXIT = 3
 SERVER_NAME = "code888-fake-lsp"
 
@@ -92,6 +92,14 @@ def serve(mode, delay_ms, log_path):
     stdout = sys.stdout.buffer
     log = open(log_path, "a", encoding="utf-8") if log_path else None
     try:
+        if mode == "bad-header":
+            # Keep the process alive after the malformed header so the client
+            # cannot rely on EOF to escape; it must reject the header itself.
+            stdout.write(b"Content-Length: nope\r\n\r\n{}")
+            stdout.flush()
+            while True:
+                if not stdin.read(4096):
+                    return 0
         while True:
             msg = read_message(stdin)
             if msg is None:
@@ -295,6 +303,13 @@ def selftest():
         except ValueError:
             bad = True
     check("bad-json-invalid", body is not None and bad)
+    p.kill()
+    p.wait(timeout=2.0)
+
+    # bad-header: malformed Content-Length must be visible immediately
+    p = spawn("bad-header")
+    line = p.stdout.readline()
+    check("bad-header-invalid", b"Content-Length: nope" in line, repr(line))
     p.kill()
     p.wait(timeout=2.0)
 

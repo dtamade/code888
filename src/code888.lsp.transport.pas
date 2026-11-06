@@ -415,18 +415,33 @@ begin
   LStart := Int64(GetTickCount64());
   LPolled := False;
   repeat
-    if LspFrameDecode(FBuffer, ABody) then
-    begin
-      { 帽必须在**解码后**再验一次：最后一读可能恰好凑齐整帧，
-        只查缓冲长度会漏掉超帽 body。 }
-      if System.Length(ABody) > FrameCap then
-      begin
-        ABody := '';
-        FBuffer := '';
-        AErr := 'lsp transport: frame too large';
-        Exit(lroError);
-      end;
-      Exit(lroFrame);
+    case LspFrameDecodeEx(FBuffer, ABody) of
+      lfdFrame:
+        begin
+          { 帽必须在**解码后**再验一次：最后一读可能恰好凑齐整帧，
+            只查缓冲长度会漏掉超帽 body。 }
+          if System.Length(ABody) > FrameCap then
+          begin
+            ABody := '';
+            FBuffer := '';
+            AErr := 'lsp transport: frame too large';
+            Exit(lroError);
+          end;
+          Exit(lroFrame);
+        end;
+      lfdBadHeader:
+        begin
+          { 畸形/重复/超长 Content-Length：立即报错，交给 client 重启；
+            绝不留在缓冲里反复解析（服务器保持连接时会永久卡住）。 }
+          ABody := '';
+          FBuffer := '';
+          AErr := 'lsp transport: bad frame header';
+          Exit(lroError);
+        end;
+      lfdNeedMore:
+        ;
+    else
+      ;
     end;
     if System.Length(FBuffer) > FrameCap then
     begin

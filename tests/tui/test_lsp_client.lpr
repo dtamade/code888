@@ -342,6 +342,58 @@ begin
   end;
 end;
 
+procedure TestTransportBadHeader;
+var
+  LBuf, LBody, LErr: string;
+  LTr: TLspStdioTransport;
+  LOutcome: TLspReadOutcome;
+  LStart: UInt64;
+begin
+  { 纯层：畸形头必须返回 bad-header，而不是 need-more。 }
+  LBuf := 'Content-Length: nope' + #13#10#13#10 + '{}';
+  CheckEqual(Int64(Ord(lfdBadHeader)),
+    Int64(Ord(LspFrameDecodeEx(LBuf, LBody))), 'bad length header');
+  CheckEqual('', LBody, 'bad header yields no body');
+
+  LBuf := 'X: y' + #13#10#13#10 + '{}';
+  CheckEqual(Int64(Ord(lfdBadHeader)),
+    Int64(Ord(LspFrameDecodeEx(LBuf, LBody))), 'missing content-length');
+
+  LBuf := 'Content-Length: 2' + #13#10 + 'Content-Length: 2' +
+    #13#10#13#10 + '{}';
+  CheckEqual(Int64(Ord(lfdBadHeader)),
+    Int64(Ord(LspFrameDecodeEx(LBuf, LBody))), 'duplicate content-length');
+
+  LBuf := 'Content-Length: 2x' + #13#10#13#10 + '{}';
+  CheckEqual(Int64(Ord(lfdBadHeader)),
+    Int64(Ord(LspFrameDecodeEx(LBuf, LBody))), 'junk after length');
+
+  LBuf := 'Content-Length: 5' + #13#10#13#10 + '{"a"';
+  CheckEqual(Int64(Ord(lfdNeedMore)),
+    Int64(Ord(LspFrameDecodeEx(LBuf, LBody))), 'incomplete body needs more');
+  LBuf := LBuf + '}';
+  CheckEqual(Int64(Ord(lfdFrame)),
+    Int64(Ord(LspFrameDecodeEx(LBuf, LBody))), 'split frame completes');
+  CheckEqual('{"a"}', LBody, 'split frame body');
+
+  { 进程层：bad-header 服务器保持连接，transport 必须立即报错而非等 EOF。 }
+  LTr := TLspStdioTransport.Create(PythonExe,
+    [LspFakeServerPath, '--mode', 'bad-header']);
+  try
+    CheckTrue(LTr.Start(LErr), 'bad-header server starts: ' + LErr);
+    LStart := GetTickCount64;
+    LOutcome := LTr.ReadFrame(1000, LBody, LErr);
+    CheckEqual(Int64(Ord(lroError)), Int64(Ord(LOutcome)),
+      'bad-header fails fast: ' + LErr);
+    CheckTrue(Pos('bad frame header', LErr) > 0,
+      'bad-header explicit error: ' + LErr);
+    CheckTrue(GetTickCount64 - LStart < 500, 'bad-header within 500ms');
+  finally
+    LTr.Stop;
+    LTr.Free;
+  end;
+end;
+
 procedure TestTransportHugeOk;
 var
   Tr: TLspStdioTransport;
@@ -2345,6 +2397,7 @@ begin
   T.Test('lsp transport bad-json (T6.1)', @TestTransportBadJson);
   T.Test('lsp transport slow (T6.1)', @TestTransportSlow);
   T.Test('lsp transport huge under cap (T6.1)', @TestTransportHugeOk);
+  T.Test('lsp transport bad header (T6.1)', @TestTransportBadHeader);
   T.Test('lsp transport zero-budget poll (T6.1)', @TestTransportZeroBudgetPoll);
   T.Test('lsp transport stop bounded (T6.1)', @TestTransportStopBounded);
   T.Test('lsp transport fail-soft (T6.1)', @TestTransportFailSoft);
