@@ -2324,6 +2324,20 @@ end;
 - **性能要求**：1000 诊断渲染 ≤ 1 帧；更新增量。
 - **兼容/迁移**：LSP 缺席时无诊断。
 - **完成标准**：诊断矩阵绿。
+>
+> **L1 落地（2026-11-06，R949）**：`code888.tui.editor.diagnostics` 纯模型
+> 完成（layer 4，零 code888 依赖）——`publishDiagnostics` params → 0-based
+> 跨行 UTF-16 range + 当前 `TTextBuffer` 的 UTF-8 字节偏移；severity 1..4
+> 映射、source/code/message；per-URI **整组替换**（空数组/null 清除）、
+> 畸形输入 fail-soft 不改旧数据、per-file 帽 4096 + `Dropped`；`Count/
+> CountBySeverity/FileCount/FileUri/FileDiagnostic/Get/Clear/ClearAll`。
+> 与 `tools.lsp.codec` 的分工：codec 保持 1-based/50 截断的 agent 展示摘要，
+> 本单元是编辑器精确模型，不改 codec。证据：`test_diagnostics` **6/6**
+> （连跑 2×）；负控 A severity 映射 3/3、B surrogate 计数 4/2、C per-file
+> 帽 5/1，逐字节还原 6/0；`check-modules` 307 单元/edges=3031、
+> `check-core` 190、计数 3585/75/35、`check-editor-1m` 12/12。聚合门
+> T-23 负载假红已隔离（test_loop 132/1 仅 T-23，tail 9 套件全绿，含
+> diagnostics 6）。下一步 L2：marks/sign/underline 渲染。
 
 #### T6.3 补全、hover、签名、跳转、重命名、code action、格式化、outline（7d）
 

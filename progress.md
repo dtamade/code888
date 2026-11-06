@@ -14716,3 +14716,21 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-client` **41/41**（29 L1/L2 + 12 L3，连跑 2×；含真实 fake server 与 3 轮启停）；**负控 3 组**：A UTF-16 surrogate 加 2→加 1 → 40/1（`utf16 emoji surrogate pair`）；B 换行不记 line → 39/2（`range multiline end` + `bridge multiline end`）；C didChange 满队不清 `Sent` → 40/1（`resync closes old doc`）；均逐字节 `RESTORE=IDENTICAL` 后 41/0。**1MiB 逐键探针**（真实 DidChange + 黑 hole client，1000 行×1024B，n=10000，3×）：p50 **10µs** / p99 **27–28µs** / max 62–66µs（目标 ≤100µs）。`check-modules` **306 单元 / edges=3026** 全登记；`check-core` 190 missing 0；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`/`gen-test-count`(3579) PASS；`check-editor-1m` **12/12 PASS**。**聚合门如实**：`make test-tui` 在既有 T-23 时间门中断（`switch <= 10ms (11ms)`，load 10.05，非 LSP 路径）；`test_loop` 隔离 **133/133**，tail 8 套件全绿（statusproc 26、input 19、runner 14、terminal 25、dirty 7、editor 104、rowrender 21、lsp 41）。零 core 反哺。
 - 结论：T6.1 transport/client/bridge 三层完成；bridge 可作为页面端口注入，但按语言发现/启动服务器与 session 注入留 T6.2/T6.3（避免消费方未就绪时常驻进程）。
 - 下一步：T6.2 诊断与问题面板（3d）。
+
+## R949 — T6.2 L0/L1 诊断纯模型（2026-11-06）
+
+- 时间：开始 2026-11-06 18:45；结束 2026-11-06 19:05（CST）。
+- 目标：落诊断模型 L0 裁决 + L1 纯存储——publishDiagnostics → 精确跨行 range/字节/severity/source/code，per-file 全量替换与计数，供 marks/面板复用。
+- 改动：
+  - `src/code888.tui.editor.diagnostics.pas`（新，layer 4，零 code888 依赖）：`TEditorDiagnostic`（0-based start/end line/character + UTF-8 StartByte/EndByte + severity/message/source/code）；`EditorDiagnosticByteOfPosition`（`TTextBuffer` 行索引，ASCII/CJK/emoji surrogate=2、CRLF、越界钳制）；`TEditorDiagnosticStore.ApplyPublish` 解析 `{uri, diagnostics[]}` 并**整组替换**，空数组/null 清除，畸形/缺 uri/非数组 fail-soft 不改旧数据，per-file 帽 4096 + `Dropped`；`Count/CountBySeverity/FileCount/FileUri/FileDiagnostic/Get/Clear/ClearAll`。
+  - `tests/tui/test_diagnostics.lpr`（新，6 腿）：byte position、severity、apply publish、replace/clear/files、malformed keeps data、cap/many（1000 条）。
+  - `Makefile`：`test_diagnostics` 二进制/`test-diagnostics` 目标，并入 `test-tui-nested`；`scripts/tui-suites.txt` 34→35。
+  - 登记：`scripts/check-modules.sh` tui feature 列表、`docs/plans/tui-allowlist.md`、`docs/module-registry.md`、allowlist regen edges=3031、`docs/testing.md` 计数 3585/75/35。
+  - 文档：CONTRACT §90（L0 裁决 + L1）、remediation T6.2 L1 块、ROADMAP T6.2 进行中、本轮 progress。
+- 关键裁决：
+  - 不复用 `tools.lsp.codec.LspParseDiagnostics` 的 1-based/50 截断/只 start 语义（agent 展示摘要），新单元做编辑器精确模型；codec 行为零改。
+  - 存储键为 LSP URI；字节偏移在 apply 时用当前 `TTextBuffer` 换算，marks/面板直接消费；不建第二套行表/转码。
+  - LSP publish 是文档全量 → per-URI 整组替换，空数组/null 清除；畸形输入不破坏旧数据。
+- 验证（命令 / 通过 / 失败 / 跳过）：`make test-diagnostics` **6/6**（连跑 2×）；**负控 3 组**：A severity 1→information → 3/3（`lsp 1 error`）；B surrogate 不计 2 → 4/2（`byte pos after emoji surrogate pair` 17→18）；C per-file 帽失效 → 5/1（`cap keeps two` 2→4）；均逐字节 `RESTORE=IDENTICAL` 后 6/0。`check-modules` **307 单元 / edges=3031** 全登记；`check-core` 190 missing 0；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`/`gen-test-count`(3585)/`tui-suites-check`(35) PASS；`check-editor-1m` **12/12 PASS**。**聚合门如实**：`make test-tui` 在 load 27.67 下 test_loop 5 条超时假红（T-23 76ms 等）；隔离复跑 test_loop 132/1（仅 T-23 38ms，load 81.43），tail 9 套件全绿（statusproc 26、input 19、runner 14、terminal 25、dirty 7、editor 104、rowrender 21、lsp 41、diagnostics 6）。零 core 反哺。
+- 结论：诊断模型可供 L2 marks/underline 与 L3 面板消费；尚未接线渲染/端口轮询（按卡分层）。
+- 下一步：L2 诊断 → `TTextMarks`/sign/underline（复用既有 `FSignStyle` 行渲染单源）。

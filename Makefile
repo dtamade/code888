@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client smoke-quick stress-quick purge worktrees \
+.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics smoke-quick stress-quick purge worktrees \
 	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability
 
 all: code888
@@ -327,6 +327,10 @@ $(BIN_DIR)/test_lsp_client: $(call CLOSURE,test_lsp_client)
 test-lsp-client: $(BIN_DIR)/test_lsp_client
 	timeout 600 $(BIN_DIR)/test_lsp_client
 	timeout 60 python3 tests/tui/lsp/fake_server.py --selftest
+$(BIN_DIR)/test_diagnostics: $(call CLOSURE,test_diagnostics)
+	sh scripts/compile-pas.sh test_diagnostics $(BIN_DIR)/test_diagnostics tests/tui/test_diagnostics.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_diagnostics)
+test-diagnostics: $(BIN_DIR)/test_diagnostics
+	timeout 600 $(BIN_DIR)/test_diagnostics
 $(BIN_DIR)/test_tui_blockrender: $(call CLOSURE,test_tui_blockrender)
 	sh scripts/compile-pas.sh test_tui_blockrender $(BIN_DIR)/test_tui_blockrender tests/tui/test_blockrender.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_blockrender)
 $(BIN_DIR)/test_tui_mermaid: $(call CLOSURE,test_tui_mermaid)
@@ -362,7 +366,7 @@ $(BIN_DIR)/test_rowrender: $(call CLOSURE,test_rowrender)
 
 # R884 的 test_mermaid_worker 用真子进程自重入 build/bin/code888 --mermaid-render-child；
 # 干净树若不先建 code888，该套件会等超时假红（R882 P1 收口实测）。
-test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client
+test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client $(BIN_DIR)/test_diagnostics
 	timeout 600 $(BIN_DIR)/test_link
 	timeout 600 $(BIN_DIR)/test_img
 	timeout 600 $(BIN_DIR)/test_scroll
@@ -393,6 +397,7 @@ test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_im
 	timeout 600 $(BIN_DIR)/test_editor
 	timeout 600 $(BIN_DIR)/test_rowrender
 	timeout 600 $(BIN_DIR)/test_lsp_client
+	timeout 600 $(BIN_DIR)/test_diagnostics
 
 test-statusproc: dirs check-core $(BIN_DIR)/test_statusproc
 	timeout 600 $(BIN_DIR)/test_statusproc

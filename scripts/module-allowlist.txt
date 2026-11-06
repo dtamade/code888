@@ -1775,6 +1775,11 @@ code888.tui.editor.decor	code888.tui.port	baseline	-
 code888.tui.editor.decor	code888.tui.syntax	baseline	-
 code888.tui.editor.decor	nextpas.core.text.buffer	baseline	-
 code888.tui.editor.decor	nextpas.core.tui.widget.input_editor	baseline	-
+code888.tui.editor.diagnostics	nextpas.core.base	baseline	-
+code888.tui.editor.diagnostics	nextpas.core.json	baseline	-
+code888.tui.editor.diagnostics	nextpas.core.json.value	baseline	-
+code888.tui.editor.diagnostics	nextpas.core.text.buffer	baseline	-
+code888.tui.editor.diagnostics	nextpas.core.text.conv	baseline	-
 code888.tui.editor.doc	code888.shared.text	baseline	-
 code888.tui.editor.doc	code888.tui.editor.encoding	baseline	-
 code888.tui.editor.doc	code888.tui.lex	baseline	-

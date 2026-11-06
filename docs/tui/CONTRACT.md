@@ -5648,3 +5648,71 @@ byte（代价 ≤3 字节），诊断日志不为半个码位开天窗。`PollSt
 - **范围纪律**：诊断渲染/问题面板（T6.2）、补全/hover/goto/rename/format/outline
   （T6.3）、按语言发现/启动服务器与页面注入（装配）不在本层；`tools.lsp` 与
   编辑器页面行为未改；LSP 未启用时零开销。零 core 反哺。
+
+## 90. T6.2 L0 裁决 + L1 诊断纯模型（2026-11-06，R949）
+
+**A. 痛点/根因**
+
+- 编辑器无诊断模型：`code888.tools.lsp.codec.LspParseDiagnostics` 是 agent
+  tools 的**展示摘要**——1-based line/character、只取 range start、按
+  `kLspMaxItems=50` 截断，无法支撑编辑器 marks/下划线/面板的精确 start/end、
+  source/code、per-file 全量替换。
+- 无 UTF-16 position → UTF-8 字节映射：`publishDiagnostics` 给 LSP line/
+  character（UTF-16 code units），编辑器 marks/渲染/跳转要字节偏移。
+- 无 per-file 全量语义：LSP 每次 publish 是该文档**当前全量诊断**，累加会
+  留下已消失的旧诊断；必须有整组替换/空清除。
+
+**B. 分层与复用**
+
+| 单元 | 层 | 职责 | 明确不做 |
+|---|---|---|---|
+| `code888.tui.editor.diagnostics` | 4 | publishDiagnostics params → 精确记录（0-based 跨行 UTF-16 + UTF-8 字节、severity/source/code/message）、per-URI 整组替换/清除/计数/帽 | 不轮询端口、不碰 marks/渲染/面板、不读写文件 |
+| core | — | `json/value` 解析、`text.buffer` 行索引、`text.conv` 整数格式化 | 不新增 core 能力 |
+
+依赖仅 core；**零 code888 依赖**（纯叶，session/面板/门测直接复用）。与
+tools.codec 的分工写死在单元头：codec 保留 1-based/50 截断的 agent 展示语义，
+本单元不改 codec、不复用其截断。
+
+**C. API/语义**
+
+| 面 | 契约 |
+|---|---|
+| `TEditorDiagnostic` | `Uri / StartLine / StartCharacter / EndLine / EndCharacter`（0-based、UTF-16 code units）+ `StartByte / EndByte`（当前 buffer UTF-8 字节）+ `Severity / Message / Source / Code` |
+| severity | 1→error、2→warning、3→information、4→hint；缺失/未知→information（与 codec 默认 3 一致）；`SeverityName`/`SeverityRank`（error<warning<information<hint） |
+| `EditorDiagnosticByteOfPosition` | line 超出 buffer → ByteEnd；character 超出该行 UTF-16 长度 → 行尾（EOL 前）；落在 surrogate pair 中间 → 按整码位向前钳；CRLF/LF 由 `TTextBuffer.LineText/LineStart` 单源 |
+| `TEditorDiagnosticStore.ApplyPublish` | 解析 params `{uri, diagnostics[]}`；**整组替换**该 URI；`diagnostics=[]`/`null` 清除；畸形 JSON/缺 uri/非数组 → False 且旧数据不变；per-file 帽 **4096** + 累计 `Dropped` |
+| 读取 | `Count`/`CountBySeverity`/`FileCount`/`FileUri`/`FileDiagnostic`/`Get`（扁平组序）/`Clear`/`ClearAll`；组数=打开文件数，读取不分配大数组 |
+
+**D. 门测（`test_diagnostics` 6/6）**
+
+| 腿 | 覆盖 |
+|---|---|
+| byte position | ASCII/CJK/emoji/CRLF/越界/surrogate 中间/nil buffer |
+| severity | 1..4、缺失/未知默认、名称、排序 |
+| apply publish | 三条诊断（error/warning/hint、source/code string/numeric）、跨行字节 range、计数 |
+| replace/clear/files | 整组替换、空数组/null 只清目标 URI、多文件隔离、Clear/ClearAll |
+| malformed keeps data | 坏 JSON/缺 uri/非数组/空串 → False 且旧数据完整 |
+| cap/many | per-file 帽 2 + Dropped 2；1000 条默认帽下全保留 |
+
+**E. 验收与证据**
+
+- `make test-diagnostics` **6/6**（连跑 2×）。
+- **负控 3 组**：A severity 1→information → 3/3（`lsp 1 error` 等）；
+  B surrogate 不计 2 → 4/2（`byte pos after emoji surrogate pair` 17→18）；
+  C per-file 帽失效 → 5/1（`cap keeps two` 2→4）；均逐字节
+  `RESTORE=IDENTICAL` 后 6/0。
+- `check-modules` **307 单元 / edges=3031** 全登记（新单元 5 条 core 边）；
+  `check-core` 190 missing 0；`check-duplication`/`check-editor-structure`/
+  `check-codelink-anchors`/`docs-check`/计数 **3585 / 75 二进制 / 35 套件**
+  PASS；`check-editor-1m` **12/12 PASS**。
+- 聚合门如实：`make test-tui` 在 load 27.67 下 `test_loop` 5 条超时假红
+  （T-23 76ms 等）；隔离复跑 `test_loop` 132/1（仅 T-23 38ms，load 81.43），
+  tail 9 套件全绿（statusproc 26、input 19、runner 14、terminal 25、dirty 7、
+  editor 104、rowrender 21、lsp 41、diagnostics 6）。不伪称一次聚合全绿。
+
+**F. 下一步**
+
+L2：诊断 → `TTextMarks`/sign/underline 渲染（复用既有行渲染 `FSignStyle`
+单源），L3：问题面板（复用 picker/confirm 模式）+ 过滤/跳转，L4：session
+装配（端口轮询 → store → marks/面板）与按语言服务器配置。T6.3 特性请求不在
+本卡。

@@ -42,3 +42,4 @@ test_dirty
 test_editor
 test_rowrender
 test_lsp_client
+test_diagnostics
