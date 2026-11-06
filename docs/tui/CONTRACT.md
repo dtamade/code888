@@ -4867,6 +4867,16 @@ tick 上滚）；**负控**：删除顶部钳制 → 精确红在
 test_loop / test-tui / check-editor-1m / check-core / check-modules /
 结构·重复·codelink·docs-check）。零 core 反哺、零 1MiB 门回归。
 
+**D. 按钮域连击窗口补修（R941 复核，随 T4.2 收口合入）**：
+`SessionClickDown` 只在 `mbLeft` 按下调用，但 `mkUp` 原对**所有按钮**都调
+`SessionClickUp` 写 `LastMs`——中键/右键释放会把 500ms 窗口往前推，令紧随的
+同位左键被误判双击（中键粘贴后紧接单击会选词）。改为仅
+`AButton = mbLeft` 推进连击窗口；中键/右键的 `mkUp` 仍清拖拽/自滚态。
+门测 `editor page gestures` ⑨b：左键基线 7200/7210 → 中键同位 7500/7510 →
+左键 7720（距基线 510ms、距中键 210ms）；未修复时红在
+`middle up does not pollute left click count`（双击选词），修复后 104/104。
+⑩ 自滚组相应后移 8300 起（>500ms 空窗），避免测试自身连击串扰。
+
 ## 80. T4.5 命令面板 / 帮助 / 键位自定义 — 开工设计裁决（2026-11-06，R940）
 
 > 三仓实证对照（R940）：grok `Ctrl+P` 命令面板（slash 命令与动作同列，

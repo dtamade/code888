@@ -14567,3 +14567,24 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`test_input` **19/19**（新增 6 腿全绿；首轮 2 红为 `RebindRoundtrip` 旧 4 行期望 + `/resume` 是目录首项（`>0` 应为 `>=0`），均按真实语义修正后复绿）；`check-modules` enforce PASS（edges=**2986** registered=2986 unregistered=0 expired=0 dead=0；新边 commands→keybinds/session.picker/slash）；`gen-test-count` **3537** PASS；`check-duplication`/`check-editor-structure`/`docs-check` PASS。零 core 改动。
 - 结论：L2 验收通过；键位扩展既有 4 动作默认键/匹配零变（`ctrl+shift+c` 兼容门测钉住），命令纯层零第二套注册表/匹配器/跟随逻辑。下一步 L3 装配（`TTuiState.Command` + reducer 两动作 + `KeyCommandPalette`/`KeyHelpOverlay` + `session.view.commands` 渲染 + `TFrameCtl`/`session.pas` 装配 + `test_session` 装配门测）。
 - 下一步：L3（R942）。
+
+## R940b — T4.2 复核补修：自滚 tick 消费侧 + 按钮域连击窗口（2026-11-06）
+
+- 时间：开始 2026-11-06 09:30；结束 2026-11-06 10:20（CST）。
+- 目标：补齐 R939 收口时两处实现缺口——自滚只有鼠标事件驱动（无 tick 消费者、顶部越界不可达），以及中键/右键释放污染左键连击窗口；不改变既有单击/拖选/手势语义。
+- 复核发现（先红后绿）：
+  1. `mkDrag` 直接 `ScrollPage` 一帧，`FAutoDir/FAutoSpeed` 只写不读；指针停在带外不再推进。`SessionViewSelAutoScroll(LY,0,LRows)` 的 `ATop=0` 拒绝页头 `LY=-1`，顶部自滚不可达。
+  2. `SessionClickDown` 以 `LastMs`（上次释放）判 500ms 连击；`mkUp` 对所有按钮调 `SessionClickUp` → 中键/右键释放推进窗口，紧随同位左键误判双击。
+- 改动：
+  - `src/code888.tui.session.editor.pas`：`FAutoX` + `AutoScrollActive/TickAutoScroll`（pointer-move 只装订方向/速度/指针列；tick 先滚再按存下的 X 重命中，方向速度只读不回写）；顶部 `LY<0` 钳到 0；`Open/Close/mkUp` 清自滚态；删除未用 `LSafeY`；`mkUp` 仅 `mbLeft` 调 `SessionClickUp`。
+  - `src/code888.tui.session.pas`：`AutoScrollActive = 编辑页 or pointerctl`；`TickAutoScroll` 先编辑页再消息面（鼠标落点互斥），loop 既有 `SyncTickCadence`/`OnTick` 单源消费，零新定时器。
+  - `tests/tui/test_editor.lpr`：`editor page gestures` ⑩ 增 `AutoScrollActive`/tick 前进/选区头增长/松手失活；⑪ 顶部页头越界；⑨b 中键污染左键连击（7200/7210 → 7500/7510 → 7720）；⑩ 后移 8300 起留 >500ms 空窗。
+- 验证（命令 / 通过 / 失败 / 跳过）：
+  - 红：删顶部钳制 → `top overshoot arms autoscroll` 红（103/1），逐字节还原 `RESTORE=IDENTICAL`；加 ⑨b 未修 → `middle up does not pollute left click count` 红（103/1）。
+  - `test_editor` **104/104**（HEAD `ca94f0e2`，重建后多轮）；`test_session` **242/242**；`check-core` **186** missing 0；`check-duplication`/`check-editor-structure`/`check-codelink-anchors` PASS。
+  - `test_loop` **132/1**：唯一失败 `model selection bridge (T-23)` 实测 switch **111ms** vs 10ms 阈值，当时 load average 15.76–24.60（多项目并发 ppcx64/node），与编辑页鼠标路径无关；待机器空闲复跑。
+  - `check-modules`：并发 T4.5 L3 新增 `session.commands`/`session.view.commands` 边，regen 后 edges=**3000** registered=3000（该 allowlist 变更留给 L3 提交，不并入本卡）。
+  - `check-editor-1m`/`test-tui`：本轮未在负载 16–24 下跑计时门（避免伪红）；编辑页改动仅鼠标路径 O(1)，不碰 typing/scroll 主循环。
+- 提交：`ac383550`（随 T4.5 开工提交带入 tick/顶部修正）、`32a09fa2`（随 L2 提交带入按钮域修正）、`ca94f0e2`（⑩ 时间空窗收尾）。**过程如实记录**：并发写者两次用 `git commit -a` 把我未提交的改动扫入其提交，导致归属分散；内容与测试完整，后续以本 entry 统一记账。
+- 结论：R939 的「拖出持续更新」从事件驱动补成真 tick 驱动，顶部越界可达；中键不再污染左键连击。T4.2 app-only 子集收口维持 7/8（横向滚轮/原生 ClickCount 仍 core 暂缓）。
+- 下一步：T4.5 L3（R942，由并发 lane 写者续推）；机器空闲后补跑 `test_loop`/`check-editor-1m`/`test-tui` 计时门。

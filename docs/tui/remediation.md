@@ -1757,6 +1757,12 @@ end;
 > 精确红在 `top overshoot arms autoscroll`（103/1）→ 逐字节还原绿。
 > 详见 `CONTRACT.md` §80；自滚语义以 §80 为准。
 >
+> **R941 复核补修（2026-11-06）**：中键/右键释放也会调 `SessionClickUp`
+> 写 `LastMs`，把左键 500ms 连击窗口往前推——中键粘贴后紧接同位单击会被
+> 误判双击选词。改为仅 `AButton = mbLeft` 推进连击窗口；门测 ⑨b 先红
+> （`middle up does not pollute left click count`）后绿，`test_editor`
+> 104/104。详见 `CONTRACT.md` §80 D。
+>
 #### T4.2 鼠标完整性（2d）
 
 - **问题**：无双击选词、三击选行、Shift+点击、中键、横向滚轮；拖出编辑区停止更新。
