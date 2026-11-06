@@ -1054,6 +1054,53 @@ begin
   end;
 end;
 
+procedure TestClientStringIdServerRequest;
+var
+  Factory: TFakeFactory;
+  Fake: TFakeTransport;
+  Client: TLspClient;
+  LErr, LMethod, LParams: string;
+  LStart: UInt64;
+  LSeen: Boolean;
+begin
+  Factory := TFakeFactory.Create;
+  Fake := TFakeTransport.Create;
+  Fake.AutoRespond := True;
+  Factory.Add(Fake);
+  Client := TLspClient.Create(Factory, 5000);
+  try
+    CheckTrue(Client.Start(LErr), 'string-id client starts: ' + LErr);
+    CheckTrue(Client.WaitReady(3000), 'string-id client ready');
+    Fake.EnqueueBody('{"jsonrpc":"2.0","id":"cfg-1",' +
+      '"method":"workspace/configuration","params":{"items":[]}}');
+
+    LStart := GetTickCount64;
+    while (not Fake.HasSentText('"id":"cfg-1"')) and
+      (GetTickCount64 - LStart < 3000) do
+      MsSleep(10);
+    CheckTrue(Fake.HasSentText('"id":"cfg-1"'),
+      'string id echoed in response');
+    CheckTrue(Fake.HasSentText('"result":[]'),
+      'workspace/configuration answered');
+
+    LSeen := False;
+    LStart := GetTickCount64;
+    while (GetTickCount64 - LStart < 3000) and (not LSeen) do
+      if Client.TryTakeNotification(LMethod, LParams) then
+        if LMethod = 'code888/serverRequest' then
+        begin
+          CheckTrue(Pos('"id":"cfg-1"', LParams) > 0,
+            'serverRequest notification keeps string id');
+          LSeen := True;
+        end;
+    CheckTrue(LSeen, 'serverRequest notification delivered');
+  finally
+    Client.Stop;
+    Client.WaitStopped(4000);
+    Client.Free;
+  end;
+end;
+
 procedure TestClientNotificationCap;
 var
   Factory: TFakeFactory;
@@ -1096,7 +1143,7 @@ procedure TestEnvelopeDispatch;
 var
   LKind: TLspEnvelopeKind;
   LId: Int64;
-  LMethod, LParams, LResult, LError: string;
+  LIdJson, LMethod, LParams, LResult, LError: string;
 begin
   CheckTrue(LspParseEnvelope(
     '{"jsonrpc":"2.0","id":7,"result":{"ok":true}}', LKind, LId, LMethod,
@@ -1128,6 +1175,16 @@ begin
     'notification kind');
   CheckEqual('textDocument/publishDiagnostics', LMethod,
     'notification method');
+
+  { 服务器请求允许 string id：原始 JSON 必须保真，不能强转成 0。 }
+  CheckTrue(LspParseEnvelopeEx(
+    '{"jsonrpc":"2.0","id":"cfg-1","method":"workspace/configuration",' +
+    '"params":{"items":[]}}', LKind, LId, LIdJson, LMethod, LParams, LResult,
+    LError), 'string id request parses');
+  CheckEqual(Int64(Ord(lekRequest)), Int64(Ord(LKind)),
+    'string id request kind');
+  CheckEqual('"cfg-1"', LIdJson, 'string id raw preserved');
+  CheckEqual('workspace/configuration', LMethod, 'string id method');
 
   CheckFalse(LspParseEnvelope('not json', LKind, LId, LMethod, LParams,
     LResult, LError), 'invalid JSON rejected');
@@ -2295,6 +2352,8 @@ begin
   T.Test('lsp client handshake timeout (T6.1)', @TestClientHandshakeTimeout);
   T.Test('lsp client bad frame/server request (T6.1)',
     @TestClientBadFrameAndServerRequest);
+  T.Test('lsp client string-id server request (T6.1)',
+    @TestClientStringIdServerRequest);
   T.Test('lsp client notification cap (T6.1)', @TestClientNotificationCap);
   T.Test('lsp client real fake server (T6.1)', @TestClientRealFakeServer);
   T.Test('lsp client start/stop cycles (T6.1)', @TestClientStartStopCycles);

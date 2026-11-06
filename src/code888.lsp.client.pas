@@ -226,7 +226,7 @@ type
       out AMessage: string);
     procedure DispatchResponse(AId: Int64; const AResultJson,
       AErrorJson: string);
-    function HandleServerRequest(AId: Int64; const AMethod,
+    function HandleServerRequest(const AIdJson, AMethod,
       AParamsJson: string): Boolean;
     function DispatchFrame(const ABody: string): Boolean;
     function Handshake: Boolean;
@@ -876,7 +876,7 @@ begin
   PushResponse(LItem);
 end;
 
-function TLspClient.HandleServerRequest(AId: Int64; const AMethod,
+function TLspClient.HandleServerRequest(const AIdJson, AMethod,
   AParamsJson: string): Boolean;
 var
   LB: IJsonBuilder;
@@ -892,7 +892,11 @@ begin
   LB := JsonBuilder(128);
   LB.BeginObject;
   LB.Key('jsonrpc'); LB.Str('2.0');
-  LB.Key('id'); LB.Int(AId);
+  LB.Key('id');
+  if AIdJson <> '' then
+    LB.RawJson(AIdJson)
+  else
+    LB.RawJson('null');
   LB.Key('result'); LB.RawJson(LResult);
   LB.EndObject;
   if not FTransport.SendFrame(LspFrameEncode(LB.ToString), LErr) then
@@ -903,7 +907,11 @@ begin
 
   LB := JsonBuilder(256);
   LB.BeginObject;
-  LB.Key('id'); LB.Int(AId);
+  LB.Key('id');
+  if AIdJson <> '' then
+    LB.RawJson(AIdJson)
+  else
+    LB.RawJson('null');
   LB.Key('method'); LB.Str(AMethod);
   LB.Key('params');
   if AParamsJson = '' then
@@ -920,11 +928,11 @@ function TLspClient.DispatchFrame(const ABody: string): Boolean;
 var
   LKind: TLspEnvelopeKind;
   LId: Int64;
-  LMethod, LParams, LResult, LError: string;
+  LIdJson, LMethod, LParams, LResult, LError: string;
 begin
   Result := True;
-  if not LspParseEnvelope(ABody, LKind, LId, LMethod, LParams, LResult,
-    LError) then
+  if not LspParseEnvelopeEx(ABody, LKind, LId, LIdJson, LMethod, LParams,
+    LResult, LError) then
   begin
     Lock;
     try
@@ -938,7 +946,7 @@ begin
     lekResponse:
       DispatchResponse(LId, LResult, LError);
     lekRequest:
-      Result := HandleServerRequest(LId, LMethod, LParams);
+      Result := HandleServerRequest(LIdJson, LMethod, LParams);
     lekNotification:
       PushNotification(LMethod, LParams);
   else

@@ -84,6 +84,11 @@ type
 function LspParseEnvelope(const ABody: string; out AKind: TLspEnvelopeKind;
   out AId: Int64; out AMethod, AParamsJson, AResultJson,
   AErrorJson: string): Boolean;
+{ 同 LspParseEnvelope，但额外输出原始 id JSON（number 或 string 原样）。
+  服务器发起的请求允许 string id；回包必须原样回显，不能强转 Int64。 }
+function LspParseEnvelopeEx(const ABody: string; out AKind: TLspEnvelopeKind;
+  out AId: Int64; out AIdJson: string; out AMethod, AParamsJson,
+  AResultJson, AErrorJson: string): Boolean;
 function LspParseResponse(const AFrameBody: string; AId: Integer;
   out AResultJson: string; out Err: string): Boolean;
 function UriToRel(const AUri: string): string;
@@ -279,9 +284,9 @@ begin
   Result := V.AsStr.ToString;
 end;
 
-function LspParseEnvelope(const ABody: string; out AKind: TLspEnvelopeKind;
-  out AId: Int64; out AMethod, AParamsJson, AResultJson,
-  AErrorJson: string): Boolean;
+function LspParseEnvelopeEx(const ABody: string; out AKind: TLspEnvelopeKind;
+  out AId: Int64; out AIdJson: string; out AMethod, AParamsJson,
+  AResultJson, AErrorJson: string): Boolean;
 var
   Doc: IJsonDocument;
   R: TJsonValue;
@@ -289,6 +294,7 @@ begin
   Result := False;
   AKind := lekInvalid;
   AId := 0;
+  AIdJson := '';
   AMethod := '';
   AParamsJson := '';
   AResultJson := '';
@@ -309,6 +315,8 @@ begin
     AErrorJson := JsonStringify(R.ObjectGet('error'));
   if R.ObjectHas('id') then
   begin
+    { 原始 id 保真：number 保持数字、string 保持字符串（含转义）。 }
+    AIdJson := JsonStringify(R.ObjectGet('id'));
     AId := R.ObjectGet('id').AsInt;
     if AMethod <> '' then
       AKind := lekRequest
@@ -322,6 +330,16 @@ begin
   else
     AKind := lekInvalid;
   Result := True;
+end;
+
+function LspParseEnvelope(const ABody: string; out AKind: TLspEnvelopeKind;
+  out AId: Int64; out AMethod, AParamsJson, AResultJson,
+  AErrorJson: string): Boolean;
+var
+  LIdJson: string;
+begin
+  Result := LspParseEnvelopeEx(ABody, AKind, AId, LIdJson, AMethod,
+    AParamsJson, AResultJson, AErrorJson);
 end;
 
 function LspParseResponse(const AFrameBody: string; AId: Integer;
