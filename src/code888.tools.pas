@@ -59,6 +59,10 @@ function RegisterToolCap(const AName, ADescription: string;
   const ACapabilities: TToolCapabilities): Boolean;
   deprecated 'use instance TToolRegistry.RegisterCap via CreateToolRegistry (global is deprecated forwarding; REMOVAL_IN next-round)';
 function ValidateToolInput(const ASpec: TToolSpec; const AInput: TJsonValue): string;
+{ R924：参数解析+校验单源（空=无参数；坏 JSON/坏 schema 均 fail-closed）。 }
+function PrepareToolInput(const ASpec: TToolSpec; const ARaw, AFoldError: string;
+  out ADoc: IJsonDocument; out AInput: TJsonValue): string;
+function ToolInputErrorText(const AToolName, AReason: string): string;
 function FindTool(const AName: string): TToolInvoke;
   deprecated 'use RequireToolInvoke with CreateToolRegistry instance (global is deprecated forwarding; REMOVAL_IN next-round)';
 function FindToolSpec(const AName: string; out ASpec: TToolSpec): Boolean;
@@ -230,6 +234,18 @@ end;
 function ValidateToolInput(const ASpec: TToolSpec; const AInput: TJsonValue): string;
 begin
   Result := code888.tools.validate.ValidateToolInput(ASpec, AInput);
+end;
+
+function PrepareToolInput(const ASpec: TToolSpec; const ARaw, AFoldError: string;
+  out ADoc: IJsonDocument; out AInput: TJsonValue): string;
+begin
+  Result := code888.tools.validate.PrepareToolInput(ASpec, ARaw, AFoldError,
+    ADoc, AInput);
+end;
+
+function ToolInputErrorText(const AToolName, AReason: string): string;
+begin
+  Result := code888.tools.validate.ToolInputErrorText(AToolName, AReason);
 end;
 
 function FindTool(const AName: string): TToolInvoke;

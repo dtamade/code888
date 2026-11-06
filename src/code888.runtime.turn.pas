@@ -599,6 +599,14 @@ var
   ToolRes: TToolResult;
 begin
   Result := False;
+  { R924：fold 已判定参数原文不是合法 JSON 时，直接回工具错误——不进
+    权限/审批门（不执行、不浪费人工确认），模型可重发。 }
+  if ACall.InputError <> '' then
+  begin
+    APart := MakeToolResultPart(MakeToolResultError(ACall.Id, esExecuting,
+      code888.tools.validate.ToolInputErrorText(ACall.Name, ACall.InputError)));
+    Exit(False);
+  end;
   FoundSpec := RegistryFindSpec(ACall.Name, ASpec);
   if FoundSpec then
   begin
@@ -789,14 +797,9 @@ begin
   end;
   if FoundSpec then
   begin
-    if TryJsonParse(string(ACall.Input), Doc) and Assigned(Doc) then
-      InputVal := Doc.Root
-    else
-    begin
-      TryJsonParse('{}', Doc);
-      InputVal := Doc.Root;
-    end;
-    CheckErr := ValidateToolInput(ASpec, InputVal);
+    { R924：解析+校验单源；空=无参数，坏 JSON/坏 schema 均 fail-closed。 }
+    CheckErr := PrepareToolInput(ASpec, string(ACall.Input), ACall.InputError,
+      Doc, InputVal);
     if CheckErr <> '' then
     begin
       ToolRes := MakeToolResultError(ACall.Id, esExecuting, CheckErr);

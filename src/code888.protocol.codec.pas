@@ -200,6 +200,11 @@ begin
   B.Key('id'); B.Str(C.Id);
   B.Key('name'); B.Str(C.Name);
   B.Key('input'); B.RawJson(RawOrEmptyObject(C.Input));
+  { R924：仅坏参数时上送（旧存档无此键 → 默认空，逐字节兼容）。 }
+  if C.InputError <> '' then
+  begin
+    B.Key('input_error'); B.Str(C.InputError);
+  end;
   B.Key('status'); B.Str(ToolStatusToStr(C.Status));
 end;
 
@@ -423,8 +428,19 @@ begin
   end;
   if D.Kind = sdkToolUseEnd then
   begin
-    B.Key('tool_input');
-    B.RawJson(RawOrEmptyObject(D.ToolInput));
+    { R924：模型参数可能是坏 JSON。RawJson 直写会让整帧（飞行记录 /
+      传输帧）变成非法 JSON；坏原文改走字符串键，读侧还原后交给 fold
+      生成 InputError。合法值路径逐字节不变（旧录制兼容）。 }
+    if (string(D.ToolInput) = '') or
+      (not JsonParse(string(D.ToolInput)).HasError) then
+    begin
+      B.Key('tool_input');
+      B.RawJson(RawOrEmptyObject(D.ToolInput));
+    end
+    else
+    begin
+      B.Key('tool_input_raw'); B.Str(string(D.ToolInput));
+    end;
   end;
   if D.Kind = sdkMessageEnd then
   begin
@@ -485,8 +501,8 @@ type
   TEvField = (efNone, efId, efTs, efSource, efKind, efPayload);
   TMsgField = (mfNone, mfId, mfRole, mfPhase, mfBudget, mfParts, mfTools);
   TPartField = (tfNone, tfKind, tfText, tfDurationMs, tfImageRef, tfImage,
-    tfId, tfName, tfInput, tfStatus, tfOk, tfBodyKind, tfOutput, tfError,
-    tfMetadata);
+    tfId, tfName, tfInput, tfInputError, tfStatus, tfOk, tfBodyKind,
+    tfOutput, tfError, tfMetadata);
   TBudgetField = (bfNone, bfTokensUsed, bfTokensLimit, bfToolsUsed,
     bfToolsLimit);
   TPartSeen = set of TPartField;
@@ -1007,7 +1023,9 @@ begin
       else if ViewEqLit(K, 'id', 2) then
         Exit(tfId)
       else if ViewEqLit(K, 'input', 5) then
-        Exit(tfInput);
+        Exit(tfInput)
+      else if ViewEqLit(K, 'input_error', 11) then
+        Exit(tfInputError);
     'n':
       if ViewEqLit(K, 'name', 4) then
         Exit(tfName);
@@ -1163,6 +1181,7 @@ var
     进目标字段。视图是非托管记录，函数因此没有托管局部——热路每 part
     一次调用，托管局部会付 RTTI 初始化/终结与异常帧（实测 ≈5% Ir）。 }
   KindV, TextV, ImageRefV, ImageV, IdV, NameV, StatusV, BodyV, ErrV: TStringView;
+  InErrV: TStringView;
   Duration: Int64;
   OkVal: Boolean;
   InView, OutView, MetaView: TStringView;
@@ -1185,6 +1204,7 @@ begin
   StatusV := TStringView.Empty;
   BodyV := TStringView.Empty;
   ErrV := TStringView.Empty;
+  InErrV := TStringView.Empty;
   Duration := 0;
   OkVal := False;
   InView := TStringView.Empty;
@@ -1272,6 +1292,12 @@ begin
             Exit(False);
           Captured := True;
         end;
+      tfInputError:
+        if not (tfInputError in Seen) then
+        begin
+          InErrV := StrViewOf(Kd, V);
+          Include(Seen, tfInputError);
+        end;
       tfOutput:
         if not (tfOutput in Seen) then
         begin
@@ -1339,6 +1365,8 @@ begin
           P.ToolUse.Input := TOwnedJson(InView.ToString)
         else
           P.ToolUse.Input := JSON_EMPTY_OBJECT;
+        if tfInputError in Seen then
+          DecodeStrInto(InErrV, P.ToolUse.InputError);
         if StatusV.IsEmpty then
           P.ToolUse.Status := tsPending
         else if not TryToolStatusOfView(StatusV, P.ToolUse.Status) then
@@ -2070,7 +2098,10 @@ begin
   else
     D.ToolIndex := -1;
   D.ToolArgsFrag := ViewToStr(Root.ObjectGet('tool_args_frag').AsStr);
-  if Root.ObjectHas('tool_input') then
+  { R924：坏原文经字符串键保存；还原为原文，fold 再判 InputError。 }
+  if Root.ObjectHas('tool_input_raw') then
+    D.ToolInput := TOwnedJson(ViewToStr(Root.ObjectGet('tool_input_raw').AsStr))
+  else if Root.ObjectHas('tool_input') then
     D.ToolInput := ReadOwnedJsonSubtree(Root.ObjectGet('tool_input'));
   Fr := ViewToStr(Root.ObjectGet('finish_reason').AsStr);
   if Fr <> '' then

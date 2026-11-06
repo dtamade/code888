@@ -1974,6 +1974,58 @@ begin
   CheckEqual('', ValidateToolInput(Spec, Val), 'null allowed');
 end;
 
+{ R924：PrepareToolInput 单源——空参数={}；坏 JSON/坏 schema/fold 错误
+  全部 fail-closed；成功返回空并交回文档与根视图。 }
+procedure TestR924PrepareToolInput;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  Err: string;
+begin
+  Spec := MakeSchemaSpec(
+    '{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}');
+  Err := PrepareToolInput(Spec, '{"path":', '', Doc, Val);
+  CheckTrue(Pos('not valid JSON', Err) > 0, 'bad raw json rejected: ' + Err);
+  CheckFalse(Assigned(Doc), 'no doc on parse failure');
+  Err := PrepareToolInput(Spec, '{}', TOOL_INPUT_INVALID_JSON_REASON, Doc, Val);
+  CheckTrue(Pos('tool_input_invalid', Err) > 0,
+    'fold error propagated: ' + Err);
+  CheckTrue(Pos('not valid JSON', Err) > 0, 'fold reason in text');
+  Err := PrepareToolInput(Spec, '', '', Doc, Val);
+  CheckTrue(Pos('missing required "path"', Err) > 0,
+    'empty args = {}: ' + Err);
+  Err := PrepareToolInput(Spec, '{"path":"a"}', '', Doc, Val);
+  CheckEqual('', Err, 'valid args pass');
+  CheckTrue(Assigned(Doc), 'doc kept alive');
+end;
+
+{ R924：坏 schema 必须 fail-closed（旧实现三处 Exit 返回 '' 放行，与
+  ValidateToolSpec 的注册门口径相反）。覆盖：截断 JSON / 非 object 根 /
+  JSON null 根。 }
+procedure TestValidateInputBadSchema;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  Err: string;
+begin
+  Val := ParseInputValue('{}', Doc);
+  Spec := MakeSchemaSpec('{"type":"object"');
+  Err := ValidateToolInput(Spec, Val);
+  CheckTrue(Pos('tool_schema_invalid', Err) > 0,
+    'truncated schema rejected: ' + Err);
+  CheckTrue(Pos('SchemaTest', Err) > 0, 'tool name in schema error');
+  Spec := MakeSchemaSpec('"string"');
+  Err := ValidateToolInput(Spec, Val);
+  CheckTrue(Pos('tool_schema_invalid', Err) > 0,
+    'non-object schema rejected: ' + Err);
+  Spec := MakeSchemaSpec('null');
+  Err := ValidateToolInput(Spec, Val);
+  CheckTrue(Pos('tool_schema_invalid', Err) > 0,
+    'null schema rejected: ' + Err);
+end;
+
 { R704: integer 拒小数、number 接受整数（S11 调用侧 fail-closed；纯面直测零 IO） }
 procedure TestValidateInputIntegerVsReal;
 var
@@ -9559,6 +9611,8 @@ begin
   T.Test('validate input non-object denied', @TestValidateInputNonObject);
   T.Test('validate input empty schema skip', @TestValidateInputEmptySchema);
   T.Test('validate input null allowed', @TestValidateInputNullAllowed);
+  T.Test('R924 validate input bad schema', @TestValidateInputBadSchema);
+  T.Test('R924 prepare tool input', @TestR924PrepareToolInput);
   T.Test('R704 validate integer vs real', @TestValidateInputIntegerVsReal);
 
   { Wave 1 刀 2：检索工具 Grep/Glob }

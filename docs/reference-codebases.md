@@ -1058,6 +1058,26 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.config.pas`（`cvStrArray` 分支）、`tests/config/test_config.lpr`（`TestStrArrayTypeMismatch` 5 形状）、`scripts/check_cli_contract.py`（`probe_config_strarray_type` 5 产品命令用例）、`docs/config/CONTRACT.md` §6/S4。负控：改回空分支 → 单元 70/1/0 + 契约 6/99 红，逐字节还原 → 71/0/0 + 99/99 绿。
 
+### 3.47 坏工具参数可恢复 + 录制器不自伤（R924，2026-11-06）
+
+> 触发：R923 后的非 session 轴审计候选 2（`ValidateToolInput` 坏 schema 放行、runtime 坏参数静默 `{}`）。真机取证比审计更深：坏参数根本到不了 runtime——`FoldStreamDeltas` 先在 `tool_use_end` 用 `ValidateToolCall` 拒绝，主 turn 直接抛 `ERuntimeError: FoldStreamDeltas failed: ToolCall.Input invalid JSON`（`test_phase1` 旧行为实测）。
+
+| 维度 | 三仓真源行为 | code888 R924 前 | R924 后 |
+|---|---|---|---|
+| 模型参数坏 JSON | **codex**：`parse_arguments` 返回 `FunctionCallError::RespondToModel("failed to parse function arguments: …")`（`codex-rs/core/src/tools/handlers/mod.rs:86-93`），`stream_events_utils.rs:400` 把它写成 function call output 回灌 transcript 并置 `needs_follow_up=true`；**opencode**：`INPUT_FAILURES`（`publish-llm-event.ts:42-57`）把 `tool.input-json` / `tool.input-incomplete` 作为工具失败事件，明确「call was not executed. Reissue …」，`:358-367` 在 flush 时统一失败；**grok**：`arguments: serde_json::Value`（`xai-tool-protocol/src/frames.rs:30`）在帧边界即要求合法 JSON，工具侧 `from_model_json` 失败映射 `ToolError::invalid_arguments`（`xai-grok-tools/src/registry/types.rs:1635-1636`） | fold 硬失败 → 整轮 abort；runtime 的 `{}` 回退不可达 | fold 容忍：`Input={}` + `InputError=arguments are not valid JSON`；runtime 在权限/审批门前回 `tool_input_invalid` 工具错误；turn 继续，模型可重发 |
+| 静默空参数执行 | 三家均无：要么工具错误，要么帧解码拒绝 | runtime 解析失败静默换 `{}`（对无 required 的 Exec/PlanExit 会进 Invoke） | 空原文=无参数（`{}`）；非空坏 JSON=具名错误；`PrepareToolInput` 单源，主 turn + subagent 共用 |
+| 坏 schema | code888 注册门 `ValidateToolSpec` 已拒 | `ValidateToolInput` 三处 `Exit` 放行（与注册门口径相反） | `tool_schema_invalid`（不可解析 / 根不是 object） |
+| 录制/传输边界 | — | `StreamDeltaToJSON` 把坏 `tool_input` 用 `RawJson` 直写，飞行记录 body 变非法 JSON（真机 `session replay --all` 报 `bad_payload`） | 坏原文走 `tool_input_raw` 字符串键；读侧还原；合法值旧形状逐字节兼容 |
+
+**为何选类型化 `InputError` 而不是保留 abort / 静默 `{}` / 保留 marker 键**：
+- **拒 abort**：codex/opencode/grok 都把「模型参数坏」当工具级可恢复错误；abort 让用户丢掉整轮且模型无法自我纠正（截断/手误是常见事件，opencode 还区分 `stop reason: length`）。**借**三家的「不执行 + 回灌可读错误 + 让模型重发」。
+- **拒静默 `{}`**：会以空参数进 Invoke（无 required 的 Exec/PlanExit 尤其危险），且把「JSON 坏」谎报成 `missing required`。**拒**任何降级执行。
+- **拒 marker 键**：即便合法 JSON，也会把内部错误编码进模型可见的 tool_use input，污染上下文；类型化字段只进会话事件，provider 请求只读 `Input`（已规范化 `{}`）。
+- **拒持久化坏原文**：`RawJson` 会让 events/录制帧非法；`tool_input_raw` 字符串键是唯一让「录制可回放 + 会话合法 + fold 可重现 InputError」三者同时成立的编码。
+- **不声称** exactly-once 或自动重发：只保证「本次不执行、错误可见、会话/录制不损坏」。
+
+**证据落点**：`src/code888.protocol.types.pas`（`InputError` + `TOOL_INPUT_INVALID_JSON_REASON`）、`src/code888.protocol.codec.pas`（`input_error` 编解码 + `tool_input_raw`）、`src/code888.protocol.fold.pas`（坏参数转 InputError）、`src/code888.tools.validate.pas`（`PrepareToolInput` / `tool_schema_invalid`）、`src/code888.runtime.turn.pas` / `runtime.subagent.pas`（权限门前拦截 + 单一参数入口）。门测：`R924 fold bad tool input recoverable`、`R924 tool input error codec`、`R924 stream delta bad input JSON safe`、`R924 validate input bad schema`、`R924 prepare tool input`、`R924 runtime malformed tool input`、`R924 malformed input skips approval`。负控：fold 退回硬失败 → 协议 1 红 + phase1 2 红；bad schema 退回放行 → tools 1 红；去掉审批前拦截 → phase1 `malformed input skips approval` 1 红；逐字节还原全绿。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

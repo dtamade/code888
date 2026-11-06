@@ -65,6 +65,8 @@ const
   EK_WORKFLOW_JOURNAL     = 'workflow_journal';
 
   JSON_EMPTY_OBJECT = '{}';
+  { R924：坏工具参数的具名原因（fold 写入 InputError，runtime 拼 tool_input_invalid）。 }
+  TOOL_INPUT_INVALID_JSON_REASON = 'arguments are not valid JSON';
 
 type
   { Owned JSON 文本（对象/数组/标量均可）。空串 = 未设置；赋值即引用持有，须经 validate 门控。 }
@@ -123,6 +125,10 @@ type
     Id: string;
     Name: string;
     Input: TOwnedJson;   { JSON object text; default empty object }
+    { R924：模型参数原文不是合法 JSON 时的具名原因（fold 边界写入，
+      Input 已换成 '{}' 以保证会话事件与 provider 请求仍是合法 JSON）。
+      空=无错误。provider 请求只读 Input，本字段仅 runtime 消费。 }
+    InputError: string;
     Status: TToolStatus;
   end;
 
@@ -539,6 +545,7 @@ begin
   C.Id := '';
   C.Name := '';
   C.Input := '';
+  C.InputError := '';
   C.Status := tsPending;
 end;
 

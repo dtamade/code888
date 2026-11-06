@@ -10321,6 +10321,167 @@ begin
   end;
 end;
 
+{ R924：模型给的参数原文不是合法 JSON 时必须 fail-closed（旧实现静默
+  替换成 {} 再跑 schema——对无 required 的工具会以空参数进 Invoke，对
+  有 required 的工具则谎报 missing required，掩盖真实原因）。
+  用 ReadFile：schema 要求 path；参数 JSON 截断。 }
+procedure TestRuntimeMalformedToolInput;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_bad_json';
+  D.ToolName := TOOL_READFILE;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_bad_json';
+  D.ToolInput := TOwnedJson('{"path":');     { 截断的模型参数 }
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'recovered';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+
+  Prov := TMultiTurnProvider.Create(D1, D2);
+
+  Sess := TSession.Create('r924-bad-args');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    CheckEqual(2, Prov.CallCount, 'tool round + finish text');
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'malformed args rejected');
+    CheckTrue(Pos('not valid JSON', ToolResults[0].Error) > 0,
+      'named parse error, not missing-required: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ R924：坏参数必须在权限/审批门之前被拦下——Exec 声明 NeedsConfirm，
+  旧时序会先弹人工确认再报 schema 错；坏参数根本不可能执行，不能浪费
+  人工确认。断言确认回调零调用 + 工具错误具名。 }
+procedure TestRuntimeMalformedToolInputNoConfirm;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_bad_exec';
+  D.ToolName := TOOL_EXEC;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_bad_exec';
+  D.ToolInput := TOwnedJson('{"command":');
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'recovered';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+  Prov := TMultiTurnProvider.Create(D1, D2);
+  Sess := TSession.Create('r924-bad-exec');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+    S10ConfirmCount := 0;
+    S10ConfirmResult := True;
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.RunTurnText('run');
+    CheckEqual(0, S10ConfirmCount,
+      'malformed args must not reach approval gate');
+    CheckEqual(2, Prov.CallCount, 'turn recovered after tool error');
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'malformed exec rejected');
+    CheckTrue(Pos('not valid JSON', ToolResults[0].Error) > 0,
+      'named parse error: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 { 缺省 config：setter 默认保持（默认 10 轮工具上限） }
 procedure TestRuntimeApplyConfigDefaults;
 var
@@ -13506,6 +13667,8 @@ begin
   T.Test('runtime logical root assembly (M7xD19 knife-5)', @TestLogicalRootAssembly);
   T.Test('runtime canonical root symlink guard (M7xD19 knife-6)', @TestCanonicalRootAssembly);
   T.Test('runtime invalid tool input (S11)', @TestRuntimeInvalidToolInput);
+  T.Test('R924 runtime malformed tool input', @TestRuntimeMalformedToolInput);
+  T.Test('R924 malformed input skips approval', @TestRuntimeMalformedToolInputNoConfirm);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);

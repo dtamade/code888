@@ -672,3 +672,9 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 兼容/迁移：无落盘格式变更；旁车非必需、可随时删除；`NEXTPAS_CORE.rev` 零变更（仅消费既有 core facade）。
 
 本文件作为 session 层稳定契约。后续所有模块契约都必须与此对齐。
+
+## R924 坏工具参数不再污染飞行记录（2026-11-06；只增不改旧节）
+
+- 触发：R924 让 fold 容忍模型坏参数后，真机 `session replay --all` 报 `bad_payload`。根因在 `StreamDeltaToJSON`：`tool_input` 用 `B.RawJson` 直写，坏原文让**整个飞行记录 body 变成非法 JSON**（录制器自伤），`FlightRecVerify` 解析即失败。
+- 修法：坏原文改走 `tool_input_raw` **字符串键**（`B.Str` 负责转义）；读侧 `TryStreamDeltaFromJSON` 优先识别 `tool_input_raw` 并还原原文，再交 fold 生成 `InputError`。合法值仍走 `tool_input` 对象旧形状，旧录制逐字节兼容。
+- 证据：真机 replay 夹具发坏 `ReadFile` 参数 → `analyze` EXIT=0、会话含 `tool_input_invalid: arguments are not valid JSON [tool=ReadFile]`、两条录制 body 均 `json.loads` 成功且 `tool_input_raw=True`、`session replay --all` → `ok turns=2` RC=0、`session verify` `ok=True errors=0 warnings=0`；门测 `R924 stream delta bad input JSON safe`。

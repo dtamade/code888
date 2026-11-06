@@ -357,10 +357,20 @@ begin
     Err := 'ApplyStreamDelta: tool_use_end missing name';
     Exit(False);
   end;
-  if D.ToolInput <> '' then
+  if string(D.ToolInput) <> '' then
     Call.Input := D.ToolInput
   else
     Call.Input := JSON_EMPTY_OBJECT;
+  { R924：模型参数原文不是合法 JSON（截断/手误）不得炸整轮 fold。把
+    Input 换成 {} 保证会话事件与后续 provider 请求仍是合法 JSON，同时
+    记录具名原因；runtime 在权限门之前把它转成工具错误回给模型，
+    模型可重发（对照 codex RespondToModel / opencode tool.input-json）。 }
+  Call.InputError := '';
+  if (string(Call.Input) <> '') and (not IsValidOwnedJson(Call.Input)) then
+  begin
+    Call.InputError := TOOL_INPUT_INVALID_JSON_REASON;
+    Call.Input := JSON_EMPTY_OBJECT;
+  end;
   Call.Status := tsPending;
   if not ValidateToolCall(Call, Err) then
     Exit(False);

@@ -579,6 +579,11 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 - 支持子集：顶层 `type=object`、`properties{field:type}`、`required[]`；未知字段放行（对既有调用宽松）；`null` 放行；`integer` 拒小数、`number` 接受整数（R704）
 - 纯 core.json 解析（无 IO）；对照 opencode `Tool.make` decode——**非法 → ToolFailure 不入 Invoke**
 - runtime 接线：Decide/审批通过后、Invoke 前（主 + subagent 两分支），错误落 `esExecuting`，消息前缀 `tool_input_invalid`
+- **R924 参数管线 fail-closed（2026-11-06）**：
+  - `PrepareToolInput(spec, raw, foldError, out doc, out input)` 是主 turn + subagent 唯一入口：`raw` 空=无参数（`{}`）；非空但不是合法 JSON → `tool_input_invalid: arguments are not valid JSON`；`foldError` 非空（fold 已在流边界判定）→ 同文面直接失败。**绝不**静默替换成 `{}` 再进 Invoke。
+  - `ValidateToolInput` 对坏 schema（不可解析 / 根不是 object）→ `tool_schema_invalid`，与 `ValidateToolSpec` 注册门口径一致；旧实现三处 `Exit` 放行属 fail-open，已删。
+  - fold 边界：坏参数不再炸整轮（旧行为 `FoldStreamDeltas failed` 终止 turn），而是 `TToolCall.InputError` + `Input={}`；runtime 在权限/审批门之前拦下，不浪费人工确认（门测 `R924 malformed input skips approval`）。
+  - 成功路径调用方必须让 `doc` 活到 Invoke 结束（`input` 是根视图）。
 
 ### 10.2 per-tool 参数化（S12，2026-08-15 落地）
 

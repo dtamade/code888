@@ -14283,3 +14283,33 @@
   - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`FULL=1 make check-server-e2e` **RC=0**、`make docs-check` / `gen-test-count --check` / `check-cli-contract` **99/99** / `check-duplication` / `check-followup` / `git diff --check` PASS、`check-modules` enforce PASS（edges=2957/2957）。
 - 结论：把「数组键类型」从 7 个安全键的 fail-open 收敛为与 `cvInt/cvBool` 同口径的 `expected array` 门；C19 空数组/缺席语义不变。
 - 下一步：显式列文件提交 R923；之后继续新一轮「最大痛点」审计（非 session 轴剩余候选 / 已修改面的二次交叉验证）。
+
+## R924 — 坏工具参数可恢复 + 录制器不自伤（2026-11-06）
+
+- 时间：开始 2026-11-06 09:00，结束 2026-11-06 10:30。
+- 目标：R923 后非 session 轴审计候选 2（`ValidateToolInput` 坏 schema fail-open / runtime 坏参数静默 `{}`）。真机取证发现更大痛点：坏参数在 fold 边界就让整轮 abort。
+- 真机复现（旧行为）：
+  - 单测/集成：`test_phase1` 注入 `TOOL_READFILE` + `{"path":` 参数 → `ERuntimeError: FoldStreamDeltas failed: ToolCall.Input invalid JSON`，turn 直接抛出，模型收不到工具错误。
+  - 代码：`runtime.turn`/`runtime.subagent` 解析失败静默 `TryJsonParse('{}')` 回退；`ValidateToolInput` 对不可解析 schema / 非 object 根三处 `Exit('')` 放行（与 `ValidateToolSpec` 注册门相反）。
+- 三仓依据（§3.47 已落文档，读源码非记忆）：codex `parse_arguments` → `RespondToModel` + transcript 回灌 + `needs_follow_up`；opencode `INPUT_FAILURES`（`tool.input-json` / `tool.input-incomplete`）→ 工具失败事件「call was not executed. Reissue …」；grok `arguments: serde_json::Value` 帧边界 + `ToolError::invalid_arguments`。三家均为工具级可恢复错误，不 abort。
+- 改动：
+  - `src/code888.protocol.types.pas`：`TToolCall.InputError: string`（空=无；非 wire 外发字段）+ `TOOL_INPUT_INVALID_JSON_REASON='arguments are not valid JSON'`；`ClearToolCall` 清空。
+  - `src/code888.protocol.codec.pas`：`input_error` 条件上送/解码（旧存档缺键默认空）；`TPartField` 增 `tfInputError` 与视图解码；`StreamDeltaToJSON` 对坏 `ToolInput` 改 emit `tool_input_raw` 字符串键，`TryStreamDeltaFromJSON` 优先还原。
+  - `src/code888.protocol.fold.pas`：`tool_use_end` 坏参数不再 `ValidateToolCall` 硬失败——`InputError` 记录原因、`Input` 换 `{}`；Id/Name 缺失仍硬错。
+  - `src/code888.tools.validate.pas`：`ValidateToolInput` 坏 schema → `tool_schema_invalid`；新增 `PrepareToolInput`（raw+foldError→doc+input 单源）与 `ToolInputErrorText` 文面单源；`AInput` 先 `IsValid` 再 `IsObject`（空视图不 AV）。
+  - `src/code888.tools.pas`：facade 导出 `PrepareToolInput`/`ToolInputErrorText`。
+  - `src/code888.runtime.turn.pas`：`PrepareToolCall` 开头（权限/审批/断点之前）拦 `InputError` → `tool_input_invalid` 工具错误；尾部参数解析+校验改 `PrepareToolInput`。
+  - `src/code888.runtime.subagent.pas`：per-call 循环开头同拦截（不进审批）；尾部改 `code888.tools.PrepareToolInput`。
+  - 门测 +7：`tests/protocol` 3（fold 容忍/`input_error` codec/坏 delta 帧合法 JSON）、`tests/tools` 2（bad schema、`PrepareToolInput`）、`tests/phase1` 2（runtime 坏参数可恢复、坏参数零审批）。
+- 验证：
+  - 失败优先：`test_phase1` 旧行为 `unexpected exception: FoldStreamDeltas failed: ToolCall.Input invalid JSON` → 修后 230/0/0；`test_tools` 旧 388/1/0（bad schema 放行）→ 390/0/0（+k8 7/0/0）；`test_protocol` 79/0/0。
+  - 实现级负控（三组，逐字节还原全绿）：① fold 退回硬失败 → 协议 `R924 fold bad tool input recoverable` 1 红 + phase1 两个 R924 均 `unexpected exception`；② `ValidateToolInput` bad schema 退回三处放行 → `R924 validate input bad schema` 1 红；③ 去掉 turn 审批前拦截 → `R924 malformed input skips approval` 1 红。
+  - 真机 replay 夹具（`agent.max_rounds=1`，`ReadFile` + `{"path":`）：`analyze` **EXIT=0**、stderr 空；`events.jsonl` 含 `{"kind":"tool_use",...,"input":{},"input_error":"arguments are not valid JSON","status":"pending"}` 与 `{"kind":"tool_result",...,"error":"[Executing] tool_input_invalid: arguments are not valid JSON [tool=ReadFile]"}`；两条 `.replay/r*.json` body `json.loads` 成功且 `tool_input_raw=True`、`expected` 含 `input_error`；`session replay --all` → `ok turns=2` **RC=0**；`session verify` `ok=True errors=0 warnings=0`。
+  - 全量（复合绿；机器外部负载 15–18）：`FULL=1 make test` 首跑在 `test-tui-nested` 的 T-23 腿红（`model sel: switch <= 10ms (55ms)`；同期 `yuxing888`/`c2pas888-perf` 等外部项目并行 FPC 编译，load average 15–18）。按纪律不放松门限，先隔离复验：`test_loop` 低负载 2/3 绿、高负载 1/5 绿（失败值 11ms，阈值 10ms），失败与负载强相关，且 R924 未触模型选择路径。改为「TUI 目标重试 + 其余目标补跑」：`make test-tui` **第 1 次即绿**（`test_loop` 128/0/0），`make test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples` **POST_RC=0**。复合统计：pre-TUI 26 套件 **1645/0/0** + TUI 33 套件 **1172/0/0** + post-TUI 14 套件 **695/0/6** = **73 套件 3512 passed / 0 failed / 6 skipped**（6 = `test_http` gated DEFERRED）。日志 `~/.cache/gotmp/opencode/r924-full.log`、`r924-split.log`、`r924-loop*.log`。
+  - 聚焦三套件独立绿：`test-session`（含 13 分片全 PASS）`SESSION_RC=0`、`test-provider` `PROVIDER_RC=0`、`test-tui` `TUI_RC=0`。
+  - `ttest_entries=3519`、check-modules enforce PASS（edges=2957/2957，无新边）。
+- 结论：把「模型参数坏」从「整轮 abort」收敛为「工具级可恢复错误」，同时修掉 `ValidateToolInput` 坏 schema fail-open 与录制器 `RawJson` 自伤；空参数/坏参数/坏 schema 三条边界各有具名门。
+- 未摊（如实登记）：
+  - `McpSchemaOrEmpty` 对远端 MCP 的坏 `inputSchema` 仍降级 `{}`（注册侧 fail-open；本刀只收口调用侧）。修它需要 MCP 状态面决策（跳过注册 vs 标记不可用），留给 R925。
+  - `session verify` 的飞行记录面目前只看头/截断，不深解析 body；pre-R924 产生的 `bad_payload` 录制不会被 verify 标 error（`session replay` 会）。属 R910 五面体检的独立缺口，留给后续。
+- 下一步：显式列文件提交 R924；之后继续找下一最大痛点（优先 R925 候选：`McpSchemaOrEmpty` 远端坏 schema 降级 `{}` / `session verify` 飞行记录 body 深解析）。

@@ -156,10 +156,11 @@ type TToolStatus = (tsPending, tsExecuting, tsCompleted);
 { TOwnedJson = owned compact JSON text（见 §2.11）。默认对象 "{}"。 }
 
 type TToolCall = record
-  Id     : string
-  Name   : string
-  Input  : TOwnedJson      // 对象；未解析完前可为空对象
-  Status : TToolStatus
+  Id         : string
+  Name       : string
+  Input      : TOwnedJson   // 对象；未解析完前可为空对象
+  InputError : string       // R924：原文坏 JSON 的具名原因（空=无）
+  Status     : TToolStatus
 end;
 
 type TToolResultBodyKind = (trbJson, trbText, trbError);
@@ -280,6 +281,7 @@ type TStreamDelta = record
   ToolIndex    : Integer      // wire index；无则 -1；**仅适配器内部拼装用线索，runtime 主路径不依赖**
   ToolArgsFrag : string       // 参数碎片（可空）
   ToolInput    : TOwnedJson   // tool_use_end 完整 input；解析失败可空对象
+                              // R924：帧编码对坏原文改用 tool_input_raw 字符串键
   FinishReason : TFinishReason
   Usage        : TTokenUsage
   HasUsage     : Boolean
@@ -306,7 +308,8 @@ end;
 1. 同一逻辑工具（优先 `ToolId`，适配器内可用 index 映射到 id）：至多一次 start、一次 end；delta ≥ 0。  
 2. **仅**在 `tool_use_end` 之后，runtime 才应把完整 `TToolCall`（`Status=tsPending`）写入 assistant Message parts。  
 3. 孤儿 `tool_use_delta`（具 `ToolId`、无 open）容忍且不产出 part，后续同 `ToolId` 经 start→end 成功时 part 载荷以 `tool_use_end.ToolInput` 为准；孤儿 `tool_use_end`（无 open）拒绝（门测 `TestFoldOrphanDeltaTolerated` / `TestFoldOrphanEndRejected`）。  
-4. 正常流以 **message_end** 结束（`Done=True`）。Cancel → `error` 或 `message_end(frCancelled)`。  
+4. 正常流以 **message_end** 结束（`Done=True`）。Cancel → `error` 或 `message_end(frCancelled)`。
+4b. **R924 坏参数可恢复**：`tool_use_end` 的 `ToolInput` 非空但不是合法 JSON 时，fold **不失败**——`Input` 规范化为 `{}`、`InputError` 记 `TOOL_INPUT_INVALID_JSON_REASON`；runtime 在权限/审批门之前返回 `tool_input_invalid` 工具错误，模型可重发（对照 codex `RespondToModel`、opencode `tool.input-json`、grok `ToolError::invalid_arguments`）。字段仅非空时上送，旧存档缺键默认空。
 5. Delta **不是** `events.jsonl` 权威行；落盘仍以 Event 为主（D7/D19）。  
 6. Fake / Replay **必须**能发出同形状 delta（D22）。  
 7. kind 决定有效字段；实现可用 `ClearDeltaUnused` 对称 Part 矩阵。
