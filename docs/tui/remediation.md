@@ -1732,6 +1732,19 @@ end;
 > O(log n)）。门测 `editor page gestures` 绿（104/104），负控 2 组红→
 > 逐字节还原绿。L4 整卡收口续推。
 >
+> **T4.2 整卡完成（2026-11-06，R936–R939，app-only 子集）**：手势矩阵
+> 7/8 达标——单击/拖拽（既有零改）/双击选词/三击选行/Shift 扩选/中键粘贴/
+> 拖出矩形持续更新；**横向滚轮与终端原生 ClickCount 因 core 反哺阻塞暂缓**
+> （core main 仍脏 + 实测 core SGR 把横向滚轮映射成 `mkScrollDown`，app 无法
+> 区分），证据与回补路径见 `CONTRACT.md` §79。PTY 无鼠标场景，卡片 `:2564`
+> 的 8 手势为手工矩阵，自动化证据仅到单元层，手工项标 `[环境限制]`。
+> 证据：test_editor 104/104、test_session 242/242、test-tui 33 全绿、
+> test_loop 3×（唯一失败为既有 T-23 flake）、check-editor-1m 12 门 PASS、
+> check-core 186、check-modules edges=2983、静态门全绿、负控 2 组红→
+> 逐字节还原绿；零 core 反哺、零 1MiB 回归。
+> W3 3B 链 `T4.1→T4.3→T4.2` 全部完成；下一卡按 3C = **T4.5 命令面板、
+> 帮助与键位自定义**（T4.8 已完成）。T5.1 仍暂缓（core main 脏）。
+>
 #### T4.2 鼠标完整性（2d）
 
 - **问题**：无双击选词、三击选行、Shift+点击、中键、横向滚轮；拖出编辑区停止更新。

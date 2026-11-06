@@ -4774,3 +4774,51 @@ find-regex 26967/27653µs）、`check-core` **186** missing 0、
 全绿。**负控 2 组**：① 6 参版忽略 `ANowMs`（传 0）→ 手势腿红（103/1）；
 ② 断开中键 `ReadPasteText` → 红（103/1）；均逐字节还原
 `RESTORE=IDENTICAL` 复绿。零 core 源码改动。
+
+## 79. T4.2 整卡收口与暂缓项证据（2026-11-06，R939）
+
+**完成标准核验（卡片 `:1709`「手势矩阵绿」）**：
+
+| 手势 | 状态 | 证据 |
+|---|---|---|
+| 单击 | ✅ 既有零改 | `TestEditorPageMouse` 单击落 caret/清选区；`editor page gestures` ① 兼容 |
+| 拖拽带内 | ✅ 既有零改 | `TestEditorPageMouse` 正/反向拖选；`editor page wrap render` 跨断点拖选；`loop editor assembly` 会话拖选文本 |
+| 双击选词 | ✅ | `editor page gestures` ② `[0,5)`；纯层 `EditorGestureWordDecide` + `selection.SelWord`（CJK/宽字符/空白零长降级） |
+| 三击选行 | ✅ | `editor page gestures` ③ `[0,15)`；`EditorGestureLineRange` 转发 `SelLine` |
+| Shift 点击扩选 | ✅ | `editor page gestures` ⑦（双击选词后 Shift+点更远 → `LEnd>5`）；纯层 `EditorGestureExtend` 端点规范化 |
+| 中键粘贴 | ✅ | `editor page gestures` ⑧ 正文写入 + ⑨ 栏内写字段且正文零变；复用 T4.3 `ReadPasteText`（CLIPBOARD only，不碰 PRIMARY/OSC52 读） |
+| 拖出矩形持续更新 | ✅ | `editor page gestures` ⑩ 越界 `mkDrag` 仍 `HasSelection`；`SessionViewSelAutoScroll` 1/2/3/5 阶梯 + 每事件 ≤1 帧 |
+| 横向滚轮 | ⏸ **core 暂缓** | 见下「暂缓项证据」 |
+| 终端原生 ClickCount | ⏸ **core 暂缓** | 同上；app 侧连击用 `SessionClickDown` 自算，终端字段非必需 |
+
+**暂缓项证据（不静默跳卡）**：
+1. core main 工作树仍脏（`compiler/src/nextpas.compiler.ir.hir.model.pas` M +
+   `core/src/nextpas.core.hash.keccak.pas` ??，多人共享仓），AGENTS#7 要求
+   「对方工作树干净才可合；有未提交改动先停下来问」→ 无法安全收口 core 合并。
+2. 实测 core `nextpas.core.tui.input` SGR 解析：`if (Param1 and 64) <> 0 then
+   if B = 0 then mkScrollUp else mkScrollDown` —— **横向滚轮（bit64 且 B=2/3）
+   被映射成 `mkScrollDown`**，app 侧拿到的事件无横向信息、无法区分，也无法
+   从 `packed record` 反推。故必须 core additive `DeltaX`/`ClickCount` + 解析
+   填充，app 才能接 `editor.view.ScrollColumns`。
+3. 回补路径已定：core main 干净后开 worktree → 改
+   `nextpas.core.tui.event`（additive `DeltaX: Integer`、`ClickCount: Byte`，
+   旧字段保持）与 `nextpas.core.tui.input`（横向填充 + 点击计数可选）→ 登记
+   `scripts/core-required-symbols.txt` → 安全合并 → app 在 `ApplyMouse` 接
+   `ScrollColumns(ADeltaX, ACols)`。门面/字段本轮已预留（`egAutoScroll` +
+   6 参 `AModifiers` 形状）。
+
+**范围纪律（§6.4）**：正则子选择/shell 过滤（T5.1）、插件生态、终端模拟器、
+全屏独立编辑器产品化——**不进 T4.2 验收**，本卡零触碰。
+
+**PTY / 手工矩阵（`[环境限制]`）**：`tests/tui/pty/` 无鼠标场景，卡片 `:2564`
+的 8 手势为**手工矩阵**；自动化证据仅到单元层（`test_editor` 手势矩阵 +
+`test_sel_session` 消息面 S13b 既有连击/拖选）。tmux/真终端鼠标注入不在
+现有 harness 能力内 → 手工项标 `[环境限制]`，不伪称 PTY 覆盖。
+
+**整卡验收（R936–R939）**：`test_editor` **104/104**、`test_session` **242/242**、
+`test-tui` **33 全绿**、`test_loop` 3×（133/0/0、132/1/0 既有 T-23 flake、
+133/0/0）、`check-editor-1m` **12 门 + mem PASS**、`check-core` **186**
+missing 0、`check-modules` edges=**2983**、结构/重复/codelink/`docs-check`
+（3531）全绿。**负控 2 组**（忽略 `ANowMs` / 断开中键 `ReadPasteText`）
+均红 → 逐字节还原 `RESTORE=IDENTICAL` 复绿。零 core 源码改动、
+零 1MiB 门回归、零既有单击/拖选回归。

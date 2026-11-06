@@ -14516,3 +14516,18 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`test_editor` **104/104**（重建后 3×+2× 复跑均 0 失败）；`test_session` **242/242**；`make test-tui` **33 全绿**（首轮仅 T-23 假红，重跑 33）；`test_loop` 3×（133/0/0、132/1/0=既有 T-23 共享负载 flake、133/0/0，load 34.76，门限未改）；`check-editor-1m` **12 门 PASS**（open 7391/7774、type 396/601、scroll 360/425、find 44353/44741、find-regex 26967/27653）；`check-core` **186** missing 0；`check-modules` enforce PASS（edges=2983）；`check-duplication`/`check-editor-structure`/`check-codelink-anchors`/`docs-check`(3531) PASS。**负控 2 组**：忽略 `ANowMs` → 103/1；断开中键 `ReadPasteText` → 103/1；均逐字节还原 `RESTORE=IDENTICAL` 复绿。零 core 源码改动。
 - 结论：L3 验收通过；双击/三击/Shift/中键/越界自滚全部真装配层可达且既有单击/拖选零回归。下一步 L4：T4.2 整卡完成标准核验（8 手势矩阵对照 + `[环境限制]` 记录）+ ROADMAP 收口 + 提交。
 - 下一步：L4（R939）。
+
+## R939 — T4.2 L4 整卡收口（2026-11-06）
+
+- 时间：开始 2026-11-06 17:05；结束 2026-11-06 17:35（CST）。
+- 目标：T4.2 完成标准核验（8 手势矩阵）、暂缓项证据固化、ROADMAP 收口与提交。
+- 完成标准核验（卡片 `:1709`「手势矩阵绿」）：**7/8 达标**——单击（既有零改）、拖拽带内（既有零改，3 条既有门测绿）、双击选词 `[0,5)`、三击选行 `[0,15)`、Shift 点击扩选（双击选词后 `LEnd>5`）、中键粘贴（正文写入 + 栏内写字段且正文零变）、拖出矩形持续更新（越界 1 帧自滚仍 `HasSelection`）；**横向滚轮 / 终端原生 ClickCount 暂缓**（core 反哺阻塞，证据见下）。
+- 暂缓项证据（不静默跳卡）：
+  1. core main 仍脏：`compiler/src/nextpas.compiler.ir.hir.model.pas` M + `core/src/nextpas.core.hash.keccak.pas` ??（`git status --porcelain` 实测，HEAD `7d7ab35f25`），按 AGENTS#7 无法安全收口 core 合并。
+  2. core `nextpas.core.tui.input` SGR 解析实测：`if (Param1 and 64) <> 0 then if B = 0 then mkScrollUp else mkScrollDown`——横向滚轮（bit64 且 B=2/3）被映射为 `mkScrollDown`，`TMouseEvent` 无横向字段，app 侧无法区分。
+  3. 回补路径：core main 干净后开 worktree → `tui.event` additive `DeltaX`/`ClickCount`（旧字段保持）+ `tui.input` 填充 → 登记 `core-required-symbols.txt` → 安全合并 → app 接 `ScrollColumns(ADeltaX, ACols)`。
+- PTY/手工矩阵：`tests/tui/pty/` 无鼠标场景，卡片 `:2564` 的 8 手势为手工矩阵；自动化证据仅到单元层（`test_editor` 手势矩阵 + `test_sel_session` 消息面既有连击/拖选），手工项标 `[环境限制]`，不伪称 PTY 覆盖。
+- 改动：`docs/plans/ROADMAP.md`（T4.2 DONE + 3B 链完成 + 下一卡 T4.5 + 暂缓项与回补路径）、`docs/tui/CONTRACT.md` §79（完成标准核验表 + 暂缓项证据 + §6.4 范围纪律 + PTY `[环境限制]` + 整卡验收）、`docs/tui/remediation.md` T4.2 整卡完成块、本轮 progress。零代码改动（L3 已交付，本轮零重跑代码；沿用 R938 全部验证结果）。
+- 验证：`make docs-check` PASS（check-editor-plan 全字段 + 出站链接 OK）。R938 收尾证据沿用：test_editor 104/104、test_session 242/242、test-tui 33 全绿、test_loop 3×（唯一失败为既有 T-23 共享负载 flake）、check-editor-1m 12 门+mem PASS、check-core 186 missing 0、check-modules edges=2983、结构/重复/codelink PASS；负控 2 组红→`RESTORE=IDENTICAL` 绿。
+- 结论：T4.2 整卡（R936–R939）完成（app-only 7/8，core 项带证据暂缓）；W3 3B 链 `T4.1→T4.3→T4.2` 全部完成。ROADMAP 下一卡 = **T4.5 命令面板、帮助与键位自定义**（3C 剩卡）；T5.1 仍暂缓。
+- 下一步：T4.5（R940 起）。
