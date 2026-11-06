@@ -96,6 +96,7 @@ function Decide(const spec: ToolSpec): PermissionDecision;  // 等价 DefaultPer
 `NetEndpointFromInput` 提取 `scheme`/`host`/`port` 三元组（对照 codex `HostApprovalKey`）。条目匹配规则：
 - **allow 条目**：host 精确或子域后缀（宽松，over-block 安全）；条目无 port/scheme 则不限制。
 - **deny 条目**：支持 `host` / `host:port` / `scheme://host[:port]`；条目含 port 则要求 port 精确匹配；条目含 scheme 则要求 scheme 精确匹配（对照 grok allow/deny 异构匹配：deny 精确防 fail-open）。
+- **R932 authority 解析（2026-11-06）**：`NetEndpointFromInput` 按 RFC 3986 与传输面 `nextpas.core.http.base.TUrl.Parse` 同形——只接受显式 `scheme://`；authority 到首个 `/`/`?`/`#`；取**最后一个** `@` 剥 userinfo 后才拆 host:port；IPv6 走 `[addr]` / `[addr]:port`，host 返回不带方括号；端口 0..65535，坏端口整条 URL 不可用（Host=''）。旧手写解析先按 `:`+数字拆端口，`https://allowed.com:443@evil.com/` 被判成 `allowed.com`（传输按 RFC 连到 evil.com，allowlist + DNS 后验同时被借道），`user:123@allowed.com` 反向把 host 判成 `user`，`[2001:db8::1]` 不可用。permission 不 `uses` core.http（模块边界），纯实现由门测 `R932 parser matches transport` 对 `TUrl.Parse` 做逐 URL 对账；任何一侧漂移即红。IPv6 allow 条目支持 `[addr]`、`[addr]:port` 与裸 `addr`（裸形仅 host，无端口）。
 
 ### 4.6 符号链接双拼写防护（D-Deep6）
 

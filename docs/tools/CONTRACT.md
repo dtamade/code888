@@ -371,6 +371,11 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
   `NetCtxFromToolCtx` 后调用 `ToolFetchUrl(TNetCtx)`；胖桥注册只存本适配器。
   禁止再对重载 `ToolFetchUrl` 直接做 `TToolInvoke(@...)` 强转——FPC 会绑定先声明
   的 `TNetCtx` 重载，造成记录布局误读。
+- **host 语义单源（R932）**：DNS 后验/allowlist/重定向策略使用的 host 必须与传输面
+  `TUrl.Parse` 解析出的 host 相同。permission 的 `NetEndpointFromInput` 已按 RFC 3986
+  重写（显式 scheme、authority 到首个 `/? #`、最后 `@` 剥 userinfo、IPv6 方括号），
+  并以 `R932 parser matches transport` 对 core 解析逐 URL 对账；否则
+  `https://allowed.com:443@evil.com/` 这类 userinfo 形会借道 allowlist 与 DNS 后验。
 - **边界**：DNS 后验与真实连接各自解析一次，属部分 TOCTOU 缓解（grok 明示同一限制）；
   不声称 pin IP 连接。重定向同 host 才跟随是有意收紧（grok 同形）；跨 host 由调用方
   另行发起新请求，届时重新走 allowlist + DNS 门。

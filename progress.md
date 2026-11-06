@@ -14513,3 +14513,35 @@
   - `ttest_entries=3538`（+3）。
 - 结论：SSRF 后验从「有函数未接线」变为「传输前强制后验」；重定向从隐式全跟随变为同 host 每跳复核；生产胖桥字段传递修复，allowlist/profile 真正到达入口门。
 - 下一步：全量复合门（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R931；之后继续下一最大痛点（候选：审计其他重载工具的胖桥注册是否存在同类 `@` 误绑；`verify` 真源 map 惰性序列化；MCP `inputSchema` 非对象需 core 反哺）。
+
+## R932 — 策略 URL 解析与传输同语义（2026-11-06）
+
+- 时间：开始 2026-11-06 20:24，结束 2026-11-06 21:25。
+- 目标：修掉 `FetchUrl` 的 authority 解析差异——策略判定的 host 必须与传输面 `TUrl.Parse` 一致，否则 allowlist 与 R931 DNS 后验可被 userinfo/端口形态借道。
+- 复现（代码 + 门测）：
+  - `https://allowed.com:443@evil.com/x`：旧手写解析先按 `:`+数字拆端口 → host=`allowed.com`、port=443；传输按 RFC 3986 把 `allowed.com:443` 当 userinfo、连 `evil.com`。allowlist `allowed.com` 命中且 DNS 解析 `allowed.com` 为公网，两道门同时放行，请求落到 evil.com。
+  - 反向：`https://user:123@allowed.com/x` → host=`user`（合法 URL 被误拒）。
+  - `https://[2001:db8::1]:8443/x`：`[::1]` 内冒号被当端口分隔，IPv6 URL 整体不可用；`[addr]` allowlist 条目也永不命中。
+- 三仓依据（§3.55）：opencode `webfetch.ts:141-175` 用 `new URL(input.url)` 做权限断言、重定向用 `new URL(location,url)` 后再 `check(next)`；grok `web_fetch/client.rs:297` `Url::parse` 后取 `host_str()` 做 SSRF/同 host；codex API 侧统一 `url::Url::parse`。三家策略与传输共用同一解析器，无自写 authority 拆分。
+- 改动：
+  - `src/code888.workspace.permission.pas`：
+    - `NetUrlTextFromInput`：JSON 信封剥离单源（`FetchHostFromUrl` 复用）。
+    - `NetEndpointFromInput` 按 RFC 3986 重写：显式 `scheme://`；authority 到首个 `/`/`?`/`#`；取**最后**一个 `@` 剥 userinfo；再拆 host:port；IPv6 `[addr]`/`[addr]:port`（host 不带方括号）；端口 0..65535，坏端口整条 URL 不可用（Host=''）；无 scheme → 空（fail-closed）。
+    - `FetchHostFromUrl` 只接受 http/https，去掉旧的“有 scheme 才校验”分支。
+    - `NetEndpointMatchesEntry` IPv6-aware：`[addr]`/`[addr]:port`/裸 `addr`（裸形仅 host，无端口）；路径/查询/片段仍只取 host[:port]；条目端口必须 1..5 位十进制且 ≤65535，`host:` / `host:abc` / `:70000` 整条条目无效（不得静默降级成 host-only 的宽松匹配）。
+  - `tests/workspace/permission/test_permission.lpr`：`R932 net authority parser`（userinfo 数字端口/数字密码/多 `@`/IPv6/无 scheme + allowlist 借道与正控）；`R932 parser matches transport` 对 core `TUrl.Parse` 的 12 条 URL 逐 host/scheme/port 对账（测试侧可 uses core.http.base；permission 本体保持纯策略边界）。
+- 验证：
+  - 失败优先：R932 首红 `expected evil.com actual allowed.com`；实现后 2/0/0。
+  - 实现级负控：① 取第一个 `@` → 两腿全红；② 关闭 IPv6 条目分支 → authority 腿红；③ 端口 0 呈现漂移 → parity 腿红；④ 移除条目尾冒号拒绝 → `trailing colon entry is not host-only` 红；逐字节还原后 2/0/0。
+  - 受影响：`make test-permission` **125/0/0**；`test_tools` **393/0/0**（R931 3/0/0、fetch 19/0/0 保持绿）。
+  - 真机：allowlist `["allowed.com","127.0.0.1"]` + URL `https://allowed.com:443@127.0.0.1/secret` → host 取 `127.0.0.1`，入口以 `endpoint resolves to a non-public address (SSRF guard)` 拒绝（R931 门在同一次调用中生效），`session verify ok=true errors=0`；旧解析会把 host 判成 allowed.com 直接进传输。
+  - 全量（复合绿；执行时外部 load 5–12）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**（permission 125 含 R932 +2）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **248/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3533 passed / 0 failed / 6 skipped**（= R931 3531 + R932 净 +2）。日志 `r932-pre.log` / `r932-tui-post.log` / `r932-session.log` / `r932-session-full.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3540`（+2）。
+- 结论：策略与传输对 host 的认定统一到 RFC 3986；userinfo 数字端口借道、数字密码误拒、IPv6 不可用三处一并收口；parity 门测把“两套解析器漂移”变成红灯。
+- 下一步：全量复合门（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R932；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化；redact 常见 provider 密钥模式覆盖审计）。

@@ -803,70 +803,116 @@ end;
 
 { ---- Net ---- }
 
-{ 从 CallInput 提取 scheme/host/port 三元组。
-  支持格式：scheme://host:port/path、host:port、JSON ("url":"...")。
-  解析失败 -> Host=''。
-  对照 codex HostApprovalKey(host,protocol,port)。 }
+{ 从 CallInput 提取 scheme/host/port 三元组（R932 起只接受显式 scheme 的
+  绝对 URL；JSON 信封 {"url":"..."} 先剥）。解析失败 -> Host=''。
+  对照 codex HostApprovalKey(host,protocol,port)；authority 语义与 core
+  http.base.TUrl.Parse 同形（由 R932 parity 门测钉住）。 }
+{ 输入 → URL 原文：优先剥 JSON 信封 {"url":"..."}（fetch/strategynet 同形）。 }
+function NetUrlTextFromInput(const AInput: string): string;
+var
+  S, UrlField: string;
+begin
+  S := Trim(AInput);
+  if (S <> '') and (Pos('{', S) = 1) then
+    if TryJsonStrField(S, 'url', UrlField) and (UrlField <> '') then
+      S := UrlField;
+  Result := S;
+end;
+
+{ R932：authority 解析按 RFC 3986 重写，并与传输面 core TUrl.Parse 逐步同形：
+  先定位 authority（到首个 / ? #），再取**最后一个** '@' 剥 userinfo，之后才
+  拆 host:port（IPv6 走方括号）。旧手写解析先按 ':' + 数字拆端口，把
+  `https://allowed.com:443@evil.com/` 判成 host=allowed.com，而传输按 RFC
+  连到 evil.com——allowlist 与 DNS 后验被同时借道；数字密码
+  `user:123@allowed.com` 反向把 host 误判成 user；`[2001:db8::1]` 的冒号
+  被当端口分隔。本单元不能 uses core.http（模块边界），故保留纯实现，
+  由门测 `R932 parser matches transport` 对 core TUrl.Parse 做逐 URL 对账，
+  任何漂移即红。仅接受显式 scheme 的绝对 URL；无 scheme/坏端口 → 全空。 }
 function NetEndpointFromInput(const CallInput: string): TNetEndpoint;
 var
-  S, H, Sch: string;
-  I, Start, Stop: Integer;
+  S, Rest, Authority, HostPort, PortStr: string;
+  Ep: TNetEndpoint;
+  SchemeEnd, Stop, I, AtPos, ColonPos, RB: Integer;
+  PortVal: Int64;
 begin
-  Result.Scheme := '';
-  Result.Host := '';
-  Result.Port := '';
-  S := Trim(CallInput);
+  Result := Default(TNetEndpoint);
+  S := NetUrlTextFromInput(CallInput);
   if S = '' then
     Exit;
-  { 优先找 scheme://host }
-  I := Pos('://', S);
-  if I > 0 then
+  SchemeEnd := Pos('://', S);
+  if SchemeEnd = 0 then
+    Exit;
+  Ep := Default(TNetEndpoint);
+  Ep.Scheme := LowerCase(Copy(S, 1, SchemeEnd - 1));
+  Rest := Copy(S, SchemeEnd + 3, MaxInt);
+  { authority 到首个 / ? # }
+  Stop := 0;
+  for I := 1 to Length(Rest) do
+    if Rest[I] in ['/', '?', '#'] then
+    begin
+      Stop := I;
+      Break;
+    end;
+  if Stop > 0 then
+    Authority := Copy(Rest, 1, Stop - 1)
+  else
+    Authority := Rest;
+  { RFC 3986：最后一个 '@' 之前是 userinfo }
+  AtPos := 0;
+  for I := 1 to Length(Authority) do
+    if Authority[I] = '@' then
+      AtPos := I;
+  if AtPos > 0 then
+    HostPort := Copy(Authority, AtPos + 1, MaxInt)
+  else
+    HostPort := Authority;
+  if HostPort = '' then
+    Exit;
+  PortStr := '';
+  if HostPort[1] = '[' then
   begin
-    Sch := Copy(S, 1, I - 1);
-    Result.Scheme := LowerCase(Sch);
-    Start := I + 3;
+    RB := Pos(']', HostPort);
+    if RB = 0 then
+      Exit;
+    Ep.Host := LowerCase(Copy(HostPort, 2, RB - 2));
+    if RB < Length(HostPort) then
+    begin
+      if HostPort[RB + 1] <> ':' then
+        Exit;
+      PortStr := Copy(HostPort, RB + 2, MaxInt);
+    end;
   end
   else
   begin
-    { 无 scheme：跳过常见 JSON 前缀到第一个字母/数字 }
-    Start := 1;
-    while (Start <= Length(S)) and not (S[Start] in ['A'..'Z', 'a'..'z', '0'..'9']) do
-      Inc(Start);
+    ColonPos := Pos(':', HostPort);
+    if ColonPos > 0 then
+    begin
+      Ep.Host := LowerCase(Copy(HostPort, 1, ColonPos - 1));
+      PortStr := Copy(HostPort, ColonPos + 1, MaxInt);
+    end
+    else
+      Ep.Host := LowerCase(HostPort);
   end;
-  if Start > Length(S) then
+  if Ep.Host = '' then
     Exit;
-  Stop := Start;
-  while Stop <= Length(S) do
+  if PortStr <> '' then
   begin
-    { '@' 不终止 host 段——userinfo user[:pass]@ 须整体吞入，后续统一剥离
-      （K3-1：此前 user:pass 中的 ':' 提前截断，host 误判为 'user'）。 }
-    if S[Stop] in ['/', '?', '#', '"', '''', ' ', #9, #10, #13, '}', ','] then
-      Break;
-    { ':' 仅当其后紧跟数字（:port）才终止；user:pass 的冒号吞入段内 }
-    if (S[Stop] = ':') and (Stop + 1 <= Length(S)) and
-      (S[Stop + 1] in ['0'..'9']) then
-      Break;
-    Inc(Stop);
+    { 与 core ParseUrlPort 同界：纯数字 0..65535；坏端口整条 URL 不可用。 }
+    if Length(PortStr) > 5 then
+      Exit;
+    PortVal := 0;
+    for I := 1 to Length(PortStr) do
+    begin
+      if not (PortStr[I] in ['0'..'9']) then
+        Exit;
+      PortVal := PortVal * 10 + (Ord(PortStr[I]) - Ord('0'));
+    end;
+    if PortVal > 65535 then
+      Exit;
+    if PortVal > 0 then
+      Ep.Port := IntToStr(PortVal);
   end;
-  H := Copy(S, Start, Stop - Start);
-  { 去掉 userinfo user[:pass]@host——host 段内最后一个 '@' 之后才是真 host
-    （此前取第一个 '@'，user:pass 形态会把 'user' 当 host，见 K3-1 门测）。 }
-  I := Length(H);
-  while (I > 0) and (H[I] <> '@') do
-    Dec(I);
-  if I > 0 then
-    H := Copy(H, I + 1, MaxInt);
-  { 提取 port：host 后紧跟 :port }
-  if (Stop <= Length(S)) and (S[Stop] = ':') then
-  begin
-    I := Stop + 1;
-    Stop := I;
-    while (Stop <= Length(S)) and (S[Stop] in ['0'..'9']) do
-      Inc(Stop);
-    if Stop > I then
-      Result.Port := Copy(S, I, Stop - I);
-  end;
-  Result.Host := LowerCase(H);
+  Result := Ep;
 end;
 
 function NetHostFromInput(const CallInput: string): string;
@@ -896,7 +942,7 @@ end;
 function NetEndpointMatchesEntry(const Ep: TNetEndpoint; const Entry: string): Boolean;
 var
   E, EHost, EPort, EScheme: string;
-  Colon, Slashes: Integer;
+  Colon, Slashes, J, LastColon, P, PortVal: Integer;
 begin
   Result := False;
   if (Ep.Host = '') or (Entry = '') then
@@ -921,11 +967,56 @@ begin
     Colon := Pos('#', EHost);
   if Colon > 0 then
     EHost := Copy(EHost, 1, Colon - 1);
-  Colon := Pos(':', EHost);
-  if Colon > 0 then
+  { R932：IPv6 条目支持 `[addr]` / `[addr]:port`（推荐显式方括号）；
+    裸 IPv6（多个冒号）按整串 host 处理，端口须用方括号形式。
+    旧实现按第一个 ':' 拆端口，`[2001:db8::1]` 会被拆成 host=`[`。 }
+  if (EHost <> '') and (EHost[1] = '[') then
   begin
-    EPort := Copy(EHost, Colon + 1, MaxInt);
-    EHost := Copy(EHost, 1, Colon - 1);
+    Colon := Pos(']', EHost);
+    if Colon = 0 then
+      Exit;
+    EPort := '';
+    if Colon < Length(EHost) then
+    begin
+      if EHost[Colon + 1] <> ':' then
+        Exit;
+      EPort := Copy(EHost, Colon + 2, MaxInt);
+      if EPort = '' then
+        Exit;
+    end;
+    EHost := Copy(EHost, 2, Colon - 2);
+  end
+  else
+  begin
+    LastColon := 0;
+    for J := 1 to Length(EHost) do
+      if EHost[J] = ':' then
+        LastColon := J;
+    if (LastColon > 0) and (LastColon <> Pos(':', EHost)) then
+      EPort := ''  { 多个冒号 = 裸 IPv6，整串为 host }
+    else if LastColon > 0 then
+    begin
+      EPort := Copy(EHost, LastColon + 1, MaxInt);
+      if EPort = '' then
+        Exit;
+      EHost := Copy(EHost, 1, LastColon - 1);
+    end;
+  end;
+  { 条目端口必须与 endpoint 同界：1..5 位十进制且 ≤65535；坏端口整条条目不
+    参与匹配（不得把 `host:` / `host:abc` 静默降级成 host-only 的宽松匹配）。 }
+  if EPort <> '' then
+  begin
+    if Length(EPort) > 5 then
+      Exit;
+    PortVal := 0;
+    for P := 1 to Length(EPort) do
+    begin
+      if not (EPort[P] in ['0'..'9']) then
+        Exit;
+      PortVal := PortVal * 10 + (Ord(EPort[P]) - Ord('0'));
+    end;
+    if PortVal > 65535 then
+      Exit;
   end;
   EHost := LowerCase(EHost);
   { host 匹配（精确或子域） }
@@ -1028,25 +1119,12 @@ end;
   接受 http/https（余下一律 Host=''，与 StrategyNet 空 host 拒绝同义）。
   先剥 JSON 信封 {"url":"..."}（StrategyNet 同解析），再剥 userinfo。 }
 function FetchHostFromUrl(const AUrl: string): TNetEndpoint;
-var
-  S, UrlField: string;
 begin
-  S := Trim(AUrl);
-  if (S <> '') and (Pos('{', S) = 1) then
-    if TryJsonStrField(S, 'url', UrlField) and (UrlField <> '') then
-      S := UrlField;
-  Result := NetEndpointFromInput(S);
-  if (Result.Scheme <> '') and (Result.Scheme <> 'http') and
-    (Result.Scheme <> 'https') then
-  begin
-    Result.Scheme := '';
-    Result.Host := '';
-    Result.Port := '';
-  end;
+  Result := NetEndpointFromInput(AUrl);
+  if (Result.Scheme <> 'http') and (Result.Scheme <> 'https') then
+    Result := Default(TNetEndpoint);
 end;
 
-{ K3-1：deny 列表先行 → allowlist（空表即拒；full-access 显式放行到档位底线，
-  与 D33 allow 不得放宽 read-only 对称）→ read-only 整类拒绝。 }
 function FetchUrlAllowed(const AUrl: string; const Ctx: TPermissionContext): Boolean;
 var
   Ep: TNetEndpoint;

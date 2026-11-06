@@ -1218,6 +1218,29 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.tools.fetch.pas`（`SetFetchResolver` / `DefaultFetchResolve` / `FetchHostDnsAllows` / `FetchRedirectPolicy` / 传输重定向接线）、`src/code888.tools.assemble.pas`（`AssembleFetchToolCtx`）、`tests/tools/test_tools.lpr`（R931 三门 + R753 文面单源）。负控：移除入口后验 → DNS 腿红；移除策略后验 → 重定向 DNS 腿红；恢复重载直转 → 胖桥腿红；逐字节还原绿。真机：`https://10.0.0.5/secret` 在 workspace allowlist 命中后仍以 `endpoint resolves to a non-public address (SSRF guard)` 拒绝，工具结果具名、`session verify ok=true`。
 
+### 3.55 策略判定必须与传输共用 URL 解析语义（R932，2026-11-06）
+
+> 触发：code888 的 permission 用一手写 `NetEndpointFromInput` 判 allowlist，而传输面
+> 用 `nextpas.core.http.base.TUrl.Parse` 构造请求。两者对 userinfo/端口的顺序不同：
+> `https://allowed.com:443@evil.com/` 被策略判成 host=`allowed.com`，传输按 RFC 3986
+> 把 `allowed.com:443` 当 userinfo 连到 `evil.com`——allowlist 与 R931 DNS 后验同时被
+> 借道。反向还有 `https://user:123@allowed.com/` 把 host 判成 `user`（合法 URL 被误拒），
+> 以及 `https://[2001:db8::1]/` 的冒号被当端口分隔（IPv6 整体不可用）。
+
+| 维度 | 三仓真源行为 | code888 R932 前 | R932 后 |
+|---|---|---|---|
+| 策略与传输的 URL 解析 | **opencode**：`new URL(input.url)` 做 http(s) 断言与权限 `permission.assert`，重定向也用 `new URL(location, url)` 后再 `check(next)`——策略与 `HttpClientRequest` 共用 WHATWG `URL`（`tool/plugin/webfetch.ts:141-175`、`:88-102`）；**grok**：`url::Url::parse` 解析后取 `host_str()` 做 SSRF/同 host（`web_fetch/client.rs:297`、`:333`、`:447`），reqwest 用同一 `Url`；**codex**：API 侧统一 `url::Url::parse`（`codex-api/src/endpoint/models.rs:57`），没有策略侧自写 authority 拆分 | 策略手写 `NetEndpointFromInput`，传输用 core `TUrl.Parse`：userinfo/端口顺序不同 → 解析差异可把请求带到 allowlist 外主机 | `NetEndpointFromInput` 按 RFC 3986 重写：显式 scheme、authority 到首个 `/? #`、最后 `@` 剥 userinfo、再拆 host:port、IPv6 方括号、端口 0..65535；与 core 解析逐步同形 |
+| 漂移防护 | 三家共享一个解析器，结构上无漂移 | 两套解析器，无对账 | 门测 `R932 parser matches transport` 对 `TUrl.Parse` 逐 URL 对账 host/scheme/port；任一侧漂移即红（permission 不 `uses` core.http，模块边界保持不变） |
+| IPv6 条目 | 三家按标准 URL 语义处理 `[addr]` | `[2001:db8::1]` 被拆成 host=`[`，条目永不命中 | `[addr]` / `[addr]:port` / 裸 `addr`（仅 host）三形支持 |
+
+**borrow / reject**：
+- **借** opencode/grok/codex 的「策略与传输共用同一 URL 解析器/同一 host 取值」原则。
+- **拒** 为修此洞让 permission `uses nextpas.core.http*`：permission 是纯策略单元，`check-modules` 的出站白名单也不允许；改为 RFC 等价纯实现 + 与 core 解析的 parity 门测，既保持依赖方向又把漂移变成红灯。
+- **拒** 继续用「先拆端口再剥 userinfo」的启发式：userinfo 可含数字端口，任何基于字符形状的拆法都会与 RFC 解析分叉。
+- **不声称** 这是完整的 URL 规范化（IDN/百分号解码不在本轮）；策略只看同一解析器给出的 host，未规范化导致的拒绝是 over-block，不放行。
+
+**证据落点**：`src/code888.workspace.permission.pas`（`NetUrlTextFromInput` / RFC 3986 `NetEndpointFromInput` / IPv6-aware `NetEndpointMatchesEntry`）、`tests/workspace/permission/test_permission.lpr`（`R932 net authority parser` + `R932 parser matches transport`）。负控：首 `@` 拆分 → 两腿红；关闭 IPv6 条目分支 → authority 腿红；端口 0 呈现漂移 → parity 腿红；逐字节还原绿。真机形态：allowlist `allowed.com` 下 `https://allowed.com:443@evil.com/x` 现由 `FetchUrlAllowed` 直接拒绝（策略即传输同一 host）。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  
