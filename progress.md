@@ -14899,3 +14899,37 @@
 - 并发写者边界：本轮开始时并行会话正在写 L2（`editor.lsp.complete` + `test_lsp_complete` + Makefile/suites/allowlist/check-modules），按其 WIP **不读取、不打包**；我在它提交 `e7a5733e`（L2 R958）后基于新 HEAD 追加自己的注册行，并确认其恢复的 allowlist 已含我的 5 条 hover 边（协作正确形态）。`check-modules.sh` 的 feature 家族两处与注释、`tui-allowlist.md` 说明为本轮增量，未覆盖对方内容。
 - 未做（如实记账）：本刀只落纯解析叶，**不发起请求、不绘制浮层、不接键路**；hover 触发（光标静止 300ms）/浮层绘制（`ModalRenderBox`+`SessionViewModalPopupRow`）/signature 上下文判定属 L3 后续接线，`documentSymbol` outline 属 L7。
 - 结论：hover/signatureHelp 的协议形状已单源钉死，L3 接线刀可直接复用。下一步：L3 浮层 view 叶与页控接线，或按 §94 F 顺序推进 L4 definition/references。
+
+## R960 — T6.3 L3 hover/signature 浮层绘制叶（2026-11-07）
+
+- 时间：开始 2026-11-07 14:45；结束 2026-11-07 15:33（CST）。
+- 目标：R959 落的 `editor.lsp.hover` 只是纯模型，**没有任何绘制面**——解析出的 `TEditorLspHover`/`TEditorLspSignatureHelp` 无处可画，L3 无法闭环。本轮取 §94 F「L3 hover + signature」中**不依赖页控/键路**的一半：纯绘制 + 纯几何。
+- 最大痛点（实测非记忆）：`grep -rn 'ModalRenderBox\|SessionViewModalPopupRow' src/code888.tui.session.view.*.pas` 只有 problems/commands/doctor 三处消费者，**hover/signature 零绘制面**；且浮层定位没有单源（问题面板是底锚大面板、命令面板是居中，都不适合跟随光标的轻量提示）。若让接线写者各自摆位，会出现 hover 盖住正在读的行、浮层越出编辑面、标题被截成 `sign` 三类可复现缺陷。
+- 改动（2 文件）：
+  - `src/code888.tui.session.view.lspinfo.pas`（新，view 叶，零状态）：`LspInfoPlaceHover`/`LspInfoPlaceSignature` 纯几何（hover **优先上方**不遮当前行；signature **优先下方**贴 `(`/`,`；两侧都不足取空间大的一侧并钳制；水平越界回钳）+ `SessionViewLspHoverRender`/`SessionViewLspSignatureRender`（复用 `ModalRenderBox` + `SessionViewModalPopupRow`，与问题面板/命令面板同一 chrome 与行写口径；内容区不回切行、不再归一——那是 R959 的职责）。
+  - `tests/tui/test_lsp_info.lpr`（新，6 腿）：hover 几何（优先上方/贴顶翻转/贴底仍上方/超高钳制/水平回钳）、signature 几何（优先下方/贴底上移）、退化 no-op（窄区/无内容不画且不越界）、内容宽算术（最长行+2/最小 8/可用区钳/72 帽）、hover 真绘制（标题含符号与 `(截断)`、内容逐行落位、内容不进 chrome、矩形高 = 内容+4）、signature 真绘制（多签逐行、当前签选中、参数行 `> `、标题 `n/N`）。
+- 实测修正（两处真实缺陷，均由门测/几何核对发现）：
+  1. **复用 `ModalGeom` 是错的**：它是"居中/底锚大面板"的几何单源——会把 X 居中、按 `kModalChromeH=6` 重算高、最窄 `kModalMinW=20`、`Y := Bottom-BoxH-1`，四项都不适用于光标锚定浮层；实测框宽 19 却按我传入值读内容行，导致签名内容读成空行。改为 `GeomOf` 直接构造 `TModalGeom` 字段（`ModalRenderBox` 只消费 X/Y/BoxW/ViewH）。
+  2. **只按内容定宽会截标题**：`ModalRenderBox` 的 `TitleMax = BoxW-7`，签名标题 `signature 1/2`（宽 13）在内容宽 8 的框里被截成 `sign`（实测）。加 `WidthForTitle`/`FitWidth` 取「内容需要 ∧ 标题需要」的较大者，两者都不截断。
+  - 测试侧修正（非产品缺陷）：`TCell` 无 `Ch` 字段（是 `Glyph.Bytes` + `CellGlyphAsString`）；CJK 宽字符第二格是 Skip 标记、`CellGlyphAsString` 返回空格，中文断言需先 `SqueezeWide` 压占位空格（否则 `截断` 读成 `截 断`）。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_lsp_info` **6/6 ×2**（私有 `-FU` 目录；共享 `build/lib` 当时被无关并发编译器争用致 FPC 内部 AV，属外部资源竞争，非代码问题——私有目录同源编译两次全绿）。**负控 3 组**：A 取消「hover 优先上方」→ `hover prefers above` 精确红（4/2）；B 取消水平钳制 → `hover placement` 红（5/1）；C 内容区首行偏移 -1 → `hover render`+`signature render` 双红（4/2）；三组均逐字节 `RESTORE=IDENTICAL` 后 6/0。
+- 并发写者边界：本轮对方持续在 `session.editor.pas`/`loop.pas`/`session.pas`/`bridge.pas`/`requests.pas` 写 L2b/L3 接线（含 6 组负控循环，期间该文件反复改/还原）。为不把对方中间态打包，我**只提交自己的 2 个新文件**（`daf03175`），Makefile/suites/allowlist 的注册行主动留给接线写者统一提交；对方随后提交 `e354af5f`（L2b，R961）时把 `test_lsp_info`/`test_lsp_hover` 的注册与计数一并带上（43 套件、3642 条），双方无冲突、无覆盖。
+- 门（按对方 `e354af5f` 后 HEAD 复核）：`tui-suites-check` **43 套件集合相等 PASS**；`gen-test-count --check` PASS（3642/83）；`Makefile` diff 为空（注册已入库）；`git status` 仅剩对方未打包的 R961 progress 块。
+- 未做（如实记账）：本刀只有**绘制与几何**，不接键路（hover 光标静止触发 / Esc 关闭 / signature 上下文判定）、不入页控浮层态、不改渲染分发——属 L3 接线写者（本轮对方已在做）。
+- 结论：hover/signature 的「解析（R959）+ 绘制（R960）」两半齐备，接线写者可直接消费。下一步：L4 definition/references 解析叶。
+
+## R961 — T6.3 L2b 补全请求接线（2026-11-07）
+
+- 时间：开始 2026-11-07 14:43；结束 2026-11-07 15:35（CST）。
+- 目标：T6.3 L1（编排）/L2（解析合并）此前是**无调用方的纯叶**；本刀把 LSP 补全响应真正接到既有弹层，形成可见闭环。
+- 实测依据（非记忆）：`CompOpen/CompRefresh/CompAccept/CompRender` 是既有补全面（`TEditorCompletionEntry` 三档 kind、`CODE888_TUI_EDIT_COMPLETE_MAX=200`）；loop 已有 `PumpEditorLsp` 通知泵（64/拍）与 `FLspPort` owner；`session.editor` 已合法 uses `editor.lsp`/`diagnostics`/`problems` 三个 feature 叶；`LspUtf16ColOfByte` 原在 `lsp.bridge`（session 层不可依赖）。
+- 改动：
+  - `editor.lsp.requests`：新增纯函数 `EditorLspUtf16ColOfByte`（行内字节→UTF-16 code unit，4 字节码位=2），供 didChange 与补全请求**共用单源**；`lsp.bridge.LspUtf16ColOfByte` 改为转发（删除原有 35 行实现，不复制算法）。
+  - `session.editor`：`CompLspSetPort/SetCapabilities/SetParamsHook/Start/Apply/Cancel` + 6 个门测探针。capability gate（无 `elcCompletion` → 零请求）、trigger gate（手动无条件 / 自动要求 prefix≥2 或 server triggerCharacters）、二次校验（caret byte + `FDocVersion`，只有页面知道弹层是否还开着）、错误/超时/取消只计数不渲染不重试、空/畸形结果保本地候选不动、`CompClose` 撤销 pending、换端口重建协调器并重置能力门。
+  - `session.pas`：`EditorCompLspSetPort/SetCapabilities/SetParamsHook/Caret` + `EditorApplyLspResult`/`EditorCompLspActive` 薄转发（loop 不穿透页控）。
+  - `loop.pas`：`PumpLspResponses`（有界 64/拍，与通知泵并列；`AValidateStale=False`，pos/version 校验留给页控按弹层态判）+ `CompLspParamsOf`（uri 走 `LspPathToUri` 与 DidOpen 同源、列走 `EditorLspUtf16ColOfByte`）+ 构造/析构/`SetEditorLspPort` 三处协调器生命周期 + tick 调用点。
+  - 注册：`Makefile`（目标 + nested 依赖/配方 + .PHONY）、`scripts/tui-suites.txt`（→43）、`docs/testing.md`（3636/82→3642/83）、`scripts/module-allowlist.txt`（regen）。
+- 验证：`test-lsp-wiring` **6/6 ×3**（能力门/触发闸/合并/陈旧/错误+空/取消+换端口）；**负控 6 组**各自精确红到对应腿、`RESTORE=IDENTICAL` 后 6/0。**其中 1 组首轮假绿**（把 merge 换成裸 `LParse.Items` 不红）——暴露门测只查了 LSP 排序、没查本地候选是否存活；补「合并数 > 裸 LSP 项数」断言后该负控精确红。`test_loop` **133/133 ×3**、`test_editor` **106/106**、`make test-tui` **43 套件全绿**、`check-editor-1m` **12/12**（type p50 412µs / p99 524µs）、`check-core` 190 missing 0、`tui-suites-check` 43、`docs-check`/`gen-test-count --check`/`diff --check` 全绿；提交态 `git archive` 四项（count/suites/allowlist regen/check-modules）全 PASS。
+- **顺手修了写者交付的硬门红**：`git archive HEAD`（`daf03175` R960）跑 `make check-modules` 报 **10 条未登记边**——写者新增 `session.view.lspinfo` 却未 regen `module-allowlist.txt`。本刀 regen 时一并登记（9 条 lspinfo + 我的 9 条），提交信息如实说明；提交后提交态 check-modules 绿。
+- 过程故障（已修）：①`session.pas` 注释误用 `*/` 结尾导致 `{` 不闭合、一路吞到 EOF；②`lsp.bridge` uses 末项缺分号；③`CompLsp*` 误放 private 段；④`TEditorPageCtl` 的 `Open` 签名无 `frsOk`、`TTuiTheme` 是 record 非 class。均在编译反馈下逐项修正，无一处靠猜测。
+- 结论：补全链路 L1+L2+L2b 已闭环（能力门 → 请求 → 有界泵 → 解析 → 合并 → 既有弹层），本地补全零回归。
