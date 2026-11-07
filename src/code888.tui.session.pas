@@ -690,6 +690,24 @@ type
     function EditorSignatureLspStaleCount: Integer;
     function EditorSignatureLspAppliedCount: Integer;
     function EditorSignatureLspErrorCount: Integer;
+    { T6.3 L4b：definition/references 薄转发（跳转走既有 NavGoTo/问题面板）。 }
+    procedure EditorDefinitionStart(const AParamsJson: string);
+    procedure EditorDefinitionApply(const AResult: TEditorLspResult;
+      out AEffects: array of TTuiEffect);
+    function EditorDefinitionStaleCount: Integer;
+    function EditorDefinitionErrorCount: Integer;
+    procedure EditorReferencesStart(const AParamsJson: string);
+    procedure EditorReferencesApply(const AResult: TEditorLspResult);
+    procedure EditorReferencesClose;
+    function EditorReferencesActive: Boolean;
+    function EditorReferenceCount: Integer;
+    function EditorReferenceText(AIndex: Integer): string;
+    function EditorReferenceJump(AIndex: Integer;
+      out AEffects: array of TTuiEffect): Boolean;
+    procedure EditorReferenceMove(ADelta: Integer);
+    function EditorReferenceSelected: Integer;
+    function EditorReferencesStaleCount: Integer;
+    function EditorReferencesErrorCount: Integer;
     { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
@@ -3416,6 +3434,105 @@ begin
   Result := 0;
   if FEditorCtl <> nil then
     Result := FEditorCtl.SignatureLspErrorCount;
+end;
+
+procedure TuiSession.EditorDefinitionStart(const AParamsJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.DefinitionStart(AParamsJson);
+end;
+
+procedure TuiSession.EditorDefinitionApply(const AResult: TEditorLspResult;
+  out AEffects: array of TTuiEffect);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.DefinitionApply(AResult, AEffects);
+end;
+
+function TuiSession.EditorDefinitionStaleCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.DefinitionStaleCount;
+end;
+
+function TuiSession.EditorDefinitionErrorCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.DefinitionErrorCount;
+end;
+
+procedure TuiSession.EditorReferencesStart(const AParamsJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.ReferencesStart(AParamsJson);
+end;
+
+procedure TuiSession.EditorReferencesApply(const AResult: TEditorLspResult);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.ReferencesApply(AResult);
+end;
+
+procedure TuiSession.EditorReferencesClose;
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.ReferencesClose;
+end;
+
+function TuiSession.EditorReferencesActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.ReferencesActive;
+end;
+
+function TuiSession.EditorReferenceCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ReferenceCount;
+end;
+
+function TuiSession.EditorReferenceText(AIndex: Integer): string;
+begin
+  Result := '';
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ReferenceText(AIndex);
+end;
+
+function TuiSession.EditorReferenceJump(AIndex: Integer;
+  out AEffects: array of TTuiEffect): Boolean;
+begin
+  Result := False;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ReferenceJump(AIndex, AEffects);
+end;
+
+procedure TuiSession.EditorReferenceMove(ADelta: Integer);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.ReferenceMove(ADelta);
+end;
+
+function TuiSession.EditorReferenceSelected: Integer;
+begin
+  Result := -1;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ReferenceSelected;
+end;
+
+function TuiSession.EditorReferencesStaleCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ReferencesStaleCount;
+end;
+
+function TuiSession.EditorReferencesErrorCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ReferencesErrorCount;
 end;
 
 function TuiSession.EditorDiagActive: Boolean;

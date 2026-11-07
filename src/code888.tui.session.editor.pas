@@ -59,6 +59,7 @@ uses
   code888.tui.editor.lsp.requests,    { T6.3 L1：特性请求编排（单槽 + gen） }
   code888.tui.editor.lsp.complete,    { T6.3 L2：completion 结果→候选 + 合并 }
   code888.tui.editor.lsp.hover,       { T6.3 L3：hover/签名纯解析叶 }
+  code888.tui.editor.lsp.locations,   { T6.3 L4：definition/references 跳转叶 }
   code888.tui.session.view.lspinfo,   { T6.3 L3：hover/签名纯绘制叶 }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
@@ -287,6 +288,21 @@ type
     FLspSigStale: Integer;
     FLspSigApplied: Integer;
     FLspSigError: Integer;
+    { T6.3 L4b：definition/references 跳转。解析叶产出 location 集；本层只
+      负责「换算到字节 → 走既有 NavGoTo」与「references 列表态」。
+      references 列表复用问题面板同形（不造第二个列表控件）。 }
+    FRefOn: Boolean;                       { references 列表是否显示 }
+    FRefs: TEditorLspLocationSet;
+    FRefSel, FRefTop, FRefVis: Integer;
+    FDefStale: Integer;
+    FDefError: Integer;
+    FRefStale: Integer;
+    FRefError: Integer;
+    FRefRequested: Boolean;
+    { references 转成 problem 行复用既有问题面板绘制（真复用，不造第二套列表）。 }
+    FRefRows: TEditorProblemArray;
+    FRefPos: Int64;                        { 发起时 caret（迟到验证用） }
+    FRefVersion: Int64;                    { 发起时文档版本 }
     { E5 参数提示缓存：上下文按 (内容世代, caret) 双键，声明参数按
       (内容世代, 名字) 双键——稳态帧零回扫。 }
     FSigRev: Int64;
@@ -349,6 +365,12 @@ type
     FNav: TEditorNavState;
     FNavPending: TEditorNavPending;
     FNavigateByte: Integer;
+    { T6.3 L4b：跨文件跳转的待决**行列**（LSP 0-based）。跨文件时目标文件尚未
+      打开，无法预先换算字节，故存行列；Open 成功后用 `ResolveDiagPosition`
+      换成本文件字节再 MoveTo（与同文件跳转同一换算单源）。FNavigateLine < 0
+      = 未设定。 }
+    FNavigateLine: Integer;
+    FNavigateChar: Integer;
     { T6.2 L4：LSP 编辑增量回调（页控只造 TEditorLspChange，端口在装配层）。
       FDocVersion 随每次真实编辑单调 +1；Open/Close 归零。 }
     FLspEditHook: TEditorLspEditFn;
@@ -509,8 +531,33 @@ type
     function SignatureLspStaleCount: Integer;
     function SignatureLspAppliedCount: Integer;
     function SignatureLspErrorCount: Integer;
+    { T6.3 L4b：definition 跳转（gd）。结果换算到字节后走既有 `NavGoTo`
+      （同文件 MoveTo / 跨文件 efFileOpen + 位置恢复），不造第二套跳转。
+      AEffects 是页面既有的 effect 输出（与问题面板跳转同形）。 }
+    procedure DefinitionStart(const AParamsJson: string);
+    procedure DefinitionApply(const AResult: TEditorLspResult;
+      out AEffects: array of TTuiEffect);
+    function DefinitionStaleCount: Integer;
+    function DefinitionErrorCount: Integer;
+    { T6.3 L4b：references 列表（gr）。列表态由本层持，绘制复用问题面板
+      同形的 modal 几何；Enter 跳转走 `ReferenceJump`。 }
+    procedure ReferencesStart(const AParamsJson: string);
+    procedure ReferencesApply(const AResult: TEditorLspResult);
+    procedure ReferencesClose;
+    function ReferencesActive: Boolean;
+    function ReferenceCount: Integer;
+    function ReferenceText(AIndex: Integer): string;
+    function ReferenceJump(AIndex: Integer;
+      out AEffects: array of TTuiEffect): Boolean;
+    procedure ReferenceMove(ADelta: Integer);
+    function ReferenceSelected: Integer;
+    function ReferencesStaleCount: Integer;
+    function ReferencesErrorCount: Integer;
     { 门测探针：把 caret 移到 (ARow, ACol)（0-based）。 }
     procedure CaretMoveProbe(ARow, ACol: Integer);
+    { 门测探针：待决跨文件跳转的行（-1 = 无）。用来区分「记录了行列」与
+      「只用字节 0 打开」——后者会停在文首，是真实缺陷。 }
+    function PendingNavLine: Integer;
 
     { 打开：verdict 门 + 归一 + 建面（超帽/二进制/坏编码/IO 四拒不建面，
       AFailNote 出拒绝行文）。成功返回 True（AFailNote 为空）。
@@ -707,6 +754,8 @@ begin
   EditorNavStateInit(FNav);
   FNavPending := npNone;
   FNavigateByte := -1;
+  FNavigateLine := -1;
+  FNavigateChar := -1;
   FLspEditHook := nil;
   FDocVersion := 0;
   FCompIndexRev := -1;
@@ -798,6 +847,22 @@ begin
   FLspSigStale := 0;
   FLspSigApplied := 0;
   FLspSigError := 0;
+  { T6.3 L4b：definition/references 初始态。 }
+  FRefOn := False;
+  FRefs.Items := nil;
+  FRefs.Count := 0;
+  FRefs.CurrentFileCount := 0;
+  FRefs.Truncated := False;
+  FRefSel := 0;
+  FRefTop := 0;
+  FRefVis := 0;
+  FDefStale := 0;
+  FDefError := 0;
+  FRefStale := 0;
+  FRefError := 0;
+  FRefRequested := False;
+  FRefPos := -1;
+  FRefVersion := -1;
   FSigRev := -1;
   FSigCaret := -1;
   FSigHint := '';
@@ -994,13 +1059,27 @@ begin
   end;
   FEd.SetWrap(FOpts.Wrap);               { 启动期恒缺省 True = 旧行为 }
   { T4.6：跨文件跳转重入后恢复目标字节（OpenShape 会把新面 caret 置 0）；
-    钳到新面 ByteLen，避免旧位置超出文件内容。 }
-  if FNavigateByte >= 0 then
+    钳到新面 ByteLen，避免旧位置超出文件内容。
+    T6.3 L4b：行列优先（LSP 跨文件跳转只知道 line/character，目标文件打开后
+    才能换算）——用与同文件跳转同一个 `ResolveDiagPosition` 单源。 }
+  if FNavigateLine >= 0 then
+  begin
+    FEd.Editor.MoveTo(Integer(ResolveDiagPosition(FNavigateLine,
+      FNavigateChar)));
+    FNavigateLine := -1;
+    FNavigateChar := -1;
+    FNavigateByte := -1;
+  FNavigateLine := -1;
+  FNavigateChar := -1;               { 行列已消费，字节待决作废 }
+  end
+  else if FNavigateByte >= 0 then
   begin
     if FNavigateByte > Integer(FEd.Editor.ByteLen) then
       FNavigateByte := Integer(FEd.Editor.ByteLen);
     FEd.Editor.MoveTo(FNavigateByte);
     FNavigateByte := -1;
+  FNavigateLine := -1;
+  FNavigateChar := -1;
   end;
   FNavPending := npNone;                 { 开面即清待决（避免跨面挂起） }
   FExternalChanged := False;             { 新面即新基线：旧提示不跨面残留 }
@@ -1981,8 +2060,15 @@ begin
     Exit;
   end;
   { 跨文件：efFileOpen 重入（loop 经窄口读回 → EditorOpen → Open）。
-    FNavigateByte 由 Open 成功后消费，恢复目标字节。 }
-  FNavigateByte := AByte;
+    FNavigateByte 由 Open 成功后消费，恢复目标字节。
+    T6.3 L4b：AByte < 0 = 调用方已自行设置待决行列（FNavigateLine/Char），
+    此时不覆盖待决字节（Open 里行列优先）。 }
+  if AByte >= 0 then
+  begin
+    FNavigateByte := AByte;
+    FNavigateLine := -1;
+    FNavigateChar := -1;
+  end;
   if System.Length(AEffects) > 0 then
   begin
     AEffects[0].Kind := efFileOpen;
@@ -1997,6 +2083,7 @@ var
   LPath: string;
   LByte, LStart, LEnd: Integer;
   LText: string;
+  LParams: string;
 begin
   Result := 0;                         { 默认：已消费、零 effect }
   LR := EditorNavKey(AEv, FNavPending);
@@ -2007,6 +2094,37 @@ begin
       Result := -1;
     naPendingCancel:
       ;                                { Esc 取消：吞键，不改 buffer }
+    naLspDefinition:
+    begin
+      { T6.3 L4b：Alt+D 定义跳转。params 由 loop 构造（UTF-16/uri 单源），
+        与补全/hover 共用同一注入口；能力未声明时零请求 + 显式提示。 }
+      if (FCompLsp = nil) or (not FCompLsp.IsEnabled(elfDefinition)) then
+        FEd.SetNote('LSP 无定义跳转能力')
+      else if Assigned(FCompLspParamsFn) then
+      begin
+        LParams := FCompLspParamsFn('', True);
+        if LParams <> '' then
+        begin
+          DefinitionStart(LParams);
+          FEd.SetNote('跳转定义…');
+        end;
+      end;
+    end;
+    naLspReferences:
+    begin
+      { T6.3 L4b：Alt+F 引用列表。空结果不弹空列表（ReferencesApply 处置）。 }
+      if (FCompLsp = nil) or (not FCompLsp.IsEnabled(elfReferences)) then
+        FEd.SetNote('LSP 无引用查找能力')
+      else if Assigned(FCompLspParamsFn) then
+      begin
+        LParams := FCompLspParamsFn('', True);
+        if LParams <> '' then
+        begin
+          ReferencesStart(LParams);
+          FEd.SetNote('查找引用…');
+        end;
+      end;
+    end;
     naArmRegister, naArmMarkSet, naArmMarkJump:
       FEd.SetNote(EditorNavPendingNote(FNavPending));
     naJumpBack:
@@ -2738,6 +2856,258 @@ end;
 function TEditorPageCtl.SignatureLspErrorCount: Integer;
 begin
   Result := FLspSigError;
+end;
+
+{ ── T6.3 L4b：definition 跳转 ── }
+
+procedure TEditorPageCtl.DefinitionStart(const AParamsJson: string);
+begin
+  if (FCompLsp = nil) or (AParamsJson = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfDefinition) then
+    Exit;
+  FCompLsp.Request(elfDefinition, AParamsJson, FEd.Editor.CaretByte,
+    FDocVersion);
+end;
+
+procedure TEditorPageCtl.DefinitionApply(const AResult: TEditorLspResult;
+  out AEffects: array of TTuiEffect);
+var
+  LSet: TEditorLspLocationSet;
+  LLoc: TEditorLspLocation;
+  LByte: Int64;
+begin
+  if (FCompLsp = nil) or (AResult.Feature <> elfDefinition) then
+    Exit;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FDefError);
+    Exit;
+  end;
+  LSet.Items := nil;
+  LSet.Count := 0;
+  LSet.CurrentFileCount := 0;
+  LSet.Truncated := False;
+  LspParseLocationsForJump(AResult.PayloadJson, FEd.PathText, LSet);
+  if not EditorLspLocationsVisible(LSet) then
+  begin
+    { 无定义（null / 空数组）：显式提示而非静默——用户按了键要有反应。 }
+    Inc(FDefStale);
+    Exit;
+  end;
+  LLoc := EditorLspFirstLocation(LSet);
+  { 跳转换位置：补全/浮层状态不再可信（与问题面板跳转同处置）。 }
+  CompClose;
+  HoverClose;
+  SignatureLspClose;
+  if LLoc.InCurrentFile or
+    ((LLoc.Path <> '') and (LLoc.Path = FEd.PathText)) then
+  begin
+    if FEd.Editor = nil then
+      Exit;
+    { 同文件：按 LSP 行列在**当前** buffer 重新换算（不信任旧字节）。 }
+    LByte := ResolveDiagPosition(LLoc.Line, LLoc.Character);
+    if LByte > FEd.Editor.ByteLen then
+      LByte := FEd.Editor.ByteLen;
+    if LByte < 0 then
+      LByte := 0;
+    FEd.Editor.MoveTo(Integer(LByte));
+    Exit;
+  end;
+  if LLoc.Path = '' then
+    Exit;                              { 非 file URI：不静默乱跳 }
+  { 跨文件：目标文件尚未打开，无法预先换算字节——记录 LSP 行列，由 Open
+    成功后用同一 `ResolveDiagPosition` 换算并定位（停在定义处，不是文首）。
+    efFileOpen 仍走既有 NavGoTo 通道。 }
+  FNavigateLine := LLoc.Line;
+  FNavigateChar := LLoc.Character;
+  NavGoTo(LLoc.Path, -1, AEffects);
+end;
+
+function TEditorPageCtl.DefinitionStaleCount: Integer;
+begin
+  Result := FDefStale;
+end;
+
+function TEditorPageCtl.DefinitionErrorCount: Integer;
+begin
+  Result := FDefError;
+end;
+
+{ ── T6.3 L4b：references 列表 ── }
+
+procedure TEditorPageCtl.ReferencesStart(const AParamsJson: string);
+begin
+  if (FCompLsp = nil) or (AParamsJson = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfReferences) then
+    Exit;
+  FRefPos := FEd.Editor.CaretByte;
+  FRefVersion := FDocVersion;
+  FRefRequested :=
+    FCompLsp.Request(elfReferences, AParamsJson, FRefPos, FRefVersion) <> 0;
+end;
+
+procedure TEditorPageCtl.ReferencesApply(const AResult: TEditorLspResult);
+var
+  LN: Integer;
+begin
+  if (FCompLsp = nil) or (AResult.Feature <> elfReferences) then
+    Exit;
+  FRefRequested := False;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FRefError);
+    Exit;
+  end;
+  { 迟到校验：用户可能已换文件/改了内容——旧位置的引用列表挂在新文件上是错的。 }
+  if (FEd.Editor = nil) or (AResult.DocVersion <> FRefVersion) or
+    (FDocVersion <> FRefVersion) then
+  begin
+    Inc(FRefStale);
+    Exit;
+  end;
+  FRefs.Items := nil;
+  FRefs.Count := 0;
+  FRefs.CurrentFileCount := 0;
+  FRefs.Truncated := False;
+  LspParseLocationsForJump(AResult.PayloadJson, FEd.PathText, FRefs);
+  if not EditorLspLocationsVisible(FRefs) then
+  begin
+    { 空结果：不弹空列表（与补全空结果同处置）。 }
+    FRefOn := False;
+    Exit;
+  end;
+  { 复用问题面板绘制：把 location 映射成 problem 行（Severity 固定
+    information，Message 用 `路径:行:列` 显示文）。零侵入既有纯单元。 }
+  System.SetLength(FRefRows, FRefs.Count);
+  LN := 0;
+  while LN < FRefs.Count do
+  begin
+    FRefRows[LN].Uri := FRefs.Items[LN].Uri;
+    FRefRows[LN].Path := FRefs.Items[LN].Path;
+    FRefRows[LN].Severity := edsInformation;
+    FRefRows[LN].Line := FRefs.Items[LN].Line;
+    FRefRows[LN].Character := FRefs.Items[LN].Character;
+    FRefRows[LN].StartByte := 0;
+    FRefRows[LN].EndByte := 0;
+    FRefRows[LN].Message := EditorLspLocationText(FRefs.Items[LN],
+      FEd.PathText);
+    FRefRows[LN].Source := '';
+    FRefRows[LN].Code := '';
+    Inc(LN);
+  end;
+  FRefOn := True;
+  FRefSel := 0;
+  FRefTop := 0;
+end;
+
+procedure TEditorPageCtl.ReferencesClose;
+begin
+  if FCompLsp <> nil then
+    FCompLsp.Cancel(elfReferences);
+  FRefRequested := False;
+  FRefOn := False;
+  FRefs.Items := nil;
+  FRefs.Count := 0;
+  FRefs.CurrentFileCount := 0;
+  FRefs.Truncated := False;
+  FRefRows := nil;
+  FRefSel := 0;
+  FRefTop := 0;
+  FRefPos := -1;
+  FRefVersion := -1;
+end;
+
+function TEditorPageCtl.ReferencesActive: Boolean;
+begin
+  Result := FRefOn;
+end;
+
+function TEditorPageCtl.ReferenceCount: Integer;
+begin
+  if not FRefOn then
+    Exit(0);
+  Result := FRefs.Count;
+end;
+
+function TEditorPageCtl.ReferenceText(AIndex: Integer): string;
+begin
+  if (not FRefOn) or (AIndex < 0) or (AIndex >= FRefs.Count) then
+    Exit('');
+  Result := EditorLspLocationText(FRefs.Items[AIndex], FEd.PathText);
+end;
+
+function TEditorPageCtl.ReferenceJump(AIndex: Integer;
+  out AEffects: array of TTuiEffect): Boolean;
+var
+  LLoc: TEditorLspLocation;
+  LByte: Int64;
+begin
+  Result := False;
+  if (not FRefOn) or (AIndex < 0) or (AIndex >= FRefs.Count) then
+    Exit;
+  LLoc := FRefs.Items[AIndex];
+  CompClose;
+  HoverClose;
+  SignatureLspClose;
+  ReferencesClose;                     { 跳转即关列表（与问题面板同处置） }
+  if LLoc.InCurrentFile or
+    ((LLoc.Path <> '') and (LLoc.Path = FEd.PathText)) then
+  begin
+    if FEd.Editor = nil then
+      Exit;
+    LByte := ResolveDiagPosition(LLoc.Line, LLoc.Character);
+    if LByte > FEd.Editor.ByteLen then
+      LByte := FEd.Editor.ByteLen;
+    if LByte < 0 then
+      LByte := 0;
+    FEd.Editor.MoveTo(Integer(LByte));
+    Exit(True);
+  end;
+  if LLoc.Path = '' then
+    Exit;
+  FNavigateLine := LLoc.Line;          { 与 definition 同：行列待 Open 后换算 }
+  FNavigateChar := LLoc.Character;
+  NavGoTo(LLoc.Path, -1, AEffects);
+  Result := True;
+end;
+
+procedure TEditorPageCtl.ReferenceMove(ADelta: Integer);
+begin
+  if (not FRefOn) or (FRefs.Count = 0) then
+    Exit;
+  FRefSel := FRefSel + ADelta;
+  if FRefSel < 0 then
+    FRefSel := FRefs.Count - 1;
+  if FRefSel >= FRefs.Count then
+    FRefSel := 0;
+end;
+
+function TEditorPageCtl.ReferenceSelected: Integer;
+begin
+  if not FRefOn then
+    Exit(-1);
+  Result := FRefSel;
+end;
+
+function TEditorPageCtl.ReferencesStaleCount: Integer;
+begin
+  Result := FRefStale;
+end;
+
+function TEditorPageCtl.ReferencesErrorCount: Integer;
+begin
+  Result := FRefError;
+end;
+
+function TEditorPageCtl.PendingNavLine: Integer;
+begin
+  Result := FNavigateLine;
 end;
 
 procedure TEditorPageCtl.CaretMoveProbe(ARow, ACol: Integer);
@@ -4349,6 +4719,11 @@ begin
     行，页头仍可见（面板只覆盖正文区）。 }
   if FProbOpen then
     ProblemRender(ABuf, ALayout);
+  { T6.3 L4b：references 列表复用问题面板绘制（同几何、同键路语义）。 }
+  if FRefOn then
+    SessionViewProblemsRender(ABuf, ALayout.Side, FRefRows, FRefSel, FDiagUri,
+      ' 引用 · ' + IntToStr(FRefs.Count) + ' 处', ' 无引用',
+      FTheme);
   { E3-T2 页脚栏：栏开即整行强调带 + 栏文（含命中计数；行文优先），
     并让位静态提示/备忘。 }
   FBarWidth := LWidth;

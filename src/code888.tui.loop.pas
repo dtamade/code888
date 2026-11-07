@@ -1329,6 +1329,7 @@ end;
 function TuiAppLoop.PumpLspResponses: Boolean;
 var
   LResults: TEditorLspResultArray;
+  LDefEffects: array[0..0] of TTuiEffect;
   LI: Integer;
 begin
   Result := False;
@@ -1338,6 +1339,7 @@ begin
     （协调器不知道弹层开关），这里只按 id/gen 丢弃。 }
   if FCompLspReq.Poll(0, 0, False, LResults) = 0 then
     Exit;
+  LDefEffects[0] := Default(TTuiEffect);
   for LI := 0 to System.Length(LResults) - 1 do
   begin
     if LResults[LI].Feature = elfCompletion then
@@ -1355,6 +1357,18 @@ begin
     else if LResults[LI].Feature = elfSignature then
     begin
       FSession.EditorSignatureLspApply(LResults[LI]);
+      Result := True;
+    end
+    else if LResults[LI].Feature = elfDefinition then
+    begin
+      { definition：跳转由页控执行（同文件 MoveTo / 跨文件 efFileOpen），
+        effect 数组交给既有 effect 出口，不在这里直接开文件。 }
+      FSession.EditorDefinitionApply(LResults[LI], LDefEffects);
+      Result := True;
+    end
+    else if LResults[LI].Feature = elfReferences then
+    begin
+      FSession.EditorReferencesApply(LResults[LI]);
       Result := True;
     end;
   end;

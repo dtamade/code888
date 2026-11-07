@@ -42,7 +42,10 @@ type
   { 判定结果动作。 }
   TEditorNavAction = (naNone, naArmRegister, naArmMarkSet, naArmMarkJump,
     naJumpBack, naJumpForward, naRegister, naMarkSet, naMarkJump,
-    naPendingCancel);
+    naPendingCancel,
+    { T6.3 L4b：LSP 跳转（末位追加，既有序号不动）。Alt+D 定义、
+      Alt+F 引用——沿用本单元「Alt+字母前缀」约定，不夺普通可打印字符。 }
+    naLspDefinition, naLspReferences);
 
   TEditorNavKeyResult = record
     Action: TEditorNavAction;
@@ -154,6 +157,10 @@ begin
       Result.Action := naArmMarkJump;
       Result.Pending := npMarkJump;
     end;
+    Ord('d'), Ord('D'):
+      Result.Action := naLspDefinition;
+    Ord('f'), Ord('F'):
+      Result.Action := naLspReferences;
   else
     Result.Action := naNone;
   end;

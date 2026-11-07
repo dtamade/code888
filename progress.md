@@ -15007,3 +15007,19 @@
 - 并发写者边界：本轮期间对方提交 `b6d9a0d0`/`05efd4ef`（L3b hover 接线，R964），并把我的 symbols 注册行覆盖掉（Makefile/suites 归零）——已重新注册并核对 47 集合相等。R964 progress 块是其源码的配套记录，保留原文不删。本轮只提交自己的 2 个新文件 + 4 个登记项（含对方 R964 记录）。
 - 未做（如实记账）：本刀只有**树模型**；outline 面板（复用 picker 形态）、页头 breadcrumb 绘制与随光标刷新、`textDocument/documentSymbol` 接线属 L7 接线刀。
 - 结论：outline/breadcrumb 的数据内核就位。T6.3 纯模型侧已全部落地（L1 请求编排 / L2 补全 / L3 hover+签名解析+绘制 / L4 跳转目标 / L5 编辑提案 / L7 符号树），剩余为各刀接线与 L8 功能门。
+
+## R966 — T6.3 L3c signature 接线（2026-11-07）
+
+- 时间：开始 2026-11-07 18:21；结束 2026-11-07 18:48（CST）。
+- 最大痛点（实测非记忆）：`grep -rn 'LspParseSignatureHelp|SessionViewLspSignatureRender|LspInfoPlaceSignature' src/` 除自身两单元外**零命中**——signature 的解析叶（R959）与绘制叶（R960）都已交付却无调用方，用户按不出签名提示。同时本地 `SignatureHint`（页脚参数提示）工作正常，故本刀的原则是**LSP 优先、本地回退，不替换**。
+- 改动：
+  - `session.editor`：signature 显示态（`FLspSig/FLspSigOn/FLspSigPos/FLspSigVersion` + 三计数）；`SignatureLspStart`（**上下文闸**：复用 `EditorSignatureContext` 单源，不在未闭合 `(` 内即不发）；`SignatureLspApply`（与 hover 同一套位置/版本/caret 三重陈旧校验）；`SignatureLspClose`（撤 pending + pos/version 置 -1）；`SignatureText`（**唯一读点**：LSP 有结果时返回活动签名 label + ` · i/n` 参数位（与本地 `EditorSignatureFormat` 同形），否则**原样回退**本地 `SignatureHint`）；`SignatureRenderOverlay`（hover 优先，两者同锚点时不叠层）；`CaretMoveProbe`（门测探针，用公开 `MoveHome/MoveDown/MoveRight` 组合，不碰 core 私有 `SetCaret`）。
+  - `session.pas`：9 个薄转发。
+  - `loop.pas`：`PumpHoverDwell` 扩展为**一次驻留问两个特性**（hover + signature，各自独立能力门与协调层槽，server 只支持其一时仍工作）；caret 移动同时关两个浮层；`PumpLspResponses` 增 signature 分派。
+  - 注册：`Makefile`（目标 + nested 依赖/配方 + .PHONY）、`scripts/tui-suites.txt`（→48）、`docs/testing.md`（3666/87→3672/88）。
+- 验证：`test-lsp-signature-wiring` **6/6 ×3**（能力门+上下文闸 / 上下文放行 / 显示+优先 / 陈旧 / 错误+空+畸形 / 关闭）；**负控 6 组**——最终 5 组精确红（上下文闸、LSP 优先、版本陈旧、错误守卫、关闭撤销），`RESTORE=IDENTICAL` 后 6/0。
+- **负控抓到的真实门测漏洞（本轮最大收获）**：`context-gate` 首轮删掉 `EditorSignatureContext` 后**门测仍绿**。根因：那条腿用 `Open` 后的文首 caret，此时 `FEd.CaretWindow(BACK,…)` 返回**空串**，`if LWin = '' then Exit` 先一步拦住，`EditorSignatureContext` 这道真闸**从未被执行**。修法：改用「有 caret 窗口但行内无未闭合括号」的文本（`'  Foo'` 行尾），并把 caret 移到那里——删闸后立刻红（`no paren context: no request: expected 0, actual 1`）。这是「负控发现断言到底测了什么」的典型。
+- 另一组如实记账：`cap-gate` 删页控能力门后仍绿——协调层 `Request` 内已有 `GateOf` 兜底，页控那道是省 params 构造的**第二层防御**，不是唯一防线（与 hover 同结论）。
+- 过程故障（已修）：①`SetCaret` 是 core `IInputEditor` 的 private 成员，探测改用公开移动方法组合；②测试字符串 `'no '(' context'` 未转义单引号；③`TEditorLspSignature.Label` 实际字段名是 `LabelText`。
+- 并发写者边界：写者期间提交 L7 `4248bef9`（R965 documentSymbol 树），工作树干净基线。本轮 `scripts/module-allowlist.txt` **零改动**——signature 接线未新增单元依赖，复用 hover 那刀已登记的边（`session.editor→lsp.hover` / `→session.view.lspinfo` 等在 HEAD 内）。
+- 结论：signature 的「上下文闸 → 请求 → 有界泵 → 解析叶 → 页脚优先/浮层富渲染 → 本地回退」全链闭环；补全/hover/signature 三者共用同一协调器、同一 uri/UTF-16 单源、同一驻留计时、同一陈旧丢弃口径。
