@@ -132,10 +132,326 @@ begin
     (C = ';');
 end;
 
+function IsTokenChar(C: Char): Boolean; inline;
+begin
+  Result := ((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or
+    ((C >= '0') and (C <= '9')) or (C = '_') or (C = '-');
+end;
+
+function IsAlnumChar(C: Char): Boolean; inline;
+begin
+  Result := ((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or
+    ((C >= '0') and (C <= '9'));
+end;
+
+function IsUpperDigit(C: Char): Boolean; inline;
+begin
+  Result := ((C >= 'A') and (C <= 'Z')) or ((C >= '0') and (C <= '9'));
+end;
+
+function CountTokenRun(const S: string; AStart: Integer): Integer;
+var
+  J: Integer;
+begin
+  J := AStart;
+  while (J <= Length(S)) and IsTokenChar(S[J]) do
+    Inc(J);
+  Result := J - AStart;
+end;
+
+function CountAlnumRun(const S: string; AStart: Integer): Integer;
+var
+  J: Integer;
+begin
+  J := AStart;
+  while (J <= Length(S)) and IsAlnumChar(S[J]) do
+    Inc(J);
+  Result := J - AStart;
+end;
+
+function CountUpperRun(const S: string; AStart: Integer): Integer;
+var
+  J: Integer;
+begin
+  J := AStart;
+  while (J <= Length(S)) and IsUpperDigit(S[J]) do
+    Inc(J);
+  Result := J - AStart;
+end;
+
+{ R933：裸 provider / VCS / 云密钥前缀 + 裸 JWT。对照 grok
+  xai-grok-secrets/sanitizer.rs 的 API_KEY_PREFIX/AWS/GITHUB/VENDOR/
+  GOOGLE/JWT 五组正则；前缀前要求词边界，阈值取同值（sk-/xai- 20、
+  AWS 16、GitHub 20、GitLab/Slack 10、Google 35、JWT 三段各 8）。
+  返回 ALen = 整段长度（含前缀）；绝不跨越词内子串（task-runner 等）。 }
+function TryVendorTokenAt(const S: string; APos: Integer;
+  out ALen: Integer): Boolean;
+var
+  R, J, Start2: Integer;
+  Prefix: string;
+begin
+  ALen := 0;
+  Result := False;
+  if (APos < 1) or (APos > Length(S)) then
+    Exit;
+  if (APos > 1) and IsWordChar(S[APos - 1]) then
+    Exit;
+  Prefix := Copy(S, APos, 11);
+  if (Copy(Prefix, 1, 3) = 'sk-') or (Copy(Prefix, 1, 3) = 'sk_') then
+  begin
+    R := CountTokenRun(S, APos + 3);
+    if R >= 20 then
+    begin
+      ALen := 3 + R;
+      Exit(True);
+    end;
+    Exit;
+  end;
+  if Copy(Prefix, 1, 4) = 'xai-' then
+  begin
+    R := CountTokenRun(S, APos + 4);
+    if R >= 20 then
+    begin
+      ALen := 4 + R;
+      Exit(True);
+    end;
+    Exit;
+  end;
+  if (Copy(Prefix, 1, 4) = 'AKIA') or (Copy(Prefix, 1, 4) = 'ASIA') then
+  begin
+    R := CountUpperRun(S, APos + 4);
+    if (R = 16) and
+      ((APos + 20 > Length(S)) or (not IsWordChar(S[APos + 20]))) then
+    begin
+      ALen := 20;
+      Exit(True);
+    end;
+    Exit;
+  end;
+  if Copy(Prefix, 1, 4) = 'AIza' then
+  begin
+    R := CountTokenRun(S, APos + 4);
+    if (R = 35) and
+      ((APos + 39 > Length(S)) or (not IsWordChar(S[APos + 39]))) then
+    begin
+      ALen := 39;
+      Exit(True);
+    end;
+    Exit;
+  end;
+  if (Copy(Prefix, 1, 2) = 'gh') and (Length(Prefix) >= 4) and
+    (Prefix[3] in ['p', 'o', 'u', 's', 'r']) and (Prefix[4] = '_') then
+  begin
+    R := CountAlnumRun(S, APos + 4);
+    if R >= 20 then
+    begin
+      ALen := 4 + R;
+      Exit(True);
+    end;
+    Exit;
+  end;
+  if Copy(Prefix, 1, 11) = 'github_pat_' then
+  begin
+    R := CountAlnumRun(S, APos + 11);
+    if R >= 20 then
+    begin
+      ALen := 11 + R;
+      Exit(True);
+    end;
+    Exit;
+  end;
+  if Copy(Prefix, 1, 6) = 'glpat-' then
+  begin
+    R := CountTokenRun(S, APos + 6);
+    if R >= 10 then
+    begin
+      ALen := 6 + R;
+      Exit(True);
+    end;
+    Exit;
+  end;
+  if (Copy(Prefix, 1, 5) = 'xoxa-') or (Copy(Prefix, 1, 5) = 'xoxb-') or
+    (Copy(Prefix, 1, 5) = 'xoxp-') or (Copy(Prefix, 1, 5) = 'xapp-') then
+  begin
+    R := CountTokenRun(S, APos + 5);
+    if R >= 10 then
+    begin
+      ALen := 5 + R;
+      Exit(True);
+    end;
+    Exit;
+  end;
+  { 裸 JWT：eyJ + 三段 base64url（各 >=8），无 Bearer/sk- 前缀。 }
+  if Copy(Prefix, 1, 3) = 'eyJ' then
+  begin
+    J := APos;
+    while (J <= Length(S)) and IsTokenChar(S[J]) do
+      Inc(J);
+    if (J - APos >= 8) and (J <= Length(S)) and (S[J] = '.') then
+    begin
+      Inc(J);
+      Start2 := J;
+      while (J <= Length(S)) and IsTokenChar(S[J]) do
+        Inc(J);
+      if (J - Start2 >= 8) and (J <= Length(S)) and (S[J] = '.') then
+      begin
+        Inc(J);
+        Start2 := J;
+        while (J <= Length(S)) and IsTokenChar(S[J]) do
+          Inc(J);
+        if (J - Start2 >= 8) and
+          ((J > Length(S)) or (not IsWordChar(S[J]))) then
+        begin
+          ALen := J - APos;
+          Exit(True);
+        end;
+      end;
+    end;
+  end;
+end;
+
+function UrlEndAt(const S: string; AStart: Integer): Integer;
+var
+  C: Char;
+begin
+  Result := AStart;
+  while Result <= Length(S) do
+  begin
+    C := S[Result];
+    if (C = ' ') or (C = #9) or (C = #10) or (C = #13) or
+      (C = '"') or (C = '''') or (C = '<') or (C = '>') or
+      (C = '(') or (C = ')') or (C = '[') or (C = ']') or
+      (C = '{') or (C = '}') or (C = ',') or (C = ';') or
+      (C = '`') or (C = '\') then
+      Break;
+    Inc(Result);
+  end;
+end;
+
+{ 敏感查询参数名单对照 grok sanitizer.rs SENSITIVE_QUERY_PARAMS。 }
+function IsSensitiveQueryKey(const K: string): Boolean;
+begin
+  Result := (K = 'access_token') or (K = 'api_key') or
+    (K = 'apikey') or (K = 'assertion') or (K = 'auth') or
+    (K = 'client_secret') or (K = 'code') or (K = 'code_verifier') or
+    (K = 'id_token') or (K = 'key') or (K = 'password') or
+    (K = 'refresh_token') or (K = 'requested_token') or
+    (K = 'session_id') or (K = 'state') or (K = 'subject_token') or
+    (K = 'token');
+end;
+
+function RedactQuery(const AQuery: string; out ACount: Integer): string;
+var
+  I, J, Eq: Integer;
+  Part, Key, Val: string;
+begin
+  ACount := 0;
+  Result := '';
+  I := 1;
+  while I <= Length(AQuery) do
+  begin
+    J := I;
+    while (J <= Length(AQuery)) and (AQuery[J] <> '&') do
+      Inc(J);
+    Part := Copy(AQuery, I, J - I);
+    Eq := Pos('=', Part);
+    if Eq > 0 then
+    begin
+      Key := LowerCase(Copy(Part, 1, Eq - 1));
+      Val := Copy(Part, Eq + 1, MaxInt);
+      if IsSensitiveQueryKey(Key) and (Val <> '') then
+      begin
+        Part := Copy(Part, 1, Eq) + REDACTED;
+        Inc(ACount);
+      end;
+    end;
+    if Result <> '' then
+      Result := Result + '&';
+    Result := Result + Part;
+    I := J + 1;
+  end;
+end;
+
+{ R933：URL 整段改写——userinfo 一律标；查询参数按敏感名单标值。
+  返回 False = 无需改写（调用方仍应整段跳过通用 key 扫描，避免把
+  `?api_key=x&user=bob` 的 `&` 当成值的一部分）。 }
+function TryRedactUrlAt(const S: string; AStart, AEnd: Integer;
+  out AOut: string; out ACount: Integer): Boolean;
+var
+  Raw, Rest, Scheme, Authority, Tail, Path, Query, Frag, NewAuth,
+    NewQuery: string;
+  SchemeEnd, AuthEnd, AtPos, QPos, HashPos, I, QCnt: Integer;
+begin
+  Result := False;
+  AOut := '';
+  ACount := 0;
+  Raw := Copy(S, AStart, AEnd - AStart);
+  SchemeEnd := Pos('://', Raw);
+  if SchemeEnd = 0 then
+    Exit;
+  Scheme := LowerCase(Copy(Raw, 1, SchemeEnd - 1));
+  if (Scheme <> 'http') and (Scheme <> 'https') then
+    Exit;
+  Rest := Copy(Raw, SchemeEnd + 3, MaxInt);
+  AuthEnd := Length(Rest) + 1;
+  for I := 1 to Length(Rest) do
+    if Rest[I] in ['/', '?', '#'] then
+    begin
+      AuthEnd := I;
+      Break;
+    end;
+  Authority := Copy(Rest, 1, AuthEnd - 1);
+  Tail := Copy(Rest, AuthEnd, MaxInt);
+  if Authority = '' then
+    Exit;
+  NewAuth := Authority;
+  AtPos := 0;
+  for I := 1 to Length(Authority) do
+    if Authority[I] = '@' then
+      AtPos := I;
+  if AtPos > 0 then
+  begin
+    NewAuth := REDACTED + Copy(Authority, AtPos, MaxInt);
+    Inc(ACount);
+  end;
+  Path := '';
+  Query := '';
+  Frag := '';
+  HashPos := Pos('#', Tail);
+  if HashPos > 0 then
+  begin
+    Frag := Copy(Tail, HashPos + 1, MaxInt);
+    Tail := Copy(Tail, 1, HashPos - 1);
+  end;
+  QPos := Pos('?', Tail);
+  if QPos > 0 then
+  begin
+    Query := Copy(Tail, QPos + 1, MaxInt);
+    Path := Copy(Tail, 1, QPos - 1);
+  end
+  else
+    Path := Tail;
+  NewQuery := Query;
+  if Query <> '' then
+  begin
+    NewQuery := RedactQuery(Query, QCnt);
+    Inc(ACount, QCnt);
+  end;
+  if (NewAuth = Authority) and (NewQuery = Query) then
+    Exit;
+  AOut := Scheme + '://' + NewAuth + Path;
+  if QPos > 0 then
+    AOut := AOut + '?' + NewQuery;
+  if HashPos > 0 then
+    AOut := AOut + '#' + Frag;
+  Result := True;
+end;
+
 function SanitizeText(const S: string; out ACount: Integer): string;
 var
   Slow: string;
-  I, J, K, VStart, VEnd: Integer;
+  I, J, K, VStart, VEnd, LCnt, VLen: Integer;
+  LUrl: string;
   B: IStringBuilder;
   Q: Char;
   EscQ: Boolean;
@@ -176,6 +492,23 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { R933：URL 优先整段处理（userinfo + 敏感查询参数）；无论是否改写都跳段，
+      避免通用 key 扫描把 `?api_key=x&user=bob` 的 `&` 当成值的一部分。 }
+    if (S[I] in ['h', 'H']) and
+      ((I = 1) or (not IsWordChar(S[I - 1]))) and
+      ((Copy(Slow, I, 7) = 'http://') or (Copy(Slow, I, 8) = 'https://')) then
+    begin
+      J := UrlEndAt(S, I);
+      if TryRedactUrlAt(S, I, J, LUrl, LCnt) then
+      begin
+        Emit(LUrl);
+        Inc(ACount, LCnt);
+      end
+      else
+        Emit(Copy(S, I, J - I));
+      I := J;
+      Continue;
+    end;
     { PEM 私钥块：整块一标（标记本身 JSON 安全）。
       双形：原始换行（逐行找 END）与 JSON 转义（同串内找 END，
       `\"`/`\n` 皆按转义跳过，天然以串尾为界）。 }
@@ -249,6 +582,13 @@ begin
           Continue;
         end;
       end;
+    end;
+    { R933：裸 provider/VCS/云密钥或裸 JWT（无键名、无 Bearer 前缀）。 }
+    if TryVendorTokenAt(S, I, VLen) then
+    begin
+      EmitRedacted;
+      Inc(I, VLen);
+      Continue;
     end;
     { secret 键：key [: =] [quote] value → 值一标 }
     if IsWordChar(S[I]) then

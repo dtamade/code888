@@ -14545,3 +14545,28 @@
   - `ttest_entries=3540`（+2）。
 - 结论：策略与传输对 host 的认定统一到 RFC 3986；userinfo 数字端口借道、数字密码误拒、IPv6 不可用三处一并收口；parity 门测把“两套解析器漂移”变成红灯。
 - 下一步：全量复合门（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R932；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化；redact 常见 provider 密钥模式覆盖审计）。
+
+## R933 / R934 — 外发脱敏覆盖 + 测试临时目录唯一性（2026-11-07）
+
+- 时间：开始 2026-11-06 21:30，结束 2026-11-07 11:11。
+- 目标：① `session export` 脱敏补齐裸 provider/VCS/云密钥、裸 JWT、URL 凭据与敏感查询参数（R933）；② 修掉全量门暴露的测试临时目录碰撞 flaky（R934，阻塞项隔离）。
+- 审计发现：
+  - `shared.redact` 只认「密钥键名 + 值」、Bearer、PEM；裸 `sk-proj-...` / `xai-...` / `AKIA...` / `ghp_...` / `glpat-...` / `xoxb-...` / `AIza...` / `eyJ...` JWT 与 `https://user:pass@host`、`?access_token=...` 原样进导出文档。对照 grok `xai-grok-secrets/src/sanitizer.rs` 的 10 组模式 + `SENSITIVE_QUERY_PARAMS` 16 键确认差距。
+  - `test_session` 全量报 `ckpt fts missing rebuilds` `expected 1 / actual 2`（隔离重跑 actual 2、3 递增）。现场：`GetTempDir` 下 8301 个 `code888-ck*` 残留、每 tag 恰好 292 个同批目录；两个碰撞目录的 `checkpoints.json` 有 2 / 3 个 `release notes`。根因：`CkTempHome` 等 122 处 `IntToStr(Random(1000000))` + main 的 `Randomize`（秒级种子）→ 同秒多进程随机序列相同 → 复用同一残留 HOME → `CreateCheckpoint` 累积。三仓用 `tempfile::TempDir`/`tempdir()`（每次唯一新目录）。
+- 改动：
+  - `src/code888.shared.redact.pas`：`TryVendorTokenAt`（8 类前缀 + 词边界 + 长度门 + 裸 JWT 三段）、`UrlEndAt` / `RedactQuery` / `TryRedactUrlAt`（userinfo 标、敏感 query 标值、benign 保留、恒保 JSON 合法）；`SanitizeText` 主循环 URL 整段优先并跳段（防通用 key 扫描跨 `&` 吞值）+ vendor 扫描接线。
+  - `tests/session/test_session.lpr`：R933 三门（`R933 redact vendor keys and urls` / `R933 export redacts vendor+url` 端到端真实 `ExportSessionToJson`）；R934 `TempHomeSuffix()` 单源（PID + `GetTickCount64` + 进程内单调 `GTempSeq`）替换 122 处 `Random(1000000)` + 7 处 `GetTickCount64 mod`；`R934 temp home unique per call` 门测。
+- 验证：
+  - 失败优先：R933 首红 `openai-style key gone`；R934 旧命名 + guard 红 `path carries pid`。
+  - 实现级负控：R933 ① 关 vendor → openai 腿红；② 关 URL 块 → url password 腿红；③ 删词边界 → `prefix lookalikes kept` 红；④ 跳过 `RedactQuery` → `access_token gone` 红；⑤ 关 vendor → export 端到端腿 `vendor key absent` 红。R934 ① 去 PID → `path carries pid` 红；② 去单调计数 → `two calls never share a path` 红。逐字节还原全绿。
+  - 修复后：`build/bin/test_session` 全量连续 **3 次 251/0/0**（基线 248 + R933 2 + R934 1）；`fts-miss` 腿连续 5 次隔离 1/0/0；新格式目录无多 checkpoint 累积。
+  - 全量（复合绿；执行时外部 load 8–14）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**（含 `test_tools` 393/0/0、`test-permission` 125/0/0，三方脱敏消费方未破）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **251/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：前 5 次均单腿 `model selection bridge (T-23)` 红（耗时 706ms→2.28s，已知负载敏感 `switch <= 10ms`，门限 `test_loop.lpr:668` 原样未动，`git diff` 未碰 TUI 文件），**第 6 次绿**，33 套件 **1172/0/0**；按既有纪律重试/隔离复验，不放宽门限。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3536 passed / 0 failed / 6 skipped**（= R932 3533 + R933/R934 净 +3）。日志 `r933-pre.log` / `r933-tui-post.log` / `r933-session.log` / `r933-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3543`（+3）。
+- 结论：外发脱敏对齐 grok 模式覆盖并补 URL 整段处理；测试临时目录命名从「秒级种子随机」收敛为「PID+tick+单调计数」单源，全量 flaky 根除（不是放宽断言，是修隔离）。
+- 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R933/R934；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化；其他外发面脱敏审计）。

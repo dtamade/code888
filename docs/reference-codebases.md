@@ -1241,6 +1241,35 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.workspace.permission.pas`（`NetUrlTextFromInput` / RFC 3986 `NetEndpointFromInput` / IPv6-aware `NetEndpointMatchesEntry`）、`tests/workspace/permission/test_permission.lpr`（`R932 net authority parser` + `R932 parser matches transport`）。负控：首 `@` 拆分 → 两腿红；关闭 IPv6 条目分支 → authority 腿红；端口 0 呈现漂移 → parity 腿红；逐字节还原绿。真机形态：allowlist `allowed.com` 下 `https://allowed.com:443@evil.com/x` 现由 `FetchUrlAllowed` 直接拒绝（策略即传输同一 host）。
 
+### 3.56 外发脱敏的模式覆盖与测试临时目录唯一性（R933/R934，2026-11-07）
+
+> 触发一（R933）：`shared.redact` 只认「密钥键名 + 值」、Bearer、PEM。工具结果/
+> 提示词里裸出现的 `sk-proj-...`、`xai-...`、`AKIA...`、`ghp_...`、`glpat-...`、
+> `xoxb-...`、`AIza...`、裸 `eyJ...` JWT，以及 `https://user:pass@host` /
+> `?access_token=...` 会原样进入 `session export` 分享文档。
+> 触发二（R934，全量门真阻塞）：`test_session` 全量报 `ckpt fts missing rebuilds`
+> `expected 1 / actual 2`（再跑 `actual 3`）。查现场：`GetTempDir` 下 8301 个
+> `code888-ck*` 残留，每个 tag 恰好 292 个同批目录；两个碰撞目录的
+> `checkpoints.json` 有 2 / 3 个 `release notes`。根因是 `CkTempHome` 等
+> 170+ 处 `IntToStr(Random(1000000))` + main 里 `Randomize`（秒级种子）：
+> 同一秒启动的多个 `test_session` 进程拿到相同随机序列，复用同一残留 HOME，
+> `CreateCheckpoint` 累积。与 R933 代码无关，但阻塞其全量验证，按「阻塞项隔离」先修。
+
+| 维度 | 三仓真源行为 | code888 修复前 | 修复后 |
+|---|---|---|---|
+| 脱敏模式覆盖 | **grok** `xai-grok-secrets/sanitizer.rs`：10 组 `LazyLock<Regex>`（vendor `sk[-_]`/`xai-` 20+、AWS `AKIA`/`ASIA`+16、GitHub `gh[opusr]_`/`github_pat_` 20+、GitLab/Slack 10+、Google `AIza`+35、PEM、Bearer、裸 JWT 三段、URL、secret-assignment 8+），`SENSITIVE_QUERY_PARAMS` 16 键，`redact_urls_in` 用 `url::Url::parse` 整段改写，`\b` 锚防 `task-`/`disk-`/`risk-` 误杀 | 仅 secret 键 + Bearer + PEM；裸 token / JWT / URL 凭据全漏 | R933 对齐 10 组等价阈值 + 词边界 + URL 整段优先（userinfo 标、敏感查询参数标值、benign 保留、恒保 JSON 合法）；secret-assignment 版本后缀归一是本仓超集 |
+| URL 脱敏形态 | **grok** `URL_REGEX=https?://[^\s"'<>(){}\[\],;`]+` 排除尾标点，`redact_url` 改 userinfo/password + 敏感 query；**opencode** `session/transfer.ts` 不做文本扫描，按 part 字段 `redact(kind,id,value)` 打标 `[redacted:kind:id]`；**codex** `attachment-store` 仅 Debug `fmt` 层 `<redacted>` | 行级扫描把 `&` 当值一部分的风险（旧 secret 键面）；URL 完全不处理 | URL 优先整段处理并跳段，避免通用 key 扫描跨 `&` 吞值；保留 host/path/片段/benign query |
+| 测试临时目录 | **codex** `tempfile::TempDir::new()`（`user_shell_cmd.rs:50`、`tool_lifecycle.rs:512`）；**grok** `tempfile::tempdir()`（`web_fetch/overflow.rs:335+`）；**opencode** 用 `mkdtemp`/唯一 id 的临时 fixture——每次运行唯一新目录，不会跨进程复用同名残留 | `Random(1000000)` + 秒级种子，8301 个残留、同秒多进程同名复用 → checkpoint 累积、全量 flaky | R934 单源 `TempHomeSuffix()`：PID + `GetTickCount64` + 进程内单调 `GTempSeq`，三因子唯一；`R934 temp home unique per call` 门测钉住（两次调用路径不同 + 携带 PID + fresh HOME） |
+
+**borrow / reject**：
+- **借** grok 的模式阈值、`\b` 词边界、敏感查询参数名单、URL 整段改写顺序；**本仓实现不用正则引擎**（core 无正则 facade 供本单元），用等长扫描 + 词边界纯函数，阈值逐一对齐，词边界与长度门由 `prefix lookalikes kept` 负控钉死。
+- **借** opencode/grok/codex 的「每次运行唯一临时目录」原则；**拒** 继续用 `Random` 命名 + 依赖 `Randomize` 时间种子。
+- **拒** 把脱敏做成 part-schema 耦合（opencode 形态）：本仓行级文本脱敏不跟踪 part 类型，保持 `events.jsonl` 任意内容都能兜底。
+- **拒** 让 `shared.redact` `uses` core.http 或 core.regex：保持纯策略/纯文本边界与 `check-modules` 出站白名单不变。
+- **不声称** 覆盖所有厂商前缀（如 Stripe `sk_live_` 已被 `sk_`+20 覆盖，但新厂商需按 grok 表增量登记）；也不声称拦截 URL 路径中的密钥（仅 userinfo + 敏感 query），路径泄露需调用方另行约束。
+
+**证据落点**：`src/code888.shared.redact.pas`（`TryVendorTokenAt` / `TryRedactUrlAt` / `RedactQuery` / URL 优先跳段 / vendor 扫描接线）、`tests/session/test_session.lpr`（`R933 redact vendor keys and urls`、`R933 export redacts vendor+url`、`R934 temp home unique per call` + 122 处临时 HOME 命名收敛）。R933 负控：关 vendor 扫描 → openai 腿红；关 URL 块 → url password 腿红；删词边界 → `prefix lookalikes kept` 红；跳过 `RedactQuery` → `access_token gone` 红；关 vendor 扫描 → export 端到端腿 `vendor key absent` 红；逐字节还原绿。R934 失败优先：旧命名 + guard → `path carries pid` 红；负控去 PID / 去单调计数分别红；逐字节还原绿；`fts-miss` 腿连续 5 次 + 全量连续 3 次 **251/0/0**，旧格式 292 个残留目录不再被复用。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

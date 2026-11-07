@@ -306,7 +306,14 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   `events.jsonl` 全量 WAL 回放（非空 WAL 逐行回放复现全历史，空 WAL 回退内存快照），落盘只在调用方 CLI `--out`）。
 - **脱敏**：`SanitizeText`（secret 键 `:`/`=` 形 + `Bearer` + PEM 整块；
   JSON `\"` 转义与 `\n` 转义双形识别；标记无引号反斜杠，行替换恒保
-  JSON 合法；干净文本逐字节一致；计数回注）。
+  JSON 合法；干净文本逐字节一致；计数回注）。**R933**：扫描器正源
+  `shared.redact` 扩为 ⑤ 类（secret 键 / Bearer / PEM / 裸 provider-VCS-云密钥与
+  裸 JWT / URL userinfo + 敏感查询参数），详见 `shared/CONTRACT.md` §1；
+  `session export` 行级 `SanitizeText` 因此覆盖工具结果/提示词里裸出现的
+  `sk-`/`xai-`/AWS/GitHub/GitLab/Slack/Google 令牌、`eyJ...` JWT、
+  `https://user:pass@host` 与 `?access_token=...`。门测 `R933 export redacts
+  vendor+url` 用真实 `ExportSessionToJson` 断言秘密零出现、marker 出现、
+  JSON 合法、`redactions>=2`。
 - **导出**：`ExportSessionToJson`（`ExportDoc{version:1,session,workspace,
   sanitized,redactions,destination,events[]}`；坏行/8MB 超限 fail-closed
   无半文档；`destination=link` 先过三态门）。

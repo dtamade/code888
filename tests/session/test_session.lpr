@@ -45,6 +45,19 @@ var
   T: TTestSuite;
   GHome: string;
   K18Seq: Integer = 0;
+  { R934：临时 HOME 单源唯一后缀。旧实现散落 170+ 处 Random(1000000)，
+    而 Randomize 是秒级种子——同秒启动的多个 test_session 进程拿到相同
+    随机序列，反复跑会复用同一残留目录（checkpoint 累积 1→2→3，
+    `ckpt fts missing rebuilds` 因此 expected 1 / actual 2、3）。
+    PID 隔离跨进程，tick 隔离时间，GTempSeq 隔离同进程内每次调用。 }
+  GTempSeq: Int64 = 0;
+
+function TempHomeSuffix: string;
+begin
+  Inc(GTempSeq);
+  Result := IntToStr(CurrentPid) + '-' + IntToStr(GetTickCount64) +
+    '-' + IntToStr(GTempSeq);
+end;
 
 procedure TestCreateAndAppend;
 var
@@ -534,7 +547,7 @@ var
   Ev: TEvent;
   Home: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-sess-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-sess-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/demo');
   S := TSession.Create('persist-1', '/ws/demo');
   try
@@ -922,7 +935,7 @@ var
   Err: string;
 begin
   Home := PathJoin2(GetTempDir, 'code888-summarymeta-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+    TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/summarymeta');
   S := CreatePersistedSession(Home, '/ws/summarymeta', 'sum1');
   try
@@ -955,7 +968,7 @@ var
   Loaded: TSession;
 begin
   Home := PathJoin2(GetTempDir, 'code888-bindmeta-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+    TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/bindmeta');
   S := CreatePersistedSession(Home, '/ws/bindmeta', 'bind1');
   try
@@ -994,7 +1007,7 @@ var
   List: TSessionMetaArray;
 begin
   Home := PathJoin2(GetTempDir, 'code888-exectx-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+    TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/exectx');
   S := CreatePersistedSession(Home, '/ws/exectx', 'ex1');
   try
@@ -1049,7 +1062,7 @@ var
   List: TSessionMetaArray;
 begin
   Home := PathJoin2(GetTempDir, 'code888-prov-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+    TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/prov');
   S := CreatePersistedSession(Home, '/ws/prov', 'pv1');
   try
@@ -1090,7 +1103,7 @@ var
   List: TSessionMetaArray;
 begin
   Home := PathJoin2(GetTempDir, 'code888-model-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+    TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/model');
   S := CreatePersistedSession(Home, '/ws/model', 'ms1');
   try
@@ -1141,7 +1154,7 @@ var
   Recent: string;
   M: TSessionMeta;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-list-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-list-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/list');
   { create dirs via real CreatePersistedSession }
   S1 := CreatePersistedSession(Home, '/ws/list', 'old-sess');
@@ -1186,7 +1199,7 @@ var
   C: Char;
   OkShape: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ts-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ts-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/ts', 'ts1');
   S.SaveMeta;
   MetaPath := PathJoin2(S.PersistDir, 'meta.json');
@@ -1220,7 +1233,7 @@ var
   Raised: Boolean;
   LineNo: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-corr-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-corr-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/c');
   S := CreatePersistedSession(Home, '/ws/c', 'bad');
   Dir := S.PersistDir;
@@ -1258,7 +1271,7 @@ var
   Raised: Boolean;
   Ev: TEvent;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ro-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ro-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/ro', 'ro1');
   Dir := S.PersistDir;
   { make dir read-only so append fails }
@@ -1299,7 +1312,7 @@ var
   FoundCompact: Boolean;
   Lines: TStringArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-compact-load-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-compact-load-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/compact');
   S := TSession.Create('cfold', '/ws/compact');
   try
@@ -1363,7 +1376,7 @@ var
   M1, M2: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-meta-app-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-meta-app-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/meta-app', 'meta-app-1');
   MetaPath := PathJoin2(S.PersistDir, 'meta.json');
   Meta1 := ReadFileText(MetaPath);
@@ -1394,7 +1407,7 @@ var
   I, CompactN: Integer;
   M: TMessage;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-mc-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-mc-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/mc');
   S := TSession.Create('mc1', '/ws/mc');
   try
@@ -1445,7 +1458,7 @@ var
   Meta: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ooc-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ooc-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/ooc');
   Id := 'fixed-id-ooc';
   CheckFalse(SessionExists(Home, WKey, Id), 'not exists yet');
@@ -1562,7 +1575,7 @@ var
   Home, WKey: string;
   S, Loaded: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-rec-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-rec-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/rec');
   S := CreatePersistedSession(Home, '/ws/rec', 'rec1');
   try
@@ -1594,7 +1607,7 @@ var
   I: Integer;
   M: TSessionMeta;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-lim-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-lim-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/lim');
   for I := 1 to 3 do
   begin
@@ -1643,7 +1656,7 @@ var
   I: Integer;
   Top: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-lim0-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-lim0-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/lim0');
   for I := 1 to 3 do
   begin
@@ -1688,7 +1701,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-flip-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-flip-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/flip');
   A := CreatePersistedSession(Home, '/ws/flip', 'flip-a');
   DirA := A.PersistDir;
@@ -1729,7 +1742,7 @@ var
   Found: Boolean;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-term-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-term-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/term');
   S := CreatePersistedSession(Home, '/ws/term', 'term1');
   S.RecordMessage(MakeTextMessage('m', mrUser, 'bye'), 'test');
@@ -1762,7 +1775,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-title-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-title-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/title', 't1');
   S.Title := 'explicit-title';
   CheckTrue(TryMetaFromJSON(ReadFileText(PathJoin2(S.PersistDir, 'meta.json')),
@@ -1781,7 +1794,7 @@ var
   S, Loaded: TSession;
   Id1, Id2: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-seq-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-seq-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/seq');
   S := CreatePersistedSession(Home, '/ws/seq', 'seq1');
   S.RecordMessage(MakeTextMessage('m1', mrUser, 'one'), 'test');
@@ -1811,7 +1824,7 @@ var
   SOld, SNew, L: TSession;
   M: TSessionMeta;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-byid2-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-byid2-' + TempHomeSuffix());
   { 同 id 出现在两个 workspace-key 下 }
   SOld := CreatePersistedSession(Home, '/ws/old', 'same-id');
   WKeyOld := SOld.WorkspaceKey;
@@ -1858,7 +1871,7 @@ var
   SOld, SNew, L: TSession;
   Raised: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-byidws-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-byidws-' + TempHomeSuffix());
   SOld := CreatePersistedSession(Home, '/ws/old', 'same-id');
   WKeyOld := SOld.WorkspaceKey;
   SOld.RecordMessage(MakeTextMessage('m', mrUser, 'from-old'), 'test');
@@ -1933,7 +1946,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-peek-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-peek-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/peek');
   S := CreatePersistedSession(Home, '/ws/peek', 'peek1');
   S.Title := 'peek-title';
@@ -1957,7 +1970,7 @@ var
   Found: Boolean;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-bind-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-bind-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/bind');
   S := CreatePersistedSession(Home, '/ws/bind', 'bind1');
   S.BindWorktree('wt-main');
@@ -1996,7 +2009,7 @@ var
   S: TSession;
   Vis, All: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-hid-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-hid-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/hid');
   S := CreatePersistedSession(Home, '/ws/hid', 'vis1');
   S.Free;
@@ -2021,7 +2034,7 @@ var
   Home, WKey, Dir: string;
   S: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-del-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-del-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/del');
   S := CreatePersistedSession(Home, '/ws/del', 'del1');
   S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
@@ -2047,7 +2060,7 @@ var
   Home, WKey, Dir, EvPath, MetaPath: string;
   S: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-evunread-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-evunread-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/evunread');
   S := CreatePersistedSession(Home, '/ws/evunread', 'evu1');
   S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
@@ -2080,7 +2093,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ren-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ren-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/ren');
   S := CreatePersistedSession(Home, '/ws/ren', 'ren1');
   S.RecordMessage(MakeTextMessage('m', mrUser, 'x'), 'test');
@@ -2106,7 +2119,7 @@ var
   Home, WKey, EvPath: string;
   S, Loaded: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-blank-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-blank-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/blank');
   S := CreatePersistedSession(Home, '/ws/blank', 'blank1');
   S.RecordMessage(MakeTextMessage('m', mrUser, 'hi'), 'test');
@@ -2136,7 +2149,7 @@ var
   Home, WKey, EvPath, Good: string;
   Loaded: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-torn-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-torn-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/torn');
   Loaded := CreatePersistedSession(Home, '/ws/torn', 'torn1');
   Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
@@ -2167,7 +2180,7 @@ var
   Loaded: TSession;
   Raised: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-tornm-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-tornm-' + TempHomeSuffix());
   Loaded := CreatePersistedSession(Home, '/ws/tornm', 'tornm1');
   Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
   EvPath := PathJoin2(Loaded.PersistDir, 'events.jsonl');
@@ -2198,7 +2211,7 @@ var
   Src, Forked: TSession;
   Raised: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-forkrej-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-forkrej-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/forkrej');
   Src := CreatePersistedSession(Home, '/ws/forkrej', 'fr1');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'hi'), 'test');
@@ -2231,7 +2244,7 @@ var
   Raised: Boolean;
   ExpLine: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-tornnl-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-tornnl-' + TempHomeSuffix());
   Loaded := CreatePersistedSession(Home, '/ws/tornnl', 'tornnl1');
   Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
   EvPath := PathJoin2(Loaded.PersistDir, 'events.jsonl');
@@ -2264,7 +2277,7 @@ var
   Home, WKey, EvPath, Good, Tail: string;
   Loaded: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-tornchain-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-tornchain-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/tornchain');
   Loaded := CreatePersistedSession(Home, '/ws/tornchain', 'tc1');
   Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
@@ -2302,7 +2315,7 @@ var
   Home, WKey, MetaP: string;
   S, Loaded: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-badmeta-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-badmeta-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/badmeta');
   S := CreatePersistedSession(Home, '/ws/badmeta', 'bm1');
   S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'hi'), 'test');
@@ -2344,7 +2357,7 @@ var
   E: TPresenceEntry;
   L: TPresenceEntryArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-presw7-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-presw7-' + TempHomeSuffix());
   try
     E.Id := 's1';
     E.WorkspaceKey := 'wk';
@@ -2379,7 +2392,7 @@ var
   Moved: TStringArray;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ckpt-archhalf-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ckpt-archhalf-' + TempHomeSuffix());
   P := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-archp7');
   try
     WKey := P.WorkspaceKey;
@@ -2425,7 +2438,7 @@ var
   CP: TCheckpoint;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ckpt-stgis-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ckpt-stgis-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/ckpt', 'ckpt-stg1');
   try
     S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'hi'));
@@ -2453,7 +2466,7 @@ var
   Raised: Boolean;
   ExpLine: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-payline-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-payline-' + TempHomeSuffix());
   Loaded := CreatePersistedSession(Home, '/ws/payline', 'pl1');
   Loaded.RecordMessage(MakeTextMessage(Loaded.NextId('msg'), mrUser, 'first'), 'test');
   EvPath := PathJoin2(Loaded.PersistDir, 'events.jsonl');
@@ -2488,7 +2501,7 @@ var
   L: TPresenceEntryArray;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-pres-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-pres-' + TempHomeSuffix());
   try
     E.WorkspaceKey := 'wk';
     E.UpdatedAt := '2026-10-01T00:00:00Z';
@@ -2568,7 +2581,7 @@ var
   I, J: Integer;
   Known: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-presp-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-presp-' + TempHomeSuffix());
   for I := 0 to 3 do
   begin
     Data[I].Home := Home;
@@ -2613,7 +2626,7 @@ var
   Snap: TSessionSnapshot;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-wint-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-wint-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/wint');
   S := CreatePersistedSession(Home, '/ws/wint', 'wint1');
   try
@@ -2660,7 +2673,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k87-il-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k87-il-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/k87', 'k87il');
   try
     S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'e1'), 'test');
@@ -2727,7 +2740,7 @@ var
 const
   NStress = 2000;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k87-st-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k87-st-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/k87', 'k87st');
   Data.S := S;
   Data.N := NStress;
@@ -2757,7 +2770,7 @@ var
   S: TSession;
   Raised: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k87-tm-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k87-tm-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/k87', 'k87term');
   try
     S.Terminate;
@@ -2786,7 +2799,7 @@ var
   Mgr: IGitManager;
   R: TProjectResolution;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k90-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k90-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   RepoDir := PathJoin2(Home, 'repo');
@@ -2843,7 +2856,7 @@ var
   Roots: TStringArray;
   Keys, Dirs: TStringArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k91-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k91-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   RepoA := PathJoin2(Home, 'repoa');
@@ -2927,7 +2940,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k91-m-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k91-m-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/k91');
   S := CreatePersistedSession(Home, '/ws/k91', 'k91p');
   try
@@ -2984,7 +2997,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k92-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k92-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   RepoA := PathJoin2(Home, 'repoa');
@@ -3091,7 +3104,7 @@ var
   S: TSession;
   Moved: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-b27-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-b27-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   RepoA := PathJoin2(Home, 'repoa');
@@ -3160,7 +3173,7 @@ var
   Snap: TChangeSnapshot;
   S: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k98-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k98-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   SrcDir := PathJoin2(Home, 'src');
@@ -3213,7 +3226,7 @@ var
   S: string;
   GotBin: TBytes;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k98g-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k98g-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   RepoDir := PathJoin2(Home, 'repo');
@@ -3316,7 +3329,7 @@ var
   Reg: TProjectRegistry;
   Roots, Dirs: TStringArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k95-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k95-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
@@ -3393,7 +3406,7 @@ var
   Mgr: IGitManager;
   R: TProjectResolution;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k95sub-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k95sub-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
@@ -3442,7 +3455,7 @@ var
   Roots: TStringArray;
   S: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k99-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k99-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
@@ -3531,7 +3544,7 @@ var
   S: string;
   Outcome: TSessionMoveOutcome;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-rerun-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-rerun-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   Home := PathRealPath(Home);
@@ -3595,7 +3608,7 @@ var
   end;
 
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k100-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k100-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
@@ -3697,7 +3710,7 @@ var
   end;
 
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k101-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k101-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   Home := PathRealPath(Home); { /tmp 或为符号链接；产品侧一律 canonical }
@@ -3790,7 +3803,7 @@ var
     RunInChecked(LookPath('git'), AArgs, MainDir);
   end;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k101n-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-k101n-' + TempHomeSuffix());
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   Home := PathRealPath(Home);
@@ -3855,7 +3868,7 @@ procedure TestWorktreeIdentityParsing;
 var
   Home, Main, Wt, Sub, Plain: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-wtident-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-wtident-' + TempHomeSuffix());
   if Exists(Home) then
     RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
@@ -3916,7 +3929,7 @@ var
   Target: string;
   Ex: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-gitfile-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-gitfile-' + TempHomeSuffix());
   if Exists(Home) then
     RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
@@ -4058,15 +4071,31 @@ end;
 function CkTempHome(const ATag: string): string;
 begin
   Result := PathJoin2(GetTempDir,
-    'code888-ckpt-' + ATag + '-' + IntToStr(Random(1000000)));
+    'code888-ckpt-' + ATag + '-' + TempHomeSuffix());
 end;
 
 function CkFakeRoot(const ATag: string): string;
 begin
   Result := PathJoin2(GetTempDir,
-    'code888-ckw-' + ATag + '-' + IntToStr(Random(1000000)));
+    'code888-ckw-' + ATag + '-' + TempHomeSuffix());
   MkdirAll(Result);
 end;
+
+{ R934 回归门：临时 HOME 命名单源且携带 PID，两次调用永不共享路径。
+  旧 Random(1000000) 实现不含 PID，此腿在修复前确定红。 }
+procedure TestR934TempHomeUniquePerCall;
+var
+  A, B: string;
+begin
+  A := CkTempHome('uniq');
+  B := CkTempHome('uniq');
+  CheckTrue(A <> B, 'two calls never share a path');
+  CheckTrue(Pos(IntToStr(CurrentPid), A) > 0, 'path carries pid');
+  CheckTrue(Pos(IntToStr(CurrentPid), B) > 0, 'path carries pid 2');
+  CheckFalse(DirectoryExists(A), 'fresh home 1');
+  CheckFalse(DirectoryExists(B), 'fresh home 2');
+end;
+
 
 procedure CkTwoTurns(S: TSession);
 begin
@@ -4995,6 +5024,65 @@ begin
   CheckEqual(Int64(0), Int64(N), 'clean count zero');
 end;
 
+{ R933：脱敏必须覆盖裸 provider 密钥与 URL 凭据/敏感查询参数。
+  旧实现只认「密钥键名 + 值」、Bearer、PEM：工具结果/提示词里裸出现的
+  sk-/xai-/AWS/GitHub/GitLab/Slack/Google 令牌与 JWT 会原样进导出；
+  `https://user:pass@host` 与 `?access_token=...` 同样泄露。 }
+procedure TestR933RedactVendorAndUrl;
+var
+  Out, S: string;
+  N: Integer;
+  Doc: IJsonDocument;
+begin
+  Out := SanitizeText('leak sk-proj-abcdefghijklmnopqrstuvwx now', N);
+  CheckTrue(Pos('sk-proj-', Out) = 0, 'openai-style key gone');
+  CheckTrue(Pos('[redacted]', Out) > 0, 'openai marker');
+  Out := SanitizeText('key xai-abcdefghijklmnopqrstuvwx end', N);
+  CheckTrue(Pos('xai-', Out) = 0, 'xai key gone');
+  Out := SanitizeText('aws AKIAIOSFODNN7EXAMPLE here', N);
+  CheckTrue(Pos('AKIA', Out) = 0, 'aws access key gone');
+  Out := SanitizeText('gh ghp_abcdefghijklmnopqrstuvwx end', N);
+  CheckTrue(Pos('ghp_', Out) = 0, 'github classic token gone');
+  Out := SanitizeText('gh github_pat_abcdefghijklmnopqrstuvwx end', N);
+  CheckTrue(Pos('github_pat_', Out) = 0, 'github fine-grained token gone');
+  Out := SanitizeText('gl glpat-abcdefghijklmnopqrst end', N);
+  CheckTrue(Pos('glpat-', Out) = 0, 'gitlab token gone');
+  Out := SanitizeText('slack xoxb-1234567890abcdefghij end', N);
+  CheckTrue(Pos('xoxb-', Out) = 0, 'slack token gone');
+  Out := SanitizeText('google AIzaSyA1234567890abcdefghijklmnopqrstuv end', N);
+  CheckTrue(Pos('AIza', Out) = 0, 'google api key gone');
+  Out := SanitizeText(
+    'jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.' +
+    'dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U end', N);
+  CheckTrue(Pos('eyJ', Out) = 0, 'bare jwt gone');
+
+  { 形状相近的普通词不得误杀（word-boundary + 长度门）。 }
+  S := 'task-runner disk-usage risk-free sk-short AKIA12345 ' +
+    'disk-sk-abcdefghijklmnopqrstuvwx';
+  Out := SanitizeText(S, N);
+  CheckEqual(S, Out, 'prefix lookalikes kept');
+  CheckEqual(Int64(0), Int64(N), 'no false redactions');
+
+  { URL userinfo + 敏感查询参数：只标秘密，benign 参数/路径/片段保留。 }
+  Out := SanitizeText(
+    'open https://user:pass@example.com/x?access_token=abc&user=bob&token=xyz#frag',
+    N);
+  CheckTrue(Pos('pass', Out) = 0, 'url password gone');
+  CheckTrue(Pos('abc', Out) = 0, 'access_token gone');
+  CheckTrue(Pos('xyz', Out) = 0, 'token gone');
+  CheckTrue(Pos('user=bob', Out) > 0, 'benign query kept');
+  CheckTrue(Pos('example.com/x', Out) > 0, 'host/path kept');
+  CheckTrue(Pos('#frag', Out) > 0, 'fragment kept');
+
+  { events.jsonl 行内形：替换后仍是合法 JSON。 }
+  Out := SanitizeText(
+    '{"url":"https://user:pass@example.com/x?api_key=abc&user=bob"}', N);
+  CheckTrue(TryJsonParse(Out, Doc), 'url redaction keeps JSON valid');
+  CheckTrue(Pos('pass', Out) = 0, 'json url password gone');
+  CheckTrue(Pos('abc', Out) = 0, 'json api_key gone');
+  CheckTrue(Pos('user=bob', Out) > 0, 'json benign query kept');
+end;
+
 procedure K18MakeSecretSession(const AHome, AId: string);
 var
   S: TSession;
@@ -5030,6 +5118,39 @@ begin
   R := Doc.Root.ObjectGet('redactions');
   CheckTrue(R.IsValid and (R.AsInt >= 1), 'redactions counted');
   CheckTrue(Pos('"session":"expsan"', Json) > 0, 'session echoed');
+end;
+
+{ R933 端到端：裸 provider 密钥与 URL 凭据经真实 ExportSessionToJson 落盘后
+  零出现；redactions 计数覆盖；文档仍合法、良性 URL 保留。 }
+procedure TestR933ExportRedactsVendorAndUrl;
+var
+  Home, Json, Err: string;
+  Doc: IJsonDocument;
+  R: TJsonValue;
+  S: TSession;
+begin
+  Home := K18Home;
+  S := TSession.Create('r933exp', '/proj/exp');
+  try
+    S.EnablePersist(Home, '');
+    S.RecordMessage(MakeTextMessage('m1', mrUser,
+      'curl https://user:pass@example.com/x?access_token=tok-abc ' +
+      'with sk-proj-abcdefghijklmnopqrstuvwx'), 'unit');
+    S.RecordMessage(MakeTextMessage('m2', mrAssistant, 'ok'), 'unit');
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  CheckTrue(ExportSessionToJson(Home, 'r933exp', True, edFile, smManual,
+    Json, Err), 'export ok: ' + Err);
+  CheckTrue(Pos('sk-proj-', Json) = 0, 'vendor key absent');
+  CheckTrue(Pos('user:pass@', Json) = 0, 'url credentials absent');
+  CheckTrue(Pos('tok-abc', Json) = 0, 'url token absent');
+  CheckTrue(Pos('[redacted]', Json) > 0, 'marker present');
+  CheckTrue(Pos('example.com/x', Json) > 0, 'benign url kept');
+  CheckTrue(TryJsonParse(Json, Doc), 'doc parses');
+  R := Doc.Root.ObjectGet('redactions');
+  CheckTrue(R.IsValid and (R.AsInt >= 2), 'redactions counted');
 end;
 
 { --raw 可观测：显式关脱敏即保留原文（逃生口诚实） }
@@ -5606,7 +5727,7 @@ var
   end;
 
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t15pre-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t15pre-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t15pre');
   S := CreatePersistedSession(Home, '/ws/t15pre', 'p1');
   S.Title := 'He said "hello" loudly';
@@ -5701,7 +5822,7 @@ var
   BigOrd, SmallOrd: TSessionIndexOrdinals;
   List, Full, Visible: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t15ord-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t15ord-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t15ord');
   for I := 0 to 119 do
   begin
@@ -5802,7 +5923,7 @@ var
   end;
 
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t15eq-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t15eq-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t15eq');
   for I := 0 to 119 do
   begin
@@ -5865,7 +5986,7 @@ var
   All, Ref: TSessionMetaArray;
   N: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t15small-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t15small-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t15small');
   for I := 0 to 59 do
   begin
@@ -5918,7 +6039,7 @@ var
   I: Integer;
   FoundCreate, FoundFork, FoundRename: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-yt5-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-yt5-' + TempHomeSuffix());
   Root := '/ws/yt5';
   WKey := EncodeWorkspaceKey(Root);
   { create 经门面：无显式重建即见 }
@@ -6299,7 +6420,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ack-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ack-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/ack', 'ack1');
   try
     S.RecordMessage(MakeTextMessage(S.NextId('msg'), mrUser, 'ack-hi'), 'test');
@@ -6398,7 +6519,7 @@ var
   S: TSession;
   Got: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fts-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fts-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/fts');
   S := CreatePersistedSession(Home, '/ws/fts', 'fts1');
   S.Free;
@@ -6425,7 +6546,7 @@ var
   S: TSession;
   Got: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ranked-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ranked-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/ranked');
   S := CreatePersistedSession(Home, '/ws/ranked', 'rank-common');
   S.Free;
@@ -6447,7 +6568,7 @@ var
   S: TSession;
   Got: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-yt3rank-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-yt3rank-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/yt3rank');
   CheckEqual(Int64(200), Int64(kFtsRankPresortCap), 'presort cap pinned 200');
   CheckEqual(Int64(32), Int64(kFtsMaxTermFreq), 'tf clamp pinned 32');
@@ -6502,7 +6623,7 @@ var
   S: TSession;
   Got: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ranked2-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ranked2-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/ranked2');
   S := CreatePersistedSession(Home, '/ws/ranked2', 'rk1');
   S.Free;
@@ -6546,7 +6667,7 @@ var
   I, N, KeepFrom: Integer;
   Audit: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-twopass-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-twopass-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/twopass', 'tp1');
   try
     for I := 1 to 5 do
@@ -6630,7 +6751,7 @@ begin
     -gh 下悬垂即报 unfreed，本断言与之兼容（只读已用字节差值，不干预管理器）。
     基线取 stress 体前后，池 Shutdown + S.Free 之后采样，泄漏即增量为正。 }
   H0 := GetFPCHeapStatus;
-  Home := PathJoin2(GetTempDir, 'code888-s1-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-s1-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/s1', 's1st');
   Data.S := S;
   Data.N := PerThread;
@@ -6673,7 +6794,7 @@ var
   I, Keep: Integer;
   P: TForkPreview;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fscan-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fscan-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/fscan');
   Src := CreatePersistedSession(Home, '/ws/fscan', 'fbp');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha'), 'test');
@@ -6729,7 +6850,7 @@ var
   Hits: TGlobalSearchSessionHits;
   All: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fpred-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fpred-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/fpred');
   for I := 0 to 100 do
   begin
@@ -6762,7 +6883,7 @@ begin
 
   { 阈值下（5 会话）走回退：门面返空 }
   Hits := GlobalSearchSessionHits(
-    PathJoin2(GetTempDir, 'code888-fpred-empty-' + IntToStr(Random(1000000))),
+    PathJoin2(GetTempDir, 'code888-fpred-empty-' + TempHomeSuffix()),
     WKey, 'needle');
   CheckEqual(Int64(0), Int64(Length(Hits)), 'below threshold empty');
 
@@ -6792,7 +6913,7 @@ var
   HasC1, HasC2: Boolean;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fkids-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fkids-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/fkids');
   Src := CreatePersistedSession(Home, '/ws/fkids', 'fkp');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'one'), 'test');
@@ -6836,7 +6957,7 @@ var
   Src, Forked: TSession;
   P: TForkPreview;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fprev-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fprev-' + TempHomeSuffix());
   Src := CreatePersistedSession(Home, '/ws/fprev', 'fpp');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'one'), 'test');
   Src.RecordMessage(MakeTextMessage('m2', mrAssistant, 'two'), 'test');
@@ -6890,7 +7011,7 @@ var
   Stats: TSessionCompareStats;
   Items: TSessionCompareItems;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fdiff-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fdiff-' + TempHomeSuffix());
   A := CreatePersistedSession(Home, '/ws/fdiff', 'fda');
   A.RecordMessage(MakeTextMessage('m1', mrUser, 'hello'), 'test');
   A.RecordMessage(MakeMessage('t1', mrAssistant,
@@ -6981,7 +7102,7 @@ var
   TextItems: TSessionCompareItems;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fbytext-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fbytext-' + TempHomeSuffix());
   A := CreatePersistedSession(Home, '/ws/fbytext', 'fda');
   A.RecordMessage(MakeTextMessage('m1', mrUser, 'hello'), 'test');
   A.RecordMessage(MakeMessage('t1', mrAssistant,
@@ -7051,7 +7172,7 @@ var
   All: TSessionMetaArray;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fb99-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fb99-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/fb99');
   BuildFSearchBoundaryFixture(Home, '/ws/fb99', 99, 10);
   Hits := GlobalSearchSessionHits(Home, WKey, 'needle');
@@ -7073,7 +7194,7 @@ var
   All: TSessionMetaArray;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fb100-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fb100-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/fb100');
   BuildFSearchBoundaryFixture(Home, '/ws/fb100', 100, 10);
   Hits := GlobalSearchSessionHits(Home, WKey, 'needle');
@@ -7093,7 +7214,7 @@ var
   Home, WKey: string;
   Hits: TGlobalSearchSessionHits;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fbq-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fbq-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/fbq');
   BuildFSearchBoundaryFixture(Home, '/ws/fbq', 3, 3);
   Hits := GlobalSearchSessionHits(Home, WKey, '');
@@ -7113,7 +7234,7 @@ var
   Home, WKey, Err: string;
   R: TSessionBriefArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fehk-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fehk-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/fehk');
   BuildFSearchBoundaryFixture(Home, '/ws/fehk', 3, 3);
   try
@@ -7146,7 +7267,7 @@ var
   Lines: TStringArray;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ftorn-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ftorn-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/ftorn');
   Src := CreatePersistedSession(Home, '/ws/ftorn', 'ft1');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha'), 'test');
@@ -7212,7 +7333,7 @@ var
   Src, F1, F2: TSession;
   Id1, Id2: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fconc-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-fconc-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/fconc');
   Src := CreatePersistedSession(Home, '/ws/fconc', 'fc0');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha'), 'test');
@@ -7250,7 +7371,7 @@ var
   Home, WKey: string;
   Hits: TGlobalSearchSessionHits;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ffac-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-ffac-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/ffac');
   Hits := GlobalSearchSessionHits('', WKey, 'x');
   CheckEqual(Int64(0), Int64(Length(Hits)), 'empty home early exit');
@@ -7259,7 +7380,7 @@ begin
   Hits := GlobalSearchSessionHits(Home, WKey, '');
   CheckEqual(Int64(0), Int64(Length(Hits)), 'empty query early exit');
   Hits := GlobalSearchSessionHits(
-    PathJoin2(GetTempDir, 'code888-ffac-nohome-' + IntToStr(Random(1000000))),
+    PathJoin2(GetTempDir, 'code888-ffac-nohome-' + TempHomeSuffix()),
     'k', 'x');
   CheckEqual(Int64(0), Int64(Length(Hits)), 'missing home below threshold empty');
   try
@@ -7292,7 +7413,7 @@ var
   Next: Int64;
   More: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-sevp-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-sevp-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/sevp');
   S := CreatePersistedSession(Home, '/ws/sevp', 'sevp1');
   try
@@ -7331,7 +7452,7 @@ var
   More: Boolean;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-sevpe-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-sevpe-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/sevpe');
   S := CreatePersistedSession(Home, '/ws/sevpe', 'sevpe1');
   try
@@ -7343,7 +7464,7 @@ begin
     CheckFalse(More, 'illegal id no more');
     CheckEqual(Int64(0), Next, 'illegal id next echoes afterSeq');
     Got := SessionEventListPaged(
-      PathJoin2(GetTempDir, 'code888-sevpe-nohome-' + IntToStr(Random(1000000))),
+      PathJoin2(GetTempDir, 'code888-sevpe-nohome-' + TempHomeSuffix()),
       WKey, 'sevpe1', 0, 1, Next, More);
     CheckEqual(Int64(0), Int64(Length(Got)), 'missing home empty page');
     CheckFalse(More, 'missing home no more');
@@ -7487,7 +7608,7 @@ var
   H: TSessionIndexHealth;
   Got: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-shealth-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-shealth-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/shealth');
   S := CreatePersistedSession(Home, '/ws/shealth', 'sh1');
   S.Free;
@@ -7498,7 +7619,7 @@ begin
   H := SessionIndexHealth(Home, WKey);
   CheckTrue(H.Healthy, 'healthy after build');
   CheckEqual(Int64(2), Int64(H.NumScanned), 'two scanned');
-  H := SessionIndexHealth(PathJoin2(GetTempDir, 'code888-shealth-nohome-' + IntToStr(Random(1000000))), 'k');
+  H := SessionIndexHealth(PathJoin2(GetTempDir, 'code888-shealth-nohome-' + TempHomeSuffix()), 'k');
   CheckFalse(H.Healthy, 'missing home unhealthy');
   try
     RemoveAll(Home);
@@ -7514,7 +7635,7 @@ var
   H: TSessionIndexHealth;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-hmismatch-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-hmismatch-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/hmismatch');
   K63MkSession(Home, WKey, 'hm1', 'mismatch one');
   K63MkSession(Home, WKey, 'hm2', 'mismatch two');
@@ -7546,7 +7667,7 @@ begin
     end;
   end;
   { 抽样上限钉住：35 干净会话 → Total 35，Skipped 3，ReachedCap 真，抽样 32 }
-  Home2 := PathJoin2(GetTempDir, 'code888-hcap-' + IntToStr(Random(1000000)));
+  Home2 := PathJoin2(GetTempDir, 'code888-hcap-' + TempHomeSuffix());
   WKey2 := EncodeWorkspaceKey('/ws/hcap');
   for I := 0 to 34 do
     K63MkSession(Home2, WKey2, 'c' + IntToStr(I), 'cap ' + IntToStr(I));
@@ -7574,7 +7695,7 @@ var
   Home, WKey: string;
   H: TSessionIndexHealth;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-hstale-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-hstale-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/hstale');
   K63MkSession(Home, WKey, 'st1', 'stale one');
   try
@@ -7592,7 +7713,7 @@ begin
     H := SessionIndexHealth(Home, WKey);
     CheckFalse(H.Healthy, 'missing unhealthy');
     CheckTrue(H.Stale, 'missing stale');
-    H := SessionIndexHealth(PathJoin2(GetTempDir, 'code888-hstale-nohome-' + IntToStr(Random(1000000))), 'k');
+    H := SessionIndexHealth(PathJoin2(GetTempDir, 'code888-hstale-nohome-' + TempHomeSuffix()), 'k');
     CheckFalse(H.Healthy, 'nohome unhealthy');
     CheckTrue(H.Stale, 'nohome stale');
   finally
@@ -7613,7 +7734,7 @@ var
   Briefs, LBack: TSessionBriefArray;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-yt2route-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-yt2route-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/yt2route');
   BuildFSearchBoundaryFixture(Home, '/ws/yt2route', 3, 2);
   try
@@ -7634,7 +7755,7 @@ begin
     except
     end;
   end;
-  Home := PathJoin2(GetTempDir, 'code888-yt2cap-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-yt2cap-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/yt2cap');
   BuildFSearchBoundaryFixture(Home, '/ws/yt2cap', 101, 60);
   try
@@ -7657,7 +7778,7 @@ var
   Home, WKey: string;
   Got: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-yt2ranked-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-yt2ranked-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/yt2ranked');
   BuildFSearchBoundaryFixture(Home, '/ws/yt2ranked', 60, 60);
   try
@@ -7699,7 +7820,7 @@ var
   Err: string;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-hlong-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-hlong-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/hlong');
   S := CreatePersistedSession(Home, '/ws/hlong', 'hlong1');
   try
@@ -7735,7 +7856,7 @@ var
   Home, WKey: string;
   H: TSessionIndexHealth;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-hempty-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-hempty-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/hempty');
   H := SessionIndexHealth(Home, WKey);
   CheckFalse(H.Healthy, 'empty without index unhealthy');
@@ -7756,7 +7877,7 @@ var
   M: TSessionMeta;
   Got: TSessionMetaArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-y5upd-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-y5upd-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/y5upd');
   S := CreatePersistedSession(Home, '/ws/y5upd', 'y5upd1');
   try
@@ -7827,7 +7948,7 @@ var
   Ids: array of string;
   I, Iter: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-yt1stream-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-yt1stream-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/yt1stream');
   YT1MkStampedSessions(Home, WKey, 200);
   try
@@ -7888,7 +8009,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-yt1torn-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-yt1torn-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/yt1torn');
   YT1MkStampedSessions(Home, WKey, 10);
   try
@@ -7924,7 +8045,7 @@ var
   P1, Full: TSessionMetaArray;
   Lines: TStringArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-yt1miss-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-yt1miss-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/yt1miss');
   YT1MkStampedSessions(Home, WKey, 10);
   try
@@ -7967,7 +8088,7 @@ var
   Total: Integer;
 begin
   { A：3000 事件大页（afterSeq=0/limit=50 → total=3000/len=50/more/next=50） }
-  Home := PathJoin2(GetTempDir, 'code888-exph-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-exph-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/exph', 'exph-big');
   try
     for I := 1 to 3000 do
@@ -7999,7 +8120,7 @@ begin
   end;
 
   { B：窗内坏行 fail-closed（第 2 行换行坏行 → False + 无半文档） }
-  Home := PathJoin2(GetTempDir, 'code888-exph-in-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-exph-in-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/exphin', 'exph-in');
   EvPath := S.PersistDir;
   try
@@ -8027,7 +8148,7 @@ begin
   end;
 
   { C：窗外 torn-tail 自愈后页成功（5 好行 + 无换行截断尾 → 页 0/3 成功 total=5） }
-  Home := PathJoin2(GetTempDir, 'code888-exph-out-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-exph-out-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/exphout', 'exph-out');
   EvPath := S.PersistDir;
   try
@@ -8055,7 +8176,7 @@ begin
     RemoveAll(Home);
   except
   end;
-  Home := PathJoin2(GetTempDir, 'code888-exph-full-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-exph-full-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/exphfull', 'exph-full');
   EvPath := S.PersistDir;
   try
@@ -8096,7 +8217,7 @@ var
   Total, Total2: Integer;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-exptail-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-exptail-' + TempHomeSuffix());
   S := CreatePersistedSession(Home, '/ws/exptail', 'exptail-1');
   try
     for I := 1 to 3 do
@@ -8205,7 +8326,7 @@ var
   Expect: TStringArray;
   LiveWAL: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t11eq-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t11eq-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t11eq');
   Expect := nil;
   S := CreatePersistedSession(Home, '/ws/t11eq', 'eq1');
@@ -8287,7 +8408,7 @@ var
   S, Loaded: TSession;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t11win-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t11win-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t11win');
   S := CreatePersistedSession(Home, '/ws/t11win', 'win1');
   try
@@ -8340,7 +8461,7 @@ var
   S, Loaded: TSession;
   Ids: TStringArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t11st-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t11st-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t11st');
   Ids := nil;
   S := CreatePersistedSession(Home, '/ws/t11st', 'st1');
@@ -8394,7 +8515,7 @@ var
   Ids: TStringArray;
   Appended: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t11ext-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t11ext-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t11ext');
   Ids := nil;
   A := CreatePersistedSession(Home, '/ws/t11ext', 'ext1');
@@ -8452,7 +8573,7 @@ var
   Ids: TStringArray;
   I, Appended: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t11rbcap-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t11rbcap-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t11rbcap');
   Ids := nil;
   Seeded := CreatePersistedSession(Home, '/ws/t11rbcap', 'rbcap1');
@@ -8521,7 +8642,7 @@ var
   Raised: Boolean;
   LineNo: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t11badm-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t11badm-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t11badm');
   S := CreatePersistedSession(Home, '/ws/t11badm', 'badm1');
   Dir := S.PersistDir;
@@ -8663,7 +8784,7 @@ var
   S: TSession;
   Eager: TMessageList;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t13bd-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t13bd-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t13');
   try
     for K := 0 to System.High(Cases) do
@@ -8749,7 +8870,7 @@ var
   end;
 
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t13mk-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t13mk-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t13');
 
   { A：2600 append → compact 1200（留 m1401..m2600）→ +400 → rollback 300。
@@ -8812,7 +8933,7 @@ var
   S: TSession;
   Raised: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t13bad-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t13bad-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t13');
   try
     { 窗内：最后一条（第 2400 行）坏 payload → Corrupt + 行号 2400 }
@@ -8911,7 +9032,7 @@ var
   S: TSession;
   Eager: TMessageList;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t12fast-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t12fast-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t13');
   try
     Extra := T13CompactLine(1500, 1) + #10 +
@@ -8985,7 +9106,7 @@ var
   S: TSession;
   B: TBytes;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t12heal-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t12heal-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t13');
   try
     EvPath := T12SeedAppends(Home, 'heal', N, '');
@@ -9095,7 +9216,7 @@ var
   S: TSession;
   B: TBytes;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t12tail-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t12tail-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t13');
   try
     EvPath := T12SeedAppends(Home, 'tail', N, '');
@@ -9168,7 +9289,7 @@ var
   S: TSession;
   B: TBytes;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t12torn-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t12torn-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t13');
   try
     EvPath := T12SeedAppends(Home, 'torn', N, '');
@@ -9234,7 +9355,7 @@ var
   Home, WKey, EvPath, Txt: string;
   S: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t12fb-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t12fb-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t13');
   try
     EvPath := T12SeedAppends(Home, 'fb', N, '');
@@ -9308,7 +9429,7 @@ var
   Oracle: TStringArray;
   NonBlank: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-t11li-' + IntToStr(Random(1000000)));
+  Home := PathJoin2(GetTempDir, 'code888-t11li-' + TempHomeSuffix());
   WKey := EncodeWorkspaceKey('/ws/t11li');
   S := CreatePersistedSession(Home, '/ws/t11li', 'li1');
   Dir := S.PersistDir;
@@ -10313,6 +10434,7 @@ begin
   T.Test('ckpt fts find by label', @TestCkptFtsFindByLabel);
   T.Test('ckpt fts and-or', @TestCkptFtsAndOr);
   T.Test('ckpt fts missing rebuilds', @TestCkptFtsMissingRebuilds);
+  T.Test('R934 temp home unique per call', @TestR934TempHomeUniquePerCall);
   T.Test('ckpt fts corrupt falls back', @TestCkptFtsCorruptFallsBack);
   T.Test('ckpt fts empty is list', @TestCkptFtsEmptyIsList);
   T.Test('export sanitize json pair (k18)', @TestExportSanitizeJsonPair);
@@ -10321,7 +10443,9 @@ begin
   T.Test('export sanitize clean identical (k18)', @TestExportSanitizeClean);
   T.Test('export sanitize versioned keys (k18)', @TestExportSanitizeVersionedKeys);
   T.Test('export sanitize secret key shapes (k18)', @TestExportSanitizeSecretKeyShapes);
+  T.Test('R933 redact vendor keys and urls', @TestR933RedactVendorAndUrl);
   T.Test('export sanitized roundtrip (k18)', @TestExportSanitizedRoundtrip);
+  T.Test('R933 export redacts vendor+url', @TestR933ExportRedactsVendorAndUrl);
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
   T.Test('P2-151 export error triple single-source', @TestExportErrorTripleSingleSource);
