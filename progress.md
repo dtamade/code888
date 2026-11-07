@@ -14951,3 +14951,25 @@
 - 并发写者边界：本轮期间对方已提交 `e354af5f`（L2b 接线，R961），我的 `test_lsp_info` 注册行被其打包入库；本轮在此基础上追加 `test_lsp_locations`，Makefile/suites/allowlist/计数全部为增量，无覆盖、无删除。
 - 未做（如实记账）：本刀只有**解析**，不接键路（`gd`/`gr` 等绑定）、不调 `NavGoTo`、不建 references 列表面板——属 L4 接线刀。
 - 结论：definition/references 的「请求（L1）+ 目标解析（L4）」两半齐备。下一步：L7 `documentSymbol` 层级树（outline/breadcrumb 纯模型），或 L5 `WorkspaceEdit` rename 预览模型。
+
+## R963 — T6.3 L5/L6 共用：WorkspaceEdit → 编辑提案纯模型（2026-11-07）
+
+- 时间：开始 2026-11-07 17:42；结束 2026-11-07 17:56（CST）。
+- 目标：§94 F 的 L5（rename 预览）与 L6（codeAction/format）共用同一模型——`WorkspaceEdit`/`TextEdit[]` → 可预览、带版本校验的编辑提案。**先落模型**（L6 的 format 也吃它），避免两刀各写一套 JSON 走查。
+- 最大痛点（实测非记忆）：`grep -n 'TextEdit\|WorkspaceEdit\|DocumentChanges' src/code888.tools.lsp.codec.pas` **零命中**——codec 只解析 Location/Symbol/Call，编辑类响应全仓无解析器。若不先落共用模型，rename 与 format 会各自走 JSON 并各自踩 UTF-16 列换算与版本校验两个坑。
+- 改动（6 文件）：
+  - `src/code888.tui.editor.lsp.edits.pas`（新，layer 4 纯叶）：`LspParseWorkspaceEdit` 支持三种形状——`documentChanges`（含 per-doc `version`）/ `changes`（uri→TextEdit[]）/ 裸 `TextEdit[]`（formatting，目标由 `ACurrentUri` 给）；输出 `TEditorLspProposal{Files,FileCount,EditCount,Conflict,ConflictPath,ConflictDetail}`，每文件 `TEditorLspFileEdit{Uri,Path,Version,Edits[]}`，每条 `TEditorLspTextEdit{StartByte,OldLen,NewText}`（**字节口径**、按 start 升序）。
+  - `tests/tui/test_lsp_edits.lpr`（新，6 腿）：documentChanges 字节精确（含纯插入/跨行删除）/ changes+裸数组 / 多文件统计与稳定序 / 版本门（匹配/不匹配/null）/ 8 类拒绝（无文本、空 edits、坏 JSON、error、资源操作、重复文件、重叠、超帽）/ 便捷函数与冲突文案。
+  - `Makefile`（规则+`test-lsp-edits`+nested dep+run）、`scripts/tui-suites.txt`（44→45）、`scripts/module-allowlist.txt`（regen，本叶 7 边 + 并行会话 `session.editor→{lsp.hover,view.lspinfo}` 2 条 L3 接线边，后者属其源码真实引用、必然入库）、`docs/testing.md`（3648/84→3654/85）。
+- 关键复用（不造第二套）：UTF-16 (line,character) → 字节，走 `code888.tui.editor.diagnostics.EditorDiagnosticByteOfLineText` **同一单源**；本叶只加了一个纯文本行索引 `TextLineAt`（无 buffer 依赖，故可在无编辑器状态下门测）。
+- 版本校验（L5 的 `BaseVersion` 语义）：`documentChanges` 的 `version` 为整数且与调用方快照不等 → **整单拒绝**（`elcVersion`，`ConflictDetail` 含 `base N vs current M`），绝不部分应用（stale rename 保护）；`version=null` 或缺失 = 不校验。
+- 红线遵守（§94 E）：**不写盘**（应用由调用方走既有 buffer 事务，保证一次撤销步）、**不造 T7.1 patch 引擎**（最小必要模型：起点/删除长/插入文本）、**资源操作**（create/rename/delete）显式拒绝而非半实现。
+- 实测修正（2 处真实缺陷，均由门测抓到）：
+  1. `ParseEdits` 的 `AFile` 参数用 `out` → FPC 会复位整条记录，把调用方已设的 `Uri/Path/Version` 清空（实测 `path=[]`）。改 `var` 并只复位本函数拥有的 `Edits/LineDeltas/AddedLines/RemovedLines`。
+  2. 顶层根判定 `not LDoc.Root.IsObject` 直接拒绝**裸 TextEdit[]**（formatting 的 result 就是数组根），导致该形状永不解析。改「非对象且非数组才拒」。
+  - 另清理：`ParseEdits` 里有一段排序前的死重叠检测（`LPrevStart` 恒不生效），排序与重叠统一在 `SortAndValidate`（排序后判断才可靠）。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_lsp_edits` **6/6 ×2**（私有 `-FU`）；`gen-test-count --check` PASS（3654/85）、`docs-check` PASS、`tui-suites-check` PASS（45）、`check-modules` edges=3116 registered=3116 unregistered=0、`diff --check` 0。
+- 负控（红→逐字节还原绿，3 组）：A 关闭版本校验 → `version gate` 红（5/1）；B 关闭重叠检测 → `rejections` 红（5/1）；C UTF-16 列直接当字节 → `documentChanges bytes` 红（`start byte exact: expected 7`）+ `changes + bare edits` 红（4/2）；三组均 `RESTORE=IDENTICAL` 后 6/0。
+- 并发写者边界：本轮期间对方在 `loop.pas`/`session.editor.pas`/`session.pas` 写 L3/L4 接线（未提交）；其 `session.editor` 已真实 `uses` 我的 `lsp.hover`+`view.lspinfo` 两叶，对应 2 条 allowlist 边随本次 regen 入库（合法且必然）。本轮未读取/未打包/未修改对方 3 个 WIP 文件。
+- 未做（如实记账）：本刀只有**提案模型**；预览浮层（`session.view.rename`）、确认后逐文件事务应用、`codeAction` 选单、`formatting` 接线、本地「去尾空格」命令均属 L5/L6 接线刀。
+- 结论：rename/format/codeAction 的共用「解析 + 版本校验 + 重叠拒绝」内核已就位。下一步：L7 `documentSymbol` 层级树（outline/breadcrumb），或 L6 的本地命令叶。
