@@ -49,7 +49,9 @@ type
     { T6.3 L7b：Alt+O 打开大纲（末位追加，既有序号不动）。 }
     naLspOutline,
     { T6.3 L5b：Alt+E 重命名预览（末位追加）。 }
-    naLspRename);
+    naLspRename,
+    { T6.3 L6b：Alt+A code action 选单、Alt+Shift+F 格式化（末位追加）。 }
+    naLspCodeAction, naLspFormat);
 
   TEditorNavKeyResult = record
     Action: TEditorNavAction;
@@ -142,6 +144,15 @@ begin
     end;
   end;
 
+  { Alt+Shift+F：格式化（Alt+Shift 组合，与 Alt-only 前缀区分）。 }
+  if (AEv.Code = kcChar) and (kmAlt in AEv.Modifiers) and
+    (kmShift in AEv.Modifiers) and
+    ((AEv.Ch = Ord('f')) or (AEv.Ch = Ord('F'))) then
+  begin
+    Result.Action := naLspFormat;
+    Exit;
+  end;
+
   { Alt+字母前缀（modeless 安全：不夺普通可打印字符） }
   if not IsAltOnly(AEv) then
     Exit;
@@ -169,6 +180,8 @@ begin
       Result.Action := naLspOutline;
     Ord('e'), Ord('E'):
       Result.Action := naLspRename;
+    Ord('a'), Ord('A'):
+      Result.Action := naLspCodeAction;
   else
     Result.Action := naNone;
   end;

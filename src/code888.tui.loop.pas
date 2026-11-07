@@ -1392,6 +1392,16 @@ begin
     begin
       FSession.EditorRenameApply(LResults[LI]);
       Result := True;
+    end
+    else if LResults[LI].Feature = elfCodeAction then
+    begin
+      FSession.EditorActionApply(LResults[LI]);
+      Result := True;
+    end
+    else if LResults[LI].Feature = elfFormat then
+    begin
+      FSession.EditorFormatApply(LResults[LI]);
+      Result := True;
     end;
   end;
 end;

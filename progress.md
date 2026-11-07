@@ -15074,3 +15074,20 @@
 - 门：`make test-tui` **53 套件全绿**、`check-editor-1m` **12/12**（type p50 397µs / p99 558µs）、`check-modules` 3123 全登记、`tui-suites-check` 53、`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
 - **诚实记账（未做）**：`Alt+E` 目前只给「需要输入新名」提示——newName 采集属命令面板（T4.5）输入 UI，本刀不伪造输入框。`RenameStart` 已作为公共 API 暴露，命令面板接入后即可完整打通。
 - 结论：rename 的「请求 → 版本门 → 预览 → 确认（单撤销步、不写盘）→ 清态」全链闭环；剩余刀 3（L6 叶+接线）、刀 4（L8 功能门）。
+
+## R974 — T6.3 L6b code action / format / 去尾空格 接线（2026-11-08）
+
+- 时间：开始 2026-11-08 02:04；结束 2026-11-08 03:02（CST）。依据 `docs/plans/t6.3-remaining.md` 刀3b（L6a 叶已在 R973 交付）。
+- 改动：
+  - `session.editor`：code action 选单（列表/选中/计数/请求版本）+ `ActionStart/Apply/Close/Move/ApplySelected`；format（`FormatStart/Apply` + 计数）；本地 `TrimTrailingWhitespace`。
+  - **code action 的 edit 形复用 rename 通道**：叶解析出 `WorkspaceEdit` → `LspParseWorkspaceEdit` 出提案 → 交给 `FRenameProposal` 预览 → 确认仍走「只应用当前文件 + 逆序 + 单撤销步」。**不造第二套事务**（提取了 `BuildRenameRows` 供两处共用）。
+  - **command 形明确拒绝**：`Inc(FActionRefused)` + `SetNote(原因)`，不执行 `workspace/executeCommand`。这个计数是为门测可观测性加的——负控指出「靠 edit 为空碰巧不应用」无法区分。
+  - format：叶已算好全文 → **一次 `ReplaceContent`**（单撤销步）；`Changed=False` 时不产生空撤销步；caret 超长时钳到新长度。
+  - 去尾空格：按行去 `空格/#9/#13`，一次 `ReplaceContent`，返回改动行数；无改动返 0（幂等）。
+  - `editor.navkey`：末位追加 `naLspCodeAction`/`naLspFormat`；`Alt+A`（code action）、`Alt+Shift+F`（format，与 `Alt+F`=references 区分）；面板键（Esc/↑↓/Enter）；`session.pas` 12 个转发；`loop.pas` 两槽分派。
+  - 注册：`Makefile`、`tui-suites.txt`（→55）、`allowlist`（+1 边）、`docs/testing.md`（3713/94→3721/95）。
+- 验证：`test-lsp-actions-wiring` **8/8 ×3**；**负控 7 组中 6 组精确红**（Alt+A、Alt+Shift+F、format 迟到、format 无改动、command 拒绝、选单清态），`RESTORE=IDENTICAL` 后 8/0。`trim-idempotent` 因实现本身幂等（破坏不彻底）不红——该行为已由「再跑返 0」断言守住，如实记账。
+- 过程故障（已修）：①`MinInt`/`TStringArray` 在页控不可见（改内联下界 + `array of string`）；②**套件名 `test_lsp_l6_wiring` 里的数字 6 被 `tui-suites-check` 的 `test_[a-z_]*` 正则断成 `test_lsp_l`** → 改名 `test_lsp_actions_wiring`；③`command-exec` 负控首轮假绿（靠解析失败碰巧拒绝）→ 加 `FActionRefused` 可观测计数。
+- 门：`make test-tui` **55 套件全绿**、`check-editor-1m` **12/12**（type p50 415µs / p99 512µs）、`check-modules` 3130 全登记、`tui-suites-check` 55、`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
+- **诚实记账（未做）**：①去尾空格当前**作用于全文件**，卡片要求的「选区」版需按行裁剪（留后续）；②命令面板（T4.5）尚未接 `ActionStart`/`FormatStart`/`TrimTrailingWhitespace` 的入口，键路已通但无 UI 列举；③`source.fixAll` 批量叠加语义不做（按单条 action）。
+- 结论：卡片「code action / format / 组织 import / 去尾空格」全部落地；剩余刀 4（L8 功能门收口）。

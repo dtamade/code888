@@ -732,6 +732,18 @@ type
     function EditorRenameStaleCount: Integer;
     function EditorRenameErrorCount: Integer;
     function EditorRenameAppliedEditCount: Integer;
+    { T6.3 L6b：code action 选单 + format + 去尾空格 薄转发。 }
+    procedure EditorActionStart(const AParamsJson: string);
+    procedure EditorActionApply(const AResult: TEditorLspResult);
+    procedure EditorActionClose;
+    function EditorActionActive: Boolean;
+    function EditorActionCount: Integer;
+    function EditorActionText(AIndex: Integer): string;
+    function EditorActionApplySelected: Boolean;
+    procedure EditorFormatStart(const AParamsJson: string);
+    procedure EditorFormatApply(const AResult: TEditorLspResult);
+    function EditorFormatAppliedCount: Integer;
+    function EditorTrimTrailingWhitespace: Integer;
     { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
@@ -3693,6 +3705,76 @@ begin
   Result := 0;
   if FEditorCtl <> nil then
     Result := FEditorCtl.RenameAppliedEditCount;
+end;
+
+procedure TuiSession.EditorActionStart(const AParamsJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.ActionStart(AParamsJson);
+end;
+
+procedure TuiSession.EditorActionApply(const AResult: TEditorLspResult);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.ActionApply(AResult);
+end;
+
+procedure TuiSession.EditorActionClose;
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.ActionClose;
+end;
+
+function TuiSession.EditorActionActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.ActionActive;
+end;
+
+function TuiSession.EditorActionCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ActionCount;
+end;
+
+function TuiSession.EditorActionText(AIndex: Integer): string;
+begin
+  Result := '';
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ActionText(AIndex);
+end;
+
+function TuiSession.EditorActionApplySelected: Boolean;
+begin
+  Result := False;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ActionApplySelected;
+end;
+
+procedure TuiSession.EditorFormatStart(const AParamsJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.FormatStart(AParamsJson);
+end;
+
+procedure TuiSession.EditorFormatApply(const AResult: TEditorLspResult);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.FormatApply(AResult);
+end;
+
+function TuiSession.EditorFormatAppliedCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.FormatAppliedCount;
+end;
+
+function TuiSession.EditorTrimTrailingWhitespace: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.TrimTrailingWhitespace;
 end;
 
 function TuiSession.EditorDiagActive: Boolean;

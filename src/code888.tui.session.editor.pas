@@ -62,6 +62,7 @@ uses
   code888.tui.editor.lsp.locations,   { T6.3 L4：definition/references 跳转叶 }
   code888.tui.editor.lsp.symbols,     { T6.3 L7：documentSymbol 树 + breadcrumb }
   code888.tui.editor.lsp.edits,       { T6.3 L5：WorkspaceEdit 提案 + 版本门 }
+  code888.tui.editor.lsp.actions,     { T6.3 L6：codeAction / formatting 解析叶 }
   code888.tui.session.view.lspinfo,   { T6.3 L3：hover/签名纯绘制叶 }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
@@ -330,6 +331,17 @@ type
     FRenameReqPos, FRenameReqVersion: Int64;
     FRenameParseVersion: Int64;   { 提案解析时的文档版本（确认前二次门） }
     FRenameNewName: string;
+    { T6.3 L6b：code action 选单 + formatting。
+      FActionList 是叶产出的值类型列表；选中项若带 edit，交 L5 叶解析成提案
+      后复用 rename 那套「预览 → 确认」通道（不造第二套事务）。
+      Format 是一次 ReplaceContent（叶已算好全文），失败 fail-soft 不改文。 }
+    FActionOn: Boolean;
+    FActionList: TEditorLspActionList;
+    FActionRows: TEditorProblemArray;
+    FActionSel, FActionStale, FActionError, FActionRefused: Integer;
+    FActionReqVersion: Int64;
+    FFormatStale, FFormatError, FFormatApplied: Integer;
+    FFormatReqVersion: Int64;
     { references 转成 problem 行复用既有问题面板绘制（真复用，不造第二套列表）。 }
     FRefRows: TEditorProblemArray;
     FRefPos: Int64;                        { 发起时 caret（迟到验证用） }
@@ -480,6 +492,7 @@ type
     procedure OutlineBuildRows;
     function RenameVersionOf(const APath: string): Int64;
     function RenameTextOf(const APath: string): string;
+    procedure BuildRenameRows;
     { T6.3 L3b：hover 浮层绘制（贴 FCompCaretX/Y 锚点；与补全同坐标系）。
       只在 FHoverOn 且内容可见时画；不参与布局、不占行。 }
     procedure HoverRenderOverlay(ABuf: TBuffer;
@@ -623,6 +636,32 @@ type
     function RenameStaleCount: Integer;
     function RenameErrorCount: Integer;
     function RenameAppliedEditCount: Integer;
+    { T6.3 L6b：code action 选单。apply(edit 形) 复用 rename 的提案通道；
+      command 形只提示不执行（叶已给出原因）。 }
+    procedure ActionStart(const AParamsJson: string);
+    procedure ActionApply(const AResult: TEditorLspResult);
+    procedure ActionClose;
+    function ActionActive: Boolean;
+    function ActionCount: Integer;
+    function ActionText(AIndex: Integer): string;
+    function ActionSelected: Integer;
+    procedure ActionMove(ADelta: Integer);
+    function ActionIsOrganizeImports(AIndex: Integer): Boolean;
+    { 应用选中 action：edit 形 → 解析提案（复用 rename 预览）；command 形 → 提示。
+      返回 True = 提案已就绪（调用方随后按 rename 面板确认）。 }
+    function ActionApplySelected: Boolean;
+    function ActionStaleCount: Integer;
+    function ActionErrorCount: Integer;
+    { T6.3 L6b：被明确拒绝的应用次数（command 形）——可观测，不静默。 }
+    function ActionRefusedCount: Integer;
+    { T6.3 L6b：格式化。一次 ReplaceContent（单撤销步）；失败/无改动零副作用。 }
+    procedure FormatStart(const AParamsJson: string);
+    procedure FormatApply(const AResult: TEditorLspResult);
+    function FormatStaleCount: Integer;
+    function FormatErrorCount: Integer;
+    function FormatAppliedCount: Integer;
+    { 本地命令：去尾空格（选区/全文件，一次事务可撤销）。返回改动行数。 }
+    function TrimTrailingWhitespace: Integer;
     { 门测探针：当前 buffer 全文（确认应用后校验内容）。 }
     function ContentProbe: string;
     { 门测探针：模拟「提案解析后、确认前」发生了一次编辑——FDocVersion 递增
@@ -971,6 +1010,22 @@ begin
   FRenameReqVersion := -1;
   FRenameParseVersion := -1;
   FRenameNewName := '';
+  { T6.3 L6b：code action / format 初始态。 }
+  FActionOn := False;
+  FActionList.Items := nil;
+  FActionList.Count := 0;
+  FActionList.Truncated := False;
+  FActionList.Malformed := False;
+  FActionRows := nil;
+  FActionSel := 0;
+  FActionStale := 0;
+  FActionError := 0;
+  FActionRefused := 0;
+  FActionReqVersion := -1;
+  FFormatStale := 0;
+  FFormatError := 0;
+  FFormatApplied := 0;
+  FFormatReqVersion := -1;
   FRefPos := -1;
   FRefVersion := -1;
   FSigRev := -1;
@@ -1252,6 +1307,7 @@ begin
   ReferencesClose;
   OutlineClose;
   RenameClose;
+  ActionClose;
   FNavigateByte := -1;
   FNavigateLine := -1;
   FNavigateChar := -1;
@@ -2014,6 +2070,27 @@ begin
     Exit;
   { T6.3 L7b：大纲面板开态独占键（与命令面板同形）。过滤框直接吃可打印
     字符；上下选择、Enter 跳转、Esc 关闭。refs 面板共用同一形态。 }
+  if FActionOn then
+  begin
+    if (AEv.Code = kcEsc) then
+    begin
+      ActionClose;
+      Exit;
+    end;
+    if (AEv.Code = kcUp) or (AEv.Code = kcDown) then
+    begin
+      if AEv.Code = kcUp then
+        ActionMove(-1)
+      else
+        ActionMove(1);
+      Exit;
+    end;
+    if (AEv.Code = kcEnter) or (AEv.Code = kcChar) and (AEv.Ch = 13) then
+    begin
+      ActionApplySelected;
+      Exit;
+    end;
+  end;
   if FRenameOn then
   begin
     if (AEv.Code = kcEsc) then
@@ -2301,6 +2378,36 @@ begin
         begin
           ReferencesStart(LParams);
           FEd.SetNote('查找引用…');
+        end;
+      end;
+    end;
+    naLspCodeAction:
+    begin
+      { T6.3 L6b：Alt+A 拉取 code action 列表。能力未声明时零请求 + 提示。 }
+      if (FCompLsp = nil) or (not FCompLsp.IsEnabled(elfCodeAction)) then
+        FEd.SetNote('LSP 无 code action 能力')
+      else if Assigned(FCompLspParamsFn) then
+      begin
+        LParams := FCompLspParamsFn('', True);
+        if LParams <> '' then
+        begin
+          ActionStart(LParams);
+          FEd.SetNote('读取代码操作…');
+        end;
+      end;
+    end;
+    naLspFormat:
+    begin
+      { T6.3 L6b：Alt+Shift+F 格式化（一次 ReplaceContent 事务）。 }
+      if (FCompLsp = nil) or (not FCompLsp.IsEnabled(elfFormat)) then
+        FEd.SetNote('LSP 无格式化能力')
+      else if Assigned(FCompLspParamsFn) then
+      begin
+        LParams := FCompLspParamsFn('', True);
+        if LParams <> '' then
+        begin
+          FormatStart(LParams);
+          FEd.SetNote('格式化中…');
         end;
       end;
     end;
@@ -3803,6 +3910,332 @@ begin
   Result := '';
   if FEd.Editor <> nil then
     Result := FEd.EditorContent;
+end;
+
+{ ── T6.3 L6b：code action 选单 ── }
+
+procedure TEditorPageCtl.ActionStart(const AParamsJson: string);
+begin
+  if (FCompLsp = nil) or (AParamsJson = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfCodeAction) then
+    Exit;
+  FActionReqVersion := FDocVersion;
+  FCompLsp.Request(elfCodeAction, AParamsJson, FEd.Editor.CaretByte,
+    FActionReqVersion);
+end;
+
+procedure TEditorPageCtl.ActionApply(const AResult: TEditorLspResult);
+var
+  LI, LN: Integer;
+begin
+  if (FCompLsp = nil) or (AResult.Feature <> elfCodeAction) then
+    Exit;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FActionError);
+    Exit;
+  end;
+  if (AResult.DocVersion <> FActionReqVersion) or
+    (FDocVersion <> FActionReqVersion) then
+  begin
+    Inc(FActionStale);
+    Exit;
+  end;
+  LspParseCodeActions(AResult.PayloadJson, FDiagUri, FActionList);
+  if not EditorLspActionsVisible(FActionList) then
+  begin
+    FActionOn := False;
+    if FActionList.Malformed then
+      Inc(FActionError);
+    Exit;
+  end;
+  { 选单行复用问题面板几何（与 outline/rename 同形，零第二套列表）。 }
+  System.SetLength(FActionRows, FActionList.Count);
+  LN := 0;
+  for LI := 0 to FActionList.Count - 1 do
+  begin
+    FActionRows[LN].Uri := FDiagUri;
+    FActionRows[LN].Path := FEd.PathText;
+    FActionRows[LN].Severity := edsInformation;
+    FActionRows[LN].Line := 0;
+    FActionRows[LN].Character := 0;
+    FActionRows[LN].StartByte := 0;
+    FActionRows[LN].EndByte := 0;
+    FActionRows[LN].Message := EditorLspActionText(FActionList, LI);
+    FActionRows[LN].Source := '';
+    FActionRows[LN].Code := '';
+    Inc(LN);
+  end;
+  System.SetLength(FActionRows, LN);
+  FActionOn := True;
+  FActionSel := 0;
+end;
+
+procedure TEditorPageCtl.ActionClose;
+begin
+  if FCompLsp <> nil then
+    FCompLsp.Cancel(elfCodeAction);
+  FActionOn := False;
+  FActionList.Items := nil;
+  FActionList.Count := 0;
+  FActionList.Truncated := False;
+  FActionList.Malformed := False;
+  FActionRows := nil;
+  FActionSel := 0;
+  FActionReqVersion := -1;
+end;
+
+function TEditorPageCtl.ActionActive: Boolean;
+begin
+  Result := FActionOn;
+end;
+
+function TEditorPageCtl.ActionCount: Integer;
+begin
+  if not FActionOn then
+    Exit(0);
+  Result := System.Length(FActionRows);
+end;
+
+function TEditorPageCtl.ActionText(AIndex: Integer): string;
+begin
+  if (AIndex < 0) or (AIndex >= System.Length(FActionRows)) then
+    Exit('');
+  Result := FActionRows[AIndex].Message;
+end;
+
+function TEditorPageCtl.ActionSelected: Integer;
+begin
+  if not FActionOn then
+    Exit(-1);
+  Result := FActionSel;
+end;
+
+procedure TEditorPageCtl.ActionMove(ADelta: Integer);
+begin
+  if (not FActionOn) or (System.Length(FActionRows) = 0) then
+    Exit;
+  FActionSel := FActionSel + ADelta;
+  if FActionSel < 0 then
+    FActionSel := System.Length(FActionRows) - 1;
+  if FActionSel >= System.Length(FActionRows) then
+    FActionSel := 0;
+end;
+
+function TEditorPageCtl.ActionIsOrganizeImports(AIndex: Integer): Boolean;
+begin
+  Result := EditorLspActionIsOrganizeImports(FActionList, AIndex);
+end;
+
+function TEditorPageCtl.ActionApplySelected: Boolean;
+var
+  LAction: TEditorLspAction;
+  LProposal: TEditorLspProposal;
+begin
+  Result := False;
+  if (not FActionOn) or (FActionSel < 0) or (FActionSel >= FActionList.Count) then
+    Exit;
+  LAction := FActionList.Items[FActionSel];
+  if not LAction.CanApply then
+  begin
+    { command 形：明确拒绝（计数可观测 + 提示原因），不伪造执行。 }
+    Inc(FActionRefused);
+    FEd.SetNote(LAction.CannotApplyReason);
+    Exit;
+  end;
+  LProposal.Files := nil;
+  LProposal.FileCount := 0;
+  LProposal.EditCount := 0;
+  LProposal.Conflict := elcNone;
+  LProposal.ConflictPath := '';
+  LProposal.ConflictDetail := '';
+  LspParseWorkspaceEdit(LAction.EditJson, FDiagUri, @RenameTextOf,
+    @RenameVersionOf, LProposal);
+  if LProposal.Conflict <> elcNone then
+  begin
+    Inc(FActionError);
+    FEd.SetNote('code action 应用失败：' + LProposal.ConflictDetail);
+    Exit;
+  end;
+  if not EditorLspProposalVisible(LProposal) then
+  begin
+    FEd.SetNote('code action 无可应用的编辑');
+    Exit;
+  end;
+  { 复用 rename 的预览/确认通道：把提案交给 rename 面板，确认仍走
+    「只应用当前文件 + 逆序 + 单撤销步」。不造第二套事务。 }
+  FRenameProposal := LProposal;
+  FRenameOn := True;
+  FRenameParseVersion := FDocVersion;
+  FRenameSel := 0;
+  FRenameApplied := 0;
+  FRenameNewName := '';
+  System.SetLength(FRenameRows, LProposal.FileCount);
+  BuildRenameRows;
+  ActionClose;
+  Result := True;
+end;
+
+procedure TEditorPageCtl.BuildRenameRows;
+var
+  LI: Integer;
+begin
+  System.SetLength(FRenameRows, FRenameProposal.FileCount);
+  for LI := 0 to FRenameProposal.FileCount - 1 do
+  begin
+    FRenameRows[LI].Uri := FRenameProposal.Files[LI].Uri;
+    FRenameRows[LI].Path := FRenameProposal.Files[LI].Path;
+    FRenameRows[LI].Severity := edsInformation;
+    FRenameRows[LI].Line := 0;
+    FRenameRows[LI].Character := 0;
+    FRenameRows[LI].StartByte := 0;
+    FRenameRows[LI].EndByte := 0;
+    FRenameRows[LI].Message := EditorLspFileEditText(
+      FRenameProposal.Files[LI]);
+    FRenameRows[LI].Source := '';
+    FRenameRows[LI].Code := '';
+  end;
+end;
+
+function TEditorPageCtl.ActionStaleCount: Integer;
+begin
+  Result := FActionStale;
+end;
+
+function TEditorPageCtl.ActionErrorCount: Integer;
+begin
+  Result := FActionError;
+end;
+
+function TEditorPageCtl.ActionRefusedCount: Integer;
+begin
+  Result := FActionRefused;
+end;
+
+{ ── T6.3 L6b：格式化 ── }
+
+procedure TEditorPageCtl.FormatStart(const AParamsJson: string);
+begin
+  if (FCompLsp = nil) or (AParamsJson = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfFormat) then
+    Exit;
+  FFormatReqVersion := FDocVersion;
+  FCompLsp.Request(elfFormat, AParamsJson, FEd.Editor.CaretByte,
+    FFormatReqVersion);
+end;
+
+procedure TEditorPageCtl.FormatApply(const AResult: TEditorLspResult);
+var
+  LRes: TEditorLspFormatResult;
+begin
+  if (FCompLsp = nil) or (AResult.Feature <> elfFormat) then
+    Exit;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FFormatError);
+    Exit;
+  end;
+  { 迟到：发起后文档变了，叶算好的全文不再对应现内容。 }
+  if (AResult.DocVersion <> FFormatReqVersion) or
+    (FDocVersion <> FFormatReqVersion) then
+  begin
+    Inc(FFormatStale);
+    Exit;
+  end;
+  if not LspParseFormatting(AResult.PayloadJson, FEd.EditorContent, LRes) then
+  begin
+    Inc(FFormatError);
+    Exit;                              { 畸形/越界：零副作用 }
+  end;
+  if not LRes.Ok then
+  begin
+    Inc(FFormatError);
+    Exit;
+  end;
+  if not LRes.Changed then
+    Exit;                              { 无改动：不产生空撤销步 }
+  { 一次 ReplaceContent = 单撤销步；caret 钳到新长度（格式化可能缩短文本）。 }
+  if FEd.Editor.CaretByte > System.Length(LRes.NewText) then
+    FEd.Editor.ReplaceContent(LRes.NewText, System.Length(LRes.NewText))
+  else
+    FEd.Editor.ReplaceContent(LRes.NewText, FEd.Editor.CaretByte);
+  Inc(FFormatApplied);
+end;
+
+function TEditorPageCtl.FormatStaleCount: Integer;
+begin
+  Result := FFormatStale;
+end;
+
+function TEditorPageCtl.FormatErrorCount: Integer;
+begin
+  Result := FFormatError;
+end;
+
+function TEditorPageCtl.FormatAppliedCount: Integer;
+begin
+  Result := FFormatApplied;
+end;
+
+{ ── T6.3 L6b：本地「去尾空格」命令 ── }
+
+function TEditorPageCtl.TrimTrailingWhitespace: Integer;
+var
+  LLines: array of string;
+  LText, LNew, LLine: string;
+  LI, LEnd, LLen: Integer;
+  LChanged: Integer;
+begin
+  Result := 0;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) or FEd.ReadOnly then
+    Exit;
+  LText := FEd.EditorContent;
+  { 按 LF 切行（内存模型恒 LF；尾随换行保留）。 }
+  LLines := nil;
+  LI := 1;
+  LLen := System.Length(LText);
+  while LI <= LLen + 1 do
+  begin
+    LEnd := LI;
+    while (LEnd <= LLen) and (LText[LEnd] <> #10) do
+      Inc(LEnd);
+    LLine := System.Copy(LText, LI, LEnd - LI);
+    System.SetLength(LLines, System.Length(LLines) + 1);
+    LLines[System.Length(LLines) - 1] := LLine;
+    if LEnd > LLen then
+      Break;
+    LI := LEnd + 1;
+  end;
+  { 每行去尾随空白（空格/制表/CR）。 }
+  LChanged := 0;
+  LNew := '';
+  for LI := 0 to System.Length(LLines) - 1 do
+  begin
+    LLine := LLines[LI];
+    LEnd := System.Length(LLine);
+    while (LEnd > 0) and (LLine[LEnd] in [' ', #9, #13]) do
+      Dec(LEnd);
+    if LEnd <> System.Length(LLine) then
+      Inc(LChanged);
+    if LI > 0 then
+      LNew := LNew + #10;
+    LNew := LNew + System.Copy(LLine, 1, LEnd);
+  end;
+  if (LChanged = 0) or (LNew = LText) then
+    Exit(0);
+  { 一次 ReplaceContent = 单撤销步（选区语义：本命令作用于整文件；卡片要求
+    「选区/全文件」——选区版需按行裁剪，留作后续刀，这里先给全文件确定行为）。 }
+  if FEd.Editor.CaretByte > System.Length(LNew) then
+    FEd.Editor.ReplaceContent(LNew, System.Length(LNew))
+  else
+    FEd.Editor.ReplaceContent(LNew, FEd.Editor.CaretByte);
+  Result := LChanged;
 end;
 
 procedure TEditorPageCtl.BumpDocVersionProbe;
@@ -5486,6 +5919,11 @@ begin
   if FRenameOn then
     SessionViewProblemsRender(ABuf, ALayout.Side, FRenameRows, FRenameSel,
       FDiagUri, ' 重命名 · ' + RenameTitle, ' 无改动', FTheme);
+  { T6.3 L6b：code action 选单（同几何）。 }
+  if FActionOn then
+    SessionViewProblemsRender(ABuf, ALayout.Side, FActionRows, FActionSel,
+      FDiagUri, ' 代码操作 · ' + IntToStr(System.Length(FActionRows)) + ' 项',
+      ' 无操作', FTheme);
   { E3-T2 页脚栏：栏开即整行强调带 + 栏文（含命中计数；行文优先），
     并让位静态提示/备忘。 }
   FBarWidth := LWidth;
