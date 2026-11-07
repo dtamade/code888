@@ -24,12 +24,14 @@ unit code888.tui.editor.lsp.requests;
  *     codex `BuiltinCommandFlags` 与命令 kind 分离同形，且不改公共契约。
  *
  * 五条不变量（规划 §1.2）：
- *   1. gen + id 关联：`Request` 返回 id（0 = 门关 / 端口 nil / 队列满，槽保持
- *      Idle，不发占位 pending）；每槽记全局单调 gen 与发起时 DocVersion/Pos。
- *   2. 同 kind 覆盖：新请求 `Cancel(oldId)` + `gen += 1`；响应到时 id 不匹配 /
- *      gen 落后 / pos 或 doc_version 与当前上下文不符 → 直接丢弃（借鉴
- *      `chat_composer.rs:1870` 的 token 二次校验）。防打字时旧补全回填、
- *      光标移动后旧 hover 弹错位置。
+ *   1. id 关联 + gen 观测：`Request` 返回 id（0 = 门关 / 端口 nil / 队列满，
+ *      槽保持 Idle，不发占位 pending）；每槽记全局单调 gen 与发起时
+ *      DocVersion/Pos。gen 随结果带出供诊断，**不参与丢弃判定**（见 2）。
+ *   2. 同 kind 覆盖：新请求 `Cancel(oldId)` 后槽换新 id——单槽语义下「id 在
+ *      槽内」即等价于「这是最新一次请求」，旧响应自然落到 unknown。因此丢弃
+ *      判定是 **id 匹配 + pos/doc_version 二次校验**（借鉴
+ *      `chat_composer.rs:1870` 的 token 二次校验），不需要额外的 gen 比较。
+ *      防打字时旧补全回填、光标移动后旧 hover 弹错位置。
  *   3. 错误即结果：bridge 的错误响应形状为顶层 error 对象（code + message）
  *      （`code888.tui.lsp.bridge.ErrorPayload` 单源）。本层解析为 eloError +
  *      ErrorCode/ErrorMessage，**不弹内容、不重试、不阻塞**；超时 -32001 /
@@ -541,7 +543,10 @@ var
   LStale: Boolean;
   LKind: TEditorLspPayloadKind;
 begin
-  SetLength(AResults, FMaxPerTick);
+  { 不预分配 FMaxPerTick 条：结果通常 0–1 条，而每条含 3 个字符串字段，
+    预分配 64 条在每帧都跑（60fps ≈ 300KB/s 纯分配噪声）。改为按需增长，
+    容量仍受 FMaxPerTick 约束（While 循环条件保证上限）。 }
+  SetLength(AResults, 0);
   LN := 0;
   LTaken := 0;
   if FPort = nil then
@@ -573,8 +578,10 @@ begin
       Continue;
     end;
 
-    { 三重丢弃：gen（全局单调，槽 gen 即发起时值；单槽覆盖后旧 id 已不
-      在槽内，落到 unknown）/ pos / doc_version 二次校验。 }
+    { 丢弃判定：**只有 id 匹配**。单槽语义下「id 在槽内」已经等价于「这是
+      最新一次请求」——同 kind 覆盖时旧 id 立刻被 Cancel 且槽换新 id，旧响应
+      落到 unknown。`Gen` 只随结果带出（可观测/诊断），不参与丢弃判定；
+      早期注释把它写成「三重丢弃」是不准确的，此处订正。 }
     LStale := False;
     if AValidateStale then
       if (FSlots[LF].Pos <> ACurrentPos) or
@@ -598,6 +605,8 @@ begin
       Continue;
     end;
 
+    if LN >= System.Length(AResults) then
+      SetLength(AResults, LN + 1);
     AResults[LN].Feature := LF;
     AResults[LN].RequestId := LId;
     AResults[LN].Gen := FSlots[LF].Gen;

@@ -565,6 +565,8 @@ type
     { 门测探针：待决跨文件跳转的行（-1 = 无）。用来区分「记录了行列」与
       「只用字节 0 打开」——后者会停在文首，是真实缺陷。 }
     function PendingNavLine: Integer;
+    { 门测探针：设一个待决跨文件跳转（模拟 DefinitionApply 跨文件分支）。 }
+    procedure SetPendingNavProbe(ALine, AChar: Integer);
 
     { 打开：verdict 门 + 归一 + 建面（超帽/二进制/坏编码/IO 四拒不建面，
       AFailNote 出拒绝行文）。成功返回 True（AFailNote 为空）。
@@ -1035,6 +1037,12 @@ begin
     CODE888_TUI_FILE_MAX_BYTES, AHasNul, AValidUtf8);
   if (LVerdict <> eovOk) and (LVerdict <> eovReadOnlyOverCap) then
   begin
+    { T6.3 审查修复：打开失败（超限/二进制/编码）必须作废待决跳转目标。
+      这类早退**不经过** OpenShape，若不在此清理，残留目标会让下一次
+      手动打开任意文件被莫名跳走（FNavigate* 是「一次性意图」）。 }
+    FNavigateByte := -1;
+    FNavigateLine := -1;
+    FNavigateChar := -1;
     AFailNote := EditorVerdictNote(LVerdict, ANote);
     Exit;
   end;
@@ -1045,6 +1053,10 @@ begin
   LNormalized := FileShapeDecode(AText, LShape, LText, LDecodeOk);
   if not LDecodeOk then
   begin
+    { 同上：解码失败也是「打开失败」，待决目标要作废。 }
+    FNavigateByte := -1;
+    FNavigateLine := -1;
+    FNavigateChar := -1;
     AFailNote := kEditorBadEncNote;
     Exit;
   end;
@@ -1061,33 +1073,33 @@ begin
     LVerdict = eovReadOnlyOverCap);
   if not Result then
   begin
+    { 打开失败：待决跳转目标必须作废——否则下次用户手动打开任意文件会被
+      这个残留目标莫名跳走（跨文件跳转的 FNavigate* 是「一次性意图」）。 }
+    FNavigateByte := -1;
+    FNavigateLine := -1;
+    FNavigateChar := -1;
     AFailNote := kEditorIoNote;
     Exit;
   end;
   FEd.SetWrap(FOpts.Wrap);               { 启动期恒缺省 True = 旧行为 }
-  { T4.6：跨文件跳转重入后恢复目标字节（OpenShape 会把新面 caret 置 0）；
-    钳到新面 ByteLen，避免旧位置超出文件内容。
+  { T4.6：跨文件跳转重入后恢复目标位置（OpenShape 会把新面 caret 置 0）。
     T6.3 L4b：行列优先（LSP 跨文件跳转只知道 line/character，目标文件打开后
-    才能换算）——用与同文件跳转同一个 `ResolveDiagPosition` 单源。 }
+    才能换算）——用与同文件跳转同一个 `ResolveDiagPosition` 单源。
+    两种待决都消费一次即清，绝不留到下一次 Open。 }
   if FNavigateLine >= 0 then
   begin
     FEd.Editor.MoveTo(Integer(ResolveDiagPosition(FNavigateLine,
       FNavigateChar)));
-    FNavigateLine := -1;
-    FNavigateChar := -1;
-    FNavigateByte := -1;
-  FNavigateLine := -1;
-  FNavigateChar := -1;               { 行列已消费，字节待决作废 }
   end
   else if FNavigateByte >= 0 then
   begin
     if FNavigateByte > Integer(FEd.Editor.ByteLen) then
       FNavigateByte := Integer(FEd.Editor.ByteLen);
     FEd.Editor.MoveTo(FNavigateByte);
-    FNavigateByte := -1;
+  end;
+  FNavigateByte := -1;
   FNavigateLine := -1;
   FNavigateChar := -1;
-  end;
   FNavPending := npNone;                 { 开面即清待决（避免跨面挂起） }
   FExternalChanged := False;             { 新面即新基线：旧提示不跨面残留 }
   { T6.2 L2：新面 = 新诊断基线——旧 publish 的字节偏移不可跨内容复用；
@@ -1132,6 +1144,14 @@ begin
   FProbOpen := False;
   FProbSel := 0;
   CompClose;
+  { T6.3：关面即清所有 LSP 浮层/列表/待决跳转——它们都绑定当前文档位置，
+    跨文档无意义（这是「关面不残留」的完整闭环，此前只清了补全）。 }
+  HoverClose;
+  SignatureLspClose;
+  ReferencesClose;
+  FNavigateByte := -1;
+  FNavigateLine := -1;
+  FNavigateChar := -1;
   FCompSuppress := '';
   FSigRev := -1;
   FSigParamsRev := -1;
@@ -3120,6 +3140,12 @@ end;
 function TEditorPageCtl.PendingNavLine: Integer;
 begin
   Result := FNavigateLine;
+end;
+
+procedure TEditorPageCtl.SetPendingNavProbe(ALine, AChar: Integer);
+begin
+  FNavigateLine := ALine;
+  FNavigateChar := AChar;
 end;
 
 procedure TEditorPageCtl.CaretMoveProbe(ARow, ACol: Integer);

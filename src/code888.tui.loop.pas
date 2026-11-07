@@ -1256,7 +1256,8 @@ function TuiAppLoop.PumpHoverDwell(ANowMs: Double): Boolean;
 var
   LCaret: Int64;
   LRow, LCol: Integer;
-  LPrefix: string;
+  LPrefix, LParams: string;
+  LWantHover, LWantSig: Boolean;
 begin
   Result := False;
   if (FSession = nil) or (not FSession.EditorActive) then
@@ -1294,14 +1295,24 @@ begin
   { hover 与 signature 共用同一次驻留：同一 caret、同一参数构造单源，
     但各自独立的能力门与协调层槽（signature 另有「在 '(' 内」的上下文闸，
     由页控在 SignatureLspStart 内部判——只有它拿得到 caret 窗口）。 }
-  if FCompLspReq.IsEnabled(elfHover) then
+  LWantHover := FCompLspReq.IsEnabled(elfHover);
+  LWantSig := FCompLspReq.IsEnabled(elfSignature);
+  if not (LWantHover or LWantSig) then
+    Exit;
+  { 两者的 params 完全相同（同 uri / 同 position / 都无 context），只构造一次。
+    原实现对每个特性各调一次 HoverParamsOf，等于每次驻留多跑一遍
+    LspPathToUri + JSON 构造。 }
+  LParams := HoverParamsOf;
+  if LParams = '' then
+    Exit;
+  if LWantHover then
   begin
-    FSession.EditorHoverStart(HoverParamsOf);
+    FSession.EditorHoverStart(LParams);
     Result := True;
   end;
-  if FCompLspReq.IsEnabled(elfSignature) then
+  if LWantSig then
   begin
-    FSession.EditorSignatureLspStart(HoverParamsOf);
+    FSession.EditorSignatureLspStart(LParams);
     Result := True;
   end;
   FHoverReqFor := LCaret;

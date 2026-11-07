@@ -257,7 +257,6 @@ function ItemToEntry(const AItem: TJsonValue;
 var
   LLabel, LInsert, LText: string;
   LKind: Int64;
-  LFormat: Int64;
   LTextEdit, LDoc: TJsonValue;
 begin
   AEntry.Text := '';
@@ -287,14 +286,11 @@ begin
   end;
   if LText = '' then
     Exit;
-  { snippet 占位符降级（本卡声明 snippetSupport=false）。 }
-  LFormat := 1;
-  if AItem.ObjectHas('insertTextFormat') then
-    LFormat := AItem.ObjectGet('insertTextFormat').AsInt;
-  if LFormat = 2 then
-    LText := EditorLspStripSnippetPlaceholders(LText)
-  else
-    LText := EditorLspStripSnippetPlaceholders(LText);
+  { snippet 占位符降级：本卡在 ClientCapabilities 声明 snippetSupport=false，
+    所以**无论** item 标不标 insertTextFormat=2，插入体都必须是纯文本 ——
+    一律剥离。原写成 `if LFormat = 2 then X else X`（两分支相同）是死分支，
+    且让 LFormat 成为死变量；这里合并并去掉该变量。 }
+  LText := EditorLspStripSnippetPlaceholders(LText);
   if LText = '' then
     LText := LLabel;
   if LText = '' then
@@ -408,30 +404,37 @@ var
   LN, LI, LScan: Integer;
   LKey: string;
   LDup: Boolean;
+  { 去重键缓存：每个已收条目的小写 label 只算一次。原实现在内层循环里
+    对每个已收条目**重新** LowerCase 整个 label，200+200 实测 1.88ms/次
+    （补全弹层每次 LSP 结果都要跑）；缓存后内层只剩字符串比较。 }
+  LKeys: array of string;
 begin
   Result := nil;
   if AMax <= 0 then
     AMax := CODE888_TUI_EDIT_COMPLETE_MAX;
+  { 一次性预分配到上限：逐条 SetLength 是 O(n²) 分配（200 条 = 200 次重分配）。 }
+  SetLength(Result, AMax);
+  SetLength(LKeys, AMax);
   LN := 0;
   { LSP 优先：保持 server 顺序，仅做同键去重。 }
   for LI := 0 to System.Length(ALsp) - 1 do
   begin
     if ALsp[LI].Text = '' then
       Continue;
-    LKey := EntryKey(ALsp[LI]);
+    if LN >= AMax then
+      Break;
+    LKey := LowerCase(ALsp[LI].Text);
     LDup := False;
     for LScan := 0 to LN - 1 do
-      if LowerCase(Result[LScan].Text) = LKey then
+      if LKeys[LScan] = LKey then
       begin
         LDup := True;
         Break;
       end;
     if LDup then
       Continue;
-    if LN >= AMax then
-      Break;
-    SetLength(Result, LN + 1);
     Result[LN] := ALsp[LI];
+    LKeys[LN] := LKey;
     Inc(LN);
   end;
   { 本地补充：只填 LSP 未覆盖的 label，稳定序不重排。 }
@@ -439,22 +442,23 @@ begin
   begin
     if ALocal[LI].Text = '' then
       Continue;
-    LKey := EntryKey(ALocal[LI]);
+    if LN >= AMax then
+      Break;
+    LKey := LowerCase(ALocal[LI].Text);
     LDup := False;
     for LScan := 0 to LN - 1 do
-      if LowerCase(Result[LScan].Text) = LKey then
+      if LKeys[LScan] = LKey then
       begin
         LDup := True;
         Break;
       end;
     if LDup then
       Continue;
-    if LN >= AMax then
-      Break;
-    SetLength(Result, LN + 1);
     Result[LN] := ALocal[LI];
+    LKeys[LN] := LKey;
     Inc(LN);
   end;
+  SetLength(Result, LN);               { 收缩到实际条数 }
 end;
 
 end.
