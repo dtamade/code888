@@ -1824,6 +1824,11 @@ code888.tui.editor.lsp.hover	nextpas.core.json	baseline	-
 code888.tui.editor.lsp.hover	nextpas.core.json.value	baseline	-
 code888.tui.editor.lsp.hover	nextpas.core.text.conv	baseline	-
 code888.tui.editor.lsp.hover	nextpas.core.text.replace	baseline	-
+code888.tui.editor.lsp.locations	code888.tools.lsp.codec	baseline	-
+code888.tui.editor.lsp.locations	nextpas.core.base	baseline	-
+code888.tui.editor.lsp.locations	nextpas.core.path	baseline	-
+code888.tui.editor.lsp.locations	nextpas.core.text.conv	baseline	-
+code888.tui.editor.lsp.locations	nextpas.core.text.replace	baseline	-
 code888.tui.editor.lsp.requests	code888.tui.editor.lsp	baseline	-
 code888.tui.editor.lsp.requests	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.requests	nextpas.core.json	baseline	-
