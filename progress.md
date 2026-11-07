@@ -14793,3 +14793,19 @@
   - `check-modules` **309 单元 / edges=3051**；`check-core` **190 missing 0**；`check-editor-structure`/`check-duplication`/`check-codelink-anchors`/`check-followup`/`docs-check`/`gen-test-count`(3597/76/36) PASS；`check-editor-1m` **12/12 + mem PASS**。
 - 结论：T6.2 L3 完成——问题面板/severity 过滤/同文件与跨文件跳转/模态拦截/空态均已落，模型与视图可独立测试；L4 只需把 store 数据源接到端口轮询与共享诊断，不改本卡消费面。
 - 下一步：T6.2 L4 —— session/loop 装配（LSP 端口轮询 → 共享 store → 页绑定/面板）、按语言服务器发现（`LspLanguageForFile`/可执行查找/启动决议），再做 T6.3 特性请求。
+
+## R952 — T6.2 L4a 会话编排纯模型（2026-11-07）
+
+- 时间：开始 2026-11-07 09:40；结束 2026-11-07 10:05（CST）。
+- 目标：把「T6.0 端口 / T6.1 transport+client+bridge / T6.2 L1–L3 诊断模型+渲染+面板全部就绪却零装配」的孤岛接成可测闭环的第一步——落会话级单点 owner 的**纯编排内核**，零 IO/线程/进程，可独立门测。
+- 三仓对照（CONTRACT §93，实读非记忆）：
+  - `~/projects/opencode`：config schema/docs/设置 UI/事件齐备，但 `file-mutation.ts` 与 `tool/plugin/{write,edit}.ts` 三处 `TODO: Notify LSP … after LSP runtime exists`——**runtime 是桩**，正是本仓现状镜像；默认 off、扩展名表、诊断定位为喂 agent 的文本。借鉴「默认 off + 扩展名决议 + 缺 server 降级」，拒绝把「配置齐 runtime 空」当完成、拒绝诊断只作 reminder 文本。
+  - `~/projects/grok-build`：唯一装配完成的活样板——`ToolContext.lsp: Option<Arc<dyn LspBackend>>` 会话级单点 owner、`LspManager` 每 server 一 client + stdio child + main loop、`DiagnosticsStore` versioned、`drain_lsp_diagnostics` 的 `Notify + 500ms` 有界泵、`resolve_server(ext)→(server,langId)`、`Feature::LspTools.default_enabled=false`、`ProcessScope`(Weak)+`Drop` reap。借鉴「会话级单点 owner + 窄口注入 + 有界非阻塞泵 + 生命周期同绑 + 默认 off + 扩展名 lazy」；诊断改为进**持久按 URI store**（code888 是给人看的 TUI 编辑器）。
+  - `~/projects/codex`：全仓 `grep -rlwi lsp` **0 命中**（假阳性仅 `Too**lSp**ec` 子串），既无编辑器端口也无 agent 工具面 LSP——负面参照，拒绝因此另起一套 agent LSP。
+- 改动（本轮仅 L4a 纯模型，真实进程装配留 L4b）：
+  - `src/code888.tui.session.lsp.pas`（新，session 域）：`TEditorLspSession` 借用 `IEditorLspPort` + 共享 `TEditorDiagnosticStore`；`TLspServerSpec` 扩展名决议表（大小写不敏感、disabled/空命令 fail-soft）；文档生命周期 `DidOpenFile/DidEditFile/DidSaveFile/DidCloseFile`（Open 绑 URI + DidOpen v1、Edit 用 EditSpan 字节跨度 + Gen 去重、换文件先关后开、Close 只清当前绑定组）；`PollNotifications` 每帧有界（64 条）排空 `TryTakeNotification`，publish 按 URI 分流——当前 URI 走可注入 `OnPublish` handler（L4b 接页控精确行表），异 URI 走零字节 store（只留 LSP 行列，跨文件跳转重算），非 publish/畸形/缺 uri 不误投；`TLspSessionStats` 全观测。
+  - `tests/tui/test_lsp_session.lpr`（新，6 腿）：默认 off 零开销/开关收尾、扩展名决议 6 态、生命周期（版本+Gen 去重+换文件+幂等关闭）、通知分流（当前/异 URI/清组/多文件）、有界泵（70 条两拍排空不丢条）、无 handler 降级；假端口手工引用计数避免接口/对象双释放。
+  - `Makefile` 增 `test_lsp_session`/`test-lsp-session` 与 nested 两处、`scripts/tui-suites.txt` 35→36→37、`scripts/module-allowlist.txt` regen（新单元 7 条边）、`docs/testing.md` 3597/76→3603/77、CONTRACT §93、本轮 progress。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_lsp_session` **6/6 连跑 3×**；负控 4 组精确红（A 默认 enabled 改 True → `default enabled off`；B 去 Gen 去重 → `duplicate Gen dropped` 1≠2；C 异 URI 也走 handler → `handler not called for other uri` 1≠2；D 去每帧上限 → `tick1 capped at 64` 64≠71），均逐字节 `RESTORE=IDENTICAL` 后 6/0；`gen-test-count --check` PASS（3603/77）、`docs-check` PASS、`diff --check` 0；`check-modules` 在排除并行会话 L4b 未完成边（`editor → editor.lsp`）后 **PASS（edges=3058）**，本单元 7 边全登记。
+- 写者边界：`src/code888.tui.editor.pas` 由并行会话在 10:01 实时加入 L4b 编辑钩子（`TEditorEditNotify`/`SetEditNotify`），属对方 WIP；本轮不读取、不提交、不把它引入的未登记 allowlist 边算作自己的登记内容。
+- 结论（接手必读）：本轮开始时的「L4a 纯模型」在 10:05 后与并行会话的 L4b 装配发生同单元竞争；并行会话把两套融合进 `src/code888.tui.session.lsp.pas`（单文件同时导出 `TEditorLspSession` 纯编排模型与 `TLspEditorCtl` 真实装配控制器），并扩张到 `editor.pas`（`TEditorEditNotify` 钩子）、`session.editor.pas`/`session.pas`（诊断 URI/编辑增量薄转发）、`loop.pas`（`PumpEditorLsp` 每拍轮询 + DidOpen/DidChange/DidSave/DidClose 生命周期）、`launch.pas`（env 开关 `CODE888_TUI_LSP_ENABLED` 默认关 + 按语言起 server）。本轮接手修正：清除我一度删除又恢复的孤儿测试引用、给 `test_lsp_assembly.lpr` 修 3 处 `FireEvent(...Key)` 类型错误 + 首位 `nextpas.core.thread.init` + 2 处 fixture URI 对齐 `LspPathToUri`（相对路径 = `file://a.go`），使装配门测 **3/3 ×3**；`test_lsp_session.lpr` 纯模型门测 **6/6 ×3**。`session.lsp.pas` 可编译、两个测试各自编译运行全绿。当前状态由并行会话持有，未提交；接手者应以单文件融合实现为准收口（注册两个套件、重生成 allowlist、计数、全量门、一个 feat 提交），勿再并存第二套编排。CONTRACT §93 的三仓对照与分层裁决为设计单源。

@@ -5819,3 +5819,34 @@ session/loop 装配（LSP 端口轮询 → store → 页绑定/面板）与按�
 **E. 下一步**
 
 L4：session/loop 装配（LSP 端口轮询 → 共享 store → 页绑定/面板），按语言服务器发现与多文件诊断；随后 T6.3 特性请求。
+
+## 93. T6.2 L4 会话装配 — 三仓对照与开工裁决（2026-11-07，R952）
+
+**A. 现状（实测，非记忆）**：全仓 `grep` 确认 `TLspClient.Create` /
+`LspEditorBridgeCreate` / `SetDiagnosticUri` / `ApplyDiagnosticPublish` /
+`DidOpen` 的生产调用点 **全部为零**——T6.0 端口、T6.1 transport/client/
+bridge、T6.2 L1–L3 模型/渲染/面板全部就绪，但没有任何 owner 创建它们、
+没有任何数据流进编辑页。L4 的唯一目标就是把这个孤岛接成闭环。
+
+**B. 三仓对照（AGENTS#3，2026-11-07 实读）**
+
+| 仓 | 关键路径 | 结论 | 借鉴/拒绝 |
+|---|---|---|---|
+| `~/projects/opencode` | `packages/web/src/content/docs/lsp.mdx`（默认关、扩展名表）、`packages/schema/src/config/lsp.ts`（`ConfigLSP.Server{command,extensions,disabled}`）、`packages/core/src/file-mutation.ts` 与 `tool/plugin/{write,edit}.ts` 三处 `TODO: Notify LSP … after LSP runtime exists` | 契约/schema/事件/设置 UI 齐备，**runtime 是 TODO 桩**；诊断定位为「喂给 agent 的反馈」而非持久 UI store；默认 off、按扩展名 lazy 起 | 借鉴「默认 off + 扩展名决议 + 缺 server 降级」；**拒绝**把「配置齐、runtime 空」当完成（正是本仓现状镜像）；拒绝诊断只作 agent 文本 |
+| `~/projects/grok-build` | `crates/codegen/xai-grok-tools/src/implementations/lsp/{mod,client,diagnostics,manager,config,dispatch}.rs`、`xai-grok-shell/.../agent_ops.rs` L4572–4638 装配点、`tool_context.rs` `lsp: Option<Arc<dyn LspBackend>>` | **唯一装配完成的活样板**：会话级单点 owner（`ToolContext.lsp`）持 `LspManager`（每 server 一 client + stdio child + main loop）；`DiagnosticsStore` versioned、push/pull 统一落；`drain_lsp_diagnostics` 用 `Notify + 500ms budget` 有界泵；`resolve_server(ext)→(server,langId)` 扩展名映射；`Feature::LspTools.default_enabled=false`；`ProcessScope`(Weak)+`Drop` reap 进程树 | 借鉴「会话级单点 owner + 窄口注入 + 有界非阻塞泵 + 生命周期同绑 + 默认 off + 扩展名 lazy」；诊断进**持久按 URI store**（不是 reminder 文本）；拒绝 UI 反读 client 内部 store |
+| `~/projects/codex` | 全仓 `grep -rlwi lsp` = **0 命中**（假阳性仅 `Too**lSp**ec` 之类子串） | 既无编辑器 LSP 端口，也无 agent 工具面 LSP；代码智能靠 shell/grep/apply_patch 文本工具 | 负面参照：说明「无编辑器 LSP」是合法形态，但对本 L4 无可借鉴装配点；拒绝因其存在而另起一套 agent LSP |
+
+**C. 分层裁决**
+
+- **owner 唯一**：L4 装配层创建 `client`（stdio + worker，layer 3）+ `bridge`（实现 `IEditorLspPort`），把**一个** `IEditorLspPort` 句柄挂到会话上下文。`TEditorPageCtl` / 任何 UI 控件 **禁止**直接 `uses code888.lsp.client / transport`（layer 3 泄漏进 UI），只允许认 `IEditorLspPort` 窄口。
+- **数据方向单向**：worker 产出 → 装配层每帧**有界**轮询 `TryTakeNotification` → `publishDiagnostics` 注入 `TEditorPageCtl.ApplyDiagnosticPublish`（+ 多文件共享 store）；UI 永不反向读 client 内部队列。
+- **默认 off / fail-soft**：未启用、无 server、启动失败 → `TEditorLspNullPort` 语义，编辑器照常可用、零诊断、零 IO；不因服务器缺失阻塞打开文件。按扩展名 lazy 决议 server，不预拉起全部。
+- **生命周期与会话同绑**：会话结束 shutdown/reap（client `Stop` + `WaitStopped`），进程树不泄漏。
+- **有界泵**：每帧通知消费设上限（防一次大刷新刷屏），`publishDiagnostics` 按 URI 整组替换的语义由 L1 store 保证；重启/队列满重放由 bridge 保证，装配层不重复实现。
+- **分刀**：L4a 落**纯编排模型**（server 决议表 + 文档生命周期→Did* 决策 + 有界通知泵分流，零 IO/线程，可独立门测）；L4b 落真实 owner（config 开关 + 按扩展名起进程 + session/loop 接线 + DidChange 增量）；L4c 全量门 + 文档。禁止一次性在多个模块摊半成品。
+
+**D. 验收标准**
+
+- L4a：`test_lsp_session` 门测覆盖默认 off 零开销、扩展名决议命中/未命中/disabled、Did* 生命周期（开→改→存→关→重开）、通知泵有界 + publish 分流 + 非 publish/畸形不误投、多 URI 独立、清空语义；负控红→逐字节还原绿。
+- L4b：`IEditorLspPort` 真实注入编辑页，`SetDiagnosticUri` 在开面绑定，publish 流到 sign/underline/问题面板；LSP 缺席时 36 套件与 1MiB 12/12 不回归；默认 off 时零进程。
+- 三仓对照与本节裁决为设计单源；实现不 `uses` 对照仓。
