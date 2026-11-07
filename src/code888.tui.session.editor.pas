@@ -60,6 +60,7 @@ uses
   code888.tui.editor.lsp.complete,    { T6.3 L2：completion 结果→候选 + 合并 }
   code888.tui.editor.lsp.hover,       { T6.3 L3：hover/签名纯解析叶 }
   code888.tui.editor.lsp.locations,   { T6.3 L4：definition/references 跳转叶 }
+  code888.tui.editor.lsp.symbols,     { T6.3 L7：documentSymbol 树 + breadcrumb }
   code888.tui.session.view.lspinfo,   { T6.3 L3：hover/签名纯绘制叶 }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
@@ -218,6 +219,7 @@ type
     FHeadWrap: Boolean;                    { 上帧页头输入：wrap 态 }
     FHeadScroll: Boolean;                  { 上帧页头输入：列区间在场 }
     FHeadColOff: Integer;                  { 上帧页头输入：水平偏移 }
+    FHeadCrumb: string;                   { 上帧 breadcrumb（进页头缓存键） }
     { E3-T7 文件生命周期反馈：外部变更提示（页头）+ 保存成功行文（页脚，
       绑内容世代——下一次编辑自然失效）。 }
     FExternalChanged: Boolean;
@@ -304,6 +306,17 @@ type
     FRefStale: Integer;
     FRefError: Integer;
     FRefRequested: Boolean;
+    { T6.3 L7b：outline/breadcrumb。树是「当前文档符号」的纯模型（解析叶产出）；
+      页控只持显示态 + 过滤词 + 选中，绘制复用问题面板几何。
+      FOutlineCrumb 每帧由 caret 位置派生，进页头缓存键。 }
+    FOutlineOn: Boolean;
+    FOutlineTree: TEditorLspSymbolTree;
+    FOutlineRows: TEditorProblemArray;
+    FOutlineView: TEditorLspIndexArray;
+    FOutlineSel: Integer;
+    FOutlineFilter: string;
+    FOutlineStale, FOutlineError: Integer;
+    FOutlineReqPos, FOutlineReqVersion: Int64;
     { references 转成 problem 行复用既有问题面板绘制（真复用，不造第二套列表）。 }
     FRefRows: TEditorProblemArray;
     FRefPos: Int64;                        { 发起时 caret（迟到验证用） }
@@ -451,6 +464,7 @@ type
       行 = label + detail 两列，溢出走 modal 滚动数学（ModalListTop/Thumb）。 }
     procedure CompRender(ABuf: TBuffer; const ALayout: TSessionLayout;
       ARows, LGutW: Integer);
+    procedure OutlineBuildRows;
     { T6.3 L3b：hover 浮层绘制（贴 FCompCaretX/Y 锚点；与补全同坐标系）。
       只在 FHoverOn 且内容可见时画；不参与布局、不占行。 }
     procedure HoverRenderOverlay(ABuf: TBuffer;
@@ -560,6 +574,24 @@ type
     function ReferenceSelected: Integer;
     function ReferencesStaleCount: Integer;
     function ReferencesErrorCount: Integer;
+    { T6.3 L7b：outline/breadcrumb 接线。`elfDocumentSymbol` 在 T6.0 能力
+      位图无位（§94 裁决），由调用方 `EnableDocumentSymbol` 显式使能。 }
+    procedure EnableDocumentSymbol;
+    procedure OutlineStart(const AParamsJson: string);
+    procedure OutlineApply(const AResult: TEditorLspResult);
+    procedure OutlineClose;
+    function OutlineActive: Boolean;
+    function OutlineCount: Integer;
+    function OutlineText(AIndex: Integer): string;
+    function OutlineJump(AIndex: Integer;
+      out AEffects: array of TTuiEffect): Boolean;
+    procedure OutlineMove(ADelta: Integer);
+    procedure OutlineFilterKey(ACh: Char);
+    function OutlineFilterText: string;
+    function OutlineSelected: Integer;
+    function OutlineStaleCount: Integer;
+    function OutlineErrorCount: Integer;
+    function BreadcrumbText: string;
     { 门测探针：把 caret 移到 (ARow, ACol)（0-based）。 }
     procedure CaretMoveProbe(ARow, ACol: Integer);
     { 门测探针：待决跨文件跳转的行（-1 = 无）。用来区分「记录了行列」与
@@ -785,6 +817,7 @@ begin
   FHeadWrap := False;
   FHeadScroll := False;
   FHeadColOff := 0;
+  FHeadCrumb := '';
   FExternalChanged := False;
   FSaveHint := '';
   FSaveHintTok := -1;
@@ -870,6 +903,21 @@ begin
   FRefStale := 0;
   FRefError := 0;
   FRefRequested := False;
+  { T6.3 L7b：outline/breadcrumb 初始态。 }
+  FOutlineOn := False;
+  FOutlineTree.Nodes := nil;
+  FOutlineTree.Roots := nil;
+  FOutlineTree.Count := 0;
+  FOutlineTree.Truncated := False;
+  FOutlineTree.FlatOnly := False;
+  FOutlineRows := nil;
+  FOutlineView := nil;
+  FOutlineSel := 0;
+  FOutlineFilter := '';
+  FOutlineStale := 0;
+  FOutlineError := 0;
+  FOutlineReqPos := -1;
+  FOutlineReqVersion := -1;
   FRefPos := -1;
   FRefVersion := -1;
   FSigRev := -1;
@@ -1149,6 +1197,7 @@ begin
   HoverClose;
   SignatureLspClose;
   ReferencesClose;
+  OutlineClose;
   FNavigateByte := -1;
   FNavigateLine := -1;
   FNavigateChar := -1;
@@ -1909,6 +1958,34 @@ begin
     Exit;                                { 栏开：键全在栏内消化 }
   if BarShortcut(AEv) then
     Exit;
+  { T6.3 L7b：大纲面板开态独占键（与命令面板同形）。过滤框直接吃可打印
+    字符；上下选择、Enter 跳转、Esc 关闭。refs 面板共用同一形态。 }
+  if FOutlineOn then
+  begin
+    if (AEv.Code = kcEsc) then
+    begin
+      OutlineClose;
+      Exit;
+    end;
+    if (AEv.Code = kcUp) or (AEv.Code = kcDown) then
+    begin
+      if AEv.Code = kcUp then
+        OutlineMove(-1)
+      else
+        OutlineMove(1);
+      Exit;
+    end;
+    if (AEv.Code = kcEnter) or (AEv.Code = kcChar) and (AEv.Ch = 13) then
+    begin
+      OutlineJump(FOutlineSel, AEffects);
+      Exit;
+    end;
+    if (AEv.Code = kcChar) and (AEv.Ch < 128) then
+    begin
+      OutlineFilterKey(Chr(AEv.Ch));
+      Exit;
+    end;
+  end;
   { T4.6 导航键路：必须在 FEd.KeyOp 之前（Alt 前缀由页控层消费）。 }
   LNavEffects := NavKey(AEv, AEffects);
   if LNavEffects >= 0 then
@@ -2149,6 +2226,23 @@ begin
         begin
           ReferencesStart(LParams);
           FEd.SetNote('查找引用…');
+        end;
+      end;
+    end;
+    naLspOutline:
+    begin
+      { T6.3 L7b：Alt+O 大纲。documentSymbol 无能力位（§94），由装配点
+        EnableDocumentSymbol 显式使能；未使能时零请求 + 显式提示。 }
+      if (FCompLsp = nil) or
+        (not FCompLsp.IsEnabled(elfDocumentSymbol)) then
+        FEd.SetNote('LSP 无大纲能力')
+      else if Assigned(FCompLspParamsFn) then
+      begin
+        LParams := FCompLspParamsFn('', True);
+        if LParams <> '' then
+        begin
+          OutlineStart(LParams);
+          FEd.SetNote('读取符号…');
         end;
       end;
     end;
@@ -2510,6 +2604,13 @@ begin
   { 能力门：asked-for ∧ server-advertised 的交集（解析在 loop 层走 bridge 单源）。
     空 initJson = 未就绪 → 全关 → 零请求，本地补全照常。 }
   FCompLsp.SetCapabilities(ACaps);
+  { T6.3 L7b：位图无 documentSymbol 位 → 按 initialize 原文的
+    documentSymbolProvider 显式使能（单源在 editor.lsp.requests）。
+    空 initJson = 未就绪 → 不使能 → 零请求。 }
+  if EditorLspServerHasDocumentSymbol(AInitResultJson) then
+    EnableDocumentSymbol
+  else
+    FCompLsp.DisableFeature(elfDocumentSymbol);
   { 触发字符判定需要 initialize 原文（纯函数单源在 editor.lsp.complete）。 }
   FCompLspInitJson := AInitResultJson;
   FCompLspTriggerOk := AInitResultJson <> '';
@@ -3135,6 +3236,232 @@ end;
 function TEditorPageCtl.ReferencesErrorCount: Integer;
 begin
   Result := FRefError;
+end;
+
+{ ── T6.3 L7b：outline / breadcrumb ── }
+
+procedure TEditorPageCtl.EnableDocumentSymbol;
+begin
+  { T6.0 的 11 位能力集没有 documentSymbol 位；server-advertised 由装配点
+    判定后显式使能，禁止伪造第 12 位（CONTRACT §94 A）。 }
+  if FCompLsp <> nil then
+    FCompLsp.EnableFeature(elfDocumentSymbol);
+end;
+
+procedure TEditorPageCtl.OutlineStart(const AParamsJson: string);
+begin
+  if (FCompLsp = nil) or (AParamsJson = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfDocumentSymbol) then
+    Exit;                              { 未使能：零请求（菜单灰显由调用方） }
+  FOutlineReqPos := FEd.Editor.CaretByte;
+  FOutlineReqVersion := FDocVersion;
+  FCompLsp.Request(elfDocumentSymbol, AParamsJson, FOutlineReqPos,
+    FOutlineReqVersion);
+end;
+
+procedure TEditorPageCtl.OutlineApply(const AResult: TEditorLspResult);
+var
+  LN: Integer;
+  LRow: Integer;
+  LCol: Integer;
+begin
+  if (FCompLsp = nil) or (AResult.Feature <> elfDocumentSymbol) then
+    Exit;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FOutlineError);
+    Exit;
+  end;
+  { 迟到校验：换文件/改内容后旧符号树不能挂到新文档上。 }
+  if (AResult.DocVersion <> FOutlineReqVersion) or
+    (FDocVersion <> FOutlineReqVersion) then
+  begin
+    Inc(FOutlineStale);
+    Exit;
+  end;
+  FOutlineTree.Nodes := nil;
+  FOutlineTree.Roots := nil;
+  FOutlineTree.Count := 0;
+  FOutlineTree.Truncated := False;
+  FOutlineTree.FlatOnly := False;
+  if not LspParseDocumentSymbols(AResult.PayloadJson, FDiagUri,
+    FOutlineTree) then
+  begin
+    FOutlineOn := False;               { 空/畸形/全被 uri 过滤：不弹空面板 }
+    Exit;
+  end;
+  OutlineBuildRows;
+  FOutlineOn := System.Length(FOutlineView) > 0;
+end;
+
+procedure TEditorPageCtl.OutlineBuildRows;
+var
+  LI, LN, LIdx: Integer;
+  LPrefix: string;
+begin
+  { 过滤视图（大小写不敏感 + 保留祖先）→ problem 行（真复用既有面板绘制，
+    缩进按 Depth 加，不造第二套列表控件）。 }
+  FOutlineView := EditorLspSymbolsFiltered(FOutlineTree, FOutlineFilter);
+  System.SetLength(FOutlineRows, System.Length(FOutlineView));
+  LN := 0;
+  for LI := 0 to System.Length(FOutlineView) - 1 do
+  begin
+    LIdx := FOutlineView[LI];
+    if (LIdx < 0) or (LIdx >= FOutlineTree.Count) then
+      Continue;
+    LPrefix := '';
+    while System.Length(LPrefix) < FOutlineTree.Nodes[LIdx].Depth * 2 do
+      LPrefix := LPrefix + ' ';
+    FOutlineRows[LN].Uri := FDiagUri;
+    FOutlineRows[LN].Path := FEd.PathText;
+    FOutlineRows[LN].Severity := edsInformation;
+    FOutlineRows[LN].Line := FOutlineTree.Nodes[LIdx].Line;
+    FOutlineRows[LN].Character := FOutlineTree.Nodes[LIdx].Character;
+    FOutlineRows[LN].StartByte := 0;
+    FOutlineRows[LN].EndByte := 0;
+    FOutlineRows[LN].Message := LPrefix +
+      EditorLspSymbolText(FOutlineTree, LIdx, ' ');
+    FOutlineRows[LN].Source := '';
+    FOutlineRows[LN].Code := '';
+    Inc(LN);
+  end;
+  System.SetLength(FOutlineRows, LN);
+  if FOutlineSel >= LN then
+    FOutlineSel := LN - 1;
+  if FOutlineSel < 0 then
+    FOutlineSel := 0;
+end;
+
+procedure TEditorPageCtl.OutlineClose;
+begin
+  if FCompLsp <> nil then
+    FCompLsp.Cancel(elfDocumentSymbol);
+  FOutlineOn := False;
+  FOutlineTree.Nodes := nil;
+  FOutlineTree.Roots := nil;
+  FOutlineTree.Count := 0;
+  FOutlineRows := nil;
+  FOutlineView := nil;
+  FOutlineFilter := '';
+  FOutlineSel := 0;
+  FOutlineReqPos := -1;
+  FOutlineReqVersion := -1;
+end;
+
+function TEditorPageCtl.OutlineActive: Boolean;
+begin
+  Result := FOutlineOn;
+end;
+
+function TEditorPageCtl.OutlineCount: Integer;
+begin
+  if not FOutlineOn then
+    Exit(0);
+  Result := System.Length(FOutlineRows);
+end;
+
+function TEditorPageCtl.OutlineText(AIndex: Integer): string;
+begin
+  if (not FOutlineOn) or (AIndex < 0) or
+    (AIndex >= System.Length(FOutlineRows)) then
+    Exit('');
+  Result := FOutlineRows[AIndex].Message;
+end;
+
+function TEditorPageCtl.OutlineJump(AIndex: Integer;
+  out AEffects: array of TTuiEffect): Boolean;
+var
+  LIdx, LRow, LCol, LByte: Integer;
+  LPath: string;
+begin
+  Result := False;
+  if (not FOutlineOn) or (AIndex < 0) or
+    (AIndex >= System.Length(FOutlineView)) then
+    Exit;
+  LIdx := FOutlineView[AIndex];
+  if (LIdx < 0) or (LIdx >= FOutlineTree.Count) then
+    Exit;
+  LRow := FOutlineTree.Nodes[LIdx].Line;
+  LCol := FOutlineTree.Nodes[LIdx].Character;
+  { 与 definition/references 同一路径：同文件按 LSP 行列在当前 buffer
+    重新换算，不信任发布时的字节。 }
+  if FEd.Editor = nil then
+    Exit;
+  LByte := Integer(ResolveDiagPosition(LRow, LCol));
+  if LByte > Integer(FEd.Editor.ByteLen) then
+    LByte := Integer(FEd.Editor.ByteLen);
+  if LByte < 0 then
+    LByte := 0;
+  FEd.Editor.MoveTo(LByte);
+  OutlineClose;                        { 跳转即关面板 }
+  Result := True;
+end;
+
+procedure TEditorPageCtl.OutlineMove(ADelta: Integer);
+begin
+  if (not FOutlineOn) or (System.Length(FOutlineRows) = 0) then
+    Exit;
+  FOutlineSel := FOutlineSel + ADelta;
+  if FOutlineSel < 0 then
+    FOutlineSel := System.Length(FOutlineRows) - 1;
+  if FOutlineSel >= System.Length(FOutlineRows) then
+    FOutlineSel := 0;
+end;
+
+procedure TEditorPageCtl.OutlineFilterKey(ACh: Char);
+begin
+  if not FOutlineOn then
+    Exit;
+  if (ACh = #8) or (ACh = #127) then
+  begin
+    if FOutlineFilter <> '' then
+      FOutlineFilter := System.Copy(FOutlineFilter, 1,
+        System.Length(FOutlineFilter) - 1);
+  end
+  else if ACh >= ' ' then
+    FOutlineFilter := FOutlineFilter + ACh;
+  OutlineBuildRows;
+  FOutlineOn := System.Length(FOutlineView) > 0;
+end;
+
+function TEditorPageCtl.OutlineFilterText: string;
+begin
+  Result := FOutlineFilter;
+end;
+
+function TEditorPageCtl.OutlineSelected: Integer;
+begin
+  if not FOutlineOn then
+    Exit(-1);
+  Result := FOutlineSel;
+end;
+
+function TEditorPageCtl.OutlineStaleCount: Integer;
+begin
+  Result := FOutlineStale;
+end;
+
+function TEditorPageCtl.OutlineErrorCount: Integer;
+begin
+  Result := FOutlineError;
+end;
+
+function TEditorPageCtl.BreadcrumbText: string;
+var
+  LRow, LCol: Integer;
+  LPath: TEditorLspIndexArray;
+begin
+  Result := '';
+  if (not EditorLspSymbolsVisible(FOutlineTree)) or (FEd.Editor = nil) then
+    Exit;
+  FEd.Editor.CursorRowCol(LRow, LCol);
+  LPath := EditorLspSymbolPathAt(FOutlineTree, LRow, LCol);
+  if System.Length(LPath) = 0 then
+    Exit;
+  Result := ' · ' + EditorLspBreadcrumbText(FOutlineTree, LPath, ' > ');
 end;
 
 function TEditorPageCtl.PendingNavLine: Integer;
@@ -4584,6 +4911,7 @@ var
   LCol: Integer;
   LHScroll: Boolean;
   LHead, LNote, LPath, LExtNote: string;
+  FOutlineCrumbNow: string;   { T6.3 L7b：本帧 breadcrumb（页头缓存键） }
   LView: TEditorVisualRow;
   LP: PAnsiChar;
   LLen: Integer;
@@ -4694,11 +5022,15 @@ begin
       LExtNote := LExtNote + ' · ';
     LExtNote := LExtNote + kEditorExternalNote;
   end;
+  { T6.3 L7b：breadcrumb 由当前符号树与 caret 位置派生，进页头缓存键
+    （光标移动到别的符号内时页头必须重算，即使行列/宽高都没变）。 }
+  FOutlineCrumbNow := BreadcrumbText;
   if (FHeadPath <> LPath) or (FHeadDirty <> FEd.DirtyFlag) or
     (FHeadCursorRow <> LCursorRow) or (FHeadLineCount <> LLineCount) or
     (FHeadWidth <> LWidth) or (FHeadExt <> FExternalChanged) or
     (FHeadReadOnly <> FEd.ReadOnly) or (FHeadWrap <> FEd.WrapOn) or
-    (FHeadScroll <> LHScroll) or (FHeadColOff <> FEd.ColOff) then
+    (FHeadScroll <> LHScroll) or (FHeadColOff <> FEd.ColOff) or
+    (FHeadCrumb <> FOutlineCrumbNow) then
   begin
     FHeadPath := LPath;
     FHeadDirty := FEd.DirtyFlag;
@@ -4710,8 +5042,9 @@ begin
     FHeadWrap := FEd.WrapOn;
     FHeadScroll := LHScroll;
     FHeadColOff := FEd.ColOff;
+    FHeadCrumb := FOutlineCrumbNow;
     FHeadCache := EditorHeaderText(LPath, FEd.DirtyMark, LCursorRow,
-      LLineCount, LWidth, LExtNote, LColFrom, LColTo);
+      LLineCount, LWidth, LExtNote, LColFrom, LColTo) + FHeadCrumb;
   end;
   LHead := FHeadCache;
   case FEd.DirtyFlag of
@@ -4797,6 +5130,12 @@ begin
     SessionViewProblemsRender(ABuf, ALayout.Side, FRefRows, FRefSel, FDiagUri,
       ' 引用 · ' + IntToStr(FRefs.Count) + ' 处', ' 无引用',
       FTheme);
+  { T6.3 L7b：outline 面板（同为问题面板几何；references 与 outline 互斥由
+    键路保证，同一时刻只显示一个）。 }
+  if FOutlineOn then
+    SessionViewProblemsRender(ABuf, ALayout.Side, FOutlineRows, FOutlineSel,
+      FDiagUri, ' 大纲 · ' + IntToStr(System.Length(FOutlineRows)) + ' 项' +
+      FOutlineFilter, ' 无符号', FTheme);
   { E3-T2 页脚栏：栏开即整行强调带 + 栏文（含命中计数；行文优先），
     并让位静态提示/备忘。 }
   FBarWidth := LWidth;

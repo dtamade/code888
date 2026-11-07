@@ -1152,6 +1152,7 @@ begin
       可得（IEditorLspPort 无此口），triggerCharacters 降级为「无触发字符」：
       补全仍按 prefix>=2 触发，功能完整可用。真端口注入后由 SyncLspCaps 补。 }
     FSession.EditorCompLspSetCapabilities(FLspPort.Capabilities, '');
+
     FSession.EditorCompLspSetParamsHook(@CompLspParamsOf);
   end;
 end;
@@ -1380,6 +1381,11 @@ begin
     else if LResults[LI].Feature = elfReferences then
     begin
       FSession.EditorReferencesApply(LResults[LI]);
+      Result := True;
+    end
+    else if LResults[LI].Feature = elfDocumentSymbol then
+    begin
+      FSession.EditorOutlineApply(LResults[LI]);
       Result := True;
     end;
   end;

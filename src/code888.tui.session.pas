@@ -708,6 +708,18 @@ type
     function EditorReferenceSelected: Integer;
     function EditorReferencesStaleCount: Integer;
     function EditorReferencesErrorCount: Integer;
+    { T6.3 L7b：outline/breadcrumb 薄转发。 }
+    procedure EditorEnableDocumentSymbol;
+    procedure EditorOutlineStart(const AParamsJson: string);
+    procedure EditorOutlineApply(const AResult: TEditorLspResult);
+    procedure EditorOutlineClose;
+    function EditorOutlineActive: Boolean;
+    function EditorOutlineCount: Integer;
+    function EditorOutlineText(AIndex: Integer): string;
+    function EditorOutlineJump(AIndex: Integer;
+      out AEffects: array of TTuiEffect): Boolean;
+    procedure EditorOutlineMove(ADelta: Integer);
+    function EditorBreadcrumbText: string;
     { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
@@ -3533,6 +3545,70 @@ begin
   Result := 0;
   if FEditorCtl <> nil then
     Result := FEditorCtl.ReferencesErrorCount;
+end;
+
+procedure TuiSession.EditorEnableDocumentSymbol;
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.EnableDocumentSymbol;
+end;
+
+procedure TuiSession.EditorOutlineStart(const AParamsJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.OutlineStart(AParamsJson);
+end;
+
+procedure TuiSession.EditorOutlineApply(const AResult: TEditorLspResult);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.OutlineApply(AResult);
+end;
+
+procedure TuiSession.EditorOutlineClose;
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.OutlineClose;
+end;
+
+function TuiSession.EditorOutlineActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.OutlineActive;
+end;
+
+function TuiSession.EditorOutlineCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.OutlineCount;
+end;
+
+function TuiSession.EditorOutlineText(AIndex: Integer): string;
+begin
+  Result := '';
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.OutlineText(AIndex);
+end;
+
+function TuiSession.EditorOutlineJump(AIndex: Integer;
+  out AEffects: array of TTuiEffect): Boolean;
+begin
+  Result := False;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.OutlineJump(AIndex, AEffects);
+end;
+
+procedure TuiSession.EditorOutlineMove(ADelta: Integer);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.OutlineMove(ADelta);
+end;
+
+function TuiSession.EditorBreadcrumbText: string;
+begin
+  Result := '';
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.BreadcrumbText;
 end;
 
 function TuiSession.EditorDiagActive: Boolean;

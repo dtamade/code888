@@ -45,7 +45,9 @@ type
     naPendingCancel,
     { T6.3 L4b：LSP 跳转（末位追加，既有序号不动）。Alt+D 定义、
       Alt+F 引用——沿用本单元「Alt+字母前缀」约定，不夺普通可打印字符。 }
-    naLspDefinition, naLspReferences);
+    naLspDefinition, naLspReferences,
+    { T6.3 L7b：Alt+O 打开大纲（末位追加，既有序号不动）。 }
+    naLspOutline);
 
   TEditorNavKeyResult = record
     Action: TEditorNavAction;
@@ -161,6 +163,8 @@ begin
       Result.Action := naLspDefinition;
     Ord('f'), Ord('F'):
       Result.Action := naLspReferences;
+    Ord('o'), Ord('O'):
+      Result.Action := naLspOutline;
   else
     Result.Action := naNone;
   end;

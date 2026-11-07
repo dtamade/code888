@@ -15043,3 +15043,17 @@
 - 过程故障（已修）：①`LspParseLocationsForJump` 是 `function(...,out): Boolean` 不是纯返回；②`EditorLspLocationText` 第二参是 `ACurrentPath: string` 不是 Boolean；③`TKeyEvent.Ch` 是 `LongWord`（码点）不是 Char；④测试字符串未转义单引号；⑤`ReferencesApply` 直接测时无 pending 导致 `Cancel` 断言失效（改为先 Start 再 Close，并修正累计计数）；⑥发现并修复 `FNavigateByte` 与 `FLspEditHook` 两处注释被早前编辑挤在一起。
 - 并发写者边界：写者无活动（HEAD `8e291f3c` 即我上一刀）。本轮 allowlist 仅 +1 边（`session.editor → lsp.locations`），纯我自己的。
 - 结论：definition/references 的「Alt 键路 → 请求 → 有界泵 → 跳转叶 → 既有 NavGoTo/问题面板」全链闭环；补全/hover/signature/definition/references 五特性共用同一协调器、同一 uri/UTF-16 单源、同一陈旧口径。
+
+## R971 — T6.3 L7b outline / breadcrumb 接线（2026-11-08）
+
+- 时间：开始 2026-11-07 23:38；结束 2026-11-08 00:10（CST）。
+- 依据 `docs/plans/t6.3-remaining.md` 刀1。痛点（实测）：`LspParseDocumentSymbols` 及其 5 个纯函数（层级/过滤/breadcrumb/两形解析）自 R965 交付后**零消费者**；卡片完成标准「outline/breadcrumb 可用」未达成。
+- 改动：
+  - `editor.lsp.requests`：新增 `EditorLspServerHasDocumentSymbol(initJson)` 纯函数单源——T6.0 的 11 位能力集**没有 documentSymbol 位**（§94 裁决），故按 initialize 原文的 `documentSymbolProvider` 判（bool 取真/对象即声明开启，与 bridge `ProviderOn` 同口径），**禁止伪造第 12 位**。
+  - `session.editor`：outline 显示态（树/rows/filter/选中/计数/请求位置版本）；`EnableDocumentSymbol`（仅在 `CompLspSetCapabilities` 按上述纯函数判定时调用；未声明则 `DisableFeature`）；`OutlineStart/Apply/Close/Move/Jump/FilterKey/BuildRows/BreadcrumbText`；rows 映射成 `TEditorProblem` 行复用 `SessionViewProblemsRender`（缩进按 Depth），**零第二套列表**；跳转走 `ResolveDiagPosition` 与 definition/refs 同单源；breadcrumb 进页头缓存键 `FHeadCrumb`（光标跨符号必重算）；`Close` 清 outline。
+  - `editor.navkey`：末位追加 `naLspOutline` + `Alt+O`；`session.pas` 14 个薄转发；`loop.pas` 增 `elfDocumentSymbol` 分派。
+  - 注册：`Makefile`、`tui-suites.txt`（→52）、`module-allowlist.txt`（+1 边）、`docs/testing.md`（3689/91→3697/92）；`test_editor.lpr` 的 T4.6 腿按真实语义更新 `alt+o not nav` → `alt+o opens outline`（不绕过既有门）。
+- 验证：`test-lsp-outline-wiring` **8/8 ×3**（键表/能力门/解析层级/过滤/breadcrumb/跳转/空畸形迟到错误/关面清态）；**负控 6 组**全部精确红 → `RESTORE=IDENTICAL` 后 8/0。其中 `helper` 首轮假绿（改成恒 True 仍过），暴露门测只测了「无声明」没测「显式 false」；补 `documentSymbolProvider:false` 断言后精确红。
+- 过程故障（已修）：①叶要求 `{"result":[...]}` 包裹而非裸数组（实读 `test_lsp_symbols.Wrap` 确认，初版门测全红）；②跳转字节断言算错（16→17：`unit UnitA;` 11 + LF 1 + 列 5）；③`FHeadCrumb` 误加两次；④页头缓存键漏加 crumb 比较；⑤`FOutlineFilterPos` 是死字段已删；⑥初版能力使能写成 `Capabilities <> []`（**不严谨**：有任意能力不代表支持 documentSymbol），改为按 init 原文 `documentSymbolProvider` 判——这正是 §94 强调的「不伪造」。
+- 门：`make test-tui` **52 套件全绿**、`check-editor-1m` **12/12**（type p50 444µs / p99 561µs）、`check-modules` 3122 全登记、`tui-suites-check` 52、`docs-check`/`gen-test-count --check`/`diff --check` 全绿；提交态 `git archive` 四项独立校验 PASS。
+- 结论：卡片「outline/breadcrumb 可用」达成；能力位图解耦裁决以**纯函数单源**落地而非硬编码；剩余刀 2（rename 预览）、刀 3（L6 叶+接线）、刀 4（L8 功能门）。

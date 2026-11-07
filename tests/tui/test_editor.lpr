@@ -5354,7 +5354,9 @@ begin
   R := EditorNavKey(KeyCharEvent(Ord('o'), [kmCtrl, kmShift]).Key, npNone);
   CheckTrue(R.Action = naNone, 'ctrl+shift+o not nav');
   R := EditorNavKey(KeyCharEvent(Ord('o'), [kmAlt]).Key, npNone);
-  CheckTrue(R.Action = naNone, 'alt+o not nav');
+  { T6.3 L7b：Alt+O 已用于打开 LSP 大纲（naLspOutline）。此前是空闲键，
+    T4.6 断言 'not nav' 反映旧语义；按实际行为更新，不绕过。 }
+  CheckTrue(R.Action = naLspOutline, 'alt+o opens outline (T6.3 L7b)');
   R := EditorNavKey(KeyCharEvent(Ord('o'), []).Key, npNone);
   CheckTrue(R.Action = naNone, 'plain o not nav');
   R := EditorNavKey(KeyCharEvent(Ord('r'), [kmCtrl]).Key, npNone);

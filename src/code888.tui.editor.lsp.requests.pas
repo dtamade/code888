@@ -191,6 +191,12 @@ function EditorLspParseError(const APayloadJson: string;
   'null' 是 hover/definition 的常见合法结果，必须算 well-formed。 }
 function EditorLspPayloadWellFormed(const APayloadJson: string): Boolean;
 
+{ initialize 结果是否声明 `documentSymbolProvider`。T6.0 的 11 位能力集
+  没有 documentSymbol 位（§94 裁决），故 outline 必须由 server-advertised
+  显式使能——这是唯一真源，禁止伪造第 12 个位。 }
+function EditorLspServerHasDocumentSymbol(
+  const AInitResultJson: string): Boolean;
+
 { 行内 UTF-8 字节偏移 → LSP 的 UTF-16 code unit 列（0-based）。
   纯函数单源：bridge 的 LspUtf16ColOfByte 与编辑器补全请求共用同一份
   换算（4 字节码位 = 2 code units），不复制算法。越界按 [0, Len] 钳制。 }
@@ -317,6 +323,31 @@ var
 begin
   ClassifyPayload(APayloadJson, LKind, LCode, LMsg);
   Result := LKind <> lpkMalformed;
+end;
+
+function EditorLspServerHasDocumentSymbol(
+  const AInitResultJson: string): Boolean;
+var
+  LDoc: IJsonDocument;
+  LRoot, LCaps: TJsonValue;
+begin
+  Result := False;
+  if AInitResultJson = '' then
+    Exit;
+  LDoc := JsonParse(AInitResultJson);
+  if LDoc.HasError or (not LDoc.Root.IsObject) then
+    Exit;
+  LRoot := LDoc.Root;
+  if LRoot.ObjectHas('capabilities') and
+    LRoot.ObjectGet('capabilities').IsObject then
+    LCaps := LRoot.ObjectGet('capabilities')
+  else
+    LCaps := LRoot;
+  if not LCaps.ObjectHas('documentSymbolProvider') then
+    Exit;
+  { 与 bridge `ProviderOn` 同口径：bool 取真，对象/数组即声明开启。 }
+  Result := (not LCaps.ObjectGet('documentSymbolProvider').IsBool) or
+    LCaps.ObjectGet('documentSymbolProvider').AsBool;
 end;
 
 function EditorLspUtf16ColOfByte(const ALinePrefix: string;
