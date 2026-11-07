@@ -14596,3 +14596,26 @@
   - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
 - 结论：URL 脱敏补齐 IPv6 字面量 authority，10 个只在 URL 名单里的敏感键不再因截断漏标；方括号豁免严格限定在 authority 段内，段外结构字符仍 fail-closed，不引入第二套解析或 core.http 依赖。
 - 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R935；之后继续下一最大痛点（MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化）。
+
+## R936 — 状态行命令错误面到货消毒（2026-11-07）
+
+- 时间：开始 2026-11-07 13:15，结束 2026-11-07 18:47。
+- 目标：`tui.statusproc` 所有进入 `FDisplay` 的字段都过同一脱敏门（本仓内、非阻塞、正确性缺口）。
+- 审计发现：K107 只脱敏 `FinishRun(AText, AErr)` 的 `AText`（`FPendText := SanitizeText(AText, N)`），`FPendErr := AErr` 原样落地；`AbsorbLocked` 首败把 `'cmd_err=' + FPendErr` 直接画到 `FDisplay`。生产 `StatusCmdExecute` 的 `AErr` 多为固定文本，但注入式 `LExec` 与公开执行面可传任意含凭据的 stderr。既有 `TestFinishRunRedactsSecrets` 三条 `AErr` 全为 `''`，从未覆盖错误面。
+- 三仓依据（§3.58）：grok `xai-grok-pager/src/plugin_cmd.rs:771/786` 把 `out.stderr` 原样 `bail!` 进错误面、其 `xai-grok-secrets` 未在命令输出面复用；opencode `packages/core/src` 无 statusline 命令输出文本扫描；codex `tui/src/status/tests.rs:188` 的 `sanitize_directory` 只是测试快照的路径替换、非产品脱敏。三仓均无「命令输出/错误面统一消毒门」，本仓 K107 更严，R936 补齐其另一半。
+- 改动：
+  - `src/code888.tui.statusproc.pas`：`FinishRun` 改为 `FPendText := SanitizeText(AText, N)` + `FPendErr := SanitizeText(AErr, N)`（同一纯函数、计数各独立不参与判定）；零新扫描器/依赖边/执行路径。
+  - `tests/tui/test_statusproc.lpr`：`R936 finish run redacts error`——首败落地 + `cmd_err=` 样式保留 + URL 凭据/secret 零出现 + marker。
+- 验证：
+  - 失败优先：`stderr url credentials redacted` 红；实现后 `test_statusproc` **27/0/0**。
+  - 实现级负控：① 恢复 `FPendErr := AErr` → R936 腿红；② 移除 `AText` 脱敏 → 既有 K107 腿红（证明输出面/错误面两半各自被钉住）；逐字节还原 27/0/0。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **252/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1173/0/0**（含 R936 腿）。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3538 passed / 0 failed / 6 skipped**（= R935 3537 + R936 净 +1）。日志 `r936-pre.log` / `r936-tui-post.log` / `r936-session.log` / `r936-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3545`（+1）。
+- 结论：状态行命令的 stdout 与 stderr/错误串同门消毒，凭据不再因 `AErr` 落到 TUI 外发面；架构上保持 `shared.redact` 单源，不赌上游干净。
+- 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R936；之后继续下一最大痛点（MCP `inputSchema` 非对象需 core 反哺；verify 真源 map 惰性序列化）。

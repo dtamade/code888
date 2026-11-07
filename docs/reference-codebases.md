@@ -1295,6 +1295,31 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.shared.redact.pas`（`UrlEndAt` authority 方括号状态机：从 `SchemeEnd+1` 起扫、配对 `]`、畸形退出）、`tests/session/test_session.lpr`（`R935 redact ipv6 url query`：4 个差集键 + userinfo + JSON 行形 + 普通 URL/Markdown 正控 + 畸形未闭合不吞 JSON 结构）。负控：① 关方括号感知 → `ipv6 url state gone` 红；② authority 扫描退回 `AStart`（`://` 斜杠误关 authority）→ 同腿红；③ 去掉畸形 fail-closed 分支 → `malformed ipv6 keeps JSON valid` 红；逐字节还原绿。实现首版因 authority 起点含 `://` 自身斜杠失效（探针 `DBGURL J=13 raw=[https://]`），修正起点后 `J` 吃到完整 URL、`N=2`、`state`/`code` 标而 `user=bob`/IPv6 host/fragment 保留。
 
+### 3.58 状态行命令输出/错误面的到货消毒必须双面（R936，2026-11-07）
+
+> 触发：审计 `tui.statusproc` 的 `SanitizeText` 消费面，发现 K107 只覆盖
+> `FinishRun(AText, AErr)` 的 `AText`：`FPendText := SanitizeText(AText, N)`
+> 但 `FPendErr := AErr` 原样落地；`AbsorbLocked` 首败时把
+> `'cmd_err=' + FPendErr` 直接画到 `FDisplay`（TUI 状态行，会进终端/截图/
+> 日志采集）。生产 `StatusCmdExecute` 的 `AErr` 多为固定文本
+> （`StatusExitText`/`StatusTimedOutText`），但注入式 `LExec` 与公开执行面
+> 可传任意含凭据的 stderr/`E`。门测 `R936 finish run redacts error` 首红
+> `stderr url credentials redacted`。
+
+| 维度 | 三仓真源行为 | code888 R936 前 | R936 后 |
+|---|---|---|---|
+| 命令输出脱敏 | **grok** `xai-grok-pager/src/plugin_cmd.rs:771/786` 把 `out.stderr` 原样 `bail!("... {}", String::from_utf8_lossy(&out.stderr))` 进错误面，无消毒；其 `xai-grok-secrets/sanitizer.rs` 是导出/JSON 面，**未在命令输出面复用** | K107 只脱敏 `AText`（首行 stdout），错误面 `AErr` 不脱敏 | `FinishRun` 对 `AText` 与 `AErr` 双字段同门 `SanitizeText`；所有进入 `FDisplay` 的文本都过同一门 |
+| 状态行形态 | **opencode** `packages/core/src` 无 statusline 命令输出文本扫描；**codex** `tui/src/status/tests.rs:188` 的 `sanitize_directory` 只替换**测试快照**里的目录路径，不是产品脱敏 | 输出面已有到货消毒（K107，比三仓严） | 保持行级文本脱敏不跟踪 part/字段语义，但把「到货」定义为两个字段，不赌上游干净 |
+| 单源 | 三仓均无统一「外发命令输出消毒门」 | `shared.redact` 已是 `session.export` / `permission` / `statusproc` 三方单源，但 statusproc 只用了半个面 | 复用同一 `SanitizeText`，零新扫描器、零新依赖边、零新执行路径 |
+
+**borrow / reject**：
+- **借** 本仓 K107 的「入库前到货消毒」原则（三仓里更严的一面），把它补齐到错误字段；**拒** 学 grok 把 stderr 原样拼进错误面。
+- **拒** 以「生产 `AErr` 目前只有固定文本」为由跳过：`FDisplay` 是外发面，`LExec` 注入点与 `StatusCmdExecute` 公开面都可能带用户数据，defense-in-depth 要求两个字段同门。
+- **拒** 新增第二个脱敏函数或状态机：两次 `SanitizeText` 调用共用同一纯函数与同一标记，计数各独立但不参与判定。
+- **不声称** 拦截 ANSI 转义注入（`StatusStripEscapes` 只作用于 `AText` 首行，错误面不在本轮范围）；本轮只保证凭据不因 `AErr` 泄露。
+
+**证据落点**：`src/code888.tui.statusproc.pas`（`TStatusCmdRunner.FinishRun`）、`tests/tui/test_statusproc.lpr`（`R936 finish run redacts error`：首败落地 + `cmd_err=` 样式保留 + URL 凭据/secret 零出现 + marker）。负控：① 恢复 `FPendErr := AErr` → R936 腿红；② 移除 `AText` 脱敏 → 既有 K107 腿红（证明两半各自被钉住）；逐字节还原 `test_statusproc` **27/0/0**。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

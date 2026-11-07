@@ -510,6 +510,32 @@ begin
   end;
 end;
 
+{ R936：错误面也必须脱敏。K107 只覆盖 AText；FinishRun 把 AErr 原样
+  落 FPendErr，AbsorbLocked 再 'cmd_err=' + FPendErr 直接画到 FDisplay。
+  statusline 命令的 stderr 常含 URL 凭据 / token / 密钥，须与 AText 同门。 }
+procedure TestR936FinishRunRedactsError;
+var
+  R: TStatusCmdRunner;
+  S: string;
+begin
+  ResetFake(True, '', 'curl: https://user:pw@example.com failed (token=abc123)');
+  R := TStatusCmdRunner.Create;
+  GFake.R := R;
+  try
+    R.SetRunProc(@GFake.Start);
+    R.Configure('x', '/ws', 1);
+    R.Pump(0, True); R.Pump(1, True);
+    CheckTrue(R.ConsumeDisplay(S), 'first-ever failure paints');
+    CheckTrue(Pos('cmd_err=', S) > 0, 'error style kept');
+    CheckTrue(Pos('user:pw@', S) = 0, 'stderr url credentials redacted');
+    CheckTrue(Pos('abc123', S) = 0, 'stderr secret redacted');
+    CheckTrue(Pos('[redacted]', S) > 0, 'stderr marker present');
+  finally
+    GFake.R := nil;
+    R.Free;
+  end;
+end;
+
 { K106 D1: BuildStatusPayload 纯函数 + stdin JSON 管道 }
 procedure TestBuildStatusPayload;
 var
@@ -871,6 +897,7 @@ begin
   T.Test('RequestRefresh retains while busy (K104-4)', @TestRequestRefreshRetainsWhileBusy);
   T.Test('BuildStatusPayload (K106-D1)', @TestBuildStatusPayload);
   T.Test('finish run redacts secrets (K107)', @TestFinishRunRedactsSecrets);
+  T.Test('R936 finish run redacts error', @TestR936FinishRunRedactsError);
   T.Test('stdin JSON piped (K106-D1)', @TestStdinJsonPiped);
   T.Test('FilterEnv pure (K106-D3)', @TestFilterEnvPure);
   T.Test('BASH_ENV hygiene (K106-D3)', @TestEnvHygieneReal);

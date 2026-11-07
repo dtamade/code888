@@ -807,10 +807,14 @@ var
 begin
   FMu.Acquire;
   try
-    { K107：到货消毒——入库前先过 shared.redact.SanitizeText（secret 键/
-      Bearer/PEM 整块 → '[redacted]' 系；干净文本零拷贝无损）；污染永不落地 FDisplay }
+    { K107 / R936：到货消毒——AText 与 AErr 两个落地 FDisplay 的字段都过
+      shared.redact.SanitizeText（secret 键/Bearer/PEM/裸 token/URL 凭据 →
+      '[redacted]' 系；干净文本零拷贝无损）。旧实现只脱敏 AText，AErr 原样
+      落 FPendErr → AbsorbLocked 画成 'cmd_err=' + 原文；statusline 命令的
+      stderr/注入式 LExec 的错误串常含 URL 凭据与 token，属同一外发面，
+      必须由同一门兜底，不赌上游一定干净。两次独立计数不参与判定。 }
     FPendText := SanitizeText(AText, N);
-    FPendErr := AErr;
+    FPendErr := SanitizeText(AErr, N);
     FPendDone := True;
   finally
     FMu.Release;
