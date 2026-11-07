@@ -2411,6 +2411,12 @@ end;
 - **性能要求**：补全 ≤ 100ms 首屏；hover ≤ 200ms；不阻塞输入。
 - **兼容/迁移**：本地补全保留；LSP 可选。
 - **完成标准**：能力矩阵绿；outline/breadcrumb 可用；降级明确。
+- **状态**：**DONE 2026-11-08（R955–R975）**。L0 能力协商 → L1 协调器 → L2 补全
+  → L3 hover/签名 → L4 跳转 → L5 重命名 → L6 code action/format → L7 outline/
+  breadcrumb → L8 G3F 能力矩阵门，逐刀提交。`make check-editor-lsp-functional`
+  7/7 行 / 22 组断言全绿（假 server 30 模式）；详见 `CONTRACT.md` §94（开工裁决）
+  + §95（交付收口与门测抓出的 12 个真实缺陷）。**未做**：去尾空格选区版、命令面板
+  UI 入口、`source.fixAll` 批量、`workspace/executeCommand`（§95 F 已记账）。
 
 #### T6.4 语义 token 与 inlay hints（3d）
 

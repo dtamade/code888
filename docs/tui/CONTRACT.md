@@ -5977,3 +5977,101 @@ B 不剥反引号 → `hover normalize` 红（`` line1 `code` ``）；C 不拦 e
 **未做（如实记账）**：本刀只落纯解析叶，**不发起请求、不绘制浮层、不接键路**——hover 触发
 （光标静止 300ms）/浮层绘制（`ModalRenderBox`+`SessionViewModalPopupRow`）/signature 上下文判定
 属 L3 后续接线刀；`documentSymbol` 的 outline 属 L7。
+
+---
+
+## 95. T6.3 实现收口 — L0–L8 交付与 G3F 能力矩阵（2026-11-08，R975）
+
+> §94 是**开工裁决**（分层/不变量/红线）；本节是**交付收口**：逐刀提交、端到端
+> 门测、以及实现过程中被门测抓出并修掉的真实缺陷。二者共同构成本卡设计单源。
+
+### A. 交付清单（每刀一个提交，均过全门 + 负控）
+
+| 刀 | 提交 | 内容 |
+|---|---|---|
+| L0 | `37ec2f8c` | `LspInitializeParams` 补齐 9 项 ClientCapabilities（此前只声明 4 项，另 7 特性恒不可协商） |
+| 裁决 | `fbfa5cd9` / §94 | 单槽 + gen、五不变量、能力位图解耦、红线 |
+| L1 | `48d7ebaf` | `editor.lsp.requests` 每特性单槽协调器（有界 64/拍、错误即结果、畸形 fail-soft） |
+| L2 | `e7a5733e` | `editor.lsp.complete` 结果解析 + 合并去重（LSP 优先、大小写不敏感、帽 200） |
+| L2b | `e354af5f` | 补全接线（能力门/触发闸/params 单源/`PumpLspResponses`） |
+| L2c | `429d3705` | 补全候选完整性三缺陷（本地空阻塞请求 / 触发字符无通路 / 结果不能撑起弹层）+ 会话序号 |
+| L3 | `f4c179f1` + `daf03175` | hover/signature 解析叶 + 绘制叶 |
+| L3b | `05efd4ef` | hover 接线（驻留计时/三重陈旧/关面清态） |
+| L3c | `8e291f3c` | signature 接线（上下文闸/页脚优先/本地回退） |
+| L4 | `3bb78ea2` + `c4aa4383` | definition/references 跳转叶 + 接线（Alt+D/F、复用 `NavGoTo` 与问题面板） |
+| L5 | `df2fd55d` + `4f6dcc93` | WorkspaceEdit 提案叶 + rename 预览接线（逆序应用、单撤销步、不写盘） |
+| L6 | `269b6585` + `507bc29f` | codeAction/format 解析叶 + 接线（Alt+A / Alt+Shift+F、edit 形复用 rename 通道、本地去尾空格） |
+| L7 | `4248bef9` + `abb74c44` | documentSymbol 树 + outline/breadcrumb 接线（Alt+O） |
+| 审查 | `dadfe8f0` | 全量回审：7 个真实缺陷（性能 3 / 正确性 3 / 诚实性 2） |
+| L8 | `83e95612` | **G3F 能力矩阵端到端门** + 假 server 30 模式 |
+
+### B. G3F 能力矩阵（卡片 §10.4.1 逐行落地）
+
+命令：`make check-editor-lsp-functional`（先跑假 server 30 模式形状自检，再跑
+Pascal 端到端；顺序不可倒——假 server 自身坏掉时 Pascal 失败点会误导）。
+
+| G3F 行 | 假 server 模式 | 端到端断言 |
+|---|---|---|
+| 诊断 | `cap-diagnostics` | 三严重度（1/2/4）一次发布；store 分组正确 |
+| 补全 | `cap-completion` / `-empty` / `-huge` | 3 项解析；空结果合法不弹；400 项被帽到 200 且计 `DroppedItems` |
+| hover/签名 | `cap-hover` / `-empty` / `cap-signature` / `-multi` | 内容可见/空不可见；activeParameter 与 activeSignature 保留 |
+| 跳转 | `cap-definition` / `-null` / `cap-references` / `-multi` | 单/多目标解析；null 不可见；跨文件计数 |
+| 重命名 | `cap-rename` / `-multi` / `-conflict` | 提案文件数/编辑数；异文件取不到全文时**整单拒绝**（不猜字节） |
+| codeAction/format | `cap-codeaction` / `-empty` / `cap-format` / `-fail` | edit 形可应用 / command 形保留可见 + 原因；format 去尾空格；error fail-soft |
+| documentSymbol | `cap-symbols` / `-empty` / `-nested` | 层级计数；空不可见；三层 breadcrumb 路径 |
+
+矩阵覆盖由 `test_lsp_functional` 末尾断言强制：任一行计 0 即 `Halt(1)`
+（`G3F COVERAGE GAP`）。实测 **7/7 行 / 22 组断言 / ~2.3s**。
+
+`make check-editor-lsp` 聚合 T6.1 既有异常矩阵（`test_lsp_client` 47/47 +
+`test_lsp_requests` 8/8 + selftest）；**不假装 T6.5 已完成**——T6.5 的完整异常
+矩阵（崩溃/乱序/坏 JSON 全场景）仍归其自身卡片。
+
+### C. 门测抓出并修掉的真实缺陷（不是设计假设，是实测）
+
+| # | 缺陷 | 影响 | 修法 |
+|---|---|---|---|
+| 1 | `LspInitializeParams` 只声明 4/9 能力 | 另 7 特性恒不可协商、菜单全灰 | L0 补齐 |
+| 2 | 本地空候选时 `CompOpen` 先关面 | 新文件 / `str.` 后 LSP 从不被问 | L2c |
+| 3 | `triggerCharacters` 无独立通路 | server 声明形同虚设 | L2c |
+| 4 | `if not FCompOpen then` 丢弃结果 | 本地空时结果永远不显示 | L2c |
+| 5 | `Merge` O(n²) 重算 `LowerCase` | 1880µs/次 → 180µs（10.4×） | R969 |
+| 6 | `Poll` 每帧预分配 64 条结果 | ~300KB/s 分配噪声 | R969 |
+| 7 | 打开失败三路径泄漏待决跳转 | 下次手动开文件被莫名跳走 | R969 |
+| 8 | `Close` 只清补全 | hover/签名/引用/待决跳转跨文档残留 | R969 |
+| 9 | 跨文件跳转传字节 0 | 目标文件停在文首而非定义处 | R967 |
+| 10 | rename 仅靠叶的 version 校验 | `version:null` 时陈旧提案仍可应用 | R972 |
+| 11 | **`LspParseDocumentSymbols` 只吃 `result` 包裹形** | **outline 在生产路径从未工作**（单测用包裹形所以一直绿） | R975 |
+| 12 | `ok_capabilities()` 缺 signature/documentSymbol | 两项能力不可协商 | R975 |
+
+第 11 条是最重要的一条：**单元门测全绿但生产路径坏掉**，只有端到端能力矩阵
+能发现。这也是 L8 必须存在、且必须跑真进程的理由。
+
+### D. 降级明确（卡片要求逐条）
+
+- LSP 未启用 / 能力未声明 → 零请求、菜单灰显、键路给 `SetNote` 提示，本地补全
+  与本地命令零改可用。
+- 空结果 / null / 畸形 / 超时 / 取消 → 不弹空面板、不产生空撤销步、不改文。
+- `workspace/executeCommand` 命令形 code action → **不执行**，保留可见 + 写明原因
+  （`ActionRefusedCount` 可观测）。
+- 多文件 rename 的异文件 → **不写盘**，叶按 `elcMalformed` 整单拒绝（不猜字节）。
+- `documentSymbol` 在 11 位能力集中无位（§94）→ 按 initialize 原文的
+  `documentSymbolProvider` 显式使能，禁止伪造第 12 位。
+
+### E. 性能（门内实测）
+
+| 门 | 值 | 实测 |
+|---|---|---|
+| 1MiB typing | p50 ≤500µs / p99 ≤1ms | 421µs / 539µs |
+| 补全合并 | ≤100ms 首屏（卡片） | 180µs/次（200+200） |
+| 响应泵 | 64/拍有界 | 常量门测钉住 |
+| 功能门耗时 | ≤60s（卡片） | ~2.3s |
+
+### F. 已知未做（如实记账，不假装完成）
+
+- 去尾空格当前作用**全文件**；卡片「选区」版需按行裁剪。
+- 命令面板（T4.5）尚未接 `ActionStart` / `FormatStart` / `TrimTrailingWhitespace`
+  的 UI 列举入口（键路已通）。
+- `source.fixAll` 批量叠加语义不做（按单条 action 应用）。
+- `workspace/executeCommand` 命令形 code action 不做（T6.3b 或 caps 灰显）。
+- 语义 token / inlay hints 归 T6.4；T6.5 完整异常矩阵归其自身卡片。
