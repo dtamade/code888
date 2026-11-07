@@ -120,19 +120,20 @@ proto_denied() {
 # view(21)：blockrender/dirty/input/layout/modal/render/render.row/review/scroll/
 #   scrollback.*(7)/selection/terminal/tree/tree.nav/tree.tokens
 # session(10)：session/session.*(9)
-# feature(24)：mermaid/mermaid.*(6)/syntax/complete/slash/motion/statusproc/
+# feature(26)：mermaid/mermaid.*(6)/syntax/complete/slash/motion/statusproc/
 #   theme/img/link/keybinds/escape/clipimage/filepane（image 伴生，归 feature；
 #   filepane 为 FM 文件面纯单元，归 feature）+ editor.doc/highlight/
 #   paste/filestate（E-EDITOR 家族 4；filestate = E2-T1 编辑状态机装配面）
-#   + editor.lsp（T6.0 LSP 窄口纯契约，零 IO/线程）+ editor.lsp.requests（T6.3 L1 特性请求编排纯模型）+ lsp.bridge（T6.1 L4 编辑器语义桥）
+#   + editor.lsp（T6.0 LSP 窄口纯契约）+ editor.lsp.requests（T6.3 L1 请求编排纯模型）
+#   + editor.lsp.complete（T6.3 L2 补全结果→候选纯模型）+ lsp.bridge（T6.1 L4 编辑器语义桥）
 #   + editor.diagnostics（T6.2 L1 诊断纯模型）+ editor.problems（T6.2 L3 问题面板纯模型）
-#   （udssnap 走下方单列分支，不计入本 24）
+#   （udssnap 走下方单列分支，不计入本 26）
 tui_dom() {
   case "$1" in
     code888.tui.app|code888.tui.app.status|code888.tui.app.view|code888.tui.loop|code888.tui.loop.services|code888.tui.port|code888.tui.facade|code888.tui.launch|code888.tui.launch.policy|code888.tui.runtimeport|code888.tui.runtimeport.cells|code888.tui.foldpersist|code888.tui.memo|code888.tui.memostore|code888.tui.themeconfig) echo core ;;
     code888.tui.blockrender|code888.tui.dirty|code888.tui.input|code888.tui.layout|code888.tui.modal|code888.tui.render|code888.tui.render.row|code888.tui.rowrender|code888.tui.review|code888.tui.scroll|code888.tui.scrollback.compat|code888.tui.scrollback.layout|code888.tui.scrollback.mermaid|code888.tui.scrollback.model|code888.tui.scrollback.projection|code888.tui.scrollback.types|code888.tui.scrollback.viewport|code888.tui.selection|code888.tui.terminal|code888.tui.tree|code888.tui.tree.nav|code888.tui.tree.tokens) echo view ;;
     code888.tui.session|code888.tui.session.*) echo session ;;
-    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.editor.doc|code888.tui.editor.highlight|code888.tui.editor.paste|code888.tui.editor.filestate|code888.tui.editor.lsp|code888.tui.editor.lsp.requests|code888.tui.editor.diagnostics|code888.tui.editor.problems|code888.tui.lsp.bridge) echo feature ;;
+    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.editor.doc|code888.tui.editor.highlight|code888.tui.editor.paste|code888.tui.editor.filestate|code888.tui.editor.lsp|code888.tui.editor.lsp.requests|code888.tui.editor.lsp.complete|code888.tui.editor.diagnostics|code888.tui.editor.problems|code888.tui.lsp.bridge) echo feature ;;
     # D2 L1 UDS 快照订阅客户端面：tui 域内唯一允许 uses server.* 的例外
     #（见 docs/tui/tests/focused-gate.md TC-DEP-003 L1 注记；只读使用
     # server.udsrpc/discover/rpc/client，不改 server 行为）
@@ -177,7 +178,7 @@ tui_denied() {
       return 1 ;;
   esac
   case "$unit" in
-    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.settings|code888.tui.udssnap|code888.tui.editor.doc|code888.tui.editor.highlight|code888.tui.editor.paste|code888.tui.editor.filestate|code888.tui.editor.lsp|code888.tui.editor.lsp.requests|code888.tui.editor.diagnostics|code888.tui.editor.problems|code888.tui.lsp.bridge)
+    code888.tui.mermaid|code888.tui.mermaid.*|code888.tui.syntax|code888.tui.complete|code888.tui.slash|code888.tui.motion|code888.tui.statusproc|code888.tui.theme|code888.tui.img|code888.tui.link|code888.tui.keybinds|code888.tui.escape|code888.tui.clipimage|code888.tui.filepane|code888.tui.settings|code888.tui.udssnap|code888.tui.editor.doc|code888.tui.editor.highlight|code888.tui.editor.paste|code888.tui.editor.filestate|code888.tui.editor.lsp|code888.tui.editor.lsp.requests|code888.tui.editor.lsp.complete|code888.tui.editor.diagnostics|code888.tui.editor.problems|code888.tui.lsp.bridge)
       case "$dep" in code888.tui.session|code888.tui.session.*) return 0 ;; esac
       case "$dep" in code888.tui.app|code888.tui.loop|code888.tui.loop.services|code888.tui.launch|code888.tui.facade|code888.tui.runtimeport) return 0 ;; esac
       return 1 ;;

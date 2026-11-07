@@ -47,3 +47,4 @@ test_problems
 test_lsp_session
 test_lsp_assembly
 test_lsp_requests
+test_lsp_complete
