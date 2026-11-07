@@ -1840,6 +1840,10 @@ code888.tui.editor.lsp.requests	code888.tui.editor.lsp	baseline	-
 code888.tui.editor.lsp.requests	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.requests	nextpas.core.json	baseline	-
 code888.tui.editor.lsp.requests	nextpas.core.json.value	baseline	-
+code888.tui.editor.lsp.symbols	nextpas.core.base	baseline	-
+code888.tui.editor.lsp.symbols	nextpas.core.json	baseline	-
+code888.tui.editor.lsp.symbols	nextpas.core.json.value	baseline	-
+code888.tui.editor.lsp.symbols	nextpas.core.text.conv	baseline	-
 code888.tui.editor.mouse	code888.tui.editor.command	baseline	-
 code888.tui.editor.mouse	code888.tui.editor.view	baseline	-
 code888.tui.editor.mouse	code888.tui.port	baseline	-

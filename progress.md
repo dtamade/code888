@@ -14973,3 +14973,37 @@
 - 并发写者边界：本轮期间对方在 `loop.pas`/`session.editor.pas`/`session.pas` 写 L3/L4 接线（未提交）；其 `session.editor` 已真实 `uses` 我的 `lsp.hover`+`view.lspinfo` 两叶，对应 2 条 allowlist 边随本次 regen 入库（合法且必然）。本轮未读取/未打包/未修改对方 3 个 WIP 文件。
 - 未做（如实记账）：本刀只有**提案模型**；预览浮层（`session.view.rename`）、确认后逐文件事务应用、`codeAction` 选单、`formatting` 接线、本地「去尾空格」命令均属 L5/L6 接线刀。
 - 结论：rename/format/codeAction 的共用「解析 + 版本校验 + 重叠拒绝」内核已就位。下一步：L7 `documentSymbol` 层级树（outline/breadcrumb），或 L6 的本地命令叶。
+
+## R964 — T6.3 L3b hover 浮层接线（2026-11-07）
+
+- 时间：开始 2026-11-07 17:42；结束 2026-11-07 18:05（CST）。
+- 最大痛点（实测非记忆）：`grep -rn 'LspParseHover|EditorLspHoverVisible|LspParseSignatureHelp' src/` 除自身单元外**零命中**；`grep -rn 'session.view.lspinfo' src/` 同样零消费点；`session.editor` 里 hover 相关代码 **0 处**。即 L3 的解析叶（R959）与绘制叶（R960）都已交付，但**用户按不出 hover**——这是当时最大的可见缺口。
+- 改动：
+  - `session.editor`：hover 显示态（`FHoverOn/FHover/FHoverPos/FHoverVersion/FHoverTitle` + 三个计数）+ `HoverStart/HoverApply/HoverClose/HoverActive/HoverRender` + `HoverRenderOverlay`（帧内绘制）+ 6 个门测探针。核心正确性：位置/版本/caret 三重校验（结果位置、请求版本、当前 caret、当前版本必须同时相符），**旧位置的 hover 比不弹更糟**；错误/超时/取消只计数不渲染；null/空 contents/畸形一律清浮层不留残影；`HoverClose` 撤 pending 且把 pos/version 置 -1，迟到结果无法复活。
+  - `session.pas`：10 个薄转发（loop 不穿透页控）。
+  - `loop.pas`：`PumpHoverDwell`（每拍；caret 一变即关浮层+重置计时+为新位置重新武装；静止 ≥ 阈值才发；同一 caret 只发一次）+ `HoverParamsOf`（uri/UTF-16 列复用补全单源）+ `HoverDwellMsFromEnv`（`CODE888_TUI_LSP_HOVER_MS`，默认 300ms，钳 50–5000ms，防误配成请求风暴或永不触发）+ tick 调用点 + `PumpLspResponses` 增 hover 分派。
+  - 绘制复用补全已算好的 caret 屏幕锚点 `FCompCaretX/Y`（不重算坐标），画在 `CompRender` 之后（两浮层不打架）。
+  - 注册：`Makefile`（目标 + nested 依赖/配方 + .PHONY）、`scripts/tui-suites.txt`（→46）、`docs/testing.md`。
+- 验证：`test-lsp-hover-wiring` **6/6 ×3**（能力门/显示/陈旧/错误/空畸形/关闭重开）；**负控 6 组**——4 组精确红（stale-pos、stale-version、error guard、close cancel），`RESTORE=IDENTICAL` 后 6/0；**2 组按设计不红**（页控能力门、空内容守卫）——协调层 `Request` 内已有 GateOf、解析叶 `LspParseHover` 对 null/空/坏 JSON 本就返回 False，页控那两道是**双层防御的第二层**，不是唯一防线。已在门测注释里如实记账，不伪造红。`make test-tui` **45 套件全绿**、`check-editor-1m` **12/12**（type p50 401µs / p99 520µs）、`tui-suites-check` 46、`docs-check`/`gen-test-count --check`/`diff --check` 全绿；提交态 `git archive` 四项（count/suites/allowlist regen/check-modules）全 PASS。
+- 并发写者边界（本轮复杂）：期间写者提交了 L5 `df2fd55d`（R963 WorkspaceEdit），并**实时在写 L7 symbols**（`src/code888.tui.editor.lsp.symbols.pas` + `tests/tui/test_lsp_symbols.lpr` 未跟踪）。两处交叉：①写者 R963 regen allowlist 时把我当时在树的 hover 接线边一并入库，故本轮**不需要改 allowlist**（HEAD 已含 `session.editor→lsp.hover` 与 `→session.view.lspinfo`）；②我提交时 `docs/testing.md` 的计数 3666 含写者 symbols 的 6 条腿，导致**提交态** `gen-test-count` 红——已 `--amend` 改为提交态真实值 3660，再把工作树恢复为 3666（含写者 WIP），两边各自自洽。写者 symbols 两文件与其 4 条 allowlist 边全程未读、未改、未打包。
+- 结论：hover 链路 L3 解析 + 绘制 + L3b 触发/显示/陈旧/关闭已闭环；补全与 hover 共用同一套协调器、同一套 uri/UTF-16 单源、同一套陈旧丢弃口径。
+
+## R965 — T6.3 L7 documentSymbol 层级树纯解析叶（2026-11-07）
+
+- 时间：开始 2026-11-07 18:10；结束 2026-11-07 18:22（CST）。
+- 目标：outline 面板与页头 breadcrumb 都需要 `documentSymbol` 的**层级结构**；L1 已能发请求，但结果无任何 tui 侧消费者。
+- 最大痛点（实测非记忆）：codec 的 `LspParseSymbols` 只能给**展平**列表（`CollectDocSymbols` 用 `APrefix + '.' + Name` 拼字符串表达层级，实读 460–520 行）——那是喂 agent 文本的形态。outline 需要缩进/折叠/父链，breadcrumb 需要「光标所在最深符号的祖先路径」；靠字符串前缀还原层级在名字含 `.` 时**必然歧义**。故 L7 必须有真树解析（语义不同，不是重复造轮子）。
+- 改动（4 文件增量）：
+  - `src/code888.tui.editor.lsp.symbols.pas`（新，layer 4 纯叶）：`LspParseDocumentSymbols` 吸收 `DocumentSymbol`（`selectionRange` 起点 + `range` 终点 + 递归 `children`）与 `SymbolInformation`（`location.uri` 同文件过滤 + `containerName`）两种形状，**混合数组两遍分流**；`TEditorLspSymbolTree{Nodes,Count,Roots,Truncated,FlatOnly}`，节点含 `Depth/Parent/Children[]`（下标而非指针，值语义可拷贝）；`EditorLspSymbolPathAt` 求光标所在最深符号的祖先链（同深度取**范围更小**者）；`EditorLspSymbolsFiltered` 前缀过滤**保留祖先**（否则树断链）；`EditorLspSymbolText`/`EditorLspBreadcrumbText`。
+  - `tests/tui/test_lsp_symbols.lpr`（新，6 腿）：层级树 + breadcrumb（三层嵌套、光标在各层/符号外/文件末）、SymbolInformation 扁平（同文件/异文件过滤、零宽节点）、混合形状分流、同深度取小范围、过滤保留祖先、帽 4096 + 8 类失败 + 便捷边界。
+  - `Makefile`（规则+`test-lsp-symbols`+nested dep+run）、`scripts/tui-suites.txt`（46→47）、`scripts/module-allowlist.txt`（regen，本叶 4 边）、`docs/testing.md`（86/3666→87/3666）。
+- 关键实测修正（3 处，均为门测抓到）：
+  1. **零宽节点 breadcrumb 恒 miss**：`SymbolInformation` 的 `range` 起点=终点极常见，首版 `ContainsPosition` 用 `ACharacter > EndCharacter` 判尾，恰好落在起点也判 miss。改为「零宽（EndLine=Line 且 EndChar=StartChar）退化为同行即命中」。
+  2. **无位置节点生成 0:0 假节点**：`{"name":"a"}` 这类既无 `selectionRange` 也无 `range` 的条目首版会建节点（不可跳转、breadcrumb 会误命中）。改为显式丢弃。
+  3. `selectionRange` / `range` 取值逻辑首版写成「先 range 再 selectionRange 再 range」的自相矛盾序列（实测起点仍是 range.start，负控 A 立刻红）。改为「先 selectionRange 取起点、range 取终点，缺一退化」。
+  - 另：`TIntegerArray` 在 `core.base` **不存在**（只在 `git.native.status.base`/`tls.openssl` 内部有同名类型），改为本单元自声明 `TEditorLspIndexArray`，不引入跨域依赖；注释里的 `*/` 会提前闭合 `{ }`（Pascal 不支持该闭合符），一并修掉。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_lsp_symbols` **6/6 ×2**（私有 `-FU`）；`gen-test-count --check` PASS（3666/87）、`docs-check` PASS、`tui-suites-check` PASS（47）、`check-modules` edges=3120 registered=3120 unregistered=0、`diff --check` 0。
+- 负控（红→逐字节还原绿，3 组）：A 起点改用 `range.start`（含前置注释）→ `root selection char (identifier): expected 6` 红；B 不过滤异文件 `SymbolInformation` → `foreign file filtered out: expected 1` 红；C 过滤不保留祖先 → `beta hit keeps ancestor: expected 2` 红；三组均 `RESTORE=IDENTICAL` 后 6/0。
+- 并发写者边界：本轮期间对方提交 `b6d9a0d0`/`05efd4ef`（L3b hover 接线，R964），并把我的 symbols 注册行覆盖掉（Makefile/suites 归零）——已重新注册并核对 47 集合相等。R964 progress 块是其源码的配套记录，保留原文不删。本轮只提交自己的 2 个新文件 + 4 个登记项（含对方 R964 记录）。
+- 未做（如实记账）：本刀只有**树模型**；outline 面板（复用 picker 形态）、页头 breadcrumb 绘制与随光标刷新、`textDocument/documentSymbol` 接线属 L7 接线刀。
+- 结论：outline/breadcrumb 的数据内核就位。T6.3 纯模型侧已全部落地（L1 请求编排 / L2 补全 / L3 hover+签名解析+绘制 / L4 跳转目标 / L5 编辑提案 / L7 符号树），剩余为各刀接线与 L8 功能门。
