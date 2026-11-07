@@ -265,6 +265,11 @@ type
     FCompLspApplied: Integer;              { 成功合并次数 }
     FCompLspError: Integer;                { 错误响应次数（含超时/取消） }
     FCompLspParamsFn: TEditorCompLspParamsFn; { loop 注入的 params 构造口 }
+    { T6.3 L2c：补全会话序号。每次 CompOpen/CompClose 递增；LSP 结果必须
+      与发起时的序号一致才采用——「弹层关过」与「caret 恰好为 0」能区分开，
+      避免 Esc 关掉后被迟到结果复活（FCompStart+FCompLen 在 caret=0 时会误通过）。 }
+    FCompSession: Int64;
+    FCompReqSession: Int64;                { 发起 LSP 请求时的会话号 }
     { T6.3 L3b：hover 浮层态（纯数据；绘制走 session.view.lspinfo 单源）。
       触发规则：光标静止 N 拍后请求（由 loop 计时，页控不持时钟）；结果
       按 (pos, doc_version) 二次校验，与补全同一套陈旧丢弃口径。
@@ -491,6 +496,8 @@ type
     { T6.3 L2b 门测只读探针（未开面走安全缺省；不参与渲染）。 }
     procedure CompProbeOpen(const APrefix: string);
     procedure CompProbeClose;
+    { 门测探针：走一次编辑器吞键后的自动触发路径（triggerCharacters 通路）。 }
+    procedure CompProbeAfterEdit;
     function CompOpenState: Boolean;
     function CompItemCount: Integer;
     function CompItemText(AIndex: Integer): string;
@@ -2516,6 +2523,11 @@ begin
   CompClose;
 end;
 
+procedure TEditorPageCtl.CompProbeAfterEdit;
+begin
+  CompAfterEdit;
+end;
+
 function TEditorPageCtl.CompItemCount: Integer;
 begin
   Result := System.Length(FCompItems);
@@ -3189,6 +3201,7 @@ begin
   FCompLspWanted := True;
   { 同 kind pending 由协调层 Cancel 旧 id 并覆盖。Pos/DocVersion 记入槽，
     响应回来做二次校验（与协调层三重丢弃互补）。 }
+  FCompReqSession := FCompSession;
   LId := FCompLsp.Request(elfCompletion, LParams,
     FEd.Editor.CaretByte, FDocVersion);
   FCompLspRequested := LId <> 0;
@@ -3210,26 +3223,25 @@ begin
   LParse := EditorLspCompletionParse(AResult.PayloadJson);
   if LParse.Malformed or (System.Length(LParse.Items) = 0) then
     Exit;                              { 畸形/空结果：保持本地候选不动 }
-  { 弹层已关（结果迟到）：不强行弹出，只按陈旧计（下次触发会重发）。 }
-  if not FCompOpen then
+  { T6.3 L2c：本地无候选时 LSP 可以撑起弹层（此时 FCompOpen 为 False 是
+    正常中间态，不是「迟到」）。判据看的是「发起时的 token 上下文是否仍是
+    当前上下文」，而不是弹层开关。 }
+  if (FEd.Editor = nil) or (AResult.DocVersion <> FDocVersion) or
+    (FCompSession <> FCompReqSession) or
+    (FEd.Editor.CaretByte <> FCompStart + FCompLen) then
   begin
     Inc(FCompLspStale);
     Exit;
   end;
-  { 二次校验：发起后 caret 或文档版本已变 → 作废。 }
-  if (AResult.Pos <> FEd.Editor.CaretByte) or
-    (AResult.DocVersion <> FDocVersion) then
-  begin
-    Inc(FCompLspStale);
-    Exit;
-  end;
-  { 与既有弹层合并：LSP 优先、大小写不敏感去重、稳定序、同一帽。 }
+  { 与既有弹层合并：LSP 优先、大小写不敏感去重、稳定序、同一帽。
+    本地为空（FCompSource=nil）时等价于「纯 LSP 候选」。 }
   LMerged := EditorLspCompletionMerge(LParse.Items, FCompSource,
     CODE888_TUI_EDIT_COMPLETE_MAX);
   if System.Length(LMerged) = 0 then
     Exit;
   FCompSource := LMerged;
   FCompItems := System.Copy(LMerged, 0, System.Length(LMerged));
+  FCompOpen := True;                   { LSP 结果可撑起弹层（本地空时） }
   FCompRev := FEd.TokenRevision;
   if FCompSel >= System.Length(FCompItems) then
     FCompSel := System.Length(FCompItems) - 1;
@@ -3246,6 +3258,7 @@ begin
   if FCompBoxW > 0 then
     for LI := FCompBoxY to FCompBoxY + FCompBoxH - 1 do
       FRowService.Invalidate(LI);
+  Inc(FCompSession);                   { 关面即作废所有在飞结果 }
   FCompOpen := False;
   FCompSource := nil;
   FCompItems := nil;
@@ -3412,7 +3425,20 @@ begin
   System.SetLength(LSource, LN);
   if LN = 0 then
   begin
-    CompClose;
+    { T6.3 L2c：本地无候选**不等于**该关弹层——LSP 可能正是唯一来源
+      （新文件、`str.` 之后、仅有 LSP 索引的符号）。这里不再 CompClose，
+      而是先记下「等待 LSP 撑起弹层」的意图，让 CompLspStart 有机会发请求；
+      结果回来时由 CompLspApply 决定是否开面，超时/空结果再自然关闭。
+      注意：这也修掉了「triggerCharacters 被本地空候选抢先关掉」的死角。 }
+    FCompSource := nil;
+    FCompItems := nil;
+    FCompSel := 0;
+    FCompStart := FEd.Editor.CaretByte - LTok.Len;
+    FCompLen := LTok.Len;
+    FCompPrefix := APrefix;
+    FCompRev := FEd.TokenRevision;
+    Inc(FCompSession);
+    CompLspStart(APrefix, AManual);
     Exit;
   end;
   FCompSource := LSource;
@@ -3425,6 +3451,7 @@ begin
   FCompRev := FEd.TokenRevision;
   { T6.3 L2b：本地候选已就绪，异步补 LSP 项（能力门 + 触发闸在内部判）。
     LSP 缺席时本调用零请求，弹层语义与既有一致。 }
+  Inc(FCompSession);
   CompLspStart(APrefix, AManual);
 end;
 
@@ -3476,11 +3503,31 @@ procedure TEditorPageCtl.CompAfterEdit;
 var
   LPrefix: string;
   LStart: Integer;
+  LLastCh: Char;
+  LLinePrefix: string;
+  LTriggerHit: Boolean;
 begin
   if not FEd.IsOpen then
     Exit;
+  { T6.3 L2c：triggerCharacters 必须有独立通路。打 `.` 后 caret 左侧 token 为空，
+    旧逻辑走 CompTokenFromLine=False 直接关弹层，server 声明的触发字符形同
+    虚设。这里先判「刚输入的字符是否 server 触发字符」——命中则以空前缀请求。
+    取值用 caret 行前缀的末字节（O(行内)，不碰 `EditorContent` 全文复制）。 }
+  LLinePrefix := FEd.CaretLinePrefix;
+  LLastCh := #0;
+  if LLinePrefix <> '' then
+    LLastCh := LLinePrefix[System.Length(LLinePrefix)];
+  LTriggerHit := (LLastCh <> #0) and CompLspTriggerOf(LLastCh);
   if not CompTokenFromLine(LPrefix, LStart) then
   begin
+    if LTriggerHit then
+    begin
+      { 空前缀 + 触发字符：只可能来自 LSP。走 AManual=True 是因为自动路径的
+        `prefix>=2` 门槛会把空前缀直接挡掉——触发字符本身就是免责条件
+        （这与 `CompLspStart` 内部的 triggerCharacter 判定同一条规则）。 }
+      CompOpen('', True);
+      Exit;
+    end;
     if FCompOpen then
       CompClose;
     Exit;

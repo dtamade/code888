@@ -15023,3 +15023,23 @@
 - 过程故障（已修）：①`SetCaret` 是 core `IInputEditor` 的 private 成员，探测改用公开移动方法组合；②测试字符串 `'no '(' context'` 未转义单引号；③`TEditorLspSignature.Label` 实际字段名是 `LabelText`。
 - 并发写者边界：写者期间提交 L7 `4248bef9`（R965 documentSymbol 树），工作树干净基线。本轮 `scripts/module-allowlist.txt` **零改动**——signature 接线未新增单元依赖，复用 hover 那刀已登记的边（`session.editor→lsp.hover` / `→session.view.lspinfo` 等在 HEAD 内）。
 - 结论：signature 的「上下文闸 → 请求 → 有界泵 → 解析叶 → 页脚优先/浮层富渲染 → 本地回退」全链闭环；补全/hover/signature 三者共用同一协调器、同一 uri/UTF-16 单源、同一驻留计时、同一陈旧丢弃口径。
+
+## R967 — T6.3 L4b definition 跳转 + references 列表接线（2026-11-08）
+
+- 时间：开始 2026-11-07 18:31；结束 2026-11-07 19:20（CST）。
+- 最大痛点（实测非记忆）：`grep -rn 'LspParseLocationsForJump|EditorLspFirstLocation|EditorLspLocationText' src/` 除自身单元外**零命中**——R962 交付的跳转目标解析叶无任何消费者，`gd`/`gr` 按不出来。
+- 键路（沿用本模块 Alt 前缀约定，不夺普通可打印字符）：`Alt+D` 定义、`Alt+F` 引用；`TEditorNavAction` 末位追加 `naLspDefinition/naLspReferences`（既有序号不动）。既有无 Alt+D/Alt+F 占用（Alt+R/M/G 已占）。
+- 改动：
+  - `editor.navkey`：两个新动作 + `Alt+D`/`Alt+F` 判定（纯函数判定表，5 行）。
+  - `session.editor`：`DefinitionStart/Apply`、`ReferencesStart/Apply/Close/ReferenceCount/ReferenceText/ReferenceJump/ReferenceMove/ReferenceSelected` + 三计数；`NavKey` 消费两个新动作（能力未声明时 `SetNote` 显式提示，不静默）；构造初始化。
+  - `session.pas`：14 个薄转发。
+  - `loop.pas`：`PumpLspResponses` 增 definition/references 分派（definition 的 effect 数组交给既有 effect 出口）。
+  - 注册：`Makefile`（目标 + nested 依赖/配方 + .PHONY）、`scripts/tui-suites.txt`（→49）、`scripts/module-allowlist.txt`（+1 边）、`docs/testing.md`（3672/88→3680/89）。
+- **跳转复用而非新造**：同文件走 `ResolveDiagPosition(line,character)` + `MoveTo`（与问题面板跳转同一路径，编辑后重新换算不信旧字节）；跨文件走既有 `NavGoTo` 的 `efFileOpen` 通道。
+- **修了一处真实缺陷**：初版跨文件跳转传 `NavGoTo(path, 0)` → 目标文件打开后**停在文首而非定义处**。改为记录待决行列（`FNavigateLine/FNavigateChar`），由 `Open` 成功后用同一 `ResolveDiagPosition` 换算定位；`NavGoTo(AByte<0)` 不覆盖待决行列。新增门测腿断言「line 被暂存为 3」，负控改回字节 0 后精确红（`expected 3, actual -1`）。
+- **references 列表是真复用**：location 映射成 `TEditorProblem` 行（Uri/Path/Line/Character/Message），由 `SessionViewProblemsRender` 绘制——几何/滚动/键路/页脚提示与问题面板逐字相同，**零改动既有问题单元、无第二个列表控件**。
+- **补了 references 迟到校验**（审查时发现的缺口）：发起时记录 `(pos, version)`，响应回来若文档版本已变则丢弃并计 `FRefStale`——否则旧位置的引用列表会挂在新内容上。补门测腿 + 负控（删校验后精确红 `stale references: no list`）。
+- 验证：`test-lsp-nav-wiring` **8/8 ×3**（键表/能力门/同文件跳转/跨文件待决/无目标/列表/迟到丢弃/空+关闭）；**负控 7 组中 6 组精确红**（navkey 动作、同文件跳转、无目标、跨文件字节 0、ref 空、ref 迟到），`RESTORE=IDENTICAL` 后 8/0；1 组（页控能力门）按设计不红（协调层 `GateOf` 兜底，与前几刀同结论）。`make test-tui` **49 套件全绿**、`check-editor-1m` **12/12**（type p50 390µs / p99 429µs）、`tui-suites-check` 49、`check-modules` 3121 全登记、`docs-check`/`gen-test-count --check`/`diff --check` 全绿；提交态 `git archive` 四项全 PASS。
+- 过程故障（已修）：①`LspParseLocationsForJump` 是 `function(...,out): Boolean` 不是纯返回；②`EditorLspLocationText` 第二参是 `ACurrentPath: string` 不是 Boolean；③`TKeyEvent.Ch` 是 `LongWord`（码点）不是 Char；④测试字符串未转义单引号；⑤`ReferencesApply` 直接测时无 pending 导致 `Cancel` 断言失效（改为先 Start 再 Close，并修正累计计数）；⑥发现并修复 `FNavigateByte` 与 `FLspEditHook` 两处注释被早前编辑挤在一起。
+- 并发写者边界：写者无活动（HEAD `8e291f3c` 即我上一刀）。本轮 allowlist 仅 +1 边（`session.editor → lsp.locations`），纯我自己的。
+- 结论：definition/references 的「Alt 键路 → 请求 → 有界泵 → 跳转叶 → 既有 NavGoTo/问题面板」全链闭环；补全/hover/signature/definition/references 五特性共用同一协调器、同一 uri/UTF-16 单源、同一陈旧口径。
