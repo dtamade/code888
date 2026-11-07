@@ -15057,3 +15057,20 @@
 - 过程故障（已修）：①叶要求 `{"result":[...]}` 包裹而非裸数组（实读 `test_lsp_symbols.Wrap` 确认，初版门测全红）；②跳转字节断言算错（16→17：`unit UnitA;` 11 + LF 1 + 列 5）；③`FHeadCrumb` 误加两次；④页头缓存键漏加 crumb 比较；⑤`FOutlineFilterPos` 是死字段已删；⑥初版能力使能写成 `Capabilities <> []`（**不严谨**：有任意能力不代表支持 documentSymbol），改为按 init 原文 `documentSymbolProvider` 判——这正是 §94 强调的「不伪造」。
 - 门：`make test-tui` **52 套件全绿**、`check-editor-1m` **12/12**（type p50 444µs / p99 561µs）、`check-modules` 3122 全登记、`tui-suites-check` 52、`docs-check`/`gen-test-count --check`/`diff --check` 全绿；提交态 `git archive` 四项独立校验 PASS。
 - 结论：卡片「outline/breadcrumb 可用」达成；能力位图解耦裁决以**纯函数单源**落地而非硬编码；剩余刀 2（rename 预览）、刀 3（L6 叶+接线）、刀 4（L8 功能门）。
+
+## R972 — T6.3 L5b rename 预览接线（2026-11-08）
+
+- 时间：开始 2026-11-08 00:01；结束 2026-11-08 00:52（CST）。依据 `docs/plans/t6.3-remaining.md` 刀2。
+- 痛点（实测）：`LspParseWorkspaceEdit` 及其 3 个纯函数自 R963 交付后**零消费者**；`elfRename` 协调槽空转。叶只有解析、**没有 apply**（注释明确「应用由调用方经既有 buffer 事务」），故本刀必须自己实现「确认应用」。
+- 改动：
+  - `session.editor`：rename 显示态（提案/rows/选中/计数/请求与解析版本/newName）；`RenameVersionOf`/`RenameTextOf` 两个回调（**只认当前文档**，其余文件返回 -1/空串 → 叶按 `elcMalformed` 整单拒绝，绝不猜字节）；`RenameStart/Apply/Close/Move/Confirm`；预览行映射成 `TEditorProblem` 行复用 `SessionViewProblemsRender`（零第二套列表）。
+  - **确认应用**：只对**当前 buffer** 的 edits 按 `StartByte` **逆序**逐条拼接 → 一次 `ReplaceContent` = **单撤销步**；越界即零副作用退出；纯跨文件提案不写盘（红线）直接关闭。
+  - **两重版本门**：① 叶解析时校验 `documentChanges.version`；② 本层补 `FRenameParseVersion`（解析时版本）对比当前版本——**只在 version 非 null 时靠叶是不够的**，门测已抓到该缺口。
+  - `editor.navkey`：末位追加 `naLspRename` + `Alt+E`；面板键（Esc/↑↓/Enter）；`session.pas` 11 个薄转发；`loop.pas` 增 `elfRename` 分派。
+  - 注册：`Makefile`、`tui-suites.txt`（→53）、`allowlist`（+1 边）、`docs/testing.md`（3697/92→3706/93）。
+- 验证：`test-lsp-rename-wiring` **9/9 ×3**（键表/能力门/预览/确认应用/版本门/解析后编辑再确认/冲突畸形/跨文件不写盘/迟到错误关面）；**负控 8 组中 7 组精确红** → `RESTORE=IDENTICAL` 后 9/0。`cap-gate` 因协调层 `GateOf` 兜底不红（与前几刀同一双层防御结论，如实记账）。
+- **负控抓到的三个真实缺口**：①`confirm-version` 首轮红——`version:null` 时叶不校验，我的二次门缺失，提案解析后编辑仍能确认（**已补 `FRenameParseVersion`**）；②`reverse-order` 首轮红说明逆序应用是真必要（正序会因偏移失效算错）；③`close-clear` **两轮假绿**——`RenameText` 被 `FRenameOn` 前置短路掩盖、且测试场景没造出「rows 非空 + 面板关」状态；去掉短路 + 补真实场景后精确红。
+- 过程故障（已修）：`if X >= 0 and (...)` 缺括号（FPC 把 `and` 当位运算）；`RenameApply` 里遗留未删的注释块。
+- 门：`make test-tui` **53 套件全绿**、`check-editor-1m` **12/12**（type p50 397µs / p99 558µs）、`check-modules` 3123 全登记、`tui-suites-check` 53、`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
+- **诚实记账（未做）**：`Alt+E` 目前只给「需要输入新名」提示——newName 采集属命令面板（T4.5）输入 UI，本刀不伪造输入框。`RenameStart` 已作为公共 API 暴露，命令面板接入后即可完整打通。
+- 结论：rename 的「请求 → 版本门 → 预览 → 确认（单撤销步、不写盘）→ 清态」全链闭环；剩余刀 3（L6 叶+接线）、刀 4（L8 功能门）。

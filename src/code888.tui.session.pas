@@ -720,6 +720,18 @@ type
       out AEffects: array of TTuiEffect): Boolean;
     procedure EditorOutlineMove(ADelta: Integer);
     function EditorBreadcrumbText: string;
+    { T6.3 L5b：rename 预览薄转发。 }
+    procedure EditorRenameStart(const AParamsJson, ANewName: string);
+    procedure EditorRenameApply(const AResult: TEditorLspResult);
+    procedure EditorRenameClose;
+    function EditorRenameActive: Boolean;
+    function EditorRenameCount: Integer;
+    function EditorRenameText(AIndex: Integer): string;
+    function EditorRenameTitle: string;
+    function EditorRenameConfirm: Boolean;
+    function EditorRenameStaleCount: Integer;
+    function EditorRenameErrorCount: Integer;
+    function EditorRenameAppliedEditCount: Integer;
     { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
@@ -3609,6 +3621,78 @@ begin
   Result := '';
   if FEditorCtl <> nil then
     Result := FEditorCtl.BreadcrumbText;
+end;
+
+procedure TuiSession.EditorRenameStart(const AParamsJson, ANewName: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.RenameStart(AParamsJson, ANewName);
+end;
+
+procedure TuiSession.EditorRenameApply(const AResult: TEditorLspResult);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.RenameApply(AResult);
+end;
+
+procedure TuiSession.EditorRenameClose;
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.RenameClose;
+end;
+
+function TuiSession.EditorRenameActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.RenameActive;
+end;
+
+function TuiSession.EditorRenameCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.RenameCount;
+end;
+
+function TuiSession.EditorRenameText(AIndex: Integer): string;
+begin
+  Result := '';
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.RenameText(AIndex);
+end;
+
+function TuiSession.EditorRenameTitle: string;
+begin
+  Result := '';
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.RenameTitle;
+end;
+
+function TuiSession.EditorRenameConfirm: Boolean;
+begin
+  Result := False;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.RenameConfirm;
+end;
+
+function TuiSession.EditorRenameStaleCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.RenameStaleCount;
+end;
+
+function TuiSession.EditorRenameErrorCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.RenameErrorCount;
+end;
+
+function TuiSession.EditorRenameAppliedEditCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.RenameAppliedEditCount;
 end;
 
 function TuiSession.EditorDiagActive: Boolean;

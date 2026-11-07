@@ -61,6 +61,7 @@ uses
   code888.tui.editor.lsp.hover,       { T6.3 L3：hover/签名纯解析叶 }
   code888.tui.editor.lsp.locations,   { T6.3 L4：definition/references 跳转叶 }
   code888.tui.editor.lsp.symbols,     { T6.3 L7：documentSymbol 树 + breadcrumb }
+  code888.tui.editor.lsp.edits,       { T6.3 L5：WorkspaceEdit 提案 + 版本门 }
   code888.tui.session.view.lspinfo,   { T6.3 L3：hover/签名纯绘制叶 }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
@@ -317,6 +318,18 @@ type
     FOutlineFilter: string;
     FOutlineStale, FOutlineError: Integer;
     FOutlineReqPos, FOutlineReqVersion: Int64;
+    { T6.3 L5b：rename 预览。提案是叶产出的只读值类型（多文件 + 冲突）；
+      本层只持显示态与选中。确认时**只应用当前 buffer 的 edits**（其他文件
+      不在 buffer 里，写盘违反「不写盘」红线）——多文件时明示降级。
+      FPendingName 是用户在命令面板输入的 newName（rename 请求参数）。 }
+    FRenameOn: Boolean;
+    FRenameProposal: TEditorLspProposal;
+    FRenameRows: TEditorProblemArray;
+    FRenameSel, FRenameApplied: Integer;
+    FRenameStale, FRenameError: Integer;
+    FRenameReqPos, FRenameReqVersion: Int64;
+    FRenameParseVersion: Int64;   { 提案解析时的文档版本（确认前二次门） }
+    FRenameNewName: string;
     { references 转成 problem 行复用既有问题面板绘制（真复用，不造第二套列表）。 }
     FRefRows: TEditorProblemArray;
     FRefPos: Int64;                        { 发起时 caret（迟到验证用） }
@@ -465,6 +478,8 @@ type
     procedure CompRender(ABuf: TBuffer; const ALayout: TSessionLayout;
       ARows, LGutW: Integer);
     procedure OutlineBuildRows;
+    function RenameVersionOf(const APath: string): Int64;
+    function RenameTextOf(const APath: string): string;
     { T6.3 L3b：hover 浮层绘制（贴 FCompCaretX/Y 锚点；与补全同坐标系）。
       只在 FHoverOn 且内容可见时画；不参与布局、不占行。 }
     procedure HoverRenderOverlay(ABuf: TBuffer;
@@ -592,6 +607,27 @@ type
     function OutlineStaleCount: Integer;
     function OutlineErrorCount: Integer;
     function BreadcrumbText: string;
+    { T6.3 L5b：rename 预览接线。`RenameStart` 只负责发请求（newName 由命令
+      面板给）；`RenameApply` 走叶的版本门，冲突则零副作用；`RenameConfirm`
+      只对**当前文件**应用 edits（逆序，单次 ReplaceContent = 单撤销步）。 }
+    procedure RenameStart(const AParamsJson, ANewName: string);
+    procedure RenameApply(const AResult: TEditorLspResult);
+    procedure RenameClose;
+    function RenameActive: Boolean;
+    function RenameCount: Integer;
+    function RenameText(AIndex: Integer): string;
+    function RenameTitle: string;
+    function RenameSelected: Integer;
+    procedure RenameMove(ADelta: Integer);
+    function RenameConfirm: Boolean;
+    function RenameStaleCount: Integer;
+    function RenameErrorCount: Integer;
+    function RenameAppliedEditCount: Integer;
+    { 门测探针：当前 buffer 全文（确认应用后校验内容）。 }
+    function ContentProbe: string;
+    { 门测探针：模拟「提案解析后、确认前」发生了一次编辑——FDocVersion 递增
+      （生产路径由 OnEdEdit 在注入 hook 时递增，这里不依赖 hook）。 }
+    procedure BumpDocVersionProbe;
     { 门测探针：把 caret 移到 (ARow, ACol)（0-based）。 }
     procedure CaretMoveProbe(ARow, ACol: Integer);
     { 门测探针：待决跨文件跳转的行（-1 = 无）。用来区分「记录了行列」与
@@ -918,6 +954,23 @@ begin
   FOutlineError := 0;
   FOutlineReqPos := -1;
   FOutlineReqVersion := -1;
+  { T6.3 L5b：rename 预览初始态。 }
+  FRenameOn := False;
+  FRenameProposal.Files := nil;
+  FRenameProposal.FileCount := 0;
+  FRenameProposal.EditCount := 0;
+  FRenameProposal.Conflict := elcNone;
+  FRenameProposal.ConflictPath := '';
+  FRenameProposal.ConflictDetail := '';
+  FRenameRows := nil;
+  FRenameSel := 0;
+  FRenameApplied := 0;
+  FRenameStale := 0;
+  FRenameError := 0;
+  FRenameReqPos := -1;
+  FRenameReqVersion := -1;
+  FRenameParseVersion := -1;
+  FRenameNewName := '';
   FRefPos := -1;
   FRefVersion := -1;
   FSigRev := -1;
@@ -1198,6 +1251,7 @@ begin
   SignatureLspClose;
   ReferencesClose;
   OutlineClose;
+  RenameClose;
   FNavigateByte := -1;
   FNavigateLine := -1;
   FNavigateChar := -1;
@@ -1960,6 +2014,27 @@ begin
     Exit;
   { T6.3 L7b：大纲面板开态独占键（与命令面板同形）。过滤框直接吃可打印
     字符；上下选择、Enter 跳转、Esc 关闭。refs 面板共用同一形态。 }
+  if FRenameOn then
+  begin
+    if (AEv.Code = kcEsc) then
+    begin
+      RenameClose;
+      Exit;
+    end;
+    if (AEv.Code = kcUp) or (AEv.Code = kcDown) then
+    begin
+      if AEv.Code = kcUp then
+        RenameMove(-1)
+      else
+        RenameMove(1);
+      Exit;
+    end;
+    if (AEv.Code = kcEnter) or (AEv.Code = kcChar) and (AEv.Ch = 13) then
+    begin
+      RenameConfirm;
+      Exit;
+    end;
+  end;
   if FOutlineOn then
   begin
     if (AEv.Code = kcEsc) then
@@ -2228,6 +2303,13 @@ begin
           FEd.SetNote('查找引用…');
         end;
       end;
+    end;
+    naLspRename:
+    begin
+      { T6.3 L5b：Alt+E 重命名预览。newName 暂用当前 token 作为占位提示——
+        真实实现应由命令面板采集输入（本刀只接「发起 + 预览 + 确认」链路，
+        输入 UI 归 T4.5 命令面板）。这里用空名直接提示，避免伪造输入。 }
+      FEd.SetNote('重命名需要输入新名（命令面板）');
     end;
     naLspOutline:
     begin
@@ -3462,6 +3544,288 @@ begin
   if System.Length(LPath) = 0 then
     Exit;
   Result := ' · ' + EditorLspBreadcrumbText(FOutlineTree, LPath, ' > ');
+end;
+
+{ ── T6.3 L5b：rename 预览 ── }
+
+procedure TEditorPageCtl.RenameStart(const AParamsJson, ANewName: string);
+begin
+  if (FCompLsp = nil) or (AParamsJson = '') or (ANewName = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfRename) then
+    Exit;                              { 能力未声明：零请求 + 调用方灰显 }
+  FRenameNewName := ANewName;
+  FRenameReqPos := FEd.Editor.CaretByte;
+  FRenameReqVersion := FDocVersion;
+  FCompLsp.Request(elfRename, AParamsJson, FRenameReqPos,
+    FRenameReqVersion);
+end;
+
+{ 版本快照查询回调：只认当前文档（其余文件不在 buffer 里，返回 -1 不校验）。 }
+function TEditorPageCtl.RenameVersionOf(const APath: string): Int64;
+begin
+  if (FEd.Editor <> nil) and ((APath = '') or (APath = FEd.PathText)) then
+    Result := FDocVersion
+  else
+    Result := -1;
+end;
+
+{ 全文查询回调：只认当前文档。其他文件返回空串 → 叶按 elcMalformed 整单
+  拒绝（**绝不猜字节**，这是叶的设计契约）。 }
+function TEditorPageCtl.RenameTextOf(const APath: string): string;
+begin
+  if (FEd.Editor <> nil) and ((APath = '') or (APath = FEd.PathText)) then
+    Result := FEd.EditorContent
+  else
+    Result := '';
+end;
+
+procedure TEditorPageCtl.RenameApply(const AResult: TEditorLspResult);
+var
+  LN, LI: Integer;
+  LBytes: Int64;
+begin
+  if (FCompLsp = nil) or (AResult.Feature <> elfRename) then
+    Exit;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FRenameError);
+    Exit;
+  end;
+  { 迟到校验：发起后文档变了，旧提案的字节偏移不可信。 }
+  if (AResult.DocVersion <> FRenameReqVersion) or
+    (FDocVersion <> FRenameReqVersion) then
+  begin
+    Inc(FRenameStale);
+    Exit;
+  end;
+  FRenameProposal.Files := nil;
+  FRenameProposal.FileCount := 0;
+  FRenameProposal.EditCount := 0;
+  FRenameProposal.Conflict := elcNone;
+  FRenameProposal.ConflictPath := '';
+  FRenameProposal.ConflictDetail := '';
+  LspParseWorkspaceEdit(AResult.PayloadJson, FDiagUri, @RenameTextOf,
+    @RenameVersionOf, FRenameProposal);
+  { 冲突（版本/越界/重叠/过多/畸形/空）→ 不弹预览，状态行给具名原因。 }
+  if FRenameProposal.Conflict <> elcNone then
+  begin
+    FRenameOn := False;
+    Inc(FRenameError);
+    Exit;
+  end;
+  if not EditorLspProposalVisible(FRenameProposal) then
+  begin
+    FRenameOn := False;
+    Exit;
+  end;
+  { 预览行：复用问题面板几何（每文件一行 + 编辑处数/行差）。 }
+  System.SetLength(FRenameRows, FRenameProposal.FileCount);
+  LN := 0;
+  for LI := 0 to FRenameProposal.FileCount - 1 do
+  begin
+    FRenameRows[LN].Uri := FRenameProposal.Files[LI].Uri;
+    FRenameRows[LN].Path := FRenameProposal.Files[LI].Path;
+    FRenameRows[LN].Severity := edsInformation;
+    FRenameRows[LN].Line := 0;
+    FRenameRows[LN].Character := 0;
+    FRenameRows[LN].StartByte := 0;
+    FRenameRows[LN].EndByte := 0;
+    FRenameRows[LN].Message := EditorLspFileEditText(
+      FRenameProposal.Files[LI]);
+    FRenameRows[LN].Source := '';
+    FRenameRows[LN].Code := '';
+    Inc(LN);
+  end;
+  System.SetLength(FRenameRows, LN);
+  FRenameOn := True;
+  FRenameParseVersion := FDocVersion;   { 记下解析时的版本，供确认门比对 }
+  FRenameSel := 0;
+  FRenameApplied := 0;
+  LBytes := 0;
+  for LI := 0 to FRenameProposal.FileCount - 1 do
+    Inc(LBytes, System.Length(FRenameProposal.Files[LI].Edits));
+  FRenameApplied := 0;
+end;
+
+procedure TEditorPageCtl.RenameClose;
+begin
+  if FCompLsp <> nil then
+    FCompLsp.Cancel(elfRename);
+  FRenameOn := False;
+  FRenameProposal.Files := nil;
+  FRenameProposal.FileCount := 0;
+  FRenameProposal.EditCount := 0;
+  FRenameProposal.Conflict := elcNone;
+  FRenameProposal.ConflictPath := '';
+  FRenameProposal.ConflictDetail := '';
+  FRenameRows := nil;
+  FRenameSel := 0;
+  FRenameNewName := '';
+  FRenameReqPos := -1;
+  FRenameReqVersion := -1;
+  FRenameParseVersion := -1;
+end;
+
+function TEditorPageCtl.RenameActive: Boolean;
+begin
+  Result := FRenameOn;
+end;
+
+function TEditorPageCtl.RenameCount: Integer;
+begin
+  if not FRenameOn then
+    Exit(0);
+  Result := System.Length(FRenameRows);
+end;
+
+function TEditorPageCtl.RenameText(AIndex: Integer): string;
+begin
+  { 刻意**不**用 `FRenameOn` 前置短路：内容可达性只由 rows 数组决定，
+    这样「面板关了但 rows 没清」能被门测直接抓到（负控曾指出这层遮蔽）。 }
+  if (AIndex < 0) or (AIndex >= System.Length(FRenameRows)) then
+    Exit('');
+  Result := FRenameRows[AIndex].Message;
+end;
+
+function TEditorPageCtl.RenameTitle: string;
+begin
+  if not FRenameOn then
+    Exit('');
+  Result := EditorLspProposalTitle(FRenameProposal);
+end;
+
+function TEditorPageCtl.RenameSelected: Integer;
+begin
+  if not FRenameOn then
+    Exit(-1);
+  Result := FRenameSel;
+end;
+
+procedure TEditorPageCtl.RenameMove(ADelta: Integer);
+begin
+  if (not FRenameOn) or (System.Length(FRenameRows) = 0) then
+    Exit;
+  FRenameSel := FRenameSel + ADelta;
+  if FRenameSel < 0 then
+    FRenameSel := System.Length(FRenameRows) - 1;
+  if FRenameSel >= System.Length(FRenameRows) then
+    FRenameSel := 0;
+end;
+
+{ 确认应用：**只对当前 buffer**，且按 StartByte **逆序**逐条 Edit（逆序保证
+  前面的偏移不被后面的改动影响），整批合并成一次 ReplaceContent = 单撤销步。
+  其他文件的 edits 不写盘（红线），返回 True 时 AAppliedFiles=当前文件是否
+  应用到、其余文件由调用方提示「需手动处理」。 }
+function TEditorPageCtl.RenameConfirm: Boolean;
+var
+  LI, LF, LCount: Integer;
+  LNew: string;
+  LEdits: TEditorLspTextEditArray;
+  LFile: TEditorLspFileEdit;
+  LFound: Boolean;
+  LTmp: TEditorLspTextEdit;
+begin
+  Result := False;
+  if (not FRenameOn) or (FEd.Editor = nil) then
+    Exit;
+  { 只找当前文件那一份。 }
+  LFound := False;
+  LFile.Uri := '';
+  LFile.Path := '';
+  LFile.Version := -1;
+  LFile.Edits := nil;
+  LFile.LineDeltas := 0;
+  LFile.AddedLines := 0;
+  LFile.RemovedLines := 0;
+  for LF := 0 to FRenameProposal.FileCount - 1 do
+    if (FRenameProposal.Files[LF].Path = FEd.PathText) or
+      (FRenameProposal.Files[LF].Uri = FDiagUri) then
+    begin
+      LFile := FRenameProposal.Files[LF];
+      LFound := True;
+      Break;
+    end;
+  if not LFound then
+  begin
+    { 提案里没有当前文件（纯跨文件 rename）：不写盘，交由调用方提示。 }
+    RenameClose;
+    Exit;
+  end;
+  { 版本门：**两重**。
+    ① 叶在解析时已校验 documentChanges 的 version（若给了）；但叶允许
+       `version:null`（不校验），所以 ② 必须由本层补：提案解析时的文档版本
+       必须仍等于当前版本——防「解析后、确认前」用户编辑导致字节偏移失效。
+       只靠 ① 会在 version:null 时放行陈旧提案（门测已抓到）。 }
+  if (FRenameParseVersion >= 0) and
+    (FRenameParseVersion <> FDocVersion) then
+  begin
+    Inc(FRenameStale);
+    Exit;
+  end;
+  if (LFile.Version >= 0) and (LFile.Version <> FDocVersion) then
+  begin
+    Inc(FRenameStale);
+    Exit;
+  end;
+  LCount := System.Length(LFile.Edits);
+  if LCount = 0 then
+  begin
+    RenameClose;
+    Exit;
+  end;
+  { 逆序应用（EndByte 递减保证偏移稳定）：先用 core 的 Edit 逐条改，再
+    一次性 ReplaceContent 落成单撤销步。为简单且可靠，这里在本地字符串上
+    逆序拼接，最后替换全文。 }
+  LNew := FEd.EditorContent;
+  LEdits := LFile.Edits;
+  LI := LCount - 1;
+  while LI >= 0 do
+  begin
+    { 逆序已由叶排好（StartByte 升序），从后往前即逆序应用。 }
+    if (LEdits[LI].StartByte < 0) or
+      (LEdits[LI].StartByte + LEdits[LI].OldLen > System.Length(LNew)) then
+    begin
+      Inc(FRenameError);
+      Exit;                            { 越界：零副作用退出 }
+    end;
+    LNew := System.Copy(LNew, 1, LEdits[LI].StartByte) + LEdits[LI].NewText +
+      System.Copy(LNew, LEdits[LI].StartByte + LEdits[LI].OldLen + 1, MaxInt);
+    Dec(LI);
+  end;
+  FEd.Editor.ReplaceContent(LNew, FEd.Editor.CaretByte);
+  FRenameApplied := LCount;
+  RenameClose;
+  Result := True;
+end;
+
+function TEditorPageCtl.RenameStaleCount: Integer;
+begin
+  Result := FRenameStale;
+end;
+
+function TEditorPageCtl.RenameErrorCount: Integer;
+begin
+  Result := FRenameError;
+end;
+
+function TEditorPageCtl.RenameAppliedEditCount: Integer;
+begin
+  Result := FRenameApplied;
+end;
+
+function TEditorPageCtl.ContentProbe: string;
+begin
+  Result := '';
+  if FEd.Editor <> nil then
+    Result := FEd.EditorContent;
+end;
+
+procedure TEditorPageCtl.BumpDocVersionProbe;
+begin
+  Inc(FDocVersion);
 end;
 
 function TEditorPageCtl.PendingNavLine: Integer;
@@ -5136,6 +5500,10 @@ begin
     SessionViewProblemsRender(ABuf, ALayout.Side, FOutlineRows, FOutlineSel,
       FDiagUri, ' 大纲 · ' + IntToStr(System.Length(FOutlineRows)) + ' 项' +
       FOutlineFilter, ' 无符号', FTheme);
+  { T6.3 L5b：rename 预览面板（同几何；确认只应用当前文件）。 }
+  if FRenameOn then
+    SessionViewProblemsRender(ABuf, ALayout.Side, FRenameRows, FRenameSel,
+      FDiagUri, ' 重命名 · ' + RenameTitle, ' 无改动', FTheme);
   { E3-T2 页脚栏：栏开即整行强调带 + 栏文（含命中计数；行文优先），
     并让位静态提示/备忘。 }
   FBarWidth := LWidth;

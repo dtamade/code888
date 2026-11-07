@@ -55,6 +55,7 @@ test_lsp_nav_wiring
 test_lsp_complete_candidates
 test_lsp_audit
 test_lsp_outline_wiring
+test_lsp_rename_wiring
 test_lsp_hover
 test_lsp_info
 test_lsp_locations

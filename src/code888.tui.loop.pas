@@ -1387,6 +1387,11 @@ begin
     begin
       FSession.EditorOutlineApply(LResults[LI]);
       Result := True;
+    end
+    else if LResults[LI].Feature = elfRename then
+    begin
+      FSession.EditorRenameApply(LResults[LI]);
+      Result := True;
     end;
   end;
 end;

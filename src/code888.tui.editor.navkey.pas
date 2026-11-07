@@ -47,7 +47,9 @@ type
       Alt+F 引用——沿用本单元「Alt+字母前缀」约定，不夺普通可打印字符。 }
     naLspDefinition, naLspReferences,
     { T6.3 L7b：Alt+O 打开大纲（末位追加，既有序号不动）。 }
-    naLspOutline);
+    naLspOutline,
+    { T6.3 L5b：Alt+E 重命名预览（末位追加）。 }
+    naLspRename);
 
   TEditorNavKeyResult = record
     Action: TEditorNavAction;
@@ -165,6 +167,8 @@ begin
       Result.Action := naLspReferences;
     Ord('o'), Ord('O'):
       Result.Action := naLspOutline;
+    Ord('e'), Ord('E'):
+      Result.Action := naLspRename;
   else
     Result.Action := naNone;
   end;
