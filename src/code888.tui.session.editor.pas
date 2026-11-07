@@ -276,6 +276,17 @@ type
     FHoverStale: Integer;                  { 陈旧丢弃计数（可观测） }
     FHoverApplied: Integer;                { 成功显示次数 }
     FHoverError: Integer;                  { 错误/超时/取消次数 }
+    { T6.3 L3c：signature 显示态。与 hover 同构（同样归一化后的纯数据），
+      但语义不同：signature 只在「caret 在未闭合 '(' 内」时请求，且
+      signature 可以有多条（activeSignature 选择）。
+      FLspSig 有内容时优先于本地 `SignatureHint`（本地仍是回退路径）。 }
+    FLspSig: TEditorLspSignatureHelp;      { 解析叶产出（已收口 active） }
+    FLspSigOn: Boolean;                    { 有可显示签名 }
+    FLspSigPos: Int64;                     { 发起/显示时 caret 字节 }
+    FLspSigVersion: Int64;                 { 发起时文档版本 }
+    FLspSigStale: Integer;
+    FLspSigApplied: Integer;
+    FLspSigError: Integer;
     { E5 参数提示缓存：上下文按 (内容世代, caret) 双键，声明参数按
       (内容世代, 名字) 双键——稳态帧零回扫。 }
     FSigRev: Int64;
@@ -417,6 +428,9 @@ type
       只在 FHoverOn 且内容可见时画；不参与布局、不占行。 }
     procedure HoverRenderOverlay(ABuf: TBuffer;
       const ALayout: TSessionLayout);
+    { T6.3 L3c：signature 浮层绘制（同锚点，hover 显示时不叠）。 }
+    procedure SignatureRenderOverlay(ABuf: TBuffer;
+      const ALayout: TSessionLayout);
     { E5 参数提示（页脚）：caret 在未闭合 '(' 内 → `Name(params) · i/n`；
       无声明/无上下文返回空串（页脚继续走撤销/空闲提示）。 }
     function SignatureHint: string;
@@ -478,6 +492,25 @@ type
     function HoverStaleCount: Integer;
     function HoverAppliedCount: Integer;
     function HoverErrorCount: Integer;
+    { T6.3 L3c：signature 接线。上下文闸在本层（页控持有 `EditorSignature-
+      Context` 单源）：不在 `(` 内就不发请求。结果优先于本地 `SignatureHint`，
+      本地仍在无 LSP 结果时兜底——不替换、只增强。 }
+    procedure SignatureLspStart(const AParamsJson: string);
+    procedure SignatureLspApply(const AResult: TEditorLspResult);
+    procedure SignatureLspClose;
+    function SignatureLspActive: Boolean;
+    { 当前该显示的签名文（LSP 优先，本地回退）；页脚与浮层共用此单源。 }
+    function SignatureText: string;
+    { 绘制 signature 浮层（caret 下方优先）。未显示 → False。 }
+    function SignatureRender(ABuf: TBuffer; const AArea: TRect;
+      AAnchorX, AAnchorY: Integer; const ATheme: TSessionTheme): Boolean;
+    { 门测只读探针。 }
+    function SignatureLspVisible: Boolean;
+    function SignatureLspStaleCount: Integer;
+    function SignatureLspAppliedCount: Integer;
+    function SignatureLspErrorCount: Integer;
+    { 门测探针：把 caret 移到 (ARow, ACol)（0-based）。 }
+    procedure CaretMoveProbe(ARow, ACol: Integer);
 
     { 打开：verdict 门 + 归一 + 建面（超帽/二进制/坏编码/IO 四拒不建面，
       AFailNote 出拒绝行文）。成功返回 True（AFailNote 为空）。
@@ -753,6 +786,18 @@ begin
   FHoverStale := 0;
   FHoverApplied := 0;
   FHoverError := 0;
+  { T6.3 L3c：signature 初始态（未显示、零计数）。 }
+  FLspSig.Signatures := nil;
+  FLspSig.Count := 0;
+  FLspSig.ActiveSignature := 0;
+  FLspSig.ActiveParameter := -1;
+  FLspSig.Truncated := False;
+  FLspSigOn := False;
+  FLspSigPos := -1;
+  FLspSigVersion := -1;
+  FLspSigStale := 0;
+  FLspSigApplied := 0;
+  FLspSigError := 0;
   FSigRev := -1;
   FSigCaret := -1;
   FSigHint := '';
@@ -2512,6 +2557,17 @@ begin
     FHoverTitle, FTheme);
 end;
 
+procedure TEditorPageCtl.SignatureRenderOverlay(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
+  if (not FLspSigOn) or (ABuf = nil) then
+    Exit;
+  if not EditorLspSignatureVisible(FLspSig) then
+    Exit;
+  SessionViewLspSignatureRender(ABuf, ALayout.Side, FCompCaretX,
+    FCompCaretY, FLspSig, FTheme);
+end;
+
 function TEditorPageCtl.HoverLineCount: Integer;begin
   if not FHoverOn then
     Exit(0);
@@ -2538,6 +2594,175 @@ end;
 function TEditorPageCtl.HoverErrorCount: Integer;
 begin
   Result := FHoverError;
+end;
+
+{ ── T6.3 L3c：signature ── }
+
+procedure TEditorPageCtl.SignatureLspStart(const AParamsJson: string);
+var
+  LId: Int64;
+  LWin, LName: string;
+  LStart, LIdx: Integer;
+  LCaret: Integer;
+begin
+  { 上下文闸：不在未闭合 '(' 内就不发（复用 `EditorSignatureContext` 单源，
+    与本地提示同一判据）。这条闸在页控而非 loop，因为只有页控有 caret 窗口。 }
+  if (FCompLsp = nil) or (AParamsJson = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfSignature) then
+    Exit;
+  LCaret := FEd.CaretByte;
+  LWin := FEd.CaretWindow(CODE888_TUI_EDIT_SIGNATURE_BACK, 0, LStart);
+  if LWin = '' then
+    Exit;
+  if not EditorSignatureContext(LWin, LCaret - LStart, LName, LIdx) then
+    Exit;
+  LId := FCompLsp.Request(elfSignature, AParamsJson, LCaret, FDocVersion);
+  if LId = 0 then
+    Exit;
+  FLspSigPos := LCaret;
+  FLspSigVersion := FDocVersion;
+end;
+
+procedure TEditorPageCtl.SignatureLspApply(const AResult: TEditorLspResult);
+begin
+  if (FCompLsp = nil) or (AResult.Feature <> elfSignature) then
+    Exit;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FLspSigError);
+    Exit;
+  end;
+  { 与 hover 同一套陈旧口径：位置/版本/caret 三重相符才采用。 }
+  if (FEd.Editor = nil) or (AResult.Pos <> FLspSigPos) or
+    (AResult.DocVersion <> FLspSigVersion) or
+    (FEd.Editor.CaretByte <> FLspSigPos) or (FDocVersion <> FLspSigVersion) then
+  begin
+    Inc(FLspSigStale);
+    Exit;
+  end;
+  FLspSig.Signatures := nil;
+  FLspSig.Count := 0;
+  FLspSig.ActiveSignature := 0;
+  FLspSig.ActiveParameter := -1;
+  FLspSig.Truncated := False;
+  if not LspParseSignatureHelp(AResult.PayloadJson, FLspSig) then
+  begin
+    FLspSigOn := False;
+    Exit;
+  end;
+  if not EditorLspSignatureVisible(FLspSig) then
+  begin
+    FLspSigOn := False;
+    Exit;
+  end;
+  FLspSigOn := True;
+  Inc(FLspSigApplied);
+end;
+
+procedure TEditorPageCtl.SignatureLspClose;
+begin
+  if FCompLsp <> nil then
+    FCompLsp.Cancel(elfSignature);
+  FLspSigOn := False;
+  FLspSig.Signatures := nil;
+  FLspSig.Count := 0;
+  FLspSig.ActiveSignature := 0;
+  FLspSig.ActiveParameter := -1;
+  FLspSig.Truncated := False;
+  FLspSigPos := -1;
+  FLspSigVersion := -1;
+end;
+
+function TEditorPageCtl.SignatureLspActive: Boolean;
+begin
+  Result := FLspSigOn;
+end;
+
+function TEditorPageCtl.SignatureText: string;
+var
+  LSig: TEditorLspSignature;
+begin
+  if FLspSigOn and (FLspSig.Count > 0) then
+  begin
+    LSig := EditorLspActiveSignature(FLspSig);
+    Result := LSig.LabelText;
+    if Result = '' then
+      Result := LSig.Documentation;
+    { 页脚单行没有浮层的富渲染，但「第几个参数」是 signatureHelp 的核心信息，
+      用与本地 `EditorSignatureFormat` 同形的 ` · i/n` 尾巴保留（叶已收口
+      ActiveParameter，这里不重算上下文）。 }
+    if (Result <> '') and (FLspSig.ActiveParameter >= 0) and
+      (FLspSig.ActiveParameter < System.Length(LSig.Parameters)) then
+      Result := Result + ' · ' + IntToStr(FLspSig.ActiveParameter + 1) + '/' +
+        IntToStr(System.Length(LSig.Parameters));
+    if Result <> '' then
+      Exit;
+  end;
+  { 本地回退（既有实现，零改）：无 LSP 结果时行为与接线前完全一致。 }
+  Result := SignatureHint;
+end;
+
+function TEditorPageCtl.SignatureRender(ABuf: TBuffer; const AArea: TRect;
+  AAnchorX, AAnchorY: Integer; const ATheme: TSessionTheme): Boolean;
+var
+  LPlace: TLspInfoRect;
+begin
+  Result := False;
+  if (not FLspSigOn) or (ABuf = nil) then
+    Exit;
+  if not EditorLspSignatureVisible(FLspSig) then
+    Exit;
+  LPlace := SessionViewLspSignatureRender(ABuf, AArea, AAnchorX, AAnchorY,
+    FLspSig, ATheme);
+  Result := LPlace.Placed;
+end;
+
+function TEditorPageCtl.SignatureLspVisible: Boolean;
+begin
+  Result := FLspSigOn and EditorLspSignatureVisible(FLspSig);
+end;
+
+function TEditorPageCtl.SignatureLspStaleCount: Integer;
+begin
+  Result := FLspSigStale;
+end;
+
+function TEditorPageCtl.SignatureLspAppliedCount: Integer;
+begin
+  Result := FLspSigApplied;
+end;
+
+function TEditorPageCtl.SignatureLspErrorCount: Integer;
+begin
+  Result := FLspSigError;
+end;
+
+procedure TEditorPageCtl.CaretMoveProbe(ARow, ACol: Integer);
+var
+  LI: Integer;
+begin
+  { 门测用：把 caret 移到 (ARow, ACol)（0-based）。core 的 IInputEditor 只用
+    公开移动方法暴露 caret 定位（SetCaret 是 private），这里用 MoveHome +
+    MoveDown + MoveRight 组合，不碰 core 私有 API、也不另造行表。 }
+  if FEd.Editor = nil then
+    Exit;
+  FEd.Editor.MoveHome;
+  LI := 0;
+  while LI < ARow do
+  begin
+    FEd.Editor.MoveDown;
+    FEd.Editor.MoveHome;
+    Inc(LI);
+  end;
+  LI := 0;
+  while LI < ACol do
+  begin
+    FEd.Editor.MoveRight;
+    Inc(LI);
+  end;
 end;
 
 function TEditorPageCtl.CompLspTriggerOf(const APrefix: string): Boolean;
@@ -4116,6 +4341,10 @@ begin
     单源，不另算一遍。 }
   if FHoverOn then
     HoverRenderOverlay(ABuf, ALayout);
+  { T6.3 L3c：signature 浮层（hover 之后；两者锚点相同，hover 优先显示时
+    signature 不再叠一层——同一 caret 同时有两者时以 hover 为准）。 }
+  if FLspSigOn and (not FHoverOn) then
+    SignatureRenderOverlay(ABuf, ALayout);
   { T6.2 L3 问题面板：正文/补全之后、页脚之前；底锚由 ModalGeom 留出页脚
     行，页头仍可见（面板只覆盖正文区）。 }
   if FProbOpen then
@@ -4152,7 +4381,7 @@ begin
         LNote := kEditorReadOnlyHint
       else
       begin
-        LNote := SignatureHint;
+        LNote := SignatureText;   { T6.3 L3c：LSP 优先，本地回退 }
         if LNote = '' then
         begin
           if FEd.UndoBytes > 0 then

@@ -680,6 +680,16 @@ type
       返回 True = 画出了浮层（调用方需保证该区域已重渲）。 }
     function EditorHoverRender(ABuf: TBuffer; const AArea: TRect;
       AAnchorX, AAnchorY: Integer; const ATheme: TSessionTheme): Boolean;
+    { T6.3 L3c：signature 薄转发（loop 只经会话窄口）。 }
+    procedure EditorSignatureLspStart(const AParamsJson: string);
+    procedure EditorSignatureLspApply(const AResult: TEditorLspResult);
+    procedure EditorSignatureLspClose;
+    function EditorSignatureLspActive: Boolean;
+    function EditorSignatureLspVisible: Boolean;
+    function EditorSignatureText: string;
+    function EditorSignatureLspStaleCount: Integer;
+    function EditorSignatureLspAppliedCount: Integer;
+    function EditorSignatureLspErrorCount: Integer;
     { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
@@ -3349,6 +3359,63 @@ begin
   Result := False;
   if FEditorCtl <> nil then
     Result := FEditorCtl.HoverRender(ABuf, AArea, AAnchorX, AAnchorY, ATheme);
+end;
+
+procedure TuiSession.EditorSignatureLspStart(const AParamsJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SignatureLspStart(AParamsJson);
+end;
+
+procedure TuiSession.EditorSignatureLspApply(
+  const AResult: TEditorLspResult);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SignatureLspApply(AResult);
+end;
+
+procedure TuiSession.EditorSignatureLspClose;
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SignatureLspClose;
+end;
+
+function TuiSession.EditorSignatureLspActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.SignatureLspActive;
+end;
+
+function TuiSession.EditorSignatureLspVisible: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.SignatureLspVisible;
+end;
+
+function TuiSession.EditorSignatureText: string;
+begin
+  Result := '';
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.SignatureText;
+end;
+
+function TuiSession.EditorSignatureLspStaleCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.SignatureLspStaleCount;
+end;
+
+function TuiSession.EditorSignatureLspAppliedCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.SignatureLspAppliedCount;
+end;
+
+function TuiSession.EditorSignatureLspErrorCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.SignatureLspErrorCount;
 end;
 
 function TuiSession.EditorDiagActive: Boolean;

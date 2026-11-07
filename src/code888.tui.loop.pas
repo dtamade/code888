@@ -1272,6 +1272,9 @@ begin
     { 光标移动：关浮层、重置计时、允许为新位置再发一次。 }
     if FSession.EditorHoverActive then
       FSession.EditorHoverClose;
+    { signature 同样按 caret 移动失效：参数上下文已变，旧签名必错。 }
+    if FSession.EditorSignatureLspActive then
+      FSession.EditorSignatureLspClose;
     FHoverCaretByte := LCaret;
     FHoverDwellStart := ANowMs;
     FHoverReqFor := -1;
@@ -1288,11 +1291,20 @@ begin
     Exit;                              { 还没驻留够 }
   if FCompLspReq = nil then
     Exit;
-  if not FCompLspReq.IsEnabled(elfHover) then
-    Exit;                              { 能力未声明：零请求 }
-  FSession.EditorHoverStart(HoverParamsOf);
+  { hover 与 signature 共用同一次驻留：同一 caret、同一参数构造单源，
+    但各自独立的能力门与协调层槽（signature 另有「在 '(' 内」的上下文闸，
+    由页控在 SignatureLspStart 内部判——只有它拿得到 caret 窗口）。 }
+  if FCompLspReq.IsEnabled(elfHover) then
+  begin
+    FSession.EditorHoverStart(HoverParamsOf);
+    Result := True;
+  end;
+  if FCompLspReq.IsEnabled(elfSignature) then
+  begin
+    FSession.EditorSignatureLspStart(HoverParamsOf);
+    Result := True;
+  end;
   FHoverReqFor := LCaret;
-  Result := True;
 end;
 
 { T6.2 L4：每拍排空业务通知。bridge 已吞掉 code888/serverRestarted 与
@@ -1338,6 +1350,11 @@ begin
       { hover 结果：页控自己按 (pos, version) 判陈旧并决定是否显示；
         任何成功/失败都算「本拍有 LSP 活动」，求重渲。 }
       FSession.EditorHoverApply(LResults[LI]);
+      Result := True;
+    end
+    else if LResults[LI].Feature = elfSignature then
+    begin
+      FSession.EditorSignatureLspApply(LResults[LI]);
       Result := True;
     end;
   end;
