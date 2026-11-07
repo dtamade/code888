@@ -642,6 +642,16 @@ type
     function EditorActive: Boolean;
     { 高亮欠账（loop OnTick 帧节拍判据；无编辑页恒 False）。 }
     function EditorHighlightActive: Boolean;
+    { T6.2 L4 诊断/LSP 薄转发（loop 只经会话窄口，不穿透 FEditorCtl）：
+      开面后绑定 URI、tick 轮询 publishDiagnostics、编辑增量钩子注入、
+      关闭时取回当前 path 供 DidClose。 }
+    procedure EditorSetDiagnosticUri(const AUri: string);
+    function EditorApplyDiagnosticPublish(const AParamsJson: string): Boolean;
+    function EditorDiagActive: Boolean;
+    { 门测只读探针：页诊断 store 当前条数（未开面 = 0）。 }
+    function EditorDiagCount: Integer;
+    procedure EditorSetLspEditHook(AHook: TEditorLspEditFn);
+    function EditorDocVersion: Int64;
     { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
@@ -3184,6 +3194,46 @@ end;
 function TuiSession.EditorHighlightActive: Boolean;
 begin
   Result := (FEditorCtl <> nil) and FEditorCtl.HighlightActive;
+end;
+
+procedure TuiSession.EditorSetDiagnosticUri(const AUri: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SetDiagnosticUri(AUri);
+end;
+
+function TuiSession.EditorApplyDiagnosticPublish(
+  const AParamsJson: string): Boolean;
+begin
+  Result := False;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.ApplyDiagnosticPublish(AParamsJson);
+end;
+
+function TuiSession.EditorDiagActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.Active and
+    (FEditorCtl.DiagnosticUri <> '');
+end;
+
+function TuiSession.EditorDiagCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.Diagnostics.Count;
+end;
+
+procedure TuiSession.EditorSetLspEditHook(AHook: TEditorLspEditFn);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SetLspEditHook(AHook);
+end;
+
+function TuiSession.EditorDocVersion: Int64;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.DocVersion;
 end;
 
 procedure TuiSession.EditorRowStats(out AHits, AMisses: Int64);

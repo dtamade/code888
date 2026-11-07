@@ -44,3 +44,5 @@ test_rowrender
 test_lsp_client
 test_diagnostics
 test_problems
+test_lsp_session
+test_lsp_assembly

@@ -24,6 +24,9 @@ uses
   code888.tui.session.state,
   code888.tui.app.status,
   code888.tui.port,
+  code888.tui.editor.lsp,        { T6.2 L4：IEditorLspPort / TEditorLspNullPort }
+  code888.tui.lsp.bridge,        { T6.2 L4：LspPathToUri（与 DidOpen 同源） }
+  code888.tools.lsp.codec,       { T6.2 L4：LspLanguageForFile 语言表单源 }
   code888.tui.loop.services,
   code888.tui.udssnap,
   code888.session,
@@ -42,6 +45,10 @@ function LoopIsBreakpointHitTool(const ATool: string): Boolean;
 
 type
   TTuiEffect = code888.tui.app.TTuiEffect;
+  { T6.2 L4：按文件 lazy 决议/起 LSP server 的装配回调。返回启用后的新端口；
+    nil = 未启用/失败，loop 保留原端口（恒空端口，零进程）。回调由装配
+    层（launch→TLspEditorCtl）注入，loop 不反向依赖 session.lsp/client。 }
+  TEditorLspEnsureFn = function(const APath: string): IEditorLspPort of object;
 
 type
   TuiAppLoop = class(TApp)
@@ -63,6 +70,11 @@ type
     { P2-167：折叠告警窄口（可选；同一桥 QI。缺省即无提示面，
       旧 Fake/装配零改；有口时每拍取一次新增告警 → 状态行提示）。 }
     FFoldWarnPort: IFoldWarnPort;
+    { T6.2 L4：编辑器 LSP 端口（可选；缺省 = TEditorLspNullPort 零开销）。 }
+    FLspPort: IEditorLspPort;
+    FLspOpenPath: string;          { 当前已 DidOpen 的路径（关面 DidClose 用） }
+    { T6.2 L4：开面时 lazy 起 server 的回调（nil = 默认 off，零调用）。 }
+    FOnEditorLspEnsure: TEditorLspEnsureFn;
     FTheme: TTuiTheme;
     FCache: TLoopRenderCache;
     FLinks: TLoopLinkOverlay;
@@ -157,6 +169,13 @@ type
       stat；size/mtime 与基线不等即置页面提示（同一变更只报一次）。返回
       True = 本拍有新提示（调用方求重渲）。 }
     function PumpEditorWatch(ANowMs: Double): Boolean;
+    { T6.2 L4：每拍排空 publishDiagnostics → 会话页绑定 → 求重渲。 }
+    function PumpEditorLsp: Boolean;
+    { T6.2 L4：编辑增量/保存/关面三个生命周期回调（页控经会话注入）。 }
+    procedure EditorLspEdit(const APath: string; AVersion: Int64;
+      const AChange: TEditorLspChange);
+    procedure EditorLspSaved(const APath: string);
+    procedure EditorLspClosed(const APath: string);
     { E3-T3 高亮泵（双判据；OnTick 与门测直驱同源，门测经
       PumpHighlightForTest 传入预算）。拍内循环由纯函数 PumpShouldContinue
       裁决：预算内且未到行数上限才推进下一片。返回本拍推进的前沿行数；
@@ -200,6 +219,11 @@ type
       的赋值。 }
     function IdlePollTimeoutMs: Integer;
   public
+    { T6.2 L4：LSP 装配窄口（launch 一次注入；nil → 空端口兜底）。 }
+    procedure SetEditorLspPort(APort: IEditorLspPort);
+    { T6.2 L4：开面 lazy 决议回调（launch 注入 @LspCtl.EnsureAndPort；
+      默认 off 时可不注入，零调用）。 }
+    procedure SetEditorLspEnsure(AHook: TEditorLspEnsureFn);
     { 空闲关闸决策的公开只读探针（单测直驱用；主循环走 OnTick 内对
       IdleTickInterval 的赋值，本体保持 protected 不扩大可见性）。 }
     function IdleTimeoutForTest: Integer;
@@ -346,6 +370,9 @@ begin
   FFoldPort := AFold;
   FWork := AWork;
   FTreeFold := ATreeFold;
+  FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
+  FLspOpenPath := '';
+  FOnEditorLspEnsure := nil;
   { T-14：显式注入优先；否则同一实现可暴露异步装载口（生产桥同体），
     两者皆无即沿同步 Resume/NewSession。 }
   if ALoad <> nil then
@@ -445,6 +472,9 @@ begin
   FWf := LWf;
   FRw := LRw;
   FFoldWarnPort := LFw;
+  FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
+  FLspOpenPath := '';
+  FOnEditorLspEnsure := nil;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -599,6 +629,7 @@ begin
   { R25：在飞保存先排空（写盘跑完 + 交付一次），再停线放窄口。 }
   if FSaveJob <> nil then
     PumpEditorSave(True);
+  EditorLspClosed(FLspOpenPath);         { T6.2 L4：析构发 didClose }
   WatchRelease;                          { E3-T7：注销观察（幂等；窄口仍在） }
   FPump.Free;
   FFold.Free;
@@ -925,7 +956,10 @@ begin
   begin
     FSession.EditorSaveFinished(LOk, LNote);
     if LOk then
+    begin
       FWatchBaseValid := False;          { 自写落盘：下个 stat 拍静默重锚 }
+      EditorLspSaved(FLspOpenPath);      { T6.2 L4：保存成功发 didSave }
+    end;
   end;
 end;
 
@@ -1026,6 +1060,62 @@ begin
     FSession.EditorNoteExternalChange(True);
     Result := True;
   end;
+end;
+
+{ T6.2 L4：LSP 端口装配。恒非 nil（未启用/失败回落 TEditorLspNullPort），
+  逐 tick 轮询零开销。 }
+procedure TuiAppLoop.SetEditorLspPort(APort: IEditorLspPort);
+begin
+  if APort <> nil then
+    FLspPort := APort
+  else
+    FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
+  if FSession <> nil then
+    FSession.EditorSetLspEditHook(@EditorLspEdit);
+end;
+
+procedure TuiAppLoop.SetEditorLspEnsure(AHook: TEditorLspEnsureFn);
+begin
+  FOnEditorLspEnsure := AHook;
+end;
+
+{ T6.2 L4：每拍排空业务通知。bridge 已吞掉 code888/serverRestarted 与
+  code888/serverRequest，这里只会看到 publishDiagnostics 等 LSP 通知；
+  页内 ApplyDiagnosticPublish 按绑定 URI 过滤（异文件零副作用）。 }
+function TuiAppLoop.PumpEditorLsp: Boolean;
+var
+  LMethod, LParams: string;
+begin
+  Result := False;
+  if (FLspPort = nil) or (FSession = nil) then
+    Exit;
+  while FLspPort.TryTakeNotification(LMethod, LParams) do
+    if LMethod = 'textDocument/publishDiagnostics' then
+      if FSession.EditorApplyDiagnosticPublish(LParams) then
+        Result := True;
+end;
+
+{ T6.2 L4：编辑增量（页控 AfterEdit 单写点经会话转发过来）。 }
+procedure TuiAppLoop.EditorLspEdit(const APath: string; AVersion: Int64;
+  const AChange: TEditorLspChange);
+begin
+  if (FLspPort <> nil) and (APath <> '') then
+    FLspPort.DidChange(APath, AVersion, AChange);
+end;
+
+{ T6.2 L4：保存成功交付后发 didSave（失败不报）。 }
+procedure TuiAppLoop.EditorLspSaved(const APath: string);
+begin
+  if (FLspPort <> nil) and (APath <> '') then
+    FLspPort.DidSave(APath);
+end;
+
+{ T6.2 L4：关面/换文件前对旧路径发 didClose；只发实际 DidOpen 过的路径。 }
+procedure TuiAppLoop.EditorLspClosed(const APath: string);
+begin
+  if (FLspPort <> nil) and (APath <> '') and (APath = FLspOpenPath) then
+    FLspPort.DidClose(APath);
+  FLspOpenPath := '';
 end;
 
 { E3-T3 泵双判据（OnTick 与门测同源）：提交/取件/五校验每拍一次；入拍后
@@ -1166,6 +1256,8 @@ var
   LEditStatus: TuiFileReadStatus;
   LEditNul, LEditUtf8, LEditStale, LEditOver, LEditBad, LEditOk: Boolean;
   LEditExit: Integer;
+  { T6.2 L4：开面 lazy ensure 返回的新端口（nil = 保留原端口）。 }
+  LEnsurePort: IEditorLspPort;
   { P2-163 doctor 暂存（diag/apply 两分支专用）。 }
   LDocIssues2: TuiTermDoctorIssueSet;
   LDocPath2: string;
@@ -1717,6 +1809,7 @@ begin
         end;
         { R25：在飞保存先排空（写盘落地 + 交付一次）再退，退出不丢刚敲的保存。 }
         PumpEditorSave(True);
+        EditorLspClosed(FLspOpenPath);       { T6.2 L4：退出发 didClose }
         FRun.Quit;
         Quit;
       end;
@@ -1731,6 +1824,8 @@ begin
           FSession.SetCopyHint(kEditorNoWorkPortNote);
           Exit(True);
         end;
+        { T6.2 L4：换文件前先对旧文档发 didClose（只发 DidOpen 过的路径）。 }
+        EditorLspClosed(FLspOpenPath);
         LEditText := '';
         LEditByteLen := 0;
         LEditNul := False;
@@ -1741,7 +1836,30 @@ begin
           LEditText, LEditByteLen, LEditNul, LEditUtf8, LEditNote);
         if FSession.EditorOpen(E.Payload, LEditText, LEditStatus, LEditByteLen,
           LEditNul, LEditUtf8, LEditNote) then
+        begin
           WatchArm(E.Payload);           { E3-T7：开面成功即注册观察 + 基线 }
+          { T6.2 L4：URI 绑定 + 端口 DidOpen。必须用**归一后**的
+            EditorContentText（Open 做 EOL/BOM 归一），否则影子与 buffer
+            分叉；LspPathToUri 与 bridge didOpen 同源。语言 id 复用 codec
+            单源（未知语言 → ''，LSP 仍按 URI 工作）。 }
+          FSession.EditorSetDiagnosticUri(LspPathToUri(E.Payload));
+          { T6.2 L4：按扩展名 lazy 决议/起 server。构造期注入的是静态空端口
+            快照；EnsureAndPort 成功后把**新 bridge 端口**换进来，否则
+            DidOpen 会打到空端口、进程永不启动（§93 拒绝的「runtime 桩」）。
+            未启用/失败返回 nil → 保留空端口，编辑器照常可用、零进程。 }
+          if Assigned(FOnEditorLspEnsure) then
+          begin
+            LEnsurePort := FOnEditorLspEnsure(E.Payload);
+            if LEnsurePort <> nil then
+              FLspPort := LEnsurePort;
+          end;
+          if FLspPort <> nil then
+          begin
+            FLspPort.DidOpen(E.Payload, FSession.EditorContentText,
+              code888.tools.lsp.codec.LspLanguageForFile(E.Payload));
+            FLspOpenPath := E.Payload;
+          end;
+        end;
       end;
     efFileSave:
       begin
@@ -1861,6 +1979,8 @@ var
   LOldHadPending: Boolean;
   { U3 首键窗丢弃量（0=放行，>0=吞键；LoopFilterStartupTypeahead 纯面返回值）。 }
   LDrop: Integer;
+  { T6.2 L4：编辑页「在场 → 离场」边沿哨兵（任一关面路径统一发 didClose）。 }
+  LEditorWasActive: Boolean;
 begin
   { S45：一切外部输入都可能改变画面 → 下帧重渲；mkMoved 以会话判定为准。 }
   if (Ev.Kind = evMouse) and (Ev.Mouse.Kind = mkMoved) then
@@ -1890,9 +2010,15 @@ begin
           LoopRecordResizeError(FResizeNote, 0, 0, 'startup ghost Esc swallowed')
         else
         begin
+          LEditorWasActive := (FSession <> nil) and FSession.EditorActive;
           N := FSession.ApplyEvent(Ev.Key, Fx);
           for I := 0 to N - 1 do
             EffectToPort(Fx[I]);
+          { T6.2 L4：Esc 等路径在页控内部直接 Close，没有 effect；派发后
+            检测离场边沿，对旧路径发 didClose（efFileOpen 换文件同走此闸）。 }
+          if LEditorWasActive and (FSession <> nil) and
+            (not FSession.EditorActive) then
+            EditorLspClosed(FLspOpenPath);
         end;
       end;
     evPaste:
@@ -2070,6 +2196,10 @@ begin
   { E3-T7 文件指纹泵：编辑面在场才注册观察 + 1s 节流 stat；命中即页面页头
     提示（`外部已变更 F5 重载`），本拍求重渲。关页即注销，空闲零 IO。 }
   if PumpEditorWatch(LNow) then
+    LNeed := True;
+  { T6.2 L4：排空 LSP 通知（publishDiagnostics → 页诊断 store）；命中即
+    求重渲。空端口轮询恒 False，未启用零开销。 }
+  if PumpEditorLsp then
     LNeed := True;
   { E3-T3 高亮泵（每拍；CONTRACT §E1.5）。编辑页不在场即零操作
     （EditorFile=nil 早退）；**无欠账（前沿已到末行）同样早退**——欠账即泵，

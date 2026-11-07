@@ -31,6 +31,7 @@ uses
   code888.tui.editor.mouse,
   code888.tui.editor.pair,
   code888.tui.editor.decor,
+  code888.tui.editor.lsp,
   nextpas.core.tui.event,
   nextpas.core.tui.widget.input_editor;
 
@@ -92,14 +93,24 @@ type
   { T4.8：键位表类型唯一声明在 editor.doc，门面别名导出（session/loop
     经既有 `uses code888.tui.editor` 即可见，不新增依赖边）。 }
   TEditorKeyTable = code888.tui.editor.doc.TEditorKeyTable;
+  { T6.2 L4：编辑事件回调（AfterEdit 单写点转发，零状态、零分配；
+    回调只拿 core 的字节跨度，端口增量构造在页控/装配层）。 }
+  { T6.2 L4：core 编辑跨度经门面别名导出（session/loop 不新增 core 依赖边）。 }
+  TEditorEditSpan = nextpas.core.tui.widget.input_editor.TEditorEditSpan;
+  TEditorEditNotify = procedure(const ASpan: TEditorEditSpan) of object;
 
   { 打开的文件（继承链门面；公共 API 与 T3.1 前逐字一致）。 }
   TEditorFile = class(TEditorDecorBase)
   private
     FKeyTable: TEditorKeyTable;          { T4.8：终端能力锁存（缺省回退） }
+    FOnEdit: TEditorEditNotify;          { T6.2 L4：nil = 未装配，零开销 }
+    procedure AfterEdit(const ASpan: TEditorEditSpan); override;
   public
     constructor Create; override;
     function KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
+    { T6.2 L4：编辑钩子注入（装配点一次；nil 即关）。 }
+    procedure SetEditNotify(AHook: TEditorEditNotify);
+    function EditNotify: TEditorEditNotify;
     { E4：高亮行帽下调值（启动期写一次；负值按 0 收口）。 }
     procedure SetHighlightMaxLines(AValue: Integer);
     { T4.8：终端能力键位表（loop.OnInit 启动注入一次；字段在门面层，
@@ -145,6 +156,24 @@ constructor TEditorFile.Create;
 begin
   inherited Create;
   FKeyTable := ektFallback;            { 安全缺省：legacy/tmux 全套回退键可达 }
+  FOnEdit := nil;                      { T6.2 L4：未装配即零开销 }
+end;
+
+procedure TEditorFile.AfterEdit(const ASpan: TEditorEditSpan);
+begin
+  inherited AfterEdit(ASpan);          { 变更标记/查找命中增量单源不动 }
+  if Assigned(FOnEdit) then
+    FOnEdit(ASpan);
+end;
+
+procedure TEditorFile.SetEditNotify(AHook: TEditorEditNotify);
+begin
+  FOnEdit := AHook;
+end;
+
+function TEditorFile.EditNotify: TEditorEditNotify;
+begin
+  Result := FOnEdit;
 end;
 
 function TEditorFile.KeyOp(const AEv: TKeyEvent): TEditorKeyOp;

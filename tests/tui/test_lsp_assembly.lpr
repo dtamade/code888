@@ -1,0 +1,425 @@
+program test_lsp_assembly;
+
+{ T6.2 L4 — 编辑器 LSP 页面装配门测：
+  ① 纯决议：语言→spec→PATH 命令（支持/不支持/缺 binary/坏配置/禁用 spec）；
+  ② 真会话 + 真 loop + 假端口 + 假工作区端口：FireEffectForTest(efFileOpen)
+     走真实读盘→EditorOpen→URI 绑定→DidOpen；真实逐键触发 DidChange
+     （精确字节跨度 + 版本单调）；tick 排空 publishDiagnostics → 页诊断
+     store；efFileSave 成功交付 → didSave；Esc 关面边沿 → didClose；
+     换文件先 didClose 旧再 didOpen 新；
+  ③ 控制器：默认关闭零进程、EnsureForFile 不支持语言→空端口+具名 Err。
+  失败即 Halt(1)。 }
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.thread.init,
+  nextpas.core.base,
+  nextpas.core.test,
+  nextpas.core.os.env,
+  nextpas.core.tui.base,
+  nextpas.core.tui.event,
+  code888.tui.app,
+  code888.tui.theme,
+  code888.tui.port,
+  code888.tui.session,
+  code888.tui.loop,
+  code888.tui.editor.lsp,
+  code888.tui.session.lsp,
+  code888.tui.session.editor,
+  tuitest.fakeport;
+
+type
+  TRec = record
+    Method: string;
+    P1, P2: string;
+    Version: Int64;
+    StartByte, OldLen: Int64;
+    NewText: string;
+  end;
+
+  { 假端口：记录 9 方法调用 + 可注入通知（顺序敏感帧用队列）。 }
+  TFakeEditorLspPort = class(TInterfacedObject, IEditorLspPort)
+  public
+    Calls: array of TRec;
+    Notes: array of TRec;
+    NoteHead: Integer;
+    procedure Add(const AMethod, AP1, AP2: string);
+    procedure PushNote(const AMethod, AParams: string);
+    procedure DidOpen(const APath, AText, ALangId: string);
+    procedure DidChange(const APath: string; AVersion: Int64;
+      const AChange: TEditorLspChange);
+    procedure DidSave(const APath: string);
+    procedure DidClose(const APath: string);
+    function Request(const AMethod, AParamsJson: string): Int64;
+    procedure Cancel(ARequestId: Int64);
+    function TryTakeResponse(out ARequestId: Int64;
+      out APayloadJson: string): Boolean;
+    function TryTakeNotification(out AMethod, APayloadJson: string): Boolean;
+    function Capabilities: TEditorLspCapabilities;
+    function CountOf(const AMethod: string): Integer;
+    function LastP1(const AMethod: string): string;
+    function LastP2(const AMethod: string): string;
+    function LastChange: TRec;
+  end;
+
+  TAssemblyCracker = class(TuiAppLoop)
+  public
+    procedure FireEvent(const Ev: TEvent);
+    procedure FireTick;
+    function FireEffect(const E: TTuiEffect): Boolean;
+  end;
+
+procedure TFakeEditorLspPort.Add(const AMethod, AP1, AP2: string);
+var
+  LN: Integer;
+begin
+  LN := System.Length(Calls);
+  System.SetLength(Calls, LN + 1);
+  Calls[LN] := Default(TRec);
+  Calls[LN].Method := AMethod;
+  Calls[LN].P1 := AP1;
+  Calls[LN].P2 := AP2;
+end;
+
+procedure TFakeEditorLspPort.PushNote(const AMethod, AParams: string);
+var
+  LN: Integer;
+begin
+  LN := System.Length(Notes);
+  System.SetLength(Notes, LN + 1);
+  Notes[LN] := Default(TRec);
+  Notes[LN].Method := AMethod;
+  Notes[LN].P1 := AParams;
+end;
+
+procedure TFakeEditorLspPort.DidOpen(const APath, AText, ALangId: string);
+begin
+  Add('didOpen', APath, ALangId);
+  Calls[System.High(Calls)].NewText := AText;
+end;
+
+procedure TFakeEditorLspPort.DidChange(const APath: string; AVersion: Int64;
+  const AChange: TEditorLspChange);
+var
+  LN: Integer;
+begin
+  Add('didChange', APath, '');
+  LN := System.High(Calls);
+  Calls[LN].Version := AVersion;
+  Calls[LN].StartByte := AChange.StartByte;
+  Calls[LN].OldLen := AChange.OldLen;
+  Calls[LN].NewText := AChange.NewText;
+end;
+
+procedure TFakeEditorLspPort.DidSave(const APath: string);
+begin
+  Add('didSave', APath, '');
+end;
+
+procedure TFakeEditorLspPort.DidClose(const APath: string);
+begin
+  Add('didClose', APath, '');
+end;
+
+function TFakeEditorLspPort.Request(const AMethod, AParamsJson: string): Int64;
+begin
+  Add('request', AMethod, AParamsJson);
+  Result := 0;
+end;
+
+procedure TFakeEditorLspPort.Cancel(ARequestId: Int64);
+begin
+end;
+
+function TFakeEditorLspPort.TryTakeResponse(out ARequestId: Int64;
+  out APayloadJson: string): Boolean;
+begin
+  ARequestId := 0;
+  APayloadJson := '';
+  Result := False;
+end;
+
+function TFakeEditorLspPort.TryTakeNotification(out AMethod,
+  APayloadJson: string): Boolean;
+begin
+  Result := NoteHead < System.Length(Notes);
+  if Result then
+  begin
+    AMethod := Notes[NoteHead].Method;
+    APayloadJson := Notes[NoteHead].P1;
+    Inc(NoteHead);
+  end
+  else
+  begin
+    AMethod := '';
+    APayloadJson := '';
+  end;
+end;
+
+function TFakeEditorLspPort.Capabilities: TEditorLspCapabilities;
+begin
+  Result := [elcDiagnostics];
+end;
+
+function TFakeEditorLspPort.CountOf(const AMethod: string): Integer;
+var
+  LI: Integer;
+begin
+  Result := 0;
+  for LI := 0 to System.High(Calls) do
+    if Calls[LI].Method = AMethod then
+      Inc(Result);
+end;
+
+function TFakeEditorLspPort.LastP1(const AMethod: string): string;
+var
+  LI: Integer;
+begin
+  Result := '';
+  for LI := 0 to System.High(Calls) do
+    if Calls[LI].Method = AMethod then
+      Result := Calls[LI].P1;
+end;
+
+function TFakeEditorLspPort.LastP2(const AMethod: string): string;
+var
+  LI: Integer;
+begin
+  Result := '';
+  for LI := 0 to System.High(Calls) do
+    if Calls[LI].Method = AMethod then
+      Result := Calls[LI].P2;
+end;
+
+function TFakeEditorLspPort.LastChange: TRec;
+var
+  LI: Integer;
+begin
+  Result := Default(TRec);
+  for LI := 0 to System.High(Calls) do
+    if Calls[LI].Method = 'didChange' then
+      Result := Calls[LI];
+end;
+
+procedure TAssemblyCracker.FireEvent(const Ev: TEvent);
+begin
+  inherited HandleEvent(Ev);
+end;
+
+procedure TAssemblyCracker.FireTick;
+begin
+  inherited OnTick;
+end;
+
+function TAssemblyCracker.FireEffect(const E: TTuiEffect): Boolean;
+begin
+  Result := FireEffectForTest(E);
+end;
+
+{ ── ① 纯决议 ── }
+
+procedure TestResolveServer;
+var
+  D: TLspServerDecision;
+begin
+  EditorLspResolveServer('/tmp/x.go', '', D);
+  CheckTrue(D.Language = 'go', 'go language id');
+  if D.Ok then
+  begin
+    CheckTrue(D.Exe <> '', 'go exe resolved when binary present');
+    CheckTrue(D.Err = '', 'ok has no error');
+  end
+  else
+    CheckTrue(Pos('no server binary', D.Err) > 0,
+      'go missing binary gives named error: ' + D.Err);
+
+  EditorLspResolveServer('/tmp/x.unknownext', '', D);
+  CheckFalse(D.Ok, 'unsupported ext rejected');
+  CheckTrue(Pos('unsupported file type', D.Err) > 0,
+    'unsupported named error: ' + D.Err);
+
+  EditorLspResolveServer('', '', D);
+  CheckFalse(D.Ok, 'empty path rejected');
+  CheckTrue(Pos('empty path', D.Err) > 0, 'empty named error');
+
+  EditorLspResolveServer('/tmp/x.go',
+    '{"servers":[{"name":"go","command":"gopls","languages":["go"],"enabled":false}]}',
+    D);
+  CheckFalse(D.Ok, 'disabled spec rejected');
+  CheckTrue(Pos('no server for language', D.Err) > 0,
+    'disabled named error: ' + D.Err);
+
+  EditorLspResolveServer('/tmp/x.go', '{bad', D);
+  CheckFalse(D.Ok, 'bad servers json rejected');
+  CheckTrue(Pos('bad servers config', D.Err) > 0,
+    'bad json named error: ' + D.Err);
+
+  { sh 在 POSIX 必然存在：自定义 command/args 决议可确定性断言。 }
+  EditorLspResolveServer('/tmp/x.go',
+    '{"servers":[{"name":"go","command":"sh","args":["--stdio"],"languages":["go"],"enabled":true}]}',
+    D);
+  CheckTrue(D.Ok, 'custom command resolved');
+  CheckTrue(D.Exe <> '', 'custom exe non-empty: ' + D.Exe);
+  CheckEqual(1, System.Length(D.Args), 'custom args length');
+  CheckTrue(D.Args[0] = '--stdio', 'custom args value');
+end;
+
+{ ── ② 真会话 + 真 loop + 假端口：六生命周期 ── }
+
+procedure TestLoopAssembly;
+var
+  Sess: TuiSession;
+  Lp: TAssemblyCracker;
+  PortObj: TFakeEditorLspPort;
+  Port: IEditorLspPort;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  WorkIf: IWorkspacePort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  TreeIf: ITreeFoldPort;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  LDiag, LNote: string;
+  LC: TRec;
+  I: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  PortObj := TFakeEditorLspPort.Create;
+  Port := PortObj as IEditorLspPort;
+  Fake := TFakeRuntimePort.Create;
+  Fake.FakeReadText := 'package main'#10'func main() {}'#10;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold QI');
+  Lp := TAssemblyCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  try
+    Lp.SetEditorLspPort(Port);
+    CheckEqual(0, PortObj.CountOf('didOpen'), 'no didOpen before open');
+
+    { 开面：真 efFileOpen 分支（读盘→EditorOpen→URI 绑定→DidOpen）。 }
+    E := Default(TTuiEffect);
+    E.Kind := efFileOpen;
+    E.Payload := 'a.go';
+    CheckTrue(Lp.FireEffect(E), 'efFileOpen handled');
+    CheckTrue(Sess.EditorActive, 'editor active after efFileOpen');
+    CheckEqual(1, PortObj.CountOf('didOpen'), 'didOpen once');
+    CheckTrue(PortObj.LastP1('didOpen') = 'a.go', 'didOpen path');
+    CheckTrue(PortObj.LastP2('didOpen') = 'go', 'didOpen lang from codec');
+    CheckTrue(PortObj.Calls[0].NewText = Fake.FakeReadText,
+      'didOpen text = normalized editor content');
+    CheckTrue(Sess.EditorDiagActive, 'diagnostic URI bound');
+
+    { 编辑增量：真逐键走 FEd.KeyOp → AfterEdit → 会话 → loop → DidChange。 }
+    Lp.FireEvent(KeyCharEvent(Ord('X'), []));
+    CheckEqual(1, PortObj.CountOf('didChange'), 'didChange on real key');
+    LC := PortObj.LastChange;
+    CheckTrue(LC.P1 = 'a.go', 'didChange path');
+    CheckTrue(LC.Version >= 1, 'didChange version monotonic');
+    CheckEqual(Int64(0), LC.StartByte, 'didChange start byte');
+    CheckEqual(Int64(0), LC.OldLen, 'didChange old len (insert)');
+    CheckTrue(LC.NewText = 'X', 'didChange new text exact');
+
+    { 通知泵：注入 publishDiagnostics → FireTick → 页诊断 store。 }
+    LDiag := '{"uri":"file://a.go","diagnostics":['
+      + '{"range":{"start":{"line":0,"character":1},'
+      + '"end":{"line":0,"character":2}},"severity":1,"message":"boom"}]}';
+    PortObj.PushNote('textDocument/publishDiagnostics', LDiag);
+    Lp.FireTick;
+    CheckEqual(1, Sess.EditorDiagCount, 'publishDiagnostics applied via tick');
+    { 非业务通知被忽略（页 store 不变）。 }
+    PortObj.PushNote('window/logMessage', '{"message":"hi"}');
+    Lp.FireTick;
+    CheckEqual(1, Sess.EditorDiagCount, 'other notification ignored');
+    { 异 URI 被页内过滤（零副作用）。 }
+    LNote := '{"uri":"file://other.go","diagnostics":['
+      + '{"range":{"start":{"line":0,"character":0},'
+      + '"end":{"line":0,"character":1}},"severity":1}]}';
+    PortObj.PushNote('textDocument/publishDiagnostics', LNote);
+    Lp.FireTick;
+    CheckEqual(1, Sess.EditorDiagCount, 'foreign URI rejected by page');
+
+    { 换文件：先 didClose 旧，再 didOpen 新。 }
+    Fake.FakeReadText := 'package other'#10;
+    E.Kind := efFileOpen;
+    E.Payload := 'b.go';
+    CheckTrue(Lp.FireEffect(E), 'second efFileOpen handled');
+    CheckEqual(1, PortObj.CountOf('didClose'), 'didClose old on reopen');
+    CheckTrue(PortObj.LastP1('didClose') = 'a.go', 'didClose path = old');
+    CheckEqual(2, PortObj.CountOf('didOpen'), 'didOpen new');
+    CheckTrue(PortObj.LastP1('didOpen') = 'b.go', 'didOpen path = new');
+
+    { 关面边沿：Esc（干净面按页控策略可能需二次；直接调会话 Close 不可见，
+      故用 FireEvent 两次 Esc 保证离场）。 }
+    for I := 1 to 2 do
+      Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    if Sess.EditorActive then
+      Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckFalse(Sess.EditorActive, 'editor closed via Esc');
+    CheckEqual(2, PortObj.CountOf('didClose'), 'didClose on page close');
+  finally
+    Lp.Free;
+    Port := nil;
+    RunIf := nil;
+    SnapIf := nil;
+    FoldIf := nil;
+    WorkIf := nil;
+    TreeIf := nil;
+    Sess.Free;
+  end;
+end;
+
+{ ── ③ 控制器（默认关 / 不支持语言） ── }
+
+procedure TestController;
+var
+  Ctl: TLspEditorCtl;
+  P: IEditorLspPort;
+  LM, LP: string;
+begin
+  Ctl := TLspEditorCtl.Create('/tmp', False, '');
+  try
+    CheckFalse(Ctl.Enabled, 'disabled by flag');
+    CheckFalse(Ctl.Active, 'no process when disabled');
+    P := Ctl.Port;
+    CheckTrue(P <> nil, 'port never nil');
+    CheckFalse(P.TryTakeNotification(LM, LP), 'null port no notification');
+    CheckFalse(Ctl.EnsureForFile('/tmp/x.go'), 'disabled ensure no-op');
+    CheckFalse(Ctl.Active, 'still no process');
+  finally
+    Ctl.Free;
+  end;
+
+  { 启用但不支持语言：空端口 + 具名 Err，不拉进程。 }
+  Ctl := TLspEditorCtl.Create('/tmp', True, '');
+  try
+    CheckTrue(Ctl.Enabled, 'enabled by flag');
+    CheckFalse(Ctl.EnsureForFile('/tmp/x.unknownext'),
+      'unsupported language no-op');
+    CheckTrue(Pos('unsupported file type', Ctl.LastError) > 0,
+      'named error: ' + Ctl.LastError);
+    CheckFalse(Ctl.Active, 'no process for unsupported');
+    P := Ctl.Port;
+    CheckTrue(P <> nil, 'port still non-nil');
+    CheckFalse(P.TryTakeNotification(LM, LP), 'still null port');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+var
+  T: TTestSuite;
+
+begin
+  T := TTestSuite.Create('lsp assembly');
+  T.Test('resolve server (T6.2 L4)', @TestResolveServer);
+  T.Test('loop assembly (T6.2 L4)', @TestLoopAssembly);
+  T.Test('controller defaults (T6.2 L4)', @TestController);
+  if not T.Run then
+    Halt(1);
+end.

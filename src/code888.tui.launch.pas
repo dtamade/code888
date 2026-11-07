@@ -125,6 +125,7 @@ uses
   code888.session,
   code888.tui.runtimeport,
   code888.tui.loop,
+  code888.tui.session.lsp,       { T6.2 L4：编辑器 LSP 装配控制器 }
   code888.tui.motion,
   code888.tui.terminal,
   code888.tui.terminal.runtime,
@@ -394,6 +395,8 @@ var
   Br: TRuntimeBridge;
   BrPort: IRuntimePort;
   Lp: TuiAppLoop;
+  { T6.2 L4：编辑器 LSP 装配控制器（唯一持有 client；随 loop 同生命周期）。 }
+  LspCtl: TLspEditorCtl;
   LO: TTerminalOptions;
   LProfileOverride: string;
   GM: IGitManager;
@@ -576,6 +579,12 @@ begin
   Sess.OnPickerMove := @Br.MoveSessionById;       { K93 跨根迁移子模态出口 }
   try
     Lp := TuiAppLoop.Create(Sess, BrPort, Th);
+    { T6.2 L4：按 env 决议是否起 LSP（默认关）。构造不起进程；端口恒非 nil
+      （未启用/失败回落空端口）。 }
+    LspCtl := TLspEditorCtl.Create(GetCwd,
+      GetEnv('CODE888_TUI_LSP_ENABLED') = '1',
+      GetEnv('CODE888_TUI_LSP_SERVERS'));
+    Lp.SetEditorLspPort(LspCtl.Port);
     try
       { D-UDS-L1 UDS 跟随链路一次决议（首帧前注入；显式路径优先，
         否则缺省 Code888Home 下 codeServer888.sock，空即 --local；
@@ -616,6 +625,7 @@ begin
       end;
     finally
       Lp.Free;
+      LspCtl.Free;
     end;
   finally
     Br.Free;

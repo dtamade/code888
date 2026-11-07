@@ -2369,8 +2369,33 @@ end;
 > p50 **404–422µs** / p99 **473–576µs**（n=500，3×）；4096 重建 p50
 > ≈2.6ms（有序）/≈5.4ms（乱序）一次性。`check-modules` **309 单元 /
 > edges=3051**、`check-core` 190、`check-editor-1m` 12/12、`make test-tui`
-> **36 套件全绿**。下一步 L4：端口轮询 → 共享 store → 页绑定/面板 +
-> 按语言服务器发现。
+> **36 套件全绿**。
+>
+> **L4 装配落地（2026-11-07，R952）**：把 T6.0 端口 / T6.1 transport+client+
+> bridge / T6.2 L1–L3 孤岛接成生产闭环（CONTRACT §93 三仓对照：opencode
+> runtime TODO 桩、grok-build 会话级单点 owner、codex 零 LSP）。新增
+> `code888.tui.session.lsp`（单文件融合：`TEditorLspSession` 纯编排模型 +
+> `TLspEditorCtl` 真实装配控制器，持 `TLspClient`+`IEditorLspPort` 唯一
+> owner；按语言/扩展名 lazy 决议 server，复用 `tools.lsp` 发现单源，默认
+> `CODE888_TUI_LSP_ENABLED` off、无 server/启动失败回落 `TEditorLspNullPort`
+> 零开销）；`editor.pas` 增 `TEditorEditNotify`/`SetEditNotify`（AfterEdit
+> 单写点转发，nil 零开销）；`session.editor/session.pas` 增诊断 URI 绑定、
+> 编辑增量、保存/关面薄转发；`loop.pas` 增 `PumpEditorLsp` 每拍排空
+> `publishDiagnostics` + DidOpen/DidChange/DidSave/DidClose 生命周期、
+> 析构发 didClose；`launch.pas` 一次注入端口并随 loop 同生命周期
+> Stop/Free。数据方向单向：worker → 每帧有界轮询 → 页控 store，UI 只认窄口。
+> 证据：`test_lsp_session` **6/6**（纯编排模型：默认 off/扩展名决议/文档
+> 生命周期/通知分流/有界泵/降级，4 组负控逐字节还原）、`test_lsp_assembly`
+> **3/3**（真会话+真 loop+假端口：FireEffect(efFileOpen)→URI 绑定→DidOpen、
+> 真逐键 DidChange 精确字节跨度+版本、tick 排空 publish→页 store、
+> efFileSave→didSave、Esc 关面→didClose、换文件先关后开；3 组负控
+> publish 判定/默认 off 门/编辑钩子短路精确红→RESTORE=IDENTICAL→复绿）、
+> `make test-tui` **38 套件全绿**、`check-editor-1m` **12/12**（type
+> p50 396µs/p99 508µs 未回归）、`check-core` 190 missing 0、`check-modules`
+> **edges=3069** 全登记、`gen-test-count`(3606/78)/`docs-check`/`diff --check`
+> PASS。零 core 反哺。**完成标准核验**：T6.2 卡片「诊断矩阵绿 / 多严重度/
+> 多文件/清除/跳转 / 面板过滤 / 无诊断零噪音 / 1000 诊断 ≤1 帧 / LSP 缺席
+> 无诊断」全达成。下一步 T6.3 特性请求。
 
 #### T6.3 补全、hover、签名、跳转、重命名、code action、格式化、outline（7d）
 

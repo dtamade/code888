@@ -54,6 +54,7 @@ uses
   code888.tui.editor.complete,
   code888.tui.editor.diagnostics,     { T6.2 L2：诊断模型（sign/underline 消费） }
   code888.tui.editor.problems,        { T6.2 L3：问题面板纯模型 }
+  code888.tui.editor.lsp,             { T6.2 L4：端口契约/TEditorLspChange }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
   code888.tui.session.view.problems,  { T6.2 L3：问题面板纯绘制面 }
@@ -67,6 +68,9 @@ uses
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;
   TSessionTheme = code888.tui.theme.TTuiTheme;
+  { T6.2 L4：端口增量回调（页控→会话→loop→IEditorLspPort，单向）。 }
+  TEditorLspEditFn = procedure(const APath: string; AVersion: Int64;
+    const AChange: TEditorLspChange) of object;
 
 const
   { T4.1：栏型枚举字面量（唯一声明 editor.findbar，门面 const 转发） }
@@ -299,6 +303,11 @@ type
     FNav: TEditorNavState;
     FNavPending: TEditorNavPending;
     FNavigateByte: Integer;
+    { T6.2 L4：LSP 编辑增量回调（页控只造 TEditorLspChange，端口在装配层）。
+      FDocVersion 随每次真实编辑单调 +1；Open/Close 归零。 }
+    FLspEditHook: TEditorLspEditFn;
+    FDocVersion: Int64;
+    procedure OnEdEdit(const ASpan: TEditorEditSpan);
     { 单行绘制：行服务 RenderLine（底色铺满 + token 分色 + 选区反色 +
       E3-T8 行装饰）+ gutter + 光标块。R27：AStartByte = 行体绝对起始字节
       （选区投影坐标）；AIsCursorRow 时 ACursorByte = 光标离屏局部字节
@@ -419,6 +428,10 @@ type
       out ASeverity: TEditorDiagnosticSeverity): Boolean;
     { 诊断 store 读口（会话/问题面板；per-URI 全量）。 }
     function Diagnostics: TEditorDiagnosticStore;
+    { T6.2 L4：编辑增量钩子（装配点一次注入；nil = 未启用，零开销）。 }
+    procedure SetLspEditHook(AHook: TEditorLspEditFn);
+    function LspEditHook: TEditorLspEditFn;
+    function DocVersion: Int64;
     { T6.2 L3 问题面板公开面：面板开合/过滤/选中/跳转。面板开时键路全吞
       （模态）；关闭态 F8/Shift+F8 循环跳转，Alt+P / Ctrl+Shift+M 开合。 }
     function ProblemsOpen: Boolean;
@@ -570,6 +583,7 @@ begin
   inherited Create;
   FTheme := ATheme;
   FEd := TEditorFile.Create;
+  FEd.SetEditNotify(@OnEdEdit);        { T6.2 L4：统一编辑事件单写点 }
   FRect := TRect.Make(0, 0, 0, 0);
   FLastRect := TRect.Make(0, 0, 0, 0);
   FBlockDirty := True;
@@ -578,6 +592,8 @@ begin
   EditorNavStateInit(FNav);
   FNavPending := npNone;
   FNavigateByte := -1;
+  FLspEditHook := nil;
+  FDocVersion := 0;
   FCompIndexRev := -1;
   FSelRuns := nil;
   FViewRows := nil;
@@ -836,6 +852,7 @@ begin
     URI 由装配点在开面后重新绑定（未绑定则诊断不显示）。 }
   FDiag.ClearAll;
   FDiagUri := '';
+  FDocVersion := 0;                     { T6.2 L4：新文档 = 新 LSP 版本基线 }
   { T6.2 L3：诊断清空 → 问题快照失效；面板开合态不跨面（旧选中下标无意义）。 }
   FProblems.Invalidate;
   FProbOpen := False;
@@ -867,6 +884,7 @@ begin
   { T6.2 L2：关面即清诊断绑定与内容（跨文件不残留旧 URI 的 sign）。 }
   FDiag.ClearAll;
   FDiagUri := '';
+  FDocVersion := 0;                     { T6.2 L4：关面 = 版本基线归零 }
   { T6.2 L3：关面同时收面板，快照失效。 }
   FProblems.Invalidate;
   FProbOpen := False;
@@ -971,6 +989,40 @@ end;
 function TEditorPageCtl.Diagnostics: TEditorDiagnosticStore;
 begin
   Result := FDiag;
+end;
+
+procedure TEditorPageCtl.SetLspEditHook(AHook: TEditorLspEditFn);
+begin
+  FLspEditHook := AHook;
+end;
+
+function TEditorPageCtl.LspEditHook: TEditorLspEditFn;
+begin
+  Result := FLspEditHook;
+end;
+
+function TEditorPageCtl.DocVersion: Int64;
+begin
+  Result := FDocVersion;
+end;
+
+{ T6.2 L4：门面 AfterEdit 单写点转过来的字节跨度。buffer 此时已是**改动后**
+  内容：Span.Offset/Inserted 即新插入区间，TextSlice 精确取回新增文本。
+  core 对 Undo/Redo/整文替换伪造 span(Offset=0, Removed=旧长, Inserted=新长)，
+  同一路径自然表达整文替换，不需特判。零堆分配（除 NewText 一次切片）。 }
+procedure TEditorPageCtl.OnEdEdit(const ASpan: TEditorEditSpan);
+var
+  LChange: TEditorLspChange;
+  LPath: string;
+begin
+  if (FLspEditHook = nil) or (FEd.Editor = nil) or (not FEd.IsOpen) then
+    Exit;
+  Inc(FDocVersion);
+  LChange := EditorLspChangeMake(Int64(ASpan.Offset),
+    Int64(ASpan.Removed),
+    FEd.Editor.TextSlice(Int64(ASpan.Offset), Int64(ASpan.Inserted)));
+  LPath := FEd.PathText;
+  FLspEditHook(LPath, FDocVersion, LChange);
 end;
 
 function TEditorPageCtl.ProblemsOpen: Boolean;
