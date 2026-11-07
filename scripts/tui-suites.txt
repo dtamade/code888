@@ -46,3 +46,4 @@ test_diagnostics
 test_problems
 test_lsp_session
 test_lsp_assembly
+test_lsp_requests
