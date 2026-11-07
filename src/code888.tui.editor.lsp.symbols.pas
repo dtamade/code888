@@ -379,15 +379,29 @@ begin
   if AResultJson = '' then
     Exit;
   LDoc := JsonParse(AResultJson);
-  if LDoc.HasError or (not LDoc.Root.IsObject) then
+  { 裸数组（生产路径）与对象（包裹形/错误形）都要放行；只在解析失败或根既
+    非数组也非对象时退出。原实现只放行 IsObject，导致裸数组在这里就被拒——
+    这正是 `cap-symbols` 端到端实测到的失败点。 }
+  if LDoc.HasError then
+    Exit;
+  if (not LDoc.Root.IsObject) and (not LDoc.Root.IsArray) then
     Exit;
   LRoot := LDoc.Root;
-  if LRoot.ObjectHas('error') then
+  if LRoot.IsObject and LRoot.ObjectHas('error') then
     Exit;
-  if not LRoot.ObjectHas('result') then
-    Exit;
-  LArr := LRoot.ObjectGet('result');
-  if not LArr.IsArray then
+  { T6.3 L7c 集成缺陷修正：本叶原来只接受 `result` 包裹形，但生产路径经
+    `IEditorLspPort.TryTakeResponse` 拿到的是**裸 ResultJson**（bridge 已解包
+    信封）。两者都必须支持——否则 outline 在生产路径上永远解析失败（门测
+    `cap-symbols` 已实测到此）。裸数组直接吃；包裹形取内层。 }
+  if LRoot.IsArray then
+    LArr := LRoot
+  else if LRoot.IsObject and LRoot.ObjectHas('result') then
+  begin
+    LArr := LRoot.ObjectGet('result');
+    if not LArr.IsArray then
+      Exit;
+  end
+  else
     Exit;
   LN := Integer(LArr.ArrayLen);
   if LN = 0 then

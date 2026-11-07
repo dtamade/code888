@@ -15091,3 +15091,17 @@
 - 门：`make test-tui` **55 套件全绿**、`check-editor-1m` **12/12**（type p50 415µs / p99 512µs）、`check-modules` 3130 全登记、`tui-suites-check` 55、`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
 - **诚实记账（未做）**：①去尾空格当前**作用于全文件**，卡片要求的「选区」版需按行裁剪（留后续）；②命令面板（T4.5）尚未接 `ActionStart`/`FormatStart`/`TrimTrailingWhitespace` 的入口，键路已通但无 UI 列举；③`source.fixAll` 批量叠加语义不做（按单条 action）。
 - 结论：卡片「code action / format / 组织 import / 去尾空格」全部落地；剩余刀 4（L8 功能门收口）。
+
+## R975 — T6.3 L8 功能门收口 + G3F 能力矩阵（2026-11-08）
+
+- 时间：开始 2026-11-08 03:02；结束 2026-11-08 04:20（CST）。依据 `docs/plans/t6.3-remaining.md` 刀4——T6.3 的**验收锚**。
+- 痛点（实测）：`grep 'check-editor-lsp-functional|check-editor-lsp:' Makefile` 零命中；假 server 只有 7 个生命周期模式，**无一格能力矩阵**。即卡片完成标准「能力矩阵绿」此前无法验证。
+- 改动：
+  - `tests/tui/lsp/fake_server.py`：`MODES = LIFECYCLE_MODES(7) + CAPABILITY_MODES(23)` = **30 模式**；新增 `capability_reply()` 逐能力确定性响应（含 `cap-*-empty`/`-huge`/`-slow`/`-null`/`-multi`/`-conflict`/`-fail`/`-nested` 变体）；`ok_capabilities()` 补齐 `signatureHelpProvider` + `documentSymbolProvider`（此前缺，导致协商不出能力）；`--selftest` 增**逐能力形状断言**（22 组 `cap-shape:*`，先验假 server 自身形状正确，Pascal 端到端才有意义）。
+  - `tests/tui/test_lsp_functional.lpr`（新，656 行）：**端到端**能力矩阵——每格起真 server（`--mode cap-*`），经 `TLspStdioTransportFactory` → `TLspClient` → `LspEditorBridgeCreate` → `TEditorLspRequests` 全链，断言「请求→响应→叶解析成 UI 模型」。7 腿对应 G3F 七行；末尾 `G3F MATRIX COVERED` 覆盖断言，任一行为 0 即 `Halt(1)`（缺格即红）。
+  - `Makefile`：`check-editor-lsp-functional`（先跑 Python 形状自检再跑 Pascal 端到端——顺序不能倒，否则假 server 坏掉时 Pascal 失败点会误导）；`check-editor-lsp`（聚合 T6.1 既有异常矩阵，**不假装 T6.5 已完成**）。
+  - 注册：`Makefile`、`tui-suites.txt`（→56）、`docs/testing.md`（3721/95→3728/96）。
+- **端到端门测抓到的真实集成缺陷（本轮最大收获）**：`LspParseDocumentSymbols` 原来**只接受 `{"result":[...]}` 包裹形**，但生产路径经 `IEditorLspBridge.TryTakeResponse` 拿到的是**裸 ResultJson**（bridge 已解包信封）。单元门测（`test_lsp_symbols`）用包裹形 fixture 所以一直绿，**outline 在生产路径上从未工作过**。修法：入口放行裸数组（`if (not Root.IsObject) and (not Root.IsArray) then Exit`），并支持两形。R971 的 outline 接线因此才真正可用。
+- 验证：`make check-editor-lsp-functional` **PASS**（假 server 30 模式 + 7/7 行 / 22 组断言，总耗时 ~2.3s ≪ 60s 预算）；`make check-editor-lsp` **PASS**（test_lsp_client 47/47 + test_lsp_requests 8/8 + selftest）；`make test-tui` **56 套件全绿**；`check-editor-1m` **12/12**（p50 421µs / p99 539µs）；`check-modules` 3130 全登记；`tui-suites-check` 56；`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
+- 过程故障（已修）：①`TLspClient.Create` 收的是 `ILspTransportFactory` 不是 transport 本身；②`Stop()` 无参；③`Sleep` → `MsSleep`（core）；④**`nextpas.core.thread.init` 必须在 uses 第一位**，否则运行期 `Threading has been used before cthreads`（Runtime error 211）；⑤诊断腿需**轮询等待**（didOpen 的 publish 在 WaitReady 返回后未必已到桥）；⑥docSymbol 腿的 `Roots` 断言写成 0（实际 1）。
+- 结论：卡片「能力矩阵绿」达成；T6.3 七行 G3F 全部有真实进程端到端门测。**T6.3 剩余仅文档收口（§95 裁决 + ROADMAP/remediation 状态）**。
