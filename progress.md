@@ -14933,3 +14933,21 @@
 - **顺手修了写者交付的硬门红**：`git archive HEAD`（`daf03175` R960）跑 `make check-modules` 报 **10 条未登记边**——写者新增 `session.view.lspinfo` 却未 regen `module-allowlist.txt`。本刀 regen 时一并登记（9 条 lspinfo + 我的 9 条），提交信息如实说明；提交后提交态 check-modules 绿。
 - 过程故障（已修）：①`session.pas` 注释误用 `*/` 结尾导致 `{` 不闭合、一路吞到 EOF；②`lsp.bridge` uses 末项缺分号；③`CompLsp*` 误放 private 段；④`TEditorPageCtl` 的 `Open` 签名无 `frsOk`、`TTuiTheme` 是 record 非 class。均在编译反馈下逐项修正，无一处靠猜测。
 - 结论：补全链路 L1+L2+L2b 已闭环（能力门 → 请求 → 有界泵 → 解析 → 合并 → 既有弹层），本地补全零回归。
+
+## R962 — T6.3 L4 definition/references 跳转目标纯解析叶（2026-11-07）
+
+- 时间：开始 2026-11-07 15:43；结束 2026-11-07 15:56（CST）。
+- 目标：`TEditorLspRequests` 已能发 `textDocument/definition` / `references`（L1 单槽），但返回的 `PayloadJson` **没有任何 tui 侧消费者**——`NavGoTo`/jumplist 拿不到可跳目标。本轮落 L4 的纯解析叶。
+- 最大痛点（实测非记忆）：`grep -rn 'LspParseLocations' src/code888.tui.*.pas` 零命中；`code888.tools.lsp.codec.LspParseLocations` 只在 agent 工具面用。若让接线写者直接在页控里走 JSON，会重复实现 Location/LocationLink/嵌套数组/`result` 包裹四种形状，并且**行列基数会踩坑**（见下）。
+- 复用裁决（CONTRACT §94 E「不造第二套」）：JSON 走查与四形状识别**完全复用** `codec.LspParseLocations`（实读 542–620 行确认支持 `Location`、`LocationLink{targetUri,targetRange}`、嵌套数组、`{"result":…}`、`null`）。本叶只补三件事：行列口径、URI→路径、分组/去重/排序。
+- 改动（6 文件）：
+  - `src/code888.tui.editor.lsp.locations.pas`（新，layer 4 纯叶）：`LspParseLocationsForJump` / `EditorLspLocationsVisible` / `EditorLspFirstLocation` / `EditorLspLocationText`；`TEditorLspLocation{Uri,Path,Line,Character,InCurrentFile}` + `TEditorLspLocationSet{Items,Count,CurrentFileCount,Truncated}`。
+  - `tests/tui/test_lsp_locations.lpr`（新，6 腿）：0-based 往返 / URI 解码（空格、UTF-8、盘符、畸形 fail-soft、非 file scheme）/ LocationLink + result 包裹 / 分组排序去重（含跨文件同位置不去重）/ 帽与失败路径 / 便捷取值与显示文。
+  - `Makefile`（规则 + `test-lsp-locations` + nested dep + run）、`scripts/tui-suites.txt`（43→44）、`scripts/module-allowlist.txt`（regen，本叶 5 边）、`docs/testing.md`（3642/83→3648/84）。
+- 实测修正（**行列基数**，避免凭记忆）：初版按「codec 输出 1-based」减 1，门测立刻红（`line:3` 得 3 而非预期 0）。实读 `codec.LspPosLine/LspPosChar` 确认它们**是** `+1`（1-based），故 codec 输出 `LSP line + 1`，本层 `-1` 后**正好还原 LSP 原值**——输出与协议同基数（0-based）正确，是我的**测试预期**算错（把 `line:1` 当成应输出 0）。修正测试而非实现，并在注释里写清这条往返关系。
+- 另一条如实记账：codec 的 `kLspMaxItems = 50`（实读 22 行）**先于**本层 256 帽生效，故 256 帽在当前复用下不可达。测试按实测断言「50 条 + 本层 `Truncated` 不误报」，不假装本层帽生效。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_lsp_locations` **6/6 ×2**（私有 `-FU`，避开共享 `build/lib` 的并发编译器争用）；`docs-check` PASS、`gen-test-count --check` PASS（3648/84）、`tui-suites-check` PASS（44）、`check-modules` edges=3107 registered=3107 unregistered=0、`diff --check` 0。
+- 负控（红→逐字节还原绿，3 组）：A 异文件组排在前 → `grouping sort dedup` 红（5/1）；B 关闭去重 → 同腿红（5/1）；C URI 不解码 → **`uri decoding` 腿**红（调整腿序后精确落点）；三组均 `RESTORE=IDENTICAL` 后 6/0。
+- 并发写者边界：本轮期间对方已提交 `e354af5f`（L2b 接线，R961），我的 `test_lsp_info` 注册行被其打包入库；本轮在此基础上追加 `test_lsp_locations`，Makefile/suites/allowlist/计数全部为增量，无覆盖、无删除。
+- 未做（如实记账）：本刀只有**解析**，不接键路（`gd`/`gr` 等绑定）、不调 `NavGoTo`、不建 references 列表面板——属 L4 接线刀。
+- 结论：definition/references 的「请求（L1）+ 目标解析（L4）」两半齐备。下一步：L7 `documentSymbol` 层级树（outline/breadcrumb 纯模型），或 L5 `WorkspaceEdit` rename 预览模型。
