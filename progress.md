@@ -14869,3 +14869,33 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-requests` **8/8 ×3**；**负控 5+3 组**（能力门 / 同 kind 覆盖 / stale / 错误即结果 / 有界泵 / 单次分类形状）各自精确红到对应腿、逐字节 `RESTORE=IDENTICAL` 后 8/0；改造后复跑负控 3 组再绿。`make test-tui` **39 套件全绿**；`check-editor-1m` **12/12**（type p50 411µs / p99 490µs，未回归）；`check-core` 190 missing 0；`check-modules` edges=3073 全登记；`tui-suites-check` 39；`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
 - 写者边界：并行会话 R953 已提交(`1d7370cf`)，其 CONTRACT §94 裁决 + progress R956 仍是工作树 WIP——本轮**不打包、不覆盖、不抢同文件**；仅按 HEAD 基线提交自己的 8 个路径。§94 裁决经实读与 L1 实现逐条收敛（单槽+gen、五不变量、64 有界、能力门自有 FeatureSet、documentSymbol 不伪造）。
 - 结论：L1 纯编排层可独立验收，五不变量逐条钉死；下一刀 L2（补全合并）可在非空能力门 + 单槽编排上接线。
+
+## R958 — T6.3 L2 补全结果解析与合并（2026-11-07）
+
+- 时间：开始 2026-11-07 14:15；结束 2026-11-07 14:32（CST）。
+- 目标：把 LSP `textDocument/completion` 结果落进**既有**补全弹层（不造第二套），落纯转换 + 合并去重层，可独立门测。
+- 实测依据（非记忆）：`editor.complete` 只有 `session.editor` 与 `test_editor` 两个消费者，是干净纯内核（`TEditorCompletionEntry{Text,Detail,Kind,Body,CaretOffset}`、三档 `TEditorCompletionKind`、`CODE888_TUI_EDIT_COMPLETE_MAX=200`）；`CompOpen/CompRefresh/CompAccept` 已成熟，LSP 只需供候选。
+- 改动：
+  - `src/code888.tui.editor.lsp.complete.pas`（新，feature 叶，零 IO/线程/UI）：`EditorLspCompletionParse`（CompletionList/裸数组两形、null=无结果、畸形 fail-soft、超帽计 DroppedItems）；插入文本优先级 `textEdit.newText > insertText > label`；`CompletionItemKind` 14/15→Keyword/Snippet、其余→Buffer（不新造第四档）；`detail` 优先、`documentation` 三形取首行；snippet 占位符一律剥离（dollar-N / dollar-brace-N:default / 选项形 / 反斜线转义，因 ClientCapabilities 已声明 snippetSupport=false）；`EditorLspCompletionMerge`（LSP 优先、label 大小写不敏感去重含 LSP 内部自身重复、本地只补未覆盖、稳定序、复用同一帽）；`EditorLspCompletionIsTriggerChar`（直接吃 initialize result，大小写敏感）。
+  - `tests/tui/test_lsp_complete.lpr`（新，7 腿）：两形/null/畸形、插入优先级+kind、detail/documentation 三形、snippet 剥离（含经解析路径）、合并去重（含 LSP 内部重复/本地补充/帽/空 label）、触发字符、帽与非法条目。
+  - 注册：`Makefile`（目标 + nested + .PHONY）、`scripts/tui-suites.txt`（→40）、`scripts/check-modules.sh`（feature 两列 + 注释 24→26）、`scripts/module-allowlist.txt`、`docs/testing.md`（3617/79→3624/80）。
+- 验证：`make test-lsp-complete` **7/7 ×3**；**负控 5 组**——insertText 优先级 / kind 映射 / LSP 内部去重 / 本地补充去重 / 解析路径 snippet 剥离，各自精确红到对应腿，`RESTORE=IDENTICAL` 后 7/0。**其中 2 组首轮假绿**（`merge-lsp-dedupe`、`snippet-parse-path` 改坏不红），暴露真实门测覆盖漏洞：LSP 内部自身重复无断言、经 `ItemToEntry` 的 snippet 剥离无断言——已补两条断言后复跑负控确认精确红。另修正一处负控脚本缺陷（替换串不匹配导致假绿，现以 `PATCH-OK`/计数断言兜底）。`make test-tui` **40 套件全绿**；`check-editor-1m` **12/12**（type p50 396µs / p99 460µs，未回归）；`check-core` 190 missing 0；`check-modules` 提交态 3078 全登记；`tui-suites-check` 40；`docs-check`/`gen-test-count --check`/`diff --check` 全绿；提交态 `git archive` 四项独立校验（count/suites/allowlist regen/check-modules）全 PASS。
+- **并行写者冲突处置**：本轮期间另一会话在**同一工作树**开始 L3 hover（`src/code888.tui.editor.lsp.hover.pas` + `tests/tui/test_lsp_hover.lpr`，14:22–14:23 实时写入、当时 10 个编译错误未通过），并已提交 R956（CONTRACT §94）。因 `module-allowlist.txt` 由整工作树 regen，会连带固化写者的 5 条 `lsp.hover` 边；本轮**按 HEAD 重建 allowlist 只插入自己的 5 条 `lsp.complete` 边**再提交（`diff` 对 HEAD 仅 `1816a1817,1821`），提交后把工作树 allowlist 恢复为含写者 hover 边的完整版。Makefile/suites/check-modules/testing 四个注册文件经核对零 hover 引用。写者 hover 两文件全程未读内容、未改、未打包。
+- 结论：L2 纯转换与合并层可独立验收，五条映射规则 + 四条合并规则逐条钉死；下一刀接线（`CompOpen` 异步 arms）可在此纯层上做。
+
+## R959 — T6.3 L3 纯解析叶：hover / signatureHelp（2026-11-07）
+
+- 时间：开始 2026-11-07 13:20；结束 2026-11-07 14:45（CST）。
+- 目标：L0 裁决（§94）与 L1/L2（并行会话）已落，L3 取其中**不依赖任何 UI 状态的横切件**——hover/signatureHelp 结果解析——独立成叶先钉死协议形状，避免后续 view/接线各自解释 JSON。
+- 最大痛点（实测非记忆）：`grep -rn 'Hover\|SignatureHelp' src/code888.tui.*.pas` 除 bridge 的能力 Mark 外**零解析器**；fake server `hover` 只回 `{"contents":{"kind":"plaintext","value":"fake hover"}}`（单一形状），而 LSP 3.17 实有四种 contents 形与 `ParameterInformation.label` 两形（字符串 / UTF-16 偏移数组）。无解析叶则 L3 接线时每个调用方都要自写一套 JSON 走查 + 各自处理 markdown/UTF-16，必回潮。
+- 改动（4 文件）：
+  - `src/code888.tui.editor.lsp.hover.pas`（新，layer 4 feature 叶）：`LspParseHover` / `LspParseSignatureHelp` / `EditorLspHoverVisible` / `EditorLspSignatureVisible` / `EditorLspActiveSignature`；`TEditorLspHover`/`TEditorLspSignatureHelp` 值类型；归一（CRLF→LF、markdown 反引号剥除、行尾空白裁剪、连续空行压缩、首尾空行裁掉、40 行帽 / 512 字符帽）；fail-soft（空/坏 JSON/非对象/无 contents/空 value/顶层 error 形全 False 且出参清空）。
+  - `tests/tui/test_lsp_hover.lpr`（新，6 腿）：四形归一（含数组段间空行顺序保真）/ 归一+range（含半缺不激活）/ fail-soft 8 形 / 双帽 Truncated / 签名（多签、activeSignature+activeParameter 越界收口、参数 label 两形、文档两形）/ 签名 fail-soft。
+  - `Makefile`（规则+`test-lsp-hover`+nested 依赖+run 行）、`scripts/tui-suites.txt`（40→41）、`scripts/check-modules.sh`（feature 家族两处 + 注释）、`docs/plans/tui-allowlist.md`（说明）、`docs/testing.md`（3630/81）。
+  - `docs/tui/CONTRACT.md` 追加 **§94.1 L3 纯解析叶落地**（含实测修正与未做记账）。
+- 实测修正（门测抓到的真实产品级 bug，非猜测）：首版 UTF-16 增补面判定写成 `if LCode >= $10000`——判的是**首字节值**，而 4 字节 UTF-8 首字节是 `$F0..$F7`，导致 emoji 被算 1 码元、`ParameterInformation` 数组形 label 多切一字符（`f(😀, y)` 取 `[2,4)` 得 `😀,` 而非 `😀`）。修法按**序列长度**判（4 字节 = 2 码元），门测 `surrogate sliced by code units` 钉住。
+- 验证（命令 / 通过 / 失败 / 跳过）：`test_lsp_hover` **6/6 ×2**；聚焦回归 `test-lsp-requests`/`test-lsp-complete`/`test-lsp-client`/`test-lsp-session`/`test-lsp-assembly` 各 rc=0、`test_editor` 106/106、`test_rowrender` 22/22；`make test-tui` **41 套件全绿（0 failed）**；`check-editor-1m` **12/12 PASS**；`check-modules` edges=3083 registered=3083 unregistered=0；`check-core` 190 missing 0；`gen-test-count --check` PASS（3630/81）、`docs-check` PASS、`tui-suites-check` PASS（41）、`diff --check` 0。
+- 负控（红→逐字节还原绿，3 组）：A 回退增补面判定（按首字节）→ `signature help` 红（`expected "😀" / actual "😀,"`）；B 不剥 markdown 反引号 → `hover normalize + range` 红（`` actual "line1 `code`" ``）；C 不拦顶层 error 形 → `hover normalize + range` 红；三组均 `RESTORE=IDENTICAL` 后 6/0。
+- 并发写者边界：本轮开始时并行会话正在写 L2（`editor.lsp.complete` + `test_lsp_complete` + Makefile/suites/allowlist/check-modules），按其 WIP **不读取、不打包**；我在它提交 `e7a5733e`（L2 R958）后基于新 HEAD 追加自己的注册行，并确认其恢复的 allowlist 已含我的 5 条 hover 边（协作正确形态）。`check-modules.sh` 的 feature 家族两处与注释、`tui-allowlist.md` 说明为本轮增量，未覆盖对方内容。
+- 未做（如实记账）：本刀只落纯解析叶，**不发起请求、不绘制浮层、不接键路**；hover 触发（光标静止 300ms）/浮层绘制（`ModalRenderBox`+`SessionViewModalPopupRow`）/signature 上下文判定属 L3 后续接线，`documentSymbol` outline 属 L7。
+- 结论：hover/signatureHelp 的协议形状已单源钉死，L3 接线刀可直接复用。下一步：L3 浮层 view 叶与页控接线，或按 §94 F 顺序推进 L4 definition/references。

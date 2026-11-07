@@ -351,6 +351,10 @@ $(BIN_DIR)/test_lsp_complete: $(call CLOSURE,test_lsp_complete)
 	sh scripts/compile-pas.sh test_lsp_complete $(BIN_DIR)/test_lsp_complete tests/tui/test_lsp_complete.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_lsp_complete)
 test-lsp-complete: $(BIN_DIR)/test_lsp_complete
 	timeout 600 $(BIN_DIR)/test_lsp_complete
+$(BIN_DIR)/test_lsp_hover: $(call CLOSURE,test_lsp_hover)
+	sh scripts/compile-pas.sh test_lsp_hover $(BIN_DIR)/test_lsp_hover tests/tui/test_lsp_hover.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_lsp_hover)
+test-lsp-hover: $(BIN_DIR)/test_lsp_hover
+	timeout 600 $(BIN_DIR)/test_lsp_hover
 $(BIN_DIR)/test_tui_blockrender: $(call CLOSURE,test_tui_blockrender)
 	sh scripts/compile-pas.sh test_tui_blockrender $(BIN_DIR)/test_tui_blockrender tests/tui/test_blockrender.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_tui_blockrender)
 $(BIN_DIR)/test_tui_mermaid: $(call CLOSURE,test_tui_mermaid)
@@ -386,7 +390,7 @@ $(BIN_DIR)/test_rowrender: $(call CLOSURE,test_rowrender)
 
 # R884 的 test_mermaid_worker 用真子进程自重入 build/bin/code888 --mermaid-render-child；
 # 干净树若不先建 code888，该套件会等超时假红（R882 P1 收口实测）。
-test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client $(BIN_DIR)/test_diagnostics $(BIN_DIR)/test_problems $(BIN_DIR)/test_lsp_session $(BIN_DIR)/test_lsp_assembly $(BIN_DIR)/test_lsp_requests $(BIN_DIR)/test_lsp_complete
+test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client $(BIN_DIR)/test_diagnostics $(BIN_DIR)/test_problems $(BIN_DIR)/test_lsp_session $(BIN_DIR)/test_lsp_assembly $(BIN_DIR)/test_lsp_requests $(BIN_DIR)/test_lsp_complete $(BIN_DIR)/test_lsp_hover
 	timeout 600 $(BIN_DIR)/test_link
 	timeout 600 $(BIN_DIR)/test_img
 	timeout 600 $(BIN_DIR)/test_scroll
@@ -423,6 +427,7 @@ test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_im
 	timeout 600 $(BIN_DIR)/test_lsp_assembly
 	timeout 600 $(BIN_DIR)/test_lsp_requests
 	timeout 600 $(BIN_DIR)/test_lsp_complete
+	timeout 600 $(BIN_DIR)/test_lsp_hover
 
 
 test-statusproc: dirs check-core $(BIN_DIR)/test_statusproc

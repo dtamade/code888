@@ -5930,3 +5930,50 @@ UI 键路 --(意图)--> TEditorLspRequests(纯编排) --Request--> IEditorLspPor
 - **L2–L8**：L2 补全合并 → L3 hover/signature → L4 definition/references → L5 rename 预览 → L6 code action/format/去尾空格 → L7 documentSymbol/outline/breadcrumb → L8 `make check-editor-lsp-functional` + 文档收口。优先级 P0（单文件只读：hover/signature/completion/definition/documentSymbol/formatting）在 P1（写操作+跨文件：references/rename/codeAction）之前。每刀 = 纯模型→门测→接线→全门→文档→一个 `feat` 提交 + R 轮。
 - **验收总门**：`docs/tui/remediation.md` §10.4.1 G3F 六行矩阵逐格有腿（诊断/补全/hover 签名/跳转/重命名/code action format/documentSymbol），`make check-editor-lsp-functional` 全绿；`make test-tui` 38+ 套件、`check-editor-1m` 12/12（typing p50≤500µs / p99≤1ms 不回归，异步请求不得进逐键热路径）、`check-core` 190 missing 0、`check-modules` 全登记、计数/docs-check/diff --check 同步；零 core 反哺。
 - 相对路径 URI 用 `LspPathToUri` 同一路径字符串（`file://a.go` vs `file:///a.go`，R952 实测），L1 门测钉住相对/绝对两形，不改 bridge 语义。
+
+### 94.1 L3 纯解析叶落地（2026-11-07，R959）
+
+**交付**：`code888.tui.editor.lsp.hover`（layer 4 feature 叶，零 code888 依赖、零 IO/线程/状态）——
+`LspParseHover` / `LspParseSignatureHelp` 把成功 result JSON 归一成纯浮层值类型
+（`TEditorLspHover{Lines,LineCount,Truncated,HasRange,Start/End Line·Character}`、
+`TEditorLspSignatureHelp{Signatures,Count,ActiveSignature,ActiveParameter,Truncated}`），
+加 `EditorLspHoverVisible`/`EditorLspSignatureVisible`/`EditorLspActiveSignature` 三个便捷判定。
+
+**为什么单独切这一叶**：§94 C 把「纯结果解析器」列为 L1–L8 共用的横切件；L2（补全）已由并行
+会话落 `editor.lsp.complete`，L3 的 hover/signature 解析**不依赖任何 UI 状态**，独立成叶即可
+先钉死协议形状，view/接线（`session.view.lspinfo` + 页控浮层态）由后续刀复用本叶。
+
+**协议覆盖（LSP 3.17 子集，未识别成员忽略不报错）**：
+- `Hover.contents` 四形：`MarkupContent{kind,value}` / `MarkedString` 串 / `MarkedString{language,value}`
+  / 上述混合数组（数组逐项归一、段间补一空行）；`range` 可选，半缺（只 start）不激活。
+- `SignatureHelp.signatures[]`：`label` + `documentation`（string | MarkupContent）+ `parameters[]`；
+  `ParameterInformation.label` 两形——字符串，或 `[start,end]` **UTF-16 码元偏移**（按签名 label 切片）。
+- `activeSignature` 越界/负数收口到 `[0, Count-1]`；`activeParameter` 按**当前签名**参数数收口
+  （无参数 = -1），不吃到别的签名上。
+
+**归一策略（高复用，避免每个调用方各写一套）**：CRLF/CR→LF；markdown 反引号剥除（TUI 无
+markdown 渲染器）与行尾空白裁掉；连续空行压成一行、首尾空行裁掉；行帽 40 / 单行帽 512 字符，
+超帽如实置 `Truncated`（不静默丢内容）。
+
+**fail-soft（零副作用）**：空串 / 非对象根 / 坏 JSON / 无 `contents` / `contents=null` / 归一后零行
+/ 顶层 `error` 形（`bridge.ErrorPayload` 形状，**不当内容渲染**）→ 返回 False 且出参全清。
+
+**实测修正（门测抓到的真实产品级 bug）**：首版把「UTF-16 增补面 = 2 码元」写成
+`if LCode >= $10000`——判的是**首字节值**，而 4 字节 UTF-8 首字节是 `$F0..$F7`（远小于 `$10000`），
+导致 emoji/增补面字符被算 1 码元、`ParameterInformation` 数组形 label 切片多切一个字符
+（实测 `[2,4)` 于 `f(😀, y)` 返回 `😀,` 而非 `😀`）。修法：按**序列长度**判定（4 字节 = 2 码元），
+门测 `surrogate sliced by code units` 腿钉住；负控 A 回退该判定 → 精确红 `actual: "😀,"`。
+
+**门测**：`tests/tui/test_lsp_hover.lpr` 6 腿（形状 / 归一+range / fail-soft / 帽子 / 签名正常 /
+签名 fail-soft），**6/6 ×2**。**负控 3 组**：A 增补面算 1 码元 → `signature help` 红（`"😀,"`）；
+B 不剥反引号 → `hover normalize` 红（`` line1 `code` ``）；C 不拦 error 形 → `hover normalize` 红；
+均逐字节 `RESTORE=IDENTICAL` 后 6/0。
+
+**门**：`make test-tui` **41 套件全绿（0 failed）**；`check-editor-1m` **12/12 PASS**；
+`check-modules` edges=3083 全登记（本叶 5 边：`nextpas.core.{base,json,json.value,text.conv,text.replace}`）；
+`check-core` 190 missing 0；计数 3630/81；`gen-test-count --check`/`docs-check`/`tui-suites-check`(41)/
+`diff --check` 全绿；零 core 反哺。
+
+**未做（如实记账）**：本刀只落纯解析叶，**不发起请求、不绘制浮层、不接键路**——hover 触发
+（光标静止 300ms）/浮层绘制（`ModalRenderBox`+`SessionViewModalPopupRow`）/signature 上下文判定
+属 L3 后续接线刀；`documentSymbol` 的 outline 属 L7。
