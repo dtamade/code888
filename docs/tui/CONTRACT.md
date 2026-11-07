@@ -5875,3 +5875,58 @@ bridge、T6.2 L1–L3 模型/渲染/面板全部就绪，但没有任何 owner �
 - 真 owner smoke（`sh` 作 command，带 thread driver）：`active FALSE→TRUE`、`port_changed=TRUE`、DidOpen 发出、`Stop` 后 `active=FALSE`、无残留子进程。
 
 **门（本轮最终证据）**：`test_lsp_session` 6/6 ×2、`test_lsp_assembly` 4/4 ×2、`test_diagnostics` 7/7 ×2、`test_problems` 4/4 ×2、`test_editor` 106/106 ×2、`test_rowrender` 22/22 ×2、`test_lsp_client` 45/45 ×2；`make test-tui` **38 套件全绿（0 failed）**；`check-editor-1m` **12/12 PASS**；`check-modules` edges=3069 全登记；`check-core` 190 missing 0；计数 3609/78；`gen-test-count --check`/`docs-check`/`tui-suites-check`/`diff --check` 全绿；零 core 反哺。
+
+## 94. T6.3 LSP 特性请求 — 分层裁决与开工基线（2026-11-07，R956）
+
+> 过程稿 = `docs/plans/t6.3-lsp-features.md`（R954 draft，202 行：现状实测/三仓对照/逐特性契约/测试矩阵/性能预算）；**本节是设计单源**：实现与验收以本节裁决为准，plan 只作展开与分刀明细。三仓对照的逐文件实读结论见 plan §2，实现不 `uses` 对照仓。
+
+**A. 现状（2026-11-07 实测，非记忆）**
+
+- T6.0 `IEditorLspPort` 9 方法含 `Request(AMethod,AParamsJson): Int64` / `Cancel(id)` / `TryTakeResponse(out id,out payload)` / `Capabilities: TEditorLspCapabilities`；T6.1 client 独占 `id→in-flight`/超时 `-32001`/取消 `-32800`/退出 `-32002`/晚到丢弃，bridge 的 `TryTakeResponse` 把错误统一成 `{"error":{"code":N,"message":"..."}}`（`code888.tui.lsp.bridge.ErrorPayload`，实读 605 行），成功为裸 `ResultJson`。**app 侧这四方法的消费点为零**——T6.3 的痛点不是「缺能力」而是「请求/响应/能力链路从未被 UI 消费」。
+- **L0 已落（R955 / `37ec2f8c`）**：`code888.lsp.client.LspInitializeParams` 从 4 项补齐到 9 项 asked-for ClientCapabilities（实读 622–703：`hover/completion/signatureHelp/definition/references/rename/codeAction/formatting/documentSymbol` + 既有 `synchronization/publishDiagnostics`）；`code888.tui.lsp.bridge.LspCapabilitiesFromInitialize` 10 个 `Mark`（实读 320–330）。`test_lsp_client` 47/47 含 initialize params 逐键与 9*Provider→位图闭环。
+- **能力位图的真实缺口（必须如实记录）**：`TEditorLspCapabilities`（`code888.tui.editor.lsp.pas:44-46`）是 11 位集合，`LspCapabilitiesFromInitialize` 只 Mark 其中 10 位——**`documentSymbol` 不在位图里**（T6.0 定契约时 outline 属 T6.3 未立项）。故 T6.3 不能把「特性集合」硬套到位图枚举上，能力门须用自有的 `TEditorLspFeatureSet`：`EditorLspFeatureGateOf` 精确映射有位图的 8 项 + 显式 `EnableFeature/DisableFeature` 供 L7 由 server-advertised 使能 documentSymbol。伪造第 12 个能力位 = 契约污染，禁止。
+
+**B. 分层裁决（唯一 owner / 单向数据流）**
+
+```
+UI 键路 --(意图)--> TEditorLspRequests(纯编排) --Request--> IEditorLspPort -- client worker
+                          ^  TryTakeResponse(id,payload) 每帧有界轮询        |
+                          +---------------------------------------------------+
+                          | 结果解析（codec 单源）-> 纯 UI 模型
+                          v  TEditorPageCtl 既有弹层/跳转/事务面
+```
+
+- **会话级单点 `TEditorLspRequests`（`code888.tui.editor.lsp.requests`，layer 4 feature 叶）**：每特性**单槽 + generation**（`TSlot{pending_id, gen, pos, doc_version, state}`），不建完整 pending 表、不建第二套 client/进程、零 IO/线程/UI 控件。T6.1 client 与 T6.2 `TLspEditorCtl` 的 owner 地位不变。
+- **loop 每帧一个 `PumpLspResponses`**：与 T6.2 `PumpEditorLsp`（通知泵）并列、各自有界；`TryTakeResponse` → `ApplyResponse` → 纯 UI 模型 → 薄转发进 `session`/页控。UI 永不 `uses code888.lsp.client`；响应永不在 UI 帧同步等待。
+- **能力门**：`Capabilities` 每帧读一次 O(1) 快照；未使能特性 → 不发请求、菜单灰显 `[LSP off]`、键路 no-op 并落 hint（不静默）。`TEditorLspNullPort`（LSP 未启用）→ 全部走本地既有实现，零回归。
+- 三仓对照采纳：codex `file_search_popup/task_mentions` 的「单槽 + gen + debounce + 异步回灌 + token 二次校验」为主形态；grok-build `pull.rs` 的 `running/superseded` 借鉴为同 kind 覆盖，但其 `timeout(30s).await` 同步等（agent 语义）与「文本化结果喂 LLM」**拒绝**；opencode 三处 `TODO: ... after LSP runtime exists` 是「配置齐、runtime 桩」的**反面基线**，拒绝把文档/TODO 当完成。
+
+**C. 请求生命周期五不变量（L1 门测须逐条钉死）**
+
+1. **gen + id**：`Request` 返回 id；`0` = 门关/端口 nil/队列满 → 槽保持 Idle，**不发占位 pending**。槽记全局单调 `gen` + 发起时 `doc_version`/`pos`。
+2. **同 kind 覆盖**：新请求 `Cancel(oldId)` + `gen+=1`；响应到时 `id≠pending_id` / `gen` 落后 / `pos` 或 `doc_version` 与当前上下文不符 → **直接丢弃**（防打字时旧补全回填、光标移动后旧 hover 弹错位）。
+3. **错误即结果**：payload 含顶层 `error` → 记 `ErrorCode/ErrorMessage`，不弹内容、不重试、不阻塞；`-32001`/`-32800`/`-32002` 只清槽。
+4. **有界轮询**：每帧上限 `64`（与 `code888.tui.session.lsp.kLspSessionMaxNotificationsPerTick` 同口径常量值，实读 46 行）；`TryTakeResponse` 破坏性取出，未知 id/陈旧/畸形同样计配额，余量留下拍。
+5. **关闭/换文件/禁用**：`CancelAll` 取消全部 pending + 清槽 + 清浮层态，不留半激活浮层。
+
+**D. 防抖与能力映射（不阻塞输入）**
+
+- completion：自动 `prefix>=2` 且非字面量（复用 `CompOpen` 既有闸）+ Ctrl+Space 手动；~50ms 延迟由 `PumpTick` 注入时钟，不 `Sleep`。hover：光标静止 ~300ms（`CODE888_TUI_LSP_HOVER_MS`）。signature：`(`/`,` 或手动 ~80ms。definition/references/rename/codeAction/format/documentSymbol：**显式键/命令，不自动**。
+- 取消时机：前缀变化 / Esc / 光标移动 / 滚动 / 关面 / 新 kind / 换文件。
+- `TEditorLspCapabilities` 是菜单/键位/页脚 hint 的**唯一真值源**；`RefreshReady` 前 `[]` = 全灰显、零请求。`semanticTokens/inlayHints` 归 T6.4，本卡不碰。
+
+**E. 拒绝的耦合（红线，模块化架构底线）**
+
+- 拒绝 agent 工具面 `LspToolResult.text`（`path:line:col` 文本/markdown fenced）当 UI 契约：一律结构化 `CompletionItem[]/Hover/SignatureHelp/Location[]/DocumentSymbol[]/TextEdit[]/WorkspaceEdit/CodeAction[]`。
+- 拒绝在 `TEditorPageCtl` 里直接 `Request`+解析 JSON（会退化成每特性一套状态机）；拒绝 UI 线程 `await`。
+- 拒绝 LSP 补全**替换**本地补全：必须合并去重（按 label 去重、LSP 优先、稳定序、有帽），LSP 缺席时本地零改。
+- 拒绝多文件 rename/format 直接写盘：`WorkspaceEdit` → 纯预览模型（含 `BaseVersion` 冲突检测）→ 用户确认 → 经既有 `efFileOpen`/buffer 事务应用；不提前造 T7.1 patch 引擎。
+- 拒绝同步等 hover / 1000 条补全一次渲染（分页 + 视口窗，复用 `ModalListTop`）；拒绝 `Answer.covers` 的 versioned 裁决推广到 hover/completion 缓存（按 `position + doc-version + generation` 失效即可）。
+
+**F. 分刀与验收（§7 W6 6A 单写者；Makefile 单写者）**
+
+- **L0 能力协商修补**：DONE（R955，`37ec2f8c`）——9 项 ClientCapabilities 声明 + 位图 10 Mark + `test_lsp_client` 47/47（含负控 2 组）。本节裁决即 L0 的第二交付物（R956）。
+- **L1 请求编排纯模型**：`editor.lsp.requests` + `test_lsp_requests`（能力门/同 kind 覆盖/gen/陈旧或 pos 或版本丢弃/错误三形/有界泵/畸形 fail-soft），零 app 接线可独立验收。
+- **L2–L8**：L2 补全合并 → L3 hover/signature → L4 definition/references → L5 rename 预览 → L6 code action/format/去尾空格 → L7 documentSymbol/outline/breadcrumb → L8 `make check-editor-lsp-functional` + 文档收口。优先级 P0（单文件只读：hover/signature/completion/definition/documentSymbol/formatting）在 P1（写操作+跨文件：references/rename/codeAction）之前。每刀 = 纯模型→门测→接线→全门→文档→一个 `feat` 提交 + R 轮。
+- **验收总门**：`docs/tui/remediation.md` §10.4.1 G3F 六行矩阵逐格有腿（诊断/补全/hover 签名/跳转/重命名/code action format/documentSymbol），`make check-editor-lsp-functional` 全绿；`make test-tui` 38+ 套件、`check-editor-1m` 12/12（typing p50≤500µs / p99≤1ms 不回归，异步请求不得进逐键热路径）、`check-core` 190 missing 0、`check-modules` 全登记、计数/docs-check/diff --check 同步；零 core 反哺。
+- 相对路径 URI 用 `LspPathToUri` 同一路径字符串（`file://a.go` vs `file:///a.go`，R952 实测），L1 门测钉住相对/绝对两形，不改 bridge 语义。

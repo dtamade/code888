@@ -14841,3 +14841,31 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-client` **47/47** + fake `--selftest` **7 modes PASS**（连跑 3×）；**负控 2 组**：A 删 `documentSymbol` 声明 → `asked-for capability documentSymbol` 精确红（46/1）；B 删全部 7 项（回退旧形）→ `asked-for capability signatureHelp` 精确红（46/1）；均逐字节 `RESTORE=IDENTICAL` 后 47/0。`make test-tui` **38 套件全绿**；`check-editor-1m` **12/12**（type p50 415µs / p99 521µs，未回归）；`check-core` 190 missing 0；`check-modules` edges=3069 全登记；`docs-check`/`diff --check` PASS。
 - 写者边界：并行会话 R953 L4b 闭环收口 WIP（`ROADMAP.md`/`CONTRACT.md` §93.1/`progress.md`/`launch.pas`/`test_lsp_assembly.lpr`/`testing.md`）仍未提交，本轮**不读取、不打包**；仅按 HEAD 基线提交自己的 `lsp.client.pas` + `test_lsp_client.lpr` + 规划修订 + 计数 + 本日志。CONTRACT §94（T6.3 裁决）待写者 §93.1 收口后补，避免同一文件混提交。
 - 结论：能力协商闭环已钉死，T6.3 L1（请求编排纯模型）可在非空位图上开工。
+
+## R956 — T6.3 L0 裁决单源收口：CONTRACT §94（2026-11-07）
+
+- 时间：开始 2026-11-07 12:41；结束 2026-11-07 13:16（CST）。
+- 目标：R953（T6.2 L4b 闭环）已提交，按 R955「CONTRACT §94 待写者 §93.1 收口后补」的解锁条件，补齐 T6.3 的**设计单源缺口**——wiki/CONTRACT 是架构唯一最终基准，`docs/plans/t6.3-lsp-features.md`（R954 draft）只是过程稿；L0 已落代码但裁决未进 CONTRACT。
+- 最大痛点（实测非记忆）：`grep -n '^## 9' docs/tui/CONTRACT.md` 止于 §93（+ §93.1 子节），**§94 零命中**；`docs/plans/t6.3-lsp-features.md` §3 把「CONTRACT §94 裁决」列为 L0 完成条件之一，R955 progress 也显式挂账。L1 请求编排纯模型由并行会话实时编写中（`src/code888.tui.editor.lsp.requests.pas` + `tests/tui/test_lsp_requests.lpr` 未提交 WIP），若裁决迟迟不落，L1–L8 会各自按过程稿解释分层，回潮成「每特性一套状态机」。
+- 改动（仅 2 文件，不打包并行会话 WIP）：
+  - `docs/tui/CONTRACT.md` 追加 **§94 T6.3 LSP 特性请求 — 分层裁决与开工基线**（A 现状 / B 分层 / C 五不变量 / D 防抖与能力映射 / E 拒绝耦合 / F 分刀与验收，共 55 行）。
+  - `progress.md` 本轮 R956。
+- 实读核实（非照抄 plan）：`code888.lsp.client.LspInitializeParams` 622–703 已声明 9 项 asked-for；`code888.tui.lsp.bridge.LspCapabilitiesFromInitialize` 320–330 只有 **10 个 Mark**，`TEditorLspCapabilities`（`editor.lsp.pas:44-46`）11 位里**没有 documentSymbol 位**——§94 如实记录此缺口并裁决能力门用自有 `TEditorLspFeatureSet` + `EnableFeature`（禁止伪造第 12 位），L7 outline 由 server-advertised 显式使能。`IEditorLspPort` 9 方法（editor.lsp.pas:51-72）、`ErrorPayload`（bridge:605）、client 三错误码 `-32001/-32800/-32002`、`kLspSessionMaxNotificationsPerTick=64`（session.lsp:46）逐一定位。
+- 裁决要点：会话级单点 `TEditorLspRequests` 每特性**单槽 + generation**（不建第二张 pending 表 / 第二个 client / 进程）；loop 每帧 `PumpLspResponses` 与 T6.2 通知泵并列各有界；能力门 `Capabilities` O(1) 快照为菜单/键位/hint 唯一真值源；五不变量（gen+id / 同 kind 覆盖 / 错误即结果 / 有界 64 / CancelAll）；防抖分层（completion 50ms、hover 300ms、signature 80ms、显式特性不自动）；五条红线（拒绝文本化结果/UI 同步等/替换本地补全/直接写盘/同步等 hover）。三仓对照按 §93 同形采纳 codex 单槽 gen、grok `running/superseded`，拒绝 grok 同步 await 与 opencode TODO 桩。分刀 L0(DONE)–L8，P0 只读在 P1 写操作前，验收锚 `remediation.md` §10.4.1 G3F 六行 + `make check-editor-lsp-functional`。
+- 并发写者边界：本轮开始时并行会话正在写 L1（`requests.pas`/`test_lsp_requests.lpr`/`Makefile`/`suites`/`check-modules.sh` 均 dirty），按协作规则**不读取、不打包、不抢同文件**；只提交 CONTRACT §94 与 progress R956 两文件。`docs/tui/CONTRACT.md` 的 diff 经核实只有本轮 55 行 `+`（§94），无对方内容被覆盖。
+- 验证（命令 / 通过 / 失败 / 跳过）：`git diff --check` **0**（全树含并行会话 WIP）；`make docs-check` 的 editor-plan 段 **PASS**（`cards in §7/§9/§10.10 = 0` 缺）与相对链接检查通过，唯一红项是 **GEN:TEST-COUNT 陈旧**（71→ 实测 `got 79/3617, want 80/3624`）——归因经决定性核实：`scripts/gen-test-count.sh` 的输入只有 `Makefile` + `docs/testing.md` 两文件（脚本 12–13 行），与本轮 §94/progress 零依赖；差额精确等于并行会话 L2 WIP（`test_lsp_complete.lpr` 新增 7 条 T.Test + 1 个二进制：79+1=80、3617+7=3624）。该计数由 L2 写者在其提交内收口，本轮**不代改**（避免把对方 WIP 计数写进我的提交）。本轮为文档-only 裁决，不改代码/计数，不重跑 test-tui/1MiB（沿用 R953 已提交证据：38 套件全绿、12/12；L0 后 `test_lsp_client` 47/47 由 R955 取证；L1 后 39 套件/3624 由 R957 取证）。
+- 结论：T6.3 的设计单源闭环（L0 代码 + §94 裁决）完成，L1 纯模型可按裁决独立验收。下一步：由 L1 写者收口其 WIP；本会话不介入其文件。
+
+## R957 — T6.3 L1 请求编排纯模型（2026-11-07）
+
+- 时间：开始 2026-11-07 12:05；结束 2026-11-07 14:05（CST）。
+- 目标：按 `docs/plans/t6.3-lsp-features.md` L1 分刀与 CONTRACT §94 裁决，落 `code888.tui.editor.lsp.requests`（每特性单槽 + generation 的会话级纯编排层），零 app 接线可独立门测。
+- 实测依据（非记忆）：`IEditorLspPort` 9 方法里 `Request/Cancel/TryTakeResponse/Capabilities` 的 app 消费点为零；T6.1 client 独占请求表/超时(`-32001`)/取消(`-32800`)/退出(`-32002`)/晚到丢弃；bridge `TryTakeResponse` 把错误统一成顶层 error 对象、成功为裸 `ResultJson`；通知泵常量 `kLspSessionMaxNotificationsPerTick=64`。三仓对照（§93/§94）：codex 单槽+gen+异步回灌是主形态，grok `running/superseded` 借鉴为同 kind 覆盖，拒绝 grok 同步 await / opencode TODO 桩。
+- **能力位图解耦裁决（与 §94 A 一致）**：`TEditorLspCapabilities` 11 位**没有 documentSymbol 位**（T6.0 定契约时 outline 未立项）。故请求领域类型用自有 `TEditorLspFeature`(9 特性) + `TEditorLspFeatureSet`，`EditorLspFeatureGateOf` 精确映射有位图的 8 项，`EnableFeature/DisableFeature` 供 L7 由 server-advertised 显式使能 documentSymbol，**禁止伪造第 12 位**。
+- 改动：
+  - `src/code888.tui.editor.lsp.requests.pas`（新，feature 叶，零 IO/线程/UI）：`TEditorLspRequests` 每特性单槽 `{state,pending_id,gen,pos,doc_version}` + 全局单调 gen；`SetCapabilities`(能力消失撤 pending)/`EnableFeature`/`DisableFeature`；`Request`(能力门 + 同 kind Cancel 覆盖 + id=0 视为未发起)；`Cancel`/`CancelAll`；`Poll`(有界 64/帧、id 命中槽、pos/version 二次校验丢弃、未知/陈旧/畸形 fail-soft、错误即结果、结果纯记录)。纯函数 `EditorLspFeatureGateOf`/`EditorLspFeatureName`/`EditorLspFeatureMethod`(9 方法单源)/`EditorLspParseError`/`EditorLspPayloadWellFormed`。**单次 JsonParse 三态分类** `ClassifyPayload`（成功/错误/畸形）——有界 64 条/帧下每条响应只解析一次，避免 128 次/帧打穿 UI 帧预算；两个导出纯函数是它的薄封装，不复制算法。
+  - `tests/tui/test_lsp_requests.lpr`（新，8 腿）：能力门(8 位精确映射/documentSymbol 不伪造/显式使能/能力消失撤 pending)、gen/id/method 单源、同 kind 覆盖、陈旧 pos/version 丢弃、错误即结果(含 -32001/-32800/-32002)、有界泵(null/数组/标量合法)、畸形 fail-soft(嵌套 error 字段不误判)、Cancel/CancelAll/换文件。
+  - 注册：`Makefile`(目标 + test-tui-nested 依赖/配方 + .PHONY)、`scripts/tui-suites.txt`(+1 → 39)、`scripts/check-modules.sh`(feature 两列 + 注释计数)、`scripts/module-allowlist.txt`(+4 边 → 3073，regen 纯增量)、`docs/testing.md`(计数 3609→3617 / 78→79)。
+- 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-requests` **8/8 ×3**；**负控 5+3 组**（能力门 / 同 kind 覆盖 / stale / 错误即结果 / 有界泵 / 单次分类形状）各自精确红到对应腿、逐字节 `RESTORE=IDENTICAL` 后 8/0；改造后复跑负控 3 组再绿。`make test-tui` **39 套件全绿**；`check-editor-1m` **12/12**（type p50 411µs / p99 490µs，未回归）；`check-core` 190 missing 0；`check-modules` edges=3073 全登记；`tui-suites-check` 39；`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
+- 写者边界：并行会话 R953 已提交(`1d7370cf`)，其 CONTRACT §94 裁决 + progress R956 仍是工作树 WIP——本轮**不打包、不覆盖、不抢同文件**；仅按 HEAD 基线提交自己的 8 个路径。§94 裁决经实读与 L1 实现逐条收敛（单槽+gen、五不变量、64 有界、能力门自有 FeatureSet、documentSymbol 不伪造）。
+- 结论：L1 纯编排层可独立验收，五不变量逐条钉死；下一刀 L2（补全合并）可在非空能力门 + 单槽编排上接线。
