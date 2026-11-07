@@ -37,6 +37,7 @@ uses
   nextpas.core.text.utf8,
   nextpas.core.text.width,
   nextpas.core.text.ascii,
+  nextpas.core.json.builder,          { T6.3 L2b：completion params JSON }
   code888.version,
   code888.tui.app,
   code888.tui.theme,
@@ -55,6 +56,8 @@ uses
   code888.tui.editor.diagnostics,     { T6.2 L2：诊断模型（sign/underline 消费） }
   code888.tui.editor.problems,        { T6.2 L3：问题面板纯模型 }
   code888.tui.editor.lsp,             { T6.2 L4：端口契约/TEditorLspChange }
+  code888.tui.editor.lsp.requests,    { T6.3 L1：特性请求编排（单槽 + gen） }
+  code888.tui.editor.lsp.complete,    { T6.3 L2：completion 结果→候选 + 合并 }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
   code888.tui.session.view.problems,  { T6.2 L3：问题面板纯绘制面 }
@@ -67,10 +70,15 @@ uses
 
 type
   TSessionLayout = code888.tui.layout.TTuiLayout;
-  TSessionTheme = code888.tui.theme.TTuiTheme;
-  { T6.2 L4：端口增量回调（页控→会话→loop→IEditorLspPort，单向）。 }
+  TSessionTheme = code888.tui.theme.TTuiTheme;  { T6.2 L4：端口增量回调（页控→会话→loop→IEditorLspPort，单向）。 }
   TEditorLspEditFn = procedure(const APath: string; AVersion: Int64;
     const AChange: TEditorLspChange) of object;
+
+  { T6.3 L2b：补全请求 params 构造回调（页控→loop）。UTF-16 position 与 uri
+    归 loop 层（合法 uses lsp.bridge 单源），页控只在需要时问一次；
+    APrefix/AManual 由页控给，返回空串 = 不发请求（能力/uri 未就绪）。 }
+  TEditorCompLspParamsFn = function(const APrefix: string;
+    AManual: Boolean): string of object;
 
 const
   { T4.1：栏型枚举字面量（唯一声明 editor.findbar，门面 const 转发） }
@@ -241,6 +249,19 @@ type
     FCompIndexEditGen: Integer;            { 索引已应用的 EditSpan.Gen（T2.9） }
     FCompCaretX, FCompCaretY: Integer;
     FCompBoxX, FCompBoxY, FCompBoxW, FCompBoxH, FCompVis, FCompTop: Integer;
+    { T6.3 L2b：LSP 补全接线。请求经 TEditorLspRequests 单槽协调（能力门 +
+      同 kind 覆盖），结果回来按 label 与本地候选合并；LSP 缺席（端口 null /
+      能力未声明 / 超时 / 空结果）时本地补全零改。FCompLspPending 是发起时
+      的 (pos, docVersion)，用于结果二次校验——与协调层三重丢弃互补。 }
+    FCompLsp: TEditorLspRequests;
+    FCompLspInitJson: string;              { initialize 结果（triggerCharacters 单源） }
+    FCompLspTriggerOk: Boolean;            { 有 initialize 结果可判触发字符 }
+    FCompLspWanted: Boolean;               { 本次弹层想要 LSP 结果（能力+触发闸通过） }
+    FCompLspRequested: Boolean;            { 已发起，等响应 }
+    FCompLspStale: Integer;                { 陈旧丢弃计数（可观测，不静默） }
+    FCompLspApplied: Integer;              { 成功合并次数 }
+    FCompLspError: Integer;                { 错误响应次数（含超时/取消） }
+    FCompLspParamsFn: TEditorCompLspParamsFn; { loop 注入的 params 构造口 }
     { E5 参数提示缓存：上下文按 (内容世代, caret) 双键，声明参数按
       (内容世代, 名字) 双键——稳态帧零回扫。 }
     FSigRev: Int64;
@@ -396,6 +417,34 @@ type
       是构造 + SetOptions 的唯一写点，主题换装复用同一路径）。 }
     procedure SetTheme(const ATheme: TSessionTheme);
     destructor Destroy; override;
+
+    { T6.3 L2b：LSP 补全接线（纯转发，不做第二套匹配/弹层）。
+      UTF-16 position 与能力解析都在 loop 层做（loop 合法 uses lsp.bridge，
+      session 层不拉 L4 语义桥），本页只收「已构造好的能力集 / params」。 }
+    procedure CompLspSetPort(const APort: IEditorLspPort);
+    procedure CompLspSetCapabilities(const ACaps: TEditorLspCapabilities;
+      const AInitResultJson: string);
+    procedure CompLspSetParamsHook(AHook: TEditorCompLspParamsFn);
+    { T6.3 L2b：caret 三元只读口（loop 构造 params 用；避免把 bridge 的
+      UTF-16 换算拉进 session 层）。行列 0-based，前缀为该行到 caret 的文本。 }
+    procedure CompLspCaret(out ARow, ACol: Integer; out ALinePrefix: string;
+      out AByte: Int64);
+    function CompLspTriggerOf(const APrefix: string): Boolean;
+    procedure CompLspStart(const APrefix: string; AManual: Boolean);
+    procedure CompLspApply(const AResult: TEditorLspResult);
+    procedure CompLspCancel;
+    function CompLspActive: Boolean;
+    { T6.3 L2b 门测只读探针（未开面走安全缺省；不参与渲染）。 }
+    procedure CompProbeOpen(const APrefix: string);
+    procedure CompProbeClose;
+    function CompOpenState: Boolean;
+    function CompItemCount: Integer;
+    function CompItemText(AIndex: Integer): string;
+    function CompLspPendingId: Int64;
+    function CompLspStaleCount: Integer;
+    function CompLspAppliedCount: Integer;
+    function CompLspErrorCount: Integer;
+    function CaretByteProbe: Int64;
 
     { 打开：verdict 门 + 归一 + 建面（超帽/二进制/坏编码/IO 四拒不建面，
       AFailNote 出拒绝行文）。成功返回 True（AFailNote 为空）。
@@ -647,6 +696,18 @@ begin
   FCompBoxH := 0;
   FCompVis := 0;
   FCompTop := 0;
+  { T6.3 L2b：LSP 补全接线初始态（null 端口 = 能力门全关、零请求、零开销；
+    真端口与能力由 loop 在开面后注入）。 }
+  FCompLsp := TEditorLspRequests.Create(
+    TEditorLspNullPort.Create as IEditorLspPort);
+  FCompLspInitJson := '';
+  FCompLspTriggerOk := False;
+  FCompLspWanted := False;
+  FCompLspRequested := False;
+  FCompLspStale := 0;
+  FCompLspApplied := 0;
+  FCompLspError := 0;
+  FCompLspParamsFn := nil;
   FSigRev := -1;
   FSigCaret := -1;
   FSigHint := '';
@@ -780,6 +841,11 @@ destructor TEditorPageCtl.Destroy;
 begin
   FProblems.Free;
   FDiag.Free;
+  if FCompLsp <> nil then
+  begin
+    FCompLsp.CancelAll;      { 续命端口前先撤 pending，不留悬挂请求 }
+    FCompLsp.Free;
+  end;
   FCompIndex.Free;
   FRowService.Free;
   FEd.Free;
@@ -2189,10 +2255,208 @@ end;
 { 弹层关闭：只清在场态与源快照；抑制词保留（Esc 的语义是「这个词别再弹」）。
   旧弹层覆盖的行全部失效——行缓存探针被弹层像素顶掉，但显式失效可保证
   下一帧一定重绘，不依赖探针碰巧不同。 }
+procedure TEditorPageCtl.CompLspSetPort(const APort: IEditorLspPort);
+begin
+  { 端口切换（开文件 / 换语言服务器 / 关闭）：旧 pending 全部取消，协调器
+    重建。能力门由 CompLspSetCapabilities 单独喂，避免端口与能力必须同时到。 }
+  if FCompLsp <> nil then
+    FCompLsp.CancelAll;
+  FCompLsp := TEditorLspRequests.Create(APort);
+  FCompLspRequested := False;
+  FCompLspWanted := False;
+  FCompLspTriggerOk := False;
+end;
+
+procedure TEditorPageCtl.CompLspSetCapabilities(
+  const ACaps: TEditorLspCapabilities; const AInitResultJson: string);
+begin
+  if FCompLsp = nil then
+    Exit;
+  { 能力门：asked-for ∧ server-advertised 的交集（解析在 loop 层走 bridge 单源）。
+    空 initJson = 未就绪 → 全关 → 零请求，本地补全照常。 }
+  FCompLsp.SetCapabilities(ACaps);
+  { 触发字符判定需要 initialize 原文（纯函数单源在 editor.lsp.complete）。 }
+  FCompLspInitJson := AInitResultJson;
+  FCompLspTriggerOk := AInitResultJson <> '';
+end;
+
+procedure TEditorPageCtl.CompLspCancel;
+begin
+  if FCompLsp = nil then
+    Exit;
+  FCompLsp.Cancel(elfCompletion);
+  FCompLspRequested := False;
+end;
+
+function TEditorPageCtl.CompLspActive: Boolean;
+begin
+  Result := FCompLspRequested;
+end;
+
+function TEditorPageCtl.CompOpenState: Boolean;
+begin
+  Result := FCompOpen;
+end;
+
+procedure TEditorPageCtl.CompProbeOpen(const APrefix: string);
+begin
+  CompOpen(APrefix, True);
+end;
+
+procedure TEditorPageCtl.CompProbeClose;
+begin
+  CompClose;
+end;
+
+function TEditorPageCtl.CompItemCount: Integer;
+begin
+  Result := System.Length(FCompItems);
+end;
+
+function TEditorPageCtl.CompItemText(AIndex: Integer): string;
+begin
+  if (AIndex < 0) or (AIndex >= System.Length(FCompItems)) then
+    Exit('');
+  Result := FCompItems[AIndex].Text;
+end;
+
+function TEditorPageCtl.CompLspPendingId: Int64;
+begin
+  if FCompLsp = nil then
+    Exit(0);
+  Result := FCompLsp.PendingId(elfCompletion);
+end;
+
+function TEditorPageCtl.CompLspStaleCount: Integer;
+begin
+  Result := FCompLspStale;
+end;
+
+function TEditorPageCtl.CompLspAppliedCount: Integer;
+begin
+  Result := FCompLspApplied;
+end;
+
+function TEditorPageCtl.CompLspErrorCount: Integer;
+begin
+  Result := FCompLspError;
+end;
+
+function TEditorPageCtl.CaretByteProbe: Int64;
+begin
+  Result := 0;
+  if FEd.Editor <> nil then
+    Result := FEd.Editor.CaretByte;
+end;
+
+function TEditorPageCtl.CompLspTriggerOf(const APrefix: string): Boolean;
+begin
+  Result := False;
+  if (not FCompLspTriggerOk) or (APrefix = '') then
+    Exit;
+  Result := EditorLspCompletionIsTriggerChar(FCompLspInitJson,
+    APrefix[System.Length(APrefix)]);
+end;
+
+procedure TEditorPageCtl.CompLspSetParamsHook(AHook: TEditorCompLspParamsFn);
+begin
+  FCompLspParamsFn := AHook;
+end;
+
+procedure TEditorPageCtl.CompLspCaret(out ARow, ACol: Integer;
+  out ALinePrefix: string; out AByte: Int64);
+begin
+  ARow := 0;
+  ACol := 0;
+  ALinePrefix := '';
+  AByte := 0;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  { 行列 0-based（LSP 口径）；prefix 为该行到 caret 的文本，供 UTF-16 换算。 }
+  FEd.Editor.CursorRowCol(ARow, ACol);
+  AByte := FEd.Editor.CaretByte;
+  ALinePrefix := FEd.CaretLinePrefix;
+end;
+
+procedure TEditorPageCtl.CompLspStart(const APrefix: string;
+  AManual: Boolean);
+var
+  LId: Int64;
+  LParams: string;
+begin
+  { 不重建源快照：CompOpen 已建本地候选，LSP 只做异步补充。params 由 loop
+    构造（UTF-16 position / uri 在那一层走 bridge 单源），页控只问一次。 }
+  FCompLspWanted := False;
+  if (FCompLsp = nil) or (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfCompletion) then
+    Exit;                              { 能力未声明：本地补全照常，零请求 }
+  { 触发闸：手动 Ctrl+Space 无条件发；自动要求 prefix>=2 或命中触发字符。 }
+  if (not AManual) and (System.Length(APrefix) < 2) and
+    (not CompLspTriggerOf(APrefix)) then
+    Exit;
+  if not Assigned(FCompLspParamsFn) then
+    Exit;                              { 无注入（门测/纯装配）：零请求 }
+  LParams := FCompLspParamsFn(APrefix, AManual);
+  if LParams = '' then
+    Exit;                              { uri/端口未就绪：不发 }
+  FCompLspWanted := True;
+  { 同 kind pending 由协调层 Cancel 旧 id 并覆盖。Pos/DocVersion 记入槽，
+    响应回来做二次校验（与协调层三重丢弃互补）。 }
+  LId := FCompLsp.Request(elfCompletion, LParams,
+    FEd.Editor.CaretByte, FDocVersion);
+  FCompLspRequested := LId <> 0;
+end;
+
+procedure TEditorPageCtl.CompLspApply(const AResult: TEditorLspResult);
+var
+  LParse: TEditorLspCompletionParse;
+  LMerged: TEditorCompletionEntryArray;
+begin
+  if (FCompLsp = nil) or (AResult.Feature <> elfCompletion) then
+    Exit;
+  FCompLspRequested := False;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FCompLspError);                { 错误/超时/取消：不弹、不重试、不阻塞 }
+    Exit;
+  end;
+  LParse := EditorLspCompletionParse(AResult.PayloadJson);
+  if LParse.Malformed or (System.Length(LParse.Items) = 0) then
+    Exit;                              { 畸形/空结果：保持本地候选不动 }
+  { 弹层已关（结果迟到）：不强行弹出，只按陈旧计（下次触发会重发）。 }
+  if not FCompOpen then
+  begin
+    Inc(FCompLspStale);
+    Exit;
+  end;
+  { 二次校验：发起后 caret 或文档版本已变 → 作废。 }
+  if (AResult.Pos <> FEd.Editor.CaretByte) or
+    (AResult.DocVersion <> FDocVersion) then
+  begin
+    Inc(FCompLspStale);
+    Exit;
+  end;
+  { 与既有弹层合并：LSP 优先、大小写不敏感去重、稳定序、同一帽。 }
+  LMerged := EditorLspCompletionMerge(LParse.Items, FCompSource,
+    CODE888_TUI_EDIT_COMPLETE_MAX);
+  if System.Length(LMerged) = 0 then
+    Exit;
+  FCompSource := LMerged;
+  FCompItems := System.Copy(LMerged, 0, System.Length(LMerged));
+  FCompRev := FEd.TokenRevision;
+  if FCompSel >= System.Length(FCompItems) then
+    FCompSel := System.Length(FCompItems) - 1;
+  Inc(FCompLspApplied);
+end;
+
 procedure TEditorPageCtl.CompClose;
 var
   LI: Integer;
 begin
+  { T6.3 L2b：关弹层即撤 LSP pending，防迟到结果把旧弹层内容复活。 }
+  if FCompLspRequested then
+    CompLspCancel;
   if FCompBoxW > 0 then
     for LI := FCompBoxY to FCompBoxY + FCompBoxH - 1 do
       FRowService.Invalidate(LI);
@@ -2373,6 +2637,9 @@ begin
   FCompLen := LTok.Len;
   FCompPrefix := APrefix;
   FCompRev := FEd.TokenRevision;
+  { T6.3 L2b：本地候选已就绪，异步补 LSP 项（能力门 + 触发闸在内部判）。
+    LSP 缺席时本调用零请求，弹层语义与既有一致。 }
+  CompLspStart(APrefix, AManual);
 end;
 
 { 打字路径：前缀延伸 → 在源快照内原地收窄（不重扫文本）；前缀缩短/换词

@@ -82,6 +82,8 @@ uses
   { E2-T1 右栏编辑页整块（buffer/脏态机/升级面三件套 + 页顶跟随/键路/
     行渲染；`code888.tui.render.TuiEditorLineTokens` 升级消费单源由它消费）。 }
   code888.tui.session.editor,
+  code888.tui.editor.lsp,             { T6.3 L2b：IEditorLspPort / 能力集 }
+  code888.tui.editor.lsp.requests,    { T6.3 L2b：TEditorLspResult 转发 }
   { E2-T1 编辑态机类型直引（`TEditorFile` 出现在本类公开签名 EditorFile/
     EditorActive 上；类型单源不重导出，避免第二份别名）。 }
   code888.tui.editor,
@@ -652,6 +654,18 @@ type
     function EditorDiagCount: Integer;
     procedure EditorSetLspEditHook(AHook: TEditorLspEditFn);
     function EditorDocVersion: Int64;
+    { T6.3 L2b：补全 LSP 接线（loop 注入端口/能力/params，响应泵回灌结果）。 }
+    procedure EditorCompLspSetPort(const APort: IEditorLspPort);
+    procedure EditorCompLspSetCapabilities(
+      const ACaps: TEditorLspCapabilities; const AInitResultJson: string);
+    procedure EditorCompLspSetParamsHook(AHook: TEditorCompLspParamsFn);
+    { T6.3 L2b：caret 三元只读口（loop 构造 params；避免 bridge 换算进
+      session 层）。ARow 0-based 行号、ALinePrefix 到 caret 的行前缀、
+      AByte 全文 0-based 字节偏移。 }
+    procedure EditorCompLspCaret(out ARow, ACol: Integer;
+      out ALinePrefix: string; out AByte: Int64);
+    function EditorApplyLspResult(const AResult: TEditorLspResult): Boolean;
+    function EditorCompLspActive: Boolean;
     { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
@@ -3208,6 +3222,53 @@ begin
   Result := False;
   if FEditorCtl <> nil then
     Result := FEditorCtl.ApplyDiagnosticPublish(AParamsJson);
+end;
+
+procedure TuiSession.EditorCompLspSetPort(const APort: IEditorLspPort);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.CompLspSetPort(APort);
+end;
+
+procedure TuiSession.EditorCompLspSetCapabilities(
+  const ACaps: TEditorLspCapabilities; const AInitResultJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.CompLspSetCapabilities(ACaps, AInitResultJson);
+end;
+
+procedure TuiSession.EditorCompLspSetParamsHook(
+  AHook: TEditorCompLspParamsFn);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.CompLspSetParamsHook(AHook);
+end;
+
+procedure TuiSession.EditorCompLspCaret(out ARow, ACol: Integer;
+  out ALinePrefix: string; out AByte: Int64);
+begin
+  ARow := 0;
+  ACol := 0;
+  ALinePrefix := '';
+  AByte := 0;
+  if FEditorCtl <> nil then
+    FEditorCtl.CompLspCaret(ARow, ACol, ALinePrefix, AByte);
+end;
+
+function TuiSession.EditorApplyLspResult(
+  const AResult: TEditorLspResult): Boolean;
+begin
+  Result := False;
+  if (FEditorCtl = nil) or (not FEditorCtl.Active) then
+    Exit;
+  { 只转发与当前弹层相关的结果；页控自己判陈旧/错误并计数（可观测）。 }
+  FEditorCtl.CompLspApply(AResult);
+  Result := AResult.Outcome = eloSuccess;
+end;
+
+function TuiSession.EditorCompLspActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.CompLspActive;
 end;
 
 function TuiSession.EditorDiagActive: Boolean;

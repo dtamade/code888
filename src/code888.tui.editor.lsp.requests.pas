@@ -189,6 +189,12 @@ function EditorLspParseError(const APayloadJson: string;
   'null' 是 hover/definition 的常见合法结果，必须算 well-formed。 }
 function EditorLspPayloadWellFormed(const APayloadJson: string): Boolean;
 
+{ 行内 UTF-8 字节偏移 → LSP 的 UTF-16 code unit 列（0-based）。
+  纯函数单源：bridge 的 LspUtf16ColOfByte 与编辑器补全请求共用同一份
+  换算（4 字节码位 = 2 code units），不复制算法。越界按 [0, Len] 钳制。 }
+function EditorLspUtf16ColOfByte(const ALinePrefix: string;
+  AByteCol: Integer): Integer;
+
 implementation
 
 { ── 私有辅助 ── }
@@ -309,6 +315,40 @@ var
 begin
   ClassifyPayload(APayloadJson, LKind, LCode, LMsg);
   Result := LKind <> lpkMalformed;
+end;
+
+function EditorLspUtf16ColOfByte(const ALinePrefix: string;
+  AByteCol: Integer): Integer;
+var
+  LI, LLen, LStep, LB: Integer;
+begin
+  LLen := System.Length(ALinePrefix);
+  if AByteCol < 0 then
+    AByteCol := 0;
+  if AByteCol > LLen then
+    AByteCol := LLen;
+  Result := 0;
+  LI := 1;
+  while LI <= AByteCol do
+  begin
+    LB := Ord(ALinePrefix[LI]);
+    if LB < $80 then
+      LStep := 1
+    else if (LB and $E0) = $C0 then
+      LStep := 2
+    else if (LB and $F0) = $E0 then
+      LStep := 3
+    else if (LB and $F8) = $F0 then
+      LStep := 4
+    else
+      LStep := 1;
+    { 4 字节码位（>U+FFFF）在 UTF-16 占 2 code units（surrogate pair）。 }
+    if LStep = 4 then
+      Inc(Result, 2)
+    else
+      Inc(Result);
+    Inc(LI, LStep);
+  end;
 end;
 
 { ── TEditorLspRequests ── }

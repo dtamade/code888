@@ -1964,6 +1964,8 @@ code888.tui.loop	code888.tui.editor	baseline	-
 code888.tui.loop	code888.tui.editor.doc	baseline	-
 code888.tui.loop	code888.tui.editor.highlight	baseline	-
 code888.tui.loop	code888.tui.editor.lsp	baseline	-
+code888.tui.loop	code888.tui.editor.lsp.complete	baseline	-
+code888.tui.loop	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.loop	code888.tui.loop.services	baseline	-
 code888.tui.loop	code888.tui.lsp.bridge	baseline	-
 code888.tui.loop	code888.tui.port	baseline	-
@@ -1978,6 +1980,7 @@ code888.tui.loop	code888.tui.themeconfig	baseline	-
 code888.tui.loop	code888.tui.udssnap	baseline	-
 code888.tui.loop	code888.version	baseline	-
 code888.tui.loop	nextpas.core.exception	baseline	-
+code888.tui.loop	nextpas.core.json.builder	baseline	-
 code888.tui.loop	nextpas.core.os.env	baseline	-
 code888.tui.loop	nextpas.core.text.conv	baseline	-
 code888.tui.loop	nextpas.core.text.strings	baseline	-
@@ -2005,6 +2008,7 @@ code888.tui.loop.services	nextpas.core.tui.task	baseline	-
 code888.tui.loop.services	nextpas.core.tui.terminal	baseline	-
 code888.tui.lsp.bridge	code888.lsp.client	baseline	-
 code888.tui.lsp.bridge	code888.tui.editor.lsp	baseline	-
+code888.tui.lsp.bridge	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.lsp.bridge	nextpas.core.base	baseline	-
 code888.tui.lsp.bridge	nextpas.core.json	baseline	-
 code888.tui.lsp.bridge	nextpas.core.json.builder	baseline	-
@@ -2290,6 +2294,8 @@ code888.tui.session	code888.tui.app.status	baseline	-
 code888.tui.session	code888.tui.cliptext	baseline	-
 code888.tui.session	code888.tui.complete	baseline	-
 code888.tui.session	code888.tui.editor	baseline	-
+code888.tui.session	code888.tui.editor.lsp	baseline	-
+code888.tui.session	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.session	code888.tui.editor.options	baseline	-
 code888.tui.session	code888.tui.filepane	baseline	-
 code888.tui.session	code888.tui.foldpersist	baseline	-
@@ -2421,6 +2427,8 @@ code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-
 code888.tui.session.editor	code888.tui.editor.findbar	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp	baseline	-
+code888.tui.session.editor	code888.tui.editor.lsp.complete	baseline	-
+code888.tui.session.editor	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.session.editor	code888.tui.editor.mouse	baseline	-
 code888.tui.session.editor	code888.tui.editor.navkey	baseline	-
 code888.tui.session.editor	code888.tui.editor.navstate	baseline	-
@@ -2440,6 +2448,7 @@ code888.tui.session.editor	code888.tui.session.view.sel	baseline	-
 code888.tui.session.editor	code888.tui.syntax	baseline	-
 code888.tui.session.editor	code888.tui.theme	baseline	-
 code888.tui.session.editor	code888.version	baseline	-
+code888.tui.session.editor	nextpas.core.json.builder	baseline	-
 code888.tui.session.editor	nextpas.core.os.env	baseline	-
 code888.tui.session.editor	nextpas.core.text.ascii	baseline	-
 code888.tui.session.editor	nextpas.core.text.conv	baseline	-
@@ -2831,6 +2840,16 @@ code888.tui.session.view.image	code888.tui.link	baseline	-
 code888.tui.session.view.image	code888.tui.theme	baseline	-
 code888.tui.session.view.image	nextpas.core.base	baseline	-
 code888.tui.session.view.image	nextpas.core.tui.buffer	baseline	-
+code888.tui.session.view.lspinfo	code888.tui.editor.lsp.hover	baseline	-
+code888.tui.session.view.lspinfo	code888.tui.layout	baseline	-
+code888.tui.session.view.lspinfo	code888.tui.modal	baseline	-
+code888.tui.session.view.lspinfo	code888.tui.session.view.modal	baseline	-
+code888.tui.session.view.lspinfo	code888.tui.theme	baseline	-
+code888.tui.session.view.lspinfo	nextpas.core.base	baseline	-
+code888.tui.session.view.lspinfo	nextpas.core.text.width	baseline	-
+code888.tui.session.view.lspinfo	nextpas.core.tui.base	baseline	-
+code888.tui.session.view.lspinfo	nextpas.core.tui.buffer	baseline	-
+code888.tui.session.view.lspinfo	nextpas.core.tui.style	baseline	-
 code888.tui.session.view.modal	code888.tui.app	baseline	-
 code888.tui.session.view.modal	code888.tui.layout	baseline	-
 code888.tui.session.view.modal	code888.tui.modal	baseline	-

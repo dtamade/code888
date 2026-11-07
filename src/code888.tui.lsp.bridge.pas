@@ -35,7 +35,8 @@ uses
   nextpas.core.json.value,
   nextpas.core.text.buffer,
   code888.lsp.client,
-  code888.tui.editor.lsp;
+  code888.tui.editor.lsp,
+  code888.tui.editor.lsp.requests;   { T6.3 L2b：UTF-16 列换算单源 }
 
 type
   { 字节 change 的应用结果；invalid 分支带原因便于门测/日志。 }
@@ -146,36 +147,10 @@ end;
 
 function LspUtf16ColOfByte(const ALinePrefix: string;
   AByteCol: Integer): Integer;
-var
-  LI, LLen, LStep, LB: Integer;
 begin
-  LLen := System.Length(ALinePrefix);
-  if AByteCol < 0 then
-    AByteCol := 0;
-  if AByteCol > LLen then
-    AByteCol := LLen;
-  Result := 0;
-  LI := 1;
-  while LI <= AByteCol do
-  begin
-    LB := Ord(ALinePrefix[LI]);
-    if LB < $80 then
-      LStep := 1
-    else if (LB and $E0) = $C0 then
-      LStep := 2
-    else if (LB and $F0) = $E0 then
-      LStep := 3
-    else if (LB and $F8) = $F0 then
-      LStep := 4
-    else
-      LStep := 1;
-    { 4 字节码位（>U+FFFF）在 UTF-16 占 2 code units（surrogate pair）。 }
-    if LStep = 4 then
-      Inc(Result, 2)
-    else
-      Inc(Result);
-    Inc(LI, LStep);
-  end;
+  { T6.3 L2b：换算单源已提到 editor.lsp.requests（编辑器补全请求与 didChange
+    共用同一份），本函数纯转发，不保留第二份算法。 }
+  Result := EditorLspUtf16ColOfByte(ALinePrefix, AByteCol);
 end;
 
 procedure LspPositionOfByte(const AText: string; AByteOffset: Integer;

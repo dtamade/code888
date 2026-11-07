@@ -25,6 +25,9 @@ uses
   code888.tui.app.status,
   code888.tui.port,
   code888.tui.editor.lsp,        { T6.2 L4：IEditorLspPort / TEditorLspNullPort }
+  code888.tui.editor.lsp.requests, { T6.3 L1：特性请求编排（单槽 + 有界泵） }
+  code888.tui.editor.lsp.complete, { T6.3 L2b：触发字符判定（纯函数单源） }
+  nextpas.core.json.builder,     { T6.3 L2b：completion params JSON }
   code888.tui.lsp.bridge,        { T6.2 L4：LspPathToUri（与 DidOpen 同源） }
   code888.tools.lsp.codec,       { T6.2 L4：LspLanguageForFile 语言表单源 }
   code888.tui.loop.services,
@@ -75,6 +78,10 @@ type
     FLspOpenPath: string;          { 当前已 DidOpen 的路径（关面 DidClose 用） }
     { T6.2 L4：开面时 lazy 起 server 的回调（nil = 默认 off，零调用）。 }
     FOnEditorLspEnsure: TEditorLspEnsureFn;
+    { T6.3 L2b：特性请求协调器（会话级单点；与通知泵并列的响应泵用）。
+      页控持有自己的补偿器实例做「弹层态」判断，loop 这一份负责 id→页转发。 }
+    FCompLspReq: TEditorLspRequests;
+    FLspInitJson: string;          { 当前连接 initialize 结果（能力/触发字符单源） }
     FTheme: TTuiTheme;
     FCache: TLoopRenderCache;
     FLinks: TLoopLinkOverlay;
@@ -171,6 +178,11 @@ type
     function PumpEditorWatch(ANowMs: Double): Boolean;
     { T6.2 L4：每拍排空 publishDiagnostics → 会话页绑定 → 求重渲。 }
     function PumpEditorLsp: Boolean;
+    { T6.3 L2b：每拍有界排空特性响应 → 转发进页控；与通知泵并列各有界。
+      未启用/无 pending 时零开销（协调器早退）。 }
+    function PumpLspResponses: Boolean;
+    { T6.3 L2b：补全请求 params 构造（页控回调进来；UTF-16/uri 单源）。 }
+    function CompLspParamsOf(const APrefix: string; AManual: Boolean): string;
     { T6.2 L4：编辑增量/保存/关面三个生命周期回调（页控经会话注入）。 }
     procedure EditorLspEdit(const APath: string; AVersion: Int64;
       const AChange: TEditorLspChange);
@@ -373,6 +385,9 @@ begin
   FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
+  { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
+  FCompLspReq := TEditorLspRequests.Create(FLspPort);
+  FLspInitJson := '';
   { T-14：显式注入优先；否则同一实现可暴露异步装载口（生产桥同体），
     两者皆无即沿同步 Resume/NewSession。 }
   if ALoad <> nil then
@@ -475,6 +490,9 @@ begin
   FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
+  { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
+  FCompLspReq := TEditorLspRequests.Create(FLspPort);
+  FLspInitJson := '';
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -630,6 +648,11 @@ begin
   if FSaveJob <> nil then
     PumpEditorSave(True);
   EditorLspClosed(FLspOpenPath);         { T6.2 L4：析构发 didClose }
+  if FCompLspReq <> nil then
+  begin
+    FCompLspReq.CancelAll;               { T6.3 L2b：不留悬挂请求 }
+    FCompLspReq.Free;
+  end;
   WatchRelease;                          { E3-T7：注销观察（幂等；窄口仍在） }
   FPump.Free;
   FFold.Free;
@@ -1070,13 +1093,78 @@ begin
     FLspPort := APort
   else
     FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
+  { T6.3 L2b：协调器跟随端口重建（旧 pending 全部取消），页控同步换端口。
+    能力门要等 initialize 结果到达才开（未就绪 = 全关 = 零请求）。 }
+  if FCompLspReq <> nil then
+    FCompLspReq.Free;
+  FCompLspReq := TEditorLspRequests.Create(FLspPort);
+  FLspInitJson := '';
   if FSession <> nil then
+  begin
     FSession.EditorSetLspEditHook(@EditorLspEdit);
+    FSession.EditorCompLspSetPort(FLspPort);
+    { 能力门用端口快照（bridge 已 RefreshReady，O(1)）；initialize 原文暂不
+      可得（IEditorLspPort 无此口），triggerCharacters 降级为「无触发字符」：
+      补全仍按 prefix>=2 触发，功能完整可用。真端口注入后由 SyncLspCaps 补。 }
+    FSession.EditorCompLspSetCapabilities(FLspPort.Capabilities, '');
+    FSession.EditorCompLspSetParamsHook(@CompLspParamsOf);
+  end;
 end;
 
 procedure TuiAppLoop.SetEditorLspEnsure(AHook: TEditorLspEnsureFn);
 begin
   FOnEditorLspEnsure := AHook;
+end;
+
+{ T6.3 L2b：补全请求 params 构造（页控回调进来）。UTF-16 position 用
+  bridge 的 LspUtf16ColOfByte（与 didChange/诊断同一换算口径），uri 用
+  当前打开面的 LspPathToUri（与 DidOpen 同源，避免相对/绝对两形不一致）。 }
+function TuiAppLoop.CompLspParamsOf(const APrefix: string;
+  AManual: Boolean): string;
+var
+  LB: IJsonBuilder;
+  LRow, LCol: Integer;
+  LLinePrefix: string;
+  LCaretByte: Int64;
+  LUri: string;
+  LIsTrigger: Boolean;
+begin
+  Result := '';
+  if (FSession = nil) or (not FSession.EditorActive) then
+    Exit;
+  if FLspOpenPath = '' then
+    Exit;
+  LUri := LspPathToUri(FLspOpenPath);
+  if LUri = '' then
+    Exit;
+  FSession.EditorCompLspCaret(LRow, LCol, LLinePrefix, LCaretByte);
+  LIsTrigger := (APrefix <> '') and
+    EditorLspCompletionIsTriggerChar(FLspInitJson,
+      APrefix[System.Length(APrefix)]);
+  LB := JsonBuilder(320);
+  LB.BeginObject;
+  LB.Key('textDocument');
+  LB.BeginObject;
+  LB.Key('uri'); LB.Str(LUri);
+  LB.EndObject;
+  LB.Key('position');
+  LB.BeginObject;
+  LB.Key('line'); LB.Int(LRow);
+  LB.Key('character');
+  LB.Int(EditorLspUtf16ColOfByte(LLinePrefix, System.Length(LLinePrefix)));
+  LB.EndObject;
+  LB.Key('context');
+  LB.BeginObject;
+  if LIsTrigger then
+  begin
+    LB.Key('triggerKind'); LB.Int(2);
+    LB.Key('triggerCharacter'); LB.Str(APrefix[System.Length(APrefix)]);
+  end
+  else
+    LB.Key('triggerKind'); LB.Int(1);
+  LB.EndObject;
+  LB.EndObject;
+  Result := LB.ToString;
 end;
 
 { T6.2 L4：每拍排空业务通知。bridge 已吞掉 code888/serverRestarted 与
@@ -1092,6 +1180,27 @@ begin
   while FLspPort.TryTakeNotification(LMethod, LParams) do
     if LMethod = 'textDocument/publishDiagnostics' then
       if FSession.EditorApplyDiagnosticPublish(LParams) then
+        Result := True;
+end;
+
+{ T6.3 L2b：每拍有界排空特性响应。协调器单槽 + gen 已做三重丢弃
+  （unknown/stale/畸形），这里只做「按 feature 转发进页」。有界 64/拍与
+  通知泵同口径；剩余留下拍，绝不阻塞 UI 帧。 }
+function TuiAppLoop.PumpLspResponses: Boolean;
+var
+  LResults: TEditorLspResultArray;
+  LI: Integer;
+begin
+  Result := False;
+  if (FCompLspReq = nil) or (FSession = nil) then
+    Exit;
+  { AValidateStale=False：pos/version 二次校验由页控按自己的弹层态做
+    （协调器不知道弹层开关），这里只按 id/gen 丢弃。 }
+  if FCompLspReq.Poll(0, 0, False, LResults) = 0 then
+    Exit;
+  for LI := 0 to System.Length(LResults) - 1 do
+    if LResults[LI].Feature = elfCompletion then
+      if FSession.EditorApplyLspResult(LResults[LI]) then
         Result := True;
 end;
 
@@ -2200,6 +2309,10 @@ begin
   { T6.2 L4：排空 LSP 通知（publishDiagnostics → 页诊断 store）；命中即
     求重渲。空端口轮询恒 False，未启用零开销。 }
   if PumpEditorLsp then
+    LNeed := True;
+  { T6.3 L2b：排空特性响应（补全等）→ 页面弹层。与通知泵并列、各自有界；
+    无 pending 时协调器早退，未启用零开销。 }
+  if PumpLspResponses then
     LNeed := True;
   { E3-T3 高亮泵（每拍；CONTRACT §E1.5）。编辑页不在场即零操作
     （EditorFile=nil 早退）；**无欠账（前沿已到末行）同样早退**——欠账即泵，
