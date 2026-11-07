@@ -63,6 +63,16 @@ type
     function LastChange: TRec;
   end;
 
+  { 开面 lazy ensure 桩：记录调用次数/路径，并返回一个独立的新假端口，
+    用于证明 DidOpen 落的是 ensure 之后替换进来的真实端口。 }
+  TEnsureProbe = class
+  public
+    Calls: Integer;
+    LastPath: string;
+    NewPort: TFakeEditorLspPort;
+    function Ensure(const APath: string): IEditorLspPort;
+  end;
+
   TAssemblyCracker = class(TuiAppLoop)
   public
     procedure FireEvent(const Ev: TEvent);
@@ -200,6 +210,13 @@ begin
   for LI := 0 to System.High(Calls) do
     if Calls[LI].Method = 'didChange' then
       Result := Calls[LI];
+end;
+
+function TEnsureProbe.Ensure(const APath: string): IEditorLspPort;
+begin
+  Inc(Calls);
+  LastPath := APath;
+  Result := NewPort as IEditorLspPort;
 end;
 
 procedure TAssemblyCracker.FireEvent(const Ev: TEvent);
@@ -374,6 +391,81 @@ begin
   end;
 end;
 
+{ ── ③ 开面 lazy ensure 闭环（默认 off 零调用 / 注入后换端口） ── }
+
+procedure TestEnsureHook;
+var
+  Sess: TuiSession;
+  Lp: TAssemblyCracker;
+  Initial, NewPortObj: TFakeEditorLspPort;
+  InitialPort: IEditorLspPort;
+  Probe: TEnsureProbe;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  WorkIf: IWorkspacePort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  TreeIf: ITreeFoldPort;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Initial := TFakeEditorLspPort.Create;
+  InitialPort := Initial as IEditorLspPort;
+  NewPortObj := TFakeEditorLspPort.Create;
+  Probe := TEnsureProbe.Create;
+  Probe.NewPort := NewPortObj;
+  Fake := TFakeRuntimePort.Create;
+  Fake.FakeReadText := 'package main'#10;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold QI');
+  Lp := TAssemblyCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  try
+    Lp.SetEditorLspPort(InitialPort);
+    E := Default(TTuiEffect);
+    E.Kind := efFileOpen;
+    E.Payload := 'a.go';
+
+    { 负控：不注入 ensure → 零调用，DidOpen 落初始端口。 }
+    CheckTrue(Lp.FireEffect(E), 'open without ensure hook handled');
+    CheckEqual(0, Probe.Calls, 'default off: zero ensure calls');
+    CheckEqual(1, Initial.CountOf('didOpen'), 'didOpen on initial port');
+    CheckEqual(0, NewPortObj.CountOf('didOpen'), 'no didOpen on new port');
+
+    { 闭环：注入 ensure 后换文件 → ensure 被调用，DidOpen 落新端口。 }
+    Lp.SetEditorLspEnsure(@Probe.Ensure);
+    E.Payload := 'b.go';
+    Fake.FakeReadText := 'package other'#10;
+    CheckTrue(Lp.FireEffect(E), 'open with ensure hook handled');
+    CheckEqual(1, Probe.Calls, 'ensure called once on open');
+    CheckTrue(Probe.LastPath = 'b.go', 'ensure path is opened file');
+    CheckEqual(1, NewPortObj.CountOf('didOpen'),
+      'didOpen routed to ensure-returned port');
+    CheckTrue(NewPortObj.LastP1('didOpen') = 'b.go', 'new port didOpen path');
+    CheckEqual(1, Initial.CountOf('didOpen'),
+      'initial port not reused after ensure');
+    { 换端口后编辑/保存/关面都走新端口。 }
+    Lp.FireEvent(KeyCharEvent(Ord('X'), []));
+    CheckEqual(1, NewPortObj.CountOf('didChange'), 'didChange on new port');
+    CheckEqual(0, Initial.CountOf('didChange'), 'no didChange on old port');
+  finally
+    Lp.Free;
+    Probe.Free;
+    InitialPort := nil;
+    RunIf := nil;
+    SnapIf := nil;
+    FoldIf := nil;
+    WorkIf := nil;
+    TreeIf := nil;
+    Sess.Free;
+  end;
+end;
+
 { ── ③ 控制器（默认关 / 不支持语言） ── }
 
 procedure TestController;
@@ -407,6 +499,11 @@ begin
     P := Ctl.Port;
     CheckTrue(P <> nil, 'port still non-nil');
     CheckFalse(P.TryTakeNotification(LM, LP), 'still null port');
+    { EnsureAndPort 是 loop 开面钩子：不支持语言时也返回恒非空端口（loop
+      据此保留空端口、编辑器照常可用），且与 Port 同源。 }
+    P := Ctl.EnsureAndPort('/tmp/x.unknownext');
+    CheckTrue(P <> nil, 'EnsureAndPort never returns nil');
+    CheckTrue(P = Ctl.Port, 'EnsureAndPort returns current port');
   finally
     Ctl.Free;
   end;
@@ -419,6 +516,7 @@ begin
   T := TTestSuite.Create('lsp assembly');
   T.Test('resolve server (T6.2 L4)', @TestResolveServer);
   T.Test('loop assembly (T6.2 L4)', @TestLoopAssembly);
+  T.Test('ensure hook closes loop (T6.2 L4)', @TestEnsureHook);
   T.Test('controller defaults (T6.2 L4)', @TestController);
   if not T.Run then
     Halt(1);

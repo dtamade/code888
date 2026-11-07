@@ -585,6 +585,9 @@ begin
       GetEnv('CODE888_TUI_LSP_ENABLED') = '1',
       GetEnv('CODE888_TUI_LSP_SERVERS'));
     Lp.SetEditorLspPort(LspCtl.Port);
+    { T6.2 L4：开面时按扩展名 lazy 起 server 并把新 bridge 端口换进 loop
+      （构造期注入的是静态空端口快照；不接此钩子则 env 开启也永不启动）。 }
+    Lp.SetEditorLspEnsure(@LspCtl.EnsureAndPort);
     try
       { D-UDS-L1 UDS 跟随链路一次决议（首帧前注入；显式路径优先，
         否则缺省 Code888Home 下 codeServer888.sock，空即 --local；

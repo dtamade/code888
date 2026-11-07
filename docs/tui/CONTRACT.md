@@ -5848,5 +5848,30 @@ bridge、T6.2 L1–L3 模型/渲染/面板全部就绪，但没有任何 owner �
 **D. 验收标准**
 
 - L4a：`test_lsp_session` 门测覆盖默认 off 零开销、扩展名决议命中/未命中/disabled、Did* 生命周期（开→改→存→关→重开）、通知泵有界 + publish 分流 + 非 publish/畸形不误投、多 URI 独立、清空语义；负控红→逐字节还原绿。
-- L4b：`IEditorLspPort` 真实注入编辑页，`SetDiagnosticUri` 在开面绑定，publish 流到 sign/underline/问题面板；LSP 缺席时 36 套件与 1MiB 12/12 不回归；默认 off 时零进程。
+- L4b：`IEditorLspPort` 真实注入编辑页，`SetDiagnosticUri` 在开面绑定，publish 流到 sign/underline/问题面板；LSP 缺席时 38 套件与 1MiB 12/12 不回归；默认 off 时零进程。
 - 三仓对照与本节裁决为设计单源；实现不 `uses` 对照仓。
+
+### 93.1 L4b 生产装配闭环收口（2026-11-07，R953）
+
+**收口前最大痛点（实测，非记忆）**：`TLspEditorCtl.EnsureForFile` 在收口前的生产调用点为 **0**——`launch` 只把构造期的静态 `LspCtl.Port` 快照注入 loop，而该端口在构造时恒为 `TEditorLspNullPort`；`efFileOpen` 的 `DidOpen` 全打到空端口，即使 `CODE888_TUI_LSP_ENABLED=1` 且 PATH 有服务器，**进程也永不启动、诊断永远为空**。这恰好复刻了 §93B 明确拒绝的 opencode「契约/schema 齐备、runtime 是 TODO 桩」。R952 的 3/3 门测只验证了「假端口注入后 Did* 被转发」，未覆盖 owner 从未被开面触发。
+
+**闭环架构（单向、无反向依赖）**：
+
+| 层 | 改动 | 职责 |
+|---|---|---|
+| 装配 owner | `TLspEditorCtl.EnsureAndPort(APath)` | `EnsureForFile` 后返回当前 `Port`（启用后是 `LspEditorBridgeCreate` 的真端口）；构造期静态空端口快照问题由此消除 |
+| loop 窄口 | `TEditorLspEnsureFn = function(const APath: string): IEditorLspPort` + `SetEditorLspEnsure` + `FOnEditorLspEnsure` | 开面时 lazy 触发；返回非 nil 即替换 `FLspPort`。loop 不 `uses session.lsp`/`lsp.client`，保持分层 DAG |
+| launch | `Lp.SetEditorLspEnsure(@LspCtl.EnsureAndPort)` | 生产唯一注入点；默认 off 时回调仍注入但决议恒空端口、零进程 |
+| `efFileOpen` | `DidOpen` 前调 ensure → 换端口 → 再 `DidOpen` | 完成「开文件→按语言起 server→真端口→Did*→tick 泵→页 store」全链 |
+
+**关键契约（钉死，防止回潮）**：
+- `EnsureAndPort` 恒非 nil：未启用/不支持语言/缺 binary/启动失败返回构造期空端口，loop 保留它，编辑器照常可用；`Port` 与 `EnsureAndPort` 同源（门测断言）。
+- 换文件顺序不变：`EditorLspClosed(旧)` → ensure(新) → `DidOpen(新)`；`FLspOpenPath` 只记实际 DidOpen 过的路径，关面/quit/Destroy 三处 didClose 不漂移。
+- `TEditorLspSession`（L4a 纯编排）与 `TLspEditorCtl`（L4b owner）在同一 `session.lsp` 单文件并存、职责不重叠；生产走 L4b owner + loop 生命周期，L4a 保留为可独立门测的零 IO 编排内核，不另起第二套运行时编排（R952 结论）。
+
+**门测与负控（test_lsp_assembly 4 腿）**：
+- 新增 `ensure hook closes loop`：不注入 ensure → 零调用、DidOpen 落初始端口；注入后换文件 → ensure 被调用一次、DidOpen/DidChange 全落 ensure 返回的新端口、旧端口零复用。
+- 负控 A（删 ensure 调用块）→ `ensure called once on open: expected: 1` 精确红；负控 B（不替换 `FLspPort`）→ `didOpen routed to ensure-returned port: expected: 1` 精确红；负控 C（`EnsureAndPort` 恒返回 nil）→ `EnsureAndPort never returns nil` 精确红；三组均逐字节 `RESTORE=IDENTICAL` 后 4/0 复绿。
+- 真 owner smoke（`sh` 作 command，带 thread driver）：`active FALSE→TRUE`、`port_changed=TRUE`、DidOpen 发出、`Stop` 后 `active=FALSE`、无残留子进程。
+
+**门（本轮最终证据）**：`test_lsp_session` 6/6 ×2、`test_lsp_assembly` 4/4 ×2、`test_diagnostics` 7/7 ×2、`test_problems` 4/4 ×2、`test_editor` 106/106 ×2、`test_rowrender` 22/22 ×2、`test_lsp_client` 45/45 ×2；`make test-tui` **38 套件全绿（0 failed）**；`check-editor-1m` **12/12 PASS**；`check-modules` edges=3069 全登记；`check-core` 190 missing 0；计数 3609/78；`gen-test-count --check`/`docs-check`/`tui-suites-check`/`diff --check` 全绿；零 core 反哺。

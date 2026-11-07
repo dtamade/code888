@@ -14809,3 +14809,35 @@
 - 验证（命令 / 通过 / 失败 / 跳过）：`test_lsp_session` **6/6 连跑 3×**；负控 4 组精确红（A 默认 enabled 改 True → `default enabled off`；B 去 Gen 去重 → `duplicate Gen dropped` 1≠2；C 异 URI 也走 handler → `handler not called for other uri` 1≠2；D 去每帧上限 → `tick1 capped at 64` 64≠71），均逐字节 `RESTORE=IDENTICAL` 后 6/0；`gen-test-count --check` PASS（3603/77）、`docs-check` PASS、`diff --check` 0；`check-modules` 在排除并行会话 L4b 未完成边（`editor → editor.lsp`）后 **PASS（edges=3058）**，本单元 7 边全登记。
 - 写者边界：`src/code888.tui.editor.pas` 由并行会话在 10:01 实时加入 L4b 编辑钩子（`TEditorEditNotify`/`SetEditNotify`），属对方 WIP；本轮不读取、不提交、不把它引入的未登记 allowlist 边算作自己的登记内容。
 - 结论（接手必读）：本轮开始时的「L4a 纯模型」在 10:05 后与并行会话的 L4b 装配发生同单元竞争；并行会话把两套融合进 `src/code888.tui.session.lsp.pas`（单文件同时导出 `TEditorLspSession` 纯编排模型与 `TLspEditorCtl` 真实装配控制器），并扩张到 `editor.pas`（`TEditorEditNotify` 钩子）、`session.editor.pas`/`session.pas`（诊断 URI/编辑增量薄转发）、`loop.pas`（`PumpEditorLsp` 每拍轮询 + DidOpen/DidChange/DidSave/DidClose 生命周期）、`launch.pas`（env 开关 `CODE888_TUI_LSP_ENABLED` 默认关 + 按语言起 server）。本轮接手修正：清除我一度删除又恢复的孤儿测试引用、给 `test_lsp_assembly.lpr` 修 3 处 `FireEvent(...Key)` 类型错误 + 首位 `nextpas.core.thread.init` + 2 处 fixture URI 对齐 `LspPathToUri`（相对路径 = `file://a.go`），使装配门测 **3/3 ×3**；`test_lsp_session.lpr` 纯模型门测 **6/6 ×3**。`session.lsp.pas` 可编译、两个测试各自编译运行全绿。当前状态由并行会话持有，未提交；接手者应以单文件融合实现为准收口（注册两个套件、重生成 allowlist、计数、全量门、一个 feat 提交），勿再并存第二套编排。CONTRACT §93 的三仓对照与分层裁决为设计单源。
+
+## R953 — T6.2 L4b 生产装配闭环收口（2026-11-07）
+
+- 时间：开始 2026-11-07 10:40；结束 2026-11-07 11:05（CST）。
+- 目标：接手 R952 的 L4a/L4b 单文件融合 WIP，先编译/验证合并单元，再找本轮最大痛点按最佳架构修正，最后收口全部静态门与全量门。**提交边界（接手必读）**：L4 主体源码/测试/Makefile/allowlist/suites/§93/R952 已由并行会话在本轮过程中提交 `c4fcfd9c`（及文档 `d9dda915`）；本 R953 提交只含 **6 文件增量**——`launch.pas` 生产 ensure 钩子、`test_lsp_assembly.lpr` 第 4 腿、`CONTRACT.md` §93.1、`progress.md`、`ROADMAP.md`、`testing.md`。对方随后又提交 `47160a1d`（T6.3 计划）与 `37ec2f8c`（T6.3 L0，test_lsp_client 45→47），本轮验证按该 HEAD 重跑。
+- 最大痛点（实测非记忆）：`grep -rn EnsureForFile src programs` 显示**生产调用点为 0**——`launch` 注入的是构造期静态 `LspCtl.Port` 快照（`TEditorLspNullPort`），`efFileOpen` 的 DidOpen 全打到空端口，env 开启也不起进程、诊断永远为空，正是 CONTRACT §93B 拒绝的「runtime 是桩」镜像。R952 的 3/3 只测了「假端口注入后 Did* 转发」，没测 owner 被开面触发。
+- 改动（文件路径与要点）：
+  - `src/code888.tui.session.lsp.pas` + `src/code888.tui.loop.pas`：**已随 `c4fcfd9c` 入库**（本提交不再含）——单文件融合 L4a `TEditorLspSession` 纯编排 + L4b `TLspEditorCtl` 真实 owner（编译期修 4 处确定性错误：类型限定/2 个 type 段/有界泵去掉「探测即消费」/`DidCloseFile` 去 Enabled 早退），loop 侧 `TEditorLspEnsureFn`/`FOnEditorLspEnsure`/`SetEditorLspEnsure` 与 efFileOpen 换端口。本 R953 只补 `launch.pas` 的 `Lp.SetEditorLspEnsure(@LspCtl.EnsureAndPort)` 生产唯一触发点——**这是闭环的最后一环**，缺它则 `EnsureForFile` 生产零调用。
+  - `src/code888.tui.loop.pas`：新增 `TEditorLspEnsureFn`/`FOnEditorLspEnsure`/`SetEditorLspEnsure`，`efFileOpen` 在 DidOpen 前 lazy 触发并按返回值替换 `FLspPort`（单向，loop 不反向依赖 session.lsp）。
+  - `src/code888.tui.launch.pas`：注入 `@LspCtl.EnsureAndPort`（生产唯一触发点）。
+  - `tests/tui/test_lsp_session.lpr`：561 行 6 腿，已随 `c4fcfd9c` 入库（本轮从并发写者 10:21 WIP 快照恢复后由对方提交）。
+  - `tests/tui/test_lsp_assembly.lpr`：新增第 4 腿 `ensure hook closes loop`（不注入→零调用落初始端口；注入→新端口收 DidOpen/DidChange）+ `EnsureAndPort` 恒非空/同源断言。
+  - `Makefile` / `scripts/tui-suites.txt`：两套件注册（38 集合相等）已随 `c4fcfd9c` 入库；本轮修过损坏的孤立 `\ttimeout 600` 行。
+  - `scripts/module-allowlist.txt` regen、`docs/testing.md` 计数 3603/77→3606/78→3609/78（按最终 T.Test 数）、`docs/tui/CONTRACT.md` 追加 §93.1 收口、`docs/plans/ROADMAP.md` T6.2 行按最终证据订正、本文。
+- 并发写者边界：对方提交 `d9dda915`（§93 三仓对照 + R952 文档）→ `c4fcfd9c`（L4 主体）→ `47160a1d`（T6.3 计划）→ `37ec2f8c`（T6.3 L0），全部完整保留；本轮只做增量修正（6 文件），未删除/注释/雪藏任何一方有效代码。对方 R955 明确声明「不打包并行会话 R953 WIP」，故 §93.1 与 T6.3 后续裁决互不混提交。
+- 验证（命令 / 通过 / 失败 / 跳过）：合并单元逐单元 `BUILD=0`；`test_lsp_session` **6/6 ×2**、`test_lsp_assembly` **4/4 ×2**；聚焦门 `test_diagnostics` 7/7、`test_problems` 4/4、`test_lsp_client` 47/47（HEAD `37ec2f8c` T6.3 L0 后重跑）、`test_editor` 106/106、`test_rowrender` 22/22（各 ×2）；`make test-tui` **38 套件全绿（0 failed）**；`check-editor-1m` **12/12 PASS**（find p50 46180/p99 47075、type 门全过、mem 1.37MB）；`check-modules` edges=3069 registered=3069 unregistered=0；`check-core` 190 missing 0；`gen-test-count --check` PASS（3609/78）、`docs-check` PASS、`tui-suites-check` PASS(38)、`diff --check` 0。
+- 负控（红→逐字节还原绿）：A 删 loop ensure 调用块 → `ensure called once on open: expected: 1` 3/1；B 不替换 `FLspPort` → `didOpen routed to ensure-returned port: expected: 1` 3/1；C `EnsureAndPort` 恒返回 nil → `EnsureAndPort never returns nil` 3/1；均 `RESTORE=IDENTICAL` 后 4/0 ×2。另真 owner smoke（`sh` + thread driver）：`active=FALSE→TRUE`、`port_changed=TRUE`、DidOpen 发出、Stop 后 `active=FALSE`、无残留子进程，`RUN=0`。
+- 结论：T6.2 L4 生产装配闭环完成，零 core 反哺（app-only）。遗留（非本轮）：T6.3 特性请求（补全/hover/definition 等 11 能力经 `IEditorLspPort.Request` 接线）、按语言服务器发现的配置 UI 化、L4a 纯编排与页控精确行表 handler 的生产对接、共享 store 多文件诊断的页面 handler。T5.1/T5.2 core-first 仍暂缓（core main 脏）。
+- 下一步：T6.3 特性请求。
+
+## R955 — T6.3 L0 能力协商修补（2026-11-07）
+
+- 时间：开始 2026-11-07 11:29；结束 2026-11-07 11:36（CST）。
+- 目标：按 `docs/plans/t6.3-lsp-features.md` L0 硬前置刀，修「ClientCapabilities 漏声明 → 能力位图恒 0」的真实缺陷，使 T6.3 后续所有特性不建在空位图上。
+- 实测依据（非记忆）：`src/code888.lsp.client.pas` 的 `LspInitializeParams` 只声明 `synchronization` / `hover` / `completion` / `publishDiagnostics` + `workspace.configuration`；`signatureHelp/definition/references/rename/codeAction/formatting/documentSymbol` 七个特性从未 asked-for。三仓对照（CONTRACT §93 / 规划 §2）也发现 grok-build `client_capabilities()` 只声明 4 项、6 特性 0 引用、`has_definition/has_references` 仅进日志——本仓重蹈同一风险。能力是「asked-for ∧ server-advertised」的交集，不补声明则 `TEditorLspCapabilities` 对应 7 位恒 false、菜单全灰。
+- 改动：
+  - `src/code888.lsp.client.pas`：`LspInitializeParams` 从 implementation 私有提为 interface 导出（纯函数、零 IO，供门测逐键断言）；补齐 7 个 ClientCapabilities 对象——`signatureHelp`（signatureInformation.parameterInformation.labelOffsetSupport）、`definition`（linkSupport）、`references`、`rename`（prepareSupport）、`codeAction`（codeActionLiteralSupport.codeActionKind.valueSet 含 quickfix/refactor/source.organizeImports）、`formatting`、`documentSymbol`（hierarchicalDocumentSymbolSupport）。既有 4 项与 workspace 段零改。
+  - `tests/tui/test_lsp_client.lpr`：新增 2 腿（45→47）——`lsp initialize client capabilities`（逐键断言 9 特性 + 形状细节 + 空 rootUri=null）、`lsp initialize capability bitmap`（server 声明 9 *Provider → `LspCapabilitiesFromInitialize` 位图 9 位真 + 枚举仍 11 项），把「客户端 asked-for」与「服务端 advertised → UI 位图」接成闭环。
+  - `docs/plans/t6.3-lsp-features.md`：订正 CONTRACT 章节占位 §95→§94（实读：工作树大节止于 §93，写者 R953 用 §93.1 子节）；函数名 `BuildInitialize`→`LspInitializeParams` 全部订正。
+- 验证（命令 / 通过 / 失败 / 跳过）：`make test-lsp-client` **47/47** + fake `--selftest` **7 modes PASS**（连跑 3×）；**负控 2 组**：A 删 `documentSymbol` 声明 → `asked-for capability documentSymbol` 精确红（46/1）；B 删全部 7 项（回退旧形）→ `asked-for capability signatureHelp` 精确红（46/1）；均逐字节 `RESTORE=IDENTICAL` 后 47/0。`make test-tui` **38 套件全绿**；`check-editor-1m` **12/12**（type p50 415µs / p99 521µs，未回归）；`check-core` 190 missing 0；`check-modules` edges=3069 全登记；`docs-check`/`diff --check` PASS。
+- 写者边界：并行会话 R953 L4b 闭环收口 WIP（`ROADMAP.md`/`CONTRACT.md` §93.1/`progress.md`/`launch.pas`/`test_lsp_assembly.lpr`/`testing.md`）仍未提交，本轮**不读取、不打包**；仅按 HEAD 基线提交自己的 `lsp.client.pas` + `test_lsp_client.lpr` + 规划修订 + 计数 + 本日志。CONTRACT §94（T6.3 裁决）待写者 §93.1 收口后补，避免同一文件混提交。
+- 结论：能力协商闭环已钉死，T6.3 L1（请求编排纯模型）可在非空位图上开工。
