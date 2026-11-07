@@ -49,6 +49,7 @@ test_lsp_assembly
 test_lsp_requests
 test_lsp_complete
 test_lsp_wiring
+test_lsp_hover_wiring
 test_lsp_hover
 test_lsp_info
 test_lsp_locations

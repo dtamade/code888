@@ -82,6 +82,12 @@ type
       页控持有自己的补偿器实例做「弹层态」判断，loop 这一份负责 id→页转发。 }
     FCompLspReq: TEditorLspRequests;
     FLspInitJson: string;          { 当前连接 initialize 结果（能力/触发字符单源） }
+    { T6.3 L3b：hover 驻留计时（光标静止 N 毫秒后请求一次；移动即取消/重置）。
+      时钟由 tick 的 ANowMs 注入，本层不 Sleep、不持线程。 }
+    FHoverCaretByte: Int64;        { 上一拍光标位置（变化即重置计时） }
+    FHoverDwellStart: Double;      { 静止起点（ms）；<0 = 未开始计时 }
+    FHoverReqFor: Int64;           { 已为哪个 caret 位置发过请求（防重复发） }
+    FHoverDwellMs: Integer;        { 驻留阈值（env 可调，默认 300） }
     FTheme: TTuiTheme;
     FCache: TLoopRenderCache;
     FLinks: TLoopLinkOverlay;
@@ -183,6 +189,11 @@ type
     function PumpLspResponses: Boolean;
     { T6.3 L2b：补全请求 params 构造（页控回调进来；UTF-16/uri 单源）。 }
     function CompLspParamsOf(const APrefix: string; AManual: Boolean): string;
+    { T6.3 L3b：hover 驻留触发（每拍；光标静止超阈值且未为当前位置发过请求
+      → 发一次）。返回 True = 本拍发了请求。 }
+    function PumpHoverDwell(ANowMs: Double): Boolean;
+    { T6.3 L3b：hover 请求 params（复用 CompLspParamsOf 的位置/uri 单源）。 }
+    function HoverParamsOf: string;
     { T6.2 L4：编辑增量/保存/关面三个生命周期回调（页控经会话注入）。 }
     procedure EditorLspEdit(const APath: string; AVersion: Int64;
       const AChange: TEditorLspChange);
@@ -314,6 +325,7 @@ function LoopStartupPasteFiltered(const AText: string;
 
 implementation
 
+
 uses
   nextpas.core.exception,
   nextpas.core.text.conv,
@@ -356,6 +368,25 @@ begin
   Result := System.Copy(ATool, 1, System.Length(kPrefix)) = kPrefix;
 end;
 
+{ T6.3 L3b：驻留阈值（env 单源，构造时读一次；非法/缺省回 300ms，
+  下限 50 / 上限 5000 防误配把 UI 变成请求风暴或永不触发）。 }
+function HoverDwellMsFromEnv: Integer;
+var
+  LRaw: string;
+  LVal: Integer;
+begin
+  Result := 300;
+  LRaw := nextpas.core.os.env.GetEnv('CODE888_TUI_LSP_HOVER_MS');
+  if LRaw = '' then
+    Exit;
+  LVal := StrToIntDef(LRaw, 300);
+  if LVal < 50 then
+    LVal := 50;
+  if LVal > 5000 then
+    LVal := 5000;
+  Result := LVal;
+end;
+
 procedure TuiAppLoop.ResetPumpStats;
 begin
   FPumpTicks := 0;
@@ -385,9 +416,14 @@ begin
   FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
+  FHoverDwellMs := HoverDwellMsFromEnv;
   { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
   FCompLspReq := TEditorLspRequests.Create(FLspPort);
   FLspInitJson := '';
+  { T6.3 L3b：hover 驻留态重置（-1 = 未开始）。 }
+  FHoverCaretByte := -1;
+  FHoverDwellStart := -1;
+  FHoverReqFor := -1;
   { T-14：显式注入优先；否则同一实现可暴露异步装载口（生产桥同体），
     两者皆无即沿同步 Resume/NewSession。 }
   if ALoad <> nil then
@@ -490,9 +526,14 @@ begin
   FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
+  FHoverDwellMs := HoverDwellMsFromEnv;
   { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
   FCompLspReq := TEditorLspRequests.Create(FLspPort);
   FLspInitJson := '';
+  { T6.3 L3b：hover 驻留态重置（-1 = 未开始）。 }
+  FHoverCaretByte := -1;
+  FHoverDwellStart := -1;
+  FHoverReqFor := -1;
   FTheme := ATheme;
   FCache := TLoopRenderCache.Create;
   FLinks := TLoopLinkOverlay.Create;
@@ -1099,6 +1140,10 @@ begin
     FCompLspReq.Free;
   FCompLspReq := TEditorLspRequests.Create(FLspPort);
   FLspInitJson := '';
+  { T6.3 L3b：hover 驻留态重置（-1 = 未开始）。 }
+  FHoverCaretByte := -1;
+  FHoverDwellStart := -1;
+  FHoverReqFor := -1;
   if FSession <> nil then
   begin
     FSession.EditorSetLspEditHook(@EditorLspEdit);
@@ -1167,6 +1212,89 @@ begin
   Result := LB.ToString;
 end;
 
+{ T6.3 L3b：hover 请求 params。与补全共用 uri/位置单源（LspPathToUri +
+  EditorLspUtf16ColOfByte），只是没有 context（hover 无触发字符语义）。 }
+function TuiAppLoop.HoverParamsOf: string;
+var
+  LB: IJsonBuilder;
+  LRow, LCol: Integer;
+  LLinePrefix: string;
+  LCaretByte: Int64;
+  LUri: string;
+begin
+  Result := '';
+  if (FSession = nil) or (not FSession.EditorActive) then
+    Exit;
+  if FLspOpenPath = '' then
+    Exit;
+  LUri := LspPathToUri(FLspOpenPath);
+  if LUri = '' then
+    Exit;
+  FSession.EditorCompLspCaret(LRow, LCol, LLinePrefix, LCaretByte);
+  LB := JsonBuilder(256);
+  LB.BeginObject;
+  LB.Key('textDocument');
+  LB.BeginObject;
+  LB.Key('uri'); LB.Str(LUri);
+  LB.EndObject;
+  LB.Key('position');
+  LB.BeginObject;
+  LB.Key('line'); LB.Int(LRow);
+  LB.Key('character');
+  LB.Int(EditorLspUtf16ColOfByte(LLinePrefix, System.Length(LLinePrefix)));
+  LB.EndObject;
+  LB.EndObject;
+  Result := LB.ToString;
+end;
+
+{ T6.3 L3b：hover 驻留触发。三条闸（缺一不发）：
+  ① 能力门（页面 HoverStart 内部再判一次，这里先早退省参数构造）；
+  ② 光标必须静止 ≥ FHoverDwellMs；
+  ③ 同一 caret 位置只发一次（防每拍重发；移动后重新计时）。
+  光标一变即关闭已有浮层（旧位置的 hover 内容留着是错的）。 }
+function TuiAppLoop.PumpHoverDwell(ANowMs: Double): Boolean;
+var
+  LCaret: Int64;
+  LRow, LCol: Integer;
+  LPrefix: string;
+begin
+  Result := False;
+  if (FSession = nil) or (not FSession.EditorActive) then
+  begin
+    FHoverCaretByte := -1;
+    FHoverDwellStart := -1;
+    FHoverReqFor := -1;
+    Exit;
+  end;
+  FSession.EditorCompLspCaret(LRow, LCol, LPrefix, LCaret);
+  if LCaret <> FHoverCaretByte then
+  begin
+    { 光标移动：关浮层、重置计时、允许为新位置再发一次。 }
+    if FSession.EditorHoverActive then
+      FSession.EditorHoverClose;
+    FHoverCaretByte := LCaret;
+    FHoverDwellStart := ANowMs;
+    FHoverReqFor := -1;
+    Exit;
+  end;
+  if FHoverDwellStart < 0 then
+  begin
+    FHoverDwellStart := ANowMs;
+    Exit;
+  end;
+  if FHoverReqFor = LCaret then
+    Exit;                              { 该位置已发过，不重复 }
+  if (ANowMs - FHoverDwellStart) < FHoverDwellMs then
+    Exit;                              { 还没驻留够 }
+  if FCompLspReq = nil then
+    Exit;
+  if not FCompLspReq.IsEnabled(elfHover) then
+    Exit;                              { 能力未声明：零请求 }
+  FSession.EditorHoverStart(HoverParamsOf);
+  FHoverReqFor := LCaret;
+  Result := True;
+end;
+
 { T6.2 L4：每拍排空业务通知。bridge 已吞掉 code888/serverRestarted 与
   code888/serverRequest，这里只会看到 publishDiagnostics 等 LSP 通知；
   页内 ApplyDiagnosticPublish 按绑定 URI 过滤（异文件零副作用）。 }
@@ -1199,9 +1327,20 @@ begin
   if FCompLspReq.Poll(0, 0, False, LResults) = 0 then
     Exit;
   for LI := 0 to System.Length(LResults) - 1 do
+  begin
     if LResults[LI].Feature = elfCompletion then
+    begin
       if FSession.EditorApplyLspResult(LResults[LI]) then
         Result := True;
+    end
+    else if LResults[LI].Feature = elfHover then
+    begin
+      { hover 结果：页控自己按 (pos, version) 判陈旧并决定是否显示；
+        任何成功/失败都算「本拍有 LSP 活动」，求重渲。 }
+      FSession.EditorHoverApply(LResults[LI]);
+      Result := True;
+    end;
+  end;
 end;
 
 { T6.2 L4：编辑增量（页控 AfterEdit 单写点经会话转发过来）。 }
@@ -2313,6 +2452,10 @@ begin
   { T6.3 L2b：排空特性响应（补全等）→ 页面弹层。与通知泵并列、各自有界；
     无 pending 时协调器早退，未启用零开销。 }
   if PumpLspResponses then
+    LNeed := True;
+  { T6.3 L3b：hover 驻留触发（光标静止超阈值 → 发一次 hover 请求；
+    移动即关浮层并重置计时）。无能力/无端口时零请求。 }
+  if PumpHoverDwell(LNow) then
     LNeed := True;
   { E3-T3 高亮泵（每拍；CONTRACT §E1.5）。编辑页不在场即零操作
     （EditorFile=nil 早退）；**无欠账（前沿已到末行）同样早退**——欠账即泵，

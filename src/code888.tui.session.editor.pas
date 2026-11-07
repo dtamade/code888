@@ -58,6 +58,8 @@ uses
   code888.tui.editor.lsp,             { T6.2 L4：端口契约/TEditorLspChange }
   code888.tui.editor.lsp.requests,    { T6.3 L1：特性请求编排（单槽 + gen） }
   code888.tui.editor.lsp.complete,    { T6.3 L2：completion 结果→候选 + 合并 }
+  code888.tui.editor.lsp.hover,       { T6.3 L3：hover/签名纯解析叶 }
+  code888.tui.session.view.lspinfo,   { T6.3 L3：hover/签名纯绘制叶 }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
   code888.tui.session.view.problems,  { T6.2 L3：问题面板纯绘制面 }
@@ -262,6 +264,18 @@ type
     FCompLspApplied: Integer;              { 成功合并次数 }
     FCompLspError: Integer;                { 错误响应次数（含超时/取消） }
     FCompLspParamsFn: TEditorCompLspParamsFn; { loop 注入的 params 构造口 }
+    { T6.3 L3b：hover 浮层态（纯数据；绘制走 session.view.lspinfo 单源）。
+      触发规则：光标静止 N 拍后请求（由 loop 计时，页控不持时钟）；结果
+      按 (pos, doc_version) 二次校验，与补全同一套陈旧丢弃口径。
+      FHoverLines 是**已完成归一的行**（解析叶产出），页控不再处理 markdown。 }
+    FHoverOn: Boolean;                     { 浮层是否显示 }
+    FHover: TEditorLspHover;               { 解析后的内容（绘制叶直接吃） }
+    FHoverPos: Int64;                      { 发起/显示时的 caret 字节 }
+    FHoverVersion: Int64;                  { 发起时的文档版本 }
+    FHoverTitle: string;                   { 浮层标题（符号名或 'hover'） }
+    FHoverStale: Integer;                  { 陈旧丢弃计数（可观测） }
+    FHoverApplied: Integer;                { 成功显示次数 }
+    FHoverError: Integer;                  { 错误/超时/取消次数 }
     { E5 参数提示缓存：上下文按 (内容世代, caret) 双键，声明参数按
       (内容世代, 名字) 双键——稳态帧零回扫。 }
     FSigRev: Int64;
@@ -399,6 +413,10 @@ type
       行 = label + detail 两列，溢出走 modal 滚动数学（ModalListTop/Thumb）。 }
     procedure CompRender(ABuf: TBuffer; const ALayout: TSessionLayout;
       ARows, LGutW: Integer);
+    { T6.3 L3b：hover 浮层绘制（贴 FCompCaretX/Y 锚点；与补全同坐标系）。
+      只在 FHoverOn 且内容可见时画；不参与布局、不占行。 }
+    procedure HoverRenderOverlay(ABuf: TBuffer;
+      const ALayout: TSessionLayout);
     { E5 参数提示（页脚）：caret 在未闭合 '(' 内 → `Name(params) · i/n`；
       无声明/无上下文返回空串（页脚继续走撤销/空闲提示）。 }
     function SignatureHint: string;
@@ -445,6 +463,21 @@ type
     function CompLspAppliedCount: Integer;
     function CompLspErrorCount: Integer;
     function CaretByteProbe: Int64;
+    { T6.3 L3b：hover 浮层接线（与补全同一套：能力门 → 请求 → 有界泵 →
+      解析叶 → 绘制叶；页控只持显示态，不持时钟也不碰 JSON）。 }
+    procedure HoverStart(const AParamsJson: string);
+    procedure HoverApply(const AResult: TEditorLspResult);
+    procedure HoverClose;
+    function HoverActive: Boolean;
+    { 绘制：由帧渲染在编辑面之上调用（AArea = 编辑面可用矩形）。
+      未显示/空内容 → False（不画、零开销）。 }
+    function HoverRender(ABuf: TBuffer; const AArea: TRect;
+      AAnchorX, AAnchorY: Integer; const ATheme: TSessionTheme): Boolean;    { 门测只读探针。 }
+    function HoverLineCount: Integer;
+    function HoverLine(AIndex: Integer): string;
+    function HoverStaleCount: Integer;
+    function HoverAppliedCount: Integer;
+    function HoverErrorCount: Integer;
 
     { 打开：verdict 门 + 归一 + 建面（超帽/二进制/坏编码/IO 四拒不建面，
       AFailNote 出拒绝行文）。成功返回 True（AFailNote 为空）。
@@ -708,6 +741,18 @@ begin
   FCompLspApplied := 0;
   FCompLspError := 0;
   FCompLspParamsFn := nil;
+  { T6.3 L3b：hover 浮层初始态（未显示、零计数）。 }
+  FHoverOn := False;
+  FHover.Lines := nil;
+  FHover.LineCount := 0;
+  FHover.Truncated := False;
+  FHover.HasRange := False;
+  FHoverPos := -1;
+  FHoverVersion := -1;
+  FHoverTitle := '';
+  FHoverStale := 0;
+  FHoverApplied := 0;
+  FHoverError := 0;
   FSigRev := -1;
   FSigCaret := -1;
   FSigHint := '';
@@ -2349,6 +2394,152 @@ begin
     Result := FEd.Editor.CaretByte;
 end;
 
+{ ── T6.3 L3b：hover 浮层 ── }
+
+procedure TEditorPageCtl.HoverStart(const AParamsJson: string);
+var
+  LId: Int64;
+begin
+  { 与补全同构：能力门 + 端口 + params 由外部给（loop 构造，UTF-16 单源）。
+    同 kind 覆盖由协调层负责；这里只记「发起时的 pos/version」供陈旧校验。 }
+  if (FCompLsp = nil) or (AParamsJson = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfHover) then
+    Exit;                              { 能力未声明：零请求、零浮层 }
+  LId := FCompLsp.Request(elfHover, AParamsJson, FEd.Editor.CaretByte,
+    FDocVersion);
+  if LId = 0 then
+    Exit;
+  FHoverPos := FEd.Editor.CaretByte;
+  FHoverVersion := FDocVersion;
+end;
+
+procedure TEditorPageCtl.HoverApply(const AResult: TEditorLspResult);
+begin
+  if (FCompLsp = nil) or (AResult.Feature <> elfHover) then
+    Exit;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FHoverError);                  { 错误/超时/取消：不弹、不重试 }
+    Exit;
+  end;
+  { 陈旧丢弃：caret 移走 / 文档变了 / 结果不是本次发起位置 → 作废。
+    这是 hover 的核心正确性（光标早移走了还弹旧内容比不弹更糟）。 }
+  if (FEd.Editor = nil) or (AResult.Pos <> FHoverPos) or
+    (AResult.DocVersion <> FHoverVersion) or
+    (FEd.Editor.CaretByte <> FHoverPos) or (FDocVersion <> FHoverVersion) then
+  begin
+    Inc(FHoverStale);
+    Exit;
+  end;
+  { 解析叶产出已归一/压缩/裁帽的行；失败（畸形 payload）或空内容都不弹，
+    也不保留旧浮层（旧内容对应旧位置，留着是错的）。 }
+  FHover.Lines := nil;
+  FHover.LineCount := 0;
+  FHover.Truncated := False;
+  FHover.HasRange := False;
+  FHover.StartLine := 0;
+  FHover.StartCharacter := 0;
+  FHover.EndLine := 0;
+  FHover.EndCharacter := 0;
+  if not LspParseHover(AResult.PayloadJson, FHover) then
+  begin
+    FHoverOn := False;
+    Exit;
+  end;
+  if not EditorLspHoverVisible(FHover) then
+  begin
+    FHoverOn := False;
+    Exit;
+  end;
+  FHoverOn := True;
+  FHoverTitle := 'hover';
+  Inc(FHoverApplied);
+end;
+
+procedure TEditorPageCtl.HoverClose;
+begin
+  if FCompLsp <> nil then
+    FCompLsp.Cancel(elfHover);
+  FHoverOn := False;
+  FHover.Lines := nil;
+  FHover.LineCount := 0;
+  FHover.Truncated := False;
+  FHover.HasRange := False;
+  FHoverPos := -1;
+  FHoverVersion := -1;
+  FHoverTitle := '';
+end;
+
+function TEditorPageCtl.HoverActive: Boolean;
+begin
+  Result := FHoverOn;
+end;
+
+function TEditorPageCtl.HoverRender(ABuf: TBuffer; const AArea: TRect;
+  AAnchorX, AAnchorY: Integer; const ATheme: TSessionTheme): Boolean;
+var
+  LPlace: TLspInfoRect;
+begin
+  Result := False;
+  if (not FHoverOn) or (ABuf = nil) then
+    Exit;
+  if not EditorLspHoverVisible(FHover) then
+    Exit;
+  LPlace := SessionViewLspHoverRender(ABuf, AArea, AAnchorX, AAnchorY,
+    FHover, FHoverTitle, ATheme);
+  Result := LPlace.Placed;
+end;
+
+procedure TEditorPageCtl.HoverRenderOverlay(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+var
+  LArea: TRect;
+  LAnchorX, LAnchorY: Integer;
+begin
+  if (not FHoverOn) or (ABuf = nil) then
+    Exit;
+  if not EditorLspHoverVisible(FHover) then
+    Exit;
+  { 可用区 = 编辑面整块（正文行区间，不含页脚）。锚点用补全已算好的 caret
+    屏幕坐标：同一坐标系单源，不在这里重算光标位置。 }
+  LArea := ALayout.Side;
+  LAnchorX := FCompCaretX;
+  LAnchorY := FCompCaretY;
+  SessionViewLspHoverRender(ABuf, LArea, LAnchorX, LAnchorY, FHover,
+    FHoverTitle, FTheme);
+end;
+
+function TEditorPageCtl.HoverLineCount: Integer;begin
+  if not FHoverOn then
+    Exit(0);
+  Result := FHover.LineCount;
+end;
+
+function TEditorPageCtl.HoverLine(AIndex: Integer): string;
+begin
+  if (not FHoverOn) or (AIndex < 0) or (AIndex >= FHover.LineCount) then
+    Exit('');
+  Result := FHover.Lines[AIndex];
+end;
+
+function TEditorPageCtl.HoverStaleCount: Integer;
+begin
+  Result := FHoverStale;
+end;
+
+function TEditorPageCtl.HoverAppliedCount: Integer;
+begin
+  Result := FHoverApplied;
+end;
+
+function TEditorPageCtl.HoverErrorCount: Integer;
+begin
+  Result := FHoverError;
+end;
+
 function TEditorPageCtl.CompLspTriggerOf(const APrefix: string): Boolean;
 begin
   Result := False;
@@ -3920,6 +4111,11 @@ begin
   end;
   { E5 补全弹层：正文之后、页脚之前（不越页脚行）。 }
   CompRender(ABuf, ALayout, LRows, LGutW);
+  { T6.3 L3b：hover 浮层。补全弹层之后画（hover 更「临时」，不应被补全
+    盖住而在视觉上消失）；锚点用补全已算好的 caret 屏幕坐标，同一坐标系
+    单源，不另算一遍。 }
+  if FHoverOn then
+    HoverRenderOverlay(ABuf, ALayout);
   { T6.2 L3 问题面板：正文/补全之后、页脚之前；底锚由 ModalGeom 留出页脚
     行，页头仍可见（面板只覆盖正文区）。 }
   if FProbOpen then

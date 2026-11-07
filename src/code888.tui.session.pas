@@ -666,6 +666,20 @@ type
       out ALinePrefix: string; out AByte: Int64);
     function EditorApplyLspResult(const AResult: TEditorLspResult): Boolean;
     function EditorCompLspActive: Boolean;
+    { T6.3 L3b：hover 浮层薄转发（loop 只经会话窄口）。 }
+    procedure EditorHoverStart(const AParamsJson: string);
+    procedure EditorHoverApply(const AResult: TEditorLspResult);
+    procedure EditorHoverClose;
+    function EditorHoverActive: Boolean;
+    function EditorHoverLineCount: Integer;
+    function EditorHoverLine(AIndex: Integer): string;
+    function EditorHoverStaleCount: Integer;
+    function EditorHoverAppliedCount: Integer;
+    function EditorHoverErrorCount: Integer;
+    { 帧渲染钩子：在编辑面之上画 hover 浮层（AHoverRenderFn 由页控提供）。
+      返回 True = 画出了浮层（调用方需保证该区域已重渲）。 }
+    function EditorHoverRender(ABuf: TBuffer; const AArea: TRect;
+      AAnchorX, AAnchorY: Integer; const ATheme: TSessionTheme): Boolean;
     { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
@@ -3269,6 +3283,72 @@ end;
 function TuiSession.EditorCompLspActive: Boolean;
 begin
   Result := (FEditorCtl <> nil) and FEditorCtl.CompLspActive;
+end;
+
+procedure TuiSession.EditorHoverStart(const AParamsJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.HoverStart(AParamsJson);
+end;
+
+procedure TuiSession.EditorHoverApply(const AResult: TEditorLspResult);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.HoverApply(AResult);
+end;
+
+procedure TuiSession.EditorHoverClose;
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.HoverClose;
+end;
+
+function TuiSession.EditorHoverActive: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.HoverActive;
+end;
+
+function TuiSession.EditorHoverLineCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.HoverLineCount;
+end;
+
+function TuiSession.EditorHoverLine(AIndex: Integer): string;
+begin
+  Result := '';
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.HoverLine(AIndex);
+end;
+
+function TuiSession.EditorHoverStaleCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.HoverStaleCount;
+end;
+
+function TuiSession.EditorHoverAppliedCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.HoverAppliedCount;
+end;
+
+function TuiSession.EditorHoverErrorCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.HoverErrorCount;
+end;
+
+function TuiSession.EditorHoverRender(ABuf: TBuffer; const AArea: TRect;
+  AAnchorX, AAnchorY: Integer; const ATheme: TSessionTheme): Boolean;
+begin
+  Result := False;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.HoverRender(ABuf, AArea, AAnchorX, AAnchorY, ATheme);
 end;
 
 function TuiSession.EditorDiagActive: Boolean;
