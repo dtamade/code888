@@ -310,22 +310,88 @@ begin
   end;
 end;
 
+{ R935：URL 结束位置。IPv6 字面量 authority（`scheme://[addr]`，含
+  `user:pw@[addr]`）内的方括号对属于 host，不能当 URL 终止符——否则
+  `https://[2001:db8::1]/x?state=...` 会在 '[' 处截断，回退通用 secret 键
+  扫描，而 `state`/`code`/`id_token`/`assertion`/`auth`/`key`/`session_id`/
+  `subject_token`/`code_verifier`/`requested_token` 这 10 个键只在 URL 敏感
+  名单里、通用扫描不认 → 泄密。借 grok `sanitizer.rs` 的模式覆盖，但修其
+  `URL_REGEX` 把 `[]` 一律排除导致的 IPv6 截断（grok 已知边界）。
+  判定单源：authority = `://` **之后**到首个 `/ ? #` 之前；仅此段内的 `[`
+  开启方括号模式，配对 `]` 关闭；段外的 `[`/`]`（Markdown 链接、JSON 数组、
+  孤立尾括号）仍是边界。方括号内遇空白/引号/反斜杠即视为畸形并退出
+  （fail-closed，不吞掉 JSON/文本结构）；无配对 `]` 同样按边界终止。
+  扫描从 authority 起点开始（scheme 段恒无边界字符，Result 自然含全 URL）。 }
 function UrlEndAt(const S: string; AStart: Integer): Integer;
 var
   C: Char;
+  P, SchemeEnd: Integer;
+  InAuthority, InBracket: Boolean;
 begin
-  Result := AStart;
-  while Result <= Length(S) do
+  { 定位本 URL 的 '://' 尾（调用方已确认 http(s) 前缀，最长 8 字符） }
+  SchemeEnd := 0;
+  P := AStart;
+  while (P <= Length(S)) and (P <= AStart + 8) do
   begin
-    C := S[Result];
+    if (P + 2 <= Length(S)) and (S[P] = ':') and
+      (S[P + 1] = '/') and (S[P + 2] = '/') then
+    begin
+      SchemeEnd := P + 2;
+      Break;
+    end;
+    Inc(P);
+  end;
+  InAuthority := SchemeEnd > 0;
+  InBracket := False;
+  { scheme + '://' 段恒无边界字符；从 authority 首字符开始扫，避免把
+    '://' 自身的 '/' 误当 authority 结束。 }
+  if SchemeEnd > 0 then
+    P := SchemeEnd + 1
+  else
+    P := AStart;
+  while P <= Length(S) do
+  begin
+    C := S[P];
+    if InAuthority then
+    begin
+      if C = '[' then
+      begin
+        InBracket := True;
+        Inc(P);
+        Continue;
+      end;
+      if (C = ']') and InBracket then
+      begin
+        InBracket := False;
+        Inc(P);
+        Continue;
+      end;
+      if InBracket then
+      begin
+        { 未闭合方括号内出现边界字符：畸形，退出方括号模式并落通用判定，
+          不把后续 JSON/文本结构吞进 URL。 }
+        if (C = ' ') or (C = #9) or (C = #10) or (C = #13) or
+          (C = '"') or (C = '''') or (C = '\') then
+          InBracket := False
+        else
+        begin
+          Inc(P);
+          Continue;
+        end;
+      end;
+      { authority 结束：path/query/fragment 起始；此后 '[' / ']' 仍是边界。 }
+      if (C = '/') or (C = '?') or (C = '#') then
+        InAuthority := False;
+    end;
     if (C = ' ') or (C = #9) or (C = #10) or (C = #13) or
       (C = '"') or (C = '''') or (C = '<') or (C = '>') or
       (C = '(') or (C = ')') or (C = '[') or (C = ']') or
       (C = '{') or (C = '}') or (C = ',') or (C = ';') or
       (C = '`') or (C = '\') then
       Break;
-    Inc(Result);
+    Inc(P);
   end;
+  Result := P;
 end;
 
 { 敏感查询参数名单对照 grok sanitizer.rs SENSITIVE_QUERY_PARAMS。 }

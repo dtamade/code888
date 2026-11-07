@@ -14570,3 +14570,29 @@
   - `ttest_entries=3543`（+3）。
 - 结论：外发脱敏对齐 grok 模式覆盖并补 URL 整段处理；测试临时目录命名从「秒级种子随机」收敛为「PID+tick+单调计数」单源，全量 flaky 根除（不是放宽断言，是修隔离）。
 - 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R933/R934；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化；其他外发面脱敏审计）。
+
+## R935 — URL 脱敏的 IPv6 authority 边界（2026-11-07）
+
+- 时间：开始 2026-11-07 11:15，结束 2026-11-07 13:10。
+- 目标：R933 的 URL 整段处理不得因 IPv6 字面量 authority 的方括号截断而漏脱敏。
+- 审计发现（真机探针 + 名单差集）：
+  - `UrlEndAt` 把 `[`/`]` 一律当 URL 终止符（沿用 grok `URL_REGEX` 边界）。`https://[2001:db8::1]/x?state=...` 截断到只剩 `https://` → `TryRedactUrlAt` 无 authority 返 False → 回退通用 secret 键扫描。
+  - 实测 `IsSensitiveQueryKey`（17 键）与 `IsSecretKey`（24 词干）差集 **10 键**（`state`/`code`/`id_token`/`assertion`/`auth`/`key`/`session_id`/`subject_token`/`code_verifier`/`requested_token`）只在 URL 专用名单里，通用扫描不认 → 泄密。
+  - 实现首版探针 `DBGURL I=5 J=13 raw=[https://]`：authority 扫描从 `AStart` 起，`://` 自身两个 `/` 被误判为 authority 结束 → 方括号感知从未生效。修正为从 `SchemeEnd+1` 起扫。
+- 三仓依据（§3.57）：grok `sanitizer.rs:73` `URL_REGEX` 明确排除 `[]`，IPv6 在 `[` 处截断（正则层边界，其 `redact_url` 的 `url::Url::parse` 本身支持 IPv6）；codex `sanitized_websocket_url`（`remote_connection.rs:162`）结构化清空 query/userinfo，`SanitizedGitUrl`（`sanitized_git_url.rs:57+`）显式处理 IPv6 方括号并重建 `ssh://user@[host]/`；opencode `transfer.ts:208-216` 按 part 字段打标，无 URL 文本扫描。
+- 改动：
+  - `src/code888.shared.redact.pas`：`UrlEndAt` 重写为 authority 方括号状态机——从 `SchemeEnd+1` 起扫；authority 段内 `[` 开启、配对 `]` 关闭；段外方括号仍是边界；畸形未闭合（遇空白/引号/反斜杠）退出方括号模式 fail-closed，不吞 JSON 结构；path/query/fragment 起始后关闭 authority。
+  - `tests/session/test_session.lpr`：`R935 redact ipv6 url query`（4 差集键 + userinfo + JSON 行形 + 普通 URL/Markdown 正控 + 畸形未闭合不吞结构 + JSON 数组保留）。
+- 验证：
+  - 失败优先：`ipv6 url state gone` 红；修正后 `N=2`、`state`/`code` 标而 `user=bob`/`[2001:db8::1]/x`/`#frag` 保留。
+  - 实现级负控：① 关方括号感知 → `ipv6 url state gone` 红；② authority 起点退回 `AStart` → 同腿红；③ 去畸形 fail-closed → `malformed ipv6 keeps JSON valid` 红；逐字节还原绿。
+  - 回归：R935 1/0/0；R933 2/0/0；既有 sanitize 7/0/0；完整 `build/bin/test_session` **252/0/0**（+1）；`ttest_entries=3544`。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**（含 `test_tools` 393/0/0、`test-permission` 125/0/0）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **252/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3537 passed / 0 failed / 6 skipped**（= R933/R934 3536 + R935 净 +1）。日志 `r935-pre.log` / `r935-tui-post.log` / `r935-session.log` / `r935-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+- 结论：URL 脱敏补齐 IPv6 字面量 authority，10 个只在 URL 名单里的敏感键不再因截断漏标；方括号豁免严格限定在 authority 段内，段外结构字符仍 fail-closed，不引入第二套解析或 core.http 依赖。
+- 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R935；之后继续下一最大痛点（MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化）。

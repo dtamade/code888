@@ -5083,6 +5083,62 @@ begin
   CheckTrue(Pos('user=bob', Out) > 0, 'json benign query kept');
 end;
 
+{ R935：IPv6 字面量 URL 的敏感查询参数必须脱敏。
+  UrlEndAt 把 '[' / ']' 当 URL 终止符 → `https://[2001:db8::1]/x?state=...`
+  在 '[' 处截断，回退通用 secret 键扫描，而通用 IsSecretKey 不认
+  state/code/id_token/assertion/auth/key/...（10 个键只在 URL 名单里）。 }
+procedure TestR935RedactIpv6UrlQuery;
+var
+  Out, S: string;
+  N: Integer;
+  Doc: IJsonDocument;
+begin
+  { 差集键：通用 secret 键扫描不认，只有 URL 专用名单认。 }
+  S := 'GET https://[2001:db8::1]/x?state=STE&code=CDE&id_token=IDT' +
+    '&assertion=ASR&user=bob#frag';
+  Out := SanitizeText(S, N);
+  CheckTrue(Pos('STE', Out) = 0, 'ipv6 url state gone');
+  CheckTrue(Pos('CDE', Out) = 0, 'ipv6 url code gone');
+  CheckTrue(Pos('IDT', Out) = 0, 'ipv6 url id_token gone');
+  CheckTrue(Pos('ASR', Out) = 0, 'ipv6 url assertion gone');
+  CheckTrue(Pos('user=bob', Out) > 0, 'benign query kept');
+  CheckTrue(Pos('[2001:db8::1]/x', Out) > 0, 'ipv6 host/path kept');
+  CheckTrue(Pos('#frag', Out) > 0, 'fragment kept');
+
+  { userinfo + 查询同形：userinfo 也要标。 }
+  S := 'GET https://user:pw@[2001:db8::1]/x?session_id=SID';
+  Out := SanitizeText(S, N);
+  CheckTrue(Pos('user:pw@', Out) = 0, 'ipv6 url userinfo gone');
+  CheckTrue(Pos('SID', Out) = 0, 'ipv6 url session_id gone');
+
+  { events.jsonl 行内形：替换后仍合法 JSON。 }
+  Out := SanitizeText(
+    '{"url":"https://[2001:db8::1]/x?code=CDE&user=bob"}', N);
+  CheckTrue(TryJsonParse(Out, Doc), 'ipv6 url redaction keeps JSON valid');
+  CheckTrue(Pos('CDE', Out) = 0, 'json ipv6 code gone');
+  CheckTrue(Pos('user=bob', Out) > 0, 'json benign kept');
+
+  { 正控：普通 URL 不被方括号感知破坏；Markdown 链接尾括号仍是边界。 }
+  Out := SanitizeText('see https://example.com/x?state=STE next', N);
+  CheckTrue(Pos('STE', Out) = 0, 'plain url state gone');
+  CheckTrue(Pos('example.com/x', Out) > 0, 'plain url host kept');
+  Out := SanitizeText('[link](https://example.com/x?state=STE)', N);
+  CheckTrue(Pos('STE', Out) = 0, 'markdown link state gone');
+
+  { 畸形未闭合方括号 fail-closed：不得把后续 JSON 结构吞进 URL，
+    否则行级替换会破坏文档（R935 的 InBracket 畸形退出分支）。 }
+  S := '{"url":"https://[2001:db8::1?state=STE","user":"bob"}';
+  Out := SanitizeText(S, N);
+  CheckTrue(TryJsonParse(Out, Doc), 'malformed ipv6 keeps JSON valid');
+
+  { JSON 数组/孤立方括号仍是边界，不会被吞并。 }
+  S := 'before https://example.com/x?state=STE after [1,2] tail';
+  Out := SanitizeText(S, N);
+  CheckTrue(Pos('STE', Out) = 0, 'state gone with brackets around');
+  CheckTrue(Pos('[1,2]', Out) > 0, 'json array kept');
+  CheckTrue(Pos('tail', Out) > 0, 'tail kept');
+end;
+
 procedure K18MakeSecretSession(const AHome, AId: string);
 var
   S: TSession;
@@ -10446,6 +10502,7 @@ begin
   T.Test('R933 redact vendor keys and urls', @TestR933RedactVendorAndUrl);
   T.Test('export sanitized roundtrip (k18)', @TestExportSanitizedRoundtrip);
   T.Test('R933 export redacts vendor+url', @TestR933ExportRedactsVendorAndUrl);
+  T.Test('R935 redact ipv6 url query', @TestR935RedactIpv6UrlQuery);
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
   T.Test('P2-151 export error triple single-source', @TestExportErrorTripleSingleSource);

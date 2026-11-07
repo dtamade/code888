@@ -1270,6 +1270,31 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.shared.redact.pas`（`TryVendorTokenAt` / `TryRedactUrlAt` / `RedactQuery` / URL 优先跳段 / vendor 扫描接线）、`tests/session/test_session.lpr`（`R933 redact vendor keys and urls`、`R933 export redacts vendor+url`、`R934 temp home unique per call` + 122 处临时 HOME 命名收敛）。R933 负控：关 vendor 扫描 → openai 腿红；关 URL 块 → url password 腿红；删词边界 → `prefix lookalikes kept` 红；跳过 `RedactQuery` → `access_token gone` 红；关 vendor 扫描 → export 端到端腿 `vendor key absent` 红；逐字节还原绿。R934 失败优先：旧命名 + guard → `path carries pid` 红；负控去 PID / 去单调计数分别红；逐字节还原绿；`fts-miss` 腿连续 5 次 + 全量连续 3 次 **251/0/0**，旧格式 292 个残留目录不再被复用。
 
+### 3.57 URL 脱敏的 IPv6 authority 边界（R935，2026-11-07）
+
+> 触发：R933 让 `SanitizeText` 对 URL 整段优先处理，但 `UrlEndAt` 把 `[`/`]`
+> 一律当 URL 终止符（沿用 grok `URL_REGEX` 的边界）。对 IPv6 字面量 URL
+> `https://[2001:db8::1]/x?state=...` 会在 `[` 处截断到只剩 `https://`，
+> 回退通用 secret 键扫描。实测 `IsSensitiveQueryKey`（17 键）与 `IsSecretKey`
+> （24 词干）的差集 10 键——`state` / `code` / `id_token` / `assertion` /
+> `auth` / `key` / `session_id` / `subject_token` / `code_verifier` /
+> `requested_token`——只在 URL 专用名单里，通用扫描不认，因此原样进导出文档。
+> 门测 `R935 redact ipv6 url query` 首红 `ipv6 url state gone`。
+
+| 维度 | 三仓真源行为 | code888 R935 前 | R935 后 |
+|---|---|---|---|
+| URL 匹配边界 | **grok** `sanitizer.rs:73` `URL_REGEX = https?://[^\s"'<>(){}\[\],;`]+` 明确排除 `[`/`]`，IPv6 字面量在 `[` 处截断；其 `redact_url` 再用 `url::Url::parse` 结构化清空 userinfo/fragment + 按名单标值——**结构化解析本身支持 IPv6，切断发生在正则层** | `UrlEndAt` 同样把 `[`/`]` 当边界，且无二次结构化解析，截断后直接回退 | `UrlEndAt` 对 authority 段内的方括号感知：`://` **之后**到首个 `/ ? #` 之前，`[` 开启、配对 `]` 关闭；段外方括号仍是边界；畸形未闭合（遇空白/引号/反斜杠）退出方括号模式 fail-closed，不吞 JSON 结构。`TryRedactUrlAt` 已能解析 `[addr]` authority（R932 同形），无需第二套解析 |
+| 结构化 URL 脱敏 | **codex** `sanitized_websocket_url`（`tui/status/remote_connection.rs:162`）用 `Url::parse` 清空 userinfo/query/fragment；`SanitizedGitUrl`（`protocol/src/sanitized_git_url.rs:57+`）**显式处理 IPv6 方括号**（注释："gix mistakes an IPv6 address's first colon for the SCP path separator when a username comes before the bracketed host"，用 `strip_prefix('[')` + `split_once("]:")` 重建 `ssh://user@[host]/`）——结构化解析天然认 `[addr]` | 无结构化层，纯文本扫描 | 保持纯文本单源（不 `uses` core.http），但把 authority 方括号语义补齐到与结构化解析同形；这是**超越 grok 正则边界**的一刀 |
+| 按 part 打标 | **opencode** `session/transfer.ts:208-216` `redact(kind,id,value)` 对整个字段打标，不做 URL 文本扫描，无此边界 | 行级文本脱敏，不跟踪 part 类型 | 不变（拒 part-schema 耦合，保持 `events.jsonl` 任意内容兜底） |
+
+**borrow / reject**：
+- **借** codex 结构化解析的「IPv6 方括号属 authority」语义与 grok 的模式覆盖；**修** grok 正则把 `[]` 无差别排除导致的 IPv6 截断。
+- **拒** 为补此洞引入 `core.http` 的 `TUrl.Parse`（`shared.redact` 是纯文本底座，`check-modules` 出站白名单不放行）；改为单源 `UrlEndAt` 内的 authority 方括号状态机，与 `TryRedactUrlAt` 已有 `[addr]` 解析同形。
+- **拒** 把 `[`/`]` 全局从边界集合移除：Markdown 链接（方括号标题 + 圆括号目标）、JSON 数组、孤立尾括号必须仍是终止符；只有 authority 段内的配对方括号才豁免。
+- **不声称** 覆盖 URL 路径内密钥或百分号编码键值；本轮只保证 authority/userinfo/query 三段与结构化解析同形。
+
+**证据落点**：`src/code888.shared.redact.pas`（`UrlEndAt` authority 方括号状态机：从 `SchemeEnd+1` 起扫、配对 `]`、畸形退出）、`tests/session/test_session.lpr`（`R935 redact ipv6 url query`：4 个差集键 + userinfo + JSON 行形 + 普通 URL/Markdown 正控 + 畸形未闭合不吞 JSON 结构）。负控：① 关方括号感知 → `ipv6 url state gone` 红；② authority 扫描退回 `AStart`（`://` 斜杠误关 authority）→ 同腿红；③ 去掉畸形 fail-closed 分支 → `malformed ipv6 keeps JSON valid` 红；逐字节还原绿。实现首版因 authority 起点含 `://` 自身斜杠失效（探针 `DBGURL J=13 raw=[https://]`），修正起点后 `J` 吃到完整 URL、`N=2`、`state`/`code` 标而 `user=bob`/IPv6 host/fragment 保留。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  
