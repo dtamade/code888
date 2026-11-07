@@ -1814,6 +1814,12 @@ code888.tui.editor.highlight	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.highlight	nextpas.core.tui.widget.syntax	baseline	-
 code888.tui.editor.keytables	code888.tui.editor.doc	baseline	-
 code888.tui.editor.keytables	nextpas.core.tui.event	baseline	-
+code888.tui.editor.lsp.actions	code888.tui.editor.diagnostics	baseline	-
+code888.tui.editor.lsp.actions	code888.tui.editor.lsp.edits	baseline	-
+code888.tui.editor.lsp.actions	nextpas.core.base	baseline	-
+code888.tui.editor.lsp.actions	nextpas.core.json	baseline	-
+code888.tui.editor.lsp.actions	nextpas.core.json.value	baseline	-
+code888.tui.editor.lsp.actions	nextpas.core.text.conv	baseline	-
 code888.tui.editor.lsp.complete	code888.tui.editor.complete	baseline	-
 code888.tui.editor.lsp.complete	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.complete	nextpas.core.json	baseline	-

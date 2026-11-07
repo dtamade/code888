@@ -3585,7 +3585,6 @@ end;
 procedure TEditorPageCtl.RenameApply(const AResult: TEditorLspResult);
 var
   LN, LI: Integer;
-  LBytes: Int64;
 begin
   if (FCompLsp = nil) or (AResult.Feature <> elfRename) then
     Exit;
@@ -3644,9 +3643,6 @@ begin
   FRenameParseVersion := FDocVersion;   { 记下解析时的版本，供确认门比对 }
   FRenameSel := 0;
   FRenameApplied := 0;
-  LBytes := 0;
-  for LI := 0 to FRenameProposal.FileCount - 1 do
-    Inc(LBytes, System.Length(FRenameProposal.Files[LI].Edits));
   FRenameApplied := 0;
 end;
 
@@ -3723,10 +3719,8 @@ function TEditorPageCtl.RenameConfirm: Boolean;
 var
   LI, LF, LCount: Integer;
   LNew: string;
-  LEdits: TEditorLspTextEditArray;
   LFile: TEditorLspFileEdit;
   LFound: Boolean;
-  LTmp: TEditorLspTextEdit;
 begin
   Result := False;
   if (not FRenameOn) or (FEd.Editor = nil) then
@@ -3776,24 +3770,12 @@ begin
     RenameClose;
     Exit;
   end;
-  { 逆序应用（EndByte 递减保证偏移稳定）：先用 core 的 Edit 逐条改，再
-    一次性 ReplaceContent 落成单撤销步。为简单且可靠，这里在本地字符串上
-    逆序拼接，最后替换全文。 }
-  LNew := FEd.EditorContent;
-  LEdits := LFile.Edits;
-  LI := LCount - 1;
-  while LI >= 0 do
+  { 逆序应用已提取为叶的纯函数 `EditorLspApplyTextEdits`（format 共用同一
+    份实现，避免两处各写一遍偏移数学）。越界返回 False → 零副作用退出。 }
+  if not EditorLspApplyTextEdits(FEd.EditorContent, LFile.Edits, LNew) then
   begin
-    { 逆序已由叶排好（StartByte 升序），从后往前即逆序应用。 }
-    if (LEdits[LI].StartByte < 0) or
-      (LEdits[LI].StartByte + LEdits[LI].OldLen > System.Length(LNew)) then
-    begin
-      Inc(FRenameError);
-      Exit;                            { 越界：零副作用退出 }
-    end;
-    LNew := System.Copy(LNew, 1, LEdits[LI].StartByte) + LEdits[LI].NewText +
-      System.Copy(LNew, LEdits[LI].StartByte + LEdits[LI].OldLen + 1, MaxInt);
-    Dec(LI);
+    Inc(FRenameError);
+    Exit;
   end;
   FEd.Editor.ReplaceContent(LNew, FEd.Editor.CaretByte);
   FRenameApplied := LCount;

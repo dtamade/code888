@@ -104,6 +104,14 @@ function EditorLspProposalTitle(const AProposal: TEditorLspProposal): string;
 { 单文件预览行（`path +N -M` 或 `path (k 处)`）。 }
 function EditorLspFileEditText(const AFile: TEditorLspFileEdit): string;
 
+{ 把一组 edits 应用到 AText，返回新全文。
+  **逆序**应用（叶已按 StartByte 升序排列，故从后往前），保证前一条的
+  偏移不被后一条影响。任一 edit 越界（StartByte<0 或 Start+OldLen>长度）
+  → 返回 False 且 ANewText 保持**原样**（调用方据此零副作用退出）。
+  纯函数：不碰 buffer、不写盘；rename 与 format 共用这一份实现。 }
+function EditorLspApplyTextEdits(const AText: string;
+  const AEdits: TEditorLspTextEditArray; out ANewText: string): Boolean;
+
 implementation
 
 uses
@@ -731,6 +739,32 @@ begin
   if LBase = '' then
     LBase := AFile.Path;
   Result := LBase + ' (' + IntToStr(System.Length(AFile.Edits)) + ' 处)';
+end;
+
+function EditorLspApplyTextEdits(const AText: string;
+  const AEdits: TEditorLspTextEditArray; out ANewText: string): Boolean;
+var
+  LI, LCount: Integer;
+  LWork: string;
+begin
+  ANewText := AText;
+  LCount := System.Length(AEdits);
+  if LCount = 0 then
+    Exit(True);
+  LWork := AText;
+  LI := LCount - 1;
+  while LI >= 0 do
+  begin
+    if (AEdits[LI].StartByte < 0) or
+      (AEdits[LI].StartByte + AEdits[LI].OldLen > System.Length(LWork)) then
+      Exit(False);                     { 越界：ANewText 仍是原串 }
+    LWork := System.Copy(LWork, 1, AEdits[LI].StartByte) +
+      AEdits[LI].NewText +
+      System.Copy(LWork, AEdits[LI].StartByte + AEdits[LI].OldLen + 1, MaxInt);
+    Dec(LI);
+  end;
+  ANewText := LWork;
+  Result := True;
 end;
 
 end.
