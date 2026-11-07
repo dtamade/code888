@@ -2398,6 +2398,78 @@ begin
   end;
 end;
 
+procedure TestInitializeClientCapabilities;
+const
+  kKeys: array[0..8] of string = (
+    'completion', 'hover', 'signatureHelp', 'definition', 'references',
+    'rename', 'codeAction', 'formatting', 'documentSymbol');
+var
+  LParams: string;
+  LI: Integer;
+begin
+  { T6.3 L0：ClientCapabilities 必须完整 asked-for 9 个编辑器特性。
+    少声明任一项 → server 不回对应 *Provider → 能力位图恒 false → 菜单全灰。 }
+  LParams := LspInitializeParams('file:///work');
+  CheckTrue(Pos('"capabilities":{', LParams) > 0,
+    'initialize has capabilities object');
+  CheckTrue(Pos('"rootUri":"file:///work"', LParams) > 0,
+    'initialize rootUri carried');
+  for LI := 0 to High(kKeys) do
+    CheckTrue(Pos('"' + kKeys[LI] + '":', LParams) > 0,
+      'asked-for capability ' + kKeys[LI]);
+  { 形状细节：snippetSupport 明确关（本卡不引入 snippet 引擎）、
+    hierarchicalDocumentSymbolSupport 开（L7 outline 需要层级）、
+    codeActionLiteralSupport 含 organizeImports（L6）。 }
+  CheckTrue(Pos('"snippetSupport":false', LParams) > 0,
+    'completion snippetSupport false');
+  CheckTrue(Pos('"hierarchicalDocumentSymbolSupport":true', LParams) > 0,
+    'documentSymbol hierarchical support');
+  CheckTrue(Pos('"source.organizeImports"', LParams) > 0,
+    'codeAction kind organizeImports declared');
+  CheckTrue(Pos('"linkSupport":true', LParams) > 0,
+    'definition linkSupport true');
+  { 无 rootUri 时仍是合法 null，不写 "null" 字符串。 }
+  LParams := LspInitializeParams('');
+  CheckTrue(Pos('"rootUri":null', LParams) > 0, 'empty rootUri is null');
+end;
+
+procedure TestInitializeCapabilityBitmap;
+var
+  LInit: string;
+  LCaps: TEditorLspCapabilities;
+begin
+  { server 在 initialize result 声明 9 个 *Provider → 位图 9 位全真。
+    这把「客户端 asked-for（上一腿）」与「服务端 advertised → UI 位图」
+    接成闭环，缺任一侧都红。 }
+  LInit := '{"capabilities":{'
+    + '"completionProvider":{"triggerCharacters":["."]},'
+    + '"hoverProvider":true,'
+    + '"signatureHelpProvider":{"triggerCharacters":["(",","]},'
+    + '"definitionProvider":true,'
+    + '"referencesProvider":true,'
+    + '"renameProvider":{"prepareProvider":true},'
+    + '"codeActionProvider":true,'
+    + '"documentFormattingProvider":true,'
+    + '"documentSymbolProvider":true,'
+    + '"semanticTokensProvider":{"full":true},'
+    + '"inlayHintProvider":true,'
+    + '"diagnosticProvider":{"interFileDependencies":true}}}';
+  LCaps := LspCapabilitiesFromInitialize(LInit);
+  CheckTrue(elcCompletion in LCaps, 'bitmap completion');
+  CheckTrue(elcHover in LCaps, 'bitmap hover');
+  CheckTrue(elcSignature in LCaps, 'bitmap signature');
+  CheckTrue(elcDefinition in LCaps, 'bitmap definition');
+  CheckTrue(elcReferences in LCaps, 'bitmap references');
+  CheckTrue(elcRename in LCaps, 'bitmap rename');
+  CheckTrue(elcCodeAction in LCaps, 'bitmap codeAction');
+  CheckTrue(elcFormat in LCaps, 'bitmap format');
+  CheckTrue(elcDiagnostics in LCaps, 'bitmap diagnostics');
+  CheckTrue(elcSemanticTokens in LCaps, 'bitmap semanticTokens');
+  CheckTrue(elcInlayHints in LCaps, 'bitmap inlayHints');
+  CheckEqual(11, Ord(High(TEditorLspCapability)) + 1,
+    'capability enum still 11');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -2454,6 +2526,10 @@ begin
   T.Test('lsp bridge randomized shadow (T6.1)', @TestBridgeRandomizedShadow);
   T.Test('lsp bridge resync/idempotence (T6.1)',
     @TestBridgeResyncAndIdempotence);
+  T.Test('lsp initialize client capabilities (T6.3 L0)',
+    @TestInitializeClientCapabilities);
+  T.Test('lsp initialize capability bitmap (T6.3 L0)',
+    @TestInitializeCapabilityBitmap);
   if not T.Run then
     Halt(1);
 end.

@@ -281,6 +281,12 @@ type
     property RootUri: string read FRootUri write FRootUri;
   end;
 
+{ initialize 的 params JSON（纯函数，零 IO）。T6.3 L0：ClientCapabilities
+  必须完整 asked-for 9 个编辑器特性，否则「asked-for ∧ server-advertised」
+  交集恒空、TEditorLspCapabilities 对应位恒 false、菜单全灰。导出供门测
+  逐键断言（见 tests/tui/test_lsp_client.lpr）。 }
+function LspInitializeParams(const ARootUri: string): string;
+
 implementation
 
 uses
@@ -649,6 +655,50 @@ begin
   LB.BeginObject;
   LB.Key('snippetSupport'); LB.Bool(False);
   LB.EndObject;
+  LB.EndObject;
+  { T6.3 L0：补齐 7 个从未 asked-for 的编辑器特性。按 LSP 3.17 各能力
+    对象形状显式声明（不是空对象），server 才会在 initialize result 里
+    回对应 *Provider；否则 LspCapabilitiesFromInitialize 的对应位恒 false。 }
+  LB.Key('signatureHelp');
+  LB.BeginObject;
+  LB.Key('signatureInformation');
+  LB.BeginObject;
+  LB.Key('parameterInformation');
+  LB.BeginObject;
+  LB.Key('labelOffsetSupport'); LB.Bool(True);
+  LB.EndObject;
+  LB.EndObject;
+  LB.EndObject;
+  LB.Key('definition');
+  LB.BeginObject;
+  LB.Key('linkSupport'); LB.Bool(True);
+  LB.EndObject;
+  LB.Key('references');
+  LB.BeginObject;
+  LB.EndObject;
+  LB.Key('rename');
+  LB.BeginObject;
+  LB.Key('prepareSupport'); LB.Bool(True);
+  LB.EndObject;
+  LB.Key('codeAction');
+  LB.BeginObject;
+  LB.Key('codeActionLiteralSupport');
+  LB.BeginObject;
+  LB.Key('codeActionKind');
+  LB.BeginObject;
+  LB.Key('valueSet');
+  LB.BeginArray;
+  LB.Str('quickfix'); LB.Str('refactor'); LB.Str('source.organizeImports');
+  LB.EndArray;
+  LB.EndObject;
+  LB.EndObject;
+  LB.EndObject;
+  LB.Key('formatting');
+  LB.BeginObject;
+  LB.EndObject;
+  LB.Key('documentSymbol');
+  LB.BeginObject;
+  LB.Key('hierarchicalDocumentSymbolSupport'); LB.Bool(True);
   LB.EndObject;
   LB.Key('publishDiagnostics');
   LB.BeginObject;
