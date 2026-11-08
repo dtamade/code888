@@ -2447,6 +2447,7 @@ end;
 - **性能要求**：测试 ≤ 60s。
 - **兼容/迁移**：无。
 - **完成标准**：异常矩阵全绿。
+- **状态**：**DONE 2026-11-08（R979）**。新增 `tests/tui/test_lsp_stability.lpr`（8 格异常矩阵：慢响应/无响应/崩溃/坏 JSON/超大消息/坏头/队列背压/泄漏），逐格起真进程、末尾覆盖计数断言（缺格即 `Halt(1)`），并验「Stop 后 Started 归零 + 5 轮 Start/Stop 无残留」作为「故意泄漏线程时红」的可观测等价。`make check-editor-lsp` 接 `test_lsp_client`(47) + `test_lsp_requests`(8) + `test_lsp_stability`(8) + 假 server 30 模式自检，**14s ≤ 60s 预算**；`check-editor-lsp-functional` 已在 R975 交付。详见 CONTRACT §95 + progress R979。
 
 ### 8.8 P7 AI-native 差异化
 

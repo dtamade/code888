@@ -6075,3 +6075,23 @@ Pascal 端到端；顺序不可倒——假 server 自身坏掉时 Pascal 失败
 - `source.fixAll` 批量叠加语义不做（按单条 action 应用）。
 - `workspace/executeCommand` 命令形 code action 不做（T6.3b 或 caps 灰显）。
 - 语义 token / inlay hints 归 T6.4；T6.5 完整异常矩阵归其自身卡片。
+
+### G. T6.5 异常矩阵收口（2026-11-08，R979）
+
+§95 B 的能力矩阵（L8/G3F）与 **异常矩阵** 是两张不同的表，命令也不同：
+
+| 门 | 覆盖 | 命令 |
+|---|---|---|
+| 能力矩阵 | G3F 七行（诊断/补全/hover 签名/跳转/重命名/codeAction format/documentSymbol），逐格断言「请求→响应→叶解析成 UI 模型」 | `make check-editor-lsp-functional` |
+| 异常矩阵 | 慢响应/无响应/崩溃/坏 JSON/超大消息/坏头/队列背压/泄漏，逐格断言「异常路径不挂、不静默、无残留」 | `make check-editor-lsp` |
+
+两者共用 `tests/tui/lsp/fake_server.py`（30 模式），但**不共用覆盖断言**：能力矩阵由
+`test_lsp_functional` 末尾的 G3F 覆盖计数守，异常矩阵由 `test_lsp_stability` 末尾的
+8 格计数守（用 `<= 0` 判据；`= 0` 会被造假成负数的计数蒙混，负控已实测）。
+
+「故意泄漏线程时红」的可观测等价：`Stop` 后 `Started=False` + 5 轮 Start/Stop
+每轮握手仍干净（无残留 worker 占管道）。不引入线程计数 API（core 无此读口），
+以行为判据表达，避免跨仓假设。
+
+实测 `check-editor-lsp` 14s（卡片预算 ≤60s）：假 server 30 模式自检 +
+`test_lsp_client` 47/47 + `test_lsp_requests` 8/8 + `test_lsp_stability` 8/8。

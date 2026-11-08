@@ -15131,3 +15131,17 @@
 - **过程事故（已修）**：负控脚本 `registry-no-register` 改的是 `session.pas`，但 restore 只恢复了 `commands`/`keyroute` 两个文件，导致 `{ NEG }` 残留进工作树、后续编译通过的其实是「未注册」版本。全仓 grep 清查后恢复，并把三组装配级文件统一纳入 restore。
 - 门：`make test-tui` **57 套件全绿**、`check-editor-1m` **12/12**（p50 408µs / p99 467µs）、`check-editor-lsp-functional` **30 模式 + 7/7 行**、`check-modules` 3130 全登记、`tui-suites-check` 57、`docs-check`/`gen-test-count --check`/`diff --check` 全绿；计数 3729→3736 / 96→97。
 - 结论：T6.3 已知未做项全部清偿（去尾空格选区版 B1、命令面板 UI 入口 B2）。剩余 `source.fixAll` 批量 / `workspace/executeCommand` 属显式不做（§95 F）。
+
+## R979 — T6.5 异常矩阵（2026-11-08）
+
+- 目标：卡片「异常矩阵全绿」——此前 `check-editor-lsp` 只聚合 R975 的既有门测，没有逐格矩阵，也没有「故意泄漏线程时红」的等价判据。
+- 改动：
+  - 新增 `tests/tui/test_lsp_stability.lpr`（**8 格异常矩阵**）：慢响应（短读 lroTimeout + 续读拿到帧）/ 无响应（连续 3 次 lroTimeout，绝不误报 Eof）/ 崩溃（Eof 或 Error + stderr 环可读）/ 坏 JSON（帧交付但 `JsonParse.HasError` fail-soft）/ 超大消息（帽内 >1MiB 可读 + 帽压 1KiB 时 `lroError` fail-closed）/ 坏头（`lroError` 而非靠 EOF 逃逸）/ 队列背压（连续 20 请求不死锁）/ 泄漏（5 轮 Start/Stop 每轮握手干净 + `Started` 归零）。每格起**真进程**；末尾 8 格覆盖计数断言，任一格缺即 `Halt(1)`。
+  - `Makefile`：`check-editor-lsp` 接 `test_lsp_stability`（原只有 client + requests），并注明与 `check-editor-lsp-functional` 的分工。
+  - 文档：`remediation.md` T6.5 标 DONE；`CONTRACT.md` §95 G 补记两张矩阵的区分与「泄漏」的可观测等价（core 无线程计数读口，故用行为判据，不跨仓假设）。
+  - 注册：`Makefile`、`tui-suites.txt`（→58）、`docs/testing.md`（3736/97→3744/98）。
+- 验证：`test_lsp_stability` **8/8 ×3** + `T6.5 EXCEPTION MATRIX COVERED: 8/8 rows`；`check-editor-lsp` **14s**（卡片 ≤60s）= 假 server 30 模式 + 47/47 + 8/8 + 8/8；`check-editor-lsp-functional` 30 模式 + 7/7 行；`make test-tui` **58 套件全绿**；`check-editor-1m` **12/12**（p50 415µs / p99 530µs）；`check-modules` 3130 全登记；`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
+- **负控 7 组**：6 组腿级精确红（slow/noresp/badjson/huge-cap/badhdr/leak）；1 组矩阵级（把 `GQueue` 置 -99）验证覆盖断言 `binary_rc=1`。
+- **负控抓到的两个真实问题**：①首轮 7 组「负控」全部假绿——我错误地把断言换成 `CheckTrue(True)` 而非破坏行为；改为「把实际结果/期望弄错」后才精确红。②覆盖断言原用 `= 0` 判未覆盖，造假成负数可蒙混；改为 `<= 0`。另发现 `GQueue` 初始化分两行、负控插在第一行后被第二行覆盖，插到两行之后才生效。
+- 过程故障：`MakeTransport` 初版数组构造错乱（多出未知参数）导致 fake server 立刻退出、7/8 腿拿到 `lroEof`；重写为固定 5 参数后全绿。
+- 结论：T6.5 完成；路线 B 剩 B4（T6.4 语义 token / inlay hints）。
