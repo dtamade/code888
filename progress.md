@@ -15991,3 +15991,13 @@
 - 证据：T-23 5/5 + 3/3 RC=0；`test-tui-nested` RC=0；`test_session` **254/0/0**；负控恢复 `FlushPendingOutside(True)` → T-23 红 14ms、还原绿；静态门全绿。
 - 诚实边界：跨进程 `session list` 在下次 Flush 前可能读到上一选择值（可见性延迟，非数据丢失），登记为后继。
 - `FULL=1 make release-check` 从 `eb400d1b` 最终重跑（`r951-release.log`），RC 待回填。
+
+### S1 DONE — 完整发布门首次通过（2026-11-09）
+
+- **`FULL=1 make release-check` RELEASE_RC=0 / `release-check: PASS`**（日志 `r951-release.log`）。此前 `build/` 下无 release 日志，即从没跑过完整发布门。
+- 硬证据：`ok: help double-run identical (73 lines)` / `ok: install-path smoke` / `ok: PREFIX/DESTDIR stage version identical (code888 0.1.0 (phase6))` / `ok: package payload version identical` / **`ok: package reproducible byte-identical (sha256 b86db5e0b21d8e4e81c7f121f67817d7a5111e904f0197165d514e70f58dbe38)`** / `ok: core tree clean (code888-core-main)` / `ok: core worktree list stable (35 entries, read-only)` / `ok: install DESTDIR staging double-run` / `ok: package reproducible`。
+- `test-full` 组成全绿：crash matrix 四阶段（after_user/after_assistant/before_done/tool_inflight 均 `verify clean, intent visible, replay honest`）、`all server e2e checks green`（含 cli/tcp cancel live）、`STRESS-SETMETA PASS nprocs=8 per=20 total=160 lost=0`、`CHECK-CANCEL-FEEDER PASS`、`bench-check` 全部 rowsets `fail=0`、`smoke-tui` / `pty-fast` / `idle-cpu`。
+- 修链（每刀失败优先 + 负控 + 静态门 + 显式提交）：R944 `fcce5b0f` → R945 `620837b0` → R946 `89918c46` → R948 `8fb0a85b` → R949 `62a70feb` → R951 `eb400d1b`；文档/台账 `d829ba16` / `eaea31bb` / `fba012e9`。**S1 期间门限/SLO 常量零放宽**（R948 按 T-17 架构迁移重标定并附生成器输出；R949 换 bench 自述 CPU 可比量；R951 摘掉切换路径的同步 fsync，数据不丢、边界已登记）。
+- 工作台干净（bench 产物已还原），`docs/plans/ROADMAP.md` §0 已标记 S1 DONE / S2 进行中。
+
+**S2 起手前置（只读核查）**：core 任务分支 `4af146ddfa` 仍在；core main 本体有他人在途脏文件，landing 需等其腾干净（`docs/worktrees.md` 任务自主 Landing：候选分支 + `make landing-check` + `--ff-only`），不代清、不 raw merge。
