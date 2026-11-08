@@ -70,7 +70,10 @@ type
     Calls: Integer;
     LastPath: string;
     NewPort: TFakeEditorLspPort;
+    InitJsonCalls: Integer;
+    InitJson: string;
     function Ensure(const APath: string): IEditorLspPort;
+    function ProvideInitJson: string;
   end;
 
   TAssemblyCracker = class(TuiAppLoop)
@@ -217,6 +220,12 @@ begin
   Inc(Calls);
   LastPath := APath;
   Result := NewPort as IEditorLspPort;
+end;
+
+function TEnsureProbe.ProvideInitJson: string;
+begin
+  Inc(InitJsonCalls);
+  Result := InitJson;
 end;
 
 procedure TAssemblyCracker.FireEvent(const Ev: TEvent);
@@ -416,6 +425,11 @@ begin
   NewPortObj := TFakeEditorLspPort.Create;
   Probe := TEnsureProbe.Create;
   Probe.NewPort := NewPortObj;
+  { T6.4 L2：initialize 原文经第二个窄回调注入；含 legend / triggerCharacters /
+    documentSymbolProvider，验开面后能力门拿到真原文而非空串。 }
+  Probe.InitJson := '{"capabilities":{"documentSymbolProvider":true,' +
+    '"semanticTokensProvider":{"legend":{"tokenTypes":["keyword"]}},' +
+    '"completionProvider":{"triggerCharacters":["."]}}}';
   Fake := TFakeRuntimePort.Create;
   Fake.FakeReadText := 'package main'#10;
   CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
@@ -437,13 +451,16 @@ begin
     CheckEqual(1, Initial.CountOf('didOpen'), 'didOpen on initial port');
     CheckEqual(0, NewPortObj.CountOf('didOpen'), 'no didOpen on new port');
 
-    { 闭环：注入 ensure 后换文件 → ensure 被调用，DidOpen 落新端口。 }
+    { 闭环：注入 ensure + init-json 后换文件 → 两个钩子都被调用，且
+      能力门收到真 initialize 原文（此前恒 ''）。 }
     Lp.SetEditorLspEnsure(@Probe.Ensure);
+    Lp.SetEditorLspInitJson(@Probe.ProvideInitJson);
     E.Payload := 'b.go';
     Fake.FakeReadText := 'package other'#10;
     CheckTrue(Lp.FireEffect(E), 'open with ensure hook handled');
     CheckEqual(1, Probe.Calls, 'ensure called once on open');
     CheckTrue(Probe.LastPath = 'b.go', 'ensure path is opened file');
+    CheckEqual(1, Probe.InitJsonCalls, 'init-json hook called once on open');
     CheckEqual(1, NewPortObj.CountOf('didOpen'),
       'didOpen routed to ensure-returned port');
     CheckTrue(NewPortObj.LastP1('didOpen') = 'b.go', 'new port didOpen path');

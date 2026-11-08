@@ -156,6 +156,11 @@ type
     { 开面装配钩子：EnsureForFile 后返回当前 Port。供 loop 在 DidOpen 前
       取到**真实 bridge 端口**（构造期注入的是静态空端口快照）。 }
     function EnsureAndPort(const APath: string): IEditorLspPort;
+    { T6.4 L2：握手后的 initialize 结果原文（capabilities / legend /
+      triggerCharacters / documentSymbolProvider 的唯一真源）。转发 client
+      的现成值；未启动时为空串。loop 经独立窄回调取用，不污染
+      IEditorLspPort 的 15 个实现类。 }
+    function InitResultJson: string;
     procedure Stop;
   end;
 
@@ -565,6 +570,13 @@ function TLspEditorCtl.EnsureAndPort(const APath: string): IEditorLspPort;
 begin
   EnsureForFile(APath);
   Result := FPort;
+end;
+
+function TLspEditorCtl.InitResultJson: string;
+begin
+  Result := '';
+  if FClient <> nil then
+    Result := FClient.InitResultJson;
 end;
 
 procedure TLspEditorCtl.Stop;

@@ -52,6 +52,9 @@ type
     nil = 未启用/失败，loop 保留原端口（恒空端口，零进程）。回调由装配
     层（launch→TLspEditorCtl）注入，loop 不反向依赖 session.lsp/client。 }
   TEditorLspEnsureFn = function(const APath: string): IEditorLspPort of object;
+  { T6.4 L2：initialize 结果原文回调（装配层持 client，loop 不反向依赖）。
+    nil = 未提供（门测/纯装配），保持既有降级。 }
+  TEditorLspInitJsonFn = function: string of object;
 
 type
   TuiAppLoop = class(TApp)
@@ -78,6 +81,7 @@ type
     FLspOpenPath: string;          { 当前已 DidOpen 的路径（关面 DidClose 用） }
     { T6.2 L4：开面时 lazy 起 server 的回调（nil = 默认 off，零调用）。 }
     FOnEditorLspEnsure: TEditorLspEnsureFn;
+    FOnEditorLspInitJson: TEditorLspInitJsonFn;
     { T6.3 L2b：特性请求协调器（会话级单点；与通知泵并列的响应泵用）。
       页控持有自己的补偿器实例做「弹层态」判断，loop 这一份负责 id→页转发。 }
     FCompLspReq: TEditorLspRequests;
@@ -247,6 +251,7 @@ type
     { T6.2 L4：开面 lazy 决议回调（launch 注入 @LspCtl.EnsureAndPort；
       默认 off 时可不注入，零调用）。 }
     procedure SetEditorLspEnsure(AHook: TEditorLspEnsureFn);
+    procedure SetEditorLspInitJson(AHook: TEditorLspInitJsonFn);
     { 空闲关闸决策的公开只读探针（单测直驱用；主循环走 OnTick 内对
       IdleTickInterval 的赋值，本体保持 protected 不扩大可见性）。 }
     function IdleTimeoutForTest: Integer;
@@ -416,6 +421,7 @@ begin
   FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
+  FOnEditorLspInitJson := nil;
   FHoverDwellMs := HoverDwellMsFromEnv;
   { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
   FCompLspReq := TEditorLspRequests.Create(FLspPort);
@@ -526,6 +532,7 @@ begin
   FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
+  FOnEditorLspInitJson := nil;
   FHoverDwellMs := HoverDwellMsFromEnv;
   { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
   FCompLspReq := TEditorLspRequests.Create(FLspPort);
@@ -1148,9 +1155,10 @@ begin
   begin
     FSession.EditorSetLspEditHook(@EditorLspEdit);
     FSession.EditorCompLspSetPort(FLspPort);
-    { 能力门用端口快照（bridge 已 RefreshReady，O(1)）；initialize 原文暂不
-      可得（IEditorLspPort 无此口），triggerCharacters 降级为「无触发字符」：
-      补全仍按 prefix>=2 触发，功能完整可用。真端口注入后由 SyncLspCaps 补。 }
+    { 能力门用端口快照（bridge 已 RefreshReady，O(1)）。此处 AInitResultJson
+      传空是**初始态**（server 尚未握手）；efFileOpen 的 ensure 成功后会经
+      FOnEditorLspInitJson 回调取到真 initialize 原文，再调本门完成
+      legend / triggerCharacters / documentSymbolProvider 的精确使能。 }
     FSession.EditorCompLspSetCapabilities(FLspPort.Capabilities, '');
 
     FSession.EditorCompLspSetParamsHook(@CompLspParamsOf);
@@ -1160,6 +1168,11 @@ end;
 procedure TuiAppLoop.SetEditorLspEnsure(AHook: TEditorLspEnsureFn);
 begin
   FOnEditorLspEnsure := AHook;
+end;
+
+procedure TuiAppLoop.SetEditorLspInitJson(AHook: TEditorLspInitJsonFn);
+begin
+  FOnEditorLspInitJson := AHook;
 end;
 
 { T6.3 L2b：补全请求 params 构造（页控回调进来）。UTF-16 position 用
@@ -2193,6 +2206,14 @@ begin
             if LEnsurePort <> nil then
               FLspPort := LEnsurePort;
           end;
+          { T6.4 L2：端口就绪后取 initialize 原文，喂给页控能力门（legend /
+            triggerCharacters / documentSymbolProvider 都由它解析）。此前恒传 ''
+            导致这三项降级；现在单一真源闭环。 }
+          if Assigned(FOnEditorLspInitJson) then
+            FLspInitJson := FOnEditorLspInitJson();
+          if (FSession <> nil) and (FLspPort <> nil) then
+            FSession.EditorCompLspSetCapabilities(FLspPort.Capabilities,
+              FLspInitJson);
           if FLspPort <> nil then
           begin
             FLspPort.DidOpen(E.Payload, FSession.EditorContentText,

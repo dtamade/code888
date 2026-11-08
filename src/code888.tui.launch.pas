@@ -588,6 +588,8 @@ begin
     { T6.2 L4：开面时按扩展名 lazy 起 server 并把新 bridge 端口换进 loop
       （构造期注入的是静态空端口快照；不接此钩子则 env 开启也永不启动）。 }
     Lp.SetEditorLspEnsure(@LspCtl.EnsureAndPort);
+    { T6.4 L2：initialize 原文经同一装配点的第二个窄回调注入 loop。 }
+    Lp.SetEditorLspInitJson(@LspCtl.InitResultJson);
     try
       { D-UDS-L1 UDS 跟随链路一次决议（首帧前注入；显式路径优先，
         否则缺省 Code888Home 下 codeServer888.sock，空即 --local；

@@ -15171,3 +15171,12 @@
 - 门：`make test-tui` **60 套件全绿**、`check-editor-1m` **12/12**（p50 405µs / p99 486µs）、`check-editor-lsp-functional` **34 模式 + 9/9 行 24 组**、`check-editor-lsp` 8/8 异常矩阵、`check-modules` 3136 全登记、`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
 - **未做（卡片状态如实记账）**：initialize 原文在装配点不可得（既有 triggerCharacters 同款降级）→ legend 空时颜色全回退 `tkText` 但区间正确；`semanticTokens/full/delta` 请求编排（当前只 full）、inlay 虚拟文本实际绘制（当前只数据面 + 页控行查询）、`semanticTokens/range` 未做。
 - 结论：**路线 B 四刀全部完成**（B1 选区 trim / B2 命令面板 / B3 异常矩阵 / B4 T6.4 L0+L1）；T6.3/T6.4/T6.5 三卡 DONE。
+
+## R982 — T6.4 L2 init 原文闭环（2026-11-08）
+
+- 目标：把 R981 记账的三项降级中的**根因**修掉——装配点 `SetEditorLspPort` 恒传 `''` 作 initialize 原文，导致 `documentSymbolProvider` 显式使能、`triggerCharacters`、semantic legend 分级三项全部降级。
+- **架构裁决（实测驱动）**：`IEditorLspPort` 有 **15 个实现类**（2 生产 + 13 测试假端口），给它加 `InitResultJson` 会污染全部实现、高风险低收益。改为**第二个窄回调**：`TLspEditorCtl.InitResultJson`（转发已有的 `TLspClientBase.InitResultJson`）→ `TuiAppLoop.SetEditorLspInitJson` → `efFileOpen` 的 ensure 成功后取原文 → `FSession.EditorCompLspSetCapabilities(FLspPort.Capabilities, FLspInitJson)`。零公共接口变更、loop 不反向依赖 client/session.lsp。
+- 改动：`session.lsp`（+`InitResultJson`）、`loop`（+`TEditorLspInitJsonFn`/字段/两个构造初始化/setter/efFileOpen 注入 + 订正过时注释）、`launch`（第二行注入）、`test_lsp_assembly`（`TEnsureProbe` 加 `ProvideInitJson` + ensure 腿断言 `InitJsonCalls=1`）。
+- 验证：`test_lsp_assembly` **4/4**；负控删 `SetEditorLspInitJson` 注入 → `init-json hook called once on open: expected 1 actual 0` 精确红 → 还原 4/4。`make test-tui` **60 套件全绿**、`check-editor-1m` **12/12**（p50 404µs / p99 542µs）、`check-editor-lsp-functional` 34 模式 + 9/9 行、`check-editor-lsp` 8/8 异常矩阵、`check-modules` 3136、`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
+- **过程事故（已修并如实记账）**：本轮中途 `/tmp`（tmpfs 16G）被其他会话写满 → shell heredoc/`edit` 工具内部临时写盘失败，`session.editor.pas` 与 `loop.pas` 一度被**截断为 0 字节**。立即 `git checkout HEAD --` 恢复两文件，清理本轮产生的 149M `/tmp/mm` 后重做；并据此把本刀**收窄**：放弃 delta 编排 / inlay 实际绘制两项（回滚 `requests.pas` 的无用 `AMethodOverride`），只交付最核心、改动最小的 init 原文闭环。delta 编排、inlay 虚拟文本绘制、`semanticTokens/range` 仍在卡片状态里如实列为未做。
+- 结论：T6.4 的「按 server 能力启用」不再有恒空原文的结构性缺陷；路线 B 全部收口。
