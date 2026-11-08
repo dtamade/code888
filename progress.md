@@ -14723,3 +14723,15 @@
   - `ttest_entries=3547`（R941 不增门测，静态门不计入）。
 - 结论：测试临时目录从「各自复制有限随机空间命名」收敛为 core 原子单源 + 静态门防复发；同时把 R934 未经证实的因果从台账纠正为可复现的生日悖论证据（不凭记忆、不扩散错误结论）。
 - 下一步：复合全量 + 静态门 + crash/e2e + 显式列文件提交 R941；之后继续重审计（core 反哺窗口解除则 P2 正确性优先）。
+
+### 重审计检查点（R941 提交后，2026-11-08 19:40）
+
+按「一直打磨、每轮先找最大痛点」继续重审计，连续用真机/源码否证候选，结论是**当前无证据成立的新最大痛点**，停在干净检查点，不硬造一刀。
+
+- **R942 候选（67 处 `IntToStr(GetTickCount64 mod <N>)` 子目录）否证**：`CfgBase()` = `GetTempDir/code888-cfg`（现场仅 1 个子目录），`GetTickCount64 mod 1000000` 周期 **16.7 分钟**，且测试**每次 `RemoveAll` 清理**（`test_phase1.lpr:493/1093` 等），与 R934「从不清理 + 百万随机空间」不同型；`tests/server` 的 25 处是 `TestTmpRoot()`（`GetTickCount64` 非 mod）固定基下的子目录。→ 取消 R942，不照表执行。
+- **R941 新门发布链确认**：`make -n test-full` 干跑显示第 101 行 `sh scripts/check-test-tempdir.sh`（`test-full-inner → test → test-inner → check-test-tempdir`），发布门间接覆盖、无漏；PRE 真实日志 `r941-pre.log:2431` 有 `check-test-tempdir: PASS`。
+- **core 依赖边界无缺口**：`TempDir` 已在 `scripts/core-required-symbols.txt:178` 登记；`check-modules.sh` 扫 tests/ 的 RTL 维度已 PASS；`GetTempDir` = `PathEnsureSep(FsGetTempDir)`、`FsTempDir('')` 用 `FsGetTempDir` + `PLATFORM_PATH_SEP`，**同一基目录等价**（R941 语义无漂移）。
+- **`session export --raw` 契约真机验证**：造含 `sk-proj-...` + `https://user:pw@.../x?state=SECRET` 的持久会话 → 默认导出 `sanitized=true redactions=3`、三处秘密零出现；`--raw` 导出 `sanitized=false redactions=0`、原文逐字节全留、无隐含改写（scheme 大小写未变）。逃生口诚实。
+- **洁净检查点**：`git status --porcelain` 空、`git log -1 = 3f469983`（R941）。
+
+下一步仍按重审计而非照表：core 反哺窗口（`code888-core-main` worktree + 回 main 协作时序）解除则 P2（MCP `inputSchema` 正确性）优先；若出现真机/门测级新缺口则插队。M14 codelink 待 hub 五问 Q-H1…Q-H5 + staging 窗口。
