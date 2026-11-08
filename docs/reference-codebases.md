@@ -1344,6 +1344,29 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.shared.redact.pas`（三处词首快门）、`benchmarks/shared/bench_redact.lpr` + `Makefile` `bench-redact` 目标、`tests/session/test_session.lpr`（`R937 vendor prefix gate equivalence`）。负控：关 vendor+secret-key 快门 → bench 2.8x 退化；快门漏 `a`/漏 `e` → 门测分别红；逐字节还原绿。
 
+### 3.60 「合法但不脱敏」的门测覆盖缺口（R940，2026-11-08）
+
+> 触发（真机探针，非推测）：R935 让 `UrlEndAt` 对 authority 内的 IPv6
+> 方括号感知，并给畸形未闭合 `InBracket` 加了 fail-closed 退出分支；但
+> `R935 redact ipv6 url query` 对畸形 case 只断言 `TryJsonParse(Out, Doc)`
+> **合法**，未断言秘密零出现。用 `r940probe` 实测当前实现其实脱敏正确
+> （`https://[2001:db8::1?state=STE` → `state=[redacted]`、n=1、benign 保留），
+> 但这是「实现碰巧更强、门测没钉住」——若未来有人把 fail-closed 改成
+> 「保 JSON 结构但不脱敏」，原门测不会红。属**测试完整性**缺口，不是
+> 生产漏洞；本刀只补门，不改生产代码。
+
+| 维度 | 三仓真源行为 | code888 R940 前 | R940 后 |
+|---|---|---|---|
+| 畸形 URL 边界 | **grok** `sanitizer.rs:73` `URL_REGEX` 把 `[`/`]` 一律排除，畸形 `[` 在字符类处直接截断（不会吞并后续 JSON），随后 `url::Url::parse` 失败即原样返回；**codex** 结构化 `Url::parse` 对畸形输入返 `Err` 直接不脱敏；**opencode** 按 part 字段打标，无 URL 文本扫描 | `UrlEndAt` 已修（R935）且实现正确，但门测只钉「JSON 合法」这一面 | `R940 malformed ipv6 query redacted` **独立腿**钉住双面：`TryJsonParse` 合法 + `STE`/`CDE` 零出现 + marker + benign/尾文本保留；正控闭合方括号仍按 R935 |
+| 负控粒度 | 三仓以单测钉模式形状，无「保结构但泄密」专用反例 | 畸形断言寄生在 R935 腿里，FPC 按断言顺序停，负控总先红在第一条正常 URL 腿，畸形断言从未被独立验证 | 拆成独立 `T.Test`；NC-A（从 URL 名单移除 `state`、保 JSON 只泄密）→ 红 `R940 malformed state gone`；NC-B（畸形分支改成吞并、破坏结构）→ 红 `R940 malformed keeps JSON valid`；逐字节还原绿 |
+
+**borrow / reject**：
+- **借** grok「畸形输入不吞并结构」的 fail-closed 形状（R935 已实现）；**拒** 把「保 JSON 合法」当脱敏成功的充分证据——合法但泄密是外发面最隐蔽的失败。
+- **拒** 把断言继续寄生在 R935 腿里：框架按序停会让后置断言永不被负控覆盖，独立腿是「可回归」的前提。
+- **不声称** 修了生产漏洞：`r940probe` 与 session 全量都证明当前 `SanitizeText` 行为正确，本刀只把既有正确行为钉成门。
+
+**证据落点**：`tests/session/test_session.lpr`（`R940 malformed ipv6 query redacted`，新增独立腿 + 注册）；生产代码零改动。负控 NC-A / NC-B 各精确红一条、还原绿；`test_session` **254/0/0**（+1）。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

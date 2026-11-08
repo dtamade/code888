@@ -14664,3 +14664,32 @@
 - **洁净检查点**：`git status --porcelain` 空；`make code888` RC=0；`docs-check` 绿；最新提交 `574663b7`（R937）。
 
 下一步仍是「重审计而非照表」：若 core 反哺时序解除则 P2（正确性）优先；若出现真机/门测级新缺口则插队；M14 codelink 仍待 hub 五问 Q-H1…Q-H5 + staging 窗口。
+
+## R940 — 「合法但不脱敏」的门测覆盖缺口（2026-11-08）
+
+- 时间：开始 2026-11-08 17:20，结束 2026-11-08 17:56。
+- 目标：把 R935 畸形未闭合 IPv6 URL 的既有正确行为，从「实现碰巧更强、门测没钉住」变成可独立回归的门。**只补门，不改生产代码**。
+- 重审计路径（同轮连续真机否证 6 条候选，均未开刀）：
+  - `verify` 真源 map 惰性序列化：63k 夹具 verify 220ms、2000 条序列化 ~4ms（<2%）→ 否证（R937 已记）。
+  - core 消费漂移：`check-core` 164 能力 missing 0、bridge §2.4 不锁 rev → 预期，非缺口。
+  - `workspace.permission.RedactSecrets` 零生产消费者：T-51b 薄转发 API，删它属游离重构。
+  - `PermSubjectText(pcNet, 裸 host:port)` → `[]`：R932 有意收紧，CONTRACT §4.5 已声明只接受显式 scheme；`StrategyNet` 先 `FetchHostFromUrl` fail-closed，生产路不传裸形态。真机探针 A/B/C/D（`r939probe`）确认。
+  - `export` 63k/10.9MB：8MiB 上限 `rc=2` 具名拒；1k 43ms 正常。
+  - `UrlEndAt` 畸形未闭合方括号：`r940probe` 实测**脱敏正确**（`state`/`code` 均标、JSON 合法、benign/尾文本保留）→ 生产无洞，但 R935 门测只断言 `TryJsonParse`，未断言秘密零出现 → 定位为**测试完整性**缺口。
+- 三仓依据（§3.60）：grok `sanitizer.rs:73` `URL_REGEX` 对畸形 `[` 直接截断 + `Url::parse` 失败原样返回；codex 结构化解析畸形返 `Err`；opencode 按 part 打标无扫描。借「畸形不吞并结构」形状，拒把「保 JSON 合法」当脱敏充分证据。
+- 改动：`tests/session/test_session.lpr` 新增**独立** `R940 malformed ipv6 query redacted`（不寄生 R935）+ 注册；生产代码零改动。
+- 验证：
+  - 真机探针先证当前实现正确；门测落地后 1/0/0。
+  - 实现级负控（独立腿可单独红）：NC-A 从 `IsSensitiveQueryKey` 移除 `state`（保 JSON、只泄密）→ 红 `R940 malformed state gone`；NC-B 畸形退出分支改成吞并（破坏结构）→ 红 `R940 malformed keeps JSON valid`；逐字节还原 1/0/0。
+  - 寄生版曾做过三次负控均先红在 R935 第一条正常 URL 腿 → 证明必须拆独立腿（架构理由，非风格偏好）。
+  - 完整 `test_session` **254/0/0**（+1）。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **254/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1173/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3540 passed / 0 failed / 6 skipped**（= R937 3539 + R940 净 +1）。日志 `r940-pre.log` / `r940-tui-post.log` / `r940-session.log` / `r940-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3547`（+1）。
+- 结论：外发脱敏的 fail-closed 分支现在被「合法 + 脱敏」双面钉住；连续重审计未发现新的生产缺口，本轮停在干净的测试完整性收口。
+- 下一步：复合全量 + 静态门 + crash/e2e + 显式列文件提交 R940；之后继续重审计（core 反哺窗口解除则 P2 正确性优先）。

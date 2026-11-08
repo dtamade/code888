@@ -5201,6 +5201,37 @@ begin
   CheckTrue(Pos('Bearer', Out) > 0, 'bearer scheme kept');
 end;
 
+{ R940：畸形未闭合 IPv6 authority 的敏感查询参数不得泄露。
+  独立腿（不寄生 R935）：R935 门测只断言 JSON 合法，若未来有人让
+  fail-closed 分支「保 JSON 但不脱敏」，合法但泄密不会红。真机探针
+  r940probe 确认当前实现脱敏，本腿把该事实钉成可独立回归的门。 }
+procedure TestR940MalformedIpv6QueryRedacted;
+var
+  Out, S: string;
+  N: Integer;
+  Doc: IJsonDocument;
+begin
+  { JSON 行内形：未闭合 '[' + state（通用 IsSecretKey 不认的 URL 专用键）。 }
+  S := '{"url":"https://[2001:db8::1?state=STE","user":"bob"}';
+  Out := SanitizeText(S, N);
+  CheckTrue(TryJsonParse(Out, Doc), 'R940 malformed keeps JSON valid');
+  CheckTrue(Pos('STE', Out) = 0, 'R940 malformed state gone');
+  CheckTrue(Pos('[redacted]', Out) > 0, 'R940 malformed marker');
+  CheckTrue(Pos('"user":"bob"', Out) > 0, 'R940 malformed benign kept');
+
+  { 裸文本形：code + benign 参数 + 尾文本，均不得被 URL 吞并。 }
+  S := 'x https://[2001:db8::1?code=CDE&user=bob end';
+  Out := SanitizeText(S, N);
+  CheckTrue(Pos('CDE', Out) = 0, 'R940 malformed code gone');
+  CheckTrue(Pos('user=bob', Out) > 0, 'R940 malformed benign query kept');
+  CheckTrue(Pos(' end', Out) > 0, 'R940 malformed tail not swallowed');
+
+  { 正控：闭合方括号的正常 IPv6 URL 仍按 R935 处理。 }
+  S := 'x https://[2001:db8::1]/x?state=STE end';
+  Out := SanitizeText(S, N);
+  CheckTrue(Pos('STE', Out) = 0, 'R940 closed ipv6 state gone');
+end;
+
 procedure K18MakeSecretSession(const AHome, AId: string);
 var
   S: TSession;
@@ -10565,6 +10596,7 @@ begin
   T.Test('export sanitized roundtrip (k18)', @TestExportSanitizedRoundtrip);
   T.Test('R933 export redacts vendor+url', @TestR933ExportRedactsVendorAndUrl);
   T.Test('R935 redact ipv6 url query', @TestR935RedactIpv6UrlQuery);
+  T.Test('R940 malformed ipv6 query redacted', @TestR940MalformedIpv6QueryRedacted);
   T.Test('R937 vendor prefix gate equivalence', @TestR937VendorPrefixGateEquivalence);
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
