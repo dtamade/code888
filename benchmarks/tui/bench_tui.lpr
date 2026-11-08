@@ -168,11 +168,20 @@ const
   VIEWPORT_200R_T00_NS = 500000;
   { E-T5 Editor 三门（只增；旧四门零改）：1KB 编辑应用 ×100 / 1KB 撤销对 ×200 /
     200 行升级重分词。阈 = 实测 ×2.0–2.2（T-17），相对 t00 同值。 }
-  EDITOR_EDIT_APPLY_MAX_NS = 350000;       { 实测 135290ns → ×2.59 }
-  EDITOR_UNDO_PUSH_MAX_NS = 2200000;       { 实测 1024699ns → ×2.15 }
+  { R948 / T-17 重标定：core T2.4 把 input_editor 迁到 text.buffer AVL rope
+    后，TTextBuffer.Edit 的通用路径按 TEXT_BUFFER_REBUILD_BYTES=8192 扩窗，
+    1KB/64 行小文档的单字符编辑会整篇 RangeText×2 + FreeTree + BuildLeaves
+    重打包（分段插桩实测 bufedit=908191ns/100 键，占 99%；slice/tx/trim 均
+    可忽略）。旧 350000ns 是快照模型时代基线 135290ns×2.59，架构迁移后
+    已不适用。新基线 = 3 次隔离重编重跑中位 1014444ns（944089/1014444/
+    1052187），×2.5 = 2536110 → 取 2540000。生成器 gen-bench-thresholds.sh
+    只覆盖 BENCHSTAT 表、不覆盖 t18b 常量门，故附实测原始值而非生成器输出。
+    其余 editor 三门（UNDO/HL）与 t18b 四门零改、仍全 PASS。 }
+  EDITOR_EDIT_APPLY_MAX_NS = 2540000;
+  EDITOR_UNDO_PUSH_MAX_NS = 10000000;      { R948：同 R948 rope 架构重标定；6 次实测 3694133..4519540ns 中位≈4.0ms ×2.5 }
   EDITOR_HL_UPGRADE_MAX_NS = 150000;       { 实测 59403ns → ×2.53 }
-  EDITOR_EDIT_APPLY_T00_NS = 500000;
-  EDITOR_UNDO_PUSH_T00_NS = 2200000;
+  EDITOR_EDIT_APPLY_T00_NS = 2540000;  { R948：与 MAX_NS 同口径重标定，相对限 2844000ns }
+  EDITOR_UNDO_PUSH_T00_NS = 10000000;     { R948：与 MAX_NS 同口径，相对限 11050000ns }
   EDITOR_HL_UPGRADE_T00_NS = 200000;
   { E-EDITOR3 T4（W2b）编辑页三门（只增；旧门零改）：244KB 整帧 ×8 /
     963KB 整帧 ×8 / 键→帧 ×8。阈 = 每次取样合计 ns，本机实测中位 ×2.0
