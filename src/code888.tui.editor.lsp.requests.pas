@@ -154,7 +154,8 @@ type
       AParamsJson 由调用方按 codec 构造。返回 id（0 = 未发起）。同 kind 覆盖：
       Cancel(旧 id) + gen += 1。APos/ADocVersion 记入槽供 Poll 二次校验。 }
     function Request(AFeature: TEditorLspFeature;
-      const AParamsJson: string; APos, ADocVersion: Int64): Int64;
+      const AParamsJson: string; APos, ADocVersion: Int64;
+      const AMethodOverride: string = ''): Int64;
     { 显式取消（Esc / 光标移动 / 关面）。 }
     procedure Cancel(AFeature: TEditorLspFeature);
     { 关闭 / 换文件 / 禁用：全部 Cancel + 清槽。 }
@@ -507,9 +508,11 @@ begin
 end;
 
 function TEditorLspRequests.Request(AFeature: TEditorLspFeature;
-  const AParamsJson: string; APos, ADocVersion: Int64): Int64;
+  const AParamsJson: string; APos, ADocVersion: Int64;
+  const AMethodOverride: string): Int64;
 var
   LOldId: Int64;
+  LMethod: string;
 begin
   Result := 0;
   if FPort = nil then
@@ -535,7 +538,11 @@ begin
     Inc(FStats.Cancels);
   end;
   Inc(FGen);
-  Result := FPort.Request(EditorLspFeatureMethod(AFeature), AParamsJson);
+  if AMethodOverride <> '' then
+    LMethod := AMethodOverride
+  else
+    LMethod := EditorLspFeatureMethod(AFeature);
+  Result := FPort.Request(LMethod, AParamsJson);
   if Result = 0 then
   begin
     { 未就绪 / 队列满：视为「未发起」，槽保持 Idle，不发占位 pending。 }

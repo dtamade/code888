@@ -15180,3 +15180,15 @@
 - 验证：`test_lsp_assembly` **4/4**；负控删 `SetEditorLspInitJson` 注入 → `init-json hook called once on open: expected 1 actual 0` 精确红 → 还原 4/4。`make test-tui` **60 套件全绿**、`check-editor-1m` **12/12**（p50 404µs / p99 542µs）、`check-editor-lsp-functional` 34 模式 + 9/9 行、`check-editor-lsp` 8/8 异常矩阵、`check-modules` 3136、`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
 - **过程事故（已修并如实记账）**：本轮中途 `/tmp`（tmpfs 16G）被其他会话写满 → shell heredoc/`edit` 工具内部临时写盘失败，`session.editor.pas` 与 `loop.pas` 一度被**截断为 0 字节**。立即 `git checkout HEAD --` 恢复两文件，清理本轮产生的 149M `/tmp/mm` 后重做；并据此把本刀**收窄**：放弃 delta 编排 / inlay 实际绘制两项（回滚 `requests.pas` 的无用 `AMethodOverride`），只交付最核心、改动最小的 init 原文闭环。delta 编排、inlay 虚拟文本绘制、`semanticTokens/range` 仍在卡片状态里如实列为未做。
 - 结论：T6.4 的「按 server 能力启用」不再有恒空原文的结构性缺陷；路线 B 全部收口。
+
+## R983 — T6.4 L2 最佳形态收口：delta 编排 / inlay 真实绘制 / 判形单一真源（2026-11-08）
+
+- 起点：`0fa1fe28`（R982）之后继续用户要求的「做完 最佳形态」。先跑完 N4 负控（`FCompLspInitJson := ''` → 10/1 精确红到 legend grading，随即还原 11/11）；随后不凭记忆、逐行读代码，定位出 WIP 中**三个真实缺陷**。
+- **缺陷 1（判形分层错位）**：页控 `SemanticApply` 用 `Pos('"edits"', PayloadJson)` 文本嗅探分流；而纯叶 `LspApplySemanticTokensDelta` 第 344-353 行**本就按 JSON 结构两形通吃**（`ObjectHas('data')` = server 回全量当 delta 应答，`ObjectHas('edits')` = 增量，且 `AFrame := ABase` 继承 legend）。嗅探既重复判定，又会在首帧含无关 `edits` 字段时误判 → 空 legend 解码 → 颜色全回退。**修正**：`SemanticStart` / `SemanticApply` 共用「上一帧有 `ResultId`」判据，零嗅探，shape 单一真源下沉纯叶。
+- **缺陷 2（opaque JSON 注入）**：`previousResultId` 曾以 `'{"previousResultId":"' + ResultId + '",' + Copy(params,2,MaxInt)` 裸拼；LSP `resultId` 是 opaque 字符串，含 `"`/`\` 即造非法 JSON，且裸剥 `{` 脆弱。**修正**：纯叶新增 `LspBuildSemanticDeltaParams`，core `JsonBuilder.StrField` 转义 + `ObjectKeyAt/ObjectValueAt` 单遍重建原 params（同名键幂等、畸形/非对象 → `''` fail-soft）；`SemanticStart` 只调它。
+- **缺陷 3（完成度虚报）**：inlay「实际绘制」只有数据面测试，删掉 `PaintInlayOverlay` 挂接不会让任何门测变红。**修正**：补 `Ctl.Render → TBuffer.RowAsString` 像素级门测（专属 `INLAY7` 标记，避开正文 `var x: Int;` 歧义），并验关闭后零残影（`SemanticClose.InvalidateAll` 实为必需）。
+- 其余 WIP 内容：`TEditorLspRequests.Request(..., AMethodOverride: string = '')` 让同一 `elfSemanticTokens` 槽按 `ResultId` 发 `full` 或 `full/delta`（默认参数，既有调用零改）；inlay 行尾叠加 + 数据/关闭时 `InvalidateAll`，默认关零开销、不重写 1MiB 列映射。
+- **验证**：纯叶 `test_lsp_semantics` **8→9 腿**（+delta params builder，含 `JsonParse` 回读验合法性与值无损）、接线 `test_lsp_semantics_wiring` **8→13 腿**，双门 9/9 + 13/13 全绿。**6 组负控全精确红并逐一还原**：N1 删 paint 挂接→pixel 腿红；N2 退回 `Pos` 嗅探→legend 分级红（`expected 1 actual 0`）；N3 裸拼 `previousResultId`→非法 JSON 红；N4 删关闭 `InvalidateAll`→残影红；N5 纯叶去转义→`quote escaped` 红；N6 `AMethodOverride` 失效→两个 delta method 断言红。
+- **`semanticTokens/range` 显式不做（架构裁决，非遗漏）**：`LspInitializeParams` 已声明 `requests.range=false`；本模块是「文档级单帧 + 驻留触发 + 单槽」模型，视口级 range 会引入第二套帧/请求模型，与 1MiB 热路径与默认关零开销冲突；卡片目标形态与整改方案均只要求 `full|delta`。拒绝游离功能。
+- **过程噪声（如实记账）**：中途 FPC 因并行写者（另一 core 工作树的 `ppcx64` 进程）共享编译缓存竞态，在无关的 core git 单元抛 `EAccessViolation`；等待后重编译通过，非本仓源码问题。`/tmp` 本轮从 1.6M 恢复到 7.1G 可用；所有负控备份继续放在工作区 `.neg_bak/`，提交前删除。
+- 结论：T6.4 卡片三项降级（init 原文 / delta 编排 / inlay 实际绘制）全部闭环，且每项都有像素级或精确负控证据；剩余唯一未做项有明确架构理由。

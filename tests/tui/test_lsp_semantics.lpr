@@ -13,6 +13,8 @@ program test_lsp_semantics;
 uses
   nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.json,
+  nextpas.core.json.value,
   code888.tui.syntax,
   code888.tui.editor.lsp.semantics;
 
@@ -266,6 +268,46 @@ begin
   CheckFalse(F.Malformed, 'capped frame still well-formed');
 end;
 
+{ ── ⑨ T6.4 L2：delta params 安全构造（转义 / 保形 / fail-soft） ── }
+
+procedure TestDeltaParamsBuilder;
+var
+  LJson: string;
+  LDoc: IJsonDocument;
+  LRoot: TJsonValue;
+begin
+  { opaque resultId 含引号/反斜杠/换行：必须转义，不能裸拼成非法 JSON。 }
+  LJson := LspBuildSemanticDeltaParams(
+    '{"textDocument":{"uri":"file:///w/a.pas"}}', 'v"1\\2'#10'3');
+  CheckTrue(Pos('file:///w/a.pas', LJson) > 0, 'original params preserved');
+  CheckTrue(Pos('previousResultId', LJson) > 0, 'previousResultId present');
+  CheckTrue(Pos('v\"1', LJson) > 0, 'quote escaped');
+  CheckTrue(Pos('\\2', LJson) > 0, 'backslash escaped');
+  CheckTrue(Pos('\n', LJson) > 0, 'newline escaped');
+  { 用 core JsonParse 回读：合法 JSON + 字段值无损 + 原字段保形。 }
+  LDoc := JsonParse(LJson);
+  CheckFalse(LDoc.HasError, 'generated params are valid JSON');
+  LRoot := LDoc.Root;
+  CheckTrue(LRoot.IsObject, 'root is object');
+  CheckEqual('v"1\\2'#10'3',
+    JsonStrField(LRoot, 'previousResultId'), 'opaque id round-trips');
+  CheckTrue(LRoot.ObjectHas('textDocument'), 'original params shape kept');
+  { 同名键不重复入（幂等）：回读后仍只有一个 previousResultId。 }
+  LJson := LspBuildSemanticDeltaParams(
+    '{"previousResultId":"old","a":1}', 'new');
+  LDoc := JsonParse(LJson);
+  CheckFalse(LDoc.HasError, 'idempotent rebuild valid JSON');
+  CheckEqual('new', JsonStrField(LDoc.Root, 'previousResultId'),
+    'new id wins over duplicate key');
+  CheckEqual(Int64(1), JsonIntField(LDoc.Root, 'a'), 'other field preserved');
+  { 畸形 / 非对象 / 空 → ''（页控据此不发 delta 请求）。 }
+  CheckEqual('', LspBuildSemanticDeltaParams('', 'v1'), 'empty params rejected');
+  CheckEqual('', LspBuildSemanticDeltaParams('{bad', 'v1'),
+    'malformed params rejected');
+  CheckEqual('', LspBuildSemanticDeltaParams('[1,2]', 'v1'),
+    'non-object params rejected');
+end;
+
 var
   T: TTestSuite;
 
@@ -280,6 +322,8 @@ begin
   T.Test('semantic line view (T6.4)', @TestLineView);
   T.Test('inlay hints (T6.4)', @TestInlayHints);
   T.Test('semantic malformed/cap (T6.4)', @TestMalformedAndCap);
+  T.Test('semantic delta params builder (T6.4 L2)',
+    @TestDeltaParamsBuilder);
   if not T.Run then
     Halt(1);
   GResolver.Free;

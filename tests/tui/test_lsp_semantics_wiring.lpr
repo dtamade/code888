@@ -12,9 +12,16 @@ uses
   nextpas.core.base,
   nextpas.core.test,
   nextpas.core.os.env,
+  nextpas.core.json,
+  nextpas.core.json.value,
+  nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
   code888.tui.app,
   code888.tui.port,
   code888.tui.theme,
+  code888.tui.layout,
+  code888.tui.syntax,
   code888.tui.editor.lsp,
   code888.tui.editor.lsp.requests,
   code888.tui.editor.lsp.semantics,
@@ -33,6 +40,9 @@ const
   kInlay = '{"result":[' +
     '{"position":{"line":0,"character":3},"label":": Int"},' +
     '{"position":{"line":1,"character":0},"label":"hint"}]}';
+  { 像素门测专用：label 在正文 kText 中绝无出现，避免断言撞正文。 }
+  kInlayPaint = '{"result":[' +
+    '{"position":{"line":0,"character":3},"label":"INLAY7"}]}';
 
 type
   TFakePort = class(TObject, IEditorLspPort)
@@ -46,6 +56,7 @@ type
     NextId: Int64;
     NRequest: Integer;
     LastMethod: string;
+    LastParams: string;
     constructor Create;
     procedure DidOpen(const APath, AText, ALangId: string);
     procedure DidChange(const APath: string; AVersion: Int64;
@@ -75,7 +86,7 @@ end;
 constructor TFakePort.Create;
 begin
   inherited Create; FRefCount := 0; NextId := 800; NRequest := 0;
-  LastMethod := '';
+  LastMethod := ''; LastParams := '';
 end;
 procedure TFakePort.DidOpen(const APath, AText, ALangId: string); begin end;
 procedure TFakePort.DidChange(const APath: string; AVersion: Int64;
@@ -84,7 +95,8 @@ procedure TFakePort.DidSave(const APath: string); begin end;
 procedure TFakePort.DidClose(const APath: string); begin end;
 function TFakePort.Request(const AMethod, AParamsJson: string): Int64;
 begin
-  Inc(NRequest); LastMethod := AMethod; Result := NextId; Inc(NextId);
+  Inc(NRequest); LastMethod := AMethod; LastParams := AParamsJson;
+  Result := NextId; Inc(NextId);
 end;
 procedure TFakePort.Cancel(ARequestId: Int64); begin end;
 function TFakePort.TryTakeResponse(out ARequestId: Int64;
@@ -385,6 +397,192 @@ begin
   end;
 end;
 
+{ ── ⑨ T6.4 L2：delta 编排（同一槽按 resultId 切 full/delta） ── }
+
+procedure TestDeltaOrchestration;
+var
+  Ctl: TEditorPageCtl;
+  Th: TTuiTheme;
+  Port: TFakePort;
+  R: TEditorLspResult;
+begin
+  OpenCtl(Ctl, Th);
+  Port := TFakePort.Create;
+  try
+    Ctl.SemanticSetEnabled(True);
+    Setup(Ctl, Port, [elcSemanticTokens], kInit);
+    Ctl.SemanticStart(kParams);
+    CheckEqual('textDocument/semanticTokens/full', Port.LastMethod,
+      'first request uses full');
+    R := SemResult(kSemantic, eloSuccess);
+    R.DocVersion := Ctl.DocVersion;
+    Ctl.SemanticApply(R);
+    CheckEqual(3, Ctl.SemanticTokenCount, 'first frame 3 tokens');
+    Ctl.SemanticStart(kParams);
+    CheckEqual('textDocument/semanticTokens/full/delta', Port.LastMethod,
+      'second request uses delta');
+    CheckTrue(Pos('"previousResultId":"v1"', Port.LastParams) > 0,
+      'delta params carry previousResultId');
+    { edits 删第二 token（5 uint）插一个（5 uint）→ 仍是 3 token。 }
+    R := SemResult('{"result":{"resultId":"v2","edits":[' +
+      '{"start":5,"deleteCount":5,"data":[1,0,4,4,0]}]}}', eloSuccess);
+    R.DocVersion := Ctl.DocVersion;
+    Ctl.SemanticApply(R);
+    CheckEqual(3, Ctl.SemanticTokenCount, 'delta frame applied');
+    CheckEqual(1, Ctl.SemanticLineCount(1), 'patched token on line 1');
+    CheckEqual(2, Ctl.SemanticAppliedCount, 'both frames applied');
+    { 越界 delta → 零副作用保留上一帧。 }
+    Ctl.SemanticStart(kParams);
+    R := SemResult('{"result":{"edits":[{"start":999,"deleteCount":1}]}}',
+      eloSuccess);
+    R.DocVersion := Ctl.DocVersion;
+    Ctl.SemanticApply(R);
+    CheckEqual(3, Ctl.SemanticTokenCount, 'malformed delta keeps prior frame');
+  finally
+    Port.Free; Ctl.Free;
+  end;
+end;
+
+{ ── ⑩ legend 分级（init 原文闭环后颜色不再全回退） ── }
+
+procedure TestLegendGrading;
+var
+  Ctl: TEditorPageCtl;
+  Th: TTuiTheme;
+  Port: TFakePort;
+  R: TEditorLspResult;
+begin
+  OpenCtl(Ctl, Th);
+  Port := TFakePort.Create;
+  try
+    Ctl.SemanticSetEnabled(True);
+    Setup(Ctl, Port, [elcSemanticTokens], kInit);
+    Ctl.SemanticStart(kParams);
+    R := SemResult(kSemantic, eloSuccess);
+    R.DocVersion := Ctl.DocVersion;
+    Ctl.SemanticApply(R);
+    CheckTrue(Ctl.SemanticFirstKind = Int64(Ord(tkKeyword)),
+      'first token graded keyword (not tkText fallback)');
+  finally
+    Port.Free; Ctl.Free;
+  end;
+end;
+
+{ ── ⑪ inlay 虚拟文本：数据面 + 绘制挂接不变量 ── }
+
+procedure TestInlayPaintData;
+var
+  Ctl: TEditorPageCtl;
+  Th: TTuiTheme;
+  Port: TFakePort;
+  R: TEditorLspResult;
+begin
+  OpenCtl(Ctl, Th);
+  Port := TFakePort.Create;
+  try
+    Ctl.SemanticSetEnabled(True);
+    Setup(Ctl, Port, [elcInlayHints], kInit);
+    Ctl.InlayStart(kParams);
+    R := InlayResult(kInlay, eloSuccess);
+    R.DocVersion := Ctl.DocVersion;
+    Ctl.InlayApply(R);
+    CheckEqual(2, Ctl.InlayCount, 'hints present for paint overlay');
+    { 关闭清态 → 虚拟文本零残影（绘制入口按 FSemanticsOn 早退）。 }
+    Ctl.SemanticSetEnabled(False);
+    CheckEqual(0, Ctl.InlayCount, 'disabled: no virtual text data');
+  finally
+    Port.Free; Ctl.Free;
+  end;
+end;
+
+{ ── ⑫ 判形单一真源：resultId 内容不参与 shape 判定 + opaque 转义 ── }
+
+procedure TestDeltaShapeAndOpaqueId;
+var
+  Ctl: TEditorPageCtl;
+  Th: TTuiTheme;
+  Port: TFakePort;
+  R: TEditorLspResult;
+  LDoc: IJsonDocument;
+begin
+  OpenCtl(Ctl, Th);
+  Port := TFakePort.Create;
+  try
+    Ctl.SemanticSetEnabled(True);
+    Setup(Ctl, Port, [elcSemanticTokens], kInit);
+    Ctl.SemanticStart(kParams);
+    { 首帧 full 响应故意带一个无关的 "edits":null 字段：旧实现的
+      Pos('"edits"') 文本嗅探会把首帧误判为 delta，从而用空 ABase.legend
+      解码 → 颜色全回退 tkText；新实现按「帧有 resultId 与否」判形，
+      首帧走 full 用 init 真 legend → tkKeyword。resultId 含引号/反斜杠
+      同时验 opaque 转义（旧裸拼会造非法 JSON）。 }
+    R := SemResult('{"result":{"resultId":"say\"edits\"\\v",' +
+      '"edits":null,"data":[0,0,3,0,0, 0,4,1,1,0, 1,0,5,3,0]}}',
+      eloSuccess);
+    R.DocVersion := Ctl.DocVersion;
+    Ctl.SemanticApply(R);
+    CheckEqual(3, Ctl.SemanticTokenCount, 'full decoded by frame-id gate');
+    CheckEqual(Int64(Ord(tkKeyword)), Ctl.SemanticFirstKind,
+      'first frame keeps real legend (not delta empty-base fallback)');
+    { 第二帧：delta params 必须是合法 JSON，且 id 原样回读无损。 }
+    Ctl.SemanticStart(kParams);
+    CheckEqual('textDocument/semanticTokens/full/delta', Port.LastMethod,
+      'still delta after opaque id');
+    LDoc := JsonParse(Port.LastParams);
+    CheckFalse(LDoc.HasError, 'delta params valid JSON with opaque id');
+    CheckEqual('say"edits"\v',
+      JsonStrField(LDoc.Root, 'previousResultId'), 'opaque id round-trips');
+    CheckTrue(LDoc.Root.ObjectHas('textDocument'), 'original params kept');
+    { server 回全量 data 当 delta 应答（LSP 允许）→ 纯叶两形通吃，帧更新。 }
+    R := SemResult('{"result":{"resultId":"v9","data":[' +
+      '0,0,3,0,0, 0,4,1,1,0, 1,0,5,3,0]}}', eloSuccess);
+    R.DocVersion := Ctl.DocVersion;
+    Ctl.SemanticApply(R);
+    CheckEqual(2, Ctl.SemanticAppliedCount, 'full-data delta reply applied');
+    CheckEqual(3, Ctl.SemanticTokenCount, 'delta full-data frame intact');
+  finally
+    Port.Free; Ctl.Free;
+  end;
+end;
+
+{ ── ⑬ inlay 虚拟文本：Render 像素级证据（删挂接即红） ── }
+
+procedure TestInlayRenderPixels;
+var
+  Ctl: TEditorPageCtl;
+  Th: TTuiTheme;
+  Port: TFakePort;
+  R: TEditorLspResult;
+  L: TTuiLayout;
+  LB: TBuffer;
+begin
+  OpenCtl(Ctl, Th);
+  Port := TFakePort.Create;
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 8);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 8), TCell(CELL_EMPTY));
+  try
+    Ctl.SemanticSetEnabled(True);
+    Setup(Ctl, Port, [elcInlayHints], kInit);
+    Ctl.InlayStart(kParams);
+    R := InlayResult(kInlayPaint, eloSuccess);
+    R.DocVersion := Ctl.DocVersion;
+    Ctl.InlayApply(R);
+    Ctl.Render(LB, L);
+    { 逻辑行 0 的虚拟文本画在屏幕 Y=1 的行尾提示列；INLAY7 在正文里
+      绝无出现，故断言不受正文歧义干扰。 }
+    CheckTrue(Pos('INLAY7', string(LB.RowAsString(1))) > 0,
+      'inlay virtual text painted on line 0');
+    { 关闭清态后再渲染：虚拟文本零残影。 }
+    Ctl.SemanticSetEnabled(False);
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('INLAY7', string(LB.RowAsString(1))) = 0,
+      'disabled: no virtual text residue');
+  finally
+    LB.Free; Port.Free; Ctl.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -399,6 +597,12 @@ begin
   T.Test('semantics close clears (T6.4 L1)', @TestCloseClears);
   T.Test('row tokens overlay invariant (T6.4 L1)',
     @TestRowTokensOverlayInvariant);
+  T.Test('semantic delta orchestration (T6.4 L2)', @TestDeltaOrchestration);
+  T.Test('semantic legend grading (T6.4 L2)', @TestLegendGrading);
+  T.Test('inlay paint data invariant (T6.4 L2)', @TestInlayPaintData);
+  T.Test('semantic delta shape/opaque id (T6.4 L2)',
+    @TestDeltaShapeAndOpaqueId);
+  T.Test('inlay render pixels (T6.4 L2)', @TestInlayRenderPixels);
   if not T.Run then
     Halt(1);
 end.

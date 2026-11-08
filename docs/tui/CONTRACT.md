@@ -6116,10 +6116,38 @@ ClientCapabilities，从未 asked-for `semanticTokens`/`inlayHint` → 位图两
 （O(n²)），远超卡片「语义 token 更新 ≤ 4ms」。改用 `ArrayFirst`/`ArrayNext` O(1)
 顺序遍历（注意 `ArrayNext` 对**元素**调，不是数组）→ **47ms**。
 
-**已知降级（不静默）**：装配点 `SetEditorLspPort` 拿不到 initialize 原文
-（`FLspInitJson` 恒空，与既有 triggerCharacters 同款），`EditorLspLegendFromInit('')`
-返回空 legend → 颜色全回退 `tkText`，**区间覆盖仍正确**。delta 请求编排、inlay
-虚拟文本实际绘制、`semanticTokens/range` 留后续刀，卡片状态里逐条记账。
+**R982 消除的降级（订正本节初版记录）**：装配点 `SetEditorLspPort` 初态恒传 `''`
+的问题是结构性根因；R982 用**第二个窄回调**（`TLspEditorCtl.InitResultJson` →
+`TuiAppLoop.SetEditorLspInitJson` → `efFileOpen` ensure 成功后回灌）闭环，未污染
+有 15 个实现类的 `IEditorLspPort`。legend 分级 / triggerCharacters /
+documentSymbolProvider 不再降级。
+
+**R983 最佳形态（三项收口）**：
+1. **判形单一真源**：`SemanticStart` 与 `SemanticApply` 共用「上一帧有
+   `ResultId`」判据，全量/增量响应一律委托纯叶（full → `LspParseSemanticTokensFull`；
+   delta → `LspApplySemanticTokensDelta`，该叶按 **JSON 结构** `ObjectHas('data')` /
+   `ObjectHas('edits')` 两形通吃且继承 `ABase.LegendNames`）。拒绝 `Pos('"edits"')`
+   文本嗅探：首帧若含无关 `edits` 字段会被误判为 delta，用空 legend 解码致颜色全回退
+   （负控精确红：`first frame keeps real legend`）。
+2. **opaque 参数安全**：`previousResultId` 是 LSP opaque 字符串，`editor.lsp.semantics`
+   新增 `LspBuildSemanticDeltaParams`，经 core `JsonBuilder.StrField` 转义 +
+   `ObjectKeyAt/ObjectValueAt` 单遍重建原 params（同名键幂等、畸形/非对象 → `''`
+   fail-soft）。负控：裸拼 → 生成非法 JSON 精确红。
+3. **inlay 真实绘制 + 零残影**：`PaintInlayOverlay` 在 `FRowService.RenderLine`
+   之后把虚拟文本叠加到行尾提示列（不移位正文、不重写 1MiB 列映射）；数据变化
+   （`SemanticApply` / `InlayApply`）与关闭（`SemanticClose`）各一次性
+   `InvalidateAll`，避免行缓存跳过回读留残影。门测 `Ctl.Render` → `RowAsString`
+   像素读回；负控删挂接 / 删 `InvalidateAll` 均精确红。
+
+**`semanticTokens/range` 显式不做（架构裁决）**：`LspInitializeParams` 声明
+`requests.range=false`；本模块是「文档级单帧 + 驻留触发 + 单槽」模型，视口级
+range 会引入第二套帧/请求模型，与 1MiB 热路径及默认关零开销冲突。卡片目标形态
+与整改方案均只要求 `full|delta`。不做游离功能，如实记账。
+
+**门测/负控**：纯叶 8→9 腿（+delta params builder，含 JSON 回读验合法与值无损），
+接线 8→13 腿（+delta 编排 / legend 分级 / inlay 数据 / 判形与 opaque id /
+Render 像素）。**6 组负控全精确红**：删 paint 挂接、退回 `Pos` 嗅探、裸拼
+`previousResultId`、删关闭 `InvalidateAll`、纯叶去转义、method override 失效。
 
 G3F 能力矩阵由 7 行扩到 **9/9 行**（T6.3 七行 + T6.4 semantic/inlay 两行），
 `make check-editor-lsp-functional` 24 组断言。

@@ -437,6 +437,9 @@ type
     procedure PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
       AStartByte, ACursorByte, AColOff: Integer;
       const AView: TEditorVisualRow; AIsCursorRow: Boolean);
+    { T6.4 L2：inlay 虚拟文本叠加（行尾提示列，不移位正文）。 }
+    procedure PaintInlayOverlay(ABuf: TBuffer; ARow, ABodyX, ABodyW,
+      ALine: Integer; const AView: TEditorVisualRow);
     { gutter：底色铺满（当前行 tint 贯穿）+ 右对齐行号（暗色；当前行主色）
       + E3-T8 变更标记（末列）。无分配十进制（栈缓冲）。 }
     procedure PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
@@ -695,6 +698,8 @@ type
     function SemanticErrorCount: Integer;
     { 门测探针：某行语义 token 条数（经 AColOfLine 换算）。 }
     function SemanticLineCount(ALine: Integer): Integer;
+    { 门测探针：首个语义 token 的 kind（验 legend 分级是否生效）。 }
+    function SemanticFirstKind: Int64;
     { T6.3 B2：命令面板/装配侧查询已注入的请求参数构造口（零新通道，
       复用补全/跳转共用的 FCompLspParamsFn 单源）。 }
     function CompParamsAvailable: Boolean;
@@ -4025,6 +4030,8 @@ begin
   FInlayHints := nil;
   FSemanticReqVersion := -1;
   FInlayReqVersion := -1;
+  if FRowService <> nil then
+    FRowService.InvalidateAll;         { 关闭：清虚拟文本/语义色，零残影 }
 end;
 
 { 行内 UTF-16 列 → UTF-8 字节（与诊断 `ResolveDiagPosition` 同一单源）。 }
@@ -4043,16 +4050,36 @@ begin
 end;
 
 procedure TEditorPageCtl.SemanticStart(const AParamsJson: string);
+var
+  LMethod, LParams: string;
 begin
   if (not FSemanticsOn) or (FCompLsp = nil) or (AParamsJson = '') then
     Exit;
   if (not FEd.IsOpen) or (FEd.Editor = nil) then
     Exit;
   if not FCompLsp.IsEnabled(elfSemanticTokens) then
-    Exit;                              { 能力未声明：零请求 }
+    Exit;
   FSemanticReqVersion := FDocVersion;
-  FCompLsp.Request(elfSemanticTokens, AParamsJson, FEd.Editor.CaretByte,
-    FSemanticReqVersion);
+  { T6.4 L2：同一 elfSemanticTokens 槽按上一帧 resultId 决定 full/delta。
+    首帧走 full；后续走 /delta 且带 previousResultId（LSP 规范要求）。
+    不新增协调器槽，复用覆盖/取消语义，零第二张 pending 表。 }
+  if FSemanticFrame.ResultId <> '' then
+  begin
+    LMethod := 'textDocument/semanticTokens/full/delta';
+    { 参数构造收归纯叶：resultId 是 opaque 字符串，必须经 builder 转义；
+      原 params 单遍重建保形。畸形 params → ''（不发请求，fail-soft）。 }
+    LParams := LspBuildSemanticDeltaParams(AParamsJson,
+      FSemanticFrame.ResultId);
+    if LParams = '' then
+      Exit;
+  end
+  else
+  begin
+    LMethod := '';                    { '' = 用 feature 默认 method（full） }
+    LParams := AParamsJson;
+  end;
+  FCompLsp.Request(elfSemanticTokens, LParams, FEd.Editor.CaretByte,
+    FSemanticReqVersion, LMethod);
 end;
 
 procedure TEditorPageCtl.SemanticApply(const AResult: TEditorLspResult);
@@ -4073,8 +4100,20 @@ begin
     Inc(FSemanticStale);
     Exit;
   end;
-  { legend 从 initialize 结果取（server 的 semanticTokensProvider.legend）。 }
-  if not LspParseSemanticTokensFull(AResult.PayloadJson,
+  { 与 SemanticStart 同源：上一帧有 resultId ⇒ 本次发的是 /delta ⇒ 交纯叶
+    delta 入口（它按 JSON 结构两形通吃：edits 增量 / server 回全量 data，
+    且继承 ABase.LegendNames）；否则是首帧 full。零文本嗅探 —— resultId
+    等任意字符串内容都参与不了判形，shape 判定单一真源在纯叶。 }
+  if FSemanticFrame.ResultId <> '' then
+  begin
+    if not LspApplySemanticTokensDelta(AResult.PayloadJson,
+      FSemanticFrame, LFrame) then
+    begin
+      Inc(FSemanticError);
+      Exit;                            { 畸形/越界 delta：保留上一帧 }
+    end;
+  end
+  else if not LspParseSemanticTokensFull(AResult.PayloadJson,
     EditorLspLegendFromInit(FCompLspInitJson), LFrame) then
   begin
     Inc(FSemanticError);
@@ -4082,6 +4121,8 @@ begin
   end;
   FSemanticFrame := LFrame;
   Inc(FSemanticApplied);
+  if FRowService <> nil then
+    FRowService.InvalidateAll;         { 语义色变化：行缓存一次性失效 }
 end;
 
 procedure TEditorPageCtl.InlayStart(const AParamsJson: string);
@@ -4121,6 +4162,10 @@ begin
   end;
   FInlayHints := LHints;
   Inc(FInlayApplied);
+  { 虚拟文本是叠加绘制，数据变化必须让行缓存失效（否则滚动/帧间残影）。
+    只在此一次性失效，逐帧热路径零开销。 }
+  if FRowService <> nil then
+    FRowService.InvalidateAll;
 end;
 
 function TEditorPageCtl.SemanticTokenCount: Integer;
@@ -4167,6 +4212,13 @@ begin
   EditorLspSemanticTokensOfLine(FSemanticFrame, ALine,
     System.Length(FEd.LineText(ALine)), @SemanticColOf, nil, 0, LN);
   Result := LN;
+end;
+
+function TEditorPageCtl.SemanticFirstKind: Int64;
+begin
+  if FSemanticFrame.Count = 0 then
+    Exit(-1);
+  Result := Int64(Ord(FSemanticFrame.Tokens[0].Kind));
 end;
 
 function TEditorPageCtl.CompParamsAvailable: Boolean;
@@ -5741,6 +5793,36 @@ begin
   end;
 end;
 
+procedure TEditorPageCtl.PaintInlayOverlay(ABuf: TBuffer; ARow, ABodyX,
+  ABodyW, ALine: Integer; const AView: TEditorVisualRow);
+var
+  LLine: TEditorLspInlayHintArray;
+  LText: string;
+  LI, LDisplayW, LX: Integer;
+begin
+  { wrap 非末段不画（提示挂在逻辑行末段，避免每段重复/残影）。 }
+  if not AView.LastSeg then
+    Exit;
+  EditorLspInlayHintsOfLine(FInlayHints, ALine, LLine);
+  if System.Length(LLine) = 0 then
+    Exit;
+  LText := '';
+  for LI := 0 to System.Length(LLine) - 1 do
+  begin
+    if LI > 0 then
+      LText := LText + ' · ';
+    LText := LText + LLine[LI].Text;
+  end;
+  LDisplayW := Integer(StringDisplayWidth(LText));
+  if (LDisplayW <= 0) or (LDisplayW >= ABodyW) then
+    Exit;                              { 空间不足：fail-soft，不裁正文 }
+  LX := ABodyX + ABodyW - LDisplayW;
+  if LX < ABodyX then
+    Exit;
+  ABuf.SetStringP(LX, ARow, PAnsiChar(LText), System.Length(LText),
+    LDisplayW, ThemeStyleDim(FTheme));
+end;
+
 procedure TEditorPageCtl.PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
   AStartByte, ACursorByte, AColOff: Integer; const AView: TEditorVisualRow;
   AIsCursorRow: Boolean);
@@ -5934,6 +6016,10 @@ begin
   FRowService.RenderLine(ABuf, ARow, LBodyX, LBodyW, LRow, LBase,
     FTheme.SyntaxPalette, FDecorStyle, True,
     (LRow.CaretByte >= 0) or (not AView.LastSeg));
+  { T6.4 L2：inlay 虚拟文本叠加在行尾提示列（不移位、不覆盖正文，
+    避免重写行服务列映射破坏 1MiB 热路径）。默认关时连查询都不做。 }
+  if FSemanticsOn and (System.Length(FInlayHints) > 0) then
+    PaintInlayOverlay(ABuf, ARow, LBodyX, LBodyW, ALine, AView);
   { E3-T6 续行标记：非末视觉段行体末列（wrap 开渲染为标记预留该列；
     wrap 关恒单段不画）。 }
   if (not AView.LastSeg) and (LBodyW > 0) then

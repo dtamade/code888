@@ -28,6 +28,7 @@ uses
   nextpas.core.base,
   nextpas.core.json,
   nextpas.core.json.value,
+  nextpas.core.json.builder,          { T6.4 L2：delta params 安全构造 }
   code888.tui.syntax;
 
 const
@@ -84,6 +85,13 @@ function LspParseSemanticTokensFull(const AResultJson: string;
 function LspApplySemanticTokensDelta(const AResultJson: string;
   const ABase: TEditorLspSemanticFrame;
   out AFrame: TEditorLspSemanticFrame): Boolean;
+
+{ T6.4 L2：把文档级 params 安全扩成 /full/delta 请求参数。AParamsJson 必须
+  是合法 JSON 对象（页控从 loop 的 HoverParamsOf 拿到 textDocument.uri）；
+  APreviousResultId 是 opaque 字符串，经 builder 转义，杜绝引号/反斜杠注入。
+  用 ObjectKeyAt/ObjectValueAt 单遍重建 + RawJson 保形，畸形/非对象返回 ''。 }
+function LspBuildSemanticDeltaParams(const AParamsJson,
+  APreviousResultId: string): string;
 
 { inlayHint 结果 JSON → hints；空/畸形 fail-soft 返回合法空数组。 }
 function LspParseInlayHints(const AResultJson: string;
@@ -413,6 +421,42 @@ begin
     AFrame.Truncated);
   AFrame.Count := System.Length(AFrame.Tokens);
   Result := not AFrame.Malformed;
+end;
+
+function LspBuildSemanticDeltaParams(const AParamsJson,
+  APreviousResultId: string): string;
+var
+  LDoc: IJsonDocument;
+  LRoot: TJsonValue;
+  LB: IJsonBuilder;
+  LI, LN: Integer;
+  LKey: string;
+begin
+  Result := '';
+  if AParamsJson = '' then
+    Exit;
+  LDoc := JsonParse(AParamsJson);
+  if LDoc.HasError then
+    Exit;
+  LRoot := LDoc.Root;
+  if not LRoot.IsObject then
+    Exit;
+  LN := Integer(LRoot.ObjectLen);
+  LB := JsonBuilder(SizeUInt(System.Length(AParamsJson)) +
+    SizeUInt(System.Length(APreviousResultId)) + 48);
+  LB.BeginObject;
+  LB.StrField('previousResultId', APreviousResultId);
+  for LI := 0 to LN - 1 do
+  begin
+    LKey := LRoot.ObjectKeyAt(UInt32(LI)).ToString;
+    { 与 previousResultId 同名则跳过（不入两次键，保持对象唯一性）。 }
+    if LKey = 'previousResultId' then
+      Continue;
+    LB.Key(LKey);
+    LB.RawJson(JsonStringify(LRoot.ObjectValueAt(UInt32(LI))));
+  end;
+  LB.EndObject;
+  Result := LB.ToString;
 end;
 
 function LspParseInlayHints(const AResultJson: string;

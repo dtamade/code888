@@ -1849,6 +1849,7 @@ code888.tui.editor.lsp.requests	nextpas.core.json.value	baseline	-
 code888.tui.editor.lsp.semantics	code888.tui.syntax	baseline	-
 code888.tui.editor.lsp.semantics	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.semantics	nextpas.core.json	baseline	-
+code888.tui.editor.lsp.semantics	nextpas.core.json.builder	baseline	-
 code888.tui.editor.lsp.semantics	nextpas.core.json.value	baseline	-
 code888.tui.editor.lsp.semantics	nextpas.core.text.conv	baseline	-
 code888.tui.editor.lsp.symbols	nextpas.core.base	baseline	-
