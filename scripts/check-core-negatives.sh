@@ -13,15 +13,10 @@ set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 CORE_SCRIPT="$ROOT/scripts/check-core.sh"
-if [ "${1:-}" != "" ]; then
-  CORE="$1"
-elif [ "${NEXTPAS_CORE:-}" != "" ]; then
-  CORE="$NEXTPAS_CORE"
-elif [ -d "$ROOT/../nextPas/core/src" ]; then
-  CORE="$ROOT/../nextPas/core"
-else
-  CORE="$HOME/projects/nextPas/core"
-fi
+# 解析单源：scripts/core-resolve.sh（与 Makefile `NEXTPAS_CORE ?=` 同序）。
+# 候选参数 $1 由解析器按第 1 优先级回显，显式 $NEXTPAS_CORE 由其第 2
+# 优先级处理；R944 前本脚本自带私有链，负控探针的选路与发布门分叉。
+CORE=$(sh "$ROOT/scripts/core-resolve.sh" "${1:-}" 2>/dev/null || true)
 fail=0
 
 say() { printf '%s\n' "$*"; }
