@@ -160,17 +160,38 @@ T5 解除阻塞后优先级更高但需用户确认 core 工作树状态。
 | 项 | 值 |
 |---|---|
 | 工作分支 | `feat/tui-editor-t27-20261104`（独立 worktree） |
-| 本分支 HEAD | `0c1aff67` — `feat(lsp): finish T6.4 best form … (R983)` |
+| 本分支 HEAD | `8c0cd192` — `docs(editor): add a one-page status board … (R984)` |
 | 分叉点 | `2ee3d30a` — `fix(session): make session verify truly read-only (R912)` |
-| 本分支独有提交 | **92**（自 2026-11-04 起，R902→R983） |
-| `main` 独有提交 | **30**（`ce2d2555` / R942 等，属并行安全/协议审计轨，与编辑器弧路径基本不重叠） |
-| 合并状态 | **未合并**。本弧所有代码与文档都在分支上，`main` 停在 R942 |
+| 本分支独有提交 | **93**（自 2026-11-04 起，R902→R984） |
+| `main` 独有提交 | **32+**（`dc677e28`→`fcce5b0f` / R943–R944 等，属并行安全/协议审计轨；并行写者仍在实时推进） |
+| 合并状态 | **未合并**。本弧所有代码与文档都在分支上；2026-11-08 已完成合并评估（§3.1），评估树全门绿后已移除 |
 | 合并边界（用户 2026-11-08 确认） | **可批量确认**：评估无冲突后一次性合回 main，但合并前仍需给一次明确确认 |
 
 > 这就是为什么在主仓 `main`、在 `ROADMAP.md` §0 的旧站位里「看不到推进」：
-> 代码确实推进了 92 个提交，但它们从未进入 `main`，而 §0 仍写
+> 代码确实推进了 93 个提交，但它们从未进入 `main`，而 §0 仍写
 > 「M13 tui DONE 2026-08-15，下一刀 M14 codelink」。本表 + `ROADMAP.md`
 > §0 的指针是可见性修复的第一步；合并是独立动作。
+
+### 3.1 合并评估（2026-11-08，只读完成，**未合并**）
+
+评估方式：`git merge-tree --write-tree` 预测 + 隔离 worktree（detached）
+真实 `git merge main`，全门验证后移除评估树。**全程未改动工作分支与 main。**
+
+| 项 | 结果 |
+|---|---|
+| 评估时 main 快照 | `dc677e28`；本分支 `8c0cd192`（93 提交 vs main 32） |
+| 双方都改的路径 | **10 个**：7 个自动合并成功，**4 个内容冲突** |
+| 冲突文件 | `Makefile`(.PHONY 并集) · `docs/plans/ROADMAP.md`(§0 站位) · `docs/testing.md`(GEN 块) · `progress.md`(R 流水并集) —— **全部是文档/构建清单，零源码冲突** |
+| 真冲突块数 | Makefile 1 / ROADMAP 1 / testing 1 / progress 1 = **4 块**（progress 与 ROADMAP 正文里另有历史文字提到 `<<<<<<<`，非本次冲突） |
+| 解决方式 | GEN 块由 `gen-test-count.sh --emit` 重算（合并态 `ttest_entries=3815`）；`.PHONY` 取两侧 token 并集(130)；两份流水按时间线并集；ROADMAP §0 以新站位为主 + 保留 main 的历史归档行 |
+| 合并态全门 | **`test-tui` 60 套件全绿** · `check-editor-1m` 12/12（p50 398µs / p99 490µs）· `check-editor-lsp-functional` 34 模式 + 9/9 行 · `check-editor-lsp` 8/8 · `check-core` PASS · `gen-test-count` / `tui-suites-check (60)` / `module-allowlist --check` (**edges 3151**) / `check-modules` / `check-editor-plan` / `docs-check`(链接全 OK) / `diff --check` **全绿** |
+| 结论 | **合并可行、风险可控**；所有冲突都是可机械判定的追加型，无源码语义冲突，合并态产品门无回归 |
+
+⚠ **动态目标警告**：评估期间并行写者仍在推进 —— main 从 `dc677e28`
+又前进到 `fcce5b0f`(R944)，且 main 工作树有并行写者自己的
+`M docs/plans/ROADMAP.md`（**不是我的改动，未触碰**）。因此本评估对
+「评估时的 main 快照」成立；**真正合并前必须重抓最新 main 再跑一次
+merge-tree 预测**，若新增路径重叠则增量重评。合并越晚，漂移越大。
 
 ---
 
