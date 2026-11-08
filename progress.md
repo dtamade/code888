@@ -16014,3 +16014,12 @@
   - core main 本体 6 个他人在途脏文件（`tui.text.fit` / `widget.button` / 两测试 / 未跟踪 `core-gemini-role-20261108/` / `hash.keccak.pas`），ff-only 合入要求 main 干净，**不代清、不 raw merge**。
   - `make -C core/tests/architecture/source_contracts clean test` 红 `docs/core-module-registry.md has 186 lines over max 184`；在 **core main 上同门 RC=2、同一报错**（只读复核），证实是并发合入的存量红、与本分支 2 文件零关联；不代改治理文档、不放宽 `max_lines`。
 - 状态：**Ready（待窗口）**。main 腾干净后按 `docs/worktrees.md` 执行 `checkout main → pull --ff-only → merge --ff-only landing/mcp-schema-20261108 → push`；随后消费 worktree 跟随刷新 + `check-core` 复验。§0 已同步。
+
+## R991 — T3.2 L3 references 复用骨架 + 不硬塞判据（2026-11-09）
+
+- 用户要「做啊 最佳实践」。实测 `ReferencesApply` 陈旧判据只有 2 项版本校验（不校验 caret/pos）、成功只 Active 不增 applied → **直接复用 4 项骨架会改变产品行为**。裁决：不给 IsStale 加标志，改加并列窄方法 `IsStaleVersionOnly` / `Activate`，Hover/Sig 零影响。
+- 实现：新 `code888.tui.editor.lsp.reference.state`（202 行）自持 `FRefs/FRefRows/FRefSel/Top/Vis/FRefRequested`；页控删 10 个 `FRef*` 字段 → `FRefState`、11 方法薄转发；LSP 编排/Cancel/ReferenceText/Jump/绘制留页控。`FRefTop/FRefVis` 只写不读的死字段如实搬入、不擅自删（独立清理刀）。
+- 刻度：严格单元 11→12、**冻结 6288→6217**（−71，四刀累计 6397→6217）、allowlist 3165→3172、套件 62→63、计数 3828→3836。
+- 门测：新增 `test_lsp_reference_state` 8/8；负控 ① 2 项闸误换 4 项 → `pos mismatch` 腿红；② 删页控委托 → nav_wiring 3 腿红。均还原绿。
+- 全门：`test-tui` 63 套件 rc=0 全绿、1MiB 12/12（p50 401–412µs / p99 515–752µs 三次波动，均 <1000µs 门；p50 稳、本刀不在逐键热路径，属负载抖动，如实记账）、G3F 9/9、异常 8/8、check-core、结构门 12 严格+1 冻结+5 负控、四静态门、docs/diff。
+- 文档：STATUS §1/§2、CONTRACT §99、本记录。T3.2 保持 WIP，下一刀 `Bar`（KeyOp 双向耦合需先拆调用点）。

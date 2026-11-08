@@ -1862,6 +1862,12 @@ code888.tui.editor.lsp.locations	nextpas.core.text.conv	baseline	-
 code888.tui.editor.lsp.locations	nextpas.core.text.replace	baseline	-
 code888.tui.editor.lsp.overlay.state	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.editor.lsp.overlay.state	nextpas.core.base	baseline	-
+code888.tui.editor.lsp.reference.state	code888.tui.editor.diagnostics	baseline	-
+code888.tui.editor.lsp.reference.state	code888.tui.editor.lsp.locations	baseline	-
+code888.tui.editor.lsp.reference.state	code888.tui.editor.lsp.overlay.state	baseline	-
+code888.tui.editor.lsp.reference.state	code888.tui.editor.lsp.requests	baseline	-
+code888.tui.editor.lsp.reference.state	code888.tui.editor.problems	baseline	-
+code888.tui.editor.lsp.reference.state	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.requests	code888.tui.editor.lsp	baseline	-
 code888.tui.editor.lsp.requests	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.requests	nextpas.core.json	baseline	-
@@ -2487,6 +2493,7 @@ code888.tui.session.editor	code888.tui.editor.lsp.hover	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.hover.state	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.locations	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.overlay.state	baseline	-
+code888.tui.session.editor	code888.tui.editor.lsp.reference.state	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.semantics	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.signature.state	baseline	-

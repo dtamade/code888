@@ -45,12 +45,19 @@ type
     procedure NoteRequested(APos, ADocVersion: Int64);
 
     { 四类陈旧丢弃（caret 移走 / 文档变了 / 结果 pos 不符 / 结果版本不符）。
-      命中即计入 stale 并返回 True；调用方据此 Exit。 }
+      命中即计入 stale 并返回 True；调用方据此 Exit。Hover/Signature 用。 }
     function IsStale(const AResult: TEditorLspResult;
       ACaretByte, ACurrentVersion: Int64): Boolean;
 
+    { 版本-only 陈旧丢弃（结果版本不符 / 当前文档版本不符）。
+      References 的既有判据只有这两项（它不校验 caret/pos，因为引用列表
+      是文档级结果）；单列窄方法以保持语义逐字不变，不给 IsStale 加标志位。 }
+    function IsStaleVersionOnly(const AResult: TEditorLspResult;
+      ACurrentVersion: Int64): Boolean;
+
     procedure NoteError;
     procedure NoteApplied;         { 成功显示：开浮层 + 计一次 }
+    procedure Activate;            { 只开浮层、不增 applied（References 既有行为） }
     procedure Hide;                { 失败/空内容：关浮层但保留计数 }
     procedure Close;               { 关浮层 + 清内容钩子 + pos/version 复位 }
 
@@ -91,9 +98,23 @@ begin
     Inc(FStale);
 end;
 
+function TEditorLspOverlayState.IsStaleVersionOnly(
+  const AResult: TEditorLspResult; ACurrentVersion: Int64): Boolean;
+begin
+  Result := (AResult.DocVersion <> FVersion) or
+    (ACurrentVersion <> FVersion);
+  if Result then
+    Inc(FStale);
+end;
+
 procedure TEditorLspOverlayState.NoteError;
 begin
   Inc(FError);
+end;
+
+procedure TEditorLspOverlayState.Activate;
+begin
+  FOn := True;
 end;
 
 procedure TEditorLspOverlayState.NoteApplied;

@@ -31,18 +31,17 @@
 | 合计 | **63** | 100% | |
 
 **当前站位**：T6 弧（LSP）**全部收口**，编辑器整改弧 R986 合入 main；R987 起改短命分支、每刀即合。
-**本轮（R990）**：T3.2 **L2 最佳形态** —— 不复制第二份模型，而是抽
-**共享骨架** `code888.tui.editor.lsp.overlay.state.TEditorLspOverlayState`
-（六个共享标量 + 四类陈旧闸 + 三计数 + Close/Active，**无虚函数多态**），
-`TEditorHoverState` 收敛到骨架（196→115 行），新增 `TEditorSignatureState`
-（106 行）复用同一骨架。页控 `Signature` 7 字段 → `FSigState`、11 方法
-薄转发；**冻结基线 6338→6288**（−50）。结构门 `UNITS` 9→11；门自身抓出
-并修掉 `FContent` 双子类重名的设计缺陷（改 `FHoverContent`/`FSigContent`）。
-新增 `test_lsp_overlay_state` 5 腿 + 2 组负控（改骨架 → 新门测与既有 hover
-门测同时红，证明复用是真的；删 Sig 委托 → wiring 3 腿红）。
-**L1（R989）** hover 首搬、**L0（R987）** 冻结护栏，均已合入 main。
-**下一刀**：按同骨架搬 `Ref`（需处理其 problem 行映射），继续下调基线；
-`Bar` 有 `KeyOp` 双向耦合，放最后拆。之后 T3.6/3.7/3.8、P2 LSP UI 可开。
+**本轮（R991）**：T3.2 **L3 最佳实践** —— 按共享骨架搬 `References`。
+实测发现它与 Hover/Sig **判据不同**（陈旧只有 2 项版本校验、不校验 caret/pos；
+成功只 Active 不增 applied），故**不硬塞骨架**：给骨架加并列窄方法
+`IsStaleVersionOnly` / `Activate`，Hover/Sig 语义零影响。新建
+`TEditorReferenceState`（202 行）持 `FRefs/FRefRows/FRefSel/Top/Vis/
+FRefRequested`，页控删 10 个 `FRef*` 字段、11 方法薄转发；LSP 编排、
+Cancel、`ReferenceText/Jump`、面板绘制留页控。**冻结基线 6288→6217**（−71），
+严格单元 12 个。新增 `test_lsp_reference_state` 8 腿，2 组负控精确红
+（把 2 项闸误换成 4 项 → 专属腿红；删页控委托 → nav_wiring 3 腿红）。
+`FRefTop/FRefVis` 实测只写不读的死字段**如实搬入模型、不擅自删**，记账待独立清理刀。
+**下一刀**：`Bar`（`KeyOp` 双向耦合，需先拆调用点）→ 之后 T3.6/3.7/3.8、P2 LSP UI 可开。
 
 ---
 
@@ -84,7 +83,7 @@
 | 卡 | 状态 | 证据锚 / 说明 |
 |---|---|---|
 | T3.1 filestate 拆分 | **DONE** | R901；删 3701 行，门面 + 7 层继承链，8 单元全 ≤800 行 |
-| T3.2 session.editor 拆分 | **WIP** | **R987 L0** 冻结护栏（6397L/229M 只许减，5 组负控 + 真实 +1 行生产级负控）→ **R989 L1** hover 首搬（冻结 6338）→ **R990 L2** 抽共享骨架 `overlay.state`（无虚函数）+ hover 收敛（196→115 行）+ signature 复用（106 行），**冻结 6288**、严格单元 11 个、套件 62、计数 3828。骨架自身抓出并修掉双子类 `FContent` 重名。2 组负控证明复用真实 + 页控委托真接上。范式 = 状态自持 + 门面转发 + 共享标量骨架，零 context 层、零热路径改动。DoD「≤800 行」尚未达成，后续按同骨架搬 `Ref`、`Bar`（后者有 KeyOp 双向耦合，最后拆） |
+| T3.2 session.editor 拆分 | **WIP** | **R987 L0** 冻结护栏（6397L/229M 只许减，5 组负控 + 真实 +1 行生产级负控）→ **R989 L1** hover 首搬（冻结 6338）→ **R990 L2** 共享骨架（无虚函数）+ signature 复用（冻结 6288）→ **R991 L3** references 复用 + 骨架并列窄方法（2 项版本陈旧 / Activate 不增 applied，**不硬塞 4 项闸**），**冻结 6217**、严格单元 12、套件 63、计数 3836。每刀真实减量：6397→6338→6288→6217。范式 = 状态自持 + 门面转发 + 共享骨架，零 context 层、零热路径改动。DoD「≤800 行」尚未达成；下一刀拆 `Bar`（KeyOp 双向耦合） |
 | T3.3 词法判据单源 | **DONE** | R919；新增 `code888.tui.lex`，删 4 份副本 |
 | T3.4 双语法引擎单源 / 16 语言 | **DONE** | R921；core `e995e31284`，`test_tui_syntax` 17/17 |
 | T3.5 死代码与双枚举清理 | **DONE** | R920；删 `editor.paste` 与 `TFileOpenVerdict` |

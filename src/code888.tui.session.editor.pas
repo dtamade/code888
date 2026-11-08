@@ -62,6 +62,7 @@ uses
   code888.tui.editor.lsp.hover.state, { T3.2 L1：hover 状态模型 }
   code888.tui.editor.lsp.overlay.state,   { T3.2 L2：共享状态骨架 }
   code888.tui.editor.lsp.signature.state, { T3.2 L2：签名状态模型 }
+  code888.tui.editor.lsp.reference.state,  { T3.2 L3：引用状态模型 }
   code888.tui.editor.lsp.locations,   { T6.3 L4：definition/references 跳转叶 }
   code888.tui.editor.lsp.symbols,     { T6.3 L7：documentSymbol 树 + breadcrumb }
   code888.tui.editor.lsp.edits,       { T6.3 L5：WorkspaceEdit 提案 + 版本门 }
@@ -296,14 +297,13 @@ type
     { T6.3 L4b：definition/references 跳转。解析叶产出 location 集；本层只
       负责「换算到字节 → 走既有 NavGoTo」与「references 列表态」。
       references 列表复用问题面板同形（不造第二个列表控件）。 }
-    FRefOn: Boolean;                       { references 列表是否显示 }
-    FRefs: TEditorLspLocationSet;
-    FRefSel, FRefTop, FRefVis: Integer;
     FDefStale: Integer;
     FDefError: Integer;
-    FRefStale: Integer;
-    FRefError: Integer;
-    FRefRequested: Boolean;
+    { T3.2 L3：references 状态已搬到
+      `code888.tui.editor.lsp.reference.state.TEditorReferenceState`
+      （复用 overlay.state 骨架，2 项版本陈旧判据逐字保持）。
+      页控保留 LSP 编排/Cancel/ReferenceText/Jump/面板绘制。 }
+    FRefState: TEditorReferenceState;
     { T6.3 L7b：outline/breadcrumb。树是「当前文档符号」的纯模型（解析叶产出）；
       页控只持显示态 + 过滤词 + 选中，绘制复用问题面板几何。
       FOutlineCrumb 每帧由 caret 位置派生，进页头缓存键。 }
@@ -349,9 +349,7 @@ type
     FSemanticReqVersion: Int64;
     FInlayReqVersion: Int64;
     { references 转成 problem 行复用既有问题面板绘制（真复用，不造第二套列表）。 }
-    FRefRows: TEditorProblemArray;
-    FRefPos: Int64;                        { 发起时 caret（迟到验证用） }
-    FRefVersion: Int64;                    { 发起时文档版本 }
+
     { E5 参数提示缓存：上下文按 (内容世代, caret) 双键，声明参数按
       (内容世代, 名字) 双键——稳态帧零回扫。 }
     FSigRev: Int64;
@@ -1007,20 +1005,10 @@ begin
   FHoverState := TEditorHoverState.Create;
   { T6.3 L3c：signature 初始态（未显示、零计数）。 }
   FSigState := TEditorSignatureState.Create;
-  { T6.3 L4b：definition/references 初始态。 }
-  FRefOn := False;
-  FRefs.Items := nil;
-  FRefs.Count := 0;
-  FRefs.CurrentFileCount := 0;
-  FRefs.Truncated := False;
-  FRefSel := 0;
-  FRefTop := 0;
-  FRefVis := 0;
+  { T6.3 L4b / T3.2 L3：definition 计数 + references 状态模型。 }
   FDefStale := 0;
   FDefError := 0;
-  FRefStale := 0;
-  FRefError := 0;
-  FRefRequested := False;
+  FRefState := TEditorReferenceState.Create;
   { T6.3 L7b：outline/breadcrumb 初始态。 }
   FOutlineOn := False;
   FOutlineTree.Nodes := nil;
@@ -1086,8 +1074,6 @@ begin
   FSemanticError := 0;
   FSemanticReqVersion := -1;
   FInlayReqVersion := -1;
-  FRefPos := -1;
-  FRefVersion := -1;
   FSigRev := -1;
   FSigCaret := -1;
   FSigHint := '';
@@ -1221,6 +1207,7 @@ destructor TEditorPageCtl.Destroy;
 begin
   FHoverState.Free;
   FSigState.Free;
+  FRefState.Free;
   FProblems.Free;
   FDiag.Free;
   if FCompLsp <> nil then
@@ -3238,6 +3225,8 @@ end;
 { ── T6.3 L4b：references 列表 ── }
 
 procedure TEditorPageCtl.ReferencesStart(const AParamsJson: string);
+var
+  LPos: Int64;
 begin
   if (FCompLsp = nil) or (AParamsJson = '') then
     Exit;
@@ -3245,100 +3234,48 @@ begin
     Exit;
   if not FCompLsp.IsEnabled(elfReferences) then
     Exit;
-  FRefPos := FEd.Editor.CaretByte;
-  FRefVersion := FDocVersion;
-  FRefRequested :=
-    FCompLsp.Request(elfReferences, AParamsJson, FRefPos, FRefVersion) <> 0;
+  LPos := FEd.Editor.CaretByte;
+  FRefState.NoteRequested2(LPos, FDocVersion,
+    FCompLsp.Request(elfReferences, AParamsJson, LPos, FDocVersion) <> 0);
 end;
 
 procedure TEditorPageCtl.ReferencesApply(const AResult: TEditorLspResult);
-var
-  LN: Integer;
 begin
   if (FCompLsp = nil) or (AResult.Feature <> elfReferences) then
     Exit;
-  FRefRequested := False;
   if AResult.Outcome <> eloSuccess then
   begin
-    Inc(FRefError);
+    FRefState.NoteError2;
     Exit;
   end;
-  { 迟到校验：用户可能已换文件/改了内容——旧位置的引用列表挂在新文件上是错的。 }
-  if (FEd.Editor = nil) or (AResult.DocVersion <> FRefVersion) or
-    (FDocVersion <> FRefVersion) then
-  begin
-    Inc(FRefStale);
+  if FEd.Editor = nil then
     Exit;
-  end;
-  FRefs.Items := nil;
-  FRefs.Count := 0;
-  FRefs.CurrentFileCount := 0;
-  FRefs.Truncated := False;
-  LspParseLocationsForJump(AResult.PayloadJson, FEd.PathText, FRefs);
-  if not EditorLspLocationsVisible(FRefs) then
-  begin
-    { 空结果：不弹空列表（与补全空结果同处置）。 }
-    FRefOn := False;
-    Exit;
-  end;
-  { 复用问题面板绘制：把 location 映射成 problem 行（Severity 固定
-    information，Message 用 `路径:行:列` 显示文）。零侵入既有纯单元。 }
-  System.SetLength(FRefRows, FRefs.Count);
-  LN := 0;
-  while LN < FRefs.Count do
-  begin
-    FRefRows[LN].Uri := FRefs.Items[LN].Uri;
-    FRefRows[LN].Path := FRefs.Items[LN].Path;
-    FRefRows[LN].Severity := edsInformation;
-    FRefRows[LN].Line := FRefs.Items[LN].Line;
-    FRefRows[LN].Character := FRefs.Items[LN].Character;
-    FRefRows[LN].StartByte := 0;
-    FRefRows[LN].EndByte := 0;
-    FRefRows[LN].Message := EditorLspLocationText(FRefs.Items[LN],
-      FEd.PathText);
-    FRefRows[LN].Source := '';
-    FRefRows[LN].Code := '';
-    Inc(LN);
-  end;
-  FRefOn := True;
-  FRefSel := 0;
-  FRefTop := 0;
+  FRefState.ApplyResult(AResult, FDocVersion, FEd.PathText);
 end;
 
 procedure TEditorPageCtl.ReferencesClose;
 begin
   if FCompLsp <> nil then
     FCompLsp.Cancel(elfReferences);
-  FRefRequested := False;
-  FRefOn := False;
-  FRefs.Items := nil;
-  FRefs.Count := 0;
-  FRefs.CurrentFileCount := 0;
-  FRefs.Truncated := False;
-  FRefRows := nil;
-  FRefSel := 0;
-  FRefTop := 0;
-  FRefPos := -1;
-  FRefVersion := -1;
+  FRefState.Close2;
 end;
 
 function TEditorPageCtl.ReferencesActive: Boolean;
 begin
-  Result := FRefOn;
+  Result := FRefState.Active;
 end;
 
 function TEditorPageCtl.ReferenceCount: Integer;
 begin
-  if not FRefOn then
-    Exit(0);
-  Result := FRefs.Count;
+  Result := FRefState.Count;
 end;
 
 function TEditorPageCtl.ReferenceText(AIndex: Integer): string;
 begin
-  if (not FRefOn) or (AIndex < 0) or (AIndex >= FRefs.Count) then
+  if (not FRefState.Active) or (AIndex < 0) or
+    (AIndex >= FRefState.Count) then
     Exit('');
-  Result := EditorLspLocationText(FRefs.Items[AIndex], FEd.PathText);
+  Result := FRefState.TextOf(AIndex, FEd.PathText);
 end;
 
 function TEditorPageCtl.ReferenceJump(AIndex: Integer;
@@ -3348,9 +3285,10 @@ var
   LByte: Int64;
 begin
   Result := False;
-  if (not FRefOn) or (AIndex < 0) or (AIndex >= FRefs.Count) then
+  if (not FRefState.Active) or (AIndex < 0) or
+    (AIndex >= FRefState.Count) then
     Exit;
-  LLoc := FRefs.Items[AIndex];
+  LLoc := FRefState.Item(AIndex);
   CompClose;
   HoverClose;
   SignatureLspClose;
@@ -3378,33 +3316,23 @@ end;
 
 procedure TEditorPageCtl.ReferenceMove(ADelta: Integer);
 begin
-  if (not FRefOn) or (FRefs.Count = 0) then
-    Exit;
-  FRefSel := FRefSel + ADelta;
-  if FRefSel < 0 then
-    FRefSel := FRefs.Count - 1;
-  if FRefSel >= FRefs.Count then
-    FRefSel := 0;
+  FRefState.MoveSelection(ADelta);
 end;
 
 function TEditorPageCtl.ReferenceSelected: Integer;
 begin
-  if not FRefOn then
-    Exit(-1);
-  Result := FRefSel;
+  Result := FRefState.Selected;
 end;
 
 function TEditorPageCtl.ReferencesStaleCount: Integer;
 begin
-  Result := FRefStale;
+  Result := FRefState.StaleCount;
 end;
 
 function TEditorPageCtl.ReferencesErrorCount: Integer;
 begin
-  Result := FRefError;
+  Result := FRefState.ErrorCount;
 end;
-
-{ ── T6.3 L7b：outline / breadcrumb ── }
 
 procedure TEditorPageCtl.EnableDocumentSymbol;
 begin
@@ -6211,9 +6139,10 @@ begin
   if FProbOpen then
     ProblemRender(ABuf, ALayout);
   { T6.3 L4b：references 列表复用问题面板绘制（同几何、同键路语义）。 }
-  if FRefOn then
-    SessionViewProblemsRender(ABuf, ALayout.Side, FRefRows, FRefSel, FDiagUri,
-      ' 引用 · ' + IntToStr(FRefs.Count) + ' 处', ' 无引用',
+  if FRefState.Active then
+    SessionViewProblemsRender(ABuf, ALayout.Side, FRefState.Rows,
+      FRefState.Selected, FDiagUri,
+      ' 引用 · ' + IntToStr(FRefState.Count) + ' 处', ' 无引用',
       FTheme);
   { T6.3 L7b：outline 面板（同为问题面板几何；references 与 outline 互斥由
     键路保证，同一时刻只显示一个）。 }

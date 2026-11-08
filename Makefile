@@ -373,6 +373,7 @@ test-lsp-wiring: $(BIN_DIR)/test_lsp_wiring
 	timeout 600 $(BIN_DIR)/test_lsp_hover_wiring
 	timeout 600 $(BIN_DIR)/test_lsp_hover_state
 	timeout 600 $(BIN_DIR)/test_lsp_overlay_state
+	timeout 600 $(BIN_DIR)/test_lsp_reference_state
 	timeout 600 $(BIN_DIR)/test_lsp_signature_wiring
 	timeout 600 $(BIN_DIR)/test_lsp_nav_wiring
 	timeout 600 $(BIN_DIR)/test_lsp_complete_candidates
@@ -398,6 +399,10 @@ $(BIN_DIR)/test_lsp_overlay_state: $(call CLOSURE,test_lsp_overlay_state)
 	sh scripts/compile-pas.sh test_lsp_overlay_state $(BIN_DIR)/test_lsp_overlay_state tests/tui/test_lsp_overlay_state.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_lsp_overlay_state)
 test-lsp-overlay-state: $(BIN_DIR)/test_lsp_overlay_state
 	timeout 600 $(BIN_DIR)/test_lsp_overlay_state
+$(BIN_DIR)/test_lsp_reference_state: $(call CLOSURE,test_lsp_reference_state)
+	sh scripts/compile-pas.sh test_lsp_reference_state $(BIN_DIR)/test_lsp_reference_state tests/tui/test_lsp_reference_state.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_lsp_reference_state)
+test-lsp-reference-state: $(BIN_DIR)/test_lsp_reference_state
+	timeout 600 $(BIN_DIR)/test_lsp_reference_state
 $(BIN_DIR)/test_lsp_signature_wiring: $(call CLOSURE,test_lsp_signature_wiring)
 	sh scripts/compile-pas.sh test_lsp_signature_wiring $(BIN_DIR)/test_lsp_signature_wiring tests/tui/test_lsp_signature_wiring.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_lsp_signature_wiring)
 test-lsp-signature-wiring: $(BIN_DIR)/test_lsp_signature_wiring
@@ -527,7 +532,7 @@ $(BIN_DIR)/test_rowrender: $(call CLOSURE,test_rowrender)
 
 # R884 的 test_mermaid_worker 用真子进程自重入 build/bin/code888 --mermaid-render-child；
 # 干净树若不先建 code888，该套件会等超时假红（R882 P1 收口实测）。
-test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client $(BIN_DIR)/test_diagnostics $(BIN_DIR)/test_problems $(BIN_DIR)/test_lsp_session $(BIN_DIR)/test_lsp_assembly $(BIN_DIR)/test_lsp_requests $(BIN_DIR)/test_lsp_complete $(BIN_DIR)/test_lsp_hover $(BIN_DIR)/test_lsp_info $(BIN_DIR)/test_lsp_wiring $(BIN_DIR)/test_lsp_locations $(BIN_DIR)/test_lsp_edits $(BIN_DIR)/test_lsp_symbols $(BIN_DIR)/test_lsp_hover_wiring $(BIN_DIR)/test_lsp_hover_state $(BIN_DIR)/test_lsp_overlay_state $(BIN_DIR)/test_lsp_signature_wiring $(BIN_DIR)/test_lsp_nav_wiring $(BIN_DIR)/test_lsp_complete_candidates $(BIN_DIR)/test_lsp_audit $(BIN_DIR)/test_lsp_outline_wiring $(BIN_DIR)/test_lsp_rename_wiring $(BIN_DIR)/test_lsp_actions $(BIN_DIR)/test_lsp_actions_wiring $(BIN_DIR)/test_lsp_functional $(BIN_DIR)/test_editor_commands $(BIN_DIR)/test_lsp_stability $(BIN_DIR)/test_lsp_semantics $(BIN_DIR)/test_lsp_semantics_wiring
+test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client $(BIN_DIR)/test_diagnostics $(BIN_DIR)/test_problems $(BIN_DIR)/test_lsp_session $(BIN_DIR)/test_lsp_assembly $(BIN_DIR)/test_lsp_requests $(BIN_DIR)/test_lsp_complete $(BIN_DIR)/test_lsp_hover $(BIN_DIR)/test_lsp_info $(BIN_DIR)/test_lsp_wiring $(BIN_DIR)/test_lsp_locations $(BIN_DIR)/test_lsp_edits $(BIN_DIR)/test_lsp_symbols $(BIN_DIR)/test_lsp_hover_wiring $(BIN_DIR)/test_lsp_hover_state $(BIN_DIR)/test_lsp_overlay_state $(BIN_DIR)/test_lsp_reference_state $(BIN_DIR)/test_lsp_signature_wiring $(BIN_DIR)/test_lsp_nav_wiring $(BIN_DIR)/test_lsp_complete_candidates $(BIN_DIR)/test_lsp_audit $(BIN_DIR)/test_lsp_outline_wiring $(BIN_DIR)/test_lsp_rename_wiring $(BIN_DIR)/test_lsp_actions $(BIN_DIR)/test_lsp_actions_wiring $(BIN_DIR)/test_lsp_functional $(BIN_DIR)/test_editor_commands $(BIN_DIR)/test_lsp_stability $(BIN_DIR)/test_lsp_semantics $(BIN_DIR)/test_lsp_semantics_wiring
 	timeout 600 $(BIN_DIR)/test_link
 	timeout 600 $(BIN_DIR)/test_img
 	timeout 600 $(BIN_DIR)/test_scroll

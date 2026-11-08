@@ -6263,3 +6263,47 @@ NoteApplied / Hide / Close / Active / Counts / Pending*`。子类各自实现自
 `model selection bridge (T-23)` 时序腿在负载下偶红；用**未改动的 main 归档**
 跑同一聚合对照，同样红在 T-23、同样 21 个绿套件 → 与本刀无关，单独重跑
 `test_loop` 133/0、`test_tui_session` 241/0 全绿。不掩盖、不误判、不静默放宽。
+
+## 99. T3.2 L3 — references 复用骨架且不硬塞判据（2026-11-09，R991）
+
+**实测发现的差异（不凭卡片）**：`ReferencesApply` 的陈旧判据只有 **2 项**
+（`AResult.DocVersion ≠ FRefVersion` / `FDocVersion ≠ FRefVersion`），
+**不校验 caret/pos**（引用列表是文档级结果）；成功时只置 `FRefOn := True`，
+**从不增 applied**（既有 `FRefApplied` 字段本就不存在）。若直接复用骨架的
+4 项 `IsStale` + `NoteApplied`，会**改变产品行为**（多丢弃合法结果、
+凭空多出 applied 计数）—— 这是绝对不能做的。
+
+**最佳实践裁决**：不给 `IsStale` 加配置标志、不把 Ref 硬塞进 4 项闸，而是
+给骨架加两个**并列窄方法**，各自语义自明、零分支参数：
+- `IsStaleVersionOnly(AResult, ACurrentVersion)` — 2 项版本判据；
+- `Activate` — 只开 `FOn`，不增 `FApplied`。
+`IsStale` / `NoteApplied` 保持原样 → Hover/Signature 语义零影响，
+`test_lsp_overlay_state` 与 `test_lsp_hover_state` 全绿为证。
+
+**落点**：新 `code888.tui.editor.lsp.reference.state.TEditorReferenceState`
+（202 行）复用骨架 6 标量，自持 `FRefs / FRefRows / FRefSel / FRefTop /
+FRefVis / FRefRequested`；`ApplyResult` 内部做 2 项陈旧闸、locations 解析、
+空结果 fail-soft、problem 行映射（Severity=information、Message=路径:行:列）。
+页控删 10 个 `FRef*` 字段 → `FRefState`，11 个 `References*` 方法薄转发；
+LSP 编排 / Cancel / `ReferenceText` / `ReferenceJump`（依赖 FEd.PathText、
+NavGoTo、CompClose）/ 面板绘制留页控。`FRefTop/FRefVis` 实测只写不读的
+死字段**如实搬入模型不擅自删**，记账待独立清理刀。
+
+**刻度**：严格单元 11→12、**冻结基线 6288→6217 行**（−71）；四刀累计
+6397→6338→6288→6217。allowlist 3165→3172、套件 62→63、
+`ttest_entries` 3828→3836。
+
+**门测**：新增 `test_lsp_reference_state` 8 腿（初始空 / 请求记账 / 成功与
+problem 行 / **pos 不匹配仍成功** / 两种版本陈旧 / **applied 恒 0** /
+畸形与空 / 选择环绕与 Close）。**负控 2 组**：① 把 2 项闸误换成 4 项
+`IsStale` → `pos mismatch is NOT stale` 腿精确红（证明语义真被守住）；
+② 删页控 `ReferencesApply` 委托 → 既有 `test_lsp_nav_wiring` 3 腿红。
+还原后全绿。
+
+**全门**：`test-tui` 63 套件 rc=0 全绿；`check-editor-1m` 12/12（p50
+401–412µs，p99 515–752µs 三次波动，均 <1000µs 门；本刀不在逐键热路径，
+p50 稳定，属并行编译负载抖动，如实记录不静默放宽）；G3F 9/9、异常矩阵
+8/8、`check-core`、12 严格 + 1 冻结 6217L/229M 结构门 + 5 负控、四静态门、
+docs/diff 全绿。
+
+T3.2 仍 WIP。下一刀 `Bar`（`KeyOp` ↔ `BarKey` 双向耦合，需先拆调用点）。
