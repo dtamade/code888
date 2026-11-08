@@ -16001,3 +16001,16 @@
 - 工作台干净（bench 产物已还原），`docs/plans/ROADMAP.md` §0 已标记 S1 DONE / S2 进行中。
 
 **S2 起手前置（只读核查）**：core 任务分支 `4af146ddfa` 仍在；core main 本体有他人在途脏文件，landing 需等其腾干净（`docs/worktrees.md` 任务自主 Landing：候选分支 + `make landing-check` + `--ff-only`），不代清、不 raw merge。
+
+### S2 — core MCP 反哺推进到 Ready（待外部窗口，2026-11-09）
+
+- 目标：core 任务 `4af146ddfa`（`ParseToolsList` 非对象 `inputSchema` → `EAgentError(aecProtocol)`）合回 core main，解决 R943 留下的上游区分边界。
+- 已完成（全在 core 任务 worktree，不碰 main 本体 / code888 源码零改）：
+  - `focused FOCUS=.../test_transcend` RC=0（42/0/0，含 R942 两条新腿）、`.../test_mcp_transport` RC=0（10/0/0）、`make hygiene` RC=0。
+  - `landing-check` 首次红 `behind main by 14 commits` → 在任务 worktree `git rebase main` 得 `3d01155bf6`（behind=0、dirty=0、main 14 提交未碰同两文件，零冲突）。
+  - **`make landing-check BASE_REF=main ALLOW_PATHS='core/src/nextpas.core.agent.tools.mcp.pas core/tests/nextpas.core.agent/test_transcend' FOCUS=.../test_transcend` RC=0**：`landing-candidate=pass`、`ahead=1 behind=0`、transcend 42/0/0、HEAPTRC OK、hygiene pass。
+  - 候选分支 `landing/mcp-schema-20261108` → `3d01155bf6` 已建。
+- **外部阻塞（如实，非本分支引入）**：
+  - core main 本体 6 个他人在途脏文件（`tui.text.fit` / `widget.button` / 两测试 / 未跟踪 `core-gemini-role-20261108/` / `hash.keccak.pas`），ff-only 合入要求 main 干净，**不代清、不 raw merge**。
+  - `make -C core/tests/architecture/source_contracts clean test` 红 `docs/core-module-registry.md has 186 lines over max 184`；在 **core main 上同门 RC=2、同一报错**（只读复核），证实是并发合入的存量红、与本分支 2 文件零关联；不代改治理文档、不放宽 `max_lines`。
+- 状态：**Ready（待窗口）**。main 腾干净后按 `docs/worktrees.md` 执行 `checkout main → pull --ff-only → merge --ff-only landing/mcp-schema-20261108 → push`；随后消费 worktree 跟随刷新 + `check-core` 复验。§0 已同步。
