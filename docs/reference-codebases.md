@@ -1402,6 +1402,28 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`scripts/check-test-tempdir.sh`（新门，注释写明边界）+ `Makefile`（`check-test-tempdir` 目标 + `test-inner`/`check` 依赖 + `.PHONY`）、9 个 `tests/**/*.lpr`（42 处替换）。失败优先：新门实现前 **RED_RC=1** 点名 8 文件；替换后 `GATE_RC=0`、两类禁形残留 0。负控：恢复一行 `Random(1000000)` → 门精确点名文件+行红，还原绿。8 个受影响二进制全部编译通过（`BUILD_RC=0`），`test_session` **254/0/0**、`test_phase1` **235/0/0**、`test_checkpoint_wire` **7/0/0**、`test_journal` **19/0/0**、`test_loop` **128/0/0**、`test_tui_session` **240/0/0**、`roster_probe`/`fork_picker_probe` 编译通过。
 
+### 3.62 MCP tools/list 的非对象 inputSchema 必须 fail-closed（R942，2026-11-08，跨仓反哺）
+
+> 触发（登记多轮、本轮核真源码后落地）：core `nextpas.core.agent.tools.mcp.pas`
+> `ParseToolsList` 只在 `V.IsObject` 时赋 `InputSchemaJson`，其余形态
+> （串/数组/null/数/布尔）静默留空——而 `TMcpToolDef.InputSchemaJson` 的空
+> 语义恰是「无 schema 约束」。code888 `tools.mcp.wire.pas:409` 只透传
+> `LDefs[I]`，区分在到达任何策略层之前就丢失：一个本该受限的远端工具会被
+> 当作无约束注册（fail-open）。
+
+| 维度 | 三仓真源行为 | 修复前 | R942 后 |
+|---|---|---|---|
+| 远端 schema 类型门 | **codex** `codex-rs/tui/src/dynamic_tools_mcp.rs:279` `serde_json::from_value::<JsonObject>(function.input_schema).map_err(\|e\| McpError::internal_error(...))?` → 非对象即具名 Err；**opencode** `packages/core/src/tool/mcp.ts:54` `inputSchema ?? {type:"object",properties:{}}` + `aisdk.ts:683` `as JSONSchema7` 强转（不校验）；**grok** `crates/codegen/xai-grok-mcp/src/servers.rs:4487-4497` `to_value` 后 `as_object_mut()` 补 type/properties、非对象 `unwrap_or_else` 退化成 `type:object`（静默归一） | core 静默留空，`wire` 无法区分「远端没给」/「远端给坏」 | `V.IsValid and (not V.IsObject)` → `EAgentError(aecProtocol, 'mcp: tool inputSchema not an object')`，与同函数 `name` 缺失 / `entry not an object` 同形；字段缺席仍为空 = 无约束 |
+| 跨仓纪律 | 三仓均为单仓内改；本仓 bridge §2.4「core 有问题就开 worktree 反哺、修好合回 main」 | 此前笼统登记为「外部阻塞」，未核查 | 从干净 main rev `e2cdddcdaa` 开 `task/mcp-schema-20261108` 独立 worktree（不碰 main 的他人在途脏文件）；失败优先/负控/focused/hygiene 后提交 `4af146ddfa`；消费 worktree 只 cherry-pick 该刀为 `85a6344e69`（整仓快进会因 main 在途 `e2cdddcdaa` 引入 FPC `git.native.repo.pas:149` 内部编译错，已实测并规避） |
+
+**borrow / reject**：
+- **借** codex 的「非对象 → 具名协议错误」形状，并与本函数既有协议门（缺 name / 非对象 entry）保持一致。
+- **拒** opencode 的空对象兜底与 `as` 强转、**拒** grok 的静默归一：发现期的远端协议违约必须可诊断，不能悄悄变成「无约束」。
+- **拒** 在 core main 本体（有他人在途改动）直接改；**拒** 把整个 main 快进带进消费检出（实测引入不兼容编译器错误），只 cherry-pick 本刀。
+- **不声称** 合回 core main：任务分支 `4af146ddfa` 待 `landing/<task>-20261108` + `make landing-check` + `--ff-only`；消费检出 `85a6344e69` 是等价 cherry-pick，landing 后按正常跟随刷新。
+
+**证据落点**：core 任务分支 `4af146ddfa`（`ParseToolsList` + `TMcpToolDef` 注释 + `test_transcend` 门测 mode 4/5/6/7）；消费 worktree `85a6344e69`；code888 `check-core` PASS（164 能力 missing 0）、`make code888` RC=0（清 ppu 后）、`test_tools` **393/0/0**、静态门全绿。失败优先旧实现红 `x mcp inputSchema rejects non-object`（41/1/0）、修复后 `test_transcend` 42/0/0 + `test_mcp_transport` 10/0/0 + `hygiene` PASS；负控恢复旧实现再红、还原绿。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  

@@ -14735,3 +14735,25 @@
 - **洁净检查点**：`git status --porcelain` 空、`git log -1 = 3f469983`（R941）。
 
 下一步仍按重审计而非照表：core 反哺窗口（`code888-core-main` worktree + 回 main 协作时序）解除则 P2（MCP `inputSchema` 正确性）优先；若出现真机/门测级新缺口则插队。M14 codelink 待 hub 五问 Q-H1…Q-H5 + staging 窗口。
+
+## R942 — MCP tools/list 非对象 inputSchema 的 fail-closed 反哺（2026-11-08，跨仓）
+
+- 时间：开始 2026-11-08 19:50，结束 2026-11-08 20:35。
+- 目标：修掉登记多轮的正确性缺口——远端 `inputSchema` 非对象时被 core 静默留空，code888 无法区分「无约束」与「坏 schema」，把本该受限的工具当无约束注册。
+- 前置核查（推翻此前「外部阻塞」的笼统判断）：
+  - 消费 worktree `code888-core-main` **干净**（detached `e995e31284`），bridge §2.4 明确「core 有问题就开 worktree 反哺、修好合回 main」。
+  - core main 本体有别人的在途脏文件（`mem.allocator.growing` / `net.server.runtime` / `thread.pool` 等），不碰；按 AGENTS.md §7 与 `docs/worktrees.md` 从干净 main rev `e2cdddcdaa` 开独立任务 worktree `.worktrees/mcp-schema-20261108` / 分支 `task/mcp-schema-20261108`。
+- 真因：`core/src/nextpas.core.agent.tools.mcp.pas` 的 `ParseToolsList` 只在 `V.IsObject` 时赋 `InputSchemaJson`，其余形态（串/数组/null/数/布尔）静默留空 = 记录注释里的「无 schema 约束」；`code888.tools.mcp.wire.pas:409` 只透传 `LDefs[I]`，区分在到达策略层前就丢了。
+- 三仓对照（核过真源码）：**codex** `codex-rs/tui/src/dynamic_tools_mcp.rs:279` `serde_json::from_value::<JsonObject>(...).map_err(...)` → 非对象即具名 `McpError`（借）；**opencode** `packages/core/src/tool/mcp.ts:54` `inputSchema ?? {type:"object",properties:{}}` + `aisdk.ts:683` `as JSONSchema7` 强转（拒其静默兜底）；**grok** `crates/codegen/xai-grok-mcp/src/servers.rs:4487-4497` 非对象 `unwrap_or_else` 退化成 `type:object`（拒其静默归一）。
+- 改动（core 任务分支 `4af146ddfa`）：
+  - `ParseToolsList`：`V.IsValid and (not V.IsObject)` → 抛 `EAgentError(aecProtocol, 'mcp: tool inputSchema not an object')`，与同函数 `name` 缺失 / `entry not an object` 同形；字段缺席仍保持「空 = 无约束」。
+  - `TMcpToolDef.InputSchemaJson` 注释写明契约两半。
+  - `core/tests/nextpas.core.agent/test_transcend/test_transcend.lpr`：`TScriptMcpChannel` 加 mode 4/5/6（串/数组/null 坏 schema）+ 7（字段缺席）；新门 `mcp inputSchema rejects non-object` / `mcp inputSchema positive controls`。
+- 验证：
+  - 失败优先：新门在旧实现下红 `x mcp inputSchema rejects non-object`（41/1/0）、正控绿；修复后 `test_transcend` **42/0/0**、`test_mcp_transport` **10/0/0**、`make hygiene` PASS、`git diff --check` 净。
+  - 负控：恢复旧两行 `IsObject`-only 赋值 → 门红 41/1/0；逐字节还原绿。
+  - **消费链落地**：整仓快进到 `4af146ddfa` 会因 main 在途的 `e2cdddcdaa` 引入 FPC 内部编译错（`git.native.repo.pas:149`）→ 改回 `e995e31284` 后**只 cherry-pick MCP 修复**为 `85a6344e69`（消费 worktree 干净）。清 ppu 重编 `make code888` **RC=0**、`test_tools` 编译 RC=0、`check-core` PASS（164 能力 missing 0、src dirty 0）、`test_tools` 全量 **393/0/0**、code888 静态门全绿。
+- 待办（未混进本刀）：
+  - core 任务分支 `4af146ddfa` 尚**未 landing 回 core main**（main 本体有他人在途改动，按 `docs/worktrees.md` 走 `landing/<task>-20261108` 候选分支 + `make landing-check` + `--ff-only`）。消费 worktree 的 `85a6344e69` 是等价 cherry-pick，等 landing 后由正常跟随刷新。
+  - code888 `McpWireListToolDefs` 仍把 `ListTools` 异常压成 `'mcp wire: list failed'`，丢失 core 的具名原因（可观测性改良，非安全洞；需 stdio fake 基建，另刀裁决）。
+- 结论：多轮挂在台账上的 P2 正确性缺口已按跨仓纪律落地——独立 worktree 反哺 + 失败优先门测/负控 + 消费检出 cherry-pick + 本仓全量验证，不碰 core main 的他人改动。
