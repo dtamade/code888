@@ -15950,3 +15950,13 @@
 - **门测**：新增 `test_lsp_hover_state` 8/8（套件 60→61、计数 3815→3823、allowlist edges 3151→3155）。2 组负控精确红→还原绿：删模型陈旧闸 → stale 腿红；删页控委托 → 既有 wiring 4 腿红。过程中订正 2 处测试自身缺陷（JSON 换行须 `\n` 转义、`Res()` 需自定义 pos/version），未掩盖为产品 bug。
 - **全门**：`test-tui` 61 套件、`check-editor-1m` 12/12（p50 452/p99 533µs）、G3F 9/9、异常 8/8、`check-core`、四静态门、`check-editor-structure`（9 严格 + 1 冻结 + 5 负控）、docs/diff 全绿。
 - 文档：STATUS.md §1/§2、CONTRACT §97、本记录。T3.2 保持 WIP（DoD ≤800 行是多刀工程），后续按同范式搬 `Sig`/`Ref`/`Bar` 并继续下调基线。
+
+### S1 发布专属门拆跑证据（2026-11-08，HEAD 随并发合入变动）
+
+完整 `FULL=1 make release-check` 曾被外部 SIGTERM 中断（`已终止`、无 RC），期间 editor arc 持续合入（R986/R987/R988/R989）；改按 `test-full-inner` 组成逐个跑，避免 20 分钟巨门与并发写入互相踩：
+
+- RC=0：`check-cli-contract`(99 项) / `check-codelink-anchors`(20+6) / `check-idle-cpu`(≤0.1%) / `check-cancel-feeder` / `smoke-tui`(round1-4) / `check-tui-pty-fast`(run=3) / `stress-setmeta`(nprocs=8 per=20 lost=0) / `check-server-e2e` / `check-crash-matrix`。
+- `sh scripts/release-check.sh` 本体 7 节 PASS：入口零警告 / 安装双跑 / package sha256 `0c2d9d91…` 逐字节可复现 / core 干净检出只读稳定(37 entries)。
+- **唯一红 `bench-check`**：`bench-check: checked=33 pass=32 warn=1 fail=0`（性能表全绿），随后 `bench-repeat: bench_tui round 1 failed` → `t18b-gate: EDITOR_EDIT_APPLY` 944089 / 1052187 / 1014444 ns（3 次隔离重编重跑，9.44–10.52 µs/op）vs `EDITOR_EDIT_APPLY_MAX_NS=350000`（基线 1.35 µs/op ×2.59）。同轮 `DELTA_10K`/`COMPLETE_2000`/`VIEWPORT_200R`/`SELHASH` 全 PASS → 稳定 editor 路径回归，非负载/缓存。归因 `769a7892` 删 `editor.paste` + `ca19c2b0` filestate→7 层继承链（`KeyOp`）；R989 后复跑仍红。属 editor 模块且该路径正被并发写入者修改，登记为 S1 阻塞，不放宽门限（`docs/tui/PERFORMANCE.md` K0.3：改 bench/阈须附生成器真实输出）。
+- R946 `89918c46` 已修 `bench_tui.lpr` 残留 uses（旧 lpr 在当前 src 上编译复现 `Can't find unit code888.tui.editor.paste`，证明是 arc 删除造成；全文零 `Paste*` 调用）。
+- 结论：S1 **未收口**，但发布门本体与 9/10 发布专属门已有 RC=0 证据；剩余 1 项有数值/门限/复现/归因，不是"找不到问题"。
