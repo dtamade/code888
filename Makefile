@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single
+.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single check-release-filter
 
 all: code888
 
@@ -163,6 +163,10 @@ check-test-tempdir:
 # R944：core 检出解析单源门（禁 release-check / check-core-negatives 私有链）
 check-core-resolve-single:
 	@sh scripts/check-core-resolve-single.sh
+
+# R945：发布门第 1 节零警告过滤的双向门（三类良性忽略 / 真告警仍捕获）
+check-release-filter:
+	@sh scripts/check-release-filter.sh
 
 # 单源漂移守护（five-phase §12/§13-3：用量/路径/token/Retry-After/主子重试）
 check-duplication:
@@ -637,7 +641,7 @@ test:
 	@if [ -z "$(strip $(TEST_ONLY))" ] && [ -z "$(strip $(MOD))" ]; then sh scripts/full-guard.sh test; fi
 	@if [ -n "$(strip $(TEST_ONLY))" ]; then nsel=$$(echo "$(TEST_SELECTED)" | wc -w); nall=$$(echo "$(TEST_ALL)" | wc -w); if [ "$$nsel" -ge "$$nall" ]; then sh scripts/full-guard.sh test full-coverage; fi; fi
 	@$(MAKE) --no-print-directory FULL=$(FULL) test-inner
-test-inner: guard-test-inner $(TEST_SELECTED) check-modules check-duplication check-test-tempdir check-core-resolve-single docs-check check-core-negatives
+test-inner: guard-test-inner $(TEST_SELECTED) check-modules check-duplication check-test-tempdir check-core-resolve-single check-release-filter docs-check check-core-negatives
 	@sh scripts/gen-test-count.sh --check
 guard-test-inner:
 	@if [ -z "$(strip $(TEST_ONLY))" ]; then sh scripts/full-guard.sh test test-inner; else nsel=$$(echo "$(TEST_SELECTED)" | wc -w); nall=$$(echo "$(TEST_ALL)" | wc -w); if [ "$$nsel" -ge "$$nall" ]; then sh scripts/full-guard.sh test test-inner-full-coverage; fi; fi
@@ -654,7 +658,7 @@ test-parallel:
 	@$(MAKE) --no-print-directory FULL=$(FULL) test TEST_ONLY="$(MOD)"
 check:
 	@sh scripts/full-guard.sh check
-	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication check-test-tempdir check-core-resolve-single docs-check check-core-negatives check-editor-structure
+	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication check-test-tempdir check-core-resolve-single check-release-filter docs-check check-core-negatives check-editor-structure
 check-full: check
 check-quick:
 	@$(MAKE) --no-print-directory check-modules

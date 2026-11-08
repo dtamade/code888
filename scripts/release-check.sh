@@ -22,15 +22,21 @@ cleanup() { [ -n "$inst" ] && [ -d "$inst" ] && rm -rf "$inst"; [ -n "$stage" ] 
 trap 'cleanup' EXIT INT TERM
 
 # 1. 入口构建：零警告零提示（强制重编入口两单元，其余用缓存）
-# 良性行过滤（两类，均非编译告警）：
+# 良性行过滤（三类，均非编译告警）：
 #   a) check-core 的 rev 漂移 note —— 脚本 108 行口径：记录 rev 只作最近验证点，漂移只报 note 不判红；
-#   b) make 回显的 compile-pas 命令行 —— 含 `code888.tools.errors.pas` 子串，会被 "error" 误伤。
-benign='^(note: checkout != recorded rev|sh scripts/compile-pas\.sh )'
+#   b) make 回显的 compile-pas 命令行 —— 含 `code888.tools.errors.pas` 子串，会被 "error" 误伤；
+#   c) dep-closure 闭包生成器的 `skip unknown code888 unit` note（dep-closure.sh:299）——
+#      测试 .lpr 里的非 code888 单元名，属既有良性输出；R945 前漏过滤，
+#      每次触发都误报 `entry build not warning-free` 使发布门红即停。
+# 过滤表达式的单点真源由 scripts/check-release-filter.sh 反向核对（双向：
+# 三类良性不得命中、真 Warning/Error/Fatal/Hint 仍须命中）。
+benign='^(note: checkout != recorded rev|sh scripts/compile-pas\.sh |dep-closure: note: skip unknown code888 unit)'
+alert_re='warning|note:|error|fatal|hint'
 touch "$ROOT/programs/code888.lpr" "$ROOT/src/code888.cli.pas"
 if ! out=$(make -C "$ROOT" code888 2>&1); then
   bad "entry build failed"; printf '%s\n' "$out"
-elif printf '%s\n' "$out" | grep -vE "$benign" | grep -qiE "warning|note:|error"; then
-  bad "entry build not warning-free"; printf '%s\n' "$out" | grep -vE "$benign" | grep -iE "warning|note:|error"
+elif printf '%s\n' "$out" | grep -vE "$benign" | grep -qiE "$alert_re"; then
+  bad "entry build not warning-free"; printf '%s\n' "$out" | grep -vE "$benign" | grep -iE "$alert_re"
 else
   say "ok: entry build warning-free"
 fi
