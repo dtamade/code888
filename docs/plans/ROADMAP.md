@@ -22,7 +22,7 @@
 | **最近 5 刀（已提交）** | **R943 MCP schema 类型门** · R941 测试临时目录收敛 core `TempDir` 单源 + 新静态门（`3f469983`）· R940「合法但不脱敏」门测独立腿（`1d06cb13`）· R937 脱敏热路径词首快门 2.8x + core.bench（`574663b7`）· R936 状态行命令错误面到货消毒（`86e4cd38`）。 |
 | **已纠正** | R942 曾把修复放在 core 任务分支 `4af146ddfa` + 本地 detached cherry-pick，code888 仓库只有文档、`src/` 零改动，却写成「完成」。已撤销本地 cherry-pick（消费 worktree 复位 `e995e31284`、干净）、改正 §3.62/台账；core 分支保留为独立反哺证据、**未 landing**。真正落本仓的是 R943。 |
 | **外部阻塞** | ① M14 codelink（hub 五问 + staging 窗口）；② MCP 上游区分：老 core 把非对象 `inputSchema` 压成空串时，本仓无法区分「真实缺席」与「上游吞掉的坏值」——需 core `4af146ddfa` landing；R943 已保证任何**非空坏值**都进不了 `SetToolDir`。③ `McpWireListToolDefs` 把 `ListTools` 异常压成通用 `'mcp wire: list failed'`（可观测性改良，需 stdio fake 基建，另刀）。 |
-| **下一刀** | R943 收口提交 → 重审计找最大痛点（不照表）；若 core landing 窗口解除则推进上游区分；M14 仍待外部窗口。 |
+| **下一刀** | 重审计找最大痛点（不照表）：优先核对 core `4af146ddfa` landing 窗口是否解除（解除则补 MCP 上游区分）；否则按真机/门测级新缺口插队。M14 codelink 仍待 hub 五问 + staging 窗口。 |
 | **质量基线** | 复合全量 **73 套件 3541/0/6**（R943）；`check-crash-matrix` / `check-server-e2e` RC=0；静态门 docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir 全绿；`ttest_entries` 见 `docs/testing.md`。 |
 
 ```text
