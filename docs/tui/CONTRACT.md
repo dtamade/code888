@@ -6221,3 +6221,45 @@ view 层自持、opencode 无内置编辑页 hover、grok-build 浮层状态与�
 
 T3.2 保持 `WIP`：DoD「单文件 ≤800 行」是多刀工程，后续按同范式逐刀搬
 `Sig` / `Ref` / `Bar`，每刀下调冻结基线。
+
+## 98. T3.2 L2 — 共享状态骨架（2026-11-08，R990）
+
+**裁决：不复制第二份模型**。实测 Hover / Signature / References 字段形状
+同构（On / Pos / Version / Stale / Applied / Error），Apply 的「四类陈旧丢弃
++ 三计数 + pos/version 记账 + Close/Active」逐字相同，差异只在 payload 解析
+与内容结构。若各写一份 196 行模型 → 三份重复（违反复用度）；若做抽象基类
++ virtual ApplyPayload → 引入 vtable 间接（违反「不增加间接层」精神）。
+
+**最佳形态 = 无虚函数多态调用的共享骨架**：`TEditorLspOverlayState`
+（153 行）只持六个共享标量，提供 `NoteRequested / IsStale / NoteError /
+NoteApplied / Hide / Close / Active / Counts / Pending*`。子类各自实现自己的
+`ApplyResult`，内部调用骨架方法；页控持有**具体子类**、直接调具体方法，
+全程零多态、零回调、零页控引用、不进 1MiB 逐行热路径。
+
+- `TEditorHoverState`：196 → 115 行（六个标量上提骨架，只留 `FHoverContent`
+  与 hover 解析）；`TEditorSignatureState`：106 行，复用同一骨架。
+- 页控 `Signature`：7 个 `FLspSig*` 字段 → `FSigState`，11 个方法薄转发；
+  LSP 请求编排、浮层绘制、**本地 `SignatureHint` 回退**（依赖 FEd）留页控。
+- 构造期不依赖 virtual 派发：`Create` 调本类 `ResetXxxContent` 显式方法，
+  virtual `ClearContent` 只用于运行时 `Hide`/`Close`。
+- **结构门自己抓出设计缺陷**：两个子类都叫 `FContent` 触发「字段单一所有者」
+  门红 → 改名 `FHoverContent` / `FSigContent`。护栏不是摆设的证据。
+
+**刻度**：`UNITS` 9→11（骨架 + 签名模型进严格档）；冻结基线
+**6338→6288 行**（−50，R989 已 6397→6338）。allowlist edges 3155→3165、
+套件 61→62、`ttest_entries` 3823→3828。
+
+**门测**：新增 `test_lsp_overlay_state` 5 腿（骨架直驱 / 双子类共享陈旧闸 /
+双子类成功路径 / 构造与 Hide 清内容 / 独立 fail-soft）。**负控 2 组**：
+① 把骨架 `IsStale` 改恒 False → 新门测 2 腿红 **且既有 `test_lsp_hover_state`
+1 腿同时红**（证明 Hover 真的走共享骨架，复用不是复制）；② 删页控 Sig 委托
+→ 既有 `test_lsp_signature_wiring` 3 腿红。红后逐字节还原全绿。
+
+**全门**：本刀相关确定性门全绿（overlay 5/5、hover_state 8/8、hover_wiring
+6/6、sig_wiring 6/6、editor 106/106、lsp_info 6/6）；`check-editor-1m` 12/12
+（p50 411µs / p99 484µs）、G3F 9/9、异常矩阵 8/8、11 严格 + 1 冻结结构门
++ 5 负控、四静态门、docs/diff 全绿。
+**基线既有 flake 如实记录**：`make test-tui` 聚合里 `test_loop` 的
+`model selection bridge (T-23)` 时序腿在负载下偶红；用**未改动的 main 归档**
+跑同一聚合对照，同样红在 T-23、同样 21 个绿套件 → 与本刀无关，单独重跑
+`test_loop` 133/0、`test_tui_session` 241/0 全绿。不掩盖、不误判、不静默放宽。

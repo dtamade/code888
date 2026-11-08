@@ -44,15 +44,17 @@ UNITS = [
     "src/code888.tui.editor.pair.pas",
     "src/code888.tui.editor.decor.pas",
     "src/code888.tui.editor.pas",
-    "src/code888.tui.editor.lsp.hover.state.pas",  # T3.2 L1：从巨石搬出的首个状态模型
+    "src/code888.tui.editor.lsp.hover.state.pas",  # T3.2 L1
+    "src/code888.tui.editor.lsp.overlay.state.pas",      # T3.2 L2：共享骨架
+    "src/code888.tui.editor.lsp.signature.state.pas",   # T3.2 L2：签名模型
 ]
 
-# T3.2 L0/L1：遗留页面组合层的冻结基线（只许减）。
-# L0 = 2026-11-08 main 实测 6397L/229M；L1 搬走 hover 状态模型后 -=59 行 → 6338。
+# T3.2 L0/L1/L2：遗留页面组合层的冻结基线（只许减）。
+# L0 = 6397L/229M；L1 搬 hover → 6338；L2 抽共享骨架 + 搬 signature → 6288。
 # 新增子系统单元一律进 UNITS 走 800/40 严格档，不要往这里加。
 FROZEN = {
     "src/code888.tui.session.editor.pas": {
-        "max_lines": 6338,
+        "max_lines": 6288,
         "max_methods": 229,
     },
 }

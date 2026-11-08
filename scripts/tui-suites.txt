@@ -51,6 +51,7 @@ test_lsp_complete
 test_lsp_wiring
 test_lsp_hover_wiring
 test_lsp_hover_state
+test_lsp_overlay_state
 test_lsp_signature_wiring
 test_lsp_nav_wiring
 test_lsp_complete_candidates

@@ -15972,3 +15972,13 @@
 - R949 `62a70feb`：`session.open.cold/63k` S 门用墙钟（105–116ms）判 100ms SLO，而 bench 头注 §T-11 自述「CPU 时间才是反回归可比量，墙钟受 loadavg~20 干扰」，同轮 `cpu_median_ms=100.000`。修 `run_bench_open.sh` 合成 gate 输入时用同轮 `cpu_median_ms` 作 `median_us` 并打 `CPU_EVIDENCE` 标记，RESULT 行留证；新门 `check-session-open-cpu` 挂 bench-check 之后。失败优先 6 行红、负控恢复墙钟 → 门红 + `bench-check` FAIL，还原绿；`bench-check` 对 gate 输入 RC=0（cold 100000 WARN、fail=0）。SLO 100000/20000 常量**未动**。
 - 发布专属门拆跑（避免 20 分钟巨门与并发写入互踩）全部 RC=0：cli-contract 99 / codelink 20+6 / idle-cpu ≤0.1% / cancel-feeder / smoke-tui / pty-fast / stress lost=0 / e2e / crash / bench-check。
 - 状态：`FULL=1 make release-check` 最终重跑中（`r949-release.log`），RC 待回填；绿即 S1 收口。
+
+## R990 — T3.2 L2 共享状态骨架 + signature 复用（2026-11-08）
+
+- 用户要「按最佳形态最佳方案」。裁决：不复制第二份模型、也不做 virtual 多态，抽**无虚函数多态调用的共享骨架** `code888.tui.editor.lsp.overlay.state`（153 行，六个共享标量 + 四类陈旧闸 + 三计数 + Close/Active）。
+- 实现：`TEditorHoverState` 196→115 行收敛到骨架；新增 `TEditorSignatureState` 106 行复用；页控 `Signature` 7 字段→`FSigState`、11 方法薄转发；LSP 编排/绘制/本地 `SignatureHint` 回退留页控。构造期改显式 `ResetXxxContent`，不依赖 virtual 派发。
+- **结构门抓出真缺陷**：两子类都叫 `FContent` 触发字段单一所有者门红 → 改名 `FHoverContent`/`FSigContent`，护栏有效性再证。
+- 刻度：`UNITS` 9→11、**冻结基线 6338→6288**（−50）、allowlist 3155→3165、套件 61→62、计数 3823→3828。
+- 门测：新增 `test_lsp_overlay_state` 5/5；负控 ① 改骨架 `IsStale` → 新门测 2 腿 + 既有 hover_state 1 腿同时红（复用真实）；② 删页控 Sig 委托 → sig_wiring 3 腿红。均还原绿。
+- 全门：确定性门全绿、1MiB 12/12（p50 411/p99 484µs）、G3F 9/9、异常 8/8、结构门 11 严格+1 冻结+5 负控、四静态门、docs/diff。**基线既有 flake 对照**：`test-tui` 聚合的 T-23 时序腿偶红，用未改动 main 归档跑同一聚合同样红、同 21 绿套件 → 与本刀无关；单独重跑 133/0 + 241/0 全绿。
+- 文档：STATUS §1/§2、CONTRACT §98、本记录。T3.2 保持 WIP，下一刀按同骨架搬 `Ref`（需处理 problem 行映射），`Bar` 因 `KeyOp` 双向耦合最后拆。

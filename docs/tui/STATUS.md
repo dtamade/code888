@@ -31,19 +31,18 @@
 | 合计 | **63** | 100% | |
 
 **当前站位**：T6 弧（LSP）**全部收口**，编辑器整改弧 R986 合入 main；R987 起改短命分支、每刀即合。
-**本轮（R989）**：T3.2 **L1 设计刀 + 真实搬迁** —— 沿用本仓已验证的
-`TEditorProblems`/`TFindBarModel`「纯状态模型 + 页控持有实例 + 门面转发」
-范式（三仓对照：codex 自持 hover 态 / opencode 无编辑页 / grok 浮层状态与
-绘制分离），新建 `code888.tui.editor.lsp.hover.state.TEditorHoverState`
-（196 行 / 16 方法，进严格档 UNITS）。页控删 8 个 `FHover*` 字段、11 个
-方法体改薄转发；**冻结基线真实下调 6397→6338 行**（−59）。零 context
-转发层、零热路径改动。新增 `test_lsp_hover_state` 8 腿 + 2 组负控
-（模型陈旧闸 / 页控委托）精确红→还原绿。
-**L0（R987）**：止住巨石无看守膨胀（冻结基线 + 5 组负控 + 真实 +1 行
-生产级负控），已合入 main。两刀均短命分支、每刀即合。
-**下一刀**：按同一范式继续搬 `Sig`/`Ref`/`Bar` 等内聚子系统，每刀下调
-冻结基线；T3.2 DoD（单文件 ≤800 行）是多刀工程，逐刀推进不虚报。
-之后 T3.6/3.7/3.8 依赖链、P2「LSP 默认关 + 命令面板 UI 可开」。
+**本轮（R990）**：T3.2 **L2 最佳形态** —— 不复制第二份模型，而是抽
+**共享骨架** `code888.tui.editor.lsp.overlay.state.TEditorLspOverlayState`
+（六个共享标量 + 四类陈旧闸 + 三计数 + Close/Active，**无虚函数多态**），
+`TEditorHoverState` 收敛到骨架（196→115 行），新增 `TEditorSignatureState`
+（106 行）复用同一骨架。页控 `Signature` 7 字段 → `FSigState`、11 方法
+薄转发；**冻结基线 6338→6288**（−50）。结构门 `UNITS` 9→11；门自身抓出
+并修掉 `FContent` 双子类重名的设计缺陷（改 `FHoverContent`/`FSigContent`）。
+新增 `test_lsp_overlay_state` 5 腿 + 2 组负控（改骨架 → 新门测与既有 hover
+门测同时红，证明复用是真的；删 Sig 委托 → wiring 3 腿红）。
+**L1（R989）** hover 首搬、**L0（R987）** 冻结护栏，均已合入 main。
+**下一刀**：按同骨架搬 `Ref`（需处理其 problem 行映射），继续下调基线；
+`Bar` 有 `KeyOp` 双向耦合，放最后拆。之后 T3.6/3.7/3.8、P2 LSP UI 可开。
 
 ---
 
@@ -85,7 +84,7 @@
 | 卡 | 状态 | 证据锚 / 说明 |
 |---|---|---|
 | T3.1 filestate 拆分 | **DONE** | R901；删 3701 行，门面 + 7 层继承链，8 单元全 ≤800 行 |
-| T3.2 session.editor 拆分 | **WIP** | **R987 L0** 冻结护栏（6397L/229M 只许减，5 组负控 + 真实 +1 行生产级负控）；**R989 L1** 首个真实搬迁：`TEditorHoverState`（196 行/16 方法，进严格档 UNITS），页控删 8 个 `FHover*` 字段 + 11 方法薄转发，**冻结基线真实下调 6397→6338**，新增 `test_lsp_hover_state` 8/8 + 2 组负控。范式 = 本仓已验证的 `TEditorProblems`「纯状态模型 + 页控持有实例 + 门面转发」，零 context 间接层、零热路径改动。卡片 DoD「单文件 ≤800 行」尚未达成，后续按同范式逐刀搬 `Sig`/`Ref`/`Bar` 并继续下调基线 |
+| T3.2 session.editor 拆分 | **WIP** | **R987 L0** 冻结护栏（6397L/229M 只许减，5 组负控 + 真实 +1 行生产级负控）→ **R989 L1** hover 首搬（冻结 6338）→ **R990 L2** 抽共享骨架 `overlay.state`（无虚函数）+ hover 收敛（196→115 行）+ signature 复用（106 行），**冻结 6288**、严格单元 11 个、套件 62、计数 3828。骨架自身抓出并修掉双子类 `FContent` 重名。2 组负控证明复用真实 + 页控委托真接上。范式 = 状态自持 + 门面转发 + 共享标量骨架，零 context 层、零热路径改动。DoD「≤800 行」尚未达成，后续按同骨架搬 `Ref`、`Bar`（后者有 KeyOp 双向耦合，最后拆） |
 | T3.3 词法判据单源 | **DONE** | R919；新增 `code888.tui.lex`，删 4 份副本 |
 | T3.4 双语法引擎单源 / 16 语言 | **DONE** | R921；core `e995e31284`，`test_tui_syntax` 17/17 |
 | T3.5 死代码与双枚举清理 | **DONE** | R920；删 `editor.paste` 与 `TFileOpenVerdict` |

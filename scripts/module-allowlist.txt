@@ -1852,6 +1852,7 @@ code888.tui.editor.lsp.hover	nextpas.core.json.value	baseline	-
 code888.tui.editor.lsp.hover	nextpas.core.text.conv	baseline	-
 code888.tui.editor.lsp.hover	nextpas.core.text.replace	baseline	-
 code888.tui.editor.lsp.hover.state	code888.tui.editor.lsp.hover	baseline	-
+code888.tui.editor.lsp.hover.state	code888.tui.editor.lsp.overlay.state	baseline	-
 code888.tui.editor.lsp.hover.state	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.editor.lsp.hover.state	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.locations	code888.tools.lsp.codec	baseline	-
@@ -1859,6 +1860,8 @@ code888.tui.editor.lsp.locations	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.locations	nextpas.core.path	baseline	-
 code888.tui.editor.lsp.locations	nextpas.core.text.conv	baseline	-
 code888.tui.editor.lsp.locations	nextpas.core.text.replace	baseline	-
+code888.tui.editor.lsp.overlay.state	code888.tui.editor.lsp.requests	baseline	-
+code888.tui.editor.lsp.overlay.state	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.requests	code888.tui.editor.lsp	baseline	-
 code888.tui.editor.lsp.requests	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.requests	nextpas.core.json	baseline	-
@@ -1869,6 +1872,11 @@ code888.tui.editor.lsp.semantics	nextpas.core.json	baseline	-
 code888.tui.editor.lsp.semantics	nextpas.core.json.builder	baseline	-
 code888.tui.editor.lsp.semantics	nextpas.core.json.value	baseline	-
 code888.tui.editor.lsp.semantics	nextpas.core.text.conv	baseline	-
+code888.tui.editor.lsp.signature.state	code888.tui.editor.lsp.hover	baseline	-
+code888.tui.editor.lsp.signature.state	code888.tui.editor.lsp.overlay.state	baseline	-
+code888.tui.editor.lsp.signature.state	code888.tui.editor.lsp.requests	baseline	-
+code888.tui.editor.lsp.signature.state	nextpas.core.base	baseline	-
+code888.tui.editor.lsp.signature.state	nextpas.core.text.conv	baseline	-
 code888.tui.editor.lsp.symbols	nextpas.core.base	baseline	-
 code888.tui.editor.lsp.symbols	nextpas.core.json	baseline	-
 code888.tui.editor.lsp.symbols	nextpas.core.json.value	baseline	-
@@ -2478,8 +2486,10 @@ code888.tui.session.editor	code888.tui.editor.lsp.edits	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.hover	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.hover.state	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.locations	baseline	-
+code888.tui.session.editor	code888.tui.editor.lsp.overlay.state	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.semantics	baseline	-
+code888.tui.session.editor	code888.tui.editor.lsp.signature.state	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.symbols	baseline	-
 code888.tui.session.editor	code888.tui.editor.mouse	baseline	-
 code888.tui.session.editor	code888.tui.editor.navkey	baseline	-
