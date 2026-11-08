@@ -17,15 +17,16 @@
   飞行记录真源对账与崩溃恢复（R926–R930）、MCP 工具目录 schema 类型门
   （R943）、发布门全链修复（R944–R951）。
 - **编辑器整改弧**：R986 合入 main；随后并发 editor 深化 R990/R991
-  （`overlay.state` / `reference.state` / `session.editor` 共享骨架）一并纳入冻结。
+  （`overlay.state` / `reference.state` / `session.editor` 共享骨架）与 R992
+  （已完成的 LSP 全弧接入命令面板，PTY 验收）一并纳入冻结。
 - **真机可用性验收**：`e2e/accept-0.1.0.sh`（`make accept-0.1.0`）。
 
 ## 2. 完成判据（全部满足才算完成）
 
 | # | 判据 | 证据 |
 |---|---|---|
-| 1 | `FULL=1 make release-check` 在冻结 HEAD 上 **RC=0 / `release-check: PASS`** | `r951-release.log` 产品代码态 RC=0；冻结 HEAD 复跑见 §4/§6 |
-| 2 | 发布物逐字节可复现 | `package reproducible byte-identical (sha256 316f2d36e963c35365889fc3bf39ae25df9abf9db96703335563f9cca0eca545)` @ 冻结 HEAD；`build/code888-0.1.0.tar.gz` |
+| 1 | `FULL=1 make release-check` 在冻结 HEAD 上 **RC=0 / `release-check: PASS`** | **`40af81d7` 上 `v010-FINAL2-release.log` RC=0 / PASS**（本版判据达成）；历史 `r951-release.log` 产品代码态亦 RC=0 |
+| 2 | 发布物逐字节可复现 | `package reproducible byte-identical (sha256 b9011ba68b8c3646cc4675dcebff62c0e7eecf818f24fe87575c781f3e9fe89a)` @ 完整门 `40af81d7`；`build/code888-0.1.0.tar.gz`（发布脚本本体单跑曾得 `316f2d36…`，差异来自 R992 合入后重打包） |
 | 3 | 安装/version/--help 双跑一致 | `install DESTDIR staging double-run` + `code888 0.1.0 (phase6)` 一致 + `help double-run identical (73 lines)` |
 | 4 | core 消费检出干净且只读稳定 | `core tree clean (code888-core-main)` + `core worktree list stable (read-only)` |
 | 5 | 发布专属重型门全绿 | crash matrix 四阶段 / server e2e / smoke-tui / pty-fast / idle-cpu / stress-setmeta lost=0 / cancel-feeder / bench-check `fail=0` |
@@ -51,15 +52,20 @@
 
 ## 4. 冻结与标签
 
-- **冻结 HEAD = `v0.1.0` tag 所指向的 commit**（文档定稿后的最终 HEAD，
-  含 R990/R991 editor 重构 + `e2e/accept-0.1.0.sh`）。产品代码与构建产物
-  在此 HEAD 上重新编译验证（零警告）、真机验收复跑通过。文档定稿后不再
-  改动任何文件，tag 直接指向该 HEAD，保证「文档/门/tag」三者同一提交。
-- 完整发布门在冻结 HEAD 上复跑 RC=0 后打 `v0.1.0`（§6 记录最终取证）。
-  历史完整门 RC=0 见 `r951-release.log`；R951 之后仅 editor 三文件改动，
-  其影响面由 `test-lsp-overlay-state`(5/0/0) / `test-lsp-reference-state`(8/0/0) /
-  `test-editor-commands`(7/0/0) 增量门 @ 冻结 HEAD 覆盖，发布脚本本体 7 节
-  @ 冻结 HEAD PASS（`v010-release-body.log`）。
+- **冻结 HEAD = `40af81d7`（= `v0.1.0` tag 指向的 commit）**：含
+  R986/R990/R991/R992 editor 全弧 + `e2e/accept-0.1.0.sh` 真机验收 +
+  完成定义。产品代码与构建产物在此 HEAD 上由完整发布门重新编译验证
+  （binary 04:43 / package 04:44 均晚于最后提交 04:29）、真机验收复跑通过。
+  tag 之后的提交（含本文档的完成态滚动）默认属于 0.2，不改变 tag 指向。
+- **完整发布门在 `40af81d7` 上 `FULL=1 make release-check` RC=0 / `release-check: PASS`**
+  （`v010-FINAL2-release.log`：包 sha256 `b9011ba68…` 可复现、安装双跑、
+  core 干净检出只读稳定、全部 `test-full` 套件绿）。第一次冻结复跑曾因
+  shared host 双门并发高负载让 test-server 两条时序腿（C9 / SHUT）误红，
+  隔离独占复跑 3× 85/0/0（含这两条腿全绿、门限未放宽）后，第二次无竞争
+  独占门直接 RC=0。历史完整门 RC=0 见 `r951-release.log`。
+- **真机可用**：`sh e2e/accept-0.1.0.sh` 18/18 PASS @ 冻结 HEAD；发布包内
+  binary 与构建产物逐字节一致、解包直接跑通 `fake-reply`；daemon RPC-first
+  analyze、TUI 起屏复核通过。
 - `CHANGELOG.md` 是**滚动离线快照**（头部明写「真相源为 git 历史」），当前快照
   收录至 `10687391` 属既有滚动纪律，不是发布物缺陷；发布包内
   `NEXTPAS_CORE.rev` + git 历史 + 本文件共同提供可追溯性。为避免
@@ -77,9 +83,13 @@
 
 | 项 | 命令 | 结果 |
 |---|---|---|
-| 冻结 HEAD 完整门 | `FULL=1 make release-check` | 见下方回填 |
-| 冻结 HEAD 真机验收 | `sh e2e/accept-0.1.0.sh` | 18/18 PASS RC=0 |
-| 冻结 HEAD 发布脚本 | `sh scripts/release-check.sh` | 7 节 PASS RC=0，sha256 `316f2d36…` |
-| 冻结 HEAD editor 增量 | 3 门 | 5/0/0 + 8/0/0 + 7/0/0 |
+| 冻结 HEAD 完整门 | `FULL=1 make release-check` | **RC=0 / `release-check: PASS`** @ `40af81d7`（`v010-FINAL2-release.log`） |
+| 冻结 HEAD 真机验收 | `sh e2e/accept-0.1.0.sh` | **18/18 PASS RC=0** |
+| 冻结 HEAD 发布脚本 | `sh scripts/release-check.sh` | 7 节 PASS RC=0，sha256 `316f2d36…` → 完整门复打包为 `b9011ba68…` |
+| 冻结 HEAD editor 增量 | overlay/reference/commands 3 门 | 5/0/0 + 8/0/0 + 7/0/0 |
 | 冻结 HEAD 构建 | `make code888` | RC=0，0 warning |
-| 标签 | `git tag -a v0.1.0` | 见下方回填 |
+| 发布包内 binary | `cmp` + 解包直接跑 | 逐字节一致 + `fake-reply` RC=0 |
+| 标签 | `git tag -a v0.1.0 -F … 40af81d7` | **已落地**（annotated，`git cat-file -t v0.1.0` = tag） |
+
+**结论：以上判据全绿 + `v0.1.0` 标签落地 → 0.1.0 完成。M14 / core landing /
+编辑器 TODO 属 0.2 及以后，不是本版未完。**

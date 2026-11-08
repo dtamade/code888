@@ -16031,3 +16031,14 @@
 - 真 PTY 抓到并修：fuzzy 原只匹配 Name，用户得背 /editor.*；改 Name 未命中再匹配中文 Desc → 「LSP」「语义」「开关」直达。`docs/user-guide.md` §5.3 写清三步。新增可重放 `make check-lsp-ui`（真 TTY 两轮均 PASS）。
 - 门测：test_editor_commands 7/7（含中文过滤、两开关 Enter 派发）、test_lsp_assembly 5/5（新增端到端开关腿）、负控删分流精确红→还原绿。全门：test-tui 63 套件 rc=0、1MiB 12/12（p50 460/p99 561µs）、G3F 9/9、异常 8/8、smoke-quick PTY、check-core、结构门、四静态门、docs/diff 全绿。
 - 文档：STATUS §1/§2 T6 段、CONTRACT §100、user-guide §5.3、本记录。默认仍关（用户已定策略），但 UI 可开、状态可见、无 server fail-soft。
+
+### 0.1.0 DONE / RELEASED（2026-11-09，`v0.1.0` tag）
+
+**用户目标「项目能正常使用、彻底完成」已达成**。此前把「持续修门→台账→Ready/BLOCKED」当推进，从未给出不可移动的完成终点，也未证明「拿到就能用」；本轮按完成收口。
+
+- **真机可用**（`e2e/accept-0.1.0.sh`，`make accept-0.1.0`）：全新隔离 HOME、零 API key、零配置、fake provider，18/18 PASS——version/help/doctor、一问一答 `fake-reply`、session list(plain+json)/state/verify(`ok=TRUE errors=0`)/replay/export 脱敏、server schema/permission/worktree/mcp/workflow/completion、`-c` 续接后二次 verify。负控坏二进制 RC=91、二跑幂等、临时 HOME 自动清理。daemon RPC-first analyze `fake-reply` RC=0 + RPC verify ok；TUI PTY 进备用屏渲染不崩。发布包内 binary 与构建产物逐字节一致、解包直接跑通。
+- **完整门**：`FULL=1 make release-check` **RC=0 / `release-check: PASS`** @ `40af81d7`（`v010-FINAL2-release.log`；binary 04:43/package 04:44 晚于最后提交 04:29，验的是当前代码）。包 `sha256 b9011ba68…` 逐字节可复现、安装双跑、core 干净检出只读稳定、全部 test-full 套件绿。第一次冻结复跑曾因 shared host 双门并发高负载让 test-server 两条时序腿（C9 / SHUT）误红；隔离独占复跑 3× 85/0/0（含这两条腿全绿、门限未放宽），第二次无竞争独占门直接 RC=0。
+- **发布脚本**：`sh scripts/release-check.sh` 7 节 PASS（构建零警告 / 安装双跑 / 包可复现 / core 干净）。冻结 HEAD editor 增量 3 门 5/0/0 + 8/0/0 + 7/0/0；`make code888` 零警告。
+- **完成标记**：`git tag -a v0.1.0 -F … 40af81d7`（annotated，`git cat-file -t v0.1.0` = tag，`git describe --tags HEAD` = v0.1.0）。完成定义单源 `docs/plans/RELEASE-0.1.0.md`：范围冻结 + 9 条判据 + §6 最终取证 + §3 把 M14 / core landing / 编辑器 TODO / 可观测性 / core rope 明确移到 0.2。
+- **§0 活表**改为「0.1.0 DONE / RELEASED、下一刀=无、后续属 0.2」。tag 之后的文档滚动提交不改 tag 指向；工作台干净。
+- 纪律：`CHANGELOG.md` 为滚动离线快照，不滚（避免改发布物 sha 触发重新冻结）；门限/SLO 零放宽。
