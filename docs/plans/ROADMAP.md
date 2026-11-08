@@ -18,7 +18,7 @@
 | **节奏** | 持续打磨：每轮先找最大痛点 → 失败优先门测 → 实现 → 负控 → 三仓对照 → 文档同步 → 复合全量/重门 → 显式列文件提交。一次一刀，不做游离任务。 |
 | **模块主干** | M1–M13 DONE；**M14 codelink 适配轨被外部依赖阻塞**（hub 五问 Q-H1…Q-H5 + staging 联调窗口），解除前不推进。见 §1.3 / §4。 |
 | **编辑器整改弧** | **已合入 main**（2026-11-08，R986）：63 张整改卡 44 DONE / 3 BLOCKED / 16 TODO；T6 LSP 全弧（含 T6.4 最佳形态）已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)。下一刀候选 = T3.2 拆分 `session.editor.pas`（6397 行，结构门当前未覆盖）+ T3.6/3.7/3.8 依赖链；T5.1/5.2/5.3 仍 BLOCKED（core main 脏项未清）。 |
-| **当前轮** | **S1 发布门（主线）**：R944–R949 六刀已提交，逐条修掉首次发布门暴露的真问题：`fcce5b0f` core 解析单源 → `620837b0` 发布门 note 过滤 → `89918c46` bench 残留 uses → `8fb0a85b` editor 门按 core T2.4 rope 架构重标定 → `62a70feb` session.open SLO 改用 bench 自述的 CPU 口径。`FULL=1 make release-check` **最终重跑中**，结果待回填。 |
+| **当前轮** | **S1 发布门（主线）**：R944–R951 七刀已提交，逐条修掉首次发布门暴露的真问题（core 解析单源 / 发布门 note 过滤 / bench 残留 uses / editor 门按 core rope 重标定 / session.open SLO 改 CPU 口径 / **R951 模型切换不再每次同步落盘**）。`FULL=1 make release-check` **最终重跑中**，结果待回填。 |
 | **工作台** | **干净**（R944 显式列 4 文件提交后 `git status --porcelain` 为空）；§0 本表随 S1 推进即时更新。 |
 | **最近 5 刀（已提交）** | **R944 core 解析单源（S1 起手）** `fcce5b0f` · R943 MCP schema 类型门 `32af992a` · R941 测试临时目录收敛 core `TempDir` 单源 + 新静态门 `3f469983` · R940「合法但不脱敏」门测独立腿 `1d06cb13` · R937 脱敏热路径词首快门 2.8x + core.bench `574663b7`。 |
 | **已纠正** | R942 曾把修复放在 core 任务分支 `4af146ddfa` + 本地 detached cherry-pick，code888 仓库只有文档、`src/` 零改动，却写成「完成」。已撤销本地 cherry-pick（消费 worktree 复位 `e995e31284`、干净）、改正 §3.62/台账；core 分支保留为独立反哺证据、**未 landing**。真正落本仓的是 R943。 |

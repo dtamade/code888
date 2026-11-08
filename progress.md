@@ -15982,3 +15982,12 @@
 - 门测：新增 `test_lsp_overlay_state` 5/5；负控 ① 改骨架 `IsStale` → 新门测 2 腿 + 既有 hover_state 1 腿同时红（复用真实）；② 删页控 Sig 委托 → sig_wiring 3 腿红。均还原绿。
 - 全门：确定性门全绿、1MiB 12/12（p50 411/p99 484µs）、G3F 9/9、异常 8/8、结构门 11 严格+1 冻结+5 负控、四静态门、docs/diff。**基线既有 flake 对照**：`test-tui` 聚合的 T-23 时序腿偶红，用未改动 main 归档跑同一聚合同样红、同 21 绿套件 → 与本刀无关；单独重跑 133/0 + 241/0 全绿。
 - 文档：STATUS §1/§2、CONTRACT §98、本记录。T3.2 保持 WIP，下一刀按同骨架搬 `Ref`（需处理 problem 行映射），`Bar` 因 `KeyOp` 双向耦合最后拆。
+
+### R951 — T-23 模型切换不再每次同步落盘（S1 最后一处红）
+
+- 触发：`FULL=1 make release-check` 在 `test-tui-nested` 红 `model selection bridge (T-23) switch <= 10ms (14ms)`；5 次隔离 + 整体重试全红（非负载 flaky，21 次取最优仍 12–17ms）。
+- 两级 `TInstant` 插桩（全部逐字节还原）：`TRuntimeBridge.SelectModel assembly_ms=30..98 mirror_ms=0` → `TSession.RecordModelSelection` 的 `FlushPendingOutside(True)` = **15.5–31.4ms/次**（`FEventFile.Sync` + meta 原子 rename）。中间态 `AForceSync=False` 仍 12–17ms（rename 本身慢）。
+- 修法：`RecordModelSelection` 锁内只置 `FMetaDirty`（同值早退），切换路径零 IO；落盘交既有耐久边界（R901 析构 `HasUnsavedPersistence` / turn 结束 `FlushPersist` / `EnableSessionPersist` / `SaveMeta`）。两个 T-23 门测与 `TestModelSelectionPersist` 都在 `S.Free` 后读盘，语义不变；本进程即时可见由 `SetMirror` 内存镜像保证。
+- 证据：T-23 5/5 + 3/3 RC=0；`test-tui-nested` RC=0；`test_session` **254/0/0**；负控恢复 `FlushPendingOutside(True)` → T-23 红 14ms、还原绿；静态门全绿。
+- 诚实边界：跨进程 `session list` 在下次 Flush 前可能读到上一选择值（可见性延迟，非数据丢失），登记为后继。
+- `FULL=1 make release-check` 从 `eb400d1b` 最终重跑（`r951-release.log`），RC 待回填。
