@@ -174,11 +174,37 @@ done
 {
   print_header
   echo "== harness output (best-of-$ROUNDS; bench-check 按 case 取最优 BENCHSTAT) =="
+  echo "== R949: session.open.* BENCHSTAT median_us 采用 RESULT cpu_median_ms 口径 =="
+  echo "==      (bench_session_open.lpr 头注 §T-11: 墙钟受 loadavg ~20 干扰，CPU 才是反回归可比量) =="
   ROUND=1
   while [ "$ROUND" -le "$ROUNDS" ]; do
     RLOG="$LOG_DIR/bench-session-open-$TS-r$ROUND.log"
     echo "## round $ROUND"
-    grep '^BENCHSTAT ' "$RLOG" || true
+    # CPU 口径注入：RESULT 行的 cpu_median_ms 按 case+size 配对，覆盖
+    # 同名 BENCHSTAT 的 median_us（S/T 门目标不变，仅换可比量）。
+    # 原始 RESULT 行同时附入 gate 文件作为证据，供审计与负向门核对。
+    awk '
+      /^RESULT session\.open\./ {
+        case_=$2; size=$3; cpu="";
+        for (i=4;i<=NF;i++) if ($i ~ /^cpu_median_ms=/) { split($i,a,"="); cpu=a[2] }
+        if (cpu != "") cpu_ms[case_ "/" size]=cpu+0
+        print
+        next
+      }
+      /^BENCHSTAT session\.open\./ {
+        name=$2
+        if (name in cpu_ms) {
+          us=cpu_ms[name]*1000
+          line=$0
+          sub(/median_us=[0-9.]+/, "median_us=" us, line)
+          print line " CPU_EVIDENCE=cpu_median_ms=" cpu_ms[name]
+        } else {
+          print $0
+        }
+        next
+      }
+      { print }
+    ' "$RLOG"
     ROUND=$((ROUND + 1))
   done
   echo "== raw round logs =="
