@@ -169,7 +169,7 @@ rm -rf "$stage"
 寄存器/编码/鼠标都照常工作。LSP 诊断、跳转、重命名、格式化、语义高亮与
 inlay 虚拟文本默认关（零进程），可在 TUI 里直接打开，无需记环境变量：
 
-1. `Ctrl+Shift+P`（或 `Ctrl+K`）打开命令面板；
+1. `Ctrl+Shift+P` 打开命令面板（`Ctrl+K` 是帮助面板，别混淆）；
 2. 输入 `LSP` 过滤，选 **「⚙ LSP 开关」**（`/editor.lspToggle`）→ 状态行提示
    `LSP 已开启 · server 就绪`；若无对应语言的 server，提示
    `未检测到对应语言的 server（编辑器照常可用）`，不会崩、不会卡；
