@@ -6177,3 +6177,8 @@ G3F 能力矩阵由 7 行扩到 **9/9 行**（T6.3 七行 + T6.4 semantic/inlay 
 
 STATUS.md 的 T3.2 状态由 `TODO` 改为 `WIP`（不虚报 DONE）：63 卡分布
 44 DONE / 3 BLOCKED / 1 WIP / 15 TODO。
+
+**生产级负控（R987 补证）**：不是只用合成单元，而是往**真实**
+`session.editor.pas` 临时插入 1 行 → `check-editor-structure` 精确红
+`6398 行 > 6397`，还原 6397 行后绿。证明护栏确实看守着这个文件，
+而非只验证了自己的负控生成器。
