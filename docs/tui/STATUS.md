@@ -47,6 +47,15 @@ inlay。本刀补齐产品化最后一公里：
 - 门测：`test_editor_commands` 7/7、`test_lsp_assembly` 5/5（新增端到端
   开关腿：默认关→UI 开→回调/ensure/新端口 DidOpen→关→语义独立开关）
   + 负控删分流精确红。全门绿（详见 CONTRACT §100）
+**主仓落地后验收（R992 @ `bef5a8f9`，2026-11-09）**：`make accept-0.1.0`
+**PASS 18/18 user-facing CLI checks**（fresh HOME、无 API keys）；
+`make check-lsp-ui` 真 PTY 两开关可达 PASS；`code888 --version`/`--help`
+OK；`make test-tui` 63 套件 rc=0；`check-editor-1m` 12/12（p50 422 /
+p99 529µs）；G3F 9/9、T6.5 异常 8/8、`check-core`、结构门 12 严格 +
+1 冻结 6217L、四静态门、`smoke-quick` 真 PTY、`docs-check`/`diff --check`
+全绿。`code888 doctor --format json` 严重失败项 **0**。
+主仓 HEAD/ref/index 三方一致、工作树干净；并行写者的发布门全程未触碰。
+
 **上一轮（R991）**：T3.2 **L3 最佳实践** —— 按共享骨架搬 `References`。
 实测发现它与 Hover/Sig **判据不同**（陈旧只有 2 项版本校验、不校验 caret/pos；
 成功只 Active 不增 applied），故**不硬塞骨架**：给骨架加并列窄方法
