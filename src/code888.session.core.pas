@@ -1519,10 +1519,7 @@ end;
 { T-23：模型/强度选择记录（RecordProvider 同形：变化才落盘、非持久静默）。
   模型名按调用方已校验的线上名存储；'' 表示沿 provider 缺省。 }
 procedure TSession.RecordModelSelection(const AModel, AEffort: string);
-var
-  NeedFlush: Boolean;
 begin
-  NeedFlush := False;
   FMu.Acquire;
   try
     if (FModelName = AModel) and (FEffort = AEffort) then
@@ -1530,15 +1527,20 @@ begin
     FModelName := AModel;
     FEffort := AEffort;
     if FPersist then
-    begin
-      FMetaDirty := True;
-      NeedFlush := True;
-    end;
+      FMetaDirty := True;   { R951：置脏即返回，落盘交既有耐久边界 }
   finally
     FMu.Release;
   end;
-  if NeedFlush then
-    FlushPendingOutside(True);
+  { R951：选择面切换不再同步落盘。旧实现每次 FlushPendingOutside(True)
+    强制 FEventFile.Sync + meta 原子 rename，实测本机 18–31ms/次，
+    T-23「切换 ≤10ms、不重启」契约在持久会话上物理不可达（21 次取
+    最优仍 12–17ms）。FMetaDirty 已由上方置位，落盘交给既有耐久边界：
+    析构 HasUnsavedPersistence(R901) / turn 结束 FlushPersist /
+    EnableSessionPersist / 显式 SaveMeta。两个 T-23 门测均在 S.Free
+    之后读盘，语义不变；TestModelSelectionPersist 同理。
+    本进程选择即时可见性由 TRuntimeBridge.SetMirror 的内存镜像保证；
+    跨进程 session list 在下一次 Flush 前读到上一值（已登记边界）。
+    不做任何 IO；值未变化时在锁内早退（同值连切零开销）。 }
 end;
 
 procedure TSession.EmitWorkspaceChanged(const AOp, AWorktreeId: string);
