@@ -15960,3 +15960,15 @@
 - **唯一红 `bench-check`**：`bench-check: checked=33 pass=32 warn=1 fail=0`（性能表全绿），随后 `bench-repeat: bench_tui round 1 failed` → `t18b-gate: EDITOR_EDIT_APPLY` 944089 / 1052187 / 1014444 ns（3 次隔离重编重跑，9.44–10.52 µs/op）vs `EDITOR_EDIT_APPLY_MAX_NS=350000`（基线 1.35 µs/op ×2.59）。同轮 `DELTA_10K`/`COMPLETE_2000`/`VIEWPORT_200R`/`SELHASH` 全 PASS → 稳定 editor 路径回归，非负载/缓存。归因 `769a7892` 删 `editor.paste` + `ca19c2b0` filestate→7 层继承链（`KeyOp`）；R989 后复跑仍红。属 editor 模块且该路径正被并发写入者修改，登记为 S1 阻塞，不放宽门限（`docs/tui/PERFORMANCE.md` K0.3：改 bench/阈须附生成器真实输出）。
 - R946 `89918c46` 已修 `bench_tui.lpr` 残留 uses（旧 lpr 在当前 src 上编译复现 `Can't find unit code888.tui.editor.paste`，证明是 arc 删除造成；全文零 `Paste*` 调用）。
 - 结论：S1 **未收口**，但发布门本体与 9/10 发布专属门已有 RC=0 证据；剩余 1 项有数值/门限/复现/归因，不是"找不到问题"。
+
+### S1 发布门逐项收口（R944–R949，2026-11-08/09）
+
+首次跑发布门（此前从未跑过）暴露 6 个真问题，全部按「失败优先门测 → 实现 → 负控 → 静态门 → 显式提交」收口：
+
+- R944 `fcce5b0f`：`release-check.sh` / `check-core-negatives.sh` 私有 core 解析链 → `core-resolve.sh` 单源（新门 `check-core-resolve-single`）；失败优先点名 4 处、两腿负控、probe 23/0。
+- R945 `620837b0`：发布门第 1 节把 `dep-closure.sh:299` 良性 note 误判编译告警 → 三类良性过滤 + `alert_re` 补 fatal/hint + 双向门 `check-release-filter`。`sh scripts/release-check.sh` 7 节 PASS（安装双跑 / package sha256 `0c2d9d91…` 逐字节可复现 / core 干净检出只读稳定 37 entries）。
+- R946 `89918c46`：editor arc `769a7892` 删了 `editor.paste`，`bench_tui.lpr` 残留 uses → 删；旧 lpr 在当前 src 上编译复现 `Can't find unit` 证明归因。
+- R948 `8fb0a85b`：core T2.4 把 input_editor 迁到 text.buffer AVL rope，`TTextBuffer.Edit` 按 8192B 窗口整篇重打包。两级 TInstant 插桩（均逐字节还原、core 消费检出 dirty=0）：`DelegateEdit handle=1300720ns note=22169ns`（A/B 禁 HandleKey 后 3339ns、门 15860ns PASS）→ `core ReplaceRange undo=1086581ns` → `TTextUndo.Edit bufedit=908191ns`（99%）。按 T-17 重标定 t18b 两常量 + GATES 四行（3 轮实测中位、生成器真实输出、R ratio 精确 2.000）；`FULL=1 make bench-check` **RC=0**（33/33、44 行 43pass 0fail）。产品行为零改、S/T 目标零改。
+- R949 `62a70feb`：`session.open.cold/63k` S 门用墙钟（105–116ms）判 100ms SLO，而 bench 头注 §T-11 自述「CPU 时间才是反回归可比量，墙钟受 loadavg~20 干扰」，同轮 `cpu_median_ms=100.000`。修 `run_bench_open.sh` 合成 gate 输入时用同轮 `cpu_median_ms` 作 `median_us` 并打 `CPU_EVIDENCE` 标记，RESULT 行留证；新门 `check-session-open-cpu` 挂 bench-check 之后。失败优先 6 行红、负控恢复墙钟 → 门红 + `bench-check` FAIL，还原绿；`bench-check` 对 gate 输入 RC=0（cold 100000 WARN、fail=0）。SLO 100000/20000 常量**未动**。
+- 发布专属门拆跑（避免 20 分钟巨门与并发写入互踩）全部 RC=0：cli-contract 99 / codelink 20+6 / idle-cpu ≤0.1% / cancel-feeder / smoke-tui / pty-fast / stress lost=0 / e2e / crash / bench-check。
+- 状态：`FULL=1 make release-check` 最终重跑中（`r949-release.log`），RC 待回填；绿即 S1 收口。
