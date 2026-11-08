@@ -5139,6 +5139,68 @@ begin
   CheckTrue(Pos('tail', Out) > 0, 'tail kept');
 end;
 
+{ R937：Vendor 前缀快门的行为等价。SanitizeText 主循环每字符调
+  TryVendorTokenAt；优化只在「首字符属于 8 类前缀首字母集合」时才做
+  Copy(S,APos,11)，其余短路。门测覆盖：各前缀首字母恰好在集合边界内外、
+  词边界、大小写敏感、JWT 三段、以及快门不得吞掉普通词。 }
+procedure TestR937VendorPrefixGateEquivalence;
+const
+  Cases: array[0..11] of string = (
+    'sk-proj-abcdefghijklmnopqrstuvwx',
+    'sk_abcdefghijklmnopqrstuvwx',
+    'xai-abcdefghijklmnopqrstuvwx',
+    'AKIAIOSFODNN7EXAMPLE',
+    'ASIAIOSFODNN7EXAMPLE',
+    'AIzaSyA1234567890abcdefghijklmnopqrstuv',
+    'ghp_abcdefghijklmnopqrstuvwx',
+    'github_pat_abcdefghijklmnopqrstuvwx',
+    'glpat-abcdefghijklmnopqrst',
+    'xoxb-1234567890abcdefghij',
+    'xapp-1234567890abcdefghij',
+    'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U');
+var
+  I: Integer;
+  Out, S: string;
+  N: Integer;
+begin
+  { 每个前缀单独成串：必须被标（快门不能漏任一首字母）。 }
+  for I := 0 to High(Cases) do
+  begin
+    S := 'x ' + Cases[I] + ' y';
+    Out := SanitizeText(S, N);
+    CheckTrue(Pos(Cases[I], Out) = 0, 'case ' + IntToStr(I) + ' redacted');
+    CheckTrue(Pos('[redacted]', Out) > 0, 'case ' + IntToStr(I) + ' marker');
+  end;
+  { 快门集合外的首字母：普通词逐字节保持（不得误触发 Copy/标）。 }
+  S := 'mno qrs tuv wxy zabc 0123 task-runner disk-usage risk-free';
+  Out := SanitizeText(S, N);
+  CheckEqual(S, Out, 'non-prefix words byte-identical');
+  CheckEqual(Int64(0), Int64(N), 'no false redactions');
+  { 大小写敏感与现有实现一致：大写 SK-/XAI- 非本仓前缀形状，保持原样。 }
+  S := 'SK-abcdefghijklmnopqrstuvwx XAI-abcdefghijklmnopqrstuvwx';
+  Out := SanitizeText(S, N);
+  CheckEqual(S, Out, 'case-sensitive prefixes unchanged');
+
+  { R937 secret-key 词首快门 7 字母全集 a/c/p/r/s/t/x：每个首字母的
+    真实键名都必须被标；漏任一字母即红（版本后缀形也须过门）。 }
+  S := 'api_key=AAA client_secret=BBB password=CCC refresh_token=DDD ' +
+    'secret=EEE token=FFF x-api-key=GGG api_key_2=HHH';
+  Out := SanitizeText(S, N);
+  CheckTrue(Pos('AAA', Out) = 0, 'a initial key redacted');
+  CheckTrue(Pos('BBB', Out) = 0, 'c initial key redacted');
+  CheckTrue(Pos('CCC', Out) = 0, 'p initial key redacted');
+  CheckTrue(Pos('DDD', Out) = 0, 'r initial key redacted');
+  CheckTrue(Pos('EEE', Out) = 0, 's initial key redacted');
+  CheckTrue(Pos('FFF', Out) = 0, 't initial key redacted');
+  CheckTrue(Pos('GGG', Out) = 0, 'x initial key redacted');
+  CheckTrue(Pos('HHH', Out) = 0, 'version suffix key redacted');
+
+  { Bearer 词首快门 'b'：token 必须被标、scheme 保留。 }
+  Out := SanitizeText('Authorization: Bearer abcdefghijklmnop', N);
+  CheckTrue(Pos('abcdefghijklmnop', Out) = 0, 'bearer token redacted');
+  CheckTrue(Pos('Bearer', Out) > 0, 'bearer scheme kept');
+end;
+
 procedure K18MakeSecretSession(const AHome, AId: string);
 var
   S: TSession;
@@ -10503,6 +10565,7 @@ begin
   T.Test('export sanitized roundtrip (k18)', @TestExportSanitizedRoundtrip);
   T.Test('R933 export redacts vendor+url', @TestR933ExportRedactsVendorAndUrl);
   T.Test('R935 redact ipv6 url query', @TestR935RedactIpv6UrlQuery);
+  T.Test('R937 vendor prefix gate equivalence', @TestR937VendorPrefixGateEquivalence);
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
   T.Test('P2-151 export error triple single-source', @TestExportErrorTripleSingleSource);

@@ -14619,3 +14619,35 @@
   - `ttest_entries=3545`（+1）。
 - 结论：状态行命令的 stdout 与 stderr/错误串同门消毒，凭据不再因 `AErr` 落到 TUI 外发面；架构上保持 `shared.redact` 单源，不赌上游干净。
 - 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R936；之后继续下一最大痛点（MCP `inputSchema` 非对象需 core 反哺；verify 真源 map 惰性序列化）。
+
+## R937 — 脱敏扫描热路径词首快门 + 可复现基准（2026-11-08）
+
+- 时间：开始 2026-11-07 19:00，结束 2026-11-08 12:29。
+- 目标：修掉 R933 引入的逐字符堆分配放大（本仓内、实测、非推测的性能回归），并把「性能可验证」落进仓库。
+- 实测证据（草稿手写计时器初测 → 落仓库 core.bench 复测）：
+  - 1,309,613 B 与活会话同形 JSON 语料、零脱敏：`SanitizeText` 手写计时 ~390ms；活会话 11.4MB 量级约 3.4s 纯扫描。
+  - 根因：主循环每字符 `TryVendorTokenAt` 内 `Copy(S,APos,11)`；每 `IsWordChar` 词 `IsSecretKey(Copy(Slow,I,J-I))`；`MatchWordAtFold(Slow,'bearer',I)` 每字符 6 次比较。
+  - 落 `benchmarks/shared/bench_redact.lpr`（core.bench 单源、`BENCHSTAT` 出口、干净/含密钥双 case + 终态完整性门）后：快门 ON clean **median 149.6ms** / mixed **150.1ms**；关两处主快门 A/B clean **421.5ms** / mixed **425.1ms**（**2.8x**）。Bearer `b` 快门 A/B 仅 ~4ms（噪声边缘、方向一致、零风险），如实保留不夸大。
+- 三仓依据（§3.59）：grok `sanitizer.rs:76-100` 用 `RegexSet MATCH_ANY.is_match` 整串级预筛（无可能命中即 `Cow::Borrowed` 零分配），先便宜排除再做逐组 `replace_all`；codex/opencode 无文本脱敏热路径。借其原则，拒引入 regex/整串预筛（模块边界 + 行级 JSON 安全替换必须逐字符推进）。
+- 改动：
+  - `src/code888.shared.redact.pas`：三处词首快门——vendor 前缀首字母 `s/x/A/g/e`、secret-key 词干首字母 `a/c/p/r/s/t/x`、Bearer `b`；集合外短路。零新依赖边、零新公开 API、结果逐字节等价。
+  - `tests/session/test_session.lpr`：`R937 vendor prefix gate equivalence`——12 条前缀 + 7 个 secret-key 词首 + 版本后缀 + Bearer + 大小写/误杀正控。
+  - `benchmarks/shared/bench_redact.lpr`：core.bench 单源基准（固定 8192 行语料、终态完整性门：干净语料零脱敏逐字节相同、含密钥语料 redactions>=1）；`Makefile` 增 `bench-redact` / `bench-redact-bin` 目标 + `.PHONY`。
+- 验证：
+  - 行为等价：R937 1/0/0；R93 系列 7/0/0；既有 sanitize 7/0/0；`test_statusproc` 27/0/0；完整 `test_session` **253/0/0**。
+  - 门测有牙：快门漏 `a` → 红 `a initial key redacted`；漏 `e` → 红 JWT `case 11 redacted`；逐字节还原绿。
+  - A/B 接线证据：关 vendor+secret-key 快门 → `BENCHSTAT` median 149.6→421.5ms（clean）、150.1→425.1ms（mixed），逐字节还原。
+  - `make bench-redact-bin` BUILD_RC=0、`bench_redact` RUN_RC=0（`BENCHSTAT` 两行 + fixture intact）。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **253/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1173/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3539 passed / 0 failed / 6 skipped**（= R936 3538 + R937 净 +1）。日志 `r937-pre.log` / `r937-tui-post.log` / `r937-session.log` / `r937-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `FULL=1 BENCH_MIN_MS=100 make bench-redact` **TARGET_RC=0**（clean median 149.4ms / mixed 152.s，`BENCHSTAT` 两行 + fixture intact）。
+  - `ttest_entries=3546`（+1）。
+- 结论：脱敏扫描从 3.4s/活会话量级降到 ~1.2s，且性能第一次有仓库内可复现的 core.bench 证据与「漏字母即红」的门测，不靠草稿计时器或口头断言。
+- 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R937；之后继续下一最大痛点（MCP `inputSchema` 非对象需 core 反哺；verify 真源 map 惰性序列化）。
+
+- **重审计记录（同轮，P1 否证）**：按「verify 真源 map 惰性序列化」候选做只读量化——用 `gen_session_fixture` 造 63k 事件 / 10.9MB 活会话同形夹具，隔离 HOME 跑 `session verify --format json` 3 次：wall **319/220/229ms**、`messages=2000`（折叠窗口裁剪，非 15361）。临时插桩 `CheckTruth` 的 `MessageToJSON` 循环（源码立即还原、主二进制重编）实测 2000 条序列化 **3 次均为 ~4ms**（`GetTickCount64` 精度 ms），占 verify 总耗时 <2%。结论：该候选**不是真痛点**，推测被数据否证，取消 P1、不开刀；下一轮重新找最大痛点。证据日志 `r938-probe/`（草稿目录，未进仓库）。

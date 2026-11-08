@@ -196,6 +196,17 @@ begin
     Exit;
   if (APos > 1) and IsWordChar(S[APos - 1]) then
     Exit;
+  { R937 快门：8 类前缀的首字母全集 = s(sk-/sk_)、x(xai-/xox/xapp)、
+    A(AKIA/ASIA/AIza)、g(gh*/github_pat_/glpat-)、e(eyJ)。实现内所有前缀
+    字面量大小写敏感，故不含大写 S/X/G/E。主循环每个未跳过字符都会调本
+    函数；先把绝大多数的普通字符短路，避免每字符无条件 Copy(S,APos,11)
+    的堆分配（1.3MB 纯文本实测 ~390ms；活会话 11MB 量级约 3.4s）。
+    集合改动必须同步本函数前缀表与门测 R937 的 12 条语料。 }
+  case S[APos] of
+    's', 'x', 'A', 'g', 'e': ;
+  else
+    Exit;
+  end;
   Prefix := Copy(S, APos, 11);
   if (Copy(Prefix, 1, 3) = 'sk-') or (Copy(Prefix, 1, 3) = 'sk_') then
   begin
@@ -629,8 +640,9 @@ begin
         Continue;
       end;
     end;
-    { Bearer 令牌：留 scheme，吞 token }
-    if MatchWordAtFold(Slow, 'bearer', I) then
+    { Bearer 令牌：留 scheme，吞 token。R937 词首快门：'bearer' 只在
+      Slow[I]='b' 时才可能命中，避免每字符做 6 次逐字比较。 }
+    if (Slow[I] = 'b') and MatchWordAtFold(Slow, 'bearer', I) then
     begin
       J := I + Length('bearer');
       if (J <= Length(S)) and ((S[J] = ' ') or (S[J] = #9)) then
@@ -662,7 +674,13 @@ begin
       J := I;
       while (J <= Length(S)) and IsWordChar(S[J]) do
         Inc(J);
-      if IsSecretKey(Copy(Slow, I, J - I)) then
+      { R937 词首快门：IsSecretKey 的 24 个词干首字母全集 = a/c/p/r/s/t/x
+        （StripSecretVersionSuffix 只剥尾部，首字母不变）。主循环每个
+        IsWordChar 词都会 Copy(Slow,I,J-I) 分配词串再查表；先短路绝大多数
+        普通词（JSON 密集文本里 id/kind/payload/role/text 等全不在集合内）。
+        集合改动必须同步 IsSecretKey 词表与门测 R937 等价语料。 }
+      if (Slow[I] in ['a', 'c', 'p', 'r', 's', 't', 'x']) and
+        IsSecretKey(Copy(Slow, I, J - I)) then
       begin
         K := J;
         { JSON 引号键（"key" / \"key\"）：吞收尾引号再找分隔符 }

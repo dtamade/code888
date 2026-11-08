@@ -1320,6 +1320,30 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`src/code888.tui.statusproc.pas`（`TStatusCmdRunner.FinishRun`）、`tests/tui/test_statusproc.lpr`（`R936 finish run redacts error`：首败落地 + `cmd_err=` 样式保留 + URL 凭据/secret 零出现 + marker）。负控：① 恢复 `FPendErr := AErr` → R936 腿红；② 移除 `AText` 脱敏 → 既有 K107 腿红（证明两半各自被钉住）；逐字节还原 `test_statusproc` **27/0/0**。
 
+### 3.59 脱敏扫描的热路径预筛（R937，2026-11-08）
+
+> 触发（实测，非推测）：R933 在 `SanitizeText` 主循环每个未跳过字符调用
+> `TryVendorTokenAt`（内部无条件 `Copy(S,APos,11)` 分配 11 字节前缀），
+> 每个 `IsWordChar` 词调用 `IsSecretKey(Copy(Slow,I,J-I))`（再分配词串 +
+> `StripSecretVersionSuffix`）。落 `benchmarks/shared/bench_redact.lpr`
+> （core.bench 单源、1.3MB 与活会话同形 JSON 语料）实测干净文本
+> **149ms**、活会话 11MB 量级约 1.3s 纯扫描开销。R933/R935/R936 只验证
+> 正确性，未量测它引入的分配放大。
+
+| 维度 | 三仓真源行为 | code888 R937 前 | R937 后 |
+|---|---|---|---|
+| 预筛架构 | **grok** `sanitizer.rs:76-100` 用 `RegexSet MATCH_ANY.is_match(input)` 做**整串级**预筛：10 组模式无一可能命中即 `Cow::Borrowed(input)` 零分配返回；命中后才逐组 `replace_all`。先便宜排除、再做重活 | 逐字符扫描，无预筛；每个字符/词都分配临时串 | 三处**词首快门**：vendor 前缀首字母 `s/x/A/g/e`、secret-key 词干首字母 `a/c/p/r/s/t/x`、Bearer `b`；集合外直接短路。与 grok 的「先便宜排除」同思想，但粒度是单字符而非整串（本仓无正则引擎、且必须逐行做 JSON 安全替换） |
+| 依赖纪律 | grok 依赖 `regex` crate（RegexSet 编译期缓存）；**codex** 与 **opencode** 均无文本脱敏热路径（前者只结构化 URL 脱敏、后者按 part 字段打标） | `shared.redact` 不 `uses` core.http/core.regex（模块边界），纯扫描 | 不变：零新依赖边、零新公开 API，快门只是主循环内的 `case`/`in` 判定 |
+| 回归证据 | grok 以单测钉模式形状、无吞吐门 | 无 bench，只有正确性门测 | `make bench-redact` 落仓库（core.bench `BENCHSTAT` 出口 + 终态完整性门：干净语料零脱敏且逐字节相同）；关两处主快门 A/B：clean **149.6ms→421.5ms**、mixed **150.1ms→425.1ms**（2.8x）。`R937 vendor prefix gate equivalence` 用 12 条前缀 + 7 个词首 + 版本后缀 + Bearer 钉住结果等价：漏 `a` 红 `a initial key redacted`、漏 `e` 红 JWT `case 11`。 |
+
+**borrow / reject**：
+- **借** grok `MATCH_ANY` 的「先便宜排除、再做重活」原则；**拒** 引入 `regex` crate/整串 RegexSet——本单元是纯文本底座，`check-modules` 出站白名单不放行，且行级替换必须保持 JSON 合法，整串预筛无法替代逐字符推进。
+- **拒** 为测试扩公开 API（导出首字母集合/函数）：改用**行为等价门测**（漏字母即红）+ **可复现 bench**（core.bench 单源，不手写计时器）双证据，接口面不变。
+- **拒** 过度优化：Bearer `b` 快门 A/B 仅 ~4ms（噪声边缘，方向一致且零风险），如实标注收益而不夸大；`Lowercase(S)` 全量小写副本与 `B.AppendChar` 是固定成本，不在本轮动。
+- **不声称** 这改变任何脱敏结果：R933/R935/R936 全部语料与既有 7 条 sanitize 腿逐字节等价，`test_session` 253/0/0、`test_statusproc` 27/0/0。
+
+**证据落点**：`src/code888.shared.redact.pas`（三处词首快门）、`benchmarks/shared/bench_redact.lpr` + `Makefile` `bench-redact` 目标、`tests/session/test_session.lpr`（`R937 vendor prefix gate equivalence`）。负控：关 vendor+secret-key 快门 → bench 2.8x 退化；快门漏 `a`/漏 `e` → 门测分别红；逐字节还原绿。
+
 ## 6. 修订
 
 - 对照仓搬迁：更新 §1 路径与 §3 索引。  
