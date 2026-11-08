@@ -15105,3 +15105,13 @@
 - 验证：`make check-editor-lsp-functional` **PASS**（假 server 30 模式 + 7/7 行 / 22 组断言，总耗时 ~2.3s ≪ 60s 预算）；`make check-editor-lsp` **PASS**（test_lsp_client 47/47 + test_lsp_requests 8/8 + selftest）；`make test-tui` **56 套件全绿**；`check-editor-1m` **12/12**（p50 421µs / p99 539µs）；`check-modules` 3130 全登记；`tui-suites-check` 56；`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
 - 过程故障（已修）：①`TLspClient.Create` 收的是 `ILspTransportFactory` 不是 transport 本身；②`Stop()` 无参；③`Sleep` → `MsSleep`（core）；④**`nextpas.core.thread.init` 必须在 uses 第一位**，否则运行期 `Threading has been used before cthreads`（Runtime error 211）；⑤诊断腿需**轮询等待**（didOpen 的 publish 在 WaitReady 返回后未必已到桥）；⑥docSymbol 腿的 `Roots` 断言写成 0（实际 1）。
 - 结论：卡片「能力矩阵绿」达成；T6.3 七行 G3F 全部有真实进程端到端门测。**T6.3 剩余仅文档收口（§95 裁决 + ROADMAP/remediation 状态）**。
+
+## R977 — 去尾空格「选区」版（T6.3 B1，2026-11-08）
+
+- 目标：补卡片明文「选区/全文件」的**选区**缺口（R974 只做了全文件）。
+- 改动：`TrimTrailingWhitespace` 读 `SelectionSpan`：有选区时按 `LineOfByte`/`LineStart` 把范围回退到行首、延伸到行末，**只对相交行**动手；无选区仍全文件（既有行为零改）。抽私有纯函数 `TrimTrailingInRange(AText, AStartByte, AEndByte, out ANewText)` 统一字节层面裁剪，仍一次 `ReplaceContent` = 单撤销步。
+- **诚实裁决**：试过在事务后恢复选区（core `ReplaceContent` 会清选区），但因跨单元假设「改后文本上的坐标仍等价」风险大于收益，**撤回**。语义明确记录：再执行一次时若无选区则退化为全文件。门测按此写（重新选同一行后验证幂等）。
+- 验证：`test-lsp-actions-wiring` **9/9 ×3**；负控 2 组精确红 → `RESTORE=IDENTICAL` 后 9/0。
+- **负控抓到的门测漏洞**：`no-clip`（把范围起点改成文件开头）首轮**假绿**——原 fixture 第 1 行没有尾空格，裁剪失效恰好不产生可见差异。把第 1 行也加尾空格并断言「选区外保留」后该负控精确红（`expected 1, actual 2`）。
+- 门：`make test-tui` **56 套件全绿**、`check-editor-1m` **12/12**（p50 417µs / p99 543µs）、`check-modules` 3130 全登记、`docs-check`/`gen-test-count --check`/`diff --check` 全绿；计数 3728→3729。
+- 结论：卡片「选区/全文件」两形齐备；T6.3 已知未做项剩命令面板 UI 入口（B2）。

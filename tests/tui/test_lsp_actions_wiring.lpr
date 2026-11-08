@@ -424,6 +424,48 @@ begin
   end;
 end;
 
+{ ── ⑦b 去尾空格「选区」版（卡片明文要求） ── }
+
+procedure TestTrimTrailingSelection;
+var
+  Ctl: TEditorPageCtl;
+  Th: TTuiTheme;
+  LN: Integer;
+  LBefore: string;
+begin
+  { 关键：第 1 行**也有**尾空格。若范围裁剪失效（从文件开头一路扫到
+    AEndByte），第 1 行会被误改——负控已指出原 fixture 第 1 行干净会让
+    这个错误恰好「看不出来」。 }
+  OpenCtl(Ctl, Th, 'aaa   '#10'bbb   '#10'ccc'#9#10);
+  try
+    LBefore := Ctl.ContentProbe;
+    { 第 2 行（0-based 1）字节区间：'aaa   '(6) + LF(1) = 7 起，到 12。 }
+    CheckTrue(Ctl.Ed.SelectToByte(7, 12), 'selection on second line');
+    LN := Ctl.TrimTrailingWhitespace;
+    CheckEqual(1, LN, 'only one line trimmed in selection');
+    CheckTrue(Pos('bbb   ', Ctl.ContentProbe) = 0,
+      'second line trailing spaces removed');
+    CheckTrue(Pos('ccc'#9, Ctl.ContentProbe) > 0,
+      'third line OUTSIDE selection unchanged');
+    CheckTrue(Pos('aaa   ', Ctl.ContentProbe) > 0,
+      'first line OUTSIDE selection keeps its spaces');
+    CheckEqual(System.Length(LBefore) - 3,
+      System.Length(Ctl.ContentProbe), 'exactly 3 bytes removed');
+    { core ReplaceContent 会清选区（既定语义，本层不强行恢复）。重新选同一
+      行后再执行一次 → 无改动返 0（不产生空撤销步）。 }
+    CheckTrue(Ctl.Ed.SelectToByte(7, 9), 're-arm selection on same line');
+    CheckEqual(0, Ctl.TrimTrailingWhitespace, 'idempotent in selection');
+
+    { 选区跨两行：第 2 行已无尾空格、第 3 行仍有 tab → 只应改第 3 行。 }
+    CheckTrue(Ctl.Ed.SelectToByte(7, 15), 'selection spanning lines 2-3');
+    CheckEqual(1, Ctl.TrimTrailingWhitespace, 'one line trimmed in span');
+    CheckTrue(Pos('ccc'#9, Ctl.ContentProbe) = 0, 'third line tab removed');
+    CheckTrue(Pos('bbb'#10, Ctl.ContentProbe) > 0, 'second line stays clean');
+  finally
+    Ctl.Free;
+  end;
+end;
+
 { ── ⑧ 关面清态 ── }
 
 procedure TestCloseClears;
@@ -466,6 +508,8 @@ begin
   T.Test('format applies (T6.3 L6b)', @TestFormatApply);
   T.Test('format boundaries (T6.3 L6b)', @TestFormatBoundaries);
   T.Test('trim trailing whitespace (T6.3 L6b)', @TestTrimTrailing);
+  T.Test('trim trailing selection scope (T6.3 B1)',
+    @TestTrimTrailingSelection);
   T.Test('l6 close clears (T6.3 L6b)', @TestCloseClears);
   if not T.Run then
     Halt(1);
