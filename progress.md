@@ -14651,3 +14651,16 @@
 - 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R937；之后继续下一最大痛点（MCP `inputSchema` 非对象需 core 反哺；verify 真源 map 惰性序列化）。
 
 - **重审计记录（同轮，P1 否证）**：按「verify 真源 map 惰性序列化」候选做只读量化——用 `gen_session_fixture` 造 63k 事件 / 10.9MB 活会话同形夹具，隔离 HOME 跑 `session verify --format json` 3 次：wall **319/220/229ms**、`messages=2000`（折叠窗口裁剪，非 15361）。临时插桩 `CheckTruth` 的 `MessageToJSON` 循环（源码立即还原、主二进制重编）实测 2000 条序列化 **3 次均为 ~4ms**（`GetTickCount64` 精度 ms），占 verify 总耗时 <2%。结论：该候选**不是真痛点**，推测被数据否证，取消 P1、不开刀；下一轮重新找最大痛点。证据日志 `r938-probe/`（草稿目录，未进仓库）。
+
+### 重审计检查点（R937 提交后，2026-11-08 12:35）
+
+按「不叫停就持续打磨、每轮先找最大痛点」做了一轮全量重审计，结论是**本仓当前没有凭证据成立的新最大痛点**，故停在干净检查点而非硬造一刀。证据：
+
+- **P1「verify 真源 map 惰性序列化」否证**：63k 事件 / 10.9MB 活会话同形夹具（`gen_session_fixture --seed 1`），隔离 HOME 跑 `session verify --format json` 3 次 wall **319/220/229ms**、`messages=2000`；临时插桩 `CheckTruth` 的 `MessageToJSON` 循环实测 2000 条仅 **~4ms**（3 次一致，占 <2%）。源码逐字节还原、主二进制重编、`git status` 干净。推测被数据否证，取消该刀。
+- **P2「MCP inputSchema 非对象」外部阻塞判据复核**：core `nextpas.core.agent.tools.mcp.pas:246` 仍是 `if V.IsValid and V.IsObject then`（非对象静默留空）；code888 `tools.mcp.wire.pas:409` 只透传 `LDefs[I]`，无法区分「无约束」/「远端坏 schema」。code888 消费的是独立 worktree `nextPas/.worktrees/code888-core-main`（`e995e31284`，落后 main 56 rev），跨仓反哺需在该消费 worktree 落地 + 回 main，涉及 33 个 core worktree 协作时序 → 明确为**外部依赖**，主线不做游离改动。
+- **`check-core` 健康**：`checkout=e995e31284`、`src dirty 0`、capabilities **164（units 98 + symbols 66）missing 0**、`check-core-negatives` PASS；按 bridge §2.4「跟随最新 main、不锁 rev」口径，落后 56 rev 是预期的（record 只是最后验证点），不是缺口。
+- **三个热路径真机健康**：`export` 63k/10.9MB 夹具按 8MiB 上限 **rc=2 具名 `session too large to export`** fail-closed；1k 夹具 export 默认脱敏 **43ms / events=1000 / redactions=0 / sanitized=true**；`FULL=1 make bench-redact` 从干净检出重跑 **RC=0**（clean median 153.0ms / mixed 153.4ms，与提交前 149/152ms 同量级）。
+- **「未接线」类再扫**：`workspace.permission.RedactSecrets` 零生产消费者，但它是 T-51b 下称的薄转发 API（真正消费是 `session.export`/`statusproc` 直调 `shared.redact`），删它属游离重构，不动；`ToolFetchUrl` 对非字符串 `url` 由 `AsStr` 空串 → `FetchGateCheck` 的 `Trim(AUrl)=''` 分支 fail-closed（现有 `TestK3FetchGateBadUrl` 覆盖 bad scheme/empty/missing），非新缺口。
+- **洁净检查点**：`git status --porcelain` 空；`make code888` RC=0；`docs-check` 绿；最新提交 `574663b7`（R937）。
+
+下一步仍是「重审计而非照表」：若 core 反哺时序解除则 P2（正确性）优先；若出现真机/门测级新缺口则插队；M14 codelink 仍待 hub 五问 Q-H1…Q-H5 + staging 窗口。
