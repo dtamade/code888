@@ -15940,3 +15940,13 @@
 - **生产级负控补证**：往真实 `session.editor.pas` 临时加 1 行 → 门精确红 `6398 行 > 6397`，还原后绿。证明护栏看守的是真文件而非只验自身生成器。
 - 文档：STATUS.md 文件头订正过时信息（旧 `0c1aff67`/「尚未合回 main」→ `1816e80e` 已合入 + 当前短命分支）、§1 写清 L1 结论与下一刀、CONTRACT §96 补生产级负控、本记录。
 - 零生产代码改动；全门证据见本刀提交。
+
+## R989 — T3.2 L1 设计刀 + hover 状态模型真实搬迁（2026-11-08）
+
+- 用户要求「继续 要完美」。R988 的「无低风险子系统」结论基于「独立控制器 + context 转发」假设；本刀改用本仓已验证的 `TEditorProblems`/`TFindBarModel` 范式，推翻该结论并完成首个真实搬迁。
+- **三仓对照**：codex hover 态由 view 层自持、opencode 无内置编辑页 hover、grok-build 浮层状态与绘制分离 → 均支持「状态自持 + 绘制分离」，无需跨对象 context。
+- **实现**：新建 `code888.tui.editor.lsp.hover.state`（196 行/16 方法，`TEditorHoverState` 持 8 个字段 + 全部纯状态逻辑）；页控删 8 个 `FHover*` 字段、`FHoverState` 实例 + `Create`/`Destroy`、11 个 `Hover*` 方法改薄转发；LSP 请求编排与绘制仍留页控（本就跨子系统）。零 context 层、零热路径改动、公共 API 逐字不变。
+- **可验证刻度**：结构门 `UNITS` 8→9（新单元进严格档），**冻结基线 6397→6338 行真实下调**（−59）；字段单一所有者门守住 `FHover*` 不重复。
+- **门测**：新增 `test_lsp_hover_state` 8/8（套件 60→61、计数 3815→3823、allowlist edges 3151→3155）。2 组负控精确红→还原绿：删模型陈旧闸 → stale 腿红；删页控委托 → 既有 wiring 4 腿红。过程中订正 2 处测试自身缺陷（JSON 换行须 `\n` 转义、`Res()` 需自定义 pos/version），未掩盖为产品 bug。
+- **全门**：`test-tui` 61 套件、`check-editor-1m` 12/12（p50 452/p99 533µs）、G3F 9/9、异常 8/8、`check-core`、四静态门、`check-editor-structure`（9 严格 + 1 冻结 + 5 负控）、docs/diff 全绿。
+- 文档：STATUS.md §1/§2、CONTRACT §97、本记录。T3.2 保持 WIP（DoD ≤800 行是多刀工程），后续按同范式搬 `Sig`/`Ref`/`Bar` 并继续下调基线。
