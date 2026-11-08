@@ -62,6 +62,7 @@ test_lsp_functional
 test_editor_commands
 test_lsp_stability
 test_lsp_semantics
+test_lsp_semantics_wiring
 test_lsp_hover
 test_lsp_info
 test_lsp_locations

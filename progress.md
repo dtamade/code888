@@ -15156,3 +15156,18 @@
 - 验证：`test_lsp_semantics` **8/8 ×3**；**负控 6/6 精确红**（legend 映射 / 5 倍数门 / delta 顺序 / labelPart 拼接 / 行视口钳制 / 帽）→ `RESTORE=IDENTICAL` 后 8/0。`make test-tui` **59 套件全绿**；`check-editor-1m` **12/12**（p50 426µs / p99 490µs）；`check-editor-lsp` 8/8 异常矩阵；`check-modules` 3135 全登记；`docs-check`/`gen-test-count --check`/`diff --check` 全绿；计数 3744/98→3752/99。
 - 过程故障（已修）：①`TEditorLspUIntArray` 声明在使用之后；②`DecodeData` 初版引入页控文本回调（破坏纯叶零依赖），改为只产 UTF-16 列、字节换算交页控；③delta 首版写成「恒返 False」= 没实现，重写为真 patches；④替换时误把 interface 声明换成实现体导致 `IMPLEMENTATION expected`，恢复结构；⑤`TEditorLspColumnResolver` 是 `of object`，门测须用类方法；⑥假 server 4 模式只加了文档/处理器/断言却没加进 `CAPABILITY_MODES` 元组，selftest `unknown mode` 崩，补齐后 34 模式全绿。
 - **未做（如实记账，留 T6.4 L1/L2 接线刀）**：页控尚未消费本叶——能力门/env 默认关开关、`RowTokensInto` 语义覆盖语法 token、inlay 虚拟文本绘制、滚动稳定、关闭零开销、delta 请求编排、G3F 两行端到端（当前只有假 server 形状自检）。本刀只交付纯叶 + 能力协商 + 假 server 模式。
+
+## R981 — T6.4 L1 渲染接线 + 开关 + G3F 两行（2026-11-08）
+
+- 目标：R980 纯叶零消费者，本刀把它接进页控与能力矩阵，闭合 T6.4 卡片。
+- 改动：
+  - `editor.lsp.requests`：`TEditorLspFeature` 末位追加 `elfSemanticTokens`/`elfInlayHint` 两槽 + `EditorLspFeatureGateOf` 精确映射 `elcSemanticTokens/elcInlayHints` + 方法名（`textDocument/semanticTokens/full`、`textDocument/inlayHint`）；`test_lsp_requests` 的 8 位门测按合法语义变更更新为 10 位 + 两条新位断言。
+  - 纯叶增 `EditorLspLegendFromInit`（从 initialize result 取 legend）；`LspApplySemanticTokensDelta` 去掉冗余 `ALegend` 参数（改用 `ABase.LegendNames`）。**整体重写该单元**——多次增量编辑把 interface/impl 结构弄乱（`IMPLEMENTATION expected`、重复声明），重写后结构干净、语义不变、8/8 门测仍绿。
+  - 页控：默认关 env `CODE888_TUI_LSP_SEMANTICS=1` + 能力门双闸；`SemanticStart/Apply`（full 解码、迟到/错误 fail-soft）+ `InlayStart/Apply`（独立 `FInlayReqVersion`）+ `SemanticClose` 清态；`SemanticColOf` 用 `ResolveDiagPosition` 减 `LineStart` 换行内字节；`RowTokensInto` 语义 span 追加覆盖语法（未覆盖区间回退语法，容量溢出只报总需求不越界写）；`Close` 清语义态。
+  - `session.pas` 8 个薄转发；`loop.pas` 响应分派 2 槽 + `PumpHoverDwell` 驻留时一并问 semantic/inlay（文档级，不进逐键热路径）。
+  - `test_lsp_functional` 增 T6.4 两腿（`cap-semantic`/`cap-inlay`/`cap-inlay-empty` 端到端），G3F 覆盖断言 7→**9 行**（用 `<=0` 判据）；
+  - 注册：`Makefile`、`tui-suites.txt`（→60）、`allowlist`（+1 边）、`docs/testing.md`（3752/99→3761/100）；`remediation.md` T6.4 标 DONE；CONTRACT §95 H 补记分层/降级/性能红线。
+- 验证：`test_lsp_semantics_wiring` **8/8 ×3**；负控 **7 组中 6 组精确红**（default-off/cap-gate 因协调层 GateOf 双层防御不红，如实记账；col-lineoffset/stale/close/cap-gate-shape/inlay-version 全有效）→ `RESTORE=IDENTICAL` 后 8/0。**负控抓到的真缺口**：①`SemanticColOf` 漏减 `LineStart` 导致 line>0 token 全被钳成 0；②`InlayStart` 没设版本 → inlay 恒判迟到；③`InlayCount/SemanticTokenCount` 被 `FSemanticsOn` 前置短路遮蔽「关闭没清态」；④inlay 缺「迟到」腿使版本门删掉仍绿。逐个补断言/修实现后精确红。
+- 门：`make test-tui` **60 套件全绿**、`check-editor-1m` **12/12**（p50 405µs / p99 486µs）、`check-editor-lsp-functional` **34 模式 + 9/9 行 24 组**、`check-editor-lsp` 8/8 异常矩阵、`check-modules` 3136 全登记、`docs-check`/`gen-test-count --check`/`diff --check` 全绿。
+- **未做（卡片状态如实记账）**：initialize 原文在装配点不可得（既有 triggerCharacters 同款降级）→ legend 空时颜色全回退 `tkText` 但区间正确；`semanticTokens/full/delta` 请求编排（当前只 full）、inlay 虚拟文本实际绘制（当前只数据面 + 页控行查询）、`semanticTokens/range` 未做。
+- 结论：**路线 B 四刀全部完成**（B1 选区 trim / B2 命令面板 / B3 异常矩阵 / B4 T6.4 L0+L1）；T6.3/T6.4/T6.5 三卡 DONE。

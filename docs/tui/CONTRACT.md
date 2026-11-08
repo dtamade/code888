@@ -6095,3 +6095,31 @@ Pascal 端到端；顺序不可倒——假 server 自身坏掉时 Pascal 失败
 
 实测 `check-editor-lsp` 14s（卡片预算 ≤60s）：假 server 30 模式自检 +
 `test_lsp_client` 47/47 + `test_lsp_requests` 8/8 + `test_lsp_stability` 8/8。
+
+### H. T6.4 语义 token / inlay hints 交付（2026-11-08，R980–R981）
+
+**L0 硬前置（与 §95 A 的 L0 同类）**：`LspInitializeParams` 当初只声明 T6.3 的 9 项
+ClientCapabilities，从未 asked-for `semanticTokens`/`inlayHint` → 位图两位置恒 false、
+「按 server 能力启用」永远打不开。补齐 LSP 3.17 形状（legend、`augmentsSyntaxTokens`、
+`resolveSupport`），L0 门测 9→11 键。
+
+**分层**：`editor.lsp.semantics` 纯叶只产 UTF-16 列值模型（零全文复制）；页控经
+`TEditorLspColumnResolver` 用 `ResolveDiagPosition` 换算**行内字节**（减 `LineStart`——
+首版漏减导致 line>0 全被视口钳成 0，门测实测）。`RowTokensInto` 把语义 span 追加在
+语法 span 之后（后续绘制覆盖），未覆盖区间保留语法（卡片「语义/语法一致」）。
+
+**默认关 + 零开销**：env `CODE888_TUI_LSP_SEMANTICS=1` 才开；关闭时 `RowTokensInto`
+早退、`SemanticTokenCount/InlayCount` 不短路但帧已清（避免「关闭没清态」被前置
+`FOpen` 遮蔽，负控已指出这层）。能力门双闸（页控 + 协调器 `GateOf`）。
+
+**性能红线**：core `ArrayGet(I)` 是 O(n) 从头步进；105000 个数字逐项读取实测 54.8s
+（O(n²)），远超卡片「语义 token 更新 ≤ 4ms」。改用 `ArrayFirst`/`ArrayNext` O(1)
+顺序遍历（注意 `ArrayNext` 对**元素**调，不是数组）→ **47ms**。
+
+**已知降级（不静默）**：装配点 `SetEditorLspPort` 拿不到 initialize 原文
+（`FLspInitJson` 恒空，与既有 triggerCharacters 同款），`EditorLspLegendFromInit('')`
+返回空 legend → 颜色全回退 `tkText`，**区间覆盖仍正确**。delta 请求编排、inlay
+虚拟文本实际绘制、`semanticTokens/range` 留后续刀，卡片状态里逐条记账。
+
+G3F 能力矩阵由 7 行扩到 **9/9 行**（T6.3 七行 + T6.4 semantic/inlay 两行），
+`make check-editor-lsp-functional` 24 组断言。

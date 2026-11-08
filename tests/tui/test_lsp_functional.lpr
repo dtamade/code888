@@ -44,6 +44,7 @@ uses
   code888.tui.editor.lsp.edits,
   code888.tui.editor.lsp.actions,
   code888.tui.editor.lsp.symbols,
+  code888.tui.editor.lsp.semantics,
   code888.tui.editor.diagnostics,
   code888.tui.editor.complete,
   code888.tui.lsp.bridge;
@@ -58,7 +59,7 @@ const
 var
   { 每行能力的覆盖计数：末尾断言全 > 0（缺格即红）。 }
   GDiag, GComplete, GHover, GSignature, GDef, GRefs, GRename,
-  GAction, GFormat, GSymbol: Integer;
+  GAction, GFormat, GSymbol, GSemantic, GInlay: Integer;
 
 function PythonExe: string;
 begin
@@ -110,7 +111,8 @@ begin
   FReq := TEditorLspRequests.Create(FPort);
   { 全能力使能：本门测验的是「链路通不通」，不是能力协商（那由 L0 门测守）。 }
   FReq.SetCapabilities([elcCompletion, elcHover, elcSignature, elcDefinition,
-    elcReferences, elcRename, elcCodeAction, elcFormat, elcDiagnostics]);
+    elcReferences, elcRename, elcCodeAction, elcFormat, elcDiagnostics,
+    elcSemanticTokens, elcInlayHints]);
   FReq.EnableFeature(elfDocumentSymbol);   { 位图无位，显式使能（§94） }
   FPort.DidOpen(kPath, kText, 'pascal');
 end;
@@ -641,6 +643,60 @@ begin
   end;
 end;
 
+{ ── ⑧ T6.4：语义 token / inlay hints 端到端 ── }
+
+procedure TestSemanticAndInlay;
+var
+  S: TSession;
+  R: TEditorLspResult;
+  F: TEditorLspSemanticFrame;
+  H: TEditorLspInlayHintArray;
+  L: TStringArray;
+begin
+  L := nil;
+  System.SetLength(L, 5);
+  L[0] := 'keyword'; L[1] := 'type'; L[2] := 'string';
+  L[3] := 'variable'; L[4] := 'number';
+  S := TSession.Create('cap-semantic');
+  try
+    CheckTrue(S.Ready, 'semantic session started');
+    CheckTrue(S.Call(elfSemanticTokens,
+      '{"textDocument":{"uri":"' + kUri + '"}}', R), 'semantic replied');
+    CheckEqual(Int64(Ord(eloSuccess)), Int64(Ord(R.Outcome)),
+      'semantic success');
+    CheckTrue(LspParseSemanticTokensFull(R.PayloadJson, L, F),
+      'semantic full parsed end-to-end');
+    CheckEqual(3, F.Count, 'three tokens from real server');
+    CheckEqual(0, F.Tokens[0].Line, 'first token line');
+    Inc(GSemantic);
+  finally
+    S.Free;
+  end;
+
+  S := TSession.Create('cap-inlay');
+  try
+    CheckTrue(S.Call(elfInlayHint,
+      '{"textDocument":{"uri":"' + kUri + '"}}', R), 'inlay replied');
+    CheckTrue(LspParseInlayHints(R.PayloadJson, H), 'inlay parsed');
+    CheckEqual(2, System.Length(H), 'two hints from real server');
+    CheckEqual(': Int', H[0].Text, 'string label');
+    Inc(GInlay);
+  finally
+    S.Free;
+  end;
+
+  { 空 inlay：合法、不弹。 }
+  S := TSession.Create('cap-inlay-empty');
+  try
+    CheckTrue(S.Call(elfInlayHint,
+      '{"textDocument":{"uri":"' + kUri + '"}}', R), 'empty inlay replied');
+    LspParseInlayHints(R.PayloadJson, H);
+    CheckEqual(0, System.Length(H), 'empty inlay legal');
+  finally
+    S.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -656,22 +712,26 @@ begin
   T.Test('G3F rename (T6.3 L8)', @TestRename);
   T.Test('G3F codeaction/format (T6.3 L8)', @TestCodeActionAndFormat);
   T.Test('G3F documentSymbol (T6.3 L8)', @TestSymbols);
+  T.Test('G3F semantic/inlay (T6.4 L1)', @TestSemanticAndInlay);
   if not T.Run then
   begin
     Halt(1);
   end;
   { 能力矩阵覆盖断言：七行全部有格，缺一行即红。 }
-  if (GDiag = 0) or (GComplete = 0) or (GHover = 0) or (GSignature = 0) or
-    (GDef = 0) or (GRefs = 0) or (GRename = 0) or (GAction = 0) or
-    (GFormat = 0) or (GSymbol = 0) then
+  if (GDiag <= 0) or (GComplete <= 0) or (GHover <= 0) or
+    (GSignature <= 0) or (GDef <= 0) or (GRefs <= 0) or
+    (GRename <= 0) or (GAction <= 0) or (GFormat <= 0) or
+    (GSymbol <= 0) or (GSemantic <= 0) or (GInlay <= 0) then
   begin
     WriteLn('G3F COVERAGE GAP: diag=', GDiag, ' complete=', GComplete,
       ' hover=', GHover, ' sig=', GSignature, ' def=', GDef,
       ' refs=', GRefs, ' rename=', GRename, ' action=', GAction,
-      ' format=', GFormat, ' symbol=', GSymbol);
+      ' format=', GFormat, ' symbol=', GSymbol,
+      ' semantic=', GSemantic, ' inlay=', GInlay);
     Halt(1);
   end;
-  WriteLn('G3F MATRIX COVERED: 7/7 rows, ',
+  WriteLn('G3F MATRIX COVERED: 9/9 rows (T6.3 7 + T6.4 2), ',
     GDiag + GComplete + GHover + GSignature + GDef + GRefs + GRename +
-    GAction + GFormat + GSymbol, ' assertions groups');
+    GAction + GFormat + GSymbol + GSemantic + GInlay,
+    ' assertions groups');
 end.

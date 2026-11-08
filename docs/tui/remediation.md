@@ -2432,6 +2432,7 @@ end;
 - **性能要求**：语义 token 更新 ≤ 4ms；inlay 渲染 ≤ 1 帧。
 - **兼容/迁移**：默认关闭，按 server 能力启用。
 - **完成标准**：语义/语法一致；可关闭。
+- **状态**：**DONE 2026-11-08（R980 L0 + R981 L1）**。L0：`LspInitializeParams` 补齐 `semanticTokens`/`inlayHint` ClientCapabilities（此前从未 asked-for → 位图恒 false）+ 纯解析叶 `editor.lsp.semantics`（full 5 元组 / delta edits / inlay 两形 / legend 映射回退 / O(1) 数组遍历，54.8s→47ms）+ 假 server 4 能力模式。L1：协调器末位追加 `elfSemanticTokens`/`elfInlayHint` 两槽并精确映射位图；页控默认关（`CODE888_TUI_LSP_SEMANTICS=1`）+ 能力门双闸 + 驻留触发 + `RowTokensInto` 语义覆盖语法（未覆盖区间回退语法）+ 关闭清态零开销 + 迟到/错误 fail-soft；G3F 能力矩阵扩到 **9/9 行**。**未做（如实记账）**：initialize 原文在装配点不可得（既有 triggerCharacters 同款降级），legend 为空时颜色全回退 `tkText` 但区间仍正确；delta 请求编排（当前只 full）、inlay 虚拟文本实际绘制（当前只数据面 + 页控行查询 API）、`semanticTokens/range` 未做。详见 CONTRACT §95 H + progress R980/R981。
 
 #### T6.5 LSP 稳定性与生命周期测试（2d）
 

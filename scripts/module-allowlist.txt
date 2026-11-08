@@ -2460,6 +2460,7 @@ code888.tui.session.editor	code888.tui.editor.lsp.edits	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.hover	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.locations	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.requests	baseline	-
+code888.tui.session.editor	code888.tui.editor.lsp.semantics	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.symbols	baseline	-
 code888.tui.session.editor	code888.tui.editor.mouse	baseline	-
 code888.tui.session.editor	code888.tui.editor.navkey	baseline	-

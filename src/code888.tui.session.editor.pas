@@ -63,6 +63,7 @@ uses
   code888.tui.editor.lsp.symbols,     { T6.3 L7：documentSymbol 树 + breadcrumb }
   code888.tui.editor.lsp.edits,       { T6.3 L5：WorkspaceEdit 提案 + 版本门 }
   code888.tui.editor.lsp.actions,     { T6.3 L6：codeAction / formatting 解析叶 }
+  code888.tui.editor.lsp.semantics,   { T6.4：语义 token / inlay hints 纯叶 }
   code888.tui.session.view.lspinfo,   { T6.3 L3：hover/签名纯绘制叶 }
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
@@ -342,6 +343,16 @@ type
     FActionReqVersion: Int64;
     FFormatStale, FFormatError, FFormatApplied: Integer;
     FFormatReqVersion: Int64;
+    { T6.4 L1：语义 token / inlay hints 页控态。
+      默认关（env CODE888_TUI_LSP_SEMANTICS=1 才开）+ 能力门双闸；关闭时
+      RowTokensInto 直接走既有语法路径（零额外开销）。 }
+    FSemanticsOn: Boolean;
+    FSemanticFrame: TEditorLspSemanticFrame;
+    FInlayHints: TEditorLspInlayHintArray;
+    FSemanticApplied, FInlayApplied: Integer;
+    FSemanticStale, FSemanticError: Integer;
+    FSemanticReqVersion: Int64;
+    FInlayReqVersion: Int64;
     { references 转成 problem 行复用既有问题面板绘制（真复用，不造第二套列表）。 }
     FRefRows: TEditorProblemArray;
     FRefPos: Int64;                        { 发起时 caret（迟到验证用） }
@@ -440,6 +451,8 @@ type
     { T6.2 L2 诊断：位置换算回调（IInputEditor 行表；store 只收回调）+
       本视觉段诊断下划线 run 构建（字节区间 → 绝对显示列区间）。 }
     function ResolveDiagPosition(ALine, ACharacter: Integer): Int64;
+    { T6.4 L1：行内 UTF-16 列 → 字节（语义 token 换算用同一单源）。 }
+    function SemanticColOf(ALine, AUtf16Col: Integer): Integer;
     function BuildDiagRuns(AP: PAnsiChar; ALen, AStartByte, AByteFrom,
       AByteTo, AColFrom, AColOff, ABodyW: Integer): Integer;
     { T6.2 L3 问题面板：模态键路（面板开时全吞）、选中跳转、F8 循环、
@@ -666,6 +679,22 @@ type
     function TrimTrailingWhitespace: Integer;
     { 门测探针：当前 buffer 全文（确认应用后校验内容）。 }
     function ContentProbe: string;
+    { T6.4 L1：语义/inlay 接线（默认关 + 能力门 + 单槽响应）。 }
+    procedure SemanticSetEnabled(AValue: Boolean);
+    function SemanticEnabled: Boolean;
+    procedure SemanticStart(const AParamsJson: string);
+    procedure SemanticApply(const AResult: TEditorLspResult);
+    procedure InlayStart(const AParamsJson: string);
+    procedure InlayApply(const AResult: TEditorLspResult);
+    procedure SemanticClose;
+    function SemanticTokenCount: Integer;
+    function InlayCount: Integer;
+    function SemanticAppliedCount: Integer;
+    function InlayAppliedCount: Integer;
+    function SemanticStaleCount: Integer;
+    function SemanticErrorCount: Integer;
+    { 门测探针：某行语义 token 条数（经 AColOfLine 换算）。 }
+    function SemanticLineCount(ALine: Integer): Integer;
     { T6.3 B2：命令面板/装配侧查询已注入的请求参数构造口（零新通道，
       复用补全/跳转共用的 FCompLspParamsFn 单源）。 }
     function CompParamsAvailable: Boolean;
@@ -823,11 +852,39 @@ uses
 procedure TEditorPageCtl.RowTokensInto(AP: PAnsiChar; ALen: Integer;
   ALang: TLangId; AGen: Int64; AOut: PTuiTokenSpan; ACap: Integer;
   out ANeeded: Integer);
+var
+  LSemN, LI, LSyntaxN: Integer;
 begin
   { AGen = 行服务 token 世代（内容键已含行体/语言）；升级面取词按行号 +
     前沿判据，上下文由 PaintLine 在调用边界设置。 }
   EditorTokensInto(FEd.Highlight, FTokLine, FTokFrontier, AP, ALen, ALang,
     AOut, ACap, ANeeded);
+  { T6.4 L1：语义 token **覆盖**语法 token。默认关/能力未声明/帧为空 →
+    直接早退（关闭零开销，不进这段分支）。语义优先：命中同一行时把语义
+    span 追加在语法 span 之后，由行服务按序绘制后者覆盖前者；未覆盖区间
+    仍保留语法 token（回退），满足卡片「语义/语法一致」。 }
+  if (not FSemanticsOn) or (FSemanticFrame.Count = 0) then
+    Exit;
+  if FCompLsp = nil then
+    Exit;
+  if (not FCompLsp.IsEnabled(elfSemanticTokens)) then
+    Exit;
+  if (FTokLine < 0) or (ACap <= 0) or (AOut = nil) then
+    Exit;
+  EditorLspSemanticTokensOfLine(FSemanticFrame, FTokLine, ALen,
+    @SemanticColOf, nil, 0, LSemN);
+  if LSemN = 0 then
+    Exit;                              { 该行无语义 token → 全用语法 }
+  { 记录语法条数，语义追加在其后；总需求 = 语法 + 语义。 }
+  LSyntaxN := ANeeded;
+  if LSyntaxN > ACap then
+    LSyntaxN := ACap;                { 语法本身已溢出：只报总需求，不写 }
+  ANeeded := ANeeded + LSemN;        { 让行服务按真实总数扩容重取 }
+  if LSyntaxN < ACap then
+    EditorLspSemanticTokensOfLine(FSemanticFrame, FTokLine, ALen,
+      @SemanticColOf,
+      PTuiTokenSpan(PByte(AOut) + SizeOf(TTuiTokenSpan) * LSyntaxN),
+      ACap - LSyntaxN, LI);
 end;
 
 function EditorVerdictNote(AVerdict: TEditorOpenVerdict;
@@ -1032,6 +1089,23 @@ begin
   FFormatError := 0;
   FFormatApplied := 0;
   FFormatReqVersion := -1;
+  { T6.4 L1：默认关（env CODE888_TUI_LSP_SEMANTICS=1 才开）。关闭时
+    RowTokensInto 早退，零解析/零绘制开销。 }
+  FSemanticsOn := GetEnv('CODE888_TUI_LSP_SEMANTICS') = '1';
+  FSemanticFrame.Tokens := nil;
+  FSemanticFrame.Count := 0;
+  FSemanticFrame.ResultId := '';
+  FSemanticFrame.Data := nil;
+  FSemanticFrame.LegendNames := nil;
+  FSemanticFrame.Truncated := False;
+  FSemanticFrame.Malformed := False;
+  FInlayHints := nil;
+  FSemanticApplied := 0;
+  FInlayApplied := 0;
+  FSemanticStale := 0;
+  FSemanticError := 0;
+  FSemanticReqVersion := -1;
+  FInlayReqVersion := -1;
   FRefPos := -1;
   FRefVersion := -1;
   FSigRev := -1;
@@ -1314,6 +1388,7 @@ begin
   OutlineClose;
   RenameClose;
   ActionClose;
+  SemanticClose;
   FNavigateByte := -1;
   FNavigateLine := -1;
   FNavigateChar := -1;
@@ -3916,6 +3991,182 @@ begin
   Result := '';
   if FEd.Editor <> nil then
     Result := FEd.EditorContent;
+end;
+
+{ ── T6.4 L1：语义 token / inlay hints ── }
+
+procedure TEditorPageCtl.SemanticSetEnabled(AValue: Boolean);
+begin
+  { 关闭即清态（关闭零开销：RowTokensInto 早退，不解析不绘制）。 }
+  if (not AValue) and FSemanticsOn then
+    SemanticClose;
+  FSemanticsOn := AValue;
+end;
+
+function TEditorPageCtl.SemanticEnabled: Boolean;
+begin
+  Result := FSemanticsOn;
+end;
+
+procedure TEditorPageCtl.SemanticClose;
+begin
+  if FCompLsp <> nil then
+  begin
+    FCompLsp.Cancel(elfSemanticTokens);
+    FCompLsp.Cancel(elfInlayHint);
+  end;
+  FSemanticFrame.Tokens := nil;
+  FSemanticFrame.Count := 0;
+  FSemanticFrame.ResultId := '';
+  FSemanticFrame.Data := nil;
+  FSemanticFrame.LegendNames := nil;
+  FSemanticFrame.Truncated := False;
+  FSemanticFrame.Malformed := False;
+  FInlayHints := nil;
+  FSemanticReqVersion := -1;
+  FInlayReqVersion := -1;
+end;
+
+{ 行内 UTF-16 列 → UTF-8 字节（与诊断 `ResolveDiagPosition` 同一单源）。 }
+function TEditorPageCtl.SemanticColOf(ALine, AUtf16Col: Integer): Integer;
+begin
+  { ResolveDiagPosition 返回**全文绝对字节**（含 LineStart）；语义 token 的
+    行视图用的是**行内字节**，必须减掉行首。首版漏减导致 line>0 的 token
+    全被视口钳成 0 条（门测已实测）。 }
+  Result := Integer(ResolveDiagPosition(ALine, AUtf16Col));
+  if FEd.Editor = nil then
+    Exit;
+  if (ALine >= 0) and (ALine < FEd.Editor.LineCount) then
+    Result := Result - Integer(FEd.Editor.LineStart(ALine));
+  if Result < 0 then
+    Result := 0;
+end;
+
+procedure TEditorPageCtl.SemanticStart(const AParamsJson: string);
+begin
+  if (not FSemanticsOn) or (FCompLsp = nil) or (AParamsJson = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfSemanticTokens) then
+    Exit;                              { 能力未声明：零请求 }
+  FSemanticReqVersion := FDocVersion;
+  FCompLsp.Request(elfSemanticTokens, AParamsJson, FEd.Editor.CaretByte,
+    FSemanticReqVersion);
+end;
+
+procedure TEditorPageCtl.SemanticApply(const AResult: TEditorLspResult);
+var
+  LFrame: TEditorLspSemanticFrame;
+begin
+  if (not FSemanticsOn) or (AResult.Feature <> elfSemanticTokens) then
+    Exit;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FSemanticError);
+    Exit;
+  end;
+  { 迟到：文档变了，旧帧的 UTF-16 列不再对应现行文。 }
+  if (AResult.DocVersion <> FSemanticReqVersion) or
+    (FDocVersion <> FSemanticReqVersion) then
+  begin
+    Inc(FSemanticStale);
+    Exit;
+  end;
+  { legend 从 initialize 结果取（server 的 semanticTokensProvider.legend）。 }
+  if not LspParseSemanticTokensFull(AResult.PayloadJson,
+    EditorLspLegendFromInit(FCompLspInitJson), LFrame) then
+  begin
+    Inc(FSemanticError);
+    Exit;                              { 畸形：保留旧帧，不改文不改色 }
+  end;
+  FSemanticFrame := LFrame;
+  Inc(FSemanticApplied);
+end;
+
+procedure TEditorPageCtl.InlayStart(const AParamsJson: string);
+begin
+  if (not FSemanticsOn) or (FCompLsp = nil) or (AParamsJson = '') then
+    Exit;
+  if (not FEd.IsOpen) or (FEd.Editor = nil) then
+    Exit;
+  if not FCompLsp.IsEnabled(elfInlayHint) then
+    Exit;
+  FInlayReqVersion := FDocVersion;
+  FCompLsp.Request(elfInlayHint, AParamsJson, FEd.Editor.CaretByte,
+    FInlayReqVersion);
+end;
+
+procedure TEditorPageCtl.InlayApply(const AResult: TEditorLspResult);
+var
+  LHints: TEditorLspInlayHintArray;
+begin
+  if (not FSemanticsOn) or (AResult.Feature <> elfInlayHint) then
+    Exit;
+  if AResult.Outcome <> eloSuccess then
+  begin
+    Inc(FSemanticError);
+    Exit;
+  end;
+  if (AResult.DocVersion <> FInlayReqVersion) or
+    (FDocVersion <> FInlayReqVersion) then
+  begin
+    Inc(FSemanticStale);
+    Exit;
+  end;
+  if not LspParseInlayHints(AResult.PayloadJson, LHints) then
+  begin
+    Inc(FSemanticError);
+    Exit;
+  end;
+  FInlayHints := LHints;
+  Inc(FInlayApplied);
+end;
+
+function TEditorPageCtl.SemanticTokenCount: Integer;
+begin
+  { 刻意**不**用 FSemanticsOn 前置短路：内容可达性只由帧决定，这样
+    「关闭但没清态」能被门测直接抓到（负控已指出这层遮蔽）。 }
+  Result := FSemanticFrame.Count;
+end;
+
+function TEditorPageCtl.InlayCount: Integer;
+begin
+  Result := System.Length(FInlayHints);
+end;
+
+function TEditorPageCtl.SemanticAppliedCount: Integer;
+begin
+  Result := FSemanticApplied;
+end;
+
+function TEditorPageCtl.InlayAppliedCount: Integer;
+begin
+  Result := FInlayApplied;
+end;
+
+function TEditorPageCtl.SemanticStaleCount: Integer;
+begin
+  Result := FSemanticStale;
+end;
+
+function TEditorPageCtl.SemanticErrorCount: Integer;
+begin
+  Result := FSemanticError;
+end;
+
+function TEditorPageCtl.SemanticLineCount(ALine: Integer): Integer;
+var
+  LN: Integer;
+begin
+  Result := 0;
+  if not FSemanticsOn then
+    Exit;
+  if FEd.Editor = nil then
+    Exit;
+  EditorLspSemanticTokensOfLine(FSemanticFrame, ALine,
+    System.Length(FEd.LineText(ALine)), @SemanticColOf, nil, 0, LN);
+  Result := LN;
 end;
 
 function TEditorPageCtl.CompParamsAvailable: Boolean;

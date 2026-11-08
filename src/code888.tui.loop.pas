@@ -1316,6 +1316,19 @@ begin
     FSession.EditorSignatureLspStart(LParams);
     Result := True;
   end;
+  { T6.4 L1：语义 token / inlay hints 是**文档级**结果，与 hover 共用同一次
+    驻留触发（不在逐键热路径）。两者各自有独立能力门与协调器槽；页控内部
+    再按 env 默认关开关早退。参数只需 textDocument.uri，复用同一份 LParams。 }
+  if FCompLspReq.IsEnabled(elfSemanticTokens) then
+  begin
+    FSession.EditorSemanticStart(LParams);
+    Result := True;
+  end;
+  if FCompLspReq.IsEnabled(elfInlayHint) then
+  begin
+    FSession.EditorInlayStart(LParams);
+    Result := True;
+  end;
   FHoverReqFor := LCaret;
 end;
 
@@ -1401,6 +1414,16 @@ begin
     else if LResults[LI].Feature = elfFormat then
     begin
       FSession.EditorFormatApply(LResults[LI]);
+      Result := True;
+    end
+    else if LResults[LI].Feature = elfSemanticTokens then
+    begin
+      FSession.EditorSemanticApply(LResults[LI]);
+      Result := True;
+    end
+    else if LResults[LI].Feature = elfInlayHint then
+    begin
+      FSession.EditorInlayApply(LResults[LI]);
       Result := True;
     end;
   end;

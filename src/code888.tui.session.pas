@@ -743,6 +743,14 @@ type
     procedure EditorFormatStart(const AParamsJson: string);
     procedure EditorFormatApply(const AResult: TEditorLspResult);
     function EditorFormatAppliedCount: Integer;
+    { T6.4 L1：语义/inlay 薄转发。 }
+    procedure EditorSemanticSetEnabled(AValue: Boolean);
+    procedure EditorSemanticStart(const AParamsJson: string);
+    procedure EditorSemanticApply(const AResult: TEditorLspResult);
+    procedure EditorInlayStart(const AParamsJson: string);
+    procedure EditorInlayApply(const AResult: TEditorLspResult);
+    function EditorSemanticTokenCount: Integer;
+    function EditorInlayCount: Integer;
     function EditorTrimTrailingWhitespace: Integer;
     { T6.3 B2：命令面板派发的编辑器 LSP 命令（Payload = 命令名）。
       返回是否执行；未知名字或能力未就绪时给明确提示，不静默。 }
@@ -3776,6 +3784,50 @@ begin
   Result := 0;
   if FEditorCtl <> nil then
     Result := FEditorCtl.FormatAppliedCount;
+end;
+
+procedure TuiSession.EditorSemanticSetEnabled(AValue: Boolean);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SemanticSetEnabled(AValue);
+end;
+
+procedure TuiSession.EditorSemanticStart(const AParamsJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SemanticStart(AParamsJson);
+end;
+
+procedure TuiSession.EditorSemanticApply(const AResult: TEditorLspResult);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SemanticApply(AResult);
+end;
+
+procedure TuiSession.EditorInlayStart(const AParamsJson: string);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.InlayStart(AParamsJson);
+end;
+
+procedure TuiSession.EditorInlayApply(const AResult: TEditorLspResult);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.InlayApply(AResult);
+end;
+
+function TuiSession.EditorSemanticTokenCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.SemanticTokenCount;
+end;
+
+function TuiSession.EditorInlayCount: Integer;
+begin
+  Result := 0;
+  if FEditorCtl <> nil then
+    Result := FEditorCtl.InlayCount;
 end;
 
 function TuiSession.EditorTrimTrailingWhitespace: Integer;

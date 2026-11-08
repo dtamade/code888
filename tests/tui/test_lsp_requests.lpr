@@ -225,7 +225,8 @@ begin
     CheckEqual(Int64(elsIdle), Int64(Ord(R.SlotState(elfHover))),
       'gated slot stays idle');
 
-    { 满位图：8 位精确映射；documentSymbol 仍关（位图无位）。 }
+    { 满位图：T6.3 的 8 位 + T6.4 的 2 位（semanticTokens/inlayHint）
+      = 10 位精确映射；documentSymbol 仍关（位图无位）。 }
     R.SetCapabilities(AllCaps);
     CheckTrue(R.IsEnabled(elfCompletion), 'gate completion on');
     CheckTrue(R.IsEnabled(elfHover), 'gate hover on');
@@ -235,12 +236,14 @@ begin
     CheckTrue(R.IsEnabled(elfRename), 'gate rename on');
     CheckTrue(R.IsEnabled(elfCodeAction), 'gate codeAction on');
     CheckTrue(R.IsEnabled(elfFormat), 'gate format on');
+    CheckTrue(R.IsEnabled(elfSemanticTokens), 'gate semanticTokens on (T6.4)');
+    CheckTrue(R.IsEnabled(elfInlayHint), 'gate inlayHint on (T6.4)');
     CheckFalse(R.IsEnabled(elfDocumentSymbol), 'gate docSymbol stays off');
     LN := 0;
     for LF := Low(TEditorLspFeature) to High(TEditorLspFeature) do
       if LF in R.Gate then
         Inc(LN);
-    CheckEqual(8, LN, 'bitmap maps exactly 8 features');
+    CheckEqual(10, LN, 'bitmap maps exactly 10 features (T6.3 8 + T6.4 2)');
 
     { 显式使能补位图未覆盖项；Disable 覆盖位图派生位。 }
     R.EnableFeature(elfDocumentSymbol);

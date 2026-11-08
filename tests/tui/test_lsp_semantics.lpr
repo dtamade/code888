@@ -126,7 +126,7 @@ begin
   CheckTrue(LspApplySemanticTokensDelta(
     '{"result":{"resultId":"v2","edits":[' +
     '{"start":5,"deleteCount":5,"data":[1,0,4,4,0]}]}}',
-    Base, Base, Next), 'delta applied');
+    Base, Next), 'delta applied');
   CheckEqual('v2', Next.ResultId, 'delta resultId');
   CheckEqual(2, Next.Count, 'two tokens after patch');
   CheckEqual(0, Next.Tokens[0].Line, 'first token unchanged');
@@ -137,7 +137,7 @@ begin
   { 越界 edit → 零副作用（保留上一帧）。 }
   CheckFalse(LspApplySemanticTokensDelta(
     '{"result":{"edits":[{"start":999,"deleteCount":1}]}}',
-    Next, Base, Base), 'out-of-range delta refused');
+    Next, Base), 'out-of-range delta refused');
 end;
 
 { ── ⑤ delta 全量形 + 多 edit 顺序 ── }
@@ -149,7 +149,7 @@ begin
   LspParseSemanticTokensFull(Wrap('0,0,1,0,0, 0,2,1,1,0'), Legend, Base);
   { server 回全量 data 当 delta 应答。 }
   CheckTrue(LspApplySemanticTokensDelta(Wrap('1,0,2,2,0'),
-    Base, Base, Next), 'full-shaped delta accepted');
+    Base, Next), 'full-shaped delta accepted');
   CheckEqual(1, Next.Count, 'one token from full-shaped delta');
   CheckEqual(1, Next.Tokens[0].Line, 'line 1');
   { 多 edit 按序作用于 evolving 数组：先删 5，再在 start=0 插 5。 }
@@ -157,7 +157,7 @@ begin
     '{"result":{"edits":[' +
     '{"start":5,"deleteCount":5},' +
     '{"start":0,"deleteCount":0,"data":[0,0,9,4,0]}]}}',
-    Base, Base, Next), 'two sequential edits applied');
+    Base, Next), 'two sequential edits applied');
   CheckEqual(2, Next.Count, 'two tokens after multi-edit');
   CheckEqual(9, Next.Tokens[0].ByteLen, 'first token is the inserted one');
 end;

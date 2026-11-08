@@ -70,7 +70,11 @@ type
   { T6.3 的 9 个请求特性（规划 §4 逐特性契约）。与 server-advertised 能力位
     解耦：documentSymbol 在 T6.0 位图无位，仍是可发起的请求 kind。 }
   TEditorLspFeature = (elfCompletion, elfHover, elfSignature, elfDefinition,
-    elfReferences, elfRename, elfCodeAction, elfFormat, elfDocumentSymbol);
+    elfReferences, elfRename, elfCodeAction, elfFormat, elfDocumentSymbol,
+    { T6.4 L1：语义 token / inlay hints（末位追加，既有序号不动）。
+      位图有 elcSemanticTokens/elcInlayHints 位，由 EditorLspFeatureGateOf
+      精确映射；默认关开关在页控，不在协调器。 }
+    elfSemanticTokens, elfInlayHint);
   TEditorLspFeatureSet = set of TEditorLspFeature;
 
   TEditorLspSlotState = (elsIdle, elsWaiting);
@@ -266,6 +270,9 @@ begin
   if elcRename in ACaps then Include(Result, elfRename);
   if elcCodeAction in ACaps then Include(Result, elfCodeAction);
   if elcFormat in ACaps then Include(Result, elfFormat);
+  { T6.4 L1：语义 token / inlay hints 位图有位，精确映射。 }
+  if elcSemanticTokens in ACaps then Include(Result, elfSemanticTokens);
+  if elcInlayHints in ACaps then Include(Result, elfInlayHint);
   { documentSymbol：T6.0 位图无位，故意不映射（不伪造）。 }
 end;
 
@@ -282,6 +289,8 @@ begin
     elfCodeAction: Result := 'codeAction';
     elfFormat: Result := 'format';
     elfDocumentSymbol: Result := 'documentSymbol';
+    elfSemanticTokens: Result := 'semanticTokens';
+    elfInlayHint: Result := 'inlayHints';
   end;
 end;
 
@@ -298,6 +307,8 @@ begin
     elfCodeAction: Result := 'textDocument/codeAction';
     elfFormat: Result := 'textDocument/formatting';
     elfDocumentSymbol: Result := 'textDocument/documentSymbol';
+    elfSemanticTokens: Result := 'textDocument/semanticTokens/full';
+    elfInlayHint: Result := 'textDocument/inlayHint';
   end;
 end;
 
