@@ -1,0 +1,198 @@
+# 编辑器整改弧 · 站位表（唯一可读入口）
+
+> **这是什么**：`docs/tui/remediation.md` 的 63 张整改卡的**状态索引**。
+> 那 268KB 的计划文档里卡片体大多没有状态行、真值散在 `ROADMAP.md` §4
+> 的流水账里；本表把「做到哪 / 卡在哪 / 下一步」压成一页，逐卡给状态与证据锚。
+>
+> **状态口径**（三态，不设模糊档）：
+> - `DONE` — 卡片 DoD 达成，有提交 + 门测/负控证据（锚见「证据」列）
+> - `BLOCKED` — 前置依赖未满足，明确写阻塞物与解除条件，不是「没排期」
+> - `TODO` — 未开工，按路线图分波顺序排队
+>
+> **本表不重复设计细节**：卡片正文在 [`remediation.md`](remediation.md)，
+> API/不变量在 [`CONTRACT.md`](CONTRACT.md)，逐轮证据在仓库根 `progress.md`。
+>
+> **读数日期**：2026-11-08 · **HEAD**：`0c1aff67`（R983）
+> **代码所在**：worktree 分支 `feat/tui-editor-t27-20261104`（**尚未合回 `main`**，见 §3）
+
+---
+
+## 1. 总览
+
+| 状态 | 卡数 | 占比 | 一句话 |
+|---|---:|---:|---|
+| **DONE** | **44** | 69.8% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T6 LSP 全弧 |
+| **BLOCKED** | **3** | 4.8% | T5.1/T5.2/T5.3，全部卡在 core `main` 工作树脏 |
+| **TODO** | **16** | 25.4% | T3 遗留 4 张 + T7 全 5 张 + T8 全 7 张 |
+| 合计 | **63** | 100% | |
+
+**当前站位**：T6 弧（LSP）**全部收口**，本轮 `0c1aff67` 交付 T6.4 最佳形态
+（delta 编排 / inlay 真实绘制 / 判形单一真源）。
+**下一刀候选**：T3 遗留（T3.2 session.editor 拆分、T3.6 补全弹层复用 modal、
+T3.7 模块注册表、T3.8 截断 helper）—— 都是 app-only、不依赖 core，可立即开工；
+T5 解除阻塞后优先级更高但需用户确认 core 工作树状态。
+
+---
+
+## 2. 63 卡逐张状态
+
+### P0 止血 · T0.1–T0.8 — 8/8 DONE
+
+| 卡 | 状态 | 证据锚 |
+|---|---|---|
+| T0.1–T0.8 | **DONE** | 2026-11-02，worktree `feat/tui-editor-p0-20261101`，`73 套件 3448/0/6`，已 ff 合 main `9727598b`（`ROADMAP.md` §4 编辑器整改弧段） |
+
+### P1 度量 · T1.1–T1.7 — 7/7 DONE
+
+| 卡 | 状态 | 证据锚 |
+|---|---|---|
+| T1.1–T1.7 | **DONE** | 2026-11-02 R886：`editor_probe` 12 模式、bench 口径单源、PTY 12 景、计数 GEN 块；`FULL=1 make test` 73 套件 3448/0/6 |
+
+### P2 底座 · T2.0–T2.10 — 11/11 DONE（含 4 次 core 反哺）
+
+| 卡 | 状态 | 证据锚 |
+|---|---|---|
+| T2.0 spike | **DONE** | R887，选中 AVL rope + 行首数组（1MiB p50 30.3µs / p99 78.9µs / mem 2.648×） |
+| T2.1 `text.buffer` | **DONE** | R890，core `52f6cee669`；8/8 门测 + 10^6 编辑对拍 |
+| T2.2 `text.undo` | **DONE** | R892，core `6b8a34cf74`；7/7 + 5 万事务对拍 |
+| T2.3 `text.marks` | **DONE** | R893，core `82edf75721`；6/6 + 2 万随机对拍 |
+| T2.4 `IInputEditor` 适配 | **DONE** | R895，core `492521aa58` |
+| T2.5 filestate 去镜像 | **DONE** | R897，core `5bf4a43dec`；`test_editor` 81/81（含 1MiB 往返） |
+| T2.6 缓存键/补全索引/find 增量 | **DONE** | R902–R904；`test_editor` 84/84、`test_rowrender` 19/19 |
+| T2.7 长行与 tab 停位 | **DONE** | R913–R915 + core `ba1f6b1cdf`/`b71a7acbcc`；1MiB 单行 p50 277–288µs |
+| T2.8 高亮帽与只读大文件 | **DONE** | R916；8MiB open p50 55.6ms / scroll p99 309–420µs |
+| T2.9 1MiB 性能门 | **DONE** | R917；`check-editor-1m` 12/12，当前 p50 408µs / p99 487µs（门 500/1000µs） |
+| T2.10 兼容与符号登记 | **DONE** | R894；`check-core` capabilities missing 0 |
+
+> **性能红线（不得静默放宽）**：typing p50 ≤500µs / p99 ≤1ms、open/save
+> 50/100ms、scroll p99 ≤2ms、mem ≤6×。每轮 `make check-editor-1m` 复验。
+
+### T3 模块化 · 4/8 DONE，4 TODO
+
+| 卡 | 状态 | 证据锚 / 说明 |
+|---|---|---|
+| T3.1 filestate 拆分 | **DONE** | R901；删 3701 行，门面 + 7 层继承链，8 单元全 ≤800 行 |
+| T3.2 session.editor 拆分 | **TODO** | 未开工（流水账零提及、卡片无状态行） |
+| T3.3 词法判据单源 | **DONE** | R919；新增 `code888.tui.lex`，删 4 份副本 |
+| T3.4 双语法引擎单源 / 16 语言 | **DONE** | R921；core `e995e31284`，`test_tui_syntax` 17/17 |
+| T3.5 死代码与双枚举清理 | **DONE** | R920；删 `editor.paste` 与 `TFileOpenVerdict` |
+| T3.6 补全弹层复用 modal | **TODO** | 未开工 |
+| T3.7 模块注册表与 allowlist | **TODO** | 未开工（`check-modules`/allowlist 机制已在用，但本卡 DoD 未逐条验收） |
+| T3.8 截断 helper 单源 | **TODO** | 未开工 |
+
+### T4 编辑功能 · 8/8 DONE
+
+| 卡 | 状态 | 证据锚 |
+|---|---|---|
+| T4.1 查找栏/正则/预览 | **DONE** | R927–R931；`test_editor` 100/100；`UnicodeFold` 改 `Alt+F` 显式开关保住 1MiB 门 |
+| T4.2 鼠标完整性 | **DONE** | R936–R940；app-only 子集；**横向滚轮/原生 ClickCount 仍挂账 core**（见 §4） |
+| T4.3 剪贴板统一路由 | **DONE** | R932–R935；OSC52 读按三仓裁决不实现（`CONTRACT §75` 取舍） |
+| T4.4 注释切换 | **DONE** | R922；16 语言「切换→再切还原」矩阵 |
+| T4.5 命令面板/帮助/键位自定义 | **DONE** | R940–R943；复用 `TSlashRegistry` 不造第二套 |
+| T4.6 寄存器/mark/jumplist | **DONE** | R923–R924；modeless Alt 键表（Vim 式前缀实测吞 1MiB typing 键，已改） |
+| T4.7 编码支持 | **DONE** | R925；5 编码 round-trip，1MiB 转换 ≤50ms |
+| T4.8 终端键位兼容矩阵 | **DONE** | R926；`check-tui-terminals` PASS，kitty/wezterm 标 [环境限制] |
+
+> W3 3B 链 `T4.1→T4.3→T4.2`、3C 链 `T4.5→T4.8` 全部完成。
+
+### T5 多光标/折叠/多缓冲 · 0/3 DONE，3 BLOCKED
+
+| 卡 | 状态 | 阻塞物 / 解除条件 |
+|---|---|---|
+| T5.1 多光标/多选区（6d） | **BLOCKED** | core-first：需 core `text.selection` 新单元。按 AGENTS#7，core `main` 工作树有并行写者未提交改动时不能反哺/合并。**解除条件** = core `main` 干净且可安全开 worktree |
+| T5.2 折叠与 sticky scroll（6d） | **BLOCKED** | 同上（core 行模型先行） |
+| T5.3 多缓冲/tab/会话恢复（5d） | **BLOCKED** | 顺延（依赖 T5.1/T5.2 的 core 前置） |
+
+> 阻塞自 2026-11-06 起，历次实测 core `main` 脏项举例：
+> `core/src/nextpas.core.mem.*.pas` (M)、`compiler/.../hir.model.pas` (M)、
+> `core/src/nextpas.core.hash.keccak.pas` (??)。**不是排期靠后，是硬阻塞。**
+
+### T6 LSP 全弧 · 6/6 DONE
+
+| 卡 | 状态 | 证据锚 |
+|---|---|---|
+| T6.0 端口契约/分层/假 server | **DONE** | R944；`IEditorLspPort` 9 方法零 IO，fake server 6 模式 |
+| T6.1 异步 client 服务 | **DONE** | R945–R948；transport→client→bridge 三层，1MiB DidChange p99 27–28µs |
+| T6.2 诊断与问题面板 | **DONE** | R949–R953；ensure 闭环（开文件→起 server→真端口→Did*→tick 泵） |
+| T6.3 补全/hover/签名/跳转/rename/action/format/outline | **DONE** | R955–R975；G3F 能力矩阵端到端门；全量回审修 7 个真实缺陷（含「outline 接线后从未真正工作」） |
+| T6.4 语义 token 与 inlay hints | **DONE** | R980–R983；L0 纯叶 → L1 接线 → L2 init 原文闭环 → **R983 最佳形态**（delta 编排 / inlay 真实绘制 / 判形单一真源 / 6 组负控） |
+| T6.5 LSP 稳定性与生命周期测试 | **DONE** | R979；`test_lsp_stability` 8 格异常矩阵，`check-editor-lsp` 8/8 |
+
+**当前门测基线（R983 提交态，全绿）**：
+`test-tui` 60 套件 · `check-editor-1m` 12/12（p50 408µs / p99 487µs）·
+`check-editor-lsp-functional` 34 模式 + **9/9 行 24 组断言** ·
+`check-editor-lsp` **8/8** 异常矩阵 · `check-core` / `check-modules`
+(edges 3137) / `gen-test-count` (3767) / `tui-suites-check (60)` / `docs-check` /
+`diff --check` 全 PASS。纯叶 `test_lsp_semantics` 9/9、接线
+`test_lsp_semantics_wiring` 13/13（含 Render 像素级读回）。
+
+**架构裁决不做（非遗漏）**：`semanticTokens/range` —— 客户端已声明
+`requests.range=false`，本模块是「文档级单帧 + 驻留触发 + 单槽」模型，
+视口级 range 会引入第二套帧/请求模型，与 1MiB 热路径及默认关零开销冲突。
+详见 `CONTRACT.md` §95 H。
+
+### T7 Agent 集成 · 0/5 TODO
+
+| 卡 | 状态 | 说明 |
+|---|---|---|
+| T7.1 补丁预览/逐 hunk 应用 | **TODO** | 依赖 T6 的 WorkspaceEdit 提案（已具备） |
+| T7.2 选区 ask-agent / inline | **TODO** | — |
+| T7.3 诊断解释与一键修复 | **TODO** | — |
+| T7.4 多文件审阅/语义 diff/git gutter/并发队列 | **TODO** | — |
+| T7.5 编辑预测（可选） | **TODO** | 可选卡 |
+
+### T8 稳定性与发布 · 0/7 TODO
+
+| 卡 | 状态 | 说明 |
+|---|---|---|
+| T8.1 fuzz/属性测试 | **TODO** | — |
+| T8.2 崩溃恢复/swap | **TODO** | — |
+| T8.3 故障注入与竞态 | **TODO** | — |
+| T8.4 性能/内存/泄漏门 | **TODO** | 1MiB 性能门已在 T2.9 落地，本卡为全模块收口 |
+| T8.5 PTY 全量场景与发布门 | **TODO** | — |
+| T8.6 文档收口与可访问性 | **TODO** | — |
+| T8.7 保持项守护 | **TODO** | — |
+
+---
+
+## 3. 分支与合并状态（**看得到推进的关键**）
+
+| 项 | 值 |
+|---|---|
+| 工作分支 | `feat/tui-editor-t27-20261104`（独立 worktree） |
+| 本分支 HEAD | `0c1aff67` — `feat(lsp): finish T6.4 best form … (R983)` |
+| 分叉点 | `2ee3d30a` — `fix(session): make session verify truly read-only (R912)` |
+| 本分支独有提交 | **92**（自 2026-11-04 起，R902→R983） |
+| `main` 独有提交 | **30**（`ce2d2555` / R942 等，属并行安全/协议审计轨，与编辑器弧路径基本不重叠） |
+| 合并状态 | **未合并**。本弧所有代码与文档都在分支上，`main` 停在 R942 |
+| 合并边界（用户 2026-11-08 确认） | **可批量确认**：评估无冲突后一次性合回 main，但合并前仍需给一次明确确认 |
+
+> 这就是为什么在主仓 `main`、在 `ROADMAP.md` §0 的旧站位里「看不到推进」：
+> 代码确实推进了 92 个提交，但它们从未进入 `main`，而 §0 仍写
+> 「M13 tui DONE 2026-08-15，下一刀 M14 codelink」。本表 + `ROADMAP.md`
+> §0 的指针是可见性修复的第一步；合并是独立动作。
+
+---
+
+## 4. 已知挂账（DONE 卡内仍未做的细项，不静默）
+
+| 项 | 归属 | 阻塞/取舍 |
+|---|---|---|
+| T4.2 横向滚轮 / 终端原生 `ClickCount` | T4.2 | core SGR 把横向滚轮映射成 `mkScrollDown`，app 无法区分；需 core additive `DeltaX`/`ClickCount` + 解析填充，登记在 `core-required-symbols.txt`。**同样卡在 core `main` 脏** |
+| OSC52 **读** | T4.3 | 三仓对照裁决不实现；写侧三通道已有门测覆盖（`CONTRACT §75`） |
+| 万命中截断形状 57–60ms | T4.1 | core `FindAll(10001)` 截断特例，如实记录不设硬门、不静默放宽（`CONTRACT §71`） |
+| `semanticTokens/range` | T6.4 | 架构裁决不做，见 §2 |
+| T6.3 遗留细项 | T6.3 | `source.fixAll` 批量、`workspace/executeCommand`；去尾空格选区版(B1)与命令面板入口(B2)已于 R977/R978 补齐 |
+
+---
+
+## 5. 维护约定
+
+- **每轮提交后**：在 §2 对应卡更新状态与证据锚；§1 总览数字同步；§3 的
+  HEAD / 提交数按 `git log --oneline main..HEAD` 实测刷新。
+- **状态变更必须带证据**：不接受「感觉做完了」。DONE 至少要有提交哈希 +
+  门测结果；BLOCKED 必须写阻塞物与解除条件。
+- **不在本表写设计细节**：避免变成第二个 268KB 文档。详情各自指向
+  `remediation.md`（卡正文）、`CONTRACT.md`（不变量）、`progress.md`（逐轮 R 记录）。
+- **单写者**：本表是编辑器弧状态的唯一可读索引；`ROADMAP.md` §0/§4 与
+  `remediation.md` 文件头只放指针，不复制本表内容。
