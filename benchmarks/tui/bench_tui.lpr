@@ -57,7 +57,6 @@ uses
   code888.tui.editor,
   code888.tui.editor.highlight,
   code888.tui.session.editor,
-  code888.tui.editor.paste,
   tuitest.fakeport;
 
 type
