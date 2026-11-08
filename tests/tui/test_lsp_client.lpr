@@ -2400,9 +2400,10 @@ end;
 
 procedure TestInitializeClientCapabilities;
 const
-  kKeys: array[0..8] of string = (
+  kKeys: array[0..10] of string = (
     'completion', 'hover', 'signatureHelp', 'definition', 'references',
-    'rename', 'codeAction', 'formatting', 'documentSymbol');
+    'rename', 'codeAction', 'formatting', 'documentSymbol',
+    'semanticTokens', 'inlayHint');
 var
   LParams: string;
   LI: Integer;
@@ -2428,6 +2429,13 @@ begin
     'codeAction kind organizeImports declared');
   CheckTrue(Pos('"linkSupport":true', LParams) > 0,
     'definition linkSupport true');
+  { T6.4 L0：语义 token legend 与 inlayHint resolveSupport 形状。 }
+  CheckTrue(Pos('"tokenTypes":', LParams) > 0,
+    'semanticTokens tokenTypes legend declared');
+  CheckTrue(Pos('"augmentsSyntaxTokens":true', LParams) > 0,
+    'semanticTokens augments syntax tokens');
+  CheckTrue(Pos('"resolveSupport":', LParams) > 0,
+    'inlayHint resolveSupport declared');
   { 无 rootUri 时仍是合法 null，不写 "null" 字符串。 }
   LParams := LspInitializeParams('');
   CheckTrue(Pos('"rootUri":null', LParams) > 0, 'empty rootUri is null');

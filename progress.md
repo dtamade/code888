@@ -15145,3 +15145,14 @@
 - **负控抓到的两个真实问题**：①首轮 7 组「负控」全部假绿——我错误地把断言换成 `CheckTrue(True)` 而非破坏行为；改为「把实际结果/期望弄错」后才精确红。②覆盖断言原用 `= 0` 判未覆盖，造假成负数可蒙混；改为 `<= 0`。另发现 `GQueue` 初始化分两行、负控插在第一行后被第二行覆盖，插到两行之后才生效。
 - 过程故障：`MakeTransport` 初版数组构造错乱（多出未知参数）导致 fake server 立刻退出、7/8 腿拿到 `lroEof`；重写为固定 5 参数后全绿。
 - 结论：T6.5 完成；路线 B 剩 B4（T6.4 语义 token / inlay hints）。
+
+## R980 — T6.4 L0 能力协商 + 语义/inlay 纯叶（2026-11-08）
+
+- 依据 `docs/plans/t6.3-remaining.md` 路线 B 最后一刀 B4（T6.4 语义 token / inlay hints，前置 T6.3 已满足）。按「一次一刀」先落可独立验收的 **L0**。
+- **硬前置实测缺陷（与 R955 同类）**：`LspInitializeParams` 只声明 T6.3 的 9 项 ClientCapabilities，**从未 asked-for `semanticTokens`/`inlayHint`** → 位图里 `elcSemanticTokens/elcInlayHints` 恒 false、卡片「按 server 能力启用」永远打不开。补齐两项能力（LSP 3.17 形状：semanticTokens 带 tokenTypes/tokenModifiers legend + `augmentsSyntaxTokens`；inlayHint 带 resolveSupport），`test_lsp_client` 的 L0 门测从 9 键扩到 **11 键** + 3 条形状断言，47/47 仍绿。
+- 新纯叶 `code888.tui.editor.lsp.semantics`（零 IO/线程/UI）：`LspParseSemanticTokensFull`（5 元组扁平 data → UTF-16 列记录，legend 名映射到既有 `TTuiTokenKind` 9 值词表，未知 → `tkText` 回退不造第二套色）、`LspApplySemanticTokensDelta`（edits 按序作用于 evolving data + 全量当 delta 两形）、`LspParseInlayHints`（string / labelPart[] 两形）、`EditorLspSemanticTokensOfLine`（经 `AColOfLine` 回调换算字节、按行视口钳制）、`EditorLspInlayHintsOfLine`。帽 20000/4096。
+- 假 server 增 4 个能力模式（`cap-semantic`/`cap-semantic-delta`/`cap-inlay`/`cap-inlay-empty`）+ 形状断言，`--selftest` **30→34 模式**；`check-editor-lsp-functional` 34 模式 + 7/7 行仍绿。
+- **性能红线实测修复（本轮最大收获）**：`ReadDataAndId` 初版用 `ArrayGet(i)` 逐项扫 105000 个数字，实测 **54.8s**（core `ArrayGet` 是 O(n) 从头步进 → O(n²)），远超卡片「语义 token 更新 ≤ 4ms」。改用 core 提供的 `ArrayFirst`/`ArrayNext` O(1) 顺序遍历（注意 `ArrayNext` 对**元素**调而非数组，首版误用后 count=0），**54.8s → 47ms**（1167×）；门测帽腿 54.72s → 25ms。
+- 验证：`test_lsp_semantics` **8/8 ×3**；**负控 6/6 精确红**（legend 映射 / 5 倍数门 / delta 顺序 / labelPart 拼接 / 行视口钳制 / 帽）→ `RESTORE=IDENTICAL` 后 8/0。`make test-tui` **59 套件全绿**；`check-editor-1m` **12/12**（p50 426µs / p99 490µs）；`check-editor-lsp` 8/8 异常矩阵；`check-modules` 3135 全登记；`docs-check`/`gen-test-count --check`/`diff --check` 全绿；计数 3744/98→3752/99。
+- 过程故障（已修）：①`TEditorLspUIntArray` 声明在使用之后；②`DecodeData` 初版引入页控文本回调（破坏纯叶零依赖），改为只产 UTF-16 列、字节换算交页控；③delta 首版写成「恒返 False」= 没实现，重写为真 patches；④替换时误把 interface 声明换成实现体导致 `IMPLEMENTATION expected`，恢复结构；⑤`TEditorLspColumnResolver` 是 `of object`，门测须用类方法；⑥假 server 4 模式只加了文档/处理器/断言却没加进 `CAPABILITY_MODES` 元组，selftest `unknown mode` 崩，补齐后 34 模式全绿。
+- **未做（如实记账，留 T6.4 L1/L2 接线刀）**：页控尚未消费本叶——能力门/env 默认关开关、`RowTokensInto` 语义覆盖语法 token、inlay 虚拟文本绘制、滚动稳定、关闭零开销、delta 请求编排、G3F 两行端到端（当前只有假 server 形状自检）。本刀只交付纯叶 + 能力协商 + 假 server 模式。

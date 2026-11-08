@@ -34,6 +34,10 @@ Capability modes (card T6.3 G3F matrix, one per row of section 10.4.1):
   cap-symbols                documentSymbol: nested hierarchy
   cap-symbols-empty          documentSymbol: empty array
   cap-symbols-nested         documentSymbol: three levels deep
+  cap-semantic               semanticTokens/full: 3 tokens
+  cap-semantic-delta         semanticTokens/full/delta: edits patch
+  cap-inlay                  inlayHint: two hints (string + labelPart)
+  cap-inlay-empty            inlayHint: empty array
 
 The server speaks LSP stdio framing (Content-Length: N\\r\\n\\r\\n<body>).
 `--selftest` spawns one child per mode and validates the expected shape, so
@@ -68,6 +72,8 @@ CAPABILITY_MODES = (
     "cap-codeaction", "cap-codeaction-empty",
     "cap-format", "cap-format-fail",
     "cap-symbols", "cap-symbols-empty", "cap-symbols-nested",
+    # T6.4：语义 token / inlay hints（G3F 顺延覆盖）
+    "cap-semantic", "cap-semantic-delta", "cap-inlay", "cap-inlay-empty",
 )
 
 MODES = LIFECYCLE_MODES + CAPABILITY_MODES
@@ -263,6 +269,32 @@ def capability_reply(mode, method, msg, delay_ms):
             }]
         if mode == "cap-format-fail":
             return ("error", -32603, "format failed")
+        return None
+    if method == "textDocument/semanticTokens/full":
+        if mode in ("cap-semantic", "cap-semantic-delta"):
+            # 3 tokens: keyword(L0[0,3]) / type(L0[4,7]) / string(L1[2,7])
+            return {"resultId": "v1",
+                    "data": [0, 0, 3, 0, 0,
+                             0, 4, 3, 1, 0,
+                             1, 2, 5, 2, 0]}
+        return None
+    if method == "textDocument/semanticTokens/full/delta":
+        if mode == "cap-semantic-delta":
+            # 删第二 token（start=5,deleteCount=5）并插入一个新 token。
+            return {"resultId": "v2", "edits": [
+                {"start": 5, "deleteCount": 5, "data": [1, 0, 4, 4, 0]},
+            ]}
+        return None
+    if method == "textDocument/inlayHint":
+        if mode == "cap-inlay":
+            return [
+                {"position": {"line": 0, "character": 3},
+                 "label": ": Int", "paddingLeft": True},
+                {"position": {"line": 1, "character": 0},
+                 "label": [{"value": ": "}, {"value": "String"}]},
+            ]
+        if mode == "cap-inlay-empty":
+            return []
         return None
     if method == "textDocument/documentSymbol":
         if mode == "cap-symbols":
@@ -619,6 +651,11 @@ def selftest():
         "cap-symbols": ("textDocument/documentSymbol", "list", 1),
         "cap-symbols-empty": ("textDocument/documentSymbol", "list", 0),
         "cap-symbols-nested": ("textDocument/documentSymbol", "list", 1),
+        # T6.4：语义 token / inlay hints
+        "cap-semantic": ("textDocument/semanticTokens/full", "data", 15),
+        "cap-semantic-delta": ("textDocument/semanticTokens/full", "data", 15),
+        "cap-inlay": ("textDocument/inlayHint", "list", 2),
+        "cap-inlay-empty": ("textDocument/inlayHint", "list", 0),
     }
     for mode in sorted(CAP_EXPECT):
         method, kind, want = CAP_EXPECT[mode]
@@ -659,6 +696,13 @@ def selftest():
                     ok = isinstance(res, list) and len(res) == want
                     detail = "len=%r want=%d" % (
                         len(res) if isinstance(res, list) else res, want)
+                elif kind == "data":
+                    ok = (isinstance(res, dict) and isinstance(res.get("data"), list)
+                          and len(res["data"]) == want
+                          and all(isinstance(x, int) for x in res["data"]))
+                    detail = "data len=%r want=%d" % (
+                        len(res.get("data", [])) if isinstance(res, dict) else res,
+                        want)
                 else:
                     cont = res.get(kind) if isinstance(res, dict) else None
                     if want is None:
