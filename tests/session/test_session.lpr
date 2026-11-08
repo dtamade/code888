@@ -9754,8 +9754,7 @@ end;
 
 function FRDir(const ATag: string): string;
 begin
-  Result := PathJoin2(GetTempDir, 'code888-flightrec-' + ATag + '-' +
-    IntToStr(GetTickCount64) + '-' + IntToStr(Random(100000)));
+  Result := TempDir('', 'code888-flightrec-' + ATag + '-');
 end;
 
 procedure TestFlightRecRoundtrip;

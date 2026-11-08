@@ -14552,7 +14552,7 @@
 - 目标：① `session export` 脱敏补齐裸 provider/VCS/云密钥、裸 JWT、URL 凭据与敏感查询参数（R933）；② 修掉全量门暴露的测试临时目录碰撞 flaky（R934，阻塞项隔离）。
 - 审计发现：
   - `shared.redact` 只认「密钥键名 + 值」、Bearer、PEM；裸 `sk-proj-...` / `xai-...` / `AKIA...` / `ghp_...` / `glpat-...` / `xoxb-...` / `AIza...` / `eyJ...` JWT 与 `https://user:pass@host`、`?access_token=...` 原样进导出文档。对照 grok `xai-grok-secrets/src/sanitizer.rs` 的 10 组模式 + `SENSITIVE_QUERY_PARAMS` 16 键确认差距。
-  - `test_session` 全量报 `ckpt fts missing rebuilds` `expected 1 / actual 2`（隔离重跑 actual 2、3 递增）。现场：`GetTempDir` 下 8301 个 `code888-ck*` 残留、每 tag 恰好 292 个同批目录；两个碰撞目录的 `checkpoints.json` 有 2 / 3 个 `release notes`。根因：`CkTempHome` 等 122 处 `IntToStr(Random(1000000))` + main 的 `Randomize`（秒级种子）→ 同秒多进程随机序列相同 → 复用同一残留 HOME → `CreateCheckpoint` 累积。三仓用 `tempfile::TempDir`/`tempdir()`（每次唯一新目录）。
+  - `test_session` 全量报 `ckpt fts missing rebuilds` `expected 1 / actual 2`（隔离重跑 actual 2、3 递增）。现场：`GetTempDir` 下 8301 个 `code888-ck*` 残留、每 tag 恰好 292 个同批目录；两个碰撞目录的 `checkpoints.json` 有 2 / 3 个 `release notes`。根因：**R941 复核修正**：`CkTempHome` 等 122 处 `IntToStr(Random(1000000))` 的随机空间只有 100 万，且残留目录从不清理，累计运行按生日悖论迟早复用同名（1000 次采样 39%、2000 次 86%），同一目录在不同时间点累积 `CreateCheckpoint`。R934 当时归因为「`Randomize` 秒级种子同秒多进程序列相同」不准确——实测 5 次连跑 `test_checkpoint_wire` 每次 5 个新目录零同名、`fts-miss` 323 个旧目录后缀零重复。三仓用 `tempfile::TempDir`/`tempdir()`（每次唯一新目录）。
 - 改动：
   - `src/code888.shared.redact.pas`：`TryVendorTokenAt`（8 类前缀 + 词边界 + 长度门 + 裸 JWT 三段）、`UrlEndAt` / `RedactQuery` / `TryRedactUrlAt`（userinfo 标、敏感 query 标值、benign 保留、恒保 JSON 合法）；`SanitizeText` 主循环 URL 整段优先并跳段（防通用 key 扫描跨 `&` 吞值）+ vendor 扫描接线。
   - `tests/session/test_session.lpr`：R933 三门（`R933 redact vendor keys and urls` / `R933 export redacts vendor+url` 端到端真实 `ExportSessionToJson`）；R934 `TempHomeSuffix()` 单源（PID + `GetTickCount64` + 进程内单调 `GTempSeq`）替换 122 处 `Random(1000000)` + 7 处 `GetTickCount64 mod`；`R934 temp home unique per call` 门测。
@@ -14568,7 +14568,7 @@
     - 复合统计：**73 套件 3536 passed / 0 failed / 6 skipped**（= R932 3533 + R933/R934 净 +3）。日志 `r933-pre.log` / `r933-tui-post.log` / `r933-session.log` / `r933-session-full2.log`。
   - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
   - `ttest_entries=3543`（+3）。
-- 结论：外发脱敏对齐 grok 模式覆盖并补 URL 整段处理；测试临时目录命名从「秒级种子随机」收敛为「PID+tick+单调计数」单源，全量 flaky 根除（不是放宽断言，是修隔离）。
+- 结论：外发脱敏对齐 grok 模式覆盖并补 URL 整段处理；测试临时目录命名从「百万空间随机 + 残留不清理」收敛为「PID+tick+单调计数」单源，全量 flaky 根除（不是放宽断言，是修隔离）。
 - 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R933/R934；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化；其他外发面脱敏审计）。
 
 ## R935 — URL 脱敏的 IPv6 authority 边界（2026-11-07）
@@ -14693,3 +14693,33 @@
   - `ttest_entries=3547`（+1）。
 - 结论：外发脱敏的 fail-closed 分支现在被「合法 + 脱敏」双面钉住；连续重审计未发现新的生产缺口，本轮停在干净的测试完整性收口。
 - 下一步：复合全量 + 静态门 + crash/e2e + 显式列文件提交 R940；之后继续重审计（core 反哺窗口解除则 P2 正确性优先）。
+
+## R941 — 测试临时目录收敛到 core 原子单源 + R934 归因修正（2026-11-08）
+
+- 时间：开始 2026-11-08 18:10，结束 2026-11-08 19:27。
+- 目标：修掉 R934 未收口的尾部（全仓 9 文件 42 处随机临时 HOME），并用真机统计修正 R934 的错误归因。
+- 审计发现（静态 + 真机）：
+  - R934 只改 `tests/session/test_session.lpr`；全仓仍有 `IntToStr(Random(1000000))` / `IntToStr(Integer(GetTickCount64 mod 1000000))` 共 42 处实现行，分布 9 文件；`code888-ckwire-*` 已有 355 个残留目录。
+  - **归因修正**：R934 文档称「`Randomize` 秒级种子 → 同秒多进程序列相同」。真机否证：5 次连跑 `test_checkpoint_wire` 每次 5 个新目录、两次新增目录名交集 0；`fts-miss` 旧格式 323 个目录后缀 323 个唯一、零重复。真因是**百万随机空间 + 残留从不清理**，累计按生日悖论复用（1000 次 39% / 2000 次 86%），同一目录在不同时间点累积状态（实测 `-53266` 两个 checkpoint 相隔 13 小时、`-96030` 三个相隔 1 秒）。R934 的 PID+tick+seq 修复方向正确、flaky 确实消除，仅归因措辞不准。
+  - core 已有 `nextpas.core.fs.TempDir(ADir, APattern)` 单源：`TempUniqueToken` = `platform_random_bytes(8)` → 16 hex（64 bit OS 熵，随机源失败 fail-closed），`FsTempDir` 用 `platform_file_mkdir` O_EXCL 原子创建 + 32 次重采样；本仓 `test_terminal`/`test_worktree`/`test_git` 早有此惯例。三仓 codex `tempfile::TempDir::new()` / grok `tempfile::tempdir()` 同义。
+- 改动：
+  - `scripts/check-test-tempdir.sh`（新静态门，剥注释后逐行点名禁 `IntToStr(Random(` / `GetTickCount64 mod` 临时目录）+ `Makefile`（`check-test-tempdir` 目标，接 `test-inner` 与 `check` 依赖链 + `.PHONY`）。
+  - 9 个 `tests/**/*.lpr`：42 处 `PathJoin2(GetTempDir, tag+随机)` / `PathJoinN([...])` 收敛为 `TempDir('', '<tag>-')`；`WireHome(ATag)` / `NewRoot(ATag)` / `FRDir(ATag)` 三个带 tag 的 helper 同形收敛；`test_session.lpr` 的 R934 `TempHomeSuffix()` 保留（非随机、已被门测钉住，改它属游离重构）。
+  - 文档归因修正：reference §3.56 引言/表格行、progress R933/R934 段、ROADMAP R933/R934 行。
+- 验证：
+  - 失败优先：新门实现前 **RED_RC=1** 点名 8 文件；替换后 `GATE_RC=0`、门脚本两类禁形残留 **0**。
+  - **范围边界（R942 登记，不夸大）**：静态门只禁 (a) `IntToStr(Random(<N>))` 与 (b) `IntToStr(Integer(GetTickCount64 mod <N>))` 两类「跨运行随机 HOME 根」。全仓另有 **67 处** `IntToStr(GetTickCount64 mod <N>)`（无 `Integer()` 包装），形态是 `CfgBase()` / `TestTmpRoot()` 固定基目录下的**子目录**（`tests/phase1` 39、`tests/server` 25、`tests/runtime` 3），影响面与随机 HOME 根不同；本轮不摊，另刀按真机证据裁决。门脚本注释已写明该边界。
+  - **`test_daemon` 负载 flaky 复核**：主复合门 POST 首轮 `POST_RC=2`（`test_server` 错误 124）；一度推测是 `/tmp/code888-daemon-*` 残留串扰，真机否证——1252 个残留目录**零重复名**、`test_daemon` 单独第 2 次 **85/0/0 全绿**；`test_agent` 单独 3 次为 AV/绿/绿（既有 flaky，tests/server 零改动）。POST 隔离重跑第 1 次即 **RC=0、14 套件**，证实为负载/时序敏感、与 R941 无关，按 T-23 纪律隔离复验不放宽门限。
+  - 实现级负控：恢复一行 `Random(1000000)` → 门精确点名 `test_loop.lpr` + 行号红；逐字节还原绿。
+  - 8 个受影响二进制全部编译 `BUILD_RC=0`；`test_session` **254/0/0**、`test_phase1` **235/0/0**、`test_checkpoint_wire` **7/0/0**、`test_journal` **19/0/0**、`test_loop` **128/0/0**、`test_tui_session` **240/0/0**、`roster_probe`/`fork_picker_probe` 编译通过。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**（`test-inner` 链已含新门 `check-test-tempdir`）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **254/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1173/0/0**。
+    - post 8 目标：主轮 `POST_RC=2`（`test_daemon` 负载 flaky，见上），隔离重跑第 1 次即 **POST_RC=0、14 套件 700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3540 passed / 0 failed / 6 skipped**（与 R940 相同——R941 是基础设施，`ttest_entries` 不变，符合预期）。日志 `r941-pre.log` / `r941-tui-post.log` / `r941-session.log` / `r941-session-full2.log` / `r941-post-final-1.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - 静态门：`docs-check` / `gen-test-count` / `check-modules` / `check-duplication` / `check-followup` / `check-codelink-anchors` / `check-cli-contract`(99) / **`check-test-tempdir`** / `git diff --check` 全 PASS。
+  - `ttest_entries=3547`（R941 不增门测，静态门不计入）。
+- 结论：测试临时目录从「各自复制有限随机空间命名」收敛为 core 原子单源 + 静态门防复发；同时把 R934 未经证实的因果从台账纠正为可复现的生日悖论证据（不凭记忆、不扩散错误结论）。
+- 下一步：复合全量 + 静态门 + crash/e2e + 显式列文件提交 R941；之后继续重审计（core 反哺窗口解除则 P2 正确性优先）。

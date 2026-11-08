@@ -327,7 +327,7 @@ var
   N: Integer;
   Path: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-test-home-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-test-home-');
   WKey := EncodeWorkspaceKey(PathJoin2(GetTempDir, 'code888-ws-demo'));
   Sess := TSession.Create('s-persist', PathJoin2(GetTempDir, 'code888-ws-demo'));
   try
@@ -2437,8 +2437,7 @@ begin
   CheckEqual('error: session corrupt: ', CliSessionCorruptText(''),
     'corrupt empty leg');
   CheckEqual('error: session: boom', CliSessionErrText('boom'), 'session leg');
-  Home := PathJoin2(GetTempDir,
-    'code888-cli-r828-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-r828-');
   S := CreatePersistedSession(Home, '/ws/cli', 'r828-corr');
   Dir := S.PersistDir;
   S.Free;
@@ -2879,8 +2878,7 @@ procedure TestWorktreeCliNonRepo;
 var
   Dir, OldCwd: string;
 begin
-  Dir := PathJoinN([GetTempDir, 'code888_wtnonrepo_' +
-    IntToStr(Integer(GetTickCount64 mod 1000000))]);
+  Dir := TempDir('', 'code888_wtnonrepo_');
   if Exists(Dir) then RemoveAll(Dir);
   MkdirAll(Dir, PermDirDefault);
   OldCwd := GetCwd;
@@ -2907,8 +2905,7 @@ var
   B: TBytes;
   LC: TWorktreeLifecycle;
 begin
-  RepoPath := PathJoinN([GetTempDir, 'code888_wtin_' +
-    IntToStr(Integer(GetTickCount64 mod 1000000))]);
+  RepoPath := TempDir('', 'code888_wtin_');
   if Exists(RepoPath) then RemoveAll(RepoPath);
   MkdirAll(RepoPath, PermDirDefault);
   Mgr := NewGitManager;
@@ -2951,8 +2948,7 @@ var
   WtExt: IGitWorktreeExt;
   B: TBytes;
 begin
-  RepoPath := PathJoinN([GetTempDir, 'code888_wtcli_' +
-    IntToStr(Integer(GetTickCount64 mod 1000000))]);
+  RepoPath := TempDir('', 'code888_wtcli_');
   if Exists(RepoPath) then RemoveAll(RepoPath);
   MkdirAll(RepoPath, PermDirDefault);
   Mgr := NewGitManager;
@@ -5122,7 +5118,7 @@ var
   Rt: TRuntime;
   Lines: TStringArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-rt-persist-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-rt-persist-');
   WKey := EncodeWorkspaceKey('/ws/rt');
   ClearProviderRegistry;
   EnsureFakeRegistered('persist-fold-reply');
@@ -5160,7 +5156,7 @@ var
   Rc: Integer;
   HomeAnsi, NameAnsi: AnsiString;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-cli-corr-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-corr-');
   S := CreatePersistedSession(Home, '/ws/cli', 'corr-cli');
   Dir := S.PersistDir;
   S.Free;
@@ -5186,7 +5182,7 @@ var
   Home: string;
   S, L: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-byid-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-byid-');
   S := CreatePersistedSession(Home, '/other/root', 'scan-me');
   S.AppendEvent(MakeMessageAppendedEvent('e1', 't', 'test',
     MakeTextMessage('m', mrUser, 'by-id')));
@@ -5211,8 +5207,7 @@ var
   HomeAnsi, NameAnsi: AnsiString;
 begin
   { 空 home：-c 在当前 workspace 下无会话 → exit 1 }
-  Home := PathJoin2(GetTempDir, 'code888-cli-c-empty-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-c-empty-');
   MkdirAll(Home);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -5243,8 +5238,7 @@ begin
   CheckEqual(Int64(0), Int64(Rc), 'parse -c rc');
   CheckEqual(Ord(ccContinue), Ord(Cmd), 'parse -c → ccContinue');
 
-  Home := PathJoin2(GetTempDir, 'code888-cli-c-ok-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-c-ok-');
   Root := GetCwd; { -c 用 GetCwd 作逻辑根 }
   S := CreatePersistedSession(Home, Root, 'cont-ok');
   S.AppendMessage(MakeTextMessage('m1', mrUser, 'hello-c'));
@@ -5273,8 +5267,7 @@ var
   HomeAnsi, NameAnsi: AnsiString;
   Rc: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-cli-c-corr-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-c-corr-');
   Root := GetCwd;
   S := CreatePersistedSession(Home, Root, 'cont-bad');
   Dir := S.PersistDir;
@@ -5312,8 +5305,7 @@ begin
   CheckEqual(Ord(ccSessionId), Ord(Cmd), 'ccSessionId');
   CheckEqual('sid-new', Sid, 'sid');
 
-  Home := PathJoin2(GetTempDir, 'code888-cli-s-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-s-');
   Root := GetCwd;
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -5349,8 +5341,7 @@ var
   HomeAnsi, NameAnsi: AnsiString;
   Rc: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-cli-s-corr-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-s-corr-');
   Root := GetCwd;
   S := CreatePersistedSession(Home, Root, 'sid-bad');
   Dir := S.PersistDir;
@@ -5379,7 +5370,7 @@ var
   Rt: TRuntime;
   EvCnt: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-rt-cancel-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-rt-cancel-');
   WKey := EncodeWorkspaceKey('/ws/rt');
   ClearProviderRegistry;
   EnsureFakeRegistered('cancel-test');
@@ -5416,7 +5407,7 @@ begin
   Names := ListTools;
   CheckEqual(20, Length(Names), '20 tools (K6.9 image_generate + Terminal)');
 
-  Home := PathJoin2(GetTempDir, 'code888-rt-tools-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-rt-tools-');
   WKey := EncodeWorkspaceKey('/ws/rt');
   ClearProviderRegistry;
   EnsureFakeRegistered('tools-inject-reply');

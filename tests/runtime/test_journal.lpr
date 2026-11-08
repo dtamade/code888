@@ -21,8 +21,7 @@ var
 
 function NewRoot(const ATag: string): string;
 begin
-  Result := PathJoin2(GetTempDir, 'code888-journal-' + ATag + '-' +
-    IntToStr(GetTickCount64) + '-' + IntToStr(Random(1000000)));
+  Result := TempDir('', 'code888-journal-' + ATag + '-');
   MkdirAll(Result);
 end;
 

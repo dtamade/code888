@@ -1251,15 +1251,20 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 > `expected 1 / actual 2`（再跑 `actual 3`）。查现场：`GetTempDir` 下 8301 个
 > `code888-ck*` 残留，每个 tag 恰好 292 个同批目录；两个碰撞目录的
 > `checkpoints.json` 有 2 / 3 个 `release notes`。根因是 `CkTempHome` 等
-> 170+ 处 `IntToStr(Random(1000000))` + main 里 `Randomize`（秒级种子）：
-> 同一秒启动的多个 `test_session` 进程拿到相同随机序列，复用同一残留 HOME，
-> `CreateCheckpoint` 累积。与 R933 代码无关，但阻塞其全量验证，按「阻塞项隔离」先修。
+> 170+ 处 `IntToStr(Random(1000000))` 命名临时 HOME，残留目录从不清理。
+> **R941 复核修正**：R934 当时把根因归为「`Randomize` 秒级种子导致同秒多进程序列相同」，
+> 该归因不准确——实测 5 次连跑 `test_checkpoint_wire` 每次 5 个新目录零同名，
+> 且 `fts-miss` 323 个旧格式目录名后缀 323 个唯一、零重复。真因是**随机空间只有
+> 100 万 + 残留目录从不清理**：累计运行次数上升后按生日悖论迟早复用同名
+> （1000 次采样碰撞概率 39%、2000 次 86%），同一目录在不同时间点累积状态
+> （实测两目录各有 2/3 个 checkpoint，其中一个两次相隔 13 小时）。R934 的
+> PID+tick+seq 修复方向正确、flaky 确实消除，但归因措辞以此为准。
 
 | 维度 | 三仓真源行为 | code888 修复前 | 修复后 |
 |---|---|---|---|
 | 脱敏模式覆盖 | **grok** `xai-grok-secrets/sanitizer.rs`：10 组 `LazyLock<Regex>`（vendor `sk[-_]`/`xai-` 20+、AWS `AKIA`/`ASIA`+16、GitHub `gh[opusr]_`/`github_pat_` 20+、GitLab/Slack 10+、Google `AIza`+35、PEM、Bearer、裸 JWT 三段、URL、secret-assignment 8+），`SENSITIVE_QUERY_PARAMS` 16 键，`redact_urls_in` 用 `url::Url::parse` 整段改写，`\b` 锚防 `task-`/`disk-`/`risk-` 误杀 | 仅 secret 键 + Bearer + PEM；裸 token / JWT / URL 凭据全漏 | R933 对齐 10 组等价阈值 + 词边界 + URL 整段优先（userinfo 标、敏感查询参数标值、benign 保留、恒保 JSON 合法）；secret-assignment 版本后缀归一是本仓超集 |
 | URL 脱敏形态 | **grok** `URL_REGEX=https?://[^\s"'<>(){}\[\],;`]+` 排除尾标点，`redact_url` 改 userinfo/password + 敏感 query；**opencode** `session/transfer.ts` 不做文本扫描，按 part 字段 `redact(kind,id,value)` 打标 `[redacted:kind:id]`；**codex** `attachment-store` 仅 Debug `fmt` 层 `<redacted>` | 行级扫描把 `&` 当值一部分的风险（旧 secret 键面）；URL 完全不处理 | URL 优先整段处理并跳段，避免通用 key 扫描跨 `&` 吞值；保留 host/path/片段/benign query |
-| 测试临时目录 | **codex** `tempfile::TempDir::new()`（`user_shell_cmd.rs:50`、`tool_lifecycle.rs:512`）；**grok** `tempfile::tempdir()`（`web_fetch/overflow.rs:335+`）；**opencode** 用 `mkdtemp`/唯一 id 的临时 fixture——每次运行唯一新目录，不会跨进程复用同名残留 | `Random(1000000)` + 秒级种子，8301 个残留、同秒多进程同名复用 → checkpoint 累积、全量 flaky | R934 单源 `TempHomeSuffix()`：PID + `GetTickCount64` + 进程内单调 `GTempSeq`，三因子唯一；`R934 temp home unique per call` 门测钉住（两次调用路径不同 + 携带 PID + fresh HOME） |
+| 测试临时目录 | **codex** `tempfile::TempDir::new()`（`user_shell_cmd.rs:50`、`tool_lifecycle.rs:512`）；**grok** `tempfile::tempdir()`（`web_fetch/overflow.rs:335+`）；**opencode** 用 `mkdtemp`/唯一 id 的临时 fixture——每次运行唯一新目录，不会跨进程复用同名残留 | `Random(1000000)` 百万空间 + 残留不清理，累计按生日悖论复用同名 → checkpoint 累积、全量 flaky（R941 修正归因） | R934 单源 `TempHomeSuffix()`：PID + `GetTickCount64` + 进程内单调 `GTempSeq`，三因子唯一；`R934 temp home unique per call` 门测钉住（两次调用路径不同 + 携带 PID + fresh HOME） |
 
 **borrow / reject**：
 - **借** grok 的模式阈值、`\b` 词边界、敏感查询参数名单、URL 整段改写顺序；**本仓实现不用正则引擎**（core 无正则 facade 供本单元），用等长扫描 + 词边界纯函数，阈值逐一对齐，词边界与长度门由 `prefix lookalikes kept` 负控钉死。
@@ -1366,6 +1371,36 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 - **不声称** 修了生产漏洞：`r940probe` 与 session 全量都证明当前 `SanitizeText` 行为正确，本刀只把既有正确行为钉成门。
 
 **证据落点**：`tests/session/test_session.lpr`（`R940 malformed ipv6 query redacted`，新增独立腿 + 注册）；生产代码零改动。负控 NC-A / NC-B 各精确红一条、还原绿；`test_session` **254/0/0**（+1）。
+
+### 3.61 测试临时目录收敛到 core 原子单源（R941，2026-11-08）
+
+> 触发：R934 只修了 `tests/session/test_session.lpr`，全仓静态扫描发现
+> **9 个测试文件仍有 42 处** `IntToStr(Random(1000000))` /
+> `IntToStr(Integer(GetTickCount64 mod 1000000))` 命名的临时 HOME
+> （`tests/phase1`、`tests/runtime`、`tests/tui` 各文件 + `test_session.lpr`
+> 漏网的 `FRDir`）。`code888-ckwire-*` 已有 355 个残留目录。
+> 同轮复核还**修正了 R934 的错误归因**：实测 5 次连跑
+> `test_checkpoint_wire` 每次 5 个新目录零同名、`fts-miss` 323 个旧格式目录
+> 后缀 323 个唯一零重复，故非「`Randomize` 秒级种子同秒多进程序列相同」；
+> 真因是百万随机空间 + 残留不清理，累计按生日悖论复用（1000 次 39%、
+> 2000 次 86%），同一目录在不同时间点累积状态（实测两目录各 2/3 个
+> checkpoint，其中一对相隔 13 小时）。R934 修复方向正确，文档归因以此为准。
+
+| 维度 | 三仓真源行为 | code888 R941 前 | R941 后 |
+|---|---|---|---|
+| 临时目录创建 | **codex** `tempfile::TempDir::new()`（`user_shell_cmd.rs:50`）、**grok** `tempfile::tempdir()`（`web_fetch/overflow.rs:335/369`）、**opencode** `mkdtemp`/唯一 id 临时 fixture——OS 熵随机名 + 原子创建、每次唯一 | 手写 `PathJoin2(GetTempDir, tag + Random(1000000))`：百万空间、非原子、残留不清理；R934 仅 `test_session.lpr` 换成手工 PID+tick+seq | 全仓收敛到 core `nextpas.core.fs.TempDir('', '<tag>-')` 单源：`TempUniqueToken` = `platform_random_bytes(8)` → 16 hex（64 bit OS 熵，随机源失败 fail-closed），`FsTempDir` 用 `platform_file_mkdir` **O_EXCL 原子创建 + 32 次重采样**；本仓 `test_terminal`/`test_worktree`/`test_git` 早有此惯例 |
+| 架构 | 三仓各用语言/库单源，不在测试内复制命名逻辑 | 每文件自拼路径 + 各自 `Randomize`，R934 又引入第二个手工 helper（`TempHomeSuffix`） | 42 处替换成同一个 core facade 调用；`scripts/check-test-tempdir.sh` 静态门（剥注释后逐行点名）接 `test-inner` + `check` 依赖链，杜绝复发；`TempHomeSuffix()` 保留（已被 R934 门测钉住且非随机，不动） |
+| 归因纪律 | — | R934 文档写「秒级种子」 | 用真机统计否证旧归因并改文档，不把未经证实的因果写进台账 |
+
+**borrow / reject**：
+- **借** codex/grok `tempfile` 的「OS 熵 + 原子创建」语义，用 core 已有的 `TempDir` 落地（不新造 helper、不引新依赖边）。
+- **拒** 把 R934 的手工 `TempHomeSuffix()` 复制到其余 9 个文件（每个 program 各一份 = 第二套实现）；**拒** 继续用 `Random`/`GetTickCount64 mod` 之类有限空间命名。
+- **拒** 为「统一」去改已被 R934 门测钉住的 `TempHomeSuffix()`：它带 PID+tick+seq，非随机、等价安全，改它属游离重构；静态门的禁形只针对 `Random(` / `GetTickCount64 mod`，不误伤它。
+- **不声称** 修了生产漏洞：这纯是测试隔离基础设施；`TempDir` 会先创建目录，原代码后续的 `MkdirAll` / `if Exists then RemoveAll` 幂等无害（逐个编译 + 全量跑通已证）。
+
+**范围边界**：静态门只禁两类「跨运行随机 HOME 根」；全仓另有 67 处 `IntToStr(GetTickCount64 mod <N>)`（无 `Integer()` 包装）是 `CfgBase()`/`TestTmpRoot()` 固定基目录下的子目录，影响面不同，登记为 R942 按真机证据另刀裁决，不在本轮虚报覆盖。主复合门 POST 首轮 `POST_RC=2` 曾疑似残留串扰，真机否证（1252 个 daemon 残留零重名、`test_daemon` 单跑 85/0/0、POST 隔离重跑 RC=0/14 套件），属既有负载 flaky、与 R941 无关。
+
+**证据落点**：`scripts/check-test-tempdir.sh`（新门，注释写明边界）+ `Makefile`（`check-test-tempdir` 目标 + `test-inner`/`check` 依赖 + `.PHONY`）、9 个 `tests/**/*.lpr`（42 处替换）。失败优先：新门实现前 **RED_RC=1** 点名 8 文件；替换后 `GATE_RC=0`、两类禁形残留 0。负控：恢复一行 `Random(1000000)` → 门精确点名文件+行红，还原绿。8 个受影响二进制全部编译通过（`BUILD_RC=0`），`test_session` **254/0/0**、`test_phase1` **235/0/0**、`test_checkpoint_wire` **7/0/0**、`test_journal` **19/0/0**、`test_loop` **128/0/0**、`test_tui_session` **240/0/0**、`roster_probe`/`fork_picker_probe` 编译通过。
 
 ## 6. 修订
 

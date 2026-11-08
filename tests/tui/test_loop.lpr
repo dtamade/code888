@@ -1214,7 +1214,7 @@ var
   BoundId, OtherId: string;
   S: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k85-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-k85-');
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   WKey := EncodeWorkspaceKey('/ws/k85');
@@ -1270,7 +1270,7 @@ var
   I: Integer;
   Found: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k87-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-k87-');
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   WKey := EncodeWorkspaceKey('/ws/k87');
@@ -1323,7 +1323,7 @@ var
   Err: string;
   BoundId: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k93-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-k93-');
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   BaseDir := PathJoin2(Home, 'ws');
@@ -1410,7 +1410,7 @@ var
   M: TSessionMeta;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k93chg-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-k93chg-');
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   BaseDir := PathJoin2(Home, 'ws');
@@ -1488,7 +1488,7 @@ var
   S: TSession;
   BoundId: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-del-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-del-');
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   Br := TRuntimeBridge.Create(Home, '/ws/delguard');
@@ -1922,7 +1922,7 @@ var
   I: Integer;
   FA, FB, DescOK: Boolean;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-k94-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-k94-');
   if Exists(Home) then RemoveAll(Home);
   MkdirAll(Home, PermDirDefault);
   RepoDir := PathJoin2(Home, 'repo');
@@ -6163,8 +6163,7 @@ begin
 end;
 
 begin
-  GHome := PathJoin2(GetTempDir, 'code888-loop-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  GHome := TempDir('', 'code888-loop-');
   T := TTestSuite.Create('code888.tui.runtimeport');
   T.Test('initial mirror', @TestInitialMirror);
   T.Test('stream tail channel + phase (k67)', @TestStreamTailChannel);

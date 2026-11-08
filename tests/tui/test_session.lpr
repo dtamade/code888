@@ -8927,7 +8927,7 @@ var
   N: Integer;
   NewId: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ffpicker-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-ffpicker-');
   WKey := EncodeWorkspaceKey('/ws/ffpicker');
   Src := CreatePersistedSession(Home, '/ws/ffpicker', 'ffp');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'first'), 'test');
@@ -8999,7 +8999,7 @@ var
   EmptyFx: array of TTuiEffect;
   Before, After: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fferr-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-fferr-');
   WKey := EncodeWorkspaceKey('/ws/fferr');
   Src := CreatePersistedSession(Home, '/ws/fferr', 'ffe');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'first'), 'test');
@@ -9257,7 +9257,7 @@ var
   Stats: TSessionDiffStats;
   Items: array of TuiDiffItem;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fcross-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-fcross-');
   A := CreatePersistedSession(Home, '/ws/fcross', 'fxa');
   A.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
   A.RecordMessage(MakeTextMessage('m2', mrUser, 'only a'), 'test');
@@ -9327,7 +9327,7 @@ var
   ToolItems, TextItems: TSessionCompareItems;
   Err: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fcself-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-fcself-');
   A := CreatePersistedSession(Home, '/ws/fcself', 'fsa');
   A.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
   A.RecordMessage(MakeTextMessage('m2', mrUser, 'only here'), 'test');
@@ -9434,7 +9434,7 @@ var
   N, I: Integer;
   NewId: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ffkey-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-ffkey-');
   WKey := '/ws/ffkey';
   Src := CreatePersistedSession(Home, '/ws/ffkey', 'ffk');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'first fork key'), 'test');
@@ -9505,7 +9505,7 @@ var
   B: TBuffer;
   Fx: array[0..3] of TTuiEffect;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-ffkeyf-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-ffkeyf-');
   WKey := '/ws/ffkeyf';
   Src := CreatePersistedSession(Home, '/ws/ffkeyf', 'ffkf');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'only'), 'test');
@@ -9563,7 +9563,7 @@ var
   Fx: array[0..3] of TTuiEffect;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fxkey-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-fxkey-');
   S1 := CreatePersistedSession(Home, '/ws/fxkey', 'fxa');
   S1.Title := 'alpha session';
   S1.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha one'), 'test');
@@ -9633,7 +9633,7 @@ var
   Fx: array[0..3] of TTuiEffect;
   I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-fxnote-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-fxnote-');
   S1 := CreatePersistedSession(Home, '/ws/fxkey', 'fxa');
   S1.Title := 'alpha session';
   S1.RecordMessage(MakeTextMessage('m1', mrUser, 'alpha one'), 'test');
@@ -9717,7 +9717,7 @@ var
   CtlTree: TResponseTree;
   Ctl: TNodeModalCtl;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-dcal-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-dcal-');
   WKey := EncodeWorkspaceKey('/ws/dcal');
   A := CreatePersistedSession(Home, '/ws/dcal', 'dca');
   A.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
@@ -9766,7 +9766,7 @@ var
   CtlTree: TResponseTree;
   Ctl, CtlNil: TNodeModalCtl;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-dcerr-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-dcerr-');
   WKey := EncodeWorkspaceKey('/ws/dcerr');
   A := CreatePersistedSession(Home, '/ws/dcerr', 'dea');
   A.RecordMessage(MakeTextMessage('m1', mrUser, 'hello'), 'test');
@@ -9818,7 +9818,7 @@ var
   Rows: array[0..15] of string;
   N, I: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-dcrow-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-dcrow-');
   WKey := EncodeWorkspaceKey('/ws/dcrow');
   A := CreatePersistedSession(Home, '/ws/dcrow', 'dra');
   A.RecordMessage(MakeTextMessage('m1', mrUser, 'same line'), 'test');
@@ -9878,7 +9878,7 @@ var
   EmptyFx: array of TTuiEffect;
   N: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-dfslot-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-dfslot-');
   Src := CreatePersistedSession(Home, '/ws/dfslot', 'dfs');
   Src.RecordMessage(MakeTextMessage('m1', mrUser, 'only'), 'test');
   Src.SaveMeta;

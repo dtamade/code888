@@ -53,7 +53,7 @@ var
   NewId: string;
   Proof: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-probe-fork-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-probe-fork-');
   WKey := '/ws/probefork';
   try
     { --- fork 家：三用户消息 --- }
