@@ -15115,3 +15115,19 @@
 - **负控抓到的门测漏洞**：`no-clip`（把范围起点改成文件开头）首轮**假绿**——原 fixture 第 1 行没有尾空格，裁剪失效恰好不产生可见差异。把第 1 行也加尾空格并断言「选区外保留」后该负控精确红（`expected 1, actual 2`）。
 - 门：`make test-tui` **56 套件全绿**、`check-editor-1m` **12/12**（p50 417µs / p99 543µs）、`check-modules` 3130 全登记、`docs-check`/`gen-test-count --check`/`diff --check` 全绿；计数 3728→3729。
 - 结论：卡片「选区/全文件」两形齐备；T6.3 已知未做项剩命令面板 UI 入口（B2）。
+
+## R978 — T6.3 B2 命令面板接入编辑器 LSP 命令（轻量方案，2026-11-08）
+
+- 目标：把 R974 已通的 `ActionStart`/`FormatStart`/`TrimTrailingWhitespace` 接进命令面板（此前只有键路、菜单无列举）。
+- **实测推翻初判**：B2 原以为「小刀」，实测发现命令面板 Enter 派发 `TuiMsgSlashCommand` → `SlashPush` → `TTuiCommand` 枚举（`TuiCommandParse` 有 parity 门测），硬塞编辑器动作会污染 agent slash 语义域、需改 5+ 公共单元。改用**分流**方案。
+- 架构（解耦，零第二套注册表）：
+  - `session.commands`（纯层）新增 `TuiEditorLspCommands`（3 项元数据，`/editor.*` 前缀、`sgView` 组）+ `TuiIsEditorLspCommand` + `TuiCommandDispatchOf`（tcdNone/tcdSlash/tcdEditorLsp 三态）+ **装配级** `TuiCommandCatalogueWithEditor`（注册进既有 `TSlashRegistry` 并返回目录）+ `TuiCommandEnterDispatch`。
+  - `session.pas` 构造时调 `TuiCommandCatalogueWithEditor(FCommandReg)` —— 目录仍是 `TSlashRegistry` 单源（内置 25 项 + 3 编辑器项），**`test_slash` 的 25 项断言不受影响**。
+  - `app.pas` 末位追加 `efEditorLspCommand`（Payload=命令名）。
+  - `keyroute.KeyCommandPalette` Enter 命中 `/editor.*` → 不走 `SlashPush`，直派该 effect；其余命令零改。抽出可直测薄方法 `CommandEnterEffectFor`（无需 19 参数装配）。
+  - `loop.EffectToPort` +1 case → `FSession.EditorLspCommand(name)`；`session.pas` 按名字分派到页控；页控加 `CompParamsAvailable`/`CompParamsFor`（复用既有 `FCompLspParamsFn` 单源，零新通道）。
+- 验证：`test_editor_commands` **7/7 ×3**（目录元数据/判定单源/派发三态/注册单源/过滤/**keyroute Enter effect 直测**/内置表未污染）；**负控 7 组全部精确红** → `RESTORE=IDENTICAL` 后 7/0。
+- **负控抓到的两个真实门测漏洞（本轮核心）**：①`registry-no-register` 首轮假绿——门测自己手写注册循环，session 没注册也看不出；改用**装配级纯函数**（session 与门测共用）后精确红。②`keyroute-no-split` 首轮假绿——门测只测纯判定，删掉 Enter 分流分支仍绿；抽出 `CommandEnterEffectFor` 直测后精确红。
+- **过程事故（已修）**：负控脚本 `registry-no-register` 改的是 `session.pas`，但 restore 只恢复了 `commands`/`keyroute` 两个文件，导致 `{ NEG }` 残留进工作树、后续编译通过的其实是「未注册」版本。全仓 grep 清查后恢复，并把三组装配级文件统一纳入 restore。
+- 门：`make test-tui` **57 套件全绿**、`check-editor-1m` **12/12**（p50 408µs / p99 467µs）、`check-editor-lsp-functional` **30 模式 + 7/7 行**、`check-modules` 3130 全登记、`tui-suites-check` 57、`docs-check`/`gen-test-count --check`/`diff --check` 全绿；计数 3729→3736 / 96→97。
+- 结论：T6.3 已知未做项全部清偿（去尾空格选区版 B1、命令面板 UI 入口 B2）。剩余 `source.fixAll` 批量 / `workspace/executeCommand` 属显式不做（§95 F）。

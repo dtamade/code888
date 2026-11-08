@@ -666,6 +666,10 @@ type
     function TrimTrailingWhitespace: Integer;
     { 门测探针：当前 buffer 全文（确认应用后校验内容）。 }
     function ContentProbe: string;
+    { T6.3 B2：命令面板/装配侧查询已注入的请求参数构造口（零新通道，
+      复用补全/跳转共用的 FCompLspParamsFn 单源）。 }
+    function CompParamsAvailable: Boolean;
+    function CompParamsFor(const APrefix: string; AManual: Boolean): string;
     { 门测探针：模拟「提案解析后、确认前」发生了一次编辑——FDocVersion 递增
       （生产路径由 OnEdEdit 在注入 hook 时递增，这里不依赖 hook）。 }
     procedure BumpDocVersionProbe;
@@ -3912,6 +3916,19 @@ begin
   Result := '';
   if FEd.Editor <> nil then
     Result := FEd.EditorContent;
+end;
+
+function TEditorPageCtl.CompParamsAvailable: Boolean;
+begin
+  Result := Assigned(FCompLspParamsFn);
+end;
+
+function TEditorPageCtl.CompParamsFor(const APrefix: string;
+  AManual: Boolean): string;
+begin
+  Result := '';
+  if Assigned(FCompLspParamsFn) then
+    Result := FCompLspParamsFn(APrefix, AManual);
 end;
 
 { ── T6.3 L6b：code action 选单 ── }

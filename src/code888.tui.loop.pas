@@ -1741,6 +1741,12 @@ begin
     { S45b：折叠是用户动作，事件驱动落盘（每次切换一次写；tick 泵零开销） }
     efTreeFoldSave:
       if FTreeFold <> nil then FTreeFold.SaveTreeFoldJson(E.Payload) else Exit;
+    { T6.3 B2：命令面板的编辑器 LSP 命令（Payload = /editor.* 名字）。 }
+    efEditorLspCommand:
+      begin
+        if FSession <> nil then
+          FSession.EditorLspCommand(E.Payload);
+      end;
     efReviewOpen: FSession.OpenReviewDiff;
     { M-memo：/memo 开备忘录 overlay（home/key 经工作窄口注入，G12 无 FBridge）。 }
     efMemoOpen:

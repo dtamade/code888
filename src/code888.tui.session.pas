@@ -744,6 +744,9 @@ type
     procedure EditorFormatApply(const AResult: TEditorLspResult);
     function EditorFormatAppliedCount: Integer;
     function EditorTrimTrailingWhitespace: Integer;
+    { T6.3 B2：命令面板派发的编辑器 LSP 命令（Payload = 命令名）。
+      返回是否执行；未知名字或能力未就绪时给明确提示，不静默。 }
+    function EditorLspCommand(const AName: string): Boolean;
     { loop 泵直取态机（HighlightActive/QueuePtr/JobRec/AcceptJob/
       Frontier/AcceptAdvance/Highlight 全在态机上）。 }
     function EditorFile: TEditorFile;
@@ -1270,7 +1273,12 @@ begin
   FKeybinds := SessionViewDefaultKeybinds;
   { T4.5：命令目录单源 = 既有 slash 注册表（不造第二套命令表）。 }
   FCommandReg := SlashRegistryInit;
-  FCommands := TuiCommandSet(FCommandReg);
+  { T6.3 B2：把 3 个编辑器 LSP 命令注册进**既有** TSlashRegistry（单源，
+    不造第二套目录）。名字为 /editor.* 前缀，keyroute 会据此绕开 SlashPush，
+    直接派发 efEditorLspCommand——编辑器动作与 agent slash 命令解耦。 }
+  { T6.3 B2：装配级纯函数（与门测共用），把 3 个编辑器 LSP 命令注册进
+    **既有** TSlashRegistry 并返回活动目录。零第二套注册表。 }
+  FCommands := TuiCommandCatalogueWithEditor(FCommandReg);
   FImagePixels := False;
   FScrollCtrl := TSessionScrollCtrl.Create;
   { S45c 左树控制器：注入 reducer 状态指针 / 主题 / 滚动控制器（三者均
@@ -3775,6 +3783,35 @@ begin
   Result := 0;
   if FEditorCtl <> nil then
     Result := FEditorCtl.TrimTrailingWhitespace;
+end;
+
+function TuiSession.EditorLspCommand(const AName: string): Boolean;
+var
+  LParams: string;
+begin
+  Result := False;
+  if FEditorCtl = nil then
+    Exit;
+  { params 由页控的注入口构造（uri/position 单源在 loop 层）。这里复用
+    CompLspParamsFn——它已由 SetEditorLspPort 注入。 }
+  if AName = '/editor.trimTrailing' then
+  begin
+    FEditorCtl.TrimTrailingWhitespace;
+    Exit(True);
+  end;
+  if (AName = '/editor.codeAction') or (AName = '/editor.format') then
+  begin
+    if not FEditorCtl.CompParamsAvailable then
+      Exit;                            { 装配未注入：明确不执行 }
+    LParams := FEditorCtl.CompParamsFor('', True);
+    if LParams = '' then
+      Exit;
+    if AName = '/editor.codeAction' then
+      FEditorCtl.ActionStart(LParams)
+    else
+      FEditorCtl.FormatStart(LParams);
+    Exit(True);
+  end;
 end;
 
 function TuiSession.EditorDiagActive: Boolean;

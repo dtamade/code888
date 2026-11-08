@@ -354,7 +354,12 @@ type
       DoctorOpen（纯诊断；opened=False 时回 ok 行）；efDoctorApply：
       Payload 空 → 重算诊断 + 原子写 tmux 持久配置（默认拒绝写只在
       面板 y/Enter 后走到这里），回执经 SetCopyHint。 }
-    efDoctorDiag, efDoctorApply);
+    efDoctorDiag, efDoctorApply,
+    { T6.3 B2：编辑器 LSP 命令（命令面板 Enter 派发，Payload = 命令名）。
+      与 agent slash 命令**解耦**：不走 TuiCommandParse/SlashPush，由
+      keyroute 按名字前缀识别后直接派发，loop 转 FSession.EditorLspCommand。
+      末位追加，既有序号不动；枚举为内存序、非持久化 ABI。 }
+    efEditorLspCommand);
   TTuiEffect = record
     Kind: TTuiEffectKind;
     Payload: string;

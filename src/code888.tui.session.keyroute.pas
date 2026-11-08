@@ -130,6 +130,10 @@ type
       ADispatch: TDispatchMsgFn; AJumpToRootPos: TJumpToRootPosFn;
       ANowSec: TKeyRouteNowSecFn);
     destructor Destroy; override;
+    { T6.3 B2：命令面板 Enter 的分流出口（可直测，不依赖 19 参数装配）。
+      AName=选中命令名；返回产生的 effect 数（0/1）。}
+    function CommandEnterEffectFor(const AName: string;
+      out AEffect: TTuiEffect): Integer;
 
     { 编辑器**消息**派发：打字 / 退格 / 光标移动三条合成消息进编辑器。
       与 `KeyOp` 里那段键盘侧（`FEditor.HandleKey` + `FPaste.SyncComposer`
@@ -492,12 +496,31 @@ begin
   Result := FDispatch(TuiMsgFromLegacy(LAction, LArg, LArgStr), AEffects);
 end;
 
+function TKeyRouteCtl.CommandEnterEffectFor(const AName: string;
+  out AEffect: TTuiEffect): Integer;
+var
+  LDispatch: TTuiCommandDispatch;
+  LPayload: string;
+begin
+  Result := 0;
+  AEffect.Kind := efNone;
+  AEffect.Payload := '';
+  TuiCommandEnterDispatch(AName, LDispatch, LPayload);
+  if LDispatch = tcdEditorLsp then
+  begin
+    AEffect.Kind := efEditorLspCommand;
+    AEffect.Payload := LPayload;
+    Result := 1;
+  end;
+end;
+
 function TKeyRouteCtl.KeyCommandPalette(const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
 var
   LIdx: TSessionPickerIndexArray;
   LN, LSel: Integer;
   LActTmp: TTuiAction;
+  LEditorEffect: TTuiEffect;
 begin
   AHandled := FState^.Command.Open;
   Result := 0;
@@ -528,6 +551,17 @@ begin
           FState^.Command.Open := False;
           FState^.Command.Filter := '';
           FState^.Command.Sel := 0;
+          { T6.3 B2：编辑器 LSP 命令（/editor.*）与 agent slash 命令**分流**。
+            前者是页控动作，不属于 TuiCommandParse 的语义域；直接派发
+            efEditorLspCommand（Payload=命令名）由 loop 转会话。其余命令仍走
+            既有 SlashPush 路径，零改。判定单源在 session.commands。 }
+          if CommandEnterEffectFor(FCommands[LIdx[LSel]].Name,
+            LEditorEffect) > 0 then
+          begin
+            if System.Length(AEffects) > 0 then
+              AEffects[0] := LEditorEffect;
+            Exit(1);
+          end;
           Exit(FDispatch(TuiMsgSlashCommand(FCommands[LIdx[LSel]].Name),
             AEffects));
         end;

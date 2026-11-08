@@ -35,6 +35,34 @@ type
   不在此过滤——注册面本身由 `SlashRegister` 守门）。 }
 function TuiCommandSet(const AReg: TSlashRegistry): TuiCommandMetaArray;
 
+{ T6.3 B2：编辑器 LSP 命令的元数据（3 项）。**不是第二套注册表**——它们经
+  `SlashRegister` 注入既有 `TSlashRegistry`，与内置 slash 命令共用同一目录、
+  同一过滤、同一帮助行生成。名字带 `/editor.` 前缀以便 keyroute 与 agent
+  slash 命令区分（执行不走 TuiCommandParse/SlashPush）。 }
+function TuiEditorLspCommands: TuiCommandMetaArray;
+
+{ 名字 → 编辑器 LSP 命令识别（返回 True = 应由 efEditorLspCommand 派发）。
+  纯判定单源：keyroute 与门测共用，不各写一份前缀比较。 }
+function TuiIsEditorLspCommand(const AName: string): Boolean;
+
+{ 命令名 → 派发种类（keyroute Enter 与门测共用同一判据，避免「门测绿但
+  装配路径走错」）。teSlash = 走既有 SlashPush；teEditorLsp = 走
+  efEditorLspCommand；teNone = 未知/空。 }
+type
+  TTuiCommandDispatch = (tcdNone, tcdSlash, tcdEditorLsp);
+function TuiCommandDispatchOf(const AName: string): TTuiCommandDispatch;
+
+{ 装配级单源：把编辑器命令注册进既有 registry 并返回活动目录。
+  `session.pas` 构造时调它（而非自己写注册循环），门测也调它——这样
+  「注册是否真的发生」可被门测观察，不会出现纯函数绿但装配路径没接。 }
+function TuiCommandCatalogueWithEditor(var AReg: TSlashRegistry):
+  TuiCommandMetaArray;
+
+{ 命令面板 Enter 的派发决定（keyroute 与门测共用）。
+  AName = 选中项名字；返回 (dispatch, Payload)。tcdEditorLsp 时 Payload=名字。 }
+procedure TuiCommandEnterDispatch(const AName: string;
+  out ADispatch: TTuiCommandDispatch; out APayload: string);
+
 { fuzzy 过滤：返回指向 ACmds 的下标数组（保持目录顺序）；空过滤 = 全量。 }
 function TuiCommandFiltered(const ACmds: TuiCommandMetaArray;
   const AFilter: string): TSessionPickerIndexArray;
@@ -54,6 +82,71 @@ function TuiCommandEmptyFilter: string;
 function TuiCommandConflictText(const AMap: TKeybindMap): string;
 
 implementation
+
+
+const
+  { 编辑器 LSP 命令名（与 keyroute 前缀判定、loop 分派共用同一批字面量）。 }
+  kEditorCmdCodeAction = '/editor.codeAction';
+  kEditorCmdFormat = '/editor.format';
+  kEditorCmdTrim = '/editor.trimTrailing';
+
+function TuiEditorLspCommands: TuiCommandMetaArray;
+begin
+  Result := nil;
+  System.SetLength(Result, 3);
+  Result[0].Name := kEditorCmdCodeAction;
+  Result[0].Group := sgView;
+  Result[0].Icon := '✦';
+  Result[0].Desc := 'LSP 代码操作';
+  Result[1].Name := kEditorCmdFormat;
+  Result[1].Group := sgView;
+  Result[1].Icon := '≡';
+  Result[1].Desc := 'LSP 格式化';
+  Result[2].Name := kEditorCmdTrim;
+  Result[2].Group := sgView;
+  Result[2].Icon := '⌫';
+  Result[2].Desc := '去尾空格（选区/全文件）';
+end;
+
+function TuiIsEditorLspCommand(const AName: string): Boolean;
+begin
+  Result := (AName = kEditorCmdCodeAction) or
+    (AName = kEditorCmdFormat) or
+    (AName = kEditorCmdTrim);
+end;
+
+function TuiCommandCatalogueWithEditor(var AReg: TSlashRegistry):
+  TuiCommandMetaArray;
+var
+  LItems: TuiCommandMetaArray;
+  LI: Integer;
+begin
+  LItems := TuiEditorLspCommands;
+  for LI := 0 to System.Length(LItems) - 1 do
+    SlashRegister(AReg, LItems[LI]);
+  Result := TuiCommandSet(AReg);
+end;
+
+procedure TuiCommandEnterDispatch(const AName: string;
+  out ADispatch: TTuiCommandDispatch; out APayload: string);
+begin
+  ADispatch := TuiCommandDispatchOf(AName);
+  if ADispatch = tcdEditorLsp then
+    APayload := AName
+  else
+    APayload := '';
+end;
+
+function TuiCommandDispatchOf(const AName: string): TTuiCommandDispatch;
+begin
+  if AName = '' then
+    Exit(tcdNone);
+  if TuiIsEditorLspCommand(AName) then
+    Exit(tcdEditorLsp);
+  if (System.Length(AName) > 0) and (AName[1] = '/') then
+    Exit(tcdSlash);
+  Result := tcdNone;
+end;
 
 function TuiCommandSet(const AReg: TSlashRegistry): TuiCommandMetaArray;
 begin
