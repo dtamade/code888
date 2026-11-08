@@ -15,15 +15,15 @@
 
 | 项 | 当前值 |
 |---|---|
-| **节奏** | 持续打磨：每轮先找最大痛点 → 失败优先门测 → 实现 → 负控 → 三仓对照 → 文档同步 → 复合全量/重门 → 显式列文件提交。一次一刀，不做游离任务。 |
+| **节奏** | **0.1.0 范围已冻结**：完成判据单源 = [`docs/plans/RELEASE-0.1.0.md`](./RELEASE-0.1.0.md)（8 条判据 + `v0.1.0` 标签 + 后继项明确移出本版）。主线不再以「修门/打磨」为节奏；后续按 §3 后继项立项或由新目标驱动。历史每刀流水线保持不变。 |
 | **模块主干** | M1–M13 DONE；**M14 codelink 适配轨被外部依赖阻塞**（hub 五问 Q-H1…Q-H5 + staging 联调窗口），解除前不推进。见 §1.3 / §4。 |
 | **编辑器整改弧** | **已合入 main**（2026-11-08，R986）：63 张整改卡 44 DONE / 3 BLOCKED / 16 TODO；T6 LSP 全弧（含 T6.4 最佳形态）已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)。下一刀候选 = T3.2 拆分 `session.editor.pas`（6397 行，结构门当前未覆盖）+ T3.6/3.7/3.8 依赖链；T5.1/5.2/5.3 仍 BLOCKED（core main 脏项未清）。 |
-| **当前轮** | **S1 发布门 DONE**（`FULL=1 make release-check` RC=0/PASS，包 sha256 `b86db5e0…` 可复现）。**S2 core landing 已推进到 Ready（待外部窗口）**：任务分支 rebase 到 main `3d01155bf6`（behind=0，零冲突），`make landing-check` **RC=0**（transcend 42/0/0、HEAPTRC OK、hygiene pass、allowed-paths 精确两文件），候选分支 `landing/mcp-schema-20261108` 已建。外部阻塞：core main 本体 6 个他人在途脏文件 + `core/docs/core-module-registry.md` 186>184 的**存量 source-contract 红**（main 上同门 RC=2 已复核，非本分支引入）；ff-only 合入需 main 腾干净，不代清、不 raw merge。 |
+| **当前轮** | **0.1.0 发布冻结**：S1 发布门 DONE（`FULL=1 make release-check` RC=0/PASS，包 sha256 `b86db5e0…` 可复现）；S2 core landing 已到 Ready（候选分支 + `landing-check` RC=0，待 core main 腾干净）。**本版完成判据与后继项见 `RELEASE-0.1.0.md`**；M14 / core landing / 编辑器 TODO 为 0.2 及以后，不阻塞 0.1.0。 |
 | **工作台** | **干净**（R944 显式列 4 文件提交后 `git status --porcelain` 为空）；§0 本表随 S1 推进即时更新。 |
 | **最近 5 刀（已提交）** | **R944 core 解析单源（S1 起手）** `fcce5b0f` · R943 MCP schema 类型门 `32af992a` · R941 测试临时目录收敛 core `TempDir` 单源 + 新静态门 `3f469983` · R940「合法但不脱敏」门测独立腿 `1d06cb13` · R937 脱敏热路径词首快门 2.8x + core.bench `574663b7`。 |
 | **已纠正** | R942 曾把修复放在 core 任务分支 `4af146ddfa` + 本地 detached cherry-pick，code888 仓库只有文档、`src/` 零改动，却写成「完成」。已撤销本地 cherry-pick（消费 worktree 复位 `e995e31284`、干净）、改正 §3.62/台账；core 分支保留为独立反哺证据、**未 landing**。真正落本仓的是 R943。 |
 | **外部阻塞** | ① M14 codelink（hub 五问 + staging 窗口）；② MCP 上游区分：老 core 把非对象 `inputSchema` 压成空串时，本仓无法区分「真实缺席」与「上游吞掉的坏值」——需 core `4af146ddfa` landing；R943 已保证任何**非空坏值**都进不了 `SetToolDir`。③ `McpWireListToolDefs` 把 `ListTools` 异常压成通用 `'mcp wire: list failed'`（可观测性改良，需 stdio fake 基建，另刀）。 |
-| **下一刀** | **S2 待窗口**：core main 腾干净后按 `docs/worktrees.md` 任务自主 Landing 执行 `git checkout main && git pull --ff-only origin main && git merge --ff-only landing/mcp-schema-20261108 && git push origin main`；随后消费 worktree 刷新 + `check-core` 复验，彻底解决 MCP 上游坏 schema 被压成空串。存量 `core-module-registry.md 186>184` 由该文档 owner 单独修（本仓不代改、不放宽门限）。**S3** M14 codelink 待 hub 五问 Q-H1…Q-H5 + staging 窗口。 |
+| **下一刀** | **0.1.0 收尾（本版最后一个动作）**：在冻结 HEAD 上复跑 `FULL=1 make release-check` RC=0 → 打 `v0.1.0` 标签 → 本版完成。之后所有工作按 `RELEASE-0.1.0.md` §3 的 0.2 后继项立项（core landing / M14 / 编辑器 TODO / 可观测性），不再产生打磨轮次。 |
 | **质量基线** | `FULL=1 make release-check` **RC=0 / PASS**（S1，包 sha256 `b86db5e0…` 逐字节可复现）；`ttest_entries=3815` / `light_binaries=100`（editor arc R986 后）。`check-crash-matrix` / `check-server-e2e` / `smoke-tui` / `pty-fast` / `idle-cpu` / `stress-setmeta` / `cancel-feeder` / `bench-check` 全 RC=0；静态门 docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir / check-core-resolve-single / check-release-filter / check-session-open-cpu 全绿。 |
 
 
