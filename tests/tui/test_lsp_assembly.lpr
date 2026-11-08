@@ -72,8 +72,11 @@ type
     NewPort: TFakeEditorLspPort;
     InitJsonCalls: Integer;
     InitJson: string;
+    ToggleCalls: Integer;
+    ToggleState: Boolean;
     function Ensure(const APath: string): IEditorLspPort;
     function ProvideInitJson: string;
+    function ProvideToggle: Boolean;
   end;
 
   TAssemblyCracker = class(TuiAppLoop)
@@ -226,6 +229,13 @@ function TEnsureProbe.ProvideInitJson: string;
 begin
   Inc(InitJsonCalls);
   Result := InitJson;
+end;
+
+function TEnsureProbe.ProvideToggle: Boolean;
+begin
+  Inc(ToggleCalls);
+  ToggleState := not ToggleState;
+  Result := ToggleState;
 end;
 
 procedure TAssemblyCracker.FireEvent(const Ev: TEvent);
@@ -495,6 +505,13 @@ begin
   try
     CheckFalse(Ctl.Enabled, 'disabled by flag');
     CheckFalse(Ctl.Active, 'no process when disabled');
+    { T6 UI 可开：运行时开关切换，默认关 → 开 → 关，全程零进程。 }
+    CheckTrue(Ctl.ToggleEnabled, 'toggle on returns True');
+    CheckTrue(Ctl.Enabled, 'enabled after toggle');
+    CheckFalse(Ctl.Active, 'toggle does NOT start a process by itself');
+    CheckFalse(Ctl.ToggleEnabled, 'toggle off returns False');
+    CheckFalse(Ctl.Enabled, 'disabled after second toggle');
+    CheckFalse(Ctl.Active, 'still no process');
     P := Ctl.Port;
     CheckTrue(P <> nil, 'port never nil');
     CheckFalse(P.TryTakeNotification(LM, LP), 'null port no notification');
@@ -526,6 +543,94 @@ begin
   end;
 end;
 
+{ ── ④ 命令面板开关端到端（默认关 → UI 开 → 换端口+DidOpen） ── }
+
+procedure TestLspToggleEndToEnd;
+var
+  Sess: TuiSession;
+  Lp: TAssemblyCracker;
+  Initial, NewPortObj: TFakeEditorLspPort;
+  InitialPort: IEditorLspPort;
+  Probe: TEnsureProbe;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  WorkIf: IWorkspacePort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  TreeIf: ITreeFoldPort;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Initial := TFakeEditorLspPort.Create;
+  InitialPort := Initial as IEditorLspPort;
+  NewPortObj := TFakeEditorLspPort.Create;
+  Probe := TEnsureProbe.Create;
+  Probe.NewPort := NewPortObj;
+  Probe.InitJson := '{"capabilities":{"documentSymbolProvider":true}}';
+  Fake := TFakeRuntimePort.Create;
+  Fake.FakeReadText := 'package main'#10;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold QI');
+  Lp := TAssemblyCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  try
+    Lp.SetEditorLspPort(InitialPort);
+    { 先开一个文件，建立 FLspOpenPath（切换时要对它重发 DidOpen）。 }
+    E := Default(TTuiEffect);
+    E.Kind := efFileOpen;
+    E.Payload := 'a.go';
+    CheckTrue(Lp.FireEffect(E), 'file opened before toggle');
+    CheckEqual(1, Initial.CountOf('didOpen'), 'didOpen on initial port');
+
+    { 负控：未注入 toggle 时命令明确回灌「不可用」，不静默、不改端口。 }
+    E.Kind := efEditorLspCommand;
+    E.Payload := '/editor.lspToggle';
+    CheckTrue(Lp.FireEffect(E), 'toggle without hook handled');
+    CheckEqual(0, Probe.ToggleCalls, 'no toggle callback when not injected');
+    CheckEqual(0, NewPortObj.CountOf('didOpen'), 'no port switch without hook');
+
+    { 闭环：注入三个窄回调 → 触发开关 → 回调被调用、ensure 重入、
+      新端口收到 DidOpen（不重读文件，EditorContentText 仍来自会话）。 }
+    Lp.SetEditorLspEnsure(@Probe.Ensure);
+    Lp.SetEditorLspInitJson(@Probe.ProvideInitJson);
+    Lp.SetEditorLspToggle(@Probe.ProvideToggle);
+    CheckTrue(Lp.FireEffect(E), 'toggle with hook handled');
+    CheckEqual(1, Probe.ToggleCalls, 'toggle callback called once');
+    CheckTrue(Probe.ToggleState, 'toggle switched to enabled');
+    CheckEqual(1, Probe.Calls, 'ensure re-entered for current file');
+    CheckTrue(Probe.LastPath = 'a.go', 're-ensure uses current open path');
+    CheckEqual(1, NewPortObj.CountOf('didOpen'),
+      'DidOpen re-sent on the new port');
+    CheckTrue(NewPortObj.LastP1('didOpen') = 'a.go',
+      're-DidOpen path is current file');
+    CheckTrue(Initial.CountOf('didClose') >= 1,
+      'old document closed before port switch');
+
+    { 再切一次 = 关：回调再次调用，回落到空端口，不再 DidOpen。 }
+    CheckTrue(Lp.FireEffect(E), 'second toggle handled');
+    CheckEqual(2, Probe.ToggleCalls, 'second toggle callback');
+    CheckFalse(Probe.ToggleState, 'toggle switched back to disabled');
+    CheckEqual(1, NewPortObj.CountOf('didOpen'),
+      'no extra DidOpen when disabling');
+
+    { 语义层开关：与 LSP 开关独立，走会话门面，不重建端口。 }
+    E.Payload := '/editor.semanticsToggle';
+    CheckTrue(Lp.FireEffect(E), 'semantics toggle handled');
+    CheckTrue(Sess.EditorSemanticEnabled, 'semantics switched on');
+    CheckEqual(1, NewPortObj.CountOf('didOpen'),
+      'semantics toggle does not touch LSP port');
+    CheckTrue(Lp.FireEffect(E), 'semantics toggle off handled');
+    CheckFalse(Sess.EditorSemanticEnabled, 'semantics switched off');
+  finally
+    Lp.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -535,6 +640,7 @@ begin
   T.Test('loop assembly (T6.2 L4)', @TestLoopAssembly);
   T.Test('ensure hook closes loop (T6.2 L4)', @TestEnsureHook);
   T.Test('controller defaults (T6.2 L4)', @TestController);
+  T.Test('lsp toggle end to end (T6 UI)', @TestLspToggleEndToEnd);
   if not T.Run then
     Halt(1);
 end.

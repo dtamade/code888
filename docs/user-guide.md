@@ -163,6 +163,31 @@ rm -rf "$stage"
 位于 `Name(` 内且本文件能解析到声明时显示在页脚；只读文件接受候选会被拒绝并
 提示。
 
+### 5.3 打开 LSP 与语义高亮（命令面板，开箱可用）
+
+编辑器默认**纯本地可用**：不依赖任何外部进程，补全/片段/查找/注释切换/
+寄存器/编码/鼠标都照常工作。LSP 诊断、跳转、重命名、格式化、语义高亮与
+inlay 虚拟文本默认关（零进程），可在 TUI 里直接打开，无需记环境变量：
+
+1. `Ctrl+Shift+P`（或 `Ctrl+K`）打开命令面板；
+2. 输入 `LSP` 过滤，选 **「⚙ LSP 开关」**（`/editor.lspToggle`）→ 状态行提示
+   `LSP 已开启 · server 就绪`；若无对应语言的 server，提示
+   `未检测到对应语言的 server（编辑器照常可用）`，不会崩、不会卡；
+3. 再开面板输入 `语义`，选 **「◈ 语义高亮 / inlay 虚拟文本开关」**
+   （`/editor.semanticsToggle`）→ 状态行提示开/关。语义层只在 LSP 开启
+   且 server 声明能力时生效。
+
+命令面板的 fuzzy 过滤同时匹配命令名与中文描述，所以记「开关」「语义」
+「格式化」等词都能直达，不必背 `/editor.*` 内部名。再按一次同一项即关闭；关闭 LSP 会撤掉进程、回落空端口，编辑器继续可用。
+同一面板还有既有 LSP 动作：`/editor.codeAction`、`/editor.format`、
+`/editor.trimTrailing`。
+
+> 需要开机即启用时，仍可用环境变量 `CODE888_TUI_LSP_ENABLED=1` 与
+> `CODE888_TUI_LSP_SEMANTICS=1`；服务器列表用 `CODE888_TUI_LSP_SERVERS`
+> （JSON）。命令面板开关与 env 是同一套 `TLspEditorCtl` 状态，不产生第二套
+> 配置源。`Alt+P` 开诊断面板、`Alt+D` 跳转定义、`Alt+F` 引用列表、
+> `Alt+O` 大纲；详见 `docs/tui/CONTRACT.md` §93–§95。
+
 ## 6. 限制与安全默认
 
 - 无公网 LLM 默认 CI；真 provider（OpenAI/Anthropic 协议）已支持但需自配

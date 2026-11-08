@@ -590,6 +590,8 @@ begin
     Lp.SetEditorLspEnsure(@LspCtl.EnsureAndPort);
     { T6.4 L2：initialize 原文经同一装配点的第二个窄回调注入 loop。 }
     Lp.SetEditorLspInitJson(@LspCtl.InitResultJson);
+    { T6 UI 可开：命令面板开关（第三个窄回调；默认仍由 env 决定，零进程）。 }
+    Lp.SetEditorLspToggle(@LspCtl.ToggleEnabled);
     try
       { D-UDS-L1 UDS 跟随链路一次决议（首帧前注入；显式路径优先，
         否则缺省 Code888Home 下 codeServer888.sock，空即 --local；

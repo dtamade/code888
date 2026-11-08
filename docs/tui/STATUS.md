@@ -30,8 +30,24 @@
 | **TODO** | **15** | 23.8% | T3 遗留 3 张 + T7 全 5 张 + T8 全 7 张 |
 | 合计 | **63** | 100% | |
 
-**当前站位**：T6 弧（LSP）**全部收口**，编辑器整改弧 R986 合入 main；R987 起改短命分支、每刀即合。
-**本轮（R991）**：T3.2 **L3 最佳实践** —— 按共享骨架搬 `References`。
+**当前站位**：T6 弧（LSP）**全部收口且开箱可达**（R992 让默认关的功能在命令面板可见可开）；编辑器整改弧 R986 合入 main，R987 起短命分支、每刀即合。
+**本轮（R992 · 让项目真正可用）**：此前几十个提交把 T6 全弧做完，但它
+**默认关且无 UI 入口** —— 用户不带 env 启动时完全看不到诊断/补全/语义/
+inlay。本刀补齐产品化最后一公里：
+- `TLspEditorCtl.SetEnabled/ToggleEnabled`（运行时开关，关=撤进程回落空端口，
+  开=不起进程、由 loop 重连当前文件，零第二套配置源）
+- loop 第三个窄回调 `TEditorLspToggleFn` + `ApplyLspToggle`（换端口 +
+  重建协调器 + 对当前文档重发 DidClose/DidOpen，**不重读盘覆盖未保存编辑**）
+- 命令面板目录 3→5 项：`/editor.lspToggle`、`/editor.semanticsToggle`，
+  与既有 codeAction/format/trim 同一条 `efEditorLspCommand` 派发链
+- **真 PTY 发现并修掉可发现性短板**：fuzzy 原本只匹配命令名，用户得背
+  `/editor.*`；改为 Name 未命中再匹配中文 Desc → 输「LSP」「语义」「开关」
+  即可直达。新增可重放 `make check-lsp-ui`（真 TTY 两轮，均 PASS）
+- `docs/user-guide.md` §5.3 写清三步操作；状态行可见反馈
+- 门测：`test_editor_commands` 7/7、`test_lsp_assembly` 5/5（新增端到端
+  开关腿：默认关→UI 开→回调/ensure/新端口 DidOpen→关→语义独立开关）
+  + 负控删分流精确红。全门绿（详见 CONTRACT §100）
+**上一轮（R991）**：T3.2 **L3 最佳实践** —— 按共享骨架搬 `References`。
 实测发现它与 Hover/Sig **判据不同**（陈旧只有 2 项版本校验、不校验 caret/pos；
 成功只 Active 不增 applied），故**不硬塞骨架**：给骨架加并列窄方法
 `IsStaleVersionOnly` / `Activate`，Hover/Sig 语义零影响。新建
@@ -118,7 +134,13 @@ Cancel、`ReferenceText/Jump`、面板绘制留页控。**冻结基线 6288→62
 > `core/src/nextpas.core.mem.*.pas` (M)、`compiler/.../hir.model.pas` (M)、
 > `core/src/nextpas.core.hash.keccak.pas` (??)。**不是排期靠后，是硬阻塞。**
 
-### T6 LSP 全弧 · 6/6 DONE
+### T6 LSP 全弧 · 6/6 DONE（R992 已产品化 · 开箱可达）
+
+> **R992 补**：此前 6 张卡虽 DONE，但功能默认关且无 UI 入口，用户不带 env
+> 启动完全看不到。现已在命令面板开箱可用：`Ctrl+Shift+P` → 输「LSP」→
+> 选「LSP 开关」；再输「语义」→ 选语义/inlay 开关。状态行有明确反馈，
+> 无 server 时 fail-soft 提示且编辑器照常可用。真 PTY 门 `make check-lsp-ui`
+> 可重放。详见 `docs/user-guide.md` §5.3、`CONTRACT.md` §100。
 
 | 卡 | 状态 | 证据锚 |
 |---|---|---|

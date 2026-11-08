@@ -5,7 +5,7 @@ program test_editor_commands;
  *
  * 覆盖：
  *   ① 目录元数据：3 项、字段完整、/editor.* 前缀、sgView 组；
- *   ② 判定单源：TuiIsEditorLspCommand 对 3 项真、对 agent 命令假；
+ *   ② 判定单源：TuiIsEditorLspCommand 对 5 项真（3 动作 + 2 开关）、对 agent 命令假；
  *   ③ 派发判据：TuiCommandDispatchOf 三态（editorLsp/slash/none）；
  *   ④ 注册集成：经 SlashRegister 注入既有 TSlashRegistry → TuiCommandSet
  *      **同一目录**包含 3 项（零第二套注册表）；
@@ -35,7 +35,7 @@ var
   LI: Integer;
 begin
   C := TuiEditorLspCommands;
-  CheckEqual(3, System.Length(C), 'three editor commands');
+  CheckEqual(5, System.Length(C), 'five editor commands (3 actions + 2 toggles)');
   for LI := 0 to System.Length(C) - 1 do
   begin
     CheckTrue(System.Length(C[LI].Name) > 0, 'name present');
@@ -58,6 +58,9 @@ begin
   CheckTrue(TuiIsEditorLspCommand('/editor.codeAction'), 'codeAction is editor');
   CheckTrue(TuiIsEditorLspCommand('/editor.format'), 'format is editor');
   CheckTrue(TuiIsEditorLspCommand('/editor.trimTrailing'), 'trim is editor');
+  CheckTrue(TuiIsEditorLspCommand('/editor.lspToggle'), 'lsp toggle is editor');
+  CheckTrue(TuiIsEditorLspCommand('/editor.semanticsToggle'),
+    'semantics toggle is editor');
   CheckFalse(TuiIsEditorLspCommand('/quit'), 'agent slash not editor');
   CheckFalse(TuiIsEditorLspCommand('/review'), 'review not editor');
   CheckFalse(TuiIsEditorLspCommand(''), 'empty not editor');
@@ -115,12 +118,12 @@ begin
   E := TuiEditorLspCommands;
   { 重复注册必须被 SlashRegister 拒绝（守门，不产生重复目录项）。 }
   CheckFalse(SlashRegister(R, E[0]), 'duplicate registration refused');
-  CheckEqual(25 + 3, System.Length(C), 'catalogue = 25 builtin + 3 editor');
+  CheckEqual(25 + 5, System.Length(C), 'catalogue = 25 builtin + 5 editor');
   LFound := 0;
   for LI := 0 to System.Length(C) - 1 do
     if TuiIsEditorLspCommand(C[LI].Name) then
       Inc(LFound);
-  CheckEqual(3, LFound, 'exactly three editor commands in one catalogue');
+  CheckEqual(5, LFound, 'exactly five editor commands in one catalogue');
   { 既有内置命令仍在（目录不是被替换，是追加）。 }
   CheckTrue(SlashLookup(R, '/quit') >= 0, 'builtin /quit still present');
 end;
@@ -138,15 +141,26 @@ begin
   R := SlashRegistryInit;
   C := TuiCommandCatalogueWithEditor(R);
   Idx := TuiCommandFiltered(C, 'editor');
-  CheckTrue(System.Length(Idx) >= 3, 'filter "editor" finds all three');
+  CheckTrue(System.Length(Idx) >= 5, 'filter "editor" finds all five');
   LFound := 0;
   for LI := 0 to System.Length(Idx) - 1 do
     if TuiIsEditorLspCommand(C[Idx[LI]].Name) then
       Inc(LFound);
-  CheckEqual(3, LFound, 'all three present in filtered view');
+  CheckEqual(5, LFound, 'all five present in filtered view');
   { 目录顺序保持：过滤后下标递增。 }
   for LI := 1 to System.Length(Idx) - 1 do
     CheckTrue(Idx[LI] > Idx[LI - 1], 'filtered indices stay in catalogue order');
+  { T6 UI 可开：中文描述也参与 fuzzy，用户不必记 /editor.* 内部名。 }
+  Idx := TuiCommandFiltered(C, '开关');
+  LFound := 0;
+  for LI := 0 to System.Length(Idx) - 1 do
+    if (C[Idx[LI]].Name = '/editor.lspToggle') or
+      (C[Idx[LI]].Name = '/editor.semanticsToggle') then
+      Inc(LFound);
+  CheckEqual(2, LFound, 'filter "开关" finds both toggles by description');
+  Idx := TuiCommandFiltered(C, '语义');
+  CheckTrue(System.Length(Idx) >= 1,
+    'filter "语义" finds semantics toggle by description');
   Idx := TuiCommandFiltered(C, 'zzzznomatch');
   CheckEqual(0, System.Length(Idx), 'no match -> empty');
 end;
@@ -178,6 +192,15 @@ begin
 
     LN := KR.CommandEnterEffectFor('/editor.trimTrailing', E);
     CheckEqual(1, LN, 'trim yields one effect');
+
+    { T6 UI 可开：两个开关必须走同一条编辑器 effect 链（loop 再分流）。 }
+    LN := KR.CommandEnterEffectFor('/editor.lspToggle', E);
+    CheckEqual(1, LN, 'lsp toggle yields one effect');
+    CheckEqual('/editor.lspToggle', E.Payload, 'lsp toggle payload');
+    LN := KR.CommandEnterEffectFor('/editor.semanticsToggle', E);
+    CheckEqual(1, LN, 'semantics toggle yields one effect');
+    CheckEqual('/editor.semanticsToggle', E.Payload,
+      'semantics toggle payload');
 
     { agent slash 命令**不**产生编辑器 effect（仍走 SlashPush）。 }
     LN := KR.CommandEnterEffectFor('/quit', E);

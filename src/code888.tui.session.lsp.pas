@@ -151,6 +151,12 @@ type
     function Enabled: Boolean;
     function Active: Boolean;
     function LastError: string;
+    { T6 UI 可开：运行时切换启用态。关 → Stop（撤进程、回落空端口）；
+      开 → 只置标志，由 loop 对当前文件重放 efFileOpen 触发 EnsureForFile。
+      不在此处起进程（与构造期「不起进程」同纪律）。 }
+    procedure SetEnabled(AValue: Boolean);
+    { 命令面板开关：切换并返回新状态（loop 窄回调的唯一实现）。 }
+    function ToggleEnabled: Boolean;
     { 按路径尝试启用服务器（构造时不起进程；同一语言只起一次）。 }
     function EnsureForFile(const APath: string): Boolean;
     { 开面装配钩子：EnsureForFile 后返回当前 Port。供 loop 在 DidOpen 前
@@ -521,6 +527,21 @@ end;
 
 function TLspEditorCtl.Enabled: Boolean;
 begin
+  Result := FEnabled;
+end;
+
+procedure TLspEditorCtl.SetEnabled(AValue: Boolean);
+begin
+  if FEnabled = AValue then
+    Exit;
+  FEnabled := AValue;
+  if not FEnabled then
+    Stop;                              { 撤进程 + 回落空端口 + 清 Active }
+end;
+
+function TLspEditorCtl.ToggleEnabled: Boolean;
+begin
+  SetEnabled(not FEnabled);
   Result := FEnabled;
 end;
 

@@ -16023,3 +16023,11 @@
 - 门测：新增 `test_lsp_reference_state` 8/8；负控 ① 2 项闸误换 4 项 → `pos mismatch` 腿红；② 删页控委托 → nav_wiring 3 腿红。均还原绿。
 - 全门：`test-tui` 63 套件 rc=0 全绿、1MiB 12/12（p50 401–412µs / p99 515–752µs 三次波动，均 <1000µs 门；p50 稳、本刀不在逐键热路径，属负载抖动，如实记账）、G3F 9/9、异常 8/8、check-core、结构门 12 严格+1 冻结+5 负控、四静态门、docs/diff。
 - 文档：STATUS §1/§2、CONTRACT §99、本记录。T3.2 保持 WIP，下一刀 `Bar`（KeyOp 双向耦合需先拆调用点）。
+
+## R992 — 让默认关的 T6 全弧开箱可用（2026-11-09）
+
+- 用户目标「找到正确方向、让项目能正常使用、彻底完成」。体检：主程序编译/help/version、smoke-quick 真 PTY、1MiB 12/12、G3F 9/9、异常 8/8 全绿；但 T6 全弧默认关且无 UI 入口，用户开箱看不到几十个提交的成果 → 判定这才是正确方向，停止继续拆 T3.2 卡片。
+- 实现：`TLspEditorCtl.SetEnabled/ToggleEnabled`（复用 Stop，开不在此起进程）；loop 第三窄回调 `TEditorLspToggleFn` + `ApplyLspToggle`（didClose→EnsureAndPort→SetEditorLspPort→init 原文→对当前文件重发 DidOpen，**不重走 efFileOpen 避免重读盘覆盖未保存编辑**）；命令面板 3→5 项（lspToggle / semanticsToggle）走既有 efEditorLspCommand；语义层复用既有门面 + 新增只读 getter；launch 注入。
+- 真 PTY 抓到并修：fuzzy 原只匹配 Name，用户得背 /editor.*；改 Name 未命中再匹配中文 Desc → 「LSP」「语义」「开关」直达。`docs/user-guide.md` §5.3 写清三步。新增可重放 `make check-lsp-ui`（真 TTY 两轮均 PASS）。
+- 门测：test_editor_commands 7/7（含中文过滤、两开关 Enter 派发）、test_lsp_assembly 5/5（新增端到端开关腿）、负控删分流精确红→还原绿。全门：test-tui 63 套件 rc=0、1MiB 12/12（p50 460/p99 561µs）、G3F 9/9、异常 8/8、smoke-quick PTY、check-core、结构门、四静态门、docs/diff 全绿。
+- 文档：STATUS §1/§2 T6 段、CONTRACT §100、user-guide §5.3、本记录。默认仍关（用户已定策略），但 UI 可开、状态可见、无 server fail-soft。

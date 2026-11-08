@@ -89,11 +89,13 @@ const
   kEditorCmdCodeAction = '/editor.codeAction';
   kEditorCmdFormat = '/editor.format';
   kEditorCmdTrim = '/editor.trimTrailing';
+  kEditorCmdLspToggle = '/editor.lspToggle';
+  kEditorCmdSemanticsToggle = '/editor.semanticsToggle';
 
 function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
-  System.SetLength(Result, 3);
+  System.SetLength(Result, 5);
   Result[0].Name := kEditorCmdCodeAction;
   Result[0].Group := sgView;
   Result[0].Icon := '✦';
@@ -106,13 +108,23 @@ begin
   Result[2].Group := sgView;
   Result[2].Icon := '⌫';
   Result[2].Desc := '去尾空格（选区/全文件）';
+  Result[3].Name := kEditorCmdLspToggle;
+  Result[3].Group := sgView;
+  Result[3].Icon := '⚙';
+  Result[3].Desc := 'LSP 开关（默认关；开启后按文件语言启动 server）';
+  Result[4].Name := kEditorCmdSemanticsToggle;
+  Result[4].Group := sgView;
+  Result[4].Icon := '◈';
+  Result[4].Desc := '语义高亮 / inlay 虚拟文本开关（需先开 LSP）';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
 begin
   Result := (AName = kEditorCmdCodeAction) or
     (AName = kEditorCmdFormat) or
-    (AName = kEditorCmdTrim);
+    (AName = kEditorCmdTrim) or
+    (AName = kEditorCmdLspToggle) or
+    (AName = kEditorCmdSemanticsToggle);
 end;
 
 function TuiCommandCatalogueWithEditor(var AReg: TSlashRegistry):
@@ -170,7 +182,11 @@ begin
   end;
   LN := 0;
   for LI := 0 to System.Length(ACmds) - 1 do
-    if TuiSlashMatch(AFilter, ACmds[LI].Name, LHits) then
+    { Name 优先；未命中再匹配中文描述——用户按「开关」「语义」「LSP」
+      等可发现词过滤即可找到编辑器动作，不必记 /editor.* 内部名。 }
+    if TuiSlashMatch(AFilter, ACmds[LI].Name, LHits) or
+      ((ACmds[LI].Desc <> '') and
+        TuiSlashMatch(AFilter, ACmds[LI].Desc, LHits)) then
     begin
       if LN >= System.Length(Result) then
         System.SetLength(Result, LN + 8);

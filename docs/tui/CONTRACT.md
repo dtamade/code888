@@ -6307,3 +6307,53 @@ p50 稳定，属并行编译负载抖动，如实记录不静默放宽）；G3F 
 docs/diff 全绿。
 
 T3.2 仍 WIP。下一刀 `Bar`（`KeyOp` ↔ `BarKey` 双向耦合，需先拆调用点）。
+
+## 100. T6 产品化 — 让默认关的 LSP 全弧开箱可用（2026-11-09，R992）
+
+**开工实测（用户「让项目能正常使用」）**：`code888 --version`/`--help`、
+主二进制编译、`smoke-quick` 真 PTY、`check-editor-1m` 12/12、G3F 9/9、
+异常矩阵 8/8 全绿，但 T6 全弧（诊断/补全/跳转/重命名/格式化/outline/
+语义 token/inlay）**默认关**（`CODE888_TUI_LSP_ENABLED=1` +
+`CODE888_TUI_LSP_SEMANTICS=1` 两个 env），且 `TLspEditorCtl` 构造后
+**没有运行时开关**、命令面板**没有任何入口**。即用户开箱看不到这几十个
+提交做的任何东西 —— 这是「能正常使用」的真实缺口，比继续拆卡片优先。
+
+**架构（沿用既有纪律，零新范式）**：
+- owner 层 `TLspEditorCtl.SetEnabled` / `ToggleEnabled`：关 → 复用既有
+  `Stop`（撤进程、回落空端口、清 Active）；开 → 只置标志、**不在此起进程**
+  （与构造期「零进程、按文件 lazy 决议」同纪律）。env 与 UI 是同一
+  `FEnabled`，不产生第二套配置源。
+- loop 第三个窄回调 `TEditorLspToggleFn`（与 `EnsureFn`/`InitJsonFn` 同形），
+  不污染 `IEditorLspPort` 的 15 个实现类、不反向依赖 session.lsp。
+- `ApplyLspToggle`：先 `EditorLspClosed` 发 didClose → `EnsureAndPort`
+  取真端口（无 server 则空端口）→ `SetEditorLspPort` 重建协调器 + 页控
+  能力门 → 取 init 原文 → 对**当前已打开文件**重发 DidOpen。
+  **刻意不重走 `efFileOpen`**：那会重新读盘、可能覆盖未保存编辑。
+- `efEditorLspCommand` 分流：两个开关在 loop 处理（要重建端口），其余
+  编辑器动作仍交 `TuiSession.EditorLspCommand`，零行为变化。
+- 语义开关复用既有 `EditorSemanticSetEnabled` + 新增只读
+  `EditorSemanticEnabled` 门面，不动页控内部热路径。
+
+**真 PTY 抓到并修掉的可发现性短板**：命令面板是滚动列表，编辑器目录排在
+12 个内置 slash 之后；更关键的是 fuzzy 原先**只匹配 Name**，用户必须背
+`/editor.lspToggle` 这种内部名才找得到。改为 Name 未命中再匹配中文
+`Desc` → 输「LSP」「语义」「开关」即可直达（对全部命令生效的通用改进，
+不是特例）。用户指南 §5.3 按这个真实路径写三步操作。
+
+**证据**：
+- `test_editor_commands` 7/7（目录 3→5、catalogue 25+5、中文「开关」
+  过滤命中两项、两个开关的 Enter 派发断言）；负控删 loop 分流 →
+  `test_lsp_assembly` 端到端腿精确红（`toggle callback called once`
+  expected 1 / actual 0）→ 还原绿。
+- `test_lsp_assembly` 5/5：新增端到端腿「未注入 toggle 明确回灌不静默 →
+  注入后开：回调/ensure/新端口 DidOpen/旧文档 didClose → 关：不再 DidOpen
+  → 语义开关独立且不碰端口」；`TestController` 加 `ToggleEnabled`
+  纯断言（切换全程零进程）。
+- **真 PTY 可重放门 `make check-lsp-ui`**：两轮独立 TUI，中文过滤后
+  两个目录项均 `PANEL_ITEM_VISIBLE=True`、`PTY_LSP_UI_REACHABLE=True`。
+- 全门：`test-tui` 63 套件 rc=0、`check-editor-1m` 12/12（p50 460 /
+  p99 561µs）、G3F 9/9、异常 8/8、`smoke-quick` 真 PTY PASS、
+  `check-core`、结构门 12 严格 + 1 冻结 6217L、四静态门、docs/diff 全绿。
+
+**默认策略（用户已定）**：继续默认关（稳、零进程），但 UI 可开、状态可见、
+无 server fail-soft。开箱纯本地编辑能力不受任何影响。

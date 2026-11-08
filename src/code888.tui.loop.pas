@@ -55,6 +55,10 @@ type
   { T6.4 L2：initialize 结果原文回调（装配层持 client，loop 不反向依赖）。
     nil = 未提供（门测/纯装配），保持既有降级。 }
   TEditorLspInitJsonFn = function: string of object;
+  { T6 UI 可开：运行时切换 LSP 启用态的装配回调。返回切换后的新状态
+    （True=启用）。装配层持 TLspEditorCtl，loop 不反向依赖它。
+    nil = 未提供（门测/纯装配），切换命令明确回灌「不可用」提示。 }
+  TEditorLspToggleFn = function: Boolean of object;
 
 type
   TuiAppLoop = class(TApp)
@@ -82,6 +86,7 @@ type
     { T6.2 L4：开面时 lazy 起 server 的回调（nil = 默认 off，零调用）。 }
     FOnEditorLspEnsure: TEditorLspEnsureFn;
     FOnEditorLspInitJson: TEditorLspInitJsonFn;
+    FOnEditorLspToggle: TEditorLspToggleFn;
     { T6.3 L2b：特性请求协调器（会话级单点；与通知泵并列的响应泵用）。
       页控持有自己的补偿器实例做「弹层态」判断，loop 这一份负责 id→页转发。 }
     FCompLspReq: TEditorLspRequests;
@@ -203,6 +208,9 @@ type
       const AChange: TEditorLspChange);
     procedure EditorLspSaved(const APath: string);
     procedure EditorLspClosed(const APath: string);
+    { T6 UI 可开：LSP 切换后重建端口/协调器并对当前文档重发 DidOpen。
+      不重走 efFileOpen（避免重复读盘覆盖未保存编辑）。 }
+    procedure ApplyLspToggle(AEnabled: Boolean);
     { E3-T3 高亮泵（双判据；OnTick 与门测直驱同源，门测经
       PumpHighlightForTest 传入预算）。拍内循环由纯函数 PumpShouldContinue
       裁决：预算内且未到行数上限才推进下一片。返回本拍推进的前沿行数；
@@ -252,6 +260,7 @@ type
       默认 off 时可不注入，零调用）。 }
     procedure SetEditorLspEnsure(AHook: TEditorLspEnsureFn);
     procedure SetEditorLspInitJson(AHook: TEditorLspInitJsonFn);
+    procedure SetEditorLspToggle(AHook: TEditorLspToggleFn);
     { 空闲关闸决策的公开只读探针（单测直驱用；主循环走 OnTick 内对
       IdleTickInterval 的赋值，本体保持 protected 不扩大可见性）。 }
     function IdleTimeoutForTest: Integer;
@@ -422,6 +431,7 @@ begin
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
   FOnEditorLspInitJson := nil;
+  FOnEditorLspToggle := nil;
   FHoverDwellMs := HoverDwellMsFromEnv;
   { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
   FCompLspReq := TEditorLspRequests.Create(FLspPort);
@@ -533,6 +543,7 @@ begin
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
   FOnEditorLspInitJson := nil;
+  FOnEditorLspToggle := nil;
   FHoverDwellMs := HoverDwellMsFromEnv;
   { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
   FCompLspReq := TEditorLspRequests.Create(FLspPort);
@@ -1175,6 +1186,11 @@ begin
   FOnEditorLspInitJson := AHook;
 end;
 
+procedure TuiAppLoop.SetEditorLspToggle(AHook: TEditorLspToggleFn);
+begin
+  FOnEditorLspToggle := AHook;
+end;
+
 { T6.3 L2b：补全请求 params 构造（页控回调进来）。UTF-16 position 用
   bridge 的 LspUtf16ColOfByte（与 didChange/诊断同一换算口径），uri 用
   当前打开面的 LspPathToUri（与 DidOpen 同源，避免相对/绝对两形不一致）。 }
@@ -1455,6 +1471,47 @@ procedure TuiAppLoop.EditorLspSaved(const APath: string);
 begin
   if (FLspPort <> nil) and (APath <> '') then
     FLspPort.DidSave(APath);
+end;
+
+procedure TuiAppLoop.ApplyLspToggle(AEnabled: Boolean);
+var
+  LPath: string;
+  LNewPort: IEditorLspPort;
+begin
+  { 先对旧文档发 didClose（只发实际 DidOpen 过的路径），再换端口。 }
+  LPath := FLspOpenPath;
+  EditorLspClosed(LPath);
+  LNewPort := nil;
+  if AEnabled and Assigned(FOnEditorLspEnsure) and (LPath <> '') then
+    LNewPort := FOnEditorLspEnsure(LPath);
+  if LNewPort = nil then
+    LNewPort := TEditorLspNullPort.Create as IEditorLspPort;
+  { 复用既有装配点：重建协调器 + 页控换端口 + 能力门（空原文=未握手全关）。 }
+  SetEditorLspPort(LNewPort);
+  if not AEnabled then
+  begin
+    FLspInitJson := '';
+    if FSession <> nil then
+      FSession.SetCopyHint('LSP 已关闭（编辑器继续可用，零进程）');
+    Exit;
+  end;
+  if Assigned(FOnEditorLspInitJson) then
+    FLspInitJson := FOnEditorLspInitJson();
+  if FSession <> nil then
+    FSession.EditorCompLspSetCapabilities(LNewPort.Capabilities, FLspInitJson);
+  if (LPath <> '') and (FSession <> nil) then
+  begin
+    LNewPort.DidOpen(LPath, FSession.EditorContentText,
+      code888.tools.lsp.codec.LspLanguageForFile(LPath));
+    FLspOpenPath := LPath;
+  end;
+  if FSession <> nil then
+  begin
+    if FLspInitJson <> '' then
+      FSession.SetCopyHint('LSP 已开启 · server 就绪')
+    else
+      FSession.SetCopyHint('LSP 已开启 · 未检测到对应语言的 server（编辑器照常可用）');
+  end;
 end;
 
 { T6.2 L4：关面/换文件前对旧路径发 didClose；只发实际 DidOpen 过的路径。 }
@@ -1777,10 +1834,31 @@ begin
     { S45b：折叠是用户动作，事件驱动落盘（每次切换一次写；tick 泵零开销） }
     efTreeFoldSave:
       if FTreeFold <> nil then FTreeFold.SaveTreeFoldJson(E.Payload) else Exit;
-    { T6.3 B2：命令面板的编辑器 LSP 命令（Payload = /editor.* 名字）。 }
+    { T6.3 B2：命令面板的编辑器 LSP 命令（Payload = /editor.* 名字）。
+      T6 UI 可开：开关类命令在 loop 处理（要重建端口/协调器），
+      其余编辑器动作仍交会话门面。 }
     efEditorLspCommand:
       begin
-        if FSession <> nil then
+        if E.Payload = '/editor.lspToggle' then
+        begin
+          if Assigned(FOnEditorLspToggle) then
+            ApplyLspToggle(FOnEditorLspToggle())
+          else if FSession <> nil then
+            FSession.SetCopyHint('LSP 开关不可用（装配未注入）');
+        end
+        else if E.Payload = '/editor.semanticsToggle' then
+        begin
+          if FSession <> nil then
+          begin
+            FSession.EditorSemanticSetEnabled(
+              not FSession.EditorSemanticEnabled);
+            if FSession.EditorSemanticEnabled then
+              FSession.SetCopyHint('语义高亮 / inlay 虚拟文本：开')
+            else
+              FSession.SetCopyHint('语义高亮 / inlay 虚拟文本：关');
+          end;
+        end
+        else if FSession <> nil then
           FSession.EditorLspCommand(E.Payload);
       end;
     efReviewOpen: FSession.OpenReviewDiff;

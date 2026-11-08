@@ -745,6 +745,7 @@ type
     function EditorFormatAppliedCount: Integer;
     { T6.4 L1：语义/inlay 薄转发。 }
     procedure EditorSemanticSetEnabled(AValue: Boolean);
+    function EditorSemanticEnabled: Boolean;
     procedure EditorSemanticStart(const AParamsJson: string);
     procedure EditorSemanticApply(const AResult: TEditorLspResult);
     procedure EditorInlayStart(const AParamsJson: string);
@@ -3790,6 +3791,11 @@ procedure TuiSession.EditorSemanticSetEnabled(AValue: Boolean);
 begin
   if FEditorCtl <> nil then
     FEditorCtl.SemanticSetEnabled(AValue);
+end;
+
+function TuiSession.EditorSemanticEnabled: Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.SemanticEnabled;
 end;
 
 procedure TuiSession.EditorSemanticStart(const AParamsJson: string);
