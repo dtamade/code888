@@ -15915,3 +15915,11 @@
   - 重门：`check-crash-matrix` **CRASH_RC=0**、`check-server-e2e` **E2E_RC=0**；静态门（docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir / git diff --check）全绿。
 - 结论：修复第一次落在本仓 `src/`，随提交分发；core 反哺保留为独立证据（未 landing，不冒充交付）。**明确的剩余边界**：老 core 把非对象 schema 压成空串时，本仓无法区分「真实字段缺席」与「坏 schema 被上游吞掉」——那一层仍需 core `4af146ddfa` landing；R943 保证的是任何进入 `SetToolDir` 的非空坏值都不可能落库并被静默注册。
 - 下一步：复合全量 + 静态门 + crash/e2e + 显式列文件提交 R943。
+
+## S1 发布门首次贯通（2026-11-08，主线）
+
+- 目标：`FULL=1 make release-check` 首次 RC=0（发布专属门从没跑过，见 `build/` 下无 release 日志）。
+- R944 `fcce5b0f`：发布门第 7 节 + `check-core-negatives.sh` 的私有 core 解析链收敛到 `scripts/core-resolve.sh` 单源。失败优先：两处旧链解析到 main 本体 dirty=1、单源解析到干净消费检出 dirty=0；新静态门 `check-core-resolve-single.sh` RED_RC=1 点名 4 处 → 修复后 PASS；两腿负控（各自恢复旧链）红、还原绿；`probes/core-resolve-probe.sh` 23/0、`check-core-negatives` PASS。
+- R945 `620837b0`：发布门第 1 节把 `dep-closure.sh:299` 的良性 note 误判编译告警（首次 `sh scripts/release-check.sh` 红 `entry build not warning-free`）。修法：benign 加第三类 + `alert_re` 单源补 `fatal/hint`；新双向门 `check-release-filter.sh`（3 良性忽略 / 3 真告警仍捕获，表达式从脚本反读不复制）。失败优先 RED_RC=1 点名两处；负控去掉良性类 → 门与脚本都红、还原绿。`sh scripts/release-check.sh` **7 节 PASS**（入口零警告、安装双跑、package sha256 `0c2d9d91…` 逐字节可复现、core 干净检出只读稳定 37 entries）。
+- 并发合入：editor remediation arc（R984–R986，`48794a7e`）夹在提交间合入 main；已核对我的 R944/R945 仍是 HEAD 祖先、Makefile 两个新门接线完好、`gen-test-count` 抬到 `ttest_entries=3815` / `light_binaries=100`（§0 已更新）。
+- 状态：`FULL=1 make release-check`（完整重型）重跑中，结果待回填；旧后台门因启动于 R945 前已 SIGTERM 终止（会红在旧第 1 节，不浪费）。

@@ -18,13 +18,13 @@
 | **节奏** | 持续打磨：每轮先找最大痛点 → 失败优先门测 → 实现 → 负控 → 三仓对照 → 文档同步 → 复合全量/重门 → 显式列文件提交。一次一刀，不做游离任务。 |
 | **模块主干** | M1–M13 DONE；**M14 codelink 适配轨被外部依赖阻塞**（hub 五问 Q-H1…Q-H5 + staging 联调窗口），解除前不推进。见 §1.3 / §4。 |
 | **编辑器整改弧** | **已合入 main**（2026-11-08，R986）：63 张整改卡 44 DONE / 3 BLOCKED / 16 TODO；T6 LSP 全弧（含 T6.4 最佳形态）已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)。下一刀候选 = T3.2 拆分 `session.editor.pas`（6397 行，结构门当前未覆盖）+ T3.6/3.7/3.8 依赖链；T5.1/5.2/5.3 仍 BLOCKED（core main 脏项未清）。 |
-| **当前轮** | **S1 发布门首次贯通（主线）**：R944 已提交 `fcce5b0f`（core 检出解析收敛到 `scripts/core-resolve.sh` 单源，解掉发布门第 7 节误判他人脏树）；`FULL=1 make release-check` **运行中**，结果待回填。R943（`32af992a`）为打磨期最后一刀，已收口。 |
+| **当前轮** | **S1 发布门首次贯通（主线）**：R944 `fcce5b0f`（core 解析收敛单源）+ R945 `620837b0`（发布门第 1 节良性 note 过滤 + 双向门）已提交；`sh scripts/release-check.sh` 本体 7 节 **PASS**；`FULL=1 make release-check`（含 `test-full` 重型发布门）**重跑中**，结果待回填。并发合入 editor remediation arc（R984–R986）已纳入基线。 |
 | **工作台** | **干净**（R944 显式列 4 文件提交后 `git status --porcelain` 为空）；§0 本表随 S1 推进即时更新。 |
 | **最近 5 刀（已提交）** | **R944 core 解析单源（S1 起手）** `fcce5b0f` · R943 MCP schema 类型门 `32af992a` · R941 测试临时目录收敛 core `TempDir` 单源 + 新静态门 `3f469983` · R940「合法但不脱敏」门测独立腿 `1d06cb13` · R937 脱敏热路径词首快门 2.8x + core.bench `574663b7`。 |
 | **已纠正** | R942 曾把修复放在 core 任务分支 `4af146ddfa` + 本地 detached cherry-pick，code888 仓库只有文档、`src/` 零改动，却写成「完成」。已撤销本地 cherry-pick（消费 worktree 复位 `e995e31284`、干净）、改正 §3.62/台账；core 分支保留为独立反哺证据、**未 landing**。真正落本仓的是 R943。 |
 | **外部阻塞** | ① M14 codelink（hub 五问 + staging 窗口）；② MCP 上游区分：老 core 把非对象 `inputSchema` 压成空串时，本仓无法区分「真实缺席」与「上游吞掉的坏值」——需 core `4af146ddfa` landing；R943 已保证任何**非空坏值**都进不了 `SetToolDir`。③ `McpWireListToolDefs` 把 `ListTools` 异常压成通用 `'mcp wire: list failed'`（可观测性改良，需 stdio fake 基建，另刀）。 |
 | **下一刀** | **S1 终点**：`FULL=1 make release-check` RC=0（含 `test-full` 发布专属门：`bench-check` / `smoke-tui` / `check-idle-cpu` / `check-tui-pty-fast` / `stress-setmeta` / `check-cancel-feeder` + 安装双跑 + package 可复现 + core 只读干净）。首次红即按主线流水线修到绿；之后 S2 core `4af146ddfa` landing、S3 M14 待 hub 五问 + staging 窗口。 |
-| **质量基线** | 复合全量 **73 套件 3541/0/6**（R943）；`check-crash-matrix` / `check-server-e2e` RC=0；静态门 docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir 全绿；`ttest_entries` 见 `docs/testing.md`。 |
+| **质量基线** | `ttest_entries=3815` / `light_binaries=100`（editor remediation arc R986 合入后基线；R943 时的 73 套件 3541/0/6 为历史值，详见 §8）。当前 `FULL=1 make release-check` 重跑中；`sh scripts/release-check.sh` 本体 7 节 **PASS**（入口零警告 / 安装双跑 / package 逐字节可复现 sha256 `0c2d9d91…` / core 干净检出只读稳定）。静态门 docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir / check-core-resolve-single / check-release-filter 全绿。 |
 
 
 
