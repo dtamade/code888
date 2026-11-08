@@ -6151,3 +6151,29 @@ Render 像素）。**6 组负控全精确红**：删 paint 挂接、退回 `Pos`
 
 G3F 能力矩阵由 7 行扩到 **9/9 行**（T6.3 七行 + T6.4 semantic/inlay 两行），
 `make check-editor-lsp-functional` 24 组断言。
+
+## 96. T3.2 L0 — 结构门冻结护栏（2026-11-08，R987）
+
+**开工实测（不凭卡片）**：`session.editor.pas` 在 main 上是 **6397 行 /
+`TEditorPageCtl` 229 个常规方法 / 方法体合计 5770 行**，而 T3.2 卡片写的是
+「2424 行 / 52 方法」。`check-editor-structure.py` 的 `UNITS` 只有 8 个
+`editor.*` 单元，**完全没覆盖本文件** —— 这是它 T3.1 拆完 filestate 后反而
+一路膨胀的根因。
+
+**裁决：本刀不硬拆子系统**。实测 `PaintLine` 引用 25 个跨字段、`Render`
+引用 62 个，二者是 1MiB 逐行/逐帧热路径；`Prob` 段 236 行也引用 12 个跨
+字段并互调 `NavGoTo`/`ResolveDiagPosition`/`BarClose` 等。若按卡片
+「paint 只读页面状态 / 子控制器 internal」拆出独立控制器，必然要建 context
+转发层，直接违反同卡片「渲染路径不增加间接层」并威胁 1MiB 门。
+卡片 DoD「单文件 ≤800 行」是**多刀工程**，一刀做完既不可验证也违背
+「一次一刀」。
+
+**交付（可验证、零热路径改动）**：结构门新增 `FROZEN` 档 ——
+`session.editor.pas` 以当前实测 `6397L/229M` 为**只许减**基线；`UNITS`
+保持 8 个严格单元 ≤800/40；字段单一所有者检查覆盖两组之和（防止拆出去的
+字段新旧各留一份）。负控从 2 组扩到 **5 组**：严格 801 行 / 41 方法、
+冻结 +1 行 / +1 方法、字段多所有者，全部精确判红。`make check-editor-structure`
+正控绿。**每搬走一个子系统就下调基线**，形成逐刀推进的硬刻度。
+
+STATUS.md 的 T3.2 状态由 `TODO` 改为 `WIP`（不虚报 DONE）：63 卡分布
+44 DONE / 3 BLOCKED / 1 WIP / 15 TODO。

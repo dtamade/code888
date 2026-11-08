@@ -15923,3 +15923,12 @@
 - R945 `620837b0`：发布门第 1 节把 `dep-closure.sh:299` 的良性 note 误判编译告警（首次 `sh scripts/release-check.sh` 红 `entry build not warning-free`）。修法：benign 加第三类 + `alert_re` 单源补 `fatal/hint`；新双向门 `check-release-filter.sh`（3 良性忽略 / 3 真告警仍捕获，表达式从脚本反读不复制）。失败优先 RED_RC=1 点名两处；负控去掉良性类 → 门与脚本都红、还原绿。`sh scripts/release-check.sh` **7 节 PASS**（入口零警告、安装双跑、package sha256 `0c2d9d91…` 逐字节可复现、core 干净检出只读稳定 37 entries）。
 - 并发合入：editor remediation arc（R984–R986，`48794a7e`）夹在提交间合入 main；已核对我的 R944/R945 仍是 HEAD 祖先、Makefile 两个新门接线完好、`gen-test-count` 抬到 `ttest_entries=3815` / `light_binaries=100`（§0 已更新）。
 - 状态：`FULL=1 make release-check`（完整重型）重跑中，结果待回填；旧后台门因启动于 R945 前已 SIGTERM 终止（会红在旧第 1 节，不浪费）。
+
+## R987 — T3.2 L0 结构门冻结护栏（2026-11-08）
+
+- 起点：R986 已把编辑器整改弧合入 main；本刀从最新 main `0e0468e5` 建**短命** worktree `feat/tui-editor-t32-20261108`（不再造长分支）。core main 仍脏（5 项），T5.x 继续 BLOCKED。
+- 最大痛点（实测）：`session.editor.pas` 6397 行 / 229 方法，而结构门 `UNITS` 只查 8 个 `editor.*` 单元，巨石无看守（卡片仍写 2424 行）。
+- 架构裁决：**不硬拆**。`PaintLine`(25 跨字段) / `Render`(62 跨字段) 是 1MiB 热路径，`Prob` 段(236 行/12 跨字段) 也深度互调；按卡片拆独立控制器必然引入 context 间接层，违反同卡片「不增加间接层」。T3.2 是多刀工程，一刀做完风险大于收益。
+- 交付：`scripts/check-editor-structure.py` 加 `FROZEN` 档（6397L/229M 只许减）+ 字段所有者合并查重 + 负控 2→5 组（严格 801/41、冻结 +1 行/+1 方法、字段重复）。`make check-editor-structure` 正控绿、5 组负控全精确判红。零生产代码改动、零热路径风险。
+- 文档：`STATUS.md` T3.2 `TODO`→`WIP`（44 DONE / 3 BLOCKED / 1 WIP / 15 TODO，63/63 闭合）、`CONTRACT.md` §96、本记录。
+- 下一刀：T3.2 L1 搬第一个内聚子系统并**下调冻结基线**（形成可验证刻度）；之后 T3.6/3.7/3.8 依赖链、P2 LSP「默认关 + UI 可开」。

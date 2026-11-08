@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check-editor-structure.py — T3.1 编辑态机拆分结构门。
+"""check-editor-structure.py — T3.1/T3.2 编辑态机拆分结构门。
 
 判据（单源，改口径先改这里与 docs/tui/remediation.md T3.1 卡）：
   1. 每个编辑态机单元物理行数 ≤ 800；
@@ -7,8 +7,13 @@
      （AfterOpen/AfterClose/AfterEdit/OnBaselineReset/AddMemoryBytes）；
   3. 字段单一所有者：同一字段名不得同时声明在两个单元/类里。
 
-正控 = 仓库内拆分后的真实单元；负控 = --self-test 生成 801 行与 41 方法
-两个合成单元，两者都必须被判红。退出码 0 = 全绿。
+正控 = 仓库内真实单元；负控 = --self-test 生成严格 801 行 / 41 方法 /
+冻结基线 +1 行 / +1 方法 / 重复字段 五组，全部必须被判红。
+退出码 0 = 全绿。
+
+T3.2 L0 补「冻结档」：FROZEN 里的 `session.editor.pas` 用各自只许减的
+基线（实测 6397 行 / 229 常规方法），不套 800/40；每搬走一刀就下调基线。
+根因：旧门只看 8 个 editor.* 单元，本文件从 2424 涨到 6397 无人看守。
 """
 
 from __future__ import annotations
@@ -41,6 +46,19 @@ UNITS = [
     "src/code888.tui.editor.pas",
 ]
 
+# T3.2 L0：遗留页面组合层的冻结基线（值 = 2026-11-08 main 实测，只许减）。
+# 新增子系统单元一律进 UNITS 走 800/40 严格档，不要往这里加。
+FROZEN = {
+    "src/code888.tui.session.editor.pas": {
+        "max_lines": 6397,
+        "max_methods": 229,
+    },
+}
+
+# 负控用的冻结档常量（与 FROZEN 同形，便于造 +1 越界样本）
+FROZEN_LINES = 120
+FROZEN_METHODS = 12
+
 CLASS_RE = re.compile(r"^\s*(\w+)\s*=\s*class\b", re.IGNORECASE)
 CLASS_END_RE = re.compile(r"^\s{0,4}end;", re.IGNORECASE)
 METHOD_RE = re.compile(
@@ -49,13 +67,14 @@ METHOD_RE = re.compile(
 FIELD_RE = re.compile(r"^\s{4}(F\w+(?:\s*,\s*F\w+)*)\s*:", re.IGNORECASE)
 
 
-def scan_unit(path: Path) -> tuple[list[str], dict[str, int]]:
-    """返回 (违规行, {类名: 常规方法数})。"""
+def scan_unit(path: Path, max_lines: int,
+              max_methods: int) -> tuple[list[str], dict[str, int]]:
+    """返回 (违规行, {类名: 常规方法数})；阈值由调用方按档位给定。"""
     lines = path.read_text(encoding="utf-8").splitlines()
     problems: list[str] = []
-    if len(lines) > MAX_LINES:
+    if len(lines) > max_lines:
         problems.append(
-            f"{path}: {len(lines)} 行 > {MAX_LINES}"
+            f"{path}: {len(lines)} 行 > {max_lines}"
         )
     classes: dict[str, int] = {}
     for i, line in enumerate(lines):
@@ -73,9 +92,9 @@ def scan_unit(path: Path) -> tuple[list[str], dict[str, int]]:
                     count += 1
             j += 1
         classes[cls] = count
-        if count > MAX_METHODS:
+        if count > max_methods:
             problems.append(
-                f"{path}:{cls}: {count} 个常规方法 > {MAX_METHODS}"
+                f"{path}:{cls}: {count} 个常规方法 > {max_methods}"
             )
     return problems, classes
 
@@ -99,14 +118,24 @@ def scan_fields(path: Path) -> dict[str, list[str]]:
     return out
 
 
-def check(paths: list[Path]) -> list[str]:
+def check(paths: list[Path], frozen: dict[Path, dict[str, int]] | None = None
+          ) -> list[str]:
+    """严格档扫 paths；冻结档按各自基线扫 frozen；字段所有者合并查重。"""
     problems: list[str] = []
     owners: dict[str, list[str]] = {}
-    for path in paths:
+    frozen = frozen or {}
+    all_paths = list(paths) + list(frozen.keys())
+    for path in all_paths:
         if not path.is_file():
             problems.append(f"{path}: 缺失")
             continue
-        unit_problems, _ = scan_unit(path)
+        if path in frozen:
+            cfg = frozen[path]
+            unit_problems, _ = scan_unit(
+                path, cfg["max_lines"], cfg["max_methods"]
+            )
+        else:
+            unit_problems, _ = scan_unit(path, MAX_LINES, MAX_METHODS)
         problems.extend(unit_problems)
         for name, classes in scan_fields(path).items():
             owners.setdefault(name, []).extend(
@@ -149,10 +178,52 @@ def self_test() -> int:
         if not method_problems:
             print(f"FAIL: {MAX_METHODS + 1} 方法负控未被判红", file=sys.stderr)
             failed = True
+
+        # T3.2 L0 三组新增负控
+        neg_frozen_lines = scratch / "neg_frozen_lines.pas"
+        neg_frozen_lines.write_text(
+            "unit neg_frozen_lines;\nimplementation\n"
+            + ("{ filler }\n" * FROZEN_LINES)
+            + "end.\n",
+            encoding="utf-8",
+        )
+        fp = check([], {neg_frozen_lines: {
+            "max_lines": FROZEN_LINES - 1, "max_methods": 999}})
+        if not fp:
+            print("FAIL: 冻结基线 +1 行负控未被判红", file=sys.stderr)
+            failed = True
+
+        neg_frozen_methods = scratch / "neg_frozen_methods.pas"
+        neg_frozen_methods.write_text(
+            "unit neg_frozen_methods;\ninterface\ntype\n  TFrozen = class\n"
+            + "".join(f"    procedure M{i};\n" for i in range(FROZEN_METHODS + 1))
+            + "  end;\nimplementation\nend.\n",
+            encoding="utf-8",
+        )
+        fm = check([], {neg_frozen_methods: {
+            "max_lines": 9999, "max_methods": FROZEN_METHODS}})
+        if not fm:
+            print("FAIL: 冻结基线 +1 方法负控未被判红", file=sys.stderr)
+            failed = True
+
+        neg_dup_a = scratch / "neg_dup_a.pas"
+        neg_dup_b = scratch / "neg_dup_b.pas"
+        for p in (neg_dup_a, neg_dup_b):
+            p.write_text(
+                "unit " + p.stem + ";\ninterface\ntype\n  TCtl = class\n"
+                + "    FSharedThing: Integer;\n  end;\nimplementation\nend.\n",
+                encoding="utf-8",
+            )
+        dup = check([neg_dup_a, neg_dup_b])
+        if not any("FSharedThing" in x for x in dup):
+            print("FAIL: 字段多所有者负控未被判红", file=sys.stderr)
+            failed = True
+
         if failed:
             return 1
         print(
-            f"PASS: 负控生效（{MAX_LINES + 1} 行 / {MAX_METHODS + 1} 方法均判红）"
+            "PASS: 负控生效（严格 801 行 / 41 方法、冻结 +1 行 / +1 方法、"
+            "字段多所有者，共 5 组均判红）"
         )
         return 0
     finally:
@@ -170,7 +241,8 @@ def main() -> int:
 
     repo = Path(__file__).resolve().parent.parent
     paths = [repo / u for u in UNITS]
-    problems = check(paths)
+    frozen = {repo / u: cfg for u, cfg in FROZEN.items()}
+    problems = check(paths, frozen)
     if problems:
         for p in problems:
             print(f"FAIL: {p}", file=sys.stderr)
@@ -181,9 +253,13 @@ def main() -> int:
         if rc != 0:
             return rc
         status = "PASS: 负控生效"
+    frozen_desc = ", ".join(
+        f"{k.name}={v['max_lines']}L/{v['max_methods']}M" for k, v in frozen.items()
+    )
     print(
-        f"{status}: {len(paths)} 个编辑态机单元 ≤{MAX_LINES} 行 / "
-        f"类 ≤{MAX_METHODS} 常规方法 / 字段单一所有者"
+        f"{status}: {len(paths)} 个严格单元 ≤{MAX_LINES} 行 / "
+        f"类 ≤{MAX_METHODS} 常规方法；{len(frozen)} 个冻结单元只许减 "
+        f"({frozen_desc})；字段单一所有者"
     )
     return 0
 
