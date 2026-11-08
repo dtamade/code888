@@ -27,9 +27,11 @@
 | 3 | 安装/version/--help 双跑一致 | `install DESTDIR staging double-run` + `code888 0.1.0 (phase6)` 一致 + `help double-run identical (73 lines)` |
 | 4 | core 消费检出干净且只读稳定 | `core tree clean (code888-core-main)` + `core worktree list stable (35 entries, read-only)` |
 | 5 | 发布专属重型门全绿 | crash matrix 四阶段 / server e2e / smoke-tui / pty-fast / idle-cpu / stress-setmeta lost=0 / cancel-feeder / bench-check `fail=0` |
+| 5b | **真机可用性（拿到就能用）** | `sh e2e/accept-0.1.0.sh` 在全新隔离 HOME、无 API key 下 **18/18 PASS**：version/help/doctor json、fake 一问一答、session list(plain+json)/state/verify(`ok=TRUE errors=0`)/replay/export 脱敏、server schema/permission/worktree/mcp/workflow/completion、`-c` 续接后再次 verify；负控坏二进制 RC=91、二跑幂等、临时 HOME 自动清理。daemon RPC 路径与 TUI 起屏另由 `scripts/check-server-e2e.sh` / `scripts/smoke_tui.py` 覆盖（本次人工复核：RPC-first analyze `fake-reply` RC=0、`session verify ok=TRUE`、TUI 进入备用屏渲染不崩） |
 | 6 | 静态门全绿 | docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir / check-core-resolve-single / check-release-filter / check-session-open-cpu |
 | 7 | 工作台干净、无未提交改动 | `git status --porcelain` 为空 |
 | 8 | 版本标签 | `v0.1.0` tag 指向冻结 HEAD（见 §4） |
+| 9 | 完成定义自洽 | `RELEASE-0.1.0.md` 链接可读（`make docs-check`）、`e2e/accept-0.1.0.sh` 可执行且 `sh -n` 通过 |
 
 ## 3. 明确不属于本版（后继，不阻塞 0.1.0 完成）
 
