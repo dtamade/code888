@@ -765,6 +765,23 @@ begin
   end;
 end;
 
+{ R943：工具目录 schema 类型门。TMcpToolInfo.InputSchemaJson 的语义只有
+  两种合法值：空串 = 远端未给 inputSchema（无约束，由 assemble 侧
+  McpSchemaOrEmpty 兜成 '{}'）；非空 = 必须是合法 JSON 对象（MCP
+  tools/list 规定 inputSchema 为 object）。非空但非对象 / 坏 JSON 一律
+  拒绝整批，避免坏值落库后被 McpSchemaOrEmpty 静默退化成无约束对象、
+  把远端协议违约伪装成「工具本来就没有参数约束」。
+  与 SetToolDir 的 McpCheckName 失败同形：False = 整批不落库。 }
+function McpToolSchemaValid(const AJson: string): Boolean;
+var
+  D: IJsonDocument;
+begin
+  if Trim(AJson) = '' then
+    Exit(True);
+  D := JsonParse(AJson);
+  Result := (not D.HasError) and D.Root.IsObject;
+end;
+
 function TMcpStore.SetToolDir(const AServer: string;
   const ATools: TMcpToolInfoArray): Boolean;
 var
@@ -780,6 +797,9 @@ begin
   for I := 0 to High(ATools) do
   begin
     if not McpCheckName(AServer, ATools[I].Name, LAdm) then
+      Exit(False);
+    { R943：schema 类型门与名称门同形——坏值拒整批，绝不部分落库。 }
+    if not McpToolSchemaValid(ATools[I].InputSchemaJson) then
       Exit(False);
     LDup := False;
     for J := 0 to High(LClean) do

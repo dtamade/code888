@@ -14756,4 +14756,25 @@
 - 待办（未混进本刀）：
   - core 任务分支 `4af146ddfa` 尚**未 landing 回 core main**（main 本体有他人在途改动，按 `docs/worktrees.md` 走 `landing/<task>-20261108` 候选分支 + `make landing-check` + `--ff-only`）。消费 worktree 的 `85a6344e69` 是等价 cherry-pick，等 landing 后由正常跟随刷新。
   - code888 `McpWireListToolDefs` 仍把 `ListTools` 异常压成 `'mcp wire: list failed'`，丢失 core 的具名原因（可观测性改良，非安全洞；需 stdio fake 基建，另刀裁决）。
-- 结论：多轮挂在台账上的 P2 正确性缺口已按跨仓纪律落地——独立 worktree 反哺 + 失败优先门测/负控 + 消费检出 cherry-pick + 本仓全量验证，不碰 core main 的他人改动。
+- **R943 修正（用户质疑后核查）**：上述「消费链落地」「R942 完成」结论**不成立**。core 任务分支 `4af146ddfa` 未 landing；消费 worktree 的 `85a6344e69` 是 detached HEAD 上的本地 cherry-pick，**不随 code888 提交分发**；code888 `ce2d2555` 只有 3 个文档文件、`src/` 零改动。已把消费 worktree 复位到 `e995e31284`（dirty 0、`check-core` PASS）。本节只保留 core 侧 focused 验证的证据价值，不作为 code888 产品交付；真正落在本仓的修复见 R943。
+
+## R943 — 坏 inputSchema 在本仓入口拒收（2026-11-08）
+
+- 时间：开始 2026-11-08 21:00，结束 2026-11-08 20:59。
+- 目标：把「MCP 非对象 inputSchema 被静默当无约束」的修复**真正落进 code888 源码**，不依赖 core 反哺或本地 worktree 状态。
+- 审计发现（回到本仓链路实查）：
+  - `tools.mcp.assemble.McpSchemaOrEmpty`（`assemble.pas:784`）对空串与坏 JSON 一律 `Exit('{}')`，静默退化成无约束对象注册、零告警。
+  - `TMcpStore.SetToolDir`（`store.pas:768`）是坏值落库前最后入口，旧实现只 `McpCheckName`，不校验 `InputSchemaJson` → 非空但非对象 / 坏 JSON 原样落库。
+  - 因此**无论 core 修不修**，只要 `InputSchemaJson` 拿到非空坏值，本仓就会把远端协议违约伪装成「工具本无参数约束」。
+- 三仓依据（§3.63）：codex `dynamic_tools_mcp.rs:279` `from_value::<JsonObject>` 非对象即 Err（借其 fail-closed）；opencode 空对象兜底、grok 静默归一（拒）。core 任务分支 `4af146ddfa` 的同类修复互补、待 landing，二者不互相冒充。
+- 改动：
+  - `src/code888.tools.mcp.store.pas`：新增纯函数 `McpToolSchemaValid`（空串 = 远端未给、合法；非空必须 `JsonParse` 无错且 `Root.IsObject`）；`SetToolDir` 在名称门之后加同形类型门，坏值 **False 拒整批、不部分落库**。
+  - `tests/tools/test_tools.lpr`：`R943 set tool dir rejects bad schema`——对象/空串正控 + 串/数组/null/坏 JSON 四腿拒 + 拒后旧目录不覆写。
+- 验证：
+  - 失败优先：`string schema refused` 红；实现后 1/0/0。
+  - 实现级负控：① 类型门恒真 → 红；② `McpToolSchemaValid` 只认非空不校验类型 → 红；逐字节还原绿。
+  - `test_tools` 全量 **394/0/0**（+1）；`ttest_entries=3548`。
+  - 全量（复合绿）：pre 10 目标 **PRE_RC=0**（25 套件 **1414/0/0**，含 R943 腿）、session 13 分片 **13/13 PASS**（`SESSION_SHARD_RC=0`）+ 完整 **254/0/0**（`SESSION_FULL_RC=0`）、TUI 第 1 次即绿（33 套件 **1173/0/0**）、post 8 目标 **POST_RC=0**（14 套件 **700/0/6**）；复合 **73 套件 3541 passed / 0 failed / 6 skipped**（= R941 3540 + 净 +1，R942 文档轮无测试）。
+  - 重门：`check-crash-matrix` **CRASH_RC=0**、`check-server-e2e` **E2E_RC=0**；静态门（docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir / git diff --check）全绿。
+- 结论：修复第一次落在本仓 `src/`，随提交分发；core 反哺保留为独立证据（未 landing，不冒充交付）。**明确的剩余边界**：老 core 把非对象 schema 压成空串时，本仓无法区分「真实字段缺席」与「坏 schema 被上游吞掉」——那一层仍需 core `4af146ddfa` landing；R943 保证的是任何进入 `SetToolDir` 的非空坏值都不可能落库并被静默注册。
+- 下一步：复合全量 + 静态门 + crash/e2e + 显式列文件提交 R943。

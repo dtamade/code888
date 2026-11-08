@@ -3884,6 +3884,53 @@ begin
 end;
 
 { ── W2 MCP minimal loop (Loopback + fake clock, no true net) ─────────── }
+{ R943：MCP 工具目录的 inputSchema 类型门。store.SetToolDir 是坏 schema
+  进入注册链前的最后一道本仓入口；旧实现只校验 Name，非空但非 JSON
+  对象的 InputSchemaJson 被原样落库，assemble.McpSchemaOrEmpty 再静默
+  退化成 '{}'（无约束对象）注册——远端协议违约变成无告警的无约束工具。 }
+procedure TestR943SetToolDirRejectsBadSchema;
+var
+  S: TMcpStore;
+  D: TMcpServerDef;
+  T: TMcpToolInfoArray;
+  Got: TMcpToolInfoArray;
+begin
+  McpClear;
+  try
+    D.Name := 'r943'; D.Command := 'mcp-r943'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    S := GetMcpStore;
+    SetLength(T, 1);
+    T[0].Name := 'echo';
+    T[0].Description := 'echo tool';
+
+    { 正控：合法对象 schema 与字段缺席（空串）都放行。 }
+    T[0].InputSchemaJson := '{"type":"object","properties":{}}';
+    CheckTrue(S.SetToolDir('r943', T), 'object schema accepted');
+    Got := S.GetToolDir('r943');
+    CheckEqual(1, Length(Got), 'object schema stored');
+    T[0].InputSchemaJson := '';
+    CheckTrue(S.SetToolDir('r943', T), 'absent schema accepted');
+    Got := S.GetToolDir('r943');
+    CheckEqual('', Got[0].InputSchemaJson, 'absent schema kept empty');
+
+    { 坏值：非对象 JSON / 坏 JSON / null，一律拒整批且不覆写旧目录。 }
+    T[0].InputSchemaJson := '"not-an-object"';
+    CheckFalse(S.SetToolDir('r943', T), 'string schema refused');
+    T[0].InputSchemaJson := '[1,2,3]';
+    CheckFalse(S.SetToolDir('r943', T), 'array schema refused');
+    T[0].InputSchemaJson := 'null';
+    CheckFalse(S.SetToolDir('r943', T), 'null schema refused');
+    T[0].InputSchemaJson := '{broken';
+    CheckFalse(S.SetToolDir('r943', T), 'malformed schema refused');
+    Got := S.GetToolDir('r943');
+    CheckEqual(1, Length(Got), 'prior directory intact after rejects');
+    CheckEqual('', Got[0].InputSchemaJson, 'prior absent schema unchanged');
+  finally
+    McpClear;
+  end;
+end;
+
 procedure TestMcpWireEmptyStoreNoTools;
 var
   Reg: TToolRegistry;
@@ -9813,6 +9860,7 @@ begin
   T.Test('K3 mcp icon quota', @TestMcpIconQuota);
   T.Test('K3 mcp disabled roundtrip', @TestMcpDisabled);
   T.Test('TC-MCP-WIRE empty store no tools', @TestMcpWireEmptyStoreNoTools);
+  T.Test('R943 set tool dir rejects bad schema', @TestR943SetToolDirRejectsBadSchema);
   T.Test('TC-MCP-WIRE unready fail-closed', @TestMcpWireUnreadyFailClosed);
   T.Test('TC-MCP-WIRE disabled gate holds', @TestMcpWireDisabledGateHolds);
   T.Test('TC-MCP-WIRE gateway truncates error', @TestMcpWireGatewayTruncatesError);

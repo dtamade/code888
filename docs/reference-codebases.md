@@ -1422,7 +1422,31 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 - **拒** 在 core main 本体（有他人在途改动）直接改；**拒** 把整个 main 快进带进消费检出（实测引入不兼容编译器错误），只 cherry-pick 本刀。
 - **不声称** 合回 core main：任务分支 `4af146ddfa` 待 `landing/<task>-20261108` + `make landing-check` + `--ff-only`；消费检出 `85a6344e69` 是等价 cherry-pick，landing 后按正常跟随刷新。
 
-**证据落点**：core 任务分支 `4af146ddfa`（`ParseToolsList` + `TMcpToolDef` 注释 + `test_transcend` 门测 mode 4/5/6/7）；消费 worktree `85a6344e69`；code888 `check-core` PASS（164 能力 missing 0）、`make code888` RC=0（清 ppu 后）、`test_tools` **393/0/0**、静态门全绿。失败优先旧实现红 `x mcp inputSchema rejects non-object`（41/1/0）、修复后 `test_transcend` 42/0/0 + `test_mcp_transport` 10/0/0 + `hygiene` PASS；负控恢复旧实现再红、还原绿。
+**证据落点（R943 修正）**：core 任务分支 `4af146ddfa`（`ParseToolsList` + `TMcpToolDef` 注释 + `test_transcend` 门测 mode 4/5/6/7）**仍在任务分支、未 landing 回 core main**；当时把消费 worktree cherry-pick 到 `85a6344e69` 并写成「消费链落地」，但那是 detached HEAD 上的**本地游离状态，不随 code888 提交分发**，别人 clone 本仓拿不到。R943 已把消费 worktree 复位到 `e995e31284`（`check-core` PASS、dirty 0），本节此前「消费链落地」「code888 全绿」只描述当时本地验证环境，**不构成 code888 产品交付**。真正落在 code888 仓库里的修复是 §3.63 的 `SetToolDir` 类型门。core 侧 focused 证据仍有效：`test_transcend` 42/0/0、`test_mcp_transport` 10/0/0、`hygiene` PASS；失败优先旧实现红 41/1/0、负控恢复旧实现再红、还原绿。
+
+### 3.63 坏 schema 必须在本仓入口拒收，而不是等 core 反哺（R943，2026-11-08）
+
+> 触发（用户质疑"那些改动跟你什么关系"后核查）：R942 把代码改在 core
+> 任务分支 + 本地 cherry-pick 的消费检出，code888 仓库 `ce2d2555` 只有
+> 3 个文档文件、`src/` 零改动——**修复根本不随本仓分发**。回到本仓链路
+> 实查：`tools.mcp.assemble.McpSchemaOrEmpty` 把空/坏 `InputSchemaJson`
+> 一律静默退化成 `'{}'`（无约束对象）并照常注册；`TMcpStore.SetToolDir`
+> 是坏值落库前的最后入口，旧实现只校验 `McpCheckName`，不校验 schema
+> 类型。因此**无论 core 修不修**，只要 `InputSchemaJson` 拿到非空坏值，
+> code888 都会把远端协议违约伪装成「工具本无参数约束」。
+
+| 维度 | 三仓真源行为 | code888 R943 前 | R943 后 |
+|---|---|---|---|
+| 工具目录入口校验 | **codex** `dynamic_tools_mcp.rs:279` `from_value::<JsonObject>` 非对象即具名 Err（发现期拒）；**opencode** `mcp.ts:54` 空对象兜底；**grok** `servers.rs:4487` 静默归一 | `SetToolDir` 只校验 Name；`McpSchemaOrEmpty` 对非空非对象静默 `Exit('{}')`、零告警 | `SetToolDir` 加 `McpToolSchemaValid`：空串（远端未给）或合法 JSON 对象才收，其余 **False 拒整批、不部分落库**；与 `McpCheckName` 失败同形。`McpSchemaOrEmpty` 的 `{}` 兜底仍保留给合法的「字段缺席」 |
+| 依赖方向 | 三仓均在各自进程内校验 | R942 试图靠 core 反哺 + detached cherry-pick（游离、不分发） | **零 core 依赖**：修复在 code888 `src/code888.tools.mcp.store.pas`，随本仓提交走；core 任务分支 `4af146ddfa` 保留为独立反哺证据，待 landing 窗口，二者不互相冒充 |
+
+**borrow / reject**：
+- **借** codex「非对象即拒」的 fail-closed 形状，落在**本仓自己的入口**（`SetToolDir`），与 R942 的 core 修复互补而非替代。
+- **拒** 把本地 worktree 状态当产品交付；**拒** 把「远端没给 schema（空串）」也判违规（那是合法无约束，由 `McpSchemaOrEmpty` 兜底）。
+- **拒** 部分落库：坏值出现即整批 False，避免同批里一半工具注册、一半静默无约束。
+- **不声称** 修了 core 已静默丢弃的信息：老 core 把非对象 schema 压成空串时，本仓看到的是「字段缺席」，与真实缺席不可区分——这一层仍依赖 core landing（`4af146ddfa`）才能彻底解决；R943 保证的是**任何进入 `SetToolDir` 的非空坏值都不可能落库并被静默注册**。
+
+**证据落点**：`src/code888.tools.mcp.store.pas`（`McpToolSchemaValid` + `SetToolDir` 门）、`tests/tools/test_tools.lpr`（`R943 set tool dir rejects bad schema`：对象/空串正控 + 串/数组/null/坏 JSON 四腿拒 + 拒后旧目录不覆写）。失败优先首红 `string schema refused`；负控① 类型门恒真 ② 只认非空不校验类型 → 均红；逐字节还原绿。`test_tools` **394/0/0**、`ttest_entries=3548`。core 任务分支与消费检出状态见 §3.62 修正注记。
 
 ## 6. 修订
 

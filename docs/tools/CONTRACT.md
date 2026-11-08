@@ -740,6 +740,16 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   `InitComplete` → `McpWireListToolInfos`（上限 1000）→ `SetToolDir` →
   alive；失败关连接 + dead + 退避。启动超时
   `kMcpStartupTimeoutMs = 3000`。
+- **R943 工具目录 schema 类型门（本仓 fail-closed，不依赖 core 反哺）**：
+  `TMcpStore.SetToolDir` 在 `McpCheckName` 之后对每条 `InputSchemaJson`
+  过 `McpToolSchemaValid`——空串（远端未给 inputSchema，由
+  `assemble.McpSchemaOrEmpty` 兜成 `{}`）或合法 JSON 对象才收；
+  非空但非对象 / 坏 JSON 一律 **False 拒整批、不部分落库**（与名称门
+  同形）。旧实现只校验 Name，坏值落库后被 `McpSchemaOrEmpty` 静默退化
+  成无约束对象注册，把远端协议违约伪装成「工具本无参数约束」。
+  门测 `R943 set tool dir rejects bad schema`（对象/空串正控 + 串/数组/
+  null/坏 JSON 四腿拒 + 拒后旧目录不覆写）；负控类型门恒真或只认非空
+  均红。
 - **生命周期（T-24）**：`McpSupervise` = `McpPollOnce` + 对 dead/断线
   server 经 `TakeSpawnCandidate` 重连（60s cooldown + in-flight token）；
   由 server `Handle`、TUI `JobsTick`、CLI analyze 在回合前调用；wire 不持

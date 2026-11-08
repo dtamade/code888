@@ -6,19 +6,31 @@
 
 ---
 
-## 0. 当前站位
+## 0. 当前站位（每轮收口时更新，本页第一屏即答案）
+
+> **读法**：这张表是「现在在哪」的唯一活视图；§1–§7 是方法与纪律，
+> §8 及文件末尾按日期 append 的 `- 2026-…` 长行是**历史流水**，不指导开工。
+> 每刀提交时只改本表（当前轮 / 最近 5 刀 / 未提交项 / 阻塞 / 下一刀），
+> 不再往文件末尾堆长行当进度。
+
+| 项 | 当前值 |
+|---|---|
+| **节奏** | 持续打磨：每轮先找最大痛点 → 失败优先门测 → 实现 → 负控 → 三仓对照 → 文档同步 → 复合全量/重门 → 显式列文件提交。一次一刀，不做游离任务。 |
+| **模块主干** | M1–M13 DONE；**M14 codelink 适配轨被外部依赖阻塞**（hub 五问 Q-H1…Q-H5 + staging 联调窗口），解除前不推进。见 §1.3 / §4。 |
+| **当前轮** | **R943 已提交**（`fix(mcp): reject non-object inputSchema at the code888 store boundary`）：MCP 工具目录 inputSchema 类型门，本仓 `src/code888.tools.mcp.store.pas` 的 `McpToolSchemaValid` + `SetToolDir` 坏值拒整批不部分落库；失败优先门测 + 两腿负控 + 三仓对照 §3.63。 |
+| **工作台** | **干净**（R943 显式列 7 文件提交后 `git status --porcelain` 为空）。 |
+| **最近 5 刀（已提交）** | **R943 MCP schema 类型门** · R941 测试临时目录收敛 core `TempDir` 单源 + 新静态门（`3f469983`）· R940「合法但不脱敏」门测独立腿（`1d06cb13`）· R937 脱敏热路径词首快门 2.8x + core.bench（`574663b7`）· R936 状态行命令错误面到货消毒（`86e4cd38`）。 |
+| **已纠正** | R942 曾把修复放在 core 任务分支 `4af146ddfa` + 本地 detached cherry-pick，code888 仓库只有文档、`src/` 零改动，却写成「完成」。已撤销本地 cherry-pick（消费 worktree 复位 `e995e31284`、干净）、改正 §3.62/台账；core 分支保留为独立反哺证据、**未 landing**。真正落本仓的是 R943。 |
+| **外部阻塞** | ① M14 codelink（hub 五问 + staging 窗口）；② MCP 上游区分：老 core 把非对象 `inputSchema` 压成空串时，本仓无法区分「真实缺席」与「上游吞掉的坏值」——需 core `4af146ddfa` landing；R943 已保证任何**非空坏值**都进不了 `SetToolDir`。③ `McpWireListToolDefs` 把 `ListTools` 异常压成通用 `'mcp wire: list failed'`（可观测性改良，需 stdio fake 基建，另刀）。 |
+| **下一刀** | R943 收口提交 → 重审计找最大痛点（不照表）；若 core landing 窗口解除则推进上游区分；M14 仍待外部窗口。 |
+| **质量基线** | 复合全量 **73 套件 3541/0/6**（R943）；`check-crash-matrix` / `check-server-e2e` RC=0；静态门 docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir 全绿；`ttest_entries` 见 `docs/testing.md`。 |
 
 ```text
 开发方式：★ 按模块（module-first）— 一模块一边界、一门测、可独立演进
 产品里程碑：Phase 表（§2）= 若干「模块增量」的验收打包，不是跨模块撒代码
-
-现在（代码骨架）：
-  M1-M9、M12 DONE（M12 后置刀收口 2026-08-15：鉴权/订阅/UDS/schema + **superset 行 2026-08-31 S16**；模块状态逐一见 §1.3）；M10 hooks S1-S5 DONE + 外部执行器落地（2026-08-15）、M11 cli
-  tui —— **DONE（收口判定 2026-08-15；收口后深化见 §8：M-memo 备忘录 2026-10-01）**：Phase 6 验收过（三区+slash+picker+子树搜索+对话对比；门测与真 TTY 冒烟见 §8；M13 唯一挂账=空闲 CPU 已于 2026-08-15 S45 闭环（0.07%，§4.2），2026-08-17 复核 0.000% + 可重复脚本 check-idle-cpu（刀 11）
-  测试数 / 修订流水唯一权威 = §8（本页不复制数字）
-
-下一刀 = §1.3 第一个非 DONE 的 NEXT 模块；当前 NEXT = **M14 codelink 适配轨 L1 缺口 / P2 backlog M-P2F1**（P0-1 DONE + P0-2 DONE + P1 信封 DONE；L1 缺口按 IDE P2/P3 节奏，M-P2F1 触发已满足见 §4；旧 codeServer888 L0–L6 排期中 L5 出站自持口径作废，其余按主源 §12 继续有效，旧口径 L0–L4 备查见 `r3-hub-relay-plan.md`）。增量队列见 §4。
+历史：M1–M13 / P2 backlog / 各 R 轮逐条 DoD 全部归档在 §8 与文末按日期 append 的长行
 ```
+
 
 | 原则 | 落地 |
 |------|------|
@@ -1546,3 +1558,4 @@ Sustained=1, AsyncStarted=44, AsyncPending=128`。**排队已与 N 解耦**
 - 2026-11-08：**R940 「合法但不脱敏」门测覆盖缺口（shared 测试轴，三仓对照 §3.60）** —— 连续真机重审计否证 6 条候选（verify 序列化 4ms/220ms、core 漂移 164 能力 missing 0、RedactSecrets 薄转发、PermSubjectText 裸输入 R932 有意收紧、export 8MiB 上限、UrlEndAt 畸形已正确脱敏），最终定位为**测试完整性**缺口而非生产漏洞：R935 畸形未闭合 IPv6 URL 门测只断言 `TryJsonParse` 合法，`r940probe` 实测实现其实已正确脱敏（state/code 标、benign 保留），但「保 JSON 却不脱敏」未来不会红。三仓：grok `URL_REGEX` 对畸形 `[` 截断 + `Url::parse` 失败原样返回；codex 结构化返 Err；opencode 按 part 打标。修法：新增**独立** `R940 malformed ipv6 query redacted` 腿（双面断言 + 正控），生产代码零改动；寄生版负控总先红在 R935 首条，拆独立腿才可单独红。负控 NC-A（移除 `state` 保 JSON 只泄密）→ 红 `R940 malformed state gone`、NC-B（畸形分支吞并）→ 红 `R940 malformed keeps JSON valid`，逐字节还原绿；`test_session` **254/0/0**、`ttest_entries=3547`。文档：shared CONTRACT §1、reference §3.60、testing 计数。M14 codelink 仍仅在 hub 五问与 staging 窗口解除后推进。 全量复合绿 **73 套件 3540/0/6**（pre 25/1413 `PRE_RC=0` + session 13 分片全 PASS、完整 254/0/0 `SESSION_FULL_RC=0` + TUI 33/1173 第 1 次即绿 + post 14/700/6 `POST_RC=0`；= R937 3539 + 净 +1）；`check-crash-matrix` RC=0、`check-server-e2e` RC=0。见 progress R940。
 - 2026-11-08：**R941 测试临时目录收敛到 core 原子单源 + R934 归因修正（测试基础设施轴，三仓对照 §3.61）** —— R934 只修 `tests/session/test_session.lpr`，全仓仍有 9 文件 42 处 `Random(1000000)`/`GetTickCount64 mod` 命名临时 HOME、`code888-ckwire-*` 355 个残留。同轮真机否证 R934「秒级 `Randomize` 种子」归因：5 次连跑 `test_checkpoint_wire` 每次 5 个新目录零同名、323 个旧 `fts-miss` 目录后缀零重复，真因是百万随机空间 + 残留不清理按生日悖论复用（1000 次 39%、2000 次 86%，实测两目录各 2/3 个 checkpoint、一对相隔 13 小时）；文档归因已改。三仓：codex `tempfile::TempDir::new()`、grok `tempfile::tempdir()`；core 已有 `nextpas.core.fs.TempDir`（`TempUniqueToken` 8 随机字节 16 hex + `platform_file_mkdir` O_EXCL 原子创建 + 32 次重采样）。修法：42 处收敛到 `TempDir('', '<tag>-')` 单源（不复制 R934 手工 helper、不动已钉住的 `TempHomeSuffix`），新增 `scripts/check-test-tempdir.sh` 静态门接 `test-inner`/`check` 依赖链。失败优先 RED_RC=1 点名 8 文件→替换后 PASS 残留 0；负控恢复一行即精确点名红、还原绿；8 个受影响二进制 `BUILD_RC=0`，`test_session` 254/0/0、`test_phase1` 235/0/0、`test_checkpoint_wire` 7/0/0、`test_journal` 19/0/0、`test_loop` 128/0/0、`test_tui_session` 240/0/0。文档：reference §3.61 + §3.56 归因修正、progress/ROADMAP。M14 codelink 仍仅在 hub 五问与 staging 窗口解除后推进。 全量复合绿 **73 套件 3540/0/6**（pre 25/1413 `PRE_RC=0` 含新门 + session 13 分片全 PASS、完整 254/0/0 + TUI 33/1173 第 1 次即绿 + post 隔离重跑 14/700/6 `POST_RC=0`；主轮 `test_daemon` 负载 flaky 经单跑 85/0/0 否证残留串扰）；`check-crash-matrix` RC=0、`check-server-e2e` RC=0。`ttest_entries` 不变（基础设施刀）。范围边界：另 67 处 `GetTickCount64 mod` 固定基目录子目录登记 R942。见 progress R941。
 - 2026-11-08：**R942 MCP tools/list 非对象 inputSchema 的 fail-closed 跨仓反哺（core/code888 轴，三仓对照 §3.62）** —— 登记多轮的 P2 正确性缺口：core `ParseToolsList` 只在 `IsObject` 时赋 `InputSchemaJson`，坏 schema 静默留空 = 「无约束」，code888 `wire.pas:409` 只透传无法区分（fail-open）。三仓：codex `dynamic_tools_mcp.rs:279` `from_value::<JsonObject>` 非对象即 Err（借）；opencode `mcp.ts:54` 空对象兜底 + `aisdk.ts:683` 强转、grok `servers.rs:4487` 静默归一（拒）。修法：按 AGENTS.md §7 从干净 main rev 开 `task/mcp-schema-20261108` 独立 worktree（不碰 main 他人在途脏文件），`V.IsValid and (not V.IsObject)` → `EAgentError(aecProtocol, 'mcp: tool inputSchema not an object')`，与同函数缺 name/非对象 entry 同形；字段缺席仍为空。门测 mode 4/5/6/7 + 两条新腿：失败优先旧实现红 `x mcp inputSchema rejects non-object`(41/1/0)、修复后 `test_transcend` **42/0/0** + `test_mcp_transport` 10/0/0 + `hygiene` PASS；负控恢复旧实现再红、还原绿。core 任务分支 `4af146ddfa`（**待 landing**：`landing/<task>-20261108` + `make landing-check` + `--ff-only`）；消费 worktree 只 cherry-pick 为 `85a6344e69`（整仓快进实测引入 main 在途 `e2cdddcdaa` 的 FPC `git.native.repo.pas:149` 内部编译错，已规避）；code888 清 ppu 后 `make code888` RC=0、`test_tools` **393/0/0**、`check-core` PASS(164 能力 missing 0)、静态门全绿。待办：`McpWireListToolDefs` 仍把异常压成通用 `'mcp wire: list failed'`（可观测性改良，需 stdio fake 基建，另刀）。文档：reference §3.62、progress R942。M14 codelink 仍仅在 hub 五问与 staging 窗口解除后推进。
+- 2026-11-08：**R943 坏 inputSchema 在本仓入口拒收（tools/mcp 轴，三仓对照 §3.63）** —— 用户质疑 R942「那些改动跟你什么关系」后核查：core 任务分支 `4af146ddfa` 未 landing、消费检出 cherry-pick `85a6344e69` 是 detached 本地游离状态、code888 `ce2d2555` 仅 3 文档 `src/` 零改动——修复不随本仓分发。已把消费 worktree 复位 `e995e31284` 并纠正 §3.62 / R942 台账措辞。回到本仓实查：`assemble.McpSchemaOrEmpty` 把空/坏 `InputSchemaJson` 静默退化 `'{}'` 注册；`TMcpStore.SetToolDir` 只校验 Name。修法（零 core 依赖）：新增 `McpToolSchemaValid`（空串=远端未给合法 / 非空必须合法 JSON 对象），`SetToolDir` 坏值 **False 拒整批不部分落库**，与名称门同形。门测 +1（`ttest_entries=3548`）：`R943 set tool dir rejects bad schema`（对象/空串正控 + 串/数组/null/坏 JSON 四腿拒 + 旧目录不覆写）；失败优先 `string schema refused` 红；负控类型门恒真 / 只认非空不校验类型均红，逐字节还原绿；`test_tools` **394/0/0**。剩余边界：老 core 把非对象 schema 压成空串时本仓仍无法区分真实缺席，需 core `4af146ddfa` landing；R943 保证任何进入 `SetToolDir` 的非空坏值都不落库。文档：tools CONTRACT 启动装配件、reference §3.63 + §3.62 修正、testing 计数。M14 codelink 仍仅在 hub 五问与 staging 窗口解除后推进。 全量复合绿 **73 套件 3541/0/6**（pre 25/1414 `PRE_RC=0` + session 13 分片全 PASS、完整 254/0/0 + TUI 33/1173 第 1 次即绿 + post 14/700/6 `POST_RC=0`）；`check-crash-matrix` RC=0、`check-server-e2e` RC=0。见 progress R943。
