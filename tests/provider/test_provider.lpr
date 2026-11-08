@@ -6106,6 +6106,41 @@ begin
   Result := NewResponse(HTTP_STATUS_OK, NewHttpHeaders, TFailBodyReader.Create);
 end;
 
+{ R919：非流式 RoundTrip 体读异常不得静默成「200 + 空 body」。
+  旧 bare except 吞异常 → 下游 Parse*NonStream('') → lecProtocolMalformed
+  （谎报协议坏帧且丢瞬态重试）。流式 OpenSSE 已有 K69 收口，本腿镜像之。 }
+procedure TestRoundTripBodyReadFailureSurfacesError;
+var
+  Core: TFailBodyCore;
+  HttpT: THttpLLMTransport;
+  Req: TLLMHttpRequest;
+  Resp: TLLMHttpResponse;
+  ErrObj: ELLMError;
+begin
+  Core := TFailBodyCore.Create;
+  HttpT := THttpLLMTransport.Create(Core as IHttpTransport);
+  Req := EmptyLLMRequest;
+  Req.Method := 'POST';
+  Req.URL := 'https://mock.local/v1/chat/completions';
+  Req.Body := '{}';
+  Resp := HttpT.RoundTrip(Req);
+  CheckFalse(Resp.Status = 200, 'body read failure must NOT stay 200');
+  CheckTrue(Resp.Status >= 500, 'transport-class status for retry eligibility');
+  CheckTrue(Pos('body read failed', Resp.Body) > 0,
+    'error body carries copy cause: ' + Resp.Body);
+  CheckTrue(Pos('fallback copy', Resp.Body) > 0,
+    'fallback-copy text single source');
+  { 下游诚实性：体读失败必须归 lecTransport（瞬态可重试），
+    不得再被 Parse*NonStream('') 谎报成 lecProtocolMalformed。 }
+  ErrObj := MapHttpStatusToLLMError(Resp.Status, Resp.Body, -1);
+  try
+    CheckEqual(Ord(lecTransport), Ord(ErrObj.Code),
+      'body read failure maps to transport, not protocol-malformed');
+  finally
+    ErrObj.Free;
+  end;
+end;
+
 procedure TestFallbackCopyFailureSurfacesError;
 var
   Core: TFailBodyCore;
@@ -7877,6 +7912,64 @@ begin
   CheckTrue(SawEnd, 'saw end');
   CheckEqual(Ord(sdkMessageEnd), Ord(Acc[High(Acc)].Kind), 'ends');
   CheckEqual(Ord(frToolCalls), Ord(Acc[High(Acc)].FinishReason), 'tool finish');
+end;
+
+{ R927：Responses 流式终态必须区分内容过滤与长度截断；refusal 文本
+  只作终态信号（不上送正文），completed 时升级 frContentFilter。
+  真机/三仓：grok responses.rs 注释明确 moderation cut 不得当 Length；
+  opencode content-filter → provider.content-filter 具名失败。 }
+procedure TestR927ResponsesStreamFilters;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+  I, Texts: Integer;
+begin
+  Body :=
+    'data: {"type":"response.incomplete","response":{"incomplete_details":' +
+    '{"reason":"content_filter"}}}' + #10#10;
+  CheckTrue(ParseResponsesSSE(Body, Acc, Err), 'sse cf: ' + Err);
+  CheckEqual(Ord(frContentFilter), Ord(Acc[High(Acc)].FinishReason),
+    'incomplete content_filter is not length');
+
+  Body :=
+    'data: {"type":"response.incomplete","response":{"incomplete_details":' +
+    '{"reason":"max_output_tokens"}}}' + #10#10;
+  CheckTrue(ParseResponsesSSE(Body, Acc, Err), 'sse len: ' + Err);
+  CheckEqual(Ord(frLength), Ord(Acc[High(Acc)].FinishReason),
+    'max_output_tokens stays length');
+
+  Body :=
+    'data: {"type":"response.refusal.delta","delta":"I cannot "}' + #10#10 +
+    'data: {"type":"response.refusal.delta","delta":"help with that."}' + #10#10 +
+    'data: {"type":"response.completed","response":{}}' + #10#10;
+  CheckTrue(ParseResponsesSSE(Body, Acc, Err), 'sse refusal: ' + Err);
+  CheckEqual(Ord(frContentFilter), Ord(Acc[High(Acc)].FinishReason),
+    'refusal completed upgrades to content_filter');
+  Texts := 0;
+  for I := 0 to High(Acc) do
+    if Acc[I].Kind = sdkTextDelta then
+      Inc(Texts);
+  CheckEqual(0, Texts, 'refusal text is not emitted as content');
+end;
+
+{ R927：Anthropic 流式 stop_reason=refusal 与 core 非流/拒答口径一致。 }
+procedure TestR927AnthropicRefusalStream;
+var
+  Body: string;
+  Acc: TStreamDeltaArray;
+  Err: string;
+begin
+  Body :=
+    'event: content_block_delta' + #10 +
+    'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"no"}}' + #10#10 +
+    'event: message_delta' + #10 +
+    'data: {"type":"message_delta","delta":{"stop_reason":"refusal"}}' + #10#10 +
+    'event: message_stop' + #10 +
+    'data: {"type":"message_stop"}' + #10#10;
+  CheckTrue(ParseAnthropicSSE(Body, Acc, Err), 'sse: ' + Err);
+  CheckEqual(Ord(frContentFilter), Ord(Acc[High(Acc)].FinishReason),
+    'anthropic refusal is content_filter');
 end;
 
 procedure TestResponsesSSEFailed;
@@ -10143,6 +10236,7 @@ begin
   T.Test('K65 join timeout reclaims slot', @TestK65JoinTimeoutReclaimsSlot);
   T.Test('K65 opensse live non-200 body via sink', @TestK65OpenSSELiveNon200);
   T.Test('K69 opensse transport break probe', @TestK69OpenSSETransportBreak);
+  T.Test('R919 roundtrip body read failure surfaces error', @TestRoundTripBodyReadFailureSurfacesError);
   T.Test('fallback copy failure surfaces error', @TestFallbackCopyFailureSurfacesError);
   T.Test('sse idle timeout surfaces error', @TestSSEIdleTimeoutSurfacesError);
   T.Test('K69 live sse break openai sdkError', @TestK69LiveSseBreakOpenAI);
@@ -10185,6 +10279,8 @@ begin
   T.Test('Responses SSE text parse', @TestResponsesSSETextParse);
   T.Test('Responses SSE tool parse', @TestResponsesSSEToolParse);
   T.Test('Responses SSE failed', @TestResponsesSSEFailed);
+  T.Test('R927 responses stream filters', @TestR927ResponsesStreamFilters);
+  T.Test('R927 anthropic refusal stream', @TestR927AnthropicRefusalStream);
   T.Test('Responses provider scripted', @TestResponsesProviderScripted);
   T.Test('Responses unauthorized', @TestResponsesUnauthorized);
   T.Test('Responses registered', @TestResponsesRegistered);

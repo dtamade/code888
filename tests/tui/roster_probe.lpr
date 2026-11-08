@@ -82,8 +82,7 @@ var
   St: TTuiStatusInfo;
 
 begin
-  Home := PathJoin2(GetTempDir,
-    'code888-probe-roster-' + IntToStr(Random(1000000)));
+  Home := TempDir('', 'code888-probe-roster-');
   Root := '/ws/proberoster';
   WKey := EncodeWorkspaceKey(Root);
   try

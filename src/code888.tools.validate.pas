@@ -20,6 +20,15 @@ uses
 
 function ValidateToolInput(const ASpec: TToolSpec; const AInput: TJsonValue): string;
 
+{ R924：模型参数统一入口（主 turn + subagent 共用）。ARaw 为空=无参数；
+  AFoldError 非空=fold 已在流边界判定原文坏 JSON（Input 已换成 {}）；
+  非空坏 JSON 在此兜底也 fail-closed，绝不静默降级成 {} 进 Invoke。
+  成功时 ADoc 持有解析文档，AInput 是根视图，调用方须让 ADoc 活到 Invoke 结束。 }
+function PrepareToolInput(const ASpec: TToolSpec; const ARaw, AFoldError: string;
+  out ADoc: IJsonDocument; out AInput: TJsonValue): string;
+{ R924：tool_input_invalid 文面单源（reason 由 fold 的 InputError 提供）。 }
+function ToolInputErrorText(const AToolName, AReason: string): string;
+
 implementation
 
 uses
@@ -35,11 +44,21 @@ var
 begin
   Result := '';
   if (Trim(string(ASpec.Input)) = '') or (Trim(string(ASpec.Input)) = '{}') then Exit;
-  if not TryJsonParse(string(ASpec.Input), SchemaDoc) then Exit;
-  if SchemaDoc.HasError then Exit;
+  { R924：坏 schema 必须 fail-closed。旧实现三处 Exit 返回 ''（放行），
+    与 ValidateToolSpec 的注册门口径相反；schema 坏意味着约束不可执行，
+    不能静默当「无约束」。 }
+  if not TryJsonParse(string(ASpec.Input), SchemaDoc) then
+    Exit('tool_schema_invalid: registered schema is not valid JSON [tool=' +
+      ASpec.Name + ']');
+  if SchemaDoc.HasError then
+    Exit('tool_schema_invalid: registered schema is not valid JSON [tool=' +
+      ASpec.Name + ']');
   Root := SchemaDoc.Root;
-  if not Root.IsObject then Exit;
-  if not AInput.IsObject then Exit('tool_input_invalid: input must be an object [tool=' + ASpec.Name + ']');
+  if not Root.IsObject then
+    Exit('tool_schema_invalid: registered schema must be an object [tool=' +
+      ASpec.Name + ']');
+  if (not AInput.IsValid) or (not AInput.IsObject) then
+    Exit('tool_input_invalid: input must be an object [tool=' + ASpec.Name + ']');
   Req := Root.ObjectGet('required');
   if Req.IsValid and Req.IsArray then
     for I := 0 to Req.ArrayLen - 1 do
@@ -73,6 +92,32 @@ begin
     if not Matched then
       Exit('tool_input_invalid: "' + FieldName + '" expects ' + TypeName + ' [tool=' + ASpec.Name + ']');
   end;
+end;
+
+function ToolInputErrorText(const AToolName, AReason: string): string;
+begin
+  Result := 'tool_input_invalid: ' + AReason + ' [tool=' + AToolName + ']';
+end;
+
+function PrepareToolInput(const ASpec: TToolSpec; const ARaw, AFoldError: string;
+  out ADoc: IJsonDocument; out AInput: TJsonValue): string;
+var
+  Raw: string;
+begin
+  ADoc := nil;
+  AInput := Default(TJsonValue);
+  if AFoldError <> '' then
+    Exit(ToolInputErrorText(ASpec.Name, AFoldError));
+  Raw := ARaw;
+  if Trim(Raw) = '' then
+    Raw := JSON_EMPTY_OBJECT;
+  if not TryJsonParse(Raw, ADoc) or (not Assigned(ADoc)) then
+  begin
+    ADoc := nil;
+    Exit(ToolInputErrorText(ASpec.Name, TOOL_INPUT_INVALID_JSON_REASON));
+  end;
+  AInput := ADoc.Root;
+  Result := ValidateToolInput(ASpec, AInput);
 end;
 
 end.

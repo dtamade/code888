@@ -67,6 +67,21 @@ procedure SetProviderRetryPolicy(maxRetries: Integer;
   // 延迟 RetryAfterMs 优先；否则指数退避封顶。等待可被 Cancel 打断。
   // maxRetries=0 禁用重试。
 
+// —— R927：内容过滤终态——
+//   deltas 最后一条 message_end 为 frContentFilter（单源
+//   StreamDeltasContentFiltered）→ 主 turn 在记录/执行前抛 ERuntimeError
+//   TURN_CONTENT_FILTER_TEXT，状态 Failed；被过滤正文与工具调用均不落会话、
+//   不执行。subagent 同判据 → soFoldError（父级拿工具错误，不执行）。
+//   压缩摘要同判据：CompactSummarizeOpts 返回 False（不把过滤残文当摘要
+//   写回）；CompactFinishWithText 置 Failed + False（不记录残文）。
+//   取消优先：CancelPending 时走既有 Cancelled 路径。
+// —— R929：长度截断终态（frLength）——
+//   text-only（无工具调用）的 frLength 不是正常完成：主 turn 记录部分 assistant
+//   （空响应不记录）后置 Failed 并抛 TURN_TRUNCATED_TEXT；带工具调用的 frLength
+//   继续工具循环（完整调用可执行，不完整参数走 R925 可重试工具错误）。subagent
+//   同判据 → soFoldError。压缩摘要/收尾遇 frLength 一律不可用（不写回半截摘要）。
+//   判据单源 StreamDeltasTruncated（最后一条 message_end 的 FinishReason）。
+
 // —— M8 S15：上下文压缩——
 procedure SetCompactionBudget(max: Integer);
   // lecContextOverflow → 摘要压缩（mrSystem + Compact(12)）后重试。
@@ -852,6 +867,7 @@ function GetState: SessionSnapshot;
 - **M8 S13**：`MaxToolRounds` 步数上限耗尽时，剩余 tool_calls 以 `step limit reached` 错误回填，不再 re-infer
 - **M8 S14**：`SetProviderRetryPolicy(maxRetries, initialDelayMs, maxDelayMs)`（默认 2 / 2000 / 30000；0=不重试）
   - 只重试瞬态错误：`lecRateLimited` / `lecTransport`；`lecContextOverflow`、认证、协议坏帧、取消一律不重试（原样走 Failed + 抛出）
+  - **R918 收敛**：`ErrorRetryable` 是**单一纯类型谓词**（`E.Code = lecRateLimited | lecTransport`），与 `BuildPolicy.RetryOn` / `LLMStatusIsRetryable` / core `IsRetryable` 同口径；旧实现「类型 OR `RetryAfterMs>=0` OR message 含 `timeout`/`timed out`」是 fail-open——401 body 写 `upstream timed out` 会被静默重试（`provider.pas` 把响应体拼进 message），与三仓对照 §3.36 及本条冲突，已删净。`RetryAfterMs` 只在下一行决定等待时长，**不是可重试资格**（`docs/remediation.md:189` 的「Retry-After 优先」= 等待时长优先）。门测 `test_retry` 两条负控（终端码+timeout 文面 / 终端码+retry-after hint 均须 False）钉死。
   - 延迟：`ELLMError.RetryAfterMs ≥ 0` 优先；否则 `initialDelay * 2^(attempt-1)`，上限 `maxDelayMs`
   - 每次重试追加 `session_state` Event（payload：`state=Inferring, retry_attempt, retry_max, error_code, delay_ms, reason`；经 JsonBuilder 构造，不拼串）
   - 退避等待经 `nextpas.core.thread` 取消令牌；`Cancel` 立即打断等待、不再调用 Provider、状态 `Cancelled`（不落 Failed）

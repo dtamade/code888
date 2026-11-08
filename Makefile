@@ -73,8 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees \
-	test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability
+.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single
 
 all: code888
 
@@ -156,6 +155,14 @@ check-modules: check-followup
 # T-56：src/ 后刀/FOLLOW-UP 零容忍门禁（口径单源 scripts/check-followup.sh）
 check-followup:
 	@sh scripts/check-followup.sh
+
+# R941：测试临时目录命名单源门（禁 Random(1000000) 临时 HOME；core TempDir 收敛）
+check-test-tempdir:
+	@sh scripts/check-test-tempdir.sh
+
+# R944：core 检出解析单源门（禁 release-check / check-core-negatives 私有链）
+check-core-resolve-single:
+	@sh scripts/check-core-resolve-single.sh
 
 # 单源漂移守护（five-phase §12/§13-3：用量/路径/token/Retry-After/主子重试）
 check-duplication:
@@ -630,7 +637,7 @@ test:
 	@if [ -z "$(strip $(TEST_ONLY))" ] && [ -z "$(strip $(MOD))" ]; then sh scripts/full-guard.sh test; fi
 	@if [ -n "$(strip $(TEST_ONLY))" ]; then nsel=$$(echo "$(TEST_SELECTED)" | wc -w); nall=$$(echo "$(TEST_ALL)" | wc -w); if [ "$$nsel" -ge "$$nall" ]; then sh scripts/full-guard.sh test full-coverage; fi; fi
 	@$(MAKE) --no-print-directory FULL=$(FULL) test-inner
-test-inner: guard-test-inner $(TEST_SELECTED) check-modules check-duplication docs-check check-core-negatives
+test-inner: guard-test-inner $(TEST_SELECTED) check-modules check-duplication check-test-tempdir check-core-resolve-single docs-check check-core-negatives
 	@sh scripts/gen-test-count.sh --check
 guard-test-inner:
 	@if [ -z "$(strip $(TEST_ONLY))" ]; then sh scripts/full-guard.sh test test-inner; else nsel=$$(echo "$(TEST_SELECTED)" | wc -w); nall=$$(echo "$(TEST_ALL)" | wc -w); if [ "$$nsel" -ge "$$nall" ]; then sh scripts/full-guard.sh test test-inner-full-coverage; fi; fi
@@ -647,7 +654,7 @@ test-parallel:
 	@$(MAKE) --no-print-directory FULL=$(FULL) test TEST_ONLY="$(MOD)"
 check:
 	@sh scripts/full-guard.sh check
-	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication docs-check check-core-negatives check-editor-structure
+	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication check-test-tempdir check-core-resolve-single docs-check check-core-negatives check-editor-structure
 check-full: check
 check-quick:
 	@$(MAKE) --no-print-directory check-modules
@@ -703,6 +710,14 @@ bench-session-index-bin: dirs check-core
 bench-session-index: bench-session-index-bin
 	@sh scripts/full-guard.sh bench bench-session-index
 	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_session_index
+
+# R937 外发脱敏扫描基准（core.bench 单源；干净/含密钥双语料 + 终态完整性门；
+# 输出 BENCHSTAT 行，供 scripts/bench-check.sh 标定表读取）。
+bench-redact-bin: dirs check-core
+	sh scripts/compile-pas.sh bench_redact $(BIN_DIR)/bench_redact $(ROOT)/benchmarks/shared/bench_redact.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(call CLOSURE,bench_redact)
+bench-redact: bench-redact-bin
+	@sh scripts/full-guard.sh bench bench-redact
+	BENCH_MIN_MS=$(or $(BENCH_MIN_MS),200) $(BIN_DIR)/bench_redact
 
 # T-14：TUI 首帧/加载门禁（真 PTY 三档 × N 轮；探针自带阈值 + bench 双层门）。
 # 依赖 code888 与夹具生成器；夹具落临时目录（--fixtures 可复用），不写用户 HOME。

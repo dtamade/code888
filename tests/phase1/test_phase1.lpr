@@ -327,7 +327,7 @@ var
   N: Integer;
   Path: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-test-home-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-test-home-');
   WKey := EncodeWorkspaceKey(PathJoin2(GetTempDir, 'code888-ws-demo'));
   Sess := TSession.Create('s-persist', PathJoin2(GetTempDir, 'code888-ws-demo'));
   try
@@ -2437,8 +2437,7 @@ begin
   CheckEqual('error: session corrupt: ', CliSessionCorruptText(''),
     'corrupt empty leg');
   CheckEqual('error: session: boom', CliSessionErrText('boom'), 'session leg');
-  Home := PathJoin2(GetTempDir,
-    'code888-cli-r828-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-r828-');
   S := CreatePersistedSession(Home, '/ws/cli', 'r828-corr');
   Dir := S.PersistDir;
   S.Free;
@@ -2879,8 +2878,7 @@ procedure TestWorktreeCliNonRepo;
 var
   Dir, OldCwd: string;
 begin
-  Dir := PathJoinN([GetTempDir, 'code888_wtnonrepo_' +
-    IntToStr(Integer(GetTickCount64 mod 1000000))]);
+  Dir := TempDir('', 'code888_wtnonrepo_');
   if Exists(Dir) then RemoveAll(Dir);
   MkdirAll(Dir, PermDirDefault);
   OldCwd := GetCwd;
@@ -2907,8 +2905,7 @@ var
   B: TBytes;
   LC: TWorktreeLifecycle;
 begin
-  RepoPath := PathJoinN([GetTempDir, 'code888_wtin_' +
-    IntToStr(Integer(GetTickCount64 mod 1000000))]);
+  RepoPath := TempDir('', 'code888_wtin_');
   if Exists(RepoPath) then RemoveAll(RepoPath);
   MkdirAll(RepoPath, PermDirDefault);
   Mgr := NewGitManager;
@@ -2951,8 +2948,7 @@ var
   WtExt: IGitWorktreeExt;
   B: TBytes;
 begin
-  RepoPath := PathJoinN([GetTempDir, 'code888_wtcli_' +
-    IntToStr(Integer(GetTickCount64 mod 1000000))]);
+  RepoPath := TempDir('', 'code888_wtcli_');
   if Exists(RepoPath) then RemoveAll(RepoPath);
   MkdirAll(RepoPath, PermDirDefault);
   Mgr := NewGitManager;
@@ -3593,6 +3589,33 @@ begin
   CheckEqual('unknown replay flag: --bogus', Err, 'unknown flag text');
 end;
 
+{ R913：verify 修复旗标纯解析——dry-run 与 --apply 互斥；重复即拒；
+  两者皆缺 = 普通只读体检。 }
+procedure TestParseVerifyOptions;
+var
+  Sess, Err: string;
+  Plan, Apply: Boolean;
+begin
+  CheckTrue(ParseVerifyOptions(['--session', 's1'], Sess, Plan, Apply, Err)
+    and (Sess = 's1') and (not Plan) and (not Apply), 'plain verify');
+  CheckTrue(ParseVerifyOptions(['--session', 's1', '--repair-plan'],
+    Sess, Plan, Apply, Err) and Plan and (not Apply), 'repair-plan');
+  CheckTrue(ParseVerifyOptions(['--session', 's1', '--apply'],
+    Sess, Plan, Apply, Err) and Plan and Apply, 'apply');
+  CheckFalse(ParseVerifyOptions(['--session', 's1', '--repair-plan', '--apply'],
+    Sess, Plan, Apply, Err), 'plan+apply rejected');
+  CheckFalse(ParseVerifyOptions(['--session', 's1', '--repair-plan',
+    '--repair-plan'], Sess, Plan, Apply, Err), 'dup plan rejected');
+  CheckEqual(CliDuplicateText('--repair-plan'), Err, 'dup plan text');
+  CheckFalse(ParseVerifyOptions(['--session', 's1', '--apply', '--apply'],
+    Sess, Plan, Apply, Err), 'dup apply rejected');
+  CheckFalse(ParseVerifyOptions([], Sess, Plan, Apply, Err),
+    'missing session rejected');
+  CheckEqual(CliSessionRequiredText, Err, 'missing session text');
+  CheckFalse(ParseVerifyOptions(['--session', 's1', '--bogus'],
+    Sess, Plan, Apply, Err), 'unknown flag rejected');
+end;
+
 { B164 red: daemon 选项纯解析必须 strict——重复 last-wins 静默绑错端口/
   地址是真 bug（daemon 本体阻塞不可 e2e，纯函数直测；B161/B162 先例） }
 procedure TestParseServerDaemonOptions;
@@ -3897,8 +3920,9 @@ end;
 
 { 刀 40：status_line 键 schema——模式枚举两值（builtin/off）通过 + 非法枚举/
   类型 → 退出码 3；status_line_items 数组通过（元素宽容——未知段名 TUI 层
-  跳过，不 CLI 拦截；数组键沿 code888 cvStrArray 惯例不做类型校验——
-  坏类型 GetStrArray 空 → 默认段集 fail-safe） }
+  跳过，不 CLI 拦截）。R923：数组键的类型门与 cvInt/cvBool 同口径（D3
+  契约「坏值退出码 3」）——标量/数字配到数组键不再静默回落到默认段集，
+  而是 fail-closed 报 expected array。 }
 procedure TestCliStatusLineSchema;
 var
   Home: string;
@@ -3928,10 +3952,11 @@ begin
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line_items = ["state", "timer", "bogus"]' + #10, PermDefault);
     CheckEqual(Int64(0), Int64(RunCli(['version'])), 'items array -> 0');
-    { 类型不符：数组键不做类型校验（cvStrArray 惯例）——CLI 不拦截，通过 }
+    { R923：数组键类型不符 → 3（与 cvInt/cvBool 同口径，D3 契约兑现） }
     WriteFileText(PathJoinN([Home, 'config.toml']),
       'status_line_items = 12' + #10, PermDefault);
-    CheckEqual(Int64(0), Int64(RunCli(['version'])), 'items wrong type lenient');
+    CheckEqual(Int64(3), Int64(RunCli(['version'])),
+      'items wrong type rejected with exit 3 (R923)');
   finally
     platform_env_unset(PAnsiChar(NameAnsi));
     try
@@ -5116,7 +5141,7 @@ var
   Rt: TRuntime;
   Lines: TStringArray;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-rt-persist-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-rt-persist-');
   WKey := EncodeWorkspaceKey('/ws/rt');
   ClearProviderRegistry;
   EnsureFakeRegistered('persist-fold-reply');
@@ -5154,7 +5179,7 @@ var
   Rc: Integer;
   HomeAnsi, NameAnsi: AnsiString;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-cli-corr-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-corr-');
   S := CreatePersistedSession(Home, '/ws/cli', 'corr-cli');
   Dir := S.PersistDir;
   S.Free;
@@ -5180,7 +5205,7 @@ var
   Home: string;
   S, L: TSession;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-byid-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-byid-');
   S := CreatePersistedSession(Home, '/other/root', 'scan-me');
   S.AppendEvent(MakeMessageAppendedEvent('e1', 't', 'test',
     MakeTextMessage('m', mrUser, 'by-id')));
@@ -5205,8 +5230,7 @@ var
   HomeAnsi, NameAnsi: AnsiString;
 begin
   { 空 home：-c 在当前 workspace 下无会话 → exit 1 }
-  Home := PathJoin2(GetTempDir, 'code888-cli-c-empty-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-c-empty-');
   MkdirAll(Home);
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -5237,8 +5261,7 @@ begin
   CheckEqual(Int64(0), Int64(Rc), 'parse -c rc');
   CheckEqual(Ord(ccContinue), Ord(Cmd), 'parse -c → ccContinue');
 
-  Home := PathJoin2(GetTempDir, 'code888-cli-c-ok-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-c-ok-');
   Root := GetCwd; { -c 用 GetCwd 作逻辑根 }
   S := CreatePersistedSession(Home, Root, 'cont-ok');
   S.AppendMessage(MakeTextMessage('m1', mrUser, 'hello-c'));
@@ -5267,8 +5290,7 @@ var
   HomeAnsi, NameAnsi: AnsiString;
   Rc: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-cli-c-corr-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-c-corr-');
   Root := GetCwd;
   S := CreatePersistedSession(Home, Root, 'cont-bad');
   Dir := S.PersistDir;
@@ -5306,8 +5328,7 @@ begin
   CheckEqual(Ord(ccSessionId), Ord(Cmd), 'ccSessionId');
   CheckEqual('sid-new', Sid, 'sid');
 
-  Home := PathJoin2(GetTempDir, 'code888-cli-s-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-s-');
   Root := GetCwd;
   HomeAnsi := AnsiString(Home);
   NameAnsi := 'CODE888_HOME';
@@ -5343,8 +5364,7 @@ var
   HomeAnsi, NameAnsi: AnsiString;
   Rc: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-cli-s-corr-' +
-    IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-cli-s-corr-');
   Root := GetCwd;
   S := CreatePersistedSession(Home, Root, 'sid-bad');
   Dir := S.PersistDir;
@@ -5373,7 +5393,7 @@ var
   Rt: TRuntime;
   EvCnt: Integer;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-rt-cancel-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-rt-cancel-');
   WKey := EncodeWorkspaceKey('/ws/rt');
   ClearProviderRegistry;
   EnsureFakeRegistered('cancel-test');
@@ -5410,7 +5430,7 @@ begin
   Names := ListTools;
   CheckEqual(20, Length(Names), '20 tools (K6.9 image_generate + Terminal)');
 
-  Home := PathJoin2(GetTempDir, 'code888-rt-tools-' + IntToStr(Integer(GetTickCount64 mod 1000000)));
+  Home := TempDir('', 'code888-rt-tools-');
   WKey := EncodeWorkspaceKey('/ws/rt');
   ClearProviderRegistry;
   EnsureFakeRegistered('tools-inject-reply');
@@ -10315,6 +10335,370 @@ begin
   end;
 end;
 
+{ R924：模型给的参数原文不是合法 JSON 时必须 fail-closed（旧实现静默
+  替换成 {} 再跑 schema——对无 required 的工具会以空参数进 Invoke，对
+  有 required 的工具则谎报 missing required，掩盖真实原因）。
+  用 ReadFile：schema 要求 path；参数 JSON 截断。 }
+procedure TestRuntimeMalformedToolInput;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_bad_json';
+  D.ToolName := TOOL_READFILE;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_bad_json';
+  D.ToolInput := TOwnedJson('{"path":');     { 截断的模型参数 }
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'recovered';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+
+  Prov := TMultiTurnProvider.Create(D1, D2);
+
+  Sess := TSession.Create('r924-bad-args');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+
+    Rt.RunTurnText('read');
+
+    CheckEqual(2, Prov.CallCount, 'tool round + finish text');
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'malformed args rejected');
+    CheckTrue(Pos('not valid JSON', ToolResults[0].Error) > 0,
+      'named parse error, not missing-required: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ R929：文本被输出上限截断（finish_reason=length）不是正常完成——部分正文
+  保留入会话，但整轮必须具名失败，不能静默 Idle。真机旧行为：EXIT=0、状态
+  Idle、无任何错误。 }
+procedure TestR929LengthTruncatedTextFailsTurn;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Raised: Boolean;
+  ErrText: string;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+  SetLength(D1, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'truncated partial answer';
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frLength;
+  D.Done := True;
+  D1[1] := D;
+  Prov := TMultiTurnProvider.Create(D1, D2);
+  Sess := TSession.Create('r929-length-text');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+    Raised := False;
+    ErrText := '';
+    try
+      Rt.RunTurnText('answer');
+    except
+      on E: ERuntimeError do
+      begin
+        Raised := True;
+        ErrText := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'length truncation fails the turn');
+    CheckTrue(Pos('length', ErrText) > 0, 'named length error: ' + ErrText);
+    CheckEqual('Failed', Rt.GetState.State, 'state Failed');
+    CheckEqual(2, Sess.MessageCount, 'partial assistant kept (user + asst)');
+    CheckEqual('truncated partial answer', Sess.GetMessage(1).Parts[0].Text,
+      'partial text preserved');
+    CheckEqual(1, Prov.CallCount, 'single inference');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ R927：内容过滤响应必须失败整轮且不落被过滤正文（真机旧行为：EXIT=0、
+  原文打印、状态 Idle；带工具时还进审批）。 }
+procedure TestR927ContentFilterFailsTurn;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Raised: Boolean;
+  ErrText: string;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+  SetLength(D1, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'filtered text must not be recorded';
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frContentFilter;
+  D.Done := True;
+  D1[1] := D;
+  Prov := TMultiTurnProvider.Create(D1, D2);
+  Sess := TSession.Create('r927-content-filter');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+    Raised := False;
+    ErrText := '';
+    try
+      Rt.RunTurnText('answer');
+    except
+      on E: ERuntimeError do
+      begin
+        Raised := True;
+        ErrText := E.Message;
+      end;
+    end;
+    CheckTrue(Raised, 'content filter fails the turn');
+    CheckTrue(Pos('content_filter', ErrText) > 0,
+      'named content_filter error: ' + ErrText);
+    CheckEqual('Failed', Rt.GetState.State, 'state Failed');
+    CheckEqual(1, Sess.MessageCount, 'filtered assistant not recorded');
+    CheckEqual(1, Prov.CallCount, 'single inference');
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ R925：流在 message_end 前截断（tool_use 未闭合）→ 合成带 InputError
+  的调用，runtime 回工具错误，turn 继续（旧行为 FoldStreamDeltas 硬失败
+  → ERuntimeError）。用 WriteFile：参数只到一半就遇 output limit。 }
+procedure TestRuntimeIncompleteToolInput;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+  SetLength(D1, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_trunc';
+  D.ToolName := TOOL_WRITEFILE;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frLength;
+  D.Done := True;
+  D1[1] := D;
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'recovered';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+  Prov := TMultiTurnProvider.Create(D1, D2);
+  Sess := TSession.Create('r925-incomplete');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+    Rt.RunTurnText('write');
+    CheckEqual(2, Prov.CallCount, 'turn recovered after truncated tool');
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'truncated tool rejected');
+    CheckTrue(Pos('tool_input_invalid', ToolResults[0].Error) > 0,
+      'input error prefix: ' + ToolResults[0].Error);
+    CheckTrue(Pos('output token limit', ToolResults[0].Error) > 0,
+      'length reason: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+{ R924：坏参数必须在权限/审批门之前被拦下——Exec 声明 NeedsConfirm，
+  旧时序会先弹人工确认再报 schema 错；坏参数根本不可能执行，不能浪费
+  人工确认。断言确认回调零调用 + 工具错误具名。 }
+procedure TestRuntimeMalformedToolInputNoConfirm;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Prov: TMultiTurnProvider;
+  Specs: array of TToolSpec;
+  D1, D2: array of TStreamDelta;
+  D: TStreamDelta;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+  SetLength(D1, 3);
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'call_bad_exec';
+  D.ToolName := TOOL_EXEC;
+  D.ToolIndex := 0;
+  D1[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'call_bad_exec';
+  D.ToolInput := TOwnedJson('{"command":');
+  D1[1] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  D1[2] := D;
+  SetLength(D2, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'recovered';
+  D2[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frStop;
+  D.Done := True;
+  D2[1] := D;
+  Prov := TMultiTurnProvider.Create(D1, D2);
+  Sess := TSession.Create('r924-bad-exec');
+  Rt := TRuntime.Create;
+  try
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+    Rt.SetTools(Specs);
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := '/tmp';
+    PermCtx.Trusted := True;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+    ToolCtx := Default(TToolContext);
+    ToolCtx.LogicalRoot := '/tmp';
+    Rt.Assembly.SetToolContext(ToolCtx);
+    S10ConfirmCount := 0;
+    S10ConfirmResult := True;
+    Rt.Assembly.SetConfirmCallback(@S10ConfirmHandler);
+    Rt.RunTurnText('run');
+    CheckEqual(0, S10ConfirmCount,
+      'malformed args must not reach approval gate');
+    CheckEqual(2, Prov.CallCount, 'turn recovered after tool error');
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result');
+    CheckFalse(ToolResults[0].Ok, 'malformed exec rejected');
+    CheckTrue(Pos('not valid JSON', ToolResults[0].Error) > 0,
+      'named parse error: ' + ToolResults[0].Error);
+  finally
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 { 缺省 config：setter 默认保持（默认 10 轮工具上限） }
 procedure TestRuntimeApplyConfigDefaults;
 var
@@ -11869,6 +12253,24 @@ begin
         ADeltas[I].Usage.InputTokens);
 end;
 
+{ R929：长度截断的文本子代理响应——父级拿工具错误，不把半截答案当完成。 }
+function K78TruncatedTextDeltas: TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  Result := nil;
+  SetLength(Result, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'half an answer';
+  Result[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frLength;
+  D.Done := True;
+  Result[1] := D;
+end;
+
 { K78 deltas 辅助：文本收尾 / 工具发起 / 确定性 Fold 失败 }
 function K78TextDeltas(const ATxt: string): TStreamDeltaArray;
 var
@@ -11911,6 +12313,23 @@ begin
   Result[2] := D;
 end;
 
+function K78ContentFilterDeltas: TStreamDeltaArray;
+var
+  D: TStreamDelta;
+begin
+  Result := nil;
+  SetLength(Result, 2);
+  D := EmptyStreamDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'filtered';
+  Result[0] := D;
+  D := EmptyStreamDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frContentFilter;
+  D.Done := True;
+  Result[1] := D;
+end;
+
 function K78MalformedDeltas: TStreamDeltaArray;
 var
   D: TStreamDelta;
@@ -11950,6 +12369,59 @@ begin
     CheckEqual(0, H.RetryEvents, 'no retry events');
     CheckEqual(RestartBase, K78RestartCount, 'no restarts');
     CheckEqual('', Err, 'no error');
+  finally
+    H.Free;
+  end;
+end;
+
+{ R929：子代理文本被长度截断 → soFoldError（父级不把半截答案当完成）。 }
+procedure TestK78ResilientTruncatedText;
+var
+  H: TK78StubHost;
+  Msgs: TMessageArray;
+  Specs: TToolSpecArray;
+  Asst: TMessage;
+  Deltas: specialize TArray<TStreamDelta>;
+  ThinkMs: TInt64Array;
+  Err: string;
+begin
+  H := TK78StubHost.Create;
+  try
+    SetLength(Specs, 0);
+    H.PushComp(K78TruncatedTextDeltas);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m0', mrUser, 'hi');
+    CheckEqual(Ord(soFoldError), Ord(SubagentResilient(H, Msgs, Specs, Asst,
+      Deltas, ThinkMs, Err)), 'length truncation is not ok');
+    CheckTrue(Pos('length', Err) > 0, 'named reason: ' + Err);
+    CheckEqual(1, H.ChatCount, 'single chat call');
+  finally
+    H.Free;
+  end;
+end;
+
+{ R927：子代理收到内容过滤同样不得当正常完成——soFoldError，父级拿
+  工具错误而非继续执行被过滤响应里的工具调用。 }
+procedure TestK78ResilientContentFilter;
+var
+  H: TK78StubHost;
+  Msgs: TMessageArray;
+  Specs: TToolSpecArray;
+  Asst: TMessage;
+  Deltas: specialize TArray<TStreamDelta>;
+  ThinkMs: TInt64Array;
+  Err: string;
+begin
+  H := TK78StubHost.Create;
+  try
+    SetLength(Specs, 0);
+    H.PushComp(K78ContentFilterDeltas);
+    SetLength(Msgs, 1);
+    Msgs[0] := MakeTextMessage('m0', mrUser, 'hi');
+    CheckEqual(Ord(soFoldError), Ord(SubagentResilient(H, Msgs, Specs, Asst,
+      Deltas, ThinkMs, Err)), 'content filter is not ok');
+    CheckTrue(Pos('content_filter', Err) > 0, 'named reason: ' + Err);
+    CheckEqual(1, H.ChatCount, 'single chat call');
   finally
     H.Free;
   end;
@@ -13455,6 +13927,7 @@ begin
   T.Test('cli state options tcp (M14-L5-2 T-X2)', @TestParseStateOptionsTcp);
   T.Test('cli rewind options (T-32)', @TestParseRewindOptions);
   T.Test('cli replay options (R906)', @TestParseReplayOptions);
+  T.Test('R913 verify repair options', @TestParseVerifyOptions);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
   T.Test('env allowlist schema consistency (D3)', @TestEnvAllowlistSchemaConsistency);
@@ -13499,6 +13972,11 @@ begin
   T.Test('runtime logical root assembly (M7xD19 knife-5)', @TestLogicalRootAssembly);
   T.Test('runtime canonical root symlink guard (M7xD19 knife-6)', @TestCanonicalRootAssembly);
   T.Test('runtime invalid tool input (S11)', @TestRuntimeInvalidToolInput);
+  T.Test('R924 runtime malformed tool input', @TestRuntimeMalformedToolInput);
+  T.Test('R924 malformed input skips approval', @TestRuntimeMalformedToolInputNoConfirm);
+  T.Test('R925 runtime incomplete tool input', @TestRuntimeIncompleteToolInput);
+  T.Test('R927 content filter fails turn', @TestR927ContentFilterFailsTurn);
+  T.Test('R929 length truncated text fails turn', @TestR929LengthTruncatedTextFailsTurn);
 
   T.Test('runtime tools inject (Phase 3)', @TestRuntimeToolsInject);
   T.Test('runtime tool exec loop (S3)', @TestRuntimeToolExecLoop);
@@ -13515,6 +13993,8 @@ begin
   T.Test('K72 subagent break budget exhausted', @TestK72SubagentBreakBudgetExhausted);
   T.Test('K72 subagent non-transport not retried', @TestK72SubagentNonTransportNotRetried);
   T.Test('K78 resilient first try ok', @TestK78ResilientFirstTryOk);
+  T.Test('R927 k78 content filter', @TestK78ResilientContentFilter);
+  T.Test('R929 k78 truncated text', @TestK78ResilientTruncatedText);
   T.Test('K78 resilient fold error no retry', @TestK78ResilientFoldErrorNoRetry);
   T.Test('K78 resilient transport retry then ok', @TestK78ResilientTransportRetryThenOk);
   T.Test('K78 run text no tools placeholder', @TestK78RunTextNoToolsPlaceholder);

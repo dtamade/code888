@@ -180,9 +180,16 @@ function TRuntimeRetry.ErrorRetryable(const E: ELLMError): Boolean;
 begin
   if E = nil then
     Exit(False);
-  Result := (E.Code = lecRateLimited) or (E.Code = lecTransport) or (E.RetryAfterMs >= 0);
-  if not Result then
-    Result := (Pos('timeout', LowerCase(E.Message)) > 0) or (Pos('timed out', LowerCase(E.Message)) > 0);
+  { R918：单一纯类型谓词，与 BuildPolicy.RetryOn / LLMStatusIsRetryable /
+    core.agent.errors.IsRetryable 同口径（三仓对照 §3.36：codex 枚举+status
+    白名单、opencode `_tag` switch + `Timeout→false`、grok `match self` +
+    `should_retry(u16)`，三家都不看 message 文本、不把 Retry-After 当资格）。
+    旧实现「类型 OR RetryAfterMs>=0 OR message 含 timeout/timed out」是
+    fail-open：401 body 写 'upstream timed out' 会被静默重试 2 次，烧预算
+    并掩盖认证失败；且与 docs/runtime/CONTRACT.md S14「只重试瞬态
+    lecRateLimited/lecTransport、认证/协议坏帧/取消一律不重试」直接冲突。
+    RetryAfterMs 仍在 RetryDelayMs 里只决定等多久（docs/remediation.md:189 的「Retry-After 优先」= 等待时长优先，非可重试判据）。 }
+  Result := (E.Code = lecRateLimited) or (E.Code = lecTransport);
 end;
 
 function TRuntimeRetry.RetryDelayMs(const E: ELLMError; AAttempt: Integer): Int64;

@@ -145,9 +145,13 @@ stop_if_red
 #    发布期严格性（承 pin 时代口径）：发布包内嵌 `NEXTPAS_CORE.rev` 的 rev/date，
 #    只有「干净检出 / 有 git 元数据」才保证该记录能从 origin/main 复现——脏树或 tar 树在此红属预期。
 #    日常开发不受本节约束（开发口径跟随最新 main，见 docs/nextpas-core-bridge.md §2.4）。
-CORESRC="${NEXTPAS_CORE:-}"
+# 解析单源：scripts/core-resolve.sh（与 Makefile `NEXTPAS_CORE ?=` 同序，
+# 优先 .worktrees/code888-core-main/core 干净消费检出）。R944 前此处自带
+# 一套回退到 main 本体的私有链，发布门会误判他人在途脏文件；收敛后
+# 显式 $NEXTPAS_CORE 覆盖仍由解析器内部处理（最高优先）。
+CORESRC=$(sh "$ROOT/scripts/core-resolve.sh" 2>/dev/null || true)
 if [ -z "$CORESRC" ]; then
-  if [ -d "$ROOT/../nextPas/core/src" ]; then CORESRC="$ROOT/../nextPas/core"; else CORESRC="$HOME/projects/nextPas/core"; fi
+  bad "core root unresolved (core-resolve.sh returned empty)"
 fi
 COREROOT=""
 if command -v git >/dev/null 2>&1 && [ -d "$CORESRC" ]; then

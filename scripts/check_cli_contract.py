@@ -145,6 +145,246 @@ def probe_exit_codes(binary, home, verbose):
         note(f"  ok   rc={want} {desc}", verbose)
 
 
+def probe_verify_repair_flags(binary, home, verbose):
+    """R913：--repair-plan/--apply 互斥与重复必须被具名拒绝（rc=1）。
+    EXIT_CASES 只锁 rc；这里额外锁语义文案，防止「互斥被当成会话不存在」。"""
+    cases = [
+        (["session", "verify", "--session", "no-such-session-x",
+          "--repair-plan", "--apply"], "mutually exclusive", "plan+apply 互斥"),
+        (["session", "verify", "--session", "no-such-session-x",
+          "--apply", "--apply"], "duplicate", "重复 --apply"),
+        (["session", "verify", "--session", "no-such-session-x",
+          "--repair-plan", "--repair-plan"], "duplicate", "重复 --repair-plan"),
+    ]
+    for args, needle, desc in cases:
+        r = run(binary, args, home)
+        joined = (r.stdout or "") + (r.stderr or "")
+        check(r.returncode == 1, f"{desc} 应 rc=1", f"rc={r.returncode}")
+        check(needle in joined, f"{desc} 应具名拒绝",
+              joined.strip()[:100])
+        note(f"  ok   {desc} named", verbose)
+
+
+def probe_verify_repair_json(binary, home, verbose):
+    """R921：--format json 修复模式必须输出**单个** JSON 文档，且 ok 与
+    退出码同源。旧行为串行打印体检报告 + 修复信封两个对象，json.loads
+    报 'Extra data'；且修复信封 ok=(AErr='') 与退出码(按 R2.Ok)分叉。
+    本 probe 在脚本自身的临时 HOME 内建一个最小会话（finally 统一清理），
+    并用真实产品命令做 oracle。"""
+    sid = "cli-contract-repair"
+    r = run(binary, ["analyze", "--local", "--provider", "fake",
+                     "-s", sid, "hello"], home)
+    if not check(r.returncode == 0, "R921 建最小会话成功",
+                 f"rc={r.returncode} err={(r.stderr or '')[:120]!r}"):
+        return
+
+    # 健康会话：plan / apply 都必须是单文档，且 ok 与 rc 同源
+    for flag in ("--repair-plan", "--apply"):
+        r = run(binary, ["session", "verify", "--session", sid,
+                         "--format", "json", flag], home)
+        try:
+            doc = json.loads(r.stdout)
+        except Exception as exc:       # noqa: BLE001
+            check(False, f"R921 json {flag} 必须是单个 JSON 文档",
+                  f"{type(exc).__name__}: {exc}; out={r.stdout[:120]!r}")
+            continue
+        check(doc.get("ok") == (r.returncode == 0),
+              f"R921 json {flag} ok 与退出码同源",
+              f"ok={doc.get('ok')} rc={r.returncode}")
+        check("actions" in doc and "applied" in doc,
+              f"R921 json {flag} 是修复信封",
+              f"keys={sorted(doc.keys())}")
+        # 修复模式不得混入体检报告字段（防「合并成一个大对象」偷懒实现）
+        for report_key in ("counts", "findings", "journal", "tool_ledger"):
+            check(report_key not in doc,
+                  f"R921 json {flag} 不得混入 {report_key}",
+                  f"keys={sorted(doc.keys())}")
+        check(doc.get("applied") == (flag == "--apply"),
+              f"R921 json {flag} applied 与旗标一致",
+              f"applied={doc.get('applied')} flag={flag}")
+        note(f"  ok   R921 json {flag} single doc", verbose)
+
+    # 拒修场景：中段坏行 → 单文档 + ok=false + rc=2 + 具名 error
+    sessions_root = os.path.join(home, ".code888", "sessions")
+    events_path = None
+    for dp, _, fs in os.walk(sessions_root):
+        if "events.jsonl" in fs and dp.rstrip(os.sep).endswith(sid):
+            events_path = os.path.join(dp, "events.jsonl")
+            break
+    if not check(events_path is not None, "R921 定位会话事件真源",
+                 f"root={sessions_root}"):
+        return
+    with open(events_path, "r", encoding="utf-8") as f:
+        lines = f.readlines()
+    lines.insert(1, '{"broken":\n')     # 中段坏行（不可修）
+    with open(events_path, "w", encoding="utf-8") as f:
+        f.writelines(lines)
+    r = run(binary, ["session", "verify", "--session", sid,
+                     "--format", "json", "--repair-plan"], home)
+    try:
+        doc = json.loads(r.stdout)
+    except Exception as exc:           # noqa: BLE001
+        check(False, "R921 json 拒修必须是单个 JSON 文档",
+              f"{type(exc).__name__}: {exc}; out={r.stdout[:120]!r}")
+        return
+    check(r.returncode == 2, "R921 拒修应 rc=2", f"rc={r.returncode}")
+    check(doc.get("ok") is False, "R921 拒修 ok=false",
+          f"ok={doc.get('ok')}")
+    check("event source" in (doc.get("error") or ""),
+          "R921 拒修具名 error", f"error={doc.get('error')!r}")
+    for report_key in ("counts", "findings", "journal", "tool_ledger"):
+        check(report_key not in doc,
+              f"R921 拒修不得混入 {report_key}",
+              f"keys={sorted(doc.keys())}")
+    note("  ok   R921 json refuse single doc", verbose)
+
+
+def _new_session(binary, home, sid):
+    r = run(binary, ["analyze", "--local", "--provider", "fake",
+                     "-s", sid, "hello"], home)
+    if r.returncode != 0:
+        return None
+    root = os.path.join(home, ".code888", "sessions")
+    for dp, _, fs in os.walk(root):
+        if "events.jsonl" in fs and dp.rstrip(os.sep).endswith(sid):
+            return dp
+    return None
+
+
+def probe_verify_repair_scope(binary, home, verbose):
+    """R922：修复资格只取决于真源可修性（owner EventSourceHasUnrepairable
+    单源），其它面 error 不得被写成 'event source has unrepairable findings'
+    而过度拒修；--apply 后复跑必须六面同源（含 CLI 追加的 journal/
+    tool_ledger），不许谎报 session 健康。"""
+    # 场景 A：flightrec 坏头（非真源 error）+ 可修 torn tail
+    dir_a = _new_session(binary, home, "r922-a")
+    if not check(dir_a is not None, "R922 场景 A 建会话成功"):
+        return
+    with open(os.path.join(dir_a, "events.jsonl"), "a", encoding="utf-8") as f:
+        f.write('{"id":"half","kind":"x"')     # 无尾换行 torn tail（可修）
+    replay_dir = os.path.join(dir_a, ".replay")
+    recs = sorted(
+        os.path.join(replay_dir, n) for n in os.listdir(replay_dir)
+        if n.endswith(".json")) if os.path.isdir(replay_dir) else []
+    if recs:                                  # 坏飞行记录头 → 非真源 error
+        with open(recs[0], "w", encoding="utf-8") as f:
+            f.write('BROKEN-HEAD\n{"body":1}\n')
+    check(len(recs) > 0, "R922 场景 A 有飞行记录可注入", f"n={len(recs)}")
+
+    # 六面体检先确认 error 来自 flightrec、不是 events
+    r = run(binary, ["session", "verify", "--session", "r922-a",
+                     "--format", "json"], home)
+    pre = json.loads(r.stdout)
+    err_faces = [x["face"] for x in pre.get("findings", [])
+                 if x["severity"] == "error"]
+    check("flightrec" in err_faces and "events" not in err_faces,
+          "R922 场景 A error 来自非真源面", f"faces={err_faces}")
+
+    # plan：不得谎报 event source 不可修，且必须列出 torn_tail 计划
+    r = run(binary, ["session", "verify", "--session", "r922-a",
+                     "--format", "json", "--repair-plan"], home)
+    doc = json.loads(r.stdout)
+    codes = [a.get("code") for a in doc.get("actions", [])]
+    check("torn_tail" in codes,
+          "R922 非真源 error 不得过度拒修（须列 torn_tail 计划）",
+          f"codes={codes} error={doc.get('error')!r}")
+    check("event source has unrepairable" not in (doc.get("error") or ""),
+          "R922 plan 不得谎报 event source 不可修",
+          f"error={doc.get('error')!r}")
+    # R922 自洽：dry-run 的 ok+rc 也必须表六面整体健康（与 apply 同判据），
+    # 不得因「尚未写」就谎报 ok=true rc=0；但计划仍须列出（不拒修）。
+    check(doc.get("ok") is False and r.returncode == 2,
+          "R922 plan 损坏会话须报不健康（ok/rc 六面同源）",
+          f"ok={doc.get('ok')} rc={r.returncode}")
+    check(doc.get("ok") == (r.returncode == 0),
+          "R922 plan ok 与 rc 同源", f"ok={doc.get('ok')} rc={r.returncode}")
+    note("  ok   R922 plan torn_tail not refused", verbose)
+
+    # apply：六面仍不健康（flightrec 坏头），ok 必须与 rc 同源（不许
+    # 因 R2 漏 CLI 面而谎报 ok=true），但 torn_tail 确实被修复
+    r = run(binary, ["session", "verify", "--session", "r922-a",
+                     "--format", "json", "--apply"], home)
+    doc = json.loads(r.stdout)
+    applied_codes = [a.get("code") for a in doc.get("actions", [])
+                     if a.get("applied")]
+    check("torn_tail" in applied_codes,
+          "R922 apply 确实修了 torn_tail", f"applied={applied_codes}")
+    check(doc.get("ok") == (r.returncode == 0),
+          "R922 apply ok 与 rc 同源", f"ok={doc.get('ok')} rc={r.returncode}")
+    check(doc.get("ok") is False and r.returncode == 2,
+          "R922 其它面 error 未消除时必须报不健康（六面同源）",
+          f"ok={doc.get('ok')} rc={r.returncode}")
+    check("event source has unrepairable" not in (doc.get("error") or ""),
+          "R922 apply 不得谎报 event source 不可修",
+          f"error={doc.get('error')!r}")
+    note("  ok   R922 apply six-face honest", verbose)
+
+    # 场景 B：坏 journal 行（CLI 追加面 error）+ 真源健康无可修项
+    dir_b = _new_session(binary, home, "r922-b")
+    if not check(dir_b is not None, "R922 场景 B 建会话成功"):
+        return
+    jpath = os.path.join(dir_b, ".run", "journal.jsonl")
+    with open(jpath, "a", encoding="utf-8") as f:
+        f.write("GARBAGE-JOURNAL-LINE\n")
+    r = run(binary, ["session", "verify", "--session", "r922-b",
+                     "--format", "json"], home)
+    pre = json.loads(r.stdout)
+    check(pre.get("ok") is False and pre.get("journal", {}).get("bad_json", 0) > 0,
+          "R922 场景 B journal error 可见", f"ok={pre.get('ok')}")
+
+    r = run(binary, ["session", "verify", "--session", "r922-b",
+                     "--format", "json", "--apply"], home)
+    doc = json.loads(r.stdout)
+    check("event source has unrepairable" not in (doc.get("error") or ""),
+          "R922 场景 B 不得谎报 event source 不可修",
+          f"error={doc.get('error')!r}")
+    # 关键：R2 若只跑 SessionIntegrityCheck（漏 CLI journal/tool_ledger），
+    # 会误判健康 → ok=true rc=0。六面同源必须 ok=false rc=2。
+    check(doc.get("ok") is False and r.returncode == 2,
+          "R922 apply 复跑必须含 CLI 追加面（否则谎报健康）",
+          f"ok={doc.get('ok')} rc={r.returncode} error={doc.get('error')!r}")
+    note("  ok   R922 R2 includes CLI faces", verbose)
+
+
+def probe_config_strarray_type(binary, home, verbose):
+    """R923：cvStrArray 键配成标量/数字必须被 Validate 拒（exit 3 +
+    'expected array'）。旧实现 cvStrArray 是空分支，7 个安全键
+    fail-open（exit 0 静默放行）。合法数组/空数组必须继续放过。"""
+    cfg_dir = tempfile.mkdtemp(prefix="code888-cfg-contract-")
+    try:
+        cases = [
+            ('tools.exec_allowlist = "not-an-array"\n', False,
+             "exec_allowlist 标量字符串"),
+            ('hooks.trusted_sources = 42\n', False,
+             "trusted_sources 数字"),
+            ('tools.exec_allowlist = ["ls", "cat"]\n', True,
+             "合法非空数组"),
+            ('tools.exec_allowlist = []\n', True,
+             "显式空数组（C19）"),
+            ('tools.sandbox_writable = false\n', False,
+             "sandbox_writable 布尔"),
+        ]
+        for idx, (content, want_ok, desc) in enumerate(cases):
+            path = os.path.join(cfg_dir, "c%d.toml" % idx)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            r = run(binary, ["analyze", "--local", "--provider", "fake",
+                            "--config", path, "probe"], home)
+            joined = ((r.stdout or "") + (r.stderr or ""))
+            if want_ok:
+                check(r.returncode == 0,
+                      f"R923 {desc} 应放行", f"rc={r.returncode} out={joined[:100]!r}")
+            else:
+                check(r.returncode == 3,
+                      f"R923 {desc} 应 exit 3", f"rc={r.returncode} out={joined[:100]!r}")
+                check("expected array" in joined and "error: config:" in joined,
+                      f"R923 {desc} 应具名 expected array",
+                      joined.strip()[:140])
+            note(f"  ok   R923 {desc}", verbose)
+    finally:
+        shutil.rmtree(cfg_dir, ignore_errors=True)
+
+
 def probe_format_missing_value(binary, home, verbose):
     r = run(binary, ["doctor", "--format"], home)
     check(r.returncode == 1, "--format 缺值应 rc=1", f"rc={r.returncode}")
@@ -174,6 +414,14 @@ def main():
         probe_format_missing_value(binary, home, args.verbose)
         print("check_cli_contract: 退出码分类")
         probe_exit_codes(binary, home, args.verbose)
+        print("check_cli_contract: verify 修复旗标互斥/重复")
+        probe_verify_repair_flags(binary, home, args.verbose)
+        print("check_cli_contract: verify 修复模式 json 单文档 / ok 同源")
+        probe_verify_repair_json(binary, home, args.verbose)
+        print("check_cli_contract: verify 修复资格/六面同源（R922）")
+        probe_verify_repair_scope(binary, home, args.verbose)
+        print("check_cli_contract: config cvStrArray 类型门（R923）")
+        probe_config_strarray_type(binary, home, args.verbose)
     finally:
         shutil.rmtree(home, ignore_errors=True)
 

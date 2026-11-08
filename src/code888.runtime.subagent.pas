@@ -783,7 +783,27 @@ begin
     if AH.CancelPendingNow then
       Exit(soAbort);
     if FoldStreamDeltas(ADeltas, AH.NextMessageId, AAsst, AErr, AThinkMsList) then
+    begin
+      { R927：内容过滤不得当正常完成（否则父级会继续执行被过滤响应里的
+        工具调用）；soFoldError 出口 = 父级拿工具错误、不执行。 }
+      if StreamDeltasContentFiltered(ADeltas) and
+        (not AH.CancelPendingNow) then
+      begin
+        AErr := TURN_CONTENT_FILTER_TEXT;
+        Exit(soFoldError);
+      end;
+      { R929：文本-only 长度截断不得当完成（父级会把半截答案当结果）；
+        带工具调用的 Length 仍走工具循环（grok CompleteToolCalls 语义，
+        不完整参数由 R925 合成为可重试工具错误）。 }
+      if StreamDeltasTruncated(ADeltas) and
+        (Length(CollectToolUses(AAsst)) = 0) and
+        (not AH.CancelPendingNow) then
+      begin
+        AErr := TURN_TRUNCATED_TEXT;
+        Exit(soFoldError);
+      end;
       Exit(soOk);
+    end;
     { 主子共用执行器门控（与 RequestAndFoldResilient 同函数 RetryShouldRetryFold；
       确定性 Fold 失败与预算尽出口语义保持：S32 tool_result 错误串） }
     if not RetryShouldRetryFold(StreamDeltasTransportBroken(ADeltas),
@@ -1237,6 +1257,14 @@ begin
     SetLength(SubParts, Length(SubCalls));
     for I := 0 to High(SubCalls) do
     begin
+      { R924：坏参数直接回工具错误（不进权限/审批；与主 turn 同文面）。 }
+      if SubCalls[I].InputError <> '' then
+      begin
+        SubParts[I] := MakeToolResultPart(MakeToolResultError(SubCalls[I].Id,
+          esExecuting, code888.tools.ToolInputErrorText(SubCalls[I].Name,
+          SubCalls[I].InputError)));
+        Continue;
+      end;
       { 裁决（与主循环同语义；CallInput=子代理工具输入） }
       FoundSpec := FindToolSpec(SubCalls[I].Name, Spec);
       if FoundSpec then
@@ -1303,18 +1331,11 @@ begin
           Continue;
         end;
       end;
-      if TryJsonParse(string(SubCalls[I].Input), Doc2) and Assigned(Doc2) then
-        InputVal := Doc2.Root
-      else
-      begin
-        TryJsonParse('{}', Doc2);
-        InputVal := Doc2.Root;
-      end;
-
-      { S11: 调用侧 schema 校验——非法 → ToolFailure 不入 Invoke（对照 opencode Tool.make decode） }
+      { R924：解析+校验单源；空=无参数，坏 JSON/坏 schema 均 fail-closed。 }
       if FoundSpec then
       begin
-        CheckErr := ValidateToolInput(Spec, InputVal);
+        CheckErr := code888.tools.PrepareToolInput(Spec,
+          string(SubCalls[I].Input), SubCalls[I].InputError, Doc2, InputVal);
         if CheckErr <> '' then
         begin
           SubParts[I] := MakeToolResultPart(

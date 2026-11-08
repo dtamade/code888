@@ -787,6 +787,91 @@ begin
   CheckTrue(Pos('citations', string(P2.Metadata)) > 0, 'metadata round-trip');
 end;
 
+{ R924：坏工具参数不炸整轮 fold；Input 换 {}，InputError 具名。 }
+procedure TestR924FoldBadToolInputRecoverable;
+var
+  Deltas: array of TStreamDelta;
+  D: TStreamDelta;
+  M: TMessage;
+  Err: string;
+  Calls: TToolCallArray;
+begin
+  SetLength(Deltas, 3);
+  D := Default(TStreamDelta);
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'c924';
+  D.ToolName := 'ReadFile';
+  D.ToolIndex := 0;
+  Deltas[0] := D;
+  D := Default(TStreamDelta);
+  D.Kind := sdkToolUseEnd;
+  D.ToolId := 'c924';
+  D.ToolInput := TOwnedJson('{"path":');
+  Deltas[1] := D;
+  D := Default(TStreamDelta);
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frToolCalls;
+  D.Done := True;
+  Deltas[2] := D;
+  AssertOk(FoldStreamDeltas(Deltas, 'm924', M, Err), Err, 'fold tolerant');
+  Calls := CollectToolUses(M);
+  CheckEqual(1, Length(Calls), 'one call');
+  CheckEqual('{}', string(Calls[0].Input), 'input sanitized');
+  CheckEqual(TOOL_INPUT_INVALID_JSON_REASON, Calls[0].InputError,
+    'reason recorded');
+end;
+
+{ R924：坏 tool_input 的 StreamDelta 帧必须仍是合法 JSON（飞行记录/传输
+  边界），原文经 tool_input_raw 字符串键往返；合法值保持旧形状。 }
+procedure TestR924StreamDeltaBadInputJsonSafe;
+var
+  D, D2: TStreamDelta;
+  Json, Err: string;
+  Doc: IJsonDocument;
+begin
+  D := Default(TStreamDelta);
+  D.Kind := sdkToolUseEnd;
+  D.ToolInput := TOwnedJson('{"path":');
+  Json := StreamDeltaToJSON(D);
+  AssertOk(TryJsonParse(Json, Doc), Json, 'bad input frame stays valid JSON');
+  CheckTrue(Pos('tool_input_raw', Json) > 0, 'raw key used');
+  AssertOk(TryStreamDeltaFromJSON(Json, D2, Err), Err, 'decode raw');
+  CheckEqual('{"path":', string(D2.ToolInput), 'raw preserved');
+  D.ToolInput := TOwnedJson('{"path":"a"}');
+  Json := StreamDeltaToJSON(D);
+  CheckFalse(Pos('tool_input_raw', Json) > 0, 'valid input keeps old shape');
+  AssertOk(TryStreamDeltaFromJSON(Json, D2, Err), Err, 'decode valid');
+  CheckEqual('{"path":"a"}', string(D2.ToolInput), 'valid preserved');
+end;
+
+{ R924：InputError 只在非空时上送；往返保真，空值旧存档逐字节兼容。 }
+procedure TestR924ToolInputErrorCodec;
+var
+  P, P2: TPart;
+  C: TToolCall;
+  Json, Err: string;
+begin
+  C := Default(TToolCall);
+  C.Id := 'c924';
+  C.Name := 'ReadFile';
+  C.Input := '{}';
+  C.Status := tsPending;
+  P := MakeToolUsePart(C);
+  Json := PartToJSON(P);
+  CheckFalse(Pos('input_error', Json) > 0, 'empty input_error omitted');
+  AssertOk(TryPartFromJSON(Json, P2, Err), Err, 'noerr part from');
+  CheckEqual('', P2.ToolUse.InputError, 'absent parses empty');
+  CheckEqual('{}', string(P2.ToolUse.Input), 'input preserved');
+  C.InputError := TOOL_INPUT_INVALID_JSON_REASON;
+  P := MakeToolUsePart(C);
+  Json := PartToJSON(P);
+  CheckTrue(Pos('input_error', Json) > 0, 'nonempty input_error emitted');
+  AssertOk(TryPartFromJSON(Json, P2, Err), Err, 'err part from');
+  CheckEqual(TOOL_INPUT_INVALID_JSON_REASON, P2.ToolUse.InputError,
+    'input_error round-trip');
+  CheckEqual('{}', string(P2.ToolUse.Input), 'sanitized input round-trip');
+end;
+
 { P6 T-P9: CostNanos 编解码（0=未知不上送缺键即0；>0 往返保真；负值软校验红）。 }
 procedure TestP9CostNanosCodec;
 var
@@ -904,7 +989,68 @@ begin
   CheckFalse(ValidateToolCall(C, Err), 'tool input bad json');
 end;
 
-procedure TestFoldRejectsOpenTool;
+{ R925：message_end 时仍有 open tool（流在 tool_use_end 前截断 / 输出
+  上限）→ 合成带 InputError 的调用，不炸整轮；frLength 给专门文面。 }
+procedure TestFoldIncompleteToolRecoverable;
+var
+  Deltas: array of TStreamDelta;
+  D: TStreamDelta;
+  M: TMessage;
+  Err: string;
+  Calls: TToolCallArray;
+begin
+  SetLength(Deltas, 2);
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 't';
+  D.ToolName := 'X';
+  Deltas[0] := D;
+  D := InitDelta;
+  D.Kind := sdkMessageEnd;
+  D.FinishReason := frLength;
+  D.Done := True;
+  Deltas[1] := D;
+  AssertOk(FoldStreamDeltas(Deltas, 'a1', M, Err), Err, 'truncated tool fold');
+  Calls := CollectToolUses(M);
+  CheckEqual(1, Length(Calls), 'one incomplete call');
+  CheckEqual('{}', string(Calls[0].Input), 'input sanitized');
+  CheckEqual(TOOL_INPUT_LENGTH_REASON, Calls[0].InputError, 'length reason');
+  Deltas[1].FinishReason := frStop;
+  AssertOk(FoldStreamDeltas(Deltas, 'a2', M, Err), Err, 'stop open tool fold');
+  Calls := CollectToolUses(M);
+  CheckEqual(1, Length(Calls), 'one incomplete call (stop)');
+  CheckEqual(TOOL_INPUT_INCOMPLETE_REASON, Calls[0].InputError,
+    'incomplete reason');
+end;
+
+{ R929：流终态分类单源——长度截断与内容过滤必须可区分；无 message_end
+  视为未知（交给既有缺失终态路径），不得被当成 truncated。 }
+procedure TestR929StreamFinishClassification;
+var
+  D: array[0..1] of TStreamDelta;
+begin
+  D[0] := InitDelta;
+  D[0].Kind := sdkTextDelta;
+  D[0].Text := 'cut';
+  D[1] := InitDelta;
+  D[1].Kind := sdkMessageEnd;
+  D[1].FinishReason := frLength;
+  D[1].Done := True;
+  CheckEqual(Ord(frLength), Ord(StreamDeltasFinalFinish(D)), 'final=length');
+  CheckTrue(StreamDeltasTruncated(D), 'length truncated');
+  CheckFalse(StreamDeltasContentFiltered(D), 'length not filter');
+  D[1].FinishReason := frContentFilter;
+  CheckTrue(StreamDeltasContentFiltered(D), 'filter detected');
+  CheckFalse(StreamDeltasTruncated(D), 'filter not truncated');
+  D[1].FinishReason := frStop;
+  CheckFalse(StreamDeltasTruncated(D), 'stop not truncated');
+  CheckEqual(Ord(frStop), Ord(StreamDeltasFinalFinish(D)), 'final=stop');
+  CheckEqual(Ord(frUnknown), Ord(StreamDeltasFinalFinish(D[0..0])),
+    'no message_end = unknown');
+end;
+
+{ R925：cancel/error 终态不合成——不能把取消/错误伪装成可重试工具错误。 }
+procedure TestFoldIncompleteToolCancelHardFails;
 var
   Deltas: array of TStreamDelta;
   D: TStreamDelta;
@@ -919,11 +1065,14 @@ begin
   Deltas[0] := D;
   D := InitDelta;
   D.Kind := sdkMessageEnd;
-  D.FinishReason := frStop;
+  D.FinishReason := frCancelled;
   D.Done := True;
   Deltas[1] := D;
-  CheckFalse(FoldStreamDeltas(Deltas, 'a1', M, Err), 'open tool at end');
-  CheckContains(Err, 'open tool', 'err');
+  CheckFalse(FoldStreamDeltas(Deltas, 'a3', M, Err), 'cancelled open tool fails');
+  CheckContains(Err, 'open tool', 'cancel err');
+  Deltas[1].FinishReason := frError;
+  CheckFalse(FoldStreamDeltas(Deltas, 'a4', M, Err), 'error open tool fails');
+  CheckContains(Err, 'open tool', 'error err');
 end;
 
 { K68：FoldStreamDeltas 可选 AThinkMs 盖章首个 pkThinking part
@@ -1919,7 +2068,9 @@ begin
   T.Test('CODEC part round-trip', @TestPartCodecRoundTrip);
   T.Test('FUNC TryMakeTextMessage strict role', @TestTryMakeTextMessageStrict);
   T.Test('FUNC OwnedJson validate', @TestOwnedJsonValidate);
-  T.Test('FUNC fold rejects open tool', @TestFoldRejectsOpenTool);
+  T.Test('R925 fold incomplete tool recoverable', @TestFoldIncompleteToolRecoverable);
+  T.Test('R929 stream finish classification', @TestR929StreamFinishClassification);
+  T.Test('R925 fold incomplete tool cancel hard fails', @TestFoldIncompleteToolCancelHardFails);
   T.Test('MOCK full turn e2e-equivalent', @TestMockFullTurn);
   T.Test('S8 cap default', @TestToolCapabilitiesDefault);
   T.Test('S8 cap codec round-trip', @TestToolCapabilitiesCodecRoundTrip);
@@ -1939,6 +2090,9 @@ begin
   T.Test('R-G13 fold orphan end rejected', @TestFoldOrphanEndRejected);
   T.Test('R-G13 fold orphan delta tolerated', @TestFoldOrphanDeltaTolerated);
   T.Test('P6 metadata codec', @TestP9MetadataCodec);
+  T.Test('R924 fold bad tool input recoverable', @TestR924FoldBadToolInputRecoverable);
+  T.Test('R924 tool input error codec', @TestR924ToolInputErrorCodec);
+  T.Test('R924 stream delta bad input JSON safe', @TestR924StreamDeltaBadInputJsonSafe);
   T.Test('P6 cost nanos codec', @TestP9CostNanosCodec);
   T.Test('R824 json parse error single-source', @TestJsonParseErrorSingleSource);
   T.Test('T-11 view vs DOM differential gate', @T11DiffGate);

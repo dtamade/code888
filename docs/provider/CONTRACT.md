@@ -34,6 +34,13 @@
 1. 遵守对应 **mappings/** 附录（openai_compat / anthropic_messages）。  
 2. **工具流拼装**在适配器内完成（index 桶 → start/delta/end）；runtime 不拼 JSON。  
 3. `message_end` 尽量携带 **FinishReason**；有 usage 则 **HasUsage=true** 并填 `TTokenUsage`。  
+   **R927**：审核/内容过滤必须映射 `frContentFilter`——OpenAI `content_filter`、
+   Responses `incomplete_details.reason=content_filter`、Anthropic `refusal`、
+   Gemini safety 系；不得映射 `frLength`/`frStop`。Responses `refusal.delta`
+   只作终态信号、不上送正文；`incomplete_details.reason=max_output_tokens`
+   仍映射 `frLength`。**R929**：输出上限截断必须映射 `frLength`——OpenAI
+   `length`、Anthropic `max_tokens`、Gemini `MAX_TOKENS`；runtime 据此对
+   text-only 截断具名失败，适配器不得改写成 `frStop`/`frUnknown` 掩盖。
 4. Fake/Replay 与真适配器 **同一** ILLMCompletion 形状。  
 5. 仅 `uses` core.http + core.json；无 SDK。
 
@@ -422,6 +429,8 @@ end;
   纯函数 `HttpFallbackCopyText` / `HttpFallbackCopyForeignText`
   三腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住，
   改词即红；wire 零变。
+
+- **R919 非流式 `RoundTrip` 体读中断（K69 口径扩写到整包路径）**：`THttpLLMTransport.RoundTrip` 的 `ReadAllBody` 异常一律是**传输层中断**，不再以 bare `except Result.Body := ''` 静默成「200 + 空 body」（旧行为让下游 `Parse*NonStream('')` 谎报 `lecProtocolMalformed` 且丢瞬态重试）。三腿（ECore / ENextPasError / TObject 异类）统一 `Status := 500`（transport-class，与 `FCore` 抛异常 / nil core 既有惯例一致）+ `HttpFallbackCopyText`/`HttpFallbackCopyForeignText` 文面单源 + `text/plain`；下游 `RaiseStatusError(500,…)` → `MapHttpStatusToLLMError` 归 `lecTransport`（可重试）。正常干净 EOF 空 body 仍为 200，不与读失败混淆；解析阶段失败维持 `lecProtocolMalformed` 不变。三仓对照见 `reference-codebases.md §3.37`。
 
 - **通用传输错误单源（P2-133）**：
   feeder ECore/ENextPasError 双腿 + 异类 foreign 一腿 + RoundTrip 整包

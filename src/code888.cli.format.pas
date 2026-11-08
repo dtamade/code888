@@ -290,6 +290,7 @@ begin
   WriteLn('                   --against-session also compares events.jsonl; plain|json)');
   WriteLn('  session verify --session <id>  Integrity check across event source, meta, index,');
   WriteLn('                   flight recorder and run journal (plain|json; exit 0/1/2)');
+  WriteLn('                   --repair-plan: dry-run safe repairs; --apply: write (backups first)');
   WriteLn('  export --session <id> [--out <file>] [--raw] [--share-link]');
   WriteLn('  permission rules   Print effective permission rules (D33 audit export)');
   WriteLn('  breakpoint set --session <id> --id <bid> --tool <name> [--input <json>] [--disabled]');

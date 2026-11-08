@@ -32,6 +32,10 @@ type
   end;
 
 procedure EnsureReplayRegistered(const AText: string = 'replay-reply');
+{ R914 演练入口：CODE888_REPLAY_FIXTURE 指向含 {"deltas":[...]} 的 JSON 文件时，
+  按夹具注册（可发 tool_use_* 帧）；env 未设/解析失败 = 退回纯文本注册。
+  生产默认不设，行为逐字不变。 }
+procedure EnsureReplayRegisteredFromEnv;
 
 { D4 replay 夹具装载：tests/fixtures/provider_replay.json → delta 序列。
   全量 StreamDelta 形状（text/thinking/tool_use_start/delta/end/message_end/
@@ -46,7 +50,9 @@ implementation
 uses
   nextpas.core.json,
   nextpas.core.json.value,
-  nextpas.core.text.conv;
+  nextpas.core.text.conv,
+  nextpas.core.fs,
+  nextpas.core.os.env;
 
 constructor TReplayProvider.Create(const ADeltas: array of TStreamDelta);
 var
@@ -125,6 +131,33 @@ begin
     Exit;
   P := TReplayProvider.FromAssistantText(AText);
   RegisterProvider('replay', P);
+end;
+
+procedure EnsureReplayRegisteredFromEnv;
+var
+  Path, Text: string;
+  Deltas: TStreamDeltaArray;
+  P: TLLMProvider;
+begin
+  if ProviderRegistered('replay') then
+    Exit;
+  Path := Trim(GetEnv('CODE888_REPLAY_FIXTURE'));
+  if (Path <> '') and FileExists(Path) then
+  begin
+    try
+      Text := ReadFileText(Path);
+      if TryParseReplayFixture(Text, Deltas) then
+      begin
+        P := TReplayProvider.Create(Deltas);
+        RegisterProvider('replay', P);
+        Exit;
+      end;
+    except
+      on E: TObject do
+        ; { 坏夹具退回纯文本，不反噬启动 }
+    end;
+  end;
+  EnsureReplayRegistered;
 end;
 
 function TryParseReplayFixture(const AJson: string;

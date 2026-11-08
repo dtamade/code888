@@ -5,7 +5,8 @@
 > 门测计数单源（`scripts/gen-test-count.sh --emit` 生成，`--check` 校验）：
 >
 <!-- GEN:TEST-COUNT:BEGIN -->
-light_targets=20 light_binaries=100 ttest_entries=3767
+light_targets=20 light_binaries=100 ttest_entries=3815
+<!-- GEN:TEST-COUNT:END -->
 <!-- GEN:TEST-COUNT:END -->
 
 > 通过条目数唯一记录见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §8，本页不复制数字。
@@ -85,7 +86,7 @@ T.ExpectTrue(Pred, '描述');             // 谓词
   `--mermaid-render-child`）。干净树全量会先建该二进制；缺它时 worker 场景会等超时假红
   （R882 P1 收口实测，非代码缺陷）。
 - **G16 调用规则（TUI 四项留门外）**：`check-tui-pixels`/`check-tui-resize`/`check-tui-pty`/`check-tui-snapshots`不进日常门（tmux 依赖与分钟级耗时；见 Makefile `G16 lane` 裁决注）；调用时机为 G28 验收显式调用，日常回归不重复跑。
-- **崩溃矩阵（R911 起）**：`FULL=1 make check-crash-matrix` = 真实 SIGKILL × `after_user`/`after_assistant`/`before_done` 三写点；每阶段独立 fresh HOME，确定性注入（`CODE888_CRASH_STAGE` + 就绪文件，外部见文件即 `os.kill(SIGKILL)`），不用墙钟猜时点；崩溃后以产品命令 `session verify` / `session recover` / `session replay --all` 为 oracle（完整性零 error、未收尾 intent 可见、飞行记录数与阶段一致）。负控：禁用注入探针后 ready 文件永不出现，矩阵 RC=1。仅重门承担（三阶段约 2s，但含真进程 kill）。
+- **崩溃矩阵（R911 起 / R914 扩）**：`FULL=1 make check-crash-matrix` = 真实 SIGKILL × `after_user`/`after_assistant`/`before_done`/`tool_inflight` 四写点；每阶段独立 fresh HOME，确定性注入（`CODE888_CRASH_STAGE` + 就绪文件，外部见文件即 `os.kill(SIGKILL)`），不用墙钟猜时点；崩溃后以产品命令 `session verify` / `session recover` / `session replay --all` 为 oracle（完整性零 error、未收尾 intent 可见、飞行记录数与阶段一致）。**R914 `tool_inflight` 阶段**用 `CODE888_REPLAY_FIXTURE`（默认关的演练 env）发 tool_use，使 SIGKILL 落在「工具 intent 已 fsync、工具未 dispatch」窗口，断言崩溃后 `session verify` 报 `tool_ledger.in_flight=1` + warn 可见 + 无 damage + 退出 0（未决非损坏）+ recover 仍可见未收尾 turn，不自动重放。负控：禁用注入探针后 ready 文件永不出现，矩阵 RC=1。仅重门承担（四阶段约 2s，但含真进程 kill）。
 - **session 分片复检恒跑**：`make test-session`权威为全量单进程一次；`run-session-shards.sh`逐片复核恒跑（无跳过旋钮：分片非零即红，零命中片即红，空参数真空通过）。
 - **bench 口径（T-17 起）**：判读值只取 `BENCHSTAT` 行 median（`min` 类为 Kops/s），控制台均值不参与判定；统计面经 `benchmarks/bench_stats.inc` 显式消费 `IBenchResults`（samples×iters×median/p95/p99）。未登记条目或仅均值行 `UNREGISTERED` 即红；R 回归门自检 ratio∈[1.95,3.05] 且 samples≥5（`CAL-FAIL` 即红），T/S 目标门超阈即红，WARN 只记数；`BENCH_MIN_MS<300` 降档仍硬拒绝（日常小窗走 `bench-quick`）。
 

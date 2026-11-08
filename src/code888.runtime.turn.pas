@@ -40,6 +40,7 @@ uses
   code888.runtime.jobs,
   code888.runtime.request,
   code888.runtime.journal,
+  code888.runtime.tooljournal,
   code888.runtime.turn.filelane;
 
 type
@@ -359,8 +360,20 @@ type
     FRefMut: INativeMutex;
     { T-32：本 turn 的 journal intent id（'' = 未入账）。 }
     FJournalTurn: string;
+    { R914：与 journal 同源的台账 turn id + 会话内单调递增 seq。
+      FJournalTurn 为空（journal 未启用/落盘失败）时台账同样 no-op。 }
+    FLedgerTurn: string;
+    FLedgerSeq: Int64;
+    { R914：本批工具调用的 id 快照（intent 与 commit 按同一批次配对；
+      ExecuteBatch 可能内部改写 FToolCalls，故先存一份）。 }
+    FLedgerCalls: TToolCallArray;
+    FLedgerBatchActive: Boolean;
     procedure StepBody;
     procedure DoPrepare;
+    { R914：工具批的 intent / commit 台账接线。返回 False 表示 intent
+      fsync 失败——调用方必须**不 dispatch**（fail-closed）。 }
+    function LedgerIntentBatch(const ACalls: TToolCallArray): Boolean;
+    procedure LedgerCommitBatch(const AParts: TPartArray);
     { 相内一律用 AFlow 回话（同 TRequestMachine 的纪律，见那边的注释）：
       本相在流上挂起时**必须**回 sfSuspend，理由见实现处。 }
     procedure DoInfer(var AFlow: TStepFlow);
@@ -586,6 +599,18 @@ var
   ToolRes: TToolResult;
 begin
   Result := False;
+  { R924：fold 已判定参数原文不是合法 JSON 时，直接回工具错误——不进
+    权限/审批门（不执行、不浪费人工确认），模型可重发。 }
+  if ACall.InputError <> '' then
+  begin
+    { 与 S11 schema 拦截腿同形：tool 错误 part + post-tool 观测 hook（不执行）。 }
+    ToolRes := MakeToolResultError(ACall.Id, esExecuting,
+      code888.tools.validate.ToolInputErrorText(ACall.Name, ACall.InputError));
+    APart := MakeToolResultPart(ToolRes);
+    FHook.FireHook(htPostToolUse, kHookKindToolResult,
+      HookPayloadToolResult(ACall.Name, ToolRes));
+    Exit(False);
+  end;
   FoundSpec := RegistryFindSpec(ACall.Name, ASpec);
   if FoundSpec then
   begin
@@ -776,14 +801,9 @@ begin
   end;
   if FoundSpec then
   begin
-    if TryJsonParse(string(ACall.Input), Doc) and Assigned(Doc) then
-      InputVal := Doc.Root
-    else
-    begin
-      TryJsonParse('{}', Doc);
-      InputVal := Doc.Root;
-    end;
-    CheckErr := ValidateToolInput(ASpec, InputVal);
+    { R924：解析+校验单源；空=无参数，坏 JSON/坏 schema 均 fail-closed。 }
+    CheckErr := PrepareToolInput(ASpec, string(ACall.Input), ACall.InputError,
+      Doc, InputVal);
     if CheckErr <> '' then
     begin
       ToolRes := MakeToolResultError(ACall.Id, esExecuting, CheckErr);
@@ -1700,6 +1720,8 @@ end;
 procedure TTurnMachine.SetJournalTurn(const ATurnId: string);
 begin
   FJournalTurn := ATurnId;
+  { R914：台账与 journal 同一 turn 标识；journal 缺席即台账 no-op。 }
+  FLedgerTurn := ATurnId;
 end;
 
 { H-E 反哺候选落位：关停期许可谓词装配面（默认 nil = 永许，行为零变；
@@ -1948,20 +1970,52 @@ procedure TTurnMachine.DoAfterInfer;
 var
   S: TSession;
   I: Integer;
+  LTruncated: Boolean;
 begin
   S := FRunner.FCtx.Session;
-  S.RecordMessage(FAsst, 'runtime');
-  { R906 飞行记录器：本轮模型流随消息落盘（环形 16 条 / 单条 2 MiB）。
-    观测面：任何失败都不得影响 turn；缺席时 replay 如实报 absent。
-    PersistDir 空（stdio/无落盘会话）自动 no-op。 }
-  try
-    FlightRecRecord(S.PersistDir, FAsst.Id, InferSiteName(FSite),
-      MessageToJSON(FAsst), FDeltas, FThinkMsList);
-  except
-    on E: TObject do
-      ;
+  { R927：provider 内容过滤是终态失败，不是正常完成。必须在记录/执行前
+    拦下——被过滤正文不得进入会话，也不得继续执行该响应里的工具调用。
+    取消优先：已取消的轮次走既有 Cancelled 路径，不谎报内容过滤。 }
+  if StreamDeltasContentFiltered(FDeltas) and
+    (not FRunner.FCtx.CancelPending) then
+  begin
+    FRunner.FCtx.SetStateByEnum(9); // asFailed
+    FEarlyStop := True;
+    FPhase := tmDone;
+    raise ERuntimeError.Create(TURN_CONTENT_FILTER_TEXT);
+  end;
+  { R929：长度截断且没有工具调用 = 文本答案被截断，不能静默当完成。
+    codex 对 incomplete/max_output_tokens 发 stream error；grok 的
+    LengthPolicy 默认对 text-only Length 判 Fail；opencode 续写两次后
+    以 output-limit 失败。code888 选择立即具名失败；部分正文保留入会话
+    （opencode 同形），空响应不留空 assistant。带完整工具调用的 Length
+    仍按 grok CompleteToolCalls 语义继续执行；不完整工具调用由 R925
+    合成为可重试工具错误。取消优先，不把已取消轮次谎报成截断。 }
+  LTruncated := StreamDeltasTruncated(FDeltas) and
+    (Length(CollectToolUses(FAsst)) = 0) and
+    (not FRunner.FCtx.CancelPending);
+  if (not LTruncated) or (Length(FAsst.Parts) > 0) then
+  begin
+    S.RecordMessage(FAsst, 'runtime');
+    { R906 飞行记录器：本轮模型流随消息落盘（环形 16 条 / 单条 2 MiB）。
+      观测面：任何失败都不得影响 turn；缺席时 replay 如实报 absent。
+      PersistDir 空（stdio/无落盘会话）自动 no-op。 }
+    try
+      FlightRecRecord(S.PersistDir, FAsst.Id, InferSiteName(FSite),
+        MessageToJSON(FAsst), FDeltas, FThinkMsList);
+    except
+      on E: TObject do
+        ;
+    end;
   end;
   RunJournalCrashProbe('after_assistant');
+  if LTruncated then
+  begin
+    FRunner.FCtx.SetStateByEnum(9); // asFailed
+    FEarlyStop := True;
+    FPhase := tmDone;
+    raise ERuntimeError.Create(TURN_TRUNCATED_TEXT);
+  end;
   case FSite of
     isFirst:
       begin
@@ -2014,7 +2068,80 @@ begin
   FPhase := tmTools;
 end;
 
+{ R914：执行前逐条落 intent（fsync 硬门）。任一条失败即整批不执行——
+  拒 codex「persist 失败仅 error! 不阻断」的 best-effort 纪律。 }
+function TTurnMachine.LedgerIntentBatch(const ACalls: TToolCallArray): Boolean;
+var
+  I: Integer;
+  S: TSession;
+begin
+  Result := True;
+  FLedgerBatchActive := False;
+  FLedgerCalls := nil;
+  if (FLedgerTurn = '') or (Length(ACalls) = 0) then
+    Exit;
+  S := FRunner.FCtx.Session;
+  if (S = nil) or (S.PersistDir = '') then
+    Exit;   { stdio / 无落盘会话：台账 no-op，零行为变化 }
+  { R915：seq 是台账文件级（会话级）连续值，不是 turn 局部。新
+    TTurnMachine 实例必须从文件当前最大 seq 续写；否则跨 turn 会把整个
+    新 turn 判成 BadSeq，健康会话假红（真机复现：两 turn 各 1..20 →
+    damage=20）。 }
+  FLedgerSeq := ToolLedgerMaxSeq(S.Id, S.PersistDir);
+  SetLength(FLedgerCalls, Length(ACalls));
+  for I := 0 to High(ACalls) do
+    FLedgerCalls[I] := ACalls[I];
+  for I := 0 to High(FLedgerCalls) do
+  begin
+    Inc(FLedgerSeq);
+    if not ToolLedgerIntent(S.PersistDir, S.Id, FLedgerTurn,
+      FLedgerCalls[I].Id, FLedgerCalls[I].Name,
+      string(FLedgerCalls[I].Input), FLedgerSeq) then
+    begin
+      Result := False;
+      FLedgerCalls := nil;
+      Exit;
+    end;
+  end;
+  FLedgerBatchActive := True;
+  { R914：确定性崩溃注入——intent 已 fsync、工具尚未 dispatch 的最窄窗口。
+    env 未设即零开销（RunJournalCrashProbe 单次 GetEnv + 比较）。 }
+  RunJournalCrashProbe('tool_inflight');
+end;
+
+{ R914：工具结果已进事件轨后，按同批次 id 逐条落 commit。
+  落盘失败不影响 turn（结果已在真源），但会留下 in-flight 项由体检报出。 }
+procedure TTurnMachine.LedgerCommitBatch(const AParts: TPartArray);
+var
+  I: Integer;
+  S: TSession;
+  State: string;
+begin
+  if (not FLedgerBatchActive) or (FLedgerTurn = '') then
+    Exit;
+  FLedgerBatchActive := False;
+  S := FRunner.FCtx.Session;
+  if (S = nil) or (S.PersistDir = '') then
+    Exit;
+  for I := 0 to High(FLedgerCalls) do
+  begin
+    Inc(FLedgerSeq);
+    if (I <= High(AParts)) and (AParts[I].Kind = pkToolResult) and
+      AParts[I].ToolResult.Ok then
+      State := 'ok'
+    else
+      State := 'failed';
+    ToolLedgerCommit(S.PersistDir, S.Id, FLedgerTurn,
+      FLedgerCalls[I].Id, State, FLedgerSeq);
+  end;
+  FLedgerCalls := nil;
+end;
+
 procedure TTurnMachine.DoTools;
+var
+  LedgerOk: Boolean;
+  LedgerRes: TToolResult;
+  J: Integer;
 begin
   { 轮次条件（tmTools 兼作循环头）：ToolCalls 非空 ∧ 未超轮数 ∧ 预算未命中 }
   if (Length(FToolCalls) = 0) or
@@ -2061,10 +2188,32 @@ begin
     Exit;
   end;
   FRunner.FCtx.SetStateByEnum(3); // asToolPending
+  { R914：intent 先 fsync 落盘，失败即**整批不 dispatch**（fail-closed）。
+    拒 codex「persist 失败不阻断」与 opencode「running→aborted 让模型续跑」。 }
+  LedgerOk := LedgerIntentBatch(FToolCalls);
+  if not LedgerOk then
+  begin
+    SetLength(FParts, Length(FToolCalls));
+    for J := 0 to High(FToolCalls) do
+    begin
+      LedgerRes := MakeToolResultError(FToolCalls[J].Id, esExecuting,
+        'tool ledger intent fsync failed; batch refused (R914)');
+      FParts[J] := MakeToolResultPart(LedgerRes);
+    end;
+    FToolMsg := Default(TMessage);
+    FToolMsg.Id := FRunner.FCtx.Session.NextId('msg');
+    FToolMsg.Role := mrTool;
+    FToolMsg.Parts := FParts;
+    FRunner.FCtx.Session.RecordMessage(FToolMsg, 'runtime');
+    FPhase := tmDone;
+    Exit;
+  end;
   FHookStop := False;
   FRunner.ExecuteBatch(FToolCalls, FParts, FHookStop);
   if FHookStop then
   begin
+    { hook 中止：工具结果未进事件轨，但本批 intent 已落盘——保持
+      in-flight 未决（不谎报已提交），由体检显式报出待人工对账。 }
     FPhase := tmDone;
     Exit;
   end;
@@ -2074,6 +2223,8 @@ begin
   FToolMsg.Role := mrTool;
   FToolMsg.Parts := FParts;
   FRunner.FCtx.Session.RecordMessage(FToolMsg, 'runtime');
+  { R914：结果进事件轨后才落 commit（此时副作用已发生、结果可判定）。 }
+  LedgerCommitBatch(FParts);
   FRunner.FBudget.DeductBudget(0, Length(FToolCalls));
   if FRunner.FBudget.BudgetMgr.IsExhausted then
   begin

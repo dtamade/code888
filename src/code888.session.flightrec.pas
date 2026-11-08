@@ -74,6 +74,17 @@ function FlightRecRecord(const APersistDir, AAssistantId, ASite: string;
 { 列出已记录条目（按 seq 降序；只读首行）。目录缺席/空 → 空数组。 }
 function FlightRecList(const APersistDir: string): TFlightRecInfoArray;
 
+{ R926/R930：按路径做完整性探针（只读；与 FlightRecLoad 共用 ParseHead/
+  CrcHex/ParsePayload 单源）。True=头 + body CRC + deltas 全部可解析且
+  折叠结果等于录制 expected；ACompareJson 非空时还要求折叠结果等于该
+  会话真源 JSON（session verify 的 durable 对账）。
+  False 时 AReason：bad_header / truncated:<why> / crc_mismatch /
+  bad_payload / bad_delta:<err> / fold_failed:<err> /
+  expected_mismatch at byte N / durable_mismatch at byte N；
+  AInfo 填头信息（含 Path）。 }
+function FlightRecProbe(const APath: string; out AInfo: TFlightRecInfo;
+  out AReason: string; const ACompareJson: string = ''): Boolean;
+
 { 按 assistant id 载入（assistant 空 = 最近一条）。失败给 AReason：
   absent / truncated:<why> / crc_mismatch / bad_header / bad_payload /
   bad_delta:<err>。 }
@@ -204,6 +215,7 @@ begin
 end;
 
 function CrcHex(const APayload: string): string; forward;
+function FirstDiff(const A, B: string): Integer; forward;
 
 { 头部 CRC 单源：用占位 hcrc 重建与落盘完全同形的头，CRC32 覆盖全部头字段
   （含 v/seq/assistant/site/delta_count/bytes/crc32/truncated/reason）。
@@ -601,6 +613,80 @@ begin
   ATurn.Info.Bytes := AHead.Bytes;
   ATurn.Info.Truncated := False;
   AReason := '';
+  Result := True;
+end;
+
+function FlightRecProbe(const APath: string; out AInfo: TFlightRecInfo;
+  out AReason: string; const ACompareJson: string): Boolean;
+var
+  Head, Body: string;
+  H: TFlightRecHead;
+  Turn: TFlightRecTurn;
+  M: TMessage;
+  Err, Actual: string;
+begin
+  AInfo := Default(TFlightRecInfo);
+  AInfo.Path := APath;
+  AReason := 'bad_header';
+  Result := False;
+  if not ReadTwoLines(APath, Head, Body) then
+    Exit;
+  if not ParseHead(Head, H) then
+  begin
+    AInfo.Corrupt := True;
+    AInfo.Seq := H.Seq;
+    AInfo.Assistant := H.Assistant;
+    AInfo.Reason := H.FailReason;
+    if H.FailReason <> '' then
+      AReason := H.FailReason;
+    Exit;
+  end;
+  AInfo.Seq := H.Seq;
+  AInfo.Assistant := H.Assistant;
+  AInfo.Site := H.Site;
+  AInfo.DeltaCount := H.DeltaCount;
+  AInfo.Bytes := H.Bytes;
+  AInfo.Truncated := H.Truncated;
+  AInfo.Reason := H.Reason;
+  if H.Truncated then
+  begin
+    AReason := 'truncated:' + H.Reason;
+    Exit;
+  end;
+  if CrcHex(Body) <> UpperCase(H.Crc) then
+  begin
+    AReason := 'crc_mismatch';
+    Exit;
+  end;
+  if not ParsePayload(Body, H.Assistant, H, Turn, AReason) then
+  begin
+    if AReason = '' then
+      AReason := 'bad_payload';
+    Exit;
+  end;
+  { R928：body 可解析不等于可回放——与 FlightRecVerify/session replay 同判据：
+    deltas 折叠结果必须等于录制里的 expected。旧实现只看 body 解析，写入方
+    写错 expected / 录制被重写（CRC 自洽）时 verify 仍报 headers_ok。 }
+  if not FoldStreamDeltas(Turn.Deltas, H.Assistant, M, Err, Turn.ThinkMs) then
+  begin
+    AReason := 'fold_failed:' + Err;
+    Exit;
+  end;
+  Actual := MessageToJSON(M);
+  if Actual <> Turn.Expected then
+  begin
+    AReason := 'expected_mismatch at byte ' +
+      IntToStr(FirstDiff(Turn.Expected, Actual));
+    Exit;
+  end;
+  { R930：录制自洽不等于该会话事实；与 replay --against-session 同判据
+    对账调用方给的真源 JSON，首差字节同源。 }
+  if (ACompareJson <> '') and (Actual <> ACompareJson) then
+  begin
+    AReason := 'durable_mismatch at byte ' +
+      IntToStr(FirstDiff(ACompareJson, Actual));
+    Exit;
+  end;
   Result := True;
 end;
 

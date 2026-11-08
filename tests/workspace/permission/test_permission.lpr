@@ -5,6 +5,7 @@ program test_permission;
 uses
   nextpas.core.fs,
   nextpas.core.base,
+  nextpas.core.http.base,
   nextpas.core.process.sandbox,
   nextpas.core.test,
   code888.protocol,
@@ -2139,6 +2140,106 @@ begin
   CheckFalse(FetchUrlAllowed('not a url at all', Ctx), 'unparseable rejected');
 end;
 
+{ R932：URL authority 必须与传输面共用同一解析器（core TUrl.Parse）。
+  旧手写解析先按 ':' + 数字拆端口：`https://allowed.com:443@evil.com/`
+  判成 host=allowed.com，而传输按 RFC 3986 把 `allowed.com:443` 当 userinfo、
+  连到 evil.com——allowlist 与 R931 DNS 后验同时被借道。数字密码
+  `user:123@allowed.com` 反向把 host 误判成 user；IPv6 方括号也整体不可用。 }
+{ R932：纯解析器与传输面 core TUrl.Parse 逐 URL 对账（host/scheme/port）。
+  本单元不能 uses core.http（模块边界），纯实现必须与传输解析同形；
+  任何一侧漂移（userinfo/方括号/端口界）此腿即红。 }
+procedure TestR932ParserMatchesTransport;
+const
+  Urls: array[0..11] of string = (
+    'https://example.com/x',
+    'https://example.com:8443/x?a=1#f',
+    'https://user:pass@example.com/x',
+    'https://user:123@example.com/x',
+    'https://allowed.com:443@evil.com/x',
+    'https://user@allowed.com@evil.com/x',
+    'https://[2001:db8::1]/x',
+    'https://[2001:db8::1]:8443/x',
+    'http://example.com?q=1',
+    'https://example.com./x',
+    'https://example.com:65535/x',
+    'https://example.com:0/x');
+var
+  I: Integer;
+  U: TUrl;
+  Ep: TNetEndpoint;
+  WantPort: string;
+begin
+  for I := 0 to High(Urls) do
+  begin
+    U := TUrl.Parse(Urls[I]);
+    Ep := NetEndpointFromInput(Urls[I]);
+    CheckEqual(LowerCase(U.Host), Ep.Host, 'host parity: ' + Urls[I]);
+    CheckEqual(LowerCase(U.Scheme), Ep.Scheme, 'scheme parity: ' + Urls[I]);
+    if U.Port > 0 then
+      WantPort := IntToStr(U.Port)
+    else
+      WantPort := '';
+    CheckEqual(WantPort, Ep.Port, 'port parity: ' + Urls[I]);
+  end;
+end;
+
+procedure TestR932NetAuthorityParser;
+var
+  Ep: TNetEndpoint;
+  Ctx: TPermissionContext;
+begin
+  Ep := NetEndpointFromInput('https://allowed.com:443@evil.com/x');
+  CheckEqual('evil.com', Ep.Host, 'numeric userinfo stripped before port split');
+  CheckEqual('', Ep.Port, 'userinfo port is not endpoint port');
+  Ep := NetEndpointFromInput('https://user:123@allowed.com/x');
+  CheckEqual('allowed.com', Ep.Host, 'numeric password keeps host');
+  Ep := NetEndpointFromInput('https://user@allowed.com@evil.com/x');
+  CheckEqual('evil.com', Ep.Host, 'last @ terminates userinfo');
+  CheckEqual('', Ep.Port, 'no port from password');
+  Ep := NetEndpointFromInput('https://[2001:db8::1]:8443/x');
+  CheckEqual('2001:db8::1', Ep.Host, 'ipv6 bracket host');
+  CheckEqual('8443', Ep.Port, 'ipv6 port');
+  Ep := NetEndpointFromInput('https://[2001:db8::1]/x');
+  CheckEqual('2001:db8::1', Ep.Host, 'ipv6 no port');
+  CheckEqual('', Ep.Port, 'ipv6 empty port');
+  Ep := NetEndpointFromInput('example.com/x');
+  CheckEqual('', Ep.Host, 'schemeless is not an endpoint');
+
+  Ctx := DefaultPermissionContext;
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := 'allowed.com';
+  CheckFalse(FetchUrlAllowed('https://allowed.com:443@evil.com/x', Ctx),
+    'numeric userinfo cannot borrow allowlisted host');
+  CheckFalse(FetchUrlAllowed('https://user@allowed.com@evil.com/x', Ctx),
+    'multi-@ userinfo cannot borrow allowlisted host');
+  CheckTrue(FetchUrlAllowed('https://user:123@allowed.com/x', Ctx),
+    'numeric password still resolves allowlisted host');
+  CheckTrue(FetchUrlAllowed('https://allowed.com:443/x', Ctx),
+    'real port still allowed');
+  CheckFalse(FetchUrlAllowed('//evil.com/x', Ctx), 'schemeless denied');
+
+  Ep := NetEndpointFromInput('https://example.com/x');
+  CheckFalse(NetEndpointMatchesEntry(Ep, 'example.com:'),
+    'trailing colon entry is not host-only');
+  CheckFalse(NetEndpointMatchesEntry(Ep, 'example.com:abc'),
+    'non-numeric entry port is invalid');
+  CheckFalse(NetEndpointMatchesEntry(Ep, 'example.com:70000'),
+    'out-of-range entry port is invalid');
+  CheckFalse(NetEndpointMatchesEntry(Ep, 'example.com:443'),
+    'entry port requires endpoint port');
+  Ep := NetEndpointFromInput('https://example.com:443/x');
+  CheckTrue(NetEndpointMatchesEntry(Ep, 'example.com:443'),
+    'valid entry port matches ported endpoint');
+
+  SetLength(Ctx.NetAllowlist, 1);
+  Ctx.NetAllowlist[0] := '[2001:db8::1]';
+  CheckTrue(FetchUrlAllowed('https://[2001:db8::1]/x', Ctx),
+    'bracketed ipv6 allowlist entry');
+  Ctx.NetAllowlist[0] := '2001:db8::1';
+  CheckTrue(FetchUrlAllowed('https://[2001:db8::1]/x', Ctx),
+    'bare ipv6 allowlist entry');
+end;
+
 { K4-1：permission 三档 → core 沙箱五档映射（非法值沿用 pp 解析 fail-closed，
   此处直测映射表，不测解析） }
 procedure TestK4SandboxProfileMap;
@@ -2486,6 +2587,8 @@ begin
   T.Test('K3 fetch credential stripped', @TestK3FetchCredentialStripped);
   T.Test('K3 fetch port kept', @TestK3FetchPortKept);
   T.Test('K3 fetch bad scheme', @TestK3FetchBadScheme);
+  T.Test('R932 net authority parser', @TestR932NetAuthorityParser);
+  T.Test('R932 parser matches transport', @TestR932ParserMatchesTransport);
   T.Test('K4 sandbox profile map', @TestK4SandboxProfileMap);
   T.Test('K4 sandbox extends restrict override', @TestK4SandboxExtends);
   T.Test('K4 deny hit', @TestK4DenyHit);

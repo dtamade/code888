@@ -257,12 +257,7 @@ begin
   if N > 0 then
     B.OpenTool := B.OpenTools[N - 1]
   else
-  begin
-    B.OpenTool.Id := '';
-    B.OpenTool.Name := '';
-    B.OpenTool.Input := '';
-    B.OpenTool.Status := tsPending;
-  end;
+    B.OpenTool := Default(TToolCall);
 end;
 
 procedure RemoveOpenToolAt(var B: TAssistantBuild; AIndex: Integer);
@@ -325,6 +320,7 @@ begin
   B.OpenTools[N].Id := D.ToolId;
   B.OpenTools[N].Name := D.ToolName;
   B.OpenTools[N].Input := JSON_EMPTY_OBJECT;
+  B.OpenTools[N].InputError := '';
   B.OpenTools[N].Status := tsPending;
   SyncOpenToolMirror(B);
   Err := '';
@@ -357,10 +353,20 @@ begin
     Err := 'ApplyStreamDelta: tool_use_end missing name';
     Exit(False);
   end;
-  if D.ToolInput <> '' then
+  if string(D.ToolInput) <> '' then
     Call.Input := D.ToolInput
   else
     Call.Input := JSON_EMPTY_OBJECT;
+  { R924：模型参数原文不是合法 JSON（截断/手误）不得炸整轮 fold。把
+    Input 换成 {} 保证会话事件与后续 provider 请求仍是合法 JSON，同时
+    记录具名原因；runtime 在权限门之前把它转成工具错误回给模型，
+    模型可重发（对照 codex RespondToModel / opencode tool.input-json）。 }
+  Call.InputError := '';
+  if (string(Call.Input) <> '') and (not IsValidOwnedJson(Call.Input)) then
+  begin
+    Call.InputError := TOOL_INPUT_INVALID_JSON_REASON;
+    Call.Input := JSON_EMPTY_OBJECT;
+  end;
   Call.Status := tsPending;
   if not ValidateToolCall(Call, Err) then
     Exit(False);
@@ -370,13 +376,45 @@ begin
   Result := True;
 end;
 
+function IncompleteToolInputReason(const R: TFinishReason): string;
+begin
+  if R = frLength then
+    Result := TOOL_INPUT_LENGTH_REASON
+  else
+    Result := TOOL_INPUT_INCOMPLETE_REASON;
+end;
+
 function ApplyMessageEnd(var B: TAssistantBuild; const D: TStreamDelta;
   out Err: string): Boolean;
+var
+  I: Integer;
+  Call: TToolCall;
+  Reason: string;
 begin
   if B.OpenToolCount > 0 then
   begin
-    Err := 'ApplyStreamDelta: message_end with open tool_use';
-    Exit(False);
+    { R925：流在 tool_use_end 前截断（输出上限/干净断开）时，把每个未闭合
+      调用合成为带 InputError 的 tsPending part——Input 规范化为 {} 保证
+      会话/provider 请求合法，runtime 回可重试的工具错误，不炸整轮。
+      cancel/error 是终态，仍按硬失败（不把取消伪装成可重试）。 }
+    if (D.FinishReason = frCancelled) or (D.FinishReason = frError) then
+    begin
+      Err := 'ApplyStreamDelta: message_end with open tool_use';
+      Exit(False);
+    end;
+    Reason := IncompleteToolInputReason(D.FinishReason);
+    for I := 0 to B.OpenToolCount - 1 do
+    begin
+      Call := B.OpenTools[I];
+      Call.Input := JSON_EMPTY_OBJECT;
+      Call.InputError := Reason;
+      Call.Status := tsPending;
+      if not ValidateToolCall(Call, Err) then
+        Exit(False);
+      AppendToolPart(B, MakeToolUsePart(Call));
+    end;
+    B.OpenToolCount := 0;
+    SyncOpenToolMirror(B);
   end;
   FlushAccums(B);
   B.FinishReason := D.FinishReason;

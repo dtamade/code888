@@ -1974,6 +1974,58 @@ begin
   CheckEqual('', ValidateToolInput(Spec, Val), 'null allowed');
 end;
 
+{ R924：PrepareToolInput 单源——空参数={}；坏 JSON/坏 schema/fold 错误
+  全部 fail-closed；成功返回空并交回文档与根视图。 }
+procedure TestR924PrepareToolInput;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  Err: string;
+begin
+  Spec := MakeSchemaSpec(
+    '{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}');
+  Err := PrepareToolInput(Spec, '{"path":', '', Doc, Val);
+  CheckTrue(Pos('not valid JSON', Err) > 0, 'bad raw json rejected: ' + Err);
+  CheckFalse(Assigned(Doc), 'no doc on parse failure');
+  Err := PrepareToolInput(Spec, '{}', TOOL_INPUT_INVALID_JSON_REASON, Doc, Val);
+  CheckTrue(Pos('tool_input_invalid', Err) > 0,
+    'fold error propagated: ' + Err);
+  CheckTrue(Pos('not valid JSON', Err) > 0, 'fold reason in text');
+  Err := PrepareToolInput(Spec, '', '', Doc, Val);
+  CheckTrue(Pos('missing required "path"', Err) > 0,
+    'empty args = {}: ' + Err);
+  Err := PrepareToolInput(Spec, '{"path":"a"}', '', Doc, Val);
+  CheckEqual('', Err, 'valid args pass');
+  CheckTrue(Assigned(Doc), 'doc kept alive');
+end;
+
+{ R924：坏 schema 必须 fail-closed（旧实现三处 Exit 返回 '' 放行，与
+  ValidateToolSpec 的注册门口径相反）。覆盖：截断 JSON / 非 object 根 /
+  JSON null 根。 }
+procedure TestValidateInputBadSchema;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  Err: string;
+begin
+  Val := ParseInputValue('{}', Doc);
+  Spec := MakeSchemaSpec('{"type":"object"');
+  Err := ValidateToolInput(Spec, Val);
+  CheckTrue(Pos('tool_schema_invalid', Err) > 0,
+    'truncated schema rejected: ' + Err);
+  CheckTrue(Pos('SchemaTest', Err) > 0, 'tool name in schema error');
+  Spec := MakeSchemaSpec('"string"');
+  Err := ValidateToolInput(Spec, Val);
+  CheckTrue(Pos('tool_schema_invalid', Err) > 0,
+    'non-object schema rejected: ' + Err);
+  Spec := MakeSchemaSpec('null');
+  Err := ValidateToolInput(Spec, Val);
+  CheckTrue(Pos('tool_schema_invalid', Err) > 0,
+    'null schema rejected: ' + Err);
+end;
+
 { R704: integer 拒小数、number 接受整数（S11 调用侧 fail-closed；纯面直测零 IO） }
 procedure TestValidateInputIntegerVsReal;
 var
@@ -3832,6 +3884,53 @@ begin
 end;
 
 { ── W2 MCP minimal loop (Loopback + fake clock, no true net) ─────────── }
+{ R943：MCP 工具目录的 inputSchema 类型门。store.SetToolDir 是坏 schema
+  进入注册链前的最后一道本仓入口；旧实现只校验 Name，非空但非 JSON
+  对象的 InputSchemaJson 被原样落库，assemble.McpSchemaOrEmpty 再静默
+  退化成 '{}'（无约束对象）注册——远端协议违约变成无告警的无约束工具。 }
+procedure TestR943SetToolDirRejectsBadSchema;
+var
+  S: TMcpStore;
+  D: TMcpServerDef;
+  T: TMcpToolInfoArray;
+  Got: TMcpToolInfoArray;
+begin
+  McpClear;
+  try
+    D.Name := 'r943'; D.Command := 'mcp-r943'; D.Url := ''; D.State := mssAlive;
+    CheckTrue(McpRegisterServer(D), 'server in');
+    S := GetMcpStore;
+    SetLength(T, 1);
+    T[0].Name := 'echo';
+    T[0].Description := 'echo tool';
+
+    { 正控：合法对象 schema 与字段缺席（空串）都放行。 }
+    T[0].InputSchemaJson := '{"type":"object","properties":{}}';
+    CheckTrue(S.SetToolDir('r943', T), 'object schema accepted');
+    Got := S.GetToolDir('r943');
+    CheckEqual(1, Length(Got), 'object schema stored');
+    T[0].InputSchemaJson := '';
+    CheckTrue(S.SetToolDir('r943', T), 'absent schema accepted');
+    Got := S.GetToolDir('r943');
+    CheckEqual('', Got[0].InputSchemaJson, 'absent schema kept empty');
+
+    { 坏值：非对象 JSON / 坏 JSON / null，一律拒整批且不覆写旧目录。 }
+    T[0].InputSchemaJson := '"not-an-object"';
+    CheckFalse(S.SetToolDir('r943', T), 'string schema refused');
+    T[0].InputSchemaJson := '[1,2,3]';
+    CheckFalse(S.SetToolDir('r943', T), 'array schema refused');
+    T[0].InputSchemaJson := 'null';
+    CheckFalse(S.SetToolDir('r943', T), 'null schema refused');
+    T[0].InputSchemaJson := '{broken';
+    CheckFalse(S.SetToolDir('r943', T), 'malformed schema refused');
+    Got := S.GetToolDir('r943');
+    CheckEqual(1, Length(Got), 'prior directory intact after rejects');
+    CheckEqual('', Got[0].InputSchemaJson, 'prior absent schema unchanged');
+  finally
+    McpClear;
+  end;
+end;
+
 procedure TestMcpWireEmptyStoreNoTools;
 var
   Reg: TToolRegistry;
@@ -7014,6 +7113,167 @@ begin
   CheckEqual(Int64(900), ResolveFetchMaxBytes(0, 900), 'bytes config fallback');
 end;
 
+{ ── R931：FetchUrl SSRF DNS 后验 + 重定向每跳复检（门测） ─────────────
+  旧生产路只做字面量快拒与 allowlist 三道闸，`FetchDnsPostcheckAllows`
+  有定义、有纯测试，但 ToolFetchUrl 从未调用：公网域名解析到 10/8 仍会
+  交给传输面。重定向由 core.http 自动跟随，目标 host 不经门/解析后验。
+  测试注入 resolver（生产默认 core NetResolveAll），断言拒绝发生在
+  传输之前（transport calls=0），证明不是「先请求再报错」。 }
+
+var
+  GK3ResolveCalls: Integer;
+
+function K3ResolvePublic(const AHost: string; out AIPs: TStringArray): Boolean;
+begin
+  AIPs := nil;
+  Inc(GK3ResolveCalls);
+  if AHost = '' then
+    Exit(False);
+  SetLength(AIPs, 1);
+  AIPs[0] := '93.184.216.34';
+  Result := True;
+end;
+
+function K3ResolvePrivate(const AHost: string; out AIPs: TStringArray): Boolean;
+begin
+  AIPs := nil;
+  Inc(GK3ResolveCalls);
+  SetLength(AIPs, 1);
+  AIPs[0] := '10.0.0.5';
+  Result := True;
+end;
+
+function K3ResolveFail(const AHost: string; out AIPs: TStringArray): Boolean;
+begin
+  AIPs := nil;
+  Inc(GK3ResolveCalls);
+  Result := False;
+end;
+
+procedure TestR931FetchDnsPostcheckBlocksPrivate;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+  Hold: IFetchTransport;
+  Fat: TToolInvoke;
+begin
+  Ctx := Default(TToolContext);
+  Ctx.LogicalRoot := '/ws/fetch';
+  Ctx.NetAllowlist := TStringArray.Create('rebind.example', '10.0.0.5');
+  Ctx.NetProfile := ppWorkspace;
+  GFetchFakeObj := TFakeFetchTransport.Create;
+  GFetchFake := GFetchFakeObj;
+  Hold := GFetchFakeObj;
+  try
+    GFetchFakeObj.Body := 'must-not-be-fetched';
+    SetFetchTransportFactory(@K3FetchFactory);
+    try
+      { 公网域名解析到私网：拒绝且传输零调用。 }
+      GK3ResolveCalls := 0;
+      SetFetchResolver(@K3ResolvePrivate);
+      TryJsonParse('{"url":"https://rebind.example/x"}', Doc);
+      Input := Doc.Root;
+      CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'private resolution refused');
+      CheckTrue(Pos('non-public', string(Res.Error)) > 0,
+        'named ssrf reason, got=' + Copy(string(Res.Error), 1, 120));
+      CheckEqual(0, GFetchFakeObj.Calls, 'transport never contacted');
+      CheckTrue(GK3ResolveCalls > 0, 'resolver consulted');
+
+      { 解析失败/空结果：fail-closed，同样不触传输。 }
+      GK3ResolveCalls := 0;
+      SetFetchResolver(@K3ResolveFail);
+      TryJsonParse('{"url":"https://rebind.example/y"}', Doc);
+      Input := Doc.Root;
+      CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'dns failure refused');
+      CheckTrue(Pos('resolved', string(Res.Error)) > 0,
+        'named dns reason, got=' + Copy(string(Res.Error), 1, 120));
+      CheckEqual(0, GFetchFakeObj.Calls, 'transport untouched on dns failure');
+
+      { 字面量内网：不查 DNS 直接拒（快拒先于解析）。 }
+      GK3ResolveCalls := 0;
+      SetFetchResolver(@K3ResolvePublic);
+      TryJsonParse('{"url":"https://10.0.0.5/z"}', Doc);
+      Input := Doc.Root;
+      CheckFalse(ToolFetchUrl(Ctx, Input, Res), 'literal intranet refused');
+      CheckEqual(0, GK3ResolveCalls, 'literal never consults resolver');
+      CheckEqual(0, GFetchFakeObj.Calls, 'transport untouched on literal');
+
+      { 正控：公网解析放行，传输恰一次。 }
+      GK3ResolveCalls := 0;
+      TryJsonParse('{"url":"https://rebind.example/ok"}', Doc);
+      Input := Doc.Root;
+      CheckTrue(ToolFetchUrl(Ctx, Input, Res), 'public resolution allowed');
+      CheckEqual(1, GFetchFakeObj.Calls, 'transport called once');
+
+      { 生产 runtime 走胖桥（RegistryFindInvoke），不是窄签名直调：
+        旧注册把 TToolContext 当 TNetCtx 调用，裁决面读成空表，所有
+        allowlist 放行都变成 empty allowlist 拒绝。 }
+      CheckTrue(RegisterPhase3Tools, 'phase3 tools registered');
+      Fat := RegistryFindInvoke(TOOL_FETCHURL);
+      CheckTrue(Assigned(Fat), 'fat bridge present');
+      TryJsonParse('{"url":"https://rebind.example/fat"}', Doc);
+      Input := Doc.Root;
+      CheckTrue(Fat(Ctx, Input, Res), 'fat bridge carries net allowlist');
+      CheckEqual(2, GFetchFakeObj.Calls, 'fat bridge reached transport');
+    finally
+      SetFetchResolver(@K3ResolvePublic);
+      SetFetchTransportFactory(nil);
+    end;
+  finally
+    Hold := nil;
+    GFetchFake := nil;
+    GFetchFakeObj := nil;
+  end;
+end;
+
+procedure TestR931FetchRedirectSameHostOnly;
+begin
+  CheckEqual(Ord(rdFollow), Ord(FetchRedirectPolicy('GET',
+    'https://example.com/a', 'https://example.com/b', 302, 0)),
+    'same host follows');
+  CheckEqual(Ord(rdFollow), Ord(FetchRedirectPolicy('GET',
+    'http://example.com/a', 'https://example.com/b', 301, 0)),
+    'http upgrade follows');
+  CheckEqual(Ord(rdStop), Ord(FetchRedirectPolicy('GET',
+    'https://example.com/a', 'https://evil.example/b', 302, 0)),
+    'cross host stops');
+  CheckEqual(Ord(rdStop), Ord(FetchRedirectPolicy('GET',
+    'https://example.com/a', 'http://example.com/b', 302, 0)),
+    'https downgrade stops');
+  CheckEqual(Ord(rdStop), Ord(FetchRedirectPolicy('GET',
+    'https://example.com/a', 'http://evil.example/b', 302, 0)),
+    'cross host + downgrade stops');
+  CheckEqual(Ord(rdStop), Ord(FetchRedirectPolicy('GET',
+    'https://example.com/a', 'https://example.com/b', 302, kFetchRedirectMax)),
+    'redirect budget exhausted stops');
+  CheckEqual(Ord(rdStop), Ord(FetchRedirectPolicy('GET',
+    'https://example.com/a', 'file:///etc/passwd', 302, 0)),
+    'non-http target stops');
+end;
+
+procedure TestR931FetchRedirectDnsRecheck;
+begin
+  { 同 host 也不能免检：首跳后 DNS 改指私网必须停（grok 每跳复检同义）。 }
+  SetFetchResolver(@K3ResolvePrivate);
+  try
+    CheckEqual(Ord(rdStop), Ord(FetchRedirectPolicy('GET',
+      'https://example.com/a', 'https://example.com/b', 302, 0)),
+      'same host but now private stops');
+  finally
+    SetFetchResolver(@K3ResolvePublic);
+  end;
+  SetFetchResolver(@K3ResolveFail);
+  try
+    CheckEqual(Ord(rdStop), Ord(FetchRedirectPolicy('GET',
+      'https://example.com/a', 'https://example.com/b', 302, 0)),
+      'same host but unresolvable stops');
+  finally
+    SetFetchResolver(@K3ResolvePublic);
+  end;
+end;
+
 { K4-2：不可用后端 fail-closed——bwrap 缺席时沙箱请求具名拒绝，不静默直跑。
   覆盖策略（本机 bwrap 可用，故拒绝分支恒需构造）：PATH 遮蔽子进程断言
   TryLookPath 失败路径；PATH 恢复后父进程断言真 bwrap 仍可用（防遮蔽泄漏）。
@@ -8541,6 +8801,8 @@ begin
   CheckEqual('endpoint denied by denylist (configure tools.net_denied_domains)', FetchDeniedText, 'pure single-source');
   CheckEqual('fetch refused under read-only profile', FetchReadOnlyText, 'pure single-source');
   CheckEqual('endpoint not allowed (empty allowlist; configure tools.net_allowed_domains)', FetchNotAllowedText, 'pure single-source');
+  CheckEqual('endpoint resolves to a non-public address (SSRF guard)', FetchSsrfResolvedText, 'ssrf text single-source');
+  CheckEqual('endpoint host could not be resolved (SSRF guard)', FetchDnsFailedText, 'dns text single-source');
 end;
 
 { T8：覆盖保留可执行位（读-改-写经 core Stat 门面；shebang 脚本覆写后仍可执行）。 }
@@ -9428,6 +9690,9 @@ end;
 
 begin
   T := TTestSuite.Create('code888.tools');
+  { R931：fetch 生产路默认 core NetResolveAll；测试统一注入确定性公网解析，
+    避免门测依赖真实 DNS。个别腿自行切换私网/失败桩。 }
+  SetFetchResolver(@K3ResolvePublic);
 
   { 注册表 }
   T.Test('register and find', @TestRegisterFind);
@@ -9559,6 +9824,8 @@ begin
   T.Test('validate input non-object denied', @TestValidateInputNonObject);
   T.Test('validate input empty schema skip', @TestValidateInputEmptySchema);
   T.Test('validate input null allowed', @TestValidateInputNullAllowed);
+  T.Test('R924 validate input bad schema', @TestValidateInputBadSchema);
+  T.Test('R924 prepare tool input', @TestR924PrepareToolInput);
   T.Test('R704 validate integer vs real', @TestValidateInputIntegerVsReal);
 
   { Wave 1 刀 2：检索工具 Grep/Glob }
@@ -9593,6 +9860,7 @@ begin
   T.Test('K3 mcp icon quota', @TestMcpIconQuota);
   T.Test('K3 mcp disabled roundtrip', @TestMcpDisabled);
   T.Test('TC-MCP-WIRE empty store no tools', @TestMcpWireEmptyStoreNoTools);
+  T.Test('R943 set tool dir rejects bad schema', @TestR943SetToolDirRejectsBadSchema);
   T.Test('TC-MCP-WIRE unready fail-closed', @TestMcpWireUnreadyFailClosed);
   T.Test('TC-MCP-WIRE disabled gate holds', @TestMcpWireDisabledGateHolds);
   T.Test('TC-MCP-WIRE gateway truncates error', @TestMcpWireGatewayTruncatesError);
@@ -9818,6 +10086,9 @@ begin
   T.Test('R816 fs missing-field single-source', @TestFsMissingFieldSingleSource);
   T.Test('R817 flock reason-texts single-source', @TestFlockReasonTextsSingleSource);
   T.Test('R818 fetch loopback-literal single-source', @TestFetchLoopbackLiteralSingleSource);
+  T.Test('R931 fetch dns postcheck blocks private', @TestR931FetchDnsPostcheckBlocksPrivate);
+  T.Test('R931 fetch redirect same-host only', @TestR931FetchRedirectSameHostOnly);
+  T.Test('R931 fetch redirect dns recheck', @TestR931FetchRedirectDnsRecheck);
   T.Test('R819 git no-repo single-source', @TestGitNoRepoTextSingleSource);
   T.Test('R820 lsp jsonrpc-version single-source', @TestLspJsonRpcVersionSingleSource);
   T.Test('K13 fixtures', @TestK13Fixtures);

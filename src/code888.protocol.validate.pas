@@ -125,7 +125,8 @@ begin
           Exit(False);
         end;
         if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
-          (P.ToolUse.Input <> '') or (P.ToolUse.Status <> tsPending) then
+          (P.ToolUse.Input <> '') or (P.ToolUse.InputError <> '') or
+          (P.ToolUse.Status <> tsPending) then
         begin
           Err := 'text Part must not carry ToolUse';
           Exit(False);
@@ -151,7 +152,8 @@ begin
           Exit(False);
         end;
         if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
-          (P.ToolUse.Input <> '') or (P.ToolUse.Status <> tsPending) then
+          (P.ToolUse.Input <> '') or (P.ToolUse.InputError <> '') or
+          (P.ToolUse.Status <> tsPending) then
         begin
           Err := 'thinking Part must not carry ToolUse';
           Exit(False);
@@ -182,7 +184,8 @@ begin
           Exit(False);
         end;
         if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
-          (P.ToolUse.Input <> '') or (P.ToolUse.Status <> tsPending) then
+          (P.ToolUse.Input <> '') or (P.ToolUse.InputError <> '') or
+          (P.ToolUse.Status <> tsPending) then
         begin
           Err := 'image Part must not carry ToolUse';
           Exit(False);
@@ -240,7 +243,8 @@ begin
           Exit(False);
         end;
         if (P.ToolUse.Id <> '') or (P.ToolUse.Name <> '') or
-          (P.ToolUse.Input <> '') or (P.ToolUse.Status <> tsPending) then
+          (P.ToolUse.Input <> '') or (P.ToolUse.InputError <> '') or
+          (P.ToolUse.Status <> tsPending) then
         begin
           Err := 'tool_result Part must not carry ToolUse';
           Exit(False);

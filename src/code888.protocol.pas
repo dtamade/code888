@@ -20,6 +20,23 @@ uses
   code888.protocol.fold,
   code888.protocol.codec;
 
+const
+  { R924：坏工具参数原因（types 单源；tools.validate 经本门面消费）。 }
+  TOOL_INPUT_INVALID_JSON_REASON =
+    code888.protocol.types.TOOL_INPUT_INVALID_JSON_REASON;
+  TOOL_INPUT_INCOMPLETE_REASON =
+    code888.protocol.types.TOOL_INPUT_INCOMPLETE_REASON;
+  TOOL_INPUT_LENGTH_REASON =
+    code888.protocol.types.TOOL_INPUT_LENGTH_REASON;
+  TURN_CONTENT_FILTER_REASON =
+    code888.protocol.types.TURN_CONTENT_FILTER_REASON;
+  TURN_CONTENT_FILTER_TEXT =
+    code888.protocol.types.TURN_CONTENT_FILTER_TEXT;
+  TURN_TRUNCATED_REASON =
+    code888.protocol.types.TURN_TRUNCATED_REASON;
+  TURN_TRUNCATED_TEXT =
+    code888.protocol.types.TURN_TRUNCATED_TEXT;
+
 // —— 类型透传（types）——
 type
   TOwnedJson = code888.protocol.types.TOwnedJson;
@@ -205,6 +222,12 @@ function TryStrToStreamDeltaKind(const S: string;
   out K: TStreamDeltaKind): Boolean; inline;
 function FinishReasonToStr(R: TFinishReason): string; inline;
 function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean; inline;
+function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean; inline;
+function StreamDeltasTruncated(
+  const ADeltas: array of TStreamDelta): Boolean; inline;
+function StreamDeltasFinalFinish(
+  const ADeltas: array of TStreamDelta): TFinishReason; inline;
 function ToolStatusToStr(S: TToolStatus): string; inline;
 function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean; inline;
 function PermissionClassToStr(C: TPermissionClass): string; inline;
@@ -485,6 +508,24 @@ end;
 function FinishReasonToStr(R: TFinishReason): string;
 begin
   Result := code888.protocol.types.FinishReasonToStr(R);
+end;
+
+function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean;
+begin
+  Result := code888.protocol.types.StreamDeltasContentFiltered(ADeltas);
+end;
+
+function StreamDeltasTruncated(
+  const ADeltas: array of TStreamDelta): Boolean;
+begin
+  Result := code888.protocol.types.StreamDeltasTruncated(ADeltas);
+end;
+
+function StreamDeltasFinalFinish(
+  const ADeltas: array of TStreamDelta): TFinishReason;
+begin
+  Result := code888.protocol.types.StreamDeltasFinalFinish(ADeltas);
 end;
 
 function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean;

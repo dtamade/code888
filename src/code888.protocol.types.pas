@@ -65,6 +65,25 @@ const
   EK_WORKFLOW_JOURNAL     = 'workflow_journal';
 
   JSON_EMPTY_OBJECT = '{}';
+  { R924：坏工具参数的具名原因（fold 写入 InputError，runtime 拼 tool_input_invalid）。 }
+  TOOL_INPUT_INVALID_JSON_REASON = 'arguments are not valid JSON';
+  { R925：message_end 时 tool_use 仍未闭合（截断/输出上限）的具名原因。 }
+  TOOL_INPUT_INCOMPLETE_REASON =
+    'tool call arguments were not completed (stream ended before tool_use_end)';
+  TOOL_INPUT_LENGTH_REASON =
+    'tool call arguments were not completed before the output token limit; ' +
+    'break large payloads into smaller calls';
+  { R927：provider 内容过滤终态的具名原因/文面（runtime 主 turn 与
+    subagent 共用；三仓均把 content filter 当失败而非正常停止）。 }
+  TURN_CONTENT_FILTER_REASON = 'content_filter';
+  TURN_CONTENT_FILTER_TEXT =
+    'provider blocked the response (content_filter)';
+  { R929：输出长度截断终态的具名原因/文面（主 turn/subagent/压缩共用；
+    三家均不把 text-only Length 当正常完成：codex 发 stream error、
+    grok LengthPolicy 默认 Fail、opencode 继续两次后 output-limit 失败）。 }
+  TURN_TRUNCATED_REASON = 'length';
+  TURN_TRUNCATED_TEXT =
+    'provider output was truncated at the token limit (length)';
 
 type
   { Owned JSON 文本（对象/数组/标量均可）。空串 = 未设置；赋值即引用持有，须经 validate 门控。 }
@@ -123,6 +142,10 @@ type
     Id: string;
     Name: string;
     Input: TOwnedJson;   { JSON object text; default empty object }
+    { R924：模型参数原文不是合法 JSON 时的具名原因（fold 边界写入，
+      Input 已换成 '{}' 以保证会话事件与 provider 请求仍是合法 JSON）。
+      空=无错误。provider 请求只读 Input，本字段仅 runtime 消费。 }
+    InputError: string;
     Status: TToolStatus;
   end;
 
@@ -346,6 +369,18 @@ function TryStrToStreamDeltaKind(const S: string;
 function FinishReasonToStr(R: TFinishReason): string;
 function TryStrToFinishReason(const S: string; out R: TFinishReason): Boolean;
 
+{ R927：折叠后流是否以 provider 内容过滤终态收束（最后一次 message_end
+  的 FinishReason=frContentFilter）。runtime 主 turn 与 subagent 共用；
+  无 message_end 返回 False（交给既有缺失终态路径处理）。 }
+function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean;
+{ R929：最后一次 message_end 的终态（无 message_end = frUnknown）与
+  长度截断判定单源；runtime 主 turn/subagent/压缩共用。 }
+function StreamDeltasFinalFinish(
+  const ADeltas: array of TStreamDelta): TFinishReason;
+function StreamDeltasTruncated(
+  const ADeltas: array of TStreamDelta): Boolean;
+
 function ToolStatusToStr(S: TToolStatus): string;
 function TryStrToToolStatus(const S: string; out St: TToolStatus): Boolean;
 function TryToolStatusOfView(const S: TStringView; out St: TToolStatus): Boolean;
@@ -539,6 +574,7 @@ begin
   C.Id := '';
   C.Name := '';
   C.Input := '';
+  C.InputError := '';
   C.Status := tsPending;
 end;
 
@@ -884,6 +920,31 @@ begin
     K := sdkTextDelta;
     Result := False;
   end;
+end;
+
+function StreamDeltasFinalFinish(
+  const ADeltas: array of TStreamDelta): TFinishReason;
+var
+  I: Integer;
+begin
+  { 最后一次 message_end 的终态；无 message_end = frUnknown（交给既有
+    缺失终态路径，不在这里冒充任何具体终态）。 }
+  Result := frUnknown;
+  for I := High(ADeltas) downto 0 do
+    if ADeltas[I].Kind = sdkMessageEnd then
+      Exit(ADeltas[I].FinishReason);
+end;
+
+function StreamDeltasContentFiltered(
+  const ADeltas: array of TStreamDelta): Boolean;
+begin
+  Result := StreamDeltasFinalFinish(ADeltas) = frContentFilter;
+end;
+
+function StreamDeltasTruncated(
+  const ADeltas: array of TStreamDelta): Boolean;
+begin
+  Result := StreamDeltasFinalFinish(ADeltas) = frLength;
 end;
 
 function FinishReasonToStr(R: TFinishReason): string;

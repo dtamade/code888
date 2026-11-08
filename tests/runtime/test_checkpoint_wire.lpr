@@ -141,8 +141,7 @@ end;
 
 function WireHome(const ATag: string): string;
 begin
-  Result := PathJoin2(GetTempDir,
-    'code888-ckwire-' + ATag + '-' + IntToStr(Random(1000000)));
+  Result := TempDir('', 'code888-ckwire-' + ATag + '-');
 end;
 
 function WireCkDir(S: TSession): string;
@@ -278,8 +277,7 @@ var
   Err: string;
 begin
   Home := WireHome('joint');
-  Root := PathJoin2(GetTempDir,
-    'code888-ckwroot-' + IntToStr(Random(1000000)));
+  Root := TempDir('', 'code888-ckwroot-');
   MkdirAll(Root);
   F := PathJoin2(Root, 'w.txt');
   WriteFileText(F, 'v1');
@@ -329,8 +327,7 @@ var
   I: Integer;
   Found: Boolean;
 begin
-  Dir := PathJoin2(GetTempDir,
-    'code888-ckreal-' + IntToStr(Random(1000000)));
+  Dir := TempDir('', 'code888-ckreal-');
   MkdirAll(Dir);
   F := PathJoin2(Dir, 'u.txt');
   WriteFileText(F, 'hello');
@@ -366,8 +363,7 @@ var
   AbsPaths: TStringArray;
   Oid, Digest, Patch, Err: string;
 begin
-  Dir := PathJoin2(GetTempDir,
-    'code888-ckplain-' + IntToStr(Random(1000000)));
+  Dir := TempDir('', 'code888-ckplain-');
   MkdirAll(Dir);
   Host := TRuntimeCheckpointHost.Create(Dir);
   CheckFalse(Host.ListDirtyFiles(AbsPaths), 'no repo');

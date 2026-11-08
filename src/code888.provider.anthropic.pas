@@ -194,6 +194,9 @@ begin
     Result := frLength
   else if L = 'tool_use' then
     Result := frToolCalls
+  else if L = 'refusal' then
+    { R927：与 core 非流/拒答口径一致（grok messages.rs 同映射）。 }
+    Result := frContentFilter
   else
     Result := frUnknown;
 end;

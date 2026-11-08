@@ -916,7 +916,537 @@ R3 spec 已做三仓对照（借/拒结论见 `superpowers/specs/2026-09-30-r3-h
 
 **证据落点**：`scripts/check_crash_matrix.py`、`src/code888.runtime.journal.pas`（`RunJournalCrashProbe`）、`src/code888.runtime.turn.pas`（三处调用）、`Makefile`（`check-crash-matrix`）、`docs/testing.md`。
 
----
+### 3.34 完整性体检 → 显式修复（R913，2026-11-05）
+
+> 触发：§3.32 审计表「坏行处理」列——codex 读侧跳过坏行、只在尾部补换行（不截断）；opencode 损坏只报 decode error、无 integrity check/repair；grok 会话行无 checksum/序号、坏行只跳过（且其 workflow journal 的 StorageFull 隔离只针对 workflow 行，不修会话真源）。三仓都没有「产品级、默认零写、显式批准才修」的会话修复命令。
+
+| 维度 | codex | opencode | grok-build | code888 R913 |
+|---|---|---|---|---|
+| 坏行可见 | 跳过（无 checksum/序号） | decode error，无体检面 | 跳过（无 checksum/序号） | `session verify`（R910）逐行具名：中段=error、尾 torn=warn |
+| 修复动作 | 无产品命令（尾部只补换行，不截断半写） | 无 repair | 无 repair（StorageFull 隔离非会话修复） | `session verify --repair-plan`（dry-run）/`--apply`（显式写） |
+| 默认副作用 | 读侧可能自愈 | 无 | 无 | **默认零写**（R912 已封口），`--repair-plan` 亦零写；仅 `--apply` 写 |
+| 可修范围 | 不适用 | 不适用 | 不适用 | 只两类可证明安全：无尾换行的半写尾行（备份后原子写回完整前缀）、坏/stale 派生 `events.idx`（备份后删除，下次装载重建） |
+| 拒修（fail-closed） | 不适用 | 不适用 | 不适用 | 中段坏行 / 完整但非法尾行 / 真源缺失 / 前缀不可解析 / 备份已存在 / 写失败 → 具名 `refuse repair` 且退出 2 |
+| 可回滚性 | 不适用 | 不适用 | 不适用 | 先写 `<file>.corrupt` 原子备份再改；备份已存在即拒覆盖，不擅自丢弃用户证据 |
+
+**borrow / reject**：
+- **借** codex 「尾部补换行」的保守意图（不重写历史），但**拒**「补换行」本身——那会把半写坏行固化成一条完整但非法的事件；code888 是**截断**半写字节，写回可解析前缀。
+- **借** opencode 派生缓存可重建的思路，但**拒**静默重建：坏 `events.idx` 只在 `--apply` 下删除，且先备份。
+- **借** grok StorageFull 隔离的「保留坏档供人查」教训，但**拒**只隔离不修：给出显式、可逆、默认不写的产品动作。
+- **拒** 自动修 meta 漂移 / journal 坏行 / 飞行记录坏头 / 中段事件坏行：要么需用户决策，要么不可从事件真源安全重建（这三仓同样没有，且猜修会造数据）。
+
+**证据落点**：`src/code888.session.integrity.pas`（`SessionIntegrityRepair` / `PlanTornTail` / `PlanIndex` / `EventSourceHasUnrepairable`）、`src/code888.cli.parse.pas`（`ParseVerifyOptions`）、`src/code888.cli.sessionops.pas`（`IntegrityRepairJson` / `PrintRepairPlain` / CLI 拒修守卫）、`tests/session/test_session.lpr`、`tests/phase1/test_phase1.lpr`、`docs/cli/CONTRACT.md`。
+
+### 3.35 工具 intent-commit 台账（R914，2026-11-05）
+
+> 触发：§3.32 把「工具副作用 exactly-once」列为下一刀边界。本轮三个只读子代理逐仓核验「工具执行前是否落持久化意图、崩溃恢复是否保证副作用不重复」，结论一致：**三仓都没有产品级 per-tool-call intent-commit**。
+
+| 维度 | codex | opencode | grok-build | code888 R914 |
+|---|---|---|---|---|
+| 执行前持久 intent | 无（`RolloutItem` 无 intent/commit 变体；`ExecCommandBegin` 等被 `policy.rs:160` 明列 "Transient, non-durable"） | **有**：`Tool.Called` durable event 单事务投影后才 fork（`step.ts:104` / `bus.ts:284`） | 无：workflow journal 是「执行后 result 日志」（`engine.rs:332` `record` 在 `blocking_recv()` 之后） | `<PersistDir>/.run/toolcalls.jsonl`，`intent` 行 **fsync 后才 dispatch** |
+| 幂等键 | 无（`SeenIds` 是 best-effort 元数据，不拦截执行） | `(sessionID, assistantMessageID, call.id, input)` 但 `call_id` 列无 UNIQUE | `seq+kind+req_hash`，**无 tool_call_id** | `(session, turn, call_id, params_hash)` 纯哈希单源 |
+| 崩溃恢复语义 | 空输入重驱动模型（`turn_input.rs:293`），不重放工具 | running→`aborted` 让 LLM 续跑（`llm.ts:409`）；`restart.ts:53` 明说 **at-least-once** | 注入「未执行」合成结果（`conversation.rs:2053`）；文档 `04-slash-commands.md:325` 明说 **"resume is not exactly-once"** | in-flight intent **显式暴露待人工对账**；不自动重跑、不谎报未执行 |
+| 明确否认 | `otel/README.md:152` "without an exactly-once guarantee"；`exec-server/README.md:49` "does not persist execution state" | `file-mutation.ts:134` TODO：「`Tool.Called` 与 durable settlement 之间没有 crash recovery / idempotency」 | 同上文档 | 不声称 exactly-once 副作用，只声称意图可判定 |
+| 现成相邻零件 | `SeenIds::from_history`（resume 重建已见 id）、`persist()/flush()` barrier | turn 级 write-ahead claim + `maxAttempts` 防 crash-loop | `request_hash(kind, canonical_json(payload))`、`Committed/NotCommitted` 二分、`ReplayBudget`、CAS-on-base-hash 幂等发布 | 借哈希与二分、拒其「执行后记录」冒充 intent |
+
+**borrow / reject**：
+- **借** opencode 「durable intent 先提交、再 fork 副作用」的硬时序（`step.ts:104` + `bus.commitDurableEvent` 单事务）；但**拒**它的 `running→aborted` 恢复语义——`restart.ts:53` 自认 at-least-once，`file-mutation.ts:134` 的 TODO 承认窗口无幂等；把「意图已落库」等同于「副作用已提交」，会在崩溃后把「已产生副作用但无成功结果」的调用重新交给模型 → 重复写文件/重复执行命令。
+- **借** grok `request_hash(kind, canonical_json(payload))`（`journal.rs:355`）作为 `params_hash` 口径、`Committed/NotCommitted` 二分、torn-line 隔离；但**拒**「执行后写 result 日志」冒充 intent（`engine.rs:332`），也**拒**「崩溃恢复注入合成『未执行』结果」——那是把「未知」谎报为「确定未执行」。
+- **借** codex 「从历史重建已见 id」的思路（`SeenIds::from_history`）作为恢复时对账凭证；但**拒** `persist_rollout_items` 失败仅 `error!` 不阻断（`session/mod.rs:4551`）的 best-effort 纪律——code888 的 intent 必须 fsync 成功才 dispatch。
+- **不声称**：工具副作用（写文件 / 执行命令 / 网络调用）本身无法被 code888 原子化或回滚，故 **不承诺 exactly-once**。三态 `intent`（已落盘、副作用状态未知）→ `commit`（工具结果已进事件轨，可判定）/ 崩溃后残留 in-flight = **未决**，进入显式待对账态；台账不自动重放工具、不由模型静默续跑。这是把「未知」诚实暴露并给出可判定凭证，而非消除未知。
+
+**证据落点（R914）**：`src/code888.runtime.tooljournal.pas`、`src/code888.runtime.turn.pas`（`DoTools` intent/commit 接线）、`src/code888.cli.sessionops.pas`（第六面）、`tests/runtime/test_journal.lpr`、`scripts/check_crash_matrix.py`、各 CONTRACT。
+- **R915 修订**：R914 初版把 seq 做成 turn 局部计数，跨 turn 断裂导致健康会话假红（真机两 turn → `damage=20`）；已改为 `ToolLedgerMaxSeq` 从会话级台账续写，并补跨 turn 门测。这正说明「审计严格 seq」必须配「写入侧同源续写」，否则严格性会反噬正确性。
+- **R916 修订**：`session recover --retry` 是用户显式批准的重跑（同族于 grok `turn_resumed` / 本仓 `ClaimResume` 的「显式动作留痕」）。初版遗留问题：重跑用新 turn id，旧 turn 的 in-flight intent 永久残留、verify 永远挂 warn，无法区分「未处理」与「已重试但仍未知」。R916 加 `supersede` 行（显式人工动作、不猜副作用），审计把 superseded 从 active 未决移到单独计数；verify 对 active in-flight 报 warn、对 superseded 报 info「已由显式重跑取代，副作用状态仍未知」。**借** grok `ClaimResume` 的留痕思路，**拒**其「注入未执行合成结果」——supersede 绝不把未决断言为已提交或确定未执行。
+- **R917 修订**：完整性报告的 `counts` 与 `findings[]` 必须单源。R914/R916 的 CLI 手写行 + 手工 `Inc(WarnCount)` 曾让 json 出现 `warnings=1` 但零 warn finding（opencode 审计点名的读模型/事件源不一致同族）。收敛到 `IntegrityAddFinding` 单一入口，并把逐条 `unresolved_call` 也放进 findings；崩溃矩阵四阶段加 `len(warn findings) == counts.warnings` 断言 + 负控。
+
+### 3.36 可重试错误分类单源（R918，2026-11-06）
+
+> 触发：非 session 轴巡检发现 `code888.runtime.retry.ErrorRetryable` 实现违反自身 `docs/runtime/CONTRACT.md` S14，且与仓内另外三处口径分裂。三个只读子代理逐仓核验「可重试错误分类」，结论一致：**三仓都是单一纯类型谓词，`Retry-After` 只作等待时长，终端 4xx 永不因文本/hint 被重试**。
+
+| 维度 | codex | opencode | grok-build | code888 R918 前（缺陷） | R918 后 |
+|---|---|---|---|---|---|
+| 判据 | `TransportError` 枚举 + 429/5xx 白名单（`codex-client/src/retry.rs:16-41`） | `AIErrorReason._tag` switch + 穷尽 `never`（`packages/ai/src/provider-error.ts:87-122`，`Timeout→false`） | `SamplingError` 枚举 + `RetryPolicy::should_retry(u16)`（`xai-grok-sampling-types/src/error.rs:410-425`、`xai-circuit-breaker/src/retry_policy.rs:52`） | 类型 OR `RetryAfterMs>=0` OR message 含 `timeout`/`timed out`（`runtime.retry.pas:179-186`） | 纯类型 `lecRateLimited | lecTransport` |
+| message 文本嗅探 | 无（主路径；rmcp 前缀解析也收敛到 status 白名单） | 无（正则只服务 context-overflow） | 无（重试路径）；相邻 `message_looks_overloaded` 被注释「Never reachable from a 4xx … whatever the message text」显式门控 | **有**：401 body 写 `upstream timed out` 即被静默重试 2 次 | 删净 |
+| `Retry-After` 充分条件 | 否（`http-client/src/transport_limit_tests.rs:242-293` 401+RA:7 不重试；`retry.rs:103` 先 `should_retry` 再 `retry_after()`） | 否（`packages/core/src/model-retry.ts:11-20` 仅 delay 下限，15min 封顶） | 否（`error.rs:434-441` 独立 accessor） | **是**（`RetryAfterMs>=0` 即判可重试） | 否，只在 `RetryDelayMs` 决定等多久 |
+| 终端 4xx + 关键字 | 401/400 不重试 | 类型化 Timeout/Authentication/InvalidRequest 全 false | `xai-grok-sampler/src/events.rs:475-491` 400+`context window exceeded` → `!is_retryable` | 401+`timed out` **被重试** | 不重试 |
+
+**四方口径分裂（R918 前）**：`ErrorRetryable`（文本+嗅探+hint） / `BuildPolicy.RetryOn = [aecRateLimited,aecTransport,aecTimeout,aecServer]`（纯类型） / `provider.LLMStatusIsRetryable`（纯类型，委托 core `HttpStatusIsRetryable`） / `agentbridge`→core `IsRetryable`（纯类型）。`agentbridge` 把 `lecOther` 映射 `aecInvalidRequest`（core 判不可重试），而 `runtime.retry` 对同一 `lecOther`+"timed out" 判可重试——**同一错误两条路结论相反**。CONTRACT S14 白纸黑字「只重试瞬态 `lecRateLimited`/`lecTransport`；`lecContextOverflow`、认证、协议坏帧、取消一律不重试」。
+
+**borrow / reject**：
+- **借** opencode `_tag` switch + `exhaustive: never` 的类型化穷尽、codex「先 `should_retry` 再取 `retry_after()`」的解耦、grok「4xx 不可达文本分类器」的显式门控注释。
+- **拒**「白名单 OR header OR 消息文本」多源 OR（codex 401+RA 反例、grok 400+关键字反例正是本缺陷形态）；**拒**把 `Retry-After`/hint 当可重试充分条件（`docs/remediation.md:189`「`Retry-After` 优先」应落实为**等待时长优先**）；**拒**任何文本嗅探外溢进可重试判定（opencode 正则/grok `Other` 遗留都严格限定在输入阶梯/容量分流）。
+- **不声称**：本仓 `TLLMErrorCode` 只有 6 码（无 `lecTimeout`/`lecServer`），CONTRACT 的二元口径与 `BuildPolicy.RetryOn` 的 core 四元不矛盾（后者是 agent 码域）；不引入 typed header override（三仓有，但本仓无必要性证据，维持最简纯类型）。
+
+**证据落点**：`src/code888.runtime.retry.pas`（`ErrorRetryable`）、`tests/runtime/test_retry.lpr`（+2 负控断言，今必红后转绿）、`docs/runtime/CONTRACT.md` S14。生产可达：`runtime.request.pas:488-522` `ShouldRetry` → `ErrorRetryable`；`provider.pas:884` 把 HTTP 响应体原文拼进 message，正是 401 body 含 `timed out` 的入口。
+
+### 3.37 体读中断属传输错误、绝不静默空成功（R919，2026-11-06）
+
+> 触发：非 session 轴巡检候选 2。本仓流式 `OpenSSE` 已有 K69 收口（体读失败落终端错误文面），但非流式 `THttpLLMTransport.RoundTrip` 的 bare `except Result.Body := ''` 把传输中断吞成「HTTP 200 + 空 body」，下游 `Parse*NonStream('')` → `lecProtocolMalformed`（谎报协议坏帧且丢瞬态重试）。三个只读子代理逐仓核验「HTTP 响应体读取中途失败」的处理，结论一致。
+
+| 维度 | codex | opencode | grok-build | code888 R919 前 | R919 后 |
+|---|---|---|---|---|---|
+| 体读失败分类 | `bytes()/text()/json()` 全 `?`/`map_err(HttpError::from)` 上抛传输错误（`http-client/src/response.rs:43-83`）；`exec-server/tests/http_client.rs:757-762` 门测「terminal error instead of hanging」 | `client.ts:2686-2694` `response.text()` catch → `ClientError("Transport")`，`JSON.parse`/`text===""` 才 `MalformedResponse`；`fetch.ts:99-104` 读失败 `controller.error(cause)` 非 `close()` | `error.rs:750-765` `is_retryable_reqwest` 的 `is_body()/is_request()` → `true`；`flow.rs:435-446` `is_decode()` 先摘 decode，其余 body-phase → `TransportInterrupted` | bare except 吞成空 body → `lecProtocolMalformed`（终端、不重试） | `Status>=500` + `HttpFallbackCopyText` 文面 → `lecTransport`（可重试） |
+| 干净 EOF 空 body | 合法成功（`cloud-config/src/service_tests.rs:760`） | `text===""` → MalformedResponse（与读失败二分） | `is_decode()` 例外 | 与读失败混淆 | 保持：只有读异常才置 500，正常空 body 仍是 200 |
+| 反模式 | `core-plugins/src/remote_legacy.rs:153` `unwrap_or_default()`（legacy，后续 decode 仍报错但语义已丢） | 无 | 无 | **bare except**（与 legacy 同型） | 删净 |
+
+**borrow / reject**：
+- **借** opencode 的 `Transport`/`MalformedResponse` 严格二分（按「错误发生在读字节阶段还是解析阶段」判定）、grok 的 `is_decode()` 例外（不把真 decode 误报成 transport）、codex 的干净 EOF 边界与终端错误门测。
+- **拒** bare except / `unwrap_or_default()` 静默空成功（丢失传输语义、原文指纹、可重试性）；**拒**一刀切降级为协议解析错误，也**拒**反向把真 decode 包装成 transport。R919 只对体读中断落传输文面，解析路径 `lecProtocolMalformed` 维持不变。
+- **不扩面**：审计一度指认 `anthropic.pas:720` 同类谎报，实证不成立——那行是 `ParseAnthropicNonStream` 解析失败分支，且 `Resp.Status <> 200` 的 `RaiseStatusError` 在其前；修复后 Status=500 先归 `lecTransport`。本刀只动 `code888.provider.http.pas` 单文件。
+
+**证据落点**：`src/code888.provider.http.pas`（`RoundTrip` 体读 except 三腿复用 K69 文面单源）、`tests/provider/test_provider.lpr`（`TestRoundTripBodyReadFailureSurfacesError`：非 200 / >=500 / 带 cause / `MapHttpStatusToLLMError` 归 `lecTransport`）、`docs/provider/CONTRACT.md` K69 口径扩写。实现级负控：改回 bare except → 245/1/0，还原 → 246/0/0。
+
+### 3.38 畸形 JSON-RPC 响应帧 fail-closed（R920，2026-11-06）
+
+> 触发：非 session 轴巡检候选 3。`DecodeJsonRpcMessage` 的 result 兜底分支只校验 `id`，不要求 `result` 成员存在——`{"jsonrpc":"2.0","id":1}`（既无 method、无 error、无 result）被判 `Ok=True, Kind=rkResult, Result=''`，`ClientClassify` → `cakResult`：完整但畸形的响应帧被报成成功结果。
+
+| 维度 | JSON-RPC 2.0 spec | 本仓编码器 | 本仓旧解码器 | R920 后 |
+|---|---|---|---|---|
+| Response 成员 | **MUST** 含 `result` 或 `error`；成功时 `result` REQUIRED | `rkResult` 恒写 `result`（`RawJsonValid` 假 → `B.Null`），即合法空结果 = `result:null` | 兜底分支 `if V.IsValid then …; Ok:=True` → result 缺席也算成功 | 要求 `result` 成员存在，缺席 → `-32600 response without result` |
+| 坏帧可见性 | 客户端应识别非法响应 | — | `cakResult + ResultJson=''` | `cakBadFrame` |
+| 既有 fail-closed 传统 | — | S2 严格校验（缺 jsonrpc / 非对象 / error 缺 code/message / result+error 并存 / 非法 id）已钉；R904 坏帧回包单源、F11 解码失败计数 | 唯独漏「result 缺席」一格 | 补齐，与 S2 同族 |
+
+**为何无需逐仓异构对照**：这是 spec 的 MUST 条款 + 本仓编解码对称性缺陷，三家（codex/opencode/grok）各自用标准 JSON-RPC 库，天然要求 response 含 result/error；本仓已有 R904（坏帧回包单源）与 F11（解码失败有数可查）的 fail-closed 传统，R920 是其自然延伸，不是新的产品级设计抉择，故以 spec + 仓内对称性 + 既有对照段为据，不另起三仓子代理。**borrow**：沿用 S2/R904 的「严格校验 + 具名错误码」纪律。**拒**：把「无 result」宽容当成功（会让被截断/畸形帧静默变成功结果，与 R919「绝不静默空成功」同族）；也**拒**过度收紧——合法空结果 `result:null` 必须继续接受（门测正控钉住，与编码器 `B.Null` 对称）。
+
+**证据落点**：`src/code888.server.rpc.pas`（result 分支补 `V.IsValid` 门）、`tests/server/test_rpc.lpr`（`TestRejectInvalid` +2：`response without result rejected` / `result:null` 正控；`TestK67ClientClassify` +1：畸形帧 → `cakBadFrame`）、`docs/server/CONTRACT.md` S2/R920 行。实现级负控：改回旧兜底 → 23/2/0，还原 → 25/0/0；6 个 `DecodeJsonRpcMessage` 生产调用点（transport/udsrpc/tcprpc/http/daemon/client）零改动，行为自动收紧。
+
+### 3.41 CLI json 输出单文档 + ok/退出码同源（R921，2026-11-06）
+
+> 触发：R904–R920 多轮改动后的**集成一致性审查**（非逐仓缺口）。`session verify --format json --repair-plan/--apply` 在 R913 加修复信封、R917 单源化体检报告之后，变成串行两次 `WriteLn` 输出两个 JSON 对象；本仓所有其它 `--format json` 子命令及 `check_crash_matrix.py` 均按单文档消费。
+
+| 维度 | 三仓 CLI 通例 | code888 R921 前（缺陷） | R921 后 |
+|---|---|---|---|
+| `--format json` stdout | codex/opencode/grok 的结构化输出均为**单个**可解析文档（JSON / JSONL 明确分域，不混流）；单次调用不拼接两个顶层对象 | 修复模式先打印体检报告再打印修复信封 → `json.load` 报 `Extra data` | 修复模式**只输出修复信封一个文档**；非修复模式仍是单个完整报告；plain 保留报告 + 修复行 |
+| `ok` 语义 | 状态字段与进程退出码同源（成功 0 / 失败非 0） | 修复信封 `ok:=(AErr='')`、报告 `ok:=ErrorCount=0`、退出码按 `R.Ok/R2.Ok` —— **三套判据**；apply 成功但复跑体检不 ok 时信封 `ok=true` 却退出 2 | 单一 `RepairOk` 同时驱动信封 `ok` 与退出码 |
+| 失败可见 | 拒修带具名原因 + 非 0 | 双文档中第一个 `ok=false`、第二个 `ok=true`，消费者难判 | 拒修单文档 `ok=false` + rc=2 + 具名 `error` |
+
+**为何无需逐仓异构对照**：这是本仓多轮叠加后的**输出拓扑回归**，不是新的产品级设计抉择——「一个 `--format json` 调用 = 一个 stdout 文档」「状态字段与退出码同源」是 CLI 契约通例，三仓均遵守（本仓其它 json 子命令亦遵守，故 `check_crash_matrix.py` 用 `json.loads(r.stdout)` 直接消费）。以仓内一致性 + 既有 fail-closed 传统为据。**borrow**：沿用 R917 的「单源」纪律，把它从「报告内部 counts/findings」扩到「报告面 vs 修复面的输出拓扑 + ok/退出码」。**拒**：把两个语义不同的 JSON 文档拼在同一个 stdout（即便各自合法也破坏单文档消费）；**拒**任何「ok 字段与 rc 各算各的」。
+
+**证据落点**：`src/code888.cli.sessionops.pas`（`CliSessionVerify` 报告输出 gate + `RepairOk` 单源 + `IntegrityRepairJson` 的 `AOk` 参数）、`scripts/check_cli_contract.py`（`probe_verify_repair_json`）、`docs/cli/CONTRACT.md` / `docs/server/CONTRACT.md` R921 行。负控：改回双写 → 3/58 红（`Extra data`）；拒修分支 `AOk` 改 True → `R921 拒修 ok=false — ok=True` 1/76 红；均逐字节还原转绿。
+
+**登记 → 已由 R922 闭环**：R921 真机发现的「flightrec 坏头（非真源 error）+ 可修 torn tail」时 CLI 守卫 `R.ErrorCount>0` 谎报 `event source has unrepairable findings` 过度拒修、且 `--apply` 后 `R2 := SessionIntegrityCheck(...)` 漏掉 CLI 追加的 journal/tool_ledger findings，已在 R922 修复（见 §3.44）。证据 `~/.cache/gotmp/opencode/r921-r2` / `r922-final-a` / `r922-final-b`。
+
+### 3.44 修复资格单源 + 六面复跑同源（R922，2026-11-06）
+
+> 触发：R921 真机登记的独立缺陷（R913 的双重守卫 + R914/R916/R917 把 CLI 追加面计入 `R.ErrorCount` 后语义漂移）。这是本仓多轮叠加的**职责边界回归**，与 R921 的输出拓扑正交、同属「单源」纪律。
+
+| 维度 | 三仓通例（审计口径） | code888 R922 前（缺陷） | R922 后 |
+|---|---|---|---|
+| 修复资格判定 | 只针对要动的数据面本身，不因旁车/观测面 error 拒绝对真源的安全修复（codex 尾部补换行、opencode 派生缓存重建、grok 坏行隔离均各管各面） | CLI `if R.ErrorCount > 0` 把 flightrec 坏头 / journal 坏行 / tool_ledger 未决等**非真源** error 一律写成死理由 `event source has unrepairable findings` → 过度拒修且谎报 | CLI 守卫改用 owner 层 `EventSourceHasUnrepairable`（R913 自己的逐行 fail-closed 单源），只拒真源真不可修，理由附具体行号；其它失败由 `SessionIntegrityRepair` 的 `AErr` 如实回传 |
+| 复跑完整性 | 报告面与决策面同源（同一套检查，不在两条路径各算一次） | `--apply` 后 `R2 := SessionIntegrityCheck(...)` 只跑四面，漏 CLI 追加的 journal/tool_ledger → 可谎报 `ok=true rc=0` | `BuildVerifyReport` 六面单源，前置体检与 apply 后 `R2` 共用 |
+| 动作成功 vs 会话健康 | 区分「本次动作」与「整体状态」，不互相冒充 | 拒修时 `actions=[]` 但称 event source 坏；修复后又可能称整体健康 | `applied/actions[].applied` 表动作，`ok` + rc 表六面整体健康；场景 A `applied=true` + `torn_tail applied=true` 但 `ok=false rc=2`（flightrec 仍坏） |
+
+**borrow / reject**：
+- **借** R913 owner 层 `EventSourceHasUnrepairable` 的 fail-closed 逐行判定（本就存在于 `SessionIntegrityRepair` 内部），把它提升为 CLI 唯一的资格判定；**拒** R913 当初「CLI 再叠一层 `R.ErrorCount>0`」的双守卫——两处判定随轮次演进必然漂移，且第二处只能用写死理由。
+- **借** R917 `IntegrityAddFinding` 的「counts 与 findings 同源」，把它从「一次报告内部」扩到「前置报告与复跑报告共用同一装配过程」；**拒**任何「复跑用简化路径」的捷径。
+- **不声称**：不自动修 flightrec 坏头 / journal 坏行 / tool_ledger 未决（R913 明确不碰这些面）；放宽守卫只意味着「不因它们而拒绝一个不碰它们的 torn-tail 修复」，它们仍使 `ok=false rc=2`，六面诚实性不打折。
+
+**证据落点**：`src/code888.session.integrity.pas`（公开 `EventSourceHasUnrepairable`）、`src/code888.cli.sessionops.pas`（`BuildVerifyReport` 六面单源 + 守卫收敛）、`scripts/check_cli_contract.py`（`probe_verify_repair_scope` 场景 A/B）。负控：完整改回旧守卫+旧理由 → 5/89 红；`R2` 改回裸 `SessionIntegrityCheck` → `ok=True rc=0` 1/89 红；逐字节还原均 89/89 绿。真源真坏（中段坏行）仍具名拒修 `unrepairable event line 3; refuse repair` 退出 2，R913/R921 契约兼容。
+
+### 3.46 配置类型门零 fail-open（R923，2026-11-06）
+
+> 触发：新一轮非 session 轴审计候选 1。`TConfig.Validate` 的五个 `TConfigValueKind` 中 `cvInt/cvFloat/cvBool` 各用 `TryGet*` 报 `expected int/number/bool`、`cvStr` 做枚举/正则，**唯独 `cvStrArray` 是空语句** `:1456`。7 个安全键因此 fail-open。
+
+| 维度 | 仓内既有单源 | R923 前（缺陷） | R923 后 |
+|---|---|---|---|
+| 五 kind 类型校验 | `TryGetInt/Float/Bool` + `cvStr` 枚举/正则；错误形状 `<key>: expected …; got "…"`（`ActualSuffix` 脱敏单源） | `cvStrArray` 空分支，标量/数字/布尔配到数组键零错误 | 同口径 `expected array` + 同一 `ActualSuffix` |
+| 数组键表示 | core flatten 把数组扁平为 `key.0` 下标键，`Has(key)=False`（C19 注）；显式空数组与缺席同形 | 产品命令 `--config bad.toml` **exit 0** 静默放行（真机取证 `tools.exec_allowlist = "not-an-array"` / `hooks.trusted_sources = 42`） | **exit 3** + `error: config: tools.exec_allowlist: expected array; got "not-an-array"` |
+| 合法数组 | 非空数组 / 空数组 / 缺席都按「缺失」段放过 | — | 逐字不变（门测 3 正控钉住） |
+
+**为何无需逐仓异构对照**：这是仓内 `Validate` 五个 kind 的**对称性缺口 + C19 已记录语义**，不是新的产品级设计抉择；`docs/config/CONTRACT.md` §6 的错误形状与 D3「数组键 env 注入仍经 `Validate` 类型门（坏值退出码 3）」早已书面承诺，本刀只是让实现兑现既有契约。**borrow**：沿用 `cvInt/cvBool` 的 `TryGet`/`ActualSuffix` 单源形状。**拒**：把「数组元素类型」也纳入校验（注释自称 `GetStrArray 已处理`，本刀只补「值必须是数组」这一层，不扩面）；**拒**误伤 C19 空数组/缺席语义。
+
+**证据落点**：`src/code888.config.pas`（`cvStrArray` 分支）、`tests/config/test_config.lpr`（`TestStrArrayTypeMismatch` 5 形状）、`scripts/check_cli_contract.py`（`probe_config_strarray_type` 5 产品命令用例）、`docs/config/CONTRACT.md` §6/S4。负控：改回空分支 → 单元 70/1/0 + 契约 6/99 红，逐字节还原 → 71/0/0 + 99/99 绿。
+
+### 3.47 坏工具参数可恢复 + 录制器不自伤（R924，2026-11-06）
+
+> 触发：R923 后的非 session 轴审计候选 2（`ValidateToolInput` 坏 schema 放行、runtime 坏参数静默 `{}`）。真机取证比审计更深：坏参数根本到不了 runtime——`FoldStreamDeltas` 先在 `tool_use_end` 用 `ValidateToolCall` 拒绝，主 turn 直接抛 `ERuntimeError: FoldStreamDeltas failed: ToolCall.Input invalid JSON`（`test_phase1` 旧行为实测）。
+
+| 维度 | 三仓真源行为 | code888 R924 前 | R924 后 |
+|---|---|---|---|
+| 模型参数坏 JSON | **codex**：`parse_arguments` 返回 `FunctionCallError::RespondToModel("failed to parse function arguments: …")`（`codex-rs/core/src/tools/handlers/mod.rs:86-93`），`stream_events_utils.rs:400` 把它写成 function call output 回灌 transcript 并置 `needs_follow_up=true`；**opencode**：`INPUT_FAILURES`（`publish-llm-event.ts:42-57`）把 `tool.input-json` / `tool.input-incomplete` 作为工具失败事件，明确「call was not executed. Reissue …」，`:358-367` 在 flush 时统一失败；**grok**：`arguments: serde_json::Value`（`xai-tool-protocol/src/frames.rs:30`）在帧边界即要求合法 JSON，工具侧 `from_model_json` 失败映射 `ToolError::invalid_arguments`（`xai-grok-tools/src/registry/types.rs:1635-1636`） | fold 硬失败 → 整轮 abort；runtime 的 `{}` 回退不可达 | fold 容忍：`Input={}` + `InputError=arguments are not valid JSON`；runtime 在权限/审批门前回 `tool_input_invalid` 工具错误；turn 继续，模型可重发 |
+| 静默空参数执行 | 三家均无：要么工具错误，要么帧解码拒绝 | runtime 解析失败静默换 `{}`（对无 required 的 Exec/PlanExit 会进 Invoke） | 空原文=无参数（`{}`）；非空坏 JSON=具名错误；`PrepareToolInput` 单源，主 turn + subagent 共用 |
+| 坏 schema | code888 注册门 `ValidateToolSpec` 已拒 | `ValidateToolInput` 三处 `Exit` 放行（与注册门口径相反） | `tool_schema_invalid`（不可解析 / 根不是 object） |
+| 录制/传输边界 | — | `StreamDeltaToJSON` 把坏 `tool_input` 用 `RawJson` 直写，飞行记录 body 变非法 JSON（真机 `session replay --all` 报 `bad_payload`） | 坏原文走 `tool_input_raw` 字符串键；读侧还原；合法值旧形状逐字节兼容 |
+
+**为何选类型化 `InputError` 而不是保留 abort / 静默 `{}` / 保留 marker 键**：
+- **拒 abort**：codex/opencode/grok 都把「模型参数坏」当工具级可恢复错误；abort 让用户丢掉整轮且模型无法自我纠正（截断/手误是常见事件，opencode 还区分 `stop reason: length`）。**借**三家的「不执行 + 回灌可读错误 + 让模型重发」。
+- **拒静默 `{}`**：会以空参数进 Invoke（无 required 的 Exec/PlanExit 尤其危险），且把「JSON 坏」谎报成 `missing required`。**拒**任何降级执行。
+- **拒 marker 键**：即便合法 JSON，也会把内部错误编码进模型可见的 tool_use input，污染上下文；类型化字段只进会话事件，provider 请求只读 `Input`（已规范化 `{}`）。
+- **拒持久化坏原文**：`RawJson` 会让 events/录制帧非法；`tool_input_raw` 字符串键是唯一让「录制可回放 + 会话合法 + fold 可重现 InputError」三者同时成立的编码。
+- **不声称** exactly-once 或自动重发：只保证「本次不执行、错误可见、会话/录制不损坏」。
+
+**证据落点**：`src/code888.protocol.types.pas`（`InputError` + `TOOL_INPUT_INVALID_JSON_REASON`）、`src/code888.protocol.codec.pas`（`input_error` 编解码 + `tool_input_raw`）、`src/code888.protocol.fold.pas`（坏参数转 InputError）、`src/code888.tools.validate.pas`（`PrepareToolInput` / `tool_schema_invalid`）、`src/code888.runtime.turn.pas` / `runtime.subagent.pas`（权限门前拦截 + 单一参数入口）。门测：`R924 fold bad tool input recoverable`、`R924 tool input error codec`、`R924 stream delta bad input JSON safe`、`R924 validate input bad schema`、`R924 prepare tool input`、`R924 runtime malformed tool input`、`R924 malformed input skips approval`。负控：fold 退回硬失败 → 协议 1 红 + phase1 2 红；bad schema 退回放行 → tools 1 红；去掉审批前拦截 → phase1 `malformed input skips approval` 1 红；逐字节还原全绿。
+
+### 3.48 截断工具调用可恢复（R925，2026-11-06）
+
+> 触发：R924 同轴的第四种坏模型输出——流在 `tool_use_end` 前结束（长参数撞输出上限 / 干净断开），`message_end` 时仍有 open tool。真机 replay 夹具旧行为 `EXIT=1` + `error: turn failed: FoldStreamDeltas failed: ApplyStreamDelta: message_end with open tool_use`，整轮丢失且模型收不到任何工具错误。OpenAI 侧 `FlushOpenToolBuckets` 会补 `tool_use_end`（其不完全 args 由 R924 坏 JSON 路径兜底），Anthropic 侧 `Finish` 不 flush → 必现。
+
+| 维度 | 三仓真源行为 | code888 R925 前 | R925 后 |
+|---|---|---|---|
+| 参数在 end 前截断 | **opencode**：`INPUT_FAILURES.length` / `.incomplete`（`publish-llm-event.ts:42-57`）明确「not executed … break large payloads … reissue」；`:398-403` `failIncompleteTools` 把未调用工具统一失败；**codex**：不完整 args 落到 `parse_arguments` 失败 → `RespondToModel("failed to parse function arguments: …")`，transcript 回灌且 `needs_follow_up=true`（`stream_events_utils.rs:400`）；**grok**：`arguments: serde_json::Value` 在帧边界要求完整 JSON（`xai-tool-protocol/src/frames.rs:30`），不完整帧在解码层 fail-closed | fold 硬失败 `message_end with open tool_use` → `ERuntimeError` 终止整轮 | fold 合成 `tsPending` part：`Input={}` + `InputError`；`frLength` 专门文面「break large payloads into smaller calls」；runtime 权限门前回 `tool_input_invalid`，turn 继续 |
+| 取消/错误终态 | 取消是终态，不伪装成可重试工具错误 | 硬失败 | 仍硬失败（`frCancelled`/`frError`）；仅正常/截断/未知 finish 走可恢复 |
+| 会话/录制合法性 | 三家均不持久化半截原始 args | 无 message 可持久化（fold 失败） | `Input={}` 合法 JSON；`expected` 含 `input_error`，`replay --all` 逐字节对账 |
+| 权限/审批 | 未执行调用不进入执行门 | 无可执行调用 | `InputError` 在权限/审批/断点前拦截（零人工确认） |
+
+**为何选「合成可恢复调用」而不是其它**：
+- **拒静默丢弃 open tool**：会留下无 tool_result 的 dangling tool_use，下一轮 provider 请求结构不完整；opencode 明确把未调用工具统一失败（`failIncompleteTools`）。
+- **拒持久化半截 args**：不是合法 JSON，会让 events / 录制 / provider 请求全部不可用（R924 已证 `RawJson` 自伤）；`{}` + `InputError` 是唯一同时满足「会话合法 + 录制可回放 + 模型可纠正」的形态。
+- **拒整轮重发**：截断往往发生在长参数上，重发会再次撞上限并浪费 token；opencode/codex 都选择回灌工具错误让模型拆分调用。**借**其「不执行 + 具名 incomplete/length 文面 + 让模型重发」。
+- **拒把 cancel/error 也合成**：取消/终止不是模型可纠正的截断，合成会掩盖真实终态；保留硬失败。
+
+**证据落点**：`src/code888.protocol.fold.pas`（`ApplyMessageEnd` 合成 + `frCancelled/frError` 硬门 + `ApplyToolUseStart`/`SyncOpenToolMirror` 清 `InputError`）、`src/code888.protocol.types.pas`（`TOOL_INPUT_INCOMPLETE_REASON` / `TOOL_INPUT_LENGTH_REASON`）、`tests/protocol`（fold 两腿）、`tests/phase1`（runtime 截断腿）。负控：退回硬失败 → 协议 1 红 + phase1 1 红；逐字节还原 80/0/0 + 231/0/0。真机：EXIT=0、events 含 length 文面、`replay --all ok turns=2`、`verify ok=True errors=0 warnings=0`。
+
+### 3.49 飞行记录 body 深检（R926，2026-11-06）
+
+> 触发：`session verify` 的飞行记录面只消费 `FlightRecList`（头），不读 body；真机把录制 body 改成非法 JSON 后 verify 报 `headers_ok` / `ok=true`，而 `session replay --all` 报 `crc_mismatch` / RC=2。五面体检对「头健康、body 坏」假阴性。
+
+| 维度 | 三仓真源行为 | code888 R926 前 | R926 后 |
+|---|---|---|---|
+| 已持久化记录不可解码 | **codex**：`decode_rollout_line` 对 malformed 行返回 `Err`（`codex-rs/rollout/src/tests.rs:105-108`），resume/load 不得静默当健康；**opencode**：`Session.MessageDecodeError`「Failed to decode message … in session …」（`packages/core/src/session/error.ts:41`）；**grok**：JSONL chat history 跳过不可解析行时具名 warn + 保留 `*.corrupt`（`xai-grok-shell/src/session/storage/jsonl/mod.rs:1075-1095`），并有 `x.ai/session/repair` 损坏历史修复面 | `FlightRecList` 只读头；body CRC/JSON/delta 坏 → `headers_ok` 假阴性 | `FlightRecProbe` 逐条验头 + body CRC + payload/deltas；坏 → error `bad_payload`（detail 具名），verify 退出 2 |
+| 崩溃半写 vs 数据损坏 | grok 区分「torn/interleaved append」与坏内容；codex/opencode 对可解码记录有严格 decode | truncated 已是 warn（R911） | 保持 truncated warn（SIGKILL 预期）；body 损坏才 error（与 R909 坏头同级），不误报崩溃半写 |
+| 单源 | — | `FlightRecLoad` 有 CRC/ParsePayload，但 verify 不用 | `FlightRecList`（列表）+ `FlightRecProbe`（深检）+ `FlightRecLoad`（载入）共用 `ParseHead`/`CrcHex`/`ParsePayload`，无第二套解析 |
+
+**borrow / reject**：
+- **借** codex/opencode 的「不可解码的持久化记录必须显式报错」与 grok 的「torn 与损坏区分处理」：`truncated` 是崩溃预期（warn），body CRC/JSON/delta 损坏是 error。
+- **拒**把 body 损坏也降为 warn（会让 `session verify` 继续对 `session replay` 必失败的录制说「健康」）；**拒**在 verify 里新写一套 JSON 解析（复用 `ParsePayload` 单源）。
+- **不声称** 自动修复录制 body：R913 明确不自动修 flightrec；verify 只报错，用户可删派生录制或靠 replay/重录。
+
+**证据落点**：`src/code888.session.flightrec.pas`（`FlightRecProbe`）、`src/code888.session.integrity.pas`（`CheckFlightRec` 逐条 probe + `headers_ok` 条件）、`tests/session/test_session.lpr`（`R926 flightrec body integrity`）、`docs/cli/CONTRACT.md` verify 行。负控：移除 probe 调用 → 门测 1 红，还原绿。真机：坏 body verify EXIT=2 + `bad_payload detail=…crc_mismatch`；健康仍 ok；crash matrix RC=0。
+
+### 3.50 内容过滤必须显式失败（R927，2026-11-06）
+
+> 触发：真机 replay 夹具 `message_end(finish_reason=content_filter)` + 一段文本 →
+> `analyze` **EXIT=0**、被过滤文本照常打印、状态 `Idle`；带 `ReadFile` 调用时还进入
+> 审批/执行轨。Responses 流式把 `response.incomplete` 一律当 `frLength`，
+> Anthropic `refusal` 落到 `frUnknown`，两者都与非流 core 解码口径不一致。
+
+| 维度 | 三仓真源行为 | code888 R927 前 | R927 后 |
+|---|---|---|---|
+| 内容过滤终态 | **opencode**：`publish-llm-event.ts:578-580` 在 `finish=content-filter` 时 `failAssistant(contentFilterError("Provider blocked the response", …))`，SessionError 类型 `provider.content-filter`（`session/to-session-error.ts:100-106`）；**codex**：`content_filter` 作为 incomplete 原因发具名 stream error（`core/tests/suite/client.rs:3760`），并有 `CONTENT_FILTER_GUIDANCE`（`prompts/src/model_messages.rs:57`）与专门重试分支（`responses_retry.rs:68`）；**grok**：`StopReason::ContentFilter` 独立枚举（`xai-grok-sampling-types/src/types.rs:482`），Responses 侧明确「moderation cut maps to ContentFilter, never Length: must not be salvaged/continued by LengthPolicy」（`xai-grok-sampler/src/stream/responses.rs:657-659,1007-1012`），Anthropic `Refusal → ContentFilter`（`stream/messages.rs:424`） | 主 turn 静默成功（EXIT=0/Idle），被过滤正文落会话并执行其中工具调用；Responses 流 `incomplete` 一律 `frLength`；Anthropic `refusal → frUnknown` | 主 turn 记录前抛 `ERuntimeError`（`provider blocked the response (content_filter)`）、状态 `Failed`、正文/工具零落盘零执行；subagent 同判据 → `soFoldError`；Responses 解析 `incomplete_details.reason`（content_filter→frContentFilter，max_output_tokens→frLength）+ `refusal.delta` 累积升级；Anthropic `refusal→frContentFilter` |
+| 压缩摘要 | **opencode**：`session/compaction.ts:815-816` 对 `content-filter` 返回 `unusable(contentFilterError("Compaction summary was blocked by the provider", …))`，不采用残文 | `CompactSummarizeOpts` 直接拼接文本；`CompactFinishWithText` 直接记录 assistant | 两处同判据：摘要 False（不写回）、收尾 SetState(Failed)+False（不记录） |
+| 流式/非流一致 | 三仓都是同一终态词汇 | Responses/Anthropic 流式与非流 core 解码分叉（非流 core 已正确） | 流式 mapper 对齐 core 非流口径；判据单源 `StreamDeltasContentFiltered` |
+| 取消竞态 | 取消是终态 | — | 取消优先：CancelPending 时不谎报内容过滤 |
+
+**borrow / reject**：
+- **借** opencode 的「具名失败、消息不再当成功」、codex 的「明确 guidance + 不当作可续写长度」、grok 的「ContentFilter ≠ Length，禁止 LengthPolicy 续写」。三家一致：审核截断不是正常完成。
+- **拒** code888 旧行为（静默 `Idle`）：会把被过滤内容当答案交付，还会执行过滤响应里的工具调用。
+- **拒**把 `content_filter` 降成 `frLength`：R925 的截断文面会建议「拆小 payload 重发」，正好诱导绕过过滤（grok 注释点名此风险）。
+- **不声称**自动重试/改写：内容过滤是策略终态；只保证失败可见、内容不落盘、工具不执行。
+- **保留** `frUnknown` 的既有语义：Anthropic `pause_turn` 等未知值不在本轮扩大范围（避免把可续写状态误判失败）。
+
+**证据落点**：`src/code888.protocol.types.pas`（`TURN_CONTENT_FILTER_*` + `StreamDeltasContentFiltered`）、`src/code888.runtime.turn.pas`（记录/执行前失败）、`src/code888.runtime.subagent.pas`（soFoldError）、`src/code888.runtime.compact.pas`（摘要/收尾过滤）、`src/code888.provider.responses.pas`（refusal.delta + incomplete reason）、`src/code888.provider.anthropic.pas`（refusal）。门测：`R927 responses stream filters`、`R927 anthropic refusal stream`、`R927 content filter fails turn`、`R927 k78 content filter`、`R927 compact summary content filter`。负控：runtime 两处退回静默 → 2 红；provider 两处退回 → 2 红；压缩两处退回 → 1 红；逐字节还原全绿。真机：EXIT=1 + 具名错误 + Failed + 零 assistant/零 tool_result；`session verify` 干净。
+
+### 3.51 飞行记录语义对账（R928，2026-11-06）
+
+> 触发：R926 的 `FlightRecProbe` 验了头 + body CRC + JSON + deltas 解析，但不折叠、不比对 `expected`。真机构造「CRC 自洽、body 合法、expected 写错」的录制后，`session verify` 仍 `ok=true`/`headers_ok`，而 `session replay --all` 报 `mismatch at byte 8`——完整性命令对「语法可解析但语义不可回放」的录制假阴性。
+
+| 维度 | 三仓真源行为 | code888 R928 前 | R928 后 |
+|---|---|---|---|
+| 持久化记录可解码 | **codex**：`decode_rollout_line` 走类型化解码，payload 语义不合法即 `Err`（`rollout/src/tests.rs:105-108`）；**opencode**：`decodeMessageRow` 对每行做 schema 解码（`session/history.ts:207`），不是只看 JSON；**grok**：JSONL 历史按类型反序列化，不可解析行具名 warn + `*.corrupt`（`session/storage/jsonl/mod.rs:1075-1095`） | body 解析通过即判健康；expected/fold 不验 | probe 折叠 deltas 并与 expected 逐字节对账，失败原因与 replay 同词（`fold_failed:*` / `expected_mismatch at byte N`） |
+| verify 与 replay 判据 | 一套解码/校验 | `FlightRecVerify` 有 fold/expected，`FlightRecProbe` 没有——同一录制两个结论 | probe 复用 `FoldStreamDeltas`/`MessageToJSON`/`FirstDiff`，verify 与 replay 同判据 |
+| 健康/损坏边界 | 语法损坏与语义损坏都不可当健康 | R926 只收语法/CRC | 语法/CRC（R926）+ 语义 expected（R928）双层；truncated 仍 warn |
+
+**borrow / reject**：
+- **借**三家「持久化记录必须按类型/语义解码成功才算可载入」：JSON 可解析只是必要非充分。
+- **拒**在 verify 里新写一套 fold/比较：直接复用 `FlightRecVerify` 已在用的 `FoldStreamDeltas` + `MessageToJSON` + `FirstDiff`，一套判据两个入口。
+- **不声称**自动修复语义不一致录制：verify 只报错退出 2；用户可删派生录制或重录（R913 明确不自动改 flightrec）。
+
+**证据落点**：`src/code888.session.flightrec.pas`（`FlightRecProbe` 语义对账）、`src/code888.session.integrity.pas`（沿用 `flightrec bad_payload` error）、`tests/session/test_session.lpr`（`R928 flightrec expected mismatch`）。负控：移除语义对账 → 门测 1 红，还原绿。真机：verify EXIT=2 + `expected_mismatch at byte 8`，replay 同 `mismatch at byte 8`。
+
+### 3.52 长度截断必须具名失败（R929，2026-11-06）
+
+> 触发：真机 replay 夹具 `text_delta` + `message_end(finish_reason=length)` → `analyze`
+> **EXIT=0**、状态 `Preparing/Inferring/Completing/Idle`、stderr 空、`session verify`
+> 干净——用户看到半截答案且无任何截断信号。R927 修了内容过滤，长度截断仍被当正常完成。
+
+| 维度 | 三仓真源行为 | code888 R929 前 | R929 后 |
+|---|---|---|---|
+| text-only `length` 终态 | **codex**：`response.incomplete` 且 reason 不是 `interrupted` 时，除 `content_filter` 外的原因（含 `max_output_tokens`）一律 `ApiError::Stream("Incomplete response returned, reason: …")`（`codex-rs/codex-api/src/sse/responses.rs:427-435`）；**opencode**：`record.finish.finish === "length"` → `Outcome.OutputLimit`（`session/runner/step.ts:280`），续写两次后 `StepFailedError` type `output-limit`（`session/runner/llm.ts:336-365`）；**grok**：`LengthPolicy` 默认 `CompleteToolCalls`，text-only `Length` → `LengthVerdict::Fail`（`MaxTokensTruncation`）（`xai-grok-sampling-types/src/conversation.rs:561-615`） | 静默成功（EXIT=0/Idle），半截正文照常当答案 | 部分正文保留入会话（空响应不留空 assistant），状态 `Failed`，抛 `ERuntimeError(TURN_TRUNCATED_TEXT)`；CLI 退出 1 |
+| 带工具调用的 `length` | **grok**：完整参数的工具调用可 salvage（`CompleteToolCalls`），不完整参数 → Fail（`conversation.rs:600-615`）；**codex** 在流层直接报错（不执行） | R925 已把不完整参数合成为可重试工具错误；完整调用照常执行但终态无信号 | 完整/不完整工具调用路径保持 R925（不收回既有恢复能力）；text-only 才走 R929 失败，避免误杀可恢复工具轮 |
+| 压缩摘要 | **opencode**：`case "length"` → `unusable({type:"compaction.failed", message:"Compaction summary reached the output token limit"})`（`session/compaction.ts:810-814`） | `CompactSummarizeOpts` 直接拼接文本；`CompactFinishWithText` 直接记录 | 两处同判据 → False / Failed，不把半截摘要写回上下文 |
+| 判据单源 | 三家均有一个终态判定点 | 无长度谓词；`StreamDeltasContentFiltered` 自带倒扫 | `StreamDeltasFinalFinish` 单源（最后一次 `message_end`，无则 `frUnknown`）；`StreamDeltasContentFiltered` / `StreamDeltasTruncated` 为具名谓词 |
+
+**borrow / reject**：
+- **借** codex 的「任何非 interrupted 的 incomplete 原因都具名失败」、grok 的「text-only Length 默认 Fail、完整工具调用可 salvage」、opencode 的「named output-limit + 压缩摘要长度截断不可用」。
+- **拒** code888 旧行为（静默 Idle）：它把被截断的答案交付给用户，且 `session verify`/`replay` 都看不出问题。
+- **本轮不借** opencode 的自动续写（synthetic prompt 续写两次）：这是独立的 UX/预算策略，涉及 turn-loop 合成消息与续写上限；先保证不静默成功，续写另行评估（codex 也不续写，grok 默认 Fail）。
+- **保留** R925 的不完整工具参数恢复（比 grok 更宽容：合成可重试工具错误让模型拆小重发）；R929 只关闭「无工具调用的静默截断」，不改变 R925 契约。
+
+**证据落点**：`src/code888.protocol.types.pas`（`TURN_TRUNCATED_*` + `StreamDeltasFinalFinish/Truncated`）、`src/code888.runtime.turn.pas`（部分正文保留 + Failed + 具名错误）、`src/code888.runtime.subagent.pas`（text-only → `soFoldError`）、`src/code888.runtime.compact.pas`（摘要/收尾长度截断不可用）。门测：`R929 stream finish classification`、`R929 length truncated text fails turn`、`R929 k78 truncated text`、`R929 compact summary length truncation`、`R929 summarize length truncation`。负控：runtime 主 turn / subagent / compact 三处分别移除判据 → 对应门测红；逐字节还原全绿。真机：text-only length → verify `ok=true`、`replay --all ok turns=1`、analyze EXIT=1 + 具名错误 + Failed + 部分正文保留。
+
+### 3.53 派生录制必须与真源对账（R930，2026-11-06）
+
+> 触发：R926/R928 已验录制自洽（头/body CRC/JSON/deltas/expected），但自洽 ≠ 该会话事实。真机把录制 deltas 与 expected 一起改成另一段自洽正文（重算 bytes/crc32/hcrc32）后，`session verify` 仍 `ok=true` + `headers_ok`，而 `session replay --all --against-session` 报 `durable_mismatch at byte 171`（EXIT=1）。录制是事件真源的派生旁车，却没有与真源对账。
+
+| 维度 | 三仓真源行为 | code888 R930 前 | R930 后 |
+|---|---|---|---|
+| 权威真源 vs 派生面 | **codex**：rollout 行是唯一真源，`decode_rollout_line` 按类型解码、坏 payload 即 Err（`codex-rs/rollout/src/tests.rs:105-108`）；**opencode**：事件行是唯一真源，projector 把派生投影逐条对账并从真源修剪 stale parts（`packages/core/src/session/projector.ts:302-303` 删除 `existing.slice(content.length)` 的陈旧 ordinal）；**grok**：JSONL chat history 是唯一真源，不可解析行具名 warn + 保留 `*.corrupt`（`session/storage/jsonl/mod.rs:1075-1095`） | `.replay` 录制自成一档：只验自洽，不碰 events 真源；同 id 内容不同也报健康 | 真源重放后把同 id 折叠 JSON 交给录制 probe，逐字节对账；自洽但不同 = **error** `durable_mismatch`；录制不在当前消息窗 = **warn** `not_in_track` |
+| 派生残留语义 | **opencode** 投影由真源修剪；**codex/grok** 无独立旁车，不存在 stale 第三态 | 无区分：任何录制都当独立可验对象 | rewind/compaction 后录制仍在 ring 中是合法派生残留 → warn，不失败；同 id 内容不同才是数据说谎 → error（退出 2） |
+| 与严格回放入口分工 | 三家均以真源解码失败为硬错 | `replay --against-session` 已严格（not_in_track 也 exit 1），verify 不知道 | verify 做「健康体检 + 残留告警」，`--against-session` 保持严格 CI 门；两者共享 `MessageToJSON` + 首差字节口径 |
+
+**borrow / reject**：
+- **借** codex/grok 的「唯一真源 + 解码失败即不可信」、opencode 的「派生投影对账并按真源修剪 stale 行」：录制只能作为真源的派生旁车，不能自证健康。
+- **拒** 把 `not_in_track` 直接判 error：rewind/compaction 会合法留下旧录制（派生 ring），判 error 会让正常回滚后的 verify 永远红；warn 可见且不改变 `ok`，严格 CI 走 `replay --against-session`。
+- **拒** verify 自动删除/重写 stale 录制：R913 明确飞行记录不自动改写；本刀只报告。也拒用 `R.ErrorCount>0` 推断真源可修（R922 已单源 `EventSourceHasUnrepairable`）。
+- **不声称** 三家有同款体检命令：这里是「按真源对账派生缓存」原则的跨仓对齐，不是照搬某个 API。
+
+**证据落点**：`src/code888.session.flightrec.pas`（`FlightRecProbe` 可选 `ACompareJson` 与 `durable_mismatch at byte N`）、`src/code888.session.integrity.pas`（真源 id→JSON、`durable_mismatch` error / `not_in_track` warn、`headers_ok` 抑制）、`tests/session/test_session.lpr`（`R930 durable mismatch` / `R930 not in track`，R926 健康腿改生产折叠同形）。负控：不传真源 → durable 红；关 not_in_track 判据 → orphan 红；还原绿。真机：自洽改文 → verify EXIT=2 + `durable_mismatch at byte 171`，`replay --all` 仍 ok、`--against-session` 同字节失败；orphan → verify EXIT=0 + warn `not_in_track`，`--against-session` exit 1。
+
+### 3.54 FetchUrl 的 SSRF 后验与重定向接管（R931，2026-11-06）
+
+> 触发（真机）：`FetchDnsPostcheckAllows` 有定义、有纯测试，但 `ToolFetchUrl` 生产路从未调用；
+> 公网名解析到 10/8/127/169.254 仍会交给传输面。`TCoreHttpFetchTransport.Get` 还用
+> `HttpGetString` 自动跟随重定向，目标 host 不复核。补真机门测时又发现胖桥把
+> `TToolContext` 当 `TNetCtx` 调（重载 `@` 绑定先声明的窄签名），生产入口的
+> allowlist/profile 实际读成空值——不是 SSRF 绕过，而是所有受 allowlist 管理的 fetch
+> 被误拒；门测长期只走窄签名，未覆盖生产胖桥。
+
+| 维度 | 三仓真源行为 | code888 R931 前 | R931 后 |
+|---|---|---|---|
+| 解析后 SSRF | **grok**：`check_ssrf` 解析 host，任一非公网地址即拒；`allow_local` 只放显式回环主机，公名解出回环仍拒（`web_fetch/ssrf.rs:80-160`）；**opencode**：webfetch 每跳重跑权限 `check(next)`（`tool/plugin/webfetch.ts:88-102`）；**codex**：核心无 fetch 工具，私网目的策略在 exec sandbox/proxy 边界（`exec-server/process_sandbox.rs:132`、`runtime_options.rs:62-64`） | 纯函数在，生产路未接线；字面量内网可拒，具名公网名解析到内网不拒 | 工具入口在传输前解析并后验，字面量快拒、解析失败/空结果/任一非公网 IP 一律拒，传输零调用；无 `allow_local` 通路，显式回环也拒 |
+| 重定向 | **grok**：禁用自动跟随，手工循环，同 host 才继续，每跳先 `check_ssrf`；跨 host 返回 `CrossHostRedirect`（`web_fetch/client.rs:358-440`）；**opencode**：`redirect: "manual"` 手工循环，每跳先跑权限 `check(next)`，最多 10 跳（`webfetch.ts:75-105`） | core HTTP 自动跟随，目标 host 不经门/解析后验；allowlist/SSRF 实际只保护首跳 | `WithMaxRedirects(10)` + `WithRedirectPolicy`：精确同 host、拒绝 https→http 降级、每跳重跑 DNS 后验；跨 host/降级/预算耗尽一律 `rdStop`，3xx 由 `HttpEnsureSuccess` 具名失败 |
+| 入口类型安全 | 三仓均为单一入口签名，无重载互转 | `RegisterFatBridge(TOOL_FETCHURL, TToolInvoke(@ToolFetchUrl))` 在重载间误绑，`TToolContext` 内存按 `TNetCtx` 读，裁决面为空 | `AssembleFetchToolCtx` 显式 `NetCtxFromToolCtx` 后调用 `ToolFetchUrl(TNetCtx)`；胖桥只存适配器 |
+| 失败语义 | grok/opencode 均具名拒绝 | SSRF 后验缺席时请求照发；胖桥空 allowlist 报误导性的 `empty allowlist` | 拒绝具名（`non-public address` / `could not be resolved` / 3xx 状态失败），传输零调用可断言 |
+
+**borrow / reject**：
+- **借** grok 的「同 host 手工重定向 + 每跳 SSRF」与 opencode 的「`redirect: manual` + 每跳权限复核」；本仓取两者交集且更严：跨 host 不自动跟随（opencode 会复核后跨 host 跟随，grok 返回跨 host 结果，code888 直接 3xx 失败，交调用方重新发起新请求）。
+- **借** grok 的「`allow_local` 只放显式回环、公名解出回环仍拒」形状，但**本轮不接 `allow_local` 配置**：没有显式产品配置前一律 fail-closed，避免模型输入翻转本地访问。
+- **拒** 把代理/CDN 重定向当透明跟随：allowlist 是 host 级策略，自动跨 host 会把请求带到未授权主机。
+- **拒** 在本单元自写 DNS/套接字（core facade 单源）；解析用 `nextpas.core.net.NetResolveAll`。
+- **明确边界**：DNS 后验与真实连接各解析一次，是部分 TOCTOU 缓解，不声称 pin IP 连接；与 grok 文档自述一致。
+
+**证据落点**：`src/code888.tools.fetch.pas`（`SetFetchResolver` / `DefaultFetchResolve` / `FetchHostDnsAllows` / `FetchRedirectPolicy` / 传输重定向接线）、`src/code888.tools.assemble.pas`（`AssembleFetchToolCtx`）、`tests/tools/test_tools.lpr`（R931 三门 + R753 文面单源）。负控：移除入口后验 → DNS 腿红；移除策略后验 → 重定向 DNS 腿红；恢复重载直转 → 胖桥腿红；逐字节还原绿。真机：`https://10.0.0.5/secret` 在 workspace allowlist 命中后仍以 `endpoint resolves to a non-public address (SSRF guard)` 拒绝，工具结果具名、`session verify ok=true`。
+
+### 3.55 策略判定必须与传输共用 URL 解析语义（R932，2026-11-06）
+
+> 触发：code888 的 permission 用一手写 `NetEndpointFromInput` 判 allowlist，而传输面
+> 用 `nextpas.core.http.base.TUrl.Parse` 构造请求。两者对 userinfo/端口的顺序不同：
+> `https://allowed.com:443@evil.com/` 被策略判成 host=`allowed.com`，传输按 RFC 3986
+> 把 `allowed.com:443` 当 userinfo 连到 `evil.com`——allowlist 与 R931 DNS 后验同时被
+> 借道。反向还有 `https://user:123@allowed.com/` 把 host 判成 `user`（合法 URL 被误拒），
+> 以及 `https://[2001:db8::1]/` 的冒号被当端口分隔（IPv6 整体不可用）。
+
+| 维度 | 三仓真源行为 | code888 R932 前 | R932 后 |
+|---|---|---|---|
+| 策略与传输的 URL 解析 | **opencode**：`new URL(input.url)` 做 http(s) 断言与权限 `permission.assert`，重定向也用 `new URL(location, url)` 后再 `check(next)`——策略与 `HttpClientRequest` 共用 WHATWG `URL`（`tool/plugin/webfetch.ts:141-175`、`:88-102`）；**grok**：`url::Url::parse` 解析后取 `host_str()` 做 SSRF/同 host（`web_fetch/client.rs:297`、`:333`、`:447`），reqwest 用同一 `Url`；**codex**：API 侧统一 `url::Url::parse`（`codex-api/src/endpoint/models.rs:57`），没有策略侧自写 authority 拆分 | 策略手写 `NetEndpointFromInput`，传输用 core `TUrl.Parse`：userinfo/端口顺序不同 → 解析差异可把请求带到 allowlist 外主机 | `NetEndpointFromInput` 按 RFC 3986 重写：显式 scheme、authority 到首个 `/? #`、最后 `@` 剥 userinfo、再拆 host:port、IPv6 方括号、端口 0..65535；与 core 解析逐步同形 |
+| 漂移防护 | 三家共享一个解析器，结构上无漂移 | 两套解析器，无对账 | 门测 `R932 parser matches transport` 对 `TUrl.Parse` 逐 URL 对账 host/scheme/port；任一侧漂移即红（permission 不 `uses` core.http，模块边界保持不变） |
+| IPv6 条目 | 三家按标准 URL 语义处理 `[addr]` | `[2001:db8::1]` 被拆成 host=`[`，条目永不命中 | `[addr]` / `[addr]:port` / 裸 `addr`（仅 host）三形支持 |
+
+**borrow / reject**：
+- **借** opencode/grok/codex 的「策略与传输共用同一 URL 解析器/同一 host 取值」原则。
+- **拒** 为修此洞让 permission `uses nextpas.core.http*`：permission 是纯策略单元，`check-modules` 的出站白名单也不允许；改为 RFC 等价纯实现 + 与 core 解析的 parity 门测，既保持依赖方向又把漂移变成红灯。
+- **拒** 继续用「先拆端口再剥 userinfo」的启发式：userinfo 可含数字端口，任何基于字符形状的拆法都会与 RFC 解析分叉。
+- **不声称** 这是完整的 URL 规范化（IDN/百分号解码不在本轮）；策略只看同一解析器给出的 host，未规范化导致的拒绝是 over-block，不放行。
+
+**证据落点**：`src/code888.workspace.permission.pas`（`NetUrlTextFromInput` / RFC 3986 `NetEndpointFromInput` / IPv6-aware `NetEndpointMatchesEntry`）、`tests/workspace/permission/test_permission.lpr`（`R932 net authority parser` + `R932 parser matches transport`）。负控：首 `@` 拆分 → 两腿红；关闭 IPv6 条目分支 → authority 腿红；端口 0 呈现漂移 → parity 腿红；逐字节还原绿。真机形态：allowlist `allowed.com` 下 `https://allowed.com:443@evil.com/x` 现由 `FetchUrlAllowed` 直接拒绝（策略即传输同一 host）。
+
+### 3.56 外发脱敏的模式覆盖与测试临时目录唯一性（R933/R934，2026-11-07）
+
+> 触发一（R933）：`shared.redact` 只认「密钥键名 + 值」、Bearer、PEM。工具结果/
+> 提示词里裸出现的 `sk-proj-...`、`xai-...`、`AKIA...`、`ghp_...`、`glpat-...`、
+> `xoxb-...`、`AIza...`、裸 `eyJ...` JWT，以及 `https://user:pass@host` /
+> `?access_token=...` 会原样进入 `session export` 分享文档。
+> 触发二（R934，全量门真阻塞）：`test_session` 全量报 `ckpt fts missing rebuilds`
+> `expected 1 / actual 2`（再跑 `actual 3`）。查现场：`GetTempDir` 下 8301 个
+> `code888-ck*` 残留，每个 tag 恰好 292 个同批目录；两个碰撞目录的
+> `checkpoints.json` 有 2 / 3 个 `release notes`。根因是 `CkTempHome` 等
+> 170+ 处 `IntToStr(Random(1000000))` 命名临时 HOME，残留目录从不清理。
+> **R941 复核修正**：R934 当时把根因归为「`Randomize` 秒级种子导致同秒多进程序列相同」，
+> 该归因不准确——实测 5 次连跑 `test_checkpoint_wire` 每次 5 个新目录零同名，
+> 且 `fts-miss` 323 个旧格式目录名后缀 323 个唯一、零重复。真因是**随机空间只有
+> 100 万 + 残留目录从不清理**：累计运行次数上升后按生日悖论迟早复用同名
+> （1000 次采样碰撞概率 39%、2000 次 86%），同一目录在不同时间点累积状态
+> （实测两目录各有 2/3 个 checkpoint，其中一个两次相隔 13 小时）。R934 的
+> PID+tick+seq 修复方向正确、flaky 确实消除，但归因措辞以此为准。
+
+| 维度 | 三仓真源行为 | code888 修复前 | 修复后 |
+|---|---|---|---|
+| 脱敏模式覆盖 | **grok** `xai-grok-secrets/sanitizer.rs`：10 组 `LazyLock<Regex>`（vendor `sk[-_]`/`xai-` 20+、AWS `AKIA`/`ASIA`+16、GitHub `gh[opusr]_`/`github_pat_` 20+、GitLab/Slack 10+、Google `AIza`+35、PEM、Bearer、裸 JWT 三段、URL、secret-assignment 8+），`SENSITIVE_QUERY_PARAMS` 16 键，`redact_urls_in` 用 `url::Url::parse` 整段改写，`\b` 锚防 `task-`/`disk-`/`risk-` 误杀 | 仅 secret 键 + Bearer + PEM；裸 token / JWT / URL 凭据全漏 | R933 对齐 10 组等价阈值 + 词边界 + URL 整段优先（userinfo 标、敏感查询参数标值、benign 保留、恒保 JSON 合法）；secret-assignment 版本后缀归一是本仓超集 |
+| URL 脱敏形态 | **grok** `URL_REGEX=https?://[^\s"'<>(){}\[\],;`]+` 排除尾标点，`redact_url` 改 userinfo/password + 敏感 query；**opencode** `session/transfer.ts` 不做文本扫描，按 part 字段 `redact(kind,id,value)` 打标 `[redacted:kind:id]`；**codex** `attachment-store` 仅 Debug `fmt` 层 `<redacted>` | 行级扫描把 `&` 当值一部分的风险（旧 secret 键面）；URL 完全不处理 | URL 优先整段处理并跳段，避免通用 key 扫描跨 `&` 吞值；保留 host/path/片段/benign query |
+| 测试临时目录 | **codex** `tempfile::TempDir::new()`（`user_shell_cmd.rs:50`、`tool_lifecycle.rs:512`）；**grok** `tempfile::tempdir()`（`web_fetch/overflow.rs:335+`）；**opencode** 用 `mkdtemp`/唯一 id 的临时 fixture——每次运行唯一新目录，不会跨进程复用同名残留 | `Random(1000000)` 百万空间 + 残留不清理，累计按生日悖论复用同名 → checkpoint 累积、全量 flaky（R941 修正归因） | R934 单源 `TempHomeSuffix()`：PID + `GetTickCount64` + 进程内单调 `GTempSeq`，三因子唯一；`R934 temp home unique per call` 门测钉住（两次调用路径不同 + 携带 PID + fresh HOME） |
+
+**borrow / reject**：
+- **借** grok 的模式阈值、`\b` 词边界、敏感查询参数名单、URL 整段改写顺序；**本仓实现不用正则引擎**（core 无正则 facade 供本单元），用等长扫描 + 词边界纯函数，阈值逐一对齐，词边界与长度门由 `prefix lookalikes kept` 负控钉死。
+- **借** opencode/grok/codex 的「每次运行唯一临时目录」原则；**拒** 继续用 `Random` 命名 + 依赖 `Randomize` 时间种子。
+- **拒** 把脱敏做成 part-schema 耦合（opencode 形态）：本仓行级文本脱敏不跟踪 part 类型，保持 `events.jsonl` 任意内容都能兜底。
+- **拒** 让 `shared.redact` `uses` core.http 或 core.regex：保持纯策略/纯文本边界与 `check-modules` 出站白名单不变。
+- **不声称** 覆盖所有厂商前缀（如 Stripe `sk_live_` 已被 `sk_`+20 覆盖，但新厂商需按 grok 表增量登记）；也不声称拦截 URL 路径中的密钥（仅 userinfo + 敏感 query），路径泄露需调用方另行约束。
+
+**证据落点**：`src/code888.shared.redact.pas`（`TryVendorTokenAt` / `TryRedactUrlAt` / `RedactQuery` / URL 优先跳段 / vendor 扫描接线）、`tests/session/test_session.lpr`（`R933 redact vendor keys and urls`、`R933 export redacts vendor+url`、`R934 temp home unique per call` + 122 处临时 HOME 命名收敛）。R933 负控：关 vendor 扫描 → openai 腿红；关 URL 块 → url password 腿红；删词边界 → `prefix lookalikes kept` 红；跳过 `RedactQuery` → `access_token gone` 红；关 vendor 扫描 → export 端到端腿 `vendor key absent` 红；逐字节还原绿。R934 失败优先：旧命名 + guard → `path carries pid` 红；负控去 PID / 去单调计数分别红；逐字节还原绿；`fts-miss` 腿连续 5 次 + 全量连续 3 次 **251/0/0**，旧格式 292 个残留目录不再被复用。
+
+### 3.57 URL 脱敏的 IPv6 authority 边界（R935，2026-11-07）
+
+> 触发：R933 让 `SanitizeText` 对 URL 整段优先处理，但 `UrlEndAt` 把 `[`/`]`
+> 一律当 URL 终止符（沿用 grok `URL_REGEX` 的边界）。对 IPv6 字面量 URL
+> `https://[2001:db8::1]/x?state=...` 会在 `[` 处截断到只剩 `https://`，
+> 回退通用 secret 键扫描。实测 `IsSensitiveQueryKey`（17 键）与 `IsSecretKey`
+> （24 词干）的差集 10 键——`state` / `code` / `id_token` / `assertion` /
+> `auth` / `key` / `session_id` / `subject_token` / `code_verifier` /
+> `requested_token`——只在 URL 专用名单里，通用扫描不认，因此原样进导出文档。
+> 门测 `R935 redact ipv6 url query` 首红 `ipv6 url state gone`。
+
+| 维度 | 三仓真源行为 | code888 R935 前 | R935 后 |
+|---|---|---|---|
+| URL 匹配边界 | **grok** `sanitizer.rs:73` `URL_REGEX = https?://[^\s"'<>(){}\[\],;`]+` 明确排除 `[`/`]`，IPv6 字面量在 `[` 处截断；其 `redact_url` 再用 `url::Url::parse` 结构化清空 userinfo/fragment + 按名单标值——**结构化解析本身支持 IPv6，切断发生在正则层** | `UrlEndAt` 同样把 `[`/`]` 当边界，且无二次结构化解析，截断后直接回退 | `UrlEndAt` 对 authority 段内的方括号感知：`://` **之后**到首个 `/ ? #` 之前，`[` 开启、配对 `]` 关闭；段外方括号仍是边界；畸形未闭合（遇空白/引号/反斜杠）退出方括号模式 fail-closed，不吞 JSON 结构。`TryRedactUrlAt` 已能解析 `[addr]` authority（R932 同形），无需第二套解析 |
+| 结构化 URL 脱敏 | **codex** `sanitized_websocket_url`（`tui/status/remote_connection.rs:162`）用 `Url::parse` 清空 userinfo/query/fragment；`SanitizedGitUrl`（`protocol/src/sanitized_git_url.rs:57+`）**显式处理 IPv6 方括号**（注释："gix mistakes an IPv6 address's first colon for the SCP path separator when a username comes before the bracketed host"，用 `strip_prefix('[')` + `split_once("]:")` 重建 `ssh://user@[host]/`）——结构化解析天然认 `[addr]` | 无结构化层，纯文本扫描 | 保持纯文本单源（不 `uses` core.http），但把 authority 方括号语义补齐到与结构化解析同形；这是**超越 grok 正则边界**的一刀 |
+| 按 part 打标 | **opencode** `session/transfer.ts:208-216` `redact(kind,id,value)` 对整个字段打标，不做 URL 文本扫描，无此边界 | 行级文本脱敏，不跟踪 part 类型 | 不变（拒 part-schema 耦合，保持 `events.jsonl` 任意内容兜底） |
+
+**borrow / reject**：
+- **借** codex 结构化解析的「IPv6 方括号属 authority」语义与 grok 的模式覆盖；**修** grok 正则把 `[]` 无差别排除导致的 IPv6 截断。
+- **拒** 为补此洞引入 `core.http` 的 `TUrl.Parse`（`shared.redact` 是纯文本底座，`check-modules` 出站白名单不放行）；改为单源 `UrlEndAt` 内的 authority 方括号状态机，与 `TryRedactUrlAt` 已有 `[addr]` 解析同形。
+- **拒** 把 `[`/`]` 全局从边界集合移除：Markdown 链接（方括号标题 + 圆括号目标）、JSON 数组、孤立尾括号必须仍是终止符；只有 authority 段内的配对方括号才豁免。
+- **不声称** 覆盖 URL 路径内密钥或百分号编码键值；本轮只保证 authority/userinfo/query 三段与结构化解析同形。
+
+**证据落点**：`src/code888.shared.redact.pas`（`UrlEndAt` authority 方括号状态机：从 `SchemeEnd+1` 起扫、配对 `]`、畸形退出）、`tests/session/test_session.lpr`（`R935 redact ipv6 url query`：4 个差集键 + userinfo + JSON 行形 + 普通 URL/Markdown 正控 + 畸形未闭合不吞 JSON 结构）。负控：① 关方括号感知 → `ipv6 url state gone` 红；② authority 扫描退回 `AStart`（`://` 斜杠误关 authority）→ 同腿红；③ 去掉畸形 fail-closed 分支 → `malformed ipv6 keeps JSON valid` 红；逐字节还原绿。实现首版因 authority 起点含 `://` 自身斜杠失效（探针 `DBGURL J=13 raw=[https://]`），修正起点后 `J` 吃到完整 URL、`N=2`、`state`/`code` 标而 `user=bob`/IPv6 host/fragment 保留。
+
+### 3.58 状态行命令输出/错误面的到货消毒必须双面（R936，2026-11-07）
+
+> 触发：审计 `tui.statusproc` 的 `SanitizeText` 消费面，发现 K107 只覆盖
+> `FinishRun(AText, AErr)` 的 `AText`：`FPendText := SanitizeText(AText, N)`
+> 但 `FPendErr := AErr` 原样落地；`AbsorbLocked` 首败时把
+> `'cmd_err=' + FPendErr` 直接画到 `FDisplay`（TUI 状态行，会进终端/截图/
+> 日志采集）。生产 `StatusCmdExecute` 的 `AErr` 多为固定文本
+> （`StatusExitText`/`StatusTimedOutText`），但注入式 `LExec` 与公开执行面
+> 可传任意含凭据的 stderr/`E`。门测 `R936 finish run redacts error` 首红
+> `stderr url credentials redacted`。
+
+| 维度 | 三仓真源行为 | code888 R936 前 | R936 后 |
+|---|---|---|---|
+| 命令输出脱敏 | **grok** `xai-grok-pager/src/plugin_cmd.rs:771/786` 把 `out.stderr` 原样 `bail!("... {}", String::from_utf8_lossy(&out.stderr))` 进错误面，无消毒；其 `xai-grok-secrets/sanitizer.rs` 是导出/JSON 面，**未在命令输出面复用** | K107 只脱敏 `AText`（首行 stdout），错误面 `AErr` 不脱敏 | `FinishRun` 对 `AText` 与 `AErr` 双字段同门 `SanitizeText`；所有进入 `FDisplay` 的文本都过同一门 |
+| 状态行形态 | **opencode** `packages/core/src` 无 statusline 命令输出文本扫描；**codex** `tui/src/status/tests.rs:188` 的 `sanitize_directory` 只替换**测试快照**里的目录路径，不是产品脱敏 | 输出面已有到货消毒（K107，比三仓严） | 保持行级文本脱敏不跟踪 part/字段语义，但把「到货」定义为两个字段，不赌上游干净 |
+| 单源 | 三仓均无统一「外发命令输出消毒门」 | `shared.redact` 已是 `session.export` / `permission` / `statusproc` 三方单源，但 statusproc 只用了半个面 | 复用同一 `SanitizeText`，零新扫描器、零新依赖边、零新执行路径 |
+
+**borrow / reject**：
+- **借** 本仓 K107 的「入库前到货消毒」原则（三仓里更严的一面），把它补齐到错误字段；**拒** 学 grok 把 stderr 原样拼进错误面。
+- **拒** 以「生产 `AErr` 目前只有固定文本」为由跳过：`FDisplay` 是外发面，`LExec` 注入点与 `StatusCmdExecute` 公开面都可能带用户数据，defense-in-depth 要求两个字段同门。
+- **拒** 新增第二个脱敏函数或状态机：两次 `SanitizeText` 调用共用同一纯函数与同一标记，计数各独立但不参与判定。
+- **不声称** 拦截 ANSI 转义注入（`StatusStripEscapes` 只作用于 `AText` 首行，错误面不在本轮范围）；本轮只保证凭据不因 `AErr` 泄露。
+
+**证据落点**：`src/code888.tui.statusproc.pas`（`TStatusCmdRunner.FinishRun`）、`tests/tui/test_statusproc.lpr`（`R936 finish run redacts error`：首败落地 + `cmd_err=` 样式保留 + URL 凭据/secret 零出现 + marker）。负控：① 恢复 `FPendErr := AErr` → R936 腿红；② 移除 `AText` 脱敏 → 既有 K107 腿红（证明两半各自被钉住）；逐字节还原 `test_statusproc` **27/0/0**。
+
+### 3.59 脱敏扫描的热路径预筛（R937，2026-11-08）
+
+> 触发（实测，非推测）：R933 在 `SanitizeText` 主循环每个未跳过字符调用
+> `TryVendorTokenAt`（内部无条件 `Copy(S,APos,11)` 分配 11 字节前缀），
+> 每个 `IsWordChar` 词调用 `IsSecretKey(Copy(Slow,I,J-I))`（再分配词串 +
+> `StripSecretVersionSuffix`）。落 `benchmarks/shared/bench_redact.lpr`
+> （core.bench 单源、1.3MB 与活会话同形 JSON 语料）实测干净文本
+> **149ms**、活会话 11MB 量级约 1.3s 纯扫描开销。R933/R935/R936 只验证
+> 正确性，未量测它引入的分配放大。
+
+| 维度 | 三仓真源行为 | code888 R937 前 | R937 后 |
+|---|---|---|---|
+| 预筛架构 | **grok** `sanitizer.rs:76-100` 用 `RegexSet MATCH_ANY.is_match(input)` 做**整串级**预筛：10 组模式无一可能命中即 `Cow::Borrowed(input)` 零分配返回；命中后才逐组 `replace_all`。先便宜排除、再做重活 | 逐字符扫描，无预筛；每个字符/词都分配临时串 | 三处**词首快门**：vendor 前缀首字母 `s/x/A/g/e`、secret-key 词干首字母 `a/c/p/r/s/t/x`、Bearer `b`；集合外直接短路。与 grok 的「先便宜排除」同思想，但粒度是单字符而非整串（本仓无正则引擎、且必须逐行做 JSON 安全替换） |
+| 依赖纪律 | grok 依赖 `regex` crate（RegexSet 编译期缓存）；**codex** 与 **opencode** 均无文本脱敏热路径（前者只结构化 URL 脱敏、后者按 part 字段打标） | `shared.redact` 不 `uses` core.http/core.regex（模块边界），纯扫描 | 不变：零新依赖边、零新公开 API，快门只是主循环内的 `case`/`in` 判定 |
+| 回归证据 | grok 以单测钉模式形状、无吞吐门 | 无 bench，只有正确性门测 | `make bench-redact` 落仓库（core.bench `BENCHSTAT` 出口 + 终态完整性门：干净语料零脱敏且逐字节相同）；关两处主快门 A/B：clean **149.6ms→421.5ms**、mixed **150.1ms→425.1ms**（2.8x）。`R937 vendor prefix gate equivalence` 用 12 条前缀 + 7 个词首 + 版本后缀 + Bearer 钉住结果等价：漏 `a` 红 `a initial key redacted`、漏 `e` 红 JWT `case 11`。 |
+
+**borrow / reject**：
+- **借** grok `MATCH_ANY` 的「先便宜排除、再做重活」原则；**拒** 引入 `regex` crate/整串 RegexSet——本单元是纯文本底座，`check-modules` 出站白名单不放行，且行级替换必须保持 JSON 合法，整串预筛无法替代逐字符推进。
+- **拒** 为测试扩公开 API（导出首字母集合/函数）：改用**行为等价门测**（漏字母即红）+ **可复现 bench**（core.bench 单源，不手写计时器）双证据，接口面不变。
+- **拒** 过度优化：Bearer `b` 快门 A/B 仅 ~4ms（噪声边缘，方向一致且零风险），如实标注收益而不夸大；`Lowercase(S)` 全量小写副本与 `B.AppendChar` 是固定成本，不在本轮动。
+- **不声称** 这改变任何脱敏结果：R933/R935/R936 全部语料与既有 7 条 sanitize 腿逐字节等价，`test_session` 253/0/0、`test_statusproc` 27/0/0。
+
+**证据落点**：`src/code888.shared.redact.pas`（三处词首快门）、`benchmarks/shared/bench_redact.lpr` + `Makefile` `bench-redact` 目标、`tests/session/test_session.lpr`（`R937 vendor prefix gate equivalence`）。负控：关 vendor+secret-key 快门 → bench 2.8x 退化；快门漏 `a`/漏 `e` → 门测分别红；逐字节还原绿。
+
+### 3.60 「合法但不脱敏」的门测覆盖缺口（R940，2026-11-08）
+
+> 触发（真机探针，非推测）：R935 让 `UrlEndAt` 对 authority 内的 IPv6
+> 方括号感知，并给畸形未闭合 `InBracket` 加了 fail-closed 退出分支；但
+> `R935 redact ipv6 url query` 对畸形 case 只断言 `TryJsonParse(Out, Doc)`
+> **合法**，未断言秘密零出现。用 `r940probe` 实测当前实现其实脱敏正确
+> （`https://[2001:db8::1?state=STE` → `state=[redacted]`、n=1、benign 保留），
+> 但这是「实现碰巧更强、门测没钉住」——若未来有人把 fail-closed 改成
+> 「保 JSON 结构但不脱敏」，原门测不会红。属**测试完整性**缺口，不是
+> 生产漏洞；本刀只补门，不改生产代码。
+
+| 维度 | 三仓真源行为 | code888 R940 前 | R940 后 |
+|---|---|---|---|
+| 畸形 URL 边界 | **grok** `sanitizer.rs:73` `URL_REGEX` 把 `[`/`]` 一律排除，畸形 `[` 在字符类处直接截断（不会吞并后续 JSON），随后 `url::Url::parse` 失败即原样返回；**codex** 结构化 `Url::parse` 对畸形输入返 `Err` 直接不脱敏；**opencode** 按 part 字段打标，无 URL 文本扫描 | `UrlEndAt` 已修（R935）且实现正确，但门测只钉「JSON 合法」这一面 | `R940 malformed ipv6 query redacted` **独立腿**钉住双面：`TryJsonParse` 合法 + `STE`/`CDE` 零出现 + marker + benign/尾文本保留；正控闭合方括号仍按 R935 |
+| 负控粒度 | 三仓以单测钉模式形状，无「保结构但泄密」专用反例 | 畸形断言寄生在 R935 腿里，FPC 按断言顺序停，负控总先红在第一条正常 URL 腿，畸形断言从未被独立验证 | 拆成独立 `T.Test`；NC-A（从 URL 名单移除 `state`、保 JSON 只泄密）→ 红 `R940 malformed state gone`；NC-B（畸形分支改成吞并、破坏结构）→ 红 `R940 malformed keeps JSON valid`；逐字节还原绿 |
+
+**borrow / reject**：
+- **借** grok「畸形输入不吞并结构」的 fail-closed 形状（R935 已实现）；**拒** 把「保 JSON 合法」当脱敏成功的充分证据——合法但泄密是外发面最隐蔽的失败。
+- **拒** 把断言继续寄生在 R935 腿里：框架按序停会让后置断言永不被负控覆盖，独立腿是「可回归」的前提。
+- **不声称** 修了生产漏洞：`r940probe` 与 session 全量都证明当前 `SanitizeText` 行为正确，本刀只把既有正确行为钉成门。
+
+**证据落点**：`tests/session/test_session.lpr`（`R940 malformed ipv6 query redacted`，新增独立腿 + 注册）；生产代码零改动。负控 NC-A / NC-B 各精确红一条、还原绿；`test_session` **254/0/0**（+1）。
+
+### 3.61 测试临时目录收敛到 core 原子单源（R941，2026-11-08）
+
+> 触发：R934 只修了 `tests/session/test_session.lpr`，全仓静态扫描发现
+> **9 个测试文件仍有 42 处** `IntToStr(Random(1000000))` /
+> `IntToStr(Integer(GetTickCount64 mod 1000000))` 命名的临时 HOME
+> （`tests/phase1`、`tests/runtime`、`tests/tui` 各文件 + `test_session.lpr`
+> 漏网的 `FRDir`）。`code888-ckwire-*` 已有 355 个残留目录。
+> 同轮复核还**修正了 R934 的错误归因**：实测 5 次连跑
+> `test_checkpoint_wire` 每次 5 个新目录零同名、`fts-miss` 323 个旧格式目录
+> 后缀 323 个唯一零重复，故非「`Randomize` 秒级种子同秒多进程序列相同」；
+> 真因是百万随机空间 + 残留不清理，累计按生日悖论复用（1000 次 39%、
+> 2000 次 86%），同一目录在不同时间点累积状态（实测两目录各 2/3 个
+> checkpoint，其中一对相隔 13 小时）。R934 修复方向正确，文档归因以此为准。
+
+| 维度 | 三仓真源行为 | code888 R941 前 | R941 后 |
+|---|---|---|---|
+| 临时目录创建 | **codex** `tempfile::TempDir::new()`（`user_shell_cmd.rs:50`）、**grok** `tempfile::tempdir()`（`web_fetch/overflow.rs:335/369`）、**opencode** `mkdtemp`/唯一 id 临时 fixture——OS 熵随机名 + 原子创建、每次唯一 | 手写 `PathJoin2(GetTempDir, tag + Random(1000000))`：百万空间、非原子、残留不清理；R934 仅 `test_session.lpr` 换成手工 PID+tick+seq | 全仓收敛到 core `nextpas.core.fs.TempDir('', '<tag>-')` 单源：`TempUniqueToken` = `platform_random_bytes(8)` → 16 hex（64 bit OS 熵，随机源失败 fail-closed），`FsTempDir` 用 `platform_file_mkdir` **O_EXCL 原子创建 + 32 次重采样**；本仓 `test_terminal`/`test_worktree`/`test_git` 早有此惯例 |
+| 架构 | 三仓各用语言/库单源，不在测试内复制命名逻辑 | 每文件自拼路径 + 各自 `Randomize`，R934 又引入第二个手工 helper（`TempHomeSuffix`） | 42 处替换成同一个 core facade 调用；`scripts/check-test-tempdir.sh` 静态门（剥注释后逐行点名）接 `test-inner` + `check` 依赖链，杜绝复发；`TempHomeSuffix()` 保留（已被 R934 门测钉住且非随机，不动） |
+| 归因纪律 | — | R934 文档写「秒级种子」 | 用真机统计否证旧归因并改文档，不把未经证实的因果写进台账 |
+
+**borrow / reject**：
+- **借** codex/grok `tempfile` 的「OS 熵 + 原子创建」语义，用 core 已有的 `TempDir` 落地（不新造 helper、不引新依赖边）。
+- **拒** 把 R934 的手工 `TempHomeSuffix()` 复制到其余 9 个文件（每个 program 各一份 = 第二套实现）；**拒** 继续用 `Random`/`GetTickCount64 mod` 之类有限空间命名。
+- **拒** 为「统一」去改已被 R934 门测钉住的 `TempHomeSuffix()`：它带 PID+tick+seq，非随机、等价安全，改它属游离重构；静态门的禁形只针对 `Random(` / `GetTickCount64 mod`，不误伤它。
+- **不声称** 修了生产漏洞：这纯是测试隔离基础设施；`TempDir` 会先创建目录，原代码后续的 `MkdirAll` / `if Exists then RemoveAll` 幂等无害（逐个编译 + 全量跑通已证）。
+
+**范围边界**：静态门只禁两类「跨运行随机 HOME 根」；全仓另有 67 处 `IntToStr(GetTickCount64 mod <N>)`（无 `Integer()` 包装）是 `CfgBase()`/`TestTmpRoot()` 固定基目录下的子目录，影响面不同，登记为 R942 按真机证据另刀裁决，不在本轮虚报覆盖。主复合门 POST 首轮 `POST_RC=2` 曾疑似残留串扰，真机否证（1252 个 daemon 残留零重名、`test_daemon` 单跑 85/0/0、POST 隔离重跑 RC=0/14 套件），属既有负载 flaky、与 R941 无关。
+
+**证据落点**：`scripts/check-test-tempdir.sh`（新门，注释写明边界）+ `Makefile`（`check-test-tempdir` 目标 + `test-inner`/`check` 依赖 + `.PHONY`）、9 个 `tests/**/*.lpr`（42 处替换）。失败优先：新门实现前 **RED_RC=1** 点名 8 文件；替换后 `GATE_RC=0`、两类禁形残留 0。负控：恢复一行 `Random(1000000)` → 门精确点名文件+行红，还原绿。8 个受影响二进制全部编译通过（`BUILD_RC=0`），`test_session` **254/0/0**、`test_phase1` **235/0/0**、`test_checkpoint_wire` **7/0/0**、`test_journal` **19/0/0**、`test_loop` **128/0/0**、`test_tui_session` **240/0/0**、`roster_probe`/`fork_picker_probe` 编译通过。
+
+### 3.62 MCP tools/list 的非对象 inputSchema 必须 fail-closed（R942，2026-11-08，跨仓反哺）
+
+> 触发（登记多轮、本轮核真源码后落地）：core `nextpas.core.agent.tools.mcp.pas`
+> `ParseToolsList` 只在 `V.IsObject` 时赋 `InputSchemaJson`，其余形态
+> （串/数组/null/数/布尔）静默留空——而 `TMcpToolDef.InputSchemaJson` 的空
+> 语义恰是「无 schema 约束」。code888 `tools.mcp.wire.pas:409` 只透传
+> `LDefs[I]`，区分在到达任何策略层之前就丢失：一个本该受限的远端工具会被
+> 当作无约束注册（fail-open）。
+
+| 维度 | 三仓真源行为 | 修复前 | R942 后 |
+|---|---|---|---|
+| 远端 schema 类型门 | **codex** `codex-rs/tui/src/dynamic_tools_mcp.rs:279` `serde_json::from_value::<JsonObject>(function.input_schema).map_err(\|e\| McpError::internal_error(...))?` → 非对象即具名 Err；**opencode** `packages/core/src/tool/mcp.ts:54` `inputSchema ?? {type:"object",properties:{}}` + `aisdk.ts:683` `as JSONSchema7` 强转（不校验）；**grok** `crates/codegen/xai-grok-mcp/src/servers.rs:4487-4497` `to_value` 后 `as_object_mut()` 补 type/properties、非对象 `unwrap_or_else` 退化成 `type:object`（静默归一） | core 静默留空，`wire` 无法区分「远端没给」/「远端给坏」 | `V.IsValid and (not V.IsObject)` → `EAgentError(aecProtocol, 'mcp: tool inputSchema not an object')`，与同函数 `name` 缺失 / `entry not an object` 同形；字段缺席仍为空 = 无约束 |
+| 跨仓纪律 | 三仓均为单仓内改；本仓 bridge §2.4「core 有问题就开 worktree 反哺、修好合回 main」 | 此前笼统登记为「外部阻塞」，未核查 | 从干净 main rev `e2cdddcdaa` 开 `task/mcp-schema-20261108` 独立 worktree（不碰 main 的他人在途脏文件）；失败优先/负控/focused/hygiene 后提交 `4af146ddfa`；消费 worktree 只 cherry-pick 该刀为 `85a6344e69`（整仓快进会因 main 在途 `e2cdddcdaa` 引入 FPC `git.native.repo.pas:149` 内部编译错，已实测并规避） |
+
+**borrow / reject**：
+- **借** codex 的「非对象 → 具名协议错误」形状，并与本函数既有协议门（缺 name / 非对象 entry）保持一致。
+- **拒** opencode 的空对象兜底与 `as` 强转、**拒** grok 的静默归一：发现期的远端协议违约必须可诊断，不能悄悄变成「无约束」。
+- **拒** 在 core main 本体（有他人在途改动）直接改；**拒** 把整个 main 快进带进消费检出（实测引入不兼容编译器错误），只 cherry-pick 本刀。
+- **不声称** 合回 core main：任务分支 `4af146ddfa` 待 `landing/<task>-20261108` + `make landing-check` + `--ff-only`；消费检出 `85a6344e69` 是等价 cherry-pick，landing 后按正常跟随刷新。
+
+**证据落点（R943 修正）**：core 任务分支 `4af146ddfa`（`ParseToolsList` + `TMcpToolDef` 注释 + `test_transcend` 门测 mode 4/5/6/7）**仍在任务分支、未 landing 回 core main**；当时把消费 worktree cherry-pick 到 `85a6344e69` 并写成「消费链落地」，但那是 detached HEAD 上的**本地游离状态，不随 code888 提交分发**，别人 clone 本仓拿不到。R943 已把消费 worktree 复位到 `e995e31284`（`check-core` PASS、dirty 0），本节此前「消费链落地」「code888 全绿」只描述当时本地验证环境，**不构成 code888 产品交付**。真正落在 code888 仓库里的修复是 §3.63 的 `SetToolDir` 类型门。core 侧 focused 证据仍有效：`test_transcend` 42/0/0、`test_mcp_transport` 10/0/0、`hygiene` PASS；失败优先旧实现红 41/1/0、负控恢复旧实现再红、还原绿。
+
+### 3.63 坏 schema 必须在本仓入口拒收，而不是等 core 反哺（R943，2026-11-08）
+
+> 触发（用户质疑"那些改动跟你什么关系"后核查）：R942 把代码改在 core
+> 任务分支 + 本地 cherry-pick 的消费检出，code888 仓库 `ce2d2555` 只有
+> 3 个文档文件、`src/` 零改动——**修复根本不随本仓分发**。回到本仓链路
+> 实查：`tools.mcp.assemble.McpSchemaOrEmpty` 把空/坏 `InputSchemaJson`
+> 一律静默退化成 `'{}'`（无约束对象）并照常注册；`TMcpStore.SetToolDir`
+> 是坏值落库前的最后入口，旧实现只校验 `McpCheckName`，不校验 schema
+> 类型。因此**无论 core 修不修**，只要 `InputSchemaJson` 拿到非空坏值，
+> code888 都会把远端协议违约伪装成「工具本无参数约束」。
+
+| 维度 | 三仓真源行为 | code888 R943 前 | R943 后 |
+|---|---|---|---|
+| 工具目录入口校验 | **codex** `dynamic_tools_mcp.rs:279` `from_value::<JsonObject>` 非对象即具名 Err（发现期拒）；**opencode** `mcp.ts:54` 空对象兜底；**grok** `servers.rs:4487` 静默归一 | `SetToolDir` 只校验 Name；`McpSchemaOrEmpty` 对非空非对象静默 `Exit('{}')`、零告警 | `SetToolDir` 加 `McpToolSchemaValid`：空串（远端未给）或合法 JSON 对象才收，其余 **False 拒整批、不部分落库**；与 `McpCheckName` 失败同形。`McpSchemaOrEmpty` 的 `{}` 兜底仍保留给合法的「字段缺席」 |
+| 依赖方向 | 三仓均在各自进程内校验 | R942 试图靠 core 反哺 + detached cherry-pick（游离、不分发） | **零 core 依赖**：修复在 code888 `src/code888.tools.mcp.store.pas`，随本仓提交走；core 任务分支 `4af146ddfa` 保留为独立反哺证据，待 landing 窗口，二者不互相冒充 |
+
+**borrow / reject**：
+- **借** codex「非对象即拒」的 fail-closed 形状，落在**本仓自己的入口**（`SetToolDir`），与 R942 的 core 修复互补而非替代。
+- **拒** 把本地 worktree 状态当产品交付；**拒** 把「远端没给 schema（空串）」也判违规（那是合法无约束，由 `McpSchemaOrEmpty` 兜底）。
+- **拒** 部分落库：坏值出现即整批 False，避免同批里一半工具注册、一半静默无约束。
+- **不声称** 修了 core 已静默丢弃的信息：老 core 把非对象 schema 压成空串时，本仓看到的是「字段缺席」，与真实缺席不可区分——这一层仍依赖 core landing（`4af146ddfa`）才能彻底解决；R943 保证的是**任何进入 `SetToolDir` 的非空坏值都不可能落库并被静默注册**。
+
+**证据落点**：`src/code888.tools.mcp.store.pas`（`McpToolSchemaValid` + `SetToolDir` 门）、`tests/tools/test_tools.lpr`（`R943 set tool dir rejects bad schema`：对象/空串正控 + 串/数组/null/坏 JSON 四腿拒 + 拒后旧目录不覆写）。失败优先首红 `string schema refused`；负控① 类型门恒真 ② 只认非空不校验类型 → 均红；逐字节还原绿。`test_tools` **394/0/0**、`ttest_entries=3548`。core 任务分支与消费检出状态见 §3.62 修正注记。
 
 ## 6. 修订
 

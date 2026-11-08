@@ -15192,3 +15192,726 @@
 - **`semanticTokens/range` 显式不做（架构裁决，非遗漏）**：`LspInitializeParams` 已声明 `requests.range=false`；本模块是「文档级单帧 + 驻留触发 + 单槽」模型，视口级 range 会引入第二套帧/请求模型，与 1MiB 热路径与默认关零开销冲突；卡片目标形态与整改方案均只要求 `full|delta`。拒绝游离功能。
 - **过程噪声（如实记账）**：中途 FPC 因并行写者（另一 core 工作树的 `ppcx64` 进程）共享编译缓存竞态，在无关的 core git 单元抛 `EAccessViolation`；等待后重编译通过，非本仓源码问题。`/tmp` 本轮从 1.6M 恢复到 7.1G 可用；所有负控备份继续放在工作区 `.neg_bak/`，提交前删除。
 - 结论：T6.4 卡片三项降级（init 原文 / delta 编排 / inlay 实际绘制）全部闭环，且每项都有像素级或精确负控证据；剩余唯一未做项有明确架构理由。
+
+## R913 — 会话完整性体检显式修复（2026-11-05）
+
+- 时间：开始 2026-11-05 21:00，结束 2026-11-05 22:30。
+- 目标：三仓审计确认 codex（坏尾只补换行不截断）、opencode（无 repair）、grok（坏行只跳过、无会话修复）都没有产品级会话修复命令。R910/R912 已把损坏变可见且零写；本刀闭环成「默认零写、显式批准才修」的 `session verify` 修复模式。
+- 设计：**只修可证明安全两类**，其余一律 fail-closed 拒修。① 无尾换行的半写尾行：前缀逐行经生产 `protocol.TryEventFromJSON` 校验 → 先写 `events.jsonl.corrupt` 原子备份 → 原子写回完整前缀（截断半写字节；拒 codex「补换行」那会把半写固化成完整非法行）；② 坏/stale 派生 `events.idx`：先写 `events.idx.corrupt` 备份再 `ReplayIndexDrop`，下次普通装载重建。`--repair-plan` = dry-run 零写，`--apply` 才写；两旗标互斥、重复即 1。拒修：中段坏行 / 完整但非法尾行 / 真源缺失 / 前缀不可解析 / 备份已存在 / 写失败 → 具名 `refuse repair` 且退出 2。不改 meta 漂移 / journal 坏行 / 飞行记录坏头 / 中段事件坏行（要么需用户决策，要么不可从真源安全重建）。
+- 改动：
+  - `src/code888.session.integrity.pas`：新增 `TIntegrityRepairAction` + `SessionIntegrityRepair` / `PlanTornTail` / `PlanIndex` / `IsTornTailShape` / `EventSourceHasUnrepairable`。**owner 层 fail-closed** 是同刀补的：初版只有 CLI 用 `R.ErrorCount>0` 兜住中段坏行，门测 `unparseable prefix refuses repair` 曾 242/1/0 变红，补 owner 前置扫描后转绿。
+  - `src/code888.cli.parse.pas`：新增 `ParseVerifyOptions`（剔除两旗标后复用 `ParseStateOptions` strict 族，不复制一份会话解析）。
+  - `src/code888.cli.sessionops.pas`：新增 `IntegrityRepairJson` / `PrintRepairPlain` / `CliSessionVerify` 修复分支（体检报告后执行、apply 后复跑只读体检、`R.ErrorCount>0` 拒修守卫）；两个 helper 用 `forward` 声明，避免与 `CliSessionVerify` 的定义顺序耦合。
+  - `src/code888.cli.format.pas`：help 增 `--repair-plan` / `--apply` 说明。
+  - `scripts/check_cli_contract.py`：新增 `probe_verify_repair_flags`（互斥 / 重复 `--apply` / 重复 `--repair-plan` 具名拒绝，rc=1）。
+  - `tests/session/test_session.lpr`：+1（dry-run 零写字节级不变、apply 后备份保留且 post-verify 零 warning、中段坏行拒修）、`tests/phase1/test_phase1.lpr`：+1（旗标互斥/重复/未知项矩阵）。
+- 验证：
+  - `test_session` **243 passed / 0 failed / 0 skipped**（+1）；`test_phase1` **228 passed / 0 failed / 0 skipped**（+1）；`ttest_entries=3502`。
+  - 真机正控：注入半写尾行 + `CORRUPT-IDX` → `--repair-plan` 输出两条 `applied=FALSE` + `dry-run only`，全目录 `size+mtime_ns+SHA256` 快照 **identical=True**；`--apply` 两条 `applied=TRUE`、post-verify `ok=True warnings=0 errors=0`、`events.idx` 已删、`events.jsonl` 以 `\n` 结束、`events.idx.corrupt` 与 `events.jsonl.corrupt` 均保留。
+  - 真机负控：中段坏行 `{"broken":` → `--repair-plan` 明确 `error: session verify: repair refused: event source has unrepairable findings; no safe repair` **退出 2**；`--repair-plan --apply` → **1**（`mutually exclusive`）；`--apply --apply` → **1**（`duplicate --apply`）。
+  - `make check-modules` enforce PASS（edges=2946/2946，新增 `nextpas.core.bytes.ops` / `nextpas.core.path` 已 regen 登记）、`make docs-check` / `gen-test-count --check` PASS。
+  - `make check-cli-contract` **53 项全一致**（+3 具名用例：互斥 / 重复 `--apply` / 重复 `--repair-plan`）；`make check-duplication` / `make check-followup` / `git diff --check` PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（`session verify` 是崩溃矩阵 oracle，R913 改 CLI 后仍全绿）。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3495 passed / 0 failed / 6 skipped**（`ttest_entries=3502`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r913-full2.log`）。首跑 `test_sched` D2-T2 `fast path zero wait expected 0 actual 1` 为共享机负载计时假红（19 套件处 1451/1/0），隔离 `build/bin/test_sched` **3×64/0/0** 全绿后复跑全量绿；门限未放松。
+- 结论：把「损坏可见」升级为「可逆、默认零写、显式批准才修」；owner 与 CLI 双层 fail-closed，不猜修任何不可证明安全的面。
+- 下一步：显式列文件提交 R913；之后优先评估「工具副作用 exactly-once / tool intent-commit」；M14 codelink 仅在外部依赖（hub 五问 + staging 联调窗口）解除后推进。
+
+## R914 — 工具 intent-commit 台账（2026-11-05/06）
+
+- 时间：开始 2026-11-05 22:40，结束 2026-11-06 00:25。
+- 目标：三仓对照 §3.32 登记的「工具副作用 exactly-once / tool intent-commit」边界。三仓只读子代理审计一致确认**都没有**产品级 per-tool-call intent-commit（codex 无 / opencode 部分但明说 at-least-once / grok 明确否认 exactly-once）。本刀做「可判定的凭证」，不谎报消除未知。
+- 设计（关键设计，三仓对照已先落 `docs/reference-codebases.md` §3.35）：
+  - **借** opencode 「durable intent 先提交、再 fork 副作用」硬时序；**拒**其 `running→aborted` 让 LLM 续跑（会重复副作用）。
+  - **借** grok `request_hash`/`Committed·NotCommitted` 二分；**拒**其「执行后写 result 日志」冒充 intent、以及「注入未执行合成结果」（把未知谎报为确定未执行）。
+  - **借** codex 「从历史重建已见 id」；**拒** `persist_rollout_items` 失败仅 error! 不阻断的 best-effort 纪律。
+  - **诚实边界**：工具写文件/执行命令/网络调用无法被 code888 原子化或回滚，故**不承诺 exactly-once 副作用**；只承诺「意图先 fsync 落盘 → 提交后可判定 → 崩溃后把未决显式暴露待人工对账」。
+- 改动：
+  - 新 `src/code888.runtime.tooljournal.pas`：`ToolLedgerPath` / `ToolLedgerHashOf` / `ToolParamsHash` / `ToolLedgerIntent`（fsync 硬门）/ `ToolLedgerCommit` / `ToolLedgerAudit`（坏行/坏 hash/坏 seq/版本不符/跨会话/孤儿 commit 具名计数，不静默跳过）/ `ToolLedgerInFlight`。格式 `<PersistDir>/.run/toolcalls.jsonl`，严格 seq + fnv64 hash 单源。
+  - `src/code888.runtime.turn.pas`：`TTurnMachine` 加 `FLedgerTurn`（与 journal 同源）/ `FLedgerSeq` / 批次 id 快照；`DoTools` 在 `ExecuteBatch` **之前**逐条落 intent（任一失败即整批不 dispatch 并回具名错误结果），`RecordMessage(FToolMsg)` **之后**逐条落 commit（state=ok/failed）；`hook 中止` 保持 in-flight 未决；新增 `tool_inflight` 崩溃注入探针（env 默认关、零开销）。
+  - `src/code888.cli.sessionops.pas`：第六面由 CLI 直接问 `runtime.tooljournal`（依赖朝内）；json 增 `tool_ledger` 块、plain 增 `info tool_ledger` + 逐条 `warn tool_ledger unresolved_call`；in-flight → warn（改 `R.WarnCount`，退出 0），坏档 → error（退出 2）。
+  - `src/code888.provider.replay.pas` / `assemble.pas`：新增 `CODE888_REPLAY_FIXTURE`（默认关）演练 env，可发 `tool_use_*` 帧；坏夹具退回纯文本，生产零行为变化。
+  - `tests/runtime/test_journal.lpr`：+5 门测（往返 / in-flight 可见 / 坏档具名 / 哈希单源 / 同 call 多轮逐对抵消）。
+  - `scripts/check_crash_matrix.py`：`tool_inflight` 第四阶段 + json 台账断言。
+- 验证：
+  - `test_journal` **17 passed / 0 failed / 0 skipped**（+5）；`test_runtime` 全组绿；`ttest_entries=3507`。
+  - 真机正控：`CODE888_REPLAY_FIXTURE` 发 tool_use 跑 turn → 台账 10 对 intent/commit 逐对结算，`session verify` `tool_ledger committed=10 in_flight=0 damage=0`、退出 0；json 块结构正确。
+  - 真机决定性负控：`FULL=1` 全矩阵 **4 阶段全绿**（`after_user` / `after_assistant` / `before_done` / `tool_inflight`）；`tool_inflight` 阶段在「intent 已 fsync、工具未 dispatch」窗口发真实 SIGKILL，崩溃后 `session verify` 报 `in_flight=1` + warn 可见 + 无 damage + 退出 0（未决非损坏）+ `recover` 仍可见未收尾 turn，且**不自动重放**。
+  - 真机发现并修掉的真实缺陷：初版把「同 `(turn,call)` 重复出现」误判 `Duplicate`（replay fixture 恒定重放 call_1 时 damage=18、verify 假红）；改为按严格 seq 逐对抵消配对，并补 `multi-round same call` 门测锁住。
+  - `make check-modules` enforce PASS（edges=2957/2957；结构门曾实锤拦下 `session.integrity`(L1) → `runtime.tooljournal`(L3) 反向依赖，已改由 CLI 组装）；`make docs-check` / `gen-test-count --check` / `check-followup` / `git diff --check` PASS。
+  - `make check-cli-contract` **53 项全一致**、`make check-duplication` PASS、`FULL=1 make check-crash-matrix` **RC=0**（四阶段全绿，新 `tool_inflight` 已进重门）。
+  - 负控：禁用 `tool_inflight` 注入探针并重建 → 矩阵 **RC=1**（`ready file never appeared`，旧行为必须变红）；逐字节还原后重建 → **RC=0**。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3500 passed / 0 failed / 6 skipped**（`ttest_entries=3507`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r914-full2.log`）。首跑门测全绿（3500/0/6）但 `check-modules` 因 `provider.replay` 两条新 uses 边未登记而红，regen allowlist 后复跑全绿；非产品缺陷、门限未放松。
+- 结论：把「工具副作用状态未知」从三仓的 at-least-once/谎报未执行，升级为「意图可判定 + 未决显式暴露 + 不自动重放」；诚实边界写进 CONTRACT 与用户文档。
+- 下一步：显式列文件提交 R914；之后继续架构现代化巡检（工具调用去重/取消语义、或 server 面一致性）。
+
+## R915 — 工具台账跨 turn seq 续写（2026-11-06）
+
+- 时间：开始 2026-11-06 00:30，结束 2026-11-06 01:15。
+- 目标：修 R914 的真实回归。R914 把 `FLedgerSeq` 放在 `TTurnMachine` 实例里、每 turn 从 0 起，但 `<PersistDir>/.run/toolcalls.jsonl` 是**会话级**文件，`ToolLedgerAudit` 要求 seq 严格 `PrevSeq+1`。跨 turn 必然断裂。
+- 复现证据：同一会话用 `CODE888_REPLAY_FIXTURE` 连跑两个带 tool 的 turn → 台账 40 行 seq 为 `1..20, 1..20`，`strictly_increasing=False`；`session verify` 报 `damage=20` + `error tool_ledger integrity` 退出 2（健康会话假红）。
+- 改动：
+  - `src/code888.runtime.tooljournal.pas`：新增 `ToolLedgerMaxSeq(ASession, APersistDir)`（只读扫描、只数本会话有效行、坏行/跨会话跳过、无文件=0）。
+  - `src/code888.runtime.turn.pas`：`LedgerIntentBatch` 每批开始时 `FLedgerSeq := ToolLedgerMaxSeq(S.Id, S.PersistDir)`，从文件级最大 seq 续写；批内 intent 1..N / commit N+1..2N 不变。
+  - `tests/runtime/test_journal.lpr`：+1 门测（模拟跨 turn 新实例续写 1..40 严格连续、20 对全 settled、零 BadSeq、`s-other` 返 0）。
+- 验证：
+  - `test_journal` **18 passed / 0 failed / 0 skipped**（+1）；`ttest_entries=3508`。
+  - 真机修复后：3 turn × 10 轮 = 60 行 `strictly=True max=60`；`session verify` `committed=30 in_flight=0 damage=0`、退出 0。
+  - `make check-modules` enforce PASS（edges=2957/2957）、docs-check/gen-test-count PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段，seq 续写改动后 `tool_inflight` 仍成立）；`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3501 passed / 0 failed / 6 skipped**（`ttest_entries=3508`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r915-full.log`）。
+- 结论：把「审计严格 seq」与「写入侧同源续写」配齐；否则严格性会反噬正确性。教训已写进 `docs/reference-codebases.md` §3.35 修订。
+- 下一步：显式列文件提交 R915；之后继续架构现代化巡检。
+
+## R916 — 显式重跑取代未决工具意图（2026-11-06）
+
+- 时间：开始 2026-11-06 01:20，结束 2026-11-06 02:05。
+- 目标：收口 R914 契约。`session recover --retry` 是用户显式批准的重跑（同族于 grok `turn_resumed` / 本仓 `ClaimResume` 显式动作留痕），但 R914 初版让重跑用新 turn id、旧 turn 的 in-flight intent 永久残留：`session verify` 永远挂 warn，无法区分「未处理」与「已重试但仍未知」。真机复现：SIGKILL at `tool_inflight` → `recover --retry` 成功后 `in_flight=1` 仍在、`warnings=1` 不消。
+- 改动：
+  - `src/code888.runtime.tooljournal.pas`：新增 `kToolLedgerKindSupersede` / `ToolLedgerSupersede`（reason 记明来源）；`TToolLedgerAudit` 增 `Superseded` 计数；`ParseLedgerLine` 接受 supersede kind（hash value=reason/state）；`ToolLedgerAudit` 配对优先级改为 `commit > supersede > in-flight`，被取代的 intent 从 `InFlight` 移到 `Superseded`，孤儿 supersede 计 `OrphanCommit`；`ToolLedgerInFlight` 只列 active 未决（排除 superseded）。
+  - `src/code888.cli.sessionops.pas`：`CliSessionRecover` 在 `J.Flush` 后、`DropResumePartial` 前，对该 turn 的每个 in-flight 项按 `ToolLedgerMaxSeq` 续写逐条落 supersede（失败只警告不阻断——台账是凭证非恢复前提）；`CliSessionVerify` json 增 `tool_ledger.superseded`、plain 增 `info tool_ledger superseded: … side-effect state is still UNKNOWN (not reported as committed)`。
+  - `tests/runtime/test_journal.lpr`：+1 门测（supersede 后 `InFlight=0 Superseded=1 Committed=0`、active 列表空、伪造 orphan 具名）。
+- 验证：
+  - `test_journal` **19 passed / 0 failed / 0 skipped**（+1）；`ttest_entries=3509`。
+  - 真机全链路：确定性 SIGKILL at `tool_inflight`（replay fixture 发 tool_use）→ `session verify` `in_flight=1 superseded=0 warnings=1` 且逐条 `warn unresolved_call`；`session recover --retry t1` 退出 0；重跑后 `session verify` `in_flight=0 superseded=1 warnings=0` 退出 0，且显式打印「side-effect state is still UNKNOWN (not reported as committed)」；json `tool_ledger` 块 `superseded=1`。
+  - `make check-modules` enforce PASS（edges=2957/2957）、docs-check/gen-test-count PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段，supersede 配对改动后 `tool_inflight` 仍成立）；`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3502 passed / 0 failed / 6 skipped**（`ttest_entries=3509`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r916-full2.log`）。首跑 `test_loop` T-23 计时腿共享机负载假红（28ms>10ms，48 套件处 2431/1/0），隔离 `build/bin/test_loop` **3×128/0/0** 全绿后复跑全量绿；门限未放松。
+- 诚实边界：supersede **不是 commit**——不把未决断言为已提交、不注入「未执行」合成结果；只表明「用户已显式批准重跑，副作用状态仍未知」。已写进 §3.35 R916 修订与各 CONTRACT。
+- 下一步：显式列文件提交 R916；之后继续架构现代化巡检。
+
+## R917 — 完整性报告 counts/findings 单源（2026-11-06）
+
+- 时间：开始 2026-11-06 02:10，结束 2026-11-06 03:00。
+- 目标：修 json 报告自相矛盾。R914/R916 让 CLI 把 tool_ledger 结论单独 `WriteLn` 并手工 `Inc(R.WarnCount)`：真机 `session verify --format json` 得到 `counts.warnings=1` 但 `findings` 里 0 条 warn（plain 有 `warn tool_ledger unresolved_call` 行、json 无对应 finding）。这是 opencode 审计点名的「读模型与事件源不一致」同族缺陷。
+- 改动：
+  - `src/code888.session.integrity.pas`：私有 `AddFinding` 公开为 `IntegrityAddFinding`（计数 `Error/Warn/InfoCount` 与 `Findings` 数组由同一处驱动）；20 处内部调用统一改名。
+  - `src/code888.cli.sessionops.pas`：删除 journal/ledger 的手工 `Inc(R.WarnCount/ErrorCount)` 与重复 `WriteLn`；journal damaged / ledger in-flight(逐条 `unresolved_call` 带 call/tool/params_hash) / superseded / damaged 全部经 `IntegrityAddFinding` 追加；`R.Ok := R.ErrorCount = 0` 单源重算；保留 `info journal lines=…` / `info tool_ledger intents=…` 数值摘要行。
+  - `tests/session/test_session.lpr`：+1 门测（counts 各 severity 与 findings 逐项相等、总数一致）。
+  - `scripts/check_crash_matrix.py`：四阶段加 `len(warn findings) == counts.warnings` 断言，`tool_inflight` 另断言 json 含 `unresolved_call`。
+- 验证：
+  - `test_session` **244 passed / 0 failed / 0 skipped**（+1）；`ttest_entries=3510`。
+  - 真机自洽：`counts.warnings=1` = findings warn 数，json 含逐条 `unresolved_call`，plain 输出由同一 findings 数组产生。
+  - 全矩阵 4 阶段 **RC=0**；负控：把逐条 finding 改回「只 `Inc(WarnCount)` 不加 finding」→ `counts/findings disagree: warnings=1 vs []` **RC=1**，逐字节还原后 **RC=0**。
+  - `make check-modules` enforce PASS（edges=2957/2957）、docs-check/gen-test-count PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3503 passed / 0 failed / 6 skipped**（`ttest_entries=3510`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r917-full.log`）。
+- 结论：plain 与 json 共用同一 findings 数组，计数不再有第二个来源；负控把「旧行为必须变红」钉死在常跑门里。
+- 下一步：显式列文件提交 R917；之后继续架构现代化巡检。
+
+## R918 — 可重试错误分类单源（2026-11-06，非 session 轴）
+
+- 时间：开始 2026-11-06 03:10，结束 2026-11-06 04:10。
+- 目标：ROADMAP §4 的 M14 codelink 仍被外部依赖（hub 五问 Q-H1…Q-H5 原文 + staging 联调窗口）阻塞，按「不以造本地功能填补空档」纪律换轴。只读巡检 + 三仓对照确认非 session 轴最高价值缺口：`code888.runtime.retry.ErrorRetryable` 分类 fail-open。
+- 三仓对照（关键设计，已落 `docs/reference-codebases.md` §3.36）：codex `codex-client/src/retry.rs:16-41` 枚举+status 白名单、`http-client/src/transport_limit_tests.rs:242-293` 401+`Retry-After:7` 仍不重试；opencode `packages/ai/src/provider-error.ts:87-122` `_tag` switch + `Timeout→false` + `retryAfterMs` 仅 delay；grok `xai-grok-sampling-types/src/error.rs:410-425` `match self` + `xai-grok-sampler/src/events.rs:475-491` 400+关键字不重试、注释「Never reachable from a 4xx … whatever the message text」。三家一致：单一纯类型谓词、Retry-After 只作等待时长、终端 4xx 永不因文本/hint 重试。`docs/remediation.md:189` 既有「opencode retryable 类型化」结论升级为正式判据引用。
+- 缺陷：`ErrorRetryable` = 类型 OR `RetryAfterMs>=0` OR message 文本嗅探。`provider.pas:884` 把 HTTP 响应体原文拼进 message → 401 body 写 `upstream timed out` 即被 `runtime.request.pas:522 ShouldRetry` 静默重试 2 次；与 `BuildPolicy.RetryOn`/`LLMStatusIsRetryable`/core `IsRetryable` 三处纯类型分裂（`agentbridge` 把 `lecOther` 映射 `aecInvalidRequest` 判不可重试，同一错误两条路相反），违反 `docs/runtime/CONTRACT.md` S14「只重试 lecRateLimited/lecTransport」。
+- 改动：
+  - `src/code888.runtime.retry.pas`：`ErrorRetryable` 收敛为纯类型 `(E.Code = lecRateLimited) or (E.Code = lecTransport)`；删文本嗅探与 `RetryAfterMs>=0` 判据。`RetryDelayMs` 保留 hint（等待时长优先，非资格）。
+  - `tests/runtime/test_retry.lpr`：在 `TestGateShared` 加 2 条今必红负控（终端码+`timed out` 文面 / 终端码+`CreateExRetry` hint 均须 False）+ 2 条正控（429+hint / transport+timeout 仍 True）。
+  - 文档：`reference-codebases.md` §3.36 三仓对照表、`docs/runtime/CONTRACT.md` S14 口径（收敛 + Retry-After 解耦）。
+- 验证：
+  - 失败优先：先加负控跑 `make test-runtime` → **RC=2**，`x gate shared free fn and method / terminal code + timeout text must NOT retry`（`test_retry` 10/1/0）；收敛实现后 **11/0/0**。
+  - 实现级负控：把 `ErrorRetryable` 改回旧实现并重建 → **10/1/0**；逐字节还原 → **11/0/0**。
+  - 全 `src/` 扫描 `Pos('timeout'`/`Pos('timed out'` 零命中；`RetryAfterMs >= 0` 只剩 `RetryDelayMs`（等待）与 provider 429 构造（合法）。
+  - `make check-modules` enforce PASS（edges=2957/2957）、`make docs-check` / `gen-test-count --check` PASS（`ttest_entries=3510`，断言加入既有套件未增注册）。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3503 passed / 0 failed / 6 skipped**（`ttest_entries=3510`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r918-full.log`）。
+- 结论：把「是否可重试」从四方分裂 + 文本 fail-open 收敛为单一纯类型谓词，与三仓及自身 CONTRACT 同口径；`Retry-After` 降级为等待 hint。
+- 下一步：显式列文件提交 R918；候选 2（provider.http `RoundTrip` 吞体读异常 → 谎报 `lecProtocolMalformed`）为非 session 轴紧随的第二刀。
+
+## R919 — 体读中断属传输错误、绝不静默空成功（2026-11-06）
+
+- 时间：开始 2026-11-06 04:15，结束 2026-11-06 05:05。
+- 目标：非 session 轴第二刀（R918 后按巡检候选 2）。`THttpLLMTransport.RoundTrip` 的 bare `except Result.Body := ''` 把响应体读中断吞成「200 + 空 body」，下游 `Parse*NonStream('')` 谎报 `lecProtocolMalformed`（终端、丢瞬态重试）；流式 `OpenSSE` 已有 K69 正确收口，非流式是同族漏网路径。
+- 三仓对照（关键设计，`docs/reference-codebases.md` §3.37）：codex `http-client/src/response.rs:43-83` `bytes()/text()` 全 `?` 上抛 + `exec-server/tests/http_client.rs:757-762`「terminal error instead of hanging」门测（`remote_legacy.rs:153` `unwrap_or_default()` 是同型反模式）；opencode `client.ts:2686-2694` 读失败 `Transport` / 解析失败 `MalformedResponse` 严格二分 + `fetch.ts:99-104` `controller.error(cause)` 非 `close()`；grok `error.rs:750-765` `is_body()` → 可重试、`flow.rs:435-446` `is_decode()` 先摘 decode 其余归 `TransportInterrupted`。三家一致：体读中断属传输错误，绝不静默空成功、不降级为协议解析错误；干净 EOF 空 body 与读失败二分。
+- 改动：
+  - `src/code888.provider.http.pas`：`RoundTrip` 的 `ReadAllBody` except 从 bare 吞改为三腿（ECore / ENextPasError / TObject 异类）统一 `Status:=500` + `HttpFallbackCopyText` / `HttpFallbackCopyForeignText`（复用 K69 文面单源）+ `text/plain`。与 `FCore` 抛异常 / nil core 既有惯例一致；下游 `RaiseStatusError(500,…)` → `MapHttpStatusToLLMError` 归 `lecTransport`（可重试）。
+  - `tests/provider/test_provider.lpr`：新增 `TestRoundTripBodyReadFailureSurfacesError`（复用 `TFailBodyCore`/`TFailBodyReader` 夹具）断言：不得 200、`Status>=500`、body 带 copy cause 与 fallback-copy 文面、`MapHttpStatusToLLMError` 归 `lecTransport` 而非 `lecProtocolMalformed`。
+  - 文档：`reference-codebases.md` §3.37、`docs/provider/CONTRACT.md` K69 口径扩写、`docs/testing.md` 计数 3511。
+- 不扩面：审计一度指认 `anthropic.pas:720` 同类谎报，实证不成立——那行是 `ParseAnthropicNonStream` 解析失败分支，且 `Resp.Status <> 200` 的 `RaiseStatusError` 在其前；修复后 Status=500 先归 `lecTransport`。本刀只动 `provider.http` 单文件 + 同簇门测 + 文档。
+- 验证：
+  - 失败优先：先加门测跑 `make test-provider` → **RC=2**，`x R919 roundtrip body read failure surfaces error / body read failure must NOT stay 200`（245/1/0）；修复后 **246/0/0**（其余 245 条含 K69 流式腿全保持）。
+  - 实现级负控：把 `RoundTrip` 改回 bare except 并重建 → **245/1/0**；逐字节还原 → **246/0/0**。
+  - `make check-modules` enforce PASS（edges=2957/2957）、`make docs-check` / `gen-test-count --check` PASS（`ttest_entries=3511`）。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（`ttest_entries=3511`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r919-full2.log`）。首跑 `test_loop` 两条计时/空闲敏感腿（T-23 16ms>10ms、`cancel` idle）共享机负载假红（48 套件处 2432/2/0），隔离 `build/bin/test_loop` **3×128/0/0** 全绿后复跑全量绿；门限未放松。
+- 结论：把「响应体读中断」从谎报协议坏帧 + 丢重试，恢复为诚实的 `lecTransport` 传输错误；传输/解析二分与三仓同口径。
+- 下一步：显式列文件提交 R919；之后继续架构现代化巡检（候选 3：server.rpc 解码接受无 result 畸形响应）。
+
+## R920 — 畸形 JSON-RPC 响应帧 fail-closed（2026-11-06）
+
+- 时间：开始 2026-11-06 05:10，结束 2026-11-06 05:50。
+- 目标：非 session 轴第三刀（R919 后按巡检候选 3）。`DecodeJsonRpcMessage` result 兜底分支 `V := Root.ObjectGet('result'); if V.IsValid then …; Result.Ok := True` 不要求 result 成员存在，`{"jsonrpc":"2.0","id":1}` 被判 `rkResult + 空结果` 成功，`ClientClassify` → `cakResult`：完整但畸形/被截断的响应帧被报成成功结果。
+- 依据：JSON-RPC 2.0 spec「Response MUST 含 result 或 error，成功时 result REQUIRED」；本仓编码器 `rkResult` 恒写 `result`（`RawJsonValid` 假 → `B.Null`），合法空结果是 `result:null` 而非缺席。本仓已有 S2 严格校验 / R904 坏帧回包单源 / F11 解码失败计数的 fail-closed 传统，R920 是自然延伸；三家均用标准 JSON-RPC 库天然合规，以 spec + 仓内对称性 + 既有对照段为据（`docs/reference-codebases.md` §3.38），不另起异构子代理。
+- 改动：
+  - `src/code888.server.rpc.pas`：result 分支补 `if not V.IsValid then FailDecode(JSONRPC_INVALID_REQUEST, 'response without result', Result)`。
+  - `tests/server/test_rpc.lpr`：`TestRejectInvalid` +2（拒无 result 响应 / `result:null` 合法空结果正控）、`TestK67ClientClassify` +1（畸形帧 → `cakBadFrame`）。
+  - 文档：`reference-codebases.md` §3.38、`docs/server/CONTRACT.md` S2/R920 行。
+- 不扩面：6 个 `DecodeJsonRpcMessage` 生产调用点（transport/udsrpc/tcprpc/http/daemon/client）只读、零改动；`tests/server/test_daemon.lpr` 的 `ResultJson=''` 断言经审计确认是「absent socket」路径，与 decoder 无关。
+- 验证：
+  - 失败优先：先加门测 → `test_rpc` **23/2/0**（`response without result rejected` + `malformed response classified as bad frame` 今必红）；修复后 **25/0/0**。
+  - 实现级负控：把 result 分支改回旧 `if V.IsValid` → **23/2/0**；逐字节还原 → **25/0/0**。
+  - `make test-server` 全套绿；`make check-modules` enforce PASS（edges=2957/2957）、`make docs-check` / `gen-test-count --check` PASS（`ttest_entries=3511`）。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`FULL=1 make check-server-e2e` **RC=0**（收紧解码器未误伤真响应）、`make check-cli-contract` **53 项全一致**、`check-duplication` / `check-followup` / `git diff --check` PASS。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（`ttest_entries=3511`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r920-full2.log`）。首跑 `test_loop` T-23 计时腿共享机负载假红（17ms>10ms，48 套件处 2433/1/0），隔离 `build/bin/test_loop` **3×128/0/0** 全绿后复跑全量绿；门限未放松。
+- 结论：把「无 result 的畸形响应」从谎报成功结果收敛为具名 `-32600` 坏帧；与 R904/F11 的 fail-closed 传统及 spec 对齐。
+- 下一步：显式列文件提交 R920；之后继续架构现代化巡检（非 session 轴候选已用尽，回到 ROADMAP §4 确认下一阶段或派新一轮只读审计）。
+
+## R921 — 修复模式 json 单文档 + ok/退出码同源（2026-11-06）
+
+- 时间：开始 2026-11-06 05:55，结束 2026-11-06 06:55。
+- 目标：R920 后并行派两只读审计（新一轮非 session 缺口 + R904–R920 集成一致性）。优先修集成审计候选 1：本仓多轮叠加后 `session verify --format json --repair-plan/--apply` 输出两个 JSON 文档，且 `ok` 三套判据。
+- 真机复现（旧行为）：`--format json --repair-plan` stdout `lines=2` = 完整体检报告 + `{ok:true,session,applied:false,actions:[]}`；`json.loads` 报 `JSONDecodeError: Extra data: line 2 column 1 (char 905)`；`--apply` 同样。`IntegrityRepairJson.ok := (AErr='')`（1888）、报告 `ok := R.ErrorCount=0`（1812/1664）、退出码按 `R.Ok/R2.Ok`（1870/1874）——三套判据；apply 成功但复跑体检不 ok 时信封 `ok=true` 却退出 2。
+- 改动（仅 2 个源文件）：
+  - `src/code888.cli.sessionops.pas`：`CliSessionVerify` 的 json 报告输出 gate 改为「非 PlanMode 才输出完整报告」；修复模式 json 只输出修复信封；plain 两模式保留完整报告 + 修复行（文本流不受单文档约束）。`IntegrityRepairJson` 增加 `AOk` 参数，`ok` 不再自算；`CliSessionVerify` 引入单一 `RepairOk := (not ApplyMode) or R2.Ok`，同时驱动信封 `ok` 与退出码；拒修分支 `AOk=False`。
+  - `scripts/check_cli_contract.py`：新增 `probe_verify_repair_json`——在脚本临时 HOME 建最小会话（finally 统一清理），对健康 `--repair-plan`/`--apply` 断言单 `json.loads` 成功、信封键白名单（不得混入 `counts/findings/journal/tool_ledger`）、`applied` 与旗标一致、`ok == (rc==0)`；再注入中段坏行断言拒修单文档 `ok=false` + rc=2 + 具名 `error` 且不含报告键。
+  - 文档：`docs/cli/CONTRACT.md`、`docs/server/CONTRACT.md`、`docs/cli/README.md`、`docs/user-guide.md`、`docs/reference-codebases.md` §3.41。
+- 不扩面（登记 R922）：真机另发现「flightrec 坏头（非真源 error）+ 可修 torn tail」时 `R.ErrorCount>0` 守卫用写死理由 `event source has unrepairable findings` 过度拒修且谎报（`verify before errors=1 warnings=1`、`--apply` 输出 `ok=false` + 该理由、`actions=[]`），且 `--apply` 后 `R2 := SessionIntegrityCheck(...)` 漏 CLI 追加的 journal/tool_ledger findings。这要改 R913 fail-closed 语义与 post-apply `ok` 定义，属独立一刀，证据 `~/.cache/gotmp/opencode/r921-r2`，本轮不动、不摊半成品。
+- 验证：
+  - 失败优先：先加 probe → `make check-cli-contract` **RC=2，3/58 红**（plan/apply/拒修三处 `Extra data`）；修后 **76/76 全一致**。
+  - 实现级负控 A：改回双写 → **3/58 红**；逐字节还原 → 76/76。负控 B：仅拒修分支 `AOk` 改 True → `x R921 拒修 ok=false — ok=True` **1/76 红**；还原 → 76/76。
+  - 真机 6 组合：plain 无旗标/plan 均 6–7 行完整报告（+修复行）；json 无旗标 = 1 行完整报告；json plan = 1 行 `{ok:true,applied:false,actions:[]}`；json apply = 1 行 `{ok:true,applied:true,actions:[]}`；jsonl plan = rc=1 且 stdout 空。`json.load(plan.json)` 单文档成功。
+  - `make check-modules` enforce PASS（edges=2957/2957）、`gen-test-count --check` PASS（`ttest_entries=3511`，无新增 `T.Test` 注册）、`make docs-check` / `check-cli-contract` **76 项全一致** / `check-duplication` / `check-followup` / `git diff --check` PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段，`session verify` 是 oracle，json 门改动后仍全绿）、`FULL=1 make check-server-e2e` **RC=0**。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（`ttest_entries=3511`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r921-full.log`）。本轮一次全绿，无计时腿假红。
+- 结论：把「一次 `--format json` 调用 = 一个 stdout 文档」与「状态字段与退出码同源」两条 CLI 通例收口；R917 的单源纪律从报告内部扩到输出拓扑。
+- 下一步：显式列文件提交 R921；R922 优先修真机登记的「拒修理由谎报（flightrec 坏头 + 可修 torn tail）+ `R2` 漏 CLI 追加的 journal/tool_ledger findings」。
+
+## R922 — 修复资格单源 + 六面复跑同源（2026-11-06）
+
+- 时间：开始 2026-11-06 07:00，结束 2026-11-06 07:40。
+- 目标：R921 真机登记、按一次一刀纪律留到本轮的独立缺陷（R913 双重守卫 + R914/R916/R917 语义漂移）。
+- 真机复现（旧行为，两个场景）：
+  - 场景 A：`analyze` 会话注入「flightrec 坏头（非真源 error）+ 无尾换行 torn tail（可修）」→ `verify` 六面 `ok=false errors=1 error_faces=['flightrec/corrupt_header']`，但 `--repair-plan`/`--apply` 均输出 `error: event source has unrepairable findings; no safe repair` + `actions=[]` + rc=2 —— **过度拒修且谎报理由**。
+  - 场景 B：健康会话注入坏 journal 行（CLI 追加面 error）→ `--apply` 同样谎报 `event source has unrepairable findings`。
+  - 附带缺陷：`--apply` 后 `R2 := SessionIntegrityCheck(...)` 只跑前四面，漏 CLI 追加的 journal/tool_ledger findings（负控 B 实测会 `ok=True rc=0` 谎报健康）。
+- 改动（3 个源文件）：
+  - `src/code888.session.integrity.pas`：公开 `EventSourceHasUnrepairable`（R913 本就存在于 `SessionIntegrityRepair` 内部的逐行 fail-closed 单源），供 CLI 唯一资格判定，不造第二套事件解析。
+  - `src/code888.cli.sessionops.pas`：新增 `BuildVerifyReport` 六面单源（`SessionIntegrityCheck` 前四面 + journal + tool_ledger 两面全经 `IntegrityAddFinding`、`Ok` 单源重算），前置报告与 `--apply` 后 `R2` 共用；删掉 CLI 内联的六面装配块；`CliSessionVerify` 守卫从 `R.ErrorCount > 0` 改为 `EventSourceHasUnrepairable(Dir, OwnerErr)`，理由附 owner 具体行号；其它失败由 `SessionIntegrityRepair` 的 `AErr` 如实回传。
+  - `scripts/check_cli_contract.py`：新增 `probe_verify_repair_scope`（`_new_session` 辅助 + 场景 A/B 真机会话；断言 error face 非真源、plan 列 `torn_tail`、不谎报 event source、apply `torn_tail applied=true`、ok 与 rc 同源、其它面 error 未消除时 `ok=false rc=2`、R2 含 CLI 追加面）。
+  - 文档：`docs/server/CONTRACT.md` / `docs/session/CONTRACT.md` / `docs/cli/CONTRACT.md` / `docs/cli/README.md` / `docs/user-guide.md` R922 行、`docs/reference-codebases.md` §3.44（含把 §3.41「登记 R922」改为已闭环）。
+- 验证：
+  - 失败优先：先加 probe → `make check-cli-contract` **RC=2，5/89 红**（`torn_tail` 计划缺失 ×2、apply 未修 ×1、谎报理由 ×2）；修后 **89 项全一致**。
+  - 实现级负控 A：完整改回旧守卫 `R.ErrorCount>0` + 旧死理由 → **5/89 红**；负控 B：`R2` 改回裸 `SessionIntegrityCheck` → `R922 apply 复跑必须含 CLI 追加面 — ok=True rc=0` **1/89 红**；逐字节还原均 **91/91**；负控 C（`RepairOk` 改回 `(not ApplyMode) or R2.Ok`）→ `ok=True rc=0` 谎报 **1/91 红**，还原绿。
+  - 真机两场景全链路：A `--repair-plan` `ok=false applied=false actions=[torn_tail]` rc=2（列出计划不拒修，但 ok+rc 仍表六面不健康，与 apply 同判据）；`--apply` `ok=false applied=true actions=[torn_tail applied=true]` rc=2（动作成功 ≠ 会话健康）；post verify `warnings=0 errors=1`（torn tail 已修、flightrec 仍坏）；B `--apply` `ok=false rc=2 actions=[]`（六面同源不谎报健康）。
+  - R913 契约兼容：真源真坏（中段坏行）→ `--repair-plan` rc=2 + `error: … unrepairable event line 3; refuse repair`，plain 同行，R921 单文档/ok-rc 同源不变。
+  - `make check-modules` enforce PASS（edges=2957/2957）、`gen-test-count --check` PASS（`ttest_entries=3511` 无变化）、`make docs-check` / `check-cli-contract` **91 项全一致** / `check-duplication` / `check-followup` / `git diff --check` PASS。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`FULL=1 make check-server-e2e` **RC=0**。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3504 passed / 0 failed / 6 skipped**（RepairOk 收敛后复跑，日志 `~/.cache/gotmp/opencode/r922-full2.log`；6 = `test_http` gated DEFERRED）。本轮一次全绿，无计时腿假红。
+- 结论：把「修复资格」收敛到真源 owner 单源、把「六面报告装配」收敛到单一过程；明确区分 `applied/actions[].applied`（动作）与 `ok`+rc（整体健康），不再过度拒修、不再谎报理由、不再漏面谎报健康。
+- 下一步：显式列文件提交 R922；之后候选：集成审计候选 3（`docs/reference-codebases.md` §3.35–§3.38 旧 H 系列与新 R 系列双套编号歧义，纯文档整理），或新一轮非 session 轴缺陷审计。
+
+## R923 — 配置类型门零 fail-open（2026-11-06）
+
+- 时间：开始 2026-11-06 08:00，结束 2026-11-06 08:40。
+- 目标：新一轮非 session 轴审计候选 1。`TConfig.Validate` 的 `cvStrArray` 是五个 kind 中唯一零校验的空分支，7 个安全键类型错误 fail-open。
+- 真机复现（旧行为）：`analyze --local --provider fake --config bad.toml "hello"`（内含 `tools.exec_allowlist = "not-an-array"` / `hooks.trusted_sources = 42`）→ **EXIT=0** + `fake-reply`（静默放行）；对照 `tools.exec_timeout_ms = "nope"`（`cvInt`）→ **EXIT=3** + `error: config: ... expected int; got "nope"`。
+- 依据：core `nextpas.core.config.flatten` 把 TOML/JSON 数组扁平为 `key.0` / `key.1` 下标键，`Has(key)` 对数组返 False（`docs/config/CONTRACT.md` C19 注已记录，显式空数组无下标条目读作缺席）；`Validate` 外层 `if not FCfg.Has(key) then Continue` 因此只放合法数组过去，**能到达 `cvStrArray` case 就说明键上挂标量值**。仓内 `cvInt/cvBool/cvFloat` 的 `TryGet*` + `ActualSuffix` 是现成单源形状；`docs/config/CONTRACT.md` §6 错误形状与 D3「数组键 env 注入仍经 Validate 类型门（坏值退出码 3）」早已书面承诺。属仓内对称性修复，不另起三仓异构对照（§3.46 书面）。
+- 改动：
+  - `src/code888.config.pas`：`cvStrArray` 空分支改为 `if FCfg.Has(key) then` 报 `ASchema[I].Key + ': expected array' + ActualSuffix(...)`；保留 `Has` 判定作防御（若外层将来改用 `KeyPresent` 前缀扫也不误伤合法数组）。不碰数组元素类型（注释自称 `GetStrArray 已处理`，不扩面）。
+  - `tests/config/test_config.lpr`：+1 `TestStrArrayTypeMismatch`（标量字符串 / 数字 → 各 1 条 `expected array`；合法非空数组 / 显式空数组 / 缺席 → 零错误）。
+  - `scripts/check_cli_contract.py`：`probe_config_strarray_type` 5 个产品命令用例（exec_allowlist 标量、trusted_sources 数字、sandbox_writable 布尔 → exit 3 + `error: config:` + `expected array`；合法非空数组、显式空数组 → exit 0）。
+  - 文档：`docs/config/CONTRACT.md`（§6 `expected …|array`、S4 R923 行）、`docs/reference-codebases.md` §3.46、`docs/testing.md` 计数 3512、`docs/plans/ROADMAP.md`。
+- 验证：
+  - 失败优先：先加门测 → `test_config` **70/1/0**（`scalar string rejected for str array` 红）、`check_cli_contract` **6/99 红**（3 个坏值各 2 条：rc=0 且无 `expected array`）；修后 **71/0/0** + **99/99**。
+  - 实现级负控：把 `cvStrArray` 改回空分支并重建 → 单元 **70/1/0**、契约 **6/99 红**；逐字节还原 → 71/0/0 + 99/99 全绿。
+  - 真机正控：坏 TOML → **EXIT=3** + 两行 `error: config: … expected array; got "…"`；合法数组/空数组 → **EXIT=0**。
+  - 全量首跑 68 套件处命中 1 红：`x cli status_line schema (K40) — items wrong type lenient: expected 0 actual 3`。定位为**测试显式钉住旧 fail-open**（注释原文「数组键沿 code888 cvStrArray 惯例不做类型校验」），与 `docs/config/CONTRACT.md` D3 既有书面承诺「数组键经 Validate 类型门（坏值退出码 3）」矛盾；按契约同步更新该断言为 exit 3 并改写注释，CONTRACT 补「R923 行为变更/迁移」说明（改值成 TOML 数组即可，无需改代码）。重跑全量绿。
+  - 全量：`FULL=1 make test` **rc=0 — 73 套件 3505 passed / 0 failed / 6 skipped**（`ttest_entries=3512`；6 = `test_http` gated DEFERRED；日志 `~/.cache/gotmp/opencode/r923-full2.log`）。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`FULL=1 make check-server-e2e` **RC=0**、`make docs-check` / `gen-test-count --check` / `check-cli-contract` **99/99** / `check-duplication` / `check-followup` / `git diff --check` PASS、`check-modules` enforce PASS（edges=2957/2957）。
+- 结论：把「数组键类型」从 7 个安全键的 fail-open 收敛为与 `cvInt/cvBool` 同口径的 `expected array` 门；C19 空数组/缺席语义不变。
+- 下一步：显式列文件提交 R923；之后继续新一轮「最大痛点」审计（非 session 轴剩余候选 / 已修改面的二次交叉验证）。
+
+## R924 — 坏工具参数可恢复 + 录制器不自伤（2026-11-06）
+
+- 时间：开始 2026-11-06 09:00，结束 2026-11-06 10:30。
+- 目标：R923 后非 session 轴审计候选 2（`ValidateToolInput` 坏 schema fail-open / runtime 坏参数静默 `{}`）。真机取证发现更大痛点：坏参数在 fold 边界就让整轮 abort。
+- 真机复现（旧行为）：
+  - 单测/集成：`test_phase1` 注入 `TOOL_READFILE` + `{"path":` 参数 → `ERuntimeError: FoldStreamDeltas failed: ToolCall.Input invalid JSON`，turn 直接抛出，模型收不到工具错误。
+  - 代码：`runtime.turn`/`runtime.subagent` 解析失败静默 `TryJsonParse('{}')` 回退；`ValidateToolInput` 对不可解析 schema / 非 object 根三处 `Exit('')` 放行（与 `ValidateToolSpec` 注册门相反）。
+- 三仓依据（§3.47 已落文档，读源码非记忆）：codex `parse_arguments` → `RespondToModel` + transcript 回灌 + `needs_follow_up`；opencode `INPUT_FAILURES`（`tool.input-json` / `tool.input-incomplete`）→ 工具失败事件「call was not executed. Reissue …」；grok `arguments: serde_json::Value` 帧边界 + `ToolError::invalid_arguments`。三家均为工具级可恢复错误，不 abort。
+- 改动：
+  - `src/code888.protocol.types.pas`：`TToolCall.InputError: string`（空=无；非 wire 外发字段）+ `TOOL_INPUT_INVALID_JSON_REASON='arguments are not valid JSON'`；`ClearToolCall` 清空。
+  - `src/code888.protocol.codec.pas`：`input_error` 条件上送/解码（旧存档缺键默认空）；`TPartField` 增 `tfInputError` 与视图解码；`StreamDeltaToJSON` 对坏 `ToolInput` 改 emit `tool_input_raw` 字符串键，`TryStreamDeltaFromJSON` 优先还原。
+  - `src/code888.protocol.fold.pas`：`tool_use_end` 坏参数不再 `ValidateToolCall` 硬失败——`InputError` 记录原因、`Input` 换 `{}`；Id/Name 缺失仍硬错。
+  - `src/code888.tools.validate.pas`：`ValidateToolInput` 坏 schema → `tool_schema_invalid`；新增 `PrepareToolInput`（raw+foldError→doc+input 单源）与 `ToolInputErrorText` 文面单源；`AInput` 先 `IsValid` 再 `IsObject`（空视图不 AV）。
+  - `src/code888.tools.pas`：facade 导出 `PrepareToolInput`/`ToolInputErrorText`。
+  - `src/code888.runtime.turn.pas`：`PrepareToolCall` 开头（权限/审批/断点之前）拦 `InputError` → `tool_input_invalid` 工具错误；尾部参数解析+校验改 `PrepareToolInput`。
+  - `src/code888.runtime.subagent.pas`：per-call 循环开头同拦截（不进审批）；尾部改 `code888.tools.PrepareToolInput`。
+  - 门测 +7：`tests/protocol` 3（fold 容忍/`input_error` codec/坏 delta 帧合法 JSON）、`tests/tools` 2（bad schema、`PrepareToolInput`）、`tests/phase1` 2（runtime 坏参数可恢复、坏参数零审批）。
+- 验证：
+  - 失败优先：`test_phase1` 旧行为 `unexpected exception: FoldStreamDeltas failed: ToolCall.Input invalid JSON` → 修后 230/0/0；`test_tools` 旧 388/1/0（bad schema 放行）→ 390/0/0（+k8 7/0/0）；`test_protocol` 79/0/0。
+  - 实现级负控（三组，逐字节还原全绿）：① fold 退回硬失败 → 协议 `R924 fold bad tool input recoverable` 1 红 + phase1 两个 R924 均 `unexpected exception`；② `ValidateToolInput` bad schema 退回三处放行 → `R924 validate input bad schema` 1 红；③ 去掉 turn 审批前拦截 → `R924 malformed input skips approval` 1 红。
+  - 真机 replay 夹具（`agent.max_rounds=1`，`ReadFile` + `{"path":`）：`analyze` **EXIT=0**、stderr 空；`events.jsonl` 含 `{"kind":"tool_use",...,"input":{},"input_error":"arguments are not valid JSON","status":"pending"}` 与 `{"kind":"tool_result",...,"error":"[Executing] tool_input_invalid: arguments are not valid JSON [tool=ReadFile]"}`；两条 `.replay/r*.json` body `json.loads` 成功且 `tool_input_raw=True`、`expected` 含 `input_error`；`session replay --all` → `ok turns=2` **RC=0**；`session verify` `ok=True errors=0 warnings=0`。
+  - 全量（复合绿；机器外部负载 15–18）：`FULL=1 make test` 首跑在 `test-tui-nested` 的 T-23 腿红（`model sel: switch <= 10ms (55ms)`；同期 `yuxing888`/`c2pas888-perf` 等外部项目并行 FPC 编译，load average 15–18）。按纪律不放松门限，先隔离复验：`test_loop` 低负载 2/3 绿、高负载 1/5 绿（失败值 11ms，阈值 10ms），失败与负载强相关，且 R924 未触模型选择路径。改为「TUI 目标重试 + 其余目标补跑」：`make test-tui` **第 1 次即绿**（`test_loop` 128/0/0），`make test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples` **POST_RC=0**。复合统计：pre-TUI 26 套件 **1645/0/0** + TUI 33 套件 **1172/0/0** + post-TUI 14 套件 **695/0/6** = **73 套件 3512 passed / 0 failed / 6 skipped**（6 = `test_http` gated DEFERRED）。日志 `~/.cache/gotmp/opencode/r924-full.log`、`r924-split.log`、`r924-loop*.log`。
+  - 聚焦三套件独立绿：`test-session`（含 13 分片全 PASS）`SESSION_RC=0`、`test-provider` `PROVIDER_RC=0`、`test-tui` `TUI_RC=0`。
+  - `ttest_entries=3519`、check-modules enforce PASS（edges=2957/2957，无新边）。
+- 结论：把「模型参数坏」从「整轮 abort」收敛为「工具级可恢复错误」，同时修掉 `ValidateToolInput` 坏 schema fail-open 与录制器 `RawJson` 自伤；空参数/坏参数/坏 schema 三条边界各有具名门。
+- 未摊（如实登记）：
+  - `McpSchemaOrEmpty` 对远端 MCP 的坏 `inputSchema` 仍降级 `{}`（注册侧 fail-open；本刀只收口调用侧）。修它需要 MCP 状态面决策（跳过注册 vs 标记不可用），留给 R925。
+  - `session verify` 的飞行记录面目前只看头/截断，不深解析 body；pre-R924 产生的 `bad_payload` 录制不会被 verify 标 error（`session replay` 会）。属 R910 五面体检的独立缺口，留给后续。
+- 下一步：显式列文件提交 R924；之后继续找下一最大痛点（优先 R925 候选：`McpSchemaOrEmpty` 远端坏 schema 降级 `{}` / `session verify` 飞行记录 body 深解析）。
+
+## R925 — 截断工具调用可恢复（2026-11-06）
+
+- 时间：开始 2026-11-06 10:35，结束 2026-11-06 14:35（期间服务器重启导致执行中断，非工作内容）。
+- 目标：R924 同轴第四种坏模型输出——流在 `tool_use_end` 前结束（长参数撞输出上限 / 干净断开），`message_end` 时仍有 open tool。旧行为整轮 abort。
+- 真机复现（旧行为）：replay 夹具 `tool_use_start(WriteFile)` + `tool_use_delta(部分 args)` + `message_end(finish_reason=length)` → `analyze` **EXIT=1** + `error: turn failed: FoldStreamDeltas failed: ApplyStreamDelta: message_end with open tool_use`；无 assistant message、无工具错误。
+- 三仓依据（§3.48）：opencode `INPUT_FAILURES.length` / `.incomplete` + `failIncompleteTools`（「not executed … break large payloads into smaller tool calls … reissue」）；codex 不完整 args → `parse_arguments` 失败 → `RespondToModel` 回灌 transcript + `needs_follow_up`；grok `arguments: serde_json::Value` 帧边界 fail-closed。三家都不 abort 整轮。
+- 改动：
+  - `src/code888.protocol.types.pas`：`TOOL_INPUT_INCOMPLETE_REASON` / `TOOL_INPUT_LENGTH_REASON`。
+  - `src/code888.protocol.pas`：两常量门面别名。
+  - `src/code888.protocol.fold.pas`：`ApplyMessageEnd` 对 `frStop/frLength/frToolCalls/frContentFilter/frUnknown` 的 open tools 合成 `tsPending` part（`Input={}` + `InputError`；`frLength` 专门文面）；`frCancelled/frError` 保留硬失败；`ApplyToolUseStart` 清复用槽位的 `InputError`；`SyncOpenToolMirror` 清空用 `Default(TToolCall)`。
+  - `src/code888.runtime.turn.pas`：`InputError` 审批前拦截补 `htPostToolUse` 观测 hook（与 S11 schema 拦截腿同形；不执行、不浪费人工确认）。
+  - 门测 +3：`tests/protocol` 2（可恢复两 finish 文面、cancel/error 硬失败）、`tests/phase1` 1（runtime 截断可恢复，断言工具错误含 `output token limit`）。
+- 验证：
+  - 失败优先：协议 **79/1/0**（`truncated tool fold: message_end with open tool_use`）、phase1 **230/1/0**（`unexpected exception: FoldStreamDeltas failed …`）；修后协议 **80/0/0**、phase1 **231/0/0**。
+  - 实现级负控：`ApplyMessageEnd` 退回硬失败 → 协议 `R925 fold incomplete tool recoverable` 1 红、phase1 `R925 runtime incomplete tool input` `unexpected exception` 1 红；逐字节还原全绿。
+  - 真机正控：同一 replay 夹具 **EXIT=0**、stderr 空；events 含 `{"kind":"tool_use",...,"input":{},"input_error":"tool call arguments were not completed before the output token limit; break large payloads into smaller calls","status":"pending"}` 与工具结果 `tool_input_invalid: ... [tool=WriteFile]`；`session replay --all` → `ok turns=2` **RC=0**；`session verify` `ok=True errors=0 warnings=0`。
+  - `ttest_entries=3521`（净 +2：新增 3 条、替换 1 条旧「rejects open tool」断言）。
+  - 聚焦：`test-provider` 246/0/0 + mapper 5/0/0 **RC=0**；`test-tools` 390/0/0 + k8 7/0/0 **RC=0**；`test-session` 首次聚焦在外部 load 21+ 下撞 `timeout 1800`（make 错误 124，非测试红），定向 T-11/replay/flightrec/fold 分别 7/5/9/8 全绿；不设 30min 上限的 session 长跑 **13 分片全 PASS**（`SESSION_LONG_RC=0`，日志 `r925-session.log`）。
+  - 重门：`FULL=1 make check-crash-matrix` **RC=0**（4 阶段）、`FULL=1 make check-server-e2e` **RC=0**；post-TUI 套件 `test-server/test-phase1/test-version/test-promptlib-contract/test-worktree-util/test-worktree-store/test-review/test-examples` **POST_RC=0**（phase1 231/0/0）。
+  - 全量（复合绿；外部 load 15–29，另有本仓 `tui-editor-t27` worktree 的 `test_session` 并发）：
+    - `FULL=1 make test TEST_ONLY="protocol provider permission git workspace worktree tools runtime hooks config"`：**25 套件 1402/0/0**，日志 **0 红**；make 在末尾 check-modules 后被服务器重启打断（未写 `PRE_RC`），但 10 个 test 目标均已完成，`check-modules` PASS。
+    - `test-session` 长跑（不设 30min 外限）：**13 分片全 PASS**，`SESSION_LONG_RC=0`；authoritative 244/0/0（与 R924 同一测试集；首次 `make test-session` 在 load 21+ 下撞 `timeout 1800` → make 错误 124，非测试红）。
+    - `make test-tui` **第 1 次即绿**：33 套件 1172/0/0，`test_loop` 128/0/0（T-23 通过）。
+    - post-TUI 8 目标：**14 套件 696/0/6**，`POST_RC=0`（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3514 passed / 0 failed / 6 skipped**（25+1+33+14；= R924 3512 + R925 净 +2）。日志 `r925-pre.log` / `r925-session.log` / `r925-tui.log` / `r925-post.log`。
+- 结论：把「参数在 end 前截断」从整轮 abort 收敛为可重试的工具错误；取消/错误终态仍硬失败，录制/会话保持合法。
+- 下一步：显式列文件提交 R925；之后继续下一最大痛点（候选：`McpSchemaOrEmpty` 远端坏 schema 降级 / `session verify` 飞行记录 body 深解析 / 新一代 provider 截断矩阵）。
+
+## R926 — 飞行记录 body 深检（2026-11-06）
+
+- 时间：开始 2026-11-06 14:45，结束 2026-11-06 15:05。
+- 目标：`session verify` 五面体检的飞行记录面只查头，body 损坏时假阴性。
+- 真机复现（旧行为）：fake provider 会话 `.replay/r*.json` 第二行改成 `{"broken":`（头 CRC 不变）→ `session verify --format json` `ok=True errors=0 warnings=0` + `info flightrec headers_ok`（EXIT=0）；`session replay --all` 同会话 `load_failed:crc_mismatch`（EXIT=2）。
+- 三仓依据（§3.49）：codex `decode_rollout_line` malformed → Err（`rollout/src/tests.rs:105-108`）；opencode `Session.MessageDecodeError`（`session/error.ts:41`）；grok JSONL 不可解析行具名 warn + 保留 `*.corrupt`（`session/storage/jsonl/mod.rs:1075-1095`），区分 torn 与损坏。
+- 改动：
+  - `src/code888.session.flightrec.pas`：新增 `FlightRecProbe(path, out info, out reason)`——`ReadTwoLines` + `ParseHead` + `CrcHex(Body)` + `ParsePayload`（头/body CRC/JSON/deltas 全解析）；失败 reason 与 `FlightRecLoad` 同词（`bad_header`/`truncated:*`/`crc_mismatch`/`bad_payload`/`bad_delta:*`）。
+  - `src/code888.session.integrity.pas`：`CheckFlightRec` 对每条头健康且未 truncated 的录制调用 probe；失败 → `IntegrityAddFinding(isvError, 'flightrec', 'bad_payload', 'turn=… reason=…')`；`headers_ok` 仅在坏头=0 且坏 body=0 时出现；truncated 仍 warn。
+  - `tests/session/test_session.lpr`：`R926 flightrec body integrity`——健康 pass；篡改 body 后 `SessionIntegrityCheck` 必须 False 且 findings 含 `flightrec`/`bad_payload`/`crc_mismatch`。
+- 验证：
+  - 失败优先：加测试后 `build/bin/test_session --filter="R926"` **0/1/0**（`body tamper fails verify`）；修后 **1/0/0**。
+  - 实现级负控：移除 `CheckFlightRec` 的 probe 调用 → `body tamper fails verify` **1 红**；逐字节还原 → 1/0/0 绿。
+  - 真机正控：坏 body verify **EXIT=2**、`ok=false errors=1`、`flightrec bad_payload detail='turn=msg-r926-8 reason=crc_mismatch'`；健康会话 `ok=true errors=0 warnings=0` + `headers_ok`。
+  - `FULL=1 make check-crash-matrix` **RC=0**（4 阶段；崩溃半写录制仍 truncated warn，不误报）。
+  - 全量（复合绿；执行时外部 load 8–11）：
+    - `FULL=1 make test TEST_ONLY="protocol provider permission git workspace worktree tools runtime hooks config"`：**PRE_RC=0**，25 套件 **1402/0/0**，日志 0 红。
+    - session：不设 30min 上限的 13 分片长跑 **13/13 PASS**（`SESSION_LONG_RC=0`）；另跑完整 `build/bin/test_session` 取权威计数 **245/0/0**（`SESSION_FULL_RC=0`，含 `R926 flightrec body integrity`）。
+    - `make test-tui` **第 1 次即绿**：33 套件 **1172/0/0**，`test_loop` 128/0/0（T-23 288ms 通过）。
+    - post-TUI 8 目标：**POST_RC=0**，14 套件 **696/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3515 passed / 0 failed / 6 skipped**（= R925 3514 + R926 净 +1）。日志 `r926-pre.log` / `r926-session.log` / `r926-session-full.log` / `r926-tui-post.log` / `r926-crash.log`。
+  - `ttest_entries=3522`（+1）。
+- 结论：把 `session verify` 的飞行记录面从「只看头」升级为「逐条 body 深检」，与 `session replay` 的失败面同源；truncated（崩溃预期）与损坏（error）分级不变。
+- 下一步：显式列文件提交 R926；之后继续下一最大痛点（候选：`McpSchemaOrEmpty` 远端坏 schema 降级 `{}`（需 MCP 状态面决策）/ hooks `hdBlock` 把策略拦截谎报成超时 / provider 新版截断 finish reason 矩阵）。
+
+## R927 — 内容过滤必须显式失败（2026-11-06）
+
+- 时间：开始 2026-11-06 15:12，结束 2026-11-06 16:10。
+- 目标：`frContentFilter` 被当正常停止的静默成功；Responses 流式审核截断误判 `frLength`；Anthropic `refusal` 误判 `frUnknown`。
+- 真机复现（旧行为）：
+  - 文本夹具：`analyze` **EXIT=0**、stdout 打印 `partial answer from a blocked response`、状态 `Completing→Idle`、`session verify ok=True`。
+  - 工具夹具（`ReadFile` + `content_filter`）：进入 `ToolPending`/审批轨（`--tools` 下出现 `user denied`/step limit），证明过滤响应里的工具调用仍被尝试执行。
+- 三仓依据（§3.50）：opencode `publish-llm-event.ts:578-580` failAssistant + `provider.content-filter`；codex `client.rs:3760` 具名 stream error、`model_messages.rs:57` guidance、`responses_retry.rs:68` 专门分支；grok `types.rs:482` `StopReason::ContentFilter`、`responses.rs:657-659,1007-1012`「never Length / not salvaged」、`messages.rs:424` `Refusal → ContentFilter`。
+- 改动：
+  - `src/code888.protocol.types.pas`：`TURN_CONTENT_FILTER_REASON/TEXT` + `StreamDeltasContentFiltered`（最后一次 `message_end` 判据单源）；`code888.protocol` 门面透传。
+  - `src/code888.runtime.turn.pas`：`DoAfterInfer` 在记录 assistant/飞行记录前判内容过滤 → `SetStateByEnum(9)`（Failed）+ `FEarlyStop` + 抛 `ERuntimeError(TURN_CONTENT_FILTER_TEXT)`；取消优先。
+  - `src/code888.runtime.subagent.pas`：`SubagentResilient` fold 成功后同判据 → `soFoldError`（父级工具错误，不执行过滤响应中的工具）。
+  - `src/code888.provider.responses.pas`：`response.refusal.delta` 累积不上送正文；`response.incomplete` 读 `incomplete_details.reason`（content_filter→frContentFilter，`max_output_tokens`→frLength）；completed 时 refusal 升级 frContentFilter。
+  - `src/code888.provider.anthropic.pas`：`MapAnthropicStop('refusal') → frContentFilter`。
+  - `src/code888.runtime.compact.pas`：`CompactSummarizeOpts` 内容过滤 → False（不把残文当摘要写回）；`CompactFinishWithText` 内容过滤 → `SetState(seFailed)` + False（不记录 assistant）。
+  - 门测 +5：`tests/provider` 2（Responses 流 reason/refusal、Anthropic refusal）、`tests/phase1` 2（runtime 主 turn 失败、K78 subagent soFoldError）、`tests/runtime/test_compact` 1（收尾摘要过滤）。
+- 验证：
+  - 失败优先：provider **246/2**（两个 R927 红）、phase1 **231/2**（主 turn + K78 红）；修后 provider **248/0/0**、phase1 **233/0/0**。compress 腿：先红（`R927 compact summary content filter` 0/1）→ 修后 1/0/0。
+  - 实现级负控：① runtime 主/子代理两处退回静默 → `R927 content filter fails turn` + `R927 k78 content filter` 2 红；② provider Responses/Anthropic 两处退回 → `R927 responses stream filters` + `R927 anthropic refusal stream` 2 红；③ 压缩两处退回 → `R927 compact summary content filter` 1 红；逐字节还原后分别 2/0/0、2/0/0、1/0/0。
+  - 真机正控：主 turn **EXIT=1**、stderr `error: turn failed: provider blocked the response (content_filter)`；状态事件 `Preparing/Inferring/Failed`；`message_appended role=assistant` 计数 0；被过滤文本不出现在 stdout；`session verify ok=True errors=0`。带工具夹具 **EXIT=1**、tool_result 计数 0、文件内容零泄露。
+  - 全量（复合绿；执行时外部 load 2–13）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1405/0/0**（含 provider 248、runtime 内的 compact 新增 1）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **245/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**（T-23 299ms 通过）。
+    - post 8 目标：**POST_RC=0**，14 套件 **698/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3520 passed / 0 failed / 6 skipped**（= R926 3515 + R927 净 +5）。日志 `r927b-pre.log` / `r927-session.log` / `r927-session-full.log` / `r927b-tui-post.log`。
+  - `ttest_entries=3527`（+5）。
+- 结论：内容过滤从「静默成功」收敛为「具名失败 + 内容不落盘 + 工具不执行」，并让两家 provider 的流式终态与非流 core 口径一致。
+- 下一步：静态门 + `FULL=1 check-crash-matrix` / `check-server-e2e` + 显式列文件提交 R927；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象时 core 丢弃导致 code888 无法区分「无约束」与「远端坏 schema」——需 core 反哺 `InputSchemaInvalid`/原文保留；或 `session verify` 对录制做 `expected`/fold 语义比对）。
+
+## R928 — 飞行记录语义对账（2026-11-06）
+
+- 时间：开始 2026-11-06 16:18，结束 2026-11-06 16:55。
+- 目标：`session verify` 对飞行记录「body 可解析 + CRC 正确但 expected 与 deltas 折叠结果不一致」的假阴性；与 `session replay` 判据对齐。
+- 真机复现（旧行为）：fake provider 会话录制后，用脚本重写 `expected={"id":"wrong"}` 并重算 `bytes`/`crc32`/`hcrc32`（CRC 自洽）→ `session verify` **EXIT=0**、`ok=True errors=0`、`flightrec headers_ok`；`session replay --all` 报 `mismatch at byte 8` **EXIT=1**。
+- 三仓依据（§3.51）：codex `decode_rollout_line` 类型化解码（`rollout/src/tests.rs:105-108`）；opencode `decodeMessageRow` 逐行 schema 解码（`session/history.ts:207`）；grok JSONL 按类型反序列化 + 不可解析行具名 warn/`*.corrupt`（`session/storage/jsonl/mod.rs:1075-1095`）。三家都要求语义解码成功，非仅 JSON 可解析。
+- 改动：
+  - `src/code888.session.flightrec.pas`：`FlightRecProbe` 在 `ParsePayload` 成功后 `FoldStreamDeltas` + `MessageToJSON`，与 `Turn.Expected` 逐字节比对；失败 `fold_failed:<err>` / `expected_mismatch at byte <N>`（`FirstDiff` 前向声明复用）；`CheckFlightRec` 既有 `bad_payload` error 路径自动承接。
+  - `tests/session/test_session.lpr`：`R928 flightrec expected mismatch`（录制 expected 写错 → `SessionIntegrityCheck` False + `flightrec`/`bad_payload`/`expected_mismatch` finding）。
+- 验证：
+  - 失败优先：`build/bin/test_session --filter="R928"` **0/1/0**（`expected mismatch fails verify`）；修后 **1/0/0**；R926 body tamper 腿仍 1/0/0。
+  - 实现级负控：移除 probe 语义对账 → R928 1 红；逐字节还原 → 1/0/0 绿。
+  - 真机正控：CRC 自洽 + 错 expected → verify **EXIT=2**、`ok=false errors=1`、`flightrec bad_payload detail='turn=msg-r928-8 reason=expected_mismatch at byte 8'`；`session replay --all` 同 `mismatch at byte 8`（EXIT=1）；健康会话 `headers_ok`。
+  - 全量（外部 load 8–11）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1405/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **246/0/0**（`SESSION_FULL_RC=0`，含 R928 新门）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**（T-23 524ms 通过）。
+    - post 8 目标：**POST_RC=0**，14 套件 **698/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3521 passed / 0 failed / 6 skipped**（= R927 3520 + R928 净 +1）。日志 `r928-pre.log` / `r928-session.log` / `r928-session-full.log` / `r928-tui-post.log`。
+  - e2e 基础设施（本轮旁证，独立提交）：`scripts/check_server_e2e.py` 的 `RpcClient._read_frames` 旧实现按「凑够 N 个帧」收敛，daemon 事件帧先到会被当成响应（失败 HOME 里 turn 已完成并 Idle；手动完整握手 `turn/run` 0.065s 正常）。改为共享 `_read_rpc`：以本次 JSON-RPC 响应 id 为唯一收敛条件，`want` 仅保留「事件+响应都到」的 create 语义；UDS/TCP 两客户端同源；`wait_exit` 在 daemon 未退出时 kill 并返回 -9，避免单个检查中断矩阵。加固后连续 **4 次** `FULL=1 make check-server-e2e` 全 **RC=0**（日志 `r928-e2e-stable-{1..4}.log`）。
+  - `ttest_entries=3528`（+1）。
+- 结论：verify 的飞行记录面从「语法/CRC 可解析」升级为「可回放」——与 replay 共用 fold/expected 判据，不再一个录制两个结论。
+- 下一步：静态门 + 显式列文件提交 R928 / e2e 修复；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象时 core 丢弃导致 code888 无法区分「无约束」与「远端坏 schema」——需 core 反哺 `InputSchemaInvalid`/原文保留；或 `session verify` 的 against-session 真源对账：verify 目前只验录制自洽，尚未与 events.jsonl 折叠结果比（replay --against 已做））。
+
+## R929 — 长度截断必须具名失败（2026-11-06）
+
+- 时间：开始 2026-11-06 17:12，结束 2026-11-06 18:03。
+- 目标：text-only `finish_reason=length` 被静默当正常完成（半截答案交付、状态 Idle、verify 干净）；与 codex/opencode/grok 的截断终态口径对齐。
+- 真机复现（旧行为）：replay 夹具 `text_delta("this answer was cut off at the token lim")` + `message_end(finish_reason=length)` → `analyze` **EXIT=0**、stdout 空（部分文本已流出）、stderr 空、状态 `Preparing/Inferring/Completing/Idle`、assistant 1 条、`session verify ok=True errors=0`。
+- 三仓依据（§3.52）：
+  - codex `codex-rs/codex-api/src/sse/responses.rs:427-435`：`response.completed|incomplete` 的 `incomplete_details.reason` 除 `content_filter` 特判外，非 `interrupted` 一律 `ApiError::Stream("Incomplete response returned, reason: …")`（含 `max_output_tokens`）。
+  - opencode `packages/core/src/session/runner/step.ts:280` `length` → `Outcome.OutputLimit`；`runner/llm.ts:336-365` 续写至多两次后 `StepFailedError` type `output-limit`；`session/compaction.ts:810-814` 摘要 `length` → `unusable`。
+  - grok `crates/codegen/xai-grok-sampling-types/src/conversation.rs:561-615` `LengthPolicy`：默认 `CompleteToolCalls`，text-only Length 判 `Fail`（`MaxTokensTruncation`），完整参数工具调用可 salvage，不完整参数 Fail；`CompletePartial` 才保留部分文本。
+- 改动：
+  - `src/code888.protocol.types.pas`：`TURN_TRUNCATED_REASON/TEXT`；`StreamDeltasFinalFinish`（最后一次 `message_end`，无则 `frUnknown`）单源；`StreamDeltasContentFiltered` 改为其具名谓词，新增 `StreamDeltasTruncated`；`code888.protocol` 门面透传。
+  - `src/code888.runtime.turn.pas`：`DoAfterInfer` 对 text-only `frLength`（无工具调用、未取消）保留部分 assistant（空响应不记录）后 `SetStateByEnum(9)` + `FEarlyStop` + 抛 `ERuntimeError(TURN_TRUNCATED_TEXT)`；带工具调用仍走工具循环（完整调用执行，不完整参数由 R925 合成可重试工具错误）。
+  - `src/code888.runtime.subagent.pas`：fold 成功后 text-only `frLength` → `soFoldError`（父级工具错误，不把半截答案当结果）。
+  - `src/code888.runtime.compact.pas`：`CompactSummarizeOpts` / `CompactFinishWithText` 遇 `frLength` → False / Failed，不写回半截摘要。
+  - 门测 +5：protocol 1、phase1 2（主 turn + K78 subagent）、compact 2（收尾 + 摘要）。
+- 验证：
+  - 失败优先：新增 protocol 测试在实现前因 `StreamDeltasFinalFinish/Truncated` 缺失编译红；实现后 protocol `1/0/0`。runtime/subagent/compact 采用逐腿负控证明判据必要。
+  - 实现级负控：① turn 判据置 False → `R929 length truncated text fails turn` 红；② 移除 subagent 判据 → `R929 k78 truncated text` 红；③ 移除 compact 两处判据 → compact 2 红；逐字节还原后分别 2/0/0、2/0/0（phase1/compact）。
+  - 受影响套件：protocol **81/0/0**、phase1 **235/0/0**、compact **21/0/0**、`make test-runtime` **14 套件 279/0/0**（`RUNTIME_RC=0`）。
+  - 真机正控：text-only length → **EXIT=1**、stderr `error: turn failed: provider output was truncated at the token limit (length)`、状态 `Preparing/Inferring/Failed`、assistant 部分正文 1 条保留、`session verify ok=true errors=0`、`session replay --all` → `ok turns=1`。
+  - 全量（复合绿；执行时外部 load 10–16）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1408/0/0**（protocol 81、runtime 内 compact 21 等）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **246/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：第 1 次因已知负载敏感的 T-23 `switch <= 10ms`（实测 61ms，load≈15）失败；**第 2 次即绿**，33 套件 **1172/0/0**（T-23 461ms 通过）；门限未放宽。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated；phase1 235 含 +2）。
+    - 复合统计：**73 套件 3526 passed / 0 failed / 6 skipped**（= R928 3521 + R929 净 +5）。日志 `r929-pre.log` / `r929-tui-post.log` / `r929-session.log` / `r929-session-full.log`。
+  - `ttest_entries=3533`（+5）。
+- 结论：长度截断从「静默成功」收敛为「具名失败 + 部分正文保留」；工具轮保持 R925 恢复能力，压缩摘要不再写回半截内容。
+- 下一步：静态门 + `FULL=1 check-crash-matrix` / `check-server-e2e` + 显式列文件提交 R929；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象时 core 丢弃导致 code888 无法区分「无约束」与「远端坏 schema」——需 core 反哺；或 `session verify` 的 against-session 真源对账：verify 目前只验录制自洽，未与 events.jsonl 折叠结果比）。
+
+## R930 — 飞行记录与真源对账（2026-11-06）
+
+- 时间：开始 2026-11-06 18:15，结束 2026-11-06 19:08。
+- 目标：`session verify` 对「录制自洽但不是该会话事实」的假阴性；与 `replay --against-session` 对账口径对齐，并区分派生残留与同 id 说谎。
+- 真机复现（旧行为）：fake provider 会话录制后，把录制 deltas 与 expected 一起改成 `tampered-reply` 并重算 `bytes/crc32/hcrc32`（录制完全自洽）→ `session verify` **EXIT=0**、`ok=True errors=0`、`flightrec headers_ok`；`session replay --all` 仍 `ok turns=1`，只有 `--against-session` 报 `durable_mismatch at byte 171`（EXIT=1）。
+- 三仓依据（§3.53）：codex rollout 行唯一真源 + 类型化解码（`rollout/src/tests.rs:105-108`）；opencode 事件行唯一真源 + projector 修剪 stale parts（`session/projector.ts:302-303`）；grok JSONL chat history 唯一真源 + 不可解析行具名 warn/`*.corrupt`（`storage/jsonl/mod.rs:1075-1095`）。派生录制必须与真源对账。
+- 改动：
+  - `src/code888.session.flightrec.pas`：`FlightRecProbe` 增加可选 `ACompareJson`；expected 自洽校验后再与真源 JSON 逐字节对账，失败 `durable_mismatch at byte N`（`FirstDiff` 同源）。
+  - `src/code888.session.integrity.pas`：`CheckTruth` 输出同 id 折叠 JSON 真源（`TIntegrityTruth`）；`CheckFlightRec` 逐条传真相：同 id 不同 → error `durable_mismatch`；真源缺席（rewind/compaction 派生残留）→ warn `not_in_track` 并计数、抑制 `headers_ok`；真源加载失败时不做 durable 判定。
+  - `tests/session/test_session.lpr`：新增 `R930 durable mismatch` / `R930 not in track`；R926 健康腿改为用同一 deltas 生产折叠后落轨（phase=final_answer），断言零 warn。
+- 验证：
+  - 失败优先：R930 两腿先红 **0/2**；实现后 **2/2**。
+  - 实现级负控：① `CheckFlightRec` 不传 `ACompareJson` → durable 1 红、orphan 仍绿；② `not_in_track` 判据置 False → orphan 1 红、durable 仍绿；逐字节还原后 **2/0/0**；R926 健康腿 **1/0/0**。
+  - 完整 `build/bin/test_session` **248/0/0**；R926/R928 旧腿保持绿。
+  - 真机正控：
+    - 自洽改文：verify **EXIT=2**、`ok=false errors=1`、`flightrec durable_mismatch detail='turn=msg-r930d-8 reason=durable_mismatch at byte 171'`；`replay --all` **EXIT=0**（自洽）；`replay --all --against-session` **EXIT=1** 同字节。
+    - orphan 录制：verify **EXIT=0**、`ok=true warnings=1`、`flightrec not_in_track detail='turn=msg-r930-orphan ...'`；`replay --all` **EXIT=0**；`--against-session` **EXIT=1** `not_in_track:msg-r930-orphan`。
+  - 全量（复合绿；执行时外部 load 9–11）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1408/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **248/0/0**（`SESSION_FULL_RC=0`，含 R930 新门）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3528 passed / 0 failed / 6 skipped**（= R929 3526 + R930 净 +2）。日志 `r930-pre.log` / `r930-tui-post.log` / `r930-session.log` / `r930-session-full.log`。
+  - `ttest_entries=3535`（+2）。
+- 结论：verify 的录制面从「自洽」升级为「与事件真源一致」；派生残留 warn、同 id 说谎 error，严格 CI 仍由 `replay --against-session` 兜底。
+- 下一步：静态门 + `FULL=1 check-crash-matrix` / `check-server-e2e` + 显式列文件提交 R930；之后继续下一最大痛点（候选：verify 真源 map 全量 `MessageToJSON` 的内存/CPU 优化；MCP `inputSchema` 非对象需 core 反哺；或新一轮非 session 轴审计）。
+
+## R931 — FetchUrl SSRF 后验接线 + 重定向每跳接管（2026-11-06）
+
+- 时间：开始 2026-11-06 19:10，结束 2026-11-06 20:21。
+- 目标：`FetchUrl` 的 SSRF 防护与 allowlist 在生产路必须真实生效；DNS 解析后验、重定向目标复核、生产入口字段传递三处缺口一次收口。
+- 审计发现（真机/代码）：
+  - `FetchDnsPostcheckAllows` 有定义、有纯测试，但 `ToolFetchUrl` 生产路从未调用：公网名解析到 10/8/127/169.254 仍交给传输面。
+  - `TCoreHttpFetchTransport.Get` 用 `HttpGetString` 自动跟随重定向；allowlist/SSRF 只保护首跳，302 可把请求带到任意主机。
+  - 补真机门测时发现生产胖桥 `RegisterFatBridge(TOOL_FETCHURL, TToolInvoke(@ToolFetchUrl))` 把 `TToolContext` 当 `TNetCtx` 调（FPC 重载 `@` 绑定到先声明的窄签名）：`DBGGATE allow=0 profile=0`，而同一轮 env 是 `allow=1 profile=2`。后果是受 allowlist 管理的 fetch 全部被误拒（报 `empty allowlist`），不是 SSRF 绕过；门测长期只走窄签名，未覆盖生产胖桥。
+- 三仓依据（§3.54）：
+  - grok `web_fetch/ssrf.rs:80-160` 解析后任一方非公网即拒、`allow_local` 只放显式回环；`client.rs:358-440` 手工同 host 重定向，每跳重跑 `check_ssrf`，跨 host 返回 `CrossHostRedirect`。
+  - opencode `tool/plugin/webfetch.ts:75-105` `redirect: "manual"` 手工循环，每跳先 `check(next)` 权限复核，最多 10 跳。
+  - codex 核心无 fetch 工具；私网目的策略在 exec sandbox/proxy 边界（`exec-server/process_sandbox.rs:132`、`runtime_options.rs:62-64`）。
+- 改动：
+  - `src/code888.tools.fetch.pas`：
+    - `SetFetchResolver` / `DefaultFetchResolve`：默认 core `NetResolveAll`，测试可注入确定性解析；生产不设置。
+    - `FetchHostDnsAllows`：字面量内网快拒（不查 DNS）→ 解析（失败/空结果拒）→ `FetchDnsPostcheckAllows(..., False)` 单源；无 `allow_local` 通路，显式回环也拒；两条具名文面 `kFetchSsrfResolvedText` / `kFetchDnsFailedText`。
+    - `ToolFetchUrl` 在入口门之后、传输之前调用 `FetchHostDnsAllows`，拒绝时传输零调用。
+    - `FetchRedirectPolicy` + 传输客户端 `WithMaxRedirects(10)` + `WithRedirectPolicy`：精确同 host、拒绝 https→http 降级、每跳重跑 DNS 后验；跨 host/降级/预算尽/非 http 一律 `rdStop`；策略 `try/except → rdStop` 不向 core 抛。
+  - `src/code888.tools.assemble.pas`：新增 `AssembleFetchToolCtx`（显式 `NetCtxFromToolCtx` 后调 `ToolFetchUrl(TNetCtx)`），胖桥注册只存适配器，删除重载直转。
+  - `tests/tools/test_tools.lpr`：新增 R931 三门（DNS 后验/重定向同 host/重定向 DNS 复检）+ 胖桥携带 allowlist 回归；R753 文面单源补两条。
+- 验证：
+  - 失败优先：三门在实现前编译红（缺 `SetFetchResolver`/`FetchRedirectPolicy`/`kFetchRedirectMax`）；胖桥腿在适配器前运行红（`fat bridge carries net allowlist`）。
+  - 实现级负控：① 移除入口 DNS 后验 → `R931 fetch dns postcheck blocks private` 红；② 移除策略内 DNS 后验 → `R931 fetch redirect dns recheck` 红；③ 恢复重载直转 → 胖桥腿红；逐字节还原后 **3/0/0**。
+  - 受影响：`build/bin/test_tools` **393/0/0**。
+  - 真机：workspace profile + allowlist 命中 `10.0.0.5` 后，`FetchUrl` 仍以 `endpoint resolves to a non-public address (SSRF guard)` 拒绝；`session verify ok=true errors=0`。修复前同一夹具报误导性的 `empty allowlist`（胖桥误绑）。
+  - 全量（复合绿；执行时外部 load 6–14）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1411/0/0**（tools 393 含 R931 +3）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **248/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3531 passed / 0 failed / 6 skipped**（= R930 3528 + R931 净 +3）。日志 `r931-pre.log` / `r931-tui-post.log` / `r931-session.log` / `r931-session-full.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3538`（+3）。
+- 结论：SSRF 后验从「有函数未接线」变为「传输前强制后验」；重定向从隐式全跟随变为同 host 每跳复核；生产胖桥字段传递修复，allowlist/profile 真正到达入口门。
+- 下一步：全量复合门（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R931；之后继续下一最大痛点（候选：审计其他重载工具的胖桥注册是否存在同类 `@` 误绑；`verify` 真源 map 惰性序列化；MCP `inputSchema` 非对象需 core 反哺）。
+
+## R932 — 策略 URL 解析与传输同语义（2026-11-06）
+
+- 时间：开始 2026-11-06 20:24，结束 2026-11-06 21:25。
+- 目标：修掉 `FetchUrl` 的 authority 解析差异——策略判定的 host 必须与传输面 `TUrl.Parse` 一致，否则 allowlist 与 R931 DNS 后验可被 userinfo/端口形态借道。
+- 复现（代码 + 门测）：
+  - `https://allowed.com:443@evil.com/x`：旧手写解析先按 `:`+数字拆端口 → host=`allowed.com`、port=443；传输按 RFC 3986 把 `allowed.com:443` 当 userinfo、连 `evil.com`。allowlist `allowed.com` 命中且 DNS 解析 `allowed.com` 为公网，两道门同时放行，请求落到 evil.com。
+  - 反向：`https://user:123@allowed.com/x` → host=`user`（合法 URL 被误拒）。
+  - `https://[2001:db8::1]:8443/x`：`[::1]` 内冒号被当端口分隔，IPv6 URL 整体不可用；`[addr]` allowlist 条目也永不命中。
+- 三仓依据（§3.55）：opencode `webfetch.ts:141-175` 用 `new URL(input.url)` 做权限断言、重定向用 `new URL(location,url)` 后再 `check(next)`；grok `web_fetch/client.rs:297` `Url::parse` 后取 `host_str()` 做 SSRF/同 host；codex API 侧统一 `url::Url::parse`。三家策略与传输共用同一解析器，无自写 authority 拆分。
+- 改动：
+  - `src/code888.workspace.permission.pas`：
+    - `NetUrlTextFromInput`：JSON 信封剥离单源（`FetchHostFromUrl` 复用）。
+    - `NetEndpointFromInput` 按 RFC 3986 重写：显式 `scheme://`；authority 到首个 `/`/`?`/`#`；取**最后**一个 `@` 剥 userinfo；再拆 host:port；IPv6 `[addr]`/`[addr]:port`（host 不带方括号）；端口 0..65535，坏端口整条 URL 不可用（Host=''）；无 scheme → 空（fail-closed）。
+    - `FetchHostFromUrl` 只接受 http/https，去掉旧的“有 scheme 才校验”分支。
+    - `NetEndpointMatchesEntry` IPv6-aware：`[addr]`/`[addr]:port`/裸 `addr`（裸形仅 host，无端口）；路径/查询/片段仍只取 host[:port]；条目端口必须 1..5 位十进制且 ≤65535，`host:` / `host:abc` / `:70000` 整条条目无效（不得静默降级成 host-only 的宽松匹配）。
+  - `tests/workspace/permission/test_permission.lpr`：`R932 net authority parser`（userinfo 数字端口/数字密码/多 `@`/IPv6/无 scheme + allowlist 借道与正控）；`R932 parser matches transport` 对 core `TUrl.Parse` 的 12 条 URL 逐 host/scheme/port 对账（测试侧可 uses core.http.base；permission 本体保持纯策略边界）。
+- 验证：
+  - 失败优先：R932 首红 `expected evil.com actual allowed.com`；实现后 2/0/0。
+  - 实现级负控：① 取第一个 `@` → 两腿全红；② 关闭 IPv6 条目分支 → authority 腿红；③ 端口 0 呈现漂移 → parity 腿红；④ 移除条目尾冒号拒绝 → `trailing colon entry is not host-only` 红；逐字节还原后 2/0/0。
+  - 受影响：`make test-permission` **125/0/0**；`test_tools` **393/0/0**（R931 3/0/0、fetch 19/0/0 保持绿）。
+  - 真机：allowlist `["allowed.com","127.0.0.1"]` + URL `https://allowed.com:443@127.0.0.1/secret` → host 取 `127.0.0.1`，入口以 `endpoint resolves to a non-public address (SSRF guard)` 拒绝（R931 门在同一次调用中生效），`session verify ok=true errors=0`；旧解析会把 host 判成 allowed.com 直接进传输。
+  - 全量（复合绿；执行时外部 load 5–12）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**（permission 125 含 R932 +2）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **248/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3533 passed / 0 failed / 6 skipped**（= R931 3531 + R932 净 +2）。日志 `r932-pre.log` / `r932-tui-post.log` / `r932-session.log` / `r932-session-full.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3540`（+2）。
+- 结论：策略与传输对 host 的认定统一到 RFC 3986；userinfo 数字端口借道、数字密码误拒、IPv6 不可用三处一并收口；parity 门测把“两套解析器漂移”变成红灯。
+- 下一步：全量复合门（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R932；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化；redact 常见 provider 密钥模式覆盖审计）。
+
+## R933 / R934 — 外发脱敏覆盖 + 测试临时目录唯一性（2026-11-07）
+
+- 时间：开始 2026-11-06 21:30，结束 2026-11-07 11:11。
+- 目标：① `session export` 脱敏补齐裸 provider/VCS/云密钥、裸 JWT、URL 凭据与敏感查询参数（R933）；② 修掉全量门暴露的测试临时目录碰撞 flaky（R934，阻塞项隔离）。
+- 审计发现：
+  - `shared.redact` 只认「密钥键名 + 值」、Bearer、PEM；裸 `sk-proj-...` / `xai-...` / `AKIA...` / `ghp_...` / `glpat-...` / `xoxb-...` / `AIza...` / `eyJ...` JWT 与 `https://user:pass@host`、`?access_token=...` 原样进导出文档。对照 grok `xai-grok-secrets/src/sanitizer.rs` 的 10 组模式 + `SENSITIVE_QUERY_PARAMS` 16 键确认差距。
+  - `test_session` 全量报 `ckpt fts missing rebuilds` `expected 1 / actual 2`（隔离重跑 actual 2、3 递增）。现场：`GetTempDir` 下 8301 个 `code888-ck*` 残留、每 tag 恰好 292 个同批目录；两个碰撞目录的 `checkpoints.json` 有 2 / 3 个 `release notes`。根因：**R941 复核修正**：`CkTempHome` 等 122 处 `IntToStr(Random(1000000))` 的随机空间只有 100 万，且残留目录从不清理，累计运行按生日悖论迟早复用同名（1000 次采样 39%、2000 次 86%），同一目录在不同时间点累积 `CreateCheckpoint`。R934 当时归因为「`Randomize` 秒级种子同秒多进程序列相同」不准确——实测 5 次连跑 `test_checkpoint_wire` 每次 5 个新目录零同名、`fts-miss` 323 个旧目录后缀零重复。三仓用 `tempfile::TempDir`/`tempdir()`（每次唯一新目录）。
+- 改动：
+  - `src/code888.shared.redact.pas`：`TryVendorTokenAt`（8 类前缀 + 词边界 + 长度门 + 裸 JWT 三段）、`UrlEndAt` / `RedactQuery` / `TryRedactUrlAt`（userinfo 标、敏感 query 标值、benign 保留、恒保 JSON 合法）；`SanitizeText` 主循环 URL 整段优先并跳段（防通用 key 扫描跨 `&` 吞值）+ vendor 扫描接线。
+  - `tests/session/test_session.lpr`：R933 三门（`R933 redact vendor keys and urls` / `R933 export redacts vendor+url` 端到端真实 `ExportSessionToJson`）；R934 `TempHomeSuffix()` 单源（PID + `GetTickCount64` + 进程内单调 `GTempSeq`）替换 122 处 `Random(1000000)` + 7 处 `GetTickCount64 mod`；`R934 temp home unique per call` 门测。
+- 验证：
+  - 失败优先：R933 首红 `openai-style key gone`；R934 旧命名 + guard 红 `path carries pid`。
+  - 实现级负控：R933 ① 关 vendor → openai 腿红；② 关 URL 块 → url password 腿红；③ 删词边界 → `prefix lookalikes kept` 红；④ 跳过 `RedactQuery` → `access_token gone` 红；⑤ 关 vendor → export 端到端腿 `vendor key absent` 红。R934 ① 去 PID → `path carries pid` 红；② 去单调计数 → `two calls never share a path` 红。逐字节还原全绿。
+  - 修复后：`build/bin/test_session` 全量连续 **3 次 251/0/0**（基线 248 + R933 2 + R934 1）；`fts-miss` 腿连续 5 次隔离 1/0/0；新格式目录无多 checkpoint 累积。
+  - 全量（复合绿；执行时外部 load 8–14）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**（含 `test_tools` 393/0/0、`test-permission` 125/0/0，三方脱敏消费方未破）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **251/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：前 5 次均单腿 `model selection bridge (T-23)` 红（耗时 706ms→2.28s，已知负载敏感 `switch <= 10ms`，门限 `test_loop.lpr:668` 原样未动，`git diff` 未碰 TUI 文件），**第 6 次绿**，33 套件 **1172/0/0**；按既有纪律重试/隔离复验，不放宽门限。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3536 passed / 0 failed / 6 skipped**（= R932 3533 + R933/R934 净 +3）。日志 `r933-pre.log` / `r933-tui-post.log` / `r933-session.log` / `r933-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3543`（+3）。
+- 结论：外发脱敏对齐 grok 模式覆盖并补 URL 整段处理；测试临时目录命名从「百万空间随机 + 残留不清理」收敛为「PID+tick+单调计数」单源，全量 flaky 根除（不是放宽断言，是修隔离）。
+- 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R933/R934；之后继续下一最大痛点（候选：MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化；其他外发面脱敏审计）。
+
+## R935 — URL 脱敏的 IPv6 authority 边界（2026-11-07）
+
+- 时间：开始 2026-11-07 11:15，结束 2026-11-07 13:10。
+- 目标：R933 的 URL 整段处理不得因 IPv6 字面量 authority 的方括号截断而漏脱敏。
+- 审计发现（真机探针 + 名单差集）：
+  - `UrlEndAt` 把 `[`/`]` 一律当 URL 终止符（沿用 grok `URL_REGEX` 边界）。`https://[2001:db8::1]/x?state=...` 截断到只剩 `https://` → `TryRedactUrlAt` 无 authority 返 False → 回退通用 secret 键扫描。
+  - 实测 `IsSensitiveQueryKey`（17 键）与 `IsSecretKey`（24 词干）差集 **10 键**（`state`/`code`/`id_token`/`assertion`/`auth`/`key`/`session_id`/`subject_token`/`code_verifier`/`requested_token`）只在 URL 专用名单里，通用扫描不认 → 泄密。
+  - 实现首版探针 `DBGURL I=5 J=13 raw=[https://]`：authority 扫描从 `AStart` 起，`://` 自身两个 `/` 被误判为 authority 结束 → 方括号感知从未生效。修正为从 `SchemeEnd+1` 起扫。
+- 三仓依据（§3.57）：grok `sanitizer.rs:73` `URL_REGEX` 明确排除 `[]`，IPv6 在 `[` 处截断（正则层边界，其 `redact_url` 的 `url::Url::parse` 本身支持 IPv6）；codex `sanitized_websocket_url`（`remote_connection.rs:162`）结构化清空 query/userinfo，`SanitizedGitUrl`（`sanitized_git_url.rs:57+`）显式处理 IPv6 方括号并重建 `ssh://user@[host]/`；opencode `transfer.ts:208-216` 按 part 字段打标，无 URL 文本扫描。
+- 改动：
+  - `src/code888.shared.redact.pas`：`UrlEndAt` 重写为 authority 方括号状态机——从 `SchemeEnd+1` 起扫；authority 段内 `[` 开启、配对 `]` 关闭；段外方括号仍是边界；畸形未闭合（遇空白/引号/反斜杠）退出方括号模式 fail-closed，不吞 JSON 结构；path/query/fragment 起始后关闭 authority。
+  - `tests/session/test_session.lpr`：`R935 redact ipv6 url query`（4 差集键 + userinfo + JSON 行形 + 普通 URL/Markdown 正控 + 畸形未闭合不吞结构 + JSON 数组保留）。
+- 验证：
+  - 失败优先：`ipv6 url state gone` 红；修正后 `N=2`、`state`/`code` 标而 `user=bob`/`[2001:db8::1]/x`/`#frag` 保留。
+  - 实现级负控：① 关方括号感知 → `ipv6 url state gone` 红；② authority 起点退回 `AStart` → 同腿红；③ 去畸形 fail-closed → `malformed ipv6 keeps JSON valid` 红；逐字节还原绿。
+  - 回归：R935 1/0/0；R933 2/0/0；既有 sanitize 7/0/0；完整 `build/bin/test_session` **252/0/0**（+1）；`ttest_entries=3544`。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**（含 `test_tools` 393/0/0、`test-permission` 125/0/0）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **252/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1172/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3537 passed / 0 failed / 6 skipped**（= R933/R934 3536 + R935 净 +1）。日志 `r935-pre.log` / `r935-tui-post.log` / `r935-session.log` / `r935-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+- 结论：URL 脱敏补齐 IPv6 字面量 authority，10 个只在 URL 名单里的敏感键不再因截断漏标；方括号豁免严格限定在 authority 段内，段外结构字符仍 fail-closed，不引入第二套解析或 core.http 依赖。
+- 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R935；之后继续下一最大痛点（MCP `inputSchema` 非对象需 core 反哺；`session verify` 真源 map 惰性序列化）。
+
+## R936 — 状态行命令错误面到货消毒（2026-11-07）
+
+- 时间：开始 2026-11-07 13:15，结束 2026-11-07 18:47。
+- 目标：`tui.statusproc` 所有进入 `FDisplay` 的字段都过同一脱敏门（本仓内、非阻塞、正确性缺口）。
+- 审计发现：K107 只脱敏 `FinishRun(AText, AErr)` 的 `AText`（`FPendText := SanitizeText(AText, N)`），`FPendErr := AErr` 原样落地；`AbsorbLocked` 首败把 `'cmd_err=' + FPendErr` 直接画到 `FDisplay`。生产 `StatusCmdExecute` 的 `AErr` 多为固定文本，但注入式 `LExec` 与公开执行面可传任意含凭据的 stderr。既有 `TestFinishRunRedactsSecrets` 三条 `AErr` 全为 `''`，从未覆盖错误面。
+- 三仓依据（§3.58）：grok `xai-grok-pager/src/plugin_cmd.rs:771/786` 把 `out.stderr` 原样 `bail!` 进错误面、其 `xai-grok-secrets` 未在命令输出面复用；opencode `packages/core/src` 无 statusline 命令输出文本扫描；codex `tui/src/status/tests.rs:188` 的 `sanitize_directory` 只是测试快照的路径替换、非产品脱敏。三仓均无「命令输出/错误面统一消毒门」，本仓 K107 更严，R936 补齐其另一半。
+- 改动：
+  - `src/code888.tui.statusproc.pas`：`FinishRun` 改为 `FPendText := SanitizeText(AText, N)` + `FPendErr := SanitizeText(AErr, N)`（同一纯函数、计数各独立不参与判定）；零新扫描器/依赖边/执行路径。
+  - `tests/tui/test_statusproc.lpr`：`R936 finish run redacts error`——首败落地 + `cmd_err=` 样式保留 + URL 凭据/secret 零出现 + marker。
+- 验证：
+  - 失败优先：`stderr url credentials redacted` 红；实现后 `test_statusproc` **27/0/0**。
+  - 实现级负控：① 恢复 `FPendErr := AErr` → R936 腿红；② 移除 `AText` 脱敏 → 既有 K107 腿红（证明输出面/错误面两半各自被钉住）；逐字节还原 27/0/0。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **252/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1173/0/0**（含 R936 腿）。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3538 passed / 0 failed / 6 skipped**（= R935 3537 + R936 净 +1）。日志 `r936-pre.log` / `r936-tui-post.log` / `r936-session.log` / `r936-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3545`（+1）。
+- 结论：状态行命令的 stdout 与 stderr/错误串同门消毒，凭据不再因 `AErr` 落到 TUI 外发面；架构上保持 `shared.redact` 单源，不赌上游干净。
+- 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R936；之后继续下一最大痛点（MCP `inputSchema` 非对象需 core 反哺；verify 真源 map 惰性序列化）。
+
+## R937 — 脱敏扫描热路径词首快门 + 可复现基准（2026-11-08）
+
+- 时间：开始 2026-11-07 19:00，结束 2026-11-08 12:29。
+- 目标：修掉 R933 引入的逐字符堆分配放大（本仓内、实测、非推测的性能回归），并把「性能可验证」落进仓库。
+- 实测证据（草稿手写计时器初测 → 落仓库 core.bench 复测）：
+  - 1,309,613 B 与活会话同形 JSON 语料、零脱敏：`SanitizeText` 手写计时 ~390ms；活会话 11.4MB 量级约 3.4s 纯扫描。
+  - 根因：主循环每字符 `TryVendorTokenAt` 内 `Copy(S,APos,11)`；每 `IsWordChar` 词 `IsSecretKey(Copy(Slow,I,J-I))`；`MatchWordAtFold(Slow,'bearer',I)` 每字符 6 次比较。
+  - 落 `benchmarks/shared/bench_redact.lpr`（core.bench 单源、`BENCHSTAT` 出口、干净/含密钥双 case + 终态完整性门）后：快门 ON clean **median 149.6ms** / mixed **150.1ms**；关两处主快门 A/B clean **421.5ms** / mixed **425.1ms**（**2.8x**）。Bearer `b` 快门 A/B 仅 ~4ms（噪声边缘、方向一致、零风险），如实保留不夸大。
+- 三仓依据（§3.59）：grok `sanitizer.rs:76-100` 用 `RegexSet MATCH_ANY.is_match` 整串级预筛（无可能命中即 `Cow::Borrowed` 零分配），先便宜排除再做逐组 `replace_all`；codex/opencode 无文本脱敏热路径。借其原则，拒引入 regex/整串预筛（模块边界 + 行级 JSON 安全替换必须逐字符推进）。
+- 改动：
+  - `src/code888.shared.redact.pas`：三处词首快门——vendor 前缀首字母 `s/x/A/g/e`、secret-key 词干首字母 `a/c/p/r/s/t/x`、Bearer `b`；集合外短路。零新依赖边、零新公开 API、结果逐字节等价。
+  - `tests/session/test_session.lpr`：`R937 vendor prefix gate equivalence`——12 条前缀 + 7 个 secret-key 词首 + 版本后缀 + Bearer + 大小写/误杀正控。
+  - `benchmarks/shared/bench_redact.lpr`：core.bench 单源基准（固定 8192 行语料、终态完整性门：干净语料零脱敏逐字节相同、含密钥语料 redactions>=1）；`Makefile` 增 `bench-redact` / `bench-redact-bin` 目标 + `.PHONY`。
+- 验证：
+  - 行为等价：R937 1/0/0；R93 系列 7/0/0；既有 sanitize 7/0/0；`test_statusproc` 27/0/0；完整 `test_session` **253/0/0**。
+  - 门测有牙：快门漏 `a` → 红 `a initial key redacted`；漏 `e` → 红 JWT `case 11 redacted`；逐字节还原绿。
+  - A/B 接线证据：关 vendor+secret-key 快门 → `BENCHSTAT` median 149.6→421.5ms（clean）、150.1→425.1ms（mixed），逐字节还原。
+  - `make bench-redact-bin` BUILD_RC=0、`bench_redact` RUN_RC=0（`BENCHSTAT` 两行 + fixture intact）。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **253/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1173/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3539 passed / 0 failed / 6 skipped**（= R936 3538 + R937 净 +1）。日志 `r937-pre.log` / `r937-tui-post.log` / `r937-session.log` / `r937-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `FULL=1 BENCH_MIN_MS=100 make bench-redact` **TARGET_RC=0**（clean median 149.4ms / mixed 152.s，`BENCHSTAT` 两行 + fixture intact）。
+  - `ttest_entries=3546`（+1）。
+- 结论：脱敏扫描从 3.4s/活会话量级降到 ~1.2s，且性能第一次有仓库内可复现的 core.bench 证据与「漏字母即红」的门测，不靠草稿计时器或口头断言。
+- 下一步：复合全量（pre/session/TUI/post）+ 静态门 + 崩溃矩阵/e2e + 显式列文件提交 R937；之后继续下一最大痛点（MCP `inputSchema` 非对象需 core 反哺；verify 真源 map 惰性序列化）。
+
+- **重审计记录（同轮，P1 否证）**：按「verify 真源 map 惰性序列化」候选做只读量化——用 `gen_session_fixture` 造 63k 事件 / 10.9MB 活会话同形夹具，隔离 HOME 跑 `session verify --format json` 3 次：wall **319/220/229ms**、`messages=2000`（折叠窗口裁剪，非 15361）。临时插桩 `CheckTruth` 的 `MessageToJSON` 循环（源码立即还原、主二进制重编）实测 2000 条序列化 **3 次均为 ~4ms**（`GetTickCount64` 精度 ms），占 verify 总耗时 <2%。结论：该候选**不是真痛点**，推测被数据否证，取消 P1、不开刀；下一轮重新找最大痛点。证据日志 `r938-probe/`（草稿目录，未进仓库）。
+
+### 重审计检查点（R937 提交后，2026-11-08 12:35）
+
+按「不叫停就持续打磨、每轮先找最大痛点」做了一轮全量重审计，结论是**本仓当前没有凭证据成立的新最大痛点**，故停在干净检查点而非硬造一刀。证据：
+
+- **P1「verify 真源 map 惰性序列化」否证**：63k 事件 / 10.9MB 活会话同形夹具（`gen_session_fixture --seed 1`），隔离 HOME 跑 `session verify --format json` 3 次 wall **319/220/229ms**、`messages=2000`；临时插桩 `CheckTruth` 的 `MessageToJSON` 循环实测 2000 条仅 **~4ms**（3 次一致，占 <2%）。源码逐字节还原、主二进制重编、`git status` 干净。推测被数据否证，取消该刀。
+- **P2「MCP inputSchema 非对象」外部阻塞判据复核**：core `nextpas.core.agent.tools.mcp.pas:246` 仍是 `if V.IsValid and V.IsObject then`（非对象静默留空）；code888 `tools.mcp.wire.pas:409` 只透传 `LDefs[I]`，无法区分「无约束」/「远端坏 schema」。code888 消费的是独立 worktree `nextPas/.worktrees/code888-core-main`（`e995e31284`，落后 main 56 rev），跨仓反哺需在该消费 worktree 落地 + 回 main，涉及 33 个 core worktree 协作时序 → 明确为**外部依赖**，主线不做游离改动。
+- **`check-core` 健康**：`checkout=e995e31284`、`src dirty 0`、capabilities **164（units 98 + symbols 66）missing 0**、`check-core-negatives` PASS；按 bridge §2.4「跟随最新 main、不锁 rev」口径，落后 56 rev 是预期的（record 只是最后验证点），不是缺口。
+- **三个热路径真机健康**：`export` 63k/10.9MB 夹具按 8MiB 上限 **rc=2 具名 `session too large to export`** fail-closed；1k 夹具 export 默认脱敏 **43ms / events=1000 / redactions=0 / sanitized=true**；`FULL=1 make bench-redact` 从干净检出重跑 **RC=0**（clean median 153.0ms / mixed 153.4ms，与提交前 149/152ms 同量级）。
+- **「未接线」类再扫**：`workspace.permission.RedactSecrets` 零生产消费者，但它是 T-51b 下称的薄转发 API（真正消费是 `session.export`/`statusproc` 直调 `shared.redact`），删它属游离重构，不动；`ToolFetchUrl` 对非字符串 `url` 由 `AsStr` 空串 → `FetchGateCheck` 的 `Trim(AUrl)=''` 分支 fail-closed（现有 `TestK3FetchGateBadUrl` 覆盖 bad scheme/empty/missing），非新缺口。
+- **洁净检查点**：`git status --porcelain` 空；`make code888` RC=0；`docs-check` 绿；最新提交 `574663b7`（R937）。
+
+下一步仍是「重审计而非照表」：若 core 反哺时序解除则 P2（正确性）优先；若出现真机/门测级新缺口则插队；M14 codelink 仍待 hub 五问 Q-H1…Q-H5 + staging 窗口。
+
+## R940 — 「合法但不脱敏」的门测覆盖缺口（2026-11-08）
+
+- 时间：开始 2026-11-08 17:20，结束 2026-11-08 17:56。
+- 目标：把 R935 畸形未闭合 IPv6 URL 的既有正确行为，从「实现碰巧更强、门测没钉住」变成可独立回归的门。**只补门，不改生产代码**。
+- 重审计路径（同轮连续真机否证 6 条候选，均未开刀）：
+  - `verify` 真源 map 惰性序列化：63k 夹具 verify 220ms、2000 条序列化 ~4ms（<2%）→ 否证（R937 已记）。
+  - core 消费漂移：`check-core` 164 能力 missing 0、bridge §2.4 不锁 rev → 预期，非缺口。
+  - `workspace.permission.RedactSecrets` 零生产消费者：T-51b 薄转发 API，删它属游离重构。
+  - `PermSubjectText(pcNet, 裸 host:port)` → `[]`：R932 有意收紧，CONTRACT §4.5 已声明只接受显式 scheme；`StrategyNet` 先 `FetchHostFromUrl` fail-closed，生产路不传裸形态。真机探针 A/B/C/D（`r939probe`）确认。
+  - `export` 63k/10.9MB：8MiB 上限 `rc=2` 具名拒；1k 43ms 正常。
+  - `UrlEndAt` 畸形未闭合方括号：`r940probe` 实测**脱敏正确**（`state`/`code` 均标、JSON 合法、benign/尾文本保留）→ 生产无洞，但 R935 门测只断言 `TryJsonParse`，未断言秘密零出现 → 定位为**测试完整性**缺口。
+- 三仓依据（§3.60）：grok `sanitizer.rs:73` `URL_REGEX` 对畸形 `[` 直接截断 + `Url::parse` 失败原样返回；codex 结构化解析畸形返 `Err`；opencode 按 part 打标无扫描。借「畸形不吞并结构」形状，拒把「保 JSON 合法」当脱敏充分证据。
+- 改动：`tests/session/test_session.lpr` 新增**独立** `R940 malformed ipv6 query redacted`（不寄生 R935）+ 注册；生产代码零改动。
+- 验证：
+  - 真机探针先证当前实现正确；门测落地后 1/0/0。
+  - 实现级负控（独立腿可单独红）：NC-A 从 `IsSensitiveQueryKey` 移除 `state`（保 JSON、只泄密）→ 红 `R940 malformed state gone`；NC-B 畸形退出分支改成吞并（破坏结构）→ 红 `R940 malformed keeps JSON valid`；逐字节还原 1/0/0。
+  - 寄生版曾做过三次负控均先红在 R935 第一条正常 URL 腿 → 证明必须拆独立腿（架构理由，非风格偏好）。
+  - 完整 `test_session` **254/0/0**（+1）。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **254/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1173/0/0**。
+    - post 8 目标：**POST_RC=0**，14 套件 **700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3540 passed / 0 failed / 6 skipped**（= R937 3539 + R940 净 +1）。日志 `r940-pre.log` / `r940-tui-post.log` / `r940-session.log` / `r940-session-full2.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - `ttest_entries=3547`（+1）。
+- 结论：外发脱敏的 fail-closed 分支现在被「合法 + 脱敏」双面钉住；连续重审计未发现新的生产缺口，本轮停在干净的测试完整性收口。
+- 下一步：复合全量 + 静态门 + crash/e2e + 显式列文件提交 R940；之后继续重审计（core 反哺窗口解除则 P2 正确性优先）。
+
+## R941 — 测试临时目录收敛到 core 原子单源 + R934 归因修正（2026-11-08）
+
+- 时间：开始 2026-11-08 18:10，结束 2026-11-08 19:27。
+- 目标：修掉 R934 未收口的尾部（全仓 9 文件 42 处随机临时 HOME），并用真机统计修正 R934 的错误归因。
+- 审计发现（静态 + 真机）：
+  - R934 只改 `tests/session/test_session.lpr`；全仓仍有 `IntToStr(Random(1000000))` / `IntToStr(Integer(GetTickCount64 mod 1000000))` 共 42 处实现行，分布 9 文件；`code888-ckwire-*` 已有 355 个残留目录。
+  - **归因修正**：R934 文档称「`Randomize` 秒级种子 → 同秒多进程序列相同」。真机否证：5 次连跑 `test_checkpoint_wire` 每次 5 个新目录、两次新增目录名交集 0；`fts-miss` 旧格式 323 个目录后缀 323 个唯一、零重复。真因是**百万随机空间 + 残留从不清理**，累计按生日悖论复用（1000 次 39% / 2000 次 86%），同一目录在不同时间点累积状态（实测 `-53266` 两个 checkpoint 相隔 13 小时、`-96030` 三个相隔 1 秒）。R934 的 PID+tick+seq 修复方向正确、flaky 确实消除，仅归因措辞不准。
+  - core 已有 `nextpas.core.fs.TempDir(ADir, APattern)` 单源：`TempUniqueToken` = `platform_random_bytes(8)` → 16 hex（64 bit OS 熵，随机源失败 fail-closed），`FsTempDir` 用 `platform_file_mkdir` O_EXCL 原子创建 + 32 次重采样；本仓 `test_terminal`/`test_worktree`/`test_git` 早有此惯例。三仓 codex `tempfile::TempDir::new()` / grok `tempfile::tempdir()` 同义。
+- 改动：
+  - `scripts/check-test-tempdir.sh`（新静态门，剥注释后逐行点名禁 `IntToStr(Random(` / `GetTickCount64 mod` 临时目录）+ `Makefile`（`check-test-tempdir` 目标，接 `test-inner` 与 `check` 依赖链 + `.PHONY`）。
+  - 9 个 `tests/**/*.lpr`：42 处 `PathJoin2(GetTempDir, tag+随机)` / `PathJoinN([...])` 收敛为 `TempDir('', '<tag>-')`；`WireHome(ATag)` / `NewRoot(ATag)` / `FRDir(ATag)` 三个带 tag 的 helper 同形收敛；`test_session.lpr` 的 R934 `TempHomeSuffix()` 保留（非随机、已被门测钉住，改它属游离重构）。
+  - 文档归因修正：reference §3.56 引言/表格行、progress R933/R934 段、ROADMAP R933/R934 行。
+- 验证：
+  - 失败优先：新门实现前 **RED_RC=1** 点名 8 文件；替换后 `GATE_RC=0`、门脚本两类禁形残留 **0**。
+  - **范围边界（R942 登记，不夸大）**：静态门只禁 (a) `IntToStr(Random(<N>))` 与 (b) `IntToStr(Integer(GetTickCount64 mod <N>))` 两类「跨运行随机 HOME 根」。全仓另有 **67 处** `IntToStr(GetTickCount64 mod <N>)`（无 `Integer()` 包装），形态是 `CfgBase()` / `TestTmpRoot()` 固定基目录下的**子目录**（`tests/phase1` 39、`tests/server` 25、`tests/runtime` 3），影响面与随机 HOME 根不同；本轮不摊，另刀按真机证据裁决。门脚本注释已写明该边界。
+  - **`test_daemon` 负载 flaky 复核**：主复合门 POST 首轮 `POST_RC=2`（`test_server` 错误 124）；一度推测是 `/tmp/code888-daemon-*` 残留串扰，真机否证——1252 个残留目录**零重复名**、`test_daemon` 单独第 2 次 **85/0/0 全绿**；`test_agent` 单独 3 次为 AV/绿/绿（既有 flaky，tests/server 零改动）。POST 隔离重跑第 1 次即 **RC=0、14 套件**，证实为负载/时序敏感、与 R941 无关，按 T-23 纪律隔离复验不放宽门限。
+  - 实现级负控：恢复一行 `Random(1000000)` → 门精确点名 `test_loop.lpr` + 行号红；逐字节还原绿。
+  - 8 个受影响二进制全部编译 `BUILD_RC=0`；`test_session` **254/0/0**、`test_phase1` **235/0/0**、`test_checkpoint_wire` **7/0/0**、`test_journal` **19/0/0**、`test_loop` **128/0/0**、`test_tui_session` **240/0/0**、`roster_probe`/`fork_picker_probe` 编译通过。
+  - 全量（复合绿；执行时外部 load 6–10）：
+    - pre 10 目标：**PRE_RC=0**，25 套件 **1413/0/0**（`test-inner` 链已含新门 `check-test-tempdir`）。
+    - session：13 分片长跑 **13/13 PASS**（`SESSION_SHARD_RC=0`）；完整 `build/bin/test_session` **254/0/0**（`SESSION_FULL_RC=0`）。
+    - TUI：**第 1 次即绿**，33 套件 **1173/0/0**。
+    - post 8 目标：主轮 `POST_RC=2`（`test_daemon` 负载 flaky，见上），隔离重跑第 1 次即 **POST_RC=0、14 套件 700/0/6**（6 = `test_http` gated）。
+    - 复合统计：**73 套件 3540 passed / 0 failed / 6 skipped**（与 R940 相同——R941 是基础设施，`ttest_entries` 不变，符合预期）。日志 `r941-pre.log` / `r941-tui-post.log` / `r941-session.log` / `r941-session-full2.log` / `r941-post-final-1.log`。
+  - 重门：`FULL=1 make check-crash-matrix` **CRASH_RC=0**（四阶段全绿）；`FULL=1 make check-server-e2e` **E2E_RC=0**（含 daemon/CLI preload/turn cancel 全 PASS）。
+  - 静态门：`docs-check` / `gen-test-count` / `check-modules` / `check-duplication` / `check-followup` / `check-codelink-anchors` / `check-cli-contract`(99) / **`check-test-tempdir`** / `git diff --check` 全 PASS。
+  - `ttest_entries=3547`（R941 不增门测，静态门不计入）。
+- 结论：测试临时目录从「各自复制有限随机空间命名」收敛为 core 原子单源 + 静态门防复发；同时把 R934 未经证实的因果从台账纠正为可复现的生日悖论证据（不凭记忆、不扩散错误结论）。
+- 下一步：复合全量 + 静态门 + crash/e2e + 显式列文件提交 R941；之后继续重审计（core 反哺窗口解除则 P2 正确性优先）。
+
+### 重审计检查点（R941 提交后，2026-11-08 19:40）
+
+按「一直打磨、每轮先找最大痛点」继续重审计，连续用真机/源码否证候选，结论是**当前无证据成立的新最大痛点**，停在干净检查点，不硬造一刀。
+
+- **R942 候选（67 处 `IntToStr(GetTickCount64 mod <N>)` 子目录）否证**：`CfgBase()` = `GetTempDir/code888-cfg`（现场仅 1 个子目录），`GetTickCount64 mod 1000000` 周期 **16.7 分钟**，且测试**每次 `RemoveAll` 清理**（`test_phase1.lpr:493/1093` 等），与 R934「从不清理 + 百万随机空间」不同型；`tests/server` 的 25 处是 `TestTmpRoot()`（`GetTickCount64` 非 mod）固定基下的子目录。→ 取消 R942，不照表执行。
+- **R941 新门发布链确认**：`make -n test-full` 干跑显示第 101 行 `sh scripts/check-test-tempdir.sh`（`test-full-inner → test → test-inner → check-test-tempdir`），发布门间接覆盖、无漏；PRE 真实日志 `r941-pre.log:2431` 有 `check-test-tempdir: PASS`。
+- **core 依赖边界无缺口**：`TempDir` 已在 `scripts/core-required-symbols.txt:178` 登记；`check-modules.sh` 扫 tests/ 的 RTL 维度已 PASS；`GetTempDir` = `PathEnsureSep(FsGetTempDir)`、`FsTempDir('')` 用 `FsGetTempDir` + `PLATFORM_PATH_SEP`，**同一基目录等价**（R941 语义无漂移）。
+- **`session export --raw` 契约真机验证**：造含 `sk-proj-...` + `https://user:pw@.../x?state=SECRET` 的持久会话 → 默认导出 `sanitized=true redactions=3`、三处秘密零出现；`--raw` 导出 `sanitized=false redactions=0`、原文逐字节全留、无隐含改写（scheme 大小写未变）。逃生口诚实。
+- **洁净检查点**：`git status --porcelain` 空、`git log -1 = 3f469983`（R941）。
+
+下一步仍按重审计而非照表：core 反哺窗口（`code888-core-main` worktree + 回 main 协作时序）解除则 P2（MCP `inputSchema` 正确性）优先；若出现真机/门测级新缺口则插队。M14 codelink 待 hub 五问 Q-H1…Q-H5 + staging 窗口。
+
+## R942 — MCP tools/list 非对象 inputSchema 的 fail-closed 反哺（2026-11-08，跨仓）
+
+- 时间：开始 2026-11-08 19:50，结束 2026-11-08 20:35。
+- 目标：修掉登记多轮的正确性缺口——远端 `inputSchema` 非对象时被 core 静默留空，code888 无法区分「无约束」与「坏 schema」，把本该受限的工具当无约束注册。
+- 前置核查（推翻此前「外部阻塞」的笼统判断）：
+  - 消费 worktree `code888-core-main` **干净**（detached `e995e31284`），bridge §2.4 明确「core 有问题就开 worktree 反哺、修好合回 main」。
+  - core main 本体有别人的在途脏文件（`mem.allocator.growing` / `net.server.runtime` / `thread.pool` 等），不碰；按 AGENTS.md §7 与 `docs/worktrees.md` 从干净 main rev `e2cdddcdaa` 开独立任务 worktree `.worktrees/mcp-schema-20261108` / 分支 `task/mcp-schema-20261108`。
+- 真因：`core/src/nextpas.core.agent.tools.mcp.pas` 的 `ParseToolsList` 只在 `V.IsObject` 时赋 `InputSchemaJson`，其余形态（串/数组/null/数/布尔）静默留空 = 记录注释里的「无 schema 约束」；`code888.tools.mcp.wire.pas:409` 只透传 `LDefs[I]`，区分在到达策略层前就丢了。
+- 三仓对照（核过真源码）：**codex** `codex-rs/tui/src/dynamic_tools_mcp.rs:279` `serde_json::from_value::<JsonObject>(...).map_err(...)` → 非对象即具名 `McpError`（借）；**opencode** `packages/core/src/tool/mcp.ts:54` `inputSchema ?? {type:"object",properties:{}}` + `aisdk.ts:683` `as JSONSchema7` 强转（拒其静默兜底）；**grok** `crates/codegen/xai-grok-mcp/src/servers.rs:4487-4497` 非对象 `unwrap_or_else` 退化成 `type:object`（拒其静默归一）。
+- 改动（core 任务分支 `4af146ddfa`）：
+  - `ParseToolsList`：`V.IsValid and (not V.IsObject)` → 抛 `EAgentError(aecProtocol, 'mcp: tool inputSchema not an object')`，与同函数 `name` 缺失 / `entry not an object` 同形；字段缺席仍保持「空 = 无约束」。
+  - `TMcpToolDef.InputSchemaJson` 注释写明契约两半。
+  - `core/tests/nextpas.core.agent/test_transcend/test_transcend.lpr`：`TScriptMcpChannel` 加 mode 4/5/6（串/数组/null 坏 schema）+ 7（字段缺席）；新门 `mcp inputSchema rejects non-object` / `mcp inputSchema positive controls`。
+- 验证：
+  - 失败优先：新门在旧实现下红 `x mcp inputSchema rejects non-object`（41/1/0）、正控绿；修复后 `test_transcend` **42/0/0**、`test_mcp_transport` **10/0/0**、`make hygiene` PASS、`git diff --check` 净。
+  - 负控：恢复旧两行 `IsObject`-only 赋值 → 门红 41/1/0；逐字节还原绿。
+  - **消费链落地**：整仓快进到 `4af146ddfa` 会因 main 在途的 `e2cdddcdaa` 引入 FPC 内部编译错（`git.native.repo.pas:149`）→ 改回 `e995e31284` 后**只 cherry-pick MCP 修复**为 `85a6344e69`（消费 worktree 干净）。清 ppu 重编 `make code888` **RC=0**、`test_tools` 编译 RC=0、`check-core` PASS（164 能力 missing 0、src dirty 0）、`test_tools` 全量 **393/0/0**、code888 静态门全绿。
+- 待办（未混进本刀）：
+  - core 任务分支 `4af146ddfa` 尚**未 landing 回 core main**（main 本体有他人在途改动，按 `docs/worktrees.md` 走 `landing/<task>-20261108` 候选分支 + `make landing-check` + `--ff-only`）。消费 worktree 的 `85a6344e69` 是等价 cherry-pick，等 landing 后由正常跟随刷新。
+  - code888 `McpWireListToolDefs` 仍把 `ListTools` 异常压成 `'mcp wire: list failed'`，丢失 core 的具名原因（可观测性改良，非安全洞；需 stdio fake 基建，另刀裁决）。
+- **R943 修正（用户质疑后核查）**：上述「消费链落地」「R942 完成」结论**不成立**。core 任务分支 `4af146ddfa` 未 landing；消费 worktree 的 `85a6344e69` 是 detached HEAD 上的本地 cherry-pick，**不随 code888 提交分发**；code888 `ce2d2555` 只有 3 个文档文件、`src/` 零改动。已把消费 worktree 复位到 `e995e31284`（dirty 0、`check-core` PASS）。本节只保留 core 侧 focused 验证的证据价值，不作为 code888 产品交付；真正落在本仓的修复见 R943。
+
+## R943 — 坏 inputSchema 在本仓入口拒收（2026-11-08）
+
+- 时间：开始 2026-11-08 21:00，结束 2026-11-08 20:59。
+- 目标：把「MCP 非对象 inputSchema 被静默当无约束」的修复**真正落进 code888 源码**，不依赖 core 反哺或本地 worktree 状态。
+- 审计发现（回到本仓链路实查）：
+  - `tools.mcp.assemble.McpSchemaOrEmpty`（`assemble.pas:784`）对空串与坏 JSON 一律 `Exit('{}')`，静默退化成无约束对象注册、零告警。
+  - `TMcpStore.SetToolDir`（`store.pas:768`）是坏值落库前最后入口，旧实现只 `McpCheckName`，不校验 `InputSchemaJson` → 非空但非对象 / 坏 JSON 原样落库。
+  - 因此**无论 core 修不修**，只要 `InputSchemaJson` 拿到非空坏值，本仓就会把远端协议违约伪装成「工具本无参数约束」。
+- 三仓依据（§3.63）：codex `dynamic_tools_mcp.rs:279` `from_value::<JsonObject>` 非对象即 Err（借其 fail-closed）；opencode 空对象兜底、grok 静默归一（拒）。core 任务分支 `4af146ddfa` 的同类修复互补、待 landing，二者不互相冒充。
+- 改动：
+  - `src/code888.tools.mcp.store.pas`：新增纯函数 `McpToolSchemaValid`（空串 = 远端未给、合法；非空必须 `JsonParse` 无错且 `Root.IsObject`）；`SetToolDir` 在名称门之后加同形类型门，坏值 **False 拒整批、不部分落库**。
+  - `tests/tools/test_tools.lpr`：`R943 set tool dir rejects bad schema`——对象/空串正控 + 串/数组/null/坏 JSON 四腿拒 + 拒后旧目录不覆写。
+- 验证：
+  - 失败优先：`string schema refused` 红；实现后 1/0/0。
+  - 实现级负控：① 类型门恒真 → 红；② `McpToolSchemaValid` 只认非空不校验类型 → 红；逐字节还原绿。
+  - `test_tools` 全量 **394/0/0**（+1）；`ttest_entries=3548`。
+  - 全量（复合绿）：pre 10 目标 **PRE_RC=0**（25 套件 **1414/0/0**，含 R943 腿）、session 13 分片 **13/13 PASS**（`SESSION_SHARD_RC=0`）+ 完整 **254/0/0**（`SESSION_FULL_RC=0`）、TUI 第 1 次即绿（33 套件 **1173/0/0**）、post 8 目标 **POST_RC=0**（14 套件 **700/0/6**）；复合 **73 套件 3541 passed / 0 failed / 6 skipped**（= R941 3540 + 净 +1，R942 文档轮无测试）。
+  - 重门：`check-crash-matrix` **CRASH_RC=0**、`check-server-e2e` **E2E_RC=0**；静态门（docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir / git diff --check）全绿。
+- 结论：修复第一次落在本仓 `src/`，随提交分发；core 反哺保留为独立证据（未 landing，不冒充交付）。**明确的剩余边界**：老 core 把非对象 schema 压成空串时，本仓无法区分「真实字段缺席」与「坏 schema 被上游吞掉」——那一层仍需 core `4af146ddfa` landing；R943 保证的是任何进入 `SetToolDir` 的非空坏值都不可能落库并被静默注册。
+- 下一步：复合全量 + 静态门 + crash/e2e + 显式列文件提交 R943。

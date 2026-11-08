@@ -207,7 +207,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - **Load 后 FSeq**：`FSeq := FEventTotal`（全量序号，不随 2000 窗口缩水），避免 NextId 与历史碰撞  
 - **LoadSessionById**：同 id 多 workspace-key 时取 `updated_at` **最新**桶  
 - **LoadSessionByIdInWorkspace（R908）**：同 id 多 workspace-key 时**本地目录在即认本地**（损坏也本地抛，不静默漂到别的 workspace）；本地没有该 id 才回退 `LoadSessionById` 全局最新桶。`session rewind` / `session recover` / `session replay` 走这条（会作用于本地会话的命令）；`-r` / `session state` / `export` 仍走全局语义。门测 `test_session` R908（本地优先 + 缺席回退 + 本地损坏不回退）
-- **SessionIntegrityCheck（R910）**：只读五面体检（`session.integrity`）。events 逐行用 `protocol.TryEventFromJSON` 审计（中段坏行 error / 尾 torn tail warn），生产 `LoadSession` 重放为 oracle；meta 与重放计数对账（warn）；旁车 `ReplayIndexLoadFile` 判 hit/missing/stale；飞行记录 `FlightRecList` 看 corrupt/truncated；journal 由 `RunJournalAudit` 具名计数坏行。**R912**：经 `LoadSessionReadOnly`（`FReadOnlyLoad`）全路径零写——不建目录、不截断 torn tail、不删/重建 `events.idx`、析构不 flush；事实面与派生缓存均不改写。`LoadSession` 默认行为逐字不变。CLI `session verify --session <id>`（plain|json，退出 0/1/2）。
+- **SessionIntegrityCheck（R910）**：只读五面体检（`session.integrity`）。events 逐行用 `protocol.TryEventFromJSON` 审计（中段坏行 error / 尾 torn tail warn），生产 `LoadSession` 重放为 oracle；meta 与重放计数对账（warn）；旁车 `ReplayIndexLoadFile` 判 hit/missing/stale；飞行记录 `FlightRecList` 看 corrupt/truncated；journal 由 `RunJournalAudit` 具名计数坏行。**R912**：经 `LoadSessionReadOnly`（`FReadOnlyLoad`）全路径零写——不建目录、不截断 torn tail、不删/重建 `events.idx`、析构不 flush；事实面与派生缓存均不改写。`LoadSession` 默认行为逐字不变。CLI `session verify --session <id>`（plain|json，退出 0/1/2）。**R913**：新增 `SessionIntegrityRepair` —— `--repair-plan`（dry-run 零写）/`--apply`（显式写，先写 `.corrupt` 备份）只修半写尾行与坏/stale `events.idx` 两类；`EventSourceHasUnrepairable` 使中段坏行/真源缺失/前缀不可解析/备份已存在一律 fail-closed 拒修；不改 meta/journal/flightrec 或中段事件坏行。**R914**：台账本体在 `runtime.tooljournal`（执行前 fsync intent、结果进事件轨后 commit），不声称 exactly-once 副作用。**R915**：seq 从会话级台账 `ToolLedgerMaxSeq` 续写（跨 turn 不断裂）。**R916**：`session recover --retry` 落 `supersede` 取代旧未决，审计把它从 active `InFlight` 移到 `Superseded`，不冒充 commit。**R917**：`IntegrityAddFinding` 公开单源，counts 与 Findings 数组同源；CLI 追加 tool_ledger 结论（含逐条 `unresolved_call`）也走这里，json 与 plain 一致。**R922**：公开 `EventSourceHasUnrepairable`（CLI 修复资格单源，不再靠 `R.ErrorCount>0` 猜真源）；`BuildVerifyReport` 六面单源供前置报告与 `--apply` 后 `R2` 共用，杜绝漏 CLI 追加面而谎报健康；区分「修复动作成功」与「会话整体仍不健康」。
 - **BudgetCommitReserved** → 可选 `budget_updated` Event（用量可观测）  
 - **Terminate** → `session_state` Terminated + Load 恢复 life  
 - **增量重放预研（2026-08-14 登记，P2）**：`LoadEventsSince(home, workspaceKey, id, afterSeq)` / `ApplyEventsSince(session, events)` —— 按 `afterSeq` 追尾重放，供多连接追尾（server S13 已有 reload 判定）与 resume 用量回放复用；**接口形状预留、不排期**（避免 server 侧重造）  
@@ -306,7 +306,14 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   `events.jsonl` 全量 WAL 回放（非空 WAL 逐行回放复现全历史，空 WAL 回退内存快照），落盘只在调用方 CLI `--out`）。
 - **脱敏**：`SanitizeText`（secret 键 `:`/`=` 形 + `Bearer` + PEM 整块；
   JSON `\"` 转义与 `\n` 转义双形识别；标记无引号反斜杠，行替换恒保
-  JSON 合法；干净文本逐字节一致；计数回注）。
+  JSON 合法；干净文本逐字节一致；计数回注）。**R933**：扫描器正源
+  `shared.redact` 扩为 ⑤ 类（secret 键 / Bearer / PEM / 裸 provider-VCS-云密钥与
+  裸 JWT / URL userinfo + 敏感查询参数），详见 `shared/CONTRACT.md` §1；
+  `session export` 行级 `SanitizeText` 因此覆盖工具结果/提示词里裸出现的
+  `sk-`/`xai-`/AWS/GitHub/GitLab/Slack/Google 令牌、`eyJ...` JWT、
+  `https://user:pass@host` 与 `?access_token=...`。门测 `R933 export redacts
+  vendor+url` 用真实 `ExportSessionToJson` 断言秘密零出现、marker 出现、
+  JSON 合法、`redactions>=2`。
 - **导出**：`ExportSessionToJson`（`ExportDoc{version:1,session,workspace,
   sanitized,redactions,destination,events[]}`；坏行/8MB 超限 fail-closed
   无半文档；`destination=link` 先过三态门）。
@@ -672,3 +679,39 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - 兼容/迁移：无落盘格式变更；旁车非必需、可随时删除；`NEXTPAS_CORE.rev` 零变更（仅消费既有 core facade）。
 
 本文件作为 session 层稳定契约。后续所有模块契约都必须与此对齐。
+
+## R924 坏工具参数不再污染飞行记录（2026-11-06；只增不改旧节）
+
+- 触发：R924 让 fold 容忍模型坏参数后，真机 `session replay --all` 报 `bad_payload`。根因在 `StreamDeltaToJSON`：`tool_input` 用 `B.RawJson` 直写，坏原文让**整个飞行记录 body 变成非法 JSON**（录制器自伤），`FlightRecVerify` 解析即失败。
+- 修法：坏原文改走 `tool_input_raw` **字符串键**（`B.Str` 负责转义）；读侧 `TryStreamDeltaFromJSON` 优先识别 `tool_input_raw` 并还原原文，再交 fold 生成 `InputError`。合法值仍走 `tool_input` 对象旧形状，旧录制逐字节兼容。
+- 证据：真机 replay 夹具发坏 `ReadFile` 参数 → `analyze` EXIT=0、会话含 `tool_input_invalid: arguments are not valid JSON [tool=ReadFile]`、两条录制 body 均 `json.loads` 成功且 `tool_input_raw=True`、`session replay --all` → `ok turns=2` RC=0、`session verify` `ok=True errors=0 warnings=0`；门测 `R924 stream delta bad input JSON safe`。
+
+## R925 截断工具调用不再炸整轮（2026-11-06；只增不改旧节）
+
+- 触发：真机 replay 夹具「`tool_use_start` + 部分 args + `message_end(frLength)`」旧行为 `EXIT=1` + `error: turn failed: FoldStreamDeltas failed: ApplyStreamDelta: message_end with open tool_use`。Anthropic 适配器 `Finish` 不 flush open tool，长 `WriteFile` 参数撞输出上限即触发；OpenAI 侧 `FlushOpenToolBuckets` 会补 end（其不完全参数由 R924 坏 JSON 路径兜底）。
+- 修法：`ApplyMessageEnd` 在 `frStop/frLength/frToolCalls/frContentFilter/frUnknown` 下把每个未闭合调用合成 `tsPending` part（`Input={}` + `InputError`；`frLength` 专门文面），runtime 在权限/审批门前回 `tool_input_invalid`；`frCancelled/frError` 仍硬失败。记录的 `expected` 含 `input_error`，`session replay --all` 可逐字节对账。
+- 证据：真机 `analyze` EXIT=0、events 含 `tool call arguments were not completed before the output token limit; break large payloads into smaller calls`、`session replay --all` → `ok turns=2` RC=0、`session verify` 干净；门测 `R925 fold incomplete tool recoverable` / `R925 fold incomplete tool cancel hard fails` / `R925 runtime incomplete tool input`；负控退回硬失败 → 协议 1 红 + phase1 1 红。
+
+## R926 飞行记录 body 深检（2026-11-06；只增不改旧节）
+
+- 触发：真机把 `.replay/r*.json` 的 body 改成非法 JSON（头 CRC 不变）后，`session verify` 仍 `ok=True errors=0 warnings=0` + `info flightrec headers_ok`，而 `session replay --all` 报 `load_failed:crc_mismatch` RC=2——五面体检对录制 body 假阴性。
+- 修法：owner 层新增 `FlightRecProbe(path, out info, out reason)`（只读；与 `FlightRecLoad` 共用 `ParseHead`/`CrcHex`/`ParsePayload` 单源）：头 + body CRC + JSON + deltas 全解析。`CheckFlightRec` 对每条头健康且未 truncated 的录制调用它；失败 → **error** `flightrec bad_payload`（detail `turn=… reason=crc_mismatch|bad_payload|bad_delta:…`），与 R909 坏头同级（录制不可回放）；`truncated` 仍是 warn（SIGKILL 半写，R911 预期）。`headers_ok` 仅在坏头=0 且坏 body=0 时出现。
+- 证据：门测 `R926 flightrec body integrity`（先红后绿）；真机坏 body `session verify --format json` → `ok=false errors=1` + `flightrec bad_payload detail=turn=msg-r926-8 reason=crc_mismatch` **EXIT=2**；健康会话仍 `ok=true` + `headers_ok`；`FULL=1 make check-crash-matrix` RC=0（崩溃半写录制仍按 truncated warn，不误报）。负控：移除 probe 调用 → 门测 `body tamper fails verify` 红，还原绿。
+
+## R928 飞行记录语义对账（2026-11-06；只增不改旧节）
+
+- 触发：R926 已验 body CRC/JSON/deltas 解析，但 `expected` 与 deltas 折叠结果不一致时 `session verify` 仍 `headers_ok`；真机构造 CRC 自洽、`expected={"id":"wrong"}` 的录制后，verify `ok=True` 而 `session replay --all` 报 `mismatch at byte 8`。
+- 修法：`FlightRecProbe` 在 `ParsePayload` 成功后调用与 `FlightRecVerify` 相同的 `FoldStreamDeltas` + `MessageToJSON`，把折叠结果与录制 `expected` 逐字节对账；失败原因 `fold_failed:<err>` / `expected_mismatch at byte <N>`（首差单源 `FirstDiff`），由 `CheckFlightRec` 落 `flightrec bad_payload` error（退出 2）。与 replay 的 expected 对账同判据，不再两套。
+- 证据：门测 `R928 flightrec expected mismatch`（先红后绿）；负控移除语义对账 → 1 红，逐字节还原绿。真机：verify **EXIT=2**、`ok=false errors=1`、`detail=turn=msg-r928-8 reason=expected_mismatch at byte 8`；`session replay --all` 同 `mismatch at byte 8`（EXIT=1）。健康录制/R926 body tamper 腿均保持绿。
+
+## R929 长度截断的会话形态（2026-11-06；只增不改旧节）
+
+- text-only `frLength` 失败轮仍把已流出的部分 assistant 正文记入会话（无正文则不留空 assistant），再把 session_state 置 `Failed`；`turn_finished` 不新增 reason 枚举。
+- 该形态是「失败轮含部分 assistant」：`session verify` 的健康判据不变（事件真源、meta、index、录制自洽均通过即为健康），`session replay --all` 可重放该录制；消费方不能用「有 assistant 消息」推断 turn 成功，必须以 session_state / CLI 退出码为准。
+- 门测 `R929 length truncated text fails turn` 钉住「状态 Failed + assistant 部分正文保留」；真机 replay 夹具验证 `session verify ok=true`、`replay --all ok turns=1`。
+
+## R930 飞行记录与真源对账（2026-11-06；只增不改旧节）
+
+- 触发：R926/R928 已验录制自洽（头/body CRC/JSON/deltas/expected），但自洽 ≠ 该会话事实。真机把录制 deltas 与 expected 一起改成另一段自洽正文（重算 bytes/crc32/hcrc32）后，`session verify` 仍 `ok=true` + `headers_ok`，而 `session replay --all --against-session` 报 `durable_mismatch at byte 171`（EXIT=1）。
+- 修法：`CheckTruth` 在真源重放成功后把同 id 折叠 JSON 交给 `CheckFlightRec`；`FlightRecProbe` 增加可选 `ACompareJson`，在自洽校验后再与真源逐字节对账（首差同源）。同 id 内容不一致 → **error** `flightrec durable_mismatch`（detail `turn=<id> reason=durable_mismatch at byte N`，退出 2）；录制不在当前消息窗（rewind/compaction 后的派生残留）→ **warn** `flightrec not_in_track`（不改变 `ok`，但抑制 `headers_ok`）。`replay --against-session` 保持严格（not_in_track 仍 exit 1），两者意图不同：verify 区分「派生残留」与「同 id 说谎」。
+- 证据：门测 `R930 flightrec durable mismatch` / `R930 flightrec not in track`（先红后绿）；负控不传真源 → durable 1 红、not_in_track 判据关闭 → orphan 1 红，逐字节还原绿；R926 健康腿改为用生产折叠同形 assistant 落轨，断言零 warn。真机：自洽改文 → verify **EXIT=2** + `ok=false errors=1` + `code=durable_mismatch detail='turn=msg-r930d-8 reason=durable_mismatch at byte 171'`；`replay --all` 仍 `ok turns=1`，`--against-session` 同字节失败；orphan 录制 → verify **EXIT=0** + `warnings=1` + `code=not_in_track`，`replay --against-session` exit 1。

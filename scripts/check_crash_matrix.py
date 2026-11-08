@@ -28,7 +28,8 @@ import tempfile
 import time
 
 BIN = "build/bin/code888"
-STAGES = ("after_user", "after_assistant", "before_done")
+STAGES = ("after_user", "after_assistant", "before_done", "tool_inflight")
+TOOL_STAGES = {"tool_inflight"}
 READY_WAIT = 15.0
 
 
@@ -51,6 +52,24 @@ def wait_ready(path, proc):
     return False
 
 
+def tool_fixture(root, stage):
+    """R914：让 replay provider 发一条 tool_use，从而触发工具批与
+    intent-commit 台账。恒定重放会让 turn 多轮，但 SIGKILL 落在第一批
+    intent 之后，台账里恰好留下一条未配对的 intent。"""
+    path = os.path.join(root, "fixture-" + stage + ".json")
+    payload = {"deltas": [
+        {"kind": "tool_use_start", "tool_id": "call_1",
+         "tool_name": "bash", "tool_index": 0},
+        {"kind": "tool_use_end", "tool_id": "call_1",
+         "tool_name": "bash", "tool_index": 0,
+         "tool_input": "{\"cmd\":\"echo crash\"}"},
+        {"kind": "message_end", "finish_reason": "tool_calls", "done": True},
+    ]}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f)
+    return path
+
+
 def crash_at(binary, root, stage):
     home = os.path.join(root, "home-" + stage)
     work = os.path.join(root, "ws-" + stage)
@@ -62,8 +81,11 @@ def crash_at(binary, root, stage):
     env["CODE888_HOME"] = os.path.join(home, ".code888")
     env["CODE888_CRASH_STAGE"] = stage
     env["CODE888_CRASH_READY_FILE"] = ready
+    provider = "replay" if stage in TOOL_STAGES else "fake"
+    if stage in TOOL_STAGES:
+        env["CODE888_REPLAY_FIXTURE"] = tool_fixture(root, stage)
     p = subprocess.Popen(
-        [binary, "analyze", "--local", "--provider", "fake",
+        [binary, "analyze", "--local", "--provider", provider,
          "-s", "crash", "crash at " + stage],
         cwd=work, env=env, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL)
@@ -93,12 +115,40 @@ def check_stage(binary, root, stage):
     doc = json.loads(r.stdout.decode(errors="replace"))
     assert doc["ok"] is True and doc["counts"]["errors"] == 0, \
         f"stage {stage}: json report not clean: {doc}"
+    tl = doc["tool_ledger"]
+    if stage in TOOL_STAGES:
+        # R914 决定性断言：intent 已 fsync、工具未 dispatch 时被 SIGKILL，
+        # 崩溃后必须显式报「in-flight 未决」——不谎报已提交、不自动重放。
+        assert tl["exists"] is True and tl["in_flight"] == 1, \
+            f"stage {stage}: expected 1 in-flight tool intent, got {tl}"
+        bad = (tl["bad_json"] + tl["bad_hash"] + tl["bad_version"] +
+               tl["bad_seq"] + tl["duplicate"] + tl["orphan_commit"])
+        assert bad == 0, \
+            f"stage {stage}: ledger evidence damaged: {tl}"
+        assert doc["counts"]["warnings"] >= 1, \
+            f"stage {stage}: in-flight must be a visible warning: {doc['counts']}"
+        # R917：counts 与 findings 数组必须同源。曾出现 counts.warnings=1
+        # 但 findings 零 warn（plain 有手写行、json 无对应 finding）。
+        warn_findings = [f for f in doc["findings"]
+                         if f["severity"] == "warn"]
+        assert len(warn_findings) == doc["counts"]["warnings"], \
+            f"stage {stage}: counts/findings disagree: {doc['counts']} vs {warn_findings}"
+        assert any(f["code"] == "unresolved_call" for f in warn_findings), \
+            f"stage {stage}: json missing per-call unresolved_call finding: {warn_findings}"
+    else:
+        # R917：所有阶段（含无 in-flight 者）都须 counts/findings 自洽。
+        warn_findings = [f for f in doc["findings"]
+                         if f["severity"] == "warn"]
+        assert len(warn_findings) == doc["counts"]["warnings"], \
+            f"stage {stage}: counts/findings disagree: {doc['counts']} vs {warn_findings}"
+        assert tl["in_flight"] == 0, \
+            f"stage {stage}: unexpected in-flight tool intent: {tl}"
 
     r = cli(binary, ["session", "recover", "--session", "crash"], home, work)
     rec = r.stdout.decode(errors="replace")
     assert r.returncode == 0, \
         f"stage {stage}: recover rc={r.returncode} err={r.stderr[:160]}"
-    # 三个写点都在 journal 终态之前：未收尾 intent 必须可见（诚实恢复提示）。
+    # 写点都在 journal 终态之前：未收尾 intent 必须可见（诚实恢复提示）。
     assert rec.startswith("t") and "prompt=crash at " + stage in rec, \
         f"stage {stage}: recover did not expose unfinished intent: {rec[:200]}"
 
@@ -109,6 +159,9 @@ def check_stage(binary, root, stage):
     if stage == "after_user":
         assert rep.startswith("ok turns=0"), \
             f"stage {stage}: expected zero recordings: {rep[:200]}"
+    elif stage in TOOL_STAGES:
+        assert rep.startswith("ok turns=1"), \
+            f"stage {stage}: expected one verified recording: {rep[:200]}"
     else:
         assert rep.startswith("ok turns=1"), \
             f"stage {stage}: expected one verified recording: {rep[:200]}"

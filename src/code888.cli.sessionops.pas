@@ -117,6 +117,7 @@ uses
   code888.session.integrity,
   code888.session.export,
   code888.runtime.journal,
+  code888.runtime.tooljournal,
   code888.cli.format,
   code888.server.discover,
   code888.server.udsrpc,
@@ -747,6 +748,8 @@ var
   L: TRunJournalUnfinishedArray;
   E: TRunJournalUnfinished;
   I, Rc: Integer;
+  LedgerEntries: TToolLedgerEntryArray;
+  LedgerSeq: Int64;
   B: IJsonBuilder;
   Outp: TProcessOutput;
 begin
@@ -862,6 +865,24 @@ begin
     except
       WriteLn(StdErr, 'error: session recover: journal write failed');
       Exit(2);
+    end;
+    { R916：retry 是用户显式批准的重跑。把该 turn 的 in-flight 工具意图
+      逐条标为 supersede（显式留痕、不猜副作用），否则旧未决会永久挂在
+      session verify 的 warn 里，无法区分「未处理」与「已重试但仍未知」。
+      失败只警告不阻断 retry——台账是凭证，不是恢复前提。 }
+    try
+      ToolLedgerInFlight(Sess.Id, Sess.PersistDir, LedgerEntries);
+      LedgerSeq := ToolLedgerMaxSeq(Sess.Id, Sess.PersistDir);
+      for I := 0 to High(LedgerEntries) do
+        if LedgerEntries[I].Turn = Turn then
+        begin
+          Inc(LedgerSeq);
+          ToolLedgerSupersede(Sess.PersistDir, Sess.Id, Turn,
+            LedgerEntries[I].CallId, 'session recover --retry', LedgerSeq);
+        end;
+    except
+      on Ex: TObject do
+        ;
     end;
     { 残留折叠归 checkpoint 写侧单源（C1：cli 不直写消息轨）。 }
     try
@@ -1633,7 +1654,7 @@ begin
 end;
 
 function IntegrityReportJson(const R: TIntegrityReport;
-  const AJournal: TRunJournalAudit): string;
+  const AJournal: TRunJournalAudit; const ATool: TToolLedgerAudit): string;
 var
   B: IJsonBuilder;
   I: Integer;
@@ -1663,6 +1684,21 @@ begin
   B.Key('foreign_session'); B.Int(AJournal.ForeignSession);
   B.Key('unfinished'); B.Int(AJournal.Unfinished);
   B.EndObject;
+  B.Key('tool_ledger');
+  B.BeginObject;
+  B.Key('exists'); B.Bool(ATool.Exists);
+  B.Key('intents'); B.Int(ATool.IntentCount);
+  B.Key('commits'); B.Int(ATool.CommitCount);
+  B.Key('committed'); B.Int(ATool.Committed);
+  B.Key('in_flight'); B.Int(ATool.InFlight);
+  B.Key('superseded'); B.Int(ATool.Superseded);
+  B.Key('orphan_commit'); B.Int(ATool.OrphanCommit);
+  B.Key('bad_json'); B.Int(ATool.BadJson);
+  B.Key('bad_hash'); B.Int(ATool.BadHash);
+  B.Key('bad_version'); B.Int(ATool.BadVersion);
+  B.Key('bad_seq'); B.Int(ATool.BadSeq);
+  B.Key('duplicate'); B.Int(ATool.Duplicate);
+  B.EndObject;
   B.Key('findings');
   B.BeginArray;
   for I := 0 to High(R.Findings) do
@@ -1679,17 +1715,79 @@ begin
   Result := B.ToString;
 end;
 
+function IntegrityRepairJson(const R: TIntegrityReport;
+  const AApply, AOk: Boolean; const AActions: TIntegrityRepairActionArray;
+  const AErr: string): string; forward;
+procedure PrintRepairPlain(const AApply: Boolean;
+  const AActions: TIntegrityRepairActionArray; const AErr: string); forward;
+
+{ R922：六面体检单源。SessionIntegrityCheck（真源/meta/idx/flightrec）
+  + CLI 追加的 journal / tool_ledger 两面，全部经 IntegrityAddFinding 入同一
+  R.Findings/counts，Ok 单源重算。前置报告与 --apply 后复跑共用本过程，
+  杜绝旧实现 R2 := SessionIntegrityCheck(...) 漏掉 CLI 追加面而谎报健康。 }
+procedure BuildVerifyReport(const AHome, AWKey, ASessId, ADir: string;
+  out AR: TIntegrityReport; out AJ: TRunJournalAudit;
+  out ATL: TToolLedgerAudit; out ALedgerDamage: Integer);
+var
+  I, LedgerBad: Integer;
+  BadJournal: Boolean;
+  TLE: TToolLedgerEntryArray;
+begin
+  SessionIntegrityCheck(AHome, AWKey, ASessId, ADir, AR);
+  if not RunJournalAudit(ASessId, ADir, AJ) then
+  begin
+    AJ := Default(TRunJournalAudit);
+    if FileExists(RunJournalPath(ADir)) then
+    begin
+      AJ.Exists := True;
+      AJ.BadJson := 1;
+    end;
+  end;
+  BadJournal := (AJ.BadJson > 0) or (AJ.BadHash > 0) or
+    (AJ.BadVersion > 0) or (AJ.BadSeq > 0);
+  if BadJournal then
+    IntegrityAddFinding(AR, isvError, 'journal', 'damaged',
+      'damaged rows must not be silently skipped');
+  ToolLedgerAudit(ASessId, ADir, ATL);
+  LedgerBad := ATL.BadJson + ATL.BadHash + ATL.BadVersion + ATL.BadSeq +
+    ATL.OrphanCommit + ATL.Duplicate;
+  ALedgerDamage := LedgerBad;
+  if ATL.InFlight > 0 then
+  begin
+    ToolLedgerInFlight(ASessId, ADir, TLE);
+    for I := 0 to High(TLE) do
+      IntegrityAddFinding(AR, isvWarn, 'toolledger', 'unresolved_call',
+        'call=' + TLE[I].CallId + ' tool=' + TLE[I].Tool +
+        ' params_hash=' + TLE[I].ParamsHash +
+        ' (side-effect state UNDECIDED; reconcile manually)');
+  end;
+  if ATL.Superseded > 0 then
+    IntegrityAddFinding(AR, isvInfo, 'toolledger', 'superseded',
+      IntToStr(ATL.Superseded) +
+      ' prior intent(s) replaced by explicit session recover --retry; ' +
+      'side-effect state is still UNKNOWN (not reported as committed)');
+  if LedgerBad > 0 then
+    IntegrityAddFinding(AR, isvError, 'toolledger', 'damaged',
+      'ledger has ' + IntToStr(LedgerBad) +
+      ' bad/orphan/duplicate row(s); intent-commit evidence is not trustworthy');
+  AR.Ok := AR.ErrorCount = 0;
+end;
+
 function CliSessionVerify(const ARest: array of string;
   const Fmt: string): Integer;
 var
-  SessId, Home, WKey, Dir, Err: string;
+  SessId, Home, WKey, Dir, Err, RepairErr: string;
   Sess: TSession;
-  R: TIntegrityReport;
-  J: TRunJournalAudit;
+  R, R2: TIntegrityReport;
+  J, J2: TRunJournalAudit;
+  TL, TL2: TToolLedgerAudit;
+  LedgerDamage, LedgerDamage2: Integer;
+  A: TIntegrityRepairActionArray;
   I: Integer;
-  BadJournal, Local: Boolean;
+  Local, PlanMode, ApplyMode, RepairOk: Boolean;
+  OwnerErr: string;
 begin
-  if not ParseStateOptions(ARest, SessId, Err) then
+  if not ParseVerifyOptions(ARest, SessId, PlanMode, ApplyMode, Err) then
   begin
     WriteLn(StdErr, 'error: session verify: ', Err);
     Exit(1);
@@ -1719,25 +1817,16 @@ begin
         ;
     end;
   end;
-  SessionIntegrityCheck(Home, WKey, SessId, Dir, R);
-  if not RunJournalAudit(SessId, Dir, J) then
-  begin
-    J := Default(TRunJournalAudit);
-    if FileExists(RunJournalPath(Dir)) then
-    begin
-      J.Exists := True;
-      J.BadJson := 1;
-    end;
-  end;
-  BadJournal := (J.BadJson > 0) or (J.BadHash > 0) or
-    (J.BadVersion > 0) or (J.BadSeq > 0);
-  if BadJournal then
-  begin
-    Inc(R.ErrorCount);
-    R.Ok := False;
-  end;
+  BuildVerifyReport(Home, WKey, SessId, Dir, R, J, TL, LedgerDamage);
+  { R921：json 修复模式只输出**修复信封**一个文档（原实现先无条件打印
+    体检报告、再打印修复信封，stdout 两个 JSON 对象，json.load 报
+    'Extra data'）。体检报告在非修复模式仍是唯一文档；plain 两种模式都
+    保留完整报告 + 修复行（文本流不受单文档约束）。 }
   if Fmt = 'json' then
-    WriteLn(IntegrityReportJson(R, J))
+  begin
+    if not PlanMode then
+      WriteLn(IntegrityReportJson(R, J, TL));
+  end
   else
   begin
     WriteLn('session ', SessId, ' ok=', R.Ok,
@@ -1754,12 +1843,120 @@ begin
         ' unfinished=', J.Unfinished)
     else
       WriteLn('info journal absent');
-    if BadJournal then
-      WriteLn('error journal integrity: damaged lines must not be silently skipped');
+    if TL.Exists then
+      WriteLn('info tool_ledger intents=', TL.IntentCount,
+        ' commits=', TL.CommitCount, ' committed=', TL.Committed,
+        ' in_flight=', TL.InFlight, ' superseded=', TL.Superseded,
+        ' damage=', LedgerDamage)
+    else
+      WriteLn('info tool_ledger absent (R914 前的会话或无工具调用)');
+  end;
+  { R913：修复模式在完成体检报告后执行；默认 dry-run 零写，--apply 显式写。
+    修复后复跑只读体检，报告真实结果（不再沿用修复前的 error 计数）。 }
+  if PlanMode then
+  begin
+    { R922：修复资格只取决于**真源**可修性，由 owner 层
+      EventSourceHasUnrepairable 单源判定（R913 自己的 fail-closed 检查）。
+      旧实现用 R.ErrorCount > 0 把 flightrec 坏头 / journal 坏行等非真源
+      error 一律写成「event source has unrepairable findings」，既谎报理由
+      又过度拒修一个不碰这些面的可修 torn tail。其它失败（备份已存在 /
+      写失败 / 前缀不可解析）由 SessionIntegrityRepair 自带 AErr 如实回传。
+      R921：ok 与退出码由同一 RepairOk 驱动。 }
+    if EventSourceHasUnrepairable(Dir, OwnerErr) then
+    begin
+      RepairErr := 'event source has unrepairable findings; no safe repair: ' +
+        OwnerErr;
+      if Fmt = 'json' then
+        WriteLn(IntegrityRepairJson(R, ApplyMode, False, A, RepairErr))
+      else
+        PrintRepairPlain(ApplyMode, A, RepairErr);
+      Exit(2);
+    end;
+    if not SessionIntegrityRepair(Dir, ApplyMode, A, RepairErr) then
+    begin
+      if Fmt = 'json' then
+        WriteLn(IntegrityRepairJson(R, ApplyMode, False, A, RepairErr))
+      else
+        PrintRepairPlain(ApplyMode, A, RepairErr);
+      Exit(2);
+    end;
+    if ApplyMode then
+      BuildVerifyReport(Home, WKey, SessId, Dir, R2, J2, TL2, LedgerDamage2)
+    else
+      R2 := R;
+    { R922：ok + rc 一律表**六面整体健康**，与动作是否执行解耦——plan
+      时 R2=R（修复前六面），apply 时 R2 为六面复跑。旧式
+      `(not ApplyMode) or R2.Ok` 会让 dry-run 在损坏会话上谎报
+      ok=true rc=0，与 R913（plan 遇 error 退出 2）及本轮契约矛盾。
+      动作结果由 applied / actions[].applied 独立表达。 }
+    RepairOk := R2.Ok;
+    if Fmt = 'json' then
+      WriteLn(IntegrityRepairJson(R2, ApplyMode, RepairOk, A, ''))
+    else
+      PrintRepairPlain(ApplyMode, A, '');
+    if RepairOk then
+      Exit(0);
+    Exit(2);
   end;
   if R.Ok then
     Exit(0);
   Exit(2);
+end;
+
+function IntegrityRepairJson(const R: TIntegrityReport;
+  const AApply, AOk: Boolean; const AActions: TIntegrityRepairActionArray;
+  const AErr: string): string;
+var
+  B: IJsonBuilder;
+  I: Integer;
+begin
+  B := JsonBuilder(256);
+  B.BeginObject;
+  { R921：ok 由调用方单一 RepairOk 传入（与退出码同源），不再按
+    AErr='' 自算——那会让「apply 成功但复跑体检不 ok」信封谎报成功。 }
+  B.Key('ok'); B.Bool(AOk);
+  B.Key('session'); B.Str(R.SessionId);
+  B.Key('applied'); B.Bool(AApply);
+  if AErr <> '' then
+  begin
+    B.Key('error'); B.Str(AErr);
+  end;
+  B.Key('actions');
+  B.BeginArray;
+  for I := 0 to High(AActions) do
+  begin
+    B.BeginObject;
+    B.Key('face'); B.Str(AActions[I].Face);
+    B.Key('code'); B.Str(AActions[I].Code);
+    B.Key('applied'); B.Bool(AActions[I].Applied);
+    B.Key('detail'); B.Str(AActions[I].Detail);
+    B.EndObject;
+  end;
+  B.EndArray;
+  B.EndObject;
+  Result := B.ToString;
+end;
+
+procedure PrintRepairPlain(const AApply: Boolean;
+  const AActions: TIntegrityRepairActionArray; const AErr: string);
+var
+  I: Integer;
+begin
+  if AErr <> '' then
+  begin
+    WriteLn(StdErr, 'error: session verify: repair refused: ', AErr);
+    Exit;
+  end;
+  if Length(AActions) = 0 then
+  begin
+    WriteLn('no safe repairs available');
+    Exit;
+  end;
+  for I := 0 to High(AActions) do
+    WriteLn('repair ', AActions[I].Face, ' ', AActions[I].Code,
+      ' applied=', AActions[I].Applied, ': ', AActions[I].Detail);
+  if not AApply then
+    WriteLn('dry-run only (use --apply to write, backups are created first)');
 end;
 
 end.
