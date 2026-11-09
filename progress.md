@@ -16170,3 +16170,20 @@
   - **HEAD 漂移核对**：门跑期间并发 writer 合入 `3bbd8553 audit(editor): L4-L10 complete`，改 `tui.editor.command/view.pas` + `tests/tui/test_editor.lpr` + 2 tui 文档，**不碰 R-A5 9 文件 / Makefile / ROADMAP / CONTRACT / user-guide / progress**（`git diff --name-only 73e50c41 3bbd8553` 已核）。门后稳定 HEAD `3bbd8553` 上增量复核：`make code888` RC=0 + `check_tool_writes_file.py` 三腿全绿 + `check_daemon_provider_boundary.py` RC=0 → PASS 对最终 HEAD 有效。
 - 结论：`FULL=1 make release-check` **RC=0 / PASS**，包逐字节可复现，R-A5 正向门在完整发布门内真跑到并全绿；上次取消登记已作废更新为 PASS。`v0.1.0` tag 不动，工作台干净。
 - 下一步：0.2 由真实 LLM 使用反馈驱动下一刀。
+
+## R-B1 — 真 LLM wire 端到端门 + 四家诚实完成度盘点（2026-11-10）
+
+- 时间：开始 2026-11-10，结束 2026-11-10（+0800）
+- 目标：用户「一点底气都没有 跟 opencode/codex/grok-build/dsh 竞争」+「做完整 做到最佳」。核到的真实根因不是架构差，是**交付物性质差**：code888 到 R-A5 为止全部验收（accept-0.1.0 / accept-real-chain / R-A5 正向门 / 发布门）走 fake 或 replay fixture，**绕过整个真 provider 适配器**（HTTP 出站、SSE 解析、tool_calls 折叠、错误分类）；四家是每天被真人用真 LLM 跑真任务的产品。在环境 `CODE888_*_API_KEY` 全 unset 的硬约束下，把「真实使用」推到物理极限。
+- 改动（零产品代码改动，只加门 + 文档）：
+  - `scripts/check_real_llm_wire.py`（新，正式门）：本地 mock LLM server（Python stdlib `http.server`，绑 127.0.0.1 随机端口）吐真 OpenAI SSE（`tool_calls` 分两片 + `finish_reason=tool_calls` + `[DONE]`）；daemon `--provider openai_compat` 经 `CODE888_OPENAI_API_KEY=dummy` + `CODE888_OPENAI_BASE_URL=http://127.0.0.1:P/v1` + `CODE888_OPENAI_STREAM=1` 走真 `TOpenAICompatProvider` → `DefaultLLMTransport` → 真 HTTP POST → 真 `ParseOpenAISSE` → 真折叠 → tool_use → breakpoint → decide --approve → `WriteFile` 真写盘。
+  - 四条腿：POS（真 HTTP 到达 + Bearer/JSON 头 + 真写盘读回 `REAL_LLM_WROTE_THIS`）；NEG1（SSE 纯文本无 tool_use → 不写盘）；NEG2（decide --deny → 不写盘）；NEG3（不设 key → `ResolveNamedProvider` fail-closed 于 turn、零 HTTP 请求）。
+  - `Makefile`：`check-real-llm-wire` 目标 + `.PHONY` + 挂进 `test-full-inner`。
+  - 文档：`docs/ARCHITECTURE-BENCHMARK.md` §7（L0/L1/L2/L3 四层诚实完成度盘点，单源）；`docs/server/CONTRACT.md` §9.42（真 wire 契约）；`docs/user-guide.md`（真 provider 链路 + BASE_URL/STREAM 说明）；`docs/reference-codebases.md` §1.1（主题索引）；`docs/plans/ROADMAP.md` §0（北极星行 3507→1093 字符瘦身 + R-B1 状态 + 下一刀改为 L2 唯一入口）。
+- 验证（证据）：
+  - `python3 scripts/check_real_llm_wire.py --bin build/bin/code888` **RC=0**：`PASS [POS]`（3 次真 HTTP 请求、Bearer+JSON 头正确、WriteFile 真写 `REAL_LLM_WROTE_THIS`）/ `PASS [NEG1]` / `PASS [NEG2]` / `PASS [NEG3]`（零 HTTP）/ 门 PASS。
+  - scratch 探针 `~/.cache/gotmp/opencode/rb1-real-llm.py`：`HTTP_REQUESTS 3`、`PATH /v1/chat/completions`、`AUTH Bearer sk-local-mock-not`、`CTYPE application/json`、出站 body 含 system prompt + tools、`PROOF_CONTENT REAL_LLM_WROTE_THIS`、`SHUTDOWN_RC 0`。
+  - `FULL=1 make check-real-llm-wire` RC=0（full-guard 挂接生效）；py_compile / diff --check 全绿。
+  - 失败优先：NEG1 首轮因门自身 handler 未记 body 误红（`outbound body missing model/messages`），修门后转绿——是门缺陷不是产品问题，已修。
+- 结论：code888 第一次不是靠 fake/replay，而是**真 provider 适配器 + 真 HTTP + 真 SSE + 真 tool_calls + 真工具写盘**全链路可回归。这是「只差一把真钥匙」的可执行证据：换真厂地址 + 真 key 即生产路径。诚实状态写入 §7：L0 自证强（甚至比四家更严）、L1 真 wire 已验、**L2 真模型未验证（不是做不到）**、L3 真实反馈闭环未启动。绝不把「未验证」说成「已做到」。
+- 下一步：**L2 是唯一入口**——一把真 `CODE888_*_API_KEY` + 真人真编码任务，据真实反馈决定下一刀；不预先摊 sans-IO 拆分 / contributor 抽象等半成品。`v0.1.0` tag 不动。

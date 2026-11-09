@@ -817,4 +817,46 @@ flightrec `expected_mismatch` 是固有对账，本门只断言「真写盘」�
 
 ---
 
+## 9.42 真 provider wire 端到端门（R-B1，2026-11-10；§9.41 后追加，只增不改旧节）
+
+**为什么**：R-A5 之前的全部验收（accept-0.1.0 / accept-real-chain /
+R-A5 正向门 / 发布门）走 `fake` 或 `replay fixture`，**绕过整个真 provider
+适配器**（HTTP 出站、SSE 解析、`tool_calls` 折叠、错误分类）。四家是每天被
+真人用真 LLM 跑真任务的产品；本仓缺一条「真 provider 链路真能干活」的证据。
+
+**契约（不变量）**
+
+- **零产品代码改动**：R-B1 不改任何 `src/`，只加门 + 文档。真链路靠既有
+  装配键驱动：`CODE888_OPENAI_API_KEY` + `CODE888_OPENAI_BASE_URL` +
+  `CODE888_OPENAI_STREAM=1` → `TryAssembleOpenAI` → `TOpenAICompatProvider` →
+  `DefaultLLMTransport` → 真 HTTP POST `JoinProviderBaseURL(base, …,
+  '/chat/completions')`（`Authorization: Bearer <key>` +
+  `Content-Type: application/json`）→ `ParseOpenAISSE` → `FoldStreamDeltas`。
+- **本地 mock LLM server**（Python stdlib `http.server`，绑 `127.0.0.1` 随机
+  端口）吐**真 OpenAI SSE**：`tool_calls` 分两片（index 0，`function.name =
+  "WriteFile"`、`arguments` 分片）+ `finish_reason: "tool_calls"` + `[DONE]`。
+  零公网、零真 API key（dummy key 仅供 `Bearer` 头形状校验）。
+- **正向断言**：`N` 次真 HTTP 请求确实到达 mock（POS 实测 3 次）、
+  path 以 `/chat/completions` 结尾、`Authorization == "Bearer " + dummy`、
+  `Content-Type == application/json`、出站 body 含 `model`/`messages`；
+  `WriteFile` 真写 `PROOF.txt` 内容 `REAL_LLM_WROTE_THIS` 并读回；优雅关停 rc=0。
+- **三条负控**：① SSE 只回纯文本（无 `tool_use`）→ 不写盘；② `decide
+  --deny` → 不写盘；③ 不设 `CODE888_OPENAI_API_KEY` →
+  `ResolveNamedProvider` fail-closed 于 turn、**零 HTTP 请求**。
+- **恒定 SSE 靠 `turn/cancel` 收敛**（不 SIGKILL）；断点 id = `breakpoint/set`
+  的 id（`bp1`），decide 必须走「拥有会话」的连接、窗口内重试覆盖 `PushHit`
+  竞态（同 R-A5 机制）。
+
+**诚实边界**：mock 是本地进程、非真实模型。本门证明「真 provider 适配器 +
+真 wire + 真工具面」全链路可跑，**不是**「真模型智能」（L2）。换真厂地址 +
+真 key 即生产路径；真实 LLM 任务仍需一把真 key + 真人反馈。分层盘点见
+`docs/ARCHITECTURE-BENCHMARK.md` §7。
+
+**门测**：`scripts/check_real_llm_wire.py`（`FULL=1 make check-real-llm-wire`，
+挂进 `test-full-inner`），POS + NEG1/NEG2/NEG3 四条腿全绿。对照四家见
+`docs/ARCHITECTURE-BENCHMARK.md` §7（L0/L1/L2/L3 分层）；本文件只记 server
+契约，不重复架构盘点。
+
+---
+
 本文件作为 server 层稳定契约。

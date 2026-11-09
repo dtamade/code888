@@ -45,6 +45,14 @@
 grok-build 为锚优先借鉴；**性能预算门的形式**另锚 deepseek-harness `benchmarks/`
 （机器缩放/预算即门禁/失败不放宽），二者互补；其余维度仍四家择优。
 
+**R-B1 补充（2026-11-10，真实使用驱动）**：四家「真 LLM 完成任务」是生产默认
+路径；本仓此前全部验收走 fake/replay（绕过真 provider 适配器）。R-B1 用本地
+mock LLM server 证明「真 HTTP + 真 SSE `tool_calls` + 真工具写盘」全链路，四
+家对照的「真实使用完成度」分层盘点见
+[`ARCHITECTURE-BENCHMARK.md`](./ARCHITECTURE-BENCHMARK.md) §7（L0 自证 / L1 真
+wire / L2 真模型 / L3 反馈闭环）；门与契约见 `scripts/check_real_llm_wire.py`、
+`docs/server/CONTRACT.md` §9.42。这是**对照结论的主题索引**，不重复盘点表。
+
 ---
 
 ## 2. 方法论（强制步骤）
