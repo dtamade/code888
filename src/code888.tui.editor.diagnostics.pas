@@ -1,7 +1,7 @@
 unit code888.tui.editor.diagnostics;
 
 {**
- * editor.diagnostics — 编辑器诊断纯模型（T6.2 L1，layer 4，零 IO/线程）。
+ * editor.diagnostics — 编辑器诊断纯模型（T6.2 L1，依赖拓扑 L0 纯叶，零 IO/线程）。
  *
  * 只做「LSP publishDiagnostics params → 编辑器可消费记录」：
  *   · 解析 `textDocument/publishDiagnostics` 的 params（uri + diagnostics 数组）；
@@ -24,7 +24,8 @@ unit code888.tui.editor.diagnostics;
  *
  * 复用（全局规则 §8）：
  *   · JSON/行索引/整数格式化全部走 core（json.value/text.buffer/text.conv），
- *     不造第二套解析器或行表；
+ *     不造第二套解析器或行表；数组顺序遍历复用 core 官方
+ *     ArrayFirst/ArrayNext 游标（ArrayGet(I) 每步从表头走是 O(n^2)）。
  *   · 与 `code888.tools.lsp.codec.LspParseDiagnostics` 的分工：codec 是 agent
  *     tools 的**展示摘要**（1-based、只取 start、按 50 截断），本单元是编辑器
  *     **精确模型**（0-based start/end、字节偏移、source/code、per-file 全量），
@@ -162,6 +163,23 @@ begin
     Result := V.AsStr.ToString
   else
     Result := '';
+end;
+
+{ LSP line/character 是 Int64（JSON number），本模型字段是 Integer。
+  直接 Integer(AsInt) 会在 >2^31 时回绕（如 2^32 → 0），把一条越界诊断
+  静默映射到第 0 行。饱和钳到 [0, High(Integer)]：越界大值交给
+  EditorDiagnosticByteOfPosition 钳到文末，负数/畸形值归 0（core AsInt
+  对无效值已返回 0），全程 fail-soft。 }
+function ClampLspCoord(const AV: TJsonValue): Integer;
+var
+  L: Int64;
+begin
+  L := AV.AsInt;
+  if L <= 0 then
+    Exit(0);
+  if L > High(Integer) then
+    Exit(High(Integer));
+  Result := Integer(L);
 end;
 
 function EditorDiagnosticSeverityOfLsp(
@@ -310,7 +328,7 @@ function TEditorDiagnosticStore.ParsePublish(const AParamsJson,
 var
   LDoc: IJsonDocument;
   LRoot, LArr, LItem, LRange, LStart, LEnd, LCode: TJsonValue;
-  LI, LCount: Integer;
+  LSeen, LCount: Integer;
   LN: UInt32;
   LD: TEditorDiagnostic;
 begin
@@ -323,17 +341,17 @@ begin
   if LDoc.HasError or (not LDoc.Root.IsObject) then
     Exit;
   LRoot := LDoc.Root;
-  if not LRoot.ObjectHas('uri') then
-    Exit;
   AUri := JsonText(LRoot.ObjectGet('uri'));
   if AUri = '' then
     Exit;
   { URI 过滤先于建组：非本文件的 publish 不产生任何副作用（含 Dropped）。 }
   if (AOnlyUri <> '') and (AUri <> AOnlyUri) then
     Exit;
-  if not LRoot.ObjectHas('diagnostics') then
-    Exit;
   LArr := LRoot.ObjectGet('diagnostics');
+  { 缺字段与显式 null 必须区分：core 的无效哨兵 IsNull 也为 True，
+    故先判 IsValid（缺字段直接拒绝），再判 null（= 清除该 URI）。 }
+  if not LArr.IsValid then
+    Exit;
   if LArr.IsNull then
     Exit(True);                          { null = 清除该 URI }
   if not LArr.IsArray then
@@ -341,75 +359,60 @@ begin
 
   LN := LArr.ArrayLen;
   LCount := 0;
-  for LI := 0 to Integer(LN) - 1 do
+  LSeen := 0;
+  { core 单源：ArrayGet(I) 每次从表头走 → index 循环 O(n^2)；
+    ArrayFirst/ArrayNext 每步只走一条兄弟链 → O(n)。这是
+    nextpas.core.json.value 明确给出的顺序遍历契约，直接复用不再造索引循环。 }
+  LItem := LArr.ArrayFirst;
+  while LItem.IsValid do
   begin
-    LItem := LArr.ArrayGet(UInt32(LI));
-    if not LItem.IsObject then
-      Continue;
-    if LCount >= FMaxPerFile then
+    if LItem.IsObject then
     begin
-      Inc(FDropped, Int64(LN) - LI);
-      Break;
-    end;
-    LD := Default(TEditorDiagnostic);
-    LD.Uri := AUri;
-    LD.Severity := edsInformation;
-    if LItem.ObjectHas('range') then
-    begin
+      if LCount >= FMaxPerFile then
+      begin
+        { 与原 index 循环同源：从当前元素到数组末尾的元素数计入 Dropped。 }
+        Inc(FDropped, Int64(LN) - LSeen);
+        Break;
+      end;
+      LD := Default(TEditorDiagnostic);
+      LD.Uri := AUri;
+      LD.Severity := edsInformation;
+      { core 无效值对所有 accessor fail-soft（缺字段返回 AsInt=0 / AsStr=
+        空 / IsObject=False 的无效哨兵），故无需 ObjectHas + ObjectGet 双查，
+        每字段只做一次查找。 }
       LRange := LItem.ObjectGet('range');
       if LRange.IsObject then
       begin
-        if LRange.ObjectHas('start') then
+        LStart := LRange.ObjectGet('start');
+        if LStart.IsObject then
         begin
-          LStart := LRange.ObjectGet('start');
-          if LStart.IsObject then
-          begin
-            if LStart.ObjectHas('line') then
-              LD.StartLine := Integer(LStart.ObjectGet('line').AsInt);
-            if LStart.ObjectHas('character') then
-              LD.StartCharacter :=
-                Integer(LStart.ObjectGet('character').AsInt);
-          end;
+          LD.StartLine := ClampLspCoord(LStart.ObjectGet('line'));
+          LD.StartCharacter := ClampLspCoord(LStart.ObjectGet('character'));
         end;
-        if LRange.ObjectHas('end') then
+        LEnd := LRange.ObjectGet('end');
+        if LEnd.IsObject then
         begin
-          LEnd := LRange.ObjectGet('end');
-          if LEnd.IsObject then
-          begin
-            if LEnd.ObjectHas('line') then
-              LD.EndLine := Integer(LEnd.ObjectGet('line').AsInt);
-            if LEnd.ObjectHas('character') then
-              LD.EndCharacter := Integer(LEnd.ObjectGet('character').AsInt);
-          end;
+          LD.EndLine := ClampLspCoord(LEnd.ObjectGet('line'));
+          LD.EndCharacter := ClampLspCoord(LEnd.ObjectGet('character'));
         end;
       end;
-    end;
-    if LD.StartLine < 0 then
-      LD.StartLine := 0;
-    if LD.StartCharacter < 0 then
-      LD.StartCharacter := 0;
-    if LD.EndLine < LD.StartLine then
-      LD.EndLine := LD.StartLine;
-    if LD.EndCharacter < 0 then
-      LD.EndCharacter := 0;
-    if LItem.ObjectHas('severity') then
+      if LD.EndLine < LD.StartLine then
+        LD.EndLine := LD.StartLine;
       LD.Severity := EditorDiagnosticSeverityOfLsp(
         LItem.ObjectGet('severity').AsInt);
-    if LItem.ObjectHas('message') then
       LD.Message := JsonText(LItem.ObjectGet('message'));
-    if LItem.ObjectHas('source') then
       LD.Source := JsonText(LItem.ObjectGet('source'));
-    if LItem.ObjectHas('code') then
-    begin
       LCode := LItem.ObjectGet('code');
       if LCode.IsInt then
         LD.Code := IntToStr(LCode.AsInt)
       else if LCode.IsStr then
         LD.Code := LCode.AsStr.ToString;
+      SetLength(AItems, LCount + 1);
+      AItems[LCount] := LD;
+      Inc(LCount);
     end;
-    SetLength(AItems, LCount + 1);
-    AItems[LCount] := LD;
-    Inc(LCount);
+    Inc(LSeen);
+    LItem := LItem.ArrayNext;
   end;
   Result := True;
 end;

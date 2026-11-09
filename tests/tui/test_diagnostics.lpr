@@ -403,6 +403,34 @@ begin
   end;
 end;
 
+procedure TestOversizedPosition;
+const
+  { 2^32 在 Integer 截断下会变成 0：若不钳制，行号会被静默映射到第 0 行。 }
+  kHuge = '{"uri":"' + kUriA + '","diagnostics":['
+    + '{"range":{"start":{"line":4294967296,"character":4294967296},'
+    + '"end":{"line":4294967296,"character":4294967297}},'
+    + '"severity":1,"message":"huge"}]}';
+var
+  Buf: TTextBuffer;
+  Store: TEditorDiagnosticStore;
+  D: TEditorDiagnostic;
+begin
+  Buf := MakeBuf(kText);
+  Store := TEditorDiagnosticStore.Create;
+  try
+    CheckTrue(Store.ApplyPublish(kHuge, Buf), 'oversized publish applies');
+    CheckEqual(1, Store.Count, 'oversized one diagnostic');
+    D := Store.Get(0);
+    { 越界坐标必须钳到文末字节，绝不因 Int64->Integer 截断落到第 0 行。 }
+    CheckEqual(Int64(18), D.StartByte, 'huge line clamps to EOF start byte');
+    CheckEqual(Int64(18), D.EndByte, 'huge line clamps to EOF end byte');
+    CheckEqual(Int64(0), Store.Dropped, 'oversized not dropped');
+  finally
+    Store.Free;
+    Buf.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -415,6 +443,7 @@ begin
   T.Test('diagnostic malformed keeps data (T6.2)', @TestMalformedKeepsData);
   T.Test('diagnostic cap/many (T6.2)', @TestCapAndMany);
   T.Test('diagnostic sign/spans/resolver (T6.2)', @TestSignSpansAndResolver);
+  T.Test('diagnostic oversized position clamps (audit L0#3)', @TestOversizedPosition);
   if not T.Run then
     Halt(1);
 end.

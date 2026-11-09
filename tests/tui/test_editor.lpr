@@ -5060,6 +5060,20 @@ begin
   CheckTrue(LOk and (LBack = #$FF#$FE), 'empty utf16le is bom only');
   FileDecodeToUtf8('', feGbk, False, LUtf8, LOk);
   CheckTrue(LOk and (LUtf8 = ''), 'empty gbk decode ok');
+
+  { ⑦ 审计 L0#4：Latin-1 编码不得静默接受畸形 UTF-8。AUtf8 来自编辑
+     buffer / 自定义窄口，续字节缺失或 overlong 时必须 fail-soft 返回
+     False + 空输出，绝不写出错字节或伪装成功（本单元契约「失败不伪装
+     成功 / 不静默丢字」）。 }
+  FileEncodeFromUtf8(#$C2'A', feLatin1, False, LBack, LOk);
+  CheckFalse(LOk, 'latin1 malformed continuation fails');
+  CheckEqual('', LBack, 'latin1 malformed empty output');
+  FileEncodeFromUtf8(#$C0#$80, feLatin1, False, LBack, LOk);
+  CheckFalse(LOk, 'latin1 overlong fails');
+  CheckEqual('', LBack, 'latin1 overlong empty output');
+  { 合法 U+00A9 仍按 Latin-1 单字节回写，不受严格校验影响 }
+  FileEncodeFromUtf8(#$C2#$A9, feLatin1, False, LBack, LOk);
+  CheckTrue(LOk and (LBack = #$A9), 'latin1 valid two-byte round-trip');
 end;
 
 { T4.7 — 真装配编码矩阵：走 `TEditorPageCtl.Open`（真链：FileReadFacts →

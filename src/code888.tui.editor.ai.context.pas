@@ -10,7 +10,8 @@ unit code888.tui.editor.ai.context;
  *
  * 纪律：
  *   · 空选区 / 超限 / 非法动作一律拒绝（返回 False，UI 给明确提示）；
- *   · 选区文本经 fence 包裹并防 ``` 注入（截断 fence 冲突）；
+ *   · 选区文本经 fence 包裹：含 ``` 时降级为 ~~~，若同时含 ~~~ 则把
+ *     其内部所有 ~~~ 打断为 "~~ ~"，避免提前闭合；不静默丢内容；
  *   · 所有动作字面量单源，命令面板与打包共用，避免漂移；
  *   · 结果长度有帽，防止把 1MiB 选区塞进 turn 撑爆上下文预算。
  *}
@@ -99,8 +100,9 @@ end;
 
 function EditorAiFence(const AText: string): string;
 begin
-  { 选区内若含 ``` fence，降级为 ~~~ 避免提前闭合；两者都含时把
-    反引号序列中的连续 ` 打断（最保守，不静默丢内容）。 }
+  { 选区内若含 ``` fence，降级为 ~~~ 避免提前闭合；两者都含时把选区内
+    所有 ~~~ 打断为 "~~ ~"（ReplaceSinglePattern = 全部非重叠替换、不回扫），
+    不静默丢内容。 }
   if System.Pos('```', AText) = 0 then
     Exit('```' + #10 + AText + #10 + '```');
   Result := '~~~' + #10 + AText + #10 + '~~~';

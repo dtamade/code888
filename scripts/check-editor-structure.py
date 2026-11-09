@@ -58,6 +58,17 @@ FROZEN = {
         "max_lines": 6217,
         "max_methods": 229,
     },
+    # 审计 R999 L0#2：两个 >800 行的纯内核单元此前完全未被结构门覆盖。
+    # 它们各自是单一职责决策单源（补全+参数提示 / 查找匹配），拆开会把
+    # 一个契约拆两处，故不机械重构，改为纳入冻结档「只许减」止住膨胀。
+    "src/code888.tui.editor.complete.pas": {
+        "max_lines": 1347,
+        "max_methods": 6,
+    },
+    "src/code888.tui.editor.find.pas": {
+        "max_lines": 895,
+        "max_methods": 0,
+    },
 }
 
 # 负控用的冻结档常量（与 FROZEN 同形，便于造 +1 越界样本）

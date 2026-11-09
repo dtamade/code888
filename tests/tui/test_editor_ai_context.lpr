@@ -98,15 +98,22 @@ end;
 
 procedure TestFenceInjection;
 var
-  R, F: string;
+  R, F, LInner: string;
 begin
   { 选区含 ``` 时降级 ~~~，不得提前闭合上下文。 }
   F := EditorAiFence('a'#10'```'#10'b');
   CheckTrue(Pos('~~~', F) > 0, 'downgrade to tilde fence');
   CheckTrue(Pos('```'#10'a', F) = 0, 'no backtick fence wrapper');
-  { 含两种 fence 时打断 ~~~ 序列，不静默丢内容。 }
-  F := EditorAiFence('~~~ and ```');
+  { 含两种 fence 时打断选区内**所有** ~~~ 序列（不只是第一个）。
+    精确剥去 "~~~"#10 头与 #10"~~~" 尾，只检查内部。 }
+  F := EditorAiFence('~~~ and ``` and ~~~');
+  LInner := System.Copy(F, 5, System.Length(F) - 8);
+  CheckEqual(0, System.Pos('~~~', LInner), 'all inner tilde runs broken');
   CheckTrue(Pos('~~ ~', F) > 0, 'tilde run broken');
+  { 纯 ``` 文本走反引号 fence 快路径，不改内容。 }
+  F := EditorAiFence('a'#10'b');
+  CheckTrue(Pos('```'#10'a'#10'b'#10'```', F) > 0,
+    'backtick fence for clean text');
   { 打包结果仍含原始代码（可含换行）。 }
   CheckTrue(EditorAiBuildContext(Ctx(eaaTest, 'a'#10'```'#10'b', 0, 2), R),
     'build with fences ok');

@@ -228,6 +228,7 @@ var
   LBytes: TBytes;
   LI, LJ, LK: Integer;
   LB: Byte;
+  LErrAt: SizeUInt;
 begin
   AData := '';
   AOk := False;
@@ -260,7 +261,14 @@ begin
     begin
       { UTF-8 → Latin-1：U+00xx 回单字节；其余（含 ASCII 外的多字节码点）
         不可表示 → 失败 fail-soft，不静默丢字。预分配 + 单次写入 O(n)：
-        结果长度 ≤ 输入（2 字节 UTF-8 → 1 字节 Latin-1）。 }
+        结果长度 ≤ 输入（2 字节 UTF-8 → 1 字节 Latin-1）。
+        复用 core TryUtf8Strict 单源做整体合法性校验：手写 2 字节解析
+        只能看到 lead byte，畸形续字节/overlong 会被静默编成错字节
+        （如 C2 'A' → 0x81、C0 80 → NUL）且伪装 AOk=True。严格校验
+        失败即返回 False + 空输出，守住「失败不伪装成功」契约。 }
+      LErrAt := 0;
+      if not TryUtf8Strict(AUtf8, LErrAt) then
+        Exit;
       System.SetLength(LBody, System.Length(AUtf8));
       LJ := 0;                           { 写出游标（0 基个数） }
       LI := 1;
