@@ -16071,3 +16071,16 @@
 - 实现：新纯单元 `code888.tui.editor.ai.context`（动作字面量 / 结构化打包 / 空选区·超限·非法范围拒绝 / fence 注入防护 / 结果帽）；命令面板 3 项（解释/生成测试/改写）；loop `EditorAiAsk` 取真编辑器选区 → 打包 → **复用既有 efRunRequest 送进同一会话 agent**，零新 port/effect、零 provider 直连。
 - 证据：test_editor_ai_context 8/8；test_lsp_assembly 6/6（真选区→假 run port 收到含选区代码的上下文；空选区零 turn）；make check-editor-ai-ui 真 PTY 可达+派发 PASS；2 组负控精确红（删 loop 分流 / 打包丢选区）→ 还原绿。全门：test-tui 65 套件、1MiB 12/12（414/454µs）、G3F 9/9、异常 8/8、accept-0.1.0 18/18、四静态门、docs/diff 全绿。
 - 文档：STATUS §1/§2 T7 段、CONTRACT §104、user-guide §5.5、本记录。T7.2 保持 WIP（patch 预览/取消超时/IEditorAiPort/错误串/结果回填未做，逐条记账）。
+
+### 0.2 优先级①第一片 — 真实链路离线验收（R-A2，2026-11-09）
+
+方向：用户「看着办」后选定回到最初目标「让真人拿它干活」。0.1.0 的 18/18 全是 fake provider，从没走过真实流解析→工具调用→授权→事件轨→五面 verify→确定性重放。本片用 replay provider + 真 delta 夹具离线驱动整条链路，无密钥、无公网、无需 SIGKILL。
+
+**真机勘察纠正了两个误判**（这正是真机 e2e 的价值）：
+1. 工具名不是 `bash` 而是 `Exec`（`TOOL_EXEC`，入参 `command`/`cmd`）；首轮 fixture 用 `bash` → `unknown tool`。
+2. `analyze --local` 默认不注册 Phase3 工具（需 `--tools`）；且确认回调是 `AutoApprovePlanCallback`，**只自动批准 `TOOL_PLAN`**，其余工具（含 Exec）一律 `AApproved=False` → 结构化 `user denied: Exec`。这是 CLI 单轮分析 fail-closed 的有意设计，不是缺陷；因此离线门**验「授权面一致」而非「副作用写盘」**，副作用型执行属 daemon/TUI 交互确认面（下一片）。
+
+- 落地 `e2e/accept-real-chain.sh`（`make accept-real-chain`）：6/6 PASS —— ① replay 真 delta 流 turn ② 会话落盘 ③ 事件轨证据 `tool_use=12 / tool_result=11 / denied=10 / unknown=0`（注册表已接线、拒绝具名）④ `session verify ok=TRUE errors=0 warnings=0`（含 tool_ledger `intents=10 commits=10 in_flight=0 damage=0`）⑤ `session replay --verify --all ok turns=11` ⑥ 脱敏 export。
+- 负控三腿精确红：坏二进制 RC=91 / 去 `--tools` 注册表未接线 RC=3（unknown=10 denied=0）/ 篡改断言 RC=3；二跑幂等、临时 HOME 自动清理。
+- 接线 Makefile target + .PHONY；ROADMAP §0 把 0.2 优先级①标为「第一片已落地」。**RELEASE-0.1.0.md 保持冻结不动**（0.2 进度不塞进 0.1.0 完成定义）。
+- 静态门：sh -n / docs-check / check-modules / diff --check 全绿；`make accept-real-chain` RC=0。产品代码零改动。
