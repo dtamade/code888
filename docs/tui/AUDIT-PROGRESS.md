@@ -15,6 +15,11 @@
 - 跨层待办（不提前动别层文件，按序到该单元时处理）：
   1. ~~L2 #26 `bridge.pas` 824 行未纳结构门~~ → **已办结**：#26 纳入 FROZEN `824L/22M`，结构门现 12 严格 + 4 冻结，负控精确红。
   2. **`Integer(...AsInt)` Int64 截断是跨单元系统性模式**：#3/#8/#10/#11/#13/#18/#19/#24 已修；剩余分布 `lsp.requests`(已双向饱和) 等，L3+ 逐文件到时继续核验。
+> WIP 复核（用户「这些 WIP 你不看看?」后的补做，2026-11-09 晚）：见本文件末节
+> 「并发 WIP 复核」。全程仅用「零重叠」绕开并行写者 WIP、未看内容是缺口，
+> 已用实测补齐：37 单元全集/11 层拓扑未变、并行 6 个 src 改动零编辑器依赖、
+> 补跑并行写者新挂的 3 个重门 + 完整 `FULL=1 make test-full-inner` RC=0、
+> 用户验收 18/18；core `main` 的 T5.x 硬阻塞仍成立（真正主仓 5 个 untracked WIP）。
 - 状态标记: `[ ]` 未审 / `[~]` 审中 / `[x]` 已审（含结论与证据） / `[!]` 已修
 
 ## 分层总表
@@ -105,3 +110,19 @@
 5. **稳定性**：畸形输入 fail-soft、边界、错误响应不当成功、资源释放？
 6. **完整性**：公开 API 有门测覆盖？错误/空/越界路径齐全？
 7. **结论**：OK（无需改）或 具体问题 + 修复 + 验证证据。
+
+## 并发 WIP 复核（补做，最终 HEAD `63bfbf18`）
+
+用户点出「这些 WIP 你不看看?」后，不再只靠「零重叠」绕开，逐面实测：
+
+| WIP 面 | 实测结论 | 证据 |
+|---|---|---|
+| 并行写者 4 个提交（R-A3 `29a0bae3` / R-A4 `d2bf408e` / R-A5 `f6470623` / roadmap follow-up `73e50c41` + `63bfbf18`） | 改 `Makefile`、6 个 cli+server src、6 个新脚本、文档；**零编辑器 .pas** | `git diff --name-only 040a2136..HEAD` 全集 54 文件；editor 相关仅本审计自身改动 |
+| 编辑器 37 单元全集 / 11 层拓扑 | **未变**：磁盘 37 `.pas` = 台账 37 行、差集空、L0–L10 = `{0:15,1:5,2:6,3:4,4:1,5:1,6:1,7:1,8:1,9:1,10:1}`、零循环 | 在 `3bbd8553` 与 `63bfbf18` 各重跑依赖拓扑脚本（非记忆） |
+| 并行 6 个 src 改动依赖面 | 被编辑器 37 单元引用数 = **0** | `cli.format/cli/cli.serverops/server.agent/server.daemon/server.facade` 逐个 grep 均 0 |
+| 门链变化（此前漏验的实质缺口） | 并行写者往 `test-full-inner` 挂了 3 个新门 `check-approval-decide` / `check-daemon-provider-boundary` / `check-tool-writes-file`；我最终验收只跑过 `test-tui`/1m/perf/静态门 → **补跑完整重门链** | `FULL=1 make` 三新门各 RC=0（7/5/5 PASS）；`FULL=1 make test-full-inner` **RC=0**（19:14→19:50，日志 `wip_full_inner.log`，含三新门 POS/NEG1/NEG2、crash matrix、stress-setmeta、cancel-feeder 全 PASS） |
+| 用户验收回归（合入后新 HEAD） | `accept-0.1.0` **18/18**、`code888` 编译 RC=0、`0.1.0 (phase6)` | `3bbd8553` 与 `63bfbf18` 各一次 |
+| core `main` 脏 / T5.x BLOCKED | **仍成立，STATUS/ROADMAP 没写错**。曾误查「消费检出 `code888-core-main`（detached `e995e312`，干净）」；真正 `core main` = `/home/dtamade/projects/nextPas` `41fd3534bf [main]`，**5 个 untracked WIP**（`core-gemini-role-20261108/`、`core/src/nextpas.core.hash.keccak.pas` 等），按 AGENTS#7 仍不可反哺/合并 | 主仓 `dirty=5` vs 消费检出 `dirty=0`；两者差 109 提交 |
+| 主仓 WIP 归属 | `docs/plans/ROADMAP.md` 是并行写者 19:09 写入、随后自己提交为 `63bfbf18`，**全程未碰**；`build/logs/tui-load-bench.txt` 是我跑门生成的，已 `git checkout --` 还原两次 | 时间戳 + diff 内容 + reflog + `git status` |
+
+**结论**：37/37 与全部修复在并行 WIP 落地后仍有效；「未看重门链」缺口已用完整 `FULL=1 make test-full-inner` RC=0 补齐；T5.x 硬阻塞不因本审计解除（且不属于 37 单元范围）。主仓最终 `63bfbf18`、工作树干净。
