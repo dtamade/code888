@@ -61,6 +61,15 @@ function EditorAiBuildContext(const ACtx: TEditorAiContext;
 { 独立可读：把选区文本安全 fence 化（防 ``` 冲突、去尾换行）。 }
 function EditorAiFence(const AText: string): string;
 
+{ T7.1 L1：从 agent 回复里抽出第一个 fenced 代码块（```diff / ```patch /
+  ``` 或 ~~~ 三形；去 fence 行与尾换行）。`EditorAiActionInstruction` 已要求
+  「以补丁或完整代码块返回」，此函数就是该契约的消费端：agent 文本 →
+  patch 文本 → `editor.ai.patch.EditorAiProposalParse` → 审阅 → 应用。
+  无代码块 / 空块 / 未闭合 → False 且 AResult=''（fail-soft，不把解释性
+  文字误当补丁）。零 IO、零分配放大。 }
+function EditorAiExtractPatch(const AAgentText: string;
+  out AResult: string): Boolean;
+
 implementation
 
 function EditorAiActionOf(const AName: string): TEditorAiAction;
@@ -109,6 +118,72 @@ begin
   if System.Pos('~~~', AText) <> 0 then
     Result := '~~~' + #10 +
       ReplaceSinglePattern(AText, '~~~', '~~ ~') + #10 + '~~~';
+end;
+
+function EditorAiExtractPatch(const AAgentText: string;
+  out AResult: string): Boolean;
+var
+  LLines: TStringArray;
+  LI, LFenceLen: Integer;
+  LLine, LFence, LAcc: string;
+  LInBlock: Boolean;
+begin
+  AResult := '';
+  Result := False;
+  if AAgentText = '' then
+    Exit;
+  { 与 core 的 TStringArray 口径一致：按 LF 切行，容忍 CRLF（去尾 CR）。 }
+  LLines := nil;
+  LAcc := '';
+  for LI := 1 to System.Length(AAgentText) + 1 do
+  begin
+    if (LI > System.Length(AAgentText)) or (AAgentText[LI] = #10) then
+    begin
+      LLine := LAcc;
+      if (LLine <> '') and (LLine[System.Length(LLine)] = #13) then
+        System.SetLength(LLine, System.Length(LLine) - 1);
+      System.SetLength(LLines, System.Length(LLines) + 1);
+      LLines[System.High(LLines)] := LLine;
+      LAcc := '';
+    end
+    else
+      LAcc := LAcc + AAgentText[LI];
+  end;
+  LInBlock := False;
+  LFence := '';
+  LAcc := '';
+  for LI := 0 to System.High(LLines) do
+  begin
+    LLine := LLines[LI];
+    if not LInBlock then
+    begin
+      if (System.Length(LLine) >= 3) and
+        ((System.Copy(LLine, 1, 3) = '```') or
+         (System.Copy(LLine, 1, 3) = '~~~')) then
+      begin
+        LFence := System.Copy(LLine, 1, 3);
+        LInBlock := True;
+        LAcc := '';
+      end;
+      Continue;
+    end;
+    { 闭合行：行首恰好是同形 fence（可带尾空白），不认混形。 }
+    LFenceLen := System.Length(LLine);
+    while (LFenceLen > 0) and (LLine[LFenceLen] = ' ') do
+      Dec(LFenceLen);
+    if (LFenceLen = 3) and (System.Copy(LLine, 1, 3) = LFence) then
+    begin
+      { 闭合 fence 是独立行：块内每个内容行都带自己的 LF（含最后一行）。
+        LAcc 按「行 + LF」重建，直接交回，不再去尾——闭合行本身不贡献
+        内容，fence 前的分隔 LF 属于块内最后一行，属 patch 文本的一部分
+        （unified diff 以换行收尾；tools.patch 解析器按此口径切行）。 }
+      AResult := LAcc;
+      Result := AResult <> '';
+      Exit;   { 只取第一个完整代码块，不拼后续解释文字 }
+    end;
+    LAcc := LAcc + LLine + #10;
+  end;
+  { 未闭合 / 空块：fail-soft，AResult 保持 ''。 }
 end;
 
 function EditorAiBuildContext(const ACtx: TEditorAiContext;

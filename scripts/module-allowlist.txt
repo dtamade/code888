@@ -1769,6 +1769,10 @@ code888.tui.editor	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.ai.context	nextpas.core.base	baseline	-
 code888.tui.editor.ai.context	nextpas.core.text.conv	baseline	-
 code888.tui.editor.ai.context	nextpas.core.text.replace	baseline	-
+code888.tui.editor.ai.patch	code888.tools.patch	baseline	-
+code888.tui.editor.ai.patch	code888.tui.review	baseline	-
+code888.tui.editor.ai.patch	nextpas.core.base	baseline	-
+code888.tui.editor.ai.patch	nextpas.core.text.conv	baseline	-
 code888.tui.editor.command	code888.tui.editor.doc	baseline	-
 code888.tui.editor.command	code888.tui.editor.document	baseline	-
 code888.tui.editor.command	code888.tui.editor.keytables	baseline	-

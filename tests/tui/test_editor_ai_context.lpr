@@ -134,6 +134,42 @@ begin
   CheckFalse(EditorAiBuildContext(C, R), 'result over cap rejected');
 end;
 
+procedure TestExtractPatch;
+const
+  kPatch = '--- a/w/a.pas'#10'+++ b/w/a.pas'#10 +
+    '@@ -1,1 +1,1 @@'#10'-aaa'#10'+AAA'#10;
+var
+  S: string;
+begin
+  { T7.1 L1：agent 回复里的 fenced 代码块 → patch 文本（闭环消费端）。 }
+  CheckTrue(EditorAiExtractPatch(
+    '理由：简化命名。'#10#10'```diff'#10 + kPatch + '```'#10#10'以上。', S),
+    'diff fenced block extracted');
+  CheckEqual(kPatch, S, 'diff block content exact (trailing LF trimmed)');
+  CheckTrue(EditorAiExtractPatch('```'#10 + kPatch + '```', S),
+    'bare fence extracted');
+  CheckEqual(kPatch, S, 'bare fence content');
+  CheckTrue(EditorAiExtractPatch('~~~'#10 + kPatch + '~~~', S),
+    'tilde fence extracted');
+  { CRLF 回复：块内文本按 LF 归一，内容不丢 }
+  CheckTrue(EditorAiExtractPatch(
+    'x'#13#10'```patch'#13#10'--- a/x'#13#10'+++ b/x'#13#10 +
+    '@@ -1,1 +1,1 @@'#13#10'-a'#13#10'+b'#13#10'```'#13#10, S),
+    'crlf fenced block extracted');
+  CheckEqual('--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+b'#10, S,
+    'crlf reply normalized to LF content');
+  { fail-soft：无块 / 未闭合 / 空块 / 混形闭合不认 }
+  CheckFalse(EditorAiExtractPatch('只是解释，没有补丁', S), 'no block rejected');
+  CheckEqual('', S, 'no block clears out');
+  CheckFalse(EditorAiExtractPatch('```'#10 + kPatch, S), 'unterminated rejected');
+  CheckFalse(EditorAiExtractPatch('```'#10'```', S), 'empty block rejected');
+  CheckFalse(EditorAiExtractPatch('```'#10 + kPatch + '~~~', S),
+    'mixed fence close rejected');
+  { 正文中出现的 ``` 不成行，不该被误当 fence }
+  CheckFalse(EditorAiExtractPatch('这句话含 ``` 但不在行首，也没有闭合', S),
+    'inline backticks not a fence');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -146,6 +182,7 @@ begin
   T.Test('bad action rejected (T7.2 L1)', @TestBadAction);
   T.Test('fence injection guarded (T7.2 L1)', @TestFenceInjection);
   T.Test('result cap (T7.2 L1)', @TestResultCap);
+  T.Test('extract agent patch (T7.1 L1)', @TestExtractPatch);
   if not T.Run then
     Halt(1);
 end.
