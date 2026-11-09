@@ -47,6 +47,8 @@ inlay。本刀补齐产品化最后一公里：
 - 门测：`test_editor_commands` 7/7、`test_lsp_assembly` 5/5（新增端到端
   开关腿：默认关→UI 开→回调/ensure/新端口 DidOpen→关→语义独立开关）
   + 负控删分流精确红。全门绿（详见 CONTRACT §100）
+**R993 订正（用户指出「别糊弄我」后实测）**：R992 的 PTY 探针用命令名残留当命中、且用 `lspToggle` 精确过滤绕开文档真实路径；实际「输 LSP → Enter」执行的是 `/editor.codeAction`，**开不了 LSP**。已把两个开关排到编辑器目录最前（目录序=Enter 默认动作），门测钉死 `C[0]=lspToggle`，PTY 探针重写为「只取 Enter 之后新增的状态提示」。主仓 `make check-lsp-ui`：`ENTER_EXECUTED_TOGGLE=True` ×2 / `PTY_TOGGLE_REALLY_WORKS=True`。详见 CONTRACT §101。
+
 **主仓落地后验收（R992 @ `bef5a8f9`，2026-11-09）**：`make accept-0.1.0`
 **PASS 18/18 user-facing CLI checks**（fresh HOME、无 API keys）；
 `make check-lsp-ui` 真 PTY 两开关可达 PASS；`code888 --version`/`--help`
