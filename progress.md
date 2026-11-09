@@ -16187,3 +16187,12 @@
   - 失败优先：NEG1 首轮因门自身 handler 未记 body 误红（`outbound body missing model/messages`），修门后转绿——是门缺陷不是产品问题，已修。
 - 结论：code888 第一次不是靠 fake/replay，而是**真 provider 适配器 + 真 HTTP + 真 SSE + 真 tool_calls + 真工具写盘**全链路可回归。这是「只差一把真钥匙」的可执行证据：换真厂地址 + 真 key 即生产路径。诚实状态写入 §7：L0 自证强（甚至比四家更严）、L1 真 wire 已验、**L2 真模型未验证（不是做不到）**、L3 真实反馈闭环未启动。绝不把「未验证」说成「已做到」。
 - 下一步：**L2 是唯一入口**——一把真 `CODE888_*_API_KEY` + 真人真编码任务，据真实反馈决定下一刀；不预先摊 sans-IO 拆分 / contributor 抽象等半成品。`v0.1.0` tag 不动。
+
+### R-B1 收尾轮 — 发布门第一次红（高负载 flaky）+ 隔离复跑 + 门可信度负控（2026-11-10）
+
+- 时间：2026-11-10 01:35（发布门结束）— 收尾中
+- 事实：`FULL=1 make release-check` 补跑（基线 `15273af6`）**RC=2**：`FAIL(round8.6b): empty-composer up no longer scrolls back` → `smoke-tui` 错误 1 → `test-full` 错误 2。`END_HEAD=15273af6` 与基线一致（无漂移），日志 `rb1-release-FINAL.log` 8644 行。**R-B1 新门 `check_real_llm_wire.py` 排在 `smoke-tui` 之后，本轮没跑到**（smoke-tui 先红，make 停链）。
+- 根因判定（不改代码、不改阈）：`smoke_tui.py` 轮 8.6b 注释自述「高负载下单键帧排空 1-2s、需分两批 settled、quit 留 4s 余量」；发布门跑到该段时共享机 `load average 27.13 / 49.42 / 32.47`（`yuxing888` 两个大 `make verify` + `codebuddyGateway888` check 并发）。这是 AGENTS.md 已记的「shared host 高负载时序敏感腿误红」同类 flaky，**不是 R-B1 引入**：R-B1 的 Makefile diff 只动 `.PHONY` 行 + `test-full-inner` 行 + 新增 `check-real-llm-wire` 目标，未碰 `smoke-tui` 定义或依赖；`src/` 零改动。
+- 隔离复跑证据：`FULL=1 make smoke-tui` **RC=0**，`SMOKE OK` 全链含 `round8.6b empty-composer up scroll`（日志 `rb1-smoke-retry1.log`）。构建产物脏文件 `build/logs/tui-load-bench.txt` 已 `git checkout --` 还原（不提交构建产物），工作台干净。
+- 门本身可被证伪（元证据，补 R-B1 主轮）：把 `check_real_llm_wire.py` 复制到缓存目录跑 → RC=0（import 回退链生效，同 R-A1/R-A3 纪律）；篡改 POS 写盘内容断言 → 精确红 RC=1 点名真值 `REAL_LLM_WROTE_THIS`；篡改 `Authorization` 断言 → 精确红 RC=1 点名真值 `Bearer sk-local-mock-not-a-real-key`（POS/NEG1/NEG2 三腿同红）。证明门的绿不是断言松，是真链路真发生。证据 `~/.cache/gotmp/opencode/rb1-negcheck/*.out`。
+- 结论：发布门第一次红 = 外部高负载 flaky，隔离复跑绿；R-B1 交付不受影响（`FULL=1 make check` RC=0、`FULL=1 make check-real-llm-wire` RC=0、门四腿 + 3 负控全绿）。**待低负载窗口重跑完整发布门拿 RC=0/PASS**，不拿旧基线冒充、不假称 PASS。
