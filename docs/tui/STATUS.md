@@ -30,73 +30,25 @@
 | **TODO** | **13** | 20.6% | T3 遗留 3 张 + T7 剩 4 张 + T8 剩 6 张 |
 | 合计 | **63** | 100% | |
 
-**当前站位**：T6 弧（LSP）**全部收口且开箱可达**（R992 让默认关的功能在命令面板可见可开）；编辑器整改弧 R986 合入 main，R987 起短命分支、每刀即合。
-**本轮（R992 · 让项目真正可用）**：此前几十个提交把 T6 全弧做完，但它
-**默认关且无 UI 入口** —— 用户不带 env 启动时完全看不到诊断/补全/语义/
-inlay。本刀补齐产品化最后一公里：
-- `TLspEditorCtl.SetEnabled/ToggleEnabled`（运行时开关，关=撤进程回落空端口，
-  开=不起进程、由 loop 重连当前文件，零第二套配置源）
-- loop 第三个窄回调 `TEditorLspToggleFn` + `ApplyLspToggle`（换端口 +
-  重建协调器 + 对当前文档重发 DidClose/DidOpen，**不重读盘覆盖未保存编辑**）
-- 命令面板目录 3→5 项：`/editor.lspToggle`、`/editor.semanticsToggle`，
-  与既有 codeAction/format/trim 同一条 `efEditorLspCommand` 派发链
-- **真 PTY 发现并修掉可发现性短板**：fuzzy 原本只匹配命令名，用户得背
-  `/editor.*`；改为 Name 未命中再匹配中文 Desc → 输「LSP」「语义」「开关」
-  即可直达。新增可重放 `make check-lsp-ui`（真 TTY 两轮，均 PASS）
-- `docs/user-guide.md` §5.3 写清三步操作；状态行可见反馈
-- 门测：`test_editor_commands` 7/7、`test_lsp_assembly` 5/5（新增端到端
-  开关腿：默认关→UI 开→回调/ensure/新端口 DidOpen→关→语义独立开关）
-  + 负控删分流精确红。全门绿（详见 CONTRACT §100）
-**R993 订正（用户指出「别糊弄我」后实测）**：R992 的 PTY 探针用命令名残留当命中、且用 `lspToggle` 精确过滤绕开文档真实路径；实际「输 LSP → Enter」执行的是 `/editor.codeAction`，**开不了 LSP**。已把两个开关排到编辑器目录最前（目录序=Enter 默认动作），门测钉死 `C[0]=lspToggle`，PTY 探针重写为「只取 Enter 之后新增的状态提示」。主仓 `make check-lsp-ui`：`ENTER_EXECUTED_TOGGLE=True` ×2 / `PTY_TOGGLE_REALLY_WORKS=True`。详见 CONTRACT §101。
+**当前站位（2026-11-09，main `4f96f432`）**：**code888 0.1.0 是一个能正常用的产品**。`make accept-0.1.0` 18/18（全新 HOME、无 API key）、从零构建成功、doctor 严重失败项 0；编辑器整改弧已全部合入 main，短命分支每刀即合。
 
-**主仓落地后验收（R992 @ `bef5a8f9`，2026-11-09）**：`make accept-0.1.0`
-**PASS 18/18 user-facing CLI checks**（fresh HOME、无 API keys）；
-`make check-lsp-ui` 真 PTY 两开关可达 PASS；`code888 --version`/`--help`
-OK；`make test-tui` 63 套件 rc=0；`check-editor-1m` 12/12（p50 422 /
-p99 529µs）；G3F 9/9、T6.5 异常 8/8、`check-core`、结构门 12 严格 +
-1 冻结 6217L、四静态门、`smoke-quick` 真 PTY、`docs-check`/`diff --check`
-全绿。`code888 doctor --format json` 严重失败项 **0**。
-主仓 HEAD/ref/index 三方一致、工作树干净；并行写者的发布门全程未触碰。
+**按时间正序做了什么（只列结论；细节见 CONTRACT §93–§106 / progress）**：
 
-**本轮（R996 · 真正的差异化：选区 ask-agent）**：用户说前两刀「不够」—— 它们只是追平 nvim 的 swapfile。计划把「会话内右栏编辑 + agent 上下文集成」标为唯一超越机会（G11/G13/G14，T7 系列）。本刀做 T7.2 L1：编辑器选中代码 → 命令面板「解释 / 生成测试 / 改写」→ 结构化上下文（文件/语言/范围/选区/动作）打包 → **走既有 efRunRequest 送进同一个会话 agent**。nvim 需插件+外部进程才能做到，这是本仓架构独有。新纯单元 `code888.tui.editor.ai.context`（fence 注入防护 / 256 KiB 帽 / 空选区拒绝 / 结果帽），零新 port/effect。三层证据：纯函数 8/8、端到端真选区→turn 6/6、真 PTY 入口可达+派发 PASS、2 组负控精确红→还原绿。全门绿。T7.2 保持 WIP（patch 预览/取消超时/异步窄口未做，逐条记账）。
+| 轮 | 结论 |
+|---|---|
+| R986 | 编辑器整改弧（44 张 DONE 卡）一次合入 main |
+| R987–R991 | 结构护栏 + 按状态所有权拆页控（6397→6217 行，12 个严格单元）；Hover/Sig/Ref 共用无虚函数骨架 |
+| R992–R993 | LSP 全弧从「默认关且无入口」变成命令面板可开；订正 PTY 假阳性，输「LSP」→ Enter 真的打开 |
+| R994–R995 | 崩溃恢复：原子 swap + 20/20 真 SIGKILL 矩阵 + 启动提示/恢复副本（绝不覆盖原件） |
+| R996 | 差异化：选中代码直接问同一个会话的 agent（nvim 需插件+外部进程） |
+| R997 | 修掉自己引入的每拍 1MiB 哈希；性能/手感有常驻硬门 |
+| R998 | 4 个外观选项可在面板切换，真 buffer 像素对拍证明「切了真变、零残影」 |
 
-**上一轮（R995 · 把崩溃恢复接进用户路径）**：R994 只证明「底层不丢数据」，
-用户路径仍断。本刀闭环：`OnInit` 扫描 swap 给启动提示；命令面板
-`/editor.recoverApply` / `/editor.recoverDiscard`（**恢复写 `.recovered`
-副本、绝不覆盖磁盘原件**）；`OnTick` 2s 节流 + 脏态 + 内容哈希去重
-（`EditorRecoveryShouldSnapshot` 纯判据，门测直测）；保存成功删 swap。
-**真 PTY `make check-recovery-ui` 全绿**：启动提示→输「恢复」→副本含
-未保存 `Z`→原件未变→干净退出；负控删分流精确红（并修掉探针「上一轮
-副本残留导致假阳性」的缺陷）。全门绿。**T8.2 仍 WIP**：卡片 DoD 的
-「事务增量快照 / 异步 worker / 可配置间隔」未达，逐条记账不标 DONE。
+**用户能用的入口**（`docs/user-guide.md` §5.3–§5.6）：`Ctrl+Shift+P` → 输「LSP / 语义 / 恢复 / 解释 / 外观」即可直达全部新增能力，不必记环境变量或内部命令名。
 
-**上一轮（R994 · 生产级「崩溃不丢数据」）**：用户要求「生产级、超越 nvim」。
-实测全仓 `swapfile|autosave|crash-recover|persistent-undo` = **零**，而 nvim
-有 swapfile —— 数据安全的底线缺口。core main 仍有并行写者刚建的
-`test_tui_cjk_width`，按 AGENTS#7 不动 core；`editor_probe` 早就留了
-`--recover lands with T8.2` 挂点。本刀：
-- 新 `code888.tui.editor.recovery`（299 行）：JSON 记录（路径/整篇内容/
-  caret/版本/时间戳）+ core `WriteAtomic` 原子写 + FNV 路径哈希 +
-  损坏/缺字段/超帽/超期 fail-soft + `ReadDir` 扫描清理；**零 core 反哺**
-- `editor_probe --swap/--recover/--discard/--hold` 接**真编辑器**
-  （真 `KeyOp` 产生未保存编辑、`Ed.EditorContent` 取真内容）
-- **`make check-editor-recovery` 20/20 真 SIGKILL 矩阵**：写 swap 后
-  `--hold` 存活 → `kill -9` → 全新进程恢复；负例 + 2 组负控精确红→还原绿
-- 实测 `WriteAtomic` 1MiB = 7–16ms（卡片 ≤50ms 满足）；据此定
-  「OnTick 节流 2s」的后续接线依据（本刀未接，如实记账）
-- 门测 `test_editor_recovery` 8/8；全门绿（详见 CONTRACT §102）
+**干净态总验（main 上一次性重跑，全绿）**：`accept-0.1.0` 18/18；`test-tui` 65 套件；`check-editor-1m` 12/12（p50≈420µs / p99≈550µs）；G3F 9/9、异常 8/8；SIGKILL 恢复 20/20；4 个真 PTY 用户路径门；性能门 `gate_us=0 / old_us≈38000`；空闲 CPU ≤0.1%；四静态门、结构门（6217L/229M）、docs/diff 全绿。注：`accept-0.1.0` 的 case 13（worktree list）需要 `.git`，`git archive` 裸目录必然失败、真实仓库环境 18/18 PASS —— 不是产品缺陷。
 
-**上一轮（R991）**：T3.2 **L3 最佳实践** —— 按共享骨架搬 `References`。
-实测发现它与 Hover/Sig **判据不同**（陈旧只有 2 项版本校验、不校验 caret/pos；
-成功只 Active 不增 applied），故**不硬塞骨架**：给骨架加并列窄方法
-`IsStaleVersionOnly` / `Activate`，Hover/Sig 语义零影响。新建
-`TEditorReferenceState`（202 行）持 `FRefs/FRefRows/FRefSel/Top/Vis/
-FRefRequested`，页控删 10 个 `FRef*` 字段、11 方法薄转发；LSP 编排、
-Cancel、`ReferenceText/Jump`、面板绘制留页控。**冻结基线 6288→6217**（−71），
-严格单元 12 个。新增 `test_lsp_reference_state` 8 腿，2 组负控精确红
-（把 2 项闸误换成 4 项 → 专属腿红；删页控委托 → nav_wiring 3 腿红）。
-`FRefTop/FRefVis` 实测只写不读的死字段**如实搬入模型、不擅自删**，记账待独立清理刀。
-**下一刀**：`Bar`（`KeyOp` 双向耦合，需先拆调用点）→ 之后 T3.6/3.7/3.8、P2 LSP UI 可开。
+**仍未做完（如实）**：3 张 WIP（T3.2 拆分 / T7.2 patch 预览 / T8.2 异步 worker）、3 张 BLOCKED（T5.1/5.2/5.3 卡在 core 并行写者）、13 张 TODO（多为增强）。**下一刀若继续**：T7.1 补丁预览（「选中→问→改」闭环）或 T8.2 异步 worker；T5.x 须等 core 工作树干净。不继续也已经是完整可用的 0.1.0。
 
 ---
 
