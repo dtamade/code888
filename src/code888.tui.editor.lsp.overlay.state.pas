@@ -10,11 +10,12 @@ unit code888.tui.editor.lsp.overlay.state;
  * 重复（违反「复用度」）；若做抽象基类 + virtual ApplyPayload 则引入
  * vtable 间接（违反卡片「渲染路径不增加间接层」的精神）。
  *
- * 最佳形态 = **无虚函数的组合骨架**：本类只提供共享的标量状态与方法
+ * 最佳形态 = **无虚 Apply 的组合骨架**：本类只提供共享的标量状态与方法
  * （NoteRequested / IsStale / NoteError / NoteApplied / Close / Active /
  * 各计数与 pending 读口）。子类各自实现自己的 ApplyResult，在内部调用
- * 本类这些方法；页控持有具体子类、直接调具体方法，全程零多态、零回调、
- * 零页控引用、不进入 1MiB 逐行热路径。
+ * 本类这些方法；页控持有具体子类、直接调具体方法，主路径零多态、零回调、
+ * 零页控引用、不进入 1MiB 逐行热路径。唯一的 `ClearContent` 虚钩子只用于
+ * Close 时清子类内容记录（三个子类 override），不承担请求/渲染分发。
  *
  * 结构门「字段单一所有者」钉住 FOn/FPos/FVersion/FStale/FApplied/FError
  * 不得在骨架与子类/页控之间重复声明；子类字段一律用不同名（如 FContent）。
@@ -78,8 +79,13 @@ implementation
 constructor TEditorLspOverlayState.Create;
 begin
   inherited Create;
+  { 六标量全部显式初值，不依赖类实例的隐式零初始化（审计 L2#25）。 }
+  FOn := False;
   FPos := -1;
   FVersion := -1;
+  FStale := 0;
+  FApplied := 0;
+  FError := 0;
 end;
 
 procedure TEditorLspOverlayState.NoteRequested(APos, ADocVersion: Int64);

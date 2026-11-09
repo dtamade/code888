@@ -111,6 +111,23 @@ uses
   code888.tui.editor.diagnostics;   { EditorDiagnosticByteOfLineText 单源 }
 
 
+{ LSP uinteger 落在 JSON number（Int64）。Integer(AsInt) 会在 >2^31 时
+  回绕：line=2^32→0 会让格式化编辑静默改到文件开头（直接写回 buffer）。
+  饱和钳到 [0, High(Integer)]，越界大值经逐行定位落到文末；负数/畸形
+  归 0。与其它 LSP 纯叶同款私有 helper，不跨单元引依赖。 }
+function ClampLspCoord(const AV: TJsonValue): Integer;
+var
+  L: Int64;
+begin
+  L := AV.AsInt;
+  if L <= 0 then
+    Exit(0);
+  if L > High(Integer) then
+    Exit(High(Integer));
+  Result := Integer(L);
+end;
+
+
 { LSP (line, character)（UTF-16 列）→ 全文绝对字节。
   单源：行起点用逐行扫描定位（这里不引入 TTextBuffer——叶保持零 core 行模型
   依赖），行内换算复用 diagnostics 叶的 `EditorDiagnosticByteOfLineText`
@@ -126,9 +143,9 @@ begin
   if APos.IsObject then
   begin
     if APos.ObjectHas('line') then
-      LLine := Integer(APos.ObjectGet('line').AsInt);
+      LLine := ClampLspCoord(APos.ObjectGet('line'));
     if APos.ObjectHas('character') then
-      LChar := Integer(APos.ObjectGet('character').AsInt);
+      LChar := ClampLspCoord(APos.ObjectGet('character'));
   end;
   if LLine < 0 then
     LLine := 0;

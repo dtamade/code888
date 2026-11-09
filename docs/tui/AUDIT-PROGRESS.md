@@ -9,10 +9,10 @@
 
 - 起点 main: `040a2136`（2026-11-09）
 - 工作分支: `feat/tui-editor-t32-20261108`（短命，每刀即合）
-- 覆盖: **22 / 37**（**L0 15/15 + L1 5/5 完成**，L2 #21–#22 完成，继续 #23）
+- 覆盖: **26 / 37**（**L0 15/15 + L1 5/5 + L2 6/6 完成**，继续 L3 #27）
 - 跨层待办（不提前动别层文件，按序到该单元时处理）：
-  1. **L2 #26 `code888.tui.lsp.bridge.pas` 824 行 >800，是唯一仍未纳入结构门的超限单元**（#2 已补 complete/find/session.editor 三个）。
-  2. **`Integer(...AsInt)` Int64 截断是跨单元系统性模式**：#3/#8/#10/#11/#13 已修；剩余分布 `lsp.actions`/`lsp.edits`/`lsp.requests`(L1) 等，逐文件到时必须实测是否回绕成错误坐标/负索引并饱和钳制。
+  1. ~~L2 #26 `bridge.pas` 824 行未纳结构门~~ → **已办结**：#26 纳入 FROZEN `824L/22M`，结构门现 12 严格 + 4 冻结，负控精确红。
+  2. **`Integer(...AsInt)` Int64 截断是跨单元系统性模式**：#3/#8/#10/#11/#13/#18/#19/#24 已修；剩余分布 `lsp.requests`(已双向饱和) 等，L3+ 逐文件到时继续核验。
 - 状态标记: `[ ]` 未审 / `[~]` 审中 / `[x]` 已审（含结论与证据） / `[!]` 已修
 
 ## 分层总表
@@ -21,7 +21,7 @@
 |---|---:|---:|---|
 | L0 纯叶（无内部依赖） | 15 | 15 | **15/15 完成** |
 | L1 | 5 | 20 | **5/5 完成** |
-| L2 | 6 | 26 | 2/6（#21–#22 完成） |
+| L2 | 6 | 26 | **6/6 完成** |
 | L3 | 4 | 30 | 未开始 |
 | L4 | 1 | 31 | 未开始 |
 | L5 | 1 | 32 | 未开始 |
@@ -67,10 +67,10 @@
 |---:|---|:---:|---|
 | 21 | `code888.tui.editor.document.pas` | [x] | 761 行 L2 打开文件状态机（T3.1 拆分后继承链最底层，结构门严格单元：类声明段实测 40 个常规方法正好达标、761 行 ≤800）。依赖朝内复用 core `IInputEditor`/`TTextBuffer`、`editor.doc` 脏态机/形状、`editor.highlight` 升级面/合流队列单源；只定义 5 个虚钩子不反向依赖上层。**核验 2 疑点均非缺陷**：① `Integer(FEditor.LineStart)` 在产品读帽 8MiB 内不会回绕；② 类方法数 40 是门限边界但合规。门测覆盖打开裁决/文本归一/行窗/影子撤销复用/编码回落/前沿推进，`test_editor` 106/106 PASS、结构门绿。**结论 OK 无需改** |
 | 22 | `code888.tui.editor.find.pas` | [x][!] | 895 行 FROZEN 档单源匹配器（literal/regex/Unicode fold 三路径、smart-case、整词复用 `tui.lex`、10000 命中帽），`check-duplication` 单源门禁绿。**修 1 个逐键热路径正确性 bug**：`EditorFindApplySpan` 三路合并里，旧命中按 `Start < LRescanEnd`（旧坐标）丢弃、窗口命中也按 `LStartAbs < LRescanEnd`（新坐标）补回，插入 1 字节后旧命中 `(6,2)` 被丢、其平移 `(7,2)` 因 `7<7` 未补回 → 用户可见命中计数/高亮少一条。用**真产品路径** `TEditorFile`+`PasteAtCaret` 对拍 23 个插入位置，修前 4 处与全量 `FindBegin` 不一致（手工参数探针另测 66 处，含不可靠构参故以真实路径为准）。修法：窗口过滤右界改 `LRescanEnd + LDelta`（平移到新坐标系），行内注释改写保持 **895 行持平**（FROZEN「只许减」不破）。证据：新增 `TestFindSpanNewHitFromInsert` 全位置对拍腿 → `test_editor` 107/107；负控去掉 `+LDelta` 精确红 `expected 0 actual 4` → 还原绿；`check-editor-1m` 12/12（find p50=44077 ≤ gate 53600，增量能力未退化、`FFindSpanApplies` 门测仍增长）；docs 计数 3860→3861、结构门/计数门/suites/diff 全绿 |
-| 23 | `code888.tui.editor.keytables.pas` | [ ] | |
-| 24 | `code888.tui.editor.lsp.actions.pas` | [ ] | |
-| 25 | `code888.tui.editor.lsp.overlay.state.pas` | [ ] | |
-| 26 | `code888.tui.lsp.bridge.pas` | [ ] | |
+| 23 | `code888.tui.editor.keytables.pas` | [x] | 151 行 L2 纯键表判定（零 IO/状态），复用 `editor.doc` 的 `TEditorCommand`/`TEditorKeyTable` 单源、`EditorCommandOf` 同形打表；扩展表先试后回落回退表，7 行命令双表覆盖无冲突。**核验疑点**：`FallbackCommand` 的 Alt+Shift+Up/Down 都返回 `edcDuplicateLine` 看似复制粘贴错，但门测 5802 已明确钉死 Up 同义、CONTRACT §2299 定义「复制行不分方向」→ 有意设计，非缺陷。**代码无缺陷**，仅补 `Alt+Shift+Down` 对称门测断言（原只钉 Up，CONTRACT 列的是 Down，防单侧回归）。证据 `test_editor` 107/107、结构门/docs/diff 绿 |
+| 24 | `code888.tui.editor.lsp.actions.pas` | [x][!] | 413→430 行 L2 纯叶（codeAction 列表 + 裸 TextEdit[] 格式化），复用 diagnostics 的 `EditorDiagnosticByteOfLineText` 与 edits 的 `EditorLspApplyTextEdits` 单源，Command 形保留可见但 `CanApply=False`（不静默）。**修 1 个高危真缺陷**：`FormatPositionToByte` 的 2 处 `Integer(AsInt)` 让 `line=2^32` 回绕成 0，格式化编辑会**静默改到文件开头**（结果直接写回 buffer，比 #18 更贴近用户数据）。加私有 `ClampLspCoord` 饱和钳制。证据：红测 `expected "aaa\nbbb\ncccX"` 实际改开头 → 绿 7/7；负控去钳制精确红 → 还原绿；影响面 actions-wiring 9/9、functional 8/8、edits 7/7、结构门/docs/diff 全绿 |
+| 25 | `code888.tui.editor.lsp.overlay.state.pas` | [x][!] | 174→180 行 L2 共享状态骨架（六标量 + IsStale/IsStaleVersionOnly 双判据 + 三计数），3 个子类（hover/signature/reference）组合复用、结构门「字段单一所有者」钉住不重复声明；门测 5 腿含跨子类共享闸、独立 fail-soft。**修 2 处**：① 头注释称「零虚函数」与实现矛盾（`ClearContent` 是 3 子类 override 的 protected 虚钩子），订正为「无虚 Apply 的组合骨架 / 主路径零多态」；② `Create` 只显式初始化 `FPos/FVersion`，另 4 个标量依赖类实例隐式零初始化 → 六标量全部显式初值（稳定性，行为不变）。证据：直接门 overlay-state 5/5、hover-state 8/8、reference-state 8/8、signature-wiring 6/6、结构门/docs/diff 全绿 |
+| 26 | `code888.tui.lsp.bridge.pas` | [x][!] | 824 行 L2 编辑器↔LSP 协议桥（影子 TTextBuffer/UTF-16 换算/`SnapEdit` fail-closed/重放/重启代际/通知过滤）；`LspUtf16ColOfByte` 纯转发 requests 单源、零第二套算法；门测 47 腿含 1MiB 编辑延迟、随机影子对拍、重启重放、close 墓碑。探针核验 `LspApplyByteChange` 半字符起点/终点都 `larInvalidUtf8`、`LspPathToUri` 空格/UTF-8 转义正确，**代码无缺陷**。**办结跨层待办**：此前唯一 >800 却完全未被结构门覆盖的单元，按 #2 同款裁决纳入 FROZEN `824L/22M`（零字段冲突、22 方法），不机械拆分有状态协议桥。证据：结构门 12 严格 + **4 冻结**全绿；负控加 1 行精确红 `826 > 824` → 还原绿；`test-lsp-client` 47/47、functional 8/8、`test_editor` 107/107、docs/diff 全绿 |
 
 ## L3（4）
 

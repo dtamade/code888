@@ -237,6 +237,24 @@ begin
   CheckTrue(LspParseFormatting(Wrap('[' + Edit(99, 0, 99, 5, 'Y') + ']'),
     LText, R), 'line beyond eof ok');
   CheckTrue(R.Ok, 'beyond eof ok');
+
+  { 审计 L2#24：LSP uinteger 是 Int64，旧 Integer(AsInt) 让 line=2^32
+    回绕成 0，格式化编辑会**静默改到文件开头**（高危：格式化直接写回
+    buffer）。必须饱和钳到文末，与 line=99 同一语义。 }
+  LText := 'aaa'#10'bbb'#10'ccc';
+  CheckTrue(LspParseFormatting(
+    '{"result":[{"range":{"start":{"line":4294967296,"character":0},'
+    + '"end":{"line":4294967296,"character":0}},"newText":"X"}]}',
+    LText, R), 'huge line parsed');
+  CheckTrue(R.Ok, 'huge line ok');
+  CheckEqual('aaa'#10'bbb'#10'cccX', R.NewText,
+    'huge line clamps to EOF not file start');
+  CheckTrue(LspParseFormatting(
+    '{"result":[{"range":{"start":{"line":2147483648,"character":0},'
+    + '"end":{"line":2147483648,"character":0}},"newText":"Y"}]}',
+    LText, R), 'int32 wrap line parsed');
+  CheckEqual('aaa'#10'bbb'#10'cccY', R.NewText,
+    'wrapped line clamps to EOF not file start');
 end;
 
 { ── ⑦ 共用单源：edits 叶的 apply 被两处复用 ── }

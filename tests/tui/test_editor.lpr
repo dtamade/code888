@@ -5801,6 +5801,11 @@ begin
   K := KeyCodeEvent(kcUp, [kmAlt, kmShift]).Key;
   CheckTrue(CmdOf(ektFallback, K) = edcDuplicateLine,
     'fallback: alt+shift+up duplicate');
+  { 审计 L2#23：CONTRACT §2299 列的是 Alt+Shift+Down；两方向同义是
+    有意设计（复制行不分方向），补对称断言钉住，防单侧回归。 }
+  K := KeyCodeEvent(kcDown, [kmAlt, kmShift]).Key;
+  CheckTrue(CmdOf(ektFallback, K) = edcDuplicateLine,
+    'fallback: alt+shift+down duplicate');
   K := KeyCharEvent(Ord('K'), [kmAlt]).Key;
   CheckTrue(CmdOf(ektFallback, K) = edcDeleteLine, 'fallback: alt+k delete');
   K := KeyCharEvent(Ord('k'), [kmCtrl]).Key;
