@@ -484,7 +484,11 @@ begin
         Exit;
       end;
     end;
-    { Ctrl+V/C 出参；Ctrl+方向/Home/End/删词交内核 }
+    { Ctrl+V/C 出参；Ctrl+方向/Home/End/删词交内核。
+      与 ⑥ 普通编辑段共用同一判据：只有**文本真变**才 Changed/Research；
+      Ctrl+方向/Home/End 是纯光标移动，旧写法无条件置 True 会让宿主
+      ResearchFind() 对 1MiB 整篇重扫。 }
+    LOldText := CurText;
     EditKey(AEv, LConsumed, LWantPaste, LWantCopy);
     Result.WantPaste := LWantPaste;
     Result.WantCopy := LWantCopy;
@@ -492,8 +496,14 @@ begin
       Exit;
     if LWantPaste or LWantCopy then
       Exit;
-    Result.Changed := True;
-    Result.Research := ActiveIndex = 0;
+    LNewText := CurText;
+    Result.Changed := LNewText <> LOldText;
+    Result.Research := Result.Changed and (ActiveIndex = 0);
+    if Result.Changed then
+    begin
+      FNote := '';
+      LeaveHistory;
+    end;
     Exit;
   end;
 

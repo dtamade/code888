@@ -249,6 +249,21 @@ begin
     Result := '';
 end;
 
+{ LSP uinteger 落在 JSON number（Int64）。Integer(AsInt) 会在 >2^31 时回绕：
+  2^32→0 会选错签名、2^31→负极大值被收到 0。饱和钳到 [0, High(Integer)]
+  再交给调用方按 Count 收口，全程 fail-soft（畸形/负数归 0）。 }
+function ClampLspIndex(const AV: TJsonValue): Integer;
+var
+  L: Int64;
+begin
+  L := AV.AsInt;
+  if L <= 0 then
+    Exit(0);
+  if L > High(Integer) then
+    Exit(High(Integer));
+  Result := Integer(L);
+end;
+
 { MarkupContent / MarkedString / string 三态归一取值；空 = 无内容。 }
 function ContentText(const V: TJsonValue): string;
 begin
@@ -340,14 +355,14 @@ begin
       if LPos.IsObject and LPos.ObjectHas('line') and
         LPos.ObjectHas('character') then
       begin
-        AHover.StartLine := Integer(LPos.ObjectGet('line').AsInt);
-        AHover.StartCharacter := Integer(LPos.ObjectGet('character').AsInt);
+        AHover.StartLine := ClampLspIndex(LPos.ObjectGet('line'));
+        AHover.StartCharacter := ClampLspIndex(LPos.ObjectGet('character'));
         LPos := LRange.ObjectGet('end');
         if LPos.IsObject and LPos.ObjectHas('line') and
           LPos.ObjectHas('character') then
         begin
-          AHover.EndLine := Integer(LPos.ObjectGet('line').AsInt);
-          AHover.EndCharacter := Integer(LPos.ObjectGet('character').AsInt);
+          AHover.EndLine := ClampLspIndex(LPos.ObjectGet('line'));
+          AHover.EndCharacter := ClampLspIndex(LPos.ObjectGet('character'));
           AHover.HasRange := True;
         end;
       end;
@@ -393,8 +408,8 @@ begin
   LEndV := LArr.ArrayGet(1);
   if (not LStartV.IsInt) or (not LEndV.IsInt) then
     Exit;
-  LStart := Integer(LStartV.AsInt);
-  LEnd := Integer(LEndV.AsInt);
+  LStart := ClampLspIndex(LStartV);
+  LEnd := ClampLspIndex(LEndV);
   if (LStart < 0) or (LEnd <= LStart) or (ASignatureLabel = '') then
     Exit;
 
@@ -506,24 +521,18 @@ begin
 
   AHelp.Count := LSigN;
   AHelp.ActiveSignature := 0;
-  if LRoot.ObjectHas('activeSignature') then
-  begin
-    V := LRoot.ObjectGet('activeSignature');
-    if V.IsInt then
-      AHelp.ActiveSignature := Integer(V.AsInt);
-  end;
+  V := LRoot.ObjectGet('activeSignature');
+  if V.IsInt then
+    AHelp.ActiveSignature := ClampLspIndex(V);
   if AHelp.ActiveSignature < 0 then
     AHelp.ActiveSignature := 0
   else if AHelp.ActiveSignature > LSigN - 1 then
     AHelp.ActiveSignature := LSigN - 1;
 
   AHelp.ActiveParameter := -1;
-  if LRoot.ObjectHas('activeParameter') then
-  begin
-    V := LRoot.ObjectGet('activeParameter');
-    if V.IsInt then
-      AHelp.ActiveParameter := Integer(V.AsInt);
-  end;
+  V := LRoot.ObjectGet('activeParameter');
+  if V.IsInt then
+    AHelp.ActiveParameter := ClampLspIndex(V);
   { 按当前签名的参数数收口（服务器给超界值时不留悬空高亮）。 }
   LParamN := System.Length(AHelp.Signatures[AHelp.ActiveSignature].Parameters);
   if LParamN = 0 then

@@ -80,8 +80,9 @@ const
     但 4096 会把 ~0.9ms 整块清零搬到开面（用户可见延迟）——取 1024。 }
   kSyntaxPoolSeedLines = 1024;
 
-{ 语言 → core 高亮器（pascal/json/toml/shell/python/yaml/diff/markdown 现货
-  = core 一期语言矩阵全对位；lgNone/lgMermaidQuiet 无引擎 = nil，留首屏行级） }
+{ 语言 → core 高亮器：pascal/json/toml/shell/python/yaml/diff/markdown
+  + 表驱动 C/C++/Rust/Go/JS/TS/SQL/HTML（共 16 语言全接线）；
+  lgNone/lgMermaidQuiet 无引擎 = nil，留首屏行级。零自写第二套上色。 }
 function EditorHighlighterFor(ALang: TLangId): IHighlighter;
 
 { 双帽检查：字节 + **逻辑行数**（超任一即回落首屏纯文本，不升级）。

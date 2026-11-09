@@ -433,6 +433,17 @@ begin
     HighlightQueueSubmit(Q, J);
   end;
   CheckEqual(Int64(8), Int64(Q.Count), 'queue bounded');
+  { 审计 L0#6：队列已满时，同 path 若**仍在队列中**应原位 latest-wins
+    覆盖，不得走「丢最旧 + 追加」分支（那会误丢一个不相干文件的任务）。
+    上面循环 1..12 的最终队列为 #5:/ff .. #12:/fa，/fh 在槽 2。 }
+  J.JobId := 99;
+  J.Path := '/fh.pas';
+  HighlightQueueSubmit(Q, J);
+  CheckEqual(Int64(8), Int64(Q.Count), 'full queue same-path stays bounded');
+  CheckEqual('/fh.pas', Q.Jobs[2].Path, 'full queue same-path slot kept');
+  CheckEqual(Int64(99), Int64(Q.Jobs[2].JobId),
+    'full queue same-path latest-wins in place');
+  CheckEqual('/fa.pas', Q.Jobs[7].Path, 'other paths untouched');
 end;
 
 { ── highlight：文档升级真分词（pascal 有升级；shell 留首屏） ── }
@@ -3764,6 +3775,23 @@ begin
   CheckEqual('71234567', M.GotoText, 'goto paste filters digits + 8-char cap');
   R := M.HandleKey(KeyCodeEvent(kcUp, []).Key);
   CheckFalse(R.Changed, 'goto has no history');
+
+  { ── 审计 L0#5：Ctrl+方向/Home/End 是纯光标移动，文本未变，
+    不得像普通方向键那样返回 Changed=False/Research=False 以外的结果
+    （否则宿主会对 1MiB 整篇重扫命中集）。 ── }
+  M.Init;
+  M.Open(ebkFind, 'alpha beta');
+  R := M.HandleKey(KeyCodeEvent(kcLeft, [kmCtrl]).Key);
+  CheckFalse(R.Changed, 'ctrl+left is pure caret move');
+  CheckFalse(R.Research, 'ctrl+left does not research');
+  CheckEqual('alpha beta', M.QueryText, 'ctrl+left keeps text');
+  R := M.HandleKey(KeyCodeEvent(kcRight, [kmCtrl]).Key);
+  CheckFalse(R.Changed, 'ctrl+right is pure caret move');
+  CheckFalse(R.Research, 'ctrl+right does not research');
+  R := M.HandleKey(KeyCodeEvent(kcHome, [kmCtrl]).Key);
+  CheckFalse(R.Research, 'ctrl+home does not research');
+  R := M.HandleKey(KeyCodeEvent(kcEnd, [kmCtrl]).Key);
+  CheckFalse(R.Research, 'ctrl+end does not research');
 
   { ── 粘贴插光标 + 鼠标选区 + 错误 note 显式态 ── }
   M.Init;

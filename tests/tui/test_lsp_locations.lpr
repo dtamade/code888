@@ -101,6 +101,19 @@ begin
   CheckTrue(S.Items[0].Path = 'file:///w/bad%zz.pas',
     'malformed keeps original: ' + S.Items[0].Path);
 
+  { 审计 L0#9：POSIX 大小写敏感 —— /w/Cur.pas 与 /w/cur.pas 是两个
+    不同文件，旧 SamePath 用 LowerCase 会误判同文件并把真目标去重丢掉。 }
+  CheckTrue(LspParseLocationsForJump(
+    '[{"uri":"file:///w/Cur.pas",'
+    + '"range":{"start":{"line":1,"character":0}}},'
+    + '{"uri":"file:///w/cur.pas",'
+    + '"range":{"start":{"line":1,"character":0}}}]',
+    '/w/cur.pas', S), 'case-distinct paths parsed');
+  CheckEqual(2, S.Count, 'case-distinct paths are not deduplicated');
+  CheckEqual(1, S.CurrentFileCount, 'only exact path is current file');
+  CheckTrue(S.Items[0].InCurrentFile, 'exact path is current file first');
+  CheckFalse(S.Items[1].InCurrentFile, 'different-case path is not current');
+
   { 非 file scheme：保留原串 }
   CheckTrue(LspParseLocationsForJump(
     '[{"uri":"untitled:Untitled-1","range":{"start":{"line":1,"character":0}}}]',

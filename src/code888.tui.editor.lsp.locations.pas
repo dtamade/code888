@@ -142,14 +142,22 @@ begin
     Result := System.Copy(Result, 2, MaxInt);
 end;
 
-{ 路径比较用归一：斜杠统一 + 大小写不敏感（Windows 常见；POSIX 上仅影响
-  极端同名，不会误判同文件）。 }
+{ 路径比较用归一：反斜杠统一为 '/' 后比较。大小写语义按平台：
+  Windows 文件系统大小写不敏感；POSIX 大小写敏感（`/A.pas` 与 `/a.pas`
+  是两个文件，无条件 LowerCase 会把它们误判同文件、进而把真跳转目标
+  去重丢掉）。斜杠归一与 core `PathStripPrefix` 的「双端 ToSlash 后比较」
+  同口径；此处不引 PathNormalize，避免改变 `..` 段语义。 }
 function SamePath(const A, B: string): Boolean;
 begin
   if (A = '') or (B = '') then
     Exit(False);
-  Result := LowerCase(ReplaceSinglePattern(A, '\', '/')) =
-    LowerCase(ReplaceSinglePattern(B, '\', '/'));
+  Result := ReplaceSinglePattern(A, '\', '/') =
+    ReplaceSinglePattern(B, '\', '/');
+  {$IFDEF MSWINDOWS}
+  if not Result then
+    Result := LowerCase(ReplaceSinglePattern(A, '\', '/')) =
+      LowerCase(ReplaceSinglePattern(B, '\', '/'));
+  {$ENDIF}
 end;
 
 procedure ResetSet(out ASet: TEditorLspLocationSet);
@@ -200,12 +208,9 @@ begin
   Result := False;
   if AResultJson = '' then
     Exit;
-  { 顶层 error 形（bridge ErrorPayload）不当成功目标解析。 }
-  if Pos('"error"', AResultJson) > 0 then
-  begin
-    { 只在确实是顶层 error 对象时拒绝；先让 codec 试解析（它按 result/数组
-      走查，error 对象里没有 uri 也就自然得到 0 条）。 }
-  end;
+  { 顶层 error 形（bridge ErrorPayload）不当成功目标解析：codec 按
+    result/数组走查，error 对象里没有 uri，自然得到 0 条 → False。
+    无需在此另做一次字符串探测（旧版留过一个空 if 块，已删）。 }
   if not LspParseLocations(AResultJson, LLocs) then
     Exit;
   LN := System.Length(LLocs);

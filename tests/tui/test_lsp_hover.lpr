@@ -189,6 +189,24 @@ begin
   CheckEqual(1, S.ActiveSignature, 'active signature clamped');
   CheckEqual(1, S.ActiveParameter, 'active parameter clamped to sig1 count');
 
+  { 审计 L0#8：activeSignature/activeParameter 是 LSP uinteger（JSON 可给
+    Int64）；Integer(AsInt) 回绕会让 2^32 变 0、2^31 变负极大值，钳制
+    后可能选错签名。必须饱和收口到 [0, Count-1] / 参数末位。 }
+  CheckTrue(LspParseSignatureHelp('{"signatures":[{"label":"a",'
+    + '"parameters":[{"label":"p0"}]},{"label":"b",'
+    + '"parameters":[{"label":"q0"},{"label":"q1"}]}],'
+    + '"activeSignature":4294967296,"activeParameter":4294967296}', S),
+    'huge active indices parsed');
+  CheckEqual(1, S.ActiveSignature, 'huge active signature clamps to last');
+  CheckEqual(1, S.ActiveParameter, 'huge active parameter clamps to last');
+  CheckTrue(LspParseSignatureHelp('{"signatures":[{"label":"a",'
+    + '"parameters":[{"label":"p0"}]},{"label":"b",'
+    + '"parameters":[{"label":"q0"}]}],'
+    + '"activeSignature":2147483648,"activeParameter":2147483648}', S),
+    'int32 wrap active indices parsed');
+  CheckEqual(1, S.ActiveSignature, 'wrapped active signature clamps to last');
+  CheckEqual(0, S.ActiveParameter, 'wrapped active parameter clamps to last');
+
   { 缺省 activeSignature/activeParameter }
   CheckTrue(LspParseSignatureHelp('{"signatures":[{"label":"only"}]}', S),
     'defaults parsed');
