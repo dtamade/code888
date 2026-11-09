@@ -16196,3 +16196,14 @@
 - 隔离复跑证据：`FULL=1 make smoke-tui` **RC=0**，`SMOKE OK` 全链含 `round8.6b empty-composer up scroll`（日志 `rb1-smoke-retry1.log`）。构建产物脏文件 `build/logs/tui-load-bench.txt` 已 `git checkout --` 还原（不提交构建产物），工作台干净。
 - 门本身可被证伪（元证据，补 R-B1 主轮）：把 `check_real_llm_wire.py` 复制到缓存目录跑 → RC=0（import 回退链生效，同 R-A1/R-A3 纪律）；篡改 POS 写盘内容断言 → 精确红 RC=1 点名真值 `REAL_LLM_WROTE_THIS`；篡改 `Authorization` 断言 → 精确红 RC=1 点名真值 `Bearer sk-local-mock-not-a-real-key`（POS/NEG1/NEG2 三腿同红）。证明门的绿不是断言松，是真链路真发生。证据 `~/.cache/gotmp/opencode/rb1-negcheck/*.out`。
 - 结论：发布门第一次红 = 外部高负载 flaky，隔离复跑绿；R-B1 交付不受影响（`FULL=1 make check` RC=0、`FULL=1 make check-real-llm-wire` RC=0、门四腿 + 3 负控全绿）。**待低负载窗口重跑完整发布门拿 RC=0/PASS**，不拿旧基线冒充、不假称 PASS。
+
+### R-B1 收尾轮（完）— 发布门重跑 PASS（2026-11-10 02:30）
+
+- 时间：开始 2026-11-10 01:44，结束 2026-11-10 02:30（+0800）
+- 目标：把首次 RC=2（高负载 flaky）在**基线 `2cf00ef3` 无超时后台**重跑成干净 PASS，并确认 R-B1 新门在完整发布门内真跑到。
+- 验证（证据 `~/.cache/gotmp/opencode/rb1-release-FINAL2.log`，8172 行）：
+  - `BASELINE_HEAD=2cf00ef3…` = `END_HEAD=2cf00ef3…`（**无 HEAD 漂移，基线有效**）；`RELEASE_RC=0`；`LOAD_START≈15` → `LOAD_END≈9.4`。
+  - `release-check: PASS`：entry build warning-free / version+help 双跑一致（74 行）/ check-modules / docs-check / install-path smoke / PREFIX·DESTDIR stage / package payload version / **package reproducible byte-identical sha256 `20540283b533afe23360e3c43141535c505827fb5929edfd14a0a34de7277bb8`** / `core tree clean` / `core worktree list stable (42 entries)` / install DESTDIR staging double-run / package reproducible，全 `ok`。
+  - **R-B1 新门在发布门内真跑到**（8135 `python3 scripts/check_real_llm_wire.py` → 8136 `PASS [POS]` 3 次真 HTTP + Bearer/JSON + `WriteFile` 真写 `REAL_LLM_WROTE_THIS` / 8137 `PASS [NEG1]` 纯文本不写 / 8138 `PASS [NEG2]` deny 不写 / 8139 `PASS [NEG3]` 缺 key 零 HTTP / 8140 门 PASS）；R-A5 正向门（8131-8133）同绿。首次补跑因 smoke-tui 先红停链、没跑到新门的缺口，本次补齐。
+- 结论：`FULL=1 make release-check` **RC=0 / PASS**，包逐字节可复现，R-B1 新门在完整发布门内真跑到并全绿；首次 RC=2 的 flaky 判读被隔离复跑绿 + 本次干净 PASS 双重证实。构建产物 `build/logs/tui-load-bench.txt` 已还原（不提交），工作台干净，`v0.1.0` tag 仍指 `40af81d7`。ROADMAP §0 工作台行已由「待重跑」更新为 PASS。
+- 下一步（不变）：**L2 唯一入口**——一把真 `CODE888_*_API_KEY` + 真人真编码任务，据真实反馈决定下一刀；不预先摊半成品。
