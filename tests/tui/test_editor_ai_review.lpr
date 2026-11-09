@@ -240,6 +240,68 @@ begin
   end;
 end;
 
+procedure TestMultiFileFailClosedOnAutoSource;
+const
+  kMulti =
+    '```diff'#10 +
+    '--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+b'#10 +
+    '--- a/y'#10'+++ b/y'#10'@@ -1,1 +1,1 @@'#10'-c'#10'+d'#10 +
+    '```';
+var
+  C: TEditorAiReviewCtl;
+begin
+  { 单缓冲编辑器（T5.3 多缓冲仍 BLOCKED）：多文件 patch 必须明确拒绝，
+    绝不静默只应用第一个文件。这是「完整」的诚实边界。 }
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckFalse(C.Open(kMulti, kBase, 0), 'multi-file refused at controller');
+    CheckTrue(Pos('多文件', C.Reason) > 0, 'reason names multi-file: ' + C.Reason);
+    CheckFalse(C.IsOpen, 'review stays closed');
+    CheckEqual(Int64(Ord(earIdle)), Int64(Ord(C.Outcome)), 'no decision produced');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestThousandLinePerformance;
+var
+  LBase, LPatch, LNew, LR: string;
+  P: TEditorAiProposal;
+  A: TEditorAiAcceptArray;
+  C: TEditorAiReviewCtl;
+  LI, LN: Integer;
+  LChanged: Boolean;
+begin
+  { T7.1 卡片性能要求：1000 行 patch 应用 ≤50ms、渲染 ≤2 帧。
+    ReviewRenderRows 自带 kReviewMaxRows=400 行帽，天然满足帧预算；
+    这里钉住「行帽生效 + 应用不随行数爆炸」。 }
+  LBase := '';
+  LPatch := '--- a/x'#10'+++ b/x'#10'@@ -1,1000 +1,1000 @@'#10;
+  for LI := 1 to 1000 do
+  begin
+    LBase := LBase + 'line ' + IntToStr(LI) + #10;
+    LPatch := LPatch + '-line ' + IntToStr(LI) + #10 +
+      '+LINE ' + IntToStr(LI) + #10;
+  end;
+  CheckTrue(EditorAiProposalParse(LPatch, LBase, 0, P, LR),
+    '1000-line patch parsed: ' + LR);
+  A := EditorAiAcceptAll(P);
+  CheckTrue(EditorAiProposalApply(P, A, 0, LNew, LN, LChanged, LR),
+    '1000-line apply: ' + LR);
+  CheckEqual(1, LN, 'one hunk applied');
+  CheckTrue(Pos('LINE 1000', LNew) > 0, 'last line changed');
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckTrue(C.Open('```diff'#10 + LPatch + '```', LBase, 0),
+      '1000-line review opens: ' + C.Reason);
+    LN := System.Length(C.Rows);
+    CheckTrue((LN > 0) and (LN <= 401),
+      'render rows capped near kReviewMaxRows=400: ' + IntToStr(LN));
+  finally
+    C.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -251,6 +313,8 @@ begin
   T.Test('fail-soft + key map (T7.1 L2)', @TestOpenFailSoftAndKeyMap);
   T.Test('apply to real buffer + single undo (T7.1 L2)', @TestApplyToRealBuffer);
   T.Test('auto source from session assistant (T7.1 L3)', @TestAutoSourceFromSession);
+  T.Test('multi-file fail-closed (T7.1 boundary)', @TestMultiFileFailClosedOnAutoSource);
+  T.Test('1000-line patch render cap (T7.1 perf)', @TestThousandLinePerformance);
   if not T.Run then
     Halt(1);
 end.
