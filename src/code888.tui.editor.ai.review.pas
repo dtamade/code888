@@ -1,0 +1,271 @@
+unit code888.tui.editor.ai.review;
+
+{**
+ * T7.1 L2 — AI 补丁审阅控制器（纯状态机，零 IO / 零 buffer / 零绘制）。
+ *
+ * 把 L1 的 `editor.ai.patch` 纯模型与既有 `tui.review` 逐 hunk 状态机接成
+ * 用户可见闭环的中枢：命令面板/loop 只需 ① `Open(patch, baseText, version)`
+ * ② 开态把键交给 `Key` ③ 决策时取 `Apply` 产出的新文本，经既有
+ * `TEditorFile.ApplyText`（core ReplaceContent，单撤销步）落 buffer。
+ *
+ * 为什么独立成叶：`session.editor.pas` 是 FROZEN「只许减」档（6217L/229M），
+ * 不能追加字段/方法；`TReviewCtl` 现有装配是 workspace git diff 专用
+ * （`TWorkspaceDiffHunkArray`），硬塞 AI patch 会污染既有复核面。本叶由 loop
+ * 持有、在 `FSession.Render` 之后叠画（复用 `ModalRenderBox` + 命令面板同款
+ * 几何），`ApplyEvent` 之前拦键；零侵入、零回归面。
+ *
+ * 复用：`tui.review.TReviewState`（rkUp/rkDown/rkToggle/rkAccept/rkReject/
+ * rkAbort + ReviewOpen/ReviewKey/ReviewRenderRows/ReviewCursorRow 全单源）、
+ * `editor.ai.patch.EditorAiProposalParse/Apply`（解析/版本闸/事务应用）、
+ * `editor.ai.context.EditorAiExtractPatch`（agent 回复 → patch 文本）。
+ * 本叶不重写任何审阅/补丁/渲染算法。
+ *}
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  nextpas.core.base,
+  nextpas.core.tui.event,
+  code888.tui.review,
+  code888.tui.editor.ai.patch;
+
+type
+  { 审阅结果：调用方据此决定是否落 buffer。 }
+  TEditorAiReviewOutcome = (earIdle, earOpen, earApplied, earRejected,
+    earAborted, earStale);
+
+  TEditorAiReviewCtl = class
+  private
+    FProposal: TEditorAiProposal;
+    FState: TReviewState;
+    FOutcome: TEditorAiReviewOutcome;
+    FNewText: string;
+    FReason: string;
+    FApplied: Integer;
+  public
+    constructor Create;
+    destructor Destroy; override;
+
+    { 从 agent 回复原文建提案（内部走 ExtractPatch → ProposalParse）。
+      失败（无 fenced patch / 畸形 / 多文件 / 版本为负等）→ False + FReason，
+      面板保持关闭，调用方把 FReason 落页脚提示。 }
+    function Open(const AAgentText, ABaseText: string;
+      ABaseVersion: Int64): Boolean;
+
+    procedure Close;
+
+    { 开态键路。ACurrentVersion = 调用方当前 `FDocVersion`（不是提案里的
+      快照），版本闸据此判「审阅期间用户又编辑过」。AKey 由
+      EditorAiReviewKeyOf 从 TKeyEvent 映射。ADecided=True 表示本次键产出
+      了关闭性决策，调用方应读 Outcome/NewText。 }
+    function Key(AKey: TReviewKey; ACurrentVersion: Int64;
+      out ADecided: Boolean): Boolean;
+
+    function IsOpen: Boolean;
+    function Outcome: TEditorAiReviewOutcome;
+    function Reason: string;
+    function NewText: string;
+    function AppliedCount: Integer;
+    function HunkCount: Integer;
+    function Rows: TStringArray;       { 复用 ReviewRenderRows（含 > [x]/[ ] 标） }
+    function CursorRow: Integer;       { 复用 ReviewCursorRow（展平行下标） }
+    function Title: string;
+  end;
+
+{ TKeyEvent → TReviewKey 的纯映射（调用方在 ApplyEvent 前拦截用）。
+  只认审阅面板需要的键，其余 = rkNone（不吞键，交回正常键路）。
+  字符键：空格/Tab 切换、j/k 上下、y 应用、s 会话接受、n 拒绝；
+  Esc/Enter 由方向键/字符键之外的 Code 处理。 }
+function EditorAiReviewKeyOf(const AEv: TKeyEvent): TReviewKey;
+
+implementation
+
+uses
+  nextpas.core.text.conv,          { IntToStr }
+  code888.tui.editor.ai.context;
+
+constructor TEditorAiReviewCtl.Create;
+begin
+  inherited Create;
+  FState := EmptyReviewState;
+  FOutcome := earIdle;
+  FNewText := '';
+  FReason := '';
+  FApplied := 0;
+end;
+
+destructor TEditorAiReviewCtl.Destroy;
+begin
+  Close;
+  inherited Destroy;
+end;
+
+procedure TEditorAiReviewCtl.Close;
+begin
+  ReviewClose(FState);
+  FProposal.Hunks := nil;
+  FProposal.Count := 0;
+  FNewText := '';
+  FReason := '';
+  FApplied := 0;
+end;
+
+function TEditorAiReviewCtl.Open(const AAgentText, ABaseText: string;
+  ABaseVersion: Int64): Boolean;
+var
+  LPatch, LErr: string;
+begin
+  Close;
+  FOutcome := earIdle;
+  Result := False;
+  if not EditorAiExtractPatch(AAgentText, LPatch) then
+  begin
+    FReason := 'agent 回复里没有可审阅的补丁代码块';
+    Exit;
+  end;
+  if not EditorAiProposalParse(LPatch, ABaseText, ABaseVersion,
+    FProposal, LErr) then
+  begin
+    FReason := LErr;
+    Exit;
+  end;
+  { 默认全部选中：Enter/接受即整单应用；用户可逐 hunk 反选。 }
+  ReviewOpen(FState, FProposal.Hunks, True);
+  FOutcome := earOpen;
+  Result := True;
+end;
+
+function TEditorAiReviewCtl.Key(AKey: TReviewKey; ACurrentVersion: Int64;
+  out ADecided: Boolean): Boolean;
+var
+  LAccepted: TEditorAiAcceptArray;
+  LChanged, LOk: Boolean;
+  LRows: Integer;
+  LI: Integer;
+begin
+  ADecided := False;
+  Result := False;
+  if (not FState.Open) or (AKey = rkNone) then
+    Exit;
+  { 只要开态且键被识别就吞键：ReviewKey 的返回仅表示「产出关闭性决策」，
+    非决策键（rkToggle/rkUp/rkDown）返回 False 但已被面板消费，绝不能
+    交回正常键路（否则空格会在正文里插字）。 }
+  Result := True;
+  ReviewKey(FState, AKey);
+  if FState.Decision = rdNone then
+    Exit;
+  ADecided := True;
+  { 非应用路径也必须把原文交回：调用方统一用 NewText 落 buffer，
+    空串会被误当成「清空文档」。 }
+  FNewText := FProposal.BaseText;
+  FApplied := 0;
+  case FState.Decision of
+    rdAccept, rdSessionAccept:
+      begin
+        System.SetLength(LAccepted, FProposal.Count);
+        for LI := 0 to FProposal.Count - 1 do
+          LAccepted[LI] := (LI < System.Length(FState.Accepted)) and
+            FState.Accepted[LI];
+        LOk := EditorAiProposalApply(FProposal, LAccepted,
+          ACurrentVersion, FNewText, FApplied, LChanged, FReason);
+        if not LOk then
+        begin
+          if System.Pos('文档已变更', FReason) > 0 then
+            FOutcome := earStale
+          else
+            FOutcome := earRejected;
+        end
+        else if (FApplied = 0) or (not LChanged) then
+          FOutcome := earRejected     { 全拒绝 / 零改动 = 不落 buffer }
+        else
+          FOutcome := earApplied;
+      end;
+    rdReject:
+      begin
+        FOutcome := earRejected;
+        FReason := '已拒绝补丁，原文保持不变';
+      end;
+    rdAbort:
+      begin
+        FOutcome := earAborted;
+        FReason := '已中止审阅';
+      end;
+  else
+    { 未来新增 TReviewDecision 成员：fail-closed 当拒绝，不静默应用。 }
+    FOutcome := earRejected;
+    FReason := '未知审阅决策，已按拒绝处理';
+  end;
+  ReviewClose(FState);
+end;
+
+function TEditorAiReviewCtl.IsOpen: Boolean;
+begin
+  Result := FState.Open;
+end;
+
+function TEditorAiReviewCtl.Outcome: TEditorAiReviewOutcome;
+begin
+  Result := FOutcome;
+end;
+
+function TEditorAiReviewCtl.Reason: string;
+begin
+  Result := FReason;
+end;
+
+function TEditorAiReviewCtl.NewText: string;
+begin
+  Result := FNewText;
+end;
+
+function TEditorAiReviewCtl.AppliedCount: Integer;
+begin
+  Result := FApplied;
+end;
+
+function TEditorAiReviewCtl.HunkCount: Integer;
+begin
+  Result := FProposal.Count;
+end;
+
+function TEditorAiReviewCtl.Rows: TStringArray;
+begin
+  Result := ReviewRenderRows(FState);
+end;
+
+function TEditorAiReviewCtl.CursorRow: Integer;
+begin
+  Result := ReviewCursorRow(FState);
+end;
+
+function TEditorAiReviewCtl.Title: string;
+begin
+  Result := ' 补丁审阅 · ' + IntToStr(FProposal.Count) + ' hunk' +
+    ' · [x] 接受 / 空格切换 / y 应用 / n 拒绝 / Esc 中止';
+end;
+
+function EditorAiReviewKeyOf(const AEv: TKeyEvent): TReviewKey;
+begin
+  Result := rkNone;
+  case AEv.Code of
+    kcUp:    Result := rkUp;
+    kcDown:  Result := rkDown;
+    kcEsc:   Result := rkAbort;
+    kcEnter: Result := rkAccept;
+    kcChar:
+      case Chr(AEv.Ch and $FF) of
+        ' ', #9:                Result := rkToggle;
+        'j', 'J':               Result := rkDown;
+        'k', 'K':               Result := rkUp;
+        'y', 'Y':               Result := rkAccept;
+        's', 'S':               Result := rkSessionAccept;
+        'n', 'N':               Result := rkReject;
+      end;
+  else
+    Result := rkNone;   { 其它键不吞，交回正常键路 }
+  end;
+end;
+
+end.

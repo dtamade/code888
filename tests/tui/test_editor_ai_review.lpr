@@ -1,0 +1,224 @@
+program test_editor_ai_review;
+
+{ T7.1 L2 — AI 补丁审阅控制器门测（纯状态机，零 UI / 零 buffer）。
+  覆盖：Open 成功/失败 / 默认全选 / 逐 hunk 切换 / 应用 / 全拒绝 /
+  中止 / 版本闸 / 键映射 / Rows+CursorRow 复用 tui.review。失败 Halt(1)。 }
+
+{$mode objfpc}{$H+}
+
+uses
+  nextpas.core.base,
+  nextpas.core.test,
+  nextpas.core.tui.event,
+  code888.tui.review,
+  code888.tui.editor.ai.patch,
+  code888.tui.editor.ai.review,
+  code888.tui.editor,          { TEditorFile：真 buffer 单撤销步 }
+  code888.tui.syntax;          { lgNone }
+
+const
+  kBase = 'aaa'#10'bbb'#10'ccc'#10;
+  kAgent =
+    '改一下命名。'#10#10'```diff'#10 +
+    '--- a/w/a.pas'#10'+++ b/w/a.pas'#10 +
+    '@@ -1,1 +1,1 @@'#10'-aaa'#10'+AAA'#10 +
+    '@@ -3,1 +3,1 @@'#10'-ccc'#10'+CCC'#10 +
+    '```'#10'完成。';
+
+procedure TestOpenAndDefaults;
+var
+  C: TEditorAiReviewCtl;
+  R: TStringArray;
+begin
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckTrue(C.Open(kAgent, kBase, 7), 'open from agent reply: ' + C.Reason);
+    CheckTrue(C.IsOpen, 'review open');
+    CheckEqual(2, C.HunkCount, 'two hunks');
+    CheckEqual(Int64(Ord(earOpen)), Int64(Ord(C.Outcome)), 'outcome open');
+    R := C.Rows;
+    CheckTrue(System.Length(R) > 2, 'render rows include header + diff bodies');
+    CheckTrue(Pos('[x]', R[0]) > 0, 'default all accepted');
+    CheckTrue(Pos('补丁审阅', C.Title) > 0, 'title mentions review');
+    CheckTrue(C.CursorRow >= 0, 'cursor row in expanded-row space');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestApplyAll;
+var
+  C: TEditorAiReviewCtl;
+  D: Boolean;
+begin
+  C := TEditorAiReviewCtl.Create;
+  try
+    C.Open(kAgent, kBase, 7);
+    CheckTrue(C.Key(rkAccept, 7, D), 'accept key consumed');
+    CheckTrue(D, 'decision produced');
+    CheckEqual(Int64(Ord(earApplied)), Int64(Ord(C.Outcome)), 'applied');
+    CheckEqual('AAA'#10'bbb'#10'CCC'#10, C.NewText, 'both hunks in new text');
+    CheckEqual(2, C.AppliedCount, 'two hunks applied');
+    CheckFalse(C.IsOpen, 'review closed after decision');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestToggleAndReject;
+var
+  C: TEditorAiReviewCtl;
+  D: Boolean;
+begin
+  C := TEditorAiReviewCtl.Create;
+  try
+    C.Open(kAgent, kBase, 7);
+    CheckTrue(C.Key(rkDown, 7, D), 'down consumed');
+    CheckFalse(D, 'down is not a closing decision');
+    CheckTrue(C.Key(rkToggle, 7, D), 'toggle consumed');
+    CheckFalse(D, 'toggle is not a closing decision');
+    CheckTrue(C.Key(rkAccept, 7, D), 'accept consumed');
+    CheckTrue(D, 'decision produced');
+    CheckEqual(1, C.AppliedCount, 'only one hunk applied');
+    CheckEqual('AAA'#10'bbb'#10'ccc'#10, C.NewText, 'rejected hunk untouched');
+  finally
+    C.Free;
+  end;
+
+  { 全部反选 → 零改动 = earRejected（不落空撤销步） }
+  C := TEditorAiReviewCtl.Create;
+  try
+    C.Open(kAgent, kBase, 7);
+    C.Key(rkToggle, 7, D);          { hunk0 反选 }
+    C.Key(rkDown, 7, D);
+    C.Key(rkToggle, 7, D);          { hunk1 反选 }
+    C.Key(rkAccept, 7, D);
+    CheckEqual(Int64(Ord(earRejected)), Int64(Ord(C.Outcome)),
+      'all rejected = no buffer change');
+    CheckEqual(kBase, C.NewText, 'all reject keeps original');
+    CheckEqual(0, C.AppliedCount, 'zero applied');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestRejectAbortAndStale;
+var
+  C: TEditorAiReviewCtl;
+  D: Boolean;
+begin
+  C := TEditorAiReviewCtl.Create;
+  try
+    C.Open(kAgent, kBase, 7);
+    C.Key(rkReject, 7, D);
+    CheckEqual(Int64(Ord(earRejected)), Int64(Ord(C.Outcome)), 'reject');
+    CheckEqual(kBase, C.NewText, 'reject keeps original');
+  finally C.Free; end;
+
+  C := TEditorAiReviewCtl.Create;
+  try
+    C.Open(kAgent, kBase, 7);
+    C.Key(rkAbort, 7, D);
+    CheckEqual(Int64(Ord(earAborted)), Int64(Ord(C.Outcome)), 'abort');
+    CheckEqual(kBase, C.NewText, 'abort keeps original');
+  finally C.Free; end;
+
+  { 审阅期间用户又编辑过 → 当前版本 8 ≠ 提案 7 → earStale }
+  C := TEditorAiReviewCtl.Create;
+  try
+    C.Open(kAgent, kBase, 7);
+    C.Key(rkAccept, 8, D);
+    CheckEqual(Int64(Ord(earStale)), Int64(Ord(C.Outcome)), 'stale refused');
+    CheckTrue(Pos('文档已变更', C.Reason) > 0, 'stale reason: ' + C.Reason);
+    CheckEqual(kBase, C.NewText, 'stale keeps original');
+  finally C.Free; end;
+end;
+
+procedure TestOpenFailSoftAndKeyMap;
+var
+  C: TEditorAiReviewCtl;
+  E: TKeyEvent;
+  D: Boolean;
+begin
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckFalse(C.Open('只是解释，没有补丁', kBase, 7), 'no fenced patch');
+    CheckTrue(C.Reason <> '', 'reason given');
+    CheckFalse(C.IsOpen, 'stays closed');
+    CheckFalse(C.Open('```'#10'not a patch'#10'```', kBase, 7),
+      'malformed patch');
+    CheckTrue(C.Reason <> '', 'malformed reason');
+    CheckEqual(Int64(Ord(earIdle)), Int64(Ord(C.Outcome)), 'idle on failure');
+    { 关态 Key 不吞键 }
+    CheckFalse(C.Key(rkAccept, 7, D), 'closed state does not consume');
+  finally
+    C.Free;
+  end;
+
+  { 键映射：方向/空格/y/n/Esc/Enter }
+  E := KeyCodeEvent(kcUp, []).Key;
+  CheckEqual(Int64(Ord(rkUp)), Int64(Ord(EditorAiReviewKeyOf(E))), 'up map');
+  E := KeyCodeEvent(kcDown, []).Key;
+  CheckEqual(Int64(Ord(rkDown)), Int64(Ord(EditorAiReviewKeyOf(E))), 'down map');
+  E := KeyCodeEvent(kcEsc, []).Key;
+  CheckEqual(Int64(Ord(rkAbort)), Int64(Ord(EditorAiReviewKeyOf(E))), 'esc map');
+  E := KeyCodeEvent(kcEnter, []).Key;
+  CheckEqual(Int64(Ord(rkAccept)), Int64(Ord(EditorAiReviewKeyOf(E))),
+    'enter maps to accept');
+  E := KeyCharEvent(Ord(' '), []).Key;
+  CheckEqual(Int64(Ord(rkToggle)), Int64(Ord(EditorAiReviewKeyOf(E))),
+    'space toggle');
+  E := KeyCharEvent(Ord('y'), []).Key;
+  CheckEqual(Int64(Ord(rkAccept)), Int64(Ord(EditorAiReviewKeyOf(E))), 'y accept');
+  E := KeyCharEvent(Ord('n'), []).Key;
+  CheckEqual(Int64(Ord(rkReject)), Int64(Ord(EditorAiReviewKeyOf(E))), 'n reject');
+  E := KeyCharEvent(Ord('s'), []).Key;
+  CheckEqual(Int64(Ord(rkSessionAccept)),
+    Int64(Ord(EditorAiReviewKeyOf(E))), 's session accept');
+  E := KeyCharEvent(Ord('q'), []).Key;
+  CheckEqual(Int64(Ord(rkNone)), Int64(Ord(EditorAiReviewKeyOf(E))),
+    'unhandled key not swallowed');
+end;
+
+procedure TestApplyToRealBuffer;
+var
+  C: TEditorAiReviewCtl;
+  Ed: TEditorFile;
+  D: Boolean;
+begin
+  { T7.1 L2 装配级：审阅结果经 TEditorFile.ApplyText 落真 buffer，
+    单撤销步、Ctrl+Z 可完整回退（loop.EditorAiPatchKey 的核心两步）。 }
+  Ed := TEditorFile.Create;
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckTrue(Ed.Open('w/a.pas', kBase, lgNone), 'editor opens');
+    C.Open(kAgent, Ed.EditorContent, 0);
+    C.Key(rkDown, 0, D);
+    C.Key(rkToggle, 0, D);       { 拒掉第二个 hunk }
+    C.Key(rkAccept, 0, D);
+    CheckEqual(Int64(Ord(earApplied)), Int64(Ord(C.Outcome)), 'applied');
+    CheckTrue(Ed.ApplyText(C.NewText, 0), 'apply to real buffer');
+    CheckEqual('AAA'#10'bbb'#10'ccc'#10, Ed.EditorContent,
+      'buffer contains only accepted hunk');
+    { 单撤销步：Ctrl+Z 完整回退到提案前全文 }
+    Ed.KeyOp(KeyCharEvent(Ord('z'), [kmCtrl]).Key);
+    CheckEqual(kBase, Ed.EditorContent, 'one Ctrl+Z reverts the whole patch');
+  finally
+    C.Free;
+    Ed.Free;
+  end;
+end;
+
+var
+  T: TTestSuite;
+begin
+  T := TTestSuite.Create('tui.editor.ai.review');
+  T.Test('open and defaults (T7.1 L2)', @TestOpenAndDefaults);
+  T.Test('apply all (T7.1 L2)', @TestApplyAll);
+  T.Test('toggle / reject all (T7.1 L2)', @TestToggleAndReject);
+  T.Test('reject / abort / stale (T7.1 L2)', @TestRejectAbortAndStale);
+  T.Test('fail-soft + key map (T7.1 L2)', @TestOpenFailSoftAndKeyMap);
+  T.Test('apply to real buffer + single undo (T7.1 L2)', @TestApplyToRealBuffer);
+  if not T.Run then
+    Halt(1);
+end.

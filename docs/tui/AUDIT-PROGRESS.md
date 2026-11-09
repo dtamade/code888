@@ -126,3 +126,12 @@
 | 主仓 WIP 归属 | `docs/plans/ROADMAP.md` 是并行写者 19:09 写入、随后自己提交为 `63bfbf18`，**全程未碰**；`build/logs/tui-load-bench.txt` 是我跑门生成的，已 `git checkout --` 还原两次 | 时间戳 + diff 内容 + reflog + `git status` |
 
 **结论**：37/37 与全部修复在并行 WIP 落地后仍有效；「未看重门链」缺口已用完整 `FULL=1 make test-full-inner` RC=0 补齐；T5.x 硬阻塞不因本审计解除（且不属于 37 单元范围）。并行写者后续自行提交 ROADMAP 收尾，主仓工作树干净（不写死 HEAD，避免每次提交过期）。
+
+## 审计后新增能力（T7.1「选中→问→改」闭环）
+
+37/37 审计收口后，用户要求「把差的地方做好 / 做到完整完美」，按 STATUS 指向的唯一主线补 T7.1：
+
+- **L1 纯模型**（`6bd8c7e8`）：`editor.ai.patch`（复用 `tools.patch` + `tui.review`）、`editor.ai.context.EditorAiExtractPatch`（agent 回复 → ```diff 代码块）。门测 7/7 + 9/9，端到端纯链「agent 文本→提案→审阅→新文本」。
+- **L2 用户可见闭环**（本刀）：`editor.ai.review` 控制器叶 + loop 接线（命令面板第 15 项 `/editor.aiPatch` → 剪贴板读 patch → `ModalRenderBox` 审阅面板 → 空格逐 hunk 切换 / y 应用 / n 拒绝 / Esc 中止 → `TEditorFile.ApplyText` 单撤销步落 buffer）。**`session.editor.pas` 6217 行 FROZEN 一行未改**（控制器由 loop 持有、Render 后叠画、ApplyEvent 前拦键，未开审阅时拦截恒 False 零回归）。
+- 证据：`test_editor_ai_review` **6/6**（含真 buffer + 单 Ctrl+Z 回退）、`test_editor_commands` 7/7（15 项）、真 PTY `AI_PATCH_UI_REACHABLE=True`、2 组负控（去 loop 分派 → PTY 红；去拒绝原文回填 → 门测红）还原绿；`test-tui` 67 套件、`FULL=1 make test-full-inner` **RC=0**（含并行写者 3 个重门、crash matrix、stress-setmeta）、1MiB 12/12、`check-modules` 3214/3214、docs/计数 3876/suites 67/diff/accept 18/18 全绿。
+- 诚实边界：patch 来源当前为**剪贴板**（用户复制 agent 回复），未做会话消息轨自动取回复；多文件队列 / `SourceSessionId` / 1000 行渲染门未做 → T7.1 仍 WIP，不标 DONE。

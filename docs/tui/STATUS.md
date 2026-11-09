@@ -26,7 +26,7 @@
 |---|---:|---:|---|
 | **DONE** | **44** | 69.8% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T6 LSP 全弧 |
 | **BLOCKED** | **3** | 4.8% | T5.1/T5.2/T5.3，全部卡在 core `main` 工作树脏 |
-| **WIP** | **4** | 6.3% | T3.2 拆分 / T8.2 崩溃恢复 / T7.2 选区 ask-agent / T7.1 补丁预览(L1) |
+| **WIP** | **4** | 6.3% | T3.2 拆分 / T8.2 崩溃恢复 / T7.2 选区 ask-agent / T7.1 补丁审阅(L1+L2) |
 | **TODO** | **12** | 19.0% | T3 遗留 3 张 + T7 剩 3 张 + T8 剩 6 张 |
 | 合计 | **63** | 100% | |
 
@@ -50,7 +50,7 @@
 
 **干净态总验（main 上一次性重跑，全绿）**：`accept-0.1.0` 18/18；`test-tui` 65 套件；`check-editor-1m` 12/12（p50≈420µs / p99≈550µs）；G3F 9/9、异常 8/8；SIGKILL 恢复 20/20；4 个真 PTY 用户路径门；性能门 `gate_us=0 / old_us≈38000`；空闲 CPU ≤0.1%；四静态门、结构门（6217L/229M）、docs/diff 全绿。注：`accept-0.1.0` 的 case 13（worktree list）需要 `.git`，`git archive` 裸目录必然失败、真实仓库环境 18/18 PASS —— 不是产品缺陷。
 
-**仍未做完（如实）**：4 张 WIP（T3.2 拆分 / T7.2 选区 ask-agent / T8.2 异步 worker / T7.1 补丁预览 L1）、3 张 BLOCKED（T5.1/5.2/5.3 卡在 core 并行写者）、12 张 TODO（多为增强）。**下一刀若继续**：T7.1 L2 —— 把已绿纯模型链（agent 回复→提取→提案→审阅→新文本）接进命令面板 + 审阅面板 + `ApplyText` 单撤销步，形成「选中→问→改」用户可见闭环；或 T8.2 异步 worker；T5.x 须等 core 工作树干净。不继续也已经是完整可用的 0.1.0。
+**仍未做完（如实）**：4 张 WIP（T3.2 拆分 / T7.2 选区 ask-agent / T8.2 异步 worker / T7.1 补丁审阅 L1+L2）、3 张 BLOCKED（T5.1/5.2/5.3 卡在 core 并行写者）、12 张 TODO（多为增强）。**下一刀若继续**：T7.1 收尾（多文件队列 / 会话消息轨自动取回复，免手工复制）或 T8.2 异步 worker；T5.x 须等 core 工作树干净。不继续也已经是完整可用的 0.1.0。
 
 ---
 
@@ -161,7 +161,7 @@
 
 | 卡 | 状态 | 说明 |
 |---|---|---|
-| T7.1 补丁预览/逐 hunk 应用 | **WIP** | **L1 已落（2026-11-09，本刀）**：新纯模型叶 `code888.tui.editor.ai.patch`（270 行），**零第二套算法**——复用 `tools.patch.ParseUnifiedPatch/ApplyPatchToLines/SplitPatchText/JoinPatchLines`（解析/精确上下文应用/CRLF 保真）、`tui.review.TReviewHunkArray+TReviewState`（逐 hunk 接受/拒绝/全部接受/渲染/身份复键）；产出 `TEditorAiProposal`（Path/BaseVersion/BaseText/Hunks）+ `EditorAiProposalParse/Apply/AcceptAll/AcceptNone`。`editor.ai.context` 补 `EditorAiExtractPatch`（从 agent 回复抽 ```diff/```/~~~ 代码块，闭合同形校验、CRLF→LF、无块/未闭合/空块/混形 fail-soft）——消费 R996 已写的「以补丁或完整代码块返回」指令，形成纯模型端到端：agent 文本→提取→提案→审阅→新文本。证据：`test_editor_ai_patch` **7/7**（全接受/全拒绝零改动/逐 hunk 混合经 `ReviewOpen`+`rkToggle`/版本闸/冲突上下文/空·畸形·多文件·无 hunk/CRLF 保真/**agent 回复端到端**）、`test_editor_ai_context` **9/9**（提取新增腿）、2 组负控（去版本闸→端到端腿红；去 fence 同形校验→混形闭合腿红）逐字节还原绿；`test-tui` 66 套件、`check-modules` allowlist 3197/3197、1MiB 12/12、docs/计数 3870/suites/diff/accept 18/18 全绿。**未达 DoD（如实）**：UI 接线（命令面板入口 + `session.editor` 审阅面板 + `TEditorFile.ApplyText` 单撤销步落 buffer）、多文件队列、同文件串行/异文件并行、`SourceSessionId`、1000 行渲染 ≤2 帧未做 → 不标 DONE |
+| T7.1 补丁预览/逐 hunk 应用 | **WIP** | **L1+L2 已落（2026-11-09）**：L1 纯模型叶 `editor.ai.patch`（复用 `tools.patch` 解析/应用 + `tui.review` 逐 hunk 状态机 + `editor.ai.context.EditorAiExtractPatch` 从 agent 回复抽 ```diff 代码块）；**L2 用户可见闭环**：新控制器叶 `editor.ai.review`（Open/Key/Rows/CursorRow/Outcome），由 loop 持有、在 `FSession.Render` 之后用 `ModalRenderBox` 叠画审阅面板、在 `ApplyEvent` 之前拦键，**`session.editor` 一行未改（FROZEN 6217L 不破）**；命令面板第 15 项 `/editor.aiPatch` 从剪贴板读 agent 回复的补丁 → 逐 hunk 空格切换 / y 应用 / n 拒绝 / Esc 中止 → `TEditorFile.ApplyText` 单撤销步落真 buffer（Ctrl+Z 完整回退），BaseVersion 闸防审阅期间编辑漂移。证据：`test_editor_ai_patch` 7/7、`test_editor_ai_context` 9/9、`test_editor_ai_review` **6/6**（含真 TEditorFile buffer + 单 Ctrl+Z 回退）、`test_editor_commands` 7/7（15 项）、**真 PTY `check-editor-ai-patch-ui`**：`AI_PATCH_ITEM_VISIBLE/AI_PATCH_DISPATCHED/PTY_EXIT_CLEAN/AI_PATCH_UI_REACHABLE` 全 True；2 组负控（去 loop 分派 → PTY 红；去拒绝路径原文回填 → 门测红）逐字节还原绿；`test-tui` 67 套件、1MiB 12/12、`check-modules` allowlist 3214/3214、docs/计数 3876/suites 67/diff/accept 18/18 全绿。**仍未达 DoD（如实）**：多文件队列 / 同文件串行异文件并行 / `SourceSessionId` / 从会话消息轨自动取 agent 回复（当前走剪贴板，需用户复制）/ 1000 行渲染 ≤2 帧未做 → 不标 DONE |
 | T7.2 选区 ask-agent / inline | **WIP** | **R996 L1（差异化起点）**：新 `code888.tui.editor.ai.context`（纯函数单源：动作字面量 / 结构化上下文打包 / 空选区·超限·非法范围拒绝 / fence 注入防护 / 结果帽）；命令面板 3 项（解释 / 生成测试 / 改写）；loop `EditorAiAsk` 取真编辑器选区 → 打包 → **复用既有 `efRunRequest` 送进同一会话 agent**（nvim 需插件+外部进程，这是本仓「编辑器与 agent 同会话」的独有优势，零新 port/effect）。证据：`test_editor_ai_context` 8/8、`test_lsp_assembly` 6/6（真选区→假 run port 收到含选区代码的上下文；空选区零 turn）、`make check-editor-ai-ui` 真 PTY 可达+派发 PASS、2 组负控精确红→还原绿。**未达 DoD（如实）**：patch 预览、取消/超时映射、`IEditorAiPort` 异步窄口、错误串、结果回填 UI 未做 → 不标 DONE |
 | T7.3 诊断解释与一键修复 | **TODO** | — |
 | T7.4 多文件审阅/语义 diff/git gutter/并发队列 | **TODO** | — |

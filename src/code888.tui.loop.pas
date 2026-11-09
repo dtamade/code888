@@ -33,7 +33,12 @@ uses
   code888.tui.loop.services,
   code888.tui.udssnap,
   code888.session,
-  code888.version;
+  code888.version,
+  nextpas.core.tui.base,          { T7.1 L2：TRect（overlay FillRect） }
+  nextpas.core.tui.buffer,        { T7.1 L2：TBuffer（Render 形参） }
+  code888.tui.review,             { T7.1 L2：TReviewKey / rkNone }
+  code888.tui.editor.ai.patch,    { T7.1 L2：kEditorCmdAiPatch 单源 }
+  code888.tui.editor.ai.review;   { T7.1 L2：TEditorAiReviewCtl（字段类型） }
 
 { P3-bptui 断点命中判据（实现见 implementation，常量值与
   protocol.types.kBreakpointHitPrefix 同源，parity 门测锁定）。
@@ -95,6 +100,10 @@ type
     FRecoveryLastHash: QWord;
     FRecoveryPending: Boolean;
     FRecoveryPendingPath: string;
+    { T7.1 L2：AI 补丁审阅控制器（会话级单点，惰性创建；审完/退出 Free）。
+      不进 session.editor（FROZEN 只许减），由 loop 在 Render 之后叠画、
+      ApplyEvent 之前拦键。 }
+    FAiReview: TEditorAiReviewCtl;
     { T6.3 L2b：特性请求协调器（会话级单点；与通知泵并列的响应泵用）。
       页控持有自己的补偿器实例做「弹层态」判断，loop 这一份负责 id→页转发。 }
     FCompLspReq: TEditorLspRequests;
@@ -226,6 +235,12 @@ type
     procedure EditorRecoveryApply(AApply: Boolean);
     { T7.2 L1：选区 ask-agent → 打包 → 走既有 turn 通道。 }
     procedure EditorAiAsk(const AName: string);
+    { T7.1 L2：从剪贴板读 agent 回复里的补丁 → 打开逐 hunk 审阅。 }
+    procedure EditorAiPatchOpen;
+    { T7.1 L2：开态拦键；返回 True 表示本键已被审阅面板消费（不进 session）。 }
+    function EditorAiPatchKey(const AEv: TKeyEvent): Boolean;
+    { T7.1 L2：审阅 overlay 叠画（FSession.Render 之后）。 }
+    procedure EditorAiPatchRender(var ABuf: TBuffer);
     { R998：外观运行时开关（单一写点 ApplyEditorOptions）。 }
     procedure EditorLookToggle(const AName: string);
     { E3-T3 高亮泵（双判据；OnTick 与门测直驱同源，门测经
@@ -390,6 +405,11 @@ uses
   code888.tui.terminal,
   code888.tui.terminal.runtime,
   code888.tui.terminal.fix,
+  code888.tui.cliptext,           { T7.1 L2：剪贴板读链（patch 来源） }
+  code888.tui.modal,              { T7.1 L2：审阅 overlay 几何 }
+  code888.tui.session.commands,   { T7.1 L2：kEditorCmdAiPatch 字面量单源 }
+  code888.tui.session.view.modal, { T7.1 L2：Popup 行绘制 }
+  nextpas.core.tui.style,         { T7.1 L2：StyleBg 铺底（防 overlay 残影） }
   code888.tui.editor.doc;   { T4.8：键位表枚举（loop.OnInit 装配映射） }
 
 { P3-bptui 判据实现（值与 protocol.types.kBreakpointHitPrefix 同源；
@@ -754,6 +774,7 @@ begin
   FCache.Free;
   FSaveJob.Free;
   FStream.Free;
+  FAiReview.Free;                      { T7.1 L2：审阅控制器（nil-safe） }
   inherited Destroy;
 end;
 
@@ -967,6 +988,9 @@ begin
     FHasResizePending := False;
     FSession.SetImageProtocol(Terminal.ImageProtocol);
     FSession.Render(Frame.Buffer);
+    { T7.1 L2：补丁审阅 overlay 最后叠画（正文/补全/问题面板之后，页脚行
+      之下的盒由 ModalGeom 底锚让出）。session.editor 零改动（FROZEN）。 }
+    EditorAiPatchRender(Frame.Buffer);
     if LProf then
     begin
       ProfileRecord('tui.frame.session-render', ProfileNowNs - LT0);
@@ -1721,6 +1745,134 @@ begin
     EditorAiActionTitle(LAction));
 end;
 
+procedure TuiAppLoop.EditorAiPatchOpen;
+var
+  LEd: TEditorFile;
+  LText: string;
+begin
+  if FSession = nil then
+    Exit;
+  if (FAiReview <> nil) and FAiReview.IsOpen then
+  begin
+    FSession.SetCopyHint('补丁审阅已打开（y 应用 / 空格切换 / n 拒绝 / Esc 中止）');
+    Exit;
+  end;
+  LEd := FSession.EditorFile;
+  if (LEd = nil) or (not LEd.IsOpen) or LEd.ReadOnly then
+  begin
+    FSession.SetCopyHint('请先打开一个可编辑的文件');
+    Exit;
+  end;
+  { patch 来源 = 系统剪贴板（agent 回复在会话里可复制；与主流编辑器
+    「复制 diff → apply」同形）。复用 cliptext 单源读链，不新造通道。 }
+  LText := ReadClipboardText;
+  if LText = '' then
+  begin
+    FSession.SetCopyHint('剪贴板为空：先复制 agent 回复里的补丁代码块');
+    Exit;
+  end;
+  if FAiReview = nil then
+    FAiReview := TEditorAiReviewCtl.Create;
+  if not FAiReview.Open(LText, LEd.EditorContent,
+    FSession.EditorDocVersion) then
+  begin
+    FSession.SetCopyHint('补丁审阅未打开 · ' + FAiReview.Reason);
+    Exit;
+  end;
+  FSession.SetCopyHint('补丁审阅已打开 · ' + IntToStr(FAiReview.HunkCount) +
+    ' hunk（空格切换 / y 应用 / n 拒绝 / Esc 中止）');
+end;
+
+function TuiAppLoop.EditorAiPatchKey(const AEv: TKeyEvent): Boolean;
+var
+  LKey: TReviewKey;
+  LDecided: Boolean;
+  LEd: TEditorFile;
+  LCaret: Integer;
+begin
+  Result := False;
+  if (FAiReview = nil) or (not FAiReview.IsOpen) or (FSession = nil) then
+    Exit;
+  LKey := EditorAiReviewKeyOf(AEv);
+  if LKey = rkNone then
+    Exit;                              { 面板不认的键交回正常键路 }
+  { 开态：识别即吞键（含空格/方向），绝不落进正文。 }
+  Result := True;
+  FAiReview.Key(LKey, FSession.EditorDocVersion, LDecided);
+  if not LDecided then
+    Exit;
+  case FAiReview.Outcome of
+    earApplied:
+      begin
+        LEd := FSession.EditorFile;
+        if (LEd <> nil) and (LEd.Editor <> nil) then
+        begin
+          LCaret := LEd.CaretByte;
+          if LCaret > System.Length(FAiReview.NewText) then
+            LCaret := System.Length(FAiReview.NewText);
+          if LCaret < 0 then
+            LCaret := 0;
+          if LEd.ApplyText(FAiReview.NewText, LCaret) then
+            FSession.SetCopyHint('已应用 ' +
+              IntToStr(FAiReview.AppliedCount) + ' 个 hunk（单撤销步，Ctrl+Z 可回退）')
+          else
+            FSession.SetCopyHint('补丁应用被拒绝（只读或超帽），原文保持不变');
+        end;
+      end;
+    earStale:
+      FSession.SetCopyHint('补丁未应用 · ' + FAiReview.Reason);
+    earRejected:
+      FSession.SetCopyHint(FAiReview.Reason);
+    earAborted:
+      FSession.SetCopyHint(FAiReview.Reason);
+  end;
+end;
+
+procedure TuiAppLoop.EditorAiPatchRender(var ABuf: TBuffer);
+var
+  LRows: TStringArray;
+  LG: TModalGeom;
+  LN, LShow, LTop, LRow, LI, LSel: Integer;
+  LText: string;
+begin
+  if (FAiReview = nil) or (not FAiReview.IsOpen) then
+    Exit;
+  LRows := FAiReview.Rows;
+  LN := System.Length(LRows);
+  if LN < 1 then
+    LN := 1;
+  { 与命令面板同款几何：56×12、底锚让出页脚。审阅行已是带 [x]/[ ] 的
+    展平文本（ReviewRenderRows），不做第二套 diff 渲染。 }
+  LG := ModalGeom(0, ABuf.Width, ABuf.Height, 0, 56, 12, LN);
+  ModalRenderBox(ABuf, LG, FAiReview.Title, FTheme);
+  if (LG.ViewH > 0) and (LG.ContentW > 0) then
+    ABuf.FillRect(TRect.Make(LG.X + 1, LG.Y + 3, LG.ContentW, LG.ViewH),
+      ' ', StyleBg(FTheme.Popup.Background));
+  LSel := FAiReview.CursorRow;         { 展平行下标（ReviewCursorRow 单源） }
+  if LSel >= LN then
+    LSel := LN - 1;
+  if LSel < 0 then
+    LSel := 0;
+  LRow := LG.Y + 3;
+  if LG.ViewH > 0 then
+  begin
+    LShow := LN;
+    if LShow > LG.ViewH then
+      LShow := LG.ViewH;
+    LTop := ModalListTop(LSel, LShow, LN);
+    for LI := LTop to LTop + LShow - 1 do
+    begin
+      if LI < System.Length(LRows) then
+        LText := LRows[LI]
+      else
+        LText := '  (无差异)';
+      SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LText, LG.ContentW,
+        LI = LSel, False, FTheme);
+      Inc(LRow);
+    end;
+  end;
+end;
+
 procedure TuiAppLoop.EditorLookToggle(const AName: string);
 var
   O: TTuiEditorOptions;
@@ -2113,6 +2265,8 @@ begin
           (E.Payload = kEditorAiTest) or
           (E.Payload = kEditorAiRewrite) then
           EditorAiAsk(E.Payload)
+        else if E.Payload = kEditorCmdAiPatch then
+          EditorAiPatchOpen
         else if (E.Payload = kEditorCmdToggleEol) or
           (E.Payload = kEditorCmdToggleCursorLine) or
           (E.Payload = kEditorCmdToggleLineNumbers) or
@@ -2709,15 +2863,22 @@ begin
           LoopRecordResizeError(FResizeNote, 0, 0, 'startup ghost Esc swallowed')
         else
         begin
-          LEditorWasActive := (FSession <> nil) and FSession.EditorActive;
-          N := FSession.ApplyEvent(Ev.Key, Fx);
-          for I := 0 to N - 1 do
-            EffectToPort(Fx[I]);
-          { T6.2 L4：Esc 等路径在页控内部直接 Close，没有 effect；派发后
-            检测离场边沿，对旧路径发 didClose（efFileOpen 换文件同走此闸）。 }
-          if LEditorWasActive and (FSession <> nil) and
-            (not FSession.EditorActive) then
-            EditorLspClosed(FLspOpenPath);
+          { T7.1 L2：补丁审阅开态独占键路（在 ApplyEvent 之前拦截；
+            面板不认的键 EditorAiPatchKey 返回 False，交回正常键路）。 }
+          if EditorAiPatchKey(Ev.Key) then
+            N := 0                          { 审阅面板吞键：零 effect 下发 }
+          else
+          begin
+            LEditorWasActive := (FSession <> nil) and FSession.EditorActive;
+            N := FSession.ApplyEvent(Ev.Key, Fx);
+            for I := 0 to N - 1 do
+              EffectToPort(Fx[I]);
+            { T6.2 L4：Esc 等路径在页控内部直接 Close，没有 effect；派发后
+              检测离场边沿，对旧路径发 didClose（efFileOpen 换文件同走此闸）。 }
+            if LEditorWasActive and (FSession <> nil) and
+              (not FSession.EditorActive) then
+              EditorLspClosed(FLspOpenPath);
+          end;
         end;
       end;
     evPaste:

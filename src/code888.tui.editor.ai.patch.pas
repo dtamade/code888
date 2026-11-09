@@ -35,6 +35,8 @@ uses
   code888.tui.review;
 
 const
+  { T7.1 L2：命令面板/loop 分派共用的字面量单源（与 LSP 命令名同形）。 }
+  kEditorCmdAiPatch = '/editor.aiPatch';
   { 单次提案的文件数帽（P0 单文件；留常量给多文件扩展）。 }
   kEditorAiPatchMaxFiles = 1;
   { 单提案 hunk 帽：1000 行 patch 渲染 ≤2 帧的口径上界。 }

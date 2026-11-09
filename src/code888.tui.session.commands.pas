@@ -27,7 +27,8 @@ uses
   code888.tui.session.picker,
   code888.tui.keybinds,
   code888.tui.editor.options,          { R998：外观开关字面量单源 }
-  code888.tui.editor.ai.context;  { T7.2：动作字面量单源 }
+  code888.tui.editor.ai.context,  { T7.2：动作字面量单源 }
+  code888.tui.editor.ai.patch;    { T7.1 L2：补丁命令字面量单源 }
 
 type
   { 帮助/面板行文本（避免 RTL TStringArray；纯字符串数组）。 }
@@ -99,6 +100,9 @@ const
   kEditorCmdAiExplain = kEditorAiExplain;
   kEditorCmdAiTest = kEditorAiTest;
   kEditorCmdAiRewrite = kEditorAiRewrite;
+  { T7.1 L2：从剪贴板读 agent 回复里的补丁 → 逐 hunk 审阅 → 单撤销步应用。
+    字面量单源在 editor.ai.patch（L1 纯叶），commands 与 loop 共用。 }
+  kEditorCmdAiPatch = code888.tui.editor.ai.patch.kEditorCmdAiPatch;
   { R998：外观运行时开关（字面量单源在 editor.options）。 }
   kEditorCmdToggleEol = code888.tui.editor.options.kEditorCmdToggleEol;
   kEditorCmdToggleCursorLine =
@@ -111,7 +115,7 @@ const
 function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
-  System.SetLength(Result, 14);
+  System.SetLength(Result, 15);
   { 顺序即「输 LSP 后 Enter 的默认动作」：两个开关是其它 LSP 功能的前置
     动作，必须排在最前。R992 首版把它们排在末尾，导致用户输入文档里的
     「LSP」后按 Enter 执行的是 /editor.codeAction 而非开关（真 PTY 实测）。
@@ -172,6 +176,10 @@ begin
   Result[13].Group := sgView;
   Result[13].Icon := '┆';
   Result[13].Desc := '外观 · 列参考线 0/80/100/120';
+  Result[14].Name := kEditorCmdAiPatch;
+  Result[14].Group := sgView;
+  Result[14].Icon := '⎘';
+  Result[14].Desc := '审阅补丁 · 从剪贴板读 agent 的 diff，逐 hunk 接受/拒绝';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
@@ -186,6 +194,7 @@ begin
     (AName = kEditorCmdAiExplain) or
     (AName = kEditorCmdAiTest) or
     (AName = kEditorCmdAiRewrite) or
+    (AName = kEditorCmdAiPatch) or
     (AName = kEditorCmdToggleEol) or
     (AName = kEditorCmdToggleCursorLine) or
     (AName = kEditorCmdToggleLineNumbers) or

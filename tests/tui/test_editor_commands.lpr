@@ -35,7 +35,7 @@ var
   LI: Integer;
 begin
   C := TuiEditorLspCommands;
-  CheckEqual(14, System.Length(C), '14 editor commands (+4 look toggles)');
+  CheckEqual(15, System.Length(C), '15 editor commands (+4 look toggles +aiPatch)');
   for LI := 0 to System.Length(C) - 1 do
   begin
     CheckTrue(System.Length(C[LI].Name) > 0, 'name present');
@@ -49,6 +49,10 @@ begin
   { 目录序 = 输「LSP」后 Enter 的默认动作：两个前置开关必须在最前。 }
   CheckEqual('/editor.lspToggle', C[0].Name,
     'LSP toggle first (Enter default action)');
+  CheckEqual('/editor.aiPatch', C[14].Name,
+    'T7.1 L2 patch review command registered last');
+  CheckTrue(TuiIsEditorLspCommand('/editor.aiPatch'),
+    'aiPatch is dispatchable through the editor command path');
   CheckEqual('/editor.semanticsToggle', C[1].Name,
     'semantics toggle second');
   CheckEqual('/editor.codeAction', C[2].Name, 'codeAction name');
@@ -138,12 +142,12 @@ begin
   E := TuiEditorLspCommands;
   { 重复注册必须被 SlashRegister 拒绝（守门，不产生重复目录项）。 }
   CheckFalse(SlashRegister(R, E[0]), 'duplicate registration refused');
-  CheckEqual(25 + 14, System.Length(C), 'catalogue = 25 builtin + 14 editor');
+  CheckEqual(25 + 15, System.Length(C), 'catalogue = 25 builtin + 15 editor');
   LFound := 0;
   for LI := 0 to System.Length(C) - 1 do
     if TuiIsEditorLspCommand(C[LI].Name) then
       Inc(LFound);
-  CheckEqual(14, LFound, 'exactly 14 editor commands in one catalogue');
+  CheckEqual(15, LFound, 'exactly 15 editor commands in one catalogue');
   { 既有内置命令仍在（目录不是被替换，是追加）。 }
   CheckTrue(SlashLookup(R, '/quit') >= 0, 'builtin /quit still present');
 end;
@@ -154,19 +158,18 @@ procedure TestFilter;
 var
   R: TSlashRegistry;
   C: TuiCommandMetaArray;
-  E: TuiCommandMetaArray;
   Idx: TSessionPickerIndexArray;
   LI, LFound: Integer;
 begin
   R := SlashRegistryInit;
   C := TuiCommandCatalogueWithEditor(R);
   Idx := TuiCommandFiltered(C, 'editor');
-  CheckTrue(System.Length(Idx) >= 14, 'filter "editor" finds all 14');
+  CheckTrue(System.Length(Idx) >= 15, 'filter "editor" finds all 15');
   LFound := 0;
   for LI := 0 to System.Length(Idx) - 1 do
     if TuiIsEditorLspCommand(C[Idx[LI]].Name) then
       Inc(LFound);
-  CheckEqual(14, LFound, 'all 14 present in filtered view');
+  CheckEqual(15, LFound, 'all 15 present in filtered view');
   { 真 PTY 实测回归：输「LSP」后默认选中第 0 项，按 Enter 必须执行
     **LSP 开关**而不是 codeAction。目录序 = 默认动作，钉死这个不变量。 }
   Idx := TuiCommandFiltered(C, 'LSP');
