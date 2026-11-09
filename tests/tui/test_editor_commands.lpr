@@ -46,9 +46,14 @@ begin
     CheckEqual(Int64(Ord(sgView)), Int64(Ord(C[LI].Group)),
       'group is sgView');
   end;
-  CheckEqual('/editor.codeAction', C[0].Name, 'codeAction name');
-  CheckEqual('/editor.format', C[1].Name, 'format name');
-  CheckEqual('/editor.trimTrailing', C[2].Name, 'trim name');
+  { 目录序 = 输「LSP」后 Enter 的默认动作：两个前置开关必须在最前。 }
+  CheckEqual('/editor.lspToggle', C[0].Name,
+    'LSP toggle first (Enter default action)');
+  CheckEqual('/editor.semanticsToggle', C[1].Name,
+    'semantics toggle second');
+  CheckEqual('/editor.codeAction', C[2].Name, 'codeAction name');
+  CheckEqual('/editor.format', C[3].Name, 'format name');
+  CheckEqual('/editor.trimTrailing', C[4].Name, 'trim name');
 end;
 
 { ── ② 判定单源 ── }
@@ -147,6 +152,12 @@ begin
     if TuiIsEditorLspCommand(C[Idx[LI]].Name) then
       Inc(LFound);
   CheckEqual(5, LFound, 'all five present in filtered view');
+  { 真 PTY 实测回归：输「LSP」后默认选中第 0 项，按 Enter 必须执行
+    **LSP 开关**而不是 codeAction。目录序 = 默认动作，钉死这个不变量。 }
+  Idx := TuiCommandFiltered(C, 'LSP');
+  CheckTrue(System.Length(Idx) >= 1, 'LSP filter non-empty');
+  CheckEqual('/editor.lspToggle', C[Idx[0]].Name,
+    'first LSP match is the toggle (Enter default action)');
   { 目录顺序保持：过滤后下标递增。 }
   for LI := 1 to System.Length(Idx) - 1 do
     CheckTrue(Idx[LI] > Idx[LI - 1], 'filtered indices stay in catalogue order');

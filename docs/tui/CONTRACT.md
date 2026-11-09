@@ -6357,3 +6357,36 @@ T3.2 仍 WIP。下一刀 `Bar`（`KeyOp` ↔ `BarKey` 双向耦合，需先拆�
 
 **默认策略（用户已定）**：继续默认关（稳、零进程），但 UI 可开、状态可见、
 无 server fail-soft。开箱纯本地编辑能力不受任何影响。
+
+## 101. R992 假阳性订正 — 「输 LSP → Enter」真的执行开关（2026-11-09）
+
+**上一轮的错误（用户指出「别糊弄我」后实测复现）**：R992 的 PTY 探针把
+累积 buffer 里残留的命令名当成「目录项可见」，还用 `lspToggle` 精确过滤
+绕开了 user-guide 写的真实路径。复现显示：输入 `LSP` 后过滤命中 4 项
+（codeAction / format / lspToggle / semanticsToggle），而 `keyroute` 用
+`FCommands[LIdx[LSel]]`、`LSel` 默认 0 → **按 Enter 执行的是
+`/editor.codeAction`，开不了 LSP**。探针日志里 `ENTER_DISPATCHED=False`
+正是这个信号，却被以「提示词匹配太窄」含糊放过。这是假阳性，不算完成。
+
+**修法（不靠探针放水）**：
+1. 目录顺序即默认动作：把两个**前置开关**排到编辑器命令最前
+   （`lspToggle`, `semanticsToggle`, 然后 codeAction/format/trim）。
+   输 `LSP` 后第 0 项就是开关，`Enter` 直接打开 LSP。
+2. 门测钉死不变量：`test_editor_commands` 断言 `C[0].Name =
+   /editor.lspToggle`，且 `TuiCommandFiltered(C,'LSP')[0]` 也是它。
+   负控把开关挪回旧位置 → 该断言精确红 → 还原 7/7 绿。
+3. **PTY 探针重写**：不再用命令名残留；按 user-guide 的真实路径
+   「输 `LSP` → Enter」，只取 **Enter 之后新增的屏面输出**，断言出现
+   loop 执行开关才写出的状态提示（`LSP 已开启` / 显式不可用 / 无 server
+   fail-soft 提示）。语义同理。结果 `ENTER_EXECUTED_TOGGLE=True` ×2、
+   `PTY_TOGGLE_REALLY_WORKS=True`。`make check-lsp-ui` 可重放。
+4. `docs/user-guide.md` §5.3 改为「首项即开关、直接 Enter」，并说明
+   排序理由；不再让用户去「选」一个默认没被选中的项。
+
+**全门**：test_editor_commands 7/7、负控红→还原绿；`make check-lsp-ui`
+严格版 PASS；test-tui 63 套件 rc=0；check-editor-1m 12/12（p50 418 /
+p99 690µs，门内）；G3F 9/9、异常 8/8；`accept-0.1.0` 18/18；
+四静态门 + docs/diff --check 全绿。
+
+**教训记档**：门测/探针若用「目标字符串在累积输出里出现过」当证据，
+会被历史帧与命令名残留骗过；必须断言**动作之后新增的因果输出**。

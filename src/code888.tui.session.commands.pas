@@ -96,26 +96,30 @@ function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
   System.SetLength(Result, 5);
-  Result[0].Name := kEditorCmdCodeAction;
+  { 顺序即「输 LSP 后 Enter 的默认动作」：两个开关是其它 LSP 功能的前置
+    动作，必须排在最前。R992 首版把它们排在末尾，导致用户输入文档里的
+    「LSP」后按 Enter 执行的是 /editor.codeAction 而非开关（真 PTY 实测）。
+    keyroute 用 FCommands[LIdx[LSel]]，LSel 默认 0 → 目录序即默认动作。 }
+  Result[0].Name := kEditorCmdLspToggle;
   Result[0].Group := sgView;
-  Result[0].Icon := '✦';
-  Result[0].Desc := 'LSP 代码操作';
-  Result[1].Name := kEditorCmdFormat;
+  Result[0].Icon := '⚙';
+  Result[0].Desc := 'LSP 开关（默认关；开启后按文件语言启动 server）';
+  Result[1].Name := kEditorCmdSemanticsToggle;
   Result[1].Group := sgView;
-  Result[1].Icon := '≡';
-  Result[1].Desc := 'LSP 格式化';
-  Result[2].Name := kEditorCmdTrim;
+  Result[1].Icon := '◈';
+  Result[1].Desc := '语义高亮 / inlay 虚拟文本开关（需先开 LSP）';
+  Result[2].Name := kEditorCmdCodeAction;
   Result[2].Group := sgView;
-  Result[2].Icon := '⌫';
-  Result[2].Desc := '去尾空格（选区/全文件）';
-  Result[3].Name := kEditorCmdLspToggle;
+  Result[2].Icon := '✦';
+  Result[2].Desc := 'LSP 代码操作';
+  Result[3].Name := kEditorCmdFormat;
   Result[3].Group := sgView;
-  Result[3].Icon := '⚙';
-  Result[3].Desc := 'LSP 开关（默认关；开启后按文件语言启动 server）';
-  Result[4].Name := kEditorCmdSemanticsToggle;
+  Result[3].Icon := '≡';
+  Result[3].Desc := 'LSP 格式化';
+  Result[4].Name := kEditorCmdTrim;
   Result[4].Group := sgView;
-  Result[4].Icon := '◈';
-  Result[4].Desc := '语义高亮 / inlay 虚拟文本开关（需先开 LSP）';
+  Result[4].Icon := '⌫';
+  Result[4].Desc := '去尾空格（选区/全文件）';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
