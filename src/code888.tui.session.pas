@@ -137,7 +137,9 @@ uses
     `code888.tui.session.frame` 而在本类零引用（`tools/dead_uses.py`
     实测 0/7 与 0/17 命中），故摘除——留着的 `uses` 死条目会让下一次
     「这单元到底依赖谁」只能靠人肉读。 }
-  code888.tui.session.view.seam;
+  code888.tui.session.view.seam,
+  code888.tui.editor.diagnostics,  { T7.3：severity 名单源 }
+  code888.tui.editor.problems;     { T7.3：TEditorProblems 读口 }
 
 { 会话窄口别名（TSession* 经 view facet 转出口；与叶单元直引同 underlying
   类型，兼容；瘦身未走藏 uses 路线，字段改名保留减少 churn）。 }
@@ -655,6 +657,10 @@ type
     function EditorDiagActive: Boolean;
     { 门测只读探针：页诊断 store 当前条数（未开面 = 0）。 }
     function EditorDiagCount: Integer;
+    { T7.3：问题面板当前选中诊断的扁平读口（loop 打包 agent 请求用；
+      不让 loop 依赖 TEditorProblem 类型）。无面板/无选中 → False。 }
+    function EditorSelectedProblem(out APath, ASeverity, ASource, ACode,
+      AMessage, ALineText: string; out ALine, ACharacter: Integer): Boolean;
     procedure EditorSetLspEditHook(AHook: TEditorLspEditFn);
     function EditorDocVersion: Int64;
     { T7.1 L3：最后一条 assistant 消息的纯文本（倒序取 mrAssistant，
@@ -3901,6 +3907,47 @@ begin
   Result := 0;
   if FEditorCtl <> nil then
     Result := FEditorCtl.Diagnostics.Count;
+end;
+
+function TuiSession.EditorSelectedProblem(out APath, ASeverity, ASource,
+  ACode, AMessage, ALineText: string; out ALine, ACharacter: Integer): Boolean;
+var
+  LProbs: TEditorProblems;
+  LP: TEditorProblem;
+  LSel, LN: Integer;
+  LEd: TEditorFile;
+begin
+  APath := '';
+  ASeverity := '';
+  ASource := '';
+  ACode := '';
+  AMessage := '';
+  ALineText := '';
+  ALine := 0;
+  ACharacter := 0;
+  Result := False;
+  if FEditorCtl = nil then
+    Exit;
+  LProbs := FEditorCtl.Problems;
+  LSel := FEditorCtl.ProblemSelected;
+  LN := LProbs.Count;
+  if (LSel < 0) or (LSel >= LN) then
+    Exit;
+  LP := LProbs.Get(LSel);
+  APath := LP.Path;
+  if APath = '' then
+    APath := LP.Uri;
+  ASeverity := EditorDiagnosticSeverityName(LP.Severity);
+  ASource := LP.Source;
+  ACode := LP.Code;
+  AMessage := LP.Message;
+  ALine := LP.Line;
+  ACharacter := LP.Character;
+  { 相关源码行：直接读真编辑器行表（越界返回 ''），零全文复制。 }
+  LEd := EditorFile;
+  if (LEd <> nil) and (ALine >= 0) and (ALine < LEd.LineCount) then
+    ALineText := LEd.LineText(ALine);
+  Result := True;
 end;
 
 procedure TuiSession.EditorSetLspEditHook(AHook: TEditorLspEditFn);

@@ -103,6 +103,9 @@ const
   { T7.1 L2：从剪贴板读 agent 回复里的补丁 → 逐 hunk 审阅 → 单撤销步应用。
     字面量单源在 editor.ai.patch（L1 纯叶），commands 与 loop 共用。 }
   kEditorCmdAiPatch = code888.tui.editor.ai.patch.kEditorCmdAiPatch;
+  { T7.3：对问题面板当前选中的诊断请求解释 / 修复（修复 patch 经 T7.1 审阅）。 }
+  kEditorCmdAiDiagExplain = code888.tui.editor.ai.context.kEditorAiDiagExplain;
+  kEditorCmdAiDiagFix = code888.tui.editor.ai.context.kEditorAiDiagFix;
   { R998：外观运行时开关（字面量单源在 editor.options）。 }
   kEditorCmdToggleEol = code888.tui.editor.options.kEditorCmdToggleEol;
   kEditorCmdToggleCursorLine =
@@ -115,7 +118,7 @@ const
 function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
-  System.SetLength(Result, 15);
+  System.SetLength(Result, 17);
   { 顺序即「输 LSP 后 Enter 的默认动作」：两个开关是其它 LSP 功能的前置
     动作，必须排在最前。R992 首版把它们排在末尾，导致用户输入文档里的
     「LSP」后按 Enter 执行的是 /editor.codeAction 而非开关（真 PTY 实测）。
@@ -179,7 +182,15 @@ begin
   Result[14].Name := kEditorCmdAiPatch;
   Result[14].Group := sgView;
   Result[14].Icon := '⎘';
-  Result[14].Desc := '审阅补丁 · 从剪贴板读 agent 的 diff，逐 hunk 接受/拒绝';
+  Result[14].Desc := '审阅补丁 · 从 agent 回复/剪贴板读 diff，逐 hunk 接受/拒绝';
+  Result[15].Name := kEditorCmdAiDiagExplain;
+  Result[15].Group := sgView;
+  Result[15].Icon := '?';
+  Result[15].Desc := '解释诊断 · 把问题面板当前诊断交给 agent';
+  Result[16].Name := kEditorCmdAiDiagFix;
+  Result[16].Group := sgView;
+  Result[16].Icon := '✚';
+  Result[16].Desc := '修复诊断 · 让 agent 给补丁，自动进逐 hunk 审阅';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
@@ -195,6 +206,8 @@ begin
     (AName = kEditorCmdAiTest) or
     (AName = kEditorCmdAiRewrite) or
     (AName = kEditorCmdAiPatch) or
+    (AName = kEditorCmdAiDiagExplain) or
+    (AName = kEditorCmdAiDiagFix) or
     (AName = kEditorCmdToggleEol) or
     (AName = kEditorCmdToggleCursorLine) or
     (AName = kEditorCmdToggleLineNumbers) or

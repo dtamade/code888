@@ -170,6 +170,59 @@ begin
     'inline backticks not a fence');
 end;
 
+procedure TestDiagContextT73;
+var
+  C: TEditorAiDiagContext;
+  S: string;
+begin
+  { T7.3：诊断 → agent 请求（解释 / 修复 patch）。 }
+  C.Path := '/w/a.pas';
+  C.Lang := 'Pascal';
+  C.Line := 11;
+  C.Character := 4;
+  C.Severity := 'error';
+  C.Source := 'fpc';
+  C.Code := 'E2003';
+  C.Message := 'Identifier not found: foo';
+  C.LineText := '  x := foo + 1;';
+  C.Fix := False;
+  CheckTrue(EditorAiBuildDiagContext(C, S), 'diag explain built');
+  CheckTrue(Pos('请求解释', S) > 0, 'explain header');
+  CheckTrue(Pos('第 12 行 第 5 列', S) > 0, '1-based position');
+  CheckTrue(Pos('严重度: error', S) > 0, 'severity');
+  CheckTrue(Pos('来源: fpc', S) > 0, 'source');
+  CheckTrue(Pos('代码: E2003', S) > 0, 'code');
+  CheckTrue(Pos('Identifier not found: foo', S) > 0, 'message');
+  CheckTrue(Pos('x := foo + 1', S) > 0, 'related line');
+  CheckTrue(Pos('unified patch', S) = 0, 'explain does not demand patch');
+  CheckTrue(System.Length(S) <= kEditorAiMaxResultBytes, 'under result cap');
+
+  C.Fix := True;
+  CheckTrue(EditorAiBuildDiagContext(C, S), 'diag fix built');
+  CheckTrue(Pos('请求修复', S) > 0, 'fix header');
+  CheckTrue(Pos('unified patch', S) > 0, 'fix asks for patch');
+  CheckTrue(Pos('```diff', S) > 0, 'fix names diff fence');
+
+  { fence 注入防护：诊断消息内含 ``` 时降级 ~~~，不提前闭合 }
+  C.Message := 'bad ``` injection';
+  C.LineText := 'x := 1; ``` more';
+  C.Fix := True;
+  CheckTrue(EditorAiBuildDiagContext(C, S), 'injection-safe build');
+  CheckTrue(Pos('~~~', S) > 0, 'fence downgraded to tilde');
+  CheckTrue(Pos('bad ``` injection', S) > 0, 'original message kept');
+
+  { fail-soft：空路径 / 空消息 / 超帽 }
+  C.Path := '';
+  CheckFalse(EditorAiBuildDiagContext(C, S), 'empty path rejected');
+  CheckEqual('', S, 'empty path clears out');
+  C.Path := '/w/a.pas';
+  C.Message := '';
+  CheckFalse(EditorAiBuildDiagContext(C, S), 'empty message rejected');
+  C.Message := 'ok';
+  System.SetLength(C.LineText, kEditorAiMaxSelectionBytes + 1);
+  CheckFalse(EditorAiBuildDiagContext(C, S), 'over cap rejected');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -183,6 +236,7 @@ begin
   T.Test('fence injection guarded (T7.2 L1)', @TestFenceInjection);
   T.Test('result cap (T7.2 L1)', @TestResultCap);
   T.Test('extract agent patch (T7.1 L1)', @TestExtractPatch);
+  T.Test('diagnostic context (T7.3)', @TestDiagContextT73);
   if not T.Run then
     Halt(1);
 end.

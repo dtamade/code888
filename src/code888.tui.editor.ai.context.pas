@@ -31,6 +31,10 @@ const
   kEditorAiTest = '/editor.aiTest';
   kEditorAiRewrite = '/editor.aiRewrite';
 
+  { T7.3：诊断解释/修复动作（命令面板 / loop 分派共用同一批字面量）。 }
+  kEditorAiDiagExplain = '/editor.aiDiagExplain';
+  kEditorAiDiagFix = '/editor.aiDiagFix';
+
   { 选区文本帽：256 KiB（与补全窗口同量级，防止撑爆 turn 上下文）。 }
   kEditorAiMaxSelectionBytes = 256 * 1024;
   { 打包结果帽：文本 + 模板开销。 }
@@ -48,6 +52,22 @@ type
     Action: TEditorAiAction;
   end;
 
+  { T7.3：一条诊断的扁平上下文（调用方从 TEditorProblem 填，避免本纯叶
+    依赖 editor.problems 造成逆层）。AFix=True = 请求修复补丁（agent 回复
+    经 T7.1 L3 自动进审阅）；False = 只要解释文本。 }
+  TEditorAiDiagContext = record
+    Path: string;
+    Lang: string;
+    Line: Integer;           { LSP 0-based }
+    Character: Integer;
+    Severity: string;        { error/warning/information/hint }
+    Source: string;
+    Code: string;
+    Message: string;
+    LineText: string;        { 诊断所在源码行（可空） }
+    Fix: Boolean;
+  end;
+
 { 命令名 → 动作；未知 = eaaNone。 }
 function EditorAiActionOf(const AName: string): TEditorAiAction;
 { 动作 → 标题/指令行文（单源）。 }
@@ -56,6 +76,12 @@ function EditorAiActionInstruction(AAction: TEditorAiAction): string;
 
 { 打包：返回是否成功（空选区 / 超限 / 非法动作 = False 且 AResult=''）。 }
 function EditorAiBuildContext(const ACtx: TEditorAiContext;
+  out AResult: string): Boolean;
+
+{ T7.3：诊断 → agent 请求（解释文本 / 修复 patch）。空消息 / 空路径 /
+  超帽一律拒绝（False + AResult=''），不静默发空 turn；诊断文本与源码行
+  均经 EditorAiFence 防 ``` 注入，与选区上下文同一单源。 }
+function EditorAiBuildDiagContext(const ACtx: TEditorAiDiagContext;
   out AResult: string): Boolean;
 
 { 独立可读：把选区文本安全 fence 化（防 ``` 冲突、去尾换行）。 }
@@ -118,6 +144,47 @@ begin
   if System.Pos('~~~', AText) <> 0 then
     Result := '~~~' + #10 +
       ReplaceSinglePattern(AText, '~~~', '~~ ~') + #10 + '~~~';
+end;
+
+function EditorAiBuildDiagContext(const ACtx: TEditorAiDiagContext;
+  out AResult: string): Boolean;
+begin
+  AResult := '';
+  Result := False;
+  if (ACtx.Path = '') or (Trim(ACtx.Message) = '') then
+    Exit;
+  if (System.Length(ACtx.Message) > kEditorAiMaxSelectionBytes) or
+     (System.Length(ACtx.LineText) > kEditorAiMaxSelectionBytes) then
+    Exit;
+  if ACtx.Fix then
+    AResult := '[编辑器诊断 · 请求修复]'#10
+  else
+    AResult := '[编辑器诊断 · 请求解释]'#10;
+  AResult := AResult +
+    '文件: ' + ACtx.Path + #10 +
+    '语言: ' + ACtx.Lang + #10 +
+    '位置: 第 ' + IntToStr(ACtx.Line + 1) + ' 行 第 ' +
+      IntToStr(ACtx.Character + 1) + ' 列'#10 +
+    '严重度: ' + ACtx.Severity + #10;
+  if ACtx.Source <> '' then
+    AResult := AResult + '来源: ' + ACtx.Source + #10;
+  if ACtx.Code <> '' then
+    AResult := AResult + '代码: ' + ACtx.Code + #10;
+  AResult := AResult + #10 + '诊断信息:'#10 +
+    EditorAiFence(ACtx.Message) + #10;
+  if ACtx.LineText <> '' then
+    AResult := AResult + #10 + '相关源码行:'#10 +
+      EditorAiFence(ACtx.LineText) + #10;
+  if ACtx.Fix then
+    AResult := AResult + #10 +
+      '请给出修复方案，并以 ```diff 代码块返回可用于当前文件的 unified patch' +
+      '（含 --- / +++ / @@ 头）；若无把握修复，只回解释文字不要编造补丁。';
+  if System.Length(AResult) > kEditorAiMaxResultBytes then
+  begin
+    AResult := '';
+    Exit;
+  end;
+  Result := True;
 end;
 
 function EditorAiExtractPatch(const AAgentText: string;

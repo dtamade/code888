@@ -136,3 +136,12 @@
 - 证据：`test_editor_ai_review` **6/6**（含真 buffer + 单 Ctrl+Z 回退）、`test_editor_commands` 7/7（15 项）、真 PTY `AI_PATCH_UI_REACHABLE=True`、2 组负控（去 loop 分派 → PTY 红；去拒绝原文回填 → 门测红）还原绿；`test-tui` 67 套件、`FULL=1 make test-full-inner` **RC=0**（含并行写者 3 个重门、crash matrix、stress-setmeta）、1MiB 12/12、`check-modules` 3214/3214、docs/计数 3876/suites 67/diff/accept 18/18 全绿。
 - **L3 自动来源**（本刀）：`TuiSession.LastAssistantText`（倒序取最后 `mrAssistant` 文本，复用 `provider.adaptercommon.MessageTextContent` 单源），loop `EditorAiPatchOpen` **优先取本会话 agent 回复、剪贴板兜底** → 用户「选中→问 agent→命令面板补丁审阅」免手工复制。证据：`test_tui_session` **242/242**（新增 `last assistant text` 腿）、`test_editor_ai_review` **7/7**（新增 `auto source from session assistant` 装配级腿）、负控（`LastAssistantText` 恒空 → 自动来源腿精确红）还原绿、真 PTY `AI_PATCH_UI_REACHABLE=True`、`test-tui` 67 套件 / **`FULL=1 make test-full-inner` RC=0**（含并行写者 3 重门 + crash matrix + stress-setmeta）、1MiB 12/12、`check-modules` 3215/3215、docs/计数 3878/suites 67/diff/accept 18/18 全绿。
 - 诚实边界（实测裁决，不伪造能力）：**多文件队列的前置 = T5.3 多缓冲，而 T5.3 仍 BLOCKED**（真 `core main` `dirty=5`，按 AGENTS#7 不能反哺）；当前编辑器单缓冲、唯一写入口 `ApplyText` 只作用当前 buffer，硬造多文件应用会静默丢/写错文件。故 L1 `kEditorAiPatchMaxFiles=1` + 控制器具名拒绝 + 门测 `multi-file fail-closed` 三层 fail-closed，等 T5.3 解除后再扩。`SourceSessionId` / 同文件串行异文件并行；1000 行 patch 应用 0.18ms、渲染行帽 400 已实测达标（门测 9/9） → T7.1 仍 WIP，不标 DONE。
+
+## T7.3 诊断解释与一键修复（2026-11-10，用户全权授权后的下一刀）
+
+前置 T6.2 诊断 + T7.1 补丁审阅均已具备，零 core 依赖：
+- `editor.ai.context`：`TEditorAiDiagContext` + `EditorAiBuildDiagContext`（解释/修复双模；诊断与源码行经 `EditorAiFence` 防 ``` 注入；空路径/空消息/超帽 fail-soft）。
+- `TuiSession.EditorSelectedProblem`：从真问题面板读当前选中诊断的扁平字段（含从真 buffer 取的相关源码行），loop 不依赖 `TEditorProblem` 类型。
+- loop `EditorAiDiag` 复用既有 `efRunRequest` 送 agent；命令面板 2 项 `/editor.aiDiagExplain` `/editor.aiDiagFix`（目录 15→17）。修复回复含 ```diff 时由 T7.1 L3 自动从会话取到，输「补丁」即逐 hunk 审阅——零新 port、零重复请求面。
+- 证据：`test_editor_ai_context` 10/10、`test_tui_session` 243/243（装配级真面板→诊断→修复 prompt）、`test_editor_commands` 7/7、真 PTY `AI_DIAG_UI_REACHABLE=True`、2 组负控（去 loop 分派→PTY 红；去问题读口→装配腿红）还原绿；`test-tui` 67 套件、1MiB 12/12、`check-modules` 3217/3217、docs 3882、accept 18/18、`FULL=1 make test-full-inner` 见下。
+- 63 卡：44→**45 DONE**（T7.3 标 DONE，DoD「解释/修复链路绿」达成）、TODO 12→11。

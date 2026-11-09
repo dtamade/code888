@@ -31,6 +31,7 @@ uses
   code888.protocol,
   code888.tools,
   code888.tui.theme,
+  code888.tui.editor.ai.context,  { T7.3：诊断上下文打包 }
   code888.tui.motion,
   code888.tui.scrollback.model,
   code888.tui.scrollback.types,
@@ -10992,6 +10993,55 @@ begin
   end;
 end;
 
+procedure TestEditorSelectedProblemT73;
+const
+  kUri = 'file:///w/a.pas';
+  kPublish = '{"uri":"' + kUri + '","diagnostics":[' +
+    '{"range":{"start":{"line":1,"character":2},' +
+    '"end":{"line":1,"character":5}},"severity":1,' +
+    '"message":"Identifier not found: foo","source":"fpc","code":"E2003"}]}';
+var
+  Sess: TuiSession;
+  LPath, LSev, LSource, LCode, LMsg, LLineText: string;
+  LLine, LChar: Integer;
+  LCtx: TEditorAiDiagContext;
+  LPrompt: string;
+begin
+  { T7.3 装配级：真问题面板 → EditorSelectedProblem → 诊断上下文 →
+    agent 修复请求（含 diff 指令）。loop.EditorAiDiag 的核心链路。 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    CheckTrue(Sess.EditorOpen('a.pas', 'aaa'#10'x := foo + 1;'#10'ccc',
+      tfrOk, 100, False, True, ''), 'editor opens');
+    Sess.EditorSetDiagnosticUri(kUri);
+    CheckTrue(Sess.EditorApplyDiagnosticPublish(kPublish), 'publish applied');
+    CheckTrue(Sess.EditorSelectedProblem(LPath, LSev, LSource, LCode,
+      LMsg, LLineText, LLine, LChar), 'selected problem readable');
+    CheckEqual('error', LSev, 'severity name');
+    CheckEqual('fpc', LSource, 'source');
+    CheckEqual('E2003', LCode, 'code');
+    CheckEqual('Identifier not found: foo', LMsg, 'message');
+    CheckEqual(1, LLine, '0-based line');
+    CheckEqual(2, LChar, '0-based character');
+    CheckEqual('x := foo + 1;', LLineText, 'related source line from real buffer');
+    LCtx.Path := LPath;
+    LCtx.Lang := 'Pascal';
+    LCtx.Line := LLine;
+    LCtx.Character := LChar;
+    LCtx.Severity := LSev;
+    LCtx.Source := LSource;
+    LCtx.Code := LCode;
+    LCtx.Message := LMsg;
+    LCtx.LineText := LLineText;
+    LCtx.Fix := True;
+    CheckTrue(EditorAiBuildDiagContext(LCtx, LPrompt), 'fix prompt built');
+    CheckTrue(Pos('unified patch', LPrompt) > 0, 'fix asks for patch');
+    CheckTrue(Pos('x := foo + 1;', LPrompt) > 0, 'related line in prompt');
+  finally
+    Sess.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11237,6 +11287,7 @@ begin
   T.Test('file-pane-fingerprint-skip (FM-F)', @TestFilePaneFingerprintSkip);
   T.Test('file-pane-sort-once (FM-F)', @TestFilePaneSortOnce);
   T.Test('last assistant text (T7.1 L3)', @TestLastAssistantTextT71);
+  T.Test('editor selected problem (T7.3)', @TestEditorSelectedProblemT73);
 
   if not T.Run then
     Halt(1);

@@ -235,8 +235,10 @@ type
     procedure EditorRecoveryApply(AApply: Boolean);
     { T7.2 L1：选区 ask-agent → 打包 → 走既有 turn 通道。 }
     procedure EditorAiAsk(const AName: string);
-    { T7.1 L2：从剪贴板读 agent 回复里的补丁 → 打开逐 hunk 审阅。 }
+    { T7.1 L2：从 agent 回复/剪贴板读补丁 → 打开逐 hunk 审阅。 }
     procedure EditorAiPatchOpen;
+    { T7.3：问题面板当前诊断 → agent 解释 / 修复（复用 turn 通道）。 }
+    procedure EditorAiDiag(AFix: Boolean);
     { T7.1 L2：开态拦键；返回 True 表示本键已被审阅面板消费（不进 session）。 }
     function EditorAiPatchKey(const AEv: TKeyEvent): Boolean;
     { T7.1 L2：审阅 overlay 叠画（FSession.Render 之后）。 }
@@ -1788,6 +1790,52 @@ begin
     ' hunk（空格切换 / y 应用 / n 拒绝 / Esc 中止）');
 end;
 
+procedure TuiAppLoop.EditorAiDiag(AFix: Boolean);
+var
+  LCtx: TEditorAiDiagContext;
+  LPrompt, LPath, LSeverity, LSource, LCode, LMessage, LLineText: string;
+  LLine, LChar: Integer;
+begin
+  if (FSession = nil) or (FRun = nil) then
+  begin
+    if FSession <> nil then
+      FSession.SetCopyHint('诊断提问不可用（会话未装配）');
+    Exit;
+  end;
+  if not FSession.EditorSelectedProblem(LPath, LSeverity, LSource, LCode,
+    LMessage, LLineText, LLine, LChar) then
+  begin
+    FSession.SetCopyHint('请先在问题面板选中一条诊断（Alt+P 打开）');
+    Exit;
+  end;
+  LCtx.Path := LPath;
+  LCtx.Lang := LangName(DetectLanguageByTool('', LPath));
+  LCtx.Line := LLine;
+  LCtx.Character := LChar;
+  LCtx.Severity := LSeverity;
+  LCtx.Source := LSource;
+  LCtx.Code := LCode;
+  LCtx.Message := LMessage;
+  LCtx.LineText := LLineText;
+  LCtx.Fix := AFix;
+  if not EditorAiBuildDiagContext(LCtx, LPrompt) then
+  begin
+    FSession.SetCopyHint('诊断上下文无效或过大，已取消');
+    Exit;
+  end;
+  { 复用既有 turn 通道（与 T7.2 同一条 efRunRequest）；修复回复若含
+    ```diff 代码块，L3 的 EditorAiPatchOpen 会自动从会话取到并进审阅。 }
+  FSession.ClearCancelNote;
+  FSession.ClearPeerCancelNote;
+  ArmTurnKick;
+  FRun.RunRequest(LPrompt);
+  if AFix then
+    FSession.SetCopyHint('已请 agent 修复诊断 · 回复含补丁时输「补丁」即可逐 hunk 审阅')
+  else
+    FSession.SetCopyHint('已请 agent 解释诊断 · ' + LSeverity + ' @ 第 ' +
+      IntToStr(LLine + 1) + ' 行');
+end;
+
 function TuiAppLoop.EditorAiPatchKey(const AEv: TKeyEvent): Boolean;
 var
   LKey: TReviewKey;
@@ -2272,6 +2320,10 @@ begin
           EditorAiAsk(E.Payload)
         else if E.Payload = kEditorCmdAiPatch then
           EditorAiPatchOpen
+        else if E.Payload = kEditorAiDiagExplain then
+          EditorAiDiag(False)
+        else if E.Payload = kEditorAiDiagFix then
+          EditorAiDiag(True)
         else if (E.Payload = kEditorCmdToggleEol) or
           (E.Payload = kEditorCmdToggleCursorLine) or
           (E.Payload = kEditorCmdToggleLineNumbers) or

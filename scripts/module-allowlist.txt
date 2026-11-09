@@ -2393,9 +2393,11 @@ code888.tui.session	code888.tui.app.status	baseline	-
 code888.tui.session	code888.tui.cliptext	baseline	-
 code888.tui.session	code888.tui.complete	baseline	-
 code888.tui.session	code888.tui.editor	baseline	-
+code888.tui.session	code888.tui.editor.diagnostics	baseline	-
 code888.tui.session	code888.tui.editor.lsp	baseline	-
 code888.tui.session	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.session	code888.tui.editor.options	baseline	-
+code888.tui.session	code888.tui.editor.problems	baseline	-
 code888.tui.session	code888.tui.filepane	baseline	-
 code888.tui.session	code888.tui.foldpersist	baseline	-
 code888.tui.session	code888.tui.keybinds	baseline	-
