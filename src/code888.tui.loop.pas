@@ -1763,14 +1763,19 @@ begin
     FSession.SetCopyHint('请先打开一个可编辑的文件');
     Exit;
   end;
-  { patch 来源 = 系统剪贴板（agent 回复在会话里可复制；与主流编辑器
-    「复制 diff → apply」同形）。复用 cliptext 单源读链，不新造通道。 }
-  LText := ReadClipboardText;
+  { patch 来源优先级：① 本会话最后一条 assistant 消息（agent 刚回的补丁，
+    免手工复制）② 系统剪贴板（复制 fallback，与主流编辑器同形）。
+    两者都空 → 明确提示，不静默吞命令。复用 cliptext 单源读链。 }
+  LText := FSession.LastAssistantText;
+  if LText = '' then
+    LText := ReadClipboardText;
   if LText = '' then
   begin
-    FSession.SetCopyHint('剪贴板为空：先复制 agent 回复里的补丁代码块');
+    FSession.SetCopyHint('没有可审阅的补丁：先问 agent 生成 diff，或复制补丁到剪贴板');
     Exit;
   end;
+  { 从回复/剪贴板文本里抽 fenced diff 由控制器的 Open 内部完成
+    （EditorAiExtractPatch 单源）；无代码块时给出具名原因。 }
   if FAiReview = nil then
     FAiReview := TEditorAiReviewCtl.Create;
   if not FAiReview.Open(LText, LEd.EditorContent,

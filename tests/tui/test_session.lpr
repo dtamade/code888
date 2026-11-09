@@ -10945,6 +10945,53 @@ begin
   BCold.Free;
 end;
 
+procedure TestLastAssistantTextT71;
+var
+  Snap: TSessionSnapshot;
+  Sess: TuiSession;
+begin
+  { T7.1 L3：loop 补丁审阅的自动来源——倒序取最后一条含文本的
+    assistant 消息（复用 MessageTextContent 单源，不造第二套拼装）。 }
+  Snap := Default(TSessionSnapshot);
+  System.SetLength(Snap.Messages, 3);
+  Snap.Messages[0].Role := mrUser;
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkText;
+  Snap.Messages[0].Parts[0].Text := 'question';
+  Snap.Messages[1].Role := mrAssistant;
+  System.SetLength(Snap.Messages[1].Parts, 1);
+  Snap.Messages[1].Parts[0].Kind := pkText;
+  Snap.Messages[1].Parts[0].Text := 'first answer';
+  Snap.Messages[2].Role := mrAssistant;
+  System.SetLength(Snap.Messages[2].Parts, 2);
+  Snap.Messages[2].Parts[0].Kind := pkText;
+  Snap.Messages[2].Parts[0].Text := '```diff';
+  Snap.Messages[2].Parts[1].Kind := pkText;
+  Snap.Messages[2].Parts[1].Text := '-a'#10'+b'#10'```';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Sess.SetSnapshot(Snap);
+    CheckEqual('```diff'#10'-a'#10'+b'#10'```', Sess.LastAssistantText,
+      'last assistant text joins pkText parts with LF');
+  finally
+    Sess.Free;
+  end;
+
+  { 无 assistant = ''（fail-soft，不把 user 消息当回复） }
+  System.SetLength(Snap.Messages, 1);
+  Snap.Messages[0].Role := mrUser;
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkText;
+  Snap.Messages[0].Parts[0].Text := 'only user';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  try
+    Sess.SetSnapshot(Snap);
+    CheckEqual('', Sess.LastAssistantText, 'no assistant yields empty');
+  finally
+    Sess.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11189,6 +11236,7 @@ begin
   T.Test('file-pane-session-wire (FM-I)', @TestFilePaneSessionWire);
   T.Test('file-pane-fingerprint-skip (FM-F)', @TestFilePaneFingerprintSkip);
   T.Test('file-pane-sort-once (FM-F)', @TestFilePaneSortOnce);
+  T.Test('last assistant text (T7.1 L3)', @TestLastAssistantTextT71);
 
   if not T.Run then
     Halt(1);

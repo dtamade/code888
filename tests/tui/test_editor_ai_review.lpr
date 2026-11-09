@@ -13,7 +13,11 @@ uses
   code888.tui.review,
   code888.tui.editor.ai.patch,
   code888.tui.editor.ai.review,
+  code888.protocol.types,
+  code888.session.core,        { TSessionSnapshot }
+  code888.tui.theme,           { TuiThemeBuild / TTuiThemeId }
   code888.tui.editor,          { TEditorFile：真 buffer 单撤销步 }
+  code888.tui.session,         { TuiSession.LastAssistantText 自动来源 }
   code888.tui.syntax;          { lgNone }
 
 const
@@ -209,6 +213,33 @@ begin
   end;
 end;
 
+procedure TestAutoSourceFromSession;
+var
+  Snap: TSessionSnapshot;
+  Sess: TuiSession;
+  C: TEditorAiReviewCtl;
+begin
+  { T7.1 L3 自动闭环：会话里最后一条 assistant 消息（agent 刚回的 diff）
+    直接喂控制器，无需手工复制。这是 loop.EditorAiPatchOpen 的优先路径。 }
+  Snap := Default(TSessionSnapshot);
+  System.SetLength(Snap.Messages, 1);
+  Snap.Messages[0].Role := mrAssistant;
+  System.SetLength(Snap.Messages[0].Parts, 1);
+  Snap.Messages[0].Parts[0].Kind := pkText;
+  Snap.Messages[0].Parts[0].Text := kAgent;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  C := TEditorAiReviewCtl.Create;
+  try
+    Sess.SetSnapshot(Snap);
+    CheckTrue(C.Open(Sess.LastAssistantText, kBase, 0),
+      'review opens from session assistant text: ' + C.Reason);
+    CheckEqual(2, C.HunkCount, 'two hunks from auto source');
+  finally
+    C.Free;
+    Sess.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -219,6 +250,7 @@ begin
   T.Test('reject / abort / stale (T7.1 L2)', @TestRejectAbortAndStale);
   T.Test('fail-soft + key map (T7.1 L2)', @TestOpenFailSoftAndKeyMap);
   T.Test('apply to real buffer + single undo (T7.1 L2)', @TestApplyToRealBuffer);
+  T.Test('auto source from session assistant (T7.1 L3)', @TestAutoSourceFromSession);
   if not T.Run then
     Halt(1);
 end.

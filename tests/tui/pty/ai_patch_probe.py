@@ -56,9 +56,11 @@ try:
     os.write(fd, b"\r")
     after = pump(1.5)
     delta = after[len(before):] if len(after) > len(before) else after[-3000:]
-    # 未开面 / 剪贴板空：loop 必须给明确 hint，证明 EditorAiPatchOpen 被派发
+    # 未开面 / 无回复且剪贴板空：loop 必须给明确 hint，证明 EditorAiPatchOpen
+    # 被派发且会话消息轨优先路径已执行（L3 新增「没有可审阅的补丁」文案）
     guarded = ("请先打开一个可编辑的文件" in delta or
                "剪贴板为空" in delta or
+               "没有可审阅的补丁" in delta or
                "补丁审阅未打开" in delta or
                "请先打开一个文件" in delta)
     print("AI_PATCH_DISPATCHED=", guarded)

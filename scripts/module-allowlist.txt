@@ -2386,6 +2386,7 @@ code888.tui.selection	nextpas.core.text.grapheme	baseline	-
 code888.tui.selection	nextpas.core.tui.base	baseline	-
 code888.tui.session	code888.protocol	baseline	-
 code888.tui.session	code888.protocol.types	baseline	-
+code888.tui.session	code888.provider.adaptercommon	baseline	-
 code888.tui.session	code888.session	baseline	-
 code888.tui.session	code888.tui.app	baseline	-
 code888.tui.session	code888.tui.app.status	baseline	-

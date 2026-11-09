@@ -657,6 +657,10 @@ type
     function EditorDiagCount: Integer;
     procedure EditorSetLspEditHook(AHook: TEditorLspEditFn);
     function EditorDocVersion: Int64;
+    { T7.1 L3：最后一条 assistant 消息的纯文本（倒序取 mrAssistant，
+      复用 provider.adaptercommon.MessageTextContent 单源；无则 ''）。
+      loop 的补丁审阅优先取它，实现「问 agent → 直接审阅回复」免手工复制。 }
+    function LastAssistantText: string;
     { T6.3 L2b：补全 LSP 接线（loop 注入端口/能力/params，响应泵回灌结果）。 }
     procedure EditorCompLspSetPort(const APort: IEditorLspPort);
     procedure EditorCompLspSetCapabilities(
@@ -1195,7 +1199,8 @@ uses
   code888.tui.modal,
   code888.tui.session.derive,
   code888.tui.session.mermaid,
-  code888.tui.session.input;
+  code888.tui.session.input,
+  code888.provider.adaptercommon;  { T7.1 L3：MessageTextContent 单源 }
 
 { 流式尾借用面装配：流式状态按**地址**（每帧被回写），投影源按值。
   本簇只碰这两样——记录只有两个字段，是因为它真的只需要两条事实。 }
@@ -3909,6 +3914,20 @@ begin
   Result := 0;
   if FEditorCtl <> nil then
     Result := FEditorCtl.DocVersion;
+end;
+
+function TuiSession.LastAssistantText: string;
+var
+  LI: Integer;
+begin
+  Result := '';
+  for LI := System.High(FMsgs) downto 0 do
+    if FMsgs[LI].Role = mrAssistant then
+    begin
+      Result := MessageTextContent(FMsgs[LI]);
+      if Result <> '' then
+        Exit;
+    end;
 end;
 
 procedure TuiSession.EditorRowStats(out AHits, AMisses: Int64);
