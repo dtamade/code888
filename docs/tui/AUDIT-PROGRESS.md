@@ -9,15 +9,17 @@
 
 - 起点 main: `040a2136`（2026-11-09）
 - 工作分支: `feat/tui-editor-t32-20261108`（短命，每刀即合）
-- 覆盖: **9 / 37**（完成 L0 #1–#9，继续 #10）
-- 跨层待办（不提前动别层文件，按序到该单元时处理）：**L2 #26 `code888.tui.lsp.bridge.pas` 824 行 >800，是唯一仍未纳入结构门的超限单元**（#2 已补 complete/find/session.editor 三个）。
+- 覆盖: **15 / 37**（**L0 15/15 完成**，继续 L1 #16）
+- 跨层待办（不提前动别层文件，按序到该单元时处理）：
+  1. **L2 #26 `code888.tui.lsp.bridge.pas` 824 行 >800，是唯一仍未纳入结构门的超限单元**（#2 已补 complete/find/session.editor 三个）。
+  2. **`Integer(...AsInt)` Int64 截断是跨单元系统性模式**：#3/#8/#10/#11/#13 已修；剩余分布 `lsp.actions`/`lsp.edits`/`lsp.requests`(L1) 等，逐文件到时必须实测是否回绕成错误坐标/负索引并饱和钳制。
 - 状态标记: `[ ]` 未审 / `[~]` 审中 / `[x]` 已审（含结论与证据） / `[!]` 已修
 
 ## 分层总表
 
 | 层 | 单元数 | 累计 | 状态 |
 |---|---:|---:|---|
-| L0 纯叶（无内部依赖） | 15 | 15 | 进行中 |
+| L0 纯叶（无内部依赖） | 15 | 15 | **15/15 完成** |
 | L1 | 5 | 20 | 未开始 |
 | L2 | 6 | 26 | 未开始 |
 | L3 | 4 | 30 | 未开始 |
@@ -42,12 +44,12 @@
 | 7 | `code888.tui.editor.lsp.pas` | [x] | 188 行纯契约叶（零 uses）；`IEditorLspPort` 唯一端口定义，被 8 个 src 单元 + 12 个门测引用，全仓无第二套能力集/变更记录定义。能力名未知值 fail-soft 回 `'unknown'`、`NullPort` 写方法零副作用且轮询出参清空、集合文本按枚举序稳定；11 位能力与门测 `eleven capabilities` 断言一致。**结论 OK 无需改**：延续既有决策不往接口加方法（实现面广），新能力走窄回调。证据 `make test-lsp-client` 47/47 PASS；结构门绿 |
 | 8 | `code888.tui.editor.lsp.hover.pas` | [x][!] | 560→569 行 L0 纯解析叶（零 code888 依赖）；被 view.lspinfo/signature.state/hover.state/session.editor 消费；`JsonStr`/`ContentText` 是纯叶私有 helper（合并会引入跨层依赖，不合并），Markdown 归一/caps/CRLF/surrogate 偏移均有门测。**修与 #3 同类的稳定性缺陷**：`Integer(AsInt)` 对 activeSignature/activeParameter/hover range 坐标/ParamLabel 的 [start,end] 无钳制，红测 `activeSignature=2^32→0` 选错签名（expected 1 actual 0）。加本地 `ClampLspIndex` 饱和钳到 `[0, High(Integer)]` 再按 Count 收口（纯叶零新依赖，3 行 fail-soft），顺带统一 4 处转换。证据：红测 5/1 → 绿 6/6；负控退化精确红 → 还原绿；影响面 6 门（hover-wiring 6/6、hover-state 8/8、signature-wiring 6/6、lsp-info 6/6、overlay-state 5/5、functional 8/8）全绿；结构门/docs/diff 绿 |
 | 9 | `code888.tui.editor.lsp.locations.pas` | [x][!] | 331 行 L0 纯解析叶；JSON 走查/形状复用 codec `LspParseLocations` 单源（codec `UriToRel` 只去前缀不做 %XX 解码，本单元补解码是必需补集、非重复），被 session.editor/reference.state 消费。**修 2 处**：① 正确性缺陷 —— `SamePath` 无条件 `LowerCase`，POSIX 上把 `/w/Cur.pas` 与 `/w/cur.pas` 误判同文件并**去重丢真目标**（探针 count=1，应为 2）；改为斜杠归一后精确比较，`{$IFDEF MSWINDOWS}` 才补大小写不敏感。② 删 204–208 行空 `if` 死代码块（注释自述让 codec 自然处理，if 什么都没做，误导读者以为有 error 检查）。证据：红测 5/1（`expected 2 actual 1`）→ 绿 6/6；探针修复后 count=2 分组正确；负控恢复 LowerCase 精确红 → 还原绿；影响面 functional 8/8、reference-state 8/8、test_editor 106/106、结构门/docs/diff 全绿 |
-| 10 | `code888.tui.editor.lsp.semantics.pas` | [ ] | |
-| 11 | `code888.tui.editor.lsp.symbols.pas` | [ ] | |
-| 12 | `code888.tui.editor.navkey.pas` | [ ] | |
-| 13 | `code888.tui.editor.navstate.pas` | [ ] | |
-| 14 | `code888.tui.editor.options.pas` | [ ] | |
-| 15 | `code888.tui.editor.recovery.pas` | [ ] | |
+| 10 | `code888.tui.editor.lsp.semantics.pas` | [x][!] | 594→613 行 L0 纯解析叶；复用 `tui.syntax` 的 9 值 token 词表（不新造枚举）、core `ArrayFirst/ArrayNext` 游标（注释已钉 O(n²) 红线）、`JsonBuilder` 构造 delta params；default-off 零成本；门测 9 腿含 21000-token 帽/转义/多 edit。**修 2 个真缺陷（探针实锤）**：① delta edit `start=2^32` 回绕成 0 → 接受畸形 edit 并**静默篡改第 0 个 token**（探针 ok=TRUE、data[0]=9 而 base=0）；② inlay `character=2^31` → `-2147483648` 负坐标。加 `ClampLspUIntIndex` 饱和钳制，并把 `LStart+LDelete` 越界检查改 Int64（防两个 High(Integer) 相加回绕绕过检查）。证据：负控退化为 `Integer(AsInt)` 精确红两条腿（delta 篡改 + inlay 坐标）→ 还原 9/9；探针修复后 `ok=FALSE`、数据零副作用、坐标 `2147483647`；影响面 semantics-wiring 13/13、functional 8/8、client 47/47、结构门/docs/diff 全绿 |
+| 11 | `code888.tui.editor.lsp.symbols.pas` | [x][!] | 586→619 行 L0 纯叶；与 codec `LspParseSymbols` 分工（展平喂 agent vs 真树喂 outline）经头注释论证为非重复；门测 6 腿含 4101 节点帽/混合形/breadcrumb。**修 2 类真缺陷**：① `Integer(AsInt)` 8 处（ReadRange 4 + selectionRange 内联 2 + kind 2）超大 line 回绕成 0（探针 `2^32→0`、`2^31→0`），outline 把第 4 亿行符号钉到第 0 行；加 `ClampLspCoord` 饱和钳制。② 两处 `ArrayGet(K-1)` 索引循环 O(n²)，4096 节点实测 2276ms/20 次；复用 core `ArrayFirst/ArrayNext` 游标（`try/finally` 保证 `Continue`/`Exit` 都推进），降到 589ms/20（≈3.9×）。证据：负控①去钳制精确红 `expected 2147483647 actual 0`；负控②退化成 `ArrayGet` 门测仍绿但性能精确回退 589→2261ms → 还原绿；影响面 functional 8/8、client 47/47、outline-wiring 8/8、audit 3/3、结构门/docs/diff 全绿 |
+| 12 | `code888.tui.editor.navkey.pas` | [x] | 201 行 L0 纯判定表（零状态/零 IO，只依赖 core `tui.event`）；头注释明确复用 `EditorCommandOf` 同形、不建第二套键表框架。**核验键冲突**：findbar Alt+R（切正则）与本表 Alt+R（寄存器前缀）看似撞键，实测 `KeyOp` 派发 `BarKey`(2117) 先于 `NavKey`(2192) 且栏开时全吞 → 上下文隔离正确，无需改。门测 `TestEditorNavKeyPure` 覆盖前缀/待决/Esc 取消/大小写/LSP Alt 键/非字母解臂/冲突键；`test_editor` 106/106 PASS。**结论 OK** |
+| 13 | `code888.tui.editor.navstate.pas` | [x][!] | 466→489 行 L0 纯数据层（寄存器/mark/jumplist + JSON 持久化），复用 `foldpersist` 形状与 core json builder/value，零 IO/全局态；被 runtimeport.cells/session.editor/session 消费。**修 3 个持久化入口真缺陷（探针实锤）**：`Integer(AsInt)` 让 `v=2^32+1` 回绕成 1 **接受伪造版本**、`mark.b=2^32→0` 静默把偏移改成文件头、`jc=2^32-1→-1` 伪装合法哨兵错置恢复游标。加 `SaturateInt` 饱和钳制；版本号改 **Int64 直比**（不转换）；`jc` 负值统一 -1、正值钳到 High(Integer) 再按 JumpCount 收口。保留 `jump` 的 `ArrayGet` 索引循环（cap 64，改游标收益 < 风险，不机械重构）。证据：红测新增 4 断言 → `test_editor` 106/106；负控退化精确红 `wrapped huge version rejected` → 还原绿；探针修复后 `ok=FALSE / byte=2147483647 / jc=0`；影响面 `test_loop` 133/133、functional 8/8、结构门/docs/diff 全绿 |
+| 14 | `code888.tui.editor.options.pas` | [x] | 171 行 L0 纯配置终值层；默认值/边界钳制/颜色解析均单源（颜色复用 core `TryParseHexColor`），R998 运行时外观命令字面量定义在 interface 供 commands/loop 引用（无漂移）。探针实测 `EditorOptionClampInt` 对 `±2^40` 正确钳到边界、`Normalize` 五字段上下界正确。**核验「第二套钳制」疑点**：`selection.TuiTabWidthSet` 是全局 scrollback 状态的独立 setter；`session.editor.RebuildTabFill` 是防御性二次钳制 —— 均非缺陷，删掉会削弱 fail-soft，按「不机械重构」保留。**代码无缺陷**，仅补门测把公开 `EditorOptionClampInt` 的 Int64 极值不变量钉死。证据 `test_editor` 106/106、结构门/docs/diff 绿 |
+| 15 | `code888.tui.editor.recovery.pas` | [x][!] | 332 行 L0 崩溃恢复底座；全复用 core `JsonBuilder`/`JsonParse`/`WriteAtomic`/`ReadDir`/`Fnv 哈希`，`JsonIntField` 返回 Int64 故**无** #3/#8/#10 的截断问题（已核 core 实现）；门测 10 腿含真磁盘/1MiB/SIGKILL 矩阵。**修 1 个真缺陷**：`EditorRecoveryScan` 用 `Pos('.swap', Name)` 子串匹配，探针实测 `e-999.swap.bak` 被误读并按损坏清理（`bak still exists=FALSE`）—— 数据安全单元不得碰无关文件；改为精确 `.swap` 后缀（`Copy` 尾 5 字符）。未来时间戳记录经分析**不修**（钳制会丢时钟回拨时的真实未保存数据，且 7 天后自然超期，非缺陷）。证据：红测 9/2（新腿精确红 + 并发编译下 1MiB 250ms 硬帽偶发抖动，单跑 75ms 通过，门测注释已如实记账）→ 绿 11/11；负控恢复 `Pos` 精确红 `.swap.bak untouched` → 还原绿；探针修复后 `bak still exists=TRUE`；docs 计数 3858→3859 同步、结构门/diff 全绿 |
 
 ## L1（5）
 

@@ -120,6 +120,22 @@ begin
     Result := '';
 end;
 
+{ LSP uinteger 落在 JSON number（Int64）。Integer(AsInt) 会在 >2^31 时回绕：
+  delta edit start=2^32→0 会静默从数组开头删改、inlay 坐标 2^31→负极大值
+  会渲染到错误位置。饱和钳到 [0, High(Integer)]，负数/畸形归 0；越界大值
+  由调用方随后的长度检查 fail-soft 拒绝。纯叶零新依赖，3 行。 }
+function ClampLspUIntIndex(const AV: TJsonValue): Integer;
+var
+  L: Int64;
+begin
+  L := AV.AsInt;
+  if L <= 0 then
+    Exit(0);
+  if L > High(Integer) then
+    Exit(High(Integer));
+  Result := Integer(L);
+end;
+
 function EditorLspSemanticKindOf(const ALegendName: string): TTuiTokenKind;
 var
   L: string;
@@ -379,13 +395,16 @@ begin
     LEdit := LJsonElem;
     if (not LEdit.IsObject) or (not LEdit.ObjectHas('start')) then
       Exit;
-    LStart := Integer(LEdit.ObjectGet('start').AsInt);
+    LStart := ClampLspUIntIndex(LEdit.ObjectGet('start'));
     LDelete := 0;
     if LEdit.ObjectHas('deleteCount') then
-      LDelete := Integer(LEdit.ObjectGet('deleteCount').AsInt);
+      LDelete := ClampLspUIntIndex(LEdit.ObjectGet('deleteCount'));
+    { 越界：零副作用。用 Int64 比较避免两个 High(Integer) 相加回绕成
+      负数绕过检查；超大 start 被 ClampLspUIntIndex 钳到 High(Integer)，
+      必然 > 数组长度，在此 fail-soft 拒绝（不静默篡改第 0 个元素）。 }
     if (LStart < 0) or (LDelete < 0) or
-      (LStart + LDelete > System.Length(LWork)) then
-      Exit;                            { 越界：零副作用 }
+       (Int64(LStart) + Int64(LDelete) > System.Length(LWork)) then
+      Exit;
     LNewData := nil;
     if LEdit.ObjectHas('data') then
     begin
@@ -516,11 +535,11 @@ begin
           System.SetLength(AHints, LN + 1);
           AHints[LN].Line := 0;
           AHints[LN].Character := 0;
-          if LPos.ObjectHas('line') then
-            AHints[LN].Line := Integer(LPos.ObjectGet('line').AsInt);
+          AHints[LN].Line :=
+            ClampLspUIntIndex(LPos.ObjectGet('line'));
           if LPos.ObjectHas('character') then
             AHints[LN].Character :=
-              Integer(LPos.ObjectGet('character').AsInt);
+              ClampLspUIntIndex(LPos.ObjectGet('character'));
           AHints[LN].Text := LText;
           AHints[LN].PaddingLeft := False;
           AHints[LN].PaddingRight := False;

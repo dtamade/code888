@@ -290,7 +290,11 @@ begin
   LN := 0;
   for LI := 0 to System.High(LEntries) do
   begin
-    if System.Pos('.swap', LEntries[LI].Name) = 0 then
+    { 只认 .swap **后缀**：旧 Pos 子串匹配会把 `x.swap.bak` / `notes.swap.txt`
+      等无关文件也读进来并按「损坏」删掉（数据安全单元不得过度清理）。
+      文件名由 EditorRecoverySwapName 产出，恒以 .swap 结尾。 }
+    if System.Copy(LEntries[LI].Name,
+      System.Length(LEntries[LI].Name) - 4, 5) <> '.swap' then
       Continue;
     LFull := PathJoin2(ADir, LEntries[LI].Name);
     LText := '';

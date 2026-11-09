@@ -120,6 +120,22 @@ begin
     Result := '';
 end;
 
+{ LSP uinteger 落在 JSON number（Int64）。Integer(AsInt) 会在 >2^31 时回绕：
+  line=2^32→0 会把第 4 亿行的符号钉到第 0 行、2^31→负极大值被钳到 0，
+  outline/breadcrumb 全部错定位。饱和钳到 [0, High(Integer)]，负数/畸形
+  归 0，纯叶零新依赖。 }
+function ClampLspCoord(const AV: TJsonValue): Integer;
+var
+  L: Int64;
+begin
+  L := AV.AsInt;
+  if L <= 0 then
+    Exit(0);
+  if L > High(Integer) then
+    Exit(High(Integer));
+  Result := Integer(L);
+end;
+
 procedure ResetTree(out ATree: TEditorLspSymbolTree);
 begin
   ATree := Default(TEditorLspSymbolTree);
@@ -148,9 +164,9 @@ begin
     if LStart.IsObject then
     begin
       if LStart.ObjectHas('line') then
-        AStartLine := Integer(LStart.ObjectGet('line').AsInt);
+        AStartLine := ClampLspCoord(LStart.ObjectGet('line'));
       if LStart.ObjectHas('character') then
-        AStartChar := Integer(LStart.ObjectGet('character').AsInt);
+        AStartChar := ClampLspCoord(LStart.ObjectGet('character'));
     end;
   end;
   if ARange.ObjectHas('end') then
@@ -159,9 +175,9 @@ begin
     if LEnd.IsObject then
     begin
       if LEnd.ObjectHas('line') then
-        AEndLine := Integer(LEnd.ObjectGet('line').AsInt);
+        AEndLine := ClampLspCoord(LEnd.ObjectGet('line'));
       if LEnd.ObjectHas('character') then
-        AEndChar := Integer(LEnd.ObjectGet('character').AsInt);
+        AEndChar := ClampLspCoord(LEnd.ObjectGet('character'));
     end;
   end;
   if AStartLine < 0 then
@@ -221,7 +237,7 @@ procedure CollectDocSymbols(const AArr: TJsonValue; const AOpenUri: string;
   ADepth, AParent: Integer; var ATree: TEditorLspSymbolTree);
 var
   N, K: UInt32;
-  Item, LRange, LSel: TJsonValue;
+  Item, LCursor, LRange, LSel: TJsonValue;
   LName, LDetail: string;
   LKind: Integer;
   LSL, LSC, LEL, LEC: Integer;
@@ -235,14 +251,19 @@ begin
     Exit;
   end;
   N := AArr.ArrayLen;
-  for K := 1 to N do
-  begin
+  { core 单源：ArrayGet(I) 每步从表头走 → index 循环 O(n^2)；
+    ArrayFirst/ArrayNext 每步只走一条兄弟链 → O(n)。4096 节点实测
+    2276ms/20 次，换游标后按 #3/#10 同款收敛。 }
+  LCursor := AArr.ArrayFirst;
+  K := 0;
+  while (K < N) and LCursor.IsValid do
+  try
+    Item := LCursor;
     if ATree.Count >= kEditorLspSymbolsMax then
     begin
       ATree.Truncated := True;
       Exit;
     end;
-    Item := AArr.ArrayGet(K - 1);
     if not Item.IsObject then
       Continue;
     { SymbolInformation 形（location）不属本分支。 }
@@ -256,7 +277,7 @@ begin
     if Item.ObjectHas('detail') then
       LDetail := JsonStr(Item.ObjectGet('detail'));
     if Item.ObjectHas('kind') then
-      LKind := Integer(Item.ObjectGet('kind').AsInt);
+      LKind := ClampLspCoord(Item.ObjectGet('kind'));
     { 起点用 selectionRange（标识符本身），终点用 range（整个符号体）。 }
     LSL := 0;
     LSC := 0;
@@ -293,9 +314,10 @@ begin
           if LSel.ObjectGet('start').IsObject then
           begin
             if LSel.ObjectGet('start').ObjectHas('line') then
-              LSL := Integer(LSel.ObjectGet('start').ObjectGet('line').AsInt);
+              LSL := ClampLspCoord(LSel.ObjectGet('start').ObjectGet('line'));
             if LSel.ObjectGet('start').ObjectHas('character') then
-              LSC := Integer(LSel.ObjectGet('start').ObjectGet('character').AsInt);
+              LSC := ClampLspCoord(
+                LSel.ObjectGet('start').ObjectGet('character'));
           end;
         end;
       end;
@@ -308,6 +330,9 @@ begin
     if Item.ObjectHas('children') then
       CollectDocSymbols(Item.ObjectGet('children'), AOpenUri, ADepth + 1, LIdx,
         ATree);
+  finally
+    Inc(K);
+    LCursor := LCursor.ArrayNext;
   end;
 end;
 
@@ -316,21 +341,26 @@ procedure CollectSymbolInfos(const AArr: TJsonValue; const AOpenUri: string;
   var ATree: TEditorLspSymbolTree);
 var
   N, K: UInt32;
-  Item, LLoc, LRange: TJsonValue;
+  Item, LCursor, LLoc, LRange: TJsonValue;
   LName, LUri, LContainer: string;
   LKind, LSL, LSC, LEL, LEC: Integer;
 begin
   if not AArr.IsArray then
     Exit;
   N := AArr.ArrayLen;
-  for K := 1 to N do
-  begin
+  { core 单源：ArrayGet(I) 每步从表头走 → index 循环 O(n^2)；
+    ArrayFirst/ArrayNext 每步只走一条兄弟链 → O(n)。4096 节点实测
+    2276ms/20 次，换游标后按 #3/#10 同款收敛。 }
+  LCursor := AArr.ArrayFirst;
+  K := 0;
+  while (K < N) and LCursor.IsValid do
+  try
+    Item := LCursor;
     if ATree.Count >= kEditorLspSymbolsMax then
     begin
       ATree.Truncated := True;
       Exit;
     end;
-    Item := AArr.ArrayGet(K - 1);
     if not Item.IsObject then
       Continue;
     if not Item.ObjectHas('location') then
@@ -352,7 +382,7 @@ begin
     if Item.ObjectHas('containerName') then
       LContainer := JsonStr(Item.ObjectGet('containerName'));
     if Item.ObjectHas('kind') then
-      LKind := Integer(Item.ObjectGet('kind').AsInt);
+      LKind := ClampLspCoord(Item.ObjectGet('kind'));
     LSL := 0;
     LSC := 0;
     LEL := 0;
@@ -364,6 +394,9 @@ begin
     end;
     if AddNode(ATree, LName, '', LKind, LSL, LSC, LEL, LEC, 0, -1) >= 0 then
       ATree.Nodes[ATree.Count - 1].ContainerName := LContainer;
+  finally
+    Inc(K);
+    LCursor := LCursor.ArrayNext;
   end;
 end;
 

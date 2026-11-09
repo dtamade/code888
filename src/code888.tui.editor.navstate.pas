@@ -108,6 +108,22 @@ uses
   nextpas.core.json.value,
   nextpas.core.json.builder;
 
+{ 持久化入口的 JSON number 是 Int64，本层字段是 Integer。Integer(AsInt)
+  会在 >2^31 时回绕：v=2^32+1→1 会接受伪造版本、mark.b=2^32→0 会把
+  字节偏移静默改成文件头、jc=2^32-1→-1 会错置恢复游标。饱和钳到
+  [0, High(Integer)]；版本号另用 Int64 直比，不转换。纯叶零新依赖。 }
+function SaturateInt(const AV: TJsonValue): Integer;
+var
+  L: Int64;
+begin
+  L := AV.AsInt;
+  if L <= 0 then
+    Exit(0);
+  if L > High(Integer) then
+    Exit(High(Integer));
+  Result := Integer(L);
+end;
+
 function EditorNavSlotOf(ACh: AnsiChar): Integer; inline;
 begin
   if (ACh >= 'a') and (ACh <= 'z') then
@@ -383,7 +399,7 @@ begin
   if Root.ObjectHas('v') then
   begin
     VVers := Root.ObjectGet('v');
-    if (not VVers.IsInt) or (Integer(VVers.AsInt) <> TUI_NAV_VERSION) then
+    if (not VVers.IsInt) or (VVers.AsInt <> TUI_NAV_VERSION) then
     begin
       AErr := TUI_NAV_BAD_VERSION;
       Exit;
@@ -418,7 +434,7 @@ begin
         if (not VPath.IsStr) or (not VByte.IsInt) then
           Continue;
         LPath := VPath.AsStr.ToString;
-        LByte := Integer(VByte.AsInt);
+        LByte := SaturateInt(VByte);
         if (LPath <> '') and (LByte >= 0) then
           EditorNavMarkPut(AState, AnsiChar(Ord('a') + LSlot), LPath, LByte);
       end;
@@ -441,7 +457,7 @@ begin
       if (not VPath.IsStr) or (not VByte.IsInt) then
         Continue;
       LPath := VPath.AsStr.ToString;
-      LByte := Integer(VByte.AsInt);
+      LByte := SaturateInt(VByte);
       if (LPath = '') or (LByte < 0) then
         Continue;
       AState.Jump[LCount].Path := LPath;
@@ -454,7 +470,14 @@ begin
   { 游标：钳到 [−1, JumpCount−1] }
   LCursor := -1;
   if Root.ObjectHas('jc') and Root.ObjectGet('jc').IsInt then
-    LCursor := Integer(Root.ObjectGet('jc').AsInt);
+  begin
+    { IsInt 已保证是整数；正值饱和钳到 High(Integer)，负值统一 -1。
+      直接 Integer(AsInt) 会让 2^32-1 回绕成 -1（伪装成合法哨兵）。 }
+    if Root.ObjectGet('jc').AsInt < 0 then
+      LCursor := -1
+    else
+      LCursor := SaturateInt(Root.ObjectGet('jc'));
+  end;
   if LCursor >= AState.JumpCount then
     LCursor := AState.JumpCount - 1;
   if LCursor < -1 then

@@ -149,6 +149,36 @@ begin
   end;
 end;
 
+procedure TestScanStrictSuffix;
+var
+  LRec: TEditorRecoveryRecord;
+  LArr: TEditorRecoveryArray;
+  LNow: Int64;
+  LBytes: TBytes;
+begin
+  Setup;
+  try
+    LNow := 9000000000000;
+    { 仅 .swap 后缀应被扫描；名字里含 .swap 但后缀不同的文件不得被
+      读入/删除（旧 Pos 子串匹配会误吞无关文件）。 }
+    System.SetLength(LBytes, 2);
+    LBytes[0] := Ord('{');
+    LBytes[1] := Ord('}');
+    WriteAtomic(PathJoin2(GDir, 'e-999.swap.bak'), LBytes);
+    WriteAtomic(PathJoin2(GDir, 'notes.swap.txt'), LBytes);
+    LRec := Rec('/w/good.pas', 'keep', 1, 1, LNow - 1000);
+    CheckTrue(EditorRecoverySave(GDir, LRec), 'good saved');
+    LArr := EditorRecoveryScan(GDir, LNow);
+    CheckEqual(1, System.Length(LArr), 'only real .swap survives scan');
+    CheckTrue(Exists(PathJoin2(GDir, 'e-999.swap.bak')),
+      '.swap.bak untouched by scan');
+    CheckTrue(Exists(PathJoin2(GDir, 'notes.swap.txt')),
+      '.swap.txt untouched by scan');
+  finally
+    Teardown;
+  end;
+end;
+
 procedure TestSwapNameStable;
 var
   A, B, C: string;
@@ -277,6 +307,7 @@ begin
   T.Test('over cap (T8.2 L1)', @TestOverCap);
   T.Test('save load delete (T8.2 L1)', @TestSaveLoadDelete);
   T.Test('expired and cleanup (T8.2 L1)', @TestExpiredAndCleanup);
+  T.Test('scan strict .swap suffix (audit L0#15)', @TestScanStrictSuffix);
   T.Test('swap name stable (T8.2 L1)', @TestSwapNameStable);
   T.Test('scan cleanup and large write (T8.2 L1)', @TestScanAndLargeWrite);
   T.Test('should snapshot throttle gate (T8.2 L2)', @TestShouldSnapshot);

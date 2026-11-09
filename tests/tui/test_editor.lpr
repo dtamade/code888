@@ -5346,6 +5346,24 @@ begin
     'missing fields tolerated');
   CheckEqual(Int64(0), Int64(EditorNavJumpCount(S2)), 'missing fields empty');
   CheckFalse(EditorNavMarkGet(S2, 'a', LPath, LByte), 'missing fields no mark');
+
+  { ⑦ 审计 L0#13：持久化入口的 Int64 截断（旧 Integer(AsInt)）。
+     v=2^32+1 回绕成 1 会接受伪造版本；mark.b=2^32→0 会把偏移静默
+    改成文件头；jc=2^32-1→-1 会伪装成合法哨兵错置恢复游标。 }
+  CheckFalse(EditorNavStateFromJson('{"v":4294967297}', S2, LErr),
+    'wrapped huge version rejected');
+  CheckEqual(TUI_NAV_BAD_VERSION, LErr, 'wrapped version reason');
+  CheckTrue(EditorNavStateFromJson(
+    '{"v":1,"marks":{"a":{"p":"a.pas","b":4294967296}}}', S2, LErr),
+    'huge mark byte parsed');
+  CheckTrue(EditorNavMarkGet(S2, 'a', LPath, LByte), 'huge mark present');
+  CheckEqual(Int64(MaxInt), Int64(LByte), 'huge mark byte saturated');
+  CheckTrue(EditorNavStateFromJson(
+    '{"v":1,"jump":[{"p":"a.pas","b":10}],"jc":4294967295}', S2, LErr),
+    'huge cursor parsed');
+  CheckEqual('{"v":1,"reg":{},"marks":{},'
+    + '"jump":[{"p":"a.pas","b":10}],"jc":0}',
+    EditorNavStateToJson(S2), 'huge cursor clamps to tail not -1');
 end;
 
 { T4.6 — 导航键纯判据：前缀态机 + Ctrl+O/I + 冲突面。 }
@@ -6702,6 +6720,15 @@ begin
   CheckTrue(ColorEquals(C, RgbColor($11, $22, $33)), 'bare hex value');
   CheckFalse(EditorOptionColorParse('zzz', C, H), 'bad color rejected');
   CheckFalse(H, 'bad color = theme');
+
+  { 审计 L0#14：EditorOptionClampInt 的入参是 Int64（config 值可能超
+    32 位），必须在 Integer 转换**之前**按 AMin/AMax 钳制，不能回绕。 }
+  CheckEqual(Int64(8), Int64(EditorOptionClampInt(
+    Int64(1099511627776), 0, 8, 1)), 'clamp huge Int64 to max');
+  CheckEqual(Int64(0), Int64(EditorOptionClampInt(
+    Int64(-1099511627776), 0, 8, 1)), 'clamp negative Int64 to min');
+  CheckEqual(Int64(3), Int64(EditorOptionClampInt(Int64(3), 0, 8, 1)),
+    'clamp in-range Int64 preserved');
 
   CheckTrue(HighlightCapsOk(100, 5, 5), 'cap at limit ok');
   CheckFalse(HighlightCapsOk(100, 6, 5), 'cap over limit refused');

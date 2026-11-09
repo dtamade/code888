@@ -252,6 +252,22 @@ begin
   CheckEqual('', EditorLspSymbolText(T, -1, ' '), 'negative index safe');
   CheckEqual('', EditorLspSymbolText(T, T.Count, ' '), 'oob index safe');
   CheckTrue(EditorLspSymbolsVisible(T), 'visible when nodes');
+
+  { 审计 L0#11：LSP uinteger 是 Int64，旧 Integer(AsInt) 回绕把
+    line=2^32→0、2^31→负极大→钳 0，outline/breadcrumb 会把第 4 亿行
+    的符号钉到第 0 行。必须饱和钳到非负 Integer 界。 }
+  CheckTrue(LspParseDocumentSymbols('{"result":[{"name":"far",'
+    + '"kind":12,"range":{"start":{"line":4294967296,"character":0},'
+    + '"end":{"line":4294967296,"character":5}}}]}', kUri, T),
+    'huge line parsed');
+  CheckEqual(1, T.Count, 'huge line one node');
+  CheckEqual(MaxInt, T.Nodes[0].Line, 'huge line saturated');
+  CheckEqual(MaxInt, T.Nodes[0].EndLine, 'huge end line saturated');
+  CheckTrue(LspParseDocumentSymbols('{"result":[{"name":"wrap",'
+    + '"kind":12,"range":{"start":{"line":2147483648,"character":0},'
+    + '"end":{"line":2147483648,"character":5}}}]}', kUri, T),
+    'int32 wrap line parsed');
+  CheckEqual(MaxInt, T.Nodes[0].Line, 'wrapped line saturated non-negative');
 end;
 
 var

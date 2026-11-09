@@ -140,6 +140,14 @@ begin
   CheckFalse(LspApplySemanticTokensDelta(
     '{"result":{"edits":[{"start":999,"deleteCount":1}]}}',
     Next, Base), 'out-of-range delta refused');
+  { 审计 L0#10：start=2^32 旧写法回绕成 0，会静默篡改第 0 个元素且
+    返回 True；必须像其它越界一样 fail-soft 拒绝、保持上一帧零副作用。 }
+  CheckFalse(LspApplySemanticTokensDelta(
+    '{"result":{"edits":[{"start":4294967296,"deleteCount":5,'
+    + '"data":[9,9,9,9,9]}]}}', Next, Base),
+    'wrapped huge delta start refused');
+  CheckEqual(10, System.Length(Base.Data), 'refused delta keeps base data len');
+  CheckEqual(0, Base.Data[0], 'refused delta keeps first uint');
 end;
 
 { ── ⑤ delta 全量形 + 多 edit 顺序 ── }
@@ -221,6 +229,15 @@ begin
   CheckEqual(0, System.Length(H), 'empty array');
   CheckTrue(LspParseInlayHints('{oops', H), 'malformed fail-soft');
   CheckEqual(0, System.Length(H), 'malformed empty');
+  { 审计 L0#10：Int64 坐标旧写法回绕（2^32→0、2^31→负极大值）会把
+    hint 渲染到错误位置；必须饱和钳到非负 Integer 界。 }
+  CheckTrue(LspParseInlayHints('{"result":[{"position":'
+    + '{"line":4294967296,"character":2147483648},'
+    + '"label":"huge"}]}', H), 'huge inlay coords parsed');
+  CheckEqual(1, System.Length(H), 'huge inlay one hint');
+  CheckEqual(High(Integer), H[0].Line, 'huge line saturated non-negative');
+  CheckEqual(High(Integer), H[0].Character,
+    'huge character saturated non-negative');
   CheckTrue(LspParseInlayHints('', H), 'empty string legal');
 end;
 
