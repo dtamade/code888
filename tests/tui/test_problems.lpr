@@ -184,6 +184,13 @@ begin
     '/home/a+b.pas', 'plus stays literal');
   CheckTrue(EditorProblemUriToPath('file:///home/a%2Bb.pas') =
     '/home/a+b.pas', 'percent plus');
+  { 审计 L1#20：URI scheme 按 RFC 大小写不敏感，且与 locations/edits 的
+    URI→路径解析器同口径（那两处已用 LowerCase）。旧实现大小写敏感会让
+    FILE:// 退化成空路径、面板改显示 URI 原串。 }
+  CheckTrue(EditorProblemUriToPath('FILE:///home/a%20b.pas') =
+    '/home/a b.pas', 'uppercase scheme accepted');
+  CheckTrue(EditorProblemUriToPath('File://localhost/tmp/x.pas') =
+    '/tmp/x.pas', 'mixed-case scheme + localhost');
 
   P := Default(TEditorProblem);
   P.Uri := kUriA;

@@ -5567,6 +5567,14 @@ begin
   CheckFalse(EditorCommentToggleLines('   '#10'  ', '//', LOut),
     'whitespace only no-op');
   CheckFalse(EditorCommentToggleLines('a', '', LOut), 'empty prefix no-op');
+  { 审计 L1#16：首行为空时旧 AppendLine 用 LOut<>'' 当首行标志会吞掉
+    该空行（''#10'b' → '// b'，丢了开头的换行）。空行必须逐字节保真。 }
+  CheckTrue(EditorCommentToggleLines(''#10'b', '//', LOut),
+    'leading empty line toggles');
+  CheckEqual(#10'// b', LOut, 'leading empty line preserved');
+  CheckTrue(EditorCommentToggleLines('a'#10''#10'b', '//', LOut),
+    'middle empty line toggles');
+  CheckEqual('// a'#10#10'// b', LOut, 'middle empty line preserved');
 
   { ③ 块切换：包裹/去包裹/空体/无定界符 }
   CheckTrue(EditorCommentToggleBlock('x', '/*', '*/', LMid), 'block wraps');

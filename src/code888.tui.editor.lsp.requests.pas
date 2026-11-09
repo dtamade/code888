@@ -233,6 +233,7 @@ procedure ClassifyPayload(const APayloadJson: string;
 var
   LDoc: IJsonDocument;
   LRoot, LErr: TJsonValue;
+  LRaw: Int64;
 begin
   AKind := lpkMalformed;
   ACode := 0;
@@ -255,7 +256,16 @@ begin
   if not LErr.ObjectGet('code').IsInt then
     Exit;
   AKind := lpkError;
-  ACode := Integer(LErr.ObjectGet('code').AsInt);
+  { JSON-RPC error.code 是 Int64（标准值为小负整数）。Integer(AsInt)
+    对 >2^31 会回绕（2^32→0 伪装「无错误码」、2^31→负极大）。
+    双向饱和到 Integer 界，负数保真（标准 -32601/-32001/-32800 原样）。 }
+  LRaw := LErr.ObjectGet('code').AsInt;
+  if LRaw > High(Integer) then
+    ACode := High(Integer)
+  else if LRaw < Low(Integer) then
+    ACode := Low(Integer)
+  else
+    ACode := Integer(LRaw);
   AMessage := JsonText(LErr.ObjectGet('message'));
 end;
 

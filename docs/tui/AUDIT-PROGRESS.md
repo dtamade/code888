@@ -9,7 +9,7 @@
 
 - 起点 main: `040a2136`（2026-11-09）
 - 工作分支: `feat/tui-editor-t32-20261108`（短命，每刀即合）
-- 覆盖: **15 / 37**（**L0 15/15 完成**，继续 L1 #16）
+- 覆盖: **20 / 37**（**L0 15/15 + L1 5/5 完成**，继续 L2 #21）
 - 跨层待办（不提前动别层文件，按序到该单元时处理）：
   1. **L2 #26 `code888.tui.lsp.bridge.pas` 824 行 >800，是唯一仍未纳入结构门的超限单元**（#2 已补 complete/find/session.editor 三个）。
   2. **`Integer(...AsInt)` Int64 截断是跨单元系统性模式**：#3/#8/#10/#11/#13 已修；剩余分布 `lsp.actions`/`lsp.edits`/`lsp.requests`(L1) 等，逐文件到时必须实测是否回绕成错误坐标/负索引并饱和钳制。
@@ -20,7 +20,7 @@
 | 层 | 单元数 | 累计 | 状态 |
 |---|---:|---:|---|
 | L0 纯叶（无内部依赖） | 15 | 15 | **15/15 完成** |
-| L1 | 5 | 20 | 未开始 |
+| L1 | 5 | 20 | **5/5 完成** |
 | L2 | 6 | 26 | 未开始 |
 | L3 | 4 | 30 | 未开始 |
 | L4 | 1 | 31 | 未开始 |
@@ -55,11 +55,11 @@
 
 | # | 单元 | 状态 | 结论 / 证据 |
 |---:|---|:---:|---|
-| 16 | `code888.tui.editor.doc.pas` | [ ] | |
-| 17 | `code888.tui.editor.lsp.complete.pas` | [ ] | |
-| 18 | `code888.tui.editor.lsp.edits.pas` | [ ] | |
-| 19 | `code888.tui.editor.lsp.requests.pas` | [ ] | |
-| 20 | `code888.tui.editor.problems.pas` | [ ] | |
+| 16 | `code888.tui.editor.doc.pas` | [x][!] | 634 行 L1 纯判据层；被 12 个单元消费；编码/EOL/BOM 全委托 `editor.encoding` + `shared.text` 单源，缩进/注释切换/脏态机/外部回退均为纯函数；`FileShapeEncodeChecked` 的 GBK/Latin-1 失败回落 UTF-8 无损字节正确。**修 1 个真 bug**：`EditorCommentToggleLines` 内层 `AppendLine` 用 `LOut <> ''` 当首行标志，首行为空时吞掉该空行（探针 `''#10'b'` → `// b`，丢开头 LF）。改独立 `LFirstLine: Boolean` 标志，零新依赖；2000 行性能实测 s/10 次（非逐键热路径），按「不机械重构」不换 builder。证据：红测 `expected "\n// b" actual "// b"` → 绿 106/106；负控恢复旧判据精确红 → 还原绿；探针修复后首行/中间空行逐字节保真；影响面 editor-commands 7/7、functional 8/8、diagnostics 8/8、结构门/docs/diff 全绿 |
+| 17 | `code888.tui.editor.lsp.complete.pas` | [x][!] | 464 行 L1 纯特性叶；复用 `editor.complete` 三档类型 + core JSON，snippet 占位符降级/去重键缓存/预分配都已优化过，头注释明确与 requests 编排分层。**修 1 个真性能缺陷**：`EditorLspCompletionParse` 用 `ArrayGet(LI)` O(n²) 且**达 AMax 后仍逐条完整 `ItemToEntry`**，探针 5000 条结果（AMax=200）实测 1946ms/10 次≈195ms/次（补全每次触发都跑，可感知卡顿）。复用 core `ArrayFirst/ArrayNext` 游标 + 达帽后按剩余数批量计 DroppedItems 提前 Break；小辅助数组（triggerChars / documentation）按「不机械重构」保留索引循环。证据：修复后 97ms/10（≈20×），`kept=200 dropped=4800` 语义不变、门测 7/7；负控退化后 1849ms 且帽失效单测红 → 还原 68ms/7-7绿；影响面 complete-candidates 6/6、functional 8/8、audit 3/3、wiring 6/6、结构门/docs/diff 全绿 |
+| 18 | `code888.tui.editor.lsp.edits.pas` | [x][!] | 769→787 行 L1 纯模型（WorkspaceEdit/TextEdit→提案，rename/format/codeAction 共用）；复用 diagnostics 的 `EditorDiagnosticByteOfLineText` 单源做 UTF-16→字节，冲突/版本/重叠/帽完备。**核验「UriToPath 重复」**：与 locations 逐字同形，但源码注释明确记录「两叶各自 10 行比引依赖更清晰、可独立门测」的裁决 → 保留，不机械重构。**修 1 个高危真缺陷**：`RangeStartByte/RangeEndByte` 的 4 处 `Integer(AsInt)` 让 `line=2^32/2^31` 回绕成 `startByte=0`，编辑提案会把「第 4 亿行」的修改**静默应用到文件开头**（会改坏用户数据）；探针实锤。加私有 `ClampLspCoord` 饱和钳制（与各 L0 叶同款、不跨单元引依赖）。证据：红测 `expected 18 actual 0` → 绿 7/7；负控精确红 → 还原绿；探针修复后 `startByte=11`（探针文末）/门测 18（`kTextA` 文末）；影响面 actions 7/7、actions-wiring 9/9、functional 8/8、docs 计数 3859→3860、结构门/diff 全绿 |
+| 19 | `code888.tui.editor.lsp.requests.pas` | [x][!] | 735→745 行 L1 请求编排纯模型（9 特性单槽/gen/id/stale/有界泵）；头注释明确与 client 请求表分层、不建第二张表，`ClassifyPayload` 单次 JsonParse 三态分类，`Poll` 按需增长已优化，被 8 个单元依赖。**修 1 个完整性缺陷**：`ClassifyPayload` 的 `Integer(AsInt)` 让非标 server 的 `error.code=2^32→0`（伪装无错误码）。改**双向饱和**（保留标准负码 -32601/-32001/-32800 原样，正值钳 High(Integer)、负超界钳 Low(Integer)）；与其它叶的单向 helper 不同，因 JSON-RPC code 允许负数。证据：红测 `expected 2147483647 actual 0` → 绿 8/8；负控精确红 → 还原绿；影响面 8 门（audit 3/3、functional 8/8、wiring 6/6、hover-state 8/8、overlay-state 5/5、reference-state 8/8、signature-wiring 6/6、actions-wiring 9/9）全绿；结构门/docs/diff 绿 |
+| 20 | `code888.tui.editor.problems.pas` | [x][!] | 438→441 行 L1 问题面板纯模型；复用 core `Sort<T>`/`PercentDecode`/`ExtractFileName` + diagnostics 单源，按组遍历避免 O(n²)、有序检测跳过排序、同 URI 只 decode 一次（已充分优化），门测 4 腿含导航环绕/URI/文本/空 store。**修 1 个框架一致性缺陷**：`EditorProblemUriToPath` 的 `file://` 前缀判断大小写敏感，而 #9 `locations` / #18 `edits` 的同类解析器已用 `LowerCase`；URI scheme 按 RFC 大小写不敏感，`FILE://` 会退化成空路径、面板改显示 URI 原串。统一为 `LowerCase` 判前缀（只作用于 scheme）。证据：红测 `uppercase scheme accepted` → 绿 4/4；负控恢复大小写敏感精确红 → 还原绿；影响面 diagnostics 8/8、reference-state 8/8、functional 8/8、结构门/docs/diff 全绿 |
 
 ## L2（6）
 

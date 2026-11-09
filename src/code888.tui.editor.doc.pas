@@ -493,12 +493,15 @@ function EditorCommentToggleLines(const AText, APrefix: string;
 var
   LPos, LNext, LIndent, LNonBlank, LCommented: Integer;
   LLine, LOut, LBody: string;
-  LStrip: Boolean;
+  LStrip, LFirstLine: Boolean;
 
   procedure AppendLine(const ALineOut: string);
   begin
-    if LOut <> '' then
+    { 独立首行标志，不能用 LOut<>'' 代替：首行内容为空时该判据失效，
+      会把开头的空行整个吞掉（''#10'b' → '// b'）。 }
+    if not LFirstLine then
       LOut := LOut + #10;
+    LFirstLine := False;
     LOut := LOut + ALineOut;
   end;
 
@@ -534,6 +537,7 @@ begin
 
   { 第二遍：按判定改写 }
   LOut := '';
+  LFirstLine := True;
   LPos := 1;
   while LPos <= System.Length(AText) + 1 do
   begin

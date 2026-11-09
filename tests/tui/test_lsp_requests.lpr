@@ -543,6 +543,18 @@ begin
   CheckFalse(EditorLspParseError('{"error":{"message":"x"}}', LCode, LMsg),
     'error needs code');
   CheckFalse(EditorLspParseError('{bad json', LCode, LMsg), 'bad json error');
+  { 审计 L1#19：JSON-RPC error.code 标准是小整数，但非标 server 可发
+    Int64 大值；旧 Integer(AsInt) 让 2^32→0 伪装成「无错误码」。
+    诊断字段应饱和钳到 Integer 界，不静默归零。 }
+  CheckTrue(EditorLspParseError(
+    '{"error":{"code":4294967296,"message":"huge"}}', LCode, LMsg),
+    'huge error code parsed');
+  CheckEqual(Int64(MaxInt), Int64(LCode), 'huge error code saturated');
+  CheckEqual('huge', LMsg, 'huge error message kept');
+  CheckTrue(EditorLspParseError(
+    '{"error":{"code":2147483648,"message":"wrap"}}', LCode, LMsg),
+    'int32 wrap error code parsed');
+  CheckEqual(Int64(MaxInt), Int64(LCode), 'wrapped error code saturated');
   CheckTrue(EditorLspPayloadWellFormed('null'), 'null wellformed');
   CheckTrue(EditorLspPayloadWellFormed('[]'), 'array wellformed');
   CheckTrue(EditorLspPayloadWellFormed('{"a":1}'), 'object wellformed');

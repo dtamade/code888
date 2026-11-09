@@ -130,6 +130,24 @@ begin
     Result := '';
 end;
 
+{ LSP uinteger 落在 JSON number（Int64）。Integer(AsInt) 会在 >2^31 时回绕：
+  line=2^32→0 / 2^31→负极大→钳 0，编辑提案会把「第 4 亿行」的修改静默
+  应用到文件开头（改坏用户数据）。饱和钳到 [0, High(Integer)]，越界大值
+  经 TextPositionToByte 落到文末字节；负数/畸形归 0。与 diagnostics /
+  lsp.hover / lsp.semantics / lsp.symbols / navstate 各叶同款私有 helper，
+  刻意不跨单元引依赖（两叶各自 3 行、可独立门测，见 UriToPath 裁决）。 }
+function ClampLspCoord(const AV: TJsonValue): Integer;
+var
+  L: Int64;
+begin
+  L := AV.AsInt;
+  if L <= 0 then
+    Exit(0);
+  if L > High(Integer) then
+    Exit(High(Integer));
+  Result := Integer(L);
+end;
+
 function HexVal(ACh: Char): Integer;
 begin
   case ACh of
@@ -258,9 +276,9 @@ begin
   LLine := 0;
   LChar := 0;
   if LStart.ObjectHas('line') then
-    LLine := Integer(LStart.ObjectGet('line').AsInt);
+    LLine := ClampLspCoord(LStart.ObjectGet('line'));
   if LStart.ObjectHas('character') then
-    LChar := Integer(LStart.ObjectGet('character').AsInt);
+    LChar := ClampLspCoord(LStart.ObjectGet('character'));
   if LLine < 0 then
     LLine := 0;
   if LChar < 0 then
@@ -290,9 +308,9 @@ begin
   LLine := 0;
   LChar := 0;
   if LEnd.ObjectHas('line') then
-    LLine := Integer(LEnd.ObjectGet('line').AsInt);
+    LLine := ClampLspCoord(LEnd.ObjectGet('line'));
   if LEnd.ObjectHas('character') then
-    LChar := Integer(LEnd.ObjectGet('character').AsInt);
+    LChar := ClampLspCoord(LEnd.ObjectGet('character'));
   if LLine < 0 then
     LLine := 0;
   if LChar < 0 then

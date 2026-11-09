@@ -329,8 +329,8 @@ function EditorLspCompletionParse(const AResultJson: string;
   AMax: Integer): TEditorLspCompletionParse;
 var
   LDoc: IJsonDocument;
-  LRoot, LItems: TJsonValue;
-  LI, LN: Integer;
+  LRoot, LItems, LItem: TJsonValue;
+  LI, LN, LTotal: Integer;
   LEntry: TEditorCompletionEntry;
 begin
   Result.Items := nil;
@@ -372,22 +372,30 @@ begin
     Exit;
   end;
 
+  { 复用 core ArrayFirst/ArrayNext O(1) 顺序游标（ArrayGet(I) 每步从表头
+    走是 O(n²)）。达 AMax 后**只计数剩余元素、不再逐条 ItemToEntry**：
+    5000 条结果（AMax=200）实测 1946ms/10 次，绝大部分耗在把 4800 条
+    注定丢弃的 item 完整解析一遍。 }
+  LTotal := Integer(LItems.ArrayLen);
   LN := 0;
-  for LI := 0 to Integer(LItems.ArrayLen) - 1 do
+  LItem := LItems.ArrayFirst;
+  for LI := 0 to LTotal - 1 do
   begin
-    if not ItemToEntry(LItems.ArrayGet(UInt32(LI)), LEntry) then
-    begin
-      Inc(Result.DroppedItems);
-      Continue;
-    end;
     if LN >= AMax then
     begin
+      Inc(Result.DroppedItems, LTotal - LI);
+      Break;
+    end;
+    if not ItemToEntry(LItem, LEntry) then
+    begin
       Inc(Result.DroppedItems);
+      LItem := LItem.ArrayNext;
       Continue;
     end;
     SetLength(Result.Items, LN + 1);
     Result.Items[LN] := LEntry;
     Inc(LN);
+    LItem := LItem.ArrayNext;
   end;
 end;
 

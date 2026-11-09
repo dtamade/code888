@@ -337,7 +337,10 @@ var
   LSlash: Integer;
 begin
   Result := '';
-  if System.Copy(AUri, 1, 7) <> 'file://' then
+  { URI scheme 按 RFC 大小写不敏感；与 locations/edits 的 file:// 解析器
+    同口径用 LowerCase 判前缀（只作用于 scheme，不动 path 的大小写）。 }
+  if (System.Length(AUri) < 7) or
+    (LowerCase(System.Copy(AUri, 1, 7)) <> 'file://') then
     Exit;
   LRest := System.Copy(AUri, 8, MaxInt);
   if System.Length(LRest) < 1 then

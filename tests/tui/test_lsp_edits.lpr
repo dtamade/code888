@@ -328,6 +328,35 @@ end;
 
 { ── ⑥ 便捷函数边界 ── }
 
+procedure TestOversizedCoordinates;
+var
+  L: TLookup;
+  P: TEditorLspProposal;
+begin
+  L := TLookup.Create;
+  try
+    L.Add(kPathA, kTextA, 1);
+    { 审计 L1#18：LSP uinteger 是 Int64，旧 Integer(AsInt) 回绕让
+      line=2^32/2^31 变成 0，编辑提案会把「第 4 亿行」的修改静默应用到
+      文件开头（会改坏用户数据）。必须饱和钳到文末字节。 }
+    CheckTrue(LspParseWorkspaceEdit(
+      '[{"range":{"start":{"line":4294967296,"character":0},'
+      + '"end":{"line":4294967296,"character":0}},"newText":"X"}]',
+      kUriA, @L.GetText, @L.GetVersion, P), 'huge line parsed');
+    CheckTrue(P.Conflict = elcNone, 'huge line no conflict');
+    CheckEqual(Int64(System.Length(kTextA)),
+      P.Files[0].Edits[0].StartByte, 'huge line clamps to EOF');
+    CheckTrue(LspParseWorkspaceEdit(
+      '[{"range":{"start":{"line":2147483648,"character":0},'
+      + '"end":{"line":2147483648,"character":0}},"newText":"X"}]',
+      kUriA, @L.GetText, @L.GetVersion, P), 'int32 wrap line parsed');
+    CheckEqual(Int64(System.Length(kTextA)),
+      P.Files[0].Edits[0].StartByte, 'wrapped line clamps to EOF');
+  finally
+    L.Free;
+  end;
+end;
+
 procedure TestHelpers;
 var
   P: TEditorLspProposal;
@@ -352,6 +381,7 @@ begin
   T.Test('multi file (T6.3 L5)', @TestMultiFile);
   T.Test('version gate (T6.3 L5)', @TestVersionGate);
   T.Test('rejections (T6.3 L5)', @TestRejections);
+  T.Test('oversized coordinates clamp (audit L1#18)', @TestOversizedCoordinates);
   T.Test('helpers (T6.3 L5)', @TestHelpers);
   if not T.Run then
     Halt(1);
