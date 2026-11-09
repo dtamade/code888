@@ -49,6 +49,10 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
    - `~/projects/codex`  
    - `~/projects/opencode`  
    - `~/projects/grok-build`  
+   - `~/projects/deepseek-harness`（第四家，2026-11-09 加入）
+   前 3 家为原固定对照；deepseek-harness 是 `everything-is-a-plugin`（Cordis）
+   内核 + 事件溯源 + 性能预算门的新形态，主题覆盖见 `reference-codebases.md` §1.1。
+   某主题若某家明显无材料，须写明「该仓 N/A + 理由」，不得默不作声只抄一家。
 2. **比较**至少：问题切分、数据真源、UX 流程、失败/取消语义、可测性。  
 3. **选择最好的设计**写入 code888 CONTRACT / Dn——可以是一家为主、多家折中、或自创更优；**禁止**无对照就拍脑袋定型。  
 4. 在 ARCHITECTURE 或 CONTRACT 用**短表/短段**写清：借鉴了什么、拒绝了什么、为何更适合 Pascal + nextpas.core。  
@@ -57,7 +61,7 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 细则与主题索引：[`reference-codebases.md`](./reference-codebases.md)。  
 开工入口：根目录 [`AGENTS.md`](../AGENTS.md)。
 
-**对照侧重（2026-08-17 用户裁决）**：性能与 UI 体验维度**优先向 grok-build 借鉴**（体验最佳实证：性能 + UI），其余维度仍三家择优——比较顺序建议 `grok-build → codex/opencode`；写对照结论时注明「性能/UI 维度锚 grok-build」。
+**对照侧重（2026-08-17 用户裁决）**：性能与 UI 体验维度**优先向 grok-build 借鉴**（体验最佳实证：性能 + UI），其余维度仍四家择优——比较顺序建议 `grok-build → codex/opencode → deepseek-harness`；写对照结论时注明「性能/UI 维度锚 grok-build」。**性能预算门的形式**（机器缩放 / 预算即门禁 / 失败不放宽）另锚 deepseek-harness `benchmarks/`，与 grok 的「UI 体验」侧重互补，见 `reference-codebases.md` §1.1。
 
 **冲突裁决：**
 
@@ -65,7 +69,7 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 |------|------|
 | 对照仓 UX vs **core 能力边界** | **core + 反哺**；不在 code888 第二套引擎 |
 | 对照仓 API 形状 vs **已冻结 CONTRACT/Dn** | **CONTRACT/Dn**（改决策须显式修订） |
-| 三家互斥 | **择优**并文档化理由；默认不「三家平均糊弄」 |
+| 四家互斥 | **择优**并文档化理由；默认不「四家平均糊弄」 |
 
 ### 0.4 TUI 高级感量化基准（旗舰，索引不复制数）
 
@@ -79,7 +83,7 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 
 1. **旗舰标准**：关键路径按一流 agent 产品做设计，不降级成脚本壳。  
 2. **底座唯一**：IO/网络/终端/git/配置解析 → 只 `uses nextpas.core.<facade>`；**禁止**引用 FPC RTL（Classes.TStream、SysUtils、System. 等）作为 app 代码路径（豁免：FPC 编译器固有内建 `System.Length/Copy/SetLength/Pos` 等非 `uses` 调用，见 `nextpas-core-bridge.md` §2.2.1；门禁按剥离注释与字面量后的 `uses` 口径判定）。stream_adapter 存在于 core 内；code888 不得作为公开依赖使用。  
-3. **多仓对照择优**：关键设计执行 §0.3（codex / opencode / grok-build）。  
+3. **多仓对照择优**：关键设计执行 §0.3（codex / opencode / grok-build / deepseek-harness）。
 4. **按模块开发（强制）**：一次主攻 **一个** registry 模块；CONTRACT → 实现 → 模块门测 → 再动下一模块。产品 Phase 只是多模块增量的**验收打包**，不是跨目录撒代码的借口。节奏见 [`plans/ROADMAP.md`](./plans/ROADMAP.md) §1。  
 5. **模块划分合理**：每层只暴露契约；补丁不跨模块塞逻辑；依赖只朝内。  
 6. **文档先行**：`README` + `CONTRACT` + `ARCHITECTURE`（体例可参考 core）。  
@@ -101,7 +105,7 @@ code888/
 │   ├── design-conventions.md  # 本文件
 │   ├── module-registry.md     # 模块 owner、依赖、truth level
 │   ├── nextpas-core-bridge.md # ★ 唯一底座：core 路径与反哺
-│   ├── reference-codebases.md # ★ 设计对照：codex / opencode / grok-build
+│   ├── reference-codebases.md # ★ 设计对照：codex / opencode / grok-build / deepseek-harness
 │   ├── architecture/
 │   │   └── overview.md        # 五平面总图
 │   ├── protocol/
@@ -149,6 +153,7 @@ code888/
 ~/projects/codex/             ← ★ 设计对照（非依赖）
 ~/projects/opencode/          ← ★ 设计对照（非依赖）
 ~/projects/grok-build/        ← ★ 设计对照（非依赖）
+~/projects/deepseek-harness/  ← ★ 设计对照（非依赖，2026-11-09 加入第四家）
 ```
 
 - **写代码只认** [`nextpas-core-bridge.md`](./nextpas-core-bridge.md)  

@@ -2,9 +2,11 @@
 
 > AGENTS.md §0.3 强制：关键设计必须打开、比较、择优。本文件是**架构层**
 > 的三仓对照单源；`docs/reference-codebases.md` §3.x 是**逐刀设计点**的对照。
-> 对照对象固定，实现不 `uses` 这些仓。数据来源：三仓本地工作树只读勘探
-> （opencode @237a8470 / grok-build workspace / codex-rs 156 crate）+ 本仓
-> `src/` 实测行数。结论只讲架构，不讲语言优劣。
+> 对照对象固定，实现不 `uses` 这些仓。数据来源：四仓本地工作树只读勘探
+> （opencode @237a8470 / grok-build workspace / codex-rs 156 crate /
+> deepseek-harness @fcc0ad46）+ 本仓 `src/` 实测行数。结论只讲架构，不讲语言优劣。
+> **2026-11-09 修订**：加入第四家 deepseek-harness 后，§3「三家都没做好显式
+> 状态机」被推翻（它有完整 `Phase` union），已在 §6 更正。
 
 ## 0. 规模与形态（先别被数字骗）
 
@@ -58,7 +60,7 @@ crate 是生成产物且放任 507 个千行文件，opencode 领域内核拆得
 | grok-build | `PromptOrigin::policy()` 七维输入策略（谁触发了这个 turn） | **高** | 本仓 turn 输入来源靠 session 相位 + 队列拼，没做成强类型 |
 | grok-build | `RetryDecision` 细分恢复动作（脱图/重建client） | 中 | 见 §1.2 差距 |
 | grok-build | sans-IO dispatch（前端可 headless、无 tokio 可测） | **最高** | 直击本仓 TUI 上帝对象痛点 |
-| 三家 | `enum TurnPhase` 显式状态机 | **三家都没做好**（codex 无、grok 无、opencode 用 Outcome 6 态最接近） | **这是 code888 能反超的架构点**：若做成显式 FSM + 契约门，就是三家都没有的旗舰形态 |
+| 三家 | `enum TurnPhase` 显式状态机 | **前三家都没做好**（codex 无、grok 无、opencode 用 Outcome 6 态最接近）；**但 deepseek-harness 做到了**（§6 更正） | **这是 code888 能对齐的最优形态，不是「三家都没有」的空白**：把 `runtime.turn.pas` 做成显式 FSM + 契约门 |
 
 ## 3. 三家共同的伤病（code888 必须避免，且已有纪律正对）
 
@@ -85,11 +87,13 @@ Pascal 单体**没有 Rust/Effect 类型系统兜底**，所以唯一能赢的�
 
 ### 三个能正面打的架构高地（按价值排序）
 
-1. **显式 turn 状态机 + 可验证的取消/持久化契约**（三家都没做好）
+1. **显式 turn 状态机 + 可验证的取消/持久化契约**（对齐 deepseek-harness 已做到的形态）
    把 `runtime.turn.pas` + `tui.runtimeport` 的相位收敛成 `TTurnPhase` enum，
-   借鉴 opencode `Outcome` 6 态 + `uninterruptibleMask` 语义，用「哪段写必须落盘」
-   的负控门固化。产出 = `docs/runtime/CONTRACT.md` 相位表 + 崩溃矩阵扩到每个相位。
-   **这是「Pascal 界旗舰 runtime」最硬的差异化**：别人靠类型，我们靠门。
+   借鉴 deepseek `Phase` union（每相位带 AbortController + turn/end 必落）与
+   opencode `uninterruptibleMask` 语义，用「哪段写必须落盘」的负控门固化。
+   产出 = `docs/runtime/CONTRACT.md` 相位表 + 崩溃矩阵扩到每个相位。
+   **注意**：这不再是「三家都没有」的空白，而是「对齐第四家最优、并用门证明
+   比它更严」——别人靠类型/插件，我们靠门。
 
 2. **sans-IO 前端边界，拆掉 TUI 上帝对象**（grok-build 独门，直击本仓最大伤口）
    `tui.session.editor.pas`(6217)/`session.pas`(4380) 收敛成
@@ -110,10 +114,88 @@ Pascal 单体**没有 Rust/Effect 类型系统兜底**，所以唯一能赢的�
 - 不在 Linux per-command 沙箱上跟风三家（它们都薄，要做得做对，单独立项）
 - 不因为「三家都有」就抄它们的隐式状态机与巨文件
 
-## 5. 一句话
+## 5. 一句话（2026-11-09 四家版）
 
-**别跟三家比谁拆得多、谁接得多——比谁的不变量能被门证明。**
-code888 已经有「五面 verify + 崩溃矩阵 + 发布门」这张别人没有的牌；
-下一版架构主轴就是把它推到 **turn 状态机** 与 **sans-IO 前端** 两个
-三家共同薄弱处，用 Pascal 单体的纪律（CONTRACT + 失败优先 + 负控）
-做出 Rust/Effect 项目靠类型做不出的可验证性。
+**别跟四家比谁拆得多、谁接得多——比谁的不变量能被门证明。**
+code888 已经有「五面 verify + 崩溃矩阵 + 发布门」这张牌；deepseek-harness
+证明「显式 FSM + 事件溯源 + 性能预算门」是可达的最优形态（不是空白），
+所以下一版主轴 = **对齐它的架构思想、用门做得比它更严**：turn 状态机、
+sans-IO 前端、性能预算门，全部用 Pascal 单体的纪律（CONTRACT + 失败优先 +
+负控）落成可验证证据。
+
+## 6. 对照 D — deepseek-harness（第四家，2026-11-09 加入）
+
+> 落点 `/projects/deepseek-harness`（= `~/projects/…`，同一 inode），
+> HEAD `fcc0ad46`（2026-11-04 `dsh 0.2.2-rc.1`，developer preview）。
+> pnpm/TS monorepo，**379 package**、2 万文件、43 个千行 TS（多为生成物）。
+> 架构形态与前三家都不同：**没有内核**，只有 vendored Cordis DI/事件总线 +
+> 可逆插件组合 + 事件溯源 session + 性能预算门。
+
+### 6.1 三个独有思想（前三家都没有的）
+
+1. **「注册 = 可逆 effect」的零特权内核（spatiotemporal composability 落地）**
+   `vendor/cordis/src/service.ts:11` `Service` 注册即 `ctx.reflect.provide`，
+   fiber 卸载自动反注册；`context.ts:121` `isolate()` 是空间域、effect 生命周期
+   是时间域；`inject` 服务消失 → 依赖方自动卸载重载（`docs/cordis-tutorial/03-services.md:44`）。
+   `packages/bundle/base/cordis.patch.yml:1-548` 用 `!!js` 条件行让整个产品树
+   可 patch，**连 `AgentLoop extends Service` 都是可替换插件**
+   （`packages/core/agent-loop/src/index.ts:290`）。前三家有扩展点，没有这层
+   统一的可逆语义。
+2. **「Model-visible ⟺ logged」架构级不变量 + 显式 turn FSM**
+   `packages/core/agent-loop/src/agent.ts:53-61` `Phase` union
+   （idle/maintenance/running 各带 `AbortController`）+ `:326-433`
+   `finally` 必落 `turn/end`（带 `TurnEndReason`）+ `ToolCallRecovery` 补写
+   悬空 tool call；`docs/architecture.md:124-132` 任何进模型请求的东西必须能
+   从 append-only `SessionEvent` 日志重建，`assistant/attempt` 保留失败尝试
+   不进历史；不可变 `session.vN.jsonl[.zstd]` 世代 + 相邻迁移 + 类型 SHA-256
+   指纹 + `repair.ts:29-38` 崩溃补写。**这直接推翻本文 §3 的旧结论**：
+   显式状态机不再是「三家共同薄弱」，而是第四家已做好的最优形态。
+3. **性能做成带机器缩放的 CI 预算门**
+   `benchmarks/AGENTS.md:1-18` repository-level performance gates；
+   `support/scaling-report.ts:1-38` `ms × (cpuScore 比 + ioLatency 比)` 缩放 +
+   `BenchmarkCase{id,measures,affects}` 强制元数据；`machine-profiles.ts:30-48`
+   17 个机器画像；`recordTimings`/`recordPeakMemory` 先记录后断言；
+   4g/8g swapless cgroup 内存复测；`vitest.bench.config.ts:10-11` **预算永不因
+   失败放宽**；HTML 报告产物。前三家要么没有系统性能门，要么是裸数字。
+
+### 6.2 对 code888 的对照价值（择优，不全套抄）
+
+| 值得抄 | 真源 | 落地形态 |
+|---|---|---|
+| **可逆注册 + 三角色能力缝** | `docs/architecture.md:136-142` Service Definition/Provider/Consumer + register 返回 disposer | Pascal 用「接口 + 注册表 + 显式 teardown」收口扩展点，避免到处 `if mode=…`；换 provider 时 Bash/PTY/LSP 一起搬走 |
+| **显式 Phase union + 取消传播契约** | `agent.ts:53-61,161-196`、`architecture.md:114`（取消发生在 prepare 阶段则 system/users 都不提交） | 对齐 §4 高地①：本仓 `runtime.turn.pas` 做成 `TTurnPhase`，配「哪段写必须落盘」负控门 |
+| **结构化失败码 + 重试策略独立成插件** | `llm/llm/src/error.ts:13-51` `HarnessError.code` 机器可路由（禁解析 message）+ `retry-policy.ts:14-54` 码表 + `dsh-llm-retry` 挂在 `agent/request-error` waterfall | 对齐 §4 高地③：把 R918 布尔分类升级为 `TRecoveryDecision` tagged enum，重试不写进 loop |
+| **性能预算门的形式** | `benchmarks/` 全套 | 本仓 `bench-check` 已有 33 门 + T-17 重标定纪律；补「机器缩放系数 + 先记录后断言 + 失败不放宽」的形式，不照搬 17 画像/cgroup 的复杂度 |
+| **「Model-visible ⟺ logged」门化** | `architecture.md:124-132` | 本仓 `session verify` 五面 + `replay --verify` 已是同族；把它抬成架构级不变量写进 `docs/session/CONTRACT.md` |
+
+### 6.3 最该避免（它的官僚主义与水分）
+
+- **规则/文档/门禁膨胀**：AGENTS.md 189 行、docs 83 文件、~100 个 `verify-*`
+  脚本、370 份强制 `Known Limitations`、10408 行生成 api-catalog、7312 行
+  依赖 catalog。抄「单源 + 门测」即可，别抄这个密度。
+- **别把「379 包」当模块化成功**：同时仍有 43 个千行文件、core 里
+  `session/index.ts` 1475 / `pipeline.ts` 771、61 个 experimental 包、
+  Cordis V1–V27 本地 patch（rc 框架不稳）。粒度细 ≠ 内聚。
+- **别照抄它的 benchmark 复杂度**：起步只需「关键路径带预算 + 先记录后断言 +
+  失败即红」，17 画像 + cgroup 是后期产物。
+
+### 6.4 明显可打 / 半成品
+
+- developer preview / `0.2.2-rc.1`，README 自认「THERE WILL BE COMPATIBILITY-BREAKING CHANGES」；Cordis 是 rc + 27 条 fork patch。
+- **BENCHMARK.md 名实错位**：只有 3 行、只教起 `jsonrpc-agent`，`benchmarks/`
+  实为**性能回归门**，没有 agent 能力/任务成功率评测 —— 对 code888「门即验收」只能借形式，不能当能力验收样板。
+- 多厂商半成品：`llm-pi-ai` dormant mounted 零路由（`cordis.patch.yml:128-136`），
+  Bedrock/Vertex/Azure/Codex 明确不支持；默认只有 DeepSeek 自家两条路由。
+- 各包自认缺口：`architecture.md:126` 结算前进程硬挂丢 attempt stream、
+  `contracts.ts:30-34` 同进程工具无法硬杀、`compaction-basic/README.md:12`
+  不能压 system prompt/tools/prefix/巨大单 tool call、api-gateway 跨进程丢 cause chain。
+- native/ 是 C + 预编译二进制（`landlock-run` 静态可执行 + flock FFI），python/ 是
+  SDK wheel（NDJSON-RPC over stdio 驱动子进程），不是 Rust 原生层。
+
+### 6.5 对 §4 战略的修订
+
+- 高地① 从「三家空白、可反超」改为「**对齐第四家最优、用门做得更严**」。
+- 新增第四个可打面：**性能预算门形式化**（机器缩放 + 先记录后断言 + 失败
+  不放宽），与 code888 已有 `bench-check`/T-17 纪律自然衔接，成本最低。
+- §0/§3 的「三家」措辞按本节的四家口径读；`reference-codebases.md` §1.1
+  是第四家的主题索引单源。

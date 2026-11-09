@@ -16,10 +16,34 @@
 | **对照 A** | `~/projects/codex` | **否** | **是** |
 | **对照 B** | `~/projects/opencode` | **否** | **是** |
 | **对照 C** | `~/projects/grok-build` | **否** | **是** |
+| **对照 D** | `~/projects/deepseek-harness` | **否** | **是**（2026-11-09 加入） |
 
-三家对照默认**都要看**；若某主题一家明显无材料，文档写明「该仓 N/A + 理由」，不得默不作声只抄一家。
+四家对照默认**都要看**；若某主题某家明显无材料，文档写明「该仓 N/A + 理由」，不得默不作声只抄一家。
 
-**对照侧重（2026-08-17 用户裁决）**：**性能与 UI 体验维度以 grok-build 为锚优先借鉴**——code888 的性能硬目标本就是「TUI 渲染/感知性能超过 grok-build」（[`tui/PERFORMANCE.md`](./tui/PERFORMANCE.md) 硬目标 + §4 实测多处超越），UI 交互细节优先向 grok-build 对齐（用户实证：体验最佳）；其余维度（权限/并发/安全/持久化/协议等）仍三家择优。grok-build UI/性能借鉴面清单见 §3.2 附表；差距刀序以 ROADMAP §8 登记为准。
+### 1.1 对照 D — deepseek-harness（第四家，2026-11-09）
+
+- 落点：`/projects/deepseek-harness`（= `~/projects/deepseek-harness`，两路径同一 inode）；
+  HEAD `fcc0ad46`（2026-11-04，`dsh 0.2.2-rc.1`，developer preview）。
+- 形态：pnpm monorepo / TypeScript，**379 个 package**、2 万文件；README 自称
+  **everything-is-a-plugin**，内核是 vendored Cordis DI/事件总线（9 包 + V1–V27
+  本地 patch，`vendor/README.md:15-53`）。是**第四种架构形态**，不属前三家任一。
+- 主题锚点（关键设计对照时优先查这些面）：
+
+| 主题 | 真源位置 | 一句话 |
+|---|---|---|
+| 可逆插件 / 能力缝 | `vendor/cordis/src/service.ts:11` `Service` + `context.ts:121` `isolate()` + `AGENTS.md:134`「Registrations are effects」；`packages/bundle/base/cordis.patch.yml:1-548` | 注册=可逆 effect、依赖=加载顺序、profile→bundle→patch 整树可替换，连 `AgentLoop extends Service` 都是插件 |
+| 显式 turn 状态机 | `packages/core/agent-loop/src/agent.ts:53-61` `Phase` union（idle/maintenance/running，各带 AbortController）+ `:326-433` turn/start…turn/end 必落 | **推翻「三家都没做好显式 FSM」的旧结论**：它做得比 opencode `Outcome` 更完整 |
+| 事件溯源硬不变量 | `packages/core/session/src/index.ts:1-7` append-only + `docs/architecture.md:124-132`「Model-visible ⟺ logged」+ `repair.ts:29-38` 崩溃补 tool/result + 不可变 `session.vN.jsonl[.zstd]` 世代 | 与 code888 五面 verify 同族，但把「模型可见即可重建」抬成架构级门 |
+| 结构化失败 / 重试 | `packages/llm/llm/src/error.ts:13-51` `HarnessError.code` + `retry-policy.ts:14-54` 码表 + 独立 `dsh-llm-retry` 插件 | 错误是机器可路由的 code，不是 message 解析；重试策略不写进 loop |
+| 工具流水线 / 沙箱 | `packages/core/tools/src/pipeline.ts` waterfall + `sandbox-local/src/profiles.ts:16-50` bwrap/Landlock/Seatbelt 三后端 | 与 codex 沙箱进程外、本仓 core 门面同族 |
+| **性能预算门** | `benchmarks/AGENTS.md:1-18` + `support/scaling-report.ts:1-38` 机器缩放 + `machine-profiles.ts:30-48` 17 画像 + `vitest.bench.config.ts:10-11`「预算永不因失败放宽」 | **「预算即 CI 门 + 先记录后断言 + 机器无关缩放 + HTML 证据」**，与 code888「门即验收」形式互补（它评时延/内存，不是功能正确性） |
+| 前端解耦 | `packages/api/gateway/src/stream-protocol.ts` WS mux + `packages/sdk/protocol/README.md` NDJSON-RPC over stdio；Web 卡片只从 `session/event` 派生 | 协议面单源，前端可换 |
+
+完整勘探结论（9 维 + 三独门 + 可打点）见 [`ARCHITECTURE-BENCHMARK.md`](./ARCHITECTURE-BENCHMARK.md) §6。
+
+**对照侧重（2026-08-17 用户裁决 + 2026-11-09 补充）**：性能与 UI 体验维度以
+grok-build 为锚优先借鉴；**性能预算门的形式**另锚 deepseek-harness `benchmarks/`
+（机器缩放/预算即门禁/失败不放宽），二者互补；其余维度仍四家择优。
 
 ---
 
@@ -29,7 +53,7 @@
 
 ```text
 1. 界定问题（code888 要解决什么 / 不变量）
-2. 在 codex · opencode · grok-build 定位对应子系统（先 README/docs，再 rg）
+2. 在 codex · opencode · grok-build · deepseek-harness 定位对应子系统（先 README/docs，再 rg）
 3. 列表比较：真源、生命周期、UX、错误/取消、可测性、与 core 可落地性
 4. 择优（或折中/自创更优）→ 写入 CONTRACT / Dn / ARCH「对照结论」
 5. 实现只走 nextpas.core + code888 语义
@@ -64,7 +88,7 @@
 | 拒绝 | …（理由） | …（理由） | …（理由） | … |
 | 旗舰理由 | — | — | — | 为何此形态最优 + core 边界（缺口进反哺队列，不在仓内第二套） |
 
-填表纪律：三家默认都要看，无材料写「N/A + 理由」；拒绝必须写理由；落点为对应模块 CONTRACT 节 + 本表引用。
+填表纪律：四家默认都要看（codex / opencode / grok-build / deepseek-harness），无材料写「N/A + 理由」；拒绝必须写理由；落点为对应模块 CONTRACT 节 + 本表引用。第四家主题索引见 §1.1。
 
 ---
 
