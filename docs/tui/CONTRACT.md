@@ -6518,3 +6518,44 @@ TUI 启动不扫描、无恢复入口、编辑不产生快照、保存不清理�
 `IEditorAiPort` 异步窄口、`timeout|cancelled|unavailable|provider-error|
 too-large` 错误串、结果回填 UI。已达成：入口 ≤1 帧、请求经既有 runtime
 不阻塞 UI、空选区拒绝、大选区帽、默认零配置开销。
+
+## 105. R997 — 性能/手感：修掉自己引入的每拍 1MiB 哈希（2026-11-09）
+
+**实测发现的自身回归**：R995 的 `EditorRecoveryTick` 在 `OnTick` 每拍
+执行 `EditorContentText`（1MiB 整篇引用） + `WyHashStr(1MiB)`，而 2s
+节流判定放在哈希**之后** —— 即节流窗内每拍仍白做一次全篇哈希。真进程
+基准 `editor_probe --hash-cost` 实测单次 ≈615µs；2s 窗按 ~60 拍估算
+≈37ms CPU/2s，直接伤害空闲帧与打字手感。这是「性能/手感」方向里最
+大且确凿的痛点，且是本项目自己引入的。
+
+**修法（判据前置，单一真源）**：
+- 新纯函数 `EditorRecoveryGateOpen(ADirtyKind, ANowMs, ALastMs)`，
+  参数**不含任何内容**，只判「脏态 >0」与「距上次 ≥2s」。
+  `EditorRecoveryShouldSnapshot` 复用它（不再重复时间/脏态判定）。
+- loop `EditorRecoveryTick` 在闸门返回 False 时**直接 Exit**，连
+  `EditorPathText` / `EditorContentText` / `WyHashStr` 都不调用；
+  只有闸门开才取内容、算哈希、判内容去重、原子写。
+- 1MiB 原子写门测改为**3 次取中位**（项目 bench 口径），并保留
+  「单次 >250ms 必红」硬帽；不静默放宽 50ms 阈值。并行编译负载下
+  单次曾抖到 59ms，三次中位稳定达标。
+
+**证据（可重放、可判别）**：
+- `make check-editor-perf` = `editor_probe /dev/null --recovery-gate-bench`：
+  60 拍 O(1) 闸门 `gate_us=0`，60 拍旧路径 `old_us≈38000`，
+  `ratio≈38000`，硬判据 `gate_us<500 且 10*gate_us<old_us`。
+  **负控**把 A 组改成每拍 `WyHashStr(1MiB)` → `gate_us≈40912`、
+  `ratio=1`、`verdict=fail`、make rc=2 精确红 → 还原绿。
+  （前两次负控因编译器 CSE 与未初始化字符串越界而无效，逐条查清后
+  重做，不计入证据。）
+- `test_editor_recovery` 10/10（新增 `gate open before content` 腿 +
+  `should-snapshot` 与闸门同源 + 1MiB 中位抗抖）。
+- 手感客观数字：`check-editor-1m` 12/12 —— typing p50 444 /
+  p99 534µs、scroll 391/505µs、theme-cycle 283/348µs、open 8941µs，
+  全在门内；`FULL=1 make check-idle-cpu` 两轮 0.066% / 0.067%
+  （≤0.1% 门）。
+- 外观：80 列真 PTY 面板 `PANEL_BOX_CHARS=32`、`HAS_FOOTER=True`、
+  `HAS_GARBLED=False`；渲染层 `SessionViewModalPopupRow` 用
+  `StringDisplayWidth` + `TruncateToWidth` 单源裁剪，未见溢出/乱码。
+  **本轮不做无客观判据的主题/边框改造**，如实记账。
+- 全门：`test-tui` 65 套件 rc=0；G3F 9/9；异常 8/8；
+  `accept-0.1.0` 18/18；check-core；结构门；四静态门；docs/diff。

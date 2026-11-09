@@ -52,6 +52,12 @@ type
 
   TEditorRecoveryArray = array of TEditorRecoveryRecord;
 
+{ 前置闸门：仅时间 + 脏态，**不含任何内容参数**。loop 在它返回 False
+  时必须直接 Exit，连 EditorContentText / WyHashStr 都不调用 —— R997
+  性能红线：1MiB 整篇拷贝 + 哈希实测 ≈615µs，不得每拍执行。 }
+function EditorRecoveryGateOpen(ADirtyKind: Integer;
+  ANowMs, ALastMs: Int64): Boolean;
+
 { 是否应在本次 tick 写快照（纯判据，loop 与门测同源）。
   ADirtyKind >0 才写；2s 节流；内容哈希与上次相同则跳过（只更新时间）。 }
 function EditorRecoveryShouldSnapshot(ADirtyKind: Integer;
@@ -84,14 +90,23 @@ function EditorRecoveryScan(const ADir: string; ANowMs: Int64):
 
 implementation
 
-function EditorRecoveryShouldSnapshot(ADirtyKind: Integer;
-  ANowMs, ALastMs: Int64; AContentHash, ALastHash: QWord): Boolean;
+function EditorRecoveryGateOpen(ADirtyKind: Integer;
+  ANowMs, ALastMs: Int64): Boolean;
 begin
   Result := False;
   if ADirtyKind <= 0 then
     Exit;                              { 未开面(-1)/clean(0)：零 IO }
   if (ALastMs <> 0) and (ANowMs - ALastMs < 2000) then
     Exit;                              { 2s 节流 }
+  Result := True;
+end;
+
+function EditorRecoveryShouldSnapshot(ADirtyKind: Integer;
+  ANowMs, ALastMs: Int64; AContentHash, ALastHash: QWord): Boolean;
+begin
+  Result := False;
+  if not EditorRecoveryGateOpen(ADirtyKind, ANowMs, ALastMs) then
+    Exit;
   if (ALastMs <> 0) and (AContentHash = ALastHash) then
     Exit;                              { 内容未变：不重复写 }
   Result := True;

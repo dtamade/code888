@@ -1582,6 +1582,12 @@ begin
   if (FRecoveryDir = '') or (FSession = nil) then
     Exit;
   LNowMs := Int64(GetTickCount64);
+  { 性能红线（R997）：前置闸门只含时间 + 脏态；返回 False 时连
+    EditorContentText / WyHashStr 都不调用（1MiB 拷贝+哈希 ≈615µs，
+    不得每拍执行）。判据单源在 editor.recovery，门测直测。 }
+  if not EditorRecoveryGateOpen(FSession.EditorDirtyKind,
+    LNowMs, Int64(FRecoveryLastMs)) then
+    Exit;
   LPath := FSession.EditorPathText;
   if LPath = '' then
     Exit;

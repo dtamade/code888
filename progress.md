@@ -16084,3 +16084,11 @@
 - 负控三腿精确红：坏二进制 RC=91 / 去 `--tools` 注册表未接线 RC=3（unknown=10 denied=0）/ 篡改断言 RC=3；二跑幂等、临时 HOME 自动清理。
 - 接线 Makefile target + .PHONY；ROADMAP §0 把 0.2 优先级①标为「第一片已落地」。**RELEASE-0.1.0.md 保持冻结不动**（0.2 进度不塞进 0.1.0 完成定义）。
 - 静态门：sh -n / docs-check / check-modules / diff --check 全绿；`make accept-real-chain` RC=0。产品代码零改动。
+
+## R997 — 性能/手感：修每拍 1MiB 哈希（2026-11-09）
+
+- 用户点「性能、外观、手感」。实测发现 R995 的 `EditorRecoveryTick` 每拍做 1MiB 整篇拷贝 + WyHashStr（单次 ≈615µs），2s 节流判定却在哈希之后 → 节流窗内每拍白烧 CPU，是我自己引入的回归。
+- 修法：新纯函数 `EditorRecoveryGateOpen`（只含时间+脏态，不含内容）作为前置闸门，`ShouldSnapshot` 复用它；loop 闸门 False 时直接 Exit，不取内容不哈希。1MiB 写盘门测改 3 次取中位 + 单次 >250ms 硬帽（不静默放宽 50ms）。
+- 证据：`make check-editor-perf` gate_us=0 / old_us≈38000 / ratio≈38000；负控每拍哈希 → gate_us≈40912 / ratio=1 / verdict=fail 精确红 → 还原绿（前两次负控因 CSE 与未初始化越界无效，逐条查清重做）。test_editor_recovery 10/10。
+- 手感数字：1MiB 12/12（typing 444/534µs、scroll 391/505µs、theme-cycle 283/348µs）；空闲 CPU 0.066%/0.067%（≤0.1%）。外观：80 列真 PTY 无乱码、边框闭合、裁剪单源健康；本轮不做无客观判据的主题改造，如实记账。
+- 全门：test-tui 65 套件、G3F 9/9、异常 8/8、accept-0.1.0 18/18、check-core、结构门、四静态门、docs/diff 全绿。文档：CONTRACT §105、本记录。

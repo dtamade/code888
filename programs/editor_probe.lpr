@@ -46,6 +46,7 @@ uses
   code888.tui.session.editor,
   code888.tui.editor.doc,
   code888.tui.editor,
+  nextpas.core.hash,              { T8.2/R997：WyHashStr 性能对照 }
   code888.tui.editor.highlight,
   code888.tui.editor.recovery;
 
@@ -84,7 +85,7 @@ const
 type
   TProbeMode = (pmLegacy, pmOpen, pmType, pmUndo, pmRedo, pmScroll, pmWrap,
     pmFind, pmReplace, pmSave, pmMem, pmComplete, pmThemeCycle,
-    pmSwap, pmRecover, pmDiscard);
+    pmSwap, pmRecover, pmDiscard, pmRecoveryGateBench);
 
   TProbeOptions = record
     Mode: TProbeMode;
@@ -454,6 +455,8 @@ begin
       O.Regex := True                    { T4.1：正则开关（Alt+R） }
     else if LArg = '--case' then
       O.ExplicitCase := True            { T4.1：显式大小写（Alt+M） }
+    else if LArg = '--recovery-gate-bench' then
+      SetMode(pmRecoveryGateBench, '--recovery-gate-bench')
     else if LArg = '--hold' then
       O.SwapHold := True
     else if (LArg = '--swap') or (LArg = '--recover') or
@@ -1047,6 +1050,49 @@ begin
   end;
 end;
 
+{ R997：性能红线真进程基准。
+  A = 修后路径：2s 节流窗内每拍只调 EditorRecoveryGateOpen（O(1)）；
+  B = 旧路径：每拍整篇拷贝 + WyHashStr(1MiB)（实测 ≈615µs/次）。
+  各 60 次，门判 A_total < B_total / 10，且打印两组真实 µs。 }
+function RunProbeRecoveryGateBench(const O: TProbeOptions;
+  const AText: string): TProbeResult;
+var
+  LBig, LCopy: string;
+  LA, LB: TInstant;
+  LI: Integer;
+  LAUs, LBUs: Int64;
+  LH: QWord;
+  LSink: Int64;
+begin
+  ProbeInitResult(Result, 'recovery-gate', O.Path, System.Length(AText));
+  System.SetLength(LBig, 1024 * 1024);
+  for LI := 1 to System.Length(LBig) do
+    LBig[LI] := AnsiChar(Ord('a') + (LI mod 26));
+  { A：闸门关闭（上次写于 now，未到 2s），60 拍纯 O(1) 判据。
+    LSink 累加并写进 Detail，防编译器把循环消掉。 }
+  LSink := 0;
+  LA := TInstant.Now;
+  for LI := 1 to 60 do
+    if EditorRecoveryGateOpen(1, 10000, 10000) then
+      LSink := LSink + 1;            { 闸门关闭：恒不执行 }
+  LAUs := TInstant.Now.DurationSince(LA).AsMicroseconds;
+  { B：旧路径，60 拍每拍拷贝 + 1MiB 哈希（结果累加进 LSink）。 }
+  LB := TInstant.Now;
+  for LI := 1 to 60 do
+  begin
+    LCopy := LBig;
+    LH := WyHashStr(LCopy, 0);
+    LSink := LSink + Int64(LH and 1);
+  end;
+  LBUs := TInstant.Now.DurationSince(LB).AsMicroseconds;
+  Result.Detail := 'gate_us=' + IntToStr(LAUs) + ' old_us=' +
+    IntToStr(LBUs) + ' ratio=' + IntToStr(LBUs div (LAUs + 1)) +
+    ' sink=' + IntToStr(LSink);
+  { 硬判据：60 拍 O(1) 闸门必须 < 500µs；旧路径必须显著更慢（>10x）。
+    负控里 A 组若每拍做 1MiB 哈希会到万 µs 级，立刻判红。 }
+  Result.Ok := (LAUs < 500) and (LAUs * 10 < LBUs);
+end;
+
 function RunProbeSave(const O: TProbeOptions; const AText: string): TProbeResult;
 var
   LPage: TEditorPageCtl;
@@ -1268,6 +1314,7 @@ begin
     pmComplete: Result := RunProbeComplete(O, AText);
     pmThemeCycle: Result := RunProbeThemeCycle(O, AText);
     pmSwap, pmRecover, pmDiscard: Result := RunProbeRecovery(O, AText);
+    pmRecoveryGateBench: Result := RunProbeRecoveryGateBench(O, AText);
   else
     begin
       Result.Ok := False;
