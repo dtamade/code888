@@ -16115,3 +16115,19 @@
 - 静态门：py_compile / docs-check / check-modules / diff --check 全绿；`FULL=1 make check-approval-decide` RC=0。
 
 **仍需下一片**：把「首决 → 工具真写盘 → 读回 → verify」串成端到端（依赖断点命中事件订阅 + 异步 decide，复杂度高，不硬凑）。ROADMAP §0 已标第二片落地 + 下一片方向。产品代码零改动，`v0.1.0` tag 不动。
+
+### 0.2 优先级①第三片 — 末跳诚实收口：daemon provider 边界门（R-A4，2026-11-09）
+
+目标本为「breakpoint 命中 → decide --approve → 工具真写盘 → 读回 → verify」。真机勘察 6 轮得到的决定性事实：
+- `analyze --local` 只批 `TOOL_PLAN`；daemon `DefaultServerConfirm` 只批 `TOOL_PLAN` + `IsReadOnly`；工具真跑需 breakpoint 命中「一次性放行」（`BreakpointPassed`）。
+- 命中前提 = provider 发 `tool_use_*` 帧。但 daemon 装配走 `ConfiguredProviderName`（`provider.assemble.pas:320`）**只按 API key 判定**，无密钥恒 `fake`；`CODE888_PROVIDER` env 只让 `EnsureReplayRegisteredFromEnv` 注册、**不改变选定 provider**；`turn/run` RPC 无 provider 参数、`server daemon` 无 `--provider` 选项。
+- 实测（`ra4-probe4.log`）：设 `CODE888_PROVIDER=replay` + replay fixture 起 daemon `--tools`，`turn/run` 仍回 `{"assistant":"fake-reply"}`，`HIT=None`，无 breakpoint-hit、无工具写盘。
+
+**裁决：不为 e2e 改产品装配开后门**（那会把「测试便利」伪装成产品能力）。改交付**负向证据门** `scripts/check_daemon_provider_boundary.py`（`FULL=1 make check-daemon-provider-boundary`，挂进 `test-full-inner`）：起真 daemon + replay fixture + env → auth/create/breakpoint.set/subscribe → turn.run → 断言 `assistant='fake-reply'` 且无 breakpoint-hit → 优雅关停。**将来产品补了 daemon provider 注入，门会红并提醒把边界升级为正向「工具写盘」门**，不会让边界悄悄失效。
+
+- 失败优先：6 轮真机勘察（`ra4-probe*.log`）逐步排除 `-p/-m` 选项、env 注册、replay 去重参数。
+- 负控两腿精确红：篡改断言期望 `TOOL_REALLY_RAN` → 红（点名真值 fake-reply）/ 断言 breakpoint-hit 必须出现 → 红。主路径绿、二跑幂等、临时 HOME 自动清理。
+- 静态门：py_compile / docs-check / check-modules / diff --check 全绿；`FULL=1 make check-daemon-provider-boundary` RC=0。
+- **0.2 后继项登记**：daemon provider 注入（`--provider` / `turn.run` 参数）+ 断点命中事件订阅 → 真正的「工具真写盘 → 读回 → verify」正向门。ROADMAP §0 已同步。
+
+产品代码零改动、`v0.1.0` tag 不动；并发写入者持续合 editor（R997–R1001+），未碰。
