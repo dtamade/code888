@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-hover-state test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single check-release-filter check-session-open-cpu test-lsp-overlay-state accept-0.1.0 check-lsp-ui
+.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-hover-state test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single check-release-filter check-session-open-cpu test-lsp-overlay-state accept-0.1.0 check-turn-phase-contract check-lsp-ui
 
 all: code888
 
@@ -677,7 +677,7 @@ test-parallel:
 	@$(MAKE) --no-print-directory FULL=$(FULL) test TEST_ONLY="$(MOD)"
 check:
 	@sh scripts/full-guard.sh check
-	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication check-test-tempdir check-core-resolve-single check-release-filter docs-check check-core-negatives check-editor-structure
+	@$(MAKE) --no-print-directory FULL=$(FULL) check-modules check-duplication check-test-tempdir check-core-resolve-single check-release-filter check-turn-phase-contract docs-check check-core-negatives check-editor-structure
 check-full: check
 check-quick:
 	@$(MAKE) --no-print-directory check-modules
@@ -947,6 +947,10 @@ check-cli-contract: code888
 
 # M14 codelink 三锚一致性门（R903）：hub v1 开工门的数值/判定/语义不得静默漂移。
 # 只锁符号与取值（不锁行号）；改数值须同时改协作函 + docs/plans/codelink-anchors.md。
+# R-A1：turn 相位迁移契约门（四家对照门化；别人靠类型，我们靠门）
+check-turn-phase-contract:
+	python3 scripts/check_turn_phase_contract.py
+
 check-codelink-anchors:
 	python3 scripts/check_codelink_anchors.py
 

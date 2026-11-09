@@ -856,6 +856,27 @@ function GetState: SessionSnapshot;
 6. Runtime **不** `uses nextpas.core.http`（D18）；只经 `TLLMProvider`  
 7. GetState 快照不可变；与后续 Session 变更隔离  
 8. 改前读本 CONTRACT  
+9. **turn 相位迁移合法表（R-A1，2026-11-09；四家对照门化）**：`TTurnPhase`
+   = `(tmPrepare, tmInfer, tmAfterInfer, tmTools, tmDone)` 是唯一显式状态机
+   （`code888.runtime.turn.pas` `TTurnMachine.StepBody` 的 `case FPhase of` 驱动），
+   每个相位恰一个 `Do*` 落点；**合法出边**（真源 = `scripts/check_turn_phase_contract.py --dump`）：
+
+   | 所属方法（当前相位） | 合法目标 | 语义 |
+   |---|---|---|
+   | `DoPrepare` (tmPrepare) | `tmInfer` | 准备完 → 唯一挂起点 |
+   | `DoInfer` (tmInfer) | `tmAfterInfer` / `tmDone` | 流成→折叠记账 / 失败收尾 |
+   | `DoAfterInfer` (tmAfterInfer) | `tmTools` / `tmDone` | 有工具→执行 / 无工具收尾 |
+   | `DoTools` (tmTools) | `tmInfer` / `tmDone` | 再推理一轮 / 预算·轮次尽收尾 |
+   | `DoFinish` (tmDone) | **∅** | 终态无出边（`turn/end` 必落同义） |
+
+   **不变量**：① 任意 `FPhase :=` 目标必须在上表内、且必须在枚举内；
+   ② `case FPhase of` 必须五相全覆盖；③ `tmDone` 不得有出边；
+   ④ 上表与源码双向对账（源码有表无 / 表有源码无均红）。
+   **门**：`make check-turn-phase-contract`（`scripts/check_turn_phase_contract.py`），
+   失败优先 + 负控见当轮提交说明。对照：deepseek-harness 以 `Phase` union +
+   集中 `setPhase()` 类型收口、opencode 以 `Outcome` tagged enum 收口；
+   本仓已有显式 FSM，缺的是「迁移合法表被门证明」，故用静态契约门补齐
+   （别人靠类型，我们靠门），不重构运行时。改任一 `FPhase :=` 必须先改本表。
 
 ## 6. 错误契约
 
