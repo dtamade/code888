@@ -16057,3 +16057,10 @@
 - 证据：RECOVERY_MATRIX pass=20 fail=0；test_editor_recovery 8/8（含 1MiB ≤50ms）；2 组负控精确红（Save 不落盘 / 损坏被接受）→ 还原绿。实测 WriteAtomic 1MiB 7–16ms。
 - 全门：test-tui 64 套件 rc=0、1MiB 12/12（408/485µs）、G3F 9/9、异常 8/8、accept-0.1.0 18/18、check-core、结构门、四静态门、docs/diff 全绿。
 - 文档：STATUS §1/§2 T8 段、CONTRACT §102、本记录。T8.2 保持 WIP（UI 恢复提示 / OnTick 周期快照 / 异步 worker / undo 持久化未做，如实记账）。
+
+## R995 — T8.2 L2 崩溃恢复接进用户路径（2026-11-09）
+
+- 用户「开搞」。R994 的底层证据不等于用户可用，本刀闭环：`OnInit` 启动扫描提示；命令面板 `/editor.recoverApply` `/editor.recoverDiscard`（写 `.recovered` 副本、绝不覆盖原件）；`OnTick` 2s 节流 + 脏态 + 内容哈希去重（`EditorRecoveryShouldSnapshot` 纯判据）；保存成功删 swap。复用 `efEditorLspCommand`，零新枚举。
+- 真 PTY `make check-recovery-ui` 全绿（启动提示→输「恢复」→副本含未保存 Z→原件未变→状态提示→干净退出）；负控删分流精确红。期间修掉探针自身两处假阳性（上轮副本残留未删 / PTY EOF 提前 break 未等 waitpid）。
+- 门测：test_editor_recovery 9/9（新增节流判据）、test_editor_commands 7/7（5→7，前两项仍开关）、check-editor-recovery 20/20 SIGKILL、check-lsp-ui 仍绿。全门：test-tui 64 套件、1MiB 12/12（403/507µs）、G3F 9/9、异常 8/8、accept-0.1.0 18/18、check-core、结构门、四静态门、docs/diff 全绿。
+- 文档：STATUS §1/§2、CONTRACT §103、user-guide §5.4、本记录。**T8.2 保持 WIP**：卡片 DoD 的事务增量快照 / 异步 worker / 可配置间隔未达，逐条记账不标 DONE。

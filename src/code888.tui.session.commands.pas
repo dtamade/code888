@@ -91,11 +91,13 @@ const
   kEditorCmdTrim = '/editor.trimTrailing';
   kEditorCmdLspToggle = '/editor.lspToggle';
   kEditorCmdSemanticsToggle = '/editor.semanticsToggle';
+  kEditorCmdRecoverApply = '/editor.recoverApply';
+  kEditorCmdRecoverDiscard = '/editor.recoverDiscard';
 
 function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
-  System.SetLength(Result, 5);
+  System.SetLength(Result, 7);
   { 顺序即「输 LSP 后 Enter 的默认动作」：两个开关是其它 LSP 功能的前置
     动作，必须排在最前。R992 首版把它们排在末尾，导致用户输入文档里的
     「LSP」后按 Enter 执行的是 /editor.codeAction 而非开关（真 PTY 实测）。
@@ -120,6 +122,14 @@ begin
   Result[4].Group := sgView;
   Result[4].Icon := '⌫';
   Result[4].Desc := '去尾空格（选区/全文件）';
+  Result[5].Name := kEditorCmdRecoverApply;
+  Result[5].Group := sgView;
+  Result[5].Icon := '⟲';
+  Result[5].Desc := '恢复上次未保存的编辑（写到 .recovered 副本）';
+  Result[6].Name := kEditorCmdRecoverDiscard;
+  Result[6].Group := sgView;
+  Result[6].Icon := '⊘';
+  Result[6].Desc := '丢弃上次未保存编辑的恢复记录';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
@@ -128,7 +138,9 @@ begin
     (AName = kEditorCmdFormat) or
     (AName = kEditorCmdTrim) or
     (AName = kEditorCmdLspToggle) or
-    (AName = kEditorCmdSemanticsToggle);
+    (AName = kEditorCmdSemanticsToggle) or
+    (AName = kEditorCmdRecoverApply) or
+    (AName = kEditorCmdRecoverDiscard);
 end;
 
 function TuiCommandCatalogueWithEditor(var AReg: TSlashRegistry):

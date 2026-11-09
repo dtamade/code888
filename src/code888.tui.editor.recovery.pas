@@ -52,6 +52,11 @@ type
 
   TEditorRecoveryArray = array of TEditorRecoveryRecord;
 
+{ 是否应在本次 tick 写快照（纯判据，loop 与门测同源）。
+  ADirtyKind >0 才写；2s 节流；内容哈希与上次相同则跳过（只更新时间）。 }
+function EditorRecoveryShouldSnapshot(ADirtyKind: Integer;
+  ANowMs, ALastMs: Int64; AContentHash, ALastHash: QWord): Boolean;
+
 { 记录 → JSON（转义单源）。 }
 function EditorRecoveryEncode(const ARec: TEditorRecoveryRecord): string;
 { JSON → 记录。损坏/缺字段 → False 且 ARec 清零。 }
@@ -78,6 +83,19 @@ function EditorRecoveryScan(const ADir: string; ANowMs: Int64):
   TEditorRecoveryArray;
 
 implementation
+
+function EditorRecoveryShouldSnapshot(ADirtyKind: Integer;
+  ANowMs, ALastMs: Int64; AContentHash, ALastHash: QWord): Boolean;
+begin
+  Result := False;
+  if ADirtyKind <= 0 then
+    Exit;                              { 未开面(-1)/clean(0)：零 IO }
+  if (ALastMs <> 0) and (ANowMs - ALastMs < 2000) then
+    Exit;                              { 2s 节流 }
+  if (ALastMs <> 0) and (AContentHash = ALastHash) then
+    Exit;                              { 内容未变：不重复写 }
+  Result := True;
+end;
 
 function Fnv1aHex(const S: string): string;
 var

@@ -210,6 +210,21 @@ begin
   end;
 end;
 
+procedure TestShouldSnapshot;
+begin
+  { 未开面 / clean：零 IO }
+  CheckFalse(EditorRecoveryShouldSnapshot(-1, 10000, 0, 1, 0), 'no page');
+  CheckFalse(EditorRecoveryShouldSnapshot(0, 10000, 0, 1, 0), 'clean page');
+  { 首次脏面：写 }
+  CheckTrue(EditorRecoveryShouldSnapshot(1, 10000, 0, 1, 0), 'first dirty writes');
+  { 2s 内：不写 }
+  CheckFalse(EditorRecoveryShouldSnapshot(1, 11000, 10000, 2, 1), 'throttled');
+  { 2s 后但内容未变：不写 }
+  CheckFalse(EditorRecoveryShouldSnapshot(1, 13000, 10000, 1, 1), 'unchanged content');
+  { 2s 后且内容变了：写 }
+  CheckTrue(EditorRecoveryShouldSnapshot(1, 13000, 10000, 2, 1), 'changed content writes');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -222,6 +237,7 @@ begin
   T.Test('expired and cleanup (T8.2 L1)', @TestExpiredAndCleanup);
   T.Test('swap name stable (T8.2 L1)', @TestSwapNameStable);
   T.Test('scan cleanup and large write (T8.2 L1)', @TestScanAndLargeWrite);
+  T.Test('should snapshot throttle gate (T8.2 L2)', @TestShouldSnapshot);
   if not T.Run then
     Halt(1);
 end.

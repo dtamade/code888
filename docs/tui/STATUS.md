@@ -58,7 +58,17 @@ p99 529µs）；G3F 9/9、T6.5 异常 8/8、`check-core`、结构门 12 严格 +
 全绿。`code888 doctor --format json` 严重失败项 **0**。
 主仓 HEAD/ref/index 三方一致、工作树干净；并行写者的发布门全程未触碰。
 
-**本轮（R994 · 生产级「崩溃不丢数据」）**：用户要求「生产级、超越 nvim」。
+**本轮（R995 · 把崩溃恢复接进用户路径）**：R994 只证明「底层不丢数据」，
+用户路径仍断。本刀闭环：`OnInit` 扫描 swap 给启动提示；命令面板
+`/editor.recoverApply` / `/editor.recoverDiscard`（**恢复写 `.recovered`
+副本、绝不覆盖磁盘原件**）；`OnTick` 2s 节流 + 脏态 + 内容哈希去重
+（`EditorRecoveryShouldSnapshot` 纯判据，门测直测）；保存成功删 swap。
+**真 PTY `make check-recovery-ui` 全绿**：启动提示→输「恢复」→副本含
+未保存 `Z`→原件未变→干净退出；负控删分流精确红（并修掉探针「上一轮
+副本残留导致假阳性」的缺陷）。全门绿。**T8.2 仍 WIP**：卡片 DoD 的
+「事务增量快照 / 异步 worker / 可配置间隔」未达，逐条记账不标 DONE。
+
+**上一轮（R994 · 生产级「崩溃不丢数据」）**：用户要求「生产级、超越 nvim」。
 实测全仓 `swapfile|autosave|crash-recover|persistent-undo` = **零**，而 nvim
 有 swapfile —— 数据安全的底线缺口。core main 仍有并行写者刚建的
 `test_tui_cjk_width`，按 AGENTS#7 不动 core；`editor_probe` 早就留了
@@ -206,7 +216,7 @@ Cancel、`ReferenceText/Jump`、面板绘制留页控。**冻结基线 6288→62
 | 卡 | 状态 | 说明 |
 |---|---|---|
 | T8.1 fuzz/属性测试 | **TODO** | — |
-| T8.2 崩溃恢复/swap | **WIP** | **R994 L1**：新 `code888.tui.editor.recovery`（swap 记录编解码 + `WriteAtomic` 原子写 + 损坏/超期/超帽 fail-soft + 扫描清理）；`editor_probe --swap/--recover/--discard/--hold` 接真编辑器；**`make check-editor-recovery` 20/20 真 SIGKILL → 全新进程恢复未保存编辑**；2 组负控精确红（Save 不落盘 / 损坏 swap 被接受）→ 还原绿；门测 `test_editor_recovery` 8/8（含 1MiB 原子写 ≤50ms）。**未做（如实）**：UI 启动恢复提示、周期快照接线（OnTick 节流）、异步 worker、undo 历史持久化 —— 本刀只交付「底层不丢数据」的硬证据，不算卡片 DONE |
+| T8.2 崩溃恢复/swap | **WIP** | **R994 L1**：`code888.tui.editor.recovery`（JSON+`WriteAtomic`+FNV+损坏/超期/超帽 fail-soft+扫描清理）、`editor_probe --swap/--recover/--discard/--hold`、`make check-editor-recovery` **20/20 真 SIGKILL → 全新进程恢复**、2 组负控红→绿、门测 8/8。**R995 L2（用户路径闭环）**：`OnInit` 启动扫描提示、命令面板 `/editor.recoverApply` `/editor.recoverDiscard`（写 **`.recovered` 副本，绝不覆盖原件**）、`OnTick` 2s 节流 + 脏态 + 内容哈希去重（`EditorRecoveryShouldSnapshot` 纯判据单源，门测 9/9）、保存成功删 swap；**`make check-recovery-ui` 真 PTY E2E 全绿**（启动提示→面板恢复→副本含未保存编辑→原件未变→干净退出）+ 负控删分流精确红。**仍未达 DoD（如实）**：快照存整篇内容而非「事务增量+光标+文件形状」、同步写 + 节流而非异步 worker、间隔未做成可配置、权限失败/无 `.tmp` 残留/光标恢复未逐个验 → **不标 DONE** |
 | T8.3 故障注入与竞态 | **TODO** | — |
 | T8.4 性能/内存/泄漏门 | **TODO** | 1MiB 性能门已在 T2.9 落地，本卡为全模块收口 |
 | T8.5 PTY 全量场景与发布门 | **TODO** | — |

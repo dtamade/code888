@@ -87,6 +87,14 @@ type
     FOnEditorLspEnsure: TEditorLspEnsureFn;
     FOnEditorLspInitJson: TEditorLspInitJsonFn;
     FOnEditorLspToggle: TEditorLspToggleFn;
+    { T8.2 L2：崩溃恢复运行时态（loop 单点）。
+      Dir = <SessionHome>/swap；Dirty 由页控编辑回调置位；LastMs/Hash
+      做 2s 节流 + 内容去重；Pending 记录启动扫描到的可恢复项。 }
+    FRecoveryDir: string;
+    FRecoveryLastMs: QWord;
+    FRecoveryLastHash: QWord;
+    FRecoveryPending: Boolean;
+    FRecoveryPendingPath: string;
     { T6.3 L2b：特性请求协调器（会话级单点；与通知泵并列的响应泵用）。
       页控持有自己的补偿器实例做「弹层态」判断，loop 这一份负责 id→页转发。 }
     FCompLspReq: TEditorLspRequests;
@@ -211,6 +219,11 @@ type
     { T6 UI 可开：LSP 切换后重建端口/协调器并对当前文档重发 DidOpen。
       不重走 efFileOpen（避免重复读盘覆盖未保存编辑）。 }
     procedure ApplyLspToggle(AEnabled: Boolean);
+    { T8.2 L2：崩溃恢复运行时闭环。 }
+    procedure EditorRecoveryInit(const AHome: string);
+    procedure EditorRecoveryTick(const AHome: string);
+    procedure EditorRecoverySaved;
+    procedure EditorRecoveryApply(AApply: Boolean);
     { E3-T3 高亮泵（双判据；OnTick 与门测直驱同源，门测经
       PumpHighlightForTest 传入预算）。拍内循环由纯函数 PumpShouldContinue
       裁决：预算内且未到行数上限才推进下一片。返回本拍推进的前沿行数；
@@ -343,6 +356,11 @@ implementation
 uses
   nextpas.core.exception,
   nextpas.core.text.conv,
+  nextpas.core.fs,               { T8.2 L2：恢复副本写回 }
+  nextpas.core.fs.path,          { T8.2 L2：swap 目录 PathJoin2 }
+  nextpas.core.hash,             { T8.2 L2：WyHashStr 内容去重 }
+  nextpas.core.time,             { T8.2 L2：GetTickCount64 时钟 }
+  code888.tui.editor.recovery,   { T8.2 L2：swap 原子存取 }
   nextpas.core.text.strings,
   { E3-T3 泵拍内预算计时（单调时钟；只读时钟面，无分配）。 }
   nextpas.core.time.base,
@@ -432,6 +450,11 @@ begin
   FOnEditorLspEnsure := nil;
   FOnEditorLspInitJson := nil;
   FOnEditorLspToggle := nil;
+  FRecoveryDir := '';
+  FRecoveryLastMs := 0;
+  FRecoveryLastHash := 0;
+  FRecoveryPending := False;
+  FRecoveryPendingPath := '';
   FHoverDwellMs := HoverDwellMsFromEnv;
   { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
   FCompLspReq := TEditorLspRequests.Create(FLspPort);
@@ -544,6 +567,11 @@ begin
   FOnEditorLspEnsure := nil;
   FOnEditorLspInitJson := nil;
   FOnEditorLspToggle := nil;
+  FRecoveryDir := '';
+  FRecoveryLastMs := 0;
+  FRecoveryLastHash := 0;
+  FRecoveryPending := False;
+  FRecoveryPendingPath := '';
   FHoverDwellMs := HoverDwellMsFromEnv;
   { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
   FCompLspReq := TEditorLspRequests.Create(FLspPort);
@@ -874,6 +902,8 @@ begin
   begin
     FSession.SetSessionHome(FWork.SessionHome);
     FSession.SetWorkRoot(FWork.SessionRoot);
+    { T8.2 L2：启动扫描 swap，有未保存编辑则给可发现的恢复提示。 }
+    EditorRecoveryInit(FWork.SessionHome);
     { S45b 左栏折叠态：工作区桶、跨会话恒定 → 首帧前注一次。换绑与
       turn 收尾的 RefreshSessionTree 不重复注入，否则会把用户刚折的行
       冲回展开态。 }
@@ -1037,6 +1067,9 @@ begin
   if FSession <> nil then
   begin
     FSession.EditorSaveFinished(LOk, LNote);
+    { T8.2 L2：保存成功即删 swap（未保存编辑已落盘，恢复记录不该残留）。 }
+    if LOk then
+      EditorRecoverySaved;
     if LOk then
     begin
       FWatchBaseValid := False;          { 自写落盘：下个 stat 拍静默重锚 }
@@ -1514,6 +1547,116 @@ begin
   end;
 end;
 
+procedure TuiAppLoop.EditorRecoveryInit(const AHome: string);
+var
+  LArr: TEditorRecoveryArray;
+  LNow: Int64;
+begin
+  if AHome = '' then
+    Exit;
+  FRecoveryDir := PathJoin2(AHome, 'swap');
+  LNow := Int64(GetTickCount64);
+  LArr := EditorRecoveryScan(FRecoveryDir, LNow);
+  if System.Length(LArr) > 0 then
+  begin
+    FRecoveryPending := True;
+    FRecoveryPendingPath := LArr[0].Path;
+    if FSession <> nil then
+      FSession.SetCopyHint('检测到上次未保存的编辑 · 命令面板输「恢复」可还原');
+  end;
+end;
+
+procedure TuiAppLoop.EditorRecoveryTick(const AHome: string);
+var
+  LNowMs, LNow: Int64;
+  LPath, LContent: string;
+  LHash: QWord;
+  LRec: TEditorRecoveryRecord;
+begin
+  if FRecoveryDir = '' then
+    EditorRecoveryInit(AHome);
+  if (FRecoveryDir = '') or (FSession = nil) then
+    Exit;
+  LNowMs := Int64(GetTickCount64);
+  LPath := FSession.EditorPathText;
+  if LPath = '' then
+    Exit;
+  LContent := FSession.EditorContentText;
+  LHash := WyHashStr(LContent, 0);
+  { 节流/脏态/内容去重的判据单源在 editor.recovery（门测直测）。 }
+  if not EditorRecoveryShouldSnapshot(FSession.EditorDirtyKind,
+    LNowMs, Int64(FRecoveryLastMs), LHash, FRecoveryLastHash) then
+  begin
+    { 内容未变但已过节流窗：只推进时间，不写盘、不重置 hash。 }
+    if (FRecoveryLastMs <> 0) and (LNowMs - Int64(FRecoveryLastMs) >= 2000) and
+      (LHash = FRecoveryLastHash) then
+      FRecoveryLastMs := LNowMs;
+    Exit;
+  end;
+  LNow := LNowMs;
+  LRec.Path := LPath;
+  LRec.Content := LContent;
+  LRec.CaretByte := 0;
+  LRec.DocVersion := 0;
+  LRec.TimestampMs := LNow;
+  if EditorRecoverySave(FRecoveryDir, LRec) then
+  begin
+    FRecoveryLastMs := LNowMs;
+    FRecoveryLastHash := LHash;
+  end;
+  { 写失败 fail-soft：下一节流窗重试，不打断输入。 }
+end;
+
+procedure TuiAppLoop.EditorRecoverySaved;
+begin
+  FRecoveryLastHash := 0;
+  if (FRecoveryDir <> '') and (FSession <> nil) then
+    EditorRecoveryDelete(FRecoveryDir, FSession.EditorPathText);
+end;
+
+procedure TuiAppLoop.EditorRecoveryApply(AApply: Boolean);
+var
+  LRec: TEditorRecoveryRecord;
+  LNow: Int64;
+  LRestored: string;
+begin
+  if (FRecoveryDir = '') or (not FRecoveryPending) then
+  begin
+    if FSession <> nil then
+      FSession.SetCopyHint('没有可恢复的未保存编辑');
+    Exit;
+  end;
+  LNow := Int64(GetTickCount64);
+  if not EditorRecoveryLoad(FRecoveryDir, FRecoveryPendingPath, LNow,
+    LRec) then
+  begin
+    FRecoveryPending := False;
+    if FSession <> nil then
+      FSession.SetCopyHint('恢复记录已失效（损坏或超期），已忽略');
+    Exit;
+  end;
+  if AApply then
+  begin
+    { 恢复 = 把快照内容写到 **.recovered 副本**，绝不覆盖磁盘原件
+      （原件可能已被用户/外部编辑器改过；覆盖会造成二次数据丢失）。 }
+    LRestored := LRec.Path + '.recovered';
+    try
+      WriteFileText(LRestored, LRec.Content);
+      if FSession <> nil then
+        FSession.SetCopyHint('已恢复到副本 ' + LRestored + '（原件未改动）');
+    except
+      if FSession <> nil then
+        FSession.SetCopyHint('恢复写副本失败（原 swap 保留）');
+      Exit;
+    end;
+  end
+  else if FSession <> nil then
+    FSession.SetCopyHint('已丢弃未保存编辑的恢复记录');
+  EditorRecoveryDelete(FRecoveryDir, FRecoveryPendingPath);
+  FRecoveryPending := False;
+  FRecoveryPendingPath := '';
+end;
+
 { T6.2 L4：关面/换文件前对旧路径发 didClose；只发实际 DidOpen 过的路径。 }
 procedure TuiAppLoop.EditorLspClosed(const APath: string);
 begin
@@ -1858,6 +2001,10 @@ begin
               FSession.SetCopyHint('语义高亮 / inlay 虚拟文本：关');
           end;
         end
+        else if E.Payload = '/editor.recoverApply' then
+          EditorRecoveryApply(True)
+        else if E.Payload = '/editor.recoverDiscard' then
+          EditorRecoveryApply(False)
         else if FSession <> nil then
           FSession.EditorLspCommand(E.Payload);
       end;
@@ -2568,6 +2715,8 @@ begin
     LRoot := '';
   end;
   LNow := ElapsedMs / 1000.0;
+  { T8.2 L2：崩溃恢复节流快照（2s + 内容去重；零脏面零 IO）。 }
+  EditorRecoveryTick(LHome);
   if FPump.PumpHead(FSession, FSnap, FWork, LNow,
     FFold, FFoldPort, LHome, LRoot, FUdsSock, FUdsToken,
     FFollowAddr, FFollowPort, FFollowTcp) then

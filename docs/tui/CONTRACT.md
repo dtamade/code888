@@ -6436,3 +6436,44 @@ p99 485µs）；G3F 9/9；异常 8/8；`accept-0.1.0` 18/18；`check-core`；
 （OnTick 节流投递）、异步 worker、undo 历史持久化（`IInputEditor` 未暴露
 `TTextUndo.SaveToBytes`）。本刀交付的是「底层不丢数据 + 真 kill 证据」，
 不是完整交换文件 UX，不虚报卡片 DONE。
+
+## 103. T8.2 L2 — 崩溃恢复接进用户路径（2026-11-09，R995）
+
+R994 交付了「底层不丢数据」的 20/20 SIGKILL 证据，但用户路径仍断：
+TUI 启动不扫描、无恢复入口、编辑不产生快照、保存不清理。本刀闭环。
+
+**接线（loop 单点，零新枚举、零接口污染）**：
+- `OnInit` 用 `EditorRecoveryScan(<SessionHome>/swap)` 扫描，有记录则
+  `SetCopyHint('检测到上次未保存的编辑 · 命令面板输「恢复」可还原')`。
+- `OnTick` 每拍调 `EditorRecoveryTick`：每拍只读一次 O(1) 脏态 + 内容
+  `WyHashStr`，判据**纯函数** `EditorRecoveryShouldSnapshot`（脏 >0 /
+  2s 节流 / 内容去重）在 `editor.recovery`，门测直测 9/9。命中才调
+  1MiB 7–16ms 的 `WriteAtomic`，不进逐键热路径；写失败 fail-soft 下窗重试。
+- 命令面板加 `/editor.recoverApply` / `/editor.recoverDiscard`（目录尾部，
+  **不破坏 R993 的「输 LSP 首项即开关」不变量**），复用既有
+  `efEditorLspCommand` 通道，无新 `TTuiEffectKind`。
+- 恢复**写 `<path>.recovered` 副本**，绝不覆盖磁盘原件（原件可能已被外部
+  改动，覆盖 = 二次数据丢失）；丢弃/成功恢复后删 swap。
+- `EditorSaveFinished(LOk=True)` 回灌处删 swap，未保存痕迹不残留。
+
+**证据**：
+- `make check-recovery-ui` 真 PTY 全绿：`STARTUP_HINT_VISIBLE=True`、
+  `RECOVER_ITEM_VISIBLE=True`、`RECOVERED_COPY_EXISTS=True`、
+  `RECOVERED_COPY_HAS_UNSAVED_EDIT=True`、`ORIGINAL_UNCHANGED=True`、
+  `STATUS_HINT=True`、`PTY_EXIT_CLEAN=True`、`RECOVERY_UI_E2E=True`。
+- 负控删 loop 恢复分流 → 精确红（副本不生成）→ 还原绿。期间发现并修掉
+  探针自身的假阳性（上一轮 `.recovered` 残留未删，导致负控也"通过"）
+  与退出判据缺陷（PTY EOF 提前 break 未等 waitpid）。
+- `test_editor_recovery` 9/9（新增节流判据腿）；`test_editor_commands`
+  7/7（5→7 项、目录前两项仍是开关）；`make check-editor-recovery` 20/20
+  SIGKILL 仍绿；`make check-lsp-ui` 仍绿。
+- 全门：`test-tui` 64 套件 rc=0；`check-editor-1m` 12/12（p50 403 /
+  p99 507µs）；G3F 9/9；异常 8/8；`accept-0.1.0` 18/18；check-core；
+  结构门 12 严格 + 冻结 6217L；四静态门（suites 64 / allowlist 3185 /
+  计数 / 模块）；docs/diff --check。
+
+**T8.2 仍 WIP（逐条对照卡片 DoD，不虚报）**：未达
+「快照只存事务增量+光标+文件形状（现为整篇内容）」、
+「不阻塞输入（异步 worker）（现为同步 + 2s 节流）」、
+「可配置间隔」；权限失败/无 `.tmp` 残留/光标恢复未逐个验。
+1MiB ≤50ms、恢复矩阵、常驻 G3 门已达成。
