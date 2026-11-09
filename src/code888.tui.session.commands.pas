@@ -25,7 +25,8 @@ interface
 uses
   code888.tui.slash,
   code888.tui.session.picker,
-  code888.tui.keybinds;
+  code888.tui.keybinds,
+  code888.tui.editor.ai.context;  { T7.2：动作字面量单源 }
 
 type
   { 帮助/面板行文本（避免 RTL TStringArray；纯字符串数组）。 }
@@ -93,11 +94,15 @@ const
   kEditorCmdSemanticsToggle = '/editor.semanticsToggle';
   kEditorCmdRecoverApply = '/editor.recoverApply';
   kEditorCmdRecoverDiscard = '/editor.recoverDiscard';
+  { T7.2 L1：选区 ask-agent（差异化：编辑器与 agent 同会话）。 }
+  kEditorCmdAiExplain = kEditorAiExplain;
+  kEditorCmdAiTest = kEditorAiTest;
+  kEditorCmdAiRewrite = kEditorAiRewrite;
 
 function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
-  System.SetLength(Result, 7);
+  System.SetLength(Result, 10);
   { 顺序即「输 LSP 后 Enter 的默认动作」：两个开关是其它 LSP 功能的前置
     动作，必须排在最前。R992 首版把它们排在末尾，导致用户输入文档里的
     「LSP」后按 Enter 执行的是 /editor.codeAction 而非开关（真 PTY 实测）。
@@ -130,6 +135,18 @@ begin
   Result[6].Group := sgView;
   Result[6].Icon := '⊘';
   Result[6].Desc := '丢弃上次未保存编辑的恢复记录';
+  Result[7].Name := kEditorCmdAiExplain;
+  Result[7].Group := sgView;
+  Result[7].Icon := '?';
+  Result[7].Desc := '问 agent · 解释选中代码（需先选中）';
+  Result[8].Name := kEditorCmdAiTest;
+  Result[8].Group := sgView;
+  Result[8].Icon := '✓';
+  Result[8].Desc := '问 agent · 为选中代码生成测试';
+  Result[9].Name := kEditorCmdAiRewrite;
+  Result[9].Group := sgView;
+  Result[9].Icon := '✎';
+  Result[9].Desc := '问 agent · 改写选中代码';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
@@ -140,7 +157,10 @@ begin
     (AName = kEditorCmdLspToggle) or
     (AName = kEditorCmdSemanticsToggle) or
     (AName = kEditorCmdRecoverApply) or
-    (AName = kEditorCmdRecoverDiscard);
+    (AName = kEditorCmdRecoverDiscard) or
+    (AName = kEditorCmdAiExplain) or
+    (AName = kEditorCmdAiTest) or
+    (AName = kEditorCmdAiRewrite);
 end;
 
 function TuiCommandCatalogueWithEditor(var AReg: TSlashRegistry):

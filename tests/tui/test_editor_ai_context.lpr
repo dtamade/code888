@@ -1,0 +1,144 @@
+program test_editor_ai_context;
+
+{**
+ * T7.2 L1 — 选区 ask-agent 上下文打包门测（纯函数，零 IO / 零 provider）。
+ * 8 腿：三动作映射 / 打包字段完整 / 空选区拒绝 / 超限拒绝 /
+ * 非法范围拒绝 / 非法动作拒绝 / fence 注入防护 / 结果帽。
+ *}
+
+{$mode objfpc}{$H+}
+
+uses
+  nextpas.core.base,
+  nextpas.core.test,
+  code888.tui.editor.ai.context;
+
+function Ctx(AAction: TEditorAiAction; const AText: string;
+  AStart, AEnd: Integer): TEditorAiContext;
+begin
+  Result.Path := '/w/a.pas';
+  Result.Lang := 'Pascal';
+  Result.StartLine := AStart;
+  Result.EndLine := AEnd;
+  Result.SelectedText := AText;
+  Result.Action := AAction;
+end;
+
+procedure TestActions;
+begin
+  CheckEqual(Int64(Ord(eaaExplain)),
+    Int64(Ord(EditorAiActionOf(kEditorAiExplain))), 'explain action');
+  CheckEqual(Int64(Ord(eaaTest)),
+    Int64(Ord(EditorAiActionOf(kEditorAiTest))), 'test action');
+  CheckEqual(Int64(Ord(eaaRewrite)),
+    Int64(Ord(EditorAiActionOf(kEditorAiRewrite))), 'rewrite action');
+  CheckEqual(Int64(Ord(eaaNone)),
+    Int64(Ord(EditorAiActionOf('/quit'))), 'unknown action');
+  CheckTrue(EditorAiActionInstruction(eaaExplain) <> '', 'explain instr');
+  CheckTrue(EditorAiActionInstruction(eaaTest) <> '', 'test instr');
+  CheckTrue(EditorAiActionInstruction(eaaRewrite) <> '', 'rewrite instr');
+  CheckEqual('', EditorAiActionInstruction(eaaNone), 'none has no instr');
+end;
+
+procedure TestBuildFields;
+var
+  R: string;
+begin
+  CheckTrue(EditorAiBuildContext(
+    Ctx(eaaExplain, 'begin WriteLn(1); end;', 4, 4), R), 'build ok');
+  CheckTrue(Pos('/w/a.pas', R) > 0, 'path in context');
+  CheckTrue(Pos('Pascal', R) > 0, 'lang in context');
+  CheckTrue(Pos('第 5 行 - 第 5 行', R) > 0, '0-based -> 1-based range');
+  CheckTrue(Pos('解释选中代码', R) > 0, 'action title');
+  CheckTrue(Pos('begin WriteLn(1); end;', R) > 0, 'selection text');
+  CheckTrue(Pos('[编辑器选区上下文]', R) > 0, 'structured header');
+end;
+
+procedure TestEmptySelection;
+var
+  R: string;
+  C: TEditorAiContext;
+begin
+  CheckFalse(EditorAiBuildContext(Ctx(eaaExplain, '', 0, 0), R),
+    'empty selection rejected');
+  CheckEqual('', R, 'no payload on reject');
+  C := Ctx(eaaExplain, 'x', 0, 0);
+  C.Path := '';
+  CheckFalse(EditorAiBuildContext(C, R), 'empty path rejected');
+end;
+
+procedure TestOverCap;
+var
+  R, S: string;
+begin
+  System.SetLength(S, kEditorAiMaxSelectionBytes + 1);
+  FillChar(S[1], System.Length(S), Ord('a'));
+  CheckFalse(EditorAiBuildContext(Ctx(eaaExplain, S, 0, 0), R),
+    'over-cap selection rejected');
+  CheckEqual('', R, 'no payload on over-cap');
+end;
+
+procedure TestBadRange;
+var
+  R: string;
+begin
+  CheckFalse(EditorAiBuildContext(Ctx(eaaExplain, 'x', -1, 0), R),
+    'negative start rejected');
+  CheckFalse(EditorAiBuildContext(Ctx(eaaExplain, 'x', 5, 2), R),
+    'end before start rejected');
+end;
+
+procedure TestBadAction;
+var
+  R: string;
+begin
+  CheckFalse(EditorAiBuildContext(Ctx(eaaNone, 'x', 0, 0), R),
+    'none action rejected');
+end;
+
+procedure TestFenceInjection;
+var
+  R, F: string;
+begin
+  { 选区含 ``` 时降级 ~~~，不得提前闭合上下文。 }
+  F := EditorAiFence('a'#10'```'#10'b');
+  CheckTrue(Pos('~~~', F) > 0, 'downgrade to tilde fence');
+  CheckTrue(Pos('```'#10'a', F) = 0, 'no backtick fence wrapper');
+  { 含两种 fence 时打断 ~~~ 序列，不静默丢内容。 }
+  F := EditorAiFence('~~~ and ```');
+  CheckTrue(Pos('~~ ~', F) > 0, 'tilde run broken');
+  { 打包结果仍含原始代码（可含换行）。 }
+  CheckTrue(EditorAiBuildContext(Ctx(eaaTest, 'a'#10'```'#10'b', 0, 2), R),
+    'build with fences ok');
+  CheckTrue(Pos('a'#10'```'#10'b', R) > 0, 'selection preserved');
+end;
+
+procedure TestResultCap;
+var
+  R, S: string;
+  C: TEditorAiContext;
+begin
+  { 选区恰在帽内但语言/路径极长时，结果帽仍生效（不静默超发）。 }
+  System.SetLength(S, 1024);
+  FillChar(S[1], System.Length(S), Ord('z'));
+  C := Ctx(eaaExplain, S, 0, 0);
+  System.SetLength(C.Lang, kEditorAiMaxResultBytes);
+  FillChar(C.Lang[1], System.Length(C.Lang), Ord('L'));
+  CheckFalse(EditorAiBuildContext(C, R), 'result over cap rejected');
+end;
+
+var
+  T: TTestSuite;
+begin
+  T := TTestSuite.Create('tui.editor.ai.context');
+  T.Test('action mapping (T7.2 L1)', @TestActions);
+  T.Test('build context fields (T7.2 L1)', @TestBuildFields);
+  T.Test('empty selection rejected (T7.2 L1)', @TestEmptySelection);
+  T.Test('over cap rejected (T7.2 L1)', @TestOverCap);
+  T.Test('bad range rejected (T7.2 L1)', @TestBadRange);
+  T.Test('bad action rejected (T7.2 L1)', @TestBadAction);
+  T.Test('fence injection guarded (T7.2 L1)', @TestFenceInjection);
+  T.Test('result cap (T7.2 L1)', @TestResultCap);
+  if not T.Run then
+    Halt(1);
+end.

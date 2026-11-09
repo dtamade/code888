@@ -1766,6 +1766,9 @@ code888.tui.editor	code888.tui.syntax	baseline	-
 code888.tui.editor	code888.version	baseline	-
 code888.tui.editor	nextpas.core.tui.event	baseline	-
 code888.tui.editor	nextpas.core.tui.widget.input_editor	baseline	-
+code888.tui.editor.ai.context	nextpas.core.base	baseline	-
+code888.tui.editor.ai.context	nextpas.core.text.conv	baseline	-
+code888.tui.editor.ai.context	nextpas.core.text.replace	baseline	-
 code888.tui.editor.command	code888.tui.editor.doc	baseline	-
 code888.tui.editor.command	code888.tui.editor.document	baseline	-
 code888.tui.editor.command	code888.tui.editor.keytables	baseline	-
@@ -2028,6 +2031,7 @@ code888.tui.loop	code888.tools.lsp.codec	baseline	-
 code888.tui.loop	code888.tui.app	baseline	-
 code888.tui.loop	code888.tui.app.status	baseline	-
 code888.tui.loop	code888.tui.editor	baseline	-
+code888.tui.loop	code888.tui.editor.ai.context	baseline	-
 code888.tui.loop	code888.tui.editor.doc	baseline	-
 code888.tui.loop	code888.tui.editor.highlight	baseline	-
 code888.tui.loop	code888.tui.editor.lsp	baseline	-
@@ -2040,6 +2044,7 @@ code888.tui.loop	code888.tui.port	baseline	-
 code888.tui.loop	code888.tui.session	baseline	-
 code888.tui.loop	code888.tui.session.editor	baseline	-
 code888.tui.loop	code888.tui.session.state	baseline	-
+code888.tui.loop	code888.tui.syntax	baseline	-
 code888.tui.loop	code888.tui.terminal	baseline	-
 code888.tui.loop	code888.tui.terminal.fix	baseline	-
 code888.tui.loop	code888.tui.terminal.runtime	baseline	-
@@ -2452,6 +2457,7 @@ code888.tui.session.clipop	code888.tui.app.status	baseline	-
 code888.tui.session.clipop	code888.tui.session.clipboard	baseline	-
 code888.tui.session.clipop	nextpas.core.base	baseline	-
 code888.tui.session.clipop	nextpas.core.tui.clipboard	baseline	-
+code888.tui.session.commands	code888.tui.editor.ai.context	baseline	-
 code888.tui.session.commands	code888.tui.keybinds	baseline	-
 code888.tui.session.commands	code888.tui.session.picker	baseline	-
 code888.tui.session.commands	code888.tui.slash	baseline	-

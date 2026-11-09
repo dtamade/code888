@@ -224,6 +224,8 @@ type
     procedure EditorRecoveryTick(const AHome: string);
     procedure EditorRecoverySaved;
     procedure EditorRecoveryApply(AApply: Boolean);
+    { T7.2 L1：选区 ask-agent → 打包 → 走既有 turn 通道。 }
+    procedure EditorAiAsk(const AName: string);
     { E3-T3 高亮泵（双判据；OnTick 与门测直驱同源，门测经
       PumpHighlightForTest 传入预算）。拍内循环由纯函数 PumpShouldContinue
       裁决：预算内且未到行数上限才推进下一片。返回本拍推进的前沿行数；
@@ -361,6 +363,8 @@ uses
   nextpas.core.hash,             { T8.2 L2：WyHashStr 内容去重 }
   nextpas.core.time,             { T8.2 L2：GetTickCount64 时钟 }
   code888.tui.editor.recovery,   { T8.2 L2：swap 原子存取 }
+  code888.tui.editor.ai.context, { T7.2 L1：选区上下文打包 }
+  code888.tui.syntax,            { T7.2 L1：LangName / DetectLanguageByTool }
   nextpas.core.text.strings,
   { E3-T3 泵拍内预算计时（单调时钟；只读时钟面，无分配）。 }
   nextpas.core.time.base,
@@ -1657,6 +1661,57 @@ begin
   FRecoveryPendingPath := '';
 end;
 
+procedure TuiAppLoop.EditorAiAsk(const AName: string);
+var
+  LEd: TEditorFile;
+  LCtx: TEditorAiContext;
+  LPrompt: string;
+  LSelStart, LSelEnd: Integer;
+  LAction: TEditorAiAction;
+begin
+  if FSession = nil then
+    Exit;
+  LAction := EditorAiActionOf(AName);
+  if LAction = eaaNone then
+    Exit;
+  if FRun = nil then
+  begin
+    FSession.SetCopyHint('问 agent 不可用（会话未装配）');
+    Exit;
+  end;
+  LEd := FSession.EditorFile;
+  if (LEd = nil) or (LEd.Editor = nil) or (not LEd.IsOpen) then
+  begin
+    FSession.SetCopyHint('请先打开一个文件');
+    Exit;
+  end;
+  { 空选区明确拒绝，不把整篇文档偷偷塞进 turn。 }
+  LCtx.SelectedText := LEd.SelectedText;
+  if LCtx.SelectedText = '' then
+  begin
+    FSession.SetCopyHint('请先在编辑器里选中一段代码');
+    Exit;
+  end;
+  LEd.Editor.SelectionSpan(LSelStart, LSelEnd);
+  LCtx.Path := FSession.EditorPathText;
+  LCtx.Lang := LangName(DetectLanguageByTool('', LCtx.Path));
+  LCtx.StartLine := LEd.Editor.LineOfByte(LSelStart);
+  LCtx.EndLine := LEd.Editor.LineOfByte(LSelEnd);
+  LCtx.Action := LAction;
+  if not EditorAiBuildContext(LCtx, LPrompt) then
+  begin
+    FSession.SetCopyHint('选区过大或上下文无效，已取消（上限 256 KiB）');
+    Exit;
+  end;
+  { 复用既有 turn 通道：编辑器与 agent 同会话，无需新 port / effect。 }
+  FSession.ClearCancelNote;
+  FSession.ClearPeerCancelNote;
+  ArmTurnKick;
+  FRun.RunRequest(LPrompt);
+  FSession.SetCopyHint('已把选区上下文交给 agent · ' +
+    EditorAiActionTitle(LAction));
+end;
+
 { T6.2 L4：关面/换文件前对旧路径发 didClose；只发实际 DidOpen 过的路径。 }
 procedure TuiAppLoop.EditorLspClosed(const APath: string);
 begin
@@ -2005,6 +2060,10 @@ begin
           EditorRecoveryApply(True)
         else if E.Payload = '/editor.recoverDiscard' then
           EditorRecoveryApply(False)
+        else if (E.Payload = kEditorAiExplain) or
+          (E.Payload = kEditorAiTest) or
+          (E.Payload = kEditorAiRewrite) then
+          EditorAiAsk(E.Payload)
         else if FSession <> nil then
           FSession.EditorLspCommand(E.Payload);
       end;

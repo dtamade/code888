@@ -6477,3 +6477,44 @@ TUI 启动不扫描、无恢复入口、编辑不产生快照、保存不清理�
 「不阻塞输入（异步 worker）（现为同步 + 2s 节流）」、
 「可配置间隔」；权限失败/无 `.tmp` 残留/光标恢复未逐个验。
 1MiB ≤50ms、恢复矩阵、常驻 G3 门已达成。
+
+## 104. T7.2 L1 — 选区 ask-agent：编辑器与 agent 同会话（2026-11-09，R996）
+
+**方向**：用户指出前两刀「不够」—— swap/恢复只是追平 nvim 的 swapfile，
+不是超越。整改计划把「会话内右栏编辑 + agent 上下文集成」列为唯一超越
+机会（G11/G13/G14，T7 系列），nvim 需插件 + 外部进程才能把选区交给 AI。
+本仓编辑器与 agent 本就在同一个会话里，可做**零外部依赖**的直达链路。
+
+**设计（零新 port / 零新 effect / 零 provider 直连）**：
+- 新 `code888.tui.editor.ai.context`（148 行纯函数）：动作字面量单源、
+  结构化上下文打包（文件 / 语言 / 0-based→1-based 范围 / 选区代码 /
+  动作指令）、空选区 / 超 256 KiB / 非法范围 / 非法动作 / 结果帽一律
+  fail-soft、`EditorAiFence` 防 ``` 注入（降级 ~~~，两者都含时打断序列，
+  不静默丢内容）。
+- 命令面板 3 项（`/editor.aiExplain` / `aiTest` / `aiRewrite`）排在目录
+  尾部，不破坏 R993「输 LSP 首项即开关」与 R995 恢复项的不变量。
+- loop `EditorAiAsk`：从 `FSession.EditorFile` 取真 `SelectedText` /
+  `SelectionSpan` / `LineOfByte`，语言走 `DetectLanguageByTool`+`LangName`
+  单源；打包成功后 **复用既有 `efRunRequest` 的 `FRun.RunRequest`** 把
+  上下文送进同一个会话 turn（`ClearCancelNote` / `ArmTurnKick` 同款）。
+  空选区 / 未开面 / 超限 / 未装配均给明确状态提示，不发空 turn。
+
+**证据**：
+- `test_editor_ai_context` 8/8（动作映射、字段完整、空选区/超限/非法
+  范围/非法动作/结果帽拒绝、fence 注入防护）。
+- `test_lsp_assembly` 6/6 新增端到端腿：**真编辑器 `SelectToByte` 选区 →
+  `efEditorLspCommand('/editor.aiExplain')` → 假 run port 真收到含
+  `[编辑器选区上下文]` / 文件名 / 动作 / 选中代码的 turn**；空选区零
+  turn。负控把打包里的选区置空 → 该腿精确红 → 还原绿。
+- `make check-editor-ai-ui` 真 PTY：`AI_ITEM_VISIBLE=True`、
+  `AI_ASK_DISPATCHED=True`（空选区时 loop 真的执行并给保护提示，不是把
+  命令当 slash 吞掉）、干净退出。负控删 loop AI 分流精确红 → 还原绿。
+- 全门：`test-tui` 65 套件 rc=0；`check-editor-1m` 12/12（p50 414 /
+  p99 454µs）；G3F 9/9；异常 8/8；`accept-0.1.0` 18/18；check-core；
+  结构门 12 严格 + 冻结 6217L；四静态门（suites 65 / allowlist 3191 /
+  计数 / 模块）；docs/diff --check。
+
+**T7.2 仍 WIP（逐条对照卡片 DoD）**：未做 patch 预览、取消/超时映射、
+`IEditorAiPort` 异步窄口、`timeout|cancelled|unavailable|provider-error|
+too-large` 错误串、结果回填 UI。已达成：入口 ≤1 帧、请求经既有 runtime
+不阻塞 UI、空选区拒绝、大选区帽、默认零配置开销。

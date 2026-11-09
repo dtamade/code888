@@ -26,8 +26,8 @@
 |---|---:|---:|---|
 | **DONE** | **44** | 69.8% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T6 LSP 全弧 |
 | **BLOCKED** | **3** | 4.8% | T5.1/T5.2/T5.3，全部卡在 core `main` 工作树脏 |
-| **WIP** | **2** | 3.2% | T3.2 拆分（6217L）+ T8.2 崩溃恢复 L1（真 kill 证据已落） |
-| **TODO** | **14** | 22.2% | T3 遗留 3 张 + T7 全 5 张 + T8 剩 6 张 |
+| **WIP** | **3** | 4.8% | T3.2 拆分 / T8.2 崩溃恢复 / T7.2 选区 ask-agent |
+| **TODO** | **13** | 20.6% | T3 遗留 3 张 + T7 剩 4 张 + T8 剩 6 张 |
 | 合计 | **63** | 100% | |
 
 **当前站位**：T6 弧（LSP）**全部收口且开箱可达**（R992 让默认关的功能在命令面板可见可开）；编辑器整改弧 R986 合入 main，R987 起短命分支、每刀即合。
@@ -58,7 +58,9 @@ p99 529µs）；G3F 9/9、T6.5 异常 8/8、`check-core`、结构门 12 严格 +
 全绿。`code888 doctor --format json` 严重失败项 **0**。
 主仓 HEAD/ref/index 三方一致、工作树干净；并行写者的发布门全程未触碰。
 
-**本轮（R995 · 把崩溃恢复接进用户路径）**：R994 只证明「底层不丢数据」，
+**本轮（R996 · 真正的差异化：选区 ask-agent）**：用户说前两刀「不够」—— 它们只是追平 nvim 的 swapfile。计划把「会话内右栏编辑 + agent 上下文集成」标为唯一超越机会（G11/G13/G14，T7 系列）。本刀做 T7.2 L1：编辑器选中代码 → 命令面板「解释 / 生成测试 / 改写」→ 结构化上下文（文件/语言/范围/选区/动作）打包 → **走既有 efRunRequest 送进同一个会话 agent**。nvim 需插件+外部进程才能做到，这是本仓架构独有。新纯单元 `code888.tui.editor.ai.context`（fence 注入防护 / 256 KiB 帽 / 空选区拒绝 / 结果帽），零新 port/effect。三层证据：纯函数 8/8、端到端真选区→turn 6/6、真 PTY 入口可达+派发 PASS、2 组负控精确红→还原绿。全门绿。T7.2 保持 WIP（patch 预览/取消超时/异步窄口未做，逐条记账）。
+
+**上一轮（R995 · 把崩溃恢复接进用户路径）**：R994 只证明「底层不丢数据」，
 用户路径仍断。本刀闭环：`OnInit` 扫描 swap 给启动提示；命令面板
 `/editor.recoverApply` / `/editor.recoverDiscard`（**恢复写 `.recovered`
 副本、绝不覆盖磁盘原件**）；`OnTick` 2s 节流 + 脏态 + 内容哈希去重
@@ -201,12 +203,12 @@ Cancel、`ReferenceText/Jump`、面板绘制留页控。**冻结基线 6288→62
 视口级 range 会引入第二套帧/请求模型，与 1MiB 热路径及默认关零开销冲突。
 详见 `CONTRACT.md` §95 H。
 
-### T7 Agent 集成 · 0/5 TODO
+### T7 Agent 集成 · 0 DONE / 1 WIP / 4 TODO
 
 | 卡 | 状态 | 说明 |
 |---|---|---|
 | T7.1 补丁预览/逐 hunk 应用 | **TODO** | 依赖 T6 的 WorkspaceEdit 提案（已具备） |
-| T7.2 选区 ask-agent / inline | **TODO** | — |
+| T7.2 选区 ask-agent / inline | **WIP** | **R996 L1（差异化起点）**：新 `code888.tui.editor.ai.context`（纯函数单源：动作字面量 / 结构化上下文打包 / 空选区·超限·非法范围拒绝 / fence 注入防护 / 结果帽）；命令面板 3 项（解释 / 生成测试 / 改写）；loop `EditorAiAsk` 取真编辑器选区 → 打包 → **复用既有 `efRunRequest` 送进同一会话 agent**（nvim 需插件+外部进程，这是本仓「编辑器与 agent 同会话」的独有优势，零新 port/effect）。证据：`test_editor_ai_context` 8/8、`test_lsp_assembly` 6/6（真选区→假 run port 收到含选区代码的上下文；空选区零 turn）、`make check-editor-ai-ui` 真 PTY 可达+派发 PASS、2 组负控精确红→还原绿。**未达 DoD（如实）**：patch 预览、取消/超时映射、`IEditorAiPort` 异步窄口、错误串、结果回填 UI 未做 → 不标 DONE |
 | T7.3 诊断解释与一键修复 | **TODO** | — |
 | T7.4 多文件审阅/语义 diff/git gutter/并发队列 | **TODO** | — |
 | T7.5 编辑预测（可选） | **TODO** | 可选卡 |

@@ -27,6 +27,7 @@ uses
   code888.tui.editor.lsp,
   code888.tui.session.lsp,
   code888.tui.session.editor,
+  code888.tui.editor,
   tuitest.fakeport;
 
 type
@@ -631,6 +632,77 @@ begin
   end;
 end;
 
+{ ── ⑤ T7.2 L1：选区 ask-agent 端到端（真编辑器 → 打包 → turn） ── }
+
+procedure TestEditorAiAskEndToEnd;
+var
+  Sess: TuiSession;
+  Lp: TAssemblyCracker;
+  Initial: TFakeEditorLspPort;
+  InitialPort: IEditorLspPort;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  WorkIf: IWorkspacePort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  TreeIf: ITreeFoldPort;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  Ed: TEditorFile;
+  LSelected: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Initial := TFakeEditorLspPort.Create;
+  InitialPort := Initial as IEditorLspPort;
+  Fake := TFakeRuntimePort.Create;
+  Fake.FakeReadText := 'program p;'#10'begin'#10'  WriteLn(ai_target);'#10'end.'#10;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold QI');
+  Lp := TAssemblyCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  try
+    Lp.SetEditorLspPort(InitialPort);
+    E := Default(TTuiEffect);
+    E.Kind := efFileOpen;
+    E.Payload := 'a.pas';
+    CheckTrue(Lp.FireEffect(E), 'file opened for ai ask');
+
+    Ed := Sess.EditorFile;
+    CheckTrue(Ed <> nil, 'editor file present');
+    { 真选区：第 3 行内的一段代码（单行，避免跨行 Shift+Down 复杂性）。 }
+    CheckTrue(Ed.SelectToByte(19, 35), 'selection created');
+    LSelected := Ed.SelectedText;
+    CheckTrue(LSelected <> '', 'selection text non-empty');
+
+    { 负控：空选区时不得发起 turn（明确拒绝）。 }
+    Ed.SelectToByte(0, 0);
+    E.Kind := efEditorLspCommand;
+    E.Payload := '/editor.aiExplain';
+    CheckTrue(Lp.FireEffect(E), 'empty selection handled');
+    CheckEqual(0, System.Length(Fake.RunCalls),
+      'empty selection: no turn sent');
+
+    { 正控：有选区 → 打包上下文 → 既有 turn 通道收到。 }
+    CheckTrue(Ed.SelectToByte(19, 35), 'selection re-created');
+    LSelected := Ed.SelectedText;
+    CheckTrue(LSelected <> '', 'selection text before dispatch');
+    CheckTrue(Lp.FireEffect(E), 'ai explain dispatched');
+    CheckEqual(1, System.Length(Fake.RunCalls), 'exactly one turn sent');
+    CheckTrue(Pos('[编辑器选区上下文]', Fake.RunCalls[0]) > 0,
+      'structured context header in turn');
+    CheckTrue(Pos('a.pas', Fake.RunCalls[0]) > 0, 'file in turn');
+    CheckTrue(Pos('解释选中代码', Fake.RunCalls[0]) > 0, 'action in turn');
+    CheckTrue(Pos(LSelected, Fake.RunCalls[0]) > 0,
+      'selected code survives into turn');
+  finally
+    Lp.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -641,6 +713,7 @@ begin
   T.Test('ensure hook closes loop (T6.2 L4)', @TestEnsureHook);
   T.Test('controller defaults (T6.2 L4)', @TestController);
   T.Test('lsp toggle end to end (T6 UI)', @TestLspToggleEndToEnd);
+  T.Test('editor ai ask end to end (T7.2 L1)', @TestEditorAiAskEndToEnd);
   if not T.Run then
     Halt(1);
 end.

@@ -35,7 +35,7 @@ var
   LI: Integer;
 begin
   C := TuiEditorLspCommands;
-  CheckEqual(7, System.Length(C), 'seven editor commands (3 actions + 2 toggles + 2 recovery)');
+  CheckEqual(10, System.Length(C), 'ten editor commands (3+2+2+3 AI)');
   for LI := 0 to System.Length(C) - 1 do
   begin
     CheckTrue(System.Length(C[LI].Name) > 0, 'name present');
@@ -56,6 +56,9 @@ begin
   CheckEqual('/editor.trimTrailing', C[4].Name, 'trim name');
   CheckEqual('/editor.recoverApply', C[5].Name, 'recover name');
   CheckEqual('/editor.recoverDiscard', C[6].Name, 'discard name');
+  CheckEqual('/editor.aiExplain', C[7].Name, 'ai explain name');
+  CheckEqual('/editor.aiTest', C[8].Name, 'ai test name');
+  CheckEqual('/editor.aiRewrite', C[9].Name, 'ai rewrite name');
 end;
 
 { ── ② 判定单源 ── }
@@ -72,6 +75,8 @@ begin
     'recover is editor');
   CheckTrue(TuiIsEditorLspCommand('/editor.recoverDiscard'),
     'discard is editor');
+  CheckTrue(TuiIsEditorLspCommand('/editor.aiExplain'),
+    'ai explain is editor');
   CheckFalse(TuiIsEditorLspCommand('/quit'), 'agent slash not editor');
   CheckFalse(TuiIsEditorLspCommand('/review'), 'review not editor');
   CheckFalse(TuiIsEditorLspCommand(''), 'empty not editor');
@@ -129,12 +134,12 @@ begin
   E := TuiEditorLspCommands;
   { 重复注册必须被 SlashRegister 拒绝（守门，不产生重复目录项）。 }
   CheckFalse(SlashRegister(R, E[0]), 'duplicate registration refused');
-  CheckEqual(25 + 7, System.Length(C), 'catalogue = 25 builtin + 7 editor');
+  CheckEqual(25 + 10, System.Length(C), 'catalogue = 25 builtin + 10 editor');
   LFound := 0;
   for LI := 0 to System.Length(C) - 1 do
     if TuiIsEditorLspCommand(C[LI].Name) then
       Inc(LFound);
-  CheckEqual(7, LFound, 'exactly seven editor commands in one catalogue');
+  CheckEqual(10, LFound, 'exactly ten editor commands in one catalogue');
   { 既有内置命令仍在（目录不是被替换，是追加）。 }
   CheckTrue(SlashLookup(R, '/quit') >= 0, 'builtin /quit still present');
 end;
@@ -152,12 +157,12 @@ begin
   R := SlashRegistryInit;
   C := TuiCommandCatalogueWithEditor(R);
   Idx := TuiCommandFiltered(C, 'editor');
-  CheckTrue(System.Length(Idx) >= 7, 'filter "editor" finds all seven');
+  CheckTrue(System.Length(Idx) >= 10, 'filter "editor" finds all ten');
   LFound := 0;
   for LI := 0 to System.Length(Idx) - 1 do
     if TuiIsEditorLspCommand(C[Idx[LI]].Name) then
       Inc(LFound);
-  CheckEqual(7, LFound, 'all seven present in filtered view');
+  CheckEqual(10, LFound, 'all ten present in filtered view');
   { 真 PTY 实测回归：输「LSP」后默认选中第 0 项，按 Enter 必须执行
     **LSP 开关**而不是 codeAction。目录序 = 默认动作，钉死这个不变量。 }
   Idx := TuiCommandFiltered(C, 'LSP');

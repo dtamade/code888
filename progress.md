@@ -16064,3 +16064,10 @@
 - 真 PTY `make check-recovery-ui` 全绿（启动提示→输「恢复」→副本含未保存 Z→原件未变→状态提示→干净退出）；负控删分流精确红。期间修掉探针自身两处假阳性（上轮副本残留未删 / PTY EOF 提前 break 未等 waitpid）。
 - 门测：test_editor_recovery 9/9（新增节流判据）、test_editor_commands 7/7（5→7，前两项仍开关）、check-editor-recovery 20/20 SIGKILL、check-lsp-ui 仍绿。全门：test-tui 64 套件、1MiB 12/12（403/507µs）、G3F 9/9、异常 8/8、accept-0.1.0 18/18、check-core、结构门、四静态门、docs/diff 全绿。
 - 文档：STATUS §1/§2、CONTRACT §103、user-guide §5.4、本记录。**T8.2 保持 WIP**：卡片 DoD 的事务增量快照 / 异步 worker / 可配置间隔未达，逐条记账不标 DONE。
+
+## R996 — T7.2 L1 选区 ask-agent（真正的差异化，2026-11-09）
+
+- 用户说前两刀「不够」：只是追平 nvim swapfile，不是超越。计划把「会话内右栏编辑 + agent 上下文集成」列为唯一超越机会（G11/G13/G14）。本仓编辑器与 agent 同会话，nvim 需插件+外部进程。
+- 实现：新纯单元 `code888.tui.editor.ai.context`（动作字面量 / 结构化打包 / 空选区·超限·非法范围拒绝 / fence 注入防护 / 结果帽）；命令面板 3 项（解释/生成测试/改写）；loop `EditorAiAsk` 取真编辑器选区 → 打包 → **复用既有 efRunRequest 送进同一会话 agent**，零新 port/effect、零 provider 直连。
+- 证据：test_editor_ai_context 8/8；test_lsp_assembly 6/6（真选区→假 run port 收到含选区代码的上下文；空选区零 turn）；make check-editor-ai-ui 真 PTY 可达+派发 PASS；2 组负控精确红（删 loop 分流 / 打包丢选区）→ 还原绿。全门：test-tui 65 套件、1MiB 12/12（414/454µs）、G3F 9/9、异常 8/8、accept-0.1.0 18/18、四静态门、docs/diff 全绿。
+- 文档：STATUS §1/§2 T7 段、CONTRACT §104、user-guide §5.5、本记录。T7.2 保持 WIP（patch 预览/取消超时/IEditorAiPort/错误串/结果回填未做，逐条记账）。
