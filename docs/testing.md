@@ -5,7 +5,7 @@
 > 门测计数单源（`scripts/gen-test-count.sh --emit` 生成，`--check` 校验）：
 >
 <!-- GEN:TEST-COUNT:BEGIN -->
-light_targets=20 light_binaries=105 ttest_entries=3860
+light_targets=20 light_binaries=105 ttest_entries=3861
 <!-- GEN:TEST-COUNT:END -->
 <!-- GEN:TEST-COUNT:END -->
 

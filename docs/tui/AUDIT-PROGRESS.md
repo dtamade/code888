@@ -9,7 +9,7 @@
 
 - 起点 main: `040a2136`（2026-11-09）
 - 工作分支: `feat/tui-editor-t32-20261108`（短命，每刀即合）
-- 覆盖: **20 / 37**（**L0 15/15 + L1 5/5 完成**，继续 L2 #21）
+- 覆盖: **22 / 37**（**L0 15/15 + L1 5/5 完成**，L2 #21–#22 完成，继续 #23）
 - 跨层待办（不提前动别层文件，按序到该单元时处理）：
   1. **L2 #26 `code888.tui.lsp.bridge.pas` 824 行 >800，是唯一仍未纳入结构门的超限单元**（#2 已补 complete/find/session.editor 三个）。
   2. **`Integer(...AsInt)` Int64 截断是跨单元系统性模式**：#3/#8/#10/#11/#13 已修；剩余分布 `lsp.actions`/`lsp.edits`/`lsp.requests`(L1) 等，逐文件到时必须实测是否回绕成错误坐标/负索引并饱和钳制。
@@ -21,7 +21,7 @@
 |---|---:|---:|---|
 | L0 纯叶（无内部依赖） | 15 | 15 | **15/15 完成** |
 | L1 | 5 | 20 | **5/5 完成** |
-| L2 | 6 | 26 | 未开始 |
+| L2 | 6 | 26 | 2/6（#21–#22 完成） |
 | L3 | 4 | 30 | 未开始 |
 | L4 | 1 | 31 | 未开始 |
 | L5 | 1 | 32 | 未开始 |
@@ -65,8 +65,8 @@
 
 | # | 单元 | 状态 | 结论 / 证据 |
 |---:|---|:---:|---|
-| 21 | `code888.tui.editor.document.pas` | [ ] | |
-| 22 | `code888.tui.editor.find.pas` | [ ] | |
+| 21 | `code888.tui.editor.document.pas` | [x] | 761 行 L2 打开文件状态机（T3.1 拆分后继承链最底层，结构门严格单元：类声明段实测 40 个常规方法正好达标、761 行 ≤800）。依赖朝内复用 core `IInputEditor`/`TTextBuffer`、`editor.doc` 脏态机/形状、`editor.highlight` 升级面/合流队列单源；只定义 5 个虚钩子不反向依赖上层。**核验 2 疑点均非缺陷**：① `Integer(FEditor.LineStart)` 在产品读帽 8MiB 内不会回绕；② 类方法数 40 是门限边界但合规。门测覆盖打开裁决/文本归一/行窗/影子撤销复用/编码回落/前沿推进，`test_editor` 106/106 PASS、结构门绿。**结论 OK 无需改** |
+| 22 | `code888.tui.editor.find.pas` | [x][!] | 895 行 FROZEN 档单源匹配器（literal/regex/Unicode fold 三路径、smart-case、整词复用 `tui.lex`、10000 命中帽），`check-duplication` 单源门禁绿。**修 1 个逐键热路径正确性 bug**：`EditorFindApplySpan` 三路合并里，旧命中按 `Start < LRescanEnd`（旧坐标）丢弃、窗口命中也按 `LStartAbs < LRescanEnd`（新坐标）补回，插入 1 字节后旧命中 `(6,2)` 被丢、其平移 `(7,2)` 因 `7<7` 未补回 → 用户可见命中计数/高亮少一条。用**真产品路径** `TEditorFile`+`PasteAtCaret` 对拍 23 个插入位置，修前 4 处与全量 `FindBegin` 不一致（手工参数探针另测 66 处，含不可靠构参故以真实路径为准）。修法：窗口过滤右界改 `LRescanEnd + LDelta`（平移到新坐标系），行内注释改写保持 **895 行持平**（FROZEN「只许减」不破）。证据：新增 `TestFindSpanNewHitFromInsert` 全位置对拍腿 → `test_editor` 107/107；负控去掉 `+LDelta` 精确红 `expected 0 actual 4` → 还原绿；`check-editor-1m` 12/12（find p50=44077 ≤ gate 53600，增量能力未退化、`FFindSpanApplies` 门测仍增长）；docs 计数 3860→3861、结构门/计数门/suites/diff 全绿 |
 | 23 | `code888.tui.editor.keytables.pas` | [ ] | |
 | 24 | `code888.tui.editor.lsp.actions.pas` | [ ] | |
 | 25 | `code888.tui.editor.lsp.overlay.state.pas` | [ ] | |

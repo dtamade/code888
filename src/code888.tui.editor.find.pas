@@ -522,12 +522,12 @@ begin
   LLastEnd := 0;
   while (IB < LBeforeN) or (IA < LOldN) or (IW < LWinN) do
   begin
-    { 窗口命中：只保留与编辑区间相交者（其余已在旧命中里）。 }
+    { 窗口命中只留与编辑区相交者；右界 +LDelta 补回被丢旧命中的平移版（L2#22）。 }
     while IW < LWinN do
     begin
       LStartAbs := AWindowStart + LWinHits[IW].Start;
       if (LStartAbs + LWinHits[IW].Len > LRescanStart) and
-        (LStartAbs < LRescanEnd) then
+        (LStartAbs < LRescanEnd + LDelta) then
         Break;
       Inc(IW);
     end;

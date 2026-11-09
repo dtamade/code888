@@ -7408,6 +7408,55 @@ begin
   end;
 end;
 
+procedure TestFindSpanNewHitFromInsert;
+var
+  LEd: TEditorFile;
+  LInc, LFull: TEditorFindHits;
+  LP: PEditorFindHit;
+  LIncN, LFullN, LI, LPos, LBad: Integer;
+const
+  kText = 'ab xx ab yy abab zz ab';
+begin
+  { 审计 L2#22：插入字节与编辑后残留字节拼成新命中（或旧命中平移恰好
+    落在重扫右边界）时，增量合并曾漏掉命中，用户可见计数/高亮少一条。
+    对拍所有插入位置：增量命中集必须与全量 FindBegin 逐条一致。 }
+  LBad := 0;
+  for LPos := 0 to System.Length(kText) do
+  begin
+    LEd := TEditorFile.Create;
+    try
+      CheckTrue(LEd.Open('find-span-new.txt', kText, lgNone),
+        'new-hit fixture opens');
+      LEd.FindBegin('ab', False);
+      LEd.Editor.MoveTo(LPos);
+      LEd.PasteAtCaret('a');            { 走 decor 的增量 FindApplySpan }
+      LIncN := LEd.FindHitCount;
+      LP := LEd.FindHitPtr;
+      System.SetLength(LInc, LIncN);
+      for LI := 0 to LIncN - 1 do
+        LInc[LI] := LP[LI];
+      LFullN := LEd.FindBegin('ab', False);   { 全量 = 权威 }
+      LP := LEd.FindHitPtr;
+      System.SetLength(LFull, LFullN);
+      for LI := 0 to LFullN - 1 do
+        LFull[LI] := LP[LI];
+      if LIncN <> LFullN then
+        Inc(LBad)
+      else
+        for LI := 0 to LFullN - 1 do
+          if (LInc[LI].Start <> LFull[LI].Start) or
+            (LInc[LI].Len <> LFull[LI].Len) then
+          begin
+            Inc(LBad);
+            Break;
+          end;
+    finally
+      LEd.Free;
+    end;
+  end;
+  CheckEqual(Int64(0), Int64(LBad), 'all insert positions match full scan');
+end;
+
 procedure TestCompletionIndexPure;
 var
   Index: TCompletionIndex;
@@ -8281,6 +8330,7 @@ begin
   T.Test('editor completion pure (E5)', @TestEditorCompletionPure);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
+  T.Test('find span new hit from insert (audit L2#22)', @TestFindSpanNewHitFromInsert);
   T.Test('find decor flags fallback (T4.1)', @TestFindDecorFlagsT41);
   T.Test('find preview increment (T4.1)', @TestFindPreviewIncrementT41);
   T.Test('clipboard routing pure (T4.3)', @TestEditorClipboardRoutingPure);
