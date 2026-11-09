@@ -190,12 +190,19 @@ end;
 
 function TEditorReferenceState.Item(AIndex: Integer): TEditorLspLocation;
 begin
-  Result := FRefs.Items[AIndex];       { 调用方负责边界（与页控原实现同） }
+  { 审计 L3#28：与 Line/Count/Selected 同口径 fail-soft。旧实现裸下标
+    访问 FRefs.Items[AIndex]，虽当前页控两处调用都先查边界，但公共模型
+    自身不该依赖调用方不越界（面板选择/渲染时序错位会读到野记录）。 }
+  if (AIndex < 0) or (AIndex >= System.Length(FRefs.Items)) then
+    Exit(Default(TEditorLspLocation));
+  Result := FRefs.Items[AIndex];
 end;
 
 function TEditorReferenceState.TextOf(AIndex: Integer;
   const ACurrentPath: string): string;
 begin
+  if (AIndex < 0) or (AIndex >= System.Length(FRefs.Items)) then
+    Exit('');
   Result := EditorLspLocationText(FRefs.Items[AIndex], ACurrentPath);
 end;
 

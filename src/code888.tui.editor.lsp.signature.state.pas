@@ -3,12 +3,13 @@ unit code888.tui.editor.lsp.signature.state;
 {**
  * T3.2 L2 — signatureHelp 浮层的状态模型（复用 overlay.state 骨架）。
  *
- * 与 hover 同构：共享六个标量 + 四类陈旧闸由骨架提供，本类只持
+ * 无虚 Apply 的组合：共享标量/陈旧闸由骨架提供，本类只持
  * FSigContent（TEditorLspSignatureHelp）与 payload 解析/可见性/文本组装。
+ * 唯一的 `ClearContent` 虚钩子只用于 Close 时清内容，主路径零多态。
  * 页控保留 LSP 请求编排、浮层绘制与**本地回退 SignatureHint**（依赖
  * FEd，属跨子系统，不进模型）。
  *
- * 零虚函数多态调用、零页控引用、不进 1MiB 逐行热路径。
+ * 零页控引用、不进 1MiB 逐行热路径。
  *}
 
 {$mode objfpc}{$H+}

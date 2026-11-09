@@ -9,7 +9,7 @@
 
 - 起点 main: `040a2136`（2026-11-09）
 - 工作分支: `feat/tui-editor-t32-20261108`（短命，每刀即合）
-- 覆盖: **26 / 37**（**L0 15/15 + L1 5/5 + L2 6/6 完成**，继续 L3 #27）
+- 覆盖: **30 / 37**（**L0 15/15 + L1 5/5 + L2 6/6 + L3 4/4 完成**，继续 L4 #31）
 - 跨层待办（不提前动别层文件，按序到该单元时处理）：
   1. ~~L2 #26 `bridge.pas` 824 行未纳结构门~~ → **已办结**：#26 纳入 FROZEN `824L/22M`，结构门现 12 严格 + 4 冻结，负控精确红。
   2. **`Integer(...AsInt)` Int64 截断是跨单元系统性模式**：#3/#8/#10/#11/#13/#18/#19/#24 已修；剩余分布 `lsp.requests`(已双向饱和) 等，L3+ 逐文件到时继续核验。
@@ -22,7 +22,7 @@
 | L0 纯叶（无内部依赖） | 15 | 15 | **15/15 完成** |
 | L1 | 5 | 20 | **5/5 完成** |
 | L2 | 6 | 26 | **6/6 完成** |
-| L3 | 4 | 30 | 未开始 |
+| L3 | 4 | 30 | **4/4 完成** |
 | L4 | 1 | 31 | 未开始 |
 | L5 | 1 | 32 | 未开始 |
 | L6 | 1 | 33 | 未开始 |
@@ -76,10 +76,10 @@
 
 | # | 单元 | 状态 | 结论 / 证据 |
 |---:|---|:---:|---|
-| 27 | `code888.tui.editor.lsp.hover.state.pas` | [ ] | |
-| 28 | `code888.tui.editor.lsp.reference.state.pas` | [ ] | |
-| 29 | `code888.tui.editor.lsp.signature.state.pas` | [ ] | |
-| 30 | `code888.tui.editor.wrap.pas` | [ ] | |
+| 27 | `code888.tui.editor.lsp.hover.state.pas` | [x] | 115 行 L3 骨架子类（T3.2 L1/L2），六标量上提 `overlay.state` 后本类只留 `FHoverContent`/`FTitle` + `LspParseHover` 解析，`ClearContent` override 是唯一虚钩子（与 #25 订正后的注释一致），零页控引用/零热路径。**核验疑点非缺陷**：`ApplyResult` 不自行 `NoteError`（错误 outcome 计数在页控 `HoverApply` 2956–2958 显式做，与 reference.state 的 `NoteError2` 同形分层），头注释措辞略宽但语义正确。门测 8 腿（初始态/请求记账/成功/四类陈旧/错误计数/畸形空/Close 保留计数/重开）8/8 PASS、结构门绿。**结论 OK 无需改** |
+| 28 | `code888.tui.editor.lsp.reference.state.pas` | [x][!] | 202→209 行 L3 骨架子类（T3.2 L3）；复用 `IsStaleVersionOnly` 窄判据、`Activate`（不增 applied）、`problems.TEditorProblemArray` 行映射，差异面经头注释逐条论证、不「顺手改好」；门测 8 腿。**修 1 个稳定性缺陷**：公共读口 `Item(AIndex)`/`TextOf(AIndex)` 裸下标访问 `FRefs.Items[AIndex]`，注释称「调用方负责边界」，与本类 `Line/Count/Selected` 的 fail-soft 口径不一致。加边界检查，越界返回空记录/空串。证据：新门测越界腿 → 8/8 绿；负控恢复裸下标 → **`EAccessViolation` 崩溃**（rc=217，证明旧实现真会崩而非仅断言红）→ 还原 8/8；影响面 overlay-state 5/5、hover-state 8/8、functional 8/8、结构门/docs/diff 全绿 |
+| 29 | `code888.tui.editor.lsp.signature.state.pas` | [x][!] | 106 行 L3 骨架子类（T3.2 L2），与 hover 同构、只持 `FSigContent`；`LspText` 组装 `· i/n` 参数尾巴（复用 `hover` 叶已收口的 ActiveParameter，不重算上下文），门测覆盖 label/尾巴/空态/close。错误 outcome 计数在页控 `SignatureLspApply` 3082 显式 `NoteError`（与 #27 同款分层，非缺陷）。**代码无缺陷**，仅订正头注释「零虚函数多态调用」→「无虚 Apply 的组合 / 唯一 ClearContent 虚钩子」（与 #25 订正口径一致，三个子类统一）。证据：signature-wiring 6/6、overlay-state 5/5、hover-state 8/8、functional 8/8、结构门/docs/diff 全绿 |
+| 30 | `code888.tui.editor.wrap.pas` | [x] | 504 行 L3 软换行几何（结构门严格单元），已充分优化：纯 ASCII 算术快路径 `TuiWrapBreaksAscii`、断点缓存键含 `LineVersion`/`LineId`（单行编辑只失效该行）、前缀缓存多扫 8 段共享、超帽长行走 `FWrapScratch` 不驻留、段内列→字节复用 `BytePosForColP`。**核验疑点非缺陷**：`WrapBreaksOf` 超帽分支返回 `Result=MAX_SEGS+1` 并直接用 `FWrapScratch`，核对 `TuiWrapBreaksAscii` 超帽时确实 `WrapReserve` 填了 `MAX+1` 个槽 → 消费方按 Result 读不越界。证据：`test_editor` 107/107、`check-editor-1m` 12/12（wrap p50≈7ms ≤ gate 15.6ms）、结构门/docs 绿。**结论 OK 无需改** |
 
 ## L4–L10（7）
 

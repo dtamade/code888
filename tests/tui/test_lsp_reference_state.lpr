@@ -190,6 +190,13 @@ begin
     CheckEqual(0, S.Selected, 'wrap forward to 0');
     S.MoveSelection(-1);
     CheckEqual(1, S.Selected, 'wrap backward to last');
+    { 审计 L3#28：公共读口 Item/TextOf 应自身 fail-soft，不依赖调用方
+      先查边界（与 Line/Count/Selected 同口径）。 }
+    CheckEqual('', S.Item(-1).Uri, 'item negative index safe');
+    CheckEqual('', S.Item(999).Uri, 'item oob index safe');
+    CheckEqual('', S.TextOf(-1, kCurPath), 'text negative index safe');
+    CheckEqual('', S.TextOf(999, kCurPath), 'text oob index safe');
+    CheckEqual('file:///w/a.pas', S.Item(0).Uri, 'valid item kept');
     S.NoteError2;
     CheckEqual(1, S.ErrorCount, 'error counted');
     S.Close2;
