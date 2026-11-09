@@ -16100,3 +16100,18 @@
 - 证据：test_editor 106/106（新增 EolMarks 开→↵ 上屏、运行时切回关→消失零残影）；test_lsp_assembly 7/7（命令→真值翻转/色列循环）；test_editor_commands 7/7（10→14 项）；`make check-editor-look` 真 PTY 可达+派发 PASS，负控删分流精确红→还原绿。
 - 全门：test-tui 65 套件、1MiB 12/12（415/480µs）、G3F 9/9、异常 8/8、accept-0.1.0 18/18、check-core、结构门、四静态门、docs/diff 全绿。
 - 文档：user-guide §5.6、CONTRACT §106、本记录。性能/手感沿用 R997 常驻门，不重复改造。
+
+### 0.2 优先级①第二片 — 交互确认面生产 RPC 门（R-A3，2026-11-09）
+
+承接 R-A2 的诚实边界：「工具真写盘」需 daemon/TUI 交互确认面。真机勘察确认：
+- `analyze --local` 的 `AutoApprovePlanCallback` 只批 `TOOL_PLAN`，连只读 `ReadFile` 都 fail-closed 拒绝（实测 `user denied: ReadFile`）→ CLI 单轮分析有意不执行任何工具。
+- daemon 的 `DefaultServerConfirm` 只放行 `TOOL_PLAN` 与 `IsReadOnly` 工具；其余走 `code888/approval/decide` 首决 RPC（`server.agent.HandleApprovalDecide` → `TApprovalRegistry.Claim`，契约：首决 acoFirst / 后到 acoSuperseded 带 winner / 表满 acoShed，**无需预先 pending**）。
+- **真实缺口**：`scripts/check_server_e2e.py` 875 行对 `approval/decide` **零命中** —— 发布门从没验证过「真人批准」的仲裁核心。
+
+落地 `scripts/check_approval_decide.py`（`FULL=1 make check-approval-decide`，挂进 `test-full-inner` 重门）：真实 daemon UDS，复用 `check_server_e2e.py` 基建（import 安全，`__name__` 保护），零产品代码改动。
+- 6 组断言全绿：auth/initialize/create → 首决 `ok/first/approved=true` → 同 key 后到 `-32602 superseded + data.approved=true(winner)` → 独立 key `acoFirst approved=false`（域隔离）→ 3 条坏参数 `-32602 'key and approved are required'` → 优雅 shutdown rc=0。
+- 失败优先：现有 e2e 零覆盖（grep 命中数=0）。负控两腿精确红：篡改首决断言 RC=1（点名真值 approved=True）/ 去 `sessionId` RC=1（`-32602 sessionId is required`）；`make` 无 FULL=1 被 full-guard 挡 RC=2（资源节流生效）。
+- 门可被复制到缓存目录跑负控（import 路径回退到仓库 scripts/，同 R-A1 纪律）。
+- 静态门：py_compile / docs-check / check-modules / diff --check 全绿；`FULL=1 make check-approval-decide` RC=0。
+
+**仍需下一片**：把「首决 → 工具真写盘 → 读回 → verify」串成端到端（依赖断点命中事件订阅 + 异步 decide，复杂度高，不硬凑）。ROADMAP §0 已标第二片落地 + 下一片方向。产品代码零改动，`v0.1.0` tag 不动。
