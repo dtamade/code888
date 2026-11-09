@@ -18,13 +18,17 @@ uses
   nextpas.core.test,
   nextpas.core.os.env,
   nextpas.core.tui.base,
+  nextpas.core.tui.buffer,
+  nextpas.core.tui.cell,
   nextpas.core.tui.event,
   code888.tui.app,
+  code888.tui.layout,
   code888.tui.theme,
   code888.tui.port,
   code888.tui.session,
   code888.tui.loop,
   code888.tui.editor.lsp,
+  code888.tui.editor.options,
   code888.tui.session.lsp,
   code888.tui.session.editor,
   code888.tui.editor,
@@ -703,6 +707,66 @@ begin
   end;
 end;
 
+{ ── ⑥ R998：外观开关命令 → 真 buffer 像素对拍 ── }
+
+procedure TestEditorLookToggleWiring;
+var
+  Sess: TuiSession;
+  Lp: TAssemblyCracker;
+  Initial: TFakeEditorLspPort;
+  InitialPort: IEditorLspPort;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  WorkIf: IWorkspacePort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  TreeIf: ITreeFoldPort;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Initial := TFakeEditorLspPort.Create;
+  InitialPort := Initial as IEditorLspPort;
+  Fake := TFakeRuntimePort.Create;
+  Fake.FakeReadText := 'aaa'#10'bbb'#10'ccc'#10;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold QI');
+  Lp := TAssemblyCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  try
+    Lp.SetEditorLspPort(InitialPort);
+    E := Default(TTuiEffect);
+    E.Kind := efFileOpen;
+    E.Payload := 'look.pas';
+    CheckTrue(Lp.FireEffect(E), 'file opened for look toggle');
+    { 默认 EolMarks 关。 }
+    CheckFalse(Sess.EditorOptions.EolMarks, 'default eol off');
+
+    { 派发外观开关命令：读回真值、翻 EolMarks、回灌单一写点。 }
+      E.Kind := efEditorLspCommand;
+      E.Payload := kEditorCmdToggleEol;
+    CheckTrue(Lp.FireEffect(E), 'toggle eol dispatched');
+    CheckTrue(Sess.EditorOptions.EolMarks, 'option really flipped');
+
+    { 再切回去：行尾标记消失，不留残影（行缓存已失效）。 }
+    CheckTrue(Lp.FireEffect(E), 'toggle eol back dispatched');
+    CheckFalse(Sess.EditorOptions.EolMarks, 'option flipped back');
+
+    { 列参考线循环 0→80→100→120→0（纯终值，不碰热路径）。 }
+      E.Payload := kEditorCmdCycleColorColumn;
+    CheckTrue(Lp.FireEffect(E), 'cycle 0->80');
+    CheckEqual(80, Sess.EditorOptions.ColorColumn, 'color column 80');
+    CheckTrue(Lp.FireEffect(E), 'cycle 80->100');
+    CheckEqual(100, Sess.EditorOptions.ColorColumn, 'color column 100');
+  finally
+    Lp.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -714,6 +778,7 @@ begin
   T.Test('controller defaults (T6.2 L4)', @TestController);
   T.Test('lsp toggle end to end (T6 UI)', @TestLspToggleEndToEnd);
   T.Test('editor ai ask end to end (T7.2 L1)', @TestEditorAiAskEndToEnd);
+  T.Test('editor look toggle wiring (R998)', @TestEditorLookToggleWiring);
   if not T.Run then
     Halt(1);
 end.

@@ -6806,6 +6806,12 @@ begin
       'eol mark on non-last line');
     CheckTrue(CellGlyphAsString(LB.CellAt(2, 2)^) <> '↵',
       'no eol mark on last line');
+    { R998：运行时切回关必须立刻消失（行缓存失效，零残影）。 }
+    O.EolMarks := False;
+    Ctl.SetOptions(O);
+    Ctl.Render(LB, L);
+    CheckTrue(CellGlyphAsString(LB.CellAt(2, 1)^) <> '↵',
+      'eol mark disappears after runtime toggle off');
 
     { ⑦ wrap 初始态来自配置：关 → 单行水平滚动 }
     O := EditorOptionsDefault;

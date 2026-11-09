@@ -42,6 +42,12 @@ const
   { highlight_max_lines：只能**下调** core 硬顶（CODE888_TUI_EDIT_HIGHLIGHT_MAX_LINES
     = 10000）；0 = 沿 core 硬顶。 }
   kEditorHighlightMaxLinesMax = 10000;
+  { R998：运行时外观开关命令名（命令面板 / loop 分派共用同一批字面量，
+    放 interface 供两层引用，避免字符串漂移）。 }
+  kEditorCmdToggleEol = '/editor.toggleEolMarks';
+  kEditorCmdToggleCursorLine = '/editor.toggleCursorLine';
+  kEditorCmdToggleLineNumbers = '/editor.toggleLineNumbers';
+  kEditorCmdCycleColorColumn = '/editor.cycleColorColumn';
 
 type
   { 编辑器解析终值（字段恒有效，不依赖「空 = 兜底」分支）。颜色覆写用

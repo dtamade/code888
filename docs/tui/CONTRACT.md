@@ -6559,3 +6559,43 @@ too-large` 错误串、结果回填 UI。已达成：入口 ≤1 帧、请求经
   **本轮不做无客观判据的主题/边框改造**，如实记账。
 - 全门：`test-tui` 65 套件 rc=0；G3F 9/9；异常 8/8；
   `accept-0.1.0` 18/18；check-core；结构门；四静态门；docs/diff。
+
+## 106. R998 — 外观可切换 + 像素对拍（2026-11-09）
+
+**用户问「性能/外观/手感到底怎么做」的答案落到动作上**：外观不是改配色，
+而是「用户能发现、能切换、切了真的变、有像素证据」。此前
+`EolMarks / CursorLine / LineNumbers / ColorColumn` 只由
+`launch → ApplyEditorOptions` 注入，命令面板无入口；R997 已把性能/手感
+修到硬门内（typing 415/480µs、空闲 CPU 0.000%、每拍 1MiB 哈希已消除），
+本刀补外观闭环。
+
+**架构（不破 T3.2 冻结基线）**：
+- 4 个命令字面量放 `code888.tui.editor.options` interface，命令面板与
+  loop 共用，零字符串漂移；目录尾部追加，不破坏 R993「输 LSP 首项即
+  开关」与 R995/R996 的既有不变量。
+- `TuiSession` 持 `FEditorOpts`（构造 = `EditorOptionsDefault`，
+  `ApplyEditorOptions` 时写、归一化），新增 `EditorOptions` getter 供
+  loop 读回当前解析终值。**刻意不给 `TEditorPageCtl` 加 getter**：
+  结构门冻结基线「只许减」实测在加 getter 后精确红到
+  6224L/230M > 6217L/229M，于是把状态上移到会话层，页控零改动。
+  护栏本身又证明了一次有效性。
+- loop `EditorLookToggle`：读真值 → 翻一个字段 / 循环色列 → 经唯一写点
+  `ApplyEditorOptions` 回灌（重派样式 + `FRowService.InvalidateAll`）→
+  状态行明确提示。config 注入的其它 15 个字段不丢失。
+
+**证据（四层，全部因果）**：
+- `test_editor.lpr` 106/106：既有 options 像素用例新增「EolMarks 开 →
+  `↵` 上屏；运行时切回关 → `↵` 消失、零残影」。
+- `test_lsp_assembly` 7/7：命令派发 → `EditorOptions` 真值翻转
+  （EolMarks 开/关、ColorColumn 0→80→100），不是把命令当 slash 吞掉。
+- `test_editor_commands` 7/7（10→14 项，目录序与白名单）。
+- `make check-editor-look` 真 PTY：`LOOK_ITEMS_VISIBLE=True`、
+  `LOOK_TOGGLE_DISPATCHED=True`（Enter 之后新增的状态提示）、干净退出；
+  负控删 loop 外观分流精确红 → 还原绿。
+- 结构门仍 6217L/229M / 12 严格单元；全门：test-tui 65 套件 rc=0、
+  check-editor-1m 12/12（415/480µs）、G3F 9/9、异常 8/8、
+  accept-0.1.0 18/18、check-core、四静态门、docs/diff --check。
+
+**手感/性能不在本刀重复改造**：R997 的 `make check-editor-perf`
+（gate_us=0 / old_us≈38000，负控精确红）与 `check-idle-cpu` 仍是常驻门；
+本刀只补外观的可发现性与像素可验证性。

@@ -226,6 +226,8 @@ type
     procedure EditorRecoveryApply(AApply: Boolean);
     { T7.2 L1：选区 ask-agent → 打包 → 走既有 turn 通道。 }
     procedure EditorAiAsk(const AName: string);
+    { R998：外观运行时开关（单一写点 ApplyEditorOptions）。 }
+    procedure EditorLookToggle(const AName: string);
     { E3-T3 高亮泵（双判据；OnTick 与门测直驱同源，门测经
       PumpHighlightForTest 传入预算）。拍内循环由纯函数 PumpShouldContinue
       裁决：预算内且未到行数上限才推进下一片。返回本拍推进的前沿行数；
@@ -364,6 +366,7 @@ uses
   nextpas.core.time,             { T8.2 L2：GetTickCount64 时钟 }
   code888.tui.editor.recovery,   { T8.2 L2：swap 原子存取 }
   code888.tui.editor.ai.context, { T7.2 L1：选区上下文打包 }
+  code888.tui.editor.options,    { R998：外观选项 + 开关字面量 }
   code888.tui.syntax,            { T7.2 L1：LangName / DetectLanguageByTool }
   nextpas.core.text.strings,
   { E3-T3 泵拍内预算计时（单调时钟；只读时钟面，无分配）。 }
@@ -1718,6 +1721,46 @@ begin
     EditorAiActionTitle(LAction));
 end;
 
+procedure TuiAppLoop.EditorLookToggle(const AName: string);
+var
+  O: TTuiEditorOptions;
+  LHint: string;
+begin
+  if FSession = nil then
+    Exit;
+  O := FSession.EditorOptions;       { 解析终值单一真源，不另缓存 }
+  if AName = kEditorCmdToggleEol then
+  begin
+    O.EolMarks := not O.EolMarks;
+    if O.EolMarks then LHint := '行尾标记 ↵：开' else LHint := '行尾标记 ↵：关';
+  end
+  else if AName = kEditorCmdToggleCursorLine then
+  begin
+    O.CursorLine := not O.CursorLine;
+    if O.CursorLine then LHint := '当前行高亮：开' else LHint := '当前行高亮：关';
+  end
+  else if AName = kEditorCmdToggleLineNumbers then
+  begin
+    O.LineNumbers := not O.LineNumbers;
+    if O.LineNumbers then LHint := '行号：开' else LHint := '行号：关';
+  end
+  else if AName = kEditorCmdCycleColorColumn then
+  begin
+    case O.ColorColumn of
+      0: O.ColorColumn := 80;
+      80: O.ColorColumn := 100;
+      100: O.ColorColumn := 120;
+    else
+      O.ColorColumn := 0;
+    end;
+    LHint := '列参考线：' + IntToStr(O.ColorColumn);
+  end
+  else
+    Exit;
+  FSession.ApplyEditorOptions(O);    { 唯一写点：重派样式 + 行缓存失效 }
+  FSession.SetCopyHint(LHint);
+end;
+
 { T6.2 L4：关面/换文件前对旧路径发 didClose；只发实际 DidOpen 过的路径。 }
 procedure TuiAppLoop.EditorLspClosed(const APath: string);
 begin
@@ -2070,6 +2113,11 @@ begin
           (E.Payload = kEditorAiTest) or
           (E.Payload = kEditorAiRewrite) then
           EditorAiAsk(E.Payload)
+        else if (E.Payload = kEditorCmdToggleEol) or
+          (E.Payload = kEditorCmdToggleCursorLine) or
+          (E.Payload = kEditorCmdToggleLineNumbers) or
+          (E.Payload = kEditorCmdCycleColorColumn) then
+          EditorLookToggle(E.Payload)
         else if FSession <> nil then
           FSession.EditorLspCommand(E.Payload);
       end;

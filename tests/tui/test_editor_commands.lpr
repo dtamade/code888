@@ -35,7 +35,7 @@ var
   LI: Integer;
 begin
   C := TuiEditorLspCommands;
-  CheckEqual(10, System.Length(C), 'ten editor commands (3+2+2+3 AI)');
+  CheckEqual(14, System.Length(C), '14 editor commands (+4 look toggles)');
   for LI := 0 to System.Length(C) - 1 do
   begin
     CheckTrue(System.Length(C[LI].Name) > 0, 'name present');
@@ -59,6 +59,10 @@ begin
   CheckEqual('/editor.aiExplain', C[7].Name, 'ai explain name');
   CheckEqual('/editor.aiTest', C[8].Name, 'ai test name');
   CheckEqual('/editor.aiRewrite', C[9].Name, 'ai rewrite name');
+  CheckEqual('/editor.toggleEolMarks', C[10].Name, 'toggle eol name');
+  CheckEqual('/editor.toggleCursorLine', C[11].Name, 'toggle cursorline name');
+  CheckEqual('/editor.toggleLineNumbers', C[12].Name, 'toggle linenumbers name');
+  CheckEqual('/editor.cycleColorColumn', C[13].Name, 'cycle colorcolumn name');
 end;
 
 { ── ② 判定单源 ── }
@@ -134,12 +138,12 @@ begin
   E := TuiEditorLspCommands;
   { 重复注册必须被 SlashRegister 拒绝（守门，不产生重复目录项）。 }
   CheckFalse(SlashRegister(R, E[0]), 'duplicate registration refused');
-  CheckEqual(25 + 10, System.Length(C), 'catalogue = 25 builtin + 10 editor');
+  CheckEqual(25 + 14, System.Length(C), 'catalogue = 25 builtin + 14 editor');
   LFound := 0;
   for LI := 0 to System.Length(C) - 1 do
     if TuiIsEditorLspCommand(C[LI].Name) then
       Inc(LFound);
-  CheckEqual(10, LFound, 'exactly ten editor commands in one catalogue');
+  CheckEqual(14, LFound, 'exactly 14 editor commands in one catalogue');
   { 既有内置命令仍在（目录不是被替换，是追加）。 }
   CheckTrue(SlashLookup(R, '/quit') >= 0, 'builtin /quit still present');
 end;
@@ -157,12 +161,12 @@ begin
   R := SlashRegistryInit;
   C := TuiCommandCatalogueWithEditor(R);
   Idx := TuiCommandFiltered(C, 'editor');
-  CheckTrue(System.Length(Idx) >= 10, 'filter "editor" finds all ten');
+  CheckTrue(System.Length(Idx) >= 14, 'filter "editor" finds all 14');
   LFound := 0;
   for LI := 0 to System.Length(Idx) - 1 do
     if TuiIsEditorLspCommand(C[Idx[LI]].Name) then
       Inc(LFound);
-  CheckEqual(10, LFound, 'all ten present in filtered view');
+  CheckEqual(14, LFound, 'all 14 present in filtered view');
   { 真 PTY 实测回归：输「LSP」后默认选中第 0 项，按 Enter 必须执行
     **LSP 开关**而不是 codeAction。目录序 = 默认动作，钉死这个不变量。 }
   Idx := TuiCommandFiltered(C, 'LSP');

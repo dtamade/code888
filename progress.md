@@ -16092,3 +16092,11 @@
 - 证据：`make check-editor-perf` gate_us=0 / old_us≈38000 / ratio≈38000；负控每拍哈希 → gate_us≈40912 / ratio=1 / verdict=fail 精确红 → 还原绿（前两次负控因 CSE 与未初始化越界无效，逐条查清重做）。test_editor_recovery 10/10。
 - 手感数字：1MiB 12/12（typing 444/534µs、scroll 391/505µs、theme-cycle 283/348µs）；空闲 CPU 0.066%/0.067%（≤0.1%）。外观：80 列真 PTY 无乱码、边框闭合、裁剪单源健康；本轮不做无客观判据的主题改造，如实记账。
 - 全门：test-tui 65 套件、G3F 9/9、异常 8/8、accept-0.1.0 18/18、check-core、结构门、四静态门、docs/diff 全绿。文档：CONTRACT §105、本记录。
+
+## R998 — 外观可切换 + 像素对拍（2026-11-09）
+
+- 用户「性能/外观/手感 到底怎么做」落到动作：外观 = 可发现、可切、切了真变、有像素证据。此前 EolMarks/CursorLine/LineNumbers/ColorColumn 只能靠 config 注入，命令面板无入口。
+- 实现：4 个外观开关命令字面量单源放 `editor.options` interface；`TuiSession` 持 `FEditorOpts`（构造默认 + ApplyEditorOptions 写 + EditorOptions getter），**刻意不给页控加 getter**——结构门冻结基线在加 getter 后精确红（6224L/230M > 6217L/229M），状态上移会话层，页控零改动，基线回到 6217L/229M。loop `EditorLookToggle` 读真值→翻字段→唯一写点回灌→状态提示。
+- 证据：test_editor 106/106（新增 EolMarks 开→↵ 上屏、运行时切回关→消失零残影）；test_lsp_assembly 7/7（命令→真值翻转/色列循环）；test_editor_commands 7/7（10→14 项）；`make check-editor-look` 真 PTY 可达+派发 PASS，负控删分流精确红→还原绿。
+- 全门：test-tui 65 套件、1MiB 12/12（415/480µs）、G3F 9/9、异常 8/8、accept-0.1.0 18/18、check-core、结构门、四静态门、docs/diff 全绿。
+- 文档：user-guide §5.6、CONTRACT §106、本记录。性能/手感沿用 R997 常驻门，不重复改造。

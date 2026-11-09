@@ -26,6 +26,7 @@ uses
   code888.tui.slash,
   code888.tui.session.picker,
   code888.tui.keybinds,
+  code888.tui.editor.options,          { R998：外观开关字面量单源 }
   code888.tui.editor.ai.context;  { T7.2：动作字面量单源 }
 
 type
@@ -98,11 +99,19 @@ const
   kEditorCmdAiExplain = kEditorAiExplain;
   kEditorCmdAiTest = kEditorAiTest;
   kEditorCmdAiRewrite = kEditorAiRewrite;
+  { R998：外观运行时开关（字面量单源在 editor.options）。 }
+  kEditorCmdToggleEol = code888.tui.editor.options.kEditorCmdToggleEol;
+  kEditorCmdToggleCursorLine =
+    code888.tui.editor.options.kEditorCmdToggleCursorLine;
+  kEditorCmdToggleLineNumbers =
+    code888.tui.editor.options.kEditorCmdToggleLineNumbers;
+  kEditorCmdCycleColorColumn =
+    code888.tui.editor.options.kEditorCmdCycleColorColumn;
 
 function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
-  System.SetLength(Result, 10);
+  System.SetLength(Result, 14);
   { 顺序即「输 LSP 后 Enter 的默认动作」：两个开关是其它 LSP 功能的前置
     动作，必须排在最前。R992 首版把它们排在末尾，导致用户输入文档里的
     「LSP」后按 Enter 执行的是 /editor.codeAction 而非开关（真 PTY 实测）。
@@ -147,6 +156,22 @@ begin
   Result[9].Group := sgView;
   Result[9].Icon := '✎';
   Result[9].Desc := '问 agent · 改写选中代码';
+  Result[10].Name := kEditorCmdToggleEol;
+  Result[10].Group := sgView;
+  Result[10].Icon := '↵';
+  Result[10].Desc := '外观 · 行尾标记 ↵ 开/关';
+  Result[11].Name := kEditorCmdToggleCursorLine;
+  Result[11].Group := sgView;
+  Result[11].Icon := '━';
+  Result[11].Desc := '外观 · 当前行高亮 开/关';
+  Result[12].Name := kEditorCmdToggleLineNumbers;
+  Result[12].Group := sgView;
+  Result[12].Icon := '#';
+  Result[12].Desc := '外观 · 行号 开/关';
+  Result[13].Name := kEditorCmdCycleColorColumn;
+  Result[13].Group := sgView;
+  Result[13].Icon := '┆';
+  Result[13].Desc := '外观 · 列参考线 0/80/100/120';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
@@ -160,7 +185,11 @@ begin
     (AName = kEditorCmdRecoverDiscard) or
     (AName = kEditorCmdAiExplain) or
     (AName = kEditorCmdAiTest) or
-    (AName = kEditorCmdAiRewrite);
+    (AName = kEditorCmdAiRewrite) or
+    (AName = kEditorCmdToggleEol) or
+    (AName = kEditorCmdToggleCursorLine) or
+    (AName = kEditorCmdToggleLineNumbers) or
+    (AName = kEditorCmdCycleColorColumn);
 end;
 
 function TuiCommandCatalogueWithEditor(var AReg: TSlashRegistry):

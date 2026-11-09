@@ -336,6 +336,9 @@ type
       loop 泵经 `EditorFile` 直取态机（HighlightActive/QueuePtr/JobRec/
       AcceptJob/Frontier/AcceptAdvance），本类只留转发 + effect 出口。 }
     FEditorCtl: TEditorPageCtl;
+    { R998：外观开关的当前解析终值（launch 注入时写，命令切换时读改写；
+      页控冻结基线「只许减」，故状态放会话层，零页控改动）。 }
+    FEditorOpts: TTuiEditorOptions;
     { FM-H：变更聚合缓存（DiffQuery→TuiChangeSummaryFromHunks；
       刷新点 = 会话切换泵 + 复核打开；失败收敛失败旗 + 空聚合（与无变更
       区分占位），成功清旗，fail-soft 不抛）。 }
@@ -831,6 +834,8 @@ type
       解析/钳制/颜色校验已在 launch 完成，本口只转交编辑页控制器；须在首个
       编辑页开面之前调用（装配点即完成）。 }
     procedure ApplyEditorOptions(const AOpts: TTuiEditorOptions);
+    { R998：运行时外观开关读回当前解析终值（单一真源）。 }
+    function EditorOptions: TTuiEditorOptions;
     { 刀 47：整图折叠切换（源 ∈ 折叠集 → 展开，否则折叠；写入
       FState.Mermaid.FoldKeys 并注入 model 重投影）。affordance 行标签区
       单击入口。 }
@@ -1301,6 +1306,7 @@ begin
     文本由 loop 经窄口读回后经 EditorOpen 注入。E3-T5 注入唯一系统复制
     出口（会话自身方法，绑定本实例）——编辑页 Ctrl+C/X 只经此发射。 }
   FEditorCtl := TEditorPageCtl.Create(FTheme);
+  FEditorOpts := EditorOptionsDefault;   { R998：与页控构造默认逐字段一致 }
   FEditorCtl.SetCopyHook(@CopyToClipboard);
   { T4.3：注入唯一系统剪贴板读出口（与写出口对称）；nil = 门测裸面 /
     回退 core 内建 FClipboard。 }
@@ -2939,8 +2945,15 @@ end;
 
 procedure TuiSession.ApplyEditorOptions(const AOpts: TTuiEditorOptions);
 begin
+  FEditorOpts := AOpts;
+  EditorOptionsNormalize(FEditorOpts);
   if FEditorCtl <> nil then
-    FEditorCtl.SetOptions(AOpts);
+    FEditorCtl.SetOptions(FEditorOpts);
+end;
+
+function TuiSession.EditorOptions: TTuiEditorOptions;
+begin
+  Result := FEditorOpts;
 end;
 
 { 拷贝动作内联直调 CopyToClipboard（ModalActionAtRow 两分支）；
