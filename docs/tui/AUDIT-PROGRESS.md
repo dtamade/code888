@@ -111,7 +111,7 @@
 6. **完整性**：公开 API 有门测覆盖？错误/空/越界路径齐全？
 7. **结论**：OK（无需改）或 具体问题 + 修复 + 验证证据。
 
-## 并发 WIP 复核（补做，最终 HEAD `63bfbf18`）
+## 并发 WIP 复核（补做）
 
 用户点出「这些 WIP 你不看看?」后，不再只靠「零重叠」绕开，逐面实测：
 
@@ -125,4 +125,4 @@
 | core `main` 脏 / T5.x BLOCKED | **仍成立，STATUS/ROADMAP 没写错**。曾误查「消费检出 `code888-core-main`（detached `e995e312`，干净）」；真正 `core main` = `/home/dtamade/projects/nextPas` `41fd3534bf [main]`，**5 个 untracked WIP**（`core-gemini-role-20261108/`、`core/src/nextpas.core.hash.keccak.pas` 等），按 AGENTS#7 仍不可反哺/合并 | 主仓 `dirty=5` vs 消费检出 `dirty=0`；两者差 109 提交 |
 | 主仓 WIP 归属 | `docs/plans/ROADMAP.md` 是并行写者 19:09 写入、随后自己提交为 `63bfbf18`，**全程未碰**；`build/logs/tui-load-bench.txt` 是我跑门生成的，已 `git checkout --` 还原两次 | 时间戳 + diff 内容 + reflog + `git status` |
 
-**结论**：37/37 与全部修复在并行 WIP 落地后仍有效；「未看重门链」缺口已用完整 `FULL=1 make test-full-inner` RC=0 补齐；T5.x 硬阻塞不因本审计解除（且不属于 37 单元范围）。主仓最终 `63bfbf18`、工作树干净。
+**结论**：37/37 与全部修复在并行 WIP 落地后仍有效；「未看重门链」缺口已用完整 `FULL=1 make test-full-inner` RC=0 补齐；T5.x 硬阻塞不因本审计解除（且不属于 37 单元范围）。并行写者后续自行提交 ROADMAP 收尾，主仓工作树干净（不写死 HEAD，避免每次提交过期）。
