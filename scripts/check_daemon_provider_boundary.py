@@ -25,6 +25,13 @@
 #   5) 若将来产品补了 daemon provider 注入，本门会红 —— 提醒同步更新
 #      ROADMAP §0 后继项与 progress.md，而不是悄悄让边界失效。
 #
+# R-A5 后续（2026-11-09）：产品已补上**显式 CLI 旗标** `--provider <name>`
+# （不是 env 劫持、不是开后门）。本门用 env-only `CODE888_PROVIDER=replay`
+# 且**不带** `--provider` 旗标，因此断言仍成立：env 单独不劫持装配。
+# 「工具真写盘」已从后继项转为正向能力，独立门见
+# `scripts/check_tool_writes_file.py`（含 approve 正向 + 无旗标/deny 双负控）。
+# 本门继续守住「env-only 不改装配」这条正交边界，二者不冲突。
+#
 # 这是「负向证据门」：证明「不能」与证明「能」同等重要，且比谎称成功诚实。
 #
 # 用法: python3 scripts/check_daemon_provider_boundary.py [--bin ...]
@@ -117,16 +124,16 @@ def run(bin_path: str) -> int:
             assistant = str(res.get("assistant", ""))
             assert assistant == "fake-reply", (
                 f"BOUNDARY CHANGED: assistant={assistant!r} "
-                "(daemon provider injection may have landed; update "
-                "ROADMAP §0 + progress.md and turn this into a positive "
-                "tool-writes-file gate)")
+                "(env-only unexpectedly hijacked daemon assembly; check "
+                "--provider flag wiring is not env-driven)")
             assert not hit, (
                 "BOUNDARY CHANGED: breakpoint-hit event appeared "
-                "(provider now emits tool_use; promote this gate)")
+                "(env-only emitted tool_use; check positive gate "
+                "check_tool_writes_file.py and ROADMAP §0)")
             print("PASS: CODE888_PROVIDER=replay + fixture does NOT hijack "
                   "daemon assembly (assistant='fake-reply', no breakpoint-hit)")
-            print("PASS: documented boundary is executable evidence; "
-                  "tool-writes-file remains a 0.2 successor (no backdoor added)")
+            print("PASS: env-only boundary holds; explicit --provider flag is "
+                  "the product capability (positive gate: check_tool_writes_file.py)")
 
             r = c.rpc("code888/control/shutdown")
             assert '"result":null' in r, f"shutdown failed: {r[:160]}"

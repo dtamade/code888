@@ -321,6 +321,7 @@ begin
   WriteLn('  server daemon    TCP JSON-RPC daemon (--addr [--port] [--uds <path>]; --uds exclusive);');
   WriteLn('                   auth: CODE888_SERVER_PASSWORD / home server.auth (0600)');
   WriteLn('                   --tools enables built-in tool surface');
+  WriteLn('                   --provider <name> overrides the turn provider (default fake)');
   WriteLn('  server schema    Print server JSON-RPC schema (--out <file>)');
   WriteLn;
   WriteLn('Options:');
@@ -330,7 +331,7 @@ begin
   WriteLn('                             mismatch with session record -> reject)');
   WriteLn('  --sandbox <s>              Explicit sandbox identity (none|workspace|devbox|read-only|strict; bwrap|off compat; analyze only, same check)');
   WriteLn('  --provider <name>          Model provider (fake|anthropic|openai|openai_compat|');
-  WriteLn('                             openai_responses|replay; analyze/workflow run/tui; default from config/env)');
+  WriteLn('                             openai_responses|replay; analyze/workflow run/tui/server daemon; default from config/env)');
   WriteLn('  --model <name>             Model for this run (analyze/tui; family-qualified form');
   WriteLn('                             <family>/<model> accepted; invalid family -> fail-fast)');
   WriteLn('  --effort <low|medium|high> Reasoning effort (analyze/tui; empty = provider default)');

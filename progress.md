@@ -16131,3 +16131,29 @@
 - **0.2 后继项登记**：daemon provider 注入（`--provider` / `turn.run` 参数）+ 断点命中事件订阅 → 真正的「工具真写盘 → 读回 → verify」正向门。ROADMAP §0 已同步。
 
 产品代码零改动、`v0.1.0` tag 不动；并发写入者持续合 editor（R997–R1001+），未碰。
+
+### 0.2 优先级①第四片 — 末跳闭环：daemon `--provider` 正向能力门（R-A5，2026-11-09）
+
+- 时间：开始 2026-11-09 16:20，结束 2026-11-09 17:05（+0800）
+- 目标：承接 R-A4 诚实裁决留下的真实产品能力缺口。用户「尽管大胆做,你全权负责项目」全权授权后，把 `TAgentServer` **已有**的 provider 注入能力（`SetProviderOverride` / `EnsureProvider`）经**显式 CLI 旗标** `server daemon --provider <name>` 暴露，让「provider 发 tool_use → 断点命中 → 真人 decide --approve → 工具真写盘」第一次成为可执行、可回归的正向证据。这是「暴露已有生产装配能力」，不是为 e2e 开后门。
+- 改动：
+  - `src/code888.server.agent.pas`：`FProviderName` 字段 + `SetProviderName(name)` + `EnsureProvider` 名字分支（优先级 = 实例注入 > 名字注入 > fake 兜底；空名零行为变化；坏名由 `ResolveNamedProvider` fail-closed）。
+  - `src/code888.server.daemon.pas`：`GDaemonProviderName` 进程级全局（与 `GDaemonStatTenant` 同形）+ `SetDaemonProviderName` + 两处 `TAgentServer.Create` 后调 `SetProviderName`（TCP + reactor 零漂移）。
+  - `src/code888.server.facade.pas`：`SetServerProviderName` 转发（CLI 不穿三层函数签名，避免牵动 8 处调用点）。
+  - `src/code888.cli.pas`：`ProvSeen` 允许集加 `ccServerDaemon`；`CliServerDaemon(Rest, Cfg, ToolsWanted, ReqProvider)`。
+  - `src/code888.cli.serverops.pas`：`CliServerDaemon` 第 4 参 `const AProviderName: string = ''`（默认参保留 `test_daemon`/`test_http` 3 参调用）+ 启动前 `SetServerProviderName`。
+  - `src/code888.cli.format.pas`：help 补 `--provider` daemon 行。
+  - `scripts/check_tool_writes_file.py`（新，正向门）：三腿——① approve 正向（真写 `PROOF.txt` 内容 `TOOL_REALLY_RAN` 并读回）② 不带 `--provider` 仍 fake 不写盘 ③ `decide --deny` 不写盘；挂进 `test-full-inner`。
+  - `scripts/check_daemon_provider_boundary.py`：R-A4 stale 文案更新（env-only 边界仍成立，但「tool-writes-file 是 0.2 后继项」已过时 → 改为指向正向门）。
+  - `Makefile`：`check-tool-writes-file` 目标 + `.PHONY` + `test-full-inner` 挂接。
+  - 文档：`docs/plans/ROADMAP.md` §0（当前轮/工作台/最近5刀/0.2 北极星/下一刀）、`docs/server/CONTRACT.md` §9.41（新增契约节）+ S5 行、`docs/user-guide.md`（daemon 用法 + `--provider` 说明）、`docs/ARCHITECTURE-BENCHMARK.md` §6.6（四家对照落地）。
+- 验证（证据）：
+  - `make code888` RC=0（warnings 全为既有告警）；`python3 scripts/check_tool_writes_file.py --bin build/bin/code888` **RC=0**：`PASS [POS]` / `PASS [NEG1]` / `PASS [NEG2]` 三腿全绿。
+  - `FULL=1 make check-tool-writes-file` RC=0（full-guard 无 FULL=1 正确拒绝 RC=1，节流生效）。
+  - `python3 scripts/check_daemon_provider_boundary.py` RC=0（env-only 不劫持装配仍绿，与 flag 正交）。
+  - 真机 scratch `ra5-verify.py`：`--provider replay` 回 `REPLAY_PROVIDER_ACTIVE`（非 fake-reply），`SHUTDOWN_RC 0`。
+  - 事件轨铁证（`ra5f` HOME）：`tool_use(pending) → ToolPending → decide 首决 ok/first=true → tool_result ok:True → WriteFile 真写盘 → 读回`；`breakpoint/set`/`decide`/`turn/cancel` 全在 gate 允许集；decide id = `breakpoint/set` 的 id（bp1）。
+  - 负控 two legs（`ra5-neg.py`）：`NEG1_NO_FLAG PROOF_EXISTS False` / `NEG2_DENY DECIDE_WON True PROOF_EXISTS False`；两条 shutdown rc=0。
+  - 诚实边界：恒定 replay 第二轮 flightrec `expected_mismatch` 是重放固有对账，本门只断言「真写盘」正向事实，不强求恒定重放全绿（与 R-A2 同口径）。
+- 结论：末跳闭环达成。R-A5 为**未提交修改**，需跑受影响门（`FULL=1 make check` / 重门）+ 显式列文件 `git add` 提交；`v0.1.0` tag 不动。并发 editor writer（R997–R1001+）持续合入，重门前须核对 HEAD 与 `git status --porcelain`，未碰其文件。
+- 下一步：R-A5 收口提交 → 工作台干净 + tag 核对 → 0.2 由真实 LLM 使用反馈驱动下一刀（不预先摊半成品）。

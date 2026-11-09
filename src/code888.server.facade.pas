@@ -25,6 +25,8 @@ procedure RunAgentDaemon(const AHome, AAddr: string; const APort: UInt16;
 procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False; const ATenant: string = '');
+{ R-A5：daemon --provider <name> 名字注入（转发 server.daemon 单源）。 }
+procedure SetServerProviderName(const AName: string);
 { env → server.auth 0600 → 首启生成 }
 function ResolveServerToken(const AHome: string): string;
 { 静态 JSON-RPC 面 schema }
@@ -97,6 +99,11 @@ procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
 begin
   code888.server.daemon.RunAgentDaemonUds(AHome, AUdsPath, AAuthToken,
     ACfg, AToolsEnabled, ATenant);
+end;
+
+procedure SetServerProviderName(const AName: string);
+begin
+  code888.server.daemon.SetDaemonProviderName(AName);
 end;
 
 function ResolveServerToken(const AHome: string): string;

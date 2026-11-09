@@ -199,3 +199,22 @@ sans-IO 前端、性能预算门，全部用 Pascal 单体的纪律（CONTRACT +
   不放宽），与 code888 已有 `bench-check`/T-17 纪律自然衔接，成本最低。
 - §0/§3 的「三家」措辞按本节的四家口径读；`reference-codebases.md` §1.1
   是第四家的主题索引单源。
+
+### 6.6 R-A5 对照落地：CLI provider 覆盖（2026-11-09）
+
+四家在「daemon / CLI 怎么指定 provider」上的形态（关键设计必对照）：
+
+| 对照仓 | 形态 | 取舍 |
+|---|---|---|
+| codex | `--oss` + `--oss_provider <name>`（模型族选择） | 借「CLI 显式覆盖」语义 |
+| opencode | `--model provider/model[#variant]`，格式错 `MiniInputError` | 借「名字必须校验」；不抄「模型即 provider」耦合 |
+| grok-build | config/profile，无 CLI provider 旗标 | 不抄配置层（本仓配置另成体系） |
+| deepseek-harness | config/profile（`dsh` developer preview） | 同上 |
+
+本仓落地：`server daemon --provider <name>` **显式旗标** →
+`ResolveNamedProvider` 名字校验（坏名/缺密钥 fail-closed）→
+`TAgentServer.SetProviderName` 名字注入。这是把**已有生产装配能力暴露到 CLI**
+（`SetProviderOverride`/`EnsureProvider` 本就存在），不是为 e2e 开后门；
+`CODE888_PROVIDER` env-only 仍不劫持装配（R-A4 负向门守），二者正交。
+可执行证据 = `scripts/check_tool_writes_file.py` 正向门（工具真写盘 + 双负控）。
+契约单源见 `docs/server/CONTRACT.md` §9.41；此段只记对照取舍，不重复契约。

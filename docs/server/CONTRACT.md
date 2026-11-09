@@ -23,7 +23,7 @@
 - **S8 DONE（2026-08-05）**：文档注入 turn — `code888/turn/run` params 可选 `files:[uri]`；从 S7 文档表取内容组装 `<file uri=...>内容</file>` 块（多文件 + 用户文本拼为一条 RunTurnText，runtime 零改动薄编排）；未打开文档跳过；响应加 `injected` 计数（向后兼容）；对照 opencode @file server 层注入（借组装不入消息模型）；mutation（去拼接 → 注入门测红）；门测 +3 → **22** 绿；全量 **475**。调试记：固定 home 的 session 持久化跨测试运行累积历史致 mutation 误绿——S8 测试改唯一 home。
 - **S7 DONE（2026-08-05）**：LSP textDocument 文档注册表 — server 级 `FOpenDocs`（VSCode 窗口 = 进程 = D24 语义）；`textDocument/didOpen`（params.text 全量注册）、`didChange`（contentChanges 末项全量替换——LSP 规范 contentChanges 与 textDocument 平级）、`didClose`（移除）；坏/空 uri 静默忽略（通知无响应）；`initialize` capabilities 声明 `textDocumentSync {openClose, change:2}`；`code888/documents` → `{documents:[{uri,length}]}`（D24 插件查询 + 可观察）；mutation（去 didOpen 注册 → 2 门测红）；门测 +4 → **19** 绿；全量 **472**。
 - **S6 DONE（2026-08-05）**：`code888/turn/cancel` + state 字段 — 共享校验区并入 cancel（缺/未知 sessionId → -32602）；`Rt.Cancel`（M8 S14：写 session_state 事件 + asCancelled）→ 响应 null，幂等；`state/get` 增补 `state` 字段（Snapshot.State，VSCode/D24 回显）；单线程模型下取消 = 标记+事件（并发打断 runtime 已支持，server 层不引入线程）；mutation（去 cancel 调用 → state 门测红）；门测 +3 → **15** 绿；全量 **468**。
-- **S5 DONE（2026-08-05）**：工具装配 + 工具事件 — `SetToolsEnabled`（默认关；开 → `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `DefaultPermissionContext`）+ `SetProviderOverride`（测试注入；nil=fake 兜底）+ 默认审批回调 `DefaultServerConfirm`（只读自动放行，非交互 server 语义；S10 后非 Trusted 的 read 需确认）。tool_use/tool_result 经 S4 hooks 自动推送（零新代码）。mutation（禁用装配 → 门测红）；门测 +2 → **12** 绿；全量 **465**。e2e 边界：cli 无 provider 注入点，事件链路由 test_agent 全帧验证。
+- **S5 DONE（2026-08-05）**：工具装配 + 工具事件 — `SetToolsEnabled`（默认关；开 → `RegisterPhase3Tools` + `SetTools(ListToolSpecs)` + `DefaultPermissionContext`）+ `SetProviderOverride`（实例注入；nil=fake 兜底）+ 默认审批回调 `DefaultServerConfirm`（只读自动放行，非交互 server 语义；S10 后非 Trusted 的 read 需确认）。tool_use/tool_result 经 S4 hooks 自动推送（零新代码）。mutation（禁用装配 → 门测红）；门测 +2 → **12** 绿；全量 **465**。e2e 边界：cli 无 provider 注入点，事件链路由 test_agent 全帧验证。**R-A5（2026-11-09）补全**：新增 `SetProviderName`（名字注入，生产）/ `EnsureProvider` 名字分支，经 CLI 显式旗标 `server daemon --provider <name>` 暴露（见 `docs/server/CONTRACT.md` R-A5 行）；`CODE888_PROVIDER` env-only 仍不劫持装配（R-A4 负向门守）。
 - **S4 DONE（2026-08-05）**：事件推送 — `TAgentServer` 构造加 `AWriteFn`（nil=不推送）+ `EmitEvent(sessionId, kind, payload)`；每 entry 一个 `THookRegistry`（6 类型全注册），回调经全局 `GAgentNotifier`（Handle 入口接管/退出恢复 = 处理中实例即通知器，多实例不串扰）；`session_start` 于 create 的 BindSession 同步触发，通知帧先于响应（同写顺序）；`session_end` 随服务器退出推送；cli `--stdio` 传 `@CliStdoutWrite`。mutation（禁用写 → 门测红）；门测 +2 → **10** 绿；端到端 session_start→create→session_end 三帧。
 - **S3 DONE（2026-08-05）**：`code888.server.agent` session 池 + 方法翻译 — `TAgentServer`（每 session 独立 TRuntime，隔离优先；`CreateOrGet` 对齐 D23 -s 有则载无则建）；`code888/session/create`（缺 id 自动 `srv-<tick>`）· `code888/turn/run`（缺/未知 sessionId → -32602；`ERuntimeError` → -32603；响应 `{assistant}`）· `code888/state/get`（messages/events 计数）；transport handler 加 `AUserData` 透传（Pascal 无闭包）；cli `--stdio` 用 AgentServer（LspMinHandler 退役，initialize/shutdown/exit 内建）。mutation（去未知 session 检查 → 红）；门测 **8** 绿；端到端一连接 create→turn→state 全通。
 - **S2 DONE（2026-08-05）**：`code888.server.transport` stdio 传输 + 消息循环 — `TJsonRpcIo`（ReadFn/WriteFn 注入，产品 `platform_console_*`）+ `RunJsonRpcLoop`（零 LSP 语义：decode 失败回 -32700、handler 无响应 request 兜底 -32601、坏帧/EOF/AStop 终止；跨帧缓冲不丢多帧输入）；cli `server lsp --stdio` 真接线（最小 handler：initialize→空 capabilities、shutdown→null+停、exit 通知→停），无传输旗标 → 退出码 1。mutation 双点验证；门测 `tests/server/test_transport.lpr` **7** 绿。**B22 加固**：handler 抛错隔离——request 回 -32603（尽力带 id）/ notification 吞掉，循环继续（坏请求不断连接，锚 codex 按请求回 internal_error；半执行置过的 Stop/Deferred 不继承）；门测 +1 → **8** 绿。
@@ -764,6 +764,56 @@ reset**：断线续传可比、不重投、越界时明确要求整帧快照重�
 - `test_daemon` 真 UDS wire（`TestUdsEventStreamWire`）：首帧快照无事件 → 新事件按
   seq 增量 → 断线期间事件重连按 cursor 续传、gap 恰为 `cursor-LSeq` 条且无重投 →
   齐尾回心跳零事件 → 越尾 `reset`+快照 → 未知会话硬错禁回退。
+
+---
+
+## 9.41 daemon `--provider <name>` 显式注入（R-A5，2026-11-09；§9.40 后追加，只增不改旧节）
+
+**为什么**：`TAgentServer` 早有 provider 注入能力（`SetProviderOverride(TLLMProvider)`
+实例注入 + `EnsureProvider` 经 `ResolveNamedProvider('fake')` 兜底），但 daemon CLI
+无旗标把它暴露出来 —— 生产上「让 daemon 用某个 provider 发真实 `tool_use_*` 流」
+这条路断了。R-A4 用负向证据门钉住「`CODE888_PROVIDER` env-only 不劫持装配」，
+R-A5 补上**显式产品能力**，不是开后门。
+
+**契约（不变量）**
+
+- **显式旗标**：`code888 server daemon [--provider <name>]`。名字经
+  `ResolveNamedProvider` 解析；坏名 / 缺密钥抛 `EInvalidArgument`（fail-closed，
+  与 `analyze --provider` 同语义），绝不静默回落 fake。
+- **名字注入**：`TAgentServer.SetProviderName(name)` 存 `FProviderName`（Trim），
+  `EnsureProvider` 优先级 = `FProviderOverride`（实例注入，门测用）>
+  `FProviderName`（名字注入，生产）> `ResolveNamedProvider('fake')`（兜底）。
+  空名 = 关闭注入，旧行为逐字不变。
+- **env-only 正交**：`CODE888_PROVIDER` 仍只影响 replay 注册，不改变选定
+  provider；R-A4 负向门继续绿。flag 是显式能力，env 不是装配劫持通道。
+- **两处 Create 点零漂移**：`server.daemon` 进程级 `GDaemonProviderName`
+  （与 `GDaemonStatTenant` 同形同生命周期，启动期一次写入、装配期只读），
+  TCP `ServeAcceptLoop` 与 reactor worker 两处 `TAgentServer.Create` 后均
+  调 `SetProviderName`。CLI 经 `server.facade.SetServerProviderName` 转发，
+  不穿三层函数签名（避免牵动 8 处调用点）；`CliServerDaemon` 第 4 参带
+  默认 `''`，保留 `test_daemon`/`test_http` 既有 3 参调用。
+- **不改默认**：不带旗标时 fake 兜底逐字不变；`--provider` 仅 `ccServerDaemon`
+  与 `ccAnalyze`/`ccWorkflowRun` 允许，其余命令仍 fail-closed。
+
+**四家对照**（`docs/ARCHITECTURE-BENCHMARK.md` / `docs/reference-codebases.md`）
+：codex `--oss` + `--oss_provider`（模型族选择）、opencode `--model
+provider/model[#variant]`（模型即绑定 provider、格式错 `MiniInputError`）、
+grok-build / deepseek-harness 靠 config/profile 而非 CLI 旗标。本仓借「CLI
+显式覆盖 + 名字校验」，不抄配置层。
+
+**门测**（`scripts/check_tool_writes_file.py`，`FULL=1 make check-tool-writes-file`，
+挂进 `test-full-inner`）：真 daemon UDS，三腿——① 正向 `--provider replay`
++ `tool_use` → `code888/breakpoint/set` → `code888/breakpoint/decide --approve`
+→ `WriteFile` **真写 `PROOF.txt` 内容 `TOOL_REALLY_RAN`** → 读回断言 + 优雅
+关停 rc=0；② 负控不带 `--provider` → `fake-reply`、无 tool_use、不写盘；
+③ 负控 `decide --deny` → 断点拒绝、不写盘。机制事实（事件轨实证）：
+`ServerBreakpointConfirm` = `PushHit` → `EmitEvent` → 30s `PollHit` 等决；
+`decide` 的 `id` = `breakpoint/set` 的 `id`（`ConfirmAsk` AName =
+`kBreakpointHitPrefix + BreakHit.Id`）；`DecideHit` 要求 hit 已 `PushHit` 且
+未 `Decided` → decide 须在窗口内重试覆盖竞态；decide 必须走「拥有会话」的
+连接。恒定 replay 靠 `turn/cancel` 收敛（不 SIGKILL）；恒定重放第二轮
+flightrec `expected_mismatch` 是固有对账，本门只断言「真写盘」正向事实，
+不强求恒定重放全绿（诚实边界，与 R-A2 同口径）。
 
 ---
 

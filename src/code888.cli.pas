@@ -641,9 +641,9 @@ begin
     WriteLn(StdErr, 'error: --local is only supported by analyze');
     Exit(1);
   end;
-  if ProvSeen and not (Cmd in [ccAnalyze, ccWorkflowRun]) then
+  if ProvSeen and not (Cmd in [ccAnalyze, ccWorkflowRun, ccServerDaemon]) then
   begin
-    WriteLn(StdErr, 'error: --provider is only supported by analyze and workflow run');
+    WriteLn(StdErr, 'error: --provider is only supported by analyze, workflow run and server daemon');
     Exit(1);
   end;
   if (ModelSeen or EffortSeen) and not (Cmd in [ccAnalyze, ccTui]) then
@@ -833,7 +833,7 @@ begin
     ccServerLsp:
       Exit(CliServerLsp(Rest, Cfg, LspStdio, ToolsWanted));
     ccServerDaemon:
-      Exit(CliServerDaemon(Rest, Cfg, ToolsWanted));
+      Exit(CliServerDaemon(Rest, Cfg, ToolsWanted, ReqProvider));
     ccServerSchema:
       Exit(CliServerSchema(Rest));
     ccDoctor:

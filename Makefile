@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-hover-state test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single check-release-filter check-session-open-cpu test-lsp-overlay-state accept-0.1.0 check-turn-phase-contract accept-real-chain check-approval-decide check-daemon-provider-boundary check-lsp-ui test-editor-recovery test-editor-ai-context check-editor-ai-ui check-editor-recovery check-recovery-ui check-editor-perf check-editor-look
+.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-hover-state test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single check-release-filter check-session-open-cpu test-lsp-overlay-state accept-0.1.0 check-turn-phase-contract accept-real-chain check-approval-decide check-daemon-provider-boundary check-lsp-ui test-editor-recovery test-editor-ai-context check-editor-ai-ui check-editor-recovery check-recovery-ui check-editor-perf check-editor-look check-tool-writes-file
 
 all: code888
 
@@ -705,7 +705,7 @@ check-quick:
 test-full:
 	@sh scripts/full-guard.sh test test-full
 	@$(MAKE) --no-print-directory FULL=$(FULL) test-full-inner
-test-full-inner: guard-test-full-inner test bench-check check-editor-1m smoke-tui check-tui-pty-fast check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-approval-decide check-daemon-provider-boundary check-crash-matrix stress-setmeta check-cancel-feeder
+test-full-inner: guard-test-full-inner test bench-check check-editor-1m smoke-tui check-tui-pty-fast check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-approval-decide check-daemon-provider-boundary check-tool-writes-file check-crash-matrix stress-setmeta check-cancel-feeder
 guard-test-full-inner:
 	@sh scripts/full-guard.sh test test-full-inner
 
@@ -942,7 +942,8 @@ version: code888
 # 18 条用户命令链逐条断言；负控=坏二进制 RC=91；见 docs/plans/RELEASE-0.1.0.md 判据 5b。
 # 0.2 真实链路离线验收（replay 流 + 工具授权事件源 + 五面 verify + 确定性重放）
 # R-A3：daemon `code888/approval/decide` 生产 RPC 门（交互确认面仲裁核心）
-# R-A4：daemon provider 注入边界门（负向证据门，0.2 后继项的可执行登记）
+# R-A4：daemon provider 注入边界门（env-only 不劫持装配；负向证据门）
+# R-A5：daemon `--provider <name>` 正向能力门（tool 真写盘 + 双负控）
 check-daemon-provider-boundary: code888
 	@sh scripts/full-guard.sh e2e check-daemon-provider-boundary
 	python3 scripts/check_daemon_provider_boundary.py
@@ -950,6 +951,10 @@ check-daemon-provider-boundary: code888
 check-approval-decide: code888
 	@sh scripts/full-guard.sh e2e check-approval-decide
 	python3 scripts/check_approval_decide.py
+
+check-tool-writes-file: code888
+	@sh scripts/full-guard.sh e2e check-tool-writes-file
+	python3 scripts/check_tool_writes_file.py
 
 accept-real-chain: code888
 	@sh e2e/accept-real-chain.sh

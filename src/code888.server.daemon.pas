@@ -110,6 +110,11 @@ procedure ServeAcceptLoop(const AListener: ITcpListener; const AHome: string;
 { C1：连接层 worker 上限注入（0=自适应 core 按需启动；测试/运维可配固定值；
   负值归零；调用期解引，运行中 daemon 下次建池生效） }
 procedure SetConnMaxWorkers(AMax: Integer);
+{ R-A5：daemon --provider <name> 名字注入（CLI 启动前调用一次）。
+  空名 = 关闭注入，退回 fake 兜底（旧行为逐字不变）；名字经
+  TAgentServer.EnsureProvider → ResolveNamedProvider 解析，坏名/缺密钥
+  fail-closed 点名（与 analyze --provider 同语义）。 }
+procedure SetDaemonProviderName(const AName: string);
 { C6：turn 执行池上限注入（与连接/帧分发池分离；0=单源帽
   CODE888_TURN_POOL_CAP（D 章 T2，与 sched TurnCaps.MaxRunning 同源）；
   正值覆盖；负值归零；
@@ -414,6 +419,11 @@ var
   只影响统计/审计键，不做准入）。 }
 var
   GDaemonStatTenant: string = '';
+  { R-A5：daemon --provider <name> 名字注入（空 = 旧 fake 兜底，行为零变）。
+    进程级单值、启动期一次写入、连接装配期只读；与 GDaemonStatTenant
+    同形同生命周期，无运行期写竞争。坏名由 EnsureProvider→
+    ResolveNamedProvider fail-closed，不在此判。 }
+  GDaemonProviderName: string = '';
 
 { T4 进程池注册表（daemon 三池建池单源；与 runtime TeamPoolRegistry 同形，
   server 侧独立实例：daemon 生命周期与 runtime 团队不同，不共表。
@@ -570,6 +580,13 @@ begin
   if AMax < 0 then
     AMax := 0;
   GConnMaxWorkers := AMax;
+end;
+
+{ R-A5：启动期一次写入；Trim 归 TAgentServer.SetProviderName 单源，
+  本 setter 只存原值不改语义。 }
+procedure SetDaemonProviderName(const AName: string);
+begin
+  GDaemonProviderName := AName;
 end;
 
 { C6：turn 执行池上限注入（0=单源帽；门测设小值复现「长 turn 堵死读帧」） }
@@ -1636,6 +1653,8 @@ begin
   Server.SetEventHub(AEventHub);
   { M14-L5-⑤：连接统计租户随 daemon 段（空即本地聚合键，行为不变）。 }
   Server.SetStatTenant(GDaemonStatTenant);
+  { R-A5：--provider <name> 名字注入（空 = 退回 fake，旧行为零变）。 }
+  Server.SetProviderName(GDaemonProviderName);
   if AToolsEnabled then
     Server.SetToolsEnabled(True);   { M12 S5: cli --tools 开工具面（刀 13） }
   try
@@ -2537,6 +2556,8 @@ begin
   Ctx^.Server.SetEventHub(AEventHub);
   { M14-L5-⑤：连接统计租户随 daemon 段（空即本地聚合键，行为不变）。 }
   Ctx^.Server.SetStatTenant(GDaemonStatTenant);
+  { R-A5：reactor 路径同形注入（两处 Create 点零漂移）。 }
+  Ctx^.Server.SetProviderName(GDaemonProviderName);
   { C9 修复：本连接记下所属 daemon 的停机事件 → control/shutdown 停的是
     本 daemon 的 accept 循环，不依赖进程级全局。 }
   if AStopEv <> nil then

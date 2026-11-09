@@ -22,7 +22,7 @@ function ServerDaemonErrText(const AMsg: string): string;
 function CliServerLsp(const ARest: array of string; ACfg: TConfig;
   LspStdio, ToolsWanted: Boolean): Integer;
 function CliServerDaemon(const ARest: array of string; ACfg: TConfig;
-  ToolsWanted: Boolean): Integer;
+  ToolsWanted: Boolean; const AProviderName: string = ''): Integer;
 function CliServerSchema(const ARest: array of string): Integer;
 
 implementation
@@ -61,7 +61,7 @@ begin
 end;
 
 function CliServerDaemon(const ARest: array of string; ACfg: TConfig;
-  ToolsWanted: Boolean): Integer;
+  ToolsWanted: Boolean; const AProviderName: string): Integer;
 var
   DAddr, DUds, DToken, DErr, DDir: string;
   DPort: UInt16;
@@ -193,6 +193,10 @@ begin
     WriteLn(StdErr, 'code888 daemon: listening non-loopback ' + DAddr +
       ': auth token in ' + PathJoinN([Code888Home, 'server.auth']));
   end;
+  { R-A5：--provider <name> 启动期一次注入（空 = 旧 fake 兜底，零行为变化）。
+    坏名/缺密钥不在启动期判，由首轮 turn 的 EnsureProvider→
+    ResolveNamedProvider fail-closed 点名（与 analyze --provider 同语义）。 }
+  SetServerProviderName(AProviderName);
   if DUds <> '' then
   begin
     DDir := PathDir(DUds);

@@ -146,6 +146,10 @@ type
     FToolsEnabled: Boolean;
     FMcpStore: TMcpStore;
     FProviderOverride: TLLMProvider;
+    { R-A5：daemon --provider <name> 注入的名字（空 = 旧 fake 兜底行为零变）。
+      与 FProviderOverride 并存：实例注入优先（门测用），名字注入供 CLI
+      装配；两者都空才 ResolveNamedProvider('fake')。 }
+    FProviderName: string;
     FGates: TSessionGateTable;
     { M13×D-Deep7 刀 9: server 装配 config（不 owns；cli 移交生命周期内有效）——
       档位提取（PermissionProfileFromConfig）与白名单键装配用 }
@@ -473,6 +477,10 @@ type
       AQPos0: Int64 = -1): Boolean;
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
     procedure SetProviderOverride(const AProvider: TLLMProvider);
+    { R-A5：daemon --provider <name> 名字注入（生产）。空名 = 关闭注入，
+      退回 fake 兜底；名字经 ResolveNamedProvider 解析，坏名 fail-closed
+      由装配点抛错（与 analyze --provider 同语义）。 }
+    procedure SetProviderName(const AName: string);
     { P3-bpui2 门测缝（在飞命中等待上限 ms；缺省 kBreakpointWaitDefaultMs；
       超时即暂停 fail-closed，迟到 decide 见 expired）。 }
     procedure SetBreakpointWaitMs(AMs: Int64);
@@ -1058,6 +1066,11 @@ begin
   FProviderOverride := AProvider;
 end;
 
+procedure TAgentServer.SetProviderName(const AName: string);
+begin
+  FProviderName := Trim(AName);
+end;
+
 procedure TAgentServer.SetBreakpointWaitMs(AMs: Int64);
 begin
   if AMs > 0 then
@@ -1551,6 +1564,11 @@ function TAgentServer.EnsureProvider: TLLMProvider;
 begin
   if FProviderOverride <> nil then
     Exit(FProviderOverride);
+  { R-A5：daemon --provider <name> 生效。空名保持旧行为逐字不变（fake）。
+    名字经装配点解析：bad/缺密钥由 ResolveNamedProvider 抛错，与
+    analyze --provider 同语义、绝不静默回落。 }
+  if FProviderName <> '' then
+    Exit(ResolveNamedProvider(FProviderName));
   { fake 兜底经装配点收口，与 cli 缺省一致 }
   Result := ResolveNamedProvider('fake');
 end;
