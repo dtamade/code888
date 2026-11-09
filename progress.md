@@ -16049,3 +16049,11 @@
 - 修法：编辑器目录把两个前置开关排到最前（目录序 = Enter 默认动作）；门测钉死 C[0]=lspToggle + filter('LSP')[0]=lspToggle，负控挪回旧序精确红→还原 7/7；PTY 探针重写为「只取 Enter 之后新增的状态提示」，不再接受名称残留；user-guide §5.3 改为「首项即开关，直接 Enter」。
 - 证据：`make check-lsp-ui` 严格版 `[lsp] ENTER_EXECUTED_TOGGLE=True` / `[sem] ...=True` / `PTY_TOGGLE_REALLY_WORKS=True`；test_editor_commands 7/7；test-tui 63 套件 rc=0；1MiB 12/12（p50 418/p99 690µs）；G3F 9/9；异常 8/8；accept-0.1.0 18/18；四静态门、docs/diff 全绿。
 - 文档：CONTRACT §101、user-guide §5.3、本记录。教训：探针必须断言动作之后新增的因果输出，不能用累积 buffer 的名称残留。
+
+## R994 — T8.2 L1 崩溃恢复底座 + 真 SIGKILL 矩阵（2026-11-09）
+
+- 用户要「代码编辑器生产级、超越 nvim」。实测全仓零 swap/崩溃恢复；nvim 有 swapfile；core main 有并行写者活跃（test_tui_cjk_width 11:47 建）→ 按 AGENTS#7 不动 core；editor_probe 早留 `--recover lands with T8.2`。选「不依赖 core 反哺的数据安全底线」。
+- 实现：新 `code888.tui.editor.recovery`（299 行，JSON+WriteAtomic+FNV+损坏/超期/超帽 fail-soft+扫描清理）；`editor_probe --swap/--recover/--discard/--hold` 接真编辑器；`make check-editor-recovery` 20 轮真 SIGKILL → 全新进程恢复。
+- 证据：RECOVERY_MATRIX pass=20 fail=0；test_editor_recovery 8/8（含 1MiB ≤50ms）；2 组负控精确红（Save 不落盘 / 损坏被接受）→ 还原绿。实测 WriteAtomic 1MiB 7–16ms。
+- 全门：test-tui 64 套件 rc=0、1MiB 12/12（408/485µs）、G3F 9/9、异常 8/8、accept-0.1.0 18/18、check-core、结构门、四静态门、docs/diff 全绿。
+- 文档：STATUS §1/§2 T8 段、CONTRACT §102、本记录。T8.2 保持 WIP（UI 恢复提示 / OnTick 周期快照 / 异步 worker / undo 持久化未做，如实记账）。

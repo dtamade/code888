@@ -6390,3 +6390,49 @@ p99 690µs，门内）；G3F 9/9、异常 8/8；`accept-0.1.0` 18/18；
 
 **教训记档**：门测/探针若用「目标字符串在累积输出里出现过」当证据，
 会被历史帧与命令名残留骗过；必须断言**动作之后新增的因果输出**。
+
+## 102. T8.2 L1 — 崩溃恢复底座与真 SIGKILL 证据（2026-11-09，R994）
+
+**方向实测**：用户要「生产级、超越 nvim」。全仓 `grep -rniE
+'swapfile|autosave|crash.?recover|persistent.?undo' src/` = 零，而 nvim 有
+swapfile + persistent undo。整改计划的结论是「价值在会话内右栏 + agent
+上下文的集成，不在复刻 nvim 编辑器广度」；T5.x（多光标/折叠/多缓冲）是
+core-first，而 core main 有并行写者正在写 `test_tui_cjk_width`，按
+AGENTS#7 不能动。因此本刀选**不依赖 core 反哺的数据安全底线**：崩溃不丢
+未保存编辑。`editor_probe` 里早已留 `--recover lands with T8.2` 挂点。
+
+**实现（全用既有 core 单源，零新架构）**：
+- 新 `code888.tui.editor.recovery`（299 行）：`TEditorRecoveryRecord`
+  （path / 整篇 content / caret / docVersion / timestamp）；
+  `JsonBuilder`/`JsonParse` 编解码（转义单源）；core `WriteAtomic`
+  原子写；FNV-1a 路径哈希定文件名；`ReadDir`/`Remove` 扫描清理。
+  损坏 JSON / 缺字段 / 空 path / ts<=0 / 超 2MiB / 超 7 天一律
+  fail-soft 判无效并清理，绝不把半写内容当恢复结果。
+- `editor_probe --swap DIR / --recover DIR / --discard DIR / --hold`：
+  用 shipped 真 `TEditorPageCtl`，`KeyOp` 产生未保存编辑，
+  `Ed.EditorContent` 取真内容；`--hold` 写完 swap 后 `MsSleep` 不退出，
+  供外壳 SIGKILL。
+- `make check-editor-recovery` = `bash tests/tui/recovery/run.sh 20`：
+  每轮 ①真进程写 swap 后存活 → ②`kill -9` → ③全新进程 `--recover`
+  断言未保存的 `Z` 复活且内容 ≠ 磁盘原文 → ④`--discard` 后查不到 →
+  ⑤损坏 swap 不产生恢复。rc 直接取命令退出码，**不经管道**。
+
+**证据**：20/20 PASS（`RECOVERY_MATRIX: pass=20 fail=0`）；`test_editor_recovery`
+8/8（编解码含中文/引号/反斜杠往返、损坏/缺字段/超帽、保存-加载-删除、
+超期自动清理、哈希稳定、扫描清理、**1MiB 原子写 ≤50ms**）。
+**负控 2 组精确红**：① `EditorRecoverySave` 不落盘 → 矩阵 ① 红 0/3；
+② `EditorRecoveryLoad` 接受损坏并伪造内容 → 矩阵 ⑤ 红 0/3；均还原
+3/3 绿。期间查实两次「负控不红」是负控脚本自身问题（超期时间戳、
+old 串未匹配/改到了 Scan 而非 Load），不是矩阵失效，全部逐条查清。
+实测 `WriteAtomic` 1MiB = 7–16ms（三次），卡片「≤50ms、不阻塞输入」
+由此定下 OnTick 2s 节流的后续依据。
+
+**全门**：`test-tui` 64 套件 rc=0；`check-editor-1m` 12/12（p50 408 /
+p99 485µs）；G3F 9/9；异常 8/8；`accept-0.1.0` 18/18；`check-core`；
+结构门 12 严格 + 1 冻结 6217L；四静态门（套件 64、allowlist 3180、
+计数、模块）；docs/diff --check。
+
+**未做（如实记账，T8.2 保持 WIP）**：UI 启动恢复提示、周期快照接线
+（OnTick 节流投递）、异步 worker、undo 历史持久化（`IInputEditor` 未暴露
+`TTextUndo.SaveToBytes`）。本刀交付的是「底层不丢数据 + 真 kill 证据」，
+不是完整交换文件 UX，不虚报卡片 DONE。

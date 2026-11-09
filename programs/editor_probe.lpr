@@ -27,6 +27,7 @@ uses
   nextpas.core.text.lineindex,
   nextpas.core.text.utf8,
   nextpas.core.time.base,
+  nextpas.core.time,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.tui.cell,
@@ -45,7 +46,8 @@ uses
   code888.tui.session.editor,
   code888.tui.editor.doc,
   code888.tui.editor,
-  code888.tui.editor.highlight;
+  code888.tui.editor.highlight,
+  code888.tui.editor.recovery;
 
 const
   { E3-T4 typing stage：20 键 ×5 轮；阈值 = PERFORMANCE §4.4 行
@@ -75,12 +77,14 @@ const
     '         --scroll N / --wrap / --find PAT [--word] [--regex] [--case] /'#10 +
     '         --replace FROM TO / --save PATH / --mem / --complete /'#10 +
     '         --theme-cycle N'#10 +
+    '         --swap DIR / --recover DIR / --discard DIR  (T8.2 recovery)'#10 +
     '  options: --json --rounds N --keys N --regex --case --help'#10 +
     '  exit: 0 pass, 2 usage, 3 open rejected, 4 assertion fail';
 
 type
   TProbeMode = (pmLegacy, pmOpen, pmType, pmUndo, pmRedo, pmScroll, pmWrap,
-    pmFind, pmReplace, pmSave, pmMem, pmComplete, pmThemeCycle);
+    pmFind, pmReplace, pmSave, pmMem, pmComplete, pmThemeCycle,
+    pmSwap, pmRecover, pmDiscard);
 
   TProbeOptions = record
     Mode: TProbeMode;
@@ -95,6 +99,8 @@ type
     ReplaceFrom: string;
     ReplaceTo: string;
     SavePath: string;
+    SwapDir: string;                    { T8.2：--swap/--recover/--discard 目录 }
+    SwapHold: Boolean;                  { --hold：写完 swap 不退出，等 SIGKILL }
     WholeWord: Boolean;
     Regex: Boolean;                      { T4.1：--regex 走 core TRegex 路径 }
     ExplicitCase: Boolean;              { T4.1：--case 显式区分大小写 }
@@ -448,8 +454,22 @@ begin
       O.Regex := True                    { T4.1：正则开关（Alt+R） }
     else if LArg = '--case' then
       O.ExplicitCase := True            { T4.1：显式大小写（Alt+M） }
-    else if LArg = '--recover' then
-      Fail('--recover lands with T8.2 (editor.recovery)')
+    else if LArg = '--hold' then
+      O.SwapHold := True
+    else if (LArg = '--swap') or (LArg = '--recover') or
+      (LArg = '--discard') then
+    begin
+      Inc(LIndex);
+      if (LIndex > ParamCount) or (ParamStr(LIndex) = '') then
+        Fail(LArg + ' needs a DIR');
+      O.SwapDir := ParamStr(LIndex);
+      if LArg = '--swap' then
+        SetMode(pmSwap, '--swap')
+      else if LArg = '--recover' then
+        SetMode(pmRecover, '--recover')
+      else
+        SetMode(pmDiscard, '--discard');
+    end
     else
       Fail('unknown option: ' + LArg);
     if AErr <> '' then
@@ -933,6 +953,100 @@ begin
     ' hits=' + IntToStr(LHits);
 end;
 
+{ T8.2：真编辑器崩溃恢复探针。
+  pmSwap   = 打开真实文件 → 键入未保存编辑 → 写原子 swap → 不保存（模拟崩溃前）
+  pmRecover= 从 swap 读回记录 → 断言未保存内容/路径/caret 与写入时一致
+  pmDiscard= 删除 swap → 断言已无恢复记录
+  外壳脚本负责在 pmSwap 之后 kill -9 再跑 pmRecover，验证「进程被杀也不丢」。 }
+function RunProbeRecovery(const O: TProbeOptions;
+  const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  LRec, LGot: TEditorRecoveryRecord;
+  LNow: Int64;
+begin
+  ProbeInitResult(Result, 'recovery', O.Path, System.Length(AText));
+  Result.Detail := O.SwapDir;
+  if O.SwapDir = '' then
+  begin
+    Result.Ok := False;
+    Result.Detail := 'missing swap dir';
+    Exit;
+  end;
+  LNow := Int64(GetTickCount64) + 1000000000;  { 远大于 0 且不与 ts=0 冲突 }
+  case O.Mode of
+    pmSwap:
+      begin
+        if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+        begin
+          Result.Ok := False; Result.Detail := 'open failed: ' + LFail; Exit;
+        end;
+        { 真 KeyOp：产生未保存编辑（与 --save 同款脏面路径）。 }
+        LPage.KeyOp(KeyCharEvent(Ord('Z'), []).Key, LEffects, LHandled);
+        LPage.Render(LBuf, LLay);
+        LRec.Path := O.Path;
+        LRec.Content := LPage.Ed.EditorContent;
+        LRec.CaretByte := LPage.CaretByteProbe;
+        LRec.DocVersion := LPage.DocVersion;
+        LRec.TimestampMs := LNow;
+        Result.Ok := EditorRecoverySave(O.SwapDir, LRec);
+        if not Result.Ok then
+          Result.Detail := 'swap save failed'
+        else
+          Result.Detail := 'swap written: bytes=' +
+            IntToStr(System.Length(LRec.Content));
+        ProbeFreePage(LPage, LBuf);
+        { --hold：写完 swap 后不返回，等外壳 SIGKILL，证明恢复只依赖
+          磁盘上那一份原子快照，不依赖进程内状态或正常退出清理。 }
+        if O.SwapHold then
+        begin
+          WriteLn('probe=hold swap ready');
+          Flush(Output);
+          while True do
+            MsSleep(50);
+        end;
+      end;
+    pmRecover:
+      begin
+        Result.Ok := EditorRecoveryLoad(O.SwapDir, O.Path, LNow, LGot);
+        if not Result.Ok then
+        begin
+          Result.Detail := 'no valid recovery record';
+          Exit;
+        end;
+        { 恢复的内容必须包含未保存键入的 'Z'，且不等于磁盘原文。 }
+        if System.Pos('Z', LGot.Content) = 0 then
+        begin
+          Result.Ok := False; Result.Detail := 'recovered content lost edit';
+          Exit;
+        end;
+        if LGot.Content = AText then
+        begin
+          Result.Ok := False;
+          Result.Detail := 'recovered content equals on-disk (no unsaved edit)';
+          Exit;
+        end;
+        Result.Detail := 'recovered: bytes=' +
+          IntToStr(System.Length(LGot.Content)) +
+          ' caret=' + IntToStr(LGot.CaretByte);
+      end;
+    pmDiscard:
+      begin
+        Result.Ok := EditorRecoveryDelete(O.SwapDir, O.Path) and
+          (not EditorRecoveryLoad(O.SwapDir, O.Path, LNow, LGot));
+        Result.Detail := 'swap discarded';
+      end;
+  else
+    Result.Ok := False;
+    Result.Detail := 'internal: bad recovery mode';
+  end;
+end;
+
 function RunProbeSave(const O: TProbeOptions; const AText: string): TProbeResult;
 var
   LPage: TEditorPageCtl;
@@ -1153,6 +1267,7 @@ begin
     pmMem: Result := RunProbeMem(O, AText);
     pmComplete: Result := RunProbeComplete(O, AText);
     pmThemeCycle: Result := RunProbeThemeCycle(O, AText);
+    pmSwap, pmRecover, pmDiscard: Result := RunProbeRecovery(O, AText);
   else
     begin
       Result.Ok := False;

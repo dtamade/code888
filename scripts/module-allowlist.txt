@@ -1919,6 +1919,14 @@ code888.tui.editor.problems	nextpas.core.encoding.url	baseline	-
 code888.tui.editor.problems	nextpas.core.path	baseline	-
 code888.tui.editor.problems	nextpas.core.text.compare	baseline	-
 code888.tui.editor.problems	nextpas.core.text.conv	baseline	-
+code888.tui.editor.recovery	nextpas.core.base	baseline	-
+code888.tui.editor.recovery	nextpas.core.bytes.ops	baseline	-
+code888.tui.editor.recovery	nextpas.core.fs	baseline	-
+code888.tui.editor.recovery	nextpas.core.fs.path	baseline	-
+code888.tui.editor.recovery	nextpas.core.json	baseline	-
+code888.tui.editor.recovery	nextpas.core.json.builder	baseline	-
+code888.tui.editor.recovery	nextpas.core.json.value	baseline	-
+code888.tui.editor.recovery	nextpas.core.text.conv	baseline	-
 code888.tui.editor.view	code888.tui.editor.wrap	baseline	-
 code888.tui.editor.view	code888.tui.port	baseline	-
 code888.tui.editor.view	code888.tui.selection	baseline	-

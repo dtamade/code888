@@ -26,8 +26,8 @@
 |---|---:|---:|---|
 | **DONE** | **44** | 69.8% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T6 LSP 全弧 |
 | **BLOCKED** | **3** | 4.8% | T5.1/T5.2/T5.3，全部卡在 core `main` 工作树脏 |
-| **WIP** | **1** | 1.6% | T3.2（R987 L0 结构护栏已落，整体拆分进行中） |
-| **TODO** | **15** | 23.8% | T3 遗留 3 张 + T7 全 5 张 + T8 全 7 张 |
+| **WIP** | **2** | 3.2% | T3.2 拆分（6217L）+ T8.2 崩溃恢复 L1（真 kill 证据已落） |
+| **TODO** | **14** | 22.2% | T3 遗留 3 张 + T7 全 5 张 + T8 剩 6 张 |
 | 合计 | **63** | 100% | |
 
 **当前站位**：T6 弧（LSP）**全部收口且开箱可达**（R992 让默认关的功能在命令面板可见可开）；编辑器整改弧 R986 合入 main，R987 起短命分支、每刀即合。
@@ -57,6 +57,22 @@ p99 529µs）；G3F 9/9、T6.5 异常 8/8、`check-core`、结构门 12 严格 +
 1 冻结 6217L、四静态门、`smoke-quick` 真 PTY、`docs-check`/`diff --check`
 全绿。`code888 doctor --format json` 严重失败项 **0**。
 主仓 HEAD/ref/index 三方一致、工作树干净；并行写者的发布门全程未触碰。
+
+**本轮（R994 · 生产级「崩溃不丢数据」）**：用户要求「生产级、超越 nvim」。
+实测全仓 `swapfile|autosave|crash-recover|persistent-undo` = **零**，而 nvim
+有 swapfile —— 数据安全的底线缺口。core main 仍有并行写者刚建的
+`test_tui_cjk_width`，按 AGENTS#7 不动 core；`editor_probe` 早就留了
+`--recover lands with T8.2` 挂点。本刀：
+- 新 `code888.tui.editor.recovery`（299 行）：JSON 记录（路径/整篇内容/
+  caret/版本/时间戳）+ core `WriteAtomic` 原子写 + FNV 路径哈希 +
+  损坏/缺字段/超帽/超期 fail-soft + `ReadDir` 扫描清理；**零 core 反哺**
+- `editor_probe --swap/--recover/--discard/--hold` 接**真编辑器**
+  （真 `KeyOp` 产生未保存编辑、`Ed.EditorContent` 取真内容）
+- **`make check-editor-recovery` 20/20 真 SIGKILL 矩阵**：写 swap 后
+  `--hold` 存活 → `kill -9` → 全新进程恢复；负例 + 2 组负控精确红→还原绿
+- 实测 `WriteAtomic` 1MiB = 7–16ms（卡片 ≤50ms 满足）；据此定
+  「OnTick 节流 2s」的后续接线依据（本刀未接，如实记账）
+- 门测 `test_editor_recovery` 8/8；全门绿（详见 CONTRACT §102）
 
 **上一轮（R991）**：T3.2 **L3 最佳实践** —— 按共享骨架搬 `References`。
 实测发现它与 Hover/Sig **判据不同**（陈旧只有 2 项版本校验、不校验 caret/pos；
@@ -185,12 +201,12 @@ Cancel、`ReferenceText/Jump`、面板绘制留页控。**冻结基线 6288→62
 | T7.4 多文件审阅/语义 diff/git gutter/并发队列 | **TODO** | — |
 | T7.5 编辑预测（可选） | **TODO** | 可选卡 |
 
-### T8 稳定性与发布 · 0/7 TODO
+### T8 稳定性与发布 · 0 DONE / 1 WIP / 6 TODO
 
 | 卡 | 状态 | 说明 |
 |---|---|---|
 | T8.1 fuzz/属性测试 | **TODO** | — |
-| T8.2 崩溃恢复/swap | **TODO** | — |
+| T8.2 崩溃恢复/swap | **WIP** | **R994 L1**：新 `code888.tui.editor.recovery`（swap 记录编解码 + `WriteAtomic` 原子写 + 损坏/超期/超帽 fail-soft + 扫描清理）；`editor_probe --swap/--recover/--discard/--hold` 接真编辑器；**`make check-editor-recovery` 20/20 真 SIGKILL → 全新进程恢复未保存编辑**；2 组负控精确红（Save 不落盘 / 损坏 swap 被接受）→ 还原绿；门测 `test_editor_recovery` 8/8（含 1MiB 原子写 ≤50ms）。**未做（如实）**：UI 启动恢复提示、周期快照接线（OnTick 节流）、异步 worker、undo 历史持久化 —— 本刀只交付「底层不丢数据」的硬证据，不算卡片 DONE |
 | T8.3 故障注入与竞态 | **TODO** | — |
 | T8.4 性能/内存/泄漏门 | **TODO** | 1MiB 性能门已在 T2.9 落地，本卡为全模块收口 |
 | T8.5 PTY 全量场景与发布门 | **TODO** | — |

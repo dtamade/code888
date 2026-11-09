@@ -1,0 +1,227 @@
+program test_editor_recovery;
+
+{**
+ * T8.2 L1 — editor.recovery 门测（真磁盘、真原子写、零 mock）。
+ * 8 腿：编解码往返（含特殊字符）/ 损坏 JSON / 缺字段 / 超帽 /
+ * 保存-加载-删除 / 超期失效并清理 / 路径哈希稳定且与路径无关 /
+ * 损坏+超期扫描清理 + 1MiB 写盘 ≤50ms。
+ *}
+
+{$mode objfpc}{$H+}
+
+uses
+  nextpas.core.base,
+  nextpas.core.bytes.ops,
+  nextpas.core.test,
+  nextpas.core.fs,
+  nextpas.core.fs.path,
+  nextpas.core.text.conv,
+  nextpas.core.time,
+  code888.tui.editor.recovery;
+
+var
+  GDir: string;
+
+function Rec(const APath, AContent: string; ACaret, AVer, ATs: Int64):
+  TEditorRecoveryRecord;
+begin
+  Result.Path := APath;
+  Result.Content := AContent;
+  Result.CaretByte := ACaret;
+  Result.DocVersion := AVer;
+  Result.TimestampMs := ATs;
+end;
+
+procedure Setup;
+begin
+  GDir := PathJoin2(GetTempDir, 'code888-test-recovery');
+  RemoveAll(GDir);
+  MkdirAll(GDir);
+end;
+
+procedure Teardown;
+begin
+  try
+    RemoveAll(GDir);
+  except
+  end;
+end;
+
+procedure TestEncodeDecodeRoundTrip;
+var
+  R, D: TEditorRecoveryRecord;
+  J: string;
+begin
+  { 含引号/反斜杠/换行/中文，验 JsonBuilder 转义单源。 }
+  R := Rec('/w/a "q" \ path.pas',
+    'line one "x" \ y'#10'中文 second', 42, 7, 123456789);
+  J := EditorRecoveryEncode(R);
+  CheckTrue(EditorRecoveryDecode(J, D), 'decode valid JSON');
+  CheckEqual(R.Path, D.Path, 'path round-trip');
+  CheckEqual(R.Content, D.Content, 'content round-trip incl escapes');
+  CheckEqual(R.CaretByte, D.CaretByte, 'caret round-trip');
+  CheckEqual(R.DocVersion, D.DocVersion, 'version round-trip');
+  CheckEqual(R.TimestampMs, D.TimestampMs, 'timestamp round-trip');
+end;
+
+procedure TestMalformedJson;
+var
+  D: TEditorRecoveryRecord;
+begin
+  CheckFalse(EditorRecoveryDecode('', D), 'empty rejected');
+  CheckFalse(EditorRecoveryDecode('{bad', D), 'bad JSON rejected');
+  CheckFalse(EditorRecoveryDecode('[]', D), 'array rejected');
+  CheckFalse(EditorRecoveryDecode('null', D), 'null rejected');
+end;
+
+procedure TestMissingFields;
+var
+  D: TEditorRecoveryRecord;
+begin
+  CheckFalse(EditorRecoveryDecode('{"path":"/a"}', D), 'missing content/ts');
+  CheckFalse(EditorRecoveryDecode(
+    '{"path":"","content":"x","ts":1}', D), 'empty path rejected');
+  CheckFalse(EditorRecoveryDecode(
+    '{"path":"/a","content":"x","ts":0}', D), 'zero ts rejected');
+  { 空内容是合法态（空文件），只看 path/ts。 }
+  CheckTrue(EditorRecoveryDecode(
+    '{"path":"/a","content":"","ts":5}', D), 'empty content is legal');
+end;
+
+procedure TestOverCap;
+var
+  R: TEditorRecoveryRecord;
+  S: string;
+begin
+  Setup;
+  try
+    System.SetLength(S, kEditorRecoveryMaxBytes + 64);
+    FillChar(S[1], System.Length(S), Ord('a'));
+    R := Rec('/w/huge.pas', S, 0, 0, 1000);
+    CheckFalse(EditorRecoverySave(GDir, R), 'over-cap save refused');
+    CheckFalse(Exists(EditorRecoverySwapPath(GDir, R.Path)),
+      'over-cap leaves no file');
+  finally
+    Teardown;
+  end;
+end;
+
+procedure TestSaveLoadDelete;
+var
+  R, D: TEditorRecoveryRecord;
+  P: string;
+begin
+  Setup;
+  try
+    R := Rec('/w/a.pas', 'unsaved edit'#10'line2', 11, 3, 1000);
+    CheckTrue(EditorRecoverySave(GDir, R), 'atomic save ok');
+    P := EditorRecoverySwapPath(GDir, R.Path);
+    CheckTrue(Exists(P), 'swap file exists');
+    CheckTrue(EditorRecoveryLoad(GDir, R.Path, 2000, D), 'load valid');
+    CheckEqual(R.Content, D.Content, 'content survived crash model');
+    CheckEqual(R.CaretByte, D.CaretByte, 'caret survived');
+    CheckEqual(R.DocVersion, D.DocVersion, 'version survived');
+    CheckTrue(EditorRecoveryDelete(GDir, R.Path), 'delete ok');
+    CheckFalse(Exists(P), 'swap removed after save/discard');
+    CheckTrue(EditorRecoveryDelete(GDir, R.Path),
+      'delete of missing is idempotent');
+  finally
+    Teardown;
+  end;
+end;
+
+procedure TestExpiredAndCleanup;
+var
+  R, D: TEditorRecoveryRecord;
+  LNow: Int64;
+begin
+  Setup;
+  try
+    LNow := 9000000000000;
+    R := Rec('/w/old.pas', 'old edit', 0, 1, 1000);
+    CheckTrue(EditorRecoverySave(GDir, R), 'old record saved');
+    CheckFalse(EditorRecoveryLoad(GDir, R.Path, LNow, D),
+      'expired record not recoverable');
+    CheckFalse(Exists(EditorRecoverySwapPath(GDir, R.Path)),
+      'expired file auto-removed');
+  finally
+    Teardown;
+  end;
+end;
+
+procedure TestSwapNameStable;
+var
+  A, B, C: string;
+begin
+  A := EditorRecoverySwapName('/w/a.pas');
+  B := EditorRecoverySwapName('/w/a.pas');
+  C := EditorRecoverySwapName('/w/b.pas');
+  CheckEqual(A, B, 'same path -> same name');
+  CheckTrue(A <> C, 'different path -> different name');
+  CheckTrue(System.Pos('/', A) = 0, 'name has no path separator');
+  CheckTrue(System.Pos('.swap', A) > 0, 'name has .swap suffix');
+end;
+
+procedure TestScanAndLargeWrite;
+var
+  Good, Bad, Expired: TEditorRecoveryRecord;
+  Arr: TEditorRecoveryArray;
+  LNow, LT0, LT1: Int64;
+  S, LBig: string;
+  I, LN: Integer;
+begin
+  Setup;
+  try
+    LNow := 5000000;
+    Good := Rec('/w/good.pas', 'keep me', 1, 1, LNow - 1000);
+    Bad := Rec('/w/bad.pas', 'x', 0, 1, LNow - 1000);
+    { 过期记录：ts 必须早于 ANowMs 超过 7 天，否则扫描会正确保留它。 }
+    Expired := Rec('/w/expired.pas', 'drop me', 0, 1,
+      LNow - kEditorRecoveryMaxAgeMs - 1000);
+    CheckTrue(EditorRecoverySave(GDir, Good), 'good saved');
+    CheckTrue(EditorRecoverySave(GDir, Bad), 'bad saved');
+    CheckTrue(EditorRecoverySave(GDir, Expired), 'expired saved');
+    { 手工把 bad 写成损坏 JSON，模拟半写/磁盘损坏。 }
+    S := EditorRecoverySwapPath(GDir, Bad.Path);
+    WriteAtomic(S, StringToBytes('{broken'));
+    Arr := EditorRecoveryScan(GDir, LNow);
+    LN := System.Length(Arr);
+    CheckEqual(1, LN, 'only the valid record survives scan');
+    if LN > 0 then
+      CheckEqual(Good.Content, Arr[0].Content, 'scanned content correct');
+    CheckFalse(Exists(EditorRecoverySwapPath(GDir, Bad.Path)),
+      'corrupt file removed by scan');
+    CheckFalse(Exists(EditorRecoverySwapPath(GDir, Expired.Path)),
+      'expired file removed by scan');
+
+    { 1MiB 快照写盘 ≤50ms（卡片要求；实测 core WriteAtomic 7~16ms）。 }
+    System.SetLength(LBig, 1024 * 1024);
+    for I := 1 to System.Length(LBig) do
+      LBig[I] := AnsiChar(Ord('a') + (I mod 26));
+    Good.Content := LBig;
+    Good.TimestampMs := LNow;
+    LT0 := Int64(GetTickCount64);
+    CheckTrue(EditorRecoverySave(GDir, Good), '1MiB save ok');
+    LT1 := Int64(GetTickCount64);
+    CheckTrue((LT1 - LT0) <= 50,
+      '1MiB atomic snapshot <= 50ms (measured ' + IntToStr(LT1 - LT0) + 'ms)');
+  finally
+    Teardown;
+  end;
+end;
+
+var
+  T: TTestSuite;
+begin
+  T := TTestSuite.Create('tui.editor.recovery');
+  T.Test('encode decode round trip (T8.2 L1)', @TestEncodeDecodeRoundTrip);
+  T.Test('malformed json (T8.2 L1)', @TestMalformedJson);
+  T.Test('missing fields (T8.2 L1)', @TestMissingFields);
+  T.Test('over cap (T8.2 L1)', @TestOverCap);
+  T.Test('save load delete (T8.2 L1)', @TestSaveLoadDelete);
+  T.Test('expired and cleanup (T8.2 L1)', @TestExpiredAndCleanup);
+  T.Test('swap name stable (T8.2 L1)', @TestSwapNameStable);
+  T.Test('scan cleanup and large write (T8.2 L1)', @TestScanAndLargeWrite);
+  if not T.Run then
+    Halt(1);
+end.

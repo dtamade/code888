@@ -71,3 +71,4 @@ test_lsp_info
 test_lsp_locations
 test_lsp_edits
 test_lsp_symbols
+test_editor_recovery
