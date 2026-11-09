@@ -16155,5 +16155,18 @@
   - 事件轨铁证（`ra5f` HOME）：`tool_use(pending) → ToolPending → decide 首决 ok/first=true → tool_result ok:True → WriteFile 真写盘 → 读回`；`breakpoint/set`/`decide`/`turn/cancel` 全在 gate 允许集；decide id = `breakpoint/set` 的 id（bp1）。
   - 负控 two legs（`ra5-neg.py`）：`NEG1_NO_FLAG PROOF_EXISTS False` / `NEG2_DENY DECIDE_WON True PROOF_EXISTS False`；两条 shutdown rc=0。
   - 诚实边界：恒定 replay 第二轮 flightrec `expected_mismatch` 是重放固有对账，本门只断言「真写盘」正向事实，不强求恒定重放全绿（与 R-A2 同口径）。
-- 结论：末跳闭环达成，**已提交 `f6470623`**（`feat(server): expose daemon --provider flag, close the tool-writes-file loop (R-A5)`，14 文件 / +401 −23，显式列文件 `git add` + `-F` 提交说明），工作台干净，`v0.1.0` tag 不动。提交后重门：`FULL=1 make check` **RC=0**（在 `f6470623` 与后续 `c748cda7` 两稳定 HEAD 各一次，门前后 HEAD 均未漂移）；四专项门（新正向门 / R-A4 / R-A3）+ `FULL=1 make check-tool-writes-file` + `sh e2e/accept-real-chain.sh` 6/6 + `sh e2e/accept-0.1.0.sh` 18/18 + docs-check / check-cli-contract 99 项 / check-modules / py_compile / diff --check 全 RC=0。`FULL=1 make release-check` 在 `f6470623` 基线上跑到 `bench-repeat round 2` 被共享机外部负载（另一项目 `yuxing888` 跑 `FULL=1 make verify` 占满、load average≈10）**取消**：`bench-check checked=33 pass=33 fail=0`、所有测试套件 `0 failed`、日志无真实断言红，是「非结果」而非门红；不假称 PASS、不拿超时当失败、不拿旧基线冒充交付。并发 editor writer 持续推进 HEAD（R997–R1001+ / L0–L3 审计弧），R-A5 文件在后续 HEAD 上完好未被覆盖（已核 `git diff f6470623 HEAD -- <我的文件>` 为空）。
-- 下一步：低负载窗口补跑 `FULL=1 make release-check`（核对结果与最终 HEAD 一致）；之后 0.2 由真实 LLM 使用反馈驱动下一刀（不预先摊半成品）。
+- 结论：末跳闭环达成，**已提交 `f6470623`**（`feat(server): expose daemon --provider flag, close the tool-writes-file loop (R-A5)`，14 文件 / +401 −23，显式列文件 `git add` + `-F` 提交说明），工作台干净，`v0.1.0` tag 不动。并发 editor writer 持续推进 HEAD（R997–R1001+ / L0–L4 审计弧），R-A5 文件在后续 HEAD 上完好未被覆盖（已核 `git diff f6470623 HEAD -- <我的文件>` 为空）。首次 `FULL=1 make release-check` 在 `f6470623` 基线上跑到 `bench-repeat round 2` 被**前台 shell 30 分钟 timeout 掐断**（SIGTERM，非门红、非外部负载本身；`bench-check checked=33 pass=33 fail=0`、所有套件 `0 failed`）——当时按「非结果」诚实登记，不假称 PASS、不拿超时当失败、不拿旧基线冒充交付。**补跑已 PASS，见下方 R-A5 收尾轮**。
+- 下一步：0.2 由真实 LLM 使用反馈驱动下一刀（不预先摊半成品）。
+
+### R-A5 收尾轮 — 发布门补跑 PASS（2026-11-09）
+
+- 时间：开始 2026-11-09 18:21，结束 2026-11-09 19:04（+0800）
+- 目标：把上次被前台 timeout 掐断的 `FULL=1 make release-check` 在**无超时后台**跑完，拿到对应最终 HEAD 的真实 PASS，收口 ROADMAP §0 / progress 的「待补跑」登记。
+- 改动：仅文档收口（`docs/plans/ROADMAP.md` §0 工作台/下一刀、`progress.md` 本轮），零产品代码改动。
+- 验证（证据 `~/.cache/gotmp/opencode/ra5-release-FINAL.log`，9043 行）：
+  - 启动脚本埋 `BASELINE_HEAD=73e50c411fa42eefe60a163901cff25a8ef7487f` / START 18:21:49 / `LOAD_START≈15`；收尾写 `RELEASE_RC=0` / `END_HEAD=3bbd8553…` / END 19:04:57 / `LOAD_END≈8.5` / `=== DONE ===`。
+  - `release-check: PASS`：entry build warning-free / version + help 双跑一致（74 行）/ check-modules / docs-check / install-path smoke / PREFIX·DESTDIR stage / package payload version / **package reproducible byte-identical sha256 `98c2ab08dc2e56b6c2c4433c210ed7cf7715c80ebcab10f5c385a71e853af853`** / `core tree clean` / `core worktree list stable (40 entries, read-only)` / install DESTDIR staging double-run / package reproducible，全 `ok`。
+  - `test-full` 完整跑过 R-A5 新门：9007 `python3 scripts/check_tool_writes_file.py` → 9008 `PASS [POS]`（`WriteFile` 真写 `PROOF.txt` 内容 `TOOL_REALLY_RAN` 并读回）/ 9009 `PASS [NEG1]`（无旗标 fake 不写盘）/ 9010 `PASS [NEG2]`（deny 不写盘）/ 9011 门 PASS；R-A3 `approval/decide`、R-A4 `daemon provider boundary` 均 PASS；`bench-check` 8 段全 `fail=0`（33/33、43+1warn、3/3、2/2、1/1、3/3、1+1warn、9/9）。
+  - **HEAD 漂移核对**：门跑期间并发 writer 合入 `3bbd8553 audit(editor): L4-L10 complete`，改 `tui.editor.command/view.pas` + `tests/tui/test_editor.lpr` + 2 tui 文档，**不碰 R-A5 9 文件 / Makefile / ROADMAP / CONTRACT / user-guide / progress**（`git diff --name-only 73e50c41 3bbd8553` 已核）。门后稳定 HEAD `3bbd8553` 上增量复核：`make code888` RC=0 + `check_tool_writes_file.py` 三腿全绿 + `check_daemon_provider_boundary.py` RC=0 → PASS 对最终 HEAD 有效。
+- 结论：`FULL=1 make release-check` **RC=0 / PASS**，包逐字节可复现，R-A5 正向门在完整发布门内真跑到并全绿；上次取消登记已作废更新为 PASS。`v0.1.0` tag 不动，工作台干净。
+- 下一步：0.2 由真实 LLM 使用反馈驱动下一刀。
