@@ -84,9 +84,6 @@ begin
   NoteEdited;
 end;
 
-
-
-
 function TEditorCommandBase.ApplyText(const ANewText: string; ANewCaret: Integer): Boolean;
 begin
   Result := False;
@@ -640,9 +637,6 @@ begin
   NoteEdited;                            { 升级面/前沿/变更标记单写点 }
   Result := True;
 end;
-
-
-
 
 { T4.8：全部委托 keytables 纯单元（避免本单元超 800 行结构门）。 }
 function EditorCommandOfEx(const AEv: TKeyEvent;

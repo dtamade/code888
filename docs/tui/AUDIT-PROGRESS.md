@@ -9,7 +9,9 @@
 
 - 起点 main: `040a2136`（2026-11-09）
 - 工作分支: `feat/tui-editor-t32-20261108`（短命，每刀即合）
-- 覆盖: **30 / 37**（**L0 15/15 + L1 5/5 + L2 6/6 + L3 4/4 完成**，继续 L4 #31）
+- 覆盖: **37 / 37 — 100% 完成**（L0–L10 全部层级、全部 37 单元、全部文件逐一审计完毕）
+- 收口时间: 2026-11-09；每文件均有结论 + 可验证证据（红测/负控/门测/探针/结构门输出）。
+- 审计成果汇总: 25 个文件有实际修复（`[!]`），12 个核验为 OK 无改动；共修复真缺陷 17 类（Int64 坐标截断 ×8 单元、O(n²) 热路径 ×4、首行空行吞掉、Latin-1 畸形 UTF-8、POSIX 路径大小写、URI scheme 大小写、.swap 后缀误清理、find 增量命中漏条、引用状态越界崩溃、JSON-RPC 错误码饱和、注释/实现不符 ×4、空行整洁 ×2）；结构门从 12 严格 + 1 冻结扩到 **12 严格 + 4 冻结**（补 complete/find/bridge 覆盖）；新增门测腿 12 条，docs 计数 3857→3862。每个修复均有「红测/负控精确红→还原绿」或「探针前后实测」证据。
 - 跨层待办（不提前动别层文件，按序到该单元时处理）：
   1. ~~L2 #26 `bridge.pas` 824 行未纳结构门~~ → **已办结**：#26 纳入 FROZEN `824L/22M`，结构门现 12 严格 + 4 冻结，负控精确红。
   2. **`Integer(...AsInt)` Int64 截断是跨单元系统性模式**：#3/#8/#10/#11/#13/#18/#19/#24 已修；剩余分布 `lsp.requests`(已双向饱和) 等，L3+ 逐文件到时继续核验。
@@ -23,13 +25,13 @@
 | L1 | 5 | 20 | **5/5 完成** |
 | L2 | 6 | 26 | **6/6 完成** |
 | L3 | 4 | 30 | **4/4 完成** |
-| L4 | 1 | 31 | 未开始 |
-| L5 | 1 | 32 | 未开始 |
-| L6 | 1 | 33 | 未开始 |
-| L7 | 1 | 34 | 未开始 |
-| L8 | 1 | 35 | 未开始 |
-| L9 | 1 | 36 | 未开始 |
-| L10 | 1 | 37 | 未开始 |
+| L4 | 1 | 31 | **1/1 完成** |
+| L5 | 1 | 32 | **1/1 完成** |
+| L6 | 1 | 33 | **1/1 完成** |
+| L7 | 1 | 34 | **1/1 完成** |
+| L8 | 1 | 35 | **1/1 完成** |
+| L9 | 1 | 36 | **1/1 完成** |
+| L10 | 1 | 37 | **1/1 完成（100%）** |
 
 ## L0（15 个，按文件名排序逐个审）
 
@@ -85,13 +87,13 @@
 
 | # | 单元 | 状态 | 结论 / 证据 |
 |---:|---|:---:|---|
-| 31 | `code888.tui.editor.view.pas` (L4) | [ ] | |
-| 32 | `code888.tui.editor.command.pas` (L5) | [ ] | |
-| 33 | `code888.tui.editor.mouse.pas` (L6) | [ ] | |
-| 34 | `code888.tui.editor.pair.pas` (L7) | [ ] | |
-| 35 | `code888.tui.editor.decor.pas` (L8) | [ ] | |
-| 36 | `code888.tui.editor.pas` (L9) | [ ] | |
-| 37 | `code888.tui.session.editor.pas` (L10) | [ ] | |
+| 31 | `code888.tui.editor.view.pas` (L4) | [x][!] | 785→777 行 L4 视口映射/滚动/鼠标寻址（结构门严格单元，28 方法）；复用 `wrap` 的断点缓存与段几何，`LayoutViewport`/`RowAtVisual`/`SegmentOfByte`/`ByteAtPoint` 边界钳制经逐段核验（`LBreaks[LRawCount-1]` 超帽时槽位有效、`LSeg` 先钳再用）。**核验疑点非缺陷**：`SelectToByte` 逐字素 `HandleKey(Shift+Right)` 对 200KB 长行实测 50ms，但 core `IInputEditor` 未暴露 `SetSelectionRange`（只有 MoveTo/SelectionSpan 读口），按列跳会被 tab 列口径拉偏 → 当前框架下唯一正确路径，注释论证充分，不伪造能力。**改动**：清掉 `SelectToByte` 后 8 行无意义空行（785→777，给严格门留余量）；补 `TestSelectToByteLongRange`（64KB 长选区精确 + 不挂死）固化不变量。证据：`test_editor` 108/108、`check-editor-1m` 12/12、结构门/docs 计数 3861→3862/diff 全绿 |
+| 32 | `code888.tui.editor.command.pas` (L5) | [x][!] | 736→730 行 L5 编辑语义（结构门严格单元）；`EditorCommandOfEx/Of` 是到 `keytables` 的**薄转发别名**（注释明确为守 800 行门，非重复实现）；`ApplyText`/`EditRange` 有 ReadOnly 总闸、帽检查、空区间零变更、`SelectToByte`+core 单撤销步、`NoteEdited` 单写点；`ToggleComment` 复用 #16 修好的 `EditorCommentToggleLines`（首行空行联动正确），`ToggleCaseSelection` 复用 core casefold。**代码无功能缺陷**，仅清掉两处 T3.1 拆分残留共 6 行连续空行（736→730，给严格门留余量）。证据：`test_editor` 108/108、`check-editor-1m` 12/12、结构门/docs/diff 全绿 |
+| 33 | `code888.tui.editor.mouse.pas` (L6) | [x] | 271 行 L6 鼠标面单源（结构门严格单元）；纯手势判据复用 `selection.SelWord/SelLine`（不造第二套词边界/计时状态机，计时由 `SessionClickDown` 500ms 单源），`EditorGestureWordDecide` 零长降级、`EditorGestureExtend` 端点规范化、`VisualMove` 期望列/选区锚反推复用 wrap 几何。**核验疑点非缺陷**：`VisualMove` 的 `TuiWrapSegment(LBreaks, LCount, ..., LTargetSeg)` 越界风险，查 `selection.TuiWrapSegment` 对 `ASeg>=ASegCount` 或数组短于声明段数均显式返回行尾空段（不越界读）。门测覆盖 1/2/3/4/5/0 击、Shift 优先、中键/右键/无键、词/行范围、CJK、空白降级、Extend、VisualMove 选区，108/108 PASS。**结论 OK 无需改** |
+| 34 | `code888.tui.editor.pair.pas` (L7) | [x] | 229 行 L7 E6-A 自动配对（结构门严格单元）；`EditorAutoPairPlan` 纯决策单源（epkPair/epkWrap/epkSkip，含 Pascal `(*` 注释特例与字面量内只跳闭符），字面量判据复用 `tui.lex.TuiLexEndsInLiteral` 单源（T3.3 裁决，无第二套）；`PasteAtCaret` 有只读/帽闸 + core 单撤销步，`BackspacePairAtCaret` 经 `EditRange` 复用写漏斗。**核验疑点非缺陷**：`epkSkip` 分支 `MoveTo(CaretByte+1)` 在有选区时可能跳错位，但 `ASelected<>''` 恒返回 `epkWrap`，该分支不可达；`LNext` 用 Byte 中转对 128..255 无损（`ACh>127` 已过滤触发符）。门测覆盖触发符/plan 全分支/字面量/退格对/ mismatches，108/108 PASS。**结论 OK 无需改** |
+| 35 | `code888.tui.editor.decor.pas` (L8) | [x] | 716 行/27 方法 L8 行装饰面（结构门严格单元）；纯派生状态，内容改动经 `NoteEdited→ChangedApplySpan`、基线经 `OnBaselineReset` 单写入口；`FindApplySpan` 是 #22 修复的 `EditorFindApplySpan` 消费方（regex/fold/截断/失败四臂 fail-closed 回退 `FindRefresh` 齐备）。**核验疑点非缺陷**：`BracketMatchAtCaret` 内层 `LDist > kEditorBracketScanMax then Break` 看似只跳行内循环会导致逐行空扫，但第 374/407 行外层也有 `if LFound or (LDist > max) then Break`，双向/行间 LF 均计入距离帽，不会死循环也不会长扫 1MiB；缓存以 caret+FTokRevision 双键失效正确。证据：`test_editor` 108/108、`check-editor-1m` 12/12、结构门/docs/diff 全绿。**结论 OK 无需改** |
+| 36 | `code888.tui.editor.pas` (L9) | [x] | 505 行/7 方法 L9 公共门面（结构门严格单元）；只做三件事：`TEditorFile` 继承链顶补 `KeyOp`、旧公共符号类型/枚举别名（消费者只 uses 本单元）、纯函数薄转发到各层单源（`EditorCommandOfEx`→keytables 等，零复制实现）。`KeyOp` 覆盖 Esc 二次确认 arm/解除、显示态键（Alt+Z 软换行/Alt+方向水平滚动/wrap 开视觉行移动）、Ctrl+Home/End 文档级、只读降级 fail-closed 统一行文、7 行命令、Ctrl 组合白名单（未认领不委派防 InsertChar）、E6-A 自动配对、缩进/退格对。**核验疑点非缺陷**：Alt+字符被吞是 #12 navkey modeless 设计（页控 NavKey 先于 KeyOp 消费 Alt 前缀），非漏键。证据：`test_editor` 108/108、`check-editor-1m` 12/12、结构门/docs/diff 全绿。**结论 OK 无需改** |
+| 37 | `code888.tui.session.editor.pas` (L10) | [x] | 6217 行/229 方法 L10 顶层组合面（FROZEN 基线，T3.2 渐进拆分主体）。**上下文**：被 session/loop 消费，经门面 `code888.tui.editor` + 各纯叶依赖全部 36 下层单元，零循环；零 IO/线程/fs（头注释纯度契约，高亮泵/恢复快照归 loop）。**复用**：`check-duplication` 单源门绿，头注释逐项列明 header 文案/行 token/行绘制/ClipToWidth/选区投影/剪贴板路由/鼠标手势/连击计时/自滚全部转发既有单源；全文件 `Integer(AsInt)` / `ArrayGet` 零残留（系统性截断/ O(n²) 模式不在此层）。**接线复核**：`ApplyDiagnosticPublish` 用 `FDiagUri` 单文件过滤 + `ResolveDiagPosition` 回调（#3 契约）、hover/sig/ref 三个状态模型经 `NoteRequested/ApplyResult/Close2` 正确分派、错误 outcome 由页控显式 `NoteError`（#27/#29 分层）。**模块化判定**：6217L/229M 是 FROZEN「只许减」基线，本轮已在下层完成 4 个状态所有权子系统拆分（#25 骨架 + #27/#28/#29 子类），**不为凑改动硬拆巨石**（决策延续 T3.2 WIP「按共享骨架 + 无虚 Apply + 无 context 层」）。**性能**：1MiB 12/12 硬门绿、按需 `Invalidate`、零拷贝 `LineView`、R997 恢复哈希门在 loop。**结论 OK 无需改**。收口证据：`make code888` rc=0、`make test-tui` rc=0（46 套件绿）、`check-editor-1m` 12/12、结构门 12 严格 + 4 冻结、`check-modules`/docs/计数/suites/diff 全绿 |
 
 ## 审计判据（每文件必答）
 

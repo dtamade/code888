@@ -1141,6 +1141,28 @@ begin
   end;
 end;
 
+procedure TestSelectToByteLongRange;
+var
+  LEd: TEditorFile;
+  LText: string;
+  LI: Integer;
+begin
+  { 审计 L4#31：SelectToByte 逐字素建立选区（core 未暴露 SetSelectionRange，
+    按列跳会被 tab 列口径拉偏）。长距离目标必须精确且不挂死（LGuard 兜底）。 }
+  System.SetLength(LText, 65536);
+  for LI := 1 to System.Length(LText) do
+    LText[LI] := 'x';
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('long-select.txt', LText, lgNone), 'long select opens');
+    CheckTrue(LEd.SelectToByte(0, 65536), 'long range select succeeds');
+    CheckEqual(Int64(65536), Int64(System.Length(LEd.SelectedText)),
+      'long range selected byte count exact');
+  finally
+    LEd.Free;
+  end;
+end;
+
 { ── 键路决策（§E1.5 表 + §E1.6 委派边界）与编辑落账 ── }
 procedure TestFilestateKeys;
 var
@@ -8267,6 +8289,7 @@ begin
   T.Test('wrap cache line version (T2.6)', @TestWrapCacheLineVersion);
   T.Test('editor open/close + plane', @TestFilestateOpenClose);
   T.Test('editor read-only degrade (E3-T6)', @TestFilestateReadOnly);
+  T.Test('select to byte long range (audit L4#31)', @TestSelectToByteLongRange);
   T.Test('editor key decisions', @TestFilestateKeys);
   T.Test('editor modifier keys (R882 T0.5)', @TestFilestateModifierKeys);
   T.Test('editor tab/outdent/auto-indent (E3-T1)', @TestEditorTabIndent);

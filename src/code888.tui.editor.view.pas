@@ -680,14 +680,6 @@ begin
   Result := True;
 end;
 
-
-
-
-
-
-
-
-
 function TEditorViewBase.CaretByte: Integer;
 begin
   if FEditor = nil then
