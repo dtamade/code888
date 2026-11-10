@@ -3102,7 +3102,9 @@ var
   Fx: array[0..3] of TTuiEffect;
   LHome, LPath: string;
   LPrevHome, LPrevXdg, LPrevTerm, LPrevTmux, LPrevColor: string;
+  LPrevTermProgram, LPrevTermFeatures, LPrevKitty: string;
   LHadHome, LHadXdg, LHadTerm, LHadTmux, LHadColor: Boolean;
+  LHadTermProgram, LHadTermFeatures, LHadKitty: Boolean;
   N: Integer;
 begin
   Sess := MakeLoopSession;
@@ -3121,11 +3123,25 @@ begin
   LPrevTmux := GetEnv('TMUX');
   LHadColor := HasEnv('COLORTERM');
   LPrevColor := GetEnv('COLORTERM');
+  { R-B6：doctor 扫描经 core DetectCapabilityProfileFromEnv 读终端 hint。
+    宿主若为 ghostty/kitty（TERM_PROGRAM/TERM_FEATURES/KITTY_WINDOW_ID），
+    会判「能力齐全 → 0 issue → 不开面板」，令下方 rows>=4 稳定红。
+    本腿必须自给自足：保存并清掉 hint，任何宿主都稳定复现 tmux issue。
+    经 env -u 三键后 133/0 实证；不改产品、不改断言、不放宽。 }
+  LHadTermProgram := HasEnv('TERM_PROGRAM');
+  LPrevTermProgram := GetEnv('TERM_PROGRAM');
+  LHadTermFeatures := HasEnv('TERM_FEATURES');
+  LPrevTermFeatures := GetEnv('TERM_FEATURES');
+  LHadKitty := HasEnv('KITTY_WINDOW_ID');
+  LPrevKitty := GetEnv('KITTY_WINDOW_ID');
   SetEnv('HOME', LHome);
   SetEnv('XDG_CONFIG_HOME', '');
   SetEnv('TERM', 'xterm-256color');
   SetEnv('TMUX', '1');
   SetEnv('COLORTERM', '');
+  UnsetEnv('TERM_PROGRAM');
+  UnsetEnv('TERM_FEATURES');
+  UnsetEnv('KITTY_WINDOW_ID');
   try
     E.Kind := efDoctorDiag;
     E.Payload := '';
@@ -3161,6 +3177,9 @@ begin
     if LHadTerm then SetEnv('TERM', LPrevTerm) else UnsetEnv('TERM');
     if LHadTmux then SetEnv('TMUX', LPrevTmux) else UnsetEnv('TMUX');
     if LHadColor then SetEnv('COLORTERM', LPrevColor) else UnsetEnv('COLORTERM');
+    if LHadTermProgram then SetEnv('TERM_PROGRAM', LPrevTermProgram) else UnsetEnv('TERM_PROGRAM');
+    if LHadTermFeatures then SetEnv('TERM_FEATURES', LPrevTermFeatures) else UnsetEnv('TERM_FEATURES');
+    if LHadKitty then SetEnv('KITTY_WINDOW_ID', LPrevKitty) else UnsetEnv('KITTY_WINDOW_ID');
     RemoveAll(LHome);
     Lp.Free;
     Sess.Free;

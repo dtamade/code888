@@ -16328,3 +16328,12 @@
 - 三次证伪（机制价值，已写入 PLAN §2.4）：块内动作折叠看不见 → 组头动作被后续 turn 冲走 → body 加行布局回归。**纯门绿 ≠ 真人看得到 ≠ 布局零回归**；判据必须真 tmux + 全量重门双证。
 - R-B5 发布门 RC=2（`doctor effects via loop`，LOAD 20→31）：该门跑于 01:22–01:41、早于本轮 projection 改动（01:41 后），且 R-B4/R-B3/R-B1 三次同腿均绿；保持「共享机高负载环境敏感、待低负载窗口复跑」的**待定**措辞，不写死 flaky 结论、不改阈。
 - 结论：R-B6 真回归已修、四套门全绿。完整 `FULL=1 make release-check` 需在低负载窗口重跑对应最终 HEAD；当前工作台待提交，`v0.1.0` tag 不动。
+
+### R-B6 修正轮 2 — 纠正「flaky」误判：测试隐式依赖宿主终端 env（2026-11-11）
+
+- 背景：R-B6 修正后的 `FULL=1 make release-check`（基线 `6ab5ad3e`，LOAD 19→18）仍 **RC=2**：`x doctor effects via loop (P2-163) / rows cover issue/command/target`。R-B5 门（LOAD 20→31）也是同一条腿红。我两次按「共享机高负载环境敏感 flaky」归类——**两次都错**。
+- 查证（禁用「负载高」兜底）：隔离独占 `test_loop` 复跑 **3× 全红**（132/1），稳定非 flaky；`env -u TERM_PROGRAM -u TERM_FEATURES -u KITTY_WINDOW_ID COLORTERM=` 下 → **133/0 全绿**，env 差分坐实根因。
+- 根因：`LoopDoctorScan → TuiDoctorScanEnv → core DetectCapabilityProfileFromEnv` 读终端 hint。宿主 `TERM_PROGRAM=ghostty` + `COLORTERM=truecolor` → 能力齐全 → `TuiTermDoctorIssues` 返回空 → `efDoctorDiag` 只 `SetCopyHint` 不 `DoctorOpen` → `Doctor.Rows` 空 → `>=4` 红。该腿只清了 `COLORTERM`、没清 `TERM_PROGRAM`/`TERM_FEATURES`/`KITTY_WINDOW_ID`，**隐式依赖宿主**；与负载、与 R-B3/R-B6 产品改动全部无关。
+- 修法（`tests/tui/test_loop.lpr` `TestDoctorEffectsViaLoop`，照既有 5 个 env 的保存/清/恢复形状）：新增 3 个终端 hint env 的 save/unset/restore，让腿自给自足。**不改产品、不改断言 `>=4`、不放宽任何阈值**。宿主 env 保持 ghostty 不变下重编 `test_loop` 跑 **3× 133/0**。
+- 结论：连续两次发布门红的真因纠正完毕；`FULL=1 make release-check` 待在修正后最终 HEAD 重跑。教训写进 `PLAN-realuse-longterm.md`：门红必须先「隔离复跑 + env 差分」再下结论。
+- `v0.1.0` tag 不动。

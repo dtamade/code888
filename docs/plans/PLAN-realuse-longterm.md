@@ -71,6 +71,15 @@ model 自述 "The tool call was denied due to read-only profile"）。
 - 刀 D **DONE**：四家对照入本文件 §2.2 + `docs/reference-codebases.md`、
   ROADMAP §0、progress R-B6 轮次、重门对应最终 HEAD。
 
+**重门暴露的第 2 个真问题（测试宿主 env 依赖，R-B6 修正轮）**：
+完整发布门连红 `doctor effects via loop (P2-163) / rows cover issue/command/target`。
+两次按「高负载 flaky」归类均错：隔离独占复跑 3× **稳定红**；env 差分
+（`env -u TERM_PROGRAM -u TERM_FEATURES -u KITTY_WINDOW_ID COLORTERM=`）→ 133/0 绿，
+坐实 = 该腿经 `core DetectCapabilityProfileFromEnv` 隐式依赖宿主终端 hint
+（ghostty 让 doctor 扫出 0 issue → 不开面板）。修法 = 测试保存/清/恢复这 3 个 env
+自给自足，**不改产品、不改断言、不放宽**；宿主 env 不变下 3× 133/0。
+教训：连续两次门红必须先「隔离复跑 + env 差分」再下结论，禁用「负载高」兜底。
+
 **三次证伪（真人角度 + 重门的价值）**：① 先只改 projection 块内 → 真屏动作在
 **折叠组内**看不见；② 再改 tree 组头 → 当轮可见、但后续 turn 长文本把视口
 占满后仍滚走；③ 动作作为**新增 body 行** → 改变窗口布局，`test_tui_session`
