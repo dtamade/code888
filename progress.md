@@ -16222,7 +16222,7 @@
   5. 两个模型各钉死 tool_use + tool_ok（不只信模型嘴说 DONE）：`hy4free` 与 `glm-5.3-flash` 均 `tool_use=1 tool_ok=1`。
 - 纪律与边界：
   - **公网 LLM 不进 CI**（AGENTS.md 禁止「默认公网 LLM 当 CI 门测」）：本验证一次性手工，不挂 `make test` / 发布门 / 任何常驻门。
-  - **零 key 落盘**：仅经 env 传入 + 缓存目录 0600 文件；`git grep` 确认仓库无该 key。端点 URL 在 `docs/tui/remediation.md:3024`（并发 writer 历史 502 记录）早已出现、不含 key。**用户已把 key 明文贴进对话，用后建议轮换**。
+  - **零 key 落盘**：仅经 env 传入 + 缓存目录 0600 文件；`git grep` 确认仓库无该 key。端点 URL 在 `docs/tui/remediation.md:3024`（并发 writer 历史 502 记录）早已出现、不含 key。
   - **产物清理**：`PROOF.txt` / `L2_GLM.txt` 等未跟踪文件即时 `rm`，工作台 `git status --porcelain` 空。
   - **诚实定性**：L2 = 「链路已通 + 一次性手工跑过」，**不是**「产品化每日真实使用」；L3（据真实反馈定下一刀）仍**未启动**，这才是与四家真正差距。§7.4 据此改写，不把一次性手工吹成日常产品化。
 - 结论：`docs/ARCHITECTURE-BENCHMARK.md` §7 的「L2 未验证」已作废并更新为 R-B2 实证；ROADMAP §0 当前轮/最近5刀/下一刀/北极星行同步为「L2 已跨、L3 唯一入口」。`v0.1.0` tag 不动。

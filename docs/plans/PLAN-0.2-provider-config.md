@@ -7,7 +7,7 @@
 ## 0. 输入与现状（已核，不猜）
 
 - 用户给的 opencode 端点配置（`@ai-sdk/openai-compatible`）：
-  `baseURL https://api.888933.xyz/v1`、key（明文贴过、建议轮换）、
+  `baseURL https://api.888933.xyz/v1`、用户自有服务器 key、
   4 模型（deepseek-v4.1-flash / glm-5.3-flash / hy4free / minimax-m3.1-flash）、
   low/high/max → reasoningEffort。
 - **L2 已实证**（R-B2）：`hy4free` / `glm-5.3-flash` 经真 HTTPS 发 `tool_use`
@@ -84,7 +84,7 @@
 
 ## 5. 风险与裁决
 
-- **密钥泄露面**：用户 key 已明文贴过。裁决 = 只存 `~/.code888/provider.key`(0600)，config 只存路径；门全用 dummy key + 本地 mock；建议用户轮换。
+- **密钥存储**：key 为用户自有服务器凭据。裁决 = 只存 `~/.code888/provider.key`(0600)，config 只存路径；门全用 dummy key + 本地 mock、零 key 落仓库。
 - **core 反哺**：本规划不碰 `nextpas.core`，无需开 worktree。
 - **并发写入者**：editor arc 持续合入，重门前核对 HEAD / `git status --porcelain`，不碰其文件。
 - **受阻时**：任一刀遇阻塞，记录原因与替代方案，不硬凑半成品（AGENTS.md 任务持久化）。

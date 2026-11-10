@@ -236,7 +236,7 @@ sans-IO 前端、性能预算门，全部用 Pascal 单体的纪律（CONTRACT +
 |---|---|---|---|
 | **L0 工程自证**（构建/门/发布/一致性） | 各家有 CI，但**没有**「五面 verify + 崩溃矩阵 + 逐字节可复现发布包 + 失败优先负控」合成一张可执行验收网 | **已具备，且是强项** | `FULL=1 make release-check` RC=0/PASS；`session verify` 五面对账；`session replay --verify` 确定性重放；R911 真 SIGKILL 四阶段崩溃矩阵；发布包 sha256 逐字节可复现 |
 | **L1 真 provider 适配器**（HTTP/SSE/鉴权/错误分类） | 生产默认路径 | **R-B1 已用本地 mock 证明可跑**：真 `openai_compat` 适配器 → 真 HTTP POST `/v1/chat/completions`（Bearer + JSON）→ 真 SSE `tool_calls` 分片解析 → 真折叠 → 工具真写盘 | `scripts/check_real_llm_wire.py`：POS + 3 负控全绿；3 次真 HTTP 请求、头正确、`WriteFile` 真写 `PROOF.txt` |
-| **L2 真模型智能**（真 LLM 完成真编码任务） | 四家的日常 | **2026-11-10 已实证 + 配置化（R-B2 + R-B3）**：用户提供 OpenAI 兼容真端点 + key，code888 经真 HTTPS 出站驱动**两个真模型**（`hy4free` / `glm-5.3-flash`，含 `--effort low/high`）发 `tool_use` → 工具面真执行 → 真写盘 `REAL_LLM_DID_THIS` / `GLM_REAL_WRITE`；真 LLM 会话 `session verify ok=TRUE errors=0 warnings=0`。**R-B3** 再把端点/凭据持久化为用户级 `config.toml` + `key_file`(0600)（配置只存路径、凭据分离），**全新 HOME 零 env 自动装配**、真 HTTPS 端点回 `READY`。**边界**：链路已通且配置化，但仍是人工触发的验证/按需调用，非「每天真人真任务」的产品化日常；key 不落仓库、用后建议轮换 | `~/.cache/gotmp/opencode/cb-l2-*.out`（PONG / DONE / tool_result / 五面 verify）；`scripts/check_provider_config_wire.py` 三腿 + 真机 `READY`；见 §7.5 / §7.6 |
+| **L2 真模型智能**（真 LLM 完成真编码任务） | 四家的日常 | **2026-11-10 已实证 + 配置化（R-B2 + R-B3）**：用户提供 OpenAI 兼容真端点 + key，code888 经真 HTTPS 出站驱动**两个真模型**（`hy4free` / `glm-5.3-flash`，含 `--effort low/high`）发 `tool_use` → 工具面真执行 → 真写盘 `REAL_LLM_DID_THIS` / `GLM_REAL_WRITE`；真 LLM 会话 `session verify ok=TRUE errors=0 warnings=0`。**R-B3** 再把端点/凭据持久化为用户级 `config.toml` + `key_file`(0600)（配置只存路径、凭据分离），**全新 HOME 零 env 自动装配**、真 HTTPS 端点回 `READY`。**边界**：链路已通且配置化，但仍是人工触发的验证/按需调用，非「每天真人真任务」的产品化日常；key 不落仓库 | `~/.cache/gotmp/opencode/cb-l2-*.out`（PONG / DONE / tool_result / 五面 verify）；`scripts/check_provider_config_wire.py` 三腿 + 真机 `READY`；见 §7.5 / §7.6 |
 | **L3 真实使用反馈闭环**（据用户反馈决定下一刀） | 四家的产品迭代机制 | **未启动**。0.2 之前所有「下一刀」由内部台账驱动，非外部用户反馈 | ROADMAP §0 明确「不再产生修门→台账→BLOCKED 打磨轮次」 |
 
 ### 7.2 一句话结论
@@ -303,8 +303,7 @@ code888 既有装配键，零产品代码改动：
   本验证是一次性手工，不挂 `make test` / 发布门 / 任何常驻门，不改任何门脚本。
 - **零 key 落盘**：key 只经 env 传入、落在 `~/.cache/gotmp/opencode/cb.key`（0600），
   仓库 `git grep` 确认无该 key 痕迹；端点 URL 在并发 writer 的历史文档里早已出现过
-  （`docs/tui/remediation.md:3024` 的 502 记录），不含 key。**用户已把 key 明文贴进对话，
-  用后建议轮换。**
+  （`docs/tui/remediation.md:3024` 的 502 记录），不含 key。
 - **产物清理**：验证写出的 `PROOF.txt` / `L2_GLM.txt` 等未跟踪文件已即时 `rm`，
   工作台 `git status --porcelain` 保持空。
 - **诚实定性**：L2 = 「链路已通 + 一次性手工跑过」；**不是**「产品化每日真实使用」。
