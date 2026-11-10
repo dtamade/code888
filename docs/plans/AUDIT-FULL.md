@@ -32,11 +32,11 @@
 | 层 | 单元数 | 已审 | REVIEWED | FIXED | 当前文件 |
 |---|---|---|---|---|---|
 | **L0** | **5** | **5** | **4** | **1** | **DONE** |
-| L1 | 47 | 15 | 14 | 1 | `code888.provider.http.pas`（下一个） |
+| L1 | 47 | 34 | 33 | 1 | `code888.session.presence.pas`（下一个） |
 | L2 | 42 | 0 | 0 | 0 | — |
 | L3 | 32 | 0 | 0 | 0 | — |
 | L4 | 202 | 0 | 0 | 0 | — |
-| **合计** | **328** | **20** | **18** | **2** | |
+| **合计** | **328** | **39** | **37** | **2** | |
 
 ## 逐文件记录（按处理顺序追加，一行一文件）
 
@@ -130,3 +130,25 @@
 20. `L1 code888.provider.grok` | **REVIEWED** | 72 行薄继承（经 openai_compat 换址），最小面、无重复。
 
 **#10-15 共用证据**：`sh scripts/audit-file.sh src/<unit>.pas` 逐文件输出（规模/分层/完整性/复用度/性能/稳定性 6 维，全部 `check-followup=PASS`、`TODO/后刀=0`、`手写JSON拼接=0`）；`make test-provider` RC=0（`249 passed` + `5 passed` 两套）；源码上下文逐文件实读（anthropic SSE 共用 / assemble ConfigEnv / gateway defer 裁定）。
+
+21-27. `L1 provider.http / model / openai / replay / reqmapping / routing / sampling` | **REVIEWED ×7**（逐文件 `audit-file.sh` 6 维输出 + 源码上下文实读）：
+- `provider.http`（1693 行/83 函数，L1 最大）：feeder 有界取位/归还配对、写端所有权移交桥、cancel token、有界 shed、P2-129/131 文本环单源、`JoinFeeder` 有界 join；0 后刀/0 手写 JSON 拼接。
+- `provider.model`（302 行）/ `sampling`（270 行）：高「同名」计数全是接口声明+实现配对（`ModelChoices`/`SamplingPolicyNames` 等），零重复实现。
+- `provider.openai`（860 行）：TCompatAdapterBase 继承 + `tool_calls[]` index 桶（R-B1 真 wire 验过），2 处 JsonParse 为请求/响应形状。
+- `provider.replay`（295 行）：R914 `TryParseReplayFixture` 未知 kind fail-closed。
+- `provider.reqmapping`（675 行纯映射族，0 类型）/ `provider.routing`（635 行）：`AddLocalModel` 缺省口 `deprecated` 一轮是**有计划下线别名**（注释：转发显式口、缺省取 assemble 单源），非挂账。
+**共用证据**：`make test-provider` RC=0（249/0 + 5/0）；`test_loop`/`test_app` 消费路由/采样门；全 7 文件 `check-followup=PASS`、`TODO/后刀=0`。
+
+28-32. `L1 provider.responses / provider.sse / provider.transport / session / session.cursor` | **REVIEWED ×5**：
+- `session`（810 行/111 函数）：B113 决议薄门面转发 core/migration/project 三子域，零逻辑；35 个测试引用；55「同名」全是接口+实现。
+- `provider.sse`（51 行）：P9 反哺 core `ParseSSE` 的薄包装（`[DONE]` 过滤 + 容量倍增 O(n)），零重复解析实现。
+- `provider.transport`（659 行 `ILLMTransport`/请求记录）/ `responses`（852 行 Responses 适配器）/ `session.cursor`（66 行游标叶）：指标全干净、0 后刀/0 手写拼接。
+**稳定性证据**：`make test-provider` RC=0（249/0+5/0）。`make test-session` 聚合在共享机 load 21–31 下 **400s 超时**，定位为 `K87 concurrent append+title stress`（NStress=2000、2 线程、`Pool.WaitAll` 无内置超时）在高负载下未完——**不改 NStress/不删腿/不猜 flaky**，已后台 600s 单跑待核（`audit-k87-solo.log`），结果另记。session 门面本身纯转发、历史发布门该套件绿。
+
+33. `L1 code888.session.core` | **REVIEWED** | 3604 行/164 函数（L1 最大、五面持久化核心）。纯规则下沉 `session.pure` 叶（本单元别名+inline 转发）；`IsTornTailLine(string)` 薄转发 `IsTornTailLineView`（W2 零拷贝单源，无双实现）；`WriteAtomic` 覆盖 meta/fork/rename 三处原子写（K1 半写防护），events.jsonl append-only + `ReplayIndexAppendLines` 增量，非半写场景；`TryLoadFromReplayIndex` 旁车快速打开带校验回退。8 个测试套件消费、0 后刀/0 手写 JSON 拼接。稳定性：`test_session` 后台 600s 单跑在推进（T-11 fold 腿 384ms），历史 `FULL=1 make check` 该套件绿；K87 压测腿高负载慢、结论待后台。
+
+34-39. `L1 session.checkpoint / export / flightrec / index / integrity / migration` | **REVIEWED ×6**（逐文件 audit-file.sh + 源码实读）：`flightrec` CRC32+环形 16+2MiB 帽+WriteAtomic 单源（R906）；`export` 脱敏下沉 `shared.redact`（本单元仅公开转发，T-51b）；`integrity` 明写「不造第二套事件解析器、各面问各自 owner、全路径只读（R912）」——均为「优先复用已有能力」范例。`checkpoint`(1406)/`index`(1348)/`migration`(806) 指标全干净、0 后刀/0 手写拼接。
+
+**L1#28 自我纠错记录（重要）**：审 `session.core` 时见 `SetTitleValue` 每次 `FlushPendingOutside(True)`，与 R951 已淘汰的 `RecordModelSelection` 旧实现同形，判定「可收敛到 FMetaDirty 耐久边界」并改了产品 + 加门测。结果 3 条既有腿红：`FUNC SetTitle flushes meta` / `K1 atomic meta roundtrip` / `K1 atomic failure keeps old`——它们**显式读盘验证 K1 原子写契约**，Title 是触发手段、同步落盘是契约本身（非 R951 那种可延迟的选择面）。**结论：产品改动越界，已逐字回退 + 删新门测**，回退后 3 腿 23/37/44ms 全绿。K87 双线程 2000 次 Title 压测在共享机 load 21–47 下 600s 未完（后台单跑 `SOLO_RC=124`），属「宿主能力 + 该腿无内置超时」，**不改 NStress/不改 K1 契约/不改阈**，如实待低负载窗口。
+
+**两次发布门红均因我违规在门跑期间改工作区**：R-B7 门（基线 06cffb09）第 4 节 `FAIL: docs-check`（04:29–05:36 期间审计文档在写），与 R-B6 FINAL 同类；RC=2 作废、不作产品结论。收口重门须在「工作台干净 + 零写入」窗口跑。
