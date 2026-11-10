@@ -16272,3 +16272,14 @@
 - 证据：`check_tui_provider_config_wire.py` RC=0 三腿全绿；`FULL=1 make check-tui-provider-config-wire` RC=0；py_compile / docs-check / diff --check 绿；挂进 `test-full-inner`。scratch `~/.cache/gotmp/opencode/rb4-tui.py` 首验 `SMOKE OK + HTTP_REQUESTS=1`。
 - 结论：**用户打开 code888 直接打字就走真 LLM，不带旗标、不 export**。R-B3「下次自动用」在最常用的路径上也被证明。零产品代码改动（只加门 + 文档），`v0.1.0` tag 不动。
 - 下一步：L3 持续真实使用反馈闭环——真人每天拿真任务跑、据反馈定下一刀；不预先摊 §4 高地②③ 半成品。
+
+### R-B4 收尾轮（完）— 发布门 PASS（2026-11-10 18:54）
+
+- 目标：拿「R-B4 新门在完整发布门内真跑到 + 对应最终 HEAD」的最后证据。
+- 验证（`~/.cache/gotmp/opencode/rb4-release-FINAL.log`，8606 行）：
+  - `RELEASE_RC=0` / `release-check: PASS`；`BASELINE_HEAD=25e9bde2`、START 18:13 / END 18:54、LOAD 4.8→6.7。
+  - `package reproducible byte-identical sha256 b0882f66…`、`core tree clean`、`core worktree list stable (43)`、check-modules / docs-check / install / DESTDIR stage / package payload version 全 `ok`。
+  - **R-B4 新门在发布门内真跑到**（8562 `python3 scripts/check_tui_provider_config_wire.py` → 8565 `PASS [POS]` bare/TUI 1 次真 HTTP + Bearer + `RB4_TUI_REAL_LLM_OK` 上屏 / 8570 `PASS [NEG1]` 0644 拒 / 8573 `PASS [NEG2]` 无配置 fake 路径 / 8574 门 PASS）；R-B3 `check_provider_config_wire.py`（8557-8560）、R-B1 真 wire 门（8551）、R-A5 正向门（8546）、R-A4 边界门（8543）同绿。
+  - **HEAD 漂移核对**：门期间并发 writer 合入 `561587c9 audit(editor): R2 re-audit all 39 units`，改 `tui.editor.ai.context/review.pas` + tui 文档 + `docs/testing.md`，**不碰 R-B4 的 7 文件/Makefile/ROADMAP/ARCH/handover/PLAN/progress**。当前稳定 HEAD `561587c9` 上增量复核：`make code888` RC=0 + `check_tui_provider_config_wire.py` RC=0 + `check_provider_config_wire.py` RC=0，PASS 对最终 HEAD 有效。构建产物 `build/logs/tui-load-bench.txt` 已还原。
+- 结论：R-B4 收口完成，0.2 阶段全绿。`v0.1.0` tag 仍指 `40af81d7`，工作台干净。
+- 下一步：**L3 持续真实使用反馈闭环** —— 真人每天拿真任务跑真 LLM、据反馈定下一刀；产品侧不再补门或补装配。
