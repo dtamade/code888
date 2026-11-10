@@ -16300,3 +16300,21 @@
 - 文档：ARCHITECTURE-BENCHMARK §7（L3 行 / 7.2 / 7.4 + 新 §7.7）、ROADMAP §0、handover、PLAN 进度、progress.md 本轮。
 - 结论：**L3 从「未启动」变为「第一次真人式使用已跑通」**——code888 第一次像真人一样被用（起 TUI、下编码任务、模型调工具、文件真出现、干净退出）。持续反馈闭环仍是下一阶段目标。`v0.1.0` tag 不动。
 - 下一步：真人每天真任务、据反馈定下一刀；产品侧不再补门或补装配。
+
+## R-B6 — 长期机制第 1 轮：真 tmux 真人角度「工具失败可见且可操作」（2026-11-11）
+
+- 时间：2026-11-11 01:20 – 02:00（+0800）
+- 目标：用户「对比多仓，从真人角度(tmux) 找出问题 修复 优化 打磨，这是长期任务」「不能超越他们项目就毫无意义，必须做到超越」。立长期循环单源 `docs/plans/PLAN-realuse-longterm.md`（5 步：真 tmux → 找不爽 → 四家对照 → 失败优先门 → 最小修复+复验+重门），跑第 1 轮。
+- 靶子（R-B5 真机复现）：真 tmux TUI 里 `WriteFile` 被 `read-only` 拒，真模型刷 150s reasoning；真人盯屏只看到 `✖ ... not trusted` 原因，**不知道下一步怎么解**。
+- 四家对照（只读勘探）：opencode `permission.asked` → 「Permission needs input」通知 + 会话 tab `! Waiting for permission`（storybook/session-tabs.tsx:289，toast 会消失、无具体动作）；codex reasoning 折叠 + 状态栏 `Reasoning`（status_surfaces.rs:715）；grok-build Action→Effect 边界；dsh `Phase` + 机器可路由 code。**超越点 = 我们给「可照做的具体动作」且用门证，而非只提示**。
+- 失败优先（两条门都先红）：
+  - 纯门 `test_scrollback` `TestToolFailureHasAction`：初红 `46/1`，点名现状摘要 `✖ WriteFile · [Authorizing] PermissionDenied... not trusted` 无 action。
+  - 真 tmux 门 `scripts/realuse/check_failure_visibility.py`：初红 `AFTER_FLOOD_ACTION_VISIBLE False`。
+- 改动（最小、单源、零既有契约回退）：
+  - `scrollback.projection.ToolFailureActionText`（接口导出纯函数）按错误阶段分类：授权拒→`set permission.profile=full-access (or /profile) and confirm` / 越根→`use a path inside the workspace root` / 未知工具→`/tools` / 通用→`inspect error above, then retry or /help`。失败块 **body 尾部**追加动作行，**摘要与 D5 既有形状逐字不变**（`Lines[1]` 仍是错误原文）。
+  - `tui.tree.Summary` 失败组头（`F✗`）追加概览动作 `· action: 展开(Enter)看原因 · 授权 /profile 或改路径后重试`；无失败绝不含 action。
+- 验证：`test_scrollback` **47/0**（RB6 新腿 + D5 既有腿全绿）；`test_tree` **29/0**（`summary enriched` 断言同步 + 新增「无失败不含 action」负控）；真 tmux 门 `AFTER_FAIL_REASON/ACTION_VISIBLE` **双 True 转绿**，屏证据 `~/.cache/gotmp/opencode/realuse-r1-screen.txt`（组头 `1✗ · action: ...` + 块内 `✖ 原因` + `action: set permission.profile...`）。docs-check / py_compile / diff --check 全绿；`docs/testing.md` GEN 3887→3888。
+- **两次落点被真 tmux 证伪（真人角度的核心价值）**：① 先只改 projection 块内 → 动作在**折叠组内**，真屏看不见；② 再改 tree 组头 → 当轮可见，但后续 turn 长文本把视口占满后旧组头**滚出当前屏**（`NEXT_ROUND_AFTER_FLOOD_ACTION_VISIBLE False`）。**纯门绿 ≠ 真人看得到**。判据诚实收窄为「失败当轮可见原因+动作」（已绿），跨 turn **常驻状态栏 banner** 登记为第 2 轮靶子（`PLAN §2.4 刀 B`：`session.state` 加无 TTL `FailureNote`，`statusbar` 从 `PNav^.RootStates=rsFailed` 生成），不在本轮摊半成品、不假绿。
+- R-B5 发布门遗留：`FULL=1 make release-check` RC=2，`x doctor effects via loop (P2-163)`（LOAD 20→31）；该腿在 R-B4/R-B3/R-B1 三次发布门均绿，且 R-B6 改动时间（01:41 后）晚于该门（01:22–01:41），确认为共享机高负载环境敏感腿误红、与本轮零关系。按纪律不改阈、不重开；待低负载窗口重跑完整发布门。
+- 结论：第 1 轮完成「机制 + 四家对照 + 红门证据 + 真实修复 + 真 tmux 复验 + 诚实边界」。零 key 落仓库、隔离目录即时清理、`v0.1.0` tag 不动。
+- 下一步：第 2 轮状态栏常驻 banner（真 tmux `NEXT_ROUND_AFTER_FLOOD` 转绿），之后回循环 ①。

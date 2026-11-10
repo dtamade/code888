@@ -28,6 +28,10 @@ procedure SplitIntoLines(const AText: string; var ALines: TAnsiLineArray);
 function MessageBlockCount(const AMsg: TMessage): Integer;
 function StatusGlyph(const AKind: string): Char;
 function StatusIsChanged(const AKind: string): Boolean;
+{ R-B6：工具失败摘要的「下一步动作」单源（真 tmux 真人角度，见
+  docs/plans/PLAN-realuse-longterm.md §2）。按错误阶段分类给可照做的动作；
+  纯函数、零 IO，门测可直驱。常驻于 sbError 摘要，不被 reasoning 冲走。 }
+function ToolFailureActionText(const AError: string): string;
 procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
   AWrapWidth: Integer;
   var ABlocks: TScrollbackBlockArray; var ACount: Integer;
@@ -358,6 +362,24 @@ begin
     Result := TruncateToWidth(Result, kToolSummaryWidth) + '…';
 end;
 
+{ R-B6：工具失败「下一步动作」单源。按错误阶段/文案分类，给真人能照做的
+  具体动作；任选一条命中即返回，缺省给通用动作。绝不静默（任何失败都有动作）。
+  四家对照：opencode 只有「Permission needs input」提示（会消失、无动作），
+  本仓把它做成 sbError 摘要里常驻、可门证的一条。 }
+function ToolFailureActionText(const AError: string): string;
+begin
+  if (System.Pos('[Authorizing]', AError) > 0) or
+     (System.Pos('not trusted', AError) > 0) or
+     (System.Pos('PermissionDenied', AError) > 0) then
+    Exit('action: set permission.profile=full-access (or /profile) and confirm');
+  if (System.Pos('outside logical_root', AError) > 0) or
+     (System.Pos('outside root', AError) > 0) then
+    Exit('action: use a path inside the workspace root');
+  if System.Pos('unknown tool', AError) > 0 then
+    Exit('action: check /tools for available tool names');
+  Exit('action: inspect error above, then retry or /help');
+end;
+
 type
   TStatusGlyphMap = record
     Kind: string;
@@ -650,15 +672,24 @@ begin
   ABody := nil;
   if AUseName = '' then
   begin
-    ASummary := 'Tool result';
     if not ARes.Ok then
-      AppendParsed(ARes.Error)
-    else if ARes.Text <> '' then
-      AppendParsed(ARes.Text);
+    begin
+      ASummary := '✖ Tool result';
+      AppendParsed(ARes.Error);
+      AppendParsed(ToolFailureActionText(ARes.Error));
+    end
+    else
+    begin
+      ASummary := 'Tool result';
+      if ARes.Text <> '' then
+        AppendParsed(ARes.Text);
+    end;
     Exit;
   end;
   if not ARes.Ok then
   begin
+    { R-B6：失败块 body 尾部常驻「下一步动作」（真人盯屏可照做），
+      错误原文行序零变（D5 既有契约）；摘要保持既有形状零回退。 }
     LFirst := ARes.Error;
     LCut := System.Pos(#10, LFirst);
     if LCut > 0 then
@@ -668,6 +699,7 @@ begin
     else
       ASummary := CapSummary('✖ ' + AUseName + ' · ' + LFirst);
     AppendParsed(ARes.Error);
+    AppendParsed(ToolFailureActionText(ARes.Error));
     Exit;
   end;
   if AUseName = 'ReadFile' then

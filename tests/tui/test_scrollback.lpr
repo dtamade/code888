@@ -246,6 +246,44 @@ begin
   M.Free;
 end;
 
+{ 长期机制第 1 轮（R-B6）：工具失败摘要必须给「下一步动作」。
+  真 tmux 复现（R-B5）：read-only 拒工具后真人盯屏只看到 thinking/错误，
+  不知道怎么解。四家对照见 docs/plans/PLAN-realuse-longterm.md §2。
+  失败优先：本腿在实现前必红（摘要只有 ✖ + 错误首行，无 action）。 }
+procedure TestToolFailureHasAction;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  S: string;
+begin
+  { 1) 授权拒 → 动作须指向权限档位 }
+  AddToolUse(Snap, 'a1', 'c-1', 'WriteFile', '{"path":"x"}');
+  AddToolResult(Snap, 't1', 'c-1', False, trbError, '', '',
+    '[Authorizing] PermissionDenied tool=WriteFile class=Write: not trusted');
+  M := TScrollbackModel.Create(Snap);
+  S := M.BlockAt(1).Lines[0].Chars + ' ' + M.BlockAt(1).Lines[1].Chars + ' ' + M.BlockAt(1).Lines[2].Chars;
+  CheckTrue(Pos('action:', S) > 0, 'authorizing failure has action: ' + S);
+  CheckTrue(Pos('permission.profile', S) > 0, 'action names profile: ' + S);
+  M.Free;
+  { 2) 越根 → 动作须指向 workspace root }
+  AddToolUse(Snap, 'a2', 'c-2', 'WriteFile', '{"path":"../o"}');
+  AddToolResult(Snap, 't2', 'c-2', False, trbError, '', '',
+    '[Executing] PermissionDenied tool=WriteFile: path outside logical_root: ../o');
+  M := TScrollbackModel.Create(Snap);
+  S := M.BlockAt(3).Lines[0].Chars + ' ' + M.BlockAt(3).Lines[1].Chars + ' ' + M.BlockAt(3).Lines[2].Chars;
+  CheckTrue(Pos('action:', S) > 0, 'root failure has action: ' + S);
+  CheckTrue(Pos('root', S) > 0, 'action names root: ' + S);
+  M.Free;
+  { 3) 通用错 → 至少给通用动作 }
+  AddToolUse(Snap, 'a3', 'c-3', 'Exec', '{"command":"make"}');
+  AddToolResult(Snap, 't3', 'c-3', False, trbError, '', '',
+    '[Exec] failed (exit 2): boom');
+  M := TScrollbackModel.Create(Snap);
+  S := M.BlockAt(5).Lines[0].Chars + ' ' + M.BlockAt(5).Lines[1].Chars + ' ' + M.BlockAt(5).Lines[2].Chars;
+  CheckTrue(Pos('action:', S) > 0, 'generic failure has action: ' + S);
+  M.Free;
+end;
+
 { D5：ListDir JSON 物化（今日空块不可见 → 摘要 + 条目行） }
 procedure TestToolListDirJson;
 var
@@ -1565,6 +1603,7 @@ begin
   T.Test('retain window viewport clamped (M-P2S)', @TestRetainWindowViewportClamped);
   T.Test('checkpoint incremental tail (B-wire)', @TestCheckpointIncrementalTail);
   T.Test('block fade 300ms + birth (P2-169)', @TestBlockFade);
+  T.Test('RB6 tool failure has next action', @TestToolFailureHasAction);
 
   if not T.Run then
     Halt(1);

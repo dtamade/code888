@@ -73,6 +73,14 @@ wire / L2 真模型 / L3 反馈闭环）；门与契约见 `scripts/check_real_l
 - 修订已冻结 **Dn** / CONTRACT 主不变量  
 - 会话落盘 / resume、TUI 信息架构、工具与权限、CLI 旗标、LSP/server、Provider 协议、worktree/isolation、配置与密钥  
 - 用户或 ROADMAP 标明的「产品级」交互  
+- **R-B6（2026-11-11，真 tmux 真人角度）**：工具失败/权限拒的「可见且可操作」对照
+  —— opencode `permission.asked` 通知 + `! Waiting for permission`（storybook/session-tabs.tsx:289，
+  toast 会消失且无具体动作）/ codex reasoning 折叠 + 状态栏 `Reasoning` 项（status_surfaces.rs:715）
+  / grok-build Action→Effect 边界 / dsh `Phase` + 机器可路由 code。本仓落
+  `ToolFailureActionText`（块内分类动作）+ `tree.Summary` 组头概览动作，真 tmux 门
+  `scripts/realuse/check_failure_visibility.py` 证当轮可见；跨 turn 常驻（状态栏 banner）
+  为下一轮靶子。单源见 `docs/plans/PLAN-realuse-longterm.md` §2，不重复盘点。
+
 
 ### 2.2 何时可弱化
 
