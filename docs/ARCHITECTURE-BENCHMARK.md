@@ -237,7 +237,7 @@ sans-IO 前端、性能预算门，全部用 Pascal 单体的纪律（CONTRACT +
 | **L0 工程自证**（构建/门/发布/一致性） | 各家有 CI，但**没有**「五面 verify + 崩溃矩阵 + 逐字节可复现发布包 + 失败优先负控」合成一张可执行验收网 | **已具备，且是强项** | `FULL=1 make release-check` RC=0/PASS；`session verify` 五面对账；`session replay --verify` 确定性重放；R911 真 SIGKILL 四阶段崩溃矩阵；发布包 sha256 逐字节可复现 |
 | **L1 真 provider 适配器**（HTTP/SSE/鉴权/错误分类） | 生产默认路径 | **R-B1 已用本地 mock 证明可跑**：真 `openai_compat` 适配器 → 真 HTTP POST `/v1/chat/completions`（Bearer + JSON）→ 真 SSE `tool_calls` 分片解析 → 真折叠 → 工具真写盘 | `scripts/check_real_llm_wire.py`：POS + 3 负控全绿；3 次真 HTTP 请求、头正确、`WriteFile` 真写 `PROOF.txt` |
 | **L2 真模型智能**（真 LLM 完成真编码任务） | 四家的日常 | **2026-11-10 已实证 + 配置化（R-B2 + R-B3）**：用户提供 OpenAI 兼容真端点 + key，code888 经真 HTTPS 出站驱动**两个真模型**（`hy4free` / `glm-5.3-flash`，含 `--effort low/high`）发 `tool_use` → 工具面真执行 → 真写盘 `REAL_LLM_DID_THIS` / `GLM_REAL_WRITE`；真 LLM 会话 `session verify ok=TRUE errors=0 warnings=0`。**R-B3** 再把端点/凭据持久化为用户级 `config.toml` + `key_file`(0600)（配置只存路径、凭据分离），**全新 HOME 零 env 自动装配**、真 HTTPS 端点回 `READY`。**边界**：链路已通且配置化，但仍是人工触发的验证/按需调用，非「每天真人真任务」的产品化日常；key 不落仓库 | `~/.cache/gotmp/opencode/cb-l2-*.out`（PONG / DONE / tool_result / 五面 verify）；`scripts/check_provider_config_wire.py` 三腿 + 真机 `READY`；见 §7.5 / §7.6 |
-| **L3 真实使用反馈闭环**（据用户反馈决定下一刀） | 四家的产品迭代机制 | **未启动**。0.2 之前所有「下一刀」由内部台账驱动，非外部用户反馈 | ROADMAP §0 明确「不再产生修门→台账→BLOCKED 打磨轮次」 |
+| **L3 真实使用反馈闭环**（据用户反馈决定下一刀） | 四家的产品迭代机制 | **R-B5（2026-11-11）第一次「真人式使用」已跑通**：真 tmux 会话 + 真 TUI + 真端点活流 + 真编码任务 → 真 LLM 调 `WriteFile` 真写盘 `HELLO_FROM_REAL_LLM` → 干净 `/quit`；门 `check_tui_real_use.py` 默认本地 mock 可回归、`--real` 一次性手工实证（不进 CI）。**仍未成为「每天真人真任务的持续反馈」**——但不再是「未启动」：链路与场景已被真机证明 | `~/.cache/gotmp/opencode/rb5-*.out`（BOOT/Thinking/tool_result `written 19 bytes`/PROOF）；`scripts/check_tui_real_use.py` 两腿 RC=0；见 §7.7 |
 
 ### 7.2 一句话结论
 
@@ -247,8 +247,8 @@ L0 的自证能力甚至比四家更严（别人靠类型/插件，我们靠门�
 「未验证」变成「两个真模型 + 真工具写盘 + 五面 verify 全绿」的一次性实证；
 R-B3 再把它变成「配置一次、下次零 env 自动用」的产品化能力。
 **仍然诚实的边界**：这不是每天真人真任务的产品化使用；
-L3（据真实反馈决定下一刀）仍**未启动**。真正该慌的不再是「能不能跑」，
-而是「有没有持续的真实使用」。
+L3 已由 R-B5 跑通第一次真人式使用（不再是「未启动」），但**仍未成为持续反馈闭环**。
+真正该慌的不再是「能不能跑」，而是「有没有每天的真实使用」。
 
 ### 7.3 明确不比 / 明确要补
 
@@ -267,7 +267,7 @@ L3（据真实反馈决定下一刀）仍**未启动**。真正该慌的不再�
 ### 7.4 可对外说的一句话
 
 > code888 目前是「L0 自证强、L1 真 wire 已验、L2 真模型真工具写盘已实证
-> 且配置化自动装配、L3 持续反馈闭环未启动」的 Pascal 单体 agent。它不靠
+> 且配置化自动装配、L3 第一次真人式使用已跑通但持续反馈未成闭环」的 Pascal 单体 agent。它不靠
 > Rust/Effect 类型系统兜底，靠**可执行门**证明不变量；L2 已从「未验证」
 > 跨到「跑过 + 下次自动用」，但**按需调用 ≠ 每天真人真任务**——把这两者
 > 混为一谈才是真没底气。
@@ -338,3 +338,27 @@ R-B3 把「每次 export 一堆 env」升级为产品化持久化，规划单源
 - **诚实边界**：配置化的是「自动装配能力」，不是「真模型智能」或「每日
   真实使用」。L3 仍是与四家真正的差距；公网 LLM 不进 CI（AGENTS.md 禁令），
   门全用本地 mock + dummy key。
+
+
+### 7.7 R-B5 — L3 第一次真人式使用（2026-11-11）
+
+用户「tmux 啊 傻啊」点破：L3 不必等真人，tmux 起真会话就是真实使用。
+`scripts/check_tui_real_use.py`（真 tmux + 真 TUI，不重定向 stdout 保 TTY）：
+
+- **本地 mock 腿**（默认、可回归、零公网零真 key）：真 tmux 会话跑
+  `code888 tui` → 下真编码任务 → mock 发 `tool_calls` → `WriteFile` 真写
+  `hello.txt = HELLO_FROM_REAL_LLM` → `/quit` 干净退出；信任档位启动确认 `y`。
+- **`--real` 手工实证**（真端点 + `stream=1` 活流、一次性、绝不进 CI）：
+  同样链路真 LLM 在 TUI 里流式思考并调工具，事件轨
+  `Inferring → tool_use WriteFile → ToolPending → Observing →
+  tool_result ok=True "written 19 bytes"`，产物逐字正确。
+- **真实使用抓到并确认的事实（非缺陷）**：① TUI 默认 `read-only` 让
+  `WriteFile` 被拒（安全门正确生效）；② 信任档位 `full-access` 需启动交互
+  确认（`launch.policy.ResolveTrustedProfileOverride`）；③ 真模型在工具被拒时
+  **不肯谎报 DONE**、陷入长推理——诚实约束在工作。结论 = 产品语义按设计生效，
+  测试须显式走真人授权路径，不该改产品去「方便」。
+- **纪律**：公网 LLM 不进 CI（AGENTS.md），门不挂 `test-full-inner` /
+  `release-check`；`--real` 仅一次性手工。凭据不落仓库、验证产物在隔离
+  临时目录即时清理。
+- **诚实边界**：这是「第一次真人式使用已跑通」，不是「每天真人真任务的
+  持续反馈」。L3 的持续闭环仍是下一阶段目标。

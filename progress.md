@@ -16283,3 +16283,20 @@
   - **HEAD 漂移核对**：门期间并发 writer 合入 `561587c9 audit(editor): R2 re-audit all 39 units`，改 `tui.editor.ai.context/review.pas` + tui 文档 + `docs/testing.md`，**不碰 R-B4 的 7 文件/Makefile/ROADMAP/ARCH/handover/PLAN/progress**。当前稳定 HEAD `561587c9` 上增量复核：`make code888` RC=0 + `check_tui_provider_config_wire.py` RC=0 + `check_provider_config_wire.py` RC=0，PASS 对最终 HEAD 有效。构建产物 `build/logs/tui-load-bench.txt` 已还原。
 - 结论：R-B4 收口完成，0.2 阶段全绿。`v0.1.0` tag 仍指 `40af81d7`，工作台干净。
 - 下一步：**L3 持续真实使用反馈闭环** —— 真人每天拿真任务跑真 LLM、据反馈定下一刀；产品侧不再补门或补装配。
+
+## R-B5 — L3 第一次真人式使用：真 tmux + 真 TUI + 真端点 + 真写盘（2026-11-11）
+
+- 时间：2026-11-11 01:05 – 01:12（+0800）
+- 目标：用户「tmux 啊 傻啊」—— L3 不必等真人，tmux 起真会话就是真实使用。把「打开 code888 下真编码任务 → 模型真干活 → 文件真出现」跑通并固化。
+- 过程（真实使用抓到的三个事实，逐个排除，非缺陷）：
+  1. `env -i` + **bare 零参数** → 打印 Usage 退出（我记错：真入口是 `code888 tui`，不是 bare；smoke_tui 用的正是 `tui`）。R-B4 门措辞「bare/TUI」不严谨但门本身跑的是 `tui` 命令、链路验证有效。
+  2. 把 TUI stdout 重定向到日志 → `error: tui requires a terminal (stdout is not a TTY)` fail-closed；改回 tmux pane 直当 TTY 后真 TUI 起屏（`[Idle] session=… root=rb5-realuse`）。
+  3. 首版 prompt「HELLO_FROM_REAL_LLM .」尾随空格/句号歧义 → 真模型流式 reasoning 150s 反复揣摩不收敛；改无歧义 prompt 后模型真的调了 `WriteFile`，但 **TUI 默认 `read-only` 让工具被拒**，模型（诚实约束）不肯谎报 DONE 又陷入推理。核 `launch.policy.ResolveTrustedProfileOverride`：信任档位需启动交互确认 `y`——**产品安全设计正确生效，不该改产品去「方便」**。
+- 落地：`scripts/check_tui_real_use.py`（真 tmux + 真 TUI，包装脚本保完整 env/TTY、隔离 HOME + 隔离 git 工作目录、显式 `permission.profile=full-access` + 启动送 `y` 确认）。两腿：
+  - **本地 mock**（默认、可回归、零公网零真 key）：mock 发 `tool_calls` → `WriteFile` 真写 `hello.txt=HELLO_FROM_REAL_LLM` → `/quit` 干净退出；真 HTTP 到 mock、Bearer 正确。
+  - **`--real`**（真端点 + `stream=1` 活流、一次性手工、绝不进 CI）：同样链路真 LLM 在 TUI 里流式思考并调工具，产物逐字正确。
+  - 两腿 **RC=0**；`FULL=1 make check-tui-real-use` RC=0。事件轨铁证：`Inferring → tool_use WriteFile → ToolPending → Observing → tool_result ok=True "written 19 bytes" → Inferring → Cancelled`。
+- 纪律：公网 LLM 不进 CI（AGENTS.md），门**不挂** `test-full-inner` / `release-check`；`--real` 仅一次性手工。凭据不落仓库、验证产物在隔离临时目录即时清理、仓库 `dirty=0`。零产品代码改动（只加门 + 文档 + Makefile 可选目标）。
+- 文档：ARCHITECTURE-BENCHMARK §7（L3 行 / 7.2 / 7.4 + 新 §7.7）、ROADMAP §0、handover、PLAN 进度、progress.md 本轮。
+- 结论：**L3 从「未启动」变为「第一次真人式使用已跑通」**——code888 第一次像真人一样被用（起 TUI、下编码任务、模型调工具、文件真出现、干净退出）。持续反馈闭环仍是下一阶段目标。`v0.1.0` tag 不动。
+- 下一步：真人每天真任务、据反馈定下一刀；产品侧不再补门或补装配。

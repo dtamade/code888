@@ -108,6 +108,8 @@
   key_file(0600) → 真 HTTPS 端点回 `READY`（本机用户级配置已写好）。
 - **R-B4 补充（L3 第一入口）**：`analyze` 之外的 bare/TUI 入口也吃注入（门
   `check_tui_provider_config_wire.py` 三腿全绿）；至此两条真实入口都通。
+- **R-B5（阶段外延，2026-11-11）**：真 tmux/TUI 第一次真人式使用跑通
+  （门 `check_tui_real_use.py` 两腿 RC=0，L3 从「未启动」→「第一次跑通」）。
 - **刀 5 DONE**：文档同步（含 §7 完成度盘点）+ `FULL=1 make check` RC=0 +
   `FULL=1 make release-check` RC=0/PASS（基线 `87952bc6` = END_HEAD，无漂移；
   包 sha256 `babb6511…`；发布门内新门三腿真跑到全绿）+ 显式列文件提交

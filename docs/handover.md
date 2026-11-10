@@ -17,6 +17,9 @@
   LLM 文本；无需 export 任何 `CODE888_OPENAI_*`。`provider.key_file` 权限非
   0600 → 退出 3 具名拒、零网络。旧 env 直用法仍兼容（`~/.code888/provider.env`
   保留，`set -a; . ~/.code888/provider.env; set +a` + 从 provider.key 读 key）。
+- **L3 第一次真人式使用已跑通（R-B5，2026-11-11）**：`FULL=1 make check-tui-real-use`（默认本地 mock）/
+  `python3 scripts/check_tui_real_use.py --real`（真端点一次性手工，不进 CI）在真 tmux TUI 里让模型调
+  `WriteFile` 真写盘。默认 read-only 安全门/信任档位启动确认 `y` 均需按产品既有方式处理，别改产品去「方便」。
 - **0.2 完整规划单源**：[`plans/PLAN-0.2-provider-config.md`](plans/PLAN-0.2-provider-config.md)
   （5 刀：让 config/key_file 自动装配、无需每次 export）。ROADMAP §0 是活表。
 - **L2 已实证**（R-B2）：两个真模型发 `tool_use` → `WriteFile` 真写盘 →
