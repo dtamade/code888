@@ -104,6 +104,13 @@ function MakeSessionStateEvent(const AId, ATs, ASource, AStateJson: string): TEv
 
 implementation
 
+{ P9: Try*FromJSON 公共前奏——解析 + 根必须为对象（收敛全部重复样板：
+  capabilities / delta / toolspec）。ADoc 经 out 交还调用方保持存活——
+  Root 指向 Doc 树，Doc 释放则悬垂。前置 forward 让早段消费者
+  （TryToolCapabilitiesFromJSON）也能复用，避免第二套 JsonParse+IsObject。 }
+function TryParseRootObject(const Json, AName: string; out ADoc: IJsonDocument;
+  out Root: TJsonValue; out Err: string): Boolean; forward;
+
 function ViewToStr(const V: TStringView): string;
 begin
   Result := V.ToString;
@@ -139,12 +146,13 @@ function TryToolCapabilitiesFromJSON(const Json: string;
 var
   Doc: IJsonDocument;
   V, F: TJsonValue;
+  LErr: string;
 begin
   C := DefaultToolCapabilities;
-  Doc := JsonParse(Json);
-  if Doc.HasError or not Doc.Root.IsObject then
+  { 审计 L0#2：复用同单元公共前奏（解析+根对象+错误文面单源），
+    零第二套 JsonParse 样板；无 Err 出参故忽略 LErr，行为逐字不变。 }
+  if not TryParseRootObject(Json, 'capabilities', Doc, V, LErr) then
     Exit(False);
-  V := Doc.Root;
 
   F := V.ObjectGet('parallel');
   if F.IsValid and F.IsBool then C.Parallel := F.AsBool;
@@ -430,7 +438,12 @@ begin
   begin
     { R924：模型参数可能是坏 JSON。RawJson 直写会让整帧（飞行记录 /
       传输帧）变成非法 JSON；坏原文改走字符串键，读侧还原后交给 fold
-      生成 InputError。合法值路径逐字节不变（旧录制兼容）。 }
+      生成 InputError。合法值路径逐字节不变（旧录制兼容）。
+      审计 L0#5：`not JsonParse(...).HasError` 与
+      `code888.protocol.validate.IsValidOwnedJson` 逐字同义；本单元受
+      check-modules proto_denied 约束（codec 只允 types，禁其它 code888
+      依赖），故不反向 uses validate，保持本行自持。改 JSON 合法性口径
+      须两处同步（此处 + validate.IsValidOwnedJson）。 }
     if (string(D.ToolInput) = '') or
       (not JsonParse(string(D.ToolInput)).HasError) then
     begin

@@ -1459,6 +1459,12 @@ begin
   CheckEqual(30000, C2.Timeout, 'timeout');
   CheckTrue(C2.Streamable, 'streamable');
   CheckTrue(C2.IsReadOnly, 'is_readonly');
+  { 审计 L0#2：复用 TryParseRootObject 后行为须逐字等价——坏 JSON / 根非对象
+    都返 False 且不抛；合法往返不变。 }
+  CheckFalse(TryToolCapabilitiesFromJSON('{bad', C2), 'malformed json false');
+  CheckFalse(TryToolCapabilitiesFromJSON('[1,2]', C2), 'root not object false');
+  CheckTrue(TryToolCapabilitiesFromJSON('{}', C2), 'empty object ok');
+  CheckFalse(C2.Parallel, 'empty object defaults');
 end;
 
 procedure TestToolCapabilitiesSpecRoundTrip;
