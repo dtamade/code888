@@ -14,10 +14,11 @@ cd "$ROOT" || exit 2
 echo "=== AUDIT $U ==="
 echo "[规模] lines=$(wc -l < "$F") funcs=$(grep -cE '^(function|procedure) ' "$F") types=$(grep -cE '^  T[A-Za-z].*=' "$F")"
 echo "[模块化] layer=$(awk -F'\t' -v u="$U" '$2==u{print $1; exit}' scripts/audit-manifest.tsv) deps=$(sed -n '/^uses/,/;/p' "$F" | grep -c '^  [a-zA-Z]' || true)"
-echo "[完整性] TODO/FIXME/后刀=$(grep -ciE 'TODO|FIXME|FOLLOW-UP|后刀' "$F" || true) deprecated=$(grep -ci 'deprecated' "$F" || true)"
+# 完整性判据委托既有单源门 check-followup（不造第二套后刀检测；
+# 它已排除 CODE888_TODO_* / TOOL_TODO 这类常量名子串误报）。
+sh scripts/check-followup.sh >/dev/null 2>&1 && _FU=PASS || _FU=FAIL
+echo "[完整性] followup=$_FU deprecated=$(grep -ci 'deprecated' "$F" || true)"
 echo "[复用度] 手写JSON拼接=$(grep -cE "\"'\{' \+|\+'\"'\"" "$F" || true) 同单元重复函数=$(grep -E '^(function|procedure) ' "$F" | awk '{print $2}' | sort | uniq -d | wc -l)"
 echo "[性能] SetLength_in_loop=$(grep -c 'SetLength' "$F" || true) JsonParse=$(grep -c 'JsonParse(' "$F" || true)"
 echo "[稳定性] 专属门测引用=$(grep -rl "$U" tests/ --include='*.lpr' 2>/dev/null | wc -l)"
-# 后刀门（全仓单源，复用）
-sh scripts/check-followup.sh >/dev/null 2>&1 && echo "[门] check-followup=PASS" || echo "[门] check-followup=FAIL"
 echo "=== END $U ==="

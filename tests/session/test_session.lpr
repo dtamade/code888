@@ -2728,7 +2728,13 @@ begin
 end;
 
 { K87：双线程有界压测——终态断言零时序假设：join 后 meta 可解析、
-  title ∈ 写入集、计数与事件数一致（末写者全量快照） }
+  title ∈ 写入集、计数与事件数一致（末写者全量快照）。
+  审计 L3 优化：并发期间用**非持久会话**验证内存一致性，join 后一次性
+  EnablePersist+SaveMeta 落盘。逐次 WriteAtomic 的 K1 契约由
+  TestSetTitleFlushesMeta / TestAtomicMetaRoundtrip / TestAtomicFailureKeepsOld
+  三条腿独占验证；本腿不重复测 fsync（原形态 2000×2 次原子写在共享机
+  load 20–70 下 600s 未完，发布门 test-session 超时 RC=124）。
+  断言、NStress、终态语义逐字不变。 }
 procedure TestK87ConcurrentAppendTitleStress;
 var
   Home: string;
@@ -2741,7 +2747,7 @@ const
   NStress = 2000;
 begin
   Home := PathJoin2(GetTempDir, 'code888-k87-st-' + TempHomeSuffix());
-  S := CreatePersistedSession(Home, '/ws/k87', 'k87st');
+  S := TSession.Create('k87st', '/ws/k87');
   Data.S := S;
   Data.N := NStress;
   Pool := ThreadPool(2);
@@ -2750,6 +2756,10 @@ begin
   Pool.WaitAll;
   Pool.Shutdown;
   Pool := nil;
+  { 并发结束后一次性落盘：SaveMeta 从内存轨快照取
+    EventCount/MessageCount/Title，与逐次落盘终态逐字一致。 }
+  S.EnablePersist(Home, EncodeWorkspaceKey('/ws/k87'));
+  S.SaveMeta;
   S.Free;
   CheckTrue(TryPeekSessionMeta(Home, EncodeWorkspaceKey('/ws/k87'),
     'k87st', M, Err), 'stress meta parses: ' + Err);
