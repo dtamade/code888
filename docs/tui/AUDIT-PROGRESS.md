@@ -161,6 +161,13 @@ R1 收口于 2026-11-09 的 37 单元。之后 T7.1 新建 `editor.ai.patch` /
 
 - 磁盘全集：`code888.tui.editor*.pas` + `session.editor.pas` + `lsp.bridge.pas`
   = **39 个 `.pas`**（R1 台账仅 37 行，差集实测 = `ai.patch` / `ai.review`）。
+- 机器逐文件核验（不复用 R1 空口结论）：按 L0→L10 层序、层内文件名排序，
+  对全部 39 个单元逐一打印行数 / 结构门档位（12 严格 + 4 冻结）/
+  R1 同族缺陷模式残留（`Integer(AsInt)` 截断 / `ArrayGet` 索引循环 /
+  `and $FF` 码点截断）。命中 9 单元逐个读真实代码判定：注释性提及 =
+  非缺陷；`actions`(cap 256)/`edits`(cap 4096/64)/`navstate`(cap 64)
+  的 `ArrayGet` 有硬帽、O(cap²) 有界，R1 已论证「收益<风险」保留；
+  **唯 `lsp.hover` 的 3 个无帽数组循环是真遗漏 → R2-4 修复**。
 - 分层（按真实内部 `uses` 的 level = 1+max(deps)，零循环）：
   `L0=16 / L1=6 / L2=6 / L3=4 / L4=1 / L5=1 / L6=1 / L7=1 / L8=1 / L9=1 / L10=1`
   —— 合计 **39**，较 R1 变化：L0 `15→16`（+`ai.patch`）、L1 `5→6`（+`ai.review`）。
@@ -173,13 +180,15 @@ R1 收口于 2026-11-09 的 37 单元。之后 T7.1 新建 `editor.ai.patch` /
 → 判定 → 有缺陷则红测/修/负控验证」逐项走。R1 的 37 单元结论在本轮
 **重新确认仍成立**（main `4ff102a1` 上全门绿、结构门负控生效、docs/modules/
 1MiB/PTY 全绿即证据；历史逐行结论见上方 L0–L10 表，不重复抄）。本轮对
-**3 个新增/变更单元**实际读全文并深挖，修 2 个真缺陷：
+**3 个新增/变更单元**实际读全文并深挖 + 机器逐文件核验全部 39 单元，
+共修 **3 个真缺陷**（下表 R2-1…R2-4；R2-1 核验为 OK）：
 
 | # | 单元 | 状态 | 结论 / 证据 |
 |---:|---|:---:|---|
 | R2-1 | `code888.tui.editor.ai.patch.pas` (L0 新增) | [x] | 272 行纯模型叶（零 IO/线程/UI/buffer）。**复用核查**：unified diff 解析/应用全委托 `tools.patch` 的 `ParseUnifiedPatch`/`ApplyPatchToLines`/`SplitPatchText`/`JoinPatchLines`，逐 hunk 状态全委托 `tui.review.TReviewHunkArray`/`TReviewState`，零第二套 patch/审阅算法。**深挖疑点**：① 部分 hunk 接受时保留原 `OldStart/NewStart` 是否定位错 → 读 `ApplyPatchToLines` 实现实证：用 `OldStart` 绝对行号 + 游标累积，跳过 hunk 的行由 `while Cursor<Start` 原样复制，**部分接受正确，非缺陷**；② 手工重建 `@@` Header 是否与 `tui.review` 重复 → 实证 `ReviewRenderRows` 里的 `@@` 属 `ReviewReversePatch`（交换 old/new 的反向补丁），语义不同、**非重复**，且本单元 Header 只用于展示、身份靠 `ReviewHunkId`。**结论 OK 无需改**。证据：`test_editor_ai_patch` 7/7、结构门绿 |
 | R2-2 | `code888.tui.editor.ai.context.pas` (L0 变更 148→292L) | [x][!] | 292 行纯函数叶（只依赖 core `base`/`text.conv`/`text.replace`）。T7.3 新增段 `EditorAiBuildDiagContext`（解释/修复双模、fence 防注入、空/超帽 fail-soft）复审通过。**修真性能缺陷**：`EditorAiExtractPatch` 旧实现逐字符 `LAcc := LAcc + char` 切行 + 逐行 `LAcc := LAcc + LLine + #10` 拼接块内容，长 agent 回复 O(n²)。探针实测 430KB 回复 **14.62 ms/次**。**复用裁决（避免机械重构）**：`tools.patch.SplitPatchText` 虽是线性单源，但引它会给 L0 纯叶压上 `core fs/json/exception + shared + tools.*` 大依赖面；core `SplitString` 跳过空段、与 patch 文本保真冲突，二者均不采用。改为**本单元内两遍线性**（先数 LF 一次预分配 + `Copy` 切片 + 结果串一次 `SetLength`+`System.Move` 逐行填入），零新依赖、零新逆层边，逐字节语义不变（`System.Move` 在 editor.command/decor 等 7 单元有先例）。**证据**：新增 `extract large patch lossless` 语义腿（200 行 + 内嵌空行 + CRLF + 中文逐字节保真）→ `test_editor_ai_context` **11/11**；探针修复后 **3.08 ms/次（4.7× 提速）**、`out_len=430893` 逐字节一致；负控退回旧逐字符切行 → 语义门仍 11/11（证明语义等价、改的纯是性能）但性能精确回退 13.72 ms → 还原绿。docs 计数 3882→3883 同步 |
 | R2-3 | `code888.tui.editor.ai.review.pas` (L1 新增) | [x][!] | 271 行纯状态机（由 loop 持有，绕开 FROZEN `session.editor.pas`）。**复用核查**：`tui.review` 的 `ReviewOpen/Key/RenderRows/CursorRow` + `ai.patch.EditorAiProposalParse/Apply` + `ai.context.EditorAiExtractPatch` 全单源，零重复审阅/补丁算法。**修真稳定性缺陷**：`EditorAiReviewKeyOf` 旧用 `Chr(AEv.Ch and $FF)` 把 `TKeyEvent.Ch`（core 注释明确 = **UCS-4 码点 LongWord**）截低 8 位 → `U+0179 'Ź'`（低字节 `0x79='y'`）在审阅面板开着时**误触发「应用补丁」改写 buffer**；全仓 grep 实证这是唯一 `and $FF` 错误写法（其它单元 findbar/navkey/editor/keytables 全用精确 `AEv.Ch` 或 `CtrlLetterIs`）。改为精确 `case AEv.Ch of Ord('y')…`，非 ASCII 码点一律 `rkNone`（不吞键）。**证据**：红测新增 3 断言（U+0179/U+014E/CJK）精确红 `UCS-4-low-byte-y … expected 0 actual 4(rkAccept)` → 实现转绿 `test_editor_ai_review` **9/9**；负控退回 `and $FF` 精确红 → 还原绿；修后全仓 `Ch and $FF` 计数 = **1**（仅剩本单元注释里的禁用说明） |
+| R2-4 | `code888.tui.editor.lsp.hover.pas` (L0，机器逐文件核验抓出) | [x][!] | 570 行 L0 纯解析叶。**R1 系统性缺陷漏网**：R1 在 `diagnostics`/`lsp.symbols`/`lsp.complete`/`lsp.semantics` 已把 `ArrayGet(I)` 索引循环（core 注释明确每步从表头走 O(n²)）换成 `ArrayFirst/ArrayNext` 游标，但本叶 3 处无帽数组循环仍在用 `ArrayGet`：`LspParseHover` 的 `contents[]`、`LspParseSignatureHelp` 的 `signatures[]` 与每个 `parameters[]`。探针实测 8000 签名 **431.60 ms/次**（逐键触发的 signatureHelp 会卡死 UI）、8000 段 hover **85.10 ms/次**。**复用（零新依赖）**：套用 R1 在 `lsp.symbols` 已验证的同款游标范式（`try/finally` 保证 `Continue`/`Exit` 都推进游标），3 处全部替换。**证据**：新增 `large array lossless (R2 复审)` 语义腿（300 签名 × 3 参数逐项保真 + 300 段 hover 前 40 行 + Truncated）→ `test_lsp_hover` **7/7**；探针修复后 signature **24.25 ms（17.8×）** / contents **6.75 ms（12.6×）**、`sig_count=8000` 逐项一致；负控把外层 signatures 退回 `ArrayGet` → 语义门仍 7/7（证明改的纯是性能）但性能精确回退 24.25→414.00 ms → 还原绿；影响面 7 门全绿（hover-wiring 6/6、hover-state 8/8、signature-wiring 6/6、lsp-info 6/6、client 47/47、functional 8/8）；docs 计数 3886→3887 同步 |
 
 ### R2 同族疑点排除（不误改、不漏改）
 
@@ -199,7 +208,7 @@ R1 收口于 2026-11-09 的 37 单元。之后 T7.1 新建 `editor.ai.patch` /
   `test-editor-ai-patch` **7/7**
 - `make test-tui` **rc=0，46 套件绿**
 - `check-editor-1m` **12/12** · `check-editor-structure` **PASS（12 严格 + 4 冻结，负控生效）**
-- `docs-check` **rc=0** · `gen-test-count` **PASS 3883** · `check-modules` **PASS**
+- `docs-check` **rc=0** · `gen-test-count` **PASS 3887**（含 R2 新增 2 条腿） · `check-modules` **PASS**
   · `tui-suites-check` **67** · `git diff --check` **0**
 - 3 个真 PTY AI 门 `check-editor-ai-ui` / `check-editor-ai-patch-ui` /
   `check-editor-ai-diag-ui` **全 rc=0**
@@ -207,6 +216,6 @@ R1 收口于 2026-11-09 的 37 单元。之后 T7.1 新建 `editor.ai.patch` /
 ### R2 结论
 
 **39 / 39 — 100% 覆盖**（L0–L10 全部层级、全部 39 单元、3 个新增/变更单元
-逐一读全文核验、2 个真缺陷修复且各带红测/负控/探针/影响面全门证据）。
+逐一读全文核验、机器逐文件静态核验 39 单元、**3 个真缺陷修复**且各带红测/负控/探针/影响面全门证据）。
 R1 的 17 类历史修复在本轮全门下仍绿。core `main` 仍 `dirty`（T5.x 多缓冲与
 T7.1 多文件族仍 BLOCKED，与本审计范围无关，如实保留、不伪造 DONE）。

@@ -254,9 +254,61 @@ begin
   CheckEqual(0, Length(Sig.Parameters), 'active accessor no params');
 end;
 
+{ R2 复审：大数组逐项保真（把「为提速而丢项/错序/截参数」挡在门外）。
+  LspParseSignatureHelp / LspParseHover 的旧 ArrayGet(I) 索引循环 O(n^2)；
+  改 ArrayFirst/ArrayNext 游标后必须逐项语义不变。 }
+procedure TestLargeArrayLosslessR2;
+const
+  kN = 300;
+var
+  LJson: string;
+  LI, LJ: Integer;
+  S: TEditorLspSignatureHelp;
+  H: TEditorLspHover;
+begin
+  LJson := '{"signatures":[';
+  for LI := 0 to kN - 1 do
+  begin
+    if LI > 0 then
+      LJson := LJson + ',';
+    LJson := LJson + '{"label":"fn' + IntToStr(LI) + '","parameters":[';
+    for LJ := 0 to 2 do
+    begin
+      if LJ > 0 then
+        LJson := LJson + ',';
+      LJson := LJson + '{"label":"p' + IntToStr(LI) + '_' +
+        IntToStr(LJ) + '"}';
+    end;
+    LJson := LJson + ']}';
+  end;
+  LJson := LJson + '],"activeSignature":0}';
+  CheckTrue(LspParseSignatureHelp(LJson, S), 'large signature array parsed');
+  CheckEqual(kN, S.Count, 'all signatures kept');
+  CheckEqual('fn0', S.Signatures[0].LabelText, 'first signature label');
+  CheckEqual('fn' + IntToStr(kN - 1), S.Signatures[kN - 1].LabelText,
+    'last signature label (order preserved)');
+  CheckEqual(3, Length(S.Signatures[kN - 1].Parameters),
+    'last signature params kept');
+  CheckEqual('p' + IntToStr(kN - 1) + '_2',
+    S.Signatures[kN - 1].Parameters[2].LabelText, 'last param label exact');
+
+  { hover contents 数组：行帽 40，逐段读取仍须保真前 40 行 + Truncated }
+  LJson := '{"contents":[';
+  for LI := 0 to kN - 1 do
+  begin
+    if LI > 0 then
+      LJson := LJson + ',';
+    LJson := LJson + '"seg' + IntToStr(LI) + '"';
+  end;
+  LJson := LJson + ']}';
+  CheckTrue(LspParseHover(LJson, H), 'large contents array parsed');
+  CheckEqual(kEditorLspHoverMaxLines, H.LineCount, 'hover lines capped');
+  CheckEqual('seg0', H.Lines[0], 'first hover line kept');
+  CheckTrue(H.Truncated, 'hover truncation flagged');
+end;
+
 var
   T: TTestSuite;
-
 begin
   T := TTestSuite.Create('editor.lsp.hover');
   T.Test('hover shapes (T6.3 L3)', @TestHoverShapes);
@@ -265,6 +317,7 @@ begin
   T.Test('hover caps (T6.3 L3)', @TestHoverCaps);
   T.Test('signature help (T6.3 L3)', @TestSignatureHelp);
   T.Test('signature fail-soft (T6.3 L3)', @TestSignatureFailSoft);
+  T.Test('large array lossless (R2 复审)', @TestLargeArrayLosslessR2);
   if not T.Run then
     Halt(1);
 end.

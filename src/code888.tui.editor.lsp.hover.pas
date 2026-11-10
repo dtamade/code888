@@ -308,6 +308,7 @@ function LspParseHover(const APayloadJson: string;
 var
   LDoc: IJsonDocument;
   LRoot, LContents, LItem, LRange, LPos: TJsonValue;
+  LCursor: TJsonValue;         { R2：ArrayFirst/ArrayNext 游标单源 }
   LI, LN: Integer;
   LText: string;
 begin
@@ -328,11 +329,19 @@ begin
 
   if LContents.IsArray then
   begin
+    { core 单源：ArrayGet(I) 每步从表头走 → index 循环 O(n^2)；
+      ArrayFirst/ArrayNext 每步只走一条兄弟链 → O(n)（与 #3/#10/#11
+      同款，R1 已修其它 LSP 叶，本叶漏改；探针 8000 段 85ms/次）。 }
     LN := Integer(LContents.ArrayLen);
-    for LI := 0 to LN - 1 do
-    begin
-      LText := ContentText(LContents.ArrayGet(UInt32(LI)));
+    LCursor := LContents.ArrayFirst;
+    LI := 0;
+    while (LI < LN) and LCursor.IsValid do
+    try
+      LText := ContentText(LCursor);
       AppendSegment(LText, AHover.Lines, AHover.Truncated);
+    finally
+      Inc(LI);
+      LCursor := LCursor.ArrayNext;
     end;
   end
   else
@@ -461,6 +470,7 @@ function LspParseSignatureHelp(const APayloadJson: string;
 var
   LDoc: IJsonDocument;
   LRoot, LSigs, LSig, LParams, LParam, V: TJsonValue;
+  LSigCursor, LParamCursor: TJsonValue;   { R2：ArrayFirst/ArrayNext 游标单源 }
   LI, LJ, LSigN, LParamN: Integer;
   LLabel: string;
 begin
@@ -484,9 +494,15 @@ begin
     Exit;
 
   System.SetLength(AHelp.Signatures, LSigN);
-  for LI := 0 to LSigN - 1 do
-  begin
-    LSig := LSigs.ArrayGet(UInt32(LI));
+  { core 单源：ArrayGet(I) 每步从表头走 → index 循环 O(n^2)；本叶
+    signatures / parameters 数组无帽，8000 签名探针实测 431ms/次（逐键
+    signatureHelp 会卡 UI）。改 ArrayFirst/ArrayNext 游标（与 #3/#10/#11
+    同款）；try/finally 保证 Continue/Exit 都推进，语义逐项不变。 }
+  LSigCursor := LSigs.ArrayFirst;
+  LI := 0;
+  while (LI < LSigN) and LSigCursor.IsValid do
+  try
+    LSig := LSigCursor;
     AHelp.Signatures[LI] := Default(TEditorLspSignature);
     if not LSig.IsObject then
       Continue;
@@ -502,9 +518,11 @@ begin
       begin
         LParamN := Integer(LParams.ArrayLen);
         System.SetLength(AHelp.Signatures[LI].Parameters, LParamN);
-        for LJ := 0 to LParamN - 1 do
-        begin
-          LParam := LParams.ArrayGet(UInt32(LJ));
+        LParamCursor := LParams.ArrayFirst;
+        LJ := 0;
+        while (LJ < LParamN) and LParamCursor.IsValid do
+        try
+          LParam := LParamCursor;
           AHelp.Signatures[LI].Parameters[LJ] := Default(TEditorLspParameter);
           if not LParam.IsObject then
             Continue;
@@ -514,9 +532,15 @@ begin
           if LParam.ObjectHas('documentation') then
             AHelp.Signatures[LI].Parameters[LJ].Documentation :=
               DocText(LParam.ObjectGet('documentation'));
+        finally
+          Inc(LJ);
+          LParamCursor := LParamCursor.ArrayNext;
         end;
       end;
     end;
+  finally
+    Inc(LI);
+    LSigCursor := LSigCursor.ArrayNext;
   end;
 
   AHelp.Count := LSigN;
