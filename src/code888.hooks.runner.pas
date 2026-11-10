@@ -4,9 +4,13 @@ unit code888.hooks.runner;
  * hooks.runner — 通用单槽运行器原语（generic TSingleSlotRunner<T> + TRunnerWakeChannel）。
  * 同款模式收敛自 hooks.executor（TChannel + TPlatformThreadRecord 单消费者；
  * dirty 合并 + Pump 活性门 + ConsumeDisplay 去重 + Shutdown 排空）。
- * 当前消费：tests/tui/test_runner.lpr（单槽语义门测）；生产 tui.statusproc
- * 携同构单槽实现（TStatusCmdRunner，未直接实例化本泛型——同模式双实现，
- * 合并与否待 TUI 域裁决，本单元不擅自迁移）。
+ * 裁决（审计 L1#6，2026-11-11）：**不合并、保持双实现**。
+ * 生产 `tui.statusproc.TStatusCmdRunner` 虽同构于本单槽模式（dirty 合并 +
+ * Pump 活性门 + ConsumeDisplay 去重 + Shutdown 排空），但额外承载命令/根路径、
+ * 失败退避（FFailStreak）、视图尺寸、有界让渡 detach、R836 文案等业务语义；
+ * 令其实例化本泛型会把业务字段挤进回调闭包/外挂状态，反而破坏可读性与
+ * 线程归属。本泛型是纯调度原语（当前消费：tests/tui/test_runner.lpr 单槽门测），
+ * 二者职责不同、各自单源，**不是待办挂账**。此为明确裁决，不再「待 TUI 域裁决」。
  */}
 
 

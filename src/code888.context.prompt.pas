@@ -10,7 +10,8 @@ unit code888.context.prompt;
  *
  * 单源边界：本单元只做纯装配 + 经 nextpas.core.fs facade 读文件，
  * 不依赖 session/config/provider（消费方在 runtime.ops 适配会话根与配置）。
- * 缓存：按「文件 mtime+size+hash」复用上次结果；命中路径只 stat 不读盘。
+ * 缓存：按「文件 mtime+size」复用上次结果；命中路径只 stat 不读盘
+ * （SameStamps 单源；不作内容哈希——命中路径不读全文，哈希无从比较）。
  *
  * 对照（AGENTS.md §0.3）：
  *   - codex `core/src/agents_md.rs`：root→cwd 逐层、override 文件名、越根停；
@@ -61,7 +62,6 @@ type
     Path: string;
     Size: Int64;
     ModTime: Int64; { ns since epoch }
-    Hash: THashCode;
     Included: Boolean;
   end;
   TContextFileStampArray = array of TContextFileStamp;
@@ -185,7 +185,6 @@ begin
   AStamp.Path := '';
   AStamp.Size := 0;
   AStamp.ModTime := 0;
-  AStamp.Hash := 0;
   AStamp.Included := False;
   try
     if not IsFile(APath) then
@@ -321,7 +320,6 @@ begin
     if not ReadStampContent(AStamps[I], LReadCap, LContent, LPartial) then
       Continue;
     AStamps[I].Included := True;
-    AStamps[I].Hash := HashString(LContent);
     LBlock := #10 + '--- ' + AStamps[I].Path + ' ---' + #10 + LContent;
     if (LContent <> '') and (LContent[Length(LContent)] <> #10) then
       LBlock := LBlock + #10;

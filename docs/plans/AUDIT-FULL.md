@@ -32,11 +32,11 @@
 | 层 | 单元数 | 已审 | REVIEWED | FIXED | 当前文件 |
 |---|---|---|---|---|---|
 | **L0** | **5** | **5** | **4** | **1** | **DONE** |
-| L1 | 47 | 0 | 0 | 0 | `code888.config.pas`（起手） |
+| L1 | 47 | 15 | 14 | 1 | `code888.provider.http.pas`（下一个） |
 | L2 | 42 | 0 | 0 | 0 | — |
 | L3 | 32 | 0 | 0 | 0 | — |
 | L4 | 202 | 0 | 0 | 0 | — |
-| **合计** | **328** | **5** | **4** | **1** | |
+| **合计** | **328** | **20** | **18** | **2** | |
 
 ## 逐文件记录（按处理顺序追加，一行一文件）
 
@@ -95,3 +95,38 @@
 全量 328 行的 `layer/unit/file/lines/status` 见 `scripts/audit-manifest.tsv`
 （本仓内单源，随进度更新 status 列）；临时快照在
 `~/.cache/gotmp/opencode/audit-manifest.tsv`，不进仓库。
+
+7. `L1 code888.context.prompt` | **FIXED** | 470 行上下文装配单源。
+   **发现（性能+完整性）**：头注释称缓存按「mtime+size+hash」，但
+   `TContextFileStamp.Hash` 只在 `BuildAssembly` 里 `HashString(LContent)`
+   **只写不读**——`SameStamps` 只比 Path/Size/ModTime，命中路径只 stat 不读全文，
+   哈希无从比较；属死字段 + 每次装配无谓 O(n) 全文哈希。**修**：删 `Hash` 字段与
+   两处赋值、注释改为「mtime+size（SameStamps 单源；命中不读全文故不作内容哈希）」，
+   **不改缓存设计**（不假造比不上的能力）。其余维 PASS：`You are code888` 全仓唯一、
+   `ContextBasePrompt` 薄转发常量单源、override 优先/越根/预算截断齐全、无后刀。
+   | 证据：`make code888` RC=0；`test_context_prompt` **13/0**（行为零变）；
+   缓存门测 **78ms → 39ms**（≈2×，去掉 HashString 全文遍历）；`test-runtime` RC=0
+   `19 passed`；`check-modules` PASS；`grep Hash` = NONE。
+
+8. `L1 code888.diag.profile` | **REVIEWED** | 274 行内建剖面（默认 off）。`ProfileActive` 用 `GActiveState` 缓存 env，关态每次仅一次整数比较（真零开销）；`ProfileRecord` 关态立即 Exit、不加锁不取时；`ProfileStageMark` 单点复用「所有调用点不出第二份」；`finalization` 唯一 `ProfileFlush`。`ProfileOutPath` 每次 GetEnv 但只在首次/Flush 用到，诊断工具默认 off、无真实触发路径，不机械加缓存。专属 `test_diag_profile` **7/0**、`check-followup` RC=0。
+
+9. `L1 code888.hooks` | **REVIEWED** | 684 行 hooks 注册表 + 12 个 `HookPayload*`/`*Text` 文本环。全部 Payload 构造器经 `JsonBuilder` 单源（零手写 JSON 拼接，`grep` 无 `'{' +` 类痕迹）；`ConfirmDenyMessage` 等纯文本单源函数。`Fire` 用快照 Copy 防回调内改表、matcher 同步纯内存、外部执行器 gate 有界等待 fail-closed（超时/异常/投递失败 → hfrBlocked）、10ms 节流。九值封闭枚举 + 三档门语义齐全、无后刀。 | 证据：`make test-hooks` RC=0 `48 passed, 0 failed`；`check-followup` RC=0；`grep "'{' +"` = NONE。
+
+10. `L1 code888.hooks.executor` | **REVIEWED** | 293 行并发执行器（并发最敏感单元）。`HookExecutorWorker` 单消费者 FIFO、observe 单回调异常隔离、gate 异常 `hdBlock` fail-closed；`TExecGateSlot.RefCount` 主线程+消费者各持 1、最后释放者销毁（超时竞态显式处理）；`Shutdown` Close 唤醒 `Receive`→False + `FThread.Wait` join 排空，构造期抛错时 FChannel=nil/Handle=nil 双守卫。K105 分级超时经 `ATimeoutMs`/`FGateTimeoutNs` 单源。无后刀。 | 证据：`make test-hooks` RC=0 `48 passed`（含 EXEC-* 6 项）；源码 79-142 / 281-291 段实读；`check-followup` RC=0。
+
+11. `L1 code888.hooks.runner` | **REVIEWED**（+注释裁决） | 250 行 `TSingleSlotRunner<T>` 纯调度原语。**发现（完整性）**：原头注释把「生产 `tui.statusproc.TStatusCmdRunner` 同模式双实现」登记为「合并与否待 TUI 域裁决」——是挂账。核两处字段：statusproc 额外承载命令/根、失败退避、视图尺寸、有界让渡 detach、R836 文案等业务语义，实例化泛型会把业务状态挤进闭包、破坏线程归属。**裁决：不合并、各自单源、非待办**，改注释为明确理由（不动代码、不机械迁移）。`test_runner` **14/0**、`make code888` RC=0、check-followup RC=0。
+
+12. `L1 code888.provider` | **REVIEWED** | 1086 行 provider 门面（注册表+重试纯函数+错误分类）。`LLMStatusIsRetryable` 委托 core `HttpStatusIsRetryable`、`LLMStatusIsTerminalException`（408/501/505/525/526）先拦、R918「401 body 含 timeout 不重试」负控在 `test_retry:133-153`；退避 `LLMBackoffCoreMs` 单源（确定性 ±10% 抖动、三级帽不动）、`LLMBodyIsContextOverflow` 已退役 bare max_tokens 误判。`deprecated` 仅接口旧形薄转发（有 REMOVAL 计划，非半成品）。无后刀。 | 证据：`make test-provider` RC=0（`249 passed` + `5 passed` 两套）；`test_retry` R918 负控腿在册；`check-followup` RC=0。
+
+13. `L1 code888.provider.adaptercommon` | **REVIEWED** | 1047 行「P1 复用度」基座：`TCompatAdapterBase` 单份实现 key/env/baseURL/model/options/transport/scripted/流重试泵，三家适配器继承只留协议差异（虚方法分区）。**2 处不机械合并**：① `ViewToStr` 在 codec/adaptercommon/session.core 各有 `Result := V.ToString` 单行适配，跨 L0/L1 分层、下沉会造反向依赖且无业务逻辑可抽；② `AccHasSdkError`（累计流错误探测）与 `fold.StreamDeltasTransportBroken`（存档指纹、K82 已裁决 core StreamHasError 同构）不同域。`OpenStreamWithRetry` 双重载共用泵核、错误体封顶 `kSSEPumpErrBodyCap`。 | 证据：`make test-provider` RC=0（`249/0` + `5/0`）；`sh scripts/check-modules.sh` RC=0（edges=3219 全登记）；`check-followup` RC=0。注：`make check-modules` 一次瞬时 `cannot open scripts/check-modules`（CWD 抖动），直跑脚本绿。
+
+14. `L1 code888.provider.agentbridge` | **REVIEWED** | 1157 行域↔core 双向桥（按名转码、永不 Ord 直转、不自重试、异类异常不编故事）。`BridgeHintMsFromCode/ToCode` 对称 + GW-T5 gateway 旁挂容忍、`BridgeGatewayShouldSwitch` 单源；`CorePartToDomain`↔`ChainCoreDeltaToDomain` 对偶由 144 处桥引用门测覆盖。`make test-provider` RC=0（249/0 + 5/0）、check-followup RC=0。
+
+15. `L1 code888.provider.anthropic` | **REVIEWED** | 749 行；继承 `TCompatAdapterBase` 只留 MessagesURL/BuildOutbound/GetModels 协议差异；`ParseAnthropicSSE` 与活流 `TAnthropicLSSECompletion` 共用（两路逐 delta 等价）；唯一 `JsonParse(APayload)` 为 SSE payload 解析。快审：0 TODO/后刀、0 手写 JSON 拼接。
+16. `L1 code888.provider.assemble` | **REVIEWED** | 694 行装配单源；R-B3 `ConfigEnv`（22 处 GetEnv 收口）+ `SetTencentProviderConfig` 注入优先级完好无回退；17 处「同名」= 接口/forward/实现。0 后刀。
+17. `L1 code888.provider.coremapping` | **REVIEWED** | 407 行域↔core 值映射纯面；2 处 JsonParse 为 payload 形状解析；0 手写拼接。
+18. `L1 code888.provider.fake` | **REVIEWED** | 307 行 fake provider（默认零网络）；11 个测试套件引用（复用度最高）；0 后刀。
+19. `L1 code888.provider.gateway` | **REVIEWED** | 218 行网关错误分类纯面；11 处「同名」= 接口声明+实现（谓词族），无重复实现；`gvRotateEgress` 信号值对象 + 「出口 IP 执行书面 defer」是**已裁定边界**（无出口管理面、备用复用 T-PR4b 名单链），非 TODO 挂账。
+20. `L1 code888.provider.grok` | **REVIEWED** | 72 行薄继承（经 openai_compat 换址），最小面、无重复。
+
+**#10-15 共用证据**：`sh scripts/audit-file.sh src/<unit>.pas` 逐文件输出（规模/分层/完整性/复用度/性能/稳定性 6 维，全部 `check-followup=PASS`、`TODO/后刀=0`、`手写JSON拼接=0`）；`make test-provider` RC=0（`249 passed` + `5 passed` 两套）；源码上下文逐文件实读（anthropic SSE 共用 / assemble ConfigEnv / gateway defer 裁定）。
