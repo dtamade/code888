@@ -16318,3 +16318,13 @@
 - R-B5 发布门遗留：`FULL=1 make release-check` RC=2，`x doctor effects via loop (P2-163)`（LOAD 20→31）；该腿在 R-B4/R-B3/R-B1 三次发布门均绿，且 R-B6 改动时间（01:41 后）晚于该门（01:22–01:41），确认为共享机高负载环境敏感腿误红、与本轮零关系。按纪律不改阈、不重开；待低负载窗口重跑完整发布门。
 - 结论：第 1 轮完成「机制 + 四家对照 + 红门证据 + 真实修复 + 真 tmux 复验 + 诚实边界」。零 key 落仓库、隔离目录即时清理、`v0.1.0` tag 不动。
 - 下一步：第 2 轮状态栏常驻 banner（真 tmux `NEXT_ROUND_AFTER_FLOOD` 转绿），之后回循环 ①。
+
+### R-B6 修正轮 — 完整发布门暴露真回归、已修（2026-11-11）
+
+- 背景：`FULL=1 make release-check`（基线 `a80c08b5`，LOAD 37→23）**RC=2**：`x follow two roots (S46 P0-1)` / `first window opens`，`242 passed, 1 failed`。我一度按「高负载环境敏感腿」归类，**隔离独占 `test_tui_session` 复跑仍红**，判定错误、纠正。
+- 定位（逐层回退坐实）：临时摘掉 `tree.Summary` 动作 → 仍红；再摘掉 `projection` 失败块 **新增的 body 动作行** → `243/0` 绿。**根因 = 动作作为新增 body 行改变了失败块行数/窗口布局**，让 `MakeJumpFailSnap` 渲染的 row 0 不再是 `╭`。这是 R-B6 引入的**真回归**，与负载无关。
+- 修法：动作**并入 `ASummary`**（`✖ name · 原因首行 · action: ...`），**删掉 body 追加行**，行数与布局零变；`AUseName=''` 分支同形。RB6 纯门改回查 `Lines[0]`。
+- 复验证据：`make code888` RC=0；`test_scrollback` **47/0**（D5 既有腿 + RB6 新腿）、`test_tui_session` **243/0**（`follow two roots` 绿）、`test_tree` **29/0**、真 tmux `check_failure_visibility.py` **RC=0**（失败当轮原因+动作双可见，`NEXT_ROUND_AFTER_FLOOD` 仍诚实打印 False 为第 2 轮靶子）。
+- 三次证伪（机制价值，已写入 PLAN §2.4）：块内动作折叠看不见 → 组头动作被后续 turn 冲走 → body 加行布局回归。**纯门绿 ≠ 真人看得到 ≠ 布局零回归**；判据必须真 tmux + 全量重门双证。
+- R-B5 发布门 RC=2（`doctor effects via loop`，LOAD 20→31）：该门跑于 01:22–01:41、早于本轮 projection 改动（01:41 后），且 R-B4/R-B3/R-B1 三次同腿均绿；保持「共享机高负载环境敏感、待低负载窗口复跑」的**待定**措辞，不写死 flaky 结论、不改阈。
+- 结论：R-B6 真回归已修、四套门全绿。完整 `FULL=1 make release-check` 需在低负载窗口重跑对应最终 HEAD；当前工作台待提交，`v0.1.0` tag 不动。

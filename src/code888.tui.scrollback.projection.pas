@@ -674,9 +674,8 @@ begin
   begin
     if not ARes.Ok then
     begin
-      ASummary := '✖ Tool result';
+      ASummary := '✖ Tool result · ' + ToolFailureActionText(ARes.Error);
       AppendParsed(ARes.Error);
-      AppendParsed(ToolFailureActionText(ARes.Error));
     end
     else
     begin
@@ -688,18 +687,18 @@ begin
   end;
   if not ARes.Ok then
   begin
-    { R-B6：失败块 body 尾部常驻「下一步动作」（真人盯屏可照做），
-      错误原文行序零变（D5 既有契约）；摘要保持既有形状零回退。 }
+    { R-B6：动作并入摘要行（不新增 body 行，避免改变窗口布局回归
+      TestFollowTwoRoots）。错误原文 body 首行行序零变（D5 既有契约）。 }
     LFirst := ARes.Error;
     LCut := System.Pos(#10, LFirst);
     if LCut > 0 then
       LFirst := System.Copy(LFirst, 1, LCut - 1);
     if LFirst = '' then
-      ASummary := '✖ ' + AUseName
+      ASummary := '✖ ' + AUseName + ' · ' + ToolFailureActionText(ARes.Error)
     else
-      ASummary := CapSummary('✖ ' + AUseName + ' · ' + LFirst);
+      ASummary := '✖ ' + AUseName + ' · ' + LFirst + ' · ' +
+        ToolFailureActionText(ARes.Error);
     AppendParsed(ARes.Error);
-    AppendParsed(ToolFailureActionText(ARes.Error));
     Exit;
   end;
   if AUseName = 'ReadFile' then

@@ -261,7 +261,7 @@ begin
   AddToolResult(Snap, 't1', 'c-1', False, trbError, '', '',
     '[Authorizing] PermissionDenied tool=WriteFile class=Write: not trusted');
   M := TScrollbackModel.Create(Snap);
-  S := M.BlockAt(1).Lines[0].Chars + ' ' + M.BlockAt(1).Lines[1].Chars + ' ' + M.BlockAt(1).Lines[2].Chars;
+  S := M.BlockAt(1).Lines[0].Chars;
   CheckTrue(Pos('action:', S) > 0, 'authorizing failure has action: ' + S);
   CheckTrue(Pos('permission.profile', S) > 0, 'action names profile: ' + S);
   M.Free;
@@ -270,7 +270,7 @@ begin
   AddToolResult(Snap, 't2', 'c-2', False, trbError, '', '',
     '[Executing] PermissionDenied tool=WriteFile: path outside logical_root: ../o');
   M := TScrollbackModel.Create(Snap);
-  S := M.BlockAt(3).Lines[0].Chars + ' ' + M.BlockAt(3).Lines[1].Chars + ' ' + M.BlockAt(3).Lines[2].Chars;
+  S := M.BlockAt(3).Lines[0].Chars;
   CheckTrue(Pos('action:', S) > 0, 'root failure has action: ' + S);
   CheckTrue(Pos('root', S) > 0, 'action names root: ' + S);
   M.Free;
@@ -279,7 +279,7 @@ begin
   AddToolResult(Snap, 't3', 'c-3', False, trbError, '', '',
     '[Exec] failed (exit 2): boom');
   M := TScrollbackModel.Create(Snap);
-  S := M.BlockAt(5).Lines[0].Chars + ' ' + M.BlockAt(5).Lines[1].Chars + ' ' + M.BlockAt(5).Lines[2].Chars;
+  S := M.BlockAt(5).Lines[0].Chars;
   CheckTrue(Pos('action:', S) > 0, 'generic failure has action: ' + S);
   M.Free;
 end;

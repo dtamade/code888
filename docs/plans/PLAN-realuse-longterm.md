@@ -54,9 +54,10 @@ model 自述 "The tool call was denied due to read-only profile"）。
 > **状态栏常驻 banner**（不随视口滚、无 TTL），见 §2.4 刀 B。
 
 ### 2.4 落地切分（最小闭环，一次一模块）
-- 刀 A **DONE（R-B6）**：`scrollback.projection.ToolFailureActionText` 纯函数
-  按错误阶段分类（授权/越根/未知工具/通用），失败块 body 尾部常驻动作行，
-  **摘要与既有 D5 契约逐字不变**；`test_scrollback` 47/0（新腿 + 负控）。
+- 刀 A **DONE（R-B6，经一次真回归修正）**：`scrollback.projection.ToolFailureActionText`
+  纯函数按错误阶段分类（授权/越根/未知工具/通用），动作**并入失败摘要行**
+  （`✖ name · 原因首行 · action: ...`），**不新增 body 行**；`test_scrollback`
+  47/0（RB6 新腿 + D5 既有腿）、`test_tui_session` 243/0（`follow two roots`）。
 - 刀 A' **DONE（R-B6）**：`tui.tree.Summary` 失败组头（`F✗`）追加概览动作
   `action: 展开(Enter)看原因 · 授权 /profile 或改路径后重试`；`test_tree`
   29/0（`summary enriched` 断言同步 + 无失败不含 action 负控）。
@@ -70,9 +71,12 @@ model 自述 "The tool call was denied due to read-only profile"）。
 - 刀 D **DONE**：四家对照入本文件 §2.2 + `docs/reference-codebases.md`、
   ROADMAP §0、progress R-B6 轮次、重门对应最终 HEAD。
 
-**两次落点被真 tmux 证伪（真人角度的价值）**：先只改 projection 块内 →
-真屏动作在**折叠组内**看不见；再改 tree 组头 → 当轮可见、但后续 turn 长文本
-把视口占满后仍滚走。**纯门绿 ≠ 真人看得到**，判据必须落在不滚动的状态栏。
+**三次证伪（真人角度 + 重门的价值）**：① 先只改 projection 块内 → 真屏动作在
+**折叠组内**看不见；② 再改 tree 组头 → 当轮可见、但后续 turn 长文本把视口
+占满后仍滚走；③ 动作作为**新增 body 行** → 改变窗口布局，`test_tui_session`
+`follow two roots (S46 P0-1)` 在完整发布门里**真回归红**（非 flaky，隔离独占
+复跑仍红；临时回退该行转绿坐实）。改为动作并入摘要、零新增行后 243/0 绿。
+**纯门绿 ≠ 真人看得到 ≠ 布局零回归**，判据必须真 tmux + 全量重门双证。
 
 **明确不做**：不改 `read-only` 安全语义（它是正确设计，R-B5 已证）；不抄
 opencode 的 Effect/事件栈；不因为「四家都有」就加 toast 了事（要做就做可证的常驻）。
