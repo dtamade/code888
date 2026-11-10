@@ -49,9 +49,10 @@ model 自述 "The tool call was denied due to read-only profile"）。
 > `scripts/realuse/check_failure_visibility.py`（真 tmux capture-pane）+
 > `test_scrollback` / `test_tree` 纯门双证。四家里 opencode 的 toast 连具体
 > 动作都不给，本仓给到「可照做」且门证。
-> **下一轮靶子（未解决，诚实登记）**：后续 turn 的长文本把视口占满后，旧失败
-> 信号滚出当前屏（`NEXT_ROUND_AFTER_FLOOD_ACTION_VISIBLE False`）。需要
-> **状态栏常驻 banner**（不随视口滚、无 TTL），见 §2.4 刀 B。
+> **第 2 轮已解决（R-B7）**：状态栏常驻 banner（无 TTL、不随视口滚），
+> 真 tmux 后续 turn 长文本冲屏后仍显示
+> `✖ 1 工具失败 · action: /profile 授权或改路径后重试`。四家里 opencode 的
+> toast 会消失，本仓用门证明「常驻 + 可操作」。
 
 ### 2.4 落地切分（最小闭环，一次一模块）
 - 刀 A **DONE（R-B6，经一次真回归修正）**：`scrollback.projection.ToolFailureActionText`
@@ -61,13 +62,16 @@ model 自述 "The tool call was denied due to read-only profile"）。
 - 刀 A' **DONE（R-B6）**：`tui.tree.Summary` 失败组头（`F✗`）追加概览动作
   `action: 展开(Enter)看原因 · 授权 /profile 或改路径后重试`；`test_tree`
   29/0（`summary enriched` 断言同步 + 无失败不含 action 负控）。
-- 刀 C **DONE（R-B6）**：`scripts/realuse/check_failure_visibility.py` 真 tmux
-  门——失败当轮 `AFTER_FAIL_REASON/ACTION_VISIBLE` 双 True 转绿；跨 turn 常驻
-  以 `NEXT_ROUND_*` 诚实打印、不假绿。
-- **刀 B（下一轮，未做）**：`session.state.TSessionStatusPreview` 加无 TTL
-  `FailureNote`，`statusbar.BuildPreviewInto` 从 `PNav^.RootStates` 的
-  `rsFailed` 生成常驻 banner；`SessionStatusPreviewTextInto` 最显著位前插。
-  需动 statusbar 构造链（多处），按「一次一模块」单独开刀，不在本轮摊半成品。
+- 刀 C **DONE（R-B6 + R-B7）**：`scripts/realuse/check_failure_visibility.py`
+  真 tmux 门——第 1 轮失败当轮 `AFTER_FAIL_*` 双 True；第 2 轮（R-B7）把
+  跨 turn `AFTER_FLOOD_REASON/ACTION_VISIBLE` 从观察项**升级为硬断言**，双 True 转绿。
+- **刀 B DONE（R-B7 第 2 轮）**：`session.state.TSessionStatusPreview` 加无 TTL
+  `FailureNote` + 纯函数 `TuiFailureBannerText(ASnap)`（扫 `pkToolResult !Ok` 计数）；
+  `TuiSession.SetSnapshot` 每次快照重算写入 `TTuiState.FailureNote`（早于快跳早退、
+  不滞后）；`statusbar.BuildPreviewInto` 直读；`SessionStatusPreviewTextInto`
+  **最显著位前插、不受 NowSec 清除**。零扩构造签名、零新增依赖边外只加
+  `code888.protocol`（已登记 allowlist）。真 tmux 硬判据
+  `AFTER_FLOOD_REASON/ACTION_VISIBLE` 双 True。
 - 刀 D **DONE**：四家对照入本文件 §2.2 + `docs/reference-codebases.md`、
   ROADMAP §0、progress R-B6 轮次、重门对应最终 HEAD。
 

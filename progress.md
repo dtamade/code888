@@ -16345,3 +16345,22 @@
 - 裁决：**不改阈、不重开修复、不拿独占绿冒充发布门 PASS**；如实登记，待低负载窗口重跑完整 `FULL=1 make release-check` 对应最终 HEAD。
 - 三次门红三种性质（写进 `PLAN-realuse-longterm.md`）：布局真回归 / 测试宿主 env 依赖 / 性能负载抖动。「隔离复跑 + 差分」把它们分开；笼统归 flaky 会漏掉前两个真问题。
 - `v0.1.0` tag 不动。
+
+## R-B7 — 长期机制第 2 轮：失败信号跨 turn 状态栏常驻（2026-11-11）
+
+- 时间：2026-11-11 04:15 – 04:45（+0800）
+- 目标：R-B6 真 tmux 留下的 `NEXT_ROUND_AFTER_FLOOD_ACTION_VISIBLE False` —— 后续 turn 长文本把视口占满后，旧失败组头/块内动作全部滚出当前屏，真人连「曾经失败过」都看不见。按 `PLAN-realuse-longterm.md` 回 ① 开第 2 轮。
+- 失败优先：`test_tui_session` 加 `TestFailureNotePersists`（`FailureNote` 字段/前插实现前**编译红** 3× identifier not found）→ 实现后 **244/0** 绿（含「无 TTL：NowSec=999999 仍常驻」「无失败零扰动」「slmOff 恒空」负控）。
+- 改动（零扩 statusbar 构造签名、最小单源）：
+  - `session.state.TSessionStatusPreview` 加 `FailureNote`；`SessionStatusPreviewTextInto` **最显著位前插、无 TTL**（在 CopyHint/RetryNote 之前，不受 `NowSec` 清除）。
+  - 纯函数 `TuiFailureBannerText(ASnap)`：扫 `pkToolResult !Ok` 计数 → `✖ N 工具失败 · action: /profile 授权或改路径后重试`；空 = 无失败零扰动。
+  - `TuiSession.SetSnapshot` 每次快照重算写 `TTuiState.FailureNote`（早于快跳早退，不滞后）；`statusbar.BuildPreviewInto` 直读。
+  - `session.state` 接口加 `code888.protocol` uses（allowlist 登记新边，check-modules edges 全绿）。
+- 真 tmux 硬证据：`scripts/realuse/check_failure_visibility.py` 把 `NEXT_ROUND_*` 从观察项**升级为硬断言**，`AFTER_FLOOD_REASON/ACTION_VISIBLE` **双 True**、RC=0。屏证据 `~/.cache/gotmp/opencode/realuse-r1-screen.txt` 的 `AFTER_FLOOD` 段状态栏：
+  `│ ✖ 1 工具失败 · action: /profile 授权或改路径后重试  [Idle] session=…  ▍`
+  —— reasoning flood 铺满消息区后，banner 仍钉在状态栏最显著位。
+- 四家对照结论：opencode `permission.asked` toast 会消失且无具体动作；codex/grok/dsh 无「未解决失败常驻 + 可操作 + 门证」先例。本仓这一块**常驻且可证**，是第 2 轮的超越点。
+- 证据：`make code888` RC=0；`test_tui_session` 244/0；`test_scrollback` 47/0、`test_tree` 29/0、`test_loop` 133/0（既有零回退）；真 tmux 门 RC=0；docs-check（GEN 3888→3889）/ check-modules / diff --check / py_compile 全绿。
+- 插曲（如实）：第 2 轮开工时把 `T.Test(@TestFailureNotePersists)` 注册了但过程体首轮 edit 未落盘，未提交脏文件让同时跑的 R-B6 FINAL 发布门 `test_tui_session` **编译错 RC=2**（`Identifier not found`）——是我违规在门跑期间改工作区，不是产品门红；补齐过程体后编译恢复。该次发布门 RC=2 作废，不拿它当结论。
+- 结论：长期机制第 2 轮完成，`PLAN §2.3/§2.4` 刀 B 标 DONE、真 tmux 跨 turn 常驻转绿。工作台待提交，`v0.1.0` tag 不动。
+- 下一步：回循环 ①，真 tmux 找下一处「真人会不爽」，四家对照 → 失败优先门 → 最小修复；不预先摊 §4 高地②③。

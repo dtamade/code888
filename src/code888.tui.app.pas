@@ -261,6 +261,9 @@ type
     ScrollWheelLines: Integer;
     Tree: TTuiTreeState;
     StatusLine: TTuiStatusLineState;
+    { R-B7：未解决失败的状态栏常驻 banner（SetSnapshot 从响应树失败根
+      生成，statusbar 直读）。空 = 无失败。与视口/CopyHint TTL 正交。 }
+    FailureNote: string;
     Fold: TTuiFoldState;
     Modal: TTuiModalState;
     Recent: TTuiRecentState;

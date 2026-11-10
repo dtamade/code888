@@ -11042,6 +11042,37 @@ begin
   end;
 end;
 
+{ R-B7 长期机制第 2 轮：失败信号状态栏常驻（无 TTL、不随视口滚走）。
+  真 tmux 复现（R-B6）：后续 turn 长文本把视口占满后，旧失败组头/块内动作
+  全部滚出当前屏，真人连「曾经失败过」都看不见。判据 = 状态栏 banner
+  不依赖视口、不因 NowSec 长大而消失；且无失败时零扰动。
+  失败优先：FailureNote 字段/前插实现前编译红 → 实现后转绿。 }
+procedure TestFailureNotePersists;
+var
+  V: TSessionStatusPreview;
+  S: string;
+begin
+  V := Default(TSessionStatusPreview);
+  V.Status := Default(TTuiStatusInfo);
+  V.Items := nil;
+  V.NowSec := 100.0;
+  V.FailureNote := '✖ 1 工具失败 · action: /profile 授权或改路径后重试';
+  S := SessionStatusPreviewText(slmBuiltin, V);
+  CheckTrue(Pos('action:', S) > 0, 'failure note in status line: ' + S);
+  CheckTrue(Pos('✖', S) > 0, 'failed glyph in status line');
+  { 无 TTL：时间再大仍常驻（与 CopyHint 的 NowSec<Until 过期语义正交） }
+  V.NowSec := 999999.0;
+  S := SessionStatusPreviewText(slmBuiltin, V);
+  CheckTrue(Pos('action:', S) > 0, 'no TTL: still present far later');
+  { 负控：无失败时零扰动（不凭空出现 action） }
+  V.FailureNote := '';
+  S := SessionStatusPreviewText(slmBuiltin, V);
+  CheckTrue(Pos('action:', S) = 0, 'no failure -> no banner');
+  { slmOff 恒空 }
+  V.FailureNote := 'x';
+  CheckEqual('', SessionStatusPreviewText(slmOff, V), 'off mode stays empty');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11288,6 +11319,9 @@ begin
   T.Test('file-pane-sort-once (FM-F)', @TestFilePaneSortOnce);
   T.Test('last assistant text (T7.1 L3)', @TestLastAssistantTextT71);
   T.Test('editor selected problem (T7.3)', @TestEditorSelectedProblemT73);
+  { 长期机制第 2 轮（R-B7）：失败信号状态栏常驻（无 TTL、不随视口滚走）。
+    失败优先：FailureNote 字段/前插实现前编译红 → 实现后转绿。 }
+  T.Test('RB7 failure note persists in status line', @TestFailureNotePersists);
 
   if not T.Run then
     Halt(1);

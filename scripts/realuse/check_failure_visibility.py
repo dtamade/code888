@@ -143,16 +143,17 @@ def main():
                            "confirm", "授权", "确认"))
         print("AFTER_FAIL_REASON_VISIBLE", fail_reason)
         print("AFTER_FAIL_ACTION_VISIBLE", fail_action)
-        # 下一轮靶子（状态栏常驻）：当前视口被新 turn 长文本占满后，
-        # 旧失败信号是否仍可见。诚实打印、不判绿也不判红。
-        print("NEXT_ROUND_AFTER_FLOOD_REASON_VISIBLE", reason)
-        print("NEXT_ROUND_AFTER_FLOOD_ACTION_VISIBLE", action)
+        # R-B7（第 2 轮）：跨 turn 状态栏常驻——硬判据。
+        # 后续 turn 长文本把视口占满后，失败 banner 必须仍在状态栏可见。
+        print("AFTER_FLOOD_REASON_VISIBLE", reason)
+        print("AFTER_FLOOD_ACTION_VISIBLE", action)
         print("HTTP_TURNS", len(log))
         assert fail_reason, "FAIL(round1): failure reason NOT visible on fail turn"
         assert fail_action, "FAIL(round1): next action NOT visible on fail turn"
-        print("PASS: failure turn shows named reason + actionable next step")
-        print("NEXT_ROUND: persistent status-bar banner (survives later turns) "
-              "-> docs/plans/PLAN-realuse-longterm.md §2.4 刀 B")
+        assert reason, "FAIL(round2): status-bar failure banner NOT persistent"
+        assert action, "FAIL(round2): status-bar next action NOT persistent"
+        print("PASS: failure reason + actionable next step stay visible "
+              "in status bar after reasoning flood (R-B7)")
         ok = True
     except AssertionError as ex:
         print("RED (expected before fix):", ex)

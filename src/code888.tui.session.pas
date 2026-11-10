@@ -1441,6 +1441,9 @@ begin
   { P3-bptui：快照消息留存（断点调用选择器候选派生源；引用换出整代；
     快跳路径亦换装——候选须与屏上同代，否则 picker 指旧调用）。 }
   FMsgs := Copy(ASnap.Messages, 0, Length(ASnap.Messages));
+  { R-B7：失败 banner 随每次快照重算（早于快跳早退，保证不滞后）。
+    状态栏直读、无 TTL、不随视口滚动——真人跨 turn 仍看得到。 }
+  FState.FailureNote := TuiFailureBannerText(ASnap);
   { SESSION-TREE 左树：当前会话 Id 落账（Loaded 判据 + Enter 恢复 no-op；
     快照换装即更新，早于快跳早退）。 }
   FTreeCtl.SetCurrentId(ASnap.Id);

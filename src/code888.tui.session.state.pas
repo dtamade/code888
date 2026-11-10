@@ -20,6 +20,7 @@ uses
   nextpas.core.tui.buffer,
   nextpas.core.text.builder,
   code888.session.core,
+  code888.protocol,
   code888.runtime.retry,
   code888.tui.app,
   code888.tui.app.status,
@@ -57,6 +58,10 @@ type
     CopyHintUntil: Double;
     FollowNote: string;
     NowSec: Double;
+    { R-B7：未解决失败的状态栏常驻 banner（无 TTL、不随视口滚走）。
+      由 TuiSession.SetSnapshot 从响应树失败根生成；空 = 无失败、零扰动。
+      与 CopyHint（NowSec<Until 过期）正交：本字段不受时间推进清除。 }
+    FailureNote: string;
   end;
   { 刀 44/45/46/47 鼠标 hover 装配（值语义；mkMoved 更新，渲染高亮消费）。
     X/Y = 视口坐标（-1 = 无 hover）；TargetOrd = 命中目标序数（与会话
@@ -433,6 +438,10 @@ function SessionStatusPreviewText(const AMode: TStatusLineMode;
   临时串；SessionStatusPreviewText 是其一次性包装（逐字节同序）。 }
 procedure SessionStatusPreviewTextInto(const AMode: TStatusLineMode;
   const AView: TSessionStatusPreview; var ABuilder: TBufStringBuilder);
+{ R-B7：从会话快照统计未解决失败工具 → 状态栏常驻 banner（无 TTL）。
+  纯函数、零 IO；空 = 无失败、零扰动。真 tmux 判据见
+  docs/plans/PLAN-realuse-longterm.md §2.4 刀 B。 }
+function TuiFailureBannerText(const ASnap: TSessionSnapshot): string;
 
 implementation
 
@@ -1226,6 +1235,13 @@ procedure SessionStatusPreviewTextInto(const AMode: TStatusLineMode;
 begin
   if AMode = slmOff then
     Exit;
+  { R-B7：失败 banner 最显著位、无 TTL（不受 NowSec 推进清除、不随视口
+    滚走）。先于 CopyHint/RetryNote，任何时间都常驻。空串零扰动。 }
+  if AView.FailureNote <> '' then
+  begin
+    ABuilder.AppendStr(AView.FailureNote);
+    ABuilder.AppendStr('  ');
+  end;
   { 前插段序与旧串接表达式同序（CopyHint 最显著，其次 RetryNote）；
     每段后随双空格分隔，base 为空时也保留该分隔——逐字节等价。 }
   if (AView.CopyHint <> '') and (AView.NowSec < AView.CopyHintUntil) then
@@ -1266,6 +1282,21 @@ begin
   finally
     LBuilder.Done;
   end;
+end;
+
+function TuiFailureBannerText(const ASnap: TSessionSnapshot): string;
+var
+  I, K, N: Integer;
+begin
+  N := 0;
+  for I := 0 to High(ASnap.Messages) do
+    for K := 0 to High(ASnap.Messages[I].Parts) do
+      if (ASnap.Messages[I].Parts[K].Kind = pkToolResult) and
+         (not ASnap.Messages[I].Parts[K].ToolResult.Ok) then
+        Inc(N);
+  if N = 0 then
+    Exit('');
+  Result := '✖ ' + IntToStr(N) + ' 工具失败 · action: /profile 授权或改路径后重试';
 end;
 
 end.
