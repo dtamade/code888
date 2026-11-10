@@ -16337,3 +16337,11 @@
 - 修法（`tests/tui/test_loop.lpr` `TestDoctorEffectsViaLoop`，照既有 5 个 env 的保存/清/恢复形状）：新增 3 个终端 hint env 的 save/unset/restore，让腿自给自足。**不改产品、不改断言 `>=4`、不放宽任何阈值**。宿主 env 保持 ghostty 不变下重编 `test_loop` 跑 **3× 133/0**。
 - 结论：连续两次发布门红的真因纠正完毕；`FULL=1 make release-check` 待在修正后最终 HEAD 重跑。教训写进 `PLAN-realuse-longterm.md`：门红必须先「隔离复跑 + env 差分」再下结论。
 - `v0.1.0` tag 不动。
+
+### R-B6 发布门第 3 次红 — 这次是真·共享机性能抖动（2026-11-11）
+
+- 完整发布门（基线 `bf72e866`，LOAD 11→20）`RELEASE_RC=2`，红在 `check-editor-1m / FAIL type: p50 586>500`（1MiB 逐键输入，14 模式其余全绿、包/模块/文档节未跑到）。
+- 按纪律先隔离独占复跑 **3× 全绿**：type p50 = 391 / 406 / 420（gate 500/1000，**阈值零放宽**），`check-editor-1m: PASS (12 modes)` ×3。负载 16–20、并发编译进程在场，判定为共享机负载时序抖动（AGENTS.md 已记性能门家族），与前两次「布局真回归 / 测试宿主 env 依赖」不同类。
+- 裁决：**不改阈、不重开修复、不拿独占绿冒充发布门 PASS**；如实登记，待低负载窗口重跑完整 `FULL=1 make release-check` 对应最终 HEAD。
+- 三次门红三种性质（写进 `PLAN-realuse-longterm.md`）：布局真回归 / 测试宿主 env 依赖 / 性能负载抖动。「隔离复跑 + 差分」把它们分开；笼统归 flaky 会漏掉前两个真问题。
+- `v0.1.0` tag 不动。
