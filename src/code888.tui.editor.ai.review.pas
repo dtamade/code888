@@ -255,13 +255,17 @@ begin
     kcEsc:   Result := rkAbort;
     kcEnter: Result := rkAccept;
     kcChar:
-      case Chr(AEv.Ch and $FF) of
-        ' ', #9:                Result := rkToggle;
-        'j', 'J':               Result := rkDown;
-        'k', 'K':               Result := rkUp;
-        'y', 'Y':               Result := rkAccept;
-        's', 'S':               Result := rkSessionAccept;
-        'n', 'N':               Result := rkReject;
+      { TKeyEvent.Ch 是 UCS-4 码点（nextpas.core.tui.event 注释明确），与框架内
+        findbar/navkey/editor 一致用精确码点比较。禁止 Chr(AEv.Ch and $FF)：
+        低 8 位截断会让 U+0179 'Ź'（= 'y'）误触发「应用补丁」改写 buffer。
+        非 ASCII 码点一律 rkNone（不吞键、交回正常键路）。 }
+      case AEv.Ch of
+        Ord(' '), Ord(#9):     Result := rkToggle;
+        Ord('j'), Ord('J'):    Result := rkDown;
+        Ord('k'), Ord('K'):    Result := rkUp;
+        Ord('y'), Ord('Y'):    Result := rkAccept;
+        Ord('s'), Ord('S'):    Result := rkSessionAccept;
+        Ord('n'), Ord('N'):    Result := rkReject;
       end;
   else
     Result := rkNone;   { 其它键不吞，交回正常键路 }

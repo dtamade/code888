@@ -30,7 +30,9 @@
 | **TODO** | **11** | 17.5% | T3 遗留 3 张 + T7 剩 2 张 + T8 剩 6 张 |
 | 合计 | **63** | 100% | |
 
-**本轮（2026-11-09）编辑器逐层审计**：按真实 `uses` 拓扑把 **L0–L10 / 37 个单元 / 37 个文件**逐一读全文核验，**100% 覆盖**（台账 `docs/tui/AUDIT-PROGRESS.md`）。25 个文件有实际修复、12 个核验 OK 无改动；修掉 17 类真缺陷（Int64 坐标截断会静默改坏文件开头、4 处 O(n²) 热路径、find 增量命中漏条、引用状态越界崩溃等），每个都有红测/负控/探针证据。结构门从 12 严格 + 1 冻结扩到 **12 严格 + 4 冻结**（`session.editor` 6217L/229M、`complete` 1347L、`find` 895L、`lsp.bridge` 824L 全部纳入「只许减」）。补跑并行写者新挂的 3 个重门 + 完整 `FULL=1 make test-full-inner` RC=0；`accept-0.1.0` 18/18。`ROADMAP.md` 里「6397 行 / 结构门未覆盖」是旧值，以本表与 `AUDIT-PROGRESS.md` 为准。
+**R1（2026-11-09）编辑器逐层审计**：按真实 `uses` 拓扑把 **L0–L10 / 37 个单元 / 37 个文件**逐一读全文核验，**100% 覆盖**（台账 `docs/tui/AUDIT-PROGRESS.md`）。25 个文件有实际修复、12 个核验 OK 无改动；修掉 17 类真缺陷（Int64 坐标截断会静默改坏文件开头、4 处 O(n²) 热路径、find 增量命中漏条、引用状态越界崩溃等），每个都有红测/负控/探针证据。结构门从 12 严格 + 1 冻结扩到 **12 严格 + 4 冻结**（`session.editor` 6217L/229M、`complete` 1347L、`find` 895L、`lsp.bridge` 824L 全部纳入「只许减」）。补跑并行写者新挂的 3 个重门 + 完整 `FULL=1 make test-full-inner` RC=0；`accept-0.1.0` 18/18。`ROADMAP.md` 里「6397 行 / 结构门未覆盖」是旧值，以本表与 `AUDIT-PROGRESS.md` 为准。
+
+**R2 复审（2026-11-10，本轮 goal）**：T7.1/T7.3 落地后从第一层**重算真实拓扑**，磁盘全集由 37 → **39 单元**（新增 `editor.ai.patch` L0 / `editor.ai.review` L1，L0 `15→16`、L1 `5→6`，零循环）。逐文件核验 3 个新增/变更单元，修 **2 个真缺陷**：① `ai.review.EditorAiReviewKeyOf` 的 `Chr(AEv.Ch and $FF)` 把 UCS-4 码点截低 8 位，`U+0179 'Ź'` 会误触发「应用补丁」改写 buffer → 改精确码点比较（红测 `expected 0 actual 4` → 9/9，负控精确红）；② `ai.context.EditorAiExtractPatch` 逐字符 O(n²) 拼接 → 两遍线性预分配 Copy，430KB 探针 **14.62 ms → 3.08 ms（4.7×）**、新增语义腿逐字节保真 11/11、负控证明语义等价但性能回退。**39 / 39 — 100% 覆盖**（R2 节含逐文件结论与证据）。影响面全门：`code888` rc=0、`test-tui` 46 套件、`check-editor-1m` 12/12、结构门 / docs 3883 / modules / suites 67 / diff / 3 个真 PTY AI 门全绿。core `main` 仍脏（T5.x 与多文件族 BLOCKED，如实保留）。
 
 **当前站位（2026-11-09，main 最新提交）**：**code888 0.1.0 是一个能正常用的产品**。`make accept-0.1.0` 18/18（全新 HOME、无 API key）、从零构建成功、doctor 严重失败项 0；编辑器整改弧已全部合入 main，短命分支每刀即合。
 

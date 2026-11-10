@@ -191,37 +191,47 @@ function EditorAiExtractPatch(const AAgentText: string;
   out AResult: string): Boolean;
 var
   LLines: TStringArray;
-  LI, LFenceLen: Integer;
-  LLine, LFence, LAcc: string;
+  LBodyLines: TStringArray;
+  LI, LFenceLen, LStart, LN, LLineLen, LBodyCount, LTotal, LPos, LB: Integer;
+  LLine, LFence: string;
   LInBlock: Boolean;
 begin
   AResult := '';
   Result := False;
   if AAgentText = '' then
     Exit;
-  { 与 core 的 TStringArray 口径一致：按 LF 切行，容忍 CRLF（去尾 CR）。 }
+  { 与 core 的 TStringArray 口径一致：按 LF 切行，容忍 CRLF（去尾 CR）。
+    两遍线性（先数 LF 一次预分配 + Copy 切片），取代旧的逐字符
+    `LAcc := LAcc + ch` 累加（每行可能重分配，长 agent 回复 O(n^2)）。
+    零新依赖：不引 tools.patch（其依赖面含 fs/json，会压重 L0 纯叶），
+    也不用 core SplitString（它跳过空段，与 patch 文本保真冲突）。 }
+  LN := 1;
+  for LI := 1 to System.Length(AAgentText) do
+    if AAgentText[LI] = #10 then
+      Inc(LN);
   LLines := nil;
-  LAcc := '';
+  System.SetLength(LLines, LN);
+  LStart := 1;
+  LN := 0;
   for LI := 1 to System.Length(AAgentText) + 1 do
-  begin
     if (LI > System.Length(AAgentText)) or (AAgentText[LI] = #10) then
     begin
-      LLine := LAcc;
+      LLine := System.Copy(AAgentText, LStart, LI - LStart);
       if (LLine <> '') and (LLine[System.Length(LLine)] = #13) then
         System.SetLength(LLine, System.Length(LLine) - 1);
-      System.SetLength(LLines, System.Length(LLines) + 1);
-      LLines[System.High(LLines)] := LLine;
-      LAcc := '';
-    end
-    else
-      LAcc := LAcc + AAgentText[LI];
-  end;
+      LLines[LN] := LLine;
+      Inc(LN);
+      LStart := LI + 1;
+    end;
   LInBlock := False;
   LFence := '';
-  LAcc := '';
-  for LI := 0 to System.High(LLines) do
+  LBodyLines := nil;
+  LBodyCount := 0;
+  LI := 0;
+  while LI <= System.High(LLines) do
   begin
     LLine := LLines[LI];
+    Inc(LI);
     if not LInBlock then
     begin
       if (System.Length(LLine) >= 3) and
@@ -230,7 +240,7 @@ begin
       begin
         LFence := System.Copy(LLine, 1, 3);
         LInBlock := True;
-        LAcc := '';
+        LBodyCount := 0;
       end;
       Continue;
     end;
@@ -240,15 +250,29 @@ begin
       Dec(LFenceLen);
     if (LFenceLen = 3) and (System.Copy(LLine, 1, 3) = LFence) then
     begin
-      { 闭合 fence 是独立行：块内每个内容行都带自己的 LF（含最后一行）。
-        LAcc 按「行 + LF」重建，直接交回，不再去尾——闭合行本身不贡献
-        内容，fence 前的分隔 LF 属于块内最后一行，属 patch 文本的一部分
-        （unified diff 以换行收尾；tools.patch 解析器按此口径切行）。 }
-      AResult := LAcc;
+      { 块内每个内容行都带自己的 LF（含最后一行）；闭合行本身不贡献内容。
+        逐行 Copy 到预分配结果串，零 `+` 累加、零逐行重分配。 }
+      LTotal := 0;
+      for LB := 0 to LBodyCount - 1 do
+        Inc(LTotal, System.Length(LBodyLines[LB]) + 1);
+      System.SetLength(AResult, LTotal);
+      LPos := 1;
+      for LB := 0 to LBodyCount - 1 do
+      begin
+        LLineLen := System.Length(LBodyLines[LB]);
+        if LLineLen > 0 then
+          System.Move(LBodyLines[LB][1], AResult[LPos], LLineLen);
+        Inc(LPos, LLineLen);
+        AResult[LPos] := #10;
+        Inc(LPos);
+      end;
       Result := AResult <> '';
       Exit;   { 只取第一个完整代码块，不拼后续解释文字 }
     end;
-    LAcc := LAcc + LLine + #10;
+    if LBodyCount >= System.Length(LBodyLines) then
+      System.SetLength(LBodyLines, LBodyCount * 2 + 8);
+    LBodyLines[LBodyCount] := LLine;
+    Inc(LBodyCount);
   end;
   { 未闭合 / 空块：fail-soft，AResult 保持 ''。 }
 end;

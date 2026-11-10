@@ -182,6 +182,19 @@ begin
   E := KeyCharEvent(Ord('q'), []).Key;
   CheckEqual(Int64(Ord(rkNone)), Int64(Ord(EditorAiReviewKeyOf(E))),
     'unhandled key not swallowed');
+  { T7.1 复审（2026-11-10）：TKeyEvent.Ch 是 UCS-4 码点（core 注释明确），
+    旧实现 Chr(AEv.Ch and $FF) 截低 8 位会把 U+0179 'Ź'（低字节 = 'y'）
+    误映射成 rkAccept —— 审阅面板开着时敲/粘这个字符会「应用补丁」改写
+    buffer。非 ASCII 码点必须一律 rkNone（不吞键、不误触发）。 }
+  E := KeyCharEvent($0179, []).Key;   { 'Ź' 低字节 0x79 = 'y' }
+  CheckEqual(Int64(Ord(rkNone)), Int64(Ord(EditorAiReviewKeyOf(E))),
+    'UCS-4-low-byte-y must NOT map to accept');
+  E := KeyCharEvent($014E, []).Key;   { 'Ŏ' 低字节 0x4E = 'N' }
+  CheckEqual(Int64(Ord(rkNone)), Int64(Ord(EditorAiReviewKeyOf(E))),
+    'UCS-4-low-byte-N must NOT map to reject');
+  E := KeyCharEvent($4E2C, []).Key;   { CJK 低字节 0x2C != 任何动作键 }
+  CheckEqual(Int64(Ord(rkNone)), Int64(Ord(EditorAiReviewKeyOf(E))),
+    'non-ASCII CJK key not swallowed');
 end;
 
 procedure TestApplyToRealBuffer;

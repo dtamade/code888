@@ -223,6 +223,32 @@ begin
   CheckFalse(EditorAiBuildDiagContext(C, S), 'over cap rejected');
 end;
 
+procedure TestExtractPatchLargeAndLossless;
+var
+  LReply, LExpected, S, LLine: string;
+  I: Integer;
+begin
+  { 复审不变量：大块（200 行 + 内嵌空行 + CRLF + 非 ASCII）逐字节保真。
+    这是把「为提速而丢空行/改 CR/截断多字节」挡在门外的语义基线；
+    旧逐字符拼接 O(n^2) 与新预分配 Copy 实现都必须逐字节一致。 }
+  LReply := '前言'#10#10'```diff'#10;
+  LExpected := '';
+  for I := 1 to 200 do
+  begin
+    if I mod 17 = 0 then
+      LLine := ''                              { 块内空行必须保留 }
+    else if I mod 5 = 0 then
+      LLine := '-old 行 ' + IntToStr(I) + ' 中文'   { 多字节不得截断 }
+    else
+      LLine := '+new line ' + IntToStr(I);
+    LReply := LReply + LLine + #13#10;          { CRLF 回复 }
+    LExpected := LExpected + LLine + #10;        { 输出归一为 LF }
+  end;
+  LReply := LReply + '```'#10'尾声';
+  CheckTrue(EditorAiExtractPatch(LReply, S), 'large fenced block extracted');
+  CheckEqual(LExpected, S, 'large block lossless (blank lines / CRLF / UTF-8)');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -236,6 +262,7 @@ begin
   T.Test('fence injection guarded (T7.2 L1)', @TestFenceInjection);
   T.Test('result cap (T7.2 L1)', @TestResultCap);
   T.Test('extract agent patch (T7.1 L1)', @TestExtractPatch);
+  T.Test('extract large patch lossless (T7.1 复审)', @TestExtractPatchLargeAndLossless);
   T.Test('diagnostic context (T7.3)', @TestDiagContextT73);
   if not T.Run then
     Halt(1);
