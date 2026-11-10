@@ -331,6 +331,10 @@ R-B3 把「每次 export 一堆 env」升级为产品化持久化，规划单源
   `FULL=1 make release-check` RC=0/PASS（基线 `87952bc6`，包 sha256
   `babb6511…` 逐字节可复现），发布门内 `check_provider_config_wire.py`
   三腿真跑到且全绿。
+- **R-B4 补充（2026-11-10）**：`analyze --local` 之外，用户每天真正进的
+  **bare / TUI** 入口也经同一 `ConfigEnv` 自动装配（裸 TUI 输入 → 真 HTTP →
+  回文上屏），门 `check_tui_provider_config_wire.py` 三腿全绿。至此两条真实
+  入口都通，「打开就打字走真 LLM」被证明。
 - **诚实边界**：配置化的是「自动装配能力」，不是「真模型智能」或「每日
   真实使用」。L3 仍是与四家真正的差距；公网 LLM 不进 CI（AGENTS.md 禁令），
   门全用本地 mock + dummy key。

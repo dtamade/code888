@@ -16259,3 +16259,16 @@
   - **R-B3 新门在发布门内真跑到**（9962 `python3 scripts/check_provider_config_wire.py` → 9963 `PASS [POS]` 零 env 自动装配 + 1 次真 HTTP + Bearer/JSON + `RB3_CONFIG_AUTO_OK` / 9964 `PASS [NEG1]` 0644 拒 + 零 HTTP / 9965 `PASS [NEG2]` 无配置 fail-closed + 零 HTTP）；R-A5 正向门（9953-9954）、R-B1 真 wire 门（9958-9959）同绿。
 - 结论：R-B3 五刀全部完成、0.2 本阶段收口。`FULL=1 make release-check` RC=0/PASS 对应最终 HEAD，包逐字节可复现。构建产物 `build/logs/tui-load-bench.txt` 已还原（不提交），`v0.1.0` tag 仍指 `40af81d7`。§7 完成度盘点已更新为「L2 已实证且配置化、L3 仍未启动」（ARCHITECTURE-BENCHMARK §7.1/7.2/7.3/7.4 + 新 §7.6）；PLAN 刀 5 标 DONE；ROADMAP §0 当前轮/工作台/最近5刀/下一刀同步。
 - 下一步：**L3 持续真实使用反馈闭环** —— 真人每天拿真任务跑真 LLM、据反馈定下一刀；不预先摊 §4 高地②③ 半成品。
+
+## R-B4 — TUI / bare 入口也吃 config 自动装配（L3 第一条真实入口，2026-11-10）
+
+- 时间：2026-11-10 18:00（+0800）
+- 目标：R-B3 端到端门验的是 `analyze --local --provider openai_compat`；用户每天真正进的是 **bare / TUI**（`code888` 无参数 / `code888 tui`）。核最后一跳：那条入口是否也自动装配真 provider。
+- 勘察：`cli.pas` 的 `ApplyProviderConfig` 在 `ParseCliCommand` **之前**（597 行 vs 613 行），bare 解析出 `ccTui`（`cli.parse:965`）不受影响；`runtime.cluster:1256` 默认装配走 `ResolveConfiguredProvider` → `ConfiguredProviderName` → `ConfigEnv`（R-B3 单源，吃注入）。理论上通，但按纪律要真机证据。
+- 门 `scripts/check_tui_provider_config_wire.py`（复用 `smoke_tui.py` PTY 基建，本地 mock LLM server，零公网零真 key）三腿：
+  1. POS：全新 HOME 零 env + `config.toml` + `key_file`(0600) → 裸 TUI 输入一句话 → **1 次真 HTTP `POST /v1/chat/completions`、`Bearer` 正确、`RB4_TUI_REAL_LLM_OK` 上屏**；
+  2. NEG1：`key_file` 0644 → TUI 启动 fail-closed、零 HTTP；
+  3. NEG2：删 config → 默认 fake 路径、零 HTTP（旧行为零变）。
+- 证据：`check_tui_provider_config_wire.py` RC=0 三腿全绿；`FULL=1 make check-tui-provider-config-wire` RC=0；py_compile / docs-check / diff --check 绿；挂进 `test-full-inner`。scratch `~/.cache/gotmp/opencode/rb4-tui.py` 首验 `SMOKE OK + HTTP_REQUESTS=1`。
+- 结论：**用户打开 code888 直接打字就走真 LLM，不带旗标、不 export**。R-B3「下次自动用」在最常用的路径上也被证明。零产品代码改动（只加门 + 文档），`v0.1.0` tag 不动。
+- 下一步：L3 持续真实使用反馈闭环——真人每天拿真任务跑、据反馈定下一刀；不预先摊 §4 高地②③ 半成品。

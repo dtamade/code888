@@ -12,7 +12,7 @@
 - **凭据已存本机**（不进仓库、0600）：`~/.code888/provider.key`（密钥）、
   `~/.code888/config.toml`（**已接入 R-B3 自动装配通路**：`provider.base_url` /
   `provider.key_file` / `provider.model` / `provider.stream`）。
-- **零 env 直接用（产品化，R-B3 已落地）**：全新 HOME 只放上面两份文件，
+- **零 env 直接用（产品化，R-B3 已落地；R-B4 证明 bare/TUI 入口同样通）**：全新 HOME 只放上面两份文件，
   `code888 analyze --local --provider openai_compat "…"` 自动装配真端点、回真
   LLM 文本；无需 export 任何 `CODE888_OPENAI_*`。`provider.key_file` 权限非
   0600 → 退出 3 具名拒、零网络。旧 env 直用法仍兼容（`~/.code888/provider.env`
