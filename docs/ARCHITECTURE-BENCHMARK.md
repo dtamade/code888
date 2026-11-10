@@ -232,19 +232,22 @@ sans-IO 前端、性能预算门，全部用 Pascal 单体的纪律（CONTRACT +
 
 ### 7.1 四个层次，逐层说实话
 
-| 层 | 四家状态 | code888 状态（R-B1 后） | 证据 |
+| 层 | 四家状态 | code888 状态（2026-11-10 L2 手工验证后） | 证据 |
 |---|---|---|---|
 | **L0 工程自证**（构建/门/发布/一致性） | 各家有 CI，但**没有**「五面 verify + 崩溃矩阵 + 逐字节可复现发布包 + 失败优先负控」合成一张可执行验收网 | **已具备，且是强项** | `FULL=1 make release-check` RC=0/PASS；`session verify` 五面对账；`session replay --verify` 确定性重放；R911 真 SIGKILL 四阶段崩溃矩阵；发布包 sha256 逐字节可复现 |
 | **L1 真 provider 适配器**（HTTP/SSE/鉴权/错误分类） | 生产默认路径 | **R-B1 已用本地 mock 证明可跑**：真 `openai_compat` 适配器 → 真 HTTP POST `/v1/chat/completions`（Bearer + JSON）→ 真 SSE `tool_calls` 分片解析 → 真折叠 → 工具真写盘 | `scripts/check_real_llm_wire.py`：POS + 3 负控全绿；3 次真 HTTP 请求、头正确、`WriteFile` 真写 `PROOF.txt` |
-| **L2 真模型智能**（真 LLM 完成真编码任务） | 四家的日常 | **尚未证明**。环境 `CODE888_*_API_KEY` 全 unset，无任何真 key；没有真人用真模型跑过真任务并给反馈 | 本节 + `RELEASE-0.1.0.md` §3 后继项；`docs/plans/ROADMAP.md` §0 北极星第一句「从工程自证转向真实使用驱动」此前仍是口号 |
+| **L2 真模型智能**（真 LLM 完成真编码任务） | 四家的日常 | **2026-11-10 已一次性手工验证（R-B2）**：用户提供 OpenAI 兼容真端点 + key，code888 经真 HTTPS 出站驱动**两个真模型**（`hy4free` / `glm-5.3-flash`，含 `--effort low/high`）发 `tool_use` → 工具面真执行 → 真写盘 `REAL_LLM_DID_THIS` / `GLM_REAL_WRITE`；真 LLM 会话 `session verify ok=TRUE errors=0 warnings=0`。**边界**：一次性手工、非 CI 门、非真人开放编码任务；key 不落仓库、用后建议轮换 | `~/.cache/gotmp/opencode/cb-l2-*.out`（PONG / DONE / tool_result `written N bytes` / 五面 verify）；见 §7.5 |
 | **L3 真实使用反馈闭环**（据用户反馈决定下一刀） | 四家的产品迭代机制 | **未启动**。0.2 之前所有「下一刀」由内部台账驱动，非外部用户反馈 | ROADMAP §0 明确「不再产生修门→台账→BLOCKED 打磨轮次」 |
 
 ### 7.2 一句话结论
 
-**code888 不是「比四家差一个架构」，是「站在 L1，还没跨到 L2」。**
+**code888 不是「比四家差一个架构」，是「L0/L1/L2 链路已通，L3 反馈闭环还没开」。**
 L0 的自证能力甚至比四家更严（别人靠类型/插件，我们靠门）；R-B1 把 L1
-从「没验过」变成「只差一把真钥匙」。真正该慌、且**唯一靠努力补不上的**
-是 L2/L3——必须要一把真 key + 真人拿真任务来跑。
+从「没验过」变成「只差一把真钥匙」；R-B2 用户递来真端点后，L2 从
+「未验证」变成「两个真模型 + 真工具写盘 + 五面 verify 全绿」的一次性实证。
+**仍然诚实的边界**：这是一次手工验证，不是每天真人真任务的产品化使用；
+L3（据真实反馈决定下一刀）仍**未启动**。真正该慌的不再是「能不能跑」，
+而是「有没有持续的真实使用」。
 
 ### 7.3 明确不比 / 明确要补
 
@@ -253,15 +256,54 @@ L0 的自证能力甚至比四家更严（别人靠类型/插件，我们靠门�
 - **不抄** 四家的隐式状态机与巨石前端（§3 共同伤病）；保留本仓
   CONTRACT + 失败优先 + 负控 + 单源纪律（这是 Pascal 单体唯一能赢的维度）。
 - **要补**（按价值排序，均需真实使用暴露问题才做，不预先摊半成品）：
-  1. **一把真 key + 一条真人真任务**：把 L2 从「未证明」变成「跑过」。
-     这是 0.2 的唯一入口，不是又一个门。
+  1. **L3：持续的真实使用反馈闭环**（R-B2 后唯一入口）：把「一次性手工
+     L2 验证」变成「真人每天拿真任务跑、据反馈定下一刀」。L2 链路已通，
+     不再需要「补一个门」，需要的是真实使用本身。
   2. **sans-IO 前端边界**（§4 高地②）：拆 `tui.session.editor.pas` 6217 行
      上帝对象——但只在真实使用证明它碍事时做。
   3. **统一扩展 contributor + 错误决策表**（§4 高地③）：同上。
 
 ### 7.4 可对外说的一句话
 
-> code888 目前是「L0 自证强、L1 真 wire 已验、L2 真模型待一把钥匙」的
-> Pascal 单体 agent。它不靠 Rust/Effect 类型系统兜底，靠**可执行门**证明
-> 不变量；这条路线在 L0/L1 已被证据支持，L2 的诚实状态是「未验证」而非
-> 「做不到」。**把「未验证」说成「已做到」才是真没底气。**
+> code888 目前是「L0 自证强、L1 真 wire 已验、L2 真模型真工具写盘已手工
+> 证明、L3 持续反馈闭环未启动」的 Pascal 单体 agent。它不靠 Rust/Effect
+> 类型系统兜底，靠**可执行门**证明不变量；L2 已从「未验证」跨到「跑过」，
+> 但**一次性手工 ≠ 每天真人真任务**——把这两者混为一谈才是真没底气。
+
+
+### 7.5 R-B2 — L2 手工验证（2026-11-10，用户提供真端点）
+
+用户在 opencode 里用的端点配置（`@ai-sdk/openai-compatible`）可直接映射到
+code888 既有装配键，零产品代码改动：
+
+| opencode 配置 | code888 装配 |
+|---|---|
+| `baseURL: https://api.888933.xyz/v1` | `CODE888_OPENAI_BASE_URL` |
+| `apiKey` | `CODE888_OPENAI_API_KEY` |
+| `models: hy4free / glm-5.3-flash / deepseek-v4.1-flash / minimax-m3.1-flash` | `CODE888_OPENAI_MODEL` |
+| `variants.low/high/max → reasoningEffort` | `--effort low\|medium\|high`（`WithReasoningEffortRaw`） |
+
+**实证（四步，全 RC=0）**：
+
+1. `/v1/models` 真 HTTPS `HTTP=200`，端点返回 5 个模型（含 `hy4free` / `glm-5.3-flash`）。
+2. `analyze --local --provider openai_compat --model hy4free --effort low "Reply with exactly one word: PONG"`
+   → stdout `PONG` + `[OpenSSL] SSL Context created`（**真 LLM 真回复**，非 fake/replay/mock）。
+3. 同配置 `--tools --profile full-access`，真模型发 `WriteFile` → 事件轨
+   `tool_result ok=True "written 17 bytes"` → 工作区真文件 `PROOF.txt = REAL_LLM_DID_THIS` → 模型收结果回 `DONE`。
+4. 交叉：换 `glm-5.3-flash` + `--effort high` → 真发 `WriteFile` →
+   `tool_result ok=True "written 14 bytes"` → `L2_GLM.txt = GLM_REAL_WRITE`；
+   真 LLM 会话 `session verify ok=TRUE events=14 messages=4 errors=0 warnings=0`
+   （flightrec headers 2 条验过、journal 2 行全 valid）——五面自证在真实流上同样成立。
+
+**纪律与边界**：
+
+- **公网 LLM 不进 CI**：AGENTS.md 明令「默认公网 LLM 当 CI 门测」为禁止项；
+  本验证是一次性手工，不挂 `make test` / 发布门 / 任何常驻门，不改任何门脚本。
+- **零 key 落盘**：key 只经 env 传入、落在 `~/.cache/gotmp/opencode/cb.key`（0600），
+  仓库 `git grep` 确认无该 key 痕迹；端点 URL 在并发 writer 的历史文档里早已出现过
+  （`docs/tui/remediation.md:3024` 的 502 记录），不含 key。**用户已把 key 明文贴进对话，
+  用后建议轮换。**
+- **产物清理**：验证写出的 `PROOF.txt` / `L2_GLM.txt` 等未跟踪文件已即时 `rm`，
+  工作台 `git status --porcelain` 保持空。
+- **诚实定性**：L2 = 「链路已通 + 一次性手工跑过」；**不是**「产品化每日真实使用」。
+  L3 才是与四家真正的差距所在。

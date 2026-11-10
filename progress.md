@@ -16207,3 +16207,23 @@
   - **R-B1 新门在发布门内真跑到**（8135 `python3 scripts/check_real_llm_wire.py` → 8136 `PASS [POS]` 3 次真 HTTP + Bearer/JSON + `WriteFile` 真写 `REAL_LLM_WROTE_THIS` / 8137 `PASS [NEG1]` 纯文本不写 / 8138 `PASS [NEG2]` deny 不写 / 8139 `PASS [NEG3]` 缺 key 零 HTTP / 8140 门 PASS）；R-A5 正向门（8131-8133）同绿。首次补跑因 smoke-tui 先红停链、没跑到新门的缺口，本次补齐。
 - 结论：`FULL=1 make release-check` **RC=0 / PASS**，包逐字节可复现，R-B1 新门在完整发布门内真跑到并全绿；首次 RC=2 的 flaky 判读被隔离复跑绿 + 本次干净 PASS 双重证实。构建产物 `build/logs/tui-load-bench.txt` 已还原（不提交），工作台干净，`v0.1.0` tag 仍指 `40af81d7`。ROADMAP §0 工作台行已由「待重跑」更新为 PASS。
 - 下一步（不变）：**L2 唯一入口**——一把真 `CODE888_*_API_KEY` + 真人真编码任务，据真实反馈决定下一刀；不预先摊半成品。
+
+## R-B2 — L2 真模型手工验证（2026-11-10，用户提供真端点）
+
+- 时间：2026-11-10 08:28 – 08:34（+0800）
+- 目标：用户在 opencode 用的 OpenAI 兼容端点配置（`@ai-sdk/openai-compatible` / `https://api.888933.xyz/v1` / key / 4 模型 / low·high·max reasoningEffort）递到手里，正好是 R-B1 §7 说的「L2 差的那把钥匙」。把它映射到 code888 既有装配键，做**第一次真 LLM 真任务验证**，把 §7「L2 未验证」如实跨到「一次性手工跑过」。
+- 改动：**零产品代码改动、零门脚本改动、零 key 落盘**。只更新文档（`docs/ARCHITECTURE-BENCHMARK.md` §7 的 L2 行 / 7.2 / 7.3 / 7.4 + 新增 §7.5；`docs/plans/ROADMAP.md` §0；`progress.md` 本轮）。
+- 映射（opencode → code888 既有）：`baseURL` → `CODE888_OPENAI_BASE_URL`；`apiKey` → `CODE888_OPENAI_API_KEY`；`models` → `CODE888_OPENAI_MODEL`；`variants.low/high/max → reasoningEffort` → `--effort low|medium|high`（`WithReasoningEffortRaw`）。
+- 验证（证据 `~/.cache/gotmp/opencode/cb-l2-*.out`，key 存 `~/.cache/gotmp/opencode/cb.key` 0600，不用 echo 不回显）：
+  1. `curl /v1/models` 真 HTTPS **HTTP=200**，返回 5 模型（含 `hy4free` / `glm-5.3-flash` / `deepseek-v4.1-flash` / `minimax-m3.1-flash` / `hy3`）。
+  2. `analyze --local --provider openai_compat --model hy4free --effort low "Reply with exactly one word: PONG"` → **RC=0 stdout `PONG`** + `[OpenSSL] SSL Context created`（真 LLM 真回复，非 fake/replay/mock）。
+  3. 同配置 `--tools --profile full-access` 让真模型写文件 → 事件轨 `tool_use WriteFile` → `tool_result ok=True "written 17 bytes"` → 工作区真文件 `PROOF.txt = REAL_LLM_DID_THIS` → 模型收结果回 `DONE`。
+  4. 交叉 `glm-5.3-flash` + `--effort high` → 真发 `WriteFile` → `tool_result ok=True "written 14 bytes"` → `L2_GLM.txt = GLM_REAL_WRITE`；真 LLM 会话 **`session verify ok=TRUE events=14 messages=4 errors=0 warnings=0`**（flightrec headers 2 验过、journal 2 行全 valid）——五面自证在真实模型流上同样成立。
+  5. 两个模型各钉死 tool_use + tool_ok（不只信模型嘴说 DONE）：`hy4free` 与 `glm-5.3-flash` 均 `tool_use=1 tool_ok=1`。
+- 纪律与边界：
+  - **公网 LLM 不进 CI**（AGENTS.md 禁止「默认公网 LLM 当 CI 门测」）：本验证一次性手工，不挂 `make test` / 发布门 / 任何常驻门。
+  - **零 key 落盘**：仅经 env 传入 + 缓存目录 0600 文件；`git grep` 确认仓库无该 key。端点 URL 在 `docs/tui/remediation.md:3024`（并发 writer 历史 502 记录）早已出现、不含 key。**用户已把 key 明文贴进对话，用后建议轮换**。
+  - **产物清理**：`PROOF.txt` / `L2_GLM.txt` 等未跟踪文件即时 `rm`，工作台 `git status --porcelain` 空。
+  - **诚实定性**：L2 = 「链路已通 + 一次性手工跑过」，**不是**「产品化每日真实使用」；L3（据真实反馈定下一刀）仍**未启动**，这才是与四家真正差距。§7.4 据此改写，不把一次性手工吹成日常产品化。
+- 结论：`docs/ARCHITECTURE-BENCHMARK.md` §7 的「L2 未验证」已作废并更新为 R-B2 实证；ROADMAP §0 当前轮/最近5刀/下一刀/北极星行同步为「L2 已跨、L3 唯一入口」。`v0.1.0` tag 不动。
+- 下一步：**L3** —— 真人每天拿真任务跑、据真实反馈决定下一刀；不再补门、不预先摊半成品。
