@@ -16248,3 +16248,14 @@
   - `make code888` RC=0；py_compile / diff --check / docs-check 全绿。
 - 结论：「下次自己拿出来用」达成——用户级配置一次写好，新会话零 env 直接跑真 LLM，密钥不出本机、不进仓库、不进日志。四家对照（配置持久化 + 凭据分离）已入 provider CONTRACT §9.4 / PLAN §0。`v0.1.0` tag 不动。
 - 下一步：刀 5 收口（`FULL=1 make check` / `FULL=1 make release-check` 对应最终 HEAD + 提交），随后转 L3 持续真实使用反馈闭环。
+
+### R-B3 收尾轮（完）— 发布门 PASS（2026-11-10 10:27）
+
+- 时间：开始 2026-11-10 09:40，结束 2026-11-10 10:27（+0800）
+- 目标：刀 5 收口，拿「R-B3 新门在完整发布门里真跑到 + 包可复现」的最后证据。
+- 验证（`~/.cache/gotmp/opencode/rb3-release-FINAL.log`，9998 行）：
+  - `BASELINE_HEAD=87952bc6…` = `END_HEAD=87952bc6…`（**无漂移，基线有效**）；`RELEASE_RC=0`；`LOAD_START≈3.6` → `LOAD_END≈1.4`（低负载窗口，无 flaky）。
+  - `release-check: PASS`：entry build warning-free / version+help 双跑一致（74 行）/ check-modules / docs-check / install-path smoke / PREFIX·DESTDIR stage / package payload version / **package reproducible byte-identical sha256 `babb6511facc99df57d100925af9b2e9087a1dc55c921de3f00e733d96ab14c2`** / `core tree clean` / `core worktree list stable (43 entries)` / install DESTDIR staging double-run / package reproducible，全 `ok`。
+  - **R-B3 新门在发布门内真跑到**（9962 `python3 scripts/check_provider_config_wire.py` → 9963 `PASS [POS]` 零 env 自动装配 + 1 次真 HTTP + Bearer/JSON + `RB3_CONFIG_AUTO_OK` / 9964 `PASS [NEG1]` 0644 拒 + 零 HTTP / 9965 `PASS [NEG2]` 无配置 fail-closed + 零 HTTP）；R-A5 正向门（9953-9954）、R-B1 真 wire 门（9958-9959）同绿。
+- 结论：R-B3 五刀全部完成、0.2 本阶段收口。`FULL=1 make release-check` RC=0/PASS 对应最终 HEAD，包逐字节可复现。构建产物 `build/logs/tui-load-bench.txt` 已还原（不提交），`v0.1.0` tag 仍指 `40af81d7`。§7 完成度盘点已更新为「L2 已实证且配置化、L3 仍未启动」（ARCHITECTURE-BENCHMARK §7.1/7.2/7.3/7.4 + 新 §7.6）；PLAN 刀 5 标 DONE；ROADMAP §0 当前轮/工作台/最近5刀/下一刀同步。
+- 下一步：**L3 持续真实使用反馈闭环** —— 真人每天拿真任务跑真 LLM、据反馈定下一刀；不预先摊 §4 高地②③ 半成品。

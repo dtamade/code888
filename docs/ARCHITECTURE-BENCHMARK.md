@@ -232,20 +232,21 @@ sans-IO 前端、性能预算门，全部用 Pascal 单体的纪律（CONTRACT +
 
 ### 7.1 四个层次，逐层说实话
 
-| 层 | 四家状态 | code888 状态（2026-11-10 L2 手工验证后） | 证据 |
+| 层 | 四家状态 | code888 状态（2026-11-10 R-B3 后） | 证据 |
 |---|---|---|---|
 | **L0 工程自证**（构建/门/发布/一致性） | 各家有 CI，但**没有**「五面 verify + 崩溃矩阵 + 逐字节可复现发布包 + 失败优先负控」合成一张可执行验收网 | **已具备，且是强项** | `FULL=1 make release-check` RC=0/PASS；`session verify` 五面对账；`session replay --verify` 确定性重放；R911 真 SIGKILL 四阶段崩溃矩阵；发布包 sha256 逐字节可复现 |
 | **L1 真 provider 适配器**（HTTP/SSE/鉴权/错误分类） | 生产默认路径 | **R-B1 已用本地 mock 证明可跑**：真 `openai_compat` 适配器 → 真 HTTP POST `/v1/chat/completions`（Bearer + JSON）→ 真 SSE `tool_calls` 分片解析 → 真折叠 → 工具真写盘 | `scripts/check_real_llm_wire.py`：POS + 3 负控全绿；3 次真 HTTP 请求、头正确、`WriteFile` 真写 `PROOF.txt` |
-| **L2 真模型智能**（真 LLM 完成真编码任务） | 四家的日常 | **2026-11-10 已一次性手工验证（R-B2）**：用户提供 OpenAI 兼容真端点 + key，code888 经真 HTTPS 出站驱动**两个真模型**（`hy4free` / `glm-5.3-flash`，含 `--effort low/high`）发 `tool_use` → 工具面真执行 → 真写盘 `REAL_LLM_DID_THIS` / `GLM_REAL_WRITE`；真 LLM 会话 `session verify ok=TRUE errors=0 warnings=0`。**边界**：一次性手工、非 CI 门、非真人开放编码任务；key 不落仓库、用后建议轮换 | `~/.cache/gotmp/opencode/cb-l2-*.out`（PONG / DONE / tool_result `written N bytes` / 五面 verify）；见 §7.5 |
+| **L2 真模型智能**（真 LLM 完成真编码任务） | 四家的日常 | **2026-11-10 已实证 + 配置化（R-B2 + R-B3）**：用户提供 OpenAI 兼容真端点 + key，code888 经真 HTTPS 出站驱动**两个真模型**（`hy4free` / `glm-5.3-flash`，含 `--effort low/high`）发 `tool_use` → 工具面真执行 → 真写盘 `REAL_LLM_DID_THIS` / `GLM_REAL_WRITE`；真 LLM 会话 `session verify ok=TRUE errors=0 warnings=0`。**R-B3** 再把端点/凭据持久化为用户级 `config.toml` + `key_file`(0600)（配置只存路径、凭据分离），**全新 HOME 零 env 自动装配**、真 HTTPS 端点回 `READY`。**边界**：链路已通且配置化，但仍是人工触发的验证/按需调用，非「每天真人真任务」的产品化日常；key 不落仓库、用后建议轮换 | `~/.cache/gotmp/opencode/cb-l2-*.out`（PONG / DONE / tool_result / 五面 verify）；`scripts/check_provider_config_wire.py` 三腿 + 真机 `READY`；见 §7.5 / §7.6 |
 | **L3 真实使用反馈闭环**（据用户反馈决定下一刀） | 四家的产品迭代机制 | **未启动**。0.2 之前所有「下一刀」由内部台账驱动，非外部用户反馈 | ROADMAP §0 明确「不再产生修门→台账→BLOCKED 打磨轮次」 |
 
 ### 7.2 一句话结论
 
-**code888 不是「比四家差一个架构」，是「L0/L1/L2 链路已通，L3 反馈闭环还没开」。**
+**code888 不是「比四家差一个架构」，是「L0/L1/L2 链路已通且配置化，L3 反馈闭环还没开」。**
 L0 的自证能力甚至比四家更严（别人靠类型/插件，我们靠门）；R-B1 把 L1
 从「没验过」变成「只差一把真钥匙」；R-B2 用户递来真端点后，L2 从
-「未验证」变成「两个真模型 + 真工具写盘 + 五面 verify 全绿」的一次性实证。
-**仍然诚实的边界**：这是一次手工验证，不是每天真人真任务的产品化使用；
+「未验证」变成「两个真模型 + 真工具写盘 + 五面 verify 全绿」的一次性实证；
+R-B3 再把它变成「配置一次、下次零 env 自动用」的产品化能力。
+**仍然诚实的边界**：这不是每天真人真任务的产品化使用；
 L3（据真实反馈决定下一刀）仍**未启动**。真正该慌的不再是「能不能跑」，
 而是「有没有持续的真实使用」。
 
@@ -256,19 +257,20 @@ L3（据真实反馈决定下一刀）仍**未启动**。真正该慌的不再�
 - **不抄** 四家的隐式状态机与巨石前端（§3 共同伤病）；保留本仓
   CONTRACT + 失败优先 + 负控 + 单源纪律（这是 Pascal 单体唯一能赢的维度）。
 - **要补**（按价值排序，均需真实使用暴露问题才做，不预先摊半成品）：
-  1. **L3：持续的真实使用反馈闭环**（R-B2 后唯一入口）：把「一次性手工
-     L2 验证」变成「真人每天拿真任务跑、据反馈定下一刀」。L2 链路已通，
-     不再需要「补一个门」，需要的是真实使用本身。
+  1. **L3：持续的真实使用反馈闭环**（R-B2/R-B3 后唯一入口）：L2 链路已通
+     且配置化自动装配，不再需要补门或补装配；需要的是真人每天拿真任务跑、
+     据反馈定下一刀。
   2. **sans-IO 前端边界**（§4 高地②）：拆 `tui.session.editor.pas` 6217 行
      上帝对象——但只在真实使用证明它碍事时做。
   3. **统一扩展 contributor + 错误决策表**（§4 高地③）：同上。
 
 ### 7.4 可对外说的一句话
 
-> code888 目前是「L0 自证强、L1 真 wire 已验、L2 真模型真工具写盘已手工
-> 证明、L3 持续反馈闭环未启动」的 Pascal 单体 agent。它不靠 Rust/Effect
-> 类型系统兜底，靠**可执行门**证明不变量；L2 已从「未验证」跨到「跑过」，
-> 但**一次性手工 ≠ 每天真人真任务**——把这两者混为一谈才是真没底气。
+> code888 目前是「L0 自证强、L1 真 wire 已验、L2 真模型真工具写盘已实证
+> 且配置化自动装配、L3 持续反馈闭环未启动」的 Pascal 单体 agent。它不靠
+> Rust/Effect 类型系统兜底，靠**可执行门**证明不变量；L2 已从「未验证」
+> 跨到「跑过 + 下次自动用」，但**按需调用 ≠ 每天真人真任务**——把这两者
+> 混为一谈才是真没底气。
 
 
 ### 7.5 R-B2 — L2 手工验证（2026-11-10，用户提供真端点）
@@ -307,3 +309,29 @@ code888 既有装配键，零产品代码改动：
   工作台 `git status --porcelain` 保持空。
 - **诚实定性**：L2 = 「链路已通 + 一次性手工跑过」；**不是**「产品化每日真实使用」。
   L3 才是与四家真正的差距所在。
+
+
+### 7.6 R-B3 — 配置化自动装配（2026-11-10，用户「存好来 下次自动用」）
+
+R-B2 之后用户要求：端点/key 存好、下次不要问、给完整规划、全权开发。
+R-B3 把「每次 export 一堆 env」升级为产品化持久化，规划单源
+[`docs/plans/PLAN-0.2-provider-config.md`](plans/PLAN-0.2-provider-config.md)。
+
+- **四家对照**：借 opencode `opencode.jsonc` provider 段 + `auth.json` /
+  codex `config.toml` `[model_providers.*]` 的 `base_url` + `env_key`
+  的「配置持久化端点/模型、凭据与配置分离、只存路径不存密钥」共识；
+  grok-build / dsh 同为 config+独立凭据。**拒绝** JSON schema/codegen、
+  多 provider 表、blanket `provider.*` 白名单（本仓 TOML 层链已单源）。
+- **五刀落地**（按模块串行，零 core 反哺）：`provider.assemble`
+  `SetOpenAIProviderConfig` + `ConfigEnv` 单源 → `config` 三键 +
+  `key_file` 禁项目层 → `cli` 启动期 `ApplyProviderConfig`（0600 校验、
+  fail-closed 退出 3）→ 端到端门 `check_provider_config_wire.py` 三腿 →
+  文档/重门收口。契约见 `docs/provider/CONTRACT.md` §9.4。
+- **验收**：全新 HOME、剥掉全部 `CODE888_*` env、只放 `config.toml` +
+  `key_file`(0600) → 真 HTTPS 端点回 `READY`；0644 → 退出 3 + 零 HTTP。
+  `FULL=1 make release-check` RC=0/PASS（基线 `87952bc6`，包 sha256
+  `babb6511…` 逐字节可复现），发布门内 `check_provider_config_wire.py`
+  三腿真跑到且全绿。
+- **诚实边界**：配置化的是「自动装配能力」，不是「真模型智能」或「每日
+  真实使用」。L3 仍是与四家真正的差距；公网 LLM 不进 CI（AGENTS.md 禁令），
+  门全用本地 mock + dummy key。
