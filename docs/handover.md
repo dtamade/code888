@@ -3,6 +3,28 @@
 > ⓘ **非进度权威**：状态以 [`plans/ROADMAP.md`](plans/ROADMAP.md) §1.3 / §8 为准，本文件可能滞后。
 > 下一会话从这里继续。本文件只回答「现在在哪、最近做了什么、下一步做什么、有什么坑」。
 
+## 0. 会话恢复硬信息（R-B3，2026-11-10）：真 LLM 凭据与 0.2 计划
+
+**新会话不用问用户要端点/key，直接读这里：**
+
+- 用户在 opencode 用的端点：`https://api.888933.xyz/v1`（OpenAI 兼容），模型
+  `hy4free` / `glm-5.3-flash` / `deepseek-v4.1-flash` / `minimax-m3.1-flash`。
+- **凭据已存本机**（不进仓库、0600）：`~/.code888/provider.key`（密钥）、
+  `~/.code888/config.toml`（**已接入 R-B3 自动装配通路**：`provider.base_url` /
+  `provider.key_file` / `provider.model` / `provider.stream`）。
+  ⚠️ 该 key 曾明文贴进对话，建议用户轮换。
+- **零 env 直接用（产品化，R-B3 已落地）**：全新 HOME 只放上面两份文件，
+  `code888 analyze --local --provider openai_compat "…"` 自动装配真端点、回真
+  LLM 文本；无需 export 任何 `CODE888_OPENAI_*`。`provider.key_file` 权限非
+  0600 → 退出 3 具名拒、零网络。旧 env 直用法仍兼容（`~/.code888/provider.env`
+  保留，`set -a; . ~/.code888/provider.env; set +a` + 从 provider.key 读 key）。
+- **0.2 完整规划单源**：[`plans/PLAN-0.2-provider-config.md`](plans/PLAN-0.2-provider-config.md)
+  （5 刀：让 config/key_file 自动装配、无需每次 export）。ROADMAP §0 是活表。
+- **L2 已实证**（R-B2）：两个真模型发 `tool_use` → `WriteFile` 真写盘 →
+  五面 `session verify ok=TRUE errors=0`；分层盘点见
+  [`ARCHITECTURE-BENCHMARK.md`](ARCHITECTURE-BENCHMARK.md) §7。
+- **纪律**：公网 LLM 不进 CI 门（AGENTS.md）；验证产物即时清理；`v0.1.0` tag 不动。
+
 ## 1. 现在在哪
 
 - **代码骨架 P1+P2 已竖切打通**：protocol → session → provider（含多轮 tool 原生 wire）→ runtime → cli 全链可跑

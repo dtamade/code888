@@ -178,6 +178,7 @@ code888.cli.support	code888.cli.base	baseline	-
 code888.cli.support	code888.cli.format	baseline	-
 code888.cli.support	code888.cli.parse	baseline	-
 code888.cli.support	code888.config	baseline	-
+code888.cli.support	code888.provider.assemble	R-B3 config→装配注入（ApplyProviderConfig 调 SetOpenAIProviderConfig）	-
 code888.cli.support	code888.runtime	baseline	-
 code888.cli.support	code888.runtime.env	baseline	-
 code888.cli.support	code888.server.facade	baseline	-

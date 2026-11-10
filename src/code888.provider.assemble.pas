@@ -47,6 +47,17 @@ function CanonicalProviderName(const AName: string): string;
   anthropic key → openai key（responses opt-in）→ fake；只读 env，
   不构造实例。TUI 记录/漂移对比与默认装配共用此判定，改优先级只改一处。） }
 function ConfiguredProviderName: string;
+{ R-B3 刀 1：启动期一次注入 config 层的 provider 值（配置/凭据分离）。
+  cli 在 TConfig.Create 之后、任何子命令分发之前调用一次；本单元零 IO
+  （key_file 读取归 config/cli 层），只存模块级单值，装配期只读。
+  优先级（单源，见实现 ConfigEnv）：注入值 > env > 缺省；注入空串 =
+  逐字回落 env/缺省，旧行为零变。仅窄管 openai 系 4 键（用户端点），
+  其余 vendor env 原样透传，不引入第二套配置框架。 }
+procedure SetOpenAIProviderConfig(const ABaseURL, AAPIKey, AModel,
+  AStream: string);
+{ 门测/排错用：读回最近一次注入的生效值（空 = 未注入）。纯只读。 }
+function InjectedOpenAIConfig(out ABaseURL, AAPIKey, AModel,
+  AStream: string): Boolean;
 { B193: 会话记录 vs 当前生效 provider 对比（CompareResumeExecContext 同形：
   未记录 '' → 恒一致不打扰；一致 → True 空 note；漂移 → False + 双值 note，
   warn-and-adopt 由调用方记录/展示）。 }
@@ -147,6 +158,61 @@ uses
   code888.provider.openai,
   code888.provider.responses;
 
+{ R-B3 刀 1：注入值单源（进程级单值、启动期一次写、装配期只读；
+  与 R-A5 GDaemonProviderName 同形同生命周期，无运行期写竞争）。 }
+var
+  GInjectBaseURL: string = '';
+  GInjectAPIKey: string = '';
+  GInjectModel: string = '';
+  GInjectStream: string = '';
+  GInjected: Boolean = False;
+
+{ 装配 env 读取唯一入口：注入值（非空）> env > 空。非 OPENAI_* 键原样
+  透传 GetEnv（其余 vendor 零影响）。按字段回落而非整体注入标志——
+  只注入部分字段时，其余字段仍逐字沿用 env/缺省，旧行为零变。
+  所有原 GetEnv 调用点必须走本函数，否则「有 config 无 env」会漏判
+  默认装配（ConfiguredProviderName）。 }
+function ConfigEnv(const AEnvName: string): string;
+var
+  V: string;
+begin
+  if GInjected then
+  begin
+    V := '';
+    if AEnvName = 'CODE888_OPENAI_BASE_URL' then
+      V := GInjectBaseURL
+    else if AEnvName = 'CODE888_OPENAI_API_KEY' then
+      V := GInjectAPIKey
+    else if AEnvName = 'CODE888_OPENAI_MODEL' then
+      V := GInjectModel
+    else if AEnvName = 'CODE888_OPENAI_STREAM' then
+      V := GInjectStream;
+    if V <> '' then
+      Exit(V);
+  end;
+  Result := GetEnv(AEnvName);
+end;
+
+procedure SetOpenAIProviderConfig(const ABaseURL, AAPIKey, AModel,
+  AStream: string);
+begin
+  GInjectBaseURL := ABaseURL;
+  GInjectAPIKey := AAPIKey;
+  GInjectModel := AModel;
+  GInjectStream := AStream;
+  GInjected := True;
+end;
+
+function InjectedOpenAIConfig(out ABaseURL, AAPIKey, AModel,
+  AStream: string): Boolean;
+begin
+  ABaseURL := GInjectBaseURL;
+  AAPIKey := GInjectAPIKey;
+  AModel := GInjectModel;
+  AStream := GInjectStream;
+  Result := GInjected;
+end;
+
 { B186 前向：family 装配单源（定义在后，默认与命名装配共用） }
 function TryAssembleAnthropic(out AProv: TLLMProvider): Boolean; forward;
 function TryAssembleOpenAI(out AProv: TLLMProvider; AResponses: Boolean): Boolean; forward;
@@ -188,10 +254,10 @@ function TryAssembleAnthropic(out AProv: TLLMProvider): Boolean;
 var
   Key, Model, Base: string;
 begin
-  Key := GetEnv('CODE888_CLAUDE_API_KEY');
+  Key := ConfigEnv('CODE888_CLAUDE_API_KEY');
   if Key = '' then
     Exit(False);
-  Model := GetEnv('CODE888_CLAUDE_MODEL');
+  Model := ConfigEnv('CODE888_CLAUDE_MODEL');
   if Model = '' then
     Model := CODE888_PROVIDER_DEFAULT_CLAUDE_MODEL;
   EnsureAnthropicMessagesRegistered(Model);
@@ -200,11 +266,11 @@ begin
   AProv.SetKeyEnvName('CODE888_CLAUDE_API_KEY');
   { transport 注入点在具体类（基类只管 key/baseurl）；装配层类型受控 }
   (AProv as TAnthropicMessagesProvider).SetTransport(DefaultLLMTransport);
-  Base := GetEnv('CODE888_CLAUDE_BASE_URL');
+  Base := ConfigEnv('CODE888_CLAUDE_BASE_URL');
   if Base <> '' then
     AProv.SetBaseURL(Base);
   { K64 真流式开关：CODE888_CLAUDE_STREAM=1 → SSE 活流出站（边读边解） }
-  if GetEnv('CODE888_CLAUDE_STREAM') = '1' then
+  if ConfigEnv('CODE888_CLAUDE_STREAM') = '1' then
     (AProv as TAnthropicMessagesProvider).SetStream(True);
   Result := True;
 end;
@@ -215,10 +281,10 @@ function TryAssembleOpenAI(out AProv: TLLMProvider; AResponses: Boolean): Boolea
 var
   Key, Model, Base: string;
 begin
-  Key := GetEnv('CODE888_OPENAI_API_KEY');
+  Key := ConfigEnv('CODE888_OPENAI_API_KEY');
   if Key = '' then
     Exit(False);
-  Model := GetEnv('CODE888_OPENAI_MODEL');
+  Model := ConfigEnv('CODE888_OPENAI_MODEL');
   if Model = '' then
     Model := CODE888_PROVIDER_DEFAULT_OPENAI_MODEL;
   if AResponses then
@@ -228,7 +294,7 @@ begin
     AProv.SetAPIKey(Key);
     AProv.SetKeyEnvName('CODE888_OPENAI_API_KEY');
     (AProv as TResponsesProvider).SetTransport(DefaultLLMTransport);
-    Base := GetEnv('CODE888_OPENAI_BASE_URL');
+    Base := ConfigEnv('CODE888_OPENAI_BASE_URL');
     if Base <> '' then
       AProv.SetBaseURL(Base);
     Exit(True);
@@ -238,11 +304,11 @@ begin
   AProv.SetAPIKey(Key);
   AProv.SetKeyEnvName('CODE888_OPENAI_API_KEY');
   (AProv as TOpenAICompatProvider).SetTransport(DefaultLLMTransport);
-  Base := GetEnv('CODE888_OPENAI_BASE_URL');
+  Base := ConfigEnv('CODE888_OPENAI_BASE_URL');
   if Base <> '' then
     AProv.SetBaseURL(Base);
   { K63 真流式开关：CODE888_OPENAI_STREAM=1 → SSE 活流出站（边读边解） }
-  if GetEnv('CODE888_OPENAI_STREAM') = '1' then
+  if ConfigEnv('CODE888_OPENAI_STREAM') = '1' then
     (AProv as TOpenAICompatProvider).SetStream(True);
   Result := True;
 end;
@@ -257,10 +323,10 @@ var
   Key, Model, Base: string;
   P: TOpenAICompatProvider;
 begin
-  Key := GetEnv('CODE888_GEMINI_API_KEY');
+  Key := ConfigEnv('CODE888_GEMINI_API_KEY');
   if Key = '' then
     Exit(False);
-  Model := GetEnv('CODE888_GEMINI_MODEL');
+  Model := ConfigEnv('CODE888_GEMINI_MODEL');
   if Model = '' then
     Model := CODE888_PROVIDER_DEFAULT_GEMINI_MODEL;
   if not ProviderRegistered('gemini') then
@@ -273,10 +339,10 @@ begin
   AProv.SetAPIKey(Key);
   AProv.SetKeyEnvName('CODE888_GEMINI_API_KEY');
   (AProv as TOpenAICompatProvider).SetTransport(DefaultLLMTransport);
-  Base := GetEnv('CODE888_GEMINI_BASE_URL');
+  Base := ConfigEnv('CODE888_GEMINI_BASE_URL');
   if Base <> '' then
     AProv.SetBaseURL(Base);
-  if GetEnv('CODE888_GEMINI_STREAM') = '1' then
+  if ConfigEnv('CODE888_GEMINI_STREAM') = '1' then
     (AProv as TOpenAICompatProvider).SetStream(True);
   Result := True;
 end;
@@ -288,10 +354,10 @@ function TryAssembleGrok(out AProv: TLLMProvider): Boolean;
 var
   Key, Model, Base: string;
 begin
-  Key := GetEnv('CODE888_GROK_API_KEY');
+  Key := ConfigEnv('CODE888_GROK_API_KEY');
   if Key = '' then
     Exit(False);
-  Model := GetEnv('CODE888_GROK_MODEL');
+  Model := ConfigEnv('CODE888_GROK_MODEL');
   if Model = '' then
     Model := CODE888_PROVIDER_DEFAULT_GROK_MODEL;
   EnsureGrokRegistered(Model);
@@ -299,10 +365,10 @@ begin
   AProv.SetAPIKey(Key);
   AProv.SetKeyEnvName('CODE888_GROK_API_KEY');
   (AProv as TGrokProvider).SetTransport(DefaultLLMTransport);
-  Base := GetEnv('CODE888_GROK_BASE_URL');
+  Base := ConfigEnv('CODE888_GROK_BASE_URL');
   if Base <> '' then
     AProv.SetBaseURL(Base);
-  if GetEnv('CODE888_GROK_STREAM') = '1' then
+  if ConfigEnv('CODE888_GROK_STREAM') = '1' then
     (AProv as TGrokProvider).SetStream(True);
   Result := True;
 end;
@@ -319,15 +385,15 @@ end;
   改序只改此一处）；只读 env，不注册不构造。 }
 function ConfiguredProviderName: string;
 begin
-  if GetEnv('CODE888_CLAUDE_API_KEY') <> '' then
+  if ConfigEnv('CODE888_CLAUDE_API_KEY') <> '' then
     Exit('anthropic');
-  if GetEnv('CODE888_GEMINI_API_KEY') <> '' then
+  if ConfigEnv('CODE888_GEMINI_API_KEY') <> '' then
     Exit('gemini');
-  if GetEnv('CODE888_GROK_API_KEY') <> '' then
+  if ConfigEnv('CODE888_GROK_API_KEY') <> '' then
     Exit('grok');
-  if GetEnv('CODE888_OPENAI_API_KEY') <> '' then
+  if ConfigEnv('CODE888_OPENAI_API_KEY') <> '' then
   begin
-    if LowerCase(GetEnv('CODE888_PROVIDER')) = 'openai_responses' then
+    if LowerCase(ConfigEnv('CODE888_PROVIDER')) = 'openai_responses' then
       Exit('openai_responses');
     Exit('openai_compat');
   end;

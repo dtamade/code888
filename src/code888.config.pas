@@ -32,6 +32,11 @@ type
 const
   kConfigKeyProviderModel = 'provider.model';
   kConfigKeyProviderEffort = 'provider.effort';
+  { R-B3 刀 2：用户级真 provider 配置（配置/凭据分离，借 codex env_key 语义）。
+    key_file 只存路径不存密钥，且禁项目层覆盖（防恶意项目改密钥路径）。 }
+  kConfigKeyProviderBaseURL = 'provider.base_url';
+  kConfigKeyProviderKeyFile = 'provider.key_file';
+  kConfigKeyProviderStream = 'provider.stream';
   kConfigKeyContextProjectInstructions = 'context.project_instructions';
   kConfigKeyContextMaxBytes = 'context.max_bytes';
   kConfigKeyMcpServers = 'mcp.servers';
@@ -367,9 +372,10 @@ begin
   Result := False;
 end;
 
-{ D4 项目层禁键表（精确六键）：信任档位 permission.profile /
+{ D4 项目层禁键表（R-B3 后精确七键）：信任档位 permission.profile /
   隔离 tools.sandbox + tools.sandbox_writable / 路由身份 model.small_provider /
-  信任根 hooks.tool_gate + hooks.trusted_sources。大小写不敏感精确匹配。 }
+  信任根 hooks.tool_gate + hooks.trusted_sources /
+  凭据路径 provider.key_file（防恶意项目把密钥路径指走）。大小写不敏感精确匹配。 }
 function ProjectLayerDeniedKey(const AKey: string): Boolean;
 var
   K: string;
@@ -377,7 +383,8 @@ begin
   K := LowerCase(Trim(AKey));
   Result := (K = 'permission.profile') or (K = 'tools.sandbox') or
     (K = 'tools.sandbox_writable') or (K = 'model.small_provider') or
-    (K = 'hooks.tool_gate') or (K = 'hooks.trusted_sources');
+    (K = 'hooks.tool_gate') or (K = 'hooks.trusted_sources') or
+    (K = 'provider.key_file');
 end;
 
 { L6 codeServer888 CONTRACT §19：hub/执行上限纯判定。无 IO、无 core 依赖；
@@ -1104,6 +1111,15 @@ begin
   AddStr(kConfigKeyProviderEffort, '',
     '推理强度（low/medium/high）；空 = 不上送。');
   SetEnum(kConfigKeyProviderEffort, ['', 'low', 'medium', 'high']);
+  { R-B3 刀 2：端点 / 凭据路径 / 活流开关。空 = 沿既有 env/装配缺省；
+    key_file 内容读取归 cli 层（本单元零 IO），只做路径形状校验。 }
+  AddStr(kConfigKeyProviderBaseURL, '',
+    'OpenAI 兼容端点 base URL（如 https://host/v1）；空 = 沿 env/缺省。');
+  AddStr(kConfigKeyProviderKeyFile, '',
+    'API key 文件路径（只存路径，不存密钥；须 0600，禁项目层覆盖）。');
+  AddStr(kConfigKeyProviderStream, '',
+    '活流出站开关（1=开）；空 = 沿 env/缺省。');
+  SetEnum(kConfigKeyProviderStream, ['', '0', '1']);
   AddBool(kConfigKeyContextProjectInstructions, 'true',
     '注入项目指令（root→cwd 的 AGENTS.md / CODE888.override.md）。');
   AddInt(kConfigKeyContextMaxBytes, 0, 1048576, '65536',

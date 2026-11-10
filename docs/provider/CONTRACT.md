@@ -454,3 +454,33 @@ end;
 > 对照：沿 §9.1 P2-129..133 收敛先例（本刀只立拒收文面前缀常量改字面拼形，不断言新语义，不另立对照）。
 
 - **门测**：`test_provider` 226/0/0 + `test_mapper_extend` 3/0/0。
+
+### 9.4 config → 装配注入（R-B3 刀 1，2026-11-10；§9.3 后追加，只增不改旧节）
+
+**为什么**：此前 `TryAssemble*` 只读 env（`GetEnv('CODE888_OPENAI_*')`），无参全局、
+拿不到 `TConfig`；「配一次、下次自动用」只能每次 export。四家（opencode
+`opencode.jsonc` provider 段 + auth.json / codex `config.toml`
+`[model_providers.*]` 的 base_url + env_key / grok-build·dsh config+独立凭据）
+共识 = 配置持久化端点/模型、凭据与配置分离。本刀补「配置→装配」通路。
+
+**不变量**
+
+- `SetOpenAIProviderConfig(ABaseURL, AAPIKey, AModel, AStream)`：启动期一次写
+  模块级单值，装配期只读（与 R-A5 `GDaemonProviderName` 同形同生命周期）。
+  `InjectedOpenAIConfig(...)` 只读回显，供门测/排错。
+- **`ConfigEnv(AEnvName)` 是装配 env 读取的唯一入口**：全部 22 处原 `GetEnv`
+  调用点统一走它（含 `ConfiguredProviderName` 的默认装配判定），否则「有
+  config 无 env」会漏判。优先级 = **注入非空值 > env > 缺省**；按字段回落
+  （只注入部分字段时其余逐字沿用 env/缺省），注入空串 = 旧行为零变。
+- 仅窄管 4 个 `CODE888_OPENAI_*` 键；其余 vendor env 原样透传，不引入第二套
+  配置框架、不开 blanket `provider.*` 白名单。
+- 装配层**零 IO**：key_file 读取/0600 校验归 cli.support（见 cli CONTRACT），
+  本单元只收已读好的字符串，守 provider→runtime/config 反向禁入。
+
+**门测**：`test_provider` `TestOpenAIConfigInjection`（249/0/0）——全字段注入
+驱动 `ConfiguredProviderName=openai_compat` + `BaseURL`/`APIKey` 取自注入；
+部分注入字段回落 env；全空注入 == 纯 env 行为。负控：把 setter 的
+`GInjected := True` 短路成 False → 门测精确红（248/1），还原转绿。
+
+**拒绝**：不抄 opencode 的 JSON schema/codegen、不抄 codex 的多 provider 表；
+本仓配置层已是 TOML 单源，只补「值注入」这一条缝。

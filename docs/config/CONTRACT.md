@@ -208,6 +208,9 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 |---|---|---|---|---|
 | `provider.model` | str | `""` | 任意模型名；空 = provider 缺省 | `CODE888_PROVIDER__MODEL` |
 | `provider.effort` | str | `""` | `""\|low\|medium\|high` | `CODE888_PROVIDER__EFFORT` |
+| `provider.base_url` | str | `""` | OpenAI 兼容端点 base URL（R-B3） | `CODE888_PROVIDER__BASE_URL` |
+| `provider.key_file` | str | `""` | key 文件路径（只存路径、0600、禁项目层） | `CODE888_PROVIDER__KEY_FILE` |
+| `provider.stream` | str | `""` | `""\|0\|1` 活流出站（R-B3） | `CODE888_PROVIDER__STREAM` |
 | `context.project_instructions` | bool | `true` | — | `CODE888_CONTEXT__PROJECT_INSTRUCTIONS` |
 | `context.max_bytes` | int | `65536` | 0..1048576 | `CODE888_CONTEXT__MAX_BYTES` |
 | `mcp.servers` | str | `""` | JSON 数组文本；空 = 未配置；项 `name/transport/command/args/env/allowlist` | `CODE888_MCP__SERVERS` |
@@ -243,6 +246,9 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 - 未知键：默认校验容忍（保持既有前进兼容），strict 校验（`Validate(schema, True)`）报错、CLI 退出码 3。
 - env 映射：`CODE888_` 前缀 + 键内每个 `.` 写 `__`（core `LoadFromEnv` 规则）；值仍经 `Validate` 类型/范围门。
 - 消费分工：T-21（`context.*`）、T-23（`provider.model/effort`）、T-24（`mcp.servers`）、
+  **R-B3（`provider.base_url/key_file/stream` + 既有 model/effort：cli 启动期
+  `ApplyProviderConfig` 读 key_file(0600) → `SetOpenAIProviderConfig` 注入装配；
+  配置只存路径不存密钥，禁项目层覆盖 `provider.key_file`）**、
   T-31（`workflow.*`）、T-32（`session.checkpoint_per_prompt`）、T-34（`tui.theme/animations/mouse/scroll.step`）、
   T-43（`tui.frame_*`）、E4（`tui.editor.*` 十六键：launch 解析终值 → 会话编辑页装配，
   颜色串空 = 沿主题、坏值 = 沿主题 + 启动 Problem；边界在 `EditorOptionsNormalize` 单源钳制）、

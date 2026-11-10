@@ -3651,6 +3651,76 @@ begin
   EnsureFakeRegistered;
 end;
 
+{ R-B3 刀 1：config 注入装配优先级（失败优先——先加门测，实现前报
+  unknown identifier 红；实现后转绿）。三态：注入生效 / 部分注入字段
+  回落 env / 不注入时旧 env 行为逐字不变。 }
+procedure TestOpenAIConfigInjection;
+var
+  OldKey, OldModel, OldBase, OldStream, OldProv: string;
+  B, K, M, S: string;
+  P: TLLMProvider;
+  URL: string;
+begin
+  OldKey := GetEnv('CODE888_OPENAI_API_KEY');
+  OldModel := GetEnv('CODE888_OPENAI_MODEL');
+  OldBase := GetEnv('CODE888_OPENAI_BASE_URL');
+  OldStream := GetEnv('CODE888_OPENAI_STREAM');
+  OldProv := GetEnv('CODE888_PROVIDER');
+  { 清空 env，确保门测测的是「注入」而不是环境残留 }
+  SetEnv('CODE888_CLAUDE_API_KEY', '');
+  SetEnv('CODE888_OPENAI_API_KEY', '');
+  SetEnv('CODE888_OPENAI_MODEL', '');
+  SetEnv('CODE888_OPENAI_BASE_URL', '');
+  SetEnv('CODE888_OPENAI_STREAM', '');
+  UnsetEnv('CODE888_PROVIDER');
+
+  { 1) 全字段注入：默认装配名应认 openai_compat（ConfigEnv 收口生效），
+     provider 的 BaseURL/APIKey 取自注入值，零 env。 }
+  SetOpenAIProviderConfig('https://injected.example/v1', 'sk-injected',
+    'model-injected', '1');
+  CheckTrue(InjectedOpenAIConfig(B, K, M, S), 'injection flag read back');
+  CheckEqual('https://injected.example/v1', B, 'injected base read back');
+  CheckEqual('sk-injected', K, 'injected key read back');
+  ClearProviderRegistry;
+  CheckEqual('openai_compat', ConfiguredProviderName,
+    'injected key drives default provider name');
+  P := ResolveNamedProvider('openai_compat');
+  CheckTrue(P <> nil, 'injected provider assembled');
+  URL := (P as TOpenAICompatProvider).BaseURL;
+  CheckEqual('https://injected.example/v1', URL, 'BaseURL uses injected base');
+  CheckEqual('sk-injected', P.APIKey, 'APIKey uses injected key');
+
+  { 2) 部分注入：只给 base_url，其余空必须逐字回落 env（不吃掉 env）。 }
+  SetEnv('CODE888_OPENAI_API_KEY', 'sk-from-env');
+  SetEnv('CODE888_OPENAI_MODEL', 'model-from-env');
+  SetOpenAIProviderConfig('https://partial.example/v1', '', '', '');
+  ClearProviderRegistry;
+  P := ResolveNamedProvider('openai_compat');
+  CheckEqual('sk-from-env', P.APIKey, 'empty injected key falls back to env');
+  URL := (P as TOpenAICompatProvider).BaseURL;
+  CheckEqual('https://partial.example/v1', URL, 'non-empty injected base wins');
+
+  { 3) 不注入：旧 env 行为零变（本门测尾声显式 Unset 注入靠进程退出，
+     但 ConfigEnv 的 GInjected 已置 True；故此处验证「注入空串 = 回落」，
+     即注入全空时等价于纯 env）。 }
+  SetOpenAIProviderConfig('', '', '', '');
+  ClearProviderRegistry;
+  P := ResolveNamedProvider('openai_compat');
+  CheckEqual('sk-from-env', P.APIKey, 'all-empty injection == env behavior');
+
+  { 恢复 env，避免污染同进程后续套件 }
+  SetOpenAIProviderConfig('', '', '', '');
+  SetEnv('CODE888_CLAUDE_API_KEY', OldKey);
+  SetEnv('CODE888_OPENAI_API_KEY', OldKey);
+  SetEnv('CODE888_OPENAI_MODEL', OldModel);
+  SetEnv('CODE888_OPENAI_BASE_URL', OldBase);
+  SetEnv('CODE888_OPENAI_STREAM', OldStream);
+  if OldProv = '' then UnsetEnv('CODE888_PROVIDER')
+  else SetEnv('CODE888_PROVIDER', OldProv);
+  ClearProviderRegistry;
+  EnsureFakeRegistered;
+end;
+
 { R-series T-PR4a: tuning + cache sentinel }
 procedure TestConfigTuningAdapter; forward;
 procedure TestResilienceCacheSentinel; forward;
@@ -10360,6 +10430,8 @@ begin
   T.Test('T23 selection outbound', @TestT23SelectionOutbound);
   T.Test('T23 request options precedence', @TestT23RequestOptionsPrecedence);
   T.Test('T23 runtime selection outbound', @TestT23RuntimeSelectionOutbound);
+  { R-B3 刀 1：config 注入装配优先级 }
+  T.Test('RB3 openai config injection', @TestOpenAIConfigInjection);
   AllOK := T.Run;
   nextpas.core.fs.RemoveAll(ProvFixtureBase);
   if not AllOK then

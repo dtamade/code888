@@ -50,6 +50,13 @@ procedure ReportWorkspaceRestore(const Sess: TSession);
 procedure ReportExecContext(const Sess: TSession);
 function RequireWorktreeLifecycle(out ALC: TWorktreeLifecycle): Boolean;
 function RejectIfDuplicate(const ASeen: Boolean; const AMsg: string): Boolean;
+{ R-B3 刀 3：把 config 层的 provider.* 值注入 provider.assemble 装配点。
+  返回 '' = 成功 / 具名错（不打印 key）；fail-closed，缺 key_file 或权限
+  不合规即报错，不静默回落（借 codex env_key 语义：配置只存路径）。 }
+function ApplyProviderConfig(ACfg: TConfig): string;
+{ 纯判定：key_file 权限位必须 = 0600（owner rw，group/other 零位）。
+  收整数位避免接口段新增 fs 依赖（Stat().Permission 即此形）。 }
+function CliProviderKeyFilePermOk(APermBits: Integer): Boolean;
 
 implementation
 
@@ -67,6 +74,7 @@ uses
   code888.tools.k8,
   code888.server.facade,
   code888.workspace.restore,
+  code888.provider.assemble,
   code888.cli.format,
   code888.cli.parse;
 
@@ -733,6 +741,49 @@ begin
   Result := ASeen;
   if Result then
     WriteLn(StdErr, 'error: ', AMsg);
+end;
+
+{ R-B3 刀 3：config → 装配注入。零打印密钥；任何一步失败具名拒（fail-closed）。
+  装配值优先级由 provider.assemble.ConfigEnv 单源裁决（注入非空 > env > 缺省），
+  本函数只负责「读配置 + 读 key_file + 调用 setter」，不解释 provider 语义。 }
+function CliProviderKeyFilePermOk(APermBits: Integer): Boolean;
+var
+  OwnerRW: Integer;
+begin
+  OwnerRW := Integer(PermOwnerRead) or Integer(PermOwnerWrite);
+  { 恰好 owner rw，group/other 全零（含 exec 位也拒）。 }
+  Result := (APermBits and OwnerRW = OwnerRW) and
+            (APermBits and (not OwnerRW) = 0);
+end;
+
+function ApplyProviderConfig(ACfg: TConfig): string;
+var
+  Base, KeyFile, Model, Stream, Key, Info: string;
+  FInfo: TFileInfo;
+begin
+  Result := '';
+  if ACfg = nil then
+    Exit;
+  Base := Trim(ACfg.GetStr(kConfigKeyProviderBaseURL, ''));
+  KeyFile := Trim(ACfg.GetStr(kConfigKeyProviderKeyFile, ''));
+  Model := Trim(ACfg.GetStr(kConfigKeyProviderModel, ''));
+  Stream := Trim(ACfg.GetStr(kConfigKeyProviderStream, ''));
+  Key := '';
+  if KeyFile <> '' then
+  begin
+    if not FileExists(KeyFile) then
+      Exit('config: provider.key_file not found: ' + KeyFile);
+    FInfo := Stat(KeyFile);
+    if not CliProviderKeyFilePermOk(Integer(FInfo.Permission)) then
+      Exit('config: provider.key_file must be 0600: ' + KeyFile);
+    Key := Trim(ReadFileText(KeyFile));
+    if Key = '' then
+      Exit('config: provider.key_file is empty: ' + KeyFile);
+  end;
+  { 全空 = 未配置，逐字回落 env/装配缺省（旧行为零变）。 }
+  if (Base = '') and (Key = '') and (Model = '') and (Stream = '') then
+    Exit;
+  SetOpenAIProviderConfig(Base, Key, Model, Stream);
 end;
 
 end.

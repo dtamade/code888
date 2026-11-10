@@ -16227,3 +16227,24 @@
   - **诚实定性**：L2 = 「链路已通 + 一次性手工跑过」，**不是**「产品化每日真实使用」；L3（据真实反馈定下一刀）仍**未启动**，这才是与四家真正差距。§7.4 据此改写，不把一次性手工吹成日常产品化。
 - 结论：`docs/ARCHITECTURE-BENCHMARK.md` §7 的「L2 未验证」已作废并更新为 R-B2 实证；ROADMAP §0 当前轮/最近5刀/下一刀/北极星行同步为「L2 已跨、L3 唯一入口」。`v0.1.0` tag 不动。
 - 下一步：**L3** —— 真人每天拿真任务跑、据真实反馈决定下一刀；不再补门、不预先摊半成品。
+
+## R-B3 — 「存好来 下次自动用」：config → 装配自动注入（2026-11-10）
+
+- 时间：2026-11-10 08:39 – 09:10（+0800）
+- 目标：用户「你存好来 下次自己拿出来用 不要再问我要 + 完整规划 + 全权做主开发」。把 R-B2 的一次性手动 export 升级为**产品化持久化**：全新 HOME、零 env、只放用户级 config.toml + key_file(0600) 即可自动跑真 LLM。规划单源 `docs/plans/PLAN-0.2-provider-config.md`（5 刀，按模块串行）。
+- 凭据落本机（不进仓库）：`~/.code888/provider.key`(0600) + `~/.code888/config.toml`(0600，`provider.base_url` / `provider.key_file` / `provider.model` / `provider.stream`)；配置只存路径不存密钥（借 codex `env_key` / opencode `auth.json` 共识）。零 key 痕迹 `git grep` 确认。
+- 改动（5 刀，零 core 反哺、零公网进 CI）：
+  - **刀 1 `provider`**：`SetOpenAIProviderConfig` 模块级单值注入 + `ConfigEnv` 单源（22 处 `GetEnv` 统一收口，含 `ConfiguredProviderName` 默认判定）；优先级「注入非空 > env > 缺省」，按字段回落、注入空串旧行为零变；装配层零 IO。`provider CONTRACT §9.4`。
+  - **刀 2 `config`**：三键进 schema（T-25 spec 31→34、user-guide/config CONTRACT 表 +3 行、`EnvOverlayAllowed` 经 `IsExtendedConfigKey` 自动纳入、不开 blanket）。`provider.key_file` 进项目层禁键（六→七键，防恶意项目改密钥路径）。
+  - **刀 3 `cli`**：`cli.support.ApplyProviderConfig`（读 key_file + `CliProviderKeyFilePermOk` 0600 纯判定 → setter；缺席/空/权限不合规具名拒、退出 3、零静默吞）+ cli 在 `Cfg.Validate` 后一次调用。schema 计数门 81→84 同步（门禁驱动，非改阈）。
+  - **刀 4 门**：`scripts/check_provider_config_wire.py`（POS 零 env 自动装配 / NEG1 0644 拒 / NEG2 无配置 fail-closed）+ 挂 `test-full-inner`。
+  - **刀 5**：文档同步（provider/config CONTRACT、user-guide、handover、ROADMAP §0、PLAN 进度、testing.md GEN 计数 3882→3885 + 删重复 END 行）+ 重门 + 提交。
+- 验证（证据）：
+  - `test_provider` **249/0/0**（`TestOpenAIConfigInjection`：全字段注入 / 部分回落 / 全空==env）；负控：setter `GInjected:=True` 短路成 False → 精确红 248/1，还原绿。
+  - `test_config` **72/0/0**（`TestProviderConfigKeys` 三键 round-trip + 枚举拒 + key_file 禁项目层）；`test_phase1` **236/0/0**（`TestApplyProviderConfig` 四态 + 0600/缺席/全空）。
+  - 门禁驱动同步：`T-25 key table` 31→34、`env allowlist schema consistency` / `hub exec schema keys` 81→84、docs 表 +3 行、`testing.md` GEN 3882→3885——全部因新增键/腿正确同步，无放宽。
+  - `scripts/check_provider_config_wire.py` **RC=0** 三腿全绿；`FULL=1 make check-provider-config-wire` RC=0。
+  - **端到端真机**：全新 HOME、剥掉全部 `CODE888_*` env、只放 config.toml + key_file(0600) → 真 HTTPS 端点回 `READY`（`rb3-realcheck2.out`）；0644 → 退出 3 + 零 HTTP。
+  - `make code888` RC=0；py_compile / diff --check / docs-check 全绿。
+- 结论：「下次自己拿出来用」达成——用户级配置一次写好，新会话零 env 直接跑真 LLM，密钥不出本机、不进仓库、不进日志。四家对照（配置持久化 + 凭据分离）已入 provider CONTRACT §9.4 / PLAN §0。`v0.1.0` tag 不动。
+- 下一步：刀 5 收口（`FULL=1 make check` / `FULL=1 make release-check` 对应最终 HEAD + 提交），随后转 L3 持续真实使用反馈闭环。

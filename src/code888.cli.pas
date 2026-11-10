@@ -298,6 +298,7 @@ var
   I, J: Integer;
   A: string;
   UserCfg, ProjCfg: string;
+  CfgErr: string;
   Discovered: TCliStringArray;
   Err: TStringArray;
   ToolsWanted: Boolean;
@@ -589,6 +590,14 @@ begin
     begin
       for I := 0 to High(Err) do
         WriteLn(StdErr, 'error: config: ', Err[I]);
+      Exit(3);
+    end;
+    { R-B3 刀 3：用户级 config.toml 的 provider.* 一次注入装配点
+      （零 env 也能用真 provider）。具名错 = 退出码 3，不静默吞。 }
+    CfgErr := ApplyProviderConfig(Cfg);
+    if CfgErr <> '' then
+    begin
+      WriteLn(StdErr, 'error: ', CfgErr);
       Exit(3);
     end;
   end;

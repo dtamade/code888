@@ -1560,6 +1560,9 @@ begin
   CheckTrue(ProjectLayerDeniedKey('model.small_provider'), 'deny routing');
   CheckTrue(ProjectLayerDeniedKey('hooks.tool_gate'), 'deny gate');
   CheckTrue(ProjectLayerDeniedKey('hooks.trusted_sources'), 'deny trust roots');
+  CheckTrue(ProjectLayerDeniedKey('provider.key_file'), 'RB3 deny key_file path');
+  CheckTrue(ProjectLayerDeniedKey('PROVIDER.KEY_FILE'), 'RB3 deny case-insensitive');
+  CheckFalse(ProjectLayerDeniedKey('provider.base_url'), 'RB3 base_url allowed in project');
   CheckFalse(ProjectLayerDeniedKey('agent.max_rounds'), 'allow budgets');
   CheckFalse(ProjectLayerDeniedKey('tools.exec_timeout_ms'), 'allow timeouts');
   CheckFalse(ProjectLayerDeniedKey('session.project_roots'), 'allow roots');
@@ -1569,6 +1572,44 @@ begin
   CheckTrue(Pos('denied in project layer', Err[0]) > 0, 'deny reason in error');
   Err := ValidateProjectLayerKeys(TStringArray.Create('agent.max_rounds'));
   CheckEqual(0, Length(Err), 'operational keys pass');
+end;
+
+{ R-B3 刀 2：三个 provider 配置键 schema + GetStr + key_file 项目层禁入 }
+procedure TestProviderConfigKeys;
+var
+  P: string;
+  C: TConfig;
+  Errs: TStringArray;
+begin
+  P := PathJoinN([CfgBase(), 'rb3_provider.toml']);
+  WriteFileText(P,
+    'provider.base_url = "https://api.example/v1"' + #10 +
+    'provider.key_file = "/home/u/.code888/provider.key"' + #10 +
+    'provider.model = "hy4free"' + #10 +
+    'provider.stream = "1"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    CheckEqual('https://api.example/v1',
+      C.GetStr(kConfigKeyProviderBaseURL, ''), 'base_url round-trip');
+    CheckEqual('/home/u/.code888/provider.key',
+      C.GetStr(kConfigKeyProviderKeyFile, ''), 'key_file round-trip');
+    CheckEqual('hy4free', C.GetStr(kConfigKeyProviderModel, ''),
+      'model round-trip');
+    CheckEqual('1', C.GetStr(kConfigKeyProviderStream, ''),
+      'stream round-trip');
+  finally
+    C.Free;
+  end;
+  { 枚举：stream 只收 ''/0/1，非法值必须被 schema 拒（用含新键的
+    ExtendedConfigSchema，不用测试的精简 schema） }
+  WriteFileText(P, 'provider.stream = "yes"' + #10, PermDefault);
+  C := TConfig.Create(P);
+  try
+    Errs := C.Validate(ExtendedConfigSchema);
+    CheckTrue(Length(Errs) > 0, 'bad stream enum rejected');
+  finally
+    C.Free;
+  end;
 end;
 
 { === D4：安全门双视图（env 置顶展示 vs 文件层安全判定） === }
@@ -2025,7 +2066,7 @@ end;
 
 procedure TestT25KeyTable;
 const
-  kExpected = 31;
+  kExpected = 34;
 var
   Specs: TConfigKeySpecArray;
   Schema: TConfigSchema;
@@ -2226,7 +2267,7 @@ begin
   CheckTrue(FileExists(kContract), 'config CONTRACT exists');
   Keys := T25DocKeys(kDoc,
     '<!-- code888:config-keys:begin -->', '<!-- code888:config-keys:end -->');
-  CheckEqual(31, Length(Keys), 'user-guide key table has 31 T-25 keys');
+  CheckEqual(34, Length(Keys), 'user-guide key table has 34 T-25 keys');
   Specs := ExtendedConfigKeySpecs;
   for I := 0 to High(Specs) do
   begin
@@ -2383,6 +2424,7 @@ begin
   T.Test('watch jitter converges (D2)', @TestWatchJitterConverges);
   T.Test('env allowlist policy (D3)', @TestEnvAllowlistPolicy);
   T.Test('project layer denied (D4)', @TestProjectLayerDenied);
+  T.Test('RB3 provider config keys', @TestProviderConfigKeys);
   T.Test('hub prefix allowed (L6)', @TestHubPrefixAllowed);
   T.Test('hub exec resolve (L6)', @TestHubExecResolve);
   T.Test('hub transport effective single source (U-T3)', @TestHubTransportEffectiveSingleSource);

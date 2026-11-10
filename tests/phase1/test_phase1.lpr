@@ -45,6 +45,7 @@ uses
   code888.tools.base,
   code888.tools.exec,
   code888.config,
+  code888.provider.assemble,
   code888.workspace.permission,
   code888.workspace.core,
   code888.workspace.git,
@@ -3698,7 +3699,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(81, Length(S), 'schema 81 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 31 + T4.5 keybinds2)');
+  CheckEqual(84, Length(S), 'schema 84 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3713,14 +3714,14 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(74, AllowedCount, 'seventy-four allowed keys (41 + T-25 31 + T4.5 2)');
+  CheckEqual(77, AllowedCount, 'seventy-seven allowed keys (41 + T-25 34 + T4.5 2)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
   E-series T-E5：八键（+ CPU 配额 tools.exec_cpu_quota_pct，计数 47）。
   M14-L6 F-B：九键（+ 子进程 OOM 分数 tools.exec_oom_score_adj，计数 48）。
-  T-25：扩展键 30 个由 ExtendedConfigSchema 追加（计数 78）。
-  T4.5：keybinds.command_palette / keybinds.help 两键（计数 81）。 }
+  T-25：扩展键 33 个由 ExtendedConfigSchema 追加（计数 81）。
+  T4.5：keybinds.command_palette / keybinds.help 两键（计数 84）。 }
 procedure TestHubExecSchemaKeys;
 var
   S: TConfigSchema;
@@ -3736,7 +3737,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(81, Length(S), 'schema 81 keys (F-B oom1 + T-25 31 + T4.5 2)');
+  CheckEqual(84, Length(S), 'schema 84 keys (F-B oom1 + T-25 34 + T4.5 2)');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
   CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
   CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');
@@ -13832,6 +13833,79 @@ begin
   CheckFalse(LApproved, 'non-plan not auto approved');
 end;
 
+{ R-B3 刀 3：config → 装配注入（失败优先 + 负控）。
+  临时 HOME 写 config.toml + key_file，零 env；断言注入值被装配点读回；
+  key_file 权限非 0600 必须具名拒且不注入。 }
+procedure TestApplyProviderConfig;
+var
+  Base, KeyFile, CfgPath, B, K, M, S: string;
+  C: TConfig;
+  Err: string;
+begin
+  Base := PathJoinN([CfgBase, 'rb3']);
+  MkdirAll(Base, PermDirDefault);
+  KeyFile := PathJoinN([Base, 'provider.key']);
+  WriteFileText(KeyFile, 'sk-rb3-test' + #10, PermDefault);
+  Chmod(KeyFile, TFilePermission($180)); { 0600 }
+  CfgPath := PathJoinN([Base, 'config.toml']);
+  WriteFileText(CfgPath,
+    'provider.base_url = "https://rb3.example/v1"' + #10 +
+    'provider.key_file = "' + KeyFile + '"' + #10 +
+    'provider.model = "hy4free"' + #10 +
+    'provider.stream = "1"' + #10, PermDefault);
+
+  { 1) 正常注入 }
+  C := TConfig.Create([CfgPath]);
+  try
+    Err := ApplyProviderConfig(C);
+    CheckEqual('', Err, 'apply ok: ' + Err);
+  finally
+    C.Free;
+  end;
+  CheckTrue(InjectedOpenAIConfig(B, K, M, S), 'injection flag');
+  CheckEqual('https://rb3.example/v1', B, 'base from config');
+  CheckEqual('sk-rb3-test', K, 'key from key_file (trimmed)');
+  CheckEqual('hy4free', M, 'model from config');
+  CheckEqual('1', S, 'stream from config');
+
+  { 2) 负控：权限非 0600 → 具名拒，且不改变既有注入 }
+  Chmod(KeyFile, TFilePermission($1A4)); { 0644 }
+  C := TConfig.Create([CfgPath]);
+  try
+    Err := ApplyProviderConfig(C);
+    CheckTrue(Pos('must be 0600', Err) > 0, 'perm rejected: ' + Err);
+  finally
+    C.Free;
+  end;
+  CheckEqual('https://rb3.example/v1', B, 'rejected apply kept old injection');
+
+  { 3) 负控：key_file 缺席 → 具名拒（fail-closed，不静默吞） }
+  WriteFileText(CfgPath,
+    'provider.key_file = "' + PathJoinN([Base, 'missing.key']) + '"' + #10,
+    PermDefault);
+  C := TConfig.Create([CfgPath]);
+  try
+    Err := ApplyProviderConfig(C);
+    CheckTrue(Pos('not found', Err) > 0, 'missing key_file rejected: ' + Err);
+  finally
+    C.Free;
+  end;
+
+  { 4) 全空配置 = 旧行为零变（不报错、不覆盖） }
+  WriteFileText(CfgPath, 'provider.model = ""' + #10, PermDefault);
+  C := TConfig.Create([CfgPath]);
+  try
+    Err := ApplyProviderConfig(C);
+    CheckEqual('', Err, 'empty config no-op');
+  finally
+    C.Free;
+  end;
+
+  { 收尾：重置注入，避免污染同进程后续套件 }
+  SetOpenAIProviderConfig('', '', '', '');
+  RemoveAll(Base);
+end;
+
 begin
   { seed via tick }
   T := TTestSuite.Create('code888.phase1');
@@ -14072,6 +14146,8 @@ begin
   T.Test('R832 hook kind text single-source', @TestHookKindTextSingleSource);
   T.Test('runtime hooks denied no fire (M10 S2)', @TestHooksDeniedNoFire);
 
+  { R-B3 刀 3：config → 装配注入（失败优先 + 负控） }
+  T.Test('RB3 apply provider config', @TestApplyProviderConfig);
   if not T.Run then
     Halt(1);
 end.
