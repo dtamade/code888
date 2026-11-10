@@ -1907,6 +1907,7 @@ begin
   if LSel < 0 then
     LSel := 0;
   LRow := LG.Y + 3;
+  LTop := 0;   { R3：Track/Footer 需要可见首项；无 ViewH 时保持 0（同命令面板） }
   if LG.ViewH > 0 then
   begin
     LShow := LN;
@@ -1924,6 +1925,11 @@ begin
       Inc(LRow);
     end;
   end;
+  { R3：与命令面板同一套 chrome 单源。审阅行帽 400（kReviewMaxRows），
+    长补丁必须显示滚动位置；键位提示由页脚（BoxH chrome 已预留）承载，
+    不再塞进会裁字的 56 列标题。NeedScroll=False 时 Track 自身 no-op。 }
+  ModalRenderTrack(ABuf, LG, LN, LTop, FTheme);
+  ModalRenderFooter(ABuf, LG, kEditorAiReviewFooter, True, FTheme);
 end;
 
 procedure TuiAppLoop.EditorLookToggle(const AName: string);

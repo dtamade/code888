@@ -44,6 +44,16 @@ begin
     CheckTrue(System.Length(R) > 2, 'render rows include header + diff bodies');
     CheckTrue(Pos('[x]', R[0]) > 0, 'default all accepted');
     CheckTrue(Pos('补丁审阅', C.Title) > 0, 'title mentions review');
+    { R3：Title 只放短主题（56 列盒不裁字）；键位提示移到公开单源
+      kEditorAiReviewFooter，由 loop 经 ModalRenderFooter 画在页脚。 }
+    CheckTrue(System.Length(C.Title) <= 24, 'title short enough for 56-col box');
+    CheckTrue(Pos('y=应用', C.Title) = 0, 'keys not crammed into title');
+    CheckTrue(Pos('y=应用', kEditorAiReviewFooter) > 0,
+      'footer single-source carries apply hint');
+    CheckTrue(Pos('Esc=中止', kEditorAiReviewFooter) > 0,
+      'footer single-source carries abort hint');
+    CheckTrue(System.Length(kEditorAiReviewFooter) <= 56,
+      'footer hint fits 56-col box width');
     CheckTrue(C.CursorRow >= 0, 'cursor row in expanded-row space');
   finally
     C.Free;

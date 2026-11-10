@@ -19,7 +19,8 @@ uses
   code888.tui.session.view.panel,
   code888.tui.session.view.geom,
   code888.tui.session.export,
-  code888.tui.modal;
+  code888.tui.modal,
+  code888.tui.editor.ai.review;  { R3：kEditorAiReviewFooter 单源 }
 
 var
   C: TuiScrollCtrl;
@@ -364,8 +365,45 @@ begin
   CheckEqual(SessionExportModalBottomY(24, 0, LBH), LY, 'geom = bottomY');
 end;
 
+{ R3：AI 补丁审阅面板的真实几何 + chrome 单源可见性。
+  loop.EditorAiPatchRender 用 ModalGeom(0, W, H, 0, 56, 12, LN)，
+  LN 上限 = kReviewMaxRows(400)。长补丁必须显示滚动轨，键位必须出现在
+  页脚（旧版把键位塞 56 列标题会被裁）。这里用真 TBuffer cell 断言，
+  不是 grep：证明这套几何下 Track/Footer 真的画得出来。 }
+procedure TestReviewChromeR3;
+var
+  B: TBuffer;
+  L: TModalGeom;
+  Track: TRect;
+  ThumbStart: Integer;
+begin
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 40), TCell(CELL_EMPTY));
+  try
+    L := ModalGeom(0, 80, 40, 0, 56, 12, 400);
+    CheckTrue(L.NeedScroll, '400 review rows need scroll track');
+    CheckTrue(L.ViewH > 0, 'review box has visible content rows');
+    ModalRenderBox(B, L, ' 补丁审阅 · 2 hunk', TuiThemeBuild(ttTokyoNight));
+    ModalRenderTrack(B, L, 400, 0, TuiThemeBuild(ttTokyoNight));
+    ModalRenderFooter(B, L, kEditorAiReviewFooter, True,
+      TuiThemeBuild(ttTokyoNight));
+    Track := ModalTrackRect(L);
+    ThumbStart := ModalThumbStart(400, L.ViewH, Track.Height, 0);
+    CheckTrue(Pos('█', B.RowAsString(Track.Y + ThumbStart)) > 0,
+      'review scroll thumb visible');
+    CheckTrue(Pos('│', B.RowAsString(Track.Y + Track.Height - 1)) > 0,
+      'review scroll track visible');
+    CheckTrue(Pos('y=应用', B.RowAsString(L.Y + 3 + L.ViewH + 1)) > 0,
+      'review footer shows apply key');
+    CheckTrue(Pos('Esc=中止', B.RowAsString(L.Y + 3 + L.ViewH + 1)) > 0,
+      'review footer shows abort key');
+  finally
+    B.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
+
 begin
   C := TuiScrollCtrl.Create;
   T := TTestSuite.Create('code888 tui modal (MODAL)');
@@ -384,6 +422,7 @@ begin
   T.Test('hit hidden', @TestHitHidden);
   T.Test('render hidden', @TestRenderHidden);
   T.Test('render visible track+thumb', @TestRenderVisible);
+  T.Test('review chrome visible (R3)', @TestReviewChromeR3);
   if not T.Run then
     Halt(1);
   C.Free;

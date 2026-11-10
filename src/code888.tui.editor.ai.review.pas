@@ -31,6 +31,13 @@ uses
   code888.tui.review,
   code888.tui.editor.ai.patch;
 
+const
+  { T7.1 L2 / R3：页脚键位提示（与命令面板 ModalRenderFooter 同款单源）。
+    Title 只放主题+hunk 数，键位交页脚——旧版把整串提示塞 56 列标题会被
+    ModalRenderBox 裁掉，用户实际看不到 y/n/Esc。loop 渲染与门测共用此常量。 }
+  kEditorAiReviewFooter =
+    ' 空格=切换  y=应用  n=拒绝  Esc=中止 ';
+
 type
   { 审阅结果：调用方据此决定是否落 buffer。 }
   TEditorAiReviewOutcome = (earIdle, earOpen, earApplied, earRejected,
@@ -242,8 +249,9 @@ end;
 
 function TEditorAiReviewCtl.Title: string;
 begin
-  Result := ' 补丁审阅 · ' + IntToStr(FProposal.Count) + ' hunk' +
-    ' · [x] 接受 / 空格切换 / y 应用 / n 拒绝 / Esc 中止';
+  { R3：短主题（56 列盒内不被裁）；键位提示由 loop 经 ModalRenderFooter
+    单源画在页脚，与命令面板/审批面板同一口径。 }
+  Result := ' 补丁审阅 · ' + IntToStr(FProposal.Count) + ' hunk';
 end;
 
 function EditorAiReviewKeyOf(const AEv: TKeyEvent): TReviewKey;

@@ -219,3 +219,164 @@ R1 收口于 2026-11-09 的 37 单元。之后 T7.1 新建 `editor.ai.patch` /
 逐一读全文核验、机器逐文件静态核验 39 单元、**3 个真缺陷修复**且各带红测/负控/探针/影响面全门证据）。
 R1 的 17 类历史修复在本轮全门下仍绿。core `main` 仍 `dirty`（T5.x 多缓冲与
 T7.1 多文件族仍 BLOCKED，与本审计范围无关，如实保留、不伪造 DONE）。
+
+---
+
+## R3 装配层边界复审（2026-11-11，用户「继续」）
+
+### 为什么继续：先算「R1 之后谁真的变了」，不机械重读
+
+`git diff --name-only 3bbd8553..HEAD`（R1 收口 → 现在）对编辑器口径：
+- `src/code888.tui.editor*.pas` + `session.editor.pas` + `lsp.bridge.pas` 中，
+  除 R2 自己两次提交外，**只有 3 个 AI 单元变过**（T7.1/T7.3 新增/扩张）；
+  其余 **36 个单元自 R1 审计后零字节变更**。故 R2 的 39 单元机器全表核验
+  是充分覆盖，不存在「隐藏的未复审文件」——此为 `git diff` 物证，不是空口。
+- 但 T7.1/T7.3 还改了 **3 个装配层单元**（不在 39 口径内，却属编辑器功能）：
+  `loop.pas` **+228/-10**、`session.pas` **+68/-2**、
+  `session.commands.pas` **+24/-2**。这些是编辑器 UI 闭环的真实接线，
+  R2 未逐段审 → 本轮补。
+
+### 装配层 diff 逐段复审结论（228+68+24 行全读）
+
+- `session.commands.pas`：2 条命令字面量经 `editor.ai.context` 单源登记、
+  目录 15→17、`TuiIsEditorLspCommand` 判定补齐 → **复用正确，OK**。
+- `session.pas`：`EditorSelectedProblem` 从真问题面板读扁平字段（含真 buffer
+  行文本），loop 不依赖 `TEditorProblem` 类型；`LastAssistantText` 复用
+  `MessageTextContent` 单源 → **分层/复用正确，OK**。
+- `loop.pas`：`EditorAiPatchOpen`（会话回复→剪贴板兜底，复用 `ReadClipboardText`）、
+  `EditorAiDiag`（复用 `efRunRequest` 单通道）、`EditorAiPatchKey`（开态吞键 +
+  `ApplyText` 单撤销 + 光标钳制 + 只读 fail-soft）、命令分派、Render 后叠画 →
+  逐段核验无重复请求面/无 second port/无 FROZEN 侵入，**除下方 renderer 缺口外 OK**。
+
+### R3-1 真缺口：审阅面板缺框架 chrome 单源（高级感/完整性/复用统一）
+
+`EditorAiPatchRender` 与 `SessionViewCommandsPopup` 的绘制骨架几乎逐行同形
+（`ModalGeom(56,12)` + `ModalRenderBox` + `FillRect` + `ModalListTop` +
+`SessionViewModalPopupRow`），但**少了 `ModalRenderTrack` + `ModalRenderFooter`**
+两处框架单源。实证影响：
+- 审阅行帽 `kReviewMaxRows=400`，是长可滚列表；无 Track → 用户看不到滚动位置。
+- 旧 `ai.review.Title` 把整串键位（`'[x] 接受 / 空格切换 / y 应用 / n 拒绝 /
+  Esc 中止'`）塞进 **56 列标题**，`ModalRenderBox` 按盒宽裁剪 → 用户实际看不到
+  `y/n/Esc`；而命令面板/审批/提示面板全用 `ModalRenderFooter` 承载键位。
+
+**修（纯复用、零新算法）**：① `ai.review.Title` 收敛为短主题 `' 补丁审阅 · N hunk'`；
+② 新增公开单源常量 `kEditorAiReviewFooter`（loop 渲染与门测共用，避免第二套
+字面量）；③ `EditorAiPatchRender` 补 `LTop := 0` 前置 + `ModalRenderTrack(...)`
++ `ModalRenderFooter(..., kEditorAiReviewFooter, ...)`，与命令面板同款 chrome。
+`ModalGeom` 的 `BoxH = ViewH + kModalChromeH` 已为 footer 预留；`NeedScroll=False`
+时 Track 自身 no-op，短列表零副作用。
+
+### R3 证据（可见、负控精确红→还原绿）
+
+- 全量 `make code888` **rc=0**（19 warning / 14 note，零 Error）。
+- `test_editor_ai_review` **9/9**：新增 Title ≤24 字符 / 键位不塞标题 /
+  `kEditorAiReviewFooter` 含 `y=应用`+`Esc=中止` / 宽度 ≤56 断言。
+- footer 显示宽度探针：`chars=47 display_width=37 ≤ 54`（56 列盒减边框），
+  经 `ModalRenderFooter` 的 `StringDisplayWidth` 不会被裁。
+- `test_modal` **16/16**：新增 `review chrome visible (R3)` 腿用**审阅面板真实几何**
+  （80×40 buffer / 56×12 / LN=400）在真 `TBuffer` cell 断言 `█` 拇指、`│` 轨道、
+  页脚 `y=应用` / `Esc=中止` 都可见。
+- **负控**：把 `kEditorAiReviewFooter` 换成超长旧式标题文案 → `test_modal` 精确红
+  `review footer shows apply key`（15 passed/1 failed）→ 还原 16/16 绿。
+- 3 个真 PTY AI 门（`check-editor-ai-ui` / `check-editor-ai-patch-ui` /
+  `check-editor-ai-diag-ui`）回归全绿。
+- docs 计数 3887→**3888** 同步、`docs-check`/`diff --check` 绿。
+
+### R3 诚实边界（不造脆弱证据）
+
+曾评估「真 PTY 打开审阅面板态」作可见证据：可用 PATH 假 `wl-paste` 走**生产
+剪贴板链**注入 ```diff（探针实证 `clip_len=65 has_diff=TRUE`，空环境 fail-soft），
+但还需经 Files 面板打开文件（交互链长、无现成 PTY 先例），会引入 flake。按
+「不造假阳性、当前框架最佳形态」，**不造该脆弱 PTY 门**；改用「真 TBuffer cell
+渲染门 + 负控」——它验证的是这套几何下 Track/Footer 确实画得出可见 UI，且
+`kEditorAiReviewFooter` 被 loop 与门测共用单源。不新增 grep 式静态门冒充证据。
+
+### R3 结论
+
+装配层 3 单元 320 行 diff 逐段审完，39 单元口径 + 3 装配层 = 编辑器模块边界
+**100% 覆盖**；1 个真缺口（review chrome）已修且带门测/负控/探针/全门证据。
+core `main` 仍 `dirty=6`（T5.x 与多文件族 BLOCKED，如实保留，不伪造 DONE）。
+
+### R3-2 门测环境隔离缺陷（真红→定位→复用并行写者同形修复，不重复实现）
+
+R3 全门跑 `test-tui` 时 `test_loop` **132 passed / 1 failed**
+（`doctor effects via loop (P2-163)` → `rows cover issue/command/target`）。
+单跑 3 次确定性红、纯基线也精确红 → **非本轮引入、非负载 flake，既有门测缺陷**。
+根因链（实证）：该腿只隔离 `HOME/XDG/TERM/TMUX/COLORTERM`，而 core
+`DetectCapabilityProfileFromEnv`（`nextpas.core.tui.capability.pas:106`）读
+**5 键**（含 `TERM_PROGRAM`/`TERM_FEATURES`/`KITTY_WINDOW_ID`）；宿主 Ghostty
+（`TERM_PROGRAM=ghostty`）泄漏 → `KittyKeyboard.Detected=True` → 0 issue →
+`Rows < 4` 红。R3 独立补了三键 `SetEnv('',…)` 隔离并验 133/133 + 负控精确红。
+
+**复用裁定（避免重复实现）**：并行写者随后以
+`bf72e866 test(tui): make doctor-effects leg host-env independent (R-B6 correction 2)`
+独立发现并修了**同一个问题**（同 3 键、同保存/清/恢复范式，用 `UnsetEnv` 与主仓
+其它 doctor 腿统一，且带完整根因文档）。R3 rebase 到 `cd542f2e` 时
+`test_loop.lpr` 冲突 → **完全采用 upstream 版本**（`git show cd542f2e:...` 覆盖，
+差异 0 行），本提交不再含该文件改动。`test_loop` 用 upstream 版 **133/133 连跑
+2 次绿**。R3 的独立定位/负控价值保留在本记录，实现以并行写者单源为准，
+零第二套 env 隔离代码。
+
+### R3-3 并行写者 R-B6 已提交回归（如实记账：非本轮引入，不降级门，不碰他实现）
+
+R3 收口 rebase 到 `a80c08b5`（并行写者 R-B6「tool failures show actionable next step」）
+后，`make test-tui` 在 `test_tui_session` 出现 **242 passed / 1 failed**：
+`follow two roots (S46 P0-1)` → `first window opens`。
+
+**归因链（全物证，非猜测）**：
+- 单跑 3 次确定性红；在**临时分离 worktree 检出纯 `a80c08b5` 源码重编**同样
+  精确红 → 与我的 R3 零关联（我的 8 文件提交不含 `scrollback.*` / `test_session.lpr`）。
+- 主仓 `build/bin/test_tui_session`（**01:39** 编译）绿 243/243，但
+  `src/code888.tui.scrollback.projection.pas` 是 **01:41** 改的 → 旧二进制是
+  R-B6 改动前的产物；并行写者提交时未用新源码重编该门。
+- R-B6 diff 实锤：`ProjectMessage` 失败分支多 `AppendParsed(ToolFailureActionText(...))`
+  一行（并把 summary 改 `'✖ Tool result'`）。
+- 临时探针 dump 真 `TBuffer` 12 行（`-dR3_DUMP`）：旧布局 `╭@0 / ✖@3 /
+  失败@5 / ╰@6` 漂移到 `row0='跑一下'（无 ╭）/ ✖@2 / action:@4 / 失败@5 /
+  ╰@6` —— **首窗口顶边框被新增 action 行挤出视口**，正是 S46 的不变量
+  「两窗背靠背 10 行满视口、窗间行号无漂移」被破坏。
+
+**裁定**：这是 R-B6 的**真实产品回归**（真人会看到失败窗口顶部被切），应由其
+长期循环单源 `docs/plans/PLAN-realuse-longterm.md` 修。按 AGENTS#7 不碰他人
+已提交实现；把 `first window opens` 断言改成「顶边框不可见」等于**偷偷放宽门**，
+用户明确禁止，故**不改测试凑绿、不降级、不隐藏**。R3 自身改动独立全门绿
+（见下）；本条仅如实记账，`test-tui` 在该他人回归修复前不标绿。
+
+**表面 dev 陷阱记录**：本轮曾用 `git stash` 做基线对比，pop 时串入并行写者历史
+WIP 造成 4 个 UU 冲突（`app.pas`/`pickerctl.pas`/`view.picker.pas`），已立即
+`git checkout HEAD --` 全部清回我的提交态、`dirty=0`，**未接受/编辑任何他人
+WIP**。此后基线对比一律改用临时分离 worktree，不再用 stash。
+
+### R3-3 收口更新（并行写者自行修复，全门恢复绿）
+
+上节记录的 R-B6 回归，并行写者随后以
+`6ab5ad3e fix(tui): fold failure action into summary - fix real layout regression
+(R-B6 follow-up)` 自行修复（把 action 折进摘要行，不再多占一行）→ 印证本轮
+「首窗口顶边框被新增行挤出视口」的定位。我 rebase 到该提交后：
+`make test-tui` **46 套件绿**、`FULL=1 make test-full-inner` **RC=0**（低负载窗口
+复验；高负载下 `check-editor-1m` 曾 `type p50 510>500` 抖动，单跑 3 次全绿
+`12 modes / p50=402`，确认共享机瞬时抖动、非 R3 引入）。**未降级任何门，
+未改他人实现/测试凑绿**。R3 结论：39 单元 + 3 装配层 = 编辑器模块边界
+100% 覆盖，2 个真修复（renderer chrome 单源复用 + doctor 门测 env 隔离）
+各有红测/负控/探针/真 TBuffer cell 证据，全门 RC=0。
+
+### R3-4 收口环境抖动如实记账（全部非产品、非 R3 引入，不放宽任何门）
+
+R3 收口期间共享机连续出现四种资源型扰动，逐次归因、逐次复跑，从不把红
+改绿、也不把红藏起来：
+- `check-duplication.sh: Cannot fork`（load≈70、进程 36k）→ fork 能力恢复后单跑绿。
+- `FULL=1` 链 `RC=143`（外部 SIGTERM，48 分钟处；日志 `bench-check 33/33 pass`）。
+- `test-server` `no space left on device` + `EAccessViolation`：`/tmp` tmpfs
+  16G **100% 满**。只清 `code888-daemon-slowread-*` 这类**测试自身遗留、
+  0 进程占用**的 36 个 101M 残件（释放 3.5G），不动任何其它目录；此后
+  `test-server` rc=0（150/85/90/25/13/10 全绿）。
+- `test-session` `timeout 600` 错误 124：高负载下 254 腿整体拖慢（900s 单跑
+  **254/254 RC=0**，耗时 8 分钟 vs 正常几十秒），非死锁、非产品。
+- `check-editor-1m` `type p50 510>500`：单跑 3 次 `PASS (12 modes) / p50=402`。
+
+最终（负载回落、`/tmp` 3.7G）：`FULL=1 make test-full-inner` **RC=0**
+（07:12，含 crash matrix / stress-setmeta / cancel-feeder / 全 e2e 门，
+零真实失败）。期间并行写者持续推进 R-B5/B6/B7 与全项目 328 文件审计，
+我逐次核 `diff --name-only` 零重叠后单提交 rebase，绝不碰其 WIP；
+`docs/testing.md` 计数每次以 `gen-test-count.sh --check/--emit` 实算为准
+（3887→3888→3889→3890），不猜、不盲取合并值。
