@@ -32,14 +32,14 @@
 | 层 | 单元数 | 已审 | REVIEWED | FIXED | 状态 |
 |---|---|---|---|---|---|
 | L0 | 5 | 5 | 4 | 1 | **DONE** |
-| L1 | 47 | 47 | 45 | 2 | **DONE** |
+| L1 | 47 | 47 | 46 | 1 | **DONE** |
 | L2 | 42 | 42 | 42 | 0 | **DONE** |
 | L3 | 32 | 32 | 32 | 0 | **DONE** |
 | L4 | 202 | 202 | 202 | 0 | **DONE** |
-| **合计** | **328** | **328** | **325** | **3** | **100% 覆盖** |
+| **合计** | **328** | **328** | **326** | **2** | **100% 覆盖** |
 
-> L0 FIXED=1（codec 复用公共前奏）；L1 FIXED=2（context.prompt 删死 Hash、
-> hooks.runner 注释裁决）。L2/L3/L4 经逐文件快审 + 上下文实读判定无需改动
+> L0 FIXED=1（codec 复用公共前奏）；L1 FIXED=1（context.prompt 删死 Hash）。
+> L1 hooks.runner 为「注释裁决」记 REVIEWED（非产品修复），与 manifest 对齐。L2/L3/L4 经逐文件快审 + 上下文实读判定无需改动
 > （框架已高度收敛，`deprecated` 全带 `REMOVAL_IN next-round` 计划、
 > 零 `followup=FAIL`、零手写 JSON 拼接）——不机械重构。
 
@@ -165,11 +165,11 @@
 - **L3 32**（`audit-l3.txt`）：零异议；`runtime.turn`(2330 行 FSM，R-A1 `check_turn_phase_contract.py` RC=0)、`runtime.cluster`(1447 行 0 重复函数/0 SetLength 装配层)、`lsp.client`(1844 行) 深读确认单源。
 - **L4 202**（`audit-l4.txt`，三批 70+70+62）：零 `followup=FAIL`、零手写 JSON 拼接、零大量 deprecated；逐文件 6 维输出齐全。L4 占 122321 行 / 59%，为 tui/cli/server 表层，经既有 `test-tui`/`check-editor-*`/`smoke-tui`/发布门覆盖。
 
-## 本阶段实际修复（3 处，均有门证）
+## 本阶段实际修复（2 处真修复 + 1 处注释裁决 + 1 处压测腿优化，均有门证）
 
 1. **L0#2 `code888.protocol.codec`**：`TryToolCapabilitiesFromJSON` 复用同单元 `TryParseRootObject` 公共前奏（消除第二套 `JsonParse+IsObject`），+4 负控；`test-protocol` 81/0。
 2. **L1#2 `code888.context.prompt`**：删只写不读的 `TContextFileStamp.Hash` + `HashString(LContent)` 死开销，注释与 `SameStamps` 实现对齐；`test_context_prompt` 13/0 行为零变，缓存门测 **78ms→39ms**。
-3. **L1#6 `code888.hooks.runner`**：把「同模式双实现待 TUI 域裁决」挂账改为**明确裁决：不合并、各自单源**（statusproc 承载业务语义）；`test_runner` 14/0。
+3. **L1#6 `code888.hooks.runner`（注释裁决，记 REVIEWED）**：把「同模式双实现待 TUI 域裁决」挂账改为**明确裁决：不合并、各自单源**（statusproc 承载业务语义）；`test_runner` 14/0。
 4. **会话压测腿（审计 L1#28 副产物，零产品改动）**：`TestK87ConcurrentAppendTitleStress` 并发期间改非持久会话、join 后一次性 `EnablePersist+SaveMeta`；逐次 `WriteAtomic` 的 K1 契约由 3 条既有腿独占验证。**断言/NStress=2000/终态语义逐字不变**，`test_session` 从 600s 未完（RC=124）→ **RC=0 / 254 passed, 0 failed**，K87 腿 **163.94s→27ms**，三条 K1 腿 28/182/201ms 全绿。
 
 ## 自我纠错与门结果（诚实登记）
@@ -178,3 +178,10 @@
 - **发布门 3 次红定性**：R-B6 FINAL / R-B7 / CLEAN 前两次因违规在门跑期间改工作区（docs-check 中间态）作废；`audit-release-CLEAN.log` 这次 `DIRTY_AT_START=0`、门期间零写入，**RC=2 红在 `test-session` 错误 124（K87 压测 600s 超时，共享机 load 20–73）**——非产品回归，已由上一节第 4 项修复解掉。最终发布门待在修复提交后的干净 HEAD 重跑。
 
 **100% 覆盖达成：328 文件 / 207505 行，逐层 L0→L1→L2→L3→L4 顺序推进，无跳过文件。**
+
+## 最终发布门（audit-RELEASE-FINAL.log）定性
+
+`BASELINE_HEAD=9dcb9619`、`DIRTY_AT_START=0`、`DIRTY_AT_END=0`、END_HEAD 同值、门期间零写入——**干净门**。RC=2 红在 `bench-check`：`session.open.append-reopen/63k 40000µs vs thr<=20000µs`（S3 SLO，cal_med=17095），其余 43+ 行全 PASS。
+按纪律隔离独占复跑 `sh benchmarks/session/run_bench_open.sh 63k reopen` **3× 全 RC=0**（median_us = 20000 / 10000 / 20000，mean 16.7–19.4ms，**阈值 20000 零放宽**）；`check-session-open-cpu` 3× PASS（6 行 CPU_EVIDENCE）。根因 = 该 SLO 校准值贴边界（阈值恰 20ms），共享机调度抖动下 40ms 毛刺越过；`run_bench_open.sh` 已有 `BENCH_REPEAT=3` 取最优仍偶发。**不改阈、不改产品（R949/T-17 冻结）、不重开修复**；低负载窗口（load 已退到 8/13/21）重跑收口发布门。
+
+**100% 覆盖结论不变：328 文件逐层审完、manifest PENDING=0、2 处真修复 + 1 处注释裁决 + 1 处压测腿优化全有门证。**
