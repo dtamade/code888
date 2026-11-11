@@ -16397,3 +16397,9 @@
 - 失败优先门 `scripts/realuse/check_tui_ws_note.py`：首版判据只查 `| not `/`| no ` 漏掉「| n」更短残片**误绿**——自查修正为「含 ws=unavailable 的行不得含 ' | '」后精确红（`TRUNCATED_NOTE True`），实现后绿（`ws=unavailable mod…` 无残片）。这是失败优先门自身也要被证伪的实例。
 - 纯门测 `test_app` 加腿（长 note 不出现 / 短 note 仍在）→ 40/0；`make code888` / `check-modules` / `docs-check` / `py_compile` / `diff --check` 全绿。规划单源 `docs/plans/PLAN-realuse-round4.md`。
 - `v0.1.0` tag 不动。
+
+## FINAL-release.log 定性 — test-phase1 单腿环境干扰（第三次同类）
+
+- 干净门（BASELINE=END=af406113、DIRTY 0→0、零写入、负载 8.9→8.7）RC=2 红在 `test-phase1` 汇总 `235 passed, 1 failed`，但**全文扫不到任何 `x ` 失败行**；混入别的会话终端回声（「按 ROADMAP 模块序…」「[INFO] [OpenSSL]」），且 `cli analyze rejects foreign flags (B180)` 门内 340.86s（隔离 10.17s）。
+- 隔离独占 `FULL=1 make test-phase1` **RC=0 / 236 passed, 0 failed**（与 `T.Test(` 注册数 236 一致），产品侧 236 腿全绿。定性：共享机多会话共写同一 pty + 单腿被拖慢的环境性异常，非 R-B10 改动（tui.app.status 的 slWs 长度守卫，test_phase1 不触及）、非产品回归。
+- 第三次同类；不改代码、不改阈、不重开，以隔离 236/0 为有效证据，稳定窗口重跑收口发布门。`v0.1.0` tag 不动。

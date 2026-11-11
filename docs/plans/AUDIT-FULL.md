@@ -222,3 +222,9 @@
 审链：`bench-check.sh:176` 已实现「多轮同名取最优（max 门取最小中位数）」、`run_bench_open.sh` `BENCH_REPEAT=3` 逐轮注入 `CPU_EVIDENCE`、CONTRACT §性能（R949）记「taskset 绑核 n=9 中位 16.745ms PASS」。隔离独占 3× = 20/10/20µs 档、`BENCH_REPEAT=5` = `30/20/20/30/30`（最优 20 PASS）。**结论：3 轮恰好全赶上坏窗口的采样量概率事件，非产品回归、非判读 bug**（`cpu_median_ms` 为 s 粒度 CPU 采样，共享机调度可放大；阈值恰 20ms 相撞）。
 
 **不改阈、不改产品、不改 `BENCH_REPEAT` 缺省**（影响所有 bench 腿 + CONTRACT 冻结口径）；改「靠人辩解」为**可机读证据**：新增 `scripts/check_bench_repeat_best_of.sh`（挂 `test-full-inner`），喂合成序列给真实 `bench-check.sh`——含毛刺序列取最优 `20000 us/op WARN thr<=20000`（PASS），3 轮全坏 `40000 FAIL`（没放宽）。门证输出 `rb9: PASS best-of-rounds semantics proven; S3 thr<=20000 unchanged`。
+
+## FINAL-release.log 定性（test-phase1 单腿环境干扰）
+
+`BASELINE=END=af406113`、`DIRTY 0→0`、门期间零写入、负载 8.9→8.7 —— 干净门。`RELEASE_RC=2` 红在 `test-phase1`：汇总 `235 passed, 1 failed`，但 python 全文扫 `x ` 失败行 = **0 条**；日志混入别的会话终端回声（「按 ROADMAP 模块序…」「[INFO] [OpenSSL]」）且 `cli analyze rejects foreign flags (B180)` 门内 340.86s（隔离仅 10.17s）。
+隔离独占 `FULL=1 make test-phase1` **RC=0 / 236 passed, 0 failed**（与 `T.Test(` 注册数 236 完全一致，含 RB3 apply provider config），证明产品侧 236 腿全绿。门里少的 1 条是共享机多会话共写同一 pty + 单腿被拖慢的环境性异常，非 R-B10 改动（`tui.app.status` 的 `slWs` 长度守卫，test_phase1 不触及）、非产品回归。
+第三次「门内 test-phase1 异常 + 隔离全绿 + 终端回声」同类；**不改代码、不改阈、不重开**，以隔离 236/0 为有效证据，稳定窗口重跑收口发布门。全量审计 328/328 与 R-B8/R-B9/R-B10 结论不变。
