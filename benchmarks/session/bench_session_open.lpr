@@ -172,11 +172,31 @@ begin
   Result := N;
 end;
 
-{ 进程累计 CPU 毫秒（用户态 + 内核态）：直读 /proc/self/stat 的 utime/stime（tick）。
-  comm 字段可含空格与括号，故以**最后一个** ')' 为界解析其后字段（proc(5)：')' 之后
-  首 token 即字段 3 state）；core 无 CPU 时间门面（procinfo 只有 RSS），故直读 procfs。
-  读失败/形态异常返回 -1，调用方据此丢弃该样本，不因诊断查询失败中断量测。 }
-function ProcessCpuMs: Double;
+{ 进程累计 CPU 毫秒（用户态 + 内核态），**微秒分辨率**：
+  POSIX clock_gettime(CLOCK_PROCESS_CPUTIME_ID) 返回纳秒级进程 CPU 时间，
+  避免 /proc/self/stat 的 utime/stime tick（HZ=100 ⇒ 10ms 粒度）在
+  「被测操作约 17ms、S3 阈值恰 20ms」时随机跳成 30/40ms 的假红
+  （FINAL-release / CLOSE2-release 两次干净门实证）。core 已有同 FFI
+  （platform.posix.ffi），本 harness 独立程序直接声明、零新依赖。
+  返回值单位仍为 ms（Double，带 µs 小数），下游 cpu_median_ms/阈值零改。
+  FFI 不可用（非 Linux/返回错）时回退原 procfs tick 解析，行为不倒退。 }
+{$ifdef unix}
+function clock_gettime(clk_id: Int32; tp: Pointer): Int32; cdecl;
+  external 'c' name 'clock_gettime';
+{$endif}
+
+const
+  { Linux CLOCK_PROCESS_CPUTIME_ID = 2（time.h）；与平台 ABI 绑定，unix 内有效。 }
+  kClockProcessCpuTimeId = 2;
+
+type
+  TPosixTimespec = record
+    tv_sec: Int64;
+    tv_nsec: Int64;
+  end;
+
+{ 回退：旧 procfs tick 解析（逐字保留），仅 FFI 失败/非 unix 时到达。 }
+function ProcessCpuMsFallback: Double;
 var
   Text: string;
   I, RP, Beg, Tok: Integer;
@@ -220,6 +240,24 @@ begin
     Exit;
   Result := Double(Utime + Stime) * (1000.0 / kUserHz);
 end;
+
+function ProcessCpuMs: Double;
+{$ifdef unix}
+var
+  TS: TPosixTimespec;
+begin
+  if clock_gettime(kClockProcessCpuTimeId, @TS) = 0 then
+  begin
+    Result := Double(TS.tv_sec) * 1000.0 + Double(TS.tv_nsec) / 1000000.0;
+    Exit;
+  end;
+  Result := ProcessCpuMsFallback;
+end;
+{$else}
+begin
+  Result := ProcessCpuMsFallback;
+end;
+{$endif}
 
 function LineCountOf(const APath: string): Int64;
 var

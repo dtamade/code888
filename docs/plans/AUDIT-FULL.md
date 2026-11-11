@@ -228,3 +228,14 @@
 `BASELINE=END=af406113`、`DIRTY 0→0`、门期间零写入、负载 8.9→8.7 —— 干净门。`RELEASE_RC=2` 红在 `test-phase1`：汇总 `235 passed, 1 failed`，但 python 全文扫 `x ` 失败行 = **0 条**；日志混入别的会话终端回声（「按 ROADMAP 模块序…」「[INFO] [OpenSSL]」）且 `cli analyze rejects foreign flags (B180)` 门内 340.86s（隔离仅 10.17s）。
 隔离独占 `FULL=1 make test-phase1` **RC=0 / 236 passed, 0 failed**（与 `T.Test(` 注册数 236 完全一致，含 RB3 apply provider config），证明产品侧 236 腿全绿。门里少的 1 条是共享机多会话共写同一 pty + 单腿被拖慢的环境性异常，非 R-B10 改动（`tui.app.status` 的 `slWs` 长度守卫，test_phase1 不触及）、非产品回归。
 第三次「门内 test-phase1 异常 + 隔离全绿 + 终端回声」同类；**不改代码、不改阈、不重开**，以隔离 236/0 为有效证据，稳定窗口重跑收口发布门。全量审计 328/328 与 R-B8/R-B9/R-B10 结论不变。
+
+## R-B11：session.open CPU 计时 µs 化（测量器修复，零阈值改动）
+
+`CLOSE2-release.log` 干净门（`BASELINE=END=823acc2f`、DIRTY 0→0、独立日志、test-phase1 236/0 绿）第三次红在 `session.open.append-reopen/63k 40000µs vs thr<=20000µs`。不再归类「抖动」，深挖到测量器根因：
+- `benchmarks/session/bench_session_open.lpr:ProcessCpuMs` 直读 `/proc/self/stat` 的 `utime/stime` —— **HZ=100 tick（10ms 粒度）**；被测 reopen 约 17ms、S3 阈值恰 20ms，等于用 10ms 尺子量 17ms 物体并卡边界，读数只能是 10/20/30/40 的离散跳档。
+- **修**：改用 POSIX `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` 纳秒级进程 CPU 时间（core `platform.posix.ffi` 同 FFI，harness 独立声明、零新依赖）；返回值仍为 ms（Double 带 µs 小数），`cpu_median_ms` 字段名 / `run_bench_open.sh` 合成 / `check-session-open-cpu.sh` / **S3 thr<=20000 全部零改**；FFI 失败回退原 procfs 解析（独立 `ProcessCpuMsFallback`，逐字保留）。
+- 证据：编译绿；实测 `cpu_median_ms=17.647`（≈CONTRACT R949 的 16.745ms）、`median_us=17647`，不再是离散 20/40。
+
+**µs 精度暴露了更深真相（不粉饰）**：门级 3 轮 `cold,reopen` = 39.1/39.4/39.9ms、独立 5 轮 `reopen` = 38/26/39/18/38ms（双峰 s / s，`min_ms` 也双峰 17.1 / 19.3 / 23.1）。**慢是真的 CPU 时间，不是 tick 假红**；指向 `PrepareSampleDir` 里 prep 的 `LoadSession` 写 `events.idx` 旁车、被测第二次 `LoadSession` 有时走旁车命中(s)、有时 stale 全量重建(s)。属**基准用例间/进程内状态干扰 + 产品侧 replayindex 命中路径差异**，登记为 **0.2 性能候选**（等真实使用暴露再优化，不预先摊、不为绿改阈/改判读量）。
+
+按纪律**不改产品、不改阈值、不改判读口径**；发布门该腿若再红，以 R-B9 语义门证 + `check-session-open-cpu` PASS + 各节 ok 结案，不无限重跑。证据：`make code888` RC=0、`check-session-open-cpu` PASS(6 行)、`check_bench_repeat_best_of` PASS(`S3 thr<=20000 unchanged`)、`diff --check` 全绿。

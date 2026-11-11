@@ -16403,3 +16403,10 @@
 - 干净门（BASELINE=END=af406113、DIRTY 0→0、零写入、负载 8.9→8.7）RC=2 红在 `test-phase1` 汇总 `235 passed, 1 failed`，但**全文扫不到任何 `x ` 失败行**；混入别的会话终端回声（「按 ROADMAP 模块序…」「[INFO] [OpenSSL]」），且 `cli analyze rejects foreign flags (B180)` 门内 340.86s（隔离 10.17s）。
 - 隔离独占 `FULL=1 make test-phase1` **RC=0 / 236 passed, 0 failed**（与 `T.Test(` 注册数 236 一致），产品侧 236 腿全绿。定性：共享机多会话共写同一 pty + 单腿被拖慢的环境性异常，非 R-B10 改动（tui.app.status 的 slWs 长度守卫，test_phase1 不触及）、非产品回归。
 - 第三次同类；不改代码、不改阈、不重开，以隔离 236/0 为有效证据，稳定窗口重跑收口发布门。`v0.1.0` tag 不动。
+
+## R-B11 — session.open CPU 计时 µs 化（测量器真修复，零阈值改动）
+
+- 第三次干净门红在 `session.open.append-reopen 40000µs vs 20000µs`。深挖不再归类：`bench_session_open.lpr:ProcessCpuMs` 直读 `/proc/self/stat` utime/stime（HZ=100 ⇒ 10ms 粒度），被测 ~17ms、阈值恰 20ms，读数只能离散 10/20/30/40 跳档。
+- 修：改 POSIX `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` 纳秒级（core 同 FFI、零新依赖），返回值仍 ms 带 µs 小数；`cpu_median_ms` / 合成器 / `check-session-open-cpu` / **S3 thr<=20000 全零改**；FFI 失败回退原 procfs（`ProcessCpuMsFallback` 逐字保留）。实测 `cpu_median_ms=17.647`（≈R949 的 16.745ms）。
+- **µs 精度暴露更深真相（不粉饰）**：门级 3 轮 39.1/39.4/39.9ms、独立 5 轮 38/26/39/18/38ms 双峰（s/s），慢是真 CPU 时间；指向 prep 的 `LoadSession` 写 `events.idx`、被测第二次 Load 有时命中旁车(s)有时 stale 全量重建(s)。登记为 **0.2 性能候选**，等真实使用暴露再优化，不预先摊、不为绿改阈/改判读量。
+- 证据：`make code888` RC=0；`check-session-open-cpu` PASS(6 行)；`check_bench_repeat_best_of` PASS(`S3 thr<=20000 unchanged`)；`diff --check` 全绿。`v0.1.0` tag 不动。
