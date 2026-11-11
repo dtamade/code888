@@ -2018,6 +2018,7 @@ code888.tui.launch	nextpas.core.io	baseline	-
 code888.tui.launch	nextpas.core.os.env	baseline	-
 code888.tui.launch	nextpas.core.platform.console	baseline	-
 code888.tui.launch	nextpas.core.text.conv	baseline	-
+code888.tui.launch	nextpas.core.tls.logging	R-B8 TUI 静音 core selInfo 日志（复用 SetMinLevel，零 core 改动）	-
 code888.tui.launch	nextpas.core.tui.app	baseline	-
 code888.tui.launch	nextpas.core.tui.color	baseline	-
 code888.tui.launch	nextpas.core.tui.error	baseline	-

@@ -117,6 +117,7 @@ uses
   nextpas.core.tui.app,
   nextpas.core.tui.error,
   nextpas.core.tui.terminal,
+  nextpas.core.tls.logging,
   code888.config,
   code888.version,
   code888.tui.port,
@@ -436,6 +437,14 @@ begin
   end;
   LEnterFailed := False;
   LEnterErr := '';
+  { 长期机制第 3 轮（真 tmux 观察）：core 默认 TConsoleLogger 在 selInfo
+    打 `[INFO] [OpenSSL] SSL Context created` 到 stdout，TUI 接管终端后会
+    混进 composer 行、把「输入消息」提示顶没（realuse-r3 屏证据 +
+    scripts/realuse/check_tui_no_ssl_log.py 失败优先门）。
+    复用 core 既有 `TSecurityLog.SetMinLevel`：抬到 selWarning 只静音
+    Info/Debug/Trace，Warning/Error/Audit/Critical（握手失败等）仍可见，
+    零 core 改动、零新日志框架。仅在 TUI 进程内生效，analyze/daemon 不受影响。 }
+  TSecurityLog.SetMinLevel(selWarning);
   Guard.Init;
   Guard.Enter;
   try

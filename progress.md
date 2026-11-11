@@ -16364,3 +16364,13 @@
 - 插曲（如实）：第 2 轮开工时把 `T.Test(@TestFailureNotePersists)` 注册了但过程体首轮 edit 未落盘，未提交脏文件让同时跑的 R-B6 FINAL 发布门 `test_tui_session` **编译错 RC=2**（`Identifier not found`）——是我违规在门跑期间改工作区，不是产品门红；补齐过程体后编译恢复。该次发布门 RC=2 作废，不拿它当结论。
 - 结论：长期机制第 2 轮完成，`PLAN §2.3/§2.4` 刀 B 标 DONE、真 tmux 跨 turn 常驻转绿。工作台待提交，`v0.1.0` tag 不动。
 - 下一步：回循环 ①，真 tmux 找下一处「真人会不爽」，四家对照 → 失败优先门 → 最小修复；不预先摊 §4 高地②③。
+
+## R-B8 — 长期机制第 3 轮：真 tmux 抓到 core INFO 日志污染 TUI 帧（2026-11-11）
+
+- 第 3 轮原假设「权限拒后批准不续跑」经侦察**证伪**：`runtime.turn.BreakpointPassed` 已实现断点批准放行（R-B1/R-A3），`cli.sessionops.CliSessionRecover --retry` 已是「用户显式批准的重跑」（journal intent 门禁 + ToolLedgerSupersede 台账 + 独立子进程）。TUI 直调 cli retry 会脱离 UI + 反向依赖，**不开产品刀**，留档 `docs/plans/PLAN-realuse-round3.md` 避免重复踩。
+- 按「不编靶子、回循环 ①」真起 tmux TUI + 用户级真端点（`ru3-observe.py`），屏证据 `realuse-r3-screen.txt` 抓到真不爽：真 HTTPS 后 composer 行
+  `❯ 输入消息，Enter 发送 · Shift+Enter 换行[2026-11-11 …] [INFO] [OpenSSL] SSL Context created (Type: 0)` —— 用户提示被顶没。来源 `core nextpas.core.tls.openssl.context:1072` 的 `TSecurityLog.Info`（默认 TConsoleLogger 打 stdout）。
+- 四家对照：codex/opencode/grok/dsh TUI 均不在交互帧混底层 TLS INFO；本仓泄漏。拒绝改 core（他人在途脏文件）、拒绝造第二套日志框架。**复用既有** `core nextpas.core.tls.logging.TSecurityLog.SetMinLevel(selWarning)`（`TBaseLogger.Log`: `if ALevel < FMinLevel then Exit`），在 `code888.tui.launch` `Guard.Enter` 前调一次，TUI 进程内静音 Info/Debug/Trace、保留 Warning/Error/Audit/Critical。allowlist 登记 `tui.launch → nextpas.core.tls.logging` 新边。
+- 失败优先门 `scripts/realuse/check_tui_no_ssl_log.py`（真 tmux + 真 HTTPS）：实现前红（`SSL_LOG_ON_SCREEN True` + 泄漏行）、实现后绿（False / PASS；`realuse-r3-loggate-screen.txt:33` composer 行完整）。**负控**：`analyze --local --provider openai_compat` 仍打 `[INFO] [OpenSSL]` + 回 `OK`，零跨路径回归、未吞真错误。
+- 证据：`make code888` RC=0；`check-modules` PASS（edges 全登记）；`FULL=1 make check-tui-no-ssl-log` 等价真 tmux 门 RC=0；analyze 负控 RC=0；docs-check / diff --check 全绿。
+- 结论：长期机制第 3 轮完成「证伪假靶子 → 真 tmux 找真不爽 → 四家对照 → 复用既有能力最小修 → 失败优先门 + 负控」。启动第一屏 `ws=unavailable` 截断文案登记为下一轮观察项，不摊半成品。`v0.1.0` tag 不动。

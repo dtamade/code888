@@ -69,3 +69,30 @@ opencode 事件对、codex 同 turn 循环）对照的是**不同场景**，本�
 由真 tmux 的下一处真实「不爽」驱动，不靠台账编靶子。
 
 （保留本文件作为对照/证伪记录，不是待办挂账。）
+
+## ③ 回 ① 后真 tmux 抓到的真靶子并修复（R-B8，2026-11-11）
+
+按裁定「不编靶子、回 ①」，真起 tmux TUI + 用户级真端点（`ru3-observe.py`），
+屏证据 `~/.cache/gotmp/opencode/realuse-r3-screen.txt` 抓到两处真人不爽：
+1. 启动第一屏 `ws=unavailable | no ▍`（空目录无 git 时截断无解释，登记观察、本轮不动）；
+2. **真 HTTPS 请求后 composer 行被 core INFO 日志污染**：
+   `❯ 输入消息，Enter 发送 · Shift+Enter 换行[2026-11-11 …] [INFO] [OpenSSL] SSL Context created (Type: 0)`
+   —— 用户提示被顶没。来源 `core nextpas.core.tls.openssl.context:1072`
+   `TSecurityLog.Info`（默认 `TConsoleLogger` 打 stdout）。
+
+**四家对照**：codex/opencode/grok/dsh 的 TUI 均不在交互帧里混底层 TLS INFO 日志
+（日志/诊断走独立面）；本仓因 core 默认 console logger 直写 stdout 而泄漏。
+**拒绝**：不改 core（AGENTS.md：core main 有他人在途脏文件不擅合）、不造第二套日志框架。
+**复用既有能力**：`core nextpas.core.tls.logging.TSecurityLog.SetMinLevel(selWarning)`
+（`TBaseLogger.Log`: `if ALevel < FMinLevel then Exit`）——在 `code888.tui.launch`
+`Guard.Enter` 前调一次，TUI 进程内抬到 Warning：静音 Info/Debug/Trace，
+**Warning/Error/Audit/Critical（握手失败等）仍可见**。零 core 改动、allowlist 登记新边。
+
+**失败优先门** `scripts/realuse/check_tui_no_ssl_log.py`（真 tmux + 真 HTTPS）：
+实现前**红**（`SSL_LOG_ON_SCREEN True` + 泄漏行），实现后**绿**（False / PASS，
+`realuse-r3-loggate-screen.txt:33` composer 行完整）。
+**负控**：`analyze --local --provider openai_compat`（CLI 非 TUI）仍打
+`[INFO] [OpenSSL] SSL Context created` + 回 `OK` —— 零跨路径回归、未吞真错误。
+
+证据：`make code888` RC=0；`check-modules` PASS（edges 全登记）；
+真 tmux 门 RC=0；analyze 负控 RC=0。
