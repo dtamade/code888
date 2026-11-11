@@ -193,3 +193,13 @@
 **定性**：共享机高负载 + 门期间 HEAD 漂移的混合态 PTY 时序抖动，非产品回归、非审计改动（本轮零产品改动）。不改阈、不改产品、不拿旧基线冒充；最终发布门在稳定 HEAD `8255c817` 上重跑。
 
 **100% 覆盖结论不变**（manifest 328/328 PENDING=0；2 真修复 + 1 注释裁决 + 1 压测腿优化全有门证）。
+
+## ✅ 收口发布门 PASS（2026-11-11，`audit-RELEASE-PASS.log`）
+
+`FULL=1 make release-check` **RC=0 / `release-check: PASS`**：
+- `BASELINE_HEAD = END_HEAD = 2e82436a`（无漂移）、`DIRTY_AT_START=0`、门期间零工作区写入；负载 4.57→6.64（最低窗口）。
+- 包 `sha256 efe126764f8cb824f0cd6c88abd3eb3c94caac315b575948eee49639559c1dd7` 逐字节可复现；`core tree clean`、`core worktree list stable (44 entries)`、install/DESTDIR/package 全 `ok`。
+- 全链绿：`bench-check` 各段 `fail=0`（`session.open.append-reopen/63k=20000µs` 恰阈 WARN 非 FAIL、**阈值零放宽**）、`test-session`（K87 修复后 254/0）、`smoke-tui`（round7 /new 等全轮）、`RB7 failure note persists in status line` 在门内绿。
+- 此前 5 次门红全部定性/修复/作废（见上文），本次是干净 HEAD 上的有效 PASS。
+
+**全量审计阶段正式盖章：328/328 文件 100% 覆盖、2 处真修复 + 1 处注释裁决 + 1 处压测腿优化、最终发布门 PASS。**
