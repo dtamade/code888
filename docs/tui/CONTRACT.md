@@ -462,9 +462,11 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **leaf 两层**（`code888.tui.statusproc` 纯面）：
   `TStatusRaw{Text, Spin, AnimOn}`（serde 层装配入参）→
   `TStatusResolved{Body, AnimOn}`（纯文本结果）经 `StatusResolve` 纯函数
-  （截断预留动画 7 列 + 动画开缀 `' '+Spin`，与
+  （R-B13：按**显示列**整字素裁剪 + `…` 省略标记 + 动画开缀 `' '+Spin`，
+  算法源复用 core `TruncateToWidth`；与
   `session.view.status.SessionViewStatusBodyText` 同语义内联——feature→session
-  为 `check-modules.sh` 红线，故不用 uses 跨调，漂移由门测钉住）；
+  为 `check-modules.sh` 红线，故不用 uses 跨调，漂移由 `test_statusproc` +
+  `test_session` 双门夹住）；
   渲染面消费 `Resolved.Body` 并经当前主题 `ThemeStyleFocus/Dim` 取色，
   `Resolved` 不带颜色字段；四散面（app.status/session.statusbar/view.status）
   收敛指向本 leaf，逻辑不动。
@@ -1138,7 +1140,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 - **失败保留上次输出**：纯判据 `StatusShouldKeepLast(AHasDisplay, AFailStreak)`（有展示且 streak<3 即保留；与 `AbsorbLocked` 同源，门测真值表钉住）；`AbsorbLocked` 改调它（语义逐分支一致：连续 3 败或无任何确认内容才画 `cmd_err=`，成功清 streak）；装配侧 `session.statusbar.UpdateStatus` 快照落账仍保留异步 `CommandSeg`（每 tick 不清空）。
 - **缺字段省略永不伪造**：组装侧空即省略（上条）+ 渲染侧空段跳过（`app.status` slCommand 分支 `CommandSeg=''` 即跳过，保持）+ 失败文案只在真失败时产出（成功空输出即空段，不回退 builtin，不臆造数字）。
 - **refresh_interval 语义**：钳 `1..86400` 缺省 `10s`（version 单源；纯面 `ClampStatusRefreshSec`，`Configure` 改调它，launch 装配既有钳制保持）；未配 command 或 `slmOff`/无 `slCommand` 即无计时器（`Pump` 活性门，隐藏≠烧进程）；端锚间隔（`FNextDue=finish+interval`）+ 在飞跳过欠账合并单次 + `RequestRefresh` dirty bypass（事件 1 帧内刷，忙时保留至空闲）；计时跑复用上次状态 payload（`FRoot` 现状，数为上次变更时快照，脚本自取新鲜值）。
-- **leaf 两层保持**：`TStatusRaw{Text,Spin,AnimOn}` → `TStatusResolved{Body,AnimOn}` 经 `StatusResolve` 零改（截断预留动画 7 列 + 动画后缀；与 `session.view.status.SessionViewStatusBodyText` 同源内联保持，feature→session 不跨调）。
+- **leaf 两层保持**：`TStatusRaw{Text,Spin,AnimOn}` → `TStatusResolved{Body,AnimOn}` 经 `StatusResolve`（R-B13：按显示列整字素裁剪 + `…` 省略标记 + 动画后缀；算法源复用 core `TruncateToWidth`；与 `session.view.status.SessionViewStatusBodyText` 同源内联保持，feature→session 不跨调，`test_statusproc` + `test_session` 双门夹住）。
 - **内置命令行为不变**：slash 注册表 19 内置零动；默认六段不含 `slCommand`（opt-in 零回归）；`app.status/session.statusbar/session.view.status` 本刀逻辑零改（拼装/装配/绘制既有语义即契约实现）。
 - **门测**：`test_statusproc` +3（`script-omit-never-fabricates`/`refresh-trigger-keep-last`/`real-script-limits-64KiB`；旧 21 项保留）；先红证据为新标识编译红（`TStatusScriptCtx` 未找到），后绿 `24/0/0`。
 - **执行文面单源（P2-128）**：

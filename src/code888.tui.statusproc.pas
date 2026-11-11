@@ -207,11 +207,13 @@ type
   session.view.status 绘制）收敛于此：装配侧产 Raw，渲染侧消费 Resolved 文本并
   经当前主题取色（ThemeStyleFocus/Dim）；Resolved 不带颜色字段——statusproc 现无
   core tui.style 依赖，加 TStyle 字段属重载，故只定文本 + AnimOn 透传。
-  StatusResolve 与 session.view.status.SessionViewStatusBodyText 同语义（截断预留
-  动画 7 列 + 动画开时缀 ' ' + Spin）；同源内联于此而不用 uses 引入 view.status——
-  feature→session.* 为 check-modules tui_denied 红线（且 leaf 调 view 属分层倒置），
-  语义漂移由门测 status-raw-resolved 钉住。其余三单元（app.status /
-  session.statusbar / view.status）指向本契约，逻辑不动（范围限定：本刀只动此二单元）。 }
+  StatusResolve 与 session.view.status.SessionViewStatusBodyText 同语义（R-B13：
+  按显示列整字素裁剪 + '…' 省略标记，截断预留动画 7 列 + 动画开时缀 ' ' + Spin）；
+  同源内联于此而不用 uses 引入 view.status——feature→session.* 为
+  check-modules tui_denied 红线（且 leaf 调 view 属分层倒置），两处共用
+  core.nextpas.text.width 算法源，语义漂移由 test_statusproc + test_session
+  双门夹住。其余三单元（app.status / session.statusbar / view.status）
+  指向本契约，逻辑不动（范围限定：本刀只动此二单元）。 }
   TStatusRaw = record
     Text: string;
     Spin: string;
@@ -243,6 +245,7 @@ uses
   nextpas.core.io.intf,
   nextpas.core.process.child,
   nextpas.core.text.conv,
+  nextpas.core.text.width,
   code888.shared.redact;
 
 function StatusWorkerBody(AArg: Pointer): Pointer; cdecl; forward;
@@ -501,12 +504,24 @@ end;
 function StatusResolve(const ARaw: TStatusRaw; AAvail: Integer): TStatusResolved;
 var
   LBody: string;
+  LKeepCols: Integer;
 begin
-  { 与 session.view.status.SessionViewStatusBodyText 同语义内联（见接口注释）：
-    截断预留动画 7 列 + 动画开时缀 ' ' + Spin；空态透传（'' → ''）。 }
+  { R-B13：与 session.view.status.SessionViewStatusBodyText 同语义——按
+    【显示列】整字素裁剪 + '…' 省略标记（复用 core TruncateToWidth 单源），
+    预留动画 7 列 + 动画开时缀 ' ' + Spin；空态透传（'' → ''）。
+    statusproc(feature 域) 不反指 session 域（TUI-SUB-DEP 硬门），故只共用
+    core 算法源、不薄转发；两处语义由 test_statusproc + test_session 双门夹住。 }
   LBody := ARaw.Text;
-  if System.Length(LBody) > AAvail - 7 then
-    LBody := System.Copy(LBody, 1, AAvail - 7);
+  LKeepCols := AAvail - 7;
+  if LKeepCols < 0 then
+    LKeepCols := 0;
+  if Integer(StringDisplayWidth(LBody)) > LKeepCols then
+  begin
+    if LKeepCols = 0 then
+      LBody := ''
+    else
+      LBody := TruncateToWidth(LBody, LKeepCols - 1) + '…';
+  end;
   if ARaw.AnimOn then
     LBody := LBody + ' ' + ARaw.Spin;
   Result.Body := LBody;

@@ -2837,6 +2837,7 @@ code888.tui.session.statusbar	nextpas.core.base	baseline	-
 code888.tui.session.statusbar	nextpas.core.text.builder	baseline	-
 code888.tui.session.statusbar	nextpas.core.text.conv	baseline	-
 code888.tui.session.statusbar	nextpas.core.text.view	baseline	-
+code888.tui.session.statusbar	nextpas.core.text.width	R-B13 状态行按显示列判超宽（零字节撕 UTF-8）	-
 code888.tui.session.statusbar	nextpas.core.tui.base	baseline	-
 code888.tui.session.statusbar	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.statusbar	nextpas.core.tui.style	baseline	-
@@ -3078,6 +3079,7 @@ code888.tui.session.view.status	code888.tui.theme	baseline	-
 code888.tui.session.view.status	nextpas.core.base	baseline	-
 code888.tui.session.view.status	nextpas.core.text.builder	baseline	-
 code888.tui.session.view.status	nextpas.core.text.width	baseline	-
+code888.tui.session.view.status	nextpas.core.tui.base	R-B13 shimmer 按列区间 SetStyle（TRect.Make）	-
 code888.tui.session.view.status	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.view.status	nextpas.core.tui.color	baseline	-
 code888.tui.session.view.status	nextpas.core.tui.style	baseline	-
@@ -3125,6 +3127,7 @@ code888.tui.statusproc	nextpas.core.process.base	baseline	-
 code888.tui.statusproc	nextpas.core.process.child	baseline	-
 code888.tui.statusproc	nextpas.core.sync	baseline	-
 code888.tui.statusproc	nextpas.core.text.conv	baseline	-
+code888.tui.statusproc	nextpas.core.text.width	R-B13 StatusResolve 按显示列整字素裁剪（core 算法单源）	-
 code888.tui.statusproc	nextpas.core.thread.channel	baseline	-
 code888.tui.statusproc	nextpas.core.time.base	baseline	-
 code888.tui.syntax	code888.tui.lex	baseline	-

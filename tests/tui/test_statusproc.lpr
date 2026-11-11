@@ -644,10 +644,11 @@ begin
 
   Raw.Text := '0123456789abcdef'; Raw.Spin := 'x'; Raw.AnimOn := False;
   Res := StatusResolve(Raw, 10);
-  CheckEqual('012', Res.Body, 'long text truncated to avail-7');
+  { R-B13：avail-7=3 列预算，正文裁到 2 列 + '…' 标记（旧 '012' 半截 label）。 }
+  CheckEqual('01…', Res.Body, 'long text clipped by columns + ellipsis');
   Raw.AnimOn := True;
   Res := StatusResolve(Raw, 10);
-  CheckEqual('012 x', Res.Body, 'truncated plus spin suffix');
+  CheckEqual('01… x', Res.Body, 'clipped plus spin suffix');
 
   Raw.Text := ''; Raw.Spin := ''; Raw.AnimOn := False;
   Res := StatusResolve(Raw, 40);

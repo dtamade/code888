@@ -11117,6 +11117,31 @@ begin
     'no failure -> empty banner');
 end;
 
+{ 长期机制第 6 轮（R-B13）：状态行截断必须按【显示列】整字素裁剪 +
+  明确省略标记，不能按字节撕 UTF-8 / 砍出半截 label。
+  真 tmux 证据 realuse-r6-screen.txt：model=mock 被砍成 "mode"。 }
+procedure TestStatusLineClipByDisplayColumns;
+var
+  S: string;
+begin
+  { 1) 中文窄宽：改前 Copy(1, AAvail-7) 按字节必撕开汉字 → UTF8 非法。 }
+  S := SessionViewStatusTruncated('✖ 1 工具失败 · action: inspect error above', 20);
+  if S <> '' then
+    CheckTrue(UTF8IsValid(PByte(@S[1]), System.Length(S)),
+      'CJK narrow clip stays valid UTF-8: ' + S);
+  { 2) 超宽必须有明确省略标记（半截 label 治理；改前无 … ）。 }
+  CheckTrue(Pos('…', S) > 0, 'CJK narrow clip marks truncation: ' + S);
+  S := SessionViewStatusTruncated('0123456789abcdef', 10);
+  CheckTrue(Pos('…', S) > 0, 'ASCII overlong clip marks truncation: ' + S);
+  CheckTrue(Pos('012', S) = 0, 'no raw half-cut label: ' + S);
+  { 3) 负控：不超宽时逐字节零扰动（ASCII 短串原样返回）。 }
+  CheckEqual('hello', SessionViewStatusTruncated('hello', 40),
+    'short text passes through unchanged');
+  { 4) 负控：中文不超宽时同样原样（改前字节数>列预算会被过度裁）。 }
+  CheckEqual('✖ 1 工具失败', SessionViewStatusTruncated('✖ 1 工具失败', 40),
+    'short CJK passes through unchanged');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11367,6 +11392,7 @@ begin
     失败优先：FailureNote 字段/前插实现前编译红 → 实现后转绿。 }
   T.Test('RB7 failure note persists in status line', @TestFailureNotePersists);
   T.Test('RB12 failure banner action classified', @TestFailureBannerActionClassified);
+  T.Test('RB13 status line clips by display columns', @TestStatusLineClipByDisplayColumns);
 
   if not T.Run then
     Halt(1);

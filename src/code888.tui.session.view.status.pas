@@ -39,7 +39,9 @@ function SessionViewStatusWBText(const APreview: string): string;
 { 后缀追加版（单源常量；稳态不产生临时串）。 }
 procedure SessionViewStatusWBAppend(var ABuilder: TBufStringBuilder);
 
-{ 状态行截断纯函数（预留动画 7 列，spinner 永不被砍；与旧内联逐字节一致）。 }
+{ 状态行截断纯函数（R-B13）：按【显示列】整字素裁剪 + 明确省略标记，
+  预留动画 7 列 spinner 永不被砍。复用 core TruncateToWidth 单源，杜绝
+  按字节撕 UTF-8 / 砍出 "mode" 半截 label（真 tmux realuse-r6-screen）。 }
 function SessionViewStatusTruncated(const AText: string; AAvail: Integer): string;
 
 procedure SessionViewStatusSpan(const ALayout: TTuiLayout; AWorkbench: Boolean;
@@ -67,7 +69,8 @@ implementation
 
 uses
   nextpas.core.base,
-  nextpas.core.text.width;
+  nextpas.core.text.width,
+  nextpas.core.tui.base;
 
 const
   { 工作台状态行后缀单源（与旧内联拼接逐字节一致）。 }
@@ -79,7 +82,7 @@ procedure SessionViewStatusLineRenderBody(ABuf: TBuffer;
 var
   LStyle: TStyle;
   LShimmer: Single;
-  LBandPos, LEnd: Integer;
+  LBandPos, LEnd, LWrittenCols: Integer;
 begin
   if AAnimOn then
     LStyle := StyleFg(ColorInterp(ATheme.Dim, ATheme.RowFocus,
@@ -89,17 +92,22 @@ begin
       LXMax，但主体 SetString 的 fg-only 风格只覆写文本列，后续空格列的
       Surface 底由本处整段重铺保证（否则尾部留 bg0，见 three-band 门测）。 }
     LStyle := StyleFgBg(ATheme.Dim, ATheme.Surface);
-  { MaxInt = 旧 SetString 的「到串尾」边界口径（越界由 buffer 右缘收敛）。 }
-  ABuf.SetStringP(LX0, LStatusY, ABody, ABodyLen, MaxInt, LStyle);
+  { R-B13：SetStringP 返回实际写入【显示列】数（按字素推进）。cursor 与
+    shimmer 一律用列量纲，绝不能拿 ABodyLen（字节）当列偏移——状态行含中文
+    banner / 工作台后缀 / '…' 时字节≫列，旧法会让呼吸光标误判消失、扫描带
+    从汉字中间起笔写出乱码（真 tmux realuse-r6-screen 同源缺陷）。 }
+  LWrittenCols := ABuf.SetStringP(LX0, LStatusY, ABody, ABodyLen,
+    MaxInt, LStyle);
   if not AAnimOn then
     Exit;
   LShimmer := SessionViewShimmer(AFrame);
-  SessionViewShimmerBand(LShimmer, ABodyLen, LBandPos, LEnd);
+  SessionViewShimmerBand(LShimmer, LWrittenCols, LBandPos, LEnd);
   if LEnd > LBandPos then
-    ABuf.SetStringP(LX0 + LBandPos, LStatusY, ABody + LBandPos,
-      LEnd - LBandPos, MaxInt, ThemeStyleFocus(ATheme));
-  if SessionViewStatusCursorOnLen(ABodyLen, AAvail) then
-    ABuf.SetString(LX0 + ABodyLen, LStatusY, '▍',
+    { 按【列区间】上色，不按字节偏移重写字串：保留字素、汉字不被切坏。 }
+    ABuf.SetStyle(TRect.Make(LX0 + LBandPos, LStatusY,
+      LEnd - LBandPos, 1), ThemeStyleFocus(ATheme));
+  if SessionViewStatusCursorOnLen(LWrittenCols, AAvail) then
+    ABuf.SetString(LX0 + LWrittenCols, LStatusY, '▍',
       StyleFg(ColorInterp(ATheme.Dim, ATheme.RowFocus,
       SessionViewBreathing(AFrame))));
 end;
@@ -126,10 +134,19 @@ begin
 end;
 
 function SessionViewStatusTruncated(const AText: string; AAvail: Integer): string;
+var
+  LKeepCols: Integer;
 begin
-  Result := AText;
-  if System.Length(Result) > AAvail - 7 then
-    Result := System.Copy(Result, 1, AAvail - 7);
+  { 稳态零分配：按显示列判超宽；纯 ASCII/中文都不用按字节裁。 }
+  LKeepCols := AAvail - 7;
+  if LKeepCols < 0 then
+    LKeepCols := 0;
+  if Integer(StringDisplayWidth(AText)) <= LKeepCols then
+    Exit(AText);
+  if LKeepCols = 0 then
+    Exit('');
+  { 省略标记占 1 列：正文按整字素裁到 LKeepCols-1 列 + '…'。 }
+  Result := TruncateToWidth(AText, LKeepCols - 1) + '…';
 end;
 
 procedure SessionViewStatusSpan(const ALayout: TTuiLayout; AWorkbench: Boolean;

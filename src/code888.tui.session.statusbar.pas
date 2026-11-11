@@ -133,6 +133,7 @@ implementation
 uses
   nextpas.core.text.conv,
   nextpas.core.text.view,
+  nextpas.core.text.width,
   nextpas.core.tui.base,
   nextpas.core.tui.style;
 
@@ -342,6 +343,7 @@ var
   LAnimOn: Boolean;
   LArmed, LHasStash, LComposerEmpty: Boolean;
   LBody: TStringView;
+  LClipped: string;
 begin
   LPad := ClampStatusPadding(FState^.StatusLine.Padding);
   LWB := FWorkbenchActive(ALayout);
@@ -394,14 +396,20 @@ begin
     LSpin := SessionViewSpinnerChar(LFrame)
   else
     LSpin := '';
-  { 截断预留动画 7 列（spinner 永不被砍）与后缀拼接均走 builder 原地
-    Truncate/Append：稳态同长，零堆分配。 }
+  { R-B13：截断按【显示列】整字素裁剪 + … 省略标记，复用
+    view.status.SessionViewStatusTruncated 单源（杜绝按字节撕 UTF-8 / 砍出
+    "mode" 半截 label）。稳态不超宽时零分配：StringDisplayWidth 只读
+    builder 的 view；仅超宽时才重建 FLine（非稳态允许一次分配）。 }
   LAvail := LXMax - LX0;
   LKeep := LAvail - 7;
   if LKeep < 0 then
     LKeep := 0;
-  if FLine.Len > SizeUInt(LKeep) then
-    FLine.Truncate(SizeUInt(LKeep));
+  if Integer(StringDisplayWidth(PByte(FLine.AsView.Data), FLine.Len)) > LKeep then
+  begin
+    LClipped := SessionViewStatusTruncated(FLine.ToString, LAvail);
+    FLine.Clear;
+    FLine.AppendStr(LClipped);
+  end;
   if LAnimOn then
   begin
     FLine.AppendChar(' ');
