@@ -892,7 +892,81 @@ if [ -f "$FIND_PAS" ]; then
   done
 fi
 
+
+# ── T8.7 保持项守护（E4/E5/E8/E15/R5/B6/B8/C21）─────────────────────────
+# 形态：每个「保持正确、怕被优化破坏」的单源，钉死「定义只在 owner、
+# 其它单元不得自带第二套实现特征」。负控：在别处复制该定义即红。
+# E4 行写单源 / R5 渲染链：TRowRenderService 只在 rowrender 定义。
+OWNER_ROWRENDER="$SRC/code888.tui.rowrender.pas"
+if [ -f "$OWNER_ROWRENDER" ]; then
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.rowrender.pas) continue ;; esac
+    if grep -qE 'TRowRenderService *= *(class|record)|TRowRenderService *= *interface' "$f"; then
+      echo "DRIFT: $f 重定义 TRowRenderService（E4 行写单源 = code888.tui.rowrender）"
+      fail=1
+    fi
+  done
+fi
+# E5 选区列投影：RowDisplayColP 只在 selection 定义。
+OWNER_SEL="$SRC/code888.tui.selection.pas"
+if [ -f "$OWNER_SEL" ]; then
+  if ! grep -qE 'function RowDisplayColP' "$OWNER_SEL"; then
+    echo "DRIFT: code888.tui.selection.pas 缺 RowDisplayColP（E5 选区列投影单源）"
+    fail=1
+  fi
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.selection.pas) continue ;; esac
+    if grep -qE '^function RowDisplayColP' "$f"; then
+      echo "DRIFT: $f 重定义 RowDisplayColP（E5 单源 = code888.tui.selection）"
+      fail=1
+    fi
+  done
+fi
+# E15 选项归一：EditorOptionClampInt / EditorOptionsDefault 只在 options 定义。
+OWNER_OPT="$SRC/code888.tui.editor.options.pas"
+if [ -f "$OWNER_OPT" ]; then
+  for decl in 'function EditorOptionClampInt' 'function EditorOptionsDefault'; do
+    if ! grep -qF "$decl" "$OWNER_OPT"; then
+      echo "DRIFT: editor.options 缺 $decl（E15 选项归一单源）"
+      fail=1
+    fi
+  done
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.editor.options.pas) continue ;; esac
+    if grep -qE '^function EditorOptionClampInt|^function EditorOptionsDefault' "$f"; then
+      echo "DRIFT: $f 复制选项归一实现（E15 单源 = editor.options）"
+      fail=1
+    fi
+  done
+fi
+# B8 行/包裹缓存：FWrapCache 只在 editor.wrap 声明（不得复制第二套缓存字段）。
+OWNER_WRAP="$SRC/code888.tui.editor.wrap.pas"
+if [ -f "$OWNER_WRAP" ]; then
+  if ! grep -qE 'FWrapCache: array' "$OWNER_WRAP"; then
+    echo "DRIFT: editor.wrap 缺 FWrapCache（B8 包裹缓存单源）"
+    fail=1
+  fi
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.editor.wrap.pas) continue ;; esac
+    if grep -qE 'FWrapCache: array' "$f"; then
+      echo "DRIFT: $f 复制 FWrapCache（B8 缓存单源 = editor.wrap）"
+      fail=1
+    fi
+  done
+fi
+# C21 文件树：TTuiSessionTree 状态只在 sessiontree 定义。
+OWNER_TREE="$SRC/code888.tui.sessiontree.pas"
+if [ -f "$OWNER_TREE" ]; then
+  for f in "$SRC"/*.pas; do
+    case "$f" in *code888.tui.sessiontree.pas) continue ;; esac
+    if grep -qE 'TTuiSessionTree *= *(class|record)' "$f"; then
+      echo "DRIFT: $f 重定义会话树状态（C21 单源 = code888.tui.sessiontree）"
+      fail=1
+    fi
+  done
+fi
+
 if [ "$fail" -eq 0 ]; then
-  echo "check-duplication: 用量/路径/token/Retry-After/主子重试单源收敛"
+  echo "check-duplication: 用量/路径/token/Retry-After/主子重试 + T8.7 保持项(E4/E5/E8/E15/R5/B6/B8/C21) 单源收敛"
 fi
 exit "$fail"

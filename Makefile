@@ -73,7 +73,7 @@ TEST_ONLY ?=
 TEST_ALL := test-protocol test-session test-provider test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-tui test-server test-phase1 test-version test-promptlib-contract test-worktree-util test-worktree-store test-review test-examples
 TEST_SELECTED := $(if $(strip $(TEST_ONLY)),$(addprefix test-,$(strip $(TEST_ONLY))),$(TEST_ALL))
 
-.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-hover-state test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single check-release-filter check-session-open-cpu test-lsp-overlay-state accept-0.1.0 check-turn-phase-contract accept-real-chain check-approval-decide check-daemon-provider-boundary check-lsp-ui test-editor-recovery test-editor-ai-context test-editor-ai-patch test-editor-ai-review test-editor-fuzz check-editor-ai-ui check-editor-ai-patch-ui check-editor-ai-diag-ui check-editor-recovery check-recovery-ui check-editor-perf check-editor-look check-tool-writes-file check-real-llm-wire check-provider-config-wire check-tui-provider-config-wire check-tui-real-use check-tui-no-ssl-log check-bench-repeat-best-of check-tui-ws-note
+.PHONY: check-tui-pty-fast check-tui-terminals all dirs code888 test-phase1 test-protocol test-session test-provider test-inner test-full-inner guard-test-inner guard-test-full-inner test-quick test-parallel check check-quick check-full bench-quick bench-phase1-bin bench-tui-bin bench-session-open bench-session-index bench-session-index-bin bench-check-selftest gen-session-fixture tui-load-gate bench-fixtures editor-fixtures check-editor-fixtures bench-editor-1m check-editor check-tui-contrast check-editor-1m check-editor-complete check-editor-theme check-editor-memory check-editor-leak check-editor-structure test-lsp-client test-diagnostics test-problems test-lsp-session test-lsp-assembly test-lsp-requests test-lsp-complete test-lsp-wiring test-lsp-hover-wiring test-lsp-hover-state test-lsp-signature-wiring test-lsp-nav-wiring test-lsp-complete-candidates test-lsp-audit test-lsp-outline-wiring test-lsp-rename-wiring test-lsp-actions test-lsp-actions-wiring test-lsp-functional test-editor-commands test-lsp-stability test-lsp-semantics test-lsp-semantics-wiring check-editor-lsp check-editor-lsp-functional smoke-quick stress-quick purge worktrees test-permission test-git test-workspace test-worktree test-tools test-runtime test-hooks test-config test-server test test-full test-phase2 bench-phase1 bench-sched bench-sched-bin bench-slow bench-turn bench-turn-bin bench-turn-real bench-turn-real-bin bench-reactor bench-reactor-bin bench-relay-bin bench-tui bench version help clean check-core check-core-negatives core-record docs-check smoke-tui check-modules check-followup check-duplication bench-check check-idle-cpu check-cli-contract check-codelink-anchors check-server-e2e check-crash-matrix e2e-move-changes test-statusproc test-runner test-terminal test-dirty test-tui test-tui-nested test-version test-promptlib-contract test-worktree-util test-worktree-store test-review release-check install package hello test-examples stress-setmeta check-cancel-feeder check-editor-1m-stability bench-redact bench-redact-bin check-test-tempdir check-core-resolve-single check-release-filter check-session-open-cpu test-lsp-overlay-state accept-0.1.0 check-turn-phase-contract accept-real-chain check-approval-decide check-daemon-provider-boundary check-lsp-ui test-editor-recovery test-editor-ai-context test-editor-ai-patch test-editor-ai-review test-editor-fuzz check-editor-ai-ui check-editor-ai-patch-ui check-editor-ai-diag-ui check-editor-recovery check-recovery-ui check-editor-perf check-editor-look check-tool-writes-file check-real-llm-wire check-provider-config-wire check-tui-provider-config-wire check-tui-real-use check-tui-no-ssl-log check-bench-repeat-best-of check-tui-ws-note
 
 all: code888
 
@@ -720,7 +720,10 @@ check-quick:
 	@$(MAKE) --no-print-directory check-modules
 
 # 重门：轻门 + 重型（bench-check 双轨 + smoke-tui + check-idle-cpu + check-server-e2e + stress 钉子；耗时抖动仅此承担）
-# G16 lane 裁决：check-tui-pixels/resize/pty/snapshots 留 test-full 之外（tmux 依赖 + 时耗约 120s；由 G28 验收流程步骤⑤显式调用，不在日常重门重复跑）
+# G16 lane 裁决（T8.5 2026-11-11 更新，与实际一致）：check-tui-pixels/resize/snapshots
+# 与 check-tui-pty 全量（65 tmux 场景、约 120s）留 test-full 之外，由 release-check
+# 显式调用；**快速子集 check-tui-pty-fast（3 编辑器场景、≤30s）已常驻
+# test-full-inner**。场景单源 tests/tui/pty/*.yaml（68 个）。
 test-full:
 	@sh scripts/full-guard.sh test test-full
 	@$(MAKE) --no-print-directory FULL=$(FULL) test-full-inner
@@ -873,6 +876,25 @@ check-editor-fixtures: dirs
 # save/complete/theme-cycle/mem；首版门限 = 实测 ×1.5，T2.9 收紧）。
 bench-editor-1m: editor-probe editor-fixtures
 	@sh scripts/check-editor-1m.sh --bench
+
+# T8.6：可访问性对比度门。复用既有的 test_tui_theme（内含全 5 主题
+# Text/Bg >= WCAG AA 4.5:1 + K128~K136 语义可读性 + 负控），不新建第二套
+# 对比度算法。现行结论与检查表见 docs/tui/ACCESSIBILITY.md。
+check-tui-contrast: $(BIN_DIR)/test_tui_theme
+	timeout 600 $(BIN_DIR)/test_tui_theme
+	@echo "check-tui-contrast: PASS (5 themes, WCAG AA 4.5:1, symbol+text severity)"
+
+# T8.4：编辑器发布聚合门。实测总耗时 ~99s（1m 51s + 3 PTY AI 30s +
+# lsp-functional/recovery 10s + memory/leak/structure/complete/theme 8s），
+# > 60s 故按卡片「只接 release-check」，不进 test-full-inner（避免与其中
+# 已常驻的 check-editor-1m 重复跑 + 拖慢日常全门）。
+# 各子门均为既有单源，本目标只做聚合，不新建第二套门。
+check-editor: check-editor-1m check-editor-memory check-editor-leak \
+	check-editor-structure check-editor-complete check-editor-theme \
+	check-tui-contrast \
+	check-editor-lsp-functional check-editor-recovery \
+	check-editor-ai-ui check-editor-ai-patch-ui check-editor-ai-diag-ui
+	@echo "check-editor: PASS (aggregate 12 gates)"
 
 check-editor-1m: editor-probe editor-fixtures
 	@sh scripts/check-editor-1m.sh
@@ -1238,7 +1260,7 @@ package: code888
 	@ls -l $(PACKAGE)
 
 # 发布验收常驻门：重型（前置 test-full = 轻门 + bench-check/smoke-tui/check-idle-cpu/check-server-e2e，不重复单列重型）+ 入口构建 + version/--help 双跑一致 + 安装路径冒烟
-release-check: code888 test-full
+release-check: code888 test-full check-editor check-tui-pty
 	@sh scripts/full-guard.sh release release-check
 	sh scripts/release-check.sh
 	@tmp=$$(mktemp -d); \

@@ -537,3 +537,72 @@ instead of HZ tick」）后再跑 `FULL=1 make test-full-inner`，`test-session`
 同期重编 `scrollback.*`）——既有 T8.2 真盘性能门在共享机 I/O 争用下的已知
 抖动（历史注释亦记「并发编译下 1MiB 硬帽偶发抖动」，900s 单跑/低负载窗口
 绿）。未改阈值、未降级门、未碰其 WIP，如实记账。
+
+---
+
+## T8.4 / T8.5 / T8.6 / T8.7 收官（2026-11-11，用户「做完整 做到最佳」）
+
+目标：把 63 卡里**无真实前置阻塞**的剩余 TODO 全部做完，不硬造能力、不碰
+FROZEN 巨石、不重复实现。四张卡均经 recon「框架已有能力优先复用」后落地。
+
+### T8.4 性能/内存/泄漏门（DONE）
+
+新增 `make check-editor` 聚合 **12 门**：`check-editor-1m / memory / leak /
+structure / complete / theme / lsp-functional / recovery / 3 个真 PTY AI /
+check-tui-contrast`。实测子门总耗时 ~99s > 60s，按卡片「只接 release-check」
+挂 `release-check: code888 test-full check-editor check-tui-pty`，**不进
+`test-full-inner`**（避免与其中已常驻的 `check-editor-1m` 重复跑 + 拖慢日常
+全门）。`make check-editor` rc=0 `PASS (aggregate 12 gates)`；`make -n
+release-check` 实证含聚合门。各子门均为既有单源，本目标只聚合、零第二套门。
+（一次自查：PHONY 替换误把 `check-editor: check-editor check-editor-1m`
+造成自依赖，`make -n` 抓出后精确修正，无循环依赖。）
+
+### T8.5 PTY 全量场景与发布门（DONE）
+
+recon 实证**已有 68 个 `tests/tui/pty/*.yaml` 场景（65 tmux）**、`run-pty-scenes.sh`
+已检 `__PTY_EXIT__` 退出码 + `timeout` 超时、`check-tui-pty-fast`（3 编辑器
+场景）已常驻 `test-full-inner`。只补两处真缺口：① `release-check` 依赖加
+`check-tui-pty` 全量；② Makefile:723 的 G16 注释由「pty 留 test-full 之外」
+更新为与实际一致（快速子集常驻、全量进 release-check）。
+证据：`check-tui-pty-fast` **rc=0 / 9s / 全部通过 (run=3)**（≤30s），
+`make -n release-check` 含 `run-pty-scenes.sh`。零新场景、零第二套驱动。
+
+### T8.6 文档收口与可访问性（DONE）
+
+recon 发现 `code888.tui.theme.pas` 已有 `RelativeLuminance`/`ContrastRatio`
+单源，`test_tui_theme.lpr` 已有全 5 主题 `Text/Bg >= WCAG AA 4.5:1` +
+K128–K136 语义可读性 + `TestThemeValidateCatches` 负控；severity 符号
+`EditorDiagnosticSeveritySign` 已被页控 + 问题面板 2 处消费（不只靠颜色）。
+故**不新建第二套对比度脚本**，只：① 新增 `check-tui-contrast` target 复用
+`test_tui_theme`（**94/94**）；② 新增 `docs/tui/ACCESSIBILITY.md` 现行检查表
+（对比度/不只靠颜色/仅键盘 6 项/高对比主题/屏幕阅读器限制与 3 条替代路径）；
+③ README 顶部替换过期的「整改 P0 进行中」为现行结论 + 文档地图 + 编辑器
+能力矩阵（含 BLOCKED/TODO 如实标注）。证据：负控把 `Result.Text := Result.Bg`
+→ `theme contrast: text/bg readable (0)` 精确红 → 还原绿；`docs-check`
+全链接 OK。
+
+### T8.7 保持项守护（DONE）
+
+核 E4/E5/E8/E15/R5/B6/B8/C21：E4/R5 `TRowRenderService`（6 处）、E8
+`WordBounded/kFoldQueryCap`、B6 page-frame 400µs R 回归门、E15
+`EditorOptionClampInt` Int64 极值腿、E5 字素列映射腿**均已有守护**（不重复
+造）；真缺口是 E5 `RowDisplayColP`、E15 选项归一、B8 `FWrapCache`、C21
+`TTuiSessionTree` 无单源规则。在 `check-duplication.sh` 末尾复用既有
+`strip`/`fail`/`DRIFT` 骨架加 5 组规则：钉死「定义只在 owner，别处不得复制」
++ owner 缺定义也红。证据：`check-duplication` rc=0 单源收敛；负控在
+`editor.mouse.pas` 复制 `RowDisplayColP` → 精确 `DRIFT ... 重定义` 红 →
+还原绿。
+
+### 全门与剩余裁定
+
+`code888` rc=0、`test-tui` 47 绿套件、`check-editor` 12 gates、
+`check-tui-contrast` 94/94、`check-tui-pty-fast` 9s、`docs-check`/计数
+/modules/结构门/suites 68/`diff --check` 全绿；63 卡机器核验
+**51 DONE / 4 WIP / 5 TODO / 3 BLOCKED**（与 remediation 一致）。
+
+**剩余 5 TODO 均有真实前置，不硬做**：T3.6/T3.7/T3.8 前置 T3.2（拆
+FROZEN `session.editor.pas` 6217L，WIP 未完成）；T7.4 前置 T5.3 多缓冲
+（core `main` 脏，BLOCKED）；T7.5 编辑预测是「可选增强」，前置 T7.2 仍
+WIP，且实现需新建 `IEditorPredictionPort` + 侵入 FROZEN 巨石 + 涉及隐私/
+默认关的产品决策——按「不硬造能力、当前框架整体最佳形态」保留 TODO，
+不为了凑 DONE 破坏稳定性。core `main` 仍脏，T5.x 与多文件族 BLOCKED 如实保留。
