@@ -24,10 +24,10 @@
 
 | 状态 | 卡数 | 占比 | 一句话 |
 |---|---:|---:|---|
-| **DONE** | **46** | 73.0% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T6 LSP 全弧 → T7.3/T8.1 |
+| **DONE** | **47** | 74.6% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T6 LSP 全弧 → T7.3/T8.1/T8.3 |
 | **BLOCKED** | **3** | 4.8% | T5.1/T5.2/T5.3，全部卡在 core `main` 工作树脏 |
 | **WIP** | **4** | 6.3% | T3.2 拆分 / T8.2 崩溃恢复 / T7.2 选区 ask-agent / T7.1 补丁审阅(L1+L2) |
-| **TODO** | **10** | 15.9% | T3 遗留 3 张 + T7 剩 2 张 + T8 剩 5 张 |
+| **TODO** | **9** | 14.3% | T3 遗留 3 张 + T7 剩 2 张 + T8 剩 4 张 |
 | 合计 | **63** | 100% | |
 
 **R1（2026-11-09）编辑器逐层审计**：按真实 `uses` 拓扑把 **L0–L10 / 37 个单元 / 37 个文件**逐一读全文核验，**100% 覆盖**（台账 `docs/tui/AUDIT-PROGRESS.md`）。25 个文件有实际修复、12 个核验 OK 无改动；修掉 17 类真缺陷（Int64 坐标截断会静默改坏文件开头、4 处 O(n²) 热路径、find 增量命中漏条、引用状态越界崩溃等），每个都有红测/负控/探针证据。结构门从 12 严格 + 1 冻结扩到 **12 严格 + 4 冻结**（`session.editor` 6217L/229M、`complete` 1347L、`find` 895L、`lsp.bridge` 824L 全部纳入「只许减」）。补跑并行写者新挂的 3 个重门 + 完整 `FULL=1 make test-full-inner` RC=0；`accept-0.1.0` 18/18。`ROADMAP.md` 里「6397 行 / 结构门未覆盖」是旧值，以本表与 `AUDIT-PROGRESS.md` 为准。
@@ -171,13 +171,13 @@
 | T7.4 多文件审阅/语义 diff/git gutter/并发队列 | **TODO** | — |
 | T7.5 编辑预测（可选） | **TODO** | 可选卡 |
 
-### T8 稳定性与发布 · 1 DONE / 1 WIP / 5 TODO
+### T8 稳定性与发布 · 2 DONE / 1 WIP / 4 TODO
 
 | 卡 | 状态 | 说明 |
 |---|---|---|
 | T8.1 fuzz/属性测试 | **DONE** | **2026-11-11（用户「你决定 你安排」）**：新增 `tests/tui/test_editor_fuzz.lpr`——独立 `AnsiString` + 光标参考模型（不调被测 buffer）、自实现 xorshift32 固定种子、每步对拍全文/光标/行数三不变量、失败给「种子/步骤/操作/期望/实际」最小复现；覆盖插入/换行/退格/前删/撤销/重做/越界光标跳转 + UTF-8 码点逐字节对拍 + 空 buffer 50 轮边界 + 随机源自检。**20 万步（4×50000）1.53s 4/4**（≤60s 卡要求），2 组负控（参考 backspace 不删 / UTF-8 编码 +1）精确红→还原绿。挂 `test-editor-fuzz` target + `test-tui-nested` 配方末尾真跑（`make test-tui` **47 绿套件**，日志实证 `editor fuzz / invariants (T8.1)`）、计数 3894 / binaries 108 / suites 68 / allowlist 3220 全同步。10^6 步 nightly 长跑同代码调常量。详见 `AUDIT-PROGRESS.md` T8.1 节（含「首版挂错规则 → 日志无输出 → 自查改挂」的返工记账） |
 | T8.2 崩溃恢复/swap | **WIP** | **R994 L1**：`code888.tui.editor.recovery`（JSON+`WriteAtomic`+FNV+损坏/超期/超帽 fail-soft+扫描清理）、`editor_probe --swap/--recover/--discard/--hold`、`make check-editor-recovery` **20/20 真 SIGKILL → 全新进程恢复**、2 组负控红→绿、门测 8/8。**R995 L2（用户路径闭环）**：`OnInit` 启动扫描提示、命令面板 `/editor.recoverApply` `/editor.recoverDiscard`（写 **`.recovered` 副本，绝不覆盖原件**）、`OnTick` 2s 节流 + 脏态 + 内容哈希去重（`EditorRecoveryShouldSnapshot` 纯判据单源，门测 9/9）、保存成功删 swap；**`make check-recovery-ui` 真 PTY E2E 全绿**（启动提示→面板恢复→副本含未保存编辑→原件未变→干净退出）+ 负控删分流精确红。**仍未达 DoD（如实）**：快照存整篇内容而非「事务增量+光标+文件形状」、同步写 + 节流而非异步 worker、间隔未做成可配置、权限失败/无 `.tmp` 残留/光标恢复未逐个验 → **不标 DONE** |
-| T8.3 故障注入与竞态 | **TODO** | — |
+| T8.3 故障注入与竞态 | **DONE** | **2026-11-11**：复用 `editor.recovery` 既有 `try/except` + 显式 `ANowMs`（不加注入 port、不造 fake clock、不新建套件），在 `test_editor_recovery.lpr` 加 3 腿：写盘故障矩阵（真实 POSIX：父路径是文件 / swap 目标名是目录 → Save False、无 `.tmp` 残留、Scan 空、故障后正常目录仍可写）、外部变更竞态（畸形 JSON / 外部删除 → Load False 且出参清空）、确定性时间连续 20 次（125ms，无墙钟）。**顺带抓修 1 个产品真缺陷**：`EditorRecoveryLoad` 超期/路径不符分支 Decode 后未清空 `ARec`，调用方在 False 后仍可能拿脏内容 → 两出口统一 `Default(...)`。证据：14/14、2 组负控精确红（删产品修复 → `expired clears out` 红；删 `try/except` → `unexpected exception` 红）还原绿、`check-editor-recovery` 20/20 真 SIGKILL 矩阵、`test-tui` 47 套件、docs 3897 全绿。详见 `AUDIT-PROGRESS.md` T8.3 节 |
 | T8.4 性能/内存/泄漏门 | **TODO** | 1MiB 性能门已在 T2.9 落地，本卡为全模块收口 |
 | T8.5 PTY 全量场景与发布门 | **TODO** | — |
 | T8.6 文档收口与可访问性 | **TODO** | — |

@@ -297,6 +297,124 @@ begin
     'should-snapshot respects gate');
 end;
 
+{ T8.3：写盘故障矩阵。用真实 POSIX 可构造故障（零 fake port、零新依赖），
+  覆盖 card 的「保存失败 fail-soft / 无 .tmp 残留 / 旧数据不被破坏」。
+  故障1：swap 父路径是普通文件 → MkdirAll 失败；
+  故障2：swap 目标名已被占为目录 → 原子 rename 失败；
+  两者都必须 EditorRecoverySave=False，且不能留下半成品。 }
+procedure TestWriteFailureMatrixT83;
+var
+  LBlocker, LBadDir, LOkDir, LSwapName: string;
+  R: TEditorRecoveryRecord;
+  LEntries: TEditorRecoveryArray;
+  LDirs: TDirEntryArray;
+  I: Integer;
+begin
+  Setup;
+  try
+  R := Rec('/w/fail.pas', 'unsaved', 3, 7, 1000);
+  LBlocker := PathJoin2(GDir, 'blocker');
+  WriteFileText(LBlocker, 'not a directory', PermDefault);
+  LBadDir := PathJoin2(LBlocker, 'sub');
+  CheckFalse(EditorRecoverySave(LBadDir, R),
+    'ENOTDIR parent: save fails closed');
+  CheckFalse(DirectoryExists(LBadDir),
+    'ENOTDIR parent: no directory created');
+
+  { 故障2：目标 swap 名被占用成目录 }
+  LOkDir := PathJoin2(GDir, 'badtarget');
+  MkdirAll(LOkDir);
+  LSwapName := EditorRecoverySwapName(R.Path);
+  MkdirAll(PathJoin2(LOkDir, LSwapName));
+  CheckFalse(EditorRecoverySave(LOkDir, R),
+    'target-is-dir: atomic rename fails closed');
+  { 目标目录必须还在，且里面没有半写内容 }
+  CheckTrue(DirectoryExists(PathJoin2(LOkDir, LSwapName)),
+    'target-is-dir: original target untouched');
+  LEntries := EditorRecoveryScan(LOkDir, 1000);
+  CheckEqual(0, System.Length(LEntries),
+    'target-is-dir: scan sees no valid swap');
+
+  { 无 .tmp 残留：两个故障目录里都不得出现 .tmp 文件 }
+  LDirs := ReadDir(LOkDir);
+  for I := 0 to System.Length(LDirs) - 1 do
+    CheckTrue(System.Pos('.tmp', LDirs[I].Name) = 0,
+      'no .tmp residue after failed atomic write');
+
+  { 正常路径仍可成功，证明故障是构造出来的、不是全局坏掉 }
+  CheckTrue(EditorRecoverySave(PathJoin2(GDir, 'clean'), R),
+    'clean dir still saves after failures');
+  finally
+    Teardown;
+  end;
+  end;
+
+
+{ T8.3：外部变更竞态——swap 文件被外部改写/替换/删除后，读取必须
+  fail-soft 且不返回半截内容；删除后 Load=False、Scan 不含该条。 }
+procedure TestExternalChangeRaceT83;
+var
+  LDir, LSwap: string;
+  R, L: TEditorRecoveryRecord;
+  LEntries: TEditorRecoveryArray;
+begin
+  Setup;
+  try
+  LDir := PathJoin2(GDir, 'race');
+  MkdirAll(LDir);
+  R := Rec('/w/race.pas', 'before', 1, 1, 1000);
+  CheckTrue(EditorRecoverySave(LDir, R), 'race: initial save');
+  LSwap := EditorRecoverySwapPath(LDir, R.Path);
+
+  { 外部把内容改成畸形 JSON → Load 必须 False（不伪装成功） }
+  WriteFileText(LSwap, '{broken', PermDefault);
+  CheckFalse(EditorRecoveryLoad(LDir, R.Path, 1000, L),
+    'external corruption: load fail-soft');
+  CheckEqual('', L.Content, 'external corruption: out record cleared');
+
+  { 外部删除 swap → Load=False，Scan 不列该条 }
+  CheckTrue(EditorRecoveryDelete(LDir, R.Path), 'external delete removes swap');
+  CheckFalse(EditorRecoveryLoad(LDir, R.Path, 1000, L),
+    'external delete: load fails closed');
+  LEntries := EditorRecoveryScan(LDir, 1000);
+  CheckEqual(0, System.Length(LEntries), 'external delete: scan empty');
+  finally
+    Teardown;
+  end;
+  end;
+
+
+{ T8.3：确定性时间——门测全部用显式 ANowMs，不读墙钟。
+  同一份 swap 在「now=1000」可见、在「now=now+maxage+1」超期被清理，
+  两个断言之间不 Sleep、不依赖运行速度，连续 20 次结果恒等。 }
+procedure TestDeterministicTimeT83;
+var
+  LDir: string;
+  R, L: TEditorRecoveryRecord;
+  I: Integer;
+begin
+  Setup;
+  try
+  LDir := PathJoin2(GDir, 'clock');
+  for I := 1 to 20 do
+  begin
+    R := Rec('/w/clock.pas', 'x', 0, 1, 1000);
+    CheckTrue(EditorRecoverySave(LDir, R), 'clock: save ' + IntToStr(I));
+    CheckTrue(EditorRecoveryLoad(LDir, R.Path, 1000, L),
+      'clock: visible at t=1000 (run ' + IntToStr(I) + ')');
+    CheckEqual('x', L.Content, 'clock: content exact');
+    CheckFalse(EditorRecoveryLoad(LDir, R.Path,
+      1000 + kEditorRecoveryMaxAgeMs + 1, L),
+      'clock: expired past max age (run ' + IntToStr(I) + ')');
+    CheckEqual('', L.Content, 'clock: expired clears out');
+    CheckTrue(EditorRecoveryDelete(LDir, R.Path), 'clock: cleanup');
+  end;
+  finally
+    Teardown;
+  end;
+  end;
+
+
 var
   T: TTestSuite;
 begin
@@ -312,6 +430,9 @@ begin
   T.Test('scan cleanup and large write (T8.2 L1)', @TestScanAndLargeWrite);
   T.Test('should snapshot throttle gate (T8.2 L2)', @TestShouldSnapshot);
   T.Test('gate open before content (R997 perf)', @TestGateOpen);
+  T.Test('write failure matrix (T8.3)', @TestWriteFailureMatrixT83);
+  T.Test('external change race (T8.3)', @TestExternalChangeRaceT83);
+  T.Test('deterministic time no wall clock (T8.3)', @TestDeterministicTimeT83);
   if not T.Run then
     Halt(1);
 end.

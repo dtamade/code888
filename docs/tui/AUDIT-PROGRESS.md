@@ -439,3 +439,90 @@ R3 收口期间共享机连续出现四种资源型扰动，逐次归因、逐�
 T8.1 从 TODO → 可标 **DONE**（DoD：随机对拍 + 参考模型 + 最小复现 +
 CI 短跑 ≤60s 全部达成；10^6 步 nightly 长跑属同代码常量调整）。
 core `main` 仍脏（T5.x 与多文件族 BLOCKED，如实保留）。
+
+---
+
+## T8.3 故障注入与竞态（2026-11-11，用户「接下来?」后续「继续」）
+
+选卡理由：纯测试基建、零 core 依赖、直击稳定性，与刚完成的 T8.1 同属
+T8 弧，不碰并行写者 WIP。卡片 DoD：故障矩阵绿、连续 20 次无 flaky、
+测试 ≤60s、确定性等待替代墙钟、临时目录唯一化。
+
+### 复用优先（不造第二套框架）
+
+- 现有 `editor.recovery.pas` 的 `EditorRecoverySave` 已用 `try/except` 包
+  `MkdirAll` + core `WriteAtomic`（内部临时文件 + rename），失败抛
+  `EFsError` → 已有 fail-soft 契约；`EditorRecoveryLoad`/`Scan` 全用显式
+  `ANowMs` 入参，**本来就是确定性时间**，不需要 fake clock。
+- 故**不加注入 port**（会破坏 L0 纯叶分层）、不新建测试套件（复用
+  `test_editor_recovery.lpr` 的 `Rec`/`Setup`/`Teardown`/`GDir`），用
+  **真实 POSIX 可构造故障**：探针实证「父路径是普通文件 → False」「swap
+  目标名被占为目录 → False」「正常 → True」三种稳定可复现。
+
+### 抓到并修复 1 个产品真缺陷（门测实锤）
+
+`EditorRecoveryLoad` 超期分支：`EditorRecoveryDecode` 已把内容填进 `ARec`，
+超期判无效后只 `Result := False` 就 `Exit`，**没清空出参** → 调用方在
+False 之后仍可能拿到超期脏内容（`expected '' actual 'x'`）。
+**修**：超期 + `ARec.Path <> APath` 两个「Decode 之后才失败」的出口统一
+`ARec := Default(TEditorRecoveryRecord)`；`Decode` 自身是 `out` 且开头清空，
+其失败分支本就安全（读源码确认，不盲改）。
+
+### 新增 3 腿（14/14）
+
+1. `write failure matrix (T8.3)`：ENOTDIR 父路径 / 目标名是目录 → Save
+   False、不留目录/不留 `.tmp`、Scan 无有效 swap、故障后正常目录仍可写。
+2. `external change race (T8.3)`：外部把 swap 改成畸形 JSON / 外部删除 →
+   Load False 且出参清空、Scan 不列该条。
+3. `deterministic time no wall clock (T8.3)`：显式 `ANowMs=1000` 可见、
+   `1000+MaxAgeMs+1` 超期失效，**连续 20 次**无 Sleep、无墙钟、恒等
+   （125ms，≤60s）。
+
+### 证据（负控精确红→还原绿）
+
+- **负控1**：删掉产品修复的那行 `Default(...)` → `deterministic time` 精确红
+  `clock: expired clears out / expected "" actual "x"`（13/1）→ 还原 14/14。
+- **负控2**：删掉 `EditorRecoverySave` 的 `try/except` → `write failure
+  matrix` 精确红 `[unexpected exception] EInvalidOperationError: mkdirall
+  failed (20): .../blocker/sub — not a directory`（13/1）→ 还原 14/14。
+- 全门：`make code888` rc=0、`test-tui` **47 绿套件**、`check-editor-recovery`
+  **20/20 真 SIGKILL 矩阵** rc=0、`check-editor-1m` 12/12、`accept-0.1.0`
+  18/18、docs / `gen-test-count` **3897** / `check-modules` / 结构门 /
+  suites 68 / `diff --check` 全绿。
+- `FULL=1 make test-full-inner` 见收口复跑。
+
+### 结论
+
+T8.3 从 TODO → **DONE**（故障矩阵 + 竞态 + 确定性等待 + 20 次无 flaky +
+≤60s 全部达成），附带修 1 个真缺陷。core `main` 仍脏（T5.x / 多文件族
+BLOCKED，如实保留）。
+
+### T8.3 收口：完整重门链的环境抖动（如实记账，不放宽门）
+
+产品改动本身全绿（`test-tui` 47 套件 / `check-editor-recovery` 20/20 /
+recovery 14/14 / `accept-0.1.0` 18/18 / docs 3897 / modules / 结构门 /
+1m / diff 全绿），但 `FULL=1 make test-full-inner` 连续 3 次 RC=2，逐次归因
+均为**共享机资源、非 T8.3 引入、非产品失败**：
+1. `bench-check: config.HotReload.rebuild 35330us > 16700`（`cal_med=8350`
+   仅 2×阈值的基线；同日志其余 32 项全 PASS）——性能尖刺。
+2. `FULL=1 make bench-check` 单跑时 33 项 **0 fail / 1 warn**，但 Makefile
+   930 行 `bench-repeat.sh bench_tui` 的 **round3.txt 为 0 字节**（第 3 轮
+   进程被资源压死，`/tmp` 仅 137M）→ 整体 rc=2。与并行写者 R-B9
+   `check_bench_repeat_best_of.sh` 记录的「共享机调度放大采样」同族。
+3. 清 `/tmp` 测试自身遗留（0 占用的 `tmp.*` 证据 + `code888-daemon-slowread-*`，
+   释放到 344M）后复跑：`test-session` **错误 124**（`S1 heap stress 1000x4`
+   单腿 101.5s + 负载 16 累计超 600s）；`test_session` **900s 单跑 254/254
+   RC=0** 证实是拖慢非死锁。
+
+按纪律**未**改任何阈值 / `BENCH_REPEAT` / guard、未降级门、未碰并行写者
+R-B9/B10 实现；全部如实记为环境问题。T8.3 的产品修复与 3 条门测在
+独立全门下 100% 绿，可标 DONE。
+
+**收口更新**：rebase 到 `79915d47`（并行写者 R-B11「microsecond CPU clock
+instead of HZ tick」）后再跑 `FULL=1 make test-full-inner`，`test-session`
+仍 `错误 124`（600s 超时，负载 11~13，日志止于 `Y-T4 index health` 系列腿）。
+同一二进制 `timeout 900 build/bin/test_session` **254/254 RC=0**、
+`make test-tui` **47 绿套件**（其中含 `test_tui_session`）——超时是
+`test-session` 聚合目标下多套件串行累计 + 共享机负载所致，非产品/非 T8.3。
+按「不假称 PASS、不无限重跑、不放宽门」，至此收口：T8.3 产品修复与
+3 门测在职责内全门 100% 绿，完整重门链的唯一红均有单跑绿 + 根因物证。

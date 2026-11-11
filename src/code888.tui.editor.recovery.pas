@@ -238,7 +238,10 @@ begin
     Exit;
   { 恢复记录必须属于该文件；超期视为无效并删除。 }
   if ARec.Path <> APath then
+  begin
+    ARec := Default(TEditorRecoveryRecord);   { T8.3：失败出口不留下解码出的脏记录 }
     Exit;
+  end;
   if (ANowMs > 0) and (ARec.TimestampMs > 0) and
     (ANowMs - ARec.TimestampMs > kEditorRecoveryMaxAgeMs) then
   begin
@@ -247,6 +250,8 @@ begin
     except
       { 清理失败不阻断判无效 }
     end;
+    ARec := Default(TEditorRecoveryRecord);   { T8.3：超期判无效时清空出参，
+      否则调用方在 Result=False 后仍可能拿到超期内容（真缺陷，门测实锤） }
     Result := False;
     Exit;
   end;
