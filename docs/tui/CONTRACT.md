@@ -293,6 +293,10 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   `scrollback.viewport` = 块→行（视口：`FoldLimitFor/HasDiffMarkers/DecorateFirstSegment/Chrome*` 唯一真源）；
   `blockrender.HasDiffMarkers` 仅一行转发 + `deprecated 'use viewport.HasDiffMarkers (REMOVAL_IN 0.2.0)'`，
   内部 `SubKindOf` 已直调 viewport 真源；projection 内零装饰判据（grep 为证）。
+  - R-B14：`WriteFile` 工具结果正文物化工具 input 的 `content`（`ToolInputStr`
+    既有能力），摘要 `✎ Write <path> · <N> lines`；工具返回 `written N bytes`
+    仅在 content 缺失时回退。正文受 `kToolPreviewMaxLines` 上限与 `… N more lines`
+    收尾保护，与 `ReadFile` 同源 `AppendParsed`。
 - **渲染拆分**（A5）：`render.pas DoRender` 拆为方法
   `DecodeHalfCached/CollectImageRow/PaintImageRow/PlaceImages/SettleTrackedBlock`（零语义变更；
   图片 LRU/脏标/主题面行为与 T2 一致）。

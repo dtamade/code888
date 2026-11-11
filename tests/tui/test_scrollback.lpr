@@ -1555,6 +1555,40 @@ begin
   end;
 end;
 
+{ 长期机制第 7 轮（R-B14）：WriteFile 工具结果必须让真人看到「写了什么」。
+  真 tmux realuse-r7-screen.txt：79 字节 Pascal 程序屏上零内容，只有
+  `written 79 bytes`，且 summary 与 body 重复同一句。工具 input 已有
+  content（ToolInputStr 可读），投影层却没渲染 = 缺口。 }
+procedure TestWriteFileResultShowsContent;
+var
+  Snap: TSessionSnapshot;
+  M: TScrollbackModel;
+  LJoined: string;
+  I, K: Integer;
+begin
+  Snap := Default(TSessionSnapshot);
+  AddToolUse(Snap, 'a1', 'c-1', 'WriteFile',
+    '{"path":"hello.pas","content":"program hello;\nbegin\n  WriteLn(''hi'');\nend.\n"}');
+  AddToolResult(Snap, 't1', 'c-1', True, trbText, '', 'written 79 bytes', '');
+  M := TScrollbackModel.Create(Snap);
+  try
+    LJoined := '';
+    for I := 0 to M.BlockCount - 1 do
+      if M.BlockAt(I).Kind = sbToolResult then
+        for K := 0 to System.Length(M.BlockAt(I).Lines) - 1 do
+          LJoined := LJoined + M.BlockAt(I).Lines[K].Chars + #10;
+    CheckTrue(Pos('program hello', LJoined) > 0,
+      'write content visible in tool result: ' + LJoined);
+    CheckTrue(Pos('WriteLn', LJoined) > 0, 'write content second line visible');
+    CheckTrue(Pos('written 79 bytes', LJoined) = 0,
+      'no duplicated byte summary in body');
+    CheckTrue(Pos('hello.pas', M.BlockAt(1).Lines[0].Chars) > 0,
+      'summary keeps path');
+  finally
+    M.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -1604,6 +1638,7 @@ begin
   T.Test('checkpoint incremental tail (B-wire)', @TestCheckpointIncrementalTail);
   T.Test('block fade 300ms + birth (P2-169)', @TestBlockFade);
   T.Test('RB6 tool failure has next action', @TestToolFailureHasAction);
+  T.Test('RB14 write result shows content', @TestWriteFileResultShowsContent);
 
   if not T.Run then
     Halt(1);

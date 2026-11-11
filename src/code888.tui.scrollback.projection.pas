@@ -658,8 +658,8 @@ procedure BuildToolResultBody(const ARes: TToolResult; const AUseName: string;
   end;
 
 var
-  LCmd, LPath, LFirst: string;
-  LTotal, LCut: Integer;
+  LCmd, LPath, LFirst, LContent: string;
+  LTotal, LCut, LLineCount: Integer;
 begin
   ABody := nil;
   if AUseName = '' then
@@ -705,12 +705,30 @@ begin
   end
   else if AUseName = 'WriteFile' then
   begin
-    AppendParsed(ARes.Text);
+    { R-B14：真人要看到「写了什么」。工具结果文本只有 `written N bytes`
+      摘要；写入内容在工具 input 的 content 里（ToolInputStr 已有能力）。
+      用 content 作物化正文（受 kToolPreviewMaxLines 上限），摘要改行数，
+      消除 summary/body 同句重复；content 缺失时回退工具输出。 }
     LPath := InputStr('path');
-    if ARes.Text = '' then
-      ASummary := '✎ Write ' + LPath
+    LContent := InputStr('content');
+    if LContent <> '' then
+    begin
+      AppendParsed(LContent);
+      LLineCount := System.Length(ABody);
+      if LPath = '' then
+        ASummary := '✎ Write · ' + IntToStr(LLineCount) + ' lines'
+      else
+        ASummary := '✎ Write ' + LPath + ' · ' +
+          IntToStr(LLineCount) + ' lines';
+    end
     else
-      ASummary := '✎ Write ' + LPath + ' · ' + CapSummary(ARes.Text);
+    begin
+      AppendParsed(ARes.Text);
+      if ARes.Text = '' then
+        ASummary := '✎ Write ' + LPath
+      else
+        ASummary := '✎ Write ' + LPath + ' · ' + CapSummary(ARes.Text);
+    end;
   end
   else if AUseName = 'Exec' then
   begin

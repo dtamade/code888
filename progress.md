@@ -16428,3 +16428,12 @@
 - 落地：**A** `SessionViewStatusTruncated` 按显示列 `StringDisplayWidth` 判宽、超宽 `TruncateToWidth(keep-1)+'…'`、不超宽零扰动；**B** `statusbar.RenderLine` 删字节 `FLine.Truncate`，稳态 `StringDisplayWidth(PByte(view),len)` 零分配判宽、超宽复用 A 重建（零新 code888 边，仅加 core text.width）；**C** `statusproc.StatusResolve` 就地复用同一 core 算法源（feature 域不能 uses session 域、TUI-SUB-DEP 红线），既有断言 `'012'`→`'01…'`（同预算更正确，非放宽），`test_statusproc`+`test_session` 双门夹住；**D** `RenderBody` 用 `SetStringP` 返回**实际列数**驱动 cursor `▍` 显隐/位置与 shimmer band，shimmer 改 `SetStyle(TRect)` 按列区间上色、不按字节偏移重写（保留字素、汉字不切坏）——B 暴露的既有同源 bug 一并根治。
 - 证据：`make code888` RC=0；`test_tui_session` **246/0**（RB13 绿 + `status animation (M13 S16b)` 恢复绿）；`test_statusproc` **27/0**；`check-modules` PASS（edges=3223 registered=3223 dead=0）；**真 tmux 复验** `mode`→`mod…`；**负控** R-B7 权限拒 banner / R-B10 ws note / R-B8 无 SSL 日志 / R-B9 `S3 thr<=20000 unchanged` 全 RC=0 零回退。
 - 文档：`PLAN-realuse-round6.md`、`docs/tui/CONTRACT.md` leaf 两层契约（按显示列 + `…`）、ROADMAP §0、`docs/testing.md` GEN 3898→3899。观察项：T3.8 `TuiEllipsize` 统一包装仍待专项（状态行部分已以 core 算法源落地）；首屏 stderr 诊断刻意设计不动。`v0.1.0` tag 不动。
+
+## R-B14 — 长期机制第 7 轮：WriteFile 结果物化写入内容（真 tmux 抓到「写了什么看不到」）
+
+- ① 真 tmux 本地 mock 写文件（`ru7-observe.py` / `realuse-r7-screen.txt`）：让 agent 写 79 字节 Pascal 程序，屏上只有 `▶ WriteFile` + `✎ Write hello.pas · written 79 bytes` + `written 79 bytes`（同句重复），`program hello`/`WriteLn`/`hello from round 7` 零命中。展开也只有摘要（body 只放工具返回）。
+- 根因：`scrollback.projection.BuildToolResultBody` 的 WriteFile 分支只 `AppendParsed(ARes.Text)`，而 `ToolWriteFile`（tools.fs.pas:590）恒返回 `written N bytes`；**写入内容在工具 input 的 `content`**，`ToolInputStr('content')` 已有能力却没接。四家对照：opencode/codex 写类工具走内容/patch 呈现，本仓缺口。
+- 失败优先门 `test_scrollback:TestWriteFileResultShowsContent`：工具结果正文必须含 `program hello`/`WriteLn`、整块不含 `written 79 bytes`（去重）、摘要仍含 `hello.pas`。实现前 **47/1 红**（body 为空）。
+- 落地：`WriteFile` 分支 content 非空 → `AppendParsed(content)` 作物化正文（既有 `kToolPreviewMaxLines=2000` 帽 + `… N more lines` 收尾），摘要 `✎ Write <path> · N lines`；content 空回退旧行为零回归。复用 `ToolInputStr`/`AppendParsed`/帽保护，零新单元/依赖/边。
+- 证据：`make code888` RC=0；`test_scrollback` **48/0**；`test_session` **254/0**；`check-modules` PASS；**真 tmux 复验** 屏上显示 `program hello; / {$mode objfpc}{$H+} / begin / WriteLn('hello from round 7'); / end.`、`written` 零命中；**负控** R-B7（同一 WriteFile 失败路径）/R-B8/R-B9/R-B10 全 RC=0。
+- 文档：`PLAN-realuse-round7.md`、`docs/tui/CONTRACT.md` §投影/视口边界（R-B14 补注）、ROADMAP §0、`docs/testing.md` GEN 3899→3900。观察项：大文件按需懒展开待专项。`v0.1.0` tag 不动。
