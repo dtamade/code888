@@ -209,3 +209,9 @@
 `BASELINE_HEAD=END_HEAD=232ed3d0`、`DIRTY_AT_START=0`、`DIRTY_AT_END=0`、门期间零写入、负载 10/10/9 —— 干净门。`RELEASE_RC=2` 红在 `test-phase1 错误 124`（`Makefile:185 timeout 600 $(BIN_DIR)/test_phase1`）。
 隔离独占跑 `./build/bin/test_phase1` **RC=0 / 236 passed, 0 failed**（RB3 apply provider config 等全绿），证明二进制本身无误；门里 124 是 `test-phase1` 目标前置链（dirs + check-core + code888 重编 + 二进制）在共享机进程堆积下合计超 600s，非产品回归、非 R-B8 改动（`TSecurityLog.SetMinLevel` 在 tui.launch，test_phase1 不触及）。日志尾部混入的「按 ROADMAP 模块序…」文本是共享机其它会话写进同一终端的回声，非测试输出。
 **不改代码、不改阈、不重开**；低负载窗口重跑收口发布门。全量审计 328/328 与 R-B8 真 tmux 门结论不变。
+
+## R-B8 最终门（rb8-release-FINAL.log）定性 + round1 稳定性修复
+
+`BASELINE=913f82b9`、`DIRTY_AT_START=0`，门期间并发 writer 合入 `475cee3b`（**纯文档** `docs/tui/AUDIT-PROGRESS.md` 一行，零代码），END_HEAD≠基线。`RELEASE_RC=2` 红在 `smoke-tui FAIL(round1): missing reply text 'fake-reply'; missing user echo 'hi from smoke'`。当前 HEAD `475cee3b`、负载 3.3/5.9/7.3 下 `FULL=1 make smoke-tui` **3× 全绿 SMOKE OK（含 round1）**。
+**真因（稳定性维度，第 4 次同类）**：`smoke_tui.py` round1 是唯一**没有 wait 谓词**的腿（只有固定 2.5s 输入 + 9.0s /quit），门内并发时 2.5s 未起屏 → 按键打在启动前 → 回显全丢；round8.x 早已用 `run_tui` 既有 `wait` 机制（字符串整屏包含 / 谓词、10s 上限、超时照常写入由断言抓）。**修**：round1 输入 phase 加 `wait="[Idle]"`、`/quit` 加 `wait=_boxed("hi from smoke")`，**零放宽断言、零产品改动、复用既有能力**。改后 `FULL=1 make smoke-tui` 3× 全绿。
+定性：共享机门内并发下的 PTY 起屏时序，非产品回归、非 R-B8 改动。不改阈、不改产品。

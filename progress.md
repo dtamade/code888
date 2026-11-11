@@ -16374,3 +16374,10 @@
 - 失败优先门 `scripts/realuse/check_tui_no_ssl_log.py`（真 tmux + 真 HTTPS）：实现前红（`SSL_LOG_ON_SCREEN True` + 泄漏行）、实现后绿（False / PASS；`realuse-r3-loggate-screen.txt:33` composer 行完整）。**负控**：`analyze --local --provider openai_compat` 仍打 `[INFO] [OpenSSL]` + 回 `OK`，零跨路径回归、未吞真错误。
 - 证据：`make code888` RC=0；`check-modules` PASS（edges 全登记）；`FULL=1 make check-tui-no-ssl-log` 等价真 tmux 门 RC=0；analyze 负控 RC=0；docs-check / diff --check 全绿。
 - 结论：长期机制第 3 轮完成「证伪假靶子 → 真 tmux 找真不爽 → 四家对照 → 复用既有能力最小修 → 失败优先门 + 负控」。启动第一屏 `ws=unavailable` 截断文案登记为下一轮观察项，不摊半成品。`v0.1.0` tag 不动。
+
+## R-B8 收尾 — smoke-tui round1 wait 谓词（稳定性，零产品改动）
+
+- `rb8-release-FINAL.log`：BASELINE=913f82b9、门期间并发 writer 合入 475cee3b（纯文档一行），RC=2 红在 `smoke-tui FAIL(round1): missing reply text / missing user echo`。当前 HEAD、负载 3/6/7 下 `FULL=1 make smoke-tui` 3× 全绿 SMOKE OK。
+- 真因：round1 是 `smoke_tui.py` 里唯一没有 `wait` 谓词的腿（固定 2.5s 输入 + 9.0s /quit），门内并发时未起屏就打字 → 按键打在启动前、回显全丢；round8.x 早已用 `run_tui` 既有 wait 机制（整屏包含/谓词、10s 上限、超时照常写入由断言抓，不假绿）。
+- 修：round1 输入 phase 加 `wait="[Idle]"`、/quit 加 `wait=_boxed("hi from smoke")`。零放宽断言、零产品改动、复用既有能力。改后 `FULL=1 make smoke-tui` 3× 全绿、`py_compile` OK。
+- 这是第 4 次「门内并发 + PTY 时序」红，本次不只归类而是**修掉测试自身的鲁棒性缺口**（其它腿早已具备）。`v0.1.0` tag 不动。

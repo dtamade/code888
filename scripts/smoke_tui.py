@@ -488,11 +488,16 @@ def main(argv=None) -> int:
             print("FAIL: --only must include round1 (round1 is mandatory)", flush=True)
             return 2
         print("PHASE round1", flush=True)
-        # 轮 1：对话闭环（2.5s 启动 → 输入 → 等 turn → /quit）
+        # 轮 1：对话闭环（起屏 → 输入 → 等回显 → /quit）。
+        # 审计 2026-11-11：原实现只有固定秒、无 wait 谓词，共享机并发下
+        # 2.5s 内未起屏时 "hi from smoke" 打在启动前 → 集成回显全丢，
+        # 发布门 smoke-tui round1 假红（隔离 3× 全绿实证）。复用 run_tui
+        # 既有 wait 机制（与 round8.x 同源）：输入前等 "[Idle]" 起屏，
+        # /quit 前等框头回显——零放宽断言、零产品改动。
         d1 = run_tui(
             home,
             [
-                (2.5, b"hi from smoke\n"),
+                (2.5, b"hi from smoke\n", "[Idle]"),
                 (9.0, b"/quit\n", _boxed("hi from smoke")),
             ],
         )
