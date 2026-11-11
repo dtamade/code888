@@ -1287,16 +1287,23 @@ end;
 function TuiFailureBannerText(const ASnap: TSessionSnapshot): string;
 var
   I, K, N: Integer;
+  LastErr: string;
 begin
   N := 0;
+  LastErr := '';
   for I := 0 to High(ASnap.Messages) do
     for K := 0 to High(ASnap.Messages[I].Parts) do
       if (ASnap.Messages[I].Parts[K].Kind = pkToolResult) and
          (not ASnap.Messages[I].Parts[K].ToolResult.Ok) then
+      begin
         Inc(N);
+        { 取最后一条失败原因驱动动作（最新失败才是真人要处理的）。 }
+        LastErr := string(ASnap.Messages[I].Parts[K].ToolResult.Error);
+      end;
   if N = 0 then
     Exit('');
-  Result := '✖ ' + IntToStr(N) + ' 工具失败 · action: /profile 授权或改路径后重试';
+  Result := '✖ ' + IntToStr(N) + ' 工具失败 · ' +
+    TuiToolFailureActionOf(LastErr);
 end;
 
 end.

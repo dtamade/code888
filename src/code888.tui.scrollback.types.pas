@@ -144,6 +144,10 @@ function TuiIsMermaidAffordRow(const ABlock: TScrollbackBlock;
 
 function StreamThinkHeader(const AThink: string): string;
 function TuiThoughtDurationText(AMs: Int64): string;
+{ R-B12：工具失败「下一步动作」分类单源（scrollback 纯叶，view 与 session
+  子域共用，零越层/零环）。按错误具体原因优先分类；最后才落通用
+  PermissionDenied（授权档位）与兜底。真 tmux 判据见 PLAN-realuse-longterm。 }
+function TuiToolFailureActionOf(const AError: string): string;
 
 implementation
 
@@ -287,6 +291,24 @@ begin
   for I := 0 to System.Length(ABlock.MermaidAffords) - 1 do
     if ABlock.MermaidAffords[I].Row = ARow then
       Exit(True);
+end;
+
+function TuiToolFailureActionOf(const AError: string): string;
+begin
+  { 具体原因优先：越根 / 未知工具 / 轮次上限 都带各自明确动作，
+    不能被通用的 PermissionDenied / [Authorizing] 前缀抢先命中。 }
+  if (System.Pos('outside logical_root', AError) > 0) or
+     (System.Pos('outside root', AError) > 0) then
+    Exit('action: use a path inside the workspace root');
+  if System.Pos('unknown tool', AError) > 0 then
+    Exit('action: check /tools for available tool names');
+  if System.Pos('step limit reached', AError) > 0 then
+    Exit('action: inspect error above, then retry or /help');
+  if (System.Pos('[Authorizing]', AError) > 0) or
+     (System.Pos('not trusted', AError) > 0) or
+     (System.Pos('PermissionDenied', AError) > 0) then
+    Exit('action: set permission.profile=full-access (or /profile) and confirm');
+  Exit('action: inspect error above, then retry or /help');
 end;
 
 end.

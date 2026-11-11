@@ -113,6 +113,24 @@ begin
   Result := S;
 end;
 
+{ 长期机制第 5 轮：构造带失败 tool_result 的快照（真 tmux 屏证据
+  realuse-r5-screen.txt：step limit 失败时 banner 却给授权动作）。 }
+function MakeFailSnap(const AErr: string): TSessionSnapshot;
+var
+  S: TSessionSnapshot;
+begin
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 1);
+  S.Messages[0].Id := 'm1';
+  S.Messages[0].Role := mrTool;
+  SetLength(S.Messages[0].Parts, 1);
+  S.Messages[0].Parts[0].Kind := pkToolResult;
+  S.Messages[0].Parts[0].ToolResult.Id := 'c1';
+  S.Messages[0].Parts[0].ToolResult.Ok := False;
+  S.Messages[0].Parts[0].ToolResult.Error := AErr;
+  Result := S;
+end;
+
 { 刀 23：图片消息 snapshot（mrUser + pkImage 单 part） }
 function MakeImageSnap(const ARef: string): TSessionSnapshot;
 var
@@ -11073,6 +11091,32 @@ begin
   CheckEqual('', SessionStatusPreviewText(slmOff, V), 'off mode stays empty');
 end;
 
+{ 长期机制第 5 轮：banner 的「下一步动作」必须按失败原因分类
+  （复用 ToolFailureActionText 语义），不能单一硬编码 /profile。
+  真 tmux 证据：step limit 失败屏上却显示「/profile 授权」= 给错动作。 }
+procedure TestFailureBannerActionClassified;
+var
+  S: string;
+begin
+  { 权限拒 → 授权动作 }
+  S := TuiFailureBannerText(MakeFailSnap(
+    '[Authorizing] PermissionDenied tool=WriteFile class=Write: not trusted'));
+  CheckTrue(Pos('permission.profile', S) > 0, 'authorizing -> profile: ' + S);
+  { 轮次上限 → 通用查看动作，绝不可能是授权 }
+  S := TuiFailureBannerText(MakeFailSnap(
+    '[Executing] step limit reached: 10 rounds'));
+  CheckTrue(Pos('inspect error', S) > 0, 'step limit -> inspect: ' + S);
+  CheckTrue(Pos('permission.profile', S) = 0, 'step limit NOT profile');
+  { 越根 → 路径动作 }
+  S := TuiFailureBannerText(MakeFailSnap(
+    '[Executing] PermissionDenied tool=WriteFile: path outside logical_root: ../o'));
+  CheckTrue(Pos('inside the workspace root', S) > 0,
+    'outside root -> path: ' + S);
+  { 无失败 → 空 }
+  CheckEqual('', TuiFailureBannerText(Default(TSessionSnapshot)),
+    'no failure -> empty banner');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11322,6 +11366,7 @@ begin
   { 长期机制第 2 轮（R-B7）：失败信号状态栏常驻（无 TTL、不随视口滚走）。
     失败优先：FailureNote 字段/前插实现前编译红 → 实现后转绿。 }
   T.Test('RB7 failure note persists in status line', @TestFailureNotePersists);
+  T.Test('RB12 failure banner action classified', @TestFailureBannerActionClassified);
 
   if not T.Run then
     Halt(1);

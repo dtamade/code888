@@ -16410,3 +16410,12 @@
 - 修：改 POSIX `clock_gettime(CLOCK_PROCESS_CPUTIME_ID)` 纳秒级（core 同 FFI、零新依赖），返回值仍 ms 带 µs 小数；`cpu_median_ms` / 合成器 / `check-session-open-cpu` / **S3 thr<=20000 全零改**；FFI 失败回退原 procfs（`ProcessCpuMsFallback` 逐字保留）。实测 `cpu_median_ms=17.647`（≈R949 的 16.745ms）。
 - **µs 精度暴露更深真相（不粉饰）**：门级 3 轮 39.1/39.4/39.9ms、独立 5 轮 38/26/39/18/38ms 双峰（s/s），慢是真 CPU 时间；指向 prep 的 `LoadSession` 写 `events.idx`、被测第二次 Load 有时命中旁车(s)有时 stale 全量重建(s)。登记为 **0.2 性能候选**，等真实使用暴露再优化，不预先摊、不为绿改阈/改判读量。
 - 证据：`make code888` RC=0；`check-session-open-cpu` PASS(6 行)；`check_bench_repeat_best_of` PASS(`S3 thr<=20000 unchanged`)；`diff --check` 全绿。`v0.1.0` tag 不动。
+
+## R-B12 — 长期机制第 5 轮：状态栏失败动作按原因分类（真 tmux 抓到指错方向）
+
+- ① 真 tmux 本地 mock 工具流（`ru5-observe.py` / `realuse-r5-screen.txt`）：工具真写 `NOTE.txt`，恒定 mock 连发 12 次直到 `step limit reached: 10 rounds`。屏上抓到**失败原因是 step limit，banner 却写 `action: /profile 授权或改路径后重试`** = 给错下一步动作（真产品缺陷）。另登记两处观察项（重复工具刷屏属夹具、工具结果只显示 `written 16 bytes` 不显示内容），不摊半成品。
+- 四家对照：dsh `repair.ts` 的 `TOOL_NOT_STARTED`/`TOOL_OUTCOME_UNKNOWN` + **cause-specific retry guidance**（只读/幂等才重试、绝不盲目重试）是核心借鉴；opencode 事件对绑定动作；codex/grok 分类单表。共识 = 动作按原因分类、不能通用硬编码。本仓 R-B7 banner 与 R-B6 `ToolFailureActionText` 没复用 = 缺口。
+- 失败优先门 `test_tui_session:TestFailureBannerActionClassified` 直驱 `TuiFailureBannerText(ASnap)`：权限拒→`permission.profile`、step limit→`inspect error` 且不得含 profile、越根→`inside the workspace root`、无失败→空。实现前 **244/1 红**（点名硬编码文案）。
+- **架构裁决（自查撞墙并撤销）**：初版让 `projection(view) → session.state(session)` 被 `check-modules` 的 `TUI-SUB-DEP` 硬门拒绝；改把分类函数放 `code888.tui.scrollback.types` **纯叶**导出 `TuiToolFailureActionOf`，两单元本就都 uses 该叶 → 零新边/零环/零 allowlist 改动。`TuiFailureBannerText` 收集最后一条 `ToolResult.Error` 驱动动作；`ToolFailureActionText` 薄转发、删本地分类表（消除双份实现）。修分类优先级：越根/unknown tool/step limit 先于通用 PermissionDenied（首版越根腿被抢先命中而红，自查修正）。
+- 证据：`make code888` RC=0；`test_tui_session` **245/0**；`check-modules` PASS；真 tmux 复验 step limit→`inspect error above, then retry or /help`、sbError 摘要同步；**负控** 权限拒 `check_failure_visibility.py` RC=0，banner 仍 `set permission.profile=full-access`、跨 turn 常驻双 True（R-B7 不回退）；docs-check/diff 全绿。
+- 规划单源 `docs/plans/PLAN-realuse-round5.md`。`v0.1.0` tag 不动。

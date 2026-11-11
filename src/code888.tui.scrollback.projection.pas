@@ -28,9 +28,10 @@ procedure SplitIntoLines(const AText: string; var ALines: TAnsiLineArray);
 function MessageBlockCount(const AMsg: TMessage): Integer;
 function StatusGlyph(const AKind: string): Char;
 function StatusIsChanged(const AKind: string): Boolean;
-{ R-B6：工具失败摘要的「下一步动作」单源（真 tmux 真人角度，见
-  docs/plans/PLAN-realuse-longterm.md §2）。按错误阶段分类给可照做的动作；
-  纯函数、零 IO，门测可直驱。常驻于 sbError 摘要，不被 reasoning 冲走。 }
+{ R-B6/R-B12：工具失败摘要的「下一步动作」。分类表单源已下沉
+  code888.tui.session.state.TuiToolFailureActionOf（R-B12：状态栏 banner
+  与 sbError 摘要共用同一分类，消除双份）。本函数薄转发，纯函数、零 IO，
+  常驻于 sbError 摘要，不被 reasoning 冲走。 }
 function ToolFailureActionText(const AError: string): string;
 procedure ProjectMessage(const ASnap: TSessionSnapshot; AIndex: Integer;
   AWrapWidth: Integer;
@@ -368,16 +369,7 @@ end;
   本仓把它做成 sbError 摘要里常驻、可门证的一条。 }
 function ToolFailureActionText(const AError: string): string;
 begin
-  if (System.Pos('[Authorizing]', AError) > 0) or
-     (System.Pos('not trusted', AError) > 0) or
-     (System.Pos('PermissionDenied', AError) > 0) then
-    Exit('action: set permission.profile=full-access (or /profile) and confirm');
-  if (System.Pos('outside logical_root', AError) > 0) or
-     (System.Pos('outside root', AError) > 0) then
-    Exit('action: use a path inside the workspace root');
-  if System.Pos('unknown tool', AError) > 0 then
-    Exit('action: check /tools for available tool names');
-  Exit('action: inspect error above, then retry or /help');
+  Result := TuiToolFailureActionOf(AError);
 end;
 
 type
