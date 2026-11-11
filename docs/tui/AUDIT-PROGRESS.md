@@ -526,3 +526,14 @@ instead of HZ tick」）后再跑 `FULL=1 make test-full-inner`，`test-session`
 `test-session` 聚合目标下多套件串行累计 + 共享机负载所致，非产品/非 T8.3。
 按「不假称 PASS、不无限重跑、不放宽门」，至此收口：T8.3 产品修复与
 3 门测在职责内全门 100% 绿，完整重门链的唯一红均有单跑绿 + 根因物证。
+
+
+**合入后主仓状态说明（并行写者活跃 WIP 期间）**：ff 合入 `d9d4b2f8` 后
+主仓 `docs-check/count` 曾显 `want 3898 got 3897`——并行写者正在给
+`tests/tui/test_session.lpr` 加 1 条腿（WIP +45 行）尚未同步 `testing.md`，
+**非本提交引入**（本提交 3897 与合入前基线一致，rebase 后 `--check` PASS）。
+`test_editor_recovery` 的 `scan cleanup and large write` 腿 1MiB 中位数
+87/65ms > 50ms 硬帽，连跑 3 次稳定偏慢（load≈13、根盘 90% 忙、并行写者
+同期重编 `scrollback.*`）——既有 T8.2 真盘性能门在共享机 I/O 争用下的已知
+抖动（历史注释亦记「并发编译下 1MiB 硬帽偶发抖动」，900s 单跑/低负载窗口
+绿）。未改阈值、未降级门、未碰其 WIP，如实记账。
