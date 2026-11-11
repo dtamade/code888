@@ -1589,6 +1589,40 @@ begin
   end;
 end;
 
+{ 长期机制第 8 轮（R-B15）：Exec 失败动作必须按原因分类。
+  真 tmux realuse-r8-screen.txt：full-access 已设，`echo x && pwd` 仍被
+  `command chain not allowed` 拒，banner 却让「set permission.profile=
+  full-access」= 让用户设已设的东西（死循环）。chain/allowlist/denylist
+  各有可照做的解法，不能落到通用 PermissionDenied 分支。 }
+procedure TestExecFailureActionByReason;
+var
+  S: string;
+begin
+  { 1) 命令链 → 拆成单条；绝不能指 profile（已设也无效）。 }
+  S := TuiToolFailureActionOf(
+    '[Authorizing] PermissionDenied tool=Exec class=Exec: ' +
+    'command chain not allowed: echo x && pwd');
+  CheckTrue(Pos('one command', S) > 0, 'chain -> one command: ' + S);
+  CheckTrue(Pos('permission.profile', S) = 0, 'chain NOT profile: ' + S);
+  { 2) 不在白名单 → 指向 tools.exec_allowlist（或 --allow exec）。 }
+  S := TuiToolFailureActionOf(
+    '[Authorizing] PermissionDenied tool=Exec class=Exec: ' +
+    'command not in allowlist: make');
+  CheckTrue(Pos('exec_allowlist', S) > 0, 'allowlist -> exec_allowlist: ' + S);
+  CheckTrue(Pos('permission.profile', S) = 0, 'allowlist NOT profile: ' + S);
+  { 3) denylist → 明确拒绝，不能让用户以为加白名单可解。 }
+  S := TuiToolFailureActionOf(
+    '[Authorizing] PermissionDenied tool=Exec class=Exec: ' +
+    'command in denylist: rm');
+  CheckTrue(Pos('denied', S) > 0, 'denylist -> denied: ' + S);
+  CheckTrue(Pos('exec_allowlist', S) = 0, 'denylist NOT allowlist: ' + S);
+  { 4) 负控：普通权限拒（Write not trusted）仍指 profile。 }
+  S := TuiToolFailureActionOf(
+    '[Authorizing] PermissionDenied tool=WriteFile class=Write: not trusted');
+  CheckTrue(Pos('permission.profile', S) > 0,
+    'plain denial still profile: ' + S);
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -1639,6 +1673,7 @@ begin
   T.Test('block fade 300ms + birth (P2-169)', @TestBlockFade);
   T.Test('RB6 tool failure has next action', @TestToolFailureHasAction);
   T.Test('RB14 write result shows content', @TestWriteFileResultShowsContent);
+  T.Test('RB15 exec failure action by reason', @TestExecFailureActionByReason);
 
   if not T.Run then
     Halt(1);

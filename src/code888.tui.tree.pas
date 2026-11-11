@@ -231,13 +231,13 @@ end;
 function TResponseTree.Summary(ARoot: Integer; AMaxWidth: Integer): string;
 const
   kHint = '（Enter 展开）';
-  { R-B6：子树有失败工具时，折叠组头常驻「下一步动作」。
+  { R-B6/R-B15：子树有失败工具时，折叠组头常驻「下一步动作」。
     真 tmux 复现（R-B5）：失败块在折叠组内/被 reasoning 冲走，真人只看到
-    ✗ 计数却不知怎么解。与 scrollback.projection.ToolFailureActionText
-    （块内按错误分类的详细动作）语义不同：本常量是组头概览、无需错误文本
-    （节点只带 Failed 布尔），各自单源、不合并。四家对照见
-    docs/plans/PLAN-realuse-longterm.md §2。 }
-  kTreeFailAction = ' · action: 展开(Enter)看原因 · 授权 /profile 或改路径后重试';
+    ✗ 计数却不知怎么解。**组头只持 Failed 布尔、无错误文本**，无法按原因
+    分类（R-B15 真 tmux：full-access 已设仍被 chain 拒，旧写死「授权
+    /profile」是死循环）。故组头只给「展开看原因」——展开后工具块/状态栏
+    按错误分类给可照做动作（scrollback.types.TuiToolFailureActionOf 单源）。 }
+  kTreeFailAction = ' · action: 展开(Enter)看原因';
 var
   LMsg, LSegs, LFull, LS: string;
   LStats: TSubtreeStats;

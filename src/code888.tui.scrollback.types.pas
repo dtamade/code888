@@ -304,6 +304,17 @@ begin
     Exit('action: check /tools for available tool names');
   if System.Pos('step limit reached', AError) > 0 then
     Exit('action: inspect error above, then retry or /help');
+  { R-B15：Exec 权限细分必须先于通用 PermissionDenied——full-access 不豁免
+    Exec 白名单（契约 focused-gate § full-access），让用户再设 profile 是
+    死循环（真 tmux realuse-r8-screen 实测）。 }
+  if System.Pos('command chain not allowed', AError) > 0 then
+    Exit('action: run one command per Exec call (no && / ; / | or subshell)');
+  if System.Pos('command not in allowlist', AError) > 0 then
+    Exit('action: add the command to tools.exec_allowlist (or start with --allow exec)');
+  if System.Pos('command in denylist', AError) > 0 then
+    Exit('action: command is denied by policy; use another command');
+  if System.Pos('empty command', AError) > 0 then
+    Exit('action: provide a non-empty command');
   if (System.Pos('[Authorizing]', AError) > 0) or
      (System.Pos('not trusted', AError) > 0) or
      (System.Pos('PermissionDenied', AError) > 0) then

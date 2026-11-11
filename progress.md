@@ -16437,3 +16437,12 @@
 - 落地：`WriteFile` 分支 content 非空 → `AppendParsed(content)` 作物化正文（既有 `kToolPreviewMaxLines=2000` 帽 + `… N more lines` 收尾），摘要 `✎ Write <path> · N lines`；content 空回退旧行为零回归。复用 `ToolInputStr`/`AppendParsed`/帽保护，零新单元/依赖/边。
 - 证据：`make code888` RC=0；`test_scrollback` **48/0**；`test_session` **254/0**；`check-modules` PASS；**真 tmux 复验** 屏上显示 `program hello; / {$mode objfpc}{$H+} / begin / WriteLn('hello from round 7'); / end.`、`written` 零命中；**负控** R-B7（同一 WriteFile 失败路径）/R-B8/R-B9/R-B10 全 RC=0。
 - 文档：`PLAN-realuse-round7.md`、`docs/tui/CONTRACT.md` §投影/视口边界（R-B14 补注）、ROADMAP §0、`docs/testing.md` GEN 3899→3900。观察项：大文件按需懒展开待专项。`v0.1.0` tag 不动。
+
+## R-B15 — 长期机制第 8 轮：Exec 失败动作按原因分类（真 tmux 抓到死循环指引）
+
+- ① 真 tmux 本地 mock Exec（`ru8-observe.py` / `realuse-r8-screen.txt`）：`full-access` 已确认，跑 `echo hello-from-exec && pwd` 被 `command chain not allowed` 拒；工具结果行、状态栏 banner、折叠组头**三处**都让「set permission.profile=full-access」（已设）或「授权 /profile 或改路径」= 死循环 / 错动作。
+- 事实核对：契约 `docs/workspace/permission/tests/focused-gate.md` 明确「full-access 仍守 Exec 白名单」；链 `&&/;/|/$()/`` 会绕过主名检查（`echo x && rm -rf /` 主名 echo）属安全 fail-closed；`tools.exec_allowlist` 默认空 = 全 deny。故「再设 full-access」永远无效——**修动作文案，不擅自改安全策略**。
+- 失败优先门 `test_scrollback:TestExecFailureActionByReason` 直驱 `TuiToolFailureActionOf`：chain→含 `one command` 不含 profile、allowlist→含 `exec_allowlist` 不含 profile、denylist→含 `denied` 不含 `exec_allowlist`、负控 Write not trusted→仍 profile。实现前 **48/1 红**（chain 实测落到 profile）。
+- 落地：`TuiToolFailureActionOf`（R-B12 纯叶单源）增 chain/allowlist/denylist/empty 四细因分支（先于通用 PermissionDenied）；`tree.kTreeFailAction` 改为只给 ` · action: 展开(Enter)看原因`（组头只持 Failed 布尔、无错误文本，不猜原因，展开后走同一单源）；同步 `test_tree` 旧文案断言（精确相等非放宽）。零新边/依赖。
+- 证据：`make code888` RC=0；`test_scrollback` **49/0**、`test_tree` **29/0**、`test_session` **254/0**、`check-modules` PASS；**真 tmux 复验** 消息头 `展开(Enter)看原因`、工具结果/状态栏 `run one command per Exec call (no && / ; / | or subshell)`、旧死循环文案 0 残留；**负控** R-B7（权限拒 banner 仍 profile）/R-B8/R-B9/R-B10 全 RC=0。
+- 文档：`PLAN-realuse-round8.md`、ROADMAP §0、`docs/testing.md` GEN 3900→3901。观察项：`full-access` 是否豁免 Exec 白名单属安全策略变更，待用户决策（本轮已在文案指明 `tools.exec_allowlist` / `--allow exec` 正解）。`v0.1.0` tag 不动。

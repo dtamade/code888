@@ -636,13 +636,13 @@ begin
   { R-B6 负控：无失败时组头绝不出现 action（防 blanket 加串） }
   CheckTrue(System.Pos('action:', TR.Summary(0)) = 0,
     'no-fail summary has no action');
-  { 失败变体：组头常驻「下一步动作」（真 tmux 真人角度，见
-    docs/plans/PLAN-realuse-longterm.md §2） }
+  { 失败变体：组头常驻「下一步动作」——R-B15 起只给「展开看原因」，
+    不再猜测原因（full-access 已设仍被 chain 拒时旧文案是死循环）。 }
   A := FullSnap.Messages;
   A[3] := MsgToolResult('t1', 'call-1', False);
   TR := TuiBuildTree(Snap(A));
   CheckEqual('❯ 请修复 bug · 4 响应 · 1 工具 · 1✗' +
-    ' · action: 展开(Enter)看原因 · 授权 /profile 或改路径后重试（Enter 展开）',
+    ' · action: 展开(Enter)看原因（Enter 展开）',
     TR.Summary(0), 'fail summary with next action');
   { token 总量 8200 }
   A := FullSnap.Messages;
