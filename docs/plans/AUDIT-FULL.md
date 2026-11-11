@@ -185,3 +185,11 @@
 按纪律隔离独占复跑 `sh benchmarks/session/run_bench_open.sh 63k reopen` **3× 全 RC=0**（median_us = 20000 / 10000 / 20000，mean 16.7–19.4ms，**阈值 20000 零放宽**）；`check-session-open-cpu` 3× PASS（6 行 CPU_EVIDENCE）。根因 = 该 SLO 校准值贴边界（阈值恰 20ms），共享机调度抖动下 40ms 毛刺越过；`run_bench_open.sh` 已有 `BENCH_REPEAT=3` 取最优仍偶发。**不改阈、不改产品（R949/T-17 冻结）、不重开修复**；低负载窗口（load 已退到 8/13/21）重跑收口发布门。
 
 **100% 覆盖结论不变：328 文件逐层审完、manifest PENDING=0、2 处真修复 + 1 处注释裁决 + 1 处压测腿优化全有门证。**
+
+## 收口门（audit-RELEASE-CLOSE.log）定性
+
+`BASELINE=e0805c08`、`DIRTY_AT_START=0`，但门期间并发 writer 合入 `8255c817`（editor R3 modal chrome，改 `tui.loop.pas` 等），**END_HEAD=8255c817 ≠ 基线**；负载 9→64。`RELEASE_RC=2` 红在 `smoke-tui / FAIL(round7): /new did not switch to empty session`，屏上 `ws=loading | loading workspace…`（加载未在断言窗口内完成）。
+按纪律在当前最终 HEAD `8255c817` 上隔离独占复跑：首次 3× 忘带 `FULL=1` 被 full-guard 正确拒绝（`need FULL=1`，非门红，自查纠正）；补 `FULL=1 make smoke-tui` **3× 全 RC=0 / SMOKE OK（含 round7 /new）**，负载 6/11/20。核 `8255c817` 对 `tui.loop.pas` 的改动仅为 AI review overlay 的 `ModalRenderTrack/Footer` chrome 复用，与 `/new` 切会话无关。
+**定性**：共享机高负载 + 门期间 HEAD 漂移的混合态 PTY 时序抖动，非产品回归、非审计改动（本轮零产品改动）。不改阈、不改产品、不拿旧基线冒充；最终发布门在稳定 HEAD `8255c817` 上重跑。
+
+**100% 覆盖结论不变**（manifest 328/328 PENDING=0；2 真修复 + 1 注释裁决 + 1 压测腿优化全有门证）。
