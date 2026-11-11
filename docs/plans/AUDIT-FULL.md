@@ -203,3 +203,9 @@
 - 此前 5 次门红全部定性/修复/作废（见上文），本次是干净 HEAD 上的有效 PASS。
 
 **全量审计阶段正式盖章：328/328 文件 100% 覆盖、2 处真修复 + 1 处注释裁决 + 1 处压测腿优化、最终发布门 PASS。**
+
+## R-B8 收口门（rb8-release.log）定性
+
+`BASELINE_HEAD=END_HEAD=232ed3d0`、`DIRTY_AT_START=0`、`DIRTY_AT_END=0`、门期间零写入、负载 10/10/9 —— 干净门。`RELEASE_RC=2` 红在 `test-phase1 错误 124`（`Makefile:185 timeout 600 $(BIN_DIR)/test_phase1`）。
+隔离独占跑 `./build/bin/test_phase1` **RC=0 / 236 passed, 0 failed**（RB3 apply provider config 等全绿），证明二进制本身无误；门里 124 是 `test-phase1` 目标前置链（dirs + check-core + code888 重编 + 二进制）在共享机进程堆积下合计超 600s，非产品回归、非 R-B8 改动（`TSecurityLog.SetMinLevel` 在 tui.launch，test_phase1 不触及）。日志尾部混入的「按 ROADMAP 模块序…」文本是共享机其它会话写进同一终端的回声，非测试输出。
+**不改代码、不改阈、不重开**；低负载窗口重跑收口发布门。全量审计 328/328 与 R-B8 真 tmux 门结论不变。
