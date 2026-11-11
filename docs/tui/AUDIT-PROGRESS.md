@@ -380,3 +380,62 @@ R3 收口期间共享机连续出现四种资源型扰动，逐次归因、逐�
 我逐次核 `diff --name-only` 零重叠后单提交 rebase，绝不碰其 WIP；
 `docs/testing.md` 计数每次以 `gen-test-count.sh --check/--emit` 实算为准
 （3887→3888→3889→3890），不猜、不盲取合并值。
+
+---
+
+## T8.1 随机编辑 / 不变量对拍（2026-11-11，用户「你决定 你安排」）
+
+从 63 卡选下一刀：T8.1「无随机编辑/不变量测试」——纯本地、零 core 依赖、
+直接服务「稳定性/完整性」，且不碰任何并行写者 WIP。卡片 DoD：随机操作序列
+对拍参考字符串、buffer/undo/marks 不变量、失败保存最小复现、CI 短跑 ≤60s。
+
+### 设计（避免「拿被测当参考」的空门）
+
+`tests/tui/test_editor_fuzz.lpr`（新，326 行）：
+- **参考模型 = 独立 `AnsiString` + Integer 光标**，用 `System.Insert/Delete`
+  自实现，全程**不调用被测 buffer**；被测 = `TEditorFile.Editor`（core rope）。
+- 随机源自实现 **xorshift32**（不依赖 RTL Random/Randomize），种子固定 →
+  失败可复现；每步打印「种子/步骤/操作/期望/实际」即最小复现。
+- 每步对拍三不变量：**全文 / 光标字节 / 行数** 必须与参考一致。
+- 覆盖：插入 ASCII、插入换行、退格、前删、撤销、重做、光标跳转（含越界钳制）。
+  `Undo/Redo` 分支有意弱断言（core 合并粒度是实现细节，重同步参考后续跑），
+  强对拍在插入/删除/移动分支——如实标注，不假装全强。
+- 独立腿：xorshift 确定性自检、UTF-8 码点插入逐字节对拍（参考用 core
+  `UTF8EncodeToStr` 显式构造期望字节，与 `InsertChar` 内部编码不同源，
+  能抓「插半个多字节字符」）、空 buffer 边界（50 轮空删/撤销不崩、光标钳制）。
+
+### 证据
+
+- 规模 **4 种子 × 50000 步 = 20 万步对拍**，`make test-editor-fuzz` **4/4**
+  （`random ops vs reference model` **1.53s**，远低于卡片 ≤60s；10^6 步
+  留 nightly，同份代码调大常量即可）。
+- **两组负控精确红→还原绿**：① 参考模型 backspace 故意不删 →
+  `seed=1 step=4 op=backspace but=text mismatch`（最小复现）；② UTF-8 参考
+  编码故意 +1 → `utf8 codepoint 0 byte-exact` 红。证明门测真在守不变量，
+  不是空循环假绿。
+- **挂门且真跑（非只编译）**：新增 `test-editor-fuzz` target、
+  `$(BIN_DIR)/test_editor_fuzz` 编译规则、`test-tui-nested` 依赖 + 配方
+  `timeout 600 ... test_editor_fuzz`（挂在配方末尾，确保 `test-tui` 链执行）、
+  `scripts/tui-suites.txt` +1、`docs/testing.md` 计数 3890→**3894**
+  （`light_binaries 107→108`，均由 `gen-test-count.sh --check` 实算）、
+  allowlist regen `edges 3220`。
+  `make test-tui` **rc=0 / 47 绿套件**（原 46 + fuzz），日志实证
+  `> editor fuzz / invariants (T8.1) (4 tests)` +
+  `+ random ops vs reference model (1.53s)`。
+- 全门：`code888` rc=0、`docs-check`/count 3894 PASS、`check-modules` PASS、
+  结构门 PASS、`tui-suites-check` 68、`diff --check` 0、`check-editor-1m`
+  rc=0、`accept-0.1.0` rc=0、独立 fuzz 门 rc=0、allowlist 最新。
+
+### 挂门位置的一次自查（不糊弄）
+
+首版把 fuzz 加到 389 行那串 AI `timeout` 里，实测 `make test-tui` 日志
+**没有 fuzz 输出** → 查 Makefile 规则归属：389 属 `test-lsp-wiring` 配方，
+`test-tui-nested` 配方在 613 行结束，AI 门本就不在 `test-tui` 主链跑。
+改挂到 `test-tui-nested` 配方末尾后日志出现 fuzz 腿，才确认「真跑」而非
+「只编译」。这是本轮唯一一次返工，如实记账。
+
+### 结论
+
+T8.1 从 TODO → 可标 **DONE**（DoD：随机对拍 + 参考模型 + 最小复现 +
+CI 短跑 ≤60s 全部达成；10^6 步 nightly 长跑属同代码常量调整）。
+core `main` 仍脏（T5.x 与多文件族 BLOCKED，如实保留）。

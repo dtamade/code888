@@ -2810,8 +2810,8 @@ code888.tui.session.review	nextpas.core.base	baseline	-
 code888.tui.session.review	nextpas.core.tui.base	baseline	-
 code888.tui.session.review	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.review	nextpas.core.tui.style	baseline	-
-code888.tui.session.state	code888.runtime.retry	baseline	-
 code888.tui.session.state	code888.protocol	R-B7 失败 banner 从快照扫 pkToolResult	-
+code888.tui.session.state	code888.runtime.retry	baseline	-
 code888.tui.session.state	code888.session.core	baseline	-
 code888.tui.session.state	code888.tui.app	baseline	-
 code888.tui.session.state	code888.tui.app.status	baseline	-
