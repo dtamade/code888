@@ -16388,3 +16388,12 @@
 - 审链：`bench-check.sh:176` 已实现多轮取最优（max 门取最小中位数）、`run_bench_open.sh BENCH_REPEAT=3` 逐轮 CPU_EVIDENCE、CONTRACT §性能（R949）记 taskset 绑核 n=9 中位 16.745ms PASS。隔离独占 3× = 20/10/20，BENCH_REPEAT=5 = 30/20/20/30/30（最优 20 PASS）。结论：3 轮全赶上坏窗口的采样量概率事件，非产品回归、非判读 bug；`cpu_median_ms` 是 s 粒度、阈值恰 20ms 相撞。
 - 裁决：**不改阈、不改产品、不改 BENCH_REPEAT 缺省**（影响所有 bench 腿 + CONTRACT 冻结口径）。新增 `scripts/check_bench_repeat_best_of.sh`（挂 `test-full-inner`），喂合成序列给真实 `bench-check.sh`：含毛刺取最优 `20000 WARN thr<=20000` PASS、3 轮全坏 `40000 FAIL` 不放宽。输出 `rb9: PASS best-of-rounds semantics proven; S3 thr<=20000 unchanged`。
 - 把「门抖动」从人辩解升级为可机读门证。`v0.1.0` tag 不动。
+
+## R-B10 — 长期机制第 4 轮：状态栏短标签（真 tmux 抓到长 note 残片）
+
+- 回循环 ①，空目录（无 git）真 tmux 第一屏稳定复现 `ws=unavailable | not   ▍` / `| n` —— `WorkspaceNote='not a git repository: <path>'`（67 字符）被 120 列状态栏截成半句，真人看不懂。证据 `realuse-r4-screen.txt` + `ru4-observe.py`（本地 fake、零真端点）。
+- 四家对照：codex/opencode 状态行短标签、详情在独立面板；grok-build pager 短标签 + 详情面板；dsh Phase 短态 + 事件详情分离。共识 = 状态栏不放长解释。
+- 复用既有纯函数 `tui.app.status.TuiStatusLine` 的 `slWs` 段，加单源常量 `kStatusWsNoteMaxLen=40`：短 note（既有门测 24 字符 `session has no logical root`）逐字保留；长 note 不进状态栏，长解释本就在 `session.view.review` / `runtimeport.cells` 的 `not a git repository` 全文里。零新框架、零产品语义改动。
+- 失败优先门 `scripts/realuse/check_tui_ws_note.py`：首版判据只查 `| not `/`| no ` 漏掉「| n」更短残片**误绿**——自查修正为「含 ws=unavailable 的行不得含 ' | '」后精确红（`TRUNCATED_NOTE True`），实现后绿（`ws=unavailable mod…` 无残片）。这是失败优先门自身也要被证伪的实例。
+- 纯门测 `test_app` 加腿（长 note 不出现 / 短 note 仍在）→ 40/0；`make code888` / `check-modules` / `docs-check` / `py_compile` / `diff --check` 全绿。规划单源 `docs/plans/PLAN-realuse-round4.md`。
+- `v0.1.0` tag 不动。

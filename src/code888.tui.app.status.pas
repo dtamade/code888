@@ -74,6 +74,15 @@ function TuiEffectiveStateText(const ASnapState: string; AThinkingPhase: Boolean
 
 implementation
 
+const
+  { 长期机制第 4 轮（真 tmux 观察）：状态栏只放短、完整标签。
+    WorkspaceNote 常为「not a git repository: <path>」（实测 67 字符），
+    在 120 列状态栏里必被截成「| n」「| not」等半句，真人看不懂。
+    超过此长度即不进状态栏（长解释归既有详情面：review / 诊断面板
+    已有 'not a git repository' 全文）。短说明（如既有门测 24 字符
+    'session has no logical root'）仍逐字保留，零行为回退。 }
+  kStatusWsNoteMaxLen = 40;
+
 function ParseStatusLineMode(const AValue: string): TStatusLineMode;
 begin
   if AValue = 'off' then
@@ -334,7 +343,8 @@ begin
             ABuilder.AppendStr('ws=unavailable');
             LWsBase := True;
           end;
-          if AInfo.WorkspaceNote <> '' then
+          if (AInfo.WorkspaceNote <> '') and
+             (Length(AInfo.WorkspaceNote) <= kStatusWsNoteMaxLen) then
           begin
             if not LWsBase then
               BeginSeg;

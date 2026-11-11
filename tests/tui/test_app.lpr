@@ -209,6 +209,16 @@ begin
   L := TuiStatusLine(S);
   CheckTrue(Pos('ws=unavailable', L) > 0, 'unavailable shown');
   CheckTrue(Pos('no logical root', L) > 0, 'note shown');
+  { 长期机制第 4 轮：长 note（含路径）不进状态栏，避免截成半句；
+    短说明仍逐字保留。 }
+  S := Default(TTuiStatusInfo);
+  S.State := 'idle';
+  S.Workspace := 'unavailable';
+  S.WorkspaceNote := 'not a git repository: /home/dtamade/.cache/gotmp/ru4g-work-amfz7z_j';
+  L := TuiStatusLine(S);
+  CheckTrue(Pos('ws=unavailable', L) > 0, 'short ws label kept for long note');
+  CheckTrue(Pos('not a git repository', L) = 0, 'long note not on status bar');
+  CheckTrue(Pos(' | ', L) = 0, 'no truncated note residue');
 
   S := Default(TTuiStatusInfo);
   S.State := 'idle';
