@@ -215,3 +215,10 @@
 `BASELINE=913f82b9`、`DIRTY_AT_START=0`，门期间并发 writer 合入 `475cee3b`（**纯文档** `docs/tui/AUDIT-PROGRESS.md` 一行，零代码），END_HEAD≠基线。`RELEASE_RC=2` 红在 `smoke-tui FAIL(round1): missing reply text 'fake-reply'; missing user echo 'hi from smoke'`。当前 HEAD `475cee3b`、负载 3.3/5.9/7.3 下 `FULL=1 make smoke-tui` **3× 全绿 SMOKE OK（含 round1）**。
 **真因（稳定性维度，第 4 次同类）**：`smoke_tui.py` round1 是唯一**没有 wait 谓词**的腿（只有固定 2.5s 输入 + 9.0s /quit），门内并发时 2.5s 未起屏 → 按键打在启动前 → 回显全丢；round8.x 早已用 `run_tui` 既有 `wait` 机制（字符串整屏包含 / 谓词、10s 上限、超时照常写入由断言抓）。**修**：round1 输入 phase 加 `wait="[Idle]"`、`/quit` 加 `wait=_boxed("hi from smoke")`，**零放宽断言、零产品改动、复用既有能力**。改后 `FULL=1 make smoke-tui` 3× 全绿。
 定性：共享机门内并发下的 PTY 起屏时序，非产品回归、非 R-B8 改动。不改阈、不改产品。
+
+## R-B9：rb8-CLOSE 门红定性 + 取最优语义门（零阈值改动）
+
+`rb8-CLOSE-release.log`：`BASELINE=END=5175cfab`、`DIRTY 0→0`、门期间零写入、最低负载 2.64→8.57 —— **干净门**。`RELEASE_RC=2` 红在 `session.open.append-reopen/63k 40000µs vs thr<=20000µs`（3 轮 `cpu_median_ms` 全 40），其余全绿。
+审链：`bench-check.sh:176` 已实现「多轮同名取最优（max 门取最小中位数）」、`run_bench_open.sh` `BENCH_REPEAT=3` 逐轮注入 `CPU_EVIDENCE`、CONTRACT §性能（R949）记「taskset 绑核 n=9 中位 16.745ms PASS」。隔离独占 3× = 20/10/20µs 档、`BENCH_REPEAT=5` = `30/20/20/30/30`（最优 20 PASS）。**结论：3 轮恰好全赶上坏窗口的采样量概率事件，非产品回归、非判读 bug**（`cpu_median_ms` 为 s 粒度 CPU 采样，共享机调度可放大；阈值恰 20ms 相撞）。
+
+**不改阈、不改产品、不改 `BENCH_REPEAT` 缺省**（影响所有 bench 腿 + CONTRACT 冻结口径）；改「靠人辩解」为**可机读证据**：新增 `scripts/check_bench_repeat_best_of.sh`（挂 `test-full-inner`），喂合成序列给真实 `bench-check.sh`——含毛刺序列取最优 `20000 us/op WARN thr<=20000`（PASS），3 轮全坏 `40000 FAIL`（没放宽）。门证输出 `rb9: PASS best-of-rounds semantics proven; S3 thr<=20000 unchanged`。
