@@ -311,7 +311,10 @@ begin
   if System.Pos('command chain not allowed', AError) > 0 then
     Exit('action: run one command per Exec call (no && / ; / | or subshell)');
   if System.Pos('command not in allowlist', AError) > 0 then
-    Exit('action: add the command to tools.exec_allowlist (or start with --allow exec)');
+    { R-B19：`--allow` 实测只支持 analyze/permission rules
+      （`error: --allow/--deny is only supported by analyze and permission rules`），
+      TUI 用户只有 config 键 + 重启这一条真路。 }
+    Exit('action: add the command to tools.exec_allowlist in config and restart TUI');
   if System.Pos('command in denylist', AError) > 0 then
     Exit('action: command is denied by policy; use another command');
   if System.Pos('empty command', AError) > 0 then

@@ -1111,6 +1111,13 @@ begin
   { 提示文案同样不得引用死命令 }
   CheckTrue(Pos('/profile', TuiProfileHintText('unspecified')) = 0,
     'hint has no dead command');
+  { R-B19：`--allow` 实测只支持 analyze/permission rules，TUI 动作不得引用；
+    allowlist 路径必须是 config 键 + 重启。 }
+  S := TuiToolFailureActionOf(
+    '[Executing] PermissionDenied tool=Exec: command not in allowlist: make');
+  CheckTrue(Pos('exec_allowlist', S) > 0, 'allowlist points to config: ' + S);
+  CheckTrue(Pos('restart', S) > 0, 'allowlist says restart: ' + S);
+  CheckTrue(Pos('--allow', S) = 0, 'no unsupported --allow in TUI action: ' + S);
 end;
 
 begin

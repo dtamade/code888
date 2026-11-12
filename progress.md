@@ -16472,3 +16472,12 @@
 - 落地：通用权限拒→`set permission.profile=full-access in config and restart TUI`；`unknown tool`→`check /help`；`launch.policy` 两处提示改 `restart TUI`；`tui.launch`/`tui.tree` 注释与 `test_session` R-B7 fixture 同步。
 - 证据：`make code888` RC=0；`test_app` **42/0**、`test_scrollback` **49/0**、`test_session` **254/0**、`test_tree` **29/0**；真 tmux Exec banner 可照做且 `/profile|/tools` 残留 **0**；启动提示探针 `NO_PROFILE_HINT/NO_PROFILE_RESTART/FULL_ACCESS_HINT_ABSENT/FULL_ACCESS_CONFIRM` 全 True，stderr 实测 `... in config and restart TUI`。
 - 文档：`PLAN-realuse-round11.md`、ROADMAP §0、`docs/testing.md` GEN 3902→3903。观察项：运行时切档未实现（不给假承诺）；`build/logs/tui-load-bench.txt`/`tui-load-gate.json` 运行产物被 git 跟踪（跑门即脏）属仓库卫生，待专项确认基线工具依赖后处理。`v0.1.0` tag 不动。
+
+## R-B19 — 长期机制第 12 轮：动作文案必须可照做（TUI 不支持 --allow）
+
+- 来源：R-B18 后逐字验证 R-B15 的 allowlist 动作「or start with --allow exec」→ 实测 `code888 tui --allow exec` 报 `error: --allow/--deny is only supported by analyze and permission rules` = 第三类死路（前两类：R-B15 的 profile 死循环、R-B18 的 `/profile` `/tools` 不存在命令）。`--allow` 旗标真实存在但只对 analyze / permission rules 生效。
+- 四家对照：codex/opencode/grok 的提示与当前入口一致；本仓 TUI 动作引用 analyze-only 旗标 = 死路。
+- 门测：`test_app:TestActionTextsReferenceRealCommands` 增三条——allowlist 分支含 `exec_allowlist`、含 `restart`、**不含 `--allow`**；`test_scrollback:TestExecFailureActionByReason` 原「含 exec_allowlist、不含 permission.profile」保持绿。
+- 落地：`scrollback.types.TuiToolFailureActionOf` 的 `command not in allowlist` 分支改为 `action: add the command to tools.exec_allowlist in config and restart TUI`（零新边，只改一处文案 + 门测）。
+- 证据：`make code888` RC=0；`test_app` **42/0**、`test_scrollback` **49/0**；**真 tmux 复验**（`ru19-allowlist.py`，无链 `echo hello-from-exec` 触发 allowlist 分支）banner 可照做、无 `--allow`。
+- 文档：`PLAN-realuse-round12.md`、ROADMAP §0。观察项：`--allow exec` 对 analyze 仍有效（只改 TUI 文案）；若未来 TUI 支持启动期 `--allow` 可再给短路径。`v0.1.0` tag 不动。
