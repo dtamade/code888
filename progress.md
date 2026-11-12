@@ -16674,3 +16674,12 @@
 - 门测：`test_tui_session` **253/0**、`test_layout` **15/0**、`test_loop` **136/0**（含新 confirm input 交接腿）；`check-modules` **PASS**（regen 后 edges=3269 / rows=3264）。
 - 真 tmux（120×40，隔离 HOME/workspace，mock provider）：卡片 docked 在 workbench 上方（`确认 · Exec` + `敏感`、命令正文、`拒绝 允许一次 始终允许`，composer 完整可见）；`→` 显示 `本会话 · git`；Enter 进 `始终允许 · 本会话`（取消/保存）；Esc 返回权限阶段；Enter 批准一次后工具执行并 `Done.`/Idle。1200 字符命令正文固定 8 行 + `█/│` 滚动条，PgDn 看到尾部且按钮不动。危险命令 `git config alias.zz '!rm -rf build'` 显示 `危险`、仅 `拒绝 允许一次`；Enter 进拒绝输入页，`no thanks` 后 events 落盘 `user denied: Exec (feedback: no thanks)`。
 - 观察项：项目级持久 always、`/permissions` 驾驶舱、鼠标点击按钮未做（v1 范围）；`runtime.confirmctx` 为线程内交接而非正式 `ConfirmAsk` 参数（12 处接口/桩扩参另刀）；项目层 denylist 仍未含 `tools.write_allowlist`/`tools.exec_allowlist`（沿用 R-B32 登记）。文档：`PLAN-realuse-round25.md`、ROADMAP §0、`docs/tui/CONTRACT.md`、`docs/tui/LAYOUT.md`；GEN 3925→**3927**（新增 2 条 T.Test）。提交 `b36b1371`。`v0.1.0` tag 不动。
+
+## R11 — 2026-11-13 02:20–03:05：T7.4 L3 磁盘 vs 缓冲区冲突 diff（逐 hunk 采用）
+
+- **复用**：diff 引擎用 core `nextpas.core.diff`（Myers/unified），交互用既有 T7.1 审阅面板（逐 hunk 接受/拒绝 + 单撤销步）；新增仅文件头/围栏/磁盘读取与形状解码薄装配。
+- **纯叶**：`editor.diskdiff`（`EditorDiskDiffPatch` / `EditorDiskDiffFenced`，零 IO/零 git）。
+- **命令**：`/editor.diffDisk`（第 19 项）→ `FWork.ReadFileText`（8MiB 帽）→ `FileShapeDecode`（编码/EOL/BOM → UTF-8/LF，防 GBK/CRLF 整篇误判）→ buffer→disk 补丁 → `FAiReview.Open`；`y` 采用磁盘、空格逐 hunk 反选、`n` 拒绝、Esc 中止；应用走既有 `ApplyText` 单撤销步；无差异/解码失败/只读/无宽口各有具名 hint。
+- **验证**：`test_editor` **117/117**（纯矩阵 + 两 hunk 逐段合并闭环：反选 hunk1 → 只采用 hunk2；再跑剩 1 hunk；全接受等于磁盘；一致提示）；命令 **7/7**（19 项）；结构门 PASS；`check-modules` edges=3252；计数 **3927**；docs 绿。
+- **负控**：去命令分派 → `hint reports open` 红；方向反（disk→buffer）→ `only hunk 2 takes disk` 红；均逐字节还原绿。
+- **未做**：多文件队列（T5.3 BLOCKED）、自动化三方合并策略、多 agent 串行。

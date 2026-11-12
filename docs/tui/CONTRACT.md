@@ -6695,3 +6695,35 @@ gutter 下限 → 9 腿红）均逐字节还原绿。
 **未做（T7.4 仍 WIP）**：多文件队列（前置 T5.3）、语义 diff/外部冲突三方、
 多 agent 同文件串行。blame 显示为状态行瞬时 hint（非常驻页脚），如需常驻
 需另立状态条段位契约。
+
+---
+
+## 109. T7.4 L3 — 磁盘 vs 缓冲区冲突 diff（逐 hunk 采用，2026-11-13）
+
+**问题**：外部变更只给「外部已变更 F5 重载」提示，无 diff、无逐段取舍
+（C20 差距）。**不新建 diff 引擎**：复用 core `nextpas.core.diff`
+（Myers + unified 编码）与既有 T7.1 审阅面板（逐 hunk 接受/拒绝、单撤销步）。
+
+**纯叶** `code888.tui.editor.diskdiff`：
+- `EditorDiskDiffPatch(APath, ABufferText, ADiskText, AContext)`：
+  `--- a/<base>` / `+++ b/<base>` + `EmitUnified`；两版一致返回 ''。
+- `EditorDiskDiffFenced(APatch)`：包 ```diff 围栏（T7.1 的
+  `EditorAiExtractPatch` 只认围栏块）。
+- 零 IO/零 git；磁盘读取与形状解码在 loop。
+
+**命令与数据**：命令面板第 19 项 `/editor.diffDisk`。loop
+`EditorDiskDiffOpen`：`FWork.ReadFileText`（4.7 同源 8MiB 帽）→
+`FileShapeDecode`（编码/EOL/BOM → UTF-8/LF，避免 GBK/CRLF 误判整篇）→
+生成 buffer→disk 补丁 → `FAiReview.Open`。**方向 = 缓冲区为旧、磁盘为新**：
+`y` 采用磁盘、空格逐 hunk 反选、`n` 拒绝、Esc 中止；应用走既有
+`ApplyText` 单撤销步。无差异/解码失败/只读/无宽口各有具名 hint。
+
+**证据**：`test_editor` **117/117**（纯矩阵：修改/追加/删除/空缓冲/CRLF 等值/
+CJK/围栏；命令闭环：两 hunk → 空格反选 hunk1 → `y` 只采用 hunk2 →
+再跑 1 hunk → 全接受等于磁盘 → 一致提示）；`test_editor_commands` **7/7**
+（19 项）；`check-editor` 13 门；1m 12/12；`check-modules` edges=3252；
+计数 **3927**。**负控**：去命令分派 → `hint reports open` 红；
+buffer↔disk 方向反 → `only hunk 2 takes disk` 红；均逐字节还原绿。
+
+**未做（T7.4 仍 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、
+自动化三方冲突合并策略、多 agent 同文件串行。

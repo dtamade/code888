@@ -1000,3 +1000,26 @@ release/acquire、`ShutdownAndWait` 排空）把计算移出 UI 线程。
 **仍未做（T7.4 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、语义 diff/
 外部冲突三方视图、多 agent 同文件串行；blame 显示为瞬时 hint（非常驻页脚，
 常驻需状态条段位契约）。
+
+---
+
+## T7.4 L3：磁盘 vs 缓冲区冲突 diff（2026-11-13）
+
+**复用而非新造**：diff 引擎用 core `nextpas.core.diff`（Myers/unified），
+交互用既有 T7.1 审阅面板（逐 hunk 接受/拒绝 + 单撤销步）。新增只有
+「文件头 + 围栏 + 磁盘读取/形状解码」薄装配。
+
+**行为**：`/editor.diffDisk` → 读磁盘（`FWork.ReadFileText`，8MiB 帽）→
+`FileShapeDecode` 归一（编码/EOL/BOM，防 GBK/CRLF 整篇误判）→
+buffer→disk 补丁 → 审阅面板；`y` 全部采用磁盘、空格逐 hunk 反选、`n` 拒绝、
+Esc 中止；应用后缓冲区 dirty，保存按原文件形状回写。无差异明确提示。
+
+**证据**：`test_editor` **117/117**——纯矩阵（修改/追加/删除/空缓冲/CRLF
+等值/CJK/围栏）+ 命令闭环（**两 hunk 逐段合并**：反选第一段、只采用第二段；
+再跑剩 1 hunk；全接受等于磁盘；一致提示）；`test_editor_commands` 7/7
+（19 项）；`check-editor` 13 门；1m 12/12；`check-modules` edges=3252；
+计数 3927。
+**负控 2 组**：去命令分派 → `hint reports open` 红；方向反
+（disk→buffer）→ `only hunk 2 takes disk` 红；均逐字节还原绿。
+
+**仍未做**：多文件队列（T5.3 BLOCKED）、自动化三方合并策略、多 agent 串行。

@@ -27,6 +27,7 @@ uses
   code888.tui.editor.lsp,        { T6.2 L4：IEditorLspPort / TEditorLspNullPort }
   code888.tui.editor.gitmark,    { T7.4 L1：git gutter 标记类型 }
   code888.tui.editor.blame,      { T7.4 L2：blame 命令字面量/提示格式化 }
+  code888.tui.editor.diskdiff,   { T7.4 L3：磁盘 vs 缓冲区 diff 生成 }
   code888.workspace.git,         { T7.4 L2：TGitBlameLineInfo }
   code888.tui.editor.lsp.requests, { T6.3 L1：特性请求编排（单槽 + 有界泵） }
   code888.tui.editor.lsp.complete, { T6.3 L2b：触发字符判定（纯函数单源） }
@@ -219,6 +220,8 @@ type
     { T7.4 L2：blame 结果交付（异步；完成即经 SetCopyHint 回显并写缓存）。 }
     function PumpBlame: Boolean;
     procedure EditorBlameRequest;
+    { T7.4 L3：磁盘 vs 缓冲区 diff → 复用 T7.1 审阅面板逐 hunk 采用。 }
+    procedure EditorDiskDiffOpen;
     { E3-T7 指纹面：注册/换绑观察 + 基线采集（同路径只重锚基线，不抖
       watcher）；注册失败按「无观察」继续（节流 stat 是兜底腿）。 }
     procedure WatchArm(const APath: string);
@@ -1270,6 +1273,82 @@ begin
   FBlameReqPath := LPath;
   FBlameReqLine := LLine;
   FSession.SetCopyHint('blame: 计算中…');
+end;
+
+procedure TuiAppLoop.EditorDiskDiffOpen;
+var
+  LEd: TEditorFile;
+  LPath, LDiskText, LDecoded, LPatch: string;
+  LShape: TFileShape;
+  LDecodeOk: Boolean;
+  LStatus: TuiFileReadStatus;
+  LByteLen: Int64;
+  LHasNul, LValidUtf8: Boolean;
+  LNote: string;
+begin
+  if FSession = nil then
+    Exit;
+  if (FAiReview <> nil) and FAiReview.IsOpen then
+  begin
+    FSession.SetCopyHint('审阅面板已打开（空格切换 / y 应用 / n 拒绝 / Esc 中止）');
+    Exit;
+  end;
+  LEd := FSession.EditorFile;
+  if (LEd = nil) or (not LEd.IsOpen) or LEd.ReadOnly then
+  begin
+    FSession.SetCopyHint('请先打开一个可编辑的文件');
+    Exit;
+  end;
+  if FWork = nil then
+  begin
+    FSession.SetCopyHint('冲突 diff 不可用（无工作区窄口）');
+    Exit;
+  end;
+  LPath := FSession.EditorPathText;
+  if LPath = '' then
+  begin
+    FSession.SetCopyHint('冲突 diff 不可用（未打开文件）');
+    Exit;
+  end;
+  LDiskText := '';
+  LNote := '';
+  LStatus := FWork.ReadFileText(LPath, CODE888_TUI_FILE_READONLY_MAX_BYTES,
+    LDiskText, LByteLen, LHasNul, LValidUtf8, LNote);
+  if LStatus <> tfrOk then
+  begin
+    if LNote = '' then
+      LNote := '读取失败';
+    FSession.SetCopyHint('冲突 diff 读取磁盘失败（' + LNote + '）');
+    Exit;
+  end;
+  { 磁盘原文按开面同源形状（编码/EOL/BOM）解码到 UTF-8/LF，再与缓冲区比；
+    否则 GBK/CRLF 会被误判为整篇变更。 }
+  LDecoded := '';
+  LShape := Default(TFileShape);
+  { FileShapeDecode 的返回值 = 「是否发生归一（BOM/CR）」，不是成功位；
+    成功判据是 LDecodeOk（与开面路径同口径）。 }
+  FileShapeDecode(LDiskText, LShape, LDecoded, LDecodeOk);
+  if not LDecodeOk then
+  begin
+    FSession.SetCopyHint('冲突 diff 不可用（磁盘文本解码失败）');
+    Exit;
+  end;
+  LPatch := EditorDiskDiffPatch(LPath, LEd.EditorContent, LDecoded, 3);
+  if LPatch = '' then
+  begin
+    FSession.SetCopyHint('磁盘与缓冲区一致（无差异）');
+    Exit;
+  end;
+  if FAiReview = nil then
+    FAiReview := TEditorAiReviewCtl.Create;
+  if not FAiReview.Open(EditorDiskDiffFenced(LPatch), LEd.EditorContent,
+    FSession.EditorDocVersion) then
+  begin
+    FSession.SetCopyHint('冲突 diff 未打开 · ' + FAiReview.Reason);
+    Exit;
+  end;
+  FSession.SetCopyHint('冲突 diff 已打开 · ' + IntToStr(FAiReview.HunkCount) +
+    ' hunk（空格切换 / y 采用磁盘 / n 拒绝 / Esc 中止）');
 end;
 
 { E3-T7：注册/换绑观察 + 基线采集（同一路径只重锚基线，不抖 watcher）。
@@ -2557,6 +2636,8 @@ begin
           EditorAiPatchOpen
         else if E.Payload = kEditorCmdBlame then
           EditorBlameRequest
+        else if E.Payload = kEditorCmdDiskDiff then
+          EditorDiskDiffOpen
         else if E.Payload = kEditorAiDiagExplain then
           EditorAiDiag(False)
         else if E.Payload = kEditorAiDiagFix then

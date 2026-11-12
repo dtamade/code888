@@ -29,7 +29,8 @@ uses
   code888.tui.editor.options,          { R998：外观开关字面量单源 }
   code888.tui.editor.ai.context,  { T7.2：动作字面量单源 }
   code888.tui.editor.ai.patch,    { T7.1 L2：补丁命令字面量单源 }
-  code888.tui.editor.blame;       { T7.4 L2：blame 命令字面量单源 }
+  code888.tui.editor.blame,       { T7.4 L2：blame 命令字面量单源 }
+  code888.tui.editor.diskdiff;    { T7.4 L3：冲突 diff 命令字面量单源 }
 
 type
   { 帮助/面板行文本（避免 RTL TStringArray；纯字符串数组）。 }
@@ -106,6 +107,8 @@ const
   kEditorCmdAiPatch = code888.tui.editor.ai.patch.kEditorCmdAiPatch;
   { T7.4 L2：当前行 blame（异步，结果显示在状态行 hint）。 }
   kEditorCmdBlame = code888.tui.editor.blame.kEditorCmdBlame;
+  { T7.4 L3：磁盘 vs 缓冲区 diff（复用 T7.1 审阅面板逐 hunk 采用）。 }
+  kEditorCmdDiskDiff = code888.tui.editor.diskdiff.kEditorCmdDiskDiff;
   { T7.3：对问题面板当前选中的诊断请求解释 / 修复（修复 patch 经 T7.1 审阅）。 }
   kEditorCmdAiDiagExplain = code888.tui.editor.ai.context.kEditorAiDiagExplain;
   kEditorCmdAiDiagFix = code888.tui.editor.ai.context.kEditorAiDiagFix;
@@ -121,7 +124,7 @@ const
 function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
-  System.SetLength(Result, 18);
+  System.SetLength(Result, 19);
   { 顺序即「输 LSP 后 Enter 的默认动作」：两个开关是其它 LSP 功能的前置
     动作，必须排在最前。R992 首版把它们排在末尾，导致用户输入文档里的
     「LSP」后按 Enter 执行的是 /editor.codeAction 而非开关（真 PTY 实测）。
@@ -198,6 +201,10 @@ begin
   Result[17].Group := sgView;
   Result[17].Icon := '◎';
   Result[17].Desc := 'Blame · 当前行归属（异步读取 git，状态行显示）';
+  Result[18].Name := kEditorCmdDiskDiff;
+  Result[18].Group := sgView;
+  Result[18].Icon := '⇄';
+  Result[18].Desc := '冲突 diff · 磁盘 vs 缓冲区，逐 hunk 采用磁盘';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
@@ -219,7 +226,8 @@ begin
     (AName = kEditorCmdToggleCursorLine) or
     (AName = kEditorCmdToggleLineNumbers) or
     (AName = kEditorCmdCycleColorColumn) or
-    (AName = kEditorCmdBlame);
+    (AName = kEditorCmdBlame) or
+    (AName = kEditorCmdDiskDiff);
 end;
 
 function TuiCommandCatalogueWithEditor(var AReg: TSlashRegistry):

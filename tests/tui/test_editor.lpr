@@ -54,6 +54,7 @@ uses
   code888.tui.editor.gutter,
   code888.tui.editor.gitmark,
   code888.tui.editor.blame,
+  code888.tui.editor.diskdiff,
   code888.workspace.git,
   code888.tui.loop.services,
   code888.tui.editor.encoding,
@@ -2874,6 +2875,102 @@ begin
     end;
   finally
     RemoveAll(Root);
+  end;
+end;
+
+{ T7.4 L3：磁盘 vs 缓冲区统一 diff 纯矩阵 + 命令闭环（逐 hunk 采用磁盘）。 }
+procedure TestDiskDiffPatchT74;
+var
+  LText: string;
+begin
+  { 相同文本 → 空补丁 }
+  CheckEqual('', EditorDiskDiffPatch('f.pas', 'a'#10'b'#10, 'a'#10'b'#10, 3),
+    'identical yields empty patch');
+  { 修改一行 → 文件头 + hunk + -/+ }
+  LText := EditorDiskDiffPatch('f.pas', 'a'#10'b'#10, 'a'#10'c'#10, 3);
+  CheckTrue(Pos('--- a/f.pas', LText) = 1, 'old header first');
+  CheckTrue(Pos('+++ b/f.pas', LText) > 0, 'new header present');
+  CheckTrue(Pos('@@', LText) > 0, 'hunk header present');
+  CheckTrue(Pos('-b', LText) > 0, 'deleted buffer line');
+  CheckTrue(Pos('+c', LText) > 0, 'inserted disk line');
+  { 追加 / 删除 / 空缓冲 }
+  CheckTrue(Pos('+NEW', EditorDiskDiffPatch('f.pas', 'a'#10, 'a'#10'NEW'#10, 3)) > 0,
+    'append line');
+  CheckTrue(Pos('-b', EditorDiskDiffPatch('f.pas', 'a'#10'b'#10, 'a'#10, 3)) > 0,
+    'delete line');
+  CheckTrue(Pos('+x', EditorDiskDiffPatch('f.pas', '', 'x'#10, 3)) > 0,
+    'empty buffer inserts all');
+  { CRLF 磁盘文本：core DiffSplitLines 去 CR，不应误判整篇变更 }
+  CheckEqual('', EditorDiskDiffPatch('f.pas', 'a'#10'b'#10, 'a'#13#10'b'#13#10, 3),
+    'CRLF disk text matches LF buffer');
+  { CJK 保真 }
+  LText := EditorDiskDiffPatch('f.pas', '中文'#10, '中X'#10, 3);
+  CheckTrue(Pos('中文', LText) > 0, 'CJK old line preserved');
+  CheckTrue(Pos('中X', LText) > 0, 'CJK new line preserved');
+  { fenced 包装：审阅控制器只认围栏块 }
+  LText := EditorDiskDiffFenced(EditorDiskDiffPatch('f.pas', 'a'#10, 'b'#10, 3));
+  CheckTrue(Pos('```diff', LText) = 1, 'fence opens');
+  CheckTrue(Pos('```', System.Copy(LText, 5, MaxInt)) > 0, 'fence closes');
+  CheckEqual('', EditorDiskDiffFenced(''), 'empty patch no fence');
+end;
+
+procedure TestLoopDiskDiffConflictT74;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TEditorLoopCracker;
+  E: TTuiEffect;
+  LPath, LBuffer, LDisk: string;
+begin
+  LBuffer := 'l1'#10'l2'#10'l3'#10'l4'#10'l5'#10'l6'#10'l7'#10'l8'#10'l9'#10'l10'#10;
+  { 两处相隔 8 行的改动 → context=3 下两个独立 hunk }
+  LDisk := 'L1'#10'l2'#10'l3'#10'l4'#10'l5'#10'l6'#10'l7'#10'l8'#10'l9'#10'L10'#10;
+  LPath := PathJoin2(GetTempDir, 'code888_t74_diskdiff.pas');
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  Fake.FakeReadText := LBuffer;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'tree QI');
+  Lp := TEditorLoopCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil; SnapIf := nil; FoldIf := nil; WorkIf := nil; TreeIf := nil;
+  try
+    E.Kind := efFileOpen;
+    E.Payload := LPath;
+    CheckTrue(Lp.FireEffectForTest(E), 'open dispatches');
+    Fake.FakeReadText := LDisk;
+    E.Kind := efEditorLspCommand;
+    E.Payload := kEditorCmdDiskDiff;
+    CheckTrue(Lp.FireEffectForTest(E), 'disk diff dispatches');
+    CheckTrue(Pos('冲突 diff 已打开', Sess.CopyHint) > 0, 'hint reports open');
+    CheckTrue(Pos('2 hunk', Sess.CopyHint) > 0, 'hint reports two hunks');
+    { 空格反选第一个 hunk，y 只应用第二个 → 逐 hunk 合并（不是整篇覆盖） }
+    Lp.FireEvent(KeyCharEvent(Ord(' '), []));
+    Lp.FireEvent(KeyCharEvent(Ord('y'), []));
+    CheckEqual('l1'#10'l2'#10'l3'#10'l4'#10'l5'#10'l6'#10'l7'#10'l8'#10'l9'#10'L10'#10,
+      Sess.EditorContentText, 'only hunk 2 takes disk');
+    { 再跑：磁盘与缓冲区（当前合并态）仍差 hunk 1 → 1 hunk；全接受后一致 }
+    CheckTrue(Lp.FireEffectForTest(E), 'third dispatch');
+    CheckTrue(Pos('1 hunk', Sess.CopyHint) > 0, 'remaining one hunk');
+    Lp.FireEvent(KeyCharEvent(Ord('y'), []));
+    CheckEqual(LDisk, Sess.EditorContentText, 'accept all reaches disk');
+    Fake.FakeReadText := Sess.EditorContentText;
+    CheckTrue(Lp.FireEffectForTest(E), 'fourth dispatch');
+    CheckTrue(Pos('无差异', Sess.CopyHint) > 0, 'identical reports no diff');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
   end;
 end;
 
@@ -8784,6 +8881,8 @@ begin
   T.Test('git marks on open (T7.4 L1)', @TestLoopGitMarksOnOpenT74);
   T.Test('blame format + job (T7.4 L2)', @TestBlameFormatAndJobT74);
   T.Test('blame command loop (T7.4 L2)', @TestLoopBlameCommandT74);
+  T.Test('disk diff patch (T7.4 L3)', @TestDiskDiffPatchT74);
+  T.Test('disk diff command loop (T7.4 L3)', @TestLoopDiskDiffConflictT74);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find span new hit from insert (audit L2#22)', @TestFindSpanNewHitFromInsert);

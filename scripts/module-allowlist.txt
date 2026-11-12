@@ -1815,6 +1815,9 @@ code888.tui.editor.diagnostics	nextpas.core.json	baseline	-
 code888.tui.editor.diagnostics	nextpas.core.json.value	baseline	-
 code888.tui.editor.diagnostics	nextpas.core.text.buffer	baseline	-
 code888.tui.editor.diagnostics	nextpas.core.text.conv	baseline	-
+code888.tui.editor.diskdiff	nextpas.core.base	baseline	-
+code888.tui.editor.diskdiff	nextpas.core.diff	baseline	-
+code888.tui.editor.diskdiff	nextpas.core.path	baseline	-
 code888.tui.editor.doc	code888.shared.text	baseline	-
 code888.tui.editor.doc	code888.tui.editor.encoding	baseline	-
 code888.tui.editor.doc	code888.tui.lex	baseline	-
@@ -2057,6 +2060,7 @@ code888.tui.loop	code888.tui.editor.ai.context	baseline	-
 code888.tui.loop	code888.tui.editor.ai.patch	baseline	-
 code888.tui.loop	code888.tui.editor.ai.review	baseline	-
 code888.tui.loop	code888.tui.editor.blame	baseline	-
+code888.tui.loop	code888.tui.editor.diskdiff	baseline	-
 code888.tui.loop	code888.tui.editor.doc	baseline	-
 code888.tui.loop	code888.tui.editor.gitmark	baseline	-
 code888.tui.loop	code888.tui.editor.highlight	baseline	-
@@ -2507,6 +2511,7 @@ code888.tui.session.clipop	nextpas.core.tui.clipboard	baseline	-
 code888.tui.session.commands	code888.tui.editor.ai.context	baseline	-
 code888.tui.session.commands	code888.tui.editor.ai.patch	baseline	-
 code888.tui.session.commands	code888.tui.editor.blame	baseline	-
+code888.tui.session.commands	code888.tui.editor.diskdiff	baseline	-
 code888.tui.session.commands	code888.tui.editor.options	baseline	-
 code888.tui.session.commands	code888.tui.keybinds	baseline	-
 code888.tui.session.commands	code888.tui.session.picker	baseline	-
