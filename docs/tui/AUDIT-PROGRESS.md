@@ -913,3 +913,53 @@ FROZEN 的 `session.editor` 上；渲染与鼠标列寻址都依赖它，属于�
 `gutter→core.base`）；docs/计数（3913）/duplication/`check-editor` 全绿。
 **负控**：把下限 `Result < 3` 改成 `< 2` → `test_editor` **101/9** 红
 （gutter 宽度/鼠标列寻址腿），逐字节还原 → 109/109 绿。
+
+---
+
+## T7.4 L1：git gutter（工作区 diff 逐行标记，2026-11-13）
+
+**范围**：先做卡片实现顺序里的第一步 **gutter**（C8 差距：无 VCS 装饰）。
+多文件审阅队列仍卡 T5.3 多缓冲（core `main` 脏），语义 diff/冲突视图/blame
+不在本刀，如实留在 T7.4 WIP。
+
+**分层（关键裁决）**：
+
+- **纯模型** `code888.tui.editor.gitmark`：hunk 行号 → 逐行标记位图
+  （`egmAdded/Modified/Deleted`），零 IO/零 git 依赖；删除点标记**后一行**、
+  EOF 回退最后一行、删除不覆盖同行的增改（10 组矩阵门测）。
+- **取数窄口** `code888.tui.runtimeport.TuiEditorGitDiffHunks`：仓库发现/
+  打开/diff 全经 `workspace.git` 只读包装，**不在 editor family 里直连
+  workspace**（check-modules 的 `T7-EDITOR-DEEP` 规则；最初放
+  `editor.gitdiff` 被门禁精确拦下并改正）。异常/非仓库/路径不在仓内 → nil。
+- **workspace.git 加法**：`DiffWorkdir(ARef, AUnified, APaths)`（`git diff
+  <ref>` 语义：ref vs 工作区+index），复用 `DiffWorkingTreeEx` 与 `FlattenDiff`；
+  unified=0 + 单文件过滤给 gutter 用。命名避开门禁的旧口 `DiffWorkingTree`。
+- **页控**：`FGitMarks` + `SetGitMarks/ClearGitMarks`；gutter 符号优先级
+  **诊断 > git > 本面变更标记**（诊断仍是最高优先，不被 VCS 标记盖掉）；
+  Open/Close 清标记，不跨文件残留。
+- **loop 装配**：开面成功 / 保存成功 / 外编应用后 `RefreshEditorGitMarks`；
+  回调未注入（git 不可用）= 清标记，编辑器零影响。
+
+**证据**：
+
+- `test_editor` **113/113**：新增 4 腿——纯矩阵（10 断言）、页控渲染
+  （真 TBuffer cell 断言 `+`/`~`/`_` + 重开清空）、桥接真仓库（unified=0 行号）、
+  **装配闭环**（loop 开面 → 真仓库 diff → 页控 1 个标记；去掉回调 → 0）。
+- `test_git` **41/41**：`DiffWorkdir` unified/pathspec/增删行/新侧行号。
+- **负控 3 组**：① `DiffWorkdir` 忽略 `AUnified` → `new-side start expected 2
+  actual 1`；② loop 去掉开面刷新 → `open pushes real git marks expected 1
+  actual 0`；③ `DecToChars` 下限 3→2 → 宽度/鼠标列寻址 9 腿红（L5 已记）。
+  三组均逐字节还原后全绿。
+- `test-tui` **47 套件**、`check-editor` **13 门**（含空 HOME 启动）、
+  `check-editor-1m` **12/12**（typing 路径零改动）、`check-modules` PASS
+  （edges=3240）、docs/计数 **3922**/duplication 全绿。
+
+**顺手去重（同文件净减）**：`session.editor` 里的 `EditorBarPasteDigits` 是
+**生产零调用**的死代码，而 `findbar.ApplyPaste` 另有一份内联 O(n²) 数字过滤
+并注释「与 EditorBarPasteDigits 同口径」。把两份合并为
+`findbar.EditorBarPasteDigits` 单源（线性预分配），`ApplyPaste` 改调它；
+连同 `EditorBarPasteSanitize` 一起下沉纯层。**FROZEN 6094 → 6091 行**
+（净减 3；即本刀功能 +55 行被去重/下沉抵消），基线同步 6091/231。
+
+**仍未做（T7.4 保持 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、
+语义 diff/外部冲突三方视图、当前行 blame（异步 + LRU）、多 agent 同文件串行。

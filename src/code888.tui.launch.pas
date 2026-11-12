@@ -135,6 +135,7 @@ uses
     server 接触不出 udssnap，D2-TUI-SERVER-USES 守卫）。 }
   code888.tui.udssnap;
 
+
 { COMPAT 一版转发（存量门测过渡，下一 Phase 移除） }
 function ConfirmTrustedProfile(const AProfile: TLaunchTrustedProfile;
   const AReadLine: TReadLineCallback): TLaunchTrustedProfile;
@@ -623,6 +624,7 @@ begin
     Lp.SetEditorLspPort(LspCtl.Port);
     { T6.2 L4：开面时按扩展名 lazy 起 server 并把新 bridge 端口换进 loop
       （构造期注入的是静态空端口快照；不接此钩子则 env 开启也永不启动）。 }
+    Lp.SetEditorGitDiff(@code888.tui.runtimeport.TuiEditorGitDiffHunks);   { T7.4 L1：git gutter }
     Lp.SetEditorLspEnsure(@LspCtl.EnsureAndPort);
     { T6.4 L2：initialize 原文经同一装配点的第二个窄回调注入 loop。 }
     Lp.SetEditorLspInitJson(@LspCtl.InitResultJson);

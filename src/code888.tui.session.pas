@@ -139,6 +139,7 @@ uses
     「这单元到底依赖谁」只能靠人肉读。 }
   code888.tui.session.view.seam,
   code888.tui.editor.diagnostics,  { T7.3：severity 名单源 }
+  code888.tui.editor.gitmark,      { T7.4 L1：git gutter 标记转发 }
   code888.tui.editor.problems;     { T7.3：TEditorProblems 读口 }
 
 { 会话窄口别名（TSession* 经 view facet 转出口；与叶单元直引同 underlying
@@ -653,6 +654,9 @@ type
       开面后绑定 URI、tick 轮询 publishDiagnostics、编辑增量钩子注入、
       关闭时取回当前 path 供 DidClose。 }
     procedure EditorSetDiagnosticUri(const AUri: string);
+    { T7.4 L1：git 工作区 diff 标记转发（loop 装配点推入；空 = 清标记）。 }
+    procedure EditorSetGitMarks(const AHunks: TEditorGitHunkArray);
+    function EditorGitMarkedRows: Integer;
     function EditorApplyDiagnosticPublish(const AParamsJson: string): Boolean;
     function EditorDiagActive: Boolean;
     { 门测只读探针：页诊断 store 当前条数（未开面 = 0）。 }
@@ -3346,6 +3350,16 @@ begin
     Result := FEditorCtl.ApplyDiagnosticPublish(AParamsJson);
 end;
 
+
+procedure TuiSession.EditorSetGitMarks(const AHunks: TEditorGitHunkArray);
+begin
+  FEditorCtl.SetGitMarks(AHunks);
+end;
+
+function TuiSession.EditorGitMarkedRows: Integer;
+begin
+  Result := FEditorCtl.GitMarkedRows;
+end;
 procedure TuiSession.EditorCompLspSetPort(const APort: IEditorLspPort);
 begin
   if FEditorCtl <> nil then

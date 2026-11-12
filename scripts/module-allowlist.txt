@@ -2054,6 +2054,7 @@ code888.tui.loop	code888.tui.editor.ai.context	baseline	-
 code888.tui.loop	code888.tui.editor.ai.patch	baseline	-
 code888.tui.loop	code888.tui.editor.ai.review	baseline	-
 code888.tui.loop	code888.tui.editor.doc	baseline	-
+code888.tui.loop	code888.tui.editor.gitmark	baseline	-
 code888.tui.loop	code888.tui.editor.highlight	baseline	-
 code888.tui.loop	code888.tui.editor.lsp	baseline	-
 code888.tui.loop	code888.tui.editor.lsp.complete	baseline	-
@@ -2280,6 +2281,7 @@ code888.tui.runtimeport	code888.session	baseline	-
 code888.tui.runtimeport	code888.tools.mcp.runtime	baseline	-
 code888.tui.runtimeport	code888.tools.mcp.store	baseline	-
 code888.tui.runtimeport	code888.tui.editor.encoding	baseline	-
+code888.tui.runtimeport	code888.tui.editor.gitmark	baseline	-
 code888.tui.runtimeport	code888.tui.img	baseline	-
 code888.tui.runtimeport	code888.tui.port	baseline	-
 code888.tui.runtimeport	code888.tui.runtimeport.cells	baseline	-
@@ -2404,6 +2406,7 @@ code888.tui.session	code888.tui.cliptext	baseline	-
 code888.tui.session	code888.tui.complete	baseline	-
 code888.tui.session	code888.tui.editor	baseline	-
 code888.tui.session	code888.tui.editor.diagnostics	baseline	-
+code888.tui.session	code888.tui.editor.gitmark	baseline	-
 code888.tui.session	code888.tui.editor.lsp	baseline	-
 code888.tui.session	code888.tui.editor.lsp.requests	baseline	-
 code888.tui.session	code888.tui.editor.options	baseline	-
@@ -2540,6 +2543,7 @@ code888.tui.session.editor	code888.tui.editor.diagnostics	baseline	-
 code888.tui.session.editor	code888.tui.editor.doc	baseline	-
 code888.tui.session.editor	code888.tui.editor.find	baseline	-
 code888.tui.session.editor	code888.tui.editor.findbar	baseline	-
+code888.tui.session.editor	code888.tui.editor.gitmark	baseline	-
 code888.tui.session.editor	code888.tui.editor.gutter	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp	baseline	-
 code888.tui.session.editor	code888.tui.editor.lsp.actions	baseline	-

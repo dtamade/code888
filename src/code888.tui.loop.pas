@@ -25,6 +25,7 @@ uses
   code888.tui.app.status,
   code888.tui.port,
   code888.tui.editor.lsp,        { T6.2 L4：IEditorLspPort / TEditorLspNullPort }
+  code888.tui.editor.gitmark,    { T7.4 L1：git gutter 标记类型 }
   code888.tui.editor.lsp.requests, { T6.3 L1：特性请求编排（单槽 + 有界泵） }
   code888.tui.editor.lsp.complete, { T6.3 L2b：触发字符判定（纯函数单源） }
   nextpas.core.json.builder,     { T6.3 L2b：completion params JSON }
@@ -57,6 +58,8 @@ type
     nil = 未启用/失败，loop 保留原端口（恒空端口，零进程）。回调由装配
     层（launch→TLspEditorCtl）注入，loop 不反向依赖 session.lsp/client。 }
   TEditorLspEnsureFn = function(const APath: string): IEditorLspPort of object;
+  { T7.4 L1：git 工作区 diff 取数（装配点注入；nil = git 不可用 → 零标记）。 }
+  TEditorGitDiffFn = function(const APath: string): TEditorGitHunkArray;
   { T6.4 L2：initialize 结果原文回调（装配层持 client，loop 不反向依赖）。
     nil = 未提供（门测/纯装配），保持既有降级。 }
   TEditorLspInitJsonFn = function: string of object;
@@ -90,6 +93,7 @@ type
     FLspOpenPath: string;          { 当前已 DidOpen 的路径（关面 DidClose 用） }
     { T6.2 L4：开面时 lazy 起 server 的回调（nil = 默认 off，零调用）。 }
     FOnEditorLspEnsure: TEditorLspEnsureFn;
+    FOnEditorGitDiff: TEditorGitDiffFn;
     FOnEditorLspInitJson: TEditorLspInitJsonFn;
     FOnEditorLspToggle: TEditorLspToggleFn;
     { T8.2 L2：崩溃恢复运行时态（loop 单点）。
@@ -212,6 +216,8 @@ type
     function PumpEditorWatch(ANowMs: Double): Boolean;
     { T6.2 L4：每拍排空 publishDiagnostics → 会话页绑定 → 求重渲。 }
     function PumpEditorLsp: Boolean;
+    { T7.4 L1：按路径重取 git 工作区 diff 并推入编辑页；失败/无仓库清空。 }
+    procedure RefreshEditorGitMarks(const APath: string);
     { T6.3 L2b：每拍有界排空特性响应 → 转发进页控；与通知泵并列各有界。
       未启用/无 pending 时零开销（协调器早退）。 }
     function PumpLspResponses: Boolean;
@@ -307,6 +313,7 @@ type
     { T6.2 L4：开面 lazy 决议回调（launch 注入 @LspCtl.EnsureAndPort；
       默认 off 时可不注入，零调用）。 }
     procedure SetEditorLspEnsure(AHook: TEditorLspEnsureFn);
+    procedure SetEditorGitDiff(AHook: TEditorGitDiffFn);
     procedure SetEditorLspInitJson(AHook: TEditorLspInitJsonFn);
     procedure SetEditorLspToggle(AHook: TEditorLspToggleFn);
     { 空闲关闸决策的公开只读探针（单测直驱用；主循环走 OnTick 内对
@@ -491,6 +498,7 @@ begin
   FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
+  FOnEditorGitDiff := nil;
   FOnEditorLspInitJson := nil;
   FOnEditorLspToggle := nil;
   FRecoveryDir := '';
@@ -609,6 +617,7 @@ begin
   FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
+  FOnEditorGitDiff := nil;
   FOnEditorLspInitJson := nil;
   FOnEditorLspToggle := nil;
   FRecoveryDir := '';
@@ -1161,6 +1170,7 @@ begin
     begin
       FWatchBaseValid := False;          { 自写落盘：下个 stat 拍静默重锚 }
       EditorLspSaved(FLspOpenPath);      { T6.2 L4：保存成功发 didSave }
+      RefreshEditorGitMarks(FLspOpenPath);   { T7.4 L1：落盘后标记随 HEAD 更新 }
     end;
   end;
 end;
@@ -1299,6 +1309,23 @@ end;
 procedure TuiAppLoop.SetEditorLspEnsure(AHook: TEditorLspEnsureFn);
 begin
   FOnEditorLspEnsure := AHook;
+end;
+
+procedure TuiAppLoop.SetEditorGitDiff(AHook: TEditorGitDiffFn);
+begin
+  FOnEditorGitDiff := AHook;
+end;
+
+procedure TuiAppLoop.RefreshEditorGitMarks(const APath: string);
+var
+  LHunks: TEditorGitHunkArray;
+begin
+  if FSession = nil then
+    Exit;
+  LHunks := nil;
+  if Assigned(FOnEditorGitDiff) and (APath <> '') then
+    LHunks := FOnEditorGitDiff(APath);
+  FSession.EditorSetGitMarks(LHunks);
 end;
 
 procedure TuiAppLoop.SetEditorLspInitJson(AHook: TEditorLspInitJsonFn);
@@ -2852,6 +2879,7 @@ begin
             分叉；LspPathToUri 与 bridge didOpen 同源。语言 id 复用 codec
             单源（未知语言 → ''，LSP 仍按 URI 工作）。 }
           FSession.EditorSetDiagnosticUri(LspPathToUri(E.Payload));
+          RefreshEditorGitMarks(E.Payload);   { T7.4 L1：开面即取 HEAD 差异 }
           { T6.2 L4：按扩展名 lazy 决议/起 server。构造期注入的是静态空端口
             快照；EnsureAndPort 成功后把**新 bridge 端口**换进来，否则
             DidOpen 会打到空端口、进程永不启动（§93 拒绝的「runtime 桩」）。
@@ -2916,6 +2944,8 @@ begin
           LEditOver, LEditBad, LEditNote);
         FSession.EditorExternalResult(LEditOk, LEditNew, LEditExit,
           LEditStale, LEditOver, LEditBad, LEditNote);
+        if LEditOk then
+          RefreshEditorGitMarks(LEditPath);   { T7.4 L1：外编后重取差异 }
       end;
     else Exit;
   end;

@@ -49,9 +49,13 @@ end;
 //   AUnified<0 = 默认 3 行上下文；APaths 空 = 不过滤；Files 分片 + 扁平 hunks 同 Diff。
 //   AOldRef/ANewRef 为 revparse 规范（commit/branch/tag/hash）。
 //   非法 ref 对 → EGitError 前缀 invalid-ref。
+// T7.4 L1（2026-11-13）：工作区参数化 diff（ref vs 工作区 + index，`git diff <ref>` 语义）
+// DiffWorkdir(ARef, AUnified, APaths)：
+//   AUnified<0 = 默认 3；APaths 空 = 不过滤；其余与 DiffEx 同形（Files + 扁平 hunks）。
+//   编辑器 gutter 用 unified=0 + 单文件过滤（行号可直接当 0-based 行索引）。
 // Status 经 StatusDetailed 单源（DefaultGitStatusFilter，与 IsClean 同口径）；
 // Diff 经 DiffWorkingTreeEx + DefaultGitDiffOptions；旧口 StatusEntries/DiffWorkingTree
-// 在本模块零调用（check-modules 门禁）。
+// 在本模块零调用（check-modules 门禁；新代码用 DiffWorkdir）。
 
 // M5+（2026-08-15）：逐行归属（透传 core TGitBlame，路径/无历史 → 空 hunks 非异常）
 // Blame(path) : nextpas.core.git.base.TGitBlame
@@ -71,7 +75,7 @@ end;
 //   ignored，口径不同，探针证据见 T3）。
 
 // IGitRepository：本模块对外仓库句柄（内部委托 core.git，不暴露 libgit2 指针）
-//   Diff(ARef) / DiffEx(AOldRef, ANewRef, AUnified, APaths) / Blame(APath) / Log / Status / IsClean / Close
+//   Diff(ARef) / DiffEx(AOldRef, ANewRef, AUnified, APaths) / DiffWorkdir(ARef, AUnified, APaths) / Blame(APath) / Log / Status / IsClean / Close
 //   错误收敛：Closed 句柄再调任一方法 → EGitError 前缀 closed:（EnsureOpen 前置）；
 //   Status / IsClean / Blame / Path 无 ref 参数，后端失败收敛 backend:（不套 invalid-ref）；
 //   Diff / DiffEx 非法 ref 收敛 invalid-ref:；其余后端失败收敛 backend:。

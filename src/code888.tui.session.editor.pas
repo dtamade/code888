@@ -53,6 +53,7 @@ uses
   code888.tui.editor,
   code888.tui.editor.options,
   code888.tui.editor.gutter,        { T3.2：gutter 几何/行号纯函数（自本单元下沉） }
+  code888.tui.editor.gitmark,       { T7.4 L1：git 工作区 diff → gutter 标记 }
   code888.tui.editor.complete,
   code888.tui.editor.diagnostics,     { T6.2 L2：诊断模型（sign/underline 消费） }
   code888.tui.editor.problems,        { T6.2 L3：问题面板纯模型 }
@@ -376,6 +377,10 @@ type
     FProblems: TEditorProblems;
     FProbOpen: Boolean;
     FProbSel: Integer;
+    { T7.4 L1：git 工作区 diff 的逐行标记（装配点推入；空 = 无标记）。
+      FGitStyles 按 egmAdded/Modified/Deleted 取 Ok/Warn/Err 主题色。 }
+    FGitMarks: TEditorGitMarks;
+    FGitStyles: array[0..3] of TStyle;
     FFrameMatch: Boolean;
     FMatchOpenRow, FMatchOpenOfs, FMatchCloseRow, FMatchCloseOfs: Integer;
     { E3-T5 鼠标面：gutter 宽（最近一帧渲染口径，列寻址减它）+ 拖拽锚
@@ -724,6 +729,11 @@ type
       out ASeverity: TEditorDiagnosticSeverity): Boolean;
     { 诊断 store 读口（会话/问题面板；per-URI 全量）。 }
     function Diagnostics: TEditorDiagnosticStore;
+    { T7.4 L1：git 工作区 diff 标记。装配点在开面/保存/外编后推入；
+      空 hunk 或 git 不可用 = 清空（gutter 回落到变更标记）。 }
+    procedure SetGitMarks(const AHunks: TEditorGitHunkArray);
+    procedure ClearGitMarks;
+    function GitMarkedRows: Integer;
     { T6.2 L4：编辑增量钩子（装配点一次注入；nil = 未启用，零开销）。 }
     procedure SetLspEditHook(AHook: TEditorLspEditFn);
     function LspEditHook: TEditorLspEditFn;
@@ -1081,6 +1091,7 @@ begin
   FProblems := TEditorProblems.Create(FDiag);
   FProbOpen := False;
   FProbSel := 0;
+  FGitMarks := TEditorGitMarks.Create;
   FFrameMatch := False;
   FMatchOpenRow := -1;
   FMatchOpenOfs := 0;
@@ -1134,6 +1145,9 @@ begin
   FDiagSignStyles[1] := ThemeStyleWarn(FTheme);
   FDiagSignStyles[2] := ThemeStyleInfo(FTheme);
   FDiagSignStyles[3] := ThemeStyleDim(FTheme);
+  FGitStyles[1] := ThemeStyleOk(FTheme);      { added }
+  FGitStyles[2] := ThemeStyleWarn(FTheme);    { modified }
+  FGitStyles[3] := ThemeStyleErr(FTheme);     { deleted }
   FEolStyle := ThemeStyleDim(FTheme);
   if FOpts.HasEolFg then
     FEolStyle := FEolStyle.WithFg(FOpts.EolFg);
@@ -1194,6 +1208,7 @@ begin
   FSigState.Free;
   FRefState.Free;
   FProblems.Free;
+  FGitMarks.Free;
   FDiag.Free;
   if FCompLsp <> nil then
   begin
@@ -1272,6 +1287,7 @@ begin
     Exit;
   end;
   FEd.SetWrap(FOpts.Wrap);               { 启动期恒缺省 True = 旧行为 }
+  FGitMarks.Clear;                       { T7.4 L1：新面由装配点重新推入 }
   { T4.6：跨文件跳转重入后恢复目标位置（OpenShape 会把新面 caret 置 0）。
     T6.3 L4b：行列优先（LSP 跨文件跳转只知道 line/character，目标文件打开后
     才能换算）——用与同文件跳转同一个 `ResolveDiagPosition` 单源。
@@ -1350,6 +1366,7 @@ begin
   FSigRev := -1;
   FSigParamsRev := -1;
   FExternalChanged := False;
+  FGitMarks.Clear;                       { T7.4 L1：关面不残留旧文件标记 }
   FSaveHint := '';
   FBarKind := ebkNone;
   FBarField := 0;
@@ -1447,6 +1464,31 @@ begin
   Result := FDiag;
 end;
 
+
+procedure TEditorPageCtl.SetGitMarks(const AHunks: TEditorGitHunkArray);
+var
+  LCount: Integer;
+begin
+  LCount := 0;
+  if (FEd.IsOpen) and (FEd.Editor <> nil) then
+    LCount := FEd.Editor.LineCount;
+  FGitMarks.BuildFrom(AHunks, LCount);
+  FBlockDirty := True;                   { 标记只挂 gutter 单列，仍整块重铺 }
+end;
+
+procedure TEditorPageCtl.ClearGitMarks;
+begin
+  if FGitMarks.MarkedRows > 0 then
+  begin
+    FGitMarks.Clear;
+    FBlockDirty := True;
+  end;
+end;
+
+function TEditorPageCtl.GitMarkedRows: Integer;
+begin
+  Result := FGitMarks.MarkedRows;
+end;
 procedure TEditorPageCtl.SetLspEditHook(AHook: TEditorLspEditFn);
 begin
   FLspEditHook := AHook;
@@ -2641,57 +2683,6 @@ end;
 
 { R882 T0.3：单行栏字段的粘贴归一——CR/LF 折成一个空格（不把多行字面
   塞进单行字段），其余 UTF-8 字节原样保留。 }
-function EditorBarPasteSanitize(const AText: string): string;
-var
-  I, J, LN: Integer;
-  LPrevSpace: Boolean;
-begin
-  LN := System.Length(AText);
-  System.SetLength(Result, LN);
-  J := 0;
-  LPrevSpace := False;
-  for I := 1 to LN do
-  begin
-    if (AText[I] = #10) or (AText[I] = #13) then
-    begin
-      if (J > 0) and (not LPrevSpace) then
-      begin
-        Inc(J);
-        Result[J] := ' ';
-        LPrevSpace := True;
-      end;
-    end
-    else
-    begin
-      Inc(J);
-      Result[J] := AText[I];
-      LPrevSpace := False;
-    end;
-  end;
-  System.SetLength(Result, J);
-end;
-
-{ R882 T0.3：跳转栏只收 ASCII 数字，至多 AMax 位。 }
-function EditorBarPasteDigits(const AText: string; AMax: Integer): string;
-var
-  I, J: Integer;
-begin
-  Result := '';
-  if AMax <= 0 then
-    Exit;
-  System.SetLength(Result, AMax);
-  J := 0;
-  for I := 1 to System.Length(AText) do
-    if (AText[I] >= '0') and (AText[I] <= '9') then
-    begin
-      Inc(J);
-      Result[J] := AText[I];
-      if J >= AMax then
-        Break;
-    end;
-  System.SetLength(Result, J);
-end;
-
 procedure TEditorPageCtl.BarChanged(AResearch: Boolean);
 begin
   FBarNote := '';
@@ -5331,6 +5322,13 @@ begin
       LSign := EditorDiagnosticSeveritySign(LSeverity);
       ABuf.SetStringP(AX + AGutW - 1, ARow, @LSign, 1, 1,
         FDiagSignStyles[Ord(LSeverity)]);
+    end
+    else if FGitMarks.MarkAt(ALine) <> egmNone then
+    begin
+      { T7.4 L1：git 标记优先于本面变更标记（HEAD 差异更权威）。 }
+      LSign := EditorGitMarkSign(FGitMarks.MarkAt(ALine));
+      ABuf.SetStringP(AX + AGutW - 1, ARow, @LSign, 1, 1,
+        FGitStyles[Ord(FGitMarks.MarkAt(ALine))]);
     end
     else if AChanged then
       ABuf.SetStringP(AX + AGutW - 1, ARow, @kChangeMark[0],

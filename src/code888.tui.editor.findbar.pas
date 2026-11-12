@@ -28,6 +28,14 @@ uses
   nextpas.core.tui.event,
   nextpas.core.tui.widget.lineedit;
 
+{ 单行栏粘贴净化（T4.1 单源；自 `session.editor` 下沉）：CR/LF 归一为
+  单个空格，连续换行折叠，保证栏永远是单行。纯函数、零 IO。 }
+function EditorBarPasteSanitize(const AText: string): string;
+
+{ 跳转栏只收 ASCII 数字，至多 AMax 位（线性预分配；AMax<=0 返回空）。
+  `TFindBarModel.ApplyPaste` 与本函数同一实现，不再内联第二份。 }
+function EditorBarPasteDigits(const AText: string; AMax: Integer): string;
+
 type
   { 栏型（唯一声明下沉本纯层；session.editor 以类型别名导出保持既有
     `TEditorBarKind` 公共 API）。成员序 append-only：ebkNone = 0。 }
@@ -577,27 +585,68 @@ begin
   end;
 end;
 
+function EditorBarPasteSanitize(const AText: string): string;
+var
+  I, J, LN: Integer;
+  LPrevSpace: Boolean;
+begin
+  LN := System.Length(AText);
+  System.SetLength(Result, LN);
+  J := 0;
+  LPrevSpace := False;
+  for I := 1 to LN do
+  begin
+    if (AText[I] = #10) or (AText[I] = #13) then
+    begin
+      if (J > 0) and (not LPrevSpace) then
+      begin
+        Inc(J);
+        Result[J] := ' ';
+        LPrevSpace := True;
+      end;
+    end
+    else
+    begin
+      Inc(J);
+      Result[J] := AText[I];
+      LPrevSpace := False;
+    end;
+  end;
+  System.SetLength(Result, J);
+end;
+
+function EditorBarPasteDigits(const AText: string; AMax: Integer): string;
+var
+  I, J: Integer;
+begin
+  Result := '';
+  if AMax <= 0 then
+    Exit;
+  System.SetLength(Result, AMax);
+  J := 0;
+  for I := 1 to System.Length(AText) do
+    if (AText[I] >= '0') and (AText[I] <= '9') then
+    begin
+      Inc(J);
+      Result[J] := AText[I];
+      if J >= AMax then
+        Break;
+    end;
+  System.SetLength(Result, J);
+end;
+
 procedure TFindBarModel.ApplyPaste(const S: string);
 var
-  LText, LDigits: string;
-  LI: Integer;
+  LText: string;
 begin
   if (FKind = ebkNone) or (S = '') then
     Exit;
   LText := S;
   if FKind = ebkGoto then
   begin
-    { goto 段：只留 ASCII 数字 + 8 位帽（纯层收口，宿主不再另过滤；
-      与既有 EditorBarPasteDigits 同口径，避免两处实现）。 }
-    LDigits := '';
-    for LI := 1 to System.Length(LText) do
-      if (LText[LI] >= '0') and (LText[LI] <= '9') then
-      begin
-        LDigits := LDigits + LText[LI];
-        if System.Length(LDigits) >= 8 then
-          Break;
-      end;
-    LText := System.Copy(LDigits, 1, 8 - System.Length(FGoto.Text));
+    { goto 段：只留 ASCII 数字 + 总长 8 位帽；复用本单元公开单源
+      `EditorBarPasteDigits`（线性装配，不再内联第二份）。 }
+    LText := EditorBarPasteDigits(LText, 8 - System.Length(FGoto.Text));
     if LText = '' then
       Exit;
   end;

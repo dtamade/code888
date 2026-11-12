@@ -36,7 +36,7 @@ Surfaces → Runtime → Workspace 父（编排 / 逻辑根 / cwd）
 |------|------|
 | 打开/关闭仓库 | `OpenRepository` / `IGitRepository.Close`；句柄所有权在接口实现 |
 | Status | 索引 + workdir 双视角 `GitStatusEntry` |
-| Diff / DiffEx | 结构化 `GitDiff.hunks`，非终端染色串；DiffEx = 树间参数化（`--unified=N` / 路径过滤，M5+ 2026-08-15） |
+| Diff / DiffEx / DiffWorkdir | 结构化 `GitDiff.hunks`，非终端染色串；DiffEx = 树间参数化，DiffWorkdir = 工作区参数化（`--unified=N` / 路径过滤；后者 T7.4 L1） |
 | Blame | 逐行归属，透传 core `TGitBlame`（M5+ 2026-08-15） |
 | Log/Commit | `GitCommit` 列表；OID 冻结为小写 40hex（全长，与 core `OIDString` 对齐） |
 | 错误映射 | core.git 错误 → `EGitError` |
@@ -80,6 +80,7 @@ type IGitRepository = interface
   function Status: TArray<GitStatusEntry>;
   function Diff(ref: string): GitDiff;
   function DiffEx(oldRef, newRef: string; unified: integer; paths: array of string): GitDiff;  // M5+
+  function DiffWorkdir(ref: string; unified: integer; paths: array of string): GitDiff;  // T7.4 L1
   function Blame(path: string): TGitBlame;  // M5+（core 类型）
   function Log(count: integer): TArray<GitCommit>;
   procedure Close;

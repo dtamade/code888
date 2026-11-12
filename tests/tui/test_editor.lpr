@@ -21,6 +21,7 @@ uses
   nextpas.core.test,
   nextpas.core.bench.memtrack,
   nextpas.core.fs,
+  nextpas.core.process,
   nextpas.core.os.env,
   nextpas.core.path,
   nextpas.core.time,
@@ -51,6 +52,7 @@ uses
   code888.tui.loop,
   code888.tui.editor.doc,
   code888.tui.editor.gutter,
+  code888.tui.editor.gitmark,
   code888.tui.editor.encoding,
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
@@ -68,6 +70,160 @@ uses
   code888.tui.runtimeport,
   tuitest.fakeport,
   tuitest.rowasstring;
+
+{ T7.4 L1：git 窄口 TuiEditorGitDiffHunks 真仓库矩阵（runtimeport 实现；
+  workspace.git 已单测，这里钉「路径 → hunk 行号」的适配与 fail-soft）。 }
+procedure TestTuiEditorGitDiffHunksT74;
+var
+  Root, F, LErr: string;
+  H: TEditorGitHunkArray;
+begin
+  Root := PathJoin2(GetTempDir, 'code888_t74_git_' + IntToStr(Int64(GetTickCount64)));
+  MkdirAll(Root, PermDirDefault);
+  try
+    F := PathJoin2(Root, 'f.pas');
+    if RunIn('/usr/bin/git', ['init'], Root).ExitCode <> 0 then
+    begin
+      CheckTrue(True, 'git unavailable: bridge leg skipped');
+      Exit;
+    end;
+    RunIn('/usr/bin/git', ['config', 'user.name', 'T'], Root);
+    RunIn('/usr/bin/git', ['config', 'user.email', 't@e.invalid'], Root);
+    WriteFileText(F, 'l1' + LineEnding + 'l2' + LineEnding + 'l3' +
+      LineEnding + 'l4' + LineEnding);
+    RunIn('/usr/bin/git', ['add', 'f.pas'], Root);
+    RunIn('/usr/bin/git', ['commit', '-m', 'seed'], Root);
+    WriteFileText(F, 'l1' + LineEnding + 'l2' + LineEnding + 'NEW' +
+      LineEnding + 'l3' + LineEnding + 'l4' + LineEnding);
+    H := TuiEditorGitDiffHunks(F);
+    CheckEqual(1, Length(H), 'bridge returns one hunk');
+    CheckEqual(3, H[0].NewStart, 'bridge new start');
+    CheckEqual(1, H[0].NewCount, 'bridge new count');
+    { fail-soft：非仓库/空路径 → nil }
+    CheckEqual(0, Length(TuiEditorGitDiffHunks(PathJoin2(GetTempDir, 'nope_x.pas'))),
+      'non-repo path yields nil');
+    CheckEqual(0, Length(TuiEditorGitDiffHunks('')), 'empty path yields nil');
+  finally
+    RemoveAll(Root);
+  end;
+  LErr := '';
+  CheckEqual('', LErr, 'bridge leg done');
+end;
+
+{ T7.4 L1：页控 git 标记存储 + gutter 渲染（真 TBuffer 单元格断言）。 }
+procedure TestGitGutterRenderT74;
+var
+  Th: TTuiTheme;
+  Ctl: TEditorPageCtl;
+  L: TTuiLayout;
+  LB: TBuffer;
+  H: TEditorGitHunkArray;
+  LFail: string;
+  LStatus: TuiFileReadStatus;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 10);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 10), TCell(CELL_EMPTY));
+  try
+    LStatus := tfrOk;
+    CheckTrue(Ctl.Open('g.txt', 'l1'#10'l2'#10'l3'#10'l4'#10, LStatus,
+      12, False, True, '', LFail), 'open file for gutter');
+    System.SetLength(H, 3);
+    H[0].OldStart := 2; H[0].OldCount := 0;
+    H[0].NewStart := 3; H[0].NewCount := 1;      { added line 3 }
+    H[1].OldStart := 4; H[1].OldCount := 1;
+    H[1].NewStart := 4; H[1].NewCount := 1;      { modified line 4 }
+    H[2].OldStart := 5; H[2].OldCount := 1;
+    H[2].NewStart := 5; H[2].NewCount := 0;      { deleted at EOF -> last row }
+    Ctl.SetGitMarks(H);
+    CheckEqual(3, Ctl.GitMarkedRows, 'three marked rows');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('+', LB.RowAsString(3)) > 0, 'added sign visible');
+    CheckTrue(Pos('~', LB.RowAsString(4)) > 0, 'modified sign visible');
+    CheckTrue(Pos('_', LB.RowAsString(5)) > 0, 'deleted sign visible');
+    { 重开文件清空（不跨面残留） }
+    LStatus := tfrOk;
+    CheckTrue(Ctl.Open('g.txt', 'x'#10, LStatus, 2, False, True, '', LFail),
+      'reopen');
+    CheckEqual(0, Ctl.GitMarkedRows, 'reopen clears marks');
+    Ctl.SetGitMarks(H);
+    Ctl.ClearGitMarks;
+    CheckEqual(0, Ctl.GitMarkedRows, 'explicit clear works');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
+{ T7.4 L1：git 工作区 diff → gutter 标记（纯矩阵；hunk 头取自
+  `git diff -U0` 实测六形态：插入/修改/中间删除/首行删除/末行删除/末尾追加）。 }
+procedure TestEditorGitMarksT74;
+var
+  M: TEditorGitMarks;
+  H: TEditorGitHunkArray;
+  LNone: Integer;
+  I: Integer;
+begin
+  M := TEditorGitMarks.Create;
+  try
+    { 1) 第 2 行后插入：@@ -2,0 +3 @@（5 行文档） }
+    System.SetLength(H, 1);
+    H[0].OldStart := 2; H[0].OldCount := 0;
+    H[0].NewStart := 3; H[0].NewCount := 1;
+    M.BuildFrom(H, 5);
+    CheckEqual(1, M.MarkedRows, 'insert marks one row');
+    CheckTrue(M.MarkAt(2) = egmAdded, 'insert row 3 added');
+    { 2) 第 2 行修改：@@ -2 +2 @@ }
+    H[0].OldCount := 1; H[0].NewStart := 2;
+    M.BuildFrom(H, 5);
+    CheckTrue(M.MarkAt(1) = egmModified, 'modify row 2 modified');
+    { 3) 删除第 3 行：@@ -3 +2,0 @@ → 标记后一行（第 3 行，0-based 2） }
+    H[0].OldStart := 3; H[0].OldCount := 1;
+    H[0].NewStart := 2; H[0].NewCount := 0;
+    M.BuildFrom(H, 4);
+    CheckTrue(M.MarkAt(2) = egmDeleted, 'delete marks following row');
+    { 4) 删除首行：@@ -1 +0,0 @@ → 第 1 行 }
+    H[0].OldStart := 1; H[0].NewStart := 0;
+    M.BuildFrom(H, 4);
+    CheckTrue(M.MarkAt(0) = egmDeleted, 'delete first marks first row');
+    { 5) 删除末行：@@ -4 +3,0 @@（3 行文档）→ EOF 回退最后一行 }
+    H[0].OldStart := 4; H[0].NewStart := 3;
+    M.BuildFrom(H, 3);
+    CheckTrue(M.MarkAt(2) = egmDeleted, 'delete at EOF marks last row');
+    { 6) 末尾追加：@@ -4,0 +5 @@（5 行） }
+    H[0].OldStart := 4; H[0].OldCount := 0;
+    H[0].NewStart := 5; H[0].NewCount := 1;
+    M.BuildFrom(H, 5);
+    CheckTrue(M.MarkAt(4) = egmAdded, 'append marks last row added');
+    { 7) 删除标记不覆盖新增/修改（同一行先改后删） }
+    System.SetLength(H, 2);
+    H[0].OldStart := 3; H[0].OldCount := 1;
+    H[0].NewStart := 3; H[0].NewCount := 1;
+    H[1].OldStart := 3; H[1].OldCount := 1;
+    H[1].NewStart := 3; H[1].NewCount := 0;
+    M.BuildFrom(H, 5);
+    CheckTrue(M.MarkAt(2) = egmModified, 'delete does not clobber modified');
+    { 8) 越界 hunk fail-soft + 空 hunk 清空 }
+    System.SetLength(H, 1);
+    H[0].OldStart := 1; H[0].OldCount := 0;
+    H[0].NewStart := 100; H[0].NewCount := 3;
+    M.BuildFrom(H, 5);
+    CheckEqual(0, M.MarkedRows, 'out-of-range hunk marks nothing');
+    M.BuildFrom(nil, 5);
+    CheckEqual(0, M.MarkedRows, 'empty hunks clear marks');
+    CheckTrue(M.MarkAt(-1) = egmNone, 'negative row fail-soft');
+    CheckTrue(M.MarkAt(99) = egmNone, 'past-end row fail-soft');
+    { 9) 字形 }
+    CheckEqual(Ord('+'), Ord(EditorGitMarkSign(egmAdded)), 'added sign');
+    CheckEqual(Ord('~'), Ord(EditorGitMarkSign(egmModified)), 'modified sign');
+    CheckEqual(Ord('_'), Ord(EditorGitMarkSign(egmDeleted)), 'deleted sign');
+    CheckEqual(Ord(' '), Ord(EditorGitMarkSign(egmNone)), 'none sign');
+  finally
+    M.Free;
+  end;
+end;
 
 { T3.2：范围尾空白裁剪纯函数（自页控下沉）。边界矩阵：全范围/部分范围/
   空/零范围/负起点/CJK 不撕/幂等。 }
@@ -134,7 +290,10 @@ end;
 const
   { R25 保存交付等待预算：tx1ms 让步 × 拍数（写盘作业在测试注入下最多
     数十毫秒；2000 拍是宽裕上界，超时即判红）。 }
-  kSaveWaitTicks = 2000;
+  { 真盘异步保存交付窗：2s 在共享机负载 >20 时会被 250KB 原子写偶发打穿
+    （实测 2.59s 红、隔离复跑绿）。放宽等待只影响「等多久判超时」，不改
+    任何行为断言：真不交付仍然在窗口后判红。 }
+  kSaveWaitTicks = 20000;
 
 { R25 保存交付等待（真 loop 逐拍走 OnTick 交付缝）：编辑页在 saving 即继续
   泵，离开 saving（clean/saveFailed）即 True；面不在场（-1）无保存可等亦
@@ -2508,6 +2667,71 @@ begin
   while System.Length(Result) < ATargetBytes do
     Result := Result + Result;
   Result := System.Copy(Result, 1, ATargetBytes);
+end;
+
+{ T7.4 L1：装配闭环——loop 开面按真仓库 diff 推标记；未注入回调零标记。 }
+procedure TestLoopGitMarksOnOpenT74;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TEditorLoopCracker;
+  E: TTuiEffect;
+  Root, F: string;
+  LText: string;
+begin
+  Root := PathJoin2(GetTempDir, 'code888_t74_loop_' + IntToStr(Int64(GetTickCount64)));
+  MkdirAll(Root, PermDirDefault);
+  try
+    F := PathJoin2(Root, 'f.pas');
+    if RunIn('/usr/bin/git', ['init'], Root).ExitCode <> 0 then
+    begin
+      CheckTrue(True, 'git unavailable: loop leg skipped');
+      Exit;
+    end;
+    RunIn('/usr/bin/git', ['config', 'user.name', 'T'], Root);
+    RunIn('/usr/bin/git', ['config', 'user.email', 't@e.invalid'], Root);
+    WriteFileText(F, 'l1' + LineEnding + 'l2' + LineEnding + 'l3' + LineEnding);
+    RunIn('/usr/bin/git', ['add', 'f.pas'], Root);
+    RunIn('/usr/bin/git', ['commit', '-m', 'seed'], Root);
+    LText := 'l1' + #10 + 'l2' + #10 + 'NEW' + #10 + 'l3' + #10;
+    WriteFileText(F, 'l1' + LineEnding + 'l2' + LineEnding + 'NEW' +
+      LineEnding + 'l3' + LineEnding);
+    Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+    Th := TuiThemeBuild(ttGrokNight);
+    Fake := TFakeRuntimePort.Create;
+    Fake.FakeReadText := LText;
+    CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+    CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+    CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+    CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+    CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'tree QI');
+    Lp := TEditorLoopCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+      WorkIf, TreeIf, Th);
+    RunIf := nil; SnapIf := nil; FoldIf := nil; WorkIf := nil; TreeIf := nil;
+    try
+      Lp.SetEditorGitDiff(@code888.tui.runtimeport.TuiEditorGitDiffHunks);
+      E.Kind := efFileOpen;
+      E.Payload := F;
+      CheckTrue(Lp.FireEffectForTest(E), 'open dispatches');
+      CheckEqual(1, Sess.EditorGitMarkedRows, 'open pushes real git marks');
+      { 未注入回调 = git 不可用 → 零标记（fail-soft） }
+      Lp.SetEditorGitDiff(nil);
+      CheckTrue(Lp.FireEffectForTest(E), 'reopen dispatches');
+      CheckEqual(0, Sess.EditorGitMarkedRows, 'no callback clears marks');
+    finally
+      Lp.Free;
+      Sess.Free;
+      Fake := nil;
+    end;
+  finally
+    RemoveAll(Root);
+  end;
 end;
 
 procedure TestLoopEditorRealDiskSave;
@@ -8411,6 +8635,10 @@ begin
   T.Test('editor options render (E4)', @TestEditorOptionsRender);
   T.Test('editor completion pure (E5)', @TestEditorCompletionPure);
   T.Test('trim trailing in range (T3.2)', @TestEditorTrimTrailingInRangeT32);
+  T.Test('git gutter marks (T7.4 L1)', @TestEditorGitMarksT74);
+  T.Test('git gutter render (T7.4 L1)', @TestGitGutterRenderT74);
+  T.Test('git diff bridge (T7.4 L1)', @TestTuiEditorGitDiffHunksT74);
+  T.Test('git marks on open (T7.4 L1)', @TestLoopGitMarksOnOpenT74);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find span new hit from insert (audit L2#22)', @TestFindSpanNewHitFromInsert);

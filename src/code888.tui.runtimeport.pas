@@ -40,6 +40,7 @@ uses
   code888.runtime.ops,
   code888.tools.mcp.store,
   code888.tui.port,
+  code888.tui.editor.gitmark,   { T7.4 L1：git gutter 标记类型 }
   code888.tui.runtimeport.cells;
 
 type
@@ -375,6 +376,7 @@ function PortDiscoverFailedText: string;
 const
   kPortNotGitPrefix = 'not a git repository: ';
 function PortNotGitText(const AWorkRoot: string): string;
+
 const
   kPortDiffFailedPrefix = 'diff failed: ';
 function PortDiffFailedText(const AErr: string): string;
@@ -390,6 +392,11 @@ function TuiPathWithinRoot(const ARoot, APath: string): Boolean;
   接口暴露仅供门测/探针直驱，生产写路径仍走 IRunPort.FileSave。 }
 function TuiFileSaveAtomic(const APath, AText: string;
   out ANote: string): Boolean;
+
+{ T7.4 L1：编辑器 git gutter 取数（路径 → 工作区 diff 的 hunk 行号）。
+  仓库发现/打开/diff 全经 workspace.git 只读包装；非仓库/坏 ref/权限/
+  路径不在仓内 → nil（fail-soft，gutter 静默）。 }
+function TuiEditorGitDiffHunks(const APath: string): TEditorGitHunkArray;
 
 implementation
 
@@ -1041,6 +1048,46 @@ begin
       Result := '';
     on E: Exception do
       Result := '';
+  end;
+end;
+
+function TuiEditorGitDiffHunks(const APath: string): TEditorGitHunkArray;
+var
+  LRoot, LRel: string;
+  LRepo: IGitRepository;
+  LDiff: code888.workspace.git.TGitDiff;
+  I: Integer;
+begin
+  Result := nil;
+  if APath = '' then
+    Exit;
+  try
+    LRoot := GitDiscoverRepository(APath);
+    if LRoot = '' then
+      Exit;
+    if System.Copy(APath, 1, System.Length(LRoot)) <> LRoot then
+      Exit;
+    LRel := System.Copy(APath, System.Length(LRoot) + 2, MaxInt);
+    if LRel = '' then
+      Exit;
+    LRepo := OpenRepository(LRoot);
+    try
+      LDiff := LRepo.DiffWorkdir('HEAD', 0, [LRel]);
+    finally
+      LRepo.Close;
+    end;
+  except
+    Exit;
+  end;
+  if System.Length(LDiff.Files) <> 1 then
+    Exit;
+  System.SetLength(Result, System.Length(LDiff.Files[0].Hunks));
+  for I := 0 to System.High(LDiff.Files[0].Hunks) do
+  begin
+    Result[I].OldStart := LDiff.Files[0].Hunks[I].OldStart;
+    Result[I].OldCount := LDiff.Files[0].Hunks[I].OldCount;
+    Result[I].NewStart := LDiff.Files[0].Hunks[I].NewStart;
+    Result[I].NewCount := LDiff.Files[0].Hunks[I].NewCount;
   end;
 end;
 

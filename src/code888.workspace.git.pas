@@ -73,6 +73,10 @@ type
     function Status: TGitStatusEntryArray;
     function Diff(const ARef: string): TGitDiff;
     function DiffEx(const AOldRef, ANewRef: string; AUnified: Integer; const APaths: array of string): TGitDiff;
+    { 工作区 diff（`git diff <ref>` 语义：ref vs 工作区 + index），
+      unified 行数/路径过滤可配；gutter 标记用 unified=0 + 单文件过滤。 }
+    function DiffWorkdir(const ARef: string; AUnified: Integer;
+      const APaths: array of string): TGitDiff;
     function Blame(const APath: string): TGitBlame;
     function Log(ACount: Integer): TGitCommitArray;
     function IsClean: Boolean;
@@ -263,6 +267,8 @@ type
     function Status: TGitStatusEntryArray;
     function Diff(const ARef: string): TGitDiff;
     function DiffEx(const AOldRef, ANewRef: string; AUnified: Integer; const APaths: array of string): TGitDiff;
+    function DiffWorkdir(const ARef: string; AUnified: Integer;
+      const APaths: array of string): TGitDiff;
     function Blame(const APath: string): TGitBlame;
     function Log(ACount: Integer): TGitCommitArray;
     function IsClean: Boolean;
@@ -418,6 +424,31 @@ begin
   Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
   try
     CoreDiff := Ext.DiffWithOptions(AOldRef, ANewRef, LOpts);
+  except
+    on E: EGitError do raise EGitError.Create('invalid-ref: ' + E.Message);
+    on E: Exception do raise EGitError.Create('backend: ' + E.Message);
+  end;
+  FlattenDiff(CoreDiff, Result);
+end;
+
+function TCode888GitRepository.DiffWorkdir(const ARef: string;
+  AUnified: Integer; const APaths: array of string): TGitDiff;
+var
+  Ext: nextpas.core.git.IGitRepositoryExt;
+  CoreDiff: nextpas.core.git.TGitDiff;
+  LOpts: TGitDiffOptions;
+  I: Integer;
+begin
+  EnsureOpen;
+  LOpts := DefaultGitDiffOptions;
+  if AUnified >= 0 then
+    LOpts.UnifiedLines := AUnified;
+  SetLength(LOpts.Paths, Length(APaths));
+  for I := 0 to High(APaths) do
+    LOpts.Paths[I] := APaths[I];
+  Ext := FCoreRepo as nextpas.core.git.IGitRepositoryExt;
+  try
+    CoreDiff := Ext.DiffWorkingTreeEx(ARef, LOpts);
   except
     on E: EGitError do raise EGitError.Create('invalid-ref: ' + E.Message);
     on E: Exception do raise EGitError.Create('backend: ' + E.Message);

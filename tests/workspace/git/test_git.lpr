@@ -323,6 +323,54 @@ begin
   end;
 end;
 
+{ T7.4 L1：工作区 diff（unified=0 + 路径过滤）——git gutter 的数据面。
+  断言：只回传过滤后的文件、hunk 新侧行号可直接当 gutter 行索引、
+  增删行前缀齐全。 }
+procedure TestDiffWorkingTreeUnifiedZero;
+var
+  RepoPath: string;
+  Repo: IGitRepository;
+  D: TGitDiff;
+  H, L, FileIdx: Integer;
+  HasDel, HasAdd: Boolean;
+  NewStart, NewCount: Integer;
+begin
+  RepoPath := MakeChangedRepo;
+  WriteFileText(PathJoin([RepoPath, 'extra.txt']),
+    'extra changed' + LineEnding);
+  try
+    Repo := OpenRepository(RepoPath);
+    D := Repo.DiffWorkdir('HEAD', 0, ['seed.txt']);
+    CheckEqual(1, Length(D.Files), 'path filter keeps only seed.txt');
+    CheckTrue(Length(D.Hunks) >= 1, 'flat compat view also filled');
+    FileIdx := 0;
+    CheckTrue(D.Files[FileIdx].NewPath = 'seed.txt',
+      'new path is repo-relative');
+    CheckTrue(Length(D.Files[FileIdx].Hunks) >= 1, 'at least one hunk');
+    CheckTrue(D.Files[FileIdx].Additions >= 2, 'two added lines');
+    CheckTrue(D.Files[FileIdx].Deletions >= 1, 'one deleted line');
+    HasAdd := False;
+    HasDel := False;
+    NewStart := D.Files[FileIdx].Hunks[0].NewStart;
+    NewCount := D.Files[FileIdx].Hunks[0].NewCount;
+    for H := 0 to High(D.Files[FileIdx].Hunks) do
+      for L := 0 to High(D.Files[FileIdx].Hunks[H].Lines) do
+        if D.Files[FileIdx].Hunks[H].Lines[L] <> '' then
+        begin
+          if D.Files[FileIdx].Hunks[H].Lines[L][1] = '+' then
+            HasAdd := True;
+          if D.Files[FileIdx].Hunks[H].Lines[L][1] = '-' then
+            HasDel := True;
+        end;
+    CheckTrue(HasAdd and HasDel, 'hunk carries both prefixes');
+    CheckEqual(2, NewStart, 'new-side start is 1-based line 2');
+    CheckEqual(2, NewCount, 'changed + added line count');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
 procedure TestLogCommitIdHex;
 var
   RepoPath: string;
@@ -1075,6 +1123,7 @@ begin
   T.Test('Log(negative)', @TestLogNegative);
   T.Test('Log large count', @TestLogLargeCount);
   T.Test('Diff returns struct', @TestDiffReturnsStruct);
+  T.Test('Diff working tree unified 0', @TestDiffWorkingTreeUnifiedZero);
   T.Test('Log commit id 40 hex', @TestLogCommitIdHex);
   T.Test('Diff invalid ref raises', @TestDiffInvalidRefRaises);
   T.Test('Closed raises', @TestClosedRaises);
