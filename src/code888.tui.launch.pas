@@ -552,7 +552,7 @@ begin
   Sess.SetScrollWheelLines(LPres.ScrollWheelLines);
   { 信任档位确认下沉 policy（只读装配：生效串经 policy 解析确认后注入桥） }
   LProfileOverride := ResolveTrustedProfileOverride(TConfig(ACfgObj));
-  { R-B16：profile 未配置/read-only 时告知「逐次确认」与 `/profile` 出路
+  { R-B16/R-B18：profile 未配置/read-only 时告知「逐次确认」与可照做路径
     （不改任何裁决；进 alt screen 前写 stderr，退出后仍在 scrollback）。
     真 LLM 真 tmux 实测：未配 profile 时只读 ListDir 也弹确认、BOOT 零提示。 }
   LProfileHint := TuiProfileHintText(LProfileOverride);

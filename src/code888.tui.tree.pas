@@ -235,7 +235,7 @@ const
     真 tmux 复现（R-B5）：失败块在折叠组内/被 reasoning 冲走，真人只看到
     ✗ 计数却不知怎么解。**组头只持 Failed 布尔、无错误文本**，无法按原因
     分类（R-B15 真 tmux：full-access 已设仍被 chain 拒，旧写死「授权
-    /profile」是死循环）。故组头只给「展开看原因」——展开后工具块/状态栏
+    旧「/profile」死路，R-B18 已改 config+restart）。故组头只给「展开看原因」——展开后工具块/状态栏
     按错误分类给可照做动作（scrollback.types.TuiToolFailureActionOf 单源）。 }
   kTreeFailAction = ' · action: 展开(Enter)看原因';
 var

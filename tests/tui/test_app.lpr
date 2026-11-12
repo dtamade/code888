@@ -14,6 +14,8 @@ uses
   code888.tui.app.status,
   code888.tui.layout,
   code888.tui.launch.policy,
+  code888.tui.scrollback.types,
+  code888.tui.slash,
   code888.version;
 
 var
@@ -1026,29 +1028,89 @@ begin
   CheckTrue(Pos('usage: /theme', Fx[0].Payload) > 0, 'usage text');
 end;
 
-{ 长期机制第 9 轮（R-B16）：真 LLM 真 tmux 实测——用户级 config 未配
-  `permission.profile` 时 TUI 默认 unspecified → 只读 ListDir 也逐次确认，
-  110s 卡在确认框且 BOOT 零提示（真人不知道 /profile 可解）。提示文案
-  必须指向可照做的路径，且不改变任何裁决。 }
+{ 长期机制第 9 轮（R-B16）+ 第 11 轮（R-B18）：真 LLM 真 tmux 实测——用户级
+  config 未配 `permission.profile` 时 TUI 默认 unspecified → 只读 ListDir 也
+  逐次确认，110s 卡在确认框且 BOOT 零提示。R-B18 修正：旧文案指向不存在的
+  `/profile`（slash 表 25 项实测无此命令、无运行时切档 API），改为可照做的
+  「config + restart TUI」。 }
 procedure TestTuiProfileHintText;
 var
   S: string;
 begin
-  { 1) 未配置：必须告知逐次确认 + 两条解法（config 键与 /profile） }
+  { 1) 未配置：必须告知逐次确认 + 可照做路径（config 键 + 重启），且不得
+    引用不存在的 slash 命令。 }
   S := TuiProfileHintText('unspecified');
   CheckTrue(Pos('permission.profile', S) > 0, 'unspecified names config key: ' + S);
-  CheckTrue(Pos('/profile', S) > 0, 'unspecified names /profile: ' + S);
+  CheckTrue(Pos('restart', S) > 0, 'unspecified says restart: ' + S);
   CheckTrue(Pos('confirmation', S) > 0, 'unspecified explains confirmation: ' + S);
-  { 2) read-only：写/执行/网络被拒，给出 /profile 出路 }
+  CheckTrue(Pos('/profile', S) = 0, 'unspecified no dead /profile: ' + S);
+  { 2) read-only：写/执行/网络被拒 + 同样可照做路径 }
   S := TuiProfileHintText('read-only');
-  CheckTrue(Pos('/profile', S) > 0, 'read-only names /profile: ' + S);
+  CheckTrue(Pos('restart', S) > 0, 'read-only says restart: ' + S);
   CheckTrue(Pos('denied', S) > 0, 'read-only explains denial: ' + S);
+  CheckTrue(Pos('/profile', S) = 0, 'read-only no dead /profile: ' + S);
   { 3) 信任档无需提示（零扰动负控） }
   CheckEqual('', TuiProfileHintText('workspace'), 'workspace no hint');
   CheckEqual('', TuiProfileHintText('full-access'), 'full-access no hint');
   { 4) 非法名 fail-closed 按 read-only 提示（不静默） }
-  CheckTrue(Pos('/profile', TuiProfileHintText('bogus')) > 0,
+  CheckTrue(Pos('restart', TuiProfileHintText('bogus')) > 0,
     'invalid name fails closed to hint');
+end;
+
+{ 长期机制第 11 轮（R-B18）：所有「下一步动作」文案里提到的 slash 命令
+  必须真实存在于 TuiSlashCommands——禁止再出现 `/profile` 这类死路。
+  真 tmux realuse-r8-screen 实测旧文案 `(or /profile)` 指向不存在命令。 }
+procedure TestActionTextsReferenceRealCommands;
+var
+  Samples: array[0..6] of string;
+  Cmds: TuiCommandMetaArray;
+  S: string;
+  I, J, K, Q: Integer;
+  Tok: string;
+  Known: Boolean;
+begin
+  Samples[0] := '[Authorizing] PermissionDenied tool=WriteFile class=Write: not trusted';
+  Samples[1] := '[Executing] step limit reached: 10 rounds';
+  Samples[2] := '[Executing] PermissionDenied tool=Exec: command chain not allowed: a && b';
+  Samples[3] := '[Executing] PermissionDenied tool=Exec: command not in allowlist: make';
+  Samples[4] := '[Executing] PermissionDenied tool=Exec: command in denylist: rm';
+  Samples[5] := 'unknown tool xyz';
+  Samples[6] := '[Executing] PermissionDenied tool=ReadFile: path outside logical_root: ../x';
+  Cmds := TuiSlashCommands;
+  for I := 0 to High(Samples) do
+  begin
+    S := TuiToolFailureActionOf(Samples[I]);
+    J := 1;
+    while J <= System.Length(S) do
+    begin
+      if S[J] = '/' then
+      begin
+        Q := J;
+        while (Q <= System.Length(S)) and
+              (S[Q] in ['/', 'a'..'z', 'A'..'Z', '0'..'9', '-', '_']) do
+          Inc(Q);
+        Tok := System.Copy(S, J, Q - J);
+        if System.Length(Tok) > 1 then
+        begin
+          Known := False;
+          for K := 0 to High(Cmds) do
+            if Cmds[K].Name = Tok then
+            begin
+              Known := True;
+              Break;
+            end;
+          CheckTrue(Known, 'action references real slash command ' + Tok +
+            ' in: ' + S);
+        end;
+        J := Q;
+      end
+      else
+        Inc(J);
+    end;
+  end;
+  { 提示文案同样不得引用死命令 }
+  CheckTrue(Pos('/profile', TuiProfileHintText('unspecified')) = 0,
+    'hint has no dead command');
 end;
 
 begin
@@ -1094,6 +1156,7 @@ begin
   T.Test('layout dispatch (M13 S7)', @TestLayoutDispatch);
   T.Test('tree sel dispatch (SESSION-TREE)', @TestTreeDispatch);
   T.Test('RB16 tui profile hint text', @TestTuiProfileHintText);
+  T.Test('RB18 action texts reference real commands', @TestActionTextsReferenceRealCommands);
 
   if not T.Run then
     Halt(1);

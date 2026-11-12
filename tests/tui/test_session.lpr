@@ -11074,7 +11074,7 @@ begin
   V.Status := Default(TTuiStatusInfo);
   V.Items := nil;
   V.NowSec := 100.0;
-  V.FailureNote := '✖ 1 工具失败 · action: /profile 授权或改路径后重试';
+  V.FailureNote := '✖ 1 工具失败 · action: set permission.profile=full-access in config and restart TUI';
   S := SessionStatusPreviewText(slmBuiltin, V);
   CheckTrue(Pos('action:', S) > 0, 'failure note in status line: ' + S);
   CheckTrue(Pos('✖', S) > 0, 'failed glyph in status line');

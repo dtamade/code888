@@ -16463,3 +16463,12 @@
 - 落地：新建 L2 底座 `code888.shared.textfit.TuiEllipsize`（`<=0`→''；未超宽原样；超宽 `TruncateToWidth(AMaxCols-1)+'…'`，**结果宽 ≤ 预算**；`<=1`→'…'；只调 core `text.width`，CJK/emoji 整字素）；`view.geom.ClipToWidthEllipsis` 改一行薄转发（历史调用/4 门测零改）；`view.status.SessionViewStatusTruncated`/`statusproc.StatusResolve` 改调（仅保留 7 列动画预算语义）；`projection.CapSummary` 改调并修正旧「宽=上限+1」缺陷；`editor.find` head+tail 保留（语义不同，登记）。新单元登记 `docs/module-registry.md` + allowlist 6 边（core 2 + 消费者 4）。
 - 门证：`test_review_fixes.TestEllipsisWidth` 原 4 条 ASCII + 新增 CJK 合法 UTF-8/宽 ≤ 预算、ZWJ emoji 合法/宽 ≤ 预算、负宽空串，直驱 `TuiEllipsize` → **11/0**；`test_app` 41/0、`test_scrollback` 49/0、`test_session` 254/0、`test_statusproc` 27/0、`test_tree` 29/0 全绿；`check-modules` PASS（edges=3229 registered=3229 dead=0）；**真 tmux 80×24** 状态栏 `root=/home/…/go…` 截断正确、WriteFile 内容仍全显（R-B14 不回退）。
 - 文档：`PLAN-realuse-round10.md`、`docs/module-registry.md` 新行、ROADMAP §0。观察项：`editor.find` 中间省略不并入（另开专项）；未来改省略号策略只改 `shared.textfit` 一处。`v0.1.0` tag 不动。
+
+## R-B18 — 长期机制第 11 轮：动作文案禁止引用不存在的 slash 命令（/profile、/tools 死路）
+
+- 来源（R-B16 后自查）：提示里的 `/profile` 实测不存在——`tui.slash.TuiSlashCommands` 25 个内置命令无此项，`FProfileOverride` 仅启动装配消费、无运行时切档 API。历史多轮动作文案全是死路：R-B7/R-B12/R-B15 `(or /profile)`、R-B16 `or use /profile`、R-B12 `unknown tool` 的 `/tools`。真人照做只得「未知命令」，与 R-B15 同类死循环。
+- 四家对照：codex/opencode/grok 提示都指向真实 CLI/配置/slash；本仓引用不存在命令 = 完整性缺口。
+- 门测：`test_app:TestActionTextsReferenceRealCommands` 取 `TuiToolFailureActionOf` 7 类样本 + `TuiProfileHintText`，扫描 `/xxx` token 断言都在 `TuiSlashCommands`、提示不得含 `/profile`。**门测开发中自己抓到两处**：`/profile` 与 `/tools`（unknown tool 分支），并顺带抓到门测内层 `for` 变量复用致死循环（改独立变量）。同步 `TestTuiProfileHintText` 断言 `restart` 且无 `/profile`。
+- 落地：通用权限拒→`set permission.profile=full-access in config and restart TUI`；`unknown tool`→`check /help`；`launch.policy` 两处提示改 `restart TUI`；`tui.launch`/`tui.tree` 注释与 `test_session` R-B7 fixture 同步。
+- 证据：`make code888` RC=0；`test_app` **42/0**、`test_scrollback` **49/0**、`test_session` **254/0**、`test_tree` **29/0**；真 tmux Exec banner 可照做且 `/profile|/tools` 残留 **0**；启动提示探针 `NO_PROFILE_HINT/NO_PROFILE_RESTART/FULL_ACCESS_HINT_ABSENT/FULL_ACCESS_CONFIRM` 全 True，stderr 实测 `... in config and restart TUI`。
+- 文档：`PLAN-realuse-round11.md`、ROADMAP §0、`docs/testing.md` GEN 3902→3903。观察项：运行时切档未实现（不给假承诺）；`build/logs/tui-load-bench.txt`/`tui-load-gate.json` 运行产物被 git 跟踪（跑门即脏）属仓库卫生，待专项确认基线工具依赖后处理。`v0.1.0` tag 不动。

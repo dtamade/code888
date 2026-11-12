@@ -301,7 +301,8 @@ begin
      (System.Pos('outside root', AError) > 0) then
     Exit('action: use a path inside the workspace root');
   if System.Pos('unknown tool', AError) > 0 then
-    Exit('action: check /tools for available tool names');
+    { R-B18：旧 /tools 不在 slash 表（25 项实测），改指真实 /help。 }
+    Exit('action: check /help for available tool names');
   if System.Pos('step limit reached', AError) > 0 then
     Exit('action: inspect error above, then retry or /help');
   { R-B15：Exec 权限细分必须先于通用 PermissionDenied——full-access 不豁免
@@ -318,7 +319,9 @@ begin
   if (System.Pos('[Authorizing]', AError) > 0) or
      (System.Pos('not trusted', AError) > 0) or
      (System.Pos('PermissionDenied', AError) > 0) then
-    Exit('action: set permission.profile=full-access (or /profile) and confirm');
+    { R-B18：旧文案「(or /profile)」指向不存在的 slash 命令（slash 表 25 项
+      实测无 /profile，且无运行时切档 API）——改为可照做的 config + 重启。 }
+    Exit('action: set permission.profile=full-access in config and restart TUI');
   Exit('action: inspect error above, then retry or /help');
 end;
 

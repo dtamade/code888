@@ -112,10 +112,10 @@ begin
     ppUnspecified:
       Result := 'permission.profile not configured; tool calls ask for ' +
         'confirmation per call (set permission.profile=workspace|full-access ' +
-        'in config, or use /profile)';
+        'in config and restart TUI)';
     ppReadOnly:
       Result := 'permission.profile=read-only; write/exec/net are denied ' +
-        '(use /profile to switch, or set permission.profile=workspace|full-access)';
+        '(set permission.profile=workspace|full-access in config and restart TUI)';
     else
       Result := '';
   end;
