@@ -122,6 +122,8 @@ type
     { R25 异步保存作业（写盘移出 TUI 线程；单飞 + 单次交付）。
       退出路径先排空（efQuit/Destroy）再放窄口，见 §E1.5。 }
     FSaveJob: TLoopSaveJob;
+    { T8.2：异步快照写盘（1MiB 同步写 65~87ms 会卡输入；本作业移出 UI 线程）。 }
+    FRecoveryJob: TRecoverySaveJob;
     { T2 resize 记因：最近一次 UpdateViewport 异常的原因与尺寸
       （自愈语义不变：仍 RequestRedraw，下帧 render 按不等处理自愈）。 }
     FResizeNote: TLoopResizeNote;
@@ -266,9 +268,16 @@ type
     { P3-bptui：EffectToPort 直驱探针（门测经真 loop 落窄口；与
       QuitEventForTest 同形——真对象直驱，不重实现分派）。 }
     function FireEffectForTest(const E: TTuiEffect): Boolean;
-    { T8.2：恢复快照一拍直驱（与 OnTick 同源单点）；门测验「光标/版本真的
-      被写进 swap」，不重实现快照构造。 }
-    procedure FireRecoveryTickForTest(const AHome: string);
+    { T8.2：恢复快照一拍直驱（与 OnTick 同源单点）；AWait=False 时只投递，
+      供竞态门测（在飞快照 + 保存删 swap 的顺序）。 }
+    procedure FireRecoveryTickForTest(const AHome: string;
+      AWait: Boolean = True; AForce: Boolean = False);
+    { T8.2 门测探针：快照 worker 是否在飞（竞态窗口判定）。 }
+    function RecoveryJobBusyForTest: Boolean;
+    { T8.2 门测探针：等在飞快照落地（验证「没排空时 worker 会写回」）。 }
+    procedure WaitRecoveryJobForTest;
+    { T8.2：保存成功路径直驱（排空在飞快照 + 删 swap），竞态门测用。 }
+    procedure FireRecoverySavedForTest;
     { P2-165 热切换唯一 loop 写点：别名 → 构建主题 → 会话换装 → 整屏
       重绘请求。别名非法即无操作（调用方已归一，防御性 fail-closed）。
       预览与提交共用本方法，差别只在提交额外落盘。 }
@@ -528,6 +537,7 @@ begin
   FFold := TLoopFoldSync.Create;
   FPump := TLoopStatePump.Create;
   FSaveJob := TLoopSaveJob.Create;
+  FRecoveryJob := TRecoverySaveJob.Create;
   FStream := TTuiEventStreamDriver.Create(TUdsStreamTransport.Create);
   ResetPumpStats;
   FStartupMs := 0;
@@ -620,6 +630,7 @@ begin
   FFold := TLoopFoldSync.Create;
   FPump := TLoopStatePump.Create;
   FSaveJob := TLoopSaveJob.Create;
+  FRecoveryJob := TRecoverySaveJob.Create;
   FStream := TTuiEventStreamDriver.Create(TUdsStreamTransport.Create);
   ResetPumpStats;
   FStartupMs := 0;
@@ -779,6 +790,8 @@ begin
   FFold.Free;
   FLinks.Free;
   FCache.Free;
+  if FRecoveryJob <> nil then
+    FRecoveryJob.Free;                 { T8.2：Shutdown 内 ShutdownAndWait 排空在飞写盘 }
   FSaveJob.Free;
   FStream.Free;
   FAiReview.Free;                      { T7.1 L2：审阅控制器（nil-safe） }
@@ -795,9 +808,40 @@ begin
   Result := EffectToPort(E);
 end;
 
-procedure TuiAppLoop.FireRecoveryTickForTest(const AHome: string);
+procedure TuiAppLoop.FireRecoveryTickForTest(const AHome: string;
+  AWait: Boolean; AForce: Boolean);
+var
+  LOk: Boolean;
+  LNote: string;
 begin
+  if AForce then
+  begin
+    FRecoveryLastMs := 0;              { 门测连续投递：绕过节流窗 }
+    FRecoveryLastHash := 0;
+  end;
   EditorRecoveryTick(AHome);
+  { 默认等交付（门测确定性）；AWait=False 保留在飞，供竞态门测。 }
+  if AWait and (FRecoveryJob <> nil) then
+    FRecoveryJob.WaitDone(LOk, LNote);
+end;
+
+procedure TuiAppLoop.FireRecoverySavedForTest;
+begin
+  EditorRecoverySaved;
+end;
+
+function TuiAppLoop.RecoveryJobBusyForTest: Boolean;
+begin
+  Result := (FRecoveryJob <> nil) and FRecoveryJob.Busy;
+end;
+
+procedure TuiAppLoop.WaitRecoveryJobForTest;
+var
+  LOk: Boolean;
+  LNote: string;
+begin
+  if FRecoveryJob <> nil then
+    FRecoveryJob.WaitDone(LOk, LNote);
 end;
 
 procedure TuiAppLoop.SetTheme(const AName: string);
@@ -1671,17 +1715,25 @@ begin
       LRec.CaretByte := FSession.EditorFile.Editor.CaretByte;
   end;
   LRec.TimestampMs := LNow;
-  if EditorRecoverySave(FRecoveryDir, LRec) then
+  { T8.2：投递异步 worker（1MiB 写 65~87ms 移出 UI 线程）；乐观推进
+    「上次时间/哈希」避免每拍重复投递，Pump 失败时清哈希令下拍重试。 }
+  if FRecoveryJob.Start(FRecoveryDir, LRec) then
   begin
     FRecoveryLastMs := LNowMs;
     FRecoveryLastHash := LHash;
   end;
-  { 写失败 fail-soft：下一节流窗重试，不打断输入。 }
+  { 投递失败（在飞/线程不可起）fail-soft：下一节流窗重试，不打断输入。 }
 end;
 
 procedure TuiAppLoop.EditorRecoverySaved;
+var
+  LOk: Boolean;
+  LNote: string;
 begin
   FRecoveryLastHash := 0;
+  { T8.2：先排空在飞快照再删——否则删后 worker 完成会把脏 swap 写回。 }
+  if FRecoveryJob <> nil then
+    FRecoveryJob.WaitDone(LOk, LNote);
   if (FRecoveryDir <> '') and (FSession <> nil) then
     EditorRecoveryDelete(FRecoveryDir, FSession.EditorPathText);
 end;
@@ -1692,6 +1744,8 @@ var
   LNow: Int64;
   LRestored: string;
   LShape: TFileShape;
+  LOk: Boolean;
+  LNote: string;
 begin
   if (FRecoveryDir = '') or (not FRecoveryPending) then
   begin
@@ -1735,6 +1789,9 @@ begin
   end
   else if FSession <> nil then
     FSession.SetCopyHint('已丢弃未保存编辑的恢复记录');
+  { T8.2：先排空在飞快照再删（异步化后 worker 可能仍持有同一路径）。 }
+  if FRecoveryJob <> nil then
+    FRecoveryJob.WaitDone(LOk, LNote);
   EditorRecoveryDelete(FRecoveryDir, FRecoveryPendingPath);
   FRecoveryPending := False;
   FRecoveryPendingPath := '';
@@ -3071,6 +3128,7 @@ var
   LNote: string;
   LNow: Double;
   LNeed: Boolean;
+  LOk: Boolean;
   LCachedW, LCachedH: Integer;
 begin
   inherited OnTick;
@@ -3098,6 +3156,9 @@ begin
   LNow := ElapsedMs / 1000.0;
   { T8.2 L2：崩溃恢复节流快照（2s + 内容去重；零脏面零 IO）。 }
   EditorRecoveryTick(LHome);
+  { T8.2：取回异步快照结果；失败清哈希令下拍重试（不静默丢）。 }
+  if (FRecoveryJob <> nil) and FRecoveryJob.Pump(LOk, LNote) and (not LOk) then
+    FRecoveryLastHash := 0;
   if FPump.PumpHead(FSession, FSnap, FWork, LNow,
     FFold, FFoldPort, LHome, LRoot, FUdsSock, FUdsToken,
     FFollowAddr, FFollowPort, FFollowTcp) then

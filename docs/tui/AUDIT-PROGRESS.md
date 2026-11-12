@@ -672,3 +672,32 @@ recovery），三处节流比较全部改为该值。
 (T8.2)`：钳制 5 例 + 自定义 500ms/5000ms 窗放行/拦截 + 旧签名=2s）；
 `check-editor-recovery` 20/20、`check-recovery-ui` 真 PTY、`test-tui` 47、
 计数 3904、docs/modules/结构门全绿。
+
+### T8.2 补 5：快照写盘异步化 + 删除竞态收口
+
+卡片「不阻塞输入（异步）」原未做：1MiB 同步 `EditorRecoverySave` 在共享机实测
+65~87ms，每 2s 一拍会卡一次输入。**复用** loop 既有 `TTaskManager` 任务模式
+（与 `TLoopSaveJob` 同形，零自建线程），新增 `TRecoverySaveJob`
+（`loop.services`）：主线程只投递 (Dir, Rec)，worker 调 `EditorRecoverySave`
+（内部 core 原子写 temp+fsync+rename，崩溃不半写）；`Pump` 交付一次、
+`WaitDone` 退出前排空、`Shutdown` = `ShutdownAndWait`。
+
+**异步化引入的真实竞态（已修）**：用户保存成功 → `EditorRecoverySaved` 删
+swap，若在飞快照随后完成会把脏 swap 写回。修：删除前先 `WaitDone` 排空
+（保存成功路径 + 恢复/丢弃路径两处）。投递采用「乐观推进 lastMs/hash +
+Pump 失败清哈希重试」的 fail-soft，不静默丢拍。
+
+**门测（确定性，不靠固定延时）**：
+- `test_loop` **135/135**（原 134 + 1）：`recovery async race closed (T8.2)`
+  用 `Busy` 探针循环撞「在飞窗口」→ 走保存成功路径 → **等 worker 真正落地**
+  后再 Scan，断言 swap 不复活（正控 25ms）。
+- **负控精确红**：去掉 `WaitDone` → `no swap resurrected after save-delete
+  (race closed): expected 0 actual 1` → 还原 135/135 绿。
+- 后门：`FireRecoveryTickForTest(AWait/AForce)`、`FireRecoverySavedForTest`、
+  `RecoveryJobBusyForTest`、`WaitRecoveryJobForTest`（测试专用，产品路径零
+  等待、UI 零阻塞）。
+
+**回归**：`test-tui` 47 绿套件、`check-recovery-ui` 真 PTY、
+`check-editor-recovery` **20/20 真 SIGKILL 矩阵**（异步后仍无半写）、
+`check-editor-1m` 12/12、`accept-0.1.0` 18/18、结构门 PASS（FROZEN 未增）、
+docs/计数 **3905** / allowlist 3230 / modules / diff 全绿。

@@ -1367,14 +1367,14 @@ code888.shared.jsonscalar	nextpas.core.json.types	baseline	-
 code888.shared.jsonscalar	nextpas.core.json.value	baseline	-
 code888.shared.permissionprofile	nextpas.core.base	baseline	-
 code888.shared.permissionprofile	nextpas.core.text.conv	baseline	-
-code888.shared.textfit	nextpas.core.base	baseline	-
-code888.shared.textfit	nextpas.core.text.width	baseline	-
 code888.shared.redact	nextpas.core.base	baseline	-
 code888.shared.redact	nextpas.core.text.builder	baseline	-
 code888.shared.redact	nextpas.core.text.conv	baseline	-
 code888.shared.shell	nextpas.core.base	baseline	-
 code888.shared.shell	nextpas.core.text.conv	baseline	-
 code888.shared.text	nextpas.core.text.newlines	baseline	-
+code888.shared.textfit	nextpas.core.base	baseline	-
+code888.shared.textfit	nextpas.core.text.width	baseline	-
 code888.shared.tokens	code888.version	baseline	-
 code888.shared.tokens	nextpas.core.agent.resilience	baseline	-
 code888.shared.tokens	nextpas.core.async.cancellation	baseline	-
@@ -2093,6 +2093,7 @@ code888.tui.loop	nextpas.core.tui.terminal	baseline	-
 code888.tui.loop.services	code888.runtime.breakpoint	baseline	-
 code888.tui.loop.services	code888.tui.app	baseline	-
 code888.tui.loop.services	code888.tui.app.status	baseline	-
+code888.tui.loop.services	code888.tui.editor.recovery	baseline	-
 code888.tui.loop.services	code888.tui.foldpersist	baseline	-
 code888.tui.loop.services	code888.tui.port	baseline	-
 code888.tui.loop.services	code888.tui.session	baseline	-
@@ -2350,9 +2351,9 @@ code888.tui.scrollback.model	code888.version	baseline	-
 code888.tui.scrollback.model	nextpas.core.base	baseline	-
 code888.tui.scrollback.model	nextpas.core.tui.ansi.parse	baseline	-
 code888.tui.scrollback.model	nextpas.core.tui.base	baseline	-
-code888.tui.scrollback.projection	code888.shared.textfit	T3.8 截断单源（CapSummary）	-
 code888.tui.scrollback.projection	code888.protocol	baseline	-
 code888.tui.scrollback.projection	code888.session	baseline	-
+code888.tui.scrollback.projection	code888.shared.textfit	T3.8 截断单源（CapSummary）	-
 code888.tui.scrollback.projection	code888.tui.img	baseline	-
 code888.tui.scrollback.projection	code888.tui.mermaid.worker	baseline	-
 code888.tui.scrollback.projection	code888.tui.scrollback.layout	baseline	-
@@ -3119,8 +3120,8 @@ code888.tui.sessiontree.view	nextpas.core.tui.style	baseline	-
 code888.tui.sessiontree.view	nextpas.core.tui.widget.scrollbar	baseline	-
 code888.tui.slash	nextpas.core.text.conv	baseline	-
 code888.tui.slash	nextpas.core.text.width	baseline	-
-code888.tui.statusproc	code888.shared.textfit	T3.8 截断单源（StatusResolve 同语义）	-
 code888.tui.statusproc	code888.shared.redact	baseline	-
+code888.tui.statusproc	code888.shared.textfit	T3.8 截断单源（StatusResolve 同语义）	-
 code888.tui.statusproc	code888.version	baseline	-
 code888.tui.statusproc	nextpas.core.base	baseline	-
 code888.tui.statusproc	nextpas.core.errors	baseline	-

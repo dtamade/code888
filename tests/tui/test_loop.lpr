@@ -2010,6 +2010,7 @@ begin
   end;
 end;
 
+
 var
   T: TTestSuite;
 
@@ -2818,6 +2819,64 @@ procedure FillLoopSnapWithMsg(out ASnap: TSessionSnapshot;
 function MakeLoopSession: TuiSession;
 begin
   Result := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+end;
+
+{ T8.2 异步竞态：在飞快照未完成时走「保存成功」路径，必须**先排空再删**
+  swap——否则 worker 随后完成会把已删的脏快照写回。用 Busy 探针循环
+  确定性抓在飞窗口（不靠固定延时）。 }
+procedure TestRecoveryAsyncRaceT82;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  LHome: string;
+  LE: TEditorFile;
+  LRecs: TEditorRecoveryArray;
+  LBig: string;
+  LTry: Integer;
+  LHit: Boolean;
+begin
+  LHome := PathJoin2(GetTempDir, 'code888-loop-rec-race-' +
+    IntToStr(GetTickCount64));
+  RemoveAll(LHome);
+  MkdirAll(LHome);
+  { 256KiB：写盘跨越多个调度拍，便于捕获在飞窗口。 }
+  System.SetLength(LBig, 256 * 1024);
+  FillChar(LBig[1], System.Length(LBig), Ord('a'));
+  Sess := MakeLoopSession;
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, nil, nil, nil,
+    TuiThemeBuild(ttGrokNight));
+  try
+    CheckTrue(Sess.EditorOpen('race.pas', LBig, tfrOk,
+      Int64(System.Length(LBig)), False, True, ''), 'race fixture opens');
+    LE := Sess.EditorFile;
+    LE.Editor.MoveTo(2);
+    LE.PasteAtCaret('Y');
+    CheckTrue(Sess.EditorDirtyKind <> 0, 'race buffer dirty');
+    LHit := False;
+    for LTry := 1 to 200 do
+    begin
+      { 强制绕过节流连续投递，直到撞上「worker 仍在飞」。 }
+      Lp.FireRecoveryTickForTest(LHome, False, True);
+      if Lp.RecoveryJobBusyForTest then
+      begin
+        LHit := True;
+        Lp.FireRecoverySavedForTest;   { 保存成功：必须先排空再删 }
+        Break;
+      end;
+      Lp.FireRecoverySavedForTest;     { 未在飞：清掉重来 }
+    end;
+    CheckTrue(LHit, 'caught an in-flight snapshot window');
+    { 等在飞快照真正落地：若 Saved 没排空，worker 会把删掉的 swap 写回。 }
+    Lp.WaitRecoveryJobForTest;
+    LRecs := EditorRecoveryScan(PathJoin2(LHome, 'swap'),
+      Int64(GetTickCount64));
+    CheckEqual(0, System.Length(LRecs),
+      'no swap resurrected after save-delete (race closed)');
+  finally
+    Lp.Free;
+    Sess.Free;
+    RemoveAll(LHome);
+  end;
 end;
 
 { T8.2 补齐：快照必须记录**真实光标与文档版本**（原实现写死 0，恢复后
@@ -6625,6 +6684,7 @@ begin
   T.Test('theme effects via loop (W1)', @TestThemeEffectsViaLoop);
   T.Test('doctor effects via loop (P2-163)', @TestDoctorEffectsViaLoop);
   T.Test('recovery snapshot caret+version (T8.2)', @TestRecoverySnapshotCaretVersionT82);
+  T.Test('recovery async race closed (T8.2)', @TestRecoveryAsyncRaceT82);
   T.Test('key table latch via loop OnInit (T4.8)', @TestKeyTableLatchViaLoop);
   T.Test('theme commit fail-soft (W1)', @TestThemeCommitFailSoft);
   T.Test('roster fail-soft via loop (W2)', @TestRosterUnavailableViaLoop);

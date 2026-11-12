@@ -43,7 +43,8 @@ uses
   code888.tui.session.derive,
   code888.tui.port,
   code888.tui.foldpersist,
-  code888.tui.app.status;
+  code888.tui.app.status,
+  code888.tui.editor.recovery;   { T8.2：异步快照 worker 写盘单源 }
 
 type
   { S45 空闲帧缓存：上帧完整内容 + 重渲请求位 + 重放许可 + 缓存尺寸。
@@ -219,6 +220,34 @@ type
     { 起存：Busy/端口缺席即 False（ANote 出因，不静默）；成功即快照并入队。 }
     function Start(const APath, AText: string; const APort: IRunPort;
       out ANote: string): Boolean;
+    function Busy: Boolean;
+    { 完成交付缝（单次；未完成/无在飞即 False）。 }
+    function Pump(out AOk: Boolean; out ANote: string): Boolean;
+    { 退出前排空：轮询至交付（1ms 量子；写盘跑完即回）。 }
+    function WaitDone(out AOk: Boolean; out ANote: string): Boolean;
+    { 停线：core `ShutdownAndWait`（在飞写盘跑完才返回）+ 清快照。 }
+    procedure Shutdown;
+  end;
+
+  { T8.2：崩溃恢复快照的异步 worker。1MiB 同步写实测 65~87ms，每 2s 一拍
+    会卡一次输入；本类把写盘移出 UI 线程，主线程只投递。
+    契约与 TLoopSaveJob 同形：参数记录零托管字段（只放 Self 指针），字符串/
+    记录全留本对象字段，靠「飞行期只读 + 先排空后释放」保生命周期；
+    `EditorRecoverySave` 内部是 core 原子写（temp+fsync+rename），崩溃不半写。
+    交付一次：Pump 取回结果；WaitDone 退出前排空；Shutdown = ShutdownAndWait。 }
+  TRecoverySaveJob = class
+  private
+    FManager: TTaskManager;
+    FId: TTaskId;
+    FDir: string;
+    FRec: TEditorRecoveryRecord;
+    procedure ClearSnapshot;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    { 投递一拍：Busy 即 False（不覆盖在飞快照）；成功即快照并入队。 }
+    function Start(const ADir: string;
+      const ARec: TEditorRecoveryRecord): Boolean;
     function Busy: Boolean;
     { 完成交付缝（单次；未完成/无在飞即 False）。 }
     function Pump(out AOk: Boolean; out ANote: string): Boolean;
@@ -527,6 +556,120 @@ begin
   Shutdown;
   FManager.Free;
   inherited Destroy;
+end;
+
+{ T8.2：异步快照 worker（core 任务函数；参数 = 本对象指针）。 }
+function RecoverySaveJobRun(const Ctx: TTaskContext): TTaskResult;
+var
+  LJob: TRecoverySaveJob;
+begin
+  Result.Data := nil;
+  Result.DataSize := 0;
+  Result.Error := '';
+  Result.Status := tsFailed;
+  if (Ctx.Param = nil) or (Ctx.ParamSize < SizeOf(Pointer)) then
+  begin
+    Result.Error := '快照写盘未执行：线程未启动';
+    Exit;
+  end;
+  LJob := TRecoverySaveJob(PPointer(Ctx.Param)^);
+  if EditorRecoverySave(LJob.FDir, LJob.FRec) then
+    Result.Status := tsCompleted
+  else
+    Result.Error := '快照写盘失败（下拍重试）';
+end;
+
+constructor TRecoverySaveJob.Create;
+begin
+  inherited Create;
+  FManager := TTaskManager.Create;
+  FId := 0;
+  FDir := '';
+  FRec := Default(TEditorRecoveryRecord);
+end;
+
+destructor TRecoverySaveJob.Destroy;
+begin
+  Shutdown;
+  FManager.Free;
+  inherited Destroy;
+end;
+
+procedure TRecoverySaveJob.ClearSnapshot;
+begin
+  FDir := '';
+  FRec := Default(TEditorRecoveryRecord);
+end;
+
+function TRecoverySaveJob.Start(const ADir: string;
+  const ARec: TEditorRecoveryRecord): Boolean;
+var
+  LSelf: TRecoverySaveJob;
+begin
+  Result := False;
+  if FId <> 0 then
+    Exit;                              { 在飞：丢弃本拍，不覆盖 }
+  if ADir = '' then
+    Exit;
+  FDir := ADir;
+  FRec := ARec;
+  LSelf := Self;
+  FId := FManager.Spawn(MakeSpec(@RecoverySaveJobRun, @LSelf, SizeOf(LSelf),
+    'tui.recovery'));
+  if FId = 0 then
+  begin
+    ClearSnapshot;
+    Exit;
+  end;
+  Result := True;
+end;
+
+function TRecoverySaveJob.Busy: Boolean;
+begin
+  Result := FId <> 0;
+end;
+
+function TRecoverySaveJob.Pump(out AOk: Boolean; out ANote: string): Boolean;
+var
+  LRes: TTaskResult;
+begin
+  Result := False;
+  AOk := False;
+  ANote := '';
+  if FId = 0 then
+    Exit;
+  if not FManager.Poll(FId, LRes) then
+    Exit;
+  try
+    AOk := LRes.Status = tsCompleted;
+    ANote := LRes.Error;
+  finally
+    LRes.Release;
+  end;
+  FId := 0;
+  ClearSnapshot;
+  Result := True;
+end;
+
+function TRecoverySaveJob.WaitDone(out AOk: Boolean; out ANote: string): Boolean;
+begin
+  Result := False;
+  AOk := False;
+  ANote := '';
+  if FId = 0 then
+    Exit;
+  while not Pump(AOk, ANote) do
+    MsSleep(1);
+  Result := True;
+end;
+
+procedure TRecoverySaveJob.Shutdown;
+begin
+  if FManager = nil then
+    Exit;
+  FManager.ShutdownAndWait;
+  FId := 0;
+  ClearSnapshot;
 end;
 
 procedure TLoopSaveJob.ClearSnapshot;
