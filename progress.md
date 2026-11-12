@@ -16499,3 +16499,12 @@
 - 落地：`scrollback.types.TuiToolFailureActionOf` 的 step-limit 分支改 `action: inspect error above, then /continue or raise agent.max_rounds`（一处文案 + 门测）。
 - 证据：`make code888` RC=0；`test_app` **42/0**、`test_scrollback` **49/0**；**真 tmux**（`ru5-observe.py` 恒定 mock 触发 step limit）工具结果行与状态栏均显示新动作。同轮验证 R-B20 观察项：默认未配 profile 的确认框点 y 放行成功（`POPUP_BEFORE True`/`POPUP_AFTER False`/`LIST_OK True`/`CALLBACK_FAILED False`），`confirm callback failed` 降级为竞态观察项。
 - 文档：`PLAN-realuse-round14.md`、ROADMAP §0。观察项：`agent.max_rounds` 默认 10 是安全网，是否调高属任务策略。`v0.1.0` tag 不动。
+
+## R-B22 — 长期机制第 15 轮：信任档 + Exec 白名单空 → 启动告知
+
+- 来源：R-B15/R-B20 串联后的剩余盲区——`tools.exec_allowlist` 默认空 = Exec 全 deny（契约 §28），真人按 R-B16 配 full-access 后仍「一条命令跑不了」且启动零提示。真 tmux（`ru16-boot.py`）修复前 stderr 只有 tmux 诊断行。
+- 四家对照：codex/opencode/grok 权限配置缺失都有明确路径；本仓静默。
+- 门测：`test_app:TestTuiProfileHintText` 增 `TuiExecAllowlistHintText('full-access',True)` 含 `tools.exec_allowlist`+`restart`、`('full-access',False)` 空串（负控）、`('read-only',True)` 空串。
+- 落地：`launch.policy.TuiExecAllowlistHintText` 纯函数（仅 workspace/full-access 且 allowlist 空时提示）；`tui.launch` 在 R-B16 note 后输出第二行 `note:`（既有 stderr 机制）；**不改默认值**（安全契约 focused-gate 钉住）。
+- 证据：`make code888` RC=0；`test_app` **42/0**；**真 tmux**（批准 full-access 后）stderr 实测 `note: tools.exec_allowlist is empty; Exec calls will be denied (add command names in config and restart TUI)`；未配置 profile 段仍给 R-B16 主提示、两段不重复。
+- 文档：`PLAN-realuse-round15.md`、ROADMAP §0。观察项：默认只读 allowlist / full-access 豁免 Exec 白名单属安全策略变更，待用户决定。`v0.1.0` tag 不动。

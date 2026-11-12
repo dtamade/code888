@@ -44,6 +44,12 @@ function ResolveProjectRoots(const ACfg: TConfig): TStringArray;
   ResolveTrustedProfileOverride 的返回串（非法名 fail-closed 按 read-only 提示）。 }
 function TuiProfileHintText(const AProfileStr: string): string;
 
+{ R-B22：信任档（workspace/full-access）下 tools.exec_allowlist 为空时，
+  Exec 全部被拒（StrategyExec 的空表=全 deny）。启动告知配置键，避免
+  「配了 full-access 还是不能跑命令」的困惑。空串 = 无需提示。 }
+function TuiExecAllowlistHintText(const AProfileStr: string;
+  AAllowlistEmpty: Boolean): string;
+
 implementation
 
 uses
@@ -119,6 +125,24 @@ begin
     else
       Result := '';
   end;
+end;
+
+function TuiExecAllowlistHintText(const AProfileStr: string;
+  AAllowlistEmpty: Boolean): string;
+var
+  P: TPermissionProfile;
+begin
+  if not AAllowlistEmpty then
+    Exit('');
+  if (AProfileStr = '') or (AProfileStr = 'unspecified') then
+    P := ppUnspecified
+  else
+    P := ParsePermissionProfile(AProfileStr);
+  if P in [ppWorkspace, ppFullAccess] then
+    Result := 'tools.exec_allowlist is empty; Exec calls will be denied ' +
+      '(add command names in config and restart TUI)'
+  else
+    Result := '';
 end;
 
 end.

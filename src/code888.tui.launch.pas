@@ -561,6 +561,15 @@ begin
     WriteLn(StdErr, 'note: ', LProfileHint);
     Flush(StdErr);
   end;
+  { R-B22：信任档 + Exec 白名单空 → 启动告知（否则「配了 full-access 仍
+    跑不了命令」无解释；不改默认值，只告知配置键）。 }
+  LProfileHint := TuiExecAllowlistHintText(LProfileOverride,
+    Length(TConfig(ACfgObj).GetStrArray('tools.exec_allowlist')) = 0);
+  if LProfileHint <> '' then
+  begin
+    WriteLn(StdErr, 'note: ', LProfileHint);
+    Flush(StdErr);
+  end;
   try
     Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfgObj, LProfileOverride,
       AModel, AEffort, True, ASessionId);

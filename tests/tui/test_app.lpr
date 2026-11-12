@@ -1055,6 +1055,15 @@ begin
   { 4) 非法名 fail-closed 按 read-only 提示（不静默） }
   CheckTrue(Pos('restart', TuiProfileHintText('bogus')) > 0,
     'invalid name fails closed to hint');
+  { R-B22：信任档 + Exec 白名单空 → 必须告知 tools.exec_allowlist；
+    非空 / 非信任档不提示（零扰动负控）。 }
+  S := TuiExecAllowlistHintText('full-access', True);
+  CheckTrue(Pos('tools.exec_allowlist', S) > 0, 'empty allowlist named: ' + S);
+  CheckTrue(Pos('restart', S) > 0, 'empty allowlist says restart: ' + S);
+  CheckEqual('', TuiExecAllowlistHintText('full-access', False),
+    'non-empty allowlist no hint');
+  CheckEqual('', TuiExecAllowlistHintText('read-only', True),
+    'read-only no allowlist hint');
 end;
 
 { 长期机制第 11 轮（R-B18）：所有「下一步动作」文案里提到的 slash 命令
