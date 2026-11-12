@@ -868,3 +868,26 @@ edges=3233）；`MODULES_ALLOWLIST_ONLY=1` **rc=0 / 802 ms**；**负控**：往 
 一条重复行 → `ALLOWLIST-STALE` 精确红（make rc=2）；还原 → rc=0；
 `MODULES_ALLOWLIST_ENFORCE=0` 同输入 **rc=0** 但打印 `ALLOWLIST-STALE … 只报不拦`
 （证明只报档没被新门变成硬门）。文档同步 `docs/design-conventions.md` §4 机器源段。
+
+---
+
+## `check-editor` 聚合扩到 13 门：空 HOME 启动纳入（2026-11-12）
+
+**为什么**：R-B27b 修的 P0（全新机器无 config → `TConfig(nil)` 解引用）是
+「装好就用」最严重的一类故障，但**没有任何聚合门覆盖它**——`check-tui-pty-fast`
+跑的是 `editor_probe` 不是 `tui` 应用；`tui-load-gate` 是 bench 时序门，不进
+`test-full-inner`。唯一覆盖真实 `code888 tui` 空 HOME 启动的
+`check-recovery-ui`（T8.2 真 PTY，八项断言）此前**没有被任何聚合门引用**。
+
+**改法**：把 `check-recovery-ui` 加进 `make check-editor` 依赖链
+（**12 → 13 门**），聚合行改为
+`PASS (aggregate 13 gates; incl. empty-HOME TUI startup via recovery-ui)`。
+不新建第二套启动探针——复用既有真 PTY + 真 swap + 八项断言的单源。
+
+**证据**：`make check-editor` **rc=0 / 13 门 PASS**，日志内
+`STARTUP_HINT_VISIBLE=True`、`RECOVERY_UI_E2E=True`。
+**负控（复现历史 P0）**：临时把 R-B27b 的 `if ACfgObj <> nil then` 改成
+`if True then`（其余逐字节不动）→ 重建 `code888` → `make check-recovery-ui`
+**rc=2**、`STARTUP_HINT_VISIBLE=False`、`RECOVERY_UI_E2E=False`；
+逐字节还原 + 重建 → **rc=0 / 八项全 True**。说明聚合新增依赖确实能抓住
+「空 HOME 启动即崩」，不是只挂在图上。

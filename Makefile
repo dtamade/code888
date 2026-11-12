@@ -892,9 +892,9 @@ check-tui-contrast: $(BIN_DIR)/test_tui_theme
 check-editor: check-editor-1m check-editor-memory check-editor-leak \
 	check-editor-structure check-editor-complete check-editor-theme \
 	check-tui-contrast \
-	check-editor-lsp-functional check-editor-recovery \
+	check-editor-lsp-functional check-editor-recovery check-recovery-ui \
 	check-editor-ai-ui check-editor-ai-patch-ui check-editor-ai-diag-ui
-	@echo "check-editor: PASS (aggregate 12 gates)"
+	@echo "check-editor: PASS (aggregate 13 gates; incl. empty-HOME TUI startup via recovery-ui)"
 
 check-editor-1m: editor-probe editor-fixtures
 	@sh scripts/check-editor-1m.sh
