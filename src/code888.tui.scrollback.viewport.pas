@@ -368,6 +368,7 @@ var
   LClipFirst, LClipCount, LTotalCapped: Integer;
   LSpanRows: Int64;
   LSpanNeed: Integer;
+  LPrefixW, LSegW, LSelBase: Integer;
   { G-34：分段计时（关闭态只多一次缓存布尔读）。 }
   LProf: Boolean;
   LProfT0: Int64;
@@ -407,6 +408,7 @@ begin
   ProfileStageMark('tui.viewport.find', LProfT0, LProf);
   while (LBlock < System.Length(ABlocks)) and (LRowsLeft > 0) do
   begin
+    LPrefixW := ScrollbackFirstPrefixW(ABlocks[LBlock]);
     LSpanIdx := FindSpanAt(AFold.TreeSpans, LBlock);
     if (LSpanIdx >= 0) and AFold.TreeSpans[LSpanIdx].Collapsed and
       not AFold.IsExpanded(LBlock) then
@@ -551,11 +553,18 @@ begin
         LColBase := 0;
         while (LRowsLeft > 0) and (LPos < LLen) do
         begin
+          LSegW := LWrapWidth;
+          if (LPos = 0) and (LRow = 0) and (LPrefixW > 0) then
+          begin
+            LSegW := LWrapWidth - LPrefixW;
+            if LSegW < 1 then
+              LSegW := 1;
+          end;
           if NoWrapAt(ABlocks[LBlock], LRow) then
             LSeg := LLen - LPos
           else
             LSeg := SliceByWidth(PAnsiChar(ABlocks[LBlock].Lines[LRow].Chars),
-              LLen, LPos, LWrapWidth, LColBase);
+              LLen, LPos, LSegW, LColBase);
           if LSeg <= 0 then
             LSeg := 1;
           if Result < System.Length(ALines) then
@@ -568,8 +577,14 @@ begin
             ALines[Result].SegIdx := LSegIdx;
             if (LSegIdx = 0) and (LRow = 0) then
               DecorateFirstSegment(ABlocks[LBlock], ALines[Result]);
+            { 段内行首列：首段 thinking 前缀占 4 列，其余段从 0 起。
+              旧 LSegIdx*WrapWidth 是逻辑行全局列，渲染按行内列消费会把
+              换行段的选区高亮推到屏外。 }
+            LSelBase := 0;
+            if (LSegIdx = 0) and (LRow = 0) then
+              LSelBase := LPrefixW;
             AddSelRunsToLine(ABlocks[LBlock].Lines[LRow].Chars,
-              LSegIdx * LWrapWidth, LPos, LSeg, LBlockLineAcc + LRow,
+              LSelBase, LPos, LSeg, LBlockLineAcc + LRow,
               ASelection, ALines[Result]);
             Inc(LSegIdx);
           end;

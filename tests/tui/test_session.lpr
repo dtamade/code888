@@ -11400,6 +11400,35 @@ begin
     'bottom border still closed');
 end;
 
+{ R-B29：真 LLM 会话里 thinking 首行带 '··· ' 前缀，换行时首段末尾
+  4 字符会被前缀挤出可见区（实测 'Do only' → 续行 'ly'）。96+XYZ 构造：
+  宽度 100 的首段只能放 96 个字符，XYZ 必须出现在续行。 }
+procedure TestThinkWrapKeepsChars;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  S: TSessionSnapshot;
+  Line: string;
+begin
+  Line := StringOfChar('a', 96) + 'XYZ' + StringOfChar('b', 40);
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 1);
+  S.Messages[0].Id := 'th1';
+  S.Messages[0].Role := mrAssistant;
+  SetLength(S.Messages[0].Parts, 1);
+  S.Messages[0].Parts[0].Kind := pkThinking;
+  S.Messages[0].Parts[0].Text := Line;
+  S.Messages[0].Parts[0].DurationMs := 500;
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('XYZ', AllAsString(B)) > 0,
+    'thinking first-line wrap keeps the 4 boundary chars');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11446,6 +11475,7 @@ begin
   T.Test('RB26 help expanded menu', @TestSlashExpandedHelp);
   T.Test('RB27 workbench borders continuous', @TestWorkbenchBordersContinuous);
   T.Test('RB28 compact workbench height', @TestWorkbenchCompactHeight);
+  T.Test('RB29 think wrap keeps chars', @TestThinkWrapKeepsChars);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);

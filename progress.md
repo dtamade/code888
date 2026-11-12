@@ -16584,3 +16584,13 @@
 - 证据：真 tmux 120×40 BOOT 工作台 **33–37 行（5 行）**（修前 29–37，4 行空白），每行显示宽度 120；`/` 29–37（9 行）菜单可见；`/help` 保持 5 行 + 12 行 overlay；`/todo` 9 行 4 项，Esc 回 5 行无残影。`make test-tui` **RC=0**（全部 TUI 套件）、`test_loop` **135/0**、`test_app` **42/0**。
 - 文档：`PLAN-realuse-round20.md`、ROADMAP §0、`docs/tui/LAYOUT.md`/`WORKBENCH.md` 动态高契约、`docs/testing.md` GEN 3912→3913。观察项：Tab 切换有 4 行高度变化（契约语义）；slash 开关同样有行号移动（门测已改语义定位）。`v0.1.0` tag 不动。
 - 门：`FULL=1 make check` RC=0；`FULL=1 make tui-load-gate` PASS（empty/12/63k；63k 首帧 9.9ms / load 29.9ms）。`smoke-tui` 3 次分别红在 8.4a alt-up / 6-zh Tab / round1 quit 探针（loadavg 33–41，每次相位不同）；同功能最小真 tmux 探针（`/quit` 菜单 120 列四边闭合、`行`+Tab 补全正常）均干净，判为负载时序 flake（与 R-B27 首轮 smoke 同型），不改产品。
+
+## R-B29 — 长期机制第 21 轮：thinking 首行前缀换行丢字（首个真 LLM 驱动 bug）
+
+- 来源：真 provider `hy4free` + 真 tmux 120×40 跑通一次真实工具调用（`Exec ls -1` → 3 files → `3 files.`）；抓屏发现 thinking 预览首行 `··· ... there are. D` 后直接接 `ly that.`，中间 `o on` 4 字符消失。
+- 根因：`DecorateFirstSegment` 在切片**之后**加 `··· `（4 显示列）；布局 `WrappedRowCount` 与 viewport `SliceByWidth` 都按整宽 120 切首段 → 首段文本 120 + 前缀 4 = 124 列，buffer 裁掉后 4 列；下一段又从 120 继续，文本 117–120 被跳过。
+- 修法：`scrollback.layout` 新增 `ScrollbackFirstPrefixW`（thinking 首行=4）并让 `WrappedRowCount`/`RecomputeBlockRow` 首段扣前缀；`scrollback.viewport` 首行首段按 `LWrapWidth-4` 切片（第 1 段 = 前缀+116 列，第 2 段从第 117 字符起）；选区列基改**段内行首列**（首段 +4、续段 0），修掉换行段高亮推屏外。
+- 门测：`test_scrollback:TestThinkFirstLineWrapKeepsText`（首段 116 文本列、续段第 117 字符、拼接=原行）→ **50/0**；`test_session:TestThinkWrapKeepsChars`（96×a+XYZ @100 宽，XYZ 必须在续行）→ `test_tui_session` **251/0**；`make test-tui` **RC=0**。
+- 证据：上轮真实会话 `-r s-20261112T213923-349193` replay：修前 `... D` / `ly that.`、`... ther` / `e" — ls`；修后 `... D` / `o only that.`、`... ther` / `ys "Do only...` —— 4 字符回屏。
+- 文档：`PLAN-realuse-round21.md`、ROADMAP §0、`docs/tui/VIEWS.md` 前缀换行不变量、`docs/testing.md` GEN 3914→3916。观察项：thinking 折叠预览仍是设计；下一刀候选写工具/确认盒真实路径或 compact 下长输出折叠。`v0.1.0` tag 不动。
+- 门：`FULL=1 make check` RC=0；`FULL=1 make tui-load-gate` PASS（empty/12/63k；63k 首帧 10.6ms / load 29.9ms / echo 3.1ms）；`test_app` 42/0。`test_loop` 首两轮在 loadavg 33–56 下 8/2 条时序红（idle after turn / session B id distinct，各 10–25s），第三轮 loadavg 22 复跑 **135/0**，判为负载时序 flake（与 R-B27/R-B28 同型），不改产品。

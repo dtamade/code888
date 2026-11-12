@@ -65,7 +65,7 @@ procedure RegisterBlockRenderer(AKind: TScrollbackKind;
 | 渲染器 | 触发（Kind + 特征） | 视觉规范 | 折叠 |
 |--------|---------------------|----------|------|
 | text | sbAgent / sbUser | 现状（§5 表） | — |
-| thinking | sbAgent + IsThink 标记（K68：纯思考块；混文本块恒展开） | `···` 首行 Dim；内容弱化；折叠摘要 `… Thought for X.Xs（Enter 展开）`（grok collapsed 头锚；时长缺测回退 `… Thought`） | >2 行 |
+| thinking | sbAgent + IsThink 标记（K68：纯思考块；混文本块恒展开） | `···` 首行 Dim；内容弱化；折叠摘要 `… Thought for X.Xs（Enter 展开）`（grok collapsed 头锚；时长缺测回退 `… Thought`）。**`··· ` 的 4 显示列计入首段换行预算**（R-B29：`ScrollbackFirstPrefixW` 单源，布局行数与 viewport 切片同源扣减；续段选区用段内行首列） | >2 行 |
 | tool | sbToolCall/sbToolResult（默认工具） | `▶ name` 头 Dim；结果 Soft | >8 行/组 |
 | diff | sbToolResult + 内容含 diff 标记 | `-` 行 DiffDel 色、`+` 行 DiffAdd 色、`@@` 行 DiffInfo；头 `▶ diff` | >8 行 |
 

@@ -1623,6 +1623,51 @@ begin
     'plain denial still profile: ' + S);
 end;
 
+{ R-B29：thinking 预览首行 '··· ' 前缀（4 显示列）必须从首段换行预算
+  扣掉；否则首段末尾 4 字符被前缀挤出可见区、续行又从 +4 处开始。 }
+procedure TestThinkFirstLineWrapKeepsText;
+var
+  M: TScrollbackModel;
+  Snap: TSessionSnapshot;
+  LMsg: TMessage;
+  Line, Joined: string;
+  V: array[0..19] of TScrollbackViewLine;
+  N, I: Integer;
+  Fold: TScrollbackFoldOptions;
+begin
+  Line := StringOfChar('a', 200) + 'END-MARKER';
+  Snap := Default(TSessionSnapshot);
+  SetLength(Snap.Messages, 1);
+  LMsg := Default(TMessage);
+  LMsg.Id := 'th1';
+  LMsg.Role := mrAssistant;
+  SetLength(LMsg.Parts, 1);
+  LMsg.Parts[0].Kind := pkThinking;
+  LMsg.Parts[0].Text := Line;
+  LMsg.Parts[0].DurationMs := 500;
+  Snap.Messages[0] := LMsg;
+  M := TScrollbackModel.Create(Snap);
+  M.SetWrapWidth(120);
+  Fold := Default(TScrollbackFoldOptions);
+  SetLength(Fold.Expanded, 1);
+  Fold.Expanded[0] := 0;
+  N := M.ViewportLinesFold(0, 20, Fold, V, Default(TTextSelection));
+  CheckTrue(N >= 2, 'long thinking wraps to 2+ rows');
+  CheckEqual(116, System.Length(V[0].Text) - System.Length('··· '),
+    'first segment takes 116 text columns');
+  CheckEqual('··· ' + System.Copy(Line, 1, 116), V[0].Text,
+    'first segment exact');
+  CheckTrue(System.Length(V[1].Text) > 0, 'continuation exists');
+  CheckEqual(System.Copy(Line, 117, System.Length(V[1].Text)), V[1].Text,
+    'continuation starts at char 117 (no skipped chars)');
+  Joined := System.Copy(V[0].Text, System.Length('··· ') + 1,
+    System.Length(V[0].Text));
+  for I := 1 to N - 1 do
+    Joined := Joined + V[I].Text;
+  CheckEqual(Line, Joined, 'all segments cover the line');
+  M.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui scrollback (M13 S12)');
   T.Test('projection kinds (M13 S4)', @TestProjectionKinds);
@@ -1672,6 +1717,7 @@ begin
   T.Test('checkpoint incremental tail (B-wire)', @TestCheckpointIncrementalTail);
   T.Test('block fade 300ms + birth (P2-169)', @TestBlockFade);
   T.Test('RB6 tool failure has next action', @TestToolFailureHasAction);
+  T.Test('RB29 think first-line wrap keeps text', @TestThinkFirstLineWrapKeepsText);
   T.Test('RB14 write result shows content', @TestWriteFileResultShowsContent);
   T.Test('RB15 exec failure action by reason', @TestExecFailureActionByReason);
 

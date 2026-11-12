@@ -38,8 +38,12 @@ type
     property BlockRowOffsets: TBlockRowOffsets read FBlockRowOffsets;
   end;
 
+{ R-B29：thinking 预览首行带 '··· ' 前缀（4 显示列）。行数计数与
+  viewport 切片必须同源扣减首段宽度，否则首行末尾 4 字符被前缀挤出
+  可见区、续行又从 +4 处开始（真 LLM 实测丢字）。 }
+function ScrollbackFirstPrefixW(const ABlock: TScrollbackBlock): Integer;
 function WrappedRowCount(const ALine: TAnsiLine; AWidth: Integer;
-  ANoWrap: Boolean): Integer;
+  ANoWrap: Boolean; AFirstPrefixW: Integer = 0): Integer;
 function SliceByWidth(const AStr: PAnsiChar; ALen: Integer;
   AStart: Integer; AWidth: Integer; var AColBase: Integer): Integer;
 function NoWrapAt(const ABlock: TScrollbackBlock; ALine: Integer): Boolean;
@@ -134,10 +138,18 @@ begin
   AColBase := LCol;
 end;
 
+function ScrollbackFirstPrefixW(const ABlock: TScrollbackBlock): Integer;
+begin
+  if (ABlock.Kind = sbAgent) and ABlock.IsThink then
+    Result := 4
+  else
+    Result := 0;
+end;
+
 function WrappedRowCount(const ALine: TAnsiLine; AWidth: Integer;
-  ANoWrap: Boolean): Integer;
+  ANoWrap: Boolean; AFirstPrefixW: Integer): Integer;
 var
-  LPos, LLen, LSeg, LColBase: Integer;
+  LPos, LLen, LSeg, LColBase, LSegW: Integer;
 begin
   Result := 0;
   if ANoWrap then
@@ -151,7 +163,14 @@ begin
   LColBase := 0;
   while LPos < LLen do
   begin
-    LSeg := SliceByWidth(PAnsiChar(ALine.Chars), LLen, LPos, AWidth,
+    LSegW := AWidth;
+    if (LPos = 0) and (AFirstPrefixW > 0) then
+    begin
+      LSegW := AWidth - AFirstPrefixW;
+      if LSegW < 1 then
+        LSegW := 1;
+    end;
+    LSeg := SliceByWidth(PAnsiChar(ALine.Chars), LLen, LPos, LSegW,
       LColBase);
     if LSeg <= 0 then
       LSeg := 1;
@@ -170,7 +189,7 @@ end;
 
 procedure TScrollbackLayout.RecomputeBlockRow(var ABlocks: array of TScrollbackBlock; AIndex: Integer);
 var
-  I, LAcc: Integer;
+  I, LAcc, LPrefixW: Integer;
 begin
   System.SetLength(ABlocks[AIndex].RowOffsets,
     System.Length(ABlocks[AIndex].Lines) + 1);
@@ -178,8 +197,11 @@ begin
   ABlocks[AIndex].RowOffsets[0] := 0;
   for I := 0 to System.Length(ABlocks[AIndex].Lines) - 1 do
   begin
+    LPrefixW := 0;
+    if I = 0 then
+      LPrefixW := ScrollbackFirstPrefixW(ABlocks[AIndex]);
     Inc(LAcc, WrappedRowCount(ABlocks[AIndex].Lines[I], FWrapWidth,
-      NoWrapAt(ABlocks[AIndex], I)));
+      NoWrapAt(ABlocks[AIndex], I), LPrefixW));
     ABlocks[AIndex].RowOffsets[I + 1] := LAcc;
   end;
   ABlocks[AIndex].RowCount := LAcc;
