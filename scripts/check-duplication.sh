@@ -966,7 +966,25 @@ if [ -f "$OWNER_TREE" ]; then
   done
 fi
 
+
+# ── T3.6 弹层外壳单源（手绘边框为零）──────────────────────────────────
+# 弹层（commands/problems/picker/lspinfo/modal/review/confirm）必须走
+# code888.tui.modal 的 ModalRenderBox/Footer/Track；实现体（剥注释后）
+# 不得自带圆角/横竖边框字面量，否则就是第二套外壳。
+for f in "$SRC"/code888.tui.session.view.commands.pas \
+         "$SRC"/code888.tui.session.view.problems.pas \
+         "$SRC"/code888.tui.session.view.picker.pas \
+         "$SRC"/code888.tui.session.view.lspinfo.pas \
+         "$SRC"/code888.tui.session.view.modal.pas; do
+  [ -f "$f" ] || continue
+  BODY=$(strip "$f")
+  if printf '%s' "$BODY" | grep -qE '╭|╮|╰|╯|┌|┐|└|┘|═|║'; then
+    echo "DRIFT: $(basename "$f") 手绘弹层边框（T3.6 外壳单源 = code888.tui.modal）"
+    fail=1
+  fi
+done
+
 if [ "$fail" -eq 0 ]; then
-  echo "check-duplication: 用量/路径/token/Retry-After/主子重试 + T8.7 保持项(E4/E5/E8/E15/R5/B6/B8/C21) 单源收敛"
+  echo "check-duplication: 用量/路径/token/Retry-After/主子重试 + T8.7 保持项(E4/E5/E8/E15/R5/B6/B8/C21) + T3.6 弹层外壳 单源收敛"
 fi
 exit "$fail"

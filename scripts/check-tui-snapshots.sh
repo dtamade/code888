@@ -55,8 +55,11 @@ for f in "$DIR"/*.yaml; do
   # 影响，固定 0.5s 可能早于开画或拦在半程（历史两次假漂移即此）→ 轮询到
   # 「非空且相隔 150ms 两次一致」为止（≤4s），快照取场景终态；仍空即
   # FAIL 且永不写空快照（空结果不是任何场景的合法终态）。
+  # T8.5：轮询上限 4s → 9s。探针是 55MB 静态二进制，共享机重载（load>20）
+  # 下加载+初始化可超 4.5s；历史实测 3 跑 2 次不同场景「empty capture」。
+  # 仍空即 FAIL 且永不写空快照（空结果不是任何场景的合法终态），不放宽门。
   WAIT=0
-  while [ "$WAIT" -lt 27 ]; do
+  while [ "$WAIT" -lt 60 ]; do
     sleep 0.15
     NEXT=$(tmux capture-pane -p -t "$SESS" 2>/dev/null || true)
     if [ -n "$OUT" ] && [ "$NEXT" = "$OUT" ]; then

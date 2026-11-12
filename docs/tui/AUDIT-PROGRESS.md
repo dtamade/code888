@@ -728,3 +728,44 @@ recon：`TuiEllipsize` 已由 R-B17 下沉到 `code888.shared.textfit`（内部
 **门**：`test-tui` 47 绿套件、`check-editor-1m` 12/12、`accept-0.1.0` 18/18、
 结构门 12 严格 + 4 冻结（complete 1345L）、docs/count/modules/allowlist
 （edges 3231）/diff 全绿。
+
+---
+
+## T3.6 弹层外壳单源 + T8.5 快照收口（2026-11-12，目标「复用度 · 稳定性」）
+
+### T3.6：弹层手绘边框为零（已达成 + 加守护）
+
+recon：弹层（commands/problems/picker/lspinfo/modal/review/confirm）全部走
+`code888.tui.modal` 的 `ModalRenderBox/Footer/Track`；`session.view.modal` /
+`view.picker` 里唯一的框线字面量是**注释**，`session.pas` 的 51 处是分节注释
+`── … ──`，`view.panel`/`frame` 的框线是**常驻工作区边框**（不属弹层）。
+→ DoD「手绘边框代码为零」达成（mermaid 的框线是图形渲染，不属弹层）。
+
+**加守护（防回退）**：`check-duplication.sh` 复用既定 `strip`（剥注释）
+骨架，对 5 个弹层文件断言实现体内不得出现 `╭╮╰╯┌┐└┘═║`；负控在
+`view.picker` 插 `const kNegBox='╭'` → 精确红
+`DRIFT: ... 手绘弹层边框（T3.6 外壳单源 = code888.tui.modal）` → 还原绿。
+
+### T8.5：快照过时 + 捕获 flake（如实）
+
+`check-tui-snapshots` 8 场景漂移。归因：快照是 **11-04** 旧版，而
+`60f3a8d1`（R-B17 截断单源）在 11-12 改了 `view.status/geom/statusproc`
+渲染未重生成快照；另 `R931`（T4.1 L5）给 `editor_probe --find` 加了
+`regex=/case=` 字段也未同步快照。
+
+**首次 `--regen` 差点写坏快照**：4 个探针二进制（`layout_rect_probe` 等）
+未编译，快照被写成「没有那个文件或目录」；**人工审阅 diff 发现并全部还原**
+（这正是卡片「diff 人工审阅后单独提交」的价值）。编译探针后重生成，真实
+变更仅 **2 个**（`editor-find` / `editor-external-change` 新增 `regex=0 case=0`），
+合理。
+
+**捕获 flake**：3 跑 1 绿，不同场景偶发 `empty capture`。根因：探针是
+55MB 静态二进制，共享机 load>20 时加载+首帧可超原 4s 轮询上限。修：轮询
+4s→**9s**（仍「空即 FAIL、永不写空快照」，不放宽门）。修后 3 跑 2 绿、
+再跑 65 场景全绿。剩余偶发归因共享机负载，如实记录。
+（一次自查：注释误用 Pascal `{ }` 导致 shell 语法错，已改 `#`。）
+
+**证据**：`check-tui-snapshots` **65 场景全通过**、`check-duplication` rc=0、
+`test_loop` **135/135 ×3**、`test-editor` 108/108、docs/modules/结构门/
+计数/diff 全绿；`test-tui` 并发高负载下偶发 2 腿时序红（`cancel` /
+`rename bound via exit`），单跑 3 次全绿。

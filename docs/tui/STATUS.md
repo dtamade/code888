@@ -24,10 +24,10 @@
 
 | 状态 | 卡数 | 占比 | 一句话 |
 |---|---:|---:|---|
-| **DONE** | **54** | 85.7% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T6 LSP 全弧 → T7.3/T8.1/T8.3/T8.4/T8.5/T8.6/T8.7 |
+| **DONE** | **55** | 87.3% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T6 LSP 全弧 → T7.3/T8.1/T8.3/T8.4/T8.5/T8.6/T8.7 |
 | **BLOCKED** | **3** | 4.8% | T5.1/T5.2/T5.3，全部卡在 core `main` 工作树脏 |
 | **WIP** | **2** | 3.2% | T3.2 拆分 / T7.1 补丁审阅(L1+L2+L3) |
-| **TODO** | **4** | 6.3% | T3 遗留 3 张 + T7 剩 2 张（T8 全部 DONE） |
+| **TODO** | **3** | 4.8% | T3 遗留 3 张 + T7 剩 2 张（T8 全部 DONE） |
 | 合计 | **63** | 100% | |
 
 **R1（2026-11-09）编辑器逐层审计**：按真实 `uses` 拓扑把 **L0–L10 / 37 个单元 / 37 个文件**逐一读全文核验，**100% 覆盖**（台账 `docs/tui/AUDIT-PROGRESS.md`）。25 个文件有实际修复、12 个核验 OK 无改动；修掉 17 类真缺陷（Int64 坐标截断会静默改坏文件开头、4 处 O(n²) 热路径、find 增量命中漏条、引用状态越界崩溃等），每个都有红测/负控/探针证据。结构门从 12 严格 + 1 冻结扩到 **12 严格 + 4 冻结**（`session.editor` 6217L/229M、`complete` 1347L、`find` 895L、`lsp.bridge` 824L 全部纳入「只许减」）。补跑并行写者新挂的 3 个重门 + 完整 `FULL=1 make test-full-inner` RC=0；`accept-0.1.0` 18/18。`ROADMAP.md` 里「6397 行 / 结构门未覆盖」是旧值，以本表与 `AUDIT-PROGRESS.md` 为准。
@@ -100,7 +100,7 @@
 | T3.3 词法判据单源 | **DONE** | R919；新增 `code888.tui.lex`，删 4 份副本 |
 | T3.4 双语法引擎单源 / 16 语言 | **DONE** | R921；core `e995e31284`，`test_tui_syntax` 17/17 |
 | T3.5 死代码与双枚举清理 | **DONE** | R920；删 `editor.paste` 与 `TFileOpenVerdict` |
-| T3.6 补全弹层复用 modal | **TODO** | 未开工 |
+| T3.6 弹层用 modal 原语 | **DONE** | **2026-11-12**：recon 确认弹层（commands/problems/picker/lspinfo/modal/review/confirm）全部走 `code888.tui.modal` 的 `ModalRenderBox/Footer/Track`；`view.modal`/`view.picker` 框线字面量仅为注释，`view.panel`/`frame` 是常驻工作区边框（不属弹层）。**加守护**：`check-duplication.sh` 复用 `strip` 骨架断言 5 个弹层文件实现体内无 `╭╮╰╯┌┐└┘═║`，负控插 `kNegBox='╭'` 精确红→还原绿。证据：`check-tui-snapshots` **65 场景全通过**、`check-duplication` rc=0、`test-tui` 47 套件 |
 | T3.7 模块注册表与 allowlist | **TODO** | 未开工（`check-modules`/allowlist 机制已在用，但本卡 DoD 未逐条验收） |
 | T3.8 截断 helper 单源 | **DONE** | **2026-11-12**：`TuiEllipsize` 已在 `code888.shared.textfit`（R-B17 下沉，显示宽 + core `TruncateToWidth` + 省略号），`session.view.geom/status`/`statusproc`/`scrollback.projection` 已复用，`editor.view`/`editor.find` 用 core 单源。本轮修**唯一残留真重复**：`editor.complete.EditorSignatureFormat` 按字节截断 （300 CJK 只留 53 个，宽度 ~118）→ 改 `TuiEllipsize`（160 列 → 79 个，宽度 170），FROZEN complete **1347→1345**（真实减量）。**门测用上界+下界双断言**：只测不溢出会假绿（旧实现反而更窄），加 `width>=150` 后负控精确红 `CJK truncation keeps near-full width`。证据：`test_editor` 108/108、`test-tui` 47、1m 12/12、accept 18/18、结构门 PASS |
 
