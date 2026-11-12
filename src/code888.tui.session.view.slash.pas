@@ -58,11 +58,11 @@ procedure SessionViewSlashMenuTail(ABuf: TBuffer; const AFilter, ASuffix: string
 
 procedure SessionViewSlashOverlayRender(ABuf: TBuffer;
   const ALayout: TTuiLayout; const AFilter: string; ASel: Integer;
-  const ATheme: TTuiTheme);
+  AExpanded: Boolean; const ATheme: TTuiTheme);
 
 procedure SessionViewSlashMenuRender(ABuf: TBuffer;
   const ALayout: TTuiLayout; ASlashMode: Boolean; const AFilter: string;
-  ASel: Integer; const ATheme: TTuiTheme);
+  ASel: Integer; AExpanded: Boolean; const ATheme: TTuiTheme);
 
 implementation
 
@@ -286,7 +286,7 @@ end;
 
 procedure SessionViewSlashOverlayRender(ABuf: TBuffer;
   const ALayout: TTuiLayout; const AFilter: string; ASel: Integer;
-  const ATheme: TTuiTheme);
+  AExpanded: Boolean; const ATheme: TTuiTheme);
 var
   LMatched: TuiCommandMetaArray;
   LGroups: TuiSlashGroupArray;
@@ -296,7 +296,12 @@ begin
   SessionSlashBuild(AFilter, ASel, LMatched, LGroups, LSelIdx);
   { R-B24：overlay 保持 S20 的 3 行底部锚定（既有门测按行号钉住）；
     选中项由 SessionViewSlashGroupRows 滚动进视野（修前第 10+ 项不可见）。 }
-  LTopRow := ALayout.Scrollback.Bottom - 3;
+  { R-B26：/help（Expanded）用 12 行 overlay 一次浏览更多命令；普通 `/`
+    输入保持 S20 的 3 行底部锚定（既有门测行号零改）。 }
+  if AExpanded then
+    LTopRow := ALayout.Scrollback.Bottom - 12
+  else
+    LTopRow := ALayout.Scrollback.Bottom - 3;
   if LTopRow < ALayout.Scrollback.Y then
     LTopRow := ALayout.Scrollback.Y;
   LHintRow := ALayout.Scrollback.Bottom - 1;
@@ -309,7 +314,7 @@ end;
 
 procedure SessionViewSlashMenuRender(ABuf: TBuffer;
   const ALayout: TTuiLayout; ASlashMode: Boolean; const AFilter: string;
-  ASel: Integer; const ATheme: TTuiTheme);
+  ASel: Integer; AExpanded: Boolean; const ATheme: TTuiTheme);
 var
   LMatched: TuiCommandMetaArray;
   LGroups: TuiSlashGroupArray;
@@ -321,10 +326,17 @@ begin
     Exit;
   { R-B24：保持 S20 分支判据（Subview=0 / 非 workbench 才走 overlay）；
     选中项滚动由 SessionViewSlashGroupRows 负责（修前第 10+ 项不可见）。 }
+  { R-B26：/help 的 expanded 菜单统一走 12 行 overlay（不受 subview 高度
+    限制）；普通 `/` 保持 S20 的 subview/3 行 overlay 分支。 }
+  if AExpanded then
+  begin
+    SessionViewSlashOverlayRender(ABuf, ALayout, AFilter, ASel, True, ATheme);
+    Exit;
+  end;
   if (ALayout.Subview.Height = 0) or
      (not SessionViewWorkbenchActive(ALayout)) then
   begin
-    SessionViewSlashOverlayRender(ABuf, ALayout, AFilter, ASel, ATheme);
+    SessionViewSlashOverlayRender(ABuf, ALayout, AFilter, ASel, False, ATheme);
     Exit;
   end;
   SessionSlashBuild(AFilter, ASel, LMatched, LGroups, LSelIdx);

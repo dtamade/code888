@@ -154,7 +154,7 @@ type
     { slash 菜单下沉（G14 第一刀；窄档回退覆盖层内聚其中，同上最小借用）。 }
     procedure SlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout;
       ASlashMode: Boolean; const AFilter: string; ASel: Integer;
-      const ATheme: code888.tui.theme.TTuiTheme);
+      AExpanded: Boolean; const ATheme: code888.tui.theme.TTuiTheme);
   private
     { 工作台边框文本缓存：内容只随（宽, 优化态, 提示）变化，稳态每帧
       不再拼串（W2 零分配硬门）。 }
@@ -431,14 +431,15 @@ procedure TFrameCtl.SlashOverlay(ABuf: TBuffer; const ALayout: TSessionLayout;
   const ATheme: code888.tui.theme.TTuiTheme);
 begin
   { G14 第一刀：只搬家不改签名；整块单源仍在 view.slash。 }
-  SessionViewSlashOverlayRender(ABuf, ALayout, AFilter, ASel, ATheme);
+  SessionViewSlashOverlayRender(ABuf, ALayout, AFilter, ASel, False, ATheme);
 end;
 
 procedure TFrameCtl.SlashMenu(ABuf: TBuffer; const ALayout: TSessionLayout;
   ASlashMode: Boolean; const AFilter: string; ASel: Integer;
-  const ATheme: code888.tui.theme.TTuiTheme);
+  AExpanded: Boolean; const ATheme: code888.tui.theme.TTuiTheme);
 begin
   { G14 第一刀：只搬家不改签名；窄档回退覆盖层内聚其中，同 view.slash。 }
-  SessionViewSlashMenuRender(ABuf, ALayout, ASlashMode, AFilter, ASel, ATheme);
+  SessionViewSlashMenuRender(ABuf, ALayout, ASlashMode, AFilter, ASel,
+    AExpanded, ATheme);
 end;
 end.

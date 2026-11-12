@@ -107,6 +107,9 @@ type
     Filter: string;
     Sel: Integer;
     Items: array of string;
+    { R-B26：/help 打开的「帮助中心」用 12 行 overlay（普通 `/` 输入仍走
+      S20 的 4 行 subview，保持既有布局契约）。关闭菜单即复位。 }
+    Expanded: Boolean;
   end;
   { T4.5：命令面板 / 帮助 overlay 子态（默认全关；打开时面板先于编辑器
     吃键）。Filter 只存面板查询串，Selected 是过滤后下标（渲染/键路每次
@@ -1472,6 +1475,7 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           AState.Composer.Input := TInputState.Empty;
           AState.Composer.Input.InsertStr('/');
           AState.Slash.Filter := '';
+          AState.Slash.Expanded := True;
           AState.Composer.SlashMode := True;
           AState.Mode := tmSlashMenu;
         end;
@@ -1615,6 +1619,7 @@ begin
             AState.Composer.SlashMode := False;
             AState.Mode := tmNormal;
             AState.Slash.Filter := '';
+            AState.Slash.Expanded := False;
           end
           else if System.Length(AState.Slash.Filter) > 0 then
           begin
@@ -1641,6 +1646,7 @@ begin
             否则 popup 滞留且后续键入误入过滤态（smoke round5 余影）。 }
           AState.Mode := tmNormal;
           AState.Composer.SlashMode := False;
+          AState.Slash.Expanded := False;
           if AState.Slash.Filter <> '' then
           begin
             if AState.Composer.Input.Text = '/' + AState.Slash.Filter then
@@ -1682,6 +1688,7 @@ begin
           begin
             AState.Composer.SlashMode := False;
             AState.Mode := tmNormal;
+            AState.Slash.Expanded := False;
           end;
           etTask:
             Push(efCancelRun, '');

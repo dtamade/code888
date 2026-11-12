@@ -11178,6 +11178,38 @@ begin
     'selected slash row scrolled into view: ' + SelName);
 end;
 
+{ R-B26：/help（帮助中心）用 12 行 overlay 一次浏览更多命令；普通 `/` 输入
+  仍走 S20 的 4 行 subview（既有行号契约零改）。 }
+procedure TestSlashExpandedHelp;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  I: Integer;
+  S: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  { 真实路径：输入 /help 并 Enter（tcHelp 打开 expanded 帮助中心）。 }
+  Sess.ApplyMsg(TuiMsgTypeChar('/'), Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('h'), Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('e'), Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('l'), Fx);
+  Sess.ApplyMsg(TuiMsgTypeChar('p'), Fx);
+  Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Slash.Expanded, 'help sets expanded menu');
+  S := '';
+  for I := 0 to 29 do
+    S := S + RowAsString(B, I);
+  CheckTrue(Pos('resume', S) > 0, 'expanded keeps first command');
+  CheckTrue(Pos('sessions', S) > 0, 'expanded lists more commands');
+  CheckTrue(Pos('continue', S) > 0, 'expanded lists run group');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11221,6 +11253,7 @@ begin
   T.Test('toggle fold at row0 hits row0 block (S45h)', @TestToggleFoldRow0Block);
   T.Test('slash menu arrow/enter (S38)', @TestSlashMenuArrowEnter);
   T.Test('RB24 slash menu scrolls selection', @TestSlashMenuScrollsSelection);
+  T.Test('RB26 help expanded menu', @TestSlashExpandedHelp);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);

@@ -16526,3 +16526,11 @@
 - 落地：`GroupRows` 加滚动（先算含分组标题的选中行号，`LVisible>=3` 且超界才 `LSkip`；1-2 行保持 S20 行号契约）；`RenderLine` 在 `slmOff` 清 `FLine` 且 `LWB := False`（不追加后缀）；overlay/menu 分支判据回退为 S20 原样（`Subview.Height=0`/非 workbench）。
 - 证据：`make code888` RC=0；**真 tmux** `/help` + ↓×24 依次显示 `/plan` `/mermaid` `/compact` `/memo` `/animations` `/model` `/theme`；`/status` 后 `Enter 发送 · Esc 取消` 残留 **0**。
 - 文档：`PLAN-realuse-round17.md`、ROADMAP §0、`docs/testing.md` GEN 3909→3910。观察项：多行菜单需 S20 布局契约升级（同步 3 个行号断言）；slash 模式 subview 空区待裁决。`v0.1.0` tag 不动。
+
+## R-B26 — 长期机制第 18 轮：/help 专用多行菜单（不动 S20 契约）
+
+- 来源：R-B24 后 `/help` 可滚动但仍只 3/4 行、打开只见 1 条；S20 的 `TestSlashOverlay`/`TestNarrowShort`/`TestSlashEmbedded` 按固定行号钉住布局。
+- 设计：`TTuiSlashState.Expanded`（默认 False）；`tcHelp` 置 True，Esc/菜单 Enter/退格清空三处复位；`SessionViewSlashOverlayRender` 增 `AExpanded`（12 行 `Bottom-12` vs 普通 3 行）、`SessionViewSlashMenuRender` 增 `AExpanded`（expanded 直接走 12 行 overlay，普通 `/` 保持 S20 subview/3 行分支）；链路 `TuiSession.RenderSlashMenu` → `TFrameCtl.SlashMenu` 传 `FState.Slash.Expanded`，旧 `SlashOverlay` 传 False。
+- 门测：`test_session:TestSlashExpandedHelp`（真实 `/`+`help`+Enter 路径，断言 Expanded=True、全屏 0-29 扫到 resume/sessions/continue）→ `test_tui_session` **248/0**（S20/S38/S46 + RB24 滚动腿零回归）。
+- 证据：**真 tmux** `/help` 一屏显示 `/resume /sessions /new /rewind`（会话组）+ `/continue /optimize /cancel /review /breakpoint`（运行组）+ 提示，修前仅 `/resume` 一条。
+- 文档：`PLAN-realuse-round18.md`、ROADMAP §0、`docs/testing.md` GEN 3910→3911。观察项：composer 底部 subview 空区（BOOT 无、slash 模式有）需布局契约裁决（`TuiLayout` 是否感知 slash 模式）；12 行 overlay 覆盖 scrollback 底部属菜单临时层。`v0.1.0` tag 不动。

@@ -4278,7 +4278,7 @@ procedure TuiSession.RenderSlashMenu(ABuf: TBuffer; const ALayout: TSessionLayou
 begin
   { 整块单源仍在 view.slash（经 frame.SlashMenu 转发；窄档回退覆盖层内聚其中）。 }
   FFrameCtl.SlashMenu(ABuf, ALayout, FState.Composer.SlashMode,
-    FState.Slash.Filter, FState.Slash.Sel, FTheme);
+    FState.Slash.Filter, FState.Slash.Sel, FState.Slash.Expanded, FTheme);
 end;
 
 
