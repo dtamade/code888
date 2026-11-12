@@ -57,7 +57,12 @@ function ModalListTop(ASel, AVisible, ATotal: Integer): Integer;
 
 { 顶框 + 标题 + [x] + 上分隔 + 内容行侧框（内容 interior 归调用方） }
 procedure ModalRenderBox(ABuf: TBuffer; const AGeom: TModalGeom;
-  const ATitle: string; const ATheme: TTuiTheme);
+  const ATitle: string; const ATheme: TTuiTheme;
+  AShowClose: Boolean = True; const ARightText: string = '');
+{ R-B33：多按钮底栏（居中；选中反色；可选 scope 行在按钮下方）。 }
+procedure ModalRenderButtons(ABuf: TBuffer; const AGeom: TModalGeom;
+  const ALabels: array of string; ASelected: Integer; const AScope: string;
+  const ATheme: TTuiTheme);
 { 下分隔 + 居中动作 + 底框 }
 procedure ModalRenderFooter(ABuf: TBuffer; const AGeom: TModalGeom;
   const AAction: string; ASelected: Boolean; const ATheme: TTuiTheme);
@@ -214,11 +219,12 @@ begin
 end;
 
 procedure ModalRenderBox(ABuf: TBuffer; const AGeom: TModalGeom;
-  const ATitle: string; const ATheme: TTuiTheme);
+  const ATitle: string; const ATheme: TTuiTheme;
+  AShowClose: Boolean; const ARightText: string);
 var
   BS: TBorderSet;
-  LBorder, LTitleSt, LBg, LClose: TStyle;
-  I, X0, X1, Y, TitleMax, CloseX: Integer;
+  LBorder, LTitleSt, LBg, LClose, LRight: TStyle;
+  I, X0, X1, Y, TitleMax, CloseX, RightX: Integer;
   LTitle: string;
 begin
   BS := BorderSetRounded;
@@ -235,7 +241,11 @@ begin
   ABuf.SetString(X1, Y, BS.TopRight, LBorder);
   ABuf.SetString(X0, Y + 1, BS.Vertical, LBorder);
   ABuf.FillRect(TRect.Make(X0 + 1, Y + 1, AGeom.BoxW - 2, 1), ' ', LBg);
-  TitleMax := AGeom.BoxW - 7;
+  TitleMax := AGeom.BoxW - 4;
+  if AShowClose then
+    Dec(TitleMax, 3);
+  if ARightText <> '' then
+    Dec(TitleMax, Integer(StringDisplayWidth(ARightText)) + 1);
   if TitleMax < 0 then
     TitleMax := 0;
   LTitle := ATitle;
@@ -243,8 +253,19 @@ begin
     LTitle := TruncateToWidth(LTitle, TitleMax);
   if LTitle <> '' then
     ABuf.SetString(X0 + 2, Y + 1, LTitle, LTitleSt);
-  CloseX := X1 - 3;
-  ABuf.SetString(CloseX, Y + 1, '[x]', LClose);
+  if AShowClose then
+  begin
+    CloseX := X1 - 3;
+    ABuf.SetString(CloseX, Y + 1, '[x]', LClose);
+  end;
+  if ARightText <> '' then
+  begin
+    LRight := StyleFgBg(ATheme.Popup.ButtonNormal, ATheme.Popup.Background);
+    RightX := X1 - 1 - Integer(StringDisplayWidth(ARightText));
+    if RightX < X0 + 2 then
+      RightX := X0 + 2;
+    ABuf.SetString(RightX, Y + 1, ARightText, LRight);
+  end;
   ABuf.SetString(X1, Y + 1, BS.Vertical, LBorder);
   ABuf.SetString(X0, Y + 2, BS.LeftT, LBorder);
   for I := X0 + 1 to X1 - 1 do
@@ -318,6 +339,77 @@ begin
       ABuf.SetString(T.X, T.Y + I, '█', LThumb)
     else
       ABuf.SetString(T.X, T.Y + I, '│', LTrack);
+end;
+
+procedure ModalRenderButtons(ABuf: TBuffer; const AGeom: TModalGeom;
+  const ALabels: array of string; ASelected: Integer; const AScope: string;
+  const ATheme: TTuiTheme);
+var
+  BS: TBorderSet;
+  LBorder, LBg, LAct, LScopeSt: TStyle;
+  I, N, X0, X1, SepY, ActY, BotY, Avail, Total, LX, LW: Integer;
+  LText: string;
+begin
+  BS := BorderSetRounded;
+  LBorder := StyleFgBg(ATheme.Popup.Border, ATheme.Popup.Background);
+  LBg := StyleBg(ATheme.Popup.Background);
+  LScopeSt := StyleFgBg(ATheme.Popup.ButtonNormal, ATheme.Popup.Background);
+  X0 := AGeom.X;
+  X1 := AGeom.X + AGeom.BoxW - 1;
+  SepY := AGeom.Y + 3 + AGeom.ViewH;
+  ActY := SepY + 1;
+  if AScope <> '' then
+    BotY := ActY + 2
+  else
+    BotY := ActY + 1;
+  ABuf.SetString(X0, SepY, BS.LeftT, LBorder);
+  for I := X0 + 1 to X1 - 1 do
+    ABuf.SetString(I, SepY, BS.Horizontal, LBorder);
+  ABuf.SetString(X1, SepY, BS.RightT, LBorder);
+  { 按钮行 }
+  ABuf.SetString(X0, ActY, BS.Vertical, LBorder);
+  ABuf.FillRect(TRect.Make(X0 + 1, ActY, AGeom.BoxW - 2, 1), ' ', LBg);
+  Avail := AGeom.BoxW - 2;
+  N := System.Length(ALabels);
+  Total := 0;
+  for I := 0 to N - 1 do
+    Total := Total + Integer(StringDisplayWidth(ALabels[I])) + 2;
+  if N > 1 then
+    Inc(Total, 2 * (N - 1));
+  if Total > Avail then
+    Total := Avail;
+  LX := X0 + 1 + (Avail - Total) div 2;
+  if LX < X0 + 1 then
+    LX := X0 + 1;
+  for I := 0 to N - 1 do
+  begin
+    LText := ' ' + ALabels[I] + ' ';
+    LW := Integer(StringDisplayWidth(LText));
+    if LX + LW > X1 then
+      Break;
+    if I = ASelected then
+      LAct := StyleFgBg(ATheme.Popup.ButtonSelected, ATheme.Popup.Background)
+    else
+      LAct := StyleFgBg(ATheme.Popup.ButtonNormal, ATheme.Popup.Background);
+    ABuf.SetString(LX, ActY, LText, LAct);
+    Inc(LX, LW);
+    if I < N - 1 then
+      Inc(LX, 2);
+  end;
+  ABuf.SetString(X1, ActY, BS.Vertical, LBorder);
+  if AScope <> '' then
+  begin
+    ABuf.SetString(X0, ActY + 1, BS.Vertical, LBorder);
+    ABuf.FillRect(TRect.Make(X0 + 1, ActY + 1, AGeom.BoxW - 2, 1), ' ',
+      LBg);
+    ABuf.SetString(X0 + 2, ActY + 1,
+      TruncateToWidth(AScope, AGeom.BoxW - 4), LScopeSt);
+    ABuf.SetString(X1, ActY + 1, BS.Vertical, LBorder);
+  end;
+  ABuf.SetString(X0, BotY, BS.BottomLeft, LBorder);
+  for I := X0 + 1 to X1 - 1 do
+    ABuf.SetString(I, BotY, BS.Horizontal, LBorder);
+  ABuf.SetString(X1, BotY, BS.BottomRight, LBorder);
 end;
 
 finalization

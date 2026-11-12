@@ -23,6 +23,7 @@ uses
   code888.tui.app,
   code888.tui.port,
   code888.tui.review,
+  code888.tui.session.confirm.types,
   code888.tui.session.state,
   code888.tui.sessiontree,
   code888.tui.slash;
@@ -34,7 +35,11 @@ type
     ckoIgnore = 吞键零 effect；其余为唯一执行动作。 }
   TSessionConfirmKeyOp = (ckoPass, ckoIgnore, ckoAppendChar,
     ckoBackspace, ckoSubmitDeny, ckoAbortDeny, ckoApprove, ckoApproveAlways,
-    ckoEnterFeedback, ckoDeny);
+    ckoEnterFeedback, ckoDeny,
+    { R-B33：docked 操作台三阶段键路。 }
+    ckoSelectPrev, ckoSelectNext, ckoScrollUp, ckoScrollDown,
+    ckoActivate, ckoEnterAlways, ckoAlwaysSave, ckoAlwaysCancel,
+    ckoRejectSubmit, ckoRejectBack, ckoPageUp, ckoPageDown);
 
 { confirm 键路决策（const 装配/事件零拷贝只读；cap 字节上限调用方传入，
   与 SubmitConfirmDeny 归一化同 cap；坏参收敛 ckoPass/ckoIgnore）。 }
@@ -478,7 +483,7 @@ begin
   { 非 confirm 域或 Ctrl 穿透 → 落后续共享键路。 }
   if (not ABox.Open) or (kmCtrl in AEv.Modifiers) then
     Exit(ckoPass);
-  if ABox.FeedbackMode then
+  if ABox.Stage = csReject then
   begin
     case AEv.Code of
       kcChar:
@@ -493,34 +498,61 @@ begin
         else
           Exit(ckoIgnore);
       kcEnter:
-        Exit(ckoSubmitDeny);
+        Exit(ckoRejectSubmit);
       kcEsc:
-        Exit(ckoAbortDeny);
+        Exit(ckoRejectBack);
     else
       Exit(ckoIgnore);
     end;
   end;
+  if ABox.Stage = csAlways then
+  begin
+    case AEv.Code of
+      kcEnter: Exit(ckoAlwaysSave);
+      kcEsc: Exit(ckoAlwaysCancel);
+    else
+      Exit(ckoIgnore);
+    end;
+  end;
+  { permission 阶段：左右选择、上下滚动、Enter 激活选中、Esc 直接拒绝。 }
+  if AEv.Code = kcLeft then
+    Exit(ckoSelectPrev);
+  if AEv.Code = kcRight then
+    Exit(ckoSelectNext);
+  if AEv.Code = kcUp then
+    Exit(ckoScrollUp);
+  if AEv.Code = kcDown then
+    Exit(ckoScrollDown);
+  if AEv.Code = kcPageUp then
+    Exit(ckoPageUp);
+  if AEv.Code = kcPageDown then
+    Exit(ckoPageDown);
+  if AEv.Code = kcTab then
+  begin
+    if kmShift in AEv.Modifiers then
+      Exit(ckoSelectPrev)
+    else
+      Exit(ckoSelectNext);
+  end;
   case AEv.Code of
+    kcEnter: Exit(ckoActivate);
+    kcEsc: Exit(ckoDeny);
     kcChar:
       if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
         Exit(ckoApprove)
+      else if (AEv.Ch = Ord('h')) or (AEv.Ch = Ord('H')) then
+        Exit(ckoSelectPrev)
+      else if (AEv.Ch = Ord('l')) or (AEv.Ch = Ord('L')) then
+        Exit(ckoSelectNext)
       else if (AEv.Ch = Ord('a')) or (AEv.Ch = Ord('A')) then
-        { P3-bptui：断点命中无 Always——'放行一次/阻断本次'二选项单源
-          （protocol.types.IsBreakpointHitTool 纯判据；a 吞键零 effect，
-          待决保持，不可经键路沉淀 Always；渲染侧同判据隐藏 [a] 行）。 }
-        if IsBreakpointHitTool(ABox.Tool) then
-          Exit(ckoIgnore)
+        if ABox.Prompt.AllowAlways then
+          Exit(ckoEnterAlways)
         else
-          { F-F：always 批准（同形免问沉淀；显式用户选择，不静默升级） }
-          Exit(ckoApproveAlways)
+          Exit(ckoIgnore)
       else if (AEv.Ch = Ord('n')) or (AEv.Ch = Ord('N')) then
         Exit(ckoEnterFeedback)
       else
         Exit(ckoIgnore);
-    kcEnter:
-      Exit(ckoApprove);
-    kcEsc:
-      Exit(ckoDeny);
   else
     Exit(ckoIgnore);
   end;
@@ -532,11 +564,15 @@ function SessionConfirmKeyOpLegacy(AConfirmOpen, AFeedbackMode: Boolean;
 var
   LBox: TSessionConfirmBox;
 begin
+  LBox := Default(TSessionConfirmBox);
   LBox.Open := AConfirmOpen;
-  LBox.Tool := '';
-  LBox.Reason := '';
   LBox.FeedbackMode := AFeedbackMode;
   LBox.Feedback := AFeedback;
+  LBox.Prompt.AllowAlways := True;
+  if AFeedbackMode then
+    LBox.Stage := csReject
+  else
+    LBox.Stage := csPermission;
   Result := SessionConfirmKeyOp(LBox, AEv, ACapBytes);
 end;
 

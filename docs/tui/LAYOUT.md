@@ -78,6 +78,8 @@ TTuiLayout = record
   Composer: TRect;     { 输入区（容器内）；short/narrow = 单行无边框 }
   Workbench: TRect;    { 工作台容器外框（含边框）；narrow/short 为空 }
   Subview: TRect;      { 子视图内容区（切换条下方）；narrow/short 为空 }
+  Confirm: TRect;      { R-B33 权限操作台：docked 在 workbench 上方，
+                         无确认时为空矩形；narrow/short 贴 composer 上方 }
   Hint: TRect;         { workbench 提示行；narrow/short 为空 }
   PadL, PadR: Integer; { 留白诊断字段（narrow=0，其余=2）；换行宽度以 Scrollback.Width 为准 }
   Breakpoint: TTuiBreakpoint;   { bpNarrow/bpNormal/bpWide }
@@ -89,19 +91,23 @@ end;
 > `PadL/PadR` 去向（L6 书面保留）：诊断只写字段，渲染与换行不读（换行走 `Scrollback.Width`，净宽口径已在列预算内扣掉）；
 > 保留理由是门测点断 + 诊断可读，删除会丢 `narrow=0/余=2` 的可观测性。`MainX/SideX` 同理为诊断保留恒值/装配中间值。
 
-生成函数：`TuiLayout(W, H, SideWanted, InputLines=1, SubviewActive=True)
-→ TTuiLayout` / `TuiLayoutTree(W, H, SideWanted, TreeWanted, InputLines=1,
-SubviewActive=True) → TTuiLayout`（纯函数，无 IO、无状态）。`SubviewActive`
-为 False（composer 态）时子视图区 0 行，容器收成 5 行（R-B28）。
+生成函数：`TuiLayout(W, H, SideWanted, InputLines=1, SubviewActive=True,
+ConfirmLines=0) → TTuiLayout` / `TuiLayoutTree(W, H, SideWanted, TreeWanted,
+InputLines=1, SubviewActive=True, ConfirmLines=0) → TTuiLayout`（纯函数，
+无 IO、无状态）。`SubviewActive` 为 False（composer 态）时子视图区 0 行，
+容器收成 5 行（R-B28）；`ConfirmLines` > 0 时权限操作台先占高（按屏幕钳制），
+剩余高度给 scrollback。
 
 - 要点：
 - `Side` 只在 `可容纳（TuiTrySide 判定）且 SideWanted` 时非空。
-- 纵向和双模式：容器模式 `TopPad + Scrollback + Hint + Workbench = H`；
-  降级模式（narrow/short 无容器）`TopPad + Scrollback + Status + Composer = H`；
+- 纵向和双模式：容器模式 `TopPad + Scrollback + Hint + Confirm + Workbench = H`
+  （无确认时 `Confirm` 空）；降级模式（narrow/short 无容器）
+  `TopPad + Scrollback + Status + Confirm + Composer = H`；
   容器内自上而下 = 顶边 + 输入区 + 状态行 + 切换条 + 子视图区 + 底边
   （门测 `test_layout` 全尺寸扫描锁定）；子视图区 **0..M 行**：composer 态
   0 行（容器 5 行），slash/todo/plan/subagents 激活时 1..kSubviewMaxH 行
-  （R-B28 起按状态动态）。
+  （R-B28 起按状态动态）。`Confirm` 紧贴 `Workbench` 顶边，不覆盖消息区、
+  不压 composer（R-B33）。
 - `Breakpoint` 字段仅供诊断/测试（布局渲染只消费 rect；bpWide = 容纳判定成功，
   与 §2.1 语义一致）。
 - 不变量可全尺寸扫描断言（门测，§10 S9）。

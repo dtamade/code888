@@ -55,6 +55,8 @@ uses
   code888.tui.session.view.coord,
   code888.tui.session.view.confirm,
   code888.tui.session.view.frame,
+  code888.tui.session.confirm.prompt,
+  code888.tui.session.confirm.types,
   code888.tui.session.view.geom,
   code888.tui.session.view.panel,
   code888.tui.session.view.anim,
@@ -429,31 +431,90 @@ end;
 
 procedure TFrameCtl.ConfirmBox(ABuf: TBuffer; const ALayout: TSessionLayout;
   const AParams: TFrameParams);
-const
-  kMaxW = 56;
 var
   LG: TModalGeom;
+  LActions: TConfirmActionArray;
+  LLabels: array of string;
+  LScope, LText, LTitle, LRight: string;
+  LScopeRow, LBodyH, LTotal, I, LIdx, LBodyY: Integer;
+  LStyle: TStyle;
 begin
   if not AParams.FConfirm.Open then
     Exit;
-  { 外壳走 code888.tui.modal（标题 + [x] + 内容 + 动作；内容 2 行固定：
-    理由 + 动作/输入，快捷键提示只由 footer 画一份）。 }
-  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
-    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, kMaxW, 2, 2);
-  ModalRenderBox(ABuf, LG, SessionViewConfirmTitle(AParams.FConfirm.Tool),
-    AParams.FTheme);
-  SessionViewConfirmRows(ABuf, LG.X + 1, LG.Y + 3, LG.ContentW,
-    AParams.FConfirm.Tool, AParams.FConfirm.Reason, AParams.FConfirm.Feedback,
-    AParams.FConfirm.FeedbackMode, AParams.FTheme);
-  ModalRenderTrack(ABuf, LG, 2, 0, AParams.FTheme);
-  if AParams.FConfirm.FeedbackMode then
-    ModalRenderFooter(ABuf, LG, ' Enter=提交拒绝  Esc=直接拒绝 ', True, AParams.FTheme)
-  { P3-bptui：断点命中 footer 二选项词义（放行一次/阻断本次；
-    与标题/动作行同判据；chrome 行数不变）。 }
-  else if IsBreakpointHitTool(AParams.FConfirm.Tool) then
-    ModalRenderFooter(ABuf, LG, ' Enter=放行一次  Esc=阻断本次 ', True, AParams.FTheme)
+  if ALayout.Confirm.Height < 6 then
+    Exit;
+  { R-B33：docked 操作台复用模态解剖（标题/分隔/可滚正文/分隔/按钮），
+    但锚点是 workbench 上方，不是屏幕中心。 }
+  LScopeRow := 0;
+  if (AParams.FConfirm.Stage = csPermission) and
+     (ConfirmActionAt(AParams.FConfirm.Prompt, csPermission,
+       AParams.FConfirm.Selected) = caAllowAlways) then
+    LScopeRow := 1;
+  LG.X := ALayout.Confirm.X;
+  LG.Y := ALayout.Confirm.Y;
+  LG.BoxW := ALayout.Confirm.Width;
+  LG.BoxH := ALayout.Confirm.Height;
+  LG.ViewH := LG.BoxH - 6 - LScopeRow;
+  if LG.ViewH < 0 then
+    LG.ViewH := 0;
+  LTotal := 0;
+  if AParams.FConfirm.Stage = csPermission then
+    LTotal := System.Length(AParams.FConfirm.WrappedBody)
   else
-    ModalRenderFooter(ABuf, LG, ' Enter=批准  Esc=拒绝 ', True, AParams.FTheme);
+    LTotal := 1;
+  LG.NeedScroll := LTotal > LG.ViewH;
+  LG.ContentW := LG.BoxW - 2;
+  if LG.NeedScroll then
+    Dec(LG.ContentW);
+  if LG.ContentW < 0 then
+    LG.ContentW := 0;
+  if AParams.FConfirm.Stage = csAlways then
+    LTitle := ' 始终允许 · 本会话'
+  else if AParams.FConfirm.Stage = csReject then
+    LTitle := ' 拒绝 · ' + AParams.FConfirm.Tool
+  else
+    LTitle := SessionViewConfirmTitle(AParams.FConfirm.Tool);
+  LRight := ConfirmRiskText(AParams.FConfirm.Prompt.Risk);
+  ModalRenderBox(ABuf, LG, LTitle, AParams.FTheme, False, LRight);
+  { 正文：固定 chrome 之外全部可滚；每次填底再写，滚动无残影。 }
+  LBodyY := LG.Y + 3;
+  LStyle := StyleFgBg(AParams.FTheme.Popup.Title,
+    AParams.FTheme.Popup.Background);
+  for I := 0 to LG.ViewH - 1 do
+  begin
+    ABuf.FillRect(TRect.Make(LG.X + 1, LBodyY + I, LG.BoxW - 2, 1), ' ',
+      StyleBg(AParams.FTheme.Popup.Background));
+    LText := '';
+    if AParams.FConfirm.Stage = csPermission then
+    begin
+      LIdx := AParams.FConfirm.Scroll + I;
+      if (LIdx >= 0) and (LIdx < System.Length(AParams.FConfirm.WrappedBody)) then
+        LText := AParams.FConfirm.WrappedBody[LIdx];
+    end
+    else if AParams.FConfirm.Stage = csAlways then
+    begin
+      if I = 0 then
+        LText := '本会话 · ' + AParams.FConfirm.Prompt.Scope;
+    end
+    else if I = 0 then
+      LText := SessionViewConfirmInputText(AParams.FConfirm.Feedback);
+    if LText <> '' then
+      ABuf.SetString(LG.X + 1, LBodyY + I,
+        ClipToWidth(LText, LG.ContentW), LStyle);
+  end;
+  if LG.NeedScroll then
+    ModalRenderTrack(ABuf, LG, LTotal, AParams.FConfirm.Scroll,
+      AParams.FTheme);
+  LActions := ConfirmStageActions(AParams.FConfirm.Prompt,
+    AParams.FConfirm.Stage);
+  SetLength(LLabels, System.Length(LActions));
+  for I := 0 to System.Length(LActions) - 1 do
+    LLabels[I] := ConfirmActionLabel(LActions[I]);
+  LScope := '';
+  if LScopeRow = 1 then
+    LScope := '本会话 · ' + AParams.FConfirm.Prompt.Scope;
+  ModalRenderButtons(ABuf, LG, LLabels, AParams.FConfirm.Selected, LScope,
+    AParams.FTheme);
 end;
 
 function TFrameCtl.AnimFrame(const AClock: TSessionClock): QWord;

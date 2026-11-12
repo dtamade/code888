@@ -16664,3 +16664,13 @@
 - **验证**：`test_editor` **115/115**（格式化矩阵 + 作业真仓库 + 命令闭环 hint 含 `blame seed`/`L1`）；`test_editor_commands` **7/7**（18 项）；`test_git` **42/42**；`test-tui` 47 套件；`check-editor` 13 门；1m 12/12；`check-modules` edges=3247；计数 **3925**；docs/duplication 绿。
 - **负控**：`BlameLine` 行匹配 off-by-one → `line 1 attributed` 红；去命令分派 → `hint shows computing` 红；逐字节还原绿。
 - **未做**：多文件队列（T5.3 BLOCKED）、语义 diff/冲突三方、多 agent 串行；blame 显示为瞬时 hint（常驻页脚需状态条段位契约）。
+
+## R-B33 — 长期机制第 25 轮：权限操作台 docked 化 + 风险分级 / always 二次确认（2026-11-13 03:57–04:40）
+
+- 目标：按用户指定形态重做权限交互——通用模态解剖（标题/分隔/可滚正文/分隔/居中按钮），权限卡紧贴 composer 上方、焦点进入操作台，不居中、不压暗、不覆盖消息；风险分级、always 二次确认与本会话 scope、拒绝理由回传。
+- 四家对照：codex `bottom_pane/approval_overlay.rs`（bottom pane + session grant）、opencode `routes/session/permission.tsx`（permission/reject 两阶段 + always 独立视图）、grok-build `views/permission_view.rs`（Options/FollowupInput/PatternEdit 焦点 + session option）、deepseek-harness `ApprovalCard.tsx`（正文独立滚动、动作固定、Enter/Esc、IME 守卫）。借 docked/两阶段/session scope/滚动解剖；拒居中 modal、全屏 Portal、重复 `Reason:` 文案。超越点：三档风险（危险隐藏 always + 默认拒绝）+ always scope 预览 + 正文 8 行固定高。
+- 实现：`TTuiLayout.Confirm` docked rect（高度 6 chrome + ≤8 正文 + scope 行，钳制保底 1 行 scrollback；hint 上移、scrollback 缩短、composer 不动）；`session.confirm.types/prompt` 纯单源；`TSessionConfirmBox` 增 stage/selected/scroll/page/body；`ModalRenderBox` 可关 `[x]`/右文本 + `ModalRenderButtons`；三阶段键路（permission/reject/always）；危险级 `IsHighRiskCommand`；scope = Exec 前缀/路径/工具名，文案仅 `本会话 · <scope>`；reject 理由经 `deny`+理由回传；不画 `[y]/[n]/Enter=批准` 旧提示。
+- 真机根因两处：① `PumpAux/PumpTail` 每帧 `SetConfirmPending` 把 stage/selected/feedback 重置回 permission（真 tmux 中 `a`/`→` 刚切换就被下一帧吃掉；单测不走泵未暴露）→ 改为仅 `not LWas` 时装配；② 确认回调没有工具 input，卡片只有通用 reason、always 缺失 → `runtime.turn` 确认前 `SetConfirmInput`，`runtime.confirmctx` 线程内交接、桥 `PollConfirm` 3 参带出，`SetConfirmPending` 3 参装配；无 input 时 scope 回落工具名保 always 入口。
+- 门测：`test_tui_session` **253/0**、`test_layout` **15/0**、`test_loop` **136/0**（含新 confirm input 交接腿）；`check-modules` **PASS**（regen 后 edges=3269 / rows=3264）。
+- 真 tmux（120×40，隔离 HOME/workspace，mock provider）：卡片 docked 在 workbench 上方（`确认 · Exec` + `敏感`、命令正文、`拒绝 允许一次 始终允许`，composer 完整可见）；`→` 显示 `本会话 · git`；Enter 进 `始终允许 · 本会话`（取消/保存）；Esc 返回权限阶段；Enter 批准一次后工具执行并 `Done.`/Idle。1200 字符命令正文固定 8 行 + `█/│` 滚动条，PgDn 看到尾部且按钮不动。危险命令 `git config alias.zz '!rm -rf build'` 显示 `危险`、仅 `拒绝 允许一次`；Enter 进拒绝输入页，`no thanks` 后 events 落盘 `user denied: Exec (feedback: no thanks)`。
+- 观察项：项目级持久 always、`/permissions` 驾驶舱、鼠标点击按钮未做（v1 范围）；`runtime.confirmctx` 为线程内交接而非正式 `ConfirmAsk` 参数（12 处接口/桩扩参另刀）；项目层 denylist 仍未含 `tools.write_allowlist`/`tools.exec_allowlist`（沿用 R-B32 登记）。文档：`PLAN-realuse-round25.md`、ROADMAP §0、`docs/tui/CONTRACT.md`、`docs/tui/LAYOUT.md`；GEN 3925→**3927**（新增 2 条 T.Test）。`v0.1.0` tag 不动。

@@ -204,7 +204,10 @@ type
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
     { B3a：confirm 问询轮询（worker 阻塞中 → 主循环开模态应答）。
       True = 有待决问询（ATool/AReason 为展示文本） }
-    function PollConfirm(out ATool, AReason: string): Boolean;
+    function PollConfirm(out ATool, AReason: string): Boolean; overload;
+    { R-B33：带出待决工具 input。 }
+    function PollConfirm(out ATool, AReason, AInputJson: string): Boolean;
+      overload;
     { B3a：confirm 应答（主循环模态键 → worker 唤醒；无待决 = no-op）。
       B69：拒绝可附理由经 AFeedback 回传（''=无理由） }
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);

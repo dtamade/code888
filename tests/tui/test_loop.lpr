@@ -26,6 +26,7 @@ uses
   code888.config,
   code888.runtime.breakpoint,
   code888.runtime.jobs,
+  code888.runtime.confirmctx,
   code888.workspace.permission,
   code888.tui.foldpersist,
   code888.tui.editor.navstate,
@@ -2386,7 +2387,9 @@ type
     function PollSnapshot(out ASnap: TSessionSnapshot): Boolean;
     function PollStreamTail(out AThink, AText: string): TStreamPhase;
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
-    function PollConfirm(out ATool, AReason: string): Boolean;
+    function PollConfirm(out ATool, AReason: string): Boolean; overload;
+    function PollConfirm(out ATool, AReason, AInputJson: string): Boolean;
+      overload;
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
     procedure AnswerConfirmAlways;
     function ListRecent: TSessionMetaArray;
@@ -2710,7 +2713,16 @@ begin
 end;
 
 function TTestSnapPort.PollConfirm(out ATool, AReason: string): Boolean;
+var
+  LInput: string;
 begin
+  Result := PollConfirm(ATool, AReason, LInput);
+end;
+
+function TTestSnapPort.PollConfirm(out ATool, AReason,
+  AInputJson: string): Boolean;
+begin
+  AInputJson := '';
   if not ConfirmHas then
     Exit(False);
   ATool := ConfirmTool;
@@ -6608,6 +6620,18 @@ begin
   end;
 end;
 
+{ R-B33：确认展示上下文 = 线程内登记、取走即清空。 }
+procedure TestConfirmInputCtx;
+begin
+  CheckEqual('', TakeConfirmInput, 'empty by default');
+  SetConfirmInput('{"command":"git status"}');
+  CheckEqual('{"command":"git status"}', TakeConfirmInput, 'registered input');
+  CheckEqual('', TakeConfirmInput, 'take clears');
+  SetConfirmInput('first');
+  SetConfirmInput('second');
+  CheckEqual('second', TakeConfirmInput, 'set overwrites');
+end;
+
 begin
   GHome := TempDir('', 'code888-loop-');
   T := TTestSuite.Create('code888.tui.runtimeport');
@@ -6747,6 +6771,7 @@ begin
   T.Test('follow peer cancel (P2-37)', @TestFollowPeerCancel);
   T.Test('d uds loop link absent', @TestDUdsLoopLinkAbsent);
   T.Test('P2-167 fold warn hint edge (P2-167)', @TestLoopFoldWarnHint);
+  T.Test('confirm input handoff (R-B33)', @TestConfirmInputCtx);
   if not T.Run then
     Halt(1);
   if GetEnv('KEEP') <> '1' then

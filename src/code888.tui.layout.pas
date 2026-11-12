@@ -64,6 +64,8 @@ type
     Composer: TRect;     { 输入区（容器内）；short = 单行无边框 }
     Workbench: TRect;    { 工作台容器外框（含边框）；narrow/short 为空 }
     Subview: TRect;      { S20 子视图内容区（切换条下方）；narrow/short 为空 }
+    Confirm: TRect;      { R-B33 权限操作台：docked 在 workbench 上方；
+                           narrow/short 也可用（无 workbench 边框时贴 composer） }
     Hint: TRect;         { workbench 提示行；narrow/short 为空 }
     PadL, PadR: Integer; { 消息区左右留白（narrow=0，normal/wide=kPadNormal） }
     Breakpoint: TTuiBreakpoint;   { 诊断/测试用（bpWide = 容纳判定成功） }
@@ -113,12 +115,14 @@ function TuiSubviewLines(AHeight, AInputLines: Integer): Integer;
   InputLines 为容器内输入区行数（默认 1，可随多行输入增长） }
 function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
   AInputLines: Integer = 1;
-  ASubviewActive: Boolean = True): TTuiLayout;
+  ASubviewActive: Boolean = True;
+  AConfirmLines: Integer = 0): TTuiLayout;
 
 { 同上但右栏宽由调用方给定（ARailW=0 → 单列）。列预算收窄右栏后重算
   纵向轨走这条（主列宽变了，纵向分轨要跟着重算，断点判定仍按整宽）。 }
 function TuiLayoutRailW(AWidth, AHeight, ARailW,
-  AInputLines: Integer; ASubviewActive: Boolean = True): TTuiLayout;
+  AInputLines: Integer; ASubviewActive: Boolean = True;
+  AConfirmLines: Integer = 0): TTuiLayout;
 
 { 布局生成（含左树）：TreeWanted=False 或容纳失败时 Tree 为空矩；
   左树占主列左 32 列，主列区 rect（Scrollback/Status/Composer/Workbench/
@@ -127,7 +131,8 @@ function TuiLayoutRailW(AWidth, AHeight, ARailW,
   Tree 恒空。 }
 function TuiLayoutTree(AWidth, AHeight: Integer; ASideWanted, ATreeWanted: Boolean;
   AInputLines: Integer = 1;
-  ASubviewActive: Boolean = True): TTuiLayout;
+  ASubviewActive: Boolean = True;
+  AConfirmLines: Integer = 0): TTuiLayout;
 
 { L5 宽高分流判据（纯函数，布局层无状态）：变宽才需重算 wrap + 重钉锚点，
   仅变高保持偏移不重排。状态仍在调用方 model/viewport，本函数只给判据。 }
@@ -234,10 +239,11 @@ begin
 end;
 
 function TuiLayoutRailW(AWidth, AHeight, ARailW,
-  AInputLines: Integer; ASubviewActive: Boolean): TTuiLayout;
+  AInputLines: Integer; ASubviewActive: Boolean;
+  AConfirmLines: Integer): TTuiLayout;
 var
   BottomH, MainW: Integer;
-  LInput, LWBH, LSubH: Integer;
+  LInput, LWBH, LSubH, LConfirm, LMaxConfirm: Integer;
 begin
   Result := Default(TTuiLayout);
 
@@ -260,11 +266,21 @@ begin
   if Result.HeightClass = hcTall then
     Result.TopPad := 1;
 
+  { R-B33：确认操作台先占高（clamp 到屏幕内，保底 1 行 scrollback）。 }
+  LConfirm := AConfirmLines;
+  if LConfirm < 0 then
+    LConfirm := 0;
+  LMaxConfirm := AHeight - kShortMergedH - 1;
+  if LMaxConfirm < 0 then
+    LMaxConfirm := 0;
+  if LConfirm > LMaxConfirm then
+    LConfirm := LMaxConfirm;
+
   { 底部栈：short = 合并 1 行；否则 Workbench 容器（动态高）+ Hint }
   if Result.HeightClass = hcShort then
-    BottomH := kShortMergedH
+    BottomH := kShortMergedH + LConfirm
   else if Result.Breakpoint = bpNarrow then
-    BottomH := kShortMergedH
+    BottomH := kShortMergedH + LConfirm
   else
   begin
     LInput := TuiWorkbenchInputLines(AHeight, AInputLines);
@@ -275,10 +291,15 @@ begin
     if ASubviewActive then
       LSubH := TuiSubviewLines(AHeight, LInput);
     LWBH := LInput + kWorkbenchFrames + kTabbarH + LSubH;
+    LMaxConfirm := AHeight - LWBH - kHintH - 1;
+    if LMaxConfirm < 0 then
+      LMaxConfirm := 0;
+    if LConfirm > LMaxConfirm then
+      LConfirm := LMaxConfirm;
     if Result.Breakpoint <> bpNarrow then
-      BottomH := LWBH + kHintH
+      BottomH := LWBH + kHintH + LConfirm
     else
-      BottomH := LWBH;
+      BottomH := LWBH + LConfirm;
   end;
 
   { 消息区左右留白 }
@@ -308,13 +329,21 @@ begin
   { 纵向分轨（自底向上） }
   case Result.HeightClass of
     hcShort:
-      Result.Composer := TRect.Make(0, AHeight - 1, MainW, 1);
+      begin
+        Result.Composer := TRect.Make(0, AHeight - 1, MainW, 1);
+        if LConfirm > 0 then
+          Result.Confirm := TRect.Make(0, AHeight - 1 - LConfirm, MainW,
+            LConfirm);
+      end;
     hcNormal, hcTall:
     begin
       if Result.Breakpoint = bpNarrow then
       begin
         { narrow：无边框单行输入 }
         Result.Composer := TRect.Make(0, AHeight - 1, MainW, 1);
+        if LConfirm > 0 then
+          Result.Confirm := TRect.Make(0, AHeight - 1 - LConfirm, MainW,
+            LConfirm);
       end
       else
       begin
@@ -326,7 +355,11 @@ begin
         Result.Status := TRect.Make(0, AHeight - LSubH - kTabbarH -
           kStatusH - 1, MainW, kStatusH);
         Result.Subview := TRect.Make(0, AHeight - LSubH - 1, MainW, LSubH);
-        Result.Hint := TRect.Make(0, AHeight - LWBH - kHintH, MainW, kHintH);
+        if LConfirm > 0 then
+          Result.Confirm := TRect.Make(0, AHeight - LWBH - LConfirm, MainW,
+            LConfirm);
+        Result.Hint := TRect.Make(0, AHeight - LWBH - LConfirm - kHintH,
+          MainW, kHintH);
       end;
     end;
   end;
@@ -336,7 +369,8 @@ begin
 end;
 
 function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
-  AInputLines: Integer; ASubviewActive: Boolean): TTuiLayout;
+  AInputLines: Integer; ASubviewActive: Boolean;
+  AConfirmLines: Integer): TTuiLayout;
 var
   LRailW: Integer;
 begin
@@ -344,7 +378,7 @@ begin
   if ASideWanted then
     LRailW := TuiSideRailW(AWidth);
   Result := TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines,
-    ASubviewActive);
+    ASubviewActive, AConfirmLines);
 end;
 
 { 主列区 rect 右移并收窄 kTreeW（仅 Width>0 时；空矩保持空，不挤压） }
@@ -355,7 +389,8 @@ begin
 end;
 
 function TuiLayoutTree(AWidth, AHeight: Integer; ASideWanted, ATreeWanted: Boolean;
-  AInputLines: Integer; ASubviewActive: Boolean): TTuiLayout;
+  AInputLines: Integer; ASubviewActive: Boolean;
+  AConfirmLines: Integer): TTuiLayout;
 var
   Bud: TColumnBudget;
   LRailW: Integer;
@@ -367,12 +402,12 @@ begin
   begin
     LRailW := Bud.SideW;
     Exit(TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines,
-      ASubviewActive));
+      ASubviewActive, AConfirmLines));
   end;
   { 三列同开：右栏可能比单列时窄（141-160 区间收窄换树），纵向轨跟着重算 }
   LRailW := Bud.SideW;
   Result := TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines,
-    ASubviewActive);
+    ASubviewActive, AConfirmLines);
   Result.Tree := TRect.Make(0, Result.Scrollback.Top, Bud.TreeW,
     Result.Scrollback.Height);
   TuiShiftMain(Result.Scrollback);
@@ -380,6 +415,7 @@ begin
   TuiShiftMain(Result.Composer);
   TuiShiftMain(Result.Workbench);
   TuiShiftMain(Result.Subview);
+  TuiShiftMain(Result.Confirm);
   TuiShiftMain(Result.Hint);
 end;
 

@@ -16,6 +16,9 @@ unit code888.tui.session.state;
 interface
 
 uses
+  code888.tui.session.confirm.types,
+
+  nextpas.core.base,
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.text.builder,
@@ -396,6 +399,16 @@ type
     Reason: string;
     FeedbackMode: Boolean;
     Feedback: string;
+    { R-B33：docked 操作台展示态。Prompt/正文由会话在 SetConfirmPending
+      时构建；Stage/Selected/Scroll 是纯 UI 态。 }
+    Prompt: TConfirmPrompt;
+    Stage: TConfirmStage;
+    Selected: Integer;
+    Scroll: Integer;
+    ScrollMax: Integer;
+    PageLines: Integer;
+    BodyW: Integer;
+    WrappedBody: TStringArray;
   end;
 
 { 展示装配初值（关；串空）。 }
@@ -407,6 +420,21 @@ procedure SessionConfirmBoxPend(var ABox: TSessionConfirmBox;
 procedure SessionConfirmBoxAnswer(var ABox: TSessionConfirmBox);
 { 进理由态（开理由输入 + 理由串清零）。 }
 procedure SessionConfirmBoxEnterFeedback(var ABox: TSessionConfirmBox);
+{ R-B33：进入 always 二次确认阶段（默认选中“保存”）。 }
+procedure SessionConfirmBoxEnterAlways(var ABox: TSessionConfirmBox);
+{ 回到权限阶段（取消/返回；默认选中项按风险重算）。 }
+procedure SessionConfirmBoxBackToPermission(var ABox: TSessionConfirmBox);
+{ 当前阶段按钮移动（钳制不回绕？操作台用不回绕，Keep 简单）。 }
+procedure SessionConfirmBoxMove(var ABox: TSessionConfirmBox;
+  ADelta: Integer);
+{ 正文滚动（clamp 0..ScrollMax）。 }
+procedure SessionConfirmBoxScroll(var ABox: TSessionConfirmBox;
+  ADelta: Integer);
+{ 分页行数（PgUp/PgDn 步长；渲染可见正文行）。 }
+procedure SessionConfirmBoxSetPageLines(var ABox: TSessionConfirmBox;
+  APage: Integer);
+procedure SessionConfirmBoxSetScrollMax(var ABox: TSessionConfirmBox;
+  AMax: Integer);
 { 理由字符累积（调用方已守卫 cap；串拼接）。 }
 procedure SessionConfirmBoxAppend(var ABox: TSessionConfirmBox;
   const AChar: string);
@@ -1167,28 +1195,105 @@ begin
   ABox.Reason := '';
   ABox.FeedbackMode := False;
   ABox.Feedback := '';
+  ABox.Prompt := Default(TConfirmPrompt);
+  ABox.Stage := csPermission;
+  ABox.Selected := 0;
+  ABox.Scroll := 0;
+  ABox.ScrollMax := 0;
+  ABox.PageLines := 1;
+  ABox.BodyW := 0;
+  ABox.WrappedBody := nil;
 end;
 
 procedure SessionConfirmBoxPend(var ABox: TSessionConfirmBox;
   const ATool, AReason: string);
 begin
+  SessionConfirmBoxInit(ABox);
   ABox.Open := True;
   ABox.Tool := ATool;
   ABox.Reason := AReason;
-  ABox.FeedbackMode := False;
-  ABox.Feedback := '';
 end;
 
 procedure SessionConfirmBoxAnswer(var ABox: TSessionConfirmBox);
 begin
   ABox.Open := False;
   ABox.FeedbackMode := False;
+  ABox.Stage := csPermission;
+  ABox.Scroll := 0;
 end;
 
 procedure SessionConfirmBoxEnterFeedback(var ABox: TSessionConfirmBox);
 begin
+  ABox.Stage := csReject;
+  ABox.Selected := ConfirmDefaultSelected(ABox.Prompt, csReject);
   ABox.FeedbackMode := True;
   ABox.Feedback := '';
+  ABox.Scroll := 0;
+end;
+
+procedure SessionConfirmBoxEnterAlways(var ABox: TSessionConfirmBox);
+begin
+  ABox.Stage := csAlways;
+  ABox.Selected := ConfirmDefaultSelected(ABox.Prompt, csAlways);
+  ABox.FeedbackMode := False;
+  ABox.Scroll := 0;
+end;
+
+procedure SessionConfirmBoxBackToPermission(var ABox: TSessionConfirmBox);
+begin
+  ABox.Stage := csPermission;
+  ABox.Selected := ConfirmDefaultSelected(ABox.Prompt, csPermission);
+  ABox.FeedbackMode := False;
+  ABox.Feedback := '';
+  ABox.Scroll := 0;
+end;
+
+procedure SessionConfirmBoxMove(var ABox: TSessionConfirmBox;
+  ADelta: Integer);
+var
+  A: TConfirmActionArray;
+  N: Integer;
+begin
+  A := ConfirmStageActions(ABox.Prompt, ABox.Stage);
+  N := System.Length(A);
+  if N <= 0 then
+  begin
+    ABox.Selected := 0;
+    Exit;
+  end;
+  Inc(ABox.Selected, ADelta);
+  if ABox.Selected < 0 then
+    ABox.Selected := 0
+  else if ABox.Selected >= N then
+    ABox.Selected := N - 1;
+end;
+
+procedure SessionConfirmBoxScroll(var ABox: TSessionConfirmBox;
+  ADelta: Integer);
+begin
+  Inc(ABox.Scroll, ADelta);
+  if ABox.Scroll < 0 then
+    ABox.Scroll := 0
+  else if ABox.Scroll > ABox.ScrollMax then
+    ABox.Scroll := ABox.ScrollMax;
+end;
+
+procedure SessionConfirmBoxSetScrollMax(var ABox: TSessionConfirmBox;
+  AMax: Integer);
+begin
+  if AMax < 0 then
+    AMax := 0;
+  ABox.ScrollMax := AMax;
+  if ABox.Scroll > AMax then
+    ABox.Scroll := AMax;
+end;
+
+procedure SessionConfirmBoxSetPageLines(var ABox: TSessionConfirmBox;
+  APage: Integer);
+begin
+  if APage < 1 then
+    APage := 1;
+  ABox.PageLines := APage;
 end;
 
 procedure SessionConfirmBoxAppend(var ABox: TSessionConfirmBox;

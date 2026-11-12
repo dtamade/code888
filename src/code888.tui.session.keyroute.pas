@@ -52,6 +52,8 @@ unit code888.tui.session.keyroute;
 interface
 
 uses
+  code888.tui.session.confirm.types,
+
   nextpas.core.base,
   nextpas.core.tui.base,
   nextpas.core.tui.event,
@@ -749,6 +751,84 @@ begin
       end;
     ckoDeny:
       Exit(SessionInputEmitConfirmAnswer(PConfirm^, False, AEffects));
+    ckoSelectPrev:
+      begin
+        SessionConfirmBoxMove(PConfirm^, -1);
+        Exit(0);
+      end;
+    ckoSelectNext:
+      begin
+        SessionConfirmBoxMove(PConfirm^, 1);
+        Exit(0);
+      end;
+    ckoScrollUp:
+      begin
+        SessionConfirmBoxScroll(PConfirm^, -1);
+        Exit(0);
+      end;
+    ckoScrollDown:
+      begin
+        SessionConfirmBoxScroll(PConfirm^, 1);
+        Exit(0);
+      end;
+    ckoPageUp:
+      begin
+        SessionConfirmBoxScroll(PConfirm^, -PConfirm^.PageLines);
+        Exit(0);
+      end;
+    ckoPageDown:
+      begin
+        SessionConfirmBoxScroll(PConfirm^, PConfirm^.PageLines);
+        Exit(0);
+      end;
+    ckoActivate:
+      case ConfirmActionAt(PConfirm^.Prompt, PConfirm^.Stage,
+        PConfirm^.Selected) of
+        caReject:
+          begin
+            SessionConfirmBoxEnterFeedback(PConfirm^);
+            Exit(0);
+          end;
+        caAllowOnce, caBreakAllow:
+          Exit(SessionInputEmitConfirmAnswer(PConfirm^, True, AEffects));
+        caAllowAlways:
+          begin
+            SessionConfirmBoxEnterAlways(PConfirm^);
+            Exit(0);
+          end;
+        caBreakBlock:
+          Exit(SessionInputEmitConfirmAnswer(PConfirm^, False, AEffects));
+        caSave:
+          Exit(SessionInputEmitConfirmAnswerAlways(PConfirm^, AEffects));
+        caCancel, caBack:
+          begin
+            SessionConfirmBoxBackToPermission(PConfirm^);
+            Exit(0);
+          end;
+        caSendDeny:
+          Exit(SessionInputSubmitConfirmDeny(PConfirm^, kConfirmFeedbackMax,
+            AEffects));
+      end;
+    ckoEnterAlways:
+      begin
+        SessionConfirmBoxEnterAlways(PConfirm^);
+        Exit(0);
+      end;
+    ckoAlwaysSave:
+      Exit(SessionInputEmitConfirmAnswerAlways(PConfirm^, AEffects));
+    ckoAlwaysCancel:
+      begin
+        SessionConfirmBoxBackToPermission(PConfirm^);
+        Exit(0);
+      end;
+    ckoRejectSubmit:
+      Exit(SessionInputSubmitConfirmDeny(PConfirm^, kConfirmFeedbackMax,
+        AEffects));
+    ckoRejectBack:
+      begin
+        SessionConfirmBoxBackToPermission(PConfirm^);
+        Exit(0);
+      end;
     ckoIgnore:
       Exit(0);
   end;

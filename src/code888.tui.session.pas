@@ -43,6 +43,8 @@ uses
   code888.tui.slash,
   { T4.5：命令面板/帮助纯层（活动集/过滤/跟随/帮助行）+ 绘制叶。 }
   code888.tui.session.commands,
+  code888.tui.session.confirm.prompt,
+  code888.tui.session.confirm.types,
   code888.tui.session.view.commands,
   code888.tui.render,
   { 分层：会话类型一律经 session 门面（含 migration 类型/枚举重导出，
@@ -972,7 +974,8 @@ type
     function ClickFoldedCb(const AId: string): Boolean;
     procedure RenderModal(ABuf: TBuffer; const ALayout: TSessionLayout);
     { B3a confirm 模态：loop 经桥 PollConfirm 注入待决问询（开模态/换文本） }
-    procedure SetConfirmPending(const ATool, AReason: string);
+    procedure SetConfirmPending(const ATool, AReason: string;
+      const AInputJson: string = '');
     function ConfirmOpen: Boolean;
     function ConfirmTool: string;
     function ConfirmReason: string;
@@ -4248,9 +4251,39 @@ begin
   FFrameCtl.ConfirmBox(ABuf, ALayout, FrameParams);
 end;
 
-procedure TuiSession.SetConfirmPending(const ATool, AReason: string);
+{ R-B33：从最近一条工具调用取待决 input（同代快照；找不到 ''）。 }
+function PendingToolInputOf(const AMsgs: array of TMessage;
+  const ATool: string): string;
+var
+  LM, LP: Integer;
+begin
+  Result := '';
+  if ATool = '' then
+    Exit;
+  for LM := System.High(AMsgs) downto 0 do
+    for LP := System.High(AMsgs[LM].Parts) downto 0 do
+      if (AMsgs[LM].Parts[LP].Kind = pkToolUse) and
+         (AMsgs[LM].Parts[LP].ToolUse.Name = ATool) then
+        Exit(string(AMsgs[LM].Parts[LP].ToolUse.Input));
+end;
+
+procedure TuiSession.SetConfirmPending(const ATool, AReason: string;
+  const AInputJson: string);
+var
+  LPrompt: TConfirmPrompt;
+  LInput: string;
 begin
   SessionConfirmBoxPend(FConfirm, ATool, AReason);
+  LInput := AInputJson;
+  if LInput = '' then
+    LInput := PendingToolInputOf(FMsgs, ATool);
+  LPrompt := BuildConfirmPrompt(ATool, AReason, LInput);
+  FConfirm.Prompt := LPrompt;
+  FConfirm.Selected := ConfirmDefaultSelected(LPrompt, csPermission);
+  FConfirm.WrappedBody := nil;
+  FConfirm.BodyW := 0;
+  FConfirm.ScrollMax := 0;
+  FConfirm.Scroll := 0;
 end;
 
 function TuiSession.ConfirmOpen: Boolean;
@@ -4453,6 +4486,75 @@ end;
 procedure TuiSession.Render(ABuf: TBuffer);
 var
   LWChanged, LHChanged: Boolean;
+  Lay0, Lay: TTuiLayout;
+  LBodyTotal, LBodyH, LScopeRow, LInnerW, LConfirmH: Integer;
+
+  { R-B33：操作台高度 = 6 chrome + 可见正文 + （选中“始终允许”时）1 行
+    scope。正文按主列内宽换行；最多 8 行；布局再按屏幕钳制。 }
+  function ConfirmLines: Integer;
+  var
+    LInput: string;
+    LPrompt: TConfirmPrompt;
+    LActs: Integer;
+  begin
+    Result := 0;
+    if not FConfirm.Open then
+      Exit;
+    { 确认先于快照到达：首帧 Prompt 可能只有通用 reason；快照追上来后
+      重建一次（保留 stage/selected，仅补 detail/scope/allowAlways）。 }
+    if FConfirm.Prompt.Detail = '' then
+    begin
+      LInput := PendingToolInputOf(FMsgs, FConfirm.Tool);
+      if LInput <> '' then
+      begin
+        LPrompt := BuildConfirmPrompt(FConfirm.Tool, FConfirm.Reason, LInput);
+        FConfirm.Prompt := LPrompt;
+        LActs := System.Length(ConfirmStageActions(LPrompt, FConfirm.Stage));
+        if FConfirm.Selected >= LActs then
+          FConfirm.Selected := ConfirmDefaultSelected(LPrompt, FConfirm.Stage);
+        FConfirm.BodyW := 0;
+      end;
+    end;
+    Lay0 := TuiLayoutTree(ABuf.Width, ABuf.Height, FState.PanelsVisible,
+      True, FEditor.LineCount, FState.Subview <> svComposer, 0);
+    LInnerW := Lay0.Scrollback.Width - 3;
+    if LInnerW < 1 then
+      LInnerW := 1;
+    if FConfirm.BodyW <> LInnerW then
+    begin
+      FConfirm.WrappedBody := WrapPromptBody(FConfirm.Prompt.Body, LInnerW);
+      FConfirm.BodyW := LInnerW;
+    end;
+    LBodyTotal := System.Length(FConfirm.WrappedBody);
+    if FConfirm.Stage = csPermission then
+      LBodyH := LBodyTotal
+    else
+      LBodyH := 1;
+    if LBodyH > 8 then
+      LBodyH := 8;
+    if LBodyH < 1 then
+      LBodyH := 1;
+    LScopeRow := 0;
+    if (FConfirm.Stage = csPermission) and
+       (ConfirmActionAt(FConfirm.Prompt, csPermission,
+         FConfirm.Selected) = caAllowAlways) then
+      LScopeRow := 1;
+    Result := 6 + LBodyH + LScopeRow;
+    Lay := TuiLayoutTree(ABuf.Width, ABuf.Height, FState.PanelsVisible,
+      True, FEditor.LineCount, FState.Subview <> svComposer, Result);
+    if Lay.Confirm.Height <= 0 then
+    begin
+      Result := 0;
+      Exit;
+    end;
+    Result := Lay.Confirm.Height;
+    LBodyH := Result - 6 - LScopeRow;
+    if LBodyH < 1 then
+      LBodyH := 1;
+    SessionConfirmBoxSetScrollMax(FConfirm, LBodyTotal - LBodyH);
+    SessionConfirmBoxSetPageLines(FConfirm, LBodyH);
+  end;
+
 begin
   { 帧装配单源见 session.view（FrameRender 纯装配；布局+落账+段顺序，
     段绘制经六回调注入：nav/viewport/tree/scroll/panels/overlays）。
@@ -4467,8 +4569,9 @@ begin
     SessionFollowInvalidate(FFollow);
   FLastFrameW := ABuf.Width;
   FLastFrameH := ABuf.Height;
+  LConfirmH := ConfirmLines;
   SessionViewFrameRender(ABuf, ABuf.Width, ABuf.Height, FState.PanelsVisible,
-    True, FEditor.LineCount, FState.Subview <> svComposer,
+    True, FEditor.LineCount, FState.Subview <> svComposer, LConfirmH,
     FViewport, FPointerCtl.ScrollStateP^, FModel,
     FRenderer, FUnseen,
     FState.View, FFollow, @FrameNavCb, @FrameViewportCb, @FrameTreeCb,

@@ -851,6 +851,7 @@ code888.runtime.turn	code888.protocol.types	baseline	-
 code888.runtime.turn	code888.provider	baseline	-
 code888.runtime.turn	code888.runtime.breakpoint	baseline	-
 code888.runtime.turn	code888.runtime.budget	baseline	-
+code888.runtime.turn	code888.runtime.confirmctx	baseline	-
 code888.runtime.turn	code888.runtime.jobs	baseline	-
 code888.runtime.turn	code888.runtime.journal	baseline	-
 code888.runtime.turn	code888.runtime.pool	baseline	-
@@ -2277,6 +2278,7 @@ code888.tui.runtimeport	code888.protocol	baseline	-
 code888.tui.runtimeport	code888.provider.model	baseline	-
 code888.tui.runtimeport	code888.runtime	baseline	-
 code888.tui.runtimeport	code888.runtime.breakpoint	baseline	-
+code888.tui.runtimeport	code888.runtime.confirmctx	baseline	-
 code888.tui.runtimeport	code888.runtime.jobs	baseline	-
 code888.tui.runtimeport	code888.runtime.ops	baseline	-
 code888.tui.runtimeport	code888.runtime.workflow	baseline	-
@@ -2434,6 +2436,8 @@ code888.tui.session	code888.tui.session.clipop	baseline	-
 code888.tui.session	code888.tui.session.commands	baseline	-
 code888.tui.session	code888.tui.session.completion	baseline	-
 code888.tui.session	code888.tui.session.composer	baseline	-
+code888.tui.session	code888.tui.session.confirm.prompt	baseline	-
+code888.tui.session	code888.tui.session.confirm.types	baseline	-
 code888.tui.session	code888.tui.session.derive	baseline	-
 code888.tui.session	code888.tui.session.editor	baseline	-
 code888.tui.session	code888.tui.session.escarm	baseline	-
@@ -2531,6 +2535,18 @@ code888.tui.session.composer	nextpas.core.tui.base	baseline	-
 code888.tui.session.composer	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.composer	nextpas.core.tui.cell	baseline	-
 code888.tui.session.composer	nextpas.core.tui.widget.input_editor	baseline	-
+code888.tui.session.confirm.prompt	code888.protocol	baseline	-
+code888.tui.session.confirm.prompt	code888.tools.base	baseline	-
+code888.tui.session.confirm.prompt	code888.tools.exec	baseline	-
+code888.tui.session.confirm.prompt	code888.tools.fetch	baseline	-
+code888.tui.session.confirm.prompt	code888.tui.scrollback.layout	baseline	-
+code888.tui.session.confirm.prompt	code888.tui.session.confirm.types	baseline	-
+code888.tui.session.confirm.prompt	code888.workspace.permission	baseline	-
+code888.tui.session.confirm.prompt	nextpas.core.base	baseline	-
+code888.tui.session.confirm.prompt	nextpas.core.json	baseline	-
+code888.tui.session.confirm.prompt	nextpas.core.json.types	baseline	-
+code888.tui.session.confirm.prompt	nextpas.core.json.value	baseline	-
+code888.tui.session.confirm.types	nextpas.core.base	baseline	-
 code888.tui.session.derive	code888.protocol	baseline	-
 code888.tui.session.derive	code888.runtime.breakpoint	baseline	-
 code888.tui.session.derive	code888.session	baseline	-
@@ -2635,6 +2651,8 @@ code888.tui.session.frame	code888.tui.scrollback.model	baseline	-
 code888.tui.session.frame	code888.tui.scrollback.types	baseline	-
 code888.tui.session.frame	code888.tui.selection	baseline	-
 code888.tui.session.frame	code888.tui.session.composer	baseline	-
+code888.tui.session.frame	code888.tui.session.confirm.prompt	baseline	-
+code888.tui.session.frame	code888.tui.session.confirm.types	baseline	-
 code888.tui.session.frame	code888.tui.session.escarm	baseline	-
 code888.tui.session.frame	code888.tui.session.state	baseline	-
 code888.tui.session.frame	code888.tui.session.subviews	baseline	-
@@ -2658,6 +2676,7 @@ code888.tui.session.input	code888.protocol.types	baseline	-
 code888.tui.session.input	code888.tui.app	baseline	-
 code888.tui.session.input	code888.tui.port	baseline	-
 code888.tui.session.input	code888.tui.review	baseline	-
+code888.tui.session.input	code888.tui.session.confirm.types	baseline	-
 code888.tui.session.input	code888.tui.session.state	baseline	-
 code888.tui.session.input	code888.tui.sessiontree	baseline	-
 code888.tui.session.input	code888.tui.slash	baseline	-
@@ -2672,6 +2691,7 @@ code888.tui.session.keyroute	code888.tui.selection	baseline	-
 code888.tui.session.keyroute	code888.tui.session.commands	baseline	-
 code888.tui.session.keyroute	code888.tui.session.completion	baseline	-
 code888.tui.session.keyroute	code888.tui.session.composer	baseline	-
+code888.tui.session.keyroute	code888.tui.session.confirm.types	baseline	-
 code888.tui.session.keyroute	code888.tui.session.escarm	baseline	-
 code888.tui.session.keyroute	code888.tui.session.export	baseline	-
 code888.tui.session.keyroute	code888.tui.session.input	baseline	-
@@ -2836,8 +2856,10 @@ code888.tui.session.state	code888.session.core	baseline	-
 code888.tui.session.state	code888.tui.app	baseline	-
 code888.tui.session.state	code888.tui.app.status	baseline	-
 code888.tui.session.state	code888.tui.scrollback.types	baseline	-
+code888.tui.session.state	code888.tui.session.confirm.types	baseline	-
 code888.tui.session.state	code888.tui.session.view.seam	baseline	-
 code888.tui.session.state	code888.tui.tree.nav	baseline	-
+code888.tui.session.state	nextpas.core.base	baseline	-
 code888.tui.session.state	nextpas.core.text.builder	baseline	-
 code888.tui.session.state	nextpas.core.text.conv	baseline	-
 code888.tui.session.state	nextpas.core.tui.base	baseline	-

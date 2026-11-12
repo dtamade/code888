@@ -154,7 +154,9 @@ type
     function PollSnapshot(out Snap: TSessionSnapshot): Boolean;
     function PollStreamTail(out AThink, AText: string): TStreamPhase;
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
-    function PollConfirm(out ATool, AReason: string): Boolean;
+    function PollConfirm(out ATool, AReason: string): Boolean; overload;
+    function PollConfirm(out ATool, AReason, AInputJson: string): Boolean;
+      overload;
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
     { F-F：always 批准应答（批准 + Always 置位语义；桩面记一笔批准，
       与 TRuntimeBridge.AnswerConfirmAlways 同形，旧 IRuntimePort 组合口径） }
@@ -322,9 +324,18 @@ begin
 end;
 
 function TFakeRuntimePort.PollConfirm(out ATool, AReason: string): Boolean;
+var
+  LInput: string;
+begin
+  Result := PollConfirm(ATool, AReason, LInput);
+end;
+
+function TFakeRuntimePort.PollConfirm(out ATool, AReason,
+  AInputJson: string): Boolean;
 begin
   ATool := FakeConfirmTool;
   AReason := FakeConfirmReason;
+  AInputJson := '';
   Result := FakeConfirmPending;
 end;
 

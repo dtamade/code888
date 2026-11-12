@@ -59,6 +59,7 @@ type
     Feedback: string;
     Tool: string;
     Reason: string;
+    InputJson: string;
     Always: Boolean;
   end;
 
@@ -123,14 +124,15 @@ procedure StreamTailRead(const S: TStreamTail; out AThink, AText: string;
   out APhase: TStreamPhase);
 
 { confirm：无待决即建单并报 True；重入 False }
-function ConfirmBegin(var C: TConfirmBox; const ATool, AReason: string): Boolean;
+function ConfirmBegin(var C: TConfirmBox; const ATool, AReason,
+  AInputJson: string): Boolean;
 { confirm：有待决即解决并报 True；无待决 False（no-op）。
   F-F：AAlways 仅批准有效（缺省 False，旧二元调用点零改仍编）。 }
 function ConfirmResolve(var C: TConfirmBox; AApproved: Boolean;
   const AFeedback: string; AAlways: Boolean = False): Boolean;
 { confirm：拷贝展示文本 + 待决态（调用方已持锁） }
-procedure ConfirmPollCopy(const C: TConfirmBox; out ATool, AReason: string;
-  out APending: Boolean); inline;
+procedure ConfirmPollCopy(const C: TConfirmBox; out ATool, AReason,
+  AInputJson: string; out APending: Boolean); inline;
 { confirm：取回答面（AskConfirm 唤醒路径；调用方已持锁；
   F-F always 通道直出，旧二元取口保留）。 }
 procedure ConfirmTakeAnswer(const C: TConfirmBox; out AApproved: Boolean;
@@ -397,7 +399,8 @@ begin
   APhase := S.Phase;
 end;
 
-function ConfirmBegin(var C: TConfirmBox; const ATool, AReason: string): Boolean;
+function ConfirmBegin(var C: TConfirmBox; const ATool, AReason,
+  AInputJson: string): Boolean;
 begin
   if C.Pending then
     Exit(False);
@@ -408,6 +411,7 @@ begin
   C.Always := False;
   C.Tool := ATool;
   C.Reason := AReason;
+  C.InputJson := AInputJson;
   Result := True;
 end;
 
@@ -434,12 +438,13 @@ begin
   Result := True;
 end;
 
-procedure ConfirmPollCopy(const C: TConfirmBox; out ATool, AReason: string;
-  out APending: Boolean); inline;
+procedure ConfirmPollCopy(const C: TConfirmBox; out ATool, AReason,
+  AInputJson: string; out APending: Boolean); inline;
 begin
   APending := C.Pending;
   ATool := C.Tool;
   AReason := C.Reason;
+  AInputJson := C.InputJson;
 end;
 
 procedure ConfirmTakeAnswer(const C: TConfirmBox; out AApproved: Boolean;

@@ -225,7 +225,10 @@ type
     { S33b：优化结果轮询（UI 线程；有结果 → 换出并标已读） }
     function PollOptimizeResult(out AText: string; out AOk: Boolean): Boolean;
     { B3a：confirm 问询轮询（UI 线程；True = worker 阻塞待应答） }
-    function PollConfirm(out ATool, AReason: string): Boolean;
+    function PollConfirm(out ATool, AReason: string): Boolean; overload;
+    { R-B33：确认同时带出待决工具 input（操作台展示命令/路径/scope）。 }
+    function PollConfirm(out ATool, AReason, AInputJson: string): Boolean;
+      overload;
     { B3a：confirm 应答（UI 线程；唤醒 worker；无待决 no-op）。
       B69：拒绝可附理由经 AFeedback 回传（''=无理由） }
     procedure AnswerConfirm(AApproved: Boolean; const AFeedback: string);
@@ -407,6 +410,8 @@ function TuiEditorGitBlameLine(const APath: string; ALine: Integer;
 implementation
 
 uses
+  code888.runtime.confirmctx,
+
   { 体-only 依赖收敛于此（接口仅门面 + 端口）：
     TUI 仅经 runtime 命令/快照面 + session 门面装配（registry）；
     配置/装配/对比/优化一律经 runtime 门面，迁移经 session 门面，
@@ -2310,17 +2315,46 @@ end;
   二元取舍：codex 三档 approve/edit/deny、grok 全键盘三键超出既有
   TConfirmCallback 二元契约，取 y/n 二元（opencode 二元同构）；
   F-F always 由模态键经 AnswerConfirmAlways（见下）置位，不动二元主路。 }
+function PendingToolInputOf(const AMsgs: array of TMessage;
+  const ATool: string): string;
+var
+  LM, LP: Integer;
+begin
+  Result := '';
+  if ATool = '' then
+    Exit;
+  for LM := System.High(AMsgs) downto 0 do
+    for LP := System.High(AMsgs[LM].Parts) downto 0 do
+      if (AMsgs[LM].Parts[LP].Kind = pkToolUse) and
+         (AMsgs[LM].Parts[LP].ToolUse.Name = ATool) then
+        Exit(string(AMsgs[LM].Parts[LP].ToolUse.Input));
+end;
+
 function TRuntimeBridge.AskConfirm(const AToolName, AReason: string;
   out AApproved: Boolean; out AFeedback: string;
   out AAlways: Boolean): Boolean;
+var
+  LInput: string;
 begin
   AApproved := False;
   AFeedback := '';
   AAlways := False;
   Result := False;
+  { 优先取 turn 在同一 worker 线程写入的 input（快照可能尚未含待决调用）；
+    没有时回落 runtime session 快照。 }
+  LInput := TakeConfirmInput;
+  if (LInput = '') and (FSession <> nil) and (AToolName <> '') then
+  begin
+    try
+      LInput := PendingToolInputOf(FSession.SnapshotOf('').Messages, AToolName);
+    except
+      LInput := '';
+    end;
+  end;
   FLock.Acquire;
   try
-    if (FConfirmEvent = nil) or not ConfirmBegin(FConfirm, AToolName, AReason) then
+    if (FConfirmEvent = nil) or
+      not ConfirmBegin(FConfirm, AToolName, AReason, LInput) then
       Exit;
     FConfirmEvent.Reset;
     if FQuit then
@@ -2337,10 +2371,18 @@ begin
 end;
 
 function TRuntimeBridge.PollConfirm(out ATool, AReason: string): Boolean;
+var
+  LInput: string;
+begin
+  Result := PollConfirm(ATool, AReason, LInput);
+end;
+
+function TRuntimeBridge.PollConfirm(out ATool, AReason,
+  AInputJson: string): Boolean;
 begin
   FLock.Acquire;
   try
-    ConfirmPollCopy(FConfirm, ATool, AReason, Result);
+    ConfirmPollCopy(FConfirm, ATool, AReason, AInputJson, Result);
   finally
     FLock.Release;
   end;

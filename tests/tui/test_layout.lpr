@@ -169,7 +169,7 @@ end;
 { WORKBENCH 动态高（S19+S20）：输入行数 → 容器高（含切换条+子视图区），上界 clamp }
 procedure TestWorkbenchHeight;
 var
-  L: TTuiLayout;
+  L, L2: TTuiLayout;
 begin
   L := TuiLayout(120, 24, False, 1);
   CheckEqual(8, L.Workbench.Height, 'wb 8 rows at 1 input line');
@@ -204,6 +204,16 @@ begin
   L := TuiLayout(120, 24, False, 3, False);
   CheckEqual(7, L.Workbench.Height, 'composer 3 input lines -> 7 rows');
   CheckEqual(3, L.Composer.Height, '3 input lines kept');
+  { R-B33：权限操作台 docked 在 workbench 上方，占布局高度 }
+  L := TuiLayout(120, 40, False, 1, False, 8);
+  CheckEqual(8, L.Confirm.Height, 'confirm console 8 rows');
+  CheckEqual(L.Workbench.Y - 8, L.Confirm.Y, 'confirm sits above workbench');
+  CheckEqual(L.Workbench.Y, L.Confirm.Bottom, 'confirm touches workbench');
+  CheckEqual(L.Confirm.Y - 1, L.Hint.Y, 'hint above confirm');
+  L2 := TuiLayout(120, 40, False, 1, False, 0);
+  CheckEqual(0, L2.Confirm.Height, 'no confirm -> empty rect');
+  CheckEqual(L2.Scrollback.Height, L.Scrollback.Height + 8,
+    'confirm shrinks scrollback');
 end;
 
 { 左树容纳判定：wide 专属，窄屏/普通宽隐藏；三列挤压由 TuiLayoutTree 再守 }

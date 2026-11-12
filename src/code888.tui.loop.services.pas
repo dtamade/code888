@@ -1630,6 +1630,7 @@ var
   LOpt: string;
   LOk: Boolean;
   LTool, LReason: string;
+  LConfirmInput: string;
   LWas: Boolean;
 begin
   Result := False;
@@ -1650,12 +1651,16 @@ begin
     ASession.SetOptimizeResult(LOpt, LOk);
     Result := True;
   end;
-  if ASnapPort.PollConfirm(LTool, LReason) then
+  if ASnapPort.PollConfirm(LTool, LReason, LConfirmInput) then
   begin
     LWas := ASession.ConfirmOpen;
-    ASession.SetConfirmPending(LTool, LReason);
+    { R-B33：只在确认新打开时装配；每帧重装会把 stage/selected/feedback
+      重置回权限阶段（真 tmux 里 a/→ 刚切换就被下一帧吃掉）。 }
     if not LWas then
+    begin
+      ASession.SetConfirmPending(LTool, LReason, LConfirmInput);
       Result := True;
+    end;
   end;
 end;
 
@@ -1776,6 +1781,7 @@ var
   LOpt: string;
   LOk: Boolean;
   LTool, LReason: string;
+  LConfirmInput: string;
   LWas: Boolean;
 begin
   Result := False;
@@ -1792,12 +1798,15 @@ begin
       ASession.SetOptimizeResult(LOpt, LOk);
       Result := True;
     end;
-    if ASnapPort.PollConfirm(LTool, LReason) then
+    if ASnapPort.PollConfirm(LTool, LReason, LConfirmInput) then
     begin
       LWas := ASession.ConfirmOpen;
-      ASession.SetConfirmPending(LTool, LReason);
+      { R-B33：同 PumpAux——只在确认新打开时装配。 }
       if not LWas then
+      begin
+        ASession.SetConfirmPending(LTool, LReason, LConfirmInput);
         Result := True;
+      end;
     end;
   end;
   if (AFold <> nil) and (AFoldPort <> nil) then

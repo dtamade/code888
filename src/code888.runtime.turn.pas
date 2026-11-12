@@ -32,6 +32,7 @@ uses
   code888.workspace.permission,
   code888.hooks,
   code888.runtime.budget,
+  code888.runtime.confirmctx,
   code888.runtime.breakpoint,
   code888.runtime.state,
   code888.runtime.sched,
@@ -648,6 +649,7 @@ begin
     end;
     BreakFeedback := '';
     BreakAlways := False;
+    SetConfirmInput(string(ACall.Input));
     if not FApproval.ConfirmAsk(kBreakpointHitPrefix + BreakHit.Id,
       TurnBreakpointHitReasonText(ACall.Name), BreakOk, BreakFeedback, BreakAlways) then
     begin
@@ -714,6 +716,7 @@ begin
       begin
       ConfirmFeedback := '';
       ConfirmAlways := False;
+      SetConfirmInput(string(ACall.Input));
       if not FApproval.ConfirmAsk(ACall.Name, ConfirmReason, ApproveOk,
         ConfirmFeedback, ConfirmAlways) then
       begin

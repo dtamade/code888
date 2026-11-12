@@ -115,6 +115,27 @@ begin
   Result := S;
 end;
 
+{ R-B33：单条 pending tool_use 快照（确认卡从 FMsgs 取 input）。 }
+function MakeToolSnap(const ATool, AInput: string): TSessionSnapshot;
+var
+  S: TSessionSnapshot;
+  M: TMessage;
+begin
+  S := Default(TSessionSnapshot);
+  SetLength(S.Messages, 1);
+  M := Default(TMessage);
+  M.Id := 'm1';
+  M.Role := mrAssistant;
+  SetLength(M.Parts, 1);
+  M.Parts[0].Kind := pkToolUse;
+  M.Parts[0].ToolUse.Id := 'c1';
+  M.Parts[0].ToolUse.Name := ATool;
+  M.Parts[0].ToolUse.Input := AInput;
+  M.Parts[0].ToolUse.Status := tsPending;
+  S.Messages[0] := M;
+  Result := S;
+end;
+
 { 长期机制第 5 轮：构造带失败 tool_result 的快照（真 tmux 屏证据
   realuse-r5-screen.txt：step limit 失败时 banner 却给授权动作）。 }
 function MakeFailSnap(const AErr: string): TSessionSnapshot;
@@ -7290,9 +7311,13 @@ begin
   Sess.ApplyEvent(KeyCharEvent(Ord('y'), []).Key, Fx);
   N := Sess.ApplyEvent(KeyCodeEvent(kcBackspace, []).Key, Fx);
   CheckEqual(0, N, 'backspace emits no effect');
+  { R-B33：拒绝输入态 Esc = 返回权限阶段（不再直接拒绝）；再 Esc 才拒绝。 }
   N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
-  CheckEqual(1, N, 'esc answers');
-  CheckEqual('deny', Fx[0].Payload, 'esc in input means bare deny');
+  CheckEqual(0, N, 'esc backs out of feedback');
+  CheckTrue(Sess.ConfirmOpen, 'still open after backing out');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  CheckEqual(1, N, 'esc again answers');
+  CheckEqual('deny', Fx[0].Payload, 'second esc denies');
   { Enter 批准 }
   Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
   N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
@@ -7336,16 +7361,16 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.SetConfirmPending('__doom_loop__', 'doom loop detected: repeated tool bash');
   Sess.Render(B);
-  LJoined := '';
-  for I := 0 to 29 do
-    LJoined := LJoined + RowAsString(B, I);
+  LJoined := AllText(B);
   CheckTrue(Pos('doom-loop', LJoined) > 0, 'sentinel shown as doom-loop');
-  CheckTrue(Pos('doom loop detected', LJoined) > 0, 'reason shown');
+  CheckTrue(Pos('doomloopdetected', LJoined) > 0, 'reason shown');
   { 宽字符续格打断相邻汉字子串（RowAsString 逐格拼接）→ 单字 + ASCII 键断言 }
-  CheckTrue(Pos('[y]', LJoined) > 0, 'approve key shown');
-  CheckTrue(Pos('[n]', LJoined) > 0, 'deny key shown');
-  CheckTrue(Pos('批', LJoined) > 0, 'approve label shown');
-  CheckTrue(Pos('拒', LJoined) > 0, 'deny label shown');
+  { R-B33：卡片是三按钮，不再画 [y]/[n] 快捷键行。 }
+  CheckTrue(Pos('拒绝', LJoined) > 0, 'deny button shown');
+  CheckTrue(Pos('允许一次', LJoined) > 0, 'allow-once button shown');
+  CheckTrue(Pos('始终允许', LJoined) > 0, 'always button shown');
+  CheckTrue(Pos('[y]', LJoined) = 0, 'no y key hint');
+  CheckTrue(Pos('[n]', LJoined) = 0, 'no n key hint');
   Sess.Free;
   B.Free;
 end;
@@ -7366,11 +7391,10 @@ begin
   LJoined := AllText(B);
   CheckTrue(Pos('断点', LJoined) > 0, 'bp title shows breakpoint');
   CheckTrue(Pos('bash', LJoined) > 0, 'bp title shows id');
-  CheckTrue(Pos('[y]', LJoined) > 0, 'bp one-shot key shown');
-  CheckTrue(Pos('[n]', LJoined) > 0, 'bp deny key shown');
-  CheckTrue(Pos('[a]', LJoined) = 0, 'bp hides always key');
-  CheckTrue(Pos('放行', LJoined) > 0, 'bp one-shot label shown');
-  CheckTrue(Pos('阻断', LJoined) > 0, 'bp deny label shown');
+  CheckTrue(Pos('放行一次', LJoined) > 0, 'bp one-shot label shown');
+  CheckTrue(Pos('阻断本次', LJoined) > 0, 'bp deny label shown');
+  CheckTrue(Pos('始终允许', LJoined) = 0, 'bp hides always button');
+  CheckTrue(Pos('[y]', LJoined) = 0, 'bp no key hint');
   Sess.Free;
   B.Free;
 end;
@@ -7392,11 +7416,10 @@ begin
   Sess.ApplyEvent(KeyCharEvent(Ord('o'), []).Key, Fx);
   Sess.ApplyEvent(KeyCharEvent(Ord('k'), []).Key, Fx);
   Sess.Render(B);
-  LJoined := '';
-  for I := 0 to 29 do
-    LJoined := LJoined + RowAsString(B, I);
-  CheckTrue(Pos('> ok', LJoined) > 0, 'feedback input line shown');
-  CheckTrue(Pos('Esc', LJoined) > 0, 'submit hint shown');
+  LJoined := AllText(B);
+  CheckTrue(Pos('>ok', LJoined) > 0, 'feedback input line shown');
+  CheckTrue(Pos('拒绝并发送', LJoined) > 0, 'send-deny button shown');
+  CheckTrue(Pos('返回', LJoined) > 0, 'back button shown');
   Sess.Free;
   B.Free;
 end;
@@ -11466,9 +11489,105 @@ begin
   for I := 0 to B.Height - 1 do
     L := L + RowText(B, I) + #10;
   CheckTrue(Pos('确认·bash', L) > 0, 'confirm title');
-  CheckTrue(Pos('[y]批准', L) > 0, 'action row');
-  CheckEqual(1, RB30Count(L, 'Enter=批准'), 'one approve hint');
-  CheckEqual(1, RB30Count(L, 'Esc=拒绝'), 'one deny hint');
+  CheckTrue(Pos('允许一次', L) > 0, 'action row');
+  CheckEqual(1, RB30Count(L, '允许一次'), 'one allow-once button');
+  CheckEqual(0, RB30Count(L, 'Enter=批准'), 'no old key footer');
+  CheckEqual(0, RB30Count(L, 'Esc=拒绝'), 'no old esc footer');
+  Sess.Free;
+  B.Free;
+end;
+
+{ R-B33：权限操作台——docked 在 workbench 上方、三按钮、风险 chip、
+  always 二次确认、拒绝输入、正文滚动。 }
+procedure TestConfirmConsole;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+  L: string;
+  I, LTitleRow, LWorkbenchRow, N: Integer;
+  LBody: string;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeToolSnap('Exec',
+    '{"command":"git config user.name tester"}'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.SetConfirmPending('Exec',
+    'git command requires confirmation (D-Deep8): git config user.name tester');
+  Sess.Render(B);
+  L := AllText(B);
+  CheckTrue(Pos('确认·Exec', L) > 0, 'confirm title');
+  CheckTrue(Pos('$gitconfiguser.nametester', L) > 0, 'command detail');
+  CheckTrue(Pos('拒绝', L) > 0, 'reject button');
+  CheckTrue(Pos('允许一次', L) > 0, 'once button');
+  CheckTrue(Pos('始终允许', L) > 0, 'always button');
+  CheckTrue(Pos('敏感', L) > 0, 'sensitive chip');
+  LTitleRow := FindRow(B, '确认·Exec');
+  LWorkbenchRow := FindRow(B, '工作台·composer');
+  CheckTrue((LTitleRow >= 0) and (LWorkbenchRow > LTitleRow),
+    'console docked above workbench');
+
+  { always 二次确认：a → 始终允许 · 本会话 + 保存；Enter → approve-always }
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.Render(B);
+  L := AllText(B);
+  CheckTrue(Pos('始终允许·本会话', L) > 0, 'always stage title');
+  CheckTrue(Pos('本会话·git', L) > 0, 'scope preview: ' + L);
+  CheckTrue(Pos('保存', L) > 0, 'save button');
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'always save answers');
+  CheckEqual('approve-always', Fx[0].Payload, 'always payload');
+
+  { 无 input 回落：always 入口仍在；a 进入 always 阶段 }
+  Sess.SetSnapshot(MakeSnap('empty'));
+  Sess.SetConfirmPending('Exec', 'permission policy requires confirmation');
+  Sess.Render(B);
+  CheckTrue(Pos('始终允许', AllText(B)) > 0, 'fallback always button');
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('始终允许·本会话', AllText(B)) > 0,
+    'fallback a enters always stage');
+
+  { 危险级：默认拒绝、隐藏 always }
+  Sess.SetSnapshot(MakeToolSnap('Exec', '{"command":"rm -rf build"}'));
+  Sess.SetConfirmPending('Exec',
+    'git command requires confirmation (D-Deep8): rm -rf build');
+  Sess.Render(B);
+  L := AllText(B);
+  CheckTrue(Pos('危险', L) > 0, 'danger chip');
+  CheckTrue(Pos('始终允许', L) = 0, 'danger hides always');
+
+  { 拒绝输入：n → 拒绝 · Exec + 输入行；输入后 Enter 发送 deny 理由 }
+  Sess.SetSnapshot(MakeToolSnap('Exec',
+    '{"command":"git config user.name tester"}'));
+  Sess.SetConfirmPending('Exec', 'git command requires confirmation');
+  Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+  Sess.Render(B);
+  L := AllText(B);
+  CheckTrue(Pos('拒绝·Exec', L) > 0, 'reject stage title');
+  CheckTrue(Pos('拒绝并发送', L) > 0, 'send deny button');
+  Sess.ApplyEvent(KeyCharEvent(Ord('n'), []).Key, Fx);
+  Sess.ApplyEvent(KeyCharEvent(Ord('o'), []).Key, Fx);
+  N := Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
+  CheckEqual(1, N, 'reject sends');
+  CheckEqual('deny' + #10 + 'no', Fx[0].Payload, 'reject feedback payload');
+
+  { 正文滚动：20 行 WriteFile，正文 8 行 + 滚动条；PgDn 后看到尾部 }
+  LBody := '';
+  for I := 1 to 20 do
+    LBody := LBody + 'L' + IntToStr(I) + '\n';
+  Sess.SetSnapshot(MakeToolSnap('WriteFile',
+    '{"path":"big.txt","content":"' + LBody + '"}'));
+  Sess.SetConfirmPending('WriteFile', 'permission policy requires confirmation');
+  Sess.Render(B);
+  L := AllText(B);
+  CheckTrue(Pos('L1', L) > 0, 'first body line');
+  CheckTrue(Pos('█', L) > 0, 'scrollbar thumb');
+  for I := 1 to 10 do
+    Sess.ApplyEvent(KeyCodeEvent(kcPageDown, []).Key, Fx);
+  Sess.Render(B);
+  L := AllText(B);
+  CheckTrue(Pos('L20', L) > 0, 'scrolled to tail');
   Sess.Free;
   B.Free;
 end;
@@ -11521,6 +11640,7 @@ begin
   T.Test('RB28 compact workbench height', @TestWorkbenchCompactHeight);
   T.Test('RB29 think wrap keeps chars', @TestThinkWrapKeepsChars);
   T.Test('RB30 confirm box single footer', @TestConfirmBoxSingleFooter);
+  T.Test('RB33 confirm console', @TestConfirmConsole);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);
