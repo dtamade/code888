@@ -321,6 +321,11 @@ begin
     Exit('action: command is denied by policy; use another command');
   if System.Pos('empty command', AError) > 0 then
     Exit('action: provide a non-empty command');
+  { R-B31：用户主动拒绝（确认盒 Esc/n）不是权限配置问题——full-access
+    下 git 风险门也会问，拒绝后让用户再设 full-access 是死循环。指向
+    可照做的「重跑 + y/Enter 批准」；必须排在 [Authorizing] 泛化前。 }
+  if System.Pos('user denied', AError) > 0 then
+    Exit('action: re-run and press y / Enter in the confirmation box to approve');
   if (System.Pos('[Authorizing]', AError) > 0) or
      (System.Pos('not trusted', AError) > 0) or
      (System.Pos('PermissionDenied', AError) > 0) then

@@ -412,6 +412,16 @@ begin
   Result := False;
 end;
 
+{ R-B31：行数摘要单复数（`1 line` / `N lines`）——真 tmux 里
+  `Read seed.txt · 1 lines` / `✎ Write hello.txt · 1 lines` 肉眼可见。 }
+function LineCountText(ACount: Integer): string;
+begin
+  if ACount = 1 then
+    Result := '1 line'
+  else
+    Result := IntToStr(ACount) + ' lines';
+end;
+
 procedure BuildToolResultBody(const ARes: TToolResult; const AUseName: string;
   const AUseInput: TOwnedJson; out ASummary: string;
   var ABody: TAnsiLineArray);
@@ -699,10 +709,10 @@ begin
     AppendParsed(ARes.Text);
     LPath := InputStr('path');
     if LPath = '' then
-      ASummary := 'Read · ' + IntToStr(System.Length(ABody)) + ' lines'
+      ASummary := 'Read · ' + LineCountText(System.Length(ABody))
     else
       ASummary := 'Read ' + LPath + ' · ' +
-        IntToStr(System.Length(ABody)) + ' lines';
+        LineCountText(System.Length(ABody));
   end
   else if AUseName = 'WriteFile' then
   begin
@@ -717,10 +727,10 @@ begin
       AppendParsed(LContent);
       LLineCount := System.Length(ABody);
       if LPath = '' then
-        ASummary := '✎ Write · ' + IntToStr(LLineCount) + ' lines'
+        ASummary := '✎ Write · ' + LineCountText(LLineCount)
       else
         ASummary := '✎ Write ' + LPath + ' · ' +
-          IntToStr(LLineCount) + ' lines';
+          LineCountText(LLineCount);
     end
     else
     begin
@@ -741,7 +751,7 @@ begin
       ASummary := '$ ' + LCmd
     else
       ASummary := '$ ' + LCmd + ' · ' +
-        IntToStr(System.Length(ABody)) + ' lines';
+        LineCountText(System.Length(ABody));
     ASummary := CapSummary(ASummary);
   end
   else if AUseName = 'ListDir' then

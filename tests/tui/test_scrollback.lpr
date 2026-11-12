@@ -1587,6 +1587,20 @@ begin
   finally
     M.Free;
   end;
+  { R-B31：单行写的摘要必须是 `1 line`，不是 `1 lines`（真 tmux 实测）。 }
+  Snap := Default(TSessionSnapshot);
+  AddToolUse(Snap, 'a1', 'c-1', 'WriteFile',
+    '{"path":"one.txt","content":"OK"}');
+  AddToolResult(Snap, 't1', 'c-1', True, trbText, '', 'written 2 bytes', '');
+  M := TScrollbackModel.Create(Snap);
+  try
+    CheckTrue(Pos('· 1 line', M.BlockAt(1).Lines[0].Chars) > 0,
+      'singular line summary: ' + M.BlockAt(1).Lines[0].Chars);
+    CheckTrue(Pos('1 lines', M.BlockAt(1).Lines[0].Chars) = 0,
+      'no plural 1 lines');
+  finally
+    M.Free;
+  end;
 end;
 
 { 长期机制第 8 轮（R-B15）：Exec 失败动作必须按原因分类。
@@ -1621,6 +1635,12 @@ begin
     '[Authorizing] PermissionDenied tool=WriteFile class=Write: not trusted');
   CheckTrue(Pos('permission.profile', S) > 0,
     'plain denial still profile: ' + S);
+  { 5) R-B31：用户在确认盒主动拒绝（full-access 下 git 风险门同样会问）
+    → 指向重新运行并批准，不能指已设的 permission.profile。 }
+  S := TuiToolFailureActionOf('[Authorizing] user denied: Exec');
+  CheckTrue(Pos('confirmation', S) > 0, 'user denied -> confirmation: ' + S);
+  CheckTrue(Pos('permission.profile', S) = 0,
+    'user denied NOT profile: ' + S);
 end;
 
 { R-B29：thinking 预览首行 '··· ' 前缀（4 显示列）必须从首段换行预算

@@ -16619,3 +16619,11 @@
 - **改法**：`check-recovery-ui` 加入 `make check-editor` 依赖链（12→13 门），聚合行注明 `incl. empty-HOME TUI startup via recovery-ui`；不新建第二套启动探针。
 - **证据**：`make check-editor` rc=0 / 13 门 PASS（日志 `STARTUP_HINT_VISIBLE=True`、`RECOVERY_UI_E2E=True`）。
 - **负控（复现历史 P0）**：临时 `if ACfgObj <> nil then` → `if True then`，重建 code888 → `check-recovery-ui` rc=2、`STARTUP_HINT_VISIBLE=False`、`RECOVERY_UI_E2E=False`；逐字节还原 + 重建 → rc=0、八项全 True。
+
+## R-B31 — 长期机制第 23 轮：可信档 WriteFile + git 风险门确认
+
+- 来源：真 provider + 真 tmux（full-access，启动确认 y）：`WriteFile hello.txt`/`multi.txt` 成功（OK-123 / alpha,beta,gamma），工具块 `✎ Write … · 1 line` / `· 3 lines` + 内容；`git config user.name tester` 触发 D-Deep8 确认，`y` 执行；第二条 `git config user.email` Esc 拒绝。
+- 修 ①：拒绝后工具块/状态行动作仍是 `set permission.profile=full-access`（已设，死路）→ `TuiToolFailureActionOf` 增 `user denied` 分支（排在 `[Authorizing]` 泛化前）→ “re-run and press y / Enter in the confirmation box to approve”；`TestExecFailureActionByReason` 第 5 腿钉住（confirmation 在、permission.profile 不在）。
+- 修 ②：`1 lines` 单复数 → `scrollback.projection.LineCountText` 单源（`1 line`/`N lines`），Read/Write/Exec 消费；`TestWriteFileResultShowsContent` 追加单行写断言。
+- 门：`test_scrollback` **50/0**、`test_app` **42/0**、`make test-tui` **RC=0**、`FULL=1 make check` RC=0、`FULL=1 make tui-load-gate` PASS（63k 9.7/28.9ms）。真 tmux replay：动作已变为重跑+批准；`✎ Write hello.txt · 1 line`。
+- 观察项：git 风险确认盒理由仍是通用 `permission policy requires confirmation`（P2-100 两形收敛，未带 D-Deep8 具体原因；盒宽 56 会截断）；风险确认仍提供 `[a] 总是允许`，对 D-Deep8 是否禁用待权限策略裁决。文档：`PLAN-realuse-round23.md`、ROADMAP §0；GEN 仍 3917（只加断言未加测试）。`v0.1.0` tag 不动。
