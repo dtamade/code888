@@ -962,5 +962,12 @@ FROZEN 的 `session.editor` 上；渲染与鼠标列寻址都依赖它，属于�
 连同 `EditorBarPasteSanitize` 一起下沉纯层。**FROZEN 6094 → 6091 行**
 （净减 3；即本刀功能 +55 行被去重/下沉抵消），基线同步 6091/231。
 
+**性能实测（本仓真实数据，独立探针）**：`OpenRepository + DiffWorkdir`
+（unified=0 + 单文件过滤）20 次共 **75 ms（avg 3 ms）**——开面/保存同步取数
+可接受，不需要为 gutter 引入工作线程。对照 `Blame(APath)`：3k 行文件
+**avg 2.4 s**、6k 行文件 **avg 0.96 s**（libgit2 全文件归属）——这证实
+「当前行 blame 必须异步 + 缓存」，**不接受同步首帧卡顿**，故不在本刀硬做。
+
 **仍未做（T7.4 保持 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、
-语义 diff/外部冲突三方视图、当前行 blame（异步 + LRU）、多 agent 同文件串行。
+语义 diff/外部冲突三方视图、当前行 blame（异步 + LRU；实测必须异步）、
+多 agent 同文件串行。

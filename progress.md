@@ -16642,4 +16642,5 @@
 - **顺手去重**：`session.editor.EditorBarPasteDigits` 生产零调用，`findbar.ApplyPaste` 另有内联 O(n²) 同口径实现 → 合并为 `findbar.EditorBarPasteDigits` 单源（线性），`EditorBarPasteSanitize` 一并下沉。**FROZEN 6094→6091**（功能 +55 被去重抵消）。
 - **验证**：`test_editor` **113/113**（纯矩阵/渲染 cell+诊断优先/真仓库桥/装配闭环 4 新腿）；`test_git` **41/41**；`test-tui` **47**；`check-editor` **13 门**；`check-editor-1m` **12/12**；`check-modules` PASS（edges 3240）；docs/计数 **3922**/duplication 全绿。
 - **负控 3 组**：DiffWorkdir 忽略 unified → `new-side start expected 2 actual 1`；loop 去掉开面刷新 → `open pushes real git marks expected 1 actual 0`；DecToChars 下限 3→2 → 宽度/鼠标列 9 腿红。均逐字节还原绿；另补诊断优先断言并以「禁用诊断分支」负控（111/2 红）钉住。
+- **性能实测**：`OpenRepository+DiffWorkdir` 20 次 75ms（avg 3ms）→ gutter 同步取数可接受；`Blame` 3k 行 2.4s / 6k 行 0.96s → 当前行 blame 必须异步+缓存，故不硬做同步版。
 - **实现中发现**：`runtimeport` 接口段把新函数插在 `const` 块之间会触发 FPC `Unexpected end of file`（声明块位置敏感），已移到接口末尾；另把 `DiffWorkingTree` 命名改成 `DiffWorkdir`（`GIT-OLD-API` 门禁禁止旧口调用）。
