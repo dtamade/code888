@@ -150,6 +150,9 @@ type
     UsageInTokens: Int64;
     UsageOutTokens: Int64;
     ConfirmCalls: Integer;
+    { R-B20：Trusted 档案豁免工具 capability 确认。默认 True 保持既有
+      腿语义；需要钉「无确认通道 → fail-closed」的腿把它置 False。 }
+    Trusted: Boolean;
     { F-F always 测试面：脚本化批准 + always 标志 + 沉淀键记录 +
       可读存储回放（ApprovalCheck 命中 PutKeys/PutAlwaysKeys 即免问，
       与 TOpsShared.ApprovalStoreHas 同语义，缺省 False 拒绝）；
@@ -223,6 +226,7 @@ begin
   ReleaseEv := Event(True);
   ToolCtx := Default(TToolContext);
   ToolCtx.LogicalRoot := '/tmp';
+  Trusted := True;
 end;
 
 function TFakeSubHost.ChatComplete(const AMessages: TMessageArray;
@@ -386,7 +390,7 @@ function TFakeSubHost.DecisionContext(const ASpec: TToolSpec;
   const AInput: string): TPermissionContext;
 begin
   Result := DefaultPermissionContext;
-  Result.Trusted := True;
+  Result.Trusted := Trusted;
   Result.LogicalRoot := '/tmp';
   { 调用输入是裁决主体（Read=路径等）；缺省即 fail-closed，全员拒绝 }
   Result.CallInput := AInput;

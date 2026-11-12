@@ -621,6 +621,9 @@ begin
   R := MakeReg(G);
   try
     H.ProbeName := 'TeamConfirmProbe';
+    { R-B20：Trusted 档案豁免工具 capability 确认（契约 §4.7）。本腿钉的是
+      **非 Trusted** 场景的无确认通道 fail-closed 路径，故显式关掉信任档。 }
+    H.Trusted := False;
     { P2-93：确认缺席文面与生产同环（subagent 叶常量全串等值，
       改词即红）。 }
     H.Needle := code888.runtime.subagent.kTeamConfirmUnavailable;
