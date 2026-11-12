@@ -28,7 +28,8 @@
 #   8. allow-list v2（T-51a/T-51b）—— 逐模块白名单机器源 scripts/module-allowlist.txt
 #      （unit/允许前缀/理由/到期），与同一张 uses 图比对；默认硬门（T-51b 起），
 #      MODULES_ALLOWLIST_ENFORCE=0 退回只报不拦、MODULES_ALLOWLIST_ONLY=1 只跑本相位。
-#      未登记/过期/死例外 → 红；body 再生成与漂移校验＝scripts/module-allowlist-regen.sh。
+#      未登记/过期/死例外 → 红；body 漂移（机器源未随 uses 图重建）同样判红——
+#      再生成单源＝scripts/module-allowlist-regen.sh --check（本脚本末相位调用）。
 #      uses 提取唯一实现＝scripts/uses-graph.sh（T-51a/T-58a 同源，本脚本不自带第二套解析）
 # 结构债计数口径（R27 T7 书面；三项均按「命中行数」计：含注释行、一行算一条；
 # 只减不增，改口径先改本块与下方守卫阈值；命令在仓库根实跑）：
@@ -492,9 +493,36 @@ allowlist_v2_gate() {
   fi
 }
 
-# T-51a 快速通路（≤5 s 预算取证 / T-51b 硬门复用）：只跑图 + 白名单比对
+# T-51b 补：body 漂移门——机器源必须与当前 uses 图一致。
+# 复用 module-allowlist-regen.sh --check 的再生成单源（不写第二套比较逻辑）；
+# 实测 ~0.7 s。MODULES_ALLOWLIST_ENFORCE=0 时只报不拦（与上面同口径）。
+allowlist_body_fresh_gate() {
+  ALB_SELF=$(cd "$(dirname "$0")" && pwd)
+  ALB_LOG=$(mktemp "${TMPDIR:-/tmp}/check-modules-al-fresh.XXXXXX" 2>/dev/null) || ALB_LOG=""
+  if [ -z "$ALB_LOG" ]; then
+    echo "ALLOWLIST-ERROR: mktemp 失败，无法校验 body 漂移"
+    fail=1
+    return
+  fi
+  if sh "$ALB_SELF/module-allowlist-regen.sh" --check >"$ALB_LOG" 2>&1; then
+    echo "check-modules: allowlist body freshness PASS — $(tail -1 "$ALB_LOG")"
+  else
+    echo "ALLOWLIST-STALE: scripts/module-allowlist.txt body 与当前 uses 图不一致（机器源未重建）"
+    tail -6 "$ALB_LOG"
+    echo "ALLOWLIST-STALE: 修复：sh scripts/module-allowlist-regen.sh 重建 body 并提交"
+    if [ "${MODULES_ALLOWLIST_ENFORCE:-1}" = "1" ]; then
+      fail=1
+    else
+      echo "ALLOWLIST-STALE: MODULES_ALLOWLIST_ENFORCE=0 → 只报不拦"
+    fi
+  fi
+  rm -f "$ALB_LOG"
+}
+
+# T-51a 快速通路（≤5 s 预算取证 / T-51b 硬门复用）：只跑图 + 白名单比对 + body 漂移
 if [ "${MODULES_ALLOWLIST_ONLY:-0}" = "1" ]; then
   allowlist_v2_gate
+  allowlist_body_fresh_gate
   rm -f "$GRAPH_EDGES"
   exit "$fail"
 fi
@@ -1099,9 +1127,11 @@ else
   echo "UNREGISTERED: missing $REGISTRY"; fail=1
 fi
 
+allowlist_body_fresh_gate
+
 rm -f "$GRAPH_EDGES"
 if [ "$fail" -eq 0 ]; then
-  echo "check-modules: PASS (all rules + allowlist v2)"
+  echo "check-modules: PASS (all rules + allowlist v2 + body fresh)"
 else
   echo "check-modules: FAIL (rc=1；命中项见上行)"
 fi

@@ -201,6 +201,9 @@ nextpas.core.*   (http, json, fs, process, git, tui, toml, async, …)
 > `scripts/check-modules.sh` 的 `allowlist_v2_gate()` 与同一张 uses 图逐边比对，默认 enforce。
 > 新增边须登记 baseline 行（`sh scripts/module-allowlist-regen.sh` 全量重建）；设计允许的
 > 例外写语义行（理由 + 到期，`-` 表示随设计存续），死例外与逾期同样判红。
+> **body 漂移＝红**：`check-modules.sh` 末相位调用 `module-allowlist-regen.sh --check`，
+> 机器源缺行/多行（未随 uses 图重建）直接判红——不靠提交者记得跑再生成；
+> `MODULES_ALLOWLIST_ENFORCE=0` 时只报不拦（本地排查口径不变）。
 ---
 
 ## 5. 状态机交界协议

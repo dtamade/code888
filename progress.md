@@ -16568,3 +16568,10 @@
 - **外部阻塞（如实）**：干净 HEAD 在**无 config 全新 HOME** 下 `tui` 启动崩——`ACfgObj=nil` → `TConfig(nil).GetOrigin` 解引用（`config.pas:664` ← `launch.pas:567`）。真 PTY 复现栈；旁证：main 工作树里并行写者未提交的 R-B27b 守卫可启动、放任意合法 config 后同一二进制可启动。`make check-recovery-ui` 在原基线上用空 HOME 故必红；用 `permission.profile="read-only"`（免信任档确认）跑同一探针 **RECOVERY_UI_E2E=True（8/8）**，证明不是本刀回归。**不重复写同一守卫**。R-B27b 已在 `699a70bf` 落地，本刀 rebase 后复跑 `make check-recovery-ui` **rc=0（8/8 全 True）**。
 - **结论**：T3.2 保持 WIP（DoD ≤800 未达），但 L4 为真实减量 + 2 个真缺陷修复；组合层 88 字段硬拆会撕裂不变量，后续继续数据驱动筛候选。
 - **下一步**：T3.2 下一候选（`ProblemsKey` 97L/2 字段、`BarClose` 62L/3 字段）；T7.1 多文件族与 T5.x 等 core `main` 干净。
+
+## R5 — 2026-11-12 20:45–21:05：allowlist body 漂移入 check-modules（门禁补洞）
+
+- **洞**：`module-allowlist-regen.sh --check` 能判 body 漂移，但没有任何 Make 目标调用它。实证 `699a70bf` 新增 `session.subviews → tui.base` 边后 `make check-modules` 仍 PASS；单跑 regen --check rc=1。本刀 rebase 后也踩到同一洞。
+- **修法**：`scripts/check-modules.sh` 新增 `allowlist_body_fresh_gate()`（复用 regen --check 再生成单源，不写第二套比较），全量路径末尾 + `MODULES_ALLOWLIST_ONLY=1` 快速通路各调一次；默认 enforce，`MODULES_ALLOWLIST_ENFORCE=0` 只报不拦。快速通路新增 **0.67s**（整段 802ms ≤5s 预算）。文档同步 `docs/design-conventions.md` §4。
+- **证据**：`make check-modules` rc=0（`PASS (all rules + allowlist v2 + body fresh)`，edges=3233）；快速通路 rc=0/802ms；负控（body 追加重复行）→ `ALLOWLIST-STALE` 精确红（make rc=2）→ 还原 rc=0；report-only 同输入 rc=0 且打印「只报不拦」。
+- **结论**：机器源不再依赖提交者记得跑再生成；漂移必红。

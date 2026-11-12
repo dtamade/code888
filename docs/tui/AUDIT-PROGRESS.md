@@ -843,3 +843,28 @@ config** 时启动即崩——`ACfgObj=nil`，`TConfig(nil).GetOrigin` 解引用
 探针，`RECOVERY_UI_E2E=True` 八项全 True。R-B27b 已在 `699a70bf` 落地；本刀
 rebase 到该基线后复跑 `make check-recovery-ui` **rc=0，八项全 True**。
 本轮**不重复写同一守卫**（避免与写者冲突）。
+
+---
+
+## 门禁补洞：allowlist body 漂移纳入 `check-modules`（2026-11-12）
+
+**发现的洞**：`module-allowlist.txt` 的 body 是 uses 图的机器投影，
+`module-allowlist-regen.sh --check` 早已能判漂移，但**没有任何 Make 目标调用它**。
+实证：`699a70bf`（R-B27）新增 `session.subviews → tui.base` 边后，`make check-modules`
+仍 PASS，只有单独跑 `regen --check` 才 rc=1。本刀自己也曾踩到同一洞（rebase
+后 T3.2 提交前才发现）。
+
+**修法（不加第二套比较逻辑）**：`check-modules.sh` 新增
+`allowlist_body_fresh_gate()`，在**全量路径末尾**与 `MODULES_ALLOWLIST_ONLY=1`
+快速通路各调用一次 `module-allowlist-regen.sh --check`（复用再生成单源）：
+
+- PASS → `allowlist body freshness PASS — module-allowlist: body 最新 — edges=…`；
+- 漂移 → `ALLOWLIST-STALE: …` + 差异尾巴 + 修复命令，默认 enforce 判红；
+- `MODULES_ALLOWLIST_ENFORCE=0` → 只报不拦（与 allowlist v2 同口径）；
+- 快速通路新增成本实测 **0.67 s**（整段 0.80 s，仍 ≤5 s 预算）。
+
+**证据**：`make check-modules` **rc=0**（`PASS (all rules + allowlist v2 + body fresh)`，
+edges=3233）；`MODULES_ALLOWLIST_ONLY=1` **rc=0 / 802 ms**；**负控**：往 body 追加
+一条重复行 → `ALLOWLIST-STALE` 精确红（make rc=2）；还原 → rc=0；
+`MODULES_ALLOWLIST_ENFORCE=0` 同输入 **rc=0** 但打印 `ALLOWLIST-STALE … 只报不拦`
+（证明只报档没被新门变成硬门）。文档同步 `docs/design-conventions.md` §4 机器源段。
