@@ -2509,6 +2509,45 @@ begin
   CheckTrue(PermissionNeedsConfirm(False, True, False), 'untrusted spec');
 end;
 
+{ R-B23：默认只读 Exec 白名单——配置键缺失时 workspace/full-access 生效；
+  显式空表仍=全 deny；配置值优先；非信任档保持空（R-B16 语义）。 }
+procedure TestRB23DefaultExecAllowlist;
+var
+  A, B: TStringArray;
+  I: Integer;
+  HasGit, HasLs, HasFpc: Boolean;
+begin
+  A := EffectiveExecAllowlist(nil, False, ppFullAccess);
+  HasGit := False; HasLs := False; HasFpc := False;
+  for I := 0 to High(A) do
+  begin
+    if A[I] = 'git' then HasGit := True;
+    if A[I] = 'ls' then HasLs := True;
+    if A[I] = 'fpc' then HasFpc := True;
+  end;
+  CheckTrue(HasGit, 'default has git (risk gate still applies)');
+  CheckTrue(HasLs, 'default has ls');
+  CheckFalse(HasFpc, 'default excludes build tool');
+  CheckTrue(System.Length(A) > 0, 'default non-empty');
+  { 显式空表 = 全 deny（用户可显式关闭默认） }
+  CheckEqual(Int64(0),
+    Int64(System.Length(EffectiveExecAllowlist(nil, True, ppFullAccess))),
+    'explicit empty denies all');
+  { 配置值优先 }
+  System.SetLength(B, 1);
+  B[0] := 'custom';
+  A := EffectiveExecAllowlist(B, True, ppFullAccess);
+  CheckEqual(Int64(1), Int64(System.Length(A)), 'config wins');
+  CheckEqual('custom', A[0], 'config value');
+  { 非信任档保持空（未配置不因默认而放开） }
+  CheckEqual(Int64(0),
+    Int64(System.Length(EffectiveExecAllowlist(nil, False, ppUnspecified))),
+    'unspecified stays empty');
+  CheckEqual(Int64(0),
+    Int64(System.Length(EffectiveExecAllowlist(nil, False, ppReadOnly))),
+    'read-only stays empty');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -2638,6 +2677,7 @@ begin
   T.Test('Exec allowlist key locked (R-G24)', @TestExecAllowlistKeyLocked);
   T.Test('Exec allowlist always bounded (R-G27)', @TestExecAllowlistAlwaysBounded);
   T.Test('RB20 needs-confirm trusted gate', @TestRB20NeedsConfirmTrusted);
+  T.Test('RB23 default exec allowlist', @TestRB23DefaultExecAllowlist);
   if not T.Run then
     Halt(1);
 end.

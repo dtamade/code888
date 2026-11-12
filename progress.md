@@ -16508,3 +16508,12 @@
 - 落地：`launch.policy.TuiExecAllowlistHintText` 纯函数（仅 workspace/full-access 且 allowlist 空时提示）；`tui.launch` 在 R-B16 note 后输出第二行 `note:`（既有 stderr 机制）；**不改默认值**（安全契约 focused-gate 钉住）。
 - 证据：`make code888` RC=0；`test_app` **42/0**；**真 tmux**（批准 full-access 后）stderr 实测 `note: tools.exec_allowlist is empty; Exec calls will be denied (add command names in config and restart TUI)`；未配置 profile 段仍给 R-B16 主提示、两段不重复。
 - 文档：`PLAN-realuse-round15.md`、ROADMAP §0。观察项：默认只读 allowlist / full-access 豁免 Exec 白名单属安全策略变更，待用户决定。`v0.1.0` tag 不动。
+
+## R-B23 — 长期机制第 16 轮：默认只读 Exec 白名单（用户授权「建议 A」）
+
+- 背景：`tools.exec_allowlist` 默认空 = Exec 全 deny；R-B15/R-B16/R-B22 已把「配 allowlist + 重启」告知，但开箱仍需一步配置。用户明确「按你建议」→ 落地默认只读集。
+- 落地：`workspace.permission.kDefaultExecAllowlist`（`ls/pwd/cat/head/tail/wc/grep/git/stat`；`git` 仍走 D-Deep8 风险门，写/管理子命令强制确认）+ 纯函数 `EffectiveExecAllowlist(configured, present, profile)`：配置非空优先；缺失/空且 workspace/full-access → 默认集；其余档位空=全 deny。`runtime.env.BuildDefaultPermissionContext` 接线；`tui.launch` R-B22 提示仅「显式空」触发（缺失走默认集不误报）。写操作/构建（fpc/make/rm…）不在默认，仍需显式加白名单。
+- 门测：`test_permission:TestRB23DefaultExecAllowlist`（默认含 git/ls、不含 fpc、显式空=空、配置优先、unspecified/read-only 保持空）→ **127/0**；`test_phase1` **236/0**（`[tools] exec_allowlist=["git"]` 断言恢复）。
+- 真 tmux：full-access + 无 allowlist，mock `ls -1` → `CONFIRM_POPUP False`、agent 回显 `alpha.txt`/`beta.txt`、无 `command not in allowlist`。
+- 契约同步：`docs/workspace/permission/CONTRACT.md` 字段注释 + `tests/focused-gate.md` workspace/full-access 两行（默认只读集；写显式加）。
+- 文档：`PLAN-realuse-round16.md`、ROADMAP §0、`docs/testing.md` GEN 3908→3909。`v0.1.0` tag 不动。

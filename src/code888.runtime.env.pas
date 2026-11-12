@@ -171,12 +171,18 @@ end;
 
 function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
   const ACfg: TConfig): TPermissionContext;
+var
+  LExecCfg: TStringArray;
 begin
   Result := DefaultPermissionContext;
   Result.Profile := AProfile;
   if ACfg <> nil then
   begin
-    Result.ExecAllowlist := ACfg.GetStrArray('tools.exec_allowlist');
+    { R-B23：配置数组非空即用配置；缺失/空数组 → workspace/full-access 用
+      默认只读集，其余档位空=全 deny。要全拒 Exec 用 read-only 档或 denylist。 }
+    LExecCfg := ACfg.GetStrArray('tools.exec_allowlist');
+    Result.ExecAllowlist := EffectiveExecAllowlist(
+      LExecCfg, System.Length(LExecCfg) > 0, AProfile);
     Result.NetAllowlist := ACfg.GetStrArray('tools.net_allowed_domains');
   end;
 end;

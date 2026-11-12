@@ -175,6 +175,13 @@ function ExportPermRules(const Ctx: TPermissionContext): string;
   'read-only' / 'workspace' / 'full-access'（大小写不敏感）→ 对应档；
   其他 → ppReadOnly（fail-closed 降级，对照 codex 违禁回落 read_only） }
 function ParsePermissionProfile(const S: string): TPermissionProfile;
+const
+  { R-B23：默认只读 Exec 白名单（配置键**缺失**时对 workspace/full-access
+    生效；显式空表仍 = 全 deny）。只读命令；`git` 走既有 D-Deep8 风险门
+    （写/管理子命令仍强制确认）。写操作/构建需用户显式加白名单。 }
+  kDefaultExecAllowlist: array[0..8] of string = (
+    'ls', 'pwd', 'cat', 'head', 'tail', 'wc', 'grep', 'git', 'stat');
+
 function PermissionProfileToStr(const AProfile: TPermissionProfile): string;
 { K1.1: 缺键档位告警文面单源（纯函数）。显式档位 → ''；
   ppUnspecified → 迁移告警（含 CODE888_PERMISSION_DEPRECATION_DUE 截止）。
@@ -187,6 +194,12 @@ function PermissionProfileWarning(const Ctx: TPermissionContext): string;
   requires confirmation」= 与契约冲突。纯函数、零 IO、门测直驱。 }
 function PermissionNeedsConfirm(ADecisionNeedConfirm, ASpecNeedsConfirm,
   ATrusted: Boolean): Boolean; inline;
+
+{ R-B23：生效 Exec 白名单——配置键存在（即使空表）即用配置值；缺失时
+  workspace/full-access 用默认只读集，其余档位保持空=全 deny。
+  纯函数、零 IO、门测直驱。 }
+function EffectiveExecAllowlist(const AConfigured: TStringArray;
+  AConfiguredPresent: Boolean; AProfile: TPermissionProfile): TStringArray;
 { K1.3a: 外发脱敏纯函数（对标 xai-grok-secrets 最小子集）。
   secret 键值 / Bearer token / PEM 私钥整块 → '[redacted]' 系标记；
   纯函数无 IO；输出面专用，不改存储真源。
@@ -364,6 +377,23 @@ function PermissionNeedsConfirm(ADecisionNeedConfirm, ASpecNeedsConfirm,
   ATrusted: Boolean): Boolean;
 begin
   Result := ADecisionNeedConfirm or (ASpecNeedsConfirm and not ATrusted);
+end;
+
+function EffectiveExecAllowlist(const AConfigured: TStringArray;
+  AConfiguredPresent: Boolean; AProfile: TPermissionProfile): TStringArray;
+var
+  I: Integer;
+begin
+  if AConfiguredPresent then
+    Exit(AConfigured);
+  if AProfile in [ppWorkspace, ppFullAccess] then
+  begin
+    SetLength(Result, System.Length(kDefaultExecAllowlist));
+    for I := 0 to High(kDefaultExecAllowlist) do
+      Result[I] := kDefaultExecAllowlist[I];
+  end
+  else
+    Result := nil;
 end;
 
 { ---- K1.3a 外发脱敏（单源转发，正源见 shared.redact.SanitizeText） ---- }

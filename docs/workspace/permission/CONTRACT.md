@@ -25,7 +25,7 @@ end;
 { 环境只读输入：由父 workspace / config 填充 }
 type PermissionContext = record
   logical_root   : string;        // 当前逻辑根；空 = 无根（仅允许相对路径）
-  exec_allowlist : TStringArray;  // Exec 命令主名白名单；空 = 全 deny
+  exec_allowlist : TStringArray;  // Exec 命令主名白名单；显式非空即配置值；缺失/空 → workspace/full-access 用 R-B23 默认只读集（ls/pwd/cat/head/tail/wc/grep/git/stat，git 仍过 D-Deep8 风险门），其余档位空=全 deny
   net_allowlist  : TStringArray;  // Net 域名白名单；空 = 全 deny
   trusted        : boolean;       // 信任门闩：Write 放行 / Meta 免确认
   profile        : TPermissionProfile;  // D-Deep7：显式档位；ppUnspecified=未启用
