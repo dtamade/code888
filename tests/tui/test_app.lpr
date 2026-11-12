@@ -1113,6 +1113,11 @@ begin
     'hint has no dead command');
   { R-B19：`--allow` 实测只支持 analyze/permission rules，TUI 动作不得引用；
     allowlist 路径必须是 config 键 + 重启。 }
+  { R-B21：轮次上限动作必须给真解法（/continue 与 agent.max_rounds），
+    不能只说 retry（同上限下必再撞）。 }
+  S := TuiToolFailureActionOf('[Executing] step limit reached: 10 rounds');
+  CheckTrue(Pos('agent.max_rounds', S) > 0, 'step limit names config: ' + S);
+  CheckTrue(Pos('/continue', S) > 0, 'step limit names /continue: ' + S);
   S := TuiToolFailureActionOf(
     '[Executing] PermissionDenied tool=Exec: command not in allowlist: make');
   CheckTrue(Pos('exec_allowlist', S) > 0, 'allowlist points to config: ' + S);

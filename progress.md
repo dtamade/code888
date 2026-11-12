@@ -16490,3 +16490,12 @@
 - 落地：`TPermissionDecision` 增 `Trusted`；`Decide` 在 `C := Ctx` 后提前派生信任位（WriteAllowlist 清空保留原地）、`--allow`/`prdAllow` 早退点回填、策略结果后回填；新增 `workspace.permission.PermissionNeedsConfirm` 纯函数单源；`runtime.turn`/`runtime.subagent`（含 team fail-closed）统一调用，`SubagentAuthorizeCall` 用 `ADecision.Trusted`，`SubagentNeedsConfirm` 保留一行薄转发。
 - 门证：探针修复后 `trusted=TRUE`；`test_permission` **126/0**（R-B20 直驱 `Decide`+纯函数真值表）、`test_runtime` **19/0**、`test_phase1` **236/0**（确认路径零回退）；**真 tmux** `CONFIRM_POPUP False`、Exec 真执行（屏上 `fpc hello.pas failed: cannot find the system unit; RTL path /usr/lib/fpc/...` = fpcupdeluxe 本机 cfg 问题，非产品）、`WRITE_VISIBLE True`、`PROOF_PAS True`、越根 Glob 拒绝动作正确、step-limit banner 正确。
 - 文档：`PLAN-realuse-round13.md`、ROADMAP §0。观察项：`confirm callback failed` 时序待专项（免确认后未触发）；本机 fpc 环境与产品无关。`v0.1.0` tag 不动。
+
+## R-B21 — 长期机制第 14 轮：轮次上限动作给真解法（/continue 与 agent.max_rounds）
+
+- 来源：R-B20 真 LLM 流程撞 `step limit reached: 10 rounds`，banner 只 `retry or /help`；而 `agent.max_rounds` 可配（默认 10，`runtime.budget`/`runtime.config` 已接线）、`/continue` 是真实 slash 命令。真人按「retry」在同上限下必再撞（R-B18「动作必须可照做」同类）。
+- 四家对照：codex/opencode/grok 的轮次上限提示都指向配置或续跑；本仓只给 retry。
+- 门测：`test_app:TestActionTextsReferenceRealCommands` 增 step-limit 动作含 `agent.max_rounds` + `/continue`（后者由既有「slash token 必须在 TuiSlashCommands」兜底）；`test_scrollback` R-B15 腿保持绿。
+- 落地：`scrollback.types.TuiToolFailureActionOf` 的 step-limit 分支改 `action: inspect error above, then /continue or raise agent.max_rounds`（一处文案 + 门测）。
+- 证据：`make code888` RC=0；`test_app` **42/0**、`test_scrollback` **49/0**；**真 tmux**（`ru5-observe.py` 恒定 mock 触发 step limit）工具结果行与状态栏均显示新动作。同轮验证 R-B20 观察项：默认未配 profile 的确认框点 y 放行成功（`POPUP_BEFORE True`/`POPUP_AFTER False`/`LIST_OK True`/`CALLBACK_FAILED False`），`confirm callback failed` 降级为竞态观察项。
+- 文档：`PLAN-realuse-round14.md`、ROADMAP §0。观察项：`agent.max_rounds` 默认 10 是安全网，是否调高属任务策略。`v0.1.0` tag 不动。

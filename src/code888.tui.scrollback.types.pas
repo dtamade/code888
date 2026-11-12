@@ -304,7 +304,9 @@ begin
     { R-B18：旧 /tools 不在 slash 表（25 项实测），改指真实 /help。 }
     Exit('action: check /help for available tool names');
   if System.Pos('step limit reached', AError) > 0 then
-    Exit('action: inspect error above, then retry or /help');
+    { R-B21：轮次上限可配（agent.max_rounds，默认 10）+ /continue 真实命令；
+      只让「retry」会在同上限下再撞（真 tmux 实测重试 10 轮）。 }
+    Exit('action: inspect error above, then /continue or raise agent.max_rounds');
   { R-B15：Exec 权限细分必须先于通用 PermissionDenied——full-access 不豁免
     Exec 白名单（契约 focused-gate § full-access），让用户再设 profile 是
     死循环（真 tmux realuse-r8-screen 实测）。 }
