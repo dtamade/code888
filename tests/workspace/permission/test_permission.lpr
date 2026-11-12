@@ -2473,6 +2473,42 @@ begin
   CheckFalse(ApprovalStoreHas(Store, 'exec:git', Ok), 'bare principal misses push sediment');
 end;
 
+{ R-B20：full-access 下 allowlist 命中的 Exec 裁决必须 Trusted=True，确认门
+  据此豁免 spec capability NeedsConfirm（契约 §4.7）；未信任档 / 裁决自身
+  NeedConfirm（规则/git 风险）仍要求确认。真 LLM 实测驱动。 }
+procedure TestRB20NeedsConfirmTrusted;
+var
+  Ctx: TPermissionContext;
+  Spec: TToolSpec;
+  D: TPermissionDecision;
+begin
+  Ctx := DefaultPermissionContext;
+  Ctx.Profile := ppFullAccess;
+  Ctx.CallInput := '{"command":"fpc -iV"}';
+  System.SetLength(Ctx.ExecAllowlist, 1);
+  Ctx.ExecAllowlist[0] := 'fpc';
+  Spec := MakeSpec('Exec', pcExec, '{}');
+  Spec.Capabilities.NeedsConfirm := True;
+  D := Decide(Spec, Ctx);
+  CheckTrue(D.Allowed, 'full-access allowlist allowed');
+  CheckTrue(D.Trusted, 'full-access decision trusted');
+  CheckFalse(D.NeedConfirm, 'no decision-level confirm');
+  CheckFalse(PermissionNeedsConfirm(D.NeedConfirm, True, D.Trusted),
+    'trusted exempts capability');
+  { 未信任档（unspecified 原样 Trusted=false）：capability 仍要求确认 }
+  Ctx.Profile := ppUnspecified;
+  D := Decide(Spec, Ctx);
+  CheckFalse(D.Trusted, 'unspecified stays untrusted');
+  CheckTrue(PermissionNeedsConfirm(D.NeedConfirm, True, D.Trusted),
+    'untrusted capability requires confirm');
+  { 裁决自身 NeedConfirm 即使 Trusted 也独立生效 }
+  CheckTrue(PermissionNeedsConfirm(True, False, True),
+    'decision need wins when trusted');
+  CheckFalse(PermissionNeedsConfirm(False, False, False), 'no need');
+  CheckFalse(PermissionNeedsConfirm(False, True, True), 'trusted spec');
+  CheckTrue(PermissionNeedsConfirm(False, True, False), 'untrusted spec');
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -2601,6 +2637,7 @@ begin
   T.Test('F approval prefix always (M14-L6 F-F)', @TestFApprovalPrefixAlways);
   T.Test('Exec allowlist key locked (R-G24)', @TestExecAllowlistKeyLocked);
   T.Test('Exec allowlist always bounded (R-G27)', @TestExecAllowlistAlwaysBounded);
+  T.Test('RB20 needs-confirm trusted gate', @TestRB20NeedsConfirmTrusted);
   if not T.Run then
     Halt(1);
 end.

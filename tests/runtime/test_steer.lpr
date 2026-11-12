@@ -1013,6 +1013,21 @@ begin
   end;
 end;
 
+{ R-B20：确认门真值表——permission 裁决自身 NeedConfirm 独立生效；
+  工具 spec 的 capability NeedsConfirm 仅非 Trusted 时要求确认（契约 §4.7）。 }
+procedure TestSubagentNeedsConfirmGate;
+begin
+  CheckFalse(SubagentNeedsConfirm(False, False, True), 'no need, no spec');
+  CheckFalse(SubagentNeedsConfirm(False, True, True),
+    'trusted exempts spec capability');
+  CheckTrue(SubagentNeedsConfirm(False, True, False),
+    'untrusted spec requires confirm');
+  CheckTrue(SubagentNeedsConfirm(True, False, True),
+    'decision need wins even when trusted');
+  CheckTrue(SubagentNeedsConfirm(True, True, True), 'both flags');
+  CheckTrue(SubagentNeedsConfirm(True, False, False), 'decision need untrusted');
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -1033,6 +1048,7 @@ begin
   T.Test('E engine oom protection once', @TestEngineOomProtectionOnce);
   T.Test('E quota overlay via BuildExecCtx', @TestQuotaOverlayViaBuildExecCtx);
   T.Test('budget deduct nil fails closed (R-G10)', @TestBudgetDeductNilFails);
+  T.Test('R-B20 needs-confirm gate', @TestSubagentNeedsConfirmGate);
   if not T.Run then
     Halt(1);
 end.

@@ -664,7 +664,8 @@ begin
     end;
     BreakpointPassed := True;
   end;
-  if Decision.NeedConfirm or ASpec.Capabilities.NeedsConfirm then
+  if PermissionNeedsConfirm(Decision.NeedConfirm,
+    ASpec.Capabilities.NeedsConfirm, Decision.Trusted) then
   begin
     { P2-100 确认理由单源（与 seeds.SubagentConfirmReason 同值同形；
       接口段既有 subagent 边，零新依赖边）。 }

@@ -425,6 +425,13 @@ function SubagentUnknownToolText(const AToolName: string): string; inline;
 { P2-105 成员失败前缀纯函数（叶常量唯一文本环；team worker except 块
   Exception 腿同词消费，门测同词钉住，改词即红）。 }
 function SubagentMemberFailedText(const AMsg: string): string; inline;
+{ R-B20：确认门语义单源——permission 裁决自身 NeedConfirm（规则/ git 风险）
+  独立生效；工具 spec 的 capability NeedsConfirm 仅在**非 Trusted** 时要求
+  确认（契约 §4.7：workspace/full-access → Trusted=true 信任免除确认）。
+  真 LLM 实测：full-access + exec_allowlist 命中仍弹「tool capability
+  requires confirmation」= 与契约冲突。纯函数、门测直驱。 }
+function SubagentNeedsConfirm(ADecisionNeedConfirm, ASpecNeedsConfirm,
+  ATrusted: Boolean): Boolean; inline;
 { True=已决断（APart 已填，调用方 Continue），False=放行执行 }
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
@@ -962,6 +969,14 @@ begin
   Result := kSubagentMemberFailedPrefix + AMsg;
 end;
 
+function SubagentNeedsConfirm(ADecisionNeedConfirm, ASpecNeedsConfirm,
+  ATrusted: Boolean): Boolean;
+begin
+  { R-B20：语义单源在 workspace.permission.PermissionNeedsConfirm。 }
+  Result := code888.workspace.permission.PermissionNeedsConfirm(
+    ADecisionNeedConfirm, ASpecNeedsConfirm, ATrusted);
+end;
+
 function SubagentAuthorizeCall(const AH: ISubagentHost; const ACall: TToolCall;
   const ASpec: TToolSpec; const ADecision: TPermissionDecision;
   out APart: TPart): Boolean;
@@ -972,7 +987,10 @@ var
   AlwaysKey: string;
 begin
   Result := False;
-  if not (ADecision.NeedConfirm or ASpec.Capabilities.NeedsConfirm) then
+  { R-B20：Trusted（workspace/full-access）下豁免 spec capability NeedsConfirm；
+    permission 裁决自身 NeedConfirm（规则/git 风险）仍独立生效。 }
+  if not SubagentNeedsConfirm(ADecision.NeedConfirm,
+    ASpec.Capabilities.NeedsConfirm, ADecision.Trusted) then
     Exit(False);
   ConfirmReason := SubagentConfirmReason(ADecision.NeedConfirm);
   ApproveKey := MakeApprovalKey(ACall.Name, string(ACall.Input));
@@ -1304,9 +1322,11 @@ begin
         Continue;
       end;
 
-      { 刀 6：team 并行 fail-closed——worker 线程永不弹确认 }
+      { 刀 6：team 并行 fail-closed——worker 线程永不弹确认（R-B20：
+        Trusted 下 capability 门同源豁免，避免与单代理语义分叉） }
       if (not AOpts.AllowConfirm) and
-        (Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm) then
+        SubagentNeedsConfirm(Decision.NeedConfirm,
+          Spec.Capabilities.NeedsConfirm, Decision.Trusted) then
       begin
         SubParts[I] := MakeToolResultPart(MakeToolResultError(SubCalls[I].Id,
           esAuthorizing, kTeamConfirmUnavailable));
@@ -1314,7 +1334,8 @@ begin
       end;
 
       { 审批：共享单源 SubagentAuthorizeCall（与主 turn 同语义，含 plan 审计） }
-      if SubagentAuthorizeCall(AH, SubCalls[I], Spec, Decision, SubParts[I]) then
+      if SubagentAuthorizeCall(AH, SubCalls[I], Spec, Decision,
+        SubParts[I]) then
         Continue;
 
       { 执行（串行；run_agent 已剔除，无嵌套） }

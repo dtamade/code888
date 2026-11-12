@@ -86,6 +86,10 @@ type
     Allowed: Boolean;
     Reason: string;
     NeedConfirm: Boolean;
+    { R-B20：生效档位的信任位（Decide 按 profile 派生后回填；确认门据此
+      豁免工具 spec 的 capability NeedsConfirm，契约 §4.7）。
+      辅助构造默认 False；Decide 覆盖。 }
+    Trusted: Boolean;
     { K1.1: 缺键档位告警（纯标志；Allowed/NeedConfirm/Reason 零变化）。
       True = Ctx.Profile 为 ppUnspecified（兼容旧语义，迁移期满收紧，
       见 PermissionProfileWarning/CODE888_PERMISSION_DEPRECATION_DUE）。 }
@@ -176,6 +180,13 @@ function PermissionProfileToStr(const AProfile: TPermissionProfile): string;
   ppUnspecified → 迁移告警（含 CODE888_PERMISSION_DEPRECATION_DUE 截止）。
   Decide verdict 标志位与 ExportPermRules 审计行共用本函数。 }
 function PermissionProfileWarning(const Ctx: TPermissionContext): string;
+{ R-B20：确认门语义单源——permission 裁决自身 NeedConfirm（规则/git 风险）
+  独立生效；工具 spec 的 capability NeedsConfirm 仅在**非 Trusted** 时要求
+  确认（契约 §4.7：workspace/full-access → Trusted=true 信任免除确认）。
+  真 LLM 实测：full-access + exec_allowlist 命中仍弹「tool capability
+  requires confirmation」= 与契约冲突。纯函数、零 IO、门测直驱。 }
+function PermissionNeedsConfirm(ADecisionNeedConfirm, ASpecNeedsConfirm,
+  ATrusted: Boolean): Boolean; inline;
 { K1.3a: 外发脱敏纯函数（对标 xai-grok-secrets 最小子集）。
   secret 键值 / Bearer token / PEM 私钥整块 → '[redacted]' 系标记；
   纯函数无 IO；输出面专用，不改存储真源。
@@ -347,6 +358,12 @@ begin
   Result := 'permission profile unspecified (legacy semantics); ' +
     'set permission.profile explicitly, default tightens to read-only at ' +
     CODE888_PERMISSION_DEPRECATION_DUE;
+end;
+
+function PermissionNeedsConfirm(ADecisionNeedConfirm, ASpecNeedsConfirm,
+  ATrusted: Boolean): Boolean;
+begin
+  Result := ADecisionNeedConfirm or (ASpecNeedsConfirm and not ATrusted);
 end;
 
 { ---- K1.3a 外发脱敏（单源转发，正源见 shared.redact.SanitizeText） ---- }
@@ -525,6 +542,7 @@ function Denied(const Spec: TToolSpec; const ClassStr, Detail: string): TPermiss
 begin
   Result.Allowed := False;
   Result.NeedConfirm := False;
+  Result.Trusted := False;
   Result.Reason := 'PermissionDenied tool=' + Spec.Name +
     ' class=' + ClassStr + ': ' + Detail;
   Result.ProfileDeprecated := False;
@@ -534,6 +552,7 @@ function AllowedOk: TPermissionDecision;
 begin
   Result.Allowed := True;
   Result.NeedConfirm := False;
+  Result.Trusted := False;
   Result.Reason := '';
   Result.ProfileDeprecated := False;
 end;
@@ -1600,6 +1619,7 @@ begin
   Result.Reason := '';
   { K1.1: 缺键告警纯标志（裁决零变化；全 Exit 路径携带，全记录覆写点回填） }
   Result.ProfileDeprecated := Ctx.Profile = ppUnspecified;
+  Result.Trusted := Ctx.Trusted;
 
   { 枚举越界（未知 class）→ deny }
   Bad := (Ord(Spec.Class_) < Ord(Low(TPermissionClass))) or
@@ -1612,6 +1632,19 @@ begin
   end;
 
   C := Ctx;
+  { R-B20：提前派生信任位（仅 Trusted；WriteAllowlist 清空保留在原派生块
+    以维持裁决顺序），使 --allow override / 规则层 allow 早退路径也携带
+    正确 Trusted（否则 full-access + 规则 allow 早退 → 工具 capability 仍
+    要求确认，与契约 §4.7 冲突）。 }
+  case C.Profile of
+    ppWorkspace, ppFullAccess:
+      C.Trusted := True;
+    ppReadOnly:
+      C.Trusted := False;
+    else
+      ;
+  end;
+  Result.Trusted := C.Trusted;
 
   { M11: class 级 override（cli --allow/--deny）。deny 优先（fail-closed）。 }
   if Spec.Class_ in C.DenyClasses then
@@ -1624,6 +1657,7 @@ begin
   begin
     Result.Allowed := True;
     Result.NeedConfirm := not C.Trusted;
+    Result.Trusted := C.Trusted;
     Result.Reason := '';
     Exit;
   end;
@@ -1663,6 +1697,7 @@ begin
         else
         begin
           Result := AllowedOk;
+          Result.Trusted := C.Trusted;
           Result.ProfileDeprecated := C.Profile = ppUnspecified;
           Exit;
         end;
@@ -1695,6 +1730,8 @@ begin
     ppUnspecified:
       ;
   end;
+  { R-B20：profile 派生后的信任位回填（ppWorkspace/ppFullAccess → True）。 }
+  Result.Trusted := C.Trusted;
 
   S := GetStrategy(Spec.Class_);
   if S.Func = nil then
@@ -1705,6 +1742,9 @@ begin
   end;
 
   Result := S.Func(Spec, C);
+  { R-B20：策略函数自建 verdict（AllowedOk 默认 Trusted=False），此处回填
+    生效档位信任位，供确认门豁免工具 capability NeedsConfirm。 }
+  Result.Trusted := C.Trusted;
   { K1.1: 策略函数自建 verdict 记录，回填缺键标志（策略侧不感知迁移） }
   Result.ProfileDeprecated := C.Profile = ppUnspecified;
 

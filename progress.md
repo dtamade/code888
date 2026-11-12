@@ -16481,3 +16481,12 @@
 - 落地：`scrollback.types.TuiToolFailureActionOf` 的 `command not in allowlist` 分支改为 `action: add the command to tools.exec_allowlist in config and restart TUI`（零新边，只改一处文案 + 门测）。
 - 证据：`make code888` RC=0；`test_app` **42/0**、`test_scrollback` **49/0**；**真 tmux 复验**（`ru19-allowlist.py`，无链 `echo hello-from-exec` 触发 allowlist 分支）banner 可照做、无 `--allow`。
 - 文档：`PLAN-realuse-round12.md`、ROADMAP §0。观察项：`--allow exec` 对 analyze 仍有效（只改 TUI 文案）；若未来 TUI 支持启动期 `--allow` 可再给短路径。`v0.1.0` tag 不动。
+
+## R-B20 — 长期机制第 13 轮：Trusted 豁免工具 capability 确认门（full-access 下 Exec 仍逐次确认）
+
+- 来源：真 LLM coding 流程（`ru20-real.py`，full-access + `tools.exec_allowlist=["fpc"]`，让 agent 写 hello.pas 并 fpc 编译）：Exec 仍弹「确认 · Exec / tool capability requires confirmation」，agent 侧 `confirm callback failed`；与契约 §4.7「workspace/full-access → Trusted=true 信任免除确认」冲突 → 真实构建流程不可用。
+- 根因三层（逐层实证）：① `runtime.turn:667` 与 `SubagentAuthorizeCall` 的确认条件 `Decision.NeedConfirm or Spec.Capabilities.NeedsConfirm`，Exec spec capability 独立强制确认；② `TPermissionDecision` 无 Trusted，`PermCtx.Trusted` 是装配原值 False、`Decide` 派生不回写；③ `Decide` 规则层 `prdAllow` 早退 `AllowedOk` 与末尾 `Result := S.Func(...)` 覆盖信任位——探针实测修复前 `allowed=TRUE need=FALSE trusted=FALSE`。
+- 四家对照：codex `danger-full-access`、opencode `permission.bash allow` 均不再确认；本仓契约同语义但实现被 spec capability 绕过 = bug。
+- 落地：`TPermissionDecision` 增 `Trusted`；`Decide` 在 `C := Ctx` 后提前派生信任位（WriteAllowlist 清空保留原地）、`--allow`/`prdAllow` 早退点回填、策略结果后回填；新增 `workspace.permission.PermissionNeedsConfirm` 纯函数单源；`runtime.turn`/`runtime.subagent`（含 team fail-closed）统一调用，`SubagentAuthorizeCall` 用 `ADecision.Trusted`，`SubagentNeedsConfirm` 保留一行薄转发。
+- 门证：探针修复后 `trusted=TRUE`；`test_permission` **126/0**（R-B20 直驱 `Decide`+纯函数真值表）、`test_runtime` **19/0**、`test_phase1` **236/0**（确认路径零回退）；**真 tmux** `CONFIRM_POPUP False`、Exec 真执行（屏上 `fpc hello.pas failed: cannot find the system unit; RTL path /usr/lib/fpc/...` = fpcupdeluxe 本机 cfg 问题，非产品）、`WRITE_VISIBLE True`、`PROOF_PAS True`、越根 Glob 拒绝动作正确、step-limit banner 正确。
+- 文档：`PLAN-realuse-round13.md`、ROADMAP §0。观察项：`confirm callback failed` 时序待专项（免确认后未触发）；本机 fpc 环境与产品无关。`v0.1.0` tag 不动。
