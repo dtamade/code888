@@ -4424,6 +4424,9 @@ begin
       FNodeModalCtl.RenderSearchRow(ABuf, ALayout);
   end;
   FSubviewCtl.RenderSubview(ABuf, ALayout);
+  { R-B27：子视图是帧末最后绘制的内容，边框在它之后再压一层——任何
+    子视图/菜单清屏或写宽都不再能把工作台边框咬出缺口。 }
+  FFrameCtl.WorkbenchBorder(ABuf, ALayout, FrameParams);
   if FConfirm.Open then
     RenderConfirmBox(ABuf, ALayout);
   if FReviewCtl.IsOpen then

@@ -262,14 +262,17 @@ end;
 procedure SessionViewPlanRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const APlan: string; const ATheme: TTuiTheme);
 var
-  LRow, LI, LStart, LEnd: Integer;
+  LRow, LI, LStart, LEnd, LInnerX, LInnerW: Integer;
   LText: string;
 begin
+  { R-B27：内容内缩 1 列，左右边框列保留。 }
+  LInnerX := ALayout.Subview.X + 1;
+  LInnerW := ALayout.Subview.Width - 2;
   LRow := ALayout.Subview.Top;
   if APlan = '' then
   begin
-    LText := ClipToWidth(SessionViewPlanEmptyText, ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(ATheme));
+    LText := ClipToWidth(SessionViewPlanEmptyText, LInnerW);
+    ABuf.SetString(LInnerX, LRow, LText, ThemeStyleDim(ATheme));
     Exit;
   end;
   LStart := 1;
@@ -282,9 +285,8 @@ begin
           (APlan[LEnd] <> #10) and (APlan[LEnd] <> #13) do
       Inc(LEnd);
     LText := System.Copy(APlan, LStart, LEnd - LStart);
-    if System.Length(LText) > ALayout.Subview.Width then
-      LText := System.Copy(LText, 1, ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText, ThemeStyleText(ATheme));
+    LText := ClipToWidth(LText, LInnerW);
+    ABuf.SetString(LInnerX, LRow, LText, ThemeStyleText(ATheme));
     Inc(LRow);
     Inc(LI);
     while (LEnd <= System.Length(APlan)) and
@@ -303,10 +305,13 @@ var
   LText: string;
 begin
   LRow := ALayout.Subview.Top;
+  { R-B27：内容内缩 1 列，左右边框列保留。 }
   if System.Length(ASubs) = 0 then
   begin
-    LText := ClipToWidth(SessionViewSubagentEmptyText, ALayout.Subview.Width);
-    ABuf.SetString(ALayout.Subview.X, LRow, LText, ThemeStyleDim(ATheme));
+    LText := ClipToWidth(SessionViewSubagentEmptyText,
+      ALayout.Subview.Width - 2);
+    ABuf.SetString(ALayout.Subview.X + 1, LRow, LText,
+      ThemeStyleDim(ATheme));
     Exit;
   end;
   for LI := 0 to System.Length(ASubs) - 1 do
@@ -314,7 +319,7 @@ begin
     if LRow >= ALayout.Subview.Bottom then
       Break;
     LText := SessionViewSubagentRowText(ASubs[LI].Name,
-      ALayout.Subview.Width);
+      ALayout.Subview.Width - 2);
     ABuf.SetString(ALayout.Subview.X + 1, LRow, LText,
       ThemeStyleText(ATheme));
     Inc(LRow);

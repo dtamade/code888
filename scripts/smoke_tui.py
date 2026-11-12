@@ -191,12 +191,27 @@ def _boxed(text: str):
     return _p
 
 
+def _composer_body(line: str):
+    """composer 行正文（含 `❯`）；非 composer 行返回 None。
+
+    R-B27 起工作台输入行带左边框（`│ ❯ ...`），旧谓词只认 lstrip 后直接
+    `❯`；这里先剥一层边框/空格，窄档无框形态保持原语义。
+    """
+    s = line.lstrip()
+    if s[:1] in ("│", "|"):
+        s = s[1:].lstrip()
+    if not s.startswith("❯"):
+        return None
+    return s
+
+
 def _composer_has(text: str):
-    """谓词：composer 首行（lstrip 后 '❯' 起）含 text——粘贴/补全已落定。"""
+    """谓词：composer 首行（`│ ❯` 或 `❯`）含 text——粘贴/补全已落定。"""
 
     def _p(scr: str) -> bool:
         return any(
-            l.lstrip().startswith("❯") and (text in l) for l in scr.splitlines()
+            (lambda b: b is not None and text in b)(_composer_body(l))
+            for l in scr.splitlines()
         )
 
     return _p
@@ -574,7 +589,11 @@ def main(argv=None) -> int:
             expect_exit=False,
         )
         s4 = "\n".join(render_screen(d4))
-        composer_lines = [l for l in render_screen(d4) if l.lstrip().startswith("❯")]
+        composer_lines = [
+            b
+            for l in render_screen(d4)
+            if (b := _composer_body(l)) is not None
+        ]
         backfilled = any(args.reply in l for l in composer_lines)
         if args.reply not in s4 and not backfilled:
             raise SystemExit(
@@ -593,9 +612,9 @@ def main(argv=None) -> int:
             expect_exit=False,
         )
         composer4b = [
-            l.lstrip().lstrip("❯").strip()
+            b.lstrip("❯").strip()
             for l in render_screen(d4b)
-            if l.lstrip().startswith("❯")
+            if (b := _composer_body(l)) is not None
         ]
         last4b = composer4b[-1] if composer4b else ""
         if args.reply in last4b:

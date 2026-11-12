@@ -1064,6 +1064,19 @@ begin
     'non-empty allowlist no hint');
   CheckEqual('', TuiExecAllowlistHintText('read-only', True),
     'read-only no allowlist hint');
+  { R-B27b：无配置（ACfgObj=nil → origin 'default'）不得提示，否则全新
+    机器首启会误报；显式空白名单（文件/env 层）才提示。旧代码在 nil
+    GetOrigin 上解引用崩溃（真 tmux 空 HOME 复现 AV）。 }
+  CheckTrue(not TuiAllowlistExplicitEmpty('default', 0),
+    'no config (default origin) is not explicit-empty');
+  CheckTrue(not TuiAllowlistExplicitEmpty('default', 3),
+    'default origin never explicit-empty');
+  CheckTrue(TuiAllowlistExplicitEmpty('env', 0),
+    'explicit env empty allowlist');
+  CheckTrue(TuiAllowlistExplicitEmpty('user', 0),
+    'explicit file empty allowlist');
+  CheckTrue(not TuiAllowlistExplicitEmpty('user', 2),
+    'explicit non-empty allowlist');
 end;
 
 { 长期机制第 11 轮（R-B18）：所有「下一步动作」文案里提到的 slash 命令

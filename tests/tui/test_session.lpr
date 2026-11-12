@@ -10,6 +10,7 @@ uses
   code888.tui.layout,
   nextpas.core.base,
   nextpas.core.encoding,
+  nextpas.core.text,
   nextpas.core.text.conv,
   nextpas.core.text.utf8,
   nextpas.core.tui.base,
@@ -11170,7 +11171,7 @@ begin
   Th := TuiThemeBuild(ttGrokNight);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 20), TCell(CELL_EMPTY));
   SelName := Cmds[20].Name;
-  SessionViewSlashGroupRows(B, Cmds, Groups, 20, '', 120, 0, 12, Th);
+  SessionViewSlashGroupRows(B, Cmds, Groups, 20, '', 120, 0, 0, 12, Th);
   S := '';
   for I := 0 to 19 do
     S := S + RowAsString(B, I);
@@ -11208,6 +11209,93 @@ begin
   CheckTrue(Pos('resume', S) > 0, 'expanded keeps first command');
   CheckTrue(Pos('sessions', S) > 0, 'expanded lists more commands');
   CheckTrue(Pos('continue', S) > 0, 'expanded lists run group');
+end;
+
+{ R-B27：工作台边框必须四边闭合。旧实现三处叠加：① 顶/底边按字节补 `─`
+  （120 列只画 ~52/41 列）；② TRect.Right 是不含右边界，右竖边/右上角写到
+  宽度外被裁；③ 输入区/子视图从 X=0 铺满清屏，抹掉左右边框列。 }
+function RB27TrimRight(const S: string): string;
+var
+  I: Integer;
+begin
+  I := System.Length(S);
+  while (I > 0) and (S[I] = ' ') do
+    Dec(I);
+  Result := System.Copy(S, 1, I);
+end;
+
+function RB27LastGlyph(const S: string): string;
+begin
+  if System.Length(S) < 3 then
+    Exit('');
+  Result := System.Copy(S, System.Length(S) - 2, 3);
+end;
+
+procedure RB27CheckBox(B: TBuffer; ATag: string);
+var
+  I, LTop, LBottom: Integer;
+  LLeft, LRight, LGlyph: string;
+begin
+  LTop := -1;
+  for I := 0 to B.Height - 1 do
+    if (CellGlyphAsString(B.CellAt(0, I)^) = '╭') and
+       (Pos('composer', RowAsString(B, I)) > 0) then
+      LTop := I;
+  CheckTrue(LTop >= 0, ATag + ': workbench top found');
+  if LTop < 0 then
+    Exit;
+  LBottom := B.Height - 1;
+  { 顶边：右角在最后一列，且倒数第二列仍是横线（证明铺满而不是半截） }
+  CheckEqual('╮', CellGlyphAsString(B.CellAt(B.Width - 1, LTop)^),
+    ATag + ': top-right corner');
+  CheckEqual('─', CellGlyphAsString(B.CellAt(B.Width - 2, LTop)^),
+    ATag + ': top border reaches corner');
+  { 底边：左右角 + 两段横线 }
+  CheckEqual('╰', CellGlyphAsString(B.CellAt(0, LBottom)^),
+    ATag + ': bottom-left corner');
+  CheckEqual('╯', CellGlyphAsString(B.CellAt(B.Width - 1, LBottom)^),
+    ATag + ': bottom-right corner');
+  CheckEqual('─', CellGlyphAsString(B.CellAt(1, LBottom)^),
+    ATag + ': bottom border starts at corner');
+  CheckEqual('─', CellGlyphAsString(B.CellAt(B.Width - 2, LBottom)^),
+    ATag + ': bottom border reaches corner');
+  { 中间每一行（输入/状态/切换条/子视图）左右 chrome 列必须非空 }
+  for I := LTop + 1 to LBottom - 1 do
+  begin
+    LLeft := CellGlyphAsString(B.CellAt(0, I)^);
+    CheckTrue((LLeft = '│') or (LLeft = '├'),
+      ATag + ': left rail row ' + IntToStr(I) + ' got ' + LLeft);
+    LRight := CellGlyphAsString(B.CellAt(B.Width - 1, I)^);
+    CheckTrue((LRight = '│') or (LRight = '┤'),
+      ATag + ': right rail row ' + IntToStr(I) + ' got ' + LRight);
+    { 右侧内一列不能是内容溢出（应为空格或内容，但 chrome 已独立校验） }
+    LGlyph := CellGlyphAsString(B.CellAt(B.Width - 2, I)^);
+    CheckTrue(LGlyph <> '', ATag + ': inner right row ' + IntToStr(I));
+  end;
+end;
+
+procedure TestWorkbenchBordersContinuous;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  { BOOT：composer subview 空区、状态行、切换条全部有左右边框 }
+  Sess.Render(B);
+  RB27CheckBox(B, 'boot');
+  { 普通 `/`：slash 子视图内嵌菜单也必须留出左右边框列 }
+  Sess.ApplyMsg(TuiMsgTypeChar('/'), Fx);
+  Sess.Render(B);
+  RB27CheckBox(B, 'slash');
+  { 宽屏再验一次：顶/底边按显示列铺满（字节口径会短 60+ 列） }
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  RB27CheckBox(B, 'wide');
 end;
 
 begin
@@ -11254,6 +11342,7 @@ begin
   T.Test('slash menu arrow/enter (S38)', @TestSlashMenuArrowEnter);
   T.Test('RB24 slash menu scrolls selection', @TestSlashMenuScrollsSelection);
   T.Test('RB26 help expanded menu', @TestSlashExpandedHelp);
+  T.Test('RB27 workbench borders continuous', @TestWorkbenchBordersContinuous);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);

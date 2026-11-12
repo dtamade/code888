@@ -35,7 +35,7 @@ function SessionViewWriteSlashName(ABuf: TBuffer; ARow, ACol: Integer;
 function SessionViewSlashGroupRows(ABuf: TBuffer;
   const AMatched: array of TuiCommandMeta;
   const AGroups: array of TuiSlashGroup; ASelIdx: Integer;
-  const AFilter: string; AWidth, ARowBase, AHintRow: Integer;
+  const AFilter: string; AWidth, AX, ARowBase, AHintRow: Integer;
   const ATheme: TTuiTheme): Integer;
 
 procedure SessionViewSlashOverlayTail(ABuf: TBuffer; const AFilter: string;
@@ -49,7 +49,7 @@ function SessionViewSlashOverlayBody(ABuf: TBuffer;
   const ATheme: TTuiTheme): Integer;
 
 procedure SessionViewSlashMenuHead(ABuf: TBuffer; var ARowBase: Integer;
-  ATopRow, AHintRow, AWidth: Integer; AMatchedEmpty: Boolean;
+  ATopRow, AHintRow, AWidth, AX: Integer; AMatchedEmpty: Boolean;
   const AFilter: string; const ATheme: TTuiTheme);
 
 procedure SessionViewSlashMenuTail(ABuf: TBuffer; const AFilter, ASuffix: string;
@@ -121,7 +121,7 @@ end;
 function SessionViewSlashGroupRows(ABuf: TBuffer;
   const AMatched: array of TuiCommandMeta;
   const AGroups: array of TuiSlashGroup; ASelIdx: Integer;
-  const AFilter: string; AWidth, ARowBase, AHintRow: Integer;
+  const AFilter: string; AWidth, AX, ARowBase, AHintRow: Integer;
   const ATheme: TTuiTheme): Integer;
 var
   LHits: array[0..7] of Integer;
@@ -174,7 +174,7 @@ begin
       Break;
     if LRowNo >= LSkip then
     begin
-      ABuf.SetString(0, Result,
+      ABuf.SetString(AX, Result,
         TuiSlashGroupTitleText(LGroup, AWidth), ThemeStyleDim(ATheme));
       Inc(Result);
     end;
@@ -192,23 +192,23 @@ begin
         else
           LStyle := ThemeStyleText(ATheme);
         LCol := 0;
-        ABuf.SetString(LCol, Result, SessionViewSlashRowMark(LK = ASelIdx),
-          LStyle);
+        ABuf.SetString(AX + LCol, Result,
+          SessionViewSlashRowMark(LK = ASelIdx), LStyle);
         LCol := LCol + 2;
-        ABuf.SetString(LCol, Result, AMatched[LK].Icon + ' ', LStyle);
+        ABuf.SetString(AX + LCol, Result, AMatched[LK].Icon + ' ', LStyle);
         LCol := LCol + System.Length(AMatched[LK].Icon) + 1;
         if LK = ASelIdx then
-          ABuf.SetString(LCol, Result, LName, LStyle)
+          ABuf.SetString(AX + LCol, Result, LName, LStyle)
         else if TuiSlashMatch(AFilter, LName, LHits) then
-          LCol := LCol + SessionViewWriteSlashName(ABuf, Result, LCol,
+          LCol := LCol + SessionViewWriteSlashName(ABuf, Result, AX + LCol,
             LName, LHits, ATheme)
         else
-          ABuf.SetString(LCol, Result, LName, LStyle);
+          ABuf.SetString(AX + LCol, Result, LName, LStyle);
         LCol := LCol + System.Length(LName);
         if TuiSlashDescFits(LCol, AMatched[LK].Desc, AWidth, LK = ASelIdx) then
         begin
           LDesc := TuiSlashDescClipped(AMatched[LK].Desc, LCol, AWidth);
-          ABuf.SetString(AWidth - System.Length(LDesc), Result, LDesc,
+          ABuf.SetString(AX + AWidth - System.Length(LDesc), Result, LDesc,
             ThemeStyleSoft(ATheme));
         end;
         Inc(Result);
@@ -246,21 +246,21 @@ begin
       ThemeStyleDim(ATheme))
   else
     Result := SessionViewSlashGroupRows(ABuf, AMatched, AGroups, ASelIdx,
-      AFilter, AWidth, Result, AHintRow, ATheme);
+      AFilter, AWidth, 0, Result, AHintRow, ATheme);
 end;
 
 procedure SessionViewSlashMenuHead(ABuf: TBuffer; var ARowBase: Integer;
-  ATopRow, AHintRow, AWidth: Integer; AMatchedEmpty: Boolean;
+  ATopRow, AHintRow, AWidth, AX: Integer; AMatchedEmpty: Boolean;
   const AFilter: string; const ATheme: TTuiTheme);
 begin
   if AHintRow > ATopRow then
-    ABuf.SetString(0, AHintRow, TuiSlashHintText(AWidth),
+    ABuf.SetString(AX, AHintRow, TuiSlashHintText(AWidth),
       ThemeStyleDim(ATheme));
   if AMatchedEmpty then
   begin
     if ARowBase < AHintRow then
     begin
-      ABuf.SetString(0, ARowBase, TuiSlashUnknownText(AFilter, AWidth),
+      ABuf.SetString(AX, ARowBase, TuiSlashUnknownText(AFilter, AWidth),
         ThemeStyleDim(ATheme));
       Inc(ARowBase);
     end;
@@ -276,9 +276,9 @@ begin
   LText := TuiSlashFilterText(AFilter);
   if AShortBar then
     LText := LText + '  · Esc 关闭';
-  ABuf.SetString(0, ATopRow, LText, ThemeStyleText(ATheme));
+  ABuf.SetString(ASubX, ATopRow, LText, ThemeStyleText(ATheme));
   if ASuffix <> '' then
-    ABuf.SetString(System.Length(LText), ATopRow, ASuffix,
+    ABuf.SetString(ASubX + System.Length(LText), ATopRow, ASuffix,
       ThemeStyleSoft(ATheme));
   if ARowBase < AHintRow then
     ABuf.ClearRect(TRect.Make(ASubX, ARowBase, ASubW, AHintRow - ARowBase));
@@ -343,12 +343,15 @@ begin
   LTopRow := ALayout.Subview.Top;
   LHintRow := ALayout.Subview.Bottom - 1;
   LRowBase := LTopRow + 1;
+  { R-B27：子视图菜单只占内区（X+1，宽-2），左右边框列不被菜单覆盖。 }
   SessionViewSlashMenuHead(ABuf, LRowBase, LTopRow, LHintRow,
-    ALayout.Subview.Width, System.Length(LMatched) = 0, AFilter, ATheme);
+    ALayout.Subview.Width - 2, ALayout.Subview.X + 1,
+    System.Length(LMatched) = 0, AFilter, ATheme);
   if System.Length(LMatched) <> 0 then
   begin
     LRowBase := SessionViewSlashGroupRows(ABuf, LMatched, LGroups, LSelIdx,
-      AFilter, ALayout.Subview.Width, LRowBase, LHintRow, ATheme);
+      AFilter, ALayout.Subview.Width - 2, ALayout.Subview.X + 1,
+      LRowBase, LHintRow, ATheme);
   end;
   LText := '';
   if (LSelIdx >= 0) and (LSelIdx < System.Length(LMatched)) then
@@ -356,9 +359,10 @@ begin
       LMatched[LSelIdx].Desc,
       System.Length(TuiSlashFilterText(AFilter)) +
         Ord(LHintRow <= LTopRow) * System.Length('  · Esc 关闭'),
-      ALayout.Subview.Width);
+      ALayout.Subview.Width - 2);
   SessionViewSlashMenuTail(ABuf, AFilter, LText, LTopRow, LHintRow, LRowBase,
-    ALayout.Subview.X, ALayout.Subview.Width, LHintRow <= LTopRow, ATheme);
+    ALayout.Subview.X + 1, ALayout.Subview.Width - 2,
+    LHintRow <= LTopRow, ATheme);
 end;
 
 end.

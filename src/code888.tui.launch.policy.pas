@@ -50,6 +50,11 @@ function TuiProfileHintText(const AProfileStr: string): string;
 function TuiExecAllowlistHintText(const AProfileStr: string;
   AAllowlistEmpty: Boolean): string;
 
+{ R-B27b：allowlist「显式配置为空」判定单源。AOrigin='default' = 未配置
+  （含 ACfgObj=nil 的全新机器），不提示；只有显式配置了空表才提示。 }
+function TuiAllowlistExplicitEmpty(const AOrigin: string;
+  ACount: Integer): Boolean;
+
 implementation
 
 uses
@@ -125,6 +130,12 @@ begin
     else
       Result := '';
   end;
+end;
+
+function TuiAllowlistExplicitEmpty(const AOrigin: string;
+  ACount: Integer): Boolean;
+begin
+  Result := (AOrigin <> 'default') and (ACount = 0);
 end;
 
 function TuiExecAllowlistHintText(const AProfileStr: string;

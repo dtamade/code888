@@ -159,16 +159,6 @@ begin
   Result := TuiUnseenText(AUnseen, True);
 end;
 
-function SessionViewFillBudget(AWidth, ALen: Integer): Integer; inline;
-begin
-  { 旧内联按**字节**判长逐枚追加 `─`（3 字节/枚）；一次填充的枚数 =
-    ceil((AWidth-1-ALen)/3)，空预算回 0。 }
-  Result := AWidth - 1 - ALen;
-  if Result <= 0 then
-    Exit(0);
-  Result := (Result + 2) div 3;
-end;
-
 function SessionViewWorkbenchTopText(AWidth: Integer; AOptimizing: Boolean;
   const AHint: string): string;
 var
@@ -179,21 +169,30 @@ begin
     Result := Result + ' ■ 优化中';
   if AHint <> '' then
     Result := Result + ' ⓘ ' + AHint;
-  Result := Result + ' ─';
-  LFill := SessionViewFillBudget(AWidth, System.Length(Result));
-  if LFill > 0 then
-    Result := Result + nextpas.core.text.ascii.RepeatString('─', LFill);
+  Result := Result + ' ';
+  { R-B27：按【显示列】补满到 AWidth-1（末列留给右上角 `╮`）。旧实现按
+    字节预算 `─`（3 字节/枚），120 列只画出 ~52 列，边线半截。 }
+  LFill := AWidth - 1 - Integer(StringDisplayWidth(Result));
+  if LFill < 0 then
+  begin
+    Result := ClipToWidth(Result, AWidth - 1);
+    Exit;
+  end;
+  Result := Result + nextpas.core.text.ascii.RepeatString('─', LFill);
 end;
 
 function SessionViewWorkbenchBottomText(AWidth: Integer): string;
 var
   LFill: Integer;
 begin
-  Result := '╰';
-  LFill := SessionViewFillBudget(AWidth, System.Length(Result));
-  if LFill > 0 then
-    Result := Result + nextpas.core.text.ascii.RepeatString('─', LFill);
-  Result := Result + '╯';
+  { R-B27：底边必须正好 AWidth 显示列（`╰` + AWidth-2 枚 `─` + `╯`）。 }
+  LFill := AWidth - 2;
+  if LFill < 1 then
+  begin
+    Result := '╰';
+    Exit;
+  end;
+  Result := '╰' + nextpas.core.text.ascii.RepeatString('─', LFill) + '╯';
 end;
 
 procedure SessionViewTabbarRender(ABuf: TBuffer; LRow, LWBX, LWBW, LWBRight: Integer;
@@ -208,7 +207,8 @@ var
 begin
   ABuf.FillRect(TRect.Make(LWBX, LRow, LWBW, 1), ' ',
     StyleFgBg(ATheme.Text, ATheme.Surface));
-  ABuf.SetString(LWBX + 1, LRow, '├─', ThemeStyleBorder(ATheme));
+  { R-B27：分隔线左右接在边框列上（├── ... ┤），不再内缩一列留缺口。 }
+  ABuf.SetString(LWBX, LRow, '├──', ThemeStyleBorder(ATheme));
   LX := LWBX + 4;
   for LS := Low(TTuiSubview) to High(TTuiSubview) do
   begin
@@ -226,6 +226,7 @@ begin
     if LX > LWBRight - 10 then
       Break;
   end;
+  ABuf.SetString(LWBRight, LRow, '┤', ThemeStyleBorder(ATheme));
 end;
 
 procedure SessionViewWorkbenchSidesRender(ABuf: TBuffer; LWBX, LWBRight,

@@ -24,6 +24,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   code888.tui.app,
   code888.tui.layout,
@@ -103,9 +104,10 @@ begin
     Exit;
   { 整行单源见 session.view（TabbarRender 纯编排：HSep+标签行；
     标签名表 kTabs 内聚 facet）。 }
+  { R-B27：切换条右端接在右边框列（Right-1 为含右列）。 }
   SessionViewTabbarRender(ABuf, ALayout.Subview.Top - 1,
-    ALayout.Workbench.X, ALayout.Workbench.Width, ALayout.Workbench.Right,
-    FState^.Subview, FTheme);
+    ALayout.Workbench.X, ALayout.Workbench.Width,
+    ALayout.Workbench.Right - 1, FState^.Subview, FTheme);
 end;
 
 procedure TSubviewCtl.RenderSubview(ABuf: TBuffer;
@@ -115,7 +117,10 @@ begin
     Exit;
   case FState^.Subview of
     svComposer:
-      ABuf.ClearRect(ALayout.Subview);
+      { R-B27：只清内容内区（X+1/宽-2），保留工作台左右边框——旧
+        ClearRect(SubView) 含边框列，BOOT 屏 4 行变成纯空白、边框断开。 }
+      ABuf.ClearRect(TRect.Make(ALayout.Subview.X + 1, ALayout.Subview.Y,
+        ALayout.Subview.Width - 2, ALayout.Subview.Height));
     svSlash:
       begin
         { slash 菜单已由 RenderSlashMenu 内嵌绘制；顶部残迹交它清 }
@@ -134,8 +139,9 @@ procedure TSubviewCtl.RenderTodoView(ABuf: TBuffer;
 begin
   { 列表整块单源见 session.view（TodoRowsRender 纯编排：空态/全成/
     溢出+行+选中❯；与旧内联逐字节一致）。 }
-  SessionViewTodoRowsRender(ABuf, ALayout.Subview.X, ALayout.Subview.Top,
-    ALayout.Subview.Bottom, ALayout.Subview.Width, PTodoSel^.Sel,
+  { R-B27：内容内缩 1 列（X+1，宽-2），左右边框列不被 todo 行覆盖。 }
+  SessionViewTodoRowsRender(ABuf, ALayout.Subview.X + 1, ALayout.Subview.Top,
+    ALayout.Subview.Bottom, ALayout.Subview.Width - 2, PTodoSel^.Sel,
     FState^.Todo, FTheme);
 end;
 

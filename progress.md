@@ -16534,3 +16534,21 @@
 - 门测：`test_session:TestSlashExpandedHelp`（真实 `/`+`help`+Enter 路径，断言 Expanded=True、全屏 0-29 扫到 resume/sessions/continue）→ `test_tui_session` **248/0**（S20/S38/S46 + RB24 滚动腿零回归）。
 - 证据：**真 tmux** `/help` 一屏显示 `/resume /sessions /new /rewind`（会话组）+ `/continue /optimize /cancel /review /breakpoint`（运行组）+ 提示，修前仅 `/resume` 一条。
 - 文档：`PLAN-realuse-round18.md`、ROADMAP §0、`docs/testing.md` GEN 3910→3911。观察项：composer 底部 subview 空区（BOOT 无、slash 模式有）需布局契约裁决（`TuiLayout` 是否感知 slash 模式）；12 行 overlay 覆盖 scrollback 底部属菜单临时层。`v0.1.0` tag 不动。
+
+## R-B27 — 长期机制第 19 轮：工作台边框四边闭合（修 R-B26 观察项）
+
+- 来源：R-B26 登记「composer 底部 subview 空区」；实测 BOOT/HELP 盒都 9 行，差别只在中间 4 行——边框被路径抹掉，不是布局高度。
+- 根因三处叠加：① `SessionViewFillBudget` 按 **UTF-8 字节**补 `─`（3 字节/枚），120 列顶边只画 ~52 列、底边 41 列；② `TRect.Right = X+Width`（不含右边界），右上角/右竖边写 `Right` 被 buffer 裁掉，右边框从未画出；③ composer `FillRect` 与 `svComposer` `ClearRect(Subview)` 从 X=0 铺满、切换条 `├─` 内缩且无 `┤`、todo/plan/subagents/slash 内容从 X=0 起写。
+- 修法：顶/底边按 `StringDisplayWidth` 铺满；右角/右竖边 `Right-1`；composer 内区清屏（`❯` X+2、正文 X+4）；新增 `TFrameCtl.WorkbenchBorder` 在 `RenderSubview` 后重压左右 chrome（切换条行 `├`/`┤`）；todo/plan/subagents/slash 菜单统一 `X+1/Width-2`（slash `GroupRows`/`MenuHead` 增 `AX`；plan 截断顺手改 `ClipToWidth`）。
+- 门测：`test_session:TestWorkbenchBordersContinuous` 改 **cell 级**断言（顶边末列 `╮`、倒数第二列 `─`；底边 `╰/╯` + 横线；中间每行左 ∈{│,├}、右 ∈{│,┤}），三场景 BOOT/普通 `/`/120×40 → `test_tui_session` **249/0**（改前红；S20/S38/S46 slash 腿零回归）。
+- 证据：真 tmux 120×40 `-S 0`：BOOT 工作台 31–39 行**每行显示宽度 120**，`╮ ╯ ┤ │` 齐全；composer `│ ❯ ... │`；普通 `/` 菜单在盒内仍闭合；`/help` overlay 不影响盒。修前顶边 52 列、底边 41 列、右边框整条缺失。
+- 相关套件：layout 15/0、app 42/0、loop 135/0（首轮 3 条 busy/picker/rename 时序红，隔离复跑全绿）、scrollback 49/0、sessiontree 46/0、review_fixes 11/0；`make check-modules` PASS。
+- 文档：`PLAN-realuse-round19.md`、ROADMAP §0、`docs/tui/WORKBENCH.md` 四边闭合硬不变量、`docs/testing.md` GEN 3911→3912。观察项：slash 选中后缀列算术仍按字节（ASCII 等价）；todo 选中行 `│❯` 内边距待契约裁决。`v0.1.0` tag 不动。
+
+## R-B27b — 同轮附带：全新机器无配置首启 AV（load gate 暴露）
+
+- 现象：空 HOME（无任何 config 层）`code888 tui` 77ms 即 `EAccessViolation`，栈 `config.pas:664 GetOrigin` ← `launch.pas:567`。
+- 根因：无配置文件 → `Cfg=nil` → `ACfgObj=nil`；R-B22 启动提示直接 `TConfig(ACfgObj).GetOrigin('tools.exec_allowlist')`，nil 实例取字段。相邻 `ResolveTrustedProfileOverride`/`ResolveProjectRoots` 都有 nil 守卫，唯独这处漏。
+- 修法：`launch.policy` 增 `TuiAllowlistExplicitEmpty(AOrigin, ACount)`（`default` 不提示，只有显式空表提示）；`LaunchTuiSock` nil 时直接 False，不解引用；`test_app` R-B22 腿 +5 断言（default+0/3、env+0、user+0、user+2）。
+- 证据：空 HOME 真 pty 启动不再 AV、正常进 TUI（`note: permission.profile not configured…` + 四边闭合工作台）；`FULL=1 make tui-load-gate` **PASS**（empty/12/63k；63k first-frame 10.8ms / load 32.1ms / echo 3.3ms）。
+- 探针同步：`smoke_tui._composer_has` 旧谓词要求 lstrip 后以 `❯` 开头；正确形态 `│ ❯`。新增 `_composer_body` 剥一层边框，round4/4b 同源复用；echo-in-load 从「无样本」回到 3.3ms。

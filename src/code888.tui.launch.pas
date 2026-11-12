@@ -401,6 +401,7 @@ var
   LO: TTerminalOptions;
   LProfileOverride: string;
   LProfileHint: string;
+  LAllowlistExplicitEmpty: Boolean;
   GM: IGitManager;
   LRoots: TStringArray;
   LRootsCfg: TStringArray;
@@ -563,9 +564,15 @@ begin
   end;
   { R-B22：信任档 + Exec 白名单空 → 启动告知（否则「配了 full-access 仍
     跑不了命令」无解释；不改默认值，只告知配置键）。 }
+  { R-B27b：ACfgObj 可为 nil（全新机器没有任何 config 层）——旧代码直接
+    TConfig(nil).GetOrigin 解引用 nil 崩溃；nil 等价于「未显式配置」。 }
+  LAllowlistExplicitEmpty := False;
+  if ACfgObj <> nil then
+    LAllowlistExplicitEmpty := TuiAllowlistExplicitEmpty(
+      TConfig(ACfgObj).GetOrigin('tools.exec_allowlist'),
+      Length(TConfig(ACfgObj).GetStrArray('tools.exec_allowlist')));
   LProfileHint := TuiExecAllowlistHintText(LProfileOverride,
-    (TConfig(ACfgObj).GetOrigin('tools.exec_allowlist') <> 'default') and
-    (Length(TConfig(ACfgObj).GetStrArray('tools.exec_allowlist')) = 0));
+    LAllowlistExplicitEmpty);
   if LProfileHint <> '' then
   begin
     WriteLn(StdErr, 'note: ', LProfileHint);

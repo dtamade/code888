@@ -140,6 +140,9 @@ type
     { 输入区：容器底色 + `❯` 提示 + 编辑器正文与光标。 }
     procedure Composer(ABuf: TBuffer; const ALayout: TSessionLayout;
       const AParams: TFrameParams);
+    { R-B27：子视图/菜单在帧末绘制，边框最后重压一层（chrome 恒闭合）。 }
+    procedure WorkbenchBorder(ABuf: TBuffer;
+      const ALayout: TSessionLayout; const AParams: TFrameParams);
     { B3a 确认模态盒（worker 阻塞待应答）。 }
     procedure ConfirmBox(ABuf: TBuffer; const ALayout: TSessionLayout;
       const AParams: TFrameParams);
@@ -305,11 +308,13 @@ begin
     FWBTopValid := True;
   end;
   ABuf.SetString(ALayout.Workbench.X, ALayout.Workbench.Y, FWBTop, LStyle);
-  ABuf.SetString(ALayout.Workbench.Right, ALayout.Workbench.Y, '╮', LStyle);
+  { TRect.Right 是【不含】右边界（X + Width）：右上角/右竖边必须落在
+    Right - 1，旧代码写 Right 被 buffer 裁掉 → 整条右边框从未画出。 }
+  ABuf.SetString(ALayout.Workbench.Right - 1, ALayout.Workbench.Y, '╮', LStyle);
   { 左右竖边单源见 session.view（WorkbenchSidesRender 纯编排）。 }
   SessionViewWorkbenchSidesRender(ABuf, ALayout.Workbench.X,
-    ALayout.Workbench.Right, ALayout.Workbench.Y + 1,
-    ALayout.Workbench.Bottom - 1, AParams.FTheme);
+    ALayout.Workbench.Right - 1, ALayout.Workbench.Y + 1,
+    ALayout.Workbench.Bottom - 2, AParams.FTheme);
   { 底边单源见 session.view（WorkbenchBottomText 纯函数）；按宽缓存。 }
   if (not FWBBottomValid) or (FWBBottomW <> ALayout.Workbench.Width) then
   begin
@@ -322,6 +327,33 @@ begin
   { S20 切换条（HSep + 标签行）：状态行下方；激活子视图 accent 高亮
     （WORKBENCH §3.3：accent 底 20% 混入 surface + accent 文字） }
   AParams.FSubviewCtl.RenderTabbar(ABuf, ALayout);
+end;
+
+procedure TFrameCtl.WorkbenchBorder(ABuf: TBuffer;
+  const ALayout: TSessionLayout; const AParams: TFrameParams);
+var
+  LI, LTabRow: Integer;
+  LStyle: TStyle;
+begin
+  if not AParams.FSubviewCtl.WorkbenchActive(ALayout) then
+    Exit;
+  LStyle := ThemeStyleBorder(AParams.FTheme);
+  LTabRow := ALayout.Subview.Top - 1;
+  { 容器内每一行都重压左右 chrome：子视图/菜单/输入区各自清屏或写内容后，
+    边框仍在（chrome 是最上层；内容单源内缩到 X+1..Right-2）。 }
+  for LI := ALayout.Workbench.Y + 1 to ALayout.Workbench.Bottom - 2 do
+  begin
+    if LI = LTabRow then
+    begin
+      ABuf.SetString(ALayout.Workbench.X, LI, '├', LStyle);
+      ABuf.SetString(ALayout.Workbench.Right - 1, LI, '┤', LStyle);
+    end
+    else
+    begin
+      ABuf.SetString(ALayout.Workbench.X, LI, '│', LStyle);
+      ABuf.SetString(ALayout.Workbench.Right - 1, LI, '│', LStyle);
+    end;
+  end;
 end;
 
 procedure TFrameCtl.Composer(ABuf: TBuffer; const ALayout: TSessionLayout;
@@ -339,15 +371,19 @@ begin
   WorkbenchFrame(ABuf, ALayout, AParams);
   if AParams.FSubviewCtl.WorkbenchActive(ALayout) then
   begin
-    { 输入区 = 容器内（左侧 '❯' 提示 + editor 内容）；多行由 editor 绘制 }
-    LEditorArea := TRect.Make(ALayout.Composer.X + 3, ALayout.Composer.Y,
-      ALayout.Composer.Width - 3, ALayout.Composer.Height);
-    { 输入区 = 容器内最亮层（fg0；WORKBENCH §3.1 Surface 底） }
-    ABuf.FillRect(ALayout.Composer, ' ',
+    { 输入区 = 容器内（WORKBENCH §1：`│ ❯ 正文`）：边框 1 列 + 空格 +
+      ❯ + 空格，正文自 X+4 起，右端到 Right-2（不压右边框）。 }
+    LEditorArea := TRect.Make(ALayout.Composer.X + 4, ALayout.Composer.Y,
+      ALayout.Composer.Width - 5, ALayout.Composer.Height);
+    { 输入区 = 容器内最亮层（fg0；WORKBENCH §3.1 Surface 底）：只清内区，
+      左右边框列保留（旧 FillRect 从 X 起铺满，边框被抹掉）。 }
+    ABuf.FillRect(TRect.Make(ALayout.Composer.X + 1, ALayout.Composer.Y,
+      ALayout.Composer.Width - 2, ALayout.Composer.Height), ' ',
       StyleFgBg(AParams.FTheme.Text, AParams.FTheme.Surface));
-    ABuf.SetString(ALayout.Composer.X + 1, ALayout.Composer.Y, '❯',
+    ABuf.SetString(ALayout.Composer.X + 2, ALayout.Composer.Y, '❯',
       StyleFgBg(AParams.FTheme.Soft, AParams.FTheme.Surface));
-    LCursorArea := ALayout.Composer;
+    LCursorArea := TRect.Make(ALayout.Composer.X + 1, ALayout.Composer.Y,
+      ALayout.Composer.Width - 2, ALayout.Composer.Height);
   end
   else
   begin
