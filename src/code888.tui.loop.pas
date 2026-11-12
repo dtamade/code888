@@ -264,6 +264,9 @@ type
     { P3-bptui：EffectToPort 直驱探针（门测经真 loop 落窄口；与
       QuitEventForTest 同形——真对象直驱，不重实现分派）。 }
     function FireEffectForTest(const E: TTuiEffect): Boolean;
+    { T8.2：恢复快照一拍直驱（与 OnTick 同源单点）；门测验「光标/版本真的
+      被写进 swap」，不重实现快照构造。 }
+    procedure FireRecoveryTickForTest(const AHome: string);
     { P2-165 热切换唯一 loop 写点：别名 → 构建主题 → 会话换装 → 整屏
       重绘请求。别名非法即无操作（调用方已归一，防御性 fail-closed）。
       预览与提交共用本方法，差别只在提交额外落盘。 }
@@ -788,6 +791,11 @@ end;
 function TuiAppLoop.FireEffectForTest(const E: TTuiEffect): Boolean;
 begin
   Result := EffectToPort(E);
+end;
+
+procedure TuiAppLoop.FireRecoveryTickForTest(const AHome: string);
+begin
+  EditorRecoveryTick(AHome);
 end;
 
 procedure TuiAppLoop.SetTheme(const AName: string);
@@ -1635,8 +1643,16 @@ begin
   LNow := LNowMs;
   LRec.Path := LPath;
   LRec.Content := LContent;
+  { T8.2 补齐：快照记录真实光标与文档版本（原写死 0 → 恢复后光标总在
+    文件头、版本闸失准）。读口经页控公开面，未开面/无 buffer 时 fail-soft 回 0。 }
   LRec.CaretByte := 0;
   LRec.DocVersion := 0;
+  if FSession <> nil then
+  begin
+    LRec.DocVersion := FSession.EditorDocVersion;
+    if (FSession.EditorFile <> nil) and (FSession.EditorFile.Editor <> nil) then
+      LRec.CaretByte := FSession.EditorFile.Editor.CaretByte;
+  end;
   LRec.TimestampMs := LNow;
   if EditorRecoverySave(FRecoveryDir, LRec) then
   begin
@@ -1658,6 +1674,7 @@ var
   LRec: TEditorRecoveryRecord;
   LNow: Int64;
   LRestored: string;
+  LShape: TFileShape;
 begin
   if (FRecoveryDir = '') or (not FRecoveryPending) then
   begin
@@ -1677,10 +1694,20 @@ begin
   if AApply then
   begin
     { 恢复 = 把快照内容写到 **.recovered 副本**，绝不覆盖磁盘原件
-      （原件可能已被用户/外部编辑器改过；覆盖会造成二次数据丢失）。 }
+      （原件可能已被用户/外部编辑器改过；覆盖会造成二次数据丢失）。
+      T8.2 补齐文件形状：副本按**原件当前形状**（编码/EOL/BOM）写回，
+      否则 GBK/CRLF 文件的恢复副本会变成 UTF-8/LF，用户替换后形状被改。
+      原件不存在/不可读 → 默认 UTF-8/LF/无 BOM（fail-soft，仍写出内容）。 }
     LRestored := LRec.Path + '.recovered';
     try
-      WriteFileText(LRestored, LRec.Content);
+      LShape := FileShapeOf(feLf, False);
+      if Exists(LRec.Path) then
+        try
+          LShape := FileShapeCapture(ReadFileTextVerbatim(LRec.Path));
+        except
+          { 读原件失败：保持默认形状，不阻断恢复 }
+        end;
+      WriteFileText(LRestored, FileShapeEncode(LRec.Content, LShape));
       if FSession <> nil then
         FSession.SetCopyHint('已恢复到副本 ' + LRestored + '（原件未改动）');
     except

@@ -606,3 +606,55 @@ FROZEN `session.editor.pas` 6217L，WIP 未完成）；T7.4 前置 T5.3 多缓�
 WIP，且实现需新建 `IEditorPredictionPort` + 侵入 FROZEN 巨石 + 涉及隐私/
 默认关的产品决策——按「不硬造能力、当前框架整体最佳形态」保留 TODO，
 不为了凑 DONE 破坏稳定性。core `main` 仍脏，T5.x 与多文件族 BLOCKED 如实保留。
+
+---
+
+## T8.2 崩溃恢复补齐（2026-11-12，目标「完全无后顾之忧 · 完整性」）
+
+体检发现 T8.2 卡「目标形态」明确要求「光标、文件形状」，但实现漏了：
+- loop 保存快照时 `LRec.CaretByte := 0; LRec.DocVersion := 0` **写死 0**；
+- `TEditorRecoveryRecord` 无编码/EOL/BOM 字段，恢复副本一律 UTF-8/LF。
+
+### 修 1：快照记录真实光标与版本
+
+`EditorRecoveryTick` 保存时从页控公开面读 `EditorDocVersion` 与
+`EditorFile.Editor.CaretByte`（未开面/无 buffer 时 fail-soft 回 0）。
+新增 loop 测试后门 `FireRecoveryTickForTest(AHome)`（与既有
+`FireEffectForTest` 同形，直驱与 OnTick 同源的快照拍，不重实现构造）。
+门测 `test_loop` 新腿：打开文件 → 光标移到 3 → 粘贴 'X'（dirty）→
+触发一拍 → 读真盘 swap → 断言 `CaretByte=4`、`DocVersion>0`、内容含 'X'。
+证据：`test_loop` **134/134**（原 133 + 1）；负控把 `CaretByte` 写死 0 →
+精确红 `expected 4 actual 0` → 还原绿。
+
+### 修 2：恢复副本按原件形状写回（编码/EOL/BOM）
+
+`EditorRecoveryApply` 写 `.recovered` 副本前，用
+`FileShapeCapture(ReadFileTextVerbatim(原件))` 取**原件当前形状**，再经
+单源 `FileShapeEncode` 编码；原件不存在/不可读 → 默认 UTF-8/LF/无 BOM
+（fail-soft 仍写内容）。零新依赖（loop 已 uses `editor.doc`）、零新算法
+（复用 `FileShapeCapture/FileShapeEncode` 单源）。
+证据：扩展真 PTY 门 `recovery_ui_probe.py`——原件用 **CRLF** 写，
+断言 `RECOVERED_COPY_KEEPS_CRLF=True`（副本含 `\r\n` 且无裸 `\n`）、
+`ORIGINAL_UNCHANGED=True`、`RECOVERY_UI_E2E=True`；负控退回
+`WriteFileText(LRestored, LRec.Content)` → `KEEPS_CRLF=False` 精确红 →
+还原绿。
+
+### 修 3（顺带抓到的真缺陷）：无 LSP 时文档版本闸失效
+
+`TEditorPageCtl.OnEdEdit` 的 `Inc(FDocVersion)` 原在
+`if FLspEditHook = nil then Exit` **之后** → 未装 LSP hook 的会话里
+`FDocVersion` 恒 0，**T7.1 补丁的 BaseVersion 闸形同虚设**（审阅期间用户
+编辑了文档也被判「未变」，旧行号补丁仍放行）。修：`Inc` 移到函数首，
+递增与 hook 装配无关，hook 只决定是否继续发 LSP didChange。
+`session.editor.pas` 是 FROZEN 6217L「只许减」：本次净增 0（压缩既有注释
+腾出空间），结构门 PASS 6217L/229M。负控把 `Inc` 移回 hook 之后 →
+`test_loop` 精确红 `snapshot records the real doc version (not 0)` →
+还原绿。
+
+### 全门
+
+`code888` rc=0、`test-tui` 47 绿套件、`test_loop` 134/134、
+`check-editor-recovery` 20/20 真 SIGKILL 矩阵、`check-recovery-ui` 真 PTY、
+`test-editor-ai-review` 9/9、`check-editor-1m` 12/12、`accept-0.1.0` 18/18、
+`check-editor-structure` PASS（FROZEN 未增）、docs/计数 **3901** / modules
+/ diff 全绿。

@@ -40,6 +40,7 @@ uses
   code888.tui.loop,
   code888.tui.loop.services,
   code888.tui.editor,
+  code888.tui.editor.recovery,   { T8.2 快照 caret/version 门测 }
   code888.tui.udssnap,
   code888.tui.session.derive,
   code888.tui.session.view.review,
@@ -2818,6 +2819,53 @@ function MakeLoopSession: TuiSession;
 begin
   Result := TuiSession.Create(TuiThemeBuild(ttGrokNight));
 end;
+
+{ T8.2 补齐：快照必须记录**真实光标与文档版本**（原实现写死 0，恢复后
+  光标总在文件头、版本闸失准）。直驱 loop 与 OnTick 同源的快照拍，读真盘 swap。 }
+procedure TestRecoverySnapshotCaretVersionT82;
+var
+  Sess: TuiSession;
+  Lp: TLoopEventCracker;
+  LHome: string;
+  LE: TEditorFile;
+  LRecs: TEditorRecoveryArray;
+begin
+  LHome := PathJoin2(GetTempDir, 'code888-loop-rec-caret-' +
+    IntToStr(GetTickCount64));
+  RemoveAll(LHome);
+  MkdirAll(LHome);
+  Sess := MakeLoopSession;
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, nil, nil, nil, nil,
+    TuiThemeBuild(ttGrokNight));
+  try
+    CheckTrue(Sess.EditorOpen('caret.pas', 'abcdef', tfrOk, 6, False, True, ''),
+      'recovery fixture opens');
+    LE := Sess.EditorFile;
+    CheckTrue((LE <> nil) and (LE.Editor <> nil), 'editor buffer present');
+    LE.Editor.MoveTo(3);
+    LE.PasteAtCaret('X');   { 走编辑通知链（AfterEdit→NoteEdited），dirty 置位 }
+    CheckTrue(Sess.EditorDirtyKind <> 0, 'buffer dirty after insert');
+    Lp.FireRecoveryTickForTest(LHome);
+    LRecs := EditorRecoveryScan(PathJoin2(LHome, 'swap'), Int64(GetTickCount64));
+    CheckEqual(1, System.Length(LRecs), 'exactly one swap snapshot written');
+    if System.Length(LRecs) = 1 then
+    begin
+      CheckTrue(System.Pos('caret.pas', LRecs[0].Path) > 0,
+        'snapshot targets the opened file');
+      CheckEqual(Int64(4), LRecs[0].CaretByte,
+        'snapshot records the real caret (not 0)');
+      CheckTrue(LRecs[0].DocVersion > 0,
+        'snapshot records the real doc version (not 0)');
+      CheckTrue(System.Pos('X', LRecs[0].Content) > 0,
+        'snapshot carries the unsaved edit');
+    end;
+  finally
+    Lp.Free;
+    Sess.Free;
+    RemoveAll(LHome);
+  end;
+end;
+
 
 { P3-bptui 门测：断点面经真 loop EffectToPort 落窄口（Fake 全真源）—
   set/clear/list 三效果 + 失败回执。cracker 仅开 EffectToPort 可见性
@@ -6576,6 +6624,7 @@ begin
   T.Test('fade frame gate (P2-169)', @TestFadeFrameGate);
   T.Test('theme effects via loop (W1)', @TestThemeEffectsViaLoop);
   T.Test('doctor effects via loop (P2-163)', @TestDoctorEffectsViaLoop);
+  T.Test('recovery snapshot caret+version (T8.2)', @TestRecoverySnapshotCaretVersionT82);
   T.Test('key table latch via loop OnInit (T4.8)', @TestKeyTableLatchViaLoop);
   T.Test('theme commit fail-soft (W1)', @TestThemeCommitFailSoft);
   T.Test('roster fail-soft via loop (W2)', @TestRosterUnavailableViaLoop);

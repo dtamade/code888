@@ -18,8 +18,9 @@ HOME = "/home/dtamade/.cache/gotmp/opencode/recovery_ui_home"
 SRC = "/home/dtamade/.cache/gotmp/opencode/recovery_ui_src.pas"
 shutil.rmtree(HOME, ignore_errors=True)
 os.makedirs(f"{HOME}/swap", exist_ok=True)
-open(SRC, "w").write("program p;\nbegin\nend.\n")
-ORIGINAL = open(SRC).read()
+# T8.2 形状保真：原件用 CRLF（模拟 Windows 风格），恢复副本必须仍是 CRLF。
+open(SRC, "wb").write(b"program p;\r\nbegin\r\nend.\r\n")
+ORIGINAL = open(SRC, "rb").read()
 COPY = SRC + ".recovered"
 # 关键：删掉上一轮可能残留的副本，否则「副本存在」是假阳性。
 if os.path.exists(COPY):
@@ -72,10 +73,13 @@ try:
 
     copy_path = SRC + ".recovered"
     exists = os.path.exists(copy_path)
-    content_ok = exists and ("Z" in open(copy_path, errors="replace").read())
-    orig_ok = open(SRC).read() == ORIGINAL
+    copy_bytes = open(copy_path, "rb").read() if exists else b""
+    content_ok = exists and (b"Z" in copy_bytes)
+    shape_ok = exists and (b"\r\n" in copy_bytes) and (b"\n" not in copy_bytes.replace(b"\r\n", b""))
+    orig_ok = open(SRC, "rb").read() == ORIGINAL
     print("RECOVERED_COPY_EXISTS=", exists)
     print("RECOVERED_COPY_HAS_UNSAVED_EDIT=", content_ok)
+    print("RECOVERED_COPY_KEEPS_CRLF=", shape_ok)
     print("ORIGINAL_UNCHANGED=", orig_ok)
     print("STATUS_HINT=", "已恢复到副本" in after or "已恢复" in after)
 
@@ -97,7 +101,7 @@ try:
         os.kill(pid, signal.SIGTERM); time.sleep(0.2)
         os.waitpid(pid, os.WNOHANG)
     print("PTY_EXIT_CLEAN=", exited)
-    ok = hint and listed and exists and content_ok and orig_ok and exited
+    ok = hint and listed and exists and content_ok and shape_ok and orig_ok and exited
     print("RECOVERY_UI_E2E=", ok)
     sys.exit(0 if ok else 1)
 finally:

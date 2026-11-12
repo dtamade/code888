@@ -1477,18 +1477,18 @@ begin
   Result := FDocVersion;
 end;
 
-{ T6.2 L4：门面 AfterEdit 单写点转过来的字节跨度。buffer 此时已是**改动后**
-  内容：Span.Offset/Inserted 即新插入区间，TextSlice 精确取回新增文本。
-  core 对 Undo/Redo/整文替换伪造 span(Offset=0, Removed=旧长, Inserted=新长)，
-  同一路径自然表达整文替换，不需特判。零堆分配（除 NewText 一次切片）。 }
+{ T6.2 L4：门面 AfterEdit 单写点转来的字节跨度；buffer 已是改动后内容，
+  Span.Offset/Inserted 即新插入区间（Undo/Redo/整文替换亦自然表达）。
+  零堆分配（除 NewText 一次切片）。 }
 procedure TEditorPageCtl.OnEdEdit(const ASpan: TEditorEditSpan);
 var
   LChange: TEditorLspChange;
   LPath: string;
 begin
+  { T8.2：版本必须每次真实编辑递增（不依赖 LSP hook），否则无 LSP 时 FDocVersion 恒 0，T7.1 补丁版本闸失效。 }
+  Inc(FDocVersion);
   if (FLspEditHook = nil) or (FEd.Editor = nil) or (not FEd.IsOpen) then
     Exit;
-  Inc(FDocVersion);
   LChange := EditorLspChangeMake(Int64(ASpan.Offset),
     Int64(ASpan.Removed),
     FEd.Editor.TextSlice(Int64(ASpan.Offset), Int64(ASpan.Inserted)));
