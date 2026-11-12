@@ -6661,3 +6661,36 @@ gutter 下限 → 9 腿红）均逐字节还原绿。
 
 **未做（T7.4 保持 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、语义 diff /
 外部冲突三方视图、当前行 blame（异步 + 按提交缓存）、多 agent 同文件串行。
+
+---
+
+## 108. T7.4 L2 — 当前行 blame（异步 + 单条缓存，2026-11-13）
+
+**取数**：`workspace.git.BlameLine(APath, ALine, out TGitBlameLineInfo)`
+（一次全文件 blame + `CommitByHash` 取 `AuthorString`/`ShortMessage`；越界/
+无历史/非仓库 → False）。**实测慢**：3k 行 2.4s、6k 行 0.96s，必须异步——
+不接受同步首帧卡顿。
+
+**异步作业**：`loop.services.TLoopBlameJob`（复用 core `TTaskManager`，与
+`TLoopSaveJob` 同形）：单飞、参数只放 Self 指针、字符串/结果留本对象、
+`ShutdownAndWait` 排空；结果用 `FReady` 做 release/acquire（worker 写完
+`InterlockedExchange` 置 1，UI 侧 `InterlockedCompareExchange` 读）。
+
+**命令与显示**：命令面板第 18 项 `/editor.blame`（字面量单源
+`editor.blame.kEditorCmdBlame`）。loop `EditorBlameRequest` 读当前文件 +
+`IInputEditor.CaretByte → LineOfByte + 1`，起异步作业；完成经
+`SetCopyHint` 单通道显示
+`L<行> · <sha7> · <作者名> · <摘要>`（显示宽 96 省略，CJK 不撕）。
+**单条缓存**：同 `path+line` 复跑零等待；开面/保存/外编（`RefreshEditorGitMarks`）
+即失效。`tgEditorDeep`/`T7-EDITOR-DEEP` 分层不破：格式化纯叶
+`editor.blame` 不碰 git；取数在 `runtimeport.TuiEditorGitBlameLine`。
+
+**证据**：`test_editor` 115/115（格式化矩阵 + 作业真仓库 + **命令闭环**：
+`efEditorLspCommand → 异步 → hint` 携带 `blame seed` 与 `L1`）、
+`test_editor_commands` 7/7（18 项）、`test_git` 42/42（BlameLine 归属/越界/
+缺路径）。**负控**：`BlameLine` 行匹配 off-by-one → `line 1 attributed` 红；
+去命令分派 → `hint shows computing` 红；均逐字节还原绿。
+
+**未做（T7.4 仍 WIP）**：多文件队列（前置 T5.3）、语义 diff/外部冲突三方、
+多 agent 同文件串行。blame 显示为状态行瞬时 hint（非常驻页脚），如需常驻
+需另立状态条段位契约。

@@ -371,6 +371,31 @@ begin
   end;
 end;
 
+{ T7.4 L2：单行 blame 归属（真仓库）：行号 1-based、作者/摘要来自提交。 }
+procedure TestBlameLineAttribution;
+var
+  RepoPath: string;
+  Repo: IGitRepository;
+  Info: TGitBlameLineInfo;
+begin
+  RepoPath := MakeChangedRepo;
+  try
+    Repo := OpenRepository(RepoPath);
+    CheckTrue(Repo.BlameLine('seed.txt', 1, Info), 'line 1 attributed');
+    CheckTrue(Info.Found, 'found flag');
+    CheckEqual(40, Length(Info.CommitId), 'commit id 40 hex');
+    CheckTrue(Pos('Code888 Tester', Info.Author) > 0, 'author name present');
+    CheckEqual('seed commit', Info.Summary, 'short message');
+    CheckFalse(Repo.BlameLine('seed.txt', 0, Info), 'line 0 rejected');
+    CheckFalse(Repo.BlameLine('seed.txt', 999, Info), 'beyond EOF rejected');
+    CheckFalse(Repo.BlameLine('nope.txt', 1, Info), 'missing path rejected');
+    CheckFalse(Info.Found, 'failed call clears info');
+    Repo.Close;
+  finally
+    CleanupRepo(RepoPath);
+  end;
+end;
+
 procedure TestLogCommitIdHex;
 var
   RepoPath: string;
@@ -1137,6 +1162,7 @@ begin
   T.Test('Error message non-empty', @TestErrorMessageNonEmpty);
   T.Test('DiffEx pathspec and unified', @TestDiffExOptions);
   T.Test('Blame file', @TestBlameFile);
+  T.Test('Blame line attribution', @TestBlameLineAttribution);
   T.Test('Discover finds repo', @TestGitDiscoverFindsRepo);
   T.Test('Discover non-repo fail-closed', @TestGitDiscoverNonRepo);
   T.Test('Main root normalization (B158)', @TestGitMainRoot);

@@ -41,6 +41,7 @@ uses
   code888.tools.mcp.store,
   code888.tui.port,
   code888.tui.editor.gitmark,   { T7.4 L1：git gutter 标记类型 }
+  code888.workspace.git,        { T7.4 L2：blame 归属类型 }
   code888.tui.runtimeport.cells;
 
 type
@@ -398,6 +399,11 @@ function TuiFileSaveAtomic(const APath, AText: string;
   路径不在仓内 → nil（fail-soft，gutter 静默）。 }
 function TuiEditorGitDiffHunks(const APath: string): TEditorGitHunkArray;
 
+{ T7.4 L2：单行 blame 窄口（路径 + 1-based 行 → 归属）。非仓库/越界/无历史
+  → False（fail-soft）。libgit2 全文件归属较慢，调用方必须放异步 worker。 }
+function TuiEditorGitBlameLine(const APath: string; ALine: Integer;
+  out AInfo: TGitBlameLineInfo): Boolean;
+
 implementation
 
 uses
@@ -431,8 +437,7 @@ uses
   code888.tools.mcp.runtime,
   code888.tui.img,
   code888.version,
-  code888.provider.model,
-  code888.workspace.git;
+  code888.provider.model;
 
 type
   { T-14 后台装载载荷（与 turn/opt 同池；堆分配存活到任务完成）。 }
@@ -1088,6 +1093,37 @@ begin
     Result[I].OldCount := LDiff.Files[0].Hunks[I].OldCount;
     Result[I].NewStart := LDiff.Files[0].Hunks[I].NewStart;
     Result[I].NewCount := LDiff.Files[0].Hunks[I].NewCount;
+  end;
+end;
+
+function TuiEditorGitBlameLine(const APath: string; ALine: Integer;
+  out AInfo: TGitBlameLineInfo): Boolean;
+var
+  LRoot, LRel: string;
+  LRepo: IGitRepository;
+begin
+  AInfo := Default(TGitBlameLineInfo);
+  Result := False;
+  if (APath = '') or (ALine <= 0) then
+    Exit;
+  try
+    LRoot := GitDiscoverRepository(APath);
+    if LRoot = '' then
+      Exit;
+    if System.Copy(APath, 1, System.Length(LRoot)) <> LRoot then
+      Exit;
+    LRel := System.Copy(APath, System.Length(LRoot) + 2, MaxInt);
+    if LRel = '' then
+      Exit;
+    LRepo := OpenRepository(LRoot);
+    try
+      Result := LRepo.BlameLine(LRel, ALine, AInfo);
+    finally
+      LRepo.Close;
+    end;
+  except
+    AInfo := Default(TGitBlameLineInfo);
+    Result := False;
   end;
 end;
 

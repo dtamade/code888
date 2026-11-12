@@ -16653,3 +16653,14 @@
 - 门测：`test_config` **72/0**、`test_phase1` **236/0**（一次 900s 超时后 1800s 重跑绿）、`test_permission` **127/0**（新增 `relative call outside allowlist denied`）、`test_tools` **394/0**、`test_scrollback` **50/0**；`make test-tui` RC=0、`FULL=1 make check` RC=0、`tui-load-gate` PASS（63k 9.9/30.0ms）。
 - 证据：权限层探针修前 `bad allowed=TRUE` → 修后 `FALSE reason=path outside write_allowlist`；真 TUI `allowed/ok.txt`=INSIDE、`blocked/bad.txt` 不存在；拒绝块/状态行 `action: write inside tools.write_allowlist or add the path to it in config`。修前真 TUI 两文件都落盘。
 - 观察项：项目层 denylist 不含 `tools.write_allowlist`/`tools.exec_allowlist`，低信任项目层可放宽用户收窄，待权限策略裁决。文档：`PLAN-realuse-round24.md`、ROADMAP §0；GEN 仍 3917（只加断言未加测试）。`v0.1.0` tag 不动。
+
+## R10 — 2026-11-13 01:25–02:10：T7.4 L2 当前行 blame（异步 + 单条缓存）
+
+- **动机**：卡片 C8 后半「当前行 blame（异步、按提交缓存）」；实测 `Blame` 3k 行 2.4s / 6k 行 0.96s，同步必卡 UI。
+- **取数**：`workspace.git.BlameLine(path, line1Based, out info)`（一次 blame + `CommitByHash` 取作者/摘要；越界/无历史/非仓库 → False 不抛）。
+- **异步**：`loop.services.TLoopBlameJob`（复用 core `TTaskManager`，单飞/仅 Self 参数/`ShutdownAndWait` 排空；结果 release/acquire：worker `InterlockedExchange(FReady,1)`，UI `InterlockedCompareExchange` 读）。
+- **用户路径**：命令面板第 18 项 `/editor.blame`（字面量单源 `editor.blame`）→ loop 读 `CaretByte→LineOfByte+1` → 异步 → 完成经 `SetCopyHint` 显示 `L<行> · <sha7> · <作者> · <摘要>`（宽 96 省略）；同 path+line 缓存命中零等待，开面/保存/外编失效。
+- **分层**：格式化纯叶 `editor.blame`（零 git）+ 取数窄口 `runtimeport.TuiEditorGitBlameLine`（经 workspace.git），不破 `T7-EDITOR-DEEP`。
+- **验证**：`test_editor` **115/115**（格式化矩阵 + 作业真仓库 + 命令闭环 hint 含 `blame seed`/`L1`）；`test_editor_commands` **7/7**（18 项）；`test_git` **42/42**；`test-tui` 47 套件；`check-editor` 13 门；1m 12/12；`check-modules` edges=3247；计数 **3925**；docs/duplication 绿。
+- **负控**：`BlameLine` 行匹配 off-by-one → `line 1 attributed` 红；去命令分派 → `hint shows computing` 红；逐字节还原绿。
+- **未做**：多文件队列（T5.3 BLOCKED）、语义 diff/冲突三方、多 agent 串行；blame 显示为瞬时 hint（常驻页脚需状态条段位契约）。

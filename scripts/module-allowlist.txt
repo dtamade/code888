@@ -1782,6 +1782,8 @@ code888.tui.editor.ai.review	code888.tui.review	baseline	-
 code888.tui.editor.ai.review	nextpas.core.base	baseline	-
 code888.tui.editor.ai.review	nextpas.core.text.conv	baseline	-
 code888.tui.editor.ai.review	nextpas.core.tui.event	baseline	-
+code888.tui.editor.blame	code888.shared.textfit	baseline	-
+code888.tui.editor.blame	nextpas.core.base	baseline	-
 code888.tui.editor.command	code888.tui.editor.doc	baseline	-
 code888.tui.editor.command	code888.tui.editor.document	baseline	-
 code888.tui.editor.command	code888.tui.editor.keytables	baseline	-
@@ -2053,6 +2055,7 @@ code888.tui.loop	code888.tui.editor	baseline	-
 code888.tui.loop	code888.tui.editor.ai.context	baseline	-
 code888.tui.loop	code888.tui.editor.ai.patch	baseline	-
 code888.tui.loop	code888.tui.editor.ai.review	baseline	-
+code888.tui.loop	code888.tui.editor.blame	baseline	-
 code888.tui.loop	code888.tui.editor.doc	baseline	-
 code888.tui.loop	code888.tui.editor.gitmark	baseline	-
 code888.tui.loop	code888.tui.editor.highlight	baseline	-
@@ -2079,6 +2082,7 @@ code888.tui.loop	code888.tui.theme	baseline	-
 code888.tui.loop	code888.tui.themeconfig	baseline	-
 code888.tui.loop	code888.tui.udssnap	baseline	-
 code888.tui.loop	code888.version	baseline	-
+code888.tui.loop	code888.workspace.git	baseline	-
 code888.tui.loop	nextpas.core.exception	baseline	-
 code888.tui.loop	nextpas.core.fs	baseline	-
 code888.tui.loop	nextpas.core.fs.path	baseline	-
@@ -2101,11 +2105,13 @@ code888.tui.loop.services	code888.tui.app.status	baseline	-
 code888.tui.loop.services	code888.tui.editor.recovery	baseline	-
 code888.tui.loop.services	code888.tui.foldpersist	baseline	-
 code888.tui.loop.services	code888.tui.port	baseline	-
+code888.tui.loop.services	code888.tui.runtimeport	baseline	-
 code888.tui.loop.services	code888.tui.session	baseline	-
 code888.tui.loop.services	code888.tui.session.derive	baseline	-
 code888.tui.loop.services	code888.tui.theme	baseline	-
 code888.tui.loop.services	code888.tui.udssnap	baseline	-
 code888.tui.loop.services	code888.version	baseline	-
+code888.tui.loop.services	code888.workspace.git	baseline	-
 code888.tui.loop.services	nextpas.core.base	baseline	-
 code888.tui.loop.services	nextpas.core.text.conv	baseline	-
 code888.tui.loop.services	nextpas.core.time	baseline	-
@@ -2496,6 +2502,7 @@ code888.tui.session.clipop	nextpas.core.base	baseline	-
 code888.tui.session.clipop	nextpas.core.tui.clipboard	baseline	-
 code888.tui.session.commands	code888.tui.editor.ai.context	baseline	-
 code888.tui.session.commands	code888.tui.editor.ai.patch	baseline	-
+code888.tui.session.commands	code888.tui.editor.blame	baseline	-
 code888.tui.session.commands	code888.tui.editor.options	baseline	-
 code888.tui.session.commands	code888.tui.keybinds	baseline	-
 code888.tui.session.commands	code888.tui.session.picker	baseline	-

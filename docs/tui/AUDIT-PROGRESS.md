@@ -971,3 +971,32 @@ FROZEN 的 `session.editor` 上；渲染与鼠标列寻址都依赖它，属于�
 **仍未做（T7.4 保持 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、
 语义 diff/外部冲突三方视图、当前行 blame（异步 + LRU；实测必须异步）、
 多 agent 同文件串行。
+
+---
+
+## T7.4 L2：当前行 blame（异步 + 单条缓存，2026-11-13）
+
+**为什么异步**：`workspace.git.Blame` 实测 3k 行 **2.4s** / 6k 行 **0.96s**
+（libgit2 全文件归属），同步放 UI 线程会首帧卡死。取数落地为
+`BlameLine(path, line, out info)`（一次 blame + `CommitByHash` 取
+作者/摘要），并新增 `TLoopBlameJob`（`TTaskManager`，单飞、结果
+release/acquire、`ShutdownAndWait` 排空）把计算移出 UI 线程。
+
+**用户路径**：命令面板 `/editor.blame`（第 18 项）→ loop 读
+`EditorFile.Editor.CaretByte → LineOfByte + 1` → 异步 → 完成经 `SetCopyHint`
+显示 `L<行> · <sha7> · <作者> · <摘要>`；同 path+line 复跑走单条缓存，
+开面/保存/外编失效。分层：格式化纯叶 `editor.blame`（零 git）+ 取数窄口
+`runtimeport.TuiEditorGitBlameLine`（经 `workspace.git`），不破
+`T7-EDITOR-DEEP`。
+
+**证据**：`test_editor` **115/115**（格式化矩阵、作业真仓库、命令闭环
+`efEditorLspCommand → 异步 → hint` 含 `blame seed`/`L1`）；
+`test_editor_commands` **7/7**（18 项）；`test_git` **42/42**
+（BlameLine 归属/越界/缺路径）；`test-tui` 47 套件、`check-editor` 13 门、
+1m 12/12、`check-modules` edges=3247、计数 **3925**。
+**负控**：`BlameLine` 行匹配 off-by-one → `line 1 attributed` 红；去命令分派
+→ `hint shows computing` 红；均逐字节还原绿。
+
+**仍未做（T7.4 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、语义 diff/
+外部冲突三方视图、多 agent 同文件串行；blame 显示为瞬时 hint（非常驻页脚，
+常驻需状态条段位契约）。

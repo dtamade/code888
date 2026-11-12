@@ -60,6 +60,11 @@ end;
 // M5+（2026-08-15）：逐行归属（透传 core TGitBlame，路径/无历史 → 空 hunks 非异常）
 // Blame(path) : nextpas.core.git.base.TGitBlame
 //   Hunks[].FinalCommitId / OrigCommitId 为 40-hex；OrigPath 为归属文件。
+// T7.4 L2（2026-11-13）：单行归属 BlameLine(path, line1Based, out info)
+//   info = TGitBlameLineInfo{Found, CommitId(40hex), Author(core AuthorString),
+//   Summary(core ShortMessage)}；一次全文件 blame + 按 commit 取元信息。
+//   越界/无历史/坏路径/后端失败 → False（不抛）。实测慢（3k 行 ~2.4s），
+//   调用方必须放异步 worker。
 
 type GitCommit = record
   id      : string  // 小写 40hex（与 core 对齐）
@@ -75,7 +80,7 @@ end;
 //   ignored，口径不同，探针证据见 T3）。
 
 // IGitRepository：本模块对外仓库句柄（内部委托 core.git，不暴露 libgit2 指针）
-//   Diff(ARef) / DiffEx(AOldRef, ANewRef, AUnified, APaths) / DiffWorkdir(ARef, AUnified, APaths) / Blame(APath) / Log / Status / IsClean / Close
+//   Diff(ARef) / DiffEx(AOldRef, ANewRef, AUnified, APaths) / DiffWorkdir(ARef, AUnified, APaths) / Blame(APath) / BlameLine(APath, ALine, AInfo) / Log / Status / IsClean / Close
 //   错误收敛：Closed 句柄再调任一方法 → EGitError 前缀 closed:（EnsureOpen 前置）；
 //   Status / IsClean / Blame / Path 无 ref 参数，后端失败收敛 backend:（不套 invalid-ref）；
 //   Diff / DiffEx 非法 ref 收敛 invalid-ref:；其余后端失败收敛 backend:。

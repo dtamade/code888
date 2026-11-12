@@ -44,7 +44,9 @@ uses
   code888.tui.port,
   code888.tui.foldpersist,
   code888.tui.app.status,
-  code888.tui.editor.recovery;   { T8.2：异步快照 worker 写盘单源 }
+  code888.tui.editor.recovery,   { T8.2：异步快照 worker 写盘单源 }
+  code888.tui.runtimeport,       { T7.4 L2：blame 窄口（git 只读） }
+  code888.workspace.git;         { T7.4 L2：blame 归属类型 }
 
 type
   { S45 空闲帧缓存：上帧完整内容 + 重渲请求位 + 重放许可 + 缓存尺寸。
@@ -254,6 +256,33 @@ type
     { 退出前排空：轮询至交付（1ms 量子；写盘跑完即回）。 }
     function WaitDone(out AOk: Boolean; out ANote: string): Boolean;
     { 停线：core `ShutdownAndWait`（在飞写盘跑完才返回）+ 清快照。 }
+    procedure Shutdown;
+  end;
+
+  { T7.4 L2：单行 blame 异步作业。libgit2 全文件归属实测 1~2.4s，必须
+    移出 UI 线程；契约与 TLoopSaveJob 同形（参数只放 Self 指针，字符串/
+    结果字段留本对象，飞行期只读 + 先排空后释放）。结果用 FReady 做
+    release/acquire（worker 写完 InterlockedExchange 置 1）。
+    - 单飞：Busy 期间 Start 返 False。
+    - 交付一次：Pump 取回结果（tsCompleted + FReady）。
+    - Shutdown = ShutdownAndWait（在飞 blame 跑完才返回）。 }
+  TLoopBlameJob = class
+  private
+    FManager: TTaskManager;
+    FId: TTaskId;
+    FPath: string;
+    FLine: Integer;
+    FOk: Boolean;
+    FInfo: TGitBlameLineInfo;
+    FReady: LongInt;
+    procedure ClearSnapshot;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    function Start(const APath: string; ALine: Integer): Boolean;
+    function Busy: Boolean;
+    function Pump(out AOk: Boolean; out AInfo: TGitBlameLineInfo): Boolean;
+    function WaitDone(out AOk: Boolean; out AInfo: TGitBlameLineInfo): Boolean;
     procedure Shutdown;
   end;
 
@@ -664,6 +693,129 @@ begin
 end;
 
 procedure TRecoverySaveJob.Shutdown;
+begin
+  if FManager = nil then
+    Exit;
+  FManager.ShutdownAndWait;
+  FId := 0;
+  ClearSnapshot;
+end;
+
+function BlameJobRun(const Ctx: TTaskContext): TTaskResult;
+var
+  LJob: TLoopBlameJob;
+begin
+  Result.Data := nil;
+  Result.DataSize := 0;
+  Result.Error := '';
+  Result.Status := tsFailed;
+  if (Ctx.Param = nil) or (Ctx.ParamSize < SizeOf(Pointer)) then
+  begin
+    Result.Error := 'blame 未执行：线程未启动';
+    Exit;
+  end;
+  LJob := TLoopBlameJob(PPointer(Ctx.Param)^);
+  LJob.FOk := TuiEditorGitBlameLine(LJob.FPath, LJob.FLine, LJob.FInfo);
+  InterlockedExchange(LJob.FReady, 1);
+  if LJob.FOk then
+    Result.Status := tsCompleted
+  else
+    Result.Error := 'blame unavailable';
+end;
+
+constructor TLoopBlameJob.Create;
+begin
+  inherited Create;
+  FManager := TTaskManager.Create;
+  FId := 0;
+  ClearSnapshot;
+end;
+
+destructor TLoopBlameJob.Destroy;
+begin
+  Shutdown;
+  FManager.Free;
+  inherited Destroy;
+end;
+
+procedure TLoopBlameJob.ClearSnapshot;
+begin
+  FPath := '';
+  FLine := 0;
+  FOk := False;
+  FInfo := Default(TGitBlameLineInfo);
+  FReady := 0;
+end;
+
+function TLoopBlameJob.Start(const APath: string; ALine: Integer): Boolean;
+var
+  LSelf: TLoopBlameJob;
+begin
+  Result := False;
+  if FId <> 0 then
+    Exit;
+  if (APath = '') or (ALine <= 0) then
+    Exit;
+  FPath := APath;
+  FLine := ALine;
+  FOk := False;
+  FInfo := Default(TGitBlameLineInfo);
+  InterlockedExchange(FReady, 0);
+  LSelf := Self;
+  FId := FManager.Spawn(MakeSpec(@BlameJobRun, @LSelf, SizeOf(LSelf),
+    'tui.blame'));
+  if FId = 0 then
+  begin
+    ClearSnapshot;
+    Exit;
+  end;
+  Result := True;
+end;
+
+function TLoopBlameJob.Busy: Boolean;
+begin
+  Result := FId <> 0;
+end;
+
+function TLoopBlameJob.Pump(out AOk: Boolean;
+  out AInfo: TGitBlameLineInfo): Boolean;
+var
+  LRes: TTaskResult;
+begin
+  Result := False;
+  AOk := False;
+  AInfo := Default(TGitBlameLineInfo);
+  if FId = 0 then
+    Exit;
+  if not FManager.Poll(FId, LRes) then
+    Exit;
+  try
+    AOk := (LRes.Status = tsCompleted) and
+      (InterlockedCompareExchange(FReady, 0, 0) <> 0) and FOk;
+    if AOk then
+      AInfo := FInfo;
+  finally
+    LRes.Release;
+  end;
+  FId := 0;
+  ClearSnapshot;
+  Result := True;
+end;
+
+function TLoopBlameJob.WaitDone(out AOk: Boolean;
+  out AInfo: TGitBlameLineInfo): Boolean;
+begin
+  Result := False;
+  AOk := False;
+  AInfo := Default(TGitBlameLineInfo);
+  if FId = 0 then
+    Exit;
+  while not Pump(AOk, AInfo) do
+    MsSleep(1);
+  Result := True;
+end;
+
+procedure TLoopBlameJob.Shutdown;
 begin
   if FManager = nil then
     Exit;

@@ -53,6 +53,9 @@ uses
   code888.tui.editor.doc,
   code888.tui.editor.gutter,
   code888.tui.editor.gitmark,
+  code888.tui.editor.blame,
+  code888.workspace.git,
+  code888.tui.loop.services,
   code888.tui.editor.encoding,
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,
@@ -2734,6 +2737,136 @@ begin
       Lp.SetEditorGitDiff(nil);
       CheckTrue(Lp.FireEffectForTest(E), 'reopen dispatches');
       CheckEqual(0, Sess.EditorGitMarkedRows, 'no callback clears marks');
+    finally
+      Lp.Free;
+      Sess.Free;
+      Fake := nil;
+    end;
+  finally
+    RemoveAll(Root);
+  end;
+end;
+
+{ T7.4 L2：blame 提示格式化纯矩阵 + 异步作业真仓库交付。 }
+procedure TestBlameFormatAndJobT74;
+var
+  LHint: string;
+  Root, F: string;
+  Job: TLoopBlameJob;
+  LOk: Boolean;
+  LInfo: TGitBlameLineInfo;
+begin
+  { 纯格式化：短 sha / 作者名剥离 / 空字段 fail-soft / CJK 不撕 }
+  CheckEqual('abc1234', EditorBlameShortId('abc1234def5678'), 'short id 7');
+  CheckEqual('Code888 Tester',
+    EditorBlameAuthorName('Code888 Tester <t@e.invalid> 2026-11-13'),
+    'author name stripped');
+  CheckEqual('solo', EditorBlameAuthorName('solo'), 'author without email');
+  LHint := EditorBlameHint(12, 'abcdef0123456789',
+    'Ann <a@b> 2026-11-13', 'fix the thing');
+  CheckTrue(Pos('L12', LHint) = 1, 'hint starts with L12');
+  CheckTrue(Pos('abcdef0', LHint) > 0, 'hint carries short id');
+  CheckTrue(Pos('Ann', LHint) > 0, 'hint carries author');
+  CheckTrue(Pos('fix the thing', LHint) > 0, 'hint carries summary');
+  LHint := EditorBlameHint(0, '', '', '');
+  CheckTrue(Pos('unknown', LHint) > 0, 'empty fields fail-soft');
+  CheckTrue(Pos('无摘要', LHint) > 0, 'empty summary fail-soft');
+
+  { 异步作业：真仓库 line 1 → 作者/摘要；成功后缓存读口清零 }
+  Root := PathJoin2(GetTempDir, 'code888_t74_blame_' +
+    IntToStr(Int64(GetTickCount64)));
+  MkdirAll(Root, PermDirDefault);
+  try
+    F := PathJoin2(Root, 'f.pas');
+    if RunIn('/usr/bin/git', ['init'], Root).ExitCode <> 0 then
+    begin
+      CheckTrue(True, 'git unavailable: blame job leg skipped');
+      Exit;
+    end;
+    RunIn('/usr/bin/git', ['config', 'user.name', 'T'], Root);
+    RunIn('/usr/bin/git', ['config', 'user.email', 't@e.invalid'], Root);
+    WriteFileText(F, 'l1' + LineEnding + 'l2' + LineEnding);
+    RunIn('/usr/bin/git', ['add', 'f.pas'], Root);
+    RunIn('/usr/bin/git', ['commit', '-m', 'blame seed'], Root);
+    Job := TLoopBlameJob.Create;
+    try
+      CheckTrue(Job.Start(F, 1), 'job starts');
+      CheckTrue(Job.Busy, 'busy while in flight');
+      CheckFalse(Job.Start(F, 2), 'single-flight rejects second start');
+      CheckTrue(Job.WaitDone(LOk, LInfo), 'job delivers');
+      CheckTrue(LOk, 'blame line ok');
+      CheckEqual('blame seed', LInfo.Summary, 'job summary');
+      CheckTrue(Pos('T', LInfo.Author) > 0, 'job author');
+      CheckFalse(Job.Busy, 'idle after delivery');
+    finally
+      Job.Free;
+    end;
+  finally
+    RemoveAll(Root);
+  end;
+end;
+
+{ T7.4 L2：命令闭环——/editor.blame → 异步作业 → 状态行 hint。 }
+procedure TestLoopBlameCommandT74;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TEditorLoopCracker;
+  E: TTuiEffect;
+  Root, F: string;
+  I: Integer;
+begin
+  Root := PathJoin2(GetTempDir, 'code888_t74_blamecmd_' +
+    IntToStr(Int64(GetTickCount64)));
+  MkdirAll(Root, PermDirDefault);
+  try
+    F := PathJoin2(Root, 'f.pas');
+    if RunIn('/usr/bin/git', ['init'], Root).ExitCode <> 0 then
+    begin
+      CheckTrue(True, 'git unavailable: blame command leg skipped');
+      Exit;
+    end;
+    RunIn('/usr/bin/git', ['config', 'user.name', 'T'], Root);
+    RunIn('/usr/bin/git', ['config', 'user.email', 't@e.invalid'], Root);
+    WriteFileText(F, 'l1' + LineEnding + 'l2' + LineEnding);
+    RunIn('/usr/bin/git', ['add', 'f.pas'], Root);
+    RunIn('/usr/bin/git', ['commit', '-m', 'blame seed'], Root);
+    Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+    Th := TuiThemeBuild(ttGrokNight);
+    Fake := TFakeRuntimePort.Create;
+    Fake.FakeReadText := 'l1'#10'l2'#10;
+    CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+    CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+    CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+    CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+    CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'tree QI');
+    Lp := TEditorLoopCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+      WorkIf, TreeIf, Th);
+    RunIf := nil; SnapIf := nil; FoldIf := nil; WorkIf := nil; TreeIf := nil;
+    try
+      E.Kind := efFileOpen;
+      E.Payload := F;
+      CheckTrue(Lp.FireEffectForTest(E), 'open dispatches');
+      E.Kind := efEditorLspCommand;
+      E.Payload := kEditorCmdBlame;
+      CheckTrue(Lp.FireEffectForTest(E), 'blame command dispatches');
+      CheckTrue(Pos('计算中', Sess.CopyHint) > 0, 'hint shows computing');
+      for I := 1 to 600 do
+      begin
+        if Pos('blame seed', Sess.CopyHint) > 0 then
+          Break;
+        Lp.FireTick;
+        MsSleep(5);
+      end;
+      CheckTrue(Pos('blame seed', Sess.CopyHint) > 0,
+        'hint carries commit summary');
+      CheckTrue(Pos('L1', Sess.CopyHint) > 0, 'hint carries line 1');
     finally
       Lp.Free;
       Sess.Free;
@@ -8649,6 +8782,8 @@ begin
   T.Test('git gutter render (T7.4 L1)', @TestGitGutterRenderT74);
   T.Test('git diff bridge (T7.4 L1)', @TestTuiEditorGitDiffHunksT74);
   T.Test('git marks on open (T7.4 L1)', @TestLoopGitMarksOnOpenT74);
+  T.Test('blame format + job (T7.4 L2)', @TestBlameFormatAndJobT74);
+  T.Test('blame command loop (T7.4 L2)', @TestLoopBlameCommandT74);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find span new hit from insert (audit L2#22)', @TestFindSpanNewHitFromInsert);

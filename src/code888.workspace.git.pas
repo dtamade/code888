@@ -65,6 +65,15 @@ type
   end;
   TGitCommitArray = array of TGitCommit;
 
+  { T7.4 L2：单行 blame 归属（作者/摘要来自 CommitByHash；Found=False 表示
+    该行无归属/文件无历史/非仓库，调用方 fail-soft）。 }
+  TGitBlameLineInfo = record
+    Found: Boolean;
+    CommitId: string;    { 40-hex }
+    Author: string;      { core AuthorString: "Name <email> time" }
+    Summary: string;     { core ShortMessage }
+  end;
+
   { 本模块对外仓库句柄（委托 core.git，不暴露 libgit2 指针） }
   IGitRepository = interface
     ['{C8E8A1F0-1D2E-4A3B-9C4D-5E6F7A8B9C0D}']
@@ -78,6 +87,10 @@ type
     function DiffWorkdir(const ARef: string; AUnified: Integer;
       const APaths: array of string): TGitDiff;
     function Blame(const APath: string): TGitBlame;
+    { 单行归属（ALine 1-based）：一次全文件 blame + 按 commit 取作者/摘要。
+      无历史/越界/坏路径 → False；不抛（后端错误收敛为 False）。 }
+    function BlameLine(const APath: string; ALine: Integer;
+      out AInfo: TGitBlameLineInfo): Boolean;
     function Log(ACount: Integer): TGitCommitArray;
     function IsClean: Boolean;
     { T8 只读透出：core IGitRepository.CurrentBranch 薄透；空仓返回 ''，
@@ -270,6 +283,8 @@ type
     function DiffWorkdir(const ARef: string; AUnified: Integer;
       const APaths: array of string): TGitDiff;
     function Blame(const APath: string): TGitBlame;
+    function BlameLine(const APath: string; ALine: Integer;
+      out AInfo: TGitBlameLineInfo): Boolean;
     function Log(ACount: Integer): TGitCommitArray;
     function IsClean: Boolean;
     function CurrentBranch: string;
@@ -475,6 +490,45 @@ begin
       else
         raise EGitError.Create('backend: ' + E.Message);
     on E: Exception do raise EGitError.Create('backend: ' + E.Message);
+  end;
+end;
+
+function TCode888GitRepository.BlameLine(const APath: string; ALine: Integer;
+  out AInfo: TGitBlameLineInfo): Boolean;
+var
+  LBlame: TGitBlame;
+  LCommit: nextpas.core.git.IGitCommit;
+  LId: string;
+  I: Integer;
+begin
+  AInfo := Default(TGitBlameLineInfo);
+  Result := False;
+  if (APath = '') or (ALine <= 0) then
+    Exit;
+  try
+    LBlame := Blame(APath);
+    LId := '';
+    for I := 0 to System.High(LBlame.Hunks) do
+      if (ALine >= LBlame.Hunks[I].FinalStartLine) and
+        (ALine < LBlame.Hunks[I].FinalStartLine +
+          LBlame.Hunks[I].LinesInHunk) then
+      begin
+        LId := LBlame.Hunks[I].FinalCommitId;
+        Break;
+      end;
+    if LId = '' then
+      Exit;
+    LCommit := FCoreRepo.CommitByHash(LId);
+    if LCommit = nil then
+      Exit;
+    AInfo.Found := True;
+    AInfo.CommitId := LId;
+    AInfo.Author := LCommit.AuthorString;
+    AInfo.Summary := LCommit.ShortMessage;
+    Result := True;
+  except
+    AInfo := Default(TGitBlameLineInfo);
+    Result := False;
   end;
 end;
 

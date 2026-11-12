@@ -28,7 +28,8 @@ uses
   code888.tui.keybinds,
   code888.tui.editor.options,          { R998：外观开关字面量单源 }
   code888.tui.editor.ai.context,  { T7.2：动作字面量单源 }
-  code888.tui.editor.ai.patch;    { T7.1 L2：补丁命令字面量单源 }
+  code888.tui.editor.ai.patch,    { T7.1 L2：补丁命令字面量单源 }
+  code888.tui.editor.blame;       { T7.4 L2：blame 命令字面量单源 }
 
 type
   { 帮助/面板行文本（避免 RTL TStringArray；纯字符串数组）。 }
@@ -103,6 +104,8 @@ const
   { T7.1 L2：从剪贴板读 agent 回复里的补丁 → 逐 hunk 审阅 → 单撤销步应用。
     字面量单源在 editor.ai.patch（L1 纯叶），commands 与 loop 共用。 }
   kEditorCmdAiPatch = code888.tui.editor.ai.patch.kEditorCmdAiPatch;
+  { T7.4 L2：当前行 blame（异步，结果显示在状态行 hint）。 }
+  kEditorCmdBlame = code888.tui.editor.blame.kEditorCmdBlame;
   { T7.3：对问题面板当前选中的诊断请求解释 / 修复（修复 patch 经 T7.1 审阅）。 }
   kEditorCmdAiDiagExplain = code888.tui.editor.ai.context.kEditorAiDiagExplain;
   kEditorCmdAiDiagFix = code888.tui.editor.ai.context.kEditorAiDiagFix;
@@ -118,7 +121,7 @@ const
 function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
-  System.SetLength(Result, 17);
+  System.SetLength(Result, 18);
   { 顺序即「输 LSP 后 Enter 的默认动作」：两个开关是其它 LSP 功能的前置
     动作，必须排在最前。R992 首版把它们排在末尾，导致用户输入文档里的
     「LSP」后按 Enter 执行的是 /editor.codeAction 而非开关（真 PTY 实测）。
@@ -191,6 +194,10 @@ begin
   Result[16].Group := sgView;
   Result[16].Icon := '✚';
   Result[16].Desc := '修复诊断 · 让 agent 给补丁，自动进逐 hunk 审阅';
+  Result[17].Name := kEditorCmdBlame;
+  Result[17].Group := sgView;
+  Result[17].Icon := '◎';
+  Result[17].Desc := 'Blame · 当前行归属（异步读取 git，状态行显示）';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
@@ -211,7 +218,8 @@ begin
     (AName = kEditorCmdToggleEol) or
     (AName = kEditorCmdToggleCursorLine) or
     (AName = kEditorCmdToggleLineNumbers) or
-    (AName = kEditorCmdCycleColorColumn);
+    (AName = kEditorCmdCycleColorColumn) or
+    (AName = kEditorCmdBlame);
 end;
 
 function TuiCommandCatalogueWithEditor(var AReg: TSlashRegistry):

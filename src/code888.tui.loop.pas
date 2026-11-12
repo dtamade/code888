@@ -26,6 +26,8 @@ uses
   code888.tui.port,
   code888.tui.editor.lsp,        { T6.2 L4：IEditorLspPort / TEditorLspNullPort }
   code888.tui.editor.gitmark,    { T7.4 L1：git gutter 标记类型 }
+  code888.tui.editor.blame,      { T7.4 L2：blame 命令字面量/提示格式化 }
+  code888.workspace.git,         { T7.4 L2：TGitBlameLineInfo }
   code888.tui.editor.lsp.requests, { T6.3 L1：特性请求编排（单槽 + 有界泵） }
   code888.tui.editor.lsp.complete, { T6.3 L2b：触发字符判定（纯函数单源） }
   nextpas.core.json.builder,     { T6.3 L2b：completion params JSON }
@@ -128,6 +130,15 @@ type
     FSaveJob: TLoopSaveJob;
     { T8.2：异步快照写盘（1MiB 同步写 65~87ms 会卡输入；本作业移出 UI 线程）。 }
     FRecoveryJob: TRecoverySaveJob;
+    { T7.4 L2：单行 blame 异步作业（libgit2 全文件归属秒级）+ 单条结果缓存
+      （同 path+line 复跑零等待；文档变更/保存/外编即失效）。 }
+    FBlameJob: TLoopBlameJob;
+    FBlameReqPath: string;
+    FBlameReqLine: Integer;
+    FBlameCacheValid: Boolean;
+    FBlameCachePath: string;
+    FBlameCacheLine: Integer;
+    FBlameCacheInfo: TGitBlameLineInfo;
     { T2 resize 记因：最近一次 UpdateViewport 异常的原因与尺寸
       （自愈语义不变：仍 RequestRedraw，下帧 render 按不等处理自愈）。 }
     FResizeNote: TLoopResizeNote;
@@ -205,6 +216,9 @@ type
       kEditorSaveFailNote，失败不静默）；返回 True = 本次交付了一笔
       （调用方求重渲）。 }
     function PumpEditorSave(AWait: Boolean = False): Boolean;
+    { T7.4 L2：blame 结果交付（异步；完成即经 SetCopyHint 回显并写缓存）。 }
+    function PumpBlame: Boolean;
+    procedure EditorBlameRequest;
     { E3-T7 指纹面：注册/换绑观察 + 基线采集（同路径只重锚基线，不抖
       watcher）；注册失败按「无观察」继续（节流 stat 是兜底腿）。 }
     procedure WatchArm(const APath: string);
@@ -546,6 +560,13 @@ begin
   FPump := TLoopStatePump.Create;
   FSaveJob := TLoopSaveJob.Create;
   FRecoveryJob := TRecoverySaveJob.Create;
+  FBlameJob := TLoopBlameJob.Create;
+  FBlameReqPath := '';
+  FBlameReqLine := 0;
+  FBlameCacheValid := False;
+  FBlameCachePath := '';
+  FBlameCacheLine := 0;
+  FBlameCacheInfo := Default(TGitBlameLineInfo);
   FStream := TTuiEventStreamDriver.Create(TUdsStreamTransport.Create);
   ResetPumpStats;
   FStartupMs := 0;
@@ -640,6 +661,13 @@ begin
   FPump := TLoopStatePump.Create;
   FSaveJob := TLoopSaveJob.Create;
   FRecoveryJob := TRecoverySaveJob.Create;
+  FBlameJob := TLoopBlameJob.Create;
+  FBlameReqPath := '';
+  FBlameReqLine := 0;
+  FBlameCacheValid := False;
+  FBlameCachePath := '';
+  FBlameCacheLine := 0;
+  FBlameCacheInfo := Default(TGitBlameLineInfo);
   FStream := TTuiEventStreamDriver.Create(TUdsStreamTransport.Create);
   ResetPumpStats;
   FStartupMs := 0;
@@ -801,6 +829,8 @@ begin
   FCache.Free;
   if FRecoveryJob <> nil then
     FRecoveryJob.Free;                 { T8.2：Shutdown 内 ShutdownAndWait 排空在飞写盘 }
+  if FBlameJob <> nil then
+    FBlameJob.Free;                    { T7.4 L2：ShutdownAndWait 排空在飞 blame }
   FSaveJob.Free;
   FStream.Free;
   FAiReview.Free;                      { T7.1 L2：审阅控制器（nil-safe） }
@@ -1175,6 +1205,73 @@ begin
   end;
 end;
 
+function TuiAppLoop.PumpBlame: Boolean;
+var
+  LOk: Boolean;
+  LInfo: TGitBlameLineInfo;
+begin
+  Result := False;
+  if (FBlameJob = nil) or (FSession = nil) then
+    Exit;
+  if not FBlameJob.Pump(LOk, LInfo) then
+    Exit;
+  Result := True;
+  if LOk then
+  begin
+    FBlameCacheValid := True;
+    FBlameCachePath := FBlameReqPath;
+    FBlameCacheLine := FBlameReqLine;
+    FBlameCacheInfo := LInfo;
+    FSession.SetCopyHint(EditorBlameHint(FBlameReqLine, LInfo.CommitId,
+      LInfo.Author, LInfo.Summary));
+  end
+  else
+    FSession.SetCopyHint('blame: 无归属（未提交 / 非 git 仓库 / 文件不在仓内）');
+end;
+
+procedure TuiAppLoop.EditorBlameRequest;
+var
+  LEd: TEditorFile;
+  LPath: string;
+  LLine: Integer;
+begin
+  if FSession = nil then
+    Exit;
+  if FBlameJob.Busy then
+  begin
+    FSession.SetCopyHint('blame: 计算中…');
+    Exit;
+  end;
+  if not FSession.EditorActive then
+  begin
+    FSession.SetCopyHint('blame: 未打开文件');
+    Exit;
+  end;
+  LEd := FSession.EditorFile;
+  LPath := FSession.EditorPathText;
+  if (LEd = nil) or (LEd.Editor = nil) or (LPath = '') then
+  begin
+    FSession.SetCopyHint('blame: 未打开文件');
+    Exit;
+  end;
+  LLine := LEd.Editor.LineOfByte(LEd.Editor.CaretByte) + 1;
+  if FBlameCacheValid and (FBlameCachePath = LPath) and
+    (FBlameCacheLine = LLine) then
+  begin
+    FSession.SetCopyHint(EditorBlameHint(LLine, FBlameCacheInfo.CommitId,
+      FBlameCacheInfo.Author, FBlameCacheInfo.Summary));
+    Exit;
+  end;
+  if not FBlameJob.Start(LPath, LLine) then
+  begin
+    FSession.SetCopyHint('blame: 无法启动计算');
+    Exit;
+  end;
+  FBlameReqPath := LPath;
+  FBlameReqLine := LLine;
+  FSession.SetCopyHint('blame: 计算中…');
+end;
+
 { E3-T7：注册/换绑观察 + 基线采集（同一路径只重锚基线，不抖 watcher）。
   注册失败（文件缺失/watcher 不可用）按「无观察」继续——路径记为已观察但
   不产生注销（FWatchAdded=False），1s 节流 stat 是兜底腿，观察失败不升级
@@ -1326,6 +1423,10 @@ begin
   if Assigned(FOnEditorGitDiff) and (APath <> '') then
     LHunks := FOnEditorGitDiff(APath);
   FSession.EditorSetGitMarks(LHunks);
+  { T7.4 L2：文档基线变了（开面/保存/外编），上一次 blame 结果不可复用。 }
+  FBlameCacheValid := False;
+  FBlameCachePath := '';
+  FBlameCacheLine := 0;
 end;
 
 procedure TuiAppLoop.SetEditorLspInitJson(AHook: TEditorLspInitJsonFn);
@@ -2454,6 +2555,8 @@ begin
           EditorAiAsk(E.Payload)
         else if E.Payload = kEditorCmdAiPatch then
           EditorAiPatchOpen
+        else if E.Payload = kEditorCmdBlame then
+          EditorBlameRequest
         else if E.Payload = kEditorAiDiagExplain then
           EditorAiDiag(False)
         else if E.Payload = kEditorAiDiagFix then
@@ -3261,6 +3364,9 @@ begin
     求重渲。空端口轮询恒 False，未启用零开销。 }
   if PumpEditorLsp then
     LNeed := True;
+  { T7.4 L2：blame 异步结果交付（完成即 hint 回显；无在飞零开销）。 }
+  if PumpBlame then
+    LNeed := True;
   { T6.3 L2b：排空特性响应（补全等）→ 页面弹层。与通知泵并列、各自有界；
     无 pending 时协调器早退，未启用零开销。 }
   if PumpLspResponses then
@@ -3304,7 +3410,7 @@ begin
   else
     TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive or
       FSession.AutoScrollActive, FSession.RetryCountdownActive, TickInterval,
-      FSession.EditorHighlightActive, FSaveJob.Busy);
+      FSession.EditorHighlightActive, FSaveJob.Busy or FBlameJob.Busy);
   { R836：请求踢一程——窗内强制流节拍（覆盖仲裁档位），窗过期即时清零
     交回仲裁（空闲闸口径不变：只在请求后短窗内替换本 tick 档位）。 }
   if LoopTurnKickActive(FTurnKickUntilMs, ElapsedMs) then
@@ -3320,7 +3426,7 @@ begin
      (not FSession.EditorHighlightActive) and
      (not FSession.NeedsAnimationFrame) and
      (not FSession.Model.HasPendingMermaid) and
-     (not FSaveJob.Busy) then
+     (not FSaveJob.Busy) and (not FBlameJob.Busy) then
     IdleTickInterval := CODE888_TUI_TICK_IDLE_MS;
   if LNeed then
     FCache.RequestRedraw;
