@@ -28,10 +28,7 @@ function SessionViewConfirmReasonText(const AReason: string): string;
 { 确认框理由输入行纯函数（'> ' + 理由 + 光标；截断仍由调用方单点执行）。 }
 function SessionViewConfirmInputText(const AFeedback: string): string;
 
-function SessionViewConfirmFeedbackRow: string;
-
 function SessionViewConfirmActionRow: string;
-function SessionViewConfirmDenyRow: string;
 { P3-bptui：断点命中动作行纯函数（'放行一次/阻断本次'二选项，无 [a]；
   与键路吞 a/桥拒 Always 同判据；行数与常规行一致，几何零变）。 }
 function SessionViewConfirmBpActionRow: string;
@@ -62,11 +59,6 @@ begin
   Result := '> ' + AFeedback + '_';
 end;
 
-function SessionViewConfirmFeedbackRow: string;
-begin
-  Result := ' Enter=提交拒绝  Esc=直接拒绝 ';
-end;
-
 function SessionViewConfirmActionRow: string;
 begin
   Result := ' [y] 批准   [a] 总是允许   [n] 拒绝(附理由) ';
@@ -75,11 +67,6 @@ end;
 function SessionViewConfirmBpActionRow: string;
 begin
   Result := ' [y] 放行一次   [n] 阻断本次 ';
-end;
-
-function SessionViewConfirmDenyRow: string;
-begin
-  Result := ' Enter=批准  Esc=拒绝 ';
 end;
 
 procedure SessionViewConfirmRows(ABuf: TBuffer; AX, AY, AContentW: Integer;
@@ -94,11 +81,10 @@ begin
   Inc(LRow);
   if AFeedbackMode then
   begin
+    { 拒绝理由行；'Enter=提交拒绝 Esc=直接拒绝' 由 modal footer 单源画，
+      旧实现在内容区又画一遍导致同一提示出现两次。 }
     SessionViewModalPopupRow(ABuf, AX, LRow,
       SessionViewConfirmInputText(AFeedback), AContentW, True, False, ATheme);
-    Inc(LRow);
-    SessionViewModalPopupRow(ABuf, AX, LRow,
-      SessionViewConfirmFeedbackRow, AContentW, False, True, ATheme);
     Exit;
   end;
   if IsBreakpointHitTool(ATool) then
@@ -107,9 +93,8 @@ begin
   else
     SessionViewModalPopupRow(ABuf, AX, LRow,
       SessionViewConfirmActionRow, AContentW, True, False, ATheme);
-  Inc(LRow);
-  SessionViewModalPopupRow(ABuf, AX, LRow,
-    SessionViewConfirmDenyRow, AContentW, False, True, ATheme);
+  { R-B30：不再画第二份 'Enter=批准 Esc=拒绝'——footer 已有；断点场景
+    旧行还会显示错误的批准/拒绝词义（footer 是放行一次/阻断本次）。 }
 end;
 
 end.

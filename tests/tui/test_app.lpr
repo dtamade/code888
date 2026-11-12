@@ -1043,7 +1043,13 @@ begin
   CheckTrue(Pos('permission.profile', S) > 0, 'unspecified names config key: ' + S);
   CheckTrue(Pos('restart', S) > 0, 'unspecified says restart: ' + S);
   CheckTrue(Pos('confirmation', S) > 0, 'unspecified explains confirmation: ' + S);
+  CheckTrue(Pos('write', S) > 0, 'unspecified names write denial: ' + S);
+  CheckTrue(Pos('denied', S) > 0, 'unspecified says write/exec denied: ' + S);
   CheckTrue(Pos('/profile', S) = 0, 'unspecified no dead /profile: ' + S);
+  { R-B30：无配置必须回空 override——'unspecified' 串会被 runtime 的
+    ParsePermissionProfile 当成非法值 fail-closed 成 read-only。 }
+  CheckEqual('', ResolveTrustedProfileOverride(nil),
+    'nil cfg -> empty profile override');
   { 2) read-only：写/执行/网络被拒 + 同样可照做路径 }
   S := TuiProfileHintText('read-only');
   CheckTrue(Pos('restart', S) > 0, 'read-only says restart: ' + S);

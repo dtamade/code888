@@ -176,6 +176,23 @@ begin
   Result := -1;
 end;
 
+{ R-B30：子串出现次数（确认盒 footer 单源断言用）。 }
+function RB30Count(const S, ASub: string): Integer;
+var
+  I, J: Integer;
+begin
+  Result := 0;
+  I := 1;
+  while I <= System.Length(S) do
+  begin
+    J := Pos(ASub, System.Copy(S, I, MaxInt));
+    if J = 0 then
+      Break;
+    Inc(Result);
+    I := I + J + System.Length(ASub) - 1;
+  end;
+end;
+
 function AllAsString(ABuf: TBuffer): string;
 var
   I: Integer;
@@ -11429,6 +11446,33 @@ begin
   B.Free;
 end;
 
+{ R-B30：确认盒快捷键提示只由 footer 画一次。旧实现内容区又画
+  'Enter=批准 Esc=拒绝'，真 tmux 里同一提示出现两遍；断点场景内容区
+  还会显示错误的批准/拒绝词义。 }
+procedure TestConfirmBoxSingleFooter;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  L: string;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello'));
+  Sess.SetConfirmPending('bash', 'permission policy requires confirmation');
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  { CJK 宽字在 RowAsString 中带 Skip 空格；用去空格 RowText 拼屏。 }
+  L := '';
+  for I := 0 to B.Height - 1 do
+    L := L + RowText(B, I) + #10;
+  CheckTrue(Pos('确认·bash', L) > 0, 'confirm title');
+  CheckTrue(Pos('[y]批准', L) > 0, 'action row');
+  CheckEqual(1, RB30Count(L, 'Enter=批准'), 'one approve hint');
+  CheckEqual(1, RB30Count(L, 'Esc=拒绝'), 'one deny hint');
+  Sess.Free;
+  B.Free;
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11476,6 +11520,7 @@ begin
   T.Test('RB27 workbench borders continuous', @TestWorkbenchBordersContinuous);
   T.Test('RB28 compact workbench height', @TestWorkbenchCompactHeight);
   T.Test('RB29 think wrap keeps chars', @TestThinkWrapKeepsChars);
+  T.Test('RB30 confirm box single footer', @TestConfirmBoxSingleFooter);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);

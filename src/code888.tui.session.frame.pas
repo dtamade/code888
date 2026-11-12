@@ -436,16 +436,16 @@ var
 begin
   if not AParams.FConfirm.Open then
     Exit;
-  { 外壳走 code888.tui.modal（标题 + [x] + 内容 + 动作；内容 3 行固定，
-    滚动恒隐藏）。 }
+  { 外壳走 code888.tui.modal（标题 + [x] + 内容 + 动作；内容 2 行固定：
+    理由 + 动作/输入，快捷键提示只由 footer 画一份）。 }
   LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
-    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, kMaxW, 3, 3);
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, kMaxW, 2, 2);
   ModalRenderBox(ABuf, LG, SessionViewConfirmTitle(AParams.FConfirm.Tool),
     AParams.FTheme);
   SessionViewConfirmRows(ABuf, LG.X + 1, LG.Y + 3, LG.ContentW,
     AParams.FConfirm.Tool, AParams.FConfirm.Reason, AParams.FConfirm.Feedback,
     AParams.FConfirm.FeedbackMode, AParams.FTheme);
-  ModalRenderTrack(ABuf, LG, 3, 0, AParams.FTheme);
+  ModalRenderTrack(ABuf, LG, 2, 0, AParams.FTheme);
   if AParams.FConfirm.FeedbackMode then
     ModalRenderFooter(ABuf, LG, ' Enter=提交拒绝  Esc=直接拒绝 ', True, AParams.FTheme)
   { P3-bptui：断点命中 footer 二选项词义（放行一次/阻断本次；

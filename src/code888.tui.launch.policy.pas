@@ -97,7 +97,15 @@ begin
   end
   else
     ProfileP := OrigP;
-  Result := PermissionProfileToStr(ProfileP);
+  { R-B30：ppUnspecified 必须回空 override，不能把 'unspecified' 传下去——
+    runtime ConfigureAssembly 见空串会回落 config 提取（仍是 ppUnspecified）；
+    而 ParsePermissionProfile('unspecified') 会按非法值 fail-closed 成
+    read-only，导致无配置首启把写/执行整类拒掉、审计 ProfileDeprecated 也错。
+    空串同时让 TuiProfileHintText 走 unspecified 分支。 }
+  if ProfileP = ppUnspecified then
+    Result := ''
+  else
+    Result := PermissionProfileToStr(ProfileP);
 end;
 
 function ResolveProjectRoots(const ACfg: TConfig): TStringArray;
@@ -121,9 +129,11 @@ begin
     P := ParsePermissionProfile(AProfileStr);
   case P of
     ppUnspecified:
-      Result := 'permission.profile not configured; tool calls ask for ' +
-        'confirmation per call (set permission.profile=workspace|full-access ' +
-        'in config and restart TUI)';
+      { R-B30：措辞与真实矩阵对齐——未配置时 read/meta 逐次确认，
+        write/exec/net 是整类拒绝（不是“所有工具都会问一次”）。 }
+      Result := 'permission.profile not configured; read/meta ask for ' +
+        'confirmation per call, write/exec/net are denied (set ' +
+        'permission.profile=workspace|full-access in config and restart TUI)';
     ppReadOnly:
       Result := 'permission.profile=read-only; write/exec/net are denied ' +
         '(set permission.profile=workspace|full-access in config and restart TUI)';

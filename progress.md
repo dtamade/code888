@@ -16594,3 +16594,13 @@
 - 证据：上轮真实会话 `-r s-20261112T213923-349193` replay：修前 `... D` / `ly that.`、`... ther` / `e" — ls`；修后 `... D` / `o only that.`、`... ther` / `ys "Do only...` —— 4 字符回屏。
 - 文档：`PLAN-realuse-round21.md`、ROADMAP §0、`docs/tui/VIEWS.md` 前缀换行不变量、`docs/testing.md` GEN 3914→3916。观察项：thinking 折叠预览仍是设计；下一刀候选写工具/确认盒真实路径或 compact 下长输出折叠。`v0.1.0` tag 不动。
 - 门：`FULL=1 make check` RC=0；`FULL=1 make tui-load-gate` PASS（empty/12/63k；63k 首帧 10.6ms / load 29.9ms / echo 3.1ms）；`test_app` 42/0。`test_loop` 首两轮在 loadavg 33–56 下 8/2 条时序红（idle after turn / session B id distinct，各 10–25s），第三轮 loadavg 22 复跑 **135/0**，判为负载时序 flake（与 R-B27/R-B28 同型），不改产品。
+
+## R-B30 — 长期机制第 22 轮：真 LLM 无配置档位 + 确认盒重复 footer
+
+- 来源：真 provider + 真 tmux 跑 `WriteFile`/`ReadFile`（隔离 HOME、不配 `permission.profile`）：① `WriteFile` 被拒 `profile read-only`，而契约要求 ppUnspecified；启动提示还说“所有工具逐次确认”；② `ReadFile` 确认盒 `Enter=批准 Esc=拒绝` 在内容区 + footer 各一份，断点场景内容区词义还错。
+- 根因：`ResolveTrustedProfileOverride` 把 ppUnspecified 转成字符串 `'unspecified'`，runtime `ConfigureAssembly` 当 override 交给 `ParsePermissionProfile` → 非法值 fail-closed read-only；确认盒 `SessionViewConfirmRows` 又画一行 footer 已有提示。
+- 修法：`ppUnspecified → ''` 空 override（回落 config 提取）；`TuiProfileHintText` 未配置文案改为「read/meta 逐次确认，write/exec/net 拒绝」；`view.confirm` 删内容区重复提示（feedback/deny 两行），`ConfirmBox` 内容 3→2 行、track total 2。
+- 门测：`test_app` **42/0**（新增 nil→''、提示 write/denied 断言）；`test_session:TestConfirmBoxSingleFooter` 断言屏上 `Enter=批准`/`Esc=拒绝` 各恰好 1 次 → `test_tui_session` **252/0**；`make test-tui` **RC=0**。
+- 证据（真 tmux 120×40）：未配置 + ReadFile → 确认盒 `确认 · ReadFile` / `[y]批准 [a]总是允许 [n]拒绝(附理由)` / footer 单份；`y` 后 `Read seed.txt · 1 lines` + `seed-content` + 最终回答。未配置 + WriteFile → 拒绝 `not trusted`（修前 `profile read-only`），文件不存在。修前盒 8 行/提示 2 次；修后 7 行/1 次。
+- 文档：`PLAN-realuse-round22.md`、ROADMAP §0、`docs/testing.md` GEN 3916→3917。观察项：未配置写/执行是整类拒绝非逐次确认（§4.7 旧语义，0.2.0 收紧后再对齐文案）；下一刀候选可信档 WriteFile 成功路径或 Exec 风险门确认。`v0.1.0` tag 不动。
+- 门：`FULL=1 make check` RC=0；`FULL=1 make tui-load-gate` PASS（empty/12/63k；63k 首帧 9.7ms / load 28.9ms / echo 2.7ms）。临时真 LLM HOME/workspace（含 key 副本）与 tmux 会话已清理。
