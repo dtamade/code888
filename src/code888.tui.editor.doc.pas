@@ -187,7 +187,17 @@ function EditorCommentToggleLines(const AText, APrefix: string;
 function EditorCommentToggleBlock(const ABody, AOpen, AClose: string;
   out ANewText: string): Boolean;
 
+{ T3.2：范围尾空白裁剪纯函数（自 `session.editor` 页控下沉；页控只做 buffer
+  编排）。输入偏移 0-based（core `LineStart` 口径）；只处理与
+  [AStartByte, AEndByte) 相交的行，逐行去尾空格/TAB/CR（不含 EOL），范围外
+  逐字节原样保留；返回改变的行的数量。线性装配（IStringBuilder）。 }
+function EditorTrimTrailingInRange(const AText: string;
+  AStartByte, AEndByte: Int64; out ANewText: string): Integer;
+
 implementation
+
+uses
+  nextpas.core.text.builder;   { T3.2：范围裁剪线性装配（仅实现内用） }
 
 function FileOpenCheck(AByteLen: Int64; AHasNul, AValidUtf8: Boolean): TEditorOpenVerdict;
 begin
@@ -443,6 +453,66 @@ begin
   while (L > 0) and ((S[L] = ' ') or (S[L] = #9)) do
     Dec(L);
   Result := System.Copy(S, 1, L);
+end;
+
+function EditorTrimTrailingInRange(const AText: string;
+  AStartByte, AEndByte: Int64; out ANewText: string): Integer;
+var
+  LLen: Int64;
+  LP, LLimit, LLineStart, LEol: Int64;
+  LLine: string;
+  LTail, LChanged: Integer;
+  LB: IStringBuilder;
+begin
+  ANewText := AText;
+  Result := 0;
+  LLen := System.Length(AText);
+  if LLen = 0 then
+    Exit;
+  if AStartByte < 0 then
+    AStartByte := 0;
+  if AEndByte > LLen then
+    AEndByte := LLen;
+  if AEndByte <= AStartByte then
+    Exit;
+  { 输入偏移是 0-based（core LineStart 口径），AText 是 1-based。 }
+  LP := AStartByte;
+  while (LP > 0) and (AText[LP] <> #10) do
+    Dec(LP);
+  LLimit := AEndByte;
+  LChanged := 0;
+  LB := MakeStringBuilder(SizeUInt(LLen) + 64);
+  if LP > 0 then
+    LB.AppendStr(System.Copy(AText, 1, LP));
+  while LP < LLimit do
+  begin
+    LLineStart := LP;
+    LEol := LP;
+    while (LEol < LLen) and (AText[LEol + 1] <> #10) do
+      Inc(LEol);
+    LLine := System.Copy(AText, LLineStart + 1, LEol - LLineStart);
+    LTail := System.Length(LLine);
+    while (LTail > 0) and (LLine[LTail] in [' ', #9, #13]) do
+      Dec(LTail);
+    if LTail <> System.Length(LLine) then
+      Inc(LChanged);
+    if LTail > 0 then
+      LB.AppendStr(System.Copy(LLine, 1, LTail));
+    if LEol < LLen then
+    begin
+      LB.AppendChar(#10);
+      LP := LEol + 1;
+    end
+    else
+    begin
+      LP := LEol;
+      Break;
+    end;
+  end;
+  if LP < LLen then
+    LB.AppendStr(System.Copy(AText, LP + 1, MaxInt));
+  ANewText := LB.ToString;
+  Result := LChanged;
 end;
 
 { 末词（标识符字符 run）：`begin` / `then` / `end`；非标识符收尾 → 空串 }

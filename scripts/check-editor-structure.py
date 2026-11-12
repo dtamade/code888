@@ -55,7 +55,7 @@ UNITS = [
 # 新增子系统单元一律进 UNITS 走 800/40 严格档，不要往这里加。
 FROZEN = {
     "src/code888.tui.session.editor.pas": {
-        "max_lines": 6217,
+        "max_lines": 6154,
         "max_methods": 229,
     },
     # 审计 R999 L0#2：两个 >800 行的纯内核单元此前完全未被结构门覆盖。

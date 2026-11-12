@@ -68,6 +68,46 @@ uses
   tuitest.fakeport,
   tuitest.rowasstring;
 
+{ T3.2：范围尾空白裁剪纯函数（自页控下沉）。边界矩阵：全范围/部分范围/
+  空/零范围/负起点/CJK 不撕/幂等。 }
+procedure TestEditorTrimTrailingInRangeT32;
+const
+  kText = 'a  ' + #10 + 'b' + #9 + #10 + 'c';
+  kCjk = '中  ' + #10 + '文';
+var
+  LNew: string;
+  LN: Integer;
+begin
+  LN := EditorTrimTrailingInRange(kText, 0, System.Length(kText), LNew);
+  CheckEqual(2, LN, 'two lines changed');
+  CheckEqual('a' + #10 + 'b' + #10 + 'c', LNew, 'trailing ws stripped');
+  { 只选第 2 行（0-based 4..7）：只有 b 变，其它行逐字节保留 }
+  LN := EditorTrimTrailingInRange(kText, 4, 7, LNew);
+  CheckEqual(1, LN, 'only intersected line changed');
+  CheckEqual('a  ' + #10 + 'b' + #10 + 'c', LNew, 'out-of-range preserved');
+  CheckEqual(0, EditorTrimTrailingInRange('', 0, 0, LNew), 'empty text');
+  CheckEqual(0, EditorTrimTrailingInRange(kText, 3, 3, LNew), 'zero range');
+  CheckEqual(0, EditorTrimTrailingInRange(kText, -5, 0, LNew),
+    'negative start clamps');
+  { CJK 行尾空白：不撕多字节字符 }
+  LN := EditorTrimTrailingInRange(kCjk, 0, System.Length(kCjk), LNew);
+  CheckEqual(1, LN, 'cjk line changed');
+  CheckEqual('中' + #10 + '文', LNew, 'cjk not split');
+  { 行首缩进必须保留：范围起点=行首且行首是空白时，不得把缩进当尾空白。
+    这是 0-based 偏移（core LineStart）与 1-based 字符串换算的正向锁。 }
+  LN := EditorTrimTrailingInRange('a' + #10 + '  b', 2, 5, LNew);
+  CheckEqual(0, LN, 'no false change when range starts at indented line');
+  CheckEqual('a' + #10 + '  b', LNew, 'leading indentation preserved');
+  { 整行空白（范围恰为该行）：必须删净。旧 off-by-one 会把行首字节并进
+    前缀，导致 TAB/空格残留——此断言把 0-based 换算钉死。 }
+  LN := EditorTrimTrailingInRange('a' + #10 + #9 + #10 + 'b', 2, 3, LNew);
+  CheckEqual(1, LN, 'whitespace-only line changed');
+  CheckEqual('a' + #10 + #10 + 'b', LNew, 'whitespace-only line fully stripped');
+  { 幂等：再裁一次零改动 }
+  LN := EditorTrimTrailingInRange(LNew, 0, System.Length(LNew), LNew);
+  CheckEqual(0, LN, 'idempotent');
+end;
+
 var
   T: TTestSuite;
 
@@ -8369,6 +8409,7 @@ begin
   T.Test('editor gutter options (E4)', @TestEditorGutterOptions);
   T.Test('editor options render (E4)', @TestEditorOptionsRender);
   T.Test('editor completion pure (E5)', @TestEditorCompletionPure);
+  T.Test('trim trailing in range (T3.2)', @TestEditorTrimTrailingInRangeT32);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find span new hit from insert (audit L2#22)', @TestFindSpanNewHitFromInsert);

@@ -794,3 +794,52 @@ registry 有行但 src 无对应单元报 `STALE-REGISTRY`，两者都红。
 **证据**：`check-modules` PASS（含新相位）、`test-tui` 47 绿套件、
 `check-tui-snapshots` 65 场景、1m 12/12、accept 18/18、docs/duplication/
 结构门/计数/diff 全绿。
+
+---
+
+## T3.2 纯逻辑下沉：`TrimTrailingInRange`（2026-11-12，目标「模块化」）
+
+**为什么这一刀**：`session.editor` 6217 行是 FROZEN「只许减」基线，但硬拆装配层
+会撕裂 88 个字段的页控不变量。改为**数据驱动找真候选**：对 229 个页控方法做
+「结构字段耦合度 × 方法体行数」扫描，`TrimTrailingInRange` 是 **61 行 / 0 字段**
+的纯函数伪装成方法（只读参数、零 `F*`），属于典型「纯逻辑未归位」。
+
+**下沉 + 顺手修两个真缺陷**（不是搬代码）：
+
+1. **off-by-one**：输入偏移来自 core `TTextBuffer.LineStart`，是 **0-based**；
+   Pascal string 是 **1-based**。旧实现直接 `AText[LP]` 比较/切片，范围从行首
+   起时把行首字节并进「前缀」，**整行空白（TAB/空格）漏删首字节**。
+   门测把这一点钉死：`'a'+#10+#9+#10+'b'` 选中间整行空白 → 旧实现
+   `expected 1 actual 0`（负控精确红），新实现删净。
+2. **O(n²)**：旧实现逐行 `ANewText := ANewText + Copy(...)`，大范围裁剪是二次
+   装配。改为 core `IStringBuilder` 一次线性拼装（`nextpas.core.text.builder`
+   放 implementation uses，不污染接口依赖序）。
+
+**归位**：`EditorTrimTrailingInRange` 进 `code888.tui.editor.doc.pas`（纯函数单元，
+与 `EditorRTrimWhite`/`EditorCommentToggle*` 同层），页控只保留 buffer 编排与
+选区→行区间换算。`session.editor` **6217 → 6154（-63 行）**，`editor.doc`
+638 → 708（仍 < 800 严格门）。
+
+**门测**（`test_editor` 108 → **109**）：全范围 / 只相交行 / 空文本 / 零区间 /
+负起点钳制 / CJK 不撕 / 行首缩进保留 / **整行空白删净** / 幂等。
+负控：恢复旧 off-by-one → `whitespace-only line changed: expected 1 actual 0`
+精确红；还原后 109/109 绿。
+
+**证据**（rebase 到 `699a70bf` 后全量重编）：`make code888` rc=0；`test_editor`
+**109/109**；`test-tui` **47 套件**；`test-lsp-actions-wiring` **9/9**（真实
+`TrimTrailingWhitespace` 走下沉函数）；`check-editor-structure` PASS（**6154L/229M**，
+`complete.pas` 1345）；`check-recovery-ui` **rc=0 八项全 True**；`check-modules`
+PASS（allowlist v2 fresh，edges 3233）/ `docs-check` / `gen-test-count --check`
+（**3913**）/ `check-duplication` / `git diff --check` / `accept-0.1.0` 全绿。
+`check-editor-1m` 首跑 rc=2（共享机负载时序红），隔离复跑 **PASS 12/12**，阈值未动。
+
+**外部阻塞观察（不改写者文件）**：干净 HEAD 上 `code888 tui` 在**全新机器无
+config** 时启动即崩——`ACfgObj=nil`，`TConfig(nil).GetOrigin` 解引用 nil
+（`config.pas:664` ← `launch.pas:567`）。已用真 PTY 复现（EAccessViolation 栈）、
+并用两条旁证钉死范围：① main 工作树里并行写者的 R-B27b WIP（未提交）加
+`ACfgObj <> nil` 守卫后同源码可启动；② 在探针 HOME 放任意合法 config 后同一
+二进制正常启动。`check-recovery-ui` 的探针刻意用**全新空 HOME**，因此该门在原基线上必红——
+这不是 T3.2 回归：用 `permission.profile="read-only"`（免信任档确认）跑同一
+探针，`RECOVERY_UI_E2E=True` 八项全 True。R-B27b 已在 `699a70bf` 落地；本刀
+rebase 到该基线后复跑 `make check-recovery-ui` **rc=0，八项全 True**。
+本轮**不重复写同一守卫**（避免与写者冲突）。

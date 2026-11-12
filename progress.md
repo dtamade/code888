@@ -16552,3 +16552,19 @@
 - 修法：`launch.policy` 增 `TuiAllowlistExplicitEmpty(AOrigin, ACount)`（`default` 不提示，只有显式空表提示）；`LaunchTuiSock` nil 时直接 False，不解引用；`test_app` R-B22 腿 +5 断言（default+0/3、env+0、user+0、user+2）。
 - 证据：空 HOME 真 pty 启动不再 AV、正常进 TUI（`note: permission.profile not configured…` + 四边闭合工作台）；`FULL=1 make tui-load-gate` **PASS**（empty/12/63k；63k first-frame 10.8ms / load 32.1ms / echo 3.3ms）。
 - 探针同步：`smoke_tui._composer_has` 旧谓词要求 lstrip 后以 `❯` 开头；正确形态 `│ ❯`。新增 `_composer_body` 剥一层边框，round4/4b 同源复用；echo-in-load 从「无样本」回到 3.3ms。
+
+## R4 — 2026-11-12 20:10–20:40：T3.2 L4 纯逻辑下沉 + 2 个真缺陷（off-by-one / O(n²)）
+
+- **目标**：`session.editor`（FROZEN 6217L）继续真实减量，但只搬**数据证明低耦合**的块，不硬拆装配层。
+- **方法**：对 229 个页控方法做「字段耦合度 × 行数」扫描 → `TrimTrailingInRange` **61L / 0 字段**（纯函数伪装成方法）。
+- **改动**：
+  - `src/code888.tui.editor.doc.pas` 新增 `EditorTrimTrailingInRange`（纯函数；`nextpas.core.text.builder` 放 implementation uses）。
+  - `src/code888.tui.session.editor.pas` 删私有声明+实现，调用改下沉函数 → **6154 行（-63）**。
+  - `scripts/check-editor-structure.py` FROZEN 6217→6154。
+  - `tests/tui/test_editor.lpr` 新增 9 组边界断言（含整行空白/行首缩进/CJK/幂等）→ 108→109 腿；`docs/testing.md` GEN 3912→3913（与 R-B27 的 3911→3912 并集）。
+- **顺带修 2 个真 bug**：① `LineStart` 是 **0-based**、Pascal string 是 **1-based**，旧实现范围从行首起会把行首字节并进前缀 → **整行空白漏删首字节**；② 旧实现逐行 `ANewText + Copy` → **O(n²)**，改 `IStringBuilder` 线性。
+- **验证**（rebase 到 `699a70bf` 后全量重编再跑）：`make code888` rc=0；`test_editor` **109/109**；`test-tui` **47 套件**；`test-lsp-actions-wiring` **9/9**（真实 `TrimTrailingWhitespace` 路径）；结构门 PASS **6154L/229M**；`check-recovery-ui` **rc=0 八项全 True**；`check-modules` PASS（allowlist v2 fresh，edges 3233）/`docs-check`/`gen-test-count --check`(3913)/`check-duplication`/`git diff --check`/`accept-0.1.0`(18/18) 全绿。`check-editor-1m` 首跑 rc=2（共享机负载下时序红），隔离复跑 **PASS 12/12**，未改任何阈值。
+- **负控**：恢复旧 off-by-one → `whitespace-only line changed: expected 1 actual 0` 精确红（109→108/1 failed）→ 还原 109/109 绿。
+- **外部阻塞（如实）**：干净 HEAD 在**无 config 全新 HOME** 下 `tui` 启动崩——`ACfgObj=nil` → `TConfig(nil).GetOrigin` 解引用（`config.pas:664` ← `launch.pas:567`）。真 PTY 复现栈；旁证：main 工作树里并行写者未提交的 R-B27b 守卫可启动、放任意合法 config 后同一二进制可启动。`make check-recovery-ui` 在原基线上用空 HOME 故必红；用 `permission.profile="read-only"`（免信任档确认）跑同一探针 **RECOVERY_UI_E2E=True（8/8）**，证明不是本刀回归。**不重复写同一守卫**。R-B27b 已在 `699a70bf` 落地，本刀 rebase 后复跑 `make check-recovery-ui` **rc=0（8/8 全 True）**。
+- **结论**：T3.2 保持 WIP（DoD ≤800 未达），但 L4 为真实减量 + 2 个真缺陷修复；组合层 88 字段硬拆会撕裂不变量，后续继续数据驱动筛候选。
+- **下一步**：T3.2 下一候选（`ProblemsKey` 97L/2 字段、`BarClose` 62L/3 字段）；T7.1 多文件族与 T5.x 等 core `main` 干净。

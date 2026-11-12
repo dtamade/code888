@@ -502,8 +502,6 @@ type
     function RenameVersionOf(const APath: string): Int64;
     function RenameTextOf(const APath: string): string;
     procedure BuildRenameRows;
-    function TrimTrailingInRange(const AText: string;
-      AStartByte, AEndByte: Int64; out ANewText: string): Integer;
     { T6.3 L3b：hover 浮层绘制（贴 FCompCaretX/Y 锚点；与补全同坐标系）。
       只在 FHoverState.Active 且内容可见时画；不参与布局、不占行。 }
     procedure HoverRenderOverlay(ABuf: TBuffer;
@@ -4361,7 +4359,7 @@ begin
     LRowStart := 0;
     LRowEnd := System.Length(LText);
   end;
-  Result := TrimTrailingInRange(LText, LRowStart, LRowEnd, LNew);
+  Result := EditorTrimTrailingInRange(LText, LRowStart, LRowEnd, LNew);
   if Result = 0 then
     Exit;                              { 无改动：不产生空撤销步 }
   { 一次 ReplaceContent = 单撤销步。caret 超新长度时钳制。 }
@@ -4377,67 +4375,6 @@ end;
 { 纯函数：只处理 [AStartByte, AEndByte) 覆盖的行，其余字节原样保留。
   返回改动行数；ANewText 恒为完整新全文（调用方一次 ReplaceContent）。
   行边界按 LF（内存模型恒 LF）；行尾 CR 作为可去空白处理。 }
-function TEditorPageCtl.TrimTrailingInRange(const AText: string;
-  AStartByte, AEndByte: Int64; out ANewText: string): Integer;
-var
-  LLen: Integer;
-  LP, LLimit: Int64;
-  LLineStart: Int64;
-  LEol: Int64;
-  LLine: string;
-  LTail: Integer;
-  LChanged: Integer;
-begin
-  ANewText := AText;
-  Result := 0;
-  LLen := System.Length(AText);
-  if LLen = 0 then
-    Exit;
-  if AStartByte < 0 then
-    AStartByte := 0;
-  if AEndByte > LLen then
-    AEndByte := LLen;
-  if AEndByte <= AStartByte then
-    Exit;
-  { 只对与 [AStartByte, AEndByte) 相交的行动手：把起点回退到行首。 }
-  LP := AStartByte;
-  while (LP > 0) and (AText[LP] <> #10) do
-    Dec(LP);
-  if (LP > 0) and (AText[LP] = #10) then
-    Inc(LP);                          { 跳过前一行的 EOL }
-  LLimit := AEndByte;
-  LChanged := 0;
-  ANewText := System.Copy(AText, 1, LP - 1);   { 范围之前原样保留 }
-  while LP <= LLimit do
-  begin
-    LLineStart := LP;
-    { 找本行 EOL（或文末）。 }
-    LEol := LP;
-    while (LEol <= LLen) and (AText[LEol] <> #10) do
-      Inc(LEol);
-    LLine := System.Copy(AText, LLineStart, LEol - LLineStart);
-    LTail := System.Length(LLine);
-    while (LTail > 0) and (LLine[LTail] in [' ', #9, #13]) do
-      Dec(LTail);
-    if LTail <> System.Length(LLine) then
-      Inc(LChanged);
-    ANewText := ANewText + System.Copy(LLine, 1, LTail);
-    if LEol <= LLen then
-    begin
-      ANewText := ANewText + #10;
-      LP := LEol + 1;
-    end
-    else
-      LP := LEol + 1;                 { 越过文末即结束 }
-    if LEol > LLen then
-      Break;
-  end;
-  { 范围之后原样保留（从 LP-1 起，因 LP 已越过 EOL）。 }
-  if LP <= LLen then
-    ANewText := ANewText + System.Copy(AText, LP, MaxInt);
-  Result := LChanged;
-end;
-
 procedure TEditorPageCtl.BumpDocVersionProbe;
 begin
   Inc(FDocVersion);

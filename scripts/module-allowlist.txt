@@ -1816,6 +1816,7 @@ code888.tui.editor.doc	code888.shared.text	baseline	-
 code888.tui.editor.doc	code888.tui.editor.encoding	baseline	-
 code888.tui.editor.doc	code888.tui.lex	baseline	-
 code888.tui.editor.doc	code888.version	baseline	-
+code888.tui.editor.doc	nextpas.core.text.builder	baseline	-
 code888.tui.editor.document	code888.tui.editor.doc	baseline	-
 code888.tui.editor.document	code888.tui.editor.highlight	baseline	-
 code888.tui.editor.document	code888.tui.port	baseline	-
@@ -2856,6 +2857,7 @@ code888.tui.session.subviews	code888.tui.session.view.panel	baseline	-
 code888.tui.session.subviews	code888.tui.session.view.subview	baseline	-
 code888.tui.session.subviews	code888.tui.theme	baseline	-
 code888.tui.session.subviews	nextpas.core.base	baseline	-
+code888.tui.session.subviews	nextpas.core.tui.base	baseline	-
 code888.tui.session.subviews	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.tree	code888.session	baseline	-
 code888.tui.session.tree	code888.tui.app	baseline	-
