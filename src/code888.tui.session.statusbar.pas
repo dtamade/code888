@@ -358,7 +358,14 @@ begin
     本处只动活着的 LWB 面。 }
   FLine.Clear;
   BuildPreviewInto(FLine);
-  if LWB then
+  { R-B24：状态行关闭（/status 无参切换）时整行不渲染——旧实现仍追加
+    工作台快捷键后缀，留下半截状态行。 }
+  if (FState^.StatusLine.Mode = slmOff) then
+  begin
+    FLine.Clear;
+    LWB := False;
+  end
+  else if LWB then
   begin
     SessionViewStatusSpan(ALayout, LWB, LPad, LX0, LXMax);
     if LArmed then

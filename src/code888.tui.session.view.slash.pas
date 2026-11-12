@@ -125,53 +125,96 @@ function SessionViewSlashGroupRows(ABuf: TBuffer;
   const ATheme: TTuiTheme): Integer;
 var
   LHits: array[0..7] of Integer;
-  LI, LK, LCol: Integer;
+  LI, LK, LCol, LRowNo, LSelRow, LSkip, LVisible: Integer;
   LText, LName, LDesc: string;
   LStyle: TStyle;
   LGroup: TuiSlashGroup;
+
+  { R-B24：把「选中项」滚动进可视区（旧实现只按 AHintRow 截断，选中第 10+
+    项时屏上看不到，/help 菜单无法浏览）。行号含分组标题；LSkip 之前的行
+    不写 buffer。 }
+  procedure CountRows;
+  var
+    GI, GK: Integer;
+  begin
+    LSelRow := -1;
+    LRowNo := 0;
+    GK := 0;
+    for GI := 0 to System.Length(AGroups) - 1 do
+    begin
+      Inc(LRowNo);
+      while (GK < System.Length(AMatched)) and
+        (AMatched[GK].Group = AGroups[GI]) do
+      begin
+        if GK = ASelIdx then
+          LSelRow := LRowNo;
+        Inc(LRowNo);
+        Inc(GK);
+      end;
+    end;
+    LSkip := 0;
+    { 小可视区（1-2 行，S20 subview 锚定形态）不滚动，保持既有行号契约；
+      3+ 行才把选中项滚进视野。 }
+    if (ASelIdx >= 0) and (LVisible >= 3) and (LSelRow >= LVisible) then
+      LSkip := LSelRow - LVisible + 1;
+  end;
+
 begin
   Result := ARowBase;
+  LVisible := AHintRow - ARowBase;
+  if LVisible < 1 then
+    Exit;
+  CountRows;
+  LRowNo := 0;
   LK := 0;
   for LI := 0 to System.Length(AGroups) - 1 do
   begin
     LGroup := AGroups[LI];
     if Result >= AHintRow then
       Break;
-    ABuf.SetString(0, Result,
-      TuiSlashGroupTitleText(LGroup, AWidth), ThemeStyleDim(ATheme));
-    Inc(Result);
+    if LRowNo >= LSkip then
+    begin
+      ABuf.SetString(0, Result,
+        TuiSlashGroupTitleText(LGroup, AWidth), ThemeStyleDim(ATheme));
+      Inc(Result);
+    end;
+    Inc(LRowNo);
     while (LK < System.Length(AMatched)) and
       (AMatched[LK].Group = LGroup) do
     begin
       if Result >= AHintRow then
         Break;
-      LName := AMatched[LK].Name;
-      if LK = ASelIdx then
-        LStyle := StyleFgBg(ATheme.Text, ATheme.Primary)
-      else
-        LStyle := ThemeStyleText(ATheme);
-      LCol := 0;
-      ABuf.SetString(LCol, Result, SessionViewSlashRowMark(LK = ASelIdx),
-        LStyle);
-      LCol := LCol + 2;
-      ABuf.SetString(LCol, Result, AMatched[LK].Icon + ' ', LStyle);
-      LCol := LCol + System.Length(AMatched[LK].Icon) + 1;
-      if LK = ASelIdx then
-        ABuf.SetString(LCol, Result, LName, LStyle)
-      else if TuiSlashMatch(AFilter, LName, LHits) then
-        LCol := LCol + SessionViewWriteSlashName(ABuf, Result, LCol,
-          LName, LHits, ATheme)
-      else
-        ABuf.SetString(LCol, Result, LName, LStyle);
-      LCol := LCol + System.Length(LName);
-      if TuiSlashDescFits(LCol, AMatched[LK].Desc, AWidth, LK = ASelIdx) then
+      if LRowNo >= LSkip then
       begin
-        LDesc := TuiSlashDescClipped(AMatched[LK].Desc, LCol, AWidth);
-        ABuf.SetString(AWidth - System.Length(LDesc), Result, LDesc,
-          ThemeStyleSoft(ATheme));
+        LName := AMatched[LK].Name;
+        if LK = ASelIdx then
+          LStyle := StyleFgBg(ATheme.Text, ATheme.Primary)
+        else
+          LStyle := ThemeStyleText(ATheme);
+        LCol := 0;
+        ABuf.SetString(LCol, Result, SessionViewSlashRowMark(LK = ASelIdx),
+          LStyle);
+        LCol := LCol + 2;
+        ABuf.SetString(LCol, Result, AMatched[LK].Icon + ' ', LStyle);
+        LCol := LCol + System.Length(AMatched[LK].Icon) + 1;
+        if LK = ASelIdx then
+          ABuf.SetString(LCol, Result, LName, LStyle)
+        else if TuiSlashMatch(AFilter, LName, LHits) then
+          LCol := LCol + SessionViewWriteSlashName(ABuf, Result, LCol,
+            LName, LHits, ATheme)
+        else
+          ABuf.SetString(LCol, Result, LName, LStyle);
+        LCol := LCol + System.Length(LName);
+        if TuiSlashDescFits(LCol, AMatched[LK].Desc, AWidth, LK = ASelIdx) then
+        begin
+          LDesc := TuiSlashDescClipped(AMatched[LK].Desc, LCol, AWidth);
+          ABuf.SetString(AWidth - System.Length(LDesc), Result, LDesc,
+            ThemeStyleSoft(ATheme));
+        end;
+        Inc(Result);
       end;
+      Inc(LRowNo);
       Inc(LK);
-      Inc(Result);
     end;
   end;
 end;
@@ -251,6 +294,8 @@ var
   LSelIdx: Integer;
 begin
   SessionSlashBuild(AFilter, ASel, LMatched, LGroups, LSelIdx);
+  { R-B24：overlay 保持 S20 的 3 行底部锚定（既有门测按行号钉住）；
+    选中项由 SessionViewSlashGroupRows 滚动进视野（修前第 10+ 项不可见）。 }
   LTopRow := ALayout.Scrollback.Bottom - 3;
   if LTopRow < ALayout.Scrollback.Y then
     LTopRow := ALayout.Scrollback.Y;
@@ -274,7 +319,10 @@ var
 begin
   if not ASlashMode then
     Exit;
-  if (ALayout.Subview.Height = 0) or (not SessionViewWorkbenchActive(ALayout)) then
+  { R-B24：保持 S20 分支判据（Subview=0 / 非 workbench 才走 overlay）；
+    选中项滚动由 SessionViewSlashGroupRows 负责（修前第 10+ 项不可见）。 }
+  if (ALayout.Subview.Height = 0) or
+     (not SessionViewWorkbenchActive(ALayout)) then
   begin
     SessionViewSlashOverlayRender(ABuf, ALayout, AFilter, ASel, ATheme);
     Exit;

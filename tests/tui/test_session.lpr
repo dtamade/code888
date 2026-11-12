@@ -67,6 +67,7 @@ uses
   code888.tui.session.view.subview,
   code888.tui.session.view.frame,
   code888.tui.session.view.status,
+  code888.tui.session.view.slash,
   code888.tui.session.statusbar,
   code888.tui.statusproc,
   code888.tui.review,
@@ -11142,6 +11143,41 @@ begin
     'short CJK passes through unchanged');
 end;
 
+{ R-B24：slash 菜单（/help 帮助中心）选中项必须滚动进可视区——旧实现只按
+  AHintRow 截断，选中第 10+ 项时屏上看不到。 }
+procedure TestSlashMenuScrollsSelection;
+var
+  B: TBuffer;
+  Cmds: TuiCommandMetaArray;
+  Groups: TuiSlashGroupArray;
+  Th: TTuiTheme;
+  I, K: Integer;
+  S, SelName: string;
+begin
+  Cmds := TuiSlashCommands;
+  SetLength(Groups, 0);
+  for I := 0 to System.High(Cmds) do
+  begin
+    K := 0;
+    while (K < System.Length(Groups)) and (Groups[K] <> Cmds[I].Group) do
+      Inc(K);
+    if K = System.Length(Groups) then
+    begin
+      System.SetLength(Groups, K + 1);
+      Groups[K] := Cmds[I].Group;
+    end;
+  end;
+  Th := TuiThemeBuild(ttGrokNight);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 20), TCell(CELL_EMPTY));
+  SelName := Cmds[20].Name;
+  SessionViewSlashGroupRows(B, Cmds, Groups, 20, '', 120, 0, 12, Th);
+  S := '';
+  for I := 0 to 19 do
+    S := S + RowAsString(B, I);
+  CheckTrue(Pos(SelName, S) > 0,
+    'selected slash row scrolled into view: ' + SelName);
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11184,6 +11220,7 @@ begin
   T.Test('restore fold ids (S41)', @TestRestoreFoldIds);
   T.Test('toggle fold at row0 hits row0 block (S45h)', @TestToggleFoldRow0Block);
   T.Test('slash menu arrow/enter (S38)', @TestSlashMenuArrowEnter);
+  T.Test('RB24 slash menu scrolls selection', @TestSlashMenuScrollsSelection);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);

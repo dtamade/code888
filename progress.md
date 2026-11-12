@@ -16517,3 +16517,12 @@
 - 真 tmux：full-access + 无 allowlist，mock `ls -1` → `CONFIRM_POPUP False`、agent 回显 `alpha.txt`/`beta.txt`、无 `command not in allowlist`。
 - 契约同步：`docs/workspace/permission/CONTRACT.md` 字段注释 + `tests/focused-gate.md` workspace/full-access 两行（默认只读集；写显式加）。
 - 文档：`PLAN-realuse-round16.md`、ROADMAP §0、`docs/testing.md` GEN 3908→3909。`v0.1.0` tag 不动。
+
+## R-B24 — 长期机制第 17 轮：/help 菜单可滚动 + /status 无半截状态行（真 tmux 日常探针）
+
+- ① 真 tmux（`ru24-help.py`，120×40，无 LLM）：`/help` 只显示 1 条 `/resume` 且 ↑↓ 不可浏览（`SessionViewSlashGroupRows` 只按 AHintRow 截断、无滚动，选中第 10+ 项屏上不可见）；`/status` 无参关闭状态行后仍追加 `kWBSuffix`，留半截 `│ Enter 发送 · Esc 取消…`。
+- 四家对照：opencode 命令面板可滚动/过滤、codex `/help` 列命令；本仓 1 项不可滚动 + off 留半截。
+- 门测：`test_session:TestSlashMenuScrollsSelection`（真实 25 命令 + 分组、`ASelIdx=20`、可视 12 行，断言选中项在 buffer 行）→ 改前红、改后绿；`test_tui_session` **247/0**（S20/S38/S46 slash 腿零回归）。
+- 落地：`GroupRows` 加滚动（先算含分组标题的选中行号，`LVisible>=3` 且超界才 `LSkip`；1-2 行保持 S20 行号契约）；`RenderLine` 在 `slmOff` 清 `FLine` 且 `LWB := False`（不追加后缀）；overlay/menu 分支判据回退为 S20 原样（`Subview.Height=0`/非 workbench）。
+- 证据：`make code888` RC=0；**真 tmux** `/help` + ↓×24 依次显示 `/plan` `/mermaid` `/compact` `/memo` `/animations` `/model` `/theme`；`/status` 后 `Enter 发送 · Esc 取消` 残留 **0**。
+- 文档：`PLAN-realuse-round17.md`、ROADMAP §0、`docs/testing.md` GEN 3909→3910。观察项：多行菜单需 S20 布局契约升级（同步 3 个行号断言）；slash 模式 subview 空区待裁决。`v0.1.0` tag 不动。
