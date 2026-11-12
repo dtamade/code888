@@ -70,7 +70,8 @@ implementation
 uses
   nextpas.core.base,
   nextpas.core.text.width,
-  nextpas.core.tui.base;
+  nextpas.core.tui.base,
+  code888.shared.textfit;
 
 const
   { 工作台状态行后缀单源（与旧内联拼接逐字节一致）。 }
@@ -137,16 +138,12 @@ function SessionViewStatusTruncated(const AText: string; AAvail: Integer): strin
 var
   LKeepCols: Integer;
 begin
-  { 稳态零分配：按显示列判超宽；纯 ASCII/中文都不用按字节裁。 }
+  { R-B13/T3.8：按显示列整字素裁剪 + … 标记，算法单源
+    code888.shared.textfit.TuiEllipsize（本处只保留动画 7 列预算语义）。 }
   LKeepCols := AAvail - 7;
   if LKeepCols < 0 then
     LKeepCols := 0;
-  if Integer(StringDisplayWidth(AText)) <= LKeepCols then
-    Exit(AText);
-  if LKeepCols = 0 then
-    Exit('');
-  { 省略标记占 1 列：正文按整字素裁到 LKeepCols-1 列 + '…'。 }
-  Result := TruncateToWidth(AText, LKeepCols - 1) + '…';
+  Result := TuiEllipsize(AText, LKeepCols);
 end;
 
 procedure SessionViewStatusSpan(const ALayout: TTuiLayout; AWorkbench: Boolean;

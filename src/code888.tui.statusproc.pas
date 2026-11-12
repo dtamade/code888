@@ -29,6 +29,7 @@ uses
   nextpas.core.platform.thread,
   nextpas.core.process,
   nextpas.core.process.base,
+  code888.shared.textfit,
   code888.version;
 
 const
@@ -515,13 +516,9 @@ begin
   LKeepCols := AAvail - 7;
   if LKeepCols < 0 then
     LKeepCols := 0;
-  if Integer(StringDisplayWidth(LBody)) > LKeepCols then
-  begin
-    if LKeepCols = 0 then
-      LBody := ''
-    else
-      LBody := TruncateToWidth(LBody, LKeepCols - 1) + '…';
-  end;
+  { T3.8：截断算法单源 code888.shared.textfit.TuiEllipsize（本处只保留
+    动画 7 列预算与后缀语义）。 }
+  LBody := TuiEllipsize(LBody, LKeepCols);
   if ARaw.AnimOn then
     LBody := LBody + ' ' + ARaw.Spin;
   Result.Body := LBody;

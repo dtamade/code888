@@ -21,6 +21,7 @@ unit code888.tui.session.view.geom;
 interface
 
 uses
+  code888.shared.textfit,
   code888.tui.layout,
   code888.tui.modal,
   code888.tui.scroll,
@@ -110,21 +111,9 @@ end;
 
 function ClipToWidthEllipsis(const S: string; AWidth: Integer): string;
 begin
-  if (S = '') or (AWidth <= 0) then
-  begin
-    if AWidth <= 0 then
-      Exit('');
-    Exit(S);
-  end;
-  if Integer(StringDisplayWidth(S)) > AWidth then
-  begin
-    { 省略号占一列：先收一列再补 '…'，保证结果显示宽 ≤ AWidth }
-    if AWidth <= 1 then
-      Exit('…');
-    Result := TruncateToWidth(S, AWidth - 1) + '…';
-  end
-  else
-    Result := S;
+  { T3.8 单源下沉：算法在 code888.shared.textfit.TuiEllipsize，
+    本函数保留历史名一行转发（调用点零改）。 }
+  Result := TuiEllipsize(S, AWidth);
 end;
 
 end.

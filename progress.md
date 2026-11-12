@@ -16455,3 +16455,11 @@
 - 落地：`launch.policy.TuiProfileHintText` 纯函数（并修 `PermissionProfileToStr` 产 `'unspecified'` 但 `ParsePermissionProfile` 只认配置名的**往返不一致**：先识别 `''/'unspecified'`，其余仍 Parse fail-closed）；`tui.launch` 在 `ResolveTrustedProfileOverride` 后按既有 stderr 机制输出 `note:`（进 alt screen 前写、退出留 scrollback）；`test_phase1` 曾试放但 600s 重集成门，已回退零 diff。
 - 证据：`make code888` RC=0；`test_app` **41/0**；`check-modules` PASS；**stderr 探针**（`ru16-boot.py`）四项全 True 且实测 `note: permission.profile not configured; ...`；**真 LLM 端到端**（`ru16-real.py`，追加 full-access）`CONFIRM_POPUP False` + `ENTRY_MENTIONED True`、ListDir+两次 ReadFile+`Read main.pas · 4 lines`+代码全文上屏、95s 完成。
 - 文档：`PLAN-realuse-round9.md`、ROADMAP §0、`docs/testing.md` GEN 3901→3902。观察项：`full-access` Exec 白名单（R-B15 登记，安全策略变更待用户决策）；`ppUnspecified` 0.2.0 迁移后提示文案需同步。`v0.1.0` tag 不动。
+
+## R-B17 — 长期机制第 10 轮：T3.8 截断单源下沉 shared.textfit（模块化/复用度）
+
+- 来源（架构债，非真 tmux 新 bug）：`remediation.md` T3.8「截断 helper 单源」未落地；R-B13 后又增两处包装，实际 **5 处** `TruncateToWidth+…`（`view.geom.ClipToWidthEllipsis` 已有 4 门测最完整 / `view.status` / `statusproc` / `projection.CapSummary` / `editor.find` head+tail 语义不同）。同一算法 5 份表 = 复用度缺口，改省略号策略要改 5 处。
+- 四家对照：codex `render/line_utils.rs` 76 行、opencode `util/` ≤193 行、grok `line_utils.rs` 503 行 → 裁决薄叶几十行、零 IO、不新建 `tui.text`。
+- 落地：新建 L2 底座 `code888.shared.textfit.TuiEllipsize`（`<=0`→''；未超宽原样；超宽 `TruncateToWidth(AMaxCols-1)+'…'`，**结果宽 ≤ 预算**；`<=1`→'…'；只调 core `text.width`，CJK/emoji 整字素）；`view.geom.ClipToWidthEllipsis` 改一行薄转发（历史调用/4 门测零改）；`view.status.SessionViewStatusTruncated`/`statusproc.StatusResolve` 改调（仅保留 7 列动画预算语义）；`projection.CapSummary` 改调并修正旧「宽=上限+1」缺陷；`editor.find` head+tail 保留（语义不同，登记）。新单元登记 `docs/module-registry.md` + allowlist 6 边（core 2 + 消费者 4）。
+- 门证：`test_review_fixes.TestEllipsisWidth` 原 4 条 ASCII + 新增 CJK 合法 UTF-8/宽 ≤ 预算、ZWJ emoji 合法/宽 ≤ 预算、负宽空串，直驱 `TuiEllipsize` → **11/0**；`test_app` 41/0、`test_scrollback` 49/0、`test_session` 254/0、`test_statusproc` 27/0、`test_tree` 29/0 全绿；`check-modules` PASS（edges=3229 registered=3229 dead=0）；**真 tmux 80×24** 状态栏 `root=/home/…/go…` 截断正确、WriteFile 内容仍全显（R-B14 不回退）。
+- 文档：`PLAN-realuse-round10.md`、`docs/module-registry.md` 新行、ROADMAP §0。观察项：`editor.find` 中间省略不并入（另开专项）；未来改省略号策略只改 `shared.textfit` 一处。`v0.1.0` tag 不动。

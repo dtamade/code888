@@ -111,6 +111,7 @@ uses
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.types,
+  code888.shared.textfit,
   code888.version,
   code888.tui.img;
 
@@ -359,8 +360,8 @@ begin
   LCut := System.Pos('。', Result);
   if LCut > 0 then
     Result := System.Copy(Result, 1, LCut - 1);
-  if Integer(StringDisplayWidth(Result)) > kToolSummaryWidth then
-    Result := TruncateToWidth(Result, kToolSummaryWidth) + '…';
+  { T3.8：截断单源（旧实现宽 = 上限+1，此处修正为 ≤ 上限）。 }
+  Result := TuiEllipsize(Result, kToolSummaryWidth);
 end;
 
 { R-B6：工具失败「下一步动作」单源。按错误阶段/文案分类，给真人能照做的

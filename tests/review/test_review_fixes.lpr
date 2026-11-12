@@ -6,6 +6,7 @@ uses
   nextpas.core.test,
   nextpas.core.text.conv,
   nextpas.core.text.width,
+  nextpas.core.text.utf8,
   code888.protocol,
   code888.version,
   code888.runtime.budget,
@@ -19,6 +20,7 @@ uses
   code888.shared.tokens,
   code888.server.auth,
   code888.tui.motion,
+  code888.shared.textfit,
   code888.tui.session.view.geom;
 
 var
@@ -151,6 +153,15 @@ begin
   CheckEqual('…', ClipToWidthEllipsis('abcdefghijklmnopqrstuvwxyz', 1), 'min width');
   CheckEqual('', ClipToWidthEllipsis('abc', 0), 'zero width');
   CheckEqual('abc', ClipToWidthEllipsis('abc', 10), 'no cut');
+  { T3.8：算法单源 code888.shared.textfit.TuiEllipsize——CJK/emoji 整字素、
+    不撕 UTF-8、显示宽 ≤ 预算；负宽空串。 }
+  S := TuiEllipsize('✖ 1 工具失败 · action: inspect', 10);
+  CheckTrue(Integer(StringDisplayWidth(S)) <= 10, 'T3.8 CJK width bounded');
+  CheckTrue(UTF8IsValid(PByte(@S[1]), System.Length(S)), 'T3.8 CJK valid UTF-8');
+  S := TuiEllipsize('👨‍👩‍👧‍👦 family emoji tail', 6);
+  CheckTrue(Integer(StringDisplayWidth(S)) <= 6, 'T3.8 emoji width bounded');
+  CheckTrue(UTF8IsValid(PByte(@S[1]), System.Length(S)), 'T3.8 emoji valid UTF-8');
+  CheckEqual('', TuiEllipsize('abc', -1), 'T3.8 negative width empty');
 end;
 
 { token 紧凑串语义钉（G15 中间层 tree.tokens 已删；
