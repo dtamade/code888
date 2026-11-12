@@ -1055,7 +1055,49 @@ fi
 # allowlist v2（T-51a/T-51b）——实现见上方 allowlist_v2_gate()：同一张 uses 图 + 机器源比对
 #   （默认硬门；MODULES_ALLOWLIST_ENFORCE=0 退回只报不拦；MODULES_ALLOWLIST_ONLY=1 只跑本相位）
 # ============================================================================
-allowlist_v2_gate
+# ============================================================================
+# registry 覆盖（T3.7）——每个 code888.* src 单元必须归入 module-registry.md
+#   的某个模块行；新增单元漏登记即红（防「代码进了、模块表没进」）。
+#   反向（registry 有行但无 src）同样报 STALE，防过期行误导依赖判断。
+# ============================================================================
+REGISTRY="$ROOT/docs/module-registry.md"
+if [ -f "$REGISTRY" ]; then
+  python3 - "$SRC" "$REGISTRY" <<'PY_REGC' || fail=1
+import re, glob, os, sys
+src_dir, reg_path = sys.argv[1], sys.argv[2]
+reg = open(reg_path, encoding='utf-8').read()
+mods = [m.group(1) for m in re.finditer(r'^\|\s*`([^`]+)`\s*\|', reg, re.M)]
+units = sorted(os.path.basename(f)[:-4] for f in glob.glob(os.path.join(src_dir, '*.pas'))
+               if os.path.basename(f).startswith('code888.'))
+def owner(u):
+    parts = u[len('code888.'):].split('.')
+    for n in range(len(parts), 0, -1):
+        cand = '/'.join(parts[:n])
+        if cand in mods:
+            return cand
+    return None
+missing = [u for u in units if owner(u) is None]
+stale = []
+for m in mods:
+    pre = 'code888.' + m.replace('/', '.') + '.'
+    exact = 'code888.' + m.replace('/', '.')
+    if not any(u == exact or u.startswith(pre) for u in units):
+        stale.append(m)
+bad = False
+for u in missing:
+    print('UNREGISTERED: %s（未归入 module-registry 任何模块）' % u)
+    bad = True
+for m in stale:
+    print('STALE-REGISTRY: %s（registry 有行，src 无对应单元）' % m)
+    bad = True
+sys.exit(1 if bad else 0)
+PY_REGC
+  if [ "$fail" -eq 0 ]; then
+    echo "check-modules: registry coverage (all code888 units registered, no stale rows)"
+  fi
+else
+  echo "UNREGISTERED: missing $REGISTRY"; fail=1
+fi
 
 rm -f "$GRAPH_EDGES"
 if [ "$fail" -eq 0 ]; then

@@ -769,3 +769,28 @@ recon：弹层（commands/problems/picker/lspinfo/modal/review/confirm）全部�
 `test_loop` **135/135 ×3**、`test-editor` 108/108、docs/modules/结构门/
 计数/diff 全绿；`test-tui` 并发高负载下偶发 2 腿时序红（`cancel` /
 `rename bound via exit`），单跑 3 次全绿。
+
+---
+
+## T3.7 registry 与 src 一一对应（2026-11-12，目标「模块化」）
+
+机器检查（registry 模块 ↔ src 前缀双向覆盖）发现**真实缺项 2 个**：
+`code888.shared.shell`（248 行，X1 shell 启动表纯单源）与
+`code888.shared.text`（127 行，X4 换行/BOM 纯单源）**未归入 registry 任何
+模块**（反向无 STALE 行）。
+
+**修**：按既有 `shared/*` 形态补两行登记（L2 底座、`layer()`=1 叶、
+零 IO、零 code888 依赖、依赖与职责如实写明）。补后 **32 模块 / 329 单元
+/ 未覆盖 0 / 无过期行**。
+
+**加机器守护（防未来漏登记）**：`check-modules.sh` 末尾新增
+`registry coverage` 相位——每个 `code888.*` src 单元必须被
+`docs/module-registry.md` 某模块行前缀覆盖，漏登记报 `UNREGISTERED`；
+registry 有行但 src 无对应单元报 `STALE-REGISTRY`，两者都红。
+**负控**：临时建 `src/code888.negtest.pas` → 精确红
+`UNREGISTERED: code888.negtest（未归入 module-registry 任何模块）` →
+删除后 `check-modules` rc=0 绿。
+
+**证据**：`check-modules` PASS（含新相位）、`test-tui` 47 绿套件、
+`check-tui-snapshots` 65 场景、1m 12/12、accept 18/18、docs/duplication/
+结构门/计数/diff 全绿。
