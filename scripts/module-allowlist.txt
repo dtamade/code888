@@ -1794,6 +1794,7 @@ code888.tui.editor.command	nextpas.core.text.unicode.casefold	baseline	-
 code888.tui.editor.command	nextpas.core.text.utf8	baseline	-
 code888.tui.editor.command	nextpas.core.tui.event	baseline	-
 code888.tui.editor.command	nextpas.core.tui.widget.input_editor	baseline	-
+code888.tui.editor.complete	code888.shared.textfit	baseline	-
 code888.tui.editor.complete	code888.tui.lex	baseline	-
 code888.tui.editor.complete	nextpas.core.base	baseline	-
 code888.tui.editor.complete	nextpas.core.text.ascii	baseline	-

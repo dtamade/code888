@@ -62,7 +62,7 @@ FROZEN = {
     # 它们各自是单一职责决策单源（补全+参数提示 / 查找匹配），拆开会把
     # 一个契约拆两处，故不机械重构，改为纳入冻结档「只许减」止住膨胀。
     "src/code888.tui.editor.complete.pas": {
-        "max_lines": 1347,
+        "max_lines": 1345,
         "max_methods": 6,
     },
     "src/code888.tui.editor.find.pas": {

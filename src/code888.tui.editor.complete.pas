@@ -24,6 +24,7 @@ interface
 
 uses
   nextpas.core.base,
+  code888.shared.textfit,   { T3.8：显示宽截断单源 }
   code888.tui.lex;
 
 const
@@ -1323,11 +1324,8 @@ var
   LShow: string;
   LN: Integer;
 begin
-  LShow := AParams;
-  if System.Length(LShow) > CODE888_TUI_EDIT_SIGNATURE_MAX then
-  begin
-    LShow := System.Copy(LShow, 1, CODE888_TUI_EDIT_SIGNATURE_MAX - 1) + '…';
-  end;
+  { T3.8：按**显示宽度**截断（CJK/emoji 不溢出），复用 shared.textfit 单源。 }
+  LShow := TuiEllipsize(AParams, CODE888_TUI_EDIT_SIGNATURE_MAX);
   Result := AName + '(' + LShow + ')';
   { 声明形参个数：顶层 ';' 分组，每组 ':' 前的名字以 ',' 分隔。 }
   LN := DeclParamCount(AParams);

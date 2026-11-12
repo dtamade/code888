@@ -7288,6 +7288,19 @@ begin
   S := EditorSignatureFormat('Foo', S, 1);
   CheckTrue(System.Length(S) <= 180, 'long params truncated');
   CheckTrue(System.Pos('…', S) > 0, 'truncation marker kept');
+  { T3.8：CJK 参数按**显示宽度**截断（每字符 2 列）——旧实现按字符数，
+    300 个 CJK 会渲染成 600+ 列溢出状态行。 }
+  S := '';
+  for J := 1 to 300 do
+    S := S + '中';
+  S := EditorSignatureFormat('Foo', S, 1);
+  CheckTrue(Integer(StringDisplayWidth(S)) <= 180,
+    'CJK long params must not overflow');
+  { 下界才是关键：旧实现按**字节**截断（159 字节 = 53 个 CJK，宽度仅 ~118），
+    内容被砍掉近一半；按显示宽截断应保留接近上限的宽度（实测 170）。 }
+  CheckTrue(Integer(StringDisplayWidth(S)) >= 150,
+    'CJK truncation keeps near-full width (not byte-truncated)');
+  CheckTrue(System.Pos('…', S) > 0, 'CJK truncation marker kept');
 end;
 
 { ── E6-A 片段纯面：第三来源（表）/同前缀排序/Body+caret/边界 ── }

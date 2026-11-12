@@ -701,3 +701,30 @@ Pump 失败清哈希重试」的 fail-soft，不静默丢拍。
 `check-editor-recovery` **20/20 真 SIGKILL 矩阵**（异步后仍无半写）、
 `check-editor-1m` 12/12、`accept-0.1.0` 18/18、结构门 PASS（FROZEN 未增）、
 docs/计数 **3905** / allowlist 3230 / modules / diff 全绿。
+
+---
+
+## T3.8 截断 helper 单源（2026-11-12，目标「复用度 · 完整性」）
+
+recon：`TuiEllipsize` 已由 R-B17 下沉到 `code888.shared.textfit`（内部
+`StringDisplayWidth` 判宽 + core `TruncateToWidth` 截断 + 省略号），
+`session.view.geom/status`、`statusproc`、`scrollback.projection` 已复用；
+`editor.view`/`editor.find` 用 core `TruncateToWidth`。**唯一残留真重复**：
+`editor.complete.EditorSignatureFormat` 按 `System.Length`（**字节数**）截断
+签名参数——300 个 CJK 参数只留 159 字节 = **53 个汉字**（显示宽仅 ~118），
+内容被砍掉近一半，且宽度语义与其它路径不一致。
+
+**修**：改为 `TuiEllipsize(AParams, CODE888_TUI_EDIT_SIGNATURE_MAX)`（显示宽度
+160 列 → 保留 **79 个汉字**，实测显示宽 170）；`complete.pas` FROZEN
+**1347 → 1345 行**（真实减量 2 行），结构门基线下调并 PASS。
+
+**门测（关键：上界 + 下界双断言）**：`test_editor` 108/108。仅断言「不溢出」
+会**假绿**——旧字节截断反而更窄（118 ≤ 180），真正缺陷是**内容被砍太多**。
+故加下界 `display_width >= 150`：
+- 正控（显示宽截断）170 ≥ 150 ✓
+- **负控（旧字节截断）118 < 150 → 精确红**
+  `CJK truncation keeps near-full width (not byte-truncated)` → 还原绿。
+
+**门**：`test-tui` 47 绿套件、`check-editor-1m` 12/12、`accept-0.1.0` 18/18、
+结构门 12 严格 + 4 冻结（complete 1345L）、docs/count/modules/allowlist
+（edges 3231）/diff 全绿。
