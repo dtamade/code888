@@ -2685,7 +2685,7 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
     盘上文已变 → 弃影子新建（旧栈对不上新文，续用会撤出用户没见过的内容）。
     纯内存、帽内（buffer 本受 1MiB 文件帽约束）；不落盘、不跨进程。
   - **外部变更提示 + 重载**：`TEditorPageCtl.NoteExternalChange` 置页头尾注
-    `外部已变更 F5 重载`（页头文案按显示宽截断，CJK 双列安全）；成功 `Open`、
+    `外部已变更 F5 安全合并`（F5 = `/editor.mergeDisk` 同源安全合并；页头文案按显示宽截断，CJK 双列安全）；成功 `Open`、
     成功 `SaveFinished` 清注（自写覆盖盘面），失败保存不清。`F5`（`kcF`+F5）
     在干净面复用 `efFileOpen` 效果（读盘仍走窄口，字节帽/NUL/UTF-8 判据同开面）；
     脏面拒绝并落页脚 `有未保存改动：先保存（Ctrl+S）`，不吞键（0 effect）。
@@ -6701,7 +6701,7 @@ gutter 下限 → 9 腿红）均逐字节还原绿。
 
 ## 109. T7.4 L3 — 磁盘 vs 缓冲区冲突 diff（逐 hunk 采用，2026-11-13）
 
-**问题**：外部变更只给「外部已变更 F5 重载」提示，无 diff、无逐段取舍
+**问题**：外部变更只给「外部已变更」提示，无 diff、无逐段取舍
 （C20 差距）。**不新建 diff 引擎**：复用 core `nextpas.core.diff`
 （Myers + unified 编码）与既有 T7.1 审阅面板（逐 hunk 接受/拒绝、单撤销步）。
 
@@ -6748,7 +6748,9 @@ app 自造通用算法）：改为**保守预选**——只有「本地没动过
 - `EditorRangesTouch(ARanges, AOldStart, AOldCount)`：incoming hunk 的
   缓冲区旧区间是否与本地改动相交；纯插入按插入点前后各 1 行保守判。
 
-**命令**：第 20 项 `/editor.mergeDisk` → 同 L3 的读取/解码/补丁流程 →
+**命令与键**：第 20 项 `/editor.mergeDisk`，并绑定 **F5**（页头提示
+`外部已变更 F5 安全合并` 同源；无修饰、编辑器在场且命令面板/审阅面板
+关闭时消费；F5 不再承诺不存在的「重载」）。同 L3 的读取/解码/补丁流程 →
 逐个 hunk 预选：无重叠 `SetAccepted(True)`，重叠留空；hint 显示
 `N 安全 / M 冲突`。`y` 只应用安全项，冲突保留本地编辑；用户可空格逐个
 切换后 `y`。base 未知（空）→ 全部留空（不允许静默覆盖）。

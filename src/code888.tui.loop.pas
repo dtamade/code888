@@ -53,6 +53,10 @@ uses
   同形错，证据见本轮 p88-gates2.log）；故判据实现保留、门测侧单源化 +
   parity 腿改直等（同值双实现改同源断言，改值即红；零生产边变更，
   零抢名风险）。 }
+{ T7.4 L3b：F5（无修饰）= 安全合并磁盘改动（全局键；仅编辑器在场消费；
+  与页头提示 `外部已变更 F5 安全合并` 同源）。 }
+function LoopIsDiskMergeKey(const AEv: TKeyEvent): Boolean;
+
 function LoopIsBreakpointHitTool(const ATool: string): Boolean;
 
 type
@@ -467,6 +471,11 @@ uses
   注），任何 protocol 系引法皆漂实现段解析（types 直引 41 错 + facade 引
   同形错，证据见本轮 p88-gates2.log）；故判据实现保留 kPrefix 手写、
   门测侧单源化 + parity 腿改直等（改值即红；零生产边变更，零抢名风险）。 }
+function LoopIsDiskMergeKey(const AEv: TKeyEvent): Boolean;
+begin
+  Result := (AEv.Code = kcF) and (AEv.F = 5) and (AEv.Modifiers = []);
+end;
+
 function LoopIsBreakpointHitTool(const ATool: string): Boolean;
 const
   kPrefix = '__breakpoint__:';
@@ -3293,6 +3302,16 @@ begin
             面板不认的键 EditorAiPatchKey 返回 False，交回正常键路）。 }
           if EditorAiPatchKey(Ev.Key) then
             N := 0                          { 审阅面板吞键：零 effect 下发 }
+          else if LoopIsDiskMergeKey(Ev.Key) and (FSession <> nil) and
+            FSession.EditorActive and (not FSession.ReviewOpen) and
+            (not FSession.State.Command.Open) then
+          begin
+            { T7.4 L3b：F5 安全合并（无重叠自动采用磁盘，冲突留空）。
+              命令面板/审阅面板开态不抢键（F5 仍归面板/正常键路）。 }
+            N := 0;
+            EditorDiskDiffOpen(True);
+            FCache.RequestRedraw;
+          end
           else
           begin
             LEditorWasActive := (FSession <> nil) and FSession.EditorActive;
@@ -3486,7 +3505,7 @@ begin
   if PumpEditorSave then
     LNeed := True;
   { E3-T7 文件指纹泵：编辑面在场才注册观察 + 1s 节流 stat；命中即页面页头
-    提示（`外部已变更 F5 重载`），本拍求重渲。关页即注销，空闲零 IO。 }
+    提示（`外部已变更 F5 安全合并`），本拍求重渲。关页即注销，空闲零 IO。 }
   if PumpEditorWatch(LNow) then
     LNeed := True;
   { T6.2 L4：排空 LSP 通知（publishDiagnostics → 页诊断 store）；命中即

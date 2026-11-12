@@ -3053,6 +3053,11 @@ begin
     CheckTrue(Pos('Xl1', Sess.EditorContentText) = 1, 'conflict keeps local edit');
     CheckTrue(Pos('L10', Sess.EditorContentText) > 0, 'safe hunk takes disk');
     CheckTrue(Pos('L1'#10, Sess.EditorContentText) = 0, 'conflict not overwritten');
+    { F5 = 安全合并（页头提示 `外部已变更 F5 安全合并` 的同源键）：
+      只剩第 1 行冲突 → 0 安全 / 1 冲突 }
+    Lp.FireEvent(KeyFunctionEvent(5, []));
+    CheckTrue(Pos('0 安全', Sess.CopyHint) > 0, 'F5 opens safe merge');
+    CheckTrue(Pos('1 冲突', Sess.CopyHint) > 0, 'F5 sees remaining conflict');
   finally
     Lp.Free;
     Sess.Free;

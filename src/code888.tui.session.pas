@@ -639,7 +639,7 @@ type
     function EditorSaveBegin(out APath, AText: string): Boolean;
     procedure EditorSaveFinished(AOk: Boolean; const ANote: string);
     { E3-T7 文件指纹：loop tick 泵检测到盘上变化 → 页面页头提示
-      （`外部已变更 F5 重载`）；成功开面/保存完成由页面自清。 }
+      （`外部已变更 F5 安全合并`）；成功开面/保存完成由页面自清。 }
     procedure EditorNoteExternalChange(AChanged: Boolean);
     function EditorExternalChanged: Boolean;
     { 外部编辑：Seed 出路径/种子交 loop 走 IRunPort.ExternalEditRun，

@@ -122,7 +122,7 @@ const
   kEditorUndoHint = 'Tab 缩进 · ↶ 撤销 · Ctrl+S 保存 · Esc 关闭';
   { E3-T7 外部变更（tick 指纹命中）：页头尾注 + F5 一键重载；脏面拒重载的
     页脚行文（保存前重载会丢改动，不静默）。 }
-  kEditorExternalNote = '外部已变更 F5 重载';
+  kEditorExternalNote = '外部已变更 F5 安全合并';
   kEditorDirtyReloadNote = '有未保存改动：先保存（Ctrl+S）';
   { E3-T6 只读降级页脚空闲提示（26 列 ≤44）：浏览/查找/关闭三件必显。 }
   kEditorReadOnlyHint = '只读面 · Ctrl+F 查找 · Esc 关闭';
@@ -754,7 +754,7 @@ type
     procedure SetKeyTable(ATable: TEditorKeyTable);
     function KeyTable: TEditorKeyTable;
     { E3-T7 外部变更提示（loop 指纹泵命中时置位）：页头尾注 `外部已变更
-      F5 重载`；成功开面/保存完成即清（本页只持状态，检测在 loop）。 }
+      F5 安全合并`；成功开面/保存完成即清（本页只持状态，检测在 loop）。 }
     procedure NoteExternalChange(AChanged: Boolean);
     function ExternalChanged: Boolean;
     { E3-T7 撤销可用性（core `UndoBytes` 透传；页脚变体的判据面）。 }
