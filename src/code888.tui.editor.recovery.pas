@@ -40,6 +40,11 @@ const
   kEditorRecoveryMaxBytes = 2 * 1024 * 1024;
   { 默认超期：7 天。超期记录扫描时判为不可恢复并清理。 }
   kEditorRecoveryMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
+  { T8.2：快照节流窗可配置（默认 2s；env 覆盖在 loop 侧归一，本单元保持纯）。
+    钳制范围防误配：过小会打爆 IO，过大失去崩溃保护。 }
+  kEditorRecoveryIntervalMs = 2000;
+  kEditorRecoveryMinIntervalMs = 200;
+  kEditorRecoveryMaxIntervalMs = 60000;
 
 type
   TEditorRecoveryRecord = record
@@ -55,13 +60,20 @@ type
 { 前置闸门：仅时间 + 脏态，**不含任何内容参数**。loop 在它返回 False
   时必须直接 Exit，连 EditorContentText / WyHashStr 都不调用 —— R997
   性能红线：1MiB 整篇拷贝 + 哈希实测 ≈615µs，不得每拍执行。 }
+{ 节流窗钳制：0/负/超界 → 默认 2000ms（fail-soft，不报错）。 }
+function EditorRecoveryClampInterval(AIntervalMs: Int64): Int64;
 function EditorRecoveryGateOpen(ADirtyKind: Integer;
-  ANowMs, ALastMs: Int64): Boolean;
+  ANowMs, ALastMs: Int64): Boolean; overload;
+function EditorRecoveryGateOpen(ADirtyKind: Integer;
+  ANowMs, ALastMs, AIntervalMs: Int64): Boolean; overload;
 
 { 是否应在本次 tick 写快照（纯判据，loop 与门测同源）。
-  ADirtyKind >0 才写；2s 节流；内容哈希与上次相同则跳过（只更新时间）。 }
+  ADirtyKind >0 才写；AIntervalMs 节流；内容哈希与上次相同则跳过。 }
 function EditorRecoveryShouldSnapshot(ADirtyKind: Integer;
-  ANowMs, ALastMs: Int64; AContentHash, ALastHash: QWord): Boolean;
+  ANowMs, ALastMs: Int64; AContentHash, ALastHash: QWord): Boolean; overload;
+function EditorRecoveryShouldSnapshot(ADirtyKind: Integer;
+  ANowMs, ALastMs: Int64; AContentHash, ALastHash: QWord;
+  AIntervalMs: Int64): Boolean; overload;
 
 { 记录 → JSON（转义单源）。 }
 function EditorRecoveryEncode(const ARec: TEditorRecoveryRecord): string;
@@ -90,26 +102,51 @@ function EditorRecoveryScan(const ADir: string; ANowMs: Int64):
 
 implementation
 
+function EditorRecoveryClampInterval(AIntervalMs: Int64): Int64;
+begin
+  Result := AIntervalMs;
+  if (Result <= 0) or (Result > kEditorRecoveryMaxIntervalMs) then
+    Result := kEditorRecoveryIntervalMs
+  else if Result < kEditorRecoveryMinIntervalMs then
+    Result := kEditorRecoveryMinIntervalMs;
+end;
+
 function EditorRecoveryGateOpen(ADirtyKind: Integer;
-  ANowMs, ALastMs: Int64): Boolean;
+  ANowMs, ALastMs, AIntervalMs: Int64): Boolean;
 begin
   Result := False;
   if ADirtyKind <= 0 then
     Exit;                              { 未开面(-1)/clean(0)：零 IO }
-  if (ALastMs <> 0) and (ANowMs - ALastMs < 2000) then
-    Exit;                              { 2s 节流 }
+  if (ALastMs <> 0) and
+    (ANowMs - ALastMs < EditorRecoveryClampInterval(AIntervalMs)) then
+    Exit;                              { 节流窗（默认 2s，可配置） }
+  Result := True;
+end;
+
+function EditorRecoveryGateOpen(ADirtyKind: Integer;
+  ANowMs, ALastMs: Int64): Boolean;
+begin
+  Result := EditorRecoveryGateOpen(ADirtyKind, ANowMs, ALastMs,
+    kEditorRecoveryIntervalMs);
+end;
+
+function EditorRecoveryShouldSnapshot(ADirtyKind: Integer;
+  ANowMs, ALastMs: Int64; AContentHash, ALastHash: QWord;
+  AIntervalMs: Int64): Boolean;
+begin
+  Result := False;
+  if not EditorRecoveryGateOpen(ADirtyKind, ANowMs, ALastMs, AIntervalMs) then
+    Exit;
+  if (ALastMs <> 0) and (AContentHash = ALastHash) then
+    Exit;                              { 内容未变：不重复写 }
   Result := True;
 end;
 
 function EditorRecoveryShouldSnapshot(ADirtyKind: Integer;
   ANowMs, ALastMs: Int64; AContentHash, ALastHash: QWord): Boolean;
 begin
-  Result := False;
-  if not EditorRecoveryGateOpen(ADirtyKind, ANowMs, ALastMs) then
-    Exit;
-  if (ALastMs <> 0) and (AContentHash = ALastHash) then
-    Exit;                              { 内容未变：不重复写 }
-  Result := True;
+  Result := EditorRecoveryShouldSnapshot(ADirtyKind, ANowMs, ALastMs,
+    AContentHash, ALastHash, kEditorRecoveryIntervalMs);
 end;
 
 function Fnv1aHex(const S: string): string;

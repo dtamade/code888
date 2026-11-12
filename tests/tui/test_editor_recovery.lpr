@@ -415,6 +415,32 @@ begin
   end;
 
 
+{ T8.2：快照节流窗可配置 + 钳制（env 归一在 loop，本单元保持纯）。 }
+procedure TestConfigurableIntervalT82;
+begin
+  CheckEqual(Int64(kEditorRecoveryIntervalMs), EditorRecoveryClampInterval(0),
+    'zero -> default');
+  CheckEqual(Int64(kEditorRecoveryIntervalMs), EditorRecoveryClampInterval(-5),
+    'negative -> default');
+  CheckEqual(Int64(kEditorRecoveryIntervalMs),
+    EditorRecoveryClampInterval(999999), 'over-max -> default');
+  CheckEqual(Int64(kEditorRecoveryMinIntervalMs), EditorRecoveryClampInterval(1),
+    'tiny -> min clamp');
+  CheckEqual(Int64(5000), EditorRecoveryClampInterval(5000),
+    'valid passthrough');
+  CheckTrue(EditorRecoveryGateOpen(1, 1000, 0, 500), 'first tick open');
+  CheckFalse(EditorRecoveryGateOpen(1, 1500, 1000, 5000),
+    'custom 5s window blocks 500ms');
+  CheckTrue(EditorRecoveryGateOpen(1, 1500, 1000, 500),
+    'custom 500ms window allows 500ms');
+  CheckFalse(EditorRecoveryGateOpen(1, 2500, 1000),
+    'default 2s window blocks 1.5s');
+  CheckTrue(EditorRecoveryGateOpen(1, 3100, 1000),
+    'default 2s window allows 2.1s');
+  CheckFalse(EditorRecoveryShouldSnapshot(1, 1500, 1000, 7, 9, 5000),
+    'should-snapshot honors custom interval');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -433,6 +459,7 @@ begin
   T.Test('write failure matrix (T8.3)', @TestWriteFailureMatrixT83);
   T.Test('external change race (T8.3)', @TestExternalChangeRaceT83);
   T.Test('deterministic time no wall clock (T8.3)', @TestDeterministicTimeT83);
+  T.Test('configurable snapshot interval (T8.2)', @TestConfigurableIntervalT82);
   if not T.Run then
     Halt(1);
 end.

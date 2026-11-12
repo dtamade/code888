@@ -658,3 +658,17 @@ WIP，且实现需新建 `IEditorPredictionPort` + 侵入 FROZEN 巨石 + 涉及
 `test-editor-ai-review` 9/9、`check-editor-1m` 12/12、`accept-0.1.0` 18/18、
 `check-editor-structure` PASS（FROZEN 未增）、docs/计数 **3901** / modules
 / diff 全绿。
+
+### T8.2 补 4：快照节流窗可配置（env 覆盖 + 钳制）
+
+`kEditorRecoveryIntervalMs=2000` 原为硬编码字面量。抽为公开常量 +
+`EditorRecoveryClampInterval`（0/负/超 60s → 回默认；1..199 → 钳到 200ms），
+`EditorRecoveryGateOpen` / `EditorRecoveryShouldSnapshot` 各加**带 interval
+的重载**，旧签名转发默认 2000ms（零调用点破坏、recovery 保持纯函数）。
+loop 侧 `RecoveryIntervalMs` 读 `CODE888_EDITOR_SWAP_INTERVAL_MS`（复用
+`CODE888_TUI_LSP_HOVER_MS` 同款 env 范式：空→默认，非法→默认，钳制归
+recovery），三处节流比较全部改为该值。
+证据：`test_editor_recovery` **15/15**（新增 `configurable snapshot interval
+(T8.2)`：钳制 5 例 + 自定义 500ms/5000ms 窗放行/拦截 + 旧签名=2s）；
+`check-editor-recovery` 20/20、`check-recovery-ui` 真 PTY、`test-tui` 47、
+计数 3904、docs/modules/结构门全绿。

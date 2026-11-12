@@ -231,6 +231,8 @@ type
     { T8.2 L2：崩溃恢复运行时闭环。 }
     procedure EditorRecoveryInit(const AHome: string);
     procedure EditorRecoveryTick(const AHome: string);
+    { T8.2：快照节流窗（CODE888_EDITOR_SWAP_INTERVAL_MS 覆盖，钳制在 recovery） }
+    function RecoveryIntervalMs: Int64;
     procedure EditorRecoverySaved;
     procedure EditorRecoveryApply(AApply: Boolean);
     { T7.2 L1：选区 ask-agent → 打包 → 走既有 turn 通道。 }
@@ -1588,6 +1590,19 @@ begin
   end;
 end;
 
+function TuiAppLoop.RecoveryIntervalMs: Int64;
+var
+  LRaw: string;
+  LVal: Int64;
+begin
+  Result := kEditorRecoveryIntervalMs;
+  LRaw := nextpas.core.os.env.GetEnv('CODE888_EDITOR_SWAP_INTERVAL_MS');
+  if LRaw = '' then
+    Exit;
+  LVal := StrToInt64Def(LRaw, Result);
+  Result := EditorRecoveryClampInterval(LVal);
+end;
+
 procedure TuiAppLoop.EditorRecoveryInit(const AHome: string);
 var
   LArr: TEditorRecoveryArray;
@@ -1623,7 +1638,7 @@ begin
     EditorContentText / WyHashStr 都不调用（1MiB 拷贝+哈希 ≈615µs，
     不得每拍执行）。判据单源在 editor.recovery，门测直测。 }
   if not EditorRecoveryGateOpen(FSession.EditorDirtyKind,
-    LNowMs, Int64(FRecoveryLastMs)) then
+    LNowMs, Int64(FRecoveryLastMs), RecoveryIntervalMs) then
     Exit;
   LPath := FSession.EditorPathText;
   if LPath = '' then
@@ -1632,10 +1647,12 @@ begin
   LHash := WyHashStr(LContent, 0);
   { 节流/脏态/内容去重的判据单源在 editor.recovery（门测直测）。 }
   if not EditorRecoveryShouldSnapshot(FSession.EditorDirtyKind,
-    LNowMs, Int64(FRecoveryLastMs), LHash, FRecoveryLastHash) then
+    LNowMs, Int64(FRecoveryLastMs), LHash, FRecoveryLastHash,
+    RecoveryIntervalMs) then
   begin
     { 内容未变但已过节流窗：只推进时间，不写盘、不重置 hash。 }
-    if (FRecoveryLastMs <> 0) and (LNowMs - Int64(FRecoveryLastMs) >= 2000) and
+    if (FRecoveryLastMs <> 0) and
+      (LNowMs - Int64(FRecoveryLastMs) >= RecoveryIntervalMs) and
       (LHash = FRecoveryLastHash) then
       FRecoveryLastMs := LNowMs;
     Exit;
