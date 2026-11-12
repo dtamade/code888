@@ -13,6 +13,7 @@ uses
   code888.tui.app.view,
   code888.tui.app.status,
   code888.tui.layout,
+  code888.tui.launch.policy,
   code888.version;
 
 var
@@ -1025,6 +1026,31 @@ begin
   CheckTrue(Pos('usage: /theme', Fx[0].Payload) > 0, 'usage text');
 end;
 
+{ 长期机制第 9 轮（R-B16）：真 LLM 真 tmux 实测——用户级 config 未配
+  `permission.profile` 时 TUI 默认 unspecified → 只读 ListDir 也逐次确认，
+  110s 卡在确认框且 BOOT 零提示（真人不知道 /profile 可解）。提示文案
+  必须指向可照做的路径，且不改变任何裁决。 }
+procedure TestTuiProfileHintText;
+var
+  S: string;
+begin
+  { 1) 未配置：必须告知逐次确认 + 两条解法（config 键与 /profile） }
+  S := TuiProfileHintText('unspecified');
+  CheckTrue(Pos('permission.profile', S) > 0, 'unspecified names config key: ' + S);
+  CheckTrue(Pos('/profile', S) > 0, 'unspecified names /profile: ' + S);
+  CheckTrue(Pos('confirmation', S) > 0, 'unspecified explains confirmation: ' + S);
+  { 2) read-only：写/执行/网络被拒，给出 /profile 出路 }
+  S := TuiProfileHintText('read-only');
+  CheckTrue(Pos('/profile', S) > 0, 'read-only names /profile: ' + S);
+  CheckTrue(Pos('denied', S) > 0, 'read-only explains denial: ' + S);
+  { 3) 信任档无需提示（零扰动负控） }
+  CheckEqual('', TuiProfileHintText('workspace'), 'workspace no hint');
+  CheckEqual('', TuiProfileHintText('full-access'), 'full-access no hint');
+  { 4) 非法名 fail-closed 按 read-only 提示（不静默） }
+  CheckTrue(Pos('/profile', TuiProfileHintText('bogus')) > 0,
+    'invalid name fails closed to hint');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui app (M13 S7)');
   T.Test('layout three band (M13 S7)', @TestLayout);
@@ -1067,6 +1093,7 @@ begin
   T.Test('scroll dispatch (M13 S7)', @TestScroll);
   T.Test('layout dispatch (M13 S7)', @TestLayoutDispatch);
   T.Test('tree sel dispatch (SESSION-TREE)', @TestTreeDispatch);
+  T.Test('RB16 tui profile hint text', @TestTuiProfileHintText);
 
   if not T.Run then
     Halt(1);

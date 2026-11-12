@@ -16446,3 +16446,12 @@
 - 落地：`TuiToolFailureActionOf`（R-B12 纯叶单源）增 chain/allowlist/denylist/empty 四细因分支（先于通用 PermissionDenied）；`tree.kTreeFailAction` 改为只给 ` · action: 展开(Enter)看原因`（组头只持 Failed 布尔、无错误文本，不猜原因，展开后走同一单源）；同步 `test_tree` 旧文案断言（精确相等非放宽）。零新边/依赖。
 - 证据：`make code888` RC=0；`test_scrollback` **49/0**、`test_tree` **29/0**、`test_session` **254/0**、`check-modules` PASS；**真 tmux 复验** 消息头 `展开(Enter)看原因`、工具结果/状态栏 `run one command per Exec call (no && / ; / | or subshell)`、旧死循环文案 0 残留；**负控** R-B7（权限拒 banner 仍 profile）/R-B8/R-B9/R-B10 全 RC=0。
 - 文档：`PLAN-realuse-round8.md`、ROADMAP §0、`docs/testing.md` GEN 3900→3901。观察项：`full-access` 是否豁免 Exec 白名单属安全策略变更，待用户决策（本轮已在文案指明 `tools.exec_allowlist` / `--allow exec` 正解）。`v0.1.0` tag 不动。
+
+## R-B16 — 长期机制第 9 轮：TUI 启动告知 permission.profile 模式（真 LLM 端到端抓到默认逐次确认）
+
+- ① 真 LLM 端到端（`ru9-real.py`，真端点 `hy4free`、真 tmux、隔离 HOME 复制用户配置）：用户级 `config.toml` 未配 `permission.profile` → 默认 `ppUnspecified`（`Trusted=false`）→ agent 第一个只读 `ListDir` 即弹「确认 · ListDir」，ELAPSED 110s 全卡确认框，BOOT 零提示（真人不知道逐次确认模式、不知道 `/profile`）。
+- 事实核对：契约 §4.7 `ppUnspecified` → Trusted 原样（默认 false，fail-closed，0.2.0 收紧 read-only）是既定策略；`PermissionProfileWarning` 文面单源已存在但 `tui.launch` 没消费（`LPres.Problem` 只覆盖 config schema）= 漏接。四家对照：codex/opencode 拒绝/确认文案都附具体配置路径。本轮只补告知，裁决零变化。
+- 失败优先门 `test_app:TestTuiProfileHintText`：unspecified→含 `permission.profile`+`/profile`+`confirmation`、read-only→含 `/profile`+`denied`、workspace/full-access→空（负控）、bogus→fail-closed 仍提示。先落桩（返回 ''）跑 **40/1 红**（`unspecified names config key:`）。
+- 落地：`launch.policy.TuiProfileHintText` 纯函数（并修 `PermissionProfileToStr` 产 `'unspecified'` 但 `ParsePermissionProfile` 只认配置名的**往返不一致**：先识别 `''/'unspecified'`，其余仍 Parse fail-closed）；`tui.launch` 在 `ResolveTrustedProfileOverride` 后按既有 stderr 机制输出 `note:`（进 alt screen 前写、退出留 scrollback）；`test_phase1` 曾试放但 600s 重集成门，已回退零 diff。
+- 证据：`make code888` RC=0；`test_app` **41/0**；`check-modules` PASS；**stderr 探针**（`ru16-boot.py`）四项全 True 且实测 `note: permission.profile not configured; ...`；**真 LLM 端到端**（`ru16-real.py`，追加 full-access）`CONFIRM_POPUP False` + `ENTRY_MENTIONED True`、ListDir+两次 ReadFile+`Read main.pas · 4 lines`+代码全文上屏、95s 完成。
+- 文档：`PLAN-realuse-round9.md`、ROADMAP §0、`docs/testing.md` GEN 3901→3902。观察项：`full-access` Exec 白名单（R-B15 登记，安全策略变更待用户决策）；`ppUnspecified` 0.2.0 迁移后提示文案需同步。`v0.1.0` tag 不动。

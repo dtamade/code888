@@ -38,6 +38,12 @@ function ResolveTrustedProfileOverride(const ACfg: TConfig;
   同款；nil/缺键/空表即空数组，去重交注册表构建期；ACfg 借用不 owns）。 }
 function ResolveProjectRoots(const ACfg: TConfig): TStringArray;
 
+{ R-B16：TUI 启动 profile 提示（不改裁决，只让真人知道怎么解）。
+  未配置（unspecified）→ 工具调用逐次确认；read-only → 写/执行/网络整类拒。
+  空串 = 无需提示（workspace/full-access）。AProfileStr 取
+  ResolveTrustedProfileOverride 的返回串（非法名 fail-closed 按 read-only 提示）。 }
+function TuiProfileHintText(const AProfileStr: string): string;
+
 implementation
 
 uses
@@ -89,6 +95,30 @@ begin
   if ACfg = nil then
     Exit;
   Result := ACfg.GetStrArray('session.project_roots');
+end;
+
+function TuiProfileHintText(const AProfileStr: string): string;
+var
+  P: TPermissionProfile;
+begin
+  { PermissionProfileToStr 会产出 'unspecified'，但 ParsePermissionProfile
+    只认用户配置名（'unspecified' 属未知 → fail-closed read-only）——这里先做
+    往返识别，避免把「未配置」误报成「read-only」；其余仍交 Parse fail-closed。 }
+  if (AProfileStr = '') or (AProfileStr = 'unspecified') then
+    P := ppUnspecified
+  else
+    P := ParsePermissionProfile(AProfileStr);
+  case P of
+    ppUnspecified:
+      Result := 'permission.profile not configured; tool calls ask for ' +
+        'confirmation per call (set permission.profile=workspace|full-access ' +
+        'in config, or use /profile)';
+    ppReadOnly:
+      Result := 'permission.profile=read-only; write/exec/net are denied ' +
+        '(use /profile to switch, or set permission.profile=workspace|full-access)';
+    else
+      Result := '';
+  end;
 end;
 
 end.

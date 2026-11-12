@@ -400,6 +400,7 @@ var
   LspCtl: TLspEditorCtl;
   LO: TTerminalOptions;
   LProfileOverride: string;
+  LProfileHint: string;
   GM: IGitManager;
   LRoots: TStringArray;
   LRootsCfg: TStringArray;
@@ -551,6 +552,15 @@ begin
   Sess.SetScrollWheelLines(LPres.ScrollWheelLines);
   { 信任档位确认下沉 policy（只读装配：生效串经 policy 解析确认后注入桥） }
   LProfileOverride := ResolveTrustedProfileOverride(TConfig(ACfgObj));
+  { R-B16：profile 未配置/read-only 时告知「逐次确认」与 `/profile` 出路
+    （不改任何裁决；进 alt screen 前写 stderr，退出后仍在 scrollback）。
+    真 LLM 真 tmux 实测：未配 profile 时只读 ListDir 也弹确认、BOOT 零提示。 }
+  LProfileHint := TuiProfileHintText(LProfileOverride);
+  if LProfileHint <> '' then
+  begin
+    WriteLn(StdErr, 'note: ', LProfileHint);
+    Flush(StdErr);
+  end;
   try
     Br := TRuntimeBridge.Create(Code888Home, GetCwd, ACfgObj, LProfileOverride,
       AModel, AEffort, True, ASessionId);
