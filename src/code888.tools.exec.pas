@@ -25,7 +25,8 @@ uses
   nextpas.core.thread.intf,
   code888.protocol,
   code888.shared.shell,
-  code888.tools.base;
+  code888.tools.base,
+  code888.workspace.permission;
 
 function TokenizeCommandLine(const S: string): TStringArray;
 { 窄主路（P1-B2：Exec/文件域切片；const 引用零拷贝）。旧 TToolContext 重载仅
@@ -178,25 +179,26 @@ const
   kExecProbeTrue = 'true';
   kExecProbeBwrap = 'bwrap';
   kExecVerdictApprove = 'APPROVE';
-  kExecRiskRmRf = 'rm -rf';
-  kExecRiskRmFr = 'rm -fr';
-  kExecRiskRmRoot = 'rm -r /';
-  kExecRiskRmRecursive = 'rm --recursive';
-  kExecRiskMkfs = 'mkfs';
-  kExecRiskDd = 'dd ';
-  kExecRiskDdOf = 'of=';
-  kExecRiskForkBomb = ':(){:|:&};:';
-  kExecRiskShutdown = 'shutdown';
-  kExecRiskPoweroff = 'poweroff';
-  kExecRiskReboot = 'reboot';
-  kExecRiskDropDb = 'drop database';
-  kExecRiskDelS = 'del /s';
-  kExecRiskDelF = 'del /f';
-  kExecRiskFormat = 'format ';
-  kExecRiskRemoveItem = 'remove-item';
-  kExecRiskInvokeExpr = 'invoke-expression';
-  kExecRiskIex = 'iex ';
-  kExecRiskRdS = 'rd /s';
+  { D35 风险模式：值单源在 workspace.permission，此处仅兼容别名。 }
+  kExecRiskRmRf = code888.workspace.permission.kExecRiskRmRf;
+  kExecRiskRmFr = code888.workspace.permission.kExecRiskRmFr;
+  kExecRiskRmRoot = code888.workspace.permission.kExecRiskRmRoot;
+  kExecRiskRmRecursive = code888.workspace.permission.kExecRiskRmRecursive;
+  kExecRiskMkfs = code888.workspace.permission.kExecRiskMkfs;
+  kExecRiskDd = code888.workspace.permission.kExecRiskDd;
+  kExecRiskDdOf = code888.workspace.permission.kExecRiskDdOf;
+  kExecRiskForkBomb = code888.workspace.permission.kExecRiskForkBomb;
+  kExecRiskShutdown = code888.workspace.permission.kExecRiskShutdown;
+  kExecRiskPoweroff = code888.workspace.permission.kExecRiskPoweroff;
+  kExecRiskReboot = code888.workspace.permission.kExecRiskReboot;
+  kExecRiskDropDb = code888.workspace.permission.kExecRiskDropDb;
+  kExecRiskDelS = code888.workspace.permission.kExecRiskDelS;
+  kExecRiskDelF = code888.workspace.permission.kExecRiskDelF;
+  kExecRiskFormat = code888.workspace.permission.kExecRiskFormat;
+  kExecRiskRemoveItem = code888.workspace.permission.kExecRiskRemoveItem;
+  kExecRiskInvokeExpr = code888.workspace.permission.kExecRiskInvokeExpr;
+  kExecRiskIex = code888.workspace.permission.kExecRiskIex;
+  kExecRiskRdS = code888.workspace.permission.kExecRiskRdS;
   kExecOomMemSuffix = 'MB): ';
   kExecFailedExitPrefix = 'failed (exit ';
   kExecFailedExitInfix = '): ';
@@ -392,7 +394,6 @@ uses
   nextpas.core.time.base,
   code888.config,
   code888.shared.jsonscalar,
-  code888.workspace.permission,
   code888.tools.errors;
 
 var
@@ -1684,26 +1685,10 @@ begin
   Result := ShellStartArgs(AShell, ACmd);
 end;
 
-function IsHighRiskCommand(const ACmd: string): Boolean;
-var
-  L: string;
+function IsHighRiskCommand(const ACmd: string): Boolean; inline;
 begin
-  L := LowerCase(Trim(ACmd));
-  Result :=
-    (Pos(kExecRiskRmRf, L) > 0) or (Pos(kExecRiskRmFr, L) > 0) or
-    (Pos(kExecRiskRmRoot, L) > 0) or (Pos(kExecRiskRmRecursive, L) > 0) or
-    (Pos(kExecRiskMkfs, L) > 0) or
-    ((Pos(kExecRiskDd, L) > 0) and (Pos(kExecRiskDdOf, L) > 0)) or
-    (Pos(kExecRiskForkBomb, L) > 0) or
-    (Pos(kExecRiskShutdown, L) > 0) or (Pos(kExecRiskPoweroff, L) > 0) or
-    (Pos(kExecRiskReboot, L) > 0) or
-    (Pos(kExecRiskDropDb, L) > 0) or
-    { T5 Windows 高危集（fail-closed 方向：命中即复核；旧直通视为漏洞修复） }
-    (Pos(kExecRiskDelS, L) > 0) or (Pos(kExecRiskDelF, L) > 0) or
-    (Pos(kExecRiskFormat, L) > 0) or
-    (Pos(kExecRiskRemoveItem, L) > 0) or
-    (Pos(kExecRiskInvokeExpr, L) > 0) or (Pos(kExecRiskIex, L) > 0) or
-    (Pos(kExecRiskRdS, L) > 0);
+  { 单源下沉 workspace.permission（runtime/TUI 共用；本处仅兼容旧调用点）。 }
+  Result := code888.workspace.permission.IsHighRiskCommand(ACmd);
 end;
 
 function ParseReviewVerdict(const AText: string): Boolean;

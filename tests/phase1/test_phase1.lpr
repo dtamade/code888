@@ -7315,6 +7315,141 @@ begin
   end;
 end;
 
+{ R-B34：always 前缀不得覆盖危险命令——同前缀 `echo` 的次轮命令带
+  `rm -rf`，必须重新进确认卡（危险级隐藏 always、默认拒绝），不得因
+  旧前缀批准静默放行。 }
+procedure TestRuntimeAlwaysDoesNotCoverHighRisk;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurn3Provider;
+  D1, D2, D3: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := TmpRoot('s10_hrisk') + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-hrisk-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10h');
+  Sess := TSession.Create('s10-hrisk', '/ws/s10h');
+  Rt := TRuntime.Create;
+  try
+    { 首轮：Exec `echo first`。 }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"command":"echo first"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    { 次轮：同前缀 `exec:echo`，但命令含 `rm -rf`（危险）。 }
+    SetLength(D2, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 0;
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"command":"echo rm -rf /tmp/never"}');
+    D2[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D2[2] := D;
+
+    { 收尾：纯文本（D3）。 }
+    SetLength(D3, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'risk handled';
+    D3[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D3[1] := D;
+
+    Prov := TMultiTurn3Provider.Create(D1, D2, D3);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Profile := ppWorkspace;
+    SetLength(PermCtx.ExecAllowlist, 1);
+    PermCtx.ExecAllowlist[0] := 'echo';
+    SetLength(PermCtx.Rules, 1);
+    PermCtx.Rules[0] := MakePermRule('', 'echo *', prdConfirm);
+    Rt.Assembly.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.Assembly.SetToolContext(ToolCtx);
+
+    Store := EmptyApprovalStore;
+    Rt.Assembly.SetApprovalStore(Store);
+    S10ConfirmCount := 0;
+    S10AlwaysArmed := True;
+    Rt.Assembly.SetConfirmCallback(@S10AlwaysHandler);
+
+    CheckEqual(ExecAlwaysKey('echo rm -rf /tmp/never'), ExecAlwaysKey('echo first'),
+      'same prefix by construction');
+
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('always must not cover high risk');
+
+    { 首轮批准+always；次轮危险命令必须复调确认，回调第二问拒绝。 }
+    CheckEqual(2, S10ConfirmCount, 'danger re-confirmed despite always prefix');
+
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result turn one');
+    CheckTrue(ToolResults[0].Ok, 'turn one benign exec ok');
+
+    Msg := Sess.GetMessage(4);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 5 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result turn two');
+    CheckFalse(ToolResults[0].Ok, 'danger not executed after deny');
+    CheckTrue(Pos('user denied', ToolResults[0].Error) > 0,
+      'danger deny reaches model');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
 procedure TestRuntimeToolConfirmCallbackFail;
 var
   Home, WKey, TmpDir: string;
@@ -14102,6 +14237,7 @@ begin
   T.Test('runtime tool confirm denied (S10)', @TestRuntimeToolConfirmDenied);
   T.Test('runtime tool confirm cached (S10)', @TestRuntimeToolConfirmCached);
   T.Test('runtime tool confirm always settles (S10/F-F)', @TestRuntimeToolConfirmAlwaysSettles);
+  T.Test('runtime always does not cover high risk (R-B34)', @TestRuntimeAlwaysDoesNotCoverHighRisk);
   T.Test('runtime tool confirm callback fail (S10)', @TestRuntimeToolConfirmCallbackFail);
   T.Test('runtime budget tokens (M8 S11)', @TestRuntimeBudgetTokensExhausted);
   T.Test('runtime input queue admit/run order (M8 ①)', @TestRuntimeQueueAdmitRunOrder);

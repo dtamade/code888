@@ -256,6 +256,36 @@ function ExecApprovalPrefix(const Input: string): string;
   批准表内有效，不跨表）+ 同 vein 绑定（'exec:git push' 不覆 'exec:git pull'
   亦不覆 'exec:git'，越界即 miss，见 ExecAllowlistAlwaysBounded）。 }
 function ExecAlwaysKey(const Input: string): string;
+{ D35 高风险命令判定（纯函数；小写子串匹配，v1 模式集：rm -rf 系 / mkfs /
+  dd 落盘 / fork 炸弹 / 关机重启 / drop database / Windows 高危集）。
+  命中即须第二模型复核，且不得被 always 前缀免问（见 ExecAlwaysApplies）。 }
+function IsHighRiskCommand(const ACmd: string): Boolean;
+{ R-B34：always 前缀只覆盖非危险命令。危险命令即使有同前缀授权也必须重新
+  经确认卡（危险级隐藏 always、默认拒绝），不得静默放行。 }
+function ExecAlwaysApplies(const ACmd: string): Boolean;
+
+{ D35 高风险模式集（纯字面量单源；tools.exec 兼容别名、测试共用）。 }
+const
+  kExecRiskRmRf = 'rm -rf';
+  kExecRiskRmFr = 'rm -fr';
+  kExecRiskRmRoot = 'rm -r /';
+  kExecRiskRmRecursive = 'rm --recursive';
+  kExecRiskMkfs = 'mkfs';
+  kExecRiskDd = 'dd ';
+  kExecRiskDdOf = 'of=';
+  kExecRiskForkBomb = ':(){:|:&};:';
+  kExecRiskShutdown = 'shutdown';
+  kExecRiskPoweroff = 'poweroff';
+  kExecRiskReboot = 'reboot';
+  kExecRiskDropDb = 'drop database';
+  kExecRiskDelS = 'del /s';
+  kExecRiskDelF = 'del /f';
+  kExecRiskFormat = 'format ';
+  kExecRiskRemoveItem = 'remove-item';
+  kExecRiskInvokeExpr = 'invoke-expression';
+  kExecRiskIex = 'iex ';
+  kExecRiskRdS = 'rd /s';
+
 { F-F：从工具输入 JSON 文本取 command/cmd 字段（ToolExec 同语义：
   command 优先，cmd 回退，缺失即 ''；解析失败即 '' fail-closed）。 }
 function ExtractExecCommandLine(const AInputJson: string): string;
@@ -772,6 +802,35 @@ begin
   if P = '' then
     Exit('');
   Result := 'exec:' + LowerCase(P);
+end;
+
+{ ---- D35 高风险命令（单源；tools.exec 薄转发，TUI/runtime 共用） ---- }
+
+function IsHighRiskCommand(const ACmd: string): Boolean;
+var
+  L: string;
+begin
+  L := LowerCase(Trim(ACmd));
+  Result :=
+    (Pos(kExecRiskRmRf, L) > 0) or (Pos(kExecRiskRmFr, L) > 0) or
+    (Pos(kExecRiskRmRoot, L) > 0) or (Pos(kExecRiskRmRecursive, L) > 0) or
+    (Pos(kExecRiskMkfs, L) > 0) or
+    ((Pos(kExecRiskDd, L) > 0) and (Pos(kExecRiskDdOf, L) > 0)) or
+    (Pos(kExecRiskForkBomb, L) > 0) or
+    (Pos(kExecRiskShutdown, L) > 0) or (Pos(kExecRiskPoweroff, L) > 0) or
+    (Pos(kExecRiskReboot, L) > 0) or
+    (Pos(kExecRiskDropDb, L) > 0) or
+    { T5 Windows 高危集（fail-closed 方向：命中即复核；旧直通视为漏洞修复） }
+    (Pos(kExecRiskDelS, L) > 0) or (Pos(kExecRiskDelF, L) > 0) or
+    (Pos(kExecRiskFormat, L) > 0) or
+    (Pos(kExecRiskRemoveItem, L) > 0) or
+    (Pos(kExecRiskInvokeExpr, L) > 0) or (Pos(kExecRiskIex, L) > 0) or
+    (Pos(kExecRiskRdS, L) > 0);
+end;
+
+function ExecAlwaysApplies(const ACmd: string): Boolean;
+begin
+  Result := not IsHighRiskCommand(ACmd);
 end;
 
 { F-F：command/cmd 双键与 ToolExec 一致（exec.pas:444-452 同语义）；

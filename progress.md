@@ -16693,3 +16693,12 @@
 - **验证**：`test_editor` **119/119**（区间/重叠纯矩阵 + 命令闭环：本地行首插入 X、磁盘改 1/10 行 → 1 安全 / 1 冲突 → y 后第 10 行取磁盘、第 1 行保留 X）；`test_editor_commands` 7/7（20 项）；结构门 PASS；`check-modules` edges=3275（+1）；计数 **3931**；docs 绿。
 - **负控**：`EditorRangesTouch` 恒 False（全当安全）→ 纯矩阵+安全合并腿红；去 merge 分派 → `one safe hunk` 红；均逐字节还原绿。
 - **未做**：多文件队列（T5.3 BLOCKED）、真 diff3 拼接（需 core 反哺）、多 agent 串行。
+
+## R-B34 — 长期机制第 26 轮：always 不得覆盖危险命令 + 错误 stage 前缀单层（2026-11-13 05:00–07:20）
+
+- 来源：真 tmux 验证 R-B33「始终允许」闭环。首轮 `git config user.name tester` 选 always 保存；次轮 `git config user.name other`（同前缀异参）确实免问执行；但把次轮换成 `git config alias.zz '!rm -rf build'` 后，危险卡没有出现，命令直接进 D35 二模复核并以 `[Executing] [Executing] [Exec] denied: command reviewer unavailable` 失败——用户看不到危险提示，也没有拒绝/允许一次的选择。
+- 根因：① `runtime.turn` 前缀命中直接 `AlwaysHit := True`，不再看当前命令风险，R-B33 的危险级形态被旧 always 绕过；② `ExecApprovalPrefix` 对 `git config …` 取 `git`，一次普通 git 授权覆盖后续所有非 arity git 命令（UI scope 已如实显示 `git`，但危险命令不该被静默放行）；③ `MakeToolResultError` 无条件加 stage 前缀，工具层已产出的 `[Executing] [Exec] …` 被再包一层。
+- 修法：`IsHighRiskCommand` 实现单源下沉 `workspace.permission`（`tools.exec` 薄转发 + 常量别名），新增 `ExecAlwaysApplies = not IsHighRiskCommand`；`runtime.turn` 前缀命中改为 `AlwaysHit := (not ApproveOk) or ExecAlwaysApplies(AlwaysCmd)`（已沉淀拒绝恒优先，批准只在非危险命令上免问）；危险命令重新进 R-B33 危险卡（隐藏 always、默认拒绝）。`MakeToolResultError` 对已带 stage 前缀的消息原样保留；TUI 风险判定改用 `workspace.permission`，去掉 `tools.exec` 依赖。
+- 门测：`test_protocol` **81/0**（双前缀负控）、`test_permission` **127/0**（`ExecAlwaysApplies` 正/负腿）、`test_tools` **394/0**、`test_phase1` **237/0**（新增 `runtime always does not cover high risk`）、`test_tui_session` **253/0**、`test_layout` **15/0**、`test_loop` **136/0**；`check-modules` PASS（regen 后 edges=3274 / rows=3269）；`FULL=1 make check` RC=0。
+- 真 tmux（120×40，隔离 HOME/workspace，mock provider）：always 保存后 `git config user.name other` 免问执行；`git config alias.zz '!rm -rf build'` 重新弹 `确认 · Exec` + `危险`，仅 `拒绝 允许一次`，按 `a` 不进入 always 阶段，Esc 拒绝后 events 落 `user denied: Exec`；危险卡右选允许一次后 D35 复核器不可用，错误已是单层 `[Executing] [Exec] denied: command reviewer unavailable`。
+- 观察项：精确键缓存仍把一次批准记为会话内免问（既有 S10 合同）；危险命令是否也不缓存需权限策略裁决。`ExecApprovalPrefix` 对 `git config` 仍是 `git`，是否纳入 arity 需评估 F-F 语义。测试稳定性：高负载下 `test_phase1` 的 B62 取消测试曾现 AV/超时，空载重跑 237/0；`test_loop` 高负载下多条 provider 时序腿红，空载重跑 136/0（均为既有负载敏感测试，非本轮功能回归）。文档：`PLAN-realuse-round26.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3931→**3932**。`v0.1.0` tag 不动。

@@ -700,7 +700,12 @@ begin
         AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));
         AlwaysKey := ExecAlwaysKey(AlwaysCmd);
         if (AlwaysKey <> '') and FApproval.ApprovalHas(AlwaysKey, ApproveOk) then
-          AlwaysHit := True;
+        begin
+          { R-B34：已沉淀的拒绝恒优先；批准只在非危险命令上免问——危险命令
+            必须重新进确认卡（危险级隐藏 always、默认拒绝），不能被旧前缀
+            授权静默放行。 }
+          AlwaysHit := (not ApproveOk) or ExecAlwaysApplies(AlwaysCmd);
+        end;
       end;
       if AlwaysHit then
       begin

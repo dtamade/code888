@@ -753,7 +753,13 @@ begin
   Result.BodyKind := trbError;
   Result.Output := '';
   Result.Text := '';
-  Result.Error := ErrorStagePrefix(AStage) + ' ' + AMsg;
+  { 已有 stage 前缀的错误不再重复加壳：工具层用 MakeErrResultCtx 产出的
+    `[Executing] [Exec] …` 经 runtime 再包装时曾显示成
+    `[Executing] [Executing] [Exec] …`（R-B34 真机危险路径暴露）。 }
+  if ErrorHasStagePrefix(AMsg) then
+    Result.Error := AMsg
+  else
+    Result.Error := ErrorStagePrefix(AStage) + ' ' + AMsg;
 end;
 
 function MakeToolSpec(const AName, ADescription: string;

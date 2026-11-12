@@ -2543,7 +2543,6 @@ code888.tui.session.composer	nextpas.core.tui.cell	baseline	-
 code888.tui.session.composer	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.session.confirm.prompt	code888.protocol	baseline	-
 code888.tui.session.confirm.prompt	code888.tools.base	baseline	-
-code888.tui.session.confirm.prompt	code888.tools.exec	baseline	-
 code888.tui.session.confirm.prompt	code888.tools.fetch	baseline	-
 code888.tui.session.confirm.prompt	code888.tui.scrollback.layout	baseline	-
 code888.tui.session.confirm.prompt	code888.tui.session.confirm.types	baseline	-

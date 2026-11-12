@@ -2476,6 +2476,11 @@ begin
   CheckTrue(ApprovalStoreHas(Store, 'exec:git push', Ok) and Ok, 'push hits');
   CheckFalse(ApprovalStoreHas(Store, 'exec:git pull', Ok), 'pull misses push sediment');
   CheckFalse(ApprovalStoreHas(Store, 'exec:git', Ok), 'bare principal misses push sediment');
+  { R-B34：always 只覆盖非危险命令；同前缀的危险命令必须重新确认。 }
+  CheckTrue(ExecAlwaysApplies('git status'), 'benign covered by always');
+  CheckFalse(ExecAlwaysApplies('rm -rf build'), 'rm -rf never covered');
+  CheckFalse(ExecAlwaysApplies('git config alias.zz ''!rm -rf build'''),
+    'danger hidden in benign principal still denied');
 end;
 
 { R-B20：full-access 下 allowlist 命中的 Exec 裁决必须 Trusted=True，确认门

@@ -34,7 +34,6 @@ const
 implementation
 
 uses
-  code888.tools.exec,
   code888.workspace.permission,
   code888.tui.scrollback.layout;
 

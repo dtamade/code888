@@ -419,6 +419,13 @@ begin
   CheckTrue(Pos('[Authorizing]', R.Error) = 1, 'auth');
   R := MakeToolResultError('x', esExecuting, 'c');
   CheckTrue(Pos('[Executing]', R.Error) = 1, 'exec');
+  { R-B34：已带 stage 前缀的错误不重复加壳（危险路径曾双 [Executing]）。 }
+  R := MakeToolResultError('x', esExecuting, '[Executing] [Exec] denied: boom');
+  CheckEqual('[Executing] [Exec] denied: boom', R.Error,
+    'already-staged error kept verbatim');
+  R := MakeToolResultError('x', esExecuting, '[Authorizing] denied');
+  CheckEqual('[Authorizing] denied', R.Error,
+    'foreign stage prefix preserved');
   R.Ok := False;
   R.Error := 'plain failure';
   CheckFalse(ValidateToolResult(R, Err), 'no stage fails');
