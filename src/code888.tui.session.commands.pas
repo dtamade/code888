@@ -109,6 +109,8 @@ const
   kEditorCmdBlame = code888.tui.editor.blame.kEditorCmdBlame;
   { T7.4 L3：磁盘 vs 缓冲区 diff（复用 T7.1 审阅面板逐 hunk 采用）。 }
   kEditorCmdDiskDiff = code888.tui.editor.diskdiff.kEditorCmdDiskDiff;
+  { T7.4 L3b：安全合并（无重叠自动采用磁盘，冲突留给用户）。 }
+  kEditorCmdMergeDisk = code888.tui.editor.diskdiff.kEditorCmdMergeDisk;
   { T7.3：对问题面板当前选中的诊断请求解释 / 修复（修复 patch 经 T7.1 审阅）。 }
   kEditorCmdAiDiagExplain = code888.tui.editor.ai.context.kEditorAiDiagExplain;
   kEditorCmdAiDiagFix = code888.tui.editor.ai.context.kEditorAiDiagFix;
@@ -124,7 +126,7 @@ const
 function TuiEditorLspCommands: TuiCommandMetaArray;
 begin
   Result := nil;
-  System.SetLength(Result, 19);
+  System.SetLength(Result, 20);
   { 顺序即「输 LSP 后 Enter 的默认动作」：两个开关是其它 LSP 功能的前置
     动作，必须排在最前。R992 首版把它们排在末尾，导致用户输入文档里的
     「LSP」后按 Enter 执行的是 /editor.codeAction 而非开关（真 PTY 实测）。
@@ -205,6 +207,10 @@ begin
   Result[18].Group := sgView;
   Result[18].Icon := '⇄';
   Result[18].Desc := '冲突 diff · 磁盘 vs 缓冲区，逐 hunk 采用磁盘';
+  Result[19].Name := kEditorCmdMergeDisk;
+  Result[19].Group := sgView;
+  Result[19].Icon := '⇉';
+  Result[19].Desc := '安全合并 · 无重叠自动采用磁盘，冲突留给你';
 end;
 
 function TuiIsEditorLspCommand(const AName: string): Boolean;
@@ -227,7 +233,8 @@ begin
     (AName = kEditorCmdToggleLineNumbers) or
     (AName = kEditorCmdCycleColorColumn) or
     (AName = kEditorCmdBlame) or
-    (AName = kEditorCmdDiskDiff);
+    (AName = kEditorCmdDiskDiff) or
+    (AName = kEditorCmdMergeDisk);
 end;
 
 function TuiCommandCatalogueWithEditor(var AReg: TSlashRegistry):

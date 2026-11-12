@@ -6727,3 +6727,37 @@ buffer↔disk 方向反 → `only hunk 2 takes disk` 红；均逐字节还原绿
 
 **未做（T7.4 仍 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、
 自动化三方冲突合并策略、多 agent 同文件串行。
+
+---
+
+## 110. T7.4 L3b — 三方安全合并（无重叠自动采用，2026-11-13）
+
+**问题**：L3 的冲突 diff 默认全选，`y` 会整篇采用磁盘——本地未保存编辑会被
+静默覆盖。**不做 diff3 文本拼接**（core 无该算法且 core `main` 脏，禁止
+app 自造通用算法）：改为**保守预选**——只有「本地没动过的区域」才自动选中。
+
+**三方语义**：base = 最近一次保存/开面时的缓冲区全文（loop 记
+`FEditorBaseText`；保存成功用入队快照 `FSaveSnapshotText` 更新，外编应用/
+开面同步更新，关面清空）；ours = 当前缓冲区；theirs = 磁盘（解码归一后）。
+`base→ours` 的 Myers 编辑脚本给出本地改动区间（1-based；删除记边界；
+同位置删除+插入合并为一个区间）。
+
+**纯判据** `editor.diskdiff`：
+- `EditorLocalChangeRanges(ABaseText, ACurrentText)`：本地改动区间数组。
+- `EditorRangesTouch(ARanges, AOldStart, AOldCount)`：incoming hunk 的
+  缓冲区旧区间是否与本地改动相交；纯插入按插入点前后各 1 行保守判。
+
+**命令**：第 20 项 `/editor.mergeDisk` → 同 L3 的读取/解码/补丁流程 →
+逐个 hunk 预选：无重叠 `SetAccepted(True)`，重叠留空；hint 显示
+`N 安全 / M 冲突`。`y` 只应用安全项，冲突保留本地编辑；用户可空格逐个
+切换后 `y`。base 未知（空）→ 全部留空（不允许静默覆盖）。
+
+**证据**：`test_editor` **119/119**（区间/重叠纯矩阵 + 命令闭环：本地行首
+插入 X、磁盘改第 1/10 行 → `1 安全 / 1 冲突` → `y` 后第 10 行取磁盘、
+第 1 行保留 X）；`test_editor_commands` **7/7**（20 项）；结构门 PASS；
+`check-modules` edges=3275（本刀 +1：`diskdiff→core.diff.base`）；计数
+**3931**。**负控 2 组**：`EditorRangesTouch` 恒 False（全当安全）→ 纯矩阵
+与安全合并腿红；去 merge 命令分派 → `one safe hunk` 红；均逐字节还原绿。
+
+**未做（T7.4 仍 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、真正的
+diff3 文本拼接（需 core 反哺）、多 agent 同文件串行。

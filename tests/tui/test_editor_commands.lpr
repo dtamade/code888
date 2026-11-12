@@ -35,7 +35,7 @@ var
   LI: Integer;
 begin
   C := TuiEditorLspCommands;
-  CheckEqual(19, System.Length(C), '19 editor commands (+4 look +aiPatch +2 diag +blame +diskDiff)');
+  CheckEqual(20, System.Length(C), '20 editor commands (+4 look +aiPatch +2 diag +blame +diskDiff +mergeDisk)');
   for LI := 0 to System.Length(C) - 1 do
   begin
     CheckTrue(System.Length(C[LI].Name) > 0, 'name present');
@@ -148,12 +148,12 @@ begin
   E := TuiEditorLspCommands;
   { 重复注册必须被 SlashRegister 拒绝（守门，不产生重复目录项）。 }
   CheckFalse(SlashRegister(R, E[0]), 'duplicate registration refused');
-  CheckEqual(25 + 19, System.Length(C), 'catalogue = 25 builtin + 19 editor');
+  CheckEqual(25 + 20, System.Length(C), 'catalogue = 25 builtin + 20 editor');
   LFound := 0;
   for LI := 0 to System.Length(C) - 1 do
     if TuiIsEditorLspCommand(C[LI].Name) then
       Inc(LFound);
-  CheckEqual(19, LFound, 'exactly 19 editor commands in one catalogue');
+  CheckEqual(20, LFound, 'exactly 20 editor commands in one catalogue');
   { 既有内置命令仍在（目录不是被替换，是追加）。 }
   CheckTrue(SlashLookup(R, '/quit') >= 0, 'builtin /quit still present');
 end;
@@ -170,12 +170,12 @@ begin
   R := SlashRegistryInit;
   C := TuiCommandCatalogueWithEditor(R);
   Idx := TuiCommandFiltered(C, 'editor');
-  CheckTrue(System.Length(Idx) >= 19, 'filter "editor" finds all 19');
+  CheckTrue(System.Length(Idx) >= 20, 'filter "editor" finds all 20');
   LFound := 0;
   for LI := 0 to System.Length(Idx) - 1 do
     if TuiIsEditorLspCommand(C[Idx[LI]].Name) then
       Inc(LFound);
-  CheckEqual(19, LFound, 'all 19 present in filtered view');
+  CheckEqual(20, LFound, 'all 20 present in filtered view');
   { 真 PTY 实测回归：输「LSP」后默认选中第 0 项，按 Enter 必须执行
     **LSP 开关**而不是 codeAction。目录序 = 默认动作，钉死这个不变量。 }
   Idx := TuiCommandFiltered(C, 'LSP');

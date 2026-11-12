@@ -140,6 +140,11 @@ type
     FBlameCachePath: string;
     FBlameCacheLine: Integer;
     FBlameCacheInfo: TGitBlameLineInfo;
+    { T7.4 L3b：三方安全合并的 base = 最近一次保存/开面时的缓冲区文本；
+      用来判定 incoming hunk 是否与本地未保存编辑重叠。保存快照在入队时
+      抓取（异步保存期间用户可继续编辑）。 }
+    FEditorBaseText: string;
+    FSaveSnapshotText: string;
     { T2 resize 记因：最近一次 UpdateViewport 异常的原因与尺寸
       （自愈语义不变：仍 RequestRedraw，下帧 render 按不等处理自愈）。 }
     FResizeNote: TLoopResizeNote;
@@ -220,8 +225,10 @@ type
     { T7.4 L2：blame 结果交付（异步；完成即经 SetCopyHint 回显并写缓存）。 }
     function PumpBlame: Boolean;
     procedure EditorBlameRequest;
-    { T7.4 L3：磁盘 vs 缓冲区 diff → 复用 T7.1 审阅面板逐 hunk 采用。 }
-    procedure EditorDiskDiffOpen;
+    { T7.4 L3：磁盘 vs 缓冲区 diff → 复用 T7.1 审阅面板逐 hunk 采用。
+      AAutoSafe=True（L3b 安全合并）按 base→buffer 本地改动预选：无重叠
+      hunk 自动选中，冲突留空。 }
+    procedure EditorDiskDiffOpen(AAutoSafe: Boolean);
     { E3-T7 指纹面：注册/换绑观察 + 基线采集（同路径只重锚基线，不抖
       watcher）；注册失败按「无观察」继续（节流 stat 是兜底腿）。 }
     procedure WatchArm(const APath: string);
@@ -1198,7 +1205,11 @@ begin
     FSession.EditorSaveFinished(LOk, LNote);
     { T8.2 L2：保存成功即删 swap（未保存编辑已落盘，恢复记录不该残留）。 }
     if LOk then
+    begin
+      FEditorBaseText := FSaveSnapshotText;   { T7.4 L3b：已落盘 = 新 base }
+      FSaveSnapshotText := '';
       EditorRecoverySaved;
+    end;
     if LOk then
     begin
       FWatchBaseValid := False;          { 自写落盘：下个 stat 拍静默重锚 }
@@ -1275,10 +1286,12 @@ begin
   FSession.SetCopyHint('blame: 计算中…');
 end;
 
-procedure TuiAppLoop.EditorDiskDiffOpen;
+procedure TuiAppLoop.EditorDiskDiffOpen(AAutoSafe: Boolean);
 var
   LEd: TEditorFile;
   LPath, LDiskText, LDecoded, LPatch: string;
+  LRanges: TEditorLineRangeArray;
+  LHunk, LSafe: Integer;
   LShape: TFileShape;
   LDecodeOk: Boolean;
   LStatus: TuiFileReadStatus;
@@ -1347,6 +1360,33 @@ begin
     FSession.SetCopyHint('冲突 diff 未打开 · ' + FAiReview.Reason);
     Exit;
   end;
+  if AAutoSafe then
+  begin
+    { T7.4 L3b：base→buffer 本地改动区间；与 incoming hunk 的缓冲区旧区间
+      相交 = 冲突（留空），否则自动选中。base 未知（空）→ 全部留空。 }
+    LHunk := FAiReview.HunkCount;
+    LSafe := 0;
+    if FEditorBaseText <> '' then
+      LRanges := EditorLocalChangeRanges(FEditorBaseText, LEd.EditorContent)
+    else
+      LRanges := nil;
+    for LHunk := 0 to FAiReview.HunkCount - 1 do
+    begin
+      if (FEditorBaseText <> '') and
+        (not EditorRangesTouch(LRanges, FAiReview.HunkOldStart(LHunk),
+          FAiReview.HunkOldCount(LHunk))) then
+      begin
+        FAiReview.SetAccepted(LHunk, True);
+        Inc(LSafe);
+      end
+      else
+        FAiReview.SetAccepted(LHunk, False);
+    end;
+    FSession.SetCopyHint('安全合并已打开 · ' + IntToStr(LSafe) + ' 安全 / ' +
+      IntToStr(FAiReview.HunkCount - LSafe) +
+      ' 冲突（空格切换 / y 应用安全项 / n 拒绝 / Esc 中止）');
+    Exit;
+  end;
   FSession.SetCopyHint('冲突 diff 已打开 · ' + IntToStr(FAiReview.HunkCount) +
     ' hunk（空格切换 / y 采用磁盘 / n 拒绝 / Esc 中止）');
 end;
@@ -1398,6 +1438,7 @@ begin
   begin
     if FWatchPath <> '' then
       WatchRelease;                      { 关页：注销（幂等），零 IO 早退 }
+    FEditorBaseText := '';               { T7.4 L3b：关面清合并 base }
     Exit;
   end;
   LPath := FSession.EditorPathText;
@@ -2637,7 +2678,9 @@ begin
         else if E.Payload = kEditorCmdBlame then
           EditorBlameRequest
         else if E.Payload = kEditorCmdDiskDiff then
-          EditorDiskDiffOpen
+          EditorDiskDiffOpen(False)
+        else if E.Payload = kEditorCmdMergeDisk then
+          EditorDiskDiffOpen(True)
         else if E.Payload = kEditorAiDiagExplain then
           EditorAiDiag(False)
         else if E.Payload = kEditorAiDiagFix then
@@ -3064,6 +3107,7 @@ begin
             单源（未知语言 → ''，LSP 仍按 URI 工作）。 }
           FSession.EditorSetDiagnosticUri(LspPathToUri(E.Payload));
           RefreshEditorGitMarks(E.Payload);   { T7.4 L1：开面即取 HEAD 差异 }
+          FEditorBaseText := FSession.EditorContentText;   { T7.4 L3b：合并 base }
           { T6.2 L4：按扩展名 lazy 决议/起 server。构造期注入的是静态空端口
             快照；EnsureAndPort 成功后把**新 bridge 端口**换进来，否则
             DidOpen 会打到空端口、进程永不启动（§93 拒绝的「runtime 桩」）。
@@ -3103,6 +3147,7 @@ begin
           OnTick 的 PumpEditorSave 交付；起存失败按「执行未发生」回灌（不静默，
           §E1.5 装配表）。 }
         LEditNote := '';
+        FSaveSnapshotText := LEditText;   { T7.4 L3b：保存成功后的合并 base }
         if not FSaveJob.Start(LEditPath, LEditText, FRun, LEditNote) then
           FSession.EditorSaveFinished(False, LEditNote);
       end;
@@ -3129,7 +3174,10 @@ begin
         FSession.EditorExternalResult(LEditOk, LEditNew, LEditExit,
           LEditStale, LEditOver, LEditBad, LEditNote);
         if LEditOk then
+        begin
           RefreshEditorGitMarks(LEditPath);   { T7.4 L1：外编后重取差异 }
+          FEditorBaseText := FSession.EditorContentText;   { L3b：新 base }
+        end;
       end;
     else Exit;
   end;

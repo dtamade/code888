@@ -1817,6 +1817,7 @@ code888.tui.editor.diagnostics	nextpas.core.text.buffer	baseline	-
 code888.tui.editor.diagnostics	nextpas.core.text.conv	baseline	-
 code888.tui.editor.diskdiff	nextpas.core.base	baseline	-
 code888.tui.editor.diskdiff	nextpas.core.diff	baseline	-
+code888.tui.editor.diskdiff	nextpas.core.diff.base	baseline	-
 code888.tui.editor.diskdiff	nextpas.core.path	baseline	-
 code888.tui.editor.doc	code888.shared.text	baseline	-
 code888.tui.editor.doc	code888.tui.editor.encoding	baseline	-

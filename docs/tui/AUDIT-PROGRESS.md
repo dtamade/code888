@@ -1023,3 +1023,25 @@ Esc 中止；应用后缓冲区 dirty，保存按原文件形状回写。无差�
 （disk→buffer）→ `only hunk 2 takes disk` 红；均逐字节还原绿。
 
 **仍未做**：多文件队列（T5.3 BLOCKED）、自动化三方合并策略、多 agent 串行。
+
+---
+
+## T7.4 L3b：三方安全合并（2026-11-13）
+
+**动机**：L3 默认全选，`y` 会整篇覆盖本地未保存编辑。**不做 diff3**
+（core 无该算法、core main 脏不能反哺）：用 `base→buffer` 本地改动区间做
+保守预选，只有无重叠的 incoming hunk 自动选中。
+
+**实现**：loop 记 base（开面/保存成功/外编应用更新，关面清空）；纯叶
+`EditorLocalChangeRanges` + `EditorRangesTouch`（Myers 编辑脚本 → 1-based
+区间/边界；同位置删除+插入合并）；`/editor.mergeDisk`（20 项）逐个
+`SetAccepted`；hint `N 安全 / M 冲突`；base 未知全留空。
+
+**证据**：`test_editor` 119/119（纯矩阵 + 命令闭环：本地行首插入 X、磁盘改
+1/10 行 → 1 安全 / 1 冲突 → y 后第 10 行取磁盘、第 1 行保留 X）；
+`test_editor_commands` 7/7（20 项）；结构门 PASS；edges=3275；计数 3931。
+**负控**：`EditorRangesTouch` 恒 False → 2 腿红；去分派 → 安全合并腿红；
+均逐字节还原绿。
+
+**未做**：多文件队列（T5.3 BLOCKED）、真 diff3 拼接（需 core 反哺）、
+多 agent 串行。

@@ -2974,6 +2974,92 @@ begin
   end;
 end;
 
+{ T7.4 L3b：安全合并的本地改动区间/重叠纯矩阵 + 命令闭环（自动采用安全项）。 }
+procedure TestDiskMergeRangesT74;
+var
+  R: TEditorLineRangeArray;
+begin
+  R := EditorLocalChangeRanges('a'#10'b'#10'c'#10, 'a'#10'B'#10'c'#10);
+  CheckEqual(1, Length(R), 'one modified line');
+  CheckEqual(2, R[0].Start, 'modified line start');
+  CheckEqual(1, R[0].Count, 'modified line count');
+  R := EditorLocalChangeRanges('a'#10'b'#10'c'#10, 'a'#10'c'#10);
+  CheckEqual(1, Length(R), 'one deletion');
+  CheckEqual(2, R[0].Start, 'deletion boundary');
+  CheckEqual(0, R[0].Count, 'deletion is boundary');
+  R := EditorLocalChangeRanges('a'#10'b'#10, 'a'#10'X'#10'b'#10);
+  CheckEqual(1, Length(R), 'one insertion');
+  CheckEqual(2, R[0].Start, 'insertion at line 2');
+  CheckEqual(0, Length(EditorLocalChangeRanges('a'#10, 'a'#10)),
+    'identical yields no ranges');
+  System.SetLength(R, 1);
+  R[0].Start := 3;
+  R[0].Count := 1;
+  CheckTrue(EditorRangesTouch(R, 3, 1), 'overlap detected');
+  CheckFalse(EditorRangesTouch(R, 5, 1), 'no overlap');
+  CheckTrue(EditorRangesTouch(R, 3, 0), 'insert at local change');
+  CheckFalse(EditorRangesTouch(R, 10, 0), 'insert far from change');
+  System.SetLength(R, 1);
+  R[0].Start := 3;
+  R[0].Count := 0;
+  CheckTrue(EditorRangesTouch(R, 3, 2), 'boundary inside range');
+  CheckFalse(EditorRangesTouch(R, 6, 2), 'boundary outside range');
+end;
+
+procedure TestLoopDiskMergeSafeT74;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TEditorLoopCracker;
+  E: TTuiEffect;
+  LPath, LBuffer, LDisk: string;
+begin
+  LBuffer := 'l1'#10'l2'#10'l3'#10'l4'#10'l5'#10'l6'#10'l7'#10'l8'#10'l9'#10'l10'#10;
+  LDisk := 'L1'#10'l2'#10'l3'#10'l4'#10'l5'#10'l6'#10'l7'#10'l8'#10'l9'#10'L10'#10;
+  LPath := PathJoin2(GetTempDir, 'code888_t74_merge3.pas');
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  Fake.FakeReadText := LBuffer;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'tree QI');
+  Lp := TEditorLoopCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil; SnapIf := nil; FoldIf := nil; WorkIf := nil; TreeIf := nil;
+  try
+    E.Kind := efFileOpen;
+    E.Payload := LPath;
+    CheckTrue(Lp.FireEffectForTest(E), 'open dispatches');
+    { 本地未保存编辑：在行首插入 X（第 1 行变成 Xl1） }
+    Lp.FireEvent(KeyCharEvent(Ord('X'), []));
+    CheckTrue(Pos('Xl1', Sess.EditorContentText) = 1, 'local edit landed');
+    Fake.FakeReadText := LDisk;
+    E.Kind := efEditorLspCommand;
+    E.Payload := kEditorCmdMergeDisk;
+    CheckTrue(Lp.FireEffectForTest(E), 'merge dispatches');
+    CheckTrue(Pos('1 安全', Sess.CopyHint) > 0, 'one safe hunk');
+    CheckTrue(Pos('1 冲突', Sess.CopyHint) > 0, 'one conflicting hunk');
+    { y 只应用安全项：第 10 行取磁盘，第 1 行保留本地编辑 }
+    Lp.FireEvent(KeyCharEvent(Ord('y'), []));
+    CheckTrue(Pos('Xl1', Sess.EditorContentText) = 1, 'conflict keeps local edit');
+    CheckTrue(Pos('L10', Sess.EditorContentText) > 0, 'safe hunk takes disk');
+    CheckTrue(Pos('L1'#10, Sess.EditorContentText) = 0, 'conflict not overwritten');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
 procedure TestLoopEditorRealDiskSave;
 var
   Sess: TuiSession;
@@ -8883,6 +8969,8 @@ begin
   T.Test('blame command loop (T7.4 L2)', @TestLoopBlameCommandT74);
   T.Test('disk diff patch (T7.4 L3)', @TestDiskDiffPatchT74);
   T.Test('disk diff command loop (T7.4 L3)', @TestLoopDiskDiffConflictT74);
+  T.Test('disk merge ranges (T7.4 L3b)', @TestDiskMergeRangesT74);
+  T.Test('disk merge safe loop (T7.4 L3b)', @TestLoopDiskMergeSafeT74);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find span new hit from insert (audit L2#22)', @TestFindSpanNewHitFromInsert);

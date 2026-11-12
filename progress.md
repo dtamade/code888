@@ -16683,3 +16683,13 @@
 - **验证**：`test_editor` **117/117**（纯矩阵 + 两 hunk 逐段合并闭环：反选 hunk1 → 只采用 hunk2；再跑剩 1 hunk；全接受等于磁盘；一致提示）；命令 **7/7**（19 项）；结构门 PASS；`check-modules` edges=3252；计数 **3927**；docs 绿。
 - **负控**：去命令分派 → `hint reports open` 红；方向反（disk→buffer）→ `only hunk 2 takes disk` 红；均逐字节还原绿。
 - **未做**：多文件队列（T5.3 BLOCKED）、自动化三方合并策略、多 agent 串行。
+
+## R12 — 2026-11-13 05:20–06:05：T7.4 L3b 三方安全合并（无重叠自动采用）
+
+- **动机**：L3 默认全选，`y` 会整篇覆盖本地未保存编辑；**不做 diff3**（core 无该算法、core main 脏不能反哺），改用保守预选。
+- **base**：loop 记最近保存/开面的缓冲区全文（保存成功用入队快照、外编应用/开面同步、关面清空）。
+- **纯判据**：`EditorLocalChangeRanges`（base→buffer Myers → 1-based 区间/边界，同位置删+插合并）+ `EditorRangesTouch`（incoming hunk 旧区间与本地改动是否相交；纯插入前后各 1 行保守）。
+- **命令**：第 20 项 `/editor.mergeDisk` → 逐个 hunk `SetAccepted`：无重叠自动选中、冲突留空；hint `N 安全 / M 冲突`；`y` 只应用安全项；base 未知全留空。
+- **验证**：`test_editor` **119/119**（区间/重叠纯矩阵 + 命令闭环：本地行首插入 X、磁盘改 1/10 行 → 1 安全 / 1 冲突 → y 后第 10 行取磁盘、第 1 行保留 X）；`test_editor_commands` 7/7（20 项）；结构门 PASS；`check-modules` edges=3275（+1）；计数 **3931**；docs 绿。
+- **负控**：`EditorRangesTouch` 恒 False（全当安全）→ 纯矩阵+安全合并腿红；去 merge 分派 → `one safe hunk` 红；均逐字节还原绿。
+- **未做**：多文件队列（T5.3 BLOCKED）、真 diff3 拼接（需 core 反哺）、多 agent 串行。

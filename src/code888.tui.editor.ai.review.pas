@@ -76,6 +76,11 @@ type
     function NewText: string;
     function AppliedCount: Integer;
     function HunkCount: Integer;
+    { T7.4 L3b：安全合并按 hunk 的缓冲区旧区间做冲突预选。
+      越界返回 0 / 忽略（fail-soft）。 }
+    function HunkOldStart(AIndex: Integer): Integer;
+    function HunkOldCount(AIndex: Integer): Integer;
+    procedure SetAccepted(AIndex: Integer; AValue: Boolean);
     function Rows: TStringArray;       { 复用 ReviewRenderRows（含 > [x]/[ ] 标） }
     function CursorRow: Integer;       { 复用 ReviewCursorRow（展平行下标） }
     function Title: string;
@@ -235,6 +240,29 @@ end;
 function TEditorAiReviewCtl.HunkCount: Integer;
 begin
   Result := FProposal.Count;
+end;
+
+function TEditorAiReviewCtl.HunkOldStart(AIndex: Integer): Integer;
+begin
+  if (AIndex < 0) or (AIndex >= FProposal.Count) then
+    Exit(0);
+  Result := FProposal.Hunks[AIndex].OldStart;
+end;
+
+function TEditorAiReviewCtl.HunkOldCount(AIndex: Integer): Integer;
+begin
+  if (AIndex < 0) or (AIndex >= FProposal.Count) then
+    Exit(0);
+  Result := FProposal.Hunks[AIndex].OldCount;
+end;
+
+procedure TEditorAiReviewCtl.SetAccepted(AIndex: Integer; AValue: Boolean);
+begin
+  if (AIndex < 0) or (AIndex >= FProposal.Count) then
+    Exit;
+  if AIndex >= System.Length(FState.Accepted) then
+    Exit;
+  FState.Accepted[AIndex] := AValue;
 end;
 
 function TEditorAiReviewCtl.Rows: TStringArray;
