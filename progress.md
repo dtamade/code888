@@ -16604,3 +16604,18 @@
 - 证据（真 tmux 120×40）：未配置 + ReadFile → 确认盒 `确认 · ReadFile` / `[y]批准 [a]总是允许 [n]拒绝(附理由)` / footer 单份；`y` 后 `Read seed.txt · 1 lines` + `seed-content` + 最终回答。未配置 + WriteFile → 拒绝 `not trusted`（修前 `profile read-only`），文件不存在。修前盒 8 行/提示 2 次；修后 7 行/1 次。
 - 文档：`PLAN-realuse-round22.md`、ROADMAP §0、`docs/testing.md` GEN 3916→3917。观察项：未配置写/执行是整类拒绝非逐次确认（§4.7 旧语义，0.2.0 收紧后再对齐文案）；下一刀候选可信档 WriteFile 成功路径或 Exec 风险门确认。`v0.1.0` tag 不动。
 - 门：`FULL=1 make check` RC=0；`FULL=1 make tui-load-gate` PASS（empty/12/63k；63k 首帧 9.7ms / load 28.9ms / echo 2.7ms）。临时真 LLM HOME/workspace（含 key 副本）与 tmux 会话已清理。
+
+## R6 — 2026-11-12 21:10–21:35：全量套件复核，修 test_team 陈旧腿（R-B20 语义变更未同步）
+
+- **来源**：收尾跑全量套件时 `test-runtime` 确定性红（`test_team` 39/1，3 跑全红）：`run confirm fail-closed → denial recorded in context`。
+- **根因（非本刀引入）**：R-B20 `538db8e7` 让 **Trusted 档案豁免工具 capability 确认**（契约 §4.7），但 `test_team.lpr:TestRunConfirmFailClosed` 仍在 `TFakeSubHost.DecisionContext` 硬编码 `Trusted=True` 的假面上钉「无确认通道 → fail-closed」。Trusted 豁免后工具直接放行 → 不再写 `kTeamConfirmUnavailable` → 断言红。R-B20 当时只补了 `test_steer`/`test_permission`，漏改这条 team 腿。
+- **修法（保语义、不删测）**：`subagent_fake.inc` 增 `Trusted: Boolean`（默认 True，零行为差），`DecisionContext` 用它；`TestRunConfirmFailClosed` 显式 `H.Trusted := False`，恢复钉「**非 Trusted** 的无确认通道 fail-closed」真实路径。
+- **证据**：`test_team` **40/40**（修前 39/1 确定性红）；`make test-runtime` 全 12 二进制 **rc=0**；全量套件复核：protocol 81、session 254（隔离跑，套件内 600s 超时为负载）、provider 249+5、permission 127、git 40、workspace 60、worktree 56、tools 7、hooks 48、config 72、server 10、phase1 236（隔离跑）、version 21、promptlib 6、worktree-util 5、worktree-store 28、review 11、examples PASS、tui 47 套件，全 0 失败。
+- **结论**：main 的 `FULL=1 make test` 恢复全绿路径；超时的 session/phase1 均隔离复跑全绿（共享机 load 25–33，阈值未动）。
+
+## R7 — 2026-11-12 21:40–22:00：check-editor 聚合 12→13 门（空 HOME 启动入聚合）
+
+- **来源**：R-B27b 的 P0（全新机器无 config → `TConfig(nil)` 解引用）此前无聚合门覆盖：`check-tui-pty-fast` 跑 `editor_probe` 非 `tui` 应用、`tui-load-gate` 是 bench 时序门不进 `test-full-inner`；唯一覆盖真实 `code888 tui` 空 HOME 启动的 `check-recovery-ui` 没被任何聚合门引用。
+- **改法**：`check-recovery-ui` 加入 `make check-editor` 依赖链（12→13 门），聚合行注明 `incl. empty-HOME TUI startup via recovery-ui`；不新建第二套启动探针。
+- **证据**：`make check-editor` rc=0 / 13 门 PASS（日志 `STARTUP_HINT_VISIBLE=True`、`RECOVERY_UI_E2E=True`）。
+- **负控（复现历史 P0）**：临时 `if ACfgObj <> nil then` → `if True then`，重建 code888 → `check-recovery-ui` rc=2、`STARTUP_HINT_VISIBLE=False`、`RECOVERY_UI_E2E=False`；逐字节还原 + 重建 → rc=0、八项全 True。
