@@ -1474,10 +1474,11 @@ begin
           { R923：能到达此分支说明外层 `not FCfg.Has(key)` 未命中，即键上
             挂的是**标量值**——合法数组被 core 扁平为 `key.0` 下标键，
             `Has(key)` 为 False，已按 C19 语义在「缺失」段放过（含显式
-            空数组 / 缺席）。标量配到数组键是 fail-open（7 个安全键：
-            exec_allowlist / net_allowed_domains / trusted_sources /
-            sandbox_writable / project_roots / provider.fallback /
-            status_line_items），必须与 cvInt/cvBool/cvFloat 同口径报
+            空数组 / 缺席）。标量配到数组键是 fail-open（8 个安全键：
+            exec_allowlist / write_allowlist / net_allowed_domains /
+            trusted_sources / sandbox_writable / project_roots /
+            provider.fallback / status_line_items），必须与
+            cvInt/cvBool/cvFloat 同口径报
             expected array。保留 Has 判定作防御：若外层将来改用
             KeyPresent（含数组前缀扫）也不误伤合法数组。 }
           if FCfg.Has(ASchema[I].Key) then

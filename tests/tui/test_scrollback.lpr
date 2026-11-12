@@ -1641,6 +1641,14 @@ begin
   CheckTrue(Pos('confirmation', S) > 0, 'user denied -> confirmation: ' + S);
   CheckTrue(Pos('permission.profile', S) = 0,
     'user denied NOT profile: ' + S);
+  { 6) R-B32：workspace 写白名单拒绝 → 指 tools.write_allowlist，
+    不能让用户改用 full-access 绕过自己的收窄。 }
+  S := TuiToolFailureActionOf(
+    '[Authorizing] PermissionDenied tool=WriteFile class=Write: ' +
+    'path outside write_allowlist: blocked/bad.txt');
+  CheckTrue(Pos('write_allowlist', S) > 0, 'allowlist -> write_allowlist: ' + S);
+  CheckTrue(Pos('permission.profile', S) = 0,
+    'write allowlist NOT profile: ' + S);
 end;
 
 { R-B29：thinking 预览首行 '··· ' 前缀（4 显示列）必须从首段换行预算

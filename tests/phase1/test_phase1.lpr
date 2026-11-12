@@ -1159,12 +1159,18 @@ begin
   MkdirAll(PathDir(CfgPath), PermDirDefault);
   WriteFileText(CfgPath,
     '[tools]' + #10 +
-    'exec_allowlist = ["git"]' + #10, PermDefault);
+    'exec_allowlist = ["git"]' + #10 +
+    'write_allowlist = ["allowed"]' + #10, PermDefault);
   Cfg := TConfig.Create(CfgPath);
   try
     C := code888.runtime.env.BuildDefaultPermissionContext(ppUnspecified, Cfg);
     CheckEqual(Int64(1), Int64(Length(C.ExecAllowlist)), 'allowlist from config');
     CheckEqual('git', C.ExecAllowlist[0], 'allowlist value');
+    { R-B32：workspace 写白名单必须从 config 注入（此前字段从未接线，
+      用户配 tools.write_allowlist 被静默忽略）。 }
+    CheckEqual(Int64(1), Int64(Length(C.WriteAllowlist)),
+      'write allowlist from config');
+    CheckEqual('allowed', C.WriteAllowlist[0], 'write allowlist value');
   finally
     Cfg.Free;
   end;
@@ -3699,7 +3705,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(84, Length(S), 'schema 84 keys (39 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
+  CheckEqual(85, Length(S), 'schema 85 keys (39 + write_allowlist1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3714,7 +3720,7 @@ begin
       Inc(AllowedCount);
     end;
   CheckEqual(7, ClosedCount, 'seven closed keys');
-  CheckEqual(77, AllowedCount, 'seventy-seven allowed keys (41 + T-25 34 + T4.5 2)');
+  CheckEqual(78, AllowedCount, 'seventy-eight allowed keys (42 + T-25 34 + T4.5 2)');
 end;
 
 { === L6 codeServer888：七键 schema 面（存在性 + 钳制 + 枚举 + 计数 46） ===
@@ -3737,7 +3743,9 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(84, Length(S), 'schema 84 keys (F-B oom1 + T-25 34 + T4.5 2)');
+  CheckEqual(85, Length(S), 'schema 85 keys (write_allowlist1 + F-B oom1 + T-25 34 + T4.5 2)');
+  CheckTrue(FindRule('tools.write_allowlist').Kind = cvStrArray,
+    'write_allowlist str array');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');
   CheckEqual(4, Length(FindRule('hub.transport').Enum), 'transport enum four');
   CheckEqual('auto', FindRule('hub.transport').Enum[0], 'transport default first');

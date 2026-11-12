@@ -103,7 +103,7 @@ begin
   { C6键收敛：补四缺 tools.review_high_risk(cvBool)/
     agent.budget_warn_threshold(cvInt Min0)/
     runtime.doom_loop_threshold(cvInt Min0)/share(cvStr)；
-    D9核定：既有键表 48 键（39 + L6 七键：hub.enabled/hub.url/hub.transport/
+    D9核定：既有键表 49 键（40 + L6 七键：hub.enabled/hub.url/hub.transport/
     hub.heartbeat_s/hub.backoff_s/tools.exec_mem_limit_mb/
     tools.exec_cpu_limit_s + E-series CPU 配额 tools.exec_cpu_quota_pct
     + F-B 子进程 OOM 分数 tools.exec_oom_score_adj；
@@ -121,7 +121,8 @@ begin
     'provider.hedge_delay_ms', 'model.small_provider',
     'permission.profile', 'tools.exec_timeout_ms',
     'tools.fetch_timeout_ms', 'tools.fetch_max_bytes',
-    'tools.exec_allowlist', 'tools.net_allowed_domains',
+    'tools.exec_allowlist', 'tools.write_allowlist',
+    'tools.net_allowed_domains',
     'tools.sandbox', 'tools.sandbox_writable',
     'hooks.tool_gate', 'hooks.trusted_sources',
     'render_mermaid', 'status_line', 'status_line_items',
@@ -204,6 +205,7 @@ begin
       R.Max := 1048576;
     end
     else if (Keys[I] = 'tools.exec_allowlist') or
+            (Keys[I] = 'tools.write_allowlist') or
             (Keys[I] = 'tools.net_allowed_domains') or
             (Keys[I] = 'session.project_roots') then
     begin

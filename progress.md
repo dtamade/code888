@@ -16644,3 +16644,12 @@
 - **负控 3 组**：DiffWorkdir 忽略 unified → `new-side start expected 2 actual 1`；loop 去掉开面刷新 → `open pushes real git marks expected 1 actual 0`；DecToChars 下限 3→2 → 宽度/鼠标列 9 腿红。均逐字节还原绿；另补诊断优先断言并以「禁用诊断分支」负控（111/2 红）钉住。
 - **性能实测**：`OpenRepository+DiffWorkdir` 20 次 75ms（avg 3ms）→ gutter 同步取数可接受；`Blame` 3k 行 2.4s / 6k 行 0.96s → 当前行 blame 必须异步+缓存，故不硬做同步版。
 - **实现中发现**：`runtimeport` 接口段把新函数插在 `const` 块之间会触发 FPC `Unexpected end of file`（声明块位置敏感），已移到接口末尾；另把 `DiffWorkingTree` 命名改成 `DiffWorkdir`（`GIT-OLD-API` 门禁禁止旧口调用）。
+
+## R-B32 — 长期机制第 24 轮：workspace 写白名单接线 + 相对路径绕过
+
+- 来源：真 provider + 真 tmux（`permission.profile=workspace`、`tools.write_allowlist=["allowed"]`）让模型写 `allowed/ok.txt` 与 `blocked/bad.txt`，**两个都落盘**（契约 §4.7 白名单完全失效）。
+- 根因：① `tools.write_allowlist` 从未接线（CLI schema 键表无此键、`BuildDefaultPermissionContext` 不填 `WriteAllowlist`）；② `StrategyWrite` 把相对 P 直接传给 `CheckPath(WriteAllowRoot(entry, root), P)`，`CheckPath` 对相对 P 会拼到 allowRoot 后 → `/ws/allowed/blocked/bad.txt` 恒命中第一条白名单。
+- 修法：`cli.support` 键表 + `cvStrArray` schema（84→85 键）；`runtime.env.BuildDefaultPermissionContext` 注入 `WriteAllowlist`；`StrategyWrite` 先把相对目标解析到逻辑根（PAbs），根/受保护/白名单全用 PAbs；`TuiToolFailureActionOf` 增 `outside write_allowlist` 分支（指 `tools.write_allowlist`，不指 full-access）。文档 7→8 个安全数组键 + tools/workspace CONTRACT 键名。
+- 门测：`test_config` **72/0**、`test_phase1` **236/0**（一次 900s 超时后 1800s 重跑绿）、`test_permission` **127/0**（新增 `relative call outside allowlist denied`）、`test_tools` **394/0**、`test_scrollback` **50/0**；`make test-tui` RC=0、`FULL=1 make check` RC=0、`tui-load-gate` PASS（63k 9.9/30.0ms）。
+- 证据：权限层探针修前 `bad allowed=TRUE` → 修后 `FALSE reason=path outside write_allowlist`；真 TUI `allowed/ok.txt`=INSIDE、`blocked/bad.txt` 不存在；拒绝块/状态行 `action: write inside tools.write_allowlist or add the path to it in config`。修前真 TUI 两文件都落盘。
+- 观察项：项目层 denylist 不含 `tools.write_allowlist`/`tools.exec_allowlist`，低信任项目层可放宽用户收窄，待权限策略裁决。文档：`PLAN-realuse-round24.md`、ROADMAP §0；GEN 仍 3917（只加断言未加测试）。`v0.1.0` tag 不动。

@@ -1441,7 +1441,7 @@ end;
 
 function StrategyWrite(const Spec: TToolSpec; const Ctx: TPermissionContext): TPermissionDecision;
 var
-  P: string;
+  P, PAbs: string;
   I: Integer;
 begin
   if not Ctx.Trusted then
@@ -1450,15 +1450,22 @@ begin
     Exit;
   end;
   P := PathCandidate(Spec, Ctx);
+  { R-B32：先把相对目标解析到逻辑根，再做白名单前缀判定。
+    旧实现对相对 P 直接 CheckPath(allowRoot, P)，CheckPath 会把 P 再
+    拼到 allowRoot 后面 → '/ws/allowed/blocked/bad.txt' 恒命中第一条
+    白名单，相对路径写入完全绕过收窄（真 LLM 实测 blocked/bad.txt 落盘）。 }
+  PAbs := P;
+  if (P <> '') and (Ctx.LogicalRoot <> '') and not PathIsAbsolute(P) then
+    PAbs := PathNormalize(PathJoin(PathNormalize(Ctx.LogicalRoot), P));
   if P = '' then
     Result := Denied(Spec, 'Write', 'empty path')
-  else if not CheckPath(Ctx.LogicalRoot, Ctx.CanonicalRoot, P) then
+  else if not CheckPath(Ctx.LogicalRoot, Ctx.CanonicalRoot, PAbs) then
     { D33 越界门（同 StrategyRead）：开时转确认，默认关。 }
     if Ctx.ExternalAsk then
       Result := ExternalConfirm(Spec, 'Write', 'path outside logical_root: ' + P)
     else
       Result := Denied(Spec, 'Write', 'path outside logical_root: ' + P)
-  else if IsProtectedMetadataPath(P, Ctx.ProtectedMetadataNames) then
+  else if IsProtectedMetadataPath(PAbs, Ctx.ProtectedMetadataNames) then
     Result := Denied(Spec, 'Write', 'protected metadata path: ' + P)
   else if Length(Ctx.WriteAllowlist) > 0 then
   begin
@@ -1469,7 +1476,8 @@ begin
       当 cwd 相对而误拒）。绝对条目原样归一。 }
     for I := 0 to High(Ctx.WriteAllowlist) do
       if (Ctx.WriteAllowlist[I] <> '') and
-         CheckPath(WriteAllowRoot(Ctx.WriteAllowlist[I], Ctx.LogicalRoot), P) then
+         CheckPath(WriteAllowRoot(Ctx.WriteAllowlist[I], Ctx.LogicalRoot),
+           PAbs) then
       begin
         Result := AllowedOk;
         Exit;

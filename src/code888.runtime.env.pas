@@ -184,6 +184,10 @@ begin
     Result.ExecAllowlist := EffectiveExecAllowlist(
       LExecCfg, System.Length(LExecCfg) > 0, AProfile);
     Result.NetAllowlist := ACfg.GetStrArray('tools.net_allowed_domains');
+    { R-B32：workspace 档写白名单（D-Deep7 契约字段）——此前只有
+      StrategyWrite 支持、config 从未注入，用户配了也被静默忽略。
+      full-access 在 Decide 派生时清空；read-only 整类拒写，字段无副作用。 }
+    Result.WriteAllowlist := ACfg.GetStrArray('tools.write_allowlist');
   end;
 end;
 

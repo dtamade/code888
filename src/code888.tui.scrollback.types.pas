@@ -300,6 +300,10 @@ begin
   if (System.Pos('outside logical_root', AError) > 0) or
      (System.Pos('outside root', AError) > 0) then
     Exit('action: use a path inside the workspace root');
+  { R-B32：workspace 档写白名单拒绝——已在 workspace，再让设 full-access
+    会绕过用户自己的收窄；指向白名单本身。 }
+  if System.Pos('outside write_allowlist', AError) > 0 then
+    Exit('action: write inside tools.write_allowlist or add the path to it in config');
   if System.Pos('unknown tool', AError) > 0 then
     { R-B18：旧 /tools 不在 slash 表（25 项实测），改指真实 /help。 }
     Exit('action: check /help for available tool names');

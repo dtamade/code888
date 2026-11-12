@@ -1389,6 +1389,11 @@ begin
   { 相对调用路径同样命中：调用 'src/a.pas' 相对根解析后在白名单内 }
   Spec := MakeSpec('WriteFile', pcWrite, 'src/a.pas');
   CheckTrue(Decide(Spec, Ctx).Allowed, 'relative call path hits relative allowlist');
+  { 负控：相对调用在白名单外必须拒（旧实现把相对 P 直接拼到 allowRoot
+    后 → 恒命中；真 LLM 实测 blocked/bad.txt 落盘）。 }
+  Spec := MakeSpec('WriteFile', pcWrite, 'other/b.pas');
+  CheckFalse(Decide(Spec, Ctx).Allowed,
+    'relative call outside allowlist denied');
 end;
 
 procedure TestProfileWorkspaceExecWhiteListed;
