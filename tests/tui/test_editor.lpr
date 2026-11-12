@@ -143,6 +143,16 @@ begin
     CheckTrue(Pos('+', LB.RowAsString(3)) > 0, 'added sign visible');
     CheckTrue(Pos('~', LB.RowAsString(4)) > 0, 'modified sign visible');
     CheckTrue(Pos('_', LB.RowAsString(5)) > 0, 'deleted sign visible');
+    { 优先级：诊断 sign 高于 git 标记（同一行不并存） }
+    Ctl.SetDiagnosticUri('file:///g.txt');
+    CheckTrue(Ctl.ApplyDiagnosticPublish(
+      '{"uri":"file:///g.txt","diagnostics":[{"range":'
+      + '{"start":{"line":2,"character":0},"end":{"line":2,"character":1}},'
+      + '"severity":1,"message":"boom"}]}'), 'diagnostic publish');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('E', LB.RowAsString(3)) > 0, 'diagnostic sign wins');
+    CheckTrue(Pos('+', LB.RowAsString(3)) = 0, 'git sign suppressed on diag row');
+    CheckTrue(Pos('~', LB.RowAsString(4)) > 0, 'other git marks untouched');
     { 重开文件清空（不跨面残留） }
     LStatus := tfrOk;
     CheckTrue(Ctl.Open('g.txt', 'x'#10, LStatus, 2, False, True, '', LFail),

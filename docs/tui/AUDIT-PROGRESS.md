@@ -943,8 +943,9 @@ FROZEN 的 `session.editor` 上；渲染与鼠标列寻址都依赖它，属于�
 **证据**：
 
 - `test_editor` **113/113**：新增 4 腿——纯矩阵（10 断言）、页控渲染
-  （真 TBuffer cell 断言 `+`/`~`/`_` + 重开清空）、桥接真仓库（unified=0 行号）、
-  **装配闭环**（loop 开面 → 真仓库 diff → 页控 1 个标记；去掉回调 → 0）。
+  （真 TBuffer cell 断言 `+`/`~`/`_` + 重开清空 + **诊断 sign 优先于 git**）、
+  桥接真仓库（unified=0 行号）、**装配闭环**（loop 开面 → 真仓库 diff →
+  页控 1 个标记；去掉回调 → 0）。
 - `test_git` **41/41**：`DiffWorkdir` unified/pathspec/增删行/新侧行号。
 - **负控 3 组**：① `DiffWorkdir` 忽略 `AUnified` → `new-side start expected 2
   actual 1`；② loop 去掉开面刷新 → `open pushes real git marks expected 1

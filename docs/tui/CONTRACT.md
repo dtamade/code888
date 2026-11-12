@@ -6605,3 +6605,59 @@ too-large` 错误串、结果回填 UI。已达成：入口 ≤1 帧、请求经
 **手感/性能不在本刀重复改造**：R997 的 `make check-editor-perf`
 （gate_us=0 / old_us≈38000，负控精确红）与 `check-idle-cpu` 仍是常驻门；
 本刀只补外观的可发现性与像素可验证性。
+
+---
+
+## 107. T3.2 L5 + T7.4 L1 — gutter 纯函数下沉与 git 工作区标记（2026-11-13）
+
+### L5：`editor.gutter`（纯函数单源）
+
+`EditorDecToChars` / `EditorGutterWidthFor` / `EditorGutterWidth` 从 FROZEN
+`session.editor` 下沉到纯叶 `code888.tui.editor.gutter`，只依赖
+`TTuiEditorOptions`。渲染（`PaintGutter`）与鼠标列寻址（E3-T5）继续共用同一
+实现（E3-T2 契约：列坐标换算与绘制口径不得分叉）。`EditorDecToChars` 对负值
+fail-soft（按 0 写）。**FROZEN 基线：6091 行 / 231 方法**（L5 后 6094，T7.4
+去重后净减到 6091）。
+
+### T7.4 L1：git 工作区 diff → gutter 标记
+
+**语义（`code888.tui.editor.gitmark`，纯模型）**：
+
+- 输入为 `git diff -U0` 语义的 hunk（1-based 新侧行号）；输出 0-based 逐行
+  标记位图：`egmAdded` / `egmModified` / `egmDeleted`。
+- `NewCount = 0`（纯删除）标记删除点**后一行**（`NewStart + 1`，1-based）；
+  EOF 处回退标记最后一行；空文档无可标记行。
+- `OldCount = 0` → 整段新增；两侧都有 → 整段「修改」（hunk 粒度，git 不给
+  逐行配对，**不伪造**）。
+- 删除标记不覆盖同行的新增/修改；越界 hunk / 空 hunk fail-soft。
+- 字形：`+` / `~` / `_`（ASCII，宽度恒 1）。
+
+**装配**：
+
+- 取数窄口 `code888.tui.runtimeport.TuiEditorGitDiffHunks`：仓库发现/打开/
+  diff 全经 `code888.workspace.git` 只读包装；非仓库/坏 ref/权限/路径不在仓内
+  → nil。**editor family 不直连 workspace.git**（`T7-EDITOR-DEEP` 门禁）。
+- `workspace.git.DiffWorkdir(ARef, AUnified, APaths)`：`git diff <ref>` 语义
+  （ref vs 工作区 + index），复用 `DiffWorkingTreeEx` / `FlattenDiff`；gutter 用
+  `unified=0` + 单文件过滤。旧口 `DiffWorkingTree` 命名被 `GIT-OLD-API` 门禁
+  禁止（新代码用 `DiffWorkdir`）。
+- 页控 `FGitMarks`：`SetGitMarks` / `ClearGitMarks` / `GitMarkedRows`；
+  gutter 符号优先级 **诊断 sign > git 标记 > 本面变更标记**；Open/Close 清标记，
+  不跨文件残留。
+- loop 刷新点：开面成功（`efFileOpen`）、保存成功、外编应用后；回调未注入
+  （git 不可用）→ 清标记，编辑器零影响。
+
+**去重（同刀）**：`session.editor.EditorBarPasteDigits` 生产零调用，而
+`findbar.ApplyPaste` 另有内联 O(n²) 数字过滤并自称同口径 → 合并为
+`findbar.EditorBarPasteDigits`（线性预分配）+ `EditorBarPasteSanitize` 同层，
+`ApplyPaste` 改调单源。
+
+**证据**：`test_editor` 113/113（纯矩阵 10 断言 / 真 TBuffer cell 渲染 +
+重开清空 / 真仓库桥 / loop 装配闭环）、`test_git` 41/41（DiffWorkdir
+unified/pathspec/新侧行号）、`test-tui` 47 套件、`check-editor` 13 门、
+`check-editor-1m` 12/12、`check-modules` edges=3240、计数 3922。负控 3 组
+（unified 忽略 → `expected 2 actual 1`；去开面刷新 → `expected 1 actual 0`；
+gutter 下限 → 9 腿红）均逐字节还原绿。
+
+**未做（T7.4 保持 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、语义 diff /
+外部冲突三方视图、当前行 blame（异步 + 按提交缓存）、多 agent 同文件串行。
