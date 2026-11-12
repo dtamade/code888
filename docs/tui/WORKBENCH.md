@@ -33,8 +33,11 @@
 - **常驻区**：输入区（1..N 行，随内容增行）+ 状态行（1 行）。
 - **子视图区**（切换条下方，0..M 行）：slash / todo / plan / subagents 之一；
   切换条 Tab 键循环，激活项 accent 高亮。
-- 底部高度动态：`Workbench.Height = ComposerLines + 1(状态行) + M(子视图)`
-  （有界：`kWorkbenchMaxH`，超出 scrollback 压缩优先于工作台）。
+- 底部高度动态：`Workbench.Height = ComposerLines + 2(上下边框) +
+  1(状态行) + 1(切换条) + M(子视图)`（有界：`kWorkbenchMaxH`，超出
+  scrollback 压缩优先于工作台）。**M=0 是合法常态**（R-B28）：composer 态
+  不预留空子视图区，容器 5 行；slash/todo/plan/subagents 激活才占 M 行。
+  `/help` 走 12 行 overlay，不占子视图区（`Subview` 保持 composer）。
 
 ## 2. 圆角容器规范
 

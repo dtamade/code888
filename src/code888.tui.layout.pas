@@ -112,12 +112,13 @@ function TuiSubviewLines(AHeight, AInputLines: Integer): Integer;
 { 布局生成（纯函数）：F(W, H, SideWanted, InputLines) → rect 集合；
   InputLines 为容器内输入区行数（默认 1，可随多行输入增长） }
 function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
-  AInputLines: Integer = 1): TTuiLayout;
+  AInputLines: Integer = 1;
+  ASubviewActive: Boolean = True): TTuiLayout;
 
 { 同上但右栏宽由调用方给定（ARailW=0 → 单列）。列预算收窄右栏后重算
   纵向轨走这条（主列宽变了，纵向分轨要跟着重算，断点判定仍按整宽）。 }
 function TuiLayoutRailW(AWidth, AHeight, ARailW,
-  AInputLines: Integer): TTuiLayout;
+  AInputLines: Integer; ASubviewActive: Boolean = True): TTuiLayout;
 
 { 布局生成（含左树）：TreeWanted=False 或容纳失败时 Tree 为空矩；
   左树占主列左 32 列，主列区 rect（Scrollback/Status/Composer/Workbench/
@@ -125,7 +126,8 @@ function TuiLayoutRailW(AWidth, AHeight, ARailW,
   右栏在 141-160 列区间收窄换树，宽度表见 LAYOUT §4.6）；窄屏/非 wide 时
   Tree 恒空。 }
 function TuiLayoutTree(AWidth, AHeight: Integer; ASideWanted, ATreeWanted: Boolean;
-  AInputLines: Integer = 1): TTuiLayout;
+  AInputLines: Integer = 1;
+  ASubviewActive: Boolean = True): TTuiLayout;
 
 { L5 宽高分流判据（纯函数，布局层无状态）：变宽才需重算 wrap + 重钉锚点，
   仅变高保持偏移不重排。状态仍在调用方 model/viewport，本函数只给判据。 }
@@ -232,7 +234,7 @@ begin
 end;
 
 function TuiLayoutRailW(AWidth, AHeight, ARailW,
-  AInputLines: Integer): TTuiLayout;
+  AInputLines: Integer; ASubviewActive: Boolean): TTuiLayout;
 var
   BottomH, MainW: Integer;
   LInput, LWBH, LSubH: Integer;
@@ -266,7 +268,12 @@ begin
   else
   begin
     LInput := TuiWorkbenchInputLines(AHeight, AInputLines);
-    LSubH := TuiSubviewLines(AHeight, LInput);
+    { WORKBENCH §1：子视图区 0..M 行。composer 态（无子视图）不预留空行，
+      工作台收成「顶边+输入+状态+切换条+底边」5 行；slash/todo/plan/
+      subagents 激活时才占 M 行。 }
+    LSubH := 0;
+    if ASubviewActive then
+      LSubH := TuiSubviewLines(AHeight, LInput);
     LWBH := LInput + kWorkbenchFrames + kTabbarH + LSubH;
     if Result.Breakpoint <> bpNarrow then
       BottomH := LWBH + kHintH
@@ -329,14 +336,15 @@ begin
 end;
 
 function TuiLayout(AWidth, AHeight: Integer; ASideWanted: Boolean;
-  AInputLines: Integer): TTuiLayout;
+  AInputLines: Integer; ASubviewActive: Boolean): TTuiLayout;
 var
   LRailW: Integer;
 begin
   LRailW := 0;
   if ASideWanted then
     LRailW := TuiSideRailW(AWidth);
-  Result := TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines);
+  Result := TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines,
+    ASubviewActive);
 end;
 
 { 主列区 rect 右移并收窄 kTreeW（仅 Width>0 时；空矩保持空，不挤压） }
@@ -347,7 +355,7 @@ begin
 end;
 
 function TuiLayoutTree(AWidth, AHeight: Integer; ASideWanted, ATreeWanted: Boolean;
-  AInputLines: Integer): TTuiLayout;
+  AInputLines: Integer; ASubviewActive: Boolean): TTuiLayout;
 var
   Bud: TColumnBudget;
   LRailW: Integer;
@@ -358,11 +366,13 @@ begin
   if Bud.TreeW = 0 then
   begin
     LRailW := Bud.SideW;
-    Exit(TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines));
+    Exit(TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines,
+      ASubviewActive));
   end;
   { 三列同开：右栏可能比单列时窄（141-160 区间收窄换树），纵向轨跟着重算 }
   LRailW := Bud.SideW;
-  Result := TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines);
+  Result := TuiLayoutRailW(AWidth, AHeight, LRailW, AInputLines,
+    ASubviewActive);
   Result.Tree := TRect.Make(0, Result.Scrollback.Top, Bud.TreeW,
     Result.Scrollback.Height);
   TuiShiftMain(Result.Scrollback);

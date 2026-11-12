@@ -93,6 +93,7 @@ function SessionViewDispatchMsg(const AMsg: TTuiMsg; AIsEdit: Boolean;
 
 procedure SessionViewFrameRender(ABuf: TBuffer; AWidth, AHeight: Integer;
   APanelsVisible, ATreeWanted: Boolean; AEditorLines: Integer;
+  ASubviewActive: Boolean;
   var AViewport: TSessionViewport; var AScroll: TuiScrollState;
   const AModel: TScrollbackModel; ARenderer: TScrollbackRenderer;
   var AUnseen: TSessionUnseen; const AView: TTuiViewState;
@@ -326,6 +327,7 @@ end;
 
 procedure SessionViewFrameRender(ABuf: TBuffer; AWidth, AHeight: Integer;
   APanelsVisible, ATreeWanted: Boolean; AEditorLines: Integer;
+  ASubviewActive: Boolean;
   var AViewport: TSessionViewport; var AScroll: TuiScrollState;
   const AModel: TScrollbackModel; ARenderer: TScrollbackRenderer;
   var AUnseen: TSessionUnseen; const AView: TTuiViewState;
@@ -342,7 +344,7 @@ var
 begin
   { SESSION-TREE：布局含左树时主列右移收窄，右栏不动（互不抢占） }
   L := TuiLayoutTree(AWidth, AHeight, APanelsVisible, ATreeWanted,
-    AEditorLines);
+    AEditorLines, ASubviewActive);
   SessionViewportSet(AViewport, L.Scrollback.Height, L.Scrollback.Y);
   LTotal := AModel.TotalRows;
   AScroll.Active := SessionViewScrollActive(LTotal, L.Scrollback.Height);

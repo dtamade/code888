@@ -4454,7 +4454,8 @@ begin
   FLastFrameW := ABuf.Width;
   FLastFrameH := ABuf.Height;
   SessionViewFrameRender(ABuf, ABuf.Width, ABuf.Height, FState.PanelsVisible,
-    True, FEditor.LineCount, FViewport, FPointerCtl.ScrollStateP^, FModel,
+    True, FEditor.LineCount, FState.Subview <> svComposer,
+    FViewport, FPointerCtl.ScrollStateP^, FModel,
     FRenderer, FUnseen,
     FState.View, FFollow, @FrameNavCb, @FrameViewportCb, @FrameTreeCb,
     @FrameScrollCb, @FramePanelsCb, @FrameOverlaysCb);

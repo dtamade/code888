@@ -1478,6 +1478,9 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           AState.Slash.Expanded := True;
           AState.Composer.SlashMode := True;
           AState.Mode := tmSlashMenu;
+          { R-B28：/help 走 12 行 overlay（覆盖 scrollback），不占工作台
+            子视图区；否则 composer 态还留 4 行空白。 }
+          AState.Subview := svComposer;
         end;
       tcUnknown: ; { 未知命令无动作（解析层已兜底） }
     end;

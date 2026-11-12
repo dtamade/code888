@@ -194,6 +194,16 @@ begin
   L := TuiLayout(70, 24, False, 3);
   CheckEqual(0, L.Workbench.Height, 'narrow no workbench');
   CheckEqual(1, L.Composer.Height, 'narrow single input row');
+  { R-B28：composer 态（无子视图）不预留子视图区——WORKBENCH §1「0..M 行」 }
+  L := TuiLayout(120, 24, False, 1, False);
+  CheckEqual(5, L.Workbench.Height, 'composer wb 5 rows at 24');
+  CheckEqual(0, L.Subview.Height, 'composer subview 0 rows');
+  CheckEqual(18, L.Scrollback.Height, 'composer scrollback gains subview rows');
+  CheckEqual(L.Workbench.Bottom - 1, L.Subview.Top,
+    'empty subview tail at bottom border');
+  L := TuiLayout(120, 24, False, 3, False);
+  CheckEqual(7, L.Workbench.Height, 'composer 3 input lines -> 7 rows');
+  CheckEqual(3, L.Composer.Height, '3 input lines kept');
 end;
 
 { 左树容纳判定：wide 专属，窄屏/普通宽隐藏；三列挤压由 TuiLayoutTree 再守 }

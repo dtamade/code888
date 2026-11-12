@@ -16575,3 +16575,12 @@
 - **修法**：`scripts/check-modules.sh` 新增 `allowlist_body_fresh_gate()`（复用 regen --check 再生成单源，不写第二套比较），全量路径末尾 + `MODULES_ALLOWLIST_ONLY=1` 快速通路各调一次；默认 enforce，`MODULES_ALLOWLIST_ENFORCE=0` 只报不拦。快速通路新增 **0.67s**（整段 802ms ≤5s 预算）。文档同步 `docs/design-conventions.md` §4。
 - **证据**：`make check-modules` rc=0（`PASS (all rules + allowlist v2 + body fresh)`，edges=3233）；快速通路 rc=0/802ms；负控（body 追加重复行）→ `ALLOWLIST-STALE` 精确红（make rc=2）→ 还原 rc=0；report-only 同输入 rc=0 且打印「只报不拦」。
 - **结论**：机器源不再依赖提交者记得跑再生成；漂移必红。
+
+## R-B28 — 长期机制第 20 轮：工作台子视图区 0 行（composer 态 5 行盒）
+
+- 来源：R-B26/R-B27 观察项——BOOT 工作台 9 行里 4 行是空子视图区；WORKBENCH §1 契约是「子视图区 0..M 行」，实现却恒留 4 行。
+- 设计：`TuiLayout`/`TuiLayoutTree`/`TuiLayoutRailW` 增 `ASubviewActive`（默认 True 兼容旧调用）；False → `LSubH=0`、容器 5 行、scrollback +4 行。`SessionViewFrameRender` 增参，`TuiSession.Render` 传 `FState.Subview <> svComposer`。`tcHelp` 显式 `Subview := svComposer`（/help 走 12 行 overlay，不占子视图区）。
+- 门测：新增 `TestWorkbenchCompactHeight`（BOOT 5/0/24 + 顶底边框；`/` 9/4 + resume 可见；Esc 回 5/24 + 旧 4 行无残影 + 底边闭合）；`test_layout` 增 composer 态 5/0/18 三断言。固定行号断言改语义定位：`TuiLayout(...,False)` 取 status/composer/hint/bottom；滚轮/轨道用 `Scrollback.Height` 推导；nav tick 用 `NavTickCell` + 环区几何；模态用 `FindRow`（CJK 安全）+ 相对行。`test_tui_session` **250/0**、`test_layout` **15/0**。
+- 证据：真 tmux 120×40 BOOT 工作台 **33–37 行（5 行）**（修前 29–37，4 行空白），每行显示宽度 120；`/` 29–37（9 行）菜单可见；`/help` 保持 5 行 + 12 行 overlay；`/todo` 9 行 4 项，Esc 回 5 行无残影。`make test-tui` **RC=0**（全部 TUI 套件）、`test_loop` **135/0**、`test_app` **42/0**。
+- 文档：`PLAN-realuse-round20.md`、ROADMAP §0、`docs/tui/LAYOUT.md`/`WORKBENCH.md` 动态高契约、`docs/testing.md` GEN 3912→3913。观察项：Tab 切换有 4 行高度变化（契约语义）；slash 开关同样有行号移动（门测已改语义定位）。`v0.1.0` tag 不动。
+- 门：`FULL=1 make check` RC=0；`FULL=1 make tui-load-gate` PASS（empty/12/63k；63k 首帧 9.9ms / load 29.9ms）。`smoke-tui` 3 次分别红在 8.4a alt-up / 6-zh Tab / round1 quit 探针（loadavg 33–41，每次相位不同）；同功能最小真 tmux 探针（`/quit` 菜单 120 列四边闭合、`行`+Tab 补全正常）均干净，判为负载时序 flake（与 R-B27 首轮 smoke 同型），不改产品。

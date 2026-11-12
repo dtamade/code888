@@ -164,6 +164,18 @@ begin
   end;
 end;
 
+{ R-B28：按内容定位行（布局动态后，固定行号断言改为语义定位）。 }
+function FindRow(ABuf: TBuffer; const AMarker: string; AStart: Integer = 0): Integer;
+var
+  I: Integer;
+begin
+  for I := AStart to ABuf.Height - 1 do
+    if (Pos(AMarker, RowAsString(ABuf, I)) > 0) or
+       (Pos(AMarker, RowText(ABuf, I)) > 0) then
+      Exit(I);
+  Result := -1;
+end;
+
 function AllAsString(ABuf: TBuffer): string;
 var
   I: Integer;
@@ -1043,7 +1055,9 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Sess.State.Subview = svComposer, 'default subview composer');
-  CheckTrue(Pos('composer', RowAsString(B, 24)) > 0, 'tabbar shows composer');
+  CheckTrue(Pos('composer', RowAsString(B,
+    TuiLayout(100, 30, False, 1, False).Subview.Top - 1)) > 0,
+    'tabbar shows composer');
   { Tab ×4：composer → slash → todo → plan → subagents }
   Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcTab, []).Key, Fx);
@@ -1195,12 +1209,13 @@ var
   B: TBuffer;
   Th: TTuiTheme;
   L: TAnsiLineArray;
-  I: Integer;
+  I, LAvail: Integer;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
   Sess.SetSnapshot(MakeSnap('hello tui'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  LAvail := TuiLayout(100, 30, False, 1, False).Scrollback.Height;
   Sess.Render(B);
   { 内容不足一屏：滚轮无感（钳制） }
   Sess.ApplyMouse(mkScrollUp, mbLeft, 10, 5, 0);
@@ -1216,12 +1231,14 @@ begin
   CheckTrue(Sess.State.View.Mode = smFixed, 'wheel up -> fixed');
   { 刀 20：滚动进流分帧——断言前推进（1s → 流落地）}
   Sess.AdvanceScrollStream(1.0);
-  CheckEqual(18, Sess.State.View.Offset, 'wheel up scrolls 3 (41-20-3)');
+  CheckEqual(41 - LAvail - 3, Sess.State.View.Offset,
+    'wheel up scrolls 3');
   { 滚轮下滚 3 → 21；再滚 → 24（dispatch 无上钳，渲染层 ViewRow0 钉底） }
   Sess.ApplyMouse(mkScrollDown, mbLeft, 10, 5, 0);
   Sess.ApplyMouse(mkScrollDown, mbLeft, 10, 5, 0);
   Sess.AdvanceScrollStream(1.0);
-  CheckEqual(24, Sess.State.View.Offset, 'wheel down accumulates');
+  CheckEqual(41 - LAvail - 3 + 6, Sess.State.View.Offset,
+    'wheel down accumulates');
   Sess.Free;
   B.Free;
 end;
@@ -1234,7 +1251,7 @@ var
   Th: TTuiTheme;
   L: TAnsiLineArray;
   I: Integer;
-  LTrack: Integer;
+  LTrack, LAvail: Integer;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -1246,7 +1263,8 @@ begin
     L[I].Chars := 'row ' + IntToStr(I);
   Sess.Model.AppendLines('u1', L);
   Sess.Render(B);
-  LTrack := 99;  { scrollback 右侧 1 列（100-1）；track 高 20（y 0..19） }
+  LAvail := TuiLayout(100, 30, False, 1, False).Scrollback.Height;
+  LTrack := 99;  { scrollback 右侧 1 列（100-1） }
   { follow 时 thumb 在轨道底部（offset=21 → start 11..20）：
     轨道上方 y=1 → pageUp → fixed + 顶 }
   Sess.ApplyMouse(mkDown, mbLeft, LTrack, 1, 0);
@@ -1259,7 +1277,7 @@ begin
   Sess.ApplyMouse(mkDown, mbLeft, LTrack, 15, 0);
   Sess.ApplyMouse(mkUp, mbLeft, LTrack, 15, 0);
   Sess.AdvanceScrollStream(1.0);
-  CheckEqual(20, Sess.State.View.Offset, 'track below -> page down');
+  CheckEqual(LAvail, Sess.State.View.Offset, 'track below -> page down');
   { 拖拽：回顶后 thumb=0..9；按下 thumb(5) → 拖到 y=10 → OffsetFromDragY }
   Sess.ApplyMouse(mkDown, mbLeft, LTrack, 1, 0);
   Sess.ApplyMouse(mkUp, mbLeft, LTrack, 1, 0);
@@ -3515,6 +3533,7 @@ var
   Fx: array[0..3] of TTuiEffect;
   R: string;
   L: TAnsiLineArray;
+  Lay: TTuiLayout;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
@@ -3524,28 +3543,29 @@ begin
   SInfo.SessionId := 's1';
   Sess.UpdateStatus(SInfo);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Lay := TuiLayout(100, 30, False, 1, False);
   { 帧 0：spinner '⠋' }
   Sess.NowSeconds := 0;
   Sess.Render(B);
-  R := RowAsString(B, 23);
+  R := RowAsString(B, Lay.Status.Y);
   CheckTrue(Pos('⠋', R) > 0, 'spinner frame 0');
   CheckTrue(Pos('▍', R) > 0, 'breathing cursor shown');
   { 帧推进：1/kMotionFps 秒 → 帧 1 '⠙' }
   Sess.NowSeconds := 1.0 / kMotionFps;
   Sess.Render(B);
-  CheckTrue(Pos('⠙', RowAsString(B, 23)) > 0, 'spinner frame 1');
+  CheckTrue(Pos('⠙', RowAsString(B, Lay.Status.Y)) > 0, 'spinner frame 1');
   { shimmer band：状态文本前段被 Focus 样式覆盖（fg=Bg/bg=Primary） }
   CheckTrue(
-    ColorEquals(B.CellAt(2, 23)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(3, 23)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(4, 23)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(5, 23)^.Bg, Th.Primary) or
-    ColorEquals(B.CellAt(6, 23)^.Bg, Th.Primary),
+    ColorEquals(B.CellAt(2, Lay.Status.Y)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(3, Lay.Status.Y)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(4, Lay.Status.Y)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(5, Lay.Status.Y)^.Bg, Th.Primary) or
+    ColorEquals(B.CellAt(6, Lay.Status.Y)^.Bg, Th.Primary),
     'shimmer band highlight present');
   { 关闭动画 → 无 spinner/无呼吸 }
   Sess.AnimationsEnabled := False;
   Sess.Render(B);
-  R := RowAsString(B, 23);
+  R := RowAsString(B, Lay.Status.Y);
   CheckTrue(Pos('⠋', R) = 0, 'spinner off when disabled');
   CheckTrue(Pos('▍', R) = 0, 'cursor off when disabled');
   { 新内容指示（P2-169）：锚行在 workbench Hint（100x30 → row 20），
@@ -3561,37 +3581,37 @@ begin
   SInfo.State := 'idle';
   Sess.UpdateStatus(SInfo);
   Sess.Render(B);
-  CheckTrue((Pos('▼1 new', RowAsString(B, 20)) > 0) and
-    (Pos('Ctrl+L', RowAsString(B, 20)) > 0),
+  CheckTrue((Pos('▼1 new', RowAsString(B, Lay.Hint.Y)) > 0) and
+    (Pos('Ctrl+L', RowAsString(B, Lay.Hint.Y)) > 0),
     'unseen anchor row 20 + unified copy');
   CheckTrue(Sess.NeedsAnimationFrame, 'frame demand during fade/blink');
 
   Sess.NowSeconds := 0.2;
   Sess.Render(B);
-  CheckTrue(Pos('▼', RowAsString(B, 20)) = 0, 'blink phase 1 hidden');
+  CheckTrue(Pos('▼', RowAsString(B, Lay.Hint.Y)) = 0, 'blink phase 1 hidden');
   Sess.NowSeconds := 0.4;
   Sess.Render(B);
-  CheckTrue(Pos('▼1 new', RowAsString(B, 20)) > 0, 'blink phase 2 visible');
+  CheckTrue(Pos('▼1 new', RowAsString(B, Lay.Hint.Y)) > 0, 'blink phase 2 visible');
   CheckTrue(Sess.NeedsAnimationFrame, 'frame demand after fade, blink on');
   Sess.NowSeconds := 0.6;
   Sess.Render(B);
-  CheckTrue(Pos('▼', RowAsString(B, 20)) = 0, 'blink phase 3 hidden');
+  CheckTrue(Pos('▼', RowAsString(B, Lay.Hint.Y)) = 0, 'blink phase 3 hidden');
   Sess.NowSeconds := 0.8;
   Sess.Render(B);
-  CheckTrue(Pos('▼1 new', RowAsString(B, 20)) > 0, 'static after 800ms');
+  CheckTrue(Pos('▼1 new', RowAsString(B, Lay.Hint.Y)) > 0, 'static after 800ms');
   CheckFalse(Sess.NeedsAnimationFrame, 'no frame demand after windows');
 
   { 关闭动效 → 常显不闪（同门） }
   Sess.AnimationsEnabled := False;
   Sess.NowSeconds := 1.0;
   Sess.Render(B);
-  CheckTrue(Pos('▼1 new', RowAsString(B, 20)) > 0, 'static when anim off');
+  CheckTrue(Pos('▼1 new', RowAsString(B, Lay.Hint.Y)) > 0, 'static when anim off');
   Sess.AnimationsEnabled := True;
 
   { 回底 → 指示消失，增量消费 }
   Sess.ApplyMsg(TuiMsgSimple(taScrollBottom), Fx);
   Sess.Render(B);
-  CheckTrue(Pos('▼', RowAsString(B, 20)) = 0, 'indicator gone when follow');
+  CheckTrue(Pos('▼', RowAsString(B, Lay.Hint.Y)) = 0, 'indicator gone when follow');
   CheckFalse(Sess.NeedsAnimationFrame, 'no frame demand when following');
   B.Free;
   Sess.Free;
@@ -3603,26 +3623,32 @@ var
   Sess: TuiSession;
   B: TBuffer;
   Th: TTuiTheme;
+  Lay: TTuiLayout;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
   Sess.SetSnapshot(MakeSnap('hello tui'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
+  Lay := TuiLayout(100, 30, False, 1, False);
   CheckTrue(Pos('╭', RowAsString(B, 0)) = 1, 'request window top (S46)');
   CheckTrue(Pos('hello tui', RowAsString(B, 1)) > 0, 'scrollback first row');
-  CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'workbench status row 23');
-  CheckTrue(Pos('Idle', RowAsString(B, 23)) > 0, 'status text in workbench (k76 runtime word)');
-  CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'composer row 22');
-  CheckTrue(Pos('╭', RowAsString(B, 21)) > 0, 'workbench top border');
-  CheckTrue(Pos('╰', RowAsString(B, 29)) > 0, 'workbench bottom border');
+  CheckTrue(Pos('Enter', RowAsString(B, Lay.Status.Y)) > 0,
+    'workbench status row');
+  CheckTrue(Pos('Idle', RowAsString(B, Lay.Status.Y)) > 0,
+    'status text in workbench (k76 runtime word)');
+  CheckTrue(Pos('❯', RowAsString(B, Lay.Composer.Y)) > 0, 'composer row');
+  CheckTrue(Pos('╭', RowAsString(B, Lay.Workbench.Y)) > 0,
+    'workbench top border');
+  CheckTrue(Pos('╰', RowAsString(B, Lay.Workbench.Bottom - 1)) > 0,
+    'workbench bottom border');
   { 配色层级（WORKBENCH §3.1）：输入区/状态行 Surface 底（vs 消息区 bg0） }
   { 断言避开全角字 Skip 尾格（core 标记位，bg 无意义），取 ASCII 区 }
   { 状态行底色按文本 span 铺（StatusSpan 区间；span 外为容器底）。
     文本止于 x=67，span 内 68-97 为 Surface 底；取 span 内文本后列。 }
-  CheckTrue(ColorEquals(B.CellAt(60, 22)^.Bg, Th.Surface),
+  CheckTrue(ColorEquals(B.CellAt(60, Lay.Composer.Y)^.Bg, Th.Surface),
     'input row surface bg');
-  CheckTrue(ColorEquals(B.CellAt(80, 23)^.Bg, Th.Surface),
+  CheckTrue(ColorEquals(B.CellAt(80, Lay.Status.Y)^.Bg, Th.Surface),
     'status row surface bg');
   CheckTrue(not ColorEquals(B.CellAt(10, 0)^.Bg, Th.Surface),
     'scrollback stays on bg');
@@ -3642,10 +3668,12 @@ begin
   Sess := TuiSession.Create(Th);
   Sess.SetSnapshot(MakeSnap('hello tui'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
-  { 未开 slash：无菜单，正常三区 }
+  { 未开 slash：无菜单，正常三区（R-B28：composer 态工作台 5 行） }
   Sess.Render(B);
   { 容器模式：快捷键提示并入状态行（RenderHint 容器模式折叠） }
-  CheckTrue(Pos('Enter', RowAsString(B, 23)) > 0, 'hint merged in status row');
+  CheckTrue(Pos('Enter', RowAsString(B,
+    TuiLayout(100, 30, False, 1, False).Status.Y)) > 0,
+    'hint merged in status row');
   { 输入 '/' → 分组列表弹出层盖 scrollback 底部（提示 24/组头 23/命令 22 起） }
   Sess.ApplyMsg(TuiMsgTypeChar('/'), Fx);
   Sess.Render(B);
@@ -4002,22 +4030,28 @@ var
   B: TBuffer;
   Th: TTuiTheme;
   Fx: array[0..3] of TTuiEffect;
+  Lay: TTuiLayout;
 begin
   Th := TuiThemeBuild(ttGrokNight);
   Sess := TuiSession.Create(Th);
   Sess.SetSnapshot(MakeSnap('hello'));
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('❯', RowAsString(B, 22)) > 0, 'single-line input row 22');
-  { 两行输入 → 输入区变 2 行（28 状态 / 29 底边保持，顶边/输入上移） }
+  Lay := TuiLayout(100, 30, False, 1, False);
+  CheckTrue(Pos('❯', RowAsString(B, Lay.Composer.Y)) > 0,
+    'single-line input row');
+  { 两行输入 → 输入区变 2 行（状态/切换条/底边保持，顶边/输入上移） }
   Sess.ApplyMsg(TuiMsgTypeChar('a'), Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, [kmShift]).Key, Fx);
   Sess.ApplyMsg(TuiMsgTypeChar('b'), Fx);
   Sess.Render(B);
-  CheckTrue(Pos('a', RowAsString(B, 21)) > 0, 'line1 at 21');
-  CheckTrue(Pos('b', RowAsString(B, 22)) > 0, 'line2 at 22');
-  CheckTrue(Pos('╭', RowAsString(B, 20)) > 0, 'top border moved up');
-  CheckTrue(Pos('╰', RowAsString(B, 29)) > 0, 'bottom border pinned');
+  Lay := TuiLayout(100, 30, False, 2, False);
+  CheckTrue(Pos('a', RowAsString(B, Lay.Composer.Y)) > 0, 'line1');
+  CheckTrue(Pos('b', RowAsString(B, Lay.Composer.Y + 1)) > 0, 'line2');
+  CheckTrue(Pos('╭', RowAsString(B, Lay.Workbench.Y)) > 0,
+    'top border moved up');
+  CheckTrue(Pos('╰', RowAsString(B, Lay.Workbench.Bottom - 1)) > 0,
+    'bottom border pinned');
   Sess.Free;
   B.Free;
 end;
@@ -4393,6 +4427,8 @@ var
   B: TBuffer;
   L: TAnsiLineArray;
   I: Integer;
+  LX, LY, LDX, LDY: Integer;
+  Lay: TTuiLayout;
 begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeNavTallSnap);
@@ -4403,9 +4439,14 @@ begin
   Sess.Model.AppendLines('a3', L);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  { tick1 格（90+2，15-2）= 中根 }
-  Sess.ApplyMouse(mkDown, mbLeft, 92, 13, 0);
-  Sess.ApplyMouse(mkUp, mbLeft, 92, 13, 10);
+  { R-B28：scrollback 高度动态，tick 位置按 NavTickCell 现算（不再写死
+    92/13）。环区几何：X=ScrollW-10，Y=ScrollH-6（9x5 环 + 1 列/行边距）。 }
+  Lay := TuiLayout(100, 30, False, 1, False);
+  CheckTrue(NavTickCell(1, 3, LDX, LDY), 'tick1 exists');
+  LX := Lay.Scrollback.Right - 10 + LDX;
+  LY := Lay.Scrollback.Height - 6 + LDY;
+  Sess.ApplyMouse(mkDown, mbLeft, LX, LY, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, LX, LY, 10);
   CheckTrue(Sess.State.View.Mode = smFixed, 'jump fixes view');
   CheckEqual('', Sess.State.Modal.Root, 'tick click opens no modal');
   CheckEqual('', Sess.SelectionText, 'tick click starts no selection');
@@ -5252,6 +5293,7 @@ var
   R: TToolResult;
   C: TToolCall;
   LOk: Boolean;
+  LTitle: Integer;
 begin
   { 场景 A：0 命中（搜 zzz）→ LBoxH=5、LY=14 }
   Sess := MakeTreeSession;
@@ -5267,13 +5309,14 @@ begin
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('search', RowText(B, 12)) > 0, 'A title at 12');
-  CheckTrue(Pos('>zzz·0命中', RowText(B, 14)) > 0, 'A query row');
-  CheckTrue(Pos('nomatches', RowText(B, 15)) > 0, 'A empty state');
-  CheckTrue(Pos('─', RowText(B, 16)) > 0, 'A separator');
-  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'A action jump');
-  CheckTrue(Pos('close', RowText(B, 17)) > 0, 'A action close');
-  CheckTrue(Pos('jump', RowText(B, 19)) = 0, 'A box not at 19');
+  LTitle := FindRow(B, 'search');
+  CheckTrue(LTitle >= 0, 'A title found');
+  CheckTrue(Pos('>zzz·0命中', RowText(B, LTitle + 2)) > 0, 'A query row');
+  CheckTrue(Pos('nomatches', RowText(B, LTitle + 3)) > 0, 'A empty state');
+  CheckTrue(Pos('─', RowText(B, LTitle + 4)) > 0, 'A separator');
+  CheckTrue(Pos('jump', RowText(B, LTitle + 5)) > 0, 'A action jump');
+  CheckTrue(Pos('close', RowText(B, LTitle + 5)) > 0, 'A action close');
+  CheckTrue(Pos('jump', RowText(B, LTitle + 7)) = 0, 'A box not at +7');
   Sess.Free;
   B.Free;
   { 场景 B：2 命中（bash → Nodes[2] commentary + Nodes[3] toolname）→ LBoxH=6、LY=13 }
@@ -5292,12 +5335,13 @@ begin
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('search', RowText(B, 11)) > 0, 'B title at 11');
-  CheckTrue(Pos('>bash·2命中', RowText(B, 13)) > 0, 'B query row');
-  CheckTrue(Pos('thinking', RowText(B, 14)) > 0, 'B hit1 thinking');
-  CheckTrue(Pos('▸bash', RowText(B, 15)) > 0, 'B hit2 tool');
-  CheckTrue(Pos('─', RowText(B, 16)) > 0, 'B separator');
-  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'B action jump');
+  LTitle := FindRow(B, 'search');
+  CheckTrue(LTitle >= 0, 'B title found');
+  CheckTrue(Pos('>bash·2命中', RowText(B, LTitle + 2)) > 0, 'B query row');
+  CheckTrue(Pos('thinking', RowText(B, LTitle + 3)) > 0, 'B hit1 thinking');
+  CheckTrue(Pos('▸bash', RowText(B, LTitle + 4)) > 0, 'B hit2 tool');
+  CheckTrue(Pos('─', RowText(B, LTitle + 5)) > 0, 'B separator');
+  CheckTrue(Pos('jump', RowText(B, LTitle + 6)) > 0, 'B action jump');
   Sess.Free;
   B.Free;
   { 场景 C：9 命中（u1 '请修复 bash' + 4×(bash call + ok result)）
@@ -5342,14 +5386,15 @@ begin
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('search', RowText(B, 5)) > 0, 'C title at 5');
-  CheckTrue(Pos('>bash·9命中', RowText(B, 7)) > 0, 'C query row');
-  CheckTrue(Pos('❯', RowText(B, 8)) > 0, 'C hit1 root');
-  CheckTrue(Pos('▸bash', RowText(B, 14)) > 0, 'C hit7 tool');
-  CheckTrue(Pos('thinking', RowText(B, 15)) > 0, 'C hit8 comment');
-  CheckTrue(Pos('─', RowText(B, 16)) > 0, 'C separator');
-  CheckTrue(Pos('▸bash', RowText(B, 16)) = 0, 'C 9th clipped');
-  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'C action jump');
+  LTitle := FindRow(B, 'search');
+  CheckTrue(LTitle >= 0, 'C title found');
+  CheckTrue(Pos('>bash·9命中', RowText(B, LTitle + 2)) > 0, 'C query row');
+  CheckTrue(Pos('❯', RowText(B, LTitle + 3)) > 0, 'C hit1 root');
+  CheckTrue(Pos('▸bash', RowText(B, LTitle + 9)) > 0, 'C hit7 tool');
+  CheckTrue(Pos('thinking', RowText(B, LTitle + 10)) > 0, 'C hit8 comment');
+  CheckTrue(Pos('─', RowText(B, LTitle + 11)) > 0, 'C separator');
+  CheckTrue(Pos('▸bash', RowText(B, LTitle + 11)) = 0, 'C 9th clipped');
+  CheckTrue(Pos('jump', RowText(B, LTitle + 12)) > 0, 'C action jump');
   Sess.Free;
   B.Free;
 end;
@@ -5399,6 +5444,7 @@ var
   Fx: array[0..3] of TTuiEffect;
   V: array of Integer;
   ST: TuiDiffStats;
+  LTitle: Integer;
 begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeJumpFailSnap);
@@ -5434,9 +5480,11 @@ begin
   CheckEqual(0, Sess.ModalDiffSelIndex, 'single candidate no wrap');
   { 5) picker 渲染（候选 1 → 框 5、LY=14：14 标题/15 提示/16 候选/17 分隔/18 动作栏） }
   Sess.Render(B);
-  CheckTrue(Pos('选择对比根', RowText(B, 12)) > 0, 'picker title ly12');
-  CheckTrue(Pos('1候选', RowText(B, 14)) > 0, 'picker hint');
-  CheckTrue(Pos('再试', RowText(B, 15)) > 0, 'candidate u2 short name');
+  LTitle := FindRow(B, '选择对比根');
+  CheckTrue(LTitle >= 0, 'picker title found');
+  CheckTrue(Pos('1候选', RowText(B, LTitle + 2)) > 0, 'picker hint');
+  CheckTrue(Pos('再试', RowText(B, LTitle + 3)) > 0,
+    'candidate u2 short name');
   { 6) Enter → 结果（diff 在 picker Enter 一次计算） }
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(Sess.State.Modal.DiffResult, 'enter -> result');
@@ -5450,12 +5498,13 @@ begin
   CheckEqual(0, ST.Added, 'stats added');
   { 7) 结果渲染（记录 1 → 框 5、LY=14） }
   Sess.Render(B);
-  CheckTrue(Pos('1步·1删', RowText(B, 14)) > 0, 'stats row');
-  CheckTrue(Pos('同', RowText(B, 14)) = 0, 'kept omitted');
-  CheckTrue(Pos('-▸bash', RowText(B, 15)) > 0, 'drop step row');
-  CheckTrue(Pos('✗', RowText(B, 15)) > 0, 'fail marker');
-  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'result jump');
-  CheckTrue(Pos('close', RowText(B, 17)) > 0, 'result close');
+  LTitle := FindRow(B, '1步·1删');
+  CheckTrue(LTitle >= 0, 'stats row found');
+  CheckTrue(Pos('同', RowText(B, LTitle)) = 0, 'kept omitted');
+  CheckTrue(Pos('-▸bash', RowText(B, LTitle + 1)) > 0, 'drop step row');
+  CheckTrue(Pos('✗', RowText(B, LTitle + 1)) > 0, 'fail marker');
+  CheckTrue(Pos('jump', RowText(B, LTitle + 3)) > 0, 'result jump');
+  CheckTrue(Pos('close', RowText(B, LTitle + 3)) > 0, 'result close');
   { 8) Enter 选中行 0 → 原子跳（复位对比态→关模态→Offset=2） }
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual('', Sess.State.Modal.Root, 'jump closes modal');
@@ -5604,6 +5653,7 @@ var
   Sess: TuiSession;
   B: TBuffer;
   Fx: array[0..3] of TTuiEffect;
+  LTitle: Integer;
 begin
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(MakeJumpFailSnap);
@@ -5630,13 +5680,14 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   Sess.Render(B);
-  CheckTrue(Pos('1步', RowText(B, 14)) > 0, 'render stats 1step');
-  CheckTrue(Pos('1删', RowText(B, 14)) > 0, 'render stats 1drop');
-  CheckTrue(Pos('同', RowText(B, 14)) = 0, 'render kept omitted');
-  CheckTrue(Pos('-▸bash·✗', RowText(B, 15)) > 0, 'render drop row');
-  CheckTrue(Pos('─', RowText(B, 16)) > 0, 'render separator');
-  CheckTrue(Pos('jump', RowText(B, 17)) > 0, 'render jump');
-  CheckTrue(Pos('close', RowText(B, 17)) > 0, 'render close');
+  LTitle := FindRow(B, '1步');
+  CheckTrue(LTitle >= 0, 'render stats found');
+  CheckTrue(Pos('1删', RowText(B, LTitle)) > 0, 'render stats 1drop');
+  CheckTrue(Pos('同', RowText(B, LTitle)) = 0, 'render kept omitted');
+  CheckTrue(Pos('-▸bash·✗', RowText(B, LTitle + 1)) > 0, 'render drop row');
+  CheckTrue(Pos('─', RowText(B, LTitle + 2)) > 0, 'render separator');
+  CheckTrue(Pos('jump', RowText(B, LTitle + 3)) > 0, 'render jump');
+  CheckTrue(Pos('close', RowText(B, LTitle + 3)) > 0, 'render close');
   Sess.Free;
   B.Free;
 end;
@@ -5648,6 +5699,7 @@ var
   B: TBuffer;
   Fx: array[0..3] of TTuiEffect;
   ST: TuiDiffStats;
+  LTitle: Integer;
 begin
   { ① 无差异态：双根各 [bash ok] → 1 keep，'no differences' 空态不逐行 '=' }
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
@@ -5665,9 +5717,11 @@ begin
   CheckEqual(1, ST.Kept, 'nodiff kept');
   CheckEqual(0, ST.Dropped, 'nodiff dropped');
   Sess.Render(B);
-  CheckTrue(Pos('nodifferences', RowText(B, 15)) > 0, 'no-diff empty state');
+  LTitle := FindRow(B, '1步·1同');
+  CheckTrue(LTitle >= 0, 'nodiff stats');
+  CheckTrue(Pos('nodifferences', RowText(B, LTitle + 1)) > 0,
+    'no-diff empty state');
   CheckTrue(Pos('= ', AllAsString(B)) = 0, 'no keep rows rendered');
-  CheckTrue(Pos('1步·1同', RowText(B, 14)) > 0, 'nodiff stats');
   { jump dim：Dropped=0 且 Added=0 → Enter no-op }
   Fx[0].Kind := efNone;
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
@@ -5688,8 +5742,10 @@ begin
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckEqual(0, Sess.ModalDiffItemCount, 'duo empty items');
   Sess.Render(B);
-  CheckTrue(Pos('0步', RowText(B, 14)) > 0, 'duo empty stats');
-  CheckTrue(Pos('nodifferences', RowText(B, 15)) > 0, 'duo empty state');
+  LTitle := FindRow(B, '0步');
+  CheckTrue(LTitle >= 0, 'duo empty stats');
+  CheckTrue(Pos('nodifferences', RowText(B, LTitle + 1)) > 0,
+    'duo empty state');
   Fx[0].Kind := efNone;
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(Fx[0].Kind = efNone, 'duo empty noop');
@@ -5705,7 +5761,8 @@ begin
   CheckTrue(Sess.State.Modal.DiffOpen, 'single diff opens');
   CheckEqual(0, Sess.ModalDiffCandidateCount, 'single root zero candidates');
   Sess.Render(B);
-  CheckTrue(Pos('notargets', RowText(B, 15)) > 0, 'no targets hint');
+  LTitle := FindRow(B, 'notargets');
+  CheckTrue(LTitle >= 0, 'no targets hint');
   Sess.ApplyEvent(KeyCodeEvent(kcEnter, []).Key, Fx);
   CheckTrue(not Sess.State.Modal.DiffResult, 'zero candidate enter no-op');
   Sess.Free;
@@ -7077,7 +7134,7 @@ begin
   CheckEqual(0, Sess.State.StatusLine.Padding, 'pad 0 stored');
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  L := TuiLayout(100, 30, False);
+  L := TuiLayout(100, 30, False, 1, False);
   Y := L.Status.Y;
   Row0 := RowAsString(B, Y);
   P0 := Pos('[idle]', Row0);
@@ -11298,6 +11355,51 @@ begin
   RB27CheckBox(B, 'wide');
 end;
 
+{ R-B28：工作台子视图区 0..M 行。composer 态 5 行、slash 态 9 行；
+  Esc 关闭后回到 5 行，旧子视图 4 行变回 scrollback 且无菜单残影。 }
+procedure TestWorkbenchCompactHeight;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Th: TTuiTheme;
+  Fx: array[0..3] of TTuiEffect;
+  Lay: TTuiLayout;
+  I: Integer;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Sess := TuiSession.Create(Th);
+  Sess.SetSnapshot(MakeSnap('hello tui'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Lay := TuiLayout(100, 30, False, 1, False);
+  CheckEqual(5, Lay.Workbench.Height, 'composer workbench 5 rows');
+  CheckEqual(0, Lay.Subview.Height, 'composer subview 0 rows');
+  CheckEqual(24, Lay.Scrollback.Height, 'composer scrollback 24 rows');
+  CheckEqual('╭', CellGlyphAsString(B.CellAt(0, Lay.Workbench.Y)^),
+    'composer top border row');
+  CheckEqual('╰', CellGlyphAsString(B.CellAt(0, Lay.Workbench.Bottom - 1)^),
+    'composer bottom border row');
+  { 打开 slash：子视图 4 行回归，菜单仍可浏览 }
+  Sess.ApplyMsg(TuiMsgTypeChar('/'), Fx);
+  Sess.Render(B);
+  Lay := TuiLayout(100, 30, False, 1, True);
+  CheckEqual(9, Lay.Workbench.Height, 'slash workbench 9 rows');
+  CheckEqual(4, Lay.Subview.Height, 'slash subview 4 rows');
+  CheckTrue(Pos('resume', RowAsString(B, Lay.Subview.Top + 2)) > 0,
+    'slash menu visible in subview');
+  { Esc 关闭 → 5 行；旧子视图区回到 scrollback，不残留菜单文字 }
+  Sess.ApplyEvent(KeyCodeEvent(kcEsc, []).Key, Fx);
+  Sess.Render(B);
+  Lay := TuiLayout(100, 30, False, 1, False);
+  CheckEqual(5, Lay.Workbench.Height, 'esc back to 5 rows');
+  CheckEqual(24, Lay.Scrollback.Height, 'esc restores scrollback height');
+  for I := Lay.Scrollback.Bottom - 4 to Lay.Scrollback.Bottom - 1 do
+    CheckTrue(Pos('resume', RowAsString(B, I)) = 0,
+      'no slash leftover row ' + IntToStr(I));
+  CheckEqual('╰', CellGlyphAsString(B.CellAt(0, 29)^),
+    'bottom border still closed');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11343,6 +11445,7 @@ begin
   T.Test('RB24 slash menu scrolls selection', @TestSlashMenuScrollsSelection);
   T.Test('RB26 help expanded menu', @TestSlashExpandedHelp);
   T.Test('RB27 workbench borders continuous', @TestWorkbenchBordersContinuous);
+  T.Test('RB28 compact workbench height', @TestWorkbenchCompactHeight);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);
