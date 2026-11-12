@@ -52,6 +52,7 @@ uses
   code888.tui.editor.findbar,
   code888.tui.editor,
   code888.tui.editor.options,
+  code888.tui.editor.gutter,        { T3.2：gutter 几何/行号纯函数（自本单元下沉） }
   code888.tui.editor.complete,
   code888.tui.editor.diagnostics,     { T6.2 L2：诊断模型（sign/underline 消费） }
   code888.tui.editor.problems,        { T6.2 L3：问题面板纯模型 }
@@ -164,20 +165,6 @@ function EditorPasteOverCapNote: string;
   全量文案按右栏净宽上限（CODE888_LAYOUT_SIDE_MAX_W）编排；门测与
   `scripts/check-duplication.sh` 规则 23 共同钉住「提示覆盖键表」。 }
 function EditorIdleHint: string;
-
-{ gutter 宽（显示列）单源（E3-T2 起）：行号位数 + 1（末列分隔空格），下限 3；
-  正文至少留 8 列，否则整栏让位正文（0）。渲染与鼠标列寻址（E3-T5）同用
-  本函数——列坐标换算与绘制口径不得分叉。
-  E4：`EditorGutterWidth` = 该函数 + `EditorOptionsDefault`（无配置逐字节同 E3）；
-  真实装配走 `EditorGutterWidthFor`，行号/符号列/pad 由解析终值决定。 }
-function EditorGutterWidth(AWidth, ALineCount: Integer): Integer;
-
-{ E4 gutter 宽（显示列）按配置终值：行号位数（`LineNumbers` 关则 0）+
-  `GutterPad`；`SignColumn` 关时变更标记列不存在，pad=0 且符号列开时单独
-  留 1 列（符号不压行号/正文）；两列都关时整栏为 0（pad 是间距不单独占宽）；
-  行号开时下限 3；正文至少 8 列否则整栏让位。 }
-function EditorGutterWidthFor(AWidth, ALineCount: Integer;
-  const AOpts: TTuiEditorOptions): Integer;
 
 type
   { 系统复制出口（E3-T5 剪贴板单源）：会话注入（@CopyToClipboard → core
@@ -5293,54 +5280,6 @@ begin
   Result := FRect;
 end;
 
-{ 无分配十进制：写 ABuf（≥10 字节）返回位数（gutter 行号热路径；不留
-  每行 IntToStr 的堆分配）。 }
-function DecToChars(AValue: Integer; ABuf: PAnsiChar): Integer;
-var
-  LDigits: array[0..9] of AnsiChar;
-  LN, LI: Integer;
-begin
-  LN := 0;
-  repeat
-    LDigits[LN] := AnsiChar(Ord('0') + (AValue mod 10));
-    AValue := AValue div 10;
-    Inc(LN);
-  until (AValue = 0) or (LN = 10);
-  for LI := 1 to LN do
-    (ABuf + LI - 1)^ := LDigits[LN - LI];
-  Result := LN;
-end;
-
-function EditorGutterWidthFor(AWidth, ALineCount: Integer;
-  const AOpts: TTuiEditorOptions): Integer;
-var
-  LDigits: array[0..11] of AnsiChar;
-begin
-  Result := 0;
-  { 行号与符号列都关 = gutter 不存在；pad 是 gutter 与正文的间距，不单独占宽。 }
-  if not (AOpts.LineNumbers or AOpts.SignColumn) then
-    Exit;
-  if AOpts.LineNumbers then
-    Result := DecToChars(ALineCount, @LDigits[0]);
-  if AOpts.SignColumn then
-  begin
-    if Result = 0 then
-      Result := 1                    { 只画符号列 }
-    else if AOpts.GutterPad = 0 then
-      Inc(Result);                   { 符号列不压行号 }
-  end;
-  Inc(Result, AOpts.GutterPad);
-  if AOpts.LineNumbers and (Result < 3) then
-    Result := 3;
-  if AWidth - Result < 8 then
-    Result := 0;
-end;
-
-function EditorGutterWidth(AWidth, ALineCount: Integer): Integer;
-begin
-  Result := EditorGutterWidthFor(AWidth, ALineCount, EditorOptionsDefault);
-end;
-
 procedure TEditorPageCtl.PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
   const ABase: TStyle; AIsCursorRow, AChanged: Boolean);
 const
@@ -5371,7 +5310,7 @@ begin
     LNumW := AGutW - LRight;
     if LNumW < 1 then
       LNumW := 1;
-    LN := DecToChars(ALine + 1, @LDigits[0]);
+    LN := EditorDecToChars(ALine + 1, @LDigits[0]);
     { 右对齐到行号区末列（防御：位数超出槽宽时截高位，不越进 pad/正文）。 }
     if LN > LNumW then
       LN := LNumW;

@@ -16627,3 +16627,10 @@
 - 修 ②：`1 lines` 单复数 → `scrollback.projection.LineCountText` 单源（`1 line`/`N lines`），Read/Write/Exec 消费；`TestWriteFileResultShowsContent` 追加单行写断言。
 - 门：`test_scrollback` **50/0**、`test_app` **42/0**、`make test-tui` **RC=0**、`FULL=1 make check` RC=0、`FULL=1 make tui-load-gate` PASS（63k 9.7/28.9ms）。真 tmux replay：动作已变为重跑+批准；`✎ Write hello.txt · 1 line`。
 - 观察项：git 风险确认盒理由仍是通用 `permission policy requires confirmation`（P2-100 两形收敛，未带 D-Deep8 具体原因；盒宽 56 会截断）；风险确认仍提供 `[a] 总是允许`，对 D-Deep8 是否禁用待权限策略裁决。文档：`PLAN-realuse-round23.md`、ROADMAP §0；GEN 仍 3917（只加断言未加测试）。`v0.1.0` tag 不动。
+
+## R8 — 2026-11-12 22:10–22:30：T3.2 L5 gutter 几何/行号纯函数下沉
+
+- **动机**：gutter 宽与无分配行号格式化是零状态纯函数，却在 FROZEN 装配层；渲染与鼠标列寻址共用，属于 E3-T2 契约面。
+- **改动**：新增 `src/code888.tui.editor.gutter.pas`（`EditorDecToChars`/`EditorGutterWidthFor`/`EditorGutterWidth`，只依赖 `TTuiEditorOptions`）；`session.editor` 删 3 个函数并改调 → **6154→6094 行 / 229→228 方法**，FROZEN 基线同步 6094/228。负值 fail-soft（按 0 写）。
+- **验证**：`test_editor` 109/109；结构门 PASS；`check-modules` PASS（allowlist edges 3236，新增 3 边）；docs/计数 3913/duplication/check-editor 全绿。
+- **负控**：下限 3→2 → `test_editor` 101/9 红（宽度与鼠标列寻址腿）→ 还原 109/109。

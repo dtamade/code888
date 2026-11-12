@@ -50,6 +50,7 @@ uses
   code888.tui.selection,
   code888.tui.loop,
   code888.tui.editor.doc,
+  code888.tui.editor.gutter,
   code888.tui.editor.encoding,
   code888.tui.editor.navstate,
   code888.tui.editor.navkey,

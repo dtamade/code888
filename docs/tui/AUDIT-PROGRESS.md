@@ -891,3 +891,25 @@ edges=3233）；`MODULES_ALLOWLIST_ONLY=1` **rc=0 / 802 ms**；**负控**：往 
 **rc=2**、`STARTUP_HINT_VISIBLE=False`、`RECOVERY_UI_E2E=False`；
 逐字节还原 + 重建 → **rc=0 / 八项全 True**。说明聚合新增依赖确实能抓住
 「空 HOME 启动即崩」，不是只挂在图上。
+
+---
+
+## T3.2 L5：gutter 几何/行号格式化下沉（2026-11-12）
+
+**动机**：`Gutter` 宽计算与无分配行号格式化是**零状态纯函数**，却挂在
+FROZEN 的 `session.editor` 上；渲染与鼠标列寻址都依赖它，属于「列坐标换算
+与绘制口径不得分叉」的契约面（E3-T2），放在装配层既难单测又占预算。
+
+**改动**：新增纯叶 `code888.tui.editor.gutter.pas`（`EditorDecToChars` /
+`EditorGutterWidthFor` / `EditorGutterWidth`），只依赖
+`TTuiEditorOptions`；`session.editor` 删 3 个函数（含重复注释）并改调下沉
+实现。**`session.editor` 6154 → 6094 行、229 → 228 方法**（FROZEN 基线同步
+下调 6094/228）。`EditorDecToChars` 顺手对负值 fail-soft（按 0 写，避免
+越界；行号只用非负值）。
+
+**证据**：`test_editor` **109/109**；结构门 PASS（12 严格 + 4 冻结，
+`session.editor=6094L/228M`）；`check-modules` PASS（allowlist v2 fresh，
+新增 3 条边：`session.editor→gutter`、`gutter→editor.options`、
+`gutter→core.base`）；docs/计数（3913）/duplication/`check-editor` 全绿。
+**负控**：把下限 `Result < 3` 改成 `< 2` → `test_editor` **101/9** 红
+（gutter 宽度/鼠标列寻址腿），逐字节还原 → 109/109 绿。
