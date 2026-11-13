@@ -3039,6 +3039,18 @@ begin
     E.Kind := efFileOpen;
     E.Payload := LPath;
     CheckTrue(Lp.FireEffectForTest(E), 'open dispatches');
+    { 干净面 F5 仍是既有重载：磁盘先改成 LDisk，F5 应重载成磁盘内容，
+      而不是打开安全合并面板。 }
+    Fake.FakeReadText := LDisk;
+    Lp.FireEvent(KeyFunctionEvent(5, []));
+    CheckFalse(Pos('安全合并', Sess.CopyHint) > 0,
+      'clean F5 reloads, not merge');
+    CheckTrue(Pos('L1', Sess.EditorContentText) > 0, 'clean F5 reloaded disk');
+    { 复位：重开成原缓冲区，再做脏面合并场景 }
+    Fake.FakeReadText := LBuffer;
+    E.Kind := efFileOpen;
+    E.Payload := LPath;
+    CheckTrue(Lp.FireEffectForTest(E), 'reopen dispatches');
     { 本地未保存编辑：在行首插入 X（第 1 行变成 Xl1） }
     Lp.FireEvent(KeyCharEvent(Ord('X'), []));
     CheckTrue(Pos('Xl1', Sess.EditorContentText) = 1, 'local edit landed');

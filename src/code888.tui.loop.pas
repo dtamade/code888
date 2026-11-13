@@ -3303,11 +3303,14 @@ begin
           if EditorAiPatchKey(Ev.Key) then
             N := 0                          { 审阅面板吞键：零 effect 下发 }
           else if LoopIsDiskMergeKey(Ev.Key) and (FSession <> nil) and
-            FSession.EditorActive and (not FSession.ReviewOpen) and
+            FSession.EditorActive and (FSession.EditorDirtyKind = 1) and
+            (not FSession.ReviewOpen) and
             (not FSession.State.Command.Open) then
           begin
-            { T7.4 L3b：F5 安全合并（无重叠自动采用磁盘，冲突留空）。
-              命令面板/审阅面板开态不抢键（F5 仍归面板/正常键路）。 }
+            { T7.4 L3b：F5 在**脏面**改走安全合并（无重叠自动采用磁盘，
+              冲突留空）——旧行为是「有未保存改动：先保存」的死路；**干净面**
+              仍交回页面既有 F5 重载（efFileOpen）。命令面板/审阅面板开态
+              不抢键。 }
             N := 0;
             EditorDiskDiffOpen(True);
             FCache.RequestRedraw;

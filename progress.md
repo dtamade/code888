@@ -16692,7 +16692,7 @@
 - **命令**：第 20 项 `/editor.mergeDisk` → 逐个 hunk `SetAccepted`：无重叠自动选中、冲突留空；hint `N 安全 / M 冲突`；`y` 只应用安全项；base 未知全留空。
 - **验证**：`test_editor` **119/119**（区间/重叠纯矩阵 + 命令闭环：本地行首插入 X、磁盘改 1/10 行 → 1 安全 / 1 冲突 → y 后第 10 行取磁盘、第 1 行保留 X）；`test_editor_commands` 7/7（20 项）；结构门 PASS；`check-modules` edges=3275（+1）；计数 **3931**；docs 绿。
 - **负控**：`EditorRangesTouch` 恒 False（全当安全）→ 纯矩阵+安全合并腿红；去 merge 分派 → `one safe hunk` 红；均逐字节还原绿。
-- **补**：页头「外部已变更 F5 重载」是陈旧文案（F5 从未绑定；Ctrl+E 才是外编）→ 绑定 **F5 = 安全合并**（命令面板/审阅面板开态不抢键）并改文案为「外部已变更 F5 安全合并」；`test_editor` 119/119 含 F5 重开断言（0 安全 / 1 冲突），负控关 F5 拦截 → `F5 opens safe merge` 红。
+- **补（含勘误）**：曾误判「F5 从未绑定」——实际页面 `Key` 已有 `kcF/F=5`：干净面重载、脏面「先保存」死路。现保留干净面重载，仅把**脏面**改为 F5 安全合并（loop 在 `EditorDirtyKind=1` 时接走；命令面板/审阅面板开态不抢键），页头「外部已变更 F5 重载/合并」。`test_editor` 119/119 含干净面重载 + 脏面 0 安全/1 冲突两条断言；负控去脏面闸 → `clean F5 reloads, not merge` 红。
 - **未做**：多文件队列（T5.3 BLOCKED）、真 diff3 拼接（需 core 反哺）、多 agent 串行。
 
 ## R-B34 — 长期机制第 26 轮：always 不得覆盖危险命令 + 错误 stage 前缀单层（2026-11-13 05:00–07:20）

@@ -120,9 +120,9 @@ const
   { E3-T7 撤销可用性反馈（`UndoBytes` 非零即亮）：42 列 ≤44，保存/关闭两件
     仍在；与上方同一键表，只增「可撤销」这一状态位。 }
   kEditorUndoHint = 'Tab 缩进 · ↶ 撤销 · Ctrl+S 保存 · Esc 关闭';
-  { E3-T7 外部变更（tick 指纹命中）：页头尾注 + F5 一键重载；脏面拒重载的
-    页脚行文（保存前重载会丢改动，不静默）。 }
-  kEditorExternalNote = '外部已变更 F5 安全合并';
+  { E3-T7 外部变更：页头尾注 + F5；干净面一键重载，脏面 loop 接走做安全
+    合并（无重叠自动采用磁盘、冲突留空），不再落「先保存」死路。 }
+  kEditorExternalNote = '外部已变更 F5 重载/合并';
   kEditorDirtyReloadNote = '有未保存改动：先保存（Ctrl+S）';
   { E3-T6 只读降级页脚空闲提示（26 列 ≤44）：浏览/查找/关闭三件必显。 }
   kEditorReadOnlyHint = '只读面 · Ctrl+F 查找 · Esc 关闭';
@@ -2251,9 +2251,9 @@ begin
     CompOpen('', True);
     Exit;
   end;
-  { E3-T7 外部变更一键重载（F5）：干净面重走打开入口（窄口读盘 → verdict 门
-    → 建面，读仍是 loop 的只读面，本单元不碰盘）；脏面拒绝并落页脚行文
-    （保存前重载会丢改动，不静默）。}
+  { E3-T7 外部变更 F5：干净面重走打开入口（窄口读盘 → verdict 门 → 建面，
+    本单元不碰盘）；脏面生产路径由 loop 先接走做安全合并，本分支保留为
+    直接驱动页面的 fail-soft（保存前重载会丢改动，不静默）。}
   if (AEv.Code = kcF) and (AEv.F = 5) then
   begin
     if FEd.DirtyFlag <> fdsClean then
