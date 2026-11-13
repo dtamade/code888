@@ -152,6 +152,15 @@ core 无问题则本仓代码跟进。
 禁则：跳过第 1 步直接写 app（缺省构建必红）；只做第 1 步不登记（门禁失去牙）；把第 2 列 rev
 写成比较条件（本门只校验存在性，检出 rev 与记录 rev 的漂移仍只报 note）。
 
+**反向纪律（2026-11-14 事故）**：core **删**公开 API 前的「零引用」复核必须包含
+下游消费仓。core `029b5e8475` 以「src+tests+examples 0 引用」删了 4 个公开 API，
+其中 `widget.syntax.NewLangSpecHighlighter` **被本仓真实消费**（`tui.syntax`
+首帧缓存 + `editor.highlight` 升级面）→ `make check-core` 红、`make code888`
+编译失败。删名前的核对口径 = 本仓 `scripts/core-required-symbols.txt`
+（消费方单源），或走 deprecate-then-remove 宽限。本次修法：本仓改直接构造
+`TTuiLangSpecHighlighter`（与工厂体等价的 `tlNone→nil` + `Create`），并从
+清单移除失效符号（189 能力 / missing 0）。
+
 **HEAD 与记录 `rev` 不一致属常态**（记录 = 最近一次全量验证点），只报 note，永不因此红——
 这正是与旧 pin 门的差别（旧门在此处报红）。反例门 `make check-core-negatives` 把语义钉住：
 rev-mismatch 须 PASS，缺件/坏记录四探针 fail-closed。
