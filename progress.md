@@ -16703,3 +16703,14 @@
 - 门测：`test_protocol` **81/0**（双前缀负控）、`test_permission` **127/0**（`ExecAlwaysApplies` 正/负腿）、`test_tools` **394/0**、`test_phase1` **237/0**（新增 `runtime always does not cover high risk`）、`test_tui_session` **253/0**、`test_layout` **15/0**、`test_loop` **136/0**；`check-modules` PASS（regen 后 edges=3274 / rows=3269）；`FULL=1 make check` RC=0。
 - 真 tmux（120×40，隔离 HOME/workspace，mock provider）：always 保存后 `git config user.name other` 免问执行；`git config alias.zz '!rm -rf build'` 重新弹 `确认 · Exec` + `危险`，仅 `拒绝 允许一次`，按 `a` 不进入 always 阶段，Esc 拒绝后 events 落 `user denied: Exec`；危险卡右选允许一次后 D35 复核器不可用，错误已是单层 `[Executing] [Exec] denied: command reviewer unavailable`。
 - 观察项：精确键缓存仍把一次批准记为会话内免问（既有 S10 合同）；危险命令是否也不缓存需权限策略裁决。`ExecApprovalPrefix` 对 `git config` 仍是 `git`，是否纳入 arity 需评估 F-F 语义。测试稳定性：高负载下 `test_phase1` 的 B62 取消测试曾现 AV/超时，空载重跑 237/0；`test_loop` 高负载下多条 provider 时序腿红，空载重跑 136/0（均为既有负载敏感测试，非本轮功能回归）。文档：`PLAN-realuse-round26.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3931→**3932**。提交 `85543fac`。`v0.1.0` tag 不动。
+
+## R-B35 — 长期机制第 27 轮：once/deny 只作用于本次（2026-11-13 07:50–08:35）
+
+- 来源：真 tmux 验证「允许一次」语义。修前首轮 `git config user.name tester` 选允许一次，次轮同命令直接 `Done.` 无卡；另一会话首轮拒绝，次轮同命令直接 `user denied: Exec`，而动作提示仍写 `re-run and press y / Enter in the confirmation box to approve`——用户按提示重跑也看不到卡。
+- 根因：`runtime.turn` 交互确认后执行 `FApproval.ApprovalPut(ApproveKey, ApproveOk)`，把 `tool+完整 input` 精确键写进会话审批表；下一次同调用先命中 `ApprovalHas`，批准 True 静默放行、拒绝 False 静默自动拒绝。always 前缀键是独立机制，不需要精确键缓存。
+- 修法：删除交互确认后的 `ApprovalPut(ApproveKey)`；`允许一次/拒绝` 只作用于本次，只有显式 `始终允许` 写 `exec:<prefix>`（R-B34 危险否决不变）；精确键分支保留给外部预置审批表。S10 既有“approval cached”断言翻转为 `interactive approval not cached`。
+- 新增 `runtime once confirm not cached` 集成腿：同一命令连续两轮，首轮批准、次轮必须复问并拒绝；断言确认回调 2 次、首轮工具 ok、次轮 `user denied`、精确键表无条目。
+- 稳定性：B62 取消测试高负载下 5s 等不到 worker 结束就 `Rt.Free` 会 AV；把“等待 worker 结束”的安全等待放宽到 120s（启动等待 60s），`取消后 <1000ms 收敛` 的功能断言不动。
+- 门测：`test_phase1 --filter "runtime once confirm not cached"` **1/0**、`--filter "runtime always does not cover high risk"` **1/0**、`--filter "runtime subagent cancel mid drain"` **1/0**；`test_protocol` 81/0、`test_permission` 127/0、`test_tools` 394/0、`test_tui_session` 253/0、`test_layout` 15/0、`test_loop` 136/0；全量 `test_phase1` **237/1**（仅 B62 高负载 1s 快收敛断言超时 ms=25903；B62 单独 `--filter` **1/0**，无 AV）；`FULL=1 make check` RC=0、`check-modules` PASS、GEN 3933。
+- 真 tmux：修前 once 后次轮无卡直接执行、deny 后次轮无卡自动拒绝；修后首轮允许一次、次轮同命令重新出现 `确认 · Exec` 三按钮。
+- 观察项：同一 assistant 批内重复完全相同调用现在会逐次确认（“允许一次”的直义）；若做批内去重需单独批级契约。精确键接口 `ApprovalPut` 保留给外部预置审批表，当前生产无写入点。B62 的 1s 快收敛断言仍是功能门，高负载下可能红。文档：`PLAN-realuse-round27.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3932→**3933**。`v0.1.0` tag 不动。

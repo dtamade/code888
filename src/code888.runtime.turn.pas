@@ -690,7 +690,8 @@ begin
           MakeToolResultError(ACall.Id, esAuthorizing, ConfirmDenyMessage(ACall.Name, '')));
         Exit(False);
       end;
-      { 精确键批准 → 直行，无需问。 }
+      { 精确键：仅外部预置（headless/server 审批表）生效；交互确认不写精确键，
+        “允许一次/拒绝”都只作用于本次调用，下一次同调用重新进确认卡。 }
     end
     else
     begin
@@ -729,10 +730,11 @@ begin
           MakeToolResultError(ACall.Id, esAuthorizing, ConfirmCallbackFailedText));
         Exit(False);
       end;
-      FApproval.ApprovalPut(ApproveKey, ApproveOk);
-      { F-F：always 沉淀——用户显式 always + 批准 + 前缀键有效时，
-        前缀键与精确键同批入表（同形免问沉淀闭环；拒绝/无前缀时
-        只记精确键，缺省行为不变）。 }
+      { R-B35：不写精确键——按钮语义是“允许一次/拒绝”，只作用于本次；
+        只有显式 always 才沉淀前缀键（见下）。旧行为把 once/deny 记成
+        会话级精确缓存，真机表现为第二次同调用不再弹卡 / 直接自动拒绝，
+        与按钮文案和“重跑再批准”提示冲突。 }
+      { F-F：always 沉淀——用户显式 always + 批准 + 前缀键有效时写前缀键。 }
       if ApproveOk and ConfirmAlways and (ACall.Name = TOOL_EXEC) then
       begin
         AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));

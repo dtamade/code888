@@ -6186,11 +6186,15 @@ begin
     Task.Done := Event(True);
     Pool.SubmitDirect(@Task, @SubDrainCancelTurnProc);
 
-    { 等子流排空开始（5s 超时兜底），再取消 }
-    CheckTrue(GSubDrainStarted.WaitTimeout(5 * Int64(1000000000)), 'sub drain started');
+    { 等子流排空开始，再取消。等待上限只防 teardown 与 worker 竞态
+      （高负载下 5s 等不到就 Rt.Free 会 AV）；“取消后 <1000ms 收敛”的
+      功能断言不变。 }
+    CheckTrue(GSubDrainStarted.WaitTimeout(60 * Int64(1000000000)),
+      'sub drain started');
     T0 := GetTickCount64;
     Rt.RequestCancel;
-    CheckTrue(Task.Done.WaitTimeout(5 * Int64(1000000000)), 'turn ended after cancel');
+    CheckTrue(Task.Done.WaitTimeout(120 * Int64(1000000000)),
+      'turn ended after cancel');
     T1 := GetTickCount64;
     CheckTrue(T1 - T0 < 1000, 'sub drain aborted fast, ms=' +
       IntToStr(T1 - T0));
@@ -6824,6 +6828,8 @@ var
   { F-F always 脚本面（首轮批准+always，次轮若复调则拒绝——前缀命中免问时
     次轮回调零复调，复调即红）。 }
   S10AlwaysArmed: Boolean;
+  { R-B35：once 脚本面（首问批准，第二问拒绝；调用次数即是否复问）。 }
+  S10OnceCount: Integer;
 
 function S10ConfirmHandler(const AToolName, AReason: string;
   out AApproved: Boolean; out AFeedback: string;
@@ -6835,6 +6841,21 @@ begin
   AApproved := S10ConfirmResult;
   AFeedback := '';
   AAlways := False;
+  Result := True;
+end;
+
+{ R-B35：首问“允许一次”，同调用第二次必须复问；第二问拒绝。 }
+function S10OnceHandler(const AToolName, AReason: string;
+  out AApproved: Boolean; out AFeedback: string;
+  out AAlways: Boolean): Boolean;
+begin
+  Inc(S10ConfirmCount);
+  Inc(S10OnceCount);
+  S10LastToolName := AToolName;
+  S10LastReason := AReason;
+  AFeedback := '';
+  AAlways := False;
+  AApproved := S10OnceCount = 1;
   Result := True;
 end;
 
@@ -6966,10 +6987,11 @@ begin
     CheckEqual(1, Length(ToolResults), '1 tool result');
     CheckTrue(ToolResults[0].Ok, 'tool result ok');
 
+    { R-B35：交互批准不写精确键——“允许一次”只作用于本次调用。 }
     Dummy := False;
-    CheckTrue(ApprovalStoreHas(Rt.Assembly.GetApprovalStore,
+    CheckFalse(ApprovalStoreHas(Rt.Assembly.GetApprovalStore,
       MakeApprovalKey(TOOL_READFILE, '{"path":"test.txt"}'), Dummy),
-      'approval cached');
+      'interactive approval not cached');
   finally
     Rt.Free;
     Sess.Free;
@@ -7441,6 +7463,141 @@ begin
     CheckFalse(ToolResults[0].Ok, 'danger not executed after deny');
     CheckTrue(Pos('user denied', ToolResults[0].Error) > 0,
       'danger deny reaches model');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+{ R-B35：交互确认不写精确键——“允许一次”只作用于本次调用；同一
+  tool+input 的第二次调用必须重新进确认卡，拒绝后也不自动拒绝下一次。 }
+procedure TestRuntimeOnceConfirmNotCached;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurn3Provider;
+  D1, D2, D3: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+  Dummy: Boolean;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := TmpRoot('s10_once') + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-once-' + IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10o');
+  Sess := TSession.Create('s10-once', '/ws/s10o');
+  Rt := TRuntime.Create;
+  try
+    { 首轮：Exec `echo once`；次轮同命令（同 tool+input）；收尾文本。 }
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"command":"echo once"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_EXEC;
+    D.ToolIndex := 0;
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"command":"echo once"}');
+    D2[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D2[2] := D;
+
+    SetLength(D3, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'once handled';
+    D3[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D3[1] := D;
+
+    Prov := TMultiTurn3Provider.Create(D1, D2, D3);
+
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Profile := ppWorkspace;
+    SetLength(PermCtx.ExecAllowlist, 1);
+    PermCtx.ExecAllowlist[0] := 'echo';
+    SetLength(PermCtx.Rules, 1);
+    PermCtx.Rules[0] := MakePermRule('', 'echo *', prdConfirm);
+    Rt.Assembly.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.Assembly.SetToolContext(ToolCtx);
+
+    Store := EmptyApprovalStore;
+    Rt.Assembly.SetApprovalStore(Store);
+    S10ConfirmCount := 0;
+    S10OnceCount := 0;
+    Rt.Assembly.SetConfirmCallback(@S10OnceHandler);
+
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('once means once');
+
+    CheckEqual(2, S10ConfirmCount, 'second identical call re-confirms');
+    CheckEqual(2, S10OnceCount, 'once handler called twice');
+
+    Msg := Sess.GetMessage(2);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 3 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result turn one');
+    CheckTrue(ToolResults[0].Ok, 'turn one approved once executes');
+
+    Msg := Sess.GetMessage(4);
+    CheckEqual(Ord(mrTool), Ord(Msg.Role), 'msg 5 is tool role');
+    ToolResults := CollectToolResults(Msg);
+    CheckEqual(1, Length(ToolResults), '1 tool result turn two');
+    CheckFalse(ToolResults[0].Ok, 'turn two denied after re-ask');
+    CheckTrue(Pos('user denied', ToolResults[0].Error) > 0,
+      'second denial reaches model');
+
+    Dummy := False;
+    CheckFalse(ApprovalStoreHas(Rt.Assembly.GetApprovalStore,
+      MakeApprovalKey(TOOL_EXEC, '{"command":"echo once"}'), Dummy),
+      'once approval never enters exact-key store');
   finally
     Rt.Free;
     Sess.Free;
@@ -14238,6 +14395,7 @@ begin
   T.Test('runtime tool confirm cached (S10)', @TestRuntimeToolConfirmCached);
   T.Test('runtime tool confirm always settles (S10/F-F)', @TestRuntimeToolConfirmAlwaysSettles);
   T.Test('runtime always does not cover high risk (R-B34)', @TestRuntimeAlwaysDoesNotCoverHighRisk);
+  T.Test('runtime once confirm not cached (R-B35)', @TestRuntimeOnceConfirmNotCached);
   T.Test('runtime tool confirm callback fail (S10)', @TestRuntimeToolConfirmCallbackFail);
   T.Test('runtime budget tokens (M8 S11)', @TestRuntimeBudgetTokensExhausted);
   T.Test('runtime input queue admit/run order (M8 ①)', @TestRuntimeQueueAdmitRunOrder);
