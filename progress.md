@@ -16713,4 +16713,4 @@
 - 稳定性：B62 取消测试高负载下 5s 等不到 worker 结束就 `Rt.Free` 会 AV；把“等待 worker 结束”的安全等待放宽到 120s（启动等待 60s），`取消后 <1000ms 收敛` 的功能断言不动。
 - 门测：`test_phase1 --filter "runtime once confirm not cached"` **1/0**、`--filter "runtime always does not cover high risk"` **1/0**、`--filter "runtime subagent cancel mid drain"` **1/0**；`test_protocol` 81/0、`test_permission` 127/0、`test_tools` 394/0、`test_tui_session` 253/0、`test_layout` 15/0、`test_loop` 136/0；全量 `test_phase1` **237/1**（仅 B62 高负载 1s 快收敛断言超时 ms=25903；B62 单独 `--filter` **1/0**，无 AV）；`FULL=1 make check` RC=0、`check-modules` PASS、GEN 3933。
 - 真 tmux：修前 once 后次轮无卡直接执行、deny 后次轮无卡自动拒绝；修后首轮允许一次、次轮同命令重新出现 `确认 · Exec` 三按钮。
-- 观察项：同一 assistant 批内重复完全相同调用现在会逐次确认（“允许一次”的直义）；若做批内去重需单独批级契约。精确键接口 `ApprovalPut` 保留给外部预置审批表，当前生产无写入点。B62 的 1s 快收敛断言仍是功能门，高负载下可能红。文档：`PLAN-realuse-round27.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3932→**3933**。`v0.1.0` tag 不动。
+- 观察项：同一 assistant 批内重复完全相同调用现在会逐次确认（“允许一次”的直义）；若做批内去重需单独批级契约。精确键接口 `ApprovalPut` 保留给外部预置审批表，当前生产无写入点。B62 的 1s 快收敛断言仍是功能门，高负载下可能红。文档：`PLAN-realuse-round27.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3932→**3933**。提交 `5e76cb49`。`v0.1.0` tag 不动。
