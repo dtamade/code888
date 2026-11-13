@@ -1432,6 +1432,7 @@ code888.tools.assemble	nextpas.core.text	baseline	-
 code888.tools.assemble	nextpas.core.time	baseline	-
 code888.tools.base	code888.config	baseline	-
 code888.tools.base	code888.protocol	baseline	-
+code888.tools.base	code888.shared.jsonscalar	baseline	-
 code888.tools.base	code888.version	baseline	-
 code888.tools.base	code888.workspace.permission	baseline	-
 code888.tools.base	nextpas.core.base	baseline	-

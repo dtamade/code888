@@ -34,7 +34,8 @@ uses
   code888.workspace.permission;
 
 const
-  TOOL_FETCHURL = 'FetchUrl';
+  { 工具名单源在 tools.base；本地别名保留旧调用点。 }
+  TOOL_FETCHURL = code888.tools.base.TOOL_FETCHURL;
 
   kFetchMaxBytesCap = 1048576;    { max_bytes 钳制上限 1 MiB（防内存风暴） }
   { 超时/字节缺省：调用方显式 max_bytes/timeout_ms 优先；缺省由

@@ -16723,3 +16723,11 @@
 - **验证**：`test_editor` **120/120**（stale 腿 + dispatch 时仍「计算中」）；命令 7/7（20 项）；结构门 PASS；`check-modules` edges=3275（+1）；计数 **3934**；docs 绿。
 - **负控**：去版本闸 → `stale cancel` 红；去 OnTick 泵 → 3 条 diff/merge 腿红；均逐字节还原绿。
 - **未做**：多文件队列（T5.3 BLOCKED）、真 diff3（需 core 反哺）、多 agent 串行。
+
+## R-B36 — 长期机制第 28 轮：通用 always 键（2026-11-13 11:20–11:45）
+
+- 来源：R-B35 后审查发现 TUI 对所有非断点、非危险工具都显示「始终允许」（WriteFile/ReadFile/FetchUrl/ApplyPatch/MCP），但 `runtime.turn` 只在 `ACall.Name=TOOL_EXEC` 查/写 always 键；R-B35 删除精确缓存后，非 Exec 的 always 变成纯 no-op。无 input 时旧逻辑还把 scope 回退成工具名，导致“预览工具名、实际存路径”的错位。
+- 修法：新增 `tools.base.ToolAlwaysKey/ToolAlwaysScope` 单源——Exec 沿用 `exec:<prefix>`（危险/链式 → ''）；路径工具 `always:<tool>:<path>`（path/file_path/filePath，缺路径不提供）；FetchUrl `always:fetchurl:<host>`（坏 url 不提供）；ApplyPatch/未知/MCP 用工具名 `always:<tool>:<tool>`；plan/plan_exit/Question/run_agent/doom/cancel/断点不提供。runtime turn 对所有工具统一查/写；`confirm.prompt` 的 Scope/AllowAlways 同源，无稳定 scope 不显示；`TOOL_FETCHURL` 单源收敛 tools.base，`tools.fetch` 保留别名。
+- 门测：`test_tools` **395/0**（新增 always 键/范围矩阵）、`test_tui_session` **253/0**（WriteFile always、Plan/doom 隐藏、无 input 不提供）、`test_phase1` **240/0**（新增 `runtime non-exec always settles`、`runtime non-exec always scoped by path`；同路径免问、异路径复问）、`test_protocol` 81/0、`test_permission` 127/0、`test_layout` 15/0、`test_loop` 136/0；`check-modules` PASS（regen edges=3276 / rows=3271）；`FULL=1 make check` RC=0。
+- 真机限制：非 Exec 确认在当前 config 下不可达——workspace/full-access 视为 Trusted 不弹确认，read-only/未指定档位直接拒绝，`permission.rules` 尚未暴露配置键。非 Exec 证据为 runtime 集成 + TUI 单元，不伪造 tmux；Exec 真机证据沿用 R-B33/R-B34（always 保存、危险卡、同前缀普通命令免问）。
+- 观察项：路径 scope 用原始字符串（相对/绝对为不同键，归一需带入 LogicalRoot）；ApplyPatch/未知工具名范围较宽；always 仍会话级内存表、不落盘；`/permissions` 撤销驾驶舱未做；后续补 `permission.rules` 配置键后可加非 Exec tmux e2e。文档：`PLAN-realuse-round28.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3934→**3937**。`v0.1.0` tag 不动。

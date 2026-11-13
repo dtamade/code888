@@ -7365,10 +7365,10 @@ begin
   CheckTrue(Pos('doom-loop', LJoined) > 0, 'sentinel shown as doom-loop');
   CheckTrue(Pos('doomloopdetected', LJoined) > 0, 'reason shown');
   { 宽字符续格打断相邻汉字子串（RowAsString 逐格拼接）→ 单字 + ASCII 键断言 }
-  { R-B33：卡片是三按钮，不再画 [y]/[n] 快捷键行。 }
+  { R-B33：卡片是两/三按钮，不再画 [y]/[n] 快捷键行；doom-loop 无 always。 }
   CheckTrue(Pos('拒绝', LJoined) > 0, 'deny button shown');
   CheckTrue(Pos('允许一次', LJoined) > 0, 'allow-once button shown');
-  CheckTrue(Pos('始终允许', LJoined) > 0, 'always button shown');
+  CheckTrue(Pos('始终允许', LJoined) = 0, 'doom-loop has no always button');
   CheckTrue(Pos('[y]', LJoined) = 0, 'no y key hint');
   CheckTrue(Pos('[n]', LJoined) = 0, 'no n key hint');
   Sess.Free;
@@ -11538,15 +11538,34 @@ begin
   CheckEqual(1, N, 'always save answers');
   CheckEqual('approve-always', Fx[0].Payload, 'always payload');
 
-  { 无 input 回落：always 入口仍在；a 进入 always 阶段 }
+  { R-B36：无 input 时没有稳定 scope，不提供 always；a 不进入 always 阶段。 }
   Sess.SetSnapshot(MakeSnap('empty'));
   Sess.SetConfirmPending('Exec', 'permission policy requires confirmation');
   Sess.Render(B);
-  CheckTrue(Pos('始终允许', AllText(B)) > 0, 'fallback always button');
+  CheckTrue(Pos('始终允许', AllText(B)) = 0, 'no input hides always');
+  Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
+  Sess.Render(B);
+  CheckTrue(Pos('始终允许·本会话', AllText(B)) = 0,
+    'a is inert without always scope');
+
+  { R-B36：WriteFile 的 always 用路径 scope，并进入二次确认。 }
+  Sess.SetSnapshot(MakeToolSnap('WriteFile',
+    '{"path":"notes.txt","content":"x"}'));
+  Sess.SetConfirmPending('WriteFile',
+    'permission policy requires confirmation');
+  Sess.Render(B);
+  CheckTrue(Pos('始终允许', AllText(B)) > 0, 'write always button');
   Sess.ApplyEvent(KeyCharEvent(Ord('a'), []).Key, Fx);
   Sess.Render(B);
   CheckTrue(Pos('始终允许·本会话', AllText(B)) > 0,
-    'fallback a enters always stage');
+    'write always stage');
+  CheckTrue(Pos('本会话·notes.txt', AllText(B)) > 0, 'write scope path');
+
+  { R-B36：plan 没有可沉淀 scope，不提供 always。 }
+  Sess.SetSnapshot(MakeToolSnap('plan', '{}'));
+  Sess.SetConfirmPending('plan', 'plan approval');
+  Sess.Render(B);
+  CheckTrue(Pos('始终允许', AllText(B)) = 0, 'plan hides always');
 
   { 危险级：默认拒绝、隐藏 always }
   Sess.SetSnapshot(MakeToolSnap('Exec', '{"command":"rm -rf build"}'));

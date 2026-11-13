@@ -8736,6 +8736,56 @@ begin
     'exact untouched');
 end;
 
+{ R-B36：所有工具的 always 键/范围单源。 }
+procedure TestToolAlwaysScope;
+begin
+  { Exec 沿用前缀键；危险/链式不提供 always。 }
+  CheckEqual('exec:git', ToolAlwaysKey(TOOL_EXEC,
+    '{"command":"git config user.name tester"}'), 'exec prefix key');
+  CheckEqual('git', ToolAlwaysScope(TOOL_EXEC,
+    '{"command":"git config user.name tester"}'), 'exec prefix scope');
+  CheckEqual('', ToolAlwaysKey(TOOL_EXEC,
+    '{"command":"rm -rf build"}'), 'danger exec no always');
+  CheckEqual('', ToolAlwaysScope(TOOL_EXEC,
+    '{"command":"rm -rf build"}'), 'danger exec no scope');
+  CheckEqual('', ToolAlwaysKey(TOOL_EXEC,
+    '{"command":"a && b"}'), 'chain exec no always');
+
+  { 路径工具按路径；file_path/filePath 同义回退。 }
+  CheckEqual('always:readfile:src/a.pas', ToolAlwaysKey(TOOL_READFILE,
+    '{"path":"src/a.pas"}'), 'read path key');
+  CheckEqual('src/a.pas', ToolAlwaysScope(TOOL_READFILE,
+    '{"path":"src/a.pas"}'), 'read path scope');
+  CheckEqual('always:writefile:tmp/x.txt', ToolAlwaysKey(TOOL_WRITEFILE,
+    '{"file_path":"tmp/x.txt","content":"x"}'), 'file_path fallback');
+  CheckEqual('always:writefile:tmp/y.txt', ToolAlwaysKey(TOOL_WRITEFILE,
+    '{"filePath":"tmp/y.txt","content":"x"}'), 'filePath fallback');
+  CheckEqual('', ToolAlwaysScope(TOOL_WRITEFILE,
+    '{"content":"x"}'), 'write no path -> no always');
+
+  { FetchUrl 按 host；坏 url 退工具名。 }
+  CheckEqual('always:fetchurl:example.com', ToolAlwaysKey(TOOL_FETCHURL,
+    '{"url":"https://example.com/a"}'), 'fetch host key');
+  CheckEqual('example.com', ToolAlwaysScope(TOOL_FETCHURL,
+    '{"url":"https://example.com/a"}'), 'fetch host scope');
+  CheckEqual('', ToolAlwaysKey(TOOL_FETCHURL,
+    '{"url":"not a url"}'), 'bad url -> no always');
+
+  { 无意义 always 的工具返回空。 }
+  CheckEqual('', ToolAlwaysKey(TOOL_PLAN, '{}'), 'plan no always');
+  CheckEqual('', ToolAlwaysKey(TOOL_PLAN_EXIT, '{}'), 'plan_exit no always');
+  CheckEqual('', ToolAlwaysKey(TOOL_QUESTION, '{}'), 'question no always');
+  CheckEqual('', ToolAlwaysKey(TOOL_RUN_AGENT, '{}'), 'run_agent no always');
+  CheckEqual('', ToolAlwaysKey('__doom_loop__', '{}'), 'doom no always');
+  CheckEqual('', ToolAlwaysKey('__breakpoint__:bp1', '{}'),
+    'breakpoint no always');
+  CheckEqual('', ToolAlwaysKey(TOOL_LISTDIR, '{}'), 'listdir no path no always');
+
+  { 未知/MCP 工具用工具名范围。 }
+  CheckEqual('always:mcp__demo:mcp__demo', ToolAlwaysKey('mcp__demo', '{}'),
+    'unknown tool scope');
+end;
+
 { T5：shell 启动表 + Windows 高危集。 }
 procedure TestExecShellAndRisk;
 var
@@ -10116,6 +10166,7 @@ begin
   T.Test('F exec overflow big output (M14-L6 F-E)', @TestExecOverflowBigOutput);
   T.Test('F exec output limited arm (M14-L6 F-E)', @TestExecOutputLimitedArm);
   T.Test('F approval prefix always (M14-L6 F-F)', @TestExecApprovalPrefixAlways);
+  T.Test('R-B36 tool always key/scope', @TestToolAlwaysScope);
   T.Test('T5 exec shell and risk', @TestExecShellAndRisk);
   T.Test('T6 lsp uri and exe', @TestLspUriAndExe);
   T.Test('T7 fetch zone parked', @TestFetchZoneParked);

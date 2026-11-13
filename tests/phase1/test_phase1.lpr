@@ -7607,6 +7607,259 @@ begin
   end;
 end;
 
+{ R-B36：非 Exec 的 always 也要真正沉淀——ReadFile 同路径第二轮免问。 }
+procedure TestRuntimeNonExecAlwaysSettles;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurn3Provider;
+  D1, D2, D3: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+  AlwaysKey: string;
+  Ok: Boolean;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := TmpRoot('s10_nalw') + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-nalw-' +
+    IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10n');
+  Sess := TSession.Create('s10-nalw', '/ws/s10n');
+  Rt := TRuntime.Create;
+  try
+    WriteFileText(PathJoinN([TmpDir, 'test.txt']), 'hello', PermDefault);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"test.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"path":"test.txt"}');
+    D2[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D2[2] := D;
+
+    SetLength(D3, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'non-exec always ok';
+    D3[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D3[1] := D;
+
+    Prov := TMultiTurn3Provider.Create(D1, D2, D3);
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.Assembly.SetToolContext(ToolCtx);
+
+    Store := EmptyApprovalStore;
+    Rt.Assembly.SetApprovalStore(Store);
+    S10ConfirmCount := 0;
+    S10AlwaysArmed := True;
+    Rt.Assembly.SetConfirmCallback(@S10AlwaysHandler);
+
+    AlwaysKey := ToolAlwaysKey(TOOL_READFILE, '{"path":"test.txt"}');
+    CheckTrue(AlwaysKey <> '', 'read always key derives');
+
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('non-exec always');
+
+    CheckEqual(1, S10ConfirmCount, 'same path confirmed once');
+    CheckTrue(ApprovalStoreHas(Rt.Assembly.GetApprovalStore, AlwaysKey, Ok) and Ok,
+      'read always key persisted');
+
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckTrue(ToolResults[0].Ok, 'turn one read ok');
+    Msg := Sess.GetMessage(4);
+    ToolResults := CollectToolResults(Msg);
+    CheckTrue(ToolResults[0].Ok, 'turn two read ok via always');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
+{ R-B36：always 路径 scope 有界——同工具异路径必须重新确认。 }
+procedure TestRuntimeNonExecAlwaysScopedByPath;
+var
+  Home, WKey, TmpDir: string;
+  Sess: TSession;
+  Rt: TRuntime;
+  Specs: TToolSpecArray;
+  PermCtx: TPermissionContext;
+  ToolCtx: TToolContext;
+  Prov: TMultiTurn3Provider;
+  D1, D2, D3: array of TStreamDelta;
+  D: TStreamDelta;
+  Msg: TMessage;
+  ToolResults: TToolResultArray;
+  Store: TApprovalStore;
+  OtherKey: string;
+  Ok: Boolean;
+begin
+  ClearTools;
+  CheckTrue(RegisterPhase3Tools, 'register phase 3');
+  Specs := ListToolSpecs;
+
+  TmpDir := TmpRoot('s10_nalw2') + IntToStr(GetTickCount64);
+  MkdirAll(TmpDir, PermDirDefault);
+  Home := PathJoinN([GetTempDir, 'code888-s10-nalw2-' +
+    IntToStr(GetTickCount64 mod 1000000)]);
+  WKey := EncodeWorkspaceKey('/ws/s10n2');
+  Sess := TSession.Create('s10-nalw2', '/ws/s10n2');
+  Rt := TRuntime.Create;
+  try
+    WriteFileText(PathJoinN([TmpDir, 'test.txt']), 'hello', PermDefault);
+    WriteFileText(PathJoinN([TmpDir, 'other.txt']), 'other', PermDefault);
+
+    SetLength(D1, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_1';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D1[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_1';
+    D.ToolInput := TOwnedJson('{"path":"test.txt"}');
+    D1[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D1[2] := D;
+
+    SetLength(D2, 3);
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseStart;
+    D.ToolId := 'call_2';
+    D.ToolName := TOOL_READFILE;
+    D.ToolIndex := 0;
+    D2[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkToolUseEnd;
+    D.ToolId := 'call_2';
+    D.ToolInput := TOwnedJson('{"path":"other.txt"}');
+    D2[1] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frToolCalls;
+    D.Done := True;
+    D2[2] := D;
+
+    SetLength(D3, 2);
+    D := EmptyStreamDelta;
+    D.Kind := sdkTextDelta;
+    D.Text := 'scoped';
+    D3[0] := D;
+    D := EmptyStreamDelta;
+    D.Kind := sdkMessageEnd;
+    D.FinishReason := frStop;
+    D.Done := True;
+    D3[1] := D;
+
+    Prov := TMultiTurn3Provider.Create(D1, D2, D3);
+    Rt.SetTools(Specs);
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(Prov);
+
+    PermCtx := DefaultPermissionContext;
+    PermCtx.LogicalRoot := TmpDir;
+    PermCtx.Trusted := False;
+    Rt.Assembly.SetPermissionContext(PermCtx);
+
+    ToolCtx.LogicalRoot := TmpDir;
+    ToolCtx.GitRepo := nil;
+    Rt.Assembly.SetToolContext(ToolCtx);
+
+    Store := EmptyApprovalStore;
+    Rt.Assembly.SetApprovalStore(Store);
+    S10ConfirmCount := 0;
+    S10AlwaysArmed := True;
+    Rt.Assembly.SetConfirmCallback(@S10AlwaysHandler);
+
+    OtherKey := ToolAlwaysKey(TOOL_READFILE, '{"path":"other.txt"}');
+    CheckTrue(OtherKey <> '', 'other path key derives');
+    CheckTrue(OtherKey <> ToolAlwaysKey(TOOL_READFILE, '{"path":"test.txt"}'),
+      'different path different key');
+
+    Rt.Assembly.EnableSessionPersist(Home, WKey);
+    Rt.RunTurnText('non-exec always scoped');
+
+    CheckEqual(2, S10ConfirmCount, 'different path re-confirms');
+    CheckFalse(ApprovalStoreHas(Rt.Assembly.GetApprovalStore, OtherKey, Ok) and Ok,
+      'other path never auto-approved');
+
+    Msg := Sess.GetMessage(2);
+    ToolResults := CollectToolResults(Msg);
+    CheckTrue(ToolResults[0].Ok, 'first path read ok');
+    Msg := Sess.GetMessage(4);
+    ToolResults := CollectToolResults(Msg);
+    CheckFalse(ToolResults[0].Ok, 'different path denied after re-ask');
+    CheckTrue(Pos('user denied', ToolResults[0].Error) > 0,
+      'different path deny reaches model');
+  finally
+    Rt.Free;
+    Sess.Free;
+    ClearTools;
+    try RemoveAll(Home); except end;
+    try RemoveAll(TmpDir); except end;
+  end;
+end;
+
 procedure TestRuntimeToolConfirmCallbackFail;
 var
   Home, WKey, TmpDir: string;
@@ -14396,6 +14649,8 @@ begin
   T.Test('runtime tool confirm always settles (S10/F-F)', @TestRuntimeToolConfirmAlwaysSettles);
   T.Test('runtime always does not cover high risk (R-B34)', @TestRuntimeAlwaysDoesNotCoverHighRisk);
   T.Test('runtime once confirm not cached (R-B35)', @TestRuntimeOnceConfirmNotCached);
+  T.Test('runtime non-exec always settles (R-B36)', @TestRuntimeNonExecAlwaysSettles);
+  T.Test('runtime non-exec always scoped by path (R-B36)', @TestRuntimeNonExecAlwaysScopedByPath);
   T.Test('runtime tool confirm callback fail (S10)', @TestRuntimeToolConfirmCallbackFail);
   T.Test('runtime budget tokens (M8 S11)', @TestRuntimeBudgetTokensExhausted);
   T.Test('runtime input queue admit/run order (M8 ①)', @TestRuntimeQueueAdmitRunOrder);

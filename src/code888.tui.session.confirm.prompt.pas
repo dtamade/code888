@@ -113,23 +113,10 @@ begin
   Result := JsonField(AInput, 'url');
 end;
 
-function ScopeOf(const ATool, AInput, APath: string): string;
+{ R-B36：always 范围与 runtime 沉淀键同源（tools.base.ToolAlwaysScope）。 }
+function ScopeOf(const ATool, AInput: string): string;
 begin
-  Result := '';
-  if ATool = TOOL_EXEC then
-  begin
-    { ExecAlwaysKey 吃的是命令文本（runtime.turn 同源提取），不是 JSON。 }
-    Result := code888.workspace.permission.ExecAlwaysKey(
-      CommandOf(AInput));
-    if System.Copy(Result, 1, 5) = 'exec:' then
-      Result := System.Copy(Result, 6, MaxInt);
-  end
-  else if APath <> '' then
-    Result := APath
-  else if ATool = TOOL_FETCHURL then
-    Result := UrlOf(AInput)
-  else
-    Result := ATool;
+  Result := code888.tools.base.ToolAlwaysScope(ATool, AInput);
 end;
 
 function ToolRisk(const ATool, AInput, AReason: string): TConfirmRisk;
@@ -224,13 +211,10 @@ begin
     AddLine(Result.Body, AReason);
   end;
 
-  Result.Scope := ScopeOf(ATool, AInputJson, LPath);
-  { 运行时尚无 input（快照未到）时也要给出 always 入口：范围退化为
-    工具名，runtime 仍按精确调用键沉淀；有 input 时用真实前缀/路径。 }
-  if Result.Scope = '' then
-    Result.Scope := ATool;
-  Result.AllowAlways := (not Result.IsBreakpoint) and
-    (Result.Risk <> crDanger);
+  Result.Scope := ScopeOf(ATool, AInputJson);
+  { 只有能落成稳定 always 键的调用才显示按钮；无 input/无稳定 scope/
+    plan/question/断点/危险 Exec 都不提供 always。 }
+  Result.AllowAlways := (not Result.IsBreakpoint) and (Result.Scope <> '');
 end;
 
 function ConfirmRiskText(ARisk: TConfirmRisk): string;

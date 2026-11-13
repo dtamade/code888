@@ -589,7 +589,6 @@ var
   BreakpointPassed: Boolean;
   AlwaysHit: Boolean;
   AlwaysKey: string;
-  AlwaysCmd: string;
   ConfirmReason: string;
   ConfirmFeedback: string;
   ConfirmAlways: Boolean;
@@ -696,18 +695,12 @@ begin
     else
     begin
       AlwaysHit := False;
-      if ACall.Name = TOOL_EXEC then
-      begin
-        AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));
-        AlwaysKey := ExecAlwaysKey(AlwaysCmd);
-        if (AlwaysKey <> '') and FApproval.ApprovalHas(AlwaysKey, ApproveOk) then
-        begin
-          { R-B34：已沉淀的拒绝恒优先；批准只在非危险命令上免问——危险命令
-            必须重新进确认卡（危险级隐藏 always、默认拒绝），不能被旧前缀
-            授权静默放行。 }
-          AlwaysHit := (not ApproveOk) or ExecAlwaysApplies(AlwaysCmd);
-        end;
-      end;
+      { R-B36：所有工具共用 always 键（Exec 前缀 / 路径 / host / 工具名）；
+        ToolAlwaysKey 对危险 Exec、plan/question/断点等返回 ''，自然不进免问；
+        R-B34 的危险否决因此保持在键派生单源里。 }
+      AlwaysKey := ToolAlwaysKey(ACall.Name, string(ACall.Input));
+      if (AlwaysKey <> '') and FApproval.ApprovalHas(AlwaysKey, ApproveOk) then
+        AlwaysHit := True;
       if AlwaysHit then
       begin
         if not ApproveOk then
@@ -734,11 +727,11 @@ begin
         只有显式 always 才沉淀前缀键（见下）。旧行为把 once/deny 记成
         会话级精确缓存，真机表现为第二次同调用不再弹卡 / 直接自动拒绝，
         与按钮文案和“重跑再批准”提示冲突。 }
-      { F-F：always 沉淀——用户显式 always + 批准 + 前缀键有效时写前缀键。 }
-      if ApproveOk and ConfirmAlways and (ACall.Name = TOOL_EXEC) then
+      { R-B36：always 沉淀对所有支持工具生效（键单源 ToolAlwaysKey）；
+        不支持/危险 Exec 返回 ''，不落键。 }
+      if ApproveOk and ConfirmAlways then
       begin
-        AlwaysCmd := ExtractExecCommandLine(string(ACall.Input));
-        AlwaysKey := ExecAlwaysKey(AlwaysCmd);
+        AlwaysKey := ToolAlwaysKey(ACall.Name, string(ACall.Input));
         if AlwaysKey <> '' then
           FApproval.ApprovalPutAlways(AlwaysKey, True);
       end;

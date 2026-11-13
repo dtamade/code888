@@ -230,6 +230,7 @@ const
   TOOL_GLOB       = 'Glob';
   TOOL_QUESTION   = 'Question';
   TOOL_APPLYPATCH = 'ApplyPatch';
+  TOOL_FETCHURL   = 'FetchUrl';
 
   MAX_TOOL_OUTPUT_LINES = CODE888_TOOL_OUTPUT_MAX_LINES;
   MAX_TOOL_OUTPUT_BYTES = CODE888_TOOL_OUTPUT_MAX_BYTES;
@@ -238,10 +239,110 @@ const
   MAX_TODO_ITEMS = CODE888_TODO_MAX_ITEMS;
   MAX_PLAN_CONTENT = CODE888_PLAN_MAX_CHARS;
 
+{ R-B36：本会话 always 键单源（UI scope 与 runtime 沉淀/命中共用）。
+  返回本调用可沉淀的键；'' = 不支持 always（plan/question/断点/取消/
+  doom-loop/子代理/危险 Exec/无稳定 scope）。
+  - Exec：沿用 F-F `exec:<prefix>`（>1 段与链式见 ExecAlwaysKey）
+  - 路径工具：`always:<tool>:<path>`（path/file_path/filePath 首见）
+  - FetchUrl：`always:fetchurl:<host>`（url 字段解析，失败退工具名）
+  - 其他工具：`always:<tool>:<tool>`（工具名范围）
+  纯函数、零 IO；危险判定与 Exec 前缀复用 workspace.permission 单源。 }
+function ToolAlwaysKey(const ATool, AInputJson: string): string;
+{ UI 展示范围（Exec 前缀 / 路径 / host / 工具名）；'' = 不提供 always。 }
+function ToolAlwaysScope(const ATool, AInputJson: string): string;
+
 implementation
 
 uses
-  code888.config;
+  code888.config,
+  code888.shared.jsonscalar;
+
+function ToolAlwaysSupported(const ATool: string): Boolean;
+begin
+  Result := (ATool <> '') and
+    (System.Copy(ATool, 1, System.Length(kBreakpointHitPrefix)) <>
+      kBreakpointHitPrefix) and
+    (ATool <> TOOL_PLAN) and (ATool <> TOOL_PLAN_EXIT) and
+    (ATool <> TOOL_QUESTION) and (ATool <> TOOL_RUN_AGENT) and
+    (ATool <> '__doom_loop__') and (ATool <> '__cancel__');
+end;
+
+function ToolAlwaysPathField(const AInputJson: string): string;
+begin
+  Result := '';
+  if TryJsonScalarStr(AInputJson, 'path', Result) then
+    Exit;
+  if TryJsonScalarStr(AInputJson, 'file_path', Result) then
+    Exit;
+  if TryJsonScalarStr(AInputJson, 'filePath', Result) then
+    Exit;
+  Result := '';
+end;
+
+function ToolAlwaysPathScoped(const ATool: string): Boolean;
+begin
+  Result := (ATool = TOOL_READFILE) or (ATool = TOOL_LISTDIR) or
+    (ATool = TOOL_WRITEFILE) or (ATool = TOOL_GREP) or (ATool = TOOL_GLOB);
+end;
+
+function ToolAlwaysScope(const ATool, AInputJson: string): string;
+var
+  LPath, LCmd, LUrl, LHost: string;
+begin
+  Result := '';
+  if not ToolAlwaysSupported(ATool) then
+    Exit;
+  if ATool = TOOL_EXEC then
+  begin
+    LCmd := ExtractExecCommandLine(AInputJson);
+    if not ExecAlwaysApplies(LCmd) then
+      Exit;
+    Result := ExecAlwaysKey(LCmd);
+    if System.Copy(Result, 1, 5) = 'exec:' then
+      Result := System.Copy(Result, 6, MaxInt);
+    Exit;
+  end;
+  if ToolAlwaysPathScoped(ATool) then
+  begin
+    LPath := ToolAlwaysPathField(AInputJson);
+    if LPath <> '' then
+      Exit(LPath);
+    { 路径工具没有路径（input 未到/缺字段）→ 不提供 always：
+      预览与实际沉淀键必须可对齐，不能拿工具名冒充路径范围。 }
+    Exit;
+  end;
+  if ATool = TOOL_FETCHURL then
+  begin
+    LHost := '';
+    if TryJsonScalarStr(AInputJson, 'url', LUrl) then
+      LHost := NetEndpointFromInput(LUrl).Host;
+    if LHost <> '' then
+      Exit(LHost);
+    Exit;
+  end;
+  Result := ATool;
+end;
+
+function ToolAlwaysKey(const ATool, AInputJson: string): string;
+var
+  LScope, LCmd: string;
+begin
+  Result := '';
+  if not ToolAlwaysSupported(ATool) then
+    Exit;
+  if ATool = TOOL_EXEC then
+  begin
+    LCmd := ExtractExecCommandLine(AInputJson);
+    if not ExecAlwaysApplies(LCmd) then
+      Exit;
+    Result := ExecAlwaysKey(LCmd);
+    Exit;
+  end;
+  LScope := ToolAlwaysScope(ATool, AInputJson);
+  if LScope = '' then
+    Exit;
+  Result := 'always:' + LowerCase(ATool) + ':' + LScope;
+end;
 
 function ExecCtxFromToolCtx(const ACtx: TToolContext): TExecCtx;
 begin
