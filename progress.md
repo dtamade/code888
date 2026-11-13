@@ -16714,3 +16714,12 @@
 - 门测：`test_phase1 --filter "runtime once confirm not cached"` **1/0**、`--filter "runtime always does not cover high risk"` **1/0**、`--filter "runtime subagent cancel mid drain"` **1/0**；`test_protocol` 81/0、`test_permission` 127/0、`test_tools` 394/0、`test_tui_session` 253/0、`test_layout` 15/0、`test_loop` 136/0；全量 `test_phase1` **237/1**（仅 B62 高负载 1s 快收敛断言超时 ms=25903；B62 单独 `--filter` **1/0**，无 AV）；`FULL=1 make check` RC=0、`check-modules` PASS、GEN 3933。
 - 真 tmux：修前 once 后次轮无卡直接执行、deny 后次轮无卡自动拒绝；修后首轮允许一次、次轮同命令重新出现 `确认 · Exec` 三按钮。
 - 观察项：同一 assistant 批内重复完全相同调用现在会逐次确认（“允许一次”的直义）；若做批内去重需单独批级契约。精确键接口 `ApprovalPut` 保留给外部预置审批表，当前生产无写入点。B62 的 1s 快收敛断言仍是功能门，高负载下可能红。文档：`PLAN-realuse-round27.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3932→**3933**。提交 `5e76cb49`。`v0.1.0` tag 不动。
+
+## R13 — 2026-11-13 06:20–07:05：T7.4 L3c 磁盘 diff 异步化（大文件不冻 UI）
+
+- **实测问题**：core Myers 50k 行/100 处 ≈135ms、50k 行/1000 处 **1.27s**；L3/L3b 在按键处理里同步算，打开 merge/diff 面板会冻 UI 秒级。
+- **修复**：`loop.services.TLoopDiskDiffJob`（复用 `TTaskManager`，单飞/仅 Self 参数/`ShutdownAndWait`/`FReady` release-acquire），worker 只算 `EditorDiskDiffPatch`/`EditorLocalChangeRanges`；命令/F5 只做读盘+形状解码+投递，立即回「计算中…」；OnTick `PumpDiskDiff` 交付后开审阅面板。
+- **版本闸**：计算期间编辑（`EditorDocVersion` 变化）→ 取消 + 提示重试，绝不开过期面板；base 未知仍全留空。
+- **验证**：`test_editor` **120/120**（stale 腿 + dispatch 时仍「计算中」）；命令 7/7（20 项）；结构门 PASS；`check-modules` edges=3275（+1）；计数 **3934**；docs 绿。
+- **负控**：去版本闸 → `stale cancel` 红；去 OnTick 泵 → 3 条 diff/merge 腿红；均逐字节还原绿。
+- **未做**：多文件队列（T5.3 BLOCKED）、真 diff3（需 core 反哺）、多 agent 串行。

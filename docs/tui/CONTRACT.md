@@ -6767,3 +6767,32 @@ app 自造通用算法）：改为**保守预选**——只有「本地没动过
 
 **未做（T7.4 仍 WIP）**：多文件 patch 队列（前置 T5.3 BLOCKED）、真正的
 diff3 文本拼接（需 core 反哺）、多 agent 同文件串行。
+
+---
+
+## 111. T7.4 L3c — 磁盘 diff 异步化（2026-11-13）
+
+**性能实测（本仓探针）**：core Myers 在 **50k 行 / 100 处改动**约 **135ms**，
+**50k 行 / 1000 处改动 1.27s**（单次）。L3/L3b 原先在按键处理里同步算补丁
+与本地改动区间 → 大文件打开 merge/diff 面板会冻 UI 秒级。
+
+**作业**：`loop.services.TLoopDiskDiffJob`（复用 `TTaskManager`，与
+`TLoopSaveJob`/`TLoopBlameJob` 同形）：单飞、任务参数只放 Self、快照
+（path/buffer/disk/base/autoSafe）留本对象、`ShutdownAndWait` 排空、
+`FReady` release/acquire。worker 只调纯叶 `EditorDiskDiffPatch` /
+`EditorLocalChangeRanges`。
+
+**交互**：`/editor.diffDisk`、`/editor.mergeDisk`、脏面 F5 都只做「读盘 +
+形状解码（≤8MiB，毫秒级）+ 投递」，立即回 `冲突 diff 计算中…`；OnTick
+`PumpDiskDiff` 交付后开审阅面板。**版本闸**：计算期间用户编辑
+（`EditorDocVersion` 变化）→ 取消并提示重试，绝不把过期快照落进面板。
+`base` 未知（空）仍全部留空（保守）。
+
+**证据**：`test_editor` **120/120**（新增 stale 腿：dispatch 后立刻编辑 →
+`已取消`、无面板、本地编辑保留；diff 腿断言 dispatch 返回时仍是「计算中」，
+证明未同步计算）；`test_editor_commands` 7/7（20 项）；结构门 PASS；
+`check-modules` edges=3275（+1：`loop.services→editor.diskdiff`）；计数
+**3934**。**负控 2 组**：去版本闸 → `stale cancel` 红；去 OnTick 泵 →
+3 条 diff/merge 腿红；均逐字节还原绿。
+
+**未做**：多文件队列（T5.3 BLOCKED）、真 diff3（需 core 反哺）、多 agent 串行。

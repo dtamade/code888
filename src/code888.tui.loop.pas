@@ -149,6 +149,13 @@ type
       抓取（异步保存期间用户可继续编辑）。 }
     FEditorBaseText: string;
     FSaveSnapshotText: string;
+    { T7.4 L3c：磁盘 diff 的异步计算（Myers 大文件秒级，不能冻 UI）。 }
+    FDiskDiffJob: TLoopDiskDiffJob;
+    FDiskDiffPath: string;
+    FDiskDiffBuffer: string;
+    FDiskDiffVersion: Int64;
+    FDiskDiffAutoSafe: Boolean;
+    FDiskDiffBaseKnown: Boolean;
     { T2 resize 记因：最近一次 UpdateViewport 异常的原因与尺寸
       （自愈语义不变：仍 RequestRedraw，下帧 render 按不等处理自愈）。 }
     FResizeNote: TLoopResizeNote;
@@ -229,6 +236,8 @@ type
     { T7.4 L2：blame 结果交付（异步；完成即经 SetCopyHint 回显并写缓存）。 }
     function PumpBlame: Boolean;
     procedure EditorBlameRequest;
+    { T7.4 L3c：磁盘 diff 异步结果交付（补丁 + 本地改动区间 → 审阅面板）。 }
+    function PumpDiskDiff: Boolean;
     { T7.4 L3：磁盘 vs 缓冲区 diff → 复用 T7.1 审阅面板逐 hunk 采用。
       AAutoSafe=True（L3b 安全合并）按 base→buffer 本地改动预选：无重叠
       hunk 自动选中，冲突留空。 }
@@ -580,6 +589,12 @@ begin
   FSaveJob := TLoopSaveJob.Create;
   FRecoveryJob := TRecoverySaveJob.Create;
   FBlameJob := TLoopBlameJob.Create;
+  FDiskDiffJob := TLoopDiskDiffJob.Create;
+  FDiskDiffPath := '';
+  FDiskDiffBuffer := '';
+  FDiskDiffVersion := 0;
+  FDiskDiffAutoSafe := False;
+  FDiskDiffBaseKnown := False;
   FBlameReqPath := '';
   FBlameReqLine := 0;
   FBlameCacheValid := False;
@@ -681,6 +696,12 @@ begin
   FSaveJob := TLoopSaveJob.Create;
   FRecoveryJob := TRecoverySaveJob.Create;
   FBlameJob := TLoopBlameJob.Create;
+  FDiskDiffJob := TLoopDiskDiffJob.Create;
+  FDiskDiffPath := '';
+  FDiskDiffBuffer := '';
+  FDiskDiffVersion := 0;
+  FDiskDiffAutoSafe := False;
+  FDiskDiffBaseKnown := False;
   FBlameReqPath := '';
   FBlameReqLine := 0;
   FBlameCacheValid := False;
@@ -850,6 +871,8 @@ begin
     FRecoveryJob.Free;                 { T8.2：Shutdown 内 ShutdownAndWait 排空在飞写盘 }
   if FBlameJob <> nil then
     FBlameJob.Free;                    { T7.4 L2：ShutdownAndWait 排空在飞 blame }
+  if FDiskDiffJob <> nil then
+    FDiskDiffJob.Free;                 { T7.4 L3c：排空在飞 diff }
   FSaveJob.Free;
   FStream.Free;
   FAiReview.Free;                      { T7.1 L2：审阅控制器（nil-safe） }
@@ -1298,9 +1321,7 @@ end;
 procedure TuiAppLoop.EditorDiskDiffOpen(AAutoSafe: Boolean);
 var
   LEd: TEditorFile;
-  LPath, LDiskText, LDecoded, LPatch: string;
-  LRanges: TEditorLineRangeArray;
-  LHunk, LSafe: Integer;
+  LPath, LDiskText, LDecoded: string;
   LShape: TFileShape;
   LDecodeOk: Boolean;
   LStatus: TuiFileReadStatus;
@@ -1324,6 +1345,11 @@ begin
   if FWork = nil then
   begin
     FSession.SetCopyHint('冲突 diff 不可用（无工作区窄口）');
+    Exit;
+  end;
+  if FDiskDiffJob.Busy then
+  begin
+    FSession.SetCopyHint('冲突 diff 计算中…');
     Exit;
   end;
   LPath := FSession.EditorPathText;
@@ -1355,33 +1381,65 @@ begin
     FSession.SetCopyHint('冲突 diff 不可用（磁盘文本解码失败）');
     Exit;
   end;
-  LPatch := EditorDiskDiffPatch(LPath, LEd.EditorContent, LDecoded, 3);
+  { T7.4 L3c：Myers 计算移出 UI 线程（实测 50k 行/1000 处改动 1.3s）。
+    快照 = 路径/缓冲区全文/base/版本；期间用户编辑由版本闸取消。 }
+  FDiskDiffPath := LPath;
+  FDiskDiffBuffer := LEd.EditorContent;
+  FDiskDiffVersion := FSession.EditorDocVersion;
+  FDiskDiffAutoSafe := AAutoSafe;
+  FDiskDiffBaseKnown := FEditorBaseText <> '';
+  if not FDiskDiffJob.Start(LPath, FDiskDiffBuffer, LDecoded,
+    FEditorBaseText, AAutoSafe) then
+  begin
+    FSession.SetCopyHint('冲突 diff 无法启动计算');
+    Exit;
+  end;
+  FSession.SetCopyHint('冲突 diff 计算中…');
+end;
+
+function TuiAppLoop.PumpDiskDiff: Boolean;
+var
+  LOk: Boolean;
+  LPatch: string;
+  LRanges: TEditorLineRangeArray;
+  LHunk, LSafe: Integer;
+begin
+  Result := False;
+  if (FDiskDiffJob = nil) or (FSession = nil) then
+    Exit;
+  if not FDiskDiffJob.Pump(LOk, LPatch, LRanges) then
+    Exit;
+  Result := True;
+  if not LOk then
+  begin
+    FSession.SetCopyHint('冲突 diff 计算失败（磁盘或内存不足）');
+    Exit;
+  end;
   if LPatch = '' then
   begin
     FSession.SetCopyHint('磁盘与缓冲区一致（无差异）');
     Exit;
   end;
+  if FSession.EditorDocVersion <> FDiskDiffVersion then
+  begin
+    FSession.SetCopyHint('文档已变更，冲突 diff 已取消（请重试）');
+    Exit;
+  end;
   if FAiReview = nil then
     FAiReview := TEditorAiReviewCtl.Create;
-  if not FAiReview.Open(EditorDiskDiffFenced(LPatch), LEd.EditorContent,
-    FSession.EditorDocVersion) then
+  if not FAiReview.Open(EditorDiskDiffFenced(LPatch), FDiskDiffBuffer,
+    FDiskDiffVersion) then
   begin
     FSession.SetCopyHint('冲突 diff 未打开 · ' + FAiReview.Reason);
     Exit;
   end;
-  if AAutoSafe then
+  if FDiskDiffAutoSafe then
   begin
-    { T7.4 L3b：base→buffer 本地改动区间；与 incoming hunk 的缓冲区旧区间
-      相交 = 冲突（留空），否则自动选中。base 未知（空）→ 全部留空。 }
-    LHunk := FAiReview.HunkCount;
+    LHunk := 0;
     LSafe := 0;
-    if FEditorBaseText <> '' then
-      LRanges := EditorLocalChangeRanges(FEditorBaseText, LEd.EditorContent)
-    else
-      LRanges := nil;
     for LHunk := 0 to FAiReview.HunkCount - 1 do
     begin
-      if (FEditorBaseText <> '') and
+      if FDiskDiffBaseKnown and
         (not EditorRangesTouch(LRanges, FAiReview.HunkOldStart(LHunk),
           FAiReview.HunkOldCount(LHunk))) then
       begin
@@ -1394,10 +1452,12 @@ begin
     FSession.SetCopyHint('安全合并已打开 · ' + IntToStr(LSafe) + ' 安全 / ' +
       IntToStr(FAiReview.HunkCount - LSafe) +
       ' 冲突（空格切换 / y 应用安全项 / n 拒绝 / Esc 中止）');
+    FCache.RequestRedraw;
     Exit;
   end;
   FSession.SetCopyHint('冲突 diff 已打开 · ' + IntToStr(FAiReview.HunkCount) +
     ' hunk（空格切换 / y 采用磁盘 / n 拒绝 / Esc 中止）');
+  FCache.RequestRedraw;
 end;
 
 { E3-T7：注册/换绑观察 + 基线采集（同一路径只重锚基线，不抖 watcher）。
@@ -3518,6 +3578,9 @@ begin
   { T7.4 L2：blame 异步结果交付（完成即 hint 回显；无在飞零开销）。 }
   if PumpBlame then
     LNeed := True;
+  { T7.4 L3c：磁盘 diff 异步结果交付（完成才开审阅面板）。 }
+  if PumpDiskDiff then
+    LNeed := True;
   { T6.3 L2b：排空特性响应（补全等）→ 页面弹层。与通知泵并列、各自有界；
     无 pending 时协调器早退，未启用零开销。 }
   if PumpLspResponses then
@@ -3561,7 +3624,7 @@ begin
   else
     TickInterval := LoopArbitrateTick(FSession.ScrollStreamActive or
       FSession.AutoScrollActive, FSession.RetryCountdownActive, TickInterval,
-      FSession.EditorHighlightActive, FSaveJob.Busy or FBlameJob.Busy);
+      FSession.EditorHighlightActive, FSaveJob.Busy or FBlameJob.Busy or FDiskDiffJob.Busy);
   { R836：请求踢一程——窗内强制流节拍（覆盖仲裁档位），窗过期即时清零
     交回仲裁（空闲闸口径不变：只在请求后短窗内替换本 tick 档位）。 }
   if LoopTurnKickActive(FTurnKickUntilMs, ElapsedMs) then
@@ -3577,7 +3640,7 @@ begin
      (not FSession.EditorHighlightActive) and
      (not FSession.NeedsAnimationFrame) and
      (not FSession.Model.HasPendingMermaid) and
-     (not FSaveJob.Busy) and (not FBlameJob.Busy) then
+     (not FSaveJob.Busy) and (not FBlameJob.Busy) and (not FDiskDiffJob.Busy) then
     IdleTickInterval := CODE888_TUI_TICK_IDLE_MS;
   if LNeed then
     FCache.RequestRedraw;

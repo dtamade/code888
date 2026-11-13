@@ -1052,3 +1052,18 @@ Esc 中止；应用后缓冲区 dirty，保存按原文件形状回写。无差�
 
 **未做**：多文件队列（T5.3 BLOCKED）、真 diff3 拼接（需 core 反哺）、
 多 agent 串行。
+
+---
+
+## T7.4 L3c：磁盘 diff 异步化（2026-11-13）
+
+**问题**：L3/L3b 在按键处理里同步算 Myers；实测 50k 行/1000 处改动
+**1.27s**，会冻 UI。**修复**：新增 `TLoopDiskDiffJob`（TTaskManager，单飞/
+排空/`FReady` release-acquire），worker 只算纯叶函数；命令/F5 只投递并回
+`计算中…`，OnTick 交付后开面板；版本闸取消过期快照；base 未知仍全留空。
+
+**证据**：`test_editor` **120/120**（stale 腿 + dispatch 返回时仍「计算中」）；
+`test_editor_commands` 7/7；结构门 PASS；`check-modules` edges=3275；计数
+3934。**负控**：去版本闸 → stale 腿红；去 OnTick 泵 → 3 腿红；均还原绿。
+
+**未做**：多文件队列、真 diff3、多 agent 串行。

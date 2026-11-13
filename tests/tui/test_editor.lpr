@@ -329,6 +329,24 @@ begin
   Result := False;
 end;
 
+{ T7.4 L3c：异步 diff/合并面板的等待（后台 Myers 完成才开面板）。 }
+function PumpUntilHint(ALp: TEditorLoopCracker; ASess: TuiSession;
+  const ANeedle: string; ATries: Integer = 1500): Boolean;
+var
+  I: Integer;
+begin
+  if Pos(ANeedle, ASess.CopyHint) > 0 then
+    Exit(True);
+  for I := 1 to ATries do
+  begin
+    ALp.FireTick;
+    if Pos(ANeedle, ASess.CopyHint) > 0 then
+      Exit(True);
+    MsSleep(2);
+  end;
+  Result := False;
+end;
+
 type
   { 行文本数组（core 行表物化结果；仅测试本地使用） }
   TLineTexts = array of string;
@@ -2952,7 +2970,9 @@ begin
     E.Kind := efEditorLspCommand;
     E.Payload := kEditorCmdDiskDiff;
     CheckTrue(Lp.FireEffectForTest(E), 'disk diff dispatches');
-    CheckTrue(Pos('冲突 diff 已打开', Sess.CopyHint) > 0, 'hint reports open');
+    CheckTrue(Pos('计算中', Sess.CopyHint) > 0,
+      'dispatch returns before Myers completes (async)');
+    CheckTrue(PumpUntilHint(Lp, Sess, '冲突 diff 已打开'), 'diff opens');
     CheckTrue(Pos('2 hunk', Sess.CopyHint) > 0, 'hint reports two hunks');
     { 空格反选第一个 hunk，y 只应用第二个 → 逐 hunk 合并（不是整篇覆盖） }
     Lp.FireEvent(KeyCharEvent(Ord(' '), []));
@@ -2961,12 +2981,12 @@ begin
       Sess.EditorContentText, 'only hunk 2 takes disk');
     { 再跑：磁盘与缓冲区（当前合并态）仍差 hunk 1 → 1 hunk；全接受后一致 }
     CheckTrue(Lp.FireEffectForTest(E), 'third dispatch');
-    CheckTrue(Pos('1 hunk', Sess.CopyHint) > 0, 'remaining one hunk');
+    CheckTrue(PumpUntilHint(Lp, Sess, '1 hunk'), 'remaining one hunk');
     Lp.FireEvent(KeyCharEvent(Ord('y'), []));
     CheckEqual(LDisk, Sess.EditorContentText, 'accept all reaches disk');
     Fake.FakeReadText := Sess.EditorContentText;
     CheckTrue(Lp.FireEffectForTest(E), 'fourth dispatch');
-    CheckTrue(Pos('无差异', Sess.CopyHint) > 0, 'identical reports no diff');
+    CheckTrue(PumpUntilHint(Lp, Sess, '无差异'), 'identical reports no diff');
   finally
     Lp.Free;
     Sess.Free;
@@ -3058,7 +3078,7 @@ begin
     E.Kind := efEditorLspCommand;
     E.Payload := kEditorCmdMergeDisk;
     CheckTrue(Lp.FireEffectForTest(E), 'merge dispatches');
-    CheckTrue(Pos('1 安全', Sess.CopyHint) > 0, 'one safe hunk');
+    CheckTrue(PumpUntilHint(Lp, Sess, '1 安全'), 'one safe hunk');
     CheckTrue(Pos('1 冲突', Sess.CopyHint) > 0, 'one conflicting hunk');
     { y 只应用安全项：第 10 行取磁盘，第 1 行保留本地编辑 }
     Lp.FireEvent(KeyCharEvent(Ord('y'), []));
@@ -3068,8 +3088,59 @@ begin
     { F5 = 安全合并（页头提示 `外部已变更 F5 安全合并` 的同源键）：
       只剩第 1 行冲突 → 0 安全 / 1 冲突 }
     Lp.FireEvent(KeyFunctionEvent(5, []));
-    CheckTrue(Pos('0 安全', Sess.CopyHint) > 0, 'F5 opens safe merge');
+    CheckTrue(PumpUntilHint(Lp, Sess, '0 安全'), 'F5 opens safe merge');
     CheckTrue(Pos('1 冲突', Sess.CopyHint) > 0, 'F5 sees remaining conflict');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
+{ T7.4 L3c：diff 计算期间编辑 → 版本闸取消，不开过期面板。 }
+procedure TestLoopDiskDiffStaleT74;
+var
+  Sess: TuiSession;
+  Th: TTuiTheme;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TEditorLoopCracker;
+  E: TTuiEffect;
+  LPath, LBuffer, LDisk: string;
+begin
+  LBuffer := 'l1'#10'l2'#10'l3'#10'l4'#10'l5'#10'l6'#10'l7'#10'l8'#10'l9'#10'l10'#10;
+  LDisk := 'L1'#10'l2'#10'l3'#10'l4'#10'l5'#10'l6'#10'l7'#10'l8'#10'l9'#10'L10'#10;
+  LPath := PathJoin2(GetTempDir, 'code888_t74_stale.pas');
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  Fake.FakeReadText := LBuffer;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'tree QI');
+  Lp := TEditorLoopCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil; SnapIf := nil; FoldIf := nil; WorkIf := nil; TreeIf := nil;
+  try
+    E.Kind := efFileOpen;
+    E.Payload := LPath;
+    CheckTrue(Lp.FireEffectForTest(E), 'open dispatches');
+    Fake.FakeReadText := LDisk;
+    E.Kind := efEditorLspCommand;
+    E.Payload := kEditorCmdDiskDiff;
+    CheckTrue(Lp.FireEffectForTest(E), 'diff dispatches');
+    CheckTrue(Pos('计算中', Sess.CopyHint) > 0, 'computing');
+    { 计算期间编辑：版本闸必须取消，而不是把过期快照落进面板 }
+    Lp.FireEvent(KeyCharEvent(Ord('Z'), []));
+    CheckTrue(PumpUntilHint(Lp, Sess, '已取消'), 'stale cancel');
+    CheckFalse(Pos('已打开', Sess.CopyHint) > 0, 'no stale panel');
+    CheckTrue(Pos('Z', Sess.EditorContentText) > 0, 'local edit kept');
   finally
     Lp.Free;
     Sess.Free;
@@ -8988,6 +9059,7 @@ begin
   T.Test('disk diff command loop (T7.4 L3)', @TestLoopDiskDiffConflictT74);
   T.Test('disk merge ranges (T7.4 L3b)', @TestDiskMergeRangesT74);
   T.Test('disk merge safe loop (T7.4 L3b)', @TestLoopDiskMergeSafeT74);
+  T.Test('disk diff stale (T7.4 L3c)', @TestLoopDiskDiffStaleT74);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find span new hit from insert (audit L2#22)', @TestFindSpanNewHitFromInsert);

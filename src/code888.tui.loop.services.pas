@@ -45,6 +45,7 @@ uses
   code888.tui.foldpersist,
   code888.tui.app.status,
   code888.tui.editor.recovery,   { T8.2：异步快照 worker 写盘单源 }
+  code888.tui.editor.diskdiff,   { T7.4 L3c：异步盘差异计算 }
   code888.tui.runtimeport,       { T7.4 L2：blame 窄口（git 只读） }
   code888.workspace.git;         { T7.4 L2：blame 归属类型 }
 
@@ -283,6 +284,37 @@ type
     function Busy: Boolean;
     function Pump(out AOk: Boolean; out AInfo: TGitBlameLineInfo): Boolean;
     function WaitDone(out AOk: Boolean; out AInfo: TGitBlameLineInfo): Boolean;
+    procedure Shutdown;
+  end;
+
+  { T7.4 L3c：磁盘 vs 缓冲区 diff 的异步计算。Myers 实测 50k 行/1000 处改动
+    1.3s，同步会冻 UI；本作业把补丁与本地改动区间算在 worker，UI 只做投递/
+    交付。契约与 TLoopSaveJob 同形：单飞、参数只放 Self、字符串留本对象、
+    ShutdownAndWait 排空、FReady release/acquire。 }
+  TLoopDiskDiffJob = class
+  private
+    FManager: TTaskManager;
+    FId: TTaskId;
+    FPath: string;
+    FBuffer: string;
+    FDisk: string;
+    FBase: string;
+    FAutoSafe: Boolean;
+    FPatch: string;
+    FRanges: TEditorLineRangeArray;
+    FOk: Boolean;
+    FReady: LongInt;
+    procedure ClearSnapshot;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    function Start(const APath, ABuffer, ADisk, ABase: string;
+      AAutoSafe: Boolean): Boolean;
+    function Busy: Boolean;
+    function Pump(out AOk: Boolean; out APatch: string;
+      out ARanges: TEditorLineRangeArray): Boolean;
+    function WaitDone(out AOk: Boolean; out APatch: string;
+      out ARanges: TEditorLineRangeArray): Boolean;
     procedure Shutdown;
   end;
 
@@ -693,6 +725,155 @@ begin
 end;
 
 procedure TRecoverySaveJob.Shutdown;
+begin
+  if FManager = nil then
+    Exit;
+  FManager.ShutdownAndWait;
+  FId := 0;
+  ClearSnapshot;
+end;
+
+function DiskDiffJobRun(const Ctx: TTaskContext): TTaskResult;
+var
+  LJob: TLoopDiskDiffJob;
+begin
+  Result.Data := nil;
+  Result.DataSize := 0;
+  Result.Error := '';
+  Result.Status := tsFailed;
+  if (Ctx.Param = nil) or (Ctx.ParamSize < SizeOf(Pointer)) then
+  begin
+    Result.Error := 'diff 未执行：线程未启动';
+    Exit;
+  end;
+  LJob := TLoopDiskDiffJob(PPointer(Ctx.Param)^);
+  try
+    LJob.FPatch := EditorDiskDiffPatch(LJob.FPath, LJob.FBuffer,
+      LJob.FDisk, 3);
+    if LJob.FAutoSafe and (LJob.FPatch <> '') then
+      LJob.FRanges := EditorLocalChangeRanges(LJob.FBase, LJob.FBuffer)
+    else
+      LJob.FRanges := nil;
+    LJob.FOk := True;
+  except
+    LJob.FOk := False;
+    LJob.FPatch := '';
+    LJob.FRanges := nil;
+  end;
+  InterlockedExchange(LJob.FReady, 1);
+  if LJob.FOk then
+    Result.Status := tsCompleted
+  else
+    Result.Error := 'diff unavailable';
+end;
+
+constructor TLoopDiskDiffJob.Create;
+begin
+  inherited Create;
+  FManager := TTaskManager.Create;
+  FId := 0;
+  ClearSnapshot;
+end;
+
+destructor TLoopDiskDiffJob.Destroy;
+begin
+  Shutdown;
+  FManager.Free;
+  inherited Destroy;
+end;
+
+procedure TLoopDiskDiffJob.ClearSnapshot;
+begin
+  FPath := '';
+  FBuffer := '';
+  FDisk := '';
+  FBase := '';
+  FAutoSafe := False;
+  FPatch := '';
+  FRanges := nil;
+  FOk := False;
+  FReady := 0;
+end;
+
+function TLoopDiskDiffJob.Start(const APath, ABuffer, ADisk, ABase: string;
+  AAutoSafe: Boolean): Boolean;
+var
+  LSelf: TLoopDiskDiffJob;
+begin
+  Result := False;
+  if FId <> 0 then
+    Exit;
+  if APath = '' then
+    Exit;
+  FPath := APath;
+  FBuffer := ABuffer;
+  FDisk := ADisk;
+  FBase := ABase;
+  FAutoSafe := AAutoSafe;
+  FPatch := '';
+  FRanges := nil;
+  FOk := False;
+  InterlockedExchange(FReady, 0);
+  LSelf := Self;
+  FId := FManager.Spawn(MakeSpec(@DiskDiffJobRun, @LSelf, SizeOf(LSelf),
+    'tui.diskdiff'));
+  if FId = 0 then
+  begin
+    ClearSnapshot;
+    Exit;
+  end;
+  Result := True;
+end;
+
+function TLoopDiskDiffJob.Busy: Boolean;
+begin
+  Result := FId <> 0;
+end;
+
+function TLoopDiskDiffJob.Pump(out AOk: Boolean; out APatch: string;
+  out ARanges: TEditorLineRangeArray): Boolean;
+var
+  LRes: TTaskResult;
+begin
+  Result := False;
+  AOk := False;
+  APatch := '';
+  ARanges := nil;
+  if FId = 0 then
+    Exit;
+  if not FManager.Poll(FId, LRes) then
+    Exit;
+  try
+    AOk := (LRes.Status = tsCompleted) and
+      (InterlockedCompareExchange(FReady, 0, 0) <> 0) and FOk;
+    if AOk then
+    begin
+      APatch := FPatch;
+      ARanges := FRanges;
+    end;
+  finally
+    LRes.Release;
+  end;
+  FId := 0;
+  ClearSnapshot;
+  Result := True;
+end;
+
+function TLoopDiskDiffJob.WaitDone(out AOk: Boolean; out APatch: string;
+  out ARanges: TEditorLineRangeArray): Boolean;
+begin
+  Result := False;
+  AOk := False;
+  APatch := '';
+  ARanges := nil;
+  if FId = 0 then
+    Exit;
+  while not Pump(AOk, APatch, ARanges) do
+    MsSleep(1);
+  Result := True;
+end;
+
+procedure TLoopDiskDiffJob.Shutdown;
 begin
   if FManager = nil then
     Exit;

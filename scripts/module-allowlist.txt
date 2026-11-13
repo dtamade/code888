@@ -2108,6 +2108,7 @@ code888.tui.loop	nextpas.core.tui.terminal	baseline	-
 code888.tui.loop.services	code888.runtime.breakpoint	baseline	-
 code888.tui.loop.services	code888.tui.app	baseline	-
 code888.tui.loop.services	code888.tui.app.status	baseline	-
+code888.tui.loop.services	code888.tui.editor.diskdiff	baseline	-
 code888.tui.loop.services	code888.tui.editor.recovery	baseline	-
 code888.tui.loop.services	code888.tui.foldpersist	baseline	-
 code888.tui.loop.services	code888.tui.port	baseline	-
