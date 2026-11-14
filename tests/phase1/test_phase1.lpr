@@ -13084,6 +13084,17 @@ begin
     'denied feedback verbatim');
 end;
 
+{ F-16（core 6b713a7997 接口加法）：可判别注销的行为门测。
+  `TryRemoveOnCancel` 必须报告「是否真的摘到」——注册过的回调 True，
+  再删（或从未注册）False；且被摘掉的回调绝不再触发。 }
+var
+  GF16Hits: Integer;
+
+procedure F16Callback(AContext: Pointer);
+begin
+  Inc(GF16Hits);
+end;
+
 { B128：turn 取消异步视图工厂直测（B117 语义：nil 源/空令牌 → nil，
   旧空语义不变；非空给视图且初始未取消）。 }
 procedure TestAsyncTurnCancelLegs;
@@ -13102,6 +13113,16 @@ begin
   Tok := AsyncTurnCancel(Src);
   CheckTrue(Tok <> nil, 'live token -> view');
   CheckFalse(Tok.IsCancelled, 'view not cancelled initially');
+  { F-16：可判别注销（core 契约加法，两个实现者都必须满足）。 }
+  GF16Hits := 0;
+  CheckFalse(Tok.TryRemoveOnCancel(@F16Callback, nil),
+    'nothing registered -> False');
+  Tok.OnCancel(@F16Callback, nil);
+  CheckTrue(Tok.TryRemoveOnCancel(@F16Callback, nil),
+    'registered callback -> True');
+  CheckFalse(Tok.TryRemoveOnCancel(@F16Callback, nil),
+    'already removed -> False');
+  CheckEqual(0, GF16Hits, 'removed callback never fires');
 end;
 
 { K78⑤：预算闸门前置——耗尽即拒，零推理 }
