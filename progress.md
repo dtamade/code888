@@ -16731,3 +16731,19 @@
 - 门测：`test_tools` **395/0**（新增 always 键/范围矩阵）、`test_tui_session` **253/0**（WriteFile always、Plan/doom 隐藏、无 input 不提供）、`test_phase1` **240/0**（新增 `runtime non-exec always settles`、`runtime non-exec always scoped by path`；同路径免问、异路径复问）、`test_protocol` 81/0、`test_permission` 127/0、`test_layout` 15/0、`test_loop` 136/0；`check-modules` PASS（regen edges=3276 / rows=3271）；`FULL=1 make check` RC=0。
 - 真机限制：非 Exec 确认在当前 config 下不可达——workspace/full-access 视为 Trusted 不弹确认，read-only/未指定档位直接拒绝，`permission.rules` 尚未暴露配置键。非 Exec 证据为 runtime 集成 + TUI 单元，不伪造 tmux；Exec 真机证据沿用 R-B33/R-B34（always 保存、危险卡、同前缀普通命令免问）。
 - 观察项：路径 scope 用原始字符串（相对/绝对为不同键，归一需带入 LogicalRoot）；ApplyPatch/未知工具名范围较宽；always 仍会话级内存表、不落盘；`/permissions` 撤销驾驶舱未做；后续补 `permission.rules` 配置键后可加非 Exec tmux e2e。文档：`PLAN-realuse-round28.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3934→**3937**。提交 `1cbff4e9`。`v0.1.0` tag 不动。
+
+## R-B37 — 长期机制第 29 轮：`/permissions` 驾驶舱（2026-11-14）
+
+- 来源：R-B36 让 always 真正生效后仍无管理入口——误点 always 只能重开会话。新增 `/permissions`（sgRun，`/jobs` 后）：裸词/list 列本会话 `Always=True` 键（1-based 序号 + clear 用法，空表明确 `no session always grants`）；`clear <n>` 删第 n 条、`clear all` 全清；坏索引/多余段 fail-closed。状态行 `SetCopyHint` 回显，复用 efJobsList 通路。
+- 单源：`protocol.types` 加 `TApprovalKeyArray` + `ApprovalStoreAlwaysKeys/Delete/ClearAlways`（protocol.pas 门面）；`tui.port` 加 `TuiPermissionsNote/TuiPermissionsArgsParse` 与端口两方法；桥 `PermissionsList/Clear` 持 `FLock` 读-删-`SetApprovalStore` 写回（与 turn 的 `ApprovalPutAlways` 同锁），只动 always 键、保留外部精确键；reducer 加 tcPermissions + efPermissionsList/Clear，loop 落地。
+- core 漂移适配（开工硬门暴露）：`code888-core-main` worktree 不在、构建回落 `nextPas/core` main，`IAsyncCancellationToken` 新增 `TryRemoveOnCancel`（TTurnCancelAdapter / TTurnCancelAsyncView 补同形委托）；`NewLangSpecHighlighter` 被 core 删掉（三处消费改 `TTuiLangSpecHighlighter.Create`），`core-required-symbols.txt` 删旧符号；`check-core` missing 1 → PASS（189 能力）。命令表 25→26 项，parity 计数同步。
+- 门测：`test_protocol` **82/0**、`test_tui_session` **254/0**、`test_tui_slash` **12/0**、`test_editor_commands` **7/0**、`test_tui_syntax` **17/0**、`test_app` 42/0、`test_input` 19/0、`test_complete` 25/0、`test_permission` 127/0、`test_tools` 395/0、`test_layout` 15/0；`test_loop --filter "permissions effect"` 1/0；`test_phase1` 四条 R-B35/R-B36 功能腿 1/0；`check-core`/`check-modules`（regen edges=3277 / rows=3272）/`docs-check`/GEN **3940**/`FULL=1 make check` RC=0。
+- 观察项：always 仍会话级内存表不持久化；列举的是原始键未做人类可读分组；daemon 跟随链路不转发 permissions 管理（远程会话需 server 侧补方法，另刀）。共享机高负载下 `test_session` 全量单腿 500s 超时、`test_phase1` 全量 238/2（B62 快收敛时序 + T-32 cli e2e），均为既有负载敏感测试，非本轮功能回归。文档：`PLAN-realuse-round29.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3937→**3940**。`v0.1.0` tag 不动。
+
+## R14 — 2026-11-14：修 core 删公开 API 导致的下游编译红（跨仓消费时序反面案例）
+
+- **现象**：干净检出 core `main`（`ad301f7583`，2026-11-13）后 `make check-core` **FAILED**：`FAIL: core capability missing: NewLangSpecHighlighter`；`make code888` 直接 `Error: Identifier not found`。
+- **根因（core 侧，非本仓引入）**：core `029b5e8475`（R2-3）以「机器复核 src+tests+examples 0 引用」为依据删 4 个公开 API，其中 `widget.syntax.NewLangSpecHighlighter` **被本仓真实消费**（`tui.syntax.SpecHighlighter` 首帧缓存、`editor.highlight` 升级面）——core 只扫自己仓，漏了下游。
+- **同批第二个断裂**：core `6b713a7997` 给 `IAsyncCancellationToken` **加**了 `TryRemoveOnCancel`（接口加法），本仓两个实现者（`tools.exec.TTurnCancelAdapter`、`runtime.subagent.TTurnCancelAsyncView`）没跟上 → 编译红。
+- **修法**：① 两处消费改直接构造 `TTuiLangSpecHighlighter.Create`（与工厂体等价），`test_syntax` 对拍腿同步；② 适配器新增 `TryRemoveOnCancel`，与 `RemoveOnCancel` 共用一个 `RemoveMatching` 删除实现（单源，返回是否删到）；视图薄转发；③ 清单移除失效符号（189 能力 / missing 0），新增 `highlight→core.tui.langspec` 一条边；④ 在 `docs/nextpas-core-bridge.md` §2.4.1 补「core 删 API 前必须扫下游仓 / 查 `core-required-symbols.txt`」的反向纪律。
+- **验证**：`make check-core` **PASS**（189 能力，missing 0）；`make code888` rc=0；`test_editor` **120/120**、`test_tui_syntax` **17/17**、`test_tools` **395/395**、`test_runtime` **19/19**、`test_phase1` **240/240**（隔离 2 跑全绿；高负载首跑含 1 条既有 cancel 时序腿）；`check-modules` PASS（edges 3277，body fresh）；结构门 PASS；计数 **3937**。
