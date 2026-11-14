@@ -121,6 +121,9 @@ begin
   { P2-10：/jobs（在表快照只读；sgRun 执行控制组，breakpoint 后；
     parity 门测自动覆盖枚举↔表一致）。 }
   Add('/jobs', sgRun, '◌', '后台任务');
+  { R-B37：/permissions（本会话 always 授权驾驶舱；sgRun 执行控制组，
+    jobs 后；parity 门测自动覆盖枚举↔表一致）。 }
+  Add('/permissions', sgRun, '⚿', '授权驾驶舱');
   { T-24：/mcps（MCP server/工具只读快照；sgRun 执行控制组，jobs 后）。 }
   Add('/mcps', sgRun, '⬡', 'MCP 服务');
   { T-31：/workflow（规格列/运行状态/异步 run；sgRun 执行控制组，mcps 后）。 }

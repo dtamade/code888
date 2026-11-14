@@ -51,6 +51,8 @@ type
     function IsCancelled: Boolean;
     procedure OnCancel(ACallback: TCancelCallback; AContext: Pointer = nil);
     procedure RemoveOnCancel(ACallback: TCancelCallback; AContext: Pointer = nil);
+    function TryRemoveOnCancel(ACallback: TCancelCallback;
+      AContext: Pointer = nil): Boolean;
     function CreateChildToken: IAsyncCancellationToken;
     procedure DetachFromParent;
     function WaitForCancel(ATimeoutMs: UInt32 = 0): Boolean;
@@ -554,6 +556,12 @@ end;
 procedure TTurnCancelAsyncView.RemoveOnCancel(ACallback: TCancelCallback; AContext: Pointer);
 begin
   FInner.RemoveOnCancel(ACallback, AContext);
+end;
+
+function TTurnCancelAsyncView.TryRemoveOnCancel(ACallback: TCancelCallback;
+  AContext: Pointer): Boolean;
+begin
+  Result := FInner.TryRemoveOnCancel(ACallback, AContext);
 end;
 
 function TTurnCancelAsyncView.CreateChildToken: IAsyncCancellationToken;

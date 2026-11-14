@@ -313,6 +313,11 @@ type
       efJobsList：Payload 空 → ISnapshotPort.JobsList，
       行文经 SetCopyHint 回显（与断点 list 同一条反馈通路）。 }
     efJobsList,
+    { R-B37：/permissions 两效果（末位追加，既有序号不动）。
+      efPermissionsList：Payload 空 → ISnapshotPort.PermissionsList，行文经
+      SetCopyHint 回显；efPermissionsClear：Payload = 索引（'0'=全清）→
+      PermissionsClear，回执行文同通道。 }
+    efPermissionsList, efPermissionsClear,
     { E2-T1 文件编辑装配三效果（末位追加，既有序号不动；枚举为内存序、
       非持久化 ABI；装配表见 docs/tui/CONTRACT.md §E1.5）。
       efFileOpen：Payload = 相对路径（Files 页非目录行 Enter 出）→ loop 经
@@ -411,7 +416,9 @@ type
     tcMermaid, tcReview, tcAnimations, tcMemo, tcBreakpoint, tcJobs,
     tcModel, tcMcps, tcWorkflow, tcRewind, tcTheme, tcSessions,
     { P2-163：tcDoctor 末位追加（既有序号不动；parity 门测自动覆盖）。 }
-    tcDoctor);
+    tcDoctor,
+    { R-B37：tcPermissions 末位追加（既有序号不动）。 }
+    tcPermissions);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -569,7 +576,8 @@ begin
   else if LName = 'rewind' then Result := tcRewind
   else if LName = 'theme' then Result := tcTheme
   else if LName = 'sessions' then Result := tcSessions
-  else if LName = 'doctor' then Result := tcDoctor;
+  else if LName = 'doctor' then Result := tcDoctor
+  else if LName = 'permissions' then Result := tcPermissions;
 end;
 
 function TuiModelArgsParse(const AArgs: string; out AModel,
@@ -752,6 +760,7 @@ begin
     tcAnimations: Result := '/animations [on|off]';
     tcBreakpoint: Result := '/breakpoint [list|clear <id>]';
     tcJobs: Result := '/jobs [list]';
+    tcPermissions: Result := '/permissions [list|clear <n|all>]';
     tcModel: Result := '/model [name] [effort low|medium|high]';
     tcMcps: Result := '/mcps [list|status]';
     tcWorkflow: Result := '/workflow [list|status [name]|run <name>]';
@@ -1148,6 +1157,8 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
     LEffortGiven: Boolean;
     LSub, LWorkflowName: string;
     LRewindTurn: Integer;
+    LPermOp: code888.tui.port.TTuiPermissionsOp;
+    LPermIndex: Integer;
     LThemeId: TTuiThemeId;
   begin
     AKeepMenu := False;
@@ -1362,6 +1373,19 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           end
           else
             Push(efStatusNote, 'usage: /breakpoint [list|clear <id>]');
+        end;
+      tcPermissions:
+        { R-B37：本会话 always 授权驾驶舱。裸词/list 列举；
+          clear <n|all> 撤销；语法错给用法行（不静默）。 }
+        begin
+          LArg := Trim(System.Copy(ACmd, 13, MaxInt));
+          if not code888.tui.port.TuiPermissionsArgsParse(LArg, LPermOp,
+            LPermIndex) then
+            Push(efStatusNote, 'usage: /permissions [list|clear <n|all>]')
+          else if LPermOp = code888.tui.port.plList then
+            Push(efPermissionsList, '')
+          else
+            Push(efPermissionsClear, IntToStr(LPermIndex));
         end;
       tcJobs:
         { P2-10：/jobs 只读面参数式（裸词/`list` ≡ 快照只读；未知子式

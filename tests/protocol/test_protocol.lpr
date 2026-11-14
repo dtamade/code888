@@ -1583,6 +1583,39 @@ begin
   CheckFalse(Approved, 'updated value visible');
 end;
 
+{ R-B37：always 键枚举/删除/清空（驾驶舱后端纯面；精确键不属 always 域）。 }
+procedure TestApprovalStoreAlwaysAdmin;
+var
+  Store: TApprovalStore;
+  Keys: TApprovalKeyArray;
+  Ok: Boolean;
+begin
+  Store := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePut(Store, 'exact:1', True), 'exact put');
+  CheckTrue(ApprovalStorePutAlways(Store, 'exec:git', True), 'always 1');
+  CheckTrue(ApprovalStorePutAlways(Store, 'always:writefile:a.txt', True),
+    'always 2');
+  CheckTrue(ApprovalStorePutAlways(Store, 'exec:make', False), 'always deny');
+
+  Keys := ApprovalStoreAlwaysKeys(Store);
+  CheckEqual(3, Length(Keys), 'always keys counted');
+  CheckEqual('exec:git', Keys[0], 'stable order 1');
+  CheckEqual('always:writefile:a.txt', Keys[1], 'stable order 2');
+  CheckEqual('exec:make', Keys[2], 'deny listed too');
+
+  CheckTrue(ApprovalStoreDelete(Store, 'exec:git'), 'delete hit');
+  CheckFalse(ApprovalStoreDelete(Store, 'exec:git'), 'delete idempotent');
+  CheckFalse(ApprovalStoreDelete(Store, ''), 'empty key no-op');
+  CheckTrue(ApprovalStoreHas(Store, 'exact:1', Ok) and Ok,
+    'exact key untouched by always delete');
+
+  CheckEqual(2, ApprovalStoreClearAlways(Store), 'clear removes always only');
+  CheckEqual(0, Length(ApprovalStoreAlwaysKeys(Store)), 'always empty');
+  CheckTrue(ApprovalStoreHas(Store, 'exact:1', Ok) and Ok,
+    'clear keeps exact keys');
+  CheckEqual(0, ApprovalStoreClearAlways(Store), 'clear idempotent');
+end;
+
 procedure TestApprovalKey;
 var
   K: string;
@@ -2094,6 +2127,7 @@ begin
   T.Test('S10 approval store overwrite', @TestApprovalStoreOverwrite);
   T.Test('S10 approval store put bounded 4096', @TestApprovalStorePutBounded4096);
   T.Test('S10 approval key', @TestApprovalKey);
+  T.Test('approval store always admin (R-B37)', @TestApprovalStoreAlwaysAdmin);
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);
   T.Test('K68 fold stamps think duration', @TestFoldStampsThinkDuration);

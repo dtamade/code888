@@ -301,6 +301,8 @@ type
       语义不变；前缀键仅命中 ExecAlwaysKey 派生键）。 }
     Always: Boolean;
   end;
+  { R-B37：always 键列表（`/permissions` 驾驶舱；值序即表序）。 }
+  TApprovalKeyArray = array of string;
   TApprovalStore = record
     Entries: array of TApprovalEntry;
   end;
@@ -323,6 +325,15 @@ function ApprovalStorePut(var Store: TApprovalStore;
   同哲学——满则返回 False，调用方 fail-closed，不静默丢旧决）。 }
 function ApprovalStorePutAlways(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean;
+{ R-B37：always 键枚举/删除（`/permissions` 驾驶舱；纯函数，稳定序）。
+  仅返回 Always=True 的条目（精确键不属 always 域）。 }
+function ApprovalStoreAlwaysKeys(const Store: TApprovalStore):
+  TApprovalKeyArray;
+{ 按键删除（精确/前缀同形；不存在即 no-op）；返回是否删到。 }
+function ApprovalStoreDelete(var Store: TApprovalStore;
+  const AKey: string): Boolean;
+{ 清空全部 always 键（保留精确键）；返回删除条数。 }
+function ApprovalStoreClearAlways(var Store: TApprovalStore): Integer;
 function EmptyApprovalStore: TApprovalStore;
 
 { S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
@@ -567,6 +578,51 @@ begin
   Store.Entries[N].Approved := AApproved;
   Store.Entries[N].Always := True;
   Result := True;
+end;
+
+function ApprovalStoreAlwaysKeys(const Store: TApprovalStore):
+  TApprovalKeyArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(Store.Entries) do
+    if Store.Entries[I].Always then
+    begin
+      System.SetLength(Result, N + 1);
+      Result[N] := Store.Entries[I].Key;
+      Inc(N);
+    end;
+end;
+
+function ApprovalStoreDelete(var Store: TApprovalStore;
+  const AKey: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if AKey = '' then
+    Exit;
+  for I := 0 to High(Store.Entries) do
+    if Store.Entries[I].Key = AKey then
+    begin
+      System.Delete(Store.Entries, I, 1);
+      Exit(True);
+    end;
+end;
+
+function ApprovalStoreClearAlways(var Store: TApprovalStore): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := High(Store.Entries) downto 0 do
+    if Store.Entries[I].Always then
+    begin
+      System.Delete(Store.Entries, I, 1);
+      Inc(Result);
+    end;
 end;
 
 procedure ClearToolCall(var C: TToolCall);

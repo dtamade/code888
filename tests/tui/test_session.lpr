@@ -11611,6 +11611,47 @@ begin
   B.Free;
 end;
 
+{ R-B37：/permissions 行文与参数解析（纯面；序号 1 起，clear all/n）。 }
+procedure TestPermissionsNoteAndArgs;
+var
+  Op: code888.tui.port.TTuiPermissionsOp;
+  Idx: Integer;
+  Keys: array[0..1] of string;
+begin
+  CheckEqual('no session always grants',
+    code888.tui.port.TuiPermissionsNote([]), 'empty note');
+  Keys[0] := 'exec:git';
+  Keys[1] := 'always:writefile:a.txt';
+  CheckTrue(Pos('[1] exec:git', code888.tui.port.TuiPermissionsNote(Keys)) > 0,
+    'numbered row 1');
+  CheckTrue(Pos('[2] always:writefile:a.txt',
+    code888.tui.port.TuiPermissionsNote(Keys)) > 0, 'numbered row 2');
+  CheckTrue(Pos('/permissions clear', code888.tui.port.TuiPermissionsNote(Keys)) > 0,
+    'note advertises clear');
+
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('', Op, Idx), 'bare list');
+  CheckTrue(Op = code888.tui.port.plList, 'bare is list');
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('list', Op, Idx),
+    'explicit list');
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('clear 3', Op, Idx),
+    'clear n');
+  CheckTrue(Op = code888.tui.port.plClear, 'clear op');
+  CheckEqual(3, Idx, 'clear index');
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('clear all', Op, Idx),
+    'clear all');
+  CheckEqual(0, Idx, 'clear all index 0');
+  CheckFalse(code888.tui.port.TuiPermissionsArgsParse('clear', Op, Idx),
+    'clear without target rejected');
+  CheckFalse(code888.tui.port.TuiPermissionsArgsParse('clear 0', Op, Idx),
+    'zero index rejected');
+  CheckFalse(code888.tui.port.TuiPermissionsArgsParse('clear -1', Op, Idx),
+    'negative rejected');
+  CheckFalse(code888.tui.port.TuiPermissionsArgsParse('clear 1 2', Op, Idx),
+    'extra token rejected');
+  CheckFalse(code888.tui.port.TuiPermissionsArgsParse('bogus', Op, Idx),
+    'unknown sub rejected');
+end;
+
 begin
   T := TTestSuite.Create('code888 tui session (M13 S10)');
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
@@ -11660,6 +11701,7 @@ begin
   T.Test('RB29 think wrap keeps chars', @TestThinkWrapKeepsChars);
   T.Test('RB30 confirm box single footer', @TestConfirmBoxSingleFooter);
   T.Test('RB33 confirm console', @TestConfirmConsole);
+  T.Test('RB37 permissions console', @TestPermissionsNoteAndArgs);
   T.Test('narrow wrap', @TestNarrowWrap);
   T.Test('subagents panel (M13 S15)', @TestSubagentsPanel);
   T.Test('session tree frame (SESSION-TREE)', @TestSessionTreeFrame);

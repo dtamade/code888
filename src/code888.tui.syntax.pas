@@ -657,7 +657,10 @@ var
 function SpecHighlighter(ALang: TLangId): IHighlighter;
 begin
   if GSpecHighlighter[ALang] = nil then
-    GSpecHighlighter[ALang] := NewLangSpecHighlighter(TuiCoreLang(ALang));
+    { core `029b5e8475` 删除了 NewLangSpecHighlighter 工厂（只扫了 core
+      内部引用，本仓是唯一消费者）；直接构造表驱动高亮器，同一实现。 }
+    GSpecHighlighter[ALang] :=
+      TTuiLangSpecHighlighter.Create(TuiCoreLang(ALang));
   Result := GSpecHighlighter[ALang];
 end;
 

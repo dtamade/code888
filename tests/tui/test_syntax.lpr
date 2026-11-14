@@ -182,7 +182,7 @@ var
   LN, LI: Integer;
 begin
   Result := '';
-  LHL := NewLangSpecHighlighter(TuiCoreLang(ALang));
+  LHL := TTuiLangSpecHighlighter.Create(TuiCoreLang(ALang));
   Assert(LHL <> nil, 'core highlighter for parity sample');
   LState := Default(TLineState);
   LN := LHL.TokenizeLine(PAnsiChar(ALine), System.Length(ALine), LState, LOut,

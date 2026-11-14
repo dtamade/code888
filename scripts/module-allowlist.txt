@@ -1852,6 +1852,7 @@ code888.tui.editor.gutter	code888.tui.editor.options	baseline	-
 code888.tui.editor.gutter	nextpas.core.base	baseline	-
 code888.tui.editor.highlight	code888.tui.syntax	baseline	-
 code888.tui.editor.highlight	code888.version	baseline	-
+code888.tui.editor.highlight	nextpas.core.tui.langspec	baseline	-
 code888.tui.editor.highlight	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.editor.highlight	nextpas.core.tui.widget.syntax	baseline	-
 code888.tui.editor.keytables	code888.tui.editor.doc	baseline	-

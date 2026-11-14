@@ -72,6 +72,7 @@ type
   TToolResultArray = code888.protocol.types.TToolResultArray;
   TApprovalEntry = code888.protocol.types.TApprovalEntry;
   TApprovalStore = code888.protocol.types.TApprovalStore;
+  TApprovalKeyArray = code888.protocol.types.TApprovalKeyArray;
   TConfirmCallback = code888.protocol.types.TConfirmCallback;
 
 // —— 类型透传（fold 累加器）——
@@ -205,6 +206,11 @@ function ApprovalStorePut(var Store: TApprovalStore;
 { F-F：always 沉淀转发（4096 有界，满则 False）。 }
 function ApprovalStorePutAlways(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean; inline;
+function ApprovalStoreAlwaysKeys(const Store: TApprovalStore):
+  TApprovalKeyArray; inline;
+function ApprovalStoreDelete(var Store: TApprovalStore;
+  const AKey: string): Boolean; inline;
+function ApprovalStoreClearAlways(var Store: TApprovalStore): Integer; inline;
 function EmptyApprovalStore: TApprovalStore; inline;
 function EmptyUsage: TTokenUsage; inline;
 function EmptyBudget: TBudget; inline;
@@ -432,6 +438,23 @@ function ApprovalStorePutAlways(var Store: TApprovalStore;
   const AKey: string; AApproved: Boolean): Boolean;
 begin
   Result := code888.protocol.types.ApprovalStorePutAlways(Store, AKey, AApproved);
+end;
+
+function ApprovalStoreAlwaysKeys(const Store: TApprovalStore):
+  TApprovalKeyArray;
+begin
+  Result := code888.protocol.types.ApprovalStoreAlwaysKeys(Store);
+end;
+
+function ApprovalStoreDelete(var Store: TApprovalStore;
+  const AKey: string): Boolean;
+begin
+  Result := code888.protocol.types.ApprovalStoreDelete(Store, AKey);
+end;
+
+function ApprovalStoreClearAlways(var Store: TApprovalStore): Integer;
+begin
+  Result := code888.protocol.types.ApprovalStoreClearAlways(Store);
 end;
 
 function EmptyApprovalStore: TApprovalStore;

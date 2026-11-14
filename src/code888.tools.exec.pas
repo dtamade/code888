@@ -724,6 +724,10 @@ type
     function IsCancelled: Boolean;
     procedure OnCancel(ACallback: TCancelCallback; AContext: Pointer = nil);
     procedure RemoveOnCancel(ACallback: TCancelCallback; AContext: Pointer = nil);
+    { core 反哺新增（加法不破契）：返回是否摘到；本适配器语义 =
+      RemoveOnCancel 后有无匹配（Cancel 已清空即 False）。 }
+    function TryRemoveOnCancel(ACallback: TCancelCallback;
+      AContext: Pointer = nil): Boolean;
     function CreateChildToken: IAsyncCancellationToken;
     procedure DetachFromParent;
     function WaitForCancel(ATimeoutMs: UInt32 = 0): Boolean;
@@ -779,6 +783,16 @@ begin
       SetLength(FCbs, Length(FCbs) - 1);
       SetLength(FCtxs, Length(FCtxs) - 1);
     end;
+end;
+
+function TTurnCancelAdapter.TryRemoveOnCancel(ACallback: TCancelCallback;
+  AContext: Pointer): Boolean;
+var
+  LBefore: Integer;
+begin
+  LBefore := System.Length(FCbs);
+  RemoveOnCancel(ACallback, AContext);
+  Result := System.Length(FCbs) < LBefore;
 end;
 
 function TTurnCancelAdapter.CreateChildToken: IAsyncCancellationToken;

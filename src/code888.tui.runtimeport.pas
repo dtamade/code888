@@ -296,6 +296,11 @@ type
       FSession=nil 即只推心跳不落轨（Tick 侧语义）；收割>0 即同步
       刷新镜像（下拍 PollSnapshot 即见 job_finished）；不抛）。 }
     function JobsTick: Integer;
+    { R-B37：本会话 always 授权驾驶舱（IRunPort/ISnapshotPort 同签名）。
+      list：行文（空表明确空态）；clear：0=全清、n=删第 n 条；
+      未知索引 False 不静默；不抛。 }
+    function PermissionsList(out ANote: string): Boolean;
+    function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
     { E2-T1 窄口三法（port.pas §E1.2 声明面已冻结，签名逐字对齐；桥只报
       事实，裁决留 TUI 侧 EditorOpenVerdictOf / ExternalEditDecide）：
       读面入 IWorkspacePort，写面/外部编辑面入 IRunPort（§31 写只经窄口）。 }
@@ -3335,6 +3340,83 @@ begin
   except
     on E: Exception do
       ANote := code888.runtime.jobs.JobsEmptyNoteText;
+  end;
+end;
+
+{ R-B37：本会话 always 授权驾驶舱（只读列举/按键撤销/全清）。
+  审批表归 runtime 共享面（turn 线程亦读写），故与 turn 同一把锁语义：
+  列举只读放行；撤销在桥锁内做完读-删-写回，避免与 turn 的
+  ApprovalPutAlways 交叠撕裂。坏索引 fail-closed（不静默）。 }
+function TRuntimeBridge.PermissionsList(out ANote: string): Boolean;
+var
+  LStore: TApprovalStore;
+  LKeys: TApprovalKeyArray;
+begin
+  Result := True;
+  LKeys := nil;
+  try
+    if FRuntime <> nil then
+    begin
+      FLock.Acquire;
+      try
+        LStore := FRuntime.Assembly.GetApprovalStore;
+      finally
+        FLock.Release;
+      end;
+      LKeys := ApprovalStoreAlwaysKeys(LStore);
+    end;
+    ANote := code888.tui.port.TuiPermissionsNote(LKeys);
+  except
+    on E: Exception do
+    begin
+      ANote := 'permissions: unavailable';
+      Result := False;
+    end;
+  end;
+end;
+
+function TRuntimeBridge.PermissionsClear(AIndex: Integer;
+  out ANote: string): Boolean;
+var
+  LStore: TApprovalStore;
+  LKeys: TApprovalKeyArray;
+  LRemoved: Integer;
+  LKey: string;
+begin
+  Result := False;
+  if FRuntime = nil then
+  begin
+    ANote := 'permissions: no session';
+    Exit;
+  end;
+  FLock.Acquire;
+  try
+    LStore := FRuntime.Assembly.GetApprovalStore;
+    LKeys := ApprovalStoreAlwaysKeys(LStore);
+    if AIndex = 0 then
+    begin
+      LRemoved := ApprovalStoreClearAlways(LStore);
+      FRuntime.Assembly.SetApprovalStore(LStore);
+      ANote := 'permissions: cleared ' + IntToStr(LRemoved) +
+        ' grant(s)';
+      Exit(True);
+    end;
+    if (AIndex < 1) or (AIndex > System.Length(LKeys)) then
+    begin
+      ANote := 'permissions: no grant #' + IntToStr(AIndex);
+      Exit;
+    end;
+    LKey := LKeys[AIndex - 1];
+    if ApprovalStoreDelete(LStore, LKey) then
+    begin
+      FRuntime.Assembly.SetApprovalStore(LStore);
+      ANote := 'permissions: removed ' + LKey;
+      Result := True;
+    end
+    else
+      ANote := 'permissions: no grant #' + IntToStr(AIndex);
+  finally
+    FLock.Release;
   end;
 end;
 

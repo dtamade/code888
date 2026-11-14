@@ -193,6 +193,12 @@ type
       out ANewText: string; out AExitCode: Integer;
       out AStale, ANewOverCap, ANewBad: Boolean;
       out ANote: string): Boolean;
+    { R-B37：本会话 always 授权驾驶舱（只读列举 / 按键撤销 / 全清）。
+      list：ANote = 行文（空表给明确空态）；True=成功。
+      clear：AIndex 1..N 键或 0=全清；ANote 回执含删掉几条；未知索引
+      False（不静默）。忙态与 turn 竞争同一审批表 → 统一走桥锁，不抛。 }
+    function PermissionsList(out ANote: string): Boolean;
+    function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
   end;
 
   { t09 快照窄口：轮询只读镜像/流尾/优化/问询 + 最近会话；零拷贝别名，不抛。 }
@@ -229,6 +235,9 @@ type
       不抛。nil 会话只推心跳不落轨语义由 Tick 侧保证，本缝恒传
       当前绑定会话；fail-closed 逐分支）。 }
     function JobsTick: Integer;
+    { R-B37：always 驾驶舱（与 IRunPort 同签名；组合口径一致）。 }
+    function PermissionsList(out ANote: string): Boolean;
+    function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
   end;
 
   { T-24：MCP 只读状态窄口（与 ILoadPort 同形；数据源 = 本进程装配的
@@ -460,6 +469,16 @@ function TuiJobsRowsNote(const ARows: array of TUiJobRow): string;
 function TuiBreakpointListNoteOf(const AResultJson: string;
   out ANote: string): Boolean;
 
+{ R-B37：always 驾驶舱行文单源（本会话表；序号从 1 起便于 `/permissions
+  clear <n>`）。空表给明确空态；危险/精确键不进列表（只列 Always=True）。 }
+function TuiPermissionsNote(const AKeys: array of string): string;
+{ 解析 `/permissions` 子式：''/'list' → (plList,0)；'clear all' → (plClear,0)；
+  'clear <n>' → (plClear,n)；其余 False（调用方回用法行）。 }
+type
+  TTuiPermissionsOp = (plList, plClear);
+function TuiPermissionsArgsParse(const AArgs: string;
+  out AOp: TTuiPermissionsOp; out AIndex: Integer): Boolean;
+
 implementation
 
 { P2-49 三段载荷实现（见上注；input 恒末段定位：首个 #10 前为 tool，
@@ -557,6 +576,53 @@ end;
 
 { P2-14 jobs 在表行渲染单源实现（见上注；唯一 `id state beat`
   逗点拼接文本环）。 }
+function TuiPermissionsNote(const AKeys: array of string): string;
+var
+  I: Integer;
+begin
+  if System.Length(AKeys) = 0 then
+    Exit('no session always grants');
+  Result := '';
+  for I := 0 to System.Length(AKeys) - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ' · ';
+    Result := Result + '[' + IntToStr(I + 1) + '] ' + AKeys[I];
+  end;
+  Result := Result + ' | /permissions clear <n|all>';
+end;
+
+function TuiPermissionsArgsParse(const AArgs: string;
+  out AOp: TTuiPermissionsOp; out AIndex: Integer): Boolean;
+var
+  L, LSub, LNum: string;
+  LPS: Integer;
+  LN: Integer;
+begin
+  AOp := plList;
+  AIndex := 0;
+  L := Trim(AArgs);
+  if (L = '') or (L = 'list') then
+    Exit(True);
+  { 两段式语法单源：`clear` + (`all` | n)。多余段一律拒（fail-closed）。 }
+  LPS := Pos(' ', L);
+  if LPS = 0 then
+    Exit(False);
+  LSub := Copy(L, 1, LPS - 1);
+  LNum := Trim(Copy(L, LPS + 1, MaxInt));
+  if LSub <> 'clear' then
+    Exit(False);
+  if Pos(' ', LNum) > 0 then
+    Exit(False);
+  AOp := plClear;
+  if LNum = 'all' then
+    Exit(True);
+  if not TryStrToInt(LNum, LN) or (LN < 1) then
+    Exit(False);
+  AIndex := LN;
+  Result := True;
+end;
+
 function TuiJobsRowsNote(const ARows: array of TUiJobRow): string;
 var
   I: Integer;

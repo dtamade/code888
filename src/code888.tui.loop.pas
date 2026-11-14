@@ -2512,6 +2512,8 @@ end;
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 var
   LTool2, LReason2, LNote2: string;
+  { R-B37：/permissions clear 索引暂存（'0'=全清）。 }
+  LPermIdx: Integer;
   { P2-165 提交载荷校验暂存：别名归一后落盘，非法载荷不写配置。 }
   LId2: TTuiThemeId;
   { P2-49 载荷显式位暂存（ParseEx 直出，缺省 True；跟随双臂 + 本地
@@ -2969,6 +2971,29 @@ begin
       end;
     { P2-10 jobs slash 只读面（末位追加；失败回执经 SetCopyHint 同通道；
       成功亦回 ANote，失败不抛）。 }
+    { R-B37：/permissions 驾驶舱（与 jobs list 同一条反馈通路；
+      clear 载荷为索引串，'0'=全清；坏载荷给用法行不抛）。 }
+    efPermissionsList:
+      begin
+        if FSnap = nil then Exit;
+        if FSnap.PermissionsList(LNote2) then
+          FSession.SetCopyHint(LNote2)
+        else
+          FSession.SetCopyHint(LNote2);
+      end;
+    efPermissionsClear:
+      begin
+        if FSnap = nil then Exit;
+        if not TryStrToInt(E.Payload, LPermIdx) then
+          LPermIdx := -1;
+        if LPermIdx < 0 then
+        begin
+          FSession.SetCopyHint('usage: /permissions [list|clear <n|all>]');
+          Exit(True);
+        end;
+        FSnap.PermissionsClear(LPermIdx, LNote2);
+        FSession.SetCopyHint(LNote2);
+      end;
     efJobsList:
       begin
         { P2-13 daemon 跟随读（与 breakpoint list 同路由决策：

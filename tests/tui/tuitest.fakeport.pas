@@ -68,6 +68,10 @@ type
     FakeBpNote: string;
     { P3-panel row5：cap 预置（默认 False；True 即灰显腿）。 }
     FakeBpCapped: Boolean;
+    { R-B37：always 驾驶舱桩（行文/清索引/调用数）。 }
+    FakePermissionsNote: string;
+    FakePermissionsClearIndex: Integer;
+    FakePermissionsClearCalls: Integer;
     { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0=空表零行为）。 }
     JobsTickCalls: Integer;
     JobsTickResult: Integer;
@@ -188,6 +192,9 @@ type
     function BreakpointCapped(out ACapped: Boolean): Boolean;
     { P2-6 jobs 宿主节拍泵桩（记一笔调用，回预置收割数）。 }
     function JobsTick: Integer;
+    { R-B37：always 驾驶舱桩。 }
+    function PermissionsList(out ANote: string): Boolean;
+    function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
     function TakeFoldIds: TuiFoldIdArray;
     function SaveUiFoldState(const AIds: array of string): Boolean;
     function LoadNavStateJson: string;
@@ -510,6 +517,21 @@ begin
   Result := JobsTickResult;
   if Result < 0 then
     Result := 0;
+end;
+
+function TFakeRuntimePort.PermissionsList(out ANote: string): Boolean;
+begin
+  ANote := FakePermissionsNote;
+  Result := True;
+end;
+
+function TFakeRuntimePort.PermissionsClear(AIndex: Integer;
+  out ANote: string): Boolean;
+begin
+  FakePermissionsClearIndex := AIndex;
+  Inc(FakePermissionsClearCalls);
+  ANote := FakePermissionsNote;
+  Result := True;
 end;
 
 function TFakeRuntimePort.WorkflowListNote: string;

@@ -189,7 +189,6 @@ TuiLangIdOfExtension	e995e31284 2026-11-05	扩展名检测
 TuiLangIdOfShebang	e995e31284 2026-11-05	shebang 检测
 TuiLangIsKeywordP	e995e31284 2026-11-05	关键字判定（每语言哈希）
 TTuiLangSpecHighlighter	e995e31284 2026-11-05	表驱动行高亮器
-NewLangSpecHighlighter	e995e31284 2026-11-05	高亮器工厂（widget.syntax 导出）
 MkdirAll	6d8b43d0a4 2026-09-26	递归建目录
 IGitRepositoryExt	6d8b43d0a4 2026-09-26	git 扩展接口
 TCompletionRequest	167d63856e 2026-09-27	补全请求

@@ -51,6 +51,7 @@ interface
 uses
   code888.version,
   code888.tui.syntax,
+  nextpas.core.tui.langspec,
   nextpas.core.tui.widget.input_editor,
   nextpas.core.tui.widget.syntax;
 
@@ -202,7 +203,7 @@ begin
       同一张语言表、同一个引擎（`tui.langspec.TTuiLangSpecHighlighter`），
       首帧与升级面不再可能漂移。 }
     lgC, lgCpp, lgRust, lgGo, lgJavaScript, lgTypeScript, lgSql, lgHtml:
-      Result := NewLangSpecHighlighter(TuiCoreLang(ALang));
+      Result := TTuiLangSpecHighlighter.Create(TuiCoreLang(ALang));
   else
     Result := nil;
   end;
