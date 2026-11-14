@@ -1561,6 +1561,10 @@ begin
   CheckTrue(ProjectLayerDeniedKey('hooks.tool_gate'), 'deny gate');
   CheckTrue(ProjectLayerDeniedKey('hooks.trusted_sources'), 'deny trust roots');
   CheckTrue(ProjectLayerDeniedKey('provider.key_file'), 'RB3 deny key_file path');
+  { R-B38：permission.rules 可直接放宽裁决 → 项目层禁入。 }
+  CheckTrue(ProjectLayerDeniedKey('permission.rules'), 'RB38 deny rules');
+  CheckTrue(ProjectLayerDeniedKey('PERMISSION.RULES'), 'RB38 deny rules case-insensitive');
+  CheckTrue(EnvOverlayAllowed('permission.rules'), 'RB38 env allowed');
   CheckTrue(ProjectLayerDeniedKey('PROVIDER.KEY_FILE'), 'RB3 deny case-insensitive');
   CheckFalse(ProjectLayerDeniedKey('provider.base_url'), 'RB3 base_url allowed in project');
   CheckFalse(ProjectLayerDeniedKey('agent.max_rounds'), 'allow budgets');
@@ -2078,7 +2082,8 @@ begin
   Schema := BuildCliConfigSchema;
   CheckEqual(kExpected, Length(Specs), 'T-25 spec count');
   { T4.5：legacy 面 48 + keybinds 两动作 2 = 50。 }
-  CheckEqual(kExpected + 51, Length(Schema), 'full schema = 49 legacy + T4.5 2 + T-25');
+  { R-B38：+1 = permission.rules（schema 85 → 86 键）。 }
+  CheckEqual(kExpected + 52, Length(Schema), 'full schema = 49 legacy + T4.5 2 + T-25 + R-B38');
   for I := 0 to High(Specs) do
   begin
     CheckTrue(Specs[I].Key <> '', 'spec key non-empty');

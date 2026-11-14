@@ -119,7 +119,7 @@ begin
     'provider.rate_per_second', 'provider.rate_burst',
     'provider.throttle_max_wait_ms', 'provider.fallback',
     'provider.hedge_delay_ms', 'model.small_provider',
-    'permission.profile', 'tools.exec_timeout_ms',
+    'permission.profile', 'permission.rules', 'tools.exec_timeout_ms',
     'tools.fetch_timeout_ms', 'tools.fetch_max_bytes',
     'tools.exec_allowlist', 'tools.write_allowlist',
     'tools.net_allowed_domains',
@@ -207,6 +207,7 @@ begin
     else if (Keys[I] = 'tools.exec_allowlist') or
             (Keys[I] = 'tools.write_allowlist') or
             (Keys[I] = 'tools.net_allowed_domains') or
+            (Keys[I] = 'permission.rules') or
             (Keys[I] = 'session.project_roots') then
     begin
       R := SchemaRule(Keys[I], cvStrArray);

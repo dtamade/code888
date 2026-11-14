@@ -9,8 +9,13 @@ uses
   nextpas.core.process.sandbox,
   nextpas.core.test,
   code888.protocol,
+  code888.config,
+  code888.runtime.env,
   code888.version,
   code888.tools.exec,
+  nextpas.core.path,
+  nextpas.core.time,
+  nextpas.core.exception,
   code888.workspace.permission;
 
 var
@@ -2558,6 +2563,87 @@ begin
     'read-only stays empty');
 end;
 
+{ R-B38：permission.rules 文本解析（配置面；坏行 fail-closed）。 }
+procedure TestRB38RuleTextParse;
+var
+  R: TPermRule;
+  Rs: TPermRuleArray;
+  Lines: TStringArray;
+  Bad: Integer;
+begin
+  CheckTrue(TryParsePermRuleText('confirm WriteFile "src/*.pas"', R),
+    'confirm quoted match');
+  CheckEqual('WriteFile', R.Tool, 'tool');
+  CheckEqual('src/*.pas', R.Match, 'match');
+  CheckTrue(R.Decision = prdConfirm, 'decision confirm');
+  CheckTrue(TryParsePermRuleText('allow Exec', R), 'match omitted');
+  CheckEqual('*', R.Match, 'omitted match = any');
+  CheckTrue(TryParsePermRuleText('deny * ""', R), 'quoted empty match');
+  CheckEqual('', R.Match, 'empty match');
+  CheckFalse(TryParsePermRuleText('bogus Exec "*"', R), 'bad decision');
+  CheckFalse(TryParsePermRuleText('confirm', R), 'missing tool');
+  CheckFalse(TryParsePermRuleText('confirm Exec "unterminated', R),
+    'unterminated quote');
+  CheckFalse(TryParsePermRuleText('confirm Exec a b', R),
+    'unquoted match with space');
+
+  Lines := TStringArray.Create('allow Exec "git *"',
+    'confirm WriteFile "src/*"', '', 'deny Grep "*secret*"');
+  CheckTrue(TryParsePermRuleLines(Lines, Rs, Bad), 'lines ok');
+  CheckEqual(Int64(3), Int64(Length(Rs)), '3 rules');
+  CheckEqual('deny', PermRuleDecisionToStr(Rs[2].Decision), 'last rule');
+
+  Lines := TStringArray.Create('allow Exec "git *"', 'nonsense');
+  CheckFalse(TryParsePermRuleLines(Lines, Rs, Bad), 'bad line rejects whole');
+  CheckEqual(2, Bad, 'bad line index');
+end;
+
+{ R-B38：config → BuildDefaultPermissionContext 装配（规则必须真进
+  Ctx.Rules；坏行整份拒绝，不静默忽略）。 }
+procedure TestRB38ConfigRulesAssembly;
+var
+  P: string;
+  Cfg: TConfig;
+  C: TPermissionContext;
+  LRaised: Boolean;
+begin
+  P := PathJoinN([GetTempDir, 'code888-rb38-' +
+    IntToStr(GetTickCount64 mod 1000000) + '.toml']);
+  WriteFileText(P,
+    'permission.rules = [' + #10 +
+    '  "confirm WriteFile \"src/*.pas\"",' + #10 +
+    '  "allow Exec \"git *\""' + #10 +
+    ']' + #10, PermDefault);
+  Cfg := TConfig.Create(P);
+  try
+    C := code888.runtime.env.BuildDefaultPermissionContext(ppWorkspace, Cfg);
+    CheckEqual(Int64(2), Int64(Length(C.Rules)), 'rules injected');
+    CheckEqual('WriteFile', C.Rules[0].Tool, 'rule 0 tool');
+    CheckTrue(C.Rules[0].Decision = prdConfirm, 'rule 0 confirm');
+    CheckEqual('git *', C.Rules[1].Match, 'rule 1 match');
+  finally
+    Cfg.Free;
+    DeleteFile(P);
+  end;
+
+  WriteFileText(P,
+    'permission.rules = ["bogus Exec"]' + #10, PermDefault);
+  Cfg := TConfig.Create(P);
+  try
+    LRaised := False;
+    try
+      C := code888.runtime.env.BuildDefaultPermissionContext(ppWorkspace, Cfg);
+    except
+      on E: ECore do
+        LRaised := True;
+    end;
+    CheckTrue(LRaised, 'bad config rule raises');
+  finally
+    Cfg.Free;
+    DeleteFile(P);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888.workspace.permission');
   T.Test('Decide Pure', @TestDecidePure);
@@ -2688,6 +2774,8 @@ begin
   T.Test('Exec allowlist always bounded (R-G27)', @TestExecAllowlistAlwaysBounded);
   T.Test('RB20 needs-confirm trusted gate', @TestRB20NeedsConfirmTrusted);
   T.Test('RB23 default exec allowlist', @TestRB23DefaultExecAllowlist);
+  T.Test('RB38 permission rules parse', @TestRB38RuleTextParse);
+  T.Test('RB38 config rules assembly', @TestRB38ConfigRulesAssembly);
   if not T.Run then
     Halt(1);
 end.

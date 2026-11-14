@@ -173,6 +173,7 @@ function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
   const ACfg: TConfig): TPermissionContext;
 var
   LExecCfg: TStringArray;
+  LBadLine: Integer;
 begin
   Result := DefaultPermissionContext;
   Result.Profile := AProfile;
@@ -188,6 +189,12 @@ begin
       StrategyWrite 支持、config 从未注入，用户配了也被静默忽略。
       full-access 在 Decide 派生时清空；read-only 整类拒写，字段无副作用。 }
     Result.WriteAllowlist := ACfg.GetStrArray('tools.write_allowlist');
+    { R-B38：静态 pattern 规则从配置注入。坏行 = 整份配置拒绝（不放宽
+      到“忽略坏行继续执行”——用户写了规则却静默失效是真机痛点）。 }
+    if not TryParsePermRuleLines(
+      ACfg.GetStrArray('permission.rules'), Result.Rules, LBadLine) then
+      raise ECore.Create('permission.rules: invalid rule at line ' +
+        IntToStr(LBadLine));
   end;
 end;
 

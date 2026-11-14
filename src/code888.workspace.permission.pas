@@ -152,6 +152,15 @@ function MakePermRule(const ATool, AMatch: string;
   ADecision: TPermRuleDecision): TPermRule;
 function PermRuleDecisionToStr(ADecision: TPermRuleDecision): string;
 function PermRuleToStr(const R: TPermRule): string;
+{ R-B38：配置文本 `permission.rules` 单行解析（纯函数、零 IO）。
+  形如 `allow|deny|confirm <tool> "<match>"`（tool 与 match 均可用
+  `'*'`；match 支持引号包裹以便含空格；空 match 写作 `""`）。
+  fail-closed：未知决策/缺段/未闭合引号 → False，调用方拒绝整份配置。 }
+function TryParsePermRuleText(const ALine: string;
+  out ARule: TPermRule): Boolean;
+{ 整表解析：空行跳过；任一坏行 → False + 行号（1-based）。 }
+function TryParsePermRuleLines(const ALines: TStringArray;
+  out ARules: TPermRuleArray; out ABadLine: Integer): Boolean;
 { glob 通配：'*' 任意串（含空）、'?' 单字符；大小写由 ACaseSensitive 控制 }
 function PermWildcardMatch(const Pattern, Text: string;
   ACaseSensitive: Boolean): Boolean;
@@ -1282,6 +1291,90 @@ function PermRuleToStr(const R: TPermRule): string;
 begin
   Result := PermRuleDecisionToStr(R.Decision) + ' ' + R.Tool +
     ' "' + R.Match + '"';
+end;
+
+function TryParsePermRuleText(const ALine: string;
+  out ARule: TPermRule): Boolean;
+var
+  L, LDecision, LTool, LRest, LMatch: string;
+  LP: Integer;
+begin
+  ARule := Default(TPermRule);
+  L := Trim(ALine);
+  if L = '' then
+    Exit(False);
+  { decision }
+  LP := Pos(' ', L);
+  if LP = 0 then
+    Exit(False);
+  LDecision := Copy(L, 1, LP - 1);
+  L := Trim(Copy(L, LP + 1, MaxInt));
+  if LDecision = 'allow' then
+    ARule.Decision := prdAllow
+  else if LDecision = 'deny' then
+    ARule.Decision := prdDeny
+  else if LDecision = 'confirm' then
+    ARule.Decision := prdConfirm
+  else
+    Exit(False);
+  { tool token }
+  LP := Pos(' ', L);
+  if LP = 0 then
+  begin
+    LTool := L;
+    LRest := '';
+  end
+  else
+  begin
+    LTool := Copy(L, 1, LP - 1);
+    LRest := Trim(Copy(L, LP + 1, MaxInt));
+  end;
+  if LTool = '' then
+    Exit(False);
+  ARule.Tool := LTool;
+  { match：可省略（= '*'），可引号包裹 }
+  if LRest = '' then
+    LMatch := '*'
+  else if (Length(LRest) >= 2) and (LRest[1] = '"') and
+    (LRest[Length(LRest)] = '"') then
+  begin
+    LMatch := Copy(LRest, 2, Length(LRest) - 2);
+    if Pos('"', LMatch) > 0 then
+      Exit(False);
+  end
+  else if LRest[1] = '"' then
+    Exit(False)  { 起始引号但未闭合 }
+  else if Pos(' ', LRest) > 0 then
+    Exit(False)
+  else
+    LMatch := LRest;
+  ARule.Match := LMatch;
+  Result := True;
+end;
+
+function TryParsePermRuleLines(const ALines: TStringArray;
+  out ARules: TPermRuleArray; out ABadLine: Integer): Boolean;
+var
+  I, LN: Integer;
+  R: TPermRule;
+begin
+  ARules := nil;
+  ABadLine := 0;
+  LN := 0;
+  for I := 0 to High(ALines) do
+  begin
+    if Trim(ALines[I]) = '' then
+      Continue;
+    LN := LN + 1;
+    if not TryParsePermRuleText(ALines[I], R) then
+    begin
+      ABadLine := I + 1;
+      Exit(False);
+    end;
+    System.SetLength(ARules, System.Length(ARules) + 1);
+    ARules[System.Length(ARules) - 1] := R;
+  end;
+  Result := True;
 end;
 
 { 双指针回溯 glob：'*' 记 star 回退点，失配回退到 star+1 并多吞一字符。

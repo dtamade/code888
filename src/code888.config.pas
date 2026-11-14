@@ -355,9 +355,9 @@ begin
     Exit(False);
   if IsExtendedConfigKey(K) then
     Exit(True);
-  if (K = 'permission.profile') or (K = 'model.small_provider') or
-     (K = 'clipboard') or (K = 'render_mermaid') or
-     (K = 'session.project_roots') then
+  if (K = 'permission.profile') or (K = 'permission.rules') or
+     (K = 'model.small_provider') or (K = 'clipboard') or
+     (K = 'render_mermaid') or (K = 'session.project_roots') then
     Exit(True);
   if (System.Copy(K, 1, 6) = 'agent.') or
      (System.Copy(K, 1, 4) = 'hub.') or
@@ -372,16 +372,19 @@ begin
   Result := False;
 end;
 
-{ D4 项目层禁键表（R-B3 后精确七键）：信任档位 permission.profile /
-  隔离 tools.sandbox + tools.sandbox_writable / 路由身份 model.small_provider /
-  信任根 hooks.tool_gate + hooks.trusted_sources /
-  凭据路径 provider.key_file（防恶意项目把密钥路径指走）。大小写不敏感精确匹配。 }
+{ D4 项目层禁键表（R-B38 后精确八键）：信任档位 permission.profile /
+  裁决规则 permission.rules / 隔离 tools.sandbox + tools.sandbox_writable /
+  路由身份 model.small_provider / 信任根 hooks.tool_gate +
+  hooks.trusted_sources / 凭据路径 provider.key_file（防恶意项目把密钥
+  路径指走）。permission.rules 可直接放宽裁决，低信任项目层不得改写
+  用户收窄。大小写不敏感精确匹配。 }
 function ProjectLayerDeniedKey(const AKey: string): Boolean;
 var
   K: string;
 begin
   K := LowerCase(Trim(AKey));
-  Result := (K = 'permission.profile') or (K = 'tools.sandbox') or
+  Result := (K = 'permission.profile') or (K = 'permission.rules') or
+    (K = 'tools.sandbox') or
     (K = 'tools.sandbox_writable') or (K = 'model.small_provider') or
     (K = 'hooks.tool_gate') or (K = 'hooks.trusted_sources') or
     (K = 'provider.key_file');
