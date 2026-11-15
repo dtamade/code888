@@ -218,6 +218,13 @@ type
     procedure SetApprovalStore(const AStore: TApprovalStore);
     procedure SetConfirmCallback(ACallback: TConfirmCallback);
     function GetApprovalStore: TApprovalStore;
+    { R-B43：原子镜像 always 键（读-改-写同锁；TUI 远端驾驶舱用）。 }
+    procedure MirrorApprovalAlways(const AKeys: array of string);
+    { R-B43：单键 always 沉淀（原子；与 turn 的 ApprovalPutAlways 同锁）。 }
+    function PutApprovalAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
+    { R-B43：单键查询（原子）。 }
+    function HasApproval(const AKey: string; out AApproved: Boolean): Boolean;
     { ── 工具装配/会话持久/会话元 ── }
     procedure EnablePhase3Tools(const ACtx: TPermissionContext);
     procedure EnablePhase3ToolsWithProfile(const AProfileStr: string;
@@ -757,6 +764,24 @@ end;
 function TRuntimeAssemblyPort.GetApprovalStore: TApprovalStore;
 begin
   Result := FCluster.GetApproval;
+end;
+
+procedure TRuntimeAssemblyPort.MirrorApprovalAlways(
+  const AKeys: array of string);
+begin
+  FCluster.MirrorApprovalAlways(AKeys);
+end;
+
+function TRuntimeAssemblyPort.PutApprovalAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  Result := FCluster.ApprovalPutAlways(AKey, AApproved);
+end;
+
+function TRuntimeAssemblyPort.HasApproval(const AKey: string;
+  out AApproved: Boolean): Boolean;
+begin
+  Result := FCluster.ApprovalHas(AKey, AApproved);
 end;
 
 procedure TRuntimeAssemblyPort.EnablePhase3Tools(

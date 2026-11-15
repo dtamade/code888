@@ -3429,20 +3429,13 @@ end;
   always 键；精确键（R-B35 外部预置）保留不动。持 FLock 与 turn 的
   ApprovalPutAlways 同锁。 }
 procedure TRuntimeBridge.MirrorPermissions(const AKeys: array of string);
-var
-  LStore: TApprovalStore;
 begin
   if FRuntime = nil then
     Exit;
-  FLock.Acquire;
-  try
-    LStore := FRuntime.Assembly.GetApprovalStore;
-    { 镜像语义单源在 protocol（bridge 与门测共用，避免测试自带拷贝）。 }
-    ApprovalStoreMirrorAlways(LStore, AKeys);
-    FRuntime.Assembly.SetApprovalStore(LStore);
-  finally
-    FLock.Release;
-  end;
+  { R-B43：读-改-写在 runtime 共享面同一把锁内完成（此前 Get→改→Set
+    三段跨锁，会覆盖并发 turn 的 ApprovalPutAlways）。镜像语义单源仍在
+    protocol.types.ApprovalStoreMirrorAlways。 }
+  FRuntime.Assembly.MirrorApprovalAlways(AKeys);
 end;
 
 { R-B42：远端全清后的本地镜像（清 always、留精确键）。 }

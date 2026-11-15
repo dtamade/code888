@@ -13,6 +13,7 @@ uses
   nextpas.core.base,
   nextpas.core.time,
   nextpas.core.thread.intf,
+  nextpas.core.sync,
   code888.protocol,
   code888.session,
   code888.provider,
@@ -43,6 +44,10 @@ type
     FRetry: TRuntimeRetry;
     FRequest: TRequestRunner;
     FApproval: TApprovalStore;
+    { R-B43：审批表互斥（turn 线程 ApprovalPutAlways/ApprovalHas 与 TUI 侧
+      Get/Set/Mirror 并发；此前无锁，理论上可撕裂 Entry 数组。所有读写
+      一律经本锁，公开面已持锁，调用方不得再套锁） }
+    FMuApproval: INativeMutex;
     FConfirm: TConfirmCallback;
     FObserver: TOpsStreamCallback;
     FRestart: TRuntimeRestartCallback;
@@ -71,6 +76,9 @@ type
     { F-F：always 前缀键沉淀直写（Always=True 前缀键；满表 False fail-closed）。 }
     function ApprovalPutAlways(const AKey: string;
       AApproved: Boolean): Boolean;
+    { R-B43：原子镜像（读-改-写在同一把锁内；TUI 远端驾驶舱用）。
+      避免 GetApproval → 改 → SetApproval 三段的写回覆盖并发 turn 写入。 }
+    procedure ApprovalMirrorAlways(const AKeys: array of string);
     procedure SetConfirm(ACallback: TConfirmCallback);
     procedure SetObserver(ACallback: TOpsStreamCallback);
     procedure SetRestart(ACallback: TRuntimeRestartCallback);
@@ -229,6 +237,7 @@ begin
   FRequest := ARequest;
   FCompactionPrompt := ACompactionPrompt;
   FApproval := EmptyApprovalStore;
+  FMuApproval := Mutex;
   FContextPrompt := TContextPromptCache.Create;
   FContextSettings := DefaultContextPromptSettings;
 end;
@@ -306,31 +315,66 @@ end;
 
 procedure TOpsShared.SetApproval(const AStore: TApprovalStore);
 begin
-  FApproval := AStore;
+  FMuApproval.Acquire;
+  try
+    FApproval := AStore;
+  finally
+    FMuApproval.Release;
+  end;
 end;
 
 function TOpsShared.GetApproval: TApprovalStore;
 begin
-  Result := FApproval;
+  FMuApproval.Acquire;
+  try
+    Result := FApproval;
+  finally
+    FMuApproval.Release;
+  end;
 end;
 
 function TOpsShared.ApprovalHas(const AKey: string;
   out AApproved: Boolean): Boolean;
 begin
   AApproved := False;
-  Result := ApprovalStoreHas(FApproval, AKey, AApproved);
+  FMuApproval.Acquire;
+  try
+    Result := ApprovalStoreHas(FApproval, AKey, AApproved);
+  finally
+    FMuApproval.Release;
+  end;
 end;
 
 procedure TOpsShared.ApprovalPut(const AKey: string; AApproved: Boolean);
 begin
-  ApprovalStorePut(FApproval, AKey, AApproved);
+  FMuApproval.Acquire;
+  try
+    ApprovalStorePut(FApproval, AKey, AApproved);
+  finally
+    FMuApproval.Release;
+  end;
+end;
+
+procedure TOpsShared.ApprovalMirrorAlways(const AKeys: array of string);
+begin
+  FMuApproval.Acquire;
+  try
+    ApprovalStoreMirrorAlways(FApproval, AKeys);
+  finally
+    FMuApproval.Release;
+  end;
 end;
 
 { F-F：always 前缀键沉淀直写（调用方 fail-closed，见 ApprovalStorePutAlways）。 }
 function TOpsShared.ApprovalPutAlways(const AKey: string;
   AApproved: Boolean): Boolean;
 begin
-  Result := ApprovalStorePutAlways(FApproval, AKey, AApproved);
+  FMuApproval.Acquire;
+  try
+    Result := ApprovalStorePutAlways(FApproval, AKey, AApproved);
+  finally
+    FMuApproval.Release;
+  end;
 end;
 
 procedure TOpsShared.SetConfirm(ACallback: TConfirmCallback);

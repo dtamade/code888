@@ -720,6 +720,7 @@ code888.runtime.ops	code888.tools.mcp.runtime	baseline	-
 code888.runtime.ops	code888.tools.mcp.store	baseline	-
 code888.runtime.ops	nextpas.core.base	baseline	-
 code888.runtime.ops	nextpas.core.fs	baseline	-
+code888.runtime.ops	nextpas.core.sync	baseline	-
 code888.runtime.ops	nextpas.core.thread.intf	baseline	-
 code888.runtime.ops	nextpas.core.time	baseline	-
 code888.runtime.pool	code888.protocol	baseline	-

@@ -69,7 +69,8 @@ uses
   code888.tui.app.status,
   code888.version,
   code888.hooks.executor,
-  code888.runtime.turn;
+  code888.runtime.turn,
+  code888.runtime.ops;
 
 var
   T: TTestSuite;
@@ -7609,6 +7610,129 @@ begin
   end;
 end;
 
+{ R-B43：审批表并发安全。turn 线程持续 ApprovalPutAlways，UI 侧反复
+  原子镜像；断言：不丢并发写入、镜像后表结构可读（无撕裂）、
+  精确键始终保留。修前 Get→改→Set 三段跨锁会覆盖并发写入。 }
+type
+  TRB43Ctx = record
+    Ops: code888.runtime.ops.TOpsShared;
+    Stop: IEvent;
+    Done: IEvent;
+    Written: Integer;
+    Failed: Integer;
+  end;
+  PRB43Ctx = ^TRB43Ctx;
+
+procedure RB43Writer(AData: Pointer);
+var
+  C: PRB43Ctx;
+  I: Integer;
+begin
+  C := PRB43Ctx(AData);
+  I := 0;
+  while not C^.Stop.WaitTimeout(0) and (I < 3000) do
+  begin
+    if C^.Ops.ApprovalPutAlways('exec:gen' + IntToStr(I), True) then
+      Inc(C^.Written)
+    else
+      Inc(C^.Failed);
+    Inc(I);
+  end;
+  C^.Done.SetEvent;
+end;
+
+procedure TestRB43ApprovalConcurrency;
+var
+  Ops: code888.runtime.ops.TOpsShared;
+  Ctx: TRB43Ctx;
+  Pool: IThreadPool;
+  LStore: TApprovalStore;
+  LKeys: TApprovalKeyArray;
+  LSurvived: Boolean;
+  LFound: Boolean;
+  LMirrorN: Integer;
+  I, J: Integer;
+begin
+  { 锁在 TOpsShared（审批表的唯一持有者）——直造该类，不经 assembly，
+    避免把 runtime 装配依赖引入本门测。 }
+  Ops := code888.runtime.ops.TOpsShared.Create(nil, nil, nil, nil, nil, '');
+  Pool := nil;
+  try
+    { 预置精确键也必须走原子路径：Get→改→Set 在锁外会覆盖并发写入
+      （这正是本刀要消除的模式，测试自己不能再用）。 }
+    Ops.ApprovalPut('exact:keep', True);
+
+    Ctx.Ops := Ops;
+    Ctx.Stop := Event(False);
+    Ctx.Done := Event(False);
+    Ctx.Written := 0;
+    Ctx.Failed := 0;
+    Pool := ThreadPool(1);
+    Pool.SubmitDirect(@Ctx, @RB43Writer);
+
+    for I := 1 to 800 do
+    begin
+      Ops.ApprovalMirrorAlways(['exec:mirror' + IntToStr(I)]);
+      { 读取走锁内快照（值拷贝）。注意 writer 是并发的：mirror 之后它可能
+        立刻再写一个键，此时看到 2 个是正确行为——本断言只钉「镜像键可见
+        且表未被撕裂（长度只可能 1 或 2）」，不钉「恰好 1」。 }
+      LStore := Ops.GetApproval;
+      LKeys := ApprovalStoreAlwaysKeys(LStore);
+      CheckTrue((Length(LKeys) = 1) or (Length(LKeys) = 2),
+        'mirror leaves a coherent table at ' + IntToStr(I) + ', n=' +
+        IntToStr(Length(LKeys)));
+      LFound := False;
+      { 撕裂检测：镜像键最多只应有一个 `exec:mirror*`（旧镜像键必须已被
+        整体替换）。并发 writer 只写 `exec:gen*`，不会污染这一族。若读到
+        两个以上 mirror 键，说明读到了半更新的数组——无锁时的典型撕裂。 }
+      LMirrorN := 0;
+      for J := 0 to High(LKeys) do
+      begin
+        if LKeys[J] = 'exec:mirror' + IntToStr(I) then
+          LFound := True;
+        if System.Copy(LKeys[J], 1, 11) = 'exec:mirror' then
+          Inc(LMirrorN);
+      end;
+      CheckTrue(LFound, 'mirror key visible at ' + IntToStr(I));
+      CheckEqual(1, LMirrorN, 'exactly one mirror key at ' + IntToStr(I));
+    end;
+
+    { 等待 writer 真正跑完（Sleep 是兜底；先等它至少写进一批）。 }
+    for I := 1 to 200 do
+    begin
+      if Ctx.Written > 0 then
+        Break;
+      Sleep(10);
+    end;
+    Ctx.Stop.SetEvent;
+    { 必须等 worker 真退出再 Free Ops：仅丢 Pool 引用不保证线程结束，
+      teardown 与写入竞态会 AV（本条最初就是这么红的）。 }
+    CheckTrue(Ctx.Done.WaitTimeout(60 * Int64(1000000000)),
+      'writer thread finished');
+    Pool.ShutdownTimeout(60 * Int64(1000000000));
+    Pool := nil;
+
+    Ops.ApprovalMirrorAlways(['exec:final']);
+    LStore := Ops.GetApproval;
+    LKeys := ApprovalStoreAlwaysKeys(LStore);
+    CheckEqual(1, Length(LKeys), 'final always set is last mirror');
+    CheckEqual('exec:final', LKeys[0], 'final mirror key');
+    CheckTrue(Ops.ApprovalHas('exact:keep', LSurvived),
+      'exact key survived mirroring');
+    CheckTrue(LSurvived, 'exact key approved');
+    CheckTrue(Ctx.Written > 0, 'writer made progress, n=' +
+      IntToStr(Ctx.Written));
+  finally
+    { 先排空池再 Free：worker 还持有 Ops 指针时 Free 会 AV。 }
+    if Pool <> nil then
+    begin
+      Pool.ShutdownTimeout(60 * Int64(1000000000));
+      Pool := nil;
+    end;
+    Ops.Free;
+  end;
+end;
+
 { R-B36：非 Exec 的 always 也要真正沉淀——ReadFile 同路径第二轮免问。 }
 procedure TestRuntimeNonExecAlwaysSettles;
 var
@@ -14671,6 +14795,7 @@ begin
   T.Test('runtime tool confirm cached (S10)', @TestRuntimeToolConfirmCached);
   T.Test('runtime tool confirm always settles (S10/F-F)', @TestRuntimeToolConfirmAlwaysSettles);
   T.Test('runtime always does not cover high risk (R-B34)', @TestRuntimeAlwaysDoesNotCoverHighRisk);
+  T.Test('approval concurrency (R-B43)', @TestRB43ApprovalConcurrency);
   T.Test('runtime once confirm not cached (R-B35)', @TestRuntimeOnceConfirmNotCached);
   T.Test('runtime non-exec always settles (R-B36)', @TestRuntimeNonExecAlwaysSettles);
   T.Test('runtime non-exec always scoped by path (R-B36)', @TestRuntimeNonExecAlwaysScopedByPath);

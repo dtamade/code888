@@ -178,6 +178,12 @@ type
     function FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
     procedure SetApproval(const AStore: TApprovalStore);
     function GetApproval: TApprovalStore;
+    { R-B43：原子镜像（读-改-写同锁；TUI 远端驾驶舱用）。 }
+    procedure MirrorApprovalAlways(const AKeys: array of string);
+    function ApprovalPutAlways(const AKey: string;
+      AApproved: Boolean): Boolean;
+    function ApprovalHas(const AKey: string;
+      out AApproved: Boolean): Boolean;
     procedure SetConfirm(ACallback: TConfirmCallback);
     function QueueCount: Integer;
     function AdmitText(ASession: TSession; const AUserText, ANowTs: string): string;
@@ -836,6 +842,31 @@ procedure TRuntimeCluster.SetApproval(const AStore: TApprovalStore);
 begin
   if FCShared <> nil then
     FCShared.SetApproval(AStore);
+end;
+
+procedure TRuntimeCluster.MirrorApprovalAlways(const AKeys: array of string);
+begin
+  if FCShared <> nil then
+    FCShared.ApprovalMirrorAlways(AKeys);
+end;
+
+function TRuntimeCluster.ApprovalPutAlways(const AKey: string;
+  AApproved: Boolean): Boolean;
+begin
+  if FCShared <> nil then
+    Result := FCShared.ApprovalPutAlways(AKey, AApproved)
+  else
+    Result := False;
+end;
+
+function TRuntimeCluster.ApprovalHas(const AKey: string;
+  out AApproved: Boolean): Boolean;
+begin
+  AApproved := False;
+  if FCShared <> nil then
+    Result := FCShared.ApprovalHas(AKey, AApproved)
+  else
+    Result := False;
 end;
 
 function TRuntimeCluster.GetApproval: TApprovalStore;

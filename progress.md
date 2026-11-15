@@ -16789,3 +16789,13 @@
 - **关键教训（恒真断言）**：第一版把镜像循环写在 `TRuntimeBridge.MirrorPermissions`、测试在 `test_protocol` 又抄一遍同样循环做断言；负向验证（删 bridge 循环）测试仍绿——测的是测试自己那份拷贝。下沉 `protocol.types.ApprovalStoreMirrorAlways` 单源后，bridge 与门测共用同一实现，删生产写入循环即红 `two always after mirror: expected 2, actual 0`，还原绿。这是 AGENTS「存在性断言必查污染」的变体。
 - 门测：`test_protocol` **83/0**（新增 `approval store mirror semantics`，调生产单源）、`test_loop` **138/0**（新增 `permissions mirror to local table`）、`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_phase1` 240/0；`check-modules`/`docs-check` PASS、GEN **3946**。
 - 观察项：TCP 臂 `urDaemon` 分支与 UDS 同形但未做端到端真机录屏（需 `server daemon --addr/--port` + TUI 双起）；镜像保留精确键（当前生产无写入点，为外部预置表语义完整）；`TOpsShared` 审批表与 turn 的并发窗口仍未加锁（R-B43 候选）。文档：`PLAN-realuse-round34.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3944→**3946**。`v0.1.0` tag 不动。
+
+## R-B43 — 长期机制第 35 轮：审批表并发加固（2026-11-16）
+
+- 来源：R-B37/R-B41/R-B42 让「TUI 侧读改写审批表」成为常态（远端镜像），turn 线程同时 `ApprovalPutAlways`——两条路径都在动 `FApproval.Entries` 动态数组，此前无锁（R-B42 §观察项 已登记）。
+- 实现：`TOpsShared` 加 `FMuApproval`（`nextpas.core.sync`），Set/Get/Has/Put/PutAlways/MirrorAlways 六面全部持锁；新增原子 `ApprovalMirrorAlways`（读-改-写在同锁内），替换 bridge 原先 `Get→改→Set` 的跨锁三段（会覆盖并发 turn 写入）；装配面透传 `MirrorApprovalAlways/ApprovalPutAlways/ApprovalHas`。
+- 门测设计：`test_phase1` 新增 `approval concurrency`——直造 `TOpsShared`（锁的唯一持有者），worker 持续 `ApprovalPutAlways` 最多 3000 次，主线程 800 次 `ApprovalMirrorAlways`，每次镜像后读快照断言：表连贯（1..2 键）、当前镜像键可见、**`exec:mirror*` 族恰好 1 个**（撕裂检测）。
+- 负向验证三轮迭代：v1（bridge 写循环、测试抄一遍）→ 去锁仍绿，恒真断言无效；v2（下沉协议层、断言恰好 1 键）→ 正负都偶红，断言与并发语义冲突；v3（撕裂检测 + 800×3000）→ 正向 3/3 绿、去锁 **4/4 红**（3 次 `exactly one mirror key` 失败 + 1 次 AV）。
+- 顺带修测试自身三缺陷：`SubmitDirect(@Ctx)` 传栈地址导致 teardown 后 worker 访问已释放内存（改堆 + `Done` 事件 + `ShutdownTimeout`）；`Pool := nil` 不保证线程结束；预置精确键用 `Get→改→Set`（正是要消除的模式，改 `ApprovalPut`）。
+- 门测：`test_phase1` **241/0**、`test_protocol` 83/0、`test_permission` 130/0、`test_tools` 395/0、`test_tui_session` 254/0、`test_agent` 151/0、`test_layout` 15/0、`test_loop` 138/0；`check-modules` PASS（regen 新增 `nextpas.core.sync` 边）、`docs-check` PASS、GEN **3947**。
+- 观察项：`GetApproval` 是值拷贝，锁外改再 Set 会丢并发写（API 陷阱，已在注释写明；后续可考虑 deprecated，只留原子面）；锁粒度整表（频率极低，不值得细分）；`ApprovalStoreMirrorAlways` 满表 fail-closed 丢多余键、未回滚已写入项。文档：`PLAN-realuse-round35.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3946→**3947**。`v0.1.0` tag 不动。
