@@ -469,8 +469,16 @@ function TuiJobsRowsNote(const ARows: array of TUiJobRow): string;
 function TuiBreakpointListNoteOf(const AResultJson: string;
   out ANote: string): Boolean;
 
-{ R-B37：always 驾驶舱行文单源（本会话表；序号从 1 起便于 `/permissions
-  clear <n>`）。空表给明确空态；危险/精确键不进列表（只列 Always=True）。 }
+{ R-B40：单条 always 键的人类可读形态（纯函数）。
+  - `exec:<prefix>`        → `Exec · <prefix>`
+  - `always:<tool>:<x>`    → `<Tool> · <x>`（x = 路径/host/工具名）
+  - 其他（未来键形）        → 原样
+  工具名按已知表做展示名映射（writefile → WriteFile），未知保持原样。
+  空键 → ''。 }
+function TuiPermissionEntryText(const AKey: string): string;
+{ R-B37/R-B40：always 驾驶舱行文单源（本会话表；序号从 1 起便于
+  `/permissions clear <n>`）。每条 = `[n] <人类可读条目>`；空表给明确
+  空态；只列 Always=True（精确键不属 always 域）。 }
 function TuiPermissionsNote(const AKeys: array of string): string;
 { 解析 `/permissions` 子式：''/'list' → (plList,0)；'clear all' → (plClear,0)；
   'clear <n>' → (plClear,n)；其余 False（调用方回用法行）。 }
@@ -576,6 +584,42 @@ end;
 
 { P2-14 jobs 在表行渲染单源实现（见上注；唯一 `id state beat`
   逗点拼接文本环）。 }
+function TuiPermissionEntryText(const AKey: string): string;
+var
+  L: string;
+  LP: Integer;
+  LTool, LScope: string;
+
+  function ToolDisplay(const AName: string): string;
+  begin
+    if AName = 'writefile' then Exit('WriteFile');
+    if AName = 'readfile' then Exit('ReadFile');
+    if AName = 'listdir' then Exit('ListDir');
+    if AName = 'applypatch' then Exit('ApplyPatch');
+    if AName = 'grep' then Exit('Grep');
+    if AName = 'glob' then Exit('Glob');
+    if AName = 'fetchurl' then Exit('FetchUrl');
+    Result := AName;
+  end;
+
+begin
+  Result := AKey;
+  L := AKey;
+  if L = '' then
+    Exit('');
+  if System.Copy(L, 1, 5) = 'exec:' then
+    Exit('Exec · ' + System.Copy(L, 6, MaxInt));
+  if System.Copy(L, 1, 7) <> 'always:' then
+    Exit;
+  L := System.Copy(L, 8, MaxInt);
+  LP := Pos(':', L);
+  if LP = 0 then
+    Exit;
+  LTool := System.Copy(L, 1, LP - 1);
+  LScope := System.Copy(L, LP + 1, MaxInt);
+  Result := ToolDisplay(LTool) + ' · ' + LScope;
+end;
+
 function TuiPermissionsNote(const AKeys: array of string): string;
 var
   I: Integer;
@@ -587,7 +631,8 @@ begin
   begin
     if I > 0 then
       Result := Result + ' · ';
-    Result := Result + '[' + IntToStr(I + 1) + '] ' + AKeys[I];
+    Result := Result + '[' + IntToStr(I + 1) + '] ' +
+      TuiPermissionEntryText(AKeys[I]);
   end;
   Result := Result + ' | /permissions clear <n|all>';
 end;

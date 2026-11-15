@@ -11622,10 +11622,27 @@ begin
     code888.tui.port.TuiPermissionsNote([]), 'empty note');
   Keys[0] := 'exec:git';
   Keys[1] := 'always:writefile:a.txt';
-  CheckTrue(Pos('[1] exec:git', code888.tui.port.TuiPermissionsNote(Keys)) > 0,
-    'numbered row 1');
-  CheckTrue(Pos('[2] always:writefile:a.txt',
+  { R-B40：列表用人类可读条目，不吐原始键。 }
+  CheckEqual('Exec · git', code888.tui.port.TuiPermissionEntryText('exec:git'),
+    'exec entry');
+  CheckEqual('WriteFile · a.txt',
+    code888.tui.port.TuiPermissionEntryText('always:writefile:a.txt'),
+    'always entry');
+  CheckEqual('FetchUrl · example.com',
+    code888.tui.port.TuiPermissionEntryText('always:fetchurl:example.com'),
+    'net entry');
+  CheckEqual('mcp__demo · mcp__demo',
+    code888.tui.port.TuiPermissionEntryText('always:mcp__demo:mcp__demo'),
+    'unknown tool kept');
+  CheckEqual('', code888.tui.port.TuiPermissionEntryText(''), 'empty key');
+  CheckEqual('weird', code888.tui.port.TuiPermissionEntryText('weird'),
+    'unknown shape kept');
+  CheckTrue(Pos('[1] Exec · git',
+    code888.tui.port.TuiPermissionsNote(Keys)) > 0, 'numbered row 1');
+  CheckTrue(Pos('[2] WriteFile · a.txt',
     code888.tui.port.TuiPermissionsNote(Keys)) > 0, 'numbered row 2');
+  CheckTrue(Pos('exec:git', code888.tui.port.TuiPermissionsNote(Keys)) = 0,
+    'raw key not leaked');
   CheckTrue(Pos('/permissions clear', code888.tui.port.TuiPermissionsNote(Keys)) > 0,
     'note advertises clear');
 

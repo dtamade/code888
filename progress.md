@@ -16765,3 +16765,11 @@
 - 真 tmux（120×40，隔离 HOME/workspace，mock）：规则 `confirm WriteFile "<WS>/out.txt"` + 调用 `{"path":"./out.txt"}` → 首轮弹 `确认 · WriteFile` 三按钮（修前不弹）、`a` 后 scope 显示 `本会话 · out.txt`、次轮免问、`/permissions` 单条 `[1] always:writefile:out.txt`。
 - `permission.rules` 改 env 关闭（与 `permission.profile` 同族）。
 - 观察项：归一为纯词法（符号链接/大小写不敏感文件系统上不同拼写仍可能同文件，需 IO realpath 另刀）；根前缀裁剪只处理「根+/」精确前缀；规则表原文不变（`ExportPermRules` 仍显示用户写法），归一只在匹配时派生。文档：`PLAN-realuse-round31.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3942→**3943**。提交 `cbcee15d`（core 漂移适配另见 `7f06cffd`）。`v0.1.0` tag 不动。
+
+## R-B40 — 长期机制第 32 轮：`/permissions` 人类可读条目（2026-11-15）
+
+- 来源：R-B37 驾驶舱直接吐内部键（`[1] always:writefile:a.txt`、`[1] exec:git`），用户看不出批准了什么；删除回执同样吐原始键。
+- 修法：新增纯函数 `tui.port.TuiPermissionEntryText`——`exec:<prefix>`→`Exec · <prefix>`、`always:<tool>:<scope>`→`<Tool> · <scope>`（已知工具名映射 writefile/readfile/listdir/applypatch/grep/glob/fetchurl，未知与未来键形原样，空键 `''`）；`TuiPermissionsNote` 与 `runtimeport.PermissionsClear` 回执同源。键零改动（`ApprovalStoreHas` 仍精确比原键），只改展示层。
+- 门测：`test_tui_session` **254/0**（`RB37 permissions console` 加强为 5 条映射断言 + 「列表不含 `exec:git` 原文」负向断言）；`check-modules`/`docs-check`/`gen-test-count` PASS（无新 T.Test，GEN 保持 **3943**）。
+- 真 tmux（120×40，隔离 HOME/workspace，mock）：Exec always 后 `/permissions` → `[1] Exec · git | /permissions clear <n|all>`；`clear 1` → `permissions: removed Exec · git`（修前分别显示原始键）。
+- 观察项：展示名是显式白名单，新增路径工具需同步加一行（未知 fail-soft 显示原名）；未做按工具分组（当前规模平铺足够）；`exec:` prefix 本身已人读无需翻译。文档：`PLAN-realuse-round32.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。

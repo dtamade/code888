@@ -3410,7 +3410,9 @@ begin
     if ApprovalStoreDelete(LStore, LKey) then
     begin
       FRuntime.Assembly.SetApprovalStore(LStore);
-      ANote := 'permissions: removed ' + LKey;
+      { R-B40：回执用人类可读条目（与列表同源），不吐原始键。 }
+      ANote := 'permissions: removed ' +
+        code888.tui.port.TuiPermissionEntryText(LKey);
       Result := True;
     end
     else
