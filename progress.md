@@ -16837,4 +16837,4 @@
 - 实现：放弃「先算需要多少槽」的预扫描（真去重 O(n²)），改**写临时副本 + 按实际结果判定**：搬非 always 条目时逐条判上限、写键时靠 `PutAlways` 返回值判满，任何失败 `Exit(False)` 丢弃副本（`Store` 一字未动 = 全回滚）；只有全部成功才 `Store := LKeep`。预检消失，预检与执行同规则。
 - 门测：`test_protocol` **86/0**——原有 4097 拒 / 4096 收两腿保持；新增「4096 个 `exec:dup` → 成功，always 只 1 条，精确键存活」；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules`/`docs-check` PASS、GEN 保持 **3950**（只加断言未加 T.Test）。
 - 负向验证：把实现改回「按元素数预算」（R-B45 旧行为）→ 干净红 `duplicates collapse into one slot`；还原绿。
-- 观察项：副本方案在极端输入（4096 个互异键）下内存峰值约 2×，当前上限无影响；若将来提高上限应改排序去重。文档：`PLAN-realuse-round40.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。
+- 观察项：副本方案在极端输入（4096 个互异键）下内存峰值约 2×，当前上限无影响；若将来提高上限应改排序去重。文档：`PLAN-realuse-round40.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `8f384fb4`。`v0.1.0` tag 不动。
