@@ -89,6 +89,8 @@ type
     function ApprovalMirrorAlways(const AKeys: array of string): Boolean;
     { R-B44：原子按序号删（0=全清），返回删除条数（原子；不再 Get→改→Set）。 }
     function ApprovalClearAlwaysAt(AIndex: Integer): Integer;
+    function ApprovalClearAlwaysAtEx(AIndex: Integer;
+      out AOk: Boolean): Integer;
     procedure SetConfirm(ACallback: TConfirmCallback);
     procedure SetObserver(ACallback: TOpsStreamCallback);
     procedure SetRestart(ACallback: TRuntimeRestartCallback);
@@ -391,6 +393,17 @@ begin
   FMuApproval.Acquire;
   try
     Result := ApprovalStoreClearAlwaysAt(FApproval, AIndex);
+  finally
+    FMuApproval.Release;
+  end;
+end;
+
+function TOpsShared.ApprovalClearAlwaysAtEx(AIndex: Integer;
+  out AOk: Boolean): Integer;
+begin
+  FMuApproval.Acquire;
+  try
+    Result := ApprovalStoreClearAlwaysAtEx(FApproval, AIndex, AOk);
   finally
     FMuApproval.Release;
   end;

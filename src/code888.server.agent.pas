@@ -2979,7 +2979,7 @@ function TAgentServer.HandlePermissionAlwaysClear(const AMsg: TJsonRpcMessage;
 var
   LIdxV: TJsonValue;
   LIdx, LRemoved: Integer;
-  LKeys: TApprovalKeyArray;
+  LOk: Boolean;
   LRt: TRuntime;
   B: IJsonBuilder;
 begin
@@ -3013,15 +3013,13 @@ begin
   LRemoved := 0;
   if LRt <> nil then
   begin
-    { R-B44：越界先判（原子删除对越界返回 0，无法区分「越界」与
-      「空表」；用原子键集做一次只读校验，再调原子删除）。 }
-    LKeys := LRt.Assembly.ApprovalAlwaysKeys;
-    if (LIdx > System.Length(LKeys)) then
+    { R-B46：Ex 版直接判别越界（不再靠只读预检猜，消除两段之间的窗口）。 }
+    LRemoved := LRt.Assembly.ClearApprovalAlwaysAtEx(LIdx, LOk);
+    if not LOk then
     begin
       RespondError(AMsg, -32602, 'no such grant', AResponse, AHasResponse);
       Exit;
     end;
-    LRemoved := LRt.Assembly.ClearApprovalAlwaysAt(LIdx);
   end;
   B := JsonBuilder(32);
   B.BeginObject;

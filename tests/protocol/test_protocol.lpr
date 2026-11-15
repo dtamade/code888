@@ -1679,6 +1679,35 @@ begin
   CheckEqual(0, ApprovalStoreClearAlwaysAt(Store, 0), 'clear all idempotent');
 end;
 
+{ R-B46：Ex 版必须能区分「越界」与「删了 0 条」。 }
+procedure TestApprovalStoreClearAlwaysAtEx;
+var
+  Store: TApprovalStore;
+  Ok: Boolean;
+begin
+  Store := EmptyApprovalStore;
+  { 空表 + clear all：成功且 0 条（幂等语义）。 }
+  CheckEqual(0, ApprovalStoreClearAlwaysAtEx(Store, 0, Ok), 'empty clear all');
+  CheckTrue(Ok, 'clear all on empty is ok');
+  { 空表 + 指定序号：越界，不成功。 }
+  CheckEqual(0, ApprovalStoreClearAlwaysAtEx(Store, 1, Ok), 'empty idx 1');
+  CheckFalse(Ok, 'empty idx 1 is out of range');
+  { 负数：非法。 }
+  CheckEqual(0, ApprovalStoreClearAlwaysAtEx(Store, -3, Ok), 'negative');
+  CheckFalse(Ok, 'negative is not ok');
+
+  CheckTrue(ApprovalStorePutAlways(Store, 'exec:a', True), 'seed');
+  CheckEqual(1, ApprovalStoreClearAlwaysAtEx(Store, 1, Ok), 'delete 1');
+  CheckTrue(Ok, 'delete 1 ok');
+  { 已空：再删 1 越界。 }
+  CheckEqual(0, ApprovalStoreClearAlwaysAtEx(Store, 1, Ok), 'after delete');
+  CheckFalse(Ok, 'after delete idx 1 out of range');
+  { 全清在非空表也 ok。 }
+  CheckTrue(ApprovalStorePutAlways(Store, 'exec:b', True), 'seed2');
+  CheckEqual(1, ApprovalStoreClearAlwaysAtEx(Store, 0, Ok), 'clear all 1');
+  CheckTrue(Ok, 'clear all non-empty ok');
+end;
+
 { R-B45：镜像满表必须全回滚（此前是写到满就静默丢余下键，得到半镜像）。 }
 procedure TestApprovalStoreMirrorRollback;
 var
@@ -2232,6 +2261,7 @@ begin
   T.Test('approval store mirror semantics (R-B42)', @TestApprovalStoreMirrorSemantics);
   T.Test('approval store clear-at (R-B44)', @TestApprovalStoreClearAlwaysAt);
   T.Test('approval store mirror rollback (R-B45)', @TestApprovalStoreMirrorRollback);
+  T.Test('approval store clear-at ex (R-B46)', @TestApprovalStoreClearAlwaysAtEx);
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);
   T.Test('K68 fold stamps think duration', @TestFoldStampsThinkDuration);

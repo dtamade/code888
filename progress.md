@@ -16815,3 +16815,11 @@
 - 门测：`test_protocol` **85/0**（新增 `approval store mirror rollback`：4097 键 → False 且 store 完全不变、原始 always 与精确键都在；4096 键 → True 且 4095 个 always 全镜像、精确键存活）；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN **3949**。
 - 负向验证：删掉 `if LNeed > 4096 then Exit` → `oversize rejected` 红；还原绿。
 - 观察项：预检是保守上界（不去重），键集含大量重复会误拒——当前调用方传 `ApprovalStoreAlwaysKeys` 输出（天然去重），不构成实际问题；阈值 4096 与 `ApprovalStorePut/PutAlways` 同源未引入新常量；极端「远端张数 ≫ 本地容量」时用户只能看到错误提示，属容量设计问题登记不做。文档：`PLAN-realuse-round37.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3948→**3949**。提交 `1b0d9277`。`v0.1.0` tag 不动。
+
+## R-B46 — 长期机制第 38 轮：`clear <n>` 回执可判别（2026-11-16）
+
+- 来源：R-B44 的 `ApprovalStoreClearAlwaysAt` 越界返回 0，与「空表 clear all 返回 0」不可区分；当时用 server 侧「只读预检 + 删除」两段式缓解，两段之间仍有窗口，bridge 侧更是拿键表猜。
+- 实现：新增 `ApprovalStoreClearAlwaysAtEx(Store, AIndex, out AOk): Integer`——`AIndex=0` → 删条数 + True（幂等）；命中 → 1 + True；越界/负数 → 0 + **False**。旧 `ClearAlwaysAt` 保留薄包装（丢 AOk），旧调用零改。消费点改 Ex：`TRuntimeBridge.PermissionsClear` 越界精确回 `no grant #n`；`TAgentServer.HandlePermissionAlwaysClear` `not LOk` → `-32602 no such grant`，删掉只读预检（窗口归零）。
+- 门测：`test_protocol` **86/0**（新增 `approval store clear-at ex` 六态）；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN **3950**。
+- 负向验证两次：先删越界 guard（AV，算红但不够干净），后改「越界时 AOk := True」（谎报成功）→ 干净红 `empty idx 1 is out of range`；还原绿。
+- 观察项：并发窗口里 `LKey` 可能取不到，此时单删成功回执退化为不含键名版本（可接受降级，不会误报失败）；彻底消除可让 Ex 同时 out 被删键名（下一自然升级点）。文档：`PLAN-realuse-round38.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3949→**3950**。`v0.1.0` tag 不动。

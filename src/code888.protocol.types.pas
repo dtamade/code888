@@ -349,6 +349,11 @@ function ApprovalStoreMirrorAlways(var Store: TApprovalStore;
   原子面单源：调用方不得再按「读键表 → 删 → 写回」三步做。 }
 function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
   AIndex: Integer): Integer;
+{ R-B46：可判别版本——AOk=False 表示「索引越界/非法」（与「删了 0 条」
+  区分开；返回的删除条数在 AOk=True 时可用）。server/UI 需要给用户
+  准确回执「没有第 n 条」而不是含糊的「没删掉」。 }
+function ApprovalStoreClearAlwaysAtEx(var Store: TApprovalStore;
+  AIndex: Integer; out AOk: Boolean): Integer;
 function EmptyApprovalStore: TApprovalStore;
 
 { S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
@@ -640,21 +645,38 @@ begin
     end;
 end;
 
-function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
-  AIndex: Integer): Integer;
+function ApprovalStoreClearAlwaysAtEx(var Store: TApprovalStore;
+  AIndex: Integer; out AOk: Boolean): Integer;
 var
   LKeys: TApprovalKeyArray;
 begin
   Result := 0;
+  AOk := False;
   if AIndex = 0 then
-    Exit(ApprovalStoreClearAlways(Store));
+  begin
+    { 全清：空表也算成功（0 条），语义与 clear all 的幂等性一致。 }
+    Result := ApprovalStoreClearAlways(Store);
+    AOk := True;
+    Exit;
+  end;
   if AIndex < 1 then
     Exit;
   LKeys := ApprovalStoreAlwaysKeys(Store);
   if AIndex > System.Length(LKeys) then
     Exit;
   if ApprovalStoreDelete(Store, LKeys[AIndex - 1]) then
+  begin
     Result := 1;
+    AOk := True;
+  end;
+end;
+
+function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
+  AIndex: Integer): Integer;
+var
+  LOk: Boolean;
+begin
+  Result := ApprovalStoreClearAlwaysAtEx(Store, AIndex, LOk);
 end;
 
 function ApprovalStoreMirrorAlways(var Store: TApprovalStore;

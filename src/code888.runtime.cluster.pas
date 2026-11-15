@@ -182,6 +182,8 @@ type
     { R-B43：原子镜像（读-改-写同锁；TUI 远端驾驶舱用）。 }
     function MirrorApprovalAlways(const AKeys: array of string): Boolean;
     function ApprovalClearAlwaysAt(AIndex: Integer): Integer;
+    function ApprovalClearAlwaysAtEx(AIndex: Integer;
+      out AOk: Boolean): Integer;
     function ApprovalPutAlways(const AKey: string;
       AApproved: Boolean): Boolean;
     function ApprovalHas(const AKey: string;
@@ -867,6 +869,16 @@ function TRuntimeCluster.ApprovalClearAlwaysAt(AIndex: Integer): Integer;
 begin
   if FCShared <> nil then
     Result := FCShared.ApprovalClearAlwaysAt(AIndex)
+  else
+    Result := 0;
+end;
+
+function TRuntimeCluster.ApprovalClearAlwaysAtEx(AIndex: Integer;
+  out AOk: Boolean): Integer;
+begin
+  AOk := False;
+  if FCShared <> nil then
+    Result := FCShared.ApprovalClearAlwaysAtEx(AIndex, AOk)
   else
     Result := 0;
 end;

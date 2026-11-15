@@ -3376,7 +3376,7 @@ var
   LKeys: TApprovalKeyArray;
   LRemoved: Integer;
   LKey: string;
-  LStore: TApprovalStore;
+  LOk: Boolean;
 begin
   Result := False;
   if FRuntime = nil then
@@ -3385,21 +3385,22 @@ begin
     Exit;
   end;
   { R-B44：读键表（只为回执文案）与删除分离，删除走原子面——
-    此前 Get→改→Set 三步跨锁会覆盖并发 turn 的 ApprovalPutAlways。 }
+    此前 Get→改→Set 三步跨锁会覆盖并发 turn 的 ApprovalPutAlways。
+    R-B46：用 Ex 版拿「越界」与「删了 0 条」的判别位，回执不再含糊。 }
+  LKey := '';
   if AIndex <> 0 then
   begin
     LKeys := FRuntime.Assembly.ApprovalAlwaysKeys;
-    if (AIndex < 1) or (AIndex > System.Length(LKeys)) then
-    begin
-      ANote := 'permissions: no grant #' + IntToStr(AIndex);
-      Exit;
-    end;
-    LKey := LKeys[AIndex - 1];
-  end
-  else
-    LKey := '';
-  LRemoved := FRuntime.Assembly.ClearApprovalAlwaysAt(AIndex);
-  if LRemoved <= 0 then
+    if (AIndex >= 1) and (AIndex <= System.Length(LKeys)) then
+      LKey := LKeys[AIndex - 1];
+  end;
+  LRemoved := FRuntime.Assembly.ClearApprovalAlwaysAtEx(AIndex, LOk);
+  if not LOk then
+  begin
+    ANote := 'permissions: no grant #' + IntToStr(AIndex);
+    Exit;
+  end;
+  if (AIndex <> 0) and (LRemoved = 0) then
   begin
     ANote := 'permissions: no grant #' + IntToStr(AIndex);
     Exit;
