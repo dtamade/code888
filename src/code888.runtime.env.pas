@@ -125,8 +125,14 @@ type
   end;
 
 function ScanGitRepoConfigStatus(const ARoot: string): TGitConfigStatus;
+{ R-B50：AAcceptedProjectAllows = 用户显式接受过的项目层放宽规则
+  （Tool+Match 精确）。项目层 permission.rules 里 `deny`/`confirm` 无条件
+  生效（收紧永远安全），`allow` 只有出现在本清单里才生效——陌生仓库
+  不能静默放大权限，但团队约定的收紧规则照常落地。
+  缺省空数组 = 尚未接受任何放宽（首启/无项目层规则时行为不变）。 }
 function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
-  const ACfg: TConfig): TPermissionContext;
+  const ACfg: TConfig;
+  const AAcceptedProjectAllows: TPermRuleArray = nil): TPermissionContext;
 function PermissionProfileFromConfig(const ACfg: TConfig): TPermissionProfile;
 function CompareResumeExecContext(const ARecProfile, ARecMode, AReqProfile,
   AReqMode: string; out ARecText, AReqText, ANote: string): Boolean;
@@ -170,10 +176,13 @@ begin
 end;
 
 function BuildDefaultPermissionContext(const AProfile: TPermissionProfile;
-  const ACfg: TConfig): TPermissionContext;
+  const ACfg: TConfig; const AAcceptedProjectAllows: TPermRuleArray): TPermissionContext;
 var
   LExecCfg: TStringArray;
   LBadLine: Integer;
+  LMerged, LProject, LEff, LNeed: TPermRuleArray;
+  LProjectIdx: Integer;
+  LProjectPath: string;
 begin
   Result := DefaultPermissionContext;
   Result.Profile := AProfile;
@@ -192,9 +201,38 @@ begin
     { R-B38：静态 pattern 规则从配置注入。坏行 = 整份配置拒绝（不放宽
       到“忽略坏行继续执行”——用户写了规则却静默失效是真机痛点）。 }
     if not TryParsePermRuleLines(
-      ACfg.GetStrArray('permission.rules'), Result.Rules, LBadLine) then
+      ACfg.GetStrArray('permission.rules'), LMerged, LBadLine) then
       raise ECore.Create('permission.rules: invalid rule at line ' +
         IntToStr(LBadLine));
+    Result.Rules := LMerged;
+    { R-B50：项目层放宽须显式接受。项目层路径由 CLI 装配时登记
+      （config.SetProjectConfigLayer）；未登记 = 无项目层，分级跳过。 }
+    LProjectPath := ProjectConfigPath;
+    if LProjectPath <> '' then
+    begin
+      LProjectIdx := ACfg.LayerIndexOf(LProjectPath);
+      if LProjectIdx >= 0 then
+      begin
+        LProject := nil;
+        if not TryParsePermRuleLines(
+          ACfg.GetStrArrayAt(LProjectIdx, 'permission.rules'), LProject,
+          LBadLine) then
+          raise ECore.Create('permission.rules: invalid rule at line ' +
+            IntToStr(LBadLine));
+        if System.Length(LProject) > 0 then
+        begin
+          ClassifyProjectRules(LProject, AAcceptedProjectAllows, LEff, LNeed);
+          if System.Length(LNeed) > 0 then
+          begin
+            { 有未接受的放宽：合并结果里先去掉所有项目层规则，再把
+              收紧（+ 已接受放宽）拼回去——结果顺序为「非项目层规则」
+              再「项目层生效规则」，与分层优先级一致（项目层在后 = 覆盖）。 }
+            Result.Rules := StripProjectRules(LMerged, LProject);
+            Result.Rules := AppendRules(Result.Rules, LEff);
+          end;
+        end;
+      end;
+    end;
   end;
 end;
 

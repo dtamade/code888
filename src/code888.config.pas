@@ -174,6 +174,10 @@ type
     function LayerIndexOf(const APath: string): Integer;
     { D4 层键清单：指定层已加载键（越界/空层返空，不触发 IO）。 }
     function LayerKeys(AIndex: Integer): TStringArray;
+    { R-B50：指定层的数组键取值（越界/缺键返空，不触发 IO）。
+      用于「按层分级」——项目层的 permission.rules 要单独判收紧/放宽，
+      不能只看合并后的结果。 }
+    function GetStrArrayAt(AIndex: Integer; const AKey: string): TStringArray;
     property Path: string read TopLayer;
   end;
 
@@ -245,6 +249,8 @@ function SandboxWritableCountOk(ACount: Integer): Boolean;
 { D4 项目层键表校验：命中禁键逐条报 `<key>: denied in project layer`
   （空=通过）。调用方提供项目层键表（见 LayerKeys），用户层/显式层不调用。 }
 function ValidateProjectLayerKeys(const AKeys: TStringArray): TStringArray;
+
+
 
 { K5 close: 签名 requirements + version_overrides + 坏层跳过 +
   回滚下限 + deep_merge 语义。纯函数无 IO，fail-closed。
@@ -374,18 +380,23 @@ begin
   Result := False;
 end;
 
-{ D4 项目层禁键表（R-B38 后精确八键）：信任档位 permission.profile /
-  裁决规则 permission.rules / 隔离 tools.sandbox + tools.sandbox_writable /
-  路由身份 model.small_provider / 信任根 hooks.tool_gate +
-  hooks.trusted_sources / 凭据路径 provider.key_file（防恶意项目把密钥
-  路径指走）。permission.rules 可直接放宽裁决，低信任项目层不得改写
-  用户收窄。大小写不敏感精确匹配。 }
+{ D4 项目层禁键表（R-B50 后精确七键）：信任档位 permission.profile /
+  隔离 tools.sandbox + tools.sandbox_writable / 路由身份
+  model.small_provider / 信任根 hooks.tool_gate + hooks.trusted_sources /
+  凭据路径 provider.key_file（防恶意项目把密钥路径指走）。
+  大小写不敏感精确匹配。
+
+  R-B50：`permission.rules` 从本表**移出**。此前的「一律 exit 3」让
+  带团队约定的仓库直接不可用（队友 clone 后工具起不来），而
+  `deny`/`confirm` 这类收紧规则本身无害。放宽语义改由裁决层分级把关：
+  `workspace.permission.ClassifyProjectRules` 把项目层规则分成
+  「收紧（直接用）」与「放宽（须显式接受）」，见该单元。 }
 function ProjectLayerDeniedKey(const AKey: string): Boolean;
 var
   K: string;
 begin
   K := LowerCase(Trim(AKey));
-  Result := (K = 'permission.profile') or (K = 'permission.rules') or
+  Result := (K = 'permission.profile') or
     (K = 'tools.sandbox') or
     (K = 'tools.sandbox_writable') or (K = 'model.small_provider') or
     (K = 'hooks.tool_gate') or (K = 'hooks.trusted_sources') or
@@ -841,6 +852,18 @@ begin
 end;
 
 { D4：层路径精确定位（大小写敏感，路径语义）；未命中 -1。纯内存。 }
+function TConfig.GetStrArrayAt(AIndex: Integer;
+  const AKey: string): TStringArray;
+begin
+  { R-B50：按层取数组（不触发 IO）——层实例自己就支持 GetStringArray。 }
+  Result := nil;
+  if (AIndex < 0) or (AIndex > High(FFileLayerCfg)) then
+    Exit;
+  if FFileLayerCfg[AIndex] = nil then
+    Exit;
+  Result := FFileLayerCfg[AIndex].GetStringArray(AKey);
+end;
+
 function TConfig.LayerIndexOf(const APath: string): Integer;
 var
   I: Integer;

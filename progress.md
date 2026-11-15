@@ -16848,3 +16848,12 @@
 - 门测：`test_protocol` **88/0**（新增 `clear-at named` 三态、`named no window` 位移不漏报）、`test_agent` 151/0（+2 nil-session 契约断言）、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN 3950→**3952**。
 - 过程中我的 `named no window` 构造先写错过一次（插入位置算错、下标没位移 → 测试红），改正后绿——暴露的是测试构造错误，非产品缺陷。
 - 教训：负向验证必须做，且要区分「测试红了」的**原因**；不可达分支可以保留但不得写成「修复」；测试写错先怀疑测试构造。文档：`PLAN-realuse-round41.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `2d803f34`。`v0.1.0` tag 不动。
+
+## R-B50 — 长期机制第 42 轮：项目层 `permission.rules` 分级放行（2026-11-16）
+
+- 来源：R-B38 把 `permission.rules` 整键列入项目层禁键，命中即 **exit 3**。核实后确认这不是「静默忽略」而是「配了工具就起不来」——团队一人加收紧规则，他人 clone 后 TUI 直接不可用，且错误只在 stderr。但直接放开也不行：`allow Exec "*"` 能废掉用户收窄。
+- 设计：按「收紧/放宽」分级而非按「谁写的」。`deny`/`confirm` 无条件生效（收紧永远安全）；`allow` 须在用户已接受清单（`Tool+Match` 精确）里才生效。`workspace.permission.ClassifyProjectRules` 分级，`StripProjectRules`（逐条配对、每条只剔一次，避免误删用户层同形规则）+`AppendRules` 重建有效表（项目层保持后置，沿 last-match-wins）；`BuildDefaultPermissionContext(AProfile, ACfg, AAcceptedProjectAllows=nil)` 装配。env overlay 仍关闭——理由变为「env 注入会绕过用户显式接受这一步」。
+- 门禁教训：首版把 `SetProjectConfigLayer`/`ProjectConfigLayer` 放 `code888.config.pas` 顶层，被 D6 冻结门（`check-duplication` #11）拦下。选择**不扩冻结单元**，把登记点移到 `workspace.permission`（「哪层算项目层」本就是权限语义），新增 `TConfig.GetStrArrayAt` 方法（方法不受顶层函数门约束）按层取值。
+- 门测：`test_permission` **133/0**（新增 `classify project rules`、`strip and append rules`、`project rules end to end`）、`test_config` **72/0**（R-B38 的「禁入」断言按新语义反转并注明原因）；`test_protocol` 88/0、`test_agent` 151/0、`test_tui_session` 254/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-duplication`/`check-modules`/`docs-check` PASS、GEN **3955**、`FULL=1 make check` RC=0。
+- 负向验证：把「有未接受放宽时剔除重建」改回「直接用合并结果」→ `unaccepted allow stripped: expected 1, actual 2` 干净红；还原绿。
+- 观察项（下一刀）：① UI 接受入口未接线（`ANeedAccept` 目前由调用方决定怎么问，需定「一次问全部 vs 逐条问」）；② 未接受时规则被静默剔除，用户看不出「项目本想放宽 X」，应在状态行/首启提示显式告知；③ 接受状态是内存清单、未持久化（需定存储位置与「项目规则变了要不要重问」策略）。文档：`PLAN-realuse-round42.md`、ROADMAP §0、`docs/config/CONTRACT.md`、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。

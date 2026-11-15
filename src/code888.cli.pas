@@ -577,6 +577,9 @@ begin
       迁移：禁键改放用户层或显式层。 }
     if (ProjCfg <> '') and (Cfg.LayerIndexOf(ProjCfg) >= 0) then
     begin
+      { R-B50：登记项目层路径——裁决层据此把项目层 permission.rules 分级
+        （收紧直接用、放宽须接受），不再整键 exit 3。 }
+      code888.workspace.permission.SetProjectConfigPath(ProjCfg);
       Err := ValidateProjectLayerKeys(Cfg.LayerKeys(Cfg.LayerIndexOf(ProjCfg)));
       if Length(Err) > 0 then
       begin

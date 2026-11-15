@@ -1561,11 +1561,16 @@ begin
   CheckTrue(ProjectLayerDeniedKey('hooks.tool_gate'), 'deny gate');
   CheckTrue(ProjectLayerDeniedKey('hooks.trusted_sources'), 'deny trust roots');
   CheckTrue(ProjectLayerDeniedKey('provider.key_file'), 'RB3 deny key_file path');
-  { R-B38：permission.rules 可直接放宽裁决 → 项目层禁入。 }
-  CheckTrue(ProjectLayerDeniedKey('permission.rules'), 'RB38 deny rules');
-  CheckTrue(ProjectLayerDeniedKey('PERMISSION.RULES'), 'RB38 deny rules case-insensitive');
-  { R-B39：规则可放宽裁决，env 注入等同绕过项目层禁入 → env 关闭。 }
-  CheckFalse(EnvOverlayAllowed('permission.rules'), 'RB38 env closed');
+  { R-B50：permission.rules **不再**整键禁入项目层——一刀切 exit 3 会让
+    带团队约定的仓库直接不可用，而 deny/confirm 是安全的收紧。放宽语义
+    改由裁决层分级把关（workspace.permission.ClassifyProjectRules），
+    不在配置层拦。 }
+  CheckFalse(ProjectLayerDeniedKey('permission.rules'),
+    'R-B50 rules allowed in project layer');
+  CheckFalse(ProjectLayerDeniedKey('PERMISSION.RULES'),
+    'R-B50 rules allowed in project layer (case-insensitive)');
+  { env 仍关闭：env 注入会绕过「用户显式接受」这一步，语义上等同静默放宽。 }
+  CheckFalse(EnvOverlayAllowed('permission.rules'), 'R-B50 env closed');
   CheckTrue(ProjectLayerDeniedKey('PROVIDER.KEY_FILE'), 'RB3 deny case-insensitive');
   CheckFalse(ProjectLayerDeniedKey('provider.base_url'), 'RB3 base_url allowed in project');
   CheckFalse(ProjectLayerDeniedKey('agent.max_rounds'), 'allow budgets');

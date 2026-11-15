@@ -2657,6 +2657,135 @@ begin
   CheckFalse(Dec.NeedConfirm, 'glob still discriminates extension');
 end;
 
+{ R-B50：StripProjectRules / AppendRules（项目层放宽未接受时重建有效表）。 }
+procedure TestRB50StripAndAppend;
+var
+  Merged, Proj, R: TPermRuleArray;
+begin
+  SetLength(Merged, 3);
+  Merged[0] := MakePermRule('Exec', 'rm *', prdDeny);
+  Merged[1] := MakePermRule('Exec', 'npm publish', prdAllow);
+  Merged[2] := MakePermRule('WriteFile', 'src/*', prdConfirm);
+  SetLength(Proj, 2);
+  Proj[0] := MakePermRule('Exec', 'npm publish', prdAllow);
+  Proj[1] := MakePermRule('WriteFile', 'src/*', prdConfirm);
+
+  { 剔除项目层两条 → 只剩用户层的 deny。 }
+  R := StripProjectRules(Merged, Proj);
+  CheckEqual(1, Length(R), 'only user-layer rule left');
+  CheckEqual('rm *', R[0].Match, 'user deny kept');
+
+  { 追加项目层生效规则（收紧）→ 顺序：用户层在前、项目层在后。 }
+  R := AppendRules(R, Proj);
+  CheckEqual(3, Length(R), 'appended back');
+  CheckEqual('rm *', R[0].Match, 'user first');
+  CheckEqual('npm publish', R[1].Match, 'project second');
+
+  { 空表安全。 }
+  R := StripProjectRules(nil, Proj);
+  CheckEqual(0, Length(R), 'empty merged');
+  R := AppendRules(nil, nil);
+  CheckEqual(0, Length(R), 'append empty');
+end;
+
+{ R-B50 端到端：项目层 permission.rules 在真 config 里的分级效果。
+  项目层写 deny（收紧）+ allow（放宽）：未接受时 allow 必须被剔除，
+  接受后必须生效——这是本刀的语义核心。 }
+procedure TestRB50ProjectRulesEndToEnd;
+var
+  Dir, ProjDir, ProjCfg: string;
+  Cfg: TConfig;
+  Ctx: TPermissionContext;
+  Accepted: TPermRuleArray;
+  LDummy: TPermissionDecision;
+  Spec: TToolSpec;
+begin
+  Dir := PathJoinN([GetTempDir, 'code888-rb50-' +
+    IntToStr(GetTickCount64 mod 1000000)]);
+  ProjDir := PathJoinN([Dir, '.code888']);
+  MkdirAll(ProjDir, PermDirDefault);
+  ProjCfg := PathJoinN([ProjDir, 'config.toml']);
+  WriteFileText(ProjCfg,
+    'permission.rules = [' + #10 +
+    '  "deny Exec \"rm *\"",' + #10 +
+    '  "allow Exec \"npm publish\""' + #10 +
+    ']' + #10, PermDefault);
+  SetProjectConfigPath(ProjCfg);
+  Cfg := TConfig.Create(ProjCfg);
+  try
+    { 未接受：只剩 deny。 }
+    Ctx := code888.runtime.env.BuildDefaultPermissionContext(ppWorkspace, Cfg);
+    CheckEqual(1, Length(Ctx.Rules), 'unaccepted allow stripped');
+    CheckTrue(Ctx.Rules[0].Decision = prdDeny, 'deny kept');
+    CheckEqual('rm *', Ctx.Rules[0].Match, 'deny match');
+
+    { 接受后：两条都在。 }
+    SetLength(Accepted, 1);
+    Accepted[0].Tool := 'Exec';
+    Accepted[0].Match := 'npm publish';
+    Accepted[0].Decision := prdAllow;
+    Ctx := code888.runtime.env.BuildDefaultPermissionContext(ppWorkspace, Cfg,
+      Accepted);
+    CheckEqual(2, Length(Ctx.Rules), 'accepted allow restored');
+    CheckTrue((Ctx.Rules[0].Decision = prdDeny) or
+      (Ctx.Rules[1].Decision = prdDeny), 'deny still present');
+  finally
+    Cfg.Free;
+    SetProjectConfigPath('');
+    try RemoveAll(Dir); except end;
+  end;
+end;
+
+{ R-B50：项目层规则分级——收紧直接用、放宽须接受。 }
+procedure TestRB50ClassifyProjectRules;
+var
+  Rs, Accepted, Eff, Need: TPermRuleArray;
+  Lines: TStringArray;
+  Bad: Integer;
+begin
+  Lines := TStringArray.Create(
+    'deny Exec "rm *"',              { 收紧：直接生效 }
+    'confirm WriteFile "src/*"',     { 收紧：直接生效 }
+    'allow Exec "npm publish"',      { 放宽：待接受 }
+    'allow FetchUrl "registry.npmjs.org"'); { 放宽：待接受 }
+  CheckTrue(TryParsePermRuleLines(Lines, Rs, Bad), 'parse ok');
+  CheckEqual(4, Length(Rs), 'four rules');
+
+  { 无任何已接受：收紧 2 条生效、放宽 2 条待确认。 }
+  ClassifyProjectRules(Rs, nil, Eff, Need);
+  CheckEqual(2, Length(Eff), 'two tightening rules effective');
+  CheckTrue(Eff[0].Decision = prdDeny, 'deny effective');
+  CheckTrue(Eff[1].Decision = prdConfirm, 'confirm effective');
+  CheckEqual(2, Length(Need), 'two allow rules need acceptance');
+  CheckEqual('Exec', Need[0].Tool, 'first pending tool');
+  CheckEqual('npm publish', Need[0].Match, 'first pending match');
+
+  { 接受其中一条：该条转为生效，另一条仍待确认。 }
+  SetLength(Accepted, 1);
+  Accepted[0] := Need[0];
+  ClassifyProjectRules(Rs, Accepted, Eff, Need);
+  CheckEqual(3, Length(Eff), 'accepted allow becomes effective');
+  CheckEqual(1, Length(Need), 'still one pending');
+  CheckEqual('FetchUrl', Need[0].Tool, 'remaining pending is fetch');
+
+  { 接受全部。 }
+  SetLength(Accepted, 2);
+  Accepted[0] := Rs[2];
+  Accepted[1] := Rs[3];
+  ClassifyProjectRules(Rs, Accepted, Eff, Need);
+  CheckEqual(4, Length(Eff), 'all effective');
+  CheckEqual(0, Length(Need), 'none pending');
+
+  { 空输入。 }
+  ClassifyProjectRules(nil, nil, Eff, Need);
+  CheckEqual(0, Length(Eff), 'empty in -> empty eff');
+  CheckEqual(0, Length(Need), 'empty in -> empty need');
+
+  { 文案单源复用 PermRuleToStr 行协议。 }
+  CheckEqual('allow Exec "npm publish"', ProjectRuleAcceptText(Rs[2]),
+    'accept text matches rule line protocol');
+end;
+
 { R-B38：config → BuildDefaultPermissionContext 装配（规则必须真进
   Ctx.Rules；坏行整份拒绝，不静默忽略）。 }
 procedure TestRB38ConfigRulesAssembly;
@@ -2836,6 +2965,9 @@ begin
   T.Test('RB38 permission rules parse', @TestRB38RuleTextParse);
   T.Test('RB38 config rules assembly', @TestRB38ConfigRulesAssembly);
   T.Test('RB39 canonical perm path', @TestRB39CanonicalPermPath);
+  T.Test('RB50 classify project rules', @TestRB50ClassifyProjectRules);
+  T.Test('RB50 strip and append rules', @TestRB50StripAndAppend);
+  T.Test('RB50 project rules end to end', @TestRB50ProjectRulesEndToEnd);
   if not T.Run then
     Halt(1);
 end.

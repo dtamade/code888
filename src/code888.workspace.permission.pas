@@ -161,6 +161,39 @@ function TryParsePermRuleText(const ALine: string;
 { 整表解析：空行跳过；任一坏行 → False + 行号（1-based）。 }
 function TryParsePermRuleLines(const ALines: TStringArray;
   out ARules: TPermRuleArray; out ABadLine: Integer): Boolean;
+
+{ R-B50：项目层规则分级——把「这条规则是收紧还是放宽」判出来，
+  而不是按「谁写的」一刀切禁掉项目层 permission.rules。
+
+  背景：R-B38 把 permission.rules 整键列入项目层禁键，命中即 exit 3。
+  结果是带团队约定的仓库在队友机器上**直接不可用**（工具起不来），
+  而这类规则里 `deny`/`confirm` 恰恰是安全的收紧。
+
+  分级判据（纯函数）：
+    - prdDeny / prdConfirm → **收紧**：立即生效，不需要确认
+    - prdAllow            → **放宽**：须用户显式接受（可削弱用户收窄，
+                             陌生仓库不该静默放大权限）
+  返回：AEffective = 立即生效的规则（收紧 + 已接受的放宽）；
+        ANeedAccept = 待用户确认的放宽规则（调用方决定是否弹确认台）；
+        两者都保持原表顺序。 }
+procedure ClassifyProjectRules(const ARules: TPermRuleArray;
+  const AAccepted: TPermRuleArray; out AEffective: TPermRuleArray;
+  out ANeedAccept: TPermRuleArray);
+{ R-B50：项目层放宽规则的确认文案（单源；复用 PermRuleToStr 行协议，
+  形如 `allow Exec "npm publish"`，用户读得出这个项目想放宽什么）。 }
+function ProjectRuleAcceptText(const ARule: TPermRule): string;
+{ R-B50：项目层配置路径登记（启动装配时调一次；空 = 无项目层）。
+  归属裁决层而非 config：config 是 D6 冻结单元（顶层函数受门禁约束），
+  且「哪一层算项目层」本来就是权限语义，不是配置格式语义。 }
+procedure SetProjectConfigPath(const APath: string);
+function ProjectConfigPath: string;
+{ R-B50：从合并规则表里剔除「与给定项目层规则逐字相同」的条目（每条
+  只剔一次，避免把用户层写了同样一行的情况一起剔掉）。用于「项目层
+  放宽未被接受」时重建有效表。 }
+function StripProjectRules(const AMerged, AProject: TPermRuleArray):
+  TPermRuleArray;
+{ R-B50：追加（保持顺序；不排序不合并）。 }
+function AppendRules(const ABase, AExtra: TPermRuleArray): TPermRuleArray;
 { glob 通配：'*' 任意串（含空）、'?' 单字符；大小写由 ACaseSensitive 控制 }
 function PermWildcardMatch(const Pattern, Text: string;
   ACaseSensitive: Boolean): Boolean;
@@ -1362,6 +1395,106 @@ begin
     LMatch := LRest;
   ARule.Match := LMatch;
   Result := True;
+end;
+
+function StripProjectRules(const AMerged, AProject: TPermRuleArray):
+  TPermRuleArray;
+var
+  I, J: Integer;
+  LUsed: array of Boolean;
+  LDrop: Boolean;
+begin
+  Result := nil;
+  SetLength(LUsed, System.Length(AProject));
+  for I := 0 to High(AMerged) do
+  begin
+    LDrop := False;
+    for J := 0 to High(AProject) do
+      if (not LUsed[J]) and (AProject[J].Tool = AMerged[I].Tool) and
+        (AProject[J].Match = AMerged[I].Match) and
+        (AProject[J].Decision = AMerged[I].Decision) then
+      begin
+        LUsed[J] := True;
+        LDrop := True;
+        Break;
+      end;
+    if not LDrop then
+    begin
+      System.SetLength(Result, System.Length(Result) + 1);
+      Result[System.Length(Result) - 1] := AMerged[I];
+    end;
+  end;
+end;
+
+function AppendRules(const ABase, AExtra: TPermRuleArray): TPermRuleArray;
+var
+  I: Integer;
+begin
+  Result := Copy(ABase, 0, System.Length(ABase));
+  for I := 0 to High(AExtra) do
+  begin
+    System.SetLength(Result, System.Length(Result) + 1);
+    Result[System.Length(Result) - 1] := AExtra[I];
+  end;
+end;
+
+function ProjectRuleAcceptText(const ARule: TPermRule): string;
+begin
+  { 复用 PermRuleToStr 行协议，不另造一套格式。 }
+  Result := PermRuleToStr(ARule);
+end;
+
+var
+  GProjectConfigPath: string = '';
+
+procedure SetProjectConfigPath(const APath: string);
+begin
+  GProjectConfigPath := APath;
+end;
+
+function ProjectConfigPath: string;
+begin
+  Result := GProjectConfigPath;
+end;
+
+procedure ClassifyProjectRules(const ARules: TPermRuleArray;
+  const AAccepted: TPermRuleArray; out AEffective: TPermRuleArray;
+  out ANeedAccept: TPermRuleArray);
+var
+  I, J: Integer;
+  LAlready: Boolean;
+begin
+  AEffective := nil;
+  ANeedAccept := nil;
+  for I := 0 to High(ARules) do
+  begin
+    if ARules[I].Decision <> prdAllow then
+    begin
+      { 收紧：无条件生效。 }
+      System.SetLength(AEffective, System.Length(AEffective) + 1);
+      AEffective[System.Length(AEffective) - 1] := ARules[I];
+      Continue;
+    end;
+    { 放宽：只有用户已接受过同一条（Tool+Match 精确）才生效。 }
+    LAlready := False;
+    for J := 0 to High(AAccepted) do
+      if (AAccepted[J].Tool = ARules[I].Tool) and
+        (AAccepted[J].Match = ARules[I].Match) then
+      begin
+        LAlready := True;
+        Break;
+      end;
+    if LAlready then
+    begin
+      System.SetLength(AEffective, System.Length(AEffective) + 1);
+      AEffective[System.Length(AEffective) - 1] := ARules[I];
+    end
+    else
+    begin
+      System.SetLength(ANeedAccept, System.Length(ANeedAccept) + 1);
+      ANeedAccept[System.Length(ANeedAccept) - 1] := ARules[I];
+    end;
+  end;
 end;
 
 function TryParsePermRuleLines(const ALines: TStringArray;
