@@ -220,6 +220,10 @@ type
     function GetApprovalStore: TApprovalStore;
     { R-B43：原子镜像 always 键（读-改-写同锁；TUI 远端驾驶舱用）。 }
     procedure MirrorApprovalAlways(const AKeys: array of string);
+    { R-B44：原子按序号删（0=全清），返回删除条数。 }
+    function ClearApprovalAlwaysAt(AIndex: Integer): Integer;
+    { R-B44：原子只读 always 键集。 }
+    function ApprovalAlwaysKeys: TApprovalKeyArray;
     { R-B43：单键 always 沉淀（原子；与 turn 的 ApprovalPutAlways 同锁）。 }
     function PutApprovalAlways(const AKey: string;
       AApproved: Boolean): Boolean;
@@ -770,6 +774,16 @@ procedure TRuntimeAssemblyPort.MirrorApprovalAlways(
   const AKeys: array of string);
 begin
   FCluster.MirrorApprovalAlways(AKeys);
+end;
+
+function TRuntimeAssemblyPort.ApprovalAlwaysKeys: TApprovalKeyArray;
+begin
+  Result := FCluster.ApprovalAlwaysKeys;
+end;
+
+function TRuntimeAssemblyPort.ClearApprovalAlwaysAt(AIndex: Integer): Integer;
+begin
+  Result := FCluster.ApprovalClearAlwaysAt(AIndex);
 end;
 
 function TRuntimeAssemblyPort.PutApprovalAlways(const AKey: string;

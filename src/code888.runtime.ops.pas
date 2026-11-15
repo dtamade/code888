@@ -69,7 +69,14 @@ type
     procedure SetTools(const ATools: array of TToolSpec);
     function GetToolsCopy: TToolSpecArray;
     procedure SetApproval(const AStore: TApprovalStore);
-    function GetApproval: TApprovalStore;
+    { R-B44：值拷贝语义——锁外改动再 SetApproval 会覆盖并发写入。
+      新代码用 ApprovalPut/ApprovalPutAlways/ApprovalMirrorAlways/
+      ApprovalClearAlwaysAt 原子面；本对仅保留给整表替换（装配/测试）。
+      $WARNING 若只需读键集，用 ApprovalAlwaysKeys 而非 Get。 }
+    function GetApproval: TApprovalStore; deprecated
+      'value copy: mutating it outside the lock and calling SetApproval drops concurrent writes; use atomic Approval* methods';
+    { R-B44：原子只读键集（always 键，序即表序）。 }
+    function ApprovalAlwaysKeys: TApprovalKeyArray;
     function ApprovalHas(const AKey: string;
       out AApproved: Boolean): Boolean;
     procedure ApprovalPut(const AKey: string; AApproved: Boolean);
@@ -79,6 +86,8 @@ type
     { R-B43：原子镜像（读-改-写在同一把锁内；TUI 远端驾驶舱用）。
       避免 GetApproval → 改 → SetApproval 三段的写回覆盖并发 turn 写入。 }
     procedure ApprovalMirrorAlways(const AKeys: array of string);
+    { R-B44：原子按序号删（0=全清），返回删除条数（原子；不再 Get→改→Set）。 }
+    function ApprovalClearAlwaysAt(AIndex: Integer): Integer;
     procedure SetConfirm(ACallback: TConfirmCallback);
     procedure SetObserver(ACallback: TOpsStreamCallback);
     procedure SetRestart(ACallback: TRuntimeRestartCallback);
@@ -333,6 +342,16 @@ begin
   end;
 end;
 
+function TOpsShared.ApprovalAlwaysKeys: TApprovalKeyArray;
+begin
+  FMuApproval.Acquire;
+  try
+    Result := ApprovalStoreAlwaysKeys(FApproval);
+  finally
+    FMuApproval.Release;
+  end;
+end;
+
 function TOpsShared.ApprovalHas(const AKey: string;
   out AApproved: Boolean): Boolean;
 begin
@@ -360,6 +379,16 @@ begin
   FMuApproval.Acquire;
   try
     ApprovalStoreMirrorAlways(FApproval, AKeys);
+  finally
+    FMuApproval.Release;
+  end;
+end;
+
+function TOpsShared.ApprovalClearAlwaysAt(AIndex: Integer): Integer;
+begin
+  FMuApproval.Acquire;
+  try
+    Result := ApprovalStoreClearAlwaysAt(FApproval, AIndex);
   finally
     FMuApproval.Release;
   end;

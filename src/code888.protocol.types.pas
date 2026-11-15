@@ -340,6 +340,12 @@ function ApprovalStoreClearAlways(var Store: TApprovalStore): Integer;
   丢弃（沿 ApprovalStorePutAlways 哲学，不回滚已写入项）。 }
 procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;
   const AKeys: array of string);
+{ R-B44：按序号删除 always 键（1-based；0 = 全清），返回删除条数。
+  序号语义与 `/permissions clear <n>` 一致（序 = ApprovalStoreAlwaysKeys
+  的稳定序）。越界/0 以外坏值 → 0（调用方据此判失败）。
+  原子面单源：调用方不得再按「读键表 → 删 → 写回」三步做。 }
+function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
+  AIndex: Integer): Integer;
 function EmptyApprovalStore: TApprovalStore;
 
 { S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
@@ -629,6 +635,23 @@ begin
       System.Delete(Store.Entries, I, 1);
       Inc(Result);
     end;
+end;
+
+function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
+  AIndex: Integer): Integer;
+var
+  LKeys: TApprovalKeyArray;
+begin
+  Result := 0;
+  if AIndex = 0 then
+    Exit(ApprovalStoreClearAlways(Store));
+  if AIndex < 1 then
+    Exit;
+  LKeys := ApprovalStoreAlwaysKeys(Store);
+  if AIndex > System.Length(LKeys) then
+    Exit;
+  if ApprovalStoreDelete(Store, LKeys[AIndex - 1]) then
+    Result := 1;
 end;
 
 procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;

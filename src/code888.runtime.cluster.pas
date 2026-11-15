@@ -178,8 +178,10 @@ type
     function FireHook(AType: THookType; const AKind, APayload: string): THookFireResult;
     procedure SetApproval(const AStore: TApprovalStore);
     function GetApproval: TApprovalStore;
+    function ApprovalAlwaysKeys: TApprovalKeyArray;
     { R-B43：原子镜像（读-改-写同锁；TUI 远端驾驶舱用）。 }
     procedure MirrorApprovalAlways(const AKeys: array of string);
+    function ApprovalClearAlwaysAt(AIndex: Integer): Integer;
     function ApprovalPutAlways(const AKey: string;
       AApproved: Boolean): Boolean;
     function ApprovalHas(const AKey: string;
@@ -848,6 +850,22 @@ procedure TRuntimeCluster.MirrorApprovalAlways(const AKeys: array of string);
 begin
   if FCShared <> nil then
     FCShared.ApprovalMirrorAlways(AKeys);
+end;
+
+function TRuntimeCluster.ApprovalAlwaysKeys: TApprovalKeyArray;
+begin
+  if FCShared <> nil then
+    Result := FCShared.ApprovalAlwaysKeys
+  else
+    Result := nil;
+end;
+
+function TRuntimeCluster.ApprovalClearAlwaysAt(AIndex: Integer): Integer;
+begin
+  if FCShared <> nil then
+    Result := FCShared.ApprovalClearAlwaysAt(AIndex)
+  else
+    Result := 0;
 end;
 
 function TRuntimeCluster.ApprovalPutAlways(const AKey: string;

@@ -1640,6 +1640,36 @@ begin
     'exact key preserved');
 end;
 
+{ R-B44：按序号原子删除（0=全清；越界/坏值 0 条）。 }
+procedure TestApprovalStoreClearAlwaysAt;
+var
+  Store: TApprovalStore;
+  Keys: TApprovalKeyArray;
+  LOk: Boolean;
+begin
+  Store := EmptyApprovalStore;
+  ApprovalStorePut(Store, 'exact:1', True);
+  ApprovalStorePutAlways(Store, 'exec:a', True);
+  ApprovalStorePutAlways(Store, 'exec:b', True);
+  ApprovalStorePutAlways(Store, 'exec:c', True);
+
+  CheckEqual(1, ApprovalStoreClearAlwaysAt(Store, 2), 'delete 2nd');
+  Keys := ApprovalStoreAlwaysKeys(Store);
+  CheckEqual(2, Length(Keys), 'two left');
+  CheckEqual('exec:a', Keys[0], 'first kept');
+  CheckEqual('exec:c', Keys[1], 'third shifted up');
+
+  CheckEqual(0, ApprovalStoreClearAlwaysAt(Store, 9), 'out of range -> 0');
+  CheckEqual(0, ApprovalStoreClearAlwaysAt(Store, -1), 'negative -> 0');
+  CheckEqual(2, Length(ApprovalStoreAlwaysKeys(Store)), 'unchanged');
+
+  CheckEqual(2, ApprovalStoreClearAlwaysAt(Store, 0), 'clear all');
+  CheckEqual(0, Length(ApprovalStoreAlwaysKeys(Store)), 'always empty');
+  CheckTrue(ApprovalStoreHas(Store, 'exact:1', LOk),
+    'exact key survived clear all');
+  CheckEqual(0, ApprovalStoreClearAlwaysAt(Store, 0), 'clear all idempotent');
+end;
+
 procedure TestApprovalKey;
 var
   K: string;
@@ -2153,6 +2183,7 @@ begin
   T.Test('S10 approval key', @TestApprovalKey);
   T.Test('approval store always admin (R-B37)', @TestApprovalStoreAlwaysAdmin);
   T.Test('approval store mirror semantics (R-B42)', @TestApprovalStoreMirrorSemantics);
+  T.Test('approval store clear-at (R-B44)', @TestApprovalStoreClearAlwaysAt);
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);
   T.Test('K68 fold stamps think duration', @TestFoldStampsThinkDuration);

@@ -213,6 +213,8 @@ function ApprovalStoreDelete(var Store: TApprovalStore;
 function ApprovalStoreClearAlways(var Store: TApprovalStore): Integer; inline;
 procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;
   const AKeys: array of string); inline;
+function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
+  AIndex: Integer): Integer; inline;
 function EmptyApprovalStore: TApprovalStore; inline;
 function EmptyUsage: TTokenUsage; inline;
 function EmptyBudget: TBudget; inline;
@@ -463,6 +465,12 @@ procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;
   const AKeys: array of string);
 begin
   code888.protocol.types.ApprovalStoreMirrorAlways(Store, AKeys);
+end;
+
+function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
+  AIndex: Integer): Integer;
+begin
+  Result := code888.protocol.types.ApprovalStoreClearAlwaysAt(Store, AIndex);
 end;
 
 function EmptyApprovalStore: TApprovalStore;

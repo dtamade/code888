@@ -16799,3 +16799,11 @@
 - 顺带修测试自身三缺陷：`SubmitDirect(@Ctx)` 传栈地址导致 teardown 后 worker 访问已释放内存（改堆 + `Done` 事件 + `ShutdownTimeout`）；`Pool := nil` 不保证线程结束；预置精确键用 `Get→改→Set`（正是要消除的模式，改 `ApprovalPut`）。
 - 门测：`test_phase1` **241/0**、`test_protocol` 83/0、`test_permission` 130/0、`test_tools` 395/0、`test_tui_session` 254/0、`test_agent` 151/0、`test_layout` 15/0、`test_loop` 138/0；`check-modules` PASS（regen 新增 `nextpas.core.sync` 边）、`docs-check` PASS、GEN **3947**。
 - 观察项：`GetApproval` 是值拷贝，锁外改再 Set 会丢并发写（API 陷阱，已在注释写明；后续可考虑 deprecated，只留原子面）；锁粒度整表（频率极低，不值得细分）；`ApprovalStoreMirrorAlways` 满表 fail-closed 丢多余键、未回滚已写入项。文档：`PLAN-realuse-round35.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3946→**3947**。提交 `de94e521`。`v0.1.0` tag 不动。
+
+## R-B44 — 长期机制第 36 轮：消除剩余跨锁三段式（2026-11-16）
+
+- 来源：R-B43 的锁只保证单次调用安全。复查全部审批表访问点，发现还有三处「读整表→改→写回」跨锁三段式：`TRuntimeBridge.PermissionsClear`（本地 clear）、`TAgentServer.HandlePermissionAlwaysList`（远端列举）、`HandlerPermissionAlwaysClear`（远端撤销）。Get/Set 各自持锁但组合不原子，期间 turn 线程 `ApprovalPutAlways` 写入会被整体覆盖丢失。
+- 实现：协议层新增 `ApprovalStoreClearAlwaysAt(Store, AIndex)`（0=全清、n=第 n 条 1-based、越界/坏值 0）；`TOpsShared` 加 `ApprovalAlwaysKeys`（锁内取键集）与 `ApprovalClearAlwaysAt`（锁内按序删）；`TRuntimeCluster`/`TRuntimeAssemblyPort` 同名透传；bridge 的 list/clear 与 server 的 list/clear 四处全部改原子面；`GetApproval` 标 `deprecated`（值拷贝语义，锁外改再 Set 会丢并发写，保留给整表替换/装配/测试）。标注后编译**零警告**，证明生产已无残留私有用法。
+- 门测：`test_protocol` **84/0**（新增 `approval store clear-at`：按序删第 2 条、越界 0、负数 0、全清 2 条、全清幂等、精确键存活）；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN **3948**。
+- 负向验证：把 `ClearAlwaysAt` 的索引改成恒取第 0 条 → `first kept: expected exec:a, actual exec:b` 红；还原绿。
+- 观察项：`ApprovalStoreClearAlwaysAt` 越界返回 0 与「空表全清返回 0」不可区分，server 侧先用 `ApprovalAlwaysKeys` 做只读越界校验再删（两段间仍有微窗口，但最坏删到别的下标而非覆盖整表）；若要严格区分可改返回 `(removed, ok)` 二元组；`MirrorAlways` 满表 fail-closed 未回滚（沿用 R-B43 登记）。文档：`PLAN-realuse-round36.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3947→**3948**。`v0.1.0` tag 不动。

@@ -3358,15 +3358,8 @@ begin
   LKeys := nil;
   try
     if FRuntime <> nil then
-    begin
-      FLock.Acquire;
-      try
-        LStore := FRuntime.Assembly.GetApprovalStore;
-      finally
-        FLock.Release;
-      end;
-      LKeys := ApprovalStoreAlwaysKeys(LStore);
-    end;
+      { R-B44：原子键集读取（不再 Get 整表值拷贝）。 }
+      LKeys := FRuntime.Assembly.ApprovalAlwaysKeys;
     ANote := code888.tui.port.TuiPermissionsNote(LKeys);
   except
     on E: Exception do
@@ -3380,10 +3373,10 @@ end;
 function TRuntimeBridge.PermissionsClear(AIndex: Integer;
   out ANote: string): Boolean;
 var
-  LStore: TApprovalStore;
   LKeys: TApprovalKeyArray;
   LRemoved: Integer;
   LKey: string;
+  LStore: TApprovalStore;
 begin
   Result := False;
   if FRuntime = nil then
@@ -3391,37 +3384,35 @@ begin
     ANote := 'permissions: no session';
     Exit;
   end;
-  FLock.Acquire;
-  try
-    LStore := FRuntime.Assembly.GetApprovalStore;
-    LKeys := ApprovalStoreAlwaysKeys(LStore);
-    if AIndex = 0 then
-    begin
-      LRemoved := ApprovalStoreClearAlways(LStore);
-      FRuntime.Assembly.SetApprovalStore(LStore);
-      ANote := 'permissions: cleared ' + IntToStr(LRemoved) +
-        ' grant(s)';
-      Exit(True);
-    end;
+  { R-B44：读键表（只为回执文案）与删除分离，删除走原子面——
+    此前 Get→改→Set 三步跨锁会覆盖并发 turn 的 ApprovalPutAlways。 }
+  if AIndex <> 0 then
+  begin
+    LKeys := FRuntime.Assembly.ApprovalAlwaysKeys;
     if (AIndex < 1) or (AIndex > System.Length(LKeys)) then
     begin
       ANote := 'permissions: no grant #' + IntToStr(AIndex);
       Exit;
     end;
     LKey := LKeys[AIndex - 1];
-    if ApprovalStoreDelete(LStore, LKey) then
-    begin
-      FRuntime.Assembly.SetApprovalStore(LStore);
-      { R-B40：回执用人类可读条目（与列表同源），不吐原始键。 }
-      ANote := 'permissions: removed ' +
-        code888.tui.port.TuiPermissionEntryText(LKey);
-      Result := True;
-    end
-    else
-      ANote := 'permissions: no grant #' + IntToStr(AIndex);
-  finally
-    FLock.Release;
+  end
+  else
+    LKey := '';
+  LRemoved := FRuntime.Assembly.ClearApprovalAlwaysAt(AIndex);
+  if LRemoved <= 0 then
+  begin
+    ANote := 'permissions: no grant #' + IntToStr(AIndex);
+    Exit;
   end;
+  if AIndex = 0 then
+    ANote := 'permissions: cleared ' + IntToStr(LRemoved) + ' grant(s)'
+  else
+  begin
+    { R-B40：回执用人类可读条目（与列表同源），不吐原始键。 }
+    ANote := 'permissions: removed ' +
+      code888.tui.port.TuiPermissionEntryText(LKey);
+  end;
+  Result := True;
 end;
 
 { R-B42：远端结果镜像进本地表。跟随态远端权威，但断链切回本地态时本地

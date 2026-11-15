@@ -2936,7 +2936,6 @@ function TAgentServer.HandlePermissionAlwaysList(const AMsg: TJsonRpcMessage;
 var
   I: Integer;
   LKeys: TApprovalKeyArray;
-  LStore: TApprovalStore;
   LRt: TRuntime;
   B: IJsonBuilder;
 begin
@@ -2957,11 +2956,9 @@ begin
     FTableMut.Release;
   end;
   LKeys := nil;
+  { R-B44：原子键集读取（Get→改→Set 会覆盖并发 turn 写入）。 }
   if LRt <> nil then
-  begin
-    LStore := LRt.Assembly.GetApprovalStore;
-    LKeys := ApprovalStoreAlwaysKeys(LStore);
-  end;
+    LKeys := LRt.Assembly.ApprovalAlwaysKeys;
   B := JsonBuilder(128);
   B.BeginObject;
   B.Key('grants');
@@ -2983,7 +2980,6 @@ var
   LIdxV: TJsonValue;
   LIdx, LRemoved: Integer;
   LKeys: TApprovalKeyArray;
-  LStore: TApprovalStore;
   LRt: TRuntime;
   B: IJsonBuilder;
 begin
@@ -3017,21 +3013,15 @@ begin
   LRemoved := 0;
   if LRt <> nil then
   begin
-    LStore := LRt.Assembly.GetApprovalStore;
-    LKeys := ApprovalStoreAlwaysKeys(LStore);
-    if LIdx = 0 then
-      LRemoved := ApprovalStoreClearAlways(LStore)
-    else if LIdx <= System.Length(LKeys) then
-    begin
-      if ApprovalStoreDelete(LStore, LKeys[LIdx - 1]) then
-        LRemoved := 1;
-    end
-    else
+    { R-B44：越界先判（原子删除对越界返回 0，无法区分「越界」与
+      「空表」；用原子键集做一次只读校验，再调原子删除）。 }
+    LKeys := LRt.Assembly.ApprovalAlwaysKeys;
+    if (LIdx > System.Length(LKeys)) then
     begin
       RespondError(AMsg, -32602, 'no such grant', AResponse, AHasResponse);
       Exit;
     end;
-    LRt.Assembly.SetApprovalStore(LStore);
+    LRemoved := LRt.Assembly.ClearApprovalAlwaysAt(LIdx);
   end;
   B := JsonBuilder(32);
   B.BeginObject;
