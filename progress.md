@@ -16781,3 +16781,11 @@
 - 证据可判别性：远端行文加 `daemon · ` 前缀。本地与远端空表都写 `no session always grants`，无前缀时「走了远端」是恒真断言（AGENTS 新增的存在性断言污染纪律）；加前缀后真 daemon + 真 tmux 得到 `daemon · no session always grants` / `daemon · permissions: cleared 0 grant(s)`。
 - 门测：`test_agent` **151/0**（新增 `R-B41 permission always rpc`：空表/坏会话/越界/全清四态）、`test_tui_session` **254/0**（grants/removed 解析 8 条 + 前缀 3 条）、`test_loop` 137/0、`test_phase1` 240/0；`check-modules`/`docs-check` PASS、GEN **3944**。`test_agent`/`test_loop` 首次全量在共享机高负载下分别超时与 14 条 provider 时序腿红，负载降到 3.6 后重跑全绿（既有负载敏感测试）。
 - 观察项：TCP 跟随臂（`TuiTcpFetchPermissionAlways`/`Clear`）未做，TCP 态会回落本地桥（已知缺口）；远端 clear 后本地桥表未同步（切回本地态会读旧表）；daemon 侧 `TOpsShared` 的审批表与 turn 并发窗口依赖现有实现，未观察到撕裂但未加锁。文档：`PLAN-realuse-round33.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3943→**3944**。提交 `dedfa6d6`。`v0.1.0` tag 不动。
+
+## R-B42 — 长期机制第 34 轮：TCP 臂 + 本地表镜像（2026-11-15/16）
+
+- 来源：R-B41 留两缺口——TCP 跟随态 `/permissions` 仍读本地桥（无前缀，用户无从察觉）；远端 `clear` 后本地表留旧授权，断链切回本地态时被撤销的键复活。
+- 实现：`server.tcprpc` 加 `TcpPermissionAlwaysList/Clear`（走既有 `TcpSessionPrimeAndCall` 预载组）；`tui.udssnap` 加两 TCP 封装（与 UDS 同路由分类）；clear 的 `{"sessionId","index"}` 收敛 `UdsPermissionClearParams` 单源（此前 tcprpc 复制了一份 builder，撞缺 `IJsonBuilder` 才收敛）；loop `efPermissionsList/Clear` 改 TCP→UDS→本地三级回落；远端成功后 `MirrorPermissions/ClearPermissions` 把远端键集整体覆盖本地 always 表（保留精确键）。
+- **关键教训（恒真断言）**：第一版把镜像循环写在 `TRuntimeBridge.MirrorPermissions`、测试在 `test_protocol` 又抄一遍同样循环做断言；负向验证（删 bridge 循环）测试仍绿——测的是测试自己那份拷贝。下沉 `protocol.types.ApprovalStoreMirrorAlways` 单源后，bridge 与门测共用同一实现，删生产写入循环即红 `two always after mirror: expected 2, actual 0`，还原绿。这是 AGENTS「存在性断言必查污染」的变体。
+- 门测：`test_protocol` **83/0**（新增 `approval store mirror semantics`，调生产单源）、`test_loop` **138/0**（新增 `permissions mirror to local table`）、`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_phase1` 240/0；`check-modules`/`docs-check` PASS、GEN **3946**。
+- 观察项：TCP 臂 `urDaemon` 分支与 UDS 同形但未做端到端真机录屏（需 `server daemon --addr/--port` + TUI 双起）；镜像保留精确键（当前生产无写入点，为外部预置表语义完整）；`TOpsShared` 审批表与 turn 的并发窗口仍未加锁（R-B43 候选）。文档：`PLAN-realuse-round34.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3944→**3946**。`v0.1.0` tag 不动。

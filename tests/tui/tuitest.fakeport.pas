@@ -72,6 +72,9 @@ type
     FakePermissionsNote: string;
     FakePermissionsClearIndex: Integer;
     FakePermissionsClearCalls: Integer;
+    FakeMirroredPermissions: TStringArray;
+    FakeMirrorCalls: Integer;
+    FakeMirrorCleared: Boolean;
     { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0=空表零行为）。 }
     JobsTickCalls: Integer;
     JobsTickResult: Integer;
@@ -195,6 +198,8 @@ type
     { R-B37：always 驾驶舱桩。 }
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
+    procedure MirrorPermissions(const AKeys: array of string);
+    procedure ClearPermissions;
     function TakeFoldIds: TuiFoldIdArray;
     function SaveUiFoldState(const AIds: array of string): Boolean;
     function LoadNavStateJson: string;
@@ -532,6 +537,27 @@ begin
   Inc(FakePermissionsClearCalls);
   ANote := FakePermissionsNote;
   Result := True;
+end;
+
+procedure TFakeRuntimePort.MirrorPermissions(const AKeys: array of string);
+var
+  I: Integer;
+begin
+  FakeMirroredPermissions := nil;
+  for I := 0 to High(AKeys) do
+  begin
+    System.SetLength(FakeMirroredPermissions, I + 1);
+    FakeMirroredPermissions[I] := AKeys[I];
+  end;
+  Inc(FakeMirrorCalls);
+  FakeMirrorCleared := False;
+end;
+
+procedure TFakeRuntimePort.ClearPermissions;
+begin
+  FakeMirroredPermissions := nil;
+  Inc(FakeMirrorCalls);
+  FakeMirrorCleared := True;
 end;
 
 function TFakeRuntimePort.WorkflowListNote: string;

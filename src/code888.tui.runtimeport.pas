@@ -301,6 +301,8 @@ type
       未知索引 False 不静默；不抛。 }
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
+    procedure MirrorPermissions(const AKeys: array of string);
+    procedure ClearPermissions;
     { E2-T1 窄口三法（port.pas §E1.2 声明面已冻结，签名逐字对齐；桥只报
       事实，裁决留 TUI 侧 EditorOpenVerdictOf / ExternalEditDecide）：
       读面入 IWorkspacePort，写面/外部编辑面入 IRunPort（§31 写只经窄口）。 }
@@ -3420,6 +3422,33 @@ begin
   finally
     FLock.Release;
   end;
+end;
+
+{ R-B42：远端结果镜像进本地表。跟随态远端权威，但断链切回本地态时本地
+  表不能留旧授权（否则撤销过的键复活）。语义 = 用远端键集整体替换本地
+  always 键；精确键（R-B35 外部预置）保留不动。持 FLock 与 turn 的
+  ApprovalPutAlways 同锁。 }
+procedure TRuntimeBridge.MirrorPermissions(const AKeys: array of string);
+var
+  LStore: TApprovalStore;
+begin
+  if FRuntime = nil then
+    Exit;
+  FLock.Acquire;
+  try
+    LStore := FRuntime.Assembly.GetApprovalStore;
+    { 镜像语义单源在 protocol（bridge 与门测共用，避免测试自带拷贝）。 }
+    ApprovalStoreMirrorAlways(LStore, AKeys);
+    FRuntime.Assembly.SetApprovalStore(LStore);
+  finally
+    FLock.Release;
+  end;
+end;
+
+{ R-B42：远端全清后的本地镜像（清 always、留精确键）。 }
+procedure TRuntimeBridge.ClearPermissions;
+begin
+  MirrorPermissions([]);
 end;
 
 function TRuntimeBridge.BreakpointCapped(out ACapped: Boolean): Boolean;

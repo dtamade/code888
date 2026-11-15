@@ -1616,6 +1616,30 @@ begin
   CheckEqual(0, ApprovalStoreClearAlways(Store), 'clear idempotent');
 end;
 
+{ R-B42：远端结果镜像进本地表的语义（用协议原语组合验证：
+  非 always 条目保留、always 整体替换）。这与 bridge 实现同构。 }
+procedure TestApprovalStoreMirrorSemantics;
+var
+  Local, Keep: TApprovalStore;
+  Keys: TApprovalKeyArray;
+  Ok: Boolean;
+begin
+  Local := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePut(Local, 'exact:1', True), 'exact seeded');
+  CheckTrue(ApprovalStorePutAlways(Local, 'exec:stale', True), 'stale always');
+  { 镜像：调生产单源（不在这里重写一遍逻辑）。 }
+  Keep := Local;
+  ApprovalStoreMirrorAlways(Keep, ['exec:git', 'always:writefile:a.txt']);
+
+  Keys := ApprovalStoreAlwaysKeys(Keep);
+  CheckEqual(2, Length(Keys), 'two always after mirror');
+  CheckEqual('exec:git', Keys[0], 'remote key 1');
+  CheckEqual('always:writefile:a.txt', Keys[1], 'remote key 2');
+  CheckFalse(ApprovalStoreHas(Keep, 'exec:stale', Ok), 'stale always dropped');
+  CheckTrue(ApprovalStoreHas(Keep, 'exact:1', Ok) and Ok,
+    'exact key preserved');
+end;
+
 procedure TestApprovalKey;
 var
   K: string;
@@ -2128,6 +2152,7 @@ begin
   T.Test('S10 approval store put bounded 4096', @TestApprovalStorePutBounded4096);
   T.Test('S10 approval key', @TestApprovalKey);
   T.Test('approval store always admin (R-B37)', @TestApprovalStoreAlwaysAdmin);
+  T.Test('approval store mirror semantics (R-B42)', @TestApprovalStoreMirrorSemantics);
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);
   T.Test('K68 fold stamps think duration', @TestFoldStampsThinkDuration);

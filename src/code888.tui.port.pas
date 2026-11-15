@@ -199,6 +199,12 @@ type
       False（不静默）。忙态与 turn 竞争同一审批表 → 统一走桥锁，不抛。 }
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
+    { R-B42：远端结果镜像进本地表——跟随态远端权威，但断链切回本地态时
+      本地表不能留旧授权（否则“撤销过”的键复活）。镜像 = 用远端键集
+      整体替换本地 always 键（精确键保留）。 }
+    procedure MirrorPermissions(const AKeys: array of string);
+    { R-B42：远端全清后的本地镜像（清空 always 键，保留精确键）。 }
+    procedure ClearPermissions;
   end;
 
   { t09 快照窄口：轮询只读镜像/流尾/优化/问询 + 最近会话；零拷贝别名，不抛。 }
@@ -238,6 +244,9 @@ type
     { R-B37：always 驾驶舱（与 IRunPort 同签名；组合口径一致）。 }
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
+    { R-B42：远端结果镜像进本地表（ISnapshotPort 同签名）。 }
+    procedure MirrorPermissions(const AKeys: array of string);
+    procedure ClearPermissions;
   end;
 
   { T-24：MCP 只读状态窄口（与 ILoadPort 同形；数据源 = 本进程装配的

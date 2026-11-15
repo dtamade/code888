@@ -82,6 +82,10 @@ function UdsBreakpointList(const ASockPath, AToken,
   与本地窄口显式 on 同形，见 runtimeport BreakpointSetEnabled(...,True)
   （P2-61 旧恒启用别名已删）。）
   P2-33：写穿组经本内点 + 预载直调组，与 TCP 臂一一对称，删 bespoke 三帧。 }
+{ R-B42：always clear 的 params（`{"sessionId":…,"index":n}`，单源；
+  UDS/TCP 两臂共用，不各写一份）。 }
+function UdsPermissionClearParams(const ASession: string;
+  AIndex: Integer): string;
 function UdsFollowParams(const ASession, ABpId, ATool, AInput: string;
   AWithEnabled: Boolean = False; AEnabled: Boolean = True): string;
 { P2-28 写穿连接组（同连接预载 + 写：短连接语义下预载只暖本连接，
@@ -462,21 +466,10 @@ end;
 
 function UdsPermissionAlwaysClear(const ASockPath, AToken, ASessionId: string;
   AIndex: Integer): TUdsRpcResult;
-var
-  B: IJsonBuilder;
 begin
-  B := JsonBuilder(64);
-  B.BeginObject;
-  if ASessionId <> '' then
-  begin
-    B.Key('sessionId');
-    B.Str(ASessionId);
-  end;
-  B.Key('index');
-  B.Int(AIndex);
-  B.EndObject;
   Result := UdsSessionPrimeAndCall(ASockPath, AToken,
-    'code888/permission/always/clear', B.ToString);
+    'code888/permission/always/clear',
+    UdsPermissionClearParams(ASessionId, AIndex));
 end;
 
 function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
@@ -497,6 +490,24 @@ end;
   单源同形；P2-33 四参：缺席键不送；P2-45 六参：AWithEnabled 为 False 即
   不送 enabled 键（daemon 侧缺席即缺省 true），True 即送 AEnabled 值，
   与 CLI `BpParamsJson`/`ClientBreakpointSet` 同对形）。 }
+function UdsPermissionClearParams(const ASession: string;
+  AIndex: Integer): string;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  if ASession <> '' then
+  begin
+    B.Key('sessionId');
+    B.Str(ASession);
+  end;
+  B.Key('index');
+  B.Int(AIndex);
+  B.EndObject;
+  Result := B.ToString;
+end;
+
 function UdsFollowParams(const ASession, ABpId, ATool, AInput: string;
   AWithEnabled: Boolean = False; AEnabled: Boolean = True): string;
 var

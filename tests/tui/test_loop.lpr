@@ -2403,6 +2403,8 @@ type
     function JobsTick: Integer;
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
+    procedure MirrorPermissions(const AKeys: array of string);
+    procedure ClearPermissions;
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
   end;
@@ -2820,6 +2822,14 @@ function TTestSnapPort.PermissionsClear(AIndex: Integer;
 begin
   ANote := 'permissions: cleared ' + IntToStr(AIndex);
   Result := True;
+end;
+
+procedure TTestSnapPort.MirrorPermissions(const AKeys: array of string);
+begin
+end;
+
+procedure TTestSnapPort.ClearPermissions;
+begin
 end;
 
 function TTestSnapPort.BreakpointCapped(out ACapped: Boolean): Boolean;
@@ -6657,6 +6667,32 @@ begin
   CheckEqual('second', TakeConfirmInput, 'set overwrites');
 end;
 
+{ R-B42：远端结果镜像进本地表——跟随态远端权威，断链后本地态不能留旧
+  授权。语义 = 用远端键集整体替换 always 键，精确键保留。 }
+procedure TestPermissionsMirror;
+var
+  Port: TFakeRuntimePort;
+  RunIf: IRunPort;
+begin
+  Port := TFakeRuntimePort.Create;
+  CheckTrue(Port.GetInterface(IRunPort, RunIf), 'run narrow QI');
+  try
+    RunIf.MirrorPermissions(['exec:git', 'always:writefile:a.txt']);
+    CheckEqual(1, Port.FakeMirrorCalls, 'mirror called');
+    CheckEqual(2, Length(Port.FakeMirroredPermissions), 'two keys mirrored');
+    CheckEqual('exec:git', Port.FakeMirroredPermissions[0], 'order kept');
+    CheckFalse(Port.FakeMirrorCleared, 'not a clear');
+
+    RunIf.ClearPermissions;
+    CheckEqual(2, Port.FakeMirrorCalls, 'clear called');
+    CheckTrue(Port.FakeMirrorCleared, 'clear flagged');
+    CheckEqual(0, Length(Port.FakeMirroredPermissions), 'mirror emptied');
+  finally
+    RunIf := nil;
+    Port := nil;
+  end;
+end;
+
 { R-B37：/permissions 驾驶舱两效果（list 回显 / clear 索引透传）。 }
 procedure TestLoopPermissionsEffect;
 var
@@ -6834,6 +6870,7 @@ begin
   T.Test('jobs tick pump (P2-6)', @TestLoopJobsTickPump);
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
   T.Test('permissions effect via ports (R-B37)', @TestLoopPermissionsEffect);
+  T.Test('permissions mirror to local table (R-B42)', @TestPermissionsMirror);
   T.Test('workflow effects via ports (T-31)', @TestLoopWorkflowEffects);
   T.Test('workflow bridge gates (T-31)', @TestWorkflowBridgeGates);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);

@@ -116,6 +116,14 @@ function TuiTcpFetchList(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
 function TuiTcpFetchSnapshot(const AAddr: string; APort: UInt16;
   AHasTcp: Boolean; const AToken, ASessionId: string;
   out AResultJson, AErr: string): TUdsSnapRoute;
+{ R-B42：always 驾驶舱 TCP 臂（与 UDS 腿一一对称；AHasTcp=False 即 urLocal，
+  拒连即硬错禁回退）。 }
+function TuiTcpFetchPermissionAlways(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+function TuiTcpClearPermissionAlways(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string; AIndex: Integer;
+  out AResultJson, AErr: string): TUdsSnapRoute;
 function TuiTcpFetchJobs(const AAddr: string; APort: UInt16; AHasTcp: Boolean;
   const AToken, ASessionId: string;
   out AResultJson, AErr: string): TUdsSnapRoute;
@@ -622,6 +630,56 @@ begin
     Exit(urLocal);
   Res := code888.server.tcprpc.TcpStateSnapshot(AAddr, APort, AToken,
     ASessionId);
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError:
+      begin
+        if not Res.Reached then
+          AErr := TuiTcpUnreachableText
+        else
+          AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
+      end;
+  end;
+end;
+
+function TuiTcpFetchPermissionAlways(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpPermissionAlwaysList(AAddr, APort, AToken,
+    ASessionId);
+  Result := TcpRouteOfRes(AHasTcp, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError:
+      begin
+        if not Res.Reached then
+          AErr := TuiTcpUnreachableText
+        else
+          AErr := TuiTcpDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
+      end;
+  end;
+end;
+
+function TuiTcpClearPermissionAlways(const AAddr: string; APort: UInt16;
+  AHasTcp: Boolean; const AToken, ASessionId: string; AIndex: Integer;
+  out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if not AHasTcp then
+    Exit(urLocal);
+  Res := code888.server.tcprpc.TcpPermissionAlwaysClear(AAddr, APort, AToken,
+    ASessionId, AIndex);
   Result := TcpRouteOfRes(AHasTcp, Res);
   case Result of
     urDaemon: AResultJson := Res.ResultJson;

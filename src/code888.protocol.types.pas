@@ -334,6 +334,12 @@ function ApprovalStoreDelete(var Store: TApprovalStore;
   const AKey: string): Boolean;
 { 清空全部 always 键（保留精确键）；返回删除条数。 }
 function ApprovalStoreClearAlways(var Store: TApprovalStore): Integer;
+{ R-B42：用给定键集整体替换 always 键（非 always 条目保留）。
+  远端驾驶舱镜像语义单源——bridge 与门测共用同一实现，避免测试里
+  重写一遍逻辑导致「测的是测试自己的拷贝」。满表时多余键 fail-closed
+  丢弃（沿 ApprovalStorePutAlways 哲学，不回滚已写入项）。 }
+procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;
+  const AKeys: array of string);
 function EmptyApprovalStore: TApprovalStore;
 
 { S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
@@ -623,6 +629,24 @@ begin
       System.Delete(Store.Entries, I, 1);
       Inc(Result);
     end;
+end;
+
+procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;
+  const AKeys: array of string);
+var
+  LKeep: TApprovalStore;
+  I: Integer;
+begin
+  LKeep := EmptyApprovalStore;
+  for I := 0 to High(Store.Entries) do
+    if not Store.Entries[I].Always then
+    begin
+      System.SetLength(LKeep.Entries, System.Length(LKeep.Entries) + 1);
+      LKeep.Entries[System.Length(LKeep.Entries) - 1] := Store.Entries[I];
+    end;
+  for I := 0 to High(AKeys) do
+    ApprovalStorePutAlways(LKeep, AKeys[I], True);
+  Store := LKeep;
 end;
 
 procedure ClearToolCall(var C: TToolCall);

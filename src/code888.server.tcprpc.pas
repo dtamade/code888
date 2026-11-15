@@ -52,6 +52,12 @@ function TcpStateSnapshot(const AHost: string; APort: UInt16;
   约定（本组不新增 decide/approve 臂，不新增拒码门测，零新增腿）。
   E-T3 抬走清单（docs-only）：dial 可抬走 / link 随行 / tcprpc 留仓三分
   （本单元留仓不随出站走；P0-2 冻结不变）。 }
+{ R-B42：always 驾驶舱 TCP 臂（与 UDS 两客户端同形：list 回
+  `{"grants":[...]}`、clear 回 `{"removed":n}`；同预载组）。 }
+function TcpPermissionAlwaysList(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string): TUdsRpcResult;
+function TcpPermissionAlwaysClear(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string; AIndex: Integer): TUdsRpcResult;
 function TcpJobsList(const AHost: string; APort: UInt16;
   const AToken, ASessionId: string): TUdsRpcResult;
 function TcpBreakpointList(const AHost: string; APort: UInt16;
@@ -414,6 +420,21 @@ function TcpFollowParams(const ASession, ABpId, ATool, AInput: string;
 begin
   Result := UdsFollowParams(ASession, ABpId, ATool, AInput, AWithEnabled,
     AEnabled);
+end;
+
+function TcpPermissionAlwaysList(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string): TUdsRpcResult;
+begin
+  Result := TcpSessionPrimeAndCall(AHost, APort, AToken,
+    'code888/permission/always/list', UdsFollowParams(ASessionId, '', '', ''));
+end;
+
+function TcpPermissionAlwaysClear(const AHost: string; APort: UInt16;
+  const AToken, ASessionId: string; AIndex: Integer): TUdsRpcResult;
+begin
+  Result := TcpSessionPrimeAndCall(AHost, APort, AToken,
+    'code888/permission/always/clear',
+    UdsPermissionClearParams(ASessionId, AIndex));
 end;
 
 function TcpJobsList(const AHost: string; APort: UInt16;

@@ -2990,8 +2990,36 @@ begin
         if FSnap = nil then Exit;
         { R-B41：daemon 跟随链路在场即读远端会话审批表；缺席回退本地桥
           （与 jobs/breakpoint 同路由决策）。远端硬错禁回退，错行直出。 }
-        { R-B41：本轮只做 UDS 腿（TCP 驾驶舱留后继刀，见 PLAN §观察项）。 }
-        if Trim(FUdsSock) <> '' then
+        { R-B42：TCP 臂补齐（与 UDS 腿一一对称；远端成功即镜像本地表，
+          保证切回本地态时不读旧表）。 }
+        if FFollowTcp then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiTcpFetchPermissionAlways(FFollowAddr, FFollowPort,
+            FFollowTcp, FUdsToken, LSessId2, LPermJson, LErr2) of
+            urDaemon:
+              begin
+                if code888.tui.port.TuiPermissionsGrantsOf(LPermJson, LGrantKeys) then
+                begin
+                  FSnap.MirrorPermissions(LGrantKeys);
+                  FSession.SetCopyHint(
+                    code888.tui.port.TuiPermissionsNoteFrom(LGrantKeys,
+                      'daemon ·'))
+                end
+                else
+                  FSession.SetCopyHint('tcp: daemon: bad grants shape');
+                Exit(True);
+              end;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+                Exit(True);
+              end;
+          end;
+        end
+        else if Trim(FUdsSock) <> '' then
         begin
           LSessId2 := '';
           if FSession <> nil then
@@ -3003,9 +3031,12 @@ begin
                 { R-B41：来源前缀让“走了远端”可判别（本地空表文案相同，
                   无标记时远端腿的证据恒真）。 }
                 if code888.tui.port.TuiPermissionsGrantsOf(LPermJson, LGrantKeys) then
+                begin
+                  FSnap.MirrorPermissions(LGrantKeys);
                   FSession.SetCopyHint(
                     code888.tui.port.TuiPermissionsNoteFrom(LGrantKeys,
                       'daemon ·'))
+                end
                 else
                   FSession.SetCopyHint('uds: daemon: bad grants shape');
                 Exit(True);
@@ -3035,7 +3066,33 @@ begin
         { R-B41：写穿远端（与 list 同路由；daemon 成功后仍收敛本地行文
           以保持回执形状一致——本地表由 daemon 侧独立维护，TUI 本地桥
           只在非跟随态才是权威）。 }
-        if Trim(FUdsSock) <> '' then
+        if FFollowTcp then
+        begin
+          LSessId2 := '';
+          if FSession <> nil then
+            LSessId2 := FSession.State.Status.SessionId;
+          case TuiTcpClearPermissionAlways(FFollowAddr, FFollowPort,
+            FFollowTcp, FUdsToken, LSessId2, LPermIdx, LPermJson, LErr2) of
+            urDaemon:
+              begin
+                if code888.tui.port.TuiPermissionsRemovedOf(LPermJson, LRemoved) then
+                begin
+                  FSnap.ClearPermissions;
+                  FSession.SetCopyHint('daemon · permissions: cleared ' +
+                    IntToStr(LRemoved) + ' grant(s)')
+                end
+                else
+                  FSession.SetCopyHint('tcp: daemon: bad clear ack');
+                Exit(True);
+              end;
+            urHardError:
+              begin
+                FSession.SetCopyHint(LErr2);
+                Exit(True);
+              end;
+          end;
+        end
+        else if Trim(FUdsSock) <> '' then
         begin
           LSessId2 := '';
           if FSession <> nil then
@@ -3045,8 +3102,11 @@ begin
             urDaemon:
               begin
                 if code888.tui.port.TuiPermissionsRemovedOf(LPermJson, LRemoved) then
+                begin
+                  FSnap.ClearPermissions;
                   FSession.SetCopyHint('daemon · permissions: cleared ' +
                     IntToStr(LRemoved) + ' grant(s)')
+                end
                 else
                   FSession.SetCopyHint('uds: daemon: bad clear ack');
                 Exit(True);
