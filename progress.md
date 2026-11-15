@@ -16798,4 +16798,4 @@
 - 负向验证三轮迭代：v1（bridge 写循环、测试抄一遍）→ 去锁仍绿，恒真断言无效；v2（下沉协议层、断言恰好 1 键）→ 正负都偶红，断言与并发语义冲突；v3（撕裂检测 + 800×3000）→ 正向 3/3 绿、去锁 **4/4 红**（3 次 `exactly one mirror key` 失败 + 1 次 AV）。
 - 顺带修测试自身三缺陷：`SubmitDirect(@Ctx)` 传栈地址导致 teardown 后 worker 访问已释放内存（改堆 + `Done` 事件 + `ShutdownTimeout`）；`Pool := nil` 不保证线程结束；预置精确键用 `Get→改→Set`（正是要消除的模式，改 `ApprovalPut`）。
 - 门测：`test_phase1` **241/0**、`test_protocol` 83/0、`test_permission` 130/0、`test_tools` 395/0、`test_tui_session` 254/0、`test_agent` 151/0、`test_layout` 15/0、`test_loop` 138/0；`check-modules` PASS（regen 新增 `nextpas.core.sync` 边）、`docs-check` PASS、GEN **3947**。
-- 观察项：`GetApproval` 是值拷贝，锁外改再 Set 会丢并发写（API 陷阱，已在注释写明；后续可考虑 deprecated，只留原子面）；锁粒度整表（频率极低，不值得细分）；`ApprovalStoreMirrorAlways` 满表 fail-closed 丢多余键、未回滚已写入项。文档：`PLAN-realuse-round35.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3946→**3947**。`v0.1.0` tag 不动。
+- 观察项：`GetApproval` 是值拷贝，锁外改再 Set 会丢并发写（API 陷阱，已在注释写明；后续可考虑 deprecated，只留原子面）；锁粒度整表（频率极低，不值得细分）；`ApprovalStoreMirrorAlways` 满表 fail-closed 丢多余键、未回滚已写入项。文档：`PLAN-realuse-round35.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3946→**3947**。提交 `de94e521`。`v0.1.0` tag 不动。
