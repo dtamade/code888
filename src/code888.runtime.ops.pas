@@ -83,9 +83,10 @@ type
     { F-F：always 前缀键沉淀直写（Always=True 前缀键；满表 False fail-closed）。 }
     function ApprovalPutAlways(const AKey: string;
       AApproved: Boolean): Boolean;
-    { R-B43：原子镜像（读-改-写在同一把锁内；TUI 远端驾驶舱用）。
-      避免 GetApproval → 改 → SetApproval 三段的写回覆盖并发 turn 写入。 }
-    procedure ApprovalMirrorAlways(const AKeys: array of string);
+    { R-B43/R-B45：原子镜像（读-改-写在同一把锁内；TUI 远端驾驶舱用）。
+      避免 GetApproval → 改 → SetApproval 三段的写回覆盖并发 turn 写入。
+      返回 False = 满表全回滚（表未改动，调用方须报告镜像失败）。 }
+    function ApprovalMirrorAlways(const AKeys: array of string): Boolean;
     { R-B44：原子按序号删（0=全清），返回删除条数（原子；不再 Get→改→Set）。 }
     function ApprovalClearAlwaysAt(AIndex: Integer): Integer;
     procedure SetConfirm(ACallback: TConfirmCallback);
@@ -374,11 +375,12 @@ begin
   end;
 end;
 
-procedure TOpsShared.ApprovalMirrorAlways(const AKeys: array of string);
+function TOpsShared.ApprovalMirrorAlways(
+  const AKeys: array of string): Boolean;
 begin
   FMuApproval.Acquire;
   try
-    ApprovalStoreMirrorAlways(FApproval, AKeys);
+    Result := ApprovalStoreMirrorAlways(FApproval, AKeys);
   finally
     FMuApproval.Release;
   end;

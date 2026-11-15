@@ -16807,3 +16807,11 @@
 - 门测：`test_protocol` **84/0**（新增 `approval store clear-at`：按序删第 2 条、越界 0、负数 0、全清 2 条、全清幂等、精确键存活）；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN **3948**。
 - 负向验证：把 `ClearAlwaysAt` 的索引改成恒取第 0 条 → `first kept: expected exec:a, actual exec:b` 红；还原绿。
 - 观察项：`ApprovalStoreClearAlwaysAt` 越界返回 0 与「空表全清返回 0」不可区分，server 侧先用 `ApprovalAlwaysKeys` 做只读越界校验再删（两段间仍有微窗口，但最坏删到别的下标而非覆盖整表）；若要严格区分可改返回 `(removed, ok)` 二元组；`MirrorAlways` 满表 fail-closed 未回滚（沿用 R-B43 登记）。文档：`PLAN-realuse-round36.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3947→**3948**。提交 `46f6ea1a`。`v0.1.0` tag 不动。
+
+## R-B45 — 长期机制第 37 轮：镜像全成或全回滚（2026-11-16）
+
+- 来源：R-B42 的 `ApprovalStoreMirrorAlways` 满表时「写满就丢余下键」，会得到既非远端也非本地的**半镜像**：用户以为远端授权已同步，断链切回本地态后部分消失，且函数返回 void、无任何错误信号。
+- 实现：签名改 `Boolean`；预检「非 always 条目 + 键集非空元素」> 4096 时 `Exit(False)` 且 store 一字未改（全回滚）；键集空串跳过（此前会塞空键槽）；Boolean 整链透传 `TOpsShared.ApprovalMirrorAlways` → `TRuntimeCluster.MirrorApprovalAlways` → `TRuntimeAssemblyPort.MirrorApprovalAlways` → `TRuntimeBridge.MirrorPermissions` ⇄ `IPort.MirrorPermissions`；loop 的 TCP/UDS 两条镜像分支在 False 时显式 `daemon: grants listed but local mirror full`，不再假装成功。
+- 门测：`test_protocol` **85/0**（新增 `approval store mirror rollback`：4097 键 → False 且 store 完全不变、原始 always 与精确键都在；4096 键 → True 且 4095 个 always 全镜像、精确键存活）；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN **3949**。
+- 负向验证：删掉 `if LNeed > 4096 then Exit` → `oversize rejected` 红；还原绿。
+- 观察项：预检是保守上界（不去重），键集含大量重复会误拒——当前调用方传 `ApprovalStoreAlwaysKeys` 输出（天然去重），不构成实际问题；阈值 4096 与 `ApprovalStorePut/PutAlways` 同源未引入新常量；极端「远端张数 ≫ 本地容量」时用户只能看到错误提示，属容量设计问题登记不做。文档：`PLAN-realuse-round37.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3948→**3949**。`v0.1.0` tag 不动。

@@ -2403,7 +2403,7 @@ type
     function JobsTick: Integer;
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
-    procedure MirrorPermissions(const AKeys: array of string);
+    function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
@@ -2824,8 +2824,10 @@ begin
   Result := True;
 end;
 
-procedure TTestSnapPort.MirrorPermissions(const AKeys: array of string);
+function TTestSnapPort.MirrorPermissions(
+  const AKeys: array of string): Boolean;
 begin
+  Result := True;
 end;
 
 procedure TTestSnapPort.ClearPermissions;

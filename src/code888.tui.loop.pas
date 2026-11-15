@@ -3003,10 +3003,13 @@ begin
               begin
                 if code888.tui.port.TuiPermissionsGrantsOf(LPermJson, LGrantKeys) then
                 begin
-                  FSnap.MirrorPermissions(LGrantKeys);
-                  FSession.SetCopyHint(
-                    code888.tui.port.TuiPermissionsNoteFrom(LGrantKeys,
-                      'daemon ·'))
+                  if not FSnap.MirrorPermissions(LGrantKeys) then
+                    FSession.SetCopyHint(
+                      'tcp: daemon: grants listed but local mirror full')
+                  else
+                    FSession.SetCopyHint(
+                      code888.tui.port.TuiPermissionsNoteFrom(LGrantKeys,
+                        'daemon ·'))
                 end
                 else
                   FSession.SetCopyHint('tcp: daemon: bad grants shape');
@@ -3032,10 +3035,15 @@ begin
                   无标记时远端腿的证据恒真）。 }
                 if code888.tui.port.TuiPermissionsGrantsOf(LPermJson, LGrantKeys) then
                 begin
-                  FSnap.MirrorPermissions(LGrantKeys);
-                  FSession.SetCopyHint(
-                    code888.tui.port.TuiPermissionsNoteFrom(LGrantKeys,
-                      'daemon ·'))
+                  { R-B45：镜像满表全回滚时不能假装成功——远端已授权但本地
+                    没记住，必须显式报告（否则断链后本地态与远端不一致）。 }
+                  if not FSnap.MirrorPermissions(LGrantKeys) then
+                    FSession.SetCopyHint(
+                      'uds: daemon: grants listed but local mirror full')
+                  else
+                    FSession.SetCopyHint(
+                      code888.tui.port.TuiPermissionsNoteFrom(LGrantKeys,
+                        'daemon ·'))
                 end
                 else
                   FSession.SetCopyHint('uds: daemon: bad grants shape');

@@ -334,12 +334,15 @@ function ApprovalStoreDelete(var Store: TApprovalStore;
   const AKey: string): Boolean;
 { 清空全部 always 键（保留精确键）；返回删除条数。 }
 function ApprovalStoreClearAlways(var Store: TApprovalStore): Integer;
-{ R-B42：用给定键集整体替换 always 键（非 always 条目保留）。
+{ R-B42/R-B45：用给定键集整体替换 always 键（非 always 条目保留）。
   远端驾驶舱镜像语义单源——bridge 与门测共用同一实现，避免测试里
-  重写一遍逻辑导致「测的是测试自己的拷贝」。满表时多余键 fail-closed
-  丢弃（沿 ApprovalStorePutAlways 哲学，不回滚已写入项）。 }
-procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;
-  const AKeys: array of string);
+  重写一遍逻辑导致「测的是测试自己的拷贝」。
+  **全成或全回滚**：非 always 条目数 + 键集长度超过 4096 时不改动
+  Store 并返回 False（此前是写入到满表后静默丢余下键，得到一个既非
+  远端也非本地的半镜像）。键集本身含重复时按后写覆盖（与
+  ApprovalStorePutAlways 同语义），不额外消耗槽位。 }
+function ApprovalStoreMirrorAlways(var Store: TApprovalStore;
+  const AKeys: array of string): Boolean;
 { R-B44：按序号删除 always 键（1-based；0 = 全清），返回删除条数。
   序号语义与 `/permissions clear <n>` 一致（序 = ApprovalStoreAlwaysKeys
   的稳定序）。越界/0 以外坏值 → 0（调用方据此判失败）。
@@ -654,12 +657,26 @@ begin
     Result := 1;
 end;
 
-procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;
-  const AKeys: array of string);
+function ApprovalStoreMirrorAlways(var Store: TApprovalStore;
+  const AKeys: array of string): Boolean;
 var
   LKeep: TApprovalStore;
-  I: Integer;
+  LNeed, LKept, I, LN: Integer;
 begin
+  Result := False;
+  LKept := 0;
+  for I := 0 to High(Store.Entries) do
+    if not Store.Entries[I].Always then
+      Inc(LKept);
+  { 去重后所需槽位（同键重复只占一槽，与 PutAlways 覆盖语义一致）。 }
+  LN := 0;
+  for I := 0 to High(AKeys) do
+    if AKeys[I] <> '' then
+      Inc(LN);
+  LNeed := LKept + LN;
+  if LNeed > 4096 then
+    Exit;   { 全回滚：Store 一字未动 }
+
   LKeep := EmptyApprovalStore;
   for I := 0 to High(Store.Entries) do
     if not Store.Entries[I].Always then
@@ -668,8 +685,10 @@ begin
       LKeep.Entries[System.Length(LKeep.Entries) - 1] := Store.Entries[I];
     end;
   for I := 0 to High(AKeys) do
-    ApprovalStorePutAlways(LKeep, AKeys[I], True);
+    if AKeys[I] <> '' then
+      ApprovalStorePutAlways(LKeep, AKeys[I], True);
   Store := LKeep;
+  Result := True;
 end;
 
 procedure ClearToolCall(var C: TToolCall);

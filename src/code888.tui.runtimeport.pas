@@ -301,7 +301,7 @@ type
       未知索引 False 不静默；不抛。 }
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
-    procedure MirrorPermissions(const AKeys: array of string);
+    function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     { E2-T1 窄口三法（port.pas §E1.2 声明面已冻结，签名逐字对齐；桥只报
       事实，裁决留 TUI 侧 EditorOpenVerdictOf / ExternalEditDecide）：
@@ -3419,14 +3419,16 @@ end;
   表不能留旧授权（否则撤销过的键复活）。语义 = 用远端键集整体替换本地
   always 键；精确键（R-B35 外部预置）保留不动。持 FLock 与 turn 的
   ApprovalPutAlways 同锁。 }
-procedure TRuntimeBridge.MirrorPermissions(const AKeys: array of string);
+function TRuntimeBridge.MirrorPermissions(
+  const AKeys: array of string): Boolean;
 begin
+  Result := False;
   if FRuntime = nil then
     Exit;
   { R-B43：读-改-写在 runtime 共享面同一把锁内完成（此前 Get→改→Set
     三段跨锁，会覆盖并发 turn 的 ApprovalPutAlways）。镜像语义单源仍在
     protocol.types.ApprovalStoreMirrorAlways。 }
-  FRuntime.Assembly.MirrorApprovalAlways(AKeys);
+  Result := FRuntime.Assembly.MirrorApprovalAlways(AKeys);
 end;
 
 { R-B42：远端全清后的本地镜像（清 always、留精确键）。 }

@@ -180,7 +180,7 @@ type
     function GetApproval: TApprovalStore;
     function ApprovalAlwaysKeys: TApprovalKeyArray;
     { R-B43：原子镜像（读-改-写同锁；TUI 远端驾驶舱用）。 }
-    procedure MirrorApprovalAlways(const AKeys: array of string);
+    function MirrorApprovalAlways(const AKeys: array of string): Boolean;
     function ApprovalClearAlwaysAt(AIndex: Integer): Integer;
     function ApprovalPutAlways(const AKey: string;
       AApproved: Boolean): Boolean;
@@ -846,10 +846,13 @@ begin
     FCShared.SetApproval(AStore);
 end;
 
-procedure TRuntimeCluster.MirrorApprovalAlways(const AKeys: array of string);
+function TRuntimeCluster.MirrorApprovalAlways(
+  const AKeys: array of string): Boolean;
 begin
   if FCShared <> nil then
-    FCShared.ApprovalMirrorAlways(AKeys);
+    Result := FCShared.ApprovalMirrorAlways(AKeys)
+  else
+    Result := False;
 end;
 
 function TRuntimeCluster.ApprovalAlwaysKeys: TApprovalKeyArray;

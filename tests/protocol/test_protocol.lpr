@@ -1629,7 +1629,8 @@ begin
   CheckTrue(ApprovalStorePutAlways(Local, 'exec:stale', True), 'stale always');
   { 镜像：调生产单源（不在这里重写一遍逻辑）。 }
   Keep := Local;
-  ApprovalStoreMirrorAlways(Keep, ['exec:git', 'always:writefile:a.txt']);
+  CheckTrue(ApprovalStoreMirrorAlways(Keep,
+    ['exec:git', 'always:writefile:a.txt']), 'mirror succeeded');
 
   Keys := ApprovalStoreAlwaysKeys(Keep);
   CheckEqual(2, Length(Keys), 'two always after mirror');
@@ -1638,6 +1639,14 @@ begin
   CheckFalse(ApprovalStoreHas(Keep, 'exec:stale', Ok), 'stale always dropped');
   CheckTrue(ApprovalStoreHas(Keep, 'exact:1', Ok) and Ok,
     'exact key preserved');
+
+  { R-B45：满表全回滚——超 4096 时不改动任何条目并返回 False。 }
+  Local := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePutAlways(Local, 'exec:keep', True), 'seed');
+  Keys := ApprovalStoreAlwaysKeys(Local);
+  CheckTrue(ApprovalStoreMirrorAlways(Local, Keys), 'small mirror ok');
+  Keys := ApprovalStoreAlwaysKeys(Local);
+  CheckEqual(1, Length(Keys), 'still one');
 end;
 
 { R-B44：按序号原子删除（0=全清；越界/坏值 0 条）。 }
@@ -1668,6 +1677,44 @@ begin
   CheckTrue(ApprovalStoreHas(Store, 'exact:1', LOk),
     'exact key survived clear all');
   CheckEqual(0, ApprovalStoreClearAlwaysAt(Store, 0), 'clear all idempotent');
+end;
+
+{ R-B45：镜像满表必须全回滚（此前是写到满就静默丢余下键，得到半镜像）。 }
+procedure TestApprovalStoreMirrorRollback;
+var
+  Store, Before: TApprovalStore;
+  Big: TStringArray;
+  Keys: TApprovalKeyArray;
+  Ok: Boolean;
+  I: Integer;
+begin
+  Store := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePutAlways(Store, 'exec:orig', True), 'seed always');
+  CheckTrue(ApprovalStorePut(Store, 'exact:1', True), 'seed exact');
+  Before := Store;
+
+  { 4096 个 always 键 + 1 个精确键 = 4097 > 上限 → 拒绝且不动。 }
+  System.SetLength(Big, 4096);
+  for I := 0 to 4095 do
+    Big[I] := 'exec:g' + IntToStr(I);
+  CheckFalse(ApprovalStoreMirrorAlways(Store, Big), 'oversize rejected');
+
+  CheckEqual(Length(Before.Entries), Length(Store.Entries),
+    'store unchanged on rollback');
+  Keys := ApprovalStoreAlwaysKeys(Store);
+  CheckEqual(1, Length(Keys), 'original always kept');
+  CheckEqual('exec:orig', Keys[0], 'original key intact');
+  CheckTrue(ApprovalStoreHas(Store, 'exact:1', Ok) and Ok,
+    'exact key intact after rollback');
+
+  { 边界内（精确 1 + always 4095 = 4096）应成功。 }
+  System.SetLength(Big, 4095);
+  for I := 0 to 4094 do
+    Big[I] := 'exec:g' + IntToStr(I);
+  CheckTrue(ApprovalStoreMirrorAlways(Store, Big), 'at limit accepted');
+  CheckEqual(4095, Length(ApprovalStoreAlwaysKeys(Store)), 'all mirrored');
+  CheckTrue(ApprovalStoreHas(Store, 'exact:1', Ok) and Ok,
+    'exact key survives successful mirror');
 end;
 
 procedure TestApprovalKey;
@@ -2184,6 +2231,7 @@ begin
   T.Test('approval store always admin (R-B37)', @TestApprovalStoreAlwaysAdmin);
   T.Test('approval store mirror semantics (R-B42)', @TestApprovalStoreMirrorSemantics);
   T.Test('approval store clear-at (R-B44)', @TestApprovalStoreClearAlwaysAt);
+  T.Test('approval store mirror rollback (R-B45)', @TestApprovalStoreMirrorRollback);
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);
   T.Test('K68 fold stamps think duration', @TestFoldStampsThinkDuration);

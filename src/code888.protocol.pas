@@ -211,8 +211,8 @@ function ApprovalStoreAlwaysKeys(const Store: TApprovalStore):
 function ApprovalStoreDelete(var Store: TApprovalStore;
   const AKey: string): Boolean; inline;
 function ApprovalStoreClearAlways(var Store: TApprovalStore): Integer; inline;
-procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;
-  const AKeys: array of string); inline;
+function ApprovalStoreMirrorAlways(var Store: TApprovalStore;
+  const AKeys: array of string): Boolean; inline;
 function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
   AIndex: Integer): Integer; inline;
 function EmptyApprovalStore: TApprovalStore; inline;
@@ -461,10 +461,10 @@ begin
   Result := code888.protocol.types.ApprovalStoreClearAlways(Store);
 end;
 
-procedure ApprovalStoreMirrorAlways(var Store: TApprovalStore;
-  const AKeys: array of string);
+function ApprovalStoreMirrorAlways(var Store: TApprovalStore;
+  const AKeys: array of string): Boolean;
 begin
-  code888.protocol.types.ApprovalStoreMirrorAlways(Store, AKeys);
+  Result := code888.protocol.types.ApprovalStoreMirrorAlways(Store, AKeys);
 end;
 
 function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;

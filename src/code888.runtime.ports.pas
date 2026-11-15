@@ -219,7 +219,7 @@ type
     procedure SetConfirmCallback(ACallback: TConfirmCallback);
     function GetApprovalStore: TApprovalStore;
     { R-B43：原子镜像 always 键（读-改-写同锁；TUI 远端驾驶舱用）。 }
-    procedure MirrorApprovalAlways(const AKeys: array of string);
+    function MirrorApprovalAlways(const AKeys: array of string): Boolean;
     { R-B44：原子按序号删（0=全清），返回删除条数。 }
     function ClearApprovalAlwaysAt(AIndex: Integer): Integer;
     { R-B44：原子只读 always 键集。 }
@@ -770,10 +770,10 @@ begin
   Result := FCluster.GetApproval;
 end;
 
-procedure TRuntimeAssemblyPort.MirrorApprovalAlways(
-  const AKeys: array of string);
+function TRuntimeAssemblyPort.MirrorApprovalAlways(
+  const AKeys: array of string): Boolean;
 begin
-  FCluster.MirrorApprovalAlways(AKeys);
+  Result := FCluster.MirrorApprovalAlways(AKeys);
 end;
 
 function TRuntimeAssemblyPort.ApprovalAlwaysKeys: TApprovalKeyArray;
