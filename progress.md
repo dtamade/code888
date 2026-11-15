@@ -16772,4 +16772,4 @@
 - 修法：新增纯函数 `tui.port.TuiPermissionEntryText`——`exec:<prefix>`→`Exec · <prefix>`、`always:<tool>:<scope>`→`<Tool> · <scope>`（已知工具名映射 writefile/readfile/listdir/applypatch/grep/glob/fetchurl，未知与未来键形原样，空键 `''`）；`TuiPermissionsNote` 与 `runtimeport.PermissionsClear` 回执同源。键零改动（`ApprovalStoreHas` 仍精确比原键），只改展示层。
 - 门测：`test_tui_session` **254/0**（`RB37 permissions console` 加强为 5 条映射断言 + 「列表不含 `exec:git` 原文」负向断言）；`check-modules`/`docs-check`/`gen-test-count` PASS（无新 T.Test，GEN 保持 **3943**）。
 - 真 tmux（120×40，隔离 HOME/workspace，mock）：Exec always 后 `/permissions` → `[1] Exec · git | /permissions clear <n|all>`；`clear 1` → `permissions: removed Exec · git`（修前分别显示原始键）。
-- 观察项：展示名是显式白名单，新增路径工具需同步加一行（未知 fail-soft 显示原名）；未做按工具分组（当前规模平铺足够）；`exec:` prefix 本身已人读无需翻译。文档：`PLAN-realuse-round32.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。
+- 观察项：展示名是显式白名单，新增路径工具需同步加一行（未知 fail-soft 显示原名）；未做按工具分组（当前规模平铺足够）；`exec:` prefix 本身已人读无需翻译。文档：`PLAN-realuse-round32.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `79f0e428`。`v0.1.0` tag 不动。
