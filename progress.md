@@ -16830,3 +16830,11 @@
 - 证据（真 daemon + 本仓真 TCP 客户端 `TuiTcpFetchPermissionAlways`，与 loop 同函数）：`route=1`（`urDaemon`，证明走了远端而非回退本地）、`json={"grants":[]}`；daemon 侧裸 RPC 同轮实测 `LIST → {"grants":[]}`、`CLEAR-BAD(7) → -32602 no such grant`（R-B46 语义）、`CLEAR-ALL → {"removed":0}`。至此 `/permissions` 三条腿全部有可判别证据。
 - 三个坑（各对应 AGENTS 一条纪律）：① 裸 JSON 行 framing → daemon 完全无响应（正确是 LSP 风格 `Content-Length` 头，`server.rpc.FramePayload`）——「零信号≠不健康」，要看协议定义不能靠无错误日志推断；② `tui --local` 不受支持（只有 analyze 有此旗标），进程立即退出且空屏无日志——进程存活才是判据，前台跑一次即见 `error: --local is only supported by analyze`；③ `tmux send-keys -l "/permissions"` 整串发送时首个 `/` 打开 slash 菜单、后续字符进菜单过滤器、Enter 执行了 `/resume`——必须逐字符发送（30ms），真机脚本后续沿用。
 - 本轮纯验证：无 `src/` 改动、无新 T.Test（GEN 保持 **3950**）、`FULL=1 make check` 未重跑（无代码变更）。文档：`PLAN-realuse-round39.md`、ROADMAP §0。`v0.1.0` tag 不动。
+
+## R-B48 — 长期机制第 40 轮：镜像预检不再因重复键误拒（2026-11-16）
+
+- 来源：R-B45 的「全成或全回滚」用保守上界预检（`非always条目数 + 键集非空元素数`），与 `ApprovalStorePutAlways` 的「同键覆盖不占新槽」是两套规则。重复键会误拒——远端有 N 条授权，本地一条都不同步，而容量其实完全够。
+- 实现：放弃「先算需要多少槽」的预扫描（真去重 O(n²)），改**写临时副本 + 按实际结果判定**：搬非 always 条目时逐条判上限、写键时靠 `PutAlways` 返回值判满，任何失败 `Exit(False)` 丢弃副本（`Store` 一字未动 = 全回滚）；只有全部成功才 `Store := LKeep`。预检消失，预检与执行同规则。
+- 门测：`test_protocol` **86/0**——原有 4097 拒 / 4096 收两腿保持；新增「4096 个 `exec:dup` → 成功，always 只 1 条，精确键存活」；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules`/`docs-check` PASS、GEN 保持 **3950**（只加断言未加 T.Test）。
+- 负向验证：把实现改回「按元素数预算」（R-B45 旧行为）→ 干净红 `duplicates collapse into one slot`；还原绿。
+- 观察项：副本方案在极端输入（4096 个互异键）下内存峰值约 2×，当前上限无影响；若将来提高上限应改排序去重。文档：`PLAN-realuse-round40.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。

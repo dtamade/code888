@@ -683,32 +683,32 @@ function ApprovalStoreMirrorAlways(var Store: TApprovalStore;
   const AKeys: array of string): Boolean;
 var
   LKeep: TApprovalStore;
-  LNeed, LKept, I, LN: Integer;
+  LKept, I: Integer;
 begin
   Result := False;
   LKept := 0;
   for I := 0 to High(Store.Entries) do
     if not Store.Entries[I].Always then
       Inc(LKept);
-  { 去重后所需槽位（同键重复只占一槽，与 PutAlways 覆盖语义一致）。 }
-  LN := 0;
-  for I := 0 to High(AKeys) do
-    if AKeys[I] <> '' then
-      Inc(LN);
-  LNeed := LKept + LN;
-  if LNeed > 4096 then
-    Exit;   { 全回滚：Store 一字未动 }
-
+  { R-B48：不做「先去重再预算」的 O(n²) 预扫描，改为**先写到副本再判**。
+    LKeep 是临时副本，超限时直接丢弃、Store 一字未动（仍是全回滚），
+    而重复键由 ApprovalStorePutAlways 的覆盖语义自然去重——预检与写入
+    用同一套规则，不会出现「预检说超限但实际不超」的误拒。 }
   LKeep := EmptyApprovalStore;
   for I := 0 to High(Store.Entries) do
     if not Store.Entries[I].Always then
     begin
       System.SetLength(LKeep.Entries, System.Length(LKeep.Entries) + 1);
       LKeep.Entries[System.Length(LKeep.Entries) - 1] := Store.Entries[I];
+      if System.Length(LKeep.Entries) > 4096 then
+        Exit;   { 精确键本身就超限：丢弃副本，Store 未动 }
     end;
   for I := 0 to High(AKeys) do
     if AKeys[I] <> '' then
-      ApprovalStorePutAlways(LKeep, AKeys[I], True);
+    begin
+      if not ApprovalStorePutAlways(LKeep, AKeys[I], True) then
+        Exit;   { 副本已满（4096）：丢弃副本，Store 未动 }
+    end;
   Store := LKeep;
   Result := True;
 end;

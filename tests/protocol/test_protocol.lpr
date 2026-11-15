@@ -1736,7 +1736,22 @@ begin
   CheckTrue(ApprovalStoreHas(Store, 'exact:1', Ok) and Ok,
     'exact key intact after rollback');
 
+  { R-B48：重复键不重复占槽——4096 个重复键仍应成功（此前保守预检会误拒）。 }
+  Store := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePut(Store, 'exact:1', True), 'seed exact again');
+  System.SetLength(Big, 4096);
+  for I := 0 to 4095 do
+    Big[I] := 'exec:dup';
+  CheckTrue(ApprovalStoreMirrorAlways(Store, Big),
+    'duplicates collapse into one slot');
+  CheckEqual(1, Length(ApprovalStoreAlwaysKeys(Store)), 'one always entry');
+  CheckTrue(ApprovalStoreHas(Store, 'exact:1', Ok) and Ok,
+    'exact key survives duplicate mirror');
+
   { 边界内（精确 1 + always 4095 = 4096）应成功。 }
+  Store := EmptyApprovalStore;
+  CheckTrue(ApprovalStorePut(Store, 'exact:1', True), 'seed exact for limit');
+  System.SetLength(Big, 4095);
   System.SetLength(Big, 4095);
   for I := 0 to 4094 do
     Big[I] := 'exec:g' + IntToStr(I);
