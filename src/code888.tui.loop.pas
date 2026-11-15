@@ -2524,6 +2524,8 @@ var
   LPermIdx: Integer;
   { R-B41：远端驾驶舱暂存。 }
   LPermJson: string;
+  { R-B51：/permissions accept 索引暂存（0=列出，-1=全部）。 }
+  LAcceptIdx: Integer;
   LGrantKeys: TStringArray;
   LRemoved: Integer;
   { P2-165 提交载荷校验暂存：别名归一后落盘，非法载荷不写配置。 }
@@ -3057,6 +3059,21 @@ begin
           end;
         end;
         if not FSnap.PermissionsList(LNote2) then
+          FSession.SetCopyHint(LNote2)
+        else
+          FSession.SetCopyHint(LNote2);
+      end;
+    { R-B51：接受项目层放宽规则（''=列出待接受；'all'=全接受；n=第 n 条）。 }
+    efPermissionsAccept:
+      begin
+        if FSnap = nil then Exit;
+        if E.Payload = '' then
+          LAcceptIdx := 0
+        else if E.Payload = 'all' then
+          LAcceptIdx := -1
+        else if not TryStrToInt(E.Payload, LAcceptIdx) then
+          LAcceptIdx := 0;
+        if FSnap.PermissionsAccept(LAcceptIdx, LNote2) then
           FSession.SetCopyHint(LNote2)
         else
           FSession.SetCopyHint(LNote2);

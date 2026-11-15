@@ -206,6 +206,10 @@ type
     function MirrorPermissions(const AKeys: array of string): Boolean;
     { R-B42：远端全清后的本地镜像（清空 always 键，保留精确键）。 }
     procedure ClearPermissions;
+    { R-B51：项目层放宽规则的接受。AIndex=0 只列出待接受（ANote 为清单）；
+      AIndex=-1 全部接受；AIndex>=1 接受第 n 条。成功后重装权限上下文，
+      让规则立刻生效（不需重启）。 }
+    function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
   end;
 
   { t09 快照窄口：轮询只读镜像/流尾/优化/问询 + 最近会话；零拷贝别名，不抛。 }
@@ -248,6 +252,10 @@ type
     { R-B42：远端结果镜像进本地表（ISnapshotPort 同签名）。 }
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
+    { R-B51：项目层放宽规则的接受。AIndex=0 只列出待接受（ANote 为清单）；
+      AIndex=-1 全部接受；AIndex>=1 接受第 n 条。成功后重装权限上下文，
+      让规则立刻生效（不需重启）。 }
+    function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
   end;
 
   { T-24：MCP 只读状态窄口（与 ILoadPort 同形；数据源 = 本进程装配的
@@ -501,10 +509,15 @@ function TuiPermissionsGrantsOf(const AResultJson: string;
 { R-B41：daemon clear 回执 `{"removed":n}` 解析（坏形 False）。 }
 function TuiPermissionsRemovedOf(const AResultJson: string;
   out ARemoved: Integer): Boolean;
+{ R-B51：项目层有「待用户接受」的放宽规则时的启动提示（纯函数）。
+  必需——规则被静默剔除时用户完全看不出「这个项目本想放宽 X」，
+  会误以为项目没配或工具坏了。ABad 为规则条数；0 → ''（不打扰）。 }
+function TuiProjectRulesPendingText(ACount: Integer): string;
 { 解析 `/permissions` 子式：''/'list' → (plList,0)；'clear all' → (plClear,0)；
   'clear <n>' → (plClear,n)；其余 False（调用方回用法行）。 }
 type
-  TTuiPermissionsOp = (plList, plClear);
+  { R-B51：plAccept = `/permissions accept [all|<n>]`（项目层放宽规则接受）。 }
+  TTuiPermissionsOp = (plList, plClear, plAccept);
 function TuiPermissionsArgsParse(const AArgs: string;
   out AOp: TTuiPermissionsOp; out AIndex: Integer): Boolean;
 
@@ -720,6 +733,14 @@ begin
   Result := True;
 end;
 
+function TuiProjectRulesPendingText(ACount: Integer): string;
+begin
+  if ACount <= 0 then
+    Exit('');
+  Result := 'project wants to widen ' + IntToStr(ACount) +
+    ' rule(s); run /permissions accept to review';
+end;
+
 function TuiPermissionsArgsParse(const AArgs: string;
   out AOp: TTuiPermissionsOp; out AIndex: Integer): Boolean;
 var
@@ -732,17 +753,27 @@ begin
   L := Trim(AArgs);
   if (L = '') or (L = 'list') then
     Exit(True);
-  { 两段式语法单源：`clear` + (`all` | n)。多余段一律拒（fail-closed）。 }
+  { R-B51：`accept` 无参 = 只列出待接受；`accept all` = 全部接受；
+    `accept <n>` = 接受第 n 条。 }
+  if L = 'accept' then
+  begin
+    AOp := plAccept;
+    Exit(True);
+  end;
+  { 两段式语法单源：`clear|accept` + (`all` | n)。多余段一律拒。 }
   LPS := Pos(' ', L);
   if LPS = 0 then
     Exit(False);
   LSub := Copy(L, 1, LPS - 1);
   LNum := Trim(Copy(L, LPS + 1, MaxInt));
-  if LSub <> 'clear' then
+  if (LSub <> 'clear') and (LSub <> 'accept') then
     Exit(False);
   if Pos(' ', LNum) > 0 then
     Exit(False);
-  AOp := plClear;
+  if LSub = 'clear' then
+    AOp := plClear
+  else
+    AOp := plAccept;
   if LNum = 'all' then
     Exit(True);
   if not TryStrToInt(LNum, LN) or (LN < 1) then

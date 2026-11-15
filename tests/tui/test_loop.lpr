@@ -2403,6 +2403,7 @@ type
     function JobsTick: Integer;
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
+    function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     function _AddRef: LongInt; cdecl;
@@ -2832,6 +2833,13 @@ end;
 
 procedure TTestSnapPort.ClearPermissions;
 begin
+end;
+
+function TTestSnapPort.PermissionsAccept(AIndex: Integer;
+  out ANote: string): Boolean;
+begin
+  ANote := 'accepted';
+  Result := True;
 end;
 
 function TTestSnapPort.BreakpointCapped(out ACapped: Boolean): Boolean;
@@ -6669,6 +6677,58 @@ begin
   CheckEqual('second', TakeConfirmInput, 'set overwrites');
 end;
 
+{ R-B51：/permissions accept 三态载荷透传（''=列出，'all'=-1，n=n）。 }
+procedure TestPermissionsAcceptEffect;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil; SnapIf := nil; FoldIf := nil; WorkIf := nil; TreeIf := nil;
+  try
+    Fake.FakePermissionsAcceptNote := 'project wants to widen:';
+    E.Kind := efPermissionsAccept;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'list dispatches');
+    CheckEqual(0, Fake.FakePermissionsAcceptIndex, 'empty payload lists');
+
+    E.Payload := 'all';
+    CheckTrue(Lp.FireEffectForTest(E), 'accept all dispatches');
+    CheckEqual(-1, Fake.FakePermissionsAcceptIndex, 'all -> -1');
+
+    E.Payload := '3';
+    CheckTrue(Lp.FireEffectForTest(E), 'accept n dispatches');
+    CheckEqual(3, Fake.FakePermissionsAcceptIndex, 'n -> 3');
+
+    E.Payload := 'bogus';
+    CheckTrue(Lp.FireEffectForTest(E), 'bad payload handled');
+    CheckEqual(0, Fake.FakePermissionsAcceptIndex, 'bad -> list (0)');
+    CheckEqual(4, Fake.FakePermissionsAcceptCalls, 'four calls total');
+  finally
+    Lp.Free;
+    Sess.Free;
+    RunIf := nil; SnapIf := nil; FoldIf := nil; WorkIf := nil; TreeIf := nil;
+    Fake := nil;
+  end;
+end;
+
 { R-B42：远端结果镜像进本地表——跟随态远端权威，断链后本地态不能留旧
   授权。语义 = 用远端键集整体替换 always 键，精确键保留。 }
 procedure TestPermissionsMirror;
@@ -6873,6 +6933,7 @@ begin
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
   T.Test('permissions effect via ports (R-B37)', @TestLoopPermissionsEffect);
   T.Test('permissions mirror to local table (R-B42)', @TestPermissionsMirror);
+  T.Test('permissions accept effect (R-B51)', @TestPermissionsAcceptEffect);
   T.Test('workflow effects via ports (T-31)', @TestLoopWorkflowEffects);
   T.Test('workflow bridge gates (T-31)', @TestWorkflowBridgeGates);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);

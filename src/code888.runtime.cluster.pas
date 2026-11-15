@@ -34,6 +34,7 @@ uses
   code888.hooks,
   code888.config,
   code888.workspace.permission,
+  code888.workspace.permission.accepts,
   code888.runtime.env,
   code888.runtime.budget,
   code888.runtime.state,
@@ -110,6 +111,8 @@ type
     { T-31 workflow 配置层（workflow.enabled 走 runtime.workflow 全局开关；
       max_steps=0 表示不额外限步，>0 为绝对 phase 上限） }
     FCWorkflowMaxSteps: Integer;
+    { R-B51：待接受的项目层放宽规则快照（EnableWithProfile 时填）。 }
+    FPendingProjectRules: TPermRuleArray;
     { T-32 运行意图日志（随会话绑定重建；非持久会话为 nil） }
     FCRunJournal: TRunJournal;
     procedure MaybeCheckpointPrompt;
@@ -235,6 +238,9 @@ type
     { T-31：workflow.max_steps 配置层快照（0 = 不额外限步） }
     function WorkflowMaxSteps: Integer;
     procedure EnableWithProfile(const AProfileStr: string; const ACfg: TConfig);
+    { R-B51：项目层里「待用户接受」的放宽规则（最近一次 EnableWithProfile
+      时的快照；空 = 无待接受项）。TUI 启动后据此提示，避免静默剔除。 }
+    function PendingProjectRules: TPermRuleArray;
     { Stage1 窄装配单源（零拷贝引用，无堆分配） }
     procedure ConfigureAssembly(const ACfgObj: TObject;
       const AProfileOverride: string; out AEffectiveProfile: string);
@@ -1201,12 +1207,21 @@ begin
   Result := FCWorkflowMaxSteps;
 end;
 
+function TRuntimeCluster.PendingProjectRules: TPermRuleArray;
+begin
+  Result := Copy(FPendingProjectRules, 0, System.Length(FPendingProjectRules));
+end;
+
 procedure TRuntimeCluster.EnableWithProfile(const AProfileStr: string;
   const ACfg: TConfig);
 var
   P: TPermissionProfile;
   LReg: TToolRegistry;
   LErr: string;
+  LAcepted, LProjRules, LEff: TPermRuleArray;
+  LAccepts: code888.workspace.permission.accepts.TProjectRuleAcceptArray;
+  LProjectPath: string;
+  LProjIdx, LBadLine: Integer;
 begin
   P := ParsePermissionProfile(AProfileStr);
   RegisterPhase3Tools;
@@ -1216,7 +1231,28 @@ begin
   if LReg <> nil then
     RegisterMcpToolsTo(LReg, GetMcpStore);
   SetTools(ListToolSpecs);
-  SetPermissionContext(BuildDefaultPermissionContext(P, ACfg));
+  { R-B51：项目层放宽规则的用户接受清单从盘上读（缺文件 = 空表）。
+    读失败 fail-soft：按「尚未接受」处理（更严，不会静默放宽）。 }
+  LAcepted := nil;
+  FPendingProjectRules := nil;
+  LProjectPath := code888.workspace.permission.ProjectConfigPath;
+  if LProjectPath <> '' then
+  begin
+    LAccepts := nil;
+    if code888.workspace.permission.accepts.ProjectAcceptsLoad(
+      code888.session.Code888Home, LAccepts) then
+      LAcepted := code888.workspace.permission.accepts.ProjectAcceptsRulesFor(
+        LAccepts, LProjectPath);
+    { R-B51：算出「待接受」清单——UI 据此提示，不静默剔除。
+      ACfg 可能没加载项目层（-1），此时无待接受项。 }
+    LProjIdx := ACfg.LayerIndexOf(LProjectPath);
+    if LProjIdx >= 0 then
+      if TryParsePermRuleLines(
+        ACfg.GetStrArrayAt(LProjIdx, 'permission.rules'), LProjRules, LBadLine)
+      then
+        ClassifyProjectRules(LProjRules, LAcepted, LEff, FPendingProjectRules);
+  end;
+  SetPermissionContext(BuildDefaultPermissionContext(P, ACfg, LAcepted));
 end;
 
 procedure TRuntimeCluster.ConfigureAssembly(const ACfgObj: TObject;

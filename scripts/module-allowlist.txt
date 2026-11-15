@@ -591,6 +591,7 @@ code888.runtime.cluster	code888.tools.flock	baseline	-
 code888.runtime.cluster	code888.tools.mcp.runtime	baseline	-
 code888.runtime.cluster	code888.tools.mcp.store	baseline	-
 code888.runtime.cluster	code888.workspace.permission	baseline	-
+code888.runtime.cluster	code888.workspace.permission.accepts	baseline	-
 code888.runtime.cluster	nextpas.core.agent.base	baseline	-
 code888.runtime.cluster	nextpas.core.agent.resilience	baseline	-
 code888.runtime.cluster	nextpas.core.agent.retry	baseline	-
@@ -2306,6 +2307,8 @@ code888.tui.runtimeport	code888.tui.port	baseline	-
 code888.tui.runtimeport	code888.tui.runtimeport.cells	baseline	-
 code888.tui.runtimeport	code888.version	baseline	-
 code888.tui.runtimeport	code888.workspace.git	T-51b 设计例外：状态条只读发现/差异（registry tui 行允许）；收窄经 runtime 快照面待 T-53	2026-12-31
+code888.tui.runtimeport	code888.workspace.permission	baseline	-
+code888.tui.runtimeport	code888.workspace.permission.accepts	baseline	-
 code888.tui.runtimeport	nextpas.core.base	baseline	-
 code888.tui.runtimeport	nextpas.core.bytes.ops	baseline	-
 code888.tui.runtimeport	nextpas.core.encoding	baseline	-
@@ -3273,6 +3276,17 @@ code888.workspace.permission	nextpas.core.path	baseline	-
 code888.workspace.permission	nextpas.core.process.sandbox	baseline	-
 code888.workspace.permission	nextpas.core.text.compare	baseline	-
 code888.workspace.permission	nextpas.core.text.conv	baseline	-
+code888.workspace.permission.accepts	code888.workspace.permission	baseline	-
+code888.workspace.permission.accepts	nextpas.core.base	baseline	-
+code888.workspace.permission.accepts	nextpas.core.exception	baseline	-
+code888.workspace.permission.accepts	nextpas.core.fs	baseline	-
+code888.workspace.permission.accepts	nextpas.core.fs.base	baseline	-
+code888.workspace.permission.accepts	nextpas.core.json	baseline	-
+code888.workspace.permission.accepts	nextpas.core.json.builder	baseline	-
+code888.workspace.permission.accepts	nextpas.core.json.types	baseline	-
+code888.workspace.permission.accepts	nextpas.core.json.value	baseline	-
+code888.workspace.permission.accepts	nextpas.core.path	baseline	-
+code888.workspace.permission.accepts	nextpas.core.text.conv	baseline	-
 code888.workspace.permission.gitrisk	nextpas.core.base	baseline	-
 code888.workspace.permission.gitrisk	nextpas.core.path	baseline	-
 code888.workspace.permission.gitrisk	nextpas.core.text	baseline	-

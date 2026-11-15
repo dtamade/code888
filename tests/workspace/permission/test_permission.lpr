@@ -16,7 +16,8 @@ uses
   nextpas.core.path,
   nextpas.core.time,
   nextpas.core.exception,
-  code888.workspace.permission;
+  code888.workspace.permission,
+  code888.workspace.permission.accepts;
 
 var
   T: TTestSuite;
@@ -2657,6 +2658,110 @@ begin
   CheckFalse(Dec.NeedConfirm, 'glob still discriminates extension');
 end;
 
+{ R-B51：已接受清单的编解码与查重（持久化的纯面）。 }
+procedure TestRB51AcceptsCodec;
+var
+  Items, Round: TProjectRuleAcceptArray;
+  Text: string;
+  Rs: TPermRuleArray;
+  Ok: Boolean;
+begin
+  Items := nil;
+  CheckFalse(ProjectAcceptsParse('not a toml [[[', Items), 'bad toml rejected');
+  CheckEqual(0, Length(Items), 'bad toml -> empty');
+  CheckTrue(ProjectAcceptsParse('', Items), 'empty text ok');
+  CheckEqual(0, Length(Items), 'empty text -> empty');
+  CheckTrue(ProjectAcceptsParse('# just a comment'#10, Items), 'comment only ok');
+
+  CheckTrue(ProjectAcceptsAdd(Items, '/ws/.code888/config.toml',
+    'allow Exec "npm publish"'), 'add 1');
+  CheckTrue(ProjectAcceptsAdd(Items, '/ws/.code888/config.toml',
+    'allow FetchUrl "registry.npmjs.org"'), 'add 2');
+  CheckFalse(ProjectAcceptsAdd(Items, '/ws/.code888/config.toml',
+    'allow Exec "npm publish"'), 'duplicate add is no-op');
+  CheckTrue(ProjectAcceptsAdd(Items, '/other/.code888/config.toml',
+    'allow Exec "npm publish"'), 'same rule different project');
+  CheckEqual(3, Length(Items), 'three entries');
+
+  Text := ProjectAcceptsRender(Items);
+  CheckTrue(Pos('"accept"', Text) > 0, 'render has accept array');
+  CheckTrue(Pos('npm publish', Text) > 0, 'render has rule');
+  CheckTrue(Pos('"version"', Text) > 0, 'render has version');
+  CheckTrue(ProjectAcceptsParse(Text, Round), 'roundtrip parses');
+  CheckEqual(3, Length(Round), 'roundtrip count');
+  CheckEqual(Items[0].Project, Round[0].Project, 'roundtrip project');
+  CheckEqual(Items[0].Rule, Round[0].Rule, 'roundtrip rule');
+
+  { 查重（Project + Rule 双键）。 }
+  CheckTrue(ProjectAcceptsHas(Round, '/ws/.code888/config.toml',
+    'allow Exec "npm publish"'), 'has ws rule');
+  CheckFalse(ProjectAcceptsHas(Round, '/ws/.code888/config.toml',
+    'allow Exec "rm *"'), 'unknown rule not has');
+  CheckFalse(ProjectAcceptsHas(Round, '/nowhere/x.toml',
+    'allow Exec "npm publish"'), 'unknown project not has');
+
+  { 转成规则清单（供装配），坏行跳过。 }
+  Rs := ProjectAcceptsRulesFor(Round, '/ws/.code888/config.toml');
+  CheckEqual(2, Length(Rs), 'two rules for ws');
+  CheckTrue(Rs[0].Decision = prdAllow, 'decoded allow');
+  CheckEqual('Exec', Rs[0].Tool, 'decoded tool');
+  Rs := ProjectAcceptsRulesFor(Round, '/nowhere/x.toml');
+  CheckEqual(0, Length(Rs), 'no rules for unknown project');
+
+  { 上限截断。 }
+  Items := nil;
+  CheckTrue(ProjectAcceptsAdd(Items, '/p', 'allow Exec "a"'), 'seed');
+  while Length(Items) < kProjectAcceptMaxCount do
+    ProjectAcceptsAdd(Items, '/p', 'allow Exec "r' + IntToStr(Length(Items)) + '"');
+  CheckEqual(kProjectAcceptMaxCount, Length(Items), 'at cap');
+  CheckFalse(ProjectAcceptsAdd(Items, '/p', 'allow Exec "overflow"'),
+    'cap rejects further adds');
+end;
+
+{ R-B51：持久化 IO（真文件往返 + 缺文件/坏文件 fail-soft）。 }
+procedure TestRB51AcceptsIO;
+var
+  Home: string;
+  Items, Back: TProjectRuleAcceptArray;
+  P: string;
+begin
+  Home := PathJoinN([GetTempDir, 'code888-rb51-' +
+    IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  try
+    P := ProjectAcceptsPath(Home);
+    CheckTrue(P <> '', 'path derived');
+    CheckTrue(Pos('project-accepts.json', P) > 0, 'json path');
+
+    { 缺文件：空表 + False，不抛。 }
+    CheckFalse(ProjectAcceptsLoad(Home, Items), 'missing file -> False');
+    CheckEqual(0, Length(Items), 'missing -> empty');
+
+    { 保存 + 读回。 }
+    Items := nil;
+    ProjectAcceptsAdd(Items, '/ws/.code888/config.toml',
+      'allow Exec "npm publish"');
+    CheckTrue(ProjectAcceptsSave(Home, Items), 'save ok');
+    CheckTrue(Exists(P), 'file created');
+    CheckTrue(ProjectAcceptsLoad(Home, Back), 'load ok');
+    CheckEqual(1, Length(Back), 'one entry back');
+    CheckEqual('/ws/.code888/config.toml', Back[0].Project, 'project back');
+    CheckEqual('allow Exec "npm publish"', Back[0].Rule, 'rule back');
+
+    { 坏文件：空表 + False。 }
+    WriteFileText(P, '{{{ not json', PermDefault);
+    CheckFalse(ProjectAcceptsLoad(Home, Back), 'bad file -> False');
+    CheckEqual(0, Length(Back), 'bad -> empty');
+
+    { 空表保存是 no-op（不覆盖）。 }
+    Items := nil;
+    CheckTrue(ProjectAcceptsSave(Home, Items), 'empty save ok');
+    CheckTrue(Exists(P), 'existing file kept');
+  finally
+    try RemoveAll(Home); except end;
+  end;
+end;
+
 { R-B50：StripProjectRules / AppendRules（项目层放宽未接受时重建有效表）。 }
 procedure TestRB50StripAndAppend;
 var
@@ -2968,6 +3073,8 @@ begin
   T.Test('RB50 classify project rules', @TestRB50ClassifyProjectRules);
   T.Test('RB50 strip and append rules', @TestRB50StripAndAppend);
   T.Test('RB50 project rules end to end', @TestRB50ProjectRulesEndToEnd);
+  T.Test('RB51 accepts codec', @TestRB51AcceptsCodec);
+  T.Test('RB51 accepts io', @TestRB51AcceptsIO);
   if not T.Run then
     Halt(1);
 end.

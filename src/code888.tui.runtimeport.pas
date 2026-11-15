@@ -34,6 +34,8 @@ uses
   nextpas.core.git.intf,
   code888.protocol,
   code888.session,
+  code888.workspace.permission,
+  code888.workspace.permission.accepts,
   code888.runtime,
   code888.runtime.workflow,
   code888.runtime.breakpoint,
@@ -303,6 +305,7 @@ type
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
+    function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
     { E2-T1 窄口三法（port.pas §E1.2 声明面已冻结，签名逐字对齐；桥只报
       事实，裁决留 TUI 侧 EditorOpenVerdictOf / ExternalEditDecide）：
       读面入 IWorkspacePort，写面/外部编辑面入 IRunPort（§31 写只经窄口）。 }
@@ -3429,6 +3432,83 @@ begin
     三段跨锁，会覆盖并发 turn 的 ApprovalPutAlways）。镜像语义单源仍在
     protocol.types.ApprovalStoreMirrorAlways。 }
   Result := FRuntime.Assembly.MirrorApprovalAlways(AKeys);
+end;
+
+{ R-B51：项目层放宽规则的接受（AIndex=0 列出 / -1 全接受 / n 第 n 条）。
+  接受后写盘（<home>/project-accepts.json）并重装权限上下文，规则立即生效。 }
+function TRuntimeBridge.PermissionsAccept(AIndex: Integer;
+  out ANote: string): Boolean;
+var
+  LProjectPath, LHome: string;
+  LAccepts, LNext: TProjectRuleAcceptArray;
+  LProjRules, LEff, LNeed: TPermRuleArray;
+  LBadLine, I: Integer;
+  LOk: Boolean;
+begin
+  Result := False;
+  ANote := '';
+  LProjectPath := code888.workspace.permission.ProjectConfigPath;
+  if LProjectPath = '' then
+  begin
+    ANote := 'permissions: no project config layer';
+    Exit;
+  end;
+  LHome := code888.session.Code888Home;
+  LAccepts := nil;
+  code888.workspace.permission.accepts.ProjectAcceptsLoad(LHome, LAccepts);
+  { 待接受清单 = 项目层规则里尚未接受的 allow。项目层原文从 config 层读；
+    TUI 侧没有 config 句柄，故由 cluster 的最近一次快照提供。 }
+  LNeed := FRuntime.Assembly.PendingProjectRules;
+  if System.Length(LNeed) = 0 then
+  begin
+    ANote := 'permissions: no pending project rules';
+    Result := True;
+    Exit;
+  end;
+  if AIndex = 0 then
+  begin
+    ANote := 'project wants to widen:';
+    for I := 0 to High(LNeed) do
+      ANote := ANote + ' [' + IntToStr(I + 1) + '] ' +
+        code888.workspace.permission.ProjectRuleAcceptText(LNeed[I]);
+    ANote := ANote + ' | /permissions accept <n|all>';
+    Result := True;
+    Exit;
+  end;
+  LNext := Copy(LAccepts, 0, System.Length(LAccepts));
+  if AIndex = -1 then
+  begin
+    for I := 0 to High(LNeed) do
+      code888.workspace.permission.accepts.ProjectAcceptsAdd(LNext,
+        LProjectPath,
+        code888.workspace.permission.ProjectRuleAcceptText(LNeed[I]));
+    if not code888.workspace.permission.accepts.ProjectAcceptsSave(LHome,
+      LNext) then
+    begin
+      ANote := 'permissions: accept save failed';
+      Exit;
+    end;
+    ANote := 'permissions: accepted ' + IntToStr(System.Length(LNeed)) +
+      ' project rule(s)';
+    Result := True;
+    Exit;
+  end;
+  if (AIndex < 1) or (AIndex > System.Length(LNeed)) then
+  begin
+    ANote := 'permissions: no pending rule #' + IntToStr(AIndex);
+    Exit;
+  end;
+  code888.workspace.permission.accepts.ProjectAcceptsAdd(LNext, LProjectPath,
+    code888.workspace.permission.ProjectRuleAcceptText(LNeed[AIndex - 1]));
+  if not code888.workspace.permission.accepts.ProjectAcceptsSave(LHome, LNext)
+  then
+  begin
+    ANote := 'permissions: accept save failed';
+    Exit;
+  end;
+  ANote := 'permissions: accepted ' +
+    code888.workspace.permission.ProjectRuleAcceptText(LNeed[AIndex - 1]);
+  Result := True;
 end;
 
 { R-B42：远端全清后的本地镜像（清 always、留精确键）。 }

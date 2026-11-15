@@ -228,6 +228,8 @@ type
       out AKey: string): Integer;
     { R-B44：原子只读 always 键集。 }
     function ApprovalAlwaysKeys: TApprovalKeyArray;
+    { R-B51：待接受的项目层放宽规则快照（最近一次 EnableWithProfile）。 }
+    function PendingProjectRules: TPermRuleArray;
     { R-B43：单键 always 沉淀（原子；与 turn 的 ApprovalPutAlways 同锁）。 }
     function PutApprovalAlways(const AKey: string;
       AApproved: Boolean): Boolean;
@@ -778,6 +780,11 @@ function TRuntimeAssemblyPort.MirrorApprovalAlways(
   const AKeys: array of string): Boolean;
 begin
   Result := FCluster.MirrorApprovalAlways(AKeys);
+end;
+
+function TRuntimeAssemblyPort.PendingProjectRules: TPermRuleArray;
+begin
+  Result := FCluster.PendingProjectRules;
 end;
 
 function TRuntimeAssemblyPort.ApprovalAlwaysKeys: TApprovalKeyArray;

@@ -318,6 +318,8 @@ type
       SetCopyHint 回显；efPermissionsClear：Payload = 索引（'0'=全清）→
       PermissionsClear，回执行文同通道。 }
     efPermissionsList, efPermissionsClear,
+    { R-B51：接受项目层放宽规则（''=列出，'all'=全接受，n=第 n 条）。 }
+    efPermissionsAccept,
     { E2-T1 文件编辑装配三效果（末位追加，既有序号不动；枚举为内存序、
       非持久化 ABI；装配表见 docs/tui/CONTRACT.md §E1.5）。
       efFileOpen：Payload = 相对路径（Files 页非目录行 Enter 出）→ loop 经
@@ -1381,9 +1383,19 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           LArg := Trim(System.Copy(ACmd, 13, MaxInt));
           if not code888.tui.port.TuiPermissionsArgsParse(LArg, LPermOp,
             LPermIndex) then
-            Push(efStatusNote, 'usage: /permissions [list|clear <n|all>]')
+            Push(efStatusNote,
+              'usage: /permissions [list|clear <n|all>|accept [all|<n>]]')
           else if LPermOp = code888.tui.port.plList then
             Push(efPermissionsList, '')
+          else if LPermOp = code888.tui.port.plAccept then
+            { R-B51：接受项目层放宽规则（0 = 只列出；负 = 全部接受）。
+              载荷约定：'' 列出，'all' → -1，n → n。 }
+            if LArg = 'accept' then
+              Push(efPermissionsAccept, '')
+            else if LArg = 'accept all' then
+              Push(efPermissionsAccept, 'all')
+            else
+              Push(efPermissionsAccept, IntToStr(LPermIndex))
           else
             Push(efPermissionsClear, IntToStr(LPermIndex));
         end;
