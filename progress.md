@@ -16847,4 +16847,4 @@
 - **死代码**：`ApprovalStoreMirrorAlways` 里 R-B48 后 `LKept` 只增不用，删除。
 - 门测：`test_protocol` **88/0**（新增 `clear-at named` 三态、`named no window` 位移不漏报）、`test_agent` 151/0（+2 nil-session 契约断言）、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN 3950→**3952**。
 - 过程中我的 `named no window` 构造先写错过一次（插入位置算错、下标没位移 → 测试红），改正后绿——暴露的是测试构造错误，非产品缺陷。
-- 教训：负向验证必须做，且要区分「测试红了」的**原因**；不可达分支可以保留但不得写成「修复」；测试写错先怀疑测试构造。文档：`PLAN-realuse-round41.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。
+- 教训：负向验证必须做，且要区分「测试红了」的**原因**；不可达分支可以保留但不得写成「修复」；测试写错先怀疑测试构造。文档：`PLAN-realuse-round41.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `2d803f34`。`v0.1.0` tag 不动。
