@@ -1564,7 +1564,8 @@ begin
   { R-B38：permission.rules 可直接放宽裁决 → 项目层禁入。 }
   CheckTrue(ProjectLayerDeniedKey('permission.rules'), 'RB38 deny rules');
   CheckTrue(ProjectLayerDeniedKey('PERMISSION.RULES'), 'RB38 deny rules case-insensitive');
-  CheckTrue(EnvOverlayAllowed('permission.rules'), 'RB38 env allowed');
+  { R-B39：规则可放宽裁决，env 注入等同绕过项目层禁入 → env 关闭。 }
+  CheckFalse(EnvOverlayAllowed('permission.rules'), 'RB38 env closed');
   CheckTrue(ProjectLayerDeniedKey('PROVIDER.KEY_FILE'), 'RB3 deny case-insensitive');
   CheckFalse(ProjectLayerDeniedKey('provider.base_url'), 'RB3 base_url allowed in project');
   CheckFalse(ProjectLayerDeniedKey('agent.max_rounds'), 'allow budgets');

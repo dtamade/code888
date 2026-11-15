@@ -3701,11 +3701,13 @@ var
     Result := (K = 'provider.rate_per_second') or (K = 'provider.rate_burst') or
       (K = 'provider.throttle_max_wait_ms') or (K = 'provider.hedge_delay_ms') or
       (K = 'provider.fallback') or (K = 'runtime.doom_loop_threshold') or
-      (K = 'share');
+      (K = 'share') or
+      { R-B39：规则可放宽裁决 → env 关闭（与项目层禁入同族）。 }
+      (K = 'permission.rules');
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(85, Length(S), 'schema 85 keys (39 + write_allowlist1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
+  CheckEqual(86, Length(S), 'schema 86 keys (39 + write_allowlist1 + permission.rules1 + L6 hub5/exec2 + E quota1 + F-B oom1 + T-25 34 + T4.5 keybinds2)');
   ClosedCount := 0;
   AllowedCount := 0;
   for I := 0 to High(S) do
@@ -3719,7 +3721,7 @@ begin
       CheckTrue(EnvOverlayAllowed(S[I].Key), 'allowed: ' + S[I].Key);
       Inc(AllowedCount);
     end;
-  CheckEqual(7, ClosedCount, 'seven closed keys');
+  CheckEqual(8, ClosedCount, 'eight closed keys (+ permission.rules)');
   CheckEqual(78, AllowedCount, 'seventy-eight allowed keys (42 + T-25 34 + T4.5 2)');
 end;
 
@@ -3743,7 +3745,7 @@ var
   end;
 begin
   S := BuildCliConfigSchema;
-  CheckEqual(85, Length(S), 'schema 85 keys (write_allowlist1 + F-B oom1 + T-25 34 + T4.5 2)');
+  CheckEqual(86, Length(S), 'schema 86 keys (write_allowlist1 + permission.rules1 + F-B oom1 + T-25 34 + T4.5 2)');
   CheckTrue(FindRule('tools.write_allowlist').Kind = cvStrArray,
     'write_allowlist str array');
   CheckTrue(FindRule('hub.transport').Kind = cvStr, 'transport str');

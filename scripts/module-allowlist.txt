@@ -2124,6 +2124,8 @@ code888.tui.loop.services	code888.workspace.git	baseline	-
 code888.tui.loop.services	nextpas.core.base	baseline	-
 code888.tui.loop.services	nextpas.core.text.conv	baseline	-
 code888.tui.loop.services	nextpas.core.time	baseline	-
+code888.tui.loop.services	nextpas.core.tui.app.base	baseline	-
+code888.tui.loop.services	nextpas.core.tui.app.base.ts	baseline	-
 code888.tui.loop.services	nextpas.core.tui.base	baseline	-
 code888.tui.loop.services	nextpas.core.tui.buffer	baseline	-
 code888.tui.loop.services	nextpas.core.tui.cell	baseline	-

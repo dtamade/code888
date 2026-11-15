@@ -4277,7 +4277,8 @@ begin
   LInput := AInputJson;
   if LInput = '' then
     LInput := PendingToolInputOf(FMsgs, ATool);
-  LPrompt := BuildConfirmPrompt(ATool, AReason, LInput);
+  { R-B39：scope 归一用会话工作根，与 runtime always 键同源。 }
+  LPrompt := BuildConfirmPromptRoot(ATool, AReason, LInput, FWorkRoot);
   FConfirm.Prompt := LPrompt;
   FConfirm.Selected := ConfirmDefaultSelected(LPrompt, csPermission);
   FConfirm.WrappedBody := nil;
@@ -4507,7 +4508,8 @@ var
       LInput := PendingToolInputOf(FMsgs, FConfirm.Tool);
       if LInput <> '' then
       begin
-        LPrompt := BuildConfirmPrompt(FConfirm.Tool, FConfirm.Reason, LInput);
+        LPrompt := BuildConfirmPromptRoot(FConfirm.Tool, FConfirm.Reason,
+          LInput, FWorkRoot);
         FConfirm.Prompt := LPrompt;
         LActs := System.Length(ConfirmStageActions(LPrompt, FConfirm.Stage));
         if FConfirm.Selected >= LActs then

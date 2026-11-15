@@ -2598,6 +2598,65 @@ begin
   CheckEqual(2, Bad, 'bad line index');
 end;
 
+{ R-B39：路径主体归一——相对/绝对/./ 同键，根外保持原样。 }
+procedure TestRB39CanonicalPermPath;
+var
+  Root: string;
+  Spec: TToolSpec;
+  Ctx: TPermissionContext;
+  Dec: TPermissionDecision;
+begin
+  Root := '/ws/proj';
+  CheckEqual('a.txt', CanonicalPermPath('a.txt', Root), 'relative kept');
+  CheckEqual('a.txt', CanonicalPermPath('./a.txt', Root), 'dot-slash stripped');
+  CheckEqual('a.txt', CanonicalPermPath('/ws/proj/a.txt', Root),
+    'absolute inside root -> relative');
+  CheckEqual('src/b.pas', CanonicalPermPath('/ws/proj/src/../src/b.pas', Root),
+    'dotdot resolved inside root');
+  CheckEqual('.', CanonicalPermPath('/ws/proj', Root), 'root itself -> dot');
+  CheckEqual('/etc/passwd', CanonicalPermPath('/etc/passwd', Root),
+    'outside root stays absolute');
+  CheckEqual('b.txt', CanonicalPermPath('b.txt', ''), 'unknown root: relative kept');
+  CheckEqual('/abs/c.txt', CanonicalPermPath('/abs/c.txt', ''), 'unknown root: absolute kept');
+  CheckEqual('', CanonicalPermPath('', Root), 'empty path');
+
+  { 规则主体：绝对与相对写法命中同一条规则。 }
+  Spec := MakeSpec('WriteFile', pcWrite, '{"path":"/ws/proj/a.txt"}');
+  Ctx := DefaultPermissionContext;
+  Ctx.LogicalRoot := Root;
+  Ctx.CallInput := '{"path":"/ws/proj/a.txt"}';
+  SetLength(Ctx.Rules, 1);
+  Ctx.Rules[0] := MakePermRule('WriteFile', 'a.txt', prdConfirm);
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'absolute call matches relative rule');
+  Ctx.CallInput := '{"path":"./a.txt"}';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'dot-slash call matches relative rule');
+  Ctx.CallInput := '{"path":"a.txt"}';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'relative call matches relative rule');
+  Ctx.CallInput := '{"path":"/ws/proj/other.txt"}';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.NeedConfirm, 'different path does not match');
+
+  { 反向：规则写绝对路径、调用写相对（R-B39 真机暴露的失配）。 }
+  Ctx.Rules[0] := MakePermRule('WriteFile', '/ws/proj/out.txt', prdConfirm);
+  Ctx.CallInput := '{"path":"./out.txt"}';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'absolute rule matches relative call');
+  Ctx.CallInput := '{"path":"out.txt"}';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'absolute rule matches bare relative call');
+  { 通配前缀同样归一。 }
+  Ctx.Rules[0] := MakePermRule('WriteFile', '/ws/proj/*.txt', prdConfirm);
+  Ctx.CallInput := '{"path":"x.txt"}';
+  Dec := Decide(Spec, Ctx);
+  CheckTrue(Dec.NeedConfirm, 'absolute glob rule matches relative call');
+  Ctx.CallInput := '{"path":"x.pas"}';
+  Dec := Decide(Spec, Ctx);
+  CheckFalse(Dec.NeedConfirm, 'glob still discriminates extension');
+end;
+
 { R-B38：config → BuildDefaultPermissionContext 装配（规则必须真进
   Ctx.Rules；坏行整份拒绝，不静默忽略）。 }
 procedure TestRB38ConfigRulesAssembly;
@@ -2776,6 +2835,7 @@ begin
   T.Test('RB23 default exec allowlist', @TestRB23DefaultExecAllowlist);
   T.Test('RB38 permission rules parse', @TestRB38RuleTextParse);
   T.Test('RB38 config rules assembly', @TestRB38ConfigRulesAssembly);
+  T.Test('RB39 canonical perm path', @TestRB39CanonicalPermPath);
   if not T.Run then
     Halt(1);
 end.

@@ -355,7 +355,9 @@ begin
     Exit(False);
   if IsExtendedConfigKey(K) then
     Exit(True);
-  if (K = 'permission.profile') or (K = 'permission.rules') or
+  { R-B39：permission.rules 与 permission.profile 同族——它能放宽裁决，
+    env 注入等于绕过项目层禁入，故不在 env allow 集内。 }
+  if (K = 'permission.profile') or
      (K = 'model.small_provider') or (K = 'clipboard') or
      (K = 'render_mermaid') or (K = 'session.project_roots') then
     Exit(True);

@@ -698,7 +698,10 @@ begin
       { R-B36：所有工具共用 always 键（Exec 前缀 / 路径 / host / 工具名）；
         ToolAlwaysKey 对危险 Exec、plan/question/断点等返回 ''，自然不进免问；
         R-B34 的危险否决因此保持在键派生单源里。 }
-      AlwaysKey := ToolAlwaysKey(ACall.Name, string(ACall.Input));
+      { R-B39：always 键与会话逻辑根绑定，路径归一后相对/绝对同键
+        （与 R-B38 规则主体同一归一函数）。 }
+      AlwaysKey := ToolAlwaysKeyRoot(ACall.Name, string(ACall.Input),
+        PermCtx.LogicalRoot);
       if (AlwaysKey <> '') and FApproval.ApprovalHas(AlwaysKey, ApproveOk) then
         AlwaysHit := True;
       if AlwaysHit then
@@ -731,7 +734,8 @@ begin
         不支持/危险 Exec 返回 ''，不落键。 }
       if ApproveOk and ConfirmAlways then
       begin
-        AlwaysKey := ToolAlwaysKey(ACall.Name, string(ACall.Input));
+        AlwaysKey := ToolAlwaysKeyRoot(ACall.Name, string(ACall.Input),
+          PermCtx.LogicalRoot);
         if AlwaysKey <> '' then
           FApproval.ApprovalPutAlways(AlwaysKey, True);
       end;

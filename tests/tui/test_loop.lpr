@@ -3766,7 +3766,13 @@ begin
     { 新会话双闲 → 放长（公开探针直驱真对象决策逻辑） }
     CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.IdleTimeoutForTest),
       'idle doubles to 2000ms');
-    CheckTrue(Lp.IdleTickInterval >= 200, 'core idle floor untouched');
+    { T26 core 默认 idle tick = 0（默认不空转）；本仓在生产 OnTick 内显式
+      设值。直驱一拍后必须落到本仓空闲闸（≥200ms），否则就是「空闲闸
+      没生效」的真回归，而不是拿 >=0 恒真糊过去。 }
+    Lp.FireTickForTest;
+    CheckTrue(Lp.IdleTickInterval >= 200,
+      'after one tick idle interval >= 200ms, got=' +
+      IntToStr(Lp.IdleTickInterval));
   finally
     Lp.Free;
     Sess.Free;
@@ -5161,7 +5167,11 @@ begin
   try
     CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.IdleTimeoutForTest),
       'stall probe: doubly-idle holds 2000ms (no progress = stall detectable)');
-    CheckTrue(Lp.IdleTickInterval >= 200, 'stall probe: core floor intact');
+    { 同上：直驱一拍后必须是本仓生产的空闲闸值。 }
+    Lp.FireTickForTest;
+    CheckTrue(Lp.IdleTickInterval >= 200,
+      'stall probe: after one tick >= 200ms, got=' +
+      IntToStr(Lp.IdleTickInterval));
   finally
     Lp.Free;
     Sess.Free;

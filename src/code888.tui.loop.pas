@@ -356,6 +356,9 @@ type
     { 空闲关闸决策的公开只读探针（单测直驱用；主循环走 OnTick 内对
       IdleTickInterval 的赋值，本体保持 protected 不扩大可见性）。 }
     function IdleTimeoutForTest: Integer;
+    { R-B39：直驱一拍 OnTick 的探针（core T26 把默认 IdleTickMs 改为 0，
+      “生产节拍”只在 OnTick 里写；要断言真实值必须直驱一拍）。 }
+    procedure FireTickForTest;
     { t13s 同款：IsQuitEvent 决策的公开直驱探针（同 IdleTimeoutForTest 形状）。
       必须打真对象——本刀的门测价值全在「core 问出来的那个答案」上，重实现
       一遍判据等于没测。 }
@@ -1026,6 +1029,11 @@ end;
 function TuiAppLoop.IdleTimeoutForTest: Integer;
 begin
   Result := IdlePollTimeoutMs;
+end;
+
+procedure TuiAppLoop.FireTickForTest;
+begin
+  OnTick;
 end;
 
 procedure TuiAppLoop.OnInit;

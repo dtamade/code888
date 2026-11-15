@@ -21,6 +21,9 @@ uses
   AInputJson 为待决工具调用 input（找不到时 ''）。 }
 function BuildConfirmPrompt(const ATool, AReason, AInputJson: string):
   TConfirmPrompt;
+{ R-B39：带会话逻辑根（scope 归一与 runtime always 键同源）。 }
+function BuildConfirmPromptRoot(const ATool, AReason, AInputJson,
+  ALogicalRoot: string): TConfirmPrompt;
 
 { 按显示列换行；每行不撕 UTF-8/宽字；最多 kConfirmBodyMaxLines 行。 }
 function WrapPromptBody(const ALines: TStringArray;
@@ -114,9 +117,9 @@ begin
 end;
 
 { R-B36：always 范围与 runtime 沉淀键同源（tools.base.ToolAlwaysScope）。 }
-function ScopeOf(const ATool, AInput: string): string;
+function ScopeOfRoot(const ATool, AInput, ALogicalRoot: string): string;
 begin
-  Result := code888.tools.base.ToolAlwaysScope(ATool, AInput);
+  Result := code888.tools.base.ToolAlwaysScopeRoot(ATool, AInput, ALogicalRoot);
 end;
 
 function ToolRisk(const ATool, AInput, AReason: string): TConfirmRisk;
@@ -145,8 +148,8 @@ begin
   Result := crSafe;
 end;
 
-function BuildConfirmPrompt(const ATool, AReason, AInputJson: string):
-  TConfirmPrompt;
+function BuildConfirmPromptRoot(const ATool, AReason, AInputJson,
+  ALogicalRoot: string): TConfirmPrompt;
 var
   LPath, LCmd, LText: string;
 begin
@@ -211,10 +214,16 @@ begin
     AddLine(Result.Body, AReason);
   end;
 
-  Result.Scope := ScopeOf(ATool, AInputJson);
+  Result.Scope := ScopeOfRoot(ATool, AInputJson, ALogicalRoot);
   { 只有能落成稳定 always 键的调用才显示按钮；无 input/无稳定 scope/
     plan/question/断点/危险 Exec 都不提供 always。 }
   Result.AllowAlways := (not Result.IsBreakpoint) and (Result.Scope <> '');
+end;
+
+function BuildConfirmPrompt(const ATool, AReason, AInputJson: string):
+  TConfirmPrompt;
+begin
+  Result := BuildConfirmPromptRoot(ATool, AReason, AInputJson, '');
 end;
 
 function ConfirmRiskText(ARisk: TConfirmRisk): string;

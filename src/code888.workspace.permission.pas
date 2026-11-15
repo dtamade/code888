@@ -164,8 +164,20 @@ function TryParsePermRuleLines(const ALines: TStringArray;
 { glob 通配：'*' 任意串（含空）、'?' 单字符；大小写由 ACaseSensitive 控制 }
 function PermWildcardMatch(const Pattern, Text: string;
   ACaseSensitive: Boolean): Boolean;
-{ 裁决主体文本：Exec=命令行，Read/Write=路径，Net=endpoint，其余=工具名 }
+{ R-B39：路径主体归一单源。把调用里的路径写法收敛成稳定键：
+  - 统一 `/` 分隔（反斜杠 → `/`），去重复分隔与技术尾
+  - 解析 `.`/`..`（纯词法，不解析符号链接——裁决与执行同用词法根）
+  - 落在逻辑根内（含根本身）→ 相对逻辑根的路径；根本身 → `.`
+  - 根外或根未知 → 归一后原样（绝对保持绝对，相对保持相对）
+  于是 `a.txt` / `./a.txt` / `<root>/a.txt` 三写法同键，规则与 always
+  命中不因写法差异漏判。空路径 → ''。纯函数、零 IO。 }
+function CanonicalPermPath(const APath, ALogicalRoot: string): string;
+{ 裁决主体文本：Exec=命令行，Read/Write=归一后路径（CanonicalPermPath，
+  根取 ACallInput 的会话逻辑根），Net=endpoint，其余=工具名。 }
 function PermSubjectText(const Spec: TToolSpec; const ACallInput: string): string;
+{ R-B39：带显式逻辑根的形态（规则求值与 always 键派生共用同一归一）。 }
+function PermSubjectTextRoot(const Spec: TToolSpec; const ACallInput,
+  ALogicalRoot: string): string;
 function PermCallKey(const Spec: TToolSpec; const ACallInput: string): string;
 { 静态 + Learned 拼接 last-match-wins；命中=True + 决策，无命中=False }
 function EvalPermRules(const Spec: TToolSpec; const Ctx: TPermissionContext;
@@ -1435,19 +1447,52 @@ begin
     Result := Ep.Scheme + '://' + Result;
 end;
 
-function PermSubjectText(const Spec: TToolSpec; const ACallInput: string): string;
+function CanonicalPermPath(const APath, ALogicalRoot: string): string;
+var
+  LPath, LRoot, LRel: string;
+begin
+  Result := '';
+  LPath := Trim(APath);
+  if LPath = '' then
+    Exit;
+  LPath := PathNormalize(LPath);
+  if LPath = '' then
+    Exit;
+  LRoot := Trim(ALogicalRoot);
+  if LRoot <> '' then
+  begin
+    LRoot := PathNormalize(LRoot);
+    if (LRoot <> '') and PathIsAbsolute(LPath) and
+      PathWithinRoot(LRoot, LPath) then
+    begin
+      LRel := PathRelative(LRoot, LPath);
+      if LRel = '' then
+        Exit('.');
+      Exit(LRel);
+    end;
+  end;
+  Result := LPath;
+end;
+
+function PermSubjectTextRoot(const Spec: TToolSpec; const ACallInput,
+  ALogicalRoot: string): string;
 var
   LCtx: TPermissionContext;
+  LPath: string;
 begin
   case Spec.Class_ of
-    pcExec, pcRead, pcWrite:
+    pcExec:
       begin
         LCtx := DefaultPermissionContext;
         LCtx.CallInput := ACallInput;
-        if Spec.Class_ = pcExec then
-          Result := ExecInputCandidate(Spec, LCtx)
-        else
-          Result := PathCandidate(Spec, LCtx);
+        Result := ExecInputCandidate(Spec, LCtx);
+      end;
+    pcRead, pcWrite:
+      begin
+        LCtx := DefaultPermissionContext;
+        LCtx.CallInput := ACallInput;
+        LPath := PathCandidate(Spec, LCtx);
+        Result := CanonicalPermPath(LPath, ALogicalRoot);
       end;
     pcNet:
       Result := NetEndpointToStr(NetEndpointFromInput(ACallInput));
@@ -1456,9 +1501,33 @@ begin
   end;
 end;
 
+function PermSubjectText(const Spec: TToolSpec; const ACallInput: string): string;
+begin
+  Result := PermSubjectTextRoot(Spec, ACallInput, '');
+end;
+
 function PermCallKey(const Spec: TToolSpec; const ACallInput: string): string;
 begin
   Result := Spec.Name + '|' + PermSubjectText(Spec, ACallInput);
+end;
+
+{ R-B39：规则里的绝对路径前缀也要归一——用户写
+  `<root>/out.txt` 而调用是 `./out.txt` 时，主体已归一成 `out.txt`，
+  规则若原样比较就永远失配。此处把命中的“根+分隔符”前缀裁掉，通配串
+  （`/ws/*.txt` → `*.txt`）自然随之对齐。纯字符串前缀裁剪，零 IO。 }
+function CanonicalRuleMatch(const AMatch, ALogicalRoot: string): string;
+var
+  LRoot: string;
+begin
+  Result := AMatch;
+  LRoot := Trim(ALogicalRoot);
+  if (LRoot = '') or (AMatch = '') then
+    Exit;
+  LRoot := PathNormalize(LRoot);
+  if LRoot = '' then
+    Exit;
+  if System.Copy(AMatch, 1, System.Length(LRoot) + 1) = LRoot + '/' then
+    Result := System.Copy(AMatch, System.Length(LRoot) + 2, MaxInt);
 end;
 
 function RuleMatches(const R: TPermRule; const Spec: TToolSpec;
@@ -1466,9 +1535,27 @@ function RuleMatches(const R: TPermRule; const Spec: TToolSpec;
 begin
   if (R.Tool <> '') and not PermWildcardMatch(R.Tool, Spec.Name, False) then
     Exit(False);
-  if (R.Match <> '') and not PermWildcardMatch(R.Match, Subject, True) then
-    Exit(False);
+  if R.Match <> '' then
+  begin
+    if not PermWildcardMatch(R.Match, Subject, True) then
+      Exit(False);
+  end;
   Result := True;
+end;
+
+function RuleMatchesRoot(const R: TPermRule; const Spec: TToolSpec;
+  const Subject, ALogicalRoot: string): Boolean;
+var
+  LMatch: string;
+begin
+  if (R.Tool <> '') and not PermWildcardMatch(R.Tool, Spec.Name, False) then
+    Exit(False);
+  if R.Match = '' then
+    Exit(True);
+  if PermWildcardMatch(R.Match, Subject, True) then
+    Exit(True);
+  LMatch := CanonicalRuleMatch(R.Match, ALogicalRoot);
+  Result := (LMatch <> R.Match) and PermWildcardMatch(LMatch, Subject, True);
 end;
 
 function EvalPermRules(const Spec: TToolSpec; const Ctx: TPermissionContext;
@@ -1481,15 +1568,15 @@ begin
   ADecision := prdDeny;
   if (Length(Ctx.Rules) = 0) and (Length(Ctx.Learned) = 0) then
     Exit;
-  Subject := PermSubjectText(Spec, Ctx.CallInput);
+  Subject := PermSubjectTextRoot(Spec, Ctx.CallInput, Ctx.LogicalRoot);
   for I := 0 to High(Ctx.Rules) do
-    if RuleMatches(Ctx.Rules[I], Spec, Subject) then
+    if RuleMatchesRoot(Ctx.Rules[I], Spec, Subject, Ctx.LogicalRoot) then
     begin
       ADecision := Ctx.Rules[I].Decision;
       Result := True;
     end;
   for I := 0 to High(Ctx.Learned) do
-    if RuleMatches(Ctx.Learned[I], Spec, Subject) then
+    if RuleMatchesRoot(Ctx.Learned[I], Spec, Subject, Ctx.LogicalRoot) then
     begin
       ADecision := Ctx.Learned[I].Decision;
       Result := True;

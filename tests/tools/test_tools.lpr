@@ -8781,6 +8781,24 @@ begin
     'breakpoint no always');
   CheckEqual('', ToolAlwaysKey(TOOL_LISTDIR, '{}'), 'listdir no path no always');
 
+  { R-B39：路径 scope 归一——相对/绝对/./ 同键。 }
+  CheckEqual(ToolAlwaysKeyRoot(TOOL_WRITEFILE, '{"path":"a.txt"}', '/ws'),
+    ToolAlwaysKeyRoot(TOOL_WRITEFILE, '{"path":"./a.txt"}', '/ws'),
+    'relative and dot-slash share key');
+  CheckEqual(ToolAlwaysKeyRoot(TOOL_WRITEFILE, '{"path":"a.txt"}', '/ws'),
+    ToolAlwaysKeyRoot(TOOL_WRITEFILE, '{"path":"/ws/a.txt"}', '/ws'),
+    'absolute inside root shares key');
+  CheckEqual('always:writefile:a.txt',
+    ToolAlwaysKeyRoot(TOOL_WRITEFILE, '{"path":"/ws/a.txt"}', '/ws'),
+    'key uses canonical relative scope');
+  CheckEqual('a.txt',
+    ToolAlwaysScopeRoot(TOOL_WRITEFILE, '{"path":"/ws/a.txt"}', '/ws'),
+    'scope uses canonical relative path');
+  CheckEqual('a.txt', ToolAlwaysScopeRoot(TOOL_WRITEFILE, '{"path":"a.txt"}', ''),
+    'no root: relative path still scopes');
+  CheckEqual('/etc/x', ToolAlwaysScopeRoot(TOOL_WRITEFILE, '{"path":"/etc/x"}', '/ws'),
+    'outside root keeps absolute');
+
   { 未知/MCP 工具用工具名范围。 }
   CheckEqual('always:mcp__demo:mcp__demo', ToolAlwaysKey('mcp__demo', '{}'),
     'unknown tool scope');

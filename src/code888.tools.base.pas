@@ -248,8 +248,11 @@ const
   - 其他工具：`always:<tool>:<tool>`（工具名范围）
   纯函数、零 IO；危险判定与 Exec 前缀复用 workspace.permission 单源。 }
 function ToolAlwaysKey(const ATool, AInputJson: string): string;
+function ToolAlwaysKeyRoot(const ATool, AInputJson, ALogicalRoot: string): string;
 { UI 展示范围（Exec 前缀 / 路径 / host / 工具名）；'' = 不提供 always。 }
 function ToolAlwaysScope(const ATool, AInputJson: string): string;
+function ToolAlwaysScopeRoot(const ATool, AInputJson,
+  ALogicalRoot: string): string;
 
 implementation
 
@@ -285,7 +288,8 @@ begin
     (ATool = TOOL_WRITEFILE) or (ATool = TOOL_GREP) or (ATool = TOOL_GLOB);
 end;
 
-function ToolAlwaysScope(const ATool, AInputJson: string): string;
+function ToolAlwaysScopeRoot(const ATool, AInputJson,
+  ALogicalRoot: string): string;
 var
   LPath, LCmd, LUrl, LHost: string;
 begin
@@ -304,7 +308,8 @@ begin
   end;
   if ToolAlwaysPathScoped(ATool) then
   begin
-    LPath := ToolAlwaysPathField(AInputJson);
+    { R-B39：路径 scope 归一（相对/绝对/./ 同键），与规则主体同一函数。 }
+    LPath := CanonicalPermPath(ToolAlwaysPathField(AInputJson), ALogicalRoot);
     if LPath <> '' then
       Exit(LPath);
     { 路径工具没有路径（input 未到/缺字段）→ 不提供 always：
@@ -323,7 +328,13 @@ begin
   Result := ATool;
 end;
 
-function ToolAlwaysKey(const ATool, AInputJson: string): string;
+function ToolAlwaysScope(const ATool, AInputJson: string): string;
+begin
+  Result := ToolAlwaysScopeRoot(ATool, AInputJson, '');
+end;
+
+function ToolAlwaysKeyRoot(const ATool, AInputJson,
+  ALogicalRoot: string): string;
 var
   LScope, LCmd: string;
 begin
@@ -338,10 +349,15 @@ begin
     Result := ExecAlwaysKey(LCmd);
     Exit;
   end;
-  LScope := ToolAlwaysScope(ATool, AInputJson);
+  LScope := ToolAlwaysScopeRoot(ATool, AInputJson, ALogicalRoot);
   if LScope = '' then
     Exit;
   Result := 'always:' + LowerCase(ATool) + ':' + LScope;
+end;
+
+function ToolAlwaysKey(const ATool, AInputJson: string): string;
+begin
+  Result := ToolAlwaysKeyRoot(ATool, AInputJson, '');
 end;
 
 function ExecCtxFromToolCtx(const ACtx: TToolContext): TExecCtx;
