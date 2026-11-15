@@ -16822,4 +16822,4 @@
 - 实现：新增 `ApprovalStoreClearAlwaysAtEx(Store, AIndex, out AOk): Integer`——`AIndex=0` → 删条数 + True（幂等）；命中 → 1 + True；越界/负数 → 0 + **False**。旧 `ClearAlwaysAt` 保留薄包装（丢 AOk），旧调用零改。消费点改 Ex：`TRuntimeBridge.PermissionsClear` 越界精确回 `no grant #n`；`TAgentServer.HandlePermissionAlwaysClear` `not LOk` → `-32602 no such grant`，删掉只读预检（窗口归零）。
 - 门测：`test_protocol` **86/0**（新增 `approval store clear-at ex` 六态）；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN **3950**。
 - 负向验证两次：先删越界 guard（AV，算红但不够干净），后改「越界时 AOk := True」（谎报成功）→ 干净红 `empty idx 1 is out of range`；还原绿。
-- 观察项：并发窗口里 `LKey` 可能取不到，此时单删成功回执退化为不含键名版本（可接受降级，不会误报失败）；彻底消除可让 Ex 同时 out 被删键名（下一自然升级点）。文档：`PLAN-realuse-round38.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3949→**3950**。`v0.1.0` tag 不动。
+- 观察项：并发窗口里 `LKey` 可能取不到，此时单删成功回执退化为不含键名版本（可接受降级，不会误报失败）；彻底消除可让 Ex 同时 out 被删键名（下一自然升级点）。文档：`PLAN-realuse-round38.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3949→**3950**。提交 `15d95b17`。`v0.1.0` tag 不动。
