@@ -2533,6 +2533,9 @@ var
   LPermJson: string;
   { R-B51：/permissions accept 索引暂存（0=列出，-1=全部）。 }
   LAcceptIdx: Integer;
+  { R-B53：接受前审阅暂存（待接受清单原文 + 面板正文行 + 目标索引）。 }
+  LNeedList, LReviewRows: TStringArray;
+  LReviewIdx: Integer;
   LGrantKeys: TStringArray;
   LRemoved: Integer;
   { P2-165 提交载荷校验暂存：别名归一后落盘，非法载荷不写配置。 }
@@ -3069,6 +3072,42 @@ begin
           FSession.SetCopyHint(LNote2)
         else
           FSession.SetCopyHint(LNote2);
+      end;
+    { R-B53：接受前审阅——把待接受规则展开成完整正文再开面板。
+      面板没点 Enter 之前**什么都不写**：不落盘、不重装上下文。 }
+    efPermissionsReview:
+      begin
+        if FSnap = nil then Exit;
+        LNeedList := FSnap.PendingProjectRules;
+        if System.Length(LNeedList) = 0 then
+        begin
+          FSession.SetCopyHint('permissions: no pending project rules');
+          Exit(True);
+        end;
+        LReviewRows := nil;
+        if E.Payload = 'all' then
+        begin
+          LReviewRows := TuiPermReviewRows(LNeedList);
+          FSession.PermReviewOpen(
+            ' 项目请求放宽 ' + IntToStr(System.Length(LNeedList)) + ' 条规则',
+            LReviewRows, 'all');
+        end
+        else
+        begin
+          if not TryStrToInt(E.Payload, LReviewIdx) then
+            LReviewIdx := 0;
+          if (LReviewIdx < 1) or (LReviewIdx > System.Length(LNeedList)) then
+          begin
+            FSession.SetCopyHint('permissions: no pending rule #' +
+              E.Payload);
+            Exit(True);
+          end;
+          LReviewRows := TuiPermReviewRows(
+            Copy(LNeedList, LReviewIdx - 1, 1));
+          FSession.PermReviewOpen(
+            ' 项目请求放宽第 ' + IntToStr(LReviewIdx) + ' 条',
+            LReviewRows, IntToStr(LReviewIdx));
+        end;
       end;
     { R-B51：接受项目层放宽规则（''=列出待接受；'all'=全接受；n=第 n 条）。 }
     efPermissionsAccept:

@@ -520,6 +520,10 @@ function TuiPermissionsRemovedOf(const AResultJson: string;
   必需——规则被静默剔除时用户完全看不出「这个项目本想放宽 X」，
   会误以为项目没配或工具坏了。ABad 为规则条数；0 → ''（不打扰）。 }
 function TuiProjectRulesPendingText(ACount: Integer): string;
+{ R-B53：授权前审阅面板的正文（纯函数）。逐条给**完整**规则原文——状态栏
+  那行会被 `…` 按显示列截断，不能作为授权依据；同时写清后果（写本机、
+  重启仍生效、如何撤销），因为这是一条跨会话的持久放行。 }
+function TuiPermReviewRows(const ARules: TStringArray): TStringArray;
 { 解析 `/permissions` 子式：''/'list' → (plList,0)；'clear all' → (plClear,0)；
   'clear <n>' → (plClear,n)；其余 False（调用方回用法行）。 }
 type
@@ -747,6 +751,43 @@ begin
     Exit('');
   Result := 'project wants to widen ' + IntToStr(ACount) +
     ' rule(s); run /permissions accept to review';
+end;
+
+function TuiPermReviewRows(const ARules: TStringArray): TStringArray;
+var
+  I, N: Integer;
+
+  procedure Add(const S: string);
+  begin
+    System.SetLength(Result, N + 1);
+    Result[N] := S;
+    Inc(N);
+  end;
+
+begin
+  Result := nil;
+  N := 0;
+  if System.Length(ARules) = 0 then
+    Exit;
+  { 正文第一段：这是哪来的、同不同意之后会发生什么。放在规则之前，因为
+    用户要先知道自己在决定什么，再去看具体条目。 }
+  Add('项目配置 .code888/config.toml 请求放宽以下权限：');
+  Add('');
+  for I := 0 to System.Length(ARules) - 1 do
+  begin
+    { 始终带编号：即使只有一条，也便于用户在回执里对照「第 n 条」，
+      不必猜「这条到底是哪一个」。 }
+    Add('  [' + IntToStr(I + 1) + '] ' + ARules[I]);
+    { 规则原文之后空一行：单条规则可能很长，紧贴下一条会读不出边界。 }
+    if I < System.Length(ARules) - 1 then
+      Add('');
+  end;
+  Add('');
+  Add('接受后：写入本机 <code888 home>/project-accepts.json，');
+  Add('重启仍然生效（跨会话持久放行，不是只批准这一轮）。');
+  Add('不接受：这些规则继续被剔除，项目里的收紧规则照旧生效。');
+  Add('');
+  Add('随时可撤销：/permissions revoke');
 end;
 
 function TuiPermissionsArgsParse(const AArgs: string;

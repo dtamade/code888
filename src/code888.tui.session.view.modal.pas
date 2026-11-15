@@ -67,6 +67,15 @@ procedure SessionViewThemePickerRender(ABuf: TBuffer; const ALayout: TTuiLayout;
 procedure SessionViewDoctorRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const ARows: TStringArray; const ATheme: TTuiTheme);
 
+{ R-B53 项目层放宽规则的**授权前审阅**面板。与 doctor 同解剖（标题 + 两道
+  分隔 + 可滚正文 + 居中按钮栏），但语义完全不同：这是「要不要把这条规则
+  永久写进本机」的放行口，故按钮栏写清后果，正文逐行给完整规则原文
+  （状态栏那行会被 `…` 截断，不能作为授权依据）。只读——要改规则去改项目
+  的 .code888/config.toml，面板内不做编辑。 }
+procedure SessionViewPermReviewRender(ABuf: TBuffer; const ALayout: TTuiLayout;
+  const ATitle: string; const ARows: TStringArray;
+  const ATheme: TTuiTheme);
+
 function SessionViewModalActionDispatch(AModalSel, AModalAct: Integer;
   const ACopy, AMarkdown: string; ARootNode: Integer;
   AOnCopy: TSessionCopyFn; ACloseScroll: TSessionCloseScrollFn;
@@ -618,6 +627,46 @@ begin
   ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
   ModalRenderFooter(ABuf, LG, ' y/Enter=写入持久配置   Esc=取消（不写） ',
     False, ATheme);
+end;
+
+{ R-B53：授权前审阅。正文逐行完整给规则原文；footer 明说「写进本机、
+重启仍生效」，因为这是持久放行而不是本轮许可。 }
+procedure SessionViewPermReviewRender(ABuf: TBuffer; const ALayout: TTuiLayout;
+  const ATitle: string; const ARows: TStringArray;
+  const ATheme: TTuiTheme);
+var
+  LN, LContentN, LShow, LRow, LTop, LI: Integer;
+  LG: TModalGeom;
+  LTitle: string;
+begin
+  LN := System.Length(ARows);
+  LContentN := LN;
+  if LContentN < 1 then
+    LContentN := 1;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 78, 16, LContentN);
+  LTitle := ATitle;
+  if LTitle = '' then
+    LTitle := ' 项目请求放宽权限';
+  ModalRenderBox(ABuf, LG, LTitle, ATheme);
+  LRow := LG.Y + 3;
+  LTop := 0;
+  if LG.ViewH > 0 then
+  begin
+    LShow := LContentN;
+    if LShow > LG.ViewH then
+      LShow := LG.ViewH;
+    for LI := LTop to LTop + LShow - 1 do
+    begin
+      if LI < LN then
+        SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, ARows[LI],
+          LG.ContentW, False, False, ATheme);
+      Inc(LRow);
+    end;
+  end;
+  ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
+  ModalRenderFooter(ABuf, LG,
+    ' Enter/y=接受并写入本机（重启仍生效）   Esc=不接受 ', False, ATheme);
 end;
 
 end.

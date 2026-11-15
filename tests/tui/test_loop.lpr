@@ -5069,6 +5069,117 @@ begin
   end;
 end;
 
+{ R-B53：`/permissions accept <n>` 必须先开审阅面板、**不得写盘**；
+  面板正文必须是完整规则原文（状态栏那行按列截断，不能作为授权依据）。
+  这是本刀的核心：不给用户看全就授权 = 盲授权，且授权是跨会话持久的。 }
+procedure TestPermissionsReviewBeforeAccept;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  LFull, LBody: string;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, SnapIf, nil, nil, nil, Th);
+  SnapIf := nil;
+  try
+    LFull := 'allow Exec "npm publish --access public --tag next"';
+    Fake.FakePendingProjectRules := [LFull, 'allow Exec "npm ci"'];
+
+    E.Kind := efPermissionsReview;
+    E.Payload := '1';
+    CheckTrue(Lp.FireEffectForTest(E), 'review dispatches');
+    CheckTrue(Sess.PermReviewIsOpen, 'panel opened');
+    CheckEqual('1', Sess.PermReviewPayload, 'payload carried');
+    CheckEqual(0, Fake.FakePermissionsAcceptCalls,
+      'opening the review must not accept (no disk write)');
+
+    LBody := Sess.PermReviewRowsText;
+    CheckTrue(Pos(LFull, LBody) > 0, 'body carries the full rule text');
+    CheckTrue(Pos('project-accepts.json', LBody) > 0, 'body says where it goes');
+    CheckTrue(Pos('/permissions revoke', LBody) > 0, 'body says how to undo');
+    CheckTrue(Pos('[1]', LBody) > 0, 'body numbers the rule');
+    CheckTrue(Pos('npm ci', LBody) = 0, 'body only shows the chosen rule');
+
+    Sess.PermReviewClose;
+    CheckFalse(Sess.PermReviewIsOpen, 'close clears the panel');
+    CheckEqual('', Sess.PermReviewPayload, 'close clears payload');
+    CheckEqual(0, Fake.FakePermissionsAcceptCalls, 'still no accept');
+
+    E.Kind := efPermissionsReview;
+    E.Payload := '9';
+    CheckTrue(Lp.FireEffectForTest(E), 'bad index handled');
+    CheckFalse(Sess.PermReviewIsOpen, 'no panel for out-of-range index');
+    CheckEqual(0, Fake.FakePermissionsAcceptCalls, 'still no accept');
+
+    Fake.FakePendingProjectRules := nil;
+    E.Payload := 'all';
+    CheckTrue(Lp.FireEffectForTest(E), 'empty list handled');
+    CheckFalse(Sess.PermReviewIsOpen, 'no panel when nothing pending');
+
+    Fake.FakePendingProjectRules := ['allow Exec "a"', 'allow Exec "b"'];
+    E.Payload := 'all';
+    CheckTrue(Lp.FireEffectForTest(E), 'review all dispatches');
+    CheckTrue(Sess.PermReviewIsOpen, 'panel opens for all');
+    CheckEqual('all', Sess.PermReviewPayload, 'all payload carried');
+    LBody := Sess.PermReviewRowsText;
+    CheckTrue(Pos('allow Exec "a"', LBody) > 0, 'all lists first rule');
+    CheckTrue(Pos('allow Exec "b"', LBody) > 0, 'all lists second rule');
+    CheckEqual(0, Fake.FakePermissionsAcceptCalls, 'review all writes nothing');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
+{ R-B53 键路：审阅面板开着时，Esc **不得**产生接受 effect；Enter 才发
+  efPermissionsAccept 且载荷正确；其余键被吞掉。走真 FireEvent。 }
+procedure TestPermissionsReviewKeyRoute;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, SnapIf, nil, nil, nil, Th);
+  SnapIf := nil;
+  try
+    Fake.FakePendingProjectRules := ['allow Exec "a"'];
+
+    Sess.PermReviewOpen(' t', ['r'], '1');
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckFalse(Sess.PermReviewIsOpen, 'esc closes panel');
+    CheckEqual(0, Fake.FakePermissionsAcceptCalls, 'esc must not accept');
+
+    Sess.PermReviewOpen(' t', ['r'], '1');
+    Lp.FireEvent(KeyCodeEvent(kcLeft, []));
+    CheckTrue(Sess.PermReviewIsOpen, 'other keys do not close');
+    CheckEqual(0, Fake.FakePermissionsAcceptCalls,
+      'other keys must not accept');
+
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    CheckFalse(Sess.PermReviewIsOpen, 'enter closes panel');
+    CheckEqual(1, Fake.FakePermissionsAcceptCalls, 'enter accepts once');
+    CheckEqual(1, Fake.FakePermissionsAcceptIndex, 'payload index carried');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
 { R-B52：接受/撤销后常驻提示必须按新条数重算——不重算的话用户会看着
   旧数字以为操作没生效（真机：撤销了仍说「2 条待接受」）。 }
 procedure TestProjectPendingNoteRecomputed;
@@ -7120,6 +7231,8 @@ begin
   T.Test('permissions revoke effect (R-B52)', @TestPermissionsRevokeEffect);
   T.Test('project pending note via OnInit (R-B52)', @TestProjectPendingNoteViaOnInit);
   T.Test('project pending note recomputed (R-B52)', @TestProjectPendingNoteRecomputed);
+  T.Test('permissions review before accept (R-B53)', @TestPermissionsReviewBeforeAccept);
+  T.Test('permissions review key route (R-B53)', @TestPermissionsReviewKeyRoute);
   T.Test('workflow effects via ports (T-31)', @TestLoopWorkflowEffects);
   T.Test('workflow bridge gates (T-31)', @TestWorkflowBridgeGates);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);

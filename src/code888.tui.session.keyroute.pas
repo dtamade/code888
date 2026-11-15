@@ -224,6 +224,10 @@ type
       其余键吞掉，避免面板开着却改到底层态）。 }
     function KeyDoctorPanel(const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+    { R-B53 项目层放宽规则审阅段（开时独占：Enter/y=接受并写盘、Esc=不接受；
+      其余键吞掉——这是持久放行口，绝不能让按键漏到底层变相批准）。 }
+    function KeyPermReview(const AEv: TKeyEvent;
+      out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeyPicker(const AHome: string; const AEv: TKeyEvent;
       out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
     function KeySessionTree(const AEv: TKeyEvent;
@@ -405,6 +409,13 @@ begin
     Exit;
   end;
   Result := KeyDoctorPanel(AEv, AEffects, LHandled);
+  if LHandled then
+  begin
+    AHandled := True;
+    Exit;
+  end;
+  { R-B53：审阅面板在 doctor 之后、其余之前——它是阻断性的授权闸。 }
+  Result := KeyPermReview(AEv, AEffects, LHandled);
   if LHandled then
   begin
     AHandled := True;
@@ -1121,6 +1132,48 @@ begin
       begin
         FState^.Doctor.Open := False;
         FState^.Doctor.Rows := nil;
+      end;
+  end;
+end;
+
+{ R-B53：审阅面板段。Enter/y = 接受（effect 带面板里存的载荷），
+  Esc = 不接受（不写盘）。其余键一律吞掉——这是持久放行口，任何漏到底层
+  的按键都可能变相批准，宁可多吞。 }
+function TKeyRouteCtl.KeyPermReview(const AEv: TKeyEvent;
+  out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+begin
+  AHandled := FState^.PermReview.Open;
+  Result := 0;
+  if not AHandled then
+    Exit;
+  case AEv.Code of
+    kcEnter:
+      begin
+        AEffects[0].Kind := efPermissionsAccept;
+        AEffects[0].Payload := FState^.PermReview.Pending;
+        FState^.PermReview.Open := False;
+        FState^.PermReview.Rows := nil;
+        FState^.PermReview.Pending := '';
+        FState^.PermReview.Title := '';
+        Result := 1;
+      end;
+    kcChar:
+      if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
+      begin
+        AEffects[0].Kind := efPermissionsAccept;
+        AEffects[0].Payload := FState^.PermReview.Pending;
+        FState^.PermReview.Open := False;
+        FState^.PermReview.Rows := nil;
+        FState^.PermReview.Pending := '';
+        FState^.PermReview.Title := '';
+        Result := 1;
+      end;
+    kcEsc:
+      begin
+        FState^.PermReview.Open := False;
+        FState^.PermReview.Rows := nil;
+        FState^.PermReview.Pending := '';
+        FState^.PermReview.Title := '';
       end;
   end;
 end;

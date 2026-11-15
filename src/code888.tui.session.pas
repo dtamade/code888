@@ -539,6 +539,9 @@ type
       const ALayout: TSessionLayout): TRect;
     { P2-163 终端 doctor 面板覆盖层（预览行由 loop 探测后灌入；只画不写）。 }
     procedure RenderDoctorPanel(ABuf: TBuffer; const ALayout: TSessionLayout);
+    { R-B53：项目层放宽规则授权前审阅面板（模态；Esc 即不授权、不写盘）。 }
+    procedure RenderPermReviewPanel(ABuf: TBuffer;
+      const ALayout: TSessionLayout);
     { S26 picker 小写列缓存重建（FPicker.Metas 全量变更后调用；等长同步） }
     procedure RebuildPickerLowerCache;
   public
@@ -570,6 +573,18 @@ type
     procedure DoctorOpen(const ARows: TStringArray);
     procedure DoctorClose;
     function DoctorIsOpen: Boolean;
+    { R-B53：项目层放宽规则的授权前审阅。ARows = 完整正文（规则原文 +
+      后果说明），APayload = 接受载荷（'' | 'all' | '<n>'，由 loop 原样
+      回传 efPermissionsAccept）。面板打开期间键位独占；Esc 关闭 = 不授权、
+      不写盘、不重装上下文。 }
+    procedure PermReviewOpen(const ATitle: string; const ARows: TStringArray;
+      const APayload: string);
+    procedure PermReviewClose;
+    function PermReviewIsOpen: Boolean;
+    function PermReviewPayload: string;
+    { R-B53：审阅正文只读面（门测断言「完整原文可见、不是截断版」）。 }
+    function PermReviewRowsText: string;
+    function PermReviewTitle: string;
     { 剪贴板装配属性桥（record 字段经方法暴露；FPC 属性不可直写 record 成员）。 }
     function GetClipboardMethod: TClipboardMethod;
     procedure SetClipboardMethod(const AValue: TClipboardMethod);
@@ -2705,6 +2720,51 @@ begin
   FState.Doctor.Rows := nil;
 end;
 
+procedure TuiSession.PermReviewOpen(const ATitle: string;
+  const ARows: TStringArray; const APayload: string);
+begin
+  FState.PermReview.Open := True;
+  FState.PermReview.Title := ATitle;
+  FState.PermReview.Rows := ARows;
+  FState.PermReview.Pending := APayload;
+end;
+
+procedure TuiSession.PermReviewClose;
+begin
+  FState.PermReview.Open := False;
+  FState.PermReview.Rows := nil;
+  FState.PermReview.Pending := '';
+  FState.PermReview.Title := '';
+end;
+
+function TuiSession.PermReviewIsOpen: Boolean;
+begin
+  Result := FState.PermReview.Open;
+end;
+
+function TuiSession.PermReviewPayload: string;
+begin
+  Result := FState.PermReview.Pending;
+end;
+
+function TuiSession.PermReviewRowsText: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(FState.PermReview.Rows) do
+  begin
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + FState.PermReview.Rows[I];
+  end;
+end;
+
+function TuiSession.PermReviewTitle: string;
+begin
+  Result := FState.PermReview.Title;
+end;
+
 function TuiSession.DoctorIsOpen: Boolean;
 begin
   Result := FState.Doctor.Open;
@@ -4431,6 +4491,14 @@ begin
   SessionViewDoctorRender(ABuf, ALayout, FState.Doctor.Rows, FTheme);
 end;
 
+{ R-B53：授权前审阅面板（绘制单源同 view.modal；本方法只取态）。 }
+procedure TuiSession.RenderPermReviewPanel(ABuf: TBuffer;
+  const ALayout: TSessionLayout);
+begin
+  SessionViewPermReviewRender(ABuf, ALayout, FState.PermReview.Title,
+    FState.PermReview.Rows, FTheme);
+end;
+
 procedure TuiSession.FrameOverlaysCb(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
@@ -4450,6 +4518,10 @@ begin
   { P2-163：doctor 面板是最近一次打开的模态（键路同序置顶）。 }
   else if FState.Doctor.Open then
     RenderDoctorPanel(ABuf, ALayout)
+  { R-B53：授权前审阅面板——必须在 modal/recent 之前（它是阻断性的：
+    没点接受就什么都不会写盘）。 }
+  else if FState.PermReview.Open then
+    RenderPermReviewPanel(ABuf, ALayout)
   else if FState.Theme.PickerOpen then
     RenderThemePicker(ABuf, ALayout)
   else if FState.Modal.Root <> '' then

@@ -154,6 +154,21 @@ type
     Open: Boolean;
     Rows: TStringArray;
   end;
+  { R-B53：项目层放宽规则的**授权前审阅**面板态（模态独占）。
+    为什么必需：`/permissions accept <n>` 原本直接落盘生效，而状态栏是
+    单行按显示列截断的——用户只看到被 `…` 切掉的半条规则，就给出了一条
+    跨会话的持久放行。这比「危险命令隐藏始终允许」更严重：后者每轮都会
+    再问一次，而这个授权是写进磁盘、重启仍生效的。
+    语义：Open=True 时键位被本面板独占，Enter/y 才真正接受（发
+    efPermissionsAccept 带 Pending 载荷），Esc 丢弃（不写盘、不重装）。
+    Pending = 待接受的规则原文（与列表 `[n]` 同源快照）；Index = 目标
+    索引（0 表示列表展示，>=1 表示第 n 条，-1 表示全部）。 }
+  TTuiPermReviewState = record
+    Open: Boolean;
+    Rows: TStringArray;
+    Pending: string;   { efPermissionsAccept 载荷（'' | 'all' | '<n>'） }
+    Title: string;
+  end;
   { P2-166：/resume 抽屉与 /sessions 名册共用同一只读快照 picker 面。
     Mode 决定过滤口径（名册按 Id，无标题列）、渲染（平坦列表）与键位
     （名册只读）；Hint 承载 fail-soft/空态提示（仅名册）。 }
@@ -276,6 +291,8 @@ type
     Recent: TTuiRecentState;
     Theme: TTuiThemeState;
     Doctor: TTuiDoctorState;
+    { R-B53：项目层放宽规则授权前的审阅面板（模态；Esc 即不授权）。 }
+    PermReview: TTuiPermReviewState;
     Mermaid: TTuiMermaidState;
   end;
 
@@ -323,7 +340,12 @@ type
       PermissionsClear，回执行文同通道。 }
     efPermissionsList, efPermissionsClear,
     { R-B51：接受项目层放宽规则（''=列出，'all'=全接受，n=第 n 条）。 }
+    { R-B51：接受项目层放宽规则（''=列出，'all'=全接受，n=第 n 条）。 }
     efPermissionsAccept,
+    { R-B53：接受**前**的审阅面板（载荷同 efPermissionsAccept：'all' | '<n>'）。
+      分两段是因为写盘只该发生在用户点过 Enter 之后——把「打开审阅」和
+      「执行接受」合成一个 effect，就又会退回到看着截断文字直接授权。 }
+    efPermissionsReview,
     { R-B52：撤销项目层已接受规则（''=列出，'all'=全撤，n=第 n 条）。 }
     efPermissionsRevoke,
     { E2-T1 文件编辑装配三效果（末位追加，既有序号不动；枚举为内存序、
@@ -1394,14 +1416,22 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           else if LPermOp = code888.tui.port.plList then
             Push(efPermissionsList, '')
           else if LPermOp = code888.tui.port.plAccept then
-            { R-B51：接受项目层放宽规则（0 = 只列出；负 = 全部接受）。
-              载荷约定：'' 列出，'all' → -1，n → n。 }
+            { R-B53：接受前必须审阅。`accept <n>` / `accept all` 原本直接
+              写盘生效，而状态栏是单行按列截断的——用户看着被 `…` 切掉的
+              半条规则就给出跨会话持久放行，等于盲授权。
+              这里改为先开审阅面板（键位独占），Enter/y 才真正发 effect。
+              `accept`（裸词）仍是纯列举，不写盘。 }
             if LArg = 'accept' then
               Push(efPermissionsAccept, '')
-            else if LArg = 'accept all' then
-              Push(efPermissionsAccept, 'all')
             else
-              Push(efPermissionsAccept, IntToStr(LPermIndex))
+            begin
+              { 正文由 loop 侧用待接受清单填充（app 是纯 reducer，不碰
+                运行时窄口）。这里只标记「要审阅第 n 条 / 全部」。 }
+              if LArg = 'accept all' then
+                Push(efPermissionsReview, 'all')
+              else
+                Push(efPermissionsReview, IntToStr(LPermIndex));
+            end
           else if LPermOp = code888.tui.port.plRevoke then
             { R-B52：撤销已接受（'' 列出，'all' → 'all'，n → n）。 }
             if LArg = 'revoke' then

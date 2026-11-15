@@ -16877,3 +16877,13 @@
 - 负向验证三处均干净红且指对原因：①去掉 remove 的项目维 → `wrong project does not remove`；②提示改回 `CopyHint` → `note survives other status writes`；③去掉接受后重算 → `note recomputed after accept`。
 - 真机（140×40，隔离 HOME/workspace，mock）：启动即见 `project wants to widen 2 rule(s); run /permissions accept to review` → `accept all` 落盘 0600 含两条 → `revoke` 列出两条 → `revoke all` 回执 `revoked 2 project rule(s)` 且盘上变 `accept:[]` → **重启后提示重现、重新列出 2 条**（撤销真的让规则回到「待决定」）。
 - 观察项（如实登记）：`revoke` 裸词回执在窄终端常被状态行宽度截断（`revoked 2 project rule(s)` 这类短句能拍到）；功能经 `/permissions accept` 与门测双向确认，截断属既有单行省略约束，非本刀引入。项目整体搬走仍会重问（与 R-B51 一致，可接受）。文档：`PLAN-realuse-round44.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `c105bebd`。`v0.1.0` tag 不动。
+
+## R-B53 — 长期机制第 45 轮：项目层放宽规则的授权前审阅（2026-11-16）
+
+- 来源：追 R-B52 的观察项（`revoke` 回执被状态行截断）时发现是**授权安全缺陷**，不是展示小毛病。`/permissions accept <n>` 原本直接写盘生效，用户唯一能看到规则内容的地方是状态栏——单行、按显示列 `…` 截断。一条 `allow Exec "npm publish --access public --tag next"` 在 150 列终端只看得到前几十字符。用户看着半条规则就给出一条**跨会话、落盘、重启仍生效**的放行。
+- 与「危险命令隐藏始终允许」对比更能说明为什么必须修：后者授权范围是本会话、下次单次命令仍会问、用户看到完整命令行；这条是跨会话、不再问、只看到截断半行。
+- 实现：① `efPermissionsReview` 分两段——开面板**零写盘**，Enter/y 才发 `efPermissionsAccept` 落盘，Esc 什么都不做；② `tui.port.TuiPermReviewRows` 纯函数给**完整**规则原文 + 去向 + 「重启仍生效」+ 撤销方式，始终带 `[n]`；③ 面板**只读**（改规则去改项目 config，双键失配自然重问）；④ `KeyPermReview` 键位独占，其余键一律吞掉；⑤ `SessionViewPermReviewRender` 与 doctor 同解剖（标题/两道分隔/可滚正文/居中按钮栏/四边闭合）。revoke 不加面板——撤销是收紧方向、不扩权，与「危险级才二次确认」同一分级原则。
+- 门测：`test_loop` **144/0**（+`permissions review before accept`：开面板零接受调用、正文含完整原文/去向/撤销方式/编号、越界不开、空清单不开、`all` 列全；+`permissions review key route`：Esc 不产生接受、其他键不关不批、Enter 才发且载荷正确）；`test_config` 72/0、`test_protocol` 88/0、`test_permission` 136/0、`test_agent` 151/0、`test_tui_session` 255/0、`test_tools` 395/0、`test_layout` 15/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3965**。
+- 负向验证两处均干净红：①让 `efPermissionsReview` 跳过面板直接接受 → `panel opened` 红；②让 Esc 也发接受 → `esc must not accept: expected 0, actual 1` 红。
+- 真机（150×44，隔离 HOME/workspace，mock）：`accept 1` 弹出审阅面板、正文**完整**显示长规则全长 → 此时磁盘 `project-accepts.json` **不存在** → Esc 后**仍不存在** → 再次 `accept 1` + Enter → 文件出现、**0600**、只含被审阅那条（`npm ci` 未被顺带接受）。面板四边闭合、标题 1 行、两道分隔、按钮栏居中。
+- 观察项：①面板不推断「这条规则会影响哪些具体命令」（需真跑匹配器，可能过期，规则原文 + 后果说明已足够核对）；②`accept all` 规则多时正文超一屏，靠 `ModalGeom` 可见高度 + 右侧滚动条承载；③revoke 侧不加审阅（收紧方向、误操作不扩权，可重新 accept）。文档：`PLAN-realuse-round45.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。
