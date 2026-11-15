@@ -2956,9 +2956,16 @@ begin
     FTableMut.Release;
   end;
   LKeys := nil;
+  if LRt = nil then
+  begin
+    { R-B49（防御）：未装配会话不伪装成「空表」。当前 Ent 由 session/create
+      装配后 Rt 恒非 nil，正常流程不可达；此分支防的是将来会话表结构与
+      生命周期变化（以及测试夹具手工塞 Ent）时的静默错误。 }
+    RespondError(AMsg, -32602, 'unknown session', AResponse, AHasResponse);
+    Exit;
+  end;
   { R-B44：原子键集读取（Get→改→Set 会覆盖并发 turn 写入）。 }
-  if LRt <> nil then
-    LKeys := LRt.Assembly.ApprovalAlwaysKeys;
+  LKeys := LRt.Assembly.ApprovalAlwaysKeys;
   B := JsonBuilder(128);
   B.BeginObject;
   B.Key('grants');
@@ -3011,15 +3018,22 @@ begin
     FTableMut.Release;
   end;
   LRemoved := 0;
-  if LRt <> nil then
+  LOk := False;
+  if LRt = nil then
   begin
-    { R-B46：Ex 版直接判别越界（不再靠只读预检猜，消除两段之间的窗口）。 }
-    LRemoved := LRt.Assembly.ClearApprovalAlwaysAtEx(LIdx, LOk);
-    if not LOk then
-    begin
-      RespondError(AMsg, -32602, 'no such grant', AResponse, AHasResponse);
-      Exit;
-    end;
+    { R-B49（防御）：未装配会话必须报错。若删掉本分支，`LOk` 会保持
+      未初始化（out 参数不保证清零）而被 `if not LOk` 读到栈残值 → 可能
+      假成功返回 {"removed":0}。同 list：当前正常流程不可达（Ent 装配后
+      Rt 恒非 nil），属防御性守卫，不是已复现的现场 bug。 }
+    RespondError(AMsg, -32602, 'unknown session', AResponse, AHasResponse);
+    Exit;
+  end;
+  { R-B46：Ex 版直接判别越界（不再靠只读预检猜，消除两段之间的窗口）。 }
+  LRemoved := LRt.Assembly.ClearApprovalAlwaysAtEx(LIdx, LOk);
+  if not LOk then
+  begin
+    RespondError(AMsg, -32602, 'no such grant', AResponse, AHasResponse);
+    Exit;
   end;
   B := JsonBuilder(32);
   B.BeginObject;

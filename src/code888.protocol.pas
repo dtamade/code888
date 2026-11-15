@@ -217,6 +217,8 @@ function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
   AIndex: Integer): Integer; inline;
 function ApprovalStoreClearAlwaysAtEx(var Store: TApprovalStore;
   AIndex: Integer; out AOk: Boolean): Integer; inline;
+function ApprovalStoreClearAlwaysAtNamed(var Store: TApprovalStore;
+  AIndex: Integer; out AOk: Boolean; out AKey: string): Integer; inline;
 function EmptyApprovalStore: TApprovalStore; inline;
 function EmptyUsage: TTokenUsage; inline;
 function EmptyBudget: TBudget; inline;
@@ -480,6 +482,13 @@ function ApprovalStoreClearAlwaysAtEx(var Store: TApprovalStore;
 begin
   Result := code888.protocol.types.ApprovalStoreClearAlwaysAtEx(Store, AIndex,
     AOk);
+end;
+
+function ApprovalStoreClearAlwaysAtNamed(var Store: TApprovalStore;
+  AIndex: Integer; out AOk: Boolean; out AKey: string): Integer;
+begin
+  Result := code888.protocol.types.ApprovalStoreClearAlwaysAtNamed(Store,
+    AIndex, AOk, AKey);
 end;
 
 function EmptyApprovalStore: TApprovalStore;

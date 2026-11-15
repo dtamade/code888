@@ -354,6 +354,11 @@ function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
   准确回执「没有第 n 条」而不是含糊的「没删掉」。 }
 function ApprovalStoreClearAlwaysAtEx(var Store: TApprovalStore;
   AIndex: Integer; out AOk: Boolean): Integer;
+{ R-B49：原子删除并带回被删键名——回执文案与实删项必然一致（此前
+  「先读键表取名字、再单独删除」是两次锁获取，中间表变动会让文案
+  与实际不符）。AIndex=0（全清）时 AKey 为空（无单一键名）。 }
+function ApprovalStoreClearAlwaysAtNamed(var Store: TApprovalStore;
+  AIndex: Integer; out AOk: Boolean; out AKey: string): Integer;
 function EmptyApprovalStore: TApprovalStore;
 
 { S10: 审批回调——由上层提供，返回用户决策；B69 拒因通道：拒绝附理由
@@ -671,6 +676,35 @@ begin
   end;
 end;
 
+function ApprovalStoreClearAlwaysAtNamed(var Store: TApprovalStore;
+  AIndex: Integer; out AOk: Boolean; out AKey: string): Integer;
+var
+  LKeys: TApprovalKeyArray;
+begin
+  AKey := '';
+  Result := 0;
+  AOk := False;
+  if AIndex = 0 then
+  begin
+    Result := ApprovalStoreClearAlways(Store);
+    AOk := True;
+    Exit;
+  end;
+  if AIndex < 1 then
+    Exit;
+  LKeys := ApprovalStoreAlwaysKeys(Store);
+  if AIndex > System.Length(LKeys) then
+    Exit;
+  AKey := LKeys[AIndex - 1];
+  if ApprovalStoreDelete(Store, AKey) then
+  begin
+    Result := 1;
+    AOk := True;
+  end
+  else
+    AKey := '';
+end;
+
 function ApprovalStoreClearAlwaysAt(var Store: TApprovalStore;
   AIndex: Integer): Integer;
 var
@@ -683,13 +717,9 @@ function ApprovalStoreMirrorAlways(var Store: TApprovalStore;
   const AKeys: array of string): Boolean;
 var
   LKeep: TApprovalStore;
-  LKept, I: Integer;
+  I: Integer;
 begin
   Result := False;
-  LKept := 0;
-  for I := 0 to High(Store.Entries) do
-    if not Store.Entries[I].Always then
-      Inc(LKept);
   { R-B48：不做「先去重再预算」的 O(n²) 预扫描，改为**先写到副本再判**。
     LKeep 是临时副本，超限时直接丢弃、Store 一字未动（仍是全回滚），
     而重复键由 ApprovalStorePutAlways 的覆盖语义自然去重——预检与写入

@@ -4296,6 +4296,17 @@ begin
     L := Root.ObjectGet('removed');
     CheckTrue(L.IsValid and (L.Kind = jnkInt), 'removed int');
     CheckEqual(Int64(0), L.AsInt, 'nothing to remove');
+
+    { R-B49：会话未装配（Rt=nil）不得伪装成「空表/成功」。
+      此前 list 返回空 grants、clear 读未初始化的 LOk 可能假成功。 }
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/permission/always/list","params":{"sessionId":"no-such-sess"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'nil session list errors');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'list nil code');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":7,"method":"code888/permission/always/clear","params":{"sessionId":"no-such-sess","index":0}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'nil session clear errors');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'clear nil code');
   finally
     Srv.Free;
     try RemoveAll(Home); except end;

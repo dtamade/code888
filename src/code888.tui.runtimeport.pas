@@ -3373,7 +3373,6 @@ end;
 function TRuntimeBridge.PermissionsClear(AIndex: Integer;
   out ANote: string): Boolean;
 var
-  LKeys: TApprovalKeyArray;
   LRemoved: Integer;
   LKey: string;
   LOk: Boolean;
@@ -3387,14 +3386,14 @@ begin
   { R-B44：读键表（只为回执文案）与删除分离，删除走原子面——
     此前 Get→改→Set 三步跨锁会覆盖并发 turn 的 ApprovalPutAlways。
     R-B46：用 Ex 版拿「越界」与「删了 0 条」的判别位，回执不再含糊。 }
+  { R-B49（真实缺陷）：键名与删除必须同一次原子调用取得。此前「先读键表
+    取 LKey，再单独调删除」是两次锁获取；中间若 turn 的 ApprovalPutAlways
+    或远端镜像改变了 always 集，LKey 会指向**已不在该下标**的键——回执
+    文案与实际被删的键不符（用户看到「removed A」而实际删掉的是 B）。
+    裁决结果不受影响，但这是可复现的错报，故改为原子 Named 版。 }
   LKey := '';
-  if AIndex <> 0 then
-  begin
-    LKeys := FRuntime.Assembly.ApprovalAlwaysKeys;
-    if (AIndex >= 1) and (AIndex <= System.Length(LKeys)) then
-      LKey := LKeys[AIndex - 1];
-  end;
-  LRemoved := FRuntime.Assembly.ClearApprovalAlwaysAtEx(AIndex, LOk);
+  LRemoved := FRuntime.Assembly.ClearApprovalAlwaysAtNamed(AIndex, LOk,
+    LKey);
   if not LOk then
   begin
     ANote := 'permissions: no grant #' + IntToStr(AIndex);

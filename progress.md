@@ -16838,3 +16838,13 @@
 - 门测：`test_protocol` **86/0**——原有 4097 拒 / 4096 收两腿保持；新增「4096 个 `exec:dup` → 成功，always 只 1 条，精确键存活」；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules`/`docs-check` PASS、GEN 保持 **3950**（只加断言未加 T.Test）。
 - 负向验证：把实现改回「按元素数预算」（R-B45 旧行为）→ 干净红 `duplicates collapse into one slot`；还原绿。
 - 观察项：副本方案在极端输入（4096 个互异键）下内存峰值约 2×，当前上限无影响；若将来提高上限应改排序去重。文档：`PLAN-realuse-round40.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `8f384fb4`。`v0.1.0` tag 不动。
+
+## R-B49 — 长期机制第 41 轮：自查上一批改动（2026-11-16）
+
+- 动机：R-B44～R-B48 推进快，本轮不加功能，只审计自己刚写的代码。
+- **真缺陷（已修）**：`TRuntimeBridge.PermissionsClear` 原实现「先读键表缓存 `LKey`，再单独调删除」是两次锁获取；中间 turn 的 `ApprovalPutAlways` 或远端镜像改变 always 集合后，回执会用过期下标报出**错误的键名**（用户看到 `removed A` 而实际删的是 B）。裁决结果不受影响，但回执是错的。修法：新增 `ApprovalStoreClearAlwaysAtNamed(AIndex, out AOk, out AKey)` 在同一次原子调用内取名+删，整链透传（protocol → ops → cluster → ports → bridge）；`AIndex=0` 时 `AKey=''`。
+- **防御性加固（非已复现 bug，如实标注）**：`TAgentServer.HandlePermissionAlwaysList/Clear` 的 `LRt=nil` 分支——最初我写成「修复假成功 bug」（`LOk` 未初始化可能读栈残值返回 `{"removed":0}`）。负向验证把两个 `Exit` 删掉恢复旧代码后**测试仍绿**，证明该分支实际不可达：`Ent` 必须由 `session/create` 装配、装配后 `Rt` 恒非 nil；不存在的 sessionId 在分发前就被拦（-32602，进不到 handler）。故保留代码作防御（防将来会话表结构变化与测试夹具手工塞 `Ent`），注释与 PLAN 明确标为「防御」，两条新断言定性为**契约测试**。
+- **死代码**：`ApprovalStoreMirrorAlways` 里 R-B48 后 `LKept` 只增不用，删除。
+- 门测：`test_protocol` **88/0**（新增 `clear-at named` 三态、`named no window` 位移不漏报）、`test_agent` 151/0（+2 nil-session 契约断言）、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN 3950→**3952**。
+- 过程中我的 `named no window` 构造先写错过一次（插入位置算错、下标没位移 → 测试红），改正后绿——暴露的是测试构造错误，非产品缺陷。
+- 教训：负向验证必须做，且要区分「测试红了」的**原因**；不可达分支可以保留但不得写成「修复」；测试写错先怀疑测试构造。文档：`PLAN-realuse-round41.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。

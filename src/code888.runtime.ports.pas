@@ -224,6 +224,8 @@ type
     function ClearApprovalAlwaysAt(AIndex: Integer): Integer;
     function ClearApprovalAlwaysAtEx(AIndex: Integer;
       out AOk: Boolean): Integer;
+    function ClearApprovalAlwaysAtNamed(AIndex: Integer; out AOk: Boolean;
+      out AKey: string): Integer;
     { R-B44：原子只读 always 键集。 }
     function ApprovalAlwaysKeys: TApprovalKeyArray;
     { R-B43：单键 always 沉淀（原子；与 turn 的 ApprovalPutAlways 同锁）。 }
@@ -792,6 +794,12 @@ function TRuntimeAssemblyPort.ClearApprovalAlwaysAtEx(AIndex: Integer;
   out AOk: Boolean): Integer;
 begin
   Result := FCluster.ApprovalClearAlwaysAtEx(AIndex, AOk);
+end;
+
+function TRuntimeAssemblyPort.ClearApprovalAlwaysAtNamed(AIndex: Integer;
+  out AOk: Boolean; out AKey: string): Integer;
+begin
+  Result := FCluster.ApprovalClearAlwaysAtNamed(AIndex, AOk, AKey);
 end;
 
 function TRuntimeAssemblyPort.PutApprovalAlways(const AKey: string;

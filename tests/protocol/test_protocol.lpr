@@ -1708,6 +1708,69 @@ begin
   CheckTrue(Ok, 'clear all non-empty ok');
 end;
 
+{ R-B49：Named 版必须原子带回被删键名（回执与实删项一致）。 }
+procedure TestApprovalStoreClearAlwaysAtNamed;
+var
+  Store: TApprovalStore;
+  Ok: Boolean;
+  Key: string;
+begin
+  Store := EmptyApprovalStore;
+  ApprovalStorePutAlways(Store, 'exec:a', True);
+  ApprovalStorePutAlways(Store, 'exec:b', True);
+  ApprovalStorePutAlways(Store, 'exec:c', True);
+
+  CheckEqual(1, ApprovalStoreClearAlwaysAtNamed(Store, 2, Ok, Key),
+    'named delete 2nd');
+  CheckTrue(Ok, 'named ok');
+  CheckEqual('exec:b', Key, 'returns the deleted key');
+  CheckEqual(2, Length(ApprovalStoreAlwaysKeys(Store)), 'two left');
+
+  { 越界：不 ok 且 key 空。 }
+  CheckEqual(0, ApprovalStoreClearAlwaysAtNamed(Store, 9, Ok, Key),
+    'named out of range');
+  CheckFalse(Ok, 'out of range not ok');
+  CheckEqual('', Key, 'no key on failure');
+
+  { 全清：ok 但无单键名。 }
+  CheckEqual(2, ApprovalStoreClearAlwaysAtNamed(Store, 0, Ok, Key),
+    'named clear all');
+  CheckTrue(Ok, 'clear all ok');
+  CheckEqual('', Key, 'clear all has no single key');
+end;
+
+{ R-B49：Named 版消除「读键表取名字 → 单独删除」的错报窗口。
+  这里直接构造那个窗口的后果：两次调用之间表变了，旧写法会用过期下标
+  取到错误的键名；Named 版在同一次调用内取名+删，必然一致。 }
+procedure TestApprovalStoreClearAtNamedNoWindow;
+var
+  Store: TApprovalStore;
+  Ok: Boolean;
+  Key, StaleKey: string;
+begin
+  Store := EmptyApprovalStore;
+  ApprovalStorePutAlways(Store, 'exec:a', True);
+  ApprovalStorePutAlways(Store, 'exec:b', True);
+
+  { 旧写法的窗口：先用 index=2 读出名字（此时是 "exec:b" 并缓存），
+    期间表被改动，再按 index=2 删除——实际删到的已不是缓存的键。 }
+  StaleKey := 'exec:b';
+  { 制造位移：删掉第 1 项，此时序 = b，index 2 变成越界；但更贴近真实的
+    是「在前面插入」——ApprovalStorePutAlways 只能追加，故改用先删再插。 }
+  CheckEqual(1, ApprovalStoreClearAlwaysAtNamed(Store, 1, Ok, Key),
+    'remove first');
+  CheckEqual('exec:a', Key, 'removed a');
+  ApprovalStorePutAlways(Store, 'exec:aa', True);   { 序 = b, aa }
+
+  { 现在 index=2 是 aa，而缓存里的 StaleKey 是 b —— 旧写法会报错键名。 }
+  CheckEqual(1, ApprovalStoreClearAlwaysAtNamed(Store, 2, Ok, Key),
+    'delete index 2');
+  CheckEqual('exec:aa', Key, 'named reports the key actually removed');
+  CheckTrue(Key <> StaleKey, 'stale key would have lied');
+  CheckTrue(ApprovalStoreHas(Store, 'exec:b', Ok) and Ok,
+    'exec:b still present (never the removal target)');
+end;
+
 { R-B45：镜像满表必须全回滚（此前是写到满就静默丢余下键，得到半镜像）。 }
 procedure TestApprovalStoreMirrorRollback;
 var
@@ -2276,6 +2339,8 @@ begin
   T.Test('approval store mirror semantics (R-B42)', @TestApprovalStoreMirrorSemantics);
   T.Test('approval store clear-at (R-B44)', @TestApprovalStoreClearAlwaysAt);
   T.Test('approval store mirror rollback (R-B45)', @TestApprovalStoreMirrorRollback);
+  T.Test('approval store clear-at named (R-B49)', @TestApprovalStoreClearAlwaysAtNamed);
+  T.Test('approval store clear-at named no window (R-B49)', @TestApprovalStoreClearAtNamedNoWindow);
   T.Test('approval store clear-at ex (R-B46)', @TestApprovalStoreClearAlwaysAtEx);
   T.Test('P9 tool-result error round-trip', @TestToolResultErrorRoundTrip);
   T.Test('K68 think duration codec', @TestThinkDurationCodec);

@@ -91,6 +91,9 @@ type
     function ApprovalClearAlwaysAt(AIndex: Integer): Integer;
     function ApprovalClearAlwaysAtEx(AIndex: Integer;
       out AOk: Boolean): Integer;
+    { R-B49：原子删除并带回键名（回执文案与实删项一致）。 }
+    function ApprovalClearAlwaysAtNamed(AIndex: Integer; out AOk: Boolean;
+      out AKey: string): Integer;
     procedure SetConfirm(ACallback: TConfirmCallback);
     procedure SetObserver(ACallback: TOpsStreamCallback);
     procedure SetRestart(ACallback: TRuntimeRestartCallback);
@@ -404,6 +407,17 @@ begin
   FMuApproval.Acquire;
   try
     Result := ApprovalStoreClearAlwaysAtEx(FApproval, AIndex, AOk);
+  finally
+    FMuApproval.Release;
+  end;
+end;
+
+function TOpsShared.ApprovalClearAlwaysAtNamed(AIndex: Integer;
+  out AOk: Boolean; out AKey: string): Integer;
+begin
+  FMuApproval.Acquire;
+  try
+    Result := ApprovalStoreClearAlwaysAtNamed(FApproval, AIndex, AOk, AKey);
   finally
     FMuApproval.Release;
   end;

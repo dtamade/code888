@@ -184,6 +184,8 @@ type
     function ApprovalClearAlwaysAt(AIndex: Integer): Integer;
     function ApprovalClearAlwaysAtEx(AIndex: Integer;
       out AOk: Boolean): Integer;
+    function ApprovalClearAlwaysAtNamed(AIndex: Integer; out AOk: Boolean;
+      out AKey: string): Integer;
     function ApprovalPutAlways(const AKey: string;
       AApproved: Boolean): Boolean;
     function ApprovalHas(const AKey: string;
@@ -879,6 +881,17 @@ begin
   AOk := False;
   if FCShared <> nil then
     Result := FCShared.ApprovalClearAlwaysAtEx(AIndex, AOk)
+  else
+    Result := 0;
+end;
+
+function TRuntimeCluster.ApprovalClearAlwaysAtNamed(AIndex: Integer;
+  out AOk: Boolean; out AKey: string): Integer;
+begin
+  AOk := False;
+  AKey := '';
+  if FCShared <> nil then
+    Result := FCShared.ApprovalClearAlwaysAtNamed(AIndex, AOk, AKey)
   else
     Result := 0;
 end;
