@@ -60,6 +60,13 @@ function UdsStateSnapshot(const ASockPath, AToken, ASessionId: string): TUdsRpcR
 { P2-13：jobs/list 在表快照形（ResultJson 即 `JobsList` 原文；缺席 id 由
   daemon 判 -32602，调用方禁回退本地，与 UdsStateSnapshot 同形；
   P2-32：经预载直调组（同连接 auth → load → 主请求），与 TCP 臂对齐）。 }
+{ R-B41：always 驾驶舱（远端会话）。list 形 ResultJson 即
+  `{"grants":[...]}` 原文；clear 形 params 带 index（0=全清），
+  ResultJson 即 `{"removed":n}` 原文。两者与 jobs/list 同预载组。 }
+function UdsPermissionAlwaysList(const ASockPath, AToken,
+  ASessionId: string): TUdsRpcResult;
+function UdsPermissionAlwaysClear(const ASockPath, AToken, ASessionId: string;
+  AIndex: Integer): TUdsRpcResult;
 function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
 { P2-24：breakpoint/list 在表快照形（ResultJson 即 `BreakpointList` 原文；
   缺席 id 由 daemon 判 -32602，调用方禁回退本地，与 UdsJobsList 同形；
@@ -446,6 +453,32 @@ end;
 
 { P2-13：jobs/list 通道实现（见上注；P2-32 经预载直调组，与 TCP 臂对齐；
   id 调用方给 'uds-1'，见 UdsSessionPrimeAndCall 注）。 }
+function UdsPermissionAlwaysList(const ASockPath, AToken,
+  ASessionId: string): TUdsRpcResult;
+begin
+  Result := UdsSessionPrimeAndCall(ASockPath, AToken,
+    'code888/permission/always/list', UdsFollowParams(ASessionId, '', '', ''));
+end;
+
+function UdsPermissionAlwaysClear(const ASockPath, AToken, ASessionId: string;
+  AIndex: Integer): TUdsRpcResult;
+var
+  B: IJsonBuilder;
+begin
+  B := JsonBuilder(64);
+  B.BeginObject;
+  if ASessionId <> '' then
+  begin
+    B.Key('sessionId');
+    B.Str(ASessionId);
+  end;
+  B.Key('index');
+  B.Int(AIndex);
+  B.EndObject;
+  Result := UdsSessionPrimeAndCall(ASockPath, AToken,
+    'code888/permission/always/clear', B.ToString);
+end;
+
 function UdsJobsList(const ASockPath, AToken, ASessionId: string): TUdsRpcResult;
 begin
   Result := UdsSessionPrimeAndCall(ASockPath, AToken, 'code888/jobs/list',

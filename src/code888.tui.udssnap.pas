@@ -72,6 +72,13 @@ function TuiUdsFetchList(const ASockPath, AToken: string;
 function TuiUdsFetchSnapshot(const ASockPath, AToken, ASessionId: string;
   out AResultJson, AErr: string): TUdsSnapRoute;
 { P2-13 jobs 在表取数（UDS 短连接；语义见上注；路由分类与上二者同形）。 }
+{ R-B41：always 驾驶舱远端腿（UDS 短连接；路由与 jobs/breakpoint 同形；
+  list 得 `{"grants":[...]}`、clear 得 `{"removed":n}`；缺席即 urLocal
+  走本地桥，硬错即错行禁回退）。 }
+function TuiUdsFetchPermissionAlways(const ASockPath, AToken,
+  ASessionId: string; out AResultJson, AErr: string): TUdsSnapRoute;
+function TuiUdsClearPermissionAlways(const ASockPath, AToken, ASessionId: string;
+  AIndex: Integer; out AResultJson, AErr: string): TUdsSnapRoute;
 function TuiUdsFetchJobs(const ASockPath, AToken, ASessionId: string;
   out AResultJson, AErr: string): TUdsSnapRoute;
 { P2-24 断点在表取数（UDS 短连接；语义见上注；路由分类与上三者同形；
@@ -400,6 +407,42 @@ begin
       begin
         AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
       end;
+  end;
+end;
+
+function TuiUdsFetchPermissionAlways(const ASockPath, AToken,
+  ASessionId: string; out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  Res := code888.server.udsrpc.UdsPermissionAlwaysList(ASockPath, AToken,
+    ASessionId);
+  Result := SnapRouteOfRes(ASockPath, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError: AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
+  end;
+end;
+
+function TuiUdsClearPermissionAlways(const ASockPath, AToken, ASessionId: string;
+  AIndex: Integer; out AResultJson, AErr: string): TUdsSnapRoute;
+var
+  Res: TUdsRpcResult;
+begin
+  AResultJson := '';
+  AErr := '';
+  if Trim(ASockPath) = '' then
+    Exit(urLocal);
+  Res := code888.server.udsrpc.UdsPermissionAlwaysClear(ASockPath, AToken,
+    ASessionId, AIndex);
+  Result := SnapRouteOfRes(ASockPath, Res);
+  case Result of
+    urDaemon: AResultJson := Res.ResultJson;
+    urHardError: AErr := TuiUdsDaemonErrText(Res.ErrorMessage, Res.ErrorCode);
   end;
 end;
 

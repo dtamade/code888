@@ -349,6 +349,17 @@ type
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
       const Ent: TAgentEntryHandle): Boolean;
+    { R-B41：本会话 always 授权驾驶舱（远端 `/permissions`）。
+      list → `{"grants":[...]}`；clear index（0=全清）→ `{"removed":n}`。
+      两者读写 Ent 的会话审批表，与本地桥同语义。 }
+    function HandlePermissionAlwaysList(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
+    function HandlePermissionAlwaysClear(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
     function HandleBreakpointClear(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
@@ -2916,6 +2927,120 @@ begin
   RespondResult(AMsg, '{"ok":true}', AResponse, AHasResponse);
 end;
 
+{ R-B41：always 授权列表（只读；忙态可查，与 jobs/list 同形）。
+  会话/装配缺席即空表（空表是有效答案，不报错）。 }
+function TAgentServer.HandlePermissionAlwaysList(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  I: Integer;
+  LKeys: TApprovalKeyArray;
+  LStore: TApprovalStore;
+  LRt: TRuntime;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/permission/always/list' then
+    Exit;
+  Result := True;
+  if P.IsValid then ;
+  if SessId = '' then
+  begin
+    RespondError(AMsg, -32602, 'session id required', AResponse, AHasResponse);
+    Exit;
+  end;
+  FTableMut.Acquire;
+  try
+    LRt := FEntries[Ent].Rt;
+  finally
+    FTableMut.Release;
+  end;
+  LKeys := nil;
+  if LRt <> nil then
+  begin
+    LStore := LRt.Assembly.GetApprovalStore;
+    LKeys := ApprovalStoreAlwaysKeys(LStore);
+  end;
+  B := JsonBuilder(128);
+  B.BeginObject;
+  B.Key('grants');
+  B.BeginArray;
+  for I := 0 to High(LKeys) do
+    B.Str(LKeys[I]);
+  B.EndArray;
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
+{ R-B41：always 撤销（index 0=全清，n=第 n 条 1-based）。
+  坏参/越界 fail-closed -32602；回 `{"removed":n}`。 }
+function TAgentServer.HandlePermissionAlwaysClear(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  LIdxV: TJsonValue;
+  LIdx, LRemoved: Integer;
+  LKeys: TApprovalKeyArray;
+  LStore: TApprovalStore;
+  LRt: TRuntime;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  if AMsg.Method <> 'code888/permission/always/clear' then
+    Exit;
+  Result := True;
+  if SessId = '' then
+  begin
+    RespondError(AMsg, -32602, 'session id required', AResponse, AHasResponse);
+    Exit;
+  end;
+  LIdx := -1;
+  if P.IsValid and P.IsObject then
+  begin
+    LIdxV := P.ObjectGet('index');
+    if LIdxV.IsValid and (LIdxV.Kind = jnkInt) then
+      LIdx := LIdxV.AsInt;
+  end;
+  if LIdx < 0 then
+  begin
+    RespondError(AMsg, -32602, 'index must be >= 0', AResponse, AHasResponse);
+    Exit;
+  end;
+  FTableMut.Acquire;
+  try
+    LRt := FEntries[Ent].Rt;
+  finally
+    FTableMut.Release;
+  end;
+  LRemoved := 0;
+  if LRt <> nil then
+  begin
+    LStore := LRt.Assembly.GetApprovalStore;
+    LKeys := ApprovalStoreAlwaysKeys(LStore);
+    if LIdx = 0 then
+      LRemoved := ApprovalStoreClearAlways(LStore)
+    else if LIdx <= System.Length(LKeys) then
+    begin
+      if ApprovalStoreDelete(LStore, LKeys[LIdx - 1]) then
+        LRemoved := 1;
+    end
+    else
+    begin
+      RespondError(AMsg, -32602, 'no such grant', AResponse, AHasResponse);
+      Exit;
+    end;
+    LRt.Assembly.SetApprovalStore(LStore);
+  end;
+  B := JsonBuilder(32);
+  B.BeginObject;
+  B.Key('removed');
+  B.Int(LRemoved);
+  B.EndObject;
+  RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+end;
+
 function TAgentServer.HandleBreakpointClear(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue; const SessId: string;
@@ -4059,6 +4184,9 @@ begin
      (AMsg.Method <> 'code888/breakpoint/list') and
      (AMsg.Method <> 'code888/breakpoint/decide') and
      (AMsg.Method <> 'code888/jobs/list') and
+     { R-B41：远端驾驶舱两会话作用域方法。 }
+     (AMsg.Method <> 'code888/permission/always/list') and
+     (AMsg.Method <> 'code888/permission/always/clear') and
      (AMsg.Method <> 'code888/session/bind') and
      (AMsg.Method <> 'code888/session/unbind') then
     Exit;
@@ -4200,6 +4328,9 @@ begin
     Exit;
   if HandleBreakpointDecide(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
+  { R-B41：远端会话 always 驾驶舱（list/clear 同源会话审批表）。 }
+  if HandlePermissionAlwaysList(AMsg, AResponse, AHasResponse, P, SessId, Ent) then Exit;
+  if HandlePermissionAlwaysClear(AMsg, AResponse, AHasResponse, P, SessId, Ent) then Exit;
   if HandleJobsList(AMsg, AResponse, AHasResponse, P, SessId, Ent) then
     Exit;
   if HandleStateGet(AMsg, AResponse, AHasResponse, SessId, Ent) then

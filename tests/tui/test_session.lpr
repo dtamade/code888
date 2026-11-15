@@ -11617,6 +11617,8 @@ var
   Op: code888.tui.port.TTuiPermissionsOp;
   Idx: Integer;
   Keys: array[0..1] of string;
+  LK: TStringArray;
+  LN: Integer;
 begin
   CheckEqual('no session always grants',
     code888.tui.port.TuiPermissionsNote([]), 'empty note');
@@ -11643,6 +11645,15 @@ begin
     code888.tui.port.TuiPermissionsNote(Keys)) > 0, 'numbered row 2');
   CheckTrue(Pos('exec:git', code888.tui.port.TuiPermissionsNote(Keys)) = 0,
     'raw key not leaked');
+  { R-B41：来源前缀——远端腿必须可判别，否则“走了远端”不可证伪。 }
+  CheckEqual('no session always grants',
+    code888.tui.port.TuiPermissionsNoteFrom([], ''), 'local empty no prefix');
+  CheckEqual('daemon · no session always grants',
+    code888.tui.port.TuiPermissionsNoteFrom([], 'daemon ·'),
+    'remote empty carries prefix');
+  CheckTrue(Pos('daemon · [1] Exec · git',
+    code888.tui.port.TuiPermissionsNoteFrom(Keys, 'daemon ·')) > 0,
+    'remote rows carry prefix');
   CheckTrue(Pos('/permissions clear', code888.tui.port.TuiPermissionsNote(Keys)) > 0,
     'note advertises clear');
 
@@ -11667,6 +11678,32 @@ begin
     'extra token rejected');
   CheckFalse(code888.tui.port.TuiPermissionsArgsParse('bogus', Op, Idx),
     'unknown sub rejected');
+
+  { R-B41：daemon 载荷解析（list grants / clear removed）。 }
+  begin
+    CheckTrue(code888.tui.port.TuiPermissionsGrantsOf(
+      '{"grants":["exec:git","always:writefile:a.txt"]}', LK),
+      'grants parsed');
+    CheckEqual(2, Length(LK), 'two grants');
+    CheckEqual('exec:git', LK[0], 'grant order kept');
+    CheckTrue(code888.tui.port.TuiPermissionsGrantsOf('{"grants":[]}', LK),
+      'empty grants ok');
+    CheckEqual(0, Length(LK), 'empty grants');
+    CheckFalse(code888.tui.port.TuiPermissionsGrantsOf('{"grants":[1]}', LK),
+      'non-string grant rejected');
+    CheckFalse(code888.tui.port.TuiPermissionsGrantsOf('{"nope":[]}', LK),
+      'missing grants rejected');
+    CheckFalse(code888.tui.port.TuiPermissionsGrantsOf('not json', LK),
+      'bad json rejected');
+
+    CheckTrue(code888.tui.port.TuiPermissionsRemovedOf('{"removed":2}', LN),
+      'removed parsed');
+    CheckEqual(2, LN, 'removed count');
+    CheckFalse(code888.tui.port.TuiPermissionsRemovedOf('{"removed":"2"}', LN),
+      'non-int removed rejected');
+    CheckFalse(code888.tui.port.TuiPermissionsRemovedOf('{}', LN),
+      'missing removed rejected');
+  end;
 end;
 
 begin

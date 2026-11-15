@@ -4257,6 +4257,51 @@ begin
   end;
 end;
 
+{ R-B41：远端 always 驾驶舱（list 空表 / 坏会话 / clear 越界 fail-closed）。 }
+procedure TestPermissionAlwaysRpc;
+var
+  Srv: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root, L: TJsonValue;
+  Home: string;
+begin
+  Home := '/tmp/code888-palways-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  try
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"palways-1","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/permission/always/list","params":{"sessionId":"palways-1"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'list ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    L := Root.ObjectGet('grants');
+    CheckTrue(L.IsValid and (L.Kind = jnkArray), 'grants array');
+    CheckEqual(Int64(0), Int64(L.ArrayLen), 'empty grants');
+
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/permission/always/list","params":{"sessionId":"nope"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unknown session errors');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'unknown code');
+
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/permission/always/clear","params":{"sessionId":"palways-1","index":3}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'out of range errors');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'range code');
+
+    D := RunWith(Srv,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/permission/always/clear","params":{"sessionId":"palways-1","index":0}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'clear all ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    L := Root.ObjectGet('removed');
+    CheckTrue(L.IsValid and (L.Kind = jnkInt), 'removed int');
+    CheckEqual(Int64(0), L.AsInt, 'nothing to remove');
+  finally
+    Srv.Free;
+    try RemoveAll(Home); except end;
+  end;
+end;
+
 { P2-1 IDE 能力声明：回执表单源（P2-2 起七 True 一 False；P3-bpui2 起八 True 一 False；升级路径见注）。 }
 procedure TestIdeCapsSupported;
 var
@@ -6360,6 +6405,7 @@ begin
   T.Test('P2-18 breakpoint set name-key supply', @TestBreakpointSetNameKey);
   T.Test('P2-22 breakpoint name-key across conns', @TestBreakpointNameKeyAcrossConns);
   T.Test('P2-8 jobs list readonly', @TestJobsListReadOnly);
+  T.Test('R-B41 permission always rpc', @TestPermissionAlwaysRpc);
   T.Test('queue fields snapshot (L3 T1)', @TestQueueFieldsSnapshot);
   T.Test('queue fields plus queued cancel (L3 T1+T2)', @TestQueueFieldsAndQueuedCancel);
   T.Test('cross-server cancel interrupt (L3 T3)', @TestCrossServerCancelInterrupt);

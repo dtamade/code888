@@ -479,7 +479,18 @@ function TuiPermissionEntryText(const AKey: string): string;
 { R-B37/R-B40：always 驾驶舱行文单源（本会话表；序号从 1 起便于
   `/permissions clear <n>`）。每条 = `[n] <人类可读条目>`；空表给明确
   空态；只列 Always=True（精确键不属 always 域）。 }
+{ R-B41：带来源前缀的行文（远端腿可判别——本地与远端空表都写
+  `no session always grants`，没有来源标记时“走了远端”是不可证伪的）。
+  APrefix 为空即本地原样。 }
+function TuiPermissionsNoteFrom(const AKeys: array of string;
+  const APrefix: string): string;
 function TuiPermissionsNote(const AKeys: array of string): string;
+{ R-B41：daemon `{"grants":[...]}` 解析（坏形 False；空数组合法=空态）。 }
+function TuiPermissionsGrantsOf(const AResultJson: string;
+  out AKeys: TStringArray): Boolean;
+{ R-B41：daemon clear 回执 `{"removed":n}` 解析（坏形 False）。 }
+function TuiPermissionsRemovedOf(const AResultJson: string;
+  out ARemoved: Integer): Boolean;
 { 解析 `/permissions` 子式：''/'list' → (plList,0)；'clear all' → (plClear,0)；
   'clear <n>' → (plClear,n)；其余 False（调用方回用法行）。 }
 type
@@ -620,13 +631,20 @@ begin
   Result := ToolDisplay(LTool) + ' · ' + LScope;
 end;
 
-function TuiPermissionsNote(const AKeys: array of string): string;
+function TuiPermissionsNoteFrom(const AKeys: array of string;
+  const APrefix: string): string;
 var
   I: Integer;
 begin
   if System.Length(AKeys) = 0 then
+  begin
+    if APrefix <> '' then
+      Exit(APrefix + ' no session always grants');
     Exit('no session always grants');
+  end;
   Result := '';
+  if APrefix <> '' then
+    Result := APrefix + ' ';
   for I := 0 to System.Length(AKeys) - 1 do
   begin
     if I > 0 then
@@ -635,6 +653,61 @@ begin
       TuiPermissionEntryText(AKeys[I]);
   end;
   Result := Result + ' | /permissions clear <n|all>';
+end;
+
+function TuiPermissionsNote(const AKeys: array of string): string;
+begin
+  Result := TuiPermissionsNoteFrom(AKeys, '');
+end;
+
+function TuiPermissionsGrantsOf(const AResultJson: string;
+  out AKeys: TStringArray): Boolean;
+var
+  Doc: IJsonDocument;
+  V, Item: TJsonValue;
+  I, N: Integer;
+begin
+  AKeys := nil;
+  Result := False;
+  Doc := JsonParse(AResultJson);
+  if Doc.HasError then
+    Exit;
+  if not Doc.Root.IsObject then
+    Exit;
+  V := Doc.Root.ObjectGet('grants');
+  if not (V.IsValid and (V.Kind = jnkArray)) then
+    Exit;
+  N := 0;
+  for I := 0 to Integer(V.ArrayLen) - 1 do
+  begin
+    Item := V.ArrayGet(I);
+    if not (Item.IsValid and (Item.Kind = jnkString)) then
+      Exit;
+    System.SetLength(AKeys, N + 1);
+    AKeys[N] := Item.AsStr.ToString;
+    Inc(N);
+  end;
+  Result := True;
+end;
+
+function TuiPermissionsRemovedOf(const AResultJson: string;
+  out ARemoved: Integer): Boolean;
+var
+  Doc: IJsonDocument;
+  V: TJsonValue;
+begin
+  ARemoved := 0;
+  Result := False;
+  Doc := JsonParse(AResultJson);
+  if Doc.HasError then
+    Exit;
+  if not Doc.Root.IsObject then
+    Exit;
+  V := Doc.Root.ObjectGet('removed');
+  if not (V.IsValid and (V.Kind = jnkInt)) then
+    Exit;
+  ARemoved := V.AsInt;
+  Result := True;
 end;
 
 function TuiPermissionsArgsParse(const AArgs: string;

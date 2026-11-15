@@ -16773,3 +16773,11 @@
 - 门测：`test_tui_session` **254/0**（`RB37 permissions console` 加强为 5 条映射断言 + 「列表不含 `exec:git` 原文」负向断言）；`check-modules`/`docs-check`/`gen-test-count` PASS（无新 T.Test，GEN 保持 **3943**）。
 - 真 tmux（120×40，隔离 HOME/workspace，mock）：Exec always 后 `/permissions` → `[1] Exec · git | /permissions clear <n|all>`；`clear 1` → `permissions: removed Exec · git`（修前分别显示原始键）。
 - 观察项：展示名是显式白名单，新增路径工具需同步加一行（未知 fail-soft 显示原名）；未做按工具分组（当前规模平铺足够）；`exec:` prefix 本身已人读无需翻译。文档：`PLAN-realuse-round32.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `79f0e428`。`v0.1.0` tag 不动。
+
+## R-B41 — 长期机制第 33 轮：远程会话的 `/permissions` 驾驶舱（2026-11-15）
+
+- 来源：R-B37 只做了本地桥。TUI 跟随 daemon 时会话真相在 daemon 进程，`/permissions` 读本地桥恒空、`clear` 清本地远端不动——用户以为「没有授权 / 已撤销」。
+- 实现：daemon 新增会话作用域 `code888/permission/always/list`（回 `{"grants":[...]}`）与 `.../clear`（`index` 0=全清，越界 -32602，回 `{"removed":n}`），读写 `Ent.Rt.Assembly` 的会话审批表；两方法加入会话作用域白名单（否则 `SessId` 为空，首次真机即撞上）；`server.udsrpc` 两个客户端走既有 `UdsSessionPrimeAndCall` 预载组；`tui.udssnap` 两封装；`tui.port` 加 `TuiPermissionsGrantsOf`/`TuiPermissionsRemovedOf`/`TuiPermissionsNoteFrom`；loop `efPermissionsList/Clear` 在 `FUdsSock<>''` 时远端优先，`urHardError` 错行直出禁回退，仅 `urLocal` 用本地桥。
+- 证据可判别性：远端行文加 `daemon · ` 前缀。本地与远端空表都写 `no session always grants`，无前缀时「走了远端」是恒真断言（AGENTS 新增的存在性断言污染纪律）；加前缀后真 daemon + 真 tmux 得到 `daemon · no session always grants` / `daemon · permissions: cleared 0 grant(s)`。
+- 门测：`test_agent` **151/0**（新增 `R-B41 permission always rpc`：空表/坏会话/越界/全清四态）、`test_tui_session` **254/0**（grants/removed 解析 8 条 + 前缀 3 条）、`test_loop` 137/0、`test_phase1` 240/0；`check-modules`/`docs-check` PASS、GEN **3944**。`test_agent`/`test_loop` 首次全量在共享机高负载下分别超时与 14 条 provider 时序腿红，负载降到 3.6 后重跑全绿（既有负载敏感测试）。
+- 观察项：TCP 跟随臂（`TuiTcpFetchPermissionAlways`/`Clear`）未做，TCP 态会回落本地桥（已知缺口）；远端 clear 后本地桥表未同步（切回本地态会读旧表）；daemon 侧 `TOpsShared` 的审批表与 turn 并发窗口依赖现有实现，未观察到撕裂但未加锁。文档：`PLAN-realuse-round33.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3943→**3944**。`v0.1.0` tag 不动。
