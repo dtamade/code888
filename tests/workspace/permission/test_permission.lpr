@@ -2718,6 +2718,53 @@ begin
     'cap rejects further adds');
 end;
 
+{ R-B52：撤销与列举（接受清单的精确匹配语义）。 }
+procedure TestRB52AcceptsRemoveList;
+var
+  Items: TProjectRuleAcceptArray;
+  L: TStringArray;
+begin
+  Items := nil;
+  CheckTrue(ProjectAcceptsAdd(Items, '/ws/.code888/config.toml',
+    'allow Exec "npm publish"'), 'seed 1');
+  CheckTrue(ProjectAcceptsAdd(Items, '/ws/.code888/config.toml',
+    'allow FetchUrl "registry.npmjs.org"'), 'seed 2');
+  CheckTrue(ProjectAcceptsAdd(Items, '/other/.code888/config.toml',
+    'allow Exec "npm publish"'), 'seed other project');
+  CheckEqual(3, Length(Items), 'three seeded');
+
+  { 列举只取本项目，序 = 记录序。 }
+  L := ProjectAcceptsListFor(Items, '/ws/.code888/config.toml');
+  CheckEqual(2, Length(L), 'two for ws');
+  CheckEqual('allow Exec "npm publish"', L[0], 'list keeps order 1');
+  CheckEqual('allow FetchUrl "registry.npmjs.org"', L[1], 'list keeps order 2');
+  L := ProjectAcceptsListFor(Items, '/nowhere/x.toml');
+  CheckEqual(0, Length(L), 'no list for unknown project');
+
+  { 撤销是双键精确匹配：错项目/错规则都不删。 }
+  CheckFalse(ProjectAcceptsRemove(Items, '/nowhere/x.toml',
+    'allow Exec "npm publish"'), 'wrong project does not remove');
+  CheckFalse(ProjectAcceptsRemove(Items, '/ws/.code888/config.toml',
+    'allow Exec "npm unpublish"'), 'wrong rule does not remove');
+  CheckEqual(3, Length(Items), 'nothing removed yet');
+
+  { 真删：只删本项目本条，别的项目同规则不动。 }
+  CheckTrue(ProjectAcceptsRemove(Items, '/ws/.code888/config.toml',
+    'allow Exec "npm publish"'), 'removes exact match');
+  CheckEqual(2, Length(Items), 'one gone');
+  CheckFalse(ProjectAcceptsHas(Items, '/ws/.code888/config.toml',
+    'allow Exec "npm publish"'), 'gone for ws');
+  CheckTrue(ProjectAcceptsHas(Items, '/other/.code888/config.toml',
+    'allow Exec "npm publish"'), 'other project untouched');
+  CheckFalse(ProjectAcceptsRemove(Items, '/ws/.code888/config.toml',
+    'allow Exec "npm publish"'), 'second remove is no-op');
+
+  { 撤销后规则清单同步缩短（撤销真的让规则失效，不只是账面）。 }
+  CheckEqual(1, Length(
+    ProjectAcceptsRulesFor(Items, '/ws/.code888/config.toml')),
+    'rules shrink after remove');
+end;
+
 { R-B51：持久化 IO（真文件往返 + 缺文件/坏文件 fail-soft）。 }
 procedure TestRB51AcceptsIO;
 var
@@ -2753,10 +2800,13 @@ begin
     CheckFalse(ProjectAcceptsLoad(Home, Back), 'bad file -> False');
     CheckEqual(0, Length(Back), 'bad -> empty');
 
-    { 空表保存是 no-op（不覆盖）。 }
+    { R-B52：空表保存必须真落盘（写空 accept），旧断言「no-op 不覆盖」是
+      错的——撤销全部后磁盘留旧授权，重启就复活，属安全缺陷。 }
     Items := nil;
     CheckTrue(ProjectAcceptsSave(Home, Items), 'empty save ok');
-    CheckTrue(Exists(P), 'existing file kept');
+    CheckTrue(Exists(P), 'file still present');
+    CheckTrue(ProjectAcceptsLoad(Home, Back), 'empty file parses');
+    CheckEqual(0, Length(Back), 'empty file has no grants');
   finally
     try RemoveAll(Home); except end;
   end;
@@ -3074,6 +3124,7 @@ begin
   T.Test('RB50 strip and append rules', @TestRB50StripAndAppend);
   T.Test('RB50 project rules end to end', @TestRB50ProjectRulesEndToEnd);
   T.Test('RB51 accepts codec', @TestRB51AcceptsCodec);
+  T.Test('RB52 accepts remove and list', @TestRB52AcceptsRemoveList);
   T.Test('RB51 accepts io', @TestRB51AcceptsIO);
   if not T.Run then
     Halt(1);

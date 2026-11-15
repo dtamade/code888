@@ -113,6 +113,9 @@ type
     FCWorkflowMaxSteps: Integer;
     { R-B51：待接受的项目层放宽规则快照（EnableWithProfile 时填）。 }
     FPendingProjectRules: TPermRuleArray;
+    { R-B52：最近一次装配的权限档位（撤销后重装上下文要用同一档位，
+      否则会把用户的档位选择悄悄改回默认）。 }
+    FLastProfileStr: string;
     { T-32 运行意图日志（随会话绑定重建；非持久会话为 nil） }
     FCRunJournal: TRunJournal;
     procedure MaybeCheckpointPrompt;
@@ -241,6 +244,10 @@ type
     { R-B51：项目层里「待用户接受」的放宽规则（最近一次 EnableWithProfile
       时的快照；空 = 无待接受项）。TUI 启动后据此提示，避免静默剔除。 }
     function PendingProjectRules: TPermRuleArray;
+    { R-B52：接受/撤销后重算待接受清单（不重算 → UI 常驻提示按旧条数
+      显示，用户会以为操作没生效）。ACfg = 装配用的 config（cluster 不 own
+      config，故由调用方传；nil = 无从取规则原文，清单清空）。 }
+    procedure RefreshPendingProjectRules(const ACfg: TConfig);
     { Stage1 窄装配单源（零拷贝引用，无堆分配） }
     procedure ConfigureAssembly(const ACfgObj: TObject;
       const AProfileOverride: string; out AEffectiveProfile: string);
@@ -1212,6 +1219,39 @@ begin
   Result := Copy(FPendingProjectRules, 0, System.Length(FPendingProjectRules));
 end;
 
+procedure TRuntimeCluster.RefreshPendingProjectRules(const ACfg: TConfig);
+var
+  LAccepts: code888.workspace.permission.accepts.TProjectRuleAcceptArray;
+  LAcepted, LProjRules, LEff: TPermRuleArray;
+  LProjectPath: string;
+  LProjIdx, LBadLine: Integer;
+begin
+  { R-B52：接受/撤销后必须重算待接受清单——否则 UI 的常驻提示按旧条数
+    显示（撤销了仍说「有 2 条待接受」，用户会以为撤销没生效）。规则原文
+    仍从 config 层取；配置层没加载（-1）即无待接受项。
+    ACfg 由调用方给：cluster 不持有 config（它只消费，不 own）。 }
+  FPendingProjectRules := nil;
+  LProjectPath := code888.workspace.permission.ProjectConfigPath;
+  if (LProjectPath = '') or (ACfg = nil) then
+    Exit;
+  LAccepts := nil;
+  LAcepted := nil;
+  if code888.workspace.permission.accepts.ProjectAcceptsLoad(
+    code888.session.Code888Home, LAccepts) then
+    LAcepted := code888.workspace.permission.accepts.ProjectAcceptsRulesFor(
+      LAccepts, LProjectPath);
+  LProjIdx := ACfg.LayerIndexOf(LProjectPath);
+  if LProjIdx < 0 then
+    Exit;
+  if TryParsePermRuleLines(ACfg.GetStrArrayAt(LProjIdx, 'permission.rules'),
+    LProjRules, LBadLine) then
+    ClassifyProjectRules(LProjRules, LAcepted, LEff, FPendingProjectRules);
+  { R-B52：撤销/接受后规则必须真的生效或失效，不能只改接受表。用同一
+    档位重装上下文（档位从最近一次 EnableWithProfile 取，不回默认）。 }
+  SetPermissionContext(BuildDefaultPermissionContext(
+    ParsePermissionProfile(FLastProfileStr), ACfg, LAcepted));
+end;
+
 procedure TRuntimeCluster.EnableWithProfile(const AProfileStr: string;
   const ACfg: TConfig);
 var
@@ -1224,6 +1264,7 @@ var
   LProjIdx, LBadLine: Integer;
 begin
   P := ParsePermissionProfile(AProfileStr);
+  FLastProfileStr := AProfileStr;
   RegisterPhase3Tools;
   { T-24：MCP gateway + 逐工具注册（store 已由 ApplyConfig 启动装配）。
     先注册再 SetTools，TUI/analyze 的工具快照才含 MCP。 }

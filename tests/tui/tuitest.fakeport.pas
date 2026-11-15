@@ -79,6 +79,11 @@ type
     FakePermissionsAcceptIndex: Integer;
     FakePermissionsAcceptCalls: Integer;
     FakePermissionsAcceptNote: string;
+    FakePermissionsRevokeIndex: Integer;
+    FakePermissionsRevokeCalls: Integer;
+    FakePermissionsRevokeNote: string;
+    { R-B52：启动提示输入（待接受的项目层规则文本；空 = 无提示）。 }
+    FakePendingProjectRules: TStringArray;
     { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0=空表零行为）。 }
     JobsTickCalls: Integer;
     JobsTickResult: Integer;
@@ -203,6 +208,9 @@ type
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
     function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
+    function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
+    { R-B52：启动提示用的待接受清单桩（ISnapshotPort）。 }
+    function PendingProjectRules: TStringArray;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     function TakeFoldIds: TuiFoldIdArray;
@@ -569,11 +577,49 @@ end;
 
 function TFakeRuntimePort.PermissionsAccept(AIndex: Integer;
   out ANote: string): Boolean;
+var
+  I: Integer;
 begin
   FakePermissionsAcceptIndex := AIndex;
   Inc(FakePermissionsAcceptCalls);
   ANote := FakePermissionsAcceptNote;
+  { R-B52：模拟真桥语义——接受后待接受清单缩短（门测据此断言提示重算）。
+    AIndex=0 只列出（不改），-1 全接受，n 接受第 n 条。 }
+  if AIndex = -1 then
+    FakePendingProjectRules := nil
+  else if AIndex >= 1 then
+    if AIndex <= System.Length(FakePendingProjectRules) then
+    begin
+      for I := AIndex - 1 to System.Length(FakePendingProjectRules) - 2 do
+        FakePendingProjectRules[I] := FakePendingProjectRules[I + 1];
+      System.SetLength(FakePendingProjectRules,
+        System.Length(FakePendingProjectRules) - 1);
+    end;
   Result := True;
+end;
+
+function TFakeRuntimePort.PermissionsRevoke(AIndex: Integer;
+  out ANote: string): Boolean;
+begin
+  FakePermissionsRevokeIndex := AIndex;
+  Inc(FakePermissionsRevokeCalls);
+  ANote := FakePermissionsRevokeNote;
+  { R-B52：撤销后该项目规则回到「待接受」——桩按一条恢复模拟。 }
+  if (AIndex = -1) or (AIndex >= 1) then
+    if System.Length(FakePendingProjectRules) < 8 then
+    begin
+      System.SetLength(FakePendingProjectRules,
+        System.Length(FakePendingProjectRules) + 1);
+      FakePendingProjectRules[System.Length(FakePendingProjectRules) - 1] :=
+        'allow Exec "restored"';
+    end;
+  Result := True;
+end;
+
+{ R-B52：待接受清单桩——测试按需灌入文本（默认空 = 不提示）。 }
+function TFakeRuntimePort.PendingProjectRules: TStringArray;
+begin
+  Result := FakePendingProjectRules;
 end;
 
 function TFakeRuntimePort.WorkflowListNote: string;

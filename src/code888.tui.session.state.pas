@@ -65,6 +65,11 @@ type
       由 TuiSession.SetSnapshot 从响应树失败根生成；空 = 无失败、零扰动。
       与 CopyHint（NowSec<Until 过期）正交：本字段不受时间推进清除。 }
     FailureNote: string;
+    { R-B52：项目层「待接受放宽规则」的常驻提示（无 TTL）。规则被静默
+      剔除时用户完全看不出项目本想放宽 X，会误判成项目没配/工具坏了。
+      由 TuiSession.SetProjectPendingNote 按待接受条数写入；接受/撤销后
+      条数变化即重算（0 条 → ''，零扰动）。与 FailureNote 并列、同无 TTL。 }
+    ProjectNote: string;
   end;
   { 刀 44/45/46/47 鼠标 hover 装配（值语义；mkMoved 更新，渲染高亮消费）。
     X/Y = 视口坐标（-1 = 无 hover）；TargetOrd = 命中目标序数（与会话
@@ -1345,6 +1350,13 @@ begin
   if AView.FailureNote <> '' then
   begin
     ABuilder.AppendStr(AView.FailureNote);
+    ABuilder.AppendStr('  ');
+  end;
+  { R-B52：待接受的项目层放宽规则提示——同无 TTL。放在失败 banner 之后
+    （真失败比「等项目授权」更紧急），CopyHint/RetryNote 之前。空串零扰动。 }
+  if AView.ProjectNote <> '' then
+  begin
+    ABuilder.AppendStr(AView.ProjectNote);
     ABuilder.AppendStr('  ');
   end;
   { 前插段序与旧串接表达式同序（CopyHint 最显著，其次 RetryNote）；

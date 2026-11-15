@@ -1046,6 +1046,10 @@ type
     { Wave 4 刀 13：transcript 预览（选中驱动加载 + id 缓存；测试直调） }
     procedure SetSessionHome(const AHome: string);
     procedure SetWorkRoot(const ARoot: string);
+    { R-B52：项目层待接受放宽规则的常驻提示（'' = 无待接受，零扰动）。
+      与 CopyHint 的 2 秒 TTL 不同：这条要一直挂到用户处理为止，
+      否则用户根本来不及看见（真机实测抓屏连拍才勉强捕到多半帧为空的）。 }
+    procedure SetProjectPendingNote(const ANote: string);
     { M-memo：工作区编码键注入（loop 装配编码后键；memo 桶用此键） }
     procedure SetMemoHome(const AHome, AKey: string);
     { t15：复核只读桥注入（loop 装配桥实现；nil=复核 fail-closed 无仓能力） }
@@ -2014,6 +2018,11 @@ begin
   FPickerCtl.InvalidatePreview;
   if FMemoCtl <> nil then
     FMemoCtl.SetMemoHome(FSessionHome, FWorkspaceKeyMemo);
+end;
+
+procedure TuiSession.SetProjectPendingNote(const ANote: string);
+begin
+  FState.ProjectNote := ANote;
 end;
 
 procedure TuiSession.SetWorkRoot(const ARoot: string);

@@ -6255,6 +6255,60 @@ begin
   Sess.Free;
 end;
 
+{ R-B52：待接受项目层规则的常驻提示——渲染前插可见，且不受 CopyHint
+  的 2 秒 TTL 影响（用常驻槽位，不借 CopyHint，否则用户来不及看见）。 }
+procedure TestProjectPendingNoteRender;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  LJoined: string;
+  I: Integer;
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeSnap('hello'));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 30), TCell(CELL_EMPTY));
+  try
+    { 无待接受：状态行不出现（零扰动）。 }
+    Sess.SetProjectPendingNote('');
+    Sess.Render(B);
+    LJoined := '';
+    for I := 0 to B.Height - 1 do
+      LJoined := LJoined + RowText(B, I);
+    CheckTrue(Pos('projectwantstowiden', LJoined) = 0, 'empty note invisible');
+
+    { 有提示：渲染可见（CJK/空格按约定去空格匹配）。 }
+    Sess.SetProjectPendingNote('project wants to widen 1 rule(s)');
+    Sess.Render(B);
+    LJoined := '';
+    for I := 0 to B.Height - 1 do
+      LJoined := LJoined + RowText(B, I);
+    CheckTrue(Pos('projectwantstowiden1', LJoined) > 0, 'note rendered');
+
+    { 常驻：CopyHint 到 2 秒就过期（回 True 并清空），ProjectNote 不动
+      ——两者不同寿命，是本刀的核心区别（借 CopyHint 就等于没提示）。 }
+    Sess.SetCopyHint('copied 3 bytes');
+    CheckEqual('copied 3 bytes', Sess.CopyHint, 'copy hint set');
+    CheckTrue(Sess.AdvanceCopyHint(10.0), 'copy hint expires');
+    CheckEqual('', Sess.CopyHint, 'copy hint cleared at expiry');
+    Sess.Render(B);
+    LJoined := '';
+    for I := 0 to B.Height - 1 do
+      LJoined := LJoined + RowText(B, I);
+    CheckTrue(Pos('projectwantstowiden1', LJoined) > 0, 'note has no TTL');
+
+    { 清零后消失。 }
+    Sess.SetProjectPendingNote('');
+    Sess.Render(B);
+    LJoined := '';
+    for I := 0 to B.Height - 1 do
+      LJoined := LJoined + RowText(B, I);
+    CheckTrue(Pos('projectwantstowiden', LJoined) = 0, 'cleared note gone');
+  finally
+    B.Free;
+    Sess.Free;
+  end;
+end;
+
 { 刀 50：复制结果状态行反馈——grok ClipboardDelivery 三态语义本地化：
   osc52 发射成功 = Unverified（'请验证粘贴'）、external = Confirmed（✓）；
   瞬态生命周期 AdvanceCopyHint 过期翻转驱动重渲（同刀 20 流推进范式）。 }
@@ -11679,6 +11733,45 @@ begin
   CheckFalse(code888.tui.port.TuiPermissionsArgsParse('bogus', Op, Idx),
     'unknown sub rejected');
 
+  { R-B51/R-B52：accept 与 revoke 子式（列出 / all / n；越界与多余段拒）。 }
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('accept', Op, Idx),
+    'bare accept ok');
+  CheckTrue(Op = code888.tui.port.plAccept, 'accept op');
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('accept 2', Op, Idx),
+    'accept n');
+  CheckTrue(Op = code888.tui.port.plAccept, 'accept n op');
+  CheckEqual(2, Idx, 'accept n index');
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('accept all', Op, Idx),
+    'accept all');
+  CheckFalse(code888.tui.port.TuiPermissionsArgsParse('accept 0', Op, Idx),
+    'accept zero rejected');
+  CheckFalse(code888.tui.port.TuiPermissionsArgsParse('accept 1 2', Op, Idx),
+    'accept extra token rejected');
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('revoke', Op, Idx),
+    'bare revoke ok');
+  CheckTrue(Op = code888.tui.port.plRevoke, 'revoke op');
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('revoke 1', Op, Idx),
+    'revoke n');
+  CheckTrue(Op = code888.tui.port.plRevoke, 'revoke n op');
+  CheckEqual(1, Idx, 'revoke n index');
+  CheckTrue(code888.tui.port.TuiPermissionsArgsParse('revoke all', Op, Idx),
+    'revoke all');
+  CheckFalse(code888.tui.port.TuiPermissionsArgsParse('revoke 0', Op, Idx),
+    'revoke zero rejected');
+  CheckFalse(code888.tui.port.TuiPermissionsArgsParse('revoke -1', Op, Idx),
+    'revoke negative rejected');
+
+  { R-B52：启动提示文案（0 = 不打扰；>0 带条数与入口）。 }
+  CheckEqual('', code888.tui.port.TuiProjectRulesPendingText(0),
+    'zero pending stays silent');
+  CheckEqual('', code888.tui.port.TuiProjectRulesPendingText(-3),
+    'negative pending stays silent');
+  CheckTrue(Pos('2', code888.tui.port.TuiProjectRulesPendingText(2)) > 0,
+    'pending text carries count');
+  CheckTrue(Pos('/permissions accept',
+    code888.tui.port.TuiProjectRulesPendingText(2)) > 0,
+    'pending text names the command');
+
   { R-B41：daemon 载荷解析（list grants / clear removed）。 }
   begin
     CheckTrue(code888.tui.port.TuiPermissionsGrantsOf(
@@ -11841,6 +11934,7 @@ begin
   T.Test('mermaid adjacent selection copy (K49)', @TestMermaidAdjacentSelectionCopy);
   T.Test('unmapped rows no ghost selection (K49)', @TestUnmappedRowsNoGhostSelection);
   T.Test('copy hint selection emit (K50)', @TestCopyHintSelectionEmit);
+  T.Test('Project pending note render (R-B52)', @TestProjectPendingNoteRender);
   T.Test('retry note status line (K83)', @TestK83RetryNoteStatusLine);
   T.Test('preview countdown (K88)', @TestK88PreviewCountdown);
   T.Test('decay delegates single source (K2.4b)', @TestK24bDecayDelegatesSingleSource);

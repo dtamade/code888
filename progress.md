@@ -16865,3 +16865,15 @@
 - 门测：`test_permission` **135/0**（新增 `RB51 accepts codec`、`RB51 accepts io`：真文件往返、缺/坏文件 fail-soft、空表保存 no-op、上限截断）、`test_loop` **139/0**（新增 `permissions accept effect`：`''`→0、`all`→-1、`n`→n、坏载荷→0）；`test_config` 72/0、`test_protocol` 88/0、`test_agent` 151/0、`test_tui_session` 254/0、`test_tools` 395/0、`test_layout` 15/0、`test_phase1` 241/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3958**。
 - 真机（120×40，隔离 HOME/workspace，mock）：项目层 `allow Exec "npm publish"` → `/permissions accept` 列出 → `accept 1` 回执 `permissions: accepted allow Exec "npm publish"` → 盘上生成 `<home>/.code888/project-accepts.json`（**0600**，内容含 project 绝对路径 + 规则原文）→ **重启**后 `accept` → `no pending project rules`（持久化生效）。
 - 未完成（如实登记）：① `TuiProjectRulesPendingText` 已实现但**未接状态行**（loop 启动后应查 `PendingProjectRules` 并 `SetCopyHint`）；② 无 revoke 入口（只能手删 JSON 条目）；③ 项目整体换路径也会重问（可接受）。抓屏注意：hint 只短暂可见，单帧会错过，需连拍。文档：`PLAN-realuse-round43.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `160df0bf`。`v0.1.0` tag 不动。
+
+## R-B52 — 长期机制第 44 轮：撤销入口 + 待接受提示闭环（2026-11-16）
+
+- 来源：R-B51 自己登记两项未完成；本轮补齐时真机又查出两个 **R-B51 真缺陷**。
+- ① **revoke**：`ProjectAcceptsRemove`（项目 + 规则原文双键精确）/`ProjectAcceptsListFor`，`/permissions revoke [<n>|all]`（`plRevoke` + `efPermissionsRevoke` + bridge），撤销后用原档位（`FLastProfileStr`）**重装权限上下文**——规则真正失效，不是账面消失。
+- ② **待接受提示改常驻**：R-B51 用 `CopyHint`（2 秒 TTL）表达「等你决定」——选错槽位，真机实测用户来不及看见。改与 R-B7 失败 banner 同层常驻段（`TTuiState.ProjectNote`，无 TTL；组装序 `FailureNote → ProjectNote → CopyHint → RetryNote → 基础段`），`TuiSession.SetProjectPendingNote` 写入。
+- ③ **接受/撤销后同拍重算**（`RefreshPendingProjectRules`）：不重算则用户看着旧数字以为操作没生效（真机复现：撤销后仍报「2 条待接受」）。
+- ④ **空表必须真落盘**（`{"version":1,"accept":[]}`）：R-B51 的「空表 no-op」使撤销全部后磁盘留旧授权、**重启复活**，属安全缺陷；把固化该错误的旧断言一并改写。同时去掉新增的裸 `System.Delete`（T7 公约：非内建裸调只减不增）。
+- 门测：`test_permission` **136/0**（+`RB52 accepts remove and list`：双键精确、错项目/错规则不删、撤销后规则清单同步缩短）、`test_loop` **142/0**（+revoke 三态与回执、+`OnInit` 常驻提示、+接受/撤销后重算）、`test_tui_session` **255/0**（+`plRevoke` 解析、+常驻渲染与 TTL 对照）；`test_config` 72/0、`test_protocol` 88/0、`test_agent` 151/0、`test_tools` 395/0、`test_layout` 15/0、`test_phase1` 241/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3963**、`FULL=1 make check` RC=0。
+- 负向验证三处均干净红且指对原因：①去掉 remove 的项目维 → `wrong project does not remove`；②提示改回 `CopyHint` → `note survives other status writes`；③去掉接受后重算 → `note recomputed after accept`。
+- 真机（140×40，隔离 HOME/workspace，mock）：启动即见 `project wants to widen 2 rule(s); run /permissions accept to review` → `accept all` 落盘 0600 含两条 → `revoke` 列出两条 → `revoke all` 回执 `revoked 2 project rule(s)` 且盘上变 `accept:[]` → **重启后提示重现、重新列出 2 条**（撤销真的让规则回到「待决定」）。
+- 观察项（如实登记）：`revoke` 裸词回执在窄终端常被状态行宽度截断（`revoked 2 project rule(s)` 这类短句能拍到）；功能经 `/permissions accept` 与门测双向确认，截断属既有单行省略约束，非本刀引入。项目整体搬走仍会重问（与 R-B51 一致，可接受）。文档：`PLAN-realuse-round44.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。

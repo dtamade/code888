@@ -267,6 +267,10 @@ type
     { R-B7：未解决失败的状态栏常驻 banner（SetSnapshot 从响应树失败根
       生成，statusbar 直读）。空 = 无失败。与视口/CopyHint TTL 正交。 }
     FailureNote: string;
+    { R-B52：项目层待接受放宽规则的常驻提示（SetProjectPendingNote 写、
+      statusbar 直读）。空 = 无待接受。与 FailureNote 同层、同无 TTL——
+      2 秒 toast 那种只够「看一眼」，用户会在真提示出现前就错过。 }
+    ProjectNote: string;
     Fold: TTuiFoldState;
     Modal: TTuiModalState;
     Recent: TTuiRecentState;
@@ -320,6 +324,8 @@ type
     efPermissionsList, efPermissionsClear,
     { R-B51：接受项目层放宽规则（''=列出，'all'=全接受，n=第 n 条）。 }
     efPermissionsAccept,
+    { R-B52：撤销项目层已接受规则（''=列出，'all'=全撤，n=第 n 条）。 }
+    efPermissionsRevoke,
     { E2-T1 文件编辑装配三效果（末位追加，既有序号不动；枚举为内存序、
       非持久化 ABI；装配表见 docs/tui/CONTRACT.md §E1.5）。
       efFileOpen：Payload = 相对路径（Files 页非目录行 Enter 出）→ loop 经
@@ -1384,7 +1390,7 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           if not code888.tui.port.TuiPermissionsArgsParse(LArg, LPermOp,
             LPermIndex) then
             Push(efStatusNote,
-              'usage: /permissions [list|clear <n|all>|accept [all|<n>]]')
+              'usage: /permissions [list|clear <n|all>|accept [all|<n>]|revoke [all|<n>]]')
           else if LPermOp = code888.tui.port.plList then
             Push(efPermissionsList, '')
           else if LPermOp = code888.tui.port.plAccept then
@@ -1396,6 +1402,14 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
               Push(efPermissionsAccept, 'all')
             else
               Push(efPermissionsAccept, IntToStr(LPermIndex))
+          else if LPermOp = code888.tui.port.plRevoke then
+            { R-B52：撤销已接受（'' 列出，'all' → 'all'，n → n）。 }
+            if LArg = 'revoke' then
+              Push(efPermissionsRevoke, '')
+            else if LArg = 'revoke all' then
+              Push(efPermissionsRevoke, 'all')
+            else
+              Push(efPermissionsRevoke, IntToStr(LPermIndex))
           else
             Push(efPermissionsClear, IntToStr(LPermIndex));
         end;

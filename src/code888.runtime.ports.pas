@@ -31,6 +31,7 @@ unit code888.runtime.ports;
 interface
 
 uses
+  nextpas.core.base,          { R-B52：TStringArray（待接受规则文本清单） }
   nextpas.core.agent.retry,
   nextpas.core.thread.intf,   { K74：IThreadPool（异步 turn 的续跑/turn 池） }
   code888.protocol,
@@ -230,6 +231,8 @@ type
     function ApprovalAlwaysKeys: TApprovalKeyArray;
     { R-B51：待接受的项目层放宽规则快照（最近一次 EnableWithProfile）。 }
     function PendingProjectRules: TPermRuleArray;
+    { R-B52：接受/撤销后重算待接受清单（ACfg 为装配 config；nil 即清空）。 }
+    procedure RefreshPendingProjectRules(const ACfgObj: TObject);
     { R-B43：单键 always 沉淀（原子；与 turn 的 ApprovalPutAlways 同锁）。 }
     function PutApprovalAlways(const AKey: string;
       AApproved: Boolean): Boolean;
@@ -785,6 +788,12 @@ end;
 function TRuntimeAssemblyPort.PendingProjectRules: TPermRuleArray;
 begin
   Result := FCluster.PendingProjectRules;
+end;
+
+procedure TRuntimeAssemblyPort.RefreshPendingProjectRules(
+  const ACfgObj: TObject);
+begin
+  FCluster.RefreshPendingProjectRules(code888.config.TConfig(ACfgObj));
 end;
 
 function TRuntimeAssemblyPort.ApprovalAlwaysKeys: TApprovalKeyArray;

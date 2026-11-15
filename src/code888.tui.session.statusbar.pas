@@ -281,6 +281,8 @@ begin
   LView.CopyHint := LHint;
   LView.CopyHintUntil := LUntil;
   LView.FailureNote := FState^.FailureNote;
+  { R-B52：待接受的项目层放宽规则提示（常驻，与 FailureNote 同层无 TTL）。 }
+  LView.ProjectNote := FState^.ProjectNote;
   { D2 跟随注记尾缀（四者全空即 ''，下游零扰动；格式化宽度取 120 足容，
     最终截断仍由渲染侧 StatusBodyText 按 AAvail 收敛；
     P2-37 本端/对端取消双段正交，双置位即双段并列）。 }

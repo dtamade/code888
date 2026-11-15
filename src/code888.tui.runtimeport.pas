@@ -306,6 +306,9 @@ type
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
+    function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
+    { R-B52：启动提示用——待接受的项目层放宽规则文本（空 = 不提示）。 }
+    function PendingProjectRules: TStringArray;
     { E2-T1 窄口三法（port.pas §E1.2 声明面已冻结，签名逐字对齐；桥只报
       事实，裁决留 TUI 侧 EditorOpenVerdictOf / ExternalEditDecide）：
       读面入 IWorkspacePort，写面/外部编辑面入 IRunPort（§31 写只经窄口）。 }
@@ -3434,6 +3437,25 @@ begin
   Result := FRuntime.Assembly.MirrorApprovalAlways(AKeys);
 end;
 
+{ R-B52：待接受的项目层放宽规则（展示层只要文本，规则域名不出权限层）。 }
+function TRuntimeBridge.PendingProjectRules: TStringArray;
+var
+  R: TPermRuleArray;
+  I: Integer;
+begin
+  Result := nil;
+  if FRuntime = nil then
+    Exit;
+  { 端口面（tui.port）不依赖 workspace.permission，故在此把规则域转成
+    展示文本；转换单源仍是 ProjectRuleAcceptText（与 /permissions 回执同词）。 }
+  R := FRuntime.Assembly.PendingProjectRules;
+  for I := 0 to High(R) do
+  begin
+    System.SetLength(Result, I + 1);
+    Result[I] := code888.workspace.permission.ProjectRuleAcceptText(R[I]);
+  end;
+end;
+
 { R-B51：项目层放宽规则的接受（AIndex=0 列出 / -1 全接受 / n 第 n 条）。
   接受后写盘（<home>/project-accepts.json）并重装权限上下文，规则立即生效。 }
 function TRuntimeBridge.PermissionsAccept(AIndex: Integer;
@@ -3490,6 +3512,8 @@ begin
     end;
     ANote := 'permissions: accepted ' + IntToStr(System.Length(LNeed)) +
       ' project rule(s)';
+    { R-B52：接受后重算待接受（否则常驻提示仍报旧条数）。 }
+    FRuntime.Assembly.RefreshPendingProjectRules(FConfig);
     Result := True;
     Exit;
   end;
@@ -3508,6 +3532,82 @@ begin
   end;
   ANote := 'permissions: accepted ' +
     code888.workspace.permission.ProjectRuleAcceptText(LNeed[AIndex - 1]);
+  { R-B52：接受后重算待接受（否则常驻提示仍报旧条数）。 }
+  FRuntime.Assembly.RefreshPendingProjectRules(FConfig);
+  Result := True;
+end;
+
+{ R-B52：撤销项目层已接受规则（AIndex=0 列出 / -1 全部 / n 第 n 条）。 }
+function TRuntimeBridge.PermissionsRevoke(AIndex: Integer;
+  out ANote: string): Boolean;
+var
+  LProjectPath, LHome: string;
+  LAccepts, LNext: TProjectRuleAcceptArray;
+  LList: TStringArray;
+  I: Integer;
+begin
+  Result := False;
+  ANote := '';
+  LProjectPath := code888.workspace.permission.ProjectConfigPath;
+  if LProjectPath = '' then
+  begin
+    ANote := 'permissions: no project config layer';
+    Exit;
+  end;
+  LHome := code888.session.Code888Home;
+  LAccepts := nil;
+  code888.workspace.permission.accepts.ProjectAcceptsLoad(LHome, LAccepts);
+  LList := code888.workspace.permission.accepts.ProjectAcceptsListFor(LAccepts,
+    LProjectPath);
+  if AIndex = 0 then
+  begin
+    if System.Length(LList) = 0 then
+    begin
+      ANote := 'permissions: no accepted project rules';
+      Result := True;
+      Exit;
+    end;
+    ANote := 'accepted project rules:';
+    for I := 0 to High(LList) do
+      ANote := ANote + ' [' + IntToStr(I + 1) + '] ' + LList[I];
+    ANote := ANote + ' | /permissions revoke <n|all>';
+    Result := True;
+    Exit;
+  end;
+  LNext := Copy(LAccepts, 0, System.Length(LAccepts));
+  if AIndex = -1 then
+  begin
+    for I := 0 to High(LList) do
+      code888.workspace.permission.accepts.ProjectAcceptsRemove(LNext,
+        LProjectPath, LList[I]);
+    if not code888.workspace.permission.accepts.ProjectAcceptsSave(LHome,
+      LNext) then
+    begin
+      ANote := 'permissions: revoke save failed';
+      Exit;
+    end;
+    ANote := 'permissions: revoked ' + IntToStr(System.Length(LList)) +
+      ' project rule(s)';
+    { R-B52：撤销后重算待接受（撤销就该让规则回到「待接受」或消失）。 }
+    FRuntime.Assembly.RefreshPendingProjectRules(FConfig);
+    Result := True;
+    Exit;
+  end;
+  if (AIndex < 1) or (AIndex > System.Length(LList)) then
+  begin
+    ANote := 'permissions: no accepted rule #' + IntToStr(AIndex);
+    Exit;
+  end;
+  code888.workspace.permission.accepts.ProjectAcceptsRemove(LNext, LProjectPath,
+    LList[AIndex - 1]);
+  if not code888.workspace.permission.accepts.ProjectAcceptsSave(LHome, LNext)
+  then
+  begin
+    ANote := 'permissions: revoke save failed';
+    Exit;
+  end;
+  ANote := 'permissions: revoked ' + LList[AIndex - 1];
+  FRuntime.Assembly.RefreshPendingProjectRules(FConfig);
   Result := True;
 end;
 

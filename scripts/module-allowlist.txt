@@ -747,6 +747,7 @@ code888.runtime.ports	code888.tools.assemble	baseline	-
 code888.runtime.ports	code888.tools.mcp.store	baseline	-
 code888.runtime.ports	code888.workspace.permission	baseline	-
 code888.runtime.ports	nextpas.core.agent.retry	baseline	-
+code888.runtime.ports	nextpas.core.base	baseline	-
 code888.runtime.ports	nextpas.core.thread.intf	baseline	-
 code888.runtime.queue	code888.protocol	baseline	-
 code888.runtime.queue	nextpas.core.base	baseline	-

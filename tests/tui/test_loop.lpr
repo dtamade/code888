@@ -60,6 +60,8 @@ var
   { quit-mid-turn 回归探针共享状态（慢排空 fake 写，主线程在池 join 后读） }
   GSlowTotal, GSlowDrained: Integer;
   GSlowStarted: Boolean;
+  { R-B52：快照桩的待接受清单（门测按需灌入；空 = 不提示）。 }
+  TestPendingProjectRules: TStringArray;
 
 type
   { 慢排空 completion：每文本 delta 睡 5ms（400 个 ≈ 2s 自然排空），
@@ -2404,6 +2406,9 @@ type
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
     function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
+    function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
+    { R-B52：待接受清单桩（启动提示门测用）。 }
+    function PendingProjectRules: TStringArray;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     function _AddRef: LongInt; cdecl;
@@ -2840,6 +2845,19 @@ function TTestSnapPort.PermissionsAccept(AIndex: Integer;
 begin
   ANote := 'accepted';
   Result := True;
+end;
+
+function TTestSnapPort.PermissionsRevoke(AIndex: Integer;
+  out ANote: string): Boolean;
+begin
+  ANote := 'revoked';
+  Result := True;
+end;
+
+{ R-B52：待接受清单桩（启动提示门测按需读取）。 }
+function TTestSnapPort.PendingProjectRules: TStringArray;
+begin
+  Result := TestPendingProjectRules;
 end;
 
 function TTestSnapPort.BreakpointCapped(out ACapped: Boolean): Boolean;
@@ -4997,6 +5015,116 @@ begin
   end;
 end;
 
+{ R-B52：OnInit 把「待接受项目层规则」写进状态行常驻槽位（不是 2 秒
+  CopyHint——那样用户来不及看见）。0 条 = 不打扰（''，零扰动）。
+  这是真 loop 缝：断言走 OnInit 侧写 + StatusLinePreview 侧读，
+  不重复实现文案。 }
+procedure TestProjectPendingNoteViaOnInit;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, SnapIf, nil, nil, nil, Th);
+  SnapIf := nil;
+  try
+    { 无待接受：状态行不得出现提示（不打扰）。 }
+    Fake.FakePendingProjectRules := nil;
+    Lp.FireInit;
+    CheckTrue(Pos('project wants to widen', Sess.StatusLinePreview) = 0,
+      'no pending -> silent');
+
+    { 有两条待接受：常驻提示出现（含条数与入口）。 }
+    Fake.FakePendingProjectRules := ['allow Exec "npm publish"',
+      'allow FetchUrl "registry.npmjs.org"'];
+    Lp.FireInit;
+    CheckTrue(Pos('project wants to widen 2', Sess.StatusLinePreview) > 0,
+      'pending count shows');
+    CheckTrue(Pos('/permissions accept', Sess.StatusLinePreview) > 0,
+      'pending note names the command');
+
+    { 常驻性：推进时钟多拍后仍在（CopyHint 会过期，这条不会）。 }
+    E.Kind := efStatusNote;
+    E.Payload := 'noise';
+    Lp.FireEffectForTest(E);
+    CheckTrue(Pos('project wants to widen 2', Sess.StatusLinePreview) > 0,
+      'note survives other status writes');
+
+    { 清零后消失。 }
+    Fake.FakePendingProjectRules := nil;
+    Lp.FireInit;
+    CheckTrue(Pos('project wants to widen', Sess.StatusLinePreview) = 0,
+      'cleared -> note gone');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
+{ R-B52：接受/撤销后常驻提示必须按新条数重算——不重算的话用户会看着
+  旧数字以为操作没生效（真机：撤销了仍说「2 条待接受」）。 }
+procedure TestProjectPendingNoteRecomputed;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, SnapIf, nil, nil, nil, Th);
+  SnapIf := nil;
+  try
+    Fake.FakePendingProjectRules := ['allow Exec "a"', 'allow Exec "b"'];
+    Lp.FireInit;
+    CheckTrue(Pos('project wants to widen 2', Sess.StatusLinePreview) > 0,
+      'baseline two pending');
+
+    { 接受一条 → 提示降到 1（桩同时缩短待接受清单，与真桥同语义）。 }
+    E.Kind := efPermissionsAccept;
+    E.Payload := '1';
+    CheckTrue(Lp.FireEffectForTest(E), 'accept dispatches');
+    CheckEqual(1, System.Length(Fake.FakePendingProjectRules),
+      'stub shrinks pending');
+    CheckTrue(Pos('project wants to widen 1', Sess.StatusLinePreview) > 0,
+      'note recomputed after accept');
+    CheckTrue(Pos('project wants to widen 2', Sess.StatusLinePreview) = 0,
+      'stale count gone');
+
+    { 全部接受 → 提示消失。 }
+    E.Payload := 'all';
+    CheckTrue(Lp.FireEffectForTest(E), 'accept all dispatches');
+    CheckEqual(0, System.Length(Fake.FakePendingProjectRules),
+      'stub empties pending');
+    CheckTrue(Pos('project wants to widen', Sess.StatusLinePreview) = 0,
+      'note gone after accepting all');
+
+    { 撤销一条 → 规则回到待接受，提示重新出现（这是撤销的真实语义：
+      撤销不是「删掉就完」，是「重新要用户决定」）。 }
+    E.Kind := efPermissionsRevoke;
+    E.Payload := '1';
+    CheckTrue(Lp.FireEffectForTest(E), 'revoke dispatches');
+    CheckTrue(Pos('project wants to widen 1', Sess.StatusLinePreview) > 0,
+      'note returns after revoke');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
 { t13d 动画续帧节拍：动画门开（动画开关 ∧ turn 活跃）时 Render 向 core 布
   一帧请求，轮询超时随之从空闲 2000ms 落到 CODE888_TUI_TICK_ANIM_MS(66ms)；
   门关（turn 结束 / 动画开关关）不再布，空闲 0.5/s 不变。
@@ -6729,6 +6857,61 @@ begin
   end;
 end;
 
+{ R-B52：/permissions revoke 三态载荷透传（''=列出，'all'=-1，n=n）+
+  回执进状态行（撤销后用户必须看见结果，不能静默）。 }
+procedure TestPermissionsRevokeEffect;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  SnapIf: ISnapshotPort;
+  FoldIf: IFoldPort;
+  WorkIf: IWorkspacePort;
+  TreeIf: ITreeFoldPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run QI');
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  CheckTrue(Fake.GetInterface(IFoldPort, FoldIf), 'fold QI');
+  CheckTrue(Fake.GetInterface(IWorkspacePort, WorkIf), 'work QI');
+  CheckTrue(Fake.GetInterface(ITreeFoldPort, TreeIf), 'treefold QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, SnapIf, FoldIf,
+    WorkIf, TreeIf, Th);
+  RunIf := nil; SnapIf := nil; FoldIf := nil; WorkIf := nil; TreeIf := nil;
+  try
+    Fake.FakePermissionsRevokeNote := 'permissions: revoked 1 project rule(s)';
+    E.Kind := efPermissionsRevoke;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'list dispatches');
+    CheckEqual(0, Fake.FakePermissionsRevokeIndex, 'empty payload lists');
+    CheckEqual('permissions: revoked 1 project rule(s)',
+      Sess.GetCopyHint, 'note reaches status line');
+
+    E.Payload := 'all';
+    CheckTrue(Lp.FireEffectForTest(E), 'revoke all dispatches');
+    CheckEqual(-1, Fake.FakePermissionsRevokeIndex, 'all -> -1');
+
+    E.Payload := '2';
+    CheckTrue(Lp.FireEffectForTest(E), 'revoke n dispatches');
+    CheckEqual(2, Fake.FakePermissionsRevokeIndex, 'n -> 2');
+
+    E.Payload := 'bogus';
+    CheckTrue(Lp.FireEffectForTest(E), 'bad payload handled');
+    CheckEqual(0, Fake.FakePermissionsRevokeIndex, 'bad -> list (0)');
+    CheckEqual(4, Fake.FakePermissionsRevokeCalls, 'four calls total');
+  finally
+    Lp.Free;
+    Sess.Free;
+    RunIf := nil; SnapIf := nil; FoldIf := nil; WorkIf := nil; TreeIf := nil;
+    Fake := nil;
+  end;
+end;
+
 { R-B42：远端结果镜像进本地表——跟随态远端权威，断链后本地态不能留旧
   授权。语义 = 用远端键集整体替换 always 键，精确键保留。 }
 procedure TestPermissionsMirror;
@@ -6934,6 +7117,9 @@ begin
   T.Test('permissions effect via ports (R-B37)', @TestLoopPermissionsEffect);
   T.Test('permissions mirror to local table (R-B42)', @TestPermissionsMirror);
   T.Test('permissions accept effect (R-B51)', @TestPermissionsAcceptEffect);
+  T.Test('permissions revoke effect (R-B52)', @TestPermissionsRevokeEffect);
+  T.Test('project pending note via OnInit (R-B52)', @TestProjectPendingNoteViaOnInit);
+  T.Test('project pending note recomputed (R-B52)', @TestProjectPendingNoteRecomputed);
   T.Test('workflow effects via ports (T-31)', @TestLoopWorkflowEffects);
   T.Test('workflow bridge gates (T-31)', @TestWorkflowBridgeGates);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);

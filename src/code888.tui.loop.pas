@@ -1071,6 +1071,13 @@ begin
     FPump.PumpSnapshot(FSession, FSnap, FWork, ElapsedMs / 1000.0, FFold,
       FFoldPort, LHome, LRoot, FUdsSock, FUdsToken, FFollowAddr, FFollowPort,
       FFollowTcp);
+  { R-B52：启动时若有「待接受的项目层放宽规则」，状态行常驻提示——
+    此前规则被静默剔除，用户看不出项目本想放宽什么。用常驻槽位（无 TTL）
+    而非 CopyHint：后者 2 秒即过期，等于没提示。放在快照泵之后设置，
+    因为泵内 AdvanceCopyHint 会消耗当拍 hint。 }
+  if FSnap <> nil then
+    FSession.SetProjectPendingNote(code888.tui.port.TuiProjectRulesPendingText(
+      System.Length(FSnap.PendingProjectRules)));
   if FWork <> nil then
   begin
     FSession.SetSessionHome(FWork.SessionHome);
@@ -3073,10 +3080,30 @@ begin
           LAcceptIdx := -1
         else if not TryStrToInt(E.Payload, LAcceptIdx) then
           LAcceptIdx := 0;
-        if FSnap.PermissionsAccept(LAcceptIdx, LNote2) then
-          FSession.SetCopyHint(LNote2)
-        else
-          FSession.SetCopyHint(LNote2);
+        FSnap.PermissionsAccept(LAcceptIdx, LNote2);
+        FSession.SetCopyHint(LNote2);
+        { R-B52：常驻提示按新的待接受条数重算——接受完就该少几条，
+          不重算会让用户看着旧数字以为没生效。 }
+        FSession.SetProjectPendingNote(
+          code888.tui.port.TuiProjectRulesPendingText(
+            System.Length(FSnap.PendingProjectRules)));
+      end;
+    { R-B52：撤销项目层已接受规则（''=列出；'all'=全撤；n=第 n 条）。 }
+    efPermissionsRevoke:
+      begin
+        if FSnap = nil then Exit;
+        if E.Payload = '' then
+          LAcceptIdx := 0
+        else if E.Payload = 'all' then
+          LAcceptIdx := -1
+        else if not TryStrToInt(E.Payload, LAcceptIdx) then
+          LAcceptIdx := 0;
+        FSnap.PermissionsRevoke(LAcceptIdx, LNote2);
+        FSession.SetCopyHint(LNote2);
+        { R-B52：撤销会让规则回到「待接受」，常驻提示必须同拍重算。 }
+        FSession.SetProjectPendingNote(
+          code888.tui.port.TuiProjectRulesPendingText(
+            System.Length(FSnap.PendingProjectRules)));
       end;
     efPermissionsClear:
       begin

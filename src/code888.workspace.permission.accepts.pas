@@ -51,6 +51,12 @@ function ProjectAcceptsHas(const AItems: TProjectRuleAcceptArray;
 { 追加一条（已存在则 no-op）；返回是否真的新增。 }
 function ProjectAcceptsAdd(var AItems: TProjectRuleAcceptArray;
   const AProject, ARule: string): Boolean;
+{ R-B52：撤销一条（Project + Rule 精确）；返回是否真的删到。 }
+function ProjectAcceptsRemove(var AItems: TProjectRuleAcceptArray;
+  const AProject, ARule: string): Boolean;
+{ R-B52：列出某项目已接受的规则原文（序即记录序；供 UI 展示与撤销索引）。 }
+function ProjectAcceptsListFor(const AItems: TProjectRuleAcceptArray;
+  const AProject: string): TStringArray;
 { 把该项目已接受的规则转成 TPermRule 清单——供
   BuildDefaultPermissionContext 的 AAcceptedProjectAllows 使用。
   无法解析的规则行跳过（fail-soft：坏记录不该阻塞启动）。 }
@@ -221,8 +227,9 @@ begin
   P := ProjectAcceptsPath(AHome);
   if P = '' then
     Exit;
-  if System.Length(AItems) = 0 then
-    Exit(True);   { 空表：合法 no-op }
+  { R-B52：空表必须**真的落盘**（写空 accept 数组），不能 no-op。R-B51 的
+    「空表 no-op」在撤销全部时是错的：回执说撤了，磁盘却留着旧授权，
+    重启后规则又生效——这是用户能直接撞上的安全缺陷。 }
   try
     WriteAtomic(P, TBytes(ProjectAcceptsRender(AItems)), $180);
     Result := True;
@@ -258,6 +265,42 @@ begin
   AItems[System.Length(AItems) - 1].Rule := ARule;
   Result := True;
 end;
+
+function ProjectAcceptsRemove(var AItems: TProjectRuleAcceptArray;
+  const AProject, ARule: string): Boolean;
+var
+  I, K: Integer;
+begin
+  Result := False;
+  for I := 0 to High(AItems) do
+    if (AItems[I].Project = AProject) and (AItems[I].Rule = ARule) then
+    begin
+      { 手工左移后缩短：T7 公约禁非内建裸 System.Delete（存量冻结只减
+        不增），本处是新增代码，故不引入新的裸调。 }
+      for K := I to High(AItems) - 1 do
+        AItems[K] := AItems[K + 1];
+      if System.Length(AItems) > 0 then
+        System.SetLength(AItems, System.Length(AItems) - 1);
+      Exit(True);
+    end;
+end;
+
+function ProjectAcceptsListFor(const AItems: TProjectRuleAcceptArray;
+  const AProject: string): TStringArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(AItems) do
+    if AItems[I].Project = AProject then
+    begin
+      System.SetLength(Result, N + 1);
+      Result[N] := AItems[I].Rule;
+      Inc(N);
+    end;
+end;
+
 
 function ProjectAcceptsRulesFor(const AItems: TProjectRuleAcceptArray;
   const AProject: string): TPermRuleArray;

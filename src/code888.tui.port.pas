@@ -210,6 +210,9 @@ type
       AIndex=-1 全部接受；AIndex>=1 接受第 n 条。成功后重装权限上下文，
       让规则立刻生效（不需重启）。 }
     function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
+    { R-B52：撤销项目层已接受规则。AIndex=0 列出已接受；-1 全部撤销；
+      n 撤销第 n 条。撤销后规则立即失效（重装权限上下文）。 }
+    function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
   end;
 
   { t09 快照窄口：轮询只读镜像/流尾/优化/问询 + 最近会话；零拷贝别名，不抛。 }
@@ -256,6 +259,10 @@ type
       AIndex=-1 全部接受；AIndex>=1 接受第 n 条。成功后重装权限上下文，
       让规则立刻生效（不需重启）。 }
     function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
+    { R-B52：撤销项目层已接受规则。AIndex=0 列出已接受；-1 全部撤销；
+      n 撤销第 n 条。撤销后规则立即失效（重装权限上下文）。 }
+    function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
+    function PendingProjectRules: TStringArray;
   end;
 
   { T-24：MCP 只读状态窄口（与 ILoadPort 同形；数据源 = 本进程装配的
@@ -517,7 +524,8 @@ function TuiProjectRulesPendingText(ACount: Integer): string;
   'clear <n>' → (plClear,n)；其余 False（调用方回用法行）。 }
 type
   { R-B51：plAccept = `/permissions accept [all|<n>]`（项目层放宽规则接受）。 }
-  TTuiPermissionsOp = (plList, plClear, plAccept);
+  { R-B52：plRevoke = `/permissions revoke [<n>|all]`（撤销项目层已接受）。 }
+  TTuiPermissionsOp = (plList, plClear, plAccept, plRevoke);
 function TuiPermissionsArgsParse(const AArgs: string;
   out AOp: TTuiPermissionsOp; out AIndex: Integer): Boolean;
 
@@ -760,18 +768,25 @@ begin
     AOp := plAccept;
     Exit(True);
   end;
+  if L = 'revoke' then
+  begin
+    AOp := plRevoke;
+    Exit(True);
+  end;
   { 两段式语法单源：`clear|accept` + (`all` | n)。多余段一律拒。 }
   LPS := Pos(' ', L);
   if LPS = 0 then
     Exit(False);
   LSub := Copy(L, 1, LPS - 1);
   LNum := Trim(Copy(L, LPS + 1, MaxInt));
-  if (LSub <> 'clear') and (LSub <> 'accept') then
+  if (LSub <> 'clear') and (LSub <> 'accept') and (LSub <> 'revoke') then
     Exit(False);
   if Pos(' ', LNum) > 0 then
     Exit(False);
   if LSub = 'clear' then
     AOp := plClear
+  else if LSub = 'revoke' then
+    AOp := plRevoke
   else
     AOp := plAccept;
   if LNum = 'all' then
