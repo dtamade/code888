@@ -16823,3 +16823,10 @@
 - 门测：`test_protocol` **86/0**（新增 `approval store clear-at ex` 六态）；`test_agent` 151/0、`test_tui_session` 254/0、`test_permission` 130/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 138/0、`test_phase1` 241/0；`check-modules` PASS（regen）、`docs-check` PASS、GEN **3950**。
 - 负向验证两次：先删越界 guard（AV，算红但不够干净），后改「越界时 AOk := True」（谎报成功）→ 干净红 `empty idx 1 is out of range`；还原绿。
 - 观察项：并发窗口里 `LKey` 可能取不到，此时单删成功回执退化为不含键名版本（可接受降级，不会误报失败）；彻底消除可让 Ex 同时 out 被删键名（下一自然升级点）。文档：`PLAN-realuse-round38.md`、ROADMAP §0、`docs/tui/CONTRACT.md`；GEN 3949→**3950**。提交 `15d95b17`。`v0.1.0` tag 不动。
+
+## R-B47 — 长期机制第 39 轮：TCP 驾驶舱腿端到端证据（2026-11-16）
+
+- 来源：闭合 R-B42 登记的「TCP 臂缺端到端真机证据」。R-B38（本地）、R-B41（UDS）已有证据，只差 TCP。
+- 证据（真 daemon + 本仓真 TCP 客户端 `TuiTcpFetchPermissionAlways`，与 loop 同函数）：`route=1`（`urDaemon`，证明走了远端而非回退本地）、`json={"grants":[]}`；daemon 侧裸 RPC 同轮实测 `LIST → {"grants":[]}`、`CLEAR-BAD(7) → -32602 no such grant`（R-B46 语义）、`CLEAR-ALL → {"removed":0}`。至此 `/permissions` 三条腿全部有可判别证据。
+- 三个坑（各对应 AGENTS 一条纪律）：① 裸 JSON 行 framing → daemon 完全无响应（正确是 LSP 风格 `Content-Length` 头，`server.rpc.FramePayload`）——「零信号≠不健康」，要看协议定义不能靠无错误日志推断；② `tui --local` 不受支持（只有 analyze 有此旗标），进程立即退出且空屏无日志——进程存活才是判据，前台跑一次即见 `error: --local is only supported by analyze`；③ `tmux send-keys -l "/permissions"` 整串发送时首个 `/` 打开 slash 菜单、后续字符进菜单过滤器、Enter 执行了 `/resume`——必须逐字符发送（30ms），真机脚本后续沿用。
+- 本轮纯验证：无 `src/` 改动、无新 T.Test（GEN 保持 **3950**）、`FULL=1 make check` 未重跑（无代码变更）。文档：`PLAN-realuse-round39.md`、ROADMAP §0。`v0.1.0` tag 不动。
