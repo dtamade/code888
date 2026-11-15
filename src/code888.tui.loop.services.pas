@@ -420,6 +420,7 @@ implementation
 
 uses
   nextpas.core.text.conv,
+  nextpas.core.tui.app.base,
   nextpas.core.time,
   code888.runtime.breakpoint,
   code888.tui.app,
@@ -588,7 +589,7 @@ begin
   Result.Data := nil;
   Result.DataSize := 0;
   Result.Error := '';
-  Result.Status := tsFailed;
+  Result.Status := nextpas.core.tui.app.base.tsFailed;
   if (Ctx.Param = nil) or (Ctx.ParamSize < SizeOf(Pointer)) then
   begin
     Result.Error := kLoopSaveStartNote;
@@ -597,7 +598,7 @@ begin
   LJob := TLoopSaveJob(PPointer(Ctx.Param)^);
   LNote := '';
   if LJob.FPort.FileSave(LJob.FPath, LJob.FText, LNote) then
-    Result.Status := tsCompleted
+    Result.Status := nextpas.core.tui.app.base.tsCompleted
   else
     Result.Error := LNote;
 end;
@@ -627,7 +628,7 @@ begin
   Result.Data := nil;
   Result.DataSize := 0;
   Result.Error := '';
-  Result.Status := tsFailed;
+  Result.Status := nextpas.core.tui.app.base.tsFailed;
   if (Ctx.Param = nil) or (Ctx.ParamSize < SizeOf(Pointer)) then
   begin
     Result.Error := '快照写盘未执行：线程未启动';
@@ -635,7 +636,7 @@ begin
   end;
   LJob := TRecoverySaveJob(PPointer(Ctx.Param)^);
   if EditorRecoverySave(LJob.FDir, LJob.FRec) then
-    Result.Status := tsCompleted
+    Result.Status := nextpas.core.tui.app.base.tsCompleted
   else
     Result.Error := '快照写盘失败（下拍重试）';
 end;
@@ -702,7 +703,7 @@ begin
   if not FManager.Poll(FId, LRes) then
     Exit;
   try
-    AOk := LRes.Status = tsCompleted;
+    AOk := LRes.Status = nextpas.core.tui.app.base.tsCompleted;
     ANote := LRes.Error;
   finally
     LRes.Release;
@@ -740,7 +741,7 @@ begin
   Result.Data := nil;
   Result.DataSize := 0;
   Result.Error := '';
-  Result.Status := tsFailed;
+  Result.Status := nextpas.core.tui.app.base.tsFailed;
   if (Ctx.Param = nil) or (Ctx.ParamSize < SizeOf(Pointer)) then
   begin
     Result.Error := 'diff 未执行：线程未启动';
@@ -762,7 +763,7 @@ begin
   end;
   InterlockedExchange(LJob.FReady, 1);
   if LJob.FOk then
-    Result.Status := tsCompleted
+    Result.Status := nextpas.core.tui.app.base.tsCompleted
   else
     Result.Error := 'diff unavailable';
 end;
@@ -844,7 +845,7 @@ begin
   if not FManager.Poll(FId, LRes) then
     Exit;
   try
-    AOk := (LRes.Status = tsCompleted) and
+    AOk := (LRes.Status = nextpas.core.tui.app.base.tsCompleted) and
       (InterlockedCompareExchange(FReady, 0, 0) <> 0) and FOk;
     if AOk then
     begin
@@ -889,7 +890,7 @@ begin
   Result.Data := nil;
   Result.DataSize := 0;
   Result.Error := '';
-  Result.Status := tsFailed;
+  Result.Status := nextpas.core.tui.app.base.tsFailed;
   if (Ctx.Param = nil) or (Ctx.ParamSize < SizeOf(Pointer)) then
   begin
     Result.Error := 'blame 未执行：线程未启动';
@@ -899,7 +900,7 @@ begin
   LJob.FOk := TuiEditorGitBlameLine(LJob.FPath, LJob.FLine, LJob.FInfo);
   InterlockedExchange(LJob.FReady, 1);
   if LJob.FOk then
-    Result.Status := tsCompleted
+    Result.Status := nextpas.core.tui.app.base.tsCompleted
   else
     Result.Error := 'blame unavailable';
 end;
@@ -971,7 +972,7 @@ begin
   if not FManager.Poll(FId, LRes) then
     Exit;
   try
-    AOk := (LRes.Status = tsCompleted) and
+    AOk := (LRes.Status = nextpas.core.tui.app.base.tsCompleted) and
       (InterlockedCompareExchange(FReady, 0, 0) <> 0) and FOk;
     if AOk then
       AInfo := FInfo;
@@ -1062,7 +1063,7 @@ begin
   if not FManager.Poll(FId, LRes) then
     Exit;
   try
-    AOk := LRes.Status = tsCompleted;
+    AOk := LRes.Status = nextpas.core.tui.app.base.tsCompleted;
     ANote := LRes.Error;
   finally
     LRes.Release;
