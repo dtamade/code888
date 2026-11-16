@@ -2562,7 +2562,7 @@ var
   { R-B51：/permissions accept 索引暂存（0=列出，-1=全部）。 }
   LAcceptIdx: Integer;
   { R-B53：接受前审阅暂存（待接受清单原文 + 面板正文行 + 目标索引）。 }
-  LNeedList, LReviewRows: TStringArray;
+  LNeedList, LReviewRows, LReviewSingle, LAcceptRules: TStringArray;
   LReviewIdx: Integer;
   LGrantKeys: TStringArray;
   LRemoved: Integer;
@@ -3120,9 +3120,12 @@ begin
         if E.Payload = 'all' then
         begin
           LReviewRows := TuiPermReviewRows(LNeedList);
+          { R-B55：把「用户看到的那批原文」随面板一起记下；接受时按它提交，
+            这样期间新增的规则不会被顺带授权。 }
           FSession.PermReviewOpen(
             ' 项目请求放宽 ' + IntToStr(System.Length(LNeedList)) + ' 条规则',
-            LReviewRows, 'all');
+            LReviewRows,
+            code888.tui.port.TuiPermReviewPayloadBuild(LNeedList));
         end
         else
         begin
@@ -3134,11 +3137,12 @@ begin
               E.Payload);
             Exit(True);
           end;
-          LReviewRows := TuiPermReviewRows(
-            Copy(LNeedList, LReviewIdx - 1, 1));
+          LReviewSingle := Copy(LNeedList, LReviewIdx - 1, 1);
+          LReviewRows := TuiPermReviewRows(LReviewSingle);
           FSession.PermReviewOpen(
             ' 项目请求放宽第 ' + IntToStr(LReviewIdx) + ' 条',
-            LReviewRows, IntToStr(LReviewIdx));
+            LReviewRows,
+            code888.tui.port.TuiPermReviewPayloadBuild(LReviewSingle));
         end;
       end;
     { R-B51：接受项目层放宽规则（''=列出待接受；'all'=全接受；n=第 n 条）。 }
@@ -3147,13 +3151,25 @@ begin
         if FSnap = nil then Exit;
         { R-B54：接受前先同步磁盘改动，避免按旧清单的索引接受错条目。 }
         PumpProjectRulesRefresh;
-        if E.Payload = '' then
-          LAcceptIdx := 0
-        else if E.Payload = 'all' then
-          LAcceptIdx := -1
-        else if not TryStrToInt(E.Payload, LAcceptIdx) then
-          LAcceptIdx := 0;
-        FSnap.PermissionsAccept(LAcceptIdx, LNote2);
+        { R-B55：审阅面板路径送来的是**规则原文**（#10 连接），按原文提交，
+          这样期间新增的规则不会被顺带授权。索引/'all' 形态保留给面板外的
+          直接调用（如旧测试与 future CLI 面）。 }
+        if code888.tui.port.TuiPermReviewPayloadIsList(E.Payload) then
+          LAcceptRules := code888.tui.port.TuiPermReviewPayloadParse(E.Payload)
+        else
+          LAcceptRules := nil;
+        if LAcceptRules <> nil then
+          FSnap.PermissionsAcceptRules(LAcceptRules, LNote2)
+        else
+        begin
+          if E.Payload = '' then
+            LAcceptIdx := 0
+          else if E.Payload = 'all' then
+            LAcceptIdx := -1
+          else if not TryStrToInt(E.Payload, LAcceptIdx) then
+            LAcceptIdx := 0;
+          FSnap.PermissionsAccept(LAcceptIdx, LNote2);
+        end;
         FSession.SetCopyHint(LNote2);
         { R-B52：常驻提示按新的待接受条数重算——接受完就该少几条，
           不重算会让用户看着旧数字以为没生效。 }

@@ -1146,14 +1146,17 @@ begin
   Result := 0;
   if not AHandled then
     Exit;
+  { R-B55：接受载荷优先用「用户审阅过的规则原文」（Reviewed），而不是
+    索引/'all'。面板开着时项目配置可能又变，索引会漂；按原文提交才能保证
+    「看到的 == 授权的」。Reviewed 空 = 只有面板外直接调用才会走索引语义。 }
   case AEv.Code of
     kcEnter:
       begin
         AEffects[0].Kind := efPermissionsAccept;
-        AEffects[0].Payload := FState^.PermReview.Pending;
+        AEffects[0].Payload := FState^.PermReview.Payload;
         FState^.PermReview.Open := False;
         FState^.PermReview.Rows := nil;
-        FState^.PermReview.Pending := '';
+        FState^.PermReview.Payload := '';
         FState^.PermReview.Title := '';
         Result := 1;
       end;
@@ -1161,10 +1164,10 @@ begin
       if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
       begin
         AEffects[0].Kind := efPermissionsAccept;
-        AEffects[0].Payload := FState^.PermReview.Pending;
+        AEffects[0].Payload := FState^.PermReview.Payload;
         FState^.PermReview.Open := False;
         FState^.PermReview.Rows := nil;
-        FState^.PermReview.Pending := '';
+        FState^.PermReview.Payload := '';
         FState^.PermReview.Title := '';
         Result := 1;
       end;
@@ -1172,7 +1175,7 @@ begin
       begin
         FState^.PermReview.Open := False;
         FState^.PermReview.Rows := nil;
-        FState^.PermReview.Pending := '';
+        FState^.PermReview.Payload := '';
         FState^.PermReview.Title := '';
       end;
   end;

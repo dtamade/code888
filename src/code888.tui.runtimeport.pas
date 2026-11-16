@@ -313,10 +313,14 @@ type
     function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
     { R-B52：启动提示用——待接受的项目层放宽规则文本（空 = 不提示）。 }
     function PendingProjectRules: TStringArray;
-    { R-B54：项目 config 在运行期被改过就重读并重算待接受清单。
+    
+{ R-B54：项目 config 在运行期被改过就重读并重算待接受清单。
       AChanged=True 表示清单确实变了（调用方据此提示用户）。指纹没变则
       零 IO、零重算。读失败 fail-soft：保留旧态，不把规则当「已删除」。 }
     function RefreshProjectRules(out AChanged: Boolean): Boolean;
+    { R-B55：按规则原文接受（审阅面板路径；只接受仍在待接受清单里的）。 }
+    function PermissionsAcceptRules(const ARules: TStringArray;
+      out ANote: string): Boolean;
     { E2-T1 窄口三法（port.pas §E1.2 声明面已冻结，签名逐字对齐；桥只报
       事实，裁决留 TUI 侧 EditorOpenVerdictOf / ExternalEditDecide）：
       读面入 IWorkspacePort，写面/外部编辑面入 IRunPort（§31 写只经窄口）。 }
@@ -3475,6 +3479,88 @@ end;
 
   fail-soft 方向明确：读盘/解析失败一律**保留旧态**，不把规则当「已删除」——
   否则一次坏写入就会让待接受清单突然清空，用户会误以为项目撤了规则。 }
+{ R-B55：按规则原文接受（面板审阅路径专用）。
+  为什么不能用索引：面板开着时项目配置可能又变（R-B54 让 accept 前会同步
+  磁盘）。只凭索引/'all' 提交的话，新增规则会被顺带授权——实测面板显示
+  2 条、期间新增 `rm -rf /`，按 Enter 落盘 3 条，把 R-B53 的审阅作废。
+  这里只接受「原文仍在当前待接受清单里」的那些；已消失的（项目删了/已接受）
+  跳过并如实计数，不静默当成功。 }
+function TRuntimeBridge.PermissionsAcceptRules(const ARules: TStringArray;
+  out ANote: string): Boolean;
+var
+  LProjectPath, LHome: string;
+  LAccepts, LNext: TProjectRuleAcceptArray;
+  LNeed, LAccepted: TPermRuleArray;
+  I, K, LHit, LMiss: Integer;
+  LText: string;
+begin
+  Result := False;
+  ANote := '';
+  LProjectPath := code888.workspace.permission.ProjectConfigPath;
+  if LProjectPath = '' then
+  begin
+    ANote := 'permissions: no project config layer';
+    Exit;
+  end;
+  if System.Length(ARules) = 0 then
+  begin
+    ANote := 'permissions: no pending project rules';
+    Result := True;
+    Exit;
+  end;
+  LHome := code888.session.Code888Home;
+  LAccepts := nil;
+  code888.workspace.permission.accepts.ProjectAcceptsLoad(LHome, LAccepts);
+  LNeed := FRuntime.Assembly.PendingProjectRules;
+  LNext := Copy(LAccepts, 0, System.Length(LAccepts));
+  LAccepted := nil;
+  LMiss := 0;
+  for I := 0 to High(ARules) do
+  begin
+    LHit := -1;
+    for K := 0 to High(LNeed) do
+      if code888.workspace.permission.ProjectRuleAcceptText(LNeed[K]) =
+        ARules[I] then
+      begin
+        LHit := K;
+        Break;
+      end;
+    if LHit < 0 then
+    begin
+      { 用户看过的那条已不在待接受清单里（项目删了 / 已被接受）：跳过并计数。 }
+      Inc(LMiss);
+      Continue;
+    end;
+    code888.workspace.permission.accepts.ProjectAcceptsAdd(LNext,
+      LProjectPath, ARules[I]);
+    System.SetLength(LAccepted, System.Length(LAccepted) + 1);
+    LAccepted[System.Length(LAccepted) - 1] := LNeed[LHit];
+  end;
+  if System.Length(LAccepted) = 0 then
+  begin
+    if LMiss > 0 then
+      ANote := 'permissions: those rules are no longer pending'
+    else
+      ANote := 'permissions: no pending project rules';
+    Result := True;
+    Exit;
+  end;
+  if not code888.workspace.permission.accepts.ProjectAcceptsSave(LHome, LNext)
+  then
+  begin
+    ANote := 'permissions: accept save failed';
+    Exit;
+  end;
+  LText := 'permissions: accepted ' + IntToStr(System.Length(LAccepted)) +
+    ' project rule(s)';
+  if LMiss > 0 then
+    LText := LText + ' (' + IntToStr(LMiss) + ' no longer pending, skipped)';
+  ANote := LText;
+  { 规则生效：重算待接受清单并重装上下文（与索引路径同源）。 }
+  FRuntime.Assembly.RefreshPendingProjectRules(FConfig);
+  Result := True;
+end;
+
 function TRuntimeBridge.RefreshProjectRules(out AChanged: Boolean): Boolean;
 var
   LPath: string;

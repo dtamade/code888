@@ -266,6 +266,9 @@ type
     { R-B54：项目 config 在运行期被改过就重读并重算待接受清单（指纹没变
       则零 IO）。AChanged=True = 清单确实变了，调用方据此提示。 }
     function RefreshProjectRules(out AChanged: Boolean): Boolean;
+    { R-B55：按规则原文接受（审阅面板路径；只接受仍在待接受清单里的）。 }
+    function PermissionsAcceptRules(const ARules: TStringArray;
+      out ANote: string): Boolean;
   end;
 
   { T-24：MCP 只读状态窄口（与 ILoadPort 同形；数据源 = 本进程装配的
@@ -527,6 +530,21 @@ function TuiProjectRulesPendingText(ACount: Integer): string;
   那行会被 `…` 按显示列截断，不能作为授权依据；同时写清后果（写本机、
   重启仍生效、如何撤销），因为这是一条跨会话的持久放行。 }
 function TuiPermReviewRows(const ARules: TStringArray): TStringArray;
+{ R-B55：审阅面板「按原文接受」载荷的形态前缀。原文形态带它，从而让
+  「原文 / 索引」两种载荷自识别，不必靠规则词法去猜（本层刻意不依赖
+  workspace.permission），坏载荷（如 'bogus'）仍按「当列出处理」的旧语义。 }
+const
+  kPermReviewPayloadTag = 'rules'#10;
+{ 编：用户**实际看过**的规则原文清单 → 载荷（Tag + #10 连接）。
+  为什么不能只传索引/'all'：面板开着时项目配置可能又变（R-B54 让 accept
+  之前会同步磁盘）。只凭索引提交的话——新增在后会把用户没审阅过的规则
+  一起接受；删除在前则索引指向的已不是他看过的那条。实测：面板显示 2 条、
+  期间新增 `rm -rf /`，按 Enter 落盘 3 条，把审阅作废。 }
+function TuiPermReviewPayloadBuild(const ARules: TStringArray): string;
+{ 解：载荷 → 规则原文清单（不认 Tag 也照解，容错）。 }
+function TuiPermReviewPayloadParse(const APayload: string): TStringArray;
+{ 判：是否「按原文」形态（带 Tag 前缀）。 }
+function TuiPermReviewPayloadIsList(const APayload: string): Boolean;
 { 解析 `/permissions` 子式：''/'list' → (plList,0)；'clear all' → (plClear,0)；
   'clear <n>' → (plClear,n)；其余 False（调用方回用法行）。 }
 type
@@ -791,6 +809,64 @@ begin
   Add('不接受：这些规则继续被剔除，项目里的收紧规则照旧生效。');
   Add('');
   Add('随时可撤销：/permissions revoke');
+end;
+
+function TuiPermReviewPayloadBuild(const ARules: TStringArray): string;
+var
+  I: Integer;
+begin
+  { Tag 前缀 + #10 连接：前缀让形态自识别（不靠词法猜），#10 是无歧义
+    分隔（规则原文只产单行，不需要转义）。 }
+  Result := kPermReviewPayloadTag;
+  for I := 0 to High(ARules) do
+  begin
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + ARules[I];
+  end;
+end;
+
+function TuiPermReviewPayloadParse(const APayload: string): TStringArray;
+var
+  LRest, L: string;
+  P, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  LRest := APayload;
+  { 容错：带不带 Tag 都能解（调用方可能只传裸清单）。 }
+  if System.Copy(LRest, 1, System.Length(kPermReviewPayloadTag))
+    = kPermReviewPayloadTag then
+    LRest := System.Copy(LRest,
+      System.Length(kPermReviewPayloadTag) + 1, MaxInt);
+  while LRest <> '' do
+  begin
+    P := Pos(#10, LRest);
+    if P = 0 then
+    begin
+      L := LRest;
+      LRest := '';
+    end
+    else
+    begin
+      L := System.Copy(LRest, 1, P - 1);
+      LRest := System.Copy(LRest, P + 1, MaxInt);
+    end;
+    if L <> '' then
+    begin
+      System.SetLength(Result, N + 1);
+      Result[N] := L;
+      Inc(N);
+    end;
+  end;
+end;
+
+function TuiPermReviewPayloadIsList(const APayload: string): Boolean;
+begin
+  { 形态判定不依赖规则词法，只看 Tag。这样 'bogus' 之类坏载荷仍按
+    「当列出处理」的旧语义走，不会被误当原文提交后静默 no-op。 }
+  Result := System.Copy(APayload, 1, System.Length(kPermReviewPayloadTag))
+    = kPermReviewPayloadTag;
 end;
 
 function TuiPermissionsArgsParse(const AArgs: string;

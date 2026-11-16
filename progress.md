@@ -16898,3 +16898,14 @@
 - 负向验证：去掉四处 `PumpProjectRulesRefresh` 调用 → `list refreshes project rules first: expected 1, actual 0` 干净红，指名「没有先刷新」。
 - 真机（240×50，隔离 HOME/workspace，mock）：启动 1 条 → **运行期**改项目 config 到 2 条 → `/permissions accept` 提示变 `widen 2 rule(s)`、列表正文出现 `[2] allow Exec "cargo publish"`、该串整屏抓屏出现 12 次。修复前同链路：界面仍 1 条、`cargo publish` 从未出现。
 - 观察项：① 只覆盖**项目层**权限规则，用户层/环境变量变更仍不热生效（属全量热重载范畴，刻意不做）；② 只在 `/permissions` 被调用时检查，不做后台轮询——用户改了 config 但从不碰 `/permissions` 时提示停在旧值（取舍：无后台 IO，且「要看权限时才同步」符合直觉）；③ 指纹用 `size + mtime(ns)`，同秒内等长改写理论上有漏检可能，但漏检后果只是「这次没同步、下次再看」，不会误放行。文档：`PLAN-realuse-round46.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `81dad2c9`。`v0.1.0` tag 不动。
+
+## R-B55 — 长期机制第 47 轮：审阅面板的索引竞态（2026-11-16）
+
+- 来源：R-B53（授权前审阅）与 R-B54（accept 前同步磁盘）单独看都对，合起来留下**我自己造的竞态**——面板只记索引（`'1'`/`'all'`），而接受时会先重读磁盘；「审阅 → 按 Enter」之间配置若变，索引指向的已不是他看过的那条，`accept all` 更会把**没审阅过的新规则**一起授权。
+- 实测（修复前）：项目 2 条 allow → 打开 `accept all` 审阅面板 → 面板开着时配置新增 `allow Exec "rm -rf /"` → 按 Enter → **落盘 3 条**，包括他从没见过的 `rm -rf /`。这正好把 R-B53 的目的抵消（审阅的全部意义是「你看到的即将变为已授权」）。
+- 实现：①载荷 = **用户看过的规则原文**（`kPermReviewPayloadTag='rules'#10` + `#10` 连接；`tui.port.PayloadBuild/Parse/IsList` 纯编解码）；②`TRuntimeBridge.PermissionsAcceptRules` 逐条按**原文**在当前待接受清单查找，找到才写，找不到（项目删了/已接受）**跳过并计数**、回执写 `(N no longer pending, skipped)`，不静默当成功；③加 Tag 而非靠词法推断——让 `'bogus'` 这类坏载荷仍按「当列出处理」旧语义走，也避免 `tui.port` 依赖 `workspace.permission` 重实现规则语法；④索引形态保留给面板外的直接调用。
+- **负向验证第一轮没红**：把载荷退回索引形态，测试仍过。查出原因是面板并存 `Pending`（索引）与 `Reviewed`（原文）两个字段、二者等值，退回索引与原文等价 → 测不出区别。**字段重复让门测失去牙齿**，合并为单一 `Payload` 字段。第二轮把 Enter 载荷改成 `'all'` → `accept-rules path used: expected 1, actual 0` 干净红。
+- 记下的教训：**负向验证没红本身就是缺陷信号**——要么测错了，要么设计有冗余让错误路径仍能通过。
+- 门测：`test_loop` **146/0**（+`permissions review race`：面板记下审阅原文、期间新增危险规则、Enter 只提交看过的 2 条、`rm -rf /` 仍留在待接受态）；`test_config` 72/0、`test_protocol` 88/0、`test_permission` 136/0、`test_agent` 151/0、`test_tui_session` 255/0、`test_tools` 395/0、`test_layout` 15/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3967**、`FULL=1 make check` RC=0。
+- 真机（240×50，隔离 HOME/workspace，mock）：面板显示 2 条 → 期间新增 `rm -rf /` → Enter 后落盘**仅 2 条**（修复前同样序列落 3 条）。
+- 观察项：①审阅后按 Enter 前项目**删除**了某条 → 该条因「已不在待接受清单」被跳过并计数，回执写明 skipped；②`accept all` 语义收紧为「接受我审阅时看到的那批全部」，不再是「接受当前所有待接受项」——为消除竞态刻意如此。文档：`PLAN-realuse-round47.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。

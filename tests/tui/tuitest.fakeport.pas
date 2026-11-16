@@ -88,6 +88,9 @@ type
     FakeProjectRefreshChanged: Boolean;
     FakeProjectRefreshRules: TStringArray;
     FakeProjectRefreshCalls: Integer;
+    FakeAcceptRules: TStringArray;
+    FakeAcceptRulesCalls: Integer;
+    FakeAcceptRulesNote: string;
     { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0=空表零行为）。 }
     JobsTickCalls: Integer;
     JobsTickResult: Integer;
@@ -216,6 +219,8 @@ type
     { R-B52：启动提示用的待接受清单桩（ISnapshotPort）。 }
     function PendingProjectRules: TStringArray;
     function RefreshProjectRules(out AChanged: Boolean): Boolean;
+    function PermissionsAcceptRules(const ARules: TStringArray;
+      out ANote: string): Boolean;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     function TakeFoldIds: TuiFoldIdArray;
@@ -625,6 +630,38 @@ end;
 function TFakeRuntimePort.PendingProjectRules: TStringArray;
 begin
   Result := FakePendingProjectRules;
+end;
+
+{ R-B55：按原文接受桩——记录收到的原文清单，供门测断言「按看过的那批提交」。 }
+function TFakeRuntimePort.PermissionsAcceptRules(const ARules: TStringArray;
+  out ANote: string): Boolean;
+var
+  I, K, M: Integer;
+begin
+  FakeAcceptRules := Copy(ARules, 0, System.Length(ARules));
+  Inc(FakeAcceptRulesCalls);
+  ANote := FakeAcceptRulesNote;
+  { 与真桥同语义：只接受仍在待接受清单里的那些（按原文匹配，非索引）。 }
+  for I := 0 to High(ARules) do
+  begin
+    K := 0;
+    while K < System.Length(FakePendingProjectRules) do
+      if FakePendingProjectRules[K] = ARules[I] then
+      begin
+        M := K;
+        while M < System.Length(FakePendingProjectRules) - 1 do
+        begin
+          FakePendingProjectRules[M] := FakePendingProjectRules[M + 1];
+          Inc(M);
+        end;
+        if System.Length(FakePendingProjectRules) > 0 then
+          System.SetLength(FakePendingProjectRules,
+            System.Length(FakePendingProjectRules) - 1);
+      end
+      else
+        Inc(K);
+  end;
+  Result := True;
 end;
 
 { R-B54：项目 config 改动刷新桩——默认「无变化」；预置 Changed 即换清单。 }

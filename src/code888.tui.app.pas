@@ -166,8 +166,14 @@ type
   TTuiPermReviewState = record
     Open: Boolean;
     Rows: TStringArray;
-    Pending: string;   { efPermissionsAccept 载荷（'' | 'all' | '<n>'） }
     Title: string;
+    { R-B55：efPermissionsAccept 载荷 = 用户**实际审阅过**的规则原文
+      （tag + #10 连接，见 tui.port.TuiPermReviewPayloadBuild）。
+      接受时按它提交，**不按索引**——面板开着时项目配置可能又变（R-B54 让
+      accept 之前会同步磁盘），只凭索引会让「看到的」和「授权的」不是同一个
+      集合。实测：面板显示 2 条、期间新增 `rm -rf /`，按 Enter 落盘 3 条。
+      单一字段：不再另存一份索引载荷（两个字段曾重复，且让门测失去牙齿）。 }
+    Payload: string;
   end;
   { P2-166：/resume 抽屉与 /sessions 名册共用同一只读快照 picker 面。
     Mode 决定过滤口径（名册按 Id，无标题列）、渲染（平坦列表）与键位

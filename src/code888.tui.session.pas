@@ -581,6 +581,7 @@ type
       const APayload: string);
     procedure PermReviewClose;
     function PermReviewIsOpen: Boolean;
+    { R-B55：审阅面板的接受载荷（= 用户看过的规则原文；'' = 无）。 }
     function PermReviewPayload: string;
     { R-B53：审阅正文只读面（门测断言「完整原文可见、不是截断版」）。 }
     function PermReviewRowsText: string;
@@ -2726,14 +2727,15 @@ begin
   FState.PermReview.Open := True;
   FState.PermReview.Title := ATitle;
   FState.PermReview.Rows := ARows;
-  FState.PermReview.Pending := APayload;
+  { R-B55：载荷就是用户看到的那批规则原文；接受时按它提交，不信索引。 }
+  FState.PermReview.Payload := APayload;
 end;
 
 procedure TuiSession.PermReviewClose;
 begin
   FState.PermReview.Open := False;
   FState.PermReview.Rows := nil;
-  FState.PermReview.Pending := '';
+  FState.PermReview.Payload := '';
   FState.PermReview.Title := '';
 end;
 
@@ -2744,7 +2746,7 @@ end;
 
 function TuiSession.PermReviewPayload: string;
 begin
-  Result := FState.PermReview.Pending;
+  Result := FState.PermReview.Payload;
 end;
 
 function TuiSession.PermReviewRowsText: string;

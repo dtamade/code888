@@ -2414,6 +2414,8 @@ type
     { R-B52：待接受清单桩（启动提示门测用）。 }
     function PendingProjectRules: TStringArray;
     function RefreshProjectRules(out AChanged: Boolean): Boolean;
+    function PermissionsAcceptRules(const ARules: TStringArray;
+      out ANote: string): Boolean;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     function _AddRef: LongInt; cdecl;
@@ -2867,6 +2869,13 @@ end;
 
 { R-B54：项目 config 改动刷新桩——预置 Changed 即把待接受清单换成新的一批，
   与真桥「重读磁盘后换清单」同语义。 }
+function TTestSnapPort.PermissionsAcceptRules(const ARules: TStringArray;
+  out ANote: string): Boolean;
+begin
+  ANote := 'accepted';
+  Result := True;
+end;
+
 function TTestSnapPort.RefreshProjectRules(
   out AChanged: Boolean): Boolean;
 begin
@@ -5167,7 +5176,14 @@ begin
     E.Payload := '1';
     CheckTrue(Lp.FireEffectForTest(E), 'review dispatches');
     CheckTrue(Sess.PermReviewIsOpen, 'panel opened');
-    CheckEqual('1', Sess.PermReviewPayload, 'payload carried');
+    { R-B55：载荷已是「按原文」形态（tag + 原文），不再传索引——
+      这正是修「审阅后清单变了会接受错条目」的关键。 }
+    CheckTrue(code888.tui.port.TuiPermReviewPayloadIsList(
+      Sess.PermReviewPayload), 'payload is list form');
+    CheckTrue(Pos('allow Exec "npm publish --access public --tag next"',
+      Sess.PermReviewPayload) > 0, 'payload carries the rule text');
+    CheckTrue(Pos('npm ci', Sess.PermReviewPayload) = 0,
+      'payload carries only the chosen rule');
     CheckEqual(0, Fake.FakePermissionsAcceptCalls,
       'opening the review must not accept (no disk write)');
 
@@ -5198,7 +5214,8 @@ begin
     E.Payload := 'all';
     CheckTrue(Lp.FireEffectForTest(E), 'review all dispatches');
     CheckTrue(Sess.PermReviewIsOpen, 'panel opens for all');
-    CheckEqual('all', Sess.PermReviewPayload, 'all payload carried');
+    CheckTrue(Pos('allow Exec "a"', Sess.PermReviewPayload) > 0,
+      'all payload carries the rules');
     LBody := Sess.PermReviewRowsText;
     CheckTrue(Pos('allow Exec "a"', LBody) > 0, 'all lists first rule');
     CheckTrue(Pos('allow Exec "b"', LBody) > 0, 'all lists second rule');
@@ -5212,6 +5229,66 @@ end;
 
 { R-B53 键路：审阅面板开着时，Esc **不得**产生接受 effect；Enter 才发
   efPermissionsAccept 且载荷正确；其余键被吞掉。走真 FireEvent。 }
+{ R-B55：审阅面板与「接受时已变清单」之间的竞态。
+  实测过的真实序列：面板显示 2 条 → 项目配置新增 `rm -rf /` → 按 Enter
+  → 落盘 3 条（把没审阅过的也授权了）。修法是面板记住「看过的原文」，
+  接受时按原文提交，多出来的留在待接受态。 }
+procedure TestPermissionsReviewRace;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  LReviewed: TStringArray;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, SnapIf, nil, nil, nil, Th);
+  SnapIf := nil;
+  try
+    { 面板打开时，待接受只有这 2 条。 }
+    Fake.FakePendingProjectRules := ['allow Exec "npm publish"',
+      'allow Exec "npm ci"'];
+    Fake.FakeProjectRefreshChanged := False;
+    E.Kind := efPermissionsReview;
+    E.Payload := 'all';
+    CheckTrue(Lp.FireEffectForTest(E), 'review all dispatches');
+    CheckTrue(Sess.PermReviewIsOpen, 'panel open');
+    CheckEqual(code888.tui.port.TuiPermReviewPayloadBuild(
+      ['allow Exec "npm publish"', 'allow Exec "npm ci"']),
+      Sess.PermReviewPayload, 'panel records the reviewed rules verbatim');
+    CheckTrue(code888.tui.port.TuiPermReviewPayloadIsList(
+      Sess.PermReviewPayload), 'reviewed payload is list form');
+
+    { 面板开着期间，项目配置新增一条危险规则（真桥会在 accept 前同步进来）。 }
+    Fake.FakeProjectRefreshChanged := True;
+    Fake.FakeProjectRefreshRules := ['allow Exec "npm publish"',
+      'allow Exec "npm ci"', 'allow Exec "rm -rf /"'];
+
+    { 用户按 Enter：只能接受他看过的那 2 条。 }
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    CheckEqual(1, Fake.FakeAcceptRulesCalls, 'accept-rules path used');
+    CheckEqual(2, System.Length(Fake.FakeAcceptRules),
+      'only the two reviewed rules are submitted');
+    LReviewed := Fake.FakeAcceptRules;
+    CheckEqual('allow Exec "npm publish"', LReviewed[0], 'first reviewed rule');
+    CheckEqual('allow Exec "npm ci"', LReviewed[1], 'second reviewed rule');
+    { 危险那条不能被接受。 }
+    CheckEqual(1, System.Length(Fake.FakePendingProjectRules),
+      'the unreviewed rule stays pending');
+    CheckEqual('allow Exec "rm -rf /"', Fake.FakePendingProjectRules[0],
+      'specifically the dangerous one remains pending');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
 procedure TestPermissionsReviewKeyRoute;
 var
   Sess: TuiSession;
@@ -7305,6 +7382,7 @@ begin
   T.Test('permissions review before accept (R-B53)', @TestPermissionsReviewBeforeAccept);
   T.Test('project rules refresh on permissions (R-B54)', @TestProjectRulesRefreshOnPermissions);
   T.Test('permissions review key route (R-B53)', @TestPermissionsReviewKeyRoute);
+  T.Test('permissions review race (R-B55)', @TestPermissionsReviewRace);
   T.Test('workflow effects via ports (T-31)', @TestLoopWorkflowEffects);
   T.Test('workflow bridge gates (T-31)', @TestWorkflowBridgeGates);
   T.Test('jobs note single source (P2-13)', @TestJobsNoteOf);
