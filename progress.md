@@ -16921,3 +16921,16 @@
 - 负向验证两处均干净红：①`AddMany` 改成不看返回值全计入 added → `two added: expected 2, actual 3`；②`Save` 退回 `TBytes(...)` → `no NUL byte in the written file: expected 0, actual 1`。
 - 真机（240×50，隔离 HOME/workspace，mock）：正常路径回执 `permissions: accepted 2 project rule(s)`、磁盘 2 条与回执一致；`xxd` 末尾 `...}]}`（修复前带 `00`）；`python3 -c "json.load(...)"` 直接成功 `entries = 2`（修复前同文件报 `Extra data: line 1 column 257`）。
 - 观察项（如实登记）：①**满表时的回执在真机屏幕上没抓到**——`CopyHint` 只有 2 秒且会被后续状态写覆盖；该路径由门测 `RB56 full table never lies`（回执计数与落盘一致性）覆盖，真机只确认「磁盘确实一条没加（512→512）」，**不写成已真机验证回执**。②512 条上限仍是硬限，当前只有逐条/全部 revoke 可清理；积满后只能先撤销——既有设计未改，但回执现在会明说 `accept list is full` 而不是假装成功。③`Save` 写空表留 `{"version":1,"accept":[]}`（R-B52 决定），空文件与空表语义等价、`Parse` 均返空表。文档：`PLAN-realuse-round48.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `48d32c67`。`v0.1.0` tag 不动。
+
+## R-B57 — 长期机制第 49 轮：读盘三态 + 撤销如实计数 + 镜像失败上报（2026-11-16）
+
+- 审计口径：**凡是写状态的调用，返回值被丢弃即缺陷**。R-B56 修了 `Add` 之后对权限链做系统审计，查出四处。
+- **缺陷①（数据丢失，严重）**：`ProjectAcceptsLoad` 二态 Boolean 把「文件不存在」与「存在但读不了」都报 `False + 空表`；bridge 三处调用点全丢返回值、拿空表去 `Save`。R-B52 起 `Save` 空表也真落盘，故后果变成：文件尾部一个坏字节 → `revoke all` 回执 `revoked 0 project rule(s)`（毫无异常提示）→ 磁盘变 `accept:[]`，**2 条有效授权被静默抹除**。修：新增 `TProjectAcceptsLoadOutcome = (palAbsent, palOk, palCorrupt)` + `ProjectAcceptsLoadOutcomeOf`；`palCorrupt` 时 bridge **直接拒绝修改**并回执 `project-accepts.json is unreadable; refusing to modify (fix or delete the file)`。真机：文件 274 字节**一个字节未动**。
+- **缺陷②**：撤销回执按 `Length(LList)` 报数，丢弃 `ProjectAcceptsRemove` 返回值。`ListFor` 不去重（契约明说可手改文件），手改出重复后报数 > 实际。撤销方向**虚报**最危险（用户以为撤了、实际还在）。修：按 `Remove` 实际成功计数；单条删不到回 `rule already gone` 不假报成功。
+- **缺陷③**：`ClearPermissions` 为 void、吞掉 `MirrorPermissions` 返回值。daemon 已清 N 条成功、本地镜像失败时回执照旧 `cleared N grant(s)`，而本地仍留着已撤销的 always 授权——切回本地态「复活」，正是 R-B42 要防的。修：返回 `Boolean`（两接口同步），loop 两条分支（TCP/UDS）措辞 `... but local mirror failed; local grants may still apply`。
+- **缺陷④**：`accept all` 全部被拒时回执 `accepted 0 project rule(s) (N rejected: ...)`，前半句像成功。改为 `nothing accepted (N rejected: accept list is full)`。
+- 顺带修正过时注释：路径 `.toml` → `.json`（实际后缀）、`Save` 的「空表 = no-op」（R-B52 已改）。
+- 门测：`test_permission` **142/0**（+`RB57 load outcome`：三态区分 absent/ok/corrupt、尾随垃圾是 corrupt 而非 absent、空文件是 ok；+`RB57 revoke counts actual`：ListFor 不去重、逐个删全程成功、再删必须 False）、`test_loop` **147/0**（+`clear permissions reports failure`）；`test_config` 72/0、`test_protocol` 88/0、`test_agent` 151/0、`test_tui_session` 255/0、`test_tools` 395/0、`test_layout` 15/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3974**、`FULL=1 make check` RC=0。
+- 负向验证：三态把损坏也报成 `palAbsent` → `trailing garbage is corrupt` 干净红。
+- **如实登记局限**：`ClearPermissions` 失败分支**没有有牙齿的门测**——生产里「镜像失败」需精确键 > 4096 才可达，真机与门测都造不出。只保证：契约形状（Boolean 非 void）、成功路径如实返 True、调用点确实使用返回值。第一版我用假端口测，发现「把桩改成恒返 True，测试仍绿」——说明测的是桩不是生产语义，**删掉重写为真 bridge 断言**，并如实标注失败侧未验证到红。**不拿桩冒充生产验证。**
+- 真机（240×50，隔离 HOME/workspace，mock）：①坏文件 → `refusing to modify`、文件未动；②无文件 → `no accepted project rules`（不误报损坏）；③4 条（含 3 重复）→ `revoked 4`、磁盘 0 条，一致。文档：`PLAN-realuse-round49.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。

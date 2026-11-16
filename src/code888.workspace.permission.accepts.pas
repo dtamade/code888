@@ -34,6 +34,15 @@ type
   end;
   TProjectRuleAcceptArray = array of TProjectRuleAccept;
 
+type
+  { R-B57：读盘的**三态**结果。二态 Boolean 分不清「文件不存在」（正常、
+    应视为空表并允许写入）与「文件存在但读不了」（损坏/权限/IO 错——此时
+    **绝不能**当空表继续写，否则一次坏字节就会把用户全部授权静默抹掉）。 }
+  TProjectAcceptsLoadOutcome = (
+    palAbsent,    { 文件不存在：空表合法，可写 }
+    palOk,        { 读成功，AItems 有效 }
+    palCorrupt);  { 文件存在但读不了：必须拒绝后续写入 }
+
 const
   { 条目上限（防坏文件膨胀；超出截断保首）。 }
   kProjectAcceptMaxCount = 512;
@@ -73,12 +82,20 @@ function ProjectAcceptsAddMany(var AItems: TProjectRuleAcceptArray;
 function ProjectAcceptsRulesFor(const AItems: TProjectRuleAcceptArray;
   const AProject: string): TPermRuleArray;
 
-{ 文件路径（<home>/project-accepts.toml；home 空 → ''）。 }
+{ 文件路径（<home>/project-accepts.json；home 空 → ''）。 }
 function ProjectAcceptsPath(const AHome: string): string;
-{ 读盘（缺文件/坏文件 → 空表 + False；调用方 fail-soft 继续启动）。 }
+{ 读盘（缺文件/坏文件 → 空表 + False；调用方 fail-soft 继续启动）。
+  保留给「只读展示」场景；**要写盘的调用方必须用下面的三态版**，
+  否则损坏文件会被当空表覆盖。 }
 function ProjectAcceptsLoad(const AHome: string;
   out AItems: TProjectRuleAcceptArray): Boolean;
-{ 写盘（core WriteAtomic：同目录临时 + rename；0600）。空表 = no-op。 }
+{ R-B57：三态读盘（见 TProjectAcceptsLoadOutcome）。palCorrupt 时 AItems
+  恒为空 —— 但调用方**不得**据此写盘。 }
+function ProjectAcceptsLoadOutcomeOf(const AHome: string;
+  out AItems: TProjectRuleAcceptArray): TProjectAcceptsLoadOutcome;
+{ 写盘（core WriteAtomic：同目录临时 + rename；0600）。
+  **空表也真落盘**（写空 accept 数组）——R-B52 起不再是 no-op：撤销全部时
+  no-op 会让磁盘留旧授权、重启复活。 }
 function ProjectAcceptsSave(const AHome: string;
   const AItems: TProjectRuleAcceptArray): Boolean;
 
@@ -225,6 +242,34 @@ begin
     begin
       AItems := nil;
       Result := False;
+    end;
+  end;
+end;
+
+function ProjectAcceptsLoadOutcomeOf(const AHome: string;
+  out AItems: TProjectRuleAcceptArray): TProjectAcceptsLoadOutcome;
+var
+  P: string;
+begin
+  AItems := nil;
+  Result := palAbsent;
+  P := ProjectAcceptsPath(AHome);
+  if P = '' then
+    Exit;
+  try
+    if not Exists(P) then
+      Exit(palAbsent);
+    if ProjectAcceptsParse(ReadFileText(P), AItems) then
+      Exit(palOk);
+    { 文件在、但解析不出来：损坏。空表只是「读不到内容」的占位，
+      不代表「用户没有授权」。 }
+    AItems := nil;
+    Result := palCorrupt;
+  except
+    on E: Exception do
+    begin
+      AItems := nil;
+      Result := palCorrupt;
     end;
   end;
 end;

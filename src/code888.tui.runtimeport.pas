@@ -308,7 +308,7 @@ type
     function PermissionsList(out ANote: string): Boolean;
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
     function MirrorPermissions(const AKeys: array of string): Boolean;
-    procedure ClearPermissions;
+    function ClearPermissions: Boolean;
     function PermissionsAccept(AIndex: Integer; out ANote: string): Boolean;
     function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
     { R-B52：启动提示用——待接受的项目层放宽规则文本（空 = 不提示）。 }
@@ -3511,7 +3511,18 @@ begin
   end;
   LHome := code888.session.Code888Home;
   LAccepts := nil;
-  code888.workspace.permission.accepts.ProjectAcceptsLoad(LHome, LAccepts);
+  { R-B57：必须用三态读盘。文件存在但坏了（一处坏字节即可）时，二态版
+    返回 False + 空表，而写盘路径会拿这个空表去 Save——把用户全部授权
+    **静默抹掉**。实测：文件有效内容后跟一段垃圾 → revoke all 回执
+    `revoked 0 project rule(s)`，磁盘变成 accept:[]，2 条有效授权消失。
+    这里直接拒绝写，并如实回执。 }
+  if code888.workspace.permission.accepts.ProjectAcceptsLoadOutcomeOf(
+    LHome, LAccepts) = code888.workspace.permission.accepts.palCorrupt then
+  begin
+    ANote := 'permissions: project-accepts.json is unreadable; ' +
+      'refusing to modify (fix or delete the file)';
+    Exit;
+  end;
   LNeed := FRuntime.Assembly.PendingProjectRules;
   LNext := Copy(LAccepts, 0, System.Length(LAccepts));
   LAccepted := nil;
@@ -3652,7 +3663,18 @@ begin
   end;
   LHome := code888.session.Code888Home;
   LAccepts := nil;
-  code888.workspace.permission.accepts.ProjectAcceptsLoad(LHome, LAccepts);
+  { R-B57：必须用三态读盘。文件存在但坏了（一处坏字节即可）时，二态版
+    返回 False + 空表，而写盘路径会拿这个空表去 Save——把用户全部授权
+    **静默抹掉**。实测：文件有效内容后跟一段垃圾 → revoke all 回执
+    `revoked 0 project rule(s)`，磁盘变成 accept:[]，2 条有效授权消失。
+    这里直接拒绝写，并如实回执。 }
+  if code888.workspace.permission.accepts.ProjectAcceptsLoadOutcomeOf(
+    LHome, LAccepts) = code888.workspace.permission.accepts.palCorrupt then
+  begin
+    ANote := 'permissions: project-accepts.json is unreadable; ' +
+      'refusing to modify (fix or delete the file)';
+    Exit;
+  end;
   { 待接受清单 = 项目层规则里尚未接受的 allow。项目层原文从 config 层读；
     TUI 侧没有 config 句柄，故由 cluster 的最近一次快照提供。 }
   LNeed := FRuntime.Assembly.PendingProjectRules;
@@ -3692,11 +3714,19 @@ begin
       ANote := 'permissions: accept save failed';
       Exit;
     end;
-    ANote := 'permissions: accepted ' + IntToStr(LAddedN) +
-      ' project rule(s)';
-    if LFailedN > 0 then
-      ANote := ANote + ' (' + IntToStr(LFailedN) +
-        ' rejected: accept list is full)';
+    { R-B57：一条都没接受时不能写「accepted 0 条」——那读起来像成功。
+      必须让用户一眼看出「什么都没生效」。 }
+    if LAddedN = 0 then
+      ANote := 'permissions: nothing accepted (' + IntToStr(LFailedN) +
+        ' rejected: accept list is full)'
+    else
+    begin
+      ANote := 'permissions: accepted ' + IntToStr(LAddedN) +
+        ' project rule(s)';
+      if LFailedN > 0 then
+        ANote := ANote + ' (' + IntToStr(LFailedN) +
+          ' rejected: accept list is full)';
+    end;
     { R-B52：接受后重算待接受（否则常驻提示仍报旧条数）。 }
     FRuntime.Assembly.RefreshPendingProjectRules(FConfig);
     Result := True;
@@ -3744,7 +3774,7 @@ var
   LProjectPath, LHome: string;
   LAccepts, LNext: TProjectRuleAcceptArray;
   LList: TStringArray;
-  I: Integer;
+  I, LRemovedN: Integer;
 begin
   Result := False;
   ANote := '';
@@ -3756,7 +3786,18 @@ begin
   end;
   LHome := code888.session.Code888Home;
   LAccepts := nil;
-  code888.workspace.permission.accepts.ProjectAcceptsLoad(LHome, LAccepts);
+  { R-B57：必须用三态读盘。文件存在但坏了（一处坏字节即可）时，二态版
+    返回 False + 空表，而写盘路径会拿这个空表去 Save——把用户全部授权
+    **静默抹掉**。实测：文件有效内容后跟一段垃圾 → revoke all 回执
+    `revoked 0 project rule(s)`，磁盘变成 accept:[]，2 条有效授权消失。
+    这里直接拒绝写，并如实回执。 }
+  if code888.workspace.permission.accepts.ProjectAcceptsLoadOutcomeOf(
+    LHome, LAccepts) = code888.workspace.permission.accepts.palCorrupt then
+  begin
+    ANote := 'permissions: project-accepts.json is unreadable; ' +
+      'refusing to modify (fix or delete the file)';
+    Exit;
+  end;
   LList := code888.workspace.permission.accepts.ProjectAcceptsListFor(LAccepts,
     LProjectPath);
   if AIndex = 0 then
@@ -3777,16 +3818,21 @@ begin
   LNext := Copy(LAccepts, 0, System.Length(LAccepts));
   if AIndex = -1 then
   begin
+    { R-B57：按**实际删到**的条数回执。原先报 Length(LList)，不看 Remove
+      的返回值——ListFor 不去重（手改文件可造出重复条目），重复项第二次
+      起删不到，报的条数就会大于实际。这里的回执必须与磁盘一致。 }
+    LRemovedN := 0;
     for I := 0 to High(LList) do
-      code888.workspace.permission.accepts.ProjectAcceptsRemove(LNext,
-        LProjectPath, LList[I]);
+      if code888.workspace.permission.accepts.ProjectAcceptsRemove(LNext,
+        LProjectPath, LList[I]) then
+        Inc(LRemovedN);
     if not code888.workspace.permission.accepts.ProjectAcceptsSave(LHome,
       LNext) then
     begin
       ANote := 'permissions: revoke save failed';
       Exit;
     end;
-    ANote := 'permissions: revoked ' + IntToStr(System.Length(LList)) +
+    ANote := 'permissions: revoked ' + IntToStr(LRemovedN) +
       ' project rule(s)';
     { R-B52：撤销后重算待接受（撤销就该让规则回到「待接受」或消失）。 }
     FRuntime.Assembly.RefreshPendingProjectRules(FConfig);
@@ -3798,8 +3844,14 @@ begin
     ANote := 'permissions: no accepted rule #' + IntToStr(AIndex);
     Exit;
   end;
-  code888.workspace.permission.accepts.ProjectAcceptsRemove(LNext, LProjectPath,
-    LList[AIndex - 1]);
+  if not code888.workspace.permission.accepts.ProjectAcceptsRemove(LNext,
+    LProjectPath, LList[AIndex - 1]) then
+  begin
+    { 删不到 = 这条已不在表里（并发或文件被改）。如实回执，不假报成功。 }
+    ANote := 'permissions: rule already gone';
+    Result := True;
+    Exit;
+  end;
   if not code888.workspace.permission.accepts.ProjectAcceptsSave(LHome, LNext)
   then
   begin
@@ -3811,10 +3863,12 @@ begin
   Result := True;
 end;
 
-{ R-B42：远端全清后的本地镜像（清 always、留精确键）。 }
-procedure TRuntimeBridge.ClearPermissions;
+{ R-B42：远端全清后的本地镜像（清 always、留精确键）。
+  R-B57：把失败如实交给调用方——远端已清而本地镜像失败时，本地仍留着
+  已撤销的 always 授权（正是 R-B42 要防的「复活」），回执不能假装成功。 }
+function TRuntimeBridge.ClearPermissions: Boolean;
 begin
-  MirrorPermissions([]);
+  Result := MirrorPermissions([]);
 end;
 
 function TRuntimeBridge.BreakpointCapped(out ACapped: Boolean): Boolean;

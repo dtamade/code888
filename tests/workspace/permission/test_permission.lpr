@@ -2766,6 +2766,89 @@ end;
   字节文件、JSON 内容 256）。本仓解析器容忍尾随 NUL，所以自测一直绿，但
   jq / 编辑器 / 任何别的实现读它都会报 "Extra data"——一个我们自己看不见、
   用户一定会撞上的损坏文件。 }
+{ R-B57：三态读盘必须分清「不存在」与「存在但坏了」。
+  二态 Boolean 把两者都报 False，而写盘路径会拿「空表」去 Save——
+  一次坏字节就把用户全部授权静默抹掉（实测：revoke all 报
+  `revoked 0`，磁盘变成 accept:[]，2 条有效授权消失）。 }
+{ R-B57：撤销必须按**实际删到**的条数计数。`ListFor` 不去重（手改文件可
+  造出重复条目），而 `Remove` 每次只删一条——若按列表长度报数，回执会
+  大于实际删除量（用户以为撤了 4 条、实际只删掉 2 条，剩下 2 条仍生效）。 }
+procedure TestRB57RevokeCountsActual;
+var
+  Items: TProjectRuleAcceptArray;
+  L: TStringArray;
+  I, LRemoved: Integer;
+begin
+  Items := nil;
+  ProjectAcceptsAdd(Items, '/p', 'allow Exec "a"');
+  ProjectAcceptsAdd(Items, '/p', 'allow Exec "a"');   { 重复进不来（Add 去重） }
+  CheckEqual(1, System.Length(Items), 'Add dedups');
+
+  { 手工造重复（模拟手改文件后的状态——契约明说可手改）。 }
+  System.SetLength(Items, 3);
+  Items[0].Project := '/p'; Items[0].Rule := 'allow Exec "a"';
+  Items[1].Project := '/p'; Items[1].Rule := 'allow Exec "a"';
+  Items[2].Project := '/p'; Items[2].Rule := 'allow Exec "b"';
+
+  L := ProjectAcceptsListFor(Items, '/p');
+  CheckEqual(3, System.Length(L), 'ListFor does not dedup');
+
+  { 按列表逐条删：每次 Remove 删一条，故 3 次都成功。 }
+  LRemoved := 0;
+  for I := 0 to High(L) do
+    if ProjectAcceptsRemove(Items, '/p', L[I]) then
+      Inc(LRemoved);
+  CheckEqual(3, LRemoved, 'every listed entry was actually removed');
+  CheckEqual(0, System.Length(Items), 'table is empty afterwards');
+
+  { 再删一次：已经没有了，必须返回 False（不能假报成功）。 }
+  CheckFalse(ProjectAcceptsRemove(Items, '/p', 'allow Exec "a"'),
+    'removing a gone rule reports failure');
+end;
+
+procedure TestRB57LoadOutcome;
+var
+  Home, P: string;
+  Items: TProjectRuleAcceptArray;
+  LOut: TProjectAcceptsLoadOutcome;
+begin
+  Home := PathJoinN([GetTempDir, 'code888-rb57-' +
+    IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  try
+    P := ProjectAcceptsPath(Home);
+    { ① 不存在 → palAbsent（可写）。 }
+    LOut := ProjectAcceptsLoadOutcomeOf(Home, Items);
+    CheckTrue(LOut = palAbsent, 'missing file is absent, not corrupt');
+    CheckEqual(0, Length(Items), 'absent yields empty');
+
+    { ② 正常写入后可读 → palOk。 }
+    Items := nil;
+    ProjectAcceptsAdd(Items, '/p', 'allow Exec "a"');
+    CheckTrue(ProjectAcceptsSave(Home, Items), 'save ok');
+    LOut := ProjectAcceptsLoadOutcomeOf(Home, Items);
+    CheckTrue(LOut = palOk, 'valid file is ok');
+    CheckEqual(1, Length(Items), 'valid file yields one');
+
+    { ③ 有效内容 + 尾随垃圾 → palCorrupt（**不是** palAbsent）。 }
+    WriteFileText(P, ProjectAcceptsRender(Items) + ' GARBAGE', PermDefault);
+    LOut := ProjectAcceptsLoadOutcomeOf(Home, Items);
+    CheckTrue(LOut = palCorrupt, 'trailing garbage is corrupt');
+    CheckEqual(0, Length(Items), 'corrupt yields empty (placeholder only)');
+
+    { 二态版对两者都返回 False —— 正是它无法区分才需要三态版。 }
+    CheckFalse(ProjectAcceptsLoad(Home, Items), 'binary load also False');
+    CheckEqual(0, Length(Items), 'binary load empty');
+
+    { ④ 空文件（合法空表）→ palOk，不是 corrupt。 }
+    WriteFileText(P, '', PermDefault);
+    LOut := ProjectAcceptsLoadOutcomeOf(Home, Items);
+    CheckTrue(LOut = palOk, 'empty file is ok, not corrupt');
+  finally
+    try RemoveAll(Home); except end;
+  end;
+end;
+
 procedure TestRB56FileBytesAreClean;
 var
   Home, P: string;
@@ -3288,6 +3371,8 @@ begin
   T.Test('RB56 add many counts', @TestRB56AddManyCounts);
   T.Test('RB56 full table never lies', @TestRB56FullTableNeverLies);
   T.Test('RB56 file bytes are clean', @TestRB56FileBytesAreClean);
+  T.Test('RB57 load outcome', @TestRB57LoadOutcome);
+  T.Test('RB57 revoke counts actual', @TestRB57RevokeCountsActual);
   T.Test('RB51 accepts io', @TestRB51AcceptsIO);
   if not T.Run then
     Halt(1);

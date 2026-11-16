@@ -3219,9 +3219,15 @@ begin
               begin
                 if code888.tui.port.TuiPermissionsRemovedOf(LPermJson, LRemoved) then
                 begin
-                  FSnap.ClearPermissions;
-                  FSession.SetCopyHint('daemon · permissions: cleared ' +
-                    IntToStr(LRemoved) + ' grant(s)')
+                  { R-B57：本地镜像失败必须说出来——远端已清、本地还留着旧
+                    always 授权（切回本地态就「复活」），假装成功会害人。 }
+                  if FSnap.ClearPermissions then
+                    FSession.SetCopyHint('daemon · permissions: cleared ' +
+                      IntToStr(LRemoved) + ' grant(s)')
+                  else
+                    FSession.SetCopyHint('daemon · permissions: cleared ' +
+                      IntToStr(LRemoved) + ' grant(s) but local mirror failed; ' +
+                      'local grants may still apply')
                 end
                 else
                   FSession.SetCopyHint('tcp: daemon: bad clear ack');
@@ -3245,9 +3251,15 @@ begin
               begin
                 if code888.tui.port.TuiPermissionsRemovedOf(LPermJson, LRemoved) then
                 begin
-                  FSnap.ClearPermissions;
-                  FSession.SetCopyHint('daemon · permissions: cleared ' +
-                    IntToStr(LRemoved) + ' grant(s)')
+                  { R-B57：本地镜像失败必须说出来——远端已清、本地还留着旧
+                    always 授权（切回本地态就「复活」），假装成功会害人。 }
+                  if FSnap.ClearPermissions then
+                    FSession.SetCopyHint('daemon · permissions: cleared ' +
+                      IntToStr(LRemoved) + ' grant(s)')
+                  else
+                    FSession.SetCopyHint('daemon · permissions: cleared ' +
+                      IntToStr(LRemoved) + ' grant(s) but local mirror failed; ' +
+                      'local grants may still apply')
                 end
                 else
                   FSession.SetCopyHint('uds: daemon: bad clear ack');

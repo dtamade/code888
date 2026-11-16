@@ -205,7 +205,9 @@ type
       返回 False = 满表全回滚（本地表未改动；UI 须报告镜像失败）。 }
     function MirrorPermissions(const AKeys: array of string): Boolean;
     { R-B42：远端全清后的本地镜像（清空 always 键，保留精确键）。 }
-    procedure ClearPermissions;
+    { R-B57：返回 False = 本地镜像失败（精确键超限），远端已清但本地仍留着
+      旧 always 授权 —— 回执必须说明，否则用户以为撤销生效。 }
+    function ClearPermissions: Boolean;
     { R-B51：项目层放宽规则的接受。AIndex=0 只列出待接受（ANote 为清单）；
       AIndex=-1 全部接受；AIndex>=1 接受第 n 条。成功后重装权限上下文，
       让规则立刻生效（不需重启）。 }
@@ -254,7 +256,9 @@ type
     function PermissionsClear(AIndex: Integer; out ANote: string): Boolean;
     { R-B42：远端结果镜像进本地表（ISnapshotPort 同签名）。 }
     function MirrorPermissions(const AKeys: array of string): Boolean;
-    procedure ClearPermissions;
+    { R-B57：返回 False = 本地镜像失败（精确键超限），远端已清但本地仍留着
+      旧 always 授权 —— 回执必须说明，否则用户以为撤销生效。 }
+    function ClearPermissions: Boolean;
     { R-B51：项目层放宽规则的接受。AIndex=0 只列出待接受（ANote 为清单）；
       AIndex=-1 全部接受；AIndex>=1 接受第 n 条。成功后重装权限上下文，
       让规则立刻生效（不需重启）。 }

@@ -222,7 +222,7 @@ type
     function PermissionsAcceptRules(const ARules: TStringArray;
       out ANote: string): Boolean;
     function MirrorPermissions(const AKeys: array of string): Boolean;
-    procedure ClearPermissions;
+    function ClearPermissions: Boolean;
     function TakeFoldIds: TuiFoldIdArray;
     function SaveUiFoldState(const AIds: array of string): Boolean;
     function LoadNavStateJson: string;
@@ -578,11 +578,13 @@ begin
   FakeMirrorCleared := False;
 end;
 
-procedure TFakeRuntimePort.ClearPermissions;
+function TFakeRuntimePort.ClearPermissions: Boolean;
 begin
   FakeMirroredPermissions := nil;
   Inc(FakeMirrorCalls);
   FakeMirrorCleared := True;
+  { R-B57：可预置失败，供「远端已清但本地镜像失败」回执门测。 }
+  Result := FakeMirrorOk;
 end;
 
 function TFakeRuntimePort.PermissionsAccept(AIndex: Integer;

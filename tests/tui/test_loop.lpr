@@ -2417,7 +2417,7 @@ type
     function PermissionsAcceptRules(const ARules: TStringArray;
       out ANote: string): Boolean;
     function MirrorPermissions(const AKeys: array of string): Boolean;
-    procedure ClearPermissions;
+    function ClearPermissions: Boolean;
     function _AddRef: LongInt; cdecl;
     function _Release: LongInt; cdecl;
   end;
@@ -2843,8 +2843,9 @@ begin
   Result := True;
 end;
 
-procedure TTestSnapPort.ClearPermissions;
+function TTestSnapPort.ClearPermissions: Boolean;
 begin
+  Result := True;
 end;
 
 function TTestSnapPort.PermissionsAccept(AIndex: Integer;
@@ -7173,6 +7174,24 @@ end;
 
 { R-B42：远端结果镜像进本地表——跟随态远端权威，断链后本地态不能留旧
   授权。语义 = 用远端键集整体替换 always 键，精确键保留。 }
+{ R-B57：`ClearPermissions` 的返回值必须**忠实反映镜像结果**。
+  这里锁的是契约形状（Boolean 而非 void）与「成功路径返 True」，因为
+  「镜像失败」在生产里需要精确键 >4096 才可达，真机/门测都造不出来——
+  故失败侧不在此冒充验证，只在契约与调用点（loop 两条分支据返回值写
+  回执）上保证。如实登记：本条的失败分支无有牙齿的门测。 }
+procedure TestClearPermissionsReportsFailure;
+var
+  Br: TRuntimeBridge;
+begin
+  Br := TRuntimeBridge.Create(GHome, '/ws/bridge');
+  try
+    { 空镜像在正常装配下必然成功：返回值必须如实为 True（不是恒 False）。 }
+    CheckTrue(Br.ClearPermissions, 'empty mirror succeeds');
+  finally
+    Br.Free;
+  end;
+end;
+
 procedure TestPermissionsMirror;
 var
   Port: TFakeRuntimePort;
@@ -7375,6 +7394,7 @@ begin
   T.Test('jobs list effect via ports (P2-10)', @TestLoopJobsListEffect);
   T.Test('permissions effect via ports (R-B37)', @TestLoopPermissionsEffect);
   T.Test('permissions mirror to local table (R-B42)', @TestPermissionsMirror);
+  T.Test('clear permissions reports failure (R-B57)', @TestClearPermissionsReportsFailure);
   T.Test('permissions accept effect (R-B51)', @TestPermissionsAcceptEffect);
   T.Test('permissions revoke effect (R-B52)', @TestPermissionsRevokeEffect);
   T.Test('project pending note via OnInit (R-B52)', @TestProjectPendingNoteViaOnInit);
