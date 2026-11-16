@@ -273,6 +273,8 @@ type
     { R-B55：按规则原文接受（审阅面板路径；只接受仍在待接受清单里的）。 }
     function PermissionsAcceptRules(const ARules: TStringArray;
       out ANote: string): Boolean;
+    { R-B58：本项目已接受规则原文（可滚动面板数据源）。 }
+    function PermissionsAcceptedRules: TStringArray;
   end;
 
   { T-24：MCP 只读状态窄口（与 ILoadPort 同形；数据源 = 本进程装配的
@@ -533,6 +535,22 @@ function TuiProjectRulesPendingText(ACount: Integer): string;
 { R-B53：授权前审阅面板的正文（纯函数）。逐条给**完整**规则原文——状态栏
   那行会被 `…` 按显示列截断，不能作为授权依据；同时写清后果（写本机、
   重启仍生效、如何撤销），因为这是一条跨会话的持久放行。 }
+{ R-B58：项目权限区的常驻文案**合成单源**。两块信息互斥且有优先级：
+  ①最近一次操作结果（accepted/revoked N 条）——安全状态刚变，必须让用户
+    能回头看到；原先走 CopyHint（2 秒）实测 3 秒后完全消失，等于没回执。
+  ②待接受提示（项目想放宽 N 条）——待决状态，直到用户处理。
+  结果优先：刚做完操作时，用户最需要确认的就是「刚才那下生效了吗」。
+  两者都空 → ''（零扰动）。 }
+{ R-B58：已接受规则面板的正文（纯函数）。逐条给完整原文 + 用法提示，
+  因为状态栏那行会把列表截断（实测 12 条只显示 5 条）。 }
+{ R-B58：`/permissions revoke`（裸词）该不该开可滚动面板。
+  下沉为纯函数是为了**可测**：状态栏路径会截断列表（实测 12 条只显示 5 条），
+  用户看不到后面的条目就无从用 `revoke <n>` 定位。判定放在这里，门测直接
+  测它，不必假冒整条 slash 分派链路。返回 True = 走面板。 }
+function TuiPermissionsRevokeWantsPanel(const AArg: string): Boolean;
+function TuiAcceptedReviewRows(const ARules: TStringArray): TStringArray;
+function TuiProjectNoteCompose(const ALastResult: string;
+  APendingCount: Integer): string;
 function TuiPermReviewRows(const ARules: TStringArray): TStringArray;
 { R-B55：审阅面板「按原文接受」载荷的形态前缀。原文形态带它，从而让
   「原文 / 索引」两种载荷自识别，不必靠规则词法去猜（本层刻意不依赖
@@ -776,6 +794,50 @@ begin
     Exit('');
   Result := 'project wants to widen ' + IntToStr(ACount) +
     ' rule(s); run /permissions accept to review';
+end;
+
+function TuiPermissionsRevokeWantsPanel(const AArg: string): Boolean;
+begin
+  { 只有裸词（列出）走面板；`revoke all` / `revoke <n>` 是动作，走原路。 }
+  Result := Trim(AArg) = 'revoke';
+end;
+
+function TuiAcceptedReviewRows(const ARules: TStringArray): TStringArray;
+var
+  I, N: Integer;
+
+  procedure Add(const S: string);
+  begin
+    System.SetLength(Result, N + 1);
+    Result[N] := S;
+    Inc(N);
+  end;
+
+begin
+  Result := nil;
+  N := 0;
+  if System.Length(ARules) = 0 then
+    Exit;
+  Add('本项目已被接受的放宽规则（写入本机，重启仍生效）：');
+  Add('');
+  for I := 0 to System.Length(ARules) - 1 do
+  begin
+    Add('  [' + IntToStr(I + 1) + '] ' + ARules[I]);
+    if I < System.Length(ARules) - 1 then
+      Add('');
+  end;
+  Add('');
+  Add('撤销单条：/permissions revoke <n>');
+  Add('撤销全部：/permissions revoke all');
+  Add('Esc 关闭（只是查看，不改任何东西）');
+end;
+
+function TuiProjectNoteCompose(const ALastResult: string;
+  APendingCount: Integer): string;
+begin
+  if Trim(ALastResult) <> '' then
+    Exit(ALastResult);
+  Result := TuiProjectRulesPendingText(APendingCount);
 end;
 
 function TuiPermReviewRows(const ARules: TStringArray): TStringArray;

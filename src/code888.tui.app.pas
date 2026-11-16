@@ -174,6 +174,11 @@ type
       集合。实测：面板显示 2 条、期间新增 `rm -rf /`，按 Enter 落盘 3 条。
       单一字段：不再另存一份索引载荷（两个字段曾重复，且让门测失去牙齿）。 }
     Payload: string;
+    { R-B58：正文滚动偏移与只读标记。列表可能远超可见高度（实测 12 条只
+      露出 7 条），原先 LTop 恒 0 但右侧画了滚动条——能看不能滚，列了一半
+      等于没列。ReadOnly=True 时按钮栏改为「只查看」，Enter 不写盘。 }
+    Top: Int64;
+    ReadOnly: Boolean;
   end;
   { P2-166：/resume 抽屉与 /sessions 名册共用同一只读快照 picker 面。
     Mode 决定过滤口径（名册按 Id，无标题列）、渲染（平坦列表）与键位
@@ -352,6 +357,10 @@ type
       分两段是因为写盘只该发生在用户点过 Enter 之后——把「打开审阅」和
       「执行接受」合成一个 effect，就又会退回到看着截断文字直接授权。 }
     efPermissionsReview,
+    { R-B58：列出**已接受**规则的可滚动面板（载荷空）。理由同 efPermissionsReview：
+      状态栏单行会把列表截断（实测 12 条只显示 5 条），用户无法定位索引，
+      也就无法用 `/permissions revoke <n>` 撤销。 }
+    efPermissionsRevokeList,
     { R-B52：撤销项目层已接受规则（''=列出，'all'=全撤，n=第 n 条）。 }
     efPermissionsRevoke,
     { E2-T1 文件编辑装配三效果（末位追加，既有序号不动；枚举为内存序、
@@ -1440,8 +1449,11 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
             end
           else if LPermOp = code888.tui.port.plRevoke then
             { R-B52：撤销已接受（'' 列出，'all' → 'all'，n → n）。 }
-            if LArg = 'revoke' then
-              Push(efPermissionsRevoke, '')
+            if code888.tui.port.TuiPermissionsRevokeWantsPanel(LArg) then
+              { R-B58：裸词开可滚动面板——状态栏截断会让用户看不到第 6 条
+                以后，无从选择要撤销哪条（`revoke all` / `<n>` 仍走原路）。
+                判定单源在 tui.port（可直测）。 }
+              Push(efPermissionsRevokeList, '')
             else if LArg = 'revoke all' then
               Push(efPermissionsRevoke, 'all')
             else

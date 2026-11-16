@@ -1149,9 +1149,37 @@ begin
   { R-B55：接受载荷优先用「用户审阅过的规则原文」（Reviewed），而不是
     索引/'all'。面板开着时项目配置可能又变，索引会漂；按原文提交才能保证
     「看到的 == 授权的」。Reviewed 空 = 只有面板外直接调用才会走索引语义。 }
+  { R-B58：滚动键先处理（面板可能远超可见高度）。只读模式下 Enter 不得
+    触发接受——那块面板是「查看已接受清单」，按 Enter 只该关闭。 }
   case AEv.Code of
+    kcUp, kcDown, kcPageUp, kcPageDown:
+      begin
+        { 键路只改状态（不碰 session），渲染侧读 Top 做裁剪。 }
+        if AEv.Code = kcUp then
+          FState^.PermReview.Top := FState^.PermReview.Top - 1
+        else if AEv.Code = kcDown then
+          FState^.PermReview.Top := FState^.PermReview.Top + 1
+        else if AEv.Code = kcPageUp then
+          FState^.PermReview.Top := FState^.PermReview.Top - 10
+        else
+          FState^.PermReview.Top := FState^.PermReview.Top + 10;
+        if FState^.PermReview.Top < 0 then
+          FState^.PermReview.Top := 0;
+        Exit;
+      end;
     kcEnter:
       begin
+        if FState^.PermReview.ReadOnly then
+        begin
+          { 只读面板：Enter 等同关闭，什么都不写。 }
+          FState^.PermReview.Open := False;
+          FState^.PermReview.Rows := nil;
+          FState^.PermReview.Payload := '';
+          FState^.PermReview.Title := '';
+          FState^.PermReview.Top := 0;
+          FState^.PermReview.ReadOnly := False;
+          Exit;
+        end;
         AEffects[0].Kind := efPermissionsAccept;
         AEffects[0].Payload := FState^.PermReview.Payload;
         FState^.PermReview.Open := False;
@@ -1161,7 +1189,8 @@ begin
         Result := 1;
       end;
     kcChar:
-      if (AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')) then
+      if ((AEv.Ch = Ord('y')) or (AEv.Ch = Ord('Y')))
+        and (not FState^.PermReview.ReadOnly) then
       begin
         AEffects[0].Kind := efPermissionsAccept;
         AEffects[0].Payload := FState^.PermReview.Payload;

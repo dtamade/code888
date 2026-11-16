@@ -74,7 +74,7 @@ procedure SessionViewDoctorRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   的 .code888/config.toml，面板内不做编辑。 }
 procedure SessionViewPermReviewRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const ATitle: string; const ARows: TStringArray;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; ATop: Int64; AReadOnly: Boolean);
 
 function SessionViewModalActionDispatch(AModalSel, AModalAct: Integer;
   const ACopy, AMarkdown: string; ARootNode: Integer;
@@ -633,11 +633,12 @@ end;
 重启仍生效」，因为这是持久放行而不是本轮许可。 }
 procedure SessionViewPermReviewRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const ATitle: string; const ARows: TStringArray;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; ATop: Int64; AReadOnly: Boolean);
 var
   LN, LContentN, LShow, LRow, LTop, LI: Integer;
   LG: TModalGeom;
   LTitle: string;
+  LFoot: string;
 begin
   LN := System.Length(ARows);
   LContentN := LN;
@@ -650,7 +651,12 @@ begin
     LTitle := ' 项目请求放宽权限';
   ModalRenderBox(ABuf, LG, LTitle, ATheme);
   LRow := LG.Y + 3;
-  LTop := 0;
+  { R-B58：正文可滚。列表可能远超可见高度（实测 12 条只露出 7 条），
+    原先 LTop 恒 0，右侧有滚动条却滚不动——列了一半等于没列。 }
+  if LG.NeedScroll then
+    LTop := Integer(ModalClampOffset(LContentN, LG.ViewH, ATop))
+  else
+    LTop := 0;
   if LG.ViewH > 0 then
   begin
     LShow := LContentN;
@@ -665,8 +671,15 @@ begin
     end;
   end;
   ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
-  ModalRenderFooter(ABuf, LG,
-    ' Enter/y=接受并写入本机（重启仍生效）   Esc=不接受 ', False, ATheme);
+  { R-B58：按钮栏必须与**用途**一致。这块面板两用：接受前审阅（Enter 会
+    真的写盘）与只读查看已接受清单（Enter 不写盘）。原先一律写
+    「Enter/y=接受并写入本机」——在查看模式下是错的，会让人以为按下去
+    会新增授权。 }
+  if AReadOnly then
+    LFoot := ' ↑↓/PgUp/PgDn=滚动   Esc=关闭（只查看，不改任何东西） '
+  else
+    LFoot := ' ↑↓/PgUp/PgDn=滚动   Enter/y=接受并写入本机（重启仍生效）   Esc=不接受 ';
+  ModalRenderFooter(ABuf, LG, LFoot, False, ATheme);
 end;
 
 end.

@@ -91,6 +91,8 @@ type
     FakeAcceptRules: TStringArray;
     FakeAcceptRulesCalls: Integer;
     FakeAcceptRulesNote: string;
+    { R-B58：已接受规则（面板数据源桩）。 }
+    FakeAcceptedRules: TStringArray;
     { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0=空表零行为）。 }
     JobsTickCalls: Integer;
     JobsTickResult: Integer;
@@ -221,6 +223,7 @@ type
     function RefreshProjectRules(out AChanged: Boolean): Boolean;
     function PermissionsAcceptRules(const ARules: TStringArray;
       out ANote: string): Boolean;
+    function PermissionsAcceptedRules: TStringArray;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     function ClearPermissions: Boolean;
     function TakeFoldIds: TuiFoldIdArray;
@@ -632,6 +635,12 @@ end;
 function TFakeRuntimePort.PendingProjectRules: TStringArray;
 begin
   Result := FakePendingProjectRules;
+end;
+
+{ R-B58：已接受规则桩（可滚动面板门测用）。 }
+function TFakeRuntimePort.PermissionsAcceptedRules: TStringArray;
+begin
+  Result := FakeAcceptedRules;
 end;
 
 { R-B55：按原文接受桩——记录收到的原文清单，供门测断言「按看过的那批提交」。 }

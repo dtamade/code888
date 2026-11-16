@@ -321,6 +321,8 @@ type
     { R-B55：按规则原文接受（审阅面板路径；只接受仍在待接受清单里的）。 }
     function PermissionsAcceptRules(const ARules: TStringArray;
       out ANote: string): Boolean;
+    { R-B58：本项目的已接受规则原文（供可滚动面板；状态栏单行会截断）。 }
+    function PermissionsAcceptedRules: TStringArray;
     { E2-T1 窄口三法（port.pas §E1.2 声明面已冻结，签名逐字对齐；桥只报
       事实，裁决留 TUI 侧 EditorOpenVerdictOf / ExternalEditDecide）：
       读面入 IWorkspacePort，写面/外部编辑面入 IRunPort（§31 写只经窄口）。 }
@@ -3485,6 +3487,24 @@ end;
   2 条、期间新增 `rm -rf /`，按 Enter 落盘 3 条，把 R-B53 的审阅作废。
   这里只接受「原文仍在当前待接受清单里」的那些；已消失的（项目删了/已接受）
   跳过并如实计数，不静默当成功。 }
+{ R-B58：已接受规则原文（面板数据源）。读盘失败按空表——这是只读展示，
+不应因坏文件报错；写路径另有 palCorrupt 门（R-B57）。 }
+function TRuntimeBridge.PermissionsAcceptedRules: TStringArray;
+var
+  LProjectPath: string;
+  LAccepts: TProjectRuleAcceptArray;
+begin
+  Result := nil;
+  LProjectPath := code888.workspace.permission.ProjectConfigPath;
+  if LProjectPath = '' then
+    Exit;
+  LAccepts := nil;
+  code888.workspace.permission.accepts.ProjectAcceptsLoad(
+    code888.session.Code888Home, LAccepts);
+  Result := code888.workspace.permission.accepts.ProjectAcceptsListFor(
+    LAccepts, LProjectPath);
+end;
+
 function TRuntimeBridge.PermissionsAcceptRules(const ARules: TStringArray;
   out ANote: string): Boolean;
 var

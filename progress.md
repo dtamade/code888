@@ -16934,3 +16934,17 @@
 - 负向验证：三态把损坏也报成 `palAbsent` → `trailing garbage is corrupt` 干净红。
 - **如实登记局限**：`ClearPermissions` 失败分支**没有有牙齿的门测**——生产里「镜像失败」需精确键 > 4096 才可达，真机与门测都造不出。只保证：契约形状（Boolean 非 void）、成功路径如实返 True、调用点确实使用返回值。第一版我用假端口测，发现「把桩改成恒返 True，测试仍绿」——说明测的是桩不是生产语义，**删掉重写为真 bridge 断言**，并如实标注失败侧未验证到红。**不拿桩冒充生产验证。**
 - 真机（240×50，隔离 HOME/workspace，mock）：①坏文件 → `refusing to modify`、文件未动；②无文件 → `no accepted project rules`（不误报损坏）；③4 条（含 3 重复）→ `revoked 4`、磁盘 0 条，一致。文档：`PLAN-realuse-round49.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `45480cea`。`v0.1.0` tag 不动。
+
+## R-B58 — 长期机制第 50 轮：安全操作结果常驻 + 已接受列表可读（2026-11-16）
+
+- 来源：R-B55～R-B57 的真机抓屏里反复抓不到权限回执，三次都归因「抓屏时机」。这轮当缺陷查——**实测**：`accept all` 后连拍 10 帧（0.15s 间隔）**10 帧都有** `permissions: accepted N ...`，隔 3 秒再拍 **0 帧**。回执走 `CopyHint`（TTL 2 秒），即「授权了哪些规则」3 秒后屏幕上再也找不到。安全状态变更的结果不是复制反馈那种瞬时消息，必须能回头确认。
+- **缺陷①** 权限操作结果只有 2 秒 → 改走**常驻槽位**，与 R-B52 的待接受提示合成单源 `TuiProjectNoteCompose(ALastResult, APendingCount)`（结果优先 / 待决其次 / 都空则 `''` 零扰动），所有权限路径统一走 `SyncProjectNote`；`CopyHint` 仍照发（即时反馈），两者各司其职。
+- **缺陷②** `/permissions revoke` 裸词走状态栏，单行按列截断——实测 12 条已接受只显示 **5 条**，用户看不到第 6 条之后就无法用 `revoke <n>` 定位，积满 512 条等于没法清理 → 改开**可滚动模态面板**（`TuiAcceptedReviewRows` 给完整原文 + 操作提示）。判定下沉纯函数 `TuiPermissionsRevokeWantsPanel`（只有裸词走面板，`revoke all`/`<n>` 是动作走原路）。
+- **缺陷③（顺带查出）** 面板是两用的（接受前审阅 / 查看已接受清单），原先共用按钮栏 `Enter/y=接受并写入本机`——查看模式下这句是错的，且**按 Enter 真的会写盘**（只想看一眼却再授权一次）。加 `ReadOnly` 标记，按钮栏按用途分叉，只读时 Enter 只关闭、`y` 忽略。
+- **缺陷④（顺带查出）** `SessionViewPermReviewRender` 的 `LTop` 恒 0 而右侧画了 `█` 滚动条——实测 12 条只露 7 条、**能看不能滚**，列一半等于没列。加 `ATop` + `ModalClampOffset` 夹取；键路处理 `↑↓/PgUp/PgDn` 直接改状态（不碰 session，避免键路反向依赖聚合层）。
+- 门测：`test_loop` **150/0**（+`permission result persists`：结果常驻、CopyHint 过期后仍在、下次状态变化覆盖；+`revoke list panel`：12 条全列、判定单源三态、只查看不写盘、空表不开面板；+`read-only panel keys`：滚动累加与零夹取、只读 Enter 不发接受、只读 `y` 忽略）；`test_config` 72/0、`test_protocol` 88/0、`test_permission` 142/0、`test_agent` 151/0、`test_tui_session` 255/0、`test_tools` 395/0、`test_layout` 15/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3977**、`FULL=1 make check` RC=0。
+- 负向验证三处：①结果只写 CopyHint → `result survives after the copy hint expires` 红；②裸词判定恒 False → `bare revoke wants the panel` 红；③去掉只读保护 → `readonly enter must not go through the index path either: expected 0, actual 1` 红。
+- **第②处第一版没红**：门测直接发 `efPermissionsRevokeList` 绕过了 app 分派，改 app 判定根本不影响它——测的是 effect 而非「裸词是否走面板」。把判定下沉成纯函数后才真正锁住。与 R-B55 那次（字段重复让门测失去牙齿）同类：**门测必须覆盖真正会出错的那一层**。
+- 真机（240×50，隔离 HOME/workspace，mock）：①`accept all` 后 3 秒回执**仍在**（修复前 0 帧）；②12 条 → `/permissions revoke` 面板标题 `已接受的项目规则 12 条`、按钮栏 `↑↓/PgUp/PgDn=滚动   Esc=关闭（只查看，不改任何东西）`；③按 20 次 ↓ 滚到 `[10]/[11]/[12]`、滑块 `█` 位置随动；④只读面板按 Enter → 磁盘 12→12 **一条未变**。
+- 观察项：①常驻结果只保留最近一次（覆盖式），历史留档需环形缓冲+新 UI，当前已满足「确认刚才那下」；②`clear`（本会话 always 授权）回执仍走 `CopyHint`——那是会话内瞬态授权、有独立入口可复查，暂不常驻；③滚动只按行/页步进，无 Home/End（上限 512 条，PgUp/PgDn 足够）。
+- 纪律：「抓不到」先当缺陷查，别急着归因时机（前四轮我三次归因时机，实际是设计问题）；面板按钮栏必须与实际语义一致，两用面要显式分叉。文档：`PLAN-realuse-round50.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。

@@ -191,6 +191,10 @@ type
     FFollowAddr: string;
     FFollowPort: UInt16;
     FFollowTcp: Boolean;
+    { R-B58：项目权限区最近一次**操作结果**（accepted/revoked N 条 / 拒绝原因）。
+      常驻到下一次权限状态变化为止——走 CopyHint 只有 2 秒，实测 3 秒后
+      整屏已无该回执，用户切走再回来就再也看不到自己授权了什么。 }
+    FPermLastResult: string;
     { P2-161 W4 事件流驱动（长连接单帧非阻塞；与短连接组正交：
       短连接管列表/周期快照，本驱动管事件 + cursor 续传 + 去重）。
       生命周期归 loop（析构释放）；门测可经 SetEventStreamForTest 换装。 }
@@ -219,6 +223,7 @@ type
       的节拍」），全闲且无踢窗时不写（OnTick 的 -1 回落仍是权威）。 }
     procedure SyncTickCadence;
     { R-B54：见实现处注释。 }
+    procedure SyncProjectNote;
     procedure PumpProjectRulesRefresh;
     function EffectToPort(const E: TTuiEffect): Boolean;
     { T4.8：启动锁存终端键位表（env→caps→表， OnInit 调一次） }
@@ -1078,8 +1083,7 @@ begin
     而非 CopyHint：后者 2 秒即过期，等于没提示。放在快照泵之后设置，
     因为泵内 AdvanceCopyHint 会消耗当拍 hint。 }
   if FSnap <> nil then
-    FSession.SetProjectPendingNote(code888.tui.port.TuiProjectRulesPendingText(
-      System.Length(FSnap.PendingProjectRules)));
+    SyncProjectNote;
   if FWork <> nil then
   begin
     FSession.SetSessionHome(FWork.SessionHome);
@@ -2533,6 +2537,21 @@ end;
   之后项目新增的 allow 规则永远进不来——规则被静默剔除且提示条数还是旧的，
   用户会以为项目没配。实测：项目从 1 条改到 2 条，界面仍显示 1 条，新那条
   在整屏上从头到尾不可见。 }
+{ R-B58：把「最近操作结果」与「待接受条数」合成后写常驻槽位（单源在
+  tui.port.TuiProjectNoteCompose）。所有权限路径统一走这里，避免各写一遍。 }
+procedure TuiAppLoop.SyncProjectNote;
+var
+  LN: Integer;
+begin
+  if FSession = nil then
+    Exit;
+  LN := 0;
+  if FSnap <> nil then
+    LN := System.Length(FSnap.PendingProjectRules);
+  FSession.SetProjectPendingNote(
+    code888.tui.port.TuiProjectNoteCompose(FPermLastResult, LN));
+end;
+
 procedure TuiAppLoop.PumpProjectRulesRefresh;
 var
   LChanged: Boolean;
@@ -2548,8 +2567,7 @@ begin
     on E: Exception do
       Exit;   { fail-soft：刷新失败不该让 /permissions 整条命令炸掉 }
   end;
-  FSession.SetProjectPendingNote(code888.tui.port.TuiProjectRulesPendingText(
-    System.Length(FSnap.PendingProjectRules)));
+  SyncProjectNote;
 end;
 
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
@@ -2562,7 +2580,7 @@ var
   { R-B51：/permissions accept 索引暂存（0=列出，-1=全部）。 }
   LAcceptIdx: Integer;
   { R-B53：接受前审阅暂存（待接受清单原文 + 面板正文行 + 目标索引）。 }
-  LNeedList, LReviewRows, LReviewSingle, LAcceptRules: TStringArray;
+  LNeedList, LReviewRows, LReviewSingle, LAcceptRules, LAcceptedList: TStringArray;
   LReviewIdx: Integer;
   LGrantKeys: TStringArray;
   LRemoved: Integer;
@@ -3171,11 +3189,29 @@ begin
           FSnap.PermissionsAccept(LAcceptIdx, LNote2);
         end;
         FSession.SetCopyHint(LNote2);
-        { R-B52：常驻提示按新的待接受条数重算——接受完就该少几条，
-          不重算会让用户看着旧数字以为没生效。 }
-        FSession.SetProjectPendingNote(
-          code888.tui.port.TuiProjectRulesPendingText(
-            System.Length(FSnap.PendingProjectRules)));
+        { R-B58：结果进**常驻**槽位。原先只有 CopyHint（2 秒），实测 3 秒后
+          整屏无该回执——用户切走再回来就看不到自己授权了什么。 }
+        FPermLastResult := LNote2;
+        SyncProjectNote;
+      end;
+    { R-B58：列出已接受规则（可滚动面板）。与审阅面板共用同一套解剖，
+      但按钮栏只说明如何操作——这里不写盘、不改状态，纯查看。 }
+    efPermissionsRevokeList:
+      begin
+        if FSnap = nil then Exit;
+        { 先同步磁盘改动，列表才是当前真实状态。 }
+        PumpProjectRulesRefresh;
+        LAcceptedList := FSnap.PermissionsAcceptedRules;
+        if System.Length(LAcceptedList) = 0 then
+        begin
+          FSession.SetCopyHint('permissions: no accepted project rules');
+          Exit(True);
+        end;
+        FSession.PermReviewOpen(
+          ' 已接受的项目规则 ' + IntToStr(System.Length(LAcceptedList)) + ' 条',
+          TuiAcceptedReviewRows(LAcceptedList),
+          { 载荷留空 + 只读标记：这块面板只查看，Enter 只关闭、绝不写盘。 }
+          '', True);
       end;
     { R-B52：撤销项目层已接受规则（''=列出；'all'=全撤；n=第 n 条）。 }
     efPermissionsRevoke:
@@ -3190,10 +3226,9 @@ begin
           LAcceptIdx := 0;
         FSnap.PermissionsRevoke(LAcceptIdx, LNote2);
         FSession.SetCopyHint(LNote2);
-        { R-B52：撤销会让规则回到「待接受」，常驻提示必须同拍重算。 }
-        FSession.SetProjectPendingNote(
-          code888.tui.port.TuiProjectRulesPendingText(
-            System.Length(FSnap.PendingProjectRules)));
+        { R-B58：撤销结果同样常驻——撤销是收紧方向，用户更需要确认。 }
+        FPermLastResult := LNote2;
+        SyncProjectNote;
       end;
     efPermissionsClear:
       begin

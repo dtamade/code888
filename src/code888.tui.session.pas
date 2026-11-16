@@ -578,7 +578,7 @@ type
       回传 efPermissionsAccept）。面板打开期间键位独占；Esc 关闭 = 不授权、
       不写盘、不重装上下文。 }
     procedure PermReviewOpen(const ATitle: string; const ARows: TStringArray;
-      const APayload: string);
+      const APayload: string; AReadOnly: Boolean = False);
     procedure PermReviewClose;
     function PermReviewIsOpen: Boolean;
     { R-B55：审阅面板的接受载荷（= 用户看过的规则原文；'' = 无）。 }
@@ -2722,13 +2722,17 @@ begin
 end;
 
 procedure TuiSession.PermReviewOpen(const ATitle: string;
-  const ARows: TStringArray; const APayload: string);
+  const ARows: TStringArray; const APayload: string;
+  AReadOnly: Boolean = False);
 begin
   FState.PermReview.Open := True;
   FState.PermReview.Title := ATitle;
   FState.PermReview.Rows := ARows;
   { R-B55：载荷就是用户看到的那批规则原文；接受时按它提交，不信索引。 }
   FState.PermReview.Payload := APayload;
+  { R-B58：每次打开都从顶部开始、按用途设只读。 }
+  FState.PermReview.Top := 0;
+  FState.PermReview.ReadOnly := AReadOnly;
 end;
 
 procedure TuiSession.PermReviewClose;
@@ -2737,6 +2741,8 @@ begin
   FState.PermReview.Rows := nil;
   FState.PermReview.Payload := '';
   FState.PermReview.Title := '';
+  FState.PermReview.Top := 0;
+  FState.PermReview.ReadOnly := False;
 end;
 
 function TuiSession.PermReviewIsOpen: Boolean;
@@ -4498,7 +4504,8 @@ procedure TuiSession.RenderPermReviewPanel(ABuf: TBuffer;
   const ALayout: TSessionLayout);
 begin
   SessionViewPermReviewRender(ABuf, ALayout, FState.PermReview.Title,
-    FState.PermReview.Rows, FTheme);
+    FState.PermReview.Rows, FTheme, FState.PermReview.Top,
+    FState.PermReview.ReadOnly);
 end;
 
 procedure TuiSession.FrameOverlaysCb(ABuf: TBuffer;

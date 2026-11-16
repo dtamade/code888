@@ -2416,6 +2416,7 @@ type
     function RefreshProjectRules(out AChanged: Boolean): Boolean;
     function PermissionsAcceptRules(const ARules: TStringArray;
       out ANote: string): Boolean;
+    function PermissionsAcceptedRules: TStringArray;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     function ClearPermissions: Boolean;
     function _AddRef: LongInt; cdecl;
@@ -2875,6 +2876,11 @@ function TTestSnapPort.PermissionsAcceptRules(const ARules: TStringArray;
 begin
   ANote := 'accepted';
   Result := True;
+end;
+
+function TTestSnapPort.PermissionsAcceptedRules: TStringArray;
+begin
+  Result := nil;
 end;
 
 function TTestSnapPort.RefreshProjectRules(
@@ -5099,6 +5105,125 @@ end;
 { R-B54：项目 config 在运行期被改过时，/permissions 必须先重读再回答。
   不重读的表现（实测）：项目从 1 条 allow 改到 2 条，界面仍只显示 1 条，
   新增那条在整屏上从头到尾不可见 = 又退回「静默剔除」。 }
+{ R-B58：`/permissions revoke` 裸词必须开**可滚动面板**列出全部已接受规则。
+  状态栏单行会截断（实测 12 条只显示 5 条），用户看不到第 6 条以后就无法
+  用 `revoke <n>` 定位，等于积满后没法清理。 }
+{ R-B58：只读面板的键位语义——滚动改 Top 且不越界；Enter/y 在只读模式
+  下**绝不**产生接受 effect（这块面板只是「查看已接受清单」，按 Enter 若
+  触发接受，等于把「看一眼」变成「再授权一次」）。 }
+procedure TestReadOnlyPanelKeys;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  I: Integer;
+  LRows: TStringArray;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, SnapIf, nil, nil, nil, Th);
+  SnapIf := nil;
+  try
+    LRows := nil;
+    for I := 0 to 29 do
+    begin
+      System.SetLength(LRows, I + 1);
+      LRows[I] := 'row' + IntToStr(I);
+    end;
+    Sess.PermReviewOpen(' t', LRows, '', True);
+    CheckTrue(Sess.PermReviewIsOpen, 'readonly panel open');
+
+    { 滚动：Down 累加，Up 到顶后不得为负（越界会渲染错误行）。 }
+    for I := 1 to 5 do
+      Lp.FireEvent(KeyCodeEvent(kcDown, []));
+    CheckEqual(Int64(5), Sess.State.PermReview.Top, 'five downs scroll by five');
+    for I := 1 to 20 do
+      Lp.FireEvent(KeyCodeEvent(kcUp, []));
+    CheckEqual(Int64(0), Sess.State.PermReview.Top, 'up clamps at zero');
+
+    { 只读模式下 Enter：关闭面板，且**不**发接受。 }
+    Lp.FireEvent(KeyCodeEvent(kcEnter, []));
+    CheckFalse(Sess.PermReviewIsOpen, 'enter closes readonly panel');
+    CheckEqual(0, Fake.FakeAcceptRulesCalls,
+      'readonly enter must not accept anything');
+    CheckEqual(0, Fake.FakePermissionsAcceptCalls,
+      'readonly enter must not go through the index path either');
+
+    { y 键同理（只读时忽略）。 }
+    Sess.PermReviewOpen(' t', LRows, '', True);
+    Lp.FireEvent(KeyCharEvent(Ord('y'), []));
+    CheckTrue(Sess.PermReviewIsOpen, 'y ignored in readonly mode');
+    CheckEqual(0, Fake.FakeAcceptRulesCalls, 'y accepted nothing');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
+procedure TestRevokeListPanel;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+  LBody: string;
+  I: Integer;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, SnapIf, nil, nil, nil, Th);
+  SnapIf := nil;
+  try
+    { 12 条：状态栏只能显示前 5 条，面板必须全给。 }
+    Fake.FakeAcceptedRules := nil;
+    for I := 0 to 11 do
+    begin
+      System.SetLength(Fake.FakeAcceptedRules, I + 1);
+      Fake.FakeAcceptedRules[I] := 'allow Exec "filler' + IntToStr(I) + '"';
+    end;
+    { 判定单源：裸词走面板，动作词走原路（这条锁住 app 的分派语义）。 }
+    CheckTrue(code888.tui.port.TuiPermissionsRevokeWantsPanel('revoke'),
+      'bare revoke wants the panel');
+    CheckFalse(code888.tui.port.TuiPermissionsRevokeWantsPanel('revoke all'),
+      'revoke all is an action, not a listing');
+    CheckFalse(code888.tui.port.TuiPermissionsRevokeWantsPanel('revoke 3'),
+      'revoke <n> is an action, not a listing');
+
+    E.Kind := efPermissionsRevokeList;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'revoke list dispatches');
+    CheckTrue(Sess.PermReviewIsOpen, 'panel opens');
+    LBody := Sess.PermReviewRowsText;
+    CheckTrue(Pos('filler0"', LBody) > 0, 'first rule shown');
+    CheckTrue(Pos('filler11"', LBody) > 0, 'last rule shown (not truncated)');
+    CheckTrue(Pos('/permissions revoke <n>', LBody) > 0,
+      'body tells how to revoke one');
+    CheckTrue(Pos('/permissions revoke all', LBody) > 0,
+      'body tells how to revoke all');
+    { 只查看：不写盘。 }
+    CheckEqual(0, Fake.FakeAcceptRulesCalls, 'listing does not accept anything');
+
+    { 空表：不开面板，给回执。 }
+    Sess.PermReviewClose;
+    Fake.FakeAcceptedRules := nil;
+    CheckTrue(Lp.FireEffectForTest(E), 'empty list handled');
+    CheckFalse(Sess.PermReviewIsOpen, 'no panel when nothing accepted');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
 procedure TestProjectRulesRefreshOnPermissions;
 var
   Sess: TuiSession;
@@ -5322,6 +5447,60 @@ begin
     CheckFalse(Sess.PermReviewIsOpen, 'enter closes panel');
     CheckEqual(1, Fake.FakePermissionsAcceptCalls, 'enter accepts once');
     CheckEqual(1, Fake.FakePermissionsAcceptIndex, 'payload index carried');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
+{ R-B58：权限操作**结果**必须常驻，不能只靠 2 秒 CopyHint。
+  实测（240×50 真机）：accept all 后连拍 10 帧都有回执，3 秒后整屏为 0 帧
+  ——用户切走再回来就再也看不到自己授权了什么。安全状态变更的结果必须
+  能回头查到，直到状态再次变化。 }
+procedure TestPermissionResultPersists;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, SnapIf, nil, nil, nil, Th);
+  SnapIf := nil;
+  try
+    Fake.FakePendingProjectRules := ['allow Exec "a"', 'allow Exec "b"'];
+    Fake.FakePermissionsAcceptNote := 'permissions: accepted 2 project rule(s)';
+    Lp.FireInit;
+
+    { 接受后：结果进常驻槽位。 }
+    E.Kind := efPermissionsAccept;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'accept dispatches');
+    CheckTrue(Pos('permissions: accepted 2 project rule(s)',
+      Sess.StatusLinePreview) > 0, 'result visible right after accept');
+
+    { 常驻性：CopyHint 过期后仍在（这正是本刀的理由）。 }
+    CheckTrue(Sess.AdvanceCopyHint(60.0), 'copy hint expires');
+    CheckEqual('', Sess.CopyHint, 'copy hint cleared');
+    CheckTrue(Pos('permissions: accepted 2 project rule(s)',
+      Sess.StatusLinePreview) > 0,
+      'result survives after the copy hint expires');
+
+    { 下一次状态变化（撤销）覆盖它。 }
+    Fake.FakePermissionsRevokeNote := 'permissions: revoked 1 project rule(s)';
+    E.Kind := efPermissionsRevoke;
+    E.Payload := '1';
+    CheckTrue(Lp.FireEffectForTest(E), 'revoke dispatches');
+    CheckTrue(Pos('permissions: revoked 1 project rule(s)',
+      Sess.StatusLinePreview) > 0, 'new result replaces the old one');
+    CheckTrue(Pos('accepted 2 project rule(s)',
+      Sess.StatusLinePreview) = 0, 'stale result gone');
   finally
     Lp.Free;
     Sess.Free;
@@ -7399,8 +7578,11 @@ begin
   T.Test('permissions revoke effect (R-B52)', @TestPermissionsRevokeEffect);
   T.Test('project pending note via OnInit (R-B52)', @TestProjectPendingNoteViaOnInit);
   T.Test('project pending note recomputed (R-B52)', @TestProjectPendingNoteRecomputed);
+  T.Test('permission result persists (R-B58)', @TestPermissionResultPersists);
   T.Test('permissions review before accept (R-B53)', @TestPermissionsReviewBeforeAccept);
   T.Test('project rules refresh on permissions (R-B54)', @TestProjectRulesRefreshOnPermissions);
+  T.Test('revoke list panel (R-B58)', @TestRevokeListPanel);
+  T.Test('read-only panel keys (R-B58)', @TestReadOnlyPanelKeys);
   T.Test('permissions review key route (R-B53)', @TestPermissionsReviewKeyRoute);
   T.Test('permissions review race (R-B55)', @TestPermissionsReviewRace);
   T.Test('workflow effects via ports (T-31)', @TestLoopWorkflowEffects);
