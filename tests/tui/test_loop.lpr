@@ -62,6 +62,10 @@ var
   GSlowStarted: Boolean;
   { R-B52：快照桩的待接受清单（门测按需灌入；空 = 不提示）。 }
   TestPendingProjectRules: TStringArray;
+  { R-B54：刷新调用计数（断言 /permissions 确实先去同步磁盘）。 }
+  TestProjectRefreshCalls: Integer;
+  TestProjectRefreshChanged: Boolean;
+  TestProjectRefreshRules: TStringArray;
 
 type
   { 慢排空 completion：每文本 delta 睡 5ms（400 个 ≈ 2s 自然排空），
@@ -2409,6 +2413,7 @@ type
     function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
     { R-B52：待接受清单桩（启动提示门测用）。 }
     function PendingProjectRules: TStringArray;
+    function RefreshProjectRules(out AChanged: Boolean): Boolean;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     function _AddRef: LongInt; cdecl;
@@ -2858,6 +2863,18 @@ end;
 function TTestSnapPort.PendingProjectRules: TStringArray;
 begin
   Result := TestPendingProjectRules;
+end;
+
+{ R-B54：项目 config 改动刷新桩——预置 Changed 即把待接受清单换成新的一批，
+  与真桥「重读磁盘后换清单」同语义。 }
+function TTestSnapPort.RefreshProjectRules(
+  out AChanged: Boolean): Boolean;
+begin
+  Inc(TestProjectRefreshCalls);
+  AChanged := TestProjectRefreshChanged;
+  if AChanged then
+    TestPendingProjectRules := TestProjectRefreshRules;
+  Result := True;
 end;
 
 function TTestSnapPort.BreakpointCapped(out ACapped: Boolean): Boolean;
@@ -5069,6 +5086,60 @@ begin
   end;
 end;
 
+{ R-B54：项目 config 在运行期被改过时，/permissions 必须先重读再回答。
+  不重读的表现（实测）：项目从 1 条 allow 改到 2 条，界面仍只显示 1 条，
+  新增那条在整屏上从头到尾不可见 = 又退回「静默剔除」。 }
+procedure TestProjectRulesRefreshOnPermissions;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  SnapIf: ISnapshotPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+  E: TTuiEffect;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(ISnapshotPort, SnapIf), 'snap QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, nil, SnapIf, nil, nil, nil, Th);
+  SnapIf := nil;
+  try
+    { 启动态：1 条待接受。 }
+    Fake.FakePendingProjectRules := ['allow Exec "npm publish"'];
+    Fake.FakeProjectRefreshChanged := False;
+    Lp.FireInit;
+    CheckTrue(Pos('project wants to widen 1', Sess.StatusLinePreview) > 0,
+      'baseline one pending');
+
+    { 运行期项目 config 新增一条：桩报告「变了」，清单换成 2 条。 }
+    Fake.FakeProjectRefreshChanged := True;
+    Fake.FakeProjectRefreshRules := ['allow Exec "npm publish"',
+      'allow Exec "cargo publish"'];
+    Fake.FakeProjectRefreshCalls := 0;
+    E.Kind := efPermissionsList;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'list dispatches');
+    CheckEqual(1, Fake.FakeProjectRefreshCalls,
+      'list refreshes project rules first');
+    CheckEqual(2, System.Length(Fake.FakePendingProjectRules),
+      'new rule became visible');
+    CheckTrue(Pos('project wants to widen 2', Sess.StatusLinePreview) > 0,
+      'note reflects the new count');
+
+    { accept 也要先同步（否则按旧清单索引接受错条目）。 }
+    Fake.FakeProjectRefreshCalls := 0;
+    E.Kind := efPermissionsAccept;
+    E.Payload := '';
+    CheckTrue(Lp.FireEffectForTest(E), 'accept dispatches');
+    CheckEqual(1, Fake.FakeProjectRefreshCalls, 'accept refreshes first too');
+  finally
+    Lp.Free;
+    Sess.Free;
+    Fake := nil;
+  end;
+end;
+
 { R-B53：`/permissions accept <n>` 必须先开审阅面板、**不得写盘**；
   面板正文必须是完整规则原文（状态栏那行按列截断，不能作为授权依据）。
   这是本刀的核心：不给用户看全就授权 = 盲授权，且授权是跨会话持久的。 }
@@ -7232,6 +7303,7 @@ begin
   T.Test('project pending note via OnInit (R-B52)', @TestProjectPendingNoteViaOnInit);
   T.Test('project pending note recomputed (R-B52)', @TestProjectPendingNoteRecomputed);
   T.Test('permissions review before accept (R-B53)', @TestPermissionsReviewBeforeAccept);
+  T.Test('project rules refresh on permissions (R-B54)', @TestProjectRulesRefreshOnPermissions);
   T.Test('permissions review key route (R-B53)', @TestPermissionsReviewKeyRoute);
   T.Test('workflow effects via ports (T-31)', @TestLoopWorkflowEffects);
   T.Test('workflow bridge gates (T-31)', @TestWorkflowBridgeGates);

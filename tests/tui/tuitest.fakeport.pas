@@ -84,6 +84,10 @@ type
     FakePermissionsRevokeNote: string;
     { R-B52：启动提示输入（待接受的项目层规则文本；空 = 无提示）。 }
     FakePendingProjectRules: TStringArray;
+    { R-B54：项目 config 改动刷新桩态（默认无变化）。 }
+    FakeProjectRefreshChanged: Boolean;
+    FakeProjectRefreshRules: TStringArray;
+    FakeProjectRefreshCalls: Integer;
     { P2-6 jobs 宿主节拍泵桩（调用计数 + 预置收割数；默认 0=空表零行为）。 }
     JobsTickCalls: Integer;
     JobsTickResult: Integer;
@@ -211,6 +215,7 @@ type
     function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
     { R-B52：启动提示用的待接受清单桩（ISnapshotPort）。 }
     function PendingProjectRules: TStringArray;
+    function RefreshProjectRules(out AChanged: Boolean): Boolean;
     function MirrorPermissions(const AKeys: array of string): Boolean;
     procedure ClearPermissions;
     function TakeFoldIds: TuiFoldIdArray;
@@ -620,6 +625,17 @@ end;
 function TFakeRuntimePort.PendingProjectRules: TStringArray;
 begin
   Result := FakePendingProjectRules;
+end;
+
+{ R-B54：项目 config 改动刷新桩——默认「无变化」；预置 Changed 即换清单。 }
+function TFakeRuntimePort.RefreshProjectRules(
+  out AChanged: Boolean): Boolean;
+begin
+  Inc(FakeProjectRefreshCalls);
+  AChanged := FakeProjectRefreshChanged;
+  if AChanged then
+    FakePendingProjectRules := FakeProjectRefreshRules;
+  Result := True;
 end;
 
 function TFakeRuntimePort.WorkflowListNote: string;

@@ -16887,3 +16887,14 @@
 - 负向验证两处均干净红：①让 `efPermissionsReview` 跳过面板直接接受 → `panel opened` 红；②让 Esc 也发接受 → `esc must not accept: expected 0, actual 1` 红。
 - 真机（150×44，隔离 HOME/workspace，mock）：`accept 1` 弹出审阅面板、正文**完整**显示长规则全长 → 此时磁盘 `project-accepts.json` **不存在** → Esc 后**仍不存在** → 再次 `accept 1` + Enter → 文件出现、**0600**、只含被审阅那条（`npm ci` 未被顺带接受）。面板四边闭合、标题 1 行、两道分隔、按钮栏居中。
 - 观察项：①面板不推断「这条规则会影响哪些具体命令」（需真跑匹配器，可能过期，规则原文 + 后果说明已足够核对）；②`accept all` 规则多时正文超一屏，靠 `ModalGeom` 可见高度 + 右侧滚动条承载；③revoke 侧不加审阅（收紧方向、误操作不扩权，可重新 accept）。文档：`PLAN-realuse-round45.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `3d88d774`。`v0.1.0` tag 不动。
+
+## R-B54 — 长期机制第 46 轮：项目层规则的运行期变更同步（2026-11-16）
+
+- 来源：R-B52/R-B53 修「项目层放宽规则被静默剔除」，继续查这条链路时发现同一问题还有**第三处入口**没堵。`PendingProjectRules` 是 `EnableWithProfile` 的快照，而 `TConfig` 层实例**不重读盘**（`GetStrArrayAt` 注释明写「不触发 IO」），所以 TUI 跑起来后项目新增的 `allow` 规则永远进不来：提示条数旧、`/permissions accept` 列表旧、新规则照旧被静默剔除。
+- 先实测再动手：项目从 1 条改到 2 条，界面仍 `widen 1 rule(s)`，新增的 `cargo publish` 在整屏上从头到尾**没出现过一次**。
+- 实现：① `TRuntimeBridge.RefreshProjectRules` 用 `size + mtime(ns)` 指纹判定，变了才读盘，用 **core TOML 前端**（与启动装配同一语义，不另写一套解析）取 `permission.rules`；② `cluster.ApplyProjectRuleLines` 重算待接受清单，清单没变（比对走 `PermRuleToStr` 单源）就**不重装权限上下文**，避免打断在飞 turn；③ loop `PumpProjectRulesRefresh` 接在 `/permissions` 四分支（list/review/accept/revoke）开头，`accept` 前必须先同步否则按旧索引接受错条目；④ **fail-soft = 保留旧态**：读盘/TOML/解析失败一律不当作「规则已删除」——反过来的话一次坏写入会让清单突然清空、用户误以为项目撤了规则，而「保留旧态」最多晚一拍发现新规则。
+- **刻意不做全量 config 热重载**：`TConfig.Watch`/`CheckReload` 是一套完整机制但生产代码从未调用（只有 `test_config` 驱动）；接上意味着运行期替换主配置对象，波及 provider/MCP/workflow/沙箱全部装配面，风险远大于收益，也不是本轮要解决的问题。
+- 门测：`test_loop` **145/0**（+`project rules refresh on permissions`：list 先刷新、新规则可见、提示条数更新、accept 也先刷新）；`test_config` 72/0、`test_protocol` 88/0、`test_permission` 136/0、`test_agent` 151/0、`test_tui_session` 255/0、`test_tools` 395/0、`test_layout` 15/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3966**、`FULL=1 make check` RC=0。
+- 负向验证：去掉四处 `PumpProjectRulesRefresh` 调用 → `list refreshes project rules first: expected 1, actual 0` 干净红，指名「没有先刷新」。
+- 真机（240×50，隔离 HOME/workspace，mock）：启动 1 条 → **运行期**改项目 config 到 2 条 → `/permissions accept` 提示变 `widen 2 rule(s)`、列表正文出现 `[2] allow Exec "cargo publish"`、该串整屏抓屏出现 12 次。修复前同链路：界面仍 1 条、`cargo publish` 从未出现。
+- 观察项：① 只覆盖**项目层**权限规则，用户层/环境变量变更仍不热生效（属全量热重载范畴，刻意不做）；② 只在 `/permissions` 被调用时检查，不做后台轮询——用户改了 config 但从不碰 `/permissions` 时提示停在旧值（取舍：无后台 IO，且「要看权限时才同步」符合直觉）；③ 指纹用 `size + mtime(ns)`，同秒内等长改写理论上有漏检可能，但漏检后果只是「这次没同步、下次再看」，不会误放行。文档：`PLAN-realuse-round46.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。

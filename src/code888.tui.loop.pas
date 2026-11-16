@@ -218,6 +218,8 @@ type
       OnTick 同一仲裁单源（LoopArbitrateTick 传 -1 = 只问「当前活跃面要求
       的节拍」），全闲且无踢窗时不写（OnTick 的 -1 回落仍是权威）。 }
     procedure SyncTickCadence;
+    { R-B54：见实现处注释。 }
+    procedure PumpProjectRulesRefresh;
     function EffectToPort(const E: TTuiEffect): Boolean;
     { T4.8：启动锁存终端键位表（env→caps→表， OnInit 调一次） }
     procedure LatchKeyTable;
@@ -2524,6 +2526,32 @@ begin
     FSession.EditorSetKeyTable(LEditorTable);
 end;
 
+{ R-B54：项目 config 若被改过，重读并重算待接受清单，同时把常驻提示刷新。
+  只在用户主动碰 /permissions 时调用（不新增后台 IO）；指纹没变时零开销。
+
+  为什么必须做：R-B52 的重算走启动时的 ACfg 快照，层实例不重读盘，所以跑起来
+  之后项目新增的 allow 规则永远进不来——规则被静默剔除且提示条数还是旧的，
+  用户会以为项目没配。实测：项目从 1 条改到 2 条，界面仍显示 1 条，新那条
+  在整屏上从头到尾不可见。 }
+procedure TuiAppLoop.PumpProjectRulesRefresh;
+var
+  LChanged: Boolean;
+begin
+  if FSnap = nil then
+    Exit;
+  try
+    if not FSnap.RefreshProjectRules(LChanged) then
+      Exit;
+    if not LChanged then
+      Exit;
+  except
+    on E: Exception do
+      Exit;   { fail-soft：刷新失败不该让 /permissions 整条命令炸掉 }
+  end;
+  FSession.SetProjectPendingNote(code888.tui.port.TuiProjectRulesPendingText(
+    System.Length(FSnap.PendingProjectRules)));
+end;
+
 function TuiAppLoop.EffectToPort(const E: TTuiEffect): Boolean;
 var
   LTool2, LReason2, LNote2: string;
@@ -2999,6 +3027,8 @@ begin
       clear 载荷为索引串，'0'=全清；坏载荷给用法行不抛）。 }
     efPermissionsList:
       begin
+        if FSnap <> nil then
+          PumpProjectRulesRefresh;
         if FSnap = nil then Exit;
         { R-B41：daemon 跟随链路在场即读远端会话审批表；缺席回退本地桥
           （与 jobs/breakpoint 同路由决策）。远端硬错禁回退，错行直出。 }
@@ -3078,6 +3108,8 @@ begin
     efPermissionsReview:
       begin
         if FSnap = nil then Exit;
+        { R-B54：先把项目 config 的改动读进来，否则审阅的是旧清单。 }
+        PumpProjectRulesRefresh;
         LNeedList := FSnap.PendingProjectRules;
         if System.Length(LNeedList) = 0 then
         begin
@@ -3113,6 +3145,8 @@ begin
     efPermissionsAccept:
       begin
         if FSnap = nil then Exit;
+        { R-B54：接受前先同步磁盘改动，避免按旧清单的索引接受错条目。 }
+        PumpProjectRulesRefresh;
         if E.Payload = '' then
           LAcceptIdx := 0
         else if E.Payload = 'all' then
@@ -3131,6 +3165,7 @@ begin
     efPermissionsRevoke:
       begin
         if FSnap = nil then Exit;
+        PumpProjectRulesRefresh;
         if E.Payload = '' then
           LAcceptIdx := 0
         else if E.Payload = 'all' then

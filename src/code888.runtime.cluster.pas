@@ -248,6 +248,15 @@ type
       显示，用户会以为操作没生效）。ACfg = 装配用的 config（cluster 不 own
       config，故由调用方传；nil = 无从取规则原文，清单清空）。 }
     procedure RefreshPendingProjectRules(const ACfg: TConfig);
+    { R-B54：用**显式给出的**项目层规则原文重算待接受清单并重装上下文。
+      存在理由：R-B52 的重算走的是启动时的 ACfg 快照（层实例不重读盘），
+      所以 TUI 运行期间项目 config 新增的 allow 规则永远进不来——用户看到
+      的待接受条数是旧的，新规则被静默剔除（实测：项目从 1 条改到 2 条，
+      界面仍只显示 1 条、新那条从头到尾不可见）。
+      ARuleLines = 调用方从磁盘重读的项目层 permission.rules；ACfg 仍用于
+      其余层的合并语义（可为 nil）。返回 True = 待接受清单确实变了。 }
+    function ApplyProjectRuleLines(const ARuleLines: TStringArray;
+      const ACfg: TConfig): Boolean;
     { Stage1 窄装配单源（零拷贝引用，无堆分配） }
     procedure ConfigureAssembly(const ACfgObj: TObject;
       const AProfileOverride: string; out AEffectiveProfile: string);
@@ -1250,6 +1259,49 @@ begin
     档位重装上下文（档位从最近一次 EnableWithProfile 取，不回默认）。 }
   SetPermissionContext(BuildDefaultPermissionContext(
     ParsePermissionProfile(FLastProfileStr), ACfg, LAcepted));
+end;
+
+function TRuntimeCluster.ApplyProjectRuleLines(const ARuleLines: TStringArray;
+  const ACfg: TConfig): Boolean;
+var
+  LAccepts: code888.workspace.permission.accepts.TProjectRuleAcceptArray;
+  LAcepted, LProjRules, LEff, LPrev: TPermRuleArray;
+  LProjectPath: string;
+  LBadLine, I: Integer;
+  LSame: Boolean;
+begin
+  { R-B54：用调用方从磁盘重读的规则原文重算。ACfg 只用于其余层的合并
+    语义（项目层已被 ARuleLines 取代），可为 nil。 }
+  Result := False;
+  LProjectPath := code888.workspace.permission.ProjectConfigPath;
+  if LProjectPath = '' then
+    Exit;
+  LPrev := FPendingProjectRules;
+  LAccepts := nil;
+  LAcepted := nil;
+  if code888.workspace.permission.accepts.ProjectAcceptsLoad(
+    code888.session.Code888Home, LAccepts) then
+    LAcepted := code888.workspace.permission.accepts.ProjectAcceptsRulesFor(
+      LAccepts, LProjectPath);
+  FPendingProjectRules := nil;
+  if TryParsePermRuleLines(ARuleLines, LProjRules, LBadLine) then
+    ClassifyProjectRules(LProjRules, LAcepted, LEff, FPendingProjectRules);
+  { 待接受清单没变就完全不重装上下文——避免每次 /permissions 都白重算一遍
+    权限上下文（那会打断正在进行的 turn 的权限判定面）。
+    比较走 PermRuleToStr（规则文本的**单源**序列化），不自建第二套等价判断。 }
+  LSame := System.Length(LPrev) = System.Length(FPendingProjectRules);
+  if LSame then
+    for I := 0 to High(LPrev) do
+      if PermRuleToStr(LPrev[I]) <> PermRuleToStr(FPendingProjectRules[I]) then
+      begin
+        LSame := False;
+        Break;
+      end;
+  if LSame then
+    Exit;
+  SetPermissionContext(BuildDefaultPermissionContext(
+    ParsePermissionProfile(FLastProfileStr), ACfg, LAcepted));
+  Result := True;
 end;
 
 procedure TRuntimeCluster.EnableWithProfile(const AProfileStr: string;

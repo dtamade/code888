@@ -86,6 +86,10 @@ type
     FWork: TWorkspaceView;
     { 装配 config 不透明引用（不 owns；经 runtime 门面消费，零拷贝引用） }
     FConfig: TObject;
+    { R-B54：项目层 config 的指纹（size + mtime ns）——用来判断运行期是否
+      被改过。0/0 = 尚未登记（首次调用必读）。 }
+    FProjCfgSize: Int64;
+    FProjCfgMTime: Int64;
     { M7×D19 刀 8: 信任档位确认后的生效档位覆盖（''=不覆盖；
       constructor 传入——workspace/full-access 拒绝确认 → 降级 read-only，
       首帧 NewBound 即按确认结果装配） }
@@ -309,6 +313,10 @@ type
     function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
     { R-B52：启动提示用——待接受的项目层放宽规则文本（空 = 不提示）。 }
     function PendingProjectRules: TStringArray;
+    { R-B54：项目 config 在运行期被改过就重读并重算待接受清单。
+      AChanged=True 表示清单确实变了（调用方据此提示用户）。指纹没变则
+      零 IO、零重算。读失败 fail-soft：保留旧态，不把规则当「已删除」。 }
+    function RefreshProjectRules(out AChanged: Boolean): Boolean;
     { E2-T1 窄口三法（port.pas §E1.2 声明面已冻结，签名逐字对齐；桥只报
       事实，裁决留 TUI 侧 EditorOpenVerdictOf / ExternalEditDecide）：
       读面入 IWorkspacePort，写面/外部编辑面入 IRunPort（§31 写只经窄口）。 }
@@ -3454,6 +3462,68 @@ begin
     System.SetLength(Result, I + 1);
     Result[I] := code888.workspace.permission.ProjectRuleAcceptText(R[I]);
   end;
+end;
+
+{ R-B54：项目 config 在运行期被改过就重读并重算待接受清单。
+  修的是这条路：R-B52 的重算走启动时的 ACfg 快照（层实例不重读盘），所以
+  TUI 跑起来之后项目新增的 allow 规则永远进不来——实测项目从 1 条改到 2 条，
+  界面仍只显示 1 条、新那条从头到尾不可见（等于又回到「静默剔除」）。
+
+  为什么不做全量 config 热重载：那要换掉主运行时的配置对象，波及 provider /
+  MCP / workflow 等全部装配面，风险远大于收益。这里只解决项目层**权限规则**
+  这一件事，且只在用户主动执行 /permissions 时按需检查，不新增后台 IO。
+
+  fail-soft 方向明确：读盘/解析失败一律**保留旧态**，不把规则当「已删除」——
+  否则一次坏写入就会让待接受清单突然清空，用户会误以为项目撤了规则。 }
+function TRuntimeBridge.RefreshProjectRules(out AChanged: Boolean): Boolean;
+var
+  LPath: string;
+  LSize, LMTime: Int64;
+  LText, LErrText: string;
+  LRules: TStringArray;
+  LCfg: code888.config.CoreTConfig;
+  LBadLine: Integer;
+begin
+  AChanged := False;
+  Result := False;
+  if FRuntime = nil then
+    Exit;
+  LPath := code888.workspace.permission.ProjectConfigPath;
+  if LPath = '' then
+    Exit;
+  { 指纹没变 = 零 IO 零重算（稳态下 /permissions 不产生额外读盘）。 }
+  if not StatFile(LPath, LSize, LMTime) then
+    Exit;
+  if (LSize = FProjCfgSize) and (LMTime = FProjCfgMTime) and
+    (FProjCfgMTime <> 0) then
+  begin
+    Result := True;   { 「已确认无需变更」不是失败 }
+    Exit;
+  end;
+  { 只读项目层这一层的 permission.rules：用单层 TConfig 解析，避免把用户层
+    也重读一遍（用户层变更不在本刀范围）。 }
+  LRules := nil;
+  try
+    LText := nextpas.core.fs.ReadFileText(LPath);
+    { 用 core 的 TOML 前端解析（与启动装配同一份语义，不另写一套）。
+      坏 TOML → 保留旧态，不把规则当「已删除」。 }
+    LCfg := code888.config.CoreTConfig.Create;
+    try
+      if not LCfg.TryLoadFromToml(LText, LErrText) then
+        Exit;
+      LRules := LCfg.GetStringArray('permission.rules');
+    finally
+      LCfg.Free;
+    end;
+    LBadLine := 0;
+  except
+    on E: Exception do
+      Exit;   { fail-soft：保留旧态 }
+  end;
+  FProjCfgSize := LSize;
+  FProjCfgMTime := LMTime;
+  AChanged := FRuntime.Assembly.ApplyProjectRuleLines(LRules, FConfig);
+  Result := True;
 end;
 
 { R-B51：项目层放宽规则的接受（AIndex=0 列出 / -1 全接受 / n 第 n 条）。

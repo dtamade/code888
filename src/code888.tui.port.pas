@@ -263,6 +263,9 @@ type
       n 撤销第 n 条。撤销后规则立即失效（重装权限上下文）。 }
     function PermissionsRevoke(AIndex: Integer; out ANote: string): Boolean;
     function PendingProjectRules: TStringArray;
+    { R-B54：项目 config 在运行期被改过就重读并重算待接受清单（指纹没变
+      则零 IO）。AChanged=True = 清单确实变了，调用方据此提示。 }
+    function RefreshProjectRules(out AChanged: Boolean): Boolean;
   end;
 
   { T-24：MCP 只读状态窄口（与 ILoadPort 同形；数据源 = 本进程装配的

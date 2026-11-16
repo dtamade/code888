@@ -233,6 +233,11 @@ type
     function PendingProjectRules: TPermRuleArray;
     { R-B52：接受/撤销后重算待接受清单（ACfg 为装配 config；nil 即清空）。 }
     procedure RefreshPendingProjectRules(const ACfgObj: TObject);
+    { R-B54：用**调用方从磁盘重读的**项目层规则原文重算待接受清单并重装
+      权限上下文。返回 True = 待接受清单确实变了。读盘留在调用方（bridge
+      有 fs/phot 面），端口只透传语义。ACfgObj 可 nil（仅其余层合并用）。 }
+    function ApplyProjectRuleLines(const ARuleLines: TStringArray;
+      const ACfgObj: TObject): Boolean;
     { R-B43：单键 always 沉淀（原子；与 turn 的 ApprovalPutAlways 同锁）。 }
     function PutApprovalAlways(const AKey: string;
       AApproved: Boolean): Boolean;
@@ -794,6 +799,13 @@ procedure TRuntimeAssemblyPort.RefreshPendingProjectRules(
   const ACfgObj: TObject);
 begin
   FCluster.RefreshPendingProjectRules(code888.config.TConfig(ACfgObj));
+end;
+
+function TRuntimeAssemblyPort.ApplyProjectRuleLines(
+  const ARuleLines: TStringArray; const ACfgObj: TObject): Boolean;
+begin
+  Result := FCluster.ApplyProjectRuleLines(ARuleLines,
+    code888.config.TConfig(ACfgObj));
 end;
 
 function TRuntimeAssemblyPort.ApprovalAlwaysKeys: TApprovalKeyArray;
