@@ -16908,4 +16908,4 @@
 - 记下的教训：**负向验证没红本身就是缺陷信号**——要么测错了，要么设计有冗余让错误路径仍能通过。
 - 门测：`test_loop` **146/0**（+`permissions review race`：面板记下审阅原文、期间新增危险规则、Enter 只提交看过的 2 条、`rm -rf /` 仍留在待接受态）；`test_config` 72/0、`test_protocol` 88/0、`test_permission` 136/0、`test_agent` 151/0、`test_tui_session` 255/0、`test_tools` 395/0、`test_layout` 15/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3967**、`FULL=1 make check` RC=0。
 - 真机（240×50，隔离 HOME/workspace，mock）：面板显示 2 条 → 期间新增 `rm -rf /` → Enter 后落盘**仅 2 条**（修复前同样序列落 3 条）。
-- 观察项：①审阅后按 Enter 前项目**删除**了某条 → 该条因「已不在待接受清单」被跳过并计数，回执写明 skipped；②`accept all` 语义收紧为「接受我审阅时看到的那批全部」，不再是「接受当前所有待接受项」——为消除竞态刻意如此。文档：`PLAN-realuse-round47.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。
+- 观察项：①审阅后按 Enter 前项目**删除**了某条 → 该条因「已不在待接受清单」被跳过并计数，回执写明 skipped；②`accept all` 语义收紧为「接受我审阅时看到的那批全部」，不再是「接受当前所有待接受项」——为消除竞态刻意如此。文档：`PLAN-realuse-round47.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `17b31d5d`。`v0.1.0` tag 不动。
