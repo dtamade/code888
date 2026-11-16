@@ -3279,6 +3279,7 @@ code888.workspace.permission	nextpas.core.text.compare	baseline	-
 code888.workspace.permission	nextpas.core.text.conv	baseline	-
 code888.workspace.permission.accepts	code888.workspace.permission	baseline	-
 code888.workspace.permission.accepts	nextpas.core.base	baseline	-
+code888.workspace.permission.accepts	nextpas.core.bytes.ops	baseline	-
 code888.workspace.permission.accepts	nextpas.core.exception	baseline	-
 code888.workspace.permission.accepts	nextpas.core.fs	baseline	-
 code888.workspace.permission.accepts	nextpas.core.fs.base	baseline	-

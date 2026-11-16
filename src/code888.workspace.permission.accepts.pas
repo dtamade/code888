@@ -57,6 +57,16 @@ function ProjectAcceptsRemove(var AItems: TProjectRuleAcceptArray;
 { R-B52：列出某项目已接受的规则原文（序即记录序；供 UI 展示与撤销索引）。 }
 function ProjectAcceptsListFor(const AItems: TProjectRuleAcceptArray;
   const AProject: string): TStringArray;
+{ R-B56：批量添加（单源）。返回实际**新增**条数；AFailed 返回没加进去的
+  条数（上限已满 / 项目或规则为空）。
+  为什么需要它：`ProjectAcceptsAdd` 在 512 条上限处静默返回 False，而
+  bridge 三处调用原先都不看返回值、照单全收地计数——满了之后回执仍说
+  「accepted N 条」，落盘却少几条，用户以为授权成功实际没生效。
+  把「添加 + 计数」收进一个函数，调用方不再各写一遍循环和计数（那正是
+  出错的形状）。 }
+function ProjectAcceptsAddMany(var AItems: TProjectRuleAcceptArray;
+  const AProject: string; const ARules: TStringArray;
+  out AFailed: Integer): Integer;
 { 把该项目已接受的规则转成 TPermRule 清单——供
   BuildDefaultPermissionContext 的 AAcceptedProjectAllows 使用。
   无法解析的规则行跳过（fail-soft：坏记录不该阻塞启动）。 }
@@ -75,6 +85,7 @@ function ProjectAcceptsSave(const AHome: string;
 implementation
 
 uses
+  nextpas.core.bytes.ops,
   nextpas.core.exception,
   nextpas.core.fs,
   nextpas.core.fs.base,
@@ -231,7 +242,12 @@ begin
     「空表 no-op」在撤销全部时是错的：回执说撤了，磁盘却留着旧授权，
     重启后规则又生效——这是用户能直接撞上的安全缺陷。 }
   try
-    WriteAtomic(P, TBytes(ProjectAcceptsRender(AItems)), $180);
+    { R-B56：用 StringToBytes，不用 TBytes(...) 强制转换——后者会把 FPC
+      字符串末尾的 #0 一起写进文件（实测：257 字节的文件，JSON 内容 256，
+      末位多一个 NUL）。本仓解析器容忍尾随 NUL，但这不是合法 JSON 文件：
+      jq / 编辑器 / 任何别的实现读它都会报 "Extra data"。生产其他写盘点
+      （session.core / checkpoint）用的也是 StringToBytes，这里对齐。 }
+    WriteAtomic(P, StringToBytes(ProjectAcceptsRender(AItems)), $180);
     Result := True;
   except
     on E: Exception do
@@ -264,6 +280,23 @@ begin
   AItems[System.Length(AItems) - 1].Project := AProject;
   AItems[System.Length(AItems) - 1].Rule := ARule;
   Result := True;
+end;
+
+function ProjectAcceptsAddMany(var AItems: TProjectRuleAcceptArray;
+  const AProject: string; const ARules: TStringArray;
+  out AFailed: Integer): Integer;
+var
+  I: Integer;
+begin
+  { 逐条走 ProjectAcceptsAdd（单源判据：重复/空/越限都在那里定义），
+    这里只负责**如实计数**——调用方据 AFailed 决定回执措辞。 }
+  Result := 0;
+  AFailed := 0;
+  for I := 0 to High(ARules) do
+    if ProjectAcceptsAdd(AItems, AProject, ARules[I]) then
+      Inc(Result)
+    else
+      Inc(AFailed);
 end;
 
 function ProjectAcceptsRemove(var AItems: TProjectRuleAcceptArray;

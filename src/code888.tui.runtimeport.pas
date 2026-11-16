@@ -3491,11 +3491,12 @@ var
   LProjectPath, LHome: string;
   LAccepts, LNext: TProjectRuleAcceptArray;
   LNeed, LAccepted: TPermRuleArray;
-  I, K, LHit, LMiss: Integer;
+  I, K, LHit, LMiss, LCapped: Integer;
   LText: string;
 begin
   Result := False;
   ANote := '';
+  LCapped := 0;
   LProjectPath := code888.workspace.permission.ProjectConfigPath;
   if LProjectPath = '' then
   begin
@@ -3531,10 +3532,24 @@ begin
       Inc(LMiss);
       Continue;
     end;
-    code888.workspace.permission.accepts.ProjectAcceptsAdd(LNext,
-      LProjectPath, ARules[I]);
-    System.SetLength(LAccepted, System.Length(LAccepted) + 1);
-    LAccepted[System.Length(LAccepted) - 1] := LNeed[LHit];
+    { R-B56：必须看 Add 的返回值。上限已满时它返回 False，原先无条件计入
+      「已接受」会让回执虚高、落盘却少几条（用户以为授权成功实际没生效）。 }
+    if code888.workspace.permission.accepts.ProjectAcceptsAdd(LNext,
+      LProjectPath, ARules[I]) then
+    begin
+      System.SetLength(LAccepted, System.Length(LAccepted) + 1);
+      LAccepted[System.Length(LAccepted) - 1] := LNeed[LHit];
+    end
+    else
+    begin
+      { 两种 False：重复（已接受过，不算失败）与越限（真的没写）。
+        用 Has 区分——重复不该报成错误，越限必须报。 }
+      if code888.workspace.permission.accepts.ProjectAcceptsHas(LNext,
+        LProjectPath, ARules[I]) then
+        Inc(LMiss)
+      else
+        Inc(LCapped);
+    end;
   end;
   if System.Length(LAccepted) = 0 then
   begin
@@ -3555,6 +3570,9 @@ begin
     ' project rule(s)';
   if LMiss > 0 then
     LText := LText + ' (' + IntToStr(LMiss) + ' no longer pending, skipped)';
+  if LCapped > 0 then
+    LText := LText + ' (' + IntToStr(LCapped) +
+      ' rejected: accept list is full)';
   ANote := LText;
   { 规则生效：重算待接受清单并重装上下文（与索引路径同源）。 }
   FRuntime.Assembly.RefreshPendingProjectRules(FConfig);
@@ -3620,7 +3638,8 @@ var
   LProjectPath, LHome: string;
   LAccepts, LNext: TProjectRuleAcceptArray;
   LProjRules, LEff, LNeed: TPermRuleArray;
-  LBadLine, I: Integer;
+  LWant: TStringArray;
+  LBadLine, I, LAddedN, LFailedN: Integer;
   LOk: Boolean;
 begin
   Result := False;
@@ -3656,18 +3675,28 @@ begin
   LNext := Copy(LAccepts, 0, System.Length(LAccepts));
   if AIndex = -1 then
   begin
+    { R-B56：按**实际新增**条数回执。原先无脑报 Length(LNeed)，上限已满时
+      回执照说全部接受、落盘却一条没加。 }
+    LWant := nil;
     for I := 0 to High(LNeed) do
-      code888.workspace.permission.accepts.ProjectAcceptsAdd(LNext,
-        LProjectPath,
-        code888.workspace.permission.ProjectRuleAcceptText(LNeed[I]));
+    begin
+      System.SetLength(LWant, System.Length(LWant) + 1);
+      LWant[System.Length(LWant) - 1] :=
+        code888.workspace.permission.ProjectRuleAcceptText(LNeed[I]);
+    end;
+    LAddedN := code888.workspace.permission.accepts.ProjectAcceptsAddMany(
+      LNext, LProjectPath, LWant, LFailedN);
     if not code888.workspace.permission.accepts.ProjectAcceptsSave(LHome,
       LNext) then
     begin
       ANote := 'permissions: accept save failed';
       Exit;
     end;
-    ANote := 'permissions: accepted ' + IntToStr(System.Length(LNeed)) +
+    ANote := 'permissions: accepted ' + IntToStr(LAddedN) +
       ' project rule(s)';
+    if LFailedN > 0 then
+      ANote := ANote + ' (' + IntToStr(LFailedN) +
+        ' rejected: accept list is full)';
     { R-B52：接受后重算待接受（否则常驻提示仍报旧条数）。 }
     FRuntime.Assembly.RefreshPendingProjectRules(FConfig);
     Result := True;
@@ -3678,8 +3707,23 @@ begin
     ANote := 'permissions: no pending rule #' + IntToStr(AIndex);
     Exit;
   end;
-  code888.workspace.permission.accepts.ProjectAcceptsAdd(LNext, LProjectPath,
-    code888.workspace.permission.ProjectRuleAcceptText(LNeed[AIndex - 1]));
+  { R-B56：单条也要看返回值——上限已满时原先照样报「accepted X」。 }
+  if not code888.workspace.permission.accepts.ProjectAcceptsAdd(LNext,
+    LProjectPath,
+    code888.workspace.permission.ProjectRuleAcceptText(LNeed[AIndex - 1]))
+  then
+  begin
+    { 重复（已接受过）= 无变化，不是错误；越限才是真的没写。 }
+    if code888.workspace.permission.accepts.ProjectAcceptsHas(LNext,
+      LProjectPath,
+      code888.workspace.permission.ProjectRuleAcceptText(LNeed[AIndex - 1]))
+    then
+      ANote := 'permissions: already accepted'
+    else
+      ANote := 'permissions: accept list is full';
+    Result := True;
+    Exit;
+  end;
   if not code888.workspace.permission.accepts.ProjectAcceptsSave(LHome, LNext)
   then
   begin

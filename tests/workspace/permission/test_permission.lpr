@@ -2718,6 +2718,165 @@ begin
     'cap rejects further adds');
 end;
 
+{ R-B56：Add 在上限处静默失败，调用方若不看返回值就会谎报「已接受」。
+  这里锁的是**协议层语义**：Add 返回 False 即「没有新增」，调用方必须
+  据此计数；否则回执照说 N 条、落盘却少几条（用户以为授权成功，实际没生效）。 }
+{ R-B56：批量添加必须**如实计数**——调用方据此写回执，虚高就是谎报成功。 }
+procedure TestRB56AddManyCounts;
+var
+  Items: TProjectRuleAcceptArray;
+  I: Integer;
+  LAdded, LFailed: Integer;
+  LBatch: TStringArray;
+begin
+  Items := nil;
+  LBatch := ['allow Exec "a"', 'allow Exec "b"', ''];
+  LAdded := ProjectAcceptsAddMany(Items, '/p', LBatch, LFailed);
+  { 空串那条加不进去（Add 的既有判据），必须计入 failed 而不是 added。 }
+  CheckEqual(2, LAdded, 'two added');
+  CheckEqual(1, LFailed, 'empty rule counted as failed');
+  CheckEqual(2, System.Length(Items), 'list grew by two');
+
+  { 重复提交：全是「没新增」，added=0、failed=2。 }
+  LBatch := ['allow Exec "a"', 'allow Exec "b"'];
+  LAdded := ProjectAcceptsAddMany(Items, '/p', LBatch, LFailed);
+  CheckEqual(0, LAdded, 'duplicates add nothing');
+  CheckEqual(2, LFailed, 'duplicates count as not-added');
+
+  { 满表后批量提交：added 与 failed 必须如实分开。 }
+  Items := nil;
+  LAdded := 0;
+  for I := 0 to kProjectAcceptMaxCount - 1 do
+    if ProjectAcceptsAdd(Items, '/p', 'allow Exec "f' + IntToStr(I) + '"') then
+      Inc(LAdded);
+  CheckEqual(kProjectAcceptMaxCount, LAdded, 'filled to cap');
+  LBatch := ['allow Exec "new1"', 'allow Exec "new2"'];
+  LAdded := ProjectAcceptsAddMany(Items, '/p', LBatch, LFailed);
+  CheckEqual(0, LAdded, 'nothing added at cap');
+  CheckEqual(2, LFailed, 'both reported as failed at cap');
+  CheckEqual(kProjectAcceptMaxCount, System.Length(Items),
+    'cap still respected');
+end;
+
+{ R-B56：满表时的端到端——回执依据（AddMany 的 added/failed）必须与
+  落盘后读回的真实条数一致。若不一致，用户会看到「accepted N 条」而磁盘
+  没变，等于谎报授权成功。 }
+{ R-B56：落盘文件必须是**合法 JSON 字节流**，末尾不能带 NUL。
+  根因：`TBytes(S)` 强制转换会把 FPC 字符串末尾的 #0 一并写出（实测 257
+  字节文件、JSON 内容 256）。本仓解析器容忍尾随 NUL，所以自测一直绿，但
+  jq / 编辑器 / 任何别的实现读它都会报 "Extra data"——一个我们自己看不见、
+  用户一定会撞上的损坏文件。 }
+procedure TestRB56FileBytesAreClean;
+var
+  Home, P: string;
+  Items: TProjectRuleAcceptArray;
+  LBytes: TBytes;
+  LText: string;
+  I, LNul: Integer;
+begin
+  Home := PathJoinN([GetTempDir, 'code888-rb56b-' +
+    IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  try
+    Items := nil;
+    ProjectAcceptsAdd(Items, '/p', 'allow Exec "a"');
+    CheckTrue(ProjectAcceptsSave(Home, Items), 'save ok');
+    P := ProjectAcceptsPath(Home);
+    CheckTrue(Exists(P), 'file created');
+
+    LText := ReadFileText(P);
+    LNul := 0;
+    for I := 1 to System.Length(LText) do
+      if LText[I] = #0 then
+        Inc(LNul);
+    CheckEqual(0, LNul, 'no NUL byte in the written file');
+
+    { 末字节必须是 JSON 的收尾花括号（#125），不是 #0；首字节同理（#123）。 }
+    CheckTrue(System.Length(LText) > 0, 'file not empty');
+    CheckEqual(#125, LText[System.Length(LText)],
+      'file ends with closing brace');
+    CheckEqual(#123, LText[1], 'file starts with opening brace');
+
+    { 用纯字节读回复核：大小应等于文本长度（无隐藏尾字节）。 }
+    LBytes := nextpas.core.fs.ReadFile(P);
+    CheckEqual(System.Length(LText), System.Length(LBytes),
+      'byte length equals text length');
+  finally
+    try RemoveAll(Home); except end;
+  end;
+end;
+
+procedure TestRB56FullTableNeverLies;
+var
+  Home, P: string;
+  Items, Back: TProjectRuleAcceptArray;
+  LBatch: TStringArray;
+  I, LAdded, LFailed, LBefore: Integer;
+begin
+  Home := PathJoinN([GetTempDir, 'code888-rb56-' +
+    IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(Home, PermDirDefault);
+  try
+    { 造满表并落盘。 }
+    Items := nil;
+    for I := 0 to kProjectAcceptMaxCount - 1 do
+      ProjectAcceptsAdd(Items, '/p', 'allow Exec "f' + IntToStr(I) + '"');
+    CheckTrue(ProjectAcceptsSave(Home, Items), 'seed saved');
+    CheckTrue(ProjectAcceptsLoad(Home, Back), 'seed loads');
+    CheckEqual(kProjectAcceptMaxCount, System.Length(Back), 'seed is full');
+    LBefore := System.Length(Back);
+
+    { 满表再接受一批：added 必须为 0、failed 为全部。 }
+    LBatch := ['allow Exec "npm publish"', 'allow Exec "cargo publish"'];
+    LAdded := ProjectAcceptsAddMany(Back, '/p', LBatch, LFailed);
+    CheckEqual(0, LAdded, 'nothing accepted at full table');
+    CheckEqual(2, LFailed, 'both reported failed');
+    CheckTrue(ProjectAcceptsSave(Home, Back), 'save ok');
+    CheckTrue(ProjectAcceptsLoad(Home, Back), 'reload ok');
+    { 回执说新增 0 条 → 磁盘也必须仍是满表原样，不能多也不能少。 }
+    CheckEqual(LBefore, System.Length(Back),
+      'on-disk count matches what the receipt claims');
+    P := ProjectAcceptsPath(Home);
+    CheckTrue(Exists(P), 'file still there');
+  finally
+    try RemoveAll(Home); except end;
+  end;
+end;
+
+procedure TestRB56AddFailureIsObservable;
+var
+  Items: TProjectRuleAcceptArray;
+  I: Integer;
+  LAdded, LAttempted: Integer;
+begin
+  Items := nil;
+  LAdded := 0;
+  for I := 0 to kProjectAcceptMaxCount - 1 do
+    if ProjectAcceptsAdd(Items, '/p', 'allow Exec "r' + IntToStr(I) + '"') then
+      Inc(LAdded);
+  CheckEqual(kProjectAcceptMaxCount, LAdded, 'filled to the cap');
+  CheckEqual(kProjectAcceptMaxCount, System.Length(Items), 'at cap');
+
+  { 越限提交：Add 必须返回 False，而不是悄悄返回 True 又不写。 }
+  LAttempted := 0;
+  for I := 0 to 4 do
+  begin
+    Inc(LAttempted);
+    CheckFalse(ProjectAcceptsAdd(Items, '/p', 'allow Exec "over' +
+      IntToStr(I) + '"'), 'add beyond cap reports failure');
+  end;
+  CheckEqual(kProjectAcceptMaxCount, System.Length(Items),
+    'nothing beyond the cap was stored');
+  CheckEqual(5, LAttempted, 'all five attempts were made');
+
+  { 重复项也是「没新增」，同样必须返回 False——否则调用方会把它算成新授权，
+    回执条数虚高。 }
+  CheckFalse(ProjectAcceptsAdd(Items, '/p', 'allow Exec "r0"'),
+    'duplicate add reports no change');
+  CheckEqual(kProjectAcceptMaxCount, System.Length(Items),
+    'duplicate did not grow the list');
+end;
+
 { R-B52：撤销与列举（接受清单的精确匹配语义）。 }
 procedure TestRB52AcceptsRemoveList;
 var
@@ -3125,6 +3284,10 @@ begin
   T.Test('RB50 project rules end to end', @TestRB50ProjectRulesEndToEnd);
   T.Test('RB51 accepts codec', @TestRB51AcceptsCodec);
   T.Test('RB52 accepts remove and list', @TestRB52AcceptsRemoveList);
+  T.Test('RB56 add failure observable', @TestRB56AddFailureIsObservable);
+  T.Test('RB56 add many counts', @TestRB56AddManyCounts);
+  T.Test('RB56 full table never lies', @TestRB56FullTableNeverLies);
+  T.Test('RB56 file bytes are clean', @TestRB56FileBytesAreClean);
   T.Test('RB51 accepts io', @TestRB51AcceptsIO);
   if not T.Run then
     Halt(1);

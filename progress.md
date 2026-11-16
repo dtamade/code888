@@ -16909,3 +16909,15 @@
 - 门测：`test_loop` **146/0**（+`permissions review race`：面板记下审阅原文、期间新增危险规则、Enter 只提交看过的 2 条、`rm -rf /` 仍留在待接受态）；`test_config` 72/0、`test_protocol` 88/0、`test_permission` 136/0、`test_agent` 151/0、`test_tui_session` 255/0、`test_tools` 395/0、`test_layout` 15/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3967**、`FULL=1 make check` RC=0。
 - 真机（240×50，隔离 HOME/workspace，mock）：面板显示 2 条 → 期间新增 `rm -rf /` → Enter 后落盘**仅 2 条**（修复前同样序列落 3 条）。
 - 观察项：①审阅后按 Enter 前项目**删除**了某条 → 该条因「已不在待接受清单」被跳过并计数，回执写明 skipped；②`accept all` 语义收紧为「接受我审阅时看到的那批全部」，不再是「接受当前所有待接受项」——为消除竞态刻意如此。文档：`PLAN-realuse-round47.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `17b31d5d`。`v0.1.0` tag 不动。
+
+## R-B56 — 长期机制第 48 轮：回执不得虚报 + 落盘文件必须是合法 JSON（2026-11-16）
+
+- 来源：R-B55 之后检查「保存失败/不生效时会不会仍说成功」，顺着 `accepted N 条` 怎么算出来的，查出**两个独立缺陷**，都是「自己看不见、用户一定会撞」的类型。
+- 缺陷①：`ProjectAcceptsAdd` 在 512 上限处**静默返回 False**，bridge 三处调用点**全丢返回值**却照单计数（`ProjectAcceptsAdd(...)` 后直接 `Inc(已接受)`）；`accept all` 更是直接报 `Length(LNeed)`。表满后回执照说 accepted N、磁盘一条没加，用户以为授权成功、规则从未生效，且无任何提示。
+- 缺陷②：`TBytes(ProjectAcceptsRender(...))` 会把 FPC 字符串末尾 `#0` 一并写出（实测 257 字节文件 / JSON 内容 256，末位 `00`）。本仓 `ProjectAcceptsParse` 走 core 解析器、**容忍尾随 NUL 故自测恒绿**；但 jq / 编辑器 / 任何别的实现都报 `Extra data: line 1 column 257`，而 R-B51 的契约还写着「删条目即可重问」暗示可手改。
+- 修复：①新增 `ProjectAcceptsAddMany`（逐条走 `ProjectAcceptsAdd`，重复/空/越限判据仍单源；只负责**如实计数**），bridge 三处改用它并按实际新增写回执；三种非成功分别措辞——`no longer pending, skipped`（项目已删）/ `rejected: accept list is full`（真没写）/ `already accepted`（重复，非错误）。②`Save` 改 `StringToBytes`（与 `session.core`/`session.checkpoint` 等写盘点对齐），+`uses nextpas.core.bytes.ops`。
+- 不变式写进契约：**回执说的 == 磁盘上的。**
+- 门测：`test_permission` **140/0**（+4 条 RB56：`Add` 失败可观测、批量计数如实、满表回执与落盘条数一致、写盘无 NUL 且首尾为花括号）；`test_config` 72/0、`test_protocol` 88/0、`test_agent` 151/0、`test_tui_session` 255/0、`test_tools` 395/0、`test_layout` 15/0、`test_loop` 146/0；`check-modules`/`check-duplication`/`docs-check` PASS、GEN **3971**、`FULL=1 make check` RC=0。
+- 负向验证两处均干净红：①`AddMany` 改成不看返回值全计入 added → `two added: expected 2, actual 3`；②`Save` 退回 `TBytes(...)` → `no NUL byte in the written file: expected 0, actual 1`。
+- 真机（240×50，隔离 HOME/workspace，mock）：正常路径回执 `permissions: accepted 2 project rule(s)`、磁盘 2 条与回执一致；`xxd` 末尾 `...}]}`（修复前带 `00`）；`python3 -c "json.load(...)"` 直接成功 `entries = 2`（修复前同文件报 `Extra data: line 1 column 257`）。
+- 观察项（如实登记）：①**满表时的回执在真机屏幕上没抓到**——`CopyHint` 只有 2 秒且会被后续状态写覆盖；该路径由门测 `RB56 full table never lies`（回执计数与落盘一致性）覆盖，真机只确认「磁盘确实一条没加（512→512）」，**不写成已真机验证回执**。②512 条上限仍是硬限，当前只有逐条/全部 revoke 可清理；积满后只能先撤销——既有设计未改，但回执现在会明说 `accept list is full` 而不是假装成功。③`Save` 写空表留 `{"version":1,"accept":[]}`（R-B52 决定），空文件与空表语义等价、`Parse` 均返空表。文档：`PLAN-realuse-round48.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。`v0.1.0` tag 不动。
