@@ -2640,6 +2640,7 @@ code888.tui.session.export	code888.version	baseline	-
 code888.tui.session.export	nextpas.core.base	baseline	-
 code888.tui.session.export	nextpas.core.text.builder	baseline	-
 code888.tui.session.export	nextpas.core.text.conv	baseline	-
+code888.tui.session.export	nextpas.core.text.width	baseline	-
 code888.tui.session.filepane	code888.tui.app	baseline	-
 code888.tui.session.filepane	code888.tui.filepane	baseline	-
 code888.tui.session.filepane	code888.tui.layout	baseline	-

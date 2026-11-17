@@ -55,6 +55,7 @@ uses
   code888.tui.session.derive,
   code888.runtime.breakpoint,
   code888.tui.session.state,
+  code888.tui.session.export,
   code888.tui.session.nodemodal,
   code888.tui.settings,
   code888.tui.slash,
@@ -4724,6 +4725,126 @@ begin
   CheckTrue(Pos('bash', AllAsString(B)) > 0, 'modal tool node');
   Sess.Free;
   B.Free;
+end;
+
+{ R-B64：失败根打开模态必须能看到**完整**错误原因。
+  对照结论（四家）：
+  - codex：内容进同一 transcript viewport（滚动/选择/搜索共用）——拒绝：
+    code888 失败轮本来就没有块，原因不在块流里，无从进 viewport。
+  - opencode：Web DOM 自然滚动——形态不同，不适用。
+  - grok-build：BlockViewerPane 按块类型给专门查看器、for_plain_text 兜底
+    ——**采纳模式**：失败根也需要一个能装下完整原因的容器。
+  - deepseek-harness：详情是携带运行时状态、可查询的维度；终态错误必须
+    常驻可回放（turn-error-survives-same-turn-retry-history）——**采纳判据**。
+  缺陷实证（探针直读 SessionExportDialogRowTexts）：失败根模态只有 1 行
+  `❯ 测试失败面`，原因完全不在其中；10 个动作没有一个能看原因。块头被
+  TuiEllipsize 截到 60 列后（R-B62 已如实登记为未决），完整原因在全产品
+  内**没有任何一处**可读——这正是本刀要补的洞。
+  判据：失败根模态的行文案必须包含完整原因原文（不被 60 列截断），
+  且成功根不得凭空多出错误行。 }
+procedure TestFailedRootModalShowsFullReason;
+const
+  kFullErr = '[turn_core] HTTP 0: http transport error: tcp connect failed ' +
+    '(111) after 3 attempts to https://api.example.com/v1/chat/completions';
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  S: TSessionSnapshot;
+  LAll: string;
+begin
+  S := MakeSnapTree;
+  S.State := 'Failed';
+  S.ErrorText := kFullErr;
+  S.ErrorAtMsgId := 'u1';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
+  CheckEqual('u1', Sess.State.Modal.Root, 'failed root opens modal');
+  Sess.Render(B);
+  LAll := AllAsString(B);
+  { 完整原因必须可读——块头 60 列截断后剩下的部分在这里补全。
+    ★ 注意：原因按内容宽折行，所以断言不能跨行匹配（'after 3 attempts'
+    会被折行拆开）——按「每一段都在」的语义分别断言，并额外断言
+    原文全部内容都出现（拼接后逐字比对）。 }
+  CheckTrue(Pos('tcp connect failed', LAll) > 0,
+    'modal shows reason head: ' + LAll);
+  CheckTrue(Pos('api.example.com', LAll) > 0,
+    'modal shows reason TAIL (block header truncates at 60 cols): ' + LAll);
+  CheckTrue(Pos('attempts to', LAll) > 0,
+    'modal shows middle of reason: ' + LAll);
+
+  { 负控：成功轮（无错误）打开模态不得出现失败行 }
+  Sess.SetSnapshot(MakeSnapTree);
+  Sess.Render(B);
+  Sess.ApplyMouse(mkDown, mbLeft, 5, 0, 0);
+  Sess.ApplyMouse(mkUp, mbLeft, 5, 0, 0);
+  Sess.Render(B);
+  LAll := AllAsString(B);
+  CheckTrue(Pos('tcp connect failed', LAll) = 0,
+    'success root modal has no error line');
+  CheckTrue(Pos('✗ 失败', LAll) = 0,
+    'success root modal has no failure marker');
+  Sess.Free;
+  B.Free;
+end;
+
+{ R-B64b：折行是**切分**不是截断——拼接必须与原文逐字相同。
+  这一点必须单独钉死：上面那条渲染级门只能按片段断言（原因跨行被折行
+  拆开，'after 3 attempts' 这种跨行串天然匹配不到），片段出现 ≠ 无丢字。
+  判据：任意宽度下 Σ行 = 原文，且每行显示宽 ≤ 预算，且不裂 UTF-8。 }
+procedure TestReasonLinesLossless;
+var
+  LText: string;
+  LLines: TStringArray;
+  I, W: Integer;
+  LJoin: string;
+begin
+  LText := '[turn_core] HTTP 0: http transport error: tcp connect failed ' +
+    '(111) after 3 attempts to https://api.example.com/v1/chat/completions';
+  for W := 8 to 90 do
+  begin
+    LLines := SessionExportReasonLines(LText, W);
+    CheckTrue(System.Length(LLines) >= 1, 'wrap ' + IntToStr(W) + ' non-empty');
+    LJoin := '';
+    for I := 0 to System.Length(LLines) - 1 do
+    begin
+      CheckTrue(Integer(StringDisplayWidth(LLines[I])) <= W,
+        'wrap ' + IntToStr(W) + ' line ' + IntToStr(I) + ' fits, got ' +
+        IntToStr(Integer(StringDisplayWidth(LLines[I]))));
+      CheckTrue(UTF8ValidString(LLines[I]),
+        'wrap ' + IntToStr(W) + ' line ' + IntToStr(I) + ' valid utf8');
+      LJoin := LJoin + LLines[I];
+    end;
+    CheckTrue(LJoin = LText,
+      'wrap ' + IntToStr(W) + ' lossless (' + IntToStr(System.Length(LJoin)) +
+      ' / ' + IntToStr(System.Length(LText)) + ' bytes)');
+  end;
+
+  { 中文原因同样无损（多字节不得在折行点丢失） }
+  LText := '连接失败：无法连接到 api.example.com 的服务端点，已重试三次仍然失败';
+  for W := 6 to 40 do
+  begin
+    LLines := SessionExportReasonLines(LText, W);
+    LJoin := '';
+    for I := 0 to System.Length(LLines) - 1 do
+    begin
+      CheckTrue(UTF8ValidString(LLines[I]),
+        'cjk wrap ' + IntToStr(W) + ' line ' + IntToStr(I) + ' valid utf8');
+      LJoin := LJoin + LLines[I];
+    end;
+    CheckTrue(LJoin = LText, 'cjk wrap ' + IntToStr(W) + ' lossless');
+  end;
+
+  { ACols ≤ 0 = 不折行（单行原样） }
+  LLines := SessionExportReasonLines(LText, 0);
+  CheckEqual(1, System.Length(LLines), 'no width = single line');
+  CheckEqual(LText, LLines[0], 'no width keeps text');
+  { 空串 = 空数组（零扰动） }
+  LLines := SessionExportReasonLines('', 40);
+  CheckEqual(0, System.Length(LLines), 'empty reason = no lines');
 end;
 
 { 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
@@ -11804,6 +11925,9 @@ begin
   T.Test('editor msg dispatch (S45n)', @TestEditorMsgDispatch);
   T.Test('tree fold render (S22)', @TestTreeFoldRender);
   T.Test('tree modal open (S22)', @TestTreeModalOpen);
+  T.Test('R-B64 failed root modal shows full reason',
+    @TestFailedRootModalShowsFullReason);
+  T.Test('R-B64b reason lines lossless', @TestReasonLinesLossless);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

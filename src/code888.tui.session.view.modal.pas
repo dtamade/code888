@@ -114,6 +114,7 @@ var
   LTitle, LAction, LLine, LFooter: string;
   LS: TSubtreeStats;
   LHitN, LContentN, LMaxVis, LAvail, LI, LRow, LShow, LTop: Integer;
+  LRowsN: Integer;
   LG: TModalGeom;
   LNoDiff: Boolean;
 begin
@@ -265,16 +266,31 @@ begin
   end;
   LNodes := SessionExportDialogNodes(ATree, LRoot);
   LSub := System.Length(LNodes);
-  LRowTexts := SessionExportDialogRowTexts(ATree, AModel, LNodes, LSub);
   LS := SubtreeStats(ATree, LRoot);
   LFooter := SessionExportSubtreeFooterText(LS);
   LAction := SessionExportModalActionText(AModal.Sel,
     SessionExportActCount(ATree, AModal.Root, LRoot, kModalActCount),
     SessionModalActionNames);
-  LContentN := LSub + 1;
   LAvail := Integer(ALayout.Scrollback.Height) - 6;
   if LAvail < 1 then
     LAvail := 1;
+  { R-B64：原因行数取决于折行宽度，而可见高度又取决于行数——两轮求解。
+    第一轮用节点数租一个几何仅为了拿真实 ContentW（盒宽受主列宽度钳制，
+    不能硬编码），第二轮按真实行数定型。ContentW 在两轮间不变：它只由
+    BoxW 与 NeedScroll 决定，而 BoxW 只受 AScrollW/AMaxW 钳制。 }
+  LContentN := LSub + 1;
+  if LContentN < LAvail then
+    LMaxVis := LContentN
+  else
+    LMaxVis := LAvail;
+  LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
+    ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 84, LMaxVis, LContentN);
+  { 行文按真实内容宽折行（失败根会在此多出原因行；成功根行数不变）。
+    ★ 行数一律按 LRowTexts 长度算，不能再用 LSub——那正是本刀修的空洞。 }
+  LRowTexts := SessionExportDialogRowTexts(ATree, AModel, LNodes, LSub,
+    LG.ContentW);
+  LRowsN := System.Length(LRowTexts);
+  LContentN := LRowsN + 1;
   if LContentN < LAvail then
     LMaxVis := LContentN
   else
@@ -286,7 +302,7 @@ begin
   LTitle := SessionExportDialogTitle(AModal.Root);
   ModalRenderBox(ABuf, LG, LTitle, ATheme);
   LRow := LG.Y + 3;
-  LShow := LSub;
+  LShow := LRowsN;
   if LShow > LG.ViewH then
     LShow := LG.ViewH;
   for LI := 0 to LShow - 1 do
@@ -295,7 +311,7 @@ begin
       LG.ContentW, False, False, ATheme);
     Inc(LRow);
   end;
-  if LSub + 1 <= LG.ViewH then
+  if LRowsN + 1 <= LG.ViewH then
     SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LFooter, LG.ContentW,
       False, True, ATheme);
   ModalRenderTrack(ABuf, LG, LContentN, 0, ATheme);

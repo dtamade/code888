@@ -7019,3 +7019,108 @@ GEN 3984 → **3986**。
 `FULL=1 make test` **RC=0，3810 passed / 0 failed**；GEN 3986 → **3987**。
 
 **未决（沿用 R-B62 记账）**：长失败原因仍被截到 60 列，需要「详情面板」。
+
+## 115. R-B64 — 失败根模态显示完整失败原因（2026-11-18）
+
+**R-B62/R-B63 遗留未决的最后一段**。R-B62 让 turn 级失败在对话流留痕
+（`· ✗ 失败: <原因>`），但块头被 `TuiEllipsize` 截到 **60 列**；R-B63 修好了
+首行的列宽口径，截断后的部分仍然**没有第二处可读**。本刀补上这个洞。
+
+**缺陷实证**（探针直读 `SessionExportDialogRowTexts`，不靠猜）：
+
+```
+子树节点数 = 1
+模态行数 = 1
+  行0: [❯ 测试失败面]        ← 原因完全不在其中
+```
+
+失败轮在消息轨里只有 **1 条 user 消息**，响应树节点集因此只有根一行，且该根
+没有任何块内容。模态 10 个动作（copy/export/search/fold/breakpoint/close/
+fork/xdiff/locate/diff）**没有一个能看原因**——完整原因在全产品内零可读处。
+
+**四仓对照**（本刀必做项，写清借鉴/拒绝理由）：
+
+| 仓 | 做法 | 判定 |
+|---|---|---|
+| codex | `pager_overlay.rs`：一条 transcript 的所有 cell **共用主视口**（滚动/选择/搜索/折行） | **拒绝模式**：code888 失败轮本来就没有块，原因不在块流里，无从「进视口」 |
+| opencode | Web/Electron 真 DOM，自然滚动 | **不适用**：形态不同，没有「看不全」这个类别 |
+| grok-build | `views/block_viewer/mod.rs` `BlockViewerPane` 按块类型给专门查看器（`for_markdown` / `for_execute` / `for_read` / `for_grep` … 13 个构造器），`for_plain_text(title, text)` 兜底 | **采纳模式**：失败根也需要一个「能装下完整原因」的容器；不新造面板，复用既有节点模态 |
+| deepseek-harness | ①`2026-07-30-tui-details-command.md`：详情是**携带运行时状态、可查询的维度**，不是一次性弹窗；②`2026-08-20-turn-error-survives-same-turn-retry-history.md`：终态错误**必须常驻可回放**，不得因中间重试被抑制；③`2026-06-11-structured-error-taxonomy.md`：错误要有稳定分类码 | **采纳判据**：终态失败原因必须常驻、无需额外动作即可回放 |
+
+**实现形态（最小改动，不新建面板）**：
+
+- `SessionExportReasonLines(AReason, ACols)`（`session.export.pas`）：纯函数，
+  按**显示列**折行，`TruncateToWidth` 切分、**不追加省略号**——折行是**切分**
+  不是截断，剩余部分继续走下一行，原文一个字都不丢。`ACols <= 0` 退化为单行，
+  空串返回空数组（零扰动）。单个簇就超宽时原样收下，宁可一行超宽也不死循环。
+- `SessionExportDialogRowTexts(..., AReasonCols = 0)`：在失败根**节点行之后**
+  插入 `  ✗ 失败: ` + 原因行（续行同宽缩进）。紧贴根行而不是追加到末尾——
+  原因属于这一轮，位置就是语义。成功根零扰动。
+- `session.view.modal.pas`：**两轮几何求解**。原因行数取决于折行宽度，而可见
+  高度又取决于行数，形成循环；第一轮用节点数租一个 `ModalGeom` 只为拿真实
+  `ContentW`（盒宽受主列宽度钳制，**不能硬编码**——首版写死 80 列，真机
+  `ContentW` 只有 74，第一行尾部的 `after 3` 被渲染层 `TruncateToWidth` 切掉），
+  第二轮按真实行数定型。`LContentN` / `LShow` 一律改用 `LRowsN`——原用 `LSub`
+  （节点数）会把原因行截掉，正是本刀要修的空洞。
+
+**门（两条，分工不可合并）**：
+
+1. `R-B64 failed root modal shows full reason`（`tests/tui/test_session.lpr`，
+   **渲染级**）：失败根点击后模态必须出现原因头 / 中段 / **尾部**
+   （`api.example.com` —— 块头截断后剩下的部分），且成功根不得凭空多出错误行。
+2. `R-B64b reason lines lossless`（**纯函数级**）：宽度 8..90 扫一遍，
+   断言 ①Σ行 == 原文（逐字节）、②每行显示宽 ≤ 预算、③每行合法 UTF-8；
+   中文原因同验；`ACols<=0` 单行；空串空数组。
+
+**负向验证（交叉验证，证明两条门缺一不可）**：
+
+| 注入缺陷 | R-B64（渲染） | R-B64b（纯函数） |
+|---|---|---|
+| 禁用原因插入 | **红**（`modal shows reason head`） | 绿 |
+| 折行多切 1 字节 | 绿（**抓不住**） | **红**（`wrap 8 lossless (116 / 130 bytes)`） |
+
+结论：只写渲染级门会漏掉丢字（片段断言抓不住跨行/丢字），必须两条都有。
+本刀的负向验证各跑两轮（`System.Delete` 版与 `System.Copy` 切片版都验过，
+因为中途把 `System.Delete` 换成了切片——见下条）。
+
+**T7 纪律连带修正**：`System.Delete` 不在 `check-modules` 的 T7 内建白名单
+（`System.(Length|SetLength|Copy|Pos|High|Low|Ord|Move|Round)`），用它会让
+「非内建裸 RTL 直调」计数从 33 涨到 34 而红。改用
+`System.Copy(LRest, Length(LTake)+1, Length(LRest))` 切片，语义等价且在名单内。
+
+**R-B64c 判定为无效需求并已撤销**：曾以为「折叠态失败根单击会走 `FFoldRoot`
+死路」，加了 `RootFailed` 守卫。探针证伪——失败轮只有 1 个节点、`Fold.Tree`
+为空、`LRootFolded` 恒 `False`，单击本就走 `ModalOpenRoot`；`RootFailed` 分支
+不可达，负向验证（退回 `FFoldRoot`）也**不变红**。已连函数带测试一起删除，
+`nodemodal.pas` 回到**零 diff**。
+
+**更正上一轮的取证结论**：之前记「应用从不发送鼠标上报（`?1000h`）」是**错的**。
+pty 直抓启动序列实测：`[?1003h` `[?1006h` `[?1049h` `[?2004h` `[?2026h`
+（`TApp` 内 `TTerminal` 默认 `MouseMode = tmMouseFull`，发的是 **1003 全追踪**
+而非 1000）。鼠标路径是通的；tmux 里点不动只是因为 `send-keys` 会把转义序列
+拆成按键重放，必须直写 pty 主端。
+
+**真 tmux 证据**（pty 直写 SGR 鼠标 `\033[<0;6;1M` / `m`，120×35 终端）：
+
+```
+块头（截断 60 列）：
+╭─ ❯ 这轮注定失败 · ✗ 失败: [turn_core] HTTP 0: http transport error: tcp connect faile… ─╮
+
+点击后模态：
+╭──────────────────────────────────────────────────────────────────────────────────╮
+│  dialog msg-s-01a1eadd…-3                                                    [x] │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│ ❯ 这轮注定失败                                                                    │
+│   ✗ 失败: [turn_core] HTTP 0: http transport error: tcp connect failed (111)      │
+│ 0 响应 · 1 块                                                                     │
+├──────────────────────────────────────────────────────────────────────────────────┤
+│          [copy]  export  search  fold  breakpoint  close  fork  xdiff             │
+╰──────────────────────────────────────────────────────────────────────────────────╯
+```
+
+块头 `connect faile…` 之外的部分，在模态里完整可读。
+
+**验证**：`test_tui_session` **257/257 passed**；`test-tui-nested` **RC=0，
+0 失败**；`check-modules` **PASS**（allowlist edges 3302 → **3303**，新增
+`session.export → nextpas.core.text.width` 边）；`FULL=1 make test` **RC=0**
+（见下方收尾记录）；GEN 3987 → **3989**。

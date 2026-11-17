@@ -17129,3 +17129,33 @@
 - 契约同步：tui CONTRACT 新增 §114。
 - 提交：`604bcd8b`。
 - 下一步：回长期循环 ①。
+
+## R-B64 — 长期机制第 56 轮：失败根模态显示完整失败原因（四仓对照，2026-11-18）
+
+- 时间：开始 01:20，结束 03:05。
+- 来源：R-B62/R-B63 反复记在「未决」里的最后一段——长失败原因被块头截到 60 列后，**全产品零可读处**。用户上一轮明确要求「必须对照四仓把项目做到极致」，故本轮把四仓对照作为**必做项**逐仓打开取证，不靠记忆。
+- 缺陷实证（探针直读 `SessionExportDialogRowTexts`）：失败根打开模态后**只有 1 行** `❯ 测试失败面`，原因完全不在其中；模态 10 个动作没有一个能看原因。失败轮在消息轨里只有 1 条 user 消息，响应树节点集因此只有根一行且无块内容。
+- **四仓对照**（写清借鉴/拒绝理由）：
+  - **codex**（`codex-rs/tui/src/pager_overlay.rs`）：一条 transcript 的所有 cell **共用主视口**（滚动/选择/搜索/折行）。**拒绝**——code888 失败轮本来就没有块，原因不在块流里，无从「进视口」。
+  - **opencode**：Web/Electron 真 DOM，自然滚动。**不适用**——形态不同，没有「看不全」这个类别。
+  - **grok-build**（`crates/codegen/xai-grok-pager/src/views/block_viewer/mod.rs`）：`BlockViewerPane` 按块类型给专门查看器（`for_markdown`/`for_execute`/`for_read`/`for_grep`… 13 个构造器），`for_plain_text(title, text)` 兜底。**采纳模式**——失败根也需要「能装下完整原因」的容器，但不新造面板，复用既有节点模态。
+  - **deepseek-harness** 三条笔记：`2026-07-30-tui-details-command.md`（详情是携带运行时状态、**可查询的维度**，不是一次性弹窗）、`2026-08-20-turn-error-survives-same-turn-retry-history.md`（**终态错误必须常驻可回放**，不得因中间重试被抑制）、`2026-06-11-structured-error-taxonomy.md`（错误要有稳定分类码）。**采纳判据**——终态失败原因必须常驻、无需额外动作即可回放。
+- 改动：
+  - `src/code888.tui.session.export.pas`：新增 `SessionExportReasonLines(AReason, ACols)` 纯函数折行（`TruncateToWidth` 按显示列切、**不追加省略号**——折行是切分不是截断，剩余继续走下一行，原文一字不丢）；`SessionExportDialogRowTexts` 加 `AReasonCols: Integer = 0`，在失败根**节点行之后**插入 `  ✗ 失败: ` + 原因行（续行同宽缩进），前缀宽度按 10 列扣减。
+  - `src/code888.tui.session.view.modal.pas`：**两轮几何求解**（原因行数依赖折行宽度、可见高度又依赖行数，形成循环；第一轮用节点数租 `ModalGeom` 只为拿真实 `ContentW`，第二轮按真实行数定型）；`LContentN`/`LShow` 一律改用 `LRowsN`。
+- 门两条（`tests/tui/test_session.lpr`）：`R-B64 failed root modal shows full reason`（渲染级：原因头/中段/**尾部** `api.example.com` 都必须在，成功根不得多出错误行）、`R-B64b reason lines lossless`（纯函数级：宽度 8..90 扫一遍断言 Σ行 == 原文、每行 ≤ 预算、UTF-8 合法；中文同验）。
+- **负向验证（交叉验证，证明两条门缺一不可）**：
+  - 禁用原因插入 → **只有** R-B64 红；R-B64b 保持绿。
+  - 折行多切 1 字节 → R-B64 **绿（抓不住）**，**只有** R-B64b 红并打出 `wrap 8 lossless (116 / 130 bytes)`。
+  - 结论：只写渲染级门会漏掉丢字，片段断言抓不住跨行/丢字，必须两条都有。
+- **中途自查出的自身错误**（都记下来）：
+  1. 首版把折行宽度**写死 80 列**，真机 `ContentW` 只有 74，第一行尾部的 `after 3` 被渲染层 `TruncateToWidth` 切掉。改成两轮几何求解取真实 `ContentW`。
+  2. 门首版断言 `'after 3 attempts'` 跨行匹配——折行把该串拆成两行，天然匹配不到，是**断言写错**不是实现错。改为按片段分别断言 + 独立纯函数门钉无损。
+  3. 折行前缀宽度我算了 `-6`，实测 `'  ✗ 失败: '` 是 **10 列**（字节 14），已修正。
+  4. 用 `System.Delete` 实现切片推进 → `check-modules` T7 红（`System.Delete` 不在内建白名单，裸 RTL 直调 33→34）。改用 `System.Copy` 切片，语义等价且在名单内，并**重跑一轮负向验证**确认仍能精确红。
+- **R-B64c 判定为无效需求并撤销**：曾以为折叠态失败根单击走 `FFoldRoot` 死路，加了 `RootFailed` 守卫。探针证伪——失败轮只有 1 个节点、`Fold.Tree` 为空、`LRootFolded` 恒 `False`，单击本就走 `ModalOpenRoot`；负向验证（退回 `FFoldRoot`）**不变红**，证明该分支不可达。已连函数带测试一起删除，`nodemodal.pas` 回到**零 diff**。
+- **更正上一轮的取证结论**：此前记「应用从不发送鼠标上报（`?1000h`）」是**错的**。pty 直抓启动序列实测：`[?1003h` `[?1006h` `[?1049h` `[?2004h` `[?2026h`——`TApp` 内 `TTerminal` 默认 `MouseMode = tmMouseFull`，发的是 **1003 全追踪**而非 1000。鼠标路径是通的；tmux 里点不动只因 `send-keys` 会把转义序列拆成按键重放，必须**直写 pty 主端**。
+- 真 tmux 证据（pty 直写 SGR 鼠标 `\033[<0;6;1M`/`m`，120×35）：块头 `╭─ ❯ 这轮注定失败 · ✗ 失败: [turn_core] HTTP 0: http transport error: tcp connect faile… ─╮`；点击后模态 `❯ 这轮注定失败` / `✗ 失败: [turn_core] HTTP 0: http transport error: tcp connect failed (111)` / `0 响应 · 1 块` / `[copy] export search fold breakpoint close fork xdiff`。块头截断之外的部分在模态里完整可读。
+- 验证：`test_tui_session` **257/257**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（allowlist body 重建，edges 3302→**3303**，新增 `session.export → nextpas.core.text.width`）；`FULL=1 make test` **RC=0 / 0 失败**；GEN 3987→**3989**。
+- 契约同步：tui CONTRACT 新增 §115（含四仓对照表、两条门的分工、交叉验证证据、R-B64c 撤销理由、鼠标上报结论更正）。
+- 下一步：回长期循环 ①。

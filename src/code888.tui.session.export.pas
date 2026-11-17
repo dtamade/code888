@@ -19,6 +19,7 @@ uses
   nextpas.core.base,
   nextpas.core.text.builder,
   nextpas.core.text.conv,
+  nextpas.core.text.width,
   code888.version,
   code888.tui.tree,
   code888.tui.scrollback.model,
@@ -187,9 +188,19 @@ function SessionExportCrossCandRowTexts(
   首行切分字符安全（只认 #10，不碰多字节）；调用方截断）。 }
 function SessionExportBpCandRowTexts(
   const ACands: TBreakpointCandArray): TStringArray;
+{ 对话段行文（R-B64：失败根在节点行之后追加完整原因行）。
+  失败轮在消息轨里只有一条 user 消息，节点集里因此只有根一行——错误原因
+  在块头被 TuiEllipsize 截到 60 列（R-B62 的已登记未决），模态是唯一能
+  装下完整原因的容器。原因按显示列折行，不丢字、不裂 rune。
+  成功根行为不变（零扰动）。 }
 function SessionExportDialogRowTexts(const ATree: TResponseTree;
   AModel: TScrollbackModel; const ANodes: array of Integer;
-  ACount: Integer): TStringArray;
+  ACount: Integer; AReasonCols: Integer = 0): TStringArray;
+{ 失败原因折行（纯函数）：按显示列切，不追加省略号——折行不是截断。
+  ACols ≤ 0 原样单行返回（调用方无宽度信息时退化为不折行）。
+  空串返回空数组（零扰动，调用方不必判空串）。 }
+function SessionExportReasonLines(const AReason: string;
+  ACols: Integer): TStringArray;
 { 对话段节点集纯构造（SubtreeOf 全量子树下标；返回裁后数组，长度即节点数；
   与 RenderModal 对话段旧内联 SetLength/SubtreeOf 逐字节一致）。 }
 function SessionExportDialogNodes(const ATree: TResponseTree;
@@ -735,15 +746,91 @@ begin
   end;
 end;
 
+function SessionExportReasonLines(const AReason: string;
+  ACols: Integer): TStringArray;
+var
+  LRest: string;
+  LTake: string;
+begin
+  Result := nil;
+  if AReason = '' then
+    Exit;
+  if ACols <= 0 then
+  begin
+    System.SetLength(Result, 1);
+    Result[0] := AReason;
+    Exit;
+  end;
+  LRest := AReason;
+  while LRest <> '' do
+  begin
+    if Integer(StringDisplayWidth(LRest)) <= ACols then
+    begin
+      System.SetLength(Result, System.Length(Result) + 1);
+      Result[System.Length(Result) - 1] := LRest;
+      Break;
+    end;
+    { TruncateToWidth 按显示列切且不裂 rune（簇边界对齐）。
+      折行是**切分**不是截断：不追加省略号，剩余部分继续走下一行，
+      所以完整原因一个字都不丢。 }
+    LTake := TruncateToWidth(LRest, ACols);
+    if LTake = '' then
+    begin
+      { 保险：单个 rune 就超宽（ACols 小于一个簇）——原样收下，
+        宁可一行超宽也不死循环、不丢字。 }
+      System.SetLength(Result, System.Length(Result) + 1);
+      Result[System.Length(Result) - 1] := LRest;
+      Break;
+    end;
+    System.SetLength(Result, System.Length(Result) + 1);
+    Result[System.Length(Result) - 1] := LTake;
+    { 余下部分 = 原文按字节跳过 LTake（切片不是 RTL 的 System.Delete：
+      后者不在 T7 内建白名单，会把裸 RTL 直调计数顶上去）。 }
+    LRest := System.Copy(LRest, System.Length(LTake) + 1, System.Length(LRest));
+  end;
+end;
+
 function SessionExportDialogRowTexts(const ATree: TResponseTree;
   AModel: TScrollbackModel; const ANodes: array of Integer;
-  ACount: Integer): TStringArray;
+  ACount: Integer; AReasonCols: Integer): TStringArray;
 var
-  LK: Integer;
+  LK, LN, LBase: Integer;
+  LReason: TStringArray;
+  LNode: Integer;
 begin
   System.SetLength(Result, ACount);
   for LK := 0 to ACount - 1 do
     Result[LK] := SessionExportNodeRowText(ATree, AModel, ANodes[LK]);
+  { R-B64：失败根追加完整原因。节点上的 TurnFailed/TurnFailText 已是
+    R-B62 打好的归属标记（单源——不重复从快照取），只在它自己那一轮
+    追加，其它轮零扰动。 }
+  if ACount <= 0 then
+    Exit;
+  LNode := -1;
+  for LK := 0 to ACount - 1 do
+    if (ATree.Nodes[ANodes[LK]].Kind = rkRoot) and
+      ATree.Nodes[ANodes[LK]].TurnFailed then
+    begin
+      LNode := LK;
+      Break;
+    end;
+  if LNode < 0 then
+    Exit;
+  LReason := SessionExportReasonLines(ATree.Nodes[ANodes[LNode]].TurnFailText,
+    AReasonCols - 10);   { 10 = '  ✗ 失败: ' 的显示宽（首行前缀；续行同缩进） }
+  if System.Length(LReason) = 0 then
+    Exit;
+  { 在根行之后插入：行序 = [.. 根行, 原因行1..N, 其余节点行 ..]。
+    紧贴根行而不是追加到末尾——原因属于这一轮，位置就是语义。 }
+  LBase := System.Length(Result);
+  System.SetLength(Result, LBase + System.Length(LReason));
+  for LN := LBase - 1 downto LNode + 1 do
+    Result[LN + System.Length(LReason)] := Result[LN];
+  for LN := 0 to System.Length(LReason) - 1 do
+    if LN = 0 then
+      Result[LNode + 1 + LN] := '  ✗ 失败: ' + LReason[LN]
+    else
+      Result[LNode + 1 + LN] := '          ' + LReason[LN];
 end;
 
 function SessionExportDialogNodes(const ATree: TResponseTree;
