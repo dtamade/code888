@@ -108,6 +108,11 @@ type
 const
   { U1 防抖沿 T5 口径：与 complete.pas TUI_COMPLETE_SUBSTRING_DEBOUNCE_MS=50 同值 }
   kGlobalSearchDebounceMs = 50;
+  { R-B66：状态侧滚动上界的余量（行）。真实行数 = 节点数 + 失败原因折行数；
+    折行数只有渲染期拿到 ContentW 才算得出，故状态侧用「节点数 + 余量」防跑飞，
+    精确钳制留给渲染侧。64 行足够覆盖常规错误串（4KB 在 60 列下约 80 行，
+    超出时尾部会差最后一屏——已知边界，登记在 CONTRACT §117）。 }
+  kModalScrollSlack = 64;
 
 function GlobalSearchInit: TGlobalSearchState;
 procedure GlobalSearchSetQuery(var S: TGlobalSearchState; const AQuery: string);
@@ -186,6 +191,12 @@ type
       grok-build `OpenBlockViewer`（`When::ScrollbackFocused` + 选中块）同构。
       返回真值 = 确实开了模态（块下标无效 / 无根 / 根不存在 → False，零副作用）。 }
     function ModalOpenRootAtRow0: Boolean;
+    { R-B66：内容翻页（ADelta 单位 = 页；PageUp=-1 / PageDown=+1）。
+      语义与 codex `pager_overlay` 的 page_height 步进同形；页高取
+      `视口高 - 6`（与 view.modal 的 LAvail 同口径）。上界用
+      `ModalNodes + kModalScrollSlack` 防跑飞（精确钳制在渲染侧：
+      `LTop ≤ rows - ViewH`，因为只有渲染期才知道真实行数与内容宽）。 }
+    procedure ScrollPage(ADelta: Integer);
 
     { S43 子树搜索 }
     procedure RebuildSearchHits;
@@ -434,6 +445,26 @@ begin
   if (LRoot < 0) or (LRoot >= System.Length(FTree^.Nodes)) then
     Exit;
   Result := ModalOpenRoot(FTree^.Nodes[LRoot].Id);
+end;
+
+procedure TNodeModalCtl.ScrollPage(ADelta: Integer);
+var
+  LAvail, LMaxTop, LNew: Integer;
+begin
+  if FState^.Modal.Root = '' then
+    Exit;
+  LAvail := FViewport^.H - 6;      { 与 view.modal 的 LAvail = H - 6 同口径 }
+  if LAvail < 1 then
+    LAvail := 1;
+  LMaxTop := ModalNodes + kModalScrollSlack;
+  if LMaxTop < 0 then
+    LMaxTop := 0;
+  LNew := FState^.Modal.Top + ADelta * LAvail;
+  if LNew < 0 then
+    LNew := 0;
+  if LNew > LMaxTop then
+    LNew := LMaxTop;
+  FState^.Modal.Top := LNew;
 end;
 
 { 模态子树节点数（测试/渲染用） }

@@ -89,18 +89,22 @@ procedure SessionViewModalPopupRow(ABuf: TBuffer; AX, AY: Integer;
   const ATheme: TTuiTheme);
 var
   LText: string;
+  LStyle: TStyle;
 begin
   LText := AText;
   if Integer(StringDisplayWidth(LText)) > AContentW then
     LText := TruncateToWidth(LText, AContentW);
   if ASelected then
-    ABuf.SetString(AX, AY, LText, ThemeStyleFocus(ATheme))
+    LStyle := ThemeStyleFocus(ATheme)
   else if ADim then
-    ABuf.SetString(AX, AY, LText,
-      StyleFgBg(ATheme.Dim, ATheme.Popup.Background))
+    LStyle := StyleFgBg(ATheme.Dim, ATheme.Popup.Background)
   else
-    ABuf.SetString(AX, AY, LText,
-      StyleFgBg(ATheme.Popup.Text, ATheme.Popup.Background));
+    LStyle := StyleFgBg(ATheme.Popup.Text, ATheme.Popup.Background);
+  { R-B66：内容行必须**整行覆盖**。滚动让同一屏幕行在不同帧承载不同文本，
+    短行不补空格会把上一帧的尾巴留在屏上（实测 `▸ tx0` 压不住 `· thinking`
+    的尾部，屏上出现 `▸ tx0nking`——滚动前每行文本恒定，所以从未暴露）。 }
+  ABuf.FillRect(TRect.Make(AX, AY, AContentW, 1), ' ', LStyle);
+  ABuf.SetString(AX, AY, LText, LStyle);
 end;
 
 procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TTuiLayout;
@@ -302,19 +306,30 @@ begin
   LTitle := SessionExportDialogTitle(AModal.Root);
   ModalRenderBox(ABuf, LG, LTitle, ATheme);
   LRow := LG.Y + 3;
-  LShow := LRowsN;
+  { R-B66：先取状态里的内容偏移，再按**真实行数/视高**精确钳制（状态侧
+    只做防跑飞上界）。内容行是 LRowsN，视高是 LG.ViewH；两者之差就是最大
+    可滚行。这样 81 节点的子树也能滚到最后一节点，而不是静默截断。 }
+  LTop := AModal.Top;
+  if LTop < 0 then
+    LTop := 0;
+  if LTop > LRowsN - LG.ViewH then
+    LTop := LRowsN - LG.ViewH;
+  if LTop < 0 then
+    LTop := 0;
+  LShow := LRowsN - LTop;
   if LShow > LG.ViewH then
     LShow := LG.ViewH;
   for LI := 0 to LShow - 1 do
   begin
-    SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LI],
+    SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LRowTexts[LTop + LI],
       LG.ContentW, False, False, ATheme);
     Inc(LRow);
   end;
-  if LRowsN + 1 <= LG.ViewH then
+  { 摘要行只在「未滚动且装得下」时贴内容末尾——滚动后它不该占内容行。 }
+  if (LTop = 0) and (LRowsN + 1 <= LG.ViewH) then
     SessionViewModalPopupRow(ABuf, LG.X + 1, LRow, LFooter, LG.ContentW,
       False, True, ATheme);
-  ModalRenderTrack(ABuf, LG, LContentN, 0, ATheme);
+  ModalRenderTrack(ABuf, LG, LContentN, LTop, ATheme);
   ModalRenderFooter(ABuf, LG, LAction, True, ATheme);
 end;
 

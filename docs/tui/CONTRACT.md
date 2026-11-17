@@ -7224,3 +7224,100 @@ Tab1→1 Tab2→2 Tab3→3 Tab4→4 Tab5→0   ← 只在 5 个子视图循环
 edges 仍 **3303**，本刀零新依赖边）；`FULL=1 make test` **RC=0，87 个
 测试块全过**；GEN 3989 → **3990**。
 
+---
+
+## 117. R-B66 — 长子树模态必须能滚动（2026-11-18）
+
+**缺陷取证（探针先红）**：R-B65 让键盘能打开模态，但模态**没有滚动状态**。
+探针 `scroll_probe`（100×30，根 + 40 个工具对 = **81 节点**）实测：
+
+```
+Modal.Root=[u1] modal 节点数=81
+模态内可见工具行 = 8 / 40
+tx0  可见 = TRUE
+tx39 可见 = FALSE        ← 尾部永不可见
+键0(PageDown) →可见 8 个 [tx0]
+键1(PageUp)   →可见 8 个 [tx0]
+键2(Shift+Down)/键3(Shift+Up)/键4(End)/键5(Home)/键6(j) → 全部「可见 8 个」
+```
+
+根因：`TTuiModalState` 没有任何滚动偏移字段，渲染侧 `LTop` 恒 0、
+`LShow = min(rows, ViewH)` 直接截断；`ModalRenderTrack(..., 0, ...)` 的拇指
+永远在顶端。**鼠标也没有落点**——偏移不是状态，滚轮无从改写。
+
+**四仓对照（本刀必做项）**：
+
+| 仓 | 滚动模型 | 判定 |
+|---|---|---|
+| codex | `pager_overlay.rs:284-298`：`scroll_offset` 显式状态；scroll_up/down 单行、page_up/down 按 `page_height` 步进（`saturating_sub/add`）；`:265-278` 用 `scroll_offset / max_scroll` 画百分比 | **采纳**：显式偏移 + 页步进 + 轨上位置可读 |
+| opencode | Web DOM 原生滚动（`data-file-tree-virtualized-scroll` + `overscroll-behavior: contain`） | **不适用**：浏览器免费给的，TUI 必须自建 |
+| grok-build | `views/block_viewer/mod.rs:149` 的 `list_state: ListPaneState` 以 `scroll_offset()` 作渲染输入单源；滚动条与鼠标滚轮（`selection.rs:290-295` `scroll_lines(±distance.clamp(1,5))`）共用同一偏移 | **采纳**：偏移必须是显式状态，渲染/滚动条/鼠标同源 |
+| deepseek-harness | 详情区把 `details` 当布局/滚动维度（`scroll = { details, top, view }`） | **采纳判据**：详情必须带位置维度，「只看开头」等于没有详情 |
+
+**实现（四文件）**：
+
+1. `code888.tui.app.pas`：`TTuiModalState` 加 `Top: Integer`（内容偏移；
+   与 `Sel` = 动作栏选中**正交**——↑↓ 移动作、PageUp/PageDown 移内容）；
+   `ResetModalState` 归零（开/关模态同一处）。
+2. `code888.tui.session.input.pas`：`TSessionModalKeyOp` 加
+   `mkoScrollUp/mkoScrollDown`；基础模态分支把 `kcPageUp/kcPageDown` 映射过去
+   （此前落 `mkoIgnore`，零占用）。
+3. `code888.tui.session.nodemodal.pas`：`ScrollPage(ADelta)`——页高取
+   `视口高 - 6`（与 view.modal 的 `LAvail` 同口径），状态侧上界
+   `ModalNodes + kModalScrollSlack(64)` 只防跑飞；**精确钳制在渲染侧**。
+4. `code888.tui.session.view.modal.pas`：基础模态按 `AModal.Top` 起画，
+   `LTop ≤ LRowsN - LG.ViewH` 精确钳制；轨用真实 `LTop`。摘要行
+   （`0 响应 · 1 块`）只在未滚动且装得下时贴内容末尾。
+
+**滚动暴露的第二个缺陷（同轮修掉）**：内容整体位移后，**较短的新行盖不住
+旧行尾部**——实测屏上出现 `▸ tx0nking`（`▸ tx0` 覆在 `· thinking` 上）。
+`SessionViewModalPopupRow` 原来只 `SetString`，不补空格；滚动前每行文本恒定，
+所以从未暴露。改为先 `FillRect(…, ' ', LStyle)` 整行覆盖再写文本。
+
+**门**：`R-B66 long subtree modal scrolls`（`tests/tui/test_session.lpr`）——
+81 节点子树：①首节点可见、末节点初始不可见；②PageDown **按到末节点出现
+为止**（≤20 页，断言可达性而非固定步数）；③PageUp 按回首节点；④负控：
+关闭态按 PageDown 零副作用、重开必须回到顶部（偏移不得跨模态泄漏）。
+只取模态框列（`System.Copy(row, 9, 82)`）取证——背后滚动区也画工具名，
+不切列会得到**恒真**的污染断言（本轮自查点）。
+
+**负向验证（两个，分别钉住两半）**：
+
+| 注入缺陷 | 门的位置 |
+|---|---|
+| `kcPageUp/kcPageDown → mkoIgnore`（禁用翻页） | **红**：`PageDown reaches the LAST node` |
+| 撤掉 `FillRect` 整行覆盖 | **红**：`PageUp returns to the first node`（残留把 `tx0 ` 变成 `tx0nking`） |
+
+**真 tmux 证据**（100×30，mock LLM 30 轮、每轮一次 `Exec`，`agent.max_rounds=80`）：
+
+```
+初始（Top=0，头部）：
+│❯ 跑 30 轮工具                                                                   █│
+│  · thinking · 2 tok                                                             █│
+│  ▸ Exec                                                                         █│
+
+PageDown ×8（尾部）：
+│  ✔ reply · 2 tok                                                                ││
+│          [copy]  export  search  fold  breakpoint  close  fork  xdiff            ││
+
+PageUp ×12（回到头部，轨拇指回顶）：
+│❯ 跑 30 轮工具                                                                   █│
+```
+
+另验：`Esc` 关闭后模态消失无残影；重开回到 `❯ 跑 30 轮工具`（偏移归零）；
+滚动过程无 `nking` 类残留。
+
+**真机取证踩到的坑（记下来）**：第一次用「一条 assistant 消息带 40 个
+tool_calls」造长轮次，模态只有 **4 个节点**（`3 响应 · 1 工具 · 43 块`）——
+树按工具名归并同名调用。改成**多轮**（30 轮 × 每轮 1 次）才得到多节点。
+另外 mock 的工具名必须是 `Exec`（`TOOL_EXEC = 'Exec'`，大小写敏感），
+且 `full-access` 下仍需 `tools.exec_allowlist` 非空，否则全部被拒；
+`agent.max_rounds` 默认 10，30 轮要先调高。
+
+**已知边界**：状态侧上界 `ModalNodes + 64` 覆盖失败原因折行最多 64 行；
+终端极窄（内容列 < 约 20）且错误串超长时，尾部会差最后一屏。精确钳制在
+渲染侧已保证不越界，缺陷只是「少滚一页」，登记在 ROADMAP 备查。
+
+**验证**：`test_tui_session` **259/259**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3303**，零新依赖边）；`FULL=1 make test`
+**RC=0，87 个测试块全过**；GEN 3990 → **3991**。

@@ -128,6 +128,12 @@ type
   TTuiModalState = record
     Root: string;
     Sel: Integer;
+    { R-B66：内容滚动偏移（行）。`Sel` 是**动作栏**选中，`Top` 是**内容**
+      位置——两者正交：↑↓ 移动作，PageUp/PageDown 移内容。取
+      codex `pager_overlay.rs` 显式 `scroll_offset` + 页步进，
+      与 grok `block_viewer` 的 `list_state.scroll_offset()` 同构。
+      开/关模态一律归零（`ResetModalState` 单源）。 }
+    Top: Integer;
     Search: string;
     SearchSel: Integer;
     SearchOpen: Boolean;
@@ -1151,6 +1157,9 @@ end;
   选首项，Close 清根保选中，新子态只加此处一处）。 }
 procedure ResetModalState(var AModal: TTuiModalState);
 begin
+  { R-B66：滚动偏移必须归零——否则上一个模态的页位置会漏到下一个根上
+    （门 `reopen starts at top` 守这条）。 }
+  AModal.Top := 0;
   AModal.Search := '';
   AModal.SearchSel := 0;
   AModal.SearchOpen := False;

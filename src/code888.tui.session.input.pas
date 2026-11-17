@@ -73,6 +73,9 @@ type
       P2-50 加 mkoBpRunDisabled（Space 设禁用点，借 codex picker
       space-toggle 形 + review rkToggle 同形；Enter 仍启用点）。 }
     mkoBpUp, mkoBpDown, mkoBpRun, mkoBpClose, mkoBpRunDisabled,
+    { R-B66：内容翻页（PageUp/PageDown）。与动作栏 ↑↓ 正交：↑↓ 移选中，
+      翻页移内容。此前基础模态没有滚动状态，长子树尾部静默丢弃。 }
+    mkoScrollUp, mkoScrollDown,
     mkoActPrev, mkoActNext, mkoActRun, mkoActClose);
 
 { 对话模态键路决策（const 模态态/事件零拷贝只读；命中/候选/记录长度
@@ -802,12 +805,16 @@ begin
       Exit(mkoIgnore);
     end;
   end;
-  { 动作栏四键。 }
+  { 动作栏四键。PageUp/PageDown 是**内容**翻页（R-B66），不碰动作选中。 }
   case AEv.Code of
     kcUp:
       Exit(mkoActPrev);
     kcDown:
       Exit(mkoActNext);
+    kcPageUp:
+      Exit(mkoScrollUp);
+    kcPageDown:
+      Exit(mkoScrollDown);
     kcEnter:
       Exit(mkoActRun);
     kcEsc:

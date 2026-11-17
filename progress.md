@@ -17185,3 +17185,32 @@
 - 验证：`test_tui_session` **258/258**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3303**，零新依赖边）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3989→**3990**。
 - 契约同步：tui CONTRACT 新增 §116（四仓对照表、键位理由、三处落点、门与负向验证、真机证据与旧二进制自查）。
 - 下一步：回长期循环 ①。
+
+## R-B66 — 长期机制第 58 轮：长子树模态必须能滚动（四仓对照，2026-11-18）
+
+- 目标：R-B65 让键盘能**打开**模态，但模态没有滚动状态；长轮次的尾部节点被静默丢弃。
+- 缺陷取证（先红）：
+  - 探针 `/tmp/opencode/rb64/scroll_probe`（100×30，根 + 40 工具对 = **81 节点**）：模态只画 16 行内容；`tx0` 可见、`tx39` **永不可见**；试 PageUp/PageDown/Shift+↑↓/End/Home/j 七种键，**可见集合一次都不变**。
+  - 根因：`TTuiModalState` 无滚动偏移字段；渲染 `LTop` 恒 0、`LShow=min(rows,ViewH)` 直接截断；`ModalRenderTrack(...,0,...)` 拇指永在顶端；鼠标滚轮也无落点（偏移不是状态）。
+- 四仓对照：
+  - codex `pager_overlay.rs:284-298`：显式 `scroll_offset` + 单行/页步进（`page_height`）+ `:265-278` 百分比迹 → **采纳**。
+  - opencode：Web DOM 原生滚动（`data-file-tree-virtualized-scroll`）→ **不适用**（浏览器免费给的，TUI 必须自建）。
+  - grok-build `views/block_viewer/mod.rs:149`：`list_state.scroll_offset()` 是渲染输入单源，滚动条与鼠标滚轮（`selection.rs:290-295` `scroll_lines(±1..5)`）共用 → **采纳**（偏移必须显式、渲染/轨/鼠标同源）。
+  - deepseek-harness：详情区把 `details` 当布局/滚动维度（`scroll={details,top,view}`）→ **采纳判据**。
+- 改动：
+  - `src/code888.tui.app.pas`：`TTuiModalState` 加 `Top`（内容偏移，与 `Sel`=动作选中正交）；`ResetModalState` 归零。
+  - `src/code888.tui.session.input.pas`：枚举加 `mkoScrollUp/mkoScrollDown`；基础模态把 `kcPageUp/kcPageDown` 映射过去（此前 `mkoIgnore`，零占用）。
+  - `src/code888.tui.session.nodemodal.pas`：`ScrollPage(ADelta)`，页高 = `视口高-6`（与 view.modal `LAvail` 同口径）；状态上界 `ModalNodes+64` 只防跑飞。
+  - `src/code888.tui.session.view.modal.pas`：按 `AModal.Top` 起画 + `LTop ≤ LRowsN-ViewH` 精确钳制；轨用真实 LTop；摘要行只在未滚动且装得下时贴末尾。
+- **滚动暴露的第二个缺陷（同轮修掉）**：内容位移后短行盖不住旧行尾部，屏上出现 `▸ tx0nking`（`▸ tx0` 覆在 `· thinking` 上）。`SessionViewModalPopupRow` 原来只 `SetString` 不补空格；改为先 `FillRect(row,' ',style)` 整行覆盖再写。
+- 门：`R-B66 long subtree modal scrolls`（`tests/tui/test_session.lpr`）：81 节点子树 → ①首节点可见/末节点初始不可见；②PageDown 按到末节点出现为止（≤20 页，断言**可达性**不是固定步数）；③PageUp 按回首节点；④负控：关闭态 PageDown 零副作用、重开回顶部（偏移不跨模态泄漏）。**只取模态框列**（`Copy(row,9,82)`）取证——背后滚动区也画工具名，不切列会得到恒真的污染断言。
+- 负向验证（两个）：`kcPageUp/PageDown → mkoIgnore` → 红在 `PageDown reaches the LAST node`；撤掉 `FillRect` → 红在 `PageUp returns to the first node`（残留把 `tx0 ` 变成 `tx0nking`）。恢复后 `259/259`。
+- **真机取证踩到的坑**：
+  1. 「一条 assistant 消息带 40 个 tool_calls」在模态里只有 **4 个节点**（`3 响应 · 1 工具 · 43 块`）——树按工具名归并同名调用。改**多轮**（30 轮 × 每轮 1 次）才得到多节点。
+  2. mock 工具名必须 `Exec`（`TOOL_EXEC='Exec'`，大小写敏感）；`full-access` 下仍需 `tools.exec_allowlist` 非空；`agent.max_rounds` 默认 10，30 轮要先调高到 80。
+- 真 tmux 证据（100×30，mock 30 轮 `Exec`）：初始头部 `❯ 跑 30 轮工具`；PageDown ×8 → 尾部 `✔ reply · 2 tok`；PageUp ×12 → 回头部（轨拇指回顶）；Esc 关闭无残影、重开回顶部、滚动无 `nking` 残留。
+- 已知边界：状态上界 `ModalNodes+64` 覆盖原因折行 ≤64 行；终端极窄且错误串超长时尾部差最后一屏（精确钳制在渲染侧，不越界）。
+- 验证：`test_tui_session` **259/259**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3303**，零新依赖边）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3990→**3991**。
+- 契约同步：tui CONTRACT 新增 §117。
+- **同时更正一条错误登记**：R-B65 收尾时在 ROADMAP 写了「模态 10 个动作仍只有鼠标能选中」——真机实测 **Down 两次高亮从 `[copy]` 移到 `[search]`**，`SessionModalKeyOp` 本就有 `mkoActPrev/Next/Run/Close`（↑↓/Enter/Esc）。该条**是错的**，已从「下一刀」删除。
+- 下一步：回长期循环 ①。

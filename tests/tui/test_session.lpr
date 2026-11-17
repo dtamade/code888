@@ -224,6 +224,18 @@ begin
     Result := Result + #10 + RowAsString(ABuf, I);
 end;
 
+{ R-B66：只取模态框内的列（100 列终端下盒 X=8、宽 84 → 列 9..90）。
+  背后滚动区也会画工具名，不切列会得到恒真的污染断言。 }
+function ModalSliceHas(ABuf: TBuffer; const AMarker: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to ABuf.Height - 1 do
+    if Pos(AMarker, System.Copy(RowAsString(ABuf, I), 9, 82)) > 0 then
+      Exit(True);
+end;
+
 { 全角安全的整屏行串（去空格 + 去 Skip 尾格 → 中英连续子串可断言；
   与 RowText 同形，跨行拼接供含中文的整屏断言用） }
 function AllText(ABuf: TBuffer): string;
@@ -4913,6 +4925,120 @@ begin
   K := Default(TKeyEvent); K.Code := kcEsc;
   Sess.ApplyEvent(K, Fx);
   CheckEqual('', Sess.State.Modal.Root, 'Esc closes keyboard-opened modal');
+  Sess.Free;
+  B.Free;
+end;
+
+{ R-B66：**长子树模态必须能滚动**（内容不可达 = 静默丢数据）。
+  取证（探针 `scroll_probe`，100×30）：根 + 40 个工具对 = **81 节点**，
+  模态只画 16 行内容；`tx0` 可见而 `tx39` 永不可见，试 PageUp/PageDown/
+  Shift+↑↓/End/Home/j 七种键，**可见集合一次都不变**。渲染侧 `LTop` 恒 0、
+  `LShow = min(rows, ViewH)` 直接截断，`TTuiModalState` 里**没有任何滚动
+  偏移字段**——鼠标也无处可滚（偏移不是状态，滚轮无处落）。
+
+  四仓对照（本刀必做项）：
+  - codex `pager_overlay.rs:284-298`：`scroll_offset` 显式状态 +
+    scroll_up/down 单行、page_up/down 按 `page_height` 步进
+    （`saturating_sub/add`），`:265-278` 用 `scroll_offset / max_scroll`
+    画百分比 —— **采纳**：显式偏移 + 页步进 + 轨上位置可读。
+  - opencode：Web DOM 原生滚动（`data-file-tree-virtualized-scroll` +
+    `overscroll-behavior: contain`）—— **不适用**：浏览器免费给的，
+    本仓 TUI 必须自建。
+  - grok-build `views/block_viewer/mod.rs:149`：`list_state: ListPaneState`
+    的 `scroll_offset()` 是渲染输入的单源，滚动条/鼠标滚轮
+    （`selection.rs:290-295` `scroll_lines(±distance.clamp(1,5))`）共用同一
+    偏移 —— **采纳**：偏移必须是显式状态，渲染/滚动条/鼠标同源。
+  - deepseek-harness：详情区把 `details` 当布局/滚动维度
+    （`scroll = { details, top, view }`）—— **采纳判据**：详情必须带位置
+    维度，"只看开头" 等于没有详情。
+
+  判据：①内容超长时尾部必须能滚到；②滚回顶部必须能回到首节点；
+  ③关闭再开偏移归零（不得继承上次位置）。键选 `PageUp/PageDown`
+  （与主滚动区同族，模态内此前落在 `mkoIgnore`，零占用）。 }
+procedure TestModalScrollLongSubtree;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  S: TSessionSnapshot;
+  A: array of TMessage;
+  C: TToolCall;
+  R: TToolResult;
+  I, N: Integer;
+begin
+  N := 40;
+  SetLength(A, 1 + N * 2);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1);
+  A[0].Parts[0] := MakeTextPart('长轮次');
+  for I := 0 to N - 1 do
+  begin
+    A[1 + I * 2].Id := 'a' + IntToStr(I);
+    A[1 + I * 2].Role := mrAssistant;
+    C := Default(TToolCall);
+    C.Id := 'c' + IntToStr(I);
+    C.Name := 'tx' + IntToStr(I);
+    SetLength(A[1 + I * 2].Parts, 1);
+    A[1 + I * 2].Parts[0] := MakeToolUsePart(C);
+    A[2 + I * 2].Id := 't' + IntToStr(I);
+    A[2 + I * 2].Role := mrTool;
+    R := Default(TToolResult); R.Id := 'c' + IntToStr(I); R.Ok := True;
+    R.BodyKind := trbText; R.Text := 'r' + IntToStr(I);
+    SetLength(A[2 + I * 2].Parts, 1);
+    A[2 + I * 2].Parts[0] := MakeToolResultPart(R);
+  end;
+  S := Default(TSessionSnapshot);
+  S.Messages := A;
+  S.State := 'Done';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  CheckEqual('u1', Sess.State.Modal.Root, 'long subtree modal opens');
+  CheckTrue(Sess.ModalNodes >= 81, 'fixture has 81+ nodes');
+  { 首节点可见、末节点被截；只取模态框列（避开背后滚动区的同名文本）。 }
+  CheckTrue(ModalSliceHas(B, 'tx0 '), 'first node visible before scroll');
+  CheckTrue(not ModalSliceHas(B, 'tx39 '), 'last node clipped before scroll');
+  { PageDown 翻到尾部：一直按到尾节点出现为止（上限 20 页；不是按固定次数，
+    断言的是**可达性**——「按几次」属交互手感，不该写进门里）。 }
+  for I := 1 to 20 do
+  begin
+    if ModalSliceHas(B, 'tx39 ') then
+      Break;
+    K := Default(TKeyEvent); K.Code := kcPageDown;
+    Sess.ApplyEvent(K, Fx);
+    Sess.Render(B);
+  end;
+  CheckTrue(ModalSliceHas(B, 'tx39 '),
+    'PageDown reaches the LAST node (content must not be silently dropped)');
+  { PageUp 回到头部：同样按到首节点重新出现为止。 }
+  for I := 1 to 20 do
+  begin
+    if ModalSliceHas(B, 'tx0 ') then
+      Break;
+    K := Default(TKeyEvent); K.Code := kcPageUp;
+    Sess.ApplyEvent(K, Fx);
+    Sess.Render(B);
+  end;
+  CheckTrue(ModalSliceHas(B, 'tx0 '), 'PageUp returns to the first node');
+  { 负控：关闭再开，偏移必须归零（不得继承上次位置） }
+  K := Default(TKeyEvent); K.Code := kcEsc;
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual('', Sess.State.Modal.Root, 'Esc closes long subtree modal');
+  for I := 1 to 3 do
+  begin
+    K := Default(TKeyEvent); K.Code := kcPageDown;
+    Sess.ApplyEvent(K, Fx);   { 关闭态按 PageDown 必须零副作用 }
+  end;
+  K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  CheckTrue(not ModalSliceHas(B, 'tx39 '),
+    'reopen starts at top (offset must not leak across modals)');
   Sess.Free;
   B.Free;
 end;
@@ -11999,6 +12125,7 @@ begin
     @TestFailedRootModalShowsFullReason);
   T.Test('R-B64b reason lines lossless', @TestReasonLinesLossless);
   T.Test('R-B65 keyboard opens root modal', @TestKeyboardOpensRootModal);
+  T.Test('R-B66 long subtree modal scrolls', @TestModalScrollLongSubtree);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

@@ -1077,6 +1077,16 @@ begin
         FNodeModal.ClearCrossCache;
         Exit(0);
       end;
+    mkoScrollUp:
+      begin
+        FNodeModal.ScrollPage(-1);
+        Exit(0);
+      end;
+    mkoScrollDown:
+      begin
+        FNodeModal.ScrollPage(1);
+        Exit(0);
+      end;
     mkoActPrev:
       begin
         FDispatch(TuiMsgModalSelPrev(FNodeModal.ActCount), AEffects);
