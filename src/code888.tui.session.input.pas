@@ -234,7 +234,21 @@ type
       （`bottom_pane/mod.rs:1420`）与 grok 的三态阶梯
       （`prompt_widget/mod.rs:1796-1803`：草稿非空→清草稿、空→交还上层交
       给中断）。第三级（无选区且无 turn）落 peoPass，穿到编辑器做空操作。 }
-    peoInterrupt);
+    peoInterrupt,
+    { R-B65：Alt+Enter → 打开**视口首行所在根**的对话模态（键盘单键到达
+      节点详情的唯一入口）。改前这条缺口是实打实的可访问性缺陷：R-B64 让
+      失败根模态显示完整原因，可模态**只有鼠标能开**（`ModalActionAtRow`
+      仅由鼠标路径调用），无鼠标用户在真终端里看不到被截断的原因尾部
+      （探针实测 `api.example.com` 完全不出现）。四仓对照：codex 把整条
+      transcript 当可滚动 overlay（无逐块选中，**拒绝**——本仓已有
+      PageUp/PageDown 与 Ctrl+Home/End，缺的是「按块深入」）；
+      grok-build `actions/defaults.rs:381-393` 的 `OpenBlockViewer`
+      `default_key: key!(Enter)` + `context: When::ScrollbackFocused`
+      （**采纳模型**：详情属「选中对象 + 单键」，不是坐标）；deepseek-harness
+      详情经命令可达（**采纳判据**）。键选 Alt+Enter：`Alt+↑/↓` 已是根
+      导航、`Alt+Home/End` 是首末跳转，Alt+Enter 是同一族的自然延伸，
+      且全仓此前零占用（`Ctrl+O` 只在会话名册打开时被占）。 }
+    peoOpenRoot);
 
 { 编辑器前导航决策（const 事件/空态零拷贝只读；Alt/Ctrl 修饰优先于
   空输入滚动，顺序与旧内联分支一致；坏参收敛 peoPass）。AHasSel = 编辑器
@@ -981,6 +995,12 @@ begin
     else
       Exit(peoJumpLast);
   end;
+  { R-B65：Alt+Enter → 开视口首行所在根的对话模态（键盘到达详情的唯一入口）。
+    与上面两条同属 Alt 族：Alt+↑/↓ 换根、Alt+Home/End 首末跳、Alt+Enter
+    深入当前根。放在这里是为了让 Alt 组合在「composer 空 → ↑↓ 滚动」之前
+    吃完——键盘用户先选根、再深入，语义链完整。 }
+  if (AEv.Code = kcEnter) and (kmAlt in AEv.Modifiers) then
+    Exit(peoOpenRoot);
   { S38：composer 空时 ↑↓ 让位消息滚动（有内容多行编辑光标优先）。 }
   if (AEv.Code in [kcUp, kcDown]) and AComposerEmpty then
   begin

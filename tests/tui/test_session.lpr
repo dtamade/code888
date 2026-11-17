@@ -4847,6 +4847,76 @@ begin
   CheckEqual(0, System.Length(LLines), 'empty reason = no lines');
 end;
 
+{ R-B65：**键盘必须能到达节点模态**（可访问性缺口）。
+  R-B64 让失败根模态显示了完整原因，但模态只能**鼠标点击**打开：
+  - `ModalActionAtRow` 只由鼠标路径调用；
+  - `Alt+↑/↓` 只做根导航（`SessionNavLocateRoot` → `ScrollToRow`），不开模态；
+  - `Tab` 在 5 个 `TTuiSubview` 间循环，**消息区不在其中**；
+  - 无任何 slash 命令能开节点模态。
+  实测（探针 `kb_probe`）：长失败原因 `api.example.com` 在键盘可达路径下
+  完全不出现——R-B64 的成果对无鼠标用户等于零。
+
+  四仓对照（本刀必做项）：
+  - codex `pager_overlay`：整条 transcript 作为一个可滚动/可搜索 overlay，
+    无逐块选中模型 —— **拒绝**：code888 已有 PageUp/PageDown 与
+    Ctrl+Home/End 滚动，缺的不是「整条视图」而是「按块深入」。
+  - opencode：Web DOM，浏览器原生 Tab/Enter 可达 —— **不适用**（形态不同）。
+  - grok-build `actions/defaults.rs:381-393`：`OpenBlockViewer` 的
+    `default_key: key!(Enter)`、`context: When::ScrollbackFocused`，
+    配 `scrollback.set_selected(Some(i))` + `j`/`k` 逐块
+    （`select_next`/`select_prev`，`is_selectable()` 滤掉隐藏块，
+    `ensure_selected_visible` 跟随）—— **采纳模型**：打开详情必须是
+    「选中对象 + 单键」的关系，不能只有坐标。
+  - deepseek-harness `2026-07-30-tui-details-command.md`：详情是**有状态、
+    可查询的维度**，经命令可达而不依赖鼠标 —— **采纳判据**。
+  判据：视口首行所在的根必须能用**键盘单键**打开其模态，且模态里能看到
+  完整失败原因（与 R-B64 串联）。键选 `Alt+Enter`（`Alt+↑/↓` 已是根导航，
+  Alt+Enter 是它的自然延伸，且全仓零占用）。 }
+procedure TestKeyboardOpensRootModal;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  LAll: string;
+  S: TSessionSnapshot;
+begin
+  S := MakeSnapTree;
+  S.State := 'Failed';
+  S.ErrorText := '[turn_core] HTTP 0: http transport error: tcp connect failed ' +
+    '(111) after 3 attempts to https://api.example.com/v1/chat/completions';
+  S.ErrorAtMsgId := 'u1';
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  CheckTrue(Pos('❯', RowText(B, 0)) > 0,
+    'starts on root block: [' + RowText(B, 0) + ']');
+  CheckEqual('', Sess.State.Modal.Root, 'no modal before key');
+
+  { Alt+Enter = 打开视口首行所在根的模态（键盘单键，无需鼠标） }
+  K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+  Fx[0] := Default(TTuiEffect); Fx[1] := Default(TTuiEffect);
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual('u1', Sess.State.Modal.Root,
+    'Alt+Enter opens root modal from keyboard');
+
+  Sess.Render(B);
+  LAll := AllAsString(B);
+  { 与 R-B64 串联：键盘打开后同样能看到**完整**原因 }
+  CheckTrue(Pos('tcp connect failed', LAll) > 0,
+    'keyboard-opened modal shows reason head');
+  CheckTrue(Pos('api.example.com', LAll) > 0,
+    'keyboard-opened modal shows reason TAIL: ' + LAll);
+
+  { 负控：Esc 关掉后不得残留 }
+  K := Default(TKeyEvent); K.Code := kcEsc;
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual('', Sess.State.Modal.Root, 'Esc closes keyboard-opened modal');
+  Sess.Free;
+  B.Free;
+end;
+
 { 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
   既有 modal 点击用例一律点首行（块 0），把「块→根下标」换成常量也照样绿；
   本用例用双根快照点到非 0 块，钉住 ClickRoot/ClickRootId 这条判据。 }
@@ -11928,6 +11998,7 @@ begin
   T.Test('R-B64 failed root modal shows full reason',
     @TestFailedRootModalShowsFullReason);
   T.Test('R-B64b reason lines lossless', @TestReasonLinesLossless);
+  T.Test('R-B65 keyboard opens root modal', @TestKeyboardOpensRootModal);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

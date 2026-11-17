@@ -17160,3 +17160,28 @@
 - 契约同步：tui CONTRACT 新增 §115（含四仓对照表、两条门的分工、交叉验证证据、R-B64c 撤销理由、鼠标上报结论更正）。
 - 提交：`d56706ac`。
 - 下一步：回长期循环 ①。
+
+## R-B65 — 长期机制第 57 轮：键盘单键到达节点模态（四仓对照，2026-11-18）
+
+- 目标：修掉「R-B64 的成果只能靠鼠标触及」——无鼠标用户在真终端里看不到被截断的失败原因尾部。
+- 缺陷取证（先红）：
+  - 探针 `/tmp/opencode/rb64/kb_probe`（100×30，合成 133 字节长原因）：`Alt+Up` 后 `Modal.Root` 仍为 `''`；`Enter` 后仍为 `''`；`Tab` 只在 `Tab1→1 Tab2→2 Tab3→3 Tab4→4 Tab5→0` 循环（消息区不在 `TTuiSubview` 内）；屏上 `api.example.com` = **FALSE**。
+  - 真 tmux（100×30，mock LLM 复现失败轮）：块头停在 `…tcp connect faile…`，`M-Up` 无变化。
+  - 根因：`ModalActionAtRow` 只由鼠标路径调用；`NavigateRoot` 只 `ScrollToRow` 不开模态；无 slash 命令可开节点模态。
+- 四仓对照：
+  - codex `pager_overlay`：整条 transcript 当可滚动/可搜索 overlay，**无逐块选中** → **拒绝**（本仓已有 PageUp/PageDown + Ctrl+Home/End，缺的是「按块深入」）。
+  - opencode：Web DOM 原生 Tab/Enter → **不适用**。
+  - grok-build `actions/defaults.rs:381-393`：`OpenBlockViewer` `default_key: key!(Enter)` + `context: When::ScrollbackFocused`，配 `set_selected` + `j`/`k`（`select_next/prev`、`is_selectable()` 滤隐藏块、`ensure_selected_visible` 跟随）→ **采纳模型**（详情 = 选中对象 + 单键，不是坐标）。
+  - deepseek-harness `/details`：详情是**有状态、可查询的维度**，经命令可达、不依赖鼠标 → **采纳判据**。
+- 键位：`Alt+Enter`。`Alt+↑/↓` 根导航、`Alt+Home/End` 首末跳，Alt+Enter 是同族延伸（换根 → 深入当前根）；全仓零占用；裸 `Enter` 的提交语义不动。
+- 改动：
+  - `src/code888.tui.session.input.pas`：`TSessionPreEditKeyOp` 加 `peoOpenRoot`；`SessionPreEditKeyOp` 在 Alt+Home/End 之后、`composer 空 → ↑↓ 滚动` 之前判 `kcEnter + kmAlt`。
+  - `src/code888.tui.session.nodemodal.pas`：新增 `ModalOpenRootAtRow0`——取值链与鼠标同源（`FBlockIndex0` → `RootOf` → 根 Id → `ModalOpenRoot`），起点是「视口首行」；空 Id / 无效块收敛 `False`。
+  - `src/code888.tui.session.keyroute.pas`：`KeyPreEdit` 的 `peoOpenRoot` 分支派发；开成与否都算本键已消费（不是「开不了就换行」的软键）。
+- 门：`R-B65 keyboard opens root modal`（`tests/tui/test_session.lpr`，渲染级 + 端到端键路）：`ApplyEvent(Alt+Enter)` 后 `Modal.Root='u1'`、能读到原因头 `tcp connect failed`、能读到尾部 `api.example.com`（与 R-B64 串联）、Esc 关闭后不残留。
+- 负向验证：`Exit(peoOpenRoot)` → `Exit(peoPass)` 后重编，`Alt+Enter opens root modal from keyboard: expected "u1", actual ""`，`257 passed, 1 failed`——**只有本门红**，无连带。恢复后 `258 passed, 0 failed`。
+- **真机取证踩到的自身错误（记下来）**：第一次真机 `M-Enter` 毫无反应，先怀疑输入解码。raw tty 读字节确认 `x` + `M-Enter` → `78 1b 0d`；`ParseOne(1b 0d)` → `Kind=evKey Code=kcEnter Mods=[kmAlt]`：**传输与解析都正常**。真正原因是 `build/bin/code888`（02:58）**早于**源码（03:27/03:30），真机跑的是旧二进制。重建（03:33）后复验通过。教训：真机证据必须先核对二进制/源码时间戳，否则会把「没编译」误判成「输入层坏了」。
+- 真 tmux 证据（100×30）：按 `Alt+Enter` 后模态出现——`dialog …-3` / `❯ 这轮注定失败` / `✗ 失败: [turn_core] HTTP 0: http transport error: tcp connect failed (111)` / `0 响应 · 1 块` / 10 动作栏；两个负控：`Esc` 关闭不留残影、composer 有 `abc` 时 Alt+Enter 不吞字不提交。
+- 验证：`test_tui_session` **258/258**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3303**，零新依赖边）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3989→**3990**。
+- 契约同步：tui CONTRACT 新增 §116（四仓对照表、键位理由、三处落点、门与负向验证、真机证据与旧二进制自查）。
+- 下一步：回长期循环 ①。

@@ -180,6 +180,12 @@ type
     procedure JumpToFail(out AEffects: array of TTuiEffect);
     function NavigateRoot(ADelta: Integer;
       out AEffects: array of TTuiEffect): Integer;
+    { R-B65：开**视口首行所在根**的对话模态（键盘单键入口）。与鼠标
+      `ModalActionAtRow` 同源判据（都经 `FBlockIndex0` → `RootOf`），差别只在
+      取值方式：鼠标给坐标，键盘给「当前视口首行」这一选中对象——
+      grok-build `OpenBlockViewer`（`When::ScrollbackFocused` + 选中块）同构。
+      返回真值 = 确实开了模态（块下标无效 / 无根 / 根不存在 → False，零副作用）。 }
+    function ModalOpenRootAtRow0: Boolean;
 
     { S43 子树搜索 }
     procedure RebuildSearchHits;
@@ -410,6 +416,24 @@ end;
 function TNodeModalCtl.ModalSel: Integer;
 begin
   Result := FState^.Modal.Sel;
+end;
+
+{ R-B65：键盘单键开模态。取值链与鼠标 `ModalActionAtRow` 同源
+  （`FBlockIndex0` → `RootOf` → 根 Id → `ModalOpenRoot`），只是起点是
+  「视口首行」而非点击坐标——有鼠标时点哪算哪，没鼠标时当前视口首行就是
+  「选中对象」。空 Id / 无效块一律收敛 False（零 effect、零状态写）。 }
+function TNodeModalCtl.ModalOpenRootAtRow0: Boolean;
+var
+  LBlock, LRoot: Integer;
+begin
+  Result := False;
+  LBlock := FBlockIndex0();
+  if LBlock < 0 then
+    Exit;
+  LRoot := FTree^.RootOf(LBlock);
+  if (LRoot < 0) or (LRoot >= System.Length(FTree^.Nodes)) then
+    Exit;
+  Result := ModalOpenRoot(FTree^.Nodes[LRoot].Id);
 end;
 
 { 模态子树节点数（测试/渲染用） }

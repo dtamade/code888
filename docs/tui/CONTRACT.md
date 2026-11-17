@@ -7124,3 +7124,103 @@ pty 直抓启动序列实测：`[?1003h` `[?1006h` `[?1049h` `[?2004h` `[?2026h`
 0 失败**；`check-modules` **PASS**（allowlist edges 3302 → **3303**，新增
 `session.export → nextpas.core.text.width` 边）；`FULL=1 make test` **RC=0**
 （见下方收尾记录）；GEN 3987 → **3989**。
+
+---
+
+## 116. R-B65 — 键盘单键到达节点模态（2026-11-18）
+
+**缺陷取证（真 tmux + 探针，先红后修）**：R-B64 让失败根模态显示完整原因，
+但模态**只有鼠标能开**——
+`ModalActionAtRow` 只由鼠标路径调用；`Alt+↑/↓` 只做根导航
+（`NavigateRoot` → `ScrollToRow`，**不开模态**）；`Tab` 在 5 个
+`TTuiSubview`（`svComposer/svSlash/svTodo/svPlan/svSubagents`）间循环，
+**消息区不在其中**；无 slash 命令能开节点模态。
+
+探针 `kb_probe`（100×30，合成 133 字节长原因）实测：
+
+```
+初始 Modal.Root = []
+Alt+Up 后 Modal.Root = []      ← 只滚动，不开
+Enter 后 Modal.Root = []       ← 裸 Enter 是提交，不是开详情
+屏上有 api.example.com = FALSE ← 键盘可达路径下原因尾部完全不出现
+Tab1→1 Tab2→2 Tab3→3 Tab4→4 Tab5→0   ← 只在 5 个子视图循环
+```
+
+真 tmux（100×30，mock LLM 复现失败轮）同样确认 `M-Up` 无变化，块头停在
+`…tcp connect faile…`。结论：**R-B64 的成果对无鼠标用户等于零**。
+
+**四仓对照（本刀必做项）**：
+
+| 仓 | 键盘入口模型 | 判定 |
+|---|---|---|
+| codex | `pager_overlay` 把**整条 transcript** 当一个可滚动/可搜索 overlay（Ctrl+T），**无逐块选中** | **拒绝**：本仓已有 `PageUp/PageDown` + `Ctrl+Home/End`，缺的不是「整条视图」而是「按块深入」 |
+| opencode | Web DOM，浏览器原生 Tab/Enter 可达 | **不适用**（形态不同，无可移植模型） |
+| grok-build | `actions/defaults.rs:381-393`：`OpenBlockViewer` 的 `default_key: key!(Enter)`、`context: When::ScrollbackFocused`；配 `scrollback.set_selected(Some(i))` + `j`/`k`（`select_next`/`select_prev`，`is_selectable()` 滤隐藏块，`ensure_selected_visible` 跟随），`selection.rs:1185` 是 `if !try_open_child_from_selected_row() && foldable` | **采纳模型**：打开详情必须是「**选中对象 + 单键**」的关系，不能只有坐标 |
+| deepseek-harness | `/details`：详情是**有状态、可查询的维度**，经命令可达而不依赖鼠标（`2026-07-30-tui-details-command.md`） | **采纳判据**：键盘必须能到达详情 |
+
+**键位选择**：`Alt+Enter`。`Alt+↑/↓` 已是根导航、`Alt+Home/End` 是首末
+跳转，`Alt+Enter` 是同一族的自然延伸（换根 → 深入当前根），语义链完整；
+全仓此前**零占用**（`Ctrl+O` 只在会话名册打开时被占，不适用）。裸 `Enter`
+保持提交语义不动——打开详情绝不与「发送消息」抢键。
+
+**实现落点（三处，零新依赖边）**：
+
+1. `code888.tui.session.input.pas`：`TSessionPreEditKeyOp` 加 `peoOpenRoot`；
+   `SessionPreEditKeyOp` 在 Alt+Home/End 分支之后、`composer 空 → ↑↓ 滚动`
+   之前判 `kcEnter + kmAlt`。
+2. `code888.tui.session.nodemodal.pas`：新增 `ModalOpenRootAtRow0`，取值链与
+   鼠标同源（`FBlockIndex0` → `FTree^.RootOf` → 根 Id → `ModalOpenRoot`），
+   只是起点是「视口首行」而非点击坐标。空 Id / 无效块收敛 `False`。
+3. `code888.tui.session.keyroute.pas`：`KeyPreEdit` 的 `peoOpenRoot` 分支
+   派发；无论开成与否都算本键已消费（`Alt+Enter` 不是「开不了就换行」的软键，
+   换行是裸 `Enter` 的语义）。
+
+**门**：`R-B65 keyboard opens root modal`（`tests/tui/test_session.lpr`，
+**渲染级 + 端到端键路**）：失败根 + 133 字节长原因 → `ApplyEvent(Alt+Enter)`
+后 ①`Modal.Root = 'u1'`、②模态里能读到原因头 `tcp connect failed`、
+③能读到**尾部** `api.example.com`（与 R-B64 串联）、④Esc 关闭后不残留。
+
+**负向验证**：把 `Exit(peoOpenRoot)` 改成 `Exit(peoPass)` 后重编，
+`Alt+Enter opens root modal from keyboard: expected "u1", actual ""`，
+`257 passed, 1 failed` —— 只有本门红，无连带。恢复后 `258 passed, 0 failed`。
+
+**真 tmux 证据（本轮自查抓到自己一次错取证）**：第一次真机验证 `M-Enter`
+毫无反应，先怀疑输入解码。用 raw tty 读字节（`tty.setraw` + `select`）确认
+`x` + `M-Enter` → `78 1b 0d`，再用 `ParseOne` 探针确认 `1b 0d` →
+`Kind=evKey Code=kcEnter Mods=[kmAlt]`：**传输与解析都没问题**。真正原因是
+`build/bin/code888` 时间戳 02:58 **早于**源码 03:27/03:30——真机跑的是旧
+二进制。重建后（03:33）复验通过。教训与 `test_tui_session` 假红同源：
+**真机证据必须先核对二进制/源码时间戳**，否则会把「没编译」误判成
+「输入层坏了」。
+
+重建后真 tmux（100×30，失败轮块头截断）：
+
+```
+按 Alt+Enter 前：
+╭─ ❯ 这轮注定失败 · ✗ 失败: [turn_core] HTTP 0: http transport error: tcp connect faile…───── ─╮
+这轮注定失败
+╰───────────────────────────────────────────────────────────────────────────────────────────────╯
+
+按 Alt+Enter 后：
+        ╭──────────────────────────────────────────────────────────────────────────────────╮
+        │  dialog msg-s-01a1eaffc74175b6b56fb8a7c6b82a99-3                              [x]│
+        ├──────────────────────────────────────────────────────────────────────────────────┤
+        │❯ 这轮注定失败                                                                    │
+        │  ✗ 失败: [turn_core] HTTP 0: http transport error: tcp connect failed (111)      │
+        │0 响应 · 1 块                                                                     │
+        ├──────────────────────────────────────────────────────────────────────────────────┤
+        │          [copy]  export  search  fold  breakpoint  close  fork  xdiff            │
+        ╰──────────────────────────────────────────────────────────────────────────────────╯
+```
+
+（真机 mock 的错误串本身止于 `(111)`，无后续；折行路径由 R-B64b 纯函数门
+与 R-B64 渲染门覆盖。）
+
+两个真机负控：①`Esc` 关闭后模态消失、不留残影；②composer 有 `abc` 时
+`Alt+Enter` 仍只开模态，**不吞字、不提交**（`abc` 原样保留）。
+
+**验证**：`test_tui_session` **258/258 passed**（257 + 新门 1）；
+`test-tui-nested` **RC=0，0 失败**；`check-modules` **PASS**（allowlist
+edges 仍 **3303**，本刀零新依赖边）；`FULL=1 make test` **RC=0，87 个
+测试块全过**；GEN 3989 → **3990**。
+

@@ -1395,6 +1395,14 @@ begin
       Exit(FNodeModal.NavigateRoot(-1, AEffects));
     peoNavNext:
       Exit(FNodeModal.NavigateRoot(1, AEffects));
+    peoOpenRoot:
+      begin
+        { R-B65：键盘单键深入当前根（视口首行所在根）。开成与否都算本键
+          已消费——Alt+Enter 不是「开不了就退回换行」的软键（换行是裸
+          Enter 的语义，二者不能混）。 }
+        FNodeModal.ModalOpenRootAtRow0;
+        Exit(0);
+      end;
     peoJumpFirst:
       Exit(FJumpToRootPos(0, AEffects));
     peoJumpLast:
