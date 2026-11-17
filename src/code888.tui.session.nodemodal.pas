@@ -38,6 +38,7 @@ uses
   code888.tui.port,
   code888.tui.theme,
   code888.tui.layout,
+  code888.tui.modal,
   code888.tui.tree,
   code888.session.export,
   code888.tui.session.state,
@@ -204,6 +205,12 @@ type
       `ScrollBy` 的钳制——键盘与滚轮写**同一份** `Top`（grok 滚动条/滚轮
       共用 list_state 偏移的同构）。 }
     procedure ScrollWheel(ADelta: Integer);
+    { R-B68：模态盒内点击归属。返回 True = 本事件已被模态消费（不再落到
+      背后滚动区）。语义：`[x]` → 关；动作栏 → 选中并执行（与键盘 Enter
+      同一条 `MsgModalCb` 派发）；其余框内 → 吞掉。框几何来自**本帧渲染**
+      （`FModalBox`），与绘制同源；本帧未渲染过（空盒）→ 一律不消费。 }
+    function BoxClick(AKind: TMouseEventKind; AX, AY: Integer;
+      out AEffects: array of TTuiEffect): Boolean;
 
     { S43 子树搜索 }
     procedure RebuildSearchHits;
@@ -355,6 +362,9 @@ type
     FHit: TSessionModalHit;
     FGlobalSearch: TGlobalSearchState;
     FSettingsOpen: Boolean;
+    { R-B68：本帧模态盒几何（渲染写入、鼠标命中读取；同一帧一致）。
+      空盒（BoxW=0）= 本帧没画基础模态 → 点击不归模态。 }
+    FModalBox: TModalGeom;
 
   public
     { 单击根查询三回调（view ClickAction 装配注入；原为会话的 public 面，
@@ -488,6 +498,43 @@ end;
 procedure TNodeModalCtl.ScrollWheel(ADelta: Integer);
 begin
   ScrollBy(ADelta * kModalWheelLines);
+end;
+
+function TNodeModalCtl.BoxClick(AKind: TMouseEventKind; AX, AY: Integer;
+  out AEffects: array of TTuiEffect): Boolean;
+var
+  LIdx: Integer;
+begin
+  Result := False;
+  { 释放沿：按下落在框内 → 本释放也归模态（即使按下已关掉模态）。 }
+  if FState^.Modal.Root = '' then
+    Exit;
+  if FModalBox.BoxW <= 0 then
+    Exit;
+  if (AX < FModalBox.X) or (AX >= FModalBox.X + FModalBox.BoxW) or
+    (AY < FModalBox.Y) or (AY >= FModalBox.Y + FModalBox.BoxH) then
+    Exit;
+  Result := True;                       { 框内：无论命中什么都归模态 }
+  { [x] 关闭（标题行右端 3 列，与 ModalRenderBox 的 CloseX = X1-3 同源）。 }
+  if (AY = FModalBox.Y + 1) and
+    (AX >= FModalBox.X + FModalBox.BoxW - 4) then
+  begin
+    FDispatch(TuiMsgSimple(taModalClose), AEffects);
+    Exit;
+  end;
+  { 动作栏（ActY = Y + 3 + ViewH + 1，与 ModalRenderFooter 同源）。 }
+  if AY = FModalBox.Y + 3 + FModalBox.ViewH + 1 then
+  begin
+    LIdx := SessionExportModalActionHit(FState^.Modal.Sel, ActCount,
+      SessionModalActionNames, FModalBox.BoxW - 2,
+      AX - (FModalBox.X + 1));
+    if LIdx >= 0 then
+    begin
+      FState^.Modal.Sel := LIdx;
+      { 与键盘 Enter 完全同一条派发（不新开路径）。 }
+      MsgModalCb(TuiMsgModalAction(LIdx), AEffects);
+    end;
+  end;
 end;
 
 { 模态子树节点数（测试/渲染用） }
@@ -1609,6 +1656,7 @@ var
 begin
   { 整块单源见 session.view（ModalRender 纯编排；与旧内联逐字节一致；
     根下标与动作数经 export 现解，与旧 RootNode/ActCount 同源）。 }
+  FModalBox := Default(TModalGeom);
   if (FState <> nil) and (FTree <> nil) then
   begin
     if FState^.Modal.ForkOpen then
@@ -1620,7 +1668,7 @@ begin
       SessionViewModalRenderCross(ABuf, ALayout, FState^.Modal, FCache, FTheme)
     else
       SessionViewModalRender(ABuf, ALayout, FState^.Modal, FCache,
-        FTree^, FModel, FTheme);
+        FTree^, FModel, FTheme, FModalBox);
   end;
   if (FGlobalSearch.Phase = gsEmpty) and (not FSettingsOpen) then
     Exit;

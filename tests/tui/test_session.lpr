@@ -224,6 +224,32 @@ begin
     Result := Result + #10 + RowAsString(ABuf, I);
 end;
 
+{ R-B68：按**单元格**取一行文本（列精确）。`RowAsString` 返回 UTF-8 字节串，
+  `Pos` 得到的是**字节**下标——框线 `│` 是 3 字节，拿它当列点鼠标会偏几位
+  （本轮实测：`[x]` 真实列 90，`Pos` 给出 91，点 92 落在框外）。 }
+function CellTextAt(ABuf: TBuffer; AX, AY, AN: Integer): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to AN - 1 do
+    Result := Result + CellGlyphAsString(ABuf.CellAt(AX + I, AY)^);
+end;
+
+{ 在 AY 行找 AStr 的起始**列**（-1 未命中）。 }
+function FindCellCol(ABuf: TBuffer; AY: Integer; const AStr: string): Integer;
+var
+  C, N: Integer;
+begin
+  Result := -1;
+  N := System.Length(AStr);
+  if N = 0 then
+    Exit;
+  for C := 0 to ABuf.Width - N do
+    if CellTextAt(ABuf, C, AY, N) = AStr then
+      Exit(C);
+end;
+
 { R-B66：只取模态框内的列（100 列终端下盒 X=8、宽 84 → 列 9..90）。
   背后滚动区也会画工具名，不切列会得到恒真的污染断言。 }
 function ModalSliceHas(ABuf: TBuffer; const AMarker: string): Boolean;
@@ -5114,6 +5140,104 @@ begin
   Sess.Render(B);
   CheckTrue(Sess.State.View.Offset <> LOff0,
     'wheel still scrolls background when modal is closed');
+  Sess.Free;
+  B.Free;
+end;
+
+{ R-B68：**模态框内的点击必须归模态**（动作栏可点、`[x]` 可关、正文不穿透）。
+  缺陷：`TNodeModalCtl.ActionAtRow` 把坐标喂 `SessionViewClickAction`（滚动区
+  内容），完全不认模态盒——点动作栏没反应，点正文会选中/折叠甚至切换背后的块。
+
+  四仓对照（本刀必做项）：
+  - codex `app/owned_transcript.rs:325-333`：`has_modal` 时鼠标事件先判
+    「模态是否拥有交互」，`centered_dialog` 之外的键/滚轮算模态层 —— **采纳**：
+    命中判定以「模态盒」为单位，不以「背后内容」为单位。
+  - opencode `workspaces/selection/dialog.tsx:700-706`：模态滚动锁只认自己的
+    容器、显式拦截冒泡 —— **采纳判据**：框内事件不得落到背后。
+  - grok-build `app/agent_view/viewer.rs:1179` 同段既有滚轮也有点击：查看器
+    自己维护 `pane_area` 命中（`selection.rs:225-245` 用 `scrollbar_area()` /
+    `pane_area` 判坐标）—— **采纳**：模态自己算盒、自己判命中。
+  - deepseek-harness 详情区把滚动/位置当区域维度（`scroll = details/top/view`）
+    —— **采纳判据**：模态的可见几何是状态，不是绘制副产物。
+
+  判据：①点动作栏 `search` 必须选中并执行（与键盘 Enter 同一条派发）；
+  ②点 `[x]` 关闭；③点正文不改 `Modal.Root` / `Modal.Sel`（不穿透）。 }
+procedure TestModalSwallowsAndRoutesClicks;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  S: TSessionSnapshot;
+  LRow, LTitleRow, LCol, LSel0, I: Integer;
+begin
+  S := MakeTallTurnSnap(40);
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  CheckEqual('u1', Sess.State.Modal.Root, 'modal open for click test');
+
+  { ① 动作栏：点 search 段（列取渲染后的真实位置，不猜几何） }
+  LRow := -1;
+  for I := 0 to B.Height - 1 do
+    if Pos('[copy]', RowAsString(B, I)) > 0 then
+    begin
+      LRow := I;
+      Break;
+    end;
+  CheckTrue(LRow >= 0, 'action bar row found');
+  LCol := FindCellCol(B, LRow, 'search');
+  CheckTrue(LCol >= 0, 'search action visible in bar');
+  Sess.ApplyMouseEffect(mkDown, mbLeft, LCol + 1, LRow, 0, Fx);
+  Sess.ApplyMouseEffect(mkUp, mbLeft, LCol + 1, LRow, 0, Fx);
+  CheckEqual(2, Sess.State.Modal.Sel, 'click selects the clicked action');
+  CheckTrue(Sess.State.Modal.SearchOpen,
+    'click on [search] runs the action (same dispatch as Enter)');
+  { 关搜索，回基础模态 }
+  K := Default(TKeyEvent); K.Code := kcEsc;
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  CheckEqual('u1', Sess.State.Modal.Root, 'still on same root after search');
+
+  { ③ 正文：点模态第一条内容行，不得切换根、不得改动作选中 }
+  LTitleRow := -1;
+  for I := 0 to B.Height - 1 do
+    if Pos('dialog u1', RowAsString(B, I)) > 0 then
+    begin
+      LTitleRow := I;
+      Break;
+    end;
+  CheckTrue(LTitleRow >= 0, 'modal title row found');
+  LSel0 := Sess.State.Modal.Sel;
+  { 点标题行（框内、远离 [x]）：属于「正文区」的穿透判定。 }
+  LCol := FindCellCol(B, LTitleRow, 'dialog');
+  CheckTrue(LCol >= 0, 'modal title text column found');
+  Sess.ApplyMouseEffect(mkDown, mbLeft, LCol + 1, LTitleRow, 0, Fx);
+  Sess.ApplyMouseEffect(mkUp, mbLeft, LCol + 1, LTitleRow, 0, Fx);
+  CheckEqual('u1', Sess.State.Modal.Root,
+    'click inside modal body must NOT reach the scrollback behind');
+  CheckEqual(LSel0, Sess.State.Modal.Sel,
+    'click inside modal body must not change action selection');
+
+  { ② [x] 关闭 }
+  Sess.Render(B);
+  LTitleRow := -1;
+  for I := 0 to B.Height - 1 do
+    if Pos('[x]', RowAsString(B, I)) > 0 then
+    begin
+      LTitleRow := I;
+      Break;
+    end;
+  CheckTrue(LTitleRow >= 0, 'close button visible');
+  LCol := FindCellCol(B, LTitleRow, '[x]');
+  CheckTrue(LCol >= 0, 'close button column found');
+  Sess.ApplyMouseEffect(mkDown, mbLeft, LCol + 1, LTitleRow, 0, Fx);
+  Sess.ApplyMouseEffect(mkUp, mbLeft, LCol + 1, LTitleRow, 0, Fx);
+  CheckEqual('', Sess.State.Modal.Root, 'click [x] closes the modal');
   Sess.Free;
   B.Free;
 end;
@@ -12202,6 +12326,7 @@ begin
   T.Test('R-B65 keyboard opens root modal', @TestKeyboardOpensRootModal);
   T.Test('R-B66 long subtree modal scrolls', @TestModalScrollLongSubtree);
   T.Test('R-B67 modal wheel scrolls modal', @TestModalWheelScrollsModal);
+  T.Test('R-B68 modal swallows inside clicks', @TestModalSwallowsAndRoutesClicks);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

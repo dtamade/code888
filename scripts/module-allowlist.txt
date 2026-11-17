@@ -2780,6 +2780,7 @@ code888.tui.session.nodemodal	code888.session.export	baseline	-
 code888.tui.session.nodemodal	code888.tui.app	baseline	-
 code888.tui.session.nodemodal	code888.tui.filepane	baseline	-
 code888.tui.session.nodemodal	code888.tui.layout	baseline	-
+code888.tui.session.nodemodal	code888.tui.modal	baseline	-
 code888.tui.session.nodemodal	code888.tui.port	baseline	-
 code888.tui.session.nodemodal	code888.tui.render	baseline	-
 code888.tui.session.nodemodal	code888.tui.scrollback.model	baseline	-

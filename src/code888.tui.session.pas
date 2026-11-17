@@ -1640,6 +1640,9 @@ begin
       FNodeModalCtl.ScrollWheel(1);
     Exit(True);
   end;
+  { R-B68：同上（非 effect 入口；派发结果丢弃，与既有 Fx 局部量同形）。 }
+  if FNodeModalCtl.BoxClick(AKind, AX, AY, Fx) then
+    Exit(True);
   { E2-T1/E3-T5：编辑页在场即占右栏整块——带内鼠标归编辑页（点击落
     caret / 拖拽选区 / 滚轮页滚，E3-T5 接线）；编辑页带外但文件窗带内
     只吞不动作（焦点保留、Esc 回树页后键盘仍在）。带外照旧（主列选区/
@@ -1690,6 +1693,10 @@ begin
       FNodeModalCtl.ScrollWheel(1);
     Exit(True);
   end;
+  { R-B68：模态盒内点击归模态——`ActionAtRow` 只映射滚动区内容，不认模态盒；
+    不拦就会点动作栏无反应、点正文选中/折叠/切换背后的块。 }
+  if FNodeModalCtl.BoxClick(AKind, AX, AY, AEffects) then
+    Exit(True);
   { E2-T1/E3-T5：编辑页在场同 ApplyMouse（带内归编辑页：落点/拖拽/滚轮
     直接改文件态机，effect 面零新 effect）。 }
   if FEditorCtl.Active then

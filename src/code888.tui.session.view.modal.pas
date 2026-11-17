@@ -51,7 +51,7 @@ procedure SessionViewModalRenderBp(ABuf: TBuffer; const ALayout: TTuiLayout;
 procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
   const ATree: TResponseTree; const AModel: TScrollbackModel;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; out AGeom: TModalGeom);
 
 { P2-165 主题选择器（app-only）：枚举面 + 描述行 + 选中项配色预览。
   与既有 picker 同形（ModalGeom/Box/Track/Footer，宽 56、可见 9）；
@@ -110,7 +110,7 @@ end;
 procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
   const ATree: TResponseTree; const AModel: TScrollbackModel;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; out AGeom: TModalGeom);
 var
   LRoot, LSub: Integer;
   LNodes: array of Integer;
@@ -122,6 +122,9 @@ var
   LG: TModalGeom;
   LNoDiff: Boolean;
 begin
+  { R-B68：本帧模态盒几何（鼠标命中用）。空 = 本帧没画基础模态
+    （搜索/对比/fork/X/bp 子模态暂不填，已登记 ROADMAP）。 }
+  AGeom := Default(TModalGeom);
   { t13f：可见首项初值。四个分支里只有「有列表且有选中项」的三支会重算它，
     剩下的分支（空列表 / 无选中项的动作清单）靠这个初值渲染滚动条偏移，
     免得读到栈垃圾。 }
@@ -303,6 +306,7 @@ begin
     picker/result 段保持 56（内容短，无需加宽）。 }
   LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
     ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 84, LMaxVis, LContentN);
+  AGeom := LG;
   LTitle := SessionExportDialogTitle(AModal.Root);
   ModalRenderBox(ABuf, LG, LTitle, ATheme);
   LRow := LG.Y + 3;

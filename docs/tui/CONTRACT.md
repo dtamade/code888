@@ -7395,3 +7395,94 @@ step-23 │❯ 跑 30 轮工具            ▶ Exec  │❯ 跑 30 轮工具
 **验证**：`test_tui_session` **260/260**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3303**，零新依赖边）；`FULL=1 make test`
 **RC=0，87 个测试块全过**；GEN 3991 → **3992**。
+---
+
+## 119. R-B68 — 模态框内的点击必须归模态（2026-11-18）
+
+**缺陷取证（代码面 + 真机，先红）**：R-B67 修了滚轮，但**点击**仍然穿透。
+`TNodeModalCtl.ActionAtRow` 把坐标直接喂 `SessionViewClickAction`（滚动区
+内容）——它根本不知道模态盒在哪。后果：
+
+- 点动作栏（`[copy]`/`export`/…）**没有任何反应**；
+- 点模态正文会选中/折叠、甚至切换**背后的块**（`scaAllMiss` 分支会调
+  `ModalOpenRoot` / `FFoldRoot`）。
+
+真机（100×30，mock 30 轮 `Exec`）：`[search]` 点击无反应；`[x]` 点击无反应。
+
+**四仓对照（本刀必做项）**：
+
+| 仓 | 点击归属模型 | 判定 |
+|---|---|---|
+| codex | `app/owned_transcript.rs:325-333`：`has_modal` 时先判「模态是否拥有交互」，命中判定以**模态**为单位 | **采纳**：框内即模态 |
+| opencode | `workspaces/selection/dialog.tsx:700-706`：模态滚动锁只认自己的容器、显式拦冒泡 | **采纳判据**：框内事件不得落到背后 |
+| grok-build | `views/block_viewer/selection.rs:225-245` 用 `pane_area` / `scrollbar_area()` 自算命中，查看器自己判坐标 | **采纳**：模态自己算盒、自己判 |
+| deepseek-harness | 详情区把可见几何当区域维度（`scroll = details/top/view`） | **采纳判据**：可见几何是状态，不是绘制副产物 |
+
+**实现（五文件）**：
+
+1. `code888.tui.session.view.modal.pas`：`SessionViewModalRender` 增
+   `out AGeom: TModalGeom`，基础模态把**本帧实际** `LG` 交回（搜索/对比/
+   fork/X/bp 子模态暂不填，见「已知边界」）。
+2. `code888.tui.session.nodemodal.pas`：新增私有 `FModalBox: TModalGeom`
+   （渲染写入、命中读取，同帧一致）；公开
+   `BoxClick(AKind, AX, AY; out AEffects): Boolean`：
+   - 框外 / 空盒 / 无模态 → `False`（照旧走原路）；
+   - 框内一律 `True`（**先归属，再看命中**）：
+     - 标题行右端 3 列 = `[x]` → `taModalClose`；
+     - `ActY = Y+3+ViewH+1` = 动作栏 → 列映射后**选中并执行**，
+       派发走 `MsgModalCb(TuiMsgModalAction(Idx))`——与键盘 `Enter`
+       完全同一条 `SessionViewModalActionDispatch`，不新开路径；
+     - 其余框内 → 吞掉（零 effect）。
+3. `code888.tui.session.export.pas`：新增纯函数
+   `SessionExportModalActionHit(ASel, ACount, ANames, AContentW, AXRel)`，
+   与 `SessionExportModalActionText` + `ModalRenderFooter` 的居中/截断
+   逐字节同源（段宽 = 显示宽(name)+3；截断区 → -1，宁可不响应）。
+4. `code888.tui.session.pas`：`ApplyMouse` 与 `ApplyMouseEffect` 在滚轮钩子
+   之后、编辑器/树/指针路由之前调 `BoxClick`；命中即 `Exit(True)`。
+5. `scripts/module-allowlist.txt`：新增依赖边
+   `session.nodemodal → tui.modal`（`TModalGeom` 单源；regen 后
+   edges 3303 → **3304**）。
+
+**门**：`R-B68 modal swallows inside clicks`（`tests/tui/test_session.lpr`）：
+①点动作栏 `search` → `Modal.Sel = 2` 且 `SearchOpen = True`（与键盘同一条
+派发）；②Esc 关搜索后仍同根；③点标题正文 → `Modal.Root` / `Modal.Sel`
+不变（不穿透）；④点 `[x]` → 模态关闭。
+
+**门里踩到的自身错误（记下来）**：首版用 `Pos('[x]', RowAsString(...))`
+取列——`RowAsString` 是 **UTF-8 字节串**，框线 `│` 占 3 字节，字节下标
+≠ 显示列（实测 `[x]` 真实列 90，`Pos` 给 91，点 92 落在框外）。改为
+`CellTextAt`（按单元格取 glyph）后列才准。这条与 R-B66 的「只取模态框列」
+同族：**屏幕坐标取证必须走单元格，不能走字节**。
+
+**负向验证**：
+| 注入缺陷 | 门的位置 |
+|---|---|
+| `BoxClick` 整段禁用（`if True then Exit`） | **红**：`click selects the clicked action`（expected 2, actual 0） |
+
+另试过「撤掉释放沿 latch」——**门仍绿**：按下已被 `BoxClick` 吞掉，
+指针的 `FClick` 从未 armed，`MouseUp` 不会经 `ActionAtRow` 重开模态。
+按「不留未验证分支」原则，latch 已连字段带代码删除（当前不需要）。
+
+**真 tmux 证据（100×30，mock 30 轮 `Exec`；SGR 用 `send-keys -l` 透传）**：
+
+```
+① 点 [search]（col 38, row 22）：
+   ╭──────────────────────────────────────────────────────╮
+   │  search msg-…-3                                  [x]│
+   │>                                                     │
+   │no matches                                            │
+   │                   [jump]  [close]                    │
+   ╰──────────────────────────────────────────────────────╯
+
+② Esc → 基础模态回来；点标题正文（col 30, row 2）→ 模态不变、根不变
+③ 点 [x]（col 90, row 2）→ 模态关闭；2 秒后仍关闭（未被 MouseUp 重开）
+```
+
+**已知边界（登记 ROADMAP）**：搜索 / 对比 / fork / X / bp 五个子模态的
+渲染函数暂未回填 `FModalBox`——它们框内的点击仍会穿透。子模态都有关键盘
+路径（`Enter`/`Esc`/`↑↓`），且从基础模态动作栏进入，属可接受的过渡态。
+
+**验证**：`test_tui_session` **261/261**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（allowlist body 重建，edges 3303 → **3304**，
+新增 `session.nodemodal → tui.modal`）；`FULL=1 make test` **RC=0，87 个
+测试块全过**；GEN 3992 → **3993**。

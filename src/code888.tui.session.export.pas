@@ -166,6 +166,12 @@ function SessionExportModalSelectOn(AHitN: Integer): Boolean;
   截断留调用方 ClipToWidth 单点）。 }
 function SessionExportModalActionText(ASel, ACount: Integer;
   const ANames: array of string): string;
+{ R-B68：动作栏点中判定（纯函数）。AXRel = 点击列 - 内容左缘（LG.X+1）。
+  必须与 SessionExportModalActionText + ModalRenderFooter 的居中/截断逐字节
+  同源：段宽 = 显示宽(name)+3（`[name] ` 与 `  name ` 同宽），整串居中于
+  AContentW，超宽按 TruncateToWidth 截断（截断区 → -1，宁可不响应）。 }
+function SessionExportModalActionHit(ASel, ACount: Integer;
+  const ANames: array of string; AContentW, AXRel: Integer): Integer;
 { 模态行文批量构造（RenderModal 四段共用；const 树/模型/缓存零拷贝只读；
   返回未截断原文数组（长度 = 命中/候选/节点数），截断与选中样式由绘制侧
   SessionViewModalRows 单点执行；与各段旧内联映射逐字节一致）。 }
@@ -648,6 +654,31 @@ begin
       B.AppendStr(' ');
     end;
   Result := B.ToString;
+end;
+
+function SessionExportModalActionHit(ASel, ACount: Integer;
+  const ANames: array of string; AContentW, AXRel: Integer): Integer;
+var
+  LText: string;
+  LStart, LW, LSeg, LK: Integer;
+begin
+  Result := -1;
+  if (ACount <= 0) or (AContentW <= 0) then
+    Exit;
+  LText := SessionExportModalActionText(ASel, ACount, ANames);
+  LW := Integer(StringDisplayWidth(LText));
+  if LW > AContentW then
+    LW := AContentW;                    { 绘制侧 TruncateToWidth 同口径 }
+  LStart := (AContentW - LW) div 2;
+  if (AXRel < LStart) or (AXRel >= LStart + LW) then
+    Exit;
+  for LK := 0 to ACount - 1 do
+  begin
+    LSeg := Integer(StringDisplayWidth(ANames[LK])) + 3;
+    if AXRel < LStart + LSeg then
+      Exit(LK);
+    Inc(LStart, LSeg);
+  end;
 end;
 
 function SessionExportSearchRowTexts(const ATree: TResponseTree;

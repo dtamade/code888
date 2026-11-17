@@ -17235,3 +17235,27 @@
 - 验证：`test_tui_session` **260/260**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3303**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3991→**3992**。
 - 契约同步：tui CONTRACT 新增 §118。
 - 下一步：回长期循环 ①（候选：模态框内点击归属）。
+
+## R-B68 — 长期机制第 60 轮：模态框内的点击必须归模态（四仓对照，2026-11-18）
+
+- 目标：R-B67 修了滚轮，但**点击**仍穿透——`TNodeModalCtl.ActionAtRow` 把坐标喂 `SessionViewClickAction`（滚动区内容），不认模态盒。
+- 后果：点动作栏无反应；点正文会选中/折叠甚至切换背后的块（`scaAllMiss` → `ModalOpenRoot`/`FFoldRoot`）。真机：`[search]` 与 `[x]` 点击均无反应。
+- 四仓对照：
+  - codex `app/owned_transcript.rs:325-333`：has_modal 时先判「模态是否拥有交互」→ **采纳**（框内即模态）。
+  - opencode `workspaces/selection/dialog.tsx:700-706`：模态滚动锁只认自己容器、拦冒泡 → **采纳判据**。
+  - grok-build `views/block_viewer/selection.rs:225-245`：用 `pane_area`/`scrollbar_area()` 自算命中 → **采纳**（模态自己算盒）。
+  - deepseek-harness：可见几何当区域维度 → **采纳判据**。
+- 改动（五文件）：
+  - `view.modal`：`SessionViewModalRender` 增 `out AGeom: TModalGeom`，基础模态回填本帧 `LG`。
+  - `nodemodal`：私有 `FModalBox`（渲染写、点击读）；`BoxClick(AKind,AX,AY,out Fx)`——框外/空盒/无模态 → False；框内一律 True，其中 `[x]` → 关、动作栏 → 列映射后选中并执行（`MsgModalCb`，与键盘 Enter 同一条派发）、其余吞掉。
+  - `session.export`：新增纯函数 `SessionExportModalActionHit`（与 ActionText + Footer 居中/截断同源；段宽=显示宽+3；截断区 -1）。
+  - `session`：两个鼠标入口在滚轮钩子后调 `BoxClick`。
+  - `module-allowlist`：新边 `session.nodemodal → tui.modal`，edges 3303→**3304**。
+- 门：`R-B68 modal swallows inside clicks`——点 search → Sel=2 且 SearchOpen；Esc 后同根；点正文不改 Root/Sel；点 [x] 关闭。
+- **门里踩到的自身错误**：首版用 `Pos('[x]', RowAsString(...))` 取列——`RowAsString` 是 UTF-8 字节串，`│` 占 3 字节，字节下标≠显示列（真实列 90，`Pos` 给 91，点 92 落框外）。改用 `CellTextAt` 按单元格取 glyph。屏幕坐标取证必须走单元格。
+- 负向验证：`BoxClick` 整段禁用 → 红在 `click selects the clicked action`（expected 2, actual 0）。另试「撤掉释放沿 latch」→ **仍绿**（按下已被吞，`FClick` 未 armed，MouseUp 不经 ActionAtRow），按「不留未验证分支」连字段带代码删除。
+- 真机：点 `[search]`（col 38,row 22）→ 搜索子模态出现；Esc 回基础模态；点标题正文（col 30,row 2）无变化；点 `[x]`（col 90,row 2）→ 关闭，2 秒后仍关闭。
+- 已知边界：搜索/对比/fork/X/bp 五个子模态暂未回填 `FModalBox`，框内点击仍穿透（均有键盘路径，已登记 ROADMAP）。
+- 验证：`test_tui_session` **261/261**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3992→**3993**。
+- 契约同步：tui CONTRACT 新增 §119。
+- 下一步：回长期循环 ①。
