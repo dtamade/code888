@@ -17022,4 +17022,5 @@
   - 门禁：`check-core` PASS（191 条 missing 0）、`check-modules` PASS（edges=3300 未增）、`check-duplication` RC=0、`docs-check` PASS、`check-test-tempdir` PASS、`check-followup` PASS、GEN 3981 → 3983。
 - 契约同步：provider CONTRACT 新增 §9.5（注入面按调用隔离）；cli CONTRACT 新增 §5.24（RunCli 边界的 provider 注入隔离）。
 - 如实登记未决：连跑采样中曾有 **1 次** 出现 1 条红但未捕获用例名，随后 20 次采样未复现。**不声称已定位**；已知该批用例此前会出网，修复后已全部走 fake provider，可能相关但无证据。保持观察。
-- 下一步：`git commit`，然后 `make FULL=1 test` 做扩大范围验证。
+- **扩大范围验证（`FULL=1 make test`，提交 `62cda1fe` 之后跑）**：**RC=0**，87 个套件 **3806 passed / 0 failed / 0 skipped**（日志 `grep -c '^  x '` = 0）。含 `test_phase1` 243/0、`test_provider` 249/0 + `test_mapper_extend` 5/0、`test_session` 256/0、`test_config` 72/0。全量静态门同步绿：docs-check / gen-test-count(3983) / check-core / check-modules(edges=3300) / check-duplication / check-test-tempdir / check-core-resolve-single / check-release-filter / check-core-negatives / tui-suites-check / check-editor-plan。
+- 下一步：回长期循环 ①（`PLAN-realuse-longterm.md`）找下一处真实缺陷。
