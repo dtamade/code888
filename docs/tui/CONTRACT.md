@@ -7321,3 +7321,77 @@ tool_calls」造长轮次，模态只有 **4 个节点**（`3 响应 · 1 工具
 **验证**：`test_tui_session` **259/259**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3303**，零新依赖边）；`FULL=1 make test`
 **RC=0，87 个测试块全过**；GEN 3990 → **3991**。
+---
+
+## 118. R-B67 — 模态在场时滚轮必须归模态（2026-11-18）
+
+**缺陷取证（真机 + 门，先红）**：R-B66 给了模态 `Top` 与键盘翻页，但**鼠标
+路径完全不看模态**——`SessionViewApplyMouse` 的 `mkScrollUp/Down` 直接走
+`AOnJumpScroll`，滚的是背后滚动区。
+
+真 tmux（100×30，mock 30 轮 `Exec`；滚轮用 `tmux send-keys -l` **逐字节
+透传** SGR `<64`/`<65`，实测 raw tty 收到 `1b 5b 3c 36 35 …`）：
+
+```
+滚轮前：                          滚轮向上 ×5：
+跑 30 轮╭──…                     跑 30 轮╭──…
+▶ Exec  │ dialog …                 $ echo s│ dialog …
+$ echo s│                          step-20 ├──…
+step-23 │❯ 跑 30 轮工具            ▶ Exec  │❯ 跑 30 轮工具
+▶ Exec  │  · thinking              $ echo s│  · thinking
+```
+
+左侧背景从 `step-23` 滚到 `step-20`，而模态首行 `❯ 跑 30 轮工具`
+**纹丝不动**——用户对着模态滚轮，动的是它背后的对话。
+
+（附带纠正：此前记「tmux 无法注入鼠标」只对**多键** `send-keys` 成立；
+`send-keys -l` 会把整串当字节透传，SGR 序列可原样到达应用。取证方式从此
+不必再走 Python pty。）
+
+**四仓对照（本刀必做项）**：
+
+| 仓 | 滚轮归属模型 | 判定 |
+|---|---|---|
+| codex | `app/owned_transcript.rs:328-333`：`has_modal` 时 `ScrollUp/ScrollDown` **仍算** `modal_transcript_mouse` 送进模态层；其余鼠标事件才看 modal 是否拥有交互 | **采纳**：滚轮优先归模态 |
+| opencode | `workspaces/selection/dialog.tsx:704` + `overscroll-behavior: contain`：模态滚动锁只认自己的滚动容器，事件不许冒到背后 | **采纳判据**：滚动不得穿透 |
+| grok-build | `app/agent_view/viewer.rs:1179`：`MouseEventKind::ScrollUp => viewer.handle_scroll(-3)`，查看器直接吃滚轮 | **采纳步进**：3 行/格 |
+| deepseek-harness | `session-question-dock-experimental.tsx:369`：`scroll = details/top/view` 按区域保存滚动维度 | **采纳判据**：键盘与滚轮写**同一份** `Top` |
+
+**实现**：
+
+1. `code888.tui.session.nodemodal.pas`：抽出 `ScrollBy(ADelta)` 作唯一钳制点；
+   `ScrollPage` = `ScrollBy(±视口高-6)`；新增 `ScrollWheel` =
+   `ScrollBy(±kModalWheelLines)`，`kModalWheelLines = 3`（grok 同值）。
+2. `code888.tui.session.pas`：`ApplyMouse` 与 `ApplyMouseEffect` **两个入口**
+   都在解 arm 之后、编辑器/树/指针路由**之前**判
+   `(Modal.Root <> '') and (AKind in [mkScrollUp, mkScrollDown])` → 归模态并
+   `Exit(True)`。放在最前是有意的：模态是独占层（键路本就不让 Tab/↑↓ 穿到
+   背后），代价是模态开着时左树滚轮也让位——已在注释登记。
+
+**门**：`R-B67 modal wheel scrolls modal`（`tests/tui/test_session.lpr`）：
+①模态开着时滚轮被消费；②`Modal.Top > 0`；③**`View.Offset` 必须不变**；
+④滚轮向上按到 `Top = 0`；⑤负控：关闭模态后滚轮仍改 `View.Offset`（不得
+回归）。复用 R-B66 的 `MakeTallTurnSnap(40)`（共享 fixture，避免两处各造）。
+
+**负向验证**：两处钩子条件加 `False and` 后重编，
+`wheel down scrolls MODAL content` 精确红，`259 passed, 1 failed`；恢复后
+`260 passed, 0 failed`。
+
+**真 tmux 证据（100×30，mock 30 轮 `Exec`）**：
+
+| 状态 | 模态首行 | 背景左缘 |
+|---|---|---|
+| 模态开着，滚轮前 | `❯ 跑 30 轮工具` | `step-23` |
+| 模态内滚轮向下 ×4 | `▸ Exec`（下移 12 行 = 4×3） | `step-23`（**不变**） |
+| 模态内滚轮向上 ×4 | `❯ 跑 30 轮工具`（回顶） | `step-23`（**不变**） |
+| 关闭模态后滚轮向上 ×2 | — | `step-20`（仍可滚，无回归） |
+
+**同轮取证发现的下一刀（已登记 ROADMAP）**：**点击**落在模态框内同样穿透——
+`TNodeModalCtl.ActionAtRow` 把坐标喂给 `SessionViewClickAction`（滚动区内容），
+不认模态盒；因此点模态动作栏不会触发动作，点模态正文可能选中/折叠/切换
+背后的块。滚轮这刀只解决「滚」，点击的归属是独立一刀（需要模态盒命中 +
+动作栏列映射）。
+
+**验证**：`test_tui_session` **260/260**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3303**，零新依赖边）；`FULL=1 make test`
+**RC=0，87 个测试块全过**；GEN 3991 → **3992**。

@@ -17214,3 +17214,24 @@
 - 契约同步：tui CONTRACT 新增 §117。
 - **同时更正一条错误登记**：R-B65 收尾时在 ROADMAP 写了「模态 10 个动作仍只有鼠标能选中」——真机实测 **Down 两次高亮从 `[copy]` 移到 `[search]`**，`SessionModalKeyOp` 本就有 `mkoActPrev/Next/Run/Close`（↑↓/Enter/Esc）。该条**是错的**，已从「下一刀」删除。
 - 下一步：回长期循环 ①。
+
+## R-B67 — 长期机制第 59 轮：模态在场时滚轮必须归模态（四仓对照，2026-11-18）
+
+- 目标：R-B66 给了模态 `Top` 与键盘翻页，但滚轮仍滚背后滚动区。
+- 缺陷取证（真机先红）：真 tmux 100×30（mock 30 轮 `Exec`），模态开着滚轮向上 ×5——**左侧背景从 `step-23` 滚到 `step-20`，模态首行 `❯ 跑 30 轮工具` 纹丝不动**。根因：`SessionViewApplyMouse` 的 `mkScrollUp/Down` 直接走 `AOnJumpScroll`，鼠标路径完全不看模态。
+- 取证方式更正：此前记「tmux 无法注入鼠标」只对**多键** `send-keys` 成立；`send-keys -l` 会逐字节透传，raw tty 实测收到 `1b 5b 3c 36 35 ...`（完整 SGR）。以后不必再走 Python pty。
+- 四仓对照：
+  - codex `app/owned_transcript.rs:328-333`：`has_modal` 时 ScrollUp/Down 仍算 `modal_transcript_mouse` 送进模态层 → **采纳**。
+  - opencode `workspaces/selection/dialog.tsx:704` + `overscroll-behavior: contain`：滚动锁只认自己容器 → **采纳判据**。
+  - grok-build `app/agent_view/viewer.rs:1179`：`viewer.handle_scroll(-3)` → **采纳步进**（3 行/格）。
+  - deepseek-harness `session-question-dock-experimental.tsx:369`：`scroll = details/top/view` → **采纳判据**（键盘与滚轮写同一份 `Top`）。
+- 改动：
+  - `src/code888.tui.session.nodemodal.pas`：抽出 `ScrollBy` 作唯一钳制点；`ScrollPage` = `ScrollBy(±视口高-6)`；新增 `ScrollWheel` = `ScrollBy(±3)`（`kModalWheelLines`）。
+  - `src/code888.tui.session.pas`：`ApplyMouse` 与 `ApplyMouseEffect` **两个入口**在解 arm 之后、编辑器/树/指针路由**之前**拦截 `(Modal.Root<>'') and (kind in [mkScrollUp,mkScrollDown])` → 归模态 `Exit(True)`。模态是独占层，代价是左树滚轮也让位（已注释登记）。
+- 门：`R-B67 modal wheel scrolls modal`（`tests/tui/test_session.lpr`）：滚轮被消费、`Modal.Top>0`、**`View.Offset` 不变**、滚回 `Top=0`、关闭后滚轮仍改 `View.Offset`（负控）。复用 R-B66 的 fixture（抽成 `MakeTallTurnSnap`）。
+- 负向验证：两处钩子加 `False and` → 红在 `wheel down scrolls MODAL content`（259/1）；恢复后 260/0。
+- 真机四态：滚轮前 `❯ 跑 30 轮工具` / 背景 `step-23`；模态内滚轮下 ×4 → 模态 `▸ Exec`、背景 `step-23` **不变**；滚轮上 ×4 → 模态回顶、背景仍 `step-23`；关闭后滚轮上 ×2 → 背景 `step-20`（无回归）。
+- **同轮取证发现的下一刀**：点击落在模态框内同样穿透——`TNodeModalCtl.ActionAtRow` 把坐标喂 `SessionViewClickAction`（滚动区内容），不认模态盒；点动作栏不触发动作、点正文可能选中/折叠/切换背后块。已登记 ROADMAP。
+- 验证：`test_tui_session` **260/260**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3303**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3991→**3992**。
+- 契约同步：tui CONTRACT 新增 §118。
+- 下一步：回长期循环 ①（候选：模态框内点击归属）。

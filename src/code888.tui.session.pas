@@ -1626,6 +1626,20 @@ begin
     Exit(False);
   { t13w：任何鼠标交互解 arm（与他键清同形；过期不清自有判据兜）。 }
   SessionEscArmDisarm(FEscArm);
+  { R-B67：模态在场时滚轮归模态——不得穿透去滚背后滚动区。
+    真机取证：模态开着滚轮向上，背后从 step-23 滚到 step-20、模态纹丝不动。
+    四仓对照：codex `owned_transcript.rs:328-333`（has_modal 时
+    ScrollUp/Down 仍算 modal_transcript_mouse）、grok `viewer.rs:1179`
+    （viewer.handle_scroll(-3)）、opencode/dsh 的 overscroll containment。
+    代价：模态开着时左树滚轮也让位——模态是独占层，键路本就如此。 }
+  if (FState.Modal.Root <> '') and (AKind in [mkScrollUp, mkScrollDown]) then
+  begin
+    if AKind = mkScrollUp then
+      FNodeModalCtl.ScrollWheel(-1)
+    else
+      FNodeModalCtl.ScrollWheel(1);
+    Exit(True);
+  end;
   { E2-T1/E3-T5：编辑页在场即占右栏整块——带内鼠标归编辑页（点击落
     caret / 拖拽选区 / 滚轮页滚，E3-T5 接线）；编辑页带外但文件窗带内
     只吞不动作（焦点保留、Esc 回树页后键盘仍在）。带外照旧（主列选区/
@@ -1662,6 +1676,20 @@ begin
     Exit(False);
   { t13w：同上，effect 版入口同样解 arm。 }
   SessionEscArmDisarm(FEscArm);
+  { R-B67：模态在场时滚轮归模态——不得穿透去滚背后滚动区。
+    真机取证：模态开着滚轮向上，背后从 step-23 滚到 step-20、模态纹丝不动。
+    四仓对照：codex `owned_transcript.rs:328-333`（has_modal 时
+    ScrollUp/Down 仍算 modal_transcript_mouse）、grok `viewer.rs:1179`
+    （viewer.handle_scroll(-3)）、opencode/dsh 的 overscroll containment。
+    代价：模态开着时左树滚轮也让位——模态是独占层，键路本就如此。 }
+  if (FState.Modal.Root <> '') and (AKind in [mkScrollUp, mkScrollDown]) then
+  begin
+    if AKind = mkScrollUp then
+      FNodeModalCtl.ScrollWheel(-1)
+    else
+      FNodeModalCtl.ScrollWheel(1);
+    Exit(True);
+  end;
   { E2-T1/E3-T5：编辑页在场同 ApplyMouse（带内归编辑页：落点/拖拽/滚轮
     直接改文件态机，effect 面零新 effect）。 }
   if FEditorCtl.Active then

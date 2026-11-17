@@ -4929,45 +4929,15 @@ begin
   B.Free;
 end;
 
-{ R-B66：**长子树模态必须能滚动**（内容不可达 = 静默丢数据）。
-  取证（探针 `scroll_probe`，100×30）：根 + 40 个工具对 = **81 节点**，
-  模态只画 16 行内容；`tx0` 可见而 `tx39` 永不可见，试 PageUp/PageDown/
-  Shift+↑↓/End/Home/j 七种键，**可见集合一次都不变**。渲染侧 `LTop` 恒 0、
-  `LShow = min(rows, ViewH)` 直接截断，`TTuiModalState` 里**没有任何滚动
-  偏移字段**——鼠标也无处可滚（偏移不是状态，滚轮无处落）。
-
-  四仓对照（本刀必做项）：
-  - codex `pager_overlay.rs:284-298`：`scroll_offset` 显式状态 +
-    scroll_up/down 单行、page_up/down 按 `page_height` 步进
-    （`saturating_sub/add`），`:265-278` 用 `scroll_offset / max_scroll`
-    画百分比 —— **采纳**：显式偏移 + 页步进 + 轨上位置可读。
-  - opencode：Web DOM 原生滚动（`data-file-tree-virtualized-scroll` +
-    `overscroll-behavior: contain`）—— **不适用**：浏览器免费给的，
-    本仓 TUI 必须自建。
-  - grok-build `views/block_viewer/mod.rs:149`：`list_state: ListPaneState`
-    的 `scroll_offset()` 是渲染输入的单源，滚动条/鼠标滚轮
-    （`selection.rs:290-295` `scroll_lines(±distance.clamp(1,5))`）共用同一
-    偏移 —— **采纳**：偏移必须是显式状态，渲染/滚动条/鼠标同源。
-  - deepseek-harness：详情区把 `details` 当布局/滚动维度
-    （`scroll = { details, top, view }`）—— **采纳判据**：详情必须带位置
-    维度，"只看开头" 等于没有详情。
-
-  判据：①内容超长时尾部必须能滚到；②滚回顶部必须能回到首节点；
-  ③关闭再开偏移归零（不得继承上次位置）。键选 `PageUp/PageDown`
-  （与主滚动区同族，模态内此前落在 `mkoIgnore`，零占用）。 }
-procedure TestModalScrollLongSubtree;
+{ R-B66/R-B67 共享 fixture：单根 + N 个工具对（每条 assistant 一个**不同**
+  工具名，树才不会按名归并）→ 1 + N*2 个节点。 }
+function MakeTallTurnSnap(N: Integer): TSessionSnapshot;
 var
-  Sess: TuiSession;
-  B: TBuffer;
-  K: TKeyEvent;
-  Fx: array[0..3] of TTuiEffect;
-  S: TSessionSnapshot;
   A: array of TMessage;
   C: TToolCall;
   R: TToolResult;
-  I, N: Integer;
+  I: Integer;
 begin
-  N := 40;
   SetLength(A, 1 + N * 2);
   A[0].Id := 'u1'; A[0].Role := mrUser;
   SetLength(A[0].Parts, 1);
@@ -4988,9 +4958,48 @@ begin
     SetLength(A[2 + I * 2].Parts, 1);
     A[2 + I * 2].Parts[0] := MakeToolResultPart(R);
   end;
-  S := Default(TSessionSnapshot);
-  S.Messages := A;
-  S.State := 'Done';
+  Result := Default(TSessionSnapshot);
+  Result.Messages := A;
+  Result.State := 'Done';
+end;
+
+{ R-B66：**长子树模态必须能滚动**（内容不可达 = 静默丢数据）。
+  取证（探针 `scroll_probe`，100×30）：根 + 40 个工具对 = **81 节点**，
+  模态只画 16 行内容；`tx0` 可见而 `tx39` 永不可见，试 PageUp/PageDown/
+  Shift+↑↓/End/Home/j 七种键，**可见集合一次都不变**。渲染侧 `LTop` 恒 0、
+  `LShow = min(rows, ViewH)` 直接截断，`TTuiModalState` 里**没有任何滚动
+  偏移字段**——鼠标也无处可滚（偏移不是状态，滚轮无处落）。
+
+  四仓对照（本刀必做项）：
+  - codex `pager_overlay.rs:284-298`：`scroll_offset` 显式状态 +
+    scroll_up/down 单行、page_up/down 按 `page_height` 步进
+    （`saturating_sub/add`），`:265-278` 用 `scroll_offset / max_scroll`
+    画百分比 —— **采纳**：显式偏移 + 页步进 + 轨上位置可读。
+  - opencode：Web DOM 原生滚动（`data-file-tree-virtualized-scroll` +
+    `overscroll-behavior: contain`）—— **不适用**：浏览器免费给的，
+    本仓 TUI 必须自建。
+  - grok-build `views/block_viewer/mod.rs:149`：`list_state: ListPaneState`
+    的 `scroll_offset()` 是渲染输入的单源，滚动条/鼠标滚轮
+    （`selection.rs:290-295` `scroll_lines(±distance.clamp(1,5))`）共用同一
+    偏移 —— **采纳**：偏移必须是显式状态，渲染/滚动条/鼠标同源。
+  - deepseek-harness：详情区把 `details` 当布局/滚动维度
+    （`scroll = details/top/view`）—— **采纳判据**：详情必须带位置
+    维度，"只看开头" 等于没有详情。
+
+  判据：①内容超长时尾部必须能滚到；②滚回顶部必须能回到首节点；
+  ③关闭再开偏移归零（不得继承上次位置）。键选 `PageUp/PageDown`
+  （与主滚动区同族，模态内此前落在 `mkoIgnore`，零占用）。 }
+procedure TestModalScrollLongSubtree;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  S: TSessionSnapshot;
+  I, N: Integer;
+begin
+  N := 40;
+  S := MakeTallTurnSnap(N);
   Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
   Sess.SetSnapshot(S);
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
@@ -5039,6 +5048,72 @@ begin
   Sess.Render(B);
   CheckTrue(not ModalSliceHas(B, 'tx39 '),
     'reopen starts at top (offset must not leak across modals)');
+  Sess.Free;
+  B.Free;
+end;
+
+{ R-B67：**模态在场时滚轮必须归模态**（不得穿透去滚背后滚动区）。
+  真机取证（tmux 100×30，mock 30 轮 Exec；滚轮用 `send-keys -l` 逐字节
+  透传 SGR `<64`/`<65`）：模态开着时滚轮向上，**左侧背景从 `step-23` 滚到
+  `step-20`**，而模态首行 `❯ 跑 30 轮工具` **纹丝不动**。根因：鼠标路径
+  完全不看模态——`SessionViewApplyMouse` 的 `mkScrollUp/Down` 直接走
+  `AOnJumpScroll`。
+
+  四仓对照（本刀必做项）：
+  - codex `app/owned_transcript.rs:328-333`：`has_modal` 时
+    `MouseEventKind::ScrollUp/ScrollDown` 仍算 `modal_transcript_mouse`
+    送进模态层（其余鼠标事件才看 modal 是否拥有交互）—— **采纳**。
+  - opencode `workspaces/selection/dialog.tsx:704` + `overscroll-behavior:
+    contain`：模态内滚动锁只认自己的滚动容器，不许事件冒到背后 —— **采纳判据**。
+  - grok-build `app/agent_view/viewer.rs:1179`：
+    `MouseEventKind::ScrollUp => viewer.handle_scroll(-3)`，查看器直接吃滚轮
+    （3 行/格）—— **采纳步进**。
+  - deepseek-harness `session-question-dock-experimental.tsx:369`：
+    `scroll = details/top/view` 按区域保存滚动维度 —— **采纳判据**
+    （同一份 `Top`，键盘与滚轮共写）。
+
+  判据：①模态开着时滚轮只改 `Modal.Top`，**`View.Offset` 必须不变**；
+  ②滚轮向上能回到 `Top=0`；③模态关闭后滚轮仍滚背景（不得回归）。 }
+procedure TestModalWheelScrollsModal;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  S: TSessionSnapshot;
+  LOff0: Int64;
+begin
+  S := MakeTallTurnSnap(40);
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  CheckEqual('u1', Sess.State.Modal.Root, 'modal open for wheel test');
+  CheckEqual(0, Sess.State.Modal.Top, 'modal starts at top');
+  LOff0 := Sess.State.View.Offset;
+  { 滚轮落在模态框内 → 滚模态 }
+  CheckTrue(Sess.ApplyMouseEffect(mkScrollDown, mbNone, 50, 15, 0, Fx),
+    'wheel inside modal is consumed');
+  CheckTrue(Sess.State.Modal.Top > 0, 'wheel down scrolls MODAL content');
+  CheckEqual(LOff0, Sess.State.View.Offset,
+    'wheel must NOT scroll the scrollback behind the modal');
+  { 滚轮向上回顶（每次 3 行，按到顶为止） }
+  while Sess.State.Modal.Top > 0 do
+    Sess.ApplyMouseEffect(mkScrollUp, mbNone, 50, 15, 0, Fx);
+  CheckEqual(0, Sess.State.Modal.Top, 'wheel up returns modal to top');
+  { 负控：模态关闭后滚轮仍滚背景（不得回归） }
+  K := Default(TKeyEvent); K.Code := kcEsc;
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  CheckEqual('', Sess.State.Modal.Root, 'modal closed');
+  LOff0 := Sess.State.View.Offset;
+  Sess.ApplyMouseEffect(mkScrollUp, mbNone, 50, 15, 0, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.State.View.Offset <> LOff0,
+    'wheel still scrolls background when modal is closed');
   Sess.Free;
   B.Free;
 end;
@@ -12126,6 +12201,7 @@ begin
   T.Test('R-B64b reason lines lossless', @TestReasonLinesLossless);
   T.Test('R-B65 keyboard opens root modal', @TestKeyboardOpensRootModal);
   T.Test('R-B66 long subtree modal scrolls', @TestModalScrollLongSubtree);
+  T.Test('R-B67 modal wheel scrolls modal', @TestModalWheelScrollsModal);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

@@ -113,6 +113,9 @@ const
     精确钳制留给渲染侧。64 行足够覆盖常规错误串（4KB 在 60 列下约 80 行，
     超出时尾部会差最后一屏——已知边界，登记在 CONTRACT §117）。 }
   kModalScrollSlack = 64;
+  { R-B67：滚轮步进（行/格）。锚 grok `agent_view/viewer.rs:1179`
+    `viewer.handle_scroll(-3)`——3 行/格，与页翻不同粒度。 }
+  kModalWheelLines = 3;
 
 function GlobalSearchInit: TGlobalSearchState;
 procedure GlobalSearchSetQuery(var S: TGlobalSearchState; const AQuery: string);
@@ -197,6 +200,10 @@ type
       `ModalNodes + kModalScrollSlack` 防跑飞（精确钳制在渲染侧：
       `LTop ≤ rows - ViewH`，因为只有渲染期才知道真实行数与内容宽）。 }
     procedure ScrollPage(ADelta: Integer);
+    { R-B67：滚轮翻 3 行/格（`kModalWheelLines`）；与 ScrollPage 共用
+      `ScrollBy` 的钳制——键盘与滚轮写**同一份** `Top`（grok 滚动条/滚轮
+      共用 list_state 偏移的同构）。 }
+    procedure ScrollWheel(ADelta: Integer);
 
     { S43 子树搜索 }
     procedure RebuildSearchHits;
@@ -300,6 +307,8 @@ type
     function CacheCrossItemCount: Integer;
     procedure ClearForkCache;
     procedure ClearCrossCache;
+    { R-B66/R-B67：滚动核心（键盘页步进与滚轮共用的唯一钳制点）。 }
+    procedure ScrollBy(ADelta: Integer);
     { P3-bptui：断点调用选择器装配（候选由会话经 SetBpCands 注入——
       tool/input 原文来自快照消息，nodemodal 不扫消息；
       游标走模态态 BpSel 纯面；与 fork 同形）。 }
@@ -447,24 +456,38 @@ begin
   Result := ModalOpenRoot(FTree^.Nodes[LRoot].Id);
 end;
 
+procedure TNodeModalCtl.ScrollBy(ADelta: Integer);
+var
+  LMaxTop, LNew: Integer;
+begin
+  if FState^.Modal.Root = '' then
+    Exit;
+  LMaxTop := ModalNodes + kModalScrollSlack;
+  if LMaxTop < 0 then
+    LMaxTop := 0;
+  LNew := FState^.Modal.Top + ADelta;
+  if LNew < 0 then
+    LNew := 0;
+  if LNew > LMaxTop then
+    LNew := LMaxTop;
+  FState^.Modal.Top := LNew;
+end;
+
 procedure TNodeModalCtl.ScrollPage(ADelta: Integer);
 var
-  LAvail, LMaxTop, LNew: Integer;
+  LAvail: Integer;
 begin
   if FState^.Modal.Root = '' then
     Exit;
   LAvail := FViewport^.H - 6;      { 与 view.modal 的 LAvail = H - 6 同口径 }
   if LAvail < 1 then
     LAvail := 1;
-  LMaxTop := ModalNodes + kModalScrollSlack;
-  if LMaxTop < 0 then
-    LMaxTop := 0;
-  LNew := FState^.Modal.Top + ADelta * LAvail;
-  if LNew < 0 then
-    LNew := 0;
-  if LNew > LMaxTop then
-    LNew := LMaxTop;
-  FState^.Modal.Top := LNew;
+  ScrollBy(ADelta * LAvail);
+end;
+
+procedure TNodeModalCtl.ScrollWheel(ADelta: Integer);
+begin
+  ScrollBy(ADelta * kModalWheelLines);
 end;
 
 { 模态子树节点数（测试/渲染用） }
