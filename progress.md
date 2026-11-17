@@ -17108,4 +17108,5 @@
 - 验证：`test_tree` **31/31**；`test-tui-nested` **1206/0**；`FULL=1 make test` **RC=0，3809 passed / 0 failed / 0 失败行**；`check-modules` edges 3300→3302（+`tui.tree→nextpas.core.text.width`、+`tui.tree→shared.textfit`，已按脚本重建 allowlist body）；GEN 3984→**3986**。
 - 契约同步：tui CONTRACT 新增 §113。
 - **如实登记未决**：原因在块头被截到 60 列，长原因（完整 URL 等）看不全。本轮**不做**展开明细——失败轮确实没有更多内容可展开，需要的是「详情面板」，属另一刀。
+- 提交：`55fd0bb3`。
 - 下一步：回长期循环 ①。
