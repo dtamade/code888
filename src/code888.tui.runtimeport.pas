@@ -1790,6 +1790,13 @@ begin
   LSnap := LRun.GetState;
   FLock.Acquire;
   try
+    { R-B61：终态快照带上本轮失败原因。FError 只在 bridge 上（`[tbeHttp]
+      HTTP 500 …` 形），UI 侧此前零消费——真人只看到 `[Failed]` 三个字母，
+      不知道是网络、鉴权还是模型名错，也不知道该重试还是改配置。
+      清点与 SetMirror 同临界：RunRequest 起新 turn 时清 FError，这里读到的
+      必然是「当轮」的错，不会把上一轮旧错标到新状态下（陈旧错误比没有更糟）。 }
+    if FError <> '' then
+      LSnap.ErrorText := FError;
     if (FRuntime = LRun) and (FPhase <> tlpLoading) then
       SnapshotStore(FMirror, LSnap);
   finally

@@ -6826,3 +6826,62 @@ diff3 文本拼接（需 core 反哺）、多 agent 同文件串行。
 3 条 diff/merge 腿红；均逐字节还原绿。
 
 **未做**：多文件队列（T5.3 BLOCKED）、真 diff3（需 core 反哺）、多 agent 串行。
+
+---
+
+## 112. R-B61 — 失败态必须带原因（2026-11-17）
+
+**真 tmux 实证（隔离 HOME + 本地 mock，端点不可达）**：statusbar 只有
+`[Failed]` 三个词。真人不知道是网络、鉴权还是模型名错，也不知道该重试
+还是改配置。屏幕证据与取证链见 `progress.md` R-B61 轮次。
+
+**取证链（不是猜测）**：
+- `BridgeNoteError` 把 `'[code] detail'` 写入 `TRuntimeBridge.FError`
+  （`runtimeport.pas:620`），且 `ErrorText`/`ErrCode`/`ErrLogAt` 是公开属性
+  ——但 **UI 中零调用**。错误完整存在内存里却不显示。
+- 落盘事件轨 `session_state` 里**已带 `reason`**
+  （`AppendFail`，`runtime.state.pas:163`），同样零消费：
+  `FoldSessionEvents` 对 `session_state` 只做 `'Terminated'` 子串扫描
+  （`session.pure.pas:715`）。
+- 即「原因」在内存与磁盘两处都已就位，缺的是**展示**这一条边。
+
+**四家对照**：
+- **codex**：`add_error_message` → `add_to_history(new_error_event(msg))`，
+  错误作为 `■ msg` 红色块**永久进入对话历史**（`chatwidget.rs:1570`、
+  `history_cell/notices.rs:331`）。
+- **opencode**：`type: "error"` 消息部分进消息流 + toast。
+- **本仓**：工具失败有完整「下一步动作」设计（R-B6/R-B12，
+  `scrollback.projection.pas:367`），但 **turn 级失败没有** ——
+  同产品内两套标准。选**照齐自家已有标准**，不上新范式。
+
+**改动（一刀一模块，tui）**：
+- `session.core`：`TSessionSnapshot` 加 `ErrorText` 字段。**加字段而非加
+  `ISnapshotPort` 方法**——record 整体赋值，四个实现方（bridge / fakeport /
+  TTestSnapPort / probes）零改。
+- `runtimeport`：`SetMirror` 终态快照写入点从 `FError` 带入 `LSnap.ErrorText`
+  （同临界读取，`RunRequest` 起新 turn 时清 `FError`，读到的必是当轮的错）。
+- `tui.loop.services`：两个状态填充点带出 `St.ErrorText`。
+- `tui.app.status`：`slState` 段在 `State='Failed'` 且 `ErrorText<>''` 时
+  `AddSeg(原因)`。段序紧跟 `[Failed]`——状态栏按**尾部**掐断
+  （`session.statusbar.pas:416`），排末尾必被裁掉。
+
+**失败的优先门**：`R-B61 status line failure reason`（`tests/tui/test_app.lpr`）。
+先写门 → 旧实现下 `Identifier idents no member "ErrorText"` **编译红**。
+**负向验证**：把渲染分支改成 `if False` → 门精确红且打出
+`failure reason shown: [Failed]`（旧缺陷原样）；还原转绿。
+
+**真 tmux 复验（同一场景）**：
+```
+失败轮：│ [Failed] [turn_core] HTTP 0: http transport error: tcp connect failed (111) session=… │
+成功轮：│ [Idle] session=… model=…                                                          │
+```
+两向都验：失败必有原因、成功后原因消失（陈旧错误不得污染新状态）。
+
+**未做（如实记账）**：本轮只修状态栏这一条边。失败轮在**对话流**里仍是
+一条孤立裸用户消息（无失败标记、无原因、无重试提示），滚动回看时看不出
+该轮失败过。原因已在事件轨（`session_state.reason`），需要折叠层带出 →
+下一刀。
+
+**验证**：`test_app` **43/43**；`test-tui-nested` **1204/1204**；
+`FULL=1 make test` **3807 passed / 0 failed**；docs-check 全绿；
+计数 **3984**。

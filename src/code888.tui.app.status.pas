@@ -37,6 +37,9 @@ type
     { T-23：有效模型/推理强度（来自快照；空 = 未显式选择，段隐藏）。 }
     ModelName: string;
     Effort: string;
+    { R-B61：失败原因（`[tbeHttp] HTTP 500 …` 形；空 = 无）。仅 State=Failed
+      时上状态栏——陈旧错误比没有更糟，非失败态一律不显示。 }
+    ErrorText: string;
   end;
 
   TStatusLineItem = (slState, slSession, slCwd, slWs, slBudget, slTimer,
@@ -294,6 +297,13 @@ begin
           ABuilder.AppendChar('[');
           ABuilder.AppendStr(AInfo.State);
           ABuilder.AppendChar(']');
+          { R-B61：失败必须带原因。旧行为只给 `[Failed]` 三个词，
+            真人不知道是网络、鉴权还是模型名错，也不知道该重试还是
+            改配置（TRuntimeBridge.ErrorText 本就有完整文本，UI 零消费）。
+            只在 Failed 态显示：陈旧错误不得污染后续状态。
+            走 AddSeg 保「段间单空格」口径与其余段一致。 }
+          if (AInfo.State = 'Failed') and (AInfo.ErrorText <> '') then
+            AddSeg(AInfo.ErrorText);
         end;
       slSession:
         if AInfo.SessionId <> '' then

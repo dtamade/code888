@@ -17024,3 +17024,53 @@
 - 如实登记未决：连跑采样中曾有 **1 次** 出现 1 条红但未捕获用例名，随后 20 次采样未复现。**不声称已定位**；已知该批用例此前会出网，修复后已全部走 fake provider，可能相关但无证据。保持观察。
 - **扩大范围验证（`FULL=1 make test`，提交 `62cda1fe` 之后跑）**：**RC=0**，87 个套件 **3806 passed / 0 failed / 0 skipped**（日志 `grep -c '^  x '` = 0）。含 `test_phase1` 243/0、`test_provider` 249/0 + `test_mapper_extend` 5/0、`test_session` 256/0、`test_config` 72/0。全量静态门同步绿：docs-check / gen-test-count(3983) / check-core / check-modules(edges=3300) / check-duplication / check-test-tempdir / check-core-resolve-single / check-release-filter / check-core-negatives / tui-suites-check / check-editor-plan。
 - 下一步：回长期循环 ①（`PLAN-realuse-longterm.md`）找下一处真实缺陷。
+
+## R-B61 — 长期机制第 53 轮：失败态只给 `[Failed]` 三字，原因不显示（2026-11-17）
+
+- 时间：开始 20:47，结束 21:58。
+- 来源：长期循环 ①（真 tmux 起 TUI 找「真人会不爽」）。本轮场景由**我自己造成的失败**触发（`pkill` 掉 mock 后端），但这也正是真人最常见的失败：端点挂了 / 网络断 / key 过期。**缺陷与谁触发无关**，失败面本身的可见性才是靶子。
+- 真人视角的屏（120×35，隔离 HOME + 真 tmux）：
+  ```
+  │ [Failed] session=s-01a1e9932fc87753898a82b2bd8dcecd root=/tmp/opencode/rb61/work ws=bound_main … │
+  ```
+  三个信息：状态 = Failed、会话 id、工作目录。**没有一句为什么**。真人不知道是网络、鉴权、模型名错，也不知道该重试还是改配置。
+- 顺手排掉两个假线索（记录以免下轮重查）：
+  1. 内容行末尾的 `o` 是**导航钟面正常设计**（`SessionViewNavCell`，9×5，`kNavRadiusX=4/kNavRadiusY=2`），不是脏绘。
+  2. `SessionNavFrame` 里 `Rect.Y := AScrollH - kNavHeight - 1` 丢掉 `AScrollY`、paint 时又加回 `Scrollback.Y` 的**双重叠加**是潜在缺陷，但当前 `TopPad=1` 下恰好正确（1 + 30 - 6 = 25），未触发。**未修**——不在本轮范围，登记备查。
+- 取证链（三层都坐实，不是推测）：
+  1. `BridgeNoteError`（`runtimeport.pas:620`）把 `'[code] detail'` 写入 `FError`；`ErrorText` / `ErrCode` / `ErrLogAt` 是**公开属性**，但 `grep` 全仓确认 **UI 零调用**。
+  2. 落盘事件轨里 `session_state` **已带 `reason`**（`AppendFail`，`runtime.state.pas:163`）：
+     ```json
+     {"kind":"session_state","payload":{"state":"Failed","reason":"HTTP 0: http transport error: tcp connect failed (111)"}}
+     ```
+     同样零消费——`FoldSessionEvents` 对 `session_state` 只做 `'Terminated'` 子串扫描（`session.pure.pas:715`）。
+  3. 失败轮的消息轨只有一条 user 消息，无 assistant、无错误消息。即原因**在内存与磁盘两处都已就位，缺的只是「展示」这一条边**。
+- 四家对照（`docs/reference-codebases.md` 口径）：
+  - **codex**：`add_error_message` → `add_to_history(new_error_event(msg))`，错误以 `■ msg` 红色块**永久进对话历史**（`chatwidget.rs:1570`、`history_cell/notices.rs:331`）。
+  - **opencode**：`type: "error"` 消息部分进消息流 + toast。
+  - **grok-build / deepseek-harness**：同为「错误进可见面」，无一家把失败原因仅留在内部字段。
+  - **本仓**：**工具级**失败有完整「下一步动作」设计（R-B6/R-B12，`scrollback.projection.pas:367` `ToolFailureActionText`，分类给出可照做的动作），**turn 级**失败什么都没有——同一个产品内两套标准。本轮按「照齐自家已有标准」的最小口径做，不上新范式。
+- 改动（一刀一模块 = tui）：
+  - `src/code888.session.core.pas`：`TSessionSnapshot` 加 `ErrorText` 字段。**加字段而非加 `ISnapshotPort` 方法**——record 整体赋值，四个实现方（`TRuntimeBridge` / `TFakeRuntimePort` / `TTestSnapPort` / probes 经 fakeport）**零改**。
+  - `src/code888.tui.runtimeport.pas`：`SetMirror` 终态快照写入点从 `FError` 带入 `LSnap.ErrorText`。同临界读取；`RunRequest` 起新 turn 时清 `FError`，故读到的必是「当轮」的错。
+  - `src/code888.tui.loop.services.pas`：两个状态填充点（`PumpSnapshot` / `PumpTail` 内联段）带出 `St.ErrorText`。
+  - `src/code888.tui.app.status.pas`：`TTuiStatusInfo` 加 `ErrorText`；`slState` 段在 `State='Failed'` 且非空时 `AddSeg(原因)`。
+- **段序是这轮的设计要点**：状态栏按**尾部**掐断（`session.statusbar.pas:416` `SessionViewStatusTruncated`）。实测原本 `model=rb61-mode…` 已在 120 列被截，若把原因排末尾同样看不见。故原因紧跟 `[Failed]`，且**只在 Failed 态渲染**（陈旧错误比没有更糟）。
+- 失败的优先门（`tests/tui/test_app.lpr` `TestStatusLineFailureReason`）：
+  - 旧实现下先红：`test_app.lpr(207,5) Error: Identifier idents no member "ErrorText"`。
+  - 三腿：Failed+原因→必须包含原因原文；Idle+残留原因→必须只剩 `[Idle]`；Failed+无原因→必须只有 `[Failed]`（不得凭空造）。
+  - **负向验证**：把渲染分支改成 `if False` → 门**精确红**且失败行打出 `reason shown: [Failed]`（即旧缺陷原样）；还原转绿，`43/43`。
+- 真 tmux 复验（同一场景，隔离 HOME + 端点不可达）：
+  ```
+  失败轮：│ [Failed] [turn_core] HTTP 0: http transport error: tcp connect failed (111) session=… │
+  成功轮：│ [Idle] session=… model=…                                                          │
+  ```
+  两向都验：失败必带原因；成功后原因消失（不在成功态残留陈旧错误）。
+- 验证：
+  - `test_app` **43/43**（原 42，+1 为本门）。
+  - `test-tui-nested` **1204 passed / 0 failed**。
+  - `FULL=1 make test` **3807 passed / 0 failed**；GEN 3983 → **3984**；docs-check 全绿。
+  - 首跑 `FULL=1` 曾因 GEN 计数未回填 RC=2（纯文档门），回填后复跑绿——不是代码问题。
+- 契约同步：tui CONTRACT 新增 §112。
+- **如实登记未决**：本轮只修了状态栏这一条边。失败轮在**对话流**里仍是一条孤立的裸用户消息（无失败标记、无原因、无重试提示），滚动回看时看不出该轮失败过。原因已在事件轨 `session_state.reason`，需要折叠层带出 → 下一刀。
+- 下一步：回长期循环 ①；或按上条未决开下一刀（turn 级失败进对话流）。

@@ -1644,6 +1644,8 @@ begin
   St.TurnStartedAt := FTurnStartedAt;
   St.ModelName := Snap.ModelName;
   St.Effort := Snap.Effort;
+  { R-B61：失败原因上状态栏（渲染侧只在 State=Failed 时才显示，此处原样带出）。 }
+  St.ErrorText := Snap.ErrorText;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
   { P2-26：跟随在场即面板行先读 daemon（好形即覆盖本地行；余下走本地）。
@@ -1921,6 +1923,8 @@ begin
   St.TurnStartedAt := FTurnStartedAt;
   St.ModelName := Snap.ModelName;
   St.Effort := Snap.Effort;
+  { R-B61：失败原因上状态栏（渲染侧只在 State=Failed 时才显示，此处原样带出）。 }
+  St.ErrorText := Snap.ErrorText;
   ASession.UpdateStatus(St);
   ASession.UpdateSide(code888.tui.session.derive.TuiSideFromSnapshot(Snap));
   { P2-26：跟随在场即面板行先读 daemon（与 PumpSnapshot 同位同语义）。

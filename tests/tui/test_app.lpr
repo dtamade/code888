@@ -190,6 +190,37 @@ begin
   CheckTrue(Pos('budget=12/100', TuiStatusLine(S)) > 0, 'budget shown');
 end;
 
+{ R-B61：失败态必须给出**原因**，不只三个字母。
+  缺陷实证（真 tmux，端点不可达）：状态栏只有 `[Failed]`，而
+  `TRuntimeBridge.ErrorText`（`[tbeHttp] HTTP 500 ...` 形）在 UI 中
+  零消费——错误存在内存里却不给用户看，真人不知道是网络、鉴权还是
+  模型名错，也不知道该重试还是改配置。
+  判据：State=Failed 且 ErrorText 非空 → 状态栏必须包含该原因文本；
+  Idle 态即使 ErrorText 残留也不得显示（旧错误不得污染新状态）。 }
+procedure TestStatusLineFailureReason;
+var
+  S: TTuiStatusInfo;
+  L: string;
+begin
+  S := Default(TTuiStatusInfo);
+  S.State := 'Failed';
+  S.ErrorText := '[tbeHttp] HTTP 500: upstream said no';
+  L := TuiStatusLine(S);
+  CheckTrue(Pos('Failed', L) > 0, 'state shown: ' + L);
+  CheckTrue(Pos('HTTP 500', L) > 0, 'failure reason shown: ' + L);
+
+  { 负控：Idle 态不显示旧错误（陈旧错误比没有更糟） }
+  S.State := 'Idle';
+  L := TuiStatusLine(S);
+  CheckEqual('[Idle]', L, 'idle hides stale error: ' + L);
+
+  { 负控：无原因文本时不得凭空造 }
+  S := Default(TTuiStatusInfo);
+  S.State := 'Failed';
+  L := TuiStatusLine(S);
+  CheckEqual('[Failed]', L, 'no reason -> bare state: ' + L);
+end;
+
 { M7×D19 刀 3：状态条工作树段——bound_worktree+active / unavailable+note /
   空段不污染（向后兼容） }
 procedure TestStatusLineWorkspace;
@@ -1161,6 +1192,7 @@ begin
   T.Test('animations toggle (t13j)', @TestAnimationsToggle);
   T.Test('status line (M13 S7)', @TestStatusLine);
   T.Test('status line workspace segment (M7xD19 knife-3)', @TestStatusLineWorkspace);
+  T.Test('R-B61 status line failure reason', @TestStatusLineFailureReason);
   T.Test('status line mode parse (k40)', @TestStatusLineModeParse);
   T.Test('clipboard setting parse (k48)', @TestClipboardSettingParse);
   T.Test('status line items parse (k40)', @TestStatusLineItemsParse);

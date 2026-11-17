@@ -142,6 +142,11 @@ type
     { T-23 选择快照（状态栏/续跑继承同一读面） }
     ModelName: string;
     Effort: string;
+    { R-B61：本轮失败原因（`[tbeHttp] HTTP 500 …` 形；空 = 无/当轮未失败）。
+      由桥在终态快照写入点从 TRuntimeBridge.ErrorText 带入；只在 State=Failed
+      时上状态栏（陈旧错误比没有更糟，非失败态一律不显示）。
+      加字段而非加端口方法：record 整体赋值，四个 ISnapshotPort 实现方零改。 }
+    ErrorText: string;
   end;
 
   TSession = class
