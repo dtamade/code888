@@ -6885,3 +6885,82 @@ diff3 文本拼接（需 core 反哺）、多 agent 同文件串行。
 **验证**：`test_app` **43/43**；`test-tui-nested` **1204/1204**；
 `FULL=1 make test` **3807 passed / 0 failed**；docs-check 全绿；
 计数 **3984**。
+
+---
+
+## 113. R-B62 — turn 级失败必须在对话流里留痕（2026-11-17）
+
+**R-B61 留下的未决**：状态栏修好了，但失败轮在**对话流**里仍是一条孤立的
+裸用户消息。真 tmux 实测（端点不可达）：
+
+```
+╭─ ❯ 第二轮会失败（Enter 展开）────╮
+│ 第二轮会失败                      │
+╰──────────────────────────────────╯
+```
+
+与成功轮视觉上**无法区分**，且「（Enter 展开）」是**死路提示**——失败轮
+只落了 user 消息，其后 assistant/tool 都不存在，展开后什么都没有。
+滚动回看时完全看不出这一轮失败过。
+
+**为什么曾经无从显示**：`mrSystem` 消息会被转发给 provider
+（`provider.reqmapping.pas` `MapResponsesMessages`），把错误写进消息轨会
+污染下一轮请求上下文。所以不能照 codex 那样真往历史里插消息，只能做
+**展示归属**。
+
+**改动（一刀一模块 = tui 数据面）**：
+- `session.core`：`TSessionSnapshot` 加 `ErrorAtMsgId`（失败轮最后一条 user
+  的 Id；`''` = 未归属）。
+- `runtimeport`：`SetMirror` 里错误非空时，从 `LSnap.Messages` 向前扫到
+  第一条 `mrUser` 作为锚点。user 消息在 `DoPrepare` 阶段就已落轨
+  （`runtime.turn.pas`），失败发生在其后的 infer 阶段，故扫到的就是
+  刚失败那一轮的开头。
+- `tui.tree`：`TResponseNode` 加 `TurnFailed`/`TurnFailText`（与 `Failed`
+  分开——「这轮里的工具失败了」和「这轮根本没跑完」的下一步动作不同）；
+  `TuiBuildTree` 在 `mrUser` 分支按 `ErrorAtMsgId` 精确打标；
+  `Summary` 输出 `· ✗ 失败: <原因>`，并**不挂 `（Enter 展开）`**（R-B62c）。
+
+**顺带修掉的既有缺陷（R-B62b，本轮暴露）**：`Summary` 的宽度预算一直用
+`System.Length`（**字节**）而不是显示列。纯 ASCII 场景碰巧等价，所以旧门
+全是假绿；中文首行被腰斩（「第二轮会失败」→「第二轮会」），且 40 列预算
+只产出 32 列，白丢 8 列。本轮的失败原因段加长了 `LS`，把这个缺陷顶到台面。
+
+修法：全段改用 `StringDisplayWidth` + `TuiEllipsize`（`shared.textfit`，
+按列截断 + 省略号），并把段优先级明确为
+**指导下一步动作的段 > 计数段 > 尾缀**（失败原因先于 `N 响应`）。
+
+**门（三条，全部失败优先）**：
+- `R-B62 turn failure leaves a mark`（`tests/tui/test_tree.lpr`）：失败根
+  必须出现 `✗` 与原因原文；成功轮不得出现；`ErrorAtMsgId` 不匹配任何 root
+  时不得 blanket 加串；只标记锚点那一轮、不污染其它轮。
+- `R-B62b summary width by display columns`：中文首行不得腰斩、
+  必须吃满列预算（**下界断言**——字节算法对中文是「偏少」而非「偏多」，
+  只断上界抓不住）、逐列扫窄窗不裂 UTF-8。
+- `R-B62c`（并入 B62）：失败根不得出现 `（Enter 展开）`；裁剪分支同样。
+
+**负向验证**：
+- 去掉 `Summary` 的失败分支 → B62 精确红，打出
+  `turn failure marks the block: ❯ 测试失败面（Enter 展开）`（旧缺陷原样）。
+- 把 `TuiEllipsize` 退回 `System.Copy` → B62b 精确红，打出
+  `uses the column budget, got 32 / 40 [❯ 第二轮会失败这是（Enter 展开）]`。
+- 两者还原后全绿。
+
+**订正的两条既有门**（度量单位错误，非为变绿而放宽）：
+`budget 40 length` 与 `narrow 1..4 width` 原先用 `System.Length` 断言字节数，
+在纯 ASCII 下碰巧等价；改为断言**显示列**，判据（恒保宽 / ≤ 预算）不变。
+
+**真 tmux 复验（同一场景，最终形态）**：
+```
+成功轮：╭─ ❯ 第一轮正常 · 1 响应 · 2 tok（Enter 展开）─────────╮
+失败轮：╭─ ❯ 第二轮会失败 · ✗ 失败: [turn_core] HTTP 0: http transport
+         error: tcp connect faile…──────────────────────────────╮
+```
+
+**未做（如实记账）**：原因在块头被 `TuiEllipsize` 截到 60 列，长原因
+（如完整 URL）看不全；本轮不做展开明细，因为失败轮确实无更多内容可展开
+——需要的是「详情面板」，属另一刀。
+
+**验证**：`test_tree` **31/31**；`test-tui-nested` **1206 passed / 0 failed**；
+`FULL=1 make test` **RC=0，3809 passed / 0 failed**；
+`check-modules` edges 3300 → 3302（+`tui.tree→text.width`、`+tui.tree→shared.textfit`）；
+GEN 3984 → **3986**。

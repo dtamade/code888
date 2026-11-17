@@ -24,12 +24,14 @@ uses
   nextpas.core.text.conv,
   nextpas.core.text.unicode,
   nextpas.core.text.utf8,
+  nextpas.core.text.width,
   code888.protocol,
   code888.session,
   code888.tui.scrollback.projection,
   code888.tui.scrollback.types,
   code888.tui.tree.nav,
   code888.shared.tokens,
+  code888.shared.textfit,
   code888.version;
 
 type
@@ -75,6 +77,11 @@ type
     SearchText: string;          { S43：搜索匹配全文——构建期 parts 拼装（part 间 #10、不截断）；隐式根留空 }
     ToolName: string;            { rkTool：工具名（call id 配对）；隐式根：『… 续』 }
     Failed: Boolean;             { 消息级失败（rkTool：工具结果 !Ok） }
+    { R-B62：turn 级失败（仅 rkRoot 且是快照 ErrorAtMsgId 指向的那一轮）。
+      与 Failed 分开：Failed 是「这轮里的工具失败了」，TurnFailed 是
+      「这轮根本没跑完」——两者的下一步动作不同，不能混用一个位。 }
+    TurnFailed: Boolean;
+    TurnFailText: string;        { TurnFailed 时的原因原文（空 = 无可读原因） }
     TokensUsed: Int64;           { token 总量（Budget.TokensUsed=Input+Output，protocol L1543；非输出侧） }
     BlockFirst, BlockLast: Integer;  { 块流线性范围 [first,last]；零块消息 → BlockFirst=BlockLast+1（倒置区间），长度一律按 BlockLast−BlockFirst+1 计算 }
   end;
@@ -238,6 +245,9 @@ const
     旧「/profile」死路，R-B18 已改 config+restart）。故组头只给「展开看原因」——展开后工具块/状态栏
     按错误分类给可照做动作（scrollback.types.TuiToolFailureActionOf 单源）。 }
   kTreeFailAction = ' · action: 展开(Enter)看原因';
+  { R-B62：turn 级失败原因在组头的显示上限。够看出「连接失败 / 鉴权失败 /
+    模型名错」这一层分类，又不至于把首行挤没（首行 40 字已是硬上限）。 }
+  kTurnFailWidth = 60;
 var
   LMsg, LSegs, LFull, LS: string;
   LStats: TSubtreeStats;
@@ -267,19 +277,59 @@ begin
     LS := LS + ' · ' + IntToStr(LStats.Tools) + ' 工具';
   if LStats.FailedTools > 0 then
     LS := LS + ' · ' + IntToStr(LStats.FailedTools) + '✗' + kTreeFailAction;
+  { R-B62：turn 级失败（这轮根本没跑完）——与工具失败并列但语义不同，
+    给的是原因而不是「展开看原因」（展开也没有更多内容，糊弄比不给更糟）。
+    ★ 位置必须在 tail 段之前，且 kTreeFailAction 不叠加——实测旧屏里失败轮
+    只剩一条裸用户消息 + 「（Enter 展开）」这种点了没反应的提示。 }
+  if Nodes[ARoot].TurnFailed then
+  begin
+    LS := LS + ' · ✗ 失败: ' + TuiEllipsize(Nodes[ARoot].TurnFailText, kTurnFailWidth);
+  end;
   if LStats.TokensUsed > 0 then
     LS := LS + ' · ' + FormatTokensCompact(LStats.TokensUsed) + ' tok';
   LFull := '❯ ' + LMsg + LS + kHint;
-  if (AMaxWidth > 0) and (System.Length(LFull) > AMaxWidth) then
+  { R-B62c：turn 级失败的根**没有可展开内容**（失败轮只落了 user 消息，
+    其后无 assistant/tool）。此时「（Enter 展开）」是死路提示——按下去
+    什么都没有，比不给提示更糟。改为审核定：失败根不挂展开尾缀。 }
+  if Nodes[ARoot].TurnFailed then
+    LFull := '❯ ' + LMsg + LS;
+  if (AMaxWidth > 0) and
+    (Integer(StringDisplayWidth(LFull)) > AMaxWidth) then
   begin
-    LSegs := LS + kHint;
-    LLimit := AMaxWidth - System.Length(LSegs);
+    { R-B62b：**全按显示列算**。旧实现用 System.Length（字节）算预算：
+      12 个汉字 = 24 列但 36 字节，中文首行被腰斩（「第二轮会失败」→
+      「第二轮会」），且整行只占 95 列仍被判超 112 字节阈值，白丢 17 列。
+      R-B62 加入失败原因段后 LS 变长，把这个既有缺陷顶到台面上。
+      段优先级（裁决 R1/R2 的延伸）：**指导下一步动作的段优先于计数段**——
+      失败原因 > 统计 > 尾缀。首行让位（它是可推断的，原因不可推断）。 }
+    LSegs := kHint;
+    if Nodes[ARoot].TurnFailed then
+      LSegs := '';   { R-B62c：失败根无可展开内容，不挂死路尾缀。 }
+    if LStats.TokensUsed > 0 then
+      LSegs := ' · ' + FormatTokensCompact(LStats.TokensUsed) + ' tok' + LSegs;
+    if LStats.FailedTools > 0 then
+      LSegs := ' · ' + IntToStr(LStats.FailedTools) + '✗' + kTreeFailAction +
+        LSegs;
+    if LStats.Tools > 0 then
+      LSegs := ' · ' + IntToStr(LStats.Tools) + ' 工具' + LSegs;
+    if LStats.Nodes > 1 then
+      LSegs := ' · ' + IntToStr(LStats.Nodes - 1) + ' 响应' + LSegs;
+    { 尾缀预算超了就先丢尾缀（「Enter 展开」在无内容可展时是误导）。 }
+    if Integer(StringDisplayWidth(LSegs)) > AMaxWidth then
+      LSegs := '';
+    { 失败原因段单独按剩余列预算裁剪，保证它在窄窗里也留下可读前缀
+      （「HTTP 0」「connect failed」这类分类词在前半段）。 }
+    LLimit := AMaxWidth - Integer(StringDisplayWidth(LSegs));
+    if Nodes[ARoot].TurnFailed and (LLimit > 8) then
+      LSegs := ' · ✗ 失败: ' +
+        TuiEllipsize(Nodes[ARoot].TurnFailText, LLimit - 1) + LSegs;
+    LLimit := AMaxWidth - Integer(StringDisplayWidth(LSegs));
     if LLimit >= 5 then
-      Result := '❯ ' + System.Copy(LMsg, 1, LLimit - 4) + LSegs
+      Result := '❯ ' + TuiEllipsize(LMsg, LLimit - 2) + LSegs
     else
       { 补刀：恒保宽 + UTF-8 安全（窄窗不裂多字节序列；
         宽容不下首 rune 时回空串，有效性优先于非空）。 }
-      Result := UTF8SafeTruncate(LFull, AMaxWidth);
+      Result := TuiEllipsize(LFull, AMaxWidth);
     Exit;
   end;
   Result := LFull;
@@ -336,7 +386,16 @@ begin
     LNode := Default(TResponseNode);
     case ASnap.Messages[LI].Role of
       mrUser:
-        LNode.Kind := rkRoot;
+        begin
+          LNode.Kind := rkRoot;
+          { R-B62：失败归属标记（快照只指向一轮，其余轮不受影响）。 }
+          if (ASnap.ErrorAtMsgId <> '') and
+            (ASnap.Messages[LI].Id = ASnap.ErrorAtMsgId) then
+          begin
+            LNode.TurnFailed := True;
+            LNode.TurnFailText := ASnap.ErrorText;
+          end;
+        end;
       mrAssistant:
         if ASnap.Messages[LI].Phase = mpFinalAnswer then
           LNode.Kind := rkFinal

@@ -1774,6 +1774,7 @@ procedure TRuntimeBridge.SetMirror;
 var
   LSnap: TSessionSnapshot;
   LRun: TRuntime;
+  LI: Integer;
 begin
   if FLock = nil then
     Exit;
@@ -1796,7 +1797,20 @@ begin
       清点与 SetMirror 同临界：RunRequest 起新 turn 时清 FError，这里读到的
       必然是「当轮」的错，不会把上一轮旧错标到新状态下（陈旧错误比没有更糟）。 }
     if FError <> '' then
+    begin
       LSnap.ErrorText := FError;
+      { R-B62：失败归属到**最后一条 user 消息**。user 消息在 DoPrepare 阶段
+        就已落轨（turn.pas DoPrepare），失败发生在其后的 infer 阶段，故此处
+        扫到的末条 user 就是刚失败那一轮的开头。只做展示归属、不写 message
+        轨——mrSystem 会被转发给 provider，塞进会话会污染下一轮上下文。 }
+      LSnap.ErrorAtMsgId := '';
+      for LI := High(LSnap.Messages) downto 0 do
+        if LSnap.Messages[LI].Role = mrUser then
+        begin
+          LSnap.ErrorAtMsgId := LSnap.Messages[LI].Id;
+          Break;
+        end;
+    end;
     if (FRuntime = LRun) and (FPhase <> tlpLoading) then
       SnapshotStore(FMirror, LSnap);
   finally

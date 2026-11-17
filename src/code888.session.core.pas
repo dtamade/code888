@@ -147,6 +147,11 @@ type
       时上状态栏（陈旧错误比没有更糟，非失败态一律不显示）。
       加字段而非加端口方法：record 整体赋值，四个 ISnapshotPort 实现方零改。 }
     ErrorText: string;
+    { R-B62：失败归属——失败轮里最后一条 user 消息的 Id（'' = 未归属）。
+      对话流据此在该轮的折叠块头显示 ✗ 与原因。**不写 message 轨**：
+      mrSystem 消息会被转发给 provider（reqmapping），把错误塞进会话会污染
+      下一轮请求上下文，故只做展示归属。 }
+    ErrorAtMsgId: string;
   end;
 
   TSession = class

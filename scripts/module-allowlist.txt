@@ -3230,6 +3230,7 @@ code888.tui.themeconfig	nextpas.core.path	baseline	-
 code888.tui.themeconfig	nextpas.core.toml	baseline	-
 code888.tui.tree	code888.protocol	baseline	-
 code888.tui.tree	code888.session	baseline	-
+code888.tui.tree	code888.shared.textfit	baseline	-
 code888.tui.tree	code888.shared.tokens	baseline	-
 code888.tui.tree	code888.tui.scrollback.projection	baseline	-
 code888.tui.tree	code888.tui.scrollback.types	baseline	-
@@ -3239,6 +3240,7 @@ code888.tui.tree	nextpas.core.base	baseline	-
 code888.tui.tree	nextpas.core.text.conv	baseline	-
 code888.tui.tree	nextpas.core.text.unicode	baseline	-
 code888.tui.tree	nextpas.core.text.utf8	baseline	-
+code888.tui.tree	nextpas.core.text.width	baseline	-
 code888.tui.tree.nav	code888.tui.scrollback.types	baseline	-
 code888.tui.udssnap	code888.server	D2 L1 只读 UDS 快照客户端（rpc/client/discover/udsrpc/tcprpc）；TC-DEP-003	-
 code888.tui.udssnap	nextpas.core.base	baseline	-

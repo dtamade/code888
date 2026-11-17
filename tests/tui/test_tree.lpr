@@ -620,6 +620,126 @@ begin
   CheckEqual(0, S5.BlockCount, 'oob high blocks');
 end;
 
+{ R-B62：turn 级失败必须在对话流里留痕。
+  缺陷实证（真 tmux，端点不可达）：失败轮在滚动历史里只剩一条**裸用户
+  消息**——无失败标记、无原因、无重试提示，块头还写着「Enter 展开」但
+  展开后什么都没有。滚动回看时完全看不出这一轮失败过。
+  而原因早已落盘（`session_state` 事件的 `reason` 字段），只是无人消费。
+  同产品内两套标准：工具失败有 ✗ 计数 + 「展开看原因」（R-B6/R-B15），
+  turn 级失败零痕迹。
+  判据：快照带 ErrorText 且 ErrorAtMsgId 指向某 root 时，该 root 的
+  Summary 必须出现失败标记；不指向时任何 root 都不得出现（不得 blanket 加串）。 }
+procedure TestSummaryTurnFailure;
+var
+  TR: TResponseTree;
+  S: TSessionSnapshot;
+begin
+  { 失败轮：user 之后什么都没落（无 assistant、无 tool），状态 Failed }
+  S := Snap([MsgWithText(mrUser, 'u1', '测试失败面')]);
+  S.State := 'Failed';
+  S.ErrorText := 'HTTP 0: http transport error: tcp connect failed (111)';
+  S.ErrorAtMsgId := 'u1';
+  TR := TuiBuildTree(S);
+  CheckTrue(Pos('✗', TR.Summary(0)) > 0,
+    'turn failure marks the block: ' + TR.Summary(0));
+  { 原因必须可读：至少能看出是连接层错，不是「未知错误」 }
+  CheckTrue(Pos('connect failed', TR.Summary(0)) > 0,
+    'turn failure reason shown: ' + TR.Summary(0));
+  { R-B62c：失败根没有可展开内容（失败轮只落 user 消息，其后
+    assistant/tool 都不存在）——「（Enter 展开）」是死路提示。 }
+  CheckTrue(Pos('Enter 展开', TR.Summary(0)) = 0,
+    'failed root has no dead-end expand hint: ' + TR.Summary(0));
+  { 超宽裁剪分支同样不得冒出死路尾缀 }
+  CheckTrue(Pos('Enter 展开', TR.Summary(0, 40)) = 0,
+    'clipped failed root has no hint: ' + TR.Summary(0, 40));
+
+  { 负控 1：成功轮（无 ErrorText）绝不得出现失败标记 }
+  S := Snap([MsgWithText(mrUser, 'u1', '测试失败面')]);
+  S.State := 'Idle';
+  TR := TuiBuildTree(S);
+  CheckEqual('❯ 测试失败面（Enter 展开）', TR.Summary(0),
+    'no failure no mark: ' + TR.Summary(0));
+
+  { 负控 2：ErrorAtMsgId 不匹配任何 root → 不标记（不得 blanket 加串） }
+  S := Snap([MsgWithText(mrUser, 'u1', '第一轮'),
+    MsgWithText(mrUser, 'u2', '第二轮')]);
+  S.State := 'Failed';
+  S.ErrorText := 'boom';
+  S.ErrorAtMsgId := 'nonexistent';
+  TR := TuiBuildTree(S);
+  CheckTrue(Pos('✗', TR.Summary(0)) = 0, 'no anchor no mark (root 0)');
+  CheckTrue(Pos('✗', TR.Summary(1)) = 0, 'no anchor no mark (root 1)');
+
+  { 负控 3：只标记锚点那一个 root，不污染其它轮 }
+  S := Snap([MsgWithText(mrUser, 'u1', '第一轮'),
+    MsgWithText(mrUser, 'u2', '第二轮')]);
+  S.State := 'Failed';
+  S.ErrorText := 'boom';
+  S.ErrorAtMsgId := 'u2';
+  TR := TuiBuildTree(S);
+  CheckTrue(Pos('✗', TR.Summary(0)) = 0, 'old turn not marked');
+  CheckTrue(Pos('✗', TR.Summary(1)) > 0, 'failed turn marked');
+end;
+
+{ R-B62b：Summary 的宽度预算必须按**显示列**而不是**字节**。
+  既有缺陷（R-B62 加失败段后暴露）：`LLimit := AMaxWidth - Length(LSegs)` 与
+  `System.Copy(LMsg, 1, LLimit-4)` 都按字节算。中文首行因此被腰斩
+  （「第二轮会失败」→「第二轮会」），且整行只占 95 列却按 112 字节判定超宽，
+  白白浪费 17 列可读空间。判据：给定宽度预算，产出必须 (a) 显示宽度 ≤ 预算，
+  (b) 不裂 UTF-8，(c) 首行在不超宽的前提下尽量多显示。 }
+procedure TestSummaryWidthByDisplayColumns;
+var
+  TR: TResponseTree;
+  S: TSessionSnapshot;
+  LOut: string;
+  I: Integer;
+  LLong: string;
+begin
+  { 纯中文首行：12 个汉字 = 24 列显示宽度、36 字节 }
+  S := Snap([MsgWithText(mrUser, 'u1', '第二轮会失败这是一条比较长的中文用户消息')]);
+  TR := TuiBuildTree(S);
+  { 预算 40 列：必须装得下 16 个汉字（32 列）+ '❯ ' + 尾缀 }
+  LOut := TR.Summary(0, 40);
+  CheckTrue(Integer(StringDisplayWidth(LOut)) <= 40,
+    'width fits budget: ' + IntToStr(Integer(StringDisplayWidth(LOut))) +
+    ' / 40 [' + LOut + ']');
+  { 关键：不得把汉字切成半个（UTF-8 完整性由 StringDisplayWidth 通过隐含验证，
+    这里额外断言首行保留了足够多的汉字） }
+  CheckTrue(Pos('第二轮会失败', LOut) > 0,
+    'chinese head not chopped: [' + LOut + ']');
+  { ★ 必须真的吃满预算。按字节算的旧实现只产出 32 列（46 字节），
+    少显示 8 列——上面的「≤ 预算」断言单独看抓不住这种**保守型**缺陷
+    （字节算法对中文是偏少不是偏多），故补这条下界断言。 }
+  CheckTrue(Integer(StringDisplayWidth(LOut)) >= 38,
+    'uses the column budget, got ' +
+    IntToStr(Integer(StringDisplayWidth(LOut))) + ' / 40 [' + LOut + ']');
+
+  { 失败段同样按列算：原因不能被字节截断到破坏可读性 }
+  S.State := 'Failed';
+  S.ErrorText := 'HTTP 0: http transport error: tcp connect failed (111)';
+  S.ErrorAtMsgId := 'u1';
+  TR := TuiBuildTree(S);
+  LOut := TR.Summary(0, 60);
+  CheckTrue(Integer(StringDisplayWidth(LOut)) <= 60,
+    'fail summary width fits: ' + IntToStr(Integer(StringDisplayWidth(LOut))) +
+    ' / 60');
+  CheckTrue(Pos('HTTP 0', LOut) > 0, 'fail reason head kept: [' + LOut + ']');
+
+  { 窄窗不裂 UTF-8：逐字节预算扫一遍，产出必须总是合法 UTF-8 }
+  LLong := '';
+  for I := 1 to 50 do
+    LLong := LLong + '中';
+  S := Snap([MsgWithText(mrUser, 'u1', LLong)]);
+  TR := TuiBuildTree(S);
+  for I := 1 to 60 do
+  begin
+    LOut := TR.Summary(0, I);
+    CheckTrue(Integer(StringDisplayWidth(LOut)) <= I,
+      'narrow ' + IntToStr(I) + ' fits, got ' +
+      IntToStr(Integer(StringDisplayWidth(LOut))));
+  end;
+end;
+
 { S42：Summary 新格式——『❯ 首行[·N 响应][·K 工具][·F✗][·M tok]（Enter 展开）』
   零值省略、N=Nodes−1、AMaxWidth 预算 ≤0 不裁剪 }
 procedure TestSummaryEnriched;
@@ -660,7 +780,10 @@ begin
   TR := TuiBuildTree(Snap([MsgWithText(mrUser, 'u1', LLong),
     MsgFinal('a3')]));
   LS := TR.Summary(0, 40);
-  CheckEqual(40, System.Length(LS), 'budget 40 length');
+  { R-B62b：原断言用 System.Length（字节）。该场景是纯 ASCII，字节 == 显示列，
+    故一直「碰巧绿」；真实预算单位是**显示列**（中文首行按字节算会被腰斩）。
+    改为按列断言，判据（恒保宽 = 正好吃满预算）不变，只把度量单位订正。 }
+  CheckEqual(40, Integer(StringDisplayWidth(LS)), 'budget 40 display width');
   CheckTrue(Pos('❯', LS) = 1, 'budget keeps prefix');
   CheckTrue(Pos('（Enter 展开）', LS) > 0, 'budget keeps hint');
   { AMaxWidth≤0 不裁剪 }
@@ -669,30 +792,38 @@ begin
   CheckTrue(System.Length(TR.Summary(0, 0)) = System.Length(TR.Summary(0)),
     'budget <=0 no clip');
   { 补刀：恒保宽 1..4 + UTF-8 有效（窄窗不裂 rune；
-    宽容不下首 rune 时回空串，有效性优先于非空） }
+    宽容不下首 rune 时回空串，有效性优先于非空）。
+    R-B62b：宽度判据用显示列（原 System.Length 在省略号/中文上是字节数，
+    与预算单位不符——纯 ASCII 场景碰巧等价，故一直是假绿） }
   TR := TuiBuildTree(FullSnap);
   LS := TR.Summary(0, 1);
-  CheckTrue(System.Length(LS) <= 1, 'narrow 1 width');
+  CheckTrue(Integer(StringDisplayWidth(LS)) <= 1, 'narrow 1 width');
   CheckTrue(UTF8ValidString(LS), 'narrow 1 valid utf8');
   LS := TR.Summary(0, 2);
-  CheckTrue(System.Length(LS) <= 2, 'narrow 2 width');
+  CheckTrue(Integer(StringDisplayWidth(LS)) <= 2, 'narrow 2 width');
   CheckTrue(UTF8ValidString(LS), 'narrow 2 valid utf8');
   LS := TR.Summary(0, 3);
-  CheckTrue(System.Length(LS) <= 3, 'narrow 3 width');
+  CheckTrue(Integer(StringDisplayWidth(LS)) <= 3, 'narrow 3 width');
   CheckTrue(UTF8ValidString(LS), 'narrow 3 valid utf8');
   LS := TR.Summary(0, 4);
-  CheckTrue(System.Length(LS) <= 4, 'narrow 4 width');
+  CheckTrue(Integer(StringDisplayWidth(LS)) <= 4, 'narrow 4 width');
   CheckTrue(UTF8ValidString(LS), 'narrow 4 valid utf8');
-  { 补刀：CJK 40 宽——字节保宽 + 有效 UTF-8 + 保前缀 }
+  { 补刀：CJK 40 宽——R-B62b 起按**显示列**保宽（原按字节：20 个汉字 = 60 字节，
+    40 字节预算只能装 13 个字 = 26 列，白丢 14 列可读空间；且旧断言把「字节数
+    ≤ 40 列预算」当成正确，是把两种度量混为一谈）。 }
   LLong := '';
   for I := 1 to 20 do
     LLong := LLong + '行';
   TR := TuiBuildTree(Snap([MsgWithText(mrUser, 'u1', LLong),
     MsgFinal('a3')]));
   LS := TR.Summary(0, 40);
-  CheckTrue(System.Length(LS) <= 40, 'cjk 40 width');
+  CheckTrue(Integer(StringDisplayWidth(LS)) <= 40, 'cjk 40 width');
   CheckTrue(UTF8ValidString(LS), 'cjk 40 valid utf8');
   CheckTrue(Pos('❯', LS) = 1, 'cjk 40 keeps prefix');
+  { 中文应真的吃满预算（≥ 32 列才算没浪费；按字节旧实现只有 26 列） }
+  CheckTrue(Integer(StringDisplayWidth(LS)) >= 32,
+    'cjk 40 uses budget, got ' +
+    IntToStr(Integer(StringDisplayWidth(LS))));
 end;
 
 { S42：FormatTokensCompact——整数 half-up 就近舍入、大写 K/M/B/T、
@@ -1153,6 +1284,9 @@ begin
   T.Test('tokens used total (S42)', @TestTokensUsedTotal);
   T.Test('subtree stats (S42)', @TestSubtreeStats);
   T.Test('summary enriched (S42)', @TestSummaryEnriched);
+  T.Test('R-B62 turn failure leaves a mark', @TestSummaryTurnFailure);
+  T.Test('R-B62b summary width by display columns',
+    @TestSummaryWidthByDisplayColumns);
   T.Test('format tokens compact (S42)', @TestFormatTokensCompact);
   T.Test('search text build (S43)', @TestSearchTextBuild);
   T.Test('tree search (S43)', @TestTuiSearchTree);
