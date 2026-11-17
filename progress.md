@@ -17158,4 +17158,5 @@
 - 真 tmux 证据（pty 直写 SGR 鼠标 `\033[<0;6;1M`/`m`，120×35）：块头 `╭─ ❯ 这轮注定失败 · ✗ 失败: [turn_core] HTTP 0: http transport error: tcp connect faile… ─╮`；点击后模态 `❯ 这轮注定失败` / `✗ 失败: [turn_core] HTTP 0: http transport error: tcp connect failed (111)` / `0 响应 · 1 块` / `[copy] export search fold breakpoint close fork xdiff`。块头截断之外的部分在模态里完整可读。
 - 验证：`test_tui_session` **257/257**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（allowlist body 重建，edges 3302→**3303**，新增 `session.export → nextpas.core.text.width`）；`FULL=1 make test` **RC=0 / 0 失败**；GEN 3987→**3989**。
 - 契约同步：tui CONTRACT 新增 §115（含四仓对照表、两条门的分工、交叉验证证据、R-B64c 撤销理由、鼠标上报结论更正）。
+- 提交：`d56706ac`。
 - 下一步：回长期循环 ①。
