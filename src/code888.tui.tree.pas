@@ -159,6 +159,9 @@ const
   kNavRadiusY = code888.tui.tree.nav.kNavRadiusY;
   kNavWidth = code888.tui.tree.nav.kNavWidth;
   kNavHeight = code888.tui.tree.nav.kNavHeight;
+  { R-B63：用户首行的显示列上限（原实现用 40 **字节**，纯中文只装 13 个字
+    = 26 列，白丢 14 列；System.Copy 按字节切还会切出半个汉字）。 }
+  kFirstLineCols = 40;
 
 type
   TNavTick = code888.tui.tree.nav.TNavTick;
@@ -266,9 +269,11 @@ begin
   end;
   if LMsg = '' then
     LMsg := '…';
-  if System.Length(LMsg) > 40 then
-    { 补刀：字节截断改 UTF-8 安全截断（同 40 上限，不裂 rune）。 }
-    LMsg := UTF8SafeTruncate(LMsg, 40) + '…';
+  { R-B63：40 上限按**显示列**（原 UTF8SafeTruncate(…, 40) 按字节：纯中文
+    只有 13 个字 = 26 列）。FirstLine 在构建期已按列截断，此处是兜底
+    （隐式根 Id 等其它来源可能更长），幂等——已不超宽的串原样返回。 }
+  if Integer(StringDisplayWidth(LMsg)) > kFirstLineCols then
+    LMsg := TuiEllipsize(LMsg, kFirstLineCols);
   LStats := SubtreeStats(Self, ARoot);
   LS := '';
   if LStats.Nodes > 1 then
@@ -421,9 +426,12 @@ begin
         if (ASnap.Messages[LI].Parts[LJ].Kind = pkText) and
           (ASnap.Messages[LI].Parts[LJ].Text <> '') then
         begin
-          LNode.FirstLine := ASnap.Messages[LI].Parts[LJ].Text;
-          if System.Length(LNode.FirstLine) > 40 then
-            LNode.FirstLine := System.Copy(LNode.FirstLine, 1, 40) + '…';
+          { R-B63：首行上限按**显示列**。旧写法 System.Copy(…, 1, 40) 按字节切：
+            40 字节对纯中文只有 13 个字（26 列），白丢 14 列；更糟的是会把
+            多字节字符**切成半个**产生非法 UTF-8（下游 UTF8SafeTruncate
+            二次截断掩盖了乱码，但 FirstLine 字段本身已坏）。 }
+          LNode.FirstLine := TuiEllipsize(ASnap.Messages[LI].Parts[LJ].Text,
+            kFirstLineCols);
           Break;
         end;
     LNode.BlockFirst := LBlock;

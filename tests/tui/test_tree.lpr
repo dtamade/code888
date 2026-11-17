@@ -740,6 +740,49 @@ begin
   end;
 end;
 
+{ R-B63：首行的 40 上限也必须按**显示列**。R-B62b 只修了 Summary 里
+  预算段的两处（LLimit 计算与首行裁剪），但首行还有**两处**字节度量漏网：
+  1) `TuiBuildTree` 填充 FirstLine 时 `System.Copy(..., 1, 40)`——按字节切，
+     且**会把多字节字符切成两半**（靠下游 UTF8SafeTruncate 二次截断兜底，
+     用户看不到乱码，但白丢字数）；
+  2) `Summary` 开头 `UTF8SafeTruncate(LMsg, 40)`——同 40、同为字节。
+  纯中文实测：40 字节预算只装 13 个汉字（26 列），白丢 14 列；ASCII 场景
+  字节==列故一直是假绿。
+  判据：中文首行必须装下 20 个汉字（40 列满预算），且产物始终合法 UTF-8。 }
+procedure TestFirstLineWidthByDisplayColumns;
+var
+  TR: TResponseTree;
+  S: TSessionSnapshot;
+  LLong, LOut: string;
+  I: Integer;
+begin
+  LLong := '';
+  for I := 1 to 60 do
+    LLong := LLong + '测';
+  S := Snap([MsgWithText(mrUser, 'u1', LLong)]);
+  TR := TuiBuildTree(S);
+
+  { ① FirstLine 必须是合法 UTF-8（System.Copy 按字节切会切出半个汉字） }
+  CheckTrue(UTF8ValidString(TR.Nodes[0].FirstLine),
+    'first line is valid utf8 (no mid-rune cut)');
+  { ② FirstLine 吃满 40 列预算：19 个汉字（38 列）+ 省略号 = 39 列。
+    按字节旧实现只有 13 个汉字（26 列），故下界取 38。 }
+  CheckTrue(Integer(StringDisplayWidth(TR.Nodes[0].FirstLine)) >= 38,
+    'first line uses the 40-column budget, got ' +
+    IntToStr(Integer(StringDisplayWidth(TR.Nodes[0].FirstLine))) +
+    ' [' + TR.Nodes[0].FirstLine + ']');
+  { ③ 不得超出 40 列（上界，防反向放宽） }
+  CheckTrue(Integer(StringDisplayWidth(TR.Nodes[0].FirstLine)) <= 40,
+    'first line capped at 40 cols, got ' +
+    IntToStr(Integer(StringDisplayWidth(TR.Nodes[0].FirstLine))));
+
+  { ④ 端到端：Summary 不裁剪时，首行段也吃满足够列（不是 26 列） }
+  LOut := TR.Summary(0, 0);
+  CheckTrue(Pos('测测测测测测测测测测测测测测测测测测测', LOut) > 0,
+    'summary keeps 19 cjk chars: [' + LOut + ']');
+  CheckTrue(UTF8ValidString(LOut), 'summary valid utf8');
+end;
+
 { S42：Summary 新格式——『❯ 首行[·N 响应][·K 工具][·F✗][·M tok]（Enter 展开）』
   零值省略、N=Nodes−1、AMaxWidth 预算 ≤0 不裁剪 }
 procedure TestSummaryEnriched;
@@ -1287,6 +1330,8 @@ begin
   T.Test('R-B62 turn failure leaves a mark', @TestSummaryTurnFailure);
   T.Test('R-B62b summary width by display columns',
     @TestSummaryWidthByDisplayColumns);
+  T.Test('R-B63 first line width by display columns',
+    @TestFirstLineWidthByDisplayColumns);
   T.Test('format tokens compact (S42)', @TestFormatTokensCompact);
   T.Test('search text build (S43)', @TestSearchTextBuild);
   T.Test('tree search (S43)', @TestTuiSearchTree);

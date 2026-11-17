@@ -6964,3 +6964,58 @@ diff3 文本拼接（需 core 反哺）、多 agent 同文件串行。
 `FULL=1 make test` **RC=0，3809 passed / 0 failed**；
 `check-modules` edges 3300 → 3302（+`tui.tree→text.width`、`+tui.tree→shared.textfit`）；
 GEN 3984 → **3986**。
+
+---
+
+## 114. R-B63 — 用户首行的 40 上限也按显示列（2026-11-17/18）
+
+**R-B62b 的漏网续刀**。上一刀把 `Summary` 里预算段的两处字节度量改成了显示列，
+但首行上还有**两处**同类漏网，diff 复查时抓到：
+
+1. `TuiBuildTree` 填充 `FirstLine`：`System.Copy(..., 1, 40)` —— 按**字节**切，
+   而且**会把多字节字符切成半个**，产出非法 UTF-8。下游 `UTF8SafeTruncate`
+   二次截断把它「救」了回来，所以用户看不到乱码，但 `FirstLine` 字段本身
+   已是坏的，且白丢字数。
+2. `Summary` 开头：`UTF8SafeTruncate(LMsg, 40)` —— 同 40、同为字节。
+
+**实证**（纯中文 60 字首行，探针直读字段）：
+
+```
+修复前：FirstLine width=26（13 个汉字，靠下游二次截断兜底且非合法 UTF-8）
+修复后：FirstLine width=39（19 个汉字 + 省略号）
+```
+
+按字节的 40 预算对纯中文只能装 13 个字 = 26 列，**白丢 14 列**；ASCII 场景
+字节 == 列，所以既有门一直是假绿。
+
+**改动**：
+- 新增单元级 `kFirstLineCols = 40`（显示列），供构建期与 Summary 共用。
+- `TuiBuildTree`：`TuiEllipsize(Text, kFirstLineCols)` 单源，不再二次截断，
+  从根上不产生非法 UTF-8。
+- `Summary`：`StringDisplayWidth(LMsg) > kFirstLineCols` 才 `TuiEllipsize`，
+  幂等（已截断的串原样返回，不会出现双省略号）。
+
+**门**（`tests/tui/test_tree.lpr`）`R-B63 first line width by display columns`：
+- ① `FirstLine` 必须合法 UTF-8（按字节切会切出半个汉字）；
+- ② 必须吃满 40 列预算（下界 38——19 汉字 38 列 + 省略号 1 列）；
+- ③ 不得超 40 列（上界，防反向放宽）；
+- ④ 端到端 Summary 保留 19 个汉字且合法 UTF-8。
+
+**负向验证**：退回 `System.Copy(..., 1, 40)` → 精确红在
+`first line is valid utf8 (no mid-rune cut)`（最严重那一面），还原后全绿。
+
+**注**：`40` 列预算最多装 19 个汉字 + 省略号 = 39 列，因为 `TuiEllipsize`
+先在预算内收一列再补 `…`（保证**显示宽 ≤ 预算**的有意设计）。首版门断言
+「≥ 40 列」是写错了期望值，已订正为 ≥ 38；这是门本身的口径修正，不是放宽。
+
+**真 tmux**（120 列终端，长中文首行 + 端点不可达）：
+```
+❯ 这是一个非常长的中文用户消息用来验证首… · ✗ 失败: [turn_core] HTTP 0:
+  http transport error: tcp connect faile…
+```
+修复前同一句只显示到「这是一个非常长的中文用户」（13 字）。
+
+**验证**：`test_tree` **32/32**；`test-tui-nested` **1207 passed / 0 failed**；
+`FULL=1 make test` **RC=0，3810 passed / 0 failed**；GEN 3986 → **3987**。
+
+**未决（沿用 R-B62 记账）**：长失败原因仍被截到 60 列，需要「详情面板」。
