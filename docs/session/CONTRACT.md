@@ -188,7 +188,7 @@ function  FindRecentSessionId(home, workspaceKey): string;
 function  SessionExists(home, workspaceKey, sessionId): Boolean;
 function  OpenOrCreateSession(home, root, sessionId): TSession; // D23 -s；空 id → NewSessionId
 function  ForkSession(home, sourceId, beforeMessageId): TSession; // 刀 18：物理复制父历史到分支点（含）为新会话；parent_session_id 溯源
-function  NewSessionId: string;       // s-YYYYMMDDTHHMMSS-<tick>
+function  NewSessionId: string;       // s-<UUIDv7 去横线 32 hex>；**唯一性不变量**，见下方「id 安全」
 function  ListSessionsRecent(home, workspaceKey, limit): TSessionMetaArray;
 function  TryPeekSessionMeta(...): Boolean; // 只读 meta，不重放 events
 function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessageId: string): Integer; // 只读 cursor（R3 L1a）：message id 所在磁盘物理行 1-based（含空白行，与 ForkSession Keep 同口径）；0=未找到/坏参/缺文件/读错（不抛，严格语义走 Fork/Load 抛错路径）
@@ -203,7 +203,8 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
 - **meta.json 与 fork 拷贝原子写（K1）**：`SaveMeta` / `RenameSession` / fork `events.jsonl` 全量拷贝一律经 `nextpas.core.fs.WriteAtomic`（临时文件 + rename）；崩溃不断半写，失败抛 `ESessionOpFailed` 且旧文件仍可解析；`events.jsonl` 追加语义不动（append + 批量 Sync）；**已知局限**：`WriteAtomic` 不 fsync 父目录——掉电极端下目录项可能丢失，该面无 core 门面可用时登记为 defer，不列本轮  
 - **Title seed**：`Title` 空时首条 user 文本（≤72）写入；人工 Title 不覆盖（对标 grok `generated_title_if_absent`）  
 - **摘要只读字段（`last_user_text` / `rounds`）**：`SnapshotMetaLocked` 锁内从消息轨派生——`rounds` = user 消息计数（一条 user 记一轮），`last_user_text` = 末条带 `pkText` 的 user 文本（UTF-8 安全截断 288 字节；纯工具轮无文本则上溯到上一条有文本的 user）。**写侧唯一派生点**、随既有 meta 落盘（`FlushPendingOutside` / `SaveMeta`），读侧 `ListSessions`/`ListSessionsRecent`/`ListRecent` 零 IO 同值，**不重放 events**。口径与 `message_count` 同为内存消息轨（2000 窗）。旧档缺键读侧得 `''` / `-1`（未供给），调用方据此省去对应段，不编造  
-- **id 安全**：拒空、`/` `\`、`..`、控制字符（路径穿越）；合法字符集含 `:` 等跨平台保留字符——id 由 `NewSessionId` 生成（`s-…` 形），手工 `-s` 指定 exotic id 在 Windows 上可能不可建文件，调用方自负  
+- **id 安全**：拒空、`/` `\`、`..`、控制字符（路径穿越）；合法字符集含 `:` 等跨平台保留字符——id 由 `NewSessionId` 生成（`s-…` 形），手工 `-s` 指定 exotic id 在 Windows 上可能不可建文件，调用方自负
+- **id 唯一性是覆盖防线（RB59，2026-11-17）**：`NewSessionId` = `'s-' + UuidV7MonotonicRaw.ToStringNoDash`（core `nextpas.core.id.v7.monotonic`；同毫秒靠计数器单调、超 4096/ms 才推进逻辑时间戳）。**旧实现 `s-<秒级ISO>-<毫秒tick>` 同毫秒两次调用必产生相同 id**（实测 200 次紧邻调用撞 199 次），而 `EnsurePersistDir` 只是 `MkdirAll`（已存在目录静默成功），`TSession.Create` + `EnablePersist` 也不检查存在性——**碰撞即静默覆盖**：`ForkSession` 连做两次时第二个 fork 抹掉第一个，用户永久丢一个分支且无任何报错。故 **id 唯一性是唯一防线**，任何新生成点都必须自带唯一性，不得复用「时间戳 + 毫秒计数器」——`tui.memo` 的 `MemoIdNew` 曾是同形（`m-<秒级ISO>-<tick6>`，tick 由调用方传 `GetTickCount64 mod 1000000`），已在 **RB59b** 同批改为无参、内部取同一 core 单调 UUIDv7。门测：`TestNewSessionIdUnique`（200 次紧邻零重复 + 逐个过 `IsValidSessionId`）+ `TestForkSiblingsDoNotCollide`（紧邻两次 fork 必得两个子会话）；负控：回退旧实现 → 前者点名 `expected: 0` 红
 - **Load 后 FSeq**：`FSeq := FEventTotal`（全量序号，不随 2000 窗口缩水），避免 NextId 与历史碰撞  
 - **LoadSessionById**：同 id 多 workspace-key 时取 `updated_at` **最新**桶  
 - **LoadSessionByIdInWorkspace（R908）**：同 id 多 workspace-key 时**本地目录在即认本地**（损坏也本地抛，不静默漂到别的 workspace）；本地没有该 id 才回退 `LoadSessionById` 全局最新桶。`session rewind` / `session recover` / `session replay` 走这条（会作用于本地会话的命令）；`-r` / `session state` / `export` 仍走全局语义。门测 `test_session` R908（本地优先 + 缺席回退 + 本地损坏不回退）

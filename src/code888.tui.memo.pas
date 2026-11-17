@@ -68,8 +68,14 @@ const
   kMemoRootNotObjectText = 'memo root not object';
   kMemoMissingIdTextText = 'memo missing id/text';
 
-{ Id："m-<compactTs>-<tick6>"（复用 NewSessionId 形；调用方供时钟，纯函数） }
-function MemoIdNew(const ATsCompact: string; ATick: QWord): string;
+{ RB59b：'m-<UUIDv7 去横线 32 hex>'。**唯一性由本函数自己保证**——不接受调用方
+  传入时钟/计数器（旧签名 `MemoIdNew(ATsCompact, ATick)` 的唯一性完全依赖调用方
+  传入的 `GetTickCount64 mod 1000000`，它就是毫秒计数：同毫秒两次保存必撞同 id，
+  `MemoStoreSaveJson` 走 `WriteAtomic` 按 id 落文件、已存在即覆盖，用户连存两条只剩
+  一条且无报错。实测 200 次紧邻调用撞 199 次）。
+  实现同 session `NewSessionId`：core 单调 UUIDv7（同毫秒靠 12 位计数器、超 4096/ms
+  才推进逻辑时间戳、CSPRNG 种子），既唯一又可按 id 排序（列表用它做稳定次序）。 }
+function MemoIdNew: string;
 { Id 合法：非空、无 / \、无 ..、无单点、无控制字符（复用会话 id 安全形；
   单点亦拒：'.' + '.json' 虽无害，但与会话 IsValidSessionId 对齐） }
 function MemoIsValidId(const AId: string): Boolean;
@@ -141,17 +147,14 @@ implementation
 
 uses
   nextpas.core.checksum.fnv64,
+  nextpas.core.id.uuid,
+  nextpas.core.id.v7.monotonic,
   nextpas.core.text.conv,
   nextpas.core.text.utf8;
 
-function MemoIdNew(const ATsCompact: string; ATick: QWord): string;
-var
-  LTick: string;
+function MemoIdNew: string;
 begin
-  LTick := IntToStr(Int64(ATick mod 1000000));
-  while System.Length(LTick) < 6 do
-    LTick := '0' + LTick;
-  Result := 'm-' + ATsCompact + '-' + LTick;
+  Result := 'm-' + UuidV7MonotonicRaw.ToStringNoDash;
 end;
 
 { P2-126 编解码文面纯函数（叶常量唯一文本环） }

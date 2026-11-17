@@ -1507,9 +1507,77 @@ begin
   B := NewSessionId;
   CheckTrue(Length(A) > 10, 'len a');
   CheckEqual('s-', Copy(A, 1, 2), 'prefix');
-  CheckTrue(Pos('T', A) > 0, 'has T from ISO compact');
-  { 两次调用通常不同；若同 tick 仍可同，不强制不等 }
+  { RB59：形从 's-<秒级ISO>-<毫秒tick>' 改为 's-<UUIDv7 去横线>'（唯一性优先；
+    不再含 ISO 的 'T' 分隔符）。这里钉「前缀之后的 body 是 32 位十六进制」——
+    与 IsValidSessionId 的安全面一起构成可依赖的形，且不绑死具体编码实现。 }
+  CheckEqual(Int64(32), Int64(Length(A) - 2), 'body is 32 hex chars');
   CheckTrue(Length(B) > 10, 'len b');
+  CheckTrue(A <> B, 'two calls differ');
+end;
+
+{ RB59：ID 必须唯一——同毫秒内连续生成不得碰撞。
+  旧实现 = 's-' + 秒级时间戳 + '-' + (GetTickCount64 mod 1000000)：两次调用落在
+  同一毫秒即产生**相同 ID**，后写覆盖前写。上位后果是 ForkSession 连做两次时
+  第二个 fork 静默覆盖第一个，用户永久丢一个分支且无任何报错。
+  以 200 次紧邻调用为样本（远大于真实使用密度）：只要有一个重复即失败。 }
+procedure TestNewSessionIdUnique;
+const
+  N = 200;
+var
+  I, J, Dup: Integer;
+  Ids: array[0..N - 1] of string;
+begin
+  Dup := 0;
+  for I := 0 to N - 1 do
+  begin
+    Ids[I] := NewSessionId;
+    for J := 0 to I - 1 do
+      if Ids[J] = Ids[I] then
+      begin
+        Inc(Dup);
+        Break;
+      end;
+  end;
+  CheckEqual(Int64(0), Int64(Dup), 'no duplicate ids in a tight loop');
+  { 且每个都必须能通过会话 id 安全校验（无 / \ .. 控制字符、非空） }
+  for I := 0 to N - 1 do
+    CheckTrue(IsValidSessionId(Ids[I]), 'generated id is a safe session id');
+end;
+
+{ RB59：真实破坏路径——同毫秒两次 fork 必须留下两个子会话。
+  这是上面唯一性缺陷的用户可见后果，单独成例以防「ID 唯一但 fork 仍覆盖」。 }
+procedure TestForkSiblingsDoNotCollide;
+var
+  Home, WKey: string;
+  Src, C1, C2: TSession;
+  Kids: TSessionMetaArray;
+  Msg: TMessage;
+begin
+  Home := PathJoin2(GetTempDir, 'code888-fkuniq-' + TempHomeSuffix());
+  WKey := EncodeWorkspaceKey('/ws/fkuniq');
+  try
+    Src := CreatePersistedSession(Home, '/ws/fkuniq', 'fku');
+    Msg.Id := 'm1'; Msg.Role := mrUser;
+    SetLength(Msg.Parts, 1); Msg.Parts[0].Kind := pkText; Msg.Parts[0].Text := 'one';
+    Src.RecordMessage(Msg, 'test');
+    Msg.Id := 'm2'; Msg.Role := mrAssistant; Msg.Parts[0].Text := 'two';
+    Src.RecordMessage(Msg, 'test');
+    Src.SaveMeta;
+    Src.Free;
+    { 紧邻两次 fork：不得互相覆盖 }
+    C1 := ForkSession(Home, 'fku', 'm1');
+    C2 := ForkSession(Home, 'fku', 'm2');
+    CheckTrue(C1.Id <> C2.Id, 'two forks get distinct ids');
+    C1.Free;
+    C2.Free;
+    Kids := ListForkChildren(Home, WKey, 'fku');
+    CheckEqual(Int64(2), Int64(Length(Kids)), 'two siblings survive');
+  finally
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
 end;
 
 procedure TestRejectDangerousSessionId;
@@ -10530,6 +10598,8 @@ begin
   T.Test('D19 multi compact chain + post append', @TestMultiCompactThenAppendSurvivesLoad);
   T.Test('D23 open or create + title seed', @TestOpenOrCreateAndTitleSeed);
   T.Test('FUNC NewSessionId shape', @TestNewSessionIdShape);
+  T.Test('RB59 NewSessionId unique', @TestNewSessionIdUnique);
+  T.Test('RB59 fork siblings do not collide', @TestForkSiblingsDoNotCollide);
   T.Test('EDGE reject dangerous session id', @TestRejectDangerousSessionId);
   T.Test('EDGE require valid session id raises with ctx', @TestRequireValidSessionId);
   T.Test('FUNC RecordMessage atomic', @TestRecordMessageAtomic);

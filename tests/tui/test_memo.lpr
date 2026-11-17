@@ -260,14 +260,69 @@ procedure TestIdNew;
 var
   LId: string;
 begin
-  LId := MemoIdNew('20261001T000000', 7);
-  CheckEqual('m-20261001T000000-000007', LId, 'id shape zero-padded');
+  LId := MemoIdNew;
+  CheckEqual('m-', Copy(LId, 1, 2), 'm- prefix');
+  { RB59b：形为 'm-<32 位十六进制>'（UUIDv7 去横线），不再是 'm-<ISO>-<tick6>'
+    ——旧形的后缀就是毫秒计数，同毫秒两次保存产生相同 id 并把前一条覆盖掉。 }
+  CheckEqual(Int64(32), Int64(System.Length(LId) - 2), 'body is 32 hex chars');
   CheckTrue(MemoIsValidId(LId), 'fresh id valid');
   CheckFalse(MemoIsValidId(''), 'empty invalid');
   CheckFalse(MemoIsValidId('.'), 'single dot invalid');
   CheckFalse(MemoIsValidId('..'), 'double dot invalid');
   CheckFalse(MemoIsValidId('a/b'), 'slash invalid');
   CheckFalse(MemoIsValidId('a..b'), 'dotdot invalid');
+end;
+
+{ RB59b：memo id 必须唯一——同毫秒内连续生成不得碰撞。
+  旧实现 = 'm-' + 秒级ISO + '-' + (GetTickCount64 mod 1000000)：两次保存落在同一毫秒
+  即产生**相同 id**；`MemoStoreSaveJson` 走 `WriteAtomic` 按 id 落文件，已存在即**覆盖**，
+  用户连存两条只剩一条且无任何报错。以 200 次紧邻调用为样本：只要有一个重复即失败。 }
+procedure TestMemoIdUnique;
+const
+  N = 200;
+var
+  I, J, Dup: Integer;
+  Ids: array[0..N - 1] of string;
+begin
+  Dup := 0;
+  for I := 0 to N - 1 do
+  begin
+    Ids[I] := MemoIdNew;
+    for J := 0 to I - 1 do
+      if Ids[J] = Ids[I] then
+      begin
+        Inc(Dup);
+        Break;
+      end;
+  end;
+  CheckEqual(Int64(0), Int64(Dup), 'no duplicate memo ids in a tight loop');
+  for I := 0 to N - 1 do
+    CheckTrue(MemoIsValidId(Ids[I]), 'generated memo id is valid');
+end;
+
+{ RB59b：真实破坏路径——同毫秒连存两条备忘录必须都留下。
+  这是唯一性缺陷的用户可见后果（与 `session memo session assoc` 红是同一根因）。 }
+procedure TestMemoConsecutiveSavesBothSurvive;
+var
+  Home: string;
+  LIds, LPin, LArch: TStringArray;
+  E: TMemoEntry;
+begin
+  Home := TestTmpRoot('memo-consec');
+  try
+    E := MakeEntry(MemoIdNew, 'first note');
+    CheckTrue(MemoStoreSaveJson(Home, 'wk-consec', E.Id, MemoEntryToJson(E)),
+      'first save ok');
+    E := MakeEntry(MemoIdNew, 'second note');
+    CheckTrue(MemoStoreSaveJson(Home, 'wk-consec', E.Id, MemoEntryToJson(E)),
+      'second save ok');
+    CheckTrue(MemoStoreReadIndex(Home, 'wk-consec', LIds, LPin, LArch),
+      'index readable');
+    CheckEqual(Int64(2), Int64(System.Length(LIds)),
+      'both consecutive saves survive');
+  finally
+    RemoveAll(Home);
+  end;
 end;
 
 procedure TestHashHex;
@@ -1114,6 +1169,8 @@ begin
   T.Test('ids normalize', @TestIdsNormalize);
   T.Test('paths', @TestPaths);
   T.Test('id new', @TestIdNew);
+  T.Test('RB59b memo id unique', @TestMemoIdUnique);
+  T.Test('RB59b consecutive saves survive', @TestMemoConsecutiveSavesBothSurvive);
   T.Test('hash hex', @TestHashHex);
   T.Test('preview', @TestPreview);
   T.Test('utf8 erase preview', @TestCodecUtf8ErasePreview);

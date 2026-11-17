@@ -19,6 +19,8 @@ uses
   nextpas.core.encoding,
   nextpas.core.exception,
   nextpas.core.fs,
+  nextpas.core.id.uuid,
+  nextpas.core.id.v7.monotonic,
   nextpas.core.io.base,
   nextpas.core.json,
   nextpas.core.json.builder,
@@ -3353,13 +3355,17 @@ begin
 end;
 
 function NewSessionId: string;
-var
-  Ts: string;
-  Tick: UInt64;
 begin
-  Ts := FormatDateTime('%Y%m%dT%H%M%S', DateTimeNow);
-  Tick := GetTickCount64 mod 1000000;
-  Result := 's-' + Ts + '-' + IntToStr(Tick);
+  { RB59：旧实现 = 's-' + 秒级时间戳 + '-' + (GetTickCount64 mod 1000000)。
+    两次调用落在**同一毫秒**即产生相同 ID（实测 200 次紧邻调用撞 199 次），
+    后果是 ForkSession 连做两次时第二个 fork 静默覆盖第一个——用户永久丢一个
+    分支且无报错。改用 core 单调 UUIDv7（同毫秒内靠计数器保证唯一，超出 4096
+    个/毫秒才推进逻辑时间戳），去掉横线保持路径友好。
+    四家对照：codex `Uuid::new_v4` / grok `Uuid::now_v7()` / opencode
+    `Identifier.ascending`（时间戳+计数器+随机尾）/ deepseek-harness `uuid4().hex`——
+    四家无一使用「秒级时间戳+毫秒计数器」这种会碰撞的形；单调 v7 同时满足唯一性与
+    可排序（opencode 的 ascending 与本仓取同一路）。 }
+  Result := 's-' + UuidV7MonotonicRaw.ToStringNoDash;
 end;
 
 function TryPeekSessionMeta(const AHome, AWorkspaceKey, ASessionId: string; out M: TSessionMeta; out Err: string): Boolean;

@@ -1230,7 +1230,7 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
 > 对照：grok-build `xai-grok-memory/v2.rs` 不可变 `observations/_inbox/` +
 > `/memory` 模态（借每条一文件 + index 台账 + 哈希守卫删除形；
 > 拒 SQLite/FTS 技术直搬——台账为 `index.json` 派生缓存，禁 SQLite，D19）。
-> 本节冻结 memo 完成语义；门测 `test_memo` 32 项。
+> 本节冻结 memo 完成语义；门测 `test_memo` 35 项（RB59b 起 +2 条 id 唯一性门）。
 - **编解码文面单源（P2-126）**：
   `TryMemoEntryFromJson` 超帽/坏体/根非对象/缺键四腿手写收敛；
   叶常量 `kMemoJsonTooLargeText` / `kMemoJsonParseErrorText` /
@@ -1263,7 +1263,15 @@ Scrollback 区允许**左侧会话树**（项目分组 + 会话固定 3 行摘�
   n/T/p/a/d///s 键，过滤 Enter 退出但保留过滤串（筛后浏览，与左树搜索同形），
   重开 overlay 清过滤串（列表恒回满）；新建空走 NO_REPLY 拒收）。
 - **并发**：双实例同桶末写者胜（index.json 为派生台账、无锁；条目文件写一次 +
-  删除全文+哈希双保险收窄窗口；同 id 冲突需同秒同 tick）。
+  删除全文+哈希双保险收窄窗口）。**id 唯一性（RB59b，2026-11-17）**：`MemoIdNew`
+  取 core 单调 UUIDv7 去横线（`m-<32 hex>`），**唯一性由生成方自持**——旧实现
+  `m-<秒级ISO>-<毫秒tick>` 由调用方传 `GetTickCount64 mod 1000000`，同毫秒两次保存
+  **必产生同 id**（实测 200 次紧邻调用撞 199 次），而 `MemoStoreSaveJson` 走
+  `WriteAtomic` 按 id 落文件、已存在即覆盖 ⇒ 用户连存两条只剩一条且无报错。
+  故本条原「同 id 冲突需同秒同 tick」的弱保证已作废：**任何新 id 生成点都不得把
+  唯一性交给调用方传入的时钟/毫秒计数**。门测 `RB59b memo id unique`（200 次紧邻
+  零重复）+ `RB59b consecutive saves survive`（紧邻两次保存必须两条都在）；
+  负控：退回旧实现 → 两条均点名红。
 - **右栏/workbench/自动沉淀**：一期书面 defer（RIGHT-TABS 零实现、
   workbench 无归属、自动 flush 为 opt-in 后刀）。
 

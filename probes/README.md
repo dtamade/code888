@@ -100,3 +100,35 @@ sibling → 纵深回退）、判据（纯存在性，与 Makefile `$(wildcard)`
 与解析器输出逐字节相同**（脚本侧与构建侧单一语义）。fixture 用假 app 树逐级加候选检出验证
 「专用检出胜 sibling」与「缺 `src` 不算命中」，末行 `RESULT: pass=N fail=M`。
 
+
+## 会话 id 唯一性探针（RB59 收编）
+
+```sh
+compile() {  # $1=输出名 $2=探针 .lpr
+  sh scripts/compile-pas.sh "$1" "/tmp/$1" "$2" -MObjFPC -Sh -O1 -gl \
+    -FUbuild/lib -FE/tmp -Fusrc -Fu../nextPas/core/src -Fi../nextPas/core/src
+}
+compile rb59_sid  probes/rb59_session_id_collision.lpr
+compile rb59_fork probes/rb59_fork_collision.lpr
+compile rb59_memo probes/rb59_memo_id_collision.lpr
+/tmp/rb59_sid      # 正文 total= / collisions= / adjacent_duplicates= / sample=
+/tmp/rb59_fork     # 正文 children_expected=2 children_actual=<n>
+/tmp/rb59_memo     # 正文 total= / collisions= / adjacent_duplicates= / sample=
+```
+
+`rb59_session_id_collision.lpr`：紧邻调用 `NewSessionId` 200 次并两两比对，量化同毫秒碰撞率。
+用途是给「同毫秒两次 fork 互相覆盖」提供可复现的量化依据——旧实现
+`'s-' + 秒级ISO + '-' + (GetTickCount64 mod 1000000)` 实测 `collisions=199/200`，
+改 core 单调 UUIDv7 后为 `collisions=0`。**判据：`collisions` 必须为 0**，否则 id 唯一性保证已破。
+
+`rb59_fork_collision.lpr`：在临时 HOME 上造一个两消息源会话，紧邻两次 `ForkSession`（分别切
+`m1`/`m2`），再用 `ListForkChildren` 数子会话，打印
+`children_expected=2 children_actual=<n>`。**判据：`children_actual` 必须为 2**——
+旧实现下该数常见 1（第二个 fork 静默覆盖第一个，无任何报错），因为它只靠 `MkdirAll`
+建目录、已存在即静默通过，`NewSessionId` 的唯一性是唯一防线。
+
+`rb59_memo_id_collision.lpr`：紧邻调用 `MemoIdNew` 200 次并两两比对。备忘录条目按 id
+落文件（`MemoStoreSaveJson` → `WriteAtomic`），同 id 即**覆盖前一条**。旧实现
+`'m-' + 秒级ISO + '-' + <tick6>`（tick 由调用方传 `GetTickCount64 mod 1000000`）
+实测 `collisions=199/200`；新实现无参、取 core 单调 UUIDv7，`collisions=0`。
+**判据：`collisions` 必须为 0**。

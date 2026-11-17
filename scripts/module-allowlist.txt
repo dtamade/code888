@@ -1245,6 +1245,8 @@ code888.session.core	nextpas.core.checksum.crc32	baseline	-
 code888.session.core	nextpas.core.encoding	baseline	-
 code888.session.core	nextpas.core.exception	baseline	-
 code888.session.core	nextpas.core.fs	baseline	-
+code888.session.core	nextpas.core.id.uuid	baseline	-
+code888.session.core	nextpas.core.id.v7.monotonic	baseline	-
 code888.session.core	nextpas.core.io.base	baseline	-
 code888.session.core	nextpas.core.json	baseline	-
 code888.session.core	nextpas.core.json.builder	baseline	-
@@ -2146,6 +2148,8 @@ code888.tui.memo	code888.version	baseline	-
 code888.tui.memo	nextpas.core.base	baseline	-
 code888.tui.memo	nextpas.core.checksum.fnv64	baseline	-
 code888.tui.memo	nextpas.core.fs.path	baseline	-
+code888.tui.memo	nextpas.core.id.uuid	baseline	-
+code888.tui.memo	nextpas.core.id.v7.monotonic	baseline	-
 code888.tui.memo	nextpas.core.json	baseline	-
 code888.tui.memo	nextpas.core.json.builder	baseline	-
 code888.tui.memo	nextpas.core.json.value	baseline	-

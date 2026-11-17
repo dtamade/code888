@@ -16948,3 +16948,42 @@
 - 真机（240×50，隔离 HOME/workspace，mock）：①`accept all` 后 3 秒回执**仍在**（修复前 0 帧）；②12 条 → `/permissions revoke` 面板标题 `已接受的项目规则 12 条`、按钮栏 `↑↓/PgUp/PgDn=滚动   Esc=关闭（只查看，不改任何东西）`；③按 20 次 ↓ 滚到 `[10]/[11]/[12]`、滑块 `█` 位置随动；④只读面板按 Enter → 磁盘 12→12 **一条未变**。
 - 观察项：①常驻结果只保留最近一次（覆盖式），历史留档需环形缓冲+新 UI，当前已满足「确认刚才那下」；②`clear`（本会话 always 授权）回执仍走 `CopyHint`——那是会话内瞬态授权、有独立入口可复查，暂不常驻；③滚动只按行/页步进，无 Home/End（上限 512 条，PgUp/PgDn 足够）。
 - 纪律：「抓不到」先当缺陷查，别急着归因时机（前四轮我三次归因时机，实际是设计问题）；面板按钮栏必须与实际语义一致，两用面要显式分叉。文档：`PLAN-realuse-round50.md`、ROADMAP §0、`docs/tui/CONTRACT.md`。提交 `ae0fd03d`。`v0.1.0` tag 不动。
+
+## R-B59 — 长期机制第 51 轮：会话 id 唯一性（worktree 清理中暴露的真实数据丢失缺陷）（2026-11-17）
+
+- 来源：清理 7 个 worktree / 9 个已合并分支时顺带跑全模块门禁，`test_session` 的 `F list fork children` **连跑 10 次红 8 次**（`two direct children: expected: 2 / actual: 1`）。前几轮把这类现象当 flaky 归因时机，这轮当缺陷查。
+- 根因取证（不是猜）：`NewSessionId = 's-' + FormatDateTime('%Y%m%dT%H%M%S') + '-' + IntToStr(GetTickCount64 mod 1000000)`——**时间戳只到秒，后缀就是毫秒计数**。探针 `probes/rb59_session_id_collision.lpr` 实测 200 次紧邻调用 `collisions=199/200`、`adjacent_duplicates=1~2`：同一毫秒内的调用**几乎必然同 id**。
+- 真实破坏路径（比 flaky 严重得多）：`EnsurePersistDir` 只是 `MkdirAll`（已存在目录静默成功），`TSession.Create` + `EnablePersist` 都不检查存在性。⇒ **id 碰撞 = 静默覆盖**。探针 `probes/rb59_fork_collision.lpr`：紧邻两次 `ForkSession`，`children_expected=2 children_actual=1`（3 次中 2 次）——第二个 fork 抹掉第一个，**用户永久丢一个分支且无任何报错**。
+- 四家对照：codex `Uuid::new_v4`、grok-build `Uuid::now_v7()`、deepseek-harness `uuid4().hex`、opencode `Identifier.ascending`（`timestamp*0x1000+counter` + 随机尾）。**三家直接用 UUID/随机、一家用时间戳+计数器+随机，无一家用「秒级时间戳+毫秒计数器」**。取 opencode 的「时间戳+计数器」路（可排序）与 v7 的唯一性：core 已有 `nextpas.core.id.v7.monotonic`（同毫秒靠 12 位计数器、超 4096/ms 才推进逻辑时间戳、种子走 CSPRNG），已在 core `origin/main`（`2b083710e7`，2026-07-20 起）。
+- 实现：`NewSessionId = 's-' + UuidV7MonotonicRaw.ToStringNoDash`（32 位十六进制，路径友好，`IsValidSessionId` 天然通过）；`uses` 增 `nextpas.core.id.uuid` + `nextpas.core.id.v7.monotonic`。**没有解析 ID 内时间戳的代码**（全仓只检查 `s-` 前缀），格式演进零波及。
+- 失败优先门：新增 `TestNewSessionIdUnique`（200 次紧邻零重复 + 逐个过 `IsValidSessionId`）与 `TestForkSiblingsDoNotCollide`（紧邻两次 fork 必须两个子会话），**旧实现下两条均红并点名**（`no duplicate ids in a tight loop: expected: 0`）。`TestNewSessionIdShape` 原钉 `Pos('T', A) > 0`（绑死旧 ISO 格式）改为钉「`body` 是 32 位十六进制」+「两次调用不同」，表达真正的不变量而非实现细节。
+- 结果：`test_session` **256/0，连跑 10 次 0 失败**（修复前 8/10 红）；`collisions` 0/200（原 199/200）；`fork_collision` 连跑 10 次全 `actual=2`。
+- 负向验证：把 `NewSessionId` 逐字退回旧实现 → `RB59 NewSessionId unique` 干净红（`expected: 0`），随后还原。**同批注意**：那次 `fork siblings` 侥幸通过（旧实现下 3 次中 1 次不撞）——证明**唯一性门测是主牙齿、fork 用例只是后果证明**，两者不可互换。
+- 门禁：`test_session` 256/0（含 13 片分片复检 ran=13 fail=0）、`test_tui_session` 255/0、`test_loop` 150/0、`test_jobs` 37/0；`check-core` PASS（capabilities 191 = units 107 + symbols 84，missing 0）、`check-modules` PASS（allowlist body 重建 edges=3298 rows=3293 semantic=12）、`check-duplication` RC=0、`docs-check` PASS、`FULL=1 make check` RC=0；GEN **3977 → 3979**（+2 条新用例）。
+- core 能力登记（规则 8 硬门）：`scripts/core-required-symbols.txt` 追加 `unit nextpas.core.id.v7.monotonic;` 与 `UuidV7MonotonicRaw` 两条，`make check-core` 通过（191 条、missing 0）。
+- 契约：`docs/session/CONTRACT.md` 更新 `NewSessionId` 行 + 新增 **「id 唯一性是覆盖防线（RB59）」** 条：明确 `EnsurePersistDir` 只是 `MkdirAll`、碰撞即静默覆盖、故唯一性是唯一防线，且任何新生成点不得复用「时间戳+毫秒计数器」（点名 `tui.memo` 的 `m-` 形为同类待查）。
+- 文档：`docs/testing.md` GEN 块按 `gen-test-count.sh --emit` 逐字刷新；`scripts/module-allowlist.txt` 按 `module-allowlist-regen.sh` 重建（+2 条 core 依赖边）；探针按仓惯例改名 `probes/rb59_*.lpr` 并登记 `probes/README.md`（含逐字可跑的编译命令与判据）。
+- 观察项：①`refs/remotes/*` 已清（本仓无 remote，是孤立引用），不影响本轮；②`v0.1.0` tag 不动（仍指 `40af81d7`）。
+
+### R-B59b（同轮追加）— memo id 同根缺陷：`FULL=1 make test` 逼出来的第二个覆盖点
+
+- 触发：本轮收尾跑 `FULL=1 make test`，在 `test-tui-nested` 的 `test_memo` 处红：`session memo session assoc` / `session memo keys2`，症状 `b sees both: expected: 2 / actual: 1`。**连跑 10 次红 9 次。**
+- 先做因果对照（不靠静态推断）：把本轮全部改动 `git stash`，在**纯 HEAD** 上重建 `test_memo` 连跑 10 次——**同样红 9 次**。⇒ 与本轮会话 id 修复**无关**，是既存缺陷被全量门禁暴露。
+- 根因（同根同形）：`MemoIdNew(ATsCompact, ATick) = 'm-' + 秒级ISO + '-' + 补零6位`，`ATick` 由调用方传 `GetTickCount64 mod 1000000`——**后缀就是毫秒计数**。探针 `probes/rb59_memo_id_collision.lpr` 实测 200 次紧邻调用 **`collisions=199/200`**；`MemoStoreSaveJson` 走 `WriteAtomic` 按 id 落文件、已存在即**覆盖** ⇒ 同毫秒连存两条只剩一条、无任何报错，正是那两条用例的红。
+- 关键设计点：**唯一性不能由调用方保证**。旧签名把时钟当参数传入，等于把唯一性外包给调用点（`memoctl` 传的恰好是毫秒计数）。改为 **`MemoIdNew: string` 无参**，内部取 `UuidV7MonotonicRaw.ToStringNoDash`，调用方无从注错；`memoctl` 相应删掉只为喂 id 的 `LTs` 变量。
+- 失败优先门：新增 `TestMemoIdUnique`（200 次紧邻零重复 + 逐个过 `MemoIsValidId`）与 `TestMemoConsecutiveSavesBothSurvive`（紧邻两次 `MemoStoreSaveJson` 后 index 必须 2 条）。`TestIdNew` 原钉 `'m-20261001T000000-000007'` 具体旧形，改为钉「`m-` 前缀 + 32 位十六进制 body」+ 安全性，表达不变量而非实现细节。
+- 负向验证：把 `MemoIdNew` 体内退回 `'m-' + ISO + tick6`（`uses` 增 `nextpas.core.time` 以让旧符号可见）→ **两条新门测均点名红**：`no duplicate memo ids in a tight loop: expected: 0`、`both consecutive saves survive: expected: 2`。随后还原。
+- 结果：`test_memo` **35/0，连跑 10 次 0 失败**（修复前 9/10 红）；`collisions` 0/200（原 199/200）。
+- 契约同步：`docs/tui/CONTRACT.md` §39 「并发」条原写「同 id 冲突需同秒同 tick」——**这正是把缺陷当成可接受设计的证据**，改为「id 唯一性由生成方自持」并作废旧弱保证，写明任何新 id 生成点不得把唯一性交给调用方传入的时钟/毫秒计数；同节门测数 32（早已过时，HEAD 实为 33）改为 35。附注：`memo id` 排序走 `StoreSortStr` 字符串序，UUIDv7 自带单调时间序，比旧「秒级 ISO + 补零 tick」更强，无回退。
+- 门禁：`check-core` PASS（191 条 missing 0）、`check-modules` PASS（edges=3300 rows=3295 semantic=12，本轮共 +4 条边：session.core 与 tui.memo 各 2）、`check-duplication` RC=0、`docs-check` PASS、GEN **3979 → 3981**。
+- 纪律教训（记一笔）：**「一次主攻一个模块」是防摊半成品的纪律，不是「看见同根缺陷也不许顺手修」的枷锁**——同一根因、同一修法、同一轮验证闭环，并成一轮比分两轮更符合「不留半成品」的初衷。但**跨模块要如实标出**（本轮 `session` + `tui` 两个模块），不假装是一拳。
+
+### R-B59 全量门禁复跑结果（如实登记，含一项与本轮无关的既存红）
+
+- `FULL=1 make test`：`test-tui-nested` 已转绿（`test_memo` 35/0），但 **`test-phase1` 红：231 passed / 10 failed**。
+- **先做因果对照再下结论**：把本轮全部改动 `git stash`，在**纯 HEAD** 上重建 `build/bin/code888` + `test_phase1` 后复跑——**同样 231 passed / 10 failed，失败用例名与数量逐字相同**（`cli output-last-message stripped (B177)` / `cli analyze rejects foreign flags (B180)` / `cli analyze help singleton (B181)` / `cli analyze empty prompt (B184)` / `cli exec identity flags (M7xD19 knife-7)`）。⇒ **与本轮改动无关**。
+- 根因（外部依赖）：这些用例经 `RunCli` 起**真实 CLI 子进程**，会打真实 LLM 端点，而该端点当前返回
+  `HTTP 400: {"error":{"message":"model 'hy4free' is not currently available; choose a listed model or refresh live model sync"}}`。
+  即**外部模型下线**，不是代码缺陷。按项目纪律「默认公网 LLM 不当 CI 门测」，这批用例本就不该在无 mock 的情况下计入门禁判据。
+- 处理：**不在本轮修**（与本轮目标无关，且属「门测依赖公网」的既有结构问题）。如实登记为观察项，下一刀如需可改为 localhost mock（`scripts/check_real_llm_wire.py` 已有同型基建）。
+- 如实声明：因此本轮**不能**声称 `FULL=1 make test` 全绿；能声称的是——本轮触及的模块（`test_session` 256/0、`test_memo` 35/0、`test_tui_session` 255/0、`test_loop` 150/0、`test_jobs` 37/0）全绿，且全量门禁里**除既存外部依赖红外无新增红**。

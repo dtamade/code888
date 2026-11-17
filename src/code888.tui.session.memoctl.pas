@@ -348,7 +348,7 @@ var
   LOp: TMemoKey;
   LVis: TMemoIndexArray;
   LEntry: TMemoEntry;
-  LId, LJson, LNow, LTs: string;
+  LId, LJson, LNow: string;
   LOk: Boolean;
 begin
   Result := 0;
@@ -510,8 +510,7 @@ begin
             Exit(0);
           end;
           LNow := FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow);
-          LTs := FormatDateTime('%Y%m%dT%H%M%S', DateTimeNow);
-          LId := MemoIdNew(LTs, QWord(GetTickCount64 mod 1000000));
+          LId := MemoIdNew;
           LEntry.Id := LId;
           LEntry.CreatedAt := LNow;
           LEntry.UpdatedAt := LNow;

@@ -220,3 +220,5 @@ NewFsWatcher	-	观察器构造（懒建，零新线程）
 TFsWatchEvent	-	观察事件载体（Kind/Name/IsDir）
 UndoBytes	-	撤销/重做史驻留字节（E3-T7 页脚可用性反馈）
 ReadFile	-	整文件字节读取（E3-T7 保存前备份侧写）
+unit nextpas.core.id.v7.monotonic;	-	单调 UUIDv7 生成（RB59 会话 id 唯一性；同毫秒靠计数器，超 4096/ms 推进逻辑时间戳）
+UuidV7MonotonicRaw	-	单调 UUIDv7 取 TUuid（RB59 NewSessionId 消费；配 ToStringNoDash 出 32 位十六进制）
