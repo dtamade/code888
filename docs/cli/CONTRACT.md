@@ -260,6 +260,22 @@ procedure PrintHelp;
 > 范围：cli.analyze + cli.sessionops 两单元共二十腿手写会话错误行前缀（`'error: session not found: '`×4 + `'error: session corrupt: '`×8 + `'error: session: '`×8；均 WriteLn(StdErr, 前缀, E.Message/SessId) 形，改词须多改）。收敛：共享叶单元 `cli.support` 立三叶常量 `kCliSessionNotFoundPrefix`/`kCliSessionCorruptPrefix`/`kCliSessionErrPrefix` + 三助手 `CliSession*Text(AMsg)` 唯一文本环（两调用方均已 uses cli.support，零新依赖边），二十腿改助手同调 + 门测 phase1 直测（`test_phase1` 217→218：三常量全串钉住 + 三助手空/样腿 + 真路（真实损坏会话加载抛 ESessionCorrupt，Message 行文等值）；failing-first 红转绿）；wire 零变 + 钉住腿（改词即红）；回归即门。
 > 对照：沿 P2-134/135 与 R703/R711/R827 重复/前缀单源先例（本刀只收会话错误行前缀残留，不断言新语义，不另立对照）。
 
+### 5.24 RunCli 边界的 provider 注入隔离（R-B60，2026-11-17；§5.23 后追加，只增不改旧节）
+
+> 范围：`RunCli` 是**进程内** API（`programs/code888.lpr` 生产只调一次；测试在同一二进制里调数百次）。config→装配的 provider 注入（provider CONTRACT §9.4）是**进程级单值且旧实现无清除路径**：`SetOpenAIProviderConfig('','','','')` 只清四值、不清 `GInjected` 标志（探针实测 `after reset has=TRUE`）。后果是**同进程内上一次 `RunCli` 的端点/模型泄漏给下一次**。
+>
+> 实证：`test_phase1` 稳定 231/10，10 条全是 `cli analyze`/`cli exec` 系列；每条耗时 0.8～2.4s（真网络）且带 `HTTP 400 model 'hy4free' is not currently available`——`hy4free` 来自本机真实 `~/.code888/config.toml`。单条 `--filter 'cli analyze runs'` 跑 **14ms 绿**，全量跑变红：同进程状态污染，非外部模型下线。修复后全量 **243/0**，analyze 用例耗时回落到 1～14ms（不再出网）。
+>
+> 收敛：`cli.support` 立 `ResetProviderInjection`（转调 `provider.assemble.ClearOpenAIProviderConfig`，已是既有依赖边、零新边）；`RunCli` **入口**调用它（参数解析之后、config 装载之前，`--config` 与自动发现两路径同等覆盖），保证本次调用的注入面只由本次 config 决定。
+>
+> 为什么是入口复位而非出口清理：出口清理要求每条 `Exit` 路径都记得清（`RunCli` 有数十处 `Exit`），漏一处即回到旧缺陷；入口复位只需一处且**天然覆盖异常路径**。同时「入口复位」正好是「默认公网 LLM 不当 CI 门测」纪律的执行点——`analyze` 用例不再继承外部端点。
+>
+> 与 `Set` 的空串语义分家：`Set('','','','')` 的空串 = **逐字回落 env**（部分注入依赖它，provider CONTRACT §9.4 的有效语义），清标志必须另有入口，故新增 `ClearOpenAIProviderConfig` 而非改 `Set` 语义（改语义会破 §9.4 门测的部分注入腿）。
+>
+> 门测（失败优先，旧实现下点名红）：`test_phase1` `R-B60 provider injection clearable`（set 后 clear，断言 `GInjected` 为 False）+ `R-B60 RunCli does not leak injection`（A 目录含 provider 的 config、B 目录干净 config，先后 `RunCli(['version'])`，断言第二次看不见第一次的注入）。**负向验证**：注释掉 `RunCli` 内 `ResetProviderInjection;` → 第二条门精确红，还原转绿。
+>
+> 四家对照：codex `Arc<Config>` 逐层传值（`core/src/session/*.rs`）、opencode Effect `Context.Service`（`@opencode/Provider` + `makeLocationNode`，按 scope 注入）、grok-build 的 `OnceLock` 仅限 auth/telemetry 引导（`auth_provider.rs`/`sentry.rs`，provider 配置不在此列）、deepseek-harness 明示「resolved at execution time, never order-dependent」。**无一家采用可变的进程全局 provider 单值**——本仓保留全局但补按时复位，是四家语义下的最小改动（不引入配置结构体贯穿全栈）。
+
 ## 6. 会话旗标（D23）
 
 全局选项，可与子命令组合（如 `analyze`）；**`version` / `--help` 忽略会话旗标**。

@@ -14602,8 +14602,88 @@ begin
   end;
 
   { 收尾：重置注入，避免污染同进程后续套件 }
-  SetOpenAIProviderConfig('', '', '', '');
+  ClearOpenAIProviderConfig;
+  CheckFalse(InjectedOpenAIConfig(B, K, M, S), 'clear drops injection flag');
   RemoveAll(Base);
+end;
+
+{ R-B60：config 注入必须可清除（失败优先门）。
+  缺陷：SetOpenAIProviderConfig 写进程级全局且无清除路径，
+  SetOpenAIProviderConfig('','','','') 只清值不清 GInjected 标志；
+  同进程内第二次 RunCli 的 analyze 会沿用上一次注入的端点/模型。
+  门 1：显式清除后标志必须为 False（旧实现恒 True → 红）。
+  门 2：一次 RunCli（读含 provider 的 config）不得把端点泄漏给
+        同进程后续装配（旧实现泄漏 → 红）。 }
+procedure TestProviderInjectionClearable;
+var
+  B, K, M, S: string;
+begin
+  SetOpenAIProviderConfig('https://leak.example/v1', 'sk-leak', 'leak-model', '1');
+  CheckTrue(InjectedOpenAIConfig(B, K, M, S), 'injection set');
+  ClearOpenAIProviderConfig;
+  CheckFalse(InjectedOpenAIConfig(B, K, M, S),
+    'clear must drop the flag, not just the values');
+  CheckEqual('', B, 'clear drops base');
+  CheckEqual('', M, 'clear drops model');
+end;
+
+{ 门 2：RunCli 边界必须自带注入复位——上一次调用的 config 值不得
+  跨调用存活（这是 test-phase1 内 10 条 analyze 红的真实根因）。
+  测的是行为面（第二次调用不得沿用第一次的端点），不是出口是否残留：
+  入口复位后残留无害，真正会害人的是「沿用」。 }
+procedure TestRunCliDoesNotLeakProviderInjection;
+var
+  HomeA, HomeB, CfgPath, KeyFile, B, K, M, S: string;
+  NameAnsi, ValAnsi: AnsiString;
+  Rc: Integer;
+
+  procedure SetHome(const AH: string);
+  begin
+    ValAnsi := AnsiString(AH);
+    platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(ValAnsi));
+  end;
+
+begin
+  NameAnsi := 'CODE888_HOME';
+  { A：含 provider 的 config —— 第一次调用会把端点写进进程级注入 }
+  HomeA := PathJoinN([CfgBase(), 'rb60a-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(HomeA, PermDirDefault);
+  KeyFile := PathJoinN([HomeA, 'provider.key']);
+  WriteFileText(KeyFile, 'sk-rb60' + #10, PermDefault);
+  Chmod(KeyFile, TFilePermission($180)); { 0600 }
+  CfgPath := PathJoinN([HomeA, 'config.toml']);
+  WriteFileText(CfgPath,
+    'provider.base_url = "https://rb60.example/v1"' + #10 +
+    'provider.key_file = "' + KeyFile + '"' + #10 +
+    'provider.model = "rb60-model"' + #10, PermDefault);
+
+  { B：干净 config（无 provider 键）——第二次调用不得看到 A 的值 }
+  HomeB := PathJoinN([CfgBase(), 'rb60b-' + IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(HomeB, PermDirDefault);
+  WriteFileText(PathJoinN([HomeB, 'config.toml']),
+    '[agent]' + #10 + 'max_rounds = 1' + #10, PermDefault);
+
+  try
+    SetHome(HomeA);
+    Rc := RunCli(['version']);
+    CheckEqual(Int64(0), Int64(Rc), 'version with provider config -> 0');
+    CheckTrue(InjectedOpenAIConfig(B, K, M, S),
+      'first call injected (precondition): model=[' + M + ']');
+
+    SetHome(HomeB);
+    Rc := RunCli(['version']);
+    CheckEqual(Int64(0), Int64(Rc), 'version with clean config -> 0');
+    CheckFalse(InjectedOpenAIConfig(B, K, M, S),
+      'second call must not inherit first call injection (leak: model=[' +
+      M + '] base=[' + B + '])');
+  finally
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(HomeA);
+      RemoveAll(HomeB);
+    except
+    end;
+  end;
 end;
 
 begin
@@ -14853,6 +14933,9 @@ begin
 
   { R-B3 刀 3：config → 装配注入（失败优先 + 负控） }
   T.Test('RB3 apply provider config', @TestApplyProviderConfig);
+  { R-B60：注入必须可清除，且不得跨 RunCli 调用存活 }
+  T.Test('R-B60 provider injection clearable', @TestProviderInjectionClearable);
+  T.Test('R-B60 RunCli does not leak injection', @TestRunCliDoesNotLeakProviderInjection);
   if not T.Run then
     Halt(1);
 end.

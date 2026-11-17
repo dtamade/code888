@@ -484,3 +484,40 @@ end;
 
 **拒绝**：不抄 opencode 的 JSON schema/codegen、不抄 codex 的多 provider 表；
 本仓配置层已是 TOML 单源，只补「值注入」这一条缝。
+
+### 9.5 注入面按调用隔离（R-B60，2026-11-17；§9.4 后追加）
+
+**为什么**：§9.4 的注入是**进程级单值**且旧实现**无清除路径**——
+`SetOpenAIProviderConfig('','','','')` 只清四个值、不清 `GInjected` 标志
+（探针实测 `after reset has=TRUE`）。后果：同进程内第二次调用会沿用上一次
+注入的端点/模型。`test-phase1` 的 10 条 `cli analyze` 红即此因——前序用例
+经 `RunCli` 读到含 provider 的 config 并写入全局，后续 `analyze` 打到那个
+真实端点（`HTTP 400 model ... not available`，每条 0.8～2.4s 真网络）。
+四家对照：codex `Arc<Config>` 逐层传值、opencode Effect `Context.Service`
+按 scope 注入、grok-build 静态量仅限 auth/telemetry 引导、deepseek-harness
+「resolved at execution time, never order-dependent」——**无一家采用可变的
+进程全局 provider 单值**。
+
+**不变量**
+
+- **`ClearOpenAIProviderConfig`：显式清除注入（复位 `GInjected` + 四值）。**
+  与 `Set` 分开而不复用「传空串」语义：§9.4 的「注入空串 = 逐字回落 env」
+  是部分注入所依赖的有效语义，清标志必须另有入口。
+- **`RunCli` 入口先复位注入**（经 `cli.support.ResetProviderInjection`），
+  保证本次调用的注入面**只由本次 config 决定**。复位在参数解析之后、
+  config 装载之前，`--config` 与自动发现两条路径同等覆盖。
+- 生产单命令（`programs/code888.lpr` 只调一次 `RunCli`）行为零变；
+  受保护的是同进程多次调用（测试、嵌入式、未来 server 多请求）。
+- 入口复位同时是**「默认公网 LLM 不当 CI 门测」纪律的执行点**：`analyze`
+  用例不再继承外部端点，耗时从 866ms（真网络）降到 14ms（fake provider）。
+
+**门测**（失败优先，旧实现下均点名红）：
+- `test_phase1` `R-B60 provider injection clearable`——set 后 clear，
+  断言标志为 False 且四值清空（旧实现 `GInjected` 恒 True → 红）。
+- `test_phase1` `R-B60 RunCli does not leak injection`——A 目录放含
+  provider 的 config、B 目录放干净 config，先后 `RunCli(['version'])`，
+  断言第二次看不见第一次的注入（旧实现泄漏 → 红）。
+  负向验证：注释掉 `RunCli` 内的 `ResetProviderInjection;` → 该门精确红，
+  还原转绿。**测的是行为面（第二次不得沿用），不是出口是否残留**——
+  入口复位后出口残留无害。
+

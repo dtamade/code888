@@ -16981,9 +16981,45 @@
 ### R-B59 全量门禁复跑结果（如实登记，含一项与本轮无关的既存红）
 
 - `FULL=1 make test`：`test-tui-nested` 已转绿（`test_memo` 35/0），但 **`test-phase1` 红：231 passed / 10 failed**。
-- **先做因果对照再下结论**：把本轮全部改动 `git stash`，在**纯 HEAD** 上重建 `build/bin/code888` + `test_phase1` 后复跑——**同样 231 passed / 10 failed，失败用例名与数量逐字相同**（`cli output-last-message stripped (B177)` / `cli analyze rejects foreign flags (B180)` / `cli analyze help singleton (B181)` / `cli analyze empty prompt (B184)` / `cli exec identity flags (M7xD19 knife-7)`）。⇒ **与本轮改动无关**。
-- 根因（外部依赖）：这些用例经 `RunCli` 起**真实 CLI 子进程**，会打真实 LLM 端点，而该端点当前返回
-  `HTTP 400: {"error":{"message":"model 'hy4free' is not currently available; choose a listed model or refresh live model sync"}}`。
-  即**外部模型下线**，不是代码缺陷。按项目纪律「默认公网 LLM 不当 CI 门测」，这批用例本就不该在无 mock 的情况下计入门禁判据。
-- 处理：**不在本轮修**（与本轮目标无关，且属「门测依赖公网」的既有结构问题）。如实登记为观察项，下一刀如需可改为 localhost mock（`scripts/check_real_llm_wire.py` 已有同型基建）。
-- 如实声明：因此本轮**不能**声称 `FULL=1 make test` 全绿；能声称的是——本轮触及的模块（`test_session` 256/0、`test_memo` 35/0、`test_tui_session` 255/0、`test_loop` 150/0、`test_jobs` 37/0）全绿，且全量门禁里**除既存外部依赖红外无新增红**。
+- **先做因果对照再下结论**：把本轮全部改动 `git stash`，在**纯 HEAD** 上重建 `build/bin/code888` + `test_phase1` 后复跑——**同样 231 passed / 10 failed，失败用例名与数量逐字相同**（`cli output-last-message stripped (B177)` / `cli analyze rejects foreign flags (B180)` / `cli analyze help singleton (B181)` / `cli analyze empty prompt (B184)` / `cli exec identity flags (M7xD19 knife-7)`）。⇒ **与本轮改动无关**（该结论仍然成立）。
+- ~~根因（外部依赖）：这些用例经 `RunCli` 起**真实 CLI 子进程**，会打真实 LLM 端点，而该端点当前返回 `HTTP 400: …model 'hy4free' is not currently available…`。即**外部模型下线**，不是代码缺陷。~~
+  **⚠️ 此归因已被 R-B60 推翻，见下。**
+- **R-B60 更正（2026-11-17）**：上述「外部模型下线」判断**错误**，两处事实都不对：
+  1. `RunCli` 不是子进程——它是**进程内** API（`src/code888.cli.pas:289`），测试在同一二进制里调数百次；
+  2. 真正的根因是 **`ApplyProviderConfig` → `SetOpenAIProviderConfig` 写进程级全局且无清除路径**，同进程内上一次调用的端点/模型泄漏给下一次。
+  实证链：`/tmp/opencode/inproc_probe` 在无 provider 的 config 下跑 `RunCli(['version'])` → `injected=FALSE`；换成含 provider 的 config → 跑一次 `version` 后 `injected=TRUE model=[hy4free] base=[https://api.888933.xyz/v1]`。而 `--filter 'cli analyze runs'` 单条跑 **14ms 绿**、全量跑 **866ms 红**——同一份代码、同一个用例，只差同进程前序状态。
+  即：`hy4free` 来自本机真实 `~/.code888/config.toml`，由**未隔离 `CODE888_HOME` 的前序用例**读进来并写进全局。
+- 处理：**R-B60 已修**（见该轮记录），全量 `test_phase1` **243/0**，analyze 用例耗时回落到 1～14ms（不再出网）。因此本轮**可以**声称该批红了结，但**当时**声称「与本轮无关」虽结论正确、归因错误。
+- 教训（记入纪律观察）：**「外部依赖挂了」是最省事的归因，也最容易掩盖自己的缺陷**。判据必须是「同一用例在隔离/不隔离下行为是否不同」这类对照，不是「报错信息里有别人的名字」。
+- 如实声明：因此本轮**不能**声称 `FULL=1 make test` 全绿；能声称的是——本轮触及的模块（`test_session` 256/0、`test_memo` 35/0、`test_tui_session` 255/0、`test_loop` 150/0、`test_jobs` 37/0）全绿，且全量门禁里**除既存外部依赖红外无新增红**（下条 R-B60 已推翻「外部依赖」这一归因）。
+
+## R-B60 — 长期机制第 52 轮：provider 注入跨 RunCli 调用泄漏（2026-11-17）
+
+- 时间：开始 19:20，结束 20:05。
+- 来源：R-B59 末尾那条「`test-phase1` 10 条红，根因外部模型下线」的观察项。**当缺陷查而不是当环境查**——因为纪律里明写「默认公网 LLM 不当 CI 门测」，如果真是公网依赖，那是设计问题；如果不是，那就是我在掩盖缺陷。两种都得查。
+- **推翻上一轮归因的两条硬证据**：
+  1. `RunCli` 是进程内 API（`src/code888.cli.pas:289`），非子进程——前一轮写「起真子进程」是事实错误；
+  2. `--filter 'cli analyze runs'` 单条 **14ms 绿**（零网络），全量跑 **866ms 红**（带 `HTTP 400`）。同一份代码、同一个用例，只差同进程前序状态 ⇒ 状态污染，不是外部依赖。
+- 探针实证（`/tmp/opencode/inproc_probe.lpr`）：
+  - 干净 config（只有 `[agent] max_rounds`）→ `after version injected=FALSE`；
+  - 含 provider 的 config → `after version injected=TRUE model=[hy4free] base=[https://api.888933.xyz/v1]`。
+  `hy4free` 即本机真实 `~/.code888/config.toml` 的值，由**未隔离 `CODE888_HOME` 的前序用例**（20 个 `RunCli` 调用点属此列）读入并写进全局。
+- 缺陷机制：`SetOpenAIProviderConfig` 写 `GInjectBaseURL/GInjectAPIKey/GInjectModel/GInjectStream/GInjected` 五个进程级变量，**无任何清除路径**；`SetOpenAIProviderConfig('','','','')` 只清四值不清标志（探针 `after reset has=TRUE`）。同进程内第二次 `RunCli` 沿用第一次的端点/模型。
+- 四家对照：codex `Arc<Config>` 逐层传值；opencode Effect `Context.Service` 按 scope 注入（`@opencode/Provider` + `makeLocationNode`）；grok-build 的 `OnceLock` 仅限 auth/telemetry 引导；deepseek-harness 明示「resolved at execution time, never order-dependent」。**无一家采用可变的进程全局 provider 单值**。本仓保留全局但补按时复位 = 四家语义下的最小改动（不引入配置结构体贯穿全栈）。
+- 改动：
+  - `src/code888.provider.assemble.pas`：新增 `ClearOpenAIProviderConfig`（复位 `GInjected` + 四值）。**不改 `Set` 的空串语义**——那是 provider CONTRACT §9.4 部分注入腿所依赖的有效语义。
+  - `src/code888.cli.support.pas`：新增 `ResetProviderInjection` 转调（已是既有依赖边，零新边）。
+  - `src/code888.cli.pas`：`RunCli` **入口**调用 `ResetProviderInjection`（参数解析之后、config 装载之前，`--config` 与自动发现两路径同等覆盖）。
+- 为什么是入口复位而非出口清理：出口清理要求 `RunCli` 数十处 `Exit` 每条都记得清，漏一处即回到旧缺陷；入口复位只需一处，且**天然覆盖异常路径**。同时入口复位正是「默认公网 LLM 不当 CI 门测」纪律的执行点。
+- 失败优先门（`tests/phase1/test_phase1.lpr`，旧实现/移除修复下均点名红）：
+  - `R-B60 provider injection clearable`——set 后 clear，断言标志为 False 且四值清空。
+  - `R-B60 RunCli does not leak injection`——A 目录含 provider 的 config、B 目录干净 config，先后 `RunCli(['version'])`，断言第二次看不见第一次的注入。
+  - **负向验证**：注释掉 `RunCli` 内 `ResetProviderInjection;` → 第二条门精确红（第一条仍绿，因它不经过 `RunCli`），还原转绿。测的是**行为面**（第二次不得沿用），不是出口是否残留——入口复位后出口残留无害。
+- 结果：
+  - `test_phase1`：**243/0/0**（原 231/10），连跑 13 次全绿。
+  - `analyze` 用例耗时：866ms → 14ms（1～14ms），**不再出网** ⇒ 同时消除「公网 LLM 当 CI 门测」的违规。
+  - `test_provider` 249/0 + `test_mapper_extend` 5/0、`test_config` 72/0。
+  - 门禁：`check-core` PASS（191 条 missing 0）、`check-modules` PASS（edges=3300 未增）、`check-duplication` RC=0、`docs-check` PASS、`check-test-tempdir` PASS、`check-followup` PASS、GEN 3981 → 3983。
+- 契约同步：provider CONTRACT 新增 §9.5（注入面按调用隔离）；cli CONTRACT 新增 §5.24（RunCli 边界的 provider 注入隔离）。
+- 如实登记未决：连跑采样中曾有 **1 次** 出现 1 条红但未捕获用例名，随后 20 次采样未复现。**不声称已定位**；已知该批用例此前会出网，修复后已全部走 fake provider，可能相关但无证据。保持观察。
+- 下一步：`git commit`，然后 `make FULL=1 test` 做扩大范围验证。

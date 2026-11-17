@@ -325,6 +325,11 @@ var
   TuiHasTcp: Boolean;
 begin
   Cfg := nil;
+  { R-B60：注入面按调用隔离。config→装配的 provider 注入是进程级单值，
+    旧实现无清除路径 ⇒ 同进程内上一次 RunCli 的端点/模型会泄漏给下一次
+    （test-phase1 的 10 条 analyze 红即此因）。每次调用入口先复位，
+    本次注入面只由本次 config 决定。 }
+  ResetProviderInjection;
   { P3-bpcli：断点预判（全局 --deny<cls> 与 decide --deny 开关同形；
     断点调用下 --deny 直通子命令解析，strict M11 路径零变）。 }
   BpMode := ArgsHaveBreakpointCommand(Args);

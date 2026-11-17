@@ -55,6 +55,11 @@ function ConfiguredProviderName: string;
   其余 vendor env 原样透传，不引入第二套配置框架。 }
 procedure SetOpenAIProviderConfig(const ABaseURL, AAPIKey, AModel,
   AStream: string);
+{ R-B60：显式清除注入（复位 GInjected + 四值）。
+  与 Set 分开而不复用「传空串」语义：Set 的空串 = 逐字回落 env（部分
+  注入靠它），清标志必须另有入口。RunCli 边界用它保证 config 值不跨
+  调用存活——旧实现无清除路径，同进程第二次 RunCli 会沿用上一次端点。 }
+procedure ClearOpenAIProviderConfig;
 { 门测/排错用：读回最近一次注入的生效值（空 = 未注入）。纯只读。 }
 function InjectedOpenAIConfig(out ABaseURL, AAPIKey, AModel,
   AStream: string): Boolean;
@@ -201,6 +206,15 @@ begin
   GInjectModel := AModel;
   GInjectStream := AStream;
   GInjected := True;
+end;
+
+procedure ClearOpenAIProviderConfig;
+begin
+  GInjectBaseURL := '';
+  GInjectAPIKey := '';
+  GInjectModel := '';
+  GInjectStream := '';
+  GInjected := False;
 end;
 
 function InjectedOpenAIConfig(out ABaseURL, AAPIKey, AModel,

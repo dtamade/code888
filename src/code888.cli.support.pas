@@ -54,6 +54,11 @@ function RejectIfDuplicate(const ASeen: Boolean; const AMsg: string): Boolean;
   返回 '' = 成功 / 具名错（不打印 key）；fail-closed，缺 key_file 或权限
   不合规即报错，不静默回落（借 codex env_key 语义：配置只存路径）。 }
 function ApplyProviderConfig(ACfg: TConfig): string;
+{ R-B60：清除 config 层 provider 注入（RunCli 边界前置复位）。
+  config 注入是进程级单值，跨 RunCli 调用存活会把上一次的端点/模型
+  泄漏给下一次（`test-phase1` 10 条 analyze 红的真实根因）。RunCli
+  入口调用本函数，保证每次调用的注入面只由本次 config 决定。 }
+procedure ResetProviderInjection;
 { 纯判定：key_file 权限位必须 = 0600（owner rw，group/other 零位）。
   收整数位避免接口段新增 fs 依赖（Stat().Permission 即此形）。 }
 function CliProviderKeyFilePermOk(APermBits: Integer): Boolean;
@@ -787,6 +792,11 @@ begin
   if (Base = '') and (Key = '') and (Model = '') and (Stream = '') then
     Exit;
   SetOpenAIProviderConfig(Base, Key, Model, Stream);
+end;
+
+procedure ResetProviderInjection;
+begin
+  ClearOpenAIProviderConfig;
 end;
 
 end.
