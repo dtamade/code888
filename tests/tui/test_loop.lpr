@@ -7458,6 +7458,51 @@ begin
   end;
 end;
 
+{ R-B76：**一次读批次的尾字符必须立刻推进**——真 tmux 实测爆发 `xyz` 只显示
+  `x`，其余要等 ~2s（一个空闲拍）；发出的消息却是 `xyz`（编辑器有全部字符，
+  只是画面/镜像停在第 1 个）。根因：批次第一个事件 dispatch 后 `OnTick` 把
+  `IdleTickInterval` 写回 2000ms，其余字符还在读缓冲里，下一拍要等满一窗。
+  修法：任何输入事件续 100ms 短快拍窗（`InputKickActive`），尾字符下一拍
+  即被泵出；窗过期回空闲闸（快拍不常驻，空闲 CPU 口径不变）。
+
+  验真链：真 session + 真回环 HandleEvent；`kcChar` 不置活任何滚动流，
+  所以改前 tick 后必回 2000ms。 }
+procedure TestInputKickDrainsBurst;
+var
+  Sess: TuiSession;
+  Fake: TFakeRuntimePort;
+  RunIf: IRunPort;
+  Lp: TLoopEventCracker;
+  Th: TTuiTheme;
+begin
+  Sess := MakeLoopSession;
+  Th := TuiThemeBuild(ttGrokNight);
+  Fake := TFakeRuntimePort.Create;
+  CheckTrue(Fake.GetInterface(IRunPort, RunIf), 'run port QI');
+  Lp := TLoopEventCracker.CreateWithPorts(Sess, RunIf, nil, nil, nil, nil, Th);
+  RunIf := nil;
+  try
+    Lp.FireTick;
+    CheckEqual(Int64(CODE888_TUI_TICK_IDLE_MS), Int64(Lp.IdleTickInterval),
+      'idle baseline is the 2000ms gate');
+    { 普通字符键：不触发滚动流/动画/保存，改前下一拍必回 2000ms }
+    Lp.FireEvent(KeyCharEvent(Ord('x'), []));
+    CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS), Int64(Lp.TickInterval),
+      'char input arms the stream tick (burst tail must not wait 2s)');
+    Lp.FireTick;
+    CheckEqual(Int64(CODE888_TUI_TICK_STREAM_MS), Int64(Lp.TickInterval),
+      'kick survives the tick: next poll stays inside the stream cadence');
+    CheckTrue(Lp.PollTimeoutMs <= CODE888_TUI_TICK_STREAM_MS,
+      'next poll lands inside the kick window');
+    { 释放腿不做实睡断言：窗过期走的是与 turn kick 同一个纯谓词
+      `LoopTurnKickActive(Until, Now)`，其过期语义已由 R836 的释放腿覆盖；
+      这里只钉「输入后必须快拍」这一条。 }
+  finally
+    Lp.Free;
+    Sess.Free;
+  end;
+end;
+
 begin
   GHome := TempDir('', 'code888-loop-');
   T := TTestSuite.Create('code888.tui.runtimeport');
@@ -7480,6 +7525,7 @@ begin
   T.Test('idle poll timeout doubles when doubly-idle', @TestIdlePollTimeout);
   T.Test('run-request tick kick (R836)', @TestTurnKickOnRunRequest);
   T.Test('input syncs tick cadence (R836)', @TestInputSyncsTickCadence);
+  T.Test('input kick drains burst (R-B76)', @TestInputKickDrainsBurst);
   T.Test('ctrl+c quit routing (t13s)', @TestCtrlCQuitRouting);
   T.Test('quit cancels running turn', @TestQuitCancelsRunningTurn);
   T.Test('resume', @TestResume);

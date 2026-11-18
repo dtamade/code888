@@ -5829,6 +5829,85 @@ begin
   B.Free;
 end;
 
+{ R-B75：**命令面板必须有普通终端可达的入口**。
+  真 tmux 取证：帮助面板把 `command_palette ctrl+shift+p` 展示给用户，但
+  普通终端（无 kitty CSI-u / modifyOtherKeys）把 Ctrl+Shift+P 与 Ctrl+P
+  送成同一字节；实测 `C-S-p` 落成字面 `p`（core 编辑器对未处理 Ctrl 字母
+  走 `InsertChar`），面板**打不开**。且没有 `/palette` 之类的通用入口。
+
+  四仓对照：
+  - opencode `config/keybind.ts:57`：`command.palette.show` = **ctrl+p**，
+    并在 dialog/autocomplete 上下文里让位（`dialog.select.prev` 也是
+    ctrl+p）—— **采纳**：面板要有可送达的键 + 上下文让位。
+  - codex：面板走命令/overlay，键位可配（`keymap`），不依赖 Shift 组合。
+  - grok-build：动作表 + `when` 谓词，键可配。
+  - deepseek-harness：命令面板由命令驱动（`/…`），不依赖不可送达的组合键。
+  本刀按可落地的最小面做：**加 `/palette` 斜杠命令**作为通用入口（不抢任何
+  既有键；`Ctrl+Shift+P` 保留给能力终端）。
+
+  判据：①`/palette` + Enter → `Command.Open`；②Esc 关；③再开后面板内
+  输入 `help` + Enter → 执行 `/help`（`Command.HelpOpen`）。 }
+procedure TestPaletteSlashEntry;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  Fx: array[0..3] of TTuiEffect;
+
+  procedure TypeStr(const AText: string);
+  var
+    K: TKeyEvent;
+    I: Integer;
+  begin
+    K := Default(TKeyEvent); K.Code := kcChar;
+    for I := 1 to System.Length(AText) do
+    begin
+      K.Ch := Ord(AText[I]);
+      Sess.ApplyEvent(K, Fx);
+    end;
+  end;
+
+  procedure PressEnter;
+  var
+    K: TKeyEvent;
+  begin
+    K := Default(TKeyEvent); K.Code := kcEnter;
+    Sess.ApplyEvent(K, Fx);
+  end;
+
+  procedure PressEsc;
+  var
+    K: TKeyEvent;
+  begin
+    K := Default(TKeyEvent); K.Code := kcEsc;
+    Sess.ApplyEvent(K, Fx);
+  end;
+
+begin
+  Sess := MakeTreeSession;
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  TypeStr('/palette');
+  Sess.Render(B);
+  PressEnter;
+  Sess.Render(B);
+  CheckTrue(Sess.State.Command.Open,
+    '/palette opens the command palette (terminal-reachable entry)');
+  PressEsc;
+  CheckTrue(not Sess.State.Command.Open, 'Esc closes the palette');
+
+  { 面板内执行命令 }
+  TypeStr('/palette');
+  PressEnter;
+  CheckTrue(Sess.State.Command.Open, 'palette reopened');
+  TypeStr('help');
+  PressEnter;
+  CheckTrue(not Sess.State.Command.Open, 'palette closes after running a command');
+  CheckTrue(Sess.State.Slash.Expanded,
+    'palette Enter runs the selected command (/help opens the slash menu)');
+  Sess.Free;
+  B.Free;
+end;
+
 { 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
   既有 modal 点击用例一律点首行（块 0），把「块→根下标」换成常量也照样绿；
   本用例用双根快照点到非 0 块，钉住 ClickRoot/ClickRootId 这条判据。 }
@@ -12920,6 +12999,7 @@ begin
   T.Test('R-B72 modal action visibility mask', @TestModalActionMask);
   T.Test('R-B73 sub-modal jump paths', @TestSubModalJumpPaths);
   T.Test('R-B74 diff sub-modal buttons', @TestDiffSubModalButtons);
+  T.Test('R-B75 palette slash entry', @TestPaletteSlashEntry);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

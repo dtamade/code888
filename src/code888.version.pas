@@ -204,6 +204,10 @@ const
     踢一程把首帧拉到 1 tick，turn 真起后 ScrollStreamActive 自然接管快节拍，
     窗过期即交回仲裁（空闲闸 0.1% 口径不变：只在请求后短暂窗内快拍）。 }
   CODE888_TUI_TURN_KICK_MS = 2000;
+  { R-B76：输入后短踢窗（ms）。一个读批次可能只吐第一个事件，尾部还在读
+    缓冲里；空闲闸 2000ms 会让尾字符等满一窗（实测爆发 3 字符只显示 1 个，
+    第 2s 才补齐）。100ms 覆盖批次尾部，又不把空闲 CPU 拉成快拍。 }
+  CODE888_TUI_INPUT_KICK_MS = 100;
   { T12：mermaid 同步渲染三重封顶（单源；渲染入口钳制超限 fail-closed
     截断/拒收；worker 线程/子进程书面 defer，见 tui CONTRACT T12）。 }
   CODE888_TUI_MERMAID_MAX_COLS = 200;

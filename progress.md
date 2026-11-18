@@ -17354,3 +17354,27 @@
 - 验证：`test_tui_session` **267/267**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3998→**3999**。
 - 契约同步：tui CONTRACT 新增 §125。
 - 下一步：回长期循环 ①。
+
+## R-B75 — 长期机制第 67 轮：命令面板的终端可达入口（/palette，2026-11-18）
+
+- 取证（真 tmux）：帮助面板展示 `command_palette ctrl+shift+p`，但普通终端把 Ctrl+Shift+P 与 Ctrl+P 送成同一字节；实测 `C-S-p` 不开面板、composer 出现字面 `p`。
+- 两个事实：①面板键不可达（Shift 不可分辨）；②core 编辑器对未处理的 Ctrl 字母走 `InsertChar`（`input_editor.pas` 的 `else` 分支）——Ctrl+P→`p`、Ctrl+O→`o`。
+- 四仓对照：opencode `config/keybind.ts:57` 面板 = **ctrl+p** 且上下文让位；codex/grok 键可配；dsh 由命令驱动 → 采纳「可送达 + 命令保底」。
+- 实现（app 侧）：新增 `/palette` 斜杠命令（不抢键）；`TTuiCommand` 末位追加 `tcPalette`、解析/名字/命令表（27 条）；面板开路径抽 `PaletteOpen` 单源与 `taCommandPalette` 共用。
+- 门：`R-B75 palette slash entry`——/palette 开面板、Esc 关、面板内 `help`+Enter 执行 /help。负向：禁用分支 → 红在「/palette opens the command palette」。
+- `test_slash` 计数 26→27 同步（table grows by one 27→28；lookup 索引 27）。
+- **core 阻塞项（未修）**：编辑器 Ctrl 字母落字，一行可修（`else Result := False`），但 core main 有他人未提交改动（5 项），按 AGENTS §7 不能合；登记 ROADMAP 待 core 干净后开 worktree 修。
+- 验证：`test_tui_session` **268/268**；nested RC=0；check-modules PASS（edges 3304）；FULL=1 RC=0（87 块）；GEN 4001（含 R-B76）。
+- 契约同步：tui CONTRACT §126。
+
+## R-B76 — 长期机制第 68 轮：输入爆发必须当拍推进（2026-11-18）
+
+- 取证（真 tmux 精确测时）：爆发 `xyz` → `+0.05…+1.0s` 只显示 `x`，`+2.0s` 才 `xyz`；按 Enter 发出的消息是 `xyz`——编辑器有全部字符，**画面/镜像停在第 1 个**。
+- 根因：批次第一个事件后 `OnTick` 把 `IdleTickInterval` 写回 2000ms，其余字符在读缓冲里，下一拍等满一窗。
+- 修法：产文本键（`kcChar`/`kcBackspace`）续 100ms 短快拍窗（`CODE888_TUI_INPUT_KICK_MS`）；只影响 `TickInterval`/`SyncTickCadence`，**不动** `IdleTickInterval`/`IdlePollTimeoutMs`（空闲闸语义不变）。
+- 先试「任何输入都续窗」→ 撞 R836/T-14 的释放腿；收窄到产文本键 + 只改 TickInterval 后全绿。语义边界：只有写草稿的输入需要抢下一拍。
+- 门：`R-B76 input kick drains burst`（test_loop，真 session+真回环）——空闲 2000 → 喂 kcChar → TickInterval 16 → FireTick 后仍 16 且 PollTimeout ≤16。负向：撤踢窗 → 红 `expected 16, actual -1`。
+- 真机复验：爆发 `xyz` → `+0.05s` 即 `xyz`。
+- 编译踩坑：FPC 报 `Compilation raised exception internally` + EAV——`build/lib/code888.tui.loop.ppu` 陈旧/损坏，删该单元 .ppu/.o 重编即好（非源码问题）。
+- 验证：`test_loop` **151/151**；nested RC=0；FULL=1 RC=0（87 块）；GEN 4001。
+- 契约同步：tui CONTRACT §127。

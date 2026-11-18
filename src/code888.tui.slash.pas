@@ -128,6 +128,8 @@ begin
   Add('/mcps', sgRun, '⬡', 'MCP 服务');
   { T-31：/workflow（规格列/运行状态/异步 run；sgRun 执行控制组，mcps 后）。 }
   Add('/workflow', sgRun, '⇉', '工作流');
+  { R-B75：/palette（命令面板的通用入口；Ctrl+Shift+P 在普通终端不可送达）。 }
+  Add('/palette', sgView, '⌗', '命令面板');
   Add('/panels', sgView, '⊞', '面板开关');
   Add('/status', sgView, '⚙', '状态');
   Add('/todo', sgView, '☑', '待办视图');

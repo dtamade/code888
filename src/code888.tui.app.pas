@@ -469,7 +469,10 @@ type
     { P2-163：tcDoctor 末位追加（既有序号不动；parity 门测自动覆盖）。 }
     tcDoctor,
     { R-B37：tcPermissions 末位追加（既有序号不动）。 }
-    tcPermissions);
+    tcPermissions,
+    { R-B75：tcPalette 末位追加——命令面板的通用入口（Ctrl+Shift+P 在无
+      kitty/modifyOtherKeys 的终端不可送达，见 CONTRACT §126）。 }
+    tcPalette);
 
 { slash 解析：/name [args] → 命令 + 参数（未知命令返回 tcUnknown） }
 function TuiCommandParse(const ALine: string): TTuiCommand;
@@ -603,7 +606,8 @@ begin
   while (LPos <= System.Length(ALine)) and (ALine[LPos] <> ' ') do
     Inc(LPos);
   LName := System.Copy(ALine, 2, LPos - 2);
-  if LName = 'help' then Result := tcHelp
+  if LName = 'palette' then Result := tcPalette
+  else if LName = 'help' then Result := tcHelp
   else if LName = 'new' then Result := tcNew
   else if LName = 'resume' then Result := tcResume
   else if LName = 'continue' then Result := tcContinue
@@ -792,6 +796,7 @@ end;
 function TuiCommandName(ACmd: TTuiCommand): string;
 begin
   case ACmd of
+    tcPalette: Result := '/palette';
     tcHelp: Result := '/help';
     tcNew: Result := '/new';
     tcResume: Result := '/resume <session>';
@@ -1195,6 +1200,15 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
     Inc(Result);
   end;
 
+  { R-B75：命令面板开/关单源（taCommandPalette 与 /palette 共用）。 }
+  procedure PaletteOpen(var AState: TTuiState);
+  begin
+    AState.Command.Open := True;
+    AState.Command.Filter := '';
+    AState.Command.Sel := 0;
+    AState.Command.HelpOpen := False;
+  end;
+
   { S27：slash 命令统一执行点（Enter 提交 / 菜单选定共用） }
   procedure SlashPush(const ACmd: string; out AKeepMenu: Boolean);
   var
@@ -1575,6 +1589,10 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           else
             Push(efStatusNote, 'animations off');
         end;
+      tcPalette:
+        { R-B75：/palette 打开命令面板。与 taCommandPalette 的「开」分支
+          同源（PaletteOpen）；AKeepMenu 保持 False，slash 菜单让位。 }
+        PaletteOpen(AState);
       tcHelp:
         { S37：打开命令菜单（slash 菜单即帮助中心；保持菜单态不清空） }
         begin
@@ -1822,13 +1840,17 @@ begin
         会话侧 ApplyMsg 转调，与左树 NavKeyOp 同构）。 } ;
     taCommandPalette:
       { T4.5：命令面板开合。开=重置查询/选中，并与帮助互斥（同一时刻只有
-        一个 chrome overlay 吃键）；关=清查询。纯状态翻转，零 effect。 }
+        一个 chrome overlay 吃键）；关=清查询。纯状态翻转，零 effect。
+        R-B75：开路径与 /palette 共用 PaletteOpen 单源。 }
       begin
-        AState.Command.Open := not AState.Command.Open;
-        AState.Command.Filter := '';
-        AState.Command.Sel := 0;
         if AState.Command.Open then
-          AState.Command.HelpOpen := False;
+        begin
+          AState.Command.Open := False;
+          AState.Command.Filter := '';
+          AState.Command.Sel := 0;
+        end
+        else
+          PaletteOpen(AState);
       end;
     taHelpOverlay:
       { T4.5：帮助 overlay 开合（内容由命令目录 + 键位表机械生成）。 }

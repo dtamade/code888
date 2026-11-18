@@ -29,7 +29,7 @@ begin
   Result.Name := '';
 end;
 
-{ 命令表：26 命令、4 组、图标/描述齐全（R-B37 +/permissions；P3-bptui +/breakpoint；P2-10 +/jobs；
+{ 命令表：27 命令、4 组、图标/描述齐全（R-B75 +/palette；R-B37 +/permissions；P3-bptui +/breakpoint；P2-10 +/jobs；
   T-23 +/model；T-24 +/mcps；T-31 +/workflow；T-32 +/rewind；P2-166 +/sessions；
   P2-163 +/doctor） }
 procedure TestTable;
@@ -39,7 +39,7 @@ var
   I: Integer;
 begin
   C := TuiSlashCommands;
-  CheckEqual(26, System.Length(C), 'twenty-six commands');
+  CheckEqual(27, System.Length(C), 'twenty-seven commands');
   CheckTrue(FindCmd('/resume').Group = sgSession, 'resume in session');
   CheckTrue(FindCmd('/new').Group = sgSession, 'new in session');
   CheckTrue(FindCmd('/rewind').Group = sgSession, 'rewind in session');
@@ -140,14 +140,14 @@ begin
   CheckEqual('st', TuiSlashTabComplete('st', ''), 'no selection keeps filter');
 end;
 
-{ T11 registry-reject-dup：注册/重名拒绝/注销/内置保护（26 内置；R-B37 +/permissions；P2-10 +/jobs、T-23 +/model、T-24 +/mcps、T-31 +/workflow、T-32 +/rewind、P2-166 +/sessions、P2-163 +/doctor） }
+{ T11 registry-reject-dup：注册/重名拒绝/注销/内置保护（27 内置；R-B75 +/palette；R-B37 +/permissions；P2-10 +/jobs、T-23 +/model、T-24 +/mcps、T-31 +/workflow、T-32 +/rewind、P2-166 +/sessions、P2-163 +/doctor） }
 procedure TestRegistryRejectDup;
 var
   R: TSlashRegistry;
   M: TuiCommandMeta;
 begin
   R := SlashRegistryInit;
-  CheckEqual(26, System.Length(R.Entries), 'init loads 26 builtins');
+  CheckEqual(27, System.Length(R.Entries), 'init loads 27 builtins');
   CheckFalse(R.Open, 'registry closed by default');
   { 非法注册一律拒绝且表不变 }
   M.Name := ''; M.Group := sgView; M.Icon := '*'; M.Desc := 'empty';
@@ -156,16 +156,16 @@ begin
   CheckFalse(SlashRegister(R, M), 'missing slash prefix rejected');
   M.Name := '/status';
   CheckFalse(SlashRegister(R, M), 'duplicate builtin rejected');
-  CheckEqual(26, System.Length(R.Entries), 'rejections leave table intact');
+  CheckEqual(27, System.Length(R.Entries), 'rejections leave table intact');
   { 第三方注册成功 → 可查 → 重注拒绝 → 可注销 }
   M.Name := '/myplug'; M.Group := sgView; M.Icon := '*'; M.Desc := 'third party';
   CheckTrue(SlashRegister(R, M), 'third-party registers');
-  CheckEqual(27, System.Length(R.Entries), 'table grows by one');
-  CheckEqual(26, SlashLookup(R, '/myplug'), 'lookup hits new entry');
+  CheckEqual(28, System.Length(R.Entries), 'table grows by one');
+  CheckEqual(27, SlashLookup(R, '/myplug'), 'lookup hits new entry');
   CheckFalse(SlashRegister(R, M), 're-register same name rejected');
   CheckTrue(SlashUnregister(R, '/myplug'), 'third-party unregisters');
   CheckEqual(-1, SlashLookup(R, '/myplug'), 'lookup misses after unregister');
-  CheckEqual(26, System.Length(R.Entries), 'table back to 26');
+  CheckEqual(27, System.Length(R.Entries), 'table back to 27');
   { 内置保护 + 未知名 }
   CheckFalse(SlashUnregister(R, '/status'), 'builtin cannot unregister');
   CheckFalse(SlashUnregister(R, '/nosuch'), 'unknown cannot unregister');
@@ -175,7 +175,7 @@ begin
   CheckFalse(SlashUnregister(R, '/mcps'), 'mcps builtin cannot unregister');
   CheckFalse(SlashUnregister(R, '/workflow'), 'workflow builtin cannot unregister');
   CheckFalse(SlashUnregister(R, '/rewind'), 'rewind builtin cannot unregister');
-  CheckEqual(26, System.Length(R.Entries), 'builtin protection keeps table');
+  CheckEqual(27, System.Length(R.Entries), 'builtin protection keeps table');
   CheckEqual(-1, SlashLookup(R, '/nosuch'), 'lookup misses unknown');
 end;
 

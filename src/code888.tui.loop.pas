@@ -181,6 +181,8 @@ type
       内下一 tick 用流节拍 16ms 重跑泵，turn 由运行时落账的那一拍不再空等
       空闲节拍；见 LoopTurnKickActive 与 version 常量注释。 }
     FTurnKickUntilMs: QWord;
+    { R-B76：输入后的短快拍窗（见 CODE888_TUI_INPUT_KICK_MS 注）。 }
+    FInputKickUntilMs: QWord;
     { D-UDS-L1 UDS 跟随链路（launch 经 SetUdsLink 一次注入；''=--local，
       本地直跑零轮询。FUdsLastPollMs=0 即从未轮询，首 tick 即到点。）
       P2-30 TCP 臂（launch 经 SetFollowTcp 一次注入；FFollowTcp=False
@@ -215,6 +217,8 @@ type
       中途零字节 = 踢失效形态）；直写让下一轮 NextPollTimeout 立刻落到流
       节拍，OnTick 每拍续踢到窗过期交回仲裁（空闲闸口径不变）。 }
     procedure ArmTurnKick;
+    { R-B76：输入快拍窗是否仍在（任何输入事件都会续窗）。 }
+    function InputKickActive: Boolean;
     { R836：事件分派点节拍同步（输入→节拍的通用面）。输入事件把滚动流 /
       拖选自滚 / 重试倒计时 / 高亮欠账置活后，主循环下一次 NextPollTimeout
       仍按旧档（双闲 -1 → 空闲 2000ms）算超时，泵要等满一个空闲窗才推进
@@ -1173,6 +1177,11 @@ begin
     ProfileRecord('tui.frame.cache-store', ProfileNowNs - LT0);
 end;
 
+function TuiAppLoop.InputKickActive: Boolean;
+begin
+  Result := LoopTurnKickActive(FInputKickUntilMs, ElapsedMs);
+end;
+
 procedure TuiAppLoop.ArmTurnKick;
 begin
   FTurnKickUntilMs := ElapsedMs + QWord(CODE888_TUI_TURN_KICK_MS);
@@ -1195,7 +1204,8 @@ begin
     FSession.AutoScrollActive, FSession.RetryCountdownActive, -1,
     FSession.EditorHighlightActive, FSaveJob.Busy);
   { R836 踢窗优先：请求后窗内即便活跃面尚未被泵看见也用流节拍。 }
-  if LoopTurnKickActive(FTurnKickUntilMs, ElapsedMs) then
+  { R-B76：输入后短窗同样快拍（批次尾部还在读缓冲）。 }
+  if LoopTurnKickActive(FTurnKickUntilMs, ElapsedMs) or InputKickActive then
     LNext := CODE888_TUI_TICK_STREAM_MS;
   if LNext < 0 then
     Exit;
@@ -3675,7 +3685,15 @@ begin
   if (Ev.Kind = evMouse) and (Ev.Mouse.Kind = mkMoved) then
     FCache.SetNeedRedraw(False)
   else
+  begin
     FCache.RequestRedraw;
+    { R-B76：**产文本的键**（字符/退格）续短快拍窗——一次读批次的尾字符
+      可能在读缓冲里，空闲闸会让后续字符等满一窗。只罩这两类：方向/控制键
+      不产文本，别把 R836 的「快拍不常驻」释放腿拉成 100ms 快拍。 }
+    if (Ev.Kind = evKey) and
+      (Ev.Key.Code in [kcChar, kcBackspace]) then
+      FInputKickUntilMs := ElapsedMs + QWord(CODE888_TUI_INPUT_KICK_MS);
+  end;
   case Ev.Kind of
     evKey:
       begin
@@ -3968,7 +3986,7 @@ begin
       FSession.EditorHighlightActive, FSaveJob.Busy or FBlameJob.Busy or FDiskDiffJob.Busy);
   { R836：请求踢一程——窗内强制流节拍（覆盖仲裁档位），窗过期即时清零
     交回仲裁（空闲闸口径不变：只在请求后短窗内替换本 tick 档位）。 }
-  if LoopTurnKickActive(FTurnKickUntilMs, ElapsedMs) then
+  if LoopTurnKickActive(FTurnKickUntilMs, ElapsedMs) or InputKickActive then
     TickInterval := CODE888_TUI_TICK_STREAM_MS
   else
     FTurnKickUntilMs := 0;

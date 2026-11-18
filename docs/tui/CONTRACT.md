@@ -7834,3 +7834,96 @@ grok 动作表带 `when` 谓词逐项求值；dsh 把动作当带状态维度、
 **验证**：`test_tui_session` **267/267**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0，
 87 个测试块全过**；GEN 3998 → **3999**。
+---
+
+## 126. R-B75 — 命令面板的终端可达入口（`/palette`，2026-11-18）
+
+**缺陷取证（真 tmux）**：帮助面板把 `command_palette ctrl+shift+p` 展示给
+用户，但普通终端（无 kitty CSI-u / modifyOtherKeys）把 `Ctrl+Shift+P` 与
+`Ctrl+P` 送成**同一字节**。实测 `send-keys C-S-p`：面板没开，composer 里
+出现字面 `p`。两个事实叠加：
+
+1. **面板键不可达**：`DefaultKeybinds.CommandPalette =
+   SpecOf(kcChar, 'p', Ctrl, Shift)`，而 Shift 在标准终端不可分辨；
+2. **控制键落字**（core）：`nextpas.core.tui.widget.input_editor.pas`
+   的 `HandleKey` 对 `kcChar + kmCtrl` 的 `else` 分支走 `InsertChar(K.Ch)`
+   ——任何**未被编辑器处理**的 Ctrl 字母都会把字母插进草稿（Ctrl+P→`p`、
+   Ctrl+O→`o`…）。这条在 core，本仓不能改（见下）。
+
+**四仓对照**：
+
+| 仓 | 面板入口 | 判定 |
+|---|---|---|
+| opencode | `config/keybind.ts:57` `command.palette.show` = **ctrl+p**；同键在 dialog/autocomplete 上下文里让位（`dialog.select.prev` 也是 ctrl+p） | **采纳**：键要可送达 + 上下文让位 |
+| codex | 面板走命令/overlay，键位可配（keymap），不依赖 Shift 组合 | 参考 |
+| grok-build | 动作表 + `when` 谓词，键可配 | 参考 |
+| deepseek-harness | 面板由命令驱动（`/…`），不依赖不可送达的组合键 | **采纳判据**：命令入口保底 |
+
+**本刀实现（app 侧，零风险）**：新增斜杠命令 **`/palette`**——不抢任何
+既有键，普通终端可用；`Ctrl+Shift+P` 保留给能区分 Shift 的终端。配套：
+
+- `TTuiCommand` 末位追加 `tcPalette`（parity 门测自动覆盖枚举↔表）；
+- `TuiCommandParse` / `TuiCommandName`；
+- `TuiSlashCommands` 增 `('/palette', sgView, '⌗', '命令面板')`；
+- 面板「开」路径抽 `PaletteOpen` 单源，`taCommandPalette` 与 `/palette`
+  共用（toggle 的关路径保持原样）。
+
+**门**：`R-B75 palette slash entry`（`tests/tui/test_session.lpr`）：
+①`/palette` + Enter → `Command.Open`；②Esc 关；③再开后面板内输入 `help`
++ Enter → 执行 `/help`（slash 菜单展开）。负向验证：禁用 `tcPalette` 分支
+→ 门红在「/palette opens the command palette」。
+
+**core 阻塞项（登记 ROADMAP，未修）**：编辑器把未处理的 Ctrl 字母当文本
+插入。修法是一行（`else Result := False`），但 core 是共享仓、当前 main
+**有他人未提交改动**（`M core/src/nextpas.core.http.middleware.auth.pas` 等
+5 项），按 AGENTS §7 不能合——留待 core 干净后开 worktree 修。
+本刀的 `/palette` 让面板可用，但不消除「Ctrl 字母落字」这条通用缺陷。
+
+**验证**：`test_tui_session` **268/268**；`test-tui-nested` **RC=0，0 失败**
+（`test_slash` 的 26→27 计数同步更新）；`check-modules` **PASS**（edges 仍
+**3304**）；`FULL=1 make test` **RC=0，87 个测试块全过**；GEN 3999 → **4001**
+（含 R-B76 一条）。
+
+---
+
+## 127. R-B76 — 输入爆发必须当拍推进（2026-11-18）
+
+**缺陷取证（真 tmux，精确测时）**：一次写入多字符（tmux
+`send-keys -l "xyz"`）后，composer **只显示 `x`**；其余字符约 **2s** 后
+才出现（`+0.05s…+1.0s` 都是 `x`，`+2.0s` 变 `xyz`）。按 Enter 发出的
+消息是 **`xyz`**——编辑器收到了全部字符，**画面/镜像停在第 1 个**。
+
+根因：`TApp.PollAndDispatchBatch` 每批最多 64 事件 / 8ms，但一个读批次
+里第一个事件 dispatch 后，`OnTick` 的仲裁把 `TickInterval` 归 -1、并把
+`IdleTickInterval` 写回 **2000ms**；其余字符还在读缓冲里，下一拍要等满
+一个空闲窗才被泵出。单键不受影响（每次输入都会唤醒 poll）；**爆发输入**
+（快速连打、批量注入）必现。
+
+**修法（app 侧，`code888.tui.loop`）**：任何**产文本的键**
+（`kcChar`/`kcBackspace`）续 100ms **短快拍窗**（`CODE888_TUI_INPUT_KICK_MS`）：
+
+- `SyncTickCadence` 与 `OnTick` 的 `TickInterval` 仲裁把踢窗视为活跃
+  （→ 16ms 流节拍）；
+- **不动** `IdleTickInterval` / `IdlePollTimeoutMs`——空闲闸的语义
+  （「事件后无活跃面即 2000ms」）保持不变，只让**下一拍**提前；
+  踢窗 100ms 后自然过期，快拍不常驻。
+
+先试过「任何输入都续窗」，撞了两条既有 R836/T-14 的释放腿（它们断言
+「事件后立即回空闲闸」）；收窄到产文本键、且只影响 `TickInterval` 后
+全部通过——**语义边界**：只有会写草稿的输入需要抢下一拍，方向/控制键
+不产文本，不必抢。
+
+**门**：`R-B76 input kick drains burst`（`tests/tui/test_loop.lpr`，真
+session + 真回环 `HandleEvent`）：①空闲基线 `IdleTickInterval = 2000`；
+②喂一个 `kcChar` → `TickInterval = 16`；③`FireTick` 后仍 16 且
+`PollTimeoutMs <= 16`（下一拍落在踢窗内）。窗过期的释放腿复用
+`LoopTurnKickActive` 的既有语义（R836 已覆盖），不另做实睡断言。
+
+**负向验证**：撤掉踢窗（`if False and (Ev.Kind = evKey)…`）→ 门精确红：
+`char input arms the stream tick: expected 16, actual -1`。
+
+**真 tmux 复验**：爆发 `xyz` → `+0.05s` 起即为 **`xyz`**（修前 1s 内只有
+`x`、2s 才补齐）。
+
+**验证**：`test_loop` **151/151**；`test-tui-nested` RC=0；`FULL=1 make test`
+RC=0（87 块）；GEN 4001。
