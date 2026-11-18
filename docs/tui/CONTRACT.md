@@ -7558,3 +7558,65 @@ step-23 │❯ 跑 30 轮工具            ▶ Exec  │❯ 跑 30 轮工具
 **验证**：`test_tui_session` **262/262**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3304**，本刀零新依赖边）；
 `FULL=1 make test` **RC=0，87 个测试块全过**；GEN 3993 → **3994**。
+---
+
+## 121. R-B70 — 导航环坐标约定证伪与收敛（2026-11-18）
+
+**背景：一条错误登记**。此前 ROADMAP 备查项写着：
+
+> `SessionNavFrame` 的 `Rect.Y` 丢 `AScrollY`、paint 时又加回的双重叠加是
+> 潜伏缺陷（当前 `TopPad=1` 下恰好正确）。
+
+本轮先把这句话当缺陷去证伪。
+
+**代码面复核（三处对照）**：
+
+| 位置 | 行为 |
+|---|---|
+| `SessionNavFrame` | `Rect.Y := AScrollH - kNavHeight - 1`——**不含** `AScrollY`；`Rect.X := AScrollX + AScrollW - kNavWidth - 1`——**含** X |
+| `SessionViewNavRingPaint` | `Scrollback.Y + Rect.Y + DY`（加回一次） |
+| 鼠标命中 | `SessionNavTickAt(Nav, AX, AY - FViewport.Top)`；`FViewport.Top` 由 `SessionViewportSet(H, Scrollback.Y)` 赋值 |
+
+三者**自洽**：`Rect.Y` 按设计是**滚动区本地行**，paint 加回 `Scrollback.Y`
+恰好一次，鼠标先把屏幕 Y 换成滚动区本地 Y。**不是双重叠加**。真实问题只是
+X 用绝对、Y 用本地这种**不对称**容易误读，而 `SessionNavFrame` 还收着一个
+从未使用的 `AScrollY`——正是它制造了「Y 已含 AScrollY」的错觉。
+
+**门（先写门，证明「双加」会被抓住）**：`R-B70 nav ring geometry
+convention`（`tests/tui/test_session.lpr`），两档尺寸：
+
+- 80×12（`hcNormal`，`TopPad=0`）；
+- 100×50（`hcTall`，`TopPad=1`——**关键档**；30 行仍是 `hcNormal`，
+  抓不到双加，本轮实测踩过这个坑）。
+
+断言：①`Rect.Y + kNavHeight = ViewportH - 1`（环底距滚动区底 1 行，
+`Rect.Y` 是本地值）；②`Rect.X = 宽 - kNavWidth - 1`（X 绝对）；
+③每个 tick 的**绘制**位置有 `o/x/*` 字形，且 `SessionNavTickAt` 用
+`(X, 绘制Y - Top)` 命中同一 tick；④`Top>0` 时环底行直接喂绝对 Y 必须 -1
+（证明 Rect.Y 不是绝对值）。
+
+**负向验证（两个，证明门抓得住被登记的那种缺陷）**：
+
+| 注入缺陷 | 门的红点 |
+|---|---|
+| `Rect.Y` 改 `AScrollY + AScrollH - …`（双加） | **红**：`expected 42, actual 43`（整环下移一行） |
+| paint 去掉 `+ Scrollback.Y` | **红**：`painted tick glyph at 90,36: (空)` |
+
+**收敛改动（两文件）**：
+
+1. `code888.tui.session.state.pas`：`SessionNavFrame` **删掉死参数
+   `AScrollY`**；声明处把坐标约定写成契约（X 绝对 / Y 本地；绘制加一次、
+   命中先减一次；并注明「死参数是这条误读的来源」）。
+2. `code888.tui.session.navring.pas`：调用点去掉 `ALayout.Scrollback.Y`。
+
+**同时更正 ROADMAP**：该备查项从「潜伏缺陷」改为**已证伪**（保留痕迹，
+不静默删除）——与 R-B64c、R-B65「动作栏只能鼠标」两条同族：**登记也要
+被证伪**，不能靠「看起来像」。
+
+**测试探针（两个，仿既有 `*ForTest` 形）**：
+`ViewportTopForTest` / `ViewportHForTest` / `NavRingForTest`——几何门需要
+滚动区顶行与高的测试基准，此前只能从渲染结果反推。
+
+**验证**：`test_tui_session` **263/263**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3304**，零新依赖边）；`FULL=1 make test`
+**RC=0，87 个测试块全过**；GEN 3994 → **3995**。

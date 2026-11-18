@@ -17276,3 +17276,19 @@
 - 验证：`test_tui_session` **262/262**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3993→**3994**。
 - 契约同步：tui CONTRACT 新增 §120。
 - 下一步：回长期循环 ①。
+
+## R-B70 — 长期机制第 62 轮：导航环坐标约定证伪与收敛（2026-11-18）
+
+- 背景：ROADMAP 长期备查项「`SessionNavFrame` 的 `Rect.Y` 丢 `AScrollY`、paint 又加回 = 双重叠加」。
+- 代码面复核：`Rect.Y = AScrollH - kNavHeight - 1`（不含 AScrollY）；paint `Scrollback.Y + Rect.Y`（加一次）；鼠标 `AY - FViewport.Top`（Top=Scrollback.Y）→ **三处自洽，不是双重叠加**。真实问题只是 X 绝对 / Y 本地的**不对称** + 一个从未使用的 `AScrollY` 死参数制造的错觉。
+- 门（先写）：`R-B70 nav ring geometry convention`——两档 80×12（TopPad=0）与 100×50（hcTall, TopPad=1）；断言环底距滚动区底 1 行、X 绝对、每 tick 绘制与命中一致、Top>0 时绝对 Y 喂命中必须 -1。
+- **门里踩到的坑**：首版第二档用 100×30——`kHTall=48`，30 行仍是 hcNormal（TopPad=0），双加负向控制**不变红**。改 100×50 并断言 `Top=1` 后才抓住。
+- 负向验证（两个，均精确红）：①`Rect.Y` 加 `AScrollY` → `expected 42, actual 43`；②paint 去掉 `Scrollback.Y` → `painted tick glyph at 90,36: (空)`。
+- 收敛改动：
+  - `session.state`：`SessionNavFrame` 删死参数 `AScrollY`；声明里把坐标系约定写成契约（X 绝对 / Y 本地；绘制加一次、命中先减一次；注明死参数是误读来源）。
+  - `session.navring`：调用点去掉 `AScrollback.Y`。
+  - 新增测试探针 `ViewportTopForTest` / `ViewportHForTest` / `NavRingForTest`。
+- 同时更正 ROADMAP：该备查项从「潜伏缺陷」改为**已证伪**（保留痕迹）。这与 R-B64c、R-B65「动作栏只能鼠标」同族——登记也要被证伪。
+- 验证：`test_tui_session` **263/263**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3994→**3995**。
+- 契约同步：tui CONTRACT 新增 §121。
+- 下一步：回长期循环 ①。

@@ -242,14 +242,23 @@ function SessionNavNoteShown(var ANav: TSessionNavRing;
   const ARect: TRect): Boolean;
 { 导航环帧装配（与 UpdateNavRing 旧内联一致；返回真值=调用方清渲染缓存；
   ATree 零拷贝 const；ARow0Block = 调用方视口首行块（BlockIndexAtRow0 现算）；
-  AScrollX/Y/W/H = 滚动区几何；ATurnActive 由调用方 TuiTurnActive 注入；
-  state 不直引 view/tree 全单元，消循环）。 }
+  AScrollX/AScrollW/AScrollH = 滚动区几何；ATurnActive 由调用方注入；
+  state 不直引 view/tree 全单元，消循环）。
+
+  **坐标约定（R-B70 明确写下，别再误读）**：`ANav.Rect` 的
+  **X 是绝对屏幕列**（= AScrollX + …），**Y 是滚动区本地行**
+  （= AScrollH - …，**不含** AScrollY）。因此：
+    - 绘制：`Scrollback.Y + Rect.Y`（paint 加回一次，不是双重）；
+    - 命中：调用方先把屏幕 Y 换成滚动区本地 Y（`AY - Scrollback.Y`），
+      再交给 `SessionNavTickAt`。
+  原先这里还收一个从未使用的 `AScrollY`，正是它让人以为 Rect.Y 已含
+  AScrollY、paint 又加一次——已删（R-B70）。 }
 function SessionNavFrame(var ANav: TSessionNavRing;
   ARootCount: Integer;
   const ARootKindIsRoot: array of Boolean; const ARootFailed: array of Boolean;
   const ARootHasFailedTool: array of Boolean;
   const ARootIndex: array of Integer; ARow0Root: Integer;
-  AScrollX, AScrollY, AScrollW, AScrollH: Integer;
+  AScrollX, AScrollW, AScrollH: Integer;
   ALastRoot: Integer; ATurnActive: Boolean): Boolean;
 { 当前 tick 定位（视口首行所在根位 → 桶；-1 保持；调用方整体落 Current）。 }
 function SessionNavLocateCurrent(const ATicks: TNavTickArray;
@@ -811,7 +820,7 @@ function SessionNavFrame(var ANav: TSessionNavRing;
   const ARootKindIsRoot: array of Boolean; const ARootFailed: array of Boolean;
   const ARootHasFailedTool: array of Boolean;
   const ARootIndex: array of Integer; ARow0Root: Integer;
-  AScrollX, AScrollY, AScrollW, AScrollH: Integer;
+  AScrollX, AScrollW, AScrollH: Integer;
   ALastRoot: Integer; ATurnActive: Boolean): Boolean;
 var
   LK, LCurPos: Integer;

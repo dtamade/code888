@@ -127,8 +127,8 @@ begin
     LRow0Root := -1;
   if SessionNavFrame(AParams.PNav^, LTree^.RootCount, LKindIsRoot, LFailed,
     LHasFailed, LTree^.RootIndex, LRow0Root, ALayout.Scrollback.X,
-    ALayout.Scrollback.Y, ALayout.Scrollback.Width,
-    ALayout.Scrollback.Height, SessionViewLastRoot(LTree^),
+    ALayout.Scrollback.Width, ALayout.Scrollback.Height,
+    SessionViewLastRoot(LTree^),
     TuiTurnActive(AParams.PState^.Status.State)) then
     AParams.FRenderer.ClearCache;
 end;

@@ -4497,6 +4497,78 @@ begin
   Result := S;
 end;
 
+{ R-B70：**导航环坐标约定**（证伪一条错误登记 + 钉住几何）。
+  登记曾是「`SessionNavFrame` 的 `Rect.Y` 丢 `AScrollY`、paint 时又加回 →
+  双重叠加，只是 `TopPad=1` 下恰好正确」。代码面复核：Rect.Y **按设计**就是
+  滚动区本地坐标（`AScrollH - kNavHeight - 1`，不含 AScrollY），paint 加
+  `Scrollback.Y`、鼠标减 `FViewport.Top`（两者恒等）——三处自洽，**不是**
+  双重叠加。`AScrollY` 是死参数，正是它让这条被误读。
+  本门钉住约定：①`Rect.Y` 本地（不得预加 Scrollback.Y）；②环底距滚动区底
+  1 行；③每个 tick 的**绘制**位置与**命中**位置一致（本地坐标）；
+  ④把绝对 AY 直接喂 `SessionNavTickAt` 必须 -1（证明 Rect 不是绝对值）。 }
+procedure TestNavRingGeometryConvention;
+var
+  Sess: TuiSession;
+
+  procedure RunOne(AW, AH: Integer);
+  var
+    B: TBuffer;
+    LNav: TSessionNavRing;
+    LTop, LH, LI, LDX, LDY, LN, LX, LY, LHits: Integer;
+    LG: string;
+  begin
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, AW, AH), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    LNav := Sess.NavRingForTest;
+    LTop := Sess.ViewportTopForTest;
+    LH := Sess.ViewportHForTest;
+    if AH >= 48 then
+      CheckEqual(1, LTop, 'tall layout TopPad=1 (fixture sanity)');
+    CheckTrue(LNav.Visible,
+      'ring visible at ' + IntToStr(AW) + 'x' + IntToStr(AH));
+    CheckEqual(LH - 1, LNav.Rect.Y + kNavHeight,
+      'ring bottom sits one row above scrollback bottom (Rect.Y is LOCAL)');
+    CheckTrue(LNav.Rect.Y >= 0, 'local Rect.Y non-negative');
+    CheckEqual(AW - kNavWidth - 1, LNav.Rect.X,
+      'Rect.X is absolute (scrollback X = 0 in wide layout)');
+    LN := LNav.TickCount;
+    CheckTrue(LN >= 2, 'at least two ticks');
+    LHits := 0;
+    for LI := 0 to LN - 1 do
+      if NavTickCell(LI, LN, LDX, LDY) then
+      begin
+        LX := LNav.Rect.X + LDX;
+        LY := LTop + LNav.Rect.Y + LDY;
+        LG := CellGlyphAsString(B.CellAt(LX, LY)^);
+        CheckTrue((LG = 'o') or (LG = 'x') or (LG = '*'),
+          'painted tick glyph at ' + IntToStr(LX) + ',' + IntToStr(LY) + ': ' + LG);
+        CheckEqual(LI, SessionNavTickAt(LNav, LX, LY - LTop),
+          'hit test agrees with paint (local coords)');
+        { 绝对 AY 直接喂命中：只在环底行可分辨（Top=1 时其余行偏移一行
+          仍落在环内），用它证明「Rect.Y 是本地值」。 }
+        if (LTop > 0) and (LDY = kNavHeight - 1) then
+          CheckEqual(-1, SessionNavTickAt(LNav, LX, LY),
+            'bottom tick: absolute AY must not hit (Rect.Y is local)');
+        Inc(LHits);
+      end;
+    CheckTrue(LHits >= 2, 'clickable ticks found');
+    B.Free;
+  end;
+
+begin
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeNavTallSnap);
+  { 短布局：80x12（TopPad=0） }
+  RunOne(80, 12);
+  Sess.Free;
+  { 高布局：100x50（hcTall → TopPad=1）——若 Rect.Y 预加 Scrollback.Y，
+    本档必红（30 行仍是 hcNormal，TopPad=0，抓不到）。 }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeNavTallSnap);
+  RunOne(100, 50);
+  Sess.Free;
+end;
+
 { D3：单击 tick 直达对应根（选区/模态不误触；100x30 环 X=90 Y=15） }
 procedure TestNavJumpClick;
 var
@@ -12449,6 +12521,7 @@ begin
   T.Test('chrome bottom click (S46)', @TestChromeBottomClick);
   T.Test('fold stale falls back (S46 P1-1)', @TestFoldStaleFallsBack);
   T.Test('nav ring visible (D3)', @TestNavRingVisible);
+  T.Test('R-B70 nav ring geometry convention', @TestNavRingGeometryConvention);
   T.Test('nav jump click (D3)', @TestNavJumpClick);
   T.Test('nav alt home end (D3)', @TestNavAltHomeEnd);
   T.Test('nav hidden single root (D3)', @TestNavHiddenSingleRoot);

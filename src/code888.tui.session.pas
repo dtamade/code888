@@ -1200,6 +1200,12 @@ type
     function EditorContent: string;
     { F-series Wave 3f: 测试探针（工作区编码键只读，仿 QuitEventForTest 探针形） }
     function WorkspaceKeyForTest: string;
+    { R-B70：视口几何探针（鼠标/导航环坐标换算的测试基准）。
+      Top = 滚动区屏幕首行（= Scrollback.Y）；H = 滚动区高。 }
+    function ViewportTopForTest: Integer;
+    function ViewportHForTest: Integer;
+    { R-B70：导航环快照（值拷贝；只读探针，几何/命中约定测试用）。 }
+    function NavRingForTest: TSessionNavRing;
     { t13o：清 composer **编辑器**（efComposerClear 的落地端）。Esc 的
       etComposer 分支在纯 reducer 里只清得到镜像，真编辑器在这里。
       清完立刻回同步，让镜像再次等于编辑器真值——**镜像的每一次写入
@@ -3194,6 +3200,21 @@ begin
 end;
 
 { F-series Wave 3f: 测试探针（只读）。 }
+function TuiSession.NavRingForTest: TSessionNavRing;
+begin
+  Result := FNav;
+end;
+
+function TuiSession.ViewportTopForTest: Integer;
+begin
+  Result := FViewport.Top;
+end;
+
+function TuiSession.ViewportHForTest: Integer;
+begin
+  Result := FViewport.H;
+end;
+
 function TuiSession.WorkspaceKeyForTest: string;
 begin
   if FKeyRouteCtl = nil then
