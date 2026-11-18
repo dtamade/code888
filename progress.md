@@ -17413,3 +17413,10 @@
 - 已登记下一刀：清单只有 2.0s 单行 hint（`CODE888_TUI_COPY_HINT_SEC`），长清单截断；四仓都是可浏览/可搜索列表，本仓缺；修法=模型选择器（或先补「命令输出写入会话流」通道，本仓目前没有）。
 - 验证：`test_app` **43/43**；nested RC=0；check-modules PASS（edges 3304）；FULL=1 RC=0（87 块）；GEN 4001。
 - 契约同步：tui CONTRACT §128。
+
+### R-B77 归档：worktree 已删除、记录点随 main 前进重锚（2026-11-19）
+
+- 用户确认「吸收好了就删除」后，删除前做三项确认：①`git branch --merged main` 列出该分支；②`merge-base --is-ancestor 2071c14d50 main` 为真；③worktree 内 `git status --porcelain` **计数 0**（连 build 产物都没留）→ 无需 `--force`。
+- 删除：`git worktree remove .worktrees/ctrl-chord-no-insert-20261118`（RC=0）+ `git branch -d task/ctrl-chord-no-insert-20261118`（曾为 `2071c14d50`）；目录已不存在，`git worktree list` 无该条目。
+- 删除后 core main 脏项**原样保留**（他人 auth/audit/quic 五项），我的改动零残留；主树仍含 R-B77 修复（`未处理的 Ctrl 组合` 注释在位，`2071c14d50` 在 main 历史内）。
+- **main 又前进**（`2071c14d50` → `c5d3d1d4d4` advanced-io 一条）：按 `check-core` 的「follow latest main」重新锚定 —— `check-core` PASS（capabilities 191 / missing 0）、`test-tui-nested` RC=0、`FULL=1 make test` RC=0（87 块）、`check-modules` PASS；`make core-record` 刷到 `c5d3d1d4d4`。
