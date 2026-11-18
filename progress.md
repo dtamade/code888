@@ -17378,3 +17378,16 @@
 - 编译踩坑：FPC 报 `Compilation raised exception internally` + EAV——`build/lib/code888.tui.loop.ppu` 陈旧/损坏，删该单元 .ppu/.o 重编即好（非源码问题）。
 - 验证：`test_loop` **151/151**；nested RC=0；FULL=1 RC=0（87 块）；GEN 4001。
 - 契约同步：tui CONTRACT §127。
+
+## R-B77 — core 修复待合：未处理 Ctrl 组合不得落字（2026-11-18）
+
+- 背景：R-B75 取证时发现 `nextpas.core.tui.widget.input_editor.pas` 的 `HandleKey` 对 `kcChar+kmCtrl` 的 `else` 走 `InsertChar(K.Ch)`——任何未处理的 Ctrl 字母都落进草稿（真机 Ctrl+P → `p`）。
+- 按 AGENTS §7 走 worktree，**不合入**（core main 有他人未提交改动：`http.middleware.auth.pas`、`MIXUSE-AUDIT.md` + 3 未跟踪；另有并行 worktree 在改 async/compiler）：
+  - worktree：`/home/dtamade/projects/nextPas/.worktrees/ctrl-chord-no-insert-20261118`
+  - 分支：`task/ctrl-chord-no-insert-20261118`（基线 main `433adbf8a8`）
+  - 提交：`781c39cf14`
+- 改动：`else Result := False`（本编辑器不认该组合，交上层键路）；已支持组合不变。新增用例 `HandleKey ctrl chord no insert (R-B77)`。
+- 证据：worktree 内 `test_tui_widget_input_editor` **69/69**（含新门，heaptrc 零泄漏）；负向验证退回 `InsertChar` → 红在 `unhandled ctrl chord reports not handled`（68/1），恢复后 69/0；邻接 `test_tui_widget_form` 26/26、`test_tui_ext_facade` 27/27。
+- **端到端**：用 worktree 的 core 另编 code888 探针（独立 `-FU/tmp/opencode/rb77/lib`，不污染仓库缓存）——`Ctrl+P` → composer 空、`Ctrl+A` → 不落字、普通 `a` 正常。
+- **未生效声明**：code888 构建仍指向 core main，故合入前应用侧行为不变（Ctrl+P 仍会落字）。
+- 合并条件：core main 干净（`git -C ../nextPas/core status --porcelain` 为空）后由用户确认，再 `git -C ../nextPas/core merge --ff-only task/ctrl-chord-no-insert-20261118`；合入后需跑 code888 `FULL=1 make test` 复验，并删除该 worktree（需用户确认）。
