@@ -8143,3 +8143,58 @@ end;
 **验证**：`test_tui_session` **270/270**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0，
 87 个测试块全过**；GEN 4002 → **4003**。
+---
+
+## 132. R-B82 设计规格（**未实现**）— 取消时保留部分输出（2026-11-19）
+
+**问题（R-B81 已取证）**：`Cancelled` 之后事件流里**没有** assistant 的
+`message_appended`——已流出的文字被丢弃。R-B81 的 `⊘ 已中断` 是从**瞬态
+`State='Cancelled'`** 推导的 UI 标记：一旦用户发下一条消息（状态转
+Preparing/Inferring），标记就消失，半截文本也不存在。**只能算止血。**
+
+**四仓对照（取消/中断时怎么处理已产出内容）**：
+
+| 仓 | 做法 | 证据 |
+|---|---|---|
+| codex | 写**持久化 interrupt 边界**（同一路径服务实时中断与恢复），并注入 `turn_aborted` 上下文提醒下一轮「工具可能部分执行」 | `codex-rs/core/src/thread_manager.rs:214,2745`；`context/turn_aborted.rs:10-11` |
+| grok-build | 会话加载时把「进程没跑完的 turn」**闭合**：`INTERRUPTED_STOP_REASON=\"interrupted\"` + `INTERRUPTED_MESSAGE`（明确「已提交的工具结果保留」），让客户端能画结束标记 | `xai-grok-shell/src/session/interrupted_turn.rs:9-12,35-40` |
+| deepseek-harness | assistant 消息**带 `interrupted: true` 保留**（流条目立即退休，消息本身留痕） | `packages/api/session-controller/src/client/sessions/assistant-stream.ts:125,189` |
+| 本仓 | 取消后零落盘（只有瞬态 UI 标记） | R-B81 事件流取证 |
+
+**共同点**：留痕必须**持久化到消息/轮次级**，且带**显式原因**（interrupted /
+cancelled / stop_reason），不能从瞬态状态推导。
+
+**两个候选设计（择一，需下一刀先定案）**：
+
+- **A（推荐，零协议破坏）**：取消时把已流出的部分文本作为**普通 assistant
+  消息** append（`Phase=mpFinalAnswer` 或 `mpCommentary`，看哪条与现有渲染
+  语义最贴合），并在同一条消息上持久化一个 `cancelled` 标记。
+  - 代价：`TMessage` 需加一个布尔（写入 events.jsonl 的 payload；旧行缺该键
+    按 false 解析 → 向后兼容）。
+  - 收益：文本不丢；标记跟着消息走，跨轮次/重启都在；UI 已有 `⊘ 已中断`
+    渲染位（R-B81），只需改成读**消息标记**而不是瞬态状态。
+- **B（重）**：新增 `mpPartial`/`mpInterrupted` 相位。语义最干净，但改协议
+  枚举 → 旧会话回放要兼容，风险与工作量大得多。
+
+**必须先定的策略细节**（下一刀开工前逐条裁决）：
+1. **保留哪些**：只保留文本增量，还是也保留已提交的工具结果（grok 明确
+   「Committed tool results were kept」——本仓工具结果本来就逐条 append，
+   实际已有）；
+2. **是否喂回模型**：下一轮请求是否包含这条部分回答（codex 会注入
+   `turn_aborted` 提示；本仓若把部分文本当正常 assistant 消息，会被当上下文
+   发给模型——需确认不希望它污染推理时，要像 codex 那样加提示或过滤）；
+3. **审计/回放**：`session.replayindex`、`session.export` 对部分消息的处理
+   （导出/回放要不要标注）；
+4. **UI 去重**：R-B81 的状态推导标记与消息标记同时存在时只显示一次。
+
+**验收草图（下一刀的门）**：
+- `runtime` 侧：cancel 后事件流**必须**出现一条 assistant `message_appended`
+  （带 partial 标记），且其文本 == 取消前已收到的增量拼接；
+- `app` 侧：该轮块头显示 `⊘ 已中断`，**下一轮开始后仍然显示**（证明标记
+  来自消息而非瞬态状态）；
+- 负向：不写该消息 → 门红；只写文本不带标记 → 门红（区分「丢内容」与
+  「丢语义」）。
+
+**为什么本刀只写规格**：改动落在 `runtime.turn` 的收尾持久化 + 消息 payload，
+需先定上述 4 条策略；在会话尾部仓促改协议/持久化会留下半成品，违反
+`AGENTS.md`「不留 TODO/占位/半成品」。
