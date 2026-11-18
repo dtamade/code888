@@ -17,8 +17,29 @@
 | **对照 B** | `~/projects/opencode` | **否** | **是** |
 | **对照 C** | `~/projects/grok-build` | **否** | **是** |
 | **对照 D** | `~/projects/deepseek-harness` | **否** | **是**（2026-11-09 加入） |
+| **对照 E** | `~/projects/t3code` | **否** | **是**（2026-11-19 加入；多端/手机协同专用） |
 
-四家对照默认**都要看**；若某主题某家明显无材料，文档写明「该仓 N/A + 理由」，不得默不作声只抄一家。
+五家对照默认**都要看**；若某主题某家明显无材料，文档写明「该仓 N/A + 理由」，不得默不作声只抄一家。
+
+### 1.2 对照 E — t3code（第五家，2026-11-19，**多端/手机协同专用**）
+
+- 落点：`~/projects/t3code`；形态：TS monorepo（`apps/{server,web,mobile,desktop}`）。
+- 为什么单独列：它是唯一**把「手机协同」做成一等产品面**的对照仓（`apps/mobile`
+  Expo/RN + 云端 relay + 推送/Live Activity）。本仓的 `codeServer888` 架构
+  （引擎唯一 / 薄 hub / 直连优先）与它正面可比。
+
+| 主题 | 真源位置 | 一句话 | 本仓裁决 |
+|---|---|---|---|
+| 事件溯源 + 投影 | `apps/server/src/orchestration-v2/ProjectionStore.ts`、`RunExecutionService.ts`；域事件 `turn-item.updated` / `turn-item.message.ordinal`（迁移 094） | 域事件 → 投影读模型，客户端只读投影 | **借鉴**：与 `events.jsonl` + `superset` 同族，但本仓真相单源在引擎，不需要独立投影库 |
+| 轮次状态机 | `RunExecutionService.ts:94,123,180,190`：`completed/failed/cancelled/interrupted/rolled_back`；`OrchestratorMcpService.ts:171` 同集 | 状态枚举是**多值且分散**，settle 判据在 4+ 处重复 `status === 'interrupted' \\|\\| 'failed' \\|\\| 'cancelled'` | **拒绝**：本仓一个 `TAgentState` + `SessionModalSearchClose` 式单源判据；R-B81/R-B82 已把「取消留痕」收敛到一处 |
+| 手机传输 | `apps/mobile/src/lib/connection.ts:14` `relayManaged?: true`；`runtime.ts:19` `relay.url ?? "http://relay.invalid"` | **relay 是缺省且托管**，连不上即整链路哑；无局域网直连档 | **拒绝**：本仓 `hub.enabled=false` 缺省、`hub.transport=wss` 可选、UDS/TCP 本地优先（`codeServer888.md` §5） |
+| 中断/取消的部分输出 | `interrupted_turn.rs:9-12`（grok 对照）；t3code 侧靠 `status:"interrupted"` + settlement 迁移（`066_RepairClientSettlementTimestamps.ts:100-232`） | 用**迁移脚本**回头修历史 settlement，说明事件模型改动频繁 | **拒绝**：本仓用 payload 布尔（R-B82 方案 A）向后兼容，不靠迁移补历史 |
+| 推送 / 离场可见 | `apps/mobile/src/features/showcase/showcaseAgentActivity.ts:90`（FCM map）、`SettingsNotificationsRouteSection`（Live Activity 需 T3 Connect） | **推送绑定自有云**（Connect），离线体验与云账号耦合 | **拒绝**：本仓 Web Push 自持 VAPID + 本地长轮询兜底，不要求云账号 |
+| PWA/壳分层 | `apps/web` 与 `apps/mobile` **两套 UI** | 移动端重写了一套界面，行为易与 web 漂移 | **拒绝**：本仓「一份 UI（`/ui/chat`、`/ui/approve`）+ 原生壳只做推送/存储/保活」 |
+
+**一句话结论**：t3code 的**领域事件 + 轮次状态**值得看，但它的**云绑定 + 双 UI +
+迁移补历史**三条正是本仓要超越的靶子。超越判据见 `codeServer888.md` §6d。
+
 
 ### 1.1 对照 D — deepseek-harness（第四家，2026-11-09）
 
