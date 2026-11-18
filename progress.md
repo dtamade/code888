@@ -17391,3 +17391,13 @@
 - **端到端**：用 worktree 的 core 另编 code888 探针（独立 `-FU/tmp/opencode/rb77/lib`，不污染仓库缓存）——`Ctrl+P` → composer 空、`Ctrl+A` → 不落字、普通 `a` 正常。
 - **未生效声明**：code888 构建仍指向 core main，故合入前应用侧行为不变（Ctrl+P 仍会落字）。
 - 合并条件：core main 干净（`git -C ../nextPas/core status --porcelain` 为空）后由用户确认，再 `git -C ../nextPas/core merge --ff-only task/ctrl-chord-no-insert-20261118`；合入后需跑 code888 `FULL=1 make test` 复验，并删除该 worktree（需用户确认）。
+
+### R-B77 收尾：已合入 core main（2026-11-19）
+
+- 裁决依据（逐项核过）：脏项是**别人在做的 Cookie 会话通道**（`http.middleware.auth.pas`，其 `.ppu` 17:23 已编译进当前绿基线）+ audit 再生成产物 + quic 交接文档；与本次改动**零交集**。
+- 真实阻塞不是「脏」而是 **main 已前进**（`433adbf8a8 → cce968af7f` 两条 LLM/HTTP 提交）：先 `git rebase main`（无冲突面），worktree 内复测 **69/69**。
+- 合入：`git merge --ff-only task/ctrl-chord-no-insert-20261118` → main HEAD **`2071c14d50`**；合并前后对两个脏文件做 sha256 比对，**逐一「成功」（未被触碰）**，未跟踪项原样。
+- 合入后 code888 复验：`make check-core` **PASS**（capabilities 191，missing 0）；`test-tui-nested` **RC=0**；`FULL=1 make test` **RC=0 / 87 个测试块**。
+- **端到端**（用 main 上的新 core 重编探针）：`Ctrl+P` → composer 空、普通 `a` → `a`、`Ctrl+A` → 不落字。
+- 记录点刷新：`make core-record` → `NEXTPAS_CORE.rev` `e995e312…` → **`2071c14d50…`**。
+- worktree 仍保留（`…/.worktrees/ctrl-chord-no-insert-20261118`，分支已并入 main）；按 §6 删除需你明确确认。
