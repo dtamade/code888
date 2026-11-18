@@ -16,7 +16,13 @@ uses
   nextpas.core.vfs,
   nextpas.core.vfs.os;
 
-{ 开发行：同源 wwwroot 目录 VFS，直挂 /ui/*filepath。 }
+{ R-B83：把 PWA 路由**注册进既有 router**（不另建一个）。daemon 的同端口
+  HTTP 面只认一个 router——`NewServerHttpRouter` 负责 `/rpc` `/ws` `/event`
+  `/readyz`，本函数把 `/ui/*` 挂上去，形成「一个端口、一套路由」。
+  AUiRoot='' 时跳过 OS VFS 静态臂（内联三页仍在）。 }
+procedure RegisterServerWeb(const ARouter: IHttpRouter; const AUiRoot: string);
+{ 开发行：同源 wwwroot 目录 VFS，直挂 /ui/*filepath（自建 router 的旧入口，
+  保留给单测与独立装配；生产走 RegisterServerWeb）。 }
 function NewServerWebRouter(const AUiRoot: string): IHttpRouter;
 { 最小三页 + PWA 壳：全量自持字符串，无外域引用。 }
 function WebIndexHtml: string;
@@ -69,18 +75,39 @@ begin
   Result := 'self.addEventListener("fetch",function(e){});';
 end;
 
-function NewServerWebRouter(const AUiRoot: string): IHttpRouter;
+procedure RegisterServerWeb(const ARouter: IHttpRouter; const AUiRoot: string);
 var
-  LRouter: IHttpRouter;
   LVfs: IVfs;
+  LRouter: IHttpRouter;
 begin
-  LRouter := NewRouter;
+  if ARouter = nil then
+    Exit;
+  LRouter := ARouter;
   if AUiRoot <> '' then
   begin
     LVfs := CreateOsVfs(AUiRoot);
     LRouter.Get('/ui/*filepath', ServeVfs(LVfs));
   end;
+  { R-B83：PWA 首页要能从 `/ui`、`/ui/`、`/ui/index.html` 三个入口进——
+    manifest 的 start_url 是 `/ui/`（安装到主屏就点这个），用户手输常是
+    `/ui`，静态服务器习惯还会试 index.html。radix 对「首尾斜杠忽略」的
+    归一化在单段 pattern 上并不等价（实测 `/ui/` 注册后 `/ui` 与 `/ui/`
+    都 404、而 `/ui/chat` 正常），所以三个 pattern 显式各注册一条。 }
+  LRouter.Get('/ui',
+    procedure(const AReq: IHttpRequest; const AW: IHttpResponseWriter)
+    begin
+      AW.GetHeaders.SetHeader('content-type', 'text/html; charset=utf-8');
+      AW.WriteHeader(HTTP_STATUS_OK);
+      AW.Write(WebIndexHtml[1], SizeUInt(Length(WebIndexHtml)));
+    end);
   LRouter.Get('/ui/',
+    procedure(const AReq: IHttpRequest; const AW: IHttpResponseWriter)
+    begin
+      AW.GetHeaders.SetHeader('content-type', 'text/html; charset=utf-8');
+      AW.WriteHeader(HTTP_STATUS_OK);
+      AW.Write(WebIndexHtml[1], SizeUInt(Length(WebIndexHtml)));
+    end);
+  LRouter.Get('/ui/index.html',
     procedure(const AReq: IHttpRequest; const AW: IHttpResponseWriter)
     begin
       AW.GetHeaders.SetHeader('content-type', 'text/html; charset=utf-8');
@@ -121,7 +148,12 @@ begin
       AW.WriteHeader(HTTP_STATUS_OK);
       AW.Write(LBody[1], SizeUInt(Length(LBody)));
     end);
-  Result := LRouter;
+end;
+
+function NewServerWebRouter(const AUiRoot: string): IHttpRouter;
+begin
+  Result := NewRouter;
+  RegisterServerWeb(Result, AUiRoot);
 end;
 
 end.

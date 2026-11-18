@@ -22,7 +22,8 @@ uses
   nextpas.core.net.server.base,
   code888.server.rpc,
   code888.server.agent,
-  code888.server.gate;
+  code888.server.gate,
+  code888.server.web;
 
 type
   { daemon 侧合流缝：IHttpHandler 别名经本单元导出，daemon 不直链 core http.intf。 }
@@ -252,6 +253,11 @@ begin
         LWriter.Close;
       end;
     end);
+  { R-B83：把 PWA（/ui/、/ui/chat、/ui/approve、manifest、sw.js）挂到**同一个**
+    router 上。在此之前 `NewServerWebRouter` 只有单测在调用——生产 daemon 的
+    HTTP 面没有 /ui/*，手机打开 `/ui/chat` 是 404（真机探针实测）。
+    一个端口、一套路由：App/浏览器与 RPC 同源，无第二套反代。 }
+  RegisterServerWeb(LRouter, '');
   Result := LRouter;
 end;
 

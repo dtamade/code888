@@ -227,12 +227,27 @@ for f in $(grep -rln -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/ 
   echo "DRIFT: $f 旧引擎名残留（仅允 docs/plans/codeServer888.md §0/§10）"
   fail=1
 done
-# §0 声明行自身豁免：主源 §0/§9d/§10 内的作废列举不计（白名单本文件）
-# 豁免行 = §0 声明(21) + §9d 同步清单行(173) + §10 对照表四行(197-200；E-T1 三门口径冻结注记 +1 行后重跑对号)
-if grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(21|173|197|198|199|200):" | grep -q .; then
-  grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md | grep -v -E "^(21|173|197|198|199|200):" | head -n 5
-  echo "DRIFT: docs/plans/codeServer888.md 旧名超出 §0/§10 豁免行"
+# §0/§10 内自身豁免：只允许「§0 术语冻结」的作废声明行与「§10 改名对照」表内出现。
+# R-B83 起因：旧实现把豁免写成**硬编码行号**（21|173|197..200），在 §6d 插入内容后
+# 行号整体下移、门误红。改为**按节区间**判定：区间从标题动态求（§0 → 下一个 `## `；
+# §10 → 下一个 `## `），区间外的任何命中仍 red（fail-closed 不放松）。
+SEC0=$(grep -n '^## §0 ' docs/plans/codeServer888.md | head -1 | cut -d: -f1)
+SEC1=$(grep -n '^## §1 ' docs/plans/codeServer888.md | head -1 | cut -d: -f1)
+SEC10=$(grep -n '^## §10 ' docs/plans/codeServer888.md | head -1 | cut -d: -f1)
+SEC11=$(grep -n '^## §11 ' docs/plans/codeServer888.md | head -1 | cut -d: -f1)
+if [ -z "$SEC0" ] || [ -z "$SEC1" ] || [ -z "$SEC10" ] || [ -z "$SEC11" ]; then
+  echo "DRIFT: docs/plans/codeServer888.md 缺少 §0/§1/§10/§11 标题（判据无法求区间）"
   fail=1
+else
+  grep -n -E "daemon hub|codeEngine888|codeAgent888|engine888" docs/plans/codeServer888.md \
+    | awk -F: -v a0="$SEC0" -v a1="$SEC1" -v b0="$SEC10" -v b1="$SEC11" \
+        '!(( $1 >= a0 && $1 < a1 ) || ( $1 >= b0 && $1 < b1 )) { print }' > /tmp/code888-oldname-$$ 2>/dev/null
+  if [ -s /tmp/code888-oldname-$$ ]; then
+    head -n 5 /tmp/code888-oldname-$$
+    echo "DRIFT: docs/plans/codeServer888.md 旧名出现在 §0/§10 之外"
+    fail=1
+  fi
+  rm -f /tmp/code888-oldname-$$
 fi
 
 # 13. shared 单源委托（codeServer888 L6 T-L6b：exec→shared.shell、

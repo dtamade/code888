@@ -17456,3 +17456,16 @@
 - 验证：`test_tui_session` **270/270**；nested RC=0；check-modules PASS（edges 3304）；FULL=1 RC=0（87 块）；GEN 4002→**4003**。
 - 契约同步：tui CONTRACT §131。
 - 登记未决：**取消时保留部分输出**（runtime 侧，需定策略：落盘为 assistant 消息 or 只留 UI 缓冲；四仓对照另做）。
+
+## R-B83 — 长期机制第 74 轮：PWA 必须挂在生产 daemon（+ 手机 App 规划立项，2026-11-19）
+
+- 规划先行（用户要求「有规划有计划才做」）：
+  - `docs/reference-codebases.md`：t3code 登记为**第五家对照**（§1.2，六条主题锚点 + 每条的借鉴/拒绝裁决：借鉴域事件→投影；拒绝多值分散状态机 / relay 缺省托管 / 迁移补历史 / 推送绑云 / 双 UI）。
+  - `docs/plans/codeServer888.md` §6d：手机 App = **原生壳 + 一份 UI**，五条架构不变量（协议单源/UI 单源/真相单源/直连优先/状态机单源）、分层图、A1–A4 分阶 + DoD、性能预算表、优雅约束、风险表。
+- **缺陷取证**：`NewServerWebRouter` 只有单测在调用，`NewServerHttpRouter` 从未挂载 → 真 daemon 上 `/ui*` 全 404（`/readyz` 200 证明服务活着）。PWA 壳存在但生产不可达。
+- 修法：`server.web` 拆出 `RegisterServerWeb(ARouter, AUiRoot)`；`server.http` 末尾注册 → 一个端口一套路由。另修 radix **单段尾斜杠**不等价：`/ui`、`/ui/`、`/ui/index.html` 显式三条（manifest `start_url=/ui/` 正是它）。
+- 门：新增 `scripts/check_web_ui.py` + `make check-web-ui`（并入 `make check`，~6s）；真服务 + 真 HTTP 断言 8 条路由。负向：撤挂载 → RC=1 且 7 条 404、`/readyz` 仍 200；恢复 → RC=0。
+- 连带修正：`check-duplication` 的旧名判据原为**硬编码行号**，插 §6d 后误红 → 改**按节区间**（§0/§10 标题动态求，区间外仍 red）；负向验证精确红。
+- A1 协议探针（真 daemon + JSON-RPC）：`auth → session/create → turn/run → state/get → event/stream` 全通；三条契约级行为记入 §6d：①auth 先于 initialize ②响应与事件帧交错（按 id 归并）③响应字段是 `SessionRef.id` 而请求叫 `sessionId`。
+- 验证：`FULL=1 make check` RC=0（0 FAIL，含新门）；`test-server` 90/90 + 10/10；`FULL=1 make test` RC=0/87 块；`check-modules` PASS（edges 3304→3305）；`check-duplication` PASS。
+- 契约同步：tui CONTRACT §133。
