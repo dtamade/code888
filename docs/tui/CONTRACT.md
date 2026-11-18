@@ -7752,3 +7752,45 @@ grok 动作表带 `when` 谓词逐项求值；dsh 把动作当带状态维度、
 **验证**：`test_tui_session` **265/265**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3304**，零新依赖边）；`FULL=1 make test`
 **RC=0，87 个测试块全过**；GEN 3996 → **3997**。
+---
+
+## 124. R-B73 — 子模态 `[jump]` 路径的门（2026-11-18）
+
+**背景**：R-B71 把 8 条子模态按钮分发接上了，但门只覆盖了 breakpoint 的
+`[select]`/`[close]`。`search` 的 `[jump]`（真实路径：鼠标开子模态 →
+键入查询 → ↓ 选命中 → 点 `[jump]`）一直没有门。本刀补上，并**证明跳转是
+「选中项驱动」而不是「首命中驱动」**。
+
+**先探针实测（证伪「跳转不对」的猜测）**：
+- 键入 `tx3` → `22 命中`；
+- 命中列表按树序，包含 `· thinking` 节点（其文本含工具名）；
+- `↓` 一次 → 选中 `▸ tx3`；点 `[jump]` → 模态关、`View.Mode = smFixed`、
+  首屏出现 `▶ tx3` 块——**跳转正确**。
+- 探针里曾出现「关模态后旧像素残留」：换成**新建空 buffer** 后消失。
+  原因是探针复用了同一个 buffer，而视口渲染对「与缓存相同的行」会跳过
+  重绘；真实应用每帧由 loop 侧清屏 + 请求重绘，不是产品缺陷（记录在此，
+  避免下次误判）。
+
+**门**：`R-B73 sub-modal jump paths`（`tests/tui/test_session.lpr`）：
+①点动作栏 `search` 开子模态；②键入 `tx3` 断言命中数 > 1；③`↓` 选中第 2 个
+命中；④点 `[jump]` → 模态关、`SearchOpen=False`、`View.Mode=smFixed`；
+⑤`AdvanceScrollStream(10)` 后**新建 buffer** 渲染，首屏三行必须出现 `tx3`
+且**不得**仍停在根块（`长轮次`）——这条同时钉住「选中项驱动」与「真的移动」。
+
+**负向验证**：把 `RunSubModalButton` 的 `jump` 分支禁用
+（`if False and (ALabel = 'jump')`）→ 门精确红：
+`search [jump] closes the modal: expected "", actual "u1"`；恢复后 266/266。
+
+**为什么这轮没有生产代码改动**：先写门、门直接绿——说明 R-B71 的
+`SearchJump` 接线本身正确，缺的是**证据**。按「不留未验证路径」的同一原则，
+把这条真实路径钉进回归集，并用负向控制证明门不是恒真。探针与门的
+`新 buffer` 细节也说明：**屏幕取证必须从干净缓冲开始**，否则会把渲染层的
+「同行跳过」误判成产品残留。
+
+**仍缺的门（登记 ROADMAP）**：`diff` 的 `[select]`/`[jump]`（需要双根 +
+候选装配，R-B72 后 `diff` 已可见，可作下一刀）；`xdiff` 的跨会话路径需要
+外部会话数据，暂不入门。
+
+**验证**：`test_tui_session` **266/266**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0，
+87 个测试块全过**；GEN 3997 → **3998**。

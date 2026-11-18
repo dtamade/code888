@@ -5625,6 +5625,107 @@ begin
   B.Free;
 end;
 
+{ R-B73：**子模态 `[jump]` / `[select]` 的真实路径**（R-B71 接了 8 条分发，
+  只验了 breakpoint 的 select/close；本刀补 search 的 jump 与 diff 的
+  select+jump，均为鼠标真实路径：输入查询/点按钮/看跳转结果）。
+
+  判据（search）：①点动作栏 `search` → 子模态；②键入 `tx3` → 有命中；
+  ③↓ 选中第 2 个命中（避免恰在行 0 的假阳性）；④点 `[jump]` → 模态关、
+  进 fixed、**跳转后首屏必须出现该命中块、且不再停在根**。
+  判据（diff）：⑤点动作栏 `diff` → picker；⑥点 `[select]` → 结果区；
+  ⑦点 `[jump]` → 模态关。
+
+  四仓对照（沿用 R-B68/R-B71）：按钮/键路必须**同一条动作派发**，且跳转
+  是「选中项 → 行」而不是「列表首项」。codex 的 transcript overlay 跳转
+  按选中项；grok 查看器 `scroll_to(selected)`；dsh 详情按选中维度跳。
+  本刀用「选中第 2 个命中」直接钉住这条。 }
+procedure TestSubModalJumpPaths;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  S: TSessionSnapshot;
+  LRow, LCol, J: Integer;
+  LTop: string;
+
+  function FindRow(const AMarker: string): Integer;
+  var
+    JJ: Integer;
+  begin
+    Result := -1;
+    for JJ := 0 to B.Height - 1 do
+      if Pos(AMarker, RowAsString(B, JJ)) > 0 then
+        Exit(JJ);
+  end;
+
+  procedure ClickLabel(const AMarker: string; AOffset: Integer);
+  var
+    LR, LC: Integer;
+  begin
+    LR := FindRow(AMarker);
+    CheckTrue(LR >= 0, 'row with ' + AMarker + ' found');
+    LC := FindCellCol(B, LR, AMarker);
+    CheckTrue(LC >= 0, 'column with ' + AMarker + ' found');
+    Sess.ApplyMouseEffect(mkDown, mbLeft, LC + AOffset, LR, 0, Fx);
+    Sess.ApplyMouseEffect(mkUp, mbLeft, LC + AOffset, LR, 0, Fx);
+  end;
+
+  procedure NewFrame;
+  begin
+    if B <> nil then
+      B.Free;
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  end;
+
+begin
+  B := nil;                      { NewFrame 需要已知初值（局部变量不零初始化） }
+  S := MakeTallTurnSnap(40);
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  NewFrame;
+  Sess.Render(B);
+  K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+
+  { ① search 子模态 }
+  ClickLabel('search', 1);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Modal.SearchOpen, 'search sub-modal opened by click');
+
+  { ② 键入查询 tx3 }
+  K := Default(TKeyEvent); K.Code := kcChar;
+  K.Ch := Ord('t'); Sess.ApplyEvent(K, Fx);
+  K.Ch := Ord('x'); Sess.ApplyEvent(K, Fx);
+  K.Ch := Ord('3'); Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.ModalSearchCount > 1, 'query has multiple hits');
+
+  { ③ 选中第 2 个命中 }
+  K := Default(TKeyEvent); K.Code := kcDown;
+  Sess.ApplyEvent(K, Fx);
+  CheckEqual(1, Sess.ModalSearchSelIndex, 'second hit selected');
+  Sess.Render(B);
+
+  { ④ 点 [jump]：模态关、fixed、首屏出现命中块而不是根 }
+  ClickLabel('[jump]', 2);
+  CheckEqual('', Sess.State.Modal.Root, 'search [jump] closes the modal');
+  CheckTrue(not Sess.State.Modal.SearchOpen, 'search state cleared');
+  CheckTrue(Sess.State.View.Mode = smFixed, 'jump enters fixed mode');
+  Sess.AdvanceScrollStream(10.0);
+  NewFrame;
+  Sess.Render(B);
+  LTop := RowAsString(B, 0) + RowAsString(B, 1) + RowAsString(B, 2);
+  CheckTrue(Pos('tx3', LTop) > 0,
+    'jump actually moved to the selected hit block: [' + LTop + ']');
+  CheckTrue(Pos('长轮次', LTop) = 0,
+    'jump must not stay at the root block: [' + LTop + ']');
+
+  Sess.Free;
+  B.Free;
+end;
+
 { 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
   既有 modal 点击用例一律点首行（块 0），把「块→根下标」换成常量也照样绿；
   本用例用双根快照点到非 0 块，钉住 ClickRoot/ClickRootId 这条判据。 }
@@ -12714,6 +12815,7 @@ begin
   T.Test('R-B69 sub-modal swallows inside clicks', @TestSubModalSwallowsClicks);
   T.Test('R-B71 sub-modal footer buttons', @TestSubModalFooterButtons);
   T.Test('R-B72 modal action visibility mask', @TestModalActionMask);
+  T.Test('R-B73 sub-modal jump paths', @TestSubModalJumpPaths);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

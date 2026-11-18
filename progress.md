@@ -17328,3 +17328,16 @@
 - 验证：`test_tui_session` **265/265**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3996→**3997**。
 - 契约同步：tui CONTRACT 新增 §123。
 - 下一步：回长期循环 ①。
+
+## R-B73 — 长期机制第 65 轮：子模态 [jump] 路径的门（2026-11-18）
+
+- 背景：R-B71 接了 8 条子模态按钮分发，门只覆盖 breakpoint 的 select/close；search 的 jump 真实路径无门。
+- 探针实测（证伪猜测）：键入 `tx3` → 22 命中（含 `· thinking` 节点）；↓ 选中 `▸ tx3`；点 `[jump]` → 模态关、`smFixed`、首屏 `▶ tx3`——**跳转正确，且按选中项**。
+- 探针里「关模态后旧像素残留」是**探针伪影**：复用同一 buffer + 视口渲染对同行跳过；新建空 buffer 后消失。真实应用每帧清屏+请求重绘，非产品缺陷。记录以免误判。
+- 门：`R-B73 sub-modal jump paths`——①点 search；②键入 `tx3`（命中>1）；③↓ 选第 2 个；④点 `[jump]` → 关模态/清态/smFixed；⑤推进滚动后用**新 buffer** 渲染，首屏三行出现 `tx3` 且不出现 `长轮次`（选中项驱动 + 真移动）。
+- 负向验证：禁用 `RunSubModalButton` 的 jump 分支 → 红在 `search [jump] closes the modal`（actual `u1`）；恢复后 266/266。
+- 本轮**无生产代码改动**：先写门、门直接绿——R-B71 接线正确，缺的是证据。按「不留未验证路径」把真实路径钉进回归集，负向控制证明门非恒真。
+- 仍缺的门：diff 的 `[select]`/`[jump]`（双根 + 候选装配，R-B72 后可见）、xdiff 跨会话路径（需外部会话数据）。
+- 验证：`test_tui_session` **266/266**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3997→**3998**。
+- 契约同步：tui CONTRACT 新增 §124。
+- 下一步：diff 的 select/jump 门。
