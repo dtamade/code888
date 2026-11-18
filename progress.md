@@ -17310,3 +17310,21 @@
 - 验证：`test_tui_session` **264/264**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3995→**3996**。
 - 契约同步：tui CONTRACT 新增 §122。
 - 下一步：R-B72（动作栏可见动作掩码）。
+
+## R-B72 — 长期机制第 64 轮：动作栏可见动作掩码（2026-11-18）
+
+- 缺陷：`SessionExportActCount` 用数量前缀表达两个独立开关（locate ✗ 需有失败工具、diff 需根数≥2）。双根且无失败时 count=9 → 可见集 `copy…xdiff, locate ✗`：**diff 被隐藏、locate ✗ 是死按钮**。最常见的多轮场景里 diff 不可用。
+- 四仓对照：codex 逐槽位 is_visible()、opencode 条件渲染、grok 动作表 `when` 谓词、dsh 带状态维度按条件查询 → 共同点「逐项判定」。
+- 改动：
+  - `version`：新增 `CODE888_TUI_MODAL_ACT_JUMPFAIL=8` / `..._DIFF=9`；`app` 的 kModalAct* 改别名（export 不引 tui.app，避免环）。
+  - `session.export`：`TSessionModalActArray` + `SessionExportVisibleActs`（逐项掩码）；**删除** `SessionExportActCount`；`ActionText`/`ActionHit` 改收 `AActs`，`ASel` = 可见序。
+  - `nodemodal`：`Acts` 单源 + `ActAt`（可见序→规范 id，越界 -1）；`ActCount=Length`；`BoxClick` 派发前换 id。
+  - `keyroute`：`mkoActRun` 经 `ActAt`。
+  - `view.modal`：基础模态渲染用掩码。
+- **顺带修掉 R-B68 的段宽 bug**：`ActionHit` 段宽恒 `width+3`，实际选中 `[name] `=+3、未选中 ` name `=+2；每个未选中段多算 1 列，命中整体左移（点 diff 落到 xdiff）。R-B68 点 search 恰好漂移后仍在 search 段内，未暴露。现按 `LK = ASel` 分开。
+- 既有测试更新：`TestModalJumpFail` / `TestModalActCountDomain` 原先把旧行为写死（注释「D2 定案：locate@8 可见 no-op」——把 workaround 固化成期望），已按掩码语义更新。
+- 门：`R-B72 modal action visibility mask`——四种组合逐一断言可见集；2根/无失败点 diff 断言 `DiffOpen` 且 `Sel=8`。
+- 负向验证：①退回数量前缀 → 红在 `2 roots no fail: diff visibility`（连带两条既有断言）；②段宽恒 +3 → 红在 `diff is visible index 8`（8 vs 7）。
+- 验证：`test_tui_session` **265/265**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3996→**3997**。
+- 契约同步：tui CONTRACT 新增 §123。
+- 下一步：回长期循环 ①。

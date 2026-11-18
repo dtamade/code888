@@ -880,6 +880,8 @@ end;
 function TKeyRouteCtl.KeyNodeModal(const AHome, AWorkspaceKey: string;
   const AEv: TKeyEvent;
   out AEffects: array of TTuiEffect; out AHandled: Boolean): Integer;
+var
+  LAct: Integer;
 begin
   AHandled := True;
   Result := 0;
@@ -1099,7 +1101,10 @@ begin
       end;
     mkoActRun:
       begin
-        FDispatch(TuiMsgModalAction(FState^.Modal.Sel), AEffects);
+        { R-B72：Sel = 可见序，派发前换成规范动作 id（掩码后两者不再恒等）。 }
+        LAct := FNodeModal.ActAt(FState^.Modal.Sel);
+        if LAct >= 0 then
+          FDispatch(TuiMsgModalAction(LAct), AEffects);
         Exit(0);
       end;
     mkoActClose:

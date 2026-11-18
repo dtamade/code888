@@ -51,11 +51,17 @@ type
   { 模态节点下标缓存（搜索命中/对比候选；与会话 FModalSearchHits/
     FModalDiffCands 同构，值语义整体赋回）。 }
   TSessionModalIndexArray = array of Integer;
+  { R-B72：可见动作序（元素 = 规范动作 id `kModalAct*`，按显示顺序）。
+    用它替代「数量前缀」——两个开关独立，前缀表达不了。 }
+  TSessionModalActArray = array of Integer;
 
-{ S39/S44 模态动作数纯函数（无失败工具 → 尾部连续隐藏「locate ✗」；
-  根数 <2 → 再隐「diff」；ATotal = 全显动作数；const 树零拷贝）。 }
-function SessionExportActCount(const ATree: TResponseTree;
-  const ARootId: string; ARoot, ATotal: Integer): Integer;
+{ R-B72 可见动作掩码（逐项判定，按规范序过滤）：
+  `locate ✗`（kModalActJumpFail）仅当子树有失败工具；
+  `diff`（kModalActDiff）仅当根数 >=2；其余恒可见。
+  ATotal = 规范动作总数；返回可见 id 数组（长度即可见数）。
+  const 树零拷贝；无效根 -> 仅恒可见项。 }
+function SessionExportVisibleActs(const ATree: TResponseTree;
+  ARoot, ATotal: Integer): TSessionModalActArray;
 { S43 搜索命中纯构造（无效根 → 空；const 树/串零拷贝；调用方整体赋回）。 }
 function SessionExportSearchHits(const ATree: TResponseTree; ARoot: Integer;
   const AQuery: string): TSessionModalIndexArray;
@@ -164,14 +170,15 @@ function SessionExportModalNoDiff(ADropped, AAdded: Integer): Boolean;
 function SessionExportModalSelectOn(AHitN: Integer): Boolean;
 { 对话动作栏文本纯构造（选中 '[名] ' 否则 ' 名 '；const 名表零拷贝；
   截断留调用方 ClipToWidth 单点）。 }
-function SessionExportModalActionText(ASel, ACount: Integer;
-  const ANames: array of string): string;
+function SessionExportModalActionText(ASel: Integer;
+  const AActs: array of Integer; const ANames: array of string): string;
 { R-B68：动作栏点中判定（纯函数）。AXRel = 点击列 - 内容左缘（LG.X+1）。
   必须与 SessionExportModalActionText + ModalRenderFooter 的居中/截断逐字节
   同源：段宽 = 显示宽(name)+3（`[name] ` 与 `  name ` 同宽），整串居中于
   AContentW，超宽按 TruncateToWidth 截断（截断区 → -1，宁可不响应）。 }
-function SessionExportModalActionHit(ASel, ACount: Integer;
-  const ANames: array of string; AContentW, AXRel: Integer): Integer;
+function SessionExportModalActionHit(ASel: Integer;
+  const AActs: array of Integer; const ANames: array of string;
+  AContentW, AXRel: Integer): Integer;
 { 模态行文批量构造（RenderModal 四段共用；const 树/模型/缓存零拷贝只读；
   返回未截断原文数组（长度 = 命中/候选/节点数），截断与选中样式由绘制侧
   SessionViewModalRows 单点执行；与各段旧内联映射逐字节一致）。 }
@@ -360,14 +367,27 @@ begin
   Result := B.ToString;
 end;
 
-function SessionExportActCount(const ATree: TResponseTree;
-  const ARootId: string; ARoot, ATotal: Integer): Integer;
+function SessionExportVisibleActs(const ATree: TResponseTree;
+  ARoot, ATotal: Integer): TSessionModalActArray;
+var
+  LK, LN: Integer;
+  LHasFail: Boolean;
 begin
-  Result := ATotal;
-  if (ARootId = '') or (FirstFailedTool(ATree, ARoot) < 0) then
-    Dec(Result);
-  if ATree.RootCount < 2 then
-    Dec(Result);
+  Result := nil;
+  LHasFail := (ARoot >= 0) and (FirstFailedTool(ATree, ARoot) >= 0);
+  System.SetLength(Result, ATotal);
+  LN := 0;
+  for LK := 0 to ATotal - 1 do
+  begin
+    { 两个**独立**开关：逐项判定，不是「前 N 个」。 }
+    if (LK = CODE888_TUI_MODAL_ACT_JUMPFAIL) and (not LHasFail) then
+      Continue;
+    if (LK = CODE888_TUI_MODAL_ACT_DIFF) and (ATree.RootCount < 2) then
+      Continue;
+    Result[LN] := LK;
+    Inc(LN);
+  end;
+  System.SetLength(Result, LN);
 end;
 
 function SessionExportSearchHits(const ATree: TResponseTree; ARoot: Integer;
@@ -633,48 +653,55 @@ begin
   Result := AHitN > 0;
 end;
 
-function SessionExportModalActionText(ASel, ACount: Integer;
-  const ANames: array of string): string;
+function SessionExportModalActionText(ASel: Integer;
+  const AActs: array of Integer; const ANames: array of string): string;
 var
   B: IStringBuilder;
   LK: Integer;
 begin
   B := MakeStringBuilder(8192);
-  for LK := 0 to ACount - 1 do
+  for LK := 0 to System.Length(AActs) - 1 do
     if ASel = LK then
     begin
       B.AppendChar('[');
-      B.AppendStr(ANames[LK]);
+      B.AppendStr(ANames[AActs[LK]]);
       B.AppendStr('] ');
     end
     else
     begin
       B.AppendChar(' ');
-      B.AppendStr(ANames[LK]);
+      B.AppendStr(ANames[AActs[LK]]);
       B.AppendStr(' ');
     end;
   Result := B.ToString;
 end;
 
-function SessionExportModalActionHit(ASel, ACount: Integer;
-  const ANames: array of string; AContentW, AXRel: Integer): Integer;
+function SessionExportModalActionHit(ASel: Integer;
+  const AActs: array of Integer; const ANames: array of string;
+  AContentW, AXRel: Integer): Integer;
 var
   LText: string;
   LStart, LW, LSeg, LK: Integer;
 begin
   Result := -1;
-  if (ACount <= 0) or (AContentW <= 0) then
+  if (System.Length(AActs) <= 0) or (AContentW <= 0) then
     Exit;
-  LText := SessionExportModalActionText(ASel, ACount, ANames);
+  LText := SessionExportModalActionText(ASel, AActs, ANames);
   LW := Integer(StringDisplayWidth(LText));
   if LW > AContentW then
     LW := AContentW;                    { 绘制侧 TruncateToWidth 同口径 }
   LStart := (AContentW - LW) div 2;
   if (AXRel < LStart) or (AXRel >= LStart + LW) then
     Exit;
-  for LK := 0 to ACount - 1 do
+  for LK := 0 to System.Length(AActs) - 1 do
   begin
-    LSeg := Integer(StringDisplayWidth(ANames[LK])) + 3;
+    { 段宽随选中态变：选中 `[name] ` = 宽+3，未选中 ` name ` = 宽+2。
+      两处必须与 SessionExportModalActionText 逐字节一致——写成恒 +3 会让
+      未选中段每段多算 1 列，命中整体左移（本轮实测点 diff 落到 xdiff）。 }
+    if LK = ASel then
+      LSeg := Integer(StringDisplayWidth(ANames[AActs[LK]])) + 3
+    else
+      LSeg := Integer(StringDisplayWidth(ANames[AActs[LK]])) + 2;
     if AXRel < LStart + LSeg then
       Exit(LK);
     Inc(LStart, LSeg);

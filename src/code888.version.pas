@@ -298,6 +298,11 @@ const
   CODE888_TUI_MERMAID_BIT_L = 4;
   CODE888_TUI_MERMAID_BIT_R = 8;
   CODE888_TUI_MODAL_ACT_COUNT = 10; { P3-bptui：copy/export/search/fold/breakpoint/close/fork/xdiff/locate/diff }
+  { R-B72：两个**独立**可见性开关的规范 id（顺序见 SessionModalActionNames）。
+    export 的可见动作掩码要用它们，而 export 不引 tui.app（避免环）——
+    app 侧 kModalAct* 直接别名到这两个值。 }
+  CODE888_TUI_MODAL_ACT_JUMPFAIL = 8;
+  CODE888_TUI_MODAL_ACT_DIFF = 9;
   CODE888_TUI_MERMAID_FRAME_TL = '┌';
   CODE888_TUI_MERMAID_FRAME_TR = '┐';
   CODE888_TUI_MERMAID_FRAME_BL = '└';

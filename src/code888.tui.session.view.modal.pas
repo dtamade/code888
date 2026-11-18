@@ -119,6 +119,7 @@ var
   LS: TSubtreeStats;
   LHitN, LContentN, LMaxVis, LAvail, LI, LRow, LShow, LTop: Integer;
   LRowsN: Integer;
+  LActs: TSessionModalActArray;
   LG: TModalGeom;
   LNoDiff: Boolean;
 begin
@@ -278,8 +279,9 @@ begin
   LSub := System.Length(LNodes);
   LS := SubtreeStats(ATree, LRoot);
   LFooter := SessionExportSubtreeFooterText(LS);
-  LAction := SessionExportModalActionText(AModal.Sel,
-    SessionExportActCount(ATree, AModal.Root, LRoot, kModalActCount),
+  { R-B72：可见集走逐项掩码；Sel 是可见序。 }
+  LActs := SessionExportVisibleActs(ATree, LRoot, kModalActCount);
+  LAction := SessionExportModalActionText(AModal.Sel, LActs,
     SessionModalActionNames);
   LAvail := Integer(ALayout.Scrollback.Height) - 6;
   if LAvail < 1 then

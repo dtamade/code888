@@ -441,8 +441,8 @@ const
   kModalActClose = 5;
   kModalActFork = 6;     { FH-D2-①：会话分叉 picker（恒可见；空候选诚实空态） }
   kModalActXDiff = 7;    { FH-D2-①：跨会话 diff picker（恒可见；空候选诚实空态） }
-  kModalActJumpFail = 8; { S39：定位子树首个失败工具（无失败/单根按尾部连续隐藏，可见时 no-op） }
-  kModalActDiff = 9;     { S44：子树对比（RootCount≥2 且当前根含失败才可达（count=10）） }
+  kModalActJumpFail = CODE888_TUI_MODAL_ACT_JUMPFAIL; { S39：定位子树首个失败工具（无失败时按掩码隐藏，可见时 no-op） }
+  kModalActDiff = CODE888_TUI_MODAL_ACT_DIFF; { S44：子树对比（RootCount<2 时按掩码隐藏） }
   kModalActCount = CODE888_TUI_MODAL_ACT_COUNT;
 
   { 滚动输入流（刀 20，锚 grok-build `input/mouse.rs`）：分帧 cadence 16ms

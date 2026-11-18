@@ -184,6 +184,9 @@ type
     function ModalNodes: Integer;
     function RootNode: Integer;
     function ActCount: Integer;
+    { R-B72：可见序（0 基）→ 规范动作 id（kModalAct*）；越界 -1。
+      渲染/键路/鼠标三处都必须经它，Sel 只当**可见序**用。 }
+    function ActAt(AIdx: Integer): Integer;
 
     { S39 失败工具定位 / Alt+↑/↓ 根级导航 }
     procedure JumpToFail(out AEffects: array of TTuiEffect);
@@ -316,6 +319,8 @@ type
     procedure ClearCrossCache;
     { R-B66/R-B67：滚动核心（键盘页步进与滚轮共用的唯一钳制点）。 }
     procedure ScrollBy(ADelta: Integer);
+    { R-B72：可见动作 id 序（单源见 session.export 的逐项掩码）。 }
+    function Acts: TSessionModalActArray;
     { R-B69：当前是否处在某个子模态（search/diff/fork/X/bp）。 }
     function SubModalOpen: Boolean;
     { R-B69：关闭当前子模态（`[x]` 语义 = 关闭；Esc 的「后退一级」仍走键路）。
@@ -617,6 +622,7 @@ function TNodeModalCtl.BoxClick(AKind: TMouseEventKind;
 var
   LIdx: Integer;
   LLabel: string;
+  LActs: TSessionModalActArray;
 begin
   Result := False;
   { 释放沿：按下落在框内 → 本释放也归模态（即使按下已关掉模态）。 }
@@ -663,17 +669,18 @@ begin
   { 动作栏（ActY = Y + 3 + ViewH + 1，与 ModalRenderFooter 同源）。 }
   if AY = FModalBox.Y + 3 + FModalBox.ViewH + 1 then
   begin
-    LIdx := SessionExportModalActionHit(FState^.Modal.Sel, ActCount,
+    LActs := Acts;
+    LIdx := SessionExportModalActionHit(FState^.Modal.Sel, LActs,
       SessionModalActionNames, FModalBox.BoxW - 2,
       AX - (FModalBox.X + 1));
-    if LIdx >= 0 then
+    if (LIdx >= 0) and (LIdx < System.Length(LActs)) then
     begin
       FState^.Modal.Sel := LIdx;
       { 与键盘 Enter **完全同一条**派发：FDispatch = 会话 ApplyMsg，会走到
         会话层 MsgModalCb（含 AfterModalAction 的 diff/fork/断点候选装配）。
         此前的直调 nodemodal.MsgModalCb 绕过了那层，鼠标点 diff/fork 不建
         候选——R-B71 写门时抓到。 }
-      FDispatch(TuiMsgModalAction(LIdx), AEffects);
+      FDispatch(TuiMsgModalAction(LActs[LIdx]), AEffects);
     end;
   end;
 end;
@@ -698,13 +705,28 @@ begin
   Result := SessionExportRootNode(FTree^, FState^.Modal.Root);
 end;
 
-{ S39/S44 模态动作数：无失败工具 → 尾部连续隐藏「locate ✗」；根数 <2 →
-  再隐「diff」（动作栏无空洞；P3-bptui：breakpoint 恒显，kModalActCount=10 全显）。
-  计数单源见 session.export（SessionExportActCount 纯函数）。 }
+{ R-B72：动作栏可见集改为**逐项掩码**（单源见 session.export 的
+  SessionExportVisibleActs）：无失败隐「locate ✗」、根数<2 隐「diff」，
+  两个开关独立。ActCount 只报可见数；Sel 是**可见序**，派发前必须经
+  ActAt 换成规范 id。 }
+function TNodeModalCtl.Acts: TSessionModalActArray;
+begin
+  Result := SessionExportVisibleActs(FTree^, RootNode, kModalActCount);
+end;
+
 function TNodeModalCtl.ActCount: Integer;
 begin
-  Result := SessionExportActCount(FTree^, FState^.Modal.Root,
-    RootNode, kModalActCount);
+  Result := System.Length(Acts);
+end;
+
+function TNodeModalCtl.ActAt(AIdx: Integer): Integer;
+var
+  LActs: TSessionModalActArray;
+begin
+  Result := -1;
+  LActs := Acts;
+  if (AIdx >= 0) and (AIdx < System.Length(LActs)) then
+    Result := LActs[AIdx];
 end;
 
 { S39 定位子树首个失败工具：关模态 + 滚动到失败工具块首行 }

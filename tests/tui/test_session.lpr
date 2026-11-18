@@ -5030,7 +5030,7 @@ end;
 { R-B66/R-B67 共享 fixture：单根 + N 个工具对（每条 assistant 一个**不同**
   工具名，树才不会按名归并）→ 1 + N*2 个节点。 }
 procedure AppendTallTurn(var S: TSessionSnapshot; const ARootId: string;
-  N: Integer);
+  N: Integer; AFailIdx: Integer = -1);
 var
   L0, I: Integer;
   C: TToolCall;
@@ -5052,7 +5052,7 @@ begin
     S.Messages[L0 + 1 + I * 2].Parts[0] := MakeToolUsePart(C);
     S.Messages[L0 + 2 + I * 2].Id := ARootId + 't' + IntToStr(I);
     S.Messages[L0 + 2 + I * 2].Role := mrTool;
-    R := Default(TToolResult); R.Id := C.Id; R.Ok := True;
+    R := Default(TToolResult); R.Id := C.Id; R.Ok := I <> AFailIdx;
     R.BodyKind := trbText; R.Text := 'r' + IntToStr(I);
     System.SetLength(S.Messages[L0 + 2 + I * 2].Parts, 1);
     S.Messages[L0 + 2 + I * 2].Parts[0] := MakeToolResultPart(R);
@@ -5063,6 +5063,23 @@ function MakeTallTurnSnap(N: Integer): TSessionSnapshot;
 begin
   Result := Default(TSessionSnapshot);
   AppendTallTurn(Result, 'u1', N);
+  Result.State := 'Done';
+end;
+
+{ R-B72：单根 + 指定工具失败（`locate ✗` 的可见条件）。 }
+function MakeTallTurnFailSnap(N, AFailIdx: Integer): TSessionSnapshot;
+begin
+  Result := Default(TSessionSnapshot);
+  AppendTallTurn(Result, 'u1', N, AFailIdx);
+  Result.State := 'Done';
+end;
+
+{ R-B72：双根（`diff` 的可见条件）；尾根可带失败工具。 }
+function MakeTwoTallTurnsSnap(N, AFailIdx2: Integer): TSessionSnapshot;
+begin
+  Result := Default(TSessionSnapshot);
+  AppendTallTurn(Result, 'u1', N);
+  AppendTallTurn(Result, 'u2', N, AFailIdx2);
   Result.State := 'Done';
 end;
 
@@ -5515,6 +5532,99 @@ begin
   B.Free;
 end;
 
+{ R-B72：**动作栏可见动作必须按「两个独立开关」过滤**（掩码，不是数量）。
+  `SessionExportActCount` 用「数量前缀」表达两个开关：
+  `locate ✗`（子树有失败工具）与 `diff`（根数 ≥2）。四种组合里
+  「双根且无失败」得到 count=9 → 可见集是 `copy…locate ✗`：
+  **`diff` 被隐藏、`locate ✗` 是死按钮**（点了 no-op）。
+
+  四仓对照：codex 的槽位动作按 `Action` 枚举逐个 `is_visible()` 过滤；
+  opencode 条件渲染；grok 动作表带 `when` 谓词逐项求值；
+  dsh 动作是带状态维度、按条件查询。共同点：**逐项可见性判定**，
+  不是「前 N 个」。本刀把「数量」换成「可见 id 数组」。
+
+  判据：四种组合各断言一次可见集，并在双根无失败档点 `diff` 必须开 picker。 }
+procedure TestModalActionMask;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+
+  procedure CheckBar(ASnap: TSessionSnapshot;
+    AExpectDiff, AExpectLocate: Boolean; const ATag: string);
+  var
+    J, LR: Integer;
+    LBar: string;
+  begin
+    K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+    Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+    Sess.SetSnapshot(ASnap);
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+    Sess.Render(B);
+    Sess.ApplyEvent(K, Fx);
+    Sess.Render(B);
+    LR := -1;
+    for J := 0 to B.Height - 1 do
+      if Pos('[copy]', RowAsString(B, J)) > 0 then
+      begin
+        LR := J;
+        Break;
+      end;
+    CheckTrue(LR >= 0, ATag + ': action bar found');
+    LBar := RowAsString(B, LR);
+    CheckEqual(AExpectDiff, Pos(' diff ', LBar) > 0,
+      ATag + ': diff visibility');
+    CheckEqual(AExpectLocate, Pos('locate ✗', LBar) > 0,
+      ATag + ': locate visibility');
+    Sess.Free;
+    B.Free;
+  end;
+
+  procedure ClickDiff;
+  var
+    J, LR, LC: Integer;
+  begin
+    LR := -1;
+    for J := 0 to B.Height - 1 do
+      if Pos('[copy]', RowAsString(B, J)) > 0 then
+      begin
+        LR := J;
+        Break;
+      end;
+    CheckTrue(LR >= 0, 'action bar found for diff click');
+    LC := FindCellCol(B, LR, ' diff ');
+    CheckTrue(LC >= 0, 'diff segment found');
+    Sess.ApplyMouseEffect(mkDown, mbLeft, LC + 2, LR, 0, Fx);
+    Sess.ApplyMouseEffect(mkUp, mbLeft, LC + 2, LR, 0, Fx);
+  end;
+
+begin
+  { 1 根 / 无失败 }
+  CheckBar(MakeTallTurnSnap(40), False, False, '1 root no fail');
+  { 1 根 / 有失败 }
+  CheckBar(MakeTallTurnFailSnap(40, 3), False, True, '1 root fail');
+  { 2 根 / 无失败——今天的 bug 档 }
+  CheckBar(MakeTwoTallTurnsSnap(20, -1), True, False, '2 roots no fail');
+  { 2 根 / 有失败 }
+  CheckBar(MakeTwoTallTurnsSnap(20, 3), True, True, '2 roots fail');
+
+  { 双根无失败档点 diff 必须开 picker（可见序 → 规范 id 的映射） }
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(MakeTwoTallTurnsSnap(20, -1));
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  ClickDiff;
+  CheckEqual(8, Sess.State.Modal.Sel, 'diff is visible index 8 (mask)');
+  CheckTrue(Sess.State.Modal.DiffOpen,
+    'clicking diff opens the picker (Sel=' + IntToStr(Sess.State.Modal.Sel) + ')');
+  Sess.Free;
+  B.Free;
+end;
+
 { 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
   既有 modal 点击用例一律点首行（块 0），把「块→根下标」换成常量也照样绿；
   本用例用双根快照点到非 0 块，钉住 ClickRoot/ClickRootId 这条判据。 }
@@ -5774,16 +5884,17 @@ begin
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
   CheckTrue(Pos('locate', AllAsString(B)) > 0, 'modal shows locate');
-  { 无失败根 u2：动作数 9，尾部连续隐藏只藏 diff（locate@8 可见 no-op，D2 定案；breakpoint@4/fork6/xdiff7 恒显） }
+  { 无失败根 u2：R-B72 掩码——隐 locate ✗、**保留 diff**（根数 2）。
+    旧行为（数量前缀）是「隐 diff、留 locate ✗ 死按钮」，本条即其回归。 }
   CheckTrue(Sess.ModalOpenRoot('u2'), 'modal u2 opens');
   CheckEqual(9, Sess.ModalActCount, 'ok dual root has 9 actions');
   B.Free;
   B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
   Sess.Render(B);
-  CheckTrue(Pos('locate', AllAsString(B)) > 0,
-    'tail-hide: ok root shows locate idx8 no-op');
-  CheckTrue(Pos('[diff]', AllAsString(B)) = 0, 'ok root hides diff');
-  CheckTrue(Pos(' diff ', AllAsString(B)) = 0, 'ok root hides diff unselected form');
+  CheckTrue(Pos('locate', AllAsString(B)) = 0,
+    'mask: ok root hides locate');
+  CheckTrue(Pos(' diff ', AllAsString(B)) > 0,
+    'mask: ok root keeps diff (2 roots)');
   { 回 u1：↓×8 选中索引 8（locate ✗；P3-bptui breakpoint@4 后移一位；fork6/xdiff7 前置）→ Enter 关模态 + 跳失败块 }
   Sess.ModalOpenRoot('u1');
   Sess.ApplyEvent(KeyCodeEvent(kcDown, []).Key, Fx);
@@ -6243,10 +6354,10 @@ begin
   CheckTrue(Sess.ModalOpenRoot('u2'), 'domain u2 opens');
   CheckEqual(9, Sess.ModalActCount, 'ok dual root 9');
   Sess.Render(B);
-  CheckTrue(Pos('locate', AllAsString(B)) > 0,
-    'tail-hide: locate visible idx8 no-op');
-  CheckTrue(Pos('[diff]', AllAsString(B)) = 0, 'ok dual hides diff');
-  CheckTrue(Pos(' diff ', AllAsString(B)) = 0, 'ok dual hides diff unselected form');
+  CheckTrue(Pos('locate', AllAsString(B)) = 0,
+    'mask: locate hidden without failed tool');
+  CheckTrue(Pos(' diff ', AllAsString(B)) > 0,
+    'mask: diff kept (2 roots)');
   Sess.Free;
   B.Free;
   { 单根无失败 → 8（两开关全隐；breakpoint@4/fork6/xdiff7 恒显） }
@@ -12602,6 +12713,7 @@ begin
   T.Test('R-B68 modal swallows inside clicks', @TestModalSwallowsAndRoutesClicks);
   T.Test('R-B69 sub-modal swallows inside clicks', @TestSubModalSwallowsClicks);
   T.Test('R-B71 sub-modal footer buttons', @TestSubModalFooterButtons);
+  T.Test('R-B72 modal action visibility mask', @TestModalActionMask);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

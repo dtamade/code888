@@ -7687,3 +7687,68 @@ efBreakpointSet` 且 picker 关；③重开后点 `[close]` → 只关子模态�
 **验证**：`test_tui_session` **264/264**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3304**，零新依赖边）；`FULL=1 make test`
 **RC=0，87 个测试块全过**；GEN 3995 → **3996**。
+---
+
+## 123. R-B72 — 动作栏可见动作掩码（2026-11-18）
+
+**缺陷**：`SessionExportActCount` 用**数量前缀**表达两个**独立**开关：
+
+- `locate ✗`（`kModalActJumpFail`）只在子树有失败工具时可点；
+- `diff`（`kModalActDiff`）只在根数 ≥2 时可点。
+
+`ActCount` 是全量数逐次减一，渲染/派发都取「前 N 个」。四种组合里
+**双根且无失败** 得到 `count=9` → 可见集是 `copy…xdiff, locate ✗`：
+
+- **`diff` 被隐藏**（而它正是需要双根的动作）；
+- **`locate ✗` 是死按钮**（无失败工具，点了 no-op）。
+
+这是最常见的多轮场景，等于多轮对话里 `diff` 不可用。
+
+**四仓对照**：codex 的动作槽位逐个 `is_visible()` 过滤；opencode 条件渲染；
+grok 动作表带 `when` 谓词逐项求值；dsh 把动作当带状态维度、按条件查询。
+共同点：**逐项可见性判定**，不是「前 N 个」。
+
+**实现（五文件）**：
+
+1. `code888.version.pas`：新增两个规范 id
+   `CODE888_TUI_MODAL_ACT_JUMPFAIL = 8` / `..._DIFF = 9`
+   （export 要用而 export 不引 `tui.app`，避免依赖环）；
+   `tui.app` 的 `kModalActJumpFail/kModalActDiff` 改为**别名**这两个值。
+2. `code888.tui.session.export.pas`：
+   - 新类型 `TSessionModalActArray`（可见动作 id 序）；
+   - `SessionExportVisibleActs(ATree, ARoot, ATotal)`：逐项判定，返回可见 id；
+   - `SessionExportActCount` **删除**（数量语义没法表达掩码）；
+   - `SessionExportModalActionText` / `…ActionHit` 改为收 `AActs`，
+     `ASel` 明确是**可见序**。
+3. `code888.tui.session.nodemodal.pas`：`Acts`（单源）+ `ActAt(可见序)`
+   （越界 -1）；`ActCount = Length(Acts)`；`BoxClick` 派发前换规范 id。
+4. `code888.tui.session.keyroute.pas`：`mkoActRun` 同样经 `ActAt`。
+5. `code888.tui.session.view.modal.pas`：基础模态渲染取
+   `SessionExportVisibleActs` 传给 `ActionText`。
+
+**顺带修掉 R-B68 埋下的第二个缺陷**：`SessionExportModalActionHit` 的段宽
+写成了**恒 `width+3`**；实际选中段是 `[name] `（宽+3）、未选中是 ` name `
+（宽+2）。每多一个未选中段就多算 1 列，命中的动作整体左移——实测点 `diff`
+落到 `xdiff`。R-B68 的门点 `search`（第 3 个动作）恰好漂移后仍落在
+`search` 段内，所以没暴露。本刀把段宽按 `LK = ASel` 分开，并新增
+`diff is visible index 8` 的直接断言。
+
+**门**：`R-B72 modal action visibility mask`（`tests/tui/test_session.lpr`）
+——四种组合逐一断言可见集（1根/无失败、1根/失败、2根/无失败、2根/失败），
+并在 2根/无失败档点 `diff` 断言 `DiffOpen` 且 `Sel = 8`（可见序→规范 id）。
+
+**既有测试的更新**：`TestModalJumpFail` 与 `TestModalActCountDomain` 原先把
+旧行为写死（注释还写着「D2 定案：locate@8 可见 no-op」）——这正是把
+**workaround 固化成了期望**。两处已按掩码语义更新（无失败隐 locate、
+保留 diff），并在注释里标注它们是 R-B72 的回归证据。
+
+**负向验证（两个，都精确红）**：
+
+| 注入缺陷 | 门的红点 |
+|---|---|
+| `VisibleActs` 退回「数量前缀」 | **红**：`2 roots no fail: diff visibility`（expected True / actual False），连带两条既有断言 |
+| `ActionHit` 段宽写回恒 `+3` | **红**：`diff is visible index 8`（expected 8 / actual 7） |
+
+**验证**：`test_tui_session` **265/265**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3304**，零新依赖边）；`FULL=1 make test`
+**RC=0，87 个测试块全过**；GEN 3996 → **3997**。
