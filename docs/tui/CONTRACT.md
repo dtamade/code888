@@ -7794,3 +7794,43 @@ grok 动作表带 `when` 谓词逐项求值；dsh 把动作当带状态维度、
 **验证**：`test_tui_session` **266/266**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0，
 87 个测试块全过**；GEN 3997 → **3998**。
+---
+
+## 125. R-B74 — diff 子模态 `[select]`/`[jump]` 的门（2026-11-18）
+
+**背景**：R-B71 接了 8 条子模态按钮分发，R-B73 补了 `search [jump]`；
+`diff` 的 `[select]`/`[jump]` 仍未验。R-B72 让 `diff` 在「双根无失败」下
+可见后，这条路径才可达——本刀端到端钉住。
+
+**门**：`R-B74 diff sub-modal buttons`（`tests/tui/test_session.lpr`）：
+①点动作栏 ` diff ` → picker（候选已装配）；②点 `[select]` → 进结果区；
+③`↓` 选中第一个**工具**项（结果列表第 0 项是根节点 `= ❯ …`，跳到根是
+合法行为，本门要验的是按选中项跳到工具块）；④点 `[jump]` → 模态关、
+`View.Mode = smFixed`、推进滚动后首屏出现工具块（`tx`/`ty`）；
+⑤重开 → `[close]` → 只关子模态、根不变。
+
+**fixture 的两次修正（都是门逼出来的）**：
+
+1. 首版用 `MakeTwoTallTurnsSnap`（两轮工具名都是 `tx*`）——两轮**完全相同**
+    → diff 为空（`Dropped=Added=0`）→ `DiffJump` 按设计 no-op，门红在
+   「[jump] 没关模态」。给第二轮改工具名前缀 `ty*` 后 diff 非空。
+   **教训**：diff 门的 fixture 必须让两轮**有差异**，否则测的是空态。
+2. 首版断言「落地首屏含 `tx`」——实际第 0 项是根节点，点 `[jump]` 跳到根
+   （`长轮次`）是**正确行为**。改为先 `↓` 选到工具项，再断言 `tx` 或 `ty`。
+
+**负向验证（两个，都精确红）**：
+
+| 注入缺陷 | 门的位置 |
+|---|---|
+| `RunSubModalButton` 的 `select` 分支禁用 | **红**：`diff [select] builds the result (candidates assembled on click)` |
+| `jump` 分支禁用 | **红**：`diff [jump] closes the modal`（actual `u2`），连带 R-B73 的 search jump 也红 |
+
+**操作事故（记录）**：本轮执行中被 `/tmp`（tmpfs，16G）写满，一次 heredoc
+写盘失败——R-B74 的门**没有落进文件**，而随后的编译/测试跑的是旧文件。
+处置：先 `git status` 确认工作树干净、文件未被截断，再重做插入；并把日志
+改写到仓库 `build/`（已在 `.gitignore`）而不是 `/tmp`。**教训**：写盘失败后
+先核对 `git status` 与文件尾部，不能假定刚才的改动生效。
+
+**验证**：`test_tui_session` **267/267**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0，
+87 个测试块全过**；GEN 3998 → **3999**。

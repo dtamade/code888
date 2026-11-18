@@ -17341,3 +17341,16 @@
 - 验证：`test_tui_session` **266/266**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3997→**3998**。
 - 契约同步：tui CONTRACT 新增 §124。
 - 下一步：diff 的 select/jump 门。
+
+## R-B74 — 长期机制第 66 轮：diff 子模态 [select]/[jump] 的门（2026-11-18）
+
+- 背景：R-B71 接了 8 条子模态按钮分发；R-B73 补 search jump；diff 的 select/jump 未验（R-B72 后 diff 才可见）。
+- 门：`R-B74 diff sub-modal buttons`——点 ` diff ` → picker；`[select]` → 结果区；↓ 选工具项；`[jump]` → 关模态/smFixed/首屏出现工具块；重开 `[close]` → 只关子模态。
+- **fixture 两次修正（门逼出来的）**：
+  1. 两轮工具名都是 `tx*` → 两轮完全相同 → diff 为空 → `DiffJump` 按设计 no-op，门红在「[jump] 没关模态」。给第二轮改前缀 `ty*`。
+  2. 首版断言「首屏含 tx」——实际结果列表第 0 项是根节点，跳到根是正确行为；改为先 ↓ 选工具项再断言 `tx`/`ty`。
+- 负向验证：①禁用 select 分支 → 红在 `diff [select] builds the result`；②禁用 jump 分支 → 红在 `diff [jump] closes the modal`（actual u2），连带 R-B73 也红。
+- **操作事故（记录）**：`/tmp`（tmpfs 16G）被写满，一次 heredoc 写盘失败——R-B74 的门没落进文件，随后编译/测试跑的是旧文件。处置：`git status` 确认树干净、文件未截断，再重做插入；日志改写到仓库 `build/`（已 gitignore）。教训：写盘失败后先核对 git 状态与文件尾部。
+- 验证：`test_tui_session` **267/267**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3998→**3999**。
+- 契约同步：tui CONTRACT 新增 §125。
+- 下一步：回长期循环 ①。

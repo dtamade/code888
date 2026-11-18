@@ -5030,7 +5030,7 @@ end;
 { R-B66/R-B67 共享 fixture：单根 + N 个工具对（每条 assistant 一个**不同**
   工具名，树才不会按名归并）→ 1 + N*2 个节点。 }
 procedure AppendTallTurn(var S: TSessionSnapshot; const ARootId: string;
-  N: Integer; AFailIdx: Integer = -1);
+  N: Integer; AFailIdx: Integer = -1; const ANamePrefix: string = 'tx');
 var
   L0, I: Integer;
   C: TToolCall;
@@ -5047,7 +5047,7 @@ begin
     S.Messages[L0 + 1 + I * 2].Role := mrAssistant;
     C := Default(TToolCall);
     C.Id := ARootId + 'c' + IntToStr(I);
-    C.Name := 'tx' + IntToStr(I);
+    C.Name := ANamePrefix + IntToStr(I);
     System.SetLength(S.Messages[L0 + 1 + I * 2].Parts, 1);
     S.Messages[L0 + 1 + I * 2].Parts[0] := MakeToolUsePart(C);
     S.Messages[L0 + 2 + I * 2].Id := ARootId + 't' + IntToStr(I);
@@ -5074,12 +5074,13 @@ begin
   Result.State := 'Done';
 end;
 
-{ R-B72：双根（`diff` 的可见条件）；尾根可带失败工具。 }
+{ R-B72/R-B74：双根（`diff` 的可见条件）；尾根可带失败工具。
+  两轮工具名**不同**（tx* / ty*），否则 diff 为空、`[jump]` 本就 no-op。 }
 function MakeTwoTallTurnsSnap(N, AFailIdx2: Integer): TSessionSnapshot;
 begin
   Result := Default(TSessionSnapshot);
-  AppendTallTurn(Result, 'u1', N);
-  AppendTallTurn(Result, 'u2', N, AFailIdx2);
+  AppendTallTurn(Result, 'u1', N, -1, 'tx');
+  AppendTallTurn(Result, 'u2', N, AFailIdx2, 'ty');
   Result.State := 'Done';
 end;
 
@@ -5721,6 +5722,108 @@ begin
     'jump actually moved to the selected hit block: [' + LTop + ']');
   CheckTrue(Pos('长轮次', LTop) = 0,
     'jump must not stay at the root block: [' + LTop + ']');
+
+  Sess.Free;
+  B.Free;
+end;
+
+{ R-B74：**diff 子模态的 `[select]` / `[jump]` / `[close]` 真实路径**。
+  R-B71 接了分发、R-B72 让 `diff` 在「双根无失败」下可见；本刀把它端到端
+  钉住：点 diff → picker（候选已装配）→ `[select]` → 结果区 → `[jump]`
+  → 关模态并真的跳；再开 → `[close]` 只关子模态。
+
+  四仓对照（沿用 R-B68/R-B71/R-B73）：按钮与键路同一条派发；`[select]`
+  必须真的建出结果（候选在**会话层** AfterModalAction 装配——R-B71 修的
+  正是这条）；`[jump]` 按选中记录跳。 }
+procedure TestDiffSubModalButtons;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  S: TSessionSnapshot;
+  LRootId, LTop: string;
+
+  function FindRow(const AMarker: string): Integer;
+  var
+    JJ: Integer;
+  begin
+    Result := -1;
+    for JJ := 0 to B.Height - 1 do
+      if Pos(AMarker, RowAsString(B, JJ)) > 0 then
+        Exit(JJ);
+  end;
+
+  procedure ClickLabel(const AMarker: string; AOffset: Integer);
+  var
+    LR, LC: Integer;
+  begin
+    LR := FindRow(AMarker);
+    CheckTrue(LR >= 0, 'row with ' + AMarker + ' found');
+    LC := FindCellCol(B, LR, AMarker);
+    CheckTrue(LC >= 0, 'column with ' + AMarker + ' found');
+    Sess.ApplyMouseEffect(mkDown, mbLeft, LC + AOffset, LR, 0, Fx);
+    Sess.ApplyMouseEffect(mkUp, mbLeft, LC + AOffset, LR, 0, Fx);
+  end;
+
+  procedure NewFrame;
+  begin
+    if B <> nil then
+      B.Free;
+    B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  end;
+
+  procedure OpenDiff;
+  begin
+    K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+    Sess.ApplyEvent(K, Fx);
+    Sess.Render(B);
+    LRootId := Sess.State.Modal.Root;
+    CheckTrue(LRootId <> '', 'base modal open');
+    ClickLabel(' diff ', 2);
+    Sess.Render(B);
+    CheckTrue(Sess.State.Modal.DiffOpen, 'diff picker opened by click');
+    CheckTrue(not Sess.State.Modal.DiffResult, 'diff picker stage');
+  end;
+
+begin
+  B := nil;
+  S := MakeTwoTallTurnsSnap(20, -1);
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  NewFrame;
+  Sess.Render(B);
+  OpenDiff;
+
+  { [select]：进结果区（候选必须已在点击 diff 时装配） }
+  ClickLabel('[select]', 2);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Modal.DiffResult,
+    'diff [select] builds the result (candidates assembled on click)');
+
+  { [jump]：先 ↓ 选中第一个**工具**项（结果列表第 0 项是根节点 `= ❯ …`，
+    跳到根是合法行为——本门要验的是「按选中项跳到工具块」） }
+  K := Default(TKeyEvent); K.Code := kcDown;
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  ClickLabel('[jump]', 2);
+  CheckEqual('', Sess.State.Modal.Root, 'diff [jump] closes the modal');
+  CheckTrue(Sess.State.View.Mode = smFixed, 'diff jump enters fixed mode');
+  Sess.AdvanceScrollStream(10.0);
+  NewFrame;
+  Sess.Render(B);
+  LTop := RowAsString(B, 0) + RowAsString(B, 1) + RowAsString(B, 2);
+  CheckTrue((Pos('tx', LTop) > 0) or (Pos('ty', LTop) > 0),
+    'diff jump landed on a tool block: [' + LTop + ']');
+
+  { [close]：只关子模态 }
+  NewFrame;
+  Sess.Render(B);
+  OpenDiff;
+  ClickLabel('[close]', 2);
+  CheckTrue(not Sess.State.Modal.DiffOpen, 'diff [close] closes the sub-modal');
+  CheckEqual(LRootId, Sess.State.Modal.Root,
+    'diff [close] returns to the base modal');
 
   Sess.Free;
   B.Free;
@@ -12816,6 +12919,7 @@ begin
   T.Test('R-B71 sub-modal footer buttons', @TestSubModalFooterButtons);
   T.Test('R-B72 modal action visibility mask', @TestModalActionMask);
   T.Test('R-B73 sub-modal jump paths', @TestSubModalJumpPaths);
+  T.Test('R-B74 diff sub-modal buttons', @TestDiffSubModalButtons);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);
