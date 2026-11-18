@@ -7980,3 +7980,55 @@ RC=0（87 块）；GEN 4001。
 **验证**：`test_app` **43/43**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0，
 87 个测试块全过**；GEN 仍 **4001**（扩展既有用例，未新增注册）。
+---
+
+## 129. R-B79 撤销 — `/model` 的「未校验」与「清单不可浏览」都不是缺陷（2026-11-19）
+
+**背景**：R-B78 收尾时登记了两条候选：①`/model <名>` 不校验，typo 静默切换；
+②模型清单只是 2.0s 单行提示、长清单会截断，四仓都有可浏览选择器。本轮去读
+实现，两条**都被证伪**。
+
+**证伪 ①（未校验）**：端口侧确实在校验，且**故意放行未知前缀**——
+`code888.provider.model.pas:236-247`：
+
+```pascal
+{ 裸名：仅"可判定且属于另一族"才拒；未知前缀一律透传（自定义模型）。 }
+LInferred := ModelFamilyOf(ASpec);
+if (LInferred <> '') and (ProviderModelFamily(LInferred) <> LProvider) then
+begin
+  AErr := 'model "' + ASpec + '" belongs to provider "' + LInferred + ...
+  AppendChoices(LProvider);
+  Exit(False);
+end;
+AModel := Trim(ASpec);
+```
+
+自建/微调/新模型名本来就不在静态表里，放行是**正确**行为；族不匹配仍
+fail-fast 并附 `choices:`。`/model nosuchmodel` 在 mock 环境被接受，是这条
+设计在起作用，不是缺校验。
+
+**证伪 ②（清单不可浏览）**：`ModelChoices`（`code888.provider.model.pas:264`）
+= **当前模型 + 族缺省**，`AddUnique` 去重后**最多 2 条**：
+
+```pascal
+LCurrent := Trim(ACurrentModel);
+AddUnique(LCurrent);
+AddUnique(FamilyDefaultModel(AProviderFamily));
+```
+
+所以：清单**不会**因模型多而截断（实测 `available: rb75-model, gpt-4o-mini`
+就是全部）；「可浏览/可搜索选择器」在只有 2 个选项时是**过度设计**，2 秒提示
+已覆盖需求。四仓有选择器是因为它们枚举的是**真·模型目录**，本仓不是。
+
+**结论**：R-B79（模型选择器）**撤销**，不实现。`/model list` 的子式一致性
+修复（R-B78）保留——那是真坑。
+
+**顺带记录本轮的真机扫描结论（无缺陷）**：`/panels` 在空会话下无可见变化
+（树无内容）、`/sessions` 名册与 preview 正常、`Tab` 在 `composer→slash→todo→
+plan→subagents` 正确循环（**注意**：tab 栏的「激活」用背景色表示，纯文本
+`capture-pane` 看不到，须用 `-e` 抓 ANSI；本轮先误判为「Tab 失效」，是**取证
+方法错**，不是产品缺陷）、空 `todo/plan` 有空态行（`暂无计划（agent 调 plan
+工具提交）`）。
+
+**教训**：候选缺陷必须先读实现再立项——本轮两条都死在「读了代码」这一步；
+与 R-B64c、R-B65（动作栏）、R-B70（导航环）同类，是第四次「登记被证伪」。

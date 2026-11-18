@@ -17420,3 +17420,14 @@
 - 删除：`git worktree remove .worktrees/ctrl-chord-no-insert-20261118`（RC=0）+ `git branch -d task/ctrl-chord-no-insert-20261118`（曾为 `2071c14d50`）；目录已不存在，`git worktree list` 无该条目。
 - 删除后 core main 脏项**原样保留**（他人 auth/audit/quic 五项），我的改动零残留；主树仍含 R-B77 修复（`未处理的 Ctrl 组合` 注释在位，`2071c14d50` 在 main 历史内）。
 - **main 又前进**（`2071c14d50` → `c5d3d1d4d4` advanced-io 一条）：按 `check-core` 的「follow latest main」重新锚定 —— `check-core` PASS（capabilities 191 / missing 0）、`test-tui-nested` RC=0、`FULL=1 make test` RC=0（87 块）、`check-modules` PASS；`make core-record` 刷到 `c5d3d1d4d4`。
+
+## R-B79 — 撤销：`/model` 未校验与清单不可浏览都不是缺陷（2026-11-19）
+
+- 去读实现，两条候选全部证伪：
+  1. **未校验**：端口侧 `ValidateModelForProvider` **故意放行未知前缀**（`provider.model.pas:236-247` 注释「未知前缀一律透传（自定义模型）」）；族不匹配仍 fail-fast + `choices:`。自建/微调模型必须能透传，这是设计。
+  2. **清单不可浏览**：`ModelChoices` = 当前模型 + 族缺省（`AddUnique` 去重）→ **最多 2 条**，不会截断；2 个选项做选择器是过度设计。
+- 结论：R-B79（模型选择器）**撤销**，不实现；R-B78 的 `/model list` 子式修复保留（真坑）。
+- 真机扫描（无缺陷）：`/panels` 空会话无可见变化（树空）、`/sessions` 名册 + preview 正常、`Tab` 正确循环 composer→slash→todo→plan→subagents、空 todo/plan 有空态行。
+- **取证方法纠错**：tab 栏「激活」是**背景色**，纯文本 `capture-pane` 看不到；我先误判「Tab 失效」，用 `capture-pane -e` 抓 ANSI 才看清（`48;5;242`）。屏幕取证对「颜色/样式承载的状态」必须带 `-e`。
+- 教训：候选缺陷先读实现再立项；这是第四次「登记被证伪」（R-B64c、R-B65 动作栏、R-B70 导航环、本条）。
+- 契约同步：tui CONTRACT §129（含代码引用）。
