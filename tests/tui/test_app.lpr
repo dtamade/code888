@@ -678,6 +678,17 @@ begin
   N := TuiDispatchMsg(St, TuiMsgSlashCommand('/model'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efModelChoices), 'bare /model lists');
 
+  { R-B78：`list`/`status` 与空参同义（不再被当模型名静默切换）。
+    与 /jobs list、/mcps list、/workflow list、/breakpoint list 的词表一致。 }
+  CheckTrue(TuiModelListRequested(''), 'empty requests list');
+  CheckTrue(TuiModelListRequested('list'), 'list requests list');
+  CheckTrue(TuiModelListRequested(' status '), 'status requests list (trimmed)');
+  CheckFalse(TuiModelListRequested('gpt-4o'), 'model name is not a list');
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/model list'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efModelChoices), '/model list lists');
+  N := TuiDispatchMsg(St, TuiMsgSlashCommand('/model status'), Fx);
+  CheckTrue((N = 1) and (Fx[0].Kind = efModelChoices), '/model status lists');
+
   N := TuiDispatchMsg(St, TuiMsgSlashCommand('/model gpt-4o high'), Fx);
   CheckTrue((N = 1) and (Fx[0].Kind = efModelSelect), 'model select effect');
   TuiModelSelectPayloadParse(Fx[0].Payload, M, E, R, G);

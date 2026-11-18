@@ -491,6 +491,14 @@ function TuiCommandName(ACmd: TTuiCommand): string;
 function TuiModelArgsParse(const AArgs: string; out AModel, AEffort: string;
   out AResetModel, AEffortGiven: Boolean): Boolean;
 
+{ R-B78：`/model` 的「列清单」子式判定（纯函数，reducer 内单点）。
+  与 `/jobs list`、`/mcps list`、`/workflow list`、`/breakpoint list` 的
+  词表一致：空参 / `list` / `status` 都表示「列出当前与可选」，**不当作
+  模型名**。旧实现把 `list` 当模型名静默切换（状态行变成 `model=list`）；
+  同一个词在别的命令里是「列清单」、在这里是「切换」，是 CLI 面不一致的
+  真坑。真模型名 → False（仍走 TuiModelArgsParse）。 }
+function TuiModelListRequested(const AArgs: string): Boolean;
+
 { T-23：选择载荷编解码（model#10effort#10reset#10effort_given；各段可空，
   故不用逗号分隔）。 }
 function TuiModelSelectPayloadBuild(const AModel, AEffort: string;
@@ -633,6 +641,19 @@ begin
   else if LName = 'sessions' then Result := tcSessions
   else if LName = 'doctor' then Result := tcDoctor
   else if LName = 'permissions' then Result := tcPermissions;
+end;
+
+function TuiModelListRequested(const AArgs: string): Boolean;
+var
+  L: string;
+begin
+  { T7：`System.Delete` 不在 check-modules 的内建白名单，用 Copy 切片。 }
+  L := AArgs;
+  while (System.Length(L) > 0) and (L[1] = ' ') do
+    L := System.Copy(L, 2, System.Length(L) - 1);
+  while (System.Length(L) > 0) and (L[System.Length(L)] = ' ') do
+    L := System.Copy(L, 1, System.Length(L) - 1);
+  Result := (L = '') or (L = 'list') or (L = 'status');
 end;
 
 function TuiModelArgsParse(const AArgs: string; out AModel,
@@ -1502,7 +1523,8 @@ function TuiDispatchMsg(var AState: TTuiState; const AMsg: TTuiMsg;
           非法 effort 的 fail-fast 文案），本 reducer 只做语法切分。 }
         begin
           LArg := Trim(System.Copy(ACmd, 7, MaxInt));
-          if LArg = '' then
+          { R-B78：空参 / list / status 都走清单；`list` 不再被当模型名。 }
+          if TuiModelListRequested(LArg) then
             Push(efModelChoices, '')
           else if not TuiModelArgsParse(LArg, LModel, LEffort, LResetModel,
             LEffortGiven) then

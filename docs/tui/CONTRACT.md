@@ -7927,3 +7927,56 @@ session + 真回环 `HandleEvent`）：①空闲基线 `IdleTickInterval = 2000`
 
 **验证**：`test_loop` **151/151**；`test-tui-nested` RC=0；`FULL=1 make test`
 RC=0（87 块）；GEN 4001。
+---
+
+## 128. R-B78 — `/model list` 不再被当作模型名（2026-11-18）
+
+**缺陷取证（真 tmux）**：`/model` 的语法只认 `[name] [effort …]`，于是
+**`/model list` 被当成「把模型切成名为 list 的模型」**——状态行实测变成
+`provider=openai model=list effort=default`，`/model status` 同理
+（`model=status`）。而同仓其它只读命令里 `list` 是明确的「列清单」子式：
+`/jobs list`、`/mcps list`、`/workflow list`、`/breakpoint list`。
+同一个词在 `/model` 下变成「切换模型」，是 CLI 面不一致的**真坑**
+（用户按类比输入就静默改配置）。
+
+**四仓对照**：
+
+| 仓 | 模型面形态 | 判定 |
+|---|---|---|
+| codex | `ModelPicker` / `AstraSelectedFromModelPicker`：选择器 + 选中确认 | **采纳方向**：浏览与切换是两件事 |
+| opencode | `ui/dialog-select.tsx`（"Search models" 占位）+ keybind `model_list` | **采纳**：清单是显式动作、可搜索 |
+| grok-build | 动作表 + `when` 谓词（与动作目录同源） | 参考 |
+| deepseek-harness | `/…` 命令驱动、子式显式 | **采纳判据**：子式词表要一致 |
+
+本刀只做**最小且可完全验证**的一半：把 `list`/`status` 归到「列清单」，
+不再静默改模型。更完整的「可浏览/可搜索模型选择器」另立一刀（见文末）。
+
+**实现（一文件）**：`code888.tui.app.pas` 新增纯函数
+`TuiModelListRequested(AArgs)`（空 / `list` / `status` → True，含首尾空格
+裁剪）；`tcModel` 分支用它替换 `LArg = ''` 判定。真模型名仍走
+`TuiModelArgsParse` → `efModelSelect`，行为不变。
+
+**门**：扩展现有 `model slash (T-23)` 用例（`tests/tui/test_app.lpr`）——
+纯函数表（`''` / `list` / ` status ` → True；`gpt-4o` → False）+
+`/model list`、`/model status` 都必须发 `efModelChoices`。**负向验证**：
+分支退回 `if LArg = ''` → 红在 `/model list lists`（42/1）；恢复后 43/0。
+
+**T7 连带修正**：首版裁剪用 `System.Delete`——`check-modules` 的
+`T7-RTL-CALL-GROWTH` 从 33 涨到 **35** 而红（`System.Delete` 不在内建
+白名单）。改用 `System.Copy` 切片后回到 33，`check-modules` PASS。
+（与 R-B64 同一个坑，第二次踩到，已写进本文件。）
+
+**真 tmux 复验**：`/model list` → 状态行
+`provider=openai model=rb75-model effort=default | available: rb75-model, gpt-4o-mini`
+——**模型保持 rb75-model**，不再变成 `model=list`。
+
+**已登记的另一半（下一刀）**：`/model` 的清单只是**状态行单行提示**，
+`CopyHint` TTL **2.0s**（`CODE888_TUI_COPY_HINT_SEC`），模型多时被截断
+（实测 `available: … [I…` 已把 `[Idle]` 挤进来）。四仓都是可浏览/可搜索
+列表；本仓缺这一层。修法方向：模型选择器（state + 渲染 + 键路 +
+`efModelSelect` 提交），或先把清单写入会话流（本仓目前**没有**该通道，
+`/status` 只切状态行）。
+
+**验证**：`test_app` **43/43**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0，
+87 个测试块全过**；GEN 仍 **4001**（扩展既有用例，未新增注册）。

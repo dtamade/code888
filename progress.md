@@ -17401,3 +17401,15 @@
 - **端到端**（用 main 上的新 core 重编探针）：`Ctrl+P` → composer 空、普通 `a` → `a`、`Ctrl+A` → 不落字。
 - 记录点刷新：`make core-record` → `NEXTPAS_CORE.rev` `e995e312…` → **`2071c14d50…`**。
 - worktree 仍保留（`…/.worktrees/ctrl-chord-no-insert-20261118`，分支已并入 main）；按 §6 删除需你明确确认。
+
+## R-B78 — 长期机制第 70 轮：`/model list` 不再被当作模型名（2026-11-18）
+
+- 取证（真 tmux）：`/model list` → 状态行 `model=list`（`/model status` → `model=status`）——`list` 被当模型名**静默切换**。而同仓 `/jobs list`、`/mcps list`、`/workflow list`、`/breakpoint list` 里 `list` 都是「列清单」，CLI 面不一致。
+- 四仓对照：codex `ModelPicker`、opencode `dialog-select`（"Search models"）+ keybind `model_list`、grok 动作表 + `when`、dsh 命令子式显式 → 采纳「清单是显式子式」。
+- 实现：`TuiModelListRequested` 纯函数（空/list/status → True，首尾裁剪）；`tcModel` 分支改用它。真模型名仍走 `TuiModelArgsParse` → `efModelSelect`。
+- 门：扩展 `model slash (T-23)`（纯函数表 + `/model list`、`/model status` 都发 `efModelChoices`）。负向：分支退回 `if LArg = ''` → 红在 `/model list lists`（42/1）；恢复 43/0。
+- **T7 连带修正**：裁剪首版用 `System.Delete` → `check-modules` 的 `T7-RTL-CALL-GROWTH` 33→35 红；改 `System.Copy` 切片回 33。与 R-B64 同一个坑（第二次）。
+- 真机复验：`/model list` → `provider=openai model=rb75-model … available: rb75-model, gpt-4o-mini`，模型不变。
+- 已登记下一刀：清单只有 2.0s 单行 hint（`CODE888_TUI_COPY_HINT_SEC`），长清单截断；四仓都是可浏览/可搜索列表，本仓缺；修法=模型选择器（或先补「命令输出写入会话流」通道，本仓目前没有）。
+- 验证：`test_app` **43/43**；nested RC=0；check-modules PASS（edges 3304）；FULL=1 RC=0（87 块）；GEN 4001。
+- 契约同步：tui CONTRACT §128。
