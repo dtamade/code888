@@ -5958,6 +5958,65 @@ begin
   B.Free;
 end;
 
+{ R-B81：**被取消的轮次必须在对话流里留痕**。
+  真机取证（流式 mock，每 0.45s 一块）：发消息 → 看到「流式验证：第一段」→
+  Ctrl+C → 状态行 `[Cancelled]` 2 秒后消失，而对话流里那一轮只剩
+  `╭─ ❯ 第二次（Enter 展开）` + 用户行——**半截回复与「已中断」都没有**。
+  事件流核实：`Cancelled` 之后没有 assistant 的 `message_appended`（半截文本
+  runtime 未落盘），所以 UI 只能给标记、给不出文本；但「没有任何标记」是
+  真缺陷（与 R-B62 失败留痕同族）。
+
+  判据：①取消轮的头部含 `⊘ 已中断`；②它**不**挂 `（Enter 展开）`（没有可
+  展开内容，死路提示比不给更糟，同 R-B62c）；③只有**最后**一个根被标记
+  （取消只会发生在在飞轮）。 }
+procedure TestCancelledTurnLeavesTrace;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  I: Integer;
+  LRow: string;
+  LFirst, LLast: Boolean;
+begin
+  SetLength(A, 3);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('第一轮');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant; A[1].Phase := mpFinalAnswer;
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeTextPart('答一');
+  A[2].Id := 'u2'; A[2].Role := mrUser;
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeTextPart('第二轮');
+  S := Default(TSessionSnapshot);
+  S.Messages := A;
+  S.State := 'Cancelled';
+
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+
+  LFirst := False;
+  LLast := False;
+  for I := 0 to B.Height - 1 do
+  begin
+    LRow := B.RowAsString(I);
+    if Pos('❯ 第一轮', LRow) > 0 then
+      LFirst := Pos('已中断', LRow) > 0;
+    if Pos('❯ 第二轮', LRow) > 0 then
+    begin
+      LLast := True;
+      CheckTrue(Pos('已中断', LRow) > 0,
+        'cancelled root shows 已中断: [' + LRow + ']');
+      CheckTrue(Pos('（Enter 展开）', LRow) = 0,
+        'cancelled root must not advertise a dead expand hint: [' + LRow + ']');
+    end;
+  end;
+  CheckFalse(LFirst, 'the completed root must not be marked cancelled');
+  CheckTrue(LLast, 'cancelled root row found');
+  Sess.Free;
+  B.Free;
+end;
+
 { 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
   既有 modal 点击用例一律点首行（块 0），把「块→根下标」换成常量也照样绿；
   本用例用双根快照点到非 0 块，钉住 ClickRoot/ClickRootId 这条判据。 }
@@ -13051,6 +13110,7 @@ begin
   T.Test('R-B74 diff sub-modal buttons', @TestDiffSubModalButtons);
   T.Test('R-B75 palette slash entry', @TestPaletteSlashEntry);
   T.Test('R-B80 resize leaves no stale frame', @TestResizeLeavesNoStaleFrame);
+  T.Test('R-B81 cancelled turn leaves trace', @TestCancelledTurnLeavesTrace);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

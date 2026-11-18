@@ -82,6 +82,10 @@ type
       「这轮根本没跑完」——两者的下一步动作不同，不能混用一个位。 }
     TurnFailed: Boolean;
     TurnFailText: string;        { TurnFailed 时的原因原文（空 = 无可读原因） }
+    { R-B81：turn 级**取消**（用户 Ctrl+C / /cancel）。与 TurnFailed 分开：
+      取消是用户主动行为、没有「原因」可给，标记文案也不同（⊘ 已中断）。
+      取消只会发生在在飞的那一轮，故构建时落在**最后一个根**。 }
+    TurnCancelled: Boolean;
     TokensUsed: Int64;           { token 总量（Budget.TokensUsed=Input+Output，protocol L1543；非输出侧） }
     BlockFirst, BlockLast: Integer;  { 块流线性范围 [first,last]；零块消息 → BlockFirst=BlockLast+1（倒置区间），长度一律按 BlockLast−BlockFirst+1 计算 }
   end;
@@ -241,6 +245,8 @@ end;
 function TResponseTree.Summary(ARoot: Integer; AMaxWidth: Integer): string;
 const
   kHint = '（Enter 展开）';
+  { R-B81：取消标记段（与失败原因同位置：tail 段之前、可读）。 }
+  kCancelSeg = ' · ⊘ 已中断';
   { R-B6/R-B15：子树有失败工具时，折叠组头常驻「下一步动作」。
     真 tmux 复现（R-B5）：失败块在折叠组内/被 reasoning 冲走，真人只看到
     ✗ 计数却不知怎么解。**组头只持 Failed 布尔、无错误文本**，无法按原因
@@ -290,13 +296,17 @@ begin
   begin
     LS := LS + ' · ✗ 失败: ' + TuiEllipsize(Nodes[ARoot].TurnFailText, kTurnFailWidth);
   end;
+  { R-B81：取消标记。与失败同级位置（tail 段之前）；取消轮同样没有可展开
+    内容，尾缀一并抑制——理由与 R-B62c 相同（死路提示比不给更糟）。 }
+  if Nodes[ARoot].TurnCancelled then
+    LS := LS + kCancelSeg;
   if LStats.TokensUsed > 0 then
     LS := LS + ' · ' + FormatTokensCompact(LStats.TokensUsed) + ' tok';
   LFull := '❯ ' + LMsg + LS + kHint;
   { R-B62c：turn 级失败的根**没有可展开内容**（失败轮只落了 user 消息，
     其后无 assistant/tool）。此时「（Enter 展开）」是死路提示——按下去
     什么都没有，比不给提示更糟。改为审核定：失败根不挂展开尾缀。 }
-  if Nodes[ARoot].TurnFailed then
+  if Nodes[ARoot].TurnFailed or Nodes[ARoot].TurnCancelled then
     LFull := '❯ ' + LMsg + LS;
   if (AMaxWidth > 0) and
     (Integer(StringDisplayWidth(LFull)) > AMaxWidth) then
@@ -308,8 +318,10 @@ begin
       段优先级（裁决 R1/R2 的延伸）：**指导下一步动作的段优先于计数段**——
       失败原因 > 统计 > 尾缀。首行让位（它是可推断的，原因不可推断）。 }
     LSegs := kHint;
-    if Nodes[ARoot].TurnFailed then
-      LSegs := '';   { R-B62c：失败根无可展开内容，不挂死路尾缀。 }
+    if Nodes[ARoot].TurnFailed or Nodes[ARoot].TurnCancelled then
+      LSegs := '';   { R-B62c/R-B81：失败/取消根无可展开内容，不挂死路尾缀。 }
+    if Nodes[ARoot].TurnCancelled then
+      LSegs := kCancelSeg;   { 取消标记是唯一有信息量的段，优先保留 }
     if LStats.TokensUsed > 0 then
       LSegs := ' · ' + FormatTokensCompact(LStats.TokensUsed) + ' tok' + LSegs;
     if LStats.FailedTools > 0 then
@@ -505,6 +517,15 @@ begin
     System.SetLength(Result.Nodes, System.Length(Result.Nodes) + 1);
     Result.Nodes[System.Length(Result.Nodes) - 1] := LNode;
   end;
+
+  { R-B81：取消留痕。快照 State='Cancelled' 只表示「最后那一轮被取消」
+    （取消只能发生在在飞轮），所以标记落在最后一个根；被取消前的部分回复
+    runtime 未落盘（事件流里 Cancelled 之后没有 assistant 的
+    message_appended），故这里只能给标记、给不出半截文本。 }
+  if (ASnap.State = 'Cancelled') and
+    (System.Length(Result.RootIndex) > 0) then
+    Result.Nodes[Result.RootIndex[System.Length(Result.RootIndex) - 1]]
+      .TurnCancelled := True;
 end;
 
 function TResponseTree.NodeCount: Integer;

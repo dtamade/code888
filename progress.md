@@ -17443,3 +17443,16 @@
 - 真机复验：80×20 → 100×30 → composer 盒计数 **1**，中间 23 行全空。
 - 验证：`test_tui_session` **269/269**；nested RC=0；check-modules PASS（edges 3304）；FULL=1 RC=0（87 块）；GEN 4001→**4002**。
 - 契约同步：tui CONTRACT §130。
+
+## R-B81 — 长期机制第 73 轮：被取消的轮次必须留痕（2026-11-19）
+
+- 取证（真 tmux + SSE 流式 mock，每 0.45s 一块）：流中 `Ctrl+C` 后，那一轮只剩用户行，**半截回复与「已中断」都没有**；只有状态行 `[Cancelled]` 闪 2 秒。
+- 事件流核实：`Cancelled` 之后**没有** assistant 的 `message_appended` → 半截文本 runtime 从未落盘。
+- 分层处置：runtime 丢弃部分回复 → **登记另刀**（改动面大）；app 零留痕 → **本刀修**。
+- 实现（tree.pas 三处）：节点加 `TurnCancelled`；`State='Cancelled'` 时标记**最后一个根**（取消只发生在在飞轮）；头部加 ` · ⊘ 已中断`，并在三条路径（完整/溢出/尾缀）与 `TurnFailed` 同等对待（取消轮无可展开内容，抑制死路尾缀）。
+- 门：`R-B81 cancelled turn leaves trace`——取消轮含 `已中断`、不挂 `（Enter 展开）`、已完成轮**不得**被标记。
+- 负向验证：撤标记 → 红在 `cancelled root shows 已中断`（并打印旧头）；恢复 270/270。
+- 真机复验：流中 Ctrl+C → 块头 `╭─ ❯ 取消留痕 · ⊘ 已中断`。
+- 验证：`test_tui_session` **270/270**；nested RC=0；check-modules PASS（edges 3304）；FULL=1 RC=0（87 块）；GEN 4002→**4003**。
+- 契约同步：tui CONTRACT §131。
+- 登记未决：**取消时保留部分输出**（runtime 侧，需定策略：落盘为 assistant 消息 or 只留 UI 缓冲；四仓对照另做）。
