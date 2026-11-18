@@ -7620,3 +7620,70 @@ convention`（`tests/tui/test_session.lpr`），两档尺寸：
 **验证**：`test_tui_session` **263/263**；`test-tui-nested` **RC=0，0 失败**；
 `check-modules` **PASS**（edges 仍 **3304**，零新依赖边）；`FULL=1 make test`
 **RC=0，87 个测试块全过**；GEN 3994 → **3995**。
+---
+
+## 122. R-B71 — 子模态底栏按钮可点 + 释放沿不派发（2026-11-18）
+
+**缺陷**：R-B69 只让子模态框内点击「被吞掉」，底栏按钮（`[close]` /
+`[jump]` / `[select]`）点了没反应。
+
+**四仓对照（沿用 R-B68/69；本刀补「按钮即标签」这一层）**：codex 的模态
+按钮走 `Action` 枚举、点击与键路同一动作；opencode 按钮是 DOM 元素、点击即
+事件；grok `block_viewer` 底栏按命中区返回动作 id；dsh 把动作当带状态的可
+查询维度、按钮只是触发面。共同点：**按钮命中 → 与键盘同一条动作派发**。
+
+**实现**：
+
+1. `code888.tui.modal`：新增纯函数
+   `ModalFooterButtonHit(const AText; AContentW, AXRel; out ALabel): Integer`
+   ——与 `ModalRenderFooter` 的居中/截断逐字节同源；扫描 `[label]` 括号组，
+   命中返回组序与组内文字，空隙/截断区返回 -1。
+2. `code888.tui.session.nodemodal`：
+   - `SubModalFooterText`：按开态返回与各渲染面 `ModalRenderFooter` 实参
+     同源的底栏串；
+   - `RunSubModalButton(ALabel, AHome, AWorkspaceKey, …)`：**按标签文字**分发
+     （各子模态按钮数/文案不同，按序号会错）：
+     `close`→`CloseSubModal`；`jump`→`SearchJump`/`DiffJump`/`CrossJumpToSel`；
+     `select`→`RebuildDiffTarget`/`CrossBuildAtSel`/`ForkRunAtSel`/`BpSetAtSel`；
+     `space=off`→`BpSetAtSelDisabled`。
+   - `BoxClick` 增 `AHome/AWorkspaceKey`（fork/X 需要），会话两个鼠标入口
+     传 `FSessionHome` / `FWorkspaceKeyMemo`。
+
+**同轮修掉的两个真缺陷（都是写门时被抓出来的）**：
+
+1. **动作栏点击绕过了 `AfterModalAction`**：R-B68 的点击直调
+   `nodemodal.MsgModalCb`，而 diff/fork/断点的候选装配在**会话层**
+   `TuiSession.MsgModalCb` 的尾部。于是鼠标点 `diff`/`fork` 不建候选
+   （键盘正常）。改为 `FDispatch(TuiMsgModalAction(Idx))`——`FDispatch` 就是
+   会话 `ApplyMsg`，与键盘完全同路。门里点 `breakpoint` 的 `[select]` 能发出
+   `efBreakpointSet`，正是这条的回归证据。
+2. **释放沿会用旧盒几何触发新状态的动作**：动作栏按下开子模态后，同一次
+   点击的**释放**仍走 `BoxClick`，拿上一帧的盒几何命中了新子模态的底栏，
+   直接把默认动作执行掉（实测：点 `breakpoint` 会在释放时立刻设上断点）。
+   修法：`BoxClick` 框内**只在 `mkDown` 派发**，`mkUp`/`mkDrag` 只消费。
+
+**连带收敛**：R-B69 在 `CloseSubModal` 里的「关后清 `FModalBox`」被
+「释放沿不派发」取代——撤掉后 R-B69 的门仍绿，按「不留未验证分支」删除，
+§120 的相应结论由本条**取代**。
+
+**门**：`R-B71 sub-modal footer buttons`（`tests/tui/test_session.lpr`）：
+①点动作栏 `breakpoint` → picker；②点 `[select]` → `Fx[0].Kind =
+efBreakpointSet` 且 picker 关；③重开后点 `[close]` → 只关子模态、
+`Modal.Root` 不变。
+
+**负向验证（两个）**：
+
+| 注入缺陷 | 门的位置 |
+|---|---|
+| 底栏分支禁用（`if False and (AY = …)`） | **红**：`footer [select] dispatches the same effect as Enter`（expected 17, actual 0） |
+| 撤掉 `AKind <> mkDown` 守卫 | **红**：`breakpoint picker opened by click`（释放沿已把断点设掉）；连带 R-B68 一条也红 |
+
+**同轮发现、下一刀登记（R-B72）**：`SessionExportActCount` 用「数量前缀」
+表达两个独立开关——`locate ✗`（有无失败工具）与 `diff`（根数 ≥2）在
+**双根且无失败**时得到 `count=9`，可见集合变成 `copy…locate ✗`：
+**`diff` 被隐藏、`locate ✗` 是死按钮**。需要把「数量」换成「可见动作掩码
++ 可见序 → 规范 id 的映射」，涉及渲染/键路/鼠标三处。
+
+**验证**：`test_tui_session` **264/264**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3304**，零新依赖边）；`FULL=1 make test`
+**RC=0，87 个测试块全过**；GEN 3995 → **3996**。

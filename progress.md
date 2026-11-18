@@ -17292,3 +17292,21 @@
 - 验证：`test_tui_session` **263/263**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3994→**3995**。
 - 契约同步：tui CONTRACT 新增 §121。
 - 下一步：回长期循环 ①。
+
+## R-B71 — 长期机制第 63 轮：子模态底栏按钮可点 + 释放沿不派发（2026-11-18）
+
+- 目标：R-B69 只让子模态框内点击被吞，底栏 `[close]`/`[jump]`/`[select]` 点了没反应。
+- 实现：
+  - `tui.modal`：新增纯函数 `ModalFooterButtonHit`（括号组扫描；与 `ModalRenderFooter` 居中/截断同源；空隙/截断 -1）。
+  - `nodemodal`：`SubModalFooterText`（与各渲染面实参同源）、`RunSubModalButton`（**按标签文字**分发：close/jump/select/space=off）、`BoxClick` 增 `AHome/AWorkspaceKey`。
+  - `session`：两个鼠标入口传 `FSessionHome`/`FWorkspaceKeyMemo`。
+- **同轮修掉两个真缺陷（写门时抓到）**：
+  1. R-B68 的动作栏点击直调 `nodemodal.MsgModalCb`，**绕过会话层 `AfterModalAction`**（diff/fork/断点候选装配）→ 鼠标点 diff/fork 不建候选。改走 `FDispatch`（= 会话 ApplyMsg），与键盘同路。
+  2. 动作栏按下开子模态后，**释放沿**仍用上一帧盒几何命中新子模态底栏、直接执行默认动作（点 breakpoint 会立刻设断点）。修法：框内**只在 mkDown 派发**。
+- 连带收敛：R-B69 的「关后清 FModalBox」被「释放沿不派发」取代——撤掉后 R-B69 门仍绿，按「不留未验证分支」删除，§120 结论由 §122 取代。
+- 门：`R-B71 sub-modal footer buttons`——点 breakpoint → picker；点 `[select]` → `efBreakpointSet` 且 picker 关；重开点 `[close]` → 只关子模态。
+- 负向验证：①禁用底栏分支 → 红在 `footer [select] dispatches the same effect as Enter`（17 vs 0）；②撤 down-only → 红在 `breakpoint picker opened by click`（释放沿已设点），连带 R-B68 一条也红。
+- 门里踩到的坑：`diff` 动作在单根 fixture 下不可见；换双根后发现**动作栏先显示 `locate ✗`、`diff` 被截掉**——`SessionExportActCount` 的「数量前缀」无法表达两个独立开关。本轮不做，登记为 R-B72。
+- 验证：`test_tui_session` **264/264**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3995→**3996**。
+- 契约同步：tui CONTRACT 新增 §122。
+- 下一步：R-B72（动作栏可见动作掩码）。

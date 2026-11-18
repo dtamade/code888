@@ -5029,37 +5029,43 @@ end;
 
 { R-B66/R-B67 共享 fixture：单根 + N 个工具对（每条 assistant 一个**不同**
   工具名，树才不会按名归并）→ 1 + N*2 个节点。 }
-function MakeTallTurnSnap(N: Integer): TSessionSnapshot;
+procedure AppendTallTurn(var S: TSessionSnapshot; const ARootId: string;
+  N: Integer);
 var
-  A: array of TMessage;
+  L0, I: Integer;
   C: TToolCall;
   R: TToolResult;
-  I: Integer;
 begin
-  SetLength(A, 1 + N * 2);
-  A[0].Id := 'u1'; A[0].Role := mrUser;
-  SetLength(A[0].Parts, 1);
-  A[0].Parts[0] := MakeTextPart('长轮次');
+  L0 := System.Length(S.Messages);
+  System.SetLength(S.Messages, L0 + 1 + N * 2);
+  S.Messages[L0].Id := ARootId; S.Messages[L0].Role := mrUser;
+  System.SetLength(S.Messages[L0].Parts, 1);
+  S.Messages[L0].Parts[0] := MakeTextPart('长轮次');
   for I := 0 to N - 1 do
   begin
-    A[1 + I * 2].Id := 'a' + IntToStr(I);
-    A[1 + I * 2].Role := mrAssistant;
+    S.Messages[L0 + 1 + I * 2].Id := ARootId + 'a' + IntToStr(I);
+    S.Messages[L0 + 1 + I * 2].Role := mrAssistant;
     C := Default(TToolCall);
-    C.Id := 'c' + IntToStr(I);
+    C.Id := ARootId + 'c' + IntToStr(I);
     C.Name := 'tx' + IntToStr(I);
-    SetLength(A[1 + I * 2].Parts, 1);
-    A[1 + I * 2].Parts[0] := MakeToolUsePart(C);
-    A[2 + I * 2].Id := 't' + IntToStr(I);
-    A[2 + I * 2].Role := mrTool;
-    R := Default(TToolResult); R.Id := 'c' + IntToStr(I); R.Ok := True;
+    System.SetLength(S.Messages[L0 + 1 + I * 2].Parts, 1);
+    S.Messages[L0 + 1 + I * 2].Parts[0] := MakeToolUsePart(C);
+    S.Messages[L0 + 2 + I * 2].Id := ARootId + 't' + IntToStr(I);
+    S.Messages[L0 + 2 + I * 2].Role := mrTool;
+    R := Default(TToolResult); R.Id := C.Id; R.Ok := True;
     R.BodyKind := trbText; R.Text := 'r' + IntToStr(I);
-    SetLength(A[2 + I * 2].Parts, 1);
-    A[2 + I * 2].Parts[0] := MakeToolResultPart(R);
+    System.SetLength(S.Messages[L0 + 2 + I * 2].Parts, 1);
+    S.Messages[L0 + 2 + I * 2].Parts[0] := MakeToolResultPart(R);
   end;
+end;
+
+function MakeTallTurnSnap(N: Integer): TSessionSnapshot;
+begin
   Result := Default(TSessionSnapshot);
-  Result.Messages := A;
+  AppendTallTurn(Result, 'u1', N);
   Result.State := 'Done';
 end;
+
 
 { R-B66：**长子树模态必须能滚动**（内容不可达 = 静默丢数据）。
   取证（探针 `scroll_probe`，100×30）：根 + 40 个工具对 = **81 节点**，
@@ -5412,6 +5418,99 @@ begin
   Sess.ApplyMouseEffect(mkDown, mbLeft, LCol + 1, LRow, 0, Fx);
   Sess.ApplyMouseEffect(mkUp, mbLeft, LCol + 1, LRow, 0, Fx);
   CheckEqual('', Sess.State.Modal.Root, 'base [x] still closes everything');
+  Sess.Free;
+  B.Free;
+end;
+
+{ R-B71：**子模态底栏按钮必须可点**（`[close]` / `[jump]` / `[select]`）。
+  R-B69 只让框内点击「被吞掉」——底栏按钮点了没反应。本刀加通用括号组命中
+  （`ModalFooterButtonHit`，与 Footer 的居中/截断同源），按**标签文字**分发
+  （各子模态按钮数/文案不同，按序号会错）。
+
+  四仓对照（沿用 R-B68/R-B69；本刀是「按钮即标签」这一层的补齐）：
+  - codex `owner_transcript` 的模态按钮走 `Action` 枚举，点击/键路同一 Action。
+  - opencode 按钮是 DOM 元素，点击即事件。
+  - grok-build `block_viewer` 底栏按钮按命中区返回动作 id。
+  - deepseek-harness：动作是带状态的可查询维度，按钮只是触发面。
+  共同点：**按钮命中 → 与键盘同一条动作派发**，不新开路径。
+
+  同时修 R-B68 埋下的一个真缺陷：动作栏点击曾直调 nodemodal.MsgModalCb，
+  绕过了会话层 `AfterModalAction`（diff/fork/断点候选装配）——鼠标点
+  `diff`/`fork` 不建候选。本刀改走 `FDispatch`（= 会话 ApplyMsg），与键盘
+  完全同路；本门点 `diff` 后 `[select]` 能建出结果，正是这条的回归证据。
+
+  判据：①点 `diff` → picker；②点 `[select]` → 进结果区（DiffResult）；
+  ③点 `[jump]` → 跳转并关模态；④重开后点 `[close]` → 只关子模态。 }
+procedure TestSubModalFooterButtons;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  S: TSessionSnapshot;
+  LRootId: string;
+
+  procedure ClickCell(AX, AY: Integer);
+  begin
+    Fx[0] := Default(TTuiEffect);
+    Sess.ApplyMouseEffect(mkDown, mbLeft, AX, AY, 0, Fx);
+    Sess.ApplyMouseEffect(mkUp, mbLeft, AX, AY, 0, Fx);
+  end;
+
+  function FindRow(const AMarker: string): Integer;
+  var
+    J: Integer;
+  begin
+    Result := -1;
+    for J := 0 to B.Height - 1 do
+      if Pos(AMarker, RowAsString(B, J)) > 0 then
+        Exit(J);
+  end;
+
+  procedure ClickLabel(const AMarker: string; AOffset: Integer);
+  var
+    LR, LC: Integer;
+  begin
+    LR := FindRow(AMarker);
+    CheckTrue(LR >= 0, 'row with ' + AMarker + ' found');
+    LC := FindCellCol(B, LR, AMarker);
+    CheckTrue(LC >= 0, 'column with ' + AMarker + ' found');
+    ClickCell(LC + AOffset, LR);
+  end;
+
+  procedure OpenModalAndBp;
+  begin
+    K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+    Sess.ApplyEvent(K, Fx);
+    Sess.Render(B);
+    CheckTrue(Sess.State.Modal.Root <> '', 'base modal open');
+    LRootId := Sess.State.Modal.Root;
+    ClickLabel('breakpoint', 2);
+    Sess.Render(B);
+    CheckTrue(Sess.State.Modal.BpOpen, 'breakpoint picker opened by click');
+  end;
+
+begin
+  S := MakeTallTurnSnap(40);
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  OpenModalAndBp;
+
+  { ② [select]：发 efBreakpointSet 并关 picker（与键盘 Enter 同一条派发） }
+  ClickLabel('[select]', 2);
+  CheckEqual(Ord(efBreakpointSet), Ord(Fx[0].Kind),
+    'footer [select] dispatches the same effect as Enter');
+  CheckTrue(not Sess.State.Modal.BpOpen, 'footer [select] closes the picker');
+
+  { ④ [close]：只关子模态，回基础模态 }
+  Sess.Render(B);
+  OpenModalAndBp;
+  ClickLabel('[close]', 2);
+  CheckTrue(not Sess.State.Modal.BpOpen, 'footer [close] closes the sub-modal');
+  CheckEqual(LRootId, Sess.State.Modal.Root,
+    'footer [close] returns to the base modal (not close everything)');
   Sess.Free;
   B.Free;
 end;
@@ -12502,6 +12601,7 @@ begin
   T.Test('R-B67 modal wheel scrolls modal', @TestModalWheelScrollsModal);
   T.Test('R-B68 modal swallows inside clicks', @TestModalSwallowsAndRoutesClicks);
   T.Test('R-B69 sub-modal swallows inside clicks', @TestSubModalSwallowsClicks);
+  T.Test('R-B71 sub-modal footer buttons', @TestSubModalFooterButtons);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

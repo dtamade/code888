@@ -66,6 +66,13 @@ procedure ModalRenderButtons(ABuf: TBuffer; const AGeom: TModalGeom;
 { 下分隔 + 居中动作 + 底框 }
 procedure ModalRenderFooter(ABuf: TBuffer; const AGeom: TModalGeom;
   const AAction: string; ASelected: Boolean; const ATheme: TTuiTheme);
+{ R-B71：底栏「按钮」点中判定（纯函数；底栏是 `[a]  [b] …` 括号组串）。
+  AXRel = 点击列 - 内容左缘（AGeom.X+1）；AContentW = AGeom.BoxW-2。
+  与 ModalRenderFooter 的居中/截断逐字节同源：整串居中，超宽
+  TruncateToWidth；截断区/空隙 → -1（宁可不响应）。
+  AIndex = 第几个括号组（0 基）；ALabel = 该组内文字（不带方括号）。 }
+function ModalFooterButtonHit(const AText: string; AContentW, AXRel: Integer;
+  out ALabel: string): Integer;
 { 轨 │ + 拇指 █（无滚动时 no-op，槽位已还给内容） }
 procedure ModalRenderTrack(ABuf: TBuffer; const AGeom: TModalGeom;
   ATotal: Int64; AOffset: Int64; const ATheme: TTuiTheme);
@@ -275,6 +282,50 @@ begin
   begin
     ABuf.SetString(X0, Y + 3 + I, BS.Vertical, LBorder);
     ABuf.SetString(X1, Y + 3 + I, BS.Vertical, LBorder);
+  end;
+end;
+
+function ModalFooterButtonHit(const AText: string; AContentW, AXRel: Integer;
+  out ALabel: string): Integer;
+var
+  LText: string;
+  LW, LStart, LRel, LI, LOpen, LN: Integer;
+begin
+  Result := -1;
+  ALabel := '';
+  if (AContentW <= 0) or (AText = '') then
+    Exit;
+  LText := AText;
+  LW := Integer(StringDisplayWidth(LText));
+  if LW > AContentW then
+  begin
+    LText := TruncateToWidth(LText, AContentW);
+    LW := AContentW;
+  end;
+  LStart := (AContentW - LW) div 2;
+  LRel := AXRel - LStart;
+  if (LRel < 0) or (LRel >= LW) then
+    Exit;
+  { 逐字符扫（底栏标签是 ASCII，字节下标 = 显示列）；遇 '[' 记组首，
+    ']' 收组。组的可见区间 = [组首-1, 组尾-1]（0 基、相对文本）。 }
+  LOpen := -1;
+  LN := 0;
+  LI := 1;
+  while LI <= System.Length(LText) do
+  begin
+    if LText[LI] = '[' then
+      LOpen := LI
+    else if (LText[LI] = ']') and (LOpen > 0) then
+    begin
+      if (LRel >= LOpen - 1) and (LRel <= LI - 1) then
+      begin
+        ALabel := System.Copy(LText, LOpen + 1, LI - LOpen - 1);
+        Exit(LN);
+      end;
+      Inc(LN);
+      LOpen := -1;
+    end;
+    Inc(LI);
   end;
 end;
 

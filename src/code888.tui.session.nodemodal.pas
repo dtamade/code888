@@ -209,8 +209,8 @@ type
       背后滚动区）。语义：`[x]` → 关；动作栏 → 选中并执行（与键盘 Enter
       同一条 `MsgModalCb` 派发）；其余框内 → 吞掉。框几何来自**本帧渲染**
       （`FModalBox`），与绘制同源；本帧未渲染过（空盒）→ 一律不消费。 }
-    function BoxClick(AKind: TMouseEventKind; AX, AY: Integer;
-      out AEffects: array of TTuiEffect): Boolean;
+    function BoxClick(AKind: TMouseEventKind; const AHome, AWorkspaceKey: string;
+      AX, AY: Integer; out AEffects: array of TTuiEffect): Boolean;
 
     { S43 子树搜索 }
     procedure RebuildSearchHits;
@@ -319,9 +319,14 @@ type
     { R-B69：当前是否处在某个子模态（search/diff/fork/X/bp）。 }
     function SubModalOpen: Boolean;
     { R-B69：关闭当前子模态（`[x]` 语义 = 关闭；Esc 的「后退一级」仍走键路）。
-      关后立刻清空 FModalBox——否则同一次点击的释放沿会拿旧盒命中，
-      把基础模态也一起关掉。 }
+      R-B71 起「释放沿不派发」成为统一规则（见 BoxClick），原先的
+      「关后清盒」不再需要，已删。 }
     procedure CloseSubModal;
+    { R-B71：当前子模态的底栏文本（与各渲染面的 ModalRenderFooter 实参同源）。 }
+    function SubModalFooterText: string;
+    { R-B71：底栏按钮分发（按标签文字，不按序号——各子模态按钮数/文案不同）。 }
+    procedure RunSubModalButton(const ALabel, AHome, AWorkspaceKey: string;
+      out AEffects: array of TTuiEffect);
     { P3-bptui：断点调用选择器装配（候选由会话经 SetBpCands 注入——
       tool/input 原文来自快照消息，nodemodal 不扫消息；
       游标走模态态 BpSel 纯面；与 fork 同形）。 }
@@ -480,7 +485,6 @@ end;
 
 procedure TNodeModalCtl.CloseSubModal;
 begin
-  FModalBox := Default(TModalGeom);
   if FState^.Modal.SearchOpen then
   begin
     SessionModalSearchClose(FState^.Modal);
@@ -547,10 +551,72 @@ begin
   ScrollBy(ADelta * kModalWheelLines);
 end;
 
-function TNodeModalCtl.BoxClick(AKind: TMouseEventKind; AX, AY: Integer;
-  out AEffects: array of TTuiEffect): Boolean;
+function TNodeModalCtl.SubModalFooterText: string;
+begin
+  if FState^.Modal.SearchOpen then
+    Result := ' [jump]  [close] '
+  else if FState^.Modal.DiffOpen then
+  begin
+    if FState^.Modal.DiffResult then
+      Result := ' [jump]  [close] '
+    else
+      Result := ' [select]  [close] ';
+  end
+  else if FState^.Modal.ForkOpen then
+    Result := ' [select]  [close] '
+  else if FState^.Modal.XOpen then
+  begin
+    if FState^.Modal.XResult then
+      Result := ' [jump]  [close] '
+    else
+      Result := ' [select]  [close] ';
+  end
+  else if FState^.Modal.BpOpen then
+    Result := ' [select]  [space=off]  [close] '
+  else
+    Result := '';
+end;
+
+procedure TNodeModalCtl.RunSubModalButton(const ALabel, AHome,
+  AWorkspaceKey: string; out AEffects: array of TTuiEffect);
+begin
+  if ALabel = 'close' then
+  begin
+    CloseSubModal;
+    Exit;
+  end;
+  if ALabel = 'jump' then
+  begin
+    if FState^.Modal.SearchOpen then
+      SearchJump(AEffects)
+    else if FState^.Modal.DiffOpen then
+      DiffJump(AEffects)
+    else if FState^.Modal.XOpen then
+      CrossJumpToSel(AEffects);
+    Exit;
+  end;
+  if ALabel = 'select' then
+  begin
+    if FState^.Modal.DiffOpen then
+      RebuildDiffTarget
+    else if FState^.Modal.XOpen then
+      CrossBuildAtSel(AHome, AWorkspaceKey, AEffects)
+    else if FState^.Modal.ForkOpen then
+      ForkRunAtSel(AHome, AWorkspaceKey, AEffects)
+    else if FState^.Modal.BpOpen then
+      BpSetAtSel(AEffects);
+    Exit;
+  end;
+  if ALabel = 'space=off' then
+    BpSetAtSelDisabled(AEffects);
+end;
+
+function TNodeModalCtl.BoxClick(AKind: TMouseEventKind;
+  const AHome, AWorkspaceKey: string;
+  AX, AY: Integer; out AEffects: array of TTuiEffect): Boolean;
 var
   LIdx: Integer;
+  LLabel: string;
 begin
   Result := False;
   { 释放沿：按下落在框内 → 本释放也归模态（即使按下已关掉模态）。 }
@@ -562,12 +628,29 @@ begin
     (AY < FModalBox.Y) or (AY >= FModalBox.Y + FModalBox.BoxH) then
     Exit;
   Result := True;                       { 框内：无论命中什么都归模态 }
+  { R-B71：**只在按下沿派发**。释放沿必须只消费、不动作——否则动作栏
+    按下开子模态后，同一次点击的释放会用**上一帧的盒几何**去命中新子模态
+    的底栏（实测：点 breakpoint 会在释放时直接设上断点）。 }
+  if AKind <> mkDown then
+    Exit;
   { R-B69：子模态先判——`[x]` 只关子模态（回基础模态），其余框内吞掉。 }
   if SubModalOpen then
   begin
     if (AY = FModalBox.Y + 1) and
       (AX >= FModalBox.X + FModalBox.BoxW - 4) then
+    begin
       CloseSubModal;
+      Exit;
+    end;
+    { R-B71：底栏按钮（[close] / [jump] / [select] / [space=off]）——
+      命中按标签分发；空隙/截断区不响应。 }
+    if AY = FModalBox.Y + 3 + FModalBox.ViewH + 1 then
+    begin
+      LIdx := ModalFooterButtonHit(SubModalFooterText, FModalBox.BoxW - 2,
+        AX - (FModalBox.X + 1), LLabel);
+      if LIdx >= 0 then
+        RunSubModalButton(LLabel, AHome, AWorkspaceKey, AEffects);
+    end;
     Exit;
   end;
   { [x] 关闭（标题行右端 3 列，与 ModalRenderBox 的 CloseX = X1-3 同源）。 }
@@ -586,8 +669,11 @@ begin
     if LIdx >= 0 then
     begin
       FState^.Modal.Sel := LIdx;
-      { 与键盘 Enter 完全同一条派发（不新开路径）。 }
-      MsgModalCb(TuiMsgModalAction(LIdx), AEffects);
+      { 与键盘 Enter **完全同一条**派发：FDispatch = 会话 ApplyMsg，会走到
+        会话层 MsgModalCb（含 AfterModalAction 的 diff/fork/断点候选装配）。
+        此前的直调 nodemodal.MsgModalCb 绕过了那层，鼠标点 diff/fork 不建
+        候选——R-B71 写门时抓到。 }
+      FDispatch(TuiMsgModalAction(LIdx), AEffects);
     end;
   end;
 end;
