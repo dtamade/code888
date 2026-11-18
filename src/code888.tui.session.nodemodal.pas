@@ -316,6 +316,12 @@ type
     procedure ClearCrossCache;
     { R-B66/R-B67：滚动核心（键盘页步进与滚轮共用的唯一钳制点）。 }
     procedure ScrollBy(ADelta: Integer);
+    { R-B69：当前是否处在某个子模态（search/diff/fork/X/bp）。 }
+    function SubModalOpen: Boolean;
+    { R-B69：关闭当前子模态（`[x]` 语义 = 关闭；Esc 的「后退一级」仍走键路）。
+      关后立刻清空 FModalBox——否则同一次点击的释放沿会拿旧盒命中，
+      把基础模态也一起关掉。 }
+    procedure CloseSubModal;
     { P3-bptui：断点调用选择器装配（候选由会话经 SetBpCands 注入——
       tool/input 原文来自快照消息，nodemodal 不扫消息；
       游标走模态态 BpSel 纯面；与 fork 同形）。 }
@@ -466,6 +472,47 @@ begin
   Result := ModalOpenRoot(FTree^.Nodes[LRoot].Id);
 end;
 
+function TNodeModalCtl.SubModalOpen: Boolean;
+begin
+  Result := FState^.Modal.SearchOpen or FState^.Modal.DiffOpen or
+    FState^.Modal.ForkOpen or FState^.Modal.XOpen or FState^.Modal.BpOpen;
+end;
+
+procedure TNodeModalCtl.CloseSubModal;
+begin
+  FModalBox := Default(TModalGeom);
+  if FState^.Modal.SearchOpen then
+  begin
+    SessionModalSearchClose(FState^.Modal);
+    ClearSearchHits;
+    Exit;
+  end;
+  if FState^.Modal.DiffOpen then
+  begin
+    SessionModalDiffClose(FState^.Modal);
+    ClearDiffCache;
+    Exit;
+  end;
+  if FState^.Modal.ForkOpen then
+  begin
+    SessionModalForkClose(FState^.Modal);
+    ClearForkCache;
+    Exit;
+  end;
+  if FState^.Modal.XOpen then
+  begin
+    SessionModalXClose(FState^.Modal);
+    ClearCrossCache;
+    Exit;
+  end;
+  if FState^.Modal.BpOpen then
+  begin
+    SessionModalBpClose(FState^.Modal);
+    ClearBpCache;
+    Exit;
+  end;
+end;
+
 procedure TNodeModalCtl.ScrollBy(ADelta: Integer);
 var
   LMaxTop, LNew: Integer;
@@ -515,6 +562,14 @@ begin
     (AY < FModalBox.Y) or (AY >= FModalBox.Y + FModalBox.BoxH) then
     Exit;
   Result := True;                       { 框内：无论命中什么都归模态 }
+  { R-B69：子模态先判——`[x]` 只关子模态（回基础模态），其余框内吞掉。 }
+  if SubModalOpen then
+  begin
+    if (AY = FModalBox.Y + 1) and
+      (AX >= FModalBox.X + FModalBox.BoxW - 4) then
+      CloseSubModal;
+    Exit;
+  end;
   { [x] 关闭（标题行右端 3 列，与 ModalRenderBox 的 CloseX = X1-3 同源）。 }
   if (AY = FModalBox.Y + 1) and
     (AX >= FModalBox.X + FModalBox.BoxW - 4) then
@@ -1661,11 +1716,13 @@ begin
   begin
     if FState^.Modal.ForkOpen then
       SessionViewModalRenderFork(ABuf, ALayout, FState^.Modal, FCache,
-        FTree^, FModel, FTheme)
+        FTree^, FModel, FTheme, FModalBox)
     else if FState^.Modal.BpOpen then
-      SessionViewModalRenderBp(ABuf, ALayout, FState^.Modal, FCache, FTheme)
+      SessionViewModalRenderBp(ABuf, ALayout, FState^.Modal, FCache, FTheme,
+        FModalBox)
     else if FState^.Modal.XOpen then
-      SessionViewModalRenderCross(ABuf, ALayout, FState^.Modal, FCache, FTheme)
+      SessionViewModalRenderCross(ABuf, ALayout, FState^.Modal, FCache, FTheme,
+        FModalBox)
     else
       SessionViewModalRender(ABuf, ALayout, FState^.Modal, FCache,
         FTree^, FModel, FTheme, FModalBox);

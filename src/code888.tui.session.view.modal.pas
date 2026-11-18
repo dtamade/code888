@@ -38,15 +38,15 @@ procedure SessionViewModalPopupRow(ABuf: TBuffer; AX, AY: Integer;
 procedure SessionViewModalRenderFork(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
   const ATree: TResponseTree; const AModel: TScrollbackModel;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; out AGeom: TModalGeom);
 procedure SessionViewModalRenderCross(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; out AGeom: TModalGeom);
 { P3-bptui：断点调用选择器渲染段（fork 同形；候选行文经 export BpRows，
   空候选诚实空态行；footer 开关走现有 SelectOn）。 }
 procedure SessionViewModalRenderBp(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; out AGeom: TModalGeom);
 
 procedure SessionViewModalRender(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
@@ -150,6 +150,7 @@ begin
       ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56,
       1 + CODE888_TUI_MODAL_SEARCH_MAX_HITS, LContentN);
     ModalRenderBox(ABuf, LG, LTitle, ATheme);
+    AGeom := LG;
     LRow := LG.Y + 3;
     if LG.ViewH > 0 then
     begin
@@ -200,6 +201,7 @@ begin
       LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
         ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
       ModalRenderBox(ABuf, LG, LTitle, ATheme);
+      AGeom := LG;
       LRow := LG.Y + 3;
       if LG.ViewH > 0 then
       begin
@@ -242,6 +244,7 @@ begin
       LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
         ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
       ModalRenderBox(ABuf, LG, LTitle, ATheme);
+      AGeom := LG;
       LRow := LG.Y + 3;
       if LG.ViewH > 0 then
       begin
@@ -375,7 +378,7 @@ end;
 procedure SessionViewModalRenderFork(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
   const ATree: TResponseTree; const AModel: TScrollbackModel;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; out AGeom: TModalGeom);
 var
   LHitN, LContentN, LShow, LRow, LTop, LI: Integer;
   LG: TModalGeom;
@@ -390,6 +393,7 @@ begin
   LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
     ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
   ModalRenderBox(ABuf, LG, SessionExportForkPickerTitle, ATheme);
+  AGeom := LG;
   LRow := LG.Y + 3;
   LTop := 0;
   if LG.ViewH > 0 then
@@ -423,7 +427,7 @@ end;
   无差异空态；S44 result 同形，数据源为 ACache.Cross*）。 }
 procedure SessionViewModalRenderCross(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; out AGeom: TModalGeom);
 var
   LHitN, LContentN, LShow, LRow, LTop, LI: Integer;
   LG: TModalGeom;
@@ -442,6 +446,7 @@ begin
     LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
       ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
     ModalRenderBox(ABuf, LG, SessionExportCrossResultTitle, ATheme);
+    AGeom := LG;
     LRow := LG.Y + 3;
     LTop := 0;
     if LG.ViewH > 0 then
@@ -484,6 +489,7 @@ begin
   LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
     ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
   ModalRenderBox(ABuf, LG, SessionExportCrossPickerTitle, ATheme);
+  AGeom := LG;
   LRow := LG.Y + 3;
   LTop := 0;
   if LG.ViewH > 0 then
@@ -517,7 +523,7 @@ end;
   数据源为 ACache.BpCands；选中反推同 fork 段）。 }
 procedure SessionViewModalRenderBp(ABuf: TBuffer; const ALayout: TTuiLayout;
   const AModal: TTuiModalState; const ACache: TSessionModalCache;
-  const ATheme: TTuiTheme);
+  const ATheme: TTuiTheme; out AGeom: TModalGeom);
 var
   LHitN, LContentN, LShow, LRow, LTop, LI: Integer;
   LG: TModalGeom;
@@ -532,6 +538,7 @@ begin
   LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
     ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 56, 9, LContentN);
   ModalRenderBox(ABuf, LG, SessionExportBpPickerTitle, ATheme);
+  AGeom := LG;
   LRow := LG.Y + 3;
   LTop := 0;
   if LG.ViewH > 0 then

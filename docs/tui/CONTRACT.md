@@ -7486,3 +7486,75 @@ step-23 │❯ 跑 30 轮工具            ▶ Exec  │❯ 跑 30 轮工具
 `check-modules` **PASS**（allowlist body 重建，edges 3303 → **3304**，
 新增 `session.nodemodal → tui.modal`）；`FULL=1 make test` **RC=0，87 个
 测试块全过**；GEN 3992 → **3993**。
+---
+
+## 120. R-B69 — 子模态的点击也必须归模态（2026-11-18）
+
+**缺陷（R-B68 的已知边界，本轮补完）**：R-B68 只回填了**基础模态**的
+`FModalBox`；五个子模态（search / diff / fork / X / bp）的渲染函数不交回
+几何，`BoxClick` 拿到空盒直接返回 `False`——框内点击继续穿透到滚动区，
+`ActionAtRow` → `ModalOpenRoot` 会 `ResetModalState`，把刚开的子模态连状态
+一起清掉；子模态的 `[x]` 实际关的是**整个模态**。
+
+**四仓对照（沿用 R-B68 结论，本刀验证「同一规则必须覆盖所有层」）**：
+
+| 仓 | 分层模型 | 判定 |
+|---|---|---|
+| codex | `owned_transcript.rs:325-333` 的 `has_modal` 判定不区分主/子模态 | **采纳**：模态层整体适用 |
+| opencode | `dialog.tsx:700-706` 滚动锁按容器，嵌套层各自持有 | **采纳判据**：每层自持命中盒 |
+| grok-build | `block_viewer/selection.rs:225-245` 命中按 `pane_area`，查看器内部再分层 | **采纳**：几何逐层传递 |
+| deepseek-harness | 区域滚动维度 `scroll = details/top/view` 逐层持有 | **采纳判据** |
+
+**实现（两文件）**：
+
+1. `code888.tui.session.view.modal.pas`：`SessionViewModalRenderFork` /
+   `…Cross` / `…Bp` 增 `out AGeom: TModalGeom`；基础渲染里的 search /
+   diff-result / diff-picker 三个分支各自 `AGeom := LG`（共 7 处赋值，
+   覆盖全部子模态出口）。
+2. `code888.tui.session.nodemodal.pas`：
+   - `SubModalOpen`（五选一）；
+   - `CloseSubModal`：按开态调对应的 `SessionModal*Close` + 清该模态缓存
+     （与键路 Esc 的「第一段」逐条同源）；**关后立刻把 `FModalBox` 置空**
+     ——否则同一次点击的释放沿会拿旧盒命中、把基础模态也关掉；
+   - `BoxClick`：`SubModalOpen` 时先判——框内一律消费；标题行右端 3 列
+     (`[x]`) → `CloseSubModal`；其余吞掉。
+
+语义分工保留：`[x]` = **关闭**（子模态整体关掉、回基础模态）；
+`Esc` = **后退一级**（diff 结果区先回候选区等），两者不同。
+
+**门**：`R-B69 sub-modal swallows inside clicks`：①点子模态正文后
+`SearchOpen` 仍为真（不得被背后 `ModalOpenRoot` 重置）；②点子模态 `[x]`
+→ 子模态关、`Modal.Root` 仍是 `u1`（回基础模态而不是全关）；③基础模态
+`[x]` 仍全关（R-B68 不回归）。
+
+**负向验证（两个，都精确红在同一断言）**：
+
+| 注入缺陷 | 结果 |
+|---|---|
+| `if False and SubModalOpen` 禁用子模态分支 | **红**：`sub-modal [x] must return to the base modal`（actual `""`——子模态 `[x]` 把整个模态关了） |
+| 撤掉 `CloseSubModal` 里的 `FModalBox := Default` | **红**：同一条（释放沿拿旧盒再命中 `[x]`，把基础模态一并关掉） |
+
+第二条证明「关后清盒」不是防御性冗余，而是**可观测行为**的必要条件。
+
+**真 tmux 证据（100×30，mock 30 轮 `Exec`）**：
+
+```
+① 基础模态点 [search]（col 38, row 22）→ 子模态：
+   ╭──────────────────────────────────────────────────────╮
+   │  search msg-…-3                                  [x]│
+   │>                                                     │
+   │no matches                                            │
+   │                   [jump]  [close]                    │
+   ╰──────────────────────────────────────────────────────╯
+② 点子模态正文（col 40, row 20）→ 子模态仍在（不重置）
+③ 点子模态 [x]（col 76, row 17）→ 子模态关、**基础模态回来**（dialog + ❯）
+④ 点基础 [x]（col 90, row 2）→ 全关，2 秒后仍关闭
+```
+
+**仍存的边界（登记 ROADMAP）**：子模态**底栏按钮**（`[jump]`/`[select]`/
+`[close]`）的鼠标点击只被吞掉、不触发动作——键路 `Enter`/`Esc` 已覆盖。
+补齐需要「按括号组命中 + 逐子模态分发」，属下一刀的纯增量。
+
+**验证**：`test_tui_session` **262/262**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3304**，本刀零新依赖边）；
+`FULL=1 make test` **RC=0，87 个测试块全过**；GEN 3993 → **3994**。

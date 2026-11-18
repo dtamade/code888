@@ -5242,6 +5242,108 @@ begin
   B.Free;
 end;
 
+{ R-B69：**子模态（search/diff/fork/X/bp）框内点击也必须归模态**。
+  R-B68 只回填了基础模态的 `FModalBox`；五个子模态的渲染函数没交回几何，
+  于是 `BoxClick` 拿空盒直接返回 False——框内点击继续穿透到滚动区
+  （`ActionAtRow` → `ModalOpenRoot` 会 `ResetModalState`，把刚开的搜索子模态
+  连状态一起清掉）。
+
+  四仓对照（沿用 R-B68 结论，本刀验证「同一规则必须覆盖所有层」）：
+  - codex `app/owned_transcript.rs:325-333`：`has_modal` 判定不区分主/子模态。
+  - opencode `dialog.tsx:700-706`：滚动锁按容器，嵌套层各自持有。
+  - grok-build `block_viewer/selection.rs:225-245`：命中按 `pane_area`，
+    查看器内部再分层。
+  - deepseek-harness：区域滚动维度（`scroll = details/top/view`）逐层持有。
+
+  判据：①子模态框内点击不改变其开态（不得被背后 `ModalOpenRoot` 清掉）；
+  ②子模态 `[x]` 只关子模态（回基础模态，基础模态仍在）；
+  ③基础模态 `[x]` 仍然全关（不回归）。 }
+procedure TestSubModalSwallowsClicks;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  K: TKeyEvent;
+  Fx: array[0..3] of TTuiEffect;
+  S: TSessionSnapshot;
+  LRow, LCol, I: Integer;
+begin
+  S := MakeTallTurnSnap(40);
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 100, 30), TCell(CELL_EMPTY));
+  Sess.Render(B);
+  K := Default(TKeyEvent); K.Code := kcEnter; K.Modifiers := [kmAlt];
+  Sess.ApplyEvent(K, Fx);
+  Sess.Render(B);
+  { 基础模态 → 点 search 动作 }
+  LRow := -1;
+  for I := 0 to B.Height - 1 do
+    if Pos('[copy]', RowAsString(B, I)) > 0 then
+    begin
+      LRow := I;
+      Break;
+    end;
+  CheckTrue(LRow >= 0, 'action bar found');
+  LCol := FindCellCol(B, LRow, 'search');
+  CheckTrue(LCol >= 0, 'search action found');
+  Sess.ApplyMouseEffect(mkDown, mbLeft, LCol + 1, LRow, 0, Fx);
+  Sess.ApplyMouseEffect(mkUp, mbLeft, LCol + 1, LRow, 0, Fx);
+  Sess.Render(B);
+  CheckTrue(Sess.State.Modal.SearchOpen, 'search sub-modal open');
+
+  { ① 点子模态标题行（框内正文）：不得被背后 ActionAtRow 清掉 }
+  LRow := -1;
+  for I := 0 to B.Height - 1 do
+    if Pos('search u1', RowAsString(B, I)) > 0 then
+    begin
+      LRow := I;
+      Break;
+    end;
+  CheckTrue(LRow >= 0, 'search sub-modal title found (search u1)');
+  LCol := FindCellCol(B, LRow, 'search');
+  CheckTrue(LCol >= 0, 'search title column found');
+  Sess.ApplyMouseEffect(mkDown, mbLeft, LCol + 1, LRow, 0, Fx);
+  Sess.ApplyMouseEffect(mkUp, mbLeft, LCol + 1, LRow, 0, Fx);
+  CheckTrue(Sess.State.Modal.SearchOpen,
+    'click inside sub-modal must not reset its state via the scrollback behind');
+  CheckEqual('u1', Sess.State.Modal.Root, 'root unchanged after inner click');
+
+  { ② 点子模态 [x]：只关子模态，基础模态仍在 }
+  Sess.Render(B);
+  LRow := -1;
+  for I := 0 to B.Height - 1 do
+    if Pos('search u1', RowAsString(B, I)) > 0 then
+    begin
+      LRow := I;
+      Break;
+    end;
+  LCol := FindCellCol(B, LRow, '[x]');
+  CheckTrue(LCol >= 0, 'sub-modal close button found');
+  Sess.ApplyMouseEffect(mkDown, mbLeft, LCol + 1, LRow, 0, Fx);
+  Sess.ApplyMouseEffect(mkUp, mbLeft, LCol + 1, LRow, 0, Fx);
+  CheckTrue(not Sess.State.Modal.SearchOpen, 'sub-modal [x] closes the sub-modal');
+  CheckEqual('u1', Sess.State.Modal.Root,
+    'sub-modal [x] must return to the base modal, not close it');
+
+  { ③ 基础模态 [x] 全关（R-B68 不回归） }
+  Sess.Render(B);
+  LRow := -1;
+  for I := 0 to B.Height - 1 do
+    if Pos('dialog u1', RowAsString(B, I)) > 0 then
+    begin
+      LRow := I;
+      Break;
+    end;
+  CheckTrue(LRow >= 0, 'base modal title found');
+  LCol := FindCellCol(B, LRow, '[x]');
+  CheckTrue(LCol >= 0, 'base close button found');
+  Sess.ApplyMouseEffect(mkDown, mbLeft, LCol + 1, LRow, 0, Fx);
+  Sess.ApplyMouseEffect(mkUp, mbLeft, LCol + 1, LRow, 0, Fx);
+  CheckEqual('', Sess.State.Modal.Root, 'base [x] still closes everything');
+  Sess.Free;
+  B.Free;
+end;
+
 { 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
   既有 modal 点击用例一律点首行（块 0），把「块→根下标」换成常量也照样绿；
   本用例用双根快照点到非 0 块，钉住 ClickRoot/ClickRootId 这条判据。 }
@@ -12327,6 +12429,7 @@ begin
   T.Test('R-B66 long subtree modal scrolls', @TestModalScrollLongSubtree);
   T.Test('R-B67 modal wheel scrolls modal', @TestModalWheelScrollsModal);
   T.Test('R-B68 modal swallows inside clicks', @TestModalSwallowsAndRoutesClicks);
+  T.Test('R-B69 sub-modal swallows inside clicks', @TestSubModalSwallowsClicks);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);

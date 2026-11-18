@@ -17259,3 +17259,20 @@
 - 验证：`test_tui_session` **261/261**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3992→**3993**。
 - 契约同步：tui CONTRACT 新增 §119。
 - 下一步：回长期循环 ①。
+
+## R-B69 — 长期机制第 61 轮：子模态的点击也必须归模态（四仓对照，2026-11-18）
+
+- 目标：补 R-B68 的已知边界——五个子模态（search/diff/fork/X/bp）未回填 `FModalBox`，框内点击仍穿透。
+- 后果：`ActionAtRow` → `ModalOpenRoot` 会 `ResetModalState`，把刚开的子模态连状态清掉；子模态 `[x]` 关的是**整个**模态。
+- 四仓对照（沿用 R-B68，本刀验「同一规则覆盖所有层」）：codex `has_modal` 不分主/子模态；opencode 滚动锁按容器、嵌套层各自持有；grok `pane_area` 命中逐层；dsh 区域滚动维度逐层持有。
+- 改动：
+  - `view.modal`：Fork/Cross/Bp 增 `out AGeom`；基础渲染的 search/diff-result/diff-picker 三分支各 `AGeom := LG`（7 处赋值覆盖全部子模态出口）。
+  - `nodemodal`：`SubModalOpen`（五选一）；`CloseSubModal`（按开态调对应 `SessionModal*Close` + 清缓存，与键路 Esc 第一段同源；**关后清 `FModalBox`**）；`BoxClick` 子模态先判——框内消费、`[x]` 只关子模态、其余吞掉。
+- 语义：`[x]` = 关闭（整体关掉回基础模态），`Esc` = 后退一级（diff 结果→候选区），两者不同。
+- 门：`R-B69 sub-modal swallows inside clicks`——①点正文 `SearchOpen` 仍真；②点 `[x]` 子模态关且 `Root='u1'`（回基础模态）；③基础 `[x]` 仍全关。
+- 负向验证（两个，都红在同一断言）：①`if False and SubModalOpen` → `sub-modal [x] must return to the base modal`（actual `""`）；②撤 `CloseSubModal` 里的 `FModalBox := Default` → 同一条（释放沿旧盒命中把基础模态一并关掉）。第二条证明「关后清盒」是必要行为，不是冗余防御。
+- 真机（100×30，mock 30 轮 Exec）：点 `[search]`（38,22）→ 子模态；点正文（40,20）→ 子模态仍在；点子模态 `[x]`（76,17）→ 子模态关、基础模态回来；点基础 `[x]`（90,2）→ 全关，2 秒后仍关。
+- 仍存边界：子模态底栏按钮（`[jump]`/`[select]`/`[close]`）鼠标点击只吞不触发（键路 Enter/Esc 已覆盖），已登记 ROADMAP。
+- 验证：`test_tui_session` **262/262**；`test-tui-nested` **RC=0 / 0 失败**；`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0 / 87 个测试块全过**；GEN 3993→**3994**。
+- 契约同步：tui CONTRACT 新增 §120。
+- 下一步：回长期循环 ①。
