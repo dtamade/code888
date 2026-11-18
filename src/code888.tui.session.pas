@@ -4715,6 +4715,18 @@ begin
     LWChanged, LHChanged);
   if LWChanged then
     SessionFollowInvalidate(FFollow);
+  { R-B80：**尺寸变化后必须先整屏清一次**。`TBuffer.Resize` 的语义是
+    「重叠区 cell 保留」，而本 Render 只画自己的区域（scrollback 只画有内容
+    的行、composer 盒位置又随高度变）——旧帧会留在新区域的空白里。
+    真机取证：80x20 → 100x30 后屏幕堆了多个 composer 盒（小内容会话，
+    失败轮 1 块 3 行）。同时作废 scrollback 行缓存，避免它按旧尺寸跳过重绘。
+    只在尺寸变化的帧付一次整屏填充，稳态零成本。 }
+  if LWChanged or LHChanged then
+  begin
+    ABuf.FillRect(TRect.Make(0, 0, ABuf.Width, ABuf.Height), ' ',
+      StyleBg(FTheme.Bg));
+    FRenderer.ClearCache;
+  end;
   FLastFrameW := ABuf.Width;
   FLastFrameH := ABuf.Height;
   LConfirmH := ConfirmLines;

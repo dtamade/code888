@@ -17431,3 +17431,15 @@
 - **取证方法纠错**：tab 栏「激活」是**背景色**，纯文本 `capture-pane` 看不到；我先误判「Tab 失效」，用 `capture-pane -e` 抓 ANSI 才看清（`48;5;242`）。屏幕取证对「颜色/样式承载的状态」必须带 `-e`。
 - 教训：候选缺陷先读实现再立项；这是第四次「登记被证伪」（R-B64c、R-B65 动作栏、R-B70 导航环、本条）。
 - 契约同步：tui CONTRACT §129（含代码引用）。
+
+## R-B80 — 长期机制第 72 轮：终端尺寸变化必须整屏重画（2026-11-19）
+
+- 取证（真 tmux）：80×20 → 120×50 → 100×30 后整屏**堆了 4 个 composer 盒** + 旧宽度碎片（`ssion=s-01…`、`───────────╮`）。
+- 根因：`TBuffer.Resize` 保留重叠区旧像素（core buffer.pas:153 注释）+ `TuiSession.Render` 只画自己的区域（小内容会话的空白行不落笔、composer 位置随高度变）→ 旧盒像素无人覆盖。
+- 修法（session.Render 一处）：`LWChanged or LHChanged`（精确宽高比较）时整屏 `FillRect` 主题底色 + `FRenderer.ClearCache`；只在尺寸变化帧付一次成本。
+- 门：`R-B80 resize leaves no stale frame`——80×20 → `B.Resize(100×30)` → 渲染 → `工作台 · composer` 恰好 1 次；再 `Resize(60×18)` → 宽档标题消失（0 次）。
+- **两条 fixture 教训**：①首版用 40 工具长轮次 → 门直接绿（内容画满每行，旧帧被覆盖）→ 改小内容（失败轮 1 块 3 行）才复现「2 个盒」；②缩小腿断言「1 个盒」红在 `actual 0`——60×18 是窄档、composer 合并单行、没有宽档标题，断言改为「0 次」。
+- 负向验证：`if False and (LWChanged or LHChanged)` → 红在 `expected 1 / actual 2`；恢复 269/269。
+- 真机复验：80×20 → 100×30 → composer 盒计数 **1**，中间 23 行全空。
+- 验证：`test_tui_session` **269/269**；nested RC=0；check-modules PASS（edges 3304）；FULL=1 RC=0（87 块）；GEN 4001→**4002**。
+- 契约同步：tui CONTRACT §130。

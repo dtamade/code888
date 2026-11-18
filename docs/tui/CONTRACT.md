@@ -8032,3 +8032,61 @@ plan→subagents` 正确循环（**注意**：tab 栏的「激活」用背景色
 
 **教训**：候选缺陷必须先读实现再立项——本轮两条都死在「读了代码」这一步；
 与 R-B64c、R-B65（动作栏）、R-B70（导航环）同类，是第四次「登记被证伪」。
+---
+
+## 130. R-B80 — 终端尺寸变化必须整屏重画（2026-11-19）
+
+**缺陷取证（真 tmux）**：建一个有失败轮的会话（1 块 3 行），连续改尺寸
+80×20 → 120×50 → 100×30，再回到 100×30 时整屏**堆了 4 个 composer 盒**
+（行 6-10 / 16-19 / 20-24 / 26-30），夹着旧宽度碎片（`ssion=s-01…`、
+`───────────────────╮`）。拖窗口、分屏、`tmux resize-pane` 都是真人日常动作。
+
+**根因（两件叠加）**：
+
+1. `TBuffer.Resize` 的语义是「**重叠区 cell 保留**，其余填 CELL_EMPTY」
+   （core `nextpas.core.tui.buffer.pas:153`）；
+2. `TuiSession.Render` 只画**自己的区域**——scrollback 只画有内容的行
+   （小内容会话的大片空白不落笔），而 composer 盒位置又随高度变化。
+
+于是旧 composer 的像素留在新区域的空白里，没有任何一次绘制覆盖它。
+
+**修法（`code888.tui.session.pas` 的 `Render`，一处）**：尺寸变化
+（`LWChanged or LHChanged`，判据是**精确宽高比较**，
+`TuiLayout` 的 `TuiSizeClassChanged` 实现即 `AOldW <> ANewW`）时：
+
+```pascal
+if LWChanged or LHChanged then
+begin
+  ABuf.FillRect(TRect.Make(0, 0, ABuf.Width, ABuf.Height), ' ',
+    StyleBg(FTheme.Bg));
+  FRenderer.ClearCache;
+end;
+```
+
+整屏填充清掉旧像素；`ClearCache` 作废 scrollback 行缓存，避免它按旧尺寸
+跳过重绘。**只在尺寸变化的帧付一次整屏填充**，稳态零成本。
+
+**门**：`R-B80 resize leaves no stale frame`（`tests/tui/test_session.lpr`）：
+①80×20 渲染 → `B.Resize(100×30)` → 渲染 → `工作台 · composer` 必须**恰好
+1 次**；②再 `Resize(60×18)`（窄档，composer 合并成单行、**没有**宽档标题）
+→ 宽档标题必须**彻底消失**（0 次）。
+
+**两条 fixture 教训（都是门逼出来的）**：
+
+1. 首版用 40 工具的长轮次 → 门**直接绿**：内容把每一行都画满，旧帧被覆盖，
+   测不出。改**小内容**（失败轮 1 块 3 行）才复现「2 个盒」。
+   → 复现「空白区不重画」类缺陷，fixture 必须**小到留下空白**。
+2. 缩小腿首版断言「1 个盒」→ 红在 `actual: 0`：60×18 属窄档，
+   `WorkbenchActive` 为假，composer 合并成单行，**根本没有**宽档标题。
+   断言改为「0 次」——窄档下旧宽档标题必须消失，这才是这条腿要守的东西。
+
+**负向验证**：`if False and (LWChanged or LHChanged)` → 门精确红在
+`resize must leave exactly one composer box: expected 1, actual 2`；
+恢复后 269/269。
+
+**真 tmux 复验**：80×20 起 → 100×30 → `工作台 · composer` 计数 **1**，
+中间 23 行全空（旧盒未残留）。
+
+**验证**：`test_tui_session` **269/269**；`test-tui-nested` **RC=0，0 失败**；
+`check-modules` **PASS**（edges 仍 **3304**）；`FULL=1 make test` **RC=0，
+87 个测试块全过**；GEN 4001 → **4002**。

@@ -5908,6 +5908,56 @@ begin
   B.Free;
 end;
 
+{ R-B80：**终端尺寸变化后必须整屏重画**。
+  `TBuffer.Resize` 的语义是「重叠区 cell **保留**，其余填 CELL_EMPTY」，
+  而 `TuiSession.Render` 只画自己的区域（scrollback 只画有内容的行、
+  composer 盒位置随高度变化）——旧帧会留在新区域里。
+
+  真机取证（tmux，失败轮作 fixture）：80x20 → 100x30 后屏幕**堆了 4 个
+  composer 盒**（行 6-10/16-19/20-24/26-30），夹着旧宽度碎片
+  （`ssion=s-01…`、`───────────╮`）。拖窗口/分屏是最常见的真人操作。
+
+  判据：80x20 渲染后 Resize 到 100x30 再渲染，`工作台 · composer` 顶边
+  必须**恰好出现一次**。 }
+procedure TestResizeLeavesNoStaleFrame;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  S: TSessionSnapshot;
+  I, LBoxes: Integer;
+begin
+  { 小内容（失败轮，1 块 3 行）——正是真机形态：scrollback 大片空白不会被
+    重画，旧帧才留得下来。40 工具的 fixture 会把每行都画满，反而测不出。 }
+  S := MakeFailSnap('tcp connect failed (111)');
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 80, 20), TCell(CELL_EMPTY));
+  Sess.Render(B);
+
+  { 模拟终端放大：core 的 Buffer.Resize 保留重叠区旧 cell }
+  B.Resize(TRect.Make(0, 0, 100, 30));
+  Sess.Render(B);
+
+  LBoxes := 0;
+  for I := 0 to B.Height - 1 do
+    if Pos('工作台 · composer', B.RowAsString(I)) > 0 then
+      Inc(LBoxes);
+  CheckEqual(1, LBoxes, 'resize must leave exactly one composer box');
+
+  { 缩小同样要清：100x30 → 60x18。窄档 composer **合并成单行**（没有
+    `工作台 · composer` 标题），所以正确结果不是「1 个盒」而是「宽档标题
+    彻底消失」——旧宽档盒残留会让它重新出现。 }
+  B.Resize(TRect.Make(0, 0, 60, 18));
+  Sess.Render(B);
+  LBoxes := 0;
+  for I := 0 to B.Height - 1 do
+    if Pos('工作台 · composer', B.RowAsString(I)) > 0 then
+      Inc(LBoxes);
+  CheckEqual(0, LBoxes, 'shrink into narrow class must drop the wide box title');
+  Sess.Free;
+  B.Free;
+end;
+
 { 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
   既有 modal 点击用例一律点首行（块 0），把「块→根下标」换成常量也照样绿；
   本用例用双根快照点到非 0 块，钉住 ClickRoot/ClickRootId 这条判据。 }
@@ -13000,6 +13050,7 @@ begin
   T.Test('R-B73 sub-modal jump paths', @TestSubModalJumpPaths);
   T.Test('R-B74 diff sub-modal buttons', @TestDiffSubModalButtons);
   T.Test('R-B75 palette slash entry', @TestPaletteSlashEntry);
+  T.Test('R-B80 resize leaves no stale frame', @TestResizeLeavesNoStaleFrame);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);
