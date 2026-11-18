@@ -388,6 +388,24 @@ begin
   Result := TakeResponse;
 end;
 
+{ R-B84：RPC 处理期间会话会把自己新增的持久事件镜像给**本连接**（与真实客户端
+  一致：响应与事件帧交错，客户端按 id 分流）。本助手只取真响应：连续跳过
+  `code888/event` 通知帧（上限 256 防死循环）。需要事件的用例仍走 RunWith +
+  TakeResponse 逐帧读。 }
+function RunResponse(const AServer: TAgentServer; const AJson: string): TJsonRpcDecodeResult;
+var
+  I: Integer;
+begin
+  Result := RunWith(AServer, AJson);
+  I := 0;
+  while Result.Ok and (Result.Msg.Kind = rkNotification) and
+        (Result.Msg.Method = 'code888/event') and (I < 256) do
+  begin
+    Result := TakeResponse;
+    Inc(I);
+  end;
+end;
+
 procedure TestSessionCreate;
 var
   D: TJsonRpcDecodeResult;
@@ -2283,7 +2301,9 @@ begin
   D := RunWith(LocalServer,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/load","params":{"id":"sl-2"}}');
   CheckTrue(D.Ok, 'load from disk across servers: ' + D.ErrorMessage);
-  D := RunWith(LocalServer,
+  { R-B84：turn 会把持久事件镜像给同一连接（真实客户端按 id/method 分流），
+    既有用例只要响应 → 走 RunResponse 跳过 code888/event 通知帧。 }
+  D := RunResponse(LocalServer,
     '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"sl-2","text":"hi"}}');
   CheckTrue(D.Ok and (JsonParse(D.Msg.Result).Root.ObjectGet('assistant').IsValid),
     'turn after load ok: ' + D.ErrorMessage);
@@ -2370,7 +2390,7 @@ begin
   V := Root.ObjectGet('parent');
   CheckTrue(V.IsValid and (V.Kind = jnkString) and
     (V.AsStr.ToString = 'fk-1'), 'fork response parent set');
-  D := RunWith(LocalServer,
+  D := RunResponse(LocalServer,
     '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"' +
     Sid + '","text":"branch"}}');
   CheckTrue(D.Ok and (JsonParse(D.Msg.Result).Root.ObjectGet('assistant').IsValid),
@@ -6192,6 +6212,8 @@ var
   Hub: TEventHub;
   D: TJsonRpcDecodeResult;
   Reply: TEventStreamReply;
+  I: Integer;
+  SawCancel: Boolean;
 begin
   LocalServer := TAgentServer.Create(
     TestTmpRoot('agent-stream') + IntToStr(GetTickCount64), @MemWrite);
@@ -6218,24 +6240,36 @@ begin
     D := RunWith(LocalServer,
       '{"jsonrpc":"2.0","id":3,"method":"code888/turn/cancel","params":{"sessionId":"w4-s1"}}');
     CheckTrue(D.Ok, 'cancel ok');
-    CheckEqual(Int64(2), Hub.CursorOf('w4-s1'), 'seq 2');
+    { R-B84 后：cancel 同时产生 hook 的 turn-cancelled 与会话自己的持久
+      session_state（对端该看到状态变化），故这里只钉「有增量」与回放语义，
+      不再钉易漂的绝对 seq。 }
+    CheckTrue(Hub.CursorOf('w4-s1') > 1, 'cancel produced ring events');
     D := RunWith(LocalServer,
       '{"jsonrpc":"2.0","id":4,"method":"code888/event/stream","params":{"sessionId":"w4-s1","cursor":1}}');
     CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'replay parses');
-    CheckEqual(1, Length(Reply.Events), 'one replay');
-    CheckEqual(Int64(2), Reply.Events[0].Seq, 'replay seq 2');
-    CheckEqual('turn-cancelled', Reply.Events[0].Kind, 'replay kind');
-    CheckTrue(Reply.Events[0].IsReplay, 'replay flag');
+    CheckEqual(Hub.CursorOf('w4-s1') - 1, Int64(Length(Reply.Events)),
+      'replay covers every event after cursor 1');
+    CheckTrue(Length(Reply.Events) >= 1, 'at least one replay');
+    SawCancel := False;
+    for I := 0 to Length(Reply.Events) - 1 do
+    begin
+      CheckTrue(Reply.Events[I].IsReplay, 'replay flag set on every row');
+      CheckEqual(Int64(I) + 2, Reply.Events[I].Seq, 'replay seq monotonic from 2');
+      if Reply.Events[I].Kind = 'turn-cancelled' then
+        SawCancel := True;
+    end;
+    CheckTrue(SawCancel, 'turn-cancelled replayed');
     CheckFalse(Reply.HasSnapshot, 'replay no snapshot');
     CheckFalse(Reply.Heartbeat, 'replay not heartbeat');
 
     { 追平 → 心跳帧。 }
     D := RunWith(LocalServer,
-      '{"jsonrpc":"2.0","id":5,"method":"code888/event/stream","params":{"sessionId":"w4-s1","cursor":2}}');
+      '{"jsonrpc":"2.0","id":5,"method":"code888/event/stream","params":{"sessionId":"w4-s1","cursor":' +
+      IntToStr(Hub.CursorOf('w4-s1')) + '}}');
     CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'idle parses');
     CheckTrue(Reply.Heartbeat, 'idle heartbeat');
     CheckEqual(0, Length(Reply.Events), 'idle no events');
-    CheckEqual(Int64(2), Reply.Cursor, 'idle cursor');
+    CheckEqual(Hub.CursorOf('w4-s1'), Reply.Cursor, 'idle cursor');
 
     { 未来 cursor → reset + 快照。 }
     D := RunWith(LocalServer,
@@ -6243,13 +6277,85 @@ begin
     CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'reset parses');
     CheckTrue(Reply.Reset, 'future cursor reset');
     CheckTrue(Reply.HasSnapshot, 'reset snapshot');
-    CheckEqual(Int64(2), Reply.Cursor, 'reset cursor');
+    CheckEqual(Hub.CursorOf('w4-s1'), Reply.Cursor, 'reset cursor = current seq');
 
     { 坏 params：缺 sessionId → -32602。 }
     D := RunWith(LocalServer,
       '{"jsonrpc":"2.0","id":7,"method":"code888/event/stream","params":{"cursor":1}}');
     CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'missing sessionId rejected');
     CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, '-32602');
+  finally
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
+{ R-B84：持久真相必须镜像进实时通道。真轮次产生的对话事件
+  （user_message_queued / session_state / message_appended）必须出现在
+  `event/stream` 回放里。缺陷取证：此前环里只有 hook 的 9 种 kind
+  （session_start / turn-cancelled / tool_use…），对话内容一个都进不来——
+  远端/手机观看者永远看不到消息到达，只能看到工具钩子。门测此前只覆盖
+  session_start 与 turn-cancelled，故缺陷长期不可见。 }
+procedure TestEventStreamMirrorsPersistedEvents;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  I: Integer;
+  SeenUserQ, SeenMsg, SeenState, SeenAssistant: Boolean;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-mirror') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mir-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    CheckEqual(Int64(1), Hub.CursorOf('mir-1'), 'only session_start at create');
+
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"mir-1","text":"hello mirror"}}');
+    CheckTrue(D.Ok, 'turn ok: ' + D.ErrorMessage);
+    CheckTrue(Hub.CursorOf('mir-1') > 1,
+      'turn events reached the live ring (was: stuck at 1)');
+
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"mir-1","cursor":1,"max":64}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'stream parses');
+    CheckFalse(Reply.Heartbeat, 'turn events present, not a heartbeat frame');
+    CheckTrue(Length(Reply.Events) >= 5,
+      'turn mirrored >=5 events, got ' + IntToStr(Length(Reply.Events)));
+    SeenUserQ := False;
+    SeenMsg := False;
+    SeenState := False;
+    SeenAssistant := False;
+    for I := 0 to Length(Reply.Events) - 1 do
+    begin
+      if Reply.Events[I].Kind = 'user_message_queued' then
+        SeenUserQ := True;
+      if Reply.Events[I].Kind = 'message_appended' then
+      begin
+        SeenMsg := True;
+        if Pos('"role":"assistant"', Reply.Events[I].Payload) > 0 then
+          SeenAssistant := True;
+      end;
+      if Reply.Events[I].Kind = 'session_state' then
+        SeenState := True;
+    end;
+    CheckTrue(SeenUserQ, 'user_message_queued mirrored');
+    CheckTrue(SeenMsg, 'message_appended mirrored');
+    CheckTrue(SeenAssistant, 'assistant message content visible remotely');
+    CheckTrue(SeenState, 'session_state mirrored');
+
+    { 负向对照：追平即心跳零事件——证明上面的事件是新增而非停在旧位点重放 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/event/stream","params":{"sessionId":"mir-1","cursor":' +
+      IntToStr(Reply.Cursor) + '}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'idle parses');
+    CheckTrue(Reply.Heartbeat and (Length(Reply.Events) = 0),
+      'caught up -> heartbeat, zero replay');
   finally
     LocalServer.Free;
     Hub.Free;
@@ -6437,6 +6543,8 @@ begin
   T.Test('event hub payload cap+lru (P2-161 W4)', @TestEventHubPayloadCapAndLru);
   T.Test('event stream codec (P2-161 W4)', @TestEventStreamCodec);
   T.Test('event stream handler (P2-161 W4)', @TestEventStreamHandler);
+  T.Test('event stream mirrors persisted events (R-B84)',
+    @TestEventStreamMirrorsPersistedEvents);
   T.Test('event stream no hub (P2-161 W4)', @TestEventStreamNoHub);
   if not T.Run then
     Halt(1);

@@ -1074,6 +1074,7 @@ code888.server.gate	nextpas.core.sync	baseline	-
 code888.server.gate	nextpas.core.sync.intf	baseline	-
 code888.server.gate	nextpas.core.time	baseline	-
 code888.server.http	code888.server.agent	baseline	-
+code888.server.http	code888.server.eventhub	baseline	-
 code888.server.http	code888.server.gate	baseline	-
 code888.server.http	code888.server.rpc	baseline	-
 code888.server.http	code888.server.web	baseline	-

@@ -154,6 +154,12 @@ type
     ErrorAtMsgId: string;
   end;
 
+  { R-B84：事件追加观察者（服务端镜像缝）。会话每次**新增**事件（载入/回放
+    不走 AppendEvent）后回调一次，让 codeServer888 把持久真相镜像进实时通道
+    （EventHub 环 + 连接推送）。单源不变：真相仍只有 events.jsonl 一份，
+    观察者只读不写、不参与持久化；nil（TUI/CLI 本进程）= 零变化零成本。 }
+  TSessionEventObserver = procedure(const ASessionId, AKind, APayload: string) of object;
+
   TSession = class
   private
     { 身份/展示 }
@@ -205,6 +211,8 @@ type
     { P0 全量计数：WAL 事件总数（内存窗口截断后仍诚实；meta.EventCount 与
       NextId 序号源，不随窗口缩水，保证 id 唯一与 List/DiskHasMore 诚实） }
     FEventTotal: Int64;
+    { R-B84 事件镜像缝：新增事件回调一次（nil = 无人听，零成本） }
+    FEventObserver: TSessionEventObserver;
     { 锁外刷盘串行化（与 FMu 永不嵌套，防并发交错；只保护 FEventFile/FSyncPending） }
     FFlushMu: INativeMutex;
     { 杂项 }
@@ -263,6 +271,9 @@ type
     destructor Destroy; override;
 
     property Id: string read FId;
+    { R-B84：事件镜像缝（服务端 BindLocal 装配；TUI/CLI 不设 = nil）。 }
+    property EventObserver: TSessionEventObserver
+      read FEventObserver write FEventObserver;
     property Root: string read FRoot write FRoot;
     property WorkspaceKey: string read FWorkspaceKey write FWorkspaceKey;
     property Title: string read FTitle write SetTitleValue;
@@ -1376,6 +1387,11 @@ begin
     临界区不持锁；Sync 按 EventSyncBatch 攒批） }
   if NeedFlush then
     FlushPendingOutside(False);
+  { R-B84：持久真相已入轨——把**同一事件**镜像进实时通道（服务端装配了观察者
+    才有；锁外调用，不与被观察者共享临界区）。载入/回放不走本过程，故不重发
+    历史；观察者只读 payload，不写会话。 }
+  if FEventObserver <> nil then
+    FEventObserver(FId, Ev.Kind, string(Ev.Payload));
 end;
 
 procedure TSession.RecordMessage(const Msg: TMessage; const ASource: string);

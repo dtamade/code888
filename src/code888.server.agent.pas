@@ -501,6 +501,12 @@ type
       ppReadOnly fail-closed——诊断/门测锚点，装配点同源单点提取） }
     function PermissionProfile: TPermissionProfile;
     procedure EmitEvent(const ASessId, AKind, APayload: string);
+    { R-B84：会话持久事件镜像缝（TSession.EventObserver 的落地）。
+      与 hook 通道共用同一投递面（EmitEvent = EventHub 环 + 连接推送），
+      但来源不同：hook 只覆盖 9 种（session_start/tool_use/…），持久轨覆盖
+      message_appended / session_state / user_message_* / turn_finished 等
+      对话内容——两套 kind 名不重叠，故不产生重复帧。 }
+    procedure NotifySessionEvent(const ASessId, AKind, APayload: string);
     { P0-2 窄临界区可观测（快照读；FTableMut 短持） }
     function CreateSlowPaths: Integer;
     function CreateContentionHits: Integer;
@@ -1388,6 +1394,10 @@ begin
       ——此处恒装配，runtime 仍零 `uses server`）。 }
     AEntry.Rt.SetTurnAllowed(@PumpSubmitAllowed);
     AEntry.Rt.BindSession(AEntry.Sess, False);
+    { R-B84：持久事件镜像缝装配——会话每次新增事件（AppendEvent）即回调本服务，
+      由 NotifySessionEvent 送入 EventHub 环 + 连接推送。放在 BindSession 之后：
+      绑定前的创建期事件（session_start 等）走 hook 通道，不重复。 }
+    AEntry.Sess.EventObserver := @Self.NotifySessionEvent;
     { M13 刀 12: config → runtime 全键——agent.* 预算/循环/压缩、
       provider.retry_*、hooks.tool_gate 门档、tools.* 超时/沙箱与 cli/TUI
       同源生效（BindSession 后、工具装配前，装配顺序对齐 TUI NewBound；
@@ -1430,6 +1440,10 @@ begin
   AEntry.FId := '';
   AEntry.FLoadedEvents := 0;
   { Rt 不 owns session；先 Rt 后 Sess 后 Hooks（对齐 Destroy 顺序） }
+  { R-B84：先摘观察者再放会话——会话若另有持有者（快照/导出），
+    残留的 Self 指针回调会在本服务销毁后变成悬垂调用。 }
+  if LSess <> nil then
+    LSess.EventObserver := nil;
   try
     if LRt <> nil then
       LRt.Free;
@@ -4646,6 +4660,13 @@ begin
   if ACtx.Session <> nil then
     SessId := ACtx.Session.Id;
   EmitEvent(SessId, ACtx.Event.Kind, string(ACtx.Event.Payload));
+end;
+
+procedure TAgentServer.NotifySessionEvent(const ASessId, AKind, APayload: string);
+begin
+  { 只做镜像：不落盘（真相已由会话自己写 events.jsonl）、不改状态。
+    EmitEvent 内部按订阅白名单/会话维过滤后入环 + 推送。 }
+  EmitEvent(ASessId, AKind, APayload);
 end;
 
 end.

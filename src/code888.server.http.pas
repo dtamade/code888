@@ -23,6 +23,7 @@ uses
   code888.server.rpc,
   code888.server.agent,
   code888.server.gate,
+  code888.server.eventhub,
   code888.server.web;
 
 type
@@ -39,7 +40,7 @@ type
 
 { 路由装配：/healthz + /readyz 免鉴权，/rpc 走 TAgentServer，/ws 双向承载 JSON-RPC，/event SSE 订阅。 }
 function NewServerHttpRouter(const AHome: string; const AGates: TSessionGateTable;
-  const AAuthToken: string): IHttpRouter;
+  const AAuthToken: string; const AEventHub: TEventHub = nil): IHttpRouter;
 { Loopback freeze (P01): hello 帧判定纯函数（/rpc 传输门与门测共用单源：
   方法 == code888/hello 的 request 才免 bearer；余下一律走既有 401）。 }
 function HttpRpcIsHello(const ABody: string): Boolean;
@@ -152,7 +153,7 @@ begin
 end;
 
 function NewServerHttpRouter(const AHome: string; const AGates: TSessionGateTable;
-  const AAuthToken: string): IHttpRouter;
+  const AAuthToken: string; const AEventHub: TEventHub): IHttpRouter;
 var
   LRouter: IHttpRouter;
 begin
@@ -167,6 +168,10 @@ begin
     begin
       LServer := TAgentServer.Create(AHome, nil, AGates, nil, AAuthToken, nil);
       try
+        { R-B84：HTTP 面每请求新建实例，若不装配共享 hub，`event/stream`
+          在 /rpc 上退化为「仅快照、cursor 0、零事件」——网页/手机经 HTTPS
+          轮询将永远看不到任何事件（真机实测）。hub 为进程级单源，只读共享。 }
+        LServer.SetEventHub(AEventHub);
         LBody := ReadRequestBody(AReq);
         LToken := THttpAgentBridge.ExtractAuthToken(AReq);
         { Loopback freeze: hello pre-auth（传输门）。R905：传输门通过后必须
@@ -214,6 +219,8 @@ begin
       end;
       LServer := TAgentServer.Create(AHome, nil, AGates, nil, AAuthToken, nil);
       try
+        { R-B84：与 /rpc 同源——WS 面同样需要共享 hub 才能提供 event/stream。 }
+        LServer.SetEventHub(AEventHub);
         if (AAuthToken = '') or ConstantTimeStrEq(LToken, AAuthToken) then
           LServer.MarkTransportAuthed;
         LSock := UpgradeWebSocket(AReq, AW);

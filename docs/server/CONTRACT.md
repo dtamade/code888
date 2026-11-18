@@ -860,3 +860,103 @@ R-A5 正向门 / 发布门）走 `fake` 或 `replay fixture`，**绕过整个真
 ---
 
 本文件作为 server 层稳定契约。
+
+## 9.43 PWA 可达 + 真相镜像 + 传输能力矩阵（R-B83/R-B84，2026-11-19；§9.42 后追加）
+
+> 证据等级沿用 `codeServer888.md` §6e 的约定：**【实测】/【源码读】/【未验证】**。
+
+### A. 三处断点（都是「看着有、实际通不了」）
+
+| 断点 | 【实测】取证 | 修法 |
+|---|---|---|
+| PWA 不可达 | `NewServerWebRouter` 只有单测在调；真 daemon 上 `/ui`、`/ui/`、`/ui/chat`、`/ui/approve` 全 **404**，而 `/readyz` 200 | 拆出 `RegisterServerWeb(ARouter, AUiRoot)` 注册进既有 router；`NewServerHttpRouter` 末尾挂载 → 一个端口一套路由 |
+| 实时通道无内容 | 跑完一轮后 `state/get` 报 `events: 8`，而 `event/stream` 恒 `cursor=1`、`events: 0`——环里只有 `session_start` | 会话 `AppendEvent` 新增观察者缝，把**同一条**持久事件镜像进环（只读 payload，不写盘） |
+| `/rpc` 假成功 | `session/create` → `{id}`；紧接着 `turn/run` 同 socket 新请求 → `-32602 unknown session` | 见 C：`/rpc` 每请求新建实例、`FEntries` 为空；状态型能力归长连接 |
+
+**为什么「实时通道无内容」是根因级缺陷**：hook 只有 9 种 kind
+（`tool_use`/`tool_result`/`oom_killed`/`session_start`/`session_end`/
+`turn_interrupt`/`pre_compact`/`post_compact`/`budget_exhausted`），**不含
+`message_appended`**。故任何远端观看者永远看不到消息到达。旧门测只覆盖
+`session_start` 与 `turn-cancelled`，所以该缺陷长期不可见。
+
+### B. 真相镜像（append-only，旧路径零变）
+
+- 缝位置：`TSession.EventObserver`（`session.core`），在 `AppendEvent` **锁外**
+  回调一次；`nil` = 零成本（TUI/CLI 本进程路径不设）。
+- 装配点唯一：`TAgentServer.BindLocal`（新建与重载共用漏斗）；`FreeLocal` 先摘
+  观察者再放会话，避免悬垂。
+- 语义：`EmitEvent` = 入环 + 连接推送。镜像**不落盘**（真相仍只有
+  `events.jsonl` 一份），**不改状态**。
+- 不重发历史：`Load` 直接 `FEvents := Evs`，不走 `AppendEvent`。
+- kind 空间不重叠：hook 9 种 × 持久轨（`message_appended` / `session_state` /
+  `user_message_*` / `turn_finished` / `tool_call_updated` / `tool_result_appended`
+  …）无同名项，故不产生重复帧。
+
+**行为变化（契约级）**：`code888/event/stream` 与 `code888/event` 通知从此交付
+**对话内容**，不再只有钩子事件。§9.40 的 cursor 语义一字不变。
+
+### C. 传输能力矩阵（【实测】）
+
+| 传输 | 会话表 | `event/stream` | 状态型方法（create/turn/cancel/approve） | 适用 |
+|---|---|---|---|---|
+| UDS / TCP（LSP 帧） | 连接内持久 | 可用 | **可用** | 本地 CLI / TUI |
+| `GET /ws`（WebSocket） | 连接内持久 | 可用（hub 共享后） | **可用** | 浏览器 / 手机 App |
+| `POST /rpc` | **每请求新建、表为空** | 可用（hub 共享后） | **不可用**（`-32602 absent`） | 只读查询 / 事件轮询 |
+| `GET /event`（SSE） | — | — | — | **【源码读】只写一帧 `server.connected` 后关闭**，非事件流 |
+
+- hub 下发：`NewServerHttpRouter(..., AEventHub)` 新增可选参数，`/rpc` 与 `/ws`
+  的每请求实例均 `SetEventHub`；daemon 传进程级同一 hub。
+  不装配时 `event/stream` 退化为「仅快照、cursor 0、零事件」（【实测】）。
+- 鉴权：`ExtractAuthToken` 接受 `Authorization: Bearer` **或** `?auth_token=`。
+  后者是浏览器侧唯一可行通路（WebSocket 无法设 header）。
+  【实测】`/event` 无 token → 401、`?auth_token=` → 200、Bearer → 200。
+
+### D. 门与负向验证
+
+- `scripts/check_web_ui.py` + `make check-web-ui`（并入 `make check`，约 6s）：
+  真服务 + 真 HTTP 断言 8 条路由（`/readyz` 对照、五条 html+doctype、
+  manifest `start_url=/ui/`、`sw.js` javascript）。
+- `test_agent` 命名用例 `event stream mirrors persisted events (R-B84)`：
+  真轮次后 `Hub.CursorOf > 1`，回放含 `user_message_queued` /
+  `message_appended`（且含 `"role":"assistant"`）/ `session_state`；
+  追平后心跳零事件。
+- **负向验证**：撤掉 `RegisterServerWeb` → 门 RC=1（7 条 404、`/readyz` 仍 200）；
+  撤掉 `EventObserver` 装配 → 镜像门红；两处恢复后均绿。
+
+## 9.44 两级事件模型（D2 契约；增量轨未实现，2026-11-19）
+
+> 本节只立约，不声称已实现。现状：真相轨已通（§9.43），**增量轨尚未接线**
+> （`grep -rn 'SetObserver' src/code888.server.*` 零命中，【源码读】）。
+
+### A. 两级的职责边界
+
+| | 真相轨 `code888/event` | 增量轨 `code888/stream`（未实现） |
+|---|---|---|
+| 权威性 | 唯一真相（`events.jsonl` 镜像） | **永不权威**，可丢 |
+| 粒度 | 整条消息（`message_appended` 自带全文） | 逐 `TStreamDelta`（`Text`/`ToolArgsFrag`/`Usage`/`FinishReason`） |
+| 落盘 | 是 | **永不** |
+| 续传 | `cursor` + `isReplay`（§9.40） | **不续传**，断开即丢 |
+| 环 | per-session 256 条（§9.40） | 无环、无 seq |
+| 目标传输 | 全部（含 `/rpc` 轮询） | 仅在线长连接 |
+
+### B. 合并规则（客户端唯一规则）
+
+1. 增量只画「在飞气泡」。
+2. 同一轮的 `message_appended`（真相）到达 → **整体替换**该气泡。
+3. 重连只补真相（`cursor`），**绝不重放增量**。
+
+推论：最终文本与断线次数、是否切后台无关（正确性只依赖真相轨）；在线时另有逐字
+效果（体验只依赖增量轨）。故**不需要**对历史事件做迁移修补——这是与 t3code
+（`cancelled`/`interrupted` 双值 + 迁移脚本补 settlement）的根本分歧。
+
+### C. 预算（先记录后断言，失败不放宽）
+
+借 dsh `benchmarks/active-stream-reconnect/` 口径：重连携带长 delta 前缀时，
+替换耗时 **≤125ms**（50ms 参考 ×2 CI ×1.25）、保留堆 **≤30MiB**。
+本仓 R-B86 落地时按此断言，不另行放宽。
+
+### D. 禁止项
+
+- 禁止把增量写进 `events.jsonl`（会把可丢数据变成真相）。
+- 禁止为增量分配 `seq` 或进入 `event/stream` 环（会污染去重语义）。
+- 禁止第二条出站路径：增量必须复用 §9.43 的同一出站队列（`FSink`/`FWriteFn`）。

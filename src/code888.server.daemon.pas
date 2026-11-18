@@ -2310,7 +2310,9 @@ begin
   EventHub := TEventHub.Create;
   StopEv := Event;
   { M14: 同端口 router 与 TCP 门闩同生命周期（Gates.Free 之前有效）。 }
-  HttpRouter := NewServerHttpRouter(AHome, Gates, AAuthToken);
+  { R-B84：HTTP 面与 TCP 面共用**同一个** hub——网页/手机经 /rpc 轮询
+    `event/stream` 才能看到与本地一致的真相。 }
+  HttpRouter := NewServerHttpRouter(AHome, Gates, AAuthToken, EventHub);
   GStopEvent := StopEv;
   { SHUT：每段入口复位 Running（同进程多段先后起停时，上一段的 Done 不污染
     下一段门测；推进单调，复位只走直接赋值——复位点唯一，在此一处）。 }

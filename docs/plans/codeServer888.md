@@ -121,6 +121,123 @@ flowchart LR
 *  Kill -9 语义：重启只恢复 `events.jsonl` 真相，在飞一律按取消/重放处理，`isReplay` 去重兜底；排队位与出站余量不恢复，门席位重建（`server.diag` 转储备查，L3）。
 * 设备：每设备独立票据，丢设备只吊销一块；hub 出站断开时序：退避重连 → cursor 续传 → `isReplay` 去重计数进租户统计 → 本地不受影响（门测 `test-server` 内命名用例，L5）；远端 presence 变 stale，重连一次补齐零重放。
 
+## §6e 远程协同最佳形态（2026-11-19 定稿；证据分级）
+
+> **写法约定**：每条断言标证据等级——**【实测】**本机真进程/真 HTTP/真 WS 观测；
+> **【源码读】**读源码得出，未运行时验证；**【未验证】**尚未取证，只作设计假设。
+> 禁止把【源码读】当【实测】引用。
+
+### 6e.1 结论：一个客户端 = 一条长连接；事件分两级
+
+```
+┌────────── 客户端（同一份 UI）─────────────┐
+│ 浏览器 PWA /ui/chat  │  手机壳（只做 3 件事） │
+│                      │  推送 · 令牌 · 保活    │
+└──────┬───────────────┴───────────┬────────┘
+       │ 长连接（WS / TCP / UDS）   │ 出站推送（可选）
+┌──────┴───────────────────────────┴────────┐
+│ codeServer888（唯一真相）                   │
+│  ├ 真相轨 events.jsonl → 环 → stream(cursor)│
+│  └ 增量轨 runtime delta → 在线连接（可丢）   │
+└──────────────────┬─────────────────────────┘
+                   │ 出站 WSS（字节级）
+             ┌─────┴──────┐
+             │ codehub888 │ 只运字节，不解析语义
+             └────────────┘
+```
+
+### 6e.2 六条裁决（含证据）
+
+**D1 · 状态型能力只在长连接上；`/rpc` 降级为只读**
+
+- **【实测】** `POST /rpc` 每请求新建 `TAgentServer`，`FEntries` 为空：
+  `session/create {"id":"wb"}` → `{id:"wb"}`；紧接着 `turn/run {"sessionId":"wb"}`
+  → `-32602 unknown session: wb`。即 `/rpc` **无状态**。
+- **【实测】** `GET /ws?auth_token=…` 是连接内单实例：`auth → session/create →
+  turn/run → event/stream` 全通，返回 8 条含 assistant 全文的事件。
+- 裁决：create / turn / cancel / approve **只**走长连接。`/rpc` 保留只读查询与
+  `event/stream` 轮询（hub 共享后可用），并对需要会话实例的方法**明确拒绝**——
+  禁止「创建成功、下个请求不存在」的假成功。
+
+**D2 · 事件分两级（整个设计的地基）**
+
+| | 真相轨 | 增量轨 |
+|---|---|---|
+| 来源 | `events.jsonl`（唯一真相） | runtime `TOpsStreamCallback` |
+| 粒度 | 整条消息 | 逐 delta |
+| 落盘 | 是 | **永不** |
+| 续传 | `cursor` + `isReplay` | 不续传 |
+| 丢失 | 不允许 | 允许 |
+| 帧名 | `code888/event` | `code888/stream` |
+
+- **【实测】** 真相轨粒度是「整条消息」：`events.jsonl` 的 `message_appended`
+  payload 已含完整 assistant 文本，一步到达。
+- **【源码读】** `TOpsStreamCallback = procedure(const ADelta: TStreamDelta)`
+  （`runtime.ops.pas:33`），`TStreamDelta` 携带 `Text` / `ToolArgsFrag` / `ToolId` /
+  `Usage` / `FinishReason`（`protocol.types.pas:215`）——完整细粒度流可用。
+- **【源码读】** `grep -rn 'SetObserver' src/code888.server.*` 零命中：server 侧从未
+  接增量观察者。故远程端今天只有粗粒度真相。
+- **【未验证】** `/ws` 是否主动推帧。源码读只见「读帧→处理→回写响应」循环、无出站
+  队列；但本轮 WS 探针按 `id` 分流会跳过事件帧，**该探针不能证明它不推**。留待
+  R-B85 用「双连接旁听」实验判定。
+- 合并规则（契约级，唯一一条）：**增量只画在飞气泡；同一 `message_appended` 到达即
+  整体替换该气泡；重连只补真相，绝不重放增量。**
+
+**D3 · UI 单源：界面只有一份，由引擎 `/ui/*` 提供**
+
+- **【实测】** R-B83 后 `/ui`、`/ui/`、`/ui/index.html`、`/ui/chat`、`/ui/approve`、
+  manifest、`sw.js` 均 200；挂载前全 404。
+- 壳只做推送唤醒 / 令牌安全存储 / 后台保活，壳内零业务分支。
+- 拒绝对照：t3code `apps/web` + `apps/mobile` 两套 UI（必然漂移）。
+
+**D4 · 推送可缺省，正确性不依赖推送**
+推送只解决及时性，`cursor` 解决正确性。无推送 → 重连补齐；有推送 → 三类（完成 /
+失败 / 待批准）。自持 VAPID / APNs；订阅表只存 endpoint+token，不存 agent 真相。
+
+**D5 · 配对带地址，不做 mDNS**
+二维码/配对码一次带出「地址 + 一次性票据」；每设备独立票据可单独吊销；令牌只进
+Keychain/Keystore。
+
+- **【实测】** `ExtractAuthToken` 接受 `?auth_token=`：`/event` 无 token → 401、
+  `?auth_token=…` → 200、`Authorization: Bearer` → 200。这是浏览器侧唯一可行的
+  鉴权通路（WebSocket 无法设 header）。
+
+**D6 · hub 只运字节**
+按 `(tenant, sessionId)` 多路复用，不解析 kind/payload；断开不影响本地。
+
+- **【实测】** 引擎缺省 `hub.enabled=false`、`hub.transport=wss`（daemon 启动行）。
+  「直连优先」已是缺省事实，不是待办。
+
+### 6e.3 五仓对照（只记与 D1–D6 相关面）
+
+| 仓 | 真源 | 它怎么做 | 裁决 |
+|---|---|---|---|
+| **opencode** | `packages/schema/src/v1/session.ts` | 细粒度 part 事件与消息分离 | **借鉴** → D2 两级模型 |
+| **deepseek-harness** | `benchmarks/active-stream-reconnect/` | 测重连携带 10 万 delta 前缀时折叠替换：50ms 参考 ×2 CI ×1.25 = 125ms 上限；保留堆 30MiB | **借鉴**：D2 替换必须有预算，R-B86 复用该口径 |
+| **grok-build** | `crates/codegen/xai-grok-pager/src/app/turn_completion.rs` | 中断是一等状态，turn 完成/中断独立收口 | **借鉴**：中断一等；收敛为单状态机 |
+| **t3code** | `apps/mobile/src/lib/connection.ts`、`orchestration-v2/RunExecutionService.ts` | relay 托管缺省、`cancelled`/`interrupted` 双值、迁移脚本补 settlement | **拒绝**：云绑定 / 双 UI / 状态分裂 |
+| **codex** | `codex-rs`、`codex-cli` | 单机 CLI + exec，无多端面 | 多端 N/A（无材料可借） |
+
+### 6e.4 超越 t3code 的三条硬判据
+
+1. **零重放补齐**：杀 App → 重连 → `cursor` 补齐，`isReplay` 去重后无重复气泡。
+2. **直连优先**：拔掉 hub，局域网/Tailscale 全功能；t3code 拔 relay 整链哑。
+3. **单状态机 + 取消留痕**：`cancelled` 不是第二个 `interrupted`；取消后手机可见
+   半截回答 + `⊘ 已中断`（依赖 R-B82）。
+
+### 6e.5 落地顺序与门
+
+| 刀 | 做什么 | 门（可证伪） |
+|---|---|---|
+| **R-B85** | `/ws` 接出站队列：TCP/WS 一套推送缝；双连接旁听实验定基线 | WS 连接收到 `code888/event`；旁听连接若零帧则把「WS 无推送」记成事实 |
+| **R-B86** | runtime delta observer → `code888/stream`（ephemeral，不落盘） | 在线逐字；强杀连接重连后只有真相、无增量；替换 ≤125ms、堆 ≤30MiB |
+| **R-B87** | `/ui/chat` 真客户端：WS + 双轨合并 + 中断/审批 | 浏览器发消息逐字出；断网 30s 重连补齐；点中断立刻停 |
+| **R-B82** | 取消保留部分输出（已批准） | 事件流有带 `cancelled` 标记的 `message_appended` |
+| **A1 壳** | 原生壳推送/存储/保活 | 关掉 App 收到三类通知 |
+
+**顺序理由**：D2 是契约级规则，先写进 CONTRACT 才好判对错；R-B85 是推送缝，R-B86 的
+增量必须挂同一缝，否则会出现第二条出站路径（违反单源）。
+
 ## §6d 手机 App（原生壳 + 一份 UI）— 规划与分阶（2026-11-19 立项）
 
 **目标**：手机上是**真 App**（可安装、有推送、能离场），而不是「手机浏览器打开一个网页」。
