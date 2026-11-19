@@ -5,6 +5,7 @@ uses
   nextpas.core.thread.init,
   nextpas.core.base,
   nextpas.core.fs,
+  nextpas.core.path,
   nextpas.core.process,
   nextpas.core.os.env,
   nextpas.core.net,
@@ -2251,16 +2252,14 @@ var
   end;
 
 begin
-  GUdsPath := '/tmp/code888-w4-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-w4-home-' + IntToStr(GetTickCount64);
-  if Exists(GHome) then
-    RemoveAll(GHome);
-  MkdirAll(GHome);
+  GHome := TempDir('', 'w4-');
+  GUdsPath := PathJoin2(GHome, 's');
   GUdsDone := Event;
   Pool.Submit(@UdsDaemonTask);
   C.Conn := nil;
   C.Buf := '';
   C.Pos := 1;
+  try
   for I := 1 to 100 do
   begin
     try
@@ -2304,7 +2303,7 @@ begin
     CheckTrue(UdsStreamWaitFrame(Cl1, Raw, Err),
       'w4 stream event frame: ' + Err);
     CheckTrue(ParseEventStreamReply(Raw, Rep), 'w4 event frame decodes');
-    CheckEqual(1, Length(Rep.Events), 'w4 one event delivered');
+    CheckEqual(1, Length(Rep.Events), 'w4 one event delivered: ' + Raw);
     CheckEqual(LCur + 1, Rep.Events[0].Seq, 'w4 event seq increments');
     CheckEqual('turn-cancelled', Rep.Events[0].Kind, 'w4 event kind');
     CheckTrue(Rep.Events[0].IsReplay, 'w4 event marked replay');
@@ -2378,7 +2377,9 @@ begin
     Cl3.Free;
   end;
 
-  { 收尾：直连 auth + shutdown 停 daemon；发完即关，ack 由循环退出见证 }
+  finally
+  ClientClose(C);
+  { Always stop the private daemon, including after an assertion failure. }
   for I := 1 to 100 do
   begin
     try
@@ -2401,6 +2402,8 @@ begin
   end;
   CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)),
     'w4 daemon loop exited after shutdown');
+  RemoveAll(GHome);
+  end;
 end;
 
 { L2-2 通道件 E2E（export 形）：同连 create → 通道 UdsSessionExport 取 Doc
@@ -5375,111 +5378,42 @@ end;
 { F9 / goal: detach-pump drop accounting. Frames dequeued by the pump
   that then fail to write (peer gone) vanish without any count: they are
   no longer in the sink, never credited flushed. Each such byte must land
-  in PumpLostBytes. Shape: many conns fire turns and close at once, so
-  detach pumps hit dead peers with non-empty sinks. }
+  in PumpLostBytes. Drive the production reactor pump on a real locally closed
+  socket and one private queued frame, rather than relying on close timing. }
 procedure TestDetachPumpLossCounted;
-const
-  TIER_P = 32;
-  TURNS_EACH = 4;
-  SHUTDOWN_BOUND_NS = 10000000000;
 var
-  Cfg: PAcceptCfg;
-  Ctl: IThreadPool;
-  Cs: array of TClient;
-  FastP: TFakeProvider;
   L: ITcpListener;
+  Client, Peer: ITcpStream;
+  Sink: IConnSink;
   D0, D1: TConnDelivery;
-  K, J: Int64;
-  Home: string;
-  Stopped, ShutSent: Boolean;
-  Sh: TClient;
+  Frame, Remaining: string;
 begin
-  SetConnMaxWorkers(8);
-  SetConnMaxTurnWorkers(8);
-  SetConnMaxAsyncWorkers(8);
-  FastP := nil;
-  Ctl := nil;
-  L := nil;
-  Stopped := False;
-  ShutSent := False;
+  L := TcpListen('127.0.0.1', 0);
   try
+    Client := TcpConnect('127.0.0.1', L.LocalAddr.Port);
+    Peer := L.Accept;
+    Sink := TConnSink.Create(4);
+    Frame := FramePayload('{"jsonrpc":"2.0","id":"f9-closed-write-marker","result":null}');
+    { Local close makes the actual TryWrite fail after this private queue is
+      dequeued. A fast healthy peer cannot consume the edge before the check. }
+    Peer.Close;
     D0 := ConnDeliveryStats;
-    FastP := TFakeProvider.Create('fake-reply');
-    RegisterProvider('fake', FastP);
-
-    Home := '/tmp/code888-daemon-pumploss-' + IntToStr(GetTickCount64);
-    L := TcpListen('127.0.0.1', 0);
-    New(Cfg);
-    Cfg^.Listener := L;
-    Cfg^.Home := Home;
-    Ctl := CreateThreadPool(1);
-    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
-    TSleep.ForDuration(TDuration.FromMilliseconds(200));
-
-    SetLength(Cs, TIER_P);
-    for K := 0 to TIER_P - 1 do
-    begin
-      PoolClientOpen(Cs[K], L);
-      ClientSend(Cs[K], '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",' +
-        '"params":{"id":"tp' + IntToStr(K) + '","root":"/tmp"}}');
-    end;
-    for K := 0 to TIER_P - 1 do
-      for J := 0 to TURNS_EACH - 1 do
-        SendAsync(Cs[K], '{"jsonrpc":"2.0","id":' + IntToStr(2 + J) +
-          ',"method":"code888/turn/run",' +
-          '"params":{"sessionId":"tp' + IntToStr(K) + '","text":"hi"}}');
-    { 先等 turn 跑完（帧已在各出站 Sink 里），再关连接——泵随后必撞死端，
-      PumpLost deterministic。旧形状发完即关，turn 多在关后才完成，帧进
-      已关 Sink 记 DropClosed，PumpLost 看运气（F10 之后恒 0）。 }
-    K := GetTickCount64;
-    J := TurnStats.Completed;
-    while (TurnStats.Completed - J < TIER_P * TURNS_EACH) and
-      (GetTickCount64 - K < 15000) do
-      TSleep.ForDuration(TDuration.FromMilliseconds(20));
-    for K := 0 to TIER_P - 1 do
-    begin
-      try
-        Cs[K].Conn.Close;
-      except
-        on E: ENetworkError do
-          ;
-      end;
-      Cs[K].Conn := nil;
-    end;
-    TSleep.ForDuration(TDuration.FromMilliseconds(1500));
-
-    PoolClientOpen(Sh, L);
-    ClientSend(Sh, '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
-    ClientClose(Sh);
-    ShutSent := True;
-    Stopped := Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS);
-    CheckTrue(Stopped, 'accept loop stopped after fire-forget flood');
-    PoolReleaseBounded(Ctl, Stopped);
-
+    CheckTrue(Sink.TryEnqueue(Frame), 'F9 private frame is queued');
+    ReactorPumpQueueForTest(Peer, Sink);
     D1 := ConnDeliveryStats;
-    WriteLn('  F9 detach-pump loss count: pumplost=',
-      IntToStr(D1.PumpLostBytes - D0.PumpLostBytes));
-    CheckTrue(D1.PumpLostBytes - D0.PumpLostBytes > 0,
-      'dequeued-then-undeliverable bytes counted');
+    CheckFalse(Sink.RecvFrameTimeout(Remaining, 0), 'F9 frame was actually dequeued');
+    CheckEqual(Int64(Length(Frame)), D1.EnqueuedBytes - D0.EnqueuedBytes,
+      'F9 measures exactly its own frame');
+    CheckEqual(Int64(Length(Frame)), D1.PumpLostBytes - D0.PumpLostBytes,
+      'dequeued-then-undeliverable bytes counted exactly');
+    CheckEqual(Int64(0), D1.FlushedBytes - D0.FlushedBytes, 'failed frame is never delivered');
+    CheckEqual(Int64(0), D1.DetachLostBytes - D0.DetachLostBytes,
+      'dequeued bytes are not classified as queued detach loss');
   finally
-    if (Ctl <> nil) and (not ShutSent) and (L <> nil) then
-    begin
-      try
-        PoolClientOpen(Sh, L);
-        ClientSend(Sh,
-          '{"jsonrpc":"2.0","id":99,"method":"code888/control/shutdown"}');
-        ClientClose(Sh);
-        ShutSent := True;
-      except
-      end;
-    end;
-    if Ctl <> nil then
-    begin
-      PoolReleaseBounded(Ctl, Ctl.WaitAllTimeout(SHUTDOWN_BOUND_NS));
-    end;
-    SetConnMaxWorkers(0);
-    SetConnMaxTurnWorkers(0);
-    SetConnMaxAsyncWorkers(0);
+    if Sink <> nil then Sink.Close;
+    if Peer <> nil then Peer.Close;
+    if Client <> nil then Client.Close;
+    L.Close;
   end;
 end;
 { F10：慢连接出站断开不断生产者。8 连接各发 6 个 700KB 大回复 turn 且永不

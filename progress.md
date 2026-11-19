@@ -17515,3 +17515,55 @@
 - 收口范围：只完成 MC1.0 runtime 前置，待文档检查后显式提交；HTTP 新红门仍保留在 stash，不在这次全量的注册项中，不能据全量绿声称 HTTP 作用域已修。下一刀恢复原文、重编复现，再做 server owner/lease。
 - 最终文档收尾：`make docs-check` / `make check-duplication` / `git diff --check` 均 **RC=0**，GEN=4008。23:51 CST 完成此切片验证与文档收口；提交时间与提交号以 git 历史为准。
 - 集成边界：MC1.0 在 `task/mc1-session-ownership-20261119` 独立提交，继续保留隔离工作树；本次不把未完成的 MC1 当作已集成到主树。原主工作树检查仍干净，未执行 merge、worktree remove 或 branch 删除。下一刀从本提交继续恢复 server 红门并实现 owner/lease。
+
+## R-B85-MC1.2 — 共享 owner 生产接线（2026-11-20，已验收，独立分支）
+
+- 时间：开始 2026-11-20 02:03；结束 2026-11-20 06:37 CST（最终产品门已结束，随后文档核对与本地提交）。
+- 目标：恢复 HTTP 红门并完成 server registry/owner/operation → agent/HTTP/daemon 接线；不把本切片当作完整 MC1、恢复协议或 App 完成。
+- 基线：工作分支 `task/mc1-session-ownership-20261119` / HEAD `f4d09df4`；原有未提交 Makefile、gate、agent/http 测试与新增 sessions 单元/组件测试继续保留。其它两个 code888 worktree 只读检查干净，未改动或合并。
+- 已实跑红：`build/bin/test_http --filter 'http rpc session survives requests'` RC=1，0/1/0，准确返回 `unknown session: mc1-scope`。
+- 实现进行中：连接 `FEntries` 改持 registry owner lease；creating 槽在 builder 前认领，创建/加载/重载经共享入口；daemon 各传输共用 canonical config/provider/tools/审批/断点/hub/stop。payload 观察者属于 owner，连接只处理过滤与回包。异步 context/执行段通过强引用保活 operation，并保存恢复 TLS。
+- 静态审查发现并修正：operation 原持有原生读锁，最后取消快照/异步线程可能异线程释放；现改为 payload 强引用与执行阶段标记，execution 后 reload 拒绝，原生 pin 只留在调用线程。此项尚待新增行为门验收，不能只凭源码称已闭环。
+- 第一轮验证：固定 core `/home/dtamade/.cache/gotmp/opencode/mc1-core-verify-100a94-20261119/core` 编译接线成功；HTTP focused 1/0/0。agent 首跑 152/3/0，三处回归为复用误计 contention、门占用 stale 标记和额外 sink 事件改变响应顺序；修正后 agent 全套 **155/0/0**。daemon 首跑 **85/0/0**；HTTP 全套首次 42s 预算用尽（RC=124），没有计绿，改用有界 180s 等待并保留日志。
+- 日志：`build/logs/mc1-owner/` 中 `http-wiring-first.log`、`agent-wiring-first.log`、`agent-wiring-green.log`、`daemon-wiring-first.log`、`http-wiring-suite.log`；首轮失败不覆盖。
+- 下一步：完成 owner/agent 并发与释放审查、新增集成门及负控，修复剩余问题，同步契约/登记后执行静态与扩大回归。WS 生成期间控制、重试幂等、完整恢复仍在后续 MC 切片；当前没有该链路通过的声明。
+- 第二阶段验收：新增门由主线程在固定 core `100a94635417` 重编并实跑 **19/0/0**，含并发 creating/失败唤醒、owner 跨连接/磁盘归属、2305 条截窗水位、hub 单次发布、异线程取消引用、真实 runtime done 屏障/异常，以及 queued unbind/reload 锁序。该结果取自 `owner-integration-first.log`，没有将子代理默认 core 的联调结果混入本轮固定基座证据。
+- 审查修复：将 bind/unbind 分派移到统一 `PinRead` 之前，消除“读 pin 等 gate / reload 持 gate 等写 pin”的循环等待；context 终态清理分层 `finally`，尾帧/统计异常不能跳过 operation 与在飞释放。移除构造器持久写入 threadvar 的旧装配，改由明确 Handle/执行段作用域设置恢复。
+- 负控四组均实跑红后还原：HTTP 改回每请求私有 registry→`unknown session`；撤 execution 阶段拒绝→替换异常门红；hub 双 publish→期望 1 实际 2；把读 pin 放回 unbind 等 gate 之前→5s 有界锁序门红，夹具仍完成清理。日志分别为 `negative-private-owner.log`、`negative-stage.log`、`negative-double-publish.log`、`negative-bind-pin.log`。还原后已核对 HTTP 两处共享 registry、单 publish、execution 拒绝和 gate-before-pin 源码，下一阶段统一重编复绿。
+- 夹具隔离：HTTP 全套首轮 90/1/6 的唯一失败为前序 peer 测试注册 `peer-slow` 污染新门的默认文本预期；新门现在局部保存/恢复 fake registry，并分默认 router/canonical provider 两种装配断言。修正夹具首次 focused 又暴露 fake 尚未注册的异常，已按 `ProviderRegistered` 分支修正；不把这两次当产品链路失败或掩去日志。后续 focused 1/0，agent 最新 155/0。
+- 扩大验证开始：`FULL=1 make check` 在私有 HOME/XDG/Git 夹具身份、真实磁盘 TMPDIR 与固定 core 上后台运行（shell `sh_1f5313f67001dNx2StL5lw7Xe0`）；环境清单 `verification-environment.json`、结果 `final-check.{log,json}`。当前 `/tmp` 仅约 188MiB 可用，故不把临时根放在 `/tmp`，没有删除任何其它会话数据。最终结果待完成，不提前计绿。
+- 静态扩大门结果：上述 `FULL=1 make check` **RC=0，348.2s**；包括模块/allowlist、重复实现、文档、core 门与真实 daemon 同端口 PWA 路由。生产/测试源码随后冻结，文档收口后再做文档核对。
+- 全量验收调度自纠：主代理误重复启动两份 `make test`，共用日志和夹具；两次均精确停止本次任务进程组（1381342/1382394，RC=143），日志重命名为 `invalid-duplicate-full-test.log`，**整轮无效、不采用通过数**，没有影响用户/其它会话进程。重新创建私有验证 HOME/TMPDIR，加入非阻塞文件锁防止重复启动；唯一有效运行 shell 为 `sh_1f53926d5001Skc6wD4UMYFfH0`，结果只认 `final-full-test-single.{log,json}`，环境 `verification-environment-final.json`。源码 SHA256 前后比对写入结果，等待完成。
+- 最终传输审查新增 P2：公开入口重复的 `AEventHub=nil` 会在 `SetEventHub` 清空连接视图，尽管共享 registry 已有 canonical hub；生产 accept 链显式传同 hub 不触发，但合法复用入口会退化 cursor=0。独立 probe `probes/mc12_canonical_hub.lpr` 动态准确红 **0/1/0**（期望 cursor 1，实际 0）；私有编译副本仅增加 shared+nil 早退后 **1/0/0**。日志 `hub-probe-{red,green}{,-build}.log`。为保持在跑全量源码不变，尚未把这一行修正落入工作树；全量结束后须将门迁入 `test_sessions`、落修正、移除临时 probe，并补跑 server 与相关静态门，不能把副本复绿当作主树已修。
+- 首轮完整回归未通过：`final-full-test-single.json` RC=2 / 944.3s / source_unchanged=true。已结束套件汇总 76 块、3314 passed，但 daemon 套件没有汇总就因错误 124 超时，原始日志还明确有 W4 断言失败；因此不能引用 JSON 的 failed=0 声称无失败。该轮并未执行余下套件，保留原日志而不覆盖。
+- W4 根因实证与修复：先给旧 wire 夹具补整个场景的 `finally` shutdown、私有 TempDir 和失败原文，错误从 600s 超时变为约 68ms 有界返回。捕获的两帧分别为 `session_state: Cancelled` 与 `turn-cancelled`，证明是本轮把 sink 路 idle cancel 也切成同步 `Cancel` 的兼容回归。恢复“sink 路 RequestCancel；直回且 idle 才 Cancel”，原一事件断言不放宽，门恢复 **1/0/0**。日志 `w4-bounded-red.log` / `w4-final.log`。
+- 最终寿命审查新增 P2：metrics done hook 抛异常时，context/registry/在飞虽归零，异常仍会越过 runtime `StopNow` 的机器 owner 票归还。新增 pump 实际析构信号后旧实现准确红（`machine-release-red.log`），不再把计数归零当析构证据。server 完成回调现在在 `finally` 清理后隔离外抛异常，保证正常返回 runtime；未改 runtime 模块。canonical hub 缺省门已迁入 `test_sessions`，临时 hub probe 已移除。
+- 新主工作树专项门：固定 core 重编后 owner **20/0/0**（含实际 pump 析构与 nil hub）、agent **155/0/0**、W4 **1/0/0**，均 RC=0，记录在 `owner-final.log`、`agent-final.log`、`w4-final.log`。此前私有副本结果与主工作树结果严格分开。
+- 资源/工具链自纠：共享 `/tmp` 已满，shell heredoc 在执行前即失败；没有清理其它会话目录。改用仅当前验证进程可见的 bwrap bind，将私有真实磁盘目录映射为 `/tmp`，保留 uid=1000；首个构建暴露 `/dev/null` 权限问题，显式 `--dev-bind /dev /dev` 后解决。后续构建发现私有 FPC 配置读取异常，检查/重新复制原配置后复绿，不推断删除来源。最终 runner 将编译器 HOME 与可变测试 HOME 分离，Git 夹具配置亦独立保存，避免验证资源被夹具污染。
+- 最后阶段 runner `probes/mc12_verify.py` 带非阻塞锁、真实私有 TMPDIR/进程级 `/tmp` 映射、固定 core 前后 HEAD 与完整 server/test 源码 SHA256 校验，先运行 `test-server`（shell `sh_1f55a9663001Ts6crVMxAJlPJa`）。结果待返回；后续只认 `final-v2-*.{log,json}`，不会把上述失败轮拼成一次完整通过。
+- 私有 `/tmp` 下首轮模块回归 RC=2 / 72.3s：4 个 summary 块、277 passed、1 failed，唯一失败为旧 F9 夹具的 PumpLost>0。失败日志与元数据另存 `module-first-f9-*`。专项复现显示关闭前 Enqueued=Flushed=259953、PumpLost=DetachLost=0，证明所有字节已经送达，“先等 turn 再关闭”仍未强制造成测试所需的写失败，不能把 PumpLost=0 认定为记账 bug。
+- F9 改为可证伪边界：通过与已有 RunConnWriter 同类的零行为直驱缝 `ReactorPumpQueueForTest` 调用原生产泵，不注册连接或 poller；真实已关闭 TCP 端 + 一个私有队列帧，精确断言出队、PumpLost=83、Flushed/DetachLost=0。门先绿；临时去掉生产泵失败/closed 两臂的计数后准确红（期望 83、实际 0），还原 SHA256 逐字节一致。记录 `f9-controlled-green.log`、`f9-negative-counter.log`、`f9-restoration.sha256`。未改生产计数或降低 C9/F10 等负载预算；fixture 施工中的字段/计数开关错误不算产品行为红。
+- 当前重新执行完整 `test-server`（shell `sh_1f57759b3001I2iD085yuLZhvo`）；通过后继续静态与全量，尚未提交或标 MC1.2 验收完成。
+- 该轮模块已通过 daemon 等前 6 个套件（299 passed、无失败行），但 HTTP 在 peer matrix 中被 600s 截断，RC=2 / 683.9s；归档为 `module-http-timeout*`。不能将已结束套件的 failed=0 当作整个模块通过。
+- HTTP 进一步定位：实际下一用例为 TCP peer matrix，并非 healthz/UDS。补上 PeerRpc/PeerDrain 的真实 socket 读截止时间、load 总预算，以及断言失败时走既有内部 control dispatcher 停当前 fixture daemon 的 finally；原场景遂在约 9.86s 报出真正失败：S4 shed=0。源码静态核读同时确认固定 core 的 `FillUnixSockAddr` 已在 107 字节以上明确拒绝并保留 NUL，未给生产 daemon 增加路径别名或 healthcheck/provider 配置依赖。
+- S4 根因是串行“auth/create/turn”把磁盘准备开销混入 offered load；真实磁盘上旧发送速率不足以形成洪泛。现先准备所有独立连接/会话，再取计数基线、集中发 turn 并保持连接至终态；N、调度帽、非零且不超上限的 shed、终态总数守恒断言均未降低。focused **1/0/0、约 10.14s**，日志 `peer-bounded-repro.log` / `peer-burst-green.log`。这不替代 MC1.3 的建流后断开发起端门。
+- 现冻结上述源码重跑完整 `test-server`（shell `sh_1f5973da7001aTwfrJsrbZoF10`）；后续步骤仍为 `python3 probes/mc12_verify.py check test`，完成后更新契约/路线图验收状态并提交当前分支，不合 main、不删 worktree。
+- **模块最终通过**：该次 `FULL=1 make test-server` **RC=0，143.7s，9 个套件、420 passed / 0 failed / 6 skipped，failure_lines=0**。server/test 源码摘要前后相同，core 前后均 `100a94635417` 且工作树干净。6 个跳过沿用 HTTP 公网/跨主机等环境门，不视为这些能力通过。结果 `final-v2-test-server.{log,json}`，配套元数据已留存为 `module-final-{environment,source}.json`。
+- 已启动最终 `python3 probes/mc12_verify.py check test`（shell `sh_1f59da74b001ebE7ozCWvcmcZY`），在同一冻结源码、相同固定 core 与隔离约束下串行运行完整静态和应用全量。此时仍未提交、未标 MC1.2 DONE；只在该轮结果返回并核对后收口，避免把模块通过当作应用全量通过。
+- 该轮 **最终静态 RC=0 / 353.2s**，源码摘要相同、core 100a94635417 前后干净。应用全量随后停在 Git：RC=2 / 292.7s / 6 块、780 passed / 2 failed；失败为两个空仓 Log 门。server 及 Git adapter、Git 测试源未变，Git 目标闭包只含 protocol/workspace.git，不依赖 server；相同环境的命名空间内外均复现，未归因为 bwrap 路径。
+- Git 失败的配置对照：最终 runner 为隔离身份只设置独立 `GIT_CONFIG_GLOBAL`，没有同时提供 `$HOME/.gitconfig`；复制同一份夹具配置到 HOME 后两个空仓门立刻通过，移走 HOME 副本又准确复现，再恢复后 Git 全套 **42/0/0**，且两份配置字节一致。记录 `git-empty-{native,private-tmp}.log`、`git-home-config-{empty,large}.log`、`git-missing-home-negative.log`、`git-suite-home-config.log`。修 runner 同时提供 HOME 副本，未改 Git 产品模块；失败轮另存 `full-git-fixture-*`，不覆盖。
+- 保留最终静态的有效通过结果（产品/测试源码未变），以修正后的完整隔离配置单独重跑 `python3 probes/mc12_verify.py test`（shell `sh_1f5aedce5001kGU3L3xWarrhxz`）。仍待全量结果，不把 Git focused 或 server 模块绿色替代全量绿色。
+- 该轮应用全量 RC=2 / 418.1s / 77 块、3398 passed / 1 failed，core 干净且源码未变；Git 已通过，唯一失败为原 F10 健康连接收不到 turn 回复。数据为 completed=49/running=0、无错误响应，不能据此直接称“池阻塞”。失败轮已归档 `full-f10-queue-*`。
+- F10 定位到真实产品缺口：临时仅跟踪健康 `tb` 回复入队，复现 `bytes=716906 closed=FALSE full=TRUE`；三次原配置复现退出码为 0/0/1（`f10-trace-repeat-*.log`），失败时已经完成全部执行而终态被通知占位挤掉。临时跟踪代码在修复前已删除并以 SHA256 核对逐字节还原，未靠调高队列或延长 30s 读取门糊绿。
+- 必要修复限定 server 模块：原一个 core IChannel、总容量 N、FIFO 均不变；daemon 两处出站构造显式启用响应保留额度，普通通知最多占 N−1，reply 可用所有余量；旧构造器/入站 inbox 默认不启用。新增 `TryEnqueueReply` 并接同步/异步/错误/控制/shed 回包，普通入队/出队额度与字节记账以实例 mutex 配对。不增加线程/通道/阻塞重试，不声称任意多个并发 reply 都不满；MC1.3 的接纳/关联预算仍未完成。五仓核读与选择理由已补入主规划 §6e.5，契约在 server §9.45。
+- 红绿证据：缺 API 编译日志同时出现夹具 TFake 导入错误，后者纠正后不计为产品行为红；随后组件配额门绿而真实同步回包门 **0/1/0**、两条实际异步 done 预填门 **0/2/0**。接入显式 reply 入口后组件 **3/0**、同步 **1/0**、实际异步 **2/0**。新增总容量/FIFO、容量1/旧模式、并发数据生产者、真实同步回包四条注册门；既有异步门也改为 4 槽通知预填。GEN=4036。
+- 修复后主线程实跑 agent **159/0/0**、owner **20/0/0**，F10 原场景连续三次 **1/0/0**（约 2.18/2.38/2.51s）。另逐字节确认 F10 fixture 主体与 HEAD 相同，runtime.sched 限额文件未改，`f10-fixture-unchanged.sha256` 留证。新增队列锁序/Closed 分桶/预算/FIFO 的独立只读审查未报告新增 P0/P1/P2；这是静态结果，不替代动态门。
+- 新源码现重跑完整 server（shell `sh_1f5da64e0001n7BxBywNTNjWcJ`），通过后重新跑静态与应用全量；先前 420/0/6 和静态绿色均早于本次必要修复，不再作为新源码的最终验收。仍未提交、未标 MC1.2 DONE。
+- **响应保留后的模块完整验收通过**：该轮 `FULL=1 make test-server` **RC=0 / 168.0s / 9 套件、424 passed / 0 failed / 6 skipped**，failure_lines=0；server/test 源码摘要前后一致，core 仍为 100a94635417 且前后工作树干净。元数据另存 `module-response-reserved-{environment,source}.json`，不覆盖旧 420 门对应的历史环境。
+- 已启动响应保留版最终 `python3 probes/mc12_verify.py check test`（shell `sh_1f5e00a2a001n20Ks0CWuBCiZL`），Git 配置同时提供独立 global 路径与 HOME 副本、FPC HOME 单独冻结，私有进程级 `/tmp` 与固定 core 均沿用。此轮尚未返回，不把 424 模块绿色当作应用全量绿色；等待完成后才更新 DONE 与提交。
+- **最终验收完成**：上述同一冻结版本完整静态 **RC=0 / 341.8s**；应用全量 **RC=0 / 800.5s / 88 套件、3859 passed / 0 failed / 6 skipped**，failure_lines=0。源码摘要前后一致；core 前后均 `100a94635417fd07ebfd8039ad47bd3fdd919b36` 且工作树干净。没有将失败轮的局部结果拼接成全量通过；完整成功轮见 `final-v2-{check,test}.{log,json}`，模块成功轮为 `final-v2-test-server.{log,json}`。
+- 六项跳过严格对应既有 gated 1–6：public hub、cross-host、QUIC facade、chaos link、tenant scale、audit DB 的 opt-in 环境未配置；不将这些门当作通过。全量与模块、静态的成功记录已聚合到 `build/logs/mc1-owner/acceptance.json`，收口时再次将当前产品/测试源码逐项对照其 SHA256，全部相同。
+- 临时验证 runner 已归档为 `build/logs/mc1-owner/verification-runner.py`，仓内临时 `probes/mc12_verify.py` 已移除；验证环境/失败日志保留，不提交生成物。应用改动只在当前 server 模块及相关测试、Makefile/登记/契约，没有修改 Git 产品代码、runtime 源码或 core；没有合 main、删除分支/worktree、清理其它会话 `/tmp` 数据。
+- 收口边界：MC1.2 owner/lease、统一 canonical 装配、强取消快照、实际执行段寿命、事件单次镜像与原总容量内的响应保留均已验收；本轮文档将 MC1.2 勾选完成。MC1.1 的 WS/断线门、MC1.3–MC1.5、完整恢复、R-B82 与 App 仍按主规划未完成，不据本次全量绿色作扩大完成声明。
+- 下一步唯一：MC1.3 先以真实建流后屏障验证同 WS 控制与原连接断开存活，再实现异步读帧/执行分离、单写出口、接纳/回包关联预算；当前工作分支保留，提交号与提交时刻以 git 历史为准。
+- 最终文档复核 `make docs-check` **RC=0**（GEN=4036、相对链接与登记一致），`git diff --check` 干净；收口时再次核对产品/测试源码摘要一致。按项目提交纪律仅在当前工作分支做本地提交，main 与 baseline 工作树保持未改，后续合并/清理未获本轮授权也未执行。

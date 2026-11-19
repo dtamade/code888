@@ -957,6 +957,7 @@ code888.server.agent	code888.server.relay.link	baseline	-
 code888.server.agent	code888.server.relay.stats	baseline	-
 code888.server.agent	code888.server.rpc	baseline	-
 code888.server.agent	code888.server.schema	baseline	-
+code888.server.agent	code888.server.sessions	baseline	-
 code888.server.agent	code888.server.signals	baseline	-
 code888.server.agent	code888.server.superset	baseline	-
 code888.server.agent	code888.server.transport	baseline	-
@@ -1022,6 +1023,7 @@ code888.server.daemon	code888.server.relay	baseline	-
 code888.server.daemon	code888.server.relay.audit	baseline	-
 code888.server.daemon	code888.server.relay.stats	baseline	-
 code888.server.daemon	code888.server.rpc	baseline	-
+code888.server.daemon	code888.server.sessions	baseline	-
 code888.server.daemon	code888.server.transport	baseline	-
 code888.server.daemon	code888.version	baseline	-
 code888.server.daemon	nextpas.core.base	baseline	-
@@ -1077,6 +1079,7 @@ code888.server.http	code888.server.agent	baseline	-
 code888.server.http	code888.server.eventhub	baseline	-
 code888.server.http	code888.server.gate	baseline	-
 code888.server.http	code888.server.rpc	baseline	-
+code888.server.http	code888.server.sessions	baseline	-
 code888.server.http	code888.server.web	baseline	-
 code888.server.http	nextpas.core.base	baseline	-
 code888.server.http	nextpas.core.bytes.ops.text	baseline	-
@@ -1155,6 +1158,18 @@ code888.server.rpc	nextpas.core.text.conv	baseline	-
 code888.server.schema	code888.server.rpc	baseline	-
 code888.server.schema	code888.version	baseline	-
 code888.server.schema	nextpas.core.json.builder	baseline	-
+code888.server.sessions	code888.config	baseline	-
+code888.server.sessions	code888.hooks	baseline	-
+code888.server.sessions	code888.provider	baseline	-
+code888.server.sessions	code888.runtime	baseline	-
+code888.server.sessions	code888.server.approval	baseline	-
+code888.server.sessions	code888.server.breakpoint	baseline	-
+code888.server.sessions	code888.server.eventhub	baseline	-
+code888.server.sessions	code888.server.gate	baseline	-
+code888.server.sessions	code888.session	baseline	-
+code888.server.sessions	nextpas.core.base	baseline	-
+code888.server.sessions	nextpas.core.exception	baseline	-
+code888.server.sessions	nextpas.core.sync	baseline	-
 code888.server.signals	nextpas.core.base	baseline	-
 code888.server.superset	code888.protocol	baseline	-
 code888.server.superset	code888.session	baseline	-

@@ -17,15 +17,19 @@ type
   PFrame = ^TFrame;
   TFrame = record
     Bytes: string;
+    IsReply: Boolean;
   end;
 
   IConnSink = interface
     function TryEnqueue(const AFrame: string): Boolean;
+    { Explicit RPC reply classification; preserves the same bounded FIFO. }
+    function TryEnqueueReply(const AFrame: string): Boolean;
     function RecvFrame(out AFrame: string): Boolean;
     function RecvFrameTimeout(out AFrame: string; const ATimeoutNs: Int64): Boolean;
     procedure Close;
     function IsClosed: Boolean;
-    { F10：队列是否已满（慢连接判定；泵零进展且满则断开慢端）。 }
+    { F10：普通数据额度或物理队列是否已满（慢连接判定）。启用保留槽时
+      IsFull=True 不代表 reply 一定不能入队；reply 使用显式入口。 }
     function IsFull: Boolean;
     { C11：队列余量字节（摘除孤儿记账用；实现见 TConnSink.PendingBytes）。 }
     function PendingBytes: Int64;
@@ -48,10 +52,18 @@ type
       构造期建锁，无首用竞态。 }
     FPendingBytes: Int64;
     FMu: INativeMutex;
+    FReserveReplySlot: Boolean;
+    FNormalLimit, FNormalQueued: SizeInt;
+    function EnqueueFrame(const AFrame: string; AIsReply: Boolean): Boolean;
+    procedure TakeFrame(APointer: Pointer; out AFrame: string);
   public
-    constructor Create(const ACapacity: SizeInt; ACountDelivery: Boolean = True);
+    { Reservation is opt-in. Total capacity stays ACapacity; normal data may
+      occupy at most ACapacity-1 slots, leaving one usable by a reply. }
+    constructor Create(const ACapacity: SizeInt; ACountDelivery: Boolean = True;
+      AReserveReplySlot: Boolean = False);
     { 非阻塞入队一帧；满或已关 → False，永不阻塞（F5：唯一入队口）。 }
     function TryEnqueue(const AFrame: string): Boolean;
+    function TryEnqueueReply(const AFrame: string): Boolean;
     { 出队一帧（writer 线程阻塞消费）；连接已关且空 → False }
     function RecvFrame(out AFrame: string): Boolean;
     { 限时出队一帧；超时 → False }
@@ -206,36 +218,57 @@ begin
 end;
 
 constructor TConnSink.Create(const ACapacity: SizeInt;
-  ACountDelivery: Boolean);
+  ACountDelivery: Boolean; AReserveReplySlot: Boolean);
 begin
   inherited Create;
   FCh := Channel(ACapacity);
   { H-A：实例锁构造期建（DelivMu 式懒建在首用并发下竞态，此处避开）。 }
   FMu := Mutex;
   FCountDelivery := ACountDelivery;
+  FNormalLimit := ACapacity;
+  FReserveReplySlot := AReserveReplySlot and (ACapacity > 0);
+  if FReserveReplySlot then Dec(FNormalLimit);
 end;
 
 function TConnSink.TryEnqueue(const AFrame: string): Boolean;
+begin
+  Result := EnqueueFrame(AFrame, False);
+end;
+
+function TConnSink.TryEnqueueReply(const AFrame: string): Boolean;
+begin
+  Result := EnqueueFrame(AFrame, True);
+end;
+
+function TConnSink.EnqueueFrame(const AFrame: string; AIsReply: Boolean): Boolean;
 var
   F: PFrame;
+  Sent: TChannelSendResult;
 begin
   New(F);
   F^.Bytes := AFrame;
-  case FCh.TrySend(F) of
-    csrOk:
+  F^.IsReply := AIsReply;
+  { One bounded FIFO, not an extra response queue. Serialize admission and
+    byte credits so a consumer cannot debit a frame before its enqueue credit. }
+  FMu.Acquire;
+  try
+    if FCh.IsClosed then Sent := csrClosed
+    else if FReserveReplySlot and (not AIsReply) and
+      (FNormalQueued >= FNormalLimit) then Sent := csrFull
+    else Sent := FCh.TrySend(F);
+    if Sent = csrOk then
+    begin
+      if not AIsReply then Inc(FNormalQueued);
+      if FCountDelivery then
       begin
-        Result := True;
-        if FCountDelivery then
-        begin
-          FMu.Acquire;
-          try
-            Inc(FPendingBytes, Length(AFrame));
-          finally
-            FMu.Release;
-          end;
-          OutStatEnqueued(Length(AFrame));
-        end;
+        Inc(FPendingBytes, Length(AFrame));
+        OutStatEnqueued(Length(AFrame));
       end;
+    end;
+  finally FMu.Release; end;
+  case Sent of
+    csrOk:
+      Result := True;
     csrClosed:
       begin
         Dispose(F);
@@ -251,6 +284,19 @@ begin
   end;
 end;
 
+procedure TConnSink.TakeFrame(APointer: Pointer; out AFrame: string);
+var IsReply: Boolean;
+begin
+  AFrame := PFrame(APointer)^.Bytes;
+  IsReply := PFrame(APointer)^.IsReply;
+  Dispose(PFrame(APointer));
+  FMu.Acquire;
+  try
+    if not IsReply then Dec(FNormalQueued);
+    if FCountDelivery then Dec(FPendingBytes, Length(AFrame));
+  finally FMu.Release; end;
+end;
+
 function TConnSink.RecvFrame(out AFrame: string): Boolean;
 var
   P: Pointer;
@@ -258,19 +304,7 @@ begin
   AFrame := '';
   Result := FCh.Recv(P);
   if Result then
-  begin
-    AFrame := PFrame(P)^.Bytes;
-    Dispose(PFrame(P));
-    if FCountDelivery then
-    begin
-      FMu.Acquire;
-      try
-        Dec(FPendingBytes, Length(AFrame));
-      finally
-        FMu.Release;
-      end;
-    end;
-  end;
+    TakeFrame(P, AFrame);
 end;
 
 function TConnSink.RecvFrameTimeout(out AFrame: string; const ATimeoutNs: Int64): Boolean;
@@ -280,19 +314,7 @@ begin
   AFrame := '';
   Result := FCh.RecvTimeout(P, ATimeoutNs) = crrOk;
   if Result then
-  begin
-    AFrame := PFrame(P)^.Bytes;
-    Dispose(PFrame(P));
-    if FCountDelivery then
-    begin
-      FMu.Acquire;
-      try
-        Dec(FPendingBytes, Length(AFrame));
-      finally
-        FMu.Release;
-      end;
-    end;
-  end;
+    TakeFrame(P, AFrame);
 end;
 
 function TConnSink.PendingBytes: Int64;
@@ -319,7 +341,11 @@ end;
 
 function TConnSink.IsFull: Boolean;
 begin
-  Result := FCh.Len >= FCh.Cap;
+  FMu.Acquire;
+  try
+    Result := (FCh.Len >= FCh.Cap) or
+      (FReserveReplySlot and (FNormalLimit > 0) and (FNormalQueued >= FNormalLimit));
+  finally FMu.Release; end;
 end;
 
 end.

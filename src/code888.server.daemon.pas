@@ -1,5 +1,5 @@
 { M12 S11: TCP daemon——Accept 循环 + 每连接独立 AgentServer
-  对齐 stdio 单连接串行语义；会话经 home 持久化共享。
+  MC1.2：daemon 段唯一 session registry，连接只持 owner lease 与授权。
   底座仅 nextpas.core.net / nextpas.core.io。
   M12 S14: 读写分离——处理器读 socket + 派发；响应/事件入连接出站队列，
   独立 writer 线程写 socket；turn/run 提交池任务异步执行（读循环不阻塞）。 }
@@ -26,6 +26,7 @@ uses
   code888.server.rpc,
   code888.server.agent,
   code888.server.gate,
+  code888.server.sessions,
   code888.server.approval,
   code888.server.breakpoint,
   code888.server.conn,
@@ -45,13 +46,15 @@ uses
   AGates = 跨连接 session 门闩（同 session 串行，M12 S13）。
   AAuthToken 非空 → 连接须先 code888/auth 放行（M12 后置刀）。
   ACfg = server 装配 config（nil=无；不 owns，cli 生命周期内有效）。
-  AToolsEnabled = cli --tools（M12 S5 开工具面，刀 13）。 }
+  AToolsEnabled = cli --tools（M12 S5 开工具面，刀 13）。
+  ASessions = daemon 段共享 owner registry；nil 保留独立 server 装配。 }
 procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
   const AGates: TSessionGateTable; const AAuthToken: string = '';
   const ACfg: TConfig = nil; const AToolsEnabled: Boolean = False;
   const AApprovals: TApprovalRegistry = nil;
   const ABreakpoints: TBreakpointTable = nil;
-  const AEventHub: TEventHub = nil);
+  const AEventHub: TEventHub = nil;
+  const ASessions: IServerSessionRegistry = nil);
 
 { writer 线程上下文（ServeAgentConnection 内装配；公开以便门测直驱 writer） }
 type
@@ -66,6 +69,10 @@ type
   DrainCompletionObserved 同例）。Write 失败 = socket 已死（半开对端/收尾
   中止）→ 停写退出（旧代码逃逸线程异常）；Done 照常置位。 }
 procedure RunConnWriter(const ACtx: TWriterCtx);
+{ Accounting probe for an already closed transport: drive the real reactor
+  queue pump without registering a connection/poller.
+  Test seam mirrors RunConnWriter; no alternate write/accounting implementation. }
+procedure ReactorPumpQueueForTest(const AConn: ITcpStream; const ASink: IConnSink);
 
 { B11：连接 writer 收尾（有界排空 + 强制关闭；三仓同形：codex 断半 abort /
   opencode 关闭限时 / grok 宽限排空后强制关）。顺序 = 停新帧 → 有界等排空
@@ -1110,7 +1117,7 @@ begin
     { F10：出站满不断生产者——TryEnqueue 即返，满而丢记 SlowDrop（泵零进展
       且满时断开慢端，见 ReactorPumpConn）。旧阻塞语义下 8 个慢连接占满
       turn 池致吞吐归零。 }
-    if GCurSink.TryEnqueue(S) then
+    if GCurSink.TryEnqueueReply(S) then
       Result := ACount
     else
     begin
@@ -1222,7 +1229,7 @@ begin
   RecordDaemonShed(LServer, AReason);
   F := MakeTurnShed(AWaiter.Msg, AReason);
   if (AWaiter.Sink <> nil) and (Length(F) > 0) then
-    if not AWaiter.Sink.TryEnqueue(F) then
+    if not AWaiter.Sink.TryEnqueueReply(F) then
       { H-H：关后迟到分桶（同上）。 }
       OutStatSlowDropUnlessClosed(AWaiter.Sink, Int64(Length(F)));
   WakeAcceptPoller;
@@ -1624,7 +1631,8 @@ procedure ServeAgentConnection(const AConn: ITcpStream; const AHome: string;
   const AGates: TSessionGateTable; const AAuthToken: string; const ACfg: TConfig;
   const AToolsEnabled: Boolean; const AApprovals: TApprovalRegistry;
   const ABreakpoints: TBreakpointTable;
-  const AEventHub: TEventHub);
+  const AEventHub: TEventHub;
+  const ASessions: IServerSessionRegistry);
 var
   Server: TAgentServer;
   Sink: IConnSink;
@@ -1638,7 +1646,7 @@ begin
   if GPool <> nil then
   begin
     { H2：默认容量走单源（与 reactor 装配路同值）。 }
-    Sink := TConnSink.Create(NewOutSinkCap);
+    Sink := TConnSink.Create(NewOutSinkCap, True, True);
     GCurSink := Sink;
     Done := Event;
     New(W);
@@ -1648,7 +1656,7 @@ begin
     GPool.SubmitDirect(W, @WriterThread);
   end;
   Server := TAgentServer.Create(AHome, @ConnWrite, AGates, Sink, AAuthToken, ACfg,
-    AApprovals, ABreakpoints);
+    AApprovals, ABreakpoints, ASessions);
   { P2-161 W4：进程级事件环（本 daemon 段共享；nil = 事件流仅快照）。 }
   Server.SetEventHub(AEventHub);
   { M14-L5-⑤：连接统计租户随 daemon 段（空即本地聚合键，行为不变）。 }
@@ -1705,6 +1713,7 @@ type
     HttpRouter: ICode888HttpHandler;
     { P2-161 W4：本 daemon 段共享事件环（可选；nil = 事件流仅快照）。 }
     EventHub: TEventHub;
+    Sessions: IServerSessionRegistry;
   end;
   PTConnArgs = ^TConnArgs;
 
@@ -1754,7 +1763,7 @@ begin
     ServeAgentConnection(LArgs^.Conn, LArgs^.Home,
       LArgs^.Gates, LArgs^.Token, LArgs^.Cfg,
       LArgs^.ToolsEnabled, LArgs^.Approvals, LArgs^.Breakpoints,
-      LArgs^.EventHub);
+      LArgs^.EventHub, LArgs^.Sessions);
   finally
     Dispose(LArgs);
   end;
@@ -1769,7 +1778,8 @@ procedure SubmitAcceptedConn(const Pool: IThreadPool;
   const AHttpRouter: ICode888HttpHandler = nil;
   const AApprovals: TApprovalRegistry = nil;
   const ABreakpoints: TBreakpointTable = nil;
-  const AEventHub: TEventHub = nil);
+  const AEventHub: TEventHub = nil;
+  const ASessions: IServerSessionRegistry = nil);
 var
   Args: PTConnArgs;
 begin
@@ -1784,6 +1794,7 @@ begin
   Args^.Approvals := AApprovals;
   Args^.Breakpoints := ABreakpoints;
   Args^.EventHub := AEventHub;
+  Args^.Sessions := ASessions;
   Pool.SubmitDirect(Args, @ServeConnDirect);
 end;
 
@@ -1820,7 +1831,7 @@ begin
       ServeAgentConnection(Slot^.Args^.Conn, Slot^.Args^.Home,
         Slot^.Args^.Gates, Slot^.Args^.Token, Slot^.Args^.Cfg,
         Slot^.Args^.ToolsEnabled, Slot^.Args^.Approvals,
-        Slot^.Args^.Breakpoints, Slot^.Args^.EventHub);
+        Slot^.Args^.Breakpoints, Slot^.Args^.EventHub, Slot^.Args^.Sessions);
   finally
     Dispose(Slot^.Args);
     try
@@ -1844,7 +1855,8 @@ function TrySubmitAcceptedConn(const Pool: IThreadPool;
   const AHttpRouter: ICode888HttpHandler = nil;
   const AApprovals: TApprovalRegistry = nil;
   const ABreakpoints: TBreakpointTable = nil;
-  const AEventHub: TEventHub = nil): Boolean;
+  const AEventHub: TEventHub = nil;
+  const ASessions: IServerSessionRegistry = nil): Boolean;
 var
   Args: PTConnArgs;
   Slot: PConnSlotArgs;
@@ -1914,6 +1926,7 @@ begin
     Args^.Approvals := AApprovals;
     Args^.Breakpoints := ABreakpoints;
     Args^.EventHub := AEventHub;
+    Args^.Sessions := ASessions;
     New(Slot);
     Slot^.Args := Args;
     Slot^.Gate := ConnGate;
@@ -1921,7 +1934,7 @@ begin
   end
   else
     SubmitAcceptedConn(Pool, Gates, AConn, AHome, AAuthToken, ACfg,
-      AToolsEnabled, AHttpRouter, AApprovals, ABreakpoints, AEventHub);
+      AToolsEnabled, AHttpRouter, AApprovals, ABreakpoints, AEventHub, ASessions);
   Result := True;
 end;
 
@@ -2010,7 +2023,8 @@ function ReactorAttachConn(var APoller: TPlatformPoller;
   const SchedGate: TSchedGate; const AStopEv: IEvent = nil;
   const AHttpRouter: ICode888HttpHandler = nil;
   const ABreakpoints: TBreakpointTable = nil;
-  const AEventHub: TEventHub = nil): Boolean; forward;
+  const AEventHub: TEventHub = nil;
+  const ASessions: IServerSessionRegistry = nil): Boolean; forward;
 procedure ReactorOnReadable(var APoller: TPlatformPoller;
   const Ctx: PReactorConn; const Pool: IThreadPool;
   const StopEv: IEvent); forward;
@@ -2060,7 +2074,8 @@ function RunAcceptPollerLoop(const Lr: ITcpListenerRuntime;
   const SchedGate: TSchedGate;
   const AHttpRouter: ICode888HttpHandler = nil;
   const ABreakpoints: TBreakpointTable = nil;
-  const AEventHub: TEventHub = nil): Boolean;
+  const AEventHub: TEventHub = nil;
+  const ASessions: IServerSessionRegistry = nil): Boolean;
 var
   Poller: TPlatformPoller;
   Entries: array[0..63] of TPlatformPollEntry;
@@ -2161,14 +2176,15 @@ begin
               if (Rt = nil) or (Fd = 0) then
                 TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
                   ACfg, AToolsEnabled, ConnGate, SchedGate, AHttpRouter,
-                  AApprovals, ABreakpoints, AEventHub)
+                  AApprovals, ABreakpoints, AEventHub, ASessions)
               else if not ReactorAttachConn(Poller, Pool, Gates, AApprovals,
                 Conn, Rt, Fd,
                 AHome, AAuthToken, ACfg, AToolsEnabled, ConnGate,
-                SchedGate, StopEv, AHttpRouter, ABreakpoints, AEventHub) then
+                SchedGate, StopEv, AHttpRouter, ABreakpoints, AEventHub,
+                ASessions) then
                 TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken,
                   ACfg, AToolsEnabled, ConnGate, SchedGate, AHttpRouter,
-                  AApprovals, ABreakpoints, AEventHub);
+                  AApprovals, ABreakpoints, AEventHub, ASessions);
               Inc(Batch);
             end;
           end
@@ -2220,7 +2236,8 @@ procedure RunAcceptPollLoop(const Lr: ITcpListenerRuntime; const AHome: string;
   const StopEv: IEvent; const ConnGate: ITcpServerConnGate;
   const SchedGate: TSchedGate; const AHttpRouter: ICode888HttpHandler = nil;
   const ABreakpoints: TBreakpointTable = nil;
-  const AEventHub: TEventHub = nil);
+  const AEventHub: TEventHub = nil;
+  const ASessions: IServerSessionRegistry = nil);
 var
   Conn: ITcpStream;
 begin
@@ -2230,7 +2247,7 @@ begin
     if (Lr <> nil) and (Lr.TryAccept(Conn) = tarAccepted) then
       TrySubmitAcceptedConn(Pool, Gates, Conn, AHome, AAuthToken, ACfg,
         AToolsEnabled, ConnGate, SchedGate, AHttpRouter, AApprovals,
-        ABreakpoints, AEventHub)
+        ABreakpoints, AEventHub, ASessions)
     else
     begin
       { 无连接：等到 50ms 节拍或 shutdown 置位（立即返回）}
@@ -2265,6 +2282,8 @@ var
   { P2-161 W4：进程级会话事件环（与 Gates 同生命周期：段入口建，全部池
     关停后收尾释放——迟到 pump/turn 任务仍可能 EmitEvent，不能提前释放）。 }
   EventHub: TEventHub;
+  Sessions: IServerSessionRegistry;
+  SessionOptions: TServerSessionOptions;
   StopEv: IEvent;
   Lr: ITcpListenerRuntime;
   SockRt: ITcpSocketRuntime;
@@ -2309,10 +2328,23 @@ begin
   Breakpoints := TBreakpointTable.Create;
   EventHub := TEventHub.Create;
   StopEv := Event;
+  { MC1.2：在任何传输创建 owner 之前冻结 daemon canonical 上下文。
+    HTTP/WS 先请求也必须消费同一 provider/config/工具/审批/断点。 }
+  SessionOptions := Default(TServerSessionOptions);
+  SessionOptions.Gates := Gates;
+  SessionOptions.Config := ACfg;
+  SessionOptions.Approvals := Approvals;
+  SessionOptions.Breakpoints := Breakpoints;
+  SessionOptions.ProviderName := GDaemonProviderName;
+  SessionOptions.ToolsEnabled := AToolsEnabled;
+  SessionOptions.EventHub := EventHub;
+  SessionOptions.StopEvent := StopEv;
+  Sessions := NewServerSessionRegistry(AHome, SessionOptions,
+    @AgentSessionEventRoute);
   { M14: 同端口 router 与 TCP 门闩同生命周期（Gates.Free 之前有效）。 }
   { R-B84：HTTP 面与 TCP 面共用**同一个** hub——网页/手机经 /rpc 轮询
     `event/stream` 才能看到与本地一致的真相。 }
-  HttpRouter := NewServerHttpRouter(AHome, Gates, AAuthToken, EventHub);
+  HttpRouter := NewServerHttpRouter(AHome, Gates, AAuthToken, EventHub, Sessions);
   GStopEvent := StopEv;
   { SHUT：每段入口复位 Running（同进程多段先后起停时，上一段的 Done 不污染
     下一段门测；推进单调，复位只走直接赋值——复位点唯一，在此一处）。 }
@@ -2340,12 +2372,12 @@ begin
         (SockRt.NativeSocketHandle <> 0) and
         RunAcceptPollerLoop(Lr, SockRt, AHome, AAuthToken, ACfg,
           AToolsEnabled, Pool, Gates, Approvals, StopEv, ConnGate,
-          SharedSchedGate, HttpRouter, Breakpoints, EventHub) then
+          SharedSchedGate, HttpRouter, Breakpoints, EventHub, Sessions) then
         { poller 路径已跑完整循环 }
       else
         RunAcceptPollLoop(Lr, AHome, AAuthToken, ACfg, AToolsEnabled,
           Pool, Gates, Approvals, StopEv, ConnGate, SharedSchedGate,
-          HttpRouter, Breakpoints, EventHub);
+          HttpRouter, Breakpoints, EventHub, Sessions);
     except
       on E: ENetworkError do
         { fallback 阻塞 Accept 路径（Lr=nil 理论不可达）中的 listener 错误
@@ -2353,6 +2385,8 @@ begin
         raise;
     end;
   finally
+    { owner 不再接新建/新 operation；现存 turn 在原执行池上完成。 }
+    Sessions.BeginShutdown;
     GStopEvent := nil;
     { F7：门表最后释放——运行中 turn 收尾仍碰 FGates（Acquire/Release），先释
       后等池即 use-after-free（三仓一致：共享状态活到在飞归零之后）。 }
@@ -2393,6 +2427,15 @@ begin
     HFPreTurn := TurnStats;
     if GPool <> nil then
       WaitPoolDrainBounded(GPool, kShutdownDrainBudgetNs);
+    { MC1.2：挂起的 operation 仍可能经 pump 提交 turn 续跑，故必须在
+      turn/pump 任一池关闭前等 owner 排空。用既有 30s join 预算阻塞等事件；
+      超时沿 stuck-worker 的 fail-fast 政策，绝不带活 lease 释放借用资源。 }
+    if not Sessions.WaitQuiescent(kShutdownJoinBudgetNs) then
+    begin
+      WriteLn(ErrOutput, 'FATAL: server shutdown: session registry did not ' +
+        'quiesce after 30s; failing fast instead of freeing live owners');
+      Halt(1);
+    end;
     { 挂死修复：turn 池有界 join（同上；GPool 卡死即本行 fail-fast）。 }
     if GPool <> nil then
       PoolShutdownBounded(GPool, 'turn');
@@ -2403,11 +2446,10 @@ begin
     ReactorDetachAll(GAcceptPoller);
     GPool := nil;
     ShutdownAdvanceTo(psDetached);
-    { K74：续跑/泵池**最后**关。core 池关停把队列里未派发的任务**静默丢弃**
-      （只 FreeNode，不调用；ShutdownTimeout 全员 join 后同语义排空余量）；
-      挂在流上的 turn 机器正是等一个续跑任务——若池先关，那个续跑永远不会
-      来，turn 永不收尾，而 DetachAll 里的 Server.Destroy 又在等在飞归零
-      ⇒ 死锁。故次序固定：DetachAll（等所有在飞 turn 收完）之后再关它。
+    { K74：续跑/泵池**最后**关。core 池关停会静默丢弃尚未派发的任务，
+      挂在流上的 turn 若仍等续跑就不能先关池。MC1.2 在 turn 池关闭前已等
+      registry Quiescent，再 DetachAll 撤连接，最后关闭 pump；连接自身仍走
+      FreeDeferred，不用连接释放充当 owner 排空屏障。
       三池 join 皆有界（PoolShutdownBounded），卡死即 fail-fast 而非钉死。 }
     GAsyncPump := nil;
     { H-C：续跑池关停前有界排空（DetachAll 之后队列应空）。H-F：丢弃数 =
@@ -2429,6 +2471,10 @@ begin
     ServerPoolRegistry.ReleasePool('daemon:dispatch');
     ServerPoolRegistry.ReleasePool('daemon:turn');
     ServerPoolRegistry.ReleasePool('daemon:pump');
+    { router 闭包也强持 registry：先释放路由，再释放段 owner，析构期间
+      session_end 仍可访问借用的 hub/gates/审批/断点与调用方 config。 }
+    HttpRouter := nil;
+    Sessions := nil;
     { P2-161 W4：全部池已 join、连接已摘除，事件环最后释放。 }
     EventHub.Free;
     EventHub := nil;
@@ -2450,11 +2496,8 @@ end;
   AStopEv = 本 daemon accept 循环的停机事件，装配时写进本连接的 Server，
     使 code888/control/shutdown 停的是**本** daemon（见 C9 修复）。
   True=已挂接（在途位由 ctx 持有，收尾 Leave）；False=未挂接（调用方回退）。
-  C9b（M14-L5-②补刀）：legacy 回退路（`TrySubmitAcceptedConn`）的连接不经
-  本函数，其 Server.StopEvent 为 nil → shutdown 只走 `GStopEvent` 回退；
-  同进程多段先后起停时回退可能指向后一段（或 nil），该连接的 shutdown
-  回响应但不停本段 accept 循环。此为 legacy 路已知局限：生产入口与全部
-  门测段均走 reactor 路（`Rt<>nil` 常真），legacy 路仅 `Rt=nil` 理论回退。 }
+  MC1.2：legacy 回退路也从共享 registry 取得本段 StopEvent，不再只靠
+  进程级 GStopEvent；未传 registry 的独立直驱仍保留原回退语义。 }
 function ReactorAttachConn(var APoller: TPlatformPoller;
   const Pool: IThreadPool; const Gates: TSessionGateTable;
   const AApprovals: TApprovalRegistry;
@@ -2464,7 +2507,8 @@ function ReactorAttachConn(var APoller: TPlatformPoller;
   const SchedGate: TSchedGate; const AStopEv: IEvent = nil;
   const AHttpRouter: ICode888HttpHandler = nil;
   const ABreakpoints: TBreakpointTable = nil;
-  const AEventHub: TEventHub = nil): Boolean;
+  const AEventHub: TEventHub = nil;
+  const ASessions: IServerSessionRegistry = nil): Boolean;
 var
   Ctx: PReactorConn;
   Reason: string;
@@ -2548,12 +2592,12 @@ begin
   { 出站 handoff + server（写侧归 reactor 泵；GPool 置位下
     AgentHandlerDaemon 的 turn 异步分支提交 TurnTaskProc，完成后唤醒刷出）。
     F10：上限注入未设时默认 256（与旧字面量同值；单源 NewOutSinkCap）。 }
-  Ctx^.Sink := TConnSink.Create(NewOutSinkCap);
+  Ctx^.Sink := TConnSink.Create(NewOutSinkCap, True, True);
   Ctx^.Pending := '';
   Ctx^.WatchWritable := False;
   Ctx^.PumpIdle := False;
   Ctx^.Server := TAgentServer.Create(AHome, @ReactorConnWrite, Gates, Ctx^.Sink,
-    AAuthToken, ACfg, AApprovals, Ctx^.Breakpoints);
+    AAuthToken, ACfg, AApprovals, Ctx^.Breakpoints, ASessions);
   { P2-161 W4：进程级事件环（本 daemon 段共享；nil = 事件流仅快照）。 }
   Ctx^.Server.SetEventHub(AEventHub);
   { M14-L5-⑤：连接统计租户随 daemon 段（空即本地聚合键，行为不变）。 }
@@ -2939,6 +2983,20 @@ begin
     BUF：落空即刷空（余量空 + 出站空）→ 摘可写兴趣。水平触发下无兴趣
     即忙醒：曾经 partial 过的长连接会让 poller_wait 永不阻塞。 }
   ArmWritable(False);
+end;
+
+procedure ReactorPumpQueueForTest(const AConn: ITcpStream; const ASink: IConnSink);
+var
+  Ctx: TReactorConn;
+  Poller: TPlatformPoller;
+begin
+  Ctx := Default(TReactorConn);
+  Poller := Default(TPlatformPoller);
+  Ctx.Sink := ASink;
+  if (AConn = nil) or (ASink = nil) or
+    (AConn.QueryInterface(ITcpStreamRuntime, Ctx.Rt) <> 0) then
+    raise ENetworkError.Create('reactor pump requires a TCP runtime and sink');
+  ReactorPumpConn(Poller, @Ctx, False);
 end;
 
 { C4：唤醒扫出站（帧/turn 完成唤醒后刷全部在挂；倒序遍历——泵内摘除

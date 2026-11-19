@@ -50,6 +50,7 @@ uses
   code888.session.cursor,
   code888.protocol,
   code888.provider,
+  code888.provider.fake,
   code888.tools,
   srvtest.memio;
 
@@ -5763,6 +5764,285 @@ begin
   end;
 end;
 
+type
+  PGateCancelProbe = ^TGateCancelProbe;
+  TGateCancelProbe = record
+    Entered, Resume, Destroyed: IEvent;
+    Calls, Destructions: Integer;
+    WaitExpired, Reentered: Boolean;
+    ReenterTable: TSessionGateTable;
+  end;
+
+  TGateTestCancelTarget = class(TInterfacedObject, IGateCancelTarget)
+  private
+    FProbe: PGateCancelProbe;
+    FBlock, FFail: Boolean;
+  public
+    constructor Create(AProbe: PGateCancelProbe; ABlock: Boolean = False;
+      AFail: Boolean = False);
+    destructor Destroy; override;
+    procedure RequestCancel;
+  end;
+
+  TGateCancelJob = record
+    Gates: TSessionGateTable;
+    DestroyTable: Boolean;
+    Hits: Integer;
+    Failed: Boolean;
+    Done: IEvent;
+  end;
+  PGateCancelJob = ^TGateCancelJob;
+
+procedure InitGateCancelProbe(out AProbe: TGateCancelProbe);
+begin
+  AProbe := Default(TGateCancelProbe);
+  AProbe.Entered := Event;
+  AProbe.Resume := Event;
+  AProbe.Destroyed := Event;
+end;
+
+constructor TGateTestCancelTarget.Create(AProbe: PGateCancelProbe;
+  ABlock: Boolean; AFail: Boolean);
+begin
+  inherited Create;
+  FProbe := AProbe;
+  FBlock := ABlock;
+  FFail := AFail;
+end;
+
+destructor TGateTestCancelTarget.Destroy;
+begin
+  { 最后一次释放也属于用户代码：必须能重新进入门表。 }
+  if FProbe^.ReenterTable <> nil then
+  begin
+    FProbe^.ReenterTable.EntryCount;
+    FProbe^.Reentered := True;
+  end;
+  Inc(FProbe^.Destructions);
+  FProbe^.Destroyed.SetEvent;
+  inherited Destroy;
+end;
+
+procedure TGateTestCancelTarget.RequestCancel;
+begin
+  if FProbe^.ReenterTable <> nil then
+    FProbe^.ReenterTable.EntryCount;
+  Inc(FProbe^.Calls);
+  FProbe^.Entered.SetEvent;
+  if FBlock then
+    FProbe^.WaitExpired := not FProbe^.Resume.WaitTimeout(5000000000);
+  if FFail then
+    raise ECore.Create('gate cancel target failure');
+end;
+
+procedure GateCancelJobProc(AData: Pointer);
+var
+  J: PGateCancelJob;
+begin
+  J := PGateCancelJob(AData);
+  try
+    try
+      if J^.DestroyTable then
+        J^.Gates.Free
+      else
+        J^.Hits := J^.Gates.BroadcastCancel('strong-snapshot');
+    except
+      J^.Failed := True;
+    end;
+  finally
+    J^.Done.SetEvent;
+  end;
+end;
+
+procedure FinishGateCancelPool(const APool: IThreadPool);
+begin
+  { 超时后不能释放仍在使用栈上夹具的 worker；失败即有界终止该门测。 }
+  if not APool.ShutdownTimeout(5000000000) then
+  begin
+    WriteLn('FAIL: gate cancel worker did not stop within 5s');
+    Halt(1);
+  end;
+end;
+
+procedure GateCancelCountProc(AData: Pointer);
+begin
+  Inc(PInteger(AData)^);
+end;
+
+procedure TestGateCancelTargetRegistration;
+var
+  G: TSessionGateTable;
+  A, Other, Bad: IGateCancelTarget;
+  PA, PO, PB: TGateCancelProbe;
+  RawA, RawB: Integer;
+begin
+  InitGateCancelProbe(PA);
+  InitGateCancelProbe(PO);
+  InitGateCancelProbe(PB);
+  A := TGateTestCancelTarget.Create(@PA);
+  Other := TGateTestCancelTarget.Create(@PO);
+  Bad := TGateTestCancelTarget.Create(@PB, False, True);
+  RawA := 0;
+  RawB := 0;
+  G := TSessionGateTable.Create;
+  try
+    G.RegisterCancelTarget('', A);
+    G.RegisterCancelTarget('missing', A);
+    CheckEqual(0, G.EntryCount, 'strong registration does not create a gate');
+    CheckEqual(0, G.BroadcastCancel('missing'), 'missing target silent');
+    G.Acquire('strong');
+    G.Release('strong');
+    G.RegisterCancelTarget('strong', nil);
+    G.RegisterCancel('strong', nil, nil);
+    CheckEqual(0, G.BroadcastCancel('strong'), 'nil registrations silent');
+    G.RegisterCancel('strong', @GateCancelCountProc, @RawA);
+    G.RegisterCancel('strong', @GateCancelCountProc, @RawA);
+    G.RegisterCancelTarget('strong', A);
+    G.RegisterCancelTarget('strong', A);
+    G.RegisterCancel('strong', @GateCancelCountProc, @RawB);
+    G.UnregisterCancelTarget('strong', Other);
+    G.UnregisterCancelTarget('missing', A);
+    G.UnregisterCancelTarget('', A);
+    G.UnregisterCancelTarget('strong', nil);
+    CheckEqual(3, G.BroadcastCancel('strong'), 'strong and raw duplicates coalesce independently');
+    CheckEqual(1, PA.Calls, 'target called once');
+    CheckEqual(0, PO.Calls, 'unregistered target never called');
+    CheckEqual(1, RawA, 'first raw identity called');
+    CheckEqual(1, RawB, 'second raw identity called');
+    G.UnregisterCancel('strong', @GateCancelCountProc, @RawA);
+    G.UnregisterCancel('strong', @GateCancelCountProc, nil);
+    CheckEqual(2, G.BroadcastCancel('strong'), 'raw compaction retains strong target');
+    CheckEqual(2, PA.Calls, 'strong survivor still called');
+    CheckEqual(1, RawA, 'removed raw identity silent');
+    G.UnregisterCancelTarget('strong', A);
+    G.UnregisterCancelTarget('strong', A);
+    A := nil;
+    CheckTrue(PA.Destroyed.WaitTimeout(0), 'unregister releases strong registration');
+    CheckEqual(1, G.BroadcastCancel('strong'), 'strong removal retains raw survivor');
+    CheckEqual(2, PA.Calls, 'removed target never called again');
+    CheckEqual(3, RawB, 'raw survivor uses original data');
+    G.UnregisterCancel('strong', @GateCancelCountProc, @RawB);
+    G.UnregisterCancel('strong', @GateCancelCountProc, @RawB);
+    CheckEqual(0, G.BroadcastCancel('strong'), 'all unregistered silent');
+    G.RegisterCancelTarget('strong', Bad);
+    G.RegisterCancelTarget('strong', Other);
+    G.RegisterCancel('strong', @GateCancelCountProc, @RawA);
+    CheckEqual(2, G.BroadcastCancel('strong'), 'throwing target does not stop later target or raw hook');
+    CheckEqual(1, PB.Calls, 'throwing target attempted once');
+    CheckEqual(1, PO.Calls, 'later target called');
+    CheckEqual(2, RawA, 'later raw hook called');
+  finally
+    G.Free;
+    A := nil;
+    Other := nil;
+    Bad := nil;
+  end;
+end;
+
+{ 真实并发：A 的回调是快照已捕获 A/B 的屏障；B 注销并丢最后外部引用后，
+  必须由广播自己的强快照保活。事件与 join 建立先后关系，不靠睡眠猜测。 }
+procedure TestGateCancelTargetSnapshotLifetime;
+var
+  G: TSessionGateTable;
+  A, B: IGateCancelTarget;
+  PA, PB: TGateCancelProbe;
+  Pool: IThreadPool;
+  J: TGateCancelJob;
+begin
+  InitGateCancelProbe(PA);
+  InitGateCancelProbe(PB);
+  G := TSessionGateTable.Create;
+  Pool := ThreadPool(1);
+  A := TGateTestCancelTarget.Create(@PA, True);
+  B := TGateTestCancelTarget.Create(@PB);
+  J := Default(TGateCancelJob);
+  J.Gates := G;
+  J.Done := Event;
+  PA.ReenterTable := G;
+  PB.ReenterTable := G;
+  try
+    G.Acquire('strong-snapshot');
+    G.Release('strong-snapshot');
+    G.RegisterCancelTarget('strong-snapshot', A);
+    G.RegisterCancelTarget('strong-snapshot', B);
+    Pool.SubmitDirect(@J, @GateCancelJobProc);
+    CheckTrue(PA.Entered.WaitTimeout(5000000000), 'A entered after snapshot captured A and B');
+    G.UnregisterCancelTarget('strong-snapshot', B);
+    B := nil;
+    CheckFalse(PB.Destroyed.WaitTimeout(0), 'captured B survives unregister and last external release');
+    CheckFalse(PB.Entered.WaitTimeout(0), 'B not called while A barrier closed');
+    G.UnregisterCancelTarget('strong-snapshot', A);
+    A := nil;
+    CheckFalse(PA.Destroyed.WaitTimeout(0), 'captured A also survives external release');
+    PA.Resume.SetEvent;
+    CheckTrue(J.Done.WaitTimeout(5000000000), 'broadcast completes after explicit release');
+    CheckTrue(Pool.WaitAllTimeout(5000000000), 'broadcast worker drained');
+    CheckFalse(J.Failed, 'broadcast worker did not raise');
+    CheckFalse(PA.WaitExpired, 'A released by event, not timeout');
+    CheckEqual(2, J.Hits, 'both captured targets called');
+    CheckEqual(1, PA.Calls, 'A called exactly once');
+    CheckEqual(1, PB.Calls, 'unregistered captured B called exactly once');
+    CheckTrue(PA.Destroyed.WaitTimeout(0), 'A destroyed after snapshot completes');
+    CheckTrue(PB.Destroyed.WaitTimeout(0), 'B destroyed after snapshot completes');
+    CheckEqual(1, PB.Destructions, 'B destroyed exactly once');
+    CheckTrue(PA.Reentered and PB.Reentered, 'snapshot final releases run outside table lock');
+    CheckEqual(0, G.BroadcastCancel('strong-snapshot'), 'later broadcast sees unregisters');
+  finally
+    PA.Resume.SetEvent;
+    FinishGateCancelPool(Pool);
+    PA.ReenterTable := nil;
+    PB.ReenterTable := nil;
+    G.Free;
+    A := nil;
+    B := nil;
+  end;
+end;
+
+procedure TestGateCancelTargetTableLifetime;
+var
+  G: TSessionGateTable;
+  A: IGateCancelTarget;
+  P: TGateCancelProbe;
+  Pool: IThreadPool;
+  J: TGateCancelJob;
+begin
+  InitGateCancelProbe(P);
+  G := TSessionGateTable.Create;
+  Pool := ThreadPool(1);
+  J := Default(TGateCancelJob);
+  J.Gates := G;
+  J.DestroyTable := True;
+  J.Done := Event;
+  try
+    G.SetLimits(1, 0);
+    G.Acquire('hook-owner');
+    G.Release('hook-owner');
+    A := TGateTestCancelTarget.Create(@P);
+    P.ReenterTable := G;
+    G.RegisterCancelTarget('hook-owner', A);
+    A := nil;
+    G.Acquire('other');
+    G.Release('other');
+    G.SetLimits(1, 0);
+    CheckTrue(G.Contains('hook-owner'), 'registered target pins idle gate across eviction and compaction');
+    CheckFalse(P.Destroyed.WaitTimeout(0), 'table retains registered target without external reference');
+    Pool.SubmitDirect(@J, @GateCancelJobProc);
+    G := nil; { worker now owns the table; no double free on a failed assertion }
+    CheckTrue(J.Done.WaitTimeout(5000000000), 'table destruction and reentrant target destructor bounded');
+    CheckTrue(Pool.WaitAllTimeout(5000000000), 'table destruction worker drained');
+    CheckFalse(J.Failed, 'table destruction did not raise');
+    CheckTrue(P.Destroyed.WaitTimeout(0), 'table releases its final target reference');
+    CheckEqual(1, P.Destructions, 'table target destroyed exactly once');
+    CheckTrue(P.Reentered, 'table target destructor reentered outside table lock');
+  finally
+    P.Resume.SetEvent;
+    FinishGateCancelPool(Pool);
+    P.ReenterTable := nil;
+    G.Free;
+    A := nil;
+  end;
+end;
+
 { L3/T6：门持有超时（纯判定边 + 强制放行记数；FIFO 排号语义不变）。 }
 procedure TestGateHoldTimeoutForced;
 var
@@ -6387,6 +6667,154 @@ begin
   end;
 end;
 
+procedure TestResponseReservationKeepsTotalCapacity;
+var Sink: IConnSink; F: string; I: Integer;
+begin
+  Sink := TConnSink.Create(4, False, True);
+  for I := 1 to 3 do
+    CheckTrue(Sink.TryEnqueue('event-' + IntToStr(I)), 'three data credits available');
+  CheckFalse(Sink.TryEnqueue('event-overflow'), 'data cannot spend the reply credit');
+  CheckTrue(Sink.TryEnqueueReply('reply'), 'notification burst leaves room for reply');
+  CheckFalse(Sink.TryEnqueueReply('reply-overflow'), 'total queue capacity remains four');
+  for I := 1 to 3 do
+  begin
+    CheckTrue(Sink.RecvFrameTimeout(F, 0), 'queued data drains');
+    CheckEqual('event-' + IntToStr(I), F, 'FIFO order unchanged');
+  end;
+  CheckTrue(Sink.RecvFrameTimeout(F, 0), 'reserved reply drains');
+  CheckEqual('reply', F, 'reply uses the same FIFO');
+  CheckFalse(Sink.RecvFrameTimeout(F, 0), 'no extra queue slots');
+  CheckTrue(Sink.TryEnqueue('reused-data'), 'data credit returned on dequeue');
+  Sink.RecvFrameTimeout(F, 0);
+  Sink.Close;
+end;
+
+procedure TestResponseReservationMinimumAndLegacy;
+var Sink: IConnSink; F: string; I: Integer;
+begin
+  Sink := TConnSink.Create(1, False, True);
+  CheckFalse(Sink.IsFull, 'empty reply-only queue is not a slow peer');
+  CheckFalse(Sink.TryEnqueue('event'), 'capacity one reserves its only slot');
+  CheckTrue(Sink.TryEnqueueReply('reply'), 'reply-only capacity works');
+  CheckTrue(Sink.RecvFrameTimeout(F, 0), 'reply-only queue drains');
+  CheckFalse(Sink.IsFull, 'reply-only empty state restored');
+  Sink.Close;
+  Sink := TConnSink.Create(4, False);
+  for I := 1 to 4 do CheckTrue(Sink.TryEnqueue('legacy'), 'legacy capacity unchanged');
+  CheckFalse(Sink.TryEnqueueReply('overflow'), 'legacy total budget unchanged');
+  while Sink.RecvFrameTimeout(F, 0) do ;
+  Sink.Close;
+end;
+
+type
+  PReplyDataAttempt = ^TReplyDataAttempt;
+  TReplyDataAttempt = record
+    Sink: IConnSink;
+    Ready, Start: IEvent;
+    Accepted, TimedOut: Boolean;
+  end;
+
+procedure TryReservedDataConcurrently(AData: Pointer);
+var Attempt: PReplyDataAttempt;
+begin
+  Attempt := PReplyDataAttempt(AData);
+  Attempt^.Ready.SetEvent;
+  if not Attempt^.Start.WaitTimeout(5000000000) then
+  begin
+    Attempt^.TimedOut := True;
+    Exit;
+  end;
+  Attempt^.Accepted := Attempt^.Sink.TryEnqueue('concurrent-data');
+end;
+
+procedure TestResponseReservationConcurrentProducers;
+var
+  Sink: IConnSink;
+  Start: IEvent;
+  Workers: IThreadPool;
+  Attempts: array[0..7] of TReplyDataAttempt;
+  I, Accepted: Integer;
+  F: string;
+begin
+  Sink := TConnSink.Create(4, False, True);
+  Start := Event;
+  Workers := ThreadPool(8);
+  try
+    for I := 0 to High(Attempts) do
+    begin
+      Attempts[I] := Default(TReplyDataAttempt);
+      Attempts[I].Sink := Sink;
+      Attempts[I].Ready := Event;
+      Attempts[I].Start := Start;
+      Workers.SubmitDirect(@Attempts[I], @TryReservedDataConcurrently);
+    end;
+    for I := 0 to High(Attempts) do
+      CheckTrue(Attempts[I].Ready.WaitTimeout(5000000000), 'all producers reach barrier');
+    Start.SetEvent;
+    CheckTrue(Workers.WaitAllTimeout(5000000000), 'bounded concurrent enqueue completes');
+    Accepted := 0;
+    for I := 0 to High(Attempts) do
+    begin
+      CheckFalse(Attempts[I].TimedOut, 'producer released explicitly');
+      if Attempts[I].Accepted then Inc(Accepted);
+    end;
+    CheckEqual(3, Accepted, 'parallel data producers cannot spend the reply credit');
+    CheckTrue(Sink.TryEnqueueReply('concurrent-reply'), 'reply credit survives concurrent data');
+    CheckFalse(Sink.TryEnqueueReply('overflow'), 'parallel path still has four total slots');
+  finally
+    Start.SetEvent;
+    if not Workers.WaitAllTimeout(5000000000) then Halt(1);
+    if not Workers.ShutdownTimeout(5000000000) then Halt(1);
+    while Sink.RecvFrameTimeout(F, 0) do ;
+    Sink.Close;
+  end;
+end;
+
+procedure TestTurnReplySurvivesNotificationBurst;
+var
+  Home, F, Payload, EventFrame: string;
+  Sink: IConnSink;
+  Server: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Reply: TJsonRpcMessage;
+  Has, Stop, AsyncHanded, Found, Fatal: Boolean;
+  I, FramePos: Integer;
+begin
+  Home := TestTmpRoot('reply-reservation-') + IntToStr(GetTickCount64);
+  Sink := TConnSink.Create(4, False, True);
+  Server := TAgentServer.Create(Home, nil, nil, Sink);
+  Server.SetProviderOverride(TFakeProvider.Create('reserved-reply'));
+  try
+    Server.Handle(MakeJsonRpcRequest('reserve-create', 'code888/session/create',
+      '{"id":"reply-reservation","root":"/tmp"}'), Reply, Has, Stop);
+    CheckTrue(Has and (Reply.Kind = rkResult), 'reservation fixture creates session');
+    while Sink.RecvFrameTimeout(F, 0) do ;
+    EventFrame := FramePayload(EncodeJsonRpcMessage(
+      MakeJsonRpcNotification('code888/event', '{}')));
+    for I := 1 to 3 do CheckTrue(Sink.TryEnqueue(EventFrame), 'prefill data credits');
+    Server.RunTurnAsync(MakeJsonRpcRequest('reserved-terminal', 'code888/turn/run',
+      '{"sessionId":"reply-reservation","text":"reply must survive"}'), AsyncHanded);
+    CheckFalse(AsyncHanded, 'exercise the synchronous turn reply producer');
+    Found := False;
+    while Sink.RecvFrameTimeout(F, 0) do
+    begin
+      FramePos := 1;
+      if not TryReadFrame(F, FramePos, Payload, Fatal) then Continue;
+      D := DecodeJsonRpcMessage(Payload);
+      if D.Ok and (D.Msg.Kind = rkResult) and (D.Msg.IdStr = 'reserved-terminal') then
+      begin
+        Found := True;
+        CheckTrue(Pos('reserved-reply', D.Msg.Result) > 0, 'real turn result retained');
+      end;
+    end;
+    CheckTrue(Found, 'terminal response survives a full data allowance');
+  finally
+    Server.Free;
+    Sink.Close;
+    if Exists(Home) then RemoveAll(Home);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create(TestTmpRoot('agent-test'));
@@ -6529,6 +6957,9 @@ begin
   T.Test('approval clear session (L3 T4)', @TestApprovalClearSession);
   T.Test('replay fallback fail-open (L3 T5)', @TestReplayFallbackAndDedup);
   T.Test('gate broadcast rendezvous (L3 T3)', @TestGateBroadcastRendezvous);
+  T.Test('gate strong cancel registration (MC1)', @TestGateCancelTargetRegistration);
+  T.Test('gate strong cancel snapshot lifetime (MC1)', @TestGateCancelTargetSnapshotLifetime);
+  T.Test('gate strong cancel table lifetime (MC1)', @TestGateCancelTargetTableLifetime);
   T.Test('gate hold timeout forced (L3 T6)', @TestGateHoldTimeoutForced);
   T.Test('kill reload same home (L3 T6)', @TestKillReloadSameHome);
   T.Test('list merge convergence (L3 T7)', @TestListMergeConvergence);
@@ -6546,6 +6977,10 @@ begin
   T.Test('event stream mirrors persisted events (R-B84)',
     @TestEventStreamMirrorsPersistedEvents);
   T.Test('event stream no hub (P2-161 W4)', @TestEventStreamNoHub);
+  T.Test('response reservation preserves total capacity', @TestResponseReservationKeepsTotalCapacity);
+  T.Test('response reservation minimum and legacy', @TestResponseReservationMinimumAndLegacy);
+  T.Test('response reservation concurrent producers', @TestResponseReservationConcurrentProducers);
+  T.Test('turn reply survives notification burst', @TestTurnReplySurvivesNotificationBurst);
   if not T.Run then
     Halt(1);
   GServer.Free;

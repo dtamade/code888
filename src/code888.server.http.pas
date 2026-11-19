@@ -23,13 +23,14 @@ uses
   code888.server.rpc,
   code888.server.agent,
   code888.server.gate,
+  code888.server.sessions,
   code888.server.eventhub,
   code888.server.web;
 
 type
   { daemon 侧合流缝：IHttpHandler 别名经本单元导出，daemon 不直链 core http.intf。 }
   ICode888HttpHandler = nextpas.core.http.intf.IHttpHandler;
-  { 每请求装配：连接级复用 Gates，请求级新建 TAgentServer 直写响应体。
+  { 每请求装配：router 级复用 registry，请求级新建 TAgentServer 直写响应体。
     Method 语义与 TCP LSP 帧完全一致：Decode → Handle → Encode。 }
   THttpAgentBridge = class
   public
@@ -38,9 +39,11 @@ type
     class function ExtractAuthToken(const AReq: IHttpRequest): string; static;
   end;
 
-{ 路由装配：/healthz + /readyz 免鉴权，/rpc 走 TAgentServer，/ws 双向承载 JSON-RPC，/event SSE 订阅。 }
+{ 路由装配：/healthz + /readyz 免鉴权，/rpc 走 TAgentServer，/ws 双向承载 JSON-RPC，/event SSE 订阅。
+  nil ASessions = router 自持 registry；借用的 AGates/AEventHub 须活过 router。 }
 function NewServerHttpRouter(const AHome: string; const AGates: TSessionGateTable;
-  const AAuthToken: string; const AEventHub: TEventHub = nil): IHttpRouter;
+  const AAuthToken: string; const AEventHub: TEventHub = nil;
+  const ASessions: IServerSessionRegistry = nil): IHttpRouter;
 { Loopback freeze (P01): hello 帧判定纯函数（/rpc 传输门与门测共用单源：
   方法 == code888/hello 的 request 才免 bearer；余下一律走既有 401）。 }
 function HttpRpcIsHello(const ABody: string): Boolean;
@@ -153,10 +156,25 @@ begin
 end;
 
 function NewServerHttpRouter(const AHome: string; const AGates: TSessionGateTable;
-  const AAuthToken: string; const AEventHub: TEventHub): IHttpRouter;
+  const AAuthToken: string; const AEventHub: TEventHub;
+  const ASessions: IServerSessionRegistry): IHttpRouter;
 var
   LRouter: IHttpRouter;
+  LSessions: IServerSessionRegistry;
+  LOptions: TServerSessionOptions;
 begin
+  LSessions := ASessions;
+  if LSessions = nil then
+  begin
+    LOptions := Default(TServerSessionOptions);
+    LOptions.Gates := AGates;
+    LOptions.EventHub := AEventHub;
+    LSessions := NewServerSessionRegistry(AHome, LOptions,
+      @AgentSessionEventRoute);
+  end;
+  { MC1.2：两个 handler 闭包强持同一个 registry，独立请求不再释放 owner。
+    daemon 传入的 canonical 配置/provider/审批/断点由 agent 构造器消费；
+    HTTP/WS 仍同步直回，不装配连接 Sink 或异步 pump。 }
   LRouter := NewRouter;
   LRouter.Use(HealthCheckMiddleware);
   LRouter.Use(HealthCheckMiddlewareAt('/readyz'));
@@ -166,12 +184,11 @@ begin
       LBody, LRespText, LToken: string;
       LServer: TAgentServer;
     begin
-      LServer := TAgentServer.Create(AHome, nil, AGates, nil, AAuthToken, nil);
+      LServer := TAgentServer.Create(AHome, nil, AGates, nil, AAuthToken, nil,
+        nil, nil, LSessions);
       try
-        { R-B84：HTTP 面每请求新建实例，若不装配共享 hub，`event/stream`
-          在 /rpc 上退化为「仅快照、cursor 0、零事件」——网页/手机经 HTTPS
-          轮询将永远看不到任何事件（真机实测）。hub 为进程级单源，只读共享。 }
-        LServer.SetEventHub(AEventHub);
+        { R-B84 / MC1.2：共享 hub 随 registry 注入，不能用入口缺省值
+          覆盖 daemon 的 canonical 运行上下文。 }
         LBody := ReadRequestBody(AReq);
         LToken := THttpAgentBridge.ExtractAuthToken(AReq);
         { Loopback freeze: hello pre-auth（传输门）。R905：传输门通过后必须
@@ -217,10 +234,10 @@ begin
         AW.WriteHeader(HTTP_STATUS_FORBIDDEN);
         Exit;
       end;
-      LServer := TAgentServer.Create(AHome, nil, AGates, nil, AAuthToken, nil);
+      LServer := TAgentServer.Create(AHome, nil, AGates, nil, AAuthToken, nil,
+        nil, nil, LSessions);
       try
-        { R-B84：与 /rpc 同源——WS 面同样需要共享 hub 才能提供 event/stream。 }
-        LServer.SetEventHub(AEventHub);
+        { 与 /rpc 同源：owner/hub 随 registry，鉴权仍归本连接。 }
         if (AAuthToken = '') or ConstantTimeStrEq(LToken, AAuthToken) then
           LServer.MarkTransportAuthed;
         LSock := UpgradeWebSocket(AReq, AW);

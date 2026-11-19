@@ -640,7 +640,7 @@ $(BIN_DIR)/test_dirty: $(call CLOSURE,test_dirty)
 # 另 CODE888_TEST_SLOW=1 放宽停机静默窗（慢机档）。环境继承自动透传，此处显式 export 备查。
 export CODE888_TEST_HUB_URL CODE888_TEST_CROSS_HOST CODE888_TEST_QUIC_FACADE CODE888_TEST_CHAOS CODE888_TEST_TENANT_SCALE CODE888_TEST_AUDIT_DB CODE888_TEST_SLOW CODE888_TEST_LAN_IP CODE888_TEST_CROSS_HOST_TOKEN
 
-test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN_DIR)/test_agent $(BIN_DIR)/test_daemon $(BIN_DIR)/test_diag_profile $(BIN_DIR)/test_superset $(BIN_DIR)/test_http $(BIN_DIR)/test_loopback_freeze
+test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN_DIR)/test_agent $(BIN_DIR)/test_daemon $(BIN_DIR)/test_diag_profile $(BIN_DIR)/test_superset $(BIN_DIR)/test_http $(BIN_DIR)/test_loopback_freeze $(BIN_DIR)/test_server_sessions
 	timeout 600 $(BIN_DIR)/test_rpc
 	timeout 600 $(BIN_DIR)/test_transport
 	timeout 600 $(BIN_DIR)/test_agent
@@ -649,6 +649,9 @@ test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN
 	timeout 600 $(BIN_DIR)/test_superset
 	timeout 600 $(BIN_DIR)/test_http
 	timeout 600 $(BIN_DIR)/test_loopback_freeze
+	timeout 600 $(BIN_DIR)/test_server_sessions
+$(BIN_DIR)/test_server_sessions: $(call CLOSURE,test_server_sessions)
+	sh scripts/compile-pas.sh test_server_sessions $(BIN_DIR)/test_server_sessions $(SERVER_TEST_DIR)/test_sessions.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_server_sessions)
 $(BIN_DIR)/test_rpc: $(call CLOSURE,test_rpc)
 	sh scripts/compile-pas.sh test_rpc $(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_rpc)
 $(BIN_DIR)/test_transport: $(call CLOSURE,test_transport)

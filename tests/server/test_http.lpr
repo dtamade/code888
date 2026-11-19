@@ -39,6 +39,7 @@ uses
   code888.server.conn,
   code888.server.daemon,
   code888.server.gate,
+  code888.server.sessions,
   code888.runtime.sched,
   code888.provider,
   code888.provider.fake,
@@ -3093,6 +3094,113 @@ begin
   end;
 end;
 
+{ MC1.1：同一 HTTP router 的独立请求必须访问同一会话；不能 create 成功后
+  下一请求因 TAgentServer 已析构而报 absent。快 fake 只验证请求作用域，
+  不用于证明生成期间 cancel。每次请求都是真 socket/H1，不直接调 Handle。 }
+procedure TestHttpRpcSessionSurvivesRequest;
+var
+  LGates: TSessionGateTable;
+  LRouter: IHttpRouter;
+  LHome: string;
+  LReply: TJsonRpcDecodeResult;
+  SavedFake: TLLMProvider;
+  Registry: IServerSessionRegistry;
+  Options: TServerSessionOptions;
+  Mode: Integer;
+  ExpectedReply: string;
+
+  function CallRpc(const AId, AMethod, AParams: string): TJsonRpcDecodeResult;
+  var
+    LBody, LRequest, LResponse: string;
+    LBodyStart: Integer;
+  begin
+    LBody := EncodeJsonRpcMessage(MakeJsonRpcRequest(AId, AMethod, AParams));
+    LRequest := 'POST /rpc HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
+      'Authorization: Bearer secret'#13#10 +
+      'Content-Type: application/json'#13#10 +
+      'Content-Length: ' + IntToStr(Length(LBody)) + #13#10 +
+      'Connection: close'#13#10#13#10 + LBody;
+    LResponse := HttpRoundTrip(LRouter, LRequest);
+    CheckTrue(Pos(' 200 ', LResponse) > 0,
+      AId + ': HTTP request succeeds: ' + Copy(LResponse, 1, 128));
+    LBodyStart := Pos(#13#10#13#10, LResponse);
+    CheckTrue(LBodyStart > 0, AId + ': response has body boundary');
+    Result := DecodeJsonRpcMessage(Copy(LResponse, LBodyStart + 4,
+      Length(LResponse)));
+    CheckTrue(Result.Ok, AId + ': JSON-RPC response decodes');
+    CheckEqual(AId, Result.Msg.IdStr, AId + ': response id matches');
+  end;
+
+begin
+  { Earlier peer tests replace the process fake registry; isolate this fixture.
+    Exercise both router-owned defaults and daemon-supplied canonical options. }
+  if ProviderRegistered('fake') then SavedFake := ResolveProvider('fake')
+  else SavedFake := TFakeProvider.Create;
+  RegisterProvider('fake', TFakeProvider.Create);
+  try
+  for Mode := 0 to 1 do
+  begin
+  LHome := GetTempDir + 'code888-mc1-http-' + NewSessionId;
+  LGates := TSessionGateTable.Create;
+  try
+    if Mode = 0 then
+    begin
+      ExpectedReply := 'fake-reply';
+      LRouter := NewServerHttpRouter(LHome, LGates, 'secret');
+    end
+    else
+    begin
+      ExpectedReply := 'mc1-canonical';
+      Options := Default(TServerSessionOptions);
+      Options.Gates := LGates;
+      Options.ProviderOverride := TFakeProvider.Create(ExpectedReply);
+      Registry := NewServerSessionRegistry(LHome, Options, @AgentSessionEventRoute);
+      LRouter := NewServerHttpRouter(LHome, LGates, 'secret', nil, Registry);
+    end;
+    LReply := CallRpc('mc1-create', 'code888/session/create',
+      '{"id":"mc1-scope","root":"/tmp"}');
+    CheckTrue(LReply.Msg.Kind = rkResult,
+      'create succeeds: ' + EncodeJsonRpcMessage(LReply.Msg));
+    CheckEqual('mc1-scope',
+      JsonParse(LReply.Msg.Result).Root.ObjectGet('id').AsStr.ToString,
+      'created session identity');
+
+    { 反控：不能用「缺席时自动创建」把作用域缺陷藏起来。 }
+    LReply := CallRpc('mc1-missing', 'code888/turn/run',
+      '{"sessionId":"mc1-missing","text":"must not run"}');
+    CheckTrue(LReply.Msg.Kind = rkError, 'unknown session still rejected');
+    CheckEqual(JSONRPC_INVALID_PARAMS, LReply.Msg.Error.Code,
+      'unknown session keeps invalid-params error');
+
+    LReply := CallRpc('mc1-turn', 'code888/turn/run',
+      '{"sessionId":"mc1-scope","text":"scope-check"}');
+    CheckTrue(LReply.Msg.Kind = rkResult,
+      'known session survives independent requests: ' +
+      EncodeJsonRpcMessage(LReply.Msg));
+    CheckEqual(ExpectedReply,
+      JsonParse(LReply.Msg.Result).Root.ObjectGet('assistant').AsStr.ToString,
+      'turn executes on the created session');
+
+    { 状态也必须来自同一个 runtime，不能每请求重读磁盘、重建为 Idle。
+      这条约束能识别「自动 load」把上面的文本结果门糊绿的修法。 }
+    LReply := CallRpc('mc1-cancel', 'code888/turn/cancel',
+      '{"sessionId":"mc1-scope"}');
+    CheckTrue(LReply.Msg.Kind = rkResult, 'cancel known session succeeds');
+    LReply := CallRpc('mc1-state', 'code888/state/get',
+      '{"sessionId":"mc1-scope"}');
+    CheckTrue(LReply.Msg.Kind = rkResult, 'state request succeeds');
+    CheckEqual('Cancelled',
+      JsonParse(LReply.Msg.Result).Root.ObjectGet('state').AsStr.ToString,
+      'later request observes the original runtime state');
+  finally
+    LRouter := nil;
+    Registry := nil;
+    LGates.Free;
+  end;
+  end;
+  finally RegisterProvider('fake', SavedFake); end;
+end;
+
 { R905：/ws 拒绝必须诚实——此前裸 Exit 让 core 默认回 200 OK（客户端以为
   握手成功，实际没升级）。未鉴权 401、Origin:null 403。 }
 procedure TestHttpWsRejectStatuses;
@@ -3863,15 +3971,16 @@ begin
 end;
 
 function PeerRpc(var C: TPeerConn; const AId: Integer;
-  const AJson: string): TJsonRpcDecodeResult;
+  const AJson: string; ATimeoutMs: Integer = 30000): TJsonRpcDecodeResult;
 var
   LPayload: string;
   LDeadline: QWord;
 begin
+  C.Conn.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(ATimeoutMs)));
   PeerSendAsync(C, AJson);
   Result.Ok := False;
   { 有界往返： responding 侧 30s 内必回帧；超时即红，不无限阻塞。 }
-  LDeadline := QWord(GetTickCount64) + 30000;
+  LDeadline := QWord(GetTickCount64) + QWord(ATimeoutMs);
   repeat
     LPayload := PeerRecvFrame(C);
     if LPayload = '' then
@@ -3899,13 +4008,18 @@ function PeerLoadUntilOk(var C: TPeerConn; const AId: Integer;
   const ASessId: string): TJsonRpcDecodeResult;
 var
   I: Integer;
+  Deadline, NowMs: QWord;
 begin
   Result.Ok := False;
+  Deadline := QWord(GetTickCount64) + 10000;
   for I := 1 to 20 do
   begin
+    NowMs := QWord(GetTickCount64);
+    if NowMs >= Deadline then Exit;
     Result := PeerRpc(C, AId,
       '{"jsonrpc":"2.0","id":' + IntToStr(AId) +
-      ',"method":"code888/session/load","params":{"id":"' + ASessId + '"}}');
+      ',"method":"code888/session/load","params":{"id":"' + ASessId + '"}}',
+      Integer(Deadline - NowMs));
     if Result.Ok and (Result.Msg.Kind = rkResult) and
       (Result.Msg.IdInt = AId) and
       (Pos('"id":"' + ASessId + '"', Result.Msg.Result) > 0) then
@@ -3924,6 +4038,7 @@ var
   LPayload: string;
   LDeadline: QWord;
 begin
+  C.Conn.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(60000)));
   LD.Ok := False;
   Skip := 0;
   { 有界排空：门排队在串行语义下 60s 内必到终态；超时即红，不无限阻塞。 }
@@ -3959,6 +4074,7 @@ var
   Cfg: PPeerCfg;
   Ctl: IThreadPool;
   CA, CB, CC: TPeerConn;
+  FloodPeers: array of TPeerConn;
   LD: TJsonRpcDecodeResult;
   Home, DialHost: string;
   Port: UInt16;
@@ -3970,6 +4086,9 @@ var
   Drained: Boolean;
   LTag, LPS1, LPS2, LPS3, LPFx: string;
   LDeadline: QWord;
+  CleanupServer: TAgentServer;
+  CleanupResponse: TJsonRpcMessage;
+  CleanupHas, CleanupStop, CleanupDeferred: Boolean;
 begin
   { 本轮唯一会话 id（远端 home 在多次运行间复用，固定 id 撞历史快照；
     与 gated-2 同源，见 GatedRunTag）。 }
@@ -4079,23 +4198,26 @@ begin
       DefaultSchedLimits.TurnCaps.MaxQueued;
     N := ExpectRun + 24;
     ExpectShed := 24;
-    Base := TurnStats;
+    SetLength(FloodPeers, N);
     for K := 1 to N do
     begin
-      PeerOpen(CA, DialHost, Port);
-      LD := PeerRpcAuth(CA);
+      PeerOpen(FloodPeers[K - 1], DialHost, Port);
+      LD := PeerRpcAuth(FloodPeers[K - 1]);
       CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S4 auth opens');
-      LD := PeerRpc(CA, 1000 + K,
+      LD := PeerRpc(FloodPeers[K - 1], 1000 + K,
         '{"jsonrpc":"2.0","id":' + IntToStr(1000 + K) +
         ',"method":"code888/session/create","params":{"id":"' + LPFx +
         IntToStr(K) + '","root":"/tmp"}}');
       CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'peer S4 session created');
-      PeerSendAsync(CA,
+    end;
+    { Provisioning performs disk I/O and is not the offered turn load. Capture
+      the baseline after setup, then burst on ready connections without reads. }
+    Base := TurnStats;
+    for K := 1 to N do
+      PeerSendAsync(FloodPeers[K - 1],
         '{"jsonrpc":"2.0","id":' + IntToStr(2000 + K) +
         ',"method":"code888/turn/run","params":{"sessionId":"' + LPFx +
-        IntToStr(K) + '","text":"hi"}}');
-      PeerClose(CA);
-    end;
+         IntToStr(K) + '","text":"hi"}}');
     { 回收全部终态：N 条 turn 经状态机计数收敛（ShedTurn 在发送侧同步
       记数、Completed 在执行侧记数，两者皆 GStatsMu 守护单调；60s 预算
       按 slow-fake 200ms×N/8worker 的 ~3s 常态留 20 倍余量，超时即红）。 }
@@ -4138,6 +4260,32 @@ begin
     CheckTrue(Drained, 'peer segment loop drained');
     Ctl := nil;
   finally
+    for K := 0 to High(FloodPeers) do PeerClose(FloodPeers[K]);
+    PeerClose(CA);
+    PeerClose(CB);
+    PeerClose(CC);
+    if Ctl <> nil then
+    begin
+      { A failing assertion must not finalize a pool still running Accept.
+        Use the existing internal control dispatcher, without a second socket
+        round trip through the connection currently under investigation. }
+      CleanupServer := TAgentServer.Create(Home);
+      try
+        CleanupHas := False;
+        CleanupStop := False;
+        CleanupDeferred := False;
+        AgentHandlerDaemon(MakeJsonRpcRequest('peer-cleanup',
+          'code888/control/shutdown', '{}'), CleanupResponse, CleanupHas,
+          CleanupStop, CleanupDeferred, CleanupServer);
+      finally CleanupServer.Free; end;
+      if not Ctl.WaitAllTimeout(10000000000) then
+      begin
+        WriteLn('FAIL: peer daemon did not stop within cleanup bound');
+        Halt(1);
+      end;
+      Ctl := nil;
+    end;
+    L.Close;
     EnsureFakeRegistered('fake-reply');
   end;
 end;
@@ -5547,6 +5695,7 @@ begin
   T.Test('conn sniff http loopback', @TestConnSniffHttpLoopback);
   T.Test('serve http conn loopback', @TestServeHttpConnLoopback);
   T.Test('rpc bearer allows methods (R905)', @TestHttpRpcBearerAllowsMethods);
+  T.Test('http rpc session survives requests (MC1.1)', @TestHttpRpcSessionSurvivesRequest);
   T.Test('ws reject statuses honest (R905)', @TestHttpWsRejectStatuses);
   T.Test('ws bearer allows methods (R905)', @TestHttpWsBearerAllowsMethods);
   T.Test('daemon never dials (P0-2)', @TestDaemonNeverDials);
