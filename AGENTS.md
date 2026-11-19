@@ -22,6 +22,7 @@
    - `~/projects/opencode`  
    - `~/projects/grok-build`  
    - `~/projects/deepseek-harness`（2026-11-09 加入：第四家，插件内核/事件溯源/性能预算门）
+   - `~/projects/t3code`（2026-11-19 加入：第五家，多端协同、共享客户端与移动端体验）
    写清借鉴/拒绝/理由；**实现不 `uses` 这些仓**。  
    → [`docs/reference-codebases.md`](docs/reference-codebases.md) · design-conventions **§0.3**
 
@@ -57,7 +58,7 @@
 
 ## 禁止
 
-- 无四家对照就定关键产品设计
+- 无五家对照就定关键产品设计（某家无相关材料须写明 N/A 与理由）
 - 把对照仓当编译依赖或抄异语言公开 API  
 - 绕过 core 旁路 IO/网络/git/终端  
 - **uses FPC RTL**（`Classes`/`SysUtils`/`TStream`…）代替 nextpas.core  

@@ -17459,6 +17459,8 @@
 
 ## R-B83 — 长期机制第 74 轮：PWA 必须挂在生产 daemon（+ 手机 App 规划立项，2026-11-19）
 
+> **2026-11-19 R-B85-P0 更正**：以下是当轮历史，不是当前执行指令。原对照中「t3code 无直连/双 UI 必然漂移」等结论已被源码证伪；原薄壳与 A1–A4 顺序、未校准预算已撤回。当前主源为 `docs/plans/codeServer888.md` §6d/§6e；服务端内容已由 R-B84 从 TUI §133 迁至 server CONTRACT §9.43，旧原文保留以追溯错误。
+
 - 规划先行（用户要求「有规划有计划才做」）：
   - `docs/reference-codebases.md`：t3code 登记为**第五家对照**（§1.2，六条主题锚点 + 每条的借鉴/拒绝裁决：借鉴域事件→投影；拒绝多值分散状态机 / relay 缺省托管 / 迁移补历史 / 推送绑云 / 双 UI）。
   - `docs/plans/codeServer888.md` §6d：手机 App = **原生壳 + 一份 UI**，五条架构不变量（协议单源/UI 单源/真相单源/直连优先/状态机单源）、分层图、A1–A4 分阶 + DoD、性能预算表、优雅约束、风险表。
@@ -17469,3 +17471,20 @@
 - A1 协议探针（真 daemon + JSON-RPC）：`auth → session/create → turn/run → state/get → event/stream` 全通；三条契约级行为记入 §6d：①auth 先于 initialize ②响应与事件帧交错（按 id 归并）③响应字段是 `SessionRef.id` 而请求叫 `sessionId`。
 - 验证：`FULL=1 make check` RC=0（0 FAIL，含新门）；`test-server` 90/90 + 10/10；`FULL=1 make test` RC=0/87 块；`check-modules` PASS（edges 3304→3305）；`check-duplication` PASS。
 - 契约同步：tui CONTRACT §133。
+
+## R-B85-P0 — 手机协同规划纠偏与执行排序（2026-11-19）
+
+- 时间：2026-11-19 20:26 CST 开始，21:17 CST 文档与验证收口；本轮范围为文档与计划，禁止把规划提交报成产品能力完成。
+- 目标：纠正 R-B83/R-B84 的失实对照与过度承诺，统一 `docs/plans/codeServer888.md`（方案与步骤）、`docs/server/CONTRACT.md`（边界与不变量）、`docs/plans/ROADMAP.md`（当前状态与下一刀）。不创建第二份任务计划或日期后缀设计文档。
+- 基线：`9e7c6306`；`git status --porcelain` 为空；唯一 worktree 为本仓 `main`；技能 catchup 无待恢复输出。
+- 执行层：P0-1 并行只读核对五仓/本仓源码与历史证据；P0-2 单写者串行修订主源、契约、入口和路线图；P0-3 并行运行独立文档/一致性门，核对 diff 后显式提交。实现阶段严格按模块顺序，不在 server/runtime/App 同时摊开。
+- 必须纠正：t3code 支持优先直连且 Web/mobile 共享 client-runtime；Codex app-server 有共享 ThreadManager 与跨连接发送；HTTP 当前实例作用域不能推导为永久只读限制；delta 丢失必须可检测并补快照；其他仓局部基准不能直接当本仓门限；后台推送不保证保活；长期 bearer 不进入 URL。
+- P0-1 结果：五仓证据任务已返回，父代理已核过关键路径；t3code `65accaf23cc5` / codex `b12ac84be9b5` / opencode `07965844a5f5` / grok-build `2bdd1d6a6369` / deepseek-harness `fcc0ad462172` 的来源与取舍统一进主规划 §6e.2，不在日志复制对照表。
+- 首刀夹具核对：第二项只读任务返回后补入 `HttpRoundTrip`/WS 夹具与三个拟新增用例的精确位置，明确 `ClientSend` 不匹配请求 ID、建流前阻塞不代表流中取消、finally 先解闩。另将 HTTP/WS 尚未完整接入 provider/配置/共享审批/断点列为 MC1 验收；父代理以当前源码接线与方法定义复核，结论仍是静态核读、未实跑红门。
+- P0-2 改动：主规划改为 MC1→MC2→MC2b→MC3→MC4→MC5；首刀只攻 server 作用域与慢流控制；R-B82 的文本范围、模型输入过滤、审计与 UI 去重策略写入既有 §132；App 栈留到真实交互原型门后决定，旧「只加载网页」硬约束撤回。AGENTS/design-conventions 补第五家，server CONTRACT 区分当前能力与未实现目标，ROADMAP 修复 R-B84 漏记与下一刀冲突，CHANGELOG 记 docs-only 变更。
+- 过程问题与处理：`docs-write` 引用的 `_shared/metabase-style-guide.md` 不存在，限定目录检索也无结果，继续使用已加载风格与本仓文档门，不下载或伪造该文件。首次 ROADMAP 多段 patch 因复制的长行文本不精确被安全拒绝；已重读确认未写入，再按精确行拆成小补丁，未覆盖任何并发修改。
+- 已知待验证项：WS 慢轮次期间同连接中断；共享运行时与连接解绑；事件环分页水位/溢出/大 payload 与完整快照恢复。源码观察尚不等于已跑红门。
+- 验证：`make docs-check` RC=0（最终夹具审查补充后重跑，链接与计划门均 PASS）；`make check-duplication` RC=0；`make check-modules` RC=0（edges=3306、rows=3301、semantic=12，源代码/依赖图未改，沿用本轮首次检查证据）；`git diff --check` RC=0。独立检查为 4 通过、0 失败、0 跳过；主规划 Python 示例经 `ast.parse` 语法检查通过，未伪称示例 e2e 已执行。证据在 gitignored 的 `build/logs/mobile-planning/`，最终正文对应 `*-reviewed.log`。
+- 范围核对：只改 10 个文档/入口/日志文件；产品 `src/`、`tests/`、Makefile、core 与 benchmark 阈值零改动。没有新增测试条目或依赖边，没有重跑全量产品测试，也没有宣称 MC1–MC5 已实现。
+- 结论：MC0 规划纠偏与执行安排完成；显式提交为 `docs(server): 修订手机协同规划与验收顺序`，提交号以 git 历史为准。本轮只读证据任务均完成，未修改其他仓。
+- 下一步：MC1.1 先在 `tests/server/test_http.lpr` 建立跨请求会话门，再扩展真实 WS 流中控制与 daemon 断线接续门；取得实际基线后才实施共享 owner/lease，不先写 App 界面。

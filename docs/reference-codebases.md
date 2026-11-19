@@ -17,28 +17,25 @@
 | **对照 B** | `~/projects/opencode` | **否** | **是** |
 | **对照 C** | `~/projects/grok-build` | **否** | **是** |
 | **对照 D** | `~/projects/deepseek-harness` | **否** | **是**（2026-11-09 加入） |
-| **对照 E** | `~/projects/t3code` | **否** | **是**（2026-11-19 加入；多端/手机协同专用） |
+| **对照 E** | `~/projects/t3code` | **否** | **是**（2026-11-19 加入；重点为多端/手机协同） |
 
 五家对照默认**都要看**；若某主题某家明显无材料，文档写明「该仓 N/A + 理由」，不得默不作声只抄一家。
 
-### 1.2 对照 E — t3code（第五家，2026-11-19，**多端/手机协同专用**）
+### 1.2 对照 E — t3code（第五家，2026-11-19，多端/手机协同重点）
 
 - 落点：`~/projects/t3code`；形态：TS monorepo（`apps/{server,web,mobile,desktop}`）。
-- 为什么单独列：它是唯一**把「手机协同」做成一等产品面**的对照仓（`apps/mobile`
-  Expo/RN + 云端 relay + 推送/Live Activity）。本仓的 `codeServer888` 架构
-  （引擎唯一 / 薄 hub / 直连优先）与它正面可比。
+- 重点：`apps/mobile`、`apps/web` 与 `packages/client-runtime` 可用于核对移动端交互、共享状态和连接恢复。源码存在不等于体验达标；本轮不宣称已完成双边设备实测。
+- **2026-11-19 纠正**：本节初版（`09f6ad37`）把 `relayManaged?: true` 与 relay 缺省 URL 当作「无直连」的证据，并把两套界面、多终态、迁移文件直接判为架构缺陷；这些推论撤回。历史保留在 git 与 `progress.md` R-B85-P0，以下是复核后的当前结论。
 
 | 主题 | 真源位置 | 一句话 | 本仓裁决 |
 |---|---|---|---|
-| 事件溯源 + 投影 | `apps/server/src/orchestration-v2/ProjectionStore.ts`、`RunExecutionService.ts`；域事件 `turn-item.updated` / `turn-item.message.ordinal`（迁移 094） | 域事件 → 投影读模型，客户端只读投影 | **借鉴**：与 `events.jsonl` + `superset` 同族，但本仓真相单源在引擎，不需要独立投影库 |
-| 轮次状态机 | `RunExecutionService.ts:94,123,180,190`：`completed/failed/cancelled/interrupted/rolled_back`；`OrchestratorMcpService.ts:171` 同集 | 状态枚举是**多值且分散**，settle 判据在 4+ 处重复 `status === 'interrupted' \\|\\| 'failed' \\|\\| 'cancelled'` | **拒绝**：本仓一个 `TAgentState` + `SessionModalSearchClose` 式单源判据；R-B81/R-B82 已把「取消留痕」收敛到一处 |
-| 手机传输 | `apps/mobile/src/lib/connection.ts:14` `relayManaged?: true`；`runtime.ts:19` `relay.url ?? "http://relay.invalid"` | **relay 是缺省且托管**，连不上即整链路哑；无局域网直连档 | **拒绝**：本仓 `hub.enabled=false` 缺省、`hub.transport=wss` 可选、UDS/TCP 本地优先（`codeServer888.md` §5） |
-| 中断/取消的部分输出 | `interrupted_turn.rs:9-12`（grok 对照）；t3code 侧靠 `status:"interrupted"` + settlement 迁移（`066_RepairClientSettlementTimestamps.ts:100-232`） | 用**迁移脚本**回头修历史 settlement，说明事件模型改动频繁 | **拒绝**：本仓用 payload 布尔（R-B82 方案 A）向后兼容，不靠迁移补历史 |
-| 推送 / 离场可见 | `apps/mobile/src/features/showcase/showcaseAgentActivity.ts:90`（FCM map）、`SettingsNotificationsRouteSection`（Live Activity 需 T3 Connect） | **推送绑定自有云**（Connect），离线体验与云账号耦合 | **拒绝**：本仓 Web Push 自持 VAPID + 本地长轮询兜底，不要求云账号 |
-| PWA/壳分层 | `apps/web` 与 `apps/mobile` **两套 UI** | 移动端重写了一套界面，行为易与 web 漂移 | **拒绝**：本仓「一份 UI（`/ui/chat`、`/ui/approve`）+ 原生壳只做推送/存储/保活」 |
+| 事件与投影 | `apps/server/src/orchestration-v2/ProjectionStore.ts`、`RunExecutionService.ts` | 【源码读】领域事件与投影分层，执行服务持有轮次收口逻辑 | **借鉴**：先分权威事件与读模型；本仓复用 WAL，是否增加派生存储由实际读取成本决定 |
+| 轮次终态 | `apps/server/src/orchestration-v2/RunExecutionService.ts` | 【源码读】区分完成、失败、取消、中断等原因 | **择取**：终态转换与裁决归一个 owner；不能以枚举值多或存在迁移文件直接证明设计错误；R-B82 仍未实现 |
+| 直连与中继 | `packages/client-runtime/src/connection/driver.ts`（`ROUTE_CHECK_HEAD_START_MS`）、`model.ts`（`ConnectionTarget`）、`resolver.ts` | 【源码读】优先直连探测有时间窗，未及时接通可先 relay，再升级；存在 direct/relay 目标与路由 | **借鉴**：路由选择与恢复独立于 UI；本仓不再以「对方无直连」声称优势，也不照抄其时间阈值 |
+| Web/mobile 共享核心 | `packages/client-runtime/README.md`、`apps/mobile/src/state/remote-environment-projections.ts` | 【源码读】共享鉴权、连接、RPC、状态与平台能力契约；mobile 根据实际 route 选择凭据 | **借鉴**：共享协议与 reducer，平台适配可以不同；不冻结为只能在线加载 `/ui/*` 的薄壳 |
+| 推送与生命周期 | `apps/mobile/src/lib/appState.ts`、`apps/mobile/src/widgets/AgentActivity.tsx` | 【源码读】存在前后台状态与活动展示；本轮未完成推送真机送达或账号边界实测 | **限定**：只记可验证实现，通知到达率与后台行为须设备测试；长轮询不能充当关闭 App 后的推送兜底 |
 
-**一句话结论**：t3code 的**领域事件 + 轮次状态**值得看，但它的**云绑定 + 双 UI +
-迁移补历史**三条正是本仓要超越的靶子。超越判据见 `codeServer888.md` §6d。
+**当前裁决**：以共享客户端、连接路由与事件投影作为正面对照；体验优劣须同场景实测。五仓证据与手机协同分阶计划见 `plans/codeServer888.md` §6e；本节只维护来源与取舍，不复制任务状态。
 
 
 ### 1.1 对照 D — deepseek-harness（第四家，2026-11-09）
@@ -64,7 +61,7 @@
 
 **对照侧重（2026-08-17 用户裁决 + 2026-11-09 补充）**：性能与 UI 体验维度以
 grok-build 为锚优先借鉴；**性能预算门的形式**另锚 deepseek-harness `benchmarks/`
-（机器缩放/预算即门禁/失败不放宽），二者互补；其余维度仍四家择优。
+（机器缩放/预算即门禁/失败不放宽），二者互补；其余维度按五家择优。
 
 **R-B1 补充（2026-11-10，真实使用驱动）**：四家「真 LLM 完成任务」是生产默认
 路径；本仓此前全部验收走 fake/replay（绕过真 provider 适配器）。R-B1 用本地

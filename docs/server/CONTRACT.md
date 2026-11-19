@@ -683,6 +683,8 @@ function ParseIdentityParams(const P: TJsonValue;
 
 ## 9.40 事件流长连接（P2-161 W4，2026-11-01；§9.39 后追加，只增不改旧节）
 
+> **2026-11-19 范围澄清（R-B85-P0）**：本节保留既有接口与历史设计记录。事件环不是 WAL，已有快照不含完整历史；有限门测通过不代表分页、环溢出、大 payload、进程重启和生成中恢复均已验证。当前实现边界见 §9.43，补齐目标与兼容约束见 §9.44，实施顺序只维护在 `docs/plans/codeServer888.md` §6e。
+
 > 范围：新增 **append-only** 方法 `code888/event/stream`（请求/应答 + cursor 拉取面），
 > 进程级 per-session 事件环 `code888.server.eventhub`、编解码纯面
 > `code888.server.eventstream`、agent/daemon 接线与 UDS 长连接客户端
@@ -861,102 +863,75 @@ R-A5 正向门 / 发布门）走 `fake` 或 `replay fixture`，**绕过整个真
 
 本文件作为 server 层稳定契约。
 
-## 9.43 PWA 可达 + 真相镜像 + 传输能力矩阵（R-B83/R-B84，2026-11-19；§9.42 后追加）
+## 9.43 PWA、事件镜像与传输的当前边界（R-B83/R-B84；2026-11-19 纠正）
 
-> 证据等级沿用 `codeServer888.md` §6e 的约定：**【实测】/【源码读】/【未验证】**。
+> 本节是当前实现记录。§9.44 是后继目标，不能把目标读成已交付。历史实测沿用当轮证据；R-B85-P0 是 docs-only，没有重跑产品测试。
 
-### A. 三处断点（都是「看着有、实际通不了」）
+### A. 已有的限定能力
 
-| 断点 | 【实测】取证 | 修法 |
+- 【历史实测】R-B83（`dc053fb0`）把 `RegisterServerWeb` 注册进生产 HTTP router；`make check-web-ui` 覆盖 `/readyz`、五个 HTML 入口、manifest 与 sw.js。200 与内容类型证明路由可达，不证明页面能鉴权、发消息或接收真实流。
+- 【历史实测】R-B84（`9e7c6306`）把新追加会话事件通过 `TSession.EventObserver` 镜像到 `TEventHub`，并向 `/rpc`、`/ws` 装配 daemon 的同一 hub。`event stream mirrors persisted events (R-B84)` 覆盖短轮次消息进入环与追平心跳。
+- 【源码读】`AppendEvent` 在释放 `FMu`、调用既有刷盘路径后调用观察者；`nil` 时只判空不转发。回调装在 `BindLocal`，`FreeLocal` 会清理它；并发顺序、异常隔离以及所有析构/重载路径的生命周期仍须 MC1 覆盖，不能以一个清理点宣称无悬垂风险。
+- 【源码读】`EmitEvent` 先写 hub，再按本连接的写回调和订阅装配转发；这不是 WS 已具备主动推送的证明。现有 `Load` 直接恢复事件数组，不经 `AppendEvent`；历史与新事件的去重仍要按身份/位置判断，不能只依赖 kind 名不重叠。
+
+### B. 各传输的观察范围，不是永久能力政策
+
+| 传输 | 当前装配 | 已有证据与缺口 |
 |---|---|---|
-| PWA 不可达 | `NewServerWebRouter` 只有单测在调；真 daemon 上 `/ui`、`/ui/`、`/ui/chat`、`/ui/approve` 全 **404**，而 `/readyz` 200 | 拆出 `RegisterServerWeb(ARouter, AUiRoot)` 注册进既有 router；`NewServerHttpRouter` 末尾挂载 → 一个端口一套路由 |
-| 实时通道无内容 | 跑完一轮后 `state/get` 报 `events: 8`，而 `event/stream` 恒 `cursor=1`、`events: 0`——环里只有 `session_start` | 会话 `AppendEvent` 新增观察者缝，把**同一条**持久事件镜像进环（只读 payload，不写盘） |
-| `/rpc` 假成功 | `session/create` → `{id}`；紧接着 `turn/run` 同 socket 新请求 → `-32602 unknown session` | 见 C：`/rpc` 每请求新建实例、`FEntries` 为空；状态型能力归长连接 |
+| UDS / TCP | 连接内 agent entry；daemon 有异步 turn 与出站装配 | 已有 server 门；跨连接共享单一 runtime 的目标不能由 FIFO gate 推导为完成 |
+| WS | 一次连接一个 `TAgentServer`，读消息后调用 `HandleRpcJson` | 【历史实测】短 fake turn→事件拉取可通；【源码读】未装配 pump，慢流期间同连接控制和推送须专门验证；provider/配置/审批/断点上下文也未按 daemon 完整接入 |
+| HTTP `/rpc` | 每请求新建 `TAgentServer`，共享 gate/hub | 【历史实测】create 后独立 turn 请求出现 `absent`；保留为实现缺陷，不限制为永久只读。读取方法可能加载磁盘，必须逐方法测，不能笼统宣布全部可用 |
+| SSE `/event` | 鉴权后写 `server.connected` 并关闭 | 【源码读】当前不是持续事件流；不作为手机实时能力的完成证据 |
 
-**为什么「实时通道无内容」是根因级缺陷**：hook 只有 9 种 kind
-（`tool_use`/`tool_result`/`oom_killed`/`session_start`/`session_end`/
-`turn_interrupt`/`pre_compact`/`post_compact`/`budget_exhausted`），**不含
-`message_appended`**。故任何远端观看者永远看不到消息到达。旧门测只覆盖
-`session_start` 与 `turn-cancelled`，所以该缺陷长期不可见。
+`ExtractAuthToken` 当前接受 bearer header 与 `auth_token` query，这是兼容现状，不是推荐鉴权方案。旧「query 是浏览器唯一入口」撤回；目标客户端不得把长期 bearer 放 URL。凭据升级、弃用与 Origin 校验必须有能力/兼容计划，不能在 docs-only 轮静默改现有请求行为。
 
-### B. 真相镜像（append-only，旧路径零变）
+### C. 完整恢复尚未证明
 
-- 缝位置：`TSession.EventObserver`（`session.core`），在 `AppendEvent` **锁外**
-  回调一次；`nil` = 零成本（TUI/CLI 本进程路径不设）。
-- 装配点唯一：`TAgentServer.BindLocal`（新建与重载共用漏斗）；`FreeLocal` 先摘
-  观察者再放会话，避免悬垂。
-- 语义：`EmitEvent` = 入环 + 连接推送。镜像**不落盘**（真相仍只有
-  `events.jsonl` 一份），**不改状态**。
-- 不重发历史：`Load` 直接 `FEvents := Evs`，不走 `AppendEvent`。
-- kind 空间不重叠：hook 9 种 × 持久轨（`message_appended` / `session_state` /
-  `user_message_*` / `turn_finished` / `tool_call_updated` / `tool_result_appended`
-  …）无同名项，故不产生重复帧。
+- hub 是有界内存缓存，256 条/会话、32 会话环、payload 上限 65536 字节；超过 payload 上限只保留 kind，原文置空。不能据此承诺消息全文永不丢失。
+- `TEventHub.Since` 的分页返回水位、环 LRU、进程重启后的同值 cursor 均须失败优先门；当前快照只有计数/状态/队列，不是完整会话恢复快照。
+- 【历史未决】一次 daemon 进程消失缺乏退出信号证据，后续未复现不构成排除。本轮不把它归因为异步 UAF，也不声称已修；实现阶段以进程存活、退出码与隔离复现判定。
 
-**行为变化（契约级）**：`code888/event/stream` 与 `code888/event` 通知从此交付
-**对话内容**，不再只有钩子事件。§9.40 的 cursor 语义一字不变。
+R-B83 撤挂载负控、R-B84 撤镜像装配负控保留为历史有效的窄门；它们不覆盖 MC1/MC2 的生命周期与恢复验收。任务与命令单源见 `docs/plans/codeServer888.md` §6e。
 
-### C. 传输能力矩阵（【实测】）
+## 9.44 持久事实、活动视图与同步恢复（目标契约，2026-11-19 修订）
 
-| 传输 | 会话表 | `event/stream` | 状态型方法（create/turn/cancel/approve） | 适用 |
-|---|---|---|---|---|
-| UDS / TCP（LSP 帧） | 连接内持久 | 可用 | **可用** | 本地 CLI / TUI |
-| `GET /ws`（WebSocket） | 连接内持久 | 可用（hub 共享后） | **可用** | 浏览器 / 手机 App |
-| `POST /rpc` | **每请求新建、表为空** | 可用（hub 共享后） | **不可用**（`-32602 absent`） | 只读查询 / 事件轮询 |
-| `GET /event`（SSE） | — | — | — | **【源码读】只写一帧 `server.connected` 后关闭**，非事件流 |
+> **实现状态：目标/未完成。** 本节显式替代初版 D1/D2 的「状态能力只在长连接」「delta 无序号且可任意丢」「重连只等最终消息」及未校准预算；产品接口仍以已实现方法面为准。新字段/消息须先入 schema 与能力协商，不能因文档出现名字就视为 SDK 可用。
 
-- hub 下发：`NewServerHttpRouter(..., AEventHub)` 新增可选参数，`/rpc` 与 `/ws`
-  的每请求实例均 `SetEventHub`；daemon 传进程级同一 hub。
-  不装配时 `event/stream` 退化为「仅快照、cursor 0、零事件」（【实测】）。
-- 鉴权：`ExtractAuthToken` 接受 `Authorization: Bearer` **或** `?auth_token=`。
-  后者是浏览器侧唯一可行通路（WebSocket 无法设 header）。
-  【实测】`/event` 无 token → 401、`?auth_token=` → 200、Bearer → 200。
+### A. owner 与连接分离
 
-### D. 门与负向验证
+1. daemon 持有规范会话身份对应的唯一 runtime/session/hooks owner；连接持有授权、订阅与请求关联。共享执行不共享连接凭据。最后一个观察者断开也不自动取消已接受的任务；取消与 daemon 关停走显式规则。
+   provider/配置与审批、断点、执行池是同一引擎上下文的依赖，所有传输一致消费，不能 HTTP/WS 默认 fake、LSP 使用显式 provider 却被当作同一产品能力。完成回调、事件观察者的生命期随 owner/operation，不随原连接的裸指针。
+2. HTTP/WS/TCP/UDS 接入同一语义服务。长 turn 的执行不得占住连接控制分发；`turn/cancel`、状态读取和审批能在 provider 的完成屏障释放前处理。
+3. 旧 `turn/run` 响应形状保留。若增加接受回执或操作查询，须协商能力；接受、完成、持久化耐久级别分别说明。连接请求 ID 不当作跨重连幂等键，重试同一已接受操作不得再次调用 provider/工具。
+4. 审批关联具体请求、轮次与设备授权；first-wins 的后到结果明确，旧审批不可作用于新请求。不同取消/中断原因允许分别表达，转换规则只归一个 owner。
 
-- `scripts/check_web_ui.py` + `make check-web-ui`（并入 `make check`，约 6s）：
-  真服务 + 真 HTTP 断言 8 条路由（`/readyz` 对照、五条 html+doctype、
-  manifest `start_url=/ui/`、`sw.js` javascript）。
-- `test_agent` 命名用例 `event stream mirrors persisted events (R-B84)`：
-  真轮次后 `Hub.CursorOf > 1`，回放含 `user_message_queued` /
-  `message_appended`（且含 `"role":"assistant"`）/ `session_state`；
-  追平后心跳零事件。
-- **负向验证**：撤掉 `RegisterServerWeb` → 门 RC=1（7 条 404、`/readyz` 仍 200）；
-  撤掉 `EventObserver` 装配 → 镜像门红；两处恢复后均绿。
+### B. 两类状态的职责
 
-## 9.44 两级事件模型（D2 契约；增量轨未实现，2026-11-19）
-
-> 本节只立约，不声称已实现。现状：真相轨已通（§9.43），**增量轨尚未接线**
-> （`grep -rn 'SetObserver' src/code888.server.*` 零命中，【源码读】）。
-
-### A. 两级的职责边界
-
-| | 真相轨 `code888/event` | 增量轨 `code888/stream`（未实现） |
+| 状态 | 权威与保存 | 连接丢失后 |
 |---|---|---|
-| 权威性 | 唯一真相（`events.jsonl` 镜像） | **永不权威**，可丢 |
-| 粒度 | 整条消息（`message_appended` 自带全文） | 逐 `TStreamDelta`（`Text`/`ToolArgsFrag`/`Usage`/`FinishReason`） |
-| 落盘 | 是 | **永不** |
-| 续传 | `cursor` + `isReplay`（§9.40） | **不续传**，断开即丢 |
-| 环 | per-session 256 条（§9.40） | 无环、无 seq |
-| 目标传输 | 全部（含 `/rpc` 轮询） | 仅在线长连接 |
+| 持久事实 | 沿用 WAL 的消息、工具结果、审批决定、终态；确认级别遵循 session 的耐久策略 | 从已提交位置回放或以一致快照补齐；hook 环只作缓存/通知，不替代 WAL |
+| 活动视图 | 引擎持有当前生成内容、turn/attempt/message/block 身份与独立 live 版本；有容量界限 | 取得活动快照后接续该版本后的增量，不等待整轮完成才恢复可见内容 |
 
-### B. 合并规则（客户端唯一规则）
+不要求把每个 token 落盘，也不禁止为恢复/取消做显式检查点。增量本身不是已提交消息；把取消部分内容转成带标记消息时，它才进入持久事实，按 R-B82 的兼容策略处理。不能把「不逐 token 落盘」解释为永远不得保存部分内容。
 
-1. 增量只画「在飞气泡」。
-2. 同一轮的 `message_appended`（真相）到达 → **整体替换**该气泡。
-3. 重连只补真相（`cursor`），**绝不重放增量**。
+### C. 水位与恢复规则
 
-推论：最终文本与断线次数、是否切后台无关（正确性只依赖真相轨）；在线时另有逐字
-效果（体验只依赖增量轨）。故**不需要**对历史事件做迁移修补——这是与 t3code
-（`cancelled`/`interrupted` 双值 + 迁移脚本补 settlement）的根本分歧。
+- 恢复 token 必须区分会话/日志代际与提交位置。分页 cursor 不能越过尚未交付且未由完整快照覆盖的事实；回放允许 `isReplay=true`，正确性指标是按稳定身份零重复应用，而非零回放帧。
+- 整数 cursor 旧面保留兼容；新代际与恢复能力以加性字段/协商提供。daemon 重启、环被淘汰、相同整数再出现时不能误认为已同步。
+- 快照必须足以重建所声明的视图，并带与之相符的提交水位和 live 版本；可分页加载历史，但页边界/身份稳定。超过传输帽的 payload 返回受授权的补取引用或显式重新同步，不能以空 payload 冒充已交付全文。
+- 捕获快照与注册后续订阅之间不能漏事件。以发布屏障测试捕获前/中/后更新，重建结果与权威状态一致；内存环、WAL 与活动视图的水位不能串命名空间。
 
-### C. 预算（先记录后断言，失败不放宽）
+### D. live 合并与背压
 
-借 dsh `benchmarks/active-stream-reconnect/` 口径：重连携带长 delta 前缀时，
-替换耗时 **≤125ms**（50ms 参考 ×2 CI ×1.25）、保留堆 **≤30MiB**。
-本仓 R-B86 落地时按此断言，不另行放宽。
+- live 版本仅用于该活动内容的缺口/重复检测，不与持久 seq 比较。offset 必须声明单位及 UTF-8 边界；新 turn、重试 attempt 或新 block 不能靠文本长度变小来识别。
+- 追加 delta 少一段会改变内容。只有客户端能检测缺口并补快照时才允许合并/舍弃中间更新；不能静默丢追加片段。完成/取消事实只替换身份匹配的在飞块，迟到 live 更新不得覆盖终态。
+- 前台推送优先，恢复拉取与受限网络长轮询复用同一状态机。出站使用有界逻辑队列与传输适配；不复制业务分发，也不将 LSP 帧当 WS 文本再剥头。线程/事件循环选型须先证明 core 能力与性能，不预设每连接一个新线程。
+- 慢端只影响自身订阅。控制/终态不能被无限 delta 洪泛饿死；背压需要明确的合并、断订阅重同步或拒收策略，并按既有送达口径记录，不能用阻塞观察者拖死运行时。
 
-### D. 禁止项
+### E. 取消、平台与验收边界
 
-- 禁止把增量写进 `events.jsonl`（会把可丢数据变成真相）。
-- 禁止为增量分配 `seq` 或进入 `event/stream` 环（会污染去重语义）。
-- 禁止第二条出站路径：增量必须复用 §9.43 的同一出站队列（`FSink`/`FWriteFn`）。
+R-B82 方案 A 保留：取消时将部分回答保存为带标记 assistant 消息，UI 从持久标记显示一次中断。保留范围、模型输入过滤和审计/回放差异先同步 protocol/runtime/TUI 契约，再按模块实现；不在此重复维护规格正文（现有设计见 TUI CONTRACT §132）。
+
+App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。后台允许断线，通知尽力提示，返回前台以引擎同步为准；不得承诺静默通知或轮询使关闭的 App 永久保活。长期 token 不进 URL，设备吊销与浏览器 Origin/会话分别测试。
+
+性能方法借鉴 deepseek-harness 的负载/负控与机器留痕，但撤回将其 Node 局部 125ms/30MiB 直接用成本仓产品门限的约定。MC1 记基线、MC3 校准并冻结本仓预算；既有预算门不放松，新预算未校准不得宣布达标。设备或公网联调缺席只标未验证/阻塞；本机回环与 fake 不能替代真机验收。

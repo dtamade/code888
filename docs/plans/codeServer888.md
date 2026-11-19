@@ -1,7 +1,7 @@
 # codeServer888 重构主源（本机唯一编码 agent 引擎）
 
-> 状态：规划冻结，L5 多设备友好与 hub 可选传输已并入，待按 §12 分阶段落地。
-> 日期：2026-10-02。
+> 状态：原 L 系列按 §12 记录；2026-11-19 手机协同方案已纠偏，当前执行顺序见 §6e，尚未完成 App 产品验收。
+> 日期：2026-10-02 建立；2026-11-19 修订手机协同规划。
 > 一事一主源：本文件是 codeServer888 重构的唯一主源，不另起日期后缀文档。
 > 北极星仍是 `docs/plans/ROADMAP.md`，本文件只登记，不替代 ROADMAP。
 > 基线：`docs/architecture/overview.md` §1 两层五平面、`docs/module-registry.md`、
@@ -42,7 +42,7 @@ flowchart LR
 
 * `writer888 / work888 / Team888` 不进本期，记后继档案。
 * 团队常驻自触发、成员互 @ 自由讨论、团队级共识协议不做。团队保持单发扇出：上限 8、按装配序回填、跑完即散。
-* QUIC 首版、原生 APP、hub 存 agent 真相不做；hub 主动向开发机拨号（入站方向）不做，开发机向 hub 出站常驻按 §5（P0-2 前为 daemon 出站自持，现已退役：出站主体归 `codelink888`，`server.relay.dial` 留仓参照，见 `r3-hub-relay-plan.md` P0-2 节）。
+* QUIC 首版、hub 存 agent 真相不做。原「原生 APP 不做」仅是 2026-10-02 L 系列边界，已由用户 2026-11-19 的手机 App 目标覆盖，范围与阶段见 §6d/§6e。hub 主动向开发机拨号（入站方向）仍不做；开发机向 hub 出站常驻按 §5（P0-2 前为 daemon 出站自持，现已退役：出站主体归 `codelink888`，`server.relay.dial` 留仓参照，见 `r3-hub-relay-plan.md` P0-2 节）。
 * `runtime` 状态机、`session` 落轨格式、`protocol` 类型不重写，只加字段。
 * 不搬 `src/` 物理布局，双模过渡约束见 `physical-isolation-decision.md`。
 
@@ -119,199 +119,177 @@ flowchart LR
 * 跟随者改排队可写：读放行，写进排队（满才具名 shed），仅审批后到回明确拒绝码；现 server CONTRACT §9.4 `IsFollower` 恒真四写全拒按本主源改排队语义（见 §9d 行）。
 * 观看：同一 `events.jsonl`，同一快照，`presence` 三字段与 `superset` 首条一致。送达按连接独立记账，慢端只丢自己的字节。
 *  Kill -9 语义：重启只恢复 `events.jsonl` 真相，在飞一律按取消/重放处理，`isReplay` 去重兜底；排队位与出站余量不恢复，门席位重建（`server.diag` 转储备查，L3）。
-* 设备：每设备独立票据，丢设备只吊销一块；hub 出站断开时序：退避重连 → cursor 续传 → `isReplay` 去重计数进租户统计 → 本地不受影响（门测 `test-server` 内命名用例，L5）；远端 presence 变 stale，重连一次补齐零重放。
+* 设备：每设备独立票据，丢设备只吊销一块；hub 出站断开时序：退避重连 → cursor 续传 → 回放/去重计数进租户统计 → 本地不受影响（既有 L5 窄门见 `test-server`）。远端 presence 变 stale；后继完整恢复按 §6e 验收，允许回放，要求零重复应用。
 
-## §6e 远程协同最佳形态（2026-11-19 定稿；证据分级）
+## §6d 手机 App 的产品边界（2026-11-19 修订）
 
-> **写法约定**：每条断言标证据等级——**【实测】**本机真进程/真 HTTP/真 WS 观测；
-> **【源码读】**读源码得出，未运行时验证；**【未验证】**尚未取证，只作设计假设。
-> 禁止把【源码读】当【实测】引用。
+目标是可安装、能跨设备接续任务的 App：电脑发起任务，手机能查看正在生成的内容、处理审批或中断；杀掉 App 后重开能恢复同一任务。浏览器使用相同协议与客户端核心，界面允许按平台适配。
 
-### 6e.1 结论：一个客户端 = 一条长连接；事件分两级
+- **引擎所有权**：同一规范会话身份在 daemon 内只有一个执行 owner。连接持有身份、授权、订阅和待回包请求，不拥有任务生命周期；共享 owner 不是把带连接凭据的整个 `TAgentServer` 变成全局单例。
+- **接口与行为单源**：HTTP、WS、TCP、UDS 复用会话服务与鉴权裁决。当前 `/rpc` 的每请求实例缺陷不成为永久只读政策。`turn/run` 旧版最终结果形状保留；异步调度不等于静默改成另一种响应。
+- **客户端核心共享**：同步、状态归约、命令关联、恢复和缓存规则共用。App 资源随包提供；导航、键盘、生命周期、通知、安全存储和分享入口由平台适配。RN、原生与打包 WebView 的选择在 MC4 用真实交互原型比较后登记，不提前冻结为在线网页薄壳。
+- **前台与后台分工**：前台优先 WS 批量推送；恢复走有边界的同步；受限网络降级为同语义命令加长轮询。后台允许断线，通知只作提示，返回前台必须同步。关闭 App 后不能依赖页面轮询、15s 心跳或静默推送保证保活。
+- **连接与隐私**：可信局域网/tailnet 可直连，中继可选；非回环凭据通路须 TLS 或经过鉴权的加密隧道，不因直连绕过证书/主机身份校验；本地 HTTP fake 只作隔离测试。现有公网入站 TLS、hub 联调外部边界不变。长期 bearer 不进入 URL；二维码只包含短期、单次配对材料与经过验证的目标地址。浏览器会话/Origin 与原生安全存储分别验收，不把一种凭据入口当成跨平台唯一方案。
+- **不虚报优势**：单源指所有权与转换规则，不要求所有中止原因只有一个枚举值。是否需要历史迁移取决于格式变化，不能以「零迁移」作为质量指标。目标是否优于对照仓只按相同任务与设备证据判断。
 
-```
-┌────────── 客户端（同一份 UI）─────────────┐
-│ 浏览器 PWA /ui/chat  │  手机壳（只做 3 件事） │
-│                      │  推送 · 令牌 · 保活    │
-└──────┬───────────────┴───────────┬────────┘
-       │ 长连接（WS / TCP / UDS）   │ 出站推送（可选）
-┌──────┴───────────────────────────┴────────┐
-│ codeServer888（唯一真相）                   │
-│  ├ 真相轨 events.jsonl → 环 → stream(cursor)│
-│  └ 增量轨 runtime delta → 在线连接（可丢）   │
-└──────────────────┬─────────────────────────┘
-                   │ 出站 WSS（字节级）
-             ┌─────┴──────┐
-             │ codehub888 │ 只运字节，不解析语义
-             └────────────┘
-```
+后台约束采用平台原文核验：[Apple background updates](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app) 明确后台通知可能延迟或不送达；[Android Doze](https://developer.android.com/training/monitoring-device-state/doze-standby) 会暂停网络。鉴权参考 [RFC 9700 §4.3.2](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.3.2) 的访问令牌查询参数禁用要求。本仓自持令牌方案需单独威胁建模，引用 OAuth 规范不表示本仓已实现 OAuth。
 
-### 6e.2 六条裁决（含证据）
+## §6e 手机协同执行计划（R-B85-P0；2026-11-19）
 
-**D1 · 状态型能力只在长连接上；`/rpc` 降级为只读**
+> **Goal**：按模块完成「电脑运行、手机接入与控制、断线恢复」闭环，以真实 App 场景验收。
+> **Architecture**：daemon 共享会话 owner，持久事件与带版本活动视图分工；前台推送、同步恢复、平台通知复用同一语义核心。
+> **Tech Stack**：产品底层仅 `nextpas.core` + Pascal；测试沿用 `nextpas.core.test` / `nextpas.core.bench`，跨进程 e2e 使用 Python 标准库；移动 UI 栈在 MC4 比较后选择。
+> **执行方式**：单写者按下列依赖串行推进；只读证据、独立检查可并行。北极星状态只改 ROADMAP §0；本节维护任务与验收，不另建日期计划。执行时逐项勾选并记录提交与红/绿证据。
 
-- **【实测】** `POST /rpc` 每请求新建 `TAgentServer`，`FEntries` 为空：
-  `session/create {"id":"wb"}` → `{id:"wb"}`；紧接着 `turn/run {"sessionId":"wb"}`
-  → `-32602 unknown session: wb`。即 `/rpc` **无状态**。
-- **【实测】** `GET /ws?auth_token=…` 是连接内单实例：`auth → session/create →
-  turn/run → event/stream` 全通，返回 8 条含 assistant 全文的事件。
-- 裁决：create / turn / cancel / approve **只**走长连接。`/rpc` 保留只读查询与
-  `event/stream` 轮询（hub 共享后可用），并对需要会话实例的方法**明确拒绝**——
-  禁止「创建成功、下个请求不存在」的假成功。
+### 6e.1 先撤销错误依据，再区分证据等级
 
-**D2 · 事件分两级（整个设计的地基）**
+【历史实测】指 R-B83/R-B84 的当轮记录，不是本轮重跑；【源码读】指当前检出符号与分支；【目标/未验证】必须在实现与设备门通过后才能改为已实现。
 
-| | 真相轨 | 增量轨 |
+| 旧结论（保留撤回痕迹） | 当前裁决 |
+|---|---|
+| t3code 无直连、两套 UI 必然漂移；codex 无多端材料 | 撤回。五仓当前检出与符号见 §6e.2；有机制不等于已证明体验好或坏 |
+| `/rpc` 每请求新建实例，所以 HTTP 必须永久只读 | 撤回推论，保留缺陷事实。修复 engine/connection 所有权，而不是限制传输能力 |
+| delta 可任意丢；重连只等最终消息；live 不能有序号 | 撤回。必须检测缺口、补活动快照；live 版本与持久水位分域 |
+| 拉取后缀就不用推送、缓存或性能门 | 撤回。拉取是恢复与降级工具，不免除并发、容量与耗电验证 |
+| 125ms/30MiB、1.5s、120MiB、16ms、2×RTT 可直接作为本仓产品门限 | 撤回未校准数字。其他仓局部基准只借方法，MC3 冻结本仓工作负载与预算后才作门 |
+| 长期 token 放 query 是浏览器唯一通路；后台定时心跳能保活 | 撤回。按 §6d 的凭据与生命周期边界设计 |
+
+【历史实测】R-B83 已挂载 PWA 路由；R-B84 已把 `AppendEvent` 镜像进 hub，并把 hub 传到 HTTP/WS；短 fake turn 可回放对话事件。这不等于跨连接同一运行时、生成期间可中断或完整恢复已经通过。
+
+【源码读】当前需失败优先验证的边界：
+
+- `server.http` 的 WS 循环读帧后同步 `HandleRpcJson`，未装配 turn pump；`StartTurnMachine` 无 pump/pool 即回落 `RunTurnText`。慢流时同连接控制是否被阻塞必须实验。
+- HTTP/WS router 目前只接 home/gates/token/hub，未像 daemon 的 LSP 接线那样带入共享审批、断点、配置、provider 名与异步执行面；MC1 必须验证真实配置被消费，不能只接通共享 entry 后仍静默落到默认 fake。
+- `server.eventhub.Since` 先把结果置为环尾，再按 `max` 限制条数；需确认分页后 cursor 是否越过未交付事件。
+- hub 只有 256 条/会话，超 65536 字节的 payload 置空；reset 快照是 `BuildStateSnapshotJson` 的计数、状态与队列信息，不含完整消息历史。现有短轮门不能证明溢出或大消息可恢复。
+- 历史「旁听 2.5s 无帧」未证明对端订阅已生效，也未排除过滤与观察窗口问题；MC3 用有订阅 ACK、发布屏障和独立收件箱的门重做，不把零日志当健康或缺陷定论。
+
+### 6e.2 五仓证据与取舍（均为源码/仓内文档核读）
+
+| 仓与检出 | 核对符号/路径 | 采纳与边界 |
 |---|---|---|
-| 来源 | `events.jsonl`（唯一真相） | runtime `TOpsStreamCallback` |
-| 粒度 | 整条消息 | 逐 delta |
-| 落盘 | 是 | **永不** |
-| 续传 | `cursor` + `isReplay` | 不续传 |
-| 丢失 | 不允许 | 允许 |
-| 帧名 | `code888/event` | `code888/stream` |
+| codex `b12ac84be9b5` | `codex-rs/app-server/src/message_processor.rs` 的 `Arc<ThreadManager>`；`thread_state.rs` 的 `try_ensure_connection_subscribed`；`outgoing_message.rs` | 共享执行 owner 与按连接订阅分发；不复制异语言 API，不声称其所有操作均脱离连接 |
+| opencode `07965844a5f5` | `packages/core/src/bus.ts` 的 `log({aggregateID,after,follow})` / `EventLog.Synced` | 先建立跟随、捕获回放水位，再转实时；本仓沿用 WAL，不为模仿另建事件数据库 |
+| grok-build `2bdd1d6a6369` | `crates/common/xai-tool-protocol/src/bot_relay.rs` 的 `BotEventEnvelope.seq` / `hub:resync_required` | 采纳显式重新同步；连接内序号不作跨连接持久游标，不混淆 live 版本与提交版本 |
+| deepseek-harness `fcc0ad462172` | `benchmarks/active-stream-reconnect/README.md` | 借鉴十万 delta 替换、GC 后堆、下一帧接纳与负控；纯 Node 基准不覆盖网络、浏览器与手机渲染 |
+| t3code `65accaf23cc5` | `packages/client-runtime/src/connection/{driver,model,resolver,routes}.ts`；`packages/client-runtime/README.md` | 采纳有时间窗的直连/relay 路由与 Web/mobile 共享核心；不照搬其 500ms 探测预算，不以共享层存在宣称设备体验达标 |
 
-- **【实测】** 真相轨粒度是「整条消息」：`events.jsonl` 的 `message_appended`
-  payload 已含完整 assistant 文本，一步到达。
-- **【源码读】** `TOpsStreamCallback = procedure(const ADelta: TStreamDelta)`
-  （`runtime.ops.pas:33`），`TStreamDelta` 携带 `Text` / `ToolArgsFrag` / `ToolId` /
-  `Usage` / `FinishReason`（`protocol.types.pas:215`）——完整细粒度流可用。
-- **【源码读】** `grep -rn 'SetObserver' src/code888.server.*` 零命中：server 侧从未
-  接增量观察者。故远程端今天只有粗粒度真相。
-- **【未验证】** `/ws` 是否主动推帧。源码读只见「读帧→处理→回写响应」循环、无出站
-  队列；但本轮 WS 探针按 `id` 分流会跳过事件帧，**该探针不能证明它不推**。留待
-  R-B85 用「双连接旁听」实验判定。
-- 合并规则（契约级，唯一一条）：**增量只画在飞气泡；同一 `message_appended` 到达即
-  整体替换该气泡；重连只补真相，绝不重放增量。**
+这些路径都是设计参照，不成为编译/测试运行依赖。检出改变后先重核符号再沿用结论。
 
-**D3 · UI 单源：界面只有一份，由引擎 `/ui/*` 提供**
+### 6e.3 冻结所有权与恢复不变量，接口由对应模块实现切片落地
 
-- **【实测】** R-B83 后 `/ui`、`/ui/`、`/ui/index.html`、`/ui/chat`、`/ui/approve`、
-  manifest、`sw.js` 均 200；挂载前全 404。
-- 壳只做推送唤醒 / 令牌安全存储 / 后台保活，壳内零业务分支。
-- 拒绝对照：t3code `apps/web` + `apps/mobile` 两套 UI（必然漂移）。
+1. **会话 owner**：规范会话身份包含 workspace 定位；同一身份在进程内只装配一个 runtime/session/hooks 集合。不要把连接凭据、`FSink` 或订阅表放进共享 owner；查找/认领锁内不做磁盘 IO 或调用外部观察者。
+2. **命令与执行分离**：连接读循环不得被长 turn 占住；旧请求 ID 只关联本连接响应，跨重连幂等须独立操作标识并协商支持。旧 `turn/run` 返回形状不变；接受操作、终态完成与工具外部副作用分别定义，不能宣称网络层 exactly-once。
+3. **事实与视图**：WAL 保存消息、工具结果、审批与终态。活动视图保存有界、带轮次/attempt/消息块身份的当前生成内容；客户端不是权威。观察者失败不得回滚已提交事实，也不得拖死生产者。
+4. **同步边界**：恢复 token 含代际与已提交位置，cursor 只前进到已交付或由一致快照覆盖的位置。hook 环是加速/通知层，不能当持久提交日志；分页、环淘汰、重启同值游标均有显式恢复路径。旧整数 cursor 路径兼容，新语义经能力协商增加。
+5. **生成中恢复**：先取得带持久水位和 live 版本的快照，再接续该边界后的更新；建立快照期间发生的事件也不能漏。追加 delta 缺失/版本不符就补活动快照，不静默拼接；完成/取消事实替换对应在飞块，终态后迟到 delta 丢弃且可观测。
+6. **身份与审批**：重新连接重新授权；跨端审批按同一请求 ID first-wins，迟到决定不得作用于新请求；撤销某设备不影响其他设备，敏感缓存和草稿保留规则由客户端模块明确。
 
-**D4 · 推送可缺省，正确性不依赖推送**
-推送只解决及时性，`cursor` 解决正确性。无推送 → 重连补齐；有推送 → 三类（完成 /
-失败 / 待批准）。自持 VAPID / APNs；订阅表只存 endpoint+token，不存 agent 真相。
+持久水位、live 版本、字段兼容和错误语义的公开约束只维护在 [server CONTRACT](../server/CONTRACT.md) §9.44，本节给执行顺序。
 
-**D5 · 配对带地址，不做 mDNS**
-二维码/配对码一次带出「地址 + 一次性票据」；每设备独立票据可单独吊销；令牌只进
-Keychain/Keystore。
+### 6e.4 分阶段按模块交付，不把地基改造摊成多模块半成品
 
-- **【实测】** `ExtractAuthToken` 接受 `?auth_token=`：`/event` 无 token → 401、
-  `?auth_token=…` → 200、`Authorization: Bearer` → 200。这是浏览器侧唯一可行的
-  鉴权通路（WebSocket 无法设 header）。
-
-**D6 · hub 只运字节**
-按 `(tenant, sessionId)` 多路复用，不解析 kind/payload；断开不影响本地。
-
-- **【实测】** 引擎缺省 `hub.enabled=false`、`hub.transport=wss`（daemon 启动行）。
-  「直连优先」已是缺省事实，不是待办。
-
-### 6e.3 五仓对照（只记与 D1–D6 相关面）
-
-| 仓 | 真源 | 它怎么做 | 裁决 |
-|---|---|---|---|
-| **opencode** | `packages/schema/src/v1/session.ts` | 细粒度 part 事件与消息分离 | **借鉴** → D2 两级模型 |
-| **deepseek-harness** | `benchmarks/active-stream-reconnect/` | 测重连携带 10 万 delta 前缀时折叠替换：50ms 参考 ×2 CI ×1.25 = 125ms 上限；保留堆 30MiB | **借鉴**：D2 替换必须有预算，R-B86 复用该口径 |
-| **grok-build** | `crates/codegen/xai-grok-pager/src/app/turn_completion.rs` | 中断是一等状态，turn 完成/中断独立收口 | **借鉴**：中断一等；收敛为单状态机 |
-| **t3code** | `apps/mobile/src/lib/connection.ts`、`orchestration-v2/RunExecutionService.ts` | relay 托管缺省、`cancelled`/`interrupted` 双值、迁移脚本补 settlement | **拒绝**：云绑定 / 双 UI / 状态分裂 |
-| **codex** | `codex-rs`、`codex-cli` | 单机 CLI + exec，无多端面 | 多端 N/A（无材料可借） |
-
-### 6e.4 超越 t3code 的三条硬判据
-
-1. **零重放补齐**：杀 App → 重连 → `cursor` 补齐，`isReplay` 去重后无重复气泡。
-2. **直连优先**：拔掉 hub，局域网/Tailscale 全功能；t3code 拔 relay 整链哑。
-3. **单状态机 + 取消留痕**：`cancelled` 不是第二个 `interrupted`；取消后手机可见
-   半截回答 + `⊘ 已中断`（依赖 R-B82）。
-
-### 6e.5 落地顺序与门
-
-| 刀 | 做什么 | 门（可证伪） |
+| 阶段 | 主攻模块与文件边界 | 依赖与完成判据 |
 |---|---|---|
-| **R-B85** | `/ws` 接出站队列：TCP/WS 一套推送缝；双连接旁听实验定基线 | WS 连接收到 `code888/event`；旁听连接若零帧则把「WS 无推送」记成事实 |
-| **R-B86** | runtime delta observer → `code888/stream`（ephemeral，不落盘） | 在线逐字；强杀连接重连后只有真相、无增量；替换 ≤125ms、堆 ≤30MiB |
-| **R-B87** | `/ui/chat` 真客户端：WS + 双轨合并 + 中断/审批 | 浏览器发消息逐字出；断网 30s 重连补齐；点中断立刻停 |
-| **R-B82** | 取消保留部分输出（已批准） | 事件流有带 `cancelled` 标记的 `message_appended` |
-| **A1 壳** | 原生壳推送/存储/保活 | 关掉 App 收到三类通知 |
+| **MC0 规划纠偏** | 现有主规划、server CONTRACT、reference、AGENTS、ROADMAP 与进度 | 本轮：纠错可追溯；独立文档门绿；未改产品代码；提交后下一刀唯一 |
+| **MC1 会话与异步控制** | server：`server.agent/daemon/http`；新增 `server.sessions` 只承接 owner/lease，连接状态留 agent；`tests/server` 与 `e2e` | MC0 后串行。跨 HTTP 请求、WS/TCP/UDS 接入同一会话；慢流期间控制可处理；断发起连接后原任务继续；鉴权与正常关停不退化 |
+| **MC2 同步恢复** | server：`server.eventhub/eventstream/agent/schema` 与 server 测试 | MC1 后串行。多页逐条补齐、溢出/重启显式 reset、完整历史与大 payload 可补取；终态回放无重复；快照/订阅竞态门通过 |
+| **MC2b 取消部分输出（R-B82）** | protocol → runtime → TUI，三个模块切片逐一提交；复用既有协议/session 存取面 | MC2 后按模块串行。取消文本与消息标记持久化，下一轮/重启后仍在；工具已提交结果保留；过滤模型输入与审计回放策略先立约再实现 |
+| **MC3 活动视图、推送与预算** | runtime 观察者先单独提交，再 server 活动投影/订阅/出站适配；`benchmarks` | MC2b 后按模块串行。生成中重连可立即取当前内容；缺 delta 可恢复；完成/取消无迟到覆盖；慢端隔离；预算按 §6e.6 冻结并通过 |
+| **MC4 共享客户端与真实 App** | 客户端核心先提交，再移动平台适配，再 Web；栈比较结果落本节 | MC3 后串行。App 随包资源、离线草稿、键盘/长消息交互与版本协商；电脑发起→手机查看/审批/中断→杀 App→重开恢复，Android/iOS 分别有设备证据 |
+| **MC5 离场通知与公网路径** | 客户端通知适配，再外部 codelink/hub 联调；引擎仅已有协议接缝 | MC4 后串行。通知提示完成/失败/待批准，点击后重新鉴权同步；直连可独立工作。APNs/FCM 凭据、签名、iOS 设备与 hub staging 缺席时只标阻塞，不用本地 fake 冒充真机送达 |
 
-**顺序理由**：D2 是契约级规则，先写进 CONTRACT 才好判对错；R-B85 是推送缝，R-B86 的
-增量必须挂同一缝，否则会出现第二条出站路径（违反单源）。
+旧 R-B85→R-B86→R-B87 的顺序与后来的纯拉取替代建议均撤回；对应需求已分配到 MC1–MC4，不代表已实现。原 A1–A4 不再作为第二套验收。R-B82 保留原编号并前移到 App 之前。
 
-## §6d 手机 App（原生壳 + 一份 UI）— 规划与分阶（2026-11-19 立项）
+### 6e.5 下一刀只执行 MC1，先得到可证伪的控制面闭环
 
-**目标**：手机上是**真 App**（可安装、有推送、能离场），而不是「手机浏览器打开一个网页」。
-**超越 t3code**：它把手机协同做成云托管 relay + 独立移动端 UI；本仓反过来——
-**直连优先、真相单源、UI 单源、状态机单源**。
+**文件职责**：`src/code888.server.sessions.pas`（计划新增）管理共享 owner、认领与 lease；`server.agent` 只路由、持连接授权/订阅/回包；`server.daemon` 创建/销毁 owner registry 与执行池；`server.http` 装配同一 registry 并保持读循环可接控制帧。现有 `server.gate/approval/conn` 复用，不再创建第二套队列/锁/权限判据。新单元同步 `docs/module-registry.md` 与 uses allowlist。产品代码不得直接使用 RTL；core 缺能力时停止消费并走独立 core worktree 反哺。
 
-### 架构不变量（五条，违反即回退设计）
+执行前读取 `docs/server/CONTRACT.md` §9.40/§9.43/§9.44 与 `docs/nextpas-core-bridge.md`，运行：
 
-1. **协议单源**：App 只说 `server schema` 里的那套 JSON-RPC（`initialize` →
-   `code888/auth` → `code888/session/*` / `turn/*` / `approval/decide` /
-   `event/subscribe` / `event/stream`）。**不新增第二套 API**，也不在壳里做业务逻辑。
-2. **UI 单源**：界面就是引擎自带的 `/ui/chat`、`/ui/approve`（PWA），壳只**加载**它。
-   与 t3code 的 `apps/web` + `apps/mobile` 双 UI 相反——一份界面，多端一致。
-3. **真相单源**：状态只在 `codeServer888`；hub/壳**不持有** agent 真相。
-4. **直连优先**：同网段/Tailscale 直连（`--addr` / `--uds` 隧道）为**缺省路径**；
-   `hub.enabled=false` 是缺省（引擎启动日志已证），relay 只作公网备选。
-5. **状态机单源**：轮次状态一个枚举一条判据；`cancelled` 不是第二个 `interrupted`。
-   部分输出用 payload 布尔（R-B82 方案 A），**不用迁移脚本补历史**。
-
-### 分层（谁负责什么）
-
-```
-┌─────────────── App（原生壳：Swift/Kotlin 或 RN 壳）───────────────┐
-│ 只做四件事：① 加载 /ui/chat、/ui/approve  ② 推送（自持 VAPID/APNs）│
-│ ③ 后台保活与断线重连（event/stream + cursor） ④ 令牌进 Keychain/Keystore │
-└───────────────┬───────────────────────────────────────────────────┘
-                │ HTTPS/WS（局域网直连优先；relay 备选）
-┌───────────────┴──────── codeServer888（唯一真相）─────────────────┐
-│ /rpc  /event  /ui/*  /readyz ；turn 状态机；events.jsonl          │
-└───────────────────────────────────────────────────────────────────┘
+```sh
+git status --porcelain
+git worktree list
+sh scripts/worktrees.sh
+make check-core
 ```
 
-### 分阶与验收（A 系列，与 §12 L 系列并行编号，不替代）
+- [ ] **MC1.1 先写并运行红门**：第一条放 `tests/server/test_http.lpr`，拟名 `TestHttpRpcSessionSurvivesRequest`，复用 `HttpRoundTrip` 的两个独立请求；不先写新网络框架。WS 拟名 `TestHttpWsCancelDuringOpenStream`，复用 `AcceptServeProc` / `TestHttpWsBearerAllowsMethods`；断线门拟名 `tests/server/test_daemon.lpr::TestDaemonTurnSurvivesOriginDisconnect`。这些名字是待新增测试，不是当前已有用例。复用 `test_daemon_fixture` 的 `SendAsync`、`ClientRecv` 与有界收尾，另加按请求 ID 的分流；`ClientSend` 只取首个 result/error，不能直接用在多个在飞请求上。跨进程集成场景再放 `e2e/mobile_session_control.py`（计划新增）并接 `Makefile` 的独立 `check-mobile-control`；本轮不声称该命令已存在。
+  - 慢 provider 必须在首 delta 交付后以 `IEvent` 闩住后续 `NextDelta`，记录 `Cancel` 调用与终态；建流前阻塞不等于流中取消。复用 `TestRelayTapAsyncAnswer` 的 pump 装配。既有 `SetDelayMs` + 固定睡眠只能当回归旁证，不能代替进入流等待的屏障。
+  - HTTP 请求 A 创建 `mc1-session`，独立请求 B 执行 turn，均带同一已授权设备身份；期望最终正常结果而非 `absent`。此门可用快 fake 只验证请求作用域，不能替代慢流门。
+  - 同一 WS 上发起长 turn，等待 provider 明确进入流式等待，再发 `state/get` 与 `turn/cancel`；在释放完成屏障前必须收到按 ID 匹配的控制结果。
+  - A 发起并到达屏障，B 授权后附着同一会话；关闭 A，provider 仍存活且未触发 cancel；B 继续查看并取消原 turn。断订阅与取消分开断言。
+  - 同一规范身份并发创建只认领一个 owner/provider 调用；异 workspace 同名与未授权 B 不得串会话。失败路径仍能有界关闭进程与夹具。
+  - 向 daemon 注入可记录调用的具名 provider、配置与审批/断点上下文；HTTP 与 WS 发出的请求须命中该实例并遵守策略，不得偷偷使用默认 fake。审批另设真实工具已暂停屏障，不能只调用仲裁函数判已可用。
+  - 所有 fixture 的 `finally` 先解除测试闩，再关连接、发 shutdown、做有界等待；行为失败不能变成无界 join。`FreeDeferred` 已可能维持部分断线在飞执行，先记录实际基线，不预称每条场景都必红。
+- [ ] **MC1.2 对着红门收敛 owner/lease**：把 `TAgentEntry` 的运行期所有权迁入 server registry；双重检查创建在锁外装配、锁内发布；连接释放只撤自己的订阅与 pending response。共享运行上下文还须统一 provider/配置、approvals、breakpoints 与执行池。`StartTurnMachine` 的完成回调及 R-B84 事件观察者改为持 owner/operation 的安全生命期，不继续依赖可能断开的旧 server。daemon 关停先拒新操作、再等待/按既有政策中止 turn、最后释放 owner。禁止共享整个 `TAgentServer`，防连接授权串味。
+- [ ] **MC1.3 装配异步调度与单写出口**：HTTP/WS/TCP/UDS 接同一 owner；WS 读帧/控制分发与 turn 执行分离，终态响应按原请求 ID 回出站层。复用有界 `IConnSink` 的容量/记账语义；LSP 与 WS 各自编码消息，不靠剥另一传输的帧头。先证明 core WS 读写/控制帧的并发与取消约束，不以「没看见锁」就武断加线程。
+- [ ] **MC1.4 在 server 模块内完成重试与审批安全门**：仅用连接请求 ID 不能跨重连去重；新增操作标识须先补 schema/能力门，已接受 turn 的重试只回原操作，不再次执行。两端相反审批只有一个生效，旧审批 ID 对新请求无效。未实现这些门之前不得把 MC1 标完成。
+- [ ] **MC1.5 运行负控与扩大验证后提交**：临时退回每请求 owner→作用域门红；暂使控制与长 turn 同步排队→屏障门红；暂令连接关闭取消任务→断线门红；去掉操作去重→provider 调用数门红。负控只在本刀隔离工作树修改，恢复后先核 diff 再重编；不得覆盖他人文件。
 
-| 阶 | 内容 | DoD（可证伪） | 门/证据 |
-|---|---|---|---|
-| **A1 只读可达** | 壳加载 `/ui/chat`；配对令牌入安全存储；局域网直连 `--addr` | 手机发出 `turn/run` 并**流式**看到回复；App 杀掉重开仍在同一 `sessionId`；断网 30s 重连后**从 cursor 补齐**、无重复气泡 | 真机/模拟器录屏 + `server schema` 方法清单 + 一次 `event/stream cursor` 抓包 |
-| **A2 可写与审批** | `/ui/approve` 接 `approval/decide`；`turn/cancel`；`pair` 一次性码 | 手机批准一次工具授权 → 引擎侧审计可查；未配对设备一律 `-32001`；手机 `turn/cancel` 与 TUI 同时看到中止 | `test-server` 既有审批竞态 + 新增「跨端 cancel 同见」命名用例 |
-| **A3 离场通知** | 自持 Web Push（VAPID）+ 长轮询兜底；三类事件：完成 / 失败 / 待批准 | 关掉 App 仍收到三类通知，点开落到对应会话与行；无云账号也能用 | 推送到达率日志 + 三事件各一条真机截图 |
-| **A4 超越项（t3code 短板）** | ①本地直连（它无）②hub 只运字节（它托管）③单状态机（它分裂）④**中断后半截回答可见**（依赖 R-B82） | 四条各一条证据：局域网无 relay 跑通 / hub 断开会话不受影响 / 状态枚举只有一处判据 / 取消后手机能看到部分文本 + `⊘ 已中断` | 四条独立门；④ 直接复用 R-B81/R-B82 的门 |
+MC1 的最小 HTTP 红门断言可直接纳入上述 e2e（调用方提供已就绪、独立 HOME 的 daemon；这里只验证请求作用域）：
 
-### 性能预算（先记录后断言，失败不放宽——对齐 dsh `benchmarks/AGENTS.md`）
+```python
+import json
+import urllib.request
 
-| 指标 | 预算 | 口径 |
-|---|---|---|
-| 事件帧 | ≤ 64 KiB/帧（超帽按 `truncate` 语义分片，不丢事件） | `event/stream` 单帧 size |
-| 重连补齐 | 零重放（`isReplay` 计数为 0）+ 补齐延迟 ≤ 2×RTT | §6a-2 同口径 |
-| 冷启动到可交互 | ≤ 1.5s（壳 + 首屏 `/ui/chat`） | 真机录屏时间戳 |
-| 后台心跳 | 15s（沿用 `heartbeat=15s`），退避 1→60s | 引擎日志 |
-| 壳内存 | ≤ 120 MiB（仅壳，不含引擎） | 真机 profiler |
-| 流式渲染 | 新增文本 ≤ 16ms 上屏（沿用 16ms 帧节拍） | 帧间隔采样 |
 
-### 优雅约束（不满足就不算完成）
+def assert_http_session_scope(base_url, token, workspace):
+    def rpc(request_id, method, params):
+        payload = json.dumps({
+            "jsonrpc": "2.0", "id": request_id,
+            "method": method, "params": params,
+        }).encode("utf-8")
+        request = urllib.request.Request(
+            base_url + "/rpc", data=payload,
+            headers={"Content-Type": "application/json",
+                     "Authorization": "Bearer " + token},
+        )
+        with urllib.request.urlopen(request, timeout=15) as response:
+            result = json.load(response)
+        assert result.get("id") == request_id, result
+        assert "error" not in result, result
+        return result["result"]
 
-- **不写第二套 UI**：任何界面改动只改 `/ui/*`；
-- **不写第二个协议**：新能力先在 `server schema` 加方法/事件，App 跟随；
-- **不写第二份状态判据**：轮次状态只在引擎侧一处推导；
-- **不做「壳内业务逻辑」**：壳里出现 if/else 业务分支即视为设计错误；
-- **不加迁移脚本补历史**：新字段一律「缺键按默认」向后兼容（R-B82 已立此例）。
+    created = rpc("mc1-create", "code888/session/create",
+                  {"id": "mc1-session", "root": workspace})
+    assert created["id"] == "mc1-session", created
+    completed = rpc("mc1-turn", "code888/turn/run",
+                    {"sessionId": created["id"], "text": "scope-check"})
+    assert completed.get("assistant") == "fake-reply", completed
+```
 
-### 风险表
+现有可用命令如下；Make 的二进制目标是绝对路径，不能写成不存在的 `make test_agent`：
 
-| 风险 | 影响 | 处置 |
-|---|---|---|
-| iOS 后台保活限制 | 断线期间收不到推送 | 用 APNs 静默推送唤醒 + 重连补 cursor；不承诺实时 |
-| 自持 VAPID 的 iOS 支持面 | Web Push 在 iOS 需 16.4+，且仅 PWA 安装态 | 壳内改用 APNs（原生桥），PWA 路径保留兜底 |
-| 局域网发现 | 手机找不到电脑 IP | 首版不做 mDNS（§13.1 已记「不建 mDNS」），用**配对码 + 二维码**带出地址 |
-| 令牌泄漏 | 设备丢失即被接管 | 每设备独立票据 + 吊销（§6 已有语义）；令牌只进 Keychain/Keystore |
-| 壳与 PWA 版本漂移 | 界面行为不一致 | 壳只加载引擎的 `/ui/*`（不打包前端），版本永远同源 |
+```sh
+make "$(pwd)/build/bin/test_agent" "$(pwd)/build/bin/test_daemon" "$(pwd)/build/bin/test_http"
+build/bin/test_agent --filter='event stream'
+make test-server
+make code888
+make check-modules check-duplication docs-check
+FULL=1 make check
+FULL=1 make test
+```
+
+首批编译日志必须证明 test 源及其 `CLOSURE` 已纳入 `compile-pas.sh ... --` 指纹；必要时仅删除对应 `build/bin/test_*` 旧目标后重编。新 e2e 门在 MC1.1 接入后才运行 `make check-mobile-control`；原 `check_server_e2e.py --only` 仅支持 A 子集，禁止虚构新的选择器。
+
+每个命令记录真实退出码，不以 `... | tail` 的退出码充当被测命令结果；每个实现切片的提交写明文件、红门、恢复后绿门与未覆盖范围。
+
+### 6e.6 后继阶段的准入门与性能口径
+
+- **MC2**：确定性构造 130 条事件、每页 16 条，拼接序号/身份恰等于原序列；再覆盖超 256 条、超 64KiB、会话环 LRU、daemon 重启后旧同值 cursor。reset 后必须能重建完整内容；不能拿计数快照当全文。发布屏障置于快照捕获前/中/后，结果一致。恢复支持回放，验收是零重复应用，不要求 `isReplay=false`。
+- **MC2b**：沿用已批准 R-B82 方案 A；保留范围、模型输入、审计/回放、UI 去重的策略单源见 [TUI CONTRACT](../tui/CONTRACT.md) §132，并在实现切片同步 protocol/runtime 契约。三条负控分别撤文本、撤标记、撤模型输入过滤；策略门先通过再写 TUI。
+- **MC3**：同一 turn 的多个 message/block、重试 attempt、UTF-8 多字节、版本缺口、生成中重连、终态迟到更新分别测；慢端独立 inbox 与订阅 ACK 后才发布唯一判别事件。不能用读一条通知或固定旁听超时证明全链路。高频 delta 合批，提交事实与控制响应不得被无限文本队列饿死。
+- **性能门先校准再冻结**：MC1 建基线，MC3 以同机相同 workload 比较 1/2/8/32 连接的 idle CPU/唤醒、p95 控制与增量可见延迟、队列字节峰值、线程数、10万 delta 后保留堆及下一帧处理；不只测单设备。参考画像、构建选项、样本数、原始结果与门限单源进入现有 bench 预算配置；门限冻结后不因失败放宽，未校准不能声称达标。
+- **MC4 栈选择门**：同一目标设备比较打包 WebView 与具原生交互能力的跨平台方案，任务固定为中文输入法/键盘遮挡、长代码块与 diff 滚动、附件分享、杀进程后草稿/会话恢复。记录内存、输入延迟和丢帧后再选栈；共享 reducer 的相同事件录制须产生相同最终视图。
+- **MC5 外部边界**：Web Push、APNs、FCM 分渠道；使用平台可用的用户可见通知，静默唤醒只作尽力优化。记录送达/延迟/权限拒绝，缺失通知不丢任务；点开后以引擎状态为准。不得在仓内 fake/回环验收后标记公网、后台或 iOS 真机通过。
+
+**阶段收口顺序**：本阶段 focused 门与负控通过→文档/依赖门通过→公共接口或实现阶段收尾时跑扩大测试→只提交本阶段清单→更新 ROADMAP §0。docs-only 轮只跑文档与一致性门，不重跑未改代码的全量或借用旧结果报本轮通过。
 
 ## §6a 多设备首版验收增量
 
 * 手机改标题，本地即时跟随。
-* 远端断线期间本地写三条，远端重连一次补齐，`isReplay` 去重数为零重放。
+* 远端断线期间本地写三条，远端重连补齐；允许 `isReplay=true`，按稳定身份零重复应用。环溢出与分多页恢复另按 §6e 的 MC2 门验证。
 * 门测矩阵：WSS 必绿，TCP 局域网绿，QUIC 只见证不卡门；§9b 四场景在 WSS 下全绿。
 
 ## §6b 工具调用四层管控（生杀权在引擎）
@@ -353,7 +331,7 @@ L4 双边见证（首份 2026-10-08，见 `docs/plans/verify/codeserver888-l4-bi
 
 1. 双端同发 turn：一跑一排，排空自动跑，排队位可见（`test_agent: gate queue depth visible` + `queue signals pure`）。
 2. 双端同点审批：一准一拒，后到有明确码（`test_agent: approval race first wins` + `approval decide dual-end`，后到 `-32602 approval-superseded`）。
-3. 一端断线一端写：重连 cursor 续传，`isReplay` 去重，补齐延迟可查（`test_http: reconnect cursor resume zero-replay`；远端三条本地写一次补齐零重放需真 hub，另刀（= ①）；远端断线期间三条本地写一次补齐零重放为必过项。
+3. 一端断线一端写：重连 cursor 续传，回放去重后零重复应用、补齐延迟可查（既有窄门名仍为 `test_http: reconnect cursor resume zero-replay`，不据名字推断无回放帧）；真 hub 双端仍需外部联调，完整分页/重建门见 §6e 的 MC2。
 4. 洪泛 shed：160 并发下具名 shed，短帧与 cancel 不饿死（C10 + `data.source=local-d37` 断言）；出站 relay 队列满时按租户 shed（`tenant-relay` 源键已定，需真 hub 租户桶验证，另刀（= ⑤），本地 turn 不受影响。
 
 ### §9c bench 三口径

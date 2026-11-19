@@ -18,13 +18,13 @@
 | **节奏** | **0.1.0 已完成（RELEASED）**：`v0.1.0` annotated tag 指向 `40af81d7`，`FULL=1 make release-check` 在该 HEAD 上 RC=0/PASS。完成判据单源 = [`docs/plans/RELEASE-0.1.0.md`](./RELEASE-0.1.0.md)。**主线不再以「修门/打磨」为节奏**；tag 之后的提交默认归 0.2，按 §3 后继项立项或由新目标驱动。历史每刀流水线保持不变。 |
 | **模块主干** | M1–M13 DONE；**M14 codelink 适配轨被外部依赖阻塞**（hub 五问 Q-H1…Q-H5 + staging 联调窗口），解除前不推进。见 §1.3 / §4。 |
 | **编辑器整改弧** | **已合入 main**（R986 起短命分支每刀即合）：63 张整改卡 **56 DONE / 3 BLOCKED / 3 WIP / 1 TODO**；T6 LSP 全弧、T8.1–T8.7、T3.6/T3.7/T3.8 已收口。**唯一可读站位表 = [`docs/tui/STATUS.md`](../tui/STATUS.md)**；执行计划单源 = [`docs/tui/remediation.md`](../tui/remediation.md)；逐文件审计 = [`docs/tui/AUDIT-PROGRESS.md`](../tui/AUDIT-PROGRESS.md)。T3.2 已过 L0–L5：`session.editor` 冻结 **6091L/231M**（6397→6338→6288→6217→6154→6094，L4 修 0-based off-by-one 与 O(n²)，L5 下沉 gutter 纯函数；T7.4 去重后净到 6091），后续只做数据驱动的低耦合纯逻辑候选；T7.4 **L1 git gutter + L2 异步 blame + L3 冲突 diff + L3b 安全合并 + L3c diff 异步化 DONE**（多文件队列卡 T5.3，其余 WIP）；T5.1/5.2/5.3 仍 BLOCKED（core `main` 脏项未清）。 |
-| **当前轮** | **R-B83（长期机制第 74 轮 · PWA 挂载 + 手机 App 立项）**：先立规划（t3code 登记第五家对照 + `codeServer888.md` §6d「原生壳 + 一份 UI」A1–A4/性能预算/优雅约束/风险表），再做取证——`NewServerWebRouter` 只有单测在用、`NewServerHttpRouter` 未挂载 → 真 daemon 上 `/ui*` 全 404（`/readyz` 200）。修法：拆 `RegisterServerWeb` 并注册进同一 router（一个端口一套路由）；另修 radix 单段尾斜杠（`/ui`、`/ui/`、`/ui/index.html` 三条显式，manifest `start_url=/ui/`）。门 `check_web_ui.py`（真服务+真 HTTP，8 条路由，并入 `make check`）；负向撤挂载 → RC=1。连带把 `check-duplication` 旧名判据从**硬编码行号**改为**按节区间**。A1 协议探针跑通 auth→create→turn→state→stream，三条契约行为（auth 先于 initialize / 事件帧交错 / `SessionRef.id` vs `sessionId`）记入 §6d。 |
-| **工作台** | **干净**。core main **`c5d3d1d4d4`**。R-B83 落盘后 `FULL=1 make check` **RC=0（0 FAIL）**、`FULL=1 make test` **RC=0（87 块）**、`test-server` **90/90 + 10/10**、`check-modules` **PASS**（edges **3305**）、`check-duplication` **PASS**；GEN **4003**。
-| **最近 5 刀（已提交）** | **R-B83** PWA 挂载 + App 立项 · **R-B81** `701ab622` 取消留痕 · **R-B80** `1944e94f` resize 整屏重画 · **R-B78** `8fcc6730` `/model list` 子式 · **R-B77** core Ctrl 不落字（合入 `2071c14d50`）。
-| **已纠正** | R-B59 曾把 `test-phase1` 的 231/10 归因为「外部模型下线 + `RunCli` 起真子进程」，两处事实都不对（`RunCli` 是进程内 API；真因是注入无清除路径跨调用泄漏）。**R-B60 已推翻并修复**，`progress.md` 对应段已加更正标记而非删除原文——保留错误归因的痕迹比抹掉更有用。更早：R942 曾把修复放在 core 任务分支 `4af146ddfa` + 本地 detached cherry-pick，code888 仓库只有文档、`src/` 零改动却写成「完成」，已撤销并改正。 |
+| **当前轮** | **R-B85-P0 / MC0（手机协同规划纠偏，docs-only）**：用户要求安排好后执行。已修订 `codeServer888.md` §6d/§6e 与 server CONTRACT §9.43/§9.44，阶段顺序为 MC1 会话/异步控制 → MC2 完整恢复 → MC2b R-B82 → MC3 实时/预算 → MC4 共享客户端与 App → MC5 通知/公网；本轮只完成规划与一致性收尾，不声称产品能力完成。 |
+| **工作台** | 本轮只改规划、契约、对照入口与日志；产品代码基线为 **`9e7c6306`**。R-B84 提交记录有历史全量绿证据，本轮不重跑未改代码的全量；文档/一致性门结果在 `progress.md` R-B85-P0 收口。现有 GEN **4004**、uses edges **3306** 为 R-B84 后文档基数，不是本轮新增测试/依赖。 |
+| **最近 5 刀（产品代码已提交）** | **R-B84** `9e7c6306` 会话事件镜像与 HTTP/WS hub 接线 · **R-B83** `dc053fb0` PWA 路由挂载 · **R-B81** `701ab622` 取消留痕 · **R-B80** `1944e94f` resize 整屏重画 · **R-B78** `8fcc6730` `/model list` 子式。 |
+| **已纠正** | **R-B85-P0** 撤回「t3code 无直连/双 UI 必然漂移」「codex 无多端」「HTTP 永久只读」「delta 可任意丢」「纯拉取免性能门」与未校准性能承诺；五仓源码证据和方案变更见 `codeServer888.md` §6e，历史留在 git 与 progress。既有 R-B59/R-B60 的测试归因纠错、R942 的未落地误报仍保留在原记录，不抹除。 |
 | **外部阻塞** | ① M14 codelink（hub 五问 + staging 窗口）；② MCP 上游区分：老 core 把非对象 `inputSchema` 压成空串时，本仓无法区分「真实缺席」与「上游吞掉的坏值」——需 core `4af146ddfa` landing；R943 已保证任何**非空坏值**都进不了 `SetToolDir`。③ `McpWireListToolDefs` 把 `ListTools` 异常压成通用 `'mcp wire: list failed'`（可观测性改良，需 stdio fake 基建，另刀）。④ ~~`test-phase1` 依赖真实公网 LLM~~ **已由 R-B60 解除**：该批用例不再出网（analyze 耗时 866ms → 14ms，`test_phase1` 243/0）。 |
-| **下一刀** | **A1 原生壳**（`codeServer888.md` §6d）：壳加载 `/ui/chat`、`/ui/approve`；令牌入 Keychain/Keystore；局域网直连 `--addr` 优先。三条协议行为已探明（auth 先于 initialize / 事件帧按 id 归并 / `SessionRef.id` vs `sessionId`）。选型倾向 **RN 壳**（一壳两端、壳层最薄）。其余备查：① R-B82（取消保留部分输出）已有规格待开工；② `xdiff` 跨会话路径需外部数据；③ R-B66 边界：状态侧滚动上界 `ModalNodes+64`。 |
-| **0.2 北极星（开发方向）** | **从「工程自证」转向「真实使用驱动」**；架构主轴 = [`docs/ARCHITECTURE-BENCHMARK.md`](../ARCHITECTURE-BENCHMARK.md)（**四家**对照单源：codex / opencode / grok-build / deepseek-harness）：不比规模，比「可验证的架构不变量」——① 显式 turn 状态机 + 取消/持久化契约（对齐 dsh `Phase` union、用门更严）② sans-IO 前端边界拆 TUI 上帝对象（grok 独门，直击 `tui.session.editor.pas` 6217 行）③ 统一扩展 contributor + 错误决策表（codex/dsh 择优）④ 性能预算门形式化（dsh `benchmarks/` 机器缩放 + 失败不放宽）。唯一目标 = 让真实用户用**真实 LLM** 完成**真实编码任务**，并以真实反馈决定下一刀。**真实可用性闭环四片流水**（R-A1 相位门 / R-A2 离线链路 / R-A3 approval·decide / R-A4 边界门 / R-A5 `--provider` 末跳正向门）细节归 `progress.md` 与各 CONTRACT，不在本表堆长行。**R-B1（2026-11-10）**：本地 mock LLM server 首次证明「真 `openai_compat` 适配器 → 真 HTTP/SSE `tool_calls` → 工具真写盘」全链路（`scripts/check_real_llm_wire.py`，POS+3 负控，零公网零真 key）；至此 L1 真 wire 已验；**R-B2（2026-11-10）用户递来真端点后 L2 已一次性手工跨过**（两真模型 + 真工具写盘 + 五面 verify 全绿，§7.5），**L3 持续真实反馈闭环仍未启动**（与四家真正差距，分层盘点见 §7）。② 外部依赖备好待窗口（M14 hub 五问 + staging 联调、core `landing/mcp-schema` landing-check 已绿待 core main 腾干净），不造本地功能填空档；③ 内部债（core rope 性能、编辑器 TODO、脱敏文案、性能门重标定）**仅在真实使用暴露问题时才做**，不再作为主线。元纪律：里程碑驱动 + 冻结 + 外部反馈，停止并发抢门 / 重审计台账 / 为绿而改阈式空转。本行是 0.2 方向单源，后继项详见 `RELEASE-0.1.0.md` §3。 |
+| **下一刀** | **MC1.1 / server：先写会话作用域与慢流控制的失败门**（`codeServer888.md` §6e.5）。独立 HTTP 请求不丢会话；同 WS 在 provider 完成屏障前可查询/中断；A 断连后 B 可接原任务；认领唯一且不串授权。先记录真实红门，再实施 registry/lease 和异步接线；不先写 UI、不以快 fake turn 证明可中断。R-B82 方案 A 已批准，按 MC2b 在 App 前完成；hub 外部依赖不妨碍本地控制面取证。 |
+| **0.2 北极星（开发方向）** | **真实使用驱动**：让用户用真实 LLM 完成真实编码任务，跨设备接续是用户 2026-11-19 批准的新目标。架构对照入口为 [`ARCHITECTURE-BENCHMARK.md`](../ARCHITECTURE-BENCHMARK.md)，固定五仓为 codex / opencode / grok-build / deepseek-harness / t3code；只比较可验证的不变量与同场景表现。既有方向保留：显式 turn/取消持久化、sans-IO 前端边界、扩展与错误规则单源、经校准的性能门。R-A1…R-B84 历史结果在 progress/契约；L1 本地真 wire 与 L2 真模型记录不等于手机或公网验收。当前按 `codeServer888.md` §6e 的 MC 序列单模块推进，不以内部债或外部阻塞为由随意换线；其他后继项仍见 `RELEASE-0.1.0.md` §3。 |
 | **质量基线** | **`FULL=1 make release-check` RC=0 / PASS @ `40af81d7`**（`v0.1.0` tag，包 sha256 `b9011ba68…` 逐字节可复现；`install DESTDIR staging double-run` / `core tree clean` / `core worktree list stable` 全 ok）；`sh e2e/accept-0.1.0.sh` **18/18 PASS**（真机可用）。`check-crash-matrix` / `check-server-e2e` / `smoke-tui` / `pty-fast` / `idle-cpu` / `stress-setmeta` / `cancel-feeder` / `bench-check` 全 RC=0；静态门 docs-check / gen-test-count / check-core / check-modules / check-duplication / check-followup / check-codelink-anchors / check-cli-contract / check-test-tempdir / check-core-resolve-single / check-release-filter / check-session-open-cpu / accept-0.1.0 全绿。 |
 
 
@@ -34,7 +34,7 @@
 | **旗舰产品** | Pascal 界一流 agent（[`../design-conventions.md`](../design-conventions.md) §0.1 · [`../../AGENTS.md`](../../AGENTS.md)） |
 | **按模块开发** | 一次主攻 **一个** registry 模块；先 CONTRACT 再实现再 `tests/<module>`（§1） |
 | **实现底座** | **只** `nextpas.core.*`；**禁止 FPC RTL**（无 `Classes.TStream`/`SysUtils`…；流用 **`nextpas.core.io.IStream`**） |
-| **设计方法** | 关键决策对照 **codex · opencode · grok-build** 择优 |
+| **设计方法** | 关键决策对照 **codex · opencode · grok-build · deepseek-harness · t3code** 择优；无相关材料须写明 N/A 与理由 |
 | 测试 / 基准 | **只** `nextpas.core.test` / `nextpas.core.bench` |
 | 协议 | **自写**适配器，无厂商 SDK |
 
@@ -53,7 +53,7 @@
 
 对每个主攻模块：
 
-1. 读 **CONTRACT** + registry 允许依赖 +（若关键设计）三仓对照短表
+1. 读 **CONTRACT** + registry 允许依赖 +（若关键设计）五仓对照短表
 2. 实现 **只**落在该模块 unit（及已批准的 core facade）
 3. **`tests/<module>/`** 用 `nextpas.core.test`；对应该模块 focused-gate **子集**绿
 4. 不偷偷改邻模块业务；交界只经已文档化 API
@@ -78,6 +78,8 @@
 | **M12** | `server` | **DONE（S1-S16：+后置刀四件 + superset 行 2026-08-31）** | LSP/JSON-RPC 池；**后置刀（2026-08-15 收口）**：daemon 鉴权（env 密码或首启 secret 0600 + code888/auth 常量时间比较）、通知订阅退订（per-connection 白名单 + initialize 声明）、UDS 控制面（control/ping|status|shutdown + 非阻塞轮询停机）、generate-schema（静态 JsonBuilder + cli `server schema`）；**S16 superset 行（2026-08-31）**：`TSupersetRow/TChildSummary` 纯函数 `BuildSupersetRow`（首条 user 80ch UTF-8 截断，`CODE888_SERVER_PREVIEW_CHARS=80`）+ `SessionChildSummary` 计数源 + `control/status` `sessions: TSupersetRow[]` + `state/get` 列表同行 + 单游标 `?cursor=base64(lastActiveAt+id)&limit=64`（`CODE888_SERVER_LIST_LIMIT=64`），缺失回退 `DisplayTitle=id` | D24 |
 | **M13** | `tui` | **DONE（收口 2026-08-15；深化 M-memo 备忘录 2026-10-01，见 §8）** | 真终端三区 TUI：slash/会话 picker/子树搜索/对话对比（D10/D27）；门测与真TTY冒烟见 §8；性能关闸 §4.1 + bench-check 常驻；空闲CPU 5.5%→0.07%（S45）；详见 CLOSEOUT-M13/SLICES/TREE。**收口后深化** 刀24-88见 §8 流水：mermaid 多轨/自环/组框/标签/affordance（24-39/51-52/59）、状态行可配（40）、鼠标hover/坐标（44-46）、图交互折叠（47）、剪贴板OSC52（48/53）、半块像素（54-55）、图片wire/占位/直粘（56-58/60）、picker/流式/思考/韧性/计时/拆分等（62-88）；每刀辨别+pty/tmux E2E | ≈ phase6 |
 | **M14** | `server` 远程接入 | **增量（R1/R2 DONE 2026-09-30，R3-spec 最小闭环 DONE 2026-10-01；2026-10-09 转向 codelink 适配轨，P0-1 DONE + P0-2 DONE，见 §4 codelink 行）** | R1 同端口 HTTP 承载 fail-closed + R2 WS/跟随/续传/自持 web/PWA 壳 DONE（W2，`test_http` 绿，见 §8）；R3 多租户 hub 中继 spec 最小闭环 DONE（旧口径 L0–L3b，见 §8）；codeServer888 重构 `[codeServer888.md](./codeServer888.md)`（2026-10-02 冻结：单机唯一引擎 + hub 可选传输 + 多设备首版 + 工具四层管控，L0–L6 待排期，现行排期）；**2026-10-09 hub 定稿纯反代 + codelink（hub 团队，dev 机侧，只转译不执行）：codeServer888 出站 WSS 持有主体移交 codelink（旧 L5 出站自持口径作废），执行内核地位不变；本轨分期见 §4 codelink 行** | Phase 8 |
+
+**0.2 手机协同增量（2026-11-19）**：M12 原 DONE 是旧接口范围，不包含 MC1/MC2/MC3 新验收；M14 原「WS/PWA 壳 DONE」仅证明对应窄门，不等于 App 完成。MC 进度只认 §0，任务/依赖只维护在 [codeServer888.md](./codeServer888.md) §6e；本地 server 增量与仍阻塞的外部 codelink/hub 轨分开验收，不改写历史完成项。
 
 **状态：** `DONE` · `DONE（限定）` · `增量` · `增量（限定）` · `增量（S1-SN 全 DONE）`（五词规范见 [`../design-conventions.md`](../design-conventions.md) §6.3；QUEUED / NEXT 仅限本表内部口径与 §2 Phase 表）
 

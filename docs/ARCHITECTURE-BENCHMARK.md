@@ -1,12 +1,13 @@
-# code888 架构对标三家（codex / opencode / grok-build）
+# code888 架构对照（五仓入口与历史分析）
 
 > AGENTS.md §0.3 强制：关键设计必须打开、比较、择优。本文件是**架构层**
-> 的三仓对照单源；`docs/reference-codebases.md` §3.x 是**逐刀设计点**的对照。
+> 的对照主源；§0–§7 保留各自日期的三仓/四仓分析，不能当作第五家已完成同口径实测；`docs/reference-codebases.md` §3.x 是**逐刀设计点**的对照。
 > 对照对象固定，实现不 `uses` 这些仓。数据来源：四仓本地工作树只读勘探
 > （opencode @237a8470 / grok-build workspace / codex-rs 156 crate /
 > deepseek-harness @fcc0ad46）+ 本仓 `src/` 实测行数。结论只讲架构，不讲语言优劣。
 > **2026-11-09 修订**：加入第四家 deepseek-harness 后，§3「三家都没做好显式
 > 状态机」被推翻（它有完整 `Phase` union），已在 §6 更正。
+> **2026-11-19 修订**：第五家 t3code 已加入固定对照。手机协同的源码来源与纠错只维护在 [`reference-codebases.md`](./reference-codebases.md) §1.2，执行方案只维护在 [`plans/codeServer888.md`](./plans/codeServer888.md) §6e；原「codex 无多端材料」「t3code 无直连」结论撤回，不据此宣称本仓更优。
 
 ## 0. 规模与形态（先别被数字骗）
 

@@ -50,8 +50,9 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
    - `~/projects/opencode`  
    - `~/projects/grok-build`  
    - `~/projects/deepseek-harness`（第四家，2026-11-09 加入）
+   - `~/projects/t3code`（第五家，2026-11-19 加入）
    前 3 家为原固定对照；deepseek-harness 是 `everything-is-a-plugin`（Cordis）
-   内核 + 事件溯源 + 性能预算门的新形态，主题覆盖见 `reference-codebases.md` §1.1。
+   内核 + 事件溯源 + 性能预算门的新形态；t3code 提供多端协同与共享客户端参照，主题覆盖见 `reference-codebases.md` §1.1/§1.2。
    某主题若某家明显无材料，须写明「该仓 N/A + 理由」，不得默不作声只抄一家。
 2. **比较**至少：问题切分、数据真源、UX 流程、失败/取消语义、可测性。  
 3. **选择最好的设计**写入 code888 CONTRACT / Dn——可以是一家为主、多家折中、或自创更优；**禁止**无对照就拍脑袋定型。  
@@ -61,7 +62,7 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 细则与主题索引：[`reference-codebases.md`](./reference-codebases.md)。  
 开工入口：根目录 [`AGENTS.md`](../AGENTS.md)。
 
-**对照侧重（2026-08-17 用户裁决）**：性能与 UI 体验维度**优先向 grok-build 借鉴**（体验最佳实证：性能 + UI），其余维度仍四家择优——比较顺序建议 `grok-build → codex/opencode → deepseek-harness`；写对照结论时注明「性能/UI 维度锚 grok-build」。**性能预算门的形式**（机器缩放 / 预算即门禁 / 失败不放宽）另锚 deepseek-harness `benchmarks/`，与 grok 的「UI 体验」侧重互补，见 `reference-codebases.md` §1.1。
+**对照侧重（2026-08-17 用户裁决；2026-11-19 补第五家）**：性能与 UI 体验维度**优先向 grok-build 借鉴**（体验最佳实证：性能 + UI），其余维度按五家择优；多端/手机协同优先核对 t3code 的共享客户端和路由实现。写对照结论时注明「性能/UI 维度锚 grok-build」。**性能预算门的形式**（机器缩放 / 预算即门禁 / 失败不放宽）另锚 deepseek-harness `benchmarks/`；必须同时记录被测路径、工作负载和机器，不能直接把对照仓局部阈值当成本仓端到端门限。主题索引见 `reference-codebases.md` §1.1/§1.2。
 
 **冲突裁决：**
 
@@ -69,7 +70,7 @@ code888 = 在 nextpas.core 之上长出的 agent 语义
 |------|------|
 | 对照仓 UX vs **core 能力边界** | **core + 反哺**；不在 code888 第二套引擎 |
 | 对照仓 API 形状 vs **已冻结 CONTRACT/Dn** | **CONTRACT/Dn**（改决策须显式修订） |
-| 四家互斥 | **择优**并文档化理由；默认不「四家平均糊弄」 |
+| 五家互斥 | **择优**并文档化理由；不为凑共识混合不兼容的设计 |
 
 ### 0.4 TUI 高级感量化基准（旗舰，索引不复制数）
 
