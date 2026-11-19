@@ -958,4 +958,15 @@ function GetState: SessionSnapshot;
 
 ---
 
+### 3.12 执行段宿主作用域（MC1.0；2026-11-19）
+
+> 手机协同 owner 提取的通用前置。此切片已通过四个 focused 门、两组负控及固定 core/隔离应用环境的全量验证；server 尚未消费新接缝，不因此宣称 HTTP 会话或 WS 中断已修复。验证命令与条件见 `progress.md` R-B85-MC1.1。
+
+- 新增 `TProcSegmentScope = function(AOwner, AData: Pointer): IInterface`，由 `TRuntime.SetTurnSegmentScope` 经 cluster 到 runner。factory 返回宿主自己的引用计数 guard；runtime 不解释 TLS、不 `uses server`、不另起线程。
+- 同步 turn、异步首段及每个续跑段取得自己的 guard；guard 在原执行线程、该段机器执行票归还后释放。factory/owner/data 在机器建立时快照，不在完成后从可已释放或改装的 runner 再取 leave 回调，也不在退出时解引裸 turn data。
+- factory 必须自身异常安全；返回 guard 后其析构必须不抛异常，并可强持有宿主 owner/operation。运行体异常或首段立即完成仍须还执行票并释放该段 guard。完成回调可撤销后续 factory 或释放原 turn data，不能使当前 guard 的退出失效。
+- 旧 `SetTurnSegment` 保持 enter-only 的旧行为及签名；设置新 scope factory 与旧回调互斥，nil 表示不启用。新功能必须显式装配，不静默改变所有旧消费者的作用域行为。
+- 验收：`tests/runtime/test_steer.lpr` 的 MC1.0 四门覆盖同步成功/异常、真实泵续跑及单 worker 复用、首段异常即时完成并撤 setter/释放 turn data。HTTP 作用域红门单独保留，恢复后仍需 server 模块修复。
+- 对照：五仓来源沿用 `codeServer888.md` §6e.2。借鉴 Codex 共享执行所有权与按连接发送边界、opencode/dsh 的明确资源生存期、t3code 平台/连接运行层分离；grok 的连接内序号不用于宿主身份。具体 guard 是 Pascal 引用计数接缝，不照搬对照仓接口或引入编译依赖。
+
 本文件作为 runtime 层稳定契约。

@@ -21,6 +21,7 @@ uses
   nextpas.core.os.env,
   nextpas.core.path,
   nextpas.core.test,
+  nextpas.core.sync,
   nextpas.core.text.conv,
   nextpas.core.thread,
   nextpas.core.time,
@@ -1028,6 +1029,303 @@ begin
   CheckTrue(SubagentNeedsConfirm(True, False, False), 'decision need untrusted');
 end;
 
+{ MC1.0：宿主作用域必须包住同步、首段及池续跑，并在原线程恢复 TLS。
+  probe provider 只隔离外部 LLM；被测仍是真 TRuntime/turn machine。 }
+threadvar
+  SegmentScopeMarker: Integer;
+
+type
+  TSegmentProbe = class
+  public
+    Mu: INativeMutex;
+    Done: IEvent;
+    Rt: TRuntime;
+    Enters, Leaves, Calls, DoneCount: Integer;
+    WrongContext, RaiseBody, ClearOnDone: Boolean;
+    Token: PInteger;
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
+  TSegmentProbeGuard = class(TInterfacedObject)
+  private
+    FProbe: TSegmentProbe;
+    FPrevious: Integer;
+  public
+    constructor Create(AProbe: TSegmentProbe; AData: Pointer);
+    destructor Destroy; override;
+  end;
+
+  TSegmentProbeProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FProbe: TSegmentProbe;
+    FInner: TLLMProvider;
+  public
+    constructor Create(AProbe: TSegmentProbe);
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+constructor TSegmentProbe.Create;
+begin
+  inherited Create;
+  Mu := Mutex;
+  Done := Event;
+  New(Token);
+  Token^ := 7319;
+end;
+
+destructor TSegmentProbe.Destroy;
+begin
+  if Token <> nil then
+    Dispose(Token);
+  inherited Destroy;
+end;
+
+constructor TSegmentProbeGuard.Create(AProbe: TSegmentProbe; AData: Pointer);
+begin
+  inherited Create;
+  FProbe := AProbe;
+  FPrevious := SegmentScopeMarker;
+  SegmentScopeMarker := 7319;
+  FProbe.Mu.Acquire;
+  try
+    Inc(FProbe.Enters);
+    if (AData = nil) or (PInteger(AData)^ <> 7319) then
+      FProbe.WrongContext := True;
+  finally
+    FProbe.Mu.Release;
+  end;
+end;
+
+destructor TSegmentProbeGuard.Destroy;
+begin
+  FProbe.Mu.Acquire;
+  try
+    if SegmentScopeMarker <> 7319 then
+      FProbe.WrongContext := True;
+    SegmentScopeMarker := FPrevious;
+    Inc(FProbe.Leaves);
+  finally
+    FProbe.Mu.Release;
+  end;
+  inherited Destroy;
+end;
+
+function MakeSegmentProbeScope(AOwner, AData: Pointer): IInterface;
+begin
+  Result := TSegmentProbeGuard.Create(TSegmentProbe(AOwner), AData);
+end;
+
+constructor TSegmentProbeProvider.Create(AProbe: TSegmentProbe);
+begin
+  inherited Create;
+  FProbe := AProbe;
+  FInner := TFakeProvider.Create('scope-reply');
+end;
+
+procedure TSegmentProbeProvider.SetAPIKey(const Key: string);
+begin
+  FInner.SetAPIKey(Key);
+end;
+
+function TSegmentProbeProvider.APIKey: string;
+begin
+  Result := FInner.APIKey;
+end;
+
+procedure TSegmentProbeProvider.SetKeyEnvName(const AName: string);
+begin
+  FInner.SetKeyEnvName(AName);
+end;
+
+function TSegmentProbeProvider.RefreshAPIKey: Boolean;
+begin
+  Result := FInner.RefreshAPIKey;
+end;
+
+procedure TSegmentProbeProvider.SetBaseURL(const URL: string);
+begin
+  FInner.SetBaseURL(URL);
+end;
+
+function TSegmentProbeProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := FInner.GetModels;
+end;
+
+function TSegmentProbeProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  FProbe.Mu.Acquire;
+  try
+    Inc(FProbe.Calls);
+    if SegmentScopeMarker <> 7319 then
+      FProbe.WrongContext := True;
+  finally
+    FProbe.Mu.Release;
+  end;
+  if FProbe.RaiseBody then
+    raise ECore.Create('segment scope provider failure');
+  Result := FInner.ChatCompletion(Messages, Tools);
+end;
+
+procedure SegmentProbeDone(AData: Pointer);
+var
+  P: TSegmentProbe;
+begin
+  P := TSegmentProbe(AData);
+  P.Mu.Acquire;
+  try
+    Inc(P.DoneCount);
+    if SegmentScopeMarker <> 7319 then
+      P.WrongContext := True;
+  finally
+    P.Mu.Release;
+  end;
+  if P.ClearOnDone then
+  begin
+    { 完成可以发生在首段内；卸作用域不得再解引此处释放的 turn data，
+      也不能从已被改装的 runner 读取另一个 leave 回调。 }
+    P.Rt.SetTurnSegmentScope(nil, nil, nil);
+    Dispose(P.Token);
+    P.Token := nil;
+  end;
+  P.Done.SetEvent;
+end;
+
+procedure ProbeWorkerAfterScope(AData: Pointer);
+var
+  P: TSegmentProbe;
+begin
+  P := TSegmentProbe(AData);
+  if SegmentScopeMarker <> 0 then
+  begin
+    P.Mu.Acquire;
+    try
+      P.WrongContext := True;
+    finally
+      P.Mu.Release;
+    end;
+  end;
+end;
+
+procedure RunSegmentScopeSync(ARaise: Boolean);
+var
+  P: TSegmentProbe;
+  Rt: TRuntime;
+  Sess: TSession;
+  Raised: Boolean;
+begin
+  P := TSegmentProbe.Create;
+  Rt := TRuntime.Create;
+  Sess := TSession.Create('segment-scope-sync');
+  try
+    P.RaiseBody := ARaise;
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(TSegmentProbeProvider.Create(P));
+    Rt.SetTurnSegmentScope(@MakeSegmentProbeScope, P, P.Token);
+    SegmentScopeMarker := 42;
+    Raised := False;
+    try
+      Rt.RunTurnText('scope sync');
+    except
+      on E: TObject do
+        Raised := True;
+    end;
+    CheckTrue(Raised = ARaise, 'sync provider failure keeps error semantics');
+    CheckEqual(1, P.Calls, 'real runtime called provider once');
+    CheckEqual(1, P.Enters, 'sync enters scope once');
+    CheckEqual(1, P.Leaves, 'sync leaves scope once');
+    CheckEqual(42, SegmentScopeMarker, 'sync restores prior thread context');
+    CheckFalse(P.WrongContext, 'provider executes inside its scope');
+  finally
+    Rt.Free;
+    Sess.Free;
+    P.Free;
+    SegmentScopeMarker := 0;
+  end;
+end;
+
+procedure TestSegmentScopeSync;
+begin
+  RunSegmentScopeSync(False);
+end;
+
+procedure TestSegmentScopeSyncFailure;
+begin
+  RunSegmentScopeSync(True);
+end;
+
+procedure RunSegmentScopeAsync(AImmediateFailure: Boolean);
+var
+  P: TSegmentProbe;
+  Rt: TRuntime;
+  Sess: TSession;
+  Pool: IThreadPool;
+  Pump: ILLMPumpSubmit;
+  I, Turns: Integer;
+begin
+  P := TSegmentProbe.Create;
+  Rt := TRuntime.Create;
+  Sess := TSession.Create('segment-scope-async');
+  Pool := ThreadPool(1);
+  try
+    P.Rt := Rt;
+    P.RaiseBody := AImmediateFailure;
+    P.ClearOnDone := AImmediateFailure;
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(TSegmentProbeProvider.Create(P));
+    Pump := TGatProbePump.Create(Pool);
+    Rt.SetTurnSegmentScope(@MakeSegmentProbeScope, P, P.Token);
+    Turns := 2;
+    if AImmediateFailure then
+      Turns := 1;
+    SegmentScopeMarker := 42;
+    for I := 1 to Turns do
+    begin
+      P.Done.Reset;
+      CheckTrue(Rt.RunTurnMachine('scope async', Pump, Pool,
+        @SegmentProbeDone, P), 'async machine accepted');
+      CheckEqual(42, SegmentScopeMarker, 'first segment restores caller context');
+      CheckTrue(P.Done.WaitTimeout(Int64(5000000000)), 'done within bound');
+      CheckTrue(Pool.WaitAllTimeout(5000000000), 'continuations and scopes drain');
+    end;
+    Pool.SubmitDirect(P, @ProbeWorkerAfterScope);
+    CheckTrue(Pool.WaitAllTimeout(5000000000), 'same worker reused after scope');
+    CheckEqual(Turns, P.Calls, 'provider called once per turn');
+    CheckEqual(Turns, P.DoneCount, 'one terminal callback per turn');
+    CheckTrue(P.Enters >= Turns, 'first segments have scopes');
+    if not AImmediateFailure then
+      CheckTrue(P.Enters > Turns, 'real pool continuations have scopes');
+    CheckEqual(P.Enters, P.Leaves, 'all segment scopes released');
+    CheckFalse(P.WrongContext, 'provider/done route correctly and worker TLS restored');
+  finally
+    Pool.WaitAllTimeout(5000000000);
+    Pool.Shutdown;
+    Rt.Free;
+    Sess.Free;
+    P.Free;
+    SegmentScopeMarker := 0;
+  end;
+end;
+
+procedure TestSegmentScopeAsync;
+begin
+  RunSegmentScopeAsync(False);
+end;
+
+procedure TestSegmentScopeImmediateDone;
+begin
+  RunSegmentScopeAsync(True);
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -1043,6 +1341,10 @@ begin
   T.Test('K2.3 bounded parity', @TestK23BoundedParity);
   T.Test('narrow surface ports (8+5)', @TestNarrowSurfacePorts);
   T.Test('turn allowed gate surface (H-E)', @TestTurnAllowedGate);
+  T.Test('segment scope sync (MC1.0)', @TestSegmentScopeSync);
+  T.Test('segment scope sync failure (MC1.0)', @TestSegmentScopeSyncFailure);
+  T.Test('segment scope async reuse (MC1.0)', @TestSegmentScopeAsync);
+  T.Test('segment scope immediate done (MC1.0)', @TestSegmentScopeImmediateDone);
   T.Test('L6 BuildExecCtx overlays limits', @TestBuildExecCtxOverlaysLimits);
   T.Test('E sandbox default opportunistic', @TestSandboxDefaultOpportunistic);
   T.Test('E engine oom protection once', @TestEngineOomProtectionOnce);

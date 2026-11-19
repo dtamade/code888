@@ -165,6 +165,7 @@ type
       AOnDone: TProcDone; AOnDoneCtx: Pointer): Boolean;
     { K74：装续跑段包裹（hook 事件等线程侧路由在续跑段要被装回来） }
     procedure SetTurnSegment(AProc: TProcSegment; AOwner, AData: Pointer);
+    procedure SetTurnSegmentScope(AFactory: TProcSegmentScope; AOwner, AData: Pointer);
     { H-E 反哺候选落位：装关停期许可谓词（nil = 永许，默认；TTurnAllowedFn
       定义在 code888.runtime.turn，经簇直达 runner，阈值与 server 泵门
       同源）。server 由 agent 侧装回调，runtime 仍零 `uses server`。 }
@@ -554,6 +555,13 @@ procedure TRuntime.SetTurnAllowed(AFn: TTurnAllowedFn);
 begin
   if FCluster <> nil then
     FCluster.SetTurnAllowed(AFn);
+end;
+
+procedure TRuntime.SetTurnSegmentScope(AFactory: TProcSegmentScope;
+  AOwner, AData: Pointer);
+begin
+  if FCluster <> nil then
+    FCluster.SetTurnSegmentScope(AFactory, AOwner, AData);
 end;
 
 procedure TRuntime.SetBreakpoints(const R: TBreakpointRegistry);

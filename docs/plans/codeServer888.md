@@ -192,7 +192,8 @@ flowchart LR
 | 阶段 | 主攻模块与文件边界 | 依赖与完成判据 |
 |---|---|---|
 | **MC0 规划纠偏** | 现有主规划、server CONTRACT、reference、AGENTS、ROADMAP 与进度 | 本轮：纠错可追溯；独立文档门绿；未改产品代码；提交后下一刀唯一 |
-| **MC1 会话与异步控制** | server：`server.agent/daemon/http`；新增 `server.sessions` 只承接 owner/lease，连接状态留 agent；`tests/server` 与 `e2e` | MC0 后串行。跨 HTTP 请求、WS/TCP/UDS 接入同一会话；慢流期间控制可处理；断发起连接后原任务继续；鉴权与正常关停不退化 |
+| **MC1.0 执行段作用域前置** | runtime：`runtime.turn/cluster` 与 facade；`tests/runtime/test_steer.lpr` | MC1.1 首条作用域红门后发现的必要前置，先独立收口。宿主可返回引用计数 scope，在同步、首段与续跑段正确释放；保留旧 enter-only API，不在本刀消费 server 新 owner |
+| **MC1 会话与异步控制** | server：`server.agent/daemon/http`；新增 `server.sessions` 只承接 owner/lease，连接状态留 agent；`tests/server` 与 `e2e` | MC1.0 前置收口后串行。跨 HTTP 请求、WS/TCP/UDS 接入同一会话；慢流期间控制可处理；断发起连接后原任务继续；鉴权与正常关停不退化 |
 | **MC2 同步恢复** | server：`server.eventhub/eventstream/agent/schema` 与 server 测试 | MC1 后串行。多页逐条补齐、溢出/重启显式 reset、完整历史与大 payload 可补取；终态回放无重复；快照/订阅竞态门通过 |
 | **MC2b 取消部分输出（R-B82）** | protocol → runtime → TUI，三个模块切片逐一提交；复用既有协议/session 存取面 | MC2 后按模块串行。取消文本与消息标记持久化，下一轮/重启后仍在；工具已提交结果保留；过滤模型输入与审计回放策略先立约再实现 |
 | **MC3 活动视图、推送与预算** | runtime 观察者先单独提交，再 server 活动投影/订阅/出站适配；`benchmarks` | MC2b 后按模块串行。生成中重连可立即取当前内容；缺 delta 可恢复；完成/取消无迟到覆盖；慢端隔离；预算按 §6e.6 冻结并通过 |
@@ -214,7 +215,8 @@ sh scripts/worktrees.sh
 make check-core
 ```
 
-- [ ] **MC1.1 先写并运行红门**：第一条放 `tests/server/test_http.lpr`，拟名 `TestHttpRpcSessionSurvivesRequest`，复用 `HttpRoundTrip` 的两个独立请求；不先写新网络框架。WS 拟名 `TestHttpWsCancelDuringOpenStream`，复用 `AcceptServeProc` / `TestHttpWsBearerAllowsMethods`；断线门拟名 `tests/server/test_daemon.lpr::TestDaemonTurnSurvivesOriginDisconnect`。这些名字是待新增测试，不是当前已有用例。复用 `test_daemon_fixture` 的 `SendAsync`、`ClientRecv` 与有界收尾，另加按请求 ID 的分流；`ClientSend` 只取首个 result/error，不能直接用在多个在飞请求上。跨进程集成场景再放 `e2e/mobile_session_control.py`（计划新增）并接 `Makefile` 的独立 `check-mobile-control`；本轮不声称该命令已存在。
+- [x] **MC1.0 先补执行段作用域**：静态核验发现 `TTurnMachine.LeaveSegment` 是 no-op，且段内终态回调可释放原宿主数据。已增加可选 scope factory，宿主返回引用计数 guard；每个同步/异步首段/续跑段的执行票归还后，在同线程释放 guard，退出不再从可能已释放的 runner 或 turn data 读回调。正常、异常、即时完成与池线程复用四门及两组负控通过；runtime 前置独立收口，旧 `SetTurnSegment` 行为兼容。此 API 不依赖 server、不增加线程，不代表 server 已消费或 MC1 已完成。
+- [ ] **MC1.1 先写并运行红门**：第一条放 `tests/server/test_http.lpr`，拟名 `TestHttpRpcSessionSurvivesRequest`，复用 `HttpRoundTrip` 的两个独立请求；不先写新网络框架。该门已在独立 worktree 实跑红，产品修复未完成；为先验收 runtime 前置，测试原文暂存在本刀专用 stash 与日志 patch，恢复后必须重跑，不把暂存当通过。WS 拟名 `TestHttpWsCancelDuringOpenStream`，复用 `AcceptServeProc` / `TestHttpWsBearerAllowsMethods`；断线门拟名 `tests/server/test_daemon.lpr::TestDaemonTurnSurvivesOriginDisconnect`。这些后两者仍是待新增测试。复用 `test_daemon_fixture` 的 `SendAsync`、`ClientRecv` 与有界收尾，另加按请求 ID 的分流；`ClientSend` 只取首个 result/error，不能直接用在多个在飞请求上。跨进程集成场景再放 `e2e/mobile_session_control.py`（计划新增）并接 `Makefile` 的独立 `check-mobile-control`；本轮不声称该命令已存在。
   - 慢 provider 必须在首 delta 交付后以 `IEvent` 闩住后续 `NextDelta`，记录 `Cancel` 调用与终态；建流前阻塞不等于流中取消。复用 `TestRelayTapAsyncAnswer` 的 pump 装配。既有 `SetDelayMs` + 固定睡眠只能当回归旁证，不能代替进入流等待的屏障。
   - HTTP 请求 A 创建 `mc1-session`，独立请求 B 执行 turn，均带同一已授权设备身份；期望最终正常结果而非 `absent`。此门可用快 fake 只验证请求作用域，不能替代慢流门。
   - 同一 WS 上发起长 turn，等待 provider 明确进入流式等待，再发 `state/get` 与 `turn/cancel`；在释放完成屏障前必须收到按 ID 匹配的控制结果。
@@ -223,6 +225,9 @@ make check-core
   - 向 daemon 注入可记录调用的具名 provider、配置与审批/断点上下文；HTTP 与 WS 发出的请求须命中该实例并遵守策略，不得偷偷使用默认 fake。审批另设真实工具已暂停屏障，不能只调用仲裁函数判已可用。
   - 所有 fixture 的 `finally` 先解除测试闩，再关连接、发 shutdown、做有界等待；行为失败不能变成无界 join。`FreeDeferred` 已可能维持部分断线在飞执行，先记录实际基线，不预称每条场景都必红。
 - [ ] **MC1.2 对着红门收敛 owner/lease**：把 `TAgentEntry` 的运行期所有权迁入 server registry；双重检查创建在锁外装配、锁内发布；连接释放只撤自己的订阅与 pending response。共享运行上下文还须统一 provider/配置、approvals、breakpoints 与执行池。`StartTurnMachine` 的完成回调及 R-B84 事件观察者改为持 owner/operation 的安全生命期，不继续依赖可能断开的旧 server。daemon 关停先拒新操作、再等待/按既有政策中止 turn、最后释放 owner。禁止共享整个 `TAgentServer`，防连接授权串味。
+  - 同 key 先认领 creating 槽再做唯一装配；不能让未发布的 loser 已经触发 bind hook 或落盘。create/load/fork 共用入口，`LoadedEvents` 区分自身已追加水位与外部推进，避免每轮重建 runtime。
+  - 现有 gate/approval/hub 按裸 session ID 分域，因此异 root 的同名认领先明确拒绝；仅扩大 registry key 会造成串取消/审批。不能用磁盘首个或最新命中消解歧义。
+  - 取消广播目前复制裸 Data 后解锁调用；注销不是回调排空屏障。owner 迁移时改为强引用快照/稳定代际绑定，终态清理以 finally 保证票与 lease 各归还一次。patrol 强制放 gate 后仍须检查实际旧操作已终止，不以 gate ticket 代替 runtime 独占。
 - [ ] **MC1.3 装配异步调度与单写出口**：HTTP/WS/TCP/UDS 接同一 owner；WS 读帧/控制分发与 turn 执行分离，终态响应按原请求 ID 回出站层。复用有界 `IConnSink` 的容量/记账语义；LSP 与 WS 各自编码消息，不靠剥另一传输的帧头。先证明 core WS 读写/控制帧的并发与取消约束，不以「没看见锁」就武断加线程。
 - [ ] **MC1.4 在 server 模块内完成重试与审批安全门**：仅用连接请求 ID 不能跨重连去重；新增操作标识须先补 schema/能力门，已接受 turn 的重试只回原操作，不再次执行。两端相反审批只有一个生效，旧审批 ID 对新请求无效。未实现这些门之前不得把 MC1 标完成。
 - [ ] **MC1.5 运行负控与扩大验证后提交**：临时退回每请求 owner→作用域门红；暂使控制与长 turn 同步排队→屏障门红；暂令连接关闭取消任务→断线门红；去掉操作去重→provider 调用数门红。负控只在本刀隔离工作树修改，恢复后先核 diff 再重编；不得覆盖他人文件。
@@ -262,6 +267,7 @@ def assert_http_session_scope(base_url, token, workspace):
 现有可用命令如下；Make 的二进制目标是绝对路径，不能写成不存在的 `make test_agent`：
 
 ```sh
+make dirs
 make "$(pwd)/build/bin/test_agent" "$(pwd)/build/bin/test_daemon" "$(pwd)/build/bin/test_http"
 build/bin/test_agent --filter='event stream'
 make test-server

@@ -17488,3 +17488,30 @@
 - 范围核对：只改 10 个文档/入口/日志文件；产品 `src/`、`tests/`、Makefile、core 与 benchmark 阈值零改动。没有新增测试条目或依赖边，没有重跑全量产品测试，也没有宣称 MC1–MC5 已实现。
 - 结论：MC0 规划纠偏与执行安排完成；显式提交为 `docs(server): 修订手机协同规划与验收顺序`，提交号以 git 历史为准。本轮只读证据任务均完成，未修改其他仓。
 - 下一步：MC1.1 先在 `tests/server/test_http.lpr` 建立跨请求会话门，再扩展真实 WS 流中控制与 daemon 断线接续门；取得实际基线后才实施共享 owner/lease，不先写 App 界面。
+
+## R-B85-MC1.1 — 服务端会话作用域与控制面失败优先（2026-11-19）
+
+- 时间：2026-11-19 21:26 CST 开始。
+- 目标：按主规划 §6e.5 写真实 HTTP 跨请求会话门，记录红态后推进最小所有权修复；慢流控制以显式屏障验证，不将快 fake turn 通过报成完整 MC1 或 App 完成。
+- 基线：code888 `76e5c04f`，主树干净；使用原生工具创建隔离 worktree `/home/dtamade/.local/share/opencode/worktree/70e852/mc1-session-ownership-20261119`，主树未改。
+- 依赖：`make check-core` 初检 RC=0，但共享 core 有他人未提交的 `http.middleware.auth` 修改。后续构建通过 `NEXTPAS_CORE` 指向已有干净检出 `/home/dtamade/projects/nextPas/.worktrees/async-io-capacity-baseline-20261119/core`，其 HEAD 与共享 main 同为 `d7cf92ccb8a8`；只读复用，不改、不删他人 worktree。
+- 计划：①编译并跑未修改的 HTTP/auth 窄基线；②新增作用域门并确认真实红因；③收敛请求/连接与会话 owner、保持授权隔离；④负控与受影响 server 门；⑤文档/依赖同步与阶段收口。当前只启动 server 模块。
+- 开工时状态：尚未新增产品测试或修改产品代码；core 依赖检查不等于产品验证通过。后续实现/红绿记录如下。
+- 构建准备纠正：首次直接构建绝对二进制目标因新 worktree 缺 `build/lib` 失败（RC=2，尚非行为红门）；检查目录后运行既有 `make dirs`，同一干净 core 下重编 RC=0。后续首建命令先含 `dirs`，不改 Makefile 掩盖环境准备步骤。
+- 已跑基线与红门：原 bearer 三例 **3/0/0，RC=0**；新增 `http rpc session survives requests (MC1.1)` 编译 RC=0，实跑 **0/1/0，RC=1**，准确报 `unknown session: mc1-scope`。包含新门的 HTTP 全套 **90/1/6，RC=1**，唯一失败是新门，产品代码仍未改。日志 `build/logs/mc1/{baseline-bearer,scope-red,http-red-suite}.log`。
+- 红门设计约束：scope 用例还要求跨请求 cancel→state 保留原 runtime 的 Cancelled 状态，防止每请求自动 load 从磁盘重建为 Idle 的伪修复；该后半段在原缺陷上尚不可达，修复时必须单独验证。
+- 顺序修正（源码与只读复核一致）：`TTurnMachine.LeaveSegment` 当前 no-op，段内 done 还可能释放宿主回调数据；因此先加 MC1.0 runtime scope factory 前置并独立验收，再回 server owner。原 HTTP 红门只暂存于本刀 stash `0b2babec62023aa9e17125235095a3c6fbcf5a0a`，另有 `build/logs/mc1/http-scope-red.patch`；不是修复，也不计为通过。不消费新 runtime API 前先使其自身测试、契约与提交闭环。
+- MC1.0 红绿：先新增 runtime 测试，初次把 `IEvent.Reset` 误写为 `ResetEvent` 的夹具编译错误已纠正，不计行为红；随后仅缺 `SetTurnSegmentScope` 的 API 编译门红。最小 API 装配可编译但尚未驱动 scope 时，四条行为门准确 **0/4/0、RC=1**；实现后 **4/0/0、RC=0**。
+- MC1.0 修法：scope factory 返回 `IInterface` guard；机器构造时快照配置，同步/首段/续跑各自持本线程局部 guard，在机器执行票归还后释放；不从完成后可能改装/释放的 runner 或 turn data 再读 leave。旧 `SetTurnSegment` 的 enter-only 续跑行为保留，两个 setter 互斥，无新增线程/IO/底层依赖。
+- 负控：撤 factory 调用→**0/4/0、RC=1**；恢复并故意在同步 body 前释放 guard→**0/2/0、RC=1**（精确报 provider 不在 scope）；已还原并重编。日志 `segment-{behavior-red,green,negative,early-release}.log`。
+- 扩大回归：`make test-runtime test-server` **RC=0**，runtime 14 套件与 server 8 套件均通过，server 原有 6 条外部重入用例仍跳过。独立只读审查未发现本切片阻塞问题，另核对既有二进制释放顺序；未把 factory 自身抛错或 guard 持宿主最后强引用的析构场景声称为实跑覆盖。
+- 后续：公共 runtime 接口变更，进入全量/静态门验证后先独立提交 MC1.0；HTTP 红门保持未解决，恢复它后再做 owner/lease，不在同次提交夹带 server 半成品。
+- 验证隔离纠正：借用的 core baseline 工作树在运行期间从 `d7cf92ccb8a8` 前进到 `100a94635417`，本轮未核实其 HEAD 变更来源，干净并不等于不可变；停止借用，最终改为本任务独占 `/home/dtamade/.cache/gotmp/opencode/mc1-core-verify-100a94-20261119/core`，固定 `100a94635417fd07ebfd8039ad47bd3fdd919b36` 并在全量前后验证 HEAD/工作树不变。未改 core 源码，也未覆盖共享 main 的 auth WIP。
+- 初次全量失败保留：继承应用环境时 `FULL=1 make test` RC=2（报告 82 块、3756 通过/4 失败/6 跳过），失败是 4 条 CLI 用例。未改基线 `76e5c04f` 在同 CWD/继承环境也复现 small-provider 失败；隔离应用 HOME/临时目录/模型凭据后，基线和修改版 phase1 均 **243/0/0、RC=0**。不把其他三条初始失败逐项归因为已证明的产品原因，不改 CLI 源码或断言。
+- 工具与资源前置：隔离 HOME 最初导致 FPC 找不到 system unit，按原编译器配置做只读副本后解决；私有 Git 夹具配置提供测试身份，未改用户 git config。软链接 TMPDIR 使 Git canonical path 用例失败，改为真实 `/home/dtamade/.cache/gotmp/opencode/m1v`。`/tmp` 一度满盘，新增依赖检出失败，BUF 门出现 2/6 返回；后续可用空间恢复时同 BUF 门独立通过。原 RPC 错误正文未捕获，不能把该次 BUF 失败断言为已定位的产品缺陷。
+- 保留异常事实：本任务原 `/tmp/opencode/mc1-core-verify-d7cf92-20261119` 后续发现路径已不存在，git 仍列为 prunable；尝试搬移前的存在性断言失败，未执行 move/remove/prune，删除来源未核实。对照编译曾出现 FPC VFS 零值符号归属错误，重新按固定提交、独立编译产物和既有 HTTP 编译顺序后完成；不把它算作本 runtime 修改的修复。
+- 最终静态验证：固定 core `100a94635417` 下 `FULL=1 make check` **RC=0**（含 modules/duplication/docs/web-ui），源代码随后未变。最终全量以私有应用 HOME/XDG、真实 TMPDIR、去除模型凭据环境、保留 FPC 配置与 Git 夹具身份运行 `FULL=1 make test`，**RC=0：87 块、3831 通过、0 失败、6 跳过，988.4s**；`/tmp` 全程最小可用 698118144 字节，core 前后 HEAD 相同且干净。完整条件与各次退出码在 `build/logs/mc1/final-verification.json`，原失败日志未覆盖。
+- 热路径补验：既有 `FULL=1 make bench-turn`（N=64、delay=300ms、pool=8）**RC=0，64/64 完成**，预算/阈值未改。它不覆盖手机端或新 scope opt-in 的端到端性能，不据此声称 MC3 性能达标。
+- 收口范围：只完成 MC1.0 runtime 前置，待文档检查后显式提交；HTTP 新红门仍保留在 stash，不在这次全量的注册项中，不能据全量绿声称 HTTP 作用域已修。下一刀恢复原文、重编复现，再做 server owner/lease。
+- 最终文档收尾：`make docs-check` / `make check-duplication` / `git diff --check` 均 **RC=0**，GEN=4008。23:51 CST 完成此切片验证与文档收口；提交时间与提交号以 git 历史为准。
+- 集成边界：MC1.0 在 `task/mc1-session-ownership-20261119` 独立提交，继续保留隔离工作树；本次不把未完成的 MC1 当作已集成到主树。原主工作树检查仍干净，未执行 merge、worktree remove 或 branch 删除。下一刀从本提交继续恢复 server 红门并实现 owner/lease。

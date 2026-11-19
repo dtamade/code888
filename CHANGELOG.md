@@ -6,6 +6,12 @@
 > fresh-until: 2026-10-30（R877 E5 编辑器智能层收口；快照收录至 `10687391`）。
 
 
+## 2026-11-19 — runtime 执行段作用域接缝（MC1.0）
+
+- 新增可选 `SetTurnSegmentScope`：宿主返回引用计数 guard，在同步、异步首段和续跑段的原线程释放；退出路径不再从完成回调已撤销的 runner 配置或已释放 turn data 取 leave 回调。旧 `SetTurnSegment` 保持兼容，新功能需显式装配。
+- 新增同步成功/异常、异步 worker 复用、首段即时完成四条真实 runtime 门，并做撤 factory 与提前释放负控。此提交是共享会话 owner 的前置，不代表 HTTP 会话作用域、WS 流中取消或手机 App 已完成。
+- HTTP 跨请求作用域红门已取证并保留，下一切片恢复后继续修复；执行顺序见 [主计划](docs/plans/codeServer888.md) §6e.5，公开边界见 [runtime 契约](docs/runtime/CONTRACT.md) §3.12。
+
 ## 2026-11-19 — 手机协同规划纠偏（R-B85-P0，docs-only）
 
 - 修正 t3code 直连/共享客户端、Codex 多连接能力的失实对照；撤回 HTTP 永久只读、任意丢 delta、后台保活与未经校准的性能承诺，保留历史更正记录。
