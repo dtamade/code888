@@ -17589,3 +17589,11 @@
 - 应用修复独立提交 **`65f437814ba62bd290658935348c8578e6d02789`**，只含活动owner附着修复、断线双腿与共享completion夹具／契约。后续WS红门和本轮状态另作测试/文档提交，避免把未解决的WS控制当成已通过的fix。
 - 在当前应用源码重新编译并运行尚未解决的WS门，**0/1/0、RC=1、1.31s**，仍准确失败在首delta后state回复读截止；日志`ws-current-red.log`。应用源码与已通过159/20/87回归摘要相同；core候选源码与其扩大门摘要相同，均再次核对。
 - 下一步与阻塞：按code888 AGENTS §7／§8及core AGENTS §2，core主树有他人未提交文件、main领先origin8提交，不能自行处理其改动或推main。须先由core主线负责人完成候选landing到origin/main，再登记能力并消费，继续同WS异步控制和有界接纳/回包预算。当前没有技术选型待用户重复决定；需要确认的是主线集成责任。MC1.4/MC2/R-B82/客户端/App仍未开始或未完成，不据本切片扩大完成声明。
+
+### 2026-11-21 — core 候选重放与交接
+
+- 时间为 02:10–02:22 CST。目标是在已提交的 core main 上重新形成可集成候选。主线从上次候选基线前进了 11 个提交，本地 `a7113fe257` 比远端已确认的 `5556622d20` 多一条 bigint 文档提交。
+- `git cherry-pick -x f3d9b97859` 在独立 `landing/mc13-accepted-http-20261121` 生成 `c90a7183c4`。位置为 `/home/dtamade/projects/nextPas/.worktrees/mc13-accepted-http-20261121`。15 个路径的 `git diff --binary` 逐字节一致，相对本地 main 领先 1、落后 0。原候选及应用源码均保留。
+- `make landing-check BASE_REF=main FOCUS=core/tests/nextpas.core.http/test_http_accepted ALLOW_PATHS=<候选的15条原有路径>` 通过，专项 9/0/0。五条 `make focused` 分别为 HTTP 158/0/0、TCP 65/0/0、WS 升级 10/0/0、WS 会话 10/0/0、H1 prepend 5/0/0。六套共 **257/0/0**，全部 heaptrc 零未释放。HTTP 源码契约门与 `bash scripts/backfeed-contract-check.sh --base main` 也通过。结果存候选的 `build/logs/mc13-replay/results.json`，验证前后候选源码、HEAD 与主线引用一致，工作树干净。
+- 固定应用 core `100a94635417` 的 `make check-core` 通过，191 项能力全部存在。core 主工作树仍有他人的在途改动，`origin/main` 仍为 `5556622d20`。交 core 主线负责人集成 `c90a7183c4`。应用在能力落地并登记后继续同 WS 流中控制和回包额度接线。
+- 本轮应用改动限于路线图与交接记录。`make docs-check` 通过，测试登记为 4039。候选的验证汇总保存在独立 core worktree。

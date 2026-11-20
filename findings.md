@@ -76,3 +76,10 @@
 - core HTTP server 夹具同步后扩大门 **158/0/0、RC=0、HEAPTRC OK**；net server为 **64/1/0**，唯一失败是其源码契约仍搜索抽取前的 `while` 字面串来定位cleanup；需要检查新共享loop的真实清理覆盖，更新结构门定位而非删除断言。原WS升级仍10/0/0。
 - 独立core审查发现两个P1和一个P2：最后worker计数归零无可靠wake会挂起、shutdown时ownership可能在worker完成前取值、inline shutdown后draining未复位影响实例复用。先增加3个真实barrier/复用门重现，再改归还计数与收尾，不能把已有2门绿当寿命闭环。
 - 新增3门准确复现：`accepted-lifecycle-red.log` **2/3/0**；失败分别为最后worker不返回、ownership错误、第二次ServeAccepted被draining拒绝。修复采用owner自有任务计数“先减再wake”，不依赖pool返回后才减的pending；target结束后在cleanup join handoff worker，最后读ownership并复位draining。没有用定时轮询掩盖丢wake。
+
+## 2026-11-21 core 候选更新
+
+- `git ls-remote --exit-code origin refs/heads/main` 确认远端为 `5556622d206d61e8dbca2fa48522ba7b79e31269`。本地 main 已提交基线为 `a7113fe25779e7c2fbf8725cda13796693a127ef`，另有他人在主工作树处理的改动。旧候选相对当前本地 main 落后 11 个提交。
+- 在 `/home/dtamade/projects/nextPas/.worktrees/mc13-accepted-http-20261121` 将 `f3d9b97859` 重放为 `c90a7183c4e415904bb59025cbafc73ba3f57aff`。新候选仅比本地 main 多一提交，15 个路径的二进制 diff 逐字节相同，基线卫生门及候选 `git diff --check main...HEAD` 已通过。
+- 固定应用 core `100a94635417` 的 `make check-core` 通过，191 项能力全部存在。应用 WebSocket 接线仍待 core 候选进入 `origin/main` 并完成能力登记。
+- `c90a7183c4` 的八条验证命令均退出 0。`landing-check` 内含新专项 **9/0/0**，其余 HTTP server 158、TCP server 65、WS 升级 10、WS 会话 10、H1 prepend 5，六套共 **257/0/0** 且 heaptrc 全绿。另两条为 HTTP source-contracts 与反哺同家族测试登记检查。验证前后源码摘要、HEAD 和 main 一致。完整证据在候选下的 `build/logs/mc13-replay/results.json`。
