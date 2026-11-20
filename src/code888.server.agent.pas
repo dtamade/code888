@@ -2532,8 +2532,6 @@ begin
   if IdV.IsValid and (IdV.Kind = jnkString) then
     BeforeMid := IdV.AsStr.ToString;
   LTicket := -1;
-  if FGates <> nil then
-    LTicket := FGates.AcquireTicket(SessId);
   try
     try
       Registry := Sessions;
@@ -2542,6 +2540,15 @@ begin
       Local := Default(TAgentEntry);
       try
         Owner := Registry.AcquireExisting(SessId);
+        { Attaching an already published owner only adds this connection's
+          lease. Waiting for its running turn would prevent a reconnecting
+          controller from reaching state/cancel. Cold load and fork still
+          serialize their disk/runtime work under the original session gate. }
+        if ((Owner = nil) or (BeforeMid <> '')) and (FGates <> nil) then
+        begin
+          LTicket := FGates.AcquireTicket(SessId);
+          Owner := Registry.AcquireExisting(SessId);
+        end;
         if Owner <> nil then
           Root := Owner.Root
         else
@@ -2596,7 +2603,7 @@ begin
       end;
     end;
   finally
-    if FGates <> nil then
+    if (FGates <> nil) and (LTicket >= 0) then
       FGates.ReleaseIfHead(SessId, LTicket);
   end;
   B := JsonBuilder(32);

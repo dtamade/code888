@@ -63,7 +63,8 @@ uses
   { daemon 夹具（TClient / Client* / PoolClientOpen / TAcceptCfg / ServeAcceptTask
     / GListener / GHome / GTestGates）已提取到共享单元，供 test_daemon 与
     benchmarks/turn/bench_turn 共用，避免第二套。 }
-  test_daemon_fixture;
+  test_daemon_fixture,
+  test_stream_fixture;
 
 { L1 codeServer888 §3b：发现落盘纯面（缺省路径/pid/0700/僵尸清理/就绪门）。 }
 procedure TestDiscoverPaths;
@@ -159,6 +160,242 @@ begin
   CheckTrue(Pos('"messages":2', D.Msg.Result) > 0, 'conn2 sees conn1 turn (user+assistant)');
   ClientClose(C);
   GListener.Close;
+end;
+
+{ MC1.3：真实 listener 上断开发起连接，只撤投递、不取消共享 turn。
+  Entered 只在第二次 NextDelta 置位，故首 delta 已被 runtime 消费；Release
+  在 B 的 load/state/cancel 响应前保持关闭，不用睡眠猜测是否已经建流。 }
+procedure ExerciseDaemonOriginDisconnect(ExplicitCancel: Boolean);
+const
+  IO_BOUND_MS = 1500;
+  WAIT_BOUND_MS = 3000;
+  SESSION_ID = 'mc13-origin-disconnect';
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  L: ITcpListener;
+  A, B, Shut: TClient;
+  Probe: TControlledStreamProbe;
+  Keep: IInterface;
+  PreviousProvider: TLLMProvider;
+  Reply: TJsonRpcMessage;
+  Doc: IJsonDocument;
+  BeforeTurn, AfterTurn: TTurnStats;
+  BeforeClose: TConnDelivery;
+  Home, Root, CleanupError: string;
+  Deadline: QWord;
+  Started, Drained, ShutdownOk: Boolean;
+
+  procedure CloseClient(var C: TClient);
+  begin
+    if C.Conn = nil then Exit;
+    try
+      C.Conn.Close;
+    except
+      on E: TObject do ; { 关连接失败也不能跳过控制关停与有界 drain。 }
+    end;
+    C.Conn := nil;
+  end;
+
+  function CallId(var C: TClient; const Id, Method,
+    Params: string): TJsonRpcMessage;
+  var
+    Payload: string;
+    D: TJsonRpcDecodeResult;
+    I: Integer;
+  begin
+    Result := Default(TJsonRpcMessage);
+    C.Conn.SetWriteDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    C.Conn.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    SendAsync(C, EncodeJsonRpcMessage(MakeJsonRpcRequest(Id, Method, Params)));
+    { ClientSend 只认首个 result/error；本门严格按请求 id 取响应。
+      绝对 socket deadline 覆盖整个收帧循环，通知不能延长等待。 }
+    for I := 1 to 128 do
+    begin
+      Payload := ClientRecv(C);
+      CheckTrue(Payload <> '', 'MC1.3 bounded response for ' + Id);
+      D := DecodeJsonRpcMessage(Payload);
+      CheckTrue(D.Ok, 'MC1.3 valid JSON-RPC while awaiting ' + Id);
+      if (D.Msg.Kind in [rkResult, rkError]) and D.Msg.HasId and
+        (not D.Msg.IdIsInt) and (D.Msg.IdStr = Id) then
+        Exit(D.Msg);
+    end;
+    CheckTrue(False, 'MC1.3 response id not hidden by notifications: ' + Id);
+  end;
+
+  function State(const Id: string): IJsonDocument;
+  var
+    Response: TJsonRpcMessage;
+  begin
+    Response := CallId(B, Id, 'code888/state/get',
+      '{"sessionId":"' + SESSION_ID + '"}');
+    CheckTrue(Response.Kind = rkResult, 'MC1.3 B state succeeds: ' + Id);
+    Result := JsonParse(Response.Result);
+    CheckTrue(Result <> nil, 'MC1.3 state is JSON: ' + Id);
+    CheckEqual(SESSION_ID, Result.Root.ObjectGet('id').AsStr.ToString,
+      'MC1.3 B reads the original session');
+  end;
+
+begin
+  Cfg := nil;
+  Ctl := nil;
+  L := nil;
+  A.Conn := nil;
+  B.Conn := nil;
+  Shut.Conn := nil;
+  Started := False;
+  Drained := False;
+  ShutdownOk := False;
+  Home := '';
+  Probe := TControlledStreamProbe.Create;
+  Keep := Probe;
+  EnsureFakeRegistered;
+  PreviousProvider := ResolveProvider('fake');
+  try
+    RegisterProvider('fake', TControlledStreamProvider.Create(Probe));
+    SetDaemonProviderName('fake');
+    Home := TempDir('', 'code888-mc13-disconnect-');
+    Root := PathJoin2(Home, 'workspace');
+    MkdirAll(Root);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    Cfg := nil; { ServeAcceptTask owns and disposes the submitted configuration. }
+    Started := True;
+    { 先握手控制连接，所有断言失败仍可走产品 shutdown，不靠 Close listener。 }
+    PoolClientOpen(Shut, L);
+    Reply := CallId(Shut, 'mc13-ready', 'code888/control/ping', '{}');
+    CheckTrue(Reply.Kind = rkResult, 'MC1.3 daemon control connection is ready');
+    PoolClientOpen(A, L);
+    Reply := CallId(A, 'mc13-create', 'code888/session/create',
+      '{"id":"' + SESSION_ID + '","root":"' + Root + '"}');
+    CheckTrue(Reply.Kind = rkResult, 'MC1.3 A creates session');
+    BeforeTurn := TurnStats;
+    A.Conn.SetWriteDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    SendAsync(A, EncodeJsonRpcMessage(MakeJsonRpcRequest('mc13-turn',
+      'code888/turn/run', '{"sessionId":"' + SESSION_ID +
+      '","text":"hold after the first delta"}')));
+    CheckTrue(Probe.Entered.WaitTimeout(Int64(WAIT_BOUND_MS) * 1000000),
+      'MC1.3 runtime consumed first delta and entered completion barrier');
+    CheckFalse(Probe.Release.IsSet, 'MC1.3 completion release remains explicit');
+    CheckFalse(Probe.Exited.IsSet, 'MC1.3 completion is still in flight');
+    CheckEqual(1, Probe.Calls, 'MC1.3 exactly one provider call before disconnect');
+    BeforeClose := ConnDeliveryStats;
+    CloseClient(A); { 真正关闭 TCP，绝不以取消/退订 RPC 代替断线。 }
+    Deadline := QWord(GetTickCount64) + WAIT_BOUND_MS;
+    while (ConnDeliveryStats.DetachOrphan = BeforeClose.DetachOrphan) and
+      (QWord(GetTickCount64) < Deadline) do
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    CheckEqual(BeforeClose.DetachOrphan + 1, ConnDeliveryStats.DetachOrphan,
+      'MC1.3 reactor observed origin TCP disconnect with its turn in flight');
+    CheckEqual(0, Probe.Cancels, 'MC1.3 origin disconnect did not cancel completion');
+    CheckFalse(Probe.Exited.IsSet, 'MC1.3 origin disconnect did not finish completion');
+    CheckEqual(BeforeTurn.Completed, TurnStats.Completed,
+      'MC1.3 original turn remains unfinished after origin disconnect');
+
+    PoolClientOpen(B, L);
+    Reply := CallId(B, 'mc13-load', 'code888/session/load',
+      '{"id":"' + SESSION_ID + '"}');
+    CheckTrue(Reply.Kind = rkResult, 'MC1.3 B attaches to original active session');
+    Doc := State('mc13-state-running');
+    CheckEqual('Inferring', Doc.Root.ObjectGet('state').AsStr.ToString,
+      'MC1.3 B sees original runtime still inferring after A disconnected');
+    CheckFalse(Doc.Root.ObjectGet('cancel').ObjectGet('cancelled').AsBool,
+      'MC1.3 disconnect left shared cancellation unset');
+    CheckEqual(0, Probe.Cancels, 'MC1.3 attach and state did not cancel provider');
+    CheckEqual(1, Probe.Calls, 'MC1.3 B attach and state did not restart provider');
+    CheckFalse(Probe.Release.IsSet, 'MC1.3 B state replied before completion release');
+    if ExplicitCancel then
+    begin
+      Reply := CallId(B, 'mc13-cancel', 'code888/turn/cancel',
+        '{"sessionId":"' + SESSION_ID + '"}');
+      CheckTrue(Reply.Kind = rkResult, 'MC1.3 B cancel replies while completion blocked');
+      CheckEqual('null', Reply.Result, 'MC1.3 B cancel retains null result contract');
+      Doc := State('mc13-state-cancelling');
+      CheckTrue(Doc.Root.ObjectGet('cancel').ObjectGet('cancelled').AsBool,
+        'MC1.3 explicit B cancel reaches original shared runtime');
+      CheckFalse(Probe.Exited.IsSet, 'MC1.3 cancel response does not release test barrier');
+    end;
+    Probe.Release.SetEvent;
+    CheckTrue(Probe.Exited.WaitTimeout(Int64(WAIT_BOUND_MS) * 1000000),
+      'MC1.3 completion exits within bound after explicit release');
+    Deadline := QWord(GetTickCount64) + WAIT_BOUND_MS;
+    repeat
+      AfterTurn := TurnStats;
+      if AfterTurn.Completed > BeforeTurn.Completed then Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    until QWord(GetTickCount64) >= Deadline;
+    CheckEqual(BeforeTurn.Completed + 1, AfterTurn.Completed,
+      'MC1.3 original disconnected turn reaches one bounded terminal outcome');
+    CheckEqual(BeforeTurn.InternalErrorTurn, AfterTurn.InternalErrorTurn,
+      'MC1.3 cancelled disconnected turn is not an internal error');
+    Doc := State('mc13-state-terminal');
+    if ExplicitCancel then
+    begin
+      CheckEqual('Cancelled', Doc.Root.ObjectGet('state').AsStr.ToString,
+        'MC1.3 B sees cancelled terminal state of original turn');
+      CheckTrue(Doc.Root.ObjectGet('cancel').ObjectGet('cancelled').AsBool,
+        'MC1.3 explicit cancel attribution survives terminal cleanup');
+    end
+    else
+    begin
+      CheckEqual('Idle', Doc.Root.ObjectGet('state').AsStr.ToString,
+        'MC1.3 disconnected turn finishes naturally without hidden cancellation');
+      CheckFalse(Doc.Root.ObjectGet('cancel').ObjectGet('cancelled').AsBool,
+        'MC1.3 natural completion has no cancellation attribution');
+    end;
+    CheckEqual(1, Probe.Calls, 'MC1.3 provider invoked exactly once across reconnect');
+  finally
+    { 失败也先解闩，再关业务连接、控制关停、有界 drain；绝不无界 join。 }
+    Probe.Release.SetEvent;
+    try
+      CloseClient(A);
+      CloseClient(B);
+      if Started then
+      begin
+        try
+          if Shut.Conn = nil then PoolClientOpen(Shut, L);
+          Reply := CallId(Shut, 'mc13-shutdown', 'code888/control/shutdown', '{}');
+          ShutdownOk := Reply.Kind = rkResult;
+        except
+          on E: Exception do CleanupError := E.ClassName + ': ' + E.Message;
+        end;
+        CloseClient(Shut);
+        Drained := Ctl.WaitAllTimeout(10000000000);
+      end;
+    finally
+      CloseClient(Shut);
+      PoolReleaseBounded(Ctl, Drained);
+      if Cfg <> nil then Dispose(Cfg);
+      try
+        if L <> nil then L.Close;
+      finally
+        SetDaemonProviderName('');
+        RegisterProvider('fake', PreviousProvider);
+        PreviousProvider := nil;
+        Keep := nil;
+      end;
+      if (Home <> '') and ((not Started) or Drained) then RemoveAll(Home);
+    end;
+    if Started then
+    begin
+      CheckTrue(ShutdownOk, 'MC1.3 control shutdown succeeds: ' + CleanupError);
+      CheckTrue(Drained, 'MC1.3 daemon and disconnected turn drain within bound');
+    end;
+  end;
+end;
+
+procedure TestDaemonTurnSurvivesOriginDisconnect;
+begin
+  ExerciseDaemonOriginDisconnect(False);
+end;
+
+procedure TestDaemonCancelAfterOriginDisconnect;
+begin
+  ExerciseDaemonOriginDisconnect(True);
 end;
 
 procedure TestDaemonEventPush;
@@ -5685,6 +5922,8 @@ begin
   T.Test('maxconns inject edges (C3)', @TestDaemonMaxConnsEdges);
   T.Test('create/turn over tcp', @TestDaemonCreateTurn);
   T.Test('same-session accumulates across conns (M12 S13)', @TestDaemonSameSessionAccumulate);
+  T.Test('turn survives origin disconnect (MC1.3)', @TestDaemonTurnSurvivesOriginDisconnect);
+  T.Test('cancel after origin disconnect (MC1.3)', @TestDaemonCancelAfterOriginDisconnect);
   T.Test('event push over tcp', @TestDaemonEventPush);
   T.Test('reconnect served', @TestDaemonReconnect);
   T.Test('auth gate over tcp', @TestDaemonAuthGate);

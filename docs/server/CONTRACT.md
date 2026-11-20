@@ -942,6 +942,7 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 
 - `server.sessions` 的 registry 归 daemon accept 段所有；独立 HTTP router 未传 registry 时自持一份。`TAgentServer.FEntries` 仅是 owner lease 表，授权、文档、订阅与响应关联仍归连接。shared registry 的 config/provider/tools/approvals/breakpoints/hub/stop 是执行配置单源，连接的 provider/tools setter 不覆盖它；重复的缺省 `nil` hub 参数也不得清空 canonical 事件视图。
 - 同裸 session ID 只允许一个 root，异 root 与多磁盘归属明确拒绝。creating 槽先认领、唯一 builder 锁外装配、失败撤槽并唤醒等待者；ready owner 不因最后连接释放而销毁。显式 load 复用现有 owner，fork 的随机新身份进入相同绑定/发布入口。
+- **MC1.3 活动会话附着（2026-11-20）**：普通 `session/load` 若 registry 已有 ready owner，仅在本连接取得 lease，不等待正在运行的 turn gate；否则新控制端会在取得 lease 前被挡住而无法 state/cancel。冷加载及 `beforeMessageId` fork 保留 gate，拿到 gate 后重读 registry，保持并发创建与磁盘归属的既有规则。此附着不重建 runtime、不改变执行独占，也不代替权限校验。
 - owner 的 generation 持有 session/runtime/hooks；reload 先完整装配新 generation，持写 pin 短交换，失败保留旧 generation。读路径在当前线程持 `PinRead` 或明确 payload 强引用；bind/unbind 先等 FIFO gate 再取 operation，禁止持读 pin 等 gate。
 - operation 的强引用寿命代表实际执行独占期，patrol 强制放行 FIFO ticket 不代表旧 runtime 已退出。`LockForExecution` 固定 payload 并进入 execution 阶段，之后 `ReplacePayload` 立即拒绝；不将原生锁 guard 存进跨线程取消快照。异步完成 context、当前执行段与强取消快照保活 operation，done 在调用返回前同步发生也不提前释放宿主。
 - gate 新增强接口 `IGateCancelTarget`：锁内复制强快照，锁外调用与最终释放；注销后已捕获快照仍可安全调用。旧裸回调 API 兼容，其调用方仍负责原有生命周期；整张 gate 表销毁前仍须结束并发使用。
@@ -956,3 +957,11 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 **响应保留额度（MC1.2 全量发现的必要收尾）**：F10 原 4 槽场景实测健康连接已执行完 turn，但其 716906 字节终态回复被通知占满的 Sink 拒绝。daemon 的两处出站 Sink 改为显式启用 `AReserveReplySlot`，仍只有原容量 N 的一个 core IChannel，保持 FIFO 和部分帧先写完的规则；普通通知最多占 N−1 槽，`TryEnqueueReply` 可使用剩余容量。同步/异步 turn、错误、shed 和控制回包走显式 reply 入口。默认构造器与入站 inbox 不启用该模式，旧容量语义不变；容量 1 时只接 reply，空队列不因此判慢端。
 
 该机制不扩容、不阻塞生产者、不另建队列、不驱逐已排队帧。普通 `IsFull` 同时反映数据额度和物理容量，因此数据满时 reply 仍可入队。入队和出队的普通帧额度、字节记账以实例 mutex 配对，元数据不进入 wire。确定性门覆盖总容量、FIFO、最小/旧模式、并发数据生产者、同步回复及真实异步 done 的通知预填场景；原 F10 的 8×6×700KB、4 槽与健康连接时限不变。它只保证通知不能独占全部回包空间，不承诺任意并发 reply 都不满；请求接纳与响应槽绑定仍属 MC1.3，不能据此标整个异步控制面完成。
+
+活动附着的真实 wire 门为 `TestDaemonTurnSurvivesOriginDisconnect` 与
+`TestDaemonCancelAfterOriginDisconnect`：首 delta 已交付后关闭 A 的 TCP，
+观察 reactor 确已摘除；B 在独立完成屏障关闭时 load/state，随后分别验证自然
+完成回 Idle、显式取消回 Cancelled，provider 均只调用一次。恢复阻塞式 load、
+在连接关闭时 RequestCancel 的两组负控均能令对应门红；失败也显式释放屏障，
+经控制连接关停和有界 drain。该证据不证明同一 WS 流中控制已完成；后者的新门
+当前仍准确失败，端到端接纳/回包预算和重试幂等保持未完成。
