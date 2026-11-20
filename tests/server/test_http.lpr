@@ -40,6 +40,8 @@ uses
   code888.server.daemon,
   code888.server.gate,
   code888.server.sessions,
+  code888.server.eventhub,
+  test_stream_fixture,
   code888.runtime.sched,
   code888.provider,
   code888.provider.fake,
@@ -2921,6 +2923,7 @@ type
     Listener: ITcpListener;
     Handler: IHttpHandler;
     Err: string;
+    Done: IEvent;
   end;
 
 { R905：后台 accept 一条连接并跑完 H1（WS 测试用：客户端先建连再握手）。
@@ -2968,6 +2971,7 @@ begin
     end;
   finally
     { 调用方释放：异常文本要留到 join 之后读 }
+    if LArgs^.Done <> nil then LArgs^.Done.SetEvent;
   end;
 end;
 
@@ -3284,6 +3288,140 @@ begin
     end;
   finally
     LGates.Free;
+  end;
+end;
+
+procedure TestHttpWsCancelDuringOpenStream;
+var
+  Gates: TSessionGateTable;
+  Hub: TEventHub;
+  Registry: IServerSessionRegistry;
+  Options: TServerSessionOptions;
+  Router: IHttpRouter;
+  Listener: ITcpListener;
+  Args: PAcceptServeTask;
+  Thread: TPlatformThreadHandle;
+  Dummy: Pointer;
+  Ws: IWebSocket;
+  Probe: TControlledStreamProbe;
+  KeepProbe: IInterface;
+  Frame: TWebSocketFrame;
+  D: TJsonRpcDecodeResult;
+  StateReply, CancelReply, TurnReply: TJsonRpcMessage;
+  StateSeen, CancelSeen, TurnSeen, Started: Boolean;
+  ReadError: string;
+
+  procedure Send(const Id, Method, Params: string);
+  begin
+    Ws.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest(Id, Method, Params)));
+  end;
+
+  function ReadOne: Boolean;
+  begin
+    Result := False;
+    try
+      Frame := Ws.ReadMessage;
+      D := DecodeJsonRpcMessage(BytesToString(Frame.Payload));
+      CheckTrue(D.Ok, 'each WS message is native JSON-RPC without an LSP header');
+      Result := True;
+    except
+      on E: Exception do ReadError := E.ClassName + ': ' + E.Message;
+    end;
+  end;
+
+  procedure Collect;
+  begin
+    if not (D.Msg.Kind in [rkResult, rkError]) then Exit;
+    case D.Msg.IdStr of
+      'mc13-state': begin StateSeen := True; StateReply := D.Msg; end;
+      'mc13-cancel': begin CancelSeen := True; CancelReply := D.Msg; end;
+      'mc13-turn': begin TurnSeen := True; TurnReply := D.Msg; end;
+    end;
+  end;
+
+begin
+  Args := nil;
+  Started := False;
+  StateSeen := False;
+  CancelSeen := False;
+  TurnSeen := False;
+  Probe := TControlledStreamProbe.Create;
+  KeepProbe := Probe;
+  Gates := TSessionGateTable.Create;
+  Hub := TEventHub.Create;
+  try
+    Options := Default(TServerSessionOptions);
+    Options.Gates := Gates;
+    Options.EventHub := Hub;
+    Options.ProviderOverride := TControlledStreamProvider.Create(Probe);
+    Registry := NewServerSessionRegistry(
+      GetTempDir + 'code888-mc13-ws-' + NewSessionId, Options);
+    Router := NewServerHttpRouter(Registry.Home, Gates, 'secret', Hub, Registry);
+    Listener := TcpListen('127.0.0.1', 0);
+    New(Args);
+    Args^.Listener := Listener;
+    Args^.Handler := Router;
+    Args^.Done := Event;
+    CheckEqual(0, platform_thread_create(Thread, @AcceptServeProc, Args),
+      'start accepted HTTP connection fixture');
+    Started := True;
+    Ws := ConnectWebSocket('ws://127.0.0.1:' +
+      IntToStr(Listener.LocalAddr.Port) + '/ws?auth_token=secret',
+      TWebSocketOptions.Default.WithReadTimeout(1200).WithWriteTimeout(1200));
+    Send('mc13-create', 'code888/session/create',
+      '{"id":"mc13-open-stream","root":"/tmp"}');
+    repeat
+      CheckTrue(ReadOne, 'create WS response: ' + ReadError);
+    until D.Msg.Kind in [rkResult, rkError];
+    CheckEqual('mc13-create', D.Msg.IdStr, 'create ID preserved');
+    CheckTrue(D.Msg.Kind = rkResult, 'create succeeds before running the stream');
+    Send('mc13-turn', 'code888/turn/run',
+      '{"sessionId":"mc13-open-stream","text":"hold after first delta"}');
+    CheckTrue(Probe.Entered.WaitTimeout(3000000000),
+      'completion reaches second read after delivering first delta');
+    CheckFalse(Probe.Exited.WaitTimeout(0), 'completion remains behind explicit end barrier');
+    Send('mc13-state', 'code888/state/get', '{"sessionId":"mc13-open-stream"}');
+    Send('mc13-cancel', 'code888/turn/cancel', '{"sessionId":"mc13-open-stream"}');
+    while not (StateSeen and CancelSeen) do
+    begin
+      if not ReadOne then Break;
+      Collect;
+    end;
+    CheckTrue(StateSeen, 'same WS state replies before stream release: ' + ReadError);
+    CheckTrue(CancelSeen, 'same WS cancel replies before stream release: ' + ReadError);
+    CheckTrue(StateReply.Kind = rkResult, 'state is a successful correlated response');
+    CheckTrue(CancelReply.Kind = rkResult, 'cancel is a successful correlated response');
+    CheckFalse(Probe.Exited.WaitTimeout(0), 'control responses did not release completion barrier');
+    CheckEqual(1, Probe.Calls, 'controls do not restart the provider');
+    Probe.Release.SetEvent;
+    while not TurnSeen do
+    begin
+      CheckTrue(ReadOne, 'terminal response after explicit release: ' + ReadError);
+      Collect;
+    end;
+    CheckTrue(TurnReply.Kind = rkResult, 'cancelled turn returns original request ID once');
+    CheckTrue(Probe.Exited.WaitTimeout(3000000000), 'completion exits after explicit release');
+  finally
+    Probe.Release.SetEvent;
+    if Ws <> nil then Ws.Abort;
+    if Listener <> nil then Listener.Close;
+    if Started then
+    begin
+      if not Args^.Done.WaitTimeout(ControlledStreamWaitNs) then
+      begin
+        WriteLn('FAIL: MC1.3 accepted WS did not drain within bounded cleanup');
+        Halt(1);
+      end;
+      platform_thread_join(Thread, Dummy);
+    end;
+    if Args <> nil then Dispose(Args);
+    Ws := nil;
+    Router := nil;
+    Registry := nil;
+    Options := Default(TServerSessionOptions);
+    Hub.Free;
+    Gates.Free;
+    KeepProbe := nil;
   end;
 end;
 
@@ -5698,6 +5836,7 @@ begin
   T.Test('http rpc session survives requests (MC1.1)', @TestHttpRpcSessionSurvivesRequest);
   T.Test('ws reject statuses honest (R905)', @TestHttpWsRejectStatuses);
   T.Test('ws bearer allows methods (R905)', @TestHttpWsBearerAllowsMethods);
+  T.Test('ws cancel during open stream (MC1.3)', @TestHttpWsCancelDuringOpenStream);
   T.Test('daemon never dials (P0-2)', @TestDaemonNeverDials);
   if not T.Run then
     Halt(1);

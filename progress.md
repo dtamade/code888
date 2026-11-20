@@ -17567,3 +17567,25 @@
 - 收口边界：MC1.2 owner/lease、统一 canonical 装配、强取消快照、实际执行段寿命、事件单次镜像与原总容量内的响应保留均已验收；本轮文档将 MC1.2 勾选完成。MC1.1 的 WS/断线门、MC1.3–MC1.5、完整恢复、R-B82 与 App 仍按主规划未完成，不据本次全量绿色作扩大完成声明。
 - 下一步唯一：MC1.3 先以真实建流后屏障验证同 WS 控制与原连接断开存活，再实现异步读帧/执行分离、单写出口、接纳/回包关联预算；当前工作分支保留，提交号与提交时刻以 git 历史为准。
 - 最终文档复核 `make docs-check` **RC=0**（GEN=4036、相对链接与登记一致），`git diff --check` 干净；收口时再次核对产品/测试源码摘要一致。按项目提交纪律仅在当前工作分支做本地提交，main 与 baseline 工作树保持未改，后续合并/清理未获本轮授权也未执行。
+
+## R-B85-MC1.3 — 恢复异步控制主线（2026-11-20，进行中）
+
+- 时间：开始 2026-11-20（精确命令时刻随本轮日志）；本地切片结束 2026-11-20 22:30 CST。MC1.3整体尚未完成，进入core主线集成依赖等待。
+- 目标：同 WS 真实首 delta 后控制、发起端断开存活、单一 I/O owner 与回包预算；范围遵循 `codeServer888.md` §6e.5。
+- 基线：`29436b88`；恢复时工作树干净。上一轮实验补丁曾被撤除，本轮不将其当实现；保留已有红门日志，重新建设正确屏障夹具。
+- 当前：先并行核查 core 已提交公开接缝和五仓方案；主线恢复行为红门。未经当前源码验证不声称完成。
+- 恢复状态存 `task_plan.md`，新结论暂存 `findings.md`，收口后合并回权威主源。
+- 第一门已恢复并实红：新增共享 `tests/server/test_stream_fixture.pas`，首 delta 已交付后才进入独立结束屏障；WS 按 ID 收集回复，取消不自动释放屏障。固定 core 重编成功后 focused **0/1/0、RC=1、1.29s**，准确失败为流未释放前 state 回复读截止。日志 `build/logs/mc13/ws-red-1.log`；失败清理已完成，未挂起、未修改生产代码。
+- core 依赖在独立 `landing/mc13-accepted-http-20261120`（`/home/dtamade/projects/nextPas/.worktrees/mc13-accepted-http-20261120`）施工，未碰主树。新真实 accepted-prefix/WS迁移门先 **0/2/0**，最小复用 readiness 接缝后 **2/0/0、HEAPTRC OK、hygiene pass**。此时尚未扩大验证或提交，app 尚未消费。
+- 集成事实：core main `1083174943` 有他人未提交文件且领先 origin/main `f34e9c0318` 8个提交。core AGENTS 限只备 landing 候选；不会自行清理主树或 push main。先完成可审核候选，不能把局部两门绿色当 MC1.3 完成。
+- 断线新门固定旧 core 实红 **0/1/0、1.61s**，准确卡 B 的 `session/load`；断线前后未取消、任务仍在飞与provider恰1均已通过。修正普通 load 对已发布 owner 只取连接 lease（冷加载/fork仍取gate），同门 **1/0/0、71ms、RC=0**。该修正不消费新 core，日志 `disconnect-{red-1,first-fix}.log`；仍需负控与现有server回归。
+- 本轮应用双腿最终为自然完成／显式B取消各1门。gate恢复与断线RequestCancel负控均准确红，定点恢复后SHA256一致；冻结源码回归 agent **159/0/0**、owner **20/0/0**、daemon **87/0/0**，三套RC=0、源码摘要一致。独立只读审查未发现此窄修P0/P1/P2，日志 `build/logs/mc13/app-regression.json`。
+- core候选审查后的寿命红门 **2/3/0** 暴露最后worker丢wake、ownership提前取值和draining未复位；逐项修正后 **5/0/0**。真实worker升级第6门又暴露H1迁移前旧wake重复提交和worker完成提前关闭迁移延期窗口。gdb断点/栈证据留在core候选 `build/logs/mc13/accepted-worker-*`；两处真实问题修复后 **6/0/0、HEAPTRC OK**。
+- 冻结上述core源码后扩大门：net **65/0**、WS upgrade **10/0**、HTTP server **158/0**、prepend **5/0**，均RC=0、HEAPTRC OK；HTTP source-contract脚本RC=0，各focused前后hygiene pass，源码摘要一致。不是全core verify，更不是app WS已绿；本轮app仍未消费候选API。
+- core后续复查补出两处P2：旧有限watchdog跨轮关新socket、非poll session抛异常漏gate/close。先动态 **6/2/0**，再按运行隔离watchdog gate、异常仍走原结算后 **8/0/0**。watchdog用真实peer提前EOF判据，弃用会假绿的“owner未Done”判据。
+- 服务重启后从落盘状态继续，未重跑应用门。修正后core扩大门 `core-v2-regression.json`：net **65/0**、HTTP server **158/0**、WS upgrade **10/0**、WS session **10/0**，均RC=0、HEAPTRC OK，源码摘要一致。最后补普通HTTP真实worker deferred正文/ACK恰一次/keep-alive兼容门，新套件 **9/0/0、HEAPTRC OK、hygiene pass**；之后生产源码未变，不再重复该扩大回归。
+- 应用相关静态目标：docs-check（GEN4039）、check-modules、check-duplication、check-test-tempdir均已有通过证据。两次组合外层预算到期分别保留为RC=124，仅续跑未完成目标；没有拼成一次完整`make check`通过，也没有本轮应用全量通过声明。
+- core候选已本地提交 **`f3d9b978590c929c6fc4beb5a5c15b5f3a65a9cc`**，工作树干净。提交后 `make landing-check BASE_REF=main FOCUS=core/tests/nextpas.core.http/test_http_accepted ALLOW_PATHS=<15个实际变更路径>` **RC=0**，包含9/0、heaptrc0、hygiene及候选路径/clean检查；日志为core候选的`build/logs/mc13/landing-check.{log,json}`。没有push、合main或删除worktree。
+- 应用修复独立提交 **`65f437814ba62bd290658935348c8578e6d02789`**，只含活动owner附着修复、断线双腿与共享completion夹具／契约。后续WS红门和本轮状态另作测试/文档提交，避免把未解决的WS控制当成已通过的fix。
+- 在当前应用源码重新编译并运行尚未解决的WS门，**0/1/0、RC=1、1.31s**，仍准确失败在首delta后state回复读截止；日志`ws-current-red.log`。应用源码与已通过159/20/87回归摘要相同；core候选源码与其扩大门摘要相同，均再次核对。
+- 下一步与阻塞：按code888 AGENTS §7／§8及core AGENTS §2，core主树有他人未提交文件、main领先origin8提交，不能自行处理其改动或推main。须先由core主线负责人完成候选landing到origin/main，再登记能力并消费，继续同WS异步控制和有界接纳/回包预算。当前没有技术选型待用户重复决定；需要确认的是主线集成责任。MC1.4/MC2/R-B82/客户端/App仍未开始或未完成，不据本切片扩大完成声明。

@@ -6,6 +6,13 @@
 > fresh-until: 2026-10-30（R877 E5 编辑器智能层收口；快照收录至 `10687391`）。
 
 
+## 2026-11-20 — 活动会话重连附着（MC1.3 本地切片，整体未完成）
+
+- `65f43781` 修复普通 `session/load` 对已有 owner 等待运行中 turn 的问题：新控制连接可先取得 lease，再查看与显式取消；冷加载和 fork 保留原串行门。
+- 真实 TCP 断开发起端后，分别验证自然完成和新端取消；两组负控准确红、恢复摘要一致。应用相关回归 agent 159/0、owner 20/0、daemon 87/0；该范围不等于本轮应用全量验收。
+- 同一 WS 首 delta 后控制门保留为可见红门，当前仍因 state 回复超时失败。core 的 accepted evented 接缝候选 `f3d9b97859` 已本地提交、9条专项和相关扩大门／landing-check通过，尚未进入 origin/main、未被app消费。
+- MC1.3 的 WS 接线、接纳/终态回包预算，以及后续幂等、恢复和 App 交付仍待完成；日志与责任边界见 `progress.md` R-B85-MC1.3。
+
 ## 2026-11-20 — daemon 共享会话所有权（MC1.2）
 
 - 新增 `server.sessions` registry/owner/payload/operation；agent 连接表只持 lease，HTTP 独立请求和 daemon 各传输复用同一会话 runtime。provider、配置、工具与审批/断点上下文从 daemon canonical 装配取得，连接授权和回包仍隔离。

@@ -1,0 +1,78 @@
+# MC1.3 本轮发现
+
+## 恢复基线（2026-11-20）
+
+- code888 工作树 `task/mc1-session-ownership-20261119`，HEAD `29436b88`，干净；main 仍为 `76e5c04f`，没有合并。
+- 上轮实红 `build/logs/mc1-owner/mc13-ws-red.log`：同 WS state 回复在模型屏障释放前缺失；旧夹具屏障还位于首 delta 前，必须增强后才计新验收。
+- core 固定基座 `100a94635417` 的同步 WebSocket 是单 I/O owner；已有 poll-driven WS session 需要有效 H1 session context。必须核实后续已提交 core 能力，不能继续根据分支名猜测。
+- 恢复后尚无生产改动；接下来先恢复可证伪测试与依赖证据。
+
+## 夹具设计
+
+- `tests/server/test_http.lpr::AcceptServeProc` 已经可以真实 TCP+sniff prefix 服务一条 H1/WS 连接，复用该入口。
+- 新可控 completion 第一次 `NextDelta` 返回唯一文本，第二次才发 `Entered` 并等待 `Release`。异步时由公开 `StartPushCompletion` 的通用 `LLMPumpProc` 驱动，不额外实现一套 pump；该屏障发生在首 delta 已交给 runtime 之后。
+- `Cancel` 只记录已收到取消，不打开独立完成屏障。门必须在显式 `Release` 之前收到 state/cancel 各自 ID；不能因取消顺便完成流而误绿。
+- 客户端按 ID 收集所有 response，不能用旧 `ClientSend` 的首响应规则，也不能丢弃乱序终态。读 timeout 只作为本次读取失败并断连，不能从半帧继续重读。
+
+## 本轮准确红门
+
+- `build/logs/mc13/ws-red-build-1.log`：固定 core `100a94635417` 重编 `test_http` RC=0（既有编译警告保留）。
+- `build/bin/test_http --filter 'ws cancel during open stream'`：RC=1，0/1/0，约 1.29s；准确失败为 `same WS state replies before stream release: EHttpError: read deadline exceeded`。此前 create、首 delta 后第二读屏障、completion 未退出均已通过；finally 显式释放后完成有界清理。
+- 新门与共享可控流夹具保留在工作树，没有生产修改。
+
+## 五仓复核（固定 §6e.2 提交，只读 git show）
+
+- codex `b12ac84be9b5`：`codex-rs/app-server-transport/src/transport/websocket.rs:173–228,290–329,363–369` 用异步 split sink/stream + 集中 outbound loop；`app-server/src/outgoing_message.rs:56–71,128–138,670–744` 连接 ID + 原 request ID 关联。借集中出口/关联，不把异步 split 当同步 stream 并发许可；`reserve().await` 不等于接纳时固定终态槽。
+- opencode `07965844a5f5`：`packages/core/src/session/session.ts:38–50,192–234,254–257` 的明确路径归 host Scope；`packages/server/src/event-feed.ts:65–83` 有界 SSE 订阅溢出显式失败。借宿主执行寿命/隔离慢订阅者，不把 SSE 当 RPC 终态预算。
+- grok-build `2bdd1d6a6369`：`crates/codegen/xai-grok-shell/src/agent/relay.rs:478–493,605–683` 集中异步写，拒其无界 channel；`leader/server.rs:379–405,1641–1705,1885–1926` namespace 请求关联，断线也有 EvictSessions/退出策略，不能泛称全部执行存活。性能/UI 维度继续以该仓为参照，预算不照搬。
+- deepseek-harness `fcc0ad462172`：`packages/api/gateway/src/stream-server.ts:182–203,239–260,263–396` 串行 send + stream ID、上行完整帧字节预算；`session-controller/src/commands.ts:314–386` 接纳确认不等于执行终态。借显式接纳/溢出，不把 Promise 链当全连接有界预算。
+- t3code `65accaf23cc5`：`apps/server/src/ws.ts:1989–2035,3648–3673` 协议/服务层分工；`terminal/OutputProtocol.ts:16–34,71–136` 按 client+request 的 ACK 窗口（8 chunks、终端流含 envelope 64KiB）。借请求级流控；不能笼统说它没有有界流控，也不能当成通用 RPC 终态保留槽。
+- 五仓均未找到本仓固定终态槽+接纳配额同形证据，该项 N/A；据 core 的实际约束选择单一 evented I/O owner，不照搬独立阻塞 writer。
+
+## core 依赖核查与集成边界
+
+- 已提交 main `1083174943`，远端 main `f34e9c0318`；关键 accepted/H1/WS 接缝与旧基座无新增。不能把本地 main 当作已落远端。
+- `http.server::ServeAcceptedHttpConn` 只包装 prefix 后同步 ServeConn。H1 `IHttpServerSessionFactoryWithContext` 已存在，默认 transport 解析仍为内部实现；readiness 的 context/accepted 注册也为 private。
+- `UpgradeWebSocketHandoff`、`IWebSocketFrameSession`、worker push 已存在；H1→WS 预读字节的 prepend 与迁移主动推进也已有。应复用这些，补外部 accepted connection 驱动入口，不能应用侧拷贝 readiness reactor。
+- 常规 worker completion MPSC 无界；WS 已编码队列 65536 字节与迁移暂存 256 条不能替代端到端回投接纳预算，且 worker Send 返回无实际排空 ACK。
+- 真实 core main 状态（只读）：修改 `core/docs/path/MIXUSE-AUDIT.md`、`core/src/nextpas.core.http.middleware.auth.pas`，未跟踪 `core/.handoff/` 与两个 QUIC 文档；main 领先远端 8。未读取未跟踪内容，不触碰。
+- core 根 AGENTS 要求只准备 landing 候选，不得未经当次授权自行 push main；code888 bridge 也禁止 main 脏时合并且要求 origin/main 先落。可先在独立 core landing worktree 完成实现与验证，集成需由 owner 处理这些边界。此时不向用户重复询问已经批准的技术方向。
+- 已按项目脚本创建唯一候选：`/home/dtamade/projects/nextPas/.worktrees/mc13-accepted-http-20261120`，分支 `landing/mc13-accepted-http-20261120`，基线为 main 已提交 `1083174943`；不含 main 的未提交修改。已只读感知全部 worktree 的 status 与最近5提交，不改旁树。
+- 最小复用方向：让既有 readiness owner 支持单条 accepted connection，复用其 completion/迁移/deadline/关闭推进循环，HTTP 保留旧同步 helper，新增明确 evented accepted 能力。避免在 app 手写帧驱动器；入口第一轮主动推进保留 prefix，不能等新的 socket 事件。
+- `thread.pool` 为惰性起线程（源码64–71、217–225、267–292），不是构造即按CPU创建线程；仍需测试实际 handoff/关闭寿命，不以此声称新路径性能已验收。
+- core 候选先新增 `test_http_accepted`：通过现有公开 `ServeAcceptedHttpConn` + 明确 epoll 选项，检查真实 HostSessionContext、全包prefix主动推进、迁移窗口推送、首帧回显与close。`make hygiene` RC=0。首次 focused 编译发现测试需从 enum owner 导入事件常量、TTestSuite 无 Free；仅修夹具导入/收尾，不计为行为红。
+- 修正夹具后 core focused **0/2/0、RC=2**，两门均准确失败在 `accepted evented HTTP provides a real session context`，日志 `accepted-red-2.log`。
+- 最小实现复用 readiness 既有 poll 循环（抽成 `RunPollLoop`），新增可选 `ITcpServerAcceptedConnection`；HTTP helper 对明确 evented backend 用该能力，threaded 原路不变。sniff/H1/WS 预读均复用 core adapter。首次修复后 focused **2/0/0、RC=0、HEAPTRC OK**，hygiene=pass；仅证明新入口两门，尚未扩大验证/评审/landing。
+- core 既有 WS upgrade 扩大门 **10/0/0、RC=0、HEAPTRC OK**。既有 `test_http_server` 编译即失败：两个本来的 ITcpServerWorkerHandoff mock 缺 `PendingWork`（该接口字段此前已存在，本轮未改）。先保留失败，使用提交基线作对照后才决定最小夹具同步，不把编译失败计产品回归通过。
+- 使用未改的test_http_server源码、旧core `100a94635417` 与独立build目录直接编译，精确复现同两个 `PendingWork` 编译错误，日志 `http-server-old-core-baseline.log`。已仅为同步/拒收mock补0在飞实现，不改测试断言或生产接口；后续重新执行门。
+
+## 断发起端门的第二个真实缺口
+
+- 新 `TestDaemonTurnSurvivesOriginDisconnect` 用真实 daemon、A断TCP、reactor断线记账、B load/state/cancel。固定旧 core 重编成功后 **0/1/0、RC=1、1.61s**，`disconnect-red-1.log`准确卡 `mc13-load`。
+- 此前断线观察、provider calls=1/cancels=0、completion仍阻塞与turn未终态均通过；故不能再笼统说“断线自动取消”。根因 `HandleSessionLoad` 无条件 AcquireTicket，B 只想取得已有 owner lease，也被长 turn 挡住，无法发其后的 state/cancel。
+- 最小修正：普通 load 若 registry 已有 owner，仅建立连接 lease；冷加载或 beforeMessageId fork 仍保持原 gate/持久化路径。现有 owner 的 lease 不读/修改 runtime，不需要等待执行独占；这样可在不消费新 core API 的前提下独立修复控制接续。
+- 主工作树修正后，固定 `100a94635417` 重编并实跑同门 **1/0/0、71ms、RC=0**。B 在显式完成屏障未打开时 load/state/cancel 均已返回；断线task单次终态、取消归因、provider恰1和控制关停通过。尚不替代负控、现有回归或WS门。
+- 将本轮load gate条件临时恢复成无条件等待，重编后同门准确 **0/1/0、RC=1、1.59s** 再卡mc13-load；现已针对性恢复条件，继续校验SHA256并重编，未清空其它改动。
+- 针对性恢复后 SHA256 与负控前逐字节一致。补一条自然完成对照：仅看“cancel次数0＋仍在飞”不能排除只设置runtime取消旗而未调用completion.Cancel；没有显式B取消的场景必须在释放屏障后回Idle。原显式B取消场景保留为第二门，分别验证断线不取消与跨端取消。
+- 双腿同源码实跑 **2/0/0、96ms/73ms**。临时在 `FreeDeferred` 对连接owner调用真实 `Runtime.RequestCancel` 模拟错误断线策略，重编后自然完成门准确红 **0/1/0、72ms**：B期望Inferring，实际Cancelled。仅撤掉本次插入的负控代码，继续以SHA256校验恢复。
+- 独立应用审查未发现本轮窄修/双腿测试有证据的P0/P1/P2；仅只读结论，不替代回归。core三项审查修正后新门 **5/0/0、HEAPTRC OK、hygiene pass**，仍待修正后扩大回归。
+- 应用冻结源码回归已结束：agent **159/0/0**、owner **20/0/0**、daemon **87/0/0**，三个RC=0，源码摘要前后一致。`app-regression.json`保存；WS新门仍红，不据此称完整server全套绿。
+- core增加真实 `PreferPollWorkerHandoff=True` 的第6门，记录handler与owner线程ID，防止把callback里调用worker API当成实际worker验证；该门触发accepted owner关闭后未退出，夹具有界fail-fast，出现heaptrc退出转储，整轮无效不可计绿。前5门不作为含第6门版本的最终结果，正在取线程栈定位。
+- 两次gdb取栈和断点序列证实：同一个H1 state在一次completion续进后再次进入 `H1PollSubmitCurrentRequest`，迁移释放旧state时第二个worker仍访问它，发生SIGSEGV。根因是已提交迁移但尚未替换target的窗口仍能被旧wake再次Advance；不是简单read/write并发。新增 `FPollHijackPending` 终态停驻位，inline/worker迁移提交后置位，Advance与deadline不再重入旧HTTP请求；不另写协议、不用sleep规避。
+- guard后的gdb时序不再重复submit，但第6门收到echo先于迁移窗口push；追源码发现 `EndHandlerWork` 错把迁移延期窗口也关闭，早发的WS completion可落到旧H1后丢失。`FlushDeferredPushes` 区分handler完成与BindTarget迁移完成：只有后者可关闭FDeferActive；检查与关窗在原锁内。原“窗口空也必须关闭”的BindTarget规则保留。
+- 两处迁移修正后，新门 **6/0/0、RC=0、HEAPTRC OK**（`accepted-worker-window-fix.log`）。冻结该版扩大回归：net server **65/0**、WS upgrade **10/0**、HTTP server **158/0**、prepend **5/0**，四套均RC=0且HEAPTRC OK；HTTP source-contract脚本门RC=0，hygiene均通过，源码摘要前后一致（`core-final-regression.json`）。脚本门没有Pascal用例summary，不把它硬计入通过数量。
+- app静态批次100s外层预算到期，整体不计通过；日志已明确docs-check通过（GEN4039）、check-modules通过，随后check-duplication被终止。检查未残留本次docs循环；只续跑未完成的duplication/tempdir，保留首批超时证据，不重跑已通过目标或拼成单次完整make check。
+- 静态余项300s批次在check-duplication通过后又于check-test-tempdir到期，整体RC=124。保留该批日志/JSON，不称完整make check通过；后续只补未完成的tempdir。此类长检查采用独立进程组，超时仅结束本次组，未清理共享临时目录。
+- app剩余 `make check-test-tempdir` 单独运行RC=0；因此docs-check、modules、duplication、tempdir四个相关静态目标均已有通过证据，但不是单次完整make check，也没有重跑应用全量。
+- core二次审查未确认P0/P1，但指出新复用契约的旧有限watchdog跨轮强关风险和基线非poll session异常漏gate/close。新增有限预算跨轮drain、抛异常session+MaxConns=1的两门，先动态复现，再做最小收口，先前244门不提前算作新增修正后的验收。
+- 首轮8门为 **7/1/0**：非poll异常精确红gate应0实际1；watchdog门初版只看owner Done，静态核验发现旧watchdog先移除poll注册再关socket，owner仍可能睡到自己deadline，因此“Done未到”会假绿。已将判据改成真实peer读必须到期而非提前EOF，不放宽时间预算，也不据静态怀疑直接改产品。
+- 改为真实peer观测后 **6/2/0**，准确命中提前EOF和gate漏还。最小修正：每次运行使用独立watchdog gate，收尾join后撤销旧gate、下一次运行重建；连接任务捕获非poll session执行异常后仍走原server-owned关闭/observer/gate结算。没有改时间预算或取消这两条断言。
+- 最后两处修正后 focused **8/0/0、RC=0、HEAPTRC OK、hygiene pass**，见`accepted-watchdog-exception-green.log`。服务重启后日志/源码都保留；应用验证无需重跑。core后续只重跑受readiness修正影响的扩大门，前版244门不直接套给新版。
+- 重启后修正版本扩大门已结束：net_server **65/0**、http_server **158/0**、ws_upgrade **10/0**、ws_session **10/0**，全部RC=0、HEAPTRC OK、hygiene pass，源码摘要前后相同（`core-v2-regression.json`）。未重跑应用已完成门。
+- 额外核查普通HTTP deferred的真实worker路径：既有 `test_deferred_response` 只用默认inline且带既有shim，不能直接当成真实worker的EndHandlerWork覆盖；准备复用公开suspend/context/deferred ACK协议补消费者门，不修改其旧手写测试框架。
+- 普通HTTP真实worker兼容门已补入同一core套件：handler持fence时SubmitDeferredBytes，返回后正文正确、实际排空ACK恰一次、同连接下一请求正常，handler线程与I/O owner不同。最新 focused **9/0/0、RC=0、HEAPTRC OK、hygiene pass**；仅测试源码新增，生产源码与core-v2扩大门完全相同，不重复已完成扩大门。
+- core本地候选f3d9b97859已提交；提交后landing-check RC=0、9/0+heaptrc0且clean。应用绿色修复65f43781独立提交；当前WS红门在相同应用源码上重编仍0/1/0、1.31s，单独保留。22:30再次核对两侧源码摘要不变。
+- 未执行main合并/推送/工作树删除。受限于code888桥接规则和core landing责任，下一阶段需要core主线负责人将候选落origin/main；现有主树dirty与8个未发布提交没有被本轮改写。已完成局部工作和仍未完成WS/预算明确分开。
+- core HTTP server 夹具同步后扩大门 **158/0/0、RC=0、HEAPTRC OK**；net server为 **64/1/0**，唯一失败是其源码契约仍搜索抽取前的 `while` 字面串来定位cleanup；需要检查新共享loop的真实清理覆盖，更新结构门定位而非删除断言。原WS升级仍10/0/0。
+- 独立core审查发现两个P1和一个P2：最后worker计数归零无可靠wake会挂起、shutdown时ownership可能在worker完成前取值、inline shutdown后draining未复位影响实例复用。先增加3个真实barrier/复用门重现，再改归还计数与收尾，不能把已有2门绿当寿命闭环。
+- 新增3门准确复现：`accepted-lifecycle-red.log` **2/3/0**；失败分别为最后worker不返回、ownership错误、第二次ServeAccepted被draining拒绝。修复采用owner自有任务计数“先减再wake”，不依赖pool返回后才减的pending；target结束后在cleanup join handoff worker，最后读ownership并复位draining。没有用定时轮询掩盖丢wake。
