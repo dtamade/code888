@@ -17597,3 +17597,12 @@
 - `make landing-check BASE_REF=main FOCUS=core/tests/nextpas.core.http/test_http_accepted ALLOW_PATHS=<候选的15条原有路径>` 通过，专项 9/0/0。五条 `make focused` 分别为 HTTP 158/0/0、TCP 65/0/0、WS 升级 10/0/0、WS 会话 10/0/0、H1 prepend 5/0/0。六套共 **257/0/0**，全部 heaptrc 零未释放。HTTP 源码契约门与 `bash scripts/backfeed-contract-check.sh --base main` 也通过。结果存候选的 `build/logs/mc13-replay/results.json`，验证前后候选源码、HEAD 与主线引用一致，工作树干净。
 - 固定应用 core `100a94635417` 的 `make check-core` 通过，191 项能力全部存在。core 主工作树仍有他人的在途改动，`origin/main` 仍为 `5556622d20`。交 core 主线负责人集成 `c90a7183c4`。应用在能力落地并登记后继续同 WS 流中控制和回包额度接线。
 - 本轮应用改动限于路线图与交接记录。`make docs-check` 通过，测试登记为 4039。候选的验证汇总保存在独立 core worktree。
+
+### 2026-11-21 — 安全发布独立 core 候选，保留并行改动
+
+- 时间：02:34 CST 开始，合入等待托管 CI 恢复。用户指定本会话负责当前 MC1.3 集成，范围仅本候选。
+- 只读核对各工作树，定位 `async-io-read-permit-20261119` 有七个候选同文件改动，已向相应线程说明独立重放与合入次序。共享 core `main` 保留 `a7113fe257` 和原有两处已跟踪改动、三条未跟踪状态；发布候选前后已跟踪 diff 和索引摘要一致，未读取其他任务未跟踪内容。
+- 实际远端已前进到 cookie auth `3d8254adf9`，与原 15 路径无重叠。新 worktree `/home/dtamade/projects/nextPas/.worktrees/mc13-accepted-http-origin-20261121` 从该远端提交原样重放，只含一个 MC1.3 提交 `452d7ff2d1`，未带本地未发布的 bigint 文档。
+- `make landing-check`（`BASE_REF=3d8254adf9`，`FOCUS=core/tests/nextpas.core.http/test_http_accepted`，15 路径 allowlist）9/0/0。六条 `make focused` 分别为 HTTP 158/0/0、TCP 65/0/0、WS 升级 10/0/0、WS 会话 10/0/0、H1 prepend 5/0/0、cookie auth 25/0/0。合计 **282/0/0**、七套 heaptrc 零未释放。HTTP 源码契约、backfeed-contract 退出 0。现有应用只用旧接口在隔离构建下验证兼容 **6/0/0**。命令、日志与候选前后摘要见该 worktree `build/logs/mc13-origin/results.json`。
+- 用普通非强制 push 仅发布 `landing/mc13-accepted-http-origin-20261121` 并创建 [PR #29](https://github.com/dtamade/nextPas/pull/29)。远端 PR 回读确认 base `3d8254adf9`、head `452d7ff2d1`、1 提交、15 文件，未更新远端 main。
+- 阻塞：托管 CI jobs 未执行任何 step；候选 Linux/Windows 与已发布基线注释均为账户计费或支出限额，见 [PR 证据评论](https://github.com/dtamade/nextPas/pull/29#issuecomment-7047944187)。未宣布在线 CI 绿，未强推、未改计费或 CI 设置、未把候选设为正式应用依赖。恢复执行后复核精确基线、单提交范围与重叠分支，再决定合入；应用依旧等 `origin/main` 落地。

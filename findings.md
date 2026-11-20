@@ -83,3 +83,10 @@
 - 在 `/home/dtamade/projects/nextPas/.worktrees/mc13-accepted-http-20261121` 将 `f3d9b97859` 重放为 `c90a7183c4e415904bb59025cbafc73ba3f57aff`。新候选仅比本地 main 多一提交，15 个路径的二进制 diff 逐字节相同，基线卫生门及候选 `git diff --check main...HEAD` 已通过。
 - 固定应用 core `100a94635417` 的 `make check-core` 通过，191 项能力全部存在。应用 WebSocket 接线仍待 core 候选进入 `origin/main` 并完成能力登记。
 - `c90a7183c4` 的八条验证命令均退出 0。`landing-check` 内含新专项 **9/0/0**，其余 HTTP server 158、TCP server 65、WS 升级 10、WS 会话 10、H1 prepend 5，六套共 **257/0/0** 且 heaptrc 全绿。另两条为 HTTP source-contracts 与反哺同家族测试登记检查。验证前后源码摘要、HEAD 和 main 一致。完整证据在候选下的 `build/logs/mc13-replay/results.json`。
+
+## 2026-11-21 隔离发布候选
+
+- GitHub 分支查询确认 core `origin/main` 已独立前进到 cookie auth `3d8254adf9`，本地 `main` 的 `a7113fe257` 不在其中。两者的分歧不经本轮处理，核对仅用远端已发布提交。异步 I/O 的在途 worktree 同改 H1、readiness/runtime 等七条路径，已向相应线程说明隔离方案；没有把其未提交或未发布改动作为 MC1.3 基线。
+- `landing/mc13-accepted-http-origin-20261121` @ `452d7ff2d1a3692680aca68ed11ce8460c90d7e8` 直接以 `3d8254adf937b334c6bd1b7170ba59a86e095a57` 为唯一父提交。原候选 15 路径的二进制 diff 逐字节一致；cookie auth 和本地 bigint 文档均无候选差异。
+- 复验：`make landing-check BASE_REF=3d8254adf9 ...` 及六个 focused suite 共 **282/0/0**（accepted 9、HTTP 158、TCP 65、WS 升级 10、WS 会话 10、prepend 5、cookie auth 25），均 heaptrc 零未释放。HTTP 源码契约和 backfeed-contract 退出 0。当前应用只用既有 API 对候选做隔离编译与六个 HTTP/WS 兼容门，**6/0/0**；未将候选设置为应用依赖，未执行尚红的流中控制门。证据：候选 `build/logs/mc13-origin/results.json`。
+- [PR #29](https://github.com/dtamade/nextPas/pull/29) 为 open、一提交、15 个路径，GitHub 报告 mergeable 但 checks unstable。候选 Linux 验证、Core CI Linux 与 Windows check 注释均为计费或支出限额导致任务未启动；core 当前远端基线的 Linux check 也有同样注释。工具取证仅查询，不能把它推断为代码失败或把本地验证代替托管 CI。已记录到 PR，未合入或推送 main。
