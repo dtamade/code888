@@ -1772,8 +1772,11 @@ begin
   finally
     FSubMut.Release;
   end;
+  { MC1.4 K1：operationIdempotency 诚实声明——K2 dedup（事件推导 + registry）
+    未实现前恒 false；K2 落地并行为门绿后翻 true。SDK 按 caps 灰显，虚报即失真。 }
   RespondResult(AMsg,
-    '{"capabilities":{"textDocumentSync":{"openClose":true,"change":2}}}',
+    '{"capabilities":{"textDocumentSync":{"openClose":true,"change":2},' +
+    '"operationIdempotency":false}}',
     AResponse, AHasResponse);
 end;
 

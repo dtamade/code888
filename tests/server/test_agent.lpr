@@ -1223,6 +1223,9 @@ begin
   CheckTrue(M.IsValid, 'turn/run in schema');
   K17CheckParam(M, 'sessionId', 'string', True);
   K17CheckParam(M, 'files', 'array', False);
+  { MC1.4 K1：跨重连幂等键（客户端铸、optional；缺席=不去重，向后兼容）。
+    K2 落地 dedup 前 initialize caps operationIdempotency 恒 false。 }
+  K17CheckParam(M, 'operationId', 'string', False);
   K17CheckResult(M, 'TurnResult');
   M := K17FindMethod(Methods, 'code888/turn/cancel');
   CheckTrue(M.IsValid, 'turn/cancel in schema');
@@ -1474,6 +1477,24 @@ begin
   CheckTrue(V.IsValid, 'capabilities present');
   V := V.ObjectGet('textDocumentSync');
   CheckTrue(V.IsValid, 'textDocumentSync declared');
+end;
+
+{ MC1.4 K1：幂等能力声明诚实门——K2 dedup 未实现前 operationIdempotency
+  必须声明且恒 false（SDK 按 caps 灰显，虚报 true 即契约失真）；K2 实现
+  dedup 后翻 true 并补行为门（重试 provider 恰一次）。 }
+procedure TestInitializeIdempotencyCapHonest;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"initialize"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'initialize ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('capabilities');
+  CheckTrue(V.IsValid, 'capabilities present');
+  V := V.ObjectGet('operationIdempotency');
+  CheckTrue(V.IsValid and (V.Kind = jnkBool), 'operationIdempotency declared');
+  CheckFalse(V.AsBool, 'idempotency cap false until K2 dedup lands');
 end;
 
 procedure TestDidOpenRegistersDocument;
@@ -6871,6 +6892,8 @@ begin
   T.Test('turn skips unopened docs (M12 S8)', @TestTurnSkipsUnopenedDocs);
   T.Test('turn empty files list (M12 S8)', @TestTurnEmptyFilesList);
   T.Test('initialize declares text sync (M12 S7)', @TestInitializeDeclaresTextSync);
+  T.Test('initialize idempotency cap honest (MC1.4 K1)',
+    @TestInitializeIdempotencyCapHonest);
   T.Test('didOpen registers document (M12 S7)', @TestDidOpenRegistersDocument);
   T.Test('didChange/didClose update+remove (M12 S7)', @TestDidChangeAndDidClose);
   T.Test('bad didOpen uri ignored (M12 S7)', @TestDidOpenBadUriIgnored);

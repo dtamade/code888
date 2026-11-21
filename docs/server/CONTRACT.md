@@ -169,7 +169,7 @@ LSP/JSON-RPC 请求
 |------|-------------|------|
 | 请求 | `code888/session/create` | 创建会话，返回 sessionId；可选 workspace 根（有则载无则建，对齐 D23 -s） |
 | 请求 | `code888/session/load` | **必达并冻结语义（2026-08-14 升格，刀 17 落本体 / 刀 18 落 fork）**：按 id load，**不存在则错**（-32602 `unknown session`，对齐 D23 `-r` 严格语义与 codex thread/resume）；幂等（池内已有直接复用，**仅限纯 load**）；`root` 以磁盘记录为准（load 不接受 root 参数）；跨连接/跨进程经 home 持久化恢复。**fork（刀 18）**：可选 `beforeMessageId` 参数 → 复制父会话历史到该消息（含）为**新会话**——物理复制（D19 单一 Event 真源，父继续演进不影响子），新 id 自动生成（对齐 create 缺 id 语义），响应 `{id, parent}`（parent=父会话 id，meta `parent_session_id` 溯源）；分支点不存在 → -32602 `SessionOpFailed: fork point … not found`；fork 请求每次生成新分支（父在池内也 fork）；绑定新会话同样先推 `session_start` 事件帧 |
-| 请求 | `code888/turn/run` | 等价 RunTurnText/Message；params 含 sessionId + 文本或 Message |
+| 请求 | `code888/turn/run` | 等价 RunTurnText/Message；params 含 sessionId + 文本或 Message；optional `operationId`（MC1.4 K1 客户端铸幂等键，去重键=(sessionId,operationId)，K2 落地 dedup；缺席=不去重，向后兼容） |
 | 请求 | `code888/turn/cancel` | 等价 Cancel(sessionId) |
 | 请求 | `code888/state/get` | 等价 GetState → 可序列化快照；L2-3 单快照读：内存缺席时按磁盘真相加载（`FindDiskWorkspaceKey` 在任一 workspace-key 下 `SessionExists` 命中 → 反解 root 经 `CreateOrGet` 载入本连接，走同一快照路径），磁盘缺席 → `-32602 unknown session`（只读分支永不创建会话），坏档 → 同码 `-32602` |
 | 通知 | `code888/event` | 推送 protocol Event 或精简进度（含 sessionId）；per-connection 订阅过滤见下 |
@@ -360,7 +360,7 @@ function ParseIdentityParams(const P: TJsonValue;
 
 | 形名 | 线形 |
 |------|------|
-| `InitCaps` | `{capabilities:{textDocumentSync:{openClose,change}}}` |
+| `InitCaps` | `{capabilities:{textDocumentSync:{openClose,change},operationIdempotency}}`（MC1.4 K1：`operationIdempotency` 布尔诚实声明——K2 dedup 落地前恒 `false`，落地并行为门绿后翻 `true`；`turn/run` 增 optional `operationId` 客户端铸幂等键，缺席=不去重） |
 | `IdeCaps` | P2-1 IDE L1 能力声明（`TIdeCaps`/`IdeCapsSupported`，daemon 纯函数）：`{run,plan,toolStream,question,checkpoint,background,changeSet,terminal,breakpoint:true（changeSet 系 P2-2 起，terminal 系 P2-3b-tool 起，breakpoint 系 P3-bpui2 起：管理 + 逐次确认双闭环，见 §9.5）; cost:false（服务端计费不支持）}`；L1 八件回执表 + P2 兑现轨的代码单源，前端按 caps 灰显 |
 | `Null` | JSON `null`（auth/订阅/取消/关停） |
 | `NoResult` | 无响应帧（`shutdown`/`exit`/`didOpen`/`didChange`/`didClose` 通知） |

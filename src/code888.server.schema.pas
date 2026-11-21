@@ -136,10 +136,14 @@ begin
   WriteMethod(B, 'code888/session/export',
     [SF('sessionId', 'string', True), SF('sanitize', 'boolean', False),
      SF('destination', 'string', False)], 'ExportDoc');
+  { MC1.4 K1：operationId = 客户端铸幂等键（optional；缺席=不去重，向后兼容）。
+    去重键 (sessionId, operationId)，K2 经事件日志推导 + operation registry 落地；
+    落地前 initialize caps operationIdempotency 恒 false（诚实声明，不虚报）。 }
   WriteMethod(B, 'code888/turn/run',
     [SF('sessionId', 'string', True), SF('text', 'string', False),
      SF('files', 'array', False), SF('profile', 'string', False),
-     SF('sandbox', 'string', False)], 'TurnResult');
+     SF('sandbox', 'string', False), SF('operationId', 'string', False)],
+    'TurnResult');
   { Wave 4 刀 17：取消 signal 语义冻结——幂等 + 可并发（不过 gate）+
     结果恒 null；未知会话在 scope 门 -32602（S6/S14 行为，SDK 可依赖） }
   WriteMethod(B, 'code888/turn/cancel',
