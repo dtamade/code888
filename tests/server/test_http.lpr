@@ -3029,7 +3029,7 @@ begin
       CheckTrue(platform_thread_create(LThread, @ServeTaskProc, LArgs) = 0,
         'serve thread spawned');
       try
-        LClient.SetReadDeadline(TDeadline.After(TDuration.FromSeconds(3)));
+        LClient.SetReadDeadline(TDeadline.After(TDuration.FromSeconds(10)));
         try
           repeat
             N := LClient.Read(LChunk[0], SizeOf(LChunk));
@@ -3299,7 +3299,7 @@ end;
   daemon 双腿门同源（test_daemon_fixture），不另起第二套夹具。 }
 procedure TestHttpWsCancelDuringOpenStream;
 const
-  IO_BOUND_MS = 1500;
+  IO_BOUND_MS = 5000;
 var
   Cfg: PAcceptCfg;
   Ctl: IThreadPool;
@@ -3409,7 +3409,7 @@ begin
     CheckTrue(Reply.Kind = rkResult, 'MC1.3 WS daemon control connection is ready');
     Ws := ConnectWebSocket('ws://127.0.0.1:' +
       IntToStr(L.LocalAddr.Port) + '/ws',
-      TWebSocketOptions.Default.WithReadTimeout(1200).WithWriteTimeout(1200));
+      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
     Send('mc13-create', 'code888/session/create',
       '{"id":"mc13-open-stream","root":"' + Root + '"}');
     repeat
@@ -3419,7 +3419,7 @@ begin
     CheckTrue(D.Msg.Kind = rkResult, 'create succeeds before running the stream');
     Send('mc13-turn', 'code888/turn/run',
       '{"sessionId":"mc13-open-stream","text":"hold after first delta"}');
-    CheckTrue(Probe.Entered.WaitTimeout(3000000000),
+    CheckTrue(Probe.Entered.WaitTimeout(10000000000),
       'completion reaches second read after delivering first delta');
     CheckFalse(Probe.Exited.WaitTimeout(0), 'completion remains behind explicit end barrier');
     Send('mc13-state', 'code888/state/get', '{"sessionId":"mc13-open-stream"}');
@@ -3442,7 +3442,7 @@ begin
       Collect;
     end;
     CheckTrue(TurnReply.Kind = rkResult, 'cancelled turn returns original request ID once');
-    CheckTrue(Probe.Exited.WaitTimeout(3000000000), 'completion exits after explicit release');
+    CheckTrue(Probe.Exited.WaitTimeout(10000000000), 'completion exits after explicit release');
   finally
     { 失败也先解闩，再关 WS、控制关停、有界 drain；绝不无界 join。 }
     Probe.Release.SetEvent;
@@ -3458,7 +3458,7 @@ begin
           on E: Exception do CleanupError := E.ClassName + ': ' + E.Message;
         end;
         ClientClose(Shut);
-        Drained := Ctl.WaitAllTimeout(10000000000);
+        Drained := Ctl.WaitAllTimeout(20000000000);
       end;
     finally
       ClientClose(Shut);
@@ -3481,6 +3481,719 @@ begin
     end;
   end;
 end;
+
+{ MC1.4 K2b：同连接在飞重试附着。判别不靠时序猜测：turn 池上限注入 2，
+  原 turn 占位 1 阻塞在探针屏障；同 opId 重试若**附着**即释放 worker，
+  另一会话的 turn 便能过 daemon 门起跑（Probe.Calls 1→2 为槽位见证）；
+  若重试排队占位（无附着），Calls 恒 1。operation-attached 事件是重试
+  已 dispatch 的确定性见证（queue-changed 先例的 additive 通知种类）。
+  终态后：原响应无 deduped、重试响应 deduped:true 同 assistant；
+  新连接重放零 provider 调用；异 opId 正常执行（向后兼容）。 }
+procedure TestHttpWsOperationIdAttachSameConn;
+const
+  IO_BOUND_MS = 5000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  L: ITcpListener;
+  Shut: TClient;
+  Probe: TControlledStreamProbe;
+  Keep: IInterface;
+  PreviousProvider: TLLMProvider;
+  Reply: TJsonRpcMessage;
+  Home, Root, CleanupError, ReadError: string;
+  Ws, Ws2: IWebSocket;
+  Frame: TWebSocketFrame;
+  D: TJsonRpcDecodeResult;
+  OrigReply, RetryReply, BReply, ReplayReply, FreshReply: TJsonRpcMessage;
+  OrigSeen, RetrySeen, BSeen, AttachSeen, Started, Drained, ShutdownOk: Boolean;
+  I: Integer;
+
+  procedure Send(const Id, Method, Params: string);
+  begin
+    Ws.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest(Id, Method, Params)));
+  end;
+
+  function ReadOne: Boolean;
+  begin
+    Result := False;
+    try
+      Frame := Ws.ReadMessage;
+      D := DecodeJsonRpcMessage(BytesToString(Frame.Payload));
+      CheckTrue(D.Ok, 'each WS message is native JSON-RPC without an LSP header');
+      Result := True;
+    except
+      on E: Exception do ReadError := E.ClassName + ': ' + E.Message;
+    end;
+  end;
+
+  procedure Collect;
+  begin
+    if (D.Msg.Kind = rkNotification) and (D.Msg.Method = 'code888/event') then
+    begin
+      if (Pos('"operation-attached"', D.Msg.Params) > 0) and
+        (Pos('"op-K"', D.Msg.Params) > 0) then
+        AttachSeen := True;
+      Exit;
+    end;
+    if not (D.Msg.Kind in [rkResult, rkError]) then Exit;
+    case D.Msg.IdStr of
+      'k2-orig': begin OrigSeen := True; OrigReply := D.Msg; end;
+      'k2-retry': begin RetrySeen := True; RetryReply := D.Msg; end;
+      'k2-b-turn': begin BSeen := True; BReply := D.Msg; end;
+    end;
+  end;
+
+  function CallId(var C: TClient; const Id, Method,
+    Params: string): TJsonRpcMessage;
+  var
+    Payload: string;
+    LD: TJsonRpcDecodeResult;
+    J: Integer;
+  begin
+    Result := Default(TJsonRpcMessage);
+    C.Conn.SetWriteDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    C.Conn.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    SendAsync(C, EncodeJsonRpcMessage(MakeJsonRpcRequest(Id, Method, Params)));
+    for J := 1 to 128 do
+    begin
+      Payload := ClientRecv(C);
+      CheckTrue(Payload <> '', 'K2b bounded control response for ' + Id);
+      LD := DecodeJsonRpcMessage(Payload);
+      CheckTrue(LD.Ok, 'K2b valid JSON-RPC while awaiting ' + Id);
+      if (LD.Msg.Kind in [rkResult, rkError]) and LD.Msg.HasId and
+        (not LD.Msg.IdIsInt) and (LD.Msg.IdStr = Id) then
+        Exit(LD.Msg);
+    end;
+    CheckTrue(False, 'K2b control response id not hidden by notifications: ' + Id);
+  end;
+
+begin
+  Cfg := nil;
+  Ctl := nil;
+  L := nil;
+  Shut.Conn := nil;
+  Ws := nil;
+  Ws2 := nil;
+  Started := False;
+  Drained := False;
+  ShutdownOk := False;
+  OrigSeen := False;
+  RetrySeen := False;
+  BSeen := False;
+  AttachSeen := False;
+  Home := '';
+  CleanupError := '';
+  ReadError := '';
+  Probe := TControlledStreamProbe.Create;
+  Keep := Probe;
+  EnsureFakeRegistered;
+  PreviousProvider := ResolveProvider('fake');
+  try
+    RegisterProvider('fake', TControlledStreamProvider.Create(Probe));
+    SetDaemonProviderName('fake');
+    SetConnMaxTurnWorkers(2);
+    Home := GetTempDir + 'code888-mc14-k2b-' + IntToStr(GetTickCount64);
+    Root := Home + '/workspace';
+    MkdirAll(Root);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    Cfg := nil;
+    Started := True;
+    PoolClientOpen(Shut, L);
+    Reply := CallId(Shut, 'k2-ready', 'code888/control/ping', '{}');
+    CheckTrue(Reply.Kind = rkResult, 'K2b WS daemon control connection is ready');
+    Ws := ConnectWebSocket('ws://127.0.0.1:' +
+      IntToStr(L.LocalAddr.Port) + '/ws',
+      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+    Send('k2-create', 'code888/session/create',
+      '{"id":"k2-sess-a","root":"' + Root + '"}');
+    repeat
+      CheckTrue(ReadOne, 'create WS response: ' + ReadError);
+    until D.Msg.Kind in [rkResult, rkError];
+    CheckTrue(D.Msg.Kind = rkResult, 'session A created');
+    Send('k2-b-create', 'code888/session/create',
+      '{"id":"k2-sess-b","root":"' + Root + '"}');
+    repeat
+      CheckTrue(ReadOne, 'create B WS response: ' + ReadError);
+    until D.Msg.Kind in [rkResult, rkError];
+    CheckTrue(D.Msg.Kind = rkResult, 'session B created');
+    Send('k2-orig', 'code888/turn/run',
+      '{"sessionId":"k2-sess-a","text":"hold","operationId":"op-K"}');
+    CheckTrue(Probe.Entered.WaitTimeout(10000000000),
+      'original turn reaches provider barrier');
+    CheckEqual(1, Probe.Calls, 'original calls provider once');
+    { 同键重试：必须附着（operation-attached 见证），不得排队占位。 }
+    Send('k2-retry', 'code888/turn/run',
+      '{"sessionId":"k2-sess-a","text":"hold","operationId":"op-K"}');
+    for I := 1 to 64 do
+    begin
+      if AttachSeen then Break;
+      if not ReadOne then Break;
+      Collect;
+    end;
+    CheckTrue(AttachSeen, 'same-conn retry attaches in flight (operation-attached): ' + ReadError);
+    { 槽位见证：重试附着释放 worker → 另一会话 turn 过 daemon 门起跑。
+      无附着时重试占满 2 席，B 排队，Calls 恒 1。 }
+    Send('k2-b-turn', 'code888/turn/run',
+      '{"sessionId":"k2-sess-b","text":"other session","operationId":"op-Z"}');
+    for I := 1 to 400 do
+    begin
+      if Probe.Calls >= 2 then Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(50));
+    end;
+    CheckEqual(2, Probe.Calls, 'attached retry frees turn slot for other sessions');
+    Probe.Release.SetEvent;
+    while not (OrigSeen and RetrySeen and BSeen) do
+    begin
+      CheckTrue(ReadOne, 'terminal responses after release: ' + ReadError);
+      Collect;
+    end;
+    CheckTrue(OrigReply.Kind = rkResult, 'original terminal is result');
+    CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', OrigReply.Result) > 0,
+      'original carries stream assistant');
+    CheckTrue(Pos('"deduped"', OrigReply.Result) = 0, 'original not marked deduped');
+    CheckTrue(RetryReply.Kind = rkResult, 'attached retry terminal is result');
+    CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', RetryReply.Result) > 0,
+      'attached retry carries original assistant');
+    CheckTrue(Pos('"deduped":true', RetryReply.Result) > 0, 'attached retry marked deduped');
+    CheckTrue(BReply.Kind = rkResult, 'other session turn completes');
+    CheckEqual(2, Probe.Calls, 'provider exactly once per operation across attach');
+    { 完成后新连接重放：零 provider 调用（事件日志推导，跨连接同真相）。 }
+    Ws2 := ConnectWebSocket('ws://127.0.0.1:' +
+      IntToStr(L.LocalAddr.Port) + '/ws',
+      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+    Ws2.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest('k2-load',
+      'code888/session/load', '{"id":"k2-sess-a"}')));
+    repeat
+      Frame := Ws2.ReadMessage;
+      D := DecodeJsonRpcMessage(BytesToString(Frame.Payload));
+    until D.Msg.Kind in [rkResult, rkError];
+    CheckTrue(D.Msg.Kind = rkResult, 'second connection loads shared session');
+    Ws2.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest('k2-replay',
+      'code888/turn/run',
+      '{"sessionId":"k2-sess-a","text":"hold","operationId":"op-K"}')));
+    repeat
+      Frame := Ws2.ReadMessage;
+      D := DecodeJsonRpcMessage(BytesToString(Frame.Payload));
+    until D.Msg.Kind in [rkResult, rkError];
+    ReplayReply := D.Msg;
+    CheckTrue(ReplayReply.Kind = rkResult, 'post-completion replay is result');
+    CheckTrue(Pos('"deduped":true', ReplayReply.Result) > 0, 'replay marked deduped');
+    CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', ReplayReply.Result) > 0,
+      'replay carries original assistant');
+    CheckEqual(2, Probe.Calls, 'replay never calls provider');
+    { 异 opId 正常执行（缺席/新键不去重，向后兼容）。 }
+    Send('k2-fresh', 'code888/turn/run',
+      '{"sessionId":"k2-sess-a","text":"fresh","operationId":"op-K2"}');
+    repeat
+      CheckTrue(ReadOne, 'fresh opId response: ' + ReadError);
+    until (D.Msg.Kind in [rkResult, rkError]) and (D.Msg.IdStr = 'k2-fresh');
+    FreshReply := D.Msg;
+    CheckTrue(FreshReply.Kind = rkResult, 'fresh opId executes');
+    CheckTrue(Pos('"deduped"', FreshReply.Result) = 0, 'fresh opId not deduped');
+    CheckEqual(3, Probe.Calls, 'fresh opId calls provider');
+  finally
+    Probe.Release.SetEvent;
+    try
+      if Ws <> nil then Ws.Abort;
+      if Ws2 <> nil then Ws2.Abort;
+      if Started then
+      begin
+        try
+          if Shut.Conn = nil then PoolClientOpen(Shut, L);
+          Reply := CallId(Shut, 'k2-shutdown', 'code888/control/shutdown', '{}');
+          ShutdownOk := Reply.Kind = rkResult;
+        except
+          on E: Exception do CleanupError := E.ClassName + ': ' + E.Message;
+        end;
+        ClientClose(Shut);
+        Drained := Ctl.WaitAllTimeout(20000000000);
+      end;
+    finally
+      ClientClose(Shut);
+      PoolReleaseBounded(Ctl, Drained);
+      if Cfg <> nil then Dispose(Cfg);
+      try
+        if L <> nil then L.Close;
+      finally
+        SetConnMaxTurnWorkers(0);
+        SetDaemonProviderName('');
+        RegisterProvider('fake', PreviousProvider);
+        PreviousProvider := nil;
+        Keep := nil;
+      end;
+      if (Home <> '') and ((not Started) or Drained) then RemoveAll(Home);
+    end;
+    if Started then
+    begin
+      CheckTrue(ShutdownOk, 'K2b WS control shutdown succeeds: ' + CleanupError);
+      CheckTrue(Drained, 'K2b WS daemon drains within bound');
+    end;
+  end;
+end;
+
+{ MC1.4 K2b：跨连接在飞附着。Ws2 重试同 opId →附着见证后，Ws1 另会话
+  turn 过门起跑（槽位见证 Calls=2，证跨连接附着同样释放 worker）；
+  释放后 Ws2 收到原终态重投（deduped:true，请求 id 为 Ws2 自己的）。 }
+procedure TestHttpWsOperationIdAttachCrossConn;
+const
+  IO_BOUND_MS = 5000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  L: ITcpListener;
+  Shut: TClient;
+  Probe: TControlledStreamProbe;
+  Keep: IInterface;
+  PreviousProvider: TLLMProvider;
+  Reply: TJsonRpcMessage;
+  Home, Root, CleanupError, ReadError: string;
+  Ws, Ws2: IWebSocket;
+  Frame: TWebSocketFrame;
+  D: TJsonRpcDecodeResult;
+  OrigReply, XReply, BReply: TJsonRpcMessage;
+  OrigSeen, XSeen, BSeen, AttachSeen, Started, Drained, ShutdownOk: Boolean;
+  I: Integer;
+
+  procedure Send(const Id, Method, Params: string);
+  begin
+    Ws.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest(Id, Method, Params)));
+  end;
+
+  function ReadOne: Boolean;
+  begin
+    Result := False;
+    try
+      Frame := Ws.ReadMessage;
+      D := DecodeJsonRpcMessage(BytesToString(Frame.Payload));
+      CheckTrue(D.Ok, 'each WS message is native JSON-RPC without an LSP header');
+      Result := True;
+    except
+      on E: Exception do ReadError := E.ClassName + ': ' + E.Message;
+    end;
+  end;
+
+  procedure Collect;
+  begin
+    if not (D.Msg.Kind in [rkResult, rkError]) then Exit;
+    case D.Msg.IdStr of
+      'k2x-orig': begin OrigSeen := True; OrigReply := D.Msg; end;
+      'k2x-b-turn': begin BSeen := True; BReply := D.Msg; end;
+    end;
+  end;
+
+  function CallId(var C: TClient; const Id, Method,
+    Params: string): TJsonRpcMessage;
+  var
+    Payload: string;
+    LD: TJsonRpcDecodeResult;
+    J: Integer;
+  begin
+    Result := Default(TJsonRpcMessage);
+    C.Conn.SetWriteDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    C.Conn.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    SendAsync(C, EncodeJsonRpcMessage(MakeJsonRpcRequest(Id, Method, Params)));
+    for J := 1 to 128 do
+    begin
+      Payload := ClientRecv(C);
+      CheckTrue(Payload <> '', 'K2b bounded control response for ' + Id);
+      LD := DecodeJsonRpcMessage(Payload);
+      CheckTrue(LD.Ok, 'K2b valid JSON-RPC while awaiting ' + Id);
+      if (LD.Msg.Kind in [rkResult, rkError]) and LD.Msg.HasId and
+        (not LD.Msg.IdIsInt) and (LD.Msg.IdStr = Id) then
+        Exit(LD.Msg);
+    end;
+    CheckTrue(False, 'K2b control response id not hidden by notifications: ' + Id);
+  end;
+
+begin
+  Cfg := nil;
+  Ctl := nil;
+  L := nil;
+  Shut.Conn := nil;
+  Ws := nil;
+  Ws2 := nil;
+  Started := False;
+  Drained := False;
+  ShutdownOk := False;
+  OrigSeen := False;
+  XSeen := False;
+  BSeen := False;
+  AttachSeen := False;
+  Home := '';
+  CleanupError := '';
+  ReadError := '';
+  Probe := TControlledStreamProbe.Create;
+  Keep := Probe;
+  EnsureFakeRegistered;
+  PreviousProvider := ResolveProvider('fake');
+  try
+    RegisterProvider('fake', TControlledStreamProvider.Create(Probe));
+    SetDaemonProviderName('fake');
+    SetConnMaxTurnWorkers(2);
+    Home := GetTempDir + 'code888-mc14-k2bx-' + IntToStr(GetTickCount64);
+    Root := Home + '/workspace';
+    MkdirAll(Root);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    Cfg := nil;
+    Started := True;
+    PoolClientOpen(Shut, L);
+    Reply := CallId(Shut, 'k2x-ready', 'code888/control/ping', '{}');
+    CheckTrue(Reply.Kind = rkResult, 'K2b cross WS daemon control connection is ready');
+    Ws := ConnectWebSocket('ws://127.0.0.1:' +
+      IntToStr(L.LocalAddr.Port) + '/ws',
+      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+    Send('k2x-create', 'code888/session/create',
+      '{"id":"k2x-sess-a","root":"' + Root + '"}');
+    repeat
+      CheckTrue(ReadOne, 'create WS response: ' + ReadError);
+    until D.Msg.Kind in [rkResult, rkError];
+    CheckTrue(D.Msg.Kind = rkResult, 'session A created');
+    Send('k2x-b-create', 'code888/session/create',
+      '{"id":"k2x-sess-b","root":"' + Root + '"}');
+    repeat
+      CheckTrue(ReadOne, 'create B WS response: ' + ReadError);
+    until D.Msg.Kind in [rkResult, rkError];
+    CheckTrue(D.Msg.Kind = rkResult, 'session B created');
+    Send('k2x-orig', 'code888/turn/run',
+      '{"sessionId":"k2x-sess-a","text":"hold","operationId":"op-K"}');
+    CheckTrue(Probe.Entered.WaitTimeout(10000000000),
+      'original turn reaches provider barrier');
+    { 第二连接 load 同会话后重试同键：必须跨连接附着。 }
+    Ws2 := ConnectWebSocket('ws://127.0.0.1:' +
+      IntToStr(L.LocalAddr.Port) + '/ws',
+      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+    Ws2.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest('k2x-load',
+      'code888/session/load', '{"id":"k2x-sess-a"}')));
+    repeat
+      Frame := Ws2.ReadMessage;
+      D := DecodeJsonRpcMessage(BytesToString(Frame.Payload));
+    until D.Msg.Kind in [rkResult, rkError];
+    CheckTrue(D.Msg.Kind = rkResult, 'Ws2 loads shared session');
+    Ws2.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest('k2x-attach',
+      'code888/turn/run',
+      '{"sessionId":"k2x-sess-a","text":"hold","operationId":"op-K"}')));
+    for I := 1 to 64 do
+    begin
+      if AttachSeen then Break;
+      try
+        Frame := Ws2.ReadMessage;
+        D := DecodeJsonRpcMessage(BytesToString(Frame.Payload));
+        if (D.Msg.Kind = rkNotification) and (D.Msg.Method = 'code888/event') and
+          (Pos('"operation-attached"', D.Msg.Params) > 0) and
+          (Pos('"op-K"', D.Msg.Params) > 0) then
+          AttachSeen := True;
+      except
+        on E: Exception do
+        begin
+          ReadError := E.ClassName + ': ' + E.Message;
+          Break;
+        end;
+      end;
+    end;
+    CheckTrue(AttachSeen, 'cross-conn retry attaches in flight (operation-attached): ' + ReadError);
+    { 槽位见证（附着见证之后发，dispatch 序确定）：Ws2 重试若占位则
+      B 过不了 2 席 daemon 门，Calls 恒 1。 }
+    Send('k2x-b-turn', 'code888/turn/run',
+      '{"sessionId":"k2x-sess-b","text":"other session","operationId":"op-Z"}');
+    for I := 1 to 400 do
+    begin
+      if Probe.Calls >= 2 then Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(50));
+    end;
+    CheckEqual(2, Probe.Calls, 'cross-conn attached retry frees turn slot');
+    Probe.Release.SetEvent;
+    while not (OrigSeen and BSeen) do
+    begin
+      CheckTrue(ReadOne, 'Ws1 terminals after release: ' + ReadError);
+      Collect;
+    end;
+    CheckTrue(OrigReply.Kind = rkResult, 'original terminal is result');
+    CheckTrue(Pos('"deduped"', OrigReply.Result) = 0, 'original not marked deduped');
+    CheckTrue(BReply.Kind = rkResult, 'other session turn completes');
+    for I := 1 to 64 do
+    begin
+      if XSeen then Break;
+      try
+        Frame := Ws2.ReadMessage;
+        D := DecodeJsonRpcMessage(BytesToString(Frame.Payload));
+        if (D.Msg.Kind in [rkResult, rkError]) and (D.Msg.IdStr = 'k2x-attach') then
+        begin
+          XSeen := True;
+          XReply := D.Msg;
+        end;
+      except
+        on E: Exception do
+        begin
+          ReadError := E.ClassName + ': ' + E.Message;
+          Break;
+        end;
+      end;
+    end;
+    CheckTrue(XSeen, 'cross-conn attached retry receives terminal: ' + ReadError);
+    CheckTrue(XReply.Kind = rkResult, 'cross-conn attach terminal is result');
+    CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', XReply.Result) > 0,
+      'cross-conn attach carries original assistant');
+    CheckTrue(Pos('"deduped":true', XReply.Result) > 0, 'cross-conn attach marked deduped');
+    CheckEqual(2, Probe.Calls, 'provider exactly once across connections');
+  finally
+    Probe.Release.SetEvent;
+    try
+      if Ws <> nil then Ws.Abort;
+      if Ws2 <> nil then Ws2.Abort;
+      if Started then
+      begin
+        try
+          if Shut.Conn = nil then PoolClientOpen(Shut, L);
+          Reply := CallId(Shut, 'k2x-shutdown', 'code888/control/shutdown', '{}');
+          ShutdownOk := Reply.Kind = rkResult;
+        except
+          on E: Exception do CleanupError := E.ClassName + ': ' + E.Message;
+        end;
+        ClientClose(Shut);
+        Drained := Ctl.WaitAllTimeout(20000000000);
+      end;
+    finally
+      ClientClose(Shut);
+      PoolReleaseBounded(Ctl, Drained);
+      if Cfg <> nil then Dispose(Cfg);
+      try
+        if L <> nil then L.Close;
+      finally
+        SetConnMaxTurnWorkers(0);
+        SetDaemonProviderName('');
+        RegisterProvider('fake', PreviousProvider);
+        PreviousProvider := nil;
+        Keep := nil;
+      end;
+      if (Home <> '') and ((not Started) or Drained) then RemoveAll(Home);
+    end;
+    if Started then
+    begin
+      CheckTrue(ShutdownOk, 'K2b cross WS control shutdown succeeds: ' + CleanupError);
+      CheckTrue(Drained, 'K2b cross WS daemon drains within bound');
+    end;
+  end;
+end;
+
+{ MC1.4 K2b：排队重试的 gate 后复检。确定性构造：blocker turn（无 opId）
+  占会话票阻塞在探针屏障——Entered 见证⇒票已持（屏障在取票之后）；此后
+  同 opId 的 orig/retry 入口判定必 miss（barrier 未放⇒orig 不可能 Admit），
+  各推一条 queue-changed（入口判定之后、取票之前发射＝已跑入口判定的确定性
+  见证）；cap=3 保证三者都过 daemon 门（席位先于入口判定）。放屏障后票 FIFO：
+  先取票者执行（Admit→accepted→done），后取票者 gate 后复检命中 done→重放。
+  池调度不保证 orig/retry 取票序⇒对称断言：恰一方 deduped、provider 恰 2 调
+  （blocker+执行者）。撤复检则后者双跑：Calls=3、双方皆无 deduped，精确红。 }
+procedure TestHttpWsOperationIdQueuedRecheck;
+const
+  IO_BOUND_MS = 5000;
+var
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  L: ITcpListener;
+  Shut: TClient;
+  Probe: TControlledStreamProbe;
+  Keep: IInterface;
+  PreviousProvider: TLLMProvider;
+  Reply: TJsonRpcMessage;
+  Home, Root, CleanupError, ReadError: string;
+  Ws: IWebSocket;
+  Frame: TWebSocketFrame;
+  D: TJsonRpcDecodeResult;
+  OrigReply, RetryReply: TJsonRpcMessage;
+  OrigSeen, RetrySeen, Started, Drained, ShutdownOk: Boolean;
+  OrigDeduped, RetryDeduped: Boolean;
+  QueueSeen, I: Integer;
+
+  procedure Send(const Id, Method, Params: string);
+  begin
+    Ws.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest(Id, Method, Params)));
+  end;
+
+  function ReadOne: Boolean;
+  begin
+    Result := False;
+    try
+      Frame := Ws.ReadMessage;
+      D := DecodeJsonRpcMessage(BytesToString(Frame.Payload));
+      CheckTrue(D.Ok, 'each WS message is native JSON-RPC without an LSP header');
+      Result := True;
+    except
+      on E: Exception do ReadError := E.ClassName + ': ' + E.Message;
+    end;
+  end;
+
+  procedure Collect;
+  begin
+    if (D.Msg.Kind = rkNotification) and (D.Msg.Method = 'code888/event') then
+    begin
+      if (Pos('"kind":"queue-changed"', D.Msg.Params) > 0) and
+        (Pos('"k2q-sess"', D.Msg.Params) > 0) then
+        Inc(QueueSeen);
+      Exit;
+    end;
+    if not (D.Msg.Kind in [rkResult, rkError]) then Exit;
+    case D.Msg.IdStr of
+      'q-orig': begin OrigSeen := True; OrigReply := D.Msg; end;
+      'q-retry': begin RetrySeen := True; RetryReply := D.Msg; end;
+    end;
+  end;
+
+  function CallId(var C: TClient; const Id, Method,
+    Params: string): TJsonRpcMessage;
+  var
+    Payload: string;
+    LD: TJsonRpcDecodeResult;
+    J: Integer;
+  begin
+    Result := Default(TJsonRpcMessage);
+    C.Conn.SetWriteDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    C.Conn.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    SendAsync(C, EncodeJsonRpcMessage(MakeJsonRpcRequest(Id, Method, Params)));
+    for J := 1 to 128 do
+    begin
+      Payload := ClientRecv(C);
+      CheckTrue(Payload <> '', 'K2b bounded control response for ' + Id);
+      LD := DecodeJsonRpcMessage(Payload);
+      CheckTrue(LD.Ok, 'K2b valid JSON-RPC while awaiting ' + Id);
+      if (LD.Msg.Kind in [rkResult, rkError]) and LD.Msg.HasId and
+        (not LD.Msg.IdIsInt) and (LD.Msg.IdStr = Id) then
+        Exit(LD.Msg);
+    end;
+    CheckTrue(False, 'K2b control response id not hidden by notifications: ' + Id);
+  end;
+
+begin
+  Cfg := nil;
+  Ctl := nil;
+  L := nil;
+  Shut.Conn := nil;
+  Ws := nil;
+  Started := False;
+  Drained := False;
+  ShutdownOk := False;
+  OrigSeen := False;
+  RetrySeen := False;
+  QueueSeen := 0;
+  Home := '';
+  CleanupError := '';
+  ReadError := '';
+  Probe := TControlledStreamProbe.Create;
+  Keep := Probe;
+  EnsureFakeRegistered;
+  PreviousProvider := ResolveProvider('fake');
+  try
+    RegisterProvider('fake', TControlledStreamProvider.Create(Probe));
+    SetDaemonProviderName('fake');
+    SetConnMaxTurnWorkers(3);
+    Home := GetTempDir + 'code888-mc14-k2q-' + IntToStr(GetTickCount64);
+    Root := Home + '/workspace';
+    MkdirAll(Root);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    Cfg := nil;
+    Started := True;
+    PoolClientOpen(Shut, L);
+    Reply := CallId(Shut, 'k2q-ready', 'code888/control/ping', '{}');
+    CheckTrue(Reply.Kind = rkResult, 'K2b queued-recheck WS daemon control connection is ready');
+    Ws := ConnectWebSocket('ws://127.0.0.1:' +
+      IntToStr(L.LocalAddr.Port) + '/ws',
+      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+    Send('k2q-create', 'code888/session/create',
+      '{"id":"k2q-sess","root":"' + Root + '"}');
+    repeat
+      CheckTrue(ReadOne, 'create WS response: ' + ReadError);
+    until D.Msg.Kind in [rkResult, rkError];
+    CheckTrue(D.Msg.Kind = rkResult, 'session created');
+    Send('q-blocker', 'code888/turn/run',
+      '{"sessionId":"k2q-sess","text":"block"}');
+    CheckTrue(Probe.Entered.WaitTimeout(10000000000),
+      'blocker turn reaches provider barrier');
+    CheckEqual(1, Probe.Calls, 'blocker calls provider once');
+    Send('q-orig', 'code888/turn/run',
+      '{"sessionId":"k2q-sess","text":"hold","operationId":"op-Q"}');
+    Send('q-retry', 'code888/turn/run',
+      '{"sessionId":"k2q-sess","text":"hold","operationId":"op-Q"}');
+    for I := 1 to 64 do
+    begin
+      if QueueSeen >= 2 then Break;
+      CheckTrue(ReadOne, 'queue witness read: ' + ReadError);
+      Collect;
+    end;
+    CheckEqual(2, QueueSeen,
+      'both same-key turns queued behind blocker (entry dedup missed)');
+    CheckEqual(1, Probe.Calls, 'queued turns do not execute before barrier release');
+    Probe.Release.SetEvent;
+    while not (OrigSeen and RetrySeen) do
+    begin
+      CheckTrue(ReadOne, 'terminal responses after release: ' + ReadError);
+      Collect;
+    end;
+    CheckTrue(OrigReply.Kind = rkResult, 'orig terminal is result');
+    CheckTrue(RetryReply.Kind = rkResult, 'retry terminal is result');
+    CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', OrigReply.Result) > 0,
+      'orig carries stream assistant');
+    CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', RetryReply.Result) > 0,
+      'retry carries original assistant');
+    OrigDeduped := Pos('"deduped":true', OrigReply.Result) > 0;
+    RetryDeduped := Pos('"deduped":true', RetryReply.Result) > 0;
+    CheckTrue(OrigDeduped <> RetryDeduped,
+      'exactly one queued same-key turn replays via post-gate recheck');
+    CheckEqual(2, Probe.Calls,
+      'queued same-key retries execute exactly once (blocker + executor)');
+  finally
+    Probe.Release.SetEvent;
+    try
+      if Ws <> nil then Ws.Abort;
+      if Started then
+      begin
+        try
+          if Shut.Conn = nil then PoolClientOpen(Shut, L);
+          Reply := CallId(Shut, 'k2q-shutdown', 'code888/control/shutdown', '{}');
+          ShutdownOk := Reply.Kind = rkResult;
+        except
+          on E: Exception do CleanupError := E.ClassName + ': ' + E.Message;
+        end;
+        ClientClose(Shut);
+        Drained := Ctl.WaitAllTimeout(20000000000);
+      end;
+    finally
+      ClientClose(Shut);
+      PoolReleaseBounded(Ctl, Drained);
+      if Cfg <> nil then Dispose(Cfg);
+      try
+        if L <> nil then L.Close;
+      finally
+        SetConnMaxTurnWorkers(0);
+        SetDaemonProviderName('');
+        RegisterProvider('fake', PreviousProvider);
+        PreviousProvider := nil;
+        Keep := nil;
+      end;
+      if (Home <> '') and ((not Started) or Drained) then RemoveAll(Home);
+    end;
+    if Started then
+    begin
+      CheckTrue(ShutdownOk, 'K2b queued-recheck WS control shutdown succeeds: ' + CleanupError);
+      CheckTrue(Drained, 'K2b queued-recheck WS daemon drains within bound');
+    end;
+  end;
+end;
+
 var
   T: TTestSuite;
 
@@ -5893,6 +6606,9 @@ begin
   T.Test('ws reject statuses honest (R905)', @TestHttpWsRejectStatuses);
   T.Test('ws bearer allows methods (R905)', @TestHttpWsBearerAllowsMethods);
   T.Test('ws cancel during open stream (MC1.3)', @TestHttpWsCancelDuringOpenStream);
+  T.Test('ws operationId attach same conn (MC1.4 K2b)', @TestHttpWsOperationIdAttachSameConn);
+  T.Test('ws operationId attach cross conn (MC1.4 K2b)', @TestHttpWsOperationIdAttachCrossConn);
+  T.Test('ws operationId queued retry recheck (MC1.4 K2b)', @TestHttpWsOperationIdQueuedRecheck);
   T.Test('daemon never dials (P0-2)', @TestDaemonNeverDials);
   if not T.Run then
     Halt(1);

@@ -48,6 +48,13 @@ type
     property Hooks: THookRegistry read GetHooks;
   end;
   IServerSessionOwner = interface;
+  { MC1.4 K2b：在飞操作附件（重试连接挂到原操作终态）。owner 域只持列表、
+    锁外触发；投递机制（换请求 id 回投本连接出站）归 agent 域实现——
+    sessions 不引入 rpc 类型，保持传输无关。 }
+  IServerOperationAttachment = interface
+    procedure NotifyDone(const AResponseJson: string);
+    procedure NotifyError(ACode: Integer; const AMessage: string);
+  end;
   IServerSessionOperation = interface
     function GetOwner: IServerSessionOwner;
     function GetToken: Int64;
@@ -68,6 +75,16 @@ type
     function PinRead: ILockGuard;
     procedure AssertRoot(const ARoot: string);
     function TryBeginOperation(out AOperation: IServerSessionOperation): Boolean;
+    { MC1.4 K2b：操作幂等在飞面（FOperationMu 守护，与 TryBegin/End 同锁⇒
+      附着对完成原子）。TryAttach命中在飞 admitted 条目→挂附件返 True；
+      Admit 于真接受后、accepted 日志追加前登记（登记先于日志可见）；
+      Resolve 于 done 追加后摘条目、锁外触发全部附件终态。 }
+    function TryAttachOperation(const AOperationId: string;
+      const AAttachment: IServerOperationAttachment): Boolean;
+    procedure AdmitOperation(const AOperationId: string; AToken: Int64);
+    procedure ResolveAdmittedOperation(const AOperationId: string;
+      AOk: Boolean; const AResponseJson: string; ACode: Integer;
+      const AMessage: string);
     procedure ReplacePayload(const APayload: IServerSessionPayload;
       const AOperation: IServerSessionOperation);
     property Id: string read GetId;
@@ -183,6 +200,12 @@ type
     FReadyState: Integer;
     FActive, FCancelRequested, FExecuting: Boolean;
     FToken: Int64;
+    { MC1.4 K2b：admitted 单条目（TryBeginOperation 排他⇒至多一条在飞接受；
+      FOperationMu 守护）。条目存在⇔已接受未 Resolve；EndOperation 安全网
+      兜底意外路径（附件不永挂）。 }
+    FAdmittedId: string;
+    FAdmittedToken: Int64;
+    FAdmittedAttachments: array of IServerOperationAttachment;
     procedure Complete(const APayload: IServerSessionPayload);
     procedure Fail(const AError: string);
     procedure AwaitReady;
@@ -202,6 +225,12 @@ type
     function PinRead: ILockGuard;
     procedure AssertRoot(const ARoot: string);
     function TryBeginOperation(out AOperation: IServerSessionOperation): Boolean;
+    function TryAttachOperation(const AOperationId: string;
+      const AAttachment: IServerOperationAttachment): Boolean;
+    procedure AdmitOperation(const AOperationId: string; AToken: Int64);
+    procedure ResolveAdmittedOperation(const AOperationId: string;
+      AOk: Boolean; const AResponseJson: string; ACode: Integer;
+      const AMessage: string);
     procedure ReplacePayload(const APayload: IServerSessionPayload;
       const AOperation: IServerSessionOperation);
   end;
@@ -507,16 +536,98 @@ begin
   finally FOperationMu.Release; end;
 end;
 
-procedure TSessionOwner.EndOperation(AToken: Int64);
+function TSessionOwner.TryAttachOperation(const AOperationId: string;
+  const AAttachment: IServerOperationAttachment): Boolean;
+var
+  N: Integer;
 begin
+  Result := False;
+  if (AOperationId = '') or (AAttachment = nil) then Exit;
+  FOperationMu.Acquire;
+  try
+    { 条目存在⇔已接受未 Resolve（Admit 登记、Resolve/EndOperation 摘除）。
+      与 TryBegin/End 同锁⇒附着对完成原子：要么挂上在飞条目，要么条目已
+      摘（done 已在日志，调用方扫日志精确重放）。 }
+    if FAdmittedId = AOperationId then
+    begin
+      N := Length(FAdmittedAttachments);
+      SetLength(FAdmittedAttachments, N + 1);
+      FAdmittedAttachments[N] := AAttachment;
+      Result := True;
+    end;
+  finally FOperationMu.Release; end;
+end;
+
+procedure TSessionOwner.AdmitOperation(const AOperationId: string;
+  AToken: Int64);
+begin
+  if AOperationId = '' then Exit;
+  FOperationMu.Acquire;
+  try
+    FAdmittedId := AOperationId;
+    FAdmittedToken := AToken;
+    FAdmittedAttachments := nil;
+  finally FOperationMu.Release; end;
+end;
+
+procedure TSessionOwner.ResolveAdmittedOperation(const AOperationId: string;
+  AOk: Boolean; const AResponseJson: string; ACode: Integer;
+  const AMessage: string);
+var
+  Attachments: array of IServerOperationAttachment;
+  I: Integer;
+begin
+  if AOperationId = '' then Exit;
+  Attachments := nil;
+  FOperationMu.Acquire;
+  try
+    if FAdmittedId <> AOperationId then Exit;
+    Attachments := FAdmittedAttachments;
+    FAdmittedAttachments := nil;
+    FAdmittedId := '';
+    FAdmittedToken := 0;
+  finally FOperationMu.Release; end;
+  { 锁外触发：notify 回投连接出站（各持其锁），持 FOperationMu 触发会成
+    锁序环；单附件异常吞掉保其余（与 best-effort 日志同哲学）。 }
+  for I := 0 to High(Attachments) do
+    try
+      if AOk then
+        Attachments[I].NotifyDone(AResponseJson)
+      else
+        Attachments[I].NotifyError(ACode, AMessage);
+    except on E: TObject do ; end;
+  Attachments := nil;
+end;
+
+procedure TSessionOwner.EndOperation(AToken: Int64);
+var
+  Attachments: array of IServerOperationAttachment;
+  I: Integer;
+begin
+  Attachments := nil;
   FOperationMu.Acquire;
   try
     if FActive and (FToken = AToken) then
     begin
       FActive := False;
       FContext.EndWork;
+      { MC1.4 K2b 安全网：租约归还而 admitted 条目未 Resolve（意外路径）→
+        附件补内部错误终态（-32603），不永挂。正常路 Resolve 先于租约归还，
+        此处条目已空、零开销。 }
+      if (FAdmittedId <> '') and (FAdmittedToken = AToken) then
+      begin
+        Attachments := FAdmittedAttachments;
+        FAdmittedAttachments := nil;
+        FAdmittedId := '';
+        FAdmittedToken := 0;
+      end;
     end;
   finally FOperationMu.Release; end;
+  for I := 0 to High(Attachments) do
+    try
+      Attachments[I].NotifyError(-32603, 'turn ended without terminal');
+    except on E: TObject do ; end;
+  Attachments := nil;
 end;
 
 procedure TSessionOwner.BeginExecution(AToken: Int64);

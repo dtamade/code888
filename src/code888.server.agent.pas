@@ -99,6 +99,8 @@ type
     CancelTarget: IGateCancelTarget;
     Done, Registered, Retained, Handed: Boolean;
     SessId: string;
+    { MC1.4 K2：客户端幂等键（''=不去重）；终态回调凭此录 operation_done。 }
+    OperationId: string;
     Msg: TJsonRpcMessage;
     Injected: Integer;
     IdeInjected: Integer;
@@ -507,7 +509,18 @@ type
       out ALifetime: IInterface;
       ABind: Pointer = nil; ATicket: Int64 = -1;
       AQPos0: Int64 = -1;
-      const AOperation: IServerSessionOperation = nil): Boolean;
+      const AOperation: IServerSessionOperation = nil;
+      const AOperationId: string = ''): Boolean;
+    { MC1.4 K2：操作幂等只读判定（gate/执行前，与 R3 replay 同形）。
+      True=命中短路（响应已构好）；False=未命中，AOperationId 带解析键。 }
+    function TryDedupOperation(const AMsg: TJsonRpcMessage;
+      const P: TJsonValue; const Ent: TAgentEntryHandle; const SessId: string;
+      out AOperationId: string;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+    { MC1.4 K2b：在飞附着（owner admitted 表命中→挂附件+operation-attached
+      通知；True=已附着，响应由终态 notify 后投，调用方留 HasResponse=False）。 }
+    function TryAttachInFlight(const AMsg: TJsonRpcMessage;
+      const Ent: TAgentEntryHandle; const SessId, AOperationId: string): Boolean;
     { M12 S5: provider 注入（测试）；nil = fake 兜底 }
     procedure SetProviderOverride(const AProvider: TLLMProvider);
     { R-A5：daemon --provider <name> 名字注入（生产）。空名 = 关闭注入，
@@ -573,6 +586,12 @@ threadvar
     异步路由 TurnSegmentEnter 按段重装；断点确认回调据此定位会话域
     pending；空=不在 turn 内，断点命中 fail-closed 暂停）。 }
   GBreakpointSess: string;
+  { MC1.4 K2b：本线程本次 Handle 是否以「在飞附着」短路。附着与异步机器
+    移交都留 HasResp=False，但附着**没有机器终态钩子**——DaemonTurnDone
+    永不触发，若按异步分流则 scTurn 席位泄漏（E-T5 恰一次配平破）。
+    RunTurnAsync 入口清零、Handle 后读取：附着按同步口径记账（finally
+    归还席位+TurnStatDone），池任务分类每线程每任务独立。 }
+  GOperationAttached: Boolean;
 
 procedure AgentHookCallback(const ACtx: THookContext);
 procedure AgentSessionEventRoute(const AId, AKind, APayload: string);
@@ -662,6 +681,7 @@ uses
   code888.server.superset,
   code888.server.signals,
   code888.server.diag,
+  code888.server.opid, { MC1.4 K2：操作幂等事件推导（纯面，签名不需故移实现段） }
   code888.server.relay.stats,
   code888.server.relay.audit,
   code888.server.relay.envelope,
@@ -1772,11 +1792,12 @@ begin
   finally
     FSubMut.Release;
   end;
-  { MC1.4 K1：operationIdempotency 诚实声明——K2 dedup（事件推导 + registry）
-    未实现前恒 false；K2 落地并行为门绿后翻 true。SDK 按 caps 灰显，虚报即失真。 }
+  { MC1.4 K2：operationIdempotency 诚实声明——K2a（事件日志推导重放）+
+    K2b（在飞附着）行为门全绿后翻 true（test_agent 同步面 162 + test_http
+    异步面 94）。SDK 按 caps 灰显；保留窗内幂等，修剪/压实后落回正常执行。 }
   RespondResult(AMsg,
     '{"capabilities":{"textDocumentSync":{"openClose":true,"change":2},' +
-    '"operationIdempotency":false}}',
+    '"operationIdempotency":true}}',
     AResponse, AHasResponse);
 end;
 
@@ -3608,6 +3629,198 @@ begin
   Result := TAgentTurnScope.Create(TTurnCtx(AOwner));
 end;
 
+{ MC1.4 K2b：在飞操作附件的 agent 域实现。捕获 retry 连接 server 指针与
+  请求 msg 副本；RetainInFlight 保实例活到终态投递（连接先关亦安全：
+  EmitRpcText 对已关 sink 走 TryEnqueue 失败统计，不抛）。notify 换请求 id
+  回投本连接出站（Respond* 凭 FMsg 构响应），成功体经 ReplayTurnResult
+  补 additive deduped:true（parse+rebuild，与日志重放同单源）。 }
+type
+  TOperationAttachment = class(TInterfacedObject, IServerOperationAttachment)
+  private
+    FServer: TAgentServer;
+    FMsg: TJsonRpcMessage;
+    FReleased: Boolean;
+  public
+    constructor Create(AServer: TAgentServer; const AMsg: TJsonRpcMessage);
+    destructor Destroy; override;
+    procedure NotifyDone(const AResponseJson: string);
+    procedure NotifyError(ACode: Integer; const AMessage: string);
+  end;
+
+constructor TOperationAttachment.Create(AServer: TAgentServer;
+  const AMsg: TJsonRpcMessage);
+begin
+  inherited Create;
+  FServer := AServer;
+  FMsg := AMsg;
+  FServer.RetainInFlight;
+end;
+
+destructor TOperationAttachment.Destroy;
+begin
+  { 未 notify 即析构（owner 安全网前的意外释放）亦须归还计数。 }
+  if not FReleased then
+    FServer.ReleaseInFlight;
+  inherited Destroy;
+end;
+
+procedure TOperationAttachment.NotifyDone(const AResponseJson: string);
+var
+  Response: TJsonRpcMessage;
+  HasResp: Boolean;
+begin
+  if FReleased then Exit;
+  FReleased := True;
+  try
+    RespondResult(FMsg, ReplayTurnResult(AResponseJson), Response, HasResp);
+    if HasResp then
+      FServer.EmitRpcText(EncodeJsonRpcMessage(Response), True);
+  finally
+    FServer.ReleaseInFlight;
+  end;
+end;
+
+procedure TOperationAttachment.NotifyError(ACode: Integer;
+  const AMessage: string);
+var
+  Response: TJsonRpcMessage;
+  HasResp: Boolean;
+begin
+  if FReleased then Exit;
+  FReleased := True;
+  try
+    RespondError(FMsg, ACode, AMessage, Response, HasResp);
+    if HasResp then
+      FServer.EmitRpcText(EncodeJsonRpcMessage(Response), True);
+  finally
+    FServer.ReleaseInFlight;
+  end;
+end;
+
+{ MC1.4 K2：操作事件追加单源（accepted/done 同路）。TSession.AppendEvent
+  持 FMu 线程安全（tramp 在池线程调用）；NextId 与消息轨同源不碰撞。
+  守护语义由调用方决定：响应路不被日志失败打断（best-effort 守卫）。 }
+procedure AppendOperationEventTo(ASession: TSession;
+  const AKind, APayload: string);
+var
+  Ev: TEvent;
+begin
+  Ev := MakeEvent(ASession.NextId('ev'),
+    FormatDateTime('%Y-%m-%dT%H:%M:%S', DateTimeNow),
+    'server', AKind, TOwnedJson(APayload));
+  ASession.AppendEvent(Ev);
+end;
+
+function TAgentServer.TryAttachInFlight(const AMsg: TJsonRpcMessage;
+  const Ent: TAgentEntryHandle; const SessId, AOperationId: string): Boolean;
+var
+  Att: IServerOperationAttachment;
+  B: IJsonBuilder;
+begin
+  Att := TOperationAttachment.Create(Self, AMsg);
+  Result := LeaseOwner(Ent).TryAttachOperation(AOperationId, Att);
+  if Result then
+  begin
+    { 附着确定性见证（queue-changed 先例的 additive 推送种类；订阅过滤
+      与事件环发布同既有口径）。响应不在此刻——终态由附件 notify 回投。 }
+    B := JsonBuilder(48);
+    B.BeginObject;
+    B.Key('operationId'); B.Str(AOperationId);
+    B.EndObject;
+    EmitEvent(SessId, 'operation-attached', B.ToString);
+    {本线程本次 Handle 以附着短路：RunTurnAsync 据此按同步口径归还
+      scTurn 席位（无机器终态钩子，异步分流会泄漏席位）。 }
+    GOperationAttached := True;
+  end;
+end;
+
+function TAgentServer.TryDedupOperation(const AMsg: TJsonRpcMessage;
+  const P: TJsonValue; const Ent: TAgentEntryHandle; const SessId: string;
+  out AOperationId: string;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean): Boolean;
+var
+  OpIdV: TJsonValue;
+  Sess: TSession;
+  Lines: TStringArray;
+  DiskPath: string;
+  N, I: Integer;
+  Scan: TOperationScanResult;
+  B: IJsonBuilder;
+begin
+  Result := False;
+  AOperationId := '';
+  OpIdV := P.ObjectGet('operationId');
+  if OpIdV.IsValid and (OpIdV.Kind = jnkString) then
+    AOperationId := OpIdV.AsStr.ToString;
+  if AOperationId = '' then
+    Exit;
+  { MC1.4 K2b：在飞附着先于扫描（对完成原子、最廉价；命中即短路，
+    HasResponse 留 False——终态由附件 notify 后投）。 }
+  if TryAttachInFlight(AMsg, Ent, SessId, AOperationId) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  Sess := EntrySession(Ent);
+  N := Sess.EventCount;
+  Lines := nil;
+  if DiskHasMoreEvents(FHome, Sess.WorkspaceKey, SessId, N) then
+  begin
+    { 内存滞后磁盘（懒装载）：磁盘行是全量真相；读失败回退内存
+      （fail-open 与 cursor 同形——宁重跑不吞请求）。 }
+    DiskPath := PathJoin2(SessionPersistPath(FHome, Sess.WorkspaceKey, SessId),
+      'events.jsonl');
+    if Exists(DiskPath) then
+      try
+        Lines := ReadFileLines(DiskPath);
+      except
+        on E: ECore do ;
+        on E: ENextPasError do ;
+      end;
+  end;
+  if Length(Lines) = 0 then
+  begin
+    SetLength(Lines, N);
+    for I := 0 to N - 1 do
+      Lines[I] := EventToJSON(Sess.GetEvent(I));
+  end;
+  Scan := ScanOperationEvents(Lines, AOperationId);
+  case Scan.Hit of
+    oshDone:
+      begin
+        { 终态精确重放（成功体原样 + additive deduped；错误体原码原消息，
+          重试请求 id 由 Respond* 回投）。 }
+        if Scan.Ok then
+          RespondResult(AMsg, ReplayTurnResult(Scan.ResponseJson),
+            AResponse, AHasResponse)
+        else
+          RespondError(AMsg, Scan.Code, Scan.Message, AResponse, AHasResponse);
+        Result := True;
+      end;
+    oshAccepted:
+      begin
+        { MC1.4 K2b 双检：登记先于 accepted 追加⇒accepted 可见则条目必曾
+          登记（可能晚于入口首检）。再附着命中→在飞活窗接管；未命中→
+          崩溃中断（条目随进程消失）或已 Resolve（done 追加失败兜底），
+          消息窗推导终态，诚实重放已持久者。 }
+        if TryAttachInFlight(AMsg, Ent, SessId, AOperationId) then
+        begin
+          Result := True;
+          Exit;
+        end;
+        B := JsonBuilder(96);
+        B.BeginObject;
+        B.Key('assistant'); B.Str(Scan.Assistant);
+        B.Key('injected'); B.Int(Scan.Injected);
+        B.Key('ide_injected'); B.Int(Scan.IdeInjected);
+        B.Key('deduped'); B.Bool(True);
+        B.EndObject;
+        RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
+        Result := True;
+      end;
+  end;
+end;
+
 procedure TurnMachineDoneTramp(AData: Pointer);
 var
   C: TTurnCtx;
@@ -3616,7 +3829,7 @@ var
   HasResp: Boolean;
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
-  F, Text, FrameId: string;
+  F, Text, FrameId, ErrMsg: string;
   I: Integer;
 begin
   C := TTurnCtx(AData);
@@ -3643,12 +3856,42 @@ begin
       B.Key('ide_injected'); B.Int(C.IdeInjected);
       B.EndObject;
       RespondResult(C.Msg, B.ToString, Response, HasResp);
+      { MC1.4 K2：终态录 done（先于 EmitRpcText 上线；重试判定序的持久锚点）。
+        best-effort：日志失败不打断响应路（推导重放是诚实兜底）。 }
+      if C.OperationId <> '' then
+      begin
+        try
+          AppendOperationEventTo(C.Payload.Session, EK_OPERATION_DONE,
+            OperationDonePayload(C.OperationId, B.ToString));
+        except on E: TObject do ; end;
+        { MC1.4 K2b：done 先于 Resolve；在飞附件同获原终态（锁外回投各
+          重试连接；deduped 由附件 ReplayTurnResult 补）。 }
+        if C.Operation <> nil then
+          try
+            C.Operation.Owner.ResolveAdmittedOperation(C.OperationId, True,
+              B.ToString, 0, '');
+          except on E: TObject do ; end;
+      end;
     except
       on E: TObject do
       begin
         AgentStatInternalError;
+        ErrMsg := CurrentExceptionMessage;
         RespondError(C.Msg, JSONRPC_INTERNAL_ERROR,
-          'turn failed: ' + CurrentExceptionMessage, Response, HasResp);
+          'turn failed: ' + ErrMsg, Response, HasResp);
+        if C.OperationId <> '' then
+        begin
+          try
+            AppendOperationEventTo(C.Payload.Session, EK_OPERATION_DONE,
+              OperationDoneErrorPayload(C.OperationId, JSONRPC_INTERNAL_ERROR,
+                'turn failed: ' + ErrMsg));
+          except on E: TObject do ; end;
+          if C.Operation <> nil then
+            try
+              C.Operation.Owner.ResolveAdmittedOperation(C.OperationId, False,
+                '', JSONRPC_INTERNAL_ERROR, 'turn failed: ' + ErrMsg);
+            except on E: TObject do ; end;
+        end;
       end;
     end;
     if HasResp then
@@ -3687,7 +3930,8 @@ function TAgentServer.StartTurnMachine(const AMsg: TJsonRpcMessage;
   out ALifetime: IInterface;
   ABind: Pointer = nil; ATicket: Int64 = -1;
        AQPos0: Int64 = -1;
-       const AOperation: IServerSessionOperation = nil): Boolean;
+       const AOperation: IServerSessionOperation = nil;
+       const AOperationId: string = ''): Boolean;
 var
   Ctx: TTurnCtx;
   Keep: IInterface;
@@ -3713,6 +3957,7 @@ begin
   Ctx.Rt := Ctx.Payload.Runtime;
   Ctx.StartTick := GetTickCount64;
   Ctx.SessId := SessId;
+  Ctx.OperationId := AOperationId;
   Ctx.Msg := AMsg;
   Ctx.Injected := AInjected;
   Ctx.IdeInjected := AIdeInjected;
@@ -3784,6 +4029,9 @@ var
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
   Text: string;
+  { MC1.4 K2：操作幂等键（''=缺席不去重；判定抽 TryDedupOperation，
+    本过程只留调用点——FPC 大过程崩链纪律，见 StartTurnMachine 注释）。 }
+  OperationId: string;
   LPayload: string;
   LFrameText: string;
   ReqProfile, ReqSandbox, IdErr: string;
@@ -3822,6 +4070,11 @@ begin
     RespondError(AMsg, JSONRPC_INVALID_PARAMS, IdErr, AResponse, AHasResponse);
     Exit;
   end;
+  { MC1.4 K2：操作幂等只读判定先于 gate/执行（与 R3 replay 同形；键缺席=
+    不去重，向后兼容）。命中即短路：done 精确重放 / accepted 窗推导。 }
+  if TryDedupOperation(AMsg, P, Ent, SessId, OperationId,
+    AResponse, AHasResponse) then
+    Exit;
   { M12 S8: files 注入拼装外包（零注入时原文零拷贝返回） }
   Text := BuildInjectedText(P, Ent, Text, Injected);
   { P2（surpass-final §5 刀 16）：IDE 上下文注入（空上下文零拷贝零行为变化） }
@@ -3894,6 +4147,13 @@ begin
     GateHeld := True;
   end;
   try
+  { MC1.4 K2b gate 后复检：入口判定 miss 后到占席之间，同键操作可能已被
+    接受（在飞→附着）或完成（done→重放）——不复检则排队重试会双跑。
+    命中即 Exit：票由外层 finally 归还（AsyncHanded=False），附着响应由
+    附件 notify 后投。缺 operationId 时本判定零开销直退。 }
+  if TryDedupOperation(AMsg, P, Ent, SessId, OperationId,
+    AResponse, AHasResponse) then
+    Exit;
   if not SessionOwner.TryBeginOperation(Operation) then
   begin
     RespondError(AMsg, JSONRPC_INVALID_PARAMS, 'session is busy or shutting down',
@@ -3959,10 +4219,24 @@ begin
       session 串行不变量破；gate/响应/在飞占位三者一并交给机器终态回调。
       细节抽成 StartTurnMachine：内联进来会让本过程过大，FPC 在这条链上
       直接崩（Internal error 200408162），拆开既绕开也更好读。}
+    { MC1.4 K2：真接受 → 录 accepted（两执行路同序：严格先于本 turn 的
+      user 消息与 done）。准入前拒绝（shed/忙/cancel-skip/参数错）已在上方
+      退出，不录持久痕迹、可重试。best-effort：日志失败不阻断执行（未录
+      accepted 的操作重试落回正常执行，fail-open 与 cursor 同形）。 }
+    if OperationId <> '' then
+    begin
+      { MC1.4 K2b：登记先于 accepted 日志可见（双检不变量的锚：accepted
+        可见⇒条目必曾登记）。token 取本操作租约代际（K3/K4 复用同源）。 }
+      SessionOwner.AdmitOperation(OperationId, Operation.Token);
+      try
+        AppendOperationEventTo(EntrySession(Ent), EK_OPERATION_ACCEPTED,
+          OperationAcceptedPayload(OperationId, Injected, IdeInjected));
+      except on E: TObject do ; end;
+    end;
     ErrMsg := '';
     T0 := QWord(GetTickCount64);
     if StartTurnMachine(AMsg, Ent, SessId, Text, Injected, IdeInjected,
-      ErrMsg, TurnLifetime, nil, MyTicket, QPos0, Operation) then
+      ErrMsg, TurnLifetime, nil, MyTicket, QPos0, Operation, OperationId) then
     begin
       { L3/T3：登记移交终态回调（本 finally 不注销不释放，由 tramp 接管）。 }
       AsyncHanded := True;
@@ -3971,8 +4245,24 @@ begin
     else if ErrMsg <> '' then
     begin
       { 起机器就炸：自兜成一条错误响应（gate 由 finally 归还）。
-        F8：执行期异常与 shed 分家记数。 }
+        F8：执行期异常与 shed 分家记数。
+        MC1.4 K2：起机器失败属准入后终态（accepted 已录），录 done-error
+        ——接受即可能有副作用，重放错误比重跑安全。 }
       AgentStatInternalError;
+      if OperationId <> '' then
+      begin
+        try
+          AppendOperationEventTo(EntrySession(Ent), EK_OPERATION_DONE,
+            OperationDoneErrorPayload(OperationId, JSONRPC_INTERNAL_ERROR,
+              'turn failed: ' + ErrMsg));
+        except on E: TObject do ; end;
+        { MC1.4 K2b：done 追加先于 Resolve（条目缺席⇒done 已在日志）；
+          附件同获错误终态。独立守卫：日志失败不阻断附件投递。 }
+        try
+          SessionOwner.ResolveAdmittedOperation(OperationId, False, '',
+            JSONRPC_INTERNAL_ERROR, 'turn failed: ' + ErrMsg);
+        except on E: TObject do ; end;
+      end;
       RespondError(AMsg, JSONRPC_INTERNAL_ERROR, 'turn failed: ' + ErrMsg,
         AResponse, AHasResponse);
       Exit;
@@ -3987,6 +4277,19 @@ begin
         on E: ERuntimeError do
         begin
           AgentStatInternalError;
+          { MC1.4 K2：同步执行失败亦为准入后终态，录 done-error。 }
+          if OperationId <> '' then
+          begin
+            try
+              AppendOperationEventTo(EntrySession(Ent), EK_OPERATION_DONE,
+                OperationDoneErrorPayload(OperationId, JSONRPC_INTERNAL_ERROR,
+                  'turn failed: ' + E.Message));
+            except on E: TObject do ; end;
+            try
+              SessionOwner.ResolveAdmittedOperation(OperationId, False, '',
+                JSONRPC_INTERNAL_ERROR, 'turn failed: ' + E.Message);
+            except on E: TObject do ; end;
+          end;
           RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
             'turn failed: ' + E.Message, AResponse, AHasResponse);
           Exit;
@@ -4034,6 +4337,19 @@ begin
     RelayLinkEnqueueResponse, no new symbol; best-effort, ignore full).
     Frame id: int id as decimal else raw string; envelope id echoes it. }
   LPayload := B.ToString;
+  { MC1.4 K2：同步终态录 done（先于响应上线；重试判定序的持久锚点）。
+    best-effort：日志失败不打断响应路（推导重放是诚实兜底）。 }
+  if OperationId <> '' then
+  begin
+    try
+      AppendOperationEventTo(EntrySession(Ent), EK_OPERATION_DONE,
+        OperationDonePayload(OperationId, LPayload));
+    except on E: TObject do ; end;
+    { MC1.4 K2b：done 先于 Resolve；在飞附件同获原终态（deduped 由附件补）。 }
+    try
+      SessionOwner.ResolveAdmittedOperation(OperationId, True, LPayload, 0, '');
+    except on E: TObject do ; end;
+  end;
   if AMsg.IdIsInt then
     LFrameText := IntToStr(AMsg.IdInt)
   else
@@ -4602,12 +4918,16 @@ begin
   try
     HasResp := False;
     Stop := False;
+    GOperationAttached := False;
     try
       Handle(AMsg, AResponse, HasResp, Stop);
       { K74：同步路把响应就地构好（HasResp=True），异步路把响应交给机器终态
         回调（此刻 HasResp=False）——这就是「有没有交出去」的无侵入判据，
-        不用给 Handle 再加一个出参去穿四层。}
-      AAsyncTurn := not HasResp;
+        不用给 Handle 再加一个出参去穿四层。
+        MC1.4 K2b 例外：在飞附着也留 HasResp=False 但无机器终态钩子
+        （DaemonTurnDone 永不触发）——按同步口径分流，finally 恰一次归还
+        scTurn 席位；否则席位泄漏、等位者永不起跑（E-T5 配平）。 }
+      AAsyncTurn := (not HasResp) and (not GOperationAttached);
       if HasResp then
         EmitRpcText(EncodeJsonRpcMessage(AResponse), True);
     except

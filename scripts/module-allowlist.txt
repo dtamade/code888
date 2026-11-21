@@ -951,6 +951,7 @@ code888.server.agent	code888.server.eventhub	baseline	-
 code888.server.agent	code888.server.eventstream	baseline	-
 code888.server.agent	code888.server.gate	baseline	-
 code888.server.agent	code888.server.ide	baseline	-
+code888.server.agent	code888.server.opid	baseline	-
 code888.server.agent	code888.server.relay.audit	baseline	-
 code888.server.agent	code888.server.relay.envelope	baseline	-
 code888.server.agent	code888.server.relay.link	baseline	-
@@ -1108,6 +1109,11 @@ code888.server.ide	nextpas.core.json.builder	baseline	-
 code888.server.ide	nextpas.core.json.types	baseline	-
 code888.server.ide	nextpas.core.json.value	baseline	-
 code888.server.ide	nextpas.core.text.conv	baseline	-
+code888.server.opid	code888.protocol	baseline	-
+code888.server.opid	nextpas.core.json	baseline	-
+code888.server.opid	nextpas.core.json.builder	baseline	-
+code888.server.opid	nextpas.core.json.types	baseline	-
+code888.server.opid	nextpas.core.json.value	baseline	-
 code888.server.pair	nextpas.core.base	baseline	-
 code888.server.pair	nextpas.core.text.conv	baseline	-
 code888.server.presence	code888.protocol	baseline	-

@@ -136,9 +136,9 @@ begin
   WriteMethod(B, 'code888/session/export',
     [SF('sessionId', 'string', True), SF('sanitize', 'boolean', False),
      SF('destination', 'string', False)], 'ExportDoc');
-  { MC1.4 K1：operationId = 客户端铸幂等键（optional；缺席=不去重，向后兼容）。
-    去重键 (sessionId, operationId)，K2 经事件日志推导 + operation registry 落地；
-    落地前 initialize caps operationIdempotency 恒 false（诚实声明，不虚报）。 }
+  { MC1.4 K1/K2：operationId = 客户端铸幂等键（optional；缺席=不去重，向后兼容）。
+    去重键 (sessionId, operationId)，K2 经事件日志推导（accepted/done）+ owner
+    在飞 admitted 单条目附着落地；K2a+K2b 行为门绿后 caps operationIdempotency=true。 }
   WriteMethod(B, 'code888/turn/run',
     [SF('sessionId', 'string', True), SF('text', 'string', False),
      SF('files', 'array', False), SF('profile', 'string', False),

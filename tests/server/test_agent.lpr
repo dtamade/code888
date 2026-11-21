@@ -304,6 +304,7 @@ type
   private
     FLastUserText: string;
     FCallCount: Integer;
+    FLastMessageCount: Integer;
     FRaiseChat: Boolean;
   public
     procedure SetAPIKey(const Key: string);
@@ -316,6 +317,8 @@ type
     function GetModels: specialize TArray<TLLMModel>;
     property LastUserText: string read FLastUserText;
     property CallCount: Integer read FCallCount;
+    { MC1.4 K2a：最近一次调用收到的消息数（证「重试不追加消息」的相对增量判据） }
+    property LastMessageCount: Integer read FLastMessageCount;
     { 置 True → ChatCompletion 抛错（异步 turn 兜底门测） }
     property RaiseOnChat: Boolean read FRaiseChat write FRaiseChat;
   end;
@@ -351,6 +354,7 @@ var
   S: string;
 begin
   Inc(FCallCount);
+  FLastMessageCount := Length(Messages);
   if FRaiseChat then
     raise ECore.Create('simulated provider failure');
   S := '';
@@ -1223,8 +1227,8 @@ begin
   CheckTrue(M.IsValid, 'turn/run in schema');
   K17CheckParam(M, 'sessionId', 'string', True);
   K17CheckParam(M, 'files', 'array', False);
-  { MC1.4 K1：跨重连幂等键（客户端铸、optional；缺席=不去重，向后兼容）。
-    K2 落地 dedup 前 initialize caps operationIdempotency 恒 false。 }
+  { MC1.4 K1/K2：跨重连幂等键（客户端铸、optional；缺席=不去重，向后兼容）。
+    K2a+K2b 行为门绿后 initialize caps operationIdempotency=true。 }
   K17CheckParam(M, 'operationId', 'string', False);
   K17CheckResult(M, 'TurnResult');
   M := K17FindMethod(Methods, 'code888/turn/cancel');
@@ -1479,9 +1483,9 @@ begin
   CheckTrue(V.IsValid, 'textDocumentSync declared');
 end;
 
-{ MC1.4 K1：幂等能力声明诚实门——K2 dedup 未实现前 operationIdempotency
-  必须声明且恒 false（SDK 按 caps 灰显，虚报 true 即契约失真）；K2 实现
-  dedup 后翻 true 并补行为门（重试 provider 恰一次）。 }
+{ MC1.4 K2：幂等能力声明诚实门——K2a（事件推导重放）+ K2b（在飞附着）
+  行为门全绿后 operationIdempotency 翻 true（SDK 按 caps 灰显）；行为门
+  见 TestTurnRunOperationIdDedup（同步恰一次）+ test_http 异步附着两门。 }
 procedure TestInitializeIdempotencyCapHonest;
 var
   D: TJsonRpcDecodeResult;
@@ -1494,7 +1498,109 @@ begin
   CheckTrue(V.IsValid, 'capabilities present');
   V := V.ObjectGet('operationIdempotency');
   CheckTrue(V.IsValid and (V.Kind = jnkBool), 'operationIdempotency declared');
-  CheckFalse(V.AsBool, 'idempotency cap false until K2 dedup lands');
+  CheckTrue(V.AsBool, 'idempotency cap true after K2a+K2b behavior gates green');
+end;
+
+{ MC1.4 K2a：操作幂等（同步面）。同 (sessionId,operationId) 重试命中已完成
+  操作 → 重放原终态（additive deduped:true），provider 恰一次、消息数不增；
+  异 opId 正常执行；缺 opId 不去重（向后兼容，缺席=永不命中）。
+  消息数判据用相对增量（首调计数+2），不依赖绝对值，抗夹具污染。 }
+procedure TestTurnRunOperationIdDedup;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+  M1: Integer;
+begin
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-opid'), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  try
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"opid-1","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"first","operationId":"op-A"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first run ok');
+    CheckEqual(1, Rec.CallCount, 'first run calls provider once');
+    M1 := Rec.LastMessageCount;
+    { 同键重试：必须重放原终态，不得重新执行。 }
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"first","operationId":"op-A"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'retry returns result');
+    CheckEqual(1, Rec.CallCount, 'retry must not re-call provider (exactly once)');
+    Root := JsonParse(D.Msg.Result).Root;
+    V := Root.ObjectGet('deduped');
+    CheckTrue(V.IsValid and V.AsBool, 'retry marked deduped');
+    CheckEqual('ok', Root.ObjectGet('assistant').AsStr.ToString,
+      'replay carries original assistant');
+    { 异键正常执行；其 provider 所见消息数证明重试未留痕：
+      恰比首调多2（首轮 assistant + 本次 user），而非多 4。 }
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"second","operationId":"op-B"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'distinct opId runs');
+    CheckEqual(2, Rec.CallCount, 'distinct opId executes');
+    CheckEqual(M1 + 2, Rec.LastMessageCount, 'retry appended no messages');
+    { 缺 opId 不去重：同文本两次各执行（向后兼容冻结行为）。 }
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"third"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'no opId runs');
+    CheckEqual(3, Rec.CallCount, 'absent opId not deduped');
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"third"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'no opId repeat runs');
+    CheckEqual(4, Rec.CallCount, 'absent opId repeat not deduped');
+  finally
+    LocalServer.Free;
+  end;
+end;
+
+{ MC1.4 K2a：幂等跨实例持久——原 server 释放后，同 home 新实例 load 会话，
+  同键重试从事件日志推导重放原终态；新实例 provider 零调用（D19 事件真源，
+  不另建 receipt 存储）。 }
+procedure TestTurnRunOperationIdReplayAcrossReload;
+var
+  Home: string;
+  A, B: TAgentServer;
+  RecA, RecB: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  Home := TestTmpRoot('agent-opid-reload');
+  RecA := TRecordingProvider.Create;
+  A := TAgentServer.Create(Home, @MemWrite);
+  A.SetProviderOverride(RecA);
+  try
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"opid-2","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"opid-2","text":"persist-me","operationId":"op-R"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'original run ok');
+    CheckEqual(1, RecA.CallCount, 'original calls provider once');
+  finally
+    A.Free;
+  end;
+  RecB := TRecordingProvider.Create;
+  B := TAgentServer.Create(Home, @MemWrite);
+  B.SetProviderOverride(RecB);
+  try
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/session/load","params":{"id":"opid-2"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'reload ok');
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run","params":{"sessionId":"opid-2","text":"persist-me","operationId":"op-R"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'retry after reload returns result');
+    CheckEqual(0, RecB.CallCount, 'replay after reload never calls provider');
+    Root := JsonParse(D.Msg.Result).Root;
+    V := Root.ObjectGet('deduped');
+    CheckTrue(V.IsValid and V.AsBool, 'reload replay marked deduped');
+    CheckEqual('ok', Root.ObjectGet('assistant').AsStr.ToString,
+      'reload replay carries original assistant');
+  finally
+    B.Free;
+  end;
 end;
 
 procedure TestDidOpenRegistersDocument;
@@ -6894,6 +7000,9 @@ begin
   T.Test('initialize declares text sync (M12 S7)', @TestInitializeDeclaresTextSync);
   T.Test('initialize idempotency cap honest (MC1.4 K1)',
     @TestInitializeIdempotencyCapHonest);
+  T.Test('turn/run operationId dedup (MC1.4 K2a)', @TestTurnRunOperationIdDedup);
+  T.Test('turn/run operationId replay across reload (MC1.4 K2a)',
+    @TestTurnRunOperationIdReplayAcrossReload);
   T.Test('didOpen registers document (M12 S7)', @TestDidOpenRegistersDocument);
   T.Test('didChange/didClose update+remove (M12 S7)', @TestDidChangeAndDidClose);
   T.Test('bad didOpen uri ignored (M12 S7)', @TestDidOpenBadUriIgnored);
