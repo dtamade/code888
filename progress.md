@@ -17658,3 +17658,12 @@
 - 诚实注（sha 基线竞态，已修复流程）：`k4-src.sha256` 首版与 NC1 编辑同消息并行取证，agent.pas 基线（`ed3db5f4…`）实际捕获到 NC1 突变态（gate/test 未变故匹配；`sha256sum -c` 半红暴露）。按 `git diff` 核对恢复内容恰为预期 K4 增量（无 NC 残留）后复绿 168/0/0 并重建基线（`118da9e1…`）。教训：SHA256 基线必须独立消息取证，禁止与写操作并行。
 - 结论：K4 闭环——pre-start 取消（W0/W1/W2 三窗）经 gate TItem.CancelSeq 代际 + 起跑后复验对新 token 重 apply，确定性屏障三门+三负控全谱精确；零 sessions/runtime/turn 改动、wire 零变化。MC1.4 全部子项（K1/K2/K3/K4）闭环，已提交 **`6f824d64`**（9 文件）。
 - 下一步：K4 feat+docs pin 提交 → 勾 MC1.4 → MC1.3 收口（WS reply 保留槽预算第二次 core 反哺，独立 worktree）→ MC1.5 运行负控与扩大验证。
+
+## R-B85-MC1.3 收口 — WS reply 保留槽第二次 core 反哺（2026-11-22，已闭环）
+
+- 时间：2026-11-22 白天。基线：HEAD `64079797`（K4 docs pin）；core 消费基线 `3ebba70302`。目标：MC1.3 预算边界——WS 帧会话 worker-push 队列无 reply 保留槽，通知洪泛可挤掉终态回包；不扩容量、不另建队列。
+- core 改动（独立 worktree `nextPas/.worktrees/mc13-ws-reply-reserve-20261122`，基 `a51f52f845`）：`ReplyReserveBytes`+`WithReplyReserveBytes`、纯函数 `NetWsEnqueueDecision`、`EnqueueWire(AProtected)`+`NotificationDropCount`、`SendTextReply`/`SendTextReplyFromWorker`、`SubmitSendTextReply`/`fpSendTextReply`。门测 +4（配额边界 12 断言/确定性保留槽/24MiB 洪泛/无保留槽 fail-close），**14/0/0**；结构负控 reply-as-notification 精确红 13/1 后回退 14/0；net.server 全家族 **104/0/0**、http **102/0/0**。**PR [#34](https://github.com/dtamade/nextPas/pull/34) 已合入 origin/main（merge `0569429ddd`）**。
+- 应用改动：`TJsonRpcSinkFn` 增 `AReply`（真穿透第三档）、`EmitRpcText` 透传、`WsDaemonSinkFn` reply→`SendTextReplyFromWorker`、WS 升级 16KiB 保留槽、reactor 回包/错误帧改 `SendTextReply`；test_agent +1 门（reply 标志穿透）→**169/0/0**。
+- 验证：`make test-server` 9 套 **440/0/6 RC=0**（rpc25/transport13/agent169/daemon87/diag7/superset14/http95+6/loopback10/sessions20）；`test_http` **95/0/6**；check-core **193/0**（消费检出重建到 `0569429ddd`，src dirty 0）；check-modules PASS edges=3333；GEN 4051→**4052**；docs-check PASS。证据 build/logs/mc13-ws-reply-*.log。
+- 运维注：原 `code888-core-main` worktree 元数据丢失 → `git worktree add .worktrees/code888-core-main 0569429ddd` 重建（旧目录留 `.broken-20261122`）。服务重启后 fpc 需手动入 PATH。
+- 结论：MC1.3 预算边界收口并勾选；已提交 **`b9643a4f`**（8 文件）。下一步 MC1.5 运行负控与扩大验证。

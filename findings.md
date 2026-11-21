@@ -154,5 +154,15 @@
 - **诚实注（sha 基线竞态，已修复流程）**：`k4-src.sha256` 首版与 NC1 编辑同消息并行取证，agent.pas 基线（`ed3db5f4…`）实际捕获到 NC1 突变态（gate/test 未变故匹配；`sha256sum -c` 半红暴露）。按 `git diff` 核对恢复内容恰为预期 K4 增量（无 NC 残留）后复绿 168/0/0 并重建基线（`118da9e1…`）。**教训：SHA256 基线必须独立消息取证，禁止与写操作并行。**
 - **扩大回归与静态门**：`make test-server` 9 套 **439/0/6 RC=0**（agent 165→168，余套不变：rpc 25/transport 13/daemon 87/diag 7/superset 14/http 95+6skip/loopback 10/sessions 20）；check-core 193/0；check-modules PASS（edges=3333 **无新 src 边**）；GEN 4048→**4051**（testing.md 粘 --emit 块）；docs-check PASS。zero schema 变化（方法集/事件 kinds 7 不动）；wire 零变化。
 - **文档同步**：CONTRACT 新增「取消代际 K4」条；codeServer888 §6e K4 闭环 evidence bullet + MC1.4 勾选；ROADMAP §0 当前轮/下一刀；testing.md GEN。
-- **提交**：`6f824d64`（9 文件：gate.pas/agent.pas/test_agent.lpr + §6e/CONTRACT/ROADMAP/testing/findings/progress）；docs pin 随后。
+- **提交**：`6f824d64`（9 文件：gate.pas/agent.pas/test_agent.lpr + §6e/CONTRACT/ROADMAP/testing/findings/progress）；docs pin 为 `64079797`。
+
+## 2026-11-22 MC1.3 收口：WS reply 保留槽预算第二次 core 反哺（PR #34）
+
+- **问题**：core WS 帧会话 worker-push 队列只有字节上限（64KiB）+ 溢出断开，无 reply 保留槽；通知洪泛可挤掉终态回包（MC1.3 预算边界项）。不扩大容量、不另建队列。
+- **core 实现**（[PR #34](https://github.com/dtamade/nextPas/pull/34)，merge `0569429ddd`）：`TNetWsFrameSessionOptions.ReplyReserveBytes`（默认 0=行为逐字不变）+ `WithReplyReserveBytes`；纯函数 `NetWsEnqueueDecision(AUsed,AAdd,ALimit,AReserve,AProtected)` 单一配额判定（reserve>0：通知≤limit−reserve，越界丢弃+`NotificationDropCount` 不杀连接；保护帧 reply/pong/close 可用满 limit，仍溢出=既有 fail-close；reserve≥limit 钳 0；reserve=0 逐字 legacy）；`IWebSocketFrameSession.SendTextReply/SendTextReplyFromWorker/NotificationDropCount`、`IWebSocketFrameWorkerPush.SubmitSendTextReply`、`fpSendTextReply` kind（同一 completion 通道）。
+- **应用接线**：`TJsonRpcSinkFn = procedure(const APayload: string; AReply: Boolean; const AUserData: Pointer)`（原签名丢 reply 标志，是本次第二个真缺陷）；`EmitRpcText` 透传 AReply；`WsDaemonSinkFn` reply→`SendTextReplyFromWorker` else `SendTextFromWorker`；http WS 升级 `WithReplyReserveBytes(NET_WS_REPLY_RESERVE_BYTES=16KiB)`；TWsAgentSink 解码错误/方法不存在、WsRpcDaemonDispatch 异常/同步响应全部 `SendTextReply`。
+- **门测与负控**：core `test_net_server_ws_upgrade` **14/0/0**——12 断言配额边界、确定性保留槽（reserve=limit⇒50 通知全弃、reply 唯一送达帧、drops=50、无溢出）、24MiB 慢消费者洪泛（reply 送达+drops>0+overflow=0）、无保留槽 fail-close（同一洪泛 overflow=1、reply 丢失）。**结构负控 reply-as-notification 精确红在「reply is the only delivered frame」13/1，回退后 14/0**。全家族：net.server **104/0/0**（65+15+10+14）、http **102/0/0**（9+48+45）。
+- **应用证据**：test_agent **169/0/0**（+1 门 `third-tier sink carries reply flag`）；test_http **95/0/6**；`make test-server` 9 套 **440/0/6 RC=0**；check-core **193/0**（消费检出 `0569429ddd`，src dirty 0）；check-modules edges=3333；GEN 4051→**4052**；docs-check PASS。
+- **运维注**：原 `code888-core-main` 检出 worktree 元数据丢失（`.git/worktrees/code888-core-main-20261121` 不存在）→ `git worktree add .worktrees/code888-core-main 0569429ddd` 重建（旧目录移存 `.broken-20261122`，未删）。服务重启后 shell PATH 丢 fpc：`export PATH=/opt/fpcupdeluxe/fpc/bin/x86_64-linux:/opt/fpcupdeluxe/fpc/bin:$PATH`。
+- **提交**：应用消费 `b9643a4f`（4 src/test + 4 docs）。
 - FULL=1 make test 全绿仍待低负载窗（test-session T-11 环境饥饿定案沿用，与 K3 零交集）。MC1.3 checkbox 仍未勾（WS reply 保留槽预算待第二次 core 反哺）。MC1.4 checkbox 未勾（K4 pre-start 取消待做）。**K3 已提交 `e453a3b2`**（12 文件 +541/−79，含门硬化与文档；提交后工作树干净）。
