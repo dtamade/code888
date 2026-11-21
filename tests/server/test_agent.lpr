@@ -32,6 +32,7 @@ uses
   code888.server.relay,
   code888.server.signals,
   code888.server.approval,
+  code888.server.sessions,
   code888.server.breakpoint,
   code888.server.conn,
   code888.server.eventhub,
@@ -581,14 +582,14 @@ begin
     G.Free;
   end;
   SetLength(Claims, 0);
-  R := ApprovalClaimPure(Claims, 'd3', 'k1', 'A', True, 2);
+  R := ApprovalClaimPure(Claims, 'd3', 'k1', 0, 'A', True, 2);
   CheckTrue(R = acoFirst, 'first key claims');
-  R := ApprovalClaimPure(Claims, 'd3', 'k1', 'B', False, 2);
+  R := ApprovalClaimPure(Claims, 'd3', 'k1', 0, 'B', False, 2);
   CheckTrue(R = acoSuperseded, 'same key second superseded');
-  CheckTrue(ApprovalWinnerPure(Claims, 'd3', 'k1', W) and W, 'first decision carried');
-  R := ApprovalClaimPure(Claims, 'd3', 'k2', 'A', True, 2);
+  CheckTrue(ApprovalWinnerPure(Claims, 'd3', 'k1', 0, W) and W, 'first decision carried');
+  R := ApprovalClaimPure(Claims, 'd3', 'k2', 0, 'A', True, 2);
   CheckTrue(R = acoFirst, 'second key claims within cap');
-  R := ApprovalClaimPure(Claims, 'd3', 'k3', 'A', True, 2);
+  R := ApprovalClaimPure(Claims, 'd3', 'k3', 0, 'A', True, 2);
   CheckTrue(R = acoShed, 'over-cap key fail-closed shed');
   D.EnqueuedBytes := 100;
   D.FlushedBytes := 60;
@@ -1264,6 +1265,8 @@ begin
   K17CheckParam(M, 'sessionId', 'string', True);
   K17CheckParam(M, 'key', 'string', True);
   K17CheckParam(M, 'approved', 'boolean', True);
+  { MC1.4 K3：generation optional（在场失配→approval-stale；缺席盖当前代际）。 }
+  K17CheckParam(M, 'generation', 'integer', False);
   K17CheckResult(M, 'ApprovalRace');
   { P3-bpui2 逐次命中裁决（list 后/permission 前；结果形与审批同形）。 }
   M := K17FindMethod(Methods, 'code888/breakpoint/decide');
@@ -1600,6 +1603,209 @@ begin
       'reload replay carries original assistant');
   finally
     B.Free;
+  end;
+end;
+
+{ MC1.4 K3：纯面代际分区——同 (session,key) 异代际各槽独立首决（旧 turn
+  迟到 decide 永不赢新 turn 槽、新 turn 不被旧 claim 自动裁决）；同代际内
+  后到 superseded 首决恒定；winner 按代际隔离；空键 shed 不变。 }
+procedure TestApprovalGenerationPure;
+var
+  Claims: TApprovalClaimArray;
+  W: Boolean;
+begin
+  SetLength(Claims, 0);
+  CheckTrue(ApprovalClaimPure(Claims, 'g1', 'exec:{}', 1, 'A', True, 4096) = acoFirst,
+    'gen1 first claims');
+  { 异代际同键：必须各槽首决（分区前匹配忽略代际⇒superseded⇒红）。 }
+  CheckTrue(ApprovalClaimPure(Claims, 'g1', 'exec:{}', 2, 'B', False, 4096) = acoFirst,
+    'gen2 same key independent first (not auto-decided by gen1 claim)');
+  CheckTrue(ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 1, W) and W,
+    'gen1 winner isolated (approve carried)');
+  CheckTrue(ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 2, W) and (not W),
+    'gen2 winner isolated (deny carried)');
+  { 同代际内后到 superseded（首决恒定在各槽内成立）。 }
+  CheckTrue(ApprovalClaimPure(Claims, 'g1', 'exec:{}', 2, 'A', True, 4096) = acoSuperseded,
+    'gen2 second superseded');
+  CheckTrue(ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 2, W) and (not W),
+    'gen2 first decision still deny');
+  CheckTrue(ApprovalClaimPure(Claims, 'g1', 'exec:{}', 1, 'B', False, 4096) = acoSuperseded,
+    'gen1 second superseded');
+  CheckTrue(ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 1, W) and W,
+    'gen1 first decision still approve');
+  { 未决代际无 winner；空键 shed 不变。 }
+  CheckTrue(not ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 3, W),
+    'fresh generation undecided');
+  CheckTrue(ApprovalClaimPure(Claims, '', '', 1, 'B', False, 4096) = acoShed,
+    'empty key fail-closed shed unchanged');
+end;
+
+{ MC1.4 K3：RPC stale 类型化 + 双端同代际仲裁。共享 registry（同 owner⇒
+  双端同见 TurnGeneration）+ 共享 approvals：turn1→state 读 G1>0→decide G1
+  首决→turn2 G2>G1→他端迟到 decide G1 必 approval-stale（非 superseded 非
+  静默成功）且新键不录痕→他端 decide G2 首决→本端相反 decide G2 superseded
+  回显首决→缺席 gen 盖 G2 同槽 superseded（新旧端混用仲裁）；非整数 generation
+  缺参同形。 }
+procedure TestApprovalDecideGenerationStale;
+var
+  Home: string;
+  Options: TServerSessionOptions;
+  Registry: IServerSessionRegistry;
+  Reg: TApprovalRegistry;
+  Rec: TRecordingProvider;
+  A, B: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  V: TJsonValue;
+  G1, G2: Int64;
+  W: Boolean;
+begin
+  Home := TestTmpRoot('agent-k3-stale');
+  Reg := TApprovalRegistry.Create;
+  Rec := TRecordingProvider.Create;
+  Options := Default(TServerSessionOptions);
+  Options.Approvals := Reg;
+  Options.ProviderOverride := Rec;
+  Registry := NewServerSessionRegistry(Home, Options, @AgentSessionEventRoute);
+  A := TAgentServer.Create(Home, @MemWrite, nil, nil, '', nil, nil, nil, Registry);
+  B := TAgentServer.Create(Home, @MemWrite, nil, nil, '', nil, nil, nil, Registry);
+  try
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"k3-sess","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    { 未跑 turn：generation 恒 0（legacy S2 wire 不变之基）。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/state/get","params":{"sessionId":"k3-sess"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'state ok');
+    V := JsonParse(D.Msg.Result).Root.ObjectGet('generation');
+    CheckTrue(V.IsValid and (V.Kind = jnkInt), 'state exposes generation');
+    CheckEqual(Int64(0), V.AsInt, 'no turn yet generation zero');
+    { turn1 → G1>0；本端 decide G1 首决。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/turn/run","params":{"sessionId":"k3-sess","text":"first"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'turn1 ok');
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/state/get","params":{"sessionId":"k3-sess"}}');
+    G1 := JsonParse(D.Msg.Result).Root.ObjectGet('generation').AsInt;
+    CheckTrue(G1 > 0, 'turn1 bumps turn generation');
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{}","approved":true,"generation":' +
+      IntToStr(G1) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'gen1 first decide ok');
+    { turn2 → G2>G1（同键审批落新槽）。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/turn/run","params":{"sessionId":"k3-sess","text":"second"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'turn2 ok');
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":7,"method":"code888/state/get","params":{"sessionId":"k3-sess"}}');
+    G2 := JsonParse(D.Msg.Result).Root.ObjectGet('generation').AsInt;
+    CheckTrue(G2 > G1, 'turn2 bumps generation');
+    { B load 同一会话（共享 owner⇒同 TurnGeneration）。 }
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":8,"method":"code888/session/load","params":{"id":"k3-sess"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B loads same session');
+    { 他端迟到 decide G1（旧 turn 审批）：必须类型化 stale——非 superseded、
+      非静默成功（旧审批 ID 对新 turn 请求无效）。 }
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":9,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{}","approved":false,"generation":' +
+      IntToStr(G1) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'stale decide rejected');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'stale code -32602');
+    CheckEqual(code888.server.approval.ApprovalStaleData, D.Msg.Error.Data,
+      'stale data single-source');
+    { stale 拒绝不录痕迹：新键 G1 槽仍无首决（撤 stale 校验则 Claim 录痕⇒红）。 }
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":10,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{\"k3\":1}","approved":false,"generation":' +
+      IntToStr(G1) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'stale fresh-key decide rejected');
+    CheckEqual(code888.server.approval.ApprovalStaleData, D.Msg.Error.Data,
+      'stale fresh-key data single-source');
+    CheckTrue(not Reg.Decided('k3-sess', 'exec:{"k3":1}', G1, W),
+      'stale rejection records no claim');
+    { 他端 decide G2 首决（新 turn 槽自由可决，不被旧 claim 自动裁决）。 }
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":11,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{\"k3\":1}","approved":false,"generation":' +
+      IntToStr(G2) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'gen2 first decide ok');
+    { 本端相反 decide G2：superseded 回显首决（两端相反审批仅一生效）。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":12,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{\"k3\":1}","approved":true,"generation":' +
+      IntToStr(G2) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'opposite end superseded');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'superseded code -32602');
+    CheckEqual(code888.server.approval.ApprovalSupersededData(False), D.Msg.Error.Data,
+      'superseded echoes first deny');
+    { 缺席 gen：盖当前 G2 同槽仲裁（legacy 端与生成端混用仍首决赢）。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":13,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{\"k3\":1}","approved":true}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'absent-gen stamps current slot');
+    CheckEqual(code888.server.approval.ApprovalSupersededData(False), D.Msg.Error.Data,
+      'absent-gen superseded same slot');
+    { 非整数 generation：缺参同形 -32602。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":14,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{}","approved":true,"generation":"1"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'non-integer generation rejected');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'non-integer code -32602');
+  finally
+    A.Free;
+    B.Free;
+    Reg.Free;
+  end;
+end;
+
+{ MC1.4 K3：state generation 暴露与读不变——turn 推高代际；state/get×3 与
+  turn/cancel（cancel 经 TryBeginOperation 推裸 FToken）不推 TurnGeneration；
+  次 turn 严格递增。防「对裸 FToken 校验」误判（turn 中一次 state 读即误
+  stale 本 turn 后续全部 decide）。 }
+procedure TestStateGenerationReadInvariant;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  G1, G2: Int64;
+  I: Integer;
+
+  function ReadGen: Int64;
+  var
+    LD: TJsonRpcDecodeResult;
+    LV: TJsonValue;
+  begin
+    LD := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":90,"method":"code888/state/get","params":{"sessionId":"k3-state"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'state ok');
+    LV := JsonParse(LD.Msg.Result).Root.ObjectGet('generation');
+    CheckTrue(LV.IsValid and (LV.Kind = jnkInt), 'generation present');
+    Result := LV.AsInt;
+  end;
+
+begin
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-k3-state'), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  try
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"k3-state","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    CheckEqual(Int64(0), ReadGen, 'initial generation zero');
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"k3-state","text":"first"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'turn1 ok');
+    G1 := ReadGen;
+    CheckTrue(G1 > 0, 'turn bumps generation');
+    for I := 1 to 3 do
+      CheckEqual(G1, ReadGen, 'state reads do not bump generation');
+    { cancel 空闲会话：FSink=nil 分支经 TryBeginOperation 推裸 FToken——
+      TurnGeneration 必须不动（读不变判据的核心对照）。 }
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/turn/cancel","params":{"sessionId":"k3-state"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'cancel ok');
+    CheckEqual(G1, ReadGen, 'cancel op does not bump turn generation');
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run","params":{"sessionId":"k3-state","text":"second"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'turn2 ok after idle cancel');
+    G2 := ReadGen;
+    CheckTrue(G2 > G1, 'second turn strictly increases');
+  finally
+    LocalServer.Free;
   end;
 end;
 
@@ -2697,25 +2903,25 @@ var
   Claims: TApprovalClaimArray;
 begin
   SetLength(Claims, 0);
-  R1 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 'A', True, 4096);
+  R1 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 0, 'A', True, 4096);
   CheckTrue(R1 = acoFirst, 'first end claims');
-  R2 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 'B', False, 4096);
+  R2 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 0, 'B', False, 4096);
   CheckTrue(R2 = acoSuperseded, 'second end superseded not silent');
-  CheckTrue(ApprovalWinnerPure(Claims, 's1', 'exec:{}', W), 'winner readable');
+  CheckTrue(ApprovalWinnerPure(Claims, 's1', 'exec:{}', 0, W), 'winner readable');
   CheckTrue(W, 'first decision carried');
-  CheckTrue(ApprovalClaimPure(Claims, '', '', 'B', False, 4096) = acoShed,
+  CheckTrue(ApprovalClaimPure(Claims, '', '', 0, 'B', False, 4096) = acoShed,
     'empty key fail-closed shed');
   Reg := TApprovalRegistry.Create;
   try
-    R1 := Reg.Claim('s2', 'write:{"f":1}', 'A', False, W);
+    R1 := Reg.Claim('s2', 'write:{"f":1}', 0, 'A', False, W);
     CheckTrue(R1 = acoFirst, 'registry first claims');
     CheckTrue(not W or True, 'first out unused');
-    R2 := Reg.Claim('s2', 'write:{"f":1}', 'B', True, W);
+    R2 := Reg.Claim('s2', 'write:{"f":1}', 0, 'B', True, W);
     CheckTrue(R2 = acoSuperseded, 'registry second superseded');
     CheckTrue(not W, 'winner deny carried');
-    CheckTrue(Reg.Decided('s2', 'other', W) = False, 'other key undecided');
+    CheckTrue(Reg.Decided('s2', 'other', 0, W) = False, 'other key undecided');
     CheckEqual(Int64(1), Int64(Reg.EntryCount), 'one entry one key');
-    R1 := Reg.Claim('s3', 'k', 'A', True, W);
+    R1 := Reg.Claim('s3', 'k', 0, 'A', True, W);
     CheckTrue(R1 = acoFirst, 'session isolation first');
     CheckTrue(Reg.EntryCount = 2, 'sessions isolated');
   finally
@@ -3094,6 +3300,22 @@ begin
   end;
 end;
 
+{ 池夹具失败路径安全收口（与 FinishGateCancelPool 同哲学）：Check 中途抛错
+  时 worker 可能仍在跑——先放屏障（调用方做）再有界排空，超时即 Halt(1)：
+  不能释放仍被 worker 使用的 server/gate 夹具（use-after-free 会 EAV 崩掉
+  整个套件，污染后续门证据）。正常路径 WaitAll 已排空，此调用毫秒级返回。
+  界 30s 抗共享机负载（K2 实证：负载下 turn 可达 10-25s）。 }
+procedure DrainPoolOrFail(const APool: IThreadPool; const ATimeoutNs: Int64);
+begin
+  if APool = nil then
+    Exit;
+  if not APool.WaitAllTimeout(ATimeoutNs) then
+  begin
+    WriteLn('FAIL: pool worker did not stop within drain bound');
+    Halt(1);
+  end;
+end;
+
 procedure TestSameSessionSerialized;
 var
   Home: string;
@@ -3140,11 +3362,16 @@ begin
     BWaited := Pool.WaitAllTimeout(300000000);
     CheckFalse(BWaited, 'B turn must wait for A (serialized by gate)');
     (BlockA as TBlockProvider).Release;
-    CheckTrue(Pool.WaitAllTimeout(5000000000), 'A and B turns completed');
+    { 负载硬化（K2 策略：只放宽时间上界）：5s→20s，屏障/断言不动。 }
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'A and B turns completed');
     CheckTrue(AJob.Done, 'A turn completed');
     CheckTrue(BJob.Done, 'B turn completed after A released');
     CheckEqual(4, BJob.MsgCount, 'B sees A result after reload (user+assistant x2)');
   finally
+    { 失败路径安全：Check 抛错时 worker 可能仍在飞——放屏障+排空再释放
+      （否则 Gates.Free 后 worker UnregisterCancelTarget 触 freed 表 EAV）。 }
+    (BlockA as TBlockProvider).Release;
+    DrainPoolOrFail(Pool, 30000000000);
     ServerB.Free;
     ServerA.Free;
     Gates.Free;
@@ -3402,6 +3629,15 @@ begin
     CheckEqual(Int64(0), Int64(R_), 'meta drained running');
     CheckEqual(Int64(0), Int64(Q_), 'meta drained queued');
   finally
+    { 失败路径安全：放全部屏障（event 粘性，未达 Wait 的 job 后续直达）+
+      排空再释放（Blocks 在 try 内逐个创建，异常早退时可能部分 nil）。 }
+    for S := 0 to N16 - 1 do
+    begin
+      Released[S] := True;
+      if Blocks[S] <> nil then
+        Blocks[S].Release;
+    end;
+    DrainPoolOrFail(Pool, 30000000000);
     for S := 0 to N16 - 1 do
       Servers[S].Free;
     Gate.Free;
@@ -3494,6 +3730,14 @@ begin
     CheckEqual(Int64(0), Int64(R_), 'drained running');
     CheckEqual(Int64(0), Int64(Q_), 'drained queued');
   finally
+    { 失败路径安全：放屏障+排空再释放（与 N16 同形）。 }
+    for S := 0 to 3 do
+    begin
+      Released[S] := True;
+      if Blocks[S] <> nil then
+        Blocks[S].Release;
+    end;
+    DrainPoolOrFail(Pool, 30000000000);
     for S := 0 to 3 do
       Servers[S].Free;
     Gate.Free;
@@ -3576,12 +3820,16 @@ begin
     CheckTrue(Has, 'cancel responded immediately while turn blocked');
     { 释放 provider——turn 任务检测取消并退出 }
     (Block as TBlockProvider).Release;
-    CheckTrue(Pool.WaitAllTimeout(5000000000), 'turn task completed after cancel');
+    { 负载硬化：5s→20s（只放宽时间上界）。 }
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'turn task completed after cancel');
     CheckTrue(TJob.Done, 'turn task done');
     { 异步 turn 响应经 sink 回（不丢） }
     CheckTrue(Sink.RecvFrameTimeout(F, 1000000000), 'async turn response delivered via sink');
     CheckTrue(Pos('assistant', F) > 0, 'sink turn response has assistant');
   finally
+    { 失败路径安全：放屏障+排空再释放（turn 任务可能仍阻塞在 provider）。 }
+    (Block as TBlockProvider).Release;
+    DrainPoolOrFail(Pool, 30000000000);
     Server.Free;
     Gates.Free;
   end;
@@ -5691,7 +5939,8 @@ begin
     finally
       Gates.Release('qq-1');
     end;
-    CheckTrue(Pool.WaitAllTimeout(5000000000), 'waiter turn task finished');
+    { 负载硬化：5s→20s（只放宽时间上界）。 }
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'waiter turn task finished');
     CheckTrue(Job.Done and Job.HasResp, 'waiter responded');
     CheckTrue(Job.Resp.Kind = rkResult, 'waiter result kind');
     CheckTrue(Pos('"cancelled":true', Job.Resp.Result) > 0, 'waiter never ran, cancelled');
@@ -5704,6 +5953,8 @@ begin
     CheckTrue(Root.ObjectGet('cancel').ObjectGet('cancelled').AsBool,
       'queue cancel attributed');
   finally
+    { 失败路径安全：holder 已在内层 finally 释放（waiter 可推进）；排空再释放。 }
+    DrainPoolOrFail(Pool, 30000000000);
     Server.Free;
     Gates.Free;
   end;
@@ -5761,7 +6012,8 @@ begin
     CheckTrue(Has and (R.Kind = rkResult), 'cross-end cancel immediate null');
     CheckTrue(Gates.BroadcastCount > Base, 'broadcast reached running turn');
     (Block as TBlockProvider).Release;
-    CheckTrue(Pool.WaitAllTimeout(5000000000), 'A turn task finished');
+    { 负载硬化：5s→20s（只放宽时间上界）。 }
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'A turn task finished');
     CheckTrue(Job.Done, 'A turn done');
     CheckEqual(Int64(0), Gates.QueueDepth('xc-1'), 'gate drains');
     { 两端同见 cancelled（A 经广播 token，B 经自身 CancelSync + 共享归因）。 }
@@ -5786,6 +6038,9 @@ begin
       R, Has);
     CheckTrue(Has and (R.Kind = rkResult), 'second end cancel still null');
   finally
+    { 失败路径安全：放屏障+排空再释放（A 的 turn 任务可能仍在飞）。 }
+    (Block as TBlockProvider).Release;
+    DrainPoolOrFail(Pool, 30000000000);
     A.Free;
     B.Free;
     Gates.Free;
@@ -5800,12 +6055,12 @@ var
 begin
   Reg := TApprovalRegistry.Create;
   try
-    CheckTrue(Reg.Claim('cx-1', 'k1', 'A', True, W) = acoFirst, 'first claims');
-    CheckTrue(Reg.Claim('cx-1', 'k1', 'B', False, W) = acoSuperseded, 'same key superseded');
-    CheckTrue(Reg.Claim('cx-2', 'k1', 'A', True, W) = acoFirst, 'other session isolated');
+    CheckTrue(Reg.Claim('cx-1', 'k1', 0, 'A', True, W) = acoFirst, 'first claims');
+    CheckTrue(Reg.Claim('cx-1', 'k1', 0, 'B', False, W) = acoSuperseded, 'same key superseded');
+    CheckTrue(Reg.Claim('cx-2', 'k1', 0, 'A', True, W) = acoFirst, 'other session isolated');
     Reg.ClearSession('cx-1');
-    CheckTrue(Reg.Claim('cx-1', 'k1', 'B', False, W) = acoFirst, 'cleared session re-decidable');
-    CheckTrue(Reg.Claim('cx-2', 'k1', 'B', False, W) = acoSuperseded, 'other session kept');
+    CheckTrue(Reg.Claim('cx-1', 'k1', 0, 'B', False, W) = acoFirst, 'cleared session re-decidable');
+    CheckTrue(Reg.Claim('cx-2', 'k1', 0, 'B', False, W) = acoSuperseded, 'other session kept');
     Reg.ClearSession('');
     CheckEqual(Int64(2), Int64(Reg.EntryCount), 'empty clear no-op');
   finally
@@ -7003,6 +7258,10 @@ begin
   T.Test('turn/run operationId dedup (MC1.4 K2a)', @TestTurnRunOperationIdDedup);
   T.Test('turn/run operationId replay across reload (MC1.4 K2a)',
     @TestTurnRunOperationIdReplayAcrossReload);
+  T.Test('approval generation partition (MC1.4 K3 pure)', @TestApprovalGenerationPure);
+  T.Test('approval decide generation stale (MC1.4 K3 RPC)',
+    @TestApprovalDecideGenerationStale);
+  T.Test('state generation read invariant (MC1.4 K3)', @TestStateGenerationReadInvariant);
   T.Test('didOpen registers document (M12 S7)', @TestDidOpenRegistersDocument);
   T.Test('didChange/didClose update+remove (M12 S7)', @TestDidChangeAndDidClose);
   T.Test('bad didOpen uri ignored (M12 S7)', @TestDidOpenBadUriIgnored);

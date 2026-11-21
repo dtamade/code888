@@ -85,6 +85,12 @@ type
     procedure ResolveAdmittedOperation(const AOperationId: string;
       AOk: Boolean; const AResponseJson: string; ACode: Integer;
       const AMessage: string);
+    { MC1.4 K3：turn 代际高水位（FOperationMu 守护）。裸 FToken 对每次排他
+      操作递增（state/bind/cancel 皆推高），不能作审批代际判据；仅 turn 真
+      接受点调 NoteTurnGeneration 录本 turn 租约 token。decide 校验/stale
+      判定与 state 快照 generation 同源于此。 }
+    procedure NoteTurnGeneration(AToken: Int64);
+    function GetTurnGeneration: Int64;
     procedure ReplacePayload(const APayload: IServerSessionPayload;
       const AOperation: IServerSessionOperation);
     property Id: string read GetId;
@@ -92,6 +98,7 @@ type
     property Payload: IServerSessionPayload read GetPayload;
     property EventCount: Int64 read GetEventCount;
     property IsBusy: Boolean read GetIsBusy;
+    property TurnGeneration: Int64 read GetTurnGeneration;
   end;
   TServerSessionOwners = array of IServerSessionOwner;
   TServerSessionBuilder = reference to function: IServerSessionPayload;
@@ -200,6 +207,9 @@ type
     FReadyState: Integer;
     FActive, FCancelRequested, FExecuting: Boolean;
     FToken: Int64;
+    { MC1.4 K3：turn 代际高水位（仅 turn 真接受点 Note；与裸 FToken 分家——
+      state/bind/cancel 操作推 FToken 不推此值）。FOperationMu 守护。 }
+    FTurnGeneration: Int64;
     { MC1.4 K2b：admitted 单条目（TryBeginOperation 排他⇒至多一条在飞接受；
       FOperationMu 守护）。条目存在⇔已接受未 Resolve；EndOperation 安全网
       兜底意外路径（附件不永挂）。 }
@@ -231,6 +241,8 @@ type
     procedure ResolveAdmittedOperation(const AOperationId: string;
       AOk: Boolean; const AResponseJson: string; ACode: Integer;
       const AMessage: string);
+    procedure NoteTurnGeneration(AToken: Int64);
+    function GetTurnGeneration: Int64;
     procedure ReplacePayload(const APayload: IServerSessionPayload;
       const AOperation: IServerSessionOperation);
   end;
@@ -597,6 +609,24 @@ begin
         Attachments[I].NotifyError(ACode, AMessage);
     except on E: TObject do ; end;
   Attachments := nil;
+end;
+
+{ MC1.4 K3：turn 代际高水位——仅 turn 真接受点调用（agent 两执行路共享锚）。
+  单调不回退（防御乱序调用）；与裸 FToken 分家：state/bind/cancel 等操作
+  推 FToken 不推此值，审批 decide 代际校验以此为准。 }
+procedure TSessionOwner.NoteTurnGeneration(AToken: Int64);
+begin
+  FOperationMu.Acquire;
+  try
+    if AToken > FTurnGeneration then
+      FTurnGeneration := AToken;
+  finally FOperationMu.Release; end;
+end;
+
+function TSessionOwner.GetTurnGeneration: Int64;
+begin
+  FOperationMu.Acquire;
+  try Result := FTurnGeneration; finally FOperationMu.Release; end;
 end;
 
 procedure TSessionOwner.EndOperation(AToken: Int64);

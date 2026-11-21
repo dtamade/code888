@@ -3029,7 +3029,9 @@ begin
       CheckTrue(platform_thread_create(LThread, @ServeTaskProc, LArgs) = 0,
         'serve thread spawned');
       try
-        LClient.SetReadDeadline(TDeadline.After(TDuration.FromSeconds(10)));
+        { 负载硬化（K2 策略延续）：10s→30s——共享机 load 20+ 时 turn 请求
+          可超 10s（实证 39s 测试）；只放宽时间上界，语义不变。 }
+        LClient.SetReadDeadline(TDeadline.After(TDuration.FromSeconds(30)));
         try
           repeat
             N := LClient.Read(LChunk[0], SizeOf(LChunk));
@@ -3040,7 +3042,7 @@ begin
           until HttpRespComplete(Result);
         except
           on E: Exception do
-            ;
+            Result := Result + '<read-error: ' + E.ClassName + ': ' + E.Message + '>';
         end;
       finally
         { 先关客户端：服务端 keep-alive 读会立即 EOF 退出，join 不被
@@ -3334,6 +3336,17 @@ var
     end;
   end;
 
+  { 两段式捕获：FPC 先求值拼接实参再调 ReadOne（probe 实证），直接
+    CheckTrue(ReadOne, '…'+ReadError) 恒报旧值（空）——先调用再拼新值，
+    读失败诊断不再被吞。 }
+  procedure CheckRead(const AMsg: string);
+  var
+    Ok: Boolean;
+  begin
+    Ok := ReadOne;
+    CheckTrue(Ok, AMsg + ReadError);
+  end;
+
   procedure Collect;
   begin
     if not (D.Msg.Kind in [rkResult, rkError]) then Exit;
@@ -3409,11 +3422,11 @@ begin
     CheckTrue(Reply.Kind = rkResult, 'MC1.3 WS daemon control connection is ready');
     Ws := ConnectWebSocket('ws://127.0.0.1:' +
       IntToStr(L.LocalAddr.Port) + '/ws',
-      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+      TWebSocketOptions.Default.WithReadTimeout(15000).WithWriteTimeout(5000));
     Send('mc13-create', 'code888/session/create',
       '{"id":"mc13-open-stream","root":"' + Root + '"}');
     repeat
-      CheckTrue(ReadOne, 'create WS response: ' + ReadError);
+      CheckRead('create WS response: ');
     until D.Msg.Kind in [rkResult, rkError];
     CheckEqual('mc13-create', D.Msg.IdStr, 'create ID preserved');
     CheckTrue(D.Msg.Kind = rkResult, 'create succeeds before running the stream');
@@ -3438,7 +3451,7 @@ begin
     Probe.Release.SetEvent;
     while not TurnSeen do
     begin
-      CheckTrue(ReadOne, 'terminal response after explicit release: ' + ReadError);
+      CheckRead('terminal response after explicit release: ');
       Collect;
     end;
     CheckTrue(TurnReply.Kind = rkResult, 'cancelled turn returns original request ID once');
@@ -3527,6 +3540,17 @@ var
     end;
   end;
 
+  { 两段式捕获：FPC 先求值拼接实参再调 ReadOne（probe 实证），直接
+    CheckTrue(ReadOne, '…'+ReadError) 恒报旧值（空）——先调用再拼新值，
+    读失败诊断不再被吞。 }
+  procedure CheckRead(const AMsg: string);
+  var
+    Ok: Boolean;
+  begin
+    Ok := ReadOne;
+    CheckTrue(Ok, AMsg + ReadError);
+  end;
+
   procedure Collect;
   begin
     if (D.Msg.Kind = rkNotification) and (D.Msg.Method = 'code888/event') then
@@ -3609,17 +3633,17 @@ begin
     CheckTrue(Reply.Kind = rkResult, 'K2b WS daemon control connection is ready');
     Ws := ConnectWebSocket('ws://127.0.0.1:' +
       IntToStr(L.LocalAddr.Port) + '/ws',
-      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+      TWebSocketOptions.Default.WithReadTimeout(15000).WithWriteTimeout(5000));
     Send('k2-create', 'code888/session/create',
       '{"id":"k2-sess-a","root":"' + Root + '"}');
     repeat
-      CheckTrue(ReadOne, 'create WS response: ' + ReadError);
+      CheckRead('create WS response: ');
     until D.Msg.Kind in [rkResult, rkError];
     CheckTrue(D.Msg.Kind = rkResult, 'session A created');
     Send('k2-b-create', 'code888/session/create',
       '{"id":"k2-sess-b","root":"' + Root + '"}');
     repeat
-      CheckTrue(ReadOne, 'create B WS response: ' + ReadError);
+      CheckRead('create B WS response: ');
     until D.Msg.Kind in [rkResult, rkError];
     CheckTrue(D.Msg.Kind = rkResult, 'session B created');
     Send('k2-orig', 'code888/turn/run',
@@ -3650,23 +3674,29 @@ begin
     Probe.Release.SetEvent;
     while not (OrigSeen and RetrySeen and BSeen) do
     begin
-      CheckTrue(ReadOne, 'terminal responses after release: ' + ReadError);
+      CheckRead('terminal responses after release: ');
       Collect;
     end;
-    CheckTrue(OrigReply.Kind = rkResult, 'original terminal is result');
+    CheckTrue(OrigReply.Kind = rkResult, 'original terminal is result; got code=' +
+      IntToStr(OrigReply.Error.Code) + ' msg=' + OrigReply.Error.Message +
+      ' data=' + OrigReply.Error.Data);
     CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', OrigReply.Result) > 0,
       'original carries stream assistant');
     CheckTrue(Pos('"deduped"', OrigReply.Result) = 0, 'original not marked deduped');
-    CheckTrue(RetryReply.Kind = rkResult, 'attached retry terminal is result');
+    CheckTrue(RetryReply.Kind = rkResult, 'attached retry terminal is result; got code=' +
+      IntToStr(RetryReply.Error.Code) + ' msg=' + RetryReply.Error.Message +
+      ' data=' + RetryReply.Error.Data);
     CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', RetryReply.Result) > 0,
       'attached retry carries original assistant');
     CheckTrue(Pos('"deduped":true', RetryReply.Result) > 0, 'attached retry marked deduped');
-    CheckTrue(BReply.Kind = rkResult, 'other session turn completes');
+    CheckTrue(BReply.Kind = rkResult, 'other session turn completes; got code=' +
+      IntToStr(BReply.Error.Code) + ' msg=' + BReply.Error.Message +
+      ' data=' + BReply.Error.Data);
     CheckEqual(2, Probe.Calls, 'provider exactly once per operation across attach');
     { 完成后新连接重放：零 provider 调用（事件日志推导，跨连接同真相）。 }
     Ws2 := ConnectWebSocket('ws://127.0.0.1:' +
       IntToStr(L.LocalAddr.Port) + '/ws',
-      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+      TWebSocketOptions.Default.WithReadTimeout(15000).WithWriteTimeout(5000));
     Ws2.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest('k2-load',
       'code888/session/load', '{"id":"k2-sess-a"}')));
     repeat
@@ -3691,7 +3721,7 @@ begin
     Send('k2-fresh', 'code888/turn/run',
       '{"sessionId":"k2-sess-a","text":"fresh","operationId":"op-K2"}');
     repeat
-      CheckTrue(ReadOne, 'fresh opId response: ' + ReadError);
+      CheckRead('fresh opId response: ');
     until (D.Msg.Kind in [rkResult, rkError]) and (D.Msg.IdStr = 'k2-fresh');
     FreshReply := D.Msg;
     CheckTrue(FreshReply.Kind = rkResult, 'fresh opId executes');
@@ -3778,6 +3808,17 @@ var
     end;
   end;
 
+  { 两段式捕获：FPC 先求值拼接实参再调 ReadOne（probe 实证），直接
+    CheckTrue(ReadOne, '…'+ReadError) 恒报旧值（空）——先调用再拼新值，
+    读失败诊断不再被吞。 }
+  procedure CheckRead(const AMsg: string);
+  var
+    Ok: Boolean;
+  begin
+    Ok := ReadOne;
+    CheckTrue(Ok, AMsg + ReadError);
+  end;
+
   procedure Collect;
   begin
     if not (D.Msg.Kind in [rkResult, rkError]) then Exit;
@@ -3852,17 +3893,17 @@ begin
     CheckTrue(Reply.Kind = rkResult, 'K2b cross WS daemon control connection is ready');
     Ws := ConnectWebSocket('ws://127.0.0.1:' +
       IntToStr(L.LocalAddr.Port) + '/ws',
-      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+      TWebSocketOptions.Default.WithReadTimeout(15000).WithWriteTimeout(5000));
     Send('k2x-create', 'code888/session/create',
       '{"id":"k2x-sess-a","root":"' + Root + '"}');
     repeat
-      CheckTrue(ReadOne, 'create WS response: ' + ReadError);
+      CheckRead('create WS response: ');
     until D.Msg.Kind in [rkResult, rkError];
     CheckTrue(D.Msg.Kind = rkResult, 'session A created');
     Send('k2x-b-create', 'code888/session/create',
       '{"id":"k2x-sess-b","root":"' + Root + '"}');
     repeat
-      CheckTrue(ReadOne, 'create B WS response: ' + ReadError);
+      CheckRead('create B WS response: ');
     until D.Msg.Kind in [rkResult, rkError];
     CheckTrue(D.Msg.Kind = rkResult, 'session B created');
     Send('k2x-orig', 'code888/turn/run',
@@ -3872,7 +3913,7 @@ begin
     { 第二连接 load 同会话后重试同键：必须跨连接附着。 }
     Ws2 := ConnectWebSocket('ws://127.0.0.1:' +
       IntToStr(L.LocalAddr.Port) + '/ws',
-      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+      TWebSocketOptions.Default.WithReadTimeout(15000).WithWriteTimeout(5000));
     Ws2.WriteText(EncodeJsonRpcMessage(MakeJsonRpcRequest('k2x-load',
       'code888/session/load', '{"id":"k2x-sess-a"}')));
     repeat
@@ -3915,12 +3956,16 @@ begin
     Probe.Release.SetEvent;
     while not (OrigSeen and BSeen) do
     begin
-      CheckTrue(ReadOne, 'Ws1 terminals after release: ' + ReadError);
+      CheckRead('Ws1 terminals after release: ');
       Collect;
     end;
-    CheckTrue(OrigReply.Kind = rkResult, 'original terminal is result');
+    CheckTrue(OrigReply.Kind = rkResult, 'original terminal is result; got code=' +
+      IntToStr(OrigReply.Error.Code) + ' msg=' + OrigReply.Error.Message +
+      ' data=' + OrigReply.Error.Data);
     CheckTrue(Pos('"deduped"', OrigReply.Result) = 0, 'original not marked deduped');
-    CheckTrue(BReply.Kind = rkResult, 'other session turn completes');
+    CheckTrue(BReply.Kind = rkResult, 'other session turn completes; got code=' +
+      IntToStr(BReply.Error.Code) + ' msg=' + BReply.Error.Message +
+      ' data=' + BReply.Error.Data);
     for I := 1 to 64 do
     begin
       if XSeen then Break;
@@ -3941,7 +3986,9 @@ begin
       end;
     end;
     CheckTrue(XSeen, 'cross-conn attached retry receives terminal: ' + ReadError);
-    CheckTrue(XReply.Kind = rkResult, 'cross-conn attach terminal is result');
+    CheckTrue(XReply.Kind = rkResult, 'cross-conn attach terminal is result; got code=' +
+      IntToStr(XReply.Error.Code) + ' msg=' + XReply.Error.Message +
+      ' data=' + XReply.Error.Data);
     CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', XReply.Result) > 0,
       'cross-conn attach carries original assistant');
     CheckTrue(Pos('"deduped":true', XReply.Result) > 0, 'cross-conn attach marked deduped');
@@ -4033,6 +4080,17 @@ var
     end;
   end;
 
+  { 两段式捕获：FPC 先求值拼接实参再调 ReadOne（probe 实证），直接
+    CheckTrue(ReadOne, '…'+ReadError) 恒报旧值（空）——先调用再拼新值，
+    读失败诊断不再被吞。 }
+  procedure CheckRead(const AMsg: string);
+  var
+    Ok: Boolean;
+  begin
+    Ok := ReadOne;
+    CheckTrue(Ok, AMsg + ReadError);
+  end;
+
   procedure Collect;
   begin
     if (D.Msg.Kind = rkNotification) and (D.Msg.Method = 'code888/event') then
@@ -4112,11 +4170,11 @@ begin
     CheckTrue(Reply.Kind = rkResult, 'K2b queued-recheck WS daemon control connection is ready');
     Ws := ConnectWebSocket('ws://127.0.0.1:' +
       IntToStr(L.LocalAddr.Port) + '/ws',
-      TWebSocketOptions.Default.WithReadTimeout(5000).WithWriteTimeout(5000));
+      TWebSocketOptions.Default.WithReadTimeout(15000).WithWriteTimeout(5000));
     Send('k2q-create', 'code888/session/create',
       '{"id":"k2q-sess","root":"' + Root + '"}');
     repeat
-      CheckTrue(ReadOne, 'create WS response: ' + ReadError);
+      CheckRead('create WS response: ');
     until D.Msg.Kind in [rkResult, rkError];
     CheckTrue(D.Msg.Kind = rkResult, 'session created');
     Send('q-blocker', 'code888/turn/run',
@@ -4131,7 +4189,7 @@ begin
     for I := 1 to 64 do
     begin
       if QueueSeen >= 2 then Break;
-      CheckTrue(ReadOne, 'queue witness read: ' + ReadError);
+      CheckRead('queue witness read: ');
       Collect;
     end;
     CheckEqual(2, QueueSeen,
@@ -4140,11 +4198,15 @@ begin
     Probe.Release.SetEvent;
     while not (OrigSeen and RetrySeen) do
     begin
-      CheckTrue(ReadOne, 'terminal responses after release: ' + ReadError);
+      CheckRead('terminal responses after release: ');
       Collect;
     end;
-    CheckTrue(OrigReply.Kind = rkResult, 'orig terminal is result');
-    CheckTrue(RetryReply.Kind = rkResult, 'retry terminal is result');
+    CheckTrue(OrigReply.Kind = rkResult, 'orig terminal is result; got code=' +
+      IntToStr(OrigReply.Error.Code) + ' msg=' + OrigReply.Error.Message +
+      ' data=' + OrigReply.Error.Data);
+    CheckTrue(RetryReply.Kind = rkResult, 'retry terminal is result; got code=' +
+      IntToStr(RetryReply.Error.Code) + ' msg=' + RetryReply.Error.Message +
+      ' data=' + RetryReply.Error.Data);
     CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', OrigReply.Result) > 0,
       'orig carries stream assistant');
     CheckTrue(Pos('"assistant":"' + ControlledStreamText + '"', RetryReply.Result) > 0,

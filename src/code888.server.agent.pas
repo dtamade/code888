@@ -2858,16 +2858,22 @@ end;
   首决 `{ok:true,first:true,approved}`；后到 `-32602` + data
   （`ApprovalSupersededData` 单源，形 `{"code":<码>,"retryable":false,"approved":<首决>}`）；
   表满 `-32002` + `retryable:true`（fail-closed）。
-  跟随端可决（双端之第二端）；未知会话走 absent 三分码。 }
+  跟随端可决（双端之第二端）；未知会话走 absent 三分码。
+  MC1.4 K3：generation=turn 代际（owner.TurnGeneration 高水位）。在场且失配
+  → `-32602` + `ApprovalStaleData`（approval-stale，先于 Claim 不录痕迹）；
+  在场且匹配→按该代际 Claim（跨 turn 同键各槽独立）；缺席→盖当前代际
+  （legacy 兼容，新旧端混用同槽仲裁）。 }
 function TAgentServer.HandleApprovalDecide(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue; const SessId: string;
   const Ent: TAgentEntryHandle): Boolean;
 var
-  KeyV, ApprovedV: TJsonValue;
+  KeyV, ApprovedV, GenV: TJsonValue;
   Key, Owner, Data: string;
   Approved, WinnerApproved: Boolean;
   Outcome: TApprovalClaimOutcome;
+  Gen, CurGen: Int64;
+  SessionOwner: IServerSessionOwner;
   B: IJsonBuilder;
 begin
   Result := False;
@@ -2886,11 +2892,40 @@ begin
     Exit;
   end;
   Approved := ApprovedV.AsBool;
+  { MC1.4 K3：当前 turn 代际取 owner.TurnGeneration（turn token 高水位；
+    state/bind/cancel 推裸 FToken 不推此值）；nil owner 防御路径→0。 }
+  SessionOwner := LeaseOwner(Ent);
+  if SessionOwner <> nil then
+    CurGen := SessionOwner.TurnGeneration
+  else
+    CurGen := 0;
+  { 缺席→盖当前代际（legacy 客户端无代际表达；盖当前保新旧端同槽首决赢）。 }
+  Gen := CurGen;
+  GenV := P.ObjectGet('generation');
+  if GenV.IsValid then
+  begin
+    if GenV.Kind <> jnkInt then
+    begin
+      RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+        'generation must be an integer', AResponse, AHasResponse);
+      Exit;
+    end;
+    Gen := GenV.AsInt;
+    if Gen <> CurGen then
+    begin
+      { stale 类型化拒绝先于 Claim：旧审批对新 turn 请求无效，不录痕迹。 }
+      AResponse := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INVALID_PARAMS,
+        'approval belongs to a stale turn generation', ApprovalStaleData);
+      CopyJsonRpcId(AMsg, AResponse);
+      AHasResponse := True;
+      Exit;
+    end;
+  end;
   if IsFollower then
     Owner := 'follower'
   else
     Owner := 'leader';
-  Outcome := FApprovals.Claim(SessId, Key, Owner, Approved, WinnerApproved);
+  Outcome := FApprovals.Claim(SessId, Key, Gen, Owner, Approved, WinnerApproved);
   case Outcome of
     acoFirst:
       begin
@@ -4219,6 +4254,10 @@ begin
       session 串行不变量破；gate/响应/在飞占位三者一并交给机器终态回调。
       细节抽成 StartTurnMachine：内联进来会让本过程过大，FPC 在这条链上
       直接崩（Internal error 200408162），拆开既绕开也更好读。}
+    { MC1.4 K3：turn 代际锚——真接受即录本 turn 租约 token（两执行路共享；
+      先于 accepted/执行，与 K2 时序同锚）。state/bind/cancel 等操作推裸
+      FToken 不推此值；审批 decide 代际校验与 state generation 同源于此。 }
+    SessionOwner.NoteTurnGeneration(Operation.Token);
     { MC1.4 K2：真接受 → 录 accepted（两执行路同序：严格先于本 turn 的
       user 消息与 done）。准入前拒绝（shed/忙/cancel-skip/参数错）已在上方
       退出，不录持久痕迹、可重试。best-effort：日志失败不阻断执行（未录
@@ -4489,6 +4528,11 @@ begin
   { S1：daemon 快照新鲜度（TryEnter miss 即门外快照，stale:true；旧端忽略）。 }
   B.Key('stale');
   B.Bool(StaleSnap);
+  { MC1.4 K3：turn 代际（owner turn token 高水位；加性，旧端忽略）。Pin 已
+    释放后读（FOperationMu 与 FDataLock 零锁序交集）；state/get 与 event/stream
+    首帧/reset 共用本快照单源⇒双端同值。客户端以此绑 approval/decide generation。 }
+  B.Key('generation');
+  B.Int(Owner.TurnGeneration);
   B.EndObject;
   Result := B.ToString;
 end;

@@ -154,10 +154,13 @@ begin
     [SF('sessionId', 'string', False)], 'StateSnapshot|SessionsList');
   { S2 双端审批仲裁（先到为准，后到 -32602 + data.code=approval-superseded；
     跟随端可决；key=MakeApprovalKey(tool,input)，session 域隔离；
-    位置钉死：state/get 之后、documents 之前）。 }
+    位置钉死：state/get 之后、documents 之前）。
+    MC1.4 K3：generation=turn 代际（optional；在场失配→-32602 approval-stale
+    先于 Claim 不录痕；缺席=盖当前代际，向后兼容）。 }
   WriteMethod(B, 'code888/approval/decide',
     [SF('sessionId', 'string', True), SF('key', 'string', True),
-     SF('approved', 'boolean', True)], 'ApprovalRace');
+     SF('approved', 'boolean', True), SF('generation', 'integer', False)],
+    'ApprovalRace');
   { P3-bpui1 断点管理三方法（key 服务端 BreakpointServerKeyOf 单源生成
     （P2-18：input 缺席即 tool-name-only 名键）；set/clear
     忙态 -32602 breakpoint-busy；单会话 64 封顶 -32002 breakpoint-shed；
