@@ -143,4 +143,4 @@
   - **诚实注**：k3-http2 一轮（load 21）same-conn 门曾红在 `original terminal is result`（orig 终态 error，旧诊断吞细节未捕获 error 体）；硬化后两轮全套件未复现。诊断已就位，复现即有详情——**不声称该单次瞬态已根因定案**。
 - **扩大回归与静态门**：`make test-server` 9 套 **436/0/6 RC=0**（agent 162→165，余套不变：rpc 25/transport 13/daemon 87/diag 7/superset 14/http 95+6skip/loopback 10/sessions 20）；check-core 193/0；check-modules PASS（edges=3333 **无新 src 边**——sessions 接口扩参不增 uses，allowlist 无需 regen）；GEN 4045→**4048**（testing.md 粘 --emit 块，--check RC=0）；docs-check PASS。schema 冻结门不动（方法集 31+K17CheckParam additive，K1 先例）；事件 kinds 7 不变。
 - **文档同步**：CONTRACT S2 后新增「审批代际 K3」条（分区/stale/缺席盖章/快照 generation/帽增长注记/交互面现状）；codeServer888 §6e K3 闭环+硬化两条 evidence bullet+FToken 复用句修正；ROADMAP §0 当前轮/下一刀（K4）；testing.md GEN。
-- FULL=1 make test 全绿仍待低负载窗（test-session T-11 环境饥饿定案沿用，与 K3 零交集）。MC1.3 checkbox 仍未勾（WS reply 保留槽预算待第二次 core 反哺）。MC1.4 checkbox 未勾（K4 pre-start 取消待做）。
+- FULL=1 make test 全绿仍待低负载窗（test-session T-11 环境饥饿定案沿用，与 K3 零交集）。MC1.3 checkbox 仍未勾（WS reply 保留槽预算待第二次 core 反哺）。MC1.4 checkbox 未勾（K4 pre-start 取消待做）。**K3 已提交 `e453a3b2`**（12 文件 +541/−79，含门硬化与文档；提交后工作树干净）。
