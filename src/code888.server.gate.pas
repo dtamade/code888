@@ -81,6 +81,9 @@ type
         { L3/T3：取消归因（cancel 置位记 By；新 turn 起跑清零）。 }
         Cancelled: Boolean;
         CancelBy: string;
+        { K4：取消代际计数（FLock 域单源；MarkCancelled 单 choke point Inc；
+          ClearCancelled 只抹旗标不清 seq——pre-start 窗唯一存活信号）。 }
+        CancelSeq: Int64;
         { L3/T3：跨端打断登记（运行中 turn 的取消过程；随 turn 窗口增删）。 }
         Hooks: array of TGateCancelHook;
       end;
@@ -148,6 +151,8 @@ type
     procedure MarkCancelled(const AId, ABy: string);
     function IsCancelled(const AId: string; out ABy: string): Boolean;
     procedure ClearCancelled(const AId: string);
+    { K4：取消代际读（FLock 短临界；缺席=0 不建条目；ClearCancelled 不清）。 }
+    function CancelSeq(const AId: string): Int64;
     { L3/T3：跨端打断（运行方登记/注销，取消方广播；返回命中登记数）。 }
     procedure RegisterCancel(const AId: string; AProc: TGateCancelProc;
       AData: Pointer);
@@ -897,6 +902,7 @@ begin
     begin
       FItems[Idx].Cancelled := True;
       FItems[Idx].CancelBy := ABy;
+      Inc(FItems[Idx].CancelSeq);
       FItems[Idx].LastMs := QWord(GetTickCount64);
     end;
   finally
@@ -921,6 +927,22 @@ begin
         Result := True;
         ABy := FItems[Idx].CancelBy;
       end;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TSessionGateTable.CancelSeq(const AId: string): Int64;
+var
+  Idx: Integer;
+begin
+  Result := 0;
+  if AId = '' then
+    Exit;
+  FLock.Acquire;
+  try
+    if FindIndexLocked(AId, Idx) then
+      Result := FItems[Idx].CancelSeq;
   finally
     FLock.Release;
   end;

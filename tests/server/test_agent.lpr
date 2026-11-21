@@ -3835,6 +3835,655 @@ begin
   end;
 end;
 
+{ ── MC1.4 K4：pre-start 取消代际修复（红门先行；设计单源 codeServer888 §6e）──
+  缺陷：cancel RPC 在 turn 起跑前到达（取票后~DoPrepare 前）被双重覆盖——
+  ClearCancelled 抹门表旗标 + DoPrepare.NewTurnCancel 重建 token + SetStateByEnum
+  覆盖 FState ⇒ 取消丢失、turn 正常完成。修复=gate TItem.CancelSeq 代际计数 +
+  HandleTurnRun 起跑后复验（AsyncHanded 后 CancelSeq>baseline → Target.RequestCancel）。
+  夹具形状：推送型屏障 provider——DoStream 直接 QI ILLMCompletionPush，命中 →
+  StartPush → sfSuspend 准入线程立即归还 ⇒ 复验在飞跑；非推送 completion 会同步
+  阻塞准入线程，复验事后跑不可判别。StartPush 自 submit 本地读-推 proc（勿委托
+  StartPushCompletion——native-first QI 对实现 ILLMCompletionPush 的自身会递归）。 }
+
+type
+  { K4 推送屏障泵参数（读 + 推循环整段放泵面）。 }
+  PK4PushArgs = ^TK4PushArgs;
+  TK4PushArgs = record
+    Comp: ILLMCompletion;
+    Sink: ILLMDeltaSink;
+  end;
+
+  { K4 推送屏障 completion：首 delta 后扣屏障（无限屏障，Release 放行；120s 仅
+    兜底防挂死）。每 turn 新建实例——屏障一次性，Release 后不再扣。 }
+  TK4PushCompletion = class(TInterfacedObject, ILLMCompletion,
+    ILLMCompletionPush)
+  private
+    FBarrier: IEvent;
+    FEnteredEv: IEvent;
+    FIndex: Integer;
+    FGen: Integer;
+  public
+    constructor Create(AGen: Integer);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+    function StartPush(const ASink: ILLMDeltaSink;
+      const APump: ILLMPumpSubmit): Boolean;
+    property Entered: IEvent read FEnteredEv;
+    property Gen: Integer read FGen;
+    procedure Release;
+  end;
+
+  { K4 推送屏障 provider：每次 ChatCompletion 新建 completion（FKeep 锚住当前
+    实例生命周期；FCurrent 为同对象类型视图；FGuard 守护交换）。 }
+  TK4PushProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FGuard: ISpinLock;
+    FKeep: ILLMCompletion;
+    FCurrent: TK4PushCompletion;
+    FGen: Integer;
+  public
+    constructor Create;
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    function Current: TK4PushCompletion;
+    procedure ReleaseCurrent;
+  end;
+
+  { K4 准入探针记录（L1 握手）：探针置 ProbeIn 后等 CancelDone；主线程收到
+    ProbeIn → 直调 Handle(cancel) → 置 CancelDone。 }
+  TK4AdmitProbe = record
+    ProbeIn: IEvent;
+    CancelDone: IEvent;
+  end;
+  PK4AdmitProbe = ^TK4AdmitProbe;
+
+  { K4 专用 turn job：DoneEv 见证 RunTurnAsync 返回（=准入已返回，含复验）。
+    不触碰既有 TTurnJob（字段未全初始化，加字段有垃圾指针风险）。 }
+  TK4TurnJob = record
+    Server: TAgentServer;
+    Msg: TJsonRpcMessage;
+    DoneEv: IEvent;
+  end;
+  PK4TurnJob = ^TK4TurnJob;
+
+procedure K4PumpProc(AData: Pointer);
+var
+  A: PK4PushArgs;
+  D: TStreamDelta;
+  ErrMsg: string;
+begin
+  A := PK4PushArgs(AData);
+  if A = nil then
+    Exit;
+  ErrMsg := '';
+  try
+    while A^.Comp.NextDelta(D) do
+    begin
+      if not A^.Sink.OnDelta(D) then
+        Break;
+    end;
+  except
+    on Ex: TObject do
+      ErrMsg := CurrentExceptionMessage;
+  end;
+  { OnStreamEnd 必到恰一次（K70 活性契约）。 }
+  A^.Sink.OnStreamEnd(ErrMsg);
+  A^.Comp := nil;
+  A^.Sink := nil;
+  Dispose(A);
+end;
+
+constructor TK4PushCompletion.Create(AGen: Integer);
+begin
+  inherited Create;
+  FBarrier := Event;
+  FEnteredEv := Event;
+  FIndex := 0;
+  FGen := AGen;
+end;
+
+function TK4PushCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+begin
+  Result := False;
+  Delta := EmptyStreamDelta;
+  if FIndex >= 2 then
+    Exit;
+  { 首 delta 后扣屏障：无限等待（Release 放行）；120s 仅兜底防挂死。 }
+  if FIndex = 1 then
+    FBarrier.WaitTimeout(120000000000);
+  if FIndex = 0 then
+  begin
+    Delta.Kind := sdkTextDelta;
+    Delta.Text := 'k4-push-reply';
+    FEnteredEv.SetEvent;
+  end
+  else
+  begin
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frStop;
+    Delta.HasUsage := True;
+    Delta.Usage.InputTokens := 1;
+    Delta.Usage.OutputTokens := 1;
+    Delta.Usage.TotalTokens := 2;
+    Delta.Done := True;
+  end;
+  Inc(FIndex);
+  Result := True;
+end;
+
+procedure TK4PushCompletion.Cancel;
+begin
+  { 取消经 runtime token + sink 面生效（OnDelta=False 收束）；屏障由门测
+    Release 控制，provider 侧不自行放行。 }
+end;
+
+function TK4PushCompletion.StartPush(const ASink: ILLMDeltaSink;
+  const APump: ILLMPumpSubmit): Boolean;
+var
+  A: PK4PushArgs;
+begin
+  Result := False;
+  if (ASink = nil) or (APump = nil) then
+    Exit;
+  New(A);
+  A^.Comp := Self;
+  A^.Sink := ASink;
+  APump.Submit(@K4PumpProc, A);
+  Result := True;
+end;
+
+procedure TK4PushCompletion.Release;
+begin
+  FBarrier.SetEvent;
+end;
+
+constructor TK4PushProvider.Create;
+begin
+  inherited Create;
+  FGuard := SpinLock;
+  FKeep := nil;
+  FCurrent := nil;
+  FGen := 0;
+end;
+
+procedure TK4PushProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TK4PushProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TK4PushProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TK4PushProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TK4PushProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TK4PushProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  C: TK4PushCompletion;
+  K: ILLMCompletion;
+begin
+  FGuard.Acquire;
+  try
+    Inc(FGen);
+    C := TK4PushCompletion.Create(FGen);
+    FKeep := C;
+    FCurrent := C;
+    K := FKeep;
+  finally
+    FGuard.Release;
+  end;
+  Result := K;
+end;
+
+function TK4PushProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+function TK4PushProvider.Current: TK4PushCompletion;
+begin
+  FGuard.Acquire;
+  try
+    Result := FCurrent;
+  finally
+    FGuard.Release;
+  end;
+end;
+
+procedure TK4PushProvider.ReleaseCurrent;
+var
+  C: TK4PushCompletion;
+begin
+  FGuard.Acquire;
+  try
+    C := FCurrent;
+  finally
+    FGuard.Release;
+  end;
+  if C <> nil then
+    C.Release;
+end;
+
+procedure K4AdmitProbeProc(AData: Pointer);
+var
+  P: PK4AdmitProbe;
+begin
+  P := PK4AdmitProbe(AData);
+  if P = nil then
+    Exit;
+  P^.ProbeIn.SetEvent;
+  P^.CancelDone.WaitTimeout(20000000000);
+end;
+
+procedure ServeK4TurnJob(AData: Pointer);
+var
+  Job: PK4TurnJob;
+  AsyncTurn: Boolean;
+begin
+  Job := PK4TurnJob(AData);
+  Job^.Server.RunTurnAsync(Job^.Msg, AsyncTurn);
+  Job^.DoneEv.SetEvent;
+end;
+
+{ K4：主线程直调 Handle（控制 RPC 同步就地回包；turn 异步面不受影响）。 }
+procedure K4Handle(AServer: TAgentServer; const AJson: string;
+  var AResponse: TJsonRpcMessage; var AHas: Boolean);
+var
+  DR: TJsonRpcDecodeResult;
+  Stop: Boolean;
+begin
+  DR := DecodeJsonRpcMessage(AJson);
+  AHas := False;
+  Stop := False;
+  AServer.Handle(DR.Msg, AResponse, AHas, Stop);
+end;
+
+{ K4：state/get 读 live state（turn 持中亦可读——stale:true 不影响 state 值，
+  BuildStateSnapshotJson 两路均读 Runtime.GetState）。 }
+function K4StateGet(AServer: TAgentServer; const ASessId: string): string;
+var
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Root, V: TJsonValue;
+begin
+  Result := '';
+  K4Handle(AServer,
+    '{"jsonrpc":"2.0","id":900,"method":"code888/state/get","params":{"sessionId":"' +
+    ASessId + '"}}', R, Has);
+  if not Has then
+    Exit;
+  Root := JsonParse(R.Result).Root;
+  V := Root.ObjectGet('state');
+  if V.IsValid and (V.Kind = jnkString) then
+    Result := V.AsStr.ToString;
+end;
+
+{ K4：非阻塞排空 sink 帧（拼接返回；每帧 100ms 界，空即止）。 }
+function K4DrainSink(ASink: IConnSink): string;
+var
+  F: string;
+begin
+  Result := '';
+  while ASink.RecvFrameTimeout(F, 100000000) do
+    Result := Result + F;
+end;
+
+{ K4：Hub 增量里的 Cancelled session_state 计数（kind+payload 双判；排除
+  turn-cancelled hook 与正常态事件）。RPC/解析失败返 -1 显式暴露。 }
+function K4CancelledStateCount(AServer: TAgentServer; const ASessId: string;
+  ACursor: Int64): Integer;
+var
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Reply: TEventStreamReply;
+  I: Integer;
+begin
+  Result := 0;
+  K4Handle(AServer,
+    '{"jsonrpc":"2.0","id":901,"method":"code888/event/stream","params":{"sessionId":"' +
+    ASessId + '","cursor":' + IntToStr(ACursor) + '}}', R, Has);
+  if not Has then
+    Exit(-1);
+  if not ParseEventStreamReply(R.Result, Reply) then
+    Exit(-1);
+  for I := 0 to Length(Reply.Events) - 1 do
+    if (Reply.Events[I].Kind = 'session_state') and
+      (Pos('"state":"Cancelled"', Reply.Events[I].Payload) > 0) and
+      (Pos('user_cancel', Reply.Events[I].Payload) > 0) then
+      Inc(Result);
+end;
+
+{ K4-L1（W0 pre-start 窗）：取票后、dedup/TryBegin 前 cancel——W0 无等待者
+  不挂 queued，准入必进 StartTurnMachine（正是缺陷窗）；复验对新 token 重
+  apply。红：state='Inferring'（取消被 ClearCancelled+DoPrepare 双重覆盖）；
+  绿：'Cancelled' + Hub 恰一次 Cancelled session_state。 }
+procedure TestK4PreStartCancelW0;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Job: TK4TurnJob;
+  Probe: TK4AdmitProbe;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Comp: TK4PushCompletion;
+  All: string;
+  I: Integer;
+  C0: Int64;
+begin
+  Home := TestTmpRoot('agent-k4l1') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Hub := TEventHub.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Server.SetEventHub(Hub);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":100,"method":"code888/session/create","params":{"id":"k4-l1","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L1 create ok');
+    C0 := Hub.CursorOf('k4-l1');
+    { W0 探针：准入取票后（dedup/TryBegin 前）驻留，等主线程完成 cancel。 }
+    Probe.ProbeIn := Event;
+    Probe.CancelDone := Event;
+    Server.SetTurnAdmitProbe(@K4AdmitProbeProc, @Probe);
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":101,"method":"code888/turn/run","params":{"sessionId":"k4-l1","text":"k4-w0"}}');
+    Job.Server := Server;
+    Job.Msg := DR.Msg;
+    Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    CheckTrue(Probe.ProbeIn.WaitTimeout(20000000000),
+      'K4 L1 admission reached W0 probe');
+    { cancel 落 W0（取票后、TryBegin 前）——直调 Handle，主线程不被 turn 阻塞。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":102,"method":"code888/turn/cancel","params":{"sessionId":"k4-l1"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L1 cancel responded in W0');
+    Probe.CancelDone.SetEvent;
+    { 准入续跑：push 移交 + 复验 + 返回——DoneEv 见证「准入已返回（含复验）」。 }
+    CheckTrue(Job.DoneEv.WaitTimeout(20000000000),
+      'K4 L1 admission returned (incl recheck)');
+    { 泵在首 delta 后扣屏障（无限屏障；Release 放行）。 }
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 1) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 1) and
+      Comp.Entered.WaitTimeout(0), 'K4 L1 turn blocked at provider barrier');
+    { 锚①：扣住期 live state——绿 'Cancelled'；红 'Inferring'（覆盖丢失）。 }
+    CheckEqual('Cancelled', K4StateGet(Server, 'k4-l1'),
+      'K4 L1 state during hold is Cancelled');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L1 turn task completed');
+    { 终态回包经 sink（原请求 ID；结果与取消同形，不作判别锚）。 }
+    All := K4DrainSink(Sink);
+    CheckTrue(Pos('"id":101', All) > 0,
+      'K4 L1 async turn response via sink (original id)');
+    { 锚②：Hub 增量恰一次 Cancelled session_state（排除 turn-cancelled）。 }
+    CheckEqual(1, K4CancelledStateCount(Server, 'k4-l1', C0),
+      'K4 L1 cancelled session_state exactly once');
+  finally
+    Server.SetTurnAdmitProbe(nil, nil);
+    Probe.CancelDone.SetEvent;
+    Prov.ReleaseCurrent;
+    DrainPoolOrFail(Pool, 30000000000);
+    Server.Free;
+    Gates.Free;
+    Hub.Free;
+  end;
+end;
+
+{ K4-L2（mid-block cancel turn1→turn2 正常）：turn1 运行中 cancel（正常
+  RequestCancel 路，runtime 已登记）→ cancelled；turn2 新建 completion，
+  baseline=seq(1)，复验 1>1 否 → 正常。守「迟到取消不 latch 进后继」——
+  NC3（baseline≡0）误复验必红（turn2 扣住期 state 'Cancelled' + 增量有
+  Cancelled session_state）。 }
+procedure TestK4StaleMidBlockCancelNotLatched;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Job1, Job2: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Comp: TK4PushCompletion;
+  All: string;
+  I: Integer;
+  C0, C1: Int64;
+begin
+  Home := TestTmpRoot('agent-k4l2') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Hub := TEventHub.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Server.SetEventHub(Hub);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":200,"method":"code888/session/create","params":{"id":"k4-l2","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L2 create ok');
+    C0 := Hub.CursorOf('k4-l2');
+    { turn1：mid-block cancel（正常 RequestCancel 路）→ cancelled。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":201,"method":"code888/turn/run","params":{"sessionId":"k4-l2","text":"k4-t1"}}');
+    Job1.Server := Server;
+    Job1.Msg := DR.Msg;
+    Job1.DoneEv := Event;
+    Pool.SubmitDirect(@Job1, @ServeK4TurnJob);
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 1) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 1) and
+      Comp.Entered.WaitTimeout(0), 'K4 L2 turn1 entered barrier');
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":202,"method":"code888/turn/cancel","params":{"sessionId":"k4-l2"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L2 turn1 cancel responded');
+    CheckEqual('Cancelled', K4StateGet(Server, 'k4-l2'),
+      'K4 L2 turn1 cancelled during hold');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L2 turn1 task completed');
+    { turn1 的 Cancelled 事件落 Hub 后取基线（有界轮询，确定性见证）。 }
+    I := 0;
+    while (I < 4000) and (K4CancelledStateCount(Server, 'k4-l2', C0) < 1) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckEqual(1, K4CancelledStateCount(Server, 'k4-l2', C0),
+      'K4 L2 turn1 cancelled event in hub');
+    C1 := Hub.CursorOf('k4-l2');
+    { turn2：新 completion（gen 2），无 cancel——复验 1>1 否，不得误伤。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":203,"method":"code888/turn/run","params":{"sessionId":"k4-l2","text":"k4-t2"}}');
+    Job2.Server := Server;
+    Job2.Msg := DR.Msg;
+    Job2.DoneEv := Event;
+    Pool.SubmitDirect(@Job2, @ServeK4TurnJob);
+    CheckTrue(Job2.DoneEv.WaitTimeout(20000000000),
+      'K4 L2 turn2 admission returned (incl recheck)');
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 2) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 2) and
+      Comp.Entered.WaitTimeout(0), 'K4 L2 turn2 entered barrier');
+    { 锚：turn2 扣住期 state 必须仍 'Inferring'（NC3：误复验 → 'Cancelled'）。 }
+    CheckEqual('Inferring', K4StateGet(Server, 'k4-l2'),
+      'K4 L2 turn2 not cancelled by stale generation');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L2 turn2 task completed');
+    All := K4DrainSink(Sink);
+    CheckTrue(Pos('"id":203', All) > 0, 'K4 L2 turn2 response via sink');
+    CheckEqual(0, K4CancelledStateCount(Server, 'k4-l2', C1),
+      'K4 L2 no cancelled state in turn2 increment');
+  finally
+    Prov.ReleaseCurrent;
+    DrainPoolOrFail(Pool, 30000000000);
+    Server.Free;
+    Gates.Free;
+    Hub.Free;
+  end;
+end;
+
+{ K4-L3（空闲 cancel→turn2 正常）：turn1 正常完成建 gate 条目（MarkCancelled/
+  RequestQueuedCancel 均要求条目在）→空闲 cancel（FSink≠nil → RequestCancel，
+  无事件）seq 0→1 → turn2 baseline=1，复验 1>1 否 → 正常。 }
+procedure TestK4IdleCancelNotLatched;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Job1, Job2: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Comp: TK4PushCompletion;
+  All: string;
+  I: Integer;
+  C1: Int64;
+begin
+  Home := TestTmpRoot('agent-k4l3') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Hub := TEventHub.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Server.SetEventHub(Hub);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":300,"method":"code888/session/create","params":{"id":"k4-l3","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L3 create ok');
+    { turn1：正常完成（建 gate 条目）。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":301,"method":"code888/turn/run","params":{"sessionId":"k4-l3","text":"k4-t1"}}');
+    Job1.Server := Server;
+    Job1.Msg := DR.Msg;
+    Job1.DoneEv := Event;
+    Pool.SubmitDirect(@Job1, @ServeK4TurnJob);
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 1) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 1) and
+      Comp.Entered.WaitTimeout(0), 'K4 L3 turn1 entered barrier');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L3 turn1 task completed');
+    C1 := Hub.CursorOf('k4-l3');
+    { 空闲 cancel：FSink≠nil → RequestCancel（无事件）；seq 0→1（条目在）。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":302,"method":"code888/turn/cancel","params":{"sessionId":"k4-l3"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L3 idle cancel responded');
+    { turn2：baseline=1，复验 1>1 否 → 正常。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":303,"method":"code888/turn/run","params":{"sessionId":"k4-l3","text":"k4-t2"}}');
+    Job2.Server := Server;
+    Job2.Msg := DR.Msg;
+    Job2.DoneEv := Event;
+    Pool.SubmitDirect(@Job2, @ServeK4TurnJob);
+    CheckTrue(Job2.DoneEv.WaitTimeout(20000000000),
+      'K4 L3 turn2 admission returned (incl recheck)');
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 2) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 2) and
+      Comp.Entered.WaitTimeout(0), 'K4 L3 turn2 entered barrier');
+    { 锚：turn2 扣住期 state 必须仍 'Inferring'（NC3：误复验 → 'Cancelled'）。 }
+    CheckEqual('Inferring', K4StateGet(Server, 'k4-l3'),
+      'K4 L3 turn2 not cancelled by idle generation');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L3 turn2 task completed');
+    All := K4DrainSink(Sink);
+    CheckTrue(Pos('"id":303', All) > 0, 'K4 L3 turn2 response via sink');
+    CheckEqual(0, K4CancelledStateCount(Server, 'k4-l3', C1),
+      'K4 L3 no cancelled state in turn2 increment');
+  finally
+    Prov.ReleaseCurrent;
+    DrainPoolOrFail(Pool, 30000000000);
+    Server.Free;
+    Gates.Free;
+    Hub.Free;
+  end;
+end;
+
 { 异步 turn 兜底：provider 抛错 → RunTurnAsync 经 sink 回 -32603（带 id），
   而非静默吞掉（旧实现异常逃逸到池 worker，core 池只吞 core 系记 stderr，
   客户端永远等不到响应）。同步直调，无时序依赖。 }
@@ -7273,6 +7922,12 @@ begin
    T.Test('multi-session combo gate+FIFO+peak (E4)', @TestMultiSessionCombo);
    T.Test('multi-session shape N16 mixed lanes (T7)', @TestMultiSessionShapeN16);
    T.Test('non-blocking cancel during turn (M12 S14)', @TestNonBlockingCancel);
+  T.Test('K4 pre-start cancel applied after machine start (W0)',
+    @TestK4PreStartCancelW0);
+  T.Test('K4 stale mid-block cancel not latched into next turn',
+    @TestK4StaleMidBlockCancelNotLatched);
+  T.Test('K4 idle cancel not latched into next turn',
+    @TestK4IdleCancelNotLatched);
   T.Test('async turn error responds -32603 (M12 S14)', @TestAsyncTurnErrorResponds);
    T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);

@@ -164,6 +164,9 @@ type
       缺席，turn 走原同步路径（行为不变）。由 daemon 装配时注入。 }
     FAsyncPump: ILLMPumpSubmit;
     FTurnPool: IThreadPool;
+    { K4 门测缝（红门先行）：准入探针（nil=关闭，零开销）。 }
+    FTurnAdmitProc: TGateCancelProc;
+    FTurnAdmitData: Pointer;
     { K74：turn 终态回调（daemon 装）。异步路的 C7 延迟按整段时长在这里收口。}
     FTurnDone: TProcInt64;
     { M12 S14: 在飞异步 turn 计数 + 等待（Destroy 等其归零，避免 turn 任务用已释放实例） }
@@ -493,6 +496,9 @@ type
     { K74：装配异步面（泵面 + turn 池）。传 nil 泵面 = 关闭异步，turn 走原
       同步路径。daemon 在建 Server 后立刻注入。 }
     procedure SetAsyncPump(const APump: ILLMPumpSubmit; const APool: IThreadPool);
+    { K4 门测缝（红门先行）：准入探针——取票后、dedup/TryBegin 前回调（W0 窗）。
+      nil=关闭，零开销；红门经它确定性复现 pre-start 取消窗。 }
+    procedure SetTurnAdmitProbe(AProc: TGateCancelProc; AData: Pointer);
     procedure SetTurnDoneHook(AProc: TProcInt64);
     { K74：续跑段包裹——把 hook 事件的进程级路由装回本连接。续跑跑在别的池
       线程上（不经 RunTurnAsync），不装则续跑段里的 tool hook 路由到别的连接
@@ -1320,6 +1326,13 @@ procedure TAgentServer.SetAsyncPump(const APump: ILLMPumpSubmit;
 begin
   FAsyncPump := APump;
   FTurnPool := APool;
+end;
+
+procedure TAgentServer.SetTurnAdmitProbe(AProc: TGateCancelProc;
+  AData: Pointer);
+begin
+  FTurnAdmitProc := AProc;
+  FTurnAdmitData := AData;
 end;
 
 procedure TAgentServer.SetTurnDoneHook(AProc: TProcInt64);
@@ -4081,6 +4094,9 @@ var
   SkipBy: string;
   RegActive: Boolean;
   T0: QWord;
+  { K4：取消代际 baseline——取票后立即捕获（先于 dedup IO/执行）；起跑后
+    复验凭它判定 W0/W1/W2 窗内到达的取消并对新 token 重 apply。 }
+  CancelBaseline: Int64;
   { S1+S2：本 turn 票号（AcquireTicket 返；终态凭票归还，迟到归还吞掉）。 }
   MyTicket: Int64;
   SessionOwner: IServerSessionOwner;
@@ -4182,6 +4198,15 @@ begin
     GateHeld := True;
   end;
   try
+  { K4：取消代际 baseline——取票后立即捕获（先于 dedup 磁盘 IO/TryBegin）。
+    seq 域=gate TItem（FLock 域）；ClearCancelled 只抹旗标不清 seq。 }
+  CancelBaseline := 0;
+  if FGates <> nil then
+    CancelBaseline := FGates.CancelSeq(SessId);
+  { K4 门测缝（红门先行）：准入探针——取票后、dedup/TryBegin 前（W0 窗）。
+    nil 零开销。 }
+  if FTurnAdmitProc <> nil then
+    FTurnAdmitProc(FTurnAdmitData);
   { MC1.4 K2b gate 后复检：入口判定 miss 后到占席之间，同键操作可能已被
     接受（在飞→附着）或完成（done→重放）——不复检则排队重试会双跑。
     命中即 Exit：票由外层 finally 归还（AsyncHanded=False），附着响应由
@@ -4280,6 +4305,11 @@ begin
       { L3/T3：登记移交终态回调（本 finally 不注销不释放，由 tramp 接管）。 }
       AsyncHanded := True;
       RegActive := False;
+      { K4：pre-start 取消代际复验——baseline 后到达的取消（W0/W1/W2 窗）
+        被 ClearCancelled/DoPrepare 双重覆盖丢失，此处对**新 token** 重 apply。
+        owner token 守护（FActive∧FToken=AToken）⇒迟到取消不误伤后继。 }
+      if (FGates <> nil) and (FGates.CancelSeq(SessId) > CancelBaseline) then
+        Target.RequestCancel;
     end
     else if ErrMsg <> '' then
     begin

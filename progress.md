@@ -17649,3 +17649,12 @@
 - 诚实注：k3-http2 一轮（load 21）same-conn 门曾红在 original terminal is result（orig 终态 error，旧诊断吞细节）；硬化后两轮全套件未复现，诊断已就位复现即有详情——不声称该单次瞬态已根因定案。FULL=1 make test 全绿仍待低负载窗（test-session T-11 环境饥饿，与 K3 零交集）。
 - 结论：K3 行为门全绿、三负控各精确红、SHA256 恢复一致；全套件确定性根因硬化（UAF+诊断吞失）后 load ~20 连绿。MC1.4 K3 闭环，已提交 **`e453a3b2`**（12 文件 +541/−79；提交后工作树干净）。MC1.3/MC1.4 checkbox 均未勾（MC1.3 待 WS reply 保留槽第二次 core 反哺；MC1.4 待 K4）。
 - 下一步：K3 增量同批提交→K4 pre-start 取消代际修复（确定性屏障复现窄窗：pre-start cancel 落 ClearCancelled 之后、DoPrepare.NewTurnCancel 之前被双重覆盖丢失→起跑后按 generation 复验对新 token 重 apply RequestCancel，代际锚复用 FTurnGeneration，五仓一致不 latch；红门先行→实现→负控）。
+
+## R-B85-MC1.4-K4 — pre-start 取消代际修复（2026-11-22，红门阶段）
+
+- 时间：2026-11-22 约 06:00 CST 起。目标：MC1.4 最后子项 K4——pre-start cancel 窄窗（取票后~DoPrepare 前被 ClearCancelled+NewTurnCancel 双重覆盖丢失）代际修复；红门先行（确定性屏障复现）。
+- 基线：HEAD `32f347d5`（K3 提交+docs pin）。改动（进行中）：docs §6e 去重合并（删 Block B 重复块；B 独有红线——快 provider 禁用/StartPush 自 submit 递归警告/W0 Depth=1 说明——并入 Block A 单源）；agent.pas 缝 SetTurnAdmitProbe（红阶段仅缝：GateHeld 后 W0 探针，nil 零开销；baseline 捕获与 AsyncHanded 后复验待绿阶段）；test_agent.lpr 内联推送屏障夹具（ILLMCompletionPush 自 submit 本地读-推 proc）+K4 job（DoneEv:IEvent 见证准入返回，另立不改 TTurnJob）+L1/L2/L3 三门。
+- 验证（红→绿→三负控→恢复→回归→静态门）：红 **167/1**（L1 精确红 `state during hold is Cancelled: expected "Cancelled", actual "Inferring"`——取消被 ClearCancelled+DoPrepare 双重覆盖丢失；L2/L3 绿=设计矩阵 NC1 等价面）→绿 **168/0/0**（锚①扣住期 Cancelled + 锚② Hub 增量恰一次 Cancelled session_state）。NC1 撤复验 **167/1 仅 L1 红**；NC2 撤 `Inc(CancelSeq)` **167/1 仅 L1 红**；NC3 baseline≡0 **166/2**（L1 绿；L2/L3 红在 `turn2 not cancelled`——误复验按 stale seq 取消 turn2）。SHA256 恢复复绿 168/0/0（三文件 `sha256sum -c` 成功）。`make test-server` 9 套 **439/0/6 RC=0**（agent 165→168，余套不变）；check-core 193/0；check-modules PASS（edges=3333 无新边）；GEN 4048→**4051**（testing.md 粘 --emit 块）；docs-check PASS。证据 build/logs/mc14/k4-{red,green,nc1,nc2,nc3,regreen,test-server,check-core,check-modules,docs-check}.log + k4-src.sha256。
+- 诚实注（sha 基线竞态，已修复流程）：`k4-src.sha256` 首版与 NC1 编辑同消息并行取证，agent.pas 基线（`ed3db5f4…`）实际捕获到 NC1 突变态（gate/test 未变故匹配；`sha256sum -c` 半红暴露）。按 `git diff` 核对恢复内容恰为预期 K4 增量（无 NC 残留）后复绿 168/0/0 并重建基线（`118da9e1…`）。教训：SHA256 基线必须独立消息取证，禁止与写操作并行。
+- 结论：K4 闭环——pre-start 取消（W0/W1/W2 三窗）经 gate TItem.CancelSeq 代际 + 起跑后复验对新 token 重 apply，确定性屏障三门+三负控全谱精确；零 sessions/runtime/turn 改动、wire 零变化。MC1.4 全部子项（K1/K2/K3/K4）闭环。
+- 下一步：K4 feat+docs pin 提交 → 勾 MC1.4 → MC1.3 收口（WS reply 保留槽预算第二次 core 反哺，独立 worktree）→ MC1.5 运行负控与扩大验证。
