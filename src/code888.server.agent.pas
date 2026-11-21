@@ -73,6 +73,11 @@ type
     异步路的 C7 延迟按整段时长在这里收口。 }
   TProcInt64 = procedure(ALatencyMs: Int64);
 
+  { MC1.3：出站第三档——裸 JSON-RPC 回调（WS 事件驱动路径注入）。
+    APayload 为已编码 JSON 文本（无 LSP 帧）；AUserData = TAgentServer
+    实例（Pointer），写回方从 server.RpcSinkCtx 取连接出站端点。 }
+  TJsonRpcSinkFn = procedure(const APayload: string; const AUserData: Pointer);
+
   { M12 S7: LSP 文档注册表（server 级；VSCode 窗口 = 进程 = D24 语义）。
     K5b：存储搬运至 agent.documents facet（TAgentDocStore）；此处类型别名
     保兼容，字段由 FDocStore 持有。 }
@@ -135,6 +140,10 @@ type
       全局语义）。 }
     FStopEvent: IEvent;
     FWriteFn: TJsonRpcWriteFn;
+    { MC1.3：出站第三档（WS 事件驱动路径）；见 SetJsonRpcSinkFn。 }
+    FJsonRpcSinkFn: TJsonRpcSinkFn;
+    { MC1.3：回投上下文（连接的 WS 帧会话）；见 SetRpcSinkCtx。 }
+    FRpcSinkCtx: IInterface;
     FToolsEnabled: Boolean;
     FMcpStore: TMcpStore;
     FProviderOverride: TLLMProvider;
@@ -466,6 +475,19 @@ type
     { S1：出站槽位切换（daemon 握手后同实例切异步；会话句柄沿用，无悬空）。
       接口赋值原子；调用方保证切换时无在飞读写（测试直调串行）。 }
     procedure SetSink(const ASink: IConnSink);
+    { MC1.3：出站第三档——裸 JSON-RPC 回调（WS 事件驱动路径注入）；
+      APayload 为已编码 JSON 文本，无 LSP 帧。写回点三档单源：
+      FSink → FJsonRpcSinkFn → FWriteFn。nil=未装（既有语义）。 }
+    procedure SetJsonRpcSinkFn(const AFn: TJsonRpcSinkFn);
+    { MC1.3：回投上下文（IInterface 引用，原子赋值）。WS sink 装配时
+      放连接的帧会话；daemon 的写回函数经它取本连接出站端点。
+      连接关闭时由装配方置 nil。 }
+    procedure SetRpcSinkCtx(const ACtx: IInterface);
+    function RpcSinkCtx: IInterface;
+    { MC1.3：出站三档单源（线程安全；FJsonRpcSinkFn 由 WS sink 保证）。
+      AJson 为裸 JSON 文本（无 LSP 帧）；AReply=True 走 reply 语义
+      （有界保留槽），False 走通知语义。 }
+    procedure EmitRpcText(const AJson: string; AReply: Boolean);
     { K74：装配异步面（泵面 + turn 池）。传 nil 泵面 = 关闭异步，turn 走原
       同步路径。daemon 在建 Server 后立刻注入。 }
     procedure SetAsyncPump(const APump: ILLMPumpSubmit; const APool: IThreadPool);
@@ -1195,6 +1217,58 @@ end;
 procedure TAgentServer.SetSink(const ASink: IConnSink);
 begin
   FSink := ASink;
+end;
+
+procedure TAgentServer.SetJsonRpcSinkFn(const AFn: TJsonRpcSinkFn);
+begin
+  FJsonRpcSinkFn := AFn;
+end;
+
+procedure TAgentServer.SetRpcSinkCtx(const ACtx: IInterface);
+begin
+  FRpcSinkCtx := ACtx;
+end;
+
+function TAgentServer.RpcSinkCtx: IInterface;
+begin
+  Result := FRpcSinkCtx;
+end;
+
+procedure TAgentServer.EmitRpcText(const AJson: string; AReply: Boolean);
+var
+  F: string;
+begin
+  { 出站三档单源：FSink（daemon 队列；LSP 帧头在此补齐）→
+    FJsonRpcSinkFn（WS 帧会话；裸 JSON，无 LSP 帧）→
+    FWriteFn（cli stdio / 测试直写；裸 JSON-RPC wire 与 LSP 同一约定：
+    本档历史上收 FramePayload 帧——见调用点，各调用点已统一改传裸 JSON，
+    本档补帧头保持 wire 兼容）。 }
+  if FSink <> nil then
+  begin
+    F := FramePayload(AJson);
+    if AReply then
+    begin
+      if not FSink.TryEnqueueReply(F) then
+        OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
+    end
+    else
+    begin
+      if not FSink.TryEnqueue(F) then
+        OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
+    end;
+    Exit;
+  end;
+  if FJsonRpcSinkFn <> nil then
+  begin
+    if AJson <> '' then
+      FJsonRpcSinkFn(AJson, Pointer(Self));
+    Exit;
+  end;
+  if (FWriteFn <> nil) and (AJson <> '') then
+  begin
+    F := FramePayload(AJson);
+    FWriteFn(F[1], SizeUInt(Length(F)));
+  end;
 end;
 
 procedure TAgentServer.SetProviderOverride(const AProvider: TLLMProvider);
@@ -3574,12 +3648,8 @@ begin
           'turn failed: ' + CurrentExceptionMessage, Response, HasResp);
       end;
     end;
-    if (Srv.FSink <> nil) and HasResp then
-    begin
-      F := FramePayload(EncodeJsonRpcMessage(Response));
-      if (F <> '') and (not Srv.FSink.TryEnqueueReply(F)) then
-        OutStatSlowDropUnlessClosed(Srv.FSink, Int64(Length(F)));
-    end;
+    if HasResp then
+      Srv.EmitRpcText(EncodeJsonRpcMessage(Response), True);
     if HasResp and (Response.Kind = rkResult) then
     try
       if C.Msg.IdIsInt then FrameId := IntToStr(C.Msg.IdInt)
@@ -4518,7 +4588,6 @@ var
   AResponse: TJsonRpcMessage;
   HasResp, Stop: Boolean;
   Prev: TAgentServer;
-  F: string;
 begin
   { 在飞 +1：Destroy 会等归零（连接关闭时 turn 任务仍在使用本实例）；
     C5 缺陷 A：经 Retain/Release，使 reactor 的 FreeDeferred 能把「归零后
@@ -4536,14 +4605,8 @@ begin
         回调（此刻 HasResp=False）——这就是「有没有交出去」的无侵入判据，
         不用给 Handle 再加一个出参去穿四层。}
       AAsyncTurn := not HasResp;
-      if HasResp and (FSink <> nil) then
-      begin
-        F := FramePayload(EncodeJsonRpcMessage(AResponse));
-        if Length(F) > 0 then
-          if not FSink.TryEnqueueReply(F) then
-            { H-H：关后迟到分桶（daemon 同形）。 }
-            OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
-      end;
+      if HasResp then
+        EmitRpcText(EncodeJsonRpcMessage(AResponse), True);
     except
       on E: TObject do
       begin
@@ -4551,18 +4614,12 @@ begin
           （provider/IO 等）外抛 → 此处给客户端一个 -32603 交代。同步路径
           由 RunJsonRpcLoop 兜底；此处无 loop，必须自兜，否则客户端静默挂死、
           非 core 系异常还会杀死池 worker（core 池只吞 core 系记 stderr）。 }
-        if FSink <> nil then
+        if (FSink <> nil) or (FJsonRpcSinkFn <> nil) then
         begin
           RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
             'turn failed: ' + CurrentExceptionMessage, AResponse, HasResp);
           if HasResp then
-          begin
-            F := FramePayload(EncodeJsonRpcMessage(AResponse));
-            if Length(F) > 0 then
-              if not FSink.TryEnqueueReply(F) then
-                { H-H：关后迟到分桶（daemon 同形）。 }
-                OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
-          end;
+            EmitRpcText(EncodeJsonRpcMessage(AResponse), True);
         end;
       end;
     end;
@@ -4683,14 +4740,13 @@ procedure TAgentServer.EmitEvent(const ASessId, AKind, APayload: string;
 var
   B: IJsonBuilder;
   N: TJsonRpcMessage;
-  F: string;
   SubOK: Boolean;
 begin
   { P2-161 W4：先发布到进程级事件环（跨连接跟随的真相源），再做本连接
     订阅过滤。hub 只存 kind/payload 原文，不解释会话语义；nil = 无共享。 }
   if APublish and (FEventHub <> nil) then
     FEventHub.Publish(ASessId, AKind, APayload);
-  if FWriteFn = nil then
+  if (FWriteFn = nil) and (FJsonRpcSinkFn = nil) then
     Exit;
   { M12 后置刀: per-connection 订阅过滤——白名单非空且不含该 kind 则丢弃。
     M14 R2: 跟随会话维合取——sessionIds 非空且不含该 sessionId 则丢弃。
@@ -4721,20 +4777,7 @@ begin
   end;
   B.EndObject;
   N := MakeJsonRpcNotification('code888/event', B.ToString);
-  F := FramePayload(EncodeJsonRpcMessage(N));
-  if Length(F) > 0 then
-  begin
-    { M12 S14: daemon 异步模式 → 入连接出站队列（线程安全，turn 任务线程可用）；
-      否则直写（cli stdio / 测试单线程）。 }
-    if FSink <> nil then
-    begin
-      if not FSink.TryEnqueue(F) then
-        { H-H：关后迟到分桶（daemon 同形）。 }
-        OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
-    end
-    else
-      FWriteFn(F[1], SizeUInt(Length(F)));
-  end;
+  EmitRpcText(EncodeJsonRpcMessage(N), False);
 end;
 
 procedure TAgentServer.HandleHook(const ACtx: THookContext);

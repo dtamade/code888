@@ -20,6 +20,8 @@ uses
   nextpas.core.http.websocket,
   nextpas.core.http.sse,
   nextpas.core.net.server.base,
+  nextpas.core.net.server,
+  nextpas.core.net.server.ws,
   code888.server.rpc,
   code888.server.agent,
   code888.server.gate,
@@ -64,6 +66,19 @@ function HttpPrefixIsMethod(const ABuf: string): Boolean;
   最多读 7 字节，无线程、无语义改动。 }
 function ConnSniffHttp(const AConn: ITcpStream; out ASniff: string): Boolean;
 
+{ MC1.3：WS 帧分派回调。daemon 装配时注入 AgentHandlerDaemon 的包装，
+  避免 http→daemon 循环 uses。返回 True=响应已写回或已 defer，
+  False=无响应（调用方按需回 method not found）。 }
+type
+  TWsRpcDispatch = function(const AMsg: TJsonRpcMessage;
+    const AServer: TAgentServer;
+    const ASession: IWebSocketFrameSession): Boolean;
+
+{ MC1.3：注册/注销 WS 分派回调（daemon 装配与关停时调用；
+  未注册时 /ws 走旧同步 UpgradeWebSocket 回环，行为不变）。 }
+procedure SetWsRpcDispatch(const ADispatch: TWsRpcDispatch);
+function WsRpcDispatchInstalled: Boolean;
+
 implementation
 
 uses
@@ -71,7 +86,125 @@ uses
   nextpas.core.text.strings,
   nextpas.core.bytes.ops.text,
   nextpas.core.http.headers,
-  nextpas.core.io;
+  nextpas.core.net.server.ws.session,
+  nextpas.core.io,
+  code888.server.transport;
+
+{ MC1.3：注册/注销 WS 分派回调（daemon 装配与关停时调用；
+  未注册时 /ws 走旧同步 UpgradeWebSocket 回环，行为不变）。 }
+var
+  GWsRpcDispatch: TWsRpcDispatch = nil;
+
+procedure SetWsRpcDispatch(const ADispatch: TWsRpcDispatch);
+begin
+  GWsRpcDispatch := ADispatch;
+end;
+
+function WsRpcDispatchInstalled: Boolean;
+begin
+  Result := GWsRpcDispatch <> nil;
+end;
+
+type
+  { MC1.3：/ws 事件驱动 sink。连接生命周期归 core 帧会话；本 sink 强引用
+    agent server 保活（turn 异步任务的响应在 server 终态后仍需写回），
+    reactor 上下文里分发 JSON-RPC，deferred 响应经 SendTextFromWorker
+    回投（原请求 ID 由 agent 构造的响应自带）。 }
+  TWsAgentSink = class(TInterfacedObject, IWebSocketFrameSink)
+  private
+    FServer: TAgentServer;
+    FDispatch: TWsRpcDispatch;
+    FSession: IWebSocketFrameSession;
+    FClosed: Boolean;
+  public
+    constructor Create(const AServer: TAgentServer;
+      const ADispatch: TWsRpcDispatch);
+    destructor Destroy; override;
+    procedure SessionTo(const ASession: IWebSocketFrameSession);
+    procedure OnSessionEvent(const AEvent: TNetWsSessionEvent;
+      const AFrame: TNetWsFrame);
+  end;
+
+constructor TWsAgentSink.Create(const AServer: TAgentServer;
+  const ADispatch: TWsRpcDispatch);
+begin
+  inherited Create;
+  FServer := AServer;
+  FDispatch := ADispatch;
+  FClosed := False;
+  { 生命周期对齐 daemon 连接模型：在飞 +1 覆盖「移交后连接仍活」窗口；
+    Closed 时 FreeDeferred（在飞 0 当场释放，否则交最后退出者）。 }
+  FServer.RetainInFlight;
+end;
+
+destructor TWsAgentSink.Destroy;
+begin
+  if (FServer <> nil) and (not FClosed) then
+    FServer.ReleaseInFlight;
+  FSession := nil;
+  FServer := nil;
+  inherited Destroy;
+end;
+
+procedure TWsAgentSink.SessionTo(const ASession: IWebSocketFrameSession);
+begin
+  FSession := ASession;
+  { daemon 分派回调经 server.RpcSinkCtx 找回本连接出站端点（原子引用）。 }
+  if FServer <> nil then
+    FServer.SetRpcSinkCtx(ASession);
+end;
+
+procedure TWsAgentSink.OnSessionEvent(const AEvent: TNetWsSessionEvent;
+  const AFrame: TNetWsFrame);
+var
+  D: TJsonRpcDecodeResult;
+  Resp: TJsonRpcMessage;
+begin
+  case AEvent of
+    nwsEventFrame:
+      begin
+        if (AFrame.Opcode <> 1) or (Length(AFrame.Payload) = 0) then
+          Exit;
+        D := DecodeJsonRpcMessage(BytesToString(AFrame.Payload));
+        if not D.Ok then
+        begin
+          Resp := MakeDecodeErrorResponse(BytesToString(AFrame.Payload), D);
+          if FSession <> nil then
+            FSession.SendText(EncodeJsonRpcMessage(Resp));
+          Exit;
+        end;
+        if (D.Msg.Kind = rkRequest) and (FSession <> nil) then
+        begin
+          { 请求：交 daemon 注入的分派回调（控制同步回复、turn 异步）。
+            回调返回 False=方法未处理，按 JSON-RPC 回 -32601。 }
+          if not FDispatch(D.Msg, FServer, FSession) then
+          begin
+            Resp := MakeJsonRpcError(D.Msg.IdStr, JSONRPC_METHOD_NOT_FOUND,
+              'method not found: ' + D.Msg.Method, '');
+            CopyJsonRpcId(D.Msg, Resp);
+            FSession.SendText(EncodeJsonRpcMessage(Resp));
+          end;
+        end;
+      end;
+    nwsEventClosed:
+      begin
+        { 传输终止：断开 sink 对 server 的引用链。turn 仍在飞时 FreeDeferred
+          把释放交最后退出者（与 daemon reactor 摘除同模型）；在飞 0 当场
+          释放。ctx 先清——迟到终态的回投在 daemon sink 里静默丢弃。 }
+        FClosed := True;
+        if FServer <> nil then
+        begin
+          FServer.SetRpcSinkCtx(nil);
+          FServer.FreeDeferred;
+          { 归还 sink 的连接占位：在飞归零者释放（turn 仍在飞则交其收尾）。
+            漏还则 FFreeRequested 永悬、server 泄漏。 }
+          FServer.ReleaseInFlight;
+        end;
+        FSession := nil;
+        FServer := nil;
+      end;
+  end;
+end;
 
 function ReadRequestBody(const AReq: IHttpRequest): string;
 var
@@ -217,6 +350,7 @@ begin
     var
       LToken: string;
       LServer: TAgentServer;
+      LSink: TWsAgentSink;
       LSock: IWebSocket;
       LFrame: TWebSocketFrame;
       LRespText: string;
@@ -236,6 +370,28 @@ begin
       end;
       LServer := TAgentServer.Create(AHome, nil, AGates, nil, AAuthToken, nil,
         nil, nil, LSessions);
+      if WsRpcDispatchInstalled then
+      begin
+        { MC1.3：事件驱动 /ws——升级后连接交 core 帧会话（reactor 单
+          I/O owner），控制请求在 reactor 上下文同步分发（state/cancel
+          即时回复），turn/run 经 daemon 注入的分派回调异步执行、
+          终态按原请求 ID 经 worker-push 回投。与 /rpc 同源：owner/hub
+          随 registry，鉴权仍归本连接。移交后连接归新会话所有，
+          LServer 由 sink 强引用保活，handler 不再 Free。 }
+        if (AAuthToken = '') or ConstantTimeStrEq(LToken, AAuthToken) then
+          LServer.MarkTransportAuthed;
+        LSink := TWsAgentSink.Create(LServer, GWsRpcDispatch);
+        try
+          LSink.SessionTo(UpgradeWebSocketHandoff(AReq, AW, LSink,
+            TNetWsFrameSessionOptions.Default));
+        except
+          { 升级失败：sink 析构已回滚在飞占位，此处补 server 释放
+            （成功路径由 sink 的 Closed 分支 FreeDeferred 收口）。 }
+          LServer.Free;
+          raise;
+        end;
+        Exit;
+      end;
       try
         { 与 /rpc 同源：owner/hub 随 registry，鉴权仍归本连接。 }
         if (AAuthToken = '') or ConstantTimeStrEq(LToken, AAuthToken) then

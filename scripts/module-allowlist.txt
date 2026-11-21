@@ -1032,12 +1032,14 @@ code888.server.daemon	nextpas.core.exception	baseline	-
 code888.server.daemon	nextpas.core.net	baseline	-
 code888.server.daemon	nextpas.core.net.intf	baseline	-
 code888.server.daemon	nextpas.core.net.server.base	baseline	-
+code888.server.daemon	nextpas.core.net.server.ws.session	baseline	-
 code888.server.daemon	nextpas.core.net.sync	baseline	-
 code888.server.daemon	nextpas.core.platform.io	baseline	-
 code888.server.daemon	nextpas.core.platform.io.base	baseline	-
 code888.server.daemon	nextpas.core.platform.thread	baseline	-
 code888.server.daemon	nextpas.core.sync	baseline	-
 code888.server.daemon	nextpas.core.sync.intf	baseline	-
+code888.server.daemon	nextpas.core.system.sysutils	baseline	-
 code888.server.daemon	nextpas.core.thread	baseline	-
 code888.server.daemon	nextpas.core.thread.intf	baseline	-
 code888.server.daemon	nextpas.core.time.cpu	baseline	-
@@ -1080,6 +1082,7 @@ code888.server.http	code888.server.eventhub	baseline	-
 code888.server.http	code888.server.gate	baseline	-
 code888.server.http	code888.server.rpc	baseline	-
 code888.server.http	code888.server.sessions	baseline	-
+code888.server.http	code888.server.transport	baseline	-
 code888.server.http	code888.server.web	baseline	-
 code888.server.http	nextpas.core.base	baseline	-
 code888.server.http	nextpas.core.bytes.ops.text	baseline	-
@@ -1093,7 +1096,10 @@ code888.server.http	nextpas.core.http.sse	baseline	-
 code888.server.http	nextpas.core.http.websocket	baseline	-
 code888.server.http	nextpas.core.io	baseline	-
 code888.server.http	nextpas.core.net.intf	baseline	-
+code888.server.http	nextpas.core.net.server	baseline	-
 code888.server.http	nextpas.core.net.server.base	baseline	-
+code888.server.http	nextpas.core.net.server.ws	baseline	-
+code888.server.http	nextpas.core.net.server.ws.session	baseline	-
 code888.server.http	nextpas.core.text.conv	baseline	-
 code888.server.http	nextpas.core.text.strings	baseline	-
 code888.server.ide	nextpas.core.base	baseline	-

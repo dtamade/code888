@@ -379,6 +379,8 @@ uses
   nextpas.core.platform.io,
   nextpas.core.platform.io.base,
   nextpas.core.net.server.base,
+  nextpas.core.net.server.ws.session,
+  nextpas.core.system.sysutils,
   { C8.1：SSEFeederLiveCount —— 出站 HTTP feeder 线程在飞数。provider.http 的
     interface 不引用任何 code888.server 单元，故此处引用无循环依赖。 }
   code888.provider.http,
@@ -388,6 +390,69 @@ uses
   code888.server.relay.audit
   { K74：ILLMPumpSubmit/TPumpProc 缝的单元由接口段引入（H-E 加 NewPoolPump
     缝需接口可见；实现段不再重复引，FPC 禁两段同单元）。 };
+
+{ MC1.3：WS sink 的 daemon 侧写回——裸 JSON 经帧会话 worker-push 出站。
+  AUserData = TAgentServer 实例；从 server.RpcSinkCtx 取连接的 WS 帧会话
+  （http 的 TWsAgentSink 装配时注入）。连接关闭时 ctx 由 sink 清 nil，
+  迟到终态在此静默丢弃（与 daemon DropClosed 语义一致）。 }
+procedure WsDaemonSinkFn(const APayload: string; const AUserData: Pointer); forward;
+
+{ MC1.3：WS 请求分派（http 的 TWsAgentSink 在 reactor 上下文调用）。
+  AgentHandlerDaemon 语义原样复用：控制请求同步回复（经 server 的
+  EmitRpcText → FJsonRpcSinkFn → WsDaemonSinkFn → SendTextFromWorker
+  即时回投），turn/run 交 daemon 池异步执行、终态按原请求 ID 同路回投。 }
+function WsRpcDaemonDispatch(const AMsg: TJsonRpcMessage;
+  const AServer: TAgentServer;
+  const ASession: IWebSocketFrameSession): Boolean; forward;
+procedure WsDaemonSinkFn(const APayload: string; const AUserData: Pointer);
+var
+  Srv: TAgentServer;
+  Sess: IWebSocketFrameSession;
+begin
+  if (AUserData = nil) or (APayload = '') then
+    Exit;
+  Srv := TAgentServer(AUserData);
+  if not Supports(Srv.RpcSinkCtx, IWebSocketFrameSession, Sess) or (Sess = nil) then
+    Exit;
+  Sess.SendTextFromWorker(APayload);
+end;
+
+function WsRpcDaemonDispatch(const AMsg: TJsonRpcMessage;
+  const AServer: TAgentServer;
+  const ASession: IWebSocketFrameSession): Boolean;
+var
+  Resp: TJsonRpcMessage;
+  Has, Stop, Deferred: Boolean;
+begin
+  Result := True;
+  { 每连接会话与写回上下文装配（原子赋值；连接关闭时由 http sink 清）。 }
+  AServer.SetRpcSinkCtx(ASession);
+  AServer.SetJsonRpcSinkFn(@WsDaemonSinkFn);
+  Has := False;
+  Stop := False;
+  Deferred := False;
+  try
+    AgentHandlerDaemon(AMsg, Resp, Has, Stop, Deferred, Pointer(AServer));
+  except
+    on E: TObject do
+    begin
+      { 与 ReactorRunFrame 的兜底同形：分发异常回 -32603，连接不断。 }
+      if AMsg.Kind = rkRequest then
+      begin
+        Resp := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INTERNAL_ERROR,
+          'internal error: ' + CurrentExceptionMessage, '');
+        CopyJsonRpcId(AMsg, Resp);
+        ASession.SendText(EncodeJsonRpcMessage(Resp));
+      end;
+      Exit;
+    end;
+  end;
+  { 同步响应：reactor owner 上下文直接 SendText（deferred 由 agent 终态
+    回调走 EmitRpcText → FJsonRpcSinkFn → WsDaemonSinkFn 的
+    SendTextFromWorker 回投，两档各归其线程上下文）。 }
+  if Has then
+    ASession.SendText(EncodeJsonRpcMessage(Resp));
+end;
 
 { C2：accept 就绪态（poller 全局句柄；shutdown 路径 best-effort 唤醒）。
   poller 由 Accept 循环线程创建/关闭；GAcceptPollerValid 为 false 时
@@ -1227,11 +1292,21 @@ begin
   { N-T4：先取 Server 再记数（末尾清 nil 前快照；ReleaseInFlight 后对象仍有效）。 }
   LServer := AWaiter.Server;
   RecordDaemonShed(LServer, AReason);
-  F := MakeTurnShed(AWaiter.Msg, AReason);
-  if (AWaiter.Sink <> nil) and (Length(F) > 0) then
-    if not AWaiter.Sink.TryEnqueueReply(F) then
-      { H-H：关后迟到分桶（同上）。 }
-      OutStatSlowDropUnlessClosed(AWaiter.Sink, Int64(Length(F)));
+  { shed 错帧回**入队时捕获的**连接 Sink（S1 槽位切换后 server.FSink 可能
+    已换——shed 仍归原连接，旧语义逐字不变：满丢 SlowDrop、关后 DropClosed）。
+    MC1.3：WS 等位者无 LSP Sink（OutSink=nil），经 server 出站第三档
+    （FJsonRpcSinkFn）回投；EmitRpcText 非阻塞，持 TurnWaitMu 安全。 }
+  if AWaiter.Sink <> nil then
+  begin
+    F := MakeTurnShed(AWaiter.Msg, AReason);
+    if Length(F) > 0 then
+      if not AWaiter.Sink.TryEnqueueReply(F) then
+        { H-H：关后迟到分桶（同上）。 }
+        OutStatSlowDropUnlessClosed(AWaiter.Sink, Int64(Length(F)));
+  end
+  else if LServer <> nil then
+    LServer.EmitRpcText(EncodeJsonRpcMessage(
+      MakeTurnShedMessage(AWaiter.Msg, AReason)), True);
   WakeAcceptPoller;
   if AWaiter.Server <> nil then
     AWaiter.Server.ReleaseInFlight;
@@ -2345,6 +2420,10 @@ begin
   { R-B84：HTTP 面与 TCP 面共用**同一个** hub——网页/手机经 /rpc 轮询
     `event/stream` 才能看到与本地一致的真相。 }
   HttpRouter := NewServerHttpRouter(AHome, Gates, AAuthToken, EventHub, Sessions);
+  { MC1.3：/ws 事件驱动分派注入——reactor 上下文同步控制 + turn 异步。
+    未建池（测试直连）不注入：/ws 走旧同步回环，行为不变。 }
+  if (Pool <> nil) then
+    SetWsRpcDispatch(@WsRpcDaemonDispatch);
   GStopEvent := StopEv;
   { SHUT：每段入口复位 Running（同进程多段先后起停时，上一段的 Done 不污染
     下一段门测；推进单调，复位只走直接赋值——复位点唯一，在此一处）。 }
@@ -2388,6 +2467,9 @@ begin
     { owner 不再接新建/新 operation；现存 turn 在原执行池上完成。 }
     Sessions.BeginShutdown;
     GStopEvent := nil;
+    { MC1.3：先撤 WS 分派注入——后续 /ws（含收尾期迟到升级）回旧同步回环，
+      不再引用即将关停的 GPool/等位队列。 }
+    SetWsRpcDispatch(nil);
     { F7：门表最后释放——运行中 turn 收尾仍碰 FGates（Acquire/Release），先释
       后等池即 use-after-free（三仓一致：共享状态活到在飞归零之后）。 }
     ConnGate := nil;

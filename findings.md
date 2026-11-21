@@ -90,3 +90,14 @@
 - `landing/mc13-accepted-http-origin-20261121` @ `452d7ff2d1a3692680aca68ed11ce8460c90d7e8` 直接以 `3d8254adf937b334c6bd1b7170ba59a86e095a57` 为唯一父提交。原候选 15 路径的二进制 diff 逐字节一致；cookie auth 和本地 bigint 文档均无候选差异。
 - 复验：`make landing-check BASE_REF=3d8254adf9 ...` 及六个 focused suite 共 **282/0/0**（accepted 9、HTTP 158、TCP 65、WS 升级 10、WS 会话 10、prepend 5、cookie auth 25），均 heaptrc 零未释放。HTTP 源码契约和 backfeed-contract 退出 0。当前应用只用既有 API 对候选做隔离编译与六个 HTTP/WS 兼容门，**6/0/0**；未将候选设置为应用依赖，未执行尚红的流中控制门。证据：候选 `build/logs/mc13-origin/results.json`。
 - [PR #29](https://github.com/dtamade/nextPas/pull/29) 为 open、一提交、15 个路径，GitHub 报告 mergeable 但 checks unstable。候选 Linux 验证、Core CI Linux 与 Windows check 注释均为计费或支出限额导致任务未启动；core 当前远端基线的 Linux check 也有同样注释。工具取证仅查询，不能把它推断为代码失败或把本地验证代替托管 CI。已记录到 PR，未合入或推送 main。
+
+## 2026-11-21 PR #29 合入与同 WS 控制接线
+
+- 远端 main 在候选期间前进到 TLS handshake policy `6615a5cb26`。以该已发布提交为基线隔离重放单提交 `215cb3280d`（15 路径二进制 diff 逐字节一致），合入前本地 16 套 **361/0/0** + 源码/反哺契约 RC=0 + 应用兼容 6/0/0；GitHub merge `3ebba70302`（parents `6615a5cb26`+`215cb3280d`）。证据：候选 worktree `build/logs/mc13-origin-v2/results.json`（ok=true、source_unchanged、clean）。托管 CI 仍被计费阻断，合入依据是本地全量门，不是在线 CI。
+- 应用消费检出 `/home/dtamade/projects/nextPas/.worktrees/code888-core-main` @ `3ebba70302` 干净；`make check-core` 193 能力 missing 0。能力登记两条：`unit nextpas.core.net.server;`、`unit nextpas.core.http.server;`（rev advisory）。
+- 接线要点：http 定义 `TWsRpcDispatch` 回调避免 http→daemon 循环 uses；`TWsAgentSink` 生命周期=Create RetainInFlight / Closed SetRpcSinkCtx(nil)+FreeDeferred+ReleaseInFlight（漏还占位则 FFreeRequested 永悬、server 泄漏）；升级失败路径 sink 析构回滚占位+handler except 补 LServer.Free。agent `EmitRpcText` 三档单源，调用点统一传裸 JSON，FSink/FWriteFn 档内补 FramePayload 帧头保持 wire 兼容。daemon `WsRpcDaemonDispatch` 复用 `AgentHandlerDaemon`；同步响应在 reactor owner 上下文 `ASession.SendText`，deferred 终态经 EmitRpcText→FJsonRpcSinkFn→WsDaemonSinkFn→`SendTextFromWorker`（worker 上下文），两档各归其线程。
+- shed 语义教训：`TurnWaitShedLocked` 必须回**入队时捕获的** `AWaiter.Sink`（S1 槽位切换后 server.FSink 可能已换）；全改经 server 出站致 agent 3 门红（H-B/F12/H-H）。恢复 Sink 优先、仅 Sink=nil（WS 等位者）经第三档后 159/0。
+- 锁序/生命周期核查：core `SendTextFromWorker` 仅投 FWorkerPush 队列、事件回调不持出站锁 → 与 TurnWaitMu 无反转；`FreeDeferred`/`ReleaseInFlight` 语义与 public 可见性确认；shutdown 经 GStopEvent 回退可用；shed 快路/等位满经 AResponse 回包（WS 可达）。
+- 红门转绿证据链：focused 1/0/0（68ms）→ 撤注入负控 0/1/0（1.30s，准确红在 state 读截止）→ 恢复 SHA256逐字节一致 → 复绿 1/0/0（69ms）→ 四套 358/0/6 → `make test-server` 9 套 **427/0/6、RC=0、failure_lines=0**。daemon 首轮崩溃=沙箱 TMPDIR 长路径超 UDS 108 字节（环境），短路径后 87/0。
+- 未收口：WS reply 保留槽预算（core 帧会话 worker-push 只有字节上限+溢出断开）需第二次 core 反哺；pre-start cancel 被 `DoPrepare.NewTurnCancel` reset 覆盖的窄窗归 MC1.4。MC1.3  checkbox 保持未勾。
+- 收尾扩大验证通过：隔离 `FULL=1 make check` **RC=0 / 369.7s**（GEN=4039、core-negatives fail-closed、web ui green）；`FULL=1 make test` **RC=0 / 929.7s / 88 套件 3862/0/6**，failure_lines=0，源码摘要前后一致、core `3ebba70302` 前后干净。较 MC1.2 终版 3859 净增 3（断线双腿+同 WS 门）。6 跳过=gated 1–6 opt-in 环境门，不计通过。证据 `build/logs/mc13/final-ws-*`，聚合 `acceptance-ws.json`。

@@ -142,6 +142,8 @@ unit nextpas.core.http.intf;	-	HTTP 接口
 unit nextpas.core.http.message;	-	HTTP 报文
 unit nextpas.core.net;	-	网络 facade
 unit nextpas.core.net.intf;	-	网络接口
+unit nextpas.core.net.server;	3ebba70302	TCP server facade（ITcpServerAcceptedConnection：MC1.3 accepted 连接事件驱动宿主）
+unit nextpas.core.http.server;	3ebba70302	HTTP server facade（THttpServer.ServeAccepted / ServeAcceptedHttpConn evented accepted）
 unit nextpas.core.git;	-	git facade
 
 ## 5. TUI 面

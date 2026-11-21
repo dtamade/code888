@@ -42,6 +42,7 @@ uses
   code888.server.sessions,
   code888.server.eventhub,
   test_stream_fixture,
+  test_daemon_fixture,
   code888.runtime.sched,
   code888.provider,
   code888.provider.fake,
@@ -3291,25 +3292,29 @@ begin
   end;
 end;
 
+{ MC1.3：同一条 WS 在模型流未结束时响应 state/get与 turn/cancel。
+  真 daemon 装配（ServeAcceptLoop：同端口 sniff → accepted evented H1 →
+  /ws UpgradeWebSocketHandoff），turn 经 daemon 池异步、控制在会话 owner
+  上下文同步回复、终态按原请求 ID 经 worker-push 回投。装配/收尾与
+  daemon 双腿门同源（test_daemon_fixture），不另起第二套夹具。 }
 procedure TestHttpWsCancelDuringOpenStream;
+const
+  IO_BOUND_MS = 1500;
 var
-  Gates: TSessionGateTable;
-  Hub: TEventHub;
-  Registry: IServerSessionRegistry;
-  Options: TServerSessionOptions;
-  Router: IHttpRouter;
-  Listener: ITcpListener;
-  Args: PAcceptServeTask;
-  Thread: TPlatformThreadHandle;
-  Dummy: Pointer;
-  Ws: IWebSocket;
+  Cfg: PAcceptCfg;
+  Ctl: IThreadPool;
+  L: ITcpListener;
+  Shut: TClient;
   Probe: TControlledStreamProbe;
-  KeepProbe: IInterface;
+  Keep: IInterface;
+  PreviousProvider: TLLMProvider;
+  Reply: TJsonRpcMessage;
+  Home, Root, CleanupError, ReadError: string;
+  Ws: IWebSocket;
   Frame: TWebSocketFrame;
   D: TJsonRpcDecodeResult;
   StateReply, CancelReply, TurnReply: TJsonRpcMessage;
-  StateSeen, CancelSeen, TurnSeen, Started: Boolean;
-  ReadError: string;
+  StateSeen, CancelSeen, TurnSeen, Started, Drained, ShutdownOk: Boolean;
 
   procedure Send(const Id, Method, Params: string);
   begin
@@ -3339,37 +3344,74 @@ var
     end;
   end;
 
+  { 控制连接按 id 取响应（与 daemon 双腿门 CallId 同形：绝对 deadline
+    覆盖收帧循环，通知不得延长等待）。 }
+  function CallId(var C: TClient; const Id, Method,
+    Params: string): TJsonRpcMessage;
+  var
+    Payload: string;
+    LD: TJsonRpcDecodeResult;
+    I: Integer;
+  begin
+    Result := Default(TJsonRpcMessage);
+    C.Conn.SetWriteDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    C.Conn.SetReadDeadline(TDeadline.After(TDuration.FromMilliseconds(IO_BOUND_MS)));
+    SendAsync(C, EncodeJsonRpcMessage(MakeJsonRpcRequest(Id, Method, Params)));
+    for I := 1 to 128 do
+    begin
+      Payload := ClientRecv(C);
+      CheckTrue(Payload <> '', 'MC1.3 bounded control response for ' + Id);
+      LD := DecodeJsonRpcMessage(Payload);
+      CheckTrue(LD.Ok, 'MC1.3 valid JSON-RPC while awaiting ' + Id);
+      if (LD.Msg.Kind in [rkResult, rkError]) and LD.Msg.HasId and
+        (not LD.Msg.IdIsInt) and (LD.Msg.IdStr = Id) then
+        Exit(LD.Msg);
+    end;
+    CheckTrue(False, 'MC1.3 control response id not hidden by notifications: ' + Id);
+  end;
+
 begin
-  Args := nil;
+  Cfg := nil;
+  Ctl := nil;
+  L := nil;
+  Shut.Conn := nil;
+  Ws := nil;
   Started := False;
+  Drained := False;
+  ShutdownOk := False;
   StateSeen := False;
   CancelSeen := False;
   TurnSeen := False;
+  Home := '';
+  CleanupError := '';
+  ReadError := '';
   Probe := TControlledStreamProbe.Create;
-  KeepProbe := Probe;
-  Gates := TSessionGateTable.Create;
-  Hub := TEventHub.Create;
+  Keep := Probe;
+  EnsureFakeRegistered;
+  PreviousProvider := ResolveProvider('fake');
   try
-    Options := Default(TServerSessionOptions);
-    Options.Gates := Gates;
-    Options.EventHub := Hub;
-    Options.ProviderOverride := TControlledStreamProvider.Create(Probe);
-    Registry := NewServerSessionRegistry(
-      GetTempDir + 'code888-mc13-ws-' + NewSessionId, Options);
-    Router := NewServerHttpRouter(Registry.Home, Gates, 'secret', Hub, Registry);
-    Listener := TcpListen('127.0.0.1', 0);
-    New(Args);
-    Args^.Listener := Listener;
-    Args^.Handler := Router;
-    Args^.Done := Event;
-    CheckEqual(0, platform_thread_create(Thread, @AcceptServeProc, Args),
-      'start accepted HTTP connection fixture');
+    RegisterProvider('fake', TControlledStreamProvider.Create(Probe));
+    SetDaemonProviderName('fake');
+    Home := GetTempDir + 'code888-mc13-ws-' + IntToStr(GetTickCount64);
+    Root := Home + '/workspace';
+    MkdirAll(Root);
+    L := TcpListen('127.0.0.1', 0);
+    New(Cfg);
+    Cfg^.Listener := L;
+    Cfg^.Home := Home;
+    Ctl := CreateThreadPool(1);
+    Ctl.SubmitDirect(Cfg, @ServeAcceptTask);
+    Cfg := nil; { ServeAcceptTask owns and disposes the submitted configuration. }
     Started := True;
+    { 先握手控制连接：任何断言失败仍可走产品 shutdown，不靠 Close listener。 }
+    PoolClientOpen(Shut, L);
+    Reply := CallId(Shut, 'mc13-ready', 'code888/control/ping', '{}');
+    CheckTrue(Reply.Kind = rkResult, 'MC1.3 WS daemon control connection is ready');
     Ws := ConnectWebSocket('ws://127.0.0.1:' +
-      IntToStr(Listener.LocalAddr.Port) + '/ws?auth_token=secret',
+      IntToStr(L.LocalAddr.Port) + '/ws',
       TWebSocketOptions.Default.WithReadTimeout(1200).WithWriteTimeout(1200));
     Send('mc13-create', 'code888/session/create',
-      '{"id":"mc13-open-stream","root":"/tmp"}');
+      '{"id":"mc13-open-stream","root":"' + Root + '"}');
     repeat
       CheckTrue(ReadOne, 'create WS response: ' + ReadError);
     until D.Msg.Kind in [rkResult, rkError];
@@ -3402,29 +3444,43 @@ begin
     CheckTrue(TurnReply.Kind = rkResult, 'cancelled turn returns original request ID once');
     CheckTrue(Probe.Exited.WaitTimeout(3000000000), 'completion exits after explicit release');
   finally
+    { 失败也先解闩，再关 WS、控制关停、有界 drain；绝不无界 join。 }
     Probe.Release.SetEvent;
-    if Ws <> nil then Ws.Abort;
-    if Listener <> nil then Listener.Close;
+    try
+      if Ws <> nil then Ws.Abort;
+      if Started then
+      begin
+        try
+          if Shut.Conn = nil then PoolClientOpen(Shut, L);
+          Reply := CallId(Shut, 'mc13-shutdown', 'code888/control/shutdown', '{}');
+          ShutdownOk := Reply.Kind = rkResult;
+        except
+          on E: Exception do CleanupError := E.ClassName + ': ' + E.Message;
+        end;
+        ClientClose(Shut);
+        Drained := Ctl.WaitAllTimeout(10000000000);
+      end;
+    finally
+      ClientClose(Shut);
+      PoolReleaseBounded(Ctl, Drained);
+      if Cfg <> nil then Dispose(Cfg);
+      try
+        if L <> nil then L.Close;
+      finally
+        SetDaemonProviderName('');
+        RegisterProvider('fake', PreviousProvider);
+        PreviousProvider := nil;
+        Keep := nil;
+      end;
+      if (Home <> '') and ((not Started) or Drained) then RemoveAll(Home);
+    end;
     if Started then
     begin
-      if not Args^.Done.WaitTimeout(ControlledStreamWaitNs) then
-      begin
-        WriteLn('FAIL: MC1.3 accepted WS did not drain within bounded cleanup');
-        Halt(1);
-      end;
-      platform_thread_join(Thread, Dummy);
+      CheckTrue(ShutdownOk, 'MC1.3 WS control shutdown succeeds: ' + CleanupError);
+      CheckTrue(Drained, 'MC1.3 WS daemon drains within bound');
     end;
-    if Args <> nil then Dispose(Args);
-    Ws := nil;
-    Router := nil;
-    Registry := nil;
-    Options := Default(TServerSessionOptions);
-    Hub.Free;
-    Gates.Free;
-    KeepProbe := nil;
   end;
 end;
-
 var
   T: TTestSuite;
 
