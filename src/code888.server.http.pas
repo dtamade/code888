@@ -105,6 +105,11 @@ begin
   Result := GWsRpcDispatch <> nil;
 end;
 
+const
+  { MC1.3 第二次反哺：WS 帧会话 reply 保留槽（默认出站上限 64KiB 的 1/4）。
+    通知只能用 64KiB−16KiB；reply/控制/关帧可用满全部额度。不扩大总容量。 }
+  NET_WS_REPLY_RESERVE_BYTES = 16 * 1024;
+
 type
   { MC1.3：/ws 事件驱动 sink。连接生命周期归 core 帧会话；本 sink 强引用
     agent server 保活（turn 异步任务的响应在 server 终态后仍需写回），
@@ -170,7 +175,7 @@ begin
         begin
           Resp := MakeDecodeErrorResponse(BytesToString(AFrame.Payload), D);
           if FSession <> nil then
-            FSession.SendText(EncodeJsonRpcMessage(Resp));
+            FSession.SendTextReply(EncodeJsonRpcMessage(Resp));
           Exit;
         end;
         if (D.Msg.Kind = rkRequest) and (FSession <> nil) then
@@ -182,7 +187,7 @@ begin
             Resp := MakeJsonRpcError(D.Msg.IdStr, JSONRPC_METHOD_NOT_FOUND,
               'method not found: ' + D.Msg.Method, '');
             CopyJsonRpcId(D.Msg, Resp);
-            FSession.SendText(EncodeJsonRpcMessage(Resp));
+            FSession.SendTextReply(EncodeJsonRpcMessage(Resp));
           end;
         end;
       end;
@@ -382,8 +387,12 @@ begin
           LServer.MarkTransportAuthed;
         LSink := TWsAgentSink.Create(LServer, GWsRpcDispatch);
         try
+          { MC1.3 第二次反哺：启用帧会话 reply 保留槽（16KiB）——通知洪泛
+            只能用到 64KiB−16KiB，终态/控制回包可用满全部额度，不扩大总容量、
+            不另建队列。 }
           LSink.SessionTo(UpgradeWebSocketHandoff(AReq, AW, LSink,
-            TNetWsFrameSessionOptions.Default));
+            TNetWsFrameSessionOptions.Default.WithReplyReserveBytes(
+              NET_WS_REPLY_RESERVE_BYTES)));
         except
           { 升级失败：sink 析构已回滚在飞占位，此处补 server 释放
             （成功路径由 sink 的 Closed 分支 FreeDeferred 收口）。 }

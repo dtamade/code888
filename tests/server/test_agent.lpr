@@ -4484,6 +4484,52 @@ begin
   end;
 end;
 
+{ MC1.3 第二次反哺：EmitRpcText 的 reply 标志必须穿透出站第三档
+  （FJsonRpcSinkFn）——WS sink 据此走 SendTextReplyFromWorker 保留槽；
+  丢失标志=reply 被当普通通知，在通知洪泛下可被丢弃。 }
+var
+  GSinkReply: Boolean;
+  GSinkPayload: string;
+  GSinkCalls: Integer;
+
+procedure K4CaptureSink(const APayload: string; AReply: Boolean;
+  const AUserData: Pointer);
+begin
+  GSinkReply := AReply;
+  GSinkPayload := APayload;
+  Inc(GSinkCalls);
+end;
+
+procedure TestJsonRpcSinkFnCarriesReplyFlag;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Server: TAgentServer;
+begin
+  Home := TestTmpRoot('agent-sinkflag') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Server := TAgentServer.Create(Home, nil, Gates, nil);
+  try
+    { FSink=nil ⇒ EmitRpcText 走第三档回调。 }
+    Server.SetJsonRpcSinkFn(@K4CaptureSink);
+    GSinkReply := False;
+    GSinkPayload := '';
+    GSinkCalls := 0;
+    Server.EmitRpcText('{"jsonrpc":"2.0","id":9,"result":null}', True);
+    CheckEqual(1, GSinkCalls, 'reply emitted through third-tier sink');
+    CheckTrue(GSinkReply, 'reply flag True reaches sink');
+    CheckEqual('{"jsonrpc":"2.0","id":9,"result":null}', GSinkPayload,
+      'reply payload intact');
+    Server.EmitRpcText('{"jsonrpc":"2.0","method":"note"}', False);
+    CheckEqual(2, GSinkCalls, 'notification emitted through third-tier sink');
+    CheckFalse(GSinkReply, 'notification flag False reaches sink');
+  finally
+    Server.SetJsonRpcSinkFn(nil);
+    Server.Free;
+    Gates.Free;
+  end;
+end;
+
 { 异步 turn 兜底：provider 抛错 → RunTurnAsync 经 sink 回 -32603（带 id），
   而非静默吞掉（旧实现异常逃逸到池 worker，core 池只吞 core 系记 stderr，
   客户端永远等不到响应）。同步直调，无时序依赖。 }
@@ -7928,6 +7974,8 @@ begin
     @TestK4StaleMidBlockCancelNotLatched);
   T.Test('K4 idle cancel not latched into next turn',
     @TestK4IdleCancelNotLatched);
+  T.Test('third-tier sink carries reply flag (MC1.3 backfeed)',
+    @TestJsonRpcSinkFnCarriesReplyFlag);
   T.Test('async turn error responds -32603 (M12 S14)', @TestAsyncTurnErrorResponds);
    T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);

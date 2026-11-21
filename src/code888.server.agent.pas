@@ -76,7 +76,10 @@ type
   { MC1.3：出站第三档——裸 JSON-RPC 回调（WS 事件驱动路径注入）。
     APayload 为已编码 JSON 文本（无 LSP 帧）；AUserData = TAgentServer
     实例（Pointer），写回方从 server.RpcSinkCtx 取连接出站端点。 }
-  TJsonRpcSinkFn = procedure(const APayload: string; const AUserData: Pointer);
+  { MC1.3 第二次反哺：出站第三档回调——AReply=True 表示 RPC reply（WS 侧
+    走 SendTextReplyFromWorker 保留槽语义），False=普通通知（可弃）。 }
+  TJsonRpcSinkFn = procedure(const APayload: string; AReply: Boolean;
+    const AUserData: Pointer);
 
   { M12 S7: LSP 文档注册表（server 级；VSCode 窗口 = 进程 = D24 语义）。
     K5b：存储搬运至 agent.documents facet（TAgentDocStore）；此处类型别名
@@ -1287,7 +1290,7 @@ begin
   if FJsonRpcSinkFn <> nil then
   begin
     if AJson <> '' then
-      FJsonRpcSinkFn(AJson, Pointer(Self));
+      FJsonRpcSinkFn(AJson, AReply, Pointer(Self));
     Exit;
   end;
   if (FWriteFn <> nil) and (AJson <> '') then

@@ -395,7 +395,8 @@ uses
   AUserData = TAgentServer 实例；从 server.RpcSinkCtx 取连接的 WS 帧会话
   （http 的 TWsAgentSink 装配时注入）。连接关闭时 ctx 由 sink 清 nil，
   迟到终态在此静默丢弃（与 daemon DropClosed 语义一致）。 }
-procedure WsDaemonSinkFn(const APayload: string; const AUserData: Pointer); forward;
+procedure WsDaemonSinkFn(const APayload: string; AReply: Boolean;
+  const AUserData: Pointer); forward;
 
 { MC1.3：WS 请求分派（http 的 TWsAgentSink 在 reactor 上下文调用）。
   AgentHandlerDaemon 语义原样复用：控制请求同步回复（经 server 的
@@ -404,7 +405,8 @@ procedure WsDaemonSinkFn(const APayload: string; const AUserData: Pointer); forw
 function WsRpcDaemonDispatch(const AMsg: TJsonRpcMessage;
   const AServer: TAgentServer;
   const ASession: IWebSocketFrameSession): Boolean; forward;
-procedure WsDaemonSinkFn(const APayload: string; const AUserData: Pointer);
+procedure WsDaemonSinkFn(const APayload: string; AReply: Boolean;
+  const AUserData: Pointer);
 var
   Srv: TAgentServer;
   Sess: IWebSocketFrameSession;
@@ -414,7 +416,12 @@ begin
   Srv := TAgentServer(AUserData);
   if not Supports(Srv.RpcSinkCtx, IWebSocketFrameSession, Sess) or (Sess = nil) then
     Exit;
-  Sess.SendTextFromWorker(APayload);
+  { MC1.3 第二次反哺：reply 走帧会话保留槽（通知洪泛不得挤掉终态回包）；
+    普通通知按可弃语义（帧会话 ReplyReserveBytes>0 时越界丢弃不杀连接）。 }
+  if AReply then
+    Sess.SendTextReplyFromWorker(APayload)
+  else
+    Sess.SendTextFromWorker(APayload);
 end;
 
 function WsRpcDaemonDispatch(const AMsg: TJsonRpcMessage;
@@ -442,7 +449,7 @@ begin
         Resp := MakeJsonRpcError(AMsg.IdStr, JSONRPC_INTERNAL_ERROR,
           'internal error: ' + CurrentExceptionMessage, '');
         CopyJsonRpcId(AMsg, Resp);
-        ASession.SendText(EncodeJsonRpcMessage(Resp));
+        ASession.SendTextReply(EncodeJsonRpcMessage(Resp));
       end;
       Exit;
     end;
@@ -451,7 +458,7 @@ begin
     回调走 EmitRpcText → FJsonRpcSinkFn → WsDaemonSinkFn 的
     SendTextFromWorker 回投，两档各归其线程上下文）。 }
   if Has then
-    ASession.SendText(EncodeJsonRpcMessage(Resp));
+    ASession.SendTextReply(EncodeJsonRpcMessage(Resp));
 end;
 
 { C2：accept 就绪态（poller 全局句柄；shutdown 路径 best-effort 唤醒）。
