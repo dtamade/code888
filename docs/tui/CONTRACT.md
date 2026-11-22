@@ -8145,7 +8145,7 @@ end;
 87 个测试块全过**；GEN 4002 → **4003**。
 ---
 
-## 132. R-B82 设计规格（**未实现**）— 取消时保留部分输出（2026-11-19）
+## 132. R-B82 设计规格（**已实现 2026-11-22**）— 取消时保留部分输出（2026-11-19）
 
 > **2026-11-19 执行澄清（R-B85-P0）**：用户已批准下述方案 A；B 仅留作历史备选，不再等待二选一。实现归手机协同 MC2b，顺序与模块边界只维护在 `docs/plans/codeServer888.md` §6e。该依赖必须在 App 产品验收前完成，本轮只更新规格与计划。
 
@@ -8181,7 +8181,7 @@ cancelled / stop_reason），不能从瞬态状态推导。
 **MC2b 采用的策略与验证要求**（落到对应模块契约后再实现）：
 
 1. **保留范围**：保留取消前已对用户公开展示的 assistant 文本，不补造空回答，也不新增保存未公开的内部推理；已提交工具结果保持原事件，不重发工具调用或结果。空文本取消仍须有持久轮次终态可恢复。
-2. **模型输入**：默认把带取消标记的部分回答从下一轮正常 assistant 上下文中过滤；已提交的工具/结果配对保持完整。存储、审计可见不等于模型可见，过滤在 runtime 请求组装入口单源执行，并用记录 provider 请求的门证明。
+2. **模型输入（2026-11-22 用户裁决修订：保留，不过滤）**：五仓源码核对一致——codex/opencode/grok-build/deepseek-harness/t3code **全部保留**被取消的部分文本进下一轮上下文（codex 另补 `<turn_aborted>` 说明、deepseek 明文断言 "the model sees what the user saw"），无一家过滤；原「默认把带取消标记的部分回答过滤」逆共识，撤销。本仓实现=安全前缀只保留 text/thinking、工具调用一律不入消息（无悬空工具需封口），下一轮请求组装**不做**过滤；门测用记录 provider 证明部分文本与 `Cancelled` 标记都在请求里。存储、审计、模型三面一致可见。
 3. **审计/回放**：导出、历史查看与回放保留文本和取消语义；旧 payload 缺字段按 false 解析。不能为避免喂模型而删除审计内容，也不能把不完整 tool args 当作可执行 tool call。
 4. **UI 去重**：持久消息/轮次身份决定中断归属，标记只显示一次；开始下一轮、重载会话或接到迟到 live delta 均不得抹除或错标其他轮。
 5. **开工核对**：按五仓当前检出补齐 opencode/t3code 对照，核实旧表路径与语义；旧表和用户批准方案不替代这项源码核对。protocol、runtime、TUI 三个切片各自先红门再实现、提交后再进下一模块。
@@ -8194,7 +8194,35 @@ cancelled / stop_reason），不能从瞬态状态推导。
 - 负向：不写该消息 → 门红；只写文本不带标记 → 门红（区分「丢内容」与
   「丢语义」）。
 
-**为什么本刀只写规格**：改动落在 `runtime.turn` 的收尾持久化 + 消息 payload，
+**为什么当时只写规格**：改动落在 `runtime.turn` 的收尾持久化 + 消息 payload，
 上述策略需在 protocol/runtime 所有者的契约和测试中落实；在会话尾部仓促改协议/持久化会留下半成品，违反
 `AGENTS.md`「不留 TODO/占位/半成品」。
+
+---
+
+### 132.1 实现收口（2026-11-22，三切片）
+
+- **protocol** `3cfa30cb`：`TMessage.Cancelled: Boolean`（加性；仅 true 写
+  `"cancelled":true`，正常 wire 逐字节不变；旧 payload=False；非 bool 拒载）+
+  `FoldStreamDeltasPartial`（安全前缀：text/thinking 按流顺序、工具不入、
+  空白/空前缀 False、`Cancelled=True`/`mpCommentary`）。门 `test_protocol`
+  88→**91/0/0**（codec round-trip、public prefix、empty refusal）。
+- **runtime** `20f516e1`：请求机器在全部取消收尾点折半截进 `FAsst`
+  （`FResult` 仍 False，compact/subagent 同步契约不变）；turn 机器在
+  `TakeResult=False + CancelPending` 时 `RecordCancelledPartial` 落消息；
+  `session.core.CloneMessage` 补拷 `Cancelled`（否则落盘后内存轨/下一轮请求丢
+  标记）。空前缀不落消息；`session_state{Cancelled,user_cancel}` 仍是空文本
+  取消的持久轮次终态。门 `test_runtime` 23→**24/0/0**：推送流先出
+  `half answer` 再扣住→`RequestCancel`→消息 `Cancelled=True`、文本精确、事件
+  payload 带 `cancelled:true`、下一轮 provider 请求同时看到文本与标记；NC
+  撤折叠/撤落消息各自精确红。
+- **tui** `ac3e45ee`：`TuiBuildTree` 由 **assistant.Cancelled 消息**标记其所属
+  根（`TurnCancelled`），跨下一轮/重启仍在、不误标其他轮；旧
+  `State='Cancelled'` 判据保留为 legacy 回档。门 `test_tui_session`
+  270→**271/0/0**：三轮快照（第二轮取消、`State='Idle'`）——第二轮唯一一次
+  `⊘ 已中断`、第一/第三轮不标、无死路 `（Enter 展开）`；NC 撤消息标记精确红。
+- **审计/回放**：文本与标记同一条 `message_appended` payload 落 `events.jsonl`；
+  导出/历史/回放原样保留；旧档缺键=False。**模型输入**按用户裁决保留（见上）。
+- 未覆盖：真 tmux 流中 Ctrl+C 复验未在本轮重跑（R-B81 已有同路径真机证据；
+  本轮以确定性门+负控为准）；FULL=1 make test 全绿仍待低负载窗。
 ---

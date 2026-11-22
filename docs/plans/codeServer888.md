@@ -283,6 +283,12 @@ make check-core
   - **负控（隔离 `mc2-neg-20261122`，逐字节恢复后 175/0/0 + 151/0/0）**：NC1 撤分页→仅分页门 **174/1**（`page cursor advances by page size: expected 17`）；NC2 撤正文列表→三条内容门 **172/3**（快照/溢出/重启各红在正文断言）；NC3 撤审批两张表→仅审批门 **174/1**（`approvals session scoped`）；NC4 撤 epoch 判别→仅重启门 **174/1**（`stale epoch resets at same-value cursor`）；NC5 撤 seqlock→仅屏障门 **174/1**（`barrier cursor advanced to publish tail: expected 10`）；NC6 撤客户端 epoch 回送→test_loop **150/1**（`stream reconnect carries hub epoch`）；NC7 正文置空→三条内容门 **172/3**（各红在全文断言，证「全文」非存在性假绿）。
   - 未覆盖/诚实边界：`FULL=1 make test` 全绿仍待低负载窗（test-session T-11 环境饥饿，与 server 改动零交集）；托管 CI 计费阻断。客户端消息投影仍只消费 queue/stale，`messageList`/审批字段为后继 MC3/MC4 读面预留，不在本轮声称 UI 已重建。已提交 **`5fdfe50e`**（15 文件 +959/−21，含 CONTRACT/testing/allowlist/id.uuid 能力登记）。
 
+- [x] **MC2b 取消部分输出（R-B82 方案 A）已验收（2026-11-22）**：三模块切片逐一提交，策略先立约（五仓源码核对后经用户裁决：**保留部分文本进模型输入**，撤销原「默认过滤」）。实现面=protocol（TMessage.Cancelled + FoldStreamDeltasPartial）→ runtime（取消折安全前缀+落消息）→ TUI（标记读消息）。
+  - **protocol `3cfa30cb`**：`TMessage.Cancelled: Boolean` 加性（仅 true 写 `"cancelled":true`，正常 wire 逐字节不变；旧 payload=False；非 bool 拒载）；`FoldStreamDeltasPartial` 只保留 text/thinking 公开前缀（按流顺序、工具不入、空白/空前缀 False、`Cancelled=True`/`mpCommentary`）。`test_protocol` 88→**91/0/0**。
+  - **runtime `20f516e1`**：请求机器全部取消收尾点折半截进 `FAsst`（`FResult` 仍 False，compact/subagent 同步契约不变）；turn 机器 `TakeResult=False+CancelPending` 时落 `Cancelled` 消息；`session.core.CloneMessage` 补拷标记（否则落盘后丢）。空前缀不落消息，`session_state{Cancelled,user_cancel}` 仍是空文本取消终态。`test_runtime` 23→**24/0/0**（推送流半截→RequestCancel→消息/事件/下一轮 provider 三断言）；NC 撤折叠/撤落消息各自精确红。
+  - **tui `ac3e45ee`**：树标记由 assistant.Cancelled 消息归属其根，跨下一轮/重启仍在、不误标其他轮；旧 `State='Cancelled'` 保留 legacy 回退。`test_tui_session` 270→**271/0/0**（三轮快照+State=Idle：仅第二轮一次标记、无死路展开提示）；NC 撤消息标记精确红。
+  - **证据（`build/logs/mc2b/`）**：`s1-red/green`、`s2-red/nc1/nc2/green/regreen`、`s3-red/nc/green/regreen`。**未覆盖/诚实边界**：真 tmux 流中 Ctrl+C 未在本轮重跑（R-B81 同路径已有真机证据；本轮为确定性门+负控）；FULL=1 make test 全绿仍待低负载窗。
+
 
 MC1 的最小 HTTP 红门断言可直接纳入上述 e2e（调用方提供已就绪、独立 HOME 的 daemon；这里只验证请求作用域）：
 
@@ -336,7 +342,7 @@ FULL=1 make test
 ### 6e.6 后继阶段的准入门与性能口径
 
 - **MC2**：确定性构造 130 条事件、每页 16 条，拼接序号/身份恰等于原序列；再覆盖超 256 条、超 64KiB、会话环 LRU、daemon 重启后旧同值 cursor。reset 后必须能重建完整内容；不能拿计数快照当全文。发布屏障置于快照捕获前/中/后，结果一致。恢复支持回放，验收是零重复应用，不要求 `isReplay=false`。**（2026-11-22 已闭环：实现与证据见 §6e.5「MC2 同步恢复已验收」条。）**
-- **MC2b**：沿用已批准 R-B82 方案 A；保留范围、模型输入、审计/回放、UI 去重的策略单源见 [TUI CONTRACT](../tui/CONTRACT.md) §132，并在实现切片同步 protocol/runtime 契约。三条负控分别撤文本、撤标记、撤模型输入过滤；策略门先通过再写 TUI。
+- **MC2b**：沿用已批准 R-B82 方案 A；保留范围、模型输入、审计/回放、UI 去重的策略单源见 [TUI CONTRACT](../tui/CONTRACT.md) §132，并在实现切片同步 protocol/runtime 契约。三条负控分别撤文本、撤标记、撤模型输入过滤；策略门先通过再写 TUI。**（2026-11-22 已闭环：模型输入经五仓核对+用户裁决改为「保留」；实现与证据见 §6e.5「MC2b 已验收」条。）**
 - **MC3**：同一 turn 的多个 message/block、重试 attempt、UTF-8 多字节、版本缺口、生成中重连、终态迟到更新分别测；慢端独立 inbox 与订阅 ACK 后才发布唯一判别事件。不能用读一条通知或固定旁听超时证明全链路。高频 delta 合批，提交事实与控制响应不得被无限文本队列饿死。
 - **性能门先校准再冻结**：MC1 建基线，MC3 以同机相同 workload 比较 1/2/8/32 连接的 idle CPU/唤醒、p95 控制与增量可见延迟、队列字节峰值、线程数、10万 delta 后保留堆及下一帧处理；不只测单设备。参考画像、构建选项、样本数、原始结果与门限单源进入现有 bench 预算配置；门限冻结后不因失败放宽，未校准不能声称达标。
 - **MC4 栈选择门**：同一目标设备比较打包 WebView 与具原生交互能力的跨平台方案，任务固定为中文输入法/键盘遮挡、长代码块与 diff 滚动、附件分享、杀进程后草稿/会话恢复。记录内存、输入延迟和丢帧后再选栈；共享 reducer 的相同事件录制须产生相同最终视图。

@@ -188,3 +188,12 @@
 - **负控（隔离 `mc2-neg-20261122`，恢复逐字节一致后 175/0/0 + 151/0/0）**：NC1 撤分页→仅分页门 174/1；NC2 撤正文列表→三条内容门 172/3（快照/溢出/重启，均依赖 `messageList`）；NC3 撤审批两表→仅审批门 174/1；NC4 撤 epoch 判别→仅重启门 174/1（`stale epoch resets at same-value cursor`）；NC5 撤 seqlock→仅屏障门 174/1（`barrier cursor advanced to publish tail: expected 10`）；NC6 撤客户端 epoch 回送→test_loop 150/1（`stream reconnect carries hub epoch`）；NC7 正文置空→三条内容门 172/3（各红在全文断言，证非存在性假绿）。
 - **诚实边界**：客户端（TUI）目前只把快照投影到 queue/stale，`messageList`/审批字段是为 MC3/MC4 读面预留；本轮只证协议与 server 重建完整，不声称 UI 已按正文重绘。`FULL=1 make test` 全绿仍待低负载窗（test-session T-11 环境饥饿），托管 CI 计费阻断。
 - **提交**：`5fdfe50e`（15 文件 +959/−21；提交后工作树干净）。
+
+## 2026-11-22 MC2b 取消部分输出（R-B82 方案 A，三切片）
+
+- **策略修订（关键）**：§132 原策略 2「默认把带取消标记的部分回答从下一轮模型输入过滤」经五仓源码核对推翻——codex/opencode/grok-build/deepseek-harness/t3code **全部保留**部分文本进下一轮上下文（codex 另补 `<turn_aborted>`；deepseek 测试断言 "the model sees what the user saw"），无一家过滤。用户 2026-11-22 裁决：跟五仓共识保留，撤销过滤。本仓选择 safe-prefix（deepseek `interruptedBlocks` 规则）：只保留 text/thinking，工具调用一律不入消息——因此**不需要**悬空工具合成结果，也没有 incomplete tool args 可执行风险。
+- **protocol `3cfa30cb`**：`TMessage.Cancelled` 加性（true 才写键，正常 wire 逐字节不变；旧 payload=False；非 bool 拒载）；`FoldStreamDeltasPartial` 按流顺序保留 text/thinking、空白/空前缀 False（不补造空回答）、`Cancelled=True`/`mpCommentary`。红=编译期 6 处未知标识（门先写），绿 91/0/0。
+- **runtime `20f516e1`**：取消收尾统一 `TryFoldPartialOnCancel`（`FResult` 仍 False，compact/subagent 契约不变）；turn 机器 `TakeResult=False+CancelPending` 时 `RecordCancelledPartial`；`session.core.CloneMessage` 补拷 `Cancelled`（关键根因：AppendMessage 克隆丢新字段，导致下一轮 provider 看不到标记）。空文本取消不落空回答，`session_state{Cancelled,user_cancel}` 仍是持久终态。红=`cancelled partial message recorded`；首绿后还抓到 `next request sees cancelled flag` 红（CloneMessage），修后 24/0/0。NC1 撤折叠、NC2 撤落消息各自精确红，逐字节恢复复绿。
+- **tui `ac3e45ee`**：树标记由 assistant.Cancelled 消息归属其根（`TurnCancelled`），跨下一轮/重启仍在；旧 State='Cancelled' 保留 legacy 回退。红=`message marker survives next turn`（旧实现只读瞬态 State）；绿 271/0/0。NC 撤消息标记精确红。
+- **验证**：`test_protocol` 91/0/0、`test_runtime` 24/0/0、`test_tui_session` 271/0/0；GEN 4058→**4063**。审计/回放：文本与标记同 payload 落 events.jsonl，导出/历史原样保留。
+- **诚实边界**：真 tmux 流中 Ctrl+C 未在本轮重跑（R-B81 同路径已有真机证据）；FULL 全量绿仍待低负载窗；托管 CI 计费阻断。

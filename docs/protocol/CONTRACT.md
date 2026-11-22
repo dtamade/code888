@@ -136,6 +136,7 @@ type TMessage = record
   Parts  : array of TPart
   Budget : TBudget           // 可全 0 = 未挂载用量视图
   Phase  : TMessagePhase     // 默认 mpNone
+  Cancelled : Boolean        // R-B82：取消半截消息标记（默认 False）
 end;
 ```
 
@@ -146,6 +147,7 @@ end;
 | 派生 API | `CollectToolUses` / `CollectToolResults` 可从 Parts 投影；**不入** jsonl 行体 |
 | `Id` | 非空（ValidateMessage）；生成策略属 session/runtime，protocol 只校验非空 |
 | 空 `Parts` | 类型可表示；是否业务合法由上层决定 |
+| `Cancelled`（R-B82，加性） | JSON **仅 true 时**写 `"cancelled":true`（正常消息 wire 逐字节不变）；旧 payload 缺键按 `False` 解析；非 bool 值 fail-closed 拒载 |
 
 ### 2.5 Tool 三段式
 
@@ -540,6 +542,11 @@ function FoldStreamDeltas(const Deltas; const Id; out M; out Err; AThinkMs: Int6
 function FoldStreamDeltas(const Deltas; const Id; out M; out Err; const AThinkMsList: TInt64Array): Boolean; overload;
 { K71：头后流中断判定——deltas 含 transport_error 类 sdkError 即 True（字符串指纹域，存档兼容；确定性错误绝不重试，runtime 整轮重试唯一判定源） }
 function StreamDeltasTransportBroken(const ADeltas: array of TStreamDelta): Boolean;
+{ R-B82：取消半截折叠（安全前缀）——只保留 text/thinking 公开前缀、保持流顺序；
+  工具调用一律不入历史（不伪造结果）；空/空白前缀返 False（不补造空回答）；
+  成功时 M.Cancelled=True、Phase=mpCommentary。无 message_end 也能折叠。 }
+function FoldStreamDeltasPartial(const Deltas: array of TStreamDelta;
+  const AId: string; out M: TMessage; out Err: string): Boolean;
 ```
 
 **纪律：** Fake / 门测 / runtime **共用**此路径；禁止在测试里重实现折叠。

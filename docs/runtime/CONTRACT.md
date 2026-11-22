@@ -350,6 +350,17 @@ function GetState: SessionSnapshot;
   （`__cancel__` / `cancel current turn`，批准=停）——无通道时
   fail-closed=停。成员/team/jobs 经既有 `CancelPendingNow` 轮询感知
   宿主取消（传播矩阵：stop  fan-out 中止，continue 全员无感）。
+- **取消保留部分输出（R-B82 MC2b，2026-11-22；已实现）**：取消收尾时请求
+  机器把已累积 deltas 走 `FoldStreamDeltasPartial` 折成安全前缀（只保留
+  text/thinking、按流顺序、工具调用一律不入历史、空白/空前缀不落），
+  `TakeResult` 仍返 False（compact/subagent 同步契约不变）；turn 机器在
+  `TakeResult=False + CancelPending` 时把带 `Cancelled=True` 的消息
+  `RecordMessage` 落会话。空前缀不补造空回答，`session_state
+  {state:Cancelled,reason:user_cancel}` 仍是持久轮次终态。**模型输入保留**
+  该消息（五仓共识，用户 2026-11-22 裁决；原「过滤」撤销），已提交工具
+  结果不重发、不伪造悬空结果。门测 `test_runtime` 24/0/0（推送流半截 +
+  RequestCancel + 事件 payload `cancelled:true` + 下一轮 provider 请求含文本
+  与标记）；NC 撤折叠/撤落消息各自精确红。
 - 门测：`tests/runtime/test_interject.lpr` **7 用例**（批中/批首抢占/
   空拒收 + ask 拒绝放行/批准停止/continue 无视/显式 stop）；
   protocol 稳定集 +1。

@@ -309,6 +309,7 @@ code888.protocol.codec	nextpas.core.text.scan	baseline	-
 code888.protocol.codec	nextpas.core.text.view	baseline	-
 code888.protocol.fold	code888.protocol.types	baseline	-
 code888.protocol.fold	code888.protocol.validate	baseline	-
+code888.protocol.fold	nextpas.core.text	baseline	-
 code888.protocol.types	nextpas.core.text.view	baseline	-
 code888.protocol.validate	code888.protocol.types	baseline	-
 code888.protocol.validate	nextpas.core.json	baseline	-

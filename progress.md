@@ -17683,3 +17683,12 @@
 - **验证**：缺陷 1 红 169/1→绿；缺陷 2/3 红 172/2→绿 **175/0/0**；`test-server` 9 套 **446/0/6 RC=0**；`test_loop` **151/0/0**；check-core **194/0**；check-modules PASS（edges=3334）；check-duplication PASS；GEN 4058 `--check` PASS；docs-check PASS。负控 NC1–NC7 在隔离 `mc2-neg-20261122` 各自精确红，恢复后 diff 全等、重编 175/0+151/0。证据 `build/logs/mc2/`（nc0–nc7、test-server、final-agent/loop、green1-src.sha256）。
 - **结论**：MC2 三缺陷 + 重启同值 cursor + 发布屏障闭环；MC2 checkbox 已勾。诚实边界：UI 正文投影留 MC3/MC4；FULL 全量绿待低负载窗；托管 CI 计费阻断。
 - **下一步**：MC2b 取消部分输出（R-B82 方案 A，protocol→runtime→TUI 三切片，策略先立约）；之后 MC3。
+
+## R-B85-MC2b — 取消部分输出闭环（2026-11-22）
+
+- **时间**：2026-11-22。目标：R-B82 方案 A 三模块切片（protocol→runtime→TUI），策略先立约。
+- **策略裁决**：五仓源码核对（explore 子代理逐条 file:line）一致「保留部分文本进下一轮上下文」；用户裁决跟共识，撤销 §132 原「过滤」。本仓 safe-prefix：只保留 text/thinking、工具不入。
+- **改动**：protocol `3cfa30cb`（TMessage.Cancelled + FoldStreamDeltasPartial）；runtime `20f516e1`（request 6 处取消收尾折半截、turn 落消息、CloneMessage 补拷）；tui `ac3e45ee`（标记读消息、State 回退）；契约 §132/协议/运行时同步；GEN 4063。
+- **验证**：test_protocol **91/0/0**（88→91）、test_runtime **24/0/0**（23→24）、test_tui_session **271/0/0**（270→271）。负控：S2 撤折叠/撤落消息各精确红；S3 撤消息标记精确红；均逐字节恢复后复绿。证据 `build/logs/mc2b/`。
+- **结论**：MC2b 勾选。诚实边界：真 tmux Ctrl+C 未重跑（R-B81 已有真机证据）；FULL 待低负载窗。
+- **下一步**：MC3 活动视图、推送与预算（runtime 观察者先行）。
