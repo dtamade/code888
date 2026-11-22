@@ -815,6 +815,278 @@ begin
   Result := ARt.GetState.State = 'Idle';
 end;
 
+{ ── R-B82 MC2b-S2：取消保留部分输出（runtime 切片） ───────────────────
+  推送型 completion 先发一段文本再扣住；主线程 RequestCancel 后放行。
+  期望：会话里落一条 Cancelled=True 的 assistant 消息，文本 == 已流出
+  前缀；events.jsonl 的 message_appended payload 带 cancelled:true；下一
+  轮 provider 请求能看到该消息（五仓共识：保留进上下文，不过滤）。 }
+
+type
+  TPartialPushArgs = record
+    Comp: ILLMCompletion;
+    Sink: ILLMDeltaSink;
+  end;
+  PPartialPushArgs = ^TPartialPushArgs;
+
+  TPartialPushCompletion = class(TInterfacedObject, ILLMCompletion,
+    ILLMCompletionPush)
+  private
+    FEntered: IEvent;
+    FRelease: IEvent;
+    FIndex: Integer;
+    FPushed: Boolean;
+  public
+    constructor Create(const AEntered, ARelease: IEvent);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+    function StartPush(const ASink: ILLMDeltaSink;
+      const APump: ILLMPumpSubmit): Boolean;
+  end;
+
+  TPartialProvider = class(TInterfacedObject, TLLMProvider)
+  public
+    Entered: IEvent;
+    Release: IEvent;
+    CallCount: Integer;
+    SawPartial: Boolean;
+    SawCancelled: Boolean;
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+procedure PartialPumpProc(AData: Pointer); forward;
+
+constructor TPartialPushCompletion.Create(const AEntered, ARelease: IEvent);
+begin
+  inherited Create;
+  FEntered := AEntered;
+  FRelease := ARelease;
+  FIndex := 0;
+  FPushed := False;
+end;
+
+function TPartialPushCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+begin
+  Delta := EmptyStreamDelta;
+  case FIndex of
+    0:
+      begin
+        Delta.Kind := sdkTextDelta;
+        Delta.Text := 'half answer';
+        Inc(FIndex);
+        Exit(True);
+      end;
+    1:
+      begin
+        { 已流出前缀已交给 sink；扣住直到主线程取消并放行。 }
+        FEntered.SetEvent;
+        FRelease.WaitTimeout(20000000000);
+        FIndex := 2;
+        Exit(False);
+      end;
+  end;
+  Result := False;
+end;
+
+procedure TPartialPushCompletion.Cancel;
+begin
+end;
+
+function TPartialPushCompletion.StartPush(const ASink: ILLMDeltaSink;
+  const APump: ILLMPumpSubmit): Boolean;
+var
+  A: PPartialPushArgs;
+begin
+  Result := False;
+  if (ASink = nil) or (APump = nil) or FPushed then
+    Exit;
+  FPushed := True;
+  New(A);
+  A^.Comp := Self;
+  A^.Sink := ASink;
+  APump.Submit(@PartialPumpProc, A);
+  Result := True;
+end;
+
+procedure PartialPumpProc(AData: Pointer);
+var
+  A: PPartialPushArgs;
+  D: TStreamDelta;
+begin
+  A := PPartialPushArgs(AData);
+  if A = nil then
+    Exit;
+  while A^.Comp.NextDelta(D) do
+    if not A^.Sink.OnDelta(D) then
+      Break;
+  A^.Sink.OnStreamEnd('');
+  A^.Comp := nil;
+  A^.Sink := nil;
+  Dispose(A);
+end;
+
+procedure TPartialProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TPartialProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TPartialProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TPartialProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TPartialProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TPartialProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+  I, J: Integer;
+  Found: Boolean;
+begin
+  Inc(CallCount);
+  if CallCount = 1 then
+    Exit(TPartialPushCompletion.Create(Entered, Release));
+  { 次轮：证明部分回答留在模型输入（不过滤），且标记随消息可见。 }
+  for I := 0 to High(Messages) do
+  begin
+    Found := False;
+    for J := 0 to High(Messages[I].Parts) do
+      if (Messages[I].Parts[J].Kind = pkText) and
+        (Pos('half answer', Messages[I].Parts[J].Text) > 0) then
+        Found := True;
+    if Found then
+    begin
+      SawPartial := True;
+      if Messages[I].Cancelled then
+        SawCancelled := True;
+    end;
+  end;
+  SetLength(D, 2);
+  D[0] := EmptyStreamDelta;
+  D[0].Kind := sdkTextDelta;
+  D[0].Text := 'second done';
+  D[1] := EmptyStreamDelta;
+  D[1].Kind := sdkMessageEnd;
+  D[1].FinishReason := frStop;
+  D[1].Done := True;
+  Result := TBufferedCompletion.Create(D);
+end;
+
+function TPartialProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+{ 等会话消息数达到 N（取消状态会被 RequestCancel 先置，不能当完成界）。 }
+function WaitAssistantCount(ASess: TSession; AN: Integer;
+  ATimeoutMs: Int64): Boolean;
+var
+  T0: Int64;
+begin
+  T0 := GetTickCount64;
+  repeat
+    if ASess.MessageCount >= AN then
+      Exit(True);
+    MsSleep(5);
+  until GetTickCount64 - T0 > UInt64(ATimeoutMs);
+  Result := ASess.MessageCount >= AN;
+end;
+
+function MessageTextOf(const M: TMessage): string;
+var
+  J: Integer;
+begin
+  Result := '';
+  for J := 0 to High(M.Parts) do
+    if M.Parts[J].Kind = pkText then
+      Result := Result + M.Parts[J].Text;
+end;
+
+procedure TestCancelKeepsPartialOutput;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Pool: IThreadPool;
+  Pump: ILLMPumpSubmit;
+  Prov: TPartialProvider;
+  M: TMessage;
+  I: Integer;
+  Found: Boolean;
+  SawEvent: Boolean;
+begin
+  Sess := TSession.Create('rb82-cancel');
+  Rt := TRuntime.Create;
+  Pool := ThreadPool(2);
+  Prov := TPartialProvider.Create;
+  try
+    Prov.Entered := Event;
+    Prov.Release := Event;
+    Rt.SetProvider(Prov);
+    Rt.BindSession(Sess, False);
+    Pump := TGatProbePump.Create(Pool);
+    CheckTrue(Rt.RunTurnMachine('answer please', Pump, Pool, nil, nil),
+      'turn starts');
+    CheckTrue(Prov.Entered.WaitTimeout(10000000000),
+      'provider stream entered');
+    Rt.RequestCancel;
+    Prov.Release.SetEvent;
+    CheckTrue(WaitAssistantCount(Sess, 2, 30000),
+      'cancelled turn settled with partial message');
+
+    { 一条 Cancelled=True 的 assistant 消息，文本 == 已流出前缀。 }
+    Found := False;
+    for I := 0 to Sess.MessageCount - 1 do
+    begin
+      M := Sess.GetMessage(I);
+      if (M.Role = mrAssistant) and M.Cancelled then
+      begin
+        Found := True;
+        CheckEqual('half answer', MessageTextOf(M), 'partial text kept');
+        CheckEqual(Ord(mpCommentary), Ord(M.Phase), 'partial phase');
+      end;
+    end;
+    CheckTrue(Found, 'cancelled partial message recorded');
+
+    { events.jsonl payload 持久化 cancelled:true（不是瞬态状态）。 }
+    SawEvent := False;
+    for I := 0 to Sess.EventCount - 1 do
+      if (Sess.GetEvent(I).Kind = EK_MESSAGE_APPENDED) and
+        (Pos('"cancelled":true', string(Sess.GetEvent(I).Payload)) > 0) then
+        SawEvent := True;
+    CheckTrue(SawEvent, 'cancelled marker persisted in event payload');
+
+    { 下一轮：部分回答留在模型输入（五仓共识），标记随消息可见。 }
+    CheckTrue(Rt.RunTurnMachine('next turn', Pump, Pool, nil, nil),
+      'next turn starts');
+    CheckTrue(WaitTurnIdle(Rt, 30000), 'next turn returns to idle');
+    CheckTrue(Prov.SawPartial, 'next request includes cancelled partial');
+    CheckTrue(Prov.SawCancelled, 'next request sees cancelled flag');
+  finally
+    Prov.Release.SetEvent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestTurnAllowedGate;
 var
   Rt: TRuntime;
@@ -1337,6 +1609,7 @@ begin
   T.Test('stNext queues', @TestNextQueues);
   T.Test('mid-turn redirect re-infers', @TestMidTurnRedirect);
   T.Test('cancel preserves steer', @TestCancelPreserves);
+  T.Test('R-B82 cancel keeps partial output', @TestCancelKeepsPartialOutput);
   T.Test('K2 host small interfaces', @TestK2HostSmallInterfaces);
   T.Test('K2.3 bounded parity', @TestK23BoundedParity);
   T.Test('narrow surface ports (8+5)', @TestNarrowSurfacePorts);

@@ -734,6 +734,8 @@ begin
   Result.Role := M.Role;
   Result.Phase := M.Phase;
   Result.Budget := M.Budget;
+  { R-B82：取消标记随消息克隆（否则落盘后内存轨丢标记）。 }
+  Result.Cancelled := M.Cancelled;
   SetLength(Result.Parts, Length(M.Parts));
   for I := 0 to High(M.Parts) do
     Result.Parts[I] := M.Parts[I];

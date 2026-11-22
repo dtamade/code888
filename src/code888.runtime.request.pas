@@ -192,6 +192,10 @@ type
     FDriveMut: INativeMutex;
     procedure StepBody;
     procedure Finish(AResult: Boolean);
+    { R-B82：取消时折半截公开前缀进 FAsst（Cancelled=True）；无公开前缀
+      不补造。FResult 仍为 False——同步调用方（compact/subagent）契约不变，
+      turn 机器在取消分支自行决定是否落消息。 }
+    procedure TryFoldPartialOnCancel;
     { 每相一个方法，各自只管「本相做什么 + 下一步去哪」。
       **不用 Exit 表达「继续下一轮」**：Pascal 的 Exit 退出的是整个方法，
       而 overflow 重建那条腿恰恰要在 try/except **内**跳回本相重试——用
@@ -442,6 +446,20 @@ begin
   FPhase := rqEnd;
 end;
 
+{ R-B82：取消半截折叠（安全前缀；工具不入、空白拒绝）。失败/无前缀时
+  保持 FAsst 为空，调用方按原取消路径处理。 }
+procedure TRequestMachine.TryFoldPartialOnCancel;
+var
+  M: TMessage;
+  Err: string;
+begin
+  if FHost.Session = nil then
+    Exit;
+  if FoldStreamDeltasPartial(FAcc.Deltas, FHost.Session.NextId('msg'), M, Err)
+  then
+    FAsst := M;
+end;
+
 procedure TRequestMachine.StepBody;
 var
   Flow: TStepFlow;
@@ -508,6 +526,7 @@ begin
           if FHost.StateMgr.CancelPending then
           begin
             Finish(False);
+            TryFoldPartialOnCancel;
             AFlow := sfHalt;
             Exit;
           end;
@@ -560,6 +579,7 @@ begin
     if FAcc.Aborted or FHost.StateMgr.CancelPending then
     begin
       Finish(False);
+      TryFoldPartialOnCancel;
       AFlow := sfHalt;
       Exit;
     end;
@@ -607,6 +627,7 @@ begin
   if FHost.StateMgr.CancelPending then
   begin
     Finish(False);
+    TryFoldPartialOnCancel;
     AFlow := sfHalt;
     Exit;
   end;
@@ -639,6 +660,7 @@ begin
     AsyncTurnCancel(FHost.StateMgr.TurnCancel), FDelayMs) then
   begin
     Finish(False);
+    TryFoldPartialOnCancel;
     AFlow := sfHalt;
     Exit;
   end;
@@ -656,6 +678,7 @@ begin
     FHost.StateMgr.TurnCancel.Token.IsCancelled then
   begin
     Finish(False);
+    TryFoldPartialOnCancel;
     AFlow := sfHalt;
     Exit;
   end;
@@ -665,6 +688,7 @@ begin
     AsyncTurnCancel(FHost.StateMgr.TurnCancel), FDelayMs) then
   begin
     Finish(False);
+    TryFoldPartialOnCancel;
     AFlow := sfHalt;
     Exit;
   end;

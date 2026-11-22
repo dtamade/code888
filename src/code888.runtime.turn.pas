@@ -388,6 +388,9 @@ type
     { 相内一律用 AFlow 回话（同 TRequestMachine 的纪律，见那边的注释）：
       本相在流上挂起时**必须**回 sfSuspend，理由见实现处。 }
     procedure DoInfer(var AFlow: TStepFlow);
+    { R-B82：取消时把请求机器折出的半截公开前缀落会话（Cancelled=True）。
+      无公开前缀即不落（不补造空回答）。 }
+    procedure RecordCancelledPartial;
     procedure DoAfterInfer;
     procedure DoTools;
     procedure DoFinish;
@@ -1911,6 +1914,13 @@ begin
   FPhase := tmInfer;
 end;
 
+procedure TTurnMachine.RecordCancelledPartial;
+begin
+  if (not FAsst.Cancelled) or (Length(FAsst.Parts) = 0) then
+    Exit;
+  FRunner.FCtx.Session.RecordMessage(FAsst, 'runtime');
+end;
+
 procedure TTurnMachine.DoInfer(var AFlow: TStepFlow);
 var
   Factory: IRequestMachineFactory;
@@ -1929,7 +1939,10 @@ begin
         FDeltas, FThinkMsList) then
       begin
         if FRunner.FCtx.CancelPending then
+        begin
+          RecordCancelledPartial;
           FRunner.FCtx.SetStateByEnum(8) // asCancelled
+        end
         else
           FRunner.FCtx.SetStateByEnum(9); // asFailed
         FEarlyStop := True;
@@ -1960,7 +1973,10 @@ begin
   if not FInfer.TakeResult(FAsst, FDeltas, FThinkMsList) then
   begin
     if FRunner.FCtx.CancelPending then
-      FRunner.FCtx.SetStateByEnum(8)
+    begin
+      RecordCancelledPartial;
+      FRunner.FCtx.SetStateByEnum(8);
+    end
     else
       FRunner.FCtx.SetStateByEnum(9);
     FEarlyStop := True;
