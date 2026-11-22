@@ -17692,3 +17692,11 @@
 - **验证**：test_protocol **91/0/0**（88→91）、test_runtime **24/0/0**（23→24）、test_tui_session **271/0/0**（270→271）。负控：S2 撤折叠/撤落消息各精确红；S3 撤消息标记精确红；均逐字节恢复后复绿。证据 `build/logs/mc2b/`。
 - **结论**：MC2b 勾选。诚实边界：真 tmux Ctrl+C 未重跑（R-B81 已有真机证据）；FULL 待低负载窗。
 - **下一步**：MC3 活动视图、推送与预算（runtime 观察者先行）。
+
+## R-B85-MC3 — 活动视图第一切片（runtime 观察者，2026-11-23）
+
+- **时间**：2026-11-23。目标：MC3 第一切片（runtime 观察者先单独提交），目标契约 server CONTRACT §9.44。
+- **实现**（提交 `7814bc38`）：新纯单元 `code888.runtime.activity`（身份/版本/有界/迟到拒绝/事件）+ `TOpsShared` 活动状态与锁外派发（异常兜底）+ `TRuntime.ActivitySnapshot/SetActivityObserver` + turn/attempt/终态接线（可选 `IActivityHost` QI）+ 换绑清空；Makefile 新 `test_activity`。
+- **验证**：`test_activity` **5/0/0**；`test_runtime` **25/0/0**（24→25）；`make test-server` 9 套 **446/0/6 RC=0**；`test_phase1` **243/0/0**（隔离 HOME；直接跑 4 个 CLI 门失败=用户 config 污染，非代码）；check-modules PASS（edges=3344）、docs-check PASS、GEN 4069。
+- **负控**：隔离 `mc3-neg-20261123`；NC1 撤活动更新→两活动门 23/2（live block 0）；NC2 撤终态→两终态门 23/2（closed 断言）；逐字节恢复后 25/0。
+- **下一步**：MC3 第二切片 server 活动投影/订阅/出站（订阅 ACK、独立有界 inbox、delta 合批、慢端隔离），再做预算校准。

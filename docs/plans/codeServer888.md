@@ -290,7 +290,7 @@ make check-core
   - **证据（`build/logs/mc2b/`）**：`s1-red/green`、`s2-red/nc1/nc2/green/regreen`、`s3-red/nc/green/regreen`。**未覆盖/诚实边界**：真 tmux 流中 Ctrl+C 未在本轮重跑（R-B81 同路径已有真机证据；本轮为确定性门+负控）；FULL=1 make test 全绿仍待低负载窗。
 
 
-- [ ] **MC3 活动视图、推送与预算（进行中，2026-11-23）**：第一切片 runtime 观察者已落（`code888.runtime.activity` 纯状态机 + `TRuntime.ActivitySnapshot`/`SetActivityObserver` + turn/attempt/终态接线），`test_activity` 5/0/0、`test_runtime` 24→25/0/0；server 活动投影/订阅出站、订阅 ACK、慢端独立 inbox、delta 合批与预算门待后续切片。设计单源=server CONTRACT §9.44（活动视图身份/版本/有界/迟到终态规则）与 runtime CONTRACT §3.4.1。五仓身份对照沿用：codex `thread_id+turn_id+item_id`、opencode 稳定 `assistantMessageID` 跨重试、grok `prompt_id+epoch` 终态匹配、deepseek `attemptId+turn+step` 结算握手 + `publishedSeqs` 去重、t3code `message.id` 流跟踪。
+- [ ] **MC3 活动视图、推送与预算（进行中，2026-11-23）**：第一切片 runtime 观察者已提交 **`7814bc38`**（`code888.runtime.activity` 纯状态机 + `TRuntime.ActivitySnapshot`/`SetActivityObserver` + turn/attempt/终态接线），`test_activity` 5/0/0、`test_runtime` 24→25/0/0；server 活动投影/订阅出站、订阅 ACK、慢端独立 inbox、delta 合批与预算门待后续切片。**NC**（隔离 `mc3-neg-20261123`）：撤 `ActivityApplyObserved` → 两活动门 **23/2**（`one live block: expected 1 actual 0`）；撤 `ActivityEndObserved` → 两终态门 **23/2**（`terminal activity closed`/`activity closed at terminal`）；逐字节恢复后 **25/0/0**。设计单源=server CONTRACT §9.44（活动视图身份/版本/有界/迟到终态规则）与 runtime CONTRACT §3.4.1。五仓身份对照沿用：codex `thread_id+turn_id+item_id`、opencode 稳定 `assistantMessageID` 跨重试、grok `prompt_id+epoch` 终态匹配、deepseek `attemptId+turn+step` 结算握手 + `publishedSeqs` 去重、t3code `message.id` 流跟踪。
 
 MC1 的最小 HTTP 红门断言可直接纳入上述 e2e（调用方提供已就绪、独立 HOME 的 daemon；这里只验证请求作用域）：
 

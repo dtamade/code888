@@ -197,3 +197,12 @@
 - **tui `ac3e45ee`**：树标记由 assistant.Cancelled 消息归属其根（`TurnCancelled`），跨下一轮/重启仍在；旧 State='Cancelled' 保留 legacy 回退。红=`message marker survives next turn`（旧实现只读瞬态 State）；绿 271/0/0。NC 撤消息标记精确红。
 - **验证**：`test_protocol` 91/0/0、`test_runtime` 24/0/0、`test_tui_session` 271/0/0；GEN 4058→**4063**。审计/回放：文本与标记同 payload 落 events.jsonl，导出/历史原样保留。
 - **诚实边界**：真 tmux 流中 Ctrl+C 未在本轮重跑（R-B81 同路径已有真机证据）；FULL 全量绿仍待低负载窗；托管 CI 计费阻断。
+
+## 2026-11-23 MC3 活动视图第一切片（runtime 观察者）
+
+- **目标契约**：server CONTRACT §9.44（持久事实与活动视图分工、身份/版本、有界、迟到终态、慢端隔离）；runtime 只先落“引擎持有当前生成内容”的纯状态与观察者。
+- **纯单元 `code888.runtime.activity`**：`TActivityState`（TurnId/Attempt/Seq/State/Blocks/Closed/Cancelled/Truncated）；块身份 `a<attempt>b<n>`/`a<attempt>t<n>`（同 attempt 稳定，不与持久 message/block 混淆）；事件 `aekBegin/aekAttempt/aekBlockBegin/aekBlockAppend/aekBlockEnd/aekEnd`；有界 64KiB/块 + 256KiB/轮 + 128 块，超限 `UTF8SafeTruncate` 且显式 Truncated；终态后 delta 一律拒绝（零事件、Seq 不涨）。
+- **runtime 接线**：`TOpsShared` 持活动状态+锁，`TRequestOpsPart.Observe` **无 raw observer 也维护**；`TRuntime.ActivitySnapshot` 深拷贝、`SetActivityObserver` 锁外派发且观察者异常吞掉（不得回卷事实/打断 turn）；`DoPrepare` 开始、`RequestMachine.DoBuild` 经可选 `IActivityHost` QI 标 attempt（测试替身零改）、`TTurnMachine.StopNow` 单点终态（含异常路径）；`BindSession` 清空防跨会话残留。
+- **门测**：`test_activity` **5/0/0**（块/版本、attempt 重置、迟到 delta、UTF-8 上限安全、快照独立）；`test_runtime` 24→**25/0/0**（推送流中途快照立即见 `half answer`+open，终态 Closed/Idle，observer begin/end 各一次；R-B82 取消路径也断言活动 Cancelled）；`test-server` 9 套 **446/0/6 RC=0**；`test_phase1` **243/0/0**（隔离 HOME；4 个 CLI 失败是用户 `~/.config` 的 openai 配置污染，非代码）。
+- **NC（隔离 `mc3-neg-20261123`）**：NC1 撤 `ActivityApplyObserved` → 两活动门 **23/2**，均红在 `one live block: expected 1 actual 0`；NC2 撤 `ActivityEndObserved` → 两终态门 **23/2**（`activity closed at terminal`/`terminal activity closed`）；恢复后 **25/0/0**，`git status` 空。证据 `build/logs/mc3/`。
+- **诚实边界**：server 活动投影/订阅/出站、订阅 ACK、慢端独立 inbox、delta 合批与性能预算未做；本切片不声称端到端活动推送完成。
