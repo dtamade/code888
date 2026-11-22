@@ -38,6 +38,7 @@ uses
   code888.runtime.env,
   code888.runtime.budget,
   code888.runtime.state,
+  code888.runtime.activity,
   code888.runtime.ops,
   code888.runtime.turn,
   code888.runtime.journal,
@@ -135,6 +136,9 @@ type
     function CancelPending: Boolean;
     procedure SetRetryCallback(ACb: TClusterRetryNoteCb);
     procedure SetObserver(ACb: TClusterStreamCb);
+    { MC3：活动视图（快照/观察者；ops 共享状态单源）。 }
+    function ActivitySnapshot: TActivitySnapshot;
+    procedure SetActivityObserver(ACb: TActivityObserver);
     procedure SetRestart(ACb: TClusterRestartCb);
     function RetryNote: string;
     function RetryRemain0: Int64;
@@ -552,6 +556,20 @@ begin
   if FCShared = nil then
     Exit;
   FCShared.SetObserver(TOpsStreamCallback(ACb));
+end;
+
+function TRuntimeCluster.ActivitySnapshot: TActivitySnapshot;
+begin
+  if FCShared = nil then
+    Exit(Default(TActivitySnapshot));
+  Result := FCShared.ActivitySnapshot;
+end;
+
+procedure TRuntimeCluster.SetActivityObserver(ACb: TActivityObserver);
+begin
+  if FCShared = nil then
+    Exit;
+  FCShared.SetActivityObserver(ACb);
 end;
 
 procedure TRuntimeCluster.SetRestart(ACb: TClusterRestartCb);

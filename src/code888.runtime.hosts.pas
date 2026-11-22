@@ -32,6 +32,7 @@ uses
   code888.runtime.sched,
   code888.tools.flock,
   code888.runtime.state,
+  code888.runtime.activity,
   code888.runtime.turn,
   code888.runtime.request,
   code888.runtime.steer,
@@ -106,6 +107,10 @@ type
       const ATools: array of TToolSpec): TRequestMachine;
     function NowStr: string;
     procedure SetStateByOrd(AState: Integer);
+    { MC3 活动视图：turn 开始/终态收口（实现=ops 共享状态）。 }
+    procedure ActivityBegin(const ATurnId: string);
+    procedure ActivityEnd(ACancelled: Boolean);
+    procedure ActivityAttempt(AAttempt: Integer);
   end;
 
   { 请求宿主组合口（同上） }
@@ -124,6 +129,8 @@ type
     procedure DoFail;
     { T-21：系统提示/项目指令装配结果（空串 = 零注入） }
     function GetSystemText: string;
+    { MC3：请求 attempt 变化（活动视图）。 }
+    procedure ActivityAttempt(AAttempt: Integer);
   end;
 
   { 重试宿主基类（五函数组合单源：FShared.Retry 零拷贝引用；
@@ -235,7 +242,7 @@ type
     code888.runtime.turn.IToolCtxHost, code888.runtime.turn.IHookHost,
     code888.runtime.turn.IDrainHost, code888.runtime.turn.IContextHost,
     code888.runtime.turn.IRequestHost, code888.runtime.turn.IFinishHost,
-    code888.runtime.turn.ITeamHost,
+    code888.runtime.turn.ITeamHost, code888.runtime.activity.IActivityHost,
     { K74：可选能力面——turn 编排据此拿 request 簇那台状态机并令其在流上
       挂起。独立于 IRequestHost 继承链，故既有实现者（含测试替身）零改动。 }
     code888.runtime.turn.IRequestMachineFactory)  private
@@ -251,6 +258,9 @@ type
       ASubHost: ISubagentHost; AOops: ITurnOps);
     procedure SetSchedGate(AGate: TSchedGate);
     procedure SetPathLocks(ATbl: TPathLockTable);
+    procedure ActivityBegin(const ATurnId: string);
+    procedure ActivityEnd(ACancelled: Boolean);
+    procedure ActivityAttempt(AAttempt: Integer);
     function Session: TSession;
     function BudgetMgr: TRuntimeBudget;
     function StateMgr: TRuntimeState;
@@ -309,7 +319,8 @@ type
   end;
 
   { IRequestHost 宿主端适配器（同上；重试五函数经基类组合与子代理同源） }
-  TRuntimeRequestHost = class(TRetryHostBase, code888.runtime.request.IRequestHost)
+  TRuntimeRequestHost = class(TRetryHostBase, code888.runtime.request.IRequestHost,
+    code888.runtime.activity.IActivityHost)
   private
     FOps: IRequestOps;
   public
@@ -327,6 +338,11 @@ type
     function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
     function CompactionSucceedAuto: Boolean;
     procedure SetFailed;
+    { MC3：请求重试 attempt 变化（活动视图新 attempt 重置 live 块）。
+      Begin/End 由 turn 宿主负责；请求宿主只实现 attempt（接口完整性）。 }
+    procedure ActivityAttempt(AAttempt: Integer);
+    procedure ActivityBegin(const ATurnId: string);
+    procedure ActivityEnd(ACancelled: Boolean);
   end;
 
 implementation
@@ -1136,6 +1152,21 @@ begin
   FOps.SetStateByOrd(AState);
 end;
 
+procedure TRuntimeTurnHost.ActivityBegin(const ATurnId: string);
+begin
+  FOps.ActivityBegin(ATurnId);
+end;
+
+procedure TRuntimeTurnHost.ActivityEnd(ACancelled: Boolean);
+begin
+  FOps.ActivityEnd(ACancelled);
+end;
+
+procedure TRuntimeTurnHost.ActivityAttempt(AAttempt: Integer);
+begin
+  FOps.ActivityAttempt(AAttempt);
+end;
+
 function TRuntimeTurnHost.CancelPending: Boolean;
 begin
   Result := FShared.State.CancelPending;
@@ -1216,6 +1247,22 @@ end;
 procedure TRuntimeRequestHost.SetFailed;
 begin
   FOps.DoFail;
+end;
+
+procedure TRuntimeRequestHost.ActivityAttempt(AAttempt: Integer);
+begin
+  if FOps <> nil then
+    FOps.ActivityAttempt(AAttempt);
+end;
+
+procedure TRuntimeRequestHost.ActivityBegin(const ATurnId: string);
+begin
+  { turn 宿主负责开始；这里满足可选接口形状。 }
+end;
+
+procedure TRuntimeRequestHost.ActivityEnd(ACancelled: Boolean);
+begin
+  { turn 宿主负责收口；这里满足可选接口形状。 }
 end;
 
 end.

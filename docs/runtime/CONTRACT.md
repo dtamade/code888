@@ -365,6 +365,36 @@ function GetState: SessionSnapshot;
   空拒收 + ask 拒绝放行/批准停止/continue 无视/显式 stop）；
   protocol 稳定集 +1。
 
+### 3.4.1 活动视图（MC3，2026-11-23）
+
+> 目标契约见 server CONTRACT §9.44；本段是 runtime 模块已实现面（第一切片）。
+
+- **纯状态机** `code888.runtime.activity`：零 IO/零锁/零线程。`TActivityState`
+  维护当前 turn 的有界内容：`TurnId`（每 turn 由 `Session.NextId('turn')` 生成）、
+  `Attempt`（外层请求重试序号）、`Seq`（本 turn live 版本，仅用于缺口/重复检测，
+  不与持久 event seq 比较）、`State`/`Closed`/`Cancelled`/`Truncated`。
+- **块身份**：`a<attempt>b<n>`（text/thinking，按流顺序、kind 切换即新块）与
+  `a<attempt>t<n>`（tool）；同 attempt 内稳定，**不与持久 message/block 身份混用**。
+- **有界**：单块 64KiB、整轮 256KiB、最多 128 块；超限用 `UTF8SafeTruncate`
+  （UTF-8 边界安全）并置 `Truncated=True`（显式，不冒充全文）。活动视图不是
+  持久事实；最终内容仍以消息/事件为准。
+- **事件**：`aekBegin/aekAttempt/aekBlockBegin/aekBlockAppend/aekBlockEnd/aekEnd`；
+  每个事件带 `TurnId/Attempt/Seq/BlockId/BlockKind`；`aekAttempt` 表示新 attempt
+  已开始（客户端据此重置该 turn 的 live 块）；`aekEnd` 带 `State/Cancelled/Truncated`。
+- **接线**（`runtime.ops`）：`TOpsShared` 持活动状态与锁；`TRequestOpsPart.Observe`
+  对每条 delta 先更新活动视图（**无 raw observer 也维护**，供快照读取），再调
+  raw delta observer。`TRuntime.ActivitySnapshot` 返回深拷贝；`SetActivityObserver`
+  接收批量事件（锁外派发，**观察者不得阻塞/回卷已提交事实**）。turn 开始
+  （`DoPrepare`）、attempt 变化（`RequestMachine.DoBuild`，可选 `IActivityHost` QI）、
+  终态（`TTurnMachine.StopNow` 单点，含异常路径）自动维护；换绑会话清空。
+- **R-B82 关系**：活动视图中的半截内容**不自动持久化**；只有取消路径按 R-B82
+  落带 `Cancelled` 标记的 assistant 消息，活动快照随即关闭。
+- **门测**：`test_activity` 5/0/0（块/版本、attempt 重置、终态后迟到 delta 拒绝、
+  UTF-8 上限安全、快照独立）；`test_runtime` 24→**25/0/0**（推送流中途
+  `ActivitySnapshot` 立即看到 `half answer`、终态 Closed/Idle、observer begin/end
+  各一次；R-B82 取消路径同时断言活动视图 Cancelled）。**未做**：server 投影/
+  订阅/出站与预算门属后续切片，不据 runtime 快照门声称端到端活动推送完成。
+
 ### 3.5 预算化压缩（Wave 3 刀 9，D34）
 
 > 对照：opencode compaction（借 `tail/preserve/prune` 三旋钮）+

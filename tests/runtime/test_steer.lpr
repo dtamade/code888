@@ -40,6 +40,7 @@ uses
   code888.runtime.sched,
   code888.tools.flock,
   code888.runtime.state,
+  code888.runtime.activity,
   code888.runtime.steer,
   code888.runtime.subagent,
   code888.runtime.turn,
@@ -776,6 +777,35 @@ end;
 
 var
   GatePumpSubmitted: Boolean;
+  GActLock: ISpinLock;
+  GActBegins, GActEnds: Integer;
+  GActText: string;
+  GActEndCancelled: Boolean;
+
+procedure CollectActivity(const AEvents: TActivityEvents);
+var
+  I: Integer;
+begin
+  if GActLock = nil then
+    Exit;
+  GActLock.Acquire;
+  try
+    for I := 0 to High(AEvents) do
+    begin
+      case AEvents[I].Kind of
+        aekBegin: Inc(GActBegins);
+        aekEnd:
+          begin
+            Inc(GActEnds);
+            GActEndCancelled := AEvents[I].Cancelled;
+          end;
+        aekBlockAppend: GActText := GActText + AEvents[I].Text;
+      end;
+    end;
+  finally
+    GActLock.Release;
+  end;
+end;
 
 type
   { 拒收探针泵：deny 路径下零调用（门漏判即第一个被摸到）；放行路径下
@@ -836,6 +866,7 @@ type
     FIndex: Integer;
     FPushed: Boolean;
   public
+    NormalEnd: Boolean;
     constructor Create(const AEntered, ARelease: IEvent);
     function NextDelta(out Delta: TStreamDelta): Boolean;
     procedure Cancel;
@@ -848,6 +879,7 @@ type
     Entered: IEvent;
     Release: IEvent;
     CallCount: Integer;
+    NormalEnd: Boolean;
     SawPartial: Boolean;
     SawCancelled: Boolean;
     procedure SetAPIKey(const Key: string);
@@ -869,6 +901,7 @@ begin
   FRelease := ARelease;
   FIndex := 0;
   FPushed := False;
+  NormalEnd := False;
 end;
 
 function TPartialPushCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
@@ -888,6 +921,14 @@ begin
         FEntered.SetEvent;
         FRelease.WaitTimeout(20000000000);
         FIndex := 2;
+        if NormalEnd then
+        begin
+          Delta := Default(TStreamDelta);
+          Delta.Kind := sdkMessageEnd;
+          Delta.FinishReason := frStop;
+          Delta.Done := True;
+          Exit(True);
+        end;
         Exit(False);
       end;
   end;
@@ -957,12 +998,17 @@ function TPartialProvider.ChatCompletion(const Messages: array of TMessage;
   const Tools: array of TToolSpec): ILLMCompletion;
 var
   D: TStreamDeltaArray;
+  C: TPartialPushCompletion;
   I, J: Integer;
   Found: Boolean;
 begin
   Inc(CallCount);
   if CallCount = 1 then
-    Exit(TPartialPushCompletion.Create(Entered, Release));
+  begin
+    C := TPartialPushCompletion.Create(Entered, Release);
+    C.NormalEnd := NormalEnd;
+    Exit(C);
+  end;
   { 次轮：证明部分回答留在模型输入（不过滤），且标记随消息可见。 }
   for I := 0 to High(Messages) do
   begin
@@ -1009,6 +1055,19 @@ begin
   Result := ASess.MessageCount >= AN;
 end;
 
+function WaitActivityClosed(ARt: TRuntime; ATimeoutMs: Int64): Boolean;
+var
+  T0: Int64;
+begin
+  T0 := GetTickCount64;
+  repeat
+    if ARt.ActivitySnapshot.Closed then
+      Exit(True);
+    MsSleep(5);
+  until GetTickCount64 - T0 > UInt64(ATimeoutMs);
+  Result := ARt.ActivitySnapshot.Closed;
+end;
+
 function MessageTextOf(const M: TMessage): string;
 var
   J: Integer;
@@ -1019,6 +1078,60 @@ begin
       Result := Result + M.Parts[J].Text;
 end;
 
+procedure TestActivityLiveSnapshot;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Pool: IThreadPool;
+  Pump: ILLMPumpSubmit;
+  Prov: TPartialProvider;
+  Act: TActivitySnapshot;
+begin
+  Sess := TSession.Create('mc3-activity');
+  Rt := TRuntime.Create;
+  Pool := ThreadPool(2);
+  Prov := TPartialProvider.Create;
+  try
+    Prov.Entered := Event;
+    Prov.Release := Event;
+    Prov.NormalEnd := True;
+    GActLock := SpinLock;
+    GActBegins := 0;
+    GActEnds := 0;
+    GActText := '';
+    GActEndCancelled := False;
+    Rt.SetActivityObserver(@CollectActivity);
+    Rt.SetProvider(Prov);
+    Rt.BindSession(Sess, False);
+    Pump := TGatProbePump.Create(Pool);
+    CheckTrue(Rt.RunTurnMachine('activity please', Pump, Pool, nil, nil),
+      'turn starts');
+    CheckTrue(Prov.Entered.WaitTimeout(10000000000), 'stream entered');
+    { 生成中：快照立即给当前内容，不等整轮结束。 }
+    Act := Rt.ActivitySnapshot;
+    CheckTrue(Act.TurnId <> '', 'live turn id');
+    CheckEqual(1, Length(Act.Blocks), 'one live block');
+    CheckEqual('half answer', Act.Blocks[0].Text, 'live prefix visible');
+    CheckFalse(Act.Closed, 'live not closed mid-turn');
+    Prov.Release.SetEvent;
+    CheckTrue(WaitTurnIdle(Rt, 30000), 'turn completes');
+    Act := Rt.ActivitySnapshot;
+    CheckTrue(Act.Closed, 'terminal activity closed');
+    CheckFalse(Act.Cancelled, 'normal completion not cancelled');
+    CheckEqual('Idle', Act.State, 'terminal state');
+    CheckEqual(1, GActBegins, 'begin event once');
+    CheckEqual(1, GActEnds, 'end event once');
+    CheckFalse(GActEndCancelled, 'end not cancelled');
+  finally
+    Rt.SetActivityObserver(nil);
+    Prov.Release.SetEvent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
 procedure TestCancelKeepsPartialOutput;
 var
   Sess: TSession;
@@ -1026,6 +1139,7 @@ var
   Pool: IThreadPool;
   Pump: ILLMPumpSubmit;
   Prov: TPartialProvider;
+  Act: TActivitySnapshot;
   M: TMessage;
   I: Integer;
   Found: Boolean;
@@ -1038,6 +1152,12 @@ begin
   try
     Prov.Entered := Event;
     Prov.Release := Event;
+    GActLock := SpinLock;
+    GActBegins := 0;
+    GActEnds := 0;
+    GActText := '';
+    GActEndCancelled := False;
+    Rt.SetActivityObserver(@CollectActivity);
     Rt.SetProvider(Prov);
     Rt.BindSession(Sess, False);
     Pump := TGatProbePump.Create(Pool);
@@ -1045,10 +1165,26 @@ begin
       'turn starts');
     CheckTrue(Prov.Entered.WaitTimeout(10000000000),
       'provider stream entered');
+    { MC3：生成中活动快照——当前块=已流出前缀，未终态。 }
+    Act := Rt.ActivitySnapshot;
+    CheckTrue(Act.TurnId <> '', 'activity turn id');
+    CheckEqual(1, Length(Act.Blocks), 'activity one live block');
+    CheckEqual('half answer', Act.Blocks[0].Text, 'activity live prefix');
+    CheckFalse(Act.Closed, 'activity open while streaming');
+    CheckTrue(Act.Seq > 0, 'activity live version');
     Rt.RequestCancel;
     Prov.Release.SetEvent;
     CheckTrue(WaitAssistantCount(Sess, 2, 30000),
       'cancelled turn settled with partial message');
+    CheckTrue(WaitActivityClosed(Rt, 30000), 'activity closed at terminal');
+    Act := Rt.ActivitySnapshot;
+    CheckTrue(Act.Closed, 'activity terminal snapshot');
+    CheckTrue(Act.Cancelled, 'activity cancelled flag');
+    CheckEqual('Cancelled', Act.State, 'activity terminal state');
+    CheckEqual(1, GActBegins, 'observer begin once');
+    CheckEqual(1, GActEnds, 'observer end once');
+    CheckTrue(GActEndCancelled, 'observer end cancelled');
+    CheckTrue(Pos('half answer', GActText) > 0, 'observer saw prefix');
 
     { 一条 Cancelled=True 的 assistant 消息，文本 == 已流出前缀。 }
     Found := False;
@@ -1079,6 +1215,7 @@ begin
     CheckTrue(Prov.SawPartial, 'next request includes cancelled partial');
     CheckTrue(Prov.SawCancelled, 'next request sees cancelled flag');
   finally
+    Rt.SetActivityObserver(nil);
     Prov.Release.SetEvent;
     if Pool <> nil then
       Pool.ShutdownTimeout(20000000000);
@@ -1610,6 +1747,7 @@ begin
   T.Test('mid-turn redirect re-infers', @TestMidTurnRedirect);
   T.Test('cancel preserves steer', @TestCancelPreserves);
   T.Test('R-B82 cancel keeps partial output', @TestCancelKeepsPartialOutput);
+  T.Test('MC3 activity live snapshot', @TestActivityLiveSnapshot);
   T.Test('K2 host small interfaces', @TestK2HostSmallInterfaces);
   T.Test('K2.3 bounded parity', @TestK23BoundedParity);
   T.Test('narrow surface ports (8+5)', @TestNarrowSurfacePorts);

@@ -23,6 +23,7 @@ uses
   code888.runtime.budget,
   code888.runtime.retry,
   code888.runtime.state,
+  code888.runtime.activity,
   code888.runtime.request,
   code888.runtime.subagent,
   code888.runtime.hosts,
@@ -51,11 +52,18 @@ type
     FConfirm: TConfirmCallback;
     FObserver: TOpsStreamCallback;
     FRestart: TRuntimeRestartCallback;
+    { MC3 活动视图：生成中内容的有界快照 + live 版本；锁只护状态，观察者
+      一律锁外派发（不得阻塞 turn）。 }
+    FMuActivity: INativeMutex;
+    FActivity: TActivityState;
+    FActivityObserver: TActivityObserver;
     FCompactionPrompt: string;
     FCompactionProvider: TLLMProvider;
     { T-21：系统提示/项目指令装配（会话根 + 进程 cwd + 配置键；缓存单源） }
     FContextPrompt: TContextPromptCache;
     FContextSettings: TContextPromptSettings;
+    procedure DispatchActivity(const AEvents: TActivityEvents);
+    procedure ClearActivityLocked;
   public
     constructor Create(AEnv: TRuntimeEnv; AState: TRuntimeState;
       ABudget: TRuntimeBudget; ARetry: TRuntimeRetry;
@@ -96,7 +104,16 @@ type
       out AKey: string): Integer;
     procedure SetConfirm(ACallback: TConfirmCallback);
     procedure SetObserver(ACallback: TOpsStreamCallback);
+    procedure SetActivityObserver(ACallback: TActivityObserver);
     procedure SetRestart(ACallback: TRuntimeRestartCallback);
+    { MC3：turn 生命周期 → 活动视图（Begin/Attempt/End 锁内更新、锁外派发）。 }
+    procedure ActivityBegin(const ATurnId: string);
+    procedure ActivityAttempt(AAttempt: Integer);
+    procedure ActivityEnd(ACancelled: Boolean);
+    procedure ActivityClear;
+    function ActivitySnapshot: TActivitySnapshot;
+    { 流 delta 入口（TRequestOpsPart.Observe 调用；无观察者也维护快照）。 }
+    procedure ActivityApplyObserved(const ADelta: TStreamDelta);
     { T-21：配置键消费点（cluster.ApplyConfig 调用；值不变不失效缓存） }
     procedure SetContextPrompt(AEnabled: Boolean; AMaxBytes: Int64);
     { 当前会话的系统文本（装配单源；未绑会话/关闭时返回空串 = 零注入） }
@@ -176,6 +193,9 @@ type
       const ATools: array of TToolSpec): TRequestMachine;
     function NowStr: string;
     procedure SetStateByOrd(AState: Integer);
+    procedure ActivityBegin(const ATurnId: string);
+    procedure ActivityEnd(ACancelled: Boolean);
+    procedure ActivityAttempt(AAttempt: Integer);
   end;
 
   { 请求窄桥：仅 Request 切片（会话/提供方/观察/重启/压缩预算/失败） }
@@ -189,6 +209,7 @@ type
     procedure Observe(const ADelta: TStreamDelta);
     procedure Notify;
     function GetCompBudget: Integer;
+    procedure ActivityAttempt(AAttempt: Integer);
     procedure DecCompBudget;
     function DoCompaction: Boolean;
     function CompactionAutoDue(const AMsgs: array of TMessage): Boolean;
@@ -253,6 +274,9 @@ begin
   FCompactionPrompt := ACompactionPrompt;
   FApproval := EmptyApprovalStore;
   FMuApproval := Mutex;
+  FMuActivity := Mutex;
+  FActivity := Default(TActivityState);
+  FActivityObserver := nil;
   FContextPrompt := TContextPromptCache.Create;
   FContextSettings := DefaultContextPromptSettings;
 end;
@@ -266,6 +290,8 @@ end;
 
 procedure TOpsShared.BindSession(ASession: TSession);
 begin
+  { MC3：换绑会话即清空旧活动视图（防跨会话残留/误归属）。 }
+  ActivityClear;
   FSession := ASession;
   { 会话根变化 → 指令集合变化；缓存必须失效（不能把上一会话的文本带过去） }
   if FContextPrompt <> nil then
@@ -443,6 +469,124 @@ end;
 procedure TOpsShared.SetObserver(ACallback: TOpsStreamCallback);
 begin
   FObserver := ACallback;
+end;
+
+procedure TOpsShared.DispatchActivity(const AEvents: TActivityEvents);
+var
+  Cb: TActivityObserver;
+begin
+  if Length(AEvents) = 0 then
+    Exit;
+  FMuActivity.Acquire;
+  try
+    Cb := FActivityObserver;
+  finally
+    FMuActivity.Release;
+  end;
+  if not Assigned(Cb) then
+    Exit;
+  { 观察者失败/抛错不得回卷已提交事实，也不得打断 turn（§9.44 D）。 }
+  try
+    Cb(AEvents);
+  except
+    on E: TObject do
+      ;
+  end;
+end;
+
+procedure TOpsShared.SetActivityObserver(ACallback: TActivityObserver);
+begin
+  FMuActivity.Acquire;
+  try
+    FActivityObserver := ACallback;
+  finally
+    FMuActivity.Release;
+  end;
+end;
+
+procedure TOpsShared.ActivityBegin(const ATurnId: string);
+var
+  Evs: TActivityEvents;
+begin
+  FMuActivity.Acquire;
+  try
+    code888.runtime.activity.ActivityBegin(FActivity, ATurnId, 'Inferring', Evs);
+  finally
+    FMuActivity.Release;
+  end;
+  DispatchActivity(Evs);
+end;
+
+procedure TOpsShared.ActivityAttempt(AAttempt: Integer);
+var
+  Evs: TActivityEvents;
+begin
+  FMuActivity.Acquire;
+  try
+    code888.runtime.activity.ActivityAttempt(FActivity, AAttempt, Evs);
+  finally
+    FMuActivity.Release;
+  end;
+  DispatchActivity(Evs);
+end;
+
+procedure TOpsShared.ActivityEnd(ACancelled: Boolean);
+var
+  Evs: TActivityEvents;
+  LState: string;
+begin
+  if ACancelled then
+    LState := 'Cancelled'
+  else
+    LState := 'Idle';
+  FMuActivity.Acquire;
+  try
+    code888.runtime.activity.ActivityEnd(FActivity, LState, ACancelled, Evs);
+  finally
+    FMuActivity.Release;
+  end;
+  DispatchActivity(Evs);
+end;
+
+procedure TOpsShared.ClearActivityLocked;
+begin
+  FActivity := Default(TActivityState);
+  FActivity.Snap.Closed := True;
+end;
+
+procedure TOpsShared.ActivityClear;
+begin
+  FMuActivity.Acquire;
+  try
+    ClearActivityLocked;
+  finally
+    FMuActivity.Release;
+  end;
+end;
+
+function TOpsShared.ActivitySnapshot: TActivitySnapshot;
+begin
+  FMuActivity.Acquire;
+  try
+    Result := code888.runtime.activity.ActivitySnapshotOf(FActivity);
+  finally
+    FMuActivity.Release;
+  end;
+end;
+
+procedure TOpsShared.ActivityApplyObserved(const ADelta: TStreamDelta);
+var
+  Evs: TActivityEvents;
+  Ok: Boolean;
+begin
+  FMuActivity.Acquire;
+  try
+    code888.runtime.activity.ActivityApplyDelta(FActivity, ADelta, Evs, Ok);
+  finally
+    FMuActivity.Release;
+  end;
+  if Ok then
+    DispatchActivity(Evs);
 end;
 
 procedure TOpsShared.SetRestart(ACallback: TRuntimeRestartCallback);
@@ -699,6 +843,30 @@ begin
     FShared.State.SetState(TStateEnum(AState));
 end;
 
+procedure TTurnOpsPart.ActivityBegin(const ATurnId: string);
+begin
+  if FShared <> nil then
+    FShared.ActivityBegin(ATurnId);
+end;
+
+procedure TTurnOpsPart.ActivityEnd(ACancelled: Boolean);
+begin
+  if FShared <> nil then
+    FShared.ActivityEnd(ACancelled);
+end;
+
+procedure TTurnOpsPart.ActivityAttempt(AAttempt: Integer);
+begin
+  if FShared <> nil then
+    FShared.ActivityAttempt(AAttempt);
+end;
+
+procedure TRequestOpsPart.ActivityAttempt(AAttempt: Integer);
+begin
+  if FShared <> nil then
+    FShared.ActivityAttempt(AAttempt);
+end;
+
 function TRequestOpsPart.GetSession: TSession;
 begin
   Result := nil;
@@ -715,9 +883,12 @@ end;
 
 procedure TRequestOpsPart.Observe(const ADelta: TStreamDelta);
 begin
-  if (FShared = nil) or (not Assigned(FShared.Observer)) then
+  if FShared = nil then
     Exit;
-  FShared.Observer(ADelta);
+  { MC3：活动视图始终维护（无观察者也供快照读取）；raw 观察者随后照旧。 }
+  FShared.ActivityApplyObserved(ADelta);
+  if Assigned(FShared.Observer) then
+    FShared.Observer(ADelta);
 end;
 
 procedure TRequestOpsPart.Notify;

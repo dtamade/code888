@@ -35,6 +35,7 @@ uses
   code888.runtime.confirmctx,
   code888.runtime.breakpoint,
   code888.runtime.state,
+  code888.runtime.activity,
   code888.runtime.sched,
   code888.runtime.pool,
   code888.runtime.subagent,
@@ -381,6 +382,9 @@ type
     FLedgerBatchActive: Boolean;
     procedure StepBody;
     procedure DoPrepare;
+    { MC3：可选 IActivityHost 探测（缺席零开销）。 }
+    procedure ActivityBeginObserved(const ATurnId: string);
+    procedure ActivityEndObserved(ACancelled: Boolean);
     { R914：工具批的 intent / commit 台账接线。返回 False 表示 intent
       fsync 失败——调用方必须**不 dispatch**（fail-closed）。 }
     function LedgerIntentBatch(const ACalls: TToolCallArray): Boolean;
@@ -1832,6 +1836,8 @@ begin
   end;
   if not First then
     Exit;                        { 已终态：钩子与 owner 票都已发过 }
+  { MC3：活动视图终态单点（含异常路径）；迟到 delta 由 Closed 拒绝。 }
+  ActivityEndObserved(FRunner.FCtx.CancelPending);
   if AErr <> '' then
     FErr := AErr;
   { T-32：终态先入 journal（幂等；StopNow 的 First 守卫保证只落一次）。
@@ -1897,9 +1903,28 @@ begin
   until Flow <> sfContinue;
 end;
 
+procedure TTurnMachine.ActivityBeginObserved(const ATurnId: string);
+var
+  H: IActivityHost;
+begin
+  if (FRunner.FCtx <> nil) and
+    (FRunner.FCtx.QueryInterface(IActivityHost, H) = 0) then
+    H.ActivityBegin(ATurnId);
+end;
+
+procedure TTurnMachine.ActivityEndObserved(ACancelled: Boolean);
+var
+  H: IActivityHost;
+begin
+  if (FRunner.FCtx <> nil) and
+    (FRunner.FCtx.QueryInterface(IActivityHost, H) = 0) then
+    H.ActivityEnd(ACancelled);
+end;
+
 procedure TTurnMachine.DoPrepare;
 begin
   FRunner.FCtx.StateMgr.NewTurnCancel;
+  ActivityBeginObserved(FRunner.FCtx.Session.NextId('turn'));
   FRunner.FCtx.SetStateByEnum(1); // asPreparing
   FRunner.FBudget.BudgetMgr.ResetTurn;
   FRunner.FCtx.Session.RecordMessage(FUserMsg, 'runtime');

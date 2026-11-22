@@ -245,8 +245,9 @@ $(BIN_DIR)/test_k8: $(call CLOSURE,test_k8)
 	sh scripts/compile-pas.sh test_k8 $(BIN_DIR)/test_k8 $(TOOLS_TEST_DIR)/test_k8.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_k8)
 
 # Wave 2 刀 5 runtime steer 门测（stCurrent 重定向 / stNext 排队 / 取消保留）
-test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN_DIR)/test_jobs $(BIN_DIR)/test_interject $(BIN_DIR)/test_compact $(BIN_DIR)/test_checkpoint_wire $(BIN_DIR)/test_plan $(BIN_DIR)/test_retry $(BIN_DIR)/test_sched $(BIN_DIR)/test_workflow $(BIN_DIR)/test_coord $(BIN_DIR)/test_parallel $(BIN_DIR)/test_context_prompt $(BIN_DIR)/test_journal
+test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_activity $(BIN_DIR)/test_team $(BIN_DIR)/test_jobs $(BIN_DIR)/test_interject $(BIN_DIR)/test_compact $(BIN_DIR)/test_checkpoint_wire $(BIN_DIR)/test_plan $(BIN_DIR)/test_retry $(BIN_DIR)/test_sched $(BIN_DIR)/test_workflow $(BIN_DIR)/test_coord $(BIN_DIR)/test_parallel $(BIN_DIR)/test_context_prompt $(BIN_DIR)/test_journal
 	timeout 600 $(BIN_DIR)/test_runtime
+	timeout 600 $(BIN_DIR)/test_activity
 	timeout 600 $(BIN_DIR)/test_team
 	timeout 600 $(BIN_DIR)/test_jobs
 	timeout 600 $(BIN_DIR)/test_interject
@@ -262,6 +263,8 @@ test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN
 	timeout 600 $(BIN_DIR)/test_journal
 $(BIN_DIR)/test_runtime: $(call CLOSURE,test_runtime)
 	sh scripts/compile-pas.sh test_runtime $(BIN_DIR)/test_runtime $(RUNTIME_TEST_DIR)/test_steer.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_runtime)
+$(BIN_DIR)/test_activity: $(call CLOSURE,test_activity)
+	sh scripts/compile-pas.sh test_activity $(BIN_DIR)/test_activity $(RUNTIME_TEST_DIR)/test_activity.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_activity)
 $(BIN_DIR)/test_team: $(call CLOSURE,test_team)
 	sh scripts/compile-pas.sh test_team $(BIN_DIR)/test_team $(RUNTIME_TEST_DIR)/test_team.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_team)
 $(BIN_DIR)/test_jobs: $(call CLOSURE,test_jobs)

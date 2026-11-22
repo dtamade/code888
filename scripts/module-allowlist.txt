@@ -521,6 +521,7 @@ code888.runtime	code888.diag.profile	baseline	-
 code888.runtime	code888.hooks	baseline	-
 code888.runtime	code888.protocol	baseline	-
 code888.runtime	code888.provider	baseline	-
+code888.runtime	code888.runtime.activity	baseline	-
 code888.runtime	code888.runtime.breakpoint	baseline	-
 code888.runtime	code888.runtime.cluster	baseline	-
 code888.runtime	code888.runtime.compact	baseline	-
@@ -551,6 +552,9 @@ code888.runtime	nextpas.core.thread	baseline	-
 code888.runtime	nextpas.core.thread.cancel	baseline	-
 code888.runtime	nextpas.core.thread.intf	baseline	-
 code888.runtime	nextpas.core.time	baseline	-
+code888.runtime.activity	code888.protocol.types	baseline	-
+code888.runtime.activity	nextpas.core.base	baseline	-
+code888.runtime.activity	nextpas.core.text.utf8	baseline	-
 code888.runtime.breakpoint	nextpas.core.base	baseline	-
 code888.runtime.budget	code888.protocol	baseline	-
 code888.runtime.budget	code888.session	baseline	-
@@ -566,6 +570,7 @@ code888.runtime.cluster	code888.provider	baseline	-
 code888.runtime.cluster	code888.provider.assemble	baseline	-
 code888.runtime.cluster	code888.provider.gateway	baseline	-
 code888.runtime.cluster	code888.provider.model	baseline	-
+code888.runtime.cluster	code888.runtime.activity	baseline	-
 code888.runtime.cluster	code888.runtime.breakpoint	baseline	-
 code888.runtime.cluster	code888.runtime.budget	baseline	-
 code888.runtime.cluster	code888.runtime.compact	baseline	-
@@ -651,6 +656,7 @@ code888.runtime.env	nextpas.core.time	baseline	-
 code888.runtime.hosts	code888.hooks	baseline	-
 code888.runtime.hosts	code888.protocol	baseline	-
 code888.runtime.hosts	code888.provider	baseline	-
+code888.runtime.hosts	code888.runtime.activity	baseline	-
 code888.runtime.hosts	code888.runtime.budget	baseline	-
 code888.runtime.hosts	code888.runtime.env	baseline	-
 code888.runtime.hosts	code888.runtime.jobs	baseline	-
@@ -708,6 +714,7 @@ code888.runtime.journal	nextpas.core.time	baseline	-
 code888.runtime.ops	code888.context.prompt	baseline	-
 code888.runtime.ops	code888.protocol	baseline	-
 code888.runtime.ops	code888.provider	baseline	-
+code888.runtime.ops	code888.runtime.activity	baseline	-
 code888.runtime.ops	code888.runtime.budget	baseline	-
 code888.runtime.ops	code888.runtime.compact	baseline	-
 code888.runtime.ops	code888.runtime.env	baseline	-
@@ -758,6 +765,7 @@ code888.runtime.queue	nextpas.core.json.types	baseline	-
 code888.runtime.queue	nextpas.core.json.value	baseline	-
 code888.runtime.request	code888.protocol	baseline	-
 code888.runtime.request	code888.provider	baseline	-
+code888.runtime.request	code888.runtime.activity	baseline	-
 code888.runtime.request	code888.runtime.retry	baseline	-
 code888.runtime.request	code888.runtime.state	baseline	-
 code888.runtime.request	code888.runtime.subagent	baseline	-
@@ -853,6 +861,7 @@ code888.runtime.turn	code888.protocol	baseline	-
 code888.runtime.turn	code888.protocol.codec	baseline	-
 code888.runtime.turn	code888.protocol.types	baseline	-
 code888.runtime.turn	code888.provider	baseline	-
+code888.runtime.turn	code888.runtime.activity	baseline	-
 code888.runtime.turn	code888.runtime.breakpoint	baseline	-
 code888.runtime.turn	code888.runtime.budget	baseline	-
 code888.runtime.turn	code888.runtime.confirmctx	baseline	-
