@@ -176,3 +176,15 @@
 - **恢复证据**：每次恢复后 `git status --porcelain` 与 `git diff --stat` 均空（逐字节零残留），重编后 test_agent **169/0/0**、test_daemon **87/0/0**；隔离树 `make test-server` 9 套 **440/0/6 RC=0**（扩大验证）。证据 `mc15-neg-20261122/build/logs/mc15-nc{a,b,c,d}.log` + `mc15-test-server.log`。
 - **结论**：四组运行负控各自命中对应判据门（无跨门连带、无崩溃污染），恢复逐字节干净——MC1.5 闭环，MC1 系列（MC1.0/1.1/1.2/1.3/1.4/1.5）契约闭环。
 - FULL=1 make test 全绿仍待低负载窗（test-session T-11 环境饥饿定案沿用，与 K3 零交集）。MC1.3 checkbox 仍未勾（WS reply 保留槽预算待第二次 core 反哺）。MC1.4 checkbox 未勾（K4 pre-start 取消待做）。**K3 已提交 `e453a3b2`**（12 文件 +541/−79，含门硬化与文档；提交后工作树干净）。
+
+## 2026-11-22 MC2 同步恢复闭环（分页 cursor / 快照全文 / hub epoch / 发布屏障）
+
+- **缺陷 1 分页 cursor 越页**：`TEventHub.Since` 原来在循环后保持 `Result := R^.Seq`（高水位）；一页被 `LMax` 截断时客户端拿到的 cursor 已跳到尾，后续页整段跳过。修复=cursor 落「本页最后一条」`AAfter + N`，`N=0` 保持高水位（心跳语义不变）。红 169/1（`page cursor advances by page size: expected 17`）→绿；130 条/每页 16 逐页断言 seq/identity 与 9 页。
+- **缺陷 2 `>64KiB` payload 环内清空**：内存帽 `kEventHubMaxPayloadBytes=65536` 保持不变（超限只留 kind，防 256 环放大）；但 reset/首帧快照必须能补取全文——新增 `messageList:[{id,role,text}]`（按 part 顺序拼接 `pkText`），旧 `messages` 计数保留兼容。红门同时断言环内大 payload 为空与快照全文等于原 71KiB 文本。
+- **缺陷 3 reset 快照缺正文/审批详情**：`BuildStateSnapshotJson` 原只有 `messages:<Int>` 计数。加性新增：`approvals:[{key,generation,owner,approved}]`（`TApprovalRegistry.ClaimsForSession` 会话切片）与 `pendingApprovals:[{id,key,tool,seq,decided,approved}]`（`TBreakpointTable.HitsForSession` 在飞断点命中，含已决未取走）。两表各加纯函数（`ApprovalClaimsOf`/`BreakpointHitsOf`）+ 锁包装，按 session 隔离。
+- **缺陷 4 daemon 重启同值 cursor**：新 hub seq 从 1 起，旧 cursor 恰等于新 seq 时 `Since` 返回「已追平」→客户端误判心跳，永久丢 `session_start`。修复=`TEventHub.Epoch`（UUID v7 实例代际，创建即定）；`event/stream` 回复恒带 `epoch`，请求 optional `epoch` 回送——旧 epoch 先于 cursor 判别，必 `reset=true`+快照；空 epoch（旧客户端）逐字保持既有语义。`TUdsStreamClient`/TUI 驱动记住首帧 epoch、重连回送，换会话/链路清空。
+- **缺陷 5 快照/发布竞态**：`HandleEventStream` 原 cursor 先取、快照后建；窗内 Publish 的事件同时进快照与下一帧回放（重复应用）。修复=`CaptureSnapshotWithCursor` seqlock：建快照前后 `CursorOf` 相等才接受（`snapshotExact=true`），期间有 Publish 则重试（最多 16 次，快照与 cursor 同步前移）；极端持续发布退回 C0 并标 `snapshotExact=false`（宁重不丢，客户端按 seq/身份幂等应用）。回复增 `snapshotExact`；测试缝 `SetSnapshotProbe`（nil 零开销）把 Publish 确定性卡在快照建后、cursor 复验前。
+- **门测与证据**（`build/logs/mc2/`）：缺陷 2/3 红 172/2（`messageList array present`/`approvals array present`）→绿 **175/0/0**；`>256` 溢出 reset 重建、重启同值 cursor、发布屏障 before/during/after 各一门；`test-server` 9 套 **446/0/6 RC=0**（agent 169→175）、`test_loop` **151/0/0**、check-core **194/0**（新增 id.uuid 消费）、check-modules PASS（edges=3334）、GEN 4052→**4058**、docs-check PASS、check-duplication PASS。
+- **负控（隔离 `mc2-neg-20261122`，恢复逐字节一致后 175/0/0 + 151/0/0）**：NC1 撤分页→仅分页门 174/1；NC2 撤正文列表→三条内容门 172/3（快照/溢出/重启，均依赖 `messageList`）；NC3 撤审批两表→仅审批门 174/1；NC4 撤 epoch 判别→仅重启门 174/1（`stale epoch resets at same-value cursor`）；NC5 撤 seqlock→仅屏障门 174/1（`barrier cursor advanced to publish tail: expected 10`）；NC6 撤客户端 epoch 回送→test_loop 150/1（`stream reconnect carries hub epoch`）；NC7 正文置空→三条内容门 172/3（各红在全文断言，证非存在性假绿）。
+- **诚实边界**：客户端（TUI）目前只把快照投影到 queue/stale，`messageList`/审批字段是为 MC3/MC4 读面预留；本轮只证协议与 server 重建完整，不声称 UI 已按正文重绘。`FULL=1 make test` 全绿仍待低负载窗（test-session T-11 环境饥饿），托管 CI 计费阻断。
+- **提交**：`5fdfe50e`（15 文件 +959/−21；提交后工作树干净）。

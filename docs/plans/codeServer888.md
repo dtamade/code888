@@ -281,7 +281,7 @@ make check-core
   - **发布屏障**：首帧/reset/epoch-reset 快照走 `CaptureSnapshotWithCursor` seqlock（前后 cursor 相等才接受，`snapshotExact=true`；竞态重试 16 次，极端持续发布退回 C0 标 `exact=false`，宁重不丢）；探针门把 Publish 卡在快照捕获中，验证 before/during/after 一致且追平心跳零重复。
   - **证据（`build/logs/mc2/`）**：缺陷 1 红 169/1（`page cursor advances by page size`）→绿；缺陷 2/3 红 172/2（`messageList array present`/`approvals array present`）→绿 **175/0/0**；`test-server` 9 套 **446/0/6 RC=0**（agent 169→175）、`test_loop` **151/0/0**、check-core **194/0**、check-modules PASS（edges=3334 +id.uuid 边）、GEN 4052→**4058**、docs-check PASS。
   - **负控（隔离 `mc2-neg-20261122`，逐字节恢复后 175/0/0 + 151/0/0）**：NC1 撤分页→仅分页门 **174/1**（`page cursor advances by page size: expected 17`）；NC2 撤正文列表→三条内容门 **172/3**（快照/溢出/重启各红在正文断言）；NC3 撤审批两张表→仅审批门 **174/1**（`approvals session scoped`）；NC4 撤 epoch 判别→仅重启门 **174/1**（`stale epoch resets at same-value cursor`）；NC5 撤 seqlock→仅屏障门 **174/1**（`barrier cursor advanced to publish tail: expected 10`）；NC6 撤客户端 epoch 回送→test_loop **150/1**（`stream reconnect carries hub epoch`）；NC7 正文置空→三条内容门 **172/3**（各红在全文断言，证「全文」非存在性假绿）。
-  - 未覆盖/诚实边界：`FULL=1 make test` 全绿仍待低负载窗（test-session T-11 环境饥饿，与 server 改动零交集）；托管 CI 计费阻断。客户端消息投影仍只消费 queue/stale，`messageList`/审批字段为后继 MC3/MC4 读面预留，不在本轮声称 UI 已重建。
+  - 未覆盖/诚实边界：`FULL=1 make test` 全绿仍待低负载窗（test-session T-11 环境饥饿，与 server 改动零交集）；托管 CI 计费阻断。客户端消息投影仍只消费 queue/stale，`messageList`/审批字段为后继 MC3/MC4 读面预留，不在本轮声称 UI 已重建。已提交 **`5fdfe50e`**（15 文件 +959/−21，含 CONTRACT/testing/allowlist/id.uuid 能力登记）。
 
 
 MC1 的最小 HTTP 红门断言可直接纳入上述 e2e（调用方提供已就绪、独立 HOME 的 daemon；这里只验证请求作用域）：

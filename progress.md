@@ -17674,3 +17674,12 @@
 - ①退回每请求 owner（daemon 两处 `ASessions`→nil）→ test_daemon **85/2**（`turn survives origin disconnect` + `cancel after origin disconnect` 精确红）。②撤异步移交（`SetAsyncPump→(nil,nil)`）→ **84/3**（`turn not starve dispatch` + `turn threads bounded by pool` + `abandoned pools reaped bounded`）。③连接关闭取消在飞（reactor detach 调临时 `CancelAllOwnedForTest`）→ **85/2**（同两断线门红在 `B sees ... Inferring`，实际 Cancelled）。④撤操作去重（命中不短路）→ test_agent **167/2**（`operationId dedup` + `replay across reload`）。
 - 恢复：每组后 `git status`/`git diff --stat` 双空；重编 test_agent **169/0/0**、test_daemon **87/0/0**；隔离树 `make test-server` 9 套 **440/0/6 RC=0**（扩大验证）。证据 `mc15-neg-20261122/build/logs/mc15-nc*.log` + `mc15-test-server.log`。
 - 结论：MC1.5 闭环（四负控各命中对应门、无跨门连带、无崩溃污染），MC1 系列契约闭环。已提交（docs）。下一步 MC2（分页 cursor 越页 / >65536 payload 清空 / reset 快照缺正文与待审批详情）。
+
+## R-B85-MC2 — 同步恢复闭环（2026-11-22）
+
+- **时间**：2026-11-22（交接恢复 → 缺陷 1 恢复 → 缺陷 2/3 → epoch/屏障 → 负控 → 回归 → 提交）。
+- **目标**：按 §6e MC2 验收补齐分页逐条、溢出/重启显式 reset、完整历史与大 payload 可补取、快照/发布竞态一致、零重复应用；缺陷红门先行。
+- **改动**（15 文件，提交 `5fdfe50e`）：`server.eventhub`（分页 cursor 落页尾 + `Epoch` UUID v7）、`server.eventstream`（params/reply epoch + snapshotExact）、`server.agent`（`messageList`/`approvals`/`pendingApprovals`、epoch 判别、`CaptureSnapshotWithCursor` seqlock、快照探针）、`server.approval`/`server.breakpoint`（会话切片纯函数+锁包装）、`server.schema`（event/stream epoch 参数）、`server.udsrpc`（OpenEx/epoch 续传）、`tui.udssnap`（OpenEx 默认退化+驱动代际续传）、`tests/server/test_agent.lpr`（+5 门）、`tests/tui/test_loop.lpr`（epoch 回送断言）、`scripts/core-required-symbols.txt`（id.uuid）、`scripts/module-allowlist.txt`（edges 3334）、CONTRACT §9.40 MC2 增量、codeServer888 §6e MC2 勾选、testing GEN 4058。
+- **验证**：缺陷 1 红 169/1→绿；缺陷 2/3 红 172/2→绿 **175/0/0**；`test-server` 9 套 **446/0/6 RC=0**；`test_loop` **151/0/0**；check-core **194/0**；check-modules PASS（edges=3334）；check-duplication PASS；GEN 4058 `--check` PASS；docs-check PASS。负控 NC1–NC7 在隔离 `mc2-neg-20261122` 各自精确红，恢复后 diff 全等、重编 175/0+151/0。证据 `build/logs/mc2/`（nc0–nc7、test-server、final-agent/loop、green1-src.sha256）。
+- **结论**：MC2 三缺陷 + 重启同值 cursor + 发布屏障闭环；MC2 checkbox 已勾。诚实边界：UI 正文投影留 MC3/MC4；FULL 全量绿待低负载窗；托管 CI 计费阻断。
+- **下一步**：MC2b 取消部分输出（R-B82 方案 A，protocol→runtime→TUI 三切片，策略先立约）；之后 MC3。
