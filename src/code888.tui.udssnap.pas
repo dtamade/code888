@@ -225,6 +225,10 @@ public
   { True = 已发出首请求；False = 缺席或写失败（硬错经 LastError 带出）。 }
   function Open(const ASockPath, AToken, ASessionId: string;
     ACursor: Int64): Boolean; virtual; abstract;
+  { MC2：带 hub epoch 的打开（默认退化为 Open，旧传输零改；生产传输经
+    TUdsStreamClient.OpenEx 回送 epoch，daemon 重启必 reset）。 }
+  function OpenEx(const ASockPath, AToken, ASessionId: string;
+    ACursor: Int64; const AEpoch: string): Boolean; virtual;
   function Poll(out AReplyJson, AErr: string): TTuiStreamState;
     virtual; abstract;
   procedure Close; virtual; abstract;
@@ -241,6 +245,8 @@ public
   destructor Destroy; override;
   function Open(const ASockPath, AToken, ASessionId: string;
     ACursor: Int64): Boolean; override;
+  function OpenEx(const ASockPath, AToken, ASessionId: string;
+    ACursor: Int64; const AEpoch: string): Boolean; override;
   function Poll(out AReplyJson, AErr: string): TTuiStreamState; override;
   procedure Close; override;
   function LastError: string; override;
@@ -252,6 +258,7 @@ private
   FOwnsTransport: Boolean;
   FCursor: Int64;
   FLastSeq: Int64;
+  FEpoch: string;
   FSessionId: string;
   FSockPath: string;
   FToken: string;
@@ -1022,6 +1029,12 @@ begin
   Result := FClient.Open(ASockPath, AToken, ASessionId, ACursor);
 end;
 
+function TUdsStreamTransport.OpenEx(const ASockPath, AToken, ASessionId: string;
+  ACursor: Int64; const AEpoch: string): Boolean;
+begin
+  Result := FClient.OpenEx(ASockPath, AToken, ASessionId, ACursor, AEpoch);
+end;
+
 function TUdsStreamTransport.Poll(out AReplyJson,
   AErr: string): TTuiStreamState;
 begin
@@ -1047,6 +1060,13 @@ end;
 function TTuiStreamTransport.LastError: string;
 begin
   Result := '';
+end;
+
+function TTuiStreamTransport.OpenEx(const ASockPath, AToken, ASessionId: string;
+  ACursor: Int64; const AEpoch: string): Boolean;
+begin
+  { 旧传输无代际概念：逐字退化为 Open（行为零变）。 }
+  Result := Open(ASockPath, AToken, ASessionId, ACursor);
 end;
 
 { P2-161 W4 驱动实现（见接口注；零 IO 状态机，传输经缝注入）。 }
@@ -1075,6 +1095,7 @@ procedure TTuiEventStreamDriver.ClearState;
 begin
   FCursor := 0;
   FLastSeq := 0;
+  FEpoch := '';
   FSessionId := '';
   FSockPath := '';
   FToken := '';
@@ -1144,6 +1165,7 @@ begin
       Drop(ANowMs);
     FCursor := 0;
     FLastSeq := 0;
+    FEpoch := '';
     FSessionId := ASessionId;
     FSockPath := ASockPath;
     FToken := AToken;
@@ -1166,7 +1188,7 @@ begin
   begin
     if ANowMs < FNextTryMs then
       Exit(False);
-    if not FTransport.Open(FSockPath, FToken, FSessionId, FCursor) then
+    if not FTransport.OpenEx(FSockPath, FToken, FSessionId, FCursor, FEpoch) then
     begin
       if FTransport.LastError <> '' then
       begin
@@ -1248,6 +1270,9 @@ begin
         else
           FNextPollMs := ANowMs + kUdsStreamActivePollMs;
         FCursor := LRep.Cursor;
+        { MC2：记住 hub 代际，重连时回送；旧 epoch 服务端必 reset。 }
+        if LRep.Epoch <> '' then
+          FEpoch := LRep.Epoch;
         AUpdate.Route := urDaemon;
         AUpdate.Cursor := FCursor;
         if LRep.Reset then

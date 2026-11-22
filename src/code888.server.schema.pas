@@ -211,10 +211,12 @@ begin
   WriteMethod(B, 'code888/event/unsubscribe',
     [SF('kinds', 'array', False)], 'Null');
   { P2-161 W4：事件流长连接读面（append-only 新方法；旧客户端忽略）。
-    cursor 缺省 0=首帧快照；max 缺省 64、上限 256。 }
+    cursor 缺省 0=首帧快照；max 缺省 64、上限 256；MC2 epoch=hub 代际，
+    旧 epoch 必 reset（daemon 重启同值 cursor 判别）。 }
   WriteMethod(B, 'code888/event/stream',
     [SF('sessionId', 'string', True), SF('cursor', 'integer', False),
-     SF('max', 'integer', False)], 'EventStreamReply');
+     SF('max', 'integer', False), SF('epoch', 'string', False)],
+    'EventStreamReply');
   { 控制面 }
   WriteMethod(B, 'code888/control/ping', [], 'Pong');
   WriteMethod(B, 'code888/control/status', [], 'StatusInfo');

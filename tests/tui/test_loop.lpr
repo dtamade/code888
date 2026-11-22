@@ -6598,12 +6598,15 @@ type
     OpenCalls: Integer;
     CloseCalls: Integer;
     LastOpenCursor: Int64;
+    LastOpenEpoch: string;
     LastOpenSession: string;
     constructor Create;
     procedure AddFrame(const AJson: string);
     procedure AddState(AState: TTuiStreamState; const AErr: string = '');
     function Open(const ASockPath, AToken, ASessionId: string;
       ACursor: Int64): Boolean; override;
+    function OpenEx(const ASockPath, AToken, ASessionId: string;
+      ACursor: Int64; const AEpoch: string): Boolean; override;
     function Poll(out AReplyJson, AErr: string): TTuiStreamState; override;
     procedure Close; override;
     function LastError: string; override;
@@ -6649,6 +6652,16 @@ function TFakeStreamTransport.Open(const ASockPath, AToken, ASessionId: string;
 begin
   Inc(OpenCalls);
   LastOpenCursor := ACursor;
+  LastOpenSession := ASessionId;
+  Result := OpenOk;
+end;
+
+function TFakeStreamTransport.OpenEx(const ASockPath, AToken, ASessionId: string;
+  ACursor: Int64; const AEpoch: string): Boolean;
+begin
+  Inc(OpenCalls);
+  LastOpenCursor := ACursor;
+  LastOpenEpoch := AEpoch;
   LastOpenSession := ASessionId;
   Result := OpenOk;
 end;
@@ -6708,7 +6721,7 @@ begin
     { 连上：首帧快照 → cursor 边界，Changed，零 cursor 起 }
     FT.OpenOk := True;
     FT.AddFrame('{"cursor":1,"reset":false,"heartbeat":false,"tsMs":1,' +
-      '"snapshot":{"id":"s1","queue":{"position":1,"waitMs":10}}}');
+      '"epoch":"ep-1","snapshot":{"id":"s1","queue":{"position":1,"waitMs":10}}}');
     CheckTrue(D.Poll(1000, '/x.sock', '', 's1', U), 'stream snapshot changed');
     CheckTrue(U.Route = urDaemon, 'stream snapshot daemon');
     CheckTrue(U.HasSnapshot, 'stream snapshot present');
@@ -6741,6 +6754,8 @@ begin
     CheckFalse(D.IsOpen, 'stream closed dropped');
     CheckFalse(D.Poll(3000, '/x.sock', '', 's1', U), 'stream reconnect silent');
     CheckEqual(Int64(2), FT.LastOpenCursor, 'stream reconnect resumes cursor');
+    CheckEqual('ep-1', FT.LastOpenEpoch,
+      'stream reconnect carries hub epoch');
 
     { 续传回放 seq 3：只交付新事件 }
     FT.AddFrame('{"cursor":3,"reset":false,"heartbeat":false,"tsMs":5,' +

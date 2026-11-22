@@ -38,7 +38,8 @@ uses
   nextpas.core.base,
   nextpas.core.sync,
   nextpas.core.sync.base,
-  nextpas.core.time;
+  nextpas.core.time,
+  nextpas.core.id.uuid;
 
 const
   { 每 session 回放窗（ROADMAP P2-161 定值 256）。 }
@@ -72,11 +73,16 @@ type
     var
       FMut: INativeMutex;
       FRings: array of TSessionRing;
+      { MC2：hub 实例代际（UUID v7）。daemon 重启后 seq 归零，单靠 cursor
+        无法判别「旧同值 cursor」；客户端回送本 epoch 即显式 reset。 }
+      FEpoch: string;
     function FindRing(const ASessionId: string; ACreate: Boolean): Integer;
     procedure EvictOldest;
   public
     constructor Create;
     destructor Destroy; override;
+    { MC2：hub 代际（创建即定，永不变）。线程安全只读。 }
+    property Epoch: string read FEpoch;
     { 追加一条事件；返回该 session 的新 seq（从 1 起）。线程安全。 }
     function Publish(const ASessionId, AKind, APayload: string): Int64;
     { 当前 seq（无环即 0）。线程安全。 }
@@ -99,6 +105,7 @@ begin
   inherited Create;
   FMut := Mutex;
   SetLength(FRings, 0);
+  FEpoch := UuidV7;
 end;
 
 destructor TEventHub.Destroy;
@@ -247,6 +254,10 @@ begin
       Inc(N);
       Inc(LSeqNo);
     end;
+    { MC2：分页 cursor 必须落在「本页最后一条」而非高水位——否则一页被
+      LMax 截断时后续事件整段跳过（cursor 越页）。0 条时保持 R^.Seq。 }
+    if N > 0 then
+      Result := AAfter + N;
   finally
     FMut.Release;
   end;

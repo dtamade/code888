@@ -72,6 +72,9 @@ function ApprovalSupersededData(AWinnerApproved: Boolean): string;
 { MC1.4 K3：stale 数据单源（decide 代际失配；与 superseded/shed 同形构造，
   无 approved 键——无首决可回显）。 }
 function ApprovalStaleData: string;
+{ MC2：会话首决切片（值拷贝，按登记序；快照重建/重连对账用，零锁纯面）。 }
+function ApprovalClaimsOf(const Claims: TApprovalClaimArray;
+  const ASessionId: string): TApprovalClaimArray;
 
 type
   { 跨连接共享仲裁表（daemon 作用域一例，各连接共用；nil 时各 server 自持）。 }
@@ -89,6 +92,8 @@ type
       out AWinnerApproved: Boolean): TApprovalClaimOutcome;
     function Decided(const ASessionId, AKey: string; AGeneration: Int64;
       out AApproved: Boolean): Boolean;
+    { MC2：本会话首决切片（state/event-stream 快照审批详情单源）。 }
+    function ClaimsForSession(const ASessionId: string): TApprovalClaimArray;
     { L3 codeServer888 §6/T4：会话删随表清（内存薄表；已决他会话不受影响）。
       daemon/测试在会话删除路径调用；保持 O(n) 小表，会话删低频。 }
     procedure ClearSession(const ASessionId: string);
@@ -163,6 +168,23 @@ begin
   Result := '{"code":"' + kApprovalStaleCode + '","retryable":false}';
 end;
 
+{ MC2：会话首决切片（值拷贝，按登记序；raw 字段供快照直接序列化）。 }
+function ApprovalClaimsOf(const Claims: TApprovalClaimArray;
+  const ASessionId: string): TApprovalClaimArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(Claims) do
+    if Claims[I].SessionId = ASessionId then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := Claims[I];
+      Inc(N);
+    end;
+end;
+
 constructor TApprovalRegistry.Create;
 begin
   inherited Create;
@@ -210,6 +232,17 @@ begin
   FMut.Acquire;
   try
     Result := Length(FClaims);
+  finally
+    FMut.Release;
+  end;
+end;
+
+function TApprovalRegistry.ClaimsForSession(
+  const ASessionId: string): TApprovalClaimArray;
+begin
+  FMut.Acquire;
+  try
+    Result := ApprovalClaimsOf(FClaims, ASessionId);
   finally
     FMut.Release;
   end;

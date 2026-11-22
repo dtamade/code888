@@ -770,6 +770,44 @@ reset**：断线续传可比、不重投、越界时明确要求整帧快照重�
   seq 增量 → 断线期间事件重连按 cursor 续传、gap 恰为 `cursor-LSeq` 条且无重投 →
   齐尾回心跳零事件 → 越尾 `reset`+快照 → 未知会话硬错禁回退。
 
+**G. MC2 同步恢复增量（2026-11-22；只增不改旧节）**
+
+> 来源缺陷（先红后修，负控各自精确红）：①分页 cursor 越页；②`>65536` payload
+> 在环内只留 kind；③reset 快照只有 `messages` 计数、无正文/审批详情；④daemon
+> 重启后旧同值 cursor 被误当心跳；⑤快照与 Publish 竞态可重复应用。
+
+- **分页 cursor**：`TEventHub.Since` 返回的 cursor 改为「本页最后一条事件的 seq」
+  （`AAfter + N`），不再恒返高水位 `R^.Seq`；一页被 `max` 截断时后续页逐条补齐。
+  `N=0` 时保持 `R^.Seq`（心跳语义不变）。客户端仍按 `seq <= 已见尾` 去重。
+- **hub epoch**：`TEventHub.Epoch` 为实例 UUID v7，创建即定；`event/stream` 回复
+  恒带 `epoch`，请求可带 optional `epoch`。**旧 epoch 必 `reset=true`+快照**（先于
+  cursor 判别）——覆盖 daemon 重启后新 hub seq 与旧 cursor 恰同值的心跳假象；空
+  epoch（旧客户端）保持既有 cursor 语义逐字不变。UDS 客户端与 TUI 流驱动记住首帧
+  epoch、重连回送（换会话/链路即清）。
+- **快照全文**：state/event-stream 快照（`BuildStateSnapshotJson`）新增
+  `messageList:[{id,role,text}]`——逐条拼接 `pkText` 正文；旧 `messages` 计数保留。
+  环内 `kEventHubMaxPayloadBytes` 上限不变（大 payload 只留 kind），但 reset 快照
+  必须能重建全文，**不得拿计数快照当全文**。
+- **审批详情**：快照新增 `approvals:[{key,generation,owner,approved}]`（
+  `TApprovalRegistry.ClaimsForSession` 会话切片，跨连接首决对账）与
+  `pendingApprovals:[{id,key,tool,seq,decided,approved}]`（
+  `TBreakpointTable.HitsForSession` 在飞断点命中，含已决未取走）。均按 session
+  隔离、additive。
+- **发布屏障**：首帧/reset/epoch-reset 的快照改走 `CaptureSnapshotWithCursor`
+  seqlock——建快照前后 `CursorOf` 相等才接受（`snapshotExact=true`）；期间有新
+  Publish 则重试（快照与 cursor 同步前移），持续竞态用尽 16 次退回 C0 并标
+  `snapshotExact=false`（**宁重不丢**，客户端按 seq/身份幂等应用）。修复前 cursor
+  先取、快照后建，窗内事件同时进快照与回放。
+- **schema**：`code888/event/stream` 参数增 optional `epoch`（string）；结果形
+  `EventStreamReply` 增 `epoch`/`snapshotExact` 与快照加性字段。
+- **门测**（`test_agent` 169→**175/0/0**，`test_loop` 151/0/0）：分页 130/16 逐页
+  identity、>256 溢出 reset 重建、>64KiB 环内截断但快照全文、重启同值 cursor
+  旧 epoch reset/同 epoch 心跳、发布屏障 before/during/after（探针卡在快照建后
+  cursor 复验前 Publish，重试后 cursor 追平且零重复）、审批详情会话隔离与首决
+  翻转。负控：撤分页/撤正文/撤审批/撤 epoch/撤 seqlock/撤客户端 epoch 回送各自
+  精确红，恢复逐字节一致后复绿。
+
+
 ---
 
 ## 9.41 daemon `--provider <name>` 显式注入（R-A5，2026-11-09；§9.40 后追加，只增不改旧节）

@@ -145,6 +145,7 @@ private
   FErrorCode: Integer;
   FSessionId: string;
   FCursor: Int64;
+  FEpoch: string;
   FOutstanding: Boolean;
   function SendNext: Boolean;
 public
@@ -154,6 +155,10 @@ public
     （HardError 非空，调用方按硬错处理）。 }
   function Open(const ASockPath, AToken, ASessionId: string;
     ACursor: Int64): Boolean;
+  { MC2：带 hub epoch 的打开（重连续传须回送首帧 epoch；旧 epoch 服务端
+    必 reset+快照）。AEpoch='' 与 Open 逐字同义（旧客户端语义）。 }
+  function OpenEx(const ASockPath, AToken, ASessionId: string;
+    ACursor: Int64; const AEpoch: string): Boolean;
   function Poll(out AReplyJson, AErr: string): TUdsStreamState;
   procedure Close;
   function IsOpen: Boolean;
@@ -726,6 +731,7 @@ begin
   FErrorCode := 0;
   FSessionId := '';
   FCursor := 0;
+  FEpoch := '';
   FOutstanding := False;
 end;
 
@@ -763,7 +769,8 @@ begin
   if FConn = nil then
     Exit;
   LReq := EncodeJsonRpcMessage(MakeJsonRpcRequest('tui-stream',
-    kEventStreamMethod, EventStreamParamsJson(FSessionId, FCursor, 0)));
+    kEventStreamMethod, EventStreamParamsJsonEx(FSessionId, FCursor, 0,
+    FEpoch)));
   try
     UdsWriteAll(FConn, FramePayload(LReq));
     FOutstanding := True;
@@ -780,6 +787,12 @@ end;
 
 function TUdsStreamClient.Open(const ASockPath, AToken, ASessionId: string;
   ACursor: Int64): Boolean;
+begin
+  Result := OpenEx(ASockPath, AToken, ASessionId, ACursor, '');
+end;
+
+function TUdsStreamClient.OpenEx(const ASockPath, AToken, ASessionId: string;
+  ACursor: Int64; const AEpoch: string): Boolean;
 var
   LReq: string;
 begin
@@ -788,6 +801,7 @@ begin
   FErrorCode := 0;
   FSessionId := ASessionId;
   FCursor := ACursor;
+  FEpoch := AEpoch;
   FConn := UdsDial(ASockPath, kUdsStreamReadTimeoutMs);
   if FConn = nil then
     Exit(False); { 缺席/拒连：调用方回退本地，不记错 }
@@ -799,7 +813,8 @@ begin
       FAuthPending := True;
     end;
     LReq := EncodeJsonRpcMessage(MakeJsonRpcRequest('tui-stream',
-      kEventStreamMethod, EventStreamParamsJson(ASessionId, ACursor, 0)));
+      kEventStreamMethod, EventStreamParamsJsonEx(ASessionId, ACursor, 0,
+      AEpoch)));
     UdsWriteAll(FConn, FramePayload(LReq));
     FOutstanding := True;
     Result := True;
@@ -892,6 +907,8 @@ begin
           Exit(ussHardError);
         end;
         FCursor := LRep.Cursor;
+        if LRep.Epoch <> '' then
+          FEpoch := LRep.Epoch;
         FOutstanding := False;
         AReplyJson := D.Msg.Result;
         Exit(ussFrame);

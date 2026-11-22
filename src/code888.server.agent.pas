@@ -170,6 +170,10 @@ type
     { K4 门测缝（红门先行）：准入探针（nil=关闭，零开销）。 }
     FTurnAdmitProc: TGateCancelProc;
     FTurnAdmitData: Pointer;
+    { MC2 门测缝：快照捕获中途探针（在 snapshot 已建、cursor 复验前回调；
+      nil=关闭，零开销）。用于确定性复现发布屏障竞态。 }
+    FSnapshotProbeProc: TGateCancelProc;
+    FSnapshotProbeData: Pointer;
     { K74：turn 终态回调（daemon 装）。异步路的 C7 延迟按整段时长在这里收口。}
     FTurnDone: TProcInt64;
     { M12 S14: 在飞异步 turn 计数 + 等待（Destroy 等其归零，避免 turn 任务用已释放实例） }
@@ -397,6 +401,11 @@ type
     { P2-161 W4：state 快照 JSON 单源（state/get 与 event/stream 首帧/reset 共用）。 }
     function BuildStateSnapshotJson(const SessId: string;
       const Ent: TAgentEntryHandle): string;
+    { MC2：快照+边界 cursor 一致性捕获（seqlock：建快照前后 cursor 相等才
+      接受；不等则重试，持续竞态退回 C0 并标 exact=false——宁重不丢）。 }
+    function CaptureSnapshotWithCursor(const SessId: string;
+      const Ent: TAgentEntryHandle; out ASnapshot: string;
+      out AExact: Boolean): Int64;
     function HandleStateGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
@@ -502,6 +511,9 @@ type
     { K4 门测缝（红门先行）：准入探针——取票后、dedup/TryBegin 前回调（W0 窗）。
       nil=关闭，零开销；红门经它确定性复现 pre-start 取消窗。 }
     procedure SetTurnAdmitProbe(AProc: TGateCancelProc; AData: Pointer);
+    { MC2 门测缝：快照捕获中途探针（screen=发布屏障 before/during/after）。
+      nil=关闭，零开销。 }
+    procedure SetSnapshotProbe(AProc: TGateCancelProc; AData: Pointer);
     procedure SetTurnDoneHook(AProc: TProcInt64);
     { K74：续跑段包裹——把 hook 事件的进程级路由装回本连接。续跑跑在别的池
       线程上（不经 RunTurnAsync），不装则续跑段里的 tool hook 路由到别的连接
@@ -1336,6 +1348,13 @@ procedure TAgentServer.SetTurnAdmitProbe(AProc: TGateCancelProc;
 begin
   FTurnAdmitProc := AProc;
   FTurnAdmitData := AData;
+end;
+
+procedure TAgentServer.SetSnapshotProbe(AProc: TGateCancelProc;
+  AData: Pointer);
+begin
+  FSnapshotProbeProc := AProc;
+  FSnapshotProbeData := AData;
 end;
 
 procedure TAgentServer.SetTurnDoneHook(AProc: TProcInt64);
@@ -4455,11 +4474,27 @@ begin
   end;
 end;
 
+{ MC2：快照 messageList 正文提取——按 part 顺序拼接 pkText；tool/thinking/
+  image 不入正文（各有事件面），只做只读值拷贝。 }
+function SnapshotMessageText(const M: TMessage): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(M.Parts) do
+    if (M.Parts[I].Kind = pkText) and (M.Parts[I].Text <> '') then
+      Result := Result + M.Parts[I].Text;
+end;
+
 function TAgentServer.BuildStateSnapshotJson(const SessId: string;
   const Ent: TAgentEntryHandle): string;
 var
   Snapshot: TSessionSnapshot;
   B: IJsonBuilder;
+  { MC2：完整正文/审批详情（加性字段，旧端忽略）。 }
+  Claims: TApprovalClaimArray;
+  Hits: TBreakpointHitArray;
+  I: Integer;
   { L3/T1+T3：排队三信号 + 取消归因（只读不阻塞，加性字段，旧端忽略）。 }
   QPos, QWait, QOrder: Int64;
   QCan: Boolean;
@@ -4530,6 +4565,23 @@ begin
   B.Str(SessId);
   B.Key('messages');
   B.Int(Snapshot.MessageCount);
+  { MC2：完整正文列表（reset 后重建的正文单源；`messages` 计数保留兼容）。
+    大 payload 在环内按内存帽只留 kind，本列表必须给全文。 }
+  B.Key('messageList');
+  B.BeginArray;
+  for I := 0 to Snapshot.MessageCount - 1 do
+    if I <= High(Snapshot.Messages) then
+    begin
+      B.BeginObject;
+      B.Key('id');
+      B.Str(Snapshot.Messages[I].Id);
+      B.Key('role');
+      B.Str(RoleToStr(Snapshot.Messages[I].Role));
+      B.Key('text');
+      B.Str(SnapshotMessageText(Snapshot.Messages[I]));
+      B.EndObject;
+    end;
+  B.EndArray;
   B.Key('events');
   B.Int(Snapshot.EventCount);
   B.Key('state');
@@ -4566,8 +4618,89 @@ begin
     首帧/reset 共用本快照单源⇒双端同值。客户端以此绑 approval/decide generation。 }
   B.Key('generation');
   B.Int(Owner.TurnGeneration);
+  { MC2：审批详情（重连对账面）。`approvals`=本会话首决（key/generation/
+    owner/approved，跨连接共享表会话切片）；`pendingApprovals`=断点命中在飞
+    详情（id/key/tool/seq/decided/approved；已决未取走也在内）。均加性。 }
+  Claims := FApprovals.ClaimsForSession(SessId);
+  B.Key('approvals');
+  B.BeginArray;
+  for I := 0 to High(Claims) do
+  begin
+    B.BeginObject;
+    B.Key('key');
+    B.Str(Claims[I].Key);
+    B.Key('generation');
+    B.Int(Claims[I].Generation);
+    B.Key('owner');
+    B.Str(Claims[I].Owner);
+    B.Key('approved');
+    B.Bool(Claims[I].Approved);
+    B.EndObject;
+  end;
+  B.EndArray;
+  if FBreakpoints <> nil then
+    Hits := FBreakpoints.HitsForSession(SessId)
+  else
+    Hits := nil;
+  B.Key('pendingApprovals');
+  B.BeginArray;
+  for I := 0 to High(Hits) do
+  begin
+    B.BeginObject;
+    B.Key('id');
+    B.Str(Hits[I].Id);
+    B.Key('key');
+    B.Str(Hits[I].Key);
+    B.Key('tool');
+    B.Str(Hits[I].Tool);
+    B.Key('seq');
+    B.Int(Hits[I].Seq);
+    B.Key('decided');
+    B.Bool(Hits[I].Decided);
+    B.Key('approved');
+    B.Bool(Hits[I].Approved);
+    B.EndObject;
+  end;
+  B.EndArray;
   B.EndObject;
   Result := B.ToString;
+end;
+
+{ MC2 发布屏障：快照与边界 cursor 必须原子一致。
+  seqlock 读法：先取 C0，建快照，再取 C1；C1=C0 说明捕获窗内无 Publish，
+  快照恰对应 C0。期间有新事件则重试（快照会含新事件、cursor 也前移，二者
+  仍一致）。极端持续发布下用尽重试：退回 C0 并标 exact=false——快照可能已
+  含 C0..C1 事件，客户端按 seq/身份幂等应用，宁可重放不可丢。 }
+function TAgentServer.CaptureSnapshotWithCursor(const SessId: string;
+  const Ent: TAgentEntryHandle; out ASnapshot: string; out AExact: Boolean): Int64;
+const
+  kSnapshotBarrierRetries = 16;
+var
+  C0, C1: Int64;
+  I: Integer;
+begin
+  ASnapshot := '';
+  AExact := False;
+  C0 := 0;
+  for I := 0 to kSnapshotBarrierRetries - 1 do
+  begin
+    if FEventHub = nil then
+    begin
+      ASnapshot := BuildStateSnapshotJson(SessId, Ent);
+      Exit(0);
+    end;
+    C0 := FEventHub.CursorOf(SessId);
+    ASnapshot := BuildStateSnapshotJson(SessId, Ent);
+    if FSnapshotProbeProc <> nil then
+      FSnapshotProbeProc(FSnapshotProbeData);
+    C1 := FEventHub.CursorOf(SessId);
+    if C1 = C0 then
+    begin
+      AExact := True;
+      Exit(C0);
+    end;
+  end;
+  Result := C0;
 end;
 
 function TAgentServer.HandleStateGet(const AMsg: TJsonRpcMessage;
@@ -4587,8 +4720,9 @@ end;
     - cursor>0 且在 256 环内 → 回放其后事件（isReplay=true）；
     - cursor 过期/大于服务端 seq → reset=true + 快照（调用方清 dedupe）；
     - 无快照且无事件 → heartbeat=true（TUI 心跳超时判据）。
-  快照先于 cursor 取值：期间新事件可能同时出现在快照与下一帧回放，
-  由 isReplay/seq 幂等消费吸收；反向取值会静默丢事件。 }
+  快照与 cursor 走 `CaptureSnapshotWithCursor` seqlock：建快照前后 cursor
+  相等才接受（exact=true）；期间有 Publish 则重试，二者同步前移；极端持续
+  发布退回 C0 并标 exact=false（客户端按 seq/身份幂等应用，宁重不丢）。 }
 function TAgentServer.HandleEventStream(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue; const SessId: string;
@@ -4597,6 +4731,8 @@ var
   LSess: string;
   LCursor: Int64;
   LMax: Integer;
+  LEpoch: string;
+  LExact: Boolean;
   LReply: TEventStreamReply;
   LHubEvents: TEventHubEvents;
   LReset: Boolean;
@@ -4607,7 +4743,8 @@ begin
   if AMsg.Method <> kEventStreamMethod then
     Exit;
   Result := True;
-  if not ParseEventStreamParams(P.RawSlice.ToString, LSess, LCursor, LMax) then
+  if not ParseEventStreamParamsEx(P.RawSlice.ToString, LSess, LCursor, LMax,
+    LEpoch) then
   begin
     RespondError(AMsg, JSONRPC_INVALID_PARAMS,
       'invalid params: sessionId required; cursor/max must be integers',
@@ -4633,12 +4770,28 @@ begin
     RespondResult(AMsg, EncodeEventStreamReply(LReply), AResponse, AHasResponse);
     Exit;
   end;
+  LReply.Epoch := FEventHub.Epoch;
+  { MC2：epoch 判别先于 cursor——daemon 重启后新 hub seq 可能与旧 cursor
+    恰同值（心跳假象，永久丢 session_start），故旧 epoch 恒 reset+快照。
+    空 epoch（旧客户端）不做代际判别，保持既有 cursor 语义逐字不变。 }
+  if (LEpoch <> '') and (LEpoch <> FEventHub.Epoch) then
+  begin
+    LReply.Cursor := CaptureSnapshotWithCursor(SessId, Ent, LReply.Snapshot,
+      LExact);
+    LReply.SnapshotExact := LExact;
+    LReply.Reset := True;
+    LReply.HasSnapshot := True;
+    LReply.Heartbeat := False;
+    RespondResult(AMsg, EncodeEventStreamReply(LReply), AResponse, AHasResponse);
+    Exit;
+  end;
   if LCursor <= 0 then
   begin
-    LReply.Cursor := FEventHub.CursorOf(SessId);
+    LReply.Cursor := CaptureSnapshotWithCursor(SessId, Ent, LReply.Snapshot,
+      LExact);
+    LReply.SnapshotExact := LExact;
     LReply.Reset := False;
     LReply.HasSnapshot := True;
-    LReply.Snapshot := BuildStateSnapshotJson(SessId, Ent);
   end
   else
   begin
@@ -4647,8 +4800,10 @@ begin
     LReply.Reset := LReset;
     if LReset then
     begin
+      LReply.Cursor := CaptureSnapshotWithCursor(SessId, Ent, LReply.Snapshot,
+        LExact);
+      LReply.SnapshotExact := LExact;
       LReply.HasSnapshot := True;
-      LReply.Snapshot := BuildStateSnapshotJson(SessId, Ent);
     end
     else
     begin

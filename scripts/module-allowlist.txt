@@ -1056,6 +1056,7 @@ code888.server.discover	nextpas.core.base	baseline	-
 code888.server.discover	nextpas.core.fs	baseline	-
 code888.server.discover	nextpas.core.text.conv	baseline	-
 code888.server.eventhub	nextpas.core.base	baseline	-
+code888.server.eventhub	nextpas.core.id.uuid	baseline	-
 code888.server.eventhub	nextpas.core.sync	baseline	-
 code888.server.eventhub	nextpas.core.sync.base	baseline	-
 code888.server.eventhub	nextpas.core.time	baseline	-

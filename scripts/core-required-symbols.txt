@@ -114,6 +114,7 @@ unit nextpas.core.thread.cancel;	-	取消传播
 unit nextpas.core.thread.channel;	-	通道
 unit nextpas.core.sync;	-	同步原语
 unit nextpas.core.sync.intf;	-	同步接口
+unit nextpas.core.id.uuid;	0569429ddd	MC2 hub epoch（UUID v7 代际标识；eventhub 消费）
 unit nextpas.core.atomic;	-	原子操作
 unit nextpas.core.os.env;	-	环境变量
 unit nextpas.core.platform.env;	-	平台环境

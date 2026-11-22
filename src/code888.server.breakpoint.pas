@@ -118,6 +118,9 @@ function BreakpointHitPendingPure(const Hits: TBreakpointHitArray;
 { decide wire data 单源（superseded 附首决 approved；expired 无附带）。 }
 function BreakpointSupersededData(AWinnerApproved: Boolean): string;
 function BreakpointExpiredData: string;
+{ MC2：会话在飞命中切片（值拷贝；未决/已决未取走均在内，快照重建用）。 }
+function BreakpointHitsOf(const Hits: TBreakpointHitArray;
+  const ASessId: string): TBreakpointHitArray;
 
 type
   { 跨连接共享断点表（daemon 作用域一例，各连接共用；nil 时各 server 自持）。 }
@@ -147,6 +150,8 @@ type
       out AApproved: Boolean): Boolean;
     procedure ExpireHit(const ASessId, AId: string);
     function HitPending(const ASessId, AId: string): Boolean;
+    { MC2：本会话在飞命中切片（快照待审批详情单源）。 }
+    function HitsForSession(const ASessId: string): TBreakpointHitArray;
   end;
 
 implementation
@@ -348,6 +353,23 @@ begin
   Result := FindHit(Hits, ASessId, AId) >= 0;
 end;
 
+{ MC2：会话在飞命中切片（值拷贝，按登记序）。 }
+function BreakpointHitsOf(const Hits: TBreakpointHitArray;
+  const ASessId: string): TBreakpointHitArray;
+var
+  I, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  for I := 0 to High(Hits) do
+    if Hits[I].SessId = ASessId then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := Hits[I];
+      Inc(N);
+    end;
+end;
+
 function BreakpointSupersededData(AWinnerApproved: Boolean): string;
 begin
   if AWinnerApproved then
@@ -484,6 +506,17 @@ begin
   FMut.Acquire;
   try
     Result := BreakpointHitPendingPure(FHits, ASessId, AId);
+  finally
+    FMut.Release;
+  end;
+end;
+
+function TBreakpointTable.HitsForSession(
+  const ASessId: string): TBreakpointHitArray;
+begin
+  FMut.Acquire;
+  try
+    Result := BreakpointHitsOf(FHits, ASessId);
   finally
     FMut.Release;
   end;

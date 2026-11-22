@@ -1242,6 +1242,15 @@ begin
   M := K17FindMethod(Methods, 'code888/state/get');
   K17CheckParam(M, 'sessionId', 'string', False);
   K17CheckResult(M, 'StateSnapshot|SessionsList');
+  { P2-161 W4 + MC2：事件流读面参数冻结；epoch 为 hub 重启判别（optional，
+    旧端忽略；回送旧 epoch 必 reset）。 }
+  M := K17FindMethod(Methods, 'code888/event/stream');
+  CheckTrue(M.IsValid, 'event/stream in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckParam(M, 'cursor', 'integer', False);
+  K17CheckParam(M, 'max', 'integer', False);
+  K17CheckParam(M, 'epoch', 'string', False);
+  K17CheckResult(M, 'EventStreamReply');
   M := K17FindMethod(Methods, 'code888/commands/list');
   K17CheckParam(M, 'root', 'string', False);
   K17CheckResult(M, 'CommandsList');
@@ -7508,6 +7517,538 @@ begin
   end;
 end;
 
+{ MC2：多页逐条补齐——event/stream 每页 16 条读 130 条事件，拼接 seq/身份
+  恰等于原序列。修复前 cursor 直跳高水位（Since 返回 R^.Seq），第 2 页起
+  整段丢失：本门在「page cursor advances by page size」处精确红。 }
+procedure TestEventStreamPaginationExact;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  I, Pages, Got: Integer;
+  Cur, S: Int64;
+  Ok: Boolean;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-pg') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pg-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    { 首帧（cursor=0）是快照：取其 cursor 作为分页起点（协议语义）。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/event/stream","params":{"sessionId":"pg-1"}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'snapshot parses');
+    CheckTrue(Reply.HasSnapshot, 'first frame snapshot');
+    Cur := Reply.Cursor;
+    CheckEqual(Int64(1), Cur, 'snapshot boundary cursor');
+    for I := 1 to 130 do
+    begin
+      S := Hub.CursorOf('pg-1') + 1;
+      Hub.Publish('pg-1', 'bulk', '{"i":' + IntToStr(S) + '}');
+    end;
+    Pages := 0;
+    Got := 0;
+    Ok := True;
+    while Pages < 40 do
+    begin
+      D := RunWith(LocalServer,
+        '{"jsonrpc":"2.0","id":' + IntToStr(100 + Pages) +
+        ',"method":"code888/event/stream","params":{"sessionId":"pg-1","cursor":' +
+        IntToStr(Cur) + ',"max":16}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'page rpc ok');
+      CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'page parses');
+      CheckFalse(Reply.Reset, 'page read is not reset');
+      if Length(Reply.Events) = 0 then
+        Break;
+      for I := 0 to High(Reply.Events) do
+      begin
+        Inc(Got);
+        if Reply.Events[I].Seq <> Cur + I + 1 then
+          Ok := False;
+        if Reply.Events[I].Payload <> '{"i":' + IntToStr(Reply.Events[I].Seq) + '}' then
+          Ok := False;
+      end;
+      CheckEqual(Cur + Length(Reply.Events), Reply.Cursor,
+        'page cursor advances by page size');
+      Cur := Reply.Cursor;
+      Inc(Pages);
+    end;
+    CheckTrue(Ok, 'page seq/payload identity exact');
+    CheckEqual(130, Got, 'all 130 events delivered across pages');
+    CheckEqual(9, Pages, 'ceil(130/16)=9 pages');
+  finally
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
+{ MC2 缺陷 2+3：reset 快照必须能重建完整正文。>64KiB 的 message_appended
+  在环内按既有内存帽只留 kind（环内存上限不变），但 state/event-stream
+  快照的 `messageList` 必须给出全文；旧 `messages` 计数保留兼容。
+  修复前快照只有计数，本门在 `messageList array present` 处精确红。 }
+procedure TestStateSnapshotMessageListFull;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  Root, ML, Item, V: TJsonValue;
+  Big, Text: string;
+  I: Integer;
+  Count: Int64;
+  SawTruncated, SawBig: Boolean;
+  Evs: TEventHubEvents;
+  Reset: Boolean;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-mc2snap') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"snap-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    Big := StringOfChar('Z', kEventHubMaxPayloadBytes + 1024);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"snap-1","text":"' +
+      Big + '"}}');
+    CheckTrue(D.Ok, 'big turn ok: ' + D.ErrorMessage);
+
+    { 环内存帽不变：大 payload 的 message_appended 只留 kind。 }
+    Hub.Since('snap-1', 0, kEventHubRingMax, Evs, Reset);
+    SawTruncated := False;
+    for I := 0 to High(Evs) do
+      if (Evs[I].Kind = 'message_appended') and (Evs[I].Payload = '') then
+        SawTruncated := True;
+    CheckTrue(SawTruncated, 'oversize message payload dropped from ring');
+
+    { reset 路径（未来 cursor）返回快照重锚。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"snap-1","cursor":999999}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'reset reply parses');
+    CheckTrue(Reply.Reset, 'future cursor resets');
+    CheckTrue(Reply.HasSnapshot, 'reset carries snapshot');
+    Root := JsonParse(Reply.Snapshot).Root;
+    CheckTrue(Root.IsObject, 'snapshot object');
+    { 旧计数保留（additive 字段，旧端仍可读）。 }
+    V := Root.ObjectGet('messages');
+    CheckTrue(V.IsValid and V.IsInt, 'legacy messages count kept');
+    Count := V.AsInt;
+    ML := Root.ObjectGet('messageList');
+    CheckTrue(ML.IsValid and (ML.Kind = jnkArray), 'messageList array present');
+    CheckEqual(Count, Int64(ML.ArrayLen), 'messageList count = messages');
+    SawBig := False;
+    for I := 0 to Integer(ML.ArrayLen) - 1 do
+    begin
+      Item := ML.ArrayGet(I);
+      V := Item.ObjectGet('id');
+      CheckTrue(V.IsValid and (V.Kind = jnkString), 'message id');
+      V := Item.ObjectGet('role');
+      CheckTrue(V.IsValid and (V.Kind = jnkString), 'message role');
+      V := Item.ObjectGet('text');
+      CheckTrue(V.IsValid and (V.Kind = jnkString), 'message text');
+      Text := V.AsStr.ToString;
+      if Length(Text) = Length(Big) then
+        SawBig := SawBig or (Text = Big);
+    end;
+    CheckTrue(SawBig, 'full >64KiB text recovered from snapshot');
+  finally
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
+{ MC2 缺陷 3：reset 快照必须带审批详情，重连端才能知道哪些 (key,generation)
+  已首决、哪些断点命中仍在飞。`approvals`=首决表会话切片（key/generation/
+  owner/approved），`pendingApprovals`=断点命中在飞详情（id/key/tool/seq/
+  decided/approved）；均按 session 隔离、additive。修复前快照无这两组字段。 }
+procedure TestStateSnapshotApprovalDetails;
+var
+  Home: string;
+  Reg: TApprovalRegistry;
+  BT: TBreakpointTable;
+  LocalServer: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root, A, Item: TJsonValue;
+  Winner: Boolean;
+  Oc: TBreakpointDecideOutcome;
+begin
+  Home := TestTmpRoot('agent-mc2ap') + IntToStr(GetTickCount64);
+  Reg := TApprovalRegistry.Create;
+  BT := TBreakpointTable.Create;
+  LocalServer := TAgentServer.Create(Home, nil, nil, nil, '', nil, Reg, BT);
+  try
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"ap-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'ap-1 create ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"ap-2","root":"/tmp/kw"}}');
+    CheckTrue(D.Ok, 'ap-2 create ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/approval/decide","params":{"sessionId":"ap-1","key":"approval-key-1","approved":true}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ap-1 decide ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/approval/decide","params":{"sessionId":"ap-2","key":"approval-key-2","approved":false}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ap-2 decide ok');
+    { 在飞断点命中（待审批面）：只登记，不决。 }
+    BT.PushHit('ap-1', 'hit-1', 'breakpoint-key-1', 'Exec');
+
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/state/get","params":{"sessionId":"ap-1"}}');
+    CheckTrue(D.Ok, 'ap-1 snapshot ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    A := Root.ObjectGet('approvals');
+    CheckTrue(A.IsValid and (A.Kind = jnkArray), 'approvals array present');
+    CheckEqual(Int64(1), Int64(A.ArrayLen), 'approvals session scoped');
+    Item := A.ArrayGet(0);
+    CheckEqual('approval-key-1', Item.ObjectGet('key').AsStr.ToString,
+      'approval key');
+    CheckEqual(Int64(0), Item.ObjectGet('generation').AsInt,
+      'approval generation');
+    CheckEqual('leader', Item.ObjectGet('owner').AsStr.ToString,
+      'approval owner');
+    CheckTrue(Item.ObjectGet('approved').AsBool, 'approval decision');
+    A := Root.ObjectGet('pendingApprovals');
+    CheckTrue(A.IsValid and (A.Kind = jnkArray),
+      'pendingApprovals array present');
+    CheckEqual(Int64(1), Int64(A.ArrayLen), 'one pending hit');
+    Item := A.ArrayGet(0);
+    CheckEqual('hit-1', Item.ObjectGet('id').AsStr.ToString, 'pending id');
+    CheckEqual('breakpoint-key-1', Item.ObjectGet('key').AsStr.ToString,
+      'pending key');
+    CheckEqual('Exec', Item.ObjectGet('tool').AsStr.ToString, 'pending tool');
+    CheckTrue(Item.ObjectGet('seq').AsInt > 0, 'pending seq');
+    CheckFalse(Item.ObjectGet('decided').AsBool, 'pending undecided');
+    CheckFalse(Item.ObjectGet('approved').AsBool, 'pending not approved');
+
+    { 会话隔离：ap-2 只见自己的首决，无 ap-1 在飞命中。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/state/get","params":{"sessionId":"ap-2"}}');
+    CheckTrue(D.Ok, 'ap-2 snapshot ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    A := Root.ObjectGet('approvals');
+    CheckEqual(Int64(1), Int64(A.ArrayLen), 'ap-2 approvals isolated');
+    CheckEqual('approval-key-2', A.ArrayGet(0).ObjectGet('key').AsStr.ToString,
+      'ap-2 approval key');
+    A := Root.ObjectGet('pendingApprovals');
+    CheckEqual(Int64(0), Int64(A.ArrayLen), 'ap-2 pending isolated');
+
+    { 首决后详情翻转（断点命中在 poll 前仍留在飞表）。 }
+    Oc := BT.DecideHit('ap-1', 'hit-1', True, Winner);
+    CheckTrue((Oc = bdoFirst) and Winner, 'hit first decision');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":7,"method":"code888/state/get","params":{"sessionId":"ap-1"}}');
+    CheckTrue(D.Ok, 'ap-1 re-snapshot ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    A := Root.ObjectGet('pendingApprovals');
+    CheckEqual(Int64(1), Int64(A.ArrayLen), 'decided hit still in flight');
+    Item := A.ArrayGet(0);
+    CheckTrue(Item.ObjectGet('decided').AsBool, 'pending decided flag');
+    CheckTrue(Item.ObjectGet('approved').AsBool, 'pending decision value');
+  finally
+    LocalServer.Free;
+    BT.Free;
+    Reg.Free;
+  end;
+end;
+
+{ MC2：>256 环溢出 → 显式 reset + 快照重建完整内容（不是计数）。
+  130/16 分页只是第一页边界；本门把环推过 256，旧 cursor 必 reset，
+  快照 `messageList` 仍须给出全部消息正文。 }
+procedure TestEventStreamOverflowResetRebuild;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  Root, ML, Item, V: TJsonValue;
+  I: Integer;
+  SawBody, SawReply: Boolean;
+  Text: string;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-mc2ov') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"ov-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"ov-1","text":"overflow-body"}}');
+    CheckTrue(D.Ok, 'turn ok');
+    for I := 1 to kEventHubRingMax + 44 do
+      Hub.Publish('ov-1', 'filler', '{}');
+    CheckTrue(Hub.CursorOf('ov-1') > kEventHubRingMax, 'ring overflowed');
+
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"ov-1","cursor":1}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'overflow reply parses');
+    CheckTrue(Reply.Reset, 'expired cursor resets');
+    CheckTrue(Reply.HasSnapshot, 'overflow reset snapshot');
+    CheckEqual(Hub.CursorOf('ov-1'), Reply.Cursor, 'reset cursor is tail');
+    Root := JsonParse(Reply.Snapshot).Root;
+    ML := Root.ObjectGet('messageList');
+    CheckTrue(ML.IsValid and (ML.Kind = jnkArray), 'overflow messageList');
+    CheckEqual(Int64(2), Int64(ML.ArrayLen), 'two session messages rebuilt');
+    SawBody := False;
+    SawReply := False;
+    for I := 0 to Integer(ML.ArrayLen) - 1 do
+    begin
+      Item := ML.ArrayGet(I);
+      V := Item.ObjectGet('text');
+      Text := V.AsStr.ToString;
+      if Text = 'overflow-body' then
+        SawBody := True;
+      if Text = 'fake-reply' then
+        SawReply := True;
+    end;
+    CheckTrue(SawBody and SawReply, 'full content survives ring overflow');
+
+    { 追平即心跳（重置后不重复投递）。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/event/stream","params":{"sessionId":"ov-1","cursor":' +
+      IntToStr(Reply.Cursor) + '}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'caught-up parses');
+    CheckTrue(Reply.Heartbeat, 'caught-up heartbeat');
+    CheckEqual(0, Length(Reply.Events), 'no duplicate events after reset');
+  finally
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
+{ MC2：daemon 重启后旧 cursor 与新 hub 的 seq 恰好同值——单靠 cursor 无法
+  判别（会误当心跳，永久丢 session_start）。event/stream 增补 hub `epoch`：
+  回复恒带 epoch，请求可回送；旧 epoch 必 reset+快照，epoch 相同才按 cursor
+  续传。修复前无 epoch 字段，本门在 `hub epoch present` 处精确红。 }
+procedure TestEventStreamRestartEpoch;
+var
+  Home, E1, E2: string;
+  S1, S2: TAgentServer;
+  H1, H2: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  Root: TJsonValue;
+  C1: Int64;
+begin
+  Home := TestTmpRoot('agent-mc2rst') + IntToStr(GetTickCount64);
+  E1 := '';
+  E2 := '';
+  C1 := 0;
+  S1 := TAgentServer.Create(Home, @MemWrite);
+  H1 := TEventHub.Create;
+  try
+    S1.SetEventHub(H1);
+    D := RunWith(S1,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"rst-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    D := RunWith(S1,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"rst-1","text":"restart-body"}}');
+    CheckTrue(D.Ok, 'turn ok');
+    D := RunWith(S1,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"rst-1","cursor":0}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'pre-restart reply');
+    C1 := Reply.Cursor;
+    CheckTrue(C1 > 0, 'pre-restart cursor positive');
+    Root := JsonParse(D.Msg.Result).Root;
+    E1 := Root.ObjectGet('epoch').AsStr.ToString;
+    CheckTrue(E1 <> '', 'hub epoch present');
+  finally
+    S1.Free;
+    H1.Free;
+  end;
+
+  { 模拟 daemon 重启：新 server + 新 hub，同 home 载入原会话。 }
+  S2 := TAgentServer.Create(Home, @MemWrite);
+  H2 := TEventHub.Create;
+  try
+    S2.SetEventHub(H2);
+    D := RunWith(S2,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/load","params":{"id":"rst-1"}}');
+    CheckTrue(D.Ok, 'load after restart ok: ' + D.ErrorMessage);
+    { 造「旧同值 cursor」：新 hub seq 恰等于重启前 cursor。 }
+    while H2.CursorOf('rst-1') < C1 do
+      H2.Publish('rst-1', 'filler', '');
+    CheckEqual(C1, H2.CursorOf('rst-1'), 'same-value cursor constructed');
+
+    D := RunWith(S2,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/event/stream","params":{"sessionId":"rst-1","cursor":' +
+      IntToStr(C1) + ',"epoch":"' + E1 + '"}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'stale epoch reply');
+    CheckTrue(Reply.Reset, 'stale epoch resets at same-value cursor');
+    CheckTrue(Reply.HasSnapshot, 'stale epoch snapshot');
+    CheckEqual(C1, Reply.Cursor, 'stale epoch cursor is tail');
+    Root := JsonParse(D.Msg.Result).Root;
+    E2 := Root.ObjectGet('epoch').AsStr.ToString;
+    CheckTrue((E2 <> '') and (E2 <> E1), 'restart epoch differs');
+
+    { 同 epoch 才允许按 cursor 续传（此处已追平 → 心跳）。 }
+    D := RunWith(S2,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"rst-1","cursor":' +
+      IntToStr(C1) + ',"epoch":"' + E2 + '"}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'same epoch reply');
+    CheckFalse(Reply.Reset, 'same epoch no reset');
+    CheckTrue(Reply.Heartbeat, 'same epoch heartbeat');
+
+    { 快照仍能重建重启前正文。 }
+    D := RunWith(S2,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/event/stream","params":{"sessionId":"rst-1","cursor":0}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'restart snapshot');
+    CheckTrue(Reply.HasSnapshot, 'restart snapshot present');
+    CheckTrue(Pos('restart-body', Reply.Snapshot) > 0, 'restart snapshot full body');
+  finally
+    S2.Free;
+    H2.Free;
+  end;
+end;
+
+{ MC2 发布屏障：快照与 cursor 必须精确一致（seqlock）。探针把 stream 首帧
+  卡在「快照已建、cursor 复验前」，主线程此时 Publish——修复前 cursor 先取
+  导致该事件同时进快照又被回放（重复应用）；seqlock 重试后快照含新事件、
+  cursor 前移到新尾，追平即心跳（零重复）。另测 before/after 两向一致。 }
+type
+  TSnapshotProbe = record
+    Entered: IEvent;
+    Release: IEvent;
+    Calls: Integer;
+  end;
+  PSnapshotProbe = ^TSnapshotProbe;
+
+  TStreamJob = record
+    Server: TAgentServer;
+    Json: string;
+    ReplyJson: string;
+    Done: IEvent;
+  end;
+  PStreamJob = ^TStreamJob;
+
+procedure SnapshotProbeProc(AData: Pointer);
+var
+  P: PSnapshotProbe;
+begin
+  P := PSnapshotProbe(AData);
+  if P = nil then
+    Exit;
+  Inc(P^.Calls);
+  if P^.Calls = 1 then
+  begin
+    P^.Entered.SetEvent;
+    P^.Release.WaitTimeout(20000000000);
+  end;
+end;
+
+procedure ServeStreamJob(AData: Pointer);
+var
+  J: PStreamJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has, Stop: Boolean;
+begin
+  J := PStreamJob(AData);
+  DR := DecodeJsonRpcMessage(J^.Json);
+  CheckTrue(DR.Ok, 'stream job decode');
+  Has := False;
+  Stop := False;
+  J^.Server.Handle(DR.Msg, R, Has, Stop);
+  if Has and (R.Kind = rkResult) then
+    J^.ReplyJson := R.Result;
+  J^.Done.SetEvent;
+end;
+
+procedure TestEventStreamSnapshotBarrier;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Probe: TSnapshotProbe;
+  Job: TStreamJob;
+  D: TJsonRpcDecodeResult;
+  DR: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  C0, CAfter: Int64;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-mc2bar') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  Pool := ThreadPool(2);
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"bar-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"bar-1","text":"barrier-a"}}');
+    CheckTrue(D.Ok, 'turn ok');
+    C0 := Hub.CursorOf('bar-1');
+
+    { 中：快照捕获窗内发布。 }
+    Probe.Entered := Event;
+    Probe.Release := Event;
+    Probe.Calls := 0;
+    LocalServer.SetSnapshotProbe(@SnapshotProbeProc, @Probe);
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":0}}');
+    Job.Server := LocalServer;
+    Job.ReplyJson := '';
+    Job.Done := Event;
+    Job.Json := '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":0}}';
+    CheckTrue(DR.Ok, 'stream request decodes');
+    Pool.SubmitDirect(@Job, @ServeStreamJob);
+    CheckTrue(Probe.Entered.WaitTimeout(10000000000), 'snapshot probe entered');
+    CAfter := Hub.Publish('bar-1', 'barrier-probe', '{"n":1}');
+    Probe.Release.SetEvent;
+    CheckTrue(Job.Done.WaitTimeout(10000000000), 'stream job done');
+    CheckTrue(ParseEventStreamReply(Job.ReplyJson, Reply), 'barrier reply parses');
+    CheckTrue(Reply.HasSnapshot, 'barrier snapshot');
+    CheckTrue(Reply.SnapshotExact, 'snapshot exact after retry');
+    CheckEqual(CAfter, Reply.Cursor, 'barrier cursor advanced to publish tail');
+    CheckTrue(Probe.Calls >= 2, 'seqlock retried after concurrent publish');
+    LocalServer.SetSnapshotProbe(nil, nil);
+    { 追平：心跳、零重复事件。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":' +
+      IntToStr(Reply.Cursor) + '}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'caught-up parses');
+    CheckTrue(Reply.Heartbeat, 'barrier caught-up heartbeat');
+    CheckEqual(0, Length(Reply.Events), 'zero duplicate after barrier retry');
+
+    { 前：先发布再取首帧 → 快照与 cursor 同含该事件，回放零条。 }
+    CAfter := Hub.Publish('bar-1', 'barrier-before', '{"n":2}');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":0}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'before reply parses');
+    CheckTrue(Reply.SnapshotExact, 'before snapshot exact');
+    CheckEqual(CAfter, Reply.Cursor, 'before cursor covers publish');
+
+    { 后：取完首帧再发布 → 下一拍恰一次回放，再下一拍心跳（零重复）。 }
+    CAfter := Hub.Publish('bar-1', 'barrier-after', '{"n":3}');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":' +
+      IntToStr(Reply.Cursor) + '}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'after reply parses');
+    CheckEqual(1, Length(Reply.Events), 'after event delivered once');
+    CheckEqual('barrier-after', Reply.Events[0].Kind, 'after event kind');
+    CheckEqual(CAfter, Reply.Cursor, 'after cursor tail');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":7,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":' +
+      IntToStr(Reply.Cursor) + '}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'after caught-up parses');
+    CheckTrue(Reply.Heartbeat, 'after caught-up heartbeat');
+    CheckEqual(0, Length(Reply.Events), 'after zero duplicate');
+  finally
+    LocalServer.SetSnapshotProbe(nil, nil);
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
 { ── P2-161 W4：事件流协议编解码 ───────────────────────────── }
 
 procedure TestEventStreamCodec;
@@ -8066,6 +8607,16 @@ begin
   T.Test('event hub publish/since (P2-161 W4)', @TestEventHubPublishSince);
   T.Test('event hub ring wrap/reset (P2-161 W4)', @TestEventHubRingWrapAndReset);
   T.Test('event hub payload cap+lru (P2-161 W4)', @TestEventHubPayloadCapAndLru);
+  T.Test('event stream pagination exact (MC2)', @TestEventStreamPaginationExact);
+  T.Test('state snapshot message list full (MC2)',
+    @TestStateSnapshotMessageListFull);
+  T.Test('state snapshot approval details (MC2)',
+    @TestStateSnapshotApprovalDetails);
+  T.Test('event stream overflow reset rebuild (MC2)',
+    @TestEventStreamOverflowResetRebuild);
+  T.Test('event stream restart epoch (MC2)', @TestEventStreamRestartEpoch);
+  T.Test('event stream snapshot barrier (MC2)',
+    @TestEventStreamSnapshotBarrier);
   T.Test('event stream codec (P2-161 W4)', @TestEventStreamCodec);
   T.Test('event stream handler (P2-161 W4)', @TestEventStreamHandler);
   T.Test('event stream mirrors persisted events (R-B84)',

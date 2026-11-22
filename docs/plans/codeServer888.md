@@ -273,6 +273,17 @@ make check-core
 - [x] **MC1.5 运行负控与扩大验证后提交**：临时退回每请求 owner→作用域门红；暂使控制与长 turn 同步排队→屏障门红；暂令连接关闭取消任务→断线门红；去掉操作去重→provider 调用数门红。负控只在本刀隔离工作树修改，恢复后先核 diff 再重编；不得覆盖他人文件。
   - **2026-11-22 闭环（隔离 worktree `task/mc15-neg-20261122`，基 `cfe3cfde`，四组负控各自精确红后恢复）**：①**退回每请求 owner**（daemon 两处 `TAgentServer.Create` 的 `ASessions`→nil）→ test_daemon **85/2**：`turn survives origin disconnect` + `cancel after origin disconnect` 红（跨连接共享 owner 失效）。②**撤异步移交**（`SetAsyncPump(GAsyncPump,GPool)`→`(nil,nil)`）→ **84/3**：`turn not starve dispatch`、`turn threads bounded by pool`、`abandoned pools reaped bounded` 红（控制与长 turn 同步排队=线程上界/饥饿门抓住）。③**连接关闭取消在飞任务**（reactor detach 前对 server registry 在飞 owner `Runtime.RequestCancel`；临时方法 `CancelAllOwnedForTest`）→ **85/2**：同两断线门红在 `B sees original runtime still inferring after A disconnected`（实际已 Cancelled）。④**撤操作去重**（`TryDedupOperation` 命中不再 `Exit`，保留解析）→ test_agent **167/2**：`turn/run operationId dedup` + `turn/run operationId replay across reload` 红（provider 调用数/重放门抓住）。**恢复后 `git status --porcelain`/`git diff --stat` 双空（逐字节零残留）**，重编 test_agent **169/0/0** + test_daemon **87/0/0**；隔离树全套件 `make test-server` 9 套 **440/0/6 RC=0**。证据 `mc15-neg-20261122/build/logs/mc15-nc{a,b,c,d}.log` + `mc15-test-server.log`。负控只在隔离树修改，未触碰主工作树与他人文件。
 
+- [x] **MC2 同步恢复已验收（2026-11-22）**：三缺陷（分页 cursor 越页 / >64KiB payload 环内清空 / reset 快照缺正文与审批详情）红→绿；补 daemon 重启同值 cursor epoch 判别与快照发布屏障。实现面=server.eventhub/eventstream/agent/schema/approval/breakpoint + udsrpc（客户端 epoch 回送）+ tui.udssnap（驱动代际续传），零新模块。
+  - **分页**：`Since` cursor 落本页最后一条（`AAfter+N`），130 条/每页 16 一页不丢；>256 环溢出显式 reset+快照重建。
+  - **大 payload 可补取**：环内 `kEventHubMaxPayloadBytes` 上限不变（>64KiB 只留 kind），快照新增 `messageList:[{id,role,text}]` 给全文；旧 `messages` 计数保留。
+  - **审批详情**：快照新增 `approvals`（首决 key/generation/owner/approved 会话切片）与 `pendingApprovals`（断点命中在飞 id/key/tool/seq/decided/approved），重连可对账、可渲染待审批。
+  - **重启判别**：hub 实例 `epoch`（UUID v7）随 `event/stream` 回复；请求回送旧 epoch 必 reset+快照（覆盖 seq 恰好同值的心跳假象），同 epoch 才按 cursor 续传；旧客户端空 epoch 语义逐字不变。UDS/TUI 客户端跨重连记住并回送。
+  - **发布屏障**：首帧/reset/epoch-reset 快照走 `CaptureSnapshotWithCursor` seqlock（前后 cursor 相等才接受，`snapshotExact=true`；竞态重试 16 次，极端持续发布退回 C0 标 `exact=false`，宁重不丢）；探针门把 Publish 卡在快照捕获中，验证 before/during/after 一致且追平心跳零重复。
+  - **证据（`build/logs/mc2/`）**：缺陷 1 红 169/1（`page cursor advances by page size`）→绿；缺陷 2/3 红 172/2（`messageList array present`/`approvals array present`）→绿 **175/0/0**；`test-server` 9 套 **446/0/6 RC=0**（agent 169→175）、`test_loop` **151/0/0**、check-core **194/0**、check-modules PASS（edges=3334 +id.uuid 边）、GEN 4052→**4058**、docs-check PASS。
+  - **负控（隔离 `mc2-neg-20261122`，逐字节恢复后 175/0/0 + 151/0/0）**：NC1 撤分页→仅分页门 **174/1**（`page cursor advances by page size: expected 17`）；NC2 撤正文列表→三条内容门 **172/3**（快照/溢出/重启各红在正文断言）；NC3 撤审批两张表→仅审批门 **174/1**（`approvals session scoped`）；NC4 撤 epoch 判别→仅重启门 **174/1**（`stale epoch resets at same-value cursor`）；NC5 撤 seqlock→仅屏障门 **174/1**（`barrier cursor advanced to publish tail: expected 10`）；NC6 撤客户端 epoch 回送→test_loop **150/1**（`stream reconnect carries hub epoch`）；NC7 正文置空→三条内容门 **172/3**（各红在全文断言，证「全文」非存在性假绿）。
+  - 未覆盖/诚实边界：`FULL=1 make test` 全绿仍待低负载窗（test-session T-11 环境饥饿，与 server 改动零交集）；托管 CI 计费阻断。客户端消息投影仍只消费 queue/stale，`messageList`/审批字段为后继 MC3/MC4 读面预留，不在本轮声称 UI 已重建。
+
+
 MC1 的最小 HTTP 红门断言可直接纳入上述 e2e（调用方提供已就绪、独立 HOME 的 daemon；这里只验证请求作用域）：
 
 ```python
@@ -324,7 +335,7 @@ FULL=1 make test
 
 ### 6e.6 后继阶段的准入门与性能口径
 
-- **MC2**：确定性构造 130 条事件、每页 16 条，拼接序号/身份恰等于原序列；再覆盖超 256 条、超 64KiB、会话环 LRU、daemon 重启后旧同值 cursor。reset 后必须能重建完整内容；不能拿计数快照当全文。发布屏障置于快照捕获前/中/后，结果一致。恢复支持回放，验收是零重复应用，不要求 `isReplay=false`。
+- **MC2**：确定性构造 130 条事件、每页 16 条，拼接序号/身份恰等于原序列；再覆盖超 256 条、超 64KiB、会话环 LRU、daemon 重启后旧同值 cursor。reset 后必须能重建完整内容；不能拿计数快照当全文。发布屏障置于快照捕获前/中/后，结果一致。恢复支持回放，验收是零重复应用，不要求 `isReplay=false`。**（2026-11-22 已闭环：实现与证据见 §6e.5「MC2 同步恢复已验收」条。）**
 - **MC2b**：沿用已批准 R-B82 方案 A；保留范围、模型输入、审计/回放、UI 去重的策略单源见 [TUI CONTRACT](../tui/CONTRACT.md) §132，并在实现切片同步 protocol/runtime 契约。三条负控分别撤文本、撤标记、撤模型输入过滤；策略门先通过再写 TUI。
 - **MC3**：同一 turn 的多个 message/block、重试 attempt、UTF-8 多字节、版本缺口、生成中重连、终态迟到更新分别测；慢端独立 inbox 与订阅 ACK 后才发布唯一判别事件。不能用读一条通知或固定旁听超时证明全链路。高频 delta 合批，提交事实与控制响应不得被无限文本队列饿死。
 - **性能门先校准再冻结**：MC1 建基线，MC3 以同机相同 workload 比较 1/2/8/32 连接的 idle CPU/唤醒、p95 控制与增量可见延迟、队列字节峰值、线程数、10万 delta 后保留堆及下一帧处理；不只测单设备。参考画像、构建选项、样本数、原始结果与门限单源进入现有 bench 预算配置；门限冻结后不因失败放宽，未校准不能声称达标。
