@@ -972,6 +972,115 @@ begin
   Result.Done := False;
 end;
 
+{ R-B82 MC2b-S1：取消半截折叠（安全前缀规则，对照 deepseek
+  assembler.interruptedBlocks：只保留 closed/open 的 text/thinking 公开
+  前缀，工具调用一律不入历史——避免伪造结果）。 }
+procedure TestFoldPartialOnCancel;
+var
+  Deltas: array of TStreamDelta;
+  D: TStreamDelta;
+  M: TMessage;
+  Err: string;
+  Calls: TToolCallArray;
+begin
+  { text → tool_use_start/args（未闭合）→ thinking → 取消（无 message_end）。 }
+  SetLength(Deltas, 4);
+  D := InitDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := 'partial answer ';
+  Deltas[0] := D;
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'c1';
+  D.ToolName := 'Exec';
+  Deltas[1] := D;
+  D := InitDelta;
+  D.Kind := sdkToolUseDelta;
+  D.ToolId := 'c1';
+  D.ToolArgsFrag := '{"cmd":';
+  Deltas[2] := D;
+  D := InitDelta;
+  D.Kind := sdkThinkingDelta;
+  D.Text := 'still thinking';
+  Deltas[3] := D;
+  AssertOk(FoldStreamDeltasPartial(Deltas, 'pc1', M, Err), Err, 'partial fold');
+  CheckTrue(M.Cancelled, 'cancelled marker set');
+  CheckEqual('pc1', M.Id, 'id carried');
+  CheckEqual(Ord(mrAssistant), Ord(M.Role), 'assistant role');
+  CheckEqual(Ord(mpCommentary), Ord(M.Phase), 'partial is commentary');
+  { 只有公开前缀且保持流顺序：text（先流）→ thinking（后流），工具不入。 }
+  CheckEqual(Int64(2), Int64(Length(M.Parts)), 'two public parts');
+  CheckEqual(Ord(pkText), Ord(M.Parts[0].Kind), 'text first');
+  CheckEqual('partial answer ', M.Parts[0].Text, 'text kept verbatim');
+  CheckEqual(Ord(pkThinking), Ord(M.Parts[1].Kind), 'thinking second');
+  CheckEqual('still thinking', M.Parts[1].Text, 'thinking kept');
+  Calls := CollectToolUses(M);
+  CheckEqual(Int64(0), Int64(Length(Calls)), 'no tool parts in partial');
+  AssertOk(ValidateMessage(M, Err), Err, 'partial message valid');
+  { 完整折叠函数不受影响：同一流走 FoldStreamDeltas 必失败（无 end）。 }
+  CheckFalse(FoldStreamDeltas(Deltas, 'px', M, Err), 'full fold still strict');
+end;
+
+{ R-B82：空前缀（纯工具流/空流）不补造空回答——False 且消息为空。 }
+procedure TestFoldPartialEmptyPrefix;
+var
+  Deltas: array of TStreamDelta;
+  D: TStreamDelta;
+  M: TMessage;
+  Err: string;
+begin
+  SetLength(Deltas, 1);
+  D := InitDelta;
+  D.Kind := sdkToolUseStart;
+  D.ToolId := 'c1';
+  D.ToolName := 'Exec';
+  Deltas[0] := D;
+  CheckFalse(FoldStreamDeltasPartial(Deltas, 'pc2', M, Err),
+    'tool-only prefix refuses');
+  CheckEqual('', M.Id, 'no message fabricated');
+  SetLength(Deltas, 0);
+  CheckFalse(FoldStreamDeltasPartial(Deltas, 'pc3', M, Err),
+    'empty stream refuses');
+  { text 空白段同样拒绝（非空白才保留）。 }
+  SetLength(Deltas, 1);
+  D := InitDelta;
+  D.Kind := sdkTextDelta;
+  D.Text := '   ';
+  Deltas[0] := D;
+  CheckFalse(FoldStreamDeltasPartial(Deltas, 'pc4', M, Err),
+    'whitespace-only prefix refuses');
+end;
+
+{ R-B82：cancelled 标记编解码——true 才写出（正常消息 wire 逐字节不变）；
+  旧 payload 缺键按 False 解析（向后兼容）；false 显式写出也解析回 False。 }
+procedure TestCodecCancelledRoundTrip;
+var
+  M, M2: TMessage;
+  Json, Err: string;
+begin
+  M := MakeTextMessage('cc1', mrAssistant, 'half answer');
+  CheckFalse(M.Cancelled, 'default false');
+  Json := MessageToJSON(M);
+  CheckFalse(Pos('"cancelled"', Json) > 0, 'normal wire has no cancelled key');
+  AssertOk(TryMessageFromJSON(Json, M2, Err), Err, 'legacy parse');
+  CheckFalse(M2.Cancelled, 'legacy payload defaults false');
+  { 显式 true。 }
+  M.Cancelled := True;
+  Json := MessageToJSON(M);
+  CheckTrue(Pos('"cancelled":true', Json) > 0, 'true serialized');
+  AssertOk(TryMessageFromJSON(Json, M2, Err), Err, 'cancelled parse');
+  CheckTrue(M2.Cancelled, 'cancelled round-trips');
+  { 显式 false 键同样解析（防御手改档位）。 }
+  Json := '{"id":"cc2","role":"assistant","cancelled":false,' +
+    '"parts":[{"kind":"text","text":"x"}]}';
+  AssertOk(TryMessageFromJSON(Json, M2, Err), Err, 'explicit false parse');
+  CheckFalse(M2.Cancelled, 'explicit false parses false');
+  { 非 bool 值拒绝（fail-closed，不静默当 false）。 }
+  Json := '{"id":"cc3","role":"assistant","cancelled":"yes",' +
+    '"parts":[{"kind":"text","text":"x"}]}';
+  CheckFalse(TryMessageFromJSON(Json, M2, Err), 'non-bool cancelled rejected');
+end;
+
 procedure TestTryMakeTextMessageStrict;
 var
   M: TMessage;
@@ -2287,6 +2396,9 @@ begin
   T.Test('FUNC event fields', @TestFuncEvent);
   T.Test('FUNC phase default', @TestFuncPhaseDefault);
   T.Test('CODEC message round-trip', @TestCodecMessageRoundTrip);
+  T.Test('CODEC cancelled round-trip (R-B82)', @TestCodecCancelledRoundTrip);
+  T.Test('FUNC partial fold on cancel (R-B82)', @TestFoldPartialOnCancel);
+  T.Test('FUNC partial fold empty prefix (R-B82)', @TestFoldPartialEmptyPrefix);
   T.Test('CODEC reject tools[]', @TestCodecRejectTools);
   T.Test('CODEC reject unknown role', @TestCodecRejectUnknownRole);
   T.Test('R715 unknown role single-source', @TestUnknownRoleSingleSource);

@@ -288,6 +288,9 @@ function FoldStreamDeltas(const Deltas: array of TStreamDelta;
 function FoldStreamDeltas(const Deltas: array of TStreamDelta;
   const AId: string; out M: TMessage; out Err: string;
   const AThinkMsList: TInt64Array): Boolean; overload; inline;
+{ R-B82 MC2b：取消半截折叠（安全前缀；见 fold 单元注释）。 }
+function FoldStreamDeltasPartial(const Deltas: array of TStreamDelta;
+  const AId: string; out M: TMessage; out Err: string): Boolean; inline;
 function StreamDeltasTransportBroken(
   const ADeltas: array of TStreamDelta): Boolean; inline;
 
@@ -772,6 +775,13 @@ function StreamDeltasTransportBroken(
   const ADeltas: array of TStreamDelta): Boolean;
 begin
   Result := code888.protocol.fold.StreamDeltasTransportBroken(ADeltas);
+end;
+
+{ R-B82：取消半截折叠（安全前缀；工具不入、空白拒绝、Cancelled=True）。 }
+function FoldStreamDeltasPartial(const Deltas: array of TStreamDelta;
+  const AId: string; out M: TMessage; out Err: string): Boolean;
+begin
+  Result := code888.protocol.fold.FoldStreamDeltasPartial(Deltas, AId, M, Err);
 end;
 
 function ToolCapabilitiesToJSON(const C: TToolCapabilities): string;

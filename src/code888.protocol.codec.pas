@@ -356,6 +356,12 @@ begin
     B.Key('phase');
     B.Str(Ph);
   end;
+  { R-B82：true 才写出——正常消息 wire 逐字节不变；旧端读档缺键=False。 }
+  if M.Cancelled then
+  begin
+    B.Key('cancelled');
+    B.Bool(True);
+  end;
   B.Key('budget');
   BudgetToBuilder(B, M.Budget);
   B.Key('parts');
@@ -512,7 +518,8 @@ end;
 
 type
   TEvField = (efNone, efId, efTs, efSource, efKind, efPayload);
-  TMsgField = (mfNone, mfId, mfRole, mfPhase, mfBudget, mfParts, mfTools);
+  TMsgField = (mfNone, mfId, mfRole, mfPhase, mfBudget, mfParts, mfTools,
+    mfCancelled);
   TPartField = (tfNone, tfKind, tfText, tfDurationMs, tfImageRef, tfImage,
     tfId, tfName, tfInput, tfInputError, tfStatus, tfOk, tfBodyKind,
     tfOutput, tfError, tfMetadata);
@@ -1010,6 +1017,9 @@ begin
     't':
       if ViewEqLit(K, 'tools', 5) then
         Exit(mfTools);
+    'c':
+      if ViewEqLit(K, 'cancelled', 9) then
+        Exit(mfCancelled);
   end;
   Result := mfNone;
 end;
@@ -1542,6 +1552,8 @@ var
   Seen: TMsgSeen;
   { 视图暂存（同 TakePartValue：免托管局部与每字段临时串） }
   IdV, RoleV, PhaseV: TStringView;
+  CancelledKind: TJsonTokenKind;
+  CancelledV: TStringView;
   Bud: TBudget;
   Ph: TMessagePhase;
   R: TMessageRole;
@@ -1552,6 +1564,7 @@ begin
   SetLength(M.Parts, 0);
   M.Budget := EmptyBudget;
   M.Phase := mpNone;
+  M.Cancelled := False;
   if AKind <> jtkBeginObject then
   begin
     Err := 'message root not object';
@@ -1611,6 +1624,13 @@ begin
           end;
           Consumed := True;
         end;
+      mfCancelled:
+        if not (mfCancelled in Seen) then
+        begin
+          Include(Seen, mfCancelled);
+          CancelledKind := Kd;
+          CancelledV := V;
+        end;
     end;
     if not Consumed and (not C.SkipValue(Kd)) then
       Exit(False);
@@ -1646,6 +1666,16 @@ begin
       Exit(False);
     end;
     M.Phase := Ph;
+  end;
+  { R-B82：cancelled 必须是 bool 字面量（fail-closed；缺键=False 旧档兼容）。 }
+  if mfCancelled in Seen then
+  begin
+    if CancelledKind <> jtkBool then
+    begin
+      Err := 'message cancelled must be boolean';
+      Exit(False);
+    end;
+    M.Cancelled := CancelledV.Equals(TStringView.FromStr('true'));
   end;
   if mfBudget in Seen then
     M.Budget := Bud;
