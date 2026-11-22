@@ -165,4 +165,14 @@
 - **应用证据**：test_agent **169/0/0**（+1 门 `third-tier sink carries reply flag`）；test_http **95/0/6**；`make test-server` 9 套 **440/0/6 RC=0**；check-core **193/0**（消费检出 `0569429ddd`，src dirty 0）；check-modules edges=3333；GEN 4051→**4052**；docs-check PASS。
 - **运维注**：原 `code888-core-main` 检出 worktree 元数据丢失（`.git/worktrees/code888-core-main-20261121` 不存在）→ `git worktree add .worktrees/code888-core-main 0569429ddd` 重建（旧目录移存 `.broken-20261122`，未删）。服务重启后 shell PATH 丢 fpc：`export PATH=/opt/fpcupdeluxe/fpc/bin/x86_64-linux:/opt/fpcupdeluxe/fpc/bin:$PATH`。
 - **提交**：应用消费 `b9643a4f`（4 src/test + 4 docs）。
+
+## 2026-11-22 MC1.5 运行负控与扩大验证（四组负控各自精确红）
+
+- **方法**：§6e MC1.5 四组运行负控只在**隔离 worktree** `nextPas`-app `../mc15-neg-20261122`（分支 `task/mc15-neg-20261122`，基 `cfe3cfde`）逐个「临时改→重编→跑目标套件→记录精确红面→恢复→核 diff 双空→重编复绿」；主工作树与他人文件未触碰。
+- **① 退回每请求 owner**：daemon 两处 `TAgentServer.Create` 的 `ASessions` 实参改 nil（TCP + reactor 装配）→ test_daemon **85/2**，精确红 `turn survives origin disconnect (MC1.3)` + `cancel after origin disconnect (MC1.3)`；其余 85 绿。恢复后 87/0。
+- **② 撤异步移交**：`Ctx^.Server.SetAsyncPump(GAsyncPump, GPool)` → `SetAsyncPump(nil, nil)`（控制与长 turn 同线程排队）→ **84/3**，精确红 `turn not starve dispatch (C6 TC-MS-009)` + `turn threads bounded by pool (C9)` + `abandoned pools reaped bounded (SHUT)`。恢复后 87/0。
+- **③ 连接关闭取消在飞任务**：reactor detach 调 `Ctx^.Server.CancelAllOwnedForTest`（临时方法：`FSessions.SnapshotOwners` 在飞 owner `GetPayload.Runtime.RequestCancel`）→ **85/2**，同两断线门红在 `B sees original runtime still inferring after A disconnected`（实际值 `Cancelled`——断线即取消的等价暴露面）。恢复后 87/0。
+- **④ 撤操作去重**：`if TryDedupOperation(...) then Exit;` → 只调用不短路（保留 operationId 解析，仅忽略命中）→ test_agent **167/2**，精确红 `turn/run operationId dedup (MC1.4 K2a)` + `turn/run operationId replay across reload (MC1.4 K2a)`。恢复后 169/0。
+- **恢复证据**：每次恢复后 `git status --porcelain` 与 `git diff --stat` 均空（逐字节零残留），重编后 test_agent **169/0/0**、test_daemon **87/0/0**；隔离树 `make test-server` 9 套 **440/0/6 RC=0**（扩大验证）。证据 `mc15-neg-20261122/build/logs/mc15-nc{a,b,c,d}.log` + `mc15-test-server.log`。
+- **结论**：四组运行负控各自命中对应判据门（无跨门连带、无崩溃污染），恢复逐字节干净——MC1.5 闭环，MC1 系列（MC1.0/1.1/1.2/1.3/1.4/1.5）契约闭环。
 - FULL=1 make test 全绿仍待低负载窗（test-session T-11 环境饥饿定案沿用，与 K3 零交集）。MC1.3 checkbox 仍未勾（WS reply 保留槽预算待第二次 core 反哺）。MC1.4 checkbox 未勾（K4 pre-start 取消待做）。**K3 已提交 `e453a3b2`**（12 文件 +541/−79，含门硬化与文档；提交后工作树干净）。

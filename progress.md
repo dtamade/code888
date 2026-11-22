@@ -17667,3 +17667,10 @@
 - 验证：`make test-server` 9 套 **440/0/6 RC=0**（rpc25/transport13/agent169/daemon87/diag7/superset14/http95+6/loopback10/sessions20）；`test_http` **95/0/6**；check-core **193/0**（消费检出重建到 `0569429ddd`，src dirty 0）；check-modules PASS edges=3333；GEN 4051→**4052**；docs-check PASS。证据 build/logs/mc13-ws-reply-*.log。
 - 运维注：原 `code888-core-main` worktree 元数据丢失 → `git worktree add .worktrees/code888-core-main 0569429ddd` 重建（旧目录留 `.broken-20261122`）。服务重启后 fpc 需手动入 PATH。
 - 结论：MC1.3 预算边界收口并勾选；已提交 **`b9643a4f`**（8 文件）。下一步 MC1.5 运行负控与扩大验证。
+
+## R-B85-MC1.5 — 运行负控与扩大验证（2026-11-22，四组负控精确红）
+
+- 时间：2026-11-22。隔离 worktree `../mc15-neg-20261122`（基 `cfe3cfde`），四组运行负控逐个「改→重编→红→恢复→核 diff→复绿」，主工作树零触碰。
+- ①退回每请求 owner（daemon 两处 `ASessions`→nil）→ test_daemon **85/2**（`turn survives origin disconnect` + `cancel after origin disconnect` 精确红）。②撤异步移交（`SetAsyncPump→(nil,nil)`）→ **84/3**（`turn not starve dispatch` + `turn threads bounded by pool` + `abandoned pools reaped bounded`）。③连接关闭取消在飞（reactor detach 调临时 `CancelAllOwnedForTest`）→ **85/2**（同两断线门红在 `B sees ... Inferring`，实际 Cancelled）。④撤操作去重（命中不短路）→ test_agent **167/2**（`operationId dedup` + `replay across reload`）。
+- 恢复：每组后 `git status`/`git diff --stat` 双空；重编 test_agent **169/0/0**、test_daemon **87/0/0**；隔离树 `make test-server` 9 套 **440/0/6 RC=0**（扩大验证）。证据 `mc15-neg-20261122/build/logs/mc15-nc*.log` + `mc15-test-server.log`。
+- 结论：MC1.5 闭环（四负控各命中对应门、无跨门连带、无崩溃污染），MC1 系列契约闭环。已提交（docs）。下一步 MC2（分页 cursor 越页 / >65536 payload 清空 / reset 快照缺正文与待审批详情）。
