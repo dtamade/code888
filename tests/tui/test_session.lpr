@@ -6017,6 +6017,70 @@ begin
   B.Free;
 end;
 
+{ R-B82 MC2b-S3：中断标记来自**持久消息**而非瞬态 State。三轮快照：
+  第二轮 assistant 带 Cancelled=True，快照 State='Idle'（下一轮已开始），
+  第二轮仍须显示 `⊘ 已中断`；第一/第三轮不得被标记；段只出现一次。 }
+procedure TestCancelledMarkerFromMessage;
+var
+  Sess: TuiSession;
+  B: TBuffer;
+  A: array of TMessage;
+  S: TSessionSnapshot;
+  I, LPos: Integer;
+  LRow: string;
+  SawSecond, SawThird, FirstMarked: Boolean;
+begin
+  SetLength(A, 6);
+  A[0].Id := 'u1'; A[0].Role := mrUser;
+  SetLength(A[0].Parts, 1); A[0].Parts[0] := MakeTextPart('第一轮');
+  A[1].Id := 'a1'; A[1].Role := mrAssistant; A[1].Phase := mpFinalAnswer;
+  SetLength(A[1].Parts, 1); A[1].Parts[0] := MakeTextPart('答一');
+  A[2].Id := 'u2'; A[2].Role := mrUser;
+  SetLength(A[2].Parts, 1); A[2].Parts[0] := MakeTextPart('第二轮');
+  A[3].Id := 'a2'; A[3].Role := mrAssistant; A[3].Phase := mpCommentary;
+  A[3].Cancelled := True;
+  SetLength(A[3].Parts, 1); A[3].Parts[0] := MakeTextPart('半截回答');
+  A[4].Id := 'u3'; A[4].Role := mrUser;
+  SetLength(A[4].Parts, 1); A[4].Parts[0] := MakeTextPart('第三轮');
+  A[5].Id := 'a3'; A[5].Role := mrAssistant; A[5].Phase := mpFinalAnswer;
+  SetLength(A[5].Parts, 1); A[5].Parts[0] := MakeTextPart('答三');
+  S := Default(TSessionSnapshot);
+  S.Messages := A;
+  S.State := 'Idle';
+
+  Sess := TuiSession.Create(TuiThemeBuild(ttGrokNight));
+  Sess.SetSnapshot(S);
+  B := TBuffer.CreateFilled(TRect.Make(0, 0, 120, 40), TCell(CELL_EMPTY));
+  Sess.Render(B);
+
+  FirstMarked := False;
+  SawSecond := False;
+  SawThird := False;
+  for I := 0 to B.Height - 1 do
+  begin
+    LRow := B.RowAsString(I);
+    if Pos('❯ 第一轮', LRow) > 0 then
+      FirstMarked := Pos('已中断', LRow) > 0;
+    if Pos('❯ 第二轮', LRow) > 0 then
+    begin
+      SawSecond := True;
+      LPos := Pos('已中断', LRow);
+      CheckTrue(LPos > 0, 'message marker survives next turn: [' + LRow + ']');
+      CheckTrue(Pos('（Enter 展开）', LRow) = 0,
+        'cancelled root must not advertise a dead expand hint: [' + LRow + ']');
+      CheckEqual(0, Pos('已中断', Copy(LRow, LPos + Length('已中断'),
+        Length(LRow))), 'marker shown once: [' + LRow + ']');
+    end;
+    if Pos('❯ 第三轮', LRow) > 0 then
+      SawThird := Pos('已中断', LRow) > 0;
+  end;
+  CheckFalse(FirstMarked, 'completed root not marked');
+  CheckTrue(SawSecond, 'cancelled root row found');
+  CheckFalse(SawThird, 'later root not marked');
+  Sess.Free;
+  B.Free;
+end;
+
 { 模态命中判据的块→根映射：点**第二个**窗口的顶边框必须开第二个根的模态。
   既有 modal 点击用例一律点首行（块 0），把「块→根下标」换成常量也照样绿；
   本用例用双根快照点到非 0 块，钉住 ClickRoot/ClickRootId 这条判据。 }
@@ -13111,6 +13175,8 @@ begin
   T.Test('R-B75 palette slash entry', @TestPaletteSlashEntry);
   T.Test('R-B80 resize leaves no stale frame', @TestResizeLeavesNoStaleFrame);
   T.Test('R-B81 cancelled turn leaves trace', @TestCancelledTurnLeavesTrace);
+  T.Test('R-B82 cancelled marker from message',
+    @TestCancelledMarkerFromMessage);
   T.Test('modal click second root (S45f)', @TestModalClickSecondRoot);
   T.Test('tree modal keys (S22)', @TestTreeModalKeys);
   T.Test('tree modal fold action (S22)', @TestTreeModalFold);
