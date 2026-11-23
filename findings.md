@@ -214,3 +214,11 @@
 - **实现**：`code888.server.activity` 纯编解码/params（max 钳 1..256）；agent `ActivityJsonOf` + 两 handler + 会话作用域白名单/分发。
 - **门测**：`test_agent` 175→**176/0/0**（推送流中途 `activity/get` 见 `k4-push-reply`；stream ack+快照；同 cursor 心跳；完成后旧 cursor 回 reset+closed/Idle）；`make test-server` 9 套 **447/0/6 RC=0**；check-modules PASS（edges=3353）；GEN 4070。
 - **诚实边界**：推送订阅/活动事件环、订阅 ACK 后唯一判别事件、每订阅独立有界 inbox、delta 合批、慢端隔离与预算门未做——MC3 未完成。
+
+## 2026-11-23 MC3 第三切片（每连接活动 inbox / 多订阅者 / 慢端隔离）
+
+- **多订阅者**：`runtime.activity` 增 `IActivitySink`；`TOpsShared` 由单观察者扩为 `AddActivitySink/RemoveActivitySink`（数组+id，接口引用持有；`SetActivityObserver` 保留兼容）。派发锁外逐订阅者调用，异常吞掉，互不影响。
+- **每连接有界 inbox**：`code888.server.activity.TActivityInbox`（`IActivitySink`）256 事件/64KiB；`OnActivity` 只锁内追加不阻塞；溢出丢最老并置 `Dropped`，`Drain` 返回 `Reset=True` 让客户端取快照重锚。`ResetTo(Seq)` 订阅首帧以快照 Seq 为基线。
+- **stream 接线**：首帧（cursor<=0）订阅+ack+快照+基线；后续从本连接 inbox 增量交付（`events[]`）并前移 cursor；同尾心跳；缺口/溢出/超前 reset+完整快照。`TAgentServer.Destroy` 先退订（payload 接口保生命周期），修双重释放（inbox 由接口引用管理）。
+- **门测**：`test_agent` 176→**177/0/0**（活动投影门改为增量+心跳+超前 reset；新增 inbox backpressure 纯门：正常游标 2 条连续性 + 300 条溢出 reset 零部分 delta）；`test_runtime` **25/0/0**；GEN 4070→**4071**。
+- **未做**：服务端主动推送帧/订阅后唯一判别通知、delta 合批、预算校准；不得据本切片声称 MC3 完成。

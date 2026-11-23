@@ -57,6 +57,12 @@ type
     FMuActivity: INativeMutex;
     FActivity: TActivityState;
     FActivityObserver: TActivityObserver;
+    { MC3：多订阅者（IActivitySink；每连接独立有界队列归订阅方）。 }
+    FActivitySinks: array of record
+      Id: Int64;
+      Sink: IActivitySink;
+    end;
+    FActivitySinkSeq: Int64;
     FCompactionPrompt: string;
     FCompactionProvider: TLLMProvider;
     { T-21：系统提示/项目指令装配（会话根 + 进程 cwd + 配置键；缓存单源） }
@@ -105,6 +111,9 @@ type
     procedure SetConfirm(ACallback: TConfirmCallback);
     procedure SetObserver(ACallback: TOpsStreamCallback);
     procedure SetActivityObserver(ACallback: TActivityObserver);
+    { MC3：多订阅者注册/注销（返回订阅 id；接口引用由本表持有）。 }
+    function AddActivitySink(const ASink: IActivitySink): Int64;
+    procedure RemoveActivitySink(AId: Int64);
     procedure SetRestart(ACallback: TRuntimeRestartCallback);
     { MC3：turn 生命周期 → 活动视图（Begin/Attempt/End 锁内更新、锁外派发）。 }
     procedure ActivityBegin(const ATurnId: string);
@@ -277,6 +286,7 @@ begin
   FMuActivity := Mutex;
   FActivity := Default(TActivityState);
   FActivityObserver := nil;
+  FActivitySinkSeq := 0;
   FContextPrompt := TContextPromptCache.Create;
   FContextSettings := DefaultContextPromptSettings;
 end;
@@ -474,23 +484,78 @@ end;
 procedure TOpsShared.DispatchActivity(const AEvents: TActivityEvents);
 var
   Cb: TActivityObserver;
+  Sinks: array of IActivitySink;
+  I, N: Integer;
 begin
   if Length(AEvents) = 0 then
     Exit;
   FMuActivity.Acquire;
   try
     Cb := FActivityObserver;
+    N := Length(FActivitySinks);
+    SetLength(Sinks, N);
+    for I := 0 to N - 1 do
+      Sinks[I] := FActivitySinks[I].Sink;
   finally
     FMuActivity.Release;
   end;
-  if not Assigned(Cb) then
-    Exit;
   { 观察者失败/抛错不得回卷已提交事实，也不得打断 turn（§9.44 D）。 }
+  if Assigned(Cb) then
   try
     Cb(AEvents);
   except
     on E: TObject do
       ;
+  end;
+  for I := 0 to High(Sinks) do
+    if Sinks[I] <> nil then
+    try
+      Sinks[I].OnActivity(AEvents);
+    except
+      on E: TObject do
+        ;
+    end;
+end;
+
+function TOpsShared.AddActivitySink(const ASink: IActivitySink): Int64;
+var
+  N: Integer;
+begin
+  Result := 0;
+  if ASink = nil then
+    Exit;
+  FMuActivity.Acquire;
+  try
+    Inc(FActivitySinkSeq);
+    N := Length(FActivitySinks);
+    SetLength(FActivitySinks, N + 1);
+    FActivitySinks[N].Id := FActivitySinkSeq;
+    FActivitySinks[N].Sink := ASink;
+    Result := FActivitySinkSeq;
+  finally
+    FMuActivity.Release;
+  end;
+end;
+
+procedure TOpsShared.RemoveActivitySink(AId: Int64);
+var
+  I, J: Integer;
+begin
+  if AId <= 0 then
+    Exit;
+  FMuActivity.Acquire;
+  try
+    J := 0;
+    for I := 0 to High(FActivitySinks) do
+      if FActivitySinks[I].Id <> AId then
+      begin
+        if J <> I then
+          FActivitySinks[J] := FActivitySinks[I];
+        Inc(J);
+      end;
+    SetLength(FActivitySinks, J);
+  finally
+    FMuActivity.Release;
   end;
 end;
 

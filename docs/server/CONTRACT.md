@@ -982,22 +982,27 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 
 - **方法**（append-only，schema 35 方法）：`code888/activity/get{sessionId!}` →
   `ActivitySnapshot`；`code888/activity/stream{sessionId!,cursor?,max?}` →
-  `ActivityStreamReply{cursor,reset,ack,heartbeat,snapshot?,events:[]}`。
+  `ActivityStreamReply{cursor,reset,ack,heartbeat,snapshot?,events:[...]}`。
 - **语义**：activity 是引擎内存活动视图（非持久事实），带 `turnId/attempt/seq/
   state/closed/cancelled/truncated` 与块 `id/kind/text/toolName/toolInput/
   closed/truncated`；`seq` 是本 turn live 版本，不与 event seq 比较。
-  `cursor<=0` → `ack=true` + 首帧快照；`cursor==当前 seq` → 心跳；落后/超前
-  → `reset=true` + 完整快照替换（无增量环，后续切片补）。生成中即可取当前
-  内容，不等待整轮完成。
+  `cursor<=0` → `ack=true` + 首帧快照（订阅并以快照 Seq 为基线）；此后
+  `cursor` 从**每连接有界 inbox**（256 事件/64KiB，慢端丢最老）拉增量，
+  `cursor==当前尾` → 心跳；缺口/溢出/超前 → `reset=true` + 完整快照替换。
+  生成中即可取当前内容，不等待整轮完成。
 - **投影**：`TAgentServer.ActivityJsonOf` 从 owner runtime `ActivitySnapshot`
   深拷贝编码；`code888.server.activity` 纯编解码 + params 解析（max 钳
-  `[1,256]`）。无 hub 不依赖 event 环；活动视图无持久/回放承诺。
+  `[1,256]`）+ `TActivityInbox`（每连接有界事件队列，`IActivitySink`）。
+  runtime `AddActivitySink/RemoveActivitySink` 支持多订阅者（每连接独立
+  inbox，慢端只丢自己的事件并 reset，不阻塞 turn/其它订阅）。无 hub 不依赖
+  event 环；活动视图无持久/回放承诺。
 - **门测**：`test_agent` 175→**176/0/0**（推送流中途 `activity/get` 见
   `k4-push-reply`、`activity/stream` ack+快照、同 cursor 心跳、完成后旧 cursor
   回 reset+closed/Idle）；schema 方法集 33→35 顺序冻结；GEN 4069→**4070**；
   `make test-server` 9 套 **447/0/6 RC=0**。
-- **未做**：推送订阅（活动事件环）、订阅 ACK 后唯一判别事件、每订阅独立
-  有界 inbox/慢端隔离、delta 合批、预算校准。不据本拉取面声称 MC3 完成。
+- **未做**：服务端主动推送帧（当前订阅后仍由客户端按 cursor 拉；ack 已落）、
+  订阅 ACK 后唯一判别通知、delta 合批、真 tmux/多连接性能预算校准。不据
+  本切片声称 MC3 完成。
 
 ## 9.45 共享会话 owner 与 operation（MC1.2；2026-11-20）
 

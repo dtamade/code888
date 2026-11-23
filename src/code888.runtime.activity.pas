@@ -84,6 +84,13 @@ type
   TActivityEvents = array of TActivityEvent;
   TActivityObserver = procedure(const AEvents: TActivityEvents);
 
+  { MC3 多订阅者面：每个连接/消费者独立接收（生命周期由实现方引用计数
+    持有；hub 不回调阻塞生产者）。 }
+  IActivitySink = interface
+    ['{A7C88806-0E01-4F18-9B04-C0DE888F0704}']
+    procedure OnActivity(const AEvents: TActivityEvents);
+  end;
+
   { MC3 可选宿主能力面：turn/request 机器 QI 探测（缺席零影响，测试替身
     零改动；与 IRequestMachineFactory 同哲学）。 }
   IActivityHost = interface

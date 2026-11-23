@@ -24,6 +24,8 @@ uses
   code888.server.approval,
   code888.server.conn,
   code888.server.eventhub, { P2-161 W4：进程级会话事件环（接口签名需 TEventHub） }
+  code888.server.activity, { MC3：每连接活动 inbox 类型（接口字段） }
+  code888.runtime.activity, { MC3：IActivitySink 接口字段 }
   code888.server.ide,
   code888.server.commands,
   code888.server.agent.documents,
@@ -176,6 +178,11 @@ type
     FSnapshotProbeData: Pointer;
     { K74：turn 终态回调（daemon 装）。异步路的 C7 延迟按整段时长在这里收口。}
     FTurnDone: TProcInt64;
+    { MC3：活动订阅（每连接独立有界 inbox；owner runtime 多订阅）。 }
+    FActivityInbox: TActivityInbox;
+    FActivityInboxRef: IActivitySink;
+    FActivityPayload: IServerSessionPayload;
+    FActivitySubId: Int64;
     { M12 S14: 在飞异步 turn 计数 + 等待（Destroy 等其归零，避免 turn 任务用已释放实例） }
     FInFlight: Integer;
     FInFlightMut: INativeMutex;
@@ -717,8 +724,6 @@ uses
   code888.server.relay.envelope,
   code888.server.relay.link,
   code888.server.eventstream, { P2-161 W4：事件流编解码（server/TUI 共用单源） }
-  code888.server.activity, { MC3：活动视图投影/编解码 }
-  code888.runtime.activity, { MC3：TActivitySnapshot }
   code888.server.schema,
   { H-E2：泵门回调装配（`PumpSubmitAllowed` 经 `TRuntime.SetTurnAllowed`
     注入 runtime，阈值与泵门同源；仅实现段引用，daemon 接口段 uses
@@ -1093,6 +1098,10 @@ begin
   FConfig := ACfg;   { 刀 9: 不 owns；cli 移交生命周期内有效 }
   FSubMut := RecursiveMutex;
   FInFlight := 0;
+  FActivityInbox := nil;
+  FActivityInboxRef := nil;
+  FActivityPayload := nil;
+  FActivitySubId := 0;
   FInFlightMut := Mutex;
   FInFlightCond := CondVar;
   FTableMut := Mutex;
@@ -1482,6 +1491,15 @@ begin
   end;
   if GAgentNotifier = Self then
     GAgentNotifier := nil;
+  { MC3：先退订活动 sink（runtime 可能在其它连接/池线程派发）；payload
+    接口持有 owner 生命周期，避免裸 runtime 指针悬空。 }
+  if (FActivityPayload <> nil) and (FActivitySubId > 0) then
+    FActivityPayload.Runtime.RemoveActivitySink(FActivitySubId);
+  FActivitySubId := 0;
+  FActivityPayload := nil;
+  { 接口引用持有对象：退订后置 nil 自动释放，禁再 Free 裸指针（双重释放）。 }
+  FActivityInboxRef := nil;
+  FActivityInbox := nil;
   SetLength(FEntries, 0);
   FSessions := nil;
   FDocStore.Free;
@@ -4779,6 +4797,8 @@ var
   LMax: Integer;
   Snap: TActivitySnapshot;
   LReply: TActivityStreamReply;
+  LEvs: TActivityEvents;
+  LReset: Boolean;
   Owner: IServerSessionOwner;
   Payload: IServerSessionPayload;
 begin
@@ -4816,24 +4836,45 @@ begin
   end;
   Snap := Payload.Runtime.ActivitySnapshot;
   J := ActivitySnapshotToJson(Snap);
+  { 每连接独立有界 inbox：首帧订阅并清旧（快照已覆盖），此后增量拉取。 }
+  if FActivityInbox = nil then
+  begin
+    FActivityInbox := TActivityInbox.Create;
+    FActivityInboxRef := FActivityInbox;
+    FActivityPayload := Payload;
+    FActivitySubId := FActivityPayload.Runtime.AddActivitySink(FActivityInboxRef);
+  end;
   LReply := Default(TActivityStreamReply);
-  LReply.Cursor := Snap.Seq;
   LReply.Ack := True;
   if LCursor <= 0 then
   begin
+    FActivityInbox.ResetTo(Snap.Seq);
+    LReply.Cursor := Snap.Seq;
     LReply.HasSnapshot := True;
     LReply.Snapshot := J;
-  end
-  else if LCursor = Snap.Seq then
-  begin
-    LReply.Heartbeat := True;
   end
   else
   begin
-    { 落后或超前：活动视图无增量环（后续切片），一律完整快照替换。 }
-    LReply.Reset := True;
-    LReply.HasSnapshot := True;
-    LReply.Snapshot := J;
+    LReply.Cursor := FActivityInbox.Drain(LCursor, LMax, LEvs, LReset);
+    if LReset then
+    begin
+      { 慢端溢出/缺口/超前：完整快照重锚。 }
+      LReply.Cursor := Snap.Seq;
+      LReply.Reset := True;
+      LReply.HasSnapshot := True;
+      LReply.Snapshot := J;
+    end
+    else
+    begin
+      LReply.Events := LEvs;
+      if Length(LEvs) = 0 then
+      begin
+        if LReply.Cursor = Snap.Seq then
+          LReply.Heartbeat := True
+        else
+          LReply.Cursor := Snap.Seq;
+      end;
+    end;
   end;
   RespondResult(AMsg, EncodeActivityStreamReply(LReply), AResponse,
     AHasResponse);

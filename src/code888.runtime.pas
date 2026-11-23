@@ -174,6 +174,8 @@ type
     { MC3：活动视图只读快照/观察者（生成中内容、live 版本；见 activity 单元）。 }
     function ActivitySnapshot: TActivitySnapshot;
     procedure SetActivityObserver(ACb: TActivityObserver);
+    function AddActivitySink(const ASink: IActivitySink): Int64;
+    procedure RemoveActivitySink(AId: Int64);
     { P3-bp-wire：装断点 registry（全量替换；默认空；经簇直达 runner）。 }
     procedure SetBreakpoints(const R: TBreakpointRegistry);
     procedure RunTurnMessage(const UserMessage: TMessage);
@@ -691,6 +693,16 @@ end;
 procedure TRuntime.SetActivityObserver(ACb: TActivityObserver);
 begin
   FCluster.SetActivityObserver(ACb);
+end;
+
+function TRuntime.AddActivitySink(const ASink: IActivitySink): Int64;
+begin
+  Result := FCluster.AddActivitySink(ASink);
+end;
+
+procedure TRuntime.RemoveActivitySink(AId: Int64);
+begin
+  FCluster.RemoveActivitySink(AId);
 end;
 
 function TRuntime.GetState: TSessionSnapshot;

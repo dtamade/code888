@@ -17708,3 +17708,9 @@
 - **验证**：`test_agent` **176/0/0**（175→176）；`make test-server` 9 套 **447/0/6 RC=0**；check-modules PASS（edges=3353）；docs-check PASS；GEN **4070**。
 - **边界**：仅拉取面；推送订阅/订阅 ACK/独立有界 inbox/delta 合批/慢端隔离/预算未做，MC3 未完成。
 - **下一步**：MC3 第三切片（活动推送订阅与背压），随后 benchmarks 预算校准。
+
+## R-B85-MC3 — 每连接活动 inbox 与慢端隔离（2026-11-23）
+
+- **实现**：runtime 多订阅者 `IActivitySink`（Add/Remove；单观察者兼容）；`TActivityInbox`（256 事件/64KiB，溢出丢最老+reset，ResetTo 基线）；`activity/stream` 首帧订阅 ack、后续增量、尾部心跳、缺口/超前 reset；agent 订阅生命周期退订修复（接口引用持有，避免双重释放）。
+- **验证**：test_agent **177/0/0**（176→177）、test_runtime 25/0/0、GEN 4071；check-modules PASS（edges=3355）；docs-check 待跑。
+- **边界**：无服务端主动推送帧/唯一判别通知/合批/预算；MC3 未完成。

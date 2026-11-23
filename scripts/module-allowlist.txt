@@ -945,6 +945,8 @@ code888.server.activity	nextpas.core.json	baseline	-
 code888.server.activity	nextpas.core.json.builder	baseline	-
 code888.server.activity	nextpas.core.json.types	baseline	-
 code888.server.activity	nextpas.core.json.value	baseline	-
+code888.server.activity	nextpas.core.sync	baseline	-
+code888.server.activity	nextpas.core.sync.intf	baseline	-
 code888.server.activity	nextpas.core.text	baseline	-
 code888.server.agent	code888.config	baseline	-
 code888.server.agent	code888.hooks	baseline	-

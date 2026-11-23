@@ -139,6 +139,8 @@ type
     { MC3：活动视图（快照/观察者；ops 共享状态单源）。 }
     function ActivitySnapshot: TActivitySnapshot;
     procedure SetActivityObserver(ACb: TActivityObserver);
+    function AddActivitySink(const ASink: IActivitySink): Int64;
+    procedure RemoveActivitySink(AId: Int64);
     procedure SetRestart(ACb: TClusterRestartCb);
     function RetryNote: string;
     function RetryRemain0: Int64;
@@ -570,6 +572,19 @@ begin
   if FCShared = nil then
     Exit;
   FCShared.SetActivityObserver(ACb);
+end;
+
+function TRuntimeCluster.AddActivitySink(const ASink: IActivitySink): Int64;
+begin
+  if FCShared = nil then
+    Exit(0);
+  Result := FCShared.AddActivitySink(ASink);
+end;
+
+procedure TRuntimeCluster.RemoveActivitySink(AId: Int64);
+begin
+  if FCShared <> nil then
+    FCShared.RemoveActivitySink(AId);
 end;
 
 procedure TRuntimeCluster.SetRestart(ACb: TClusterRestartCb);

@@ -37,6 +37,8 @@ uses
   code888.server.conn,
   code888.server.eventhub,
   code888.server.eventstream,
+  code888.server.activity,
+  code888.runtime.activity,
   code888.server.diag,
   code888.server.schema,
   code888.server.commands,
@@ -8063,6 +8065,56 @@ begin
 end;
 
 
+
+{ MC3：每连接活动 inbox 有界（慢端溢出丢最老 → Drain reset；正常游标
+  只交付其后事件，不越界不重复）。 }
+procedure TestActivityInboxBackpressure;
+var
+  Box: TActivityInbox;
+  E, OutE: TActivityEvents;
+  I: Integer;
+  Reset: Boolean;
+  Cur: Int64;
+begin
+  Box := TActivityInbox.Create;
+  try
+    { 正常 5 条：cursor=1 取 2 条（seq2,3），尾=3。 }
+    SetLength(E, 5);
+    for I := 0 to 4 do
+    begin
+      E[I] := Default(TActivityEvent);
+      E[I].TurnId := 't1';
+      E[I].Seq := I + 1;
+      E[I].Kind := aekBlockAppend;
+      E[I].Text := 'x';
+    end;
+    Box.OnActivity(E);
+    Cur := Box.Drain(1, 2, OutE, Reset);
+    CheckFalse(Reset, 'normal drain no reset');
+    CheckEqual(Int64(3), Cur, 'bounded by max=2');
+    CheckEqual(2, Length(OutE), 'two events');
+    CheckEqual(Int64(2), OutE[0].Seq, 'starts after cursor');
+    CheckEqual(Int64(3), OutE[1].Seq, 'contiguous');
+
+    { 溢出 300 条：丢最老并置 reset（慢端以快照重锚）。 }
+    SetLength(E, 300);
+    for I := 0 to 299 do
+    begin
+      E[I] := Default(TActivityEvent);
+      E[I].TurnId := 't2';
+      E[I].Seq := I + 1;
+      E[I].Kind := aekBlockAppend;
+      E[I].Text := 'y';
+    end;
+    Box.OnActivity(E);
+    Box.Drain(1, 256, OutE, Reset);
+    CheckTrue(Reset, 'overflow forces reset');
+    CheckEqual(0, Length(OutE), 'reset carries no partial delta');
+  finally
+    Box.Free;
+  end;
+end;
+
 { MC3：server 活动投影拉取面。推送型 provider 流出 k4-push-reply 后扣住，
   此时 activity/get 必须立即给出当前内容（不等整轮完成）；stream cursor=0
   回 ack+快照，同 cursor 心跳；释放完成后旧 cursor 回 reset+closed 快照。 }
@@ -8173,7 +8225,29 @@ begin
       IntToStr(Cursor) + '}}', R, Has);
     CheckTrue(Has and (R.Kind = rkResult), 'terminal stream ok');
     Root := JsonParse(R.Result).Root;
-    CheckTrue(Root.ObjectGet('reset').AsBool, 'old cursor resets');
+    CheckFalse(Root.ObjectGet('reset').AsBool, 'inbox delivers deltas, no reset');
+    V := Root.ObjectGet('events');
+    CheckTrue(V.IsValid and (V.Kind = jnkArray), 'delta events array');
+    CheckTrue(V.ArrayLen >= 1, 'terminal deltas delivered');
+    Cursor := Root.ObjectGet('cursor').AsInt;
+    CheckTrue(Cursor > 0, 'delta cursor advanced');
+
+    { 追平：心跳。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":106,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":' +
+      IntToStr(Cursor) + '}}', R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'caught-up activity ok');
+    Root := JsonParse(R.Result).Root;
+    CheckTrue(Root.ObjectGet('heartbeat').AsBool, 'caught-up heartbeat');
+    CheckFalse(Root.ObjectGet('snapshot').IsValid, 'caught-up no snapshot');
+
+    { 超前 cursor：reset + 终态快照。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":107,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":999999}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'future activity cursor ok');
+    Root := JsonParse(R.Result).Root;
+    CheckTrue(Root.ObjectGet('reset').AsBool, 'future cursor resets');
     V := Root.ObjectGet('snapshot');
     CheckTrue(V.IsValid, 'terminal snapshot present');
     CheckTrue(Pos('"closed":true', V.RawSlice.ToString) > 0, 'terminal closed');
@@ -8762,6 +8836,7 @@ begin
   T.Test('event stream mirrors persisted events (R-B84)',
     @TestEventStreamMirrorsPersistedEvents);
   T.Test('activity server projection (MC3)', @TestActivityServerProjection);
+  T.Test('activity inbox backpressure (MC3)', @TestActivityInboxBackpressure);
   T.Test('event stream no hub (P2-161 W4)', @TestEventStreamNoHub);
   T.Test('response reservation preserves total capacity', @TestResponseReservationKeepsTotalCapacity);
   T.Test('response reservation minimum and legacy', @TestResponseReservationMinimumAndLegacy);
