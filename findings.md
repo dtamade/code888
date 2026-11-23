@@ -206,3 +206,11 @@
 - **门测**：`test_activity` **5/0/0**（块/版本、attempt 重置、迟到 delta、UTF-8 上限安全、快照独立）；`test_runtime` 24→**25/0/0**（推送流中途快照立即见 `half answer`+open，终态 Closed/Idle，observer begin/end 各一次；R-B82 取消路径也断言活动 Cancelled）；`test-server` 9 套 **446/0/6 RC=0**；`test_phase1` **243/0/0**（隔离 HOME；4 个 CLI 失败是用户 `~/.config` 的 openai 配置污染，非代码）。
 - **NC（隔离 `mc3-neg-20261123`）**：NC1 撤 `ActivityApplyObserved` → 两活动门 **23/2**，均红在 `one live block: expected 1 actual 0`；NC2 撤 `ActivityEndObserved` → 两终态门 **23/2**（`activity closed at terminal`/`terminal activity closed`）；恢复后 **25/0/0**，`git status` 空。证据 `build/logs/mc3/`。
 - **诚实边界**：server 活动投影/订阅/出站、订阅 ACK、慢端独立 inbox、delta 合批与性能预算未做；本切片不声称端到端活动推送完成。
+
+## 2026-11-23 MC3 第二切片（server 活动投影拉取面）
+
+- **方法**（append-only）：`code888/activity/get{sessionId!}` → ActivitySnapshot；`code888/activity/stream{sessionId!,cursor?,max?}` → `{cursor,reset,ack,heartbeat,snapshot?,events:[]}`。schema 33→35 方法，方法集/顺序冻结门与 `kServerMethodCount` 同步。
+- **语义**：快照取自 owner runtime `ActivitySnapshot`（锁内深拷贝，与 live Seq 同源）；`cursor<=0` ack+首帧快照；`cursor==Seq` 心跳；落后/超前 reset+完整快照替换。生成中即可取当前内容，不等整轮完成；无增量环，故不声称 delta 订阅完成。
+- **实现**：`code888.server.activity` 纯编解码/params（max 钳 1..256）；agent `ActivityJsonOf` + 两 handler + 会话作用域白名单/分发。
+- **门测**：`test_agent` 175→**176/0/0**（推送流中途 `activity/get` 见 `k4-push-reply`；stream ack+快照；同 cursor 心跳；完成后旧 cursor 回 reset+closed/Idle）；`make test-server` 9 套 **447/0/6 RC=0**；check-modules PASS（edges=3353）；GEN 4070。
+- **诚实边界**：推送订阅/活动事件环、订阅 ACK 后唯一判别事件、每订阅独立有界 inbox、delta 合批、慢端隔离与预算门未做——MC3 未完成。

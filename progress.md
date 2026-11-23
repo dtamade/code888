@@ -17700,3 +17700,11 @@
 - **验证**：`test_activity` **5/0/0**；`test_runtime` **25/0/0**（24→25）；`make test-server` 9 套 **446/0/6 RC=0**；`test_phase1` **243/0/0**（隔离 HOME；直接跑 4 个 CLI 门失败=用户 config 污染，非代码）；check-modules PASS（edges=3344）、docs-check PASS、GEN 4069。
 - **负控**：隔离 `mc3-neg-20261123`；NC1 撤活动更新→两活动门 23/2（live block 0）；NC2 撤终态→两终态门 23/2（closed 断言）；逐字节恢复后 25/0。
 - **下一步**：MC3 第二切片 server 活动投影/订阅/出站（订阅 ACK、独立有界 inbox、delta 合批、慢端隔离），再做预算校准。
+
+## R-B85-MC3 — server 活动投影拉取面（2026-11-23）
+
+- **时间**：2026-11-23。目标：MC3 第二切片（server 活动投影），复用 runtime 活动快照。
+- **实现**（提交 `f7e5b050`）：新 `code888.server.activity`（ActivitySnapshot JSON / stream params / reply 编码）+ agent `activity/get`/`activity/stream`（ack、心跳、reset+完整快照；无增量环）+ schema 33→35 方法 + 测试。
+- **验证**：`test_agent` **176/0/0**（175→176）；`make test-server` 9 套 **447/0/6 RC=0**；check-modules PASS（edges=3353）；docs-check PASS；GEN **4070**。
+- **边界**：仅拉取面；推送订阅/订阅 ACK/独立有界 inbox/delta 合批/慢端隔离/预算未做，MC3 未完成。
+- **下一步**：MC3 第三切片（活动推送订阅与背压），随后 benchmarks 预算校准。
