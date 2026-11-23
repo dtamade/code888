@@ -177,26 +177,28 @@ begin
       FLastSeq := 0;
       FDropped := False;
     end;
+    { 一次扩容 + 顺序写（旧实现逐条 SetLength 是 O(n²)）。 }
+    N := Length(FEvents);
+    SetLength(FEvents, N + Length(AEvents));
     for I := 0 to High(AEvents) do
     begin
-      N := Length(FEvents);
-      SetLength(FEvents, N + 1);
-      FEvents[N] := AEvents[I];
+      FEvents[N + I] := AEvents[I];
       Inc(FBytes, Length(AEvents[I].Text) + Length(AEvents[I].ToolName) +
         Length(AEvents[I].ToolInput));
       FLastSeq := AEvents[I].Seq;
     end;
-    while (Length(FEvents) > kActivityInboxMaxEvents) or
+    { 溢出：先算丢弃条数（条数/字节双帽），再一次 Copy 保留窗口。 }
+    J := 0;
+    while ((Length(FEvents) - J) > kActivityInboxMaxEvents) or
       (FBytes > kActivityInboxMaxBytes) do
     begin
-      Inc(FBytes, -(Length(FEvents[0].Text) + Length(FEvents[0].ToolName) +
-        Length(FEvents[0].ToolInput)));
-      J := Length(FEvents) - 1;
-      for I := 0 to J - 1 do
-        FEvents[I] := FEvents[I + 1];
-      SetLength(FEvents, J);
+      Inc(FBytes, -(Length(FEvents[J].Text) + Length(FEvents[J].ToolName) +
+        Length(FEvents[J].ToolInput)));
+      Inc(J);
       FDropped := True;
     end;
+    if J > 0 then
+      FEvents := Copy(FEvents, J, Length(FEvents) - J);
     if FPushEnabled and Assigned(FOnPush) then
     begin
       PushCb := FOnPush;

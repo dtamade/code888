@@ -17720,3 +17720,9 @@
 - 实现：`activity/stream` ack 后启用 push；`PushActivity` 发 `code888/activity` 通知（subscriptionId+events）；慢端走 `IConnSink` 有界队列，inbox 保留 cursor 可补。
 - 验证：test_agent **177/0/0**、test-server **448/0/6 RC=0**、GEN 4071；docs-check 待跑。
 - 边界：delta 合批/唯一判别通知独立门/预算未做。
+
+## R-B85-MC3 — 预算校准第一段（纯 activity 基线）
+
+- 新增 `benchmarks/activity/bench_activity.lpr` + Makefile `bench-activity-bin/bench-activity`；本机 load≈5.7 基线：apply-text 2.58ms/2000、apply-100k 184ms、Inbox.10k 3.25ms、Snapshot.copy 227µs。
+- 修 `TActivityInbox.OnActivity` O(n²)：10k 批 3.225s→3.25ms（一次扩容+一次裁剪）。
+- 门：test_agent 177/0；连接面与门限冻结未做。

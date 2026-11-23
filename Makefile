@@ -854,6 +854,13 @@ bench-reactor: bench-reactor-bin
 	@sh scripts/full-guard.sh bench bench-reactor
 	$(BIN_DIR)/bench_reactor $(or $(REACTOR_CONNS),256) $(or $(REACTOR_REQS),4) $(or $(REACTOR_WORKERS),8)
 
+# MC3 活动视图纯基准（无 daemon/连接；连接面另刀）
+bench-activity-bin: dirs check-core
+	sh scripts/compile-pas.sh bench_activity $(BIN_DIR)/bench_activity $(CURDIR)/benchmarks/activity/bench_activity.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(call CLOSURE,bench_activity)
+bench-activity: bench-activity-bin
+	@sh scripts/full-guard.sh bench bench-activity
+	$(BIN_DIR)/bench_activity
+
 # E-EDITOR3 T4 编辑页 bench 夹具（确定性生成器；产物 build/fixtures/ gitignored
 # 不入仓）：已存在且 --check 通过即复用，不重生成；缺失/漂移才重生成。
 bench-fixtures:

@@ -229,3 +229,12 @@
 - **慢端**：推送用既有 `IConnSink.TryEnqueue`（有界、满即丢并记统计）；inbox 仍保留事件，客户端按 cursor 拉取可补；溢出 inbox 置 reset。推送不阻塞 runtime（`OnActivity` 只锁内入队，回调锁外；sink 满快速返回）。
 - **门测**：`activity server projection` 增加 ack subscriptionId 与推送帧断言（`method":"code888/activity"`、`kind":"end"`）；`test_agent` **177/0/0**、`test-server` 9 套 **448/0/6 RC=0**、GEN 4071。
 - **未做**：delta 合批（每批一帧）、订阅后唯一判别通知的独立门、预算校准；MC3 仍未完成。
+
+## 2026-11-23 MC3 预算校准第一段（纯 activity 基线 + inbox O(n²) 修复）
+
+- **基准**：新增 `benchmarks/activity/bench_activity.lpr`（无 daemon/连接，确定性）：
+  `activity.State.apply-text` / `apply-100k` / `Inbox.10k` / `Snapshot.copy`；Makefile `bench-activity-bin`/`bench-activity`。
+- **首个真实缺陷**：`TActivityInbox.OnActivity` 逐条 `SetLength(FEvents,N+1)` + 溢出每次前移整数组 = O(n²)；10k 事件批实测 **3.225 s/op**。改为一次扩容 + 顺序写 + 一次 `Copy` 裁剪 → **3.25 ms/op（约 1000×）**。
+- **本机基线（load≈5.7，44 核，BENCH_MIN_MS=100/10 样本；不冻结门限）**：
+  `apply-text` median 2.58ms/2000（≈1.29µs/delta）、`apply-100k` 184.2ms、`Inbox.10k` 3.25ms、`Snapshot.copy` 226.8µs/128 块。
+- **边界**：连接面 1/2/8/32（idle CPU/唤醒、控制 p95、增量可见延迟、队列字节峰值、线程数、10 万 delta 堆、下一帧）未做；门限未冻结，不声称预算达标。
