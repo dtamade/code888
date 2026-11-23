@@ -409,6 +409,15 @@ type
     function HandleStateGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+    { MC3：活动视图拉取面（snapshot/stream；内存活动状态，非持久事实）。 }
+    function ActivityJsonOf(const Ent: TAgentEntryHandle): string;
+    function HandleActivityGet(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+    function HandleActivityStream(const AMsg: TJsonRpcMessage;
+      var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+      const P: TJsonValue; const SessId: string;
+      const Ent: TAgentEntryHandle): Boolean;
     { P2-161 W4：事件流单帧（cursor 拉取；首帧/reset 附快照）。 }
     function HandleEventStream(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
@@ -708,6 +717,8 @@ uses
   code888.server.relay.envelope,
   code888.server.relay.link,
   code888.server.eventstream, { P2-161 W4：事件流编解码（server/TUI 共用单源） }
+  code888.server.activity, { MC3：活动视图投影/编解码 }
+  code888.runtime.activity, { MC3：TActivitySnapshot }
   code888.server.schema,
   { H-E2：泵门回调装配（`PumpSubmitAllowed` 经 `TRuntime.SetTurnAllowed`
     注入 runtime，阈值与泵门同源；仅实现段引用，daemon 接口段 uses
@@ -4723,6 +4734,111 @@ end;
   快照与 cursor 走 `CaptureSnapshotWithCursor` seqlock：建快照前后 cursor
   相等才接受（exact=true）；期间有 Publish 则重试，二者同步前移；极端持续
   发布退回 C0 并标 exact=false（客户端按 seq/身份幂等应用，宁重不丢）。 }
+function TAgentServer.ActivityJsonOf(const Ent: TAgentEntryHandle): string;
+var
+  Owner: IServerSessionOwner;
+  Payload: IServerSessionPayload;
+begin
+  Result := '';
+  Owner := LeaseOwner(Ent);
+  if Owner = nil then
+    Exit;
+  Payload := Owner.Payload;
+  if Payload = nil then
+    Exit;
+  Result := ActivitySnapshotToJson(Payload.Runtime.ActivitySnapshot);
+end;
+
+function TAgentServer.HandleActivityGet(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+var
+  J: string;
+begin
+  Result := False;
+  if AMsg.Method <> kActivityGetMethod then
+    Exit;
+  Result := True;
+  J := ActivityJsonOf(Ent);
+  if J = '' then
+  begin
+    RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
+      'activity snapshot unavailable', AResponse, AHasResponse);
+    Exit;
+  end;
+  RespondResult(AMsg, J, AResponse, AHasResponse);
+end;
+
+function TAgentServer.HandleActivityStream(const AMsg: TJsonRpcMessage;
+  var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
+  const P: TJsonValue; const SessId: string;
+  const Ent: TAgentEntryHandle): Boolean;
+var
+  LSess, J: string;
+  LCursor: Int64;
+  LMax: Integer;
+  Snap: TActivitySnapshot;
+  LReply: TActivityStreamReply;
+  Owner: IServerSessionOwner;
+  Payload: IServerSessionPayload;
+begin
+  Result := False;
+  if AMsg.Method <> kActivityStreamMethod then
+    Exit;
+  Result := True;
+  if not ParseActivityStreamParams(P.RawSlice.ToString, LSess, LCursor, LMax)
+  then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'invalid params: sessionId required; cursor/max must be integers',
+      AResponse, AHasResponse);
+    Exit;
+  end;
+  if LSess <> SessId then
+  begin
+    RespondError(AMsg, JSONRPC_INVALID_PARAMS,
+      'invalid params: sessionId mismatch', AResponse, AHasResponse);
+    Exit;
+  end;
+  Owner := LeaseOwner(Ent);
+  if Owner = nil then
+  begin
+    RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
+      'activity snapshot unavailable', AResponse, AHasResponse);
+    Exit;
+  end;
+  Payload := Owner.Payload;
+  if Payload = nil then
+  begin
+    RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
+      'activity snapshot unavailable', AResponse, AHasResponse);
+    Exit;
+  end;
+  Snap := Payload.Runtime.ActivitySnapshot;
+  J := ActivitySnapshotToJson(Snap);
+  LReply := Default(TActivityStreamReply);
+  LReply.Cursor := Snap.Seq;
+  LReply.Ack := True;
+  if LCursor <= 0 then
+  begin
+    LReply.HasSnapshot := True;
+    LReply.Snapshot := J;
+  end
+  else if LCursor = Snap.Seq then
+  begin
+    LReply.Heartbeat := True;
+  end
+  else
+  begin
+    { 落后或超前：活动视图无增量环（后续切片），一律完整快照替换。 }
+    LReply.Reset := True;
+    LReply.HasSnapshot := True;
+    LReply.Snapshot := J;
+  end;
+  RespondResult(AMsg, EncodeActivityStreamReply(LReply), AResponse,
+    AHasResponse);
+end;
+
 function TAgentServer.HandleEventStream(const AMsg: TJsonRpcMessage;
   var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
   const P: TJsonValue; const SessId: string;
@@ -4888,6 +5004,8 @@ begin
   if (AMsg.Method <> 'code888/turn/run') and (AMsg.Method <> 'code888/turn/cancel') and
      (AMsg.Method <> 'code888/state/get') and
      (AMsg.Method <> kEventStreamMethod) and
+     (AMsg.Method <> kActivityGetMethod) and
+     (AMsg.Method <> kActivityStreamMethod) and
      (AMsg.Method <> 'code888/approval/decide') and
      (AMsg.Method <> 'code888/breakpoint/set') and
      (AMsg.Method <> 'code888/breakpoint/clear') and
@@ -5025,6 +5143,8 @@ begin
   if HandleTurnRun(AMsg, AResponse, AHasResponse, P, SessId, Ent) then Exit;
   if HandleStateGet(AMsg, AResponse, AHasResponse, SessId, Ent) then Exit;
   if HandleEventStream(AMsg, AResponse, AHasResponse, P, SessId, Ent) then Exit;
+  if HandleActivityGet(AMsg, AResponse, AHasResponse, SessId, Ent) then Exit;
+  if HandleActivityStream(AMsg, AResponse, AHasResponse, P, SessId, Ent) then Exit;
   if HandleSessionBind(AMsg, AResponse, AHasResponse, P, SessId, Ent) then Exit;
   if HandleSessionUnbind(AMsg, AResponse, AHasResponse, SessId, Ent) then Exit;
   Pin := LeaseOwner(Ent).PinRead;

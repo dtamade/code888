@@ -1121,17 +1121,18 @@ end;
 
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
-{ schema 方法全集快照：33 个方法名 + 顺序钉死，增删改即红
+{ schema 方法全集快照：35 个方法名 + 顺序钉死，增删改即红
   （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1；
   L2-4 permission/rules +1，位置 approval 后/documents 前；
   P01 loopback freeze: code888/hello +1，位置 auth 后/session 前；
   P3-bpui1 断点管理三方法 +3，位置 approval 后/permission 前；
   P3-bpui2 逐次命中裁决 +1，位置 list 后/permission 前；
   P2-8 jobs 只读面 +1，位置 decide 后/permission 前；
-  P2-161 W4 事件流读面 +1，位置 unsubscribe 后/control 前） }
+  P2-161 W4 事件流读面 +1，位置 unsubscribe 后/control 前；
+  MC3 活动视图读面 +2，位置 event/stream 后/control 前） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..32] of string = (
+  Expected: array[0..34] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth', 'code888/hello',
     'code888/session/create', 'code888/session/bind',
@@ -1150,6 +1151,7 @@ const
     'code888/ide/context', 'code888/ide/context/get',
     'code888/event/subscribe', 'code888/event/unsubscribe',
     'code888/event/stream',
+    'code888/activity/get', 'code888/activity/stream',
     'code888/control/ping', 'code888/control/status',
     'code888/control/shutdown');
 var
@@ -1161,11 +1163,11 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(33), Int64(Methods.ArrayLen), '33 methods frozen');
+  CheckEqual(Int64(35), Int64(Methods.ArrayLen), '35 methods frozen');
   { hello 回显常量与表长同源锁死（main 上曾漂 31 vs 32）。 }
   CheckEqual(Int64(kServerMethodCount), Int64(Methods.ArrayLen),
     'kServerMethodCount equals table length');
-  for I := 0 to 32 do
+  for I := 0 to 34 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
@@ -1251,6 +1253,17 @@ begin
   K17CheckParam(M, 'max', 'integer', False);
   K17CheckParam(M, 'epoch', 'string', False);
   K17CheckResult(M, 'EventStreamReply');
+  { MC3：活动视图拉取面参数。 }
+  M := K17FindMethod(Methods, 'code888/activity/get');
+  CheckTrue(M.IsValid, 'activity/get in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckResult(M, 'ActivitySnapshot');
+  M := K17FindMethod(Methods, 'code888/activity/stream');
+  CheckTrue(M.IsValid, 'activity/stream in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckParam(M, 'cursor', 'integer', False);
+  K17CheckParam(M, 'max', 'integer', False);
+  K17CheckResult(M, 'ActivityStreamReply');
   M := K17FindMethod(Methods, 'code888/commands/list');
   K17CheckParam(M, 'root', 'string', False);
   K17CheckResult(M, 'CommandsList');
@@ -8049,6 +8062,133 @@ begin
   end;
 end;
 
+
+{ MC3：server 活动投影拉取面。推送型 provider 流出 k4-push-reply 后扣住，
+  此时 activity/get 必须立即给出当前内容（不等整轮完成）；stream cursor=0
+  回 ack+快照，同 cursor 心跳；释放完成后旧 cursor 回 reset+closed 快照。 }
+procedure TestActivityServerProjection;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Job: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Root, Blocks, B0, V: TJsonValue;
+  Cursor: Int64;
+  I: Integer;
+begin
+  Home := TestTmpRoot('agent-mc3act') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Hub := TEventHub.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Server.SetEventHub(Hub);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":100,"method":"code888/session/create","params":{"id":"mc3-act","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'create ok');
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":101,"method":"code888/turn/run","params":{"sessionId":"mc3-act","text":"go"}}');
+    Job.Server := Server;
+    Job.Msg := DR.Msg;
+    Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    I := 0;
+    while (Prov.Current = nil) and (I < 20000) do
+    begin
+      MsSleep(1);
+      Inc(I);
+    end;
+    CheckTrue(Prov.Current <> nil, 'provider completion created');
+    CheckTrue(Prov.Current.Entered.WaitTimeout(10000000000),
+      'stream entered');
+
+    { 生成中：activity/get 立即有当前文本。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":102,"method":"code888/activity/get","params":{"sessionId":"mc3-act"}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'activity/get ok: ' + R.Error.Message);
+    Root := JsonParse(R.Result).Root;
+    V := Root.ObjectGet('turnId');
+    CheckTrue(V.IsValid and (V.AsStr.ToString <> ''), 'live turn id');
+    V := Root.ObjectGet('closed');
+    CheckFalse(V.AsBool, 'activity still open');
+    Blocks := Root.ObjectGet('blocks');
+    CheckTrue(Blocks.IsValid and (Blocks.Kind = jnkArray), 'blocks array');
+    CheckTrue(Blocks.ArrayLen >= 1, 'live block present');
+    B0 := Blocks.ArrayGet(0);
+    CheckEqual('k4-push-reply', B0.ObjectGet('text').AsStr.ToString,
+      'live text visible before completion');
+
+    { stream cursor=0：ack + 快照边界。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":103,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":0}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'activity/stream ok');
+    Root := JsonParse(R.Result).Root;
+    CheckTrue(Root.ObjectGet('ack').AsBool, 'subscribe ack');
+    Cursor := Root.ObjectGet('cursor').AsInt;
+    CheckTrue(Cursor > 0, 'stream cursor positive');
+    CheckTrue(Root.ObjectGet('snapshot').IsValid, 'stream snapshot');
+    CheckTrue(Pos('k4-push-reply',
+      Root.ObjectGet('snapshot').RawSlice.ToString) > 0,
+      'snapshot carries live text');
+
+    { 同 cursor 心跳（无快照）。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":104,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":' +
+      IntToStr(Cursor) + '}}', R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'heartbeat ok');
+    Root := JsonParse(R.Result).Root;
+    CheckTrue(Root.ObjectGet('heartbeat').AsBool, 'heartbeat flag');
+    CheckFalse(Root.ObjectGet('snapshot').IsValid, 'heartbeat no snapshot');
+
+    { 放行完成：轮询 activity/get 直到 closed（DoneEv 只是准入返回）。 }
+    Prov.ReleaseCurrent;
+    I := 0;
+    repeat
+      K4Handle(Server,
+        '{"jsonrpc":"2.0","id":999,"method":"code888/activity/get","params":{"sessionId":"mc3-act"}}',
+        R, Has);
+      if Has and (R.Kind = rkResult) and
+        JsonParse(R.Result).Root.ObjectGet('closed').AsBool then
+        Break;
+      MsSleep(5);
+      Inc(I);
+    until I > 6000;
+    CheckTrue(I <= 6000, 'activity reached terminal');
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":105,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":' +
+      IntToStr(Cursor) + '}}', R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'terminal stream ok');
+    Root := JsonParse(R.Result).Root;
+    CheckTrue(Root.ObjectGet('reset').AsBool, 'old cursor resets');
+    V := Root.ObjectGet('snapshot');
+    CheckTrue(V.IsValid, 'terminal snapshot present');
+    CheckTrue(Pos('"closed":true', V.RawSlice.ToString) > 0, 'terminal closed');
+    CheckTrue(Pos('"state":"Idle"', V.RawSlice.ToString) > 0, 'terminal idle');
+  finally
+    Prov.ReleaseCurrent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Server.Free;
+    Hub.Free;
+    Sink := nil;
+    Gates.Free;
+  end;
+end;
+
 { ── P2-161 W4：事件流协议编解码 ───────────────────────────── }
 
 procedure TestEventStreamCodec;
@@ -8621,6 +8761,7 @@ begin
   T.Test('event stream handler (P2-161 W4)', @TestEventStreamHandler);
   T.Test('event stream mirrors persisted events (R-B84)',
     @TestEventStreamMirrorsPersistedEvents);
+  T.Test('activity server projection (MC3)', @TestActivityServerProjection);
   T.Test('event stream no hub (P2-161 W4)', @TestEventStreamNoHub);
   T.Test('response reservation preserves total capacity', @TestResponseReservationKeepsTotalCapacity);
   T.Test('response reservation minimum and legacy', @TestResponseReservationMinimumAndLegacy);

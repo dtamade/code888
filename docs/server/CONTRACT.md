@@ -936,7 +936,7 @@ R-B83 撤挂载负控、R-B84 撤镜像装配负控保留为历史有效的窄�
 
 ## 9.44 持久事实、活动视图与同步恢复（目标契约，2026-11-19 修订）
 
-> **实现状态：进行中（2026-11-23：runtime 活动视图切片已落；server 活动投影/订阅/出站适配与预算门未做）。** 本节显式替代初版 D1/D2 的「状态能力只在长连接」「delta 无序号且可任意丢」「重连只等最终消息」及未校准预算；产品接口仍以已实现方法面为准。新字段/消息须先入 schema 与能力协商，不能因文档出现名字就视为 SDK 可用。
+> **实现状态：进行中（2026-11-23：runtime 活动视图 + server 拉取投影已落；推送订阅/订阅 ACK/慢端独立 inbox/预算门未做）。** 本节显式替代初版 D1/D2 的「状态能力只在长连接」「delta 无序号且可任意丢」「重连只等最终消息」及未校准预算；产品接口仍以已实现方法面为准。新字段/消息须先入 schema 与能力协商，不能因文档出现名字就视为 SDK 可用。
 
 ### A. owner 与连接分离
 
@@ -976,6 +976,28 @@ R-B82 方案 A 保留：取消时将部分回答保存为带标记 assistant 消
 App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。后台允许断线，通知尽力提示，返回前台以引擎同步为准；不得承诺静默通知或轮询使关闭的 App 永久保活。长期 token 不进 URL，设备吊销与浏览器 Origin/会话分别测试。
 
 性能方法借鉴 deepseek-harness 的负载/负控与机器留痕，但撤回将其 Node 局部 125ms/30MiB 直接用成本仓产品门限的约定。MC1 记基线、MC3 校准并冻结本仓预算；既有预算门不放松，新预算未校准不得宣布达标。设备或公网联调缺席只标未验证/阻塞；本机回环与 fake 不能替代真机验收。
+
+
+### 9.44.1 已实现拉取面（MC3 第二切片，2026-11-23）
+
+- **方法**（append-only，schema 35 方法）：`code888/activity/get{sessionId!}` →
+  `ActivitySnapshot`；`code888/activity/stream{sessionId!,cursor?,max?}` →
+  `ActivityStreamReply{cursor,reset,ack,heartbeat,snapshot?,events:[]}`。
+- **语义**：activity 是引擎内存活动视图（非持久事实），带 `turnId/attempt/seq/
+  state/closed/cancelled/truncated` 与块 `id/kind/text/toolName/toolInput/
+  closed/truncated`；`seq` 是本 turn live 版本，不与 event seq 比较。
+  `cursor<=0` → `ack=true` + 首帧快照；`cursor==当前 seq` → 心跳；落后/超前
+  → `reset=true` + 完整快照替换（无增量环，后续切片补）。生成中即可取当前
+  内容，不等待整轮完成。
+- **投影**：`TAgentServer.ActivityJsonOf` 从 owner runtime `ActivitySnapshot`
+  深拷贝编码；`code888.server.activity` 纯编解码 + params 解析（max 钳
+  `[1,256]`）。无 hub 不依赖 event 环；活动视图无持久/回放承诺。
+- **门测**：`test_agent` 175→**176/0/0**（推送流中途 `activity/get` 见
+  `k4-push-reply`、`activity/stream` ack+快照、同 cursor 心跳、完成后旧 cursor
+  回 reset+closed/Idle）；schema 方法集 33→35 顺序冻结；GEN 4069→**4070**；
+  `make test-server` 9 套 **447/0/6 RC=0**。
+- **未做**：推送订阅（活动事件环）、订阅 ACK 后唯一判别事件、每订阅独立
+  有界 inbox/慢端隔离、delta 合批、预算校准。不据本拉取面声称 MC3 完成。
 
 ## 9.45 共享会话 owner 与 operation（MC1.2；2026-11-20）
 

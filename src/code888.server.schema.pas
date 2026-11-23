@@ -25,7 +25,7 @@ const
 { Frozen method count (WriteMethod table length, hello included).
   Hello result echoes this; golden test_loopback_freeze pins table length. }
 const
-  kServerMethodCount = 33;
+  kServerMethodCount = 35;
 
 { 返回服务器 JSON-RPC 面 schema 文本（JsonBuilder 构造）。 }
 function BuildServerSchema: string;
@@ -217,6 +217,12 @@ begin
     [SF('sessionId', 'string', True), SF('cursor', 'integer', False),
      SF('max', 'integer', False), SF('epoch', 'string', False)],
     'EventStreamReply');
+  { MC3：活动视图拉取面（内存生成内容；非持久事实）。 }
+  WriteMethod(B, 'code888/activity/get',
+    [SF('sessionId', 'string', True)], 'ActivitySnapshot');
+  WriteMethod(B, 'code888/activity/stream',
+    [SF('sessionId', 'string', True), SF('cursor', 'integer', False),
+     SF('max', 'integer', False)], 'ActivityStreamReply');
   { 控制面 }
   WriteMethod(B, 'code888/control/ping', [], 'Pong');
   WriteMethod(B, 'code888/control/status', [], 'StatusInfo');
