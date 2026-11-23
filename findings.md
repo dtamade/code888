@@ -222,3 +222,10 @@
 - **stream 接线**：首帧（cursor<=0）订阅+ack+快照+基线；后续从本连接 inbox 增量交付（`events[]`）并前移 cursor；同尾心跳；缺口/溢出/超前 reset+完整快照。`TAgentServer.Destroy` 先退订（payload 接口保生命周期），修双重释放（inbox 由接口引用管理）。
 - **门测**：`test_agent` 176→**177/0/0**（活动投影门改为增量+心跳+超前 reset；新增 inbox backpressure 纯门：正常游标 2 条连续性 + 300 条溢出 reset 零部分 delta）；`test_runtime` **25/0/0**；GEN 4070→**4071**。
 - **未做**：服务端主动推送帧/订阅后唯一判别通知、delta 合批、预算校准；不得据本切片声称 MC3 完成。
+
+## 2026-11-23 MC3 第四切片（主动推送帧，ack 后启用）
+
+- **形状**：`activity/stream` 首帧返回 `ack=true` + `subscriptionId` + 快照；`TActivityInbox.EnablePush` 在响应构造返回后调用，保证「ACK 后才发布」。每个 runtime 活动事件批经 `PushActivity` 发 `code888/activity` JSON-RPC 通知（`{sessionId,subscriptionId,events:[...]}`，事件含 seq/turnId/attempt/kind/blockId/blockKind/text/toolName/toolInput/state/cancelled/truncated）。
+- **慢端**：推送用既有 `IConnSink.TryEnqueue`（有界、满即丢并记统计）；inbox 仍保留事件，客户端按 cursor 拉取可补；溢出 inbox 置 reset。推送不阻塞 runtime（`OnActivity` 只锁内入队，回调锁外；sink 满快速返回）。
+- **门测**：`activity server projection` 增加 ack subscriptionId 与推送帧断言（`method":"code888/activity"`、`kind":"end"`）；`test_agent` **177/0/0**、`test-server` 9 套 **448/0/6 RC=0**、GEN 4071。
+- **未做**：delta 合批（每批一帧）、订阅后唯一判别通知的独立门、预算校准；MC3 仍未完成。

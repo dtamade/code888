@@ -8133,6 +8133,7 @@ var
   Has: Boolean;
   Root, Blocks, B0, V: TJsonValue;
   Cursor: Int64;
+  Frames: string;
   I: Integer;
 begin
   Home := TestTmpRoot('agent-mc3act') + IntToStr(GetTickCount64 mod 1000000);
@@ -8196,6 +8197,9 @@ begin
     CheckTrue(Pos('k4-push-reply',
       Root.ObjectGet('snapshot').RawSlice.ToString) > 0,
       'snapshot carries live text');
+    { ack 带 subscriptionId（主动推送订阅标识；K4Handle 响应不落 Sink）。 }
+    CheckTrue(Root.ObjectGet('subscriptionId').AsInt > 0,
+      'ack carries subscription id');
 
     { 同 cursor 心跳（无快照）。 }
     K4Handle(Server,
@@ -8220,6 +8224,12 @@ begin
       Inc(I);
     until I > 6000;
     CheckTrue(I <= 6000, 'activity reached terminal');
+    { ack 后才有主动推送帧（code888/activity 通知）。 }
+    Frames := K4DrainSink(Sink);
+    CheckTrue(Pos('"method":"code888/activity"', Frames) > 0,
+      'activity push frame after ack');
+    CheckTrue(Pos('"kind":"end"', Frames) > 0,
+      'push carries terminal delta');
     K4Handle(Server,
       '{"jsonrpc":"2.0","id":105,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":' +
       IntToStr(Cursor) + '}}', R, Has);

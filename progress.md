@@ -17714,3 +17714,9 @@
 - **实现**：runtime 多订阅者 `IActivitySink`（Add/Remove；单观察者兼容）；`TActivityInbox`（256 事件/64KiB，溢出丢最老+reset，ResetTo 基线）；`activity/stream` 首帧订阅 ack、后续增量、尾部心跳、缺口/超前 reset；agent 订阅生命周期退订修复（接口引用持有，避免双重释放）。
 - **验证**：test_agent **177/0/0**（176→177）、test_runtime 25/0/0、GEN 4071；check-modules PASS（edges=3355）；docs-check 待跑。
 - **边界**：无服务端主动推送帧/唯一判别通知/合批/预算；MC3 未完成。
+
+## R-B85-MC3 — 主动推送帧（2026-11-23）
+
+- 实现：`activity/stream` ack 后启用 push；`PushActivity` 发 `code888/activity` 通知（subscriptionId+events）；慢端走 `IConnSink` 有界队列，inbox 保留 cursor 可补。
+- 验证：test_agent **177/0/0**、test-server **448/0/6 RC=0**、GEN 4071；docs-check 待跑。
+- 边界：delta 合批/唯一判别通知独立门/预算未做。

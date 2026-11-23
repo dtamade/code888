@@ -421,6 +421,9 @@ type
     function HandleActivityGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
+    { MC3：活动事件主动推送（ack 后启用；每批一帧；慢端由 inbox 兜底）。 }
+    procedure PushActivity(const ASessionId: string;
+      const AEvents: TActivityEvents);
     function HandleActivityStream(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
@@ -4840,12 +4843,15 @@ begin
   if FActivityInbox = nil then
   begin
     FActivityInbox := TActivityInbox.Create;
+    FActivityInbox.SessionId := SessId;
+    FActivityInbox.OnPush := @PushActivity;
     FActivityInboxRef := FActivityInbox;
     FActivityPayload := Payload;
     FActivitySubId := FActivityPayload.Runtime.AddActivitySink(FActivityInboxRef);
   end;
   LReply := Default(TActivityStreamReply);
   LReply.Ack := True;
+  LReply.SubscriptionId := FActivitySubId;
   if LCursor <= 0 then
   begin
     FActivityInbox.ResetTo(Snap.Seq);
@@ -4878,6 +4884,59 @@ begin
   end;
   RespondResult(AMsg, EncodeActivityStreamReply(LReply), AResponse,
     AHasResponse);
+  { ack 帧已入队后才允许推送，保证「ACK 后才发布」。 }
+  if LCursor <= 0 then
+    FActivityInbox.EnablePush;
+end;
+
+{ 活动事件通知：{sessionId, subscriptionId, events:[...]}；只推送不落盘。 }
+procedure TAgentServer.PushActivity(const ASessionId: string;
+  const AEvents: TActivityEvents);
+var
+  B: IJsonBuilder;
+  N: TJsonRpcMessage;
+  I: Integer;
+begin
+  if Length(AEvents) = 0 then
+    Exit;
+  B := JsonBuilder(256);
+  B.BeginObject;
+  B.Key('sessionId');
+  B.Str(ASessionId);
+  B.Key('subscriptionId');
+  B.Int(FActivitySubId);
+  B.Key('events');
+  B.BeginArray;
+  for I := 0 to High(AEvents) do
+  begin
+    B.BeginObject;
+    B.Key('seq'); B.Int(AEvents[I].Seq);
+    B.Key('turnId'); B.Str(AEvents[I].TurnId);
+    B.Key('attempt'); B.Int(AEvents[I].Attempt);
+    B.Key('kind'); B.Str(ActivityEventKindToStr(AEvents[I].Kind));
+    B.Key('blockId'); B.Str(AEvents[I].BlockId);
+    B.Key('blockKind'); B.Str(ActivityBlockKindToStr(AEvents[I].BlockKind));
+    if AEvents[I].Text <> '' then
+    begin
+      B.Key('text'); B.Str(AEvents[I].Text);
+    end;
+    if AEvents[I].ToolName <> '' then
+    begin
+      B.Key('toolName'); B.Str(AEvents[I].ToolName);
+    end;
+    if AEvents[I].ToolInput <> '' then
+    begin
+      B.Key('toolInput'); B.Str(AEvents[I].ToolInput);
+    end;
+    B.Key('state'); B.Str(AEvents[I].State);
+    B.Key('cancelled'); B.Bool(AEvents[I].Cancelled);
+    B.Key('truncated'); B.Bool(AEvents[I].Truncated);
+    B.EndObject;
+  end;
+  B.EndArray;
+  B.EndObject;
+  N := MakeJsonRpcNotification('code888/activity', B.ToString);
+  EmitRpcText(EncodeJsonRpcMessage(N), False);
 end;
 
 function TAgentServer.HandleEventStream(const AMsg: TJsonRpcMessage;

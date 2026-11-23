@@ -36,6 +36,9 @@ const
   kActivityInboxMaxBytes = 64 * 1024;
 
 type
+  TActivityPushProc = procedure(const ASessionId: string;
+    const AEvents: TActivityEvents) of object;
+
   { MC3：每订阅独立有界 inbox（IActivitySink）。OnActivity 在 runtime
     生产者线程调用，只做锁内追加，不阻塞、不回调外部；慢端溢出丢最老并
     置 FDropped，下一次 Drain 让客户端 reset+快照重同步。 }
@@ -47,12 +50,19 @@ type
     FTurnId: string;
     FLastSeq: Int64;
     FDropped: Boolean;
+    FSessionId: string;
+    FPushEnabled: Boolean;
+    FOnPush: TActivityPushProc;
   public
     constructor Create;
     procedure Clear;
     { 订阅首帧：以快照 Seq 为基线清空（其后事件 seq > 基线才投递）。 }
     procedure ResetTo(ACursor: Int64);
     procedure OnActivity(const AEvents: TActivityEvents);
+    { MC3 主动推送：ack 响应入队后 EnablePush；OnActivity 锁外回调。 }
+    procedure EnablePush;
+    property SessionId: string read FSessionId write FSessionId;
+    property OnPush: TActivityPushProc read FOnPush write FOnPush;
     { 取 ACursor 之后最多 AMax 条；ACursor=0 只回边界。FDropped 或缺口
       时 AReset=True（调用方取快照）。返回本 inbox 当前尾 seq。 }
     function Drain(ACursor: Int64; AMax: Integer;
@@ -65,6 +75,7 @@ type
     Reset: Boolean;
     Ack: Boolean;
     Heartbeat: Boolean;
+    SubscriptionId: Int64;
     HasSnapshot: Boolean;
     Snapshot: string;
     Events: TActivityEvents;
@@ -110,6 +121,9 @@ begin
   FTurnId := '';
   FLastSeq := 0;
   FDropped := False;
+  FSessionId := '';
+  FPushEnabled := False;
+  FOnPush := nil;
 end;
 
 procedure TActivityInbox.Clear;
@@ -143,10 +157,15 @@ end;
 procedure TActivityInbox.OnActivity(const AEvents: TActivityEvents);
 var
   I, J, N: Integer;
-  LBytes: Integer;
+  PushCb: TActivityPushProc;
+  PushSession: string;
+  PushEvents: TActivityEvents;
 begin
   if Length(AEvents) = 0 then
     Exit;
+  PushCb := nil;
+  PushSession := '';
+  PushEvents := nil;
   FMut.Acquire;
   try
     { 新 turn：清旧 turn 事件（客户端以快照重锚）。 }
@@ -178,6 +197,24 @@ begin
       SetLength(FEvents, J);
       FDropped := True;
     end;
+    if FPushEnabled and Assigned(FOnPush) then
+    begin
+      PushCb := FOnPush;
+      PushSession := FSessionId;
+      PushEvents := AEvents;
+    end;
+  finally
+    FMut.Release;
+  end;
+  if Assigned(PushCb) then
+    PushCb(PushSession, PushEvents);
+end;
+
+procedure TActivityInbox.EnablePush;
+begin
+  FMut.Acquire;
+  try
+    FPushEnabled := True;
   finally
     FMut.Release;
   end;
@@ -323,6 +360,10 @@ begin
   B.Key('reset'); B.Bool(AReply.Reset);
   B.Key('ack'); B.Bool(AReply.Ack);
   B.Key('heartbeat'); B.Bool(AReply.Heartbeat);
+  if AReply.SubscriptionId > 0 then
+  begin
+    B.Key('subscriptionId'); B.Int(AReply.SubscriptionId);
+  end;
   if AReply.HasSnapshot then
   begin
     B.Key('snapshot');
