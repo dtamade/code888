@@ -11,6 +11,9 @@ Modes (``--mode`` or ``MCP_FAKE_MODE``):
   crash-list   answer initialize, then exit on tools/list
   bad-list     answer initialize, then violate the protocol on tools/list
                (result.tools is a string, not an array)
+  bad-schema   tools/list entry has a non-object inputSchema (protocol violation)
+  no-schema    tools/list entry omits inputSchema entirely (legal: no constraint)
+  schema-object tools/list entry carries a valid object inputSchema
   crash-call   answer initialize + tools/list, then exit on tools/call
   malformed    answer initialize with a non-JSON line
   hang         never answer any request (reader exits on EOF)
@@ -200,6 +203,29 @@ def main(argv: list[str]) -> int:
             if mode == "bad-list":
                 # Protocol violation: MCP requires result.tools to be an array.
                 _result(req_id, {"tools": "not-an-array"})
+                continue
+            if mode == "bad-schema":
+                # Protocol violation: inputSchema, when present, must be an object.
+                _result(req_id, {"tools": [{
+                    "name": "echo",
+                    "description": "bad schema tool",
+                    "inputSchema": "not-an-object",
+                }]})
+                continue
+            if mode == "no-schema":
+                # Legal: absent inputSchema means "no constraint".
+                _result(req_id, {"tools": [{"name": "ping", "description": "no schema field"}]})
+                continue
+            if mode == "schema-object":
+                _result(req_id, {"tools": [{
+                    "name": "typed",
+                    "description": "typed tool",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"msg": {"type": "string"}},
+                        "required": ["msg"],
+                    },
+                }]})
                 continue
             saw_list = True
             _result(req_id, {"tools": TOOLS})

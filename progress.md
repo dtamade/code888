@@ -17757,3 +17757,14 @@
 - **范围**：63 文件 +18142/−3101；新增 `runtime.activity`、`server.activity`、`server.sessions`、`server.opid`、`server.notify`、`tests/runtime/test_activity.lpr`、`tests/server/test_notify.lpr`、`tests/server/test_sessions.lpr`、活动基准两件与 stream fixture。
 - **合并后本树验收（真实 RC）**：`FULL=1 make test` **90 套 3916 passed / 0 failed / 6 skipped，RC=0**；`check-core` PASS（195 能力，missing 0，core `0569429ddd` src dirty 0）；`check-modules` PASS（allowlist body fresh）；`docs-check` PASS；`gen-test-count --check` PASS；`git diff --check` 干净；工作树 clean。
 - **未验**：`bench-check` 未在合并后重跑（32 门为 MC3 冻结口径，需新基准日志）；MC4 真机项与 MC5 真机送达仍待设备/凭据。
+
+## R-B88 — MCP 外部阻塞 ② 收口：inputSchema 端到端 fail-closed 证据门（2026-11-24）
+
+- **背景**：阻塞 ② 原判据是「老 core 把非对象 `inputSchema` 压成空串，本仓无法区分真实缺席与上游坏值」。消费检出 `0569429ddd` 已含 core 修复（`mcp: tool inputSchema not an object`，core `test_transcend` mode 4–7 覆盖四形态）。
+- **本刀性质**：**证据门，不是缺陷修复**——产品行为已由 core 保证，缺的是本仓端到端可证伪面。
+- **实现**：fixture 增三模式 `bad-schema`（非对象）、`no-schema`（缺席=合法）、`schema-object`（合法对象）；`tests/tools/test_tools.lpr::TestMcpBadSchemaFailClosed` 三腿：① 坏值 → 启动失败 `[protocol]` + 原因原文 + `mssDead` + 目录零条目 + 不注册 `server__echo`；② 缺席 → 注册成功且 `InputSchemaJson` 保持空串；③ 对象 → 注册成功且 schema 原文透传（正控，防恒红）。
+- **红→绿**：fixture 未实现该模式时 `bad schema server refused` 红（396/1，RC=1）→ 实现后 **397/0/0**。
+- **负控**：把 `bad-schema` 改成返回合法对象 → 同门精确红（`bad schema server refused`，396/1）→ 逐字节恢复（fixture `sha256 -c` 成功）→ 复绿 397/0/0。
+- **语义澄清（门抓出的认知错误）**：`McpIsReady` 反映 init 握手阶梯（列举前已完成），列出失败的可观察面是「server 标 `mssDead` + 不可达退避」——断言已按真实契约修正，未把「ready」当目录就绪。
+- **文档**：ROADMAP §0 外部阻塞 ② 标解除（保留删除线原文）；RELEASE-0.1.0 §3 对应行标已解决；tools CONTRACT 增「inputSchema 端到端 fail-closed」节；GEN 4093→4094。
+- **未验**：真机/公网 MCP 服务器仍非本门覆盖（fixture 为本地 stdio fake）。

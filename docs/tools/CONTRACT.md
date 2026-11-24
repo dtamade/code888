@@ -822,6 +822,16 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 - **CLI/TUI 只读面（T-24）**：CLI `mcp list|status`（`--format plain|json`，
   无位置参数；配置非法退出 3，单 server 失败仅 stderr）；TUI `/mcps
   [list|status]` 经 `IMcpStatusPort` 窄口读 store 快照（不触 wire）。
+- **inputSchema 端到端 fail-closed（外部阻塞 ② 收口，2026-11-24）**：远端
+  `tools/list` 的 `inputSchema` **缺席 = 合法「无约束」**（目录里保持空串），
+  **在场但非对象 = 协议违约**：core `TMcpClient.ListTools` 抛
+  `aecProtocol`（`mcp: tool inputSchema not an object`），wire 层经
+  `McpWireExceptText` 报 `mcp wire: list failed [protocol]: …`，启动链
+  `McpStartServer` 标 `mssDead` + 退避，且目录**零条目**——不会退化成
+  无约束工具注册（fail-open）。门测
+  `tests/tools/test_tools.lpr::TestMcpBadSchemaFailClosed`（fixture 模式
+  `bad-schema`/`no-schema`/`schema-object` 三腿 + 负控：把坏值换成合法对象
+  即红）。
 - **实测（T-24，2026-10-21）**：`probes/mcp_startup.py` 3 组 × 7 轮中位——
   baseline `code888 version` 6.9/6.6/9.1 ms、空 `mcp list` 6.3/6.7/7.1 ms、
   配置单 fake server 后 `mcp list` 51.2/51.5/55.3 ms，装配增量
