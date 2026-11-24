@@ -38,6 +38,12 @@ begin
   Result.AtMs := AAtMs;
 end;
 
+function FailRes(AFailure: TNotifyFailure; ARetryAfterMs: Int64): TNotifyResult;
+begin
+  Result.Failure := AFailure;
+  Result.RetryAfterMs := ARetryAfterMs;
+end;
+
 { ── N2/N3/N4 决策纯面 ─────────────────────────────────────────────── }
 
 procedure TestNotifyDecideBasic;
@@ -235,21 +241,21 @@ var
 begin
   R.Failure := nfRetryable;
   R.RetryAfterMs := 0;
-  CheckEqual(Int64(1000), NotifyRetryDelayMs(R, 0), 'attempt 0 = base');
-  CheckEqual(Int64(2000), NotifyRetryDelayMs(R, 1), 'doubles');
-  CheckEqual(Int64(4000), NotifyRetryDelayMs(R, 2), 'doubles again');
-  CheckEqual(Int64(32000), NotifyRetryDelayMs(R, 5), '32s');
-  CheckEqual(Int64(60000), NotifyRetryDelayMs(R, 6), 'capped at 60s');
-  CheckEqual(Int64(60000), NotifyRetryDelayMs(R, 64), 'cap stays at cap');
-  CheckEqual(Int64(1000), NotifyRetryDelayMs(R, -5), 'negative attempt clamps');
+  CheckEqual(Int64(1000), NotifyRetryDelayMs(R, 0, kNotifyBackoffBaseMs), 'attempt 0 = base');
+  CheckEqual(Int64(2000), NotifyRetryDelayMs(R, 1, kNotifyBackoffBaseMs), 'doubles');
+  CheckEqual(Int64(4000), NotifyRetryDelayMs(R, 2, kNotifyBackoffBaseMs), 'doubles again');
+  CheckEqual(Int64(32000), NotifyRetryDelayMs(R, 5, kNotifyBackoffBaseMs), '32s');
+  CheckEqual(Int64(60000), NotifyRetryDelayMs(R, 6, kNotifyBackoffBaseMs), 'capped at 60s');
+  CheckEqual(Int64(60000), NotifyRetryDelayMs(R, 64, kNotifyBackoffBaseMs), 'cap stays at cap');
+  CheckEqual(Int64(1000), NotifyRetryDelayMs(R, -5, kNotifyBackoffBaseMs), 'negative attempt clamps');
 
   { 429 的 Retry-After 是下限：退避不得早于渠道明示。 }
   R.Failure := nfThrottled;
   R.RetryAfterMs := 120000;
-  CheckEqual(Int64(120000), NotifyRetryDelayMs(R, 0),
+  CheckEqual(Int64(120000), NotifyRetryDelayMs(R, 0, kNotifyBackoffBaseMs),
     'retry-after wins as floor');
   R.RetryAfterMs := 500;
-  CheckEqual(Int64(1000), NotifyRetryDelayMs(R, 0),
+  CheckEqual(Int64(1000), NotifyRetryDelayMs(R, 0, kNotifyBackoffBaseMs),
     'backoff floor when retry-after smaller');
 end;
 
@@ -427,7 +433,7 @@ var
 begin
   Tab := Default(TNotifyLedgerTable);
   NotifyTableRecordFailure(Tab, 's1', 100, Req(nkTurnDone, 's1', 't1', 100),
-    nfRetryable);
+    FailRes(nfRetryable, 0), 1000);
   St := NotifyStatsOf(Tab);
   CheckEqual(Int64(1), St.FailedTotal, 'failed counted');
   CheckEqual(Int64(1), St.Failures[nfRetryable], 'retryable bucket');
@@ -436,11 +442,11 @@ begin
   CheckEqual(Int64(0), St.Skips[nsUnregistered], 'must not be filed as unregistered');
 
   NotifyTableRecordFailure(Tab, 's1', 200, Req(nkTurnFailed, 's1', 't2', 200),
-    nfThrottled);
+    FailRes(nfThrottled, 0), 1000);
   NotifyTableRecordFailure(Tab, 's1', 300, Req(nkTurnFailed, 's1', 't3', 300),
-    nfTokenInvalid);
+    FailRes(nfTokenInvalid, 0), 1000);
   NotifyTableRecordFailure(Tab, 's1', 400, Req(nkTurnFailed, 's1', 't4', 400),
-    nfChannelError);
+    FailRes(nfChannelError, 0), 1000);
   St := NotifyStatsOf(Tab);
   CheckEqual(Int64(4), St.FailedTotal, 'all failures counted');
   CheckEqual(Int64(1), St.Failures[nfThrottled], 'throttled bucket');
@@ -450,8 +456,91 @@ begin
 
   { delivered 不计失败；nfNone 是哨兵不入账。 }
   NotifyTableRecordFailure(Tab, 's1', 500, Req(nkTurnDone, 's1', 't5', 500),
-    nfNone);
+    FailRes(nfNone, 0), 1000);
   CheckEqual(Int64(4), NotifyStatsOf(Tab).FailedTotal, 'nfNone is a no-op');
+end;
+
+{ ── 有界重试（N5 文档化语义的落地：可重试类走退避、封顶、有界队列） ──
+  上一刀只把失败记账，却**从不重试**：503/429 计数后永久丢弃，而
+  `NotifyRetryDelayMs` 无任何产品调用方（死面）。本门钉住真实重试计划。 }
+
+procedure TestNotifyRetrySchedule;
+var
+  Tab: TNotifyLedgerTable;
+  Req1: TNotifyRequest;
+  Got: TNotifyRequest;
+  Attempts: Integer;
+  St: TNotifyStats;
+begin
+  Tab := Default(TNotifyLedgerTable);
+  Req1 := Req(nkTurnDone, 's1', 't1', 1000);
+
+  { 可重试失败：入 pending，NextAt = now + backoff(attempts=1 = 2s)。 }
+  NotifyTableRecordFailure(Tab, 's1', 1000, Req1, FailRes(nfRetryable, 0), 1000);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(Int64(1), St.PendingCount, 'retryable failure scheduled');
+  CheckEqual(Int64(1), St.FailedTotal, 'failure still counted');
+  CheckTrue(NotifyPendingTake(Tab, 1999, Got, Attempts) = False,
+    'not due before backoff (first retry waits base)');
+  CheckTrue(NotifyPendingTake(Tab, 2000, Got, Attempts), 'due at backoff');
+  CheckEqual('t1', Got.TurnId, 'pending carries the original request');
+  CheckEqual(1, Attempts, 'attempts carried');
+  CheckEqual(Int64(0), NotifyStatsOf(Tab).PendingCount, 'take removes entry');
+
+  { 429 的 Retry-After 是下限（不得早于渠道明示）。 }
+  NotifyTableRecordFailure(Tab, 's1', 5000, Req1, FailRes(nfThrottled, 30000), 5000);
+  CheckFalse(NotifyPendingTake(Tab, 34000, Got, Attempts), 'retry-after floor');
+  CheckTrue(NotifyPendingTake(Tab, 35000, Got, Attempts), 'due after floor');
+
+  { 不可重试：令牌失效/权限拒绝/永久失败 → 不入 pending（不向死 token 重试）。 }
+  NotifyTableRecordFailure(Tab, 's1', 6000, Req1, FailRes(nfTokenInvalid, 0), 6000);
+  NotifyTableRecordFailure(Tab, 's1', 6000, Req1, FailRes(nfPermissionDenied, 0), 6000);
+  NotifyTableRecordFailure(Tab, 's1', 6000, Req1, FailRes(nfPermanent, 0), 6000);
+  CheckEqual(Int64(0), NotifyStatsOf(Tab).PendingCount, 'unretryable not queued');
+
+  { 渠道异常可重试（实现缺陷值得重试一次）。 }
+  NotifyTableRecordFailure(Tab, 's1', 7000, Req1, FailRes(nfChannelError, 0), 7000);
+  CheckEqual(Int64(1), NotifyStatsOf(Tab).PendingCount, 'channel error retried');
+end;
+
+procedure TestNotifyRetryBounds;
+var
+  Tab: TNotifyLedgerTable;
+  Req1, Got: TNotifyRequest;
+  I, Attempts: Integer;
+  St: TNotifyStats;
+begin
+  Tab := Default(TNotifyLedgerTable);
+  Req1 := Req(nkTurnDone, 's1', 't1', 1000);
+
+  { 尝试上限：同请求幂等复用同一条目（Attempts 递增），第 6 次失败耗尽、
+    条目移除并显式计数——不是静默丢弃，也不是无界重投。 }
+  for I := 1 to kNotifyRetryMaxAttempts do
+    NotifyTableRecordFailure(Tab, 's1', 1000 * I, Req1,
+      FailRes(nfRetryable, 0), 1000);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(1, St.PendingCount, 'idempotent single entry per request');
+  CheckEqual(Int64(0), St.RetryExhausted, 'not exhausted yet');
+  NotifyTableRecordFailure(Tab, 's1', 9999, Req1, FailRes(nfRetryable, 0), 1000);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(0, St.PendingCount, 'entry removed at exhaustion');
+  CheckEqual(Int64(1), St.RetryExhausted, 'exhaustion counted');
+
+  { 队列容量：填满后拒绝入队并计数（有界，不无界增长）。 }
+  Tab := Default(TNotifyLedgerTable);
+  for I := 1 to kNotifyPendingCap do
+    NotifyTableRecordFailure(Tab, 's1', I, Req(nkTurnDone, 's1', 'c' + IntToStr(I), I),
+      FailRes(nfRetryable, 0), 1000);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(Int64(kNotifyPendingCap), St.PendingCount, 'queue at cap');
+  CheckEqual(Int64(0), St.PendingDropped, 'no drop before cap');
+  NotifyTableRecordFailure(Tab, 's1', 999, Req(nkTurnDone, 's1', 'over', 999),
+    FailRes(nfRetryable, 0), 1000);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(Int64(kNotifyPendingCap), St.PendingCount, 'cap holds');
+  CheckEqual(Int64(1), St.PendingDropped, 'overflow counted, not silent');
+  CheckFalse(NotifyPendingTake(Tab, 999999, Got, Attempts) and (Got.TurnId = 'over'),
+    'dropped request never surfaces');
 end;
 
 { N1：决策是纯函数——同一入参两次调用结果相同，且不改台账。 }
@@ -478,6 +567,8 @@ begin
   T.Test('N1 notify ledger table bounded LRU', @TestNotifyLedgerTable);
   T.Test('N5 notify aggregate counters', @TestNotifyTableAggregates);
   T.Test('N5 notify failure accounting', @TestNotifyFailureAccounting);
+  T.Test('N5 notify retry schedule', @TestNotifyRetrySchedule);
+  T.Test('N5 notify retry bounds', @TestNotifyRetryBounds);
   T.Test('N5 notify state names', @TestNotifyStateNames);
   T.Test('N1 notify decide is pure (never load-bearing)', @TestNotifyDecideIsPure);
   T.Test('N2/N3 notify decide basic dedup', @TestNotifyDecideBasic);

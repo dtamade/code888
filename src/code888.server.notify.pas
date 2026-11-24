@@ -35,6 +35,9 @@ const
   { 台账上限：daemon 多会话并发时每会话一条，超限按最久未触达淘汰
     （有界无敌对增长；淘汰计数只增不减，供状态面观测）。 }
   kNotifyLedgerCap = 64;
+  { 有界重试：可重试失败进 pending（退避后由派发泵取走重投）；上限防无界。 }
+  kNotifyRetryMaxAttempts = 5;
+  kNotifyPendingCap = 32;
 
 type
   { MC5 三类用户可见通知（完成 / 失败 / 待批准）。 }
@@ -93,6 +96,13 @@ type
     SuppressedCount: Int64;
   end;
 
+  { 重试队列条目（Attempts=已尝试次数；NextAtMs=最早可重投时刻）。 }
+  TNotifyPending = record
+    Req: TNotifyRequest;
+    Attempts: Integer;
+    NextAtMs: Int64;
+  end;
+
   { 每会话台账表（固定容量 + LRU 淘汰；无动态增长）。 }
   TNotifyLedgerEntry = record
     Ledger: TNotifyLedger;
@@ -110,6 +120,12 @@ type
     { 投递失败按 TNotifyFailure 原样归属（**不是**跳过：跳过=决策不发，
       失败=发了但没成功；两者口径不同，混记会让观测面说谎）。 }
     FailureCounts: array[TNotifyFailure] of Int64;
+    { 有界重试队列：只存「已决定要发但没发成」的请求；take 即移除，
+      重投成败再经 RecordSent/RecordFailure 回流。 }
+    Pending: array[0..kNotifyPendingCap - 1] of TNotifyPending;
+    PendingCount: Integer;
+    PendingDropped: Int64;
+    RetryExhausted: Int64;
   end;
 
   { 观测快照（`code888/control/status` 的 notify 段单源）。 }
@@ -121,11 +137,15 @@ type
     Evictions: Int64;
     Skips: array[TNotifySkip] of Int64;
     Failures: array[TNotifyFailure] of Int64;
+    PendingCount: Integer;
+    PendingDropped: Int64;
+    RetryExhausted: Int64;
   end;
 
   TNotifyParams = record
     Enabled: Boolean;
     CoalesceMs: Int64;   { <=0 取 kNotifyCoalesceDefaultMs }
+    RetryBaseMs: Int64;  { <=0 取 kNotifyBackoffBaseMs；测试注入 1ms }
   end;
 
   { 设备注册状态机（N5）。 }
@@ -144,6 +164,10 @@ type
     function Send(const AReq: TNotifyRequest): TNotifyResult;
     function ChannelKind: TNotifyChannelKind;
   end;
+
+{ 失败结果构造（供异常路径/门测构造 TNotifyResult；公开单源）。 }
+function NotifyFailResult(AFailure: TNotifyFailure;
+  ARetryAfterMs: Int64): TNotifyResult;
 
 { 决策纯函数（N2/N3/N4 + 状态门）。ALedger 只读。 }
 function NotifyDecide(const ALedger: TNotifyLedger;
@@ -166,9 +190,10 @@ function NotifyClassify(AChannel: TNotifyChannelKind; AStatus: Integer;
 function NotifyApplyOutcome(const AResult: TNotifyResult;
   AState: TNotifyState; out ANext: TNotifyState): Boolean;
 
-{ 退避（N5）：1s 起翻倍封顶 60s；429 携带的 Retry-After 作为下限。 }
+{ 退避（N5）：基数起翻倍封顶 60s（基数由 RetryBaseMs 注入，<=0 取 1s）；
+  429 携带的 Retry-After 作为下限。 }
 function NotifyRetryDelayMs(const AResult: TNotifyResult;
-  AAttempt: Integer): Int64;
+  AAttempt: Integer; ABaseMs: Int64): Int64;
 
 { 词表稳定名（日志/状态面；panic-free）。 }
 function NotifyKindName(AKind: TNotifyKind): string;
@@ -197,11 +222,17 @@ procedure NotifyTableRecordSkip(var ATable: TNotifyLedgerTable;
   const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest;
   ASkip: TNotifySkip);
 
-{ 投递失败记账（唯一写点）：按 TNotifyFailure 入桶；`nfDelivered`/`nfNone`
-  是 no-op（成功走 NotifyTableRecordSent，哨兵不入账）。失败**不计** suppressed。 }
+{ 投递失败记账（唯一写点）：按真实归类入桶；`nfDelivered`/`nfNone` 是 no-op
+  （成功走 NotifyTableRecordSent，哨兵不入账）。失败**不计** suppressed。
+  可重试类（retryable/throttled/channel-error）同时进有界 pending 队列，
+  退避由 `NotifyRetryDelayMs` 计算（429 Retry-After 作下限）。 }
 procedure NotifyTableRecordFailure(var ATable: TNotifyLedgerTable;
   const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest;
-  AFailure: TNotifyFailure);
+  const AResult: TNotifyResult; ARetryBaseMs: Int64);
+
+{ 取走一条到期重试（take 语义：移除即交还投递；成败再回流记账）。 }
+function NotifyPendingTake(var ATable: TNotifyLedgerTable; ANowMs: Int64;
+  out AReq: TNotifyRequest; out AAttempts: Integer): Boolean;
 
 { 观测快照（纯读；`SuppressedTotal` = 各跳过原因之和，
   `FailedTotal` = 各投递失败之和，两者互斥口径）。 }
@@ -211,6 +242,13 @@ function NotifyStatsOf(const ATable: TNotifyLedgerTable): TNotifyStats;
 function NotifyStateName(AState: TNotifyState): string;
 
 implementation
+
+function NotifyFailResult(AFailure: TNotifyFailure;
+  ARetryAfterMs: Int64): TNotifyResult;
+begin
+  Result.Failure := AFailure;
+  Result.RetryAfterMs := ARetryAfterMs;
+end;
 
 function TServerNotifyNullChannel.Send(const AReq: TNotifyRequest): TNotifyResult;
 begin
@@ -379,17 +417,21 @@ begin
 end;
 
 function NotifyRetryDelayMs(const AResult: TNotifyResult;
-  AAttempt: Integer): Int64;
+  AAttempt: Integer; ABaseMs: Int64): Int64;
 var
   I: Integer;
+  LBase: Int64;
 begin
   if AAttempt < 0 then
     I := 0
   else
     I := AAttempt;
+  LBase := ABaseMs;
+  if LBase <= 0 then
+    LBase := kNotifyBackoffBaseMs;
   if I > 16 then
     I := 16;              { 防 1 shl 溢出；早已封顶 }
-  Result := kNotifyBackoffBaseMs shl I;
+  Result := LBase shl I;
   if Result > kNotifyBackoffCapMs then
     Result := kNotifyBackoffCapMs;
   { 渠道明示的 Retry-After 是下限（不得早于它重试）。 }
@@ -600,19 +642,105 @@ begin
   Inc(ATable.SkipCounts[ASkip]);
 end;
 
+function RetryableFailure(AFailure: TNotifyFailure): Boolean;
+begin
+  { 令牌失效/权限拒绝/永久失败不重试（向死 token 重试只会放大噪声）。 }
+  Result := (AFailure = nfRetryable) or (AFailure = nfThrottled)
+    or (AFailure = nfChannelError);
+end;
+
 procedure NotifyTableRecordFailure(var ATable: TNotifyLedgerTable;
   const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest;
-  AFailure: TNotifyFailure);
+  const AResult: TNotifyResult; ARetryBaseMs: Int64);
 var
-  Idx: Integer;
+  Idx, I, Attempts, Victim: Integer;
+  Oldest: Int64;
 begin
-  if (AFailure = nfDelivered) or (AFailure = nfNone) then
+  if (AResult.Failure = nfDelivered) or (AResult.Failure = nfNone) then
     Exit;
   { 失败也要触达台账（会话有活跃记录），但不进 suppressed 桶。 }
   Idx := NotifyTableEnsure(ATable, ASession, ANowMs);
   if Idx < 0 then
     Exit;
-  Inc(ATable.FailureCounts[AFailure]);
+  Inc(ATable.FailureCounts[AResult.Failure]);
+  if not RetryableFailure(AResult.Failure) then
+    Exit;
+  { 同请求既有 pending 条目（幂等：重投失败不重复排队）。 }
+  Attempts := 0;
+  Victim := -1;
+  for I := 0 to ATable.PendingCount - 1 do
+    if (ATable.Pending[I].Req.Session = AReq.Session)
+      and (ATable.Pending[I].Req.TurnId = AReq.TurnId)
+      and (ATable.Pending[I].Req.Kind = AReq.Kind) then
+    begin
+      Victim := I;
+      Attempts := ATable.Pending[I].Attempts;
+      Break;
+    end;
+  if Attempts >= kNotifyRetryMaxAttempts then
+  begin
+    if Victim >= 0 then
+    begin
+      for I := Victim to ATable.PendingCount - 2 do
+        ATable.Pending[I] := ATable.Pending[I + 1];
+      Dec(ATable.PendingCount);
+    end;
+    Inc(ATable.RetryExhausted);   { 显式计数，不静默丢弃 }
+    Exit;
+  end;
+  if Victim < 0 then
+  begin
+    if ATable.PendingCount >= kNotifyPendingCap then
+    begin
+      { 满：丢最旧（确定性）并显式计数。 }
+      Victim := 0;
+      Oldest := ATable.Pending[0].NextAtMs;
+      for I := 1 to ATable.PendingCount - 1 do
+        if ATable.Pending[I].NextAtMs < Oldest then
+        begin
+          Oldest := ATable.Pending[I].NextAtMs;
+          Victim := I;
+        end;
+      for I := Victim to ATable.PendingCount - 2 do
+        ATable.Pending[I] := ATable.Pending[I + 1];
+      Dec(ATable.PendingCount);
+      Inc(ATable.PendingDropped);
+    end;
+    Idx := ATable.PendingCount;
+    Inc(ATable.PendingCount);
+    ATable.Pending[Idx].Req := AReq;
+    ATable.Pending[Idx].Attempts := 0;
+  end
+  else
+    Idx := Victim;
+  Inc(ATable.Pending[Idx].Attempts);
+  ATable.Pending[Idx].NextAtMs := ANowMs +
+    NotifyRetryDelayMs(AResult, ATable.Pending[Idx].Attempts - 1, ARetryBaseMs);
+end;
+
+function NotifyPendingTake(var ATable: TNotifyLedgerTable; ANowMs: Int64;
+  out AReq: TNotifyRequest; out AAttempts: Integer): Boolean;
+var
+  I, Pick: Integer;
+begin
+  Result := False;
+  AReq := Default(TNotifyRequest);
+  AAttempts := 0;
+  Pick := -1;
+  for I := 0 to ATable.PendingCount - 1 do
+    if ATable.Pending[I].NextAtMs <= ANowMs then
+    begin
+      Pick := I;
+      Break;
+    end;
+  if Pick < 0 then
+    Exit;
+  Result := True;
+  AReq := ATable.Pending[Pick].Req;
+  AAttempts := ATable.Pending[Pick].Attempts;
+  for I := Pick to ATable.PendingCount - 2 do
+    ATable.Pending[I] := ATable.Pending[I + 1];
+  Dec(ATable.PendingCount);
 end;
 
 function NotifyStatsOf(const ATable: TNotifyLedgerTable): TNotifyStats;
@@ -635,6 +763,9 @@ begin
     Result.Failures[F] := ATable.FailureCounts[F];
     Result.FailedTotal := Result.FailedTotal + ATable.FailureCounts[F];
   end;
+  Result.PendingCount := ATable.PendingCount;
+  Result.PendingDropped := ATable.PendingDropped;
+  Result.RetryExhausted := ATable.RetryExhausted;
 end;
 
 function NotifyStateName(AState: TNotifyState): string;

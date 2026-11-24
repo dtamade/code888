@@ -1093,7 +1093,7 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 之和）、`failed`（各投递失败之和）、`evictions`（LRU 淘汰数）、
 `skips`（逐原因计数对象，键为 `NotifySkipName` 单源名，不含 `send`）、
 `failures`（逐失败归类对象，键为 `NotifyFailureName` 单源名，不含
-`delivered`/`none`）。语义：这是**「为什么没收到通知」的唯一可查面**——
+`delivered`/`none`）。`pending`/`pending_dropped`/`retry_exhausted`（有界重试队列的三个计数）。语义：这是**「为什么没收到通知」的唯一可查面**——
 用户侧静默必有对应桶增长（`coalesced`/`disabled`/`unregistered`/`denied`/
 `duplicate`/`invalid-request`/`no-channel`），而**投递失败走 `failures`
 桶、绝不混进 `skips`**（跳过=决策不发，失败=发了没成功；口径混记会让观测
@@ -1104,6 +1104,23 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 `state` 退化为 `unknown` 而非假装 `registered`）+ 纯面
 `TestNotifyTableAggregates`。负控两组：干净移除整段 → 仅本门红（185/1）；
 撤全局已发自增 → 纯面 14/1 且 RPC 门 185/1（数值承重）。
+
+**有界重试（R-B91，2026-11-25）**：可重试失败（`retryable`/`throttled`/
+`channel-error`）进**有界 pending 队列**（`kNotifyPendingCap=32`，满则丢最旧
+并计 `pending_dropped`，不无界增长）；退避基数由 `TNotifyParams.RetryBaseMs`
+注入（<=0 取 1s），429 的 `Retry-After` 仍是下限；同一请求幂等复用同一
+条目，尝试至 `kNotifyRetryMaxAttempts=5` 后移除并计 `retry_exhausted`
+（显式计数，不静默丢弃）。不可重试类（`token-invalid`/`denied`/
+`permanent`）**不入队**——向死 token 重试只会放大噪声。重投由**派发泵**
+承担：每次 `NotifyDispatch` 入口先取走到期条目（take 语义，≤32 条）逐条
+投递并回流记账，泵内单条异常记 `channel-error` 并回流重试计划，全程仍受
+N1（异常全吞、不承重）。`NotifyRetryDelayMs` 由此获得产品调用方（不再是
+死面）。门测 `TestNotifyRetrySchedule`/`TestNotifyRetryBounds`（纯面）+
+`TestNotifyRetryDeliversOnNextDispatch`（端到端：a 会话 503 → b 会话派发
+泵重投成功 + b 自己照发；`sent=2 failed=1 pending=0`，并以
+`pending` 键存在性断言防 `AsInt` 假绿）。负控两组：撤泵 → RPC 门红
+（`pump delivered the retry plus new send`）；撤尝试上限 → 纯面门红
+（`entry removed at exhaustion`）。
 
 **失败归属（R-B90，2026-11-24）**：旧实现把「非 delivered」一律记
 `nsUnregistered` 跳过，且渠道抛异常**完全无计数**——500/429/403/令牌失效

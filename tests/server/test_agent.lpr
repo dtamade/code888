@@ -466,6 +466,7 @@ type
     LastTurnId: string;
     Result: TNotifyResult;
     RaiseOnSend: Boolean;
+    FailFirst: Integer;   { 前 N 次调用返回 503 可重试（重试端到端用） }
   end;
 
   TRecordingNotifyChannel = class(TInterfacedObject, IServerNotifyChannel)
@@ -490,7 +491,13 @@ begin
   Probe.LastTurnId := AReq.TurnId;
   if Probe.RaiseOnSend then
     raise Exception.Create('channel exploded');
-  Result := Probe.Result;
+  if Probe.FailFirst > 0 then
+  begin
+    Dec(Probe.FailFirst);
+    Result := NotifyClassify(nckFcm, 503, '');
+  end
+  else
+    Result := Probe.Result;
 end;
 
 function TRecordingNotifyChannel.ChannelKind: TNotifyChannelKind;
@@ -756,6 +763,67 @@ begin
       CheckEqual(Int64(2),
         Root.ObjectGet('notify').ObjectGet('failed').AsInt,
         'both failures counted');
+    finally
+      Srv.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+    Srv.Free;
+  end;
+end;
+
+{ MC5 重试端到端：可重试失败 → 退避入队 → **下一次派发时泵出重投成功**，
+  且新请求照常发送（泵不吞新通知）；sent/failed/pending 计数闭环。 }
+procedure TestNotifyRetryDeliversOnNextDispatch;
+var
+  Srv: TAgentServer;
+  Ch: TNotifyProbe;
+  P: TNotifyParams;
+  D: TJsonRpcDecodeResult;
+  Root, NotifyObj, V: TJsonValue;
+  Home: string;
+begin
+  Home := '/tmp/code888-notifyretry-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  Ch := TNotifyProbe.Create;
+  { 前 1 次调用 503（可重试），此后投递成功。 }
+  Ch.FailFirst := 1;
+  Ch.Result := NotifyFailResult(nfDelivered, 0);
+  P := NotifyParamsOn;
+  P.RetryBaseMs := 1;   { 1ms 退避：下一次派发即到期（测试注入，非假时钟） }
+  try
+    Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), P);
+    try
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",'
+        + '"params":{"id":"nretry-a","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create a');
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"nretry-a","text":"a","operationId":"r-a"}}');
+      CheckTrue(D.Ok, 'turn a ok');
+
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":3,"method":"code888/session/create",'
+        + '"params":{"id":"nretry-b","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create b');
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"nretry-b","text":"b","operationId":"r-b"}}');
+      CheckTrue(D.Ok, 'turn b ok');
+
+      { 渠道被调 3 次：a 首投(503) → b 派发时泵重投 a(成功) → b 首投(成功)。 }
+      CheckEqual(3, Ch.Calls, 'pump delivered the retry plus new send');
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":5,"method":"code888/control/status","params":{}}');
+      Root := JsonParse(D.Msg.Result).Root;
+      NotifyObj := Root.ObjectGet('notify');
+      CheckEqual(Int64(2), NotifyObj.ObjectGet('sent').AsInt,
+        'retry + new send both delivered');
+      CheckEqual(Int64(1), NotifyObj.ObjectGet('failed').AsInt,
+        'original failure still counted');
+      V := NotifyObj.ObjectGet('pending');
+      CheckTrue(V.IsValid, 'pending key exists (no fake green on AsInt)');
+      CheckEqual(Int64(0), V.AsInt, 'queue drained');
+      CheckEqual(Int64(0), NotifyObj.ObjectGet('pending_dropped').AsInt,
+        'no silent drops');
+      CheckEqual(Int64(0), NotifyObj.ObjectGet('retry_exhausted').AsInt,
+        'no exhaustion');
     finally
       Srv.SetNotifyChannel(nil, Default(TNotifyParams));
     end;
@@ -9337,6 +9405,7 @@ begin
   T.Test('MC5 notify unconfigured zero cost', @TestNotifyUnconfiguredZeroCost);
   T.Test('MC5 notify control/status observability', @TestNotifyControlStatusObservability);
   T.Test('MC5 notify failure buckets visible', @TestNotifyFailureBucketsVisible);
+  T.Test('MC5 notify retry delivers on next dispatch', @TestNotifyRetryDeliversOnNextDispatch);
   T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
   T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
   T.Test('sessionId required single-source (R714)', @TestServerSessionIdRequiredSingleSource);

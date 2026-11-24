@@ -1443,6 +1443,10 @@ var
   LParams: TNotifyParams;
   LIdx: Integer;
   LNowMs: Int64;
+  LPendReq: TNotifyRequest;
+  LPendAttempts, LLoop: Integer;
+  LPendResult: TNotifyResult;
+  LDue: Boolean;
 begin
   { 请求先构造（异常路径也要用同一键/时间戳记账），再进承重隔离 try。 }
   LReq.Kind := AKind;
@@ -1469,7 +1473,47 @@ begin
     finally
       FNotifyMu.Release;
     end;
-    { 投递在锁外：渠道实现可慢，绝不占用台账锁，也绝不阻塞已完成的 turn。 }
+    { 投递在锁外：渠道实现可慢，绝不占用台账锁，也绝不阻塞已完成的 turn。
+      泵先于新请求：把到期重试投出去（有界 ≤32 条；逐条记账回流）。 }
+    for LLoop := 1 to kNotifyPendingCap do
+    begin
+      FNotifyMu.Acquire;
+      try
+        LDue := NotifyPendingTake(FNotifyLedgers, LReq.AtMs, LPendReq,
+          LPendAttempts);
+      finally
+        FNotifyMu.Release;
+      end;
+      if not LDue then
+        Break;
+      try
+        LPendResult := LCh.Send(LPendReq);
+        FNotifyMu.Acquire;
+        try
+          if LPendResult.Failure = nfDelivered then
+            NotifyTableRecordSent(FNotifyLedgers, LPendReq.Session,
+              LReq.AtMs, LPendReq)
+          else
+            NotifyTableRecordFailure(FNotifyLedgers, LPendReq.Session,
+              LReq.AtMs, LPendReq, LPendResult, LParams.RetryBaseMs);
+        finally
+          FNotifyMu.Release;
+        end;
+      except
+        { 泵内单条异常不拖垮本派发；记 channel-error 并回流重试计划。 }
+        try
+          FNotifyMu.Acquire;
+          try
+            NotifyTableRecordFailure(FNotifyLedgers, LPendReq.Session,
+              LReq.AtMs, LPendReq, NotifyFailResult(nfChannelError, 0),
+              LParams.RetryBaseMs);
+          finally
+            FNotifyMu.Release;
+          end;
+        except
+        end;
+      end;
+    end;
     LResult := LCh.Send(LReq);
     FNotifyMu.Acquire;
     try
@@ -1479,7 +1523,7 @@ begin
         { 失败 ≠ 跳过：按真实 TNotifyFailure 入桶（旧实现一律记
           nsUnregistered，让 500/429/令牌失效在观测面同形）。 }
         NotifyTableRecordFailure(FNotifyLedgers, ASessId, LReq.AtMs, LReq,
-          LResult.Failure);
+          LResult, LParams.RetryBaseMs);
       NotifyApplyOutcome(LResult, FNotifyState, FNotifyState);
     finally
       FNotifyMu.Release;
@@ -1492,7 +1536,7 @@ begin
       FNotifyMu.Acquire;
       try
         NotifyTableRecordFailure(FNotifyLedgers, ASessId, LNowMs, LReq,
-          nfChannelError);
+          NotifyFailResult(nfChannelError, 0), LParams.RetryBaseMs);
       finally
         FNotifyMu.Release;
       end;
@@ -2620,6 +2664,12 @@ begin
     B.Int(NStats.Evictions);
     B.Key('failed');
     B.Int(NStats.FailedTotal);
+    B.Key('pending');
+    B.Int(NStats.PendingCount);
+    B.Key('pending_dropped');
+    B.Int(NStats.PendingDropped);
+    B.Key('retry_exhausted');
+    B.Int(NStats.RetryExhausted);
     B.Key('failures');
     B.BeginObject;
     for NFail := Low(TNotifyFailure) to High(TNotifyFailure) do
