@@ -51,6 +51,8 @@ uses
   code888.tools.skill,
   code888.session,
   code888.session.cursor,
+  code888.tui.app,
+  code888.tui.session.derive,
   code888.protocol,
   code888.provider,
   code888.provider.fake,
@@ -8317,6 +8319,129 @@ begin
   end;
 end;
 
+{ MC4 仓内可验的一半（设备项待真机）：共享 reducer 的「同一事件录制 →
+  相同最终视图」。同一 home 下把消息/工具/状态事件全部落盘；释放后两次
+  独立 LoadSession（等价两端各自重放同一录制），快照全字段 + TUI 派生
+  投影必须逐字节一致。负控：改一条事件再载入，视图必须不同（否则门恒绿
+  无判别力）。 }
+function SnapViewSig(const S: TSessionSnapshot): string;
+var
+  R: string;
+  I, J: Integer;
+begin
+  R := S.Id + '|' + S.State + '|' + S.Root + '|' +
+    IntToStr(S.MessageCount) + '|' + IntToStr(S.EventCount) + '|' +
+    IntToStr(Ord(S.Life)) + '|' + S.BoundWorktreeId + '|' +
+    S.ModelName + '|' + S.Effort + '|' + S.ErrorText + '|' + S.ErrorAtMsgId;
+  for I := 0 to High(S.Messages) do
+  begin
+    R := R + '#' + S.Messages[I].Id + '/' + IntToStr(Ord(S.Messages[I].Role));
+    for J := 0 to High(S.Messages[I].Parts) do
+    begin
+      R := R + '[' + IntToStr(Ord(S.Messages[I].Parts[J].Kind)) + ':' +
+        S.Messages[I].Parts[J].Text + ':' +
+        S.Messages[I].Parts[J].ToolUse.Id + ':' +
+        S.Messages[I].Parts[J].ToolUse.Name + ':' +
+        S.Messages[I].Parts[J].ToolUse.Input + ':' +
+        S.Messages[I].Parts[J].ToolResult.Id + ':' +
+        S.Messages[I].Parts[J].ToolResult.Text + ']';
+    end;
+  end;
+  Result := R;
+end;
+
+{ 视图投影签名：只依赖 TSessionSnapshot → 字符串，避免测试引入整个 TUI
+  app 单元；同一录制两次载入的投影必须逐字符一致。 }
+function ViewSideSig(const S: TSessionSnapshot): string;
+var
+  Side: TTuiSideExt;
+  I: Integer;
+begin
+  Side := TuiSideFromSnapshot(S);
+  Result := Side.Model;
+  for I := 0 to High(Side.RecentTools) do
+    Result := Result + '|' + Side.RecentTools[I];
+end;
+
+function ViewTodoSig(const S: TSessionSnapshot): string;
+var
+  Todo: TTodoItemArray;
+  I: Integer;
+begin
+  Todo := TuiTodoFromSnapshot(S);
+  Result := IntToStr(Length(Todo));
+  for I := 0 to High(Todo) do
+    Result := Result + '|' + Todo[I].Content + ':' + Todo[I].Status;
+end;
+
+procedure TestViewDeterministicFromRecording;
+var
+  Home, WKey, PersistDir, SigA, SigB, SigC, SideA, SideB, TodoA, TodoB: string;
+  S, L1, L2: TSession;
+  Ev: TEvent;
+  Path: string;
+  Raw, Mutated: string;
+begin
+  Home := TestTmpRoot('mc4-det') + IntToStr(GetTickCount64 mod 1000000);
+  WKey := EncodeWorkspaceKey('/ws/mc4');
+  S := TSession.Create('det-1', '/ws/mc4');
+  try
+    S.Title := 'mc4';
+    S.EnablePersist(Home, WKey);
+    S.AppendMessage(MakeTextMessage('u1', mrUser, '请改这段代码'));
+    Ev := MakeMessageAppendedEvent(S.NextId('ev'), '2026-11-24T10:00:00Z',
+      'test', S.GetMessage(0));
+    S.AppendEvent(Ev);
+    { 工具调用 + 结果（视图里的 Todo 投影依赖配对状态） }
+    S.AppendMessage(MakeTextMessage('a1', mrAssistant, '好的'));
+    Ev := MakeMessageAppendedEvent(S.NextId('ev'), '2026-11-24T10:00:01Z',
+      'test', S.GetMessage(1));
+    S.AppendEvent(Ev);
+    S.SaveMeta;
+    PersistDir := S.PersistDir;
+  finally
+    S.Free;
+  end;
+
+  L1 := LoadSession(Home, WKey, 'det-1');
+  try
+    SigA := SnapViewSig(L1.SnapshotOf('Idle'));
+    SideA := ViewSideSig(L1.SnapshotOf('Idle'));
+    TodoA := ViewTodoSig(L1.SnapshotOf('Idle'));
+  finally
+    L1.Free;
+  end;
+  L2 := LoadSession(Home, WKey, 'det-1');
+  try
+    SigB := SnapViewSig(L2.SnapshotOf('Idle'));
+    SideB := ViewSideSig(L2.SnapshotOf('Idle'));
+    TodoB := ViewTodoSig(L2.SnapshotOf('Idle'));
+  finally
+    L2.Free;
+  end;
+  CheckEqual(SigA, SigB, 'same recording -> identical snapshot view');
+  CheckEqual(SideA, SideB, 'same recording -> identical side projection');
+  CheckEqual(TodoA, TodoB, 'same recording -> identical todo projection');
+
+  { 负控：改一条录制再把同一视图算一遍——必须不同（门有判别力）。 }
+  Path := PathJoin2(PersistDir, 'events.jsonl');
+  Raw := ReadFileText(Path);
+  Mutated := StringReplace(Raw, '请改这段代码', '请改这段代码X', True);
+  CheckTrue(Mutated <> Raw, 'negative control mutated recording');
+  WriteFileText(Path, Mutated, PermDefault);
+  L2 := LoadSession(Home, WKey, 'det-1');
+  try
+    SigC := SnapViewSig(L2.SnapshotOf('Idle'));
+  finally
+    L2.Free;
+  end;
+  CheckTrue(SigC <> SigA, 'mutated recording -> different view (gate discriminates)');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
 { MC3：server 活动投影拉取面。推送型 provider 流出 k4-push-reply 后扣住，
   此时 activity/get 必须立即给出当前内容（不等整轮完成）；stream cursor=0
   回 ack+快照，同 cursor 心跳；释放完成后旧 cursor 回 reset+closed 快照。 }
@@ -9052,6 +9177,7 @@ begin
   T.Test('activity seq gap reset (MC3)', @TestActivityGapReset);
   T.Test('activity no push before ack (MC3)', @TestActivityNoPushBeforeAck);
   T.Test('activity reconnect mid-stream (MC3)', @TestActivityReconnectMidStream);
+  T.Test('view deterministic from recording (MC4)', @TestViewDeterministicFromRecording);
   T.Test('event stream no hub (P2-161 W4)', @TestEventStreamNoHub);
   T.Test('response reservation preserves total capacity', @TestResponseReservationKeepsTotalCapacity);
   T.Test('response reservation minimum and legacy', @TestResponseReservationMinimumAndLegacy);
