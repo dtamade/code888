@@ -14686,7 +14686,23 @@ begin
   end;
 end;
 
+var
+  HomeOld, HomeTmp: string;
+  RanOk: Boolean;
+
 begin
+  { 套件级 HOME 隔离：本套件大量用例在进程内直调 RunCli，而 RunCli 会按
+    Code888Home 读用户配置(~/.code888/config.toml)与会话库；开发者本机若
+    有真实 provider 配置/同 id 会话，用例会被本机状态染红（实测 4 条 CLI
+    门 provider mismatch：cli exit codes D22 / --format / --allow-deny /
+    small provider assembly；隔离 HOME 后 243/0 全绿）。整轮改用临时 HOME，
+    收尾恢复并清理。 }
+  HomeOld := platform_env_get_str('HOME');
+  HomeTmp := PathJoinN([GetTempDir, 'code888-phase1-home-' +
+    IntToStr(GetTickCount64 mod 1000000)]);
+  MkdirAll(HomeTmp, PermDirDefault);
+  platform_env_set(PAnsiChar('HOME'), PAnsiChar(AnsiString(HomeTmp)));
+  platform_env_unset(PAnsiChar('CODE888_HOME'));
   { seed via tick }
   T := TTestSuite.Create('code888.phase1');
   T.Test('core facade linked', @TestCoreFacadeLinked);
@@ -14936,6 +14952,15 @@ begin
   { R-B60：注入必须可清除，且不得跨 RunCli 调用存活 }
   T.Test('R-B60 provider injection clearable', @TestProviderInjectionClearable);
   T.Test('R-B60 RunCli does not leak injection', @TestRunCliDoesNotLeakProviderInjection);
-  if not T.Run then
+  RanOk := T.Run;
+  if HomeOld = '' then
+    platform_env_unset(PAnsiChar('HOME'))
+  else
+    platform_env_set(PAnsiChar('HOME'), PAnsiChar(HomeOld));
+  try
+    RemoveAll(HomeTmp);
+  except
+  end;
+  if not RanOk then
     Halt(1);
 end.
