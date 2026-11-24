@@ -9,6 +9,8 @@ Modes (``--mode`` or ``MCP_FAKE_MODE``):
   normal       full service (default)
   crash-now    exit before reading any request
   crash-list   answer initialize, then exit on tools/list
+  bad-list     answer initialize, then violate the protocol on tools/list
+               (result.tools is a string, not an array)
   crash-call   answer initialize + tools/list, then exit on tools/call
   malformed    answer initialize with a non-JSON line
   hang         never answer any request (reader exits on EOF)
@@ -195,6 +197,10 @@ def main(argv: list[str]) -> int:
         elif method == "tools/list":
             if mode == "crash-list":
                 return 8
+            if mode == "bad-list":
+                # Protocol violation: MCP requires result.tools to be an array.
+                _result(req_id, {"tools": "not-an-array"})
+                continue
             saw_list = True
             _result(req_id, {"tools": TOOLS})
         elif method == "tools/call":

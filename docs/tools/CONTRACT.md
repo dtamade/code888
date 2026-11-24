@@ -805,6 +805,20 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
   （`mcp tool error: …`，保留连接）与传输/解码失败
   （`mcp wire: transport failure: …`，关连接 + 退避）；错误文本上限
   `kMcpWireMaxErrorText = 2048`。
+- **wire 异常文本可区分（T-24b，2026-11-24）**：`initialize` / `list` / `call`
+  三处 `except` 一律经单源助手 `McpWireExceptText(AOp, E)` 渲染，形如
+  `mcp wire: <op> failed [<类别>]: <原因>`——前缀稳定（既有消费者与日志按
+  前缀分类）、类别取自 core 单源 `AgentErrorCodeName`
+  （`transport`/`timeout`/`protocol`/`config`…；非 `EAgentError` 记
+  `unhandled`，防御位）、原因透传异常 `Message`，整体受
+  `kMcpWireMaxErrorText` 约束（与工具错误回喂同预算）。**行为不变**：失败
+  仍是 fail-closed 返回 + 具名 `AErr`，关连接/退避仅由既有调用方
+  （`McpStartServer`→`NoteStartFailure`、`McpWireCallTool` 传输分支）决定。
+  动机：改造前三处把异常压成同一句通用文本，「子进程死」与「对端协议违约」
+  在用户/模型可见面完全同形。门测
+  `tests/tools/test_tools.lpr::TestMcpWireFailureTextObservable`（fixture
+  `crash-list`→`[transport]`、`bad-list`→`[protocol]`、`crash-now`→
+  initialize `[transport]`，并断言两类文本必须不同）。
 - **CLI/TUI 只读面（T-24）**：CLI `mcp list|status`（`--format plain|json`，
   无位置参数；配置非法退出 3，单 server 失败仅 stderr）；TUI `/mcps
   [list|status]` 经 `IMcpStatusPort` 窄口读 store 快照（不触 wire）。

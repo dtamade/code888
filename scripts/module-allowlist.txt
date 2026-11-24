@@ -1657,9 +1657,11 @@ code888.tools.mcp.store	nextpas.core.text.conv	baseline	-
 code888.tools.mcp.wire	code888.tools.mcp.store	baseline	-
 code888.tools.mcp.wire	code888.version	baseline	-
 code888.tools.mcp.wire	nextpas.core.agent.base	baseline	-
+code888.tools.mcp.wire	nextpas.core.agent.errors	baseline	-
 code888.tools.mcp.wire	nextpas.core.agent.tools.mcp	baseline	-
 code888.tools.mcp.wire	nextpas.core.agent.tools.mcp.transport	baseline	-
 code888.tools.mcp.wire	nextpas.core.base	baseline	-
+code888.tools.mcp.wire	nextpas.core.exception	baseline	-
 code888.tools.mcp.wire	nextpas.core.json	baseline	-
 code888.tools.mcp.wire	nextpas.core.json.value	baseline	-
 code888.tools.mcp.wire	nextpas.core.process	baseline	-

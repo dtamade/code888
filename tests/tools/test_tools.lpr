@@ -4441,6 +4441,127 @@ begin
   end;
 end;
 
+{ ── 观测性门（T-24b，外部阻塞 ③ 解除）：wire 失败文本必须自带类别与原因 ──
+  改造前 ListTools / Initialize 的异常一律压成通用句（'mcp wire: list failed'
+  与 'mcp wire: initialize failed'），「子进程死掉」与「对端协议违约」在用户/
+  模型可见面完全同形：既无法归因，也无法据此选择重试还是改配置。
+  本门用两个确定性 stdio fake 模式造出两类失败，断言：
+  ① 稳定前缀保留（既有消费者按前缀分类）；② 类别标记（core 单源
+  AgentErrorCodeName）；③ 原因片段透传；④ 两类文本必须不同。 }
+
+function WireProbeConnectList(const AName, AMode: string;
+  out AErr: string): Boolean;
+var
+  D: TMcpServerDef;
+  Names: TStringArray;
+  Args: TStringArray;
+  CErr: string;
+begin
+  AErr := '';
+  McpClear;
+  D := Default(TMcpServerDef);
+  D.Name := AName;
+  D.Command := Python3Path;
+  D.Url := '';
+  D.State := mssAlive;
+  if not McpRegisterServer(D) then
+  begin
+    AErr := 'setup: register failed';
+    Exit(False);
+  end;
+  if not McpInitBegin(AName) then
+  begin
+    AErr := 'setup: init begin failed';
+    Exit(False);
+  end;
+  if not McpInitAddHandshake(AName, 'stdio:' + Python3Path) then
+  begin
+    AErr := 'setup: init handshake failed';
+    Exit(False);
+  end;
+  if not McpInitFinish(AName) then
+  begin
+    AErr := 'setup: init finish failed';
+    Exit(False);
+  end;
+  if not McpInitComplete(AName) then
+  begin
+    AErr := 'setup: init complete failed';
+    Exit(False);
+  end;
+  SetLength(Args, 3);
+  Args[0] := FixtureMcpServerPath;
+  Args[1] := '--mode';
+  Args[2] := AMode;
+  if not code888.tools.mcp.wire.McpWireConnectEx(GetMcpStore, AName,
+    Python3Path, Args, nil, 5000, nil, CErr) then
+  begin
+    AErr := 'setup: connect failed: ' + CErr;
+    Exit(False);
+  end;
+  Result := code888.tools.mcp.wire.McpWireListTools(GetMcpStore, AName,
+    5000, Int64(GetTickCount64), nil, Names, AErr);
+end;
+
+procedure TestMcpWireFailureTextObservable;
+var
+  TOk, POk, IOk: Boolean;
+  TErr, PErr, IErr: string;
+  Args: TStringArray;
+begin
+  if Python3Path = '' then
+  begin
+    CheckTrue(True, 'python3 unavailable: fixture tests skipped');
+    Exit;
+  end;
+  TOk := False;
+  POk := False;
+  IOk := False;
+  TErr := '';
+  PErr := '';
+  IErr := '';
+  try
+    { 传输类：子进程在 tools/list 前退出（crash-list → exit 8）。 }
+    TOk := WireProbeConnectList('obsxport', 'crash-list', TErr);
+    CheckFalse(TOk, 'transport-class list fails');
+    CheckTrue(Pos('mcp wire: list failed', TErr) = 1,
+      'stable prefix kept: ' + TErr);
+    CheckTrue(Pos('[transport]', TErr) > 0, 'transport class token: ' + TErr);
+    CheckTrue(Pos('mcp stdio', TErr) > 0, 'transport cause carried: ' + TErr);
+
+    { 协议类：tools/list 的 result.tools 非数组 → core 抛 aecProtocol。 }
+    POk := WireProbeConnectList('obsxproto', 'bad-list', PErr);
+    CheckFalse(POk, 'protocol-class list fails');
+    CheckTrue(Pos('mcp wire: list failed', PErr) = 1,
+      'stable prefix kept: ' + PErr);
+    CheckTrue(Pos('[protocol]', PErr) > 0, 'protocol class token: ' + PErr);
+    CheckTrue(Pos('tools/list', PErr) > 0, 'protocol cause carried: ' + PErr);
+
+    { 可区分性：两类失败的可见文本必须不同（改造前逐字节相同）。 }
+    CheckTrue(TErr <> PErr, 'two failure classes distinguishable');
+
+    { 单源：同一 helper 覆盖 initialize 异常（crash-now → exit 7）。 }
+    SetLength(Args, 3);
+    Args[0] := FixtureMcpServerPath;
+    Args[1] := '--mode';
+    Args[2] := 'crash-now';
+    IOk := code888.tools.mcp.wire.McpWireConnectEx(GetMcpStore, 'obsxinit',
+      Python3Path, Args, nil, 5000, nil, IErr);
+    CheckFalse(IOk, 'initialize fails on crash-now');
+    CheckTrue(Pos('mcp wire: initialize failed', IErr) = 1,
+      'initialize prefix kept: ' + IErr);
+    CheckTrue(Pos('[transport]', IErr) > 0,
+      'initialize class token: ' + IErr);
+    CheckTrue(Pos('mcp stdio', IErr) > 0,
+      'initialize cause carried: ' + IErr);
+  finally
+    code888.tools.mcp.wire.McpWireClose('obsxport');
+    code888.tools.mcp.wire.McpWireClose('obsxproto');
+    code888.tools.mcp.wire.McpWireClose('obsxinit');
+    McpClear;
+  end;
+end;
+
 procedure TestMcpGatewayDisabledRefusesExecution;
 var
   Reg: TToolRegistry;
@@ -9984,6 +10105,7 @@ begin
   T.Test('T-24 mcp allowlist disabled', @TestT24AllowlistDisabled);
   T.Test('T-24 mcp start failure isolation', @TestT24StartFailureIsolation);
   T.Test('T-24 mcp crash recovery', @TestT24CrashRecovery);
+  T.Test('T-24b mcp wire failure text observable', @TestMcpWireFailureTextObservable);
   T.Test('T-24 mcp empty config zero cost', @TestT24EmptyConfigZeroCost);
   T.Test('K6.1 registry meta', @TestRegistryMeta);
   T.Test('K6.9 media schema', @TestMediaSchema);
