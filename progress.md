@@ -17768,3 +17768,13 @@
 - **语义澄清（门抓出的认知错误）**：`McpIsReady` 反映 init 握手阶梯（列举前已完成），列出失败的可观察面是「server 标 `mssDead` + 不可达退避」——断言已按真实契约修正，未把「ready」当目录就绪。
 - **文档**：ROADMAP §0 外部阻塞 ② 标解除（保留删除线原文）；RELEASE-0.1.0 §3 对应行标已解决；tools CONTRACT 增「inputSchema 端到端 fail-closed」节；GEN 4093→4094。
 - **未验**：真机/公网 MCP 服务器仍非本门覆盖（fixture 为本地 stdio fake）。
+
+## R-B89 — MC5 通知可观测面：`control/status.notify`（2026-11-24）
+
+- **动机**：上一刀把「为什么没收到通知」的决策做成纯面，但用户/运维侧仍不可察——静默无解释。本刀给它一个**真实消费面**：`code888/control/status`（已由 `server.client`、udsrpc/tcprpc 短命令、relay 消费）新增加性 `notify` 段。
+- **实现**：`code888.server.notify` 台账表加全局聚合（`SentTotal` + `SkipCounts[TNotifySkip]`）与唯一写点 `NotifyTableRecordSent/RecordSkip`、纯读 `NotifyStatsOf`、单源名 `NotifyStateName`；`TAgentServer` 增 `NotifyStatsSnapshot/NotifyStateSnapshotNamed`，`control/status` 输出 `notify{state,sessions,sent,suppressed,evictions,skips{按原因}}`。**无第二套计数**（与每会话台账同一写点）。
+- **门**：纯面 `TestNotifyTableAggregates`（聚合/逐原因/`nsSend` no-op/多会话不串账）+ `TestNotifyStateNames`；RPC `TestNotifyControlStatusObservability`（独立 server 实例做绝对值断言：1 发 → 1 sent；窗口内同类 → coalesced 桶；关总闸 → disabled 桶；`suppressed=2`；卸载渠道后 `state=unknown`）。test_notify **15/0/0**、test_agent **186/0/0**。
+- **负控两组（逐字节恢复，sha256 -c 通过）**：① 干净移除整个 `notify` 段 → **仅**本门红（185/1，`status carries notify object`）；② 撤 `Inc(ATable.SentTotal)` → 纯面 14/1（`sent counted globally`）+ RPC 185/1（`one sent`）——数值承重。附注：首版 NC 用行级替换破坏了 `B.BeginObject/EndObject` 配平，导致 3 门红（`control ping/status/shutdown` 也红），已判定为**不干净的负控**并重做为整段移除。
+- **途中门抓到的隔离缺陷**：RPC 门初版复用共享 `GServer`，台账被其他用例污染（`sessions=4` 而非 1）→ 改为独立 `TAgentServer` 实例，断言绝对值。
+- **文档**：server CONTRACT §9.46 增观测面节（语义 + 唯一写点 + 门/负控）；GEN 4094→4097。
+- **未验**：仍是引擎侧面——真机/公网送达、权限弹窗与 token 轮换未验。

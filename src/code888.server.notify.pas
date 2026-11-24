@@ -86,6 +86,19 @@ type
     Entries: array[0..kNotifyLedgerCap - 1] of TNotifyLedgerEntry;
     Count: Integer;
     Evictions: Int64;
+    { 全局聚合（观测面单源）：已发总数 + 逐跳过原因计数。只增不减，
+      与每会话台账独立——用于回答「为什么没收到通知」。 }
+    SentTotal: Int64;
+    SkipCounts: array[TNotifySkip] of Int64;
+  end;
+
+  { 观测快照（`code888/control/status` 的 notify 段单源）。 }
+  TNotifyStats = record
+    Sessions: Integer;
+    SentTotal: Int64;
+    SuppressedTotal: Int64;
+    Evictions: Int64;
+    Skips: array[TNotifySkip] of Int64;
   end;
 
   TNotifyParams = record
@@ -169,6 +182,21 @@ function NotifyTableFind(const ATable: TNotifyLedgerTable;
   const ASession: string): Integer;
 function NotifyTableEnsure(var ATable: TNotifyLedgerTable;
   const ASession: string; ANowMs: Int64): Integer;
+
+{ 台账表记账（唯一写点）：每会话台账 + 全局聚合同时更新。
+  `NotifyTableRecordSent` 计已发；`NotifyTableRecordSkip` 计逐原因跳过
+  （`nsSend` 是 no-op，防误用把「应发」记成「已跳过」）。 }
+procedure NotifyTableRecordSent(var ATable: TNotifyLedgerTable;
+  const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest);
+procedure NotifyTableRecordSkip(var ATable: TNotifyLedgerTable;
+  const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest;
+  ASkip: TNotifySkip);
+
+{ 观测快照（纯读；`SuppressedTotal` = 各跳过原因之和）。 }
+function NotifyStatsOf(const ATable: TNotifyLedgerTable): TNotifyStats;
+
+{ 注册态稳定名（观测面/日志用；与 TNotifyState 一一对应）。 }
+function NotifyStateName(AState: TNotifyState): string;
 
 implementation
 
@@ -534,6 +562,57 @@ begin
   ATable.Entries[Result].Ledger := Default(TNotifyLedger);
   ATable.Entries[Result].Ledger.Session := ASession;
   ATable.Entries[Result].LastTouchMs := ANowMs;
+end;
+
+
+procedure NotifyTableRecordSent(var ATable: TNotifyLedgerTable;
+  const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest);
+var
+  Idx: Integer;
+begin
+  Idx := NotifyTableEnsure(ATable, ASession, ANowMs);
+  NotifyNoteSent(ATable.Entries[Idx].Ledger, AReq);
+  Inc(ATable.SentTotal);
+end;
+
+procedure NotifyTableRecordSkip(var ATable: TNotifyLedgerTable;
+  const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest;
+  ASkip: TNotifySkip);
+var
+  Idx: Integer;
+begin
+  if ASkip = nsSend then
+    Exit;
+  Idx := NotifyTableEnsure(ATable, ASession, ANowMs);
+  NotifyNoteSkipped(ATable.Entries[Idx].Ledger, AReq, ASkip);
+  Inc(ATable.SkipCounts[ASkip]);
+end;
+
+function NotifyStatsOf(const ATable: TNotifyLedgerTable): TNotifyStats;
+var
+  S: TNotifySkip;
+begin
+  Result.Sessions := ATable.Count;
+  Result.SentTotal := ATable.SentTotal;
+  Result.Evictions := ATable.Evictions;
+  Result.SuppressedTotal := 0;
+  for S := Low(TNotifySkip) to High(TNotifySkip) do
+  begin
+    Result.Skips[S] := ATable.SkipCounts[S];
+    Result.SuppressedTotal := Result.SuppressedTotal + ATable.SkipCounts[S];
+  end;
+end;
+
+function NotifyStateName(AState: TNotifyState): string;
+begin
+  if AState = nstRegistered then
+    Result := 'registered'
+  else if AState = nstTokenInvalid then
+    Result := 'token-invalid'
+  else if AState = nstDenied then
+    Result := 'denied'
+  else
+    Result := 'unknown';
 end;
 
 end.

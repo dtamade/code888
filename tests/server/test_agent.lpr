@@ -615,6 +615,90 @@ begin
 end;
 
 { 零成本：未装配渠道 = 零派发、零台账（默认路径行为与改造前逐字节一致）。 }
+{ MC5 观测面：`control/status.notify` 必须能回答「为什么没收到通知」——
+  state + 每会话数 + 已发/已跳过 + 逐原因计数（名字走单源 NotifySkipName）。
+  用独立 server 实例，避免共享 GServer 上其他用例的台账污染（绝对值断言）。 }
+procedure TestNotifyControlStatusObservability;
+var
+  Srv: TAgentServer;
+  Ch: TNotifyProbe;
+  D: TJsonRpcDecodeResult;
+  Root, NotifyObj, Skips, V: TJsonValue;
+  L: TNotifyLedger;
+  Home: string;
+begin
+  Home := '/tmp/code888-notifyobs-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  Ch := TNotifyProbe.Create;
+  Ch.Result.Failure := nfDelivered;
+  try
+    Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",'
+        + '"params":{"id":"notifyobs-1","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+
+      { 一次真发。 }
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notifyobs-1","text":"a","operationId":"obs-a"}}');
+      CheckTrue(D.Ok, 'turn 1 ok');
+
+      { 同会话同类窗口内 → 合并（不得打扰用户）。 }
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":3,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notifyobs-1","text":"b","operationId":"obs-b"}}');
+      CheckTrue(D.Ok, 'turn 2 ok');
+
+      { 关总闸 → 决策层跳过（disabled 桶）。 }
+      Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch),
+        Default(TNotifyParams));
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notifyobs-1","text":"c","operationId":"obs-c"}}');
+      CheckTrue(D.Ok, 'turn 3 ok');
+      CheckEqual(1, Ch.Calls, 'only the first turn reached the channel');
+
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":5,"method":"code888/control/status","params":{}}');
+      CheckTrue(D.Ok, 'status ok: ' + D.ErrorMessage);
+      Root := JsonParse(D.Msg.Result).Root;
+      NotifyObj := Root.ObjectGet('notify');
+      CheckTrue(NotifyObj.IsValid and NotifyObj.IsObject,
+        'status carries notify object');
+      CheckEqual('registered', NotifyObj.ObjectGet('state').AsStr.ToString,
+        'state named (channel present)');
+      CheckEqual(Int64(1), NotifyObj.ObjectGet('sessions').AsInt,
+        'one session tracked');
+      CheckEqual(Int64(1), NotifyObj.ObjectGet('sent').AsInt, 'one sent');
+      CheckEqual(Int64(2), NotifyObj.ObjectGet('suppressed').AsInt,
+        'two suppressed');
+      CheckEqual(Int64(0), NotifyObj.ObjectGet('evictions').AsInt,
+        'no eviction');
+      Skips := NotifyObj.ObjectGet('skips');
+      CheckTrue(Skips.IsValid and Skips.IsObject, 'skips object present');
+      CheckEqual(Int64(1), Skips.ObjectGet('coalesced').AsInt,
+        'coalesced bucket explains silence');
+      CheckEqual(Int64(1), Skips.ObjectGet('disabled').AsInt,
+        'disabled bucket explains silence');
+      CheckEqual(Int64(0), Skips.ObjectGet('duplicate').AsInt,
+        'duplicate bucket zero');
+      V := Skips.ObjectGet(NotifySkipName(nsCoalesced));
+      CheckTrue(V.IsValid, 'bucket key is the single-source name');
+      L := Srv.NotifyLedgerFor('notifyobs-1');
+      CheckEqual(Int64(1), L.SentCount, 'per-session ledger agrees');
+
+      { 卸载渠道 → state 退化为 unknown（不是假装 registered）。 }
+      Srv.SetNotifyChannel(nil, Default(TNotifyParams));
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":6,"method":"code888/control/status","params":{}}');
+      Root := JsonParse(D.Msg.Result).Root;
+      CheckEqual('unknown', Root.ObjectGet('notify').ObjectGet('state')
+        .AsStr.ToString, 'unconfigured state is unknown');
+    finally
+      Srv.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+    Srv.Free;
+  end;
+end;
+
 procedure TestNotifyUnconfiguredZeroCost;
 var
   D: TJsonRpcDecodeResult;
@@ -9185,6 +9269,7 @@ begin
   T.Test('MC5 notify channel failure never load-bearing', @TestNotifyChannelFailureDoesNotAffectTurn);
   T.Test('MC5 notify token-invalid stops delivery', @TestNotifyTokenInvalidStopsDelivery);
   T.Test('MC5 notify unconfigured zero cost', @TestNotifyUnconfiguredZeroCost);
+  T.Test('MC5 notify control/status observability', @TestNotifyControlStatusObservability);
   T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
   T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
   T.Test('sessionId required single-source (R714)', @TestServerSessionIdRequiredSingleSource);
