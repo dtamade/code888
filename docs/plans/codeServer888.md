@@ -359,6 +359,7 @@ FULL=1 make test
 - **MC4 栈选择门**：同一目标设备比较打包 WebView 与具原生交互能力的跨平台方案，任务固定为中文输入法/键盘遮挡、长代码块与 diff 滚动、附件分享、杀进程后草稿/会话恢复。记录内存、输入延迟和丢帧后再选栈；共享 reducer 的相同事件录制须产生相同最终视图。
   - **仓内可验的一半已落（2026-11-24）**：`TestViewDeterministicFromRecording`（`tests/server/test_agent.lpr`）——同一 `events.jsonl` 录制两次独立 `LoadSession`，快照全字段（身份/状态/消息/部件/工具/错误归属）+ TUI 派生投影（Side/Todo）必须逐字符一致；门内自带负控（改一条录制 → 视图必须不同）。**产品级负控**：`TSession.SnapshotOf` 清空消息文本 → 门红（172/9），逐字节恢复后 `test_agent` 181/0、`test-server` 9 套 452/0 RC=0、docs-check PASS。**设备项（真机内存/输入延迟/丢帧、输入法/键盘遮挡、滚动、附件分享、杀进程恢复）仍待真机，不得以仓内门替代**。
 - **MC5 外部边界**：Web Push、APNs、FCM 分渠道；使用平台可用的用户可见通知，静默唤醒只作尽力优化。记录送达/延迟/权限拒绝，缺失通知不丢任务；点开后以引擎状态为准。不得在仓内 fake/回环验收后标记公网、后台或 iOS 真机通过。
+  - **仓内可验的一半已落（2026-11-24，提交 `2cc6cb1c`）**：新增纯面单元 `code888.server.notify` + 窄口 `IServerNotifyChannel`（null 通道显式 `nfPermanent`，绝不伪造成功）+ `TAgentServer.SetNotifyChannel`，接三条派发点：turn 同步终态、异步终态（tramp）、断点待批准命中。**只拥有引擎侧**「何时发/发什么/失败怎么归类/注册态怎么迁移」，投递仍在仓外 codelink/hub。不变量 N1–N5 各有门：N1 通知永不承重（渠道抛异常 turn 结果不变）、N2 只三类终态/待批准、N3 去重键 (session,turnId,kind) 重放不二次打扰、N4 同会话同类 60s 合并（边界 `<`）、N5 三渠道失败归类 + 令牌失效摘注册 + 429 Retry-After 作退避下限（封顶 60s）。台账为**每会话有界表**（64 项 LRU + `Evictions`）——单条全局台账会让多会话互踩去重窗口（本轮由门抓出并改正）。门：`test_notify` 13/0/0、`test_agent` +5（185/0/0）、`test-server` 10 套 **469/0/6** RC=0。负控四组（撤 N3 去重→12/1；反 LRU→11/2；撤 N5 迁移→12/1；撤 N1 吞异常→agent 184/1）均精确红、逐字节恢复（sha256 校验）后复绿。证据 `build/logs/mc5/`。**真机/公网送达、权限弹窗、token 轮换、APNs sandbox/prod 仍待设备与 hub 联调，不得以本层门替代。**
 
 **阶段收口顺序**：本阶段 focused 门与负控通过→文档/依赖门通过→公共接口或实现阶段收尾时跑扩大测试→只提交本阶段清单→更新 ROADMAP §0。docs-only 轮只跑文档与一致性门，不重跑未改代码的全量或借用旧结果报本轮通过。
 

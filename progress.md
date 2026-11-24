@@ -17739,3 +17739,14 @@
 - **能力登记**：`scripts/core-required-symbols.txt` 增 `AgentErrorCodeName`；allowlist 由 `module-allowlist-regen.sh` 重建（新增 `nextpas.core.agent.errors`、`nextpas.core.exception` 两条边）。
 - **诚实边界**：`unhandled` 类别（非 `EAgentError`）为防御位，仓内无确定性构造路径，故门未覆盖；如需覆盖须先有注入点，不在本轮伪造。
 - **下一步**：MC4 栈选择门 / 设备轮（真机内存、输入延迟、丢帧、输入法/键盘遮挡、滚动、分享、杀进程恢复）；MC5 接口层与失败语义。
+
+## R-B87 — MC5 离场通知接口层与失败语义（引擎侧，2026-11-24）
+
+- **时间**：2026-11-24。目标：MC5「客户端通知适配」中**仓内可验的一半**——引擎侧决策、渠道窄口与失败语义；真机/公网送达仍不验（§6e.6 纪律）。
+- **实现**：新纯面单元 `code888.server.notify`（零 IO/线程，仅 `core.base`）：类别 `TNotifyKind`（完成/失败/待批准）、决策 `NotifyDecide`（跳过原因 8 值单源）、每会话台账 + **有界台账表**（`kNotifyLedgerCap=64` + LRU + `Evictions`）、三渠道失败归类 `NotifyClassify`、注册态迁移 `NotifyApplyOutcome`、退避 `NotifyRetryDelayMs`（1s 翻倍/封顶 60s/429 Retry-After 作下限）、词表与文本单行归一、`TServerNotifyNullChannel`（显式永久失败，不伪造成功）。接入 `TAgentServer.SetNotifyChannel` + `NotifyStateSnapshot`/`NotifyLedgerFor`/`NotifyLedgerCount`/`NotifyLedgerEvictions`；派发点三处：turn 同步终态、异步终态 tramp、断点待批准命中。
+- **设计缺陷由门抓出**：首版台账是单条全局记录 → 多会话会互踩去重窗口（测试 4 `nothing suppressed without channel` 红暴露）；改为每会话有界 LRU 表并补表门（容量/LRU/触达存活/跨会话隔离）。
+- **红→绿**：先写 13 门纯面（实现缺席），再以「朴素第一版」（恒发/只分成败/不迁移/恒基值退避）取真红 **4 passed / 8 failed**（RC=1）→ 实现后 **13/0/0**；过程中修自身边界 bug（文本恰好等于上限仍补省略号）。
+- **负控四组**（各先红后逐字节恢复，`sha256sum -c` 四文件全成功）：① 撤 N3 去重 → 12/1（`same turn+kind duplicate`）；② 反 LRU（淘汰最新）→ 11/2；③ 撤 N5 注册态迁移 → 12/1（`token invalid changes`）；④ 撤 N1 吞异常（`except raise`）→ test_agent 184/1（`channel failure never load-bearing`）。
+- **验证**：`test_notify` **13/0/0**；`test_agent` **185/0/0**（+4 门：终态恰一次/渠道异常不承重/令牌失效停投/未装配零成本，另在断点 per-hit 门内加待批准恰一次断言）；`make test-server` 10 套 **469/0/6** RC=0；docs-check PASS；check-modules PASS（edges=3359）；GEN 4076→**4093**（binaries 110→111）。
+- **证据**：`build/logs/mc5/`（`red-naive.log`、`green*.log`、`nc-{n1,n3,n5,lru}.log`、`agent-gates*.log`、`test-server.log`、`sha-pre-nc.txt`）。
+- **诚实边界**：`nfChannelError` 与 `unhandled` 类别无确定性触发路径（须先有渠道注入点），本轮只作防御位、门未覆盖；真机送达/权限弹窗/token 轮换/APNs 环境待 MC5 设备与 hub 联调。
