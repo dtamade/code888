@@ -17750,3 +17750,10 @@
 - **验证**：`test_notify` **13/0/0**；`test_agent` **185/0/0**（+4 门：终态恰一次/渠道异常不承重/令牌失效停投/未装配零成本，另在断点 per-hit 门内加待批准恰一次断言）；`make test-server` 10 套 **469/0/6** RC=0；docs-check PASS；check-modules PASS（edges=3359）；GEN 4076→**4093**（binaries 110→111）。
 - **证据**：`build/logs/mc5/`（`red-naive.log`、`green*.log`、`nc-{n1,n3,n5,lru}.log`、`agent-gates*.log`、`test-server.log`、`sha-pre-nc.txt`）。
 - **诚实边界**：`nfChannelError` 与 `unhandled` 类别无确定性触发路径（须先有渠道注入点），本轮只作防御位、门未覆盖；真机送达/权限弹窗/token 轮换/APNs 环境待 MC5 设备与 hub 联调。
+
+## 合并收口 — MC1–MC5 分支合入 app main（2026-11-24）
+
+- **动作**：`git merge --no-ff task/mc1-session-ownership-20261119`（分支 HEAD `8f3f8869`，47 刀）→ main merge commit **`da574172`**。合并前 main 干净、停在 `76e5c04f`，`merge-base --is-ancestor` 确认可 ff，按仓内既有惯例用 `--no-ff` 保留合入点。
+- **范围**：63 文件 +18142/−3101；新增 `runtime.activity`、`server.activity`、`server.sessions`、`server.opid`、`server.notify`、`tests/runtime/test_activity.lpr`、`tests/server/test_notify.lpr`、`tests/server/test_sessions.lpr`、活动基准两件与 stream fixture。
+- **合并后本树验收（真实 RC）**：`FULL=1 make test` **90 套 3916 passed / 0 failed / 6 skipped，RC=0**；`check-core` PASS（195 能力，missing 0，core `0569429ddd` src dirty 0）；`check-modules` PASS（allowlist body fresh）；`docs-check` PASS；`gen-test-count --check` PASS；`git diff --check` 干净；工作树 clean。
+- **未验**：`bench-check` 未在合并后重跑（32 门为 MC3 冻结口径，需新基准日志）；MC4 真机项与 MC5 真机送达仍待设备/凭据。
