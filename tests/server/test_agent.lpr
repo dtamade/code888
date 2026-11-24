@@ -8115,6 +8115,208 @@ begin
   end;
 end;
 
+{ MC3 行为门矩阵①：版本缺口。inbox 窗口首 seq 与 cursor 不连续（丢过事件）
+  或 cursor 超前时，Drain 必须 reset（客户端以快照重锚），且 reset 不夹带
+  半截增量。紧邻边界仍正常投递。 }
+procedure TestActivityGapReset;
+var
+  Box: TActivityInbox;
+  E, OutE: TActivityEvents;
+  Reset: Boolean;
+  Cur: Int64;
+begin
+  Box := TActivityInbox.Create;
+  try
+    { 窗口从 seq=5 起（1..4 视为已丢）：cursor=2 有缺口。 }
+    SetLength(E, 2);
+    E[0] := Default(TActivityEvent);
+    E[0].TurnId := 'g1'; E[0].Seq := 5; E[0].Kind := aekBlockAppend; E[0].Text := 'a';
+    E[1] := Default(TActivityEvent);
+    E[1].TurnId := 'g1'; E[1].Seq := 6; E[1].Kind := aekBlockAppend; E[1].Text := 'b';
+    Box.OnActivity(E);
+    Box.Drain(2, 256, OutE, Reset);
+    CheckTrue(Reset, 'seq gap resets');
+    CheckEqual(0, Length(OutE), 'gap carries no partial delta');
+    { cursor 超前（脏/旧 cursor）：reset。 }
+    Box.Drain(999, 256, OutE, Reset);
+    CheckTrue(Reset, 'future cursor resets');
+    { 紧邻边界：cursor=4 取 5..6，不 reset。 }
+    Cur := Box.Drain(4, 256, OutE, Reset);
+    CheckFalse(Reset, 'contiguous cursor ok');
+    CheckEqual(2, Length(OutE), 'two events after gap boundary');
+    CheckEqual(Int64(6), Cur, 'tail seq');
+  finally
+    Box.Free;
+  end;
+end;
+
+{ MC3 行为门矩阵②：订阅 ACK 是主动推送的唯一判别条件。同一 server、同一
+  provider、同一工作负载，唯一差异 = 是否发过 activity/stream（ACK）：
+  未订阅 → 整轮完成后 sink 里不得出现任何 code888/activity 帧；订阅后
+  同规模一轮 → 必须有推送帧。不能用「读一条通知」或固定旁听超时代替。 }
+procedure TestActivityNoPushBeforeAck;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Pool: IThreadPool;
+  Job: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Frames: string;
+  I: Integer;
+begin
+  Home := TestTmpRoot('agent-mc3ack') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":100,"method":"code888/session/create","params":{"id":"mc3-ack","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'create ok');
+
+    { 第一轮：未订阅（无 ACK）→ 完成后 sink 不得有活动推送帧。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":101,"method":"code888/turn/run","params":{"sessionId":"mc3-ack","text":"go"}}');
+    Job.Server := Server; Job.Msg := DR.Msg; Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    I := 0;
+    while (Prov.Current = nil) and (I < 20000) do
+    begin
+      MsSleep(1); Inc(I);
+    end;
+    CheckTrue(Prov.Current <> nil, 'turn1 completion created');
+    Prov.ReleaseCurrent;
+    CheckTrue(Job.DoneEv.WaitTimeout(20000000000), 'turn1 admitted');
+    Frames := K4DrainSink(Sink);
+    CheckTrue(Pos('"method":"code888/activity"', Frames) <= 0,
+      'no activity push before ack (frames=' + IntToStr(Length(Frames)) + ')');
+
+    { 订阅（ACK）后再跑一轮 → 必须有推送帧。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":102,"method":"code888/activity/stream","params":{"sessionId":"mc3-ack","cursor":0}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'subscribe ok');
+    CheckTrue(JsonParse(R.Result).Root.ObjectGet('ack').AsBool, 'ack flag');
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":103,"method":"code888/turn/run","params":{"sessionId":"mc3-ack","text":"go2"}}');
+    Job.Server := Server; Job.Msg := DR.Msg; Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    I := 0;
+    while (Prov.Current = nil) and (I < 20000) do
+    begin
+      MsSleep(1); Inc(I);
+    end;
+    CheckTrue(Prov.Current <> nil, 'turn2 completion created');
+    Prov.ReleaseCurrent;
+    CheckTrue(Job.DoneEv.WaitTimeout(20000000000), 'turn2 admitted');
+    Frames := K4DrainSink(Sink);
+    CheckTrue(Pos('"method":"code888/activity"', Frames) > 0,
+      'activity push after ack');
+  finally
+    Prov.ReleaseCurrent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Server.Free;
+    Sink := nil;
+    Gates.Free;
+  end;
+end;
+
+{ MC3 行为门矩阵③：生成中重连。turn 进行中重新订阅（cursor=0）必须拿到
+  当前快照（含已生成文本）与新的 subscriptionId，且随后仍有推送帧——
+  不能要求客户端等整轮结束。 }
+procedure TestActivityReconnectMidStream;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Pool: IThreadPool;
+  Job: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Root, V: TJsonValue;
+  Frames: string;
+  Sub1, Sub2: Int64;
+  I: Integer;
+begin
+  Home := TestTmpRoot('agent-mc3reconn') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":100,"method":"code888/session/create","params":{"id":"mc3-rc","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'create ok');
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":101,"method":"code888/turn/run","params":{"sessionId":"mc3-rc","text":"go"}}');
+    Job.Server := Server; Job.Msg := DR.Msg; Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    I := 0;
+    while (Prov.Current = nil) and (I < 20000) do
+    begin
+      MsSleep(1); Inc(I);
+    end;
+    CheckTrue(Prov.Current <> nil, 'completion created');
+    CheckTrue(Prov.Current.Entered.WaitTimeout(10000000000), 'stream entered');
+
+    { 首次订阅（生成中）。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":102,"method":"code888/activity/stream","params":{"sessionId":"mc3-rc","cursor":0}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'first subscribe ok');
+    Root := JsonParse(R.Result).Root;
+    Sub1 := Root.ObjectGet('subscriptionId').AsInt;
+    CheckTrue(Sub1 > 0, 'first subscription id');
+    CheckTrue(Pos('k4-push-reply',
+      Root.ObjectGet('snapshot').RawSlice.ToString) > 0, 'first snapshot live');
+
+    { 生成中「重连」：再来一次 cursor=0，必须重新拿到当前快照与新订阅号。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":103,"method":"code888/activity/stream","params":{"sessionId":"mc3-rc","cursor":0}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'reconnect subscribe ok');
+    Root := JsonParse(R.Result).Root;
+    Sub2 := Root.ObjectGet('subscriptionId').AsInt;
+    CheckTrue(Sub2 > 0, 'reconnect subscription id');
+    V := Root.ObjectGet('snapshot');
+    CheckTrue(V.IsValid, 'reconnect snapshot');
+    CheckTrue(Pos('k4-push-reply', V.RawSlice.ToString) > 0,
+      'reconnect sees current text');
+    CheckFalse(Pos('"closed":true', V.RawSlice.ToString) > 0,
+      'reconnect snapshot still live');
+
+    Prov.ReleaseCurrent;
+    CheckTrue(Job.DoneEv.WaitTimeout(20000000000), 'turn admitted');
+    Frames := K4DrainSink(Sink);
+    CheckTrue(Pos('"method":"code888/activity"', Frames) > 0,
+      'push frames after reconnect ack');
+  finally
+    Prov.ReleaseCurrent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Server.Free;
+    Sink := nil;
+    Gates.Free;
+  end;
+end;
+
 { MC3：server 活动投影拉取面。推送型 provider 流出 k4-push-reply 后扣住，
   此时 activity/get 必须立即给出当前内容（不等整轮完成）；stream cursor=0
   回 ack+快照，同 cursor 心跳；释放完成后旧 cursor 回 reset+closed 快照。 }
@@ -8847,6 +9049,9 @@ begin
     @TestEventStreamMirrorsPersistedEvents);
   T.Test('activity server projection (MC3)', @TestActivityServerProjection);
   T.Test('activity inbox backpressure (MC3)', @TestActivityInboxBackpressure);
+  T.Test('activity seq gap reset (MC3)', @TestActivityGapReset);
+  T.Test('activity no push before ack (MC3)', @TestActivityNoPushBeforeAck);
+  T.Test('activity reconnect mid-stream (MC3)', @TestActivityReconnectMidStream);
   T.Test('event stream no hub (P2-161 W4)', @TestEventStreamNoHub);
   T.Test('response reservation preserves total capacity', @TestResponseReservationKeepsTotalCapacity);
   T.Test('response reservation minimum and legacy', @TestResponseReservationMinimumAndLegacy);
