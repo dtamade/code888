@@ -17726,3 +17726,16 @@
 - 新增 `benchmarks/activity/bench_activity.lpr` + Makefile `bench-activity-bin/bench-activity`；本机 load≈5.7 基线：apply-text 2.58ms/2000、apply-100k 184ms、Inbox.10k 3.25ms、Snapshot.copy 227µs。
 - 修 `TActivityInbox.OnActivity` O(n²)：10k 批 3.225s→3.25ms（一次扩容+一次裁剪）。
 - 门：test_agent 177/0；连接面与门限冻结未做。
+
+## R-B86 — T-24b MCP wire 失败文本可区分（2026-11-24）
+
+- **时间**：2026-11-24。目标：解除 ROADMAP §0 外部阻塞 ③（`McpWireListToolDefs` 把 `ListTools` 异常压成通用文本），提交 `a028c6d5`。
+- **缺陷面**：`list` / `initialize` / `call` 三处 `except` 一律写死通用句；「子进程死」（aecTransport）与「对端协议违约」（aecProtocol）在用户/模型可见面完全同形——不可归因，也无法据此选择重试还是改配置。
+- **改法**：单源助手 `McpWireExceptText(AOp, E)` → `mcp wire: <op> failed [<类别>]: <原因>`；类别取 core 单源 `AgentErrorCodeName`（非 `EAgentError` 记 `unhandled`），原因透传 `Message`，整体仍受 `kMcpWireMaxErrorText=2048`。前缀稳定、**行为不变**（关连接/退避仍只由 `McpStartServer`→`NoteStartFailure` 与 `McpWireCallTool` 传输分支决定）。
+- **红门**：fixture 新模式 `bad-list`（`tools/list` 的 `result.tools` 非数组）+ `TestMcpWireFailureTextObservable`（前缀/类别/原因 + 两类文本必须不同 + initialize 单源腿）。红 `test_tools` **395 passed / 1 failed** RC=1（`transport class token: mcp wire: list failed`）→ 绿 **396/0/0** RC=0。
+- **负控**（两次，均先红后逐字节恢复，`sha256 -c` 成功）：① 三处退回通用句 → 395/1（同失败点）；② 保留类别标记、丢弃原因 → 395/1（失败点转为 `transport cause carried`）。
+- **真实面证据**：`build/logs/mcp-obs/cli-probe.log` — 真 CLI + 三个 fake server（crash-list/bad-list/crash-now）输出三行互不相同的错误文本（含 `[transport]`/`[protocol]` 与原因）。日志：`red-gate.log`、`green-gate.log`、`negctl.log`、`negctl2.log`、`restore-green.log`、`test-server.log`、`test-full.log`、`docs-check.log`、`check-modules.log`、`check-core.log`。
+- **验证**：test_tools 396/0/0、test_agent 181/0、test-server 9 套 **452/0/6** RC=0、`FULL=1 make test` 89 套 **3899 passed / 0 failed / 6 skipped** RC=0、docs-check PASS、check-modules PASS（edges=3357）、check-core PASS（195 能力 = units 110 + symbols 85，missing 0）、GEN 4075→**4076**。
+- **能力登记**：`scripts/core-required-symbols.txt` 增 `AgentErrorCodeName`；allowlist 由 `module-allowlist-regen.sh` 重建（新增 `nextpas.core.agent.errors`、`nextpas.core.exception` 两条边）。
+- **诚实边界**：`unhandled` 类别（非 `EAgentError`）为防御位，仓内无确定性构造路径，故门未覆盖；如需覆盖须先有注入点，不在本轮伪造。
+- **下一步**：MC4 栈选择门 / 设备轮（真机内存、输入延迟、丢帧、输入法/键盘遮挡、滚动、分享、杀进程恢复）；MC5 接口层与失败语义。
