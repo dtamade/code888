@@ -25,6 +25,7 @@ uses
   code888.server.conn,
   code888.server.eventhub, { P2-161 W4：进程级会话事件环（接口签名需 TEventHub） }
   code888.server.activity, { MC3：每连接活动 inbox 类型（接口字段） }
+  code888.server.notify,   { MC5：离场通知窄口/决策/失败语义（纯面 + 接口字段） }
   code888.runtime.activity, { MC3：IActivitySink 接口字段 }
   code888.server.ide,
   code888.server.commands,
@@ -249,6 +250,15 @@ type
     { P3-bpui2 逐次命中等待上限（ms；缺省 kBreakpointWaitDefaultMs；
       SetBreakpointWaitMs 为门测缝，生产不动）。 }
     FBreakpointWaitMs: Int64;
+    { MC5 离场通知（引擎侧）：渠道由装配点注入（仓外 codelink/hub 适配器），
+      未装配即 null ⇒ 决策一律 nsNoChannel 跳过，零成本零行为变化。
+      FNotifyState/FNotifyLedgers 由 FNotifyMu 守护（turn 池线程与断点确认
+      线程都会到达）；N1 纪律：派发在终态之后、异常全吞，绝不承重。 }
+    FNotifyChannel: IServerNotifyChannel;
+    FNotifyParams: TNotifyParams;
+    FNotifyState: TNotifyState;
+    FNotifyLedgers: TNotifyLedgerTable;
+    FNotifyMu: INativeMutex;
     { 订阅表专用递归锁：事件过滤在池线程（turn hook）执行，subscribe/
       unsubscribe 在连接线程执行；hook 回调本身可发生在 FTableMut 持锁
       上下文（BindEntry/ReloadEntry 锁内 BindSession），故不能共用表锁
@@ -598,8 +608,21 @@ type
     procedure SetProviderName(const AName: string);
     { P3-bpui2 门测缝（在飞命中等待上限 ms；缺省 kBreakpointWaitDefaultMs；
       超时即暂停 fail-closed，迟到 decide 见 expired）。 }
+    { MC5：装配通知渠道（nil = 卸载，退化为 null 语义）。渠道在场即视为
+      「已注册设备」（注册生命周期在仓外通道侧）；参数 Enabled 为总闸。 }
+    procedure SetNotifyChannel(AChannel: IServerNotifyChannel;
+      const AParams: TNotifyParams);
+    { 只读观测面（门测/状态面用；快照拷贝，不暴露内部锁）。 }
+    function NotifyStateSnapshot: TNotifyState;
+    function NotifyLedgerFor(const ASession: string): TNotifyLedger;
+    function NotifyLedgerCount: Integer;
+    function NotifyLedgerEvictions: Int64;
     procedure SetBreakpointWaitMs(AMs: Int64);
     { P3-bpui2 在飞命中只读（门测轮询：turn 命中阻塞中即 True）。 }
+    { MC5 离场通知派发（终态/待批准后调用；永不抛、永不承重）。
+      turnId 为空即视为非法请求（决策层跳过），不构造兜底文本。 }
+    procedure NotifyDispatch(AKind: TNotifyKind;
+      const ASessId, ATurnId: string);
     function BreakpointHitPending(const ASessId, AId: string): Boolean;
     { M13×D-Deep7 刀 9: 生效档位（config 提取；nil → ppUnspecified；坏值 →
       ppReadOnly fail-closed——诊断/门测锚点，装配点同源单点提取） }
@@ -1169,6 +1192,12 @@ begin
     FBreakpoints := ABreakpointTable;
   { P3-bpui2：逐次命中等待上限缺省 30s（超时暂停 fail-closed）。 }
   FBreakpointWaitMs := kBreakpointWaitDefaultMs;
+  FNotifyChannel := nil;
+  FNotifyParams := Default(TNotifyParams);
+  FNotifyParams.Enabled := False;
+  FNotifyState := nstUnknown;
+  FNotifyLedgers := Default(TNotifyLedgerTable);
+  FNotifyMu := RecursiveMutex;
   FSessions := ASessions;
   FSharedSessions := ASessions <> nil;
   if FSessions <> nil then
@@ -1397,6 +1426,122 @@ procedure TAgentServer.SetProviderName(const AName: string);
 begin
   if FSharedSessions then Exit;
   FProviderName := Trim(AName);
+end;
+
+{ MC5 通知派发单源（N1/N2/N3/N4）：终态之后调用；一切异常与跳过都在
+  本过程内收敛，调用点无需 try、返回值也不参与任何裁决。 }
+procedure TAgentServer.NotifyDispatch(AKind: TNotifyKind;
+  const ASessId, ATurnId: string);
+var
+  LReq: TNotifyRequest;
+  LDecision: TNotifyDecision;
+  LResult: TNotifyResult;
+  LCh: IServerNotifyChannel;
+  LParams: TNotifyParams;
+  LIdx: Integer;
+begin
+  try
+    if (FNotifyChannel = nil) or (ASessId = '') then
+      Exit;
+    LReq.Kind := AKind;
+    LReq.Session := ASessId;
+    LReq.TurnId := ATurnId;
+    LReq.AtMs := Int64(GetTickCount64);
+    FNotifyMu.Acquire;
+    try
+      LParams := FNotifyParams;
+      LIdx := NotifyTableEnsure(FNotifyLedgers, ASessId, LReq.AtMs);
+      LDecision := NotifyDecide(FNotifyLedgers.Entries[LIdx].Ledger, LReq,
+        LParams, FNotifyState);
+      if LDecision.Skip <> nsSend then
+      begin
+        NotifyNoteSkipped(FNotifyLedgers.Entries[LIdx].Ledger, LReq,
+          LDecision.Skip);
+        Exit;
+      end;
+      LCh := FNotifyChannel;
+    finally
+      FNotifyMu.Release;
+    end;
+    { 投递在锁外：渠道实现可慢，绝不占用台账锁，也绝不阻塞已完成的 turn。 }
+    LResult := LCh.Send(LReq);
+    FNotifyMu.Acquire;
+    try
+      LIdx := NotifyTableEnsure(FNotifyLedgers, ASessId, LReq.AtMs);
+      if LResult.Failure = nfDelivered then
+        NotifyNoteSent(FNotifyLedgers.Entries[LIdx].Ledger, LReq)
+      else
+        NotifyNoteSkipped(FNotifyLedgers.Entries[LIdx].Ledger, LReq,
+          nsUnregistered);
+      NotifyApplyOutcome(LResult, FNotifyState, FNotifyState);
+    finally
+      FNotifyMu.Release;
+    end;
+  except
+    { N1：通知永不承重——任何异常（含渠道实现缺陷）都在此吞掉。 }
+  end;
+end;
+
+procedure TAgentServer.SetNotifyChannel(AChannel: IServerNotifyChannel;
+  const AParams: TNotifyParams);
+begin
+  FNotifyChannel := AChannel;
+  FNotifyParams := AParams;
+  if AChannel = nil then
+  begin
+    FNotifyState := nstUnknown;
+    Exit;
+  end;
+  { 渠道在场即视为设备已注册（注册/token 生命周期由仓外通道侧拥有；
+    失效由失败归类回退到 nstTokenInvalid，见 NotifyApplyOutcome）。 }
+  if FNotifyState = nstUnknown then
+    FNotifyState := nstRegistered;
+end;
+
+function TAgentServer.NotifyStateSnapshot: TNotifyState;
+begin
+  FNotifyMu.Acquire;
+  try
+    Result := FNotifyState;
+  finally
+    FNotifyMu.Release;
+  end;
+end;
+
+function TAgentServer.NotifyLedgerFor(const ASession: string): TNotifyLedger;
+var
+  Idx: Integer;
+begin
+  FNotifyMu.Acquire;
+  try
+    Idx := NotifyTableFind(FNotifyLedgers, ASession);
+    if Idx < 0 then
+      Result := Default(TNotifyLedger)
+    else
+      Result := FNotifyLedgers.Entries[Idx].Ledger;
+  finally
+    FNotifyMu.Release;
+  end;
+end;
+
+function TAgentServer.NotifyLedgerCount: Integer;
+begin
+  FNotifyMu.Acquire;
+  try
+    Result := FNotifyLedgers.Count;
+  finally
+    FNotifyMu.Release;
+  end;
+end;
+
+function TAgentServer.NotifyLedgerEvictions: Int64;
+begin
+  FNotifyMu.Acquire;
+  try
+    Result := FNotifyLedgers.Evictions;
+  finally
+    FNotifyMu.Release;
+  end;
 end;
 
 procedure TAgentServer.SetBreakpointWaitMs(AMs: Int64);
@@ -3975,6 +4120,16 @@ begin
   end;
 end;
 
+{ MC5 通知去重键单源：优先操作幂等键（跨重放稳定），否则用请求帧 id。 }
+function NotifyTurnKey(const AOperationId, AFrameId: string): string;
+begin
+  if AOperationId <> '' then
+    Exit('op:' + AOperationId);
+  if AFrameId <> '' then
+    Exit('id:' + AFrameId);
+  Result := '';
+end;
+
 procedure TurnMachineDoneTramp(AData: Pointer);
 var
   C: TTurnCtx;
@@ -4059,6 +4214,15 @@ begin
     except on E: TObject do ; end;
     if Assigned(Srv.FTurnDone) and (C.StartTick <> 0) then
       Srv.FTurnDone(GetTickCount64 - C.StartTick);
+    { MC5：异步终态通知（在既有终态承重点之后派发）。 }
+    if C.Msg.IdIsInt then
+      FrameId := IntToStr(C.Msg.IdInt)
+    else
+      FrameId := C.Msg.IdStr;
+    if HasResp and (Response.Kind = rkResult) then
+      Srv.NotifyDispatch(nkTurnDone, C.SessId, NotifyTurnKey(C.OperationId, FrameId))
+    else
+      Srv.NotifyDispatch(nkTurnFailed, C.SessId, NotifyTurnKey(C.OperationId, FrameId));
   finally
     try
       if Srv.FGates <> nil then
@@ -4467,6 +4631,7 @@ begin
           end;
           RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
             'turn failed: ' + E.Message, AResponse, AHasResponse);
+          NotifyDispatch(nkTurnFailed, SessId, NotifyTurnKey(OperationId, ''));
           Exit;
         end;
       end;
@@ -4535,6 +4700,8 @@ begin
     on E: Exception do ; { best-effort tap，异常吞掉保响应路，与 ignore-full 同形 }
   end;
   RespondResult(AMsg, LPayload, AResponse, AHasResponse);
+  { MC5：同步终态通知（LFrameText 上文已算好，无第二次求值）。 }
+  NotifyDispatch(nkTurnDone, SessId, NotifyTurnKey(OperationId, LFrameText));
   finally
     if AsyncHanded then
     begin
@@ -5644,6 +5811,8 @@ begin
   B.Str(HitId);
   B.EndObject;
   Srv.EmitEvent(SessId, kBreakpointHitEventKind, B.ToString);
+  { MC5：待批准通知（键 = 命中 id，逐次唯一）。 }
+  Srv.NotifyDispatch(nkApprovalPending, SessId, 'hit:' + HitId);
   { 切片等决（10ms 起 Slice 单源；poll 取决 consume 一次性；取消即停）。 }
   WaitMs := Srv.FBreakpointWaitMs;
   if WaitMs <= 0 then

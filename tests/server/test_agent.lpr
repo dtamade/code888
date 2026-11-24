@@ -48,6 +48,7 @@ uses
   code888.tools.assemble,
   code888.tools.registry,
   code888.server.ide,
+  code888.server.notify,
   code888.tools.skill,
   code888.session,
   code888.session.cursor,
@@ -451,6 +452,184 @@ procedure TestSessionTableCapValue;
 begin
   CheckEqual(Int64(4096), Int64(kAgentSessionMaxEntries),
     'session table cap 4096 like approval table');
+end;
+
+type
+  { 探针与被测接口分离：探针由测试显式拥有（普通类，显式 Free），通道对象
+    由 `IServerNotifyChannel` 引用计数拥有（SetNotifyChannel(nil) 即释放），
+    避免「接口释放 + 手动 Free」的二次释放与悬挂访问。 }
+  TNotifyProbe = class
+  public
+    Calls: Integer;
+    LastKind: TNotifyKind;
+    LastSession: string;
+    LastTurnId: string;
+    Result: TNotifyResult;
+    RaiseOnSend: Boolean;
+  end;
+
+  TRecordingNotifyChannel = class(TInterfacedObject, IServerNotifyChannel)
+  public
+    Probe: TNotifyProbe;
+    constructor Create(const AProbe: TNotifyProbe);
+    function Send(const AReq: TNotifyRequest): TNotifyResult;
+    function ChannelKind: TNotifyChannelKind;
+  end;
+
+constructor TRecordingNotifyChannel.Create(const AProbe: TNotifyProbe);
+begin
+  inherited Create;
+  Probe := AProbe;
+end;
+
+function TRecordingNotifyChannel.Send(const AReq: TNotifyRequest): TNotifyResult;
+begin
+  Probe.Calls := Probe.Calls + 1;
+  Probe.LastKind := AReq.Kind;
+  Probe.LastSession := AReq.Session;
+  Probe.LastTurnId := AReq.TurnId;
+  if Probe.RaiseOnSend then
+    raise Exception.Create('channel exploded');
+  Result := Probe.Result;
+end;
+
+function TRecordingNotifyChannel.ChannelKind: TNotifyChannelKind;
+begin
+  Result := nckFcm;
+end;
+
+function NotifyParamsOn: TNotifyParams;
+begin
+  Result.Enabled := True;
+  Result.CoalesceMs := 60000;
+end;
+
+{ N2/N3 端到端：一次 turn 终态 → 恰一条 nkTurnDone；重放同 operationId
+  不再打扰；账本可见（SentCount=1）。 }
+procedure TestNotifyTurnTerminalOnce;
+var
+  D: TJsonRpcDecodeResult;
+  Ch: TNotifyProbe;
+  L: TNotifyLedger;
+begin
+  Ch := TNotifyProbe.Create;
+  Ch.Result.Failure := nfDelivered;
+  try
+    GServer.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"notify-1","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-1","text":"hi","operationId":"op-notify-1"}}');
+      CheckTrue(D.Ok, 'turn ok: ' + D.ErrorMessage);
+      CheckEqual(1, Ch.Calls, 'exactly one notification per terminal');
+      CheckTrue(Ch.LastKind = nkTurnDone, 'kind is turn-done');
+      CheckEqual('notify-1', Ch.LastSession, 'session carried');
+      CheckEqual('op:op-notify-1', Ch.LastTurnId, 'dedupe key is operation-based');
+      L := GServer.NotifyLedgerFor('notify-1');
+      CheckEqual(1, L.SentCount, 'ledger counts one sent for that session');
+
+      { 重放同一 operationId：结果重放但不再打扰用户。 }
+      D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-1","text":"hi","operationId":"op-notify-1"}}');
+      CheckTrue(D.Ok, 'replay ok');
+      CheckEqual(1, Ch.Calls, 'replay does not re-notify (N3)');
+      L := GServer.NotifyLedgerFor('notify-1');
+      CheckEqual(Int64(1), L.SentCount, 'still exactly one sent');
+      CheckTrue(Ch.Calls = 1, 'channel untouched by replay');
+      { 重放走 operation dedup 短路，根本不进终态派发点（N3 在纯面另有门）；
+        此处钉住「重放不给用户二次打扰」这一可观察契约。 }
+    finally
+      GServer.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+  end;
+end;
+
+{ N1 承重性：渠道抛异常 → turn 结果照常返回（通知永不承重），且不崩。 }
+procedure TestNotifyChannelFailureDoesNotAffectTurn;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+  Ch: TNotifyProbe;
+begin
+  Ch := TNotifyProbe.Create;
+  Ch.RaiseOnSend := True;
+  try
+    GServer.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"notify-2","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-2","text":"survive","operationId":"op-notify-2"}}');
+      CheckTrue(D.Ok, 'turn still ok when channel explodes');
+      CheckTrue(D.Msg.Kind = rkResult, 'result kind unchanged');
+      Root := JsonParse(D.Msg.Result).Root;
+      V := Root.ObjectGet('assistant');
+      CheckTrue(V.IsValid and (V.Kind = jnkString), 'assistant present');
+      CheckTrue(Length(V.AsStr.ToString) > 0, 'assistant non-empty');
+      CheckEqual(1, Ch.Calls, 'channel was attempted once');
+    finally
+      GServer.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+  end;
+end;
+
+{ N5 端到端：渠道报 token 失效 → 注册态摘除（后续不再尝试），
+  且 turn 结果不受影响。 }
+procedure TestNotifyTokenInvalidStopsDelivery;
+var
+  D: TJsonRpcDecodeResult;
+  Ch: TNotifyProbe;
+begin
+  Ch := TNotifyProbe.Create;
+  Ch.Result := NotifyClassify(nckFcm, 404, 'UNREGISTERED');
+  try
+    GServer.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      CheckTrue(GServer.NotifyStateSnapshot = nstRegistered,
+        'channel present = registered');
+      D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"notify-3","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-3","text":"a","operationId":"op-notify-3a"}}');
+      CheckTrue(D.Ok, 'turn ok');
+      CheckEqual(1, Ch.Calls, 'first attempt made');
+      CheckTrue(GServer.NotifyStateSnapshot = nstTokenInvalid,
+        'token invalid drops registration');
+
+      { 第二次 turn：注册已摘除 ⇒ 决策层直接跳过，不再打渠道。 }
+      D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-3","text":"b","operationId":"op-notify-3b"}}');
+      CheckTrue(D.Ok, 'second turn ok');
+      CheckEqual(1, Ch.Calls, 'no further delivery to dead token');
+    finally
+      GServer.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+  end;
+end;
+
+{ 零成本：未装配渠道 = 零派发、零台账（默认路径行为与改造前逐字节一致）。 }
+procedure TestNotifyUnconfiguredZeroCost;
+var
+  D: TJsonRpcDecodeResult;
+  L: TNotifyLedger;
+begin
+  CheckTrue(GServer.NotifyStateSnapshot = nstUnknown, 'no channel → unknown');
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"notify-4","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+    + '"params":{"sessionId":"notify-4","text":"quiet"}}');
+  CheckTrue(D.Ok, 'turn ok');
+  L := GServer.NotifyLedgerFor('notify-4');
+  CheckTrue(NotifyLedgerEmpty(L), 'no ledger entry without channel');
+  CheckEqual(Int64(0), L.SentCount, 'nothing sent without channel');
+  CheckEqual(Int64(0), L.SuppressedCount, 'nothing suppressed without channel');
 end;
 
 procedure TestTurnRun;
@@ -6293,11 +6472,15 @@ var
   Job: TBpHitJob;
   I: Integer;
   Key: string;
+  NCh: TNotifyProbe;
 begin
   Home := '/tmp/code888-bphit-' + IntToStr(GetTickCount64 mod 1000000);
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  NCh := TNotifyProbe.Create;
+  NCh.Result.Failure := nfDelivered;
   try
     Srv.SetToolsEnabled(True);
+    Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(NCh), NotifyParamsOn);
     Prov := TBpToolProvider.Create;
     Srv.SetProviderOverride(Prov);
     Srv.SetBreakpointWaitMs(30000);
@@ -6316,6 +6499,10 @@ begin
       { 第一轮：命中 → 等决中 → decide 批准 → turn 放行执行。 }
       BpRunHitTurn(Srv, Pool, 'bp-hit', 'run it', Job);
       CheckTrue(BpWaitPending(Srv, 'bp-hit', 'h1'), 'turn blocks on hit');
+      { MC5：待批准通知在命中点派发一次（键=命中 id），且不参与等决语义。 }
+      CheckEqual(1, NCh.Calls, 'one approval-pending notification');
+      CheckTrue(NCh.LastKind = nkApprovalPending, 'kind approval-pending');
+      CheckEqual('hit:h1', NCh.LastTurnId, 'key is the hit id');
       D := RunWith(Srv,
         '{"jsonrpc":"2.0","id":3,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"h1","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first decide ok');
@@ -8994,6 +9181,10 @@ begin
   T.Test('turn run', @TestTurnRun);
   T.Test('turn missing sessionId -32602', @TestTurnRunMissingSessionId);
   T.Test('turn unknown session -32602', @TestTurnRunUnknownSession);
+  T.Test('MC5 notify terminal exactly-once', @TestNotifyTurnTerminalOnce);
+  T.Test('MC5 notify channel failure never load-bearing', @TestNotifyChannelFailureDoesNotAffectTurn);
+  T.Test('MC5 notify token-invalid stops delivery', @TestNotifyTokenInvalidStopsDelivery);
+  T.Test('MC5 notify unconfigured zero cost', @TestNotifyUnconfiguredZeroCost);
   T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
   T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
   T.Test('sessionId required single-source (R714)', @TestServerSessionIdRequiredSingleSource);

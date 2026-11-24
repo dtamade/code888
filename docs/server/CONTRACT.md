@@ -1034,3 +1034,59 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 在连接关闭时 RequestCancel 的两组负控均能令对应门红；失败也显式释放屏障，
 经控制连接关停和有界 drain。该证据不证明同一 WS 流中控制已完成；后者的新门
 当前仍准确失败，端到端接纳/回包预算和重试幂等保持未完成。
+
+## 9.46 离场通知接口层与失败语义（MC5 引擎侧，2026-11-24；§9.45 后追加，只增不改旧节）
+
+**边界**：本仓只拥有「何时该发 / 该发什么类别 / 失败怎么归类 / 设备注册态
+怎么迁移」；真正投递（APNs / FCM / Web Push）由仓外 codelink/hub 通道实现，经
+`IServerNotifyChannel` 注入。**仓内 fake 通道只作隔离测试，不构成真机或公网
+送达证据**——该诚实边界与 §6e.6 MC5 纪律同一口径，任何「通知已送达」的结论
+必须有设备侧证据。
+
+**单源**：`code888.server.notify`（纯面，零 IO/线程，仅 `core.base`）：
+
+- 类别 `TNotifyKind`＝`nkTurnDone` / `nkTurnFailed` / `nkApprovalPending`；
+- 决策 `NotifyDecide`（只读台账 + 参数 + 注册态）→ `TNotifySkip`
+  （`send`/`disabled`/`unregistered`/`denied`/`invalid-request`/`duplicate`/
+  `coalesced`/`no-channel`，稳定名单源 `NotifySkipName`）；
+- 记账 `NotifyNoteSent` / `NotifyNoteSkipped`；每会话台账 `TNotifyLedger`
+  （`SentCount`/`SuppressedCount`/`LastTurnId`/`LastKind`/`LastSentMs`）；
+- 台账表 `TNotifyLedgerTable`（固定 `kNotifyLedgerCap = 64` + LRU 淘汰 +
+  `Evictions` 计数；**不是**全局单条台账——否则多会话会互踩去重窗口）；
+- 失败归类 `NotifyClassify(渠道, HTTP 状态, 渠道错误码)` →
+  `nfDelivered`/`nfRetryable`/`nfThrottled`/`nfTokenInvalid`/
+  `nfPermissionDenied`/`nfPermanent`/`nfChannelError`，渠道差异只体现在
+  「令牌永久失效」判定表（APNs `410`/`BadDeviceToken`；FCM
+  `404`/`UNREGISTERED`/`400 INVALID_ARGUMENT`；Web Push `404`/`410`/
+  `400 InvalidRegistration`）；
+- 注册态 `TNotifyState`（`unknown`/`registered`/`tokenInvalid`/`denied`）与
+  迁移 `NotifyApplyOutcome`：仅 `tokenInvalid`→`tokenInvalid`、
+  `permissionDenied`→`denied` 改变状态；**可重试/限流/通道异常一律不动
+  注册态**（临时抖动不得把设备永久摘除）；
+- 退避 `NotifyRetryDelayMs`：1s 起翻倍、封顶 60s；429 的 `Retry-After`
+  作**下限**（不得早于渠道明示重试）。
+
+**不变量**（每条都有门，负控可精确回红）：
+
+- **N1 通知永不承重**：跳过、渠道异常、失败均不得改变 turn 结果、会话状态
+  或审批裁决。派发点在终态之后，`NotifyDispatch` 内 `try/except` 全吞。
+- **N2 只报终态与待批准**：增量 delta 永不通知（不随帧放大）。
+- **N3 去重键 = (session, turnId, kind)**：同一 turn 同一终态即使被重放/重连
+  也只通知一次（turnId 优先取 operationId，跨重放稳定）。
+- **N4 同会话同类在 `CoalesceMs`（缺省 60s，边界 `<`）内合并**。
+- **N5 失败按渠道单源归类**；令牌失效即摘注册；权限被拒即停发等用户动作。
+
+**服务面**：`TAgentServer.SetNotifyChannel(AChannel, AParams)`（nil＝卸载，
+退化为 null 语义）、`NotifyStateSnapshot` / `NotifyLedgerFor(session)` /
+`NotifyLedgerCount` / `NotifyLedgerEvictions`（只读观测，快照拷贝）。
+`TServerNotifyNullChannel` 显式返回 `nfPermanent`，**绝不伪造成功**。
+
+**门测**：`tests/server/test_notify.lpr` 13 门（决策/合并/状态门/记账/三渠道
+分类/迁移/退避/词表/文本单行归一/null 通道/纯性/台账表 LRU）；
+`tests/server/test_agent.lpr` 5 门（终态恰一次 + 重放不打扰、渠道异常不承重、
+令牌失效停投、未装配零成本、断点待批准恰一次）。负控四组：撤 N3 去重、
+反 LRU、撤 N5 迁移、撤 N1 吞异常——各自精确红后逐字节恢复（sha256 校验）。
+
+**未覆盖（诚实）**：`unhandled`/渠道实现内部异常仅防御位；`nfChannelError`
+无确定性触发路径（须先有注入点）。真机/公网送达、权限弹窗、token 轮换与
+APNs 环境（sandbox/prod）仍待 MC5 设备与 hub 联调，不得以本层门替代。

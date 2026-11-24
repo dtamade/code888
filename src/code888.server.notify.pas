@@ -1,0 +1,539 @@
+unit code888.server.notify;
+
+{**
+ * server/notify — MC5 离场通知的引擎侧接口层与失败语义（纯面 + 窄口）。
+ *
+ * 边界（重要，防虚报）：本单元只拥有「何时该发」「该发什么类别」「失败如何
+ * 归类与退避」「设备注册状态如何迁移」；真正投递（APNs / FCM / Web Push）
+ * 由仓外 codelink/hub 通道持有并经 `IServerNotifyChannel` 注入。仓内 fake
+ * 通道只作隔离测试，**不构成真机/公网送达证据**（§6e.6 MC5 纪律）。
+ *
+ * 不变量（单源；门测各自钉住，负控可精确回红）：
+ *   N1 通知永不承重：跳过/异常/失败都不得改变 turn 结果、会话状态或审批裁决
+ *      （调用点在终态之后，异常在装配侧吞掉；本单元本身无副作用、无 IO）。
+ *   N2 只报终态与待批准：incremental delta 永不通知（防逐帧推送放大）。
+ *   N3 去重键 = (session, turnId, kind)：同一 turn 同一终态即使被重放/重连
+ *      也只通知一次。
+ *   N4 同类通知在 `CoalesceMs` 窗口内合并（多会话高频结束不刷屏）。
+ *   N5 失败按渠道单源归类；token 失效即摘除注册（不向死 token 无限重试），
+ *      权限被拒即停发并要求用户动作；可重试类走指数退避且封顶。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+interface
+
+uses
+  nextpas.core.base;
+
+const
+  { N4 合并窗口缺省（同一会话同一类别在窗口内只发一次）。 }
+  kNotifyCoalesceDefaultMs = 60 * 1000;
+  { N5 退避：1s 起、翻倍、封顶 60s（含 429 的 Retry-After 下限语义）。 }
+  kNotifyBackoffBaseMs = 1000;
+  kNotifyBackoffCapMs = 60 * 1000;
+  { 台账上限：daemon 多会话并发时每会话一条，超限按最久未触达淘汰
+    （有界无敌对增长；淘汰计数只增不减，供状态面观测）。 }
+  kNotifyLedgerCap = 64;
+
+type
+  { MC5 三类用户可见通知（完成 / 失败 / 待批准）。 }
+  TNotifyKind = (nkTurnDone, nkTurnFailed, nkApprovalPending);
+
+  { 投递渠道（编排差异只在失败分类表）。 }
+  TNotifyChannelKind = (nckApns, nckFcm, nckWebPush);
+
+  { 跳过原因单源（`nsSend` = 应当发送；其余一律不发送且不改状态）。 }
+  TNotifySkip = (
+    nsSend,
+    nsDisabled,        { 配置关闭 }
+    nsUnregistered,    { 无有效设备注册（含未知态） }
+    nsDenied,          { 用户拒绝通知权限：需其主动动作，不再尝试 }
+    nsInvalid,         { 请求字段不全（session/turnId 空），属调用方 bug }
+    nsDuplicate,       { N3：同 turn 同终态已通知 }
+    nsCoalesced,       { N4：窗口内同类已通知 }
+    nsNoChannel        { 未装配渠道（null 通道）：显式跳过，零成本 }
+  );
+
+  TNotifyRequest = record
+    Kind: TNotifyKind;
+    Session: string;
+    TurnId: string;    { 稳定去重标识（operation/turn id；重放不生成新值） }
+    AtMs: Int64;
+  end;
+
+  TNotifyDecision = record
+    Skip: TNotifySkip;
+  end;
+
+  { 每会话通知台账（单会话一条；无敌对增长）。 }
+  TNotifyLedger = record
+    Session: string;
+    LastKind: TNotifyKind;
+    LastTurnId: string;
+    LastSentMs: Int64;
+    SentCount: Int64;
+    SuppressedCount: Int64;
+  end;
+
+  { 每会话台账表（固定容量 + LRU 淘汰；无动态增长）。 }
+  TNotifyLedgerEntry = record
+    Ledger: TNotifyLedger;
+    LastTouchMs: Int64;
+  end;
+
+  TNotifyLedgerTable = record
+    Entries: array[0..kNotifyLedgerCap - 1] of TNotifyLedgerEntry;
+    Count: Integer;
+    Evictions: Int64;
+  end;
+
+  TNotifyParams = record
+    Enabled: Boolean;
+    CoalesceMs: Int64;   { <=0 取 kNotifyCoalesceDefaultMs }
+  end;
+
+  { 设备注册状态机（N5）。 }
+  TNotifyState = (nstUnknown, nstRegistered, nstTokenInvalid, nstDenied);
+
+  { 失败归类单源（跨渠道共用词表）。 }
+  TNotifyFailure = (
+    nfNone,             { 未尝试（如已跳过） }
+    nfDelivered,        { 渠道已接受 }
+    nfRetryable,        { 5xx/连接类：可退避重试 }
+    nfThrottled,        { 429：按 Retry-After 或退避 }
+    nfTokenInvalid,     { 设备令牌失效/未注册：摘注册，不重试 }
+    nfPermissionDenied, { 凭据/权限拒绝：停发，等用户动作 }
+    nfPermanent,        { 请求本体非法或渠道永久拒绝：不重试 }
+    nfChannelError      { 通道自身异常（实现缺陷/未知载荷）：不改变注册态 }
+  );
+
+  TNotifyResult = record
+    Failure: TNotifyFailure;
+    RetryAfterMs: Int64; { 仅 nfThrottled 有意义；<=0 表示渠道未给 }
+  end;
+
+  { 引擎侧通知渠道窄口：由仓外 codelink/hub 适配器实现；不得阻塞 turn。 }
+  IServerNotifyChannel = interface
+    ['{6E1C2B44-9A31-4C0D-9B7A-6F2D51C8A301}']
+    function Send(const AReq: TNotifyRequest): TNotifyResult;
+    function ChannelKind: TNotifyChannelKind;
+  end;
+
+  { 零成本兜底：未装配时显式永久失败（不是"假装成功"）。 }
+  TServerNotifyNullChannel = class(TInterfacedObject, IServerNotifyChannel)
+  public
+    function Send(const AReq: TNotifyRequest): TNotifyResult;
+    function ChannelKind: TNotifyChannelKind;
+  end;
+
+{ 决策纯函数（N2/N3/N4 + 状态门）。ALedger 只读。 }
+function NotifyDecide(const ALedger: TNotifyLedger;
+  const AReq: TNotifyRequest; const AParams: TNotifyParams;
+  AState: TNotifyState): TNotifyDecision;
+
+{ 发送后记账（N3/N4 的唯一写点）。 }
+procedure NotifyNoteSent(var ALedger: TNotifyLedger;
+  const AReq: TNotifyRequest);
+
+{ 被跳过时记账（可观测性：为什么不发）。 }
+procedure NotifyNoteSkipped(var ALedger: TNotifyLedger;
+  const AReq: TNotifyRequest; ASkip: TNotifySkip);
+
+{ 失败归类单源（N5）：渠道 + HTTP 状态 + 渠道错误码 → 归类。 }
+function NotifyClassify(AChannel: TNotifyChannelKind; AStatus: Integer;
+  const ACode: string): TNotifyResult;
+
+{ 归类 → 注册状态迁移（N5）；返回 True = 状态改变。 }
+function NotifyApplyOutcome(const AResult: TNotifyResult;
+  AState: TNotifyState; out ANext: TNotifyState): Boolean;
+
+{ 退避（N5）：1s 起翻倍封顶 60s；429 携带的 Retry-After 作为下限。 }
+function NotifyRetryDelayMs(const AResult: TNotifyResult;
+  AAttempt: Integer): Int64;
+
+{ 词表稳定名（日志/状态面；panic-free）。 }
+function NotifyKindName(AKind: TNotifyKind): string;
+function NotifySkipName(ASkip: TNotifySkip): string;
+function NotifyFailureName(AFailure: TNotifyFailure): string;
+function NotifyChannelName(AChannel: TNotifyChannelKind): string;
+
+{ 文本渲染上限（剥控制字符/换行归一为单行；超限截断加省略号）。 }
+function NotifyTextLine(const AText: string; AMaxLen: Integer): string;
+
+{ 台账判空（会话切换/清理用）。 }
+function NotifyLedgerEmpty(const ALedger: TNotifyLedger): Boolean;
+
+{ 台账表：查（缺席返回 -1）+ 确保（满则淘汰最久未触达；返回下标）。 }
+function NotifyTableFind(const ATable: TNotifyLedgerTable;
+  const ASession: string): Integer;
+function NotifyTableEnsure(var ATable: TNotifyLedgerTable;
+  const ASession: string; ANowMs: Int64): Integer;
+
+implementation
+
+function TServerNotifyNullChannel.Send(const AReq: TNotifyRequest): TNotifyResult;
+begin
+  { 未装配渠道绝不伪造成功：明确报永久失败（不重试、不改注册态）。 }
+  Result.Failure := nfPermanent;
+  Result.RetryAfterMs := 0;
+end;
+
+function TServerNotifyNullChannel.ChannelKind: TNotifyChannelKind;
+begin
+  Result := nckWebPush;
+end;
+
+function CoalesceMsOf(const AParams: TNotifyParams): Int64;
+begin
+  if AParams.CoalesceMs > 0 then
+    Result := AParams.CoalesceMs
+  else
+    Result := kNotifyCoalesceDefaultMs;
+end;
+
+function NotifyDecide(const ALedger: TNotifyLedger;
+  const AReq: TNotifyRequest; const AParams: TNotifyParams;
+  AState: TNotifyState): TNotifyDecision;
+var
+  LWindow: Int64;
+begin
+  { N2：只允许三类终态/待批准进入；调用方负责不在增量期调用，这里再兜
+    一层「请求字段完整」——空字段属调用方 bug，跳过而不发空通知。 }
+  if not AParams.Enabled then
+  begin
+    Result.Skip := nsDisabled;
+    Exit;
+  end;
+  if (AReq.Session = '') or (AReq.TurnId = '') then
+  begin
+    Result.Skip := nsInvalid;
+    Exit;
+  end;
+  if AState = nstDenied then
+  begin
+    Result.Skip := nsDenied;
+    Exit;
+  end;
+  if AState <> nstRegistered then
+  begin
+    Result.Skip := nsUnregistered;
+    Exit;
+  end;
+  if (ALedger.Session = AReq.Session)
+    and (ALedger.LastTurnId = AReq.TurnId)
+    and (ALedger.LastKind = AReq.Kind) then
+  begin
+    Result.Skip := nsDuplicate;   { N3 }
+    Exit;
+  end;
+  LWindow := CoalesceMsOf(AParams);
+  if (ALedger.Session = AReq.Session)
+    and (ALedger.LastKind = AReq.Kind)
+    and (ALedger.LastTurnId <> '')
+    and (AReq.AtMs >= ALedger.LastSentMs)
+    and ((AReq.AtMs - ALedger.LastSentMs) < LWindow) then
+  begin
+    Result.Skip := nsCoalesced;   { N4：窗口边界取严格小于 }
+    Exit;
+  end;
+  Result.Skip := nsSend;
+end;
+
+procedure NotifyNoteSent(var ALedger: TNotifyLedger;
+  const AReq: TNotifyRequest);
+begin
+  if ALedger.Session <> AReq.Session then
+  begin
+    ALedger.Session := AReq.Session;
+    ALedger.SentCount := 0;
+    ALedger.SuppressedCount := 0;
+  end;
+  ALedger.LastKind := AReq.Kind;
+  ALedger.LastTurnId := AReq.TurnId;
+  ALedger.LastSentMs := AReq.AtMs;
+  Inc(ALedger.SentCount);
+end;
+
+procedure NotifyNoteSkipped(var ALedger: TNotifyLedger;
+  const AReq: TNotifyRequest; ASkip: TNotifySkip);
+begin
+  if ASkip = nsSend then
+    Exit;
+  if ALedger.Session <> AReq.Session then
+  begin
+    ALedger.Session := AReq.Session;
+    ALedger.SentCount := 0;
+    ALedger.SuppressedCount := 0;
+  end;
+  Inc(ALedger.SuppressedCount);
+end;
+
+function SuccessfulStatus(AStatus: Integer): Boolean;
+begin
+  { 2xx 一律视为渠道已接受（APNs 200 / Web Push 201 / FCM 200…）。 }
+  Result := (AStatus >= 200) and (AStatus <= 299);
+end;
+
+function TokenGone(AChannel: TNotifyChannelKind; AStatus: Integer;
+  const ACode: string): Boolean;
+begin
+  { 渠道差异只在这一张表：token/subscription 永久失效的判定。 }
+  Result := False;
+  if AChannel = nckApns then
+    Result := (AStatus = 410) or ((AStatus = 400)
+      and ((ACode = 'BadDeviceToken') or (ACode = 'DeviceTokenNotForTopic')
+        or (ACode = 'Unregistered')))
+  else if AChannel = nckFcm then
+    Result := (AStatus = 404) or ((AStatus = 400)
+      and ((ACode = 'UNREGISTERED') or (ACode = 'INVALID_ARGUMENT')))
+  else if AChannel = nckWebPush then
+    Result := (AStatus = 404) or (AStatus = 410)
+      or ((AStatus = 400) and (ACode = 'InvalidRegistration'));
+end;
+
+function NotifyClassify(AChannel: TNotifyChannelKind; AStatus: Integer;
+  const ACode: string): TNotifyResult;
+begin
+  Result.Failure := nfDelivered;
+  Result.RetryAfterMs := 0;
+  if SuccessfulStatus(AStatus) then
+    Exit;
+  if TokenGone(AChannel, AStatus, ACode) then
+  begin
+    Result.Failure := nfTokenInvalid;
+    Exit;
+  end;
+  case AStatus of
+    401, 403:
+      Result.Failure := nfPermissionDenied;
+    429:
+      Result.Failure := nfThrottled;
+    408, 425:
+      Result.Failure := nfRetryable;
+    400, 413, 422:
+      Result.Failure := nfPermanent;
+  else
+    if (AStatus >= 500) and (AStatus <= 599) then
+      Result.Failure := nfRetryable
+    else if AStatus <= 0 then
+      Result.Failure := nfRetryable   { 连接层失败：可退避重试 }
+    else
+      Result.Failure := nfPermanent;
+  end;
+end;
+
+function NotifyApplyOutcome(const AResult: TNotifyResult;
+  AState: TNotifyState; out ANext: TNotifyState): Boolean;
+begin
+  ANext := AState;
+  case AResult.Failure of
+    nfTokenInvalid:
+      ANext := nstTokenInvalid;
+    nfPermissionDenied:
+      ANext := nstDenied;
+  else
+    ANext := AState;   { 可重试/限流/通道异常一律不动注册态 }
+  end;
+  Result := ANext <> AState;
+end;
+
+function NotifyRetryDelayMs(const AResult: TNotifyResult;
+  AAttempt: Integer): Int64;
+var
+  I: Integer;
+begin
+  if AAttempt < 0 then
+    I := 0
+  else
+    I := AAttempt;
+  if I > 16 then
+    I := 16;              { 防 1 shl 溢出；早已封顶 }
+  Result := kNotifyBackoffBaseMs shl I;
+  if Result > kNotifyBackoffCapMs then
+    Result := kNotifyBackoffCapMs;
+  { 渠道明示的 Retry-After 是下限（不得早于它重试）。 }
+  if (AResult.RetryAfterMs > 0) and (Result < AResult.RetryAfterMs) then
+    Result := AResult.RetryAfterMs;
+end;
+
+function NotifyKindName(AKind: TNotifyKind): string;
+begin
+  if AKind = nkTurnDone then
+    Result := 'turn-done'
+  else if AKind = nkTurnFailed then
+    Result := 'turn-failed'
+  else if AKind = nkApprovalPending then
+    Result := 'approval-pending'
+  else
+    Result := 'unknown';
+end;
+
+function NotifySkipName(ASkip: TNotifySkip): string;
+begin
+  if ASkip = nsSend then
+    Result := 'send'
+  else if ASkip = nsDisabled then
+    Result := 'disabled'
+  else if ASkip = nsUnregistered then
+    Result := 'unregistered'
+  else if ASkip = nsDenied then
+    Result := 'denied'
+  else if ASkip = nsInvalid then
+    Result := 'invalid-request'
+  else if ASkip = nsDuplicate then
+    Result := 'duplicate'
+  else if ASkip = nsCoalesced then
+    Result := 'coalesced'
+  else if ASkip = nsNoChannel then
+    Result := 'no-channel'
+  else
+    Result := 'unknown';
+end;
+
+function NotifyFailureName(AFailure: TNotifyFailure): string;
+begin
+  if AFailure = nfNone then
+    Result := 'none'
+  else if AFailure = nfDelivered then
+    Result := 'delivered'
+  else if AFailure = nfRetryable then
+    Result := 'retryable'
+  else if AFailure = nfThrottled then
+    Result := 'throttled'
+  else if AFailure = nfTokenInvalid then
+    Result := 'token-invalid'
+  else if AFailure = nfPermissionDenied then
+    Result := 'permission-denied'
+  else if AFailure = nfPermanent then
+    Result := 'permanent'
+  else if AFailure = nfChannelError then
+    Result := 'channel-error'
+  else
+    Result := 'unknown';
+end;
+
+function NotifyChannelName(AChannel: TNotifyChannelKind): string;
+begin
+  if AChannel = nckApns then
+    Result := 'apns'
+  else if AChannel = nckFcm then
+    Result := 'fcm'
+  else if AChannel = nckWebPush then
+    Result := 'webpush'
+  else
+    Result := 'unknown';
+end;
+
+{ 截断判定：AFromIdx 之后是否只剩会被本函数丢弃的字符（是=已完整显示）。 }
+function TailOnlyFiller(const AText: string; AFromIdx: Integer): Boolean;
+var
+  J: Integer;
+  Ch: Char;
+begin
+  J := AFromIdx + 1;
+  while J <= Length(AText) do
+  begin
+    Ch := AText[J];
+    if not (((Ch < ' ') or (Ch = #127)) or ((Ch = ' ') and (J = Length(AText)))) then
+      Exit(False);
+    Inc(J);
+  end;
+  Result := True;
+end;
+
+{ 单行归一：换行/制表折叠为空格、控制字符丢弃、连续空白折叠；
+  上限语义 = 恰好等于上限即完整显示，只有还有可见字符才截断补 '...'。 }
+function NotifyTextLine(const AText: string; AMaxLen: Integer): string;
+var
+  I, N: Integer;
+  Ch: Char;
+  LOut: string;
+begin
+  LOut := '';
+  N := 0;
+  I := 1;
+  while I <= Length(AText) do
+  begin
+    Ch := AText[I];
+    if (Ch = #10) or (Ch = #13) or (Ch = #9) then
+      Ch := ' ';
+    if (Ch < ' ') or (Ch = #127) then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    if (Ch = ' ') and (N > 0) and (LOut[N] = ' ') then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    Inc(N);
+    LOut := LOut + Ch;
+    if (AMaxLen > 0) and (N >= AMaxLen) then
+    begin
+      if TailOnlyFiller(AText, I) then
+        Result := LOut
+      else
+        Result := LOut + '...';
+      Exit;
+    end;
+    Inc(I);
+  end;
+  Result := LOut;
+end;
+
+function NotifyLedgerEmpty(const ALedger: TNotifyLedger): Boolean;
+begin
+  Result := (ALedger.Session = '') and (ALedger.LastTurnId = '')
+    and (ALedger.SentCount = 0) and (ALedger.SuppressedCount = 0);
+end;
+
+function NotifyTableFind(const ATable: TNotifyLedgerTable;
+  const ASession: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to ATable.Count - 1 do
+    if ATable.Entries[I].Ledger.Session = ASession then
+      Exit(I);
+  Result := -1;
+end;
+
+function NotifyTableEnsure(var ATable: TNotifyLedgerTable;
+  const ASession: string; ANowMs: Int64): Integer;
+var
+  I, Victim: Integer;
+  Oldest: Int64;
+begin
+  Result := NotifyTableFind(ATable, ASession);
+  if Result >= 0 then
+  begin
+    ATable.Entries[Result].LastTouchMs := ANowMs;
+    Exit;
+  end;
+  if ATable.Count < kNotifyLedgerCap then
+  begin
+    Result := ATable.Count;
+    Inc(ATable.Count);
+  end
+  else
+  begin
+    { 满：淘汰最久未触达（LRU）。同戳时取最小下标，保证确定性。 }
+    Victim := 0;
+    Oldest := ATable.Entries[0].LastTouchMs;
+    for I := 1 to ATable.Count - 1 do
+      if ATable.Entries[I].LastTouchMs < Oldest then
+      begin
+        Oldest := ATable.Entries[I].LastTouchMs;
+        Victim := I;
+      end;
+    Result := Victim;
+    Inc(ATable.Evictions);
+  end;
+  ATable.Entries[Result].Ledger := Default(TNotifyLedger);
+  ATable.Entries[Result].Ledger.Session := ASession;
+  ATable.Entries[Result].LastTouchMs := ANowMs;
+end;
+
+end.
