@@ -2120,6 +2120,10 @@ procedure ReactorDetachToHttp(var APoller: TPlatformPoller;
 procedure ReactorPumpConn(var APoller: TPlatformPoller;
   const Ctx: PReactorConn; const ATouchPoller: Boolean); forward;
 procedure ReactorSweepAll(var APoller: TPlatformPoller); forward;
+{ MC3 合批兜底：poller 200ms 有界等待切片超时（无事件）时，逐个在挂连接
+  刷攒下的活动推送。只在「出站已空 或 超窗」时真刷（见
+  TAgentServer.FlushActivityPushes）；快路不攒批，故常态是 O(连接数) 空转读。 }
+procedure ReactorFlushActivityPending; forward;
 { C5：B 帧保序 + C 泄漏。drain 任务（FIFO 出队逐帧分发）与引用计数。
   仅 DrainNew/DrainRefAdd/DrainRefRelease 需前向（Attach/Detach 先用）；
   ReactorDrainProc/ReactorRunFrame 定义在 OnReadable 之前，不前向（避免
@@ -2291,6 +2295,11 @@ begin
         { C9 修复：本批 Entries 已全部处理完（每连接的 ctx 要么已被自己
           的分支摘除，要么仍存活且已在挂表中），此时再统一扫出站是安全的
           ——不会与本批残留的 ctx 引用交叉。 }
+        if Count = 0 then
+        begin
+          { MC3：本切片无事件（200ms 有界等待超时）→ 刷攒批兜底。 }
+          ReactorFlushActivityPending;
+        end;
         if LNeedSweep then
         begin
           LNeedSweep := False;
@@ -3098,10 +3107,26 @@ end;
   F2：sweep 进入数 + 累计刷连接数（均摊 = Conns/Count，随连接数线性放大
   即是拆 reactor 的直接证据）+ 挂可写高水位（遍历时顺手数
   WatchWritable=True，全局高水位，单调）。 }
+{ MC3 合批兜底（见前向注记）。倒序遍历与 sweep 同款：只读在挂表，
+  刷出不会摘除连接（TryEnqueue 满即丢并记账），故无 use-after-free 风险。 }
+procedure ReactorFlushActivityPending;
+var
+  I: Integer;
+begin
+  I := High(GReactorConns);
+  while I >= 0 do
+  begin
+    if I > High(GReactorConns) then
+      I := High(GReactorConns);
+    if GReactorConns[I]^.Server <> nil then
+      GReactorConns[I]^.Server.FlushActivityPushes;
+    Dec(I);
+  end;
+end;
+
 procedure ReactorSweepAll(var APoller: TPlatformPoller);
 var
-  I, NWatch: Integer;
-begin
+  I, NWatch: Integer;begin
   StatsMu.Acquire;
   try
     Inc(GF2SweepCount);
@@ -3116,6 +3141,10 @@ begin
       I := High(GReactorConns);
     if GReactorConns[I]^.WatchWritable then
       Inc(NWatch);
+    { MC3 合批：先刷攒批（此时 ctx 必然有效；泵可能内部摘除并释放 ctx，
+      泵后再解引用即 UAF——本处曾 AV 实证），再泵出同一轮的帧。 }
+    if GReactorConns[I]^.Server <> nil then
+      GReactorConns[I]^.Server.FlushActivityPushes;
     ReactorPumpConn(APoller, GReactorConns[I], True);
     { F10：泵后复核慢端——本轮零送达且出站仍满即断开（先泵后判；瞬时堆积
       泵已推进即放行。倒序遍历下摘除只影响已访下标，不漏未访）。 }

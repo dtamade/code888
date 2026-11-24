@@ -732,7 +732,7 @@ var
   PeakQueued, Queued: Int64;
   Shut: TClient;
   Retained: Int64;
-  Cur, PrevRetained: Int64;
+  Cur, PrevRetained, FrameSum, Frame0: Int64;
   ConvA, ConvR: Boolean;
   LLimits: TSchedLimits;
 begin
@@ -968,6 +968,10 @@ begin
     PeakQueued);
 
   { ── P4 DeltasN delta 保留堆 + 下一稠密帧 ── }
+  FrameSum := 0;
+  for I := 0 to AN - 1 do
+    Inc(FrameSum, GConns[I].ActivityFrames);   { P4 前基线 }
+  Frame0 := FrameSum;
   D0 := ConnDeliveryStats;
   for I := 0 to AN - 1 do
     SendAsync(GConns[I].C, '{"jsonrpc":"2.0","id":' + IntToStr(kTurnP4IdBase + I) +
@@ -1023,7 +1027,12 @@ begin
   SetLength(NextLat, K);
   SortI64(NextLat);
   D1 := ConnDeliveryStats;
+  FrameSum := 0;
+  for I := 0 to AN - 1 do
+    Inc(FrameSum, GConns[I].ActivityFrames);
+  Dec(FrameSum, Frame0);
   WriteLn('  p4: emitted=', Emitted,
+    ' act_frames=', FrameSum, ' events=', Emitted,
     ' dropped=', GCtls[0].Dropped + GCtls[AN - 1].Dropped,
     ' turns_done=', Delivered, '/', AN,
     ' retained=', Retained, 'B',

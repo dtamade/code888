@@ -157,6 +157,16 @@ type
     FJsonRpcSinkFn: TJsonRpcSinkFn;
     { MC3：出站入队成功唤醒钩；见 SetOutboundHook。 }
     FOutboundHook: TOutboundQueuedProc;
+    { MC3 高频 delta 合批：仅 reactor 路且出站有积压时攒批（见 PushActivity）。
+      泵跟得上就逐帧直推——快路延迟零变化，已冻结的增量可见门不受影响。 }
+    FActivityPending: TActivityEvents;
+    FActivityPendingSession: string;
+    FActivityPendingBytes: Integer;
+    FActivityPendingSince: Int64;
+    FActivityPushMerged: Int64;
+    { 攒批跨线程：turn 线程追加（PushActivity），reactor poller 线程刷出
+      （FlushActivityPushes 经 sweep/tick）——动态数组必须同锁。 }
+    FActivityBatchMu: INativeMutex;
     { MC1.3：回投上下文（连接的 WS 帧会话）；见 SetRpcSinkCtx。 }
     FRpcSinkCtx: IInterface;
     FToolsEnabled: Boolean;
@@ -429,9 +439,14 @@ type
     function HandleActivityGet(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const SessId: string; const Ent: TAgentEntryHandle): Boolean;
-    { MC3：活动事件主动推送（ack 后启用；每批一帧；慢端由 inbox 兜底）。 }
+    { MC3：活动事件主动推送（ack 后启用；快路逐帧，拥塞时合批）。
+      慢端由 inbox 兜底；合批见 PushActivity/FlushActivityPushes。 }
     procedure PushActivity(const ASessionId: string;
       const AEvents: TActivityEvents);
+    { MC3 合批内部件：真正编码+入队；攒批与刷出分离。 }
+    procedure DoPushActivity(const ASessionId: string;
+      const AEvents: TActivityEvents);
+    procedure FlushActivityPending;
     function HandleActivityStream(const AMsg: TJsonRpcMessage;
       var AResponse: TJsonRpcMessage; var AHasResponse: Boolean;
       const P: TJsonValue; const SessId: string;
@@ -521,6 +536,10 @@ type
     procedure SetSink(const ASink: IConnSink);
     { MC3：出站入队成功后的唤醒钩（reactor 路注入；nil=不唤醒）。 }
     procedure SetOutboundHook(AProc: TOutboundQueuedProc);
+    { MC3 合批兜底：reactor tick 调用；超窗或出站已空即刷攒下的事件。 }
+    function FlushActivityPushes: Boolean;
+    { MC3 合批读数：累计合并进单帧的事件数（诊断锚点）。 }
+    function ActivityPushMerged: Int64;
     { MC1.3：出站第三档——裸 JSON-RPC 回调（WS 事件驱动路径注入）；
       APayload 为已编码 JSON 文本，无 LSP 帧。写回点三档单源：
       FSink → FJsonRpcSinkFn → FWriteFn。nil=未装（既有语义）。 }
@@ -742,6 +761,13 @@ uses
     注入 runtime，阈值与泵门同源；仅实现段引用，daemon 接口段 uses
     本单元接口，实现段反向引用无循环依赖）。 }
   code888.server.daemon;
+
+const
+  { MC3 合批阈值：64 条 / 8KiB 或 16ms 窗（reactor tick 兜底另算）。
+    量级取「一帧装下一次 16ms 的 delta 量产」——手机一帧的显示预算。 }
+  kActivityPushBatchMaxEvents = 64;
+  kActivityPushBatchMaxBytes = 8192;
+  kActivityPushBatchWindowMs = 16;
 
 
 { C5 缺陷 A：TAgentServer 析构累计（Destroy 自增；门测读）。 }
@@ -1117,6 +1143,13 @@ begin
   FActivitySubId := 0;
   FInFlightMut := Mutex;
   FInFlightCond := CondVar;
+  { MC3 攒批锁：构造期建（与 FInFlightMut 同款，避免首用并发竞态）。 }
+  FActivityBatchMu := Mutex;
+  FActivityPending := nil;
+  FActivityPendingSession := '';
+  FActivityPendingBytes := 0;
+  FActivityPendingSince := 0;
+  FActivityPushMerged := 0;
   FTableMut := Mutex;
   FDocStore := TAgentDocStore.Create(TAgentDocTableLock.Create(FTableMut));
   FToolsEnabled := False;
@@ -4909,7 +4942,7 @@ begin
 end;
 
 { 活动事件通知：{sessionId, subscriptionId, events:[...]}；只推送不落盘。 }
-procedure TAgentServer.PushActivity(const ASessionId: string;
+procedure TAgentServer.DoPushActivity(const ASessionId: string;
   const AEvents: TActivityEvents);
 var
   B: IJsonBuilder;
@@ -4956,6 +4989,111 @@ begin
   B.EndObject;
   N := MakeJsonRpcNotification('code888/activity', B.ToString);
   EmitRpcText(EncodeJsonRpcMessage(N), False);
+end;
+
+{ MC3 合批：出站有余量（泵跟得上）就立即推——快路逐帧、延迟零变化；
+  出站有积压（慢端/高并发）才攒批，达量/超窗/终态即刷。tick 兜底见
+  FlushActivityPushes。 }
+procedure TAgentServer.PushActivity(const ASessionId: string;
+  const AEvents: TActivityEvents);
+var
+  Due, WasEmpty, FlushNow: Boolean;
+  I: Integer;
+begin
+  if Length(AEvents) = 0 then
+    Exit;
+  { 无线程 writer 兜底（FSink=nil）或无 reactor 泵（钩子未装）时不攒批：
+    那些路没有 tick 人来刷，攒了就可能永不出队。 }
+  if (FSink = nil) or (FOutboundHook = nil) then
+  begin
+    DoPushActivity(ASessionId, AEvents);
+    Exit;
+  end;
+  Due := False;
+  WasEmpty := False;
+  FlushNow := False;
+  FActivityBatchMu.Acquire;
+  try
+    WasEmpty := Length(FActivityPending) = 0;
+    if WasEmpty then
+    begin
+      FActivityPendingSession := ASessionId;
+      FActivityPendingSince := Int64(GetTickCount64);
+    end;
+    for I := 0 to High(AEvents) do
+    begin
+      SetLength(FActivityPending, Length(FActivityPending) + 1);
+      FActivityPending[High(FActivityPending)] := AEvents[I];
+      Inc(FActivityPendingBytes, Length(AEvents[I].Text) +
+        Length(AEvents[I].ToolName) + Length(AEvents[I].ToolInput));
+    end;
+    Due := (Length(FActivityPending) >= kActivityPushBatchMaxEvents) or
+      (FActivityPendingBytes >= kActivityPushBatchMaxBytes) or
+      (FSink.PendingBytes = 0) or
+      (AEvents[High(AEvents)].Kind = aekEnd);
+    FlushNow := Due;
+  finally
+    FActivityBatchMu.Release;
+  end;
+  if FlushNow then
+    FlushActivityPending
+  else if WasEmpty then
+    { 攒批首条：唤醒一次泵。泵追上后 sweep 会立刻刷攒批（不靠 200ms tick），
+      避免拥塞时把可见延迟拖到 tick 粒度；每批只唤醒一次，不成风暴。 }
+    FOutboundHook();
+end;
+
+procedure TAgentServer.FlushActivityPending;
+var
+  Evs: TActivityEvents;
+  Sess: string;
+begin
+  Evs := nil;
+  Sess := '';
+  FActivityBatchMu.Acquire;
+  try
+    if Length(FActivityPending) = 0 then
+      Exit;
+    Evs := FActivityPending;
+    Sess := FActivityPendingSession;
+    Inc(FActivityPushMerged, Length(Evs));
+    FActivityPending := nil;
+    FActivityPendingSession := '';
+    FActivityPendingBytes := 0;
+    FActivityPendingSince := 0;
+  finally
+    FActivityBatchMu.Release;
+  end;
+  { 锁外入队：DoPushActivity 走 EmitRpcText（可能慢/唤醒泵），不占攒批锁。 }
+  if Length(Evs) > 0 then
+    DoPushActivity(Sess, Evs);
+end;
+
+function TAgentServer.FlushActivityPushes: Boolean;
+var
+  Due: Boolean;
+begin
+  Result := False;
+  FActivityBatchMu.Acquire;
+  try
+    if Length(FActivityPending) = 0 then
+      Exit;
+    { tick 兜底：出站已空（泵追上）或超窗即刷；否则继续攒（下一 tick 再看）。 }
+    Due := (FSink = nil) or (FSink.PendingBytes = 0) or
+      (Int64(GetTickCount64) - FActivityPendingSince >= kActivityPushBatchWindowMs);
+  finally
+    FActivityBatchMu.Release;
+  end;
+  if Due then
+  begin
+    FlushActivityPending;
+    Result := True;
+  end;
+end;
+
+function TAgentServer.ActivityPushMerged: Int64;
+begin
+  Result := FActivityPushMerged;
 end;
 
 function TAgentServer.HandleEventStream(const AMsg: TJsonRpcMessage;
