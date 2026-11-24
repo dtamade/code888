@@ -415,6 +415,45 @@ begin
   CheckEqual('denied', NotifyStateName(nstDenied), 'denied name');
 end;
 
+{ ── 失败归属：投递失败 ≠ 跳过（观测面不得说谎） ────────────────
+  旧实现在「非 delivered」时一律记 `nsUnregistered` 跳过：500/429/403/令牌
+  失效在观测面全变成「未注册」，且**渠道抛异常完全无计数**。
+  本门钉住：失败按 TNotifyFailure 原样归属，不进 suppressed 桶。 }
+
+procedure TestNotifyFailureAccounting;
+var
+  Tab: TNotifyLedgerTable;
+  St: TNotifyStats;
+begin
+  Tab := Default(TNotifyLedgerTable);
+  NotifyTableRecordFailure(Tab, 's1', 100, Req(nkTurnDone, 's1', 't1', 100),
+    nfRetryable);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(Int64(1), St.FailedTotal, 'failed counted');
+  CheckEqual(Int64(1), St.Failures[nfRetryable], 'retryable bucket');
+  CheckEqual(Int64(0), St.SuppressedTotal, 'failure is not suppression');
+  CheckEqual(Int64(0), St.SentTotal, 'failure is not sent');
+  CheckEqual(Int64(0), St.Skips[nsUnregistered], 'must not be filed as unregistered');
+
+  NotifyTableRecordFailure(Tab, 's1', 200, Req(nkTurnFailed, 's1', 't2', 200),
+    nfThrottled);
+  NotifyTableRecordFailure(Tab, 's1', 300, Req(nkTurnFailed, 's1', 't3', 300),
+    nfTokenInvalid);
+  NotifyTableRecordFailure(Tab, 's1', 400, Req(nkTurnFailed, 's1', 't4', 400),
+    nfChannelError);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(Int64(4), St.FailedTotal, 'all failures counted');
+  CheckEqual(Int64(1), St.Failures[nfThrottled], 'throttled bucket');
+  CheckEqual(Int64(1), St.Failures[nfTokenInvalid], 'token bucket');
+  CheckEqual(Int64(1), St.Failures[nfChannelError], 'channel-error bucket');
+  CheckEqual(Int64(0), St.Failures[nfDelivered], 'delivered bucket untouched');
+
+  { delivered 不计失败；nfNone 是哨兵不入账。 }
+  NotifyTableRecordFailure(Tab, 's1', 500, Req(nkTurnDone, 's1', 't5', 500),
+    nfNone);
+  CheckEqual(Int64(4), NotifyStatsOf(Tab).FailedTotal, 'nfNone is a no-op');
+end;
+
 { N1：决策是纯函数——同一入参两次调用结果相同，且不改台账。 }
 procedure TestNotifyDecideIsPure;
 var
@@ -438,6 +477,7 @@ begin
 
   T.Test('N1 notify ledger table bounded LRU', @TestNotifyLedgerTable);
   T.Test('N5 notify aggregate counters', @TestNotifyTableAggregates);
+  T.Test('N5 notify failure accounting', @TestNotifyFailureAccounting);
   T.Test('N5 notify state names', @TestNotifyStateNames);
   T.Test('N1 notify decide is pure (never load-bearing)', @TestNotifyDecideIsPure);
   T.Test('N2/N3 notify decide basic dedup', @TestNotifyDecideBasic);

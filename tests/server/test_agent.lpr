@@ -699,6 +699,72 @@ begin
   end;
 end;
 
+{ MC5 失败归属端到端：投递失败必须落到**真实** bucket（不是 unregistered），
+  渠道抛异常必须可见（channel-error），且两者都不改变 turn 结果。 }
+procedure TestNotifyFailureBucketsVisible;
+var
+  Srv: TAgentServer;
+  Ch: TNotifyProbe;
+  D: TJsonRpcDecodeResult;
+  Root, NotifyObj, Failures: TJsonValue;
+  Home: string;
+begin
+  Home := '/tmp/code888-notifyfail-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  Ch := TNotifyProbe.Create;
+  { 第一次投递：429 → throttled（旧实现会错记成 unregistered 跳过）。 }
+  Ch.Result := NotifyClassify(nckFcm, 429, '');
+  try
+    Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",'
+        + '"params":{"id":"nfail-1","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"nfail-1","text":"a","operationId":"nf-a"}}');
+      CheckTrue(D.Ok, 'turn ok despite delivery failure');
+
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":3,"method":"code888/control/status","params":{}}');
+      Root := JsonParse(D.Msg.Result).Root;
+      NotifyObj := Root.ObjectGet('notify');
+      CheckTrue(NotifyObj.IsValid and NotifyObj.IsObject, 'notify object');
+      CheckEqual(Int64(1), NotifyObj.ObjectGet('failed').AsInt,
+        'throttled delivery counted as failure');
+      CheckEqual(Int64(0), NotifyObj.ObjectGet('suppressed').AsInt,
+        'failure must NOT be filed as suppression');
+      Failures := NotifyObj.ObjectGet('failures');
+      CheckTrue(Failures.IsValid and Failures.IsObject, 'failures object');
+      CheckEqual(Int64(1), Failures.ObjectGet('throttled').AsInt,
+        'throttled bucket named');
+      CheckEqual(Int64(0), Failures.ObjectGet('channel-error').AsInt,
+        'no channel error yet');
+      CheckTrue(Pos('"unregistered"', D.Msg.Result) > 0, 'skips still listed');
+      CheckEqual(Int64(0),
+        NotifyObj.ObjectGet('skips').ObjectGet('unregistered').AsInt,
+        'failure not misfiled into unregistered skip bucket');
+
+      { 第二次：渠道抛异常 → channel-error 必须可见，turn 仍正常。 }
+      Ch.RaiseOnSend := True;
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"nfail-1","text":"b","operationId":"nf-b"}}');
+      CheckTrue(D.Ok, 'turn survives channel exception');
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":5,"method":"code888/control/status","params":{}}');
+      Root := JsonParse(D.Msg.Result).Root;
+      Failures := Root.ObjectGet('notify').ObjectGet('failures');
+      CheckEqual(Int64(1), Failures.ObjectGet('channel-error').AsInt,
+        'channel exception is visible (not silent)');
+      CheckEqual(Int64(2),
+        Root.ObjectGet('notify').ObjectGet('failed').AsInt,
+        'both failures counted');
+    finally
+      Srv.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+    Srv.Free;
+  end;
+end;
+
 procedure TestNotifyUnconfiguredZeroCost;
 var
   D: TJsonRpcDecodeResult;
@@ -9270,6 +9336,7 @@ begin
   T.Test('MC5 notify token-invalid stops delivery', @TestNotifyTokenInvalidStopsDelivery);
   T.Test('MC5 notify unconfigured zero cost', @TestNotifyUnconfiguredZeroCost);
   T.Test('MC5 notify control/status observability', @TestNotifyControlStatusObservability);
+  T.Test('MC5 notify failure buckets visible', @TestNotifyFailureBucketsVisible);
   T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
   T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
   T.Test('sessionId required single-source (R714)', @TestServerSessionIdRequiredSingleSource);
