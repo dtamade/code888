@@ -83,6 +83,12 @@ type
   TJsonRpcSinkFn = procedure(const APayload: string; AReply: Boolean;
     const AUserData: Pointer);
 
+  { MC3 增量可见：出站帧入队成功后的唤醒钩。reactor 装配路注入
+    WakeAcceptPoller（否则流式推送帧要等下一次无关唤醒才被泵刷出，
+    §6e.6「增量可见延迟」退化为回合末一次性到达——F10 同步响应同类
+    缺陷的推送面补丁）。nil = 线程 writer/直写路（自有唤醒，无需钩）。 }
+  TOutboundQueuedProc = procedure;
+
   { M12 S7: LSP 文档注册表（server 级；VSCode 窗口 = 进程 = D24 语义）。
     K5b：存储搬运至 agent.documents facet（TAgentDocStore）；此处类型别名
     保兼容，字段由 FDocStore 持有。 }
@@ -149,6 +155,8 @@ type
     FWriteFn: TJsonRpcWriteFn;
     { MC1.3：出站第三档（WS 事件驱动路径）；见 SetJsonRpcSinkFn。 }
     FJsonRpcSinkFn: TJsonRpcSinkFn;
+    { MC3：出站入队成功唤醒钩；见 SetOutboundHook。 }
+    FOutboundHook: TOutboundQueuedProc;
     { MC1.3：回投上下文（连接的 WS 帧会话）；见 SetRpcSinkCtx。 }
     FRpcSinkCtx: IInterface;
     FToolsEnabled: Boolean;
@@ -511,6 +519,8 @@ type
     { S1：出站槽位切换（daemon 握手后同实例切异步；会话句柄沿用，无悬空）。
       接口赋值原子；调用方保证切换时无在飞读写（测试直调串行）。 }
     procedure SetSink(const ASink: IConnSink);
+    { MC3：出站入队成功后的唤醒钩（reactor 路注入；nil=不唤醒）。 }
+    procedure SetOutboundHook(AProc: TOutboundQueuedProc);
     { MC1.3：出站第三档——裸 JSON-RPC 回调（WS 事件驱动路径注入）；
       APayload 为已编码 JSON 文本，无 LSP 帧。写回点三档单源：
       FSink → FJsonRpcSinkFn → FWriteFn。nil=未装（既有语义）。 }
@@ -1283,6 +1293,11 @@ begin
   FSink := ASink;
 end;
 
+procedure TAgentServer.SetOutboundHook(AProc: TOutboundQueuedProc);
+begin
+  FOutboundHook := AProc;
+end;
+
 procedure TAgentServer.SetJsonRpcSinkFn(const AFn: TJsonRpcSinkFn);
 begin
   FJsonRpcSinkFn := AFn;
@@ -1313,12 +1328,16 @@ begin
     if AReply then
     begin
       if not FSink.TryEnqueueReply(F) then
-        OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
+        OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)))
+      else if FOutboundHook <> nil then
+        FOutboundHook();
     end
     else
     begin
       if not FSink.TryEnqueue(F) then
-        OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)));
+        OutStatSlowDropUnlessClosed(FSink, Int64(Length(F)))
+      else if FOutboundHook <> nil then
+        FOutboundHook();
     end;
     Exit;
   end;

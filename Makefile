@@ -861,6 +861,14 @@ bench-activity: bench-activity-bin
 	@sh scripts/full-guard.sh bench bench-activity
 	$(BIN_DIR)/bench_activity
 
+# MC3 连接面预算基准（1/2/8/32 连接；真 socket + 生产 daemon 装配；
+# 与 bench_turn 同夹具 -Fu$(SERVER_TEST_DIR) 取 test_daemon_fixture）
+bench-activity-conn-bin: dirs check-core
+	sh scripts/compile-pas.sh bench_activity_conn $(BIN_DIR)/bench_activity_conn $(CURDIR)/benchmarks/activity/bench_activity_conn.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) -- $(call CLOSURE,bench_activity_conn)
+bench-activity-conn: bench-activity-conn-bin
+	@sh scripts/full-guard.sh bench bench-activity-conn
+	$(BIN_DIR)/bench_activity_conn
+
 # E-EDITOR3 T4 编辑页 bench 夹具（确定性生成器；产物 build/fixtures/ gitignored
 # 不入仓）：已存在且 --check 通过即复用，不重生成；缺失/漂移才重生成。
 bench-fixtures:

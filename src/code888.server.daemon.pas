@@ -2699,6 +2699,11 @@ begin
     Ctx^.Server.StopEvent := AStopEv;
   { C5 缺陷 B：每连接帧分发出站对象（Inbox 有界 + 唯一 drain 任务保序） }
   Ctx^.Drain := DrainNew(Ctx^.Sink, AConn, Ctx^.Server);
+  { MC3 增量可见：本连接出站帧入队成功即唤醒 reactor 泵刷出。缺此钩时
+    流式活动推送帧要等 turn 结束（DaemonTurnDone 的 wake）才成批到达，
+    §6e.6「增量可见延迟」实测退化为回合末一次性（基准 conn P3 全 miss
+    实证）。线程 writer 路不受影响（自有通道唤醒），故仅 reactor 路注入。 }
+  Ctx^.Server.SetOutboundHook(@WakeAcceptPoller);
   if AToolsEnabled then
     Ctx^.Server.SetToolsEnabled(True);
   { K74 异步 turn：泵面 + turn 池的装配点（**已放行**，由
