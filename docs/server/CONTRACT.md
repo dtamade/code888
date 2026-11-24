@@ -1087,6 +1087,20 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 令牌失效停投、未装配零成本、断点待批准恰一次）。负控四组：撤 N3 去重、
 反 LRU、撤 N5 迁移、撤 N1 吞异常——各自精确红后逐字节恢复（sha256 校验）。
 
+**观测面（`code888/control/status` 的 `notify` 段，加性）**：`state`
+（`unknown`/`registered`/`token-invalid`/`denied`，单源 `NotifyStateName`）、
+`sessions`（台账条目数）、`sent`（全局已发总数）、`suppressed`（各跳过原因
+之和）、`evictions`（LRU 淘汰数）、`skips`（逐原因计数对象，键为
+`NotifySkipName` 单源名，不含 `send`）。语义：这是**「为什么没收到通知」的
+唯一可查面**——用户侧静默必有对应桶增长（`coalesced`/`disabled`/
+`unregistered`/`denied`/`duplicate`/`invalid-request`/`no-channel`）。
+聚合计数与每会话台账同一写点（`NotifyTableRecordSent/RecordSkip`），不存在
+第二套计数。门测 `TestNotifyControlStatusObservability`（独立 server 实例，
+绝对值断言 state/sessions/sent/suppressed/evictions/skips，并验证卸载渠道后
+`state` 退化为 `unknown` 而非假装 `registered`）+ 纯面
+`TestNotifyTableAggregates`。负控两组：干净移除整段 → 仅本门红（185/1）；
+撤全局已发自增 → 纯面 14/1 且 RPC 门 185/1（数值承重）。
+
 **未覆盖（诚实）**：`unhandled`/渠道实现内部异常仅防御位；`nfChannelError`
 无确定性触发路径（须先有注入点）。真机/公网送达、权限弹窗、token 轮换与
 APNs 环境（sandbox/prod）仍待 MC5 设备与 hub 联调，不得以本层门替代。

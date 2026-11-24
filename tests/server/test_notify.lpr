@@ -354,6 +354,67 @@ begin
   CheckEqual(-1, NotifyTableFind(Tab, 'x-1'), 'next oldest evicted instead');
 end;
 
+{ ── 观测聚合：全局计数 + 快照（回答「为什么没收到通知」） ──────── }
+
+procedure TestNotifyTableAggregates;
+var
+  Tab: TNotifyLedgerTable;
+  St: TNotifyStats;
+begin
+  Tab := Default(TNotifyLedgerTable);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(0, St.Sessions, 'empty stats no sessions');
+  CheckEqual(Int64(0), St.SentTotal, 'empty stats no sent');
+  CheckEqual(Int64(0), St.SuppressedTotal, 'empty stats no suppression');
+
+  NotifyTableRecordSent(Tab, 's1', 100, Req(nkTurnDone, 's1', 't1', 100));
+  St := NotifyStatsOf(Tab);
+  CheckEqual(1, St.Sessions, 'one session tracked');
+  CheckEqual(Int64(1), St.SentTotal, 'sent counted globally');
+  CheckEqual(Int64(1), Tab.Entries[0].Ledger.SentCount, 'session ledger too');
+  CheckEqual(Int64(0), St.SuppressedTotal, 'no suppression yet');
+
+  NotifyTableRecordSkip(Tab, 's1', 200, Req(nkTurnDone, 's1', 't2', 200),
+    nsCoalesced);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(Int64(1), St.SuppressedTotal, 'suppression counted globally');
+  CheckEqual(Int64(1), St.Skips[nsCoalesced], 'coalesced bucket');
+  CheckEqual(Int64(0), St.Skips[nsDisabled], 'other buckets untouched');
+  CheckEqual(Int64(1), Tab.Entries[0].Ledger.SuppressedCount,
+    'session suppression too');
+
+  NotifyTableRecordSkip(Tab, 's1', 300, Req(nkTurnDone, 's1', 't3', 300),
+    nsDisabled);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(Int64(2), St.SuppressedTotal, 'sum of reasons');
+  CheckEqual(Int64(1), St.Skips[nsDisabled], 'disabled bucket');
+  CheckEqual(Int64(1), St.Skips[nsCoalesced], 'coalesced bucket kept');
+
+  { nsSend 是 no-op：防把「应发」记成「已跳过」。 }
+  NotifyTableRecordSkip(Tab, 's1', 400, Req(nkTurnDone, 's1', 't4', 400),
+    nsSend);
+  St := NotifyStatsOf(Tab);
+  CheckEqual(Int64(2), St.SuppressedTotal, 'nsSend no-op on stats');
+  CheckEqual(Int64(0), St.Skips[nsSend], 'send bucket stays zero');
+
+  { 多会话不串账：会话数增长，聚合是全局。 }
+  NotifyTableRecordSent(Tab, 's2', 500, Req(nkTurnFailed, 's2', 'u1', 500));
+  St := NotifyStatsOf(Tab);
+  CheckEqual(2, St.Sessions, 'two sessions');
+  CheckEqual(Int64(2), St.SentTotal, 'global sent grows');
+  { 每会话台账互不影响：s1 仍 1 条已发，s2 自己 1 条（全局才是 2）。 }
+  CheckEqual(Int64(1), Tab.Entries[0].Ledger.SentCount,
+    'first session ledger unchanged');
+end;
+
+procedure TestNotifyStateNames;
+begin
+  CheckEqual('unknown', NotifyStateName(nstUnknown), 'unknown state name');
+  CheckEqual('registered', NotifyStateName(nstRegistered), 'registered name');
+  CheckEqual('token-invalid', NotifyStateName(nstTokenInvalid), 'token name');
+  CheckEqual('denied', NotifyStateName(nstDenied), 'denied name');
+end;
+
 { N1：决策是纯函数——同一入参两次调用结果相同，且不改台账。 }
 procedure TestNotifyDecideIsPure;
 var
@@ -376,6 +437,8 @@ begin
   T := TTestSuite.Create('server/notify (MC5)');
 
   T.Test('N1 notify ledger table bounded LRU', @TestNotifyLedgerTable);
+  T.Test('N5 notify aggregate counters', @TestNotifyTableAggregates);
+  T.Test('N5 notify state names', @TestNotifyStateNames);
   T.Test('N1 notify decide is pure (never load-bearing)', @TestNotifyDecideIsPure);
   T.Test('N2/N3 notify decide basic dedup', @TestNotifyDecideBasic);
   T.Test('N4 notify coalesce window', @TestNotifyCoalesce);

@@ -617,6 +617,9 @@ type
     function NotifyLedgerFor(const ASession: string): TNotifyLedger;
     function NotifyLedgerCount: Integer;
     function NotifyLedgerEvictions: Int64;
+    { 观测快照（`code888/control/status` 的 notify 段单源）。 }
+    function NotifyStatsSnapshot: TNotifyStats;
+    function NotifyStateSnapshotNamed: string;
     procedure SetBreakpointWaitMs(AMs: Int64);
     { P3-bpui2 在飞命中只读（门测轮询：turn 命中阻塞中即 True）。 }
     { MC5 离场通知派发（终态/待批准后调用；永不抛、永不承重）。
@@ -1455,7 +1458,7 @@ begin
         LParams, FNotifyState);
       if LDecision.Skip <> nsSend then
       begin
-        NotifyNoteSkipped(FNotifyLedgers.Entries[LIdx].Ledger, LReq,
+        NotifyTableRecordSkip(FNotifyLedgers, ASessId, LReq.AtMs, LReq,
           LDecision.Skip);
         Exit;
       end;
@@ -1467,11 +1470,10 @@ begin
     LResult := LCh.Send(LReq);
     FNotifyMu.Acquire;
     try
-      LIdx := NotifyTableEnsure(FNotifyLedgers, ASessId, LReq.AtMs);
       if LResult.Failure = nfDelivered then
-        NotifyNoteSent(FNotifyLedgers.Entries[LIdx].Ledger, LReq)
+        NotifyTableRecordSent(FNotifyLedgers, ASessId, LReq.AtMs, LReq)
       else
-        NotifyNoteSkipped(FNotifyLedgers.Entries[LIdx].Ledger, LReq,
+        NotifyTableRecordSkip(FNotifyLedgers, ASessId, LReq.AtMs, LReq,
           nsUnregistered);
       NotifyApplyOutcome(LResult, FNotifyState, FNotifyState);
     finally
@@ -1529,6 +1531,26 @@ begin
   FNotifyMu.Acquire;
   try
     Result := FNotifyLedgers.Count;
+  finally
+    FNotifyMu.Release;
+  end;
+end;
+
+function TAgentServer.NotifyStatsSnapshot: TNotifyStats;
+begin
+  FNotifyMu.Acquire;
+  try
+    Result := NotifyStatsOf(FNotifyLedgers);
+  finally
+    FNotifyMu.Release;
+  end;
+end;
+
+function TAgentServer.NotifyStateSnapshotNamed: string;
+begin
+  FNotifyMu.Acquire;
+  try
+    Result := NotifyStateName(FNotifyState);
   finally
     FNotifyMu.Release;
   end;
@@ -2531,6 +2553,8 @@ var
   SnapIds, SnapTexts, SnapWs, SnapStatus: TStringArray;
   SnapCnt: Integer;
   LNow: Int64;
+  NStats: TNotifyStats;
+  NSkip: TNotifySkip;
 begin
   Result := False;
   if Copy(AMsg.Method, 1, Length(CONTROL_PREFIX)) <> CONTROL_PREFIX then
@@ -2562,6 +2586,30 @@ begin
     finally
       FSubMut.Release;
     end;
+    { MC5 观测面（加性；回答「为什么没收到通知」——state + 逐原因计数）。 }
+    B.Key('notify');
+    B.BeginObject;
+    B.Key('state');
+    B.Str(NotifyStateSnapshotNamed);
+    NStats := NotifyStatsSnapshot;
+    B.Key('sessions');
+    B.Int(NStats.Sessions);
+    B.Key('sent');
+    B.Int(NStats.SentTotal);
+    B.Key('suppressed');
+    B.Int(NStats.SuppressedTotal);
+    B.Key('evictions');
+    B.Int(NStats.Evictions);
+    B.Key('skips');
+    B.BeginObject;
+    for NSkip := Low(TNotifySkip) to High(TNotifySkip) do
+      if NSkip <> nsSend then
+      begin
+        B.Key(NotifySkipName(NSkip));
+        B.Int(NStats.Skips[NSkip]);
+      end;
+    B.EndObject;
+    B.EndObject;
     B.EndObject;
     RespondResult(AMsg, B.ToString, AResponse, AHasResponse);
     Exit;
