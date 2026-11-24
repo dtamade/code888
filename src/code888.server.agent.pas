@@ -1442,14 +1442,17 @@ var
   LCh: IServerNotifyChannel;
   LParams: TNotifyParams;
   LIdx: Integer;
+  LNowMs: Int64;
 begin
+  { 请求先构造（异常路径也要用同一键/时间戳记账），再进承重隔离 try。 }
+  LReq.Kind := AKind;
+  LReq.Session := ASessId;
+  LReq.TurnId := ATurnId;
+  LReq.AtMs := Int64(GetTickCount64);
+  LNowMs := LReq.AtMs;
   try
     if (FNotifyChannel = nil) or (ASessId = '') then
       Exit;
-    LReq.Kind := AKind;
-    LReq.Session := ASessId;
-    LReq.TurnId := ATurnId;
-    LReq.AtMs := Int64(GetTickCount64);
     FNotifyMu.Acquire;
     try
       LParams := FNotifyParams;
@@ -1473,14 +1476,28 @@ begin
       if LResult.Failure = nfDelivered then
         NotifyTableRecordSent(FNotifyLedgers, ASessId, LReq.AtMs, LReq)
       else
-        NotifyTableRecordSkip(FNotifyLedgers, ASessId, LReq.AtMs, LReq,
-          nsUnregistered);
+        { 失败 ≠ 跳过：按真实 TNotifyFailure 入桶（旧实现一律记
+          nsUnregistered，让 500/429/令牌失效在观测面同形）。 }
+        NotifyTableRecordFailure(FNotifyLedgers, ASessId, LReq.AtMs, LReq,
+          LResult.Failure);
       NotifyApplyOutcome(LResult, FNotifyState, FNotifyState);
     finally
       FNotifyMu.Release;
     end;
   except
-    { N1：通知永不承重——任何异常（含渠道实现缺陷）都在此吞掉。 }
+    { N1：通知永不承重——异常在此吞掉；但**必须可见**：记 nfChannelError
+      （旧实现完全无计数，渠道缺陷在观测面是隐形的）。记账自身异常也吞，
+      因为「记账失败」不能反过来打穿 turn。 }
+    try
+      FNotifyMu.Acquire;
+      try
+        NotifyTableRecordFailure(FNotifyLedgers, ASessId, LNowMs, LReq,
+          nfChannelError);
+      finally
+        FNotifyMu.Release;
+      end;
+    except
+    end;
   end;
 end;
 
@@ -2555,6 +2572,7 @@ var
   LNow: Int64;
   NStats: TNotifyStats;
   NSkip: TNotifySkip;
+  NFail: TNotifyFailure;
 begin
   Result := False;
   if Copy(AMsg.Method, 1, Length(CONTROL_PREFIX)) <> CONTROL_PREFIX then
@@ -2600,6 +2618,17 @@ begin
     B.Int(NStats.SuppressedTotal);
     B.Key('evictions');
     B.Int(NStats.Evictions);
+    B.Key('failed');
+    B.Int(NStats.FailedTotal);
+    B.Key('failures');
+    B.BeginObject;
+    for NFail := Low(TNotifyFailure) to High(TNotifyFailure) do
+      if (NFail <> nfDelivered) and (NFail <> nfNone) then
+      begin
+        B.Key(NotifyFailureName(NFail));
+        B.Int(NStats.Failures[NFail]);
+      end;
+    B.EndObject;
     B.Key('skips');
     B.BeginObject;
     for NSkip := Low(TNotifySkip) to High(TNotifySkip) do

@@ -17778,3 +17778,13 @@
 - **途中门抓到的隔离缺陷**：RPC 门初版复用共享 `GServer`，台账被其他用例污染（`sessions=4` 而非 1）→ 改为独立 `TAgentServer` 实例，断言绝对值。
 - **文档**：server CONTRACT §9.46 增观测面节（语义 + 唯一写点 + 门/负控）；GEN 4094→4097。
 - **未验**：仍是引擎侧面——真机/公网送达、权限弹窗与 token 轮换未验。
+
+## R-B90 — MC5 失败归属修正 + 渠道异常可见（2026-11-24）
+
+- **动机**：上一刀留下两处诚实缺口，且它们让**观测面说谎**：① 非 `delivered` 一律记 `nsUnregistered` 跳过——500/429/403/令牌失效在 `skips` 桶同形；② 渠道抛异常**完全无计数**，渠道缺陷在观测面隐形。
+- **实现**：`code888.server.notify` 表/统计加 `FailureCounts[TNotifyFailure]` + `FailedTotal`，唯一写点 `NotifyTableRecordFailure`（`nfDelivered`/`nfNone` no-op，失败**不计** suppressed）；`TNotifyFailure`/`TNotifyResult` 类型上移至台账之前（失败桶需先声明）。server 侧：失败按真实归类入桶；异常路径记 `nfChannelError`，且**记账自身异常也吞**（记账失败不得反过来打穿 turn）。`control/status.notify` 增 `failed` + `failures{按归类}`（键取 `NotifyFailureName` 单源，不含 delivered/none）。
+- **门**：纯面 `TestNotifyFailureAccounting`（失败≠跳过/四类分桶/`nfNone` no-op）→ test_notify **16/0/0**；RPC `TestNotifyFailureBucketsVisible`（429→`throttled` 且 `suppressed=0`、`skips.unregistered=0`；渠道异常→`channel-error`，turn 仍成功）→ test_agent **187/0/0**。
+- **红→绿**：先写纯面门，API 不存在即编译红（`NotifyTableRecordFailure`/`FailedTotal`/`Failures` 三处 identifier not found）→ 实现后 **16/0/0**。
+- **负控三组（均精确红，逐字节恢复 `sha256 -c` 通过）**：A 退回错桶 → RPC 门 `throttled delivery counted as failure` 红（186/1）；B 异常不记账 → 同门 `channel exception is visible` 红（186/1）；C 撤失败入桶 → 纯面 `failed counted` 红（15/1）。
+- **文档**：server CONTRACT 观测面节补 `failed`/`failures` 与「失败≠跳过」口径、新增失败归属段；GEN 4097→4099。
+- **未验**：真机/公网送达、权限弹窗、token 轮换仍待设备与 hub。

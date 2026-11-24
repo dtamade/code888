@@ -66,6 +66,23 @@ type
     Skip: TNotifySkip;
   end;
 
+  { 失败归类单源（跨渠道共用词表）。 }
+  TNotifyFailure = (
+    nfNone,             { 未尝试（如已跳过） }
+    nfDelivered,        { 渠道已接受 }
+    nfRetryable,        { 5xx/连接类：可退避重试 }
+    nfThrottled,        { 429：按 Retry-After 或退避 }
+    nfTokenInvalid,     { 设备令牌失效/未注册：摘注册，不重试 }
+    nfPermissionDenied, { 凭据/权限拒绝：停发，等用户动作 }
+    nfPermanent,        { 请求本体非法或渠道永久拒绝：不重试 }
+    nfChannelError      { 通道自身异常（实现缺陷/未知载荷）：不改变注册态 }
+  );
+
+  TNotifyResult = record
+    Failure: TNotifyFailure;
+    RetryAfterMs: Int64; { 仅 nfThrottled 有意义；<=0 表示渠道未给 }
+  end;
+
   { 每会话通知台账（单会话一条；无敌对增长）。 }
   TNotifyLedger = record
     Session: string;
@@ -90,6 +107,9 @@ type
       与每会话台账独立——用于回答「为什么没收到通知」。 }
     SentTotal: Int64;
     SkipCounts: array[TNotifySkip] of Int64;
+    { 投递失败按 TNotifyFailure 原样归属（**不是**跳过：跳过=决策不发，
+      失败=发了但没成功；两者口径不同，混记会让观测面说谎）。 }
+    FailureCounts: array[TNotifyFailure] of Int64;
   end;
 
   { 观测快照（`code888/control/status` 的 notify 段单源）。 }
@@ -97,8 +117,10 @@ type
     Sessions: Integer;
     SentTotal: Int64;
     SuppressedTotal: Int64;
+    FailedTotal: Int64;
     Evictions: Int64;
     Skips: array[TNotifySkip] of Int64;
+    Failures: array[TNotifyFailure] of Int64;
   end;
 
   TNotifyParams = record
@@ -108,23 +130,6 @@ type
 
   { 设备注册状态机（N5）。 }
   TNotifyState = (nstUnknown, nstRegistered, nstTokenInvalid, nstDenied);
-
-  { 失败归类单源（跨渠道共用词表）。 }
-  TNotifyFailure = (
-    nfNone,             { 未尝试（如已跳过） }
-    nfDelivered,        { 渠道已接受 }
-    nfRetryable,        { 5xx/连接类：可退避重试 }
-    nfThrottled,        { 429：按 Retry-After 或退避 }
-    nfTokenInvalid,     { 设备令牌失效/未注册：摘注册，不重试 }
-    nfPermissionDenied, { 凭据/权限拒绝：停发，等用户动作 }
-    nfPermanent,        { 请求本体非法或渠道永久拒绝：不重试 }
-    nfChannelError      { 通道自身异常（实现缺陷/未知载荷）：不改变注册态 }
-  );
-
-  TNotifyResult = record
-    Failure: TNotifyFailure;
-    RetryAfterMs: Int64; { 仅 nfThrottled 有意义；<=0 表示渠道未给 }
-  end;
 
   { 引擎侧通知渠道窄口：由仓外 codelink/hub 适配器实现；不得阻塞 turn。 }
   IServerNotifyChannel = interface
@@ -192,7 +197,14 @@ procedure NotifyTableRecordSkip(var ATable: TNotifyLedgerTable;
   const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest;
   ASkip: TNotifySkip);
 
-{ 观测快照（纯读；`SuppressedTotal` = 各跳过原因之和）。 }
+{ 投递失败记账（唯一写点）：按 TNotifyFailure 入桶；`nfDelivered`/`nfNone`
+  是 no-op（成功走 NotifyTableRecordSent，哨兵不入账）。失败**不计** suppressed。 }
+procedure NotifyTableRecordFailure(var ATable: TNotifyLedgerTable;
+  const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest;
+  AFailure: TNotifyFailure);
+
+{ 观测快照（纯读；`SuppressedTotal` = 各跳过原因之和，
+  `FailedTotal` = 各投递失败之和，两者互斥口径）。 }
 function NotifyStatsOf(const ATable: TNotifyLedgerTable): TNotifyStats;
 
 { 注册态稳定名（观测面/日志用；与 TNotifyState 一一对应）。 }
@@ -588,9 +600,25 @@ begin
   Inc(ATable.SkipCounts[ASkip]);
 end;
 
+procedure NotifyTableRecordFailure(var ATable: TNotifyLedgerTable;
+  const ASession: string; ANowMs: Int64; const AReq: TNotifyRequest;
+  AFailure: TNotifyFailure);
+var
+  Idx: Integer;
+begin
+  if (AFailure = nfDelivered) or (AFailure = nfNone) then
+    Exit;
+  { 失败也要触达台账（会话有活跃记录），但不进 suppressed 桶。 }
+  Idx := NotifyTableEnsure(ATable, ASession, ANowMs);
+  if Idx < 0 then
+    Exit;
+  Inc(ATable.FailureCounts[AFailure]);
+end;
+
 function NotifyStatsOf(const ATable: TNotifyLedgerTable): TNotifyStats;
 var
   S: TNotifySkip;
+  F: TNotifyFailure;
 begin
   Result.Sessions := ATable.Count;
   Result.SentTotal := ATable.SentTotal;
@@ -600,6 +628,12 @@ begin
   begin
     Result.Skips[S] := ATable.SkipCounts[S];
     Result.SuppressedTotal := Result.SuppressedTotal + ATable.SkipCounts[S];
+  end;
+  Result.FailedTotal := 0;
+  for F := Low(TNotifyFailure) to High(TNotifyFailure) do
+  begin
+    Result.Failures[F] := ATable.FailureCounts[F];
+    Result.FailedTotal := Result.FailedTotal + ATable.FailureCounts[F];
   end;
 end;
 
