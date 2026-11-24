@@ -44,7 +44,7 @@
 | 项 | 性质 | 为何不阻塞 0.1.0 |
 |---|---|---|
 | **M14 codelink 适配轨** | 外部依赖（hub 五问 Q-H1…Q-H5 原文未到 + staging 联调窗口未约） | 远程接入增强，属 0.2 里程碑；本仓不代 hub 补写原文（`docs/plans/codelink-anchors.md` 已冻结回执） |
-| **core `landing/mcp-schema-20261108`** | 上游反哺（core main 有他人在途脏文件 + 存量 `core-module-registry.md 186>184` 门红） | R943 已在本仓 `SetToolDir` 收口「任何非空坏 schema 不落库」；core 侧只是让上游也具名拒绝，`landing-check` RC=0、Ready 待窗口 |
+| **core `landing/mcp-schema-20261108`** | **已解决（2026-11-24）**：core 修复已在消费检出 `0569429ddd`，本仓端到端门 `TestMcpBadSchemaFailClosed` 钉住 fail-closed；此前的上游反哺阻塞（core main 他人在途脏文件 + `core-module-registry.md 186>184` 门红）不再适用 | R943 已在本仓 `SetToolDir` 收口「任何非空坏 schema 不落库」；core 侧只是让上游也具名拒绝，`landing-check` RC=0、Ready 待窗口 |
 | **`McpWireListToolDefs` 异常文案通用化** | 可观测性改良 | 失败行为已 fail-closed，仅错误文案较笼统；需 stdio fake 基建 |
 | **编辑器 16 TODO / 3 BLOCKED / T3.2 后续拆分** | 深化（非本版验收项） | 编辑器整改弧已合入且发布门通过；站位表 `docs/tui/STATUS.md` 为唯一后续排期源 |
 | **core `text.buffer` 小文档编辑 8KB 重打包** | 上游性能候选 | R948 已按 T-17 附生成器输出重标定门限；core rope 优化属上游任务 |

@@ -4562,6 +4562,95 @@ begin
   end;
 end;
 
+{ ── MCP inputSchema 端到端 fail-closed 门（外部阻塞 ② 收口证据） ────
+  阻塞 ② 的实质：老 core 把非对象 inputSchema 静默压成空串，本仓无法区分
+  「远端没给约束（合法缺席）」与「远端给了坏 schema（协议违约）」，后者会
+  退化成无约束工具注册（fail-open）。core 修复（消费检出 0569429ddd 内含
+  `mcp: tool inputSchema not an object`）之后，本门用真 stdio fake 钉住三条腿：
+    ① 坏 schema：服务器必须启动失败（协议类）且目录零条目（fail-closed）；
+    ② 缺席：仍合法（= 无约束），注册成功且 schema 保持空串；
+    ③ 合法对象：注册成功且 schema 原文透传（正控，证明本门不是恒红）。 }
+
+function McpFixtureServersJson1(const AName, AMode: string): string;
+begin
+  Result := McpFakeServersJson([McpFakeServerObj(AName, AMode, '', '', [])]);
+end;
+
+procedure TestMcpBadSchemaFailClosed;
+var
+  Json, Err: string;
+  Reports: TMcpRuntimeReportArray;
+  Reg: TToolRegistry;
+  Inv: TExecToolInvoke;
+  Dir: TMcpToolInfoArray;
+begin
+  if Python3Path = '' then
+  begin
+    CheckTrue(True, 'python3 unavailable: fixture tests skipped');
+    Exit;
+  end;
+  McpClear;
+  Reg := nil;
+  try
+    { ① 坏 schema：启动失败、协议类、原因原文、目录零条目。 }
+    Json := McpFixtureServersJson1('msbad', 'bad-schema');
+    CheckTrue(McpApplyConfig(GetMcpStore, Json, 5000, nil, Err, Reports),
+      'apply tolerated: ' + Err);
+    CheckEqual(1, Length(Reports), 'one report');
+    CheckFalse(Reports[0].Ok, 'bad schema server refused');
+    CheckTrue(Pos('mcp wire: list failed', Reports[0].Error) > 0,
+      'named list failure: ' + Reports[0].Error);
+    CheckTrue(Pos('[protocol]', Reports[0].Error) > 0,
+      'protocol class named: ' + Reports[0].Error);
+    CheckTrue(Pos('inputSchema not an object', Reports[0].Error) > 0,
+      'schema violation carried: ' + Reports[0].Error);
+    CheckFalse(McpWireIsConnected('msbad'), 'bad server not connected');
+    { 语义澄清：IsReady 反映 init 握手阶梯（已在列举前完成），列表失败由
+      「server 标 dead + 不可达退避」表达——这才是 fail-closed 的可观察面。 }
+    CheckTrue(McpServerState('msbad') = mssDead, 'bad server marked dead');
+    CheckEqual(0, Length(GetMcpStore.GetToolDir('msbad')),
+      'no directory entry for bad schema');
+
+    Reg := CreateToolRegistry;
+    CheckTrue(RegisterMcpToolsTo(Reg, GetMcpStore), 'assembled');
+    CheckFalse(Reg.RequireExecInvoke(McpToolName('msbad', 'echo'), Inv, Err),
+      'no unconstrained echo tool registered (fail-closed)');
+
+    { ② 缺席 = 合法「无约束」：注册成功且 schema 保持空串（与坏值区分）。 }
+    Json := McpFixtureServersJson1('msabsent', 'no-schema');
+    CheckTrue(McpApplyConfig(GetMcpStore, Json, 5000, nil, Err, Reports),
+      'apply absent-schema: ' + Err);
+    CheckTrue(Reports[0].Ok, 'absent schema accepted: ' + Reports[0].Error);
+    Dir := GetMcpStore.GetToolDir('msabsent');
+    CheckEqual(1, Length(Dir), 'absent-schema tool in directory');
+    CheckEqual('ping', Dir[0].Name, 'absent-schema tool name');
+    CheckEqual('', Dir[0].InputSchemaJson, 'absent schema stays empty');
+
+    { ③ 合法对象：注册成功 + schema 原文透传（正控）。 }
+    Json := McpFixtureServersJson1('msgood', 'schema-object');
+    CheckTrue(McpApplyConfig(GetMcpStore, Json, 5000, nil, Err, Reports),
+      'apply good: ' + Err);
+    CheckTrue(Reports[0].Ok, 'object schema accepted: ' + Reports[0].Error);
+    Dir := GetMcpStore.GetToolDir('msgood');
+    CheckEqual(1, Length(Dir), 'typed tool in directory');
+    CheckEqual('typed', Dir[0].Name, 'typed tool name');
+    CheckTrue(Pos('"properties"', Dir[0].InputSchemaJson) > 0,
+      'good schema passthrough intact: ' + Dir[0].InputSchemaJson);
+    Reg.Free;
+    Reg := CreateToolRegistry;
+    CheckTrue(RegisterMcpToolsTo(Reg, GetMcpStore), 'assembled 2');
+    CheckTrue(Reg.RequireExecInvoke(McpToolName('msgood', 'typed'), Inv, Err),
+      'typed tool registered: ' + Err);
+  finally
+    code888.tools.mcp.wire.McpWireClose('msbad');
+    code888.tools.mcp.wire.McpWireClose('msabsent');
+    code888.tools.mcp.wire.McpWireClose('msgood');
+    if Reg <> nil then
+      Reg.Free;
+    McpClear;
+  end;
+end;
+
 procedure TestMcpGatewayDisabledRefusesExecution;
 var
   Reg: TToolRegistry;
@@ -10106,6 +10195,7 @@ begin
   T.Test('T-24 mcp start failure isolation', @TestT24StartFailureIsolation);
   T.Test('T-24 mcp crash recovery', @TestT24CrashRecovery);
   T.Test('T-24b mcp wire failure text observable', @TestMcpWireFailureTextObservable);
+  T.Test('MCP inputSchema fail-closed e2e (blocker 2)', @TestMcpBadSchemaFailClosed);
   T.Test('T-24 mcp empty config zero cost', @TestT24EmptyConfigZeroCost);
   T.Test('K6.1 registry meta', @TestRegistryMeta);
   T.Test('K6.9 media schema', @TestMediaSchema);
