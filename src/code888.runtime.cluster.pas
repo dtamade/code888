@@ -38,6 +38,7 @@ uses
   code888.runtime.env,
   code888.runtime.budget,
   code888.runtime.state,
+  code888.runtime.activity,
   code888.runtime.ops,
   code888.runtime.turn,
   code888.runtime.journal,
@@ -135,6 +136,11 @@ type
     function CancelPending: Boolean;
     procedure SetRetryCallback(ACb: TClusterRetryNoteCb);
     procedure SetObserver(ACb: TClusterStreamCb);
+    { MC3：活动视图（快照/观察者；ops 共享状态单源）。 }
+    function ActivitySnapshot: TActivitySnapshot;
+    procedure SetActivityObserver(ACb: TActivityObserver);
+    function AddActivitySink(const ASink: IActivitySink): Int64;
+    procedure RemoveActivitySink(AId: Int64);
     procedure SetRestart(ACb: TClusterRestartCb);
     function RetryNote: string;
     function RetryRemain0: Int64;
@@ -280,6 +286,7 @@ type
       AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
     { K74：装续跑段包裹（宿主用它把线程侧路由装回续跑段） }
     procedure SetTurnSegment(AProc: TProcSegment; AOwner, AData: Pointer);
+    procedure SetTurnSegmentScope(AFactory: TProcSegmentScope; AOwner, AData: Pointer);
     { H-E 反哺候选落位：装关停期许可谓词（nil = 永许，默认；见
       TTurnAllowedFn，定义在 code888.runtime.turn）。server 由 TRuntime
       主面装回调（阈值与泵门同源），runtime 仍零 `uses server`。 }
@@ -551,6 +558,33 @@ begin
   if FCShared = nil then
     Exit;
   FCShared.SetObserver(TOpsStreamCallback(ACb));
+end;
+
+function TRuntimeCluster.ActivitySnapshot: TActivitySnapshot;
+begin
+  if FCShared = nil then
+    Exit(Default(TActivitySnapshot));
+  Result := FCShared.ActivitySnapshot;
+end;
+
+procedure TRuntimeCluster.SetActivityObserver(ACb: TActivityObserver);
+begin
+  if FCShared = nil then
+    Exit;
+  FCShared.SetActivityObserver(ACb);
+end;
+
+function TRuntimeCluster.AddActivitySink(const ASink: IActivitySink): Int64;
+begin
+  if FCShared = nil then
+    Exit(0);
+  Result := FCShared.AddActivitySink(ASink);
+end;
+
+procedure TRuntimeCluster.RemoveActivitySink(AId: Int64);
+begin
+  if FCShared <> nil then
+    FCShared.RemoveActivitySink(AId);
 end;
 
 procedure TRuntimeCluster.SetRestart(ACb: TClusterRestartCb);
@@ -1642,6 +1676,13 @@ procedure TRuntimeCluster.SetTurnAllowed(AFn: TTurnAllowedFn);
 begin
   if FCTurnRunner <> nil then
     FCTurnRunner.SetAllowed(AFn);
+end;
+
+procedure TRuntimeCluster.SetTurnSegmentScope(AFactory: TProcSegmentScope;
+  AOwner, AData: Pointer);
+begin
+  if FCTurnRunner <> nil then
+    FCTurnRunner.SetSegmentScope(AFactory, AOwner, AData);
 end;
 
 procedure TRuntimeCluster.SetBreakpoints(const R: TBreakpointRegistry);

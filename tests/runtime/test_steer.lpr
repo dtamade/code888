@@ -21,6 +21,7 @@ uses
   nextpas.core.os.env,
   nextpas.core.path,
   nextpas.core.test,
+  nextpas.core.sync,
   nextpas.core.text.conv,
   nextpas.core.thread,
   nextpas.core.time,
@@ -39,6 +40,7 @@ uses
   code888.runtime.sched,
   code888.tools.flock,
   code888.runtime.state,
+  code888.runtime.activity,
   code888.runtime.steer,
   code888.runtime.subagent,
   code888.runtime.turn,
@@ -775,6 +777,35 @@ end;
 
 var
   GatePumpSubmitted: Boolean;
+  GActLock: ISpinLock;
+  GActBegins, GActEnds: Integer;
+  GActText: string;
+  GActEndCancelled: Boolean;
+
+procedure CollectActivity(const AEvents: TActivityEvents);
+var
+  I: Integer;
+begin
+  if GActLock = nil then
+    Exit;
+  GActLock.Acquire;
+  try
+    for I := 0 to High(AEvents) do
+    begin
+      case AEvents[I].Kind of
+        aekBegin: Inc(GActBegins);
+        aekEnd:
+          begin
+            Inc(GActEnds);
+            GActEndCancelled := AEvents[I].Cancelled;
+          end;
+        aekBlockAppend: GActText := GActText + AEvents[I].Text;
+      end;
+    end;
+  finally
+    GActLock.Release;
+  end;
+end;
 
 type
   { 拒收探针泵：deny 路径下零调用（门漏判即第一个被摸到）；放行路径下
@@ -812,6 +843,385 @@ begin
     MsSleep(5);
   until GetTickCount64 - T0 > UInt64(ATimeoutMs);
   Result := ARt.GetState.State = 'Idle';
+end;
+
+{ ── R-B82 MC2b-S2：取消保留部分输出（runtime 切片） ───────────────────
+  推送型 completion 先发一段文本再扣住；主线程 RequestCancel 后放行。
+  期望：会话里落一条 Cancelled=True 的 assistant 消息，文本 == 已流出
+  前缀；events.jsonl 的 message_appended payload 带 cancelled:true；下一
+  轮 provider 请求能看到该消息（五仓共识：保留进上下文，不过滤）。 }
+
+type
+  TPartialPushArgs = record
+    Comp: ILLMCompletion;
+    Sink: ILLMDeltaSink;
+  end;
+  PPartialPushArgs = ^TPartialPushArgs;
+
+  TPartialPushCompletion = class(TInterfacedObject, ILLMCompletion,
+    ILLMCompletionPush)
+  private
+    FEntered: IEvent;
+    FRelease: IEvent;
+    FIndex: Integer;
+    FPushed: Boolean;
+  public
+    NormalEnd: Boolean;
+    constructor Create(const AEntered, ARelease: IEvent);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+    function StartPush(const ASink: ILLMDeltaSink;
+      const APump: ILLMPumpSubmit): Boolean;
+  end;
+
+  TPartialProvider = class(TInterfacedObject, TLLMProvider)
+  public
+    Entered: IEvent;
+    Release: IEvent;
+    CallCount: Integer;
+    NormalEnd: Boolean;
+    SawPartial: Boolean;
+    SawCancelled: Boolean;
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+procedure PartialPumpProc(AData: Pointer); forward;
+
+constructor TPartialPushCompletion.Create(const AEntered, ARelease: IEvent);
+begin
+  inherited Create;
+  FEntered := AEntered;
+  FRelease := ARelease;
+  FIndex := 0;
+  FPushed := False;
+  NormalEnd := False;
+end;
+
+function TPartialPushCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+begin
+  Delta := EmptyStreamDelta;
+  case FIndex of
+    0:
+      begin
+        Delta.Kind := sdkTextDelta;
+        Delta.Text := 'half answer';
+        Inc(FIndex);
+        Exit(True);
+      end;
+    1:
+      begin
+        { 已流出前缀已交给 sink；扣住直到主线程取消并放行。 }
+        FEntered.SetEvent;
+        FRelease.WaitTimeout(20000000000);
+        FIndex := 2;
+        if NormalEnd then
+        begin
+          Delta := Default(TStreamDelta);
+          Delta.Kind := sdkMessageEnd;
+          Delta.FinishReason := frStop;
+          Delta.Done := True;
+          Exit(True);
+        end;
+        Exit(False);
+      end;
+  end;
+  Result := False;
+end;
+
+procedure TPartialPushCompletion.Cancel;
+begin
+end;
+
+function TPartialPushCompletion.StartPush(const ASink: ILLMDeltaSink;
+  const APump: ILLMPumpSubmit): Boolean;
+var
+  A: PPartialPushArgs;
+begin
+  Result := False;
+  if (ASink = nil) or (APump = nil) or FPushed then
+    Exit;
+  FPushed := True;
+  New(A);
+  A^.Comp := Self;
+  A^.Sink := ASink;
+  APump.Submit(@PartialPumpProc, A);
+  Result := True;
+end;
+
+procedure PartialPumpProc(AData: Pointer);
+var
+  A: PPartialPushArgs;
+  D: TStreamDelta;
+begin
+  A := PPartialPushArgs(AData);
+  if A = nil then
+    Exit;
+  while A^.Comp.NextDelta(D) do
+    if not A^.Sink.OnDelta(D) then
+      Break;
+  A^.Sink.OnStreamEnd('');
+  A^.Comp := nil;
+  A^.Sink := nil;
+  Dispose(A);
+end;
+
+procedure TPartialProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TPartialProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TPartialProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TPartialProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TPartialProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TPartialProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  D: TStreamDeltaArray;
+  C: TPartialPushCompletion;
+  I, J: Integer;
+  Found: Boolean;
+begin
+  Inc(CallCount);
+  if CallCount = 1 then
+  begin
+    C := TPartialPushCompletion.Create(Entered, Release);
+    C.NormalEnd := NormalEnd;
+    Exit(C);
+  end;
+  { 次轮：证明部分回答留在模型输入（不过滤），且标记随消息可见。 }
+  for I := 0 to High(Messages) do
+  begin
+    Found := False;
+    for J := 0 to High(Messages[I].Parts) do
+      if (Messages[I].Parts[J].Kind = pkText) and
+        (Pos('half answer', Messages[I].Parts[J].Text) > 0) then
+        Found := True;
+    if Found then
+    begin
+      SawPartial := True;
+      if Messages[I].Cancelled then
+        SawCancelled := True;
+    end;
+  end;
+  SetLength(D, 2);
+  D[0] := EmptyStreamDelta;
+  D[0].Kind := sdkTextDelta;
+  D[0].Text := 'second done';
+  D[1] := EmptyStreamDelta;
+  D[1].Kind := sdkMessageEnd;
+  D[1].FinishReason := frStop;
+  D[1].Done := True;
+  Result := TBufferedCompletion.Create(D);
+end;
+
+function TPartialProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+{ 等会话消息数达到 N（取消状态会被 RequestCancel 先置，不能当完成界）。 }
+function WaitAssistantCount(ASess: TSession; AN: Integer;
+  ATimeoutMs: Int64): Boolean;
+var
+  T0: Int64;
+begin
+  T0 := GetTickCount64;
+  repeat
+    if ASess.MessageCount >= AN then
+      Exit(True);
+    MsSleep(5);
+  until GetTickCount64 - T0 > UInt64(ATimeoutMs);
+  Result := ASess.MessageCount >= AN;
+end;
+
+function WaitActivityClosed(ARt: TRuntime; ATimeoutMs: Int64): Boolean;
+var
+  T0: Int64;
+begin
+  T0 := GetTickCount64;
+  repeat
+    if ARt.ActivitySnapshot.Closed then
+      Exit(True);
+    MsSleep(5);
+  until GetTickCount64 - T0 > UInt64(ATimeoutMs);
+  Result := ARt.ActivitySnapshot.Closed;
+end;
+
+function MessageTextOf(const M: TMessage): string;
+var
+  J: Integer;
+begin
+  Result := '';
+  for J := 0 to High(M.Parts) do
+    if M.Parts[J].Kind = pkText then
+      Result := Result + M.Parts[J].Text;
+end;
+
+procedure TestActivityLiveSnapshot;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Pool: IThreadPool;
+  Pump: ILLMPumpSubmit;
+  Prov: TPartialProvider;
+  Act: TActivitySnapshot;
+begin
+  Sess := TSession.Create('mc3-activity');
+  Rt := TRuntime.Create;
+  Pool := ThreadPool(2);
+  Prov := TPartialProvider.Create;
+  try
+    Prov.Entered := Event;
+    Prov.Release := Event;
+    Prov.NormalEnd := True;
+    GActLock := SpinLock;
+    GActBegins := 0;
+    GActEnds := 0;
+    GActText := '';
+    GActEndCancelled := False;
+    Rt.SetActivityObserver(@CollectActivity);
+    Rt.SetProvider(Prov);
+    Rt.BindSession(Sess, False);
+    Pump := TGatProbePump.Create(Pool);
+    CheckTrue(Rt.RunTurnMachine('activity please', Pump, Pool, nil, nil),
+      'turn starts');
+    CheckTrue(Prov.Entered.WaitTimeout(10000000000), 'stream entered');
+    { 生成中：快照立即给当前内容，不等整轮结束。 }
+    Act := Rt.ActivitySnapshot;
+    CheckTrue(Act.TurnId <> '', 'live turn id');
+    CheckEqual(1, Length(Act.Blocks), 'one live block');
+    CheckEqual('half answer', Act.Blocks[0].Text, 'live prefix visible');
+    CheckFalse(Act.Closed, 'live not closed mid-turn');
+    Prov.Release.SetEvent;
+    CheckTrue(WaitTurnIdle(Rt, 30000), 'turn completes');
+    Act := Rt.ActivitySnapshot;
+    CheckTrue(Act.Closed, 'terminal activity closed');
+    CheckFalse(Act.Cancelled, 'normal completion not cancelled');
+    CheckEqual('Idle', Act.State, 'terminal state');
+    CheckEqual(1, GActBegins, 'begin event once');
+    CheckEqual(1, GActEnds, 'end event once');
+    CheckFalse(GActEndCancelled, 'end not cancelled');
+  finally
+    Rt.SetActivityObserver(nil);
+    Prov.Release.SetEvent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Rt.Free;
+    Sess.Free;
+  end;
+end;
+
+procedure TestCancelKeepsPartialOutput;
+var
+  Sess: TSession;
+  Rt: TRuntime;
+  Pool: IThreadPool;
+  Pump: ILLMPumpSubmit;
+  Prov: TPartialProvider;
+  Act: TActivitySnapshot;
+  M: TMessage;
+  I: Integer;
+  Found: Boolean;
+  SawEvent: Boolean;
+begin
+  Sess := TSession.Create('rb82-cancel');
+  Rt := TRuntime.Create;
+  Pool := ThreadPool(2);
+  Prov := TPartialProvider.Create;
+  try
+    Prov.Entered := Event;
+    Prov.Release := Event;
+    GActLock := SpinLock;
+    GActBegins := 0;
+    GActEnds := 0;
+    GActText := '';
+    GActEndCancelled := False;
+    Rt.SetActivityObserver(@CollectActivity);
+    Rt.SetProvider(Prov);
+    Rt.BindSession(Sess, False);
+    Pump := TGatProbePump.Create(Pool);
+    CheckTrue(Rt.RunTurnMachine('answer please', Pump, Pool, nil, nil),
+      'turn starts');
+    CheckTrue(Prov.Entered.WaitTimeout(10000000000),
+      'provider stream entered');
+    { MC3：生成中活动快照——当前块=已流出前缀，未终态。 }
+    Act := Rt.ActivitySnapshot;
+    CheckTrue(Act.TurnId <> '', 'activity turn id');
+    CheckEqual(1, Length(Act.Blocks), 'activity one live block');
+    CheckEqual('half answer', Act.Blocks[0].Text, 'activity live prefix');
+    CheckFalse(Act.Closed, 'activity open while streaming');
+    CheckTrue(Act.Seq > 0, 'activity live version');
+    Rt.RequestCancel;
+    Prov.Release.SetEvent;
+    CheckTrue(WaitAssistantCount(Sess, 2, 30000),
+      'cancelled turn settled with partial message');
+    CheckTrue(WaitActivityClosed(Rt, 30000), 'activity closed at terminal');
+    Act := Rt.ActivitySnapshot;
+    CheckTrue(Act.Closed, 'activity terminal snapshot');
+    CheckTrue(Act.Cancelled, 'activity cancelled flag');
+    CheckEqual('Cancelled', Act.State, 'activity terminal state');
+    CheckEqual(1, GActBegins, 'observer begin once');
+    CheckEqual(1, GActEnds, 'observer end once');
+    CheckTrue(GActEndCancelled, 'observer end cancelled');
+    CheckTrue(Pos('half answer', GActText) > 0, 'observer saw prefix');
+
+    { 一条 Cancelled=True 的 assistant 消息，文本 == 已流出前缀。 }
+    Found := False;
+    for I := 0 to Sess.MessageCount - 1 do
+    begin
+      M := Sess.GetMessage(I);
+      if (M.Role = mrAssistant) and M.Cancelled then
+      begin
+        Found := True;
+        CheckEqual('half answer', MessageTextOf(M), 'partial text kept');
+        CheckEqual(Ord(mpCommentary), Ord(M.Phase), 'partial phase');
+      end;
+    end;
+    CheckTrue(Found, 'cancelled partial message recorded');
+
+    { events.jsonl payload 持久化 cancelled:true（不是瞬态状态）。 }
+    SawEvent := False;
+    for I := 0 to Sess.EventCount - 1 do
+      if (Sess.GetEvent(I).Kind = EK_MESSAGE_APPENDED) and
+        (Pos('"cancelled":true', string(Sess.GetEvent(I).Payload)) > 0) then
+        SawEvent := True;
+    CheckTrue(SawEvent, 'cancelled marker persisted in event payload');
+
+    { 下一轮：部分回答留在模型输入（五仓共识），标记随消息可见。 }
+    CheckTrue(Rt.RunTurnMachine('next turn', Pump, Pool, nil, nil),
+      'next turn starts');
+    CheckTrue(WaitTurnIdle(Rt, 30000), 'next turn returns to idle');
+    CheckTrue(Prov.SawPartial, 'next request includes cancelled partial');
+    CheckTrue(Prov.SawCancelled, 'next request sees cancelled flag');
+  finally
+    Rt.SetActivityObserver(nil);
+    Prov.Release.SetEvent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Rt.Free;
+    Sess.Free;
+  end;
 end;
 
 procedure TestTurnAllowedGate;
@@ -1028,6 +1438,303 @@ begin
   CheckTrue(SubagentNeedsConfirm(True, False, False), 'decision need untrusted');
 end;
 
+{ MC1.0：宿主作用域必须包住同步、首段及池续跑，并在原线程恢复 TLS。
+  probe provider 只隔离外部 LLM；被测仍是真 TRuntime/turn machine。 }
+threadvar
+  SegmentScopeMarker: Integer;
+
+type
+  TSegmentProbe = class
+  public
+    Mu: INativeMutex;
+    Done: IEvent;
+    Rt: TRuntime;
+    Enters, Leaves, Calls, DoneCount: Integer;
+    WrongContext, RaiseBody, ClearOnDone: Boolean;
+    Token: PInteger;
+    constructor Create;
+    destructor Destroy; override;
+  end;
+
+  TSegmentProbeGuard = class(TInterfacedObject)
+  private
+    FProbe: TSegmentProbe;
+    FPrevious: Integer;
+  public
+    constructor Create(AProbe: TSegmentProbe; AData: Pointer);
+    destructor Destroy; override;
+  end;
+
+  TSegmentProbeProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FProbe: TSegmentProbe;
+    FInner: TLLMProvider;
+  public
+    constructor Create(AProbe: TSegmentProbe);
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+  end;
+
+constructor TSegmentProbe.Create;
+begin
+  inherited Create;
+  Mu := Mutex;
+  Done := Event;
+  New(Token);
+  Token^ := 7319;
+end;
+
+destructor TSegmentProbe.Destroy;
+begin
+  if Token <> nil then
+    Dispose(Token);
+  inherited Destroy;
+end;
+
+constructor TSegmentProbeGuard.Create(AProbe: TSegmentProbe; AData: Pointer);
+begin
+  inherited Create;
+  FProbe := AProbe;
+  FPrevious := SegmentScopeMarker;
+  SegmentScopeMarker := 7319;
+  FProbe.Mu.Acquire;
+  try
+    Inc(FProbe.Enters);
+    if (AData = nil) or (PInteger(AData)^ <> 7319) then
+      FProbe.WrongContext := True;
+  finally
+    FProbe.Mu.Release;
+  end;
+end;
+
+destructor TSegmentProbeGuard.Destroy;
+begin
+  FProbe.Mu.Acquire;
+  try
+    if SegmentScopeMarker <> 7319 then
+      FProbe.WrongContext := True;
+    SegmentScopeMarker := FPrevious;
+    Inc(FProbe.Leaves);
+  finally
+    FProbe.Mu.Release;
+  end;
+  inherited Destroy;
+end;
+
+function MakeSegmentProbeScope(AOwner, AData: Pointer): IInterface;
+begin
+  Result := TSegmentProbeGuard.Create(TSegmentProbe(AOwner), AData);
+end;
+
+constructor TSegmentProbeProvider.Create(AProbe: TSegmentProbe);
+begin
+  inherited Create;
+  FProbe := AProbe;
+  FInner := TFakeProvider.Create('scope-reply');
+end;
+
+procedure TSegmentProbeProvider.SetAPIKey(const Key: string);
+begin
+  FInner.SetAPIKey(Key);
+end;
+
+function TSegmentProbeProvider.APIKey: string;
+begin
+  Result := FInner.APIKey;
+end;
+
+procedure TSegmentProbeProvider.SetKeyEnvName(const AName: string);
+begin
+  FInner.SetKeyEnvName(AName);
+end;
+
+function TSegmentProbeProvider.RefreshAPIKey: Boolean;
+begin
+  Result := FInner.RefreshAPIKey;
+end;
+
+procedure TSegmentProbeProvider.SetBaseURL(const URL: string);
+begin
+  FInner.SetBaseURL(URL);
+end;
+
+function TSegmentProbeProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := FInner.GetModels;
+end;
+
+function TSegmentProbeProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+begin
+  FProbe.Mu.Acquire;
+  try
+    Inc(FProbe.Calls);
+    if SegmentScopeMarker <> 7319 then
+      FProbe.WrongContext := True;
+  finally
+    FProbe.Mu.Release;
+  end;
+  if FProbe.RaiseBody then
+    raise ECore.Create('segment scope provider failure');
+  Result := FInner.ChatCompletion(Messages, Tools);
+end;
+
+procedure SegmentProbeDone(AData: Pointer);
+var
+  P: TSegmentProbe;
+begin
+  P := TSegmentProbe(AData);
+  P.Mu.Acquire;
+  try
+    Inc(P.DoneCount);
+    if SegmentScopeMarker <> 7319 then
+      P.WrongContext := True;
+  finally
+    P.Mu.Release;
+  end;
+  if P.ClearOnDone then
+  begin
+    { 完成可以发生在首段内；卸作用域不得再解引此处释放的 turn data，
+      也不能从已被改装的 runner 读取另一个 leave 回调。 }
+    P.Rt.SetTurnSegmentScope(nil, nil, nil);
+    Dispose(P.Token);
+    P.Token := nil;
+  end;
+  P.Done.SetEvent;
+end;
+
+procedure ProbeWorkerAfterScope(AData: Pointer);
+var
+  P: TSegmentProbe;
+begin
+  P := TSegmentProbe(AData);
+  if SegmentScopeMarker <> 0 then
+  begin
+    P.Mu.Acquire;
+    try
+      P.WrongContext := True;
+    finally
+      P.Mu.Release;
+    end;
+  end;
+end;
+
+procedure RunSegmentScopeSync(ARaise: Boolean);
+var
+  P: TSegmentProbe;
+  Rt: TRuntime;
+  Sess: TSession;
+  Raised: Boolean;
+begin
+  P := TSegmentProbe.Create;
+  Rt := TRuntime.Create;
+  Sess := TSession.Create('segment-scope-sync');
+  try
+    P.RaiseBody := ARaise;
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(TSegmentProbeProvider.Create(P));
+    Rt.SetTurnSegmentScope(@MakeSegmentProbeScope, P, P.Token);
+    SegmentScopeMarker := 42;
+    Raised := False;
+    try
+      Rt.RunTurnText('scope sync');
+    except
+      on E: TObject do
+        Raised := True;
+    end;
+    CheckTrue(Raised = ARaise, 'sync provider failure keeps error semantics');
+    CheckEqual(1, P.Calls, 'real runtime called provider once');
+    CheckEqual(1, P.Enters, 'sync enters scope once');
+    CheckEqual(1, P.Leaves, 'sync leaves scope once');
+    CheckEqual(42, SegmentScopeMarker, 'sync restores prior thread context');
+    CheckFalse(P.WrongContext, 'provider executes inside its scope');
+  finally
+    Rt.Free;
+    Sess.Free;
+    P.Free;
+    SegmentScopeMarker := 0;
+  end;
+end;
+
+procedure TestSegmentScopeSync;
+begin
+  RunSegmentScopeSync(False);
+end;
+
+procedure TestSegmentScopeSyncFailure;
+begin
+  RunSegmentScopeSync(True);
+end;
+
+procedure RunSegmentScopeAsync(AImmediateFailure: Boolean);
+var
+  P: TSegmentProbe;
+  Rt: TRuntime;
+  Sess: TSession;
+  Pool: IThreadPool;
+  Pump: ILLMPumpSubmit;
+  I, Turns: Integer;
+begin
+  P := TSegmentProbe.Create;
+  Rt := TRuntime.Create;
+  Sess := TSession.Create('segment-scope-async');
+  Pool := ThreadPool(1);
+  try
+    P.Rt := Rt;
+    P.RaiseBody := AImmediateFailure;
+    P.ClearOnDone := AImmediateFailure;
+    Rt.BindSession(Sess, False);
+    Rt.SetProvider(TSegmentProbeProvider.Create(P));
+    Pump := TGatProbePump.Create(Pool);
+    Rt.SetTurnSegmentScope(@MakeSegmentProbeScope, P, P.Token);
+    Turns := 2;
+    if AImmediateFailure then
+      Turns := 1;
+    SegmentScopeMarker := 42;
+    for I := 1 to Turns do
+    begin
+      P.Done.Reset;
+      CheckTrue(Rt.RunTurnMachine('scope async', Pump, Pool,
+        @SegmentProbeDone, P), 'async machine accepted');
+      CheckEqual(42, SegmentScopeMarker, 'first segment restores caller context');
+      CheckTrue(P.Done.WaitTimeout(Int64(5000000000)), 'done within bound');
+      CheckTrue(Pool.WaitAllTimeout(5000000000), 'continuations and scopes drain');
+    end;
+    Pool.SubmitDirect(P, @ProbeWorkerAfterScope);
+    CheckTrue(Pool.WaitAllTimeout(5000000000), 'same worker reused after scope');
+    CheckEqual(Turns, P.Calls, 'provider called once per turn');
+    CheckEqual(Turns, P.DoneCount, 'one terminal callback per turn');
+    CheckTrue(P.Enters >= Turns, 'first segments have scopes');
+    if not AImmediateFailure then
+      CheckTrue(P.Enters > Turns, 'real pool continuations have scopes');
+    CheckEqual(P.Enters, P.Leaves, 'all segment scopes released');
+    CheckFalse(P.WrongContext, 'provider/done route correctly and worker TLS restored');
+  finally
+    Pool.WaitAllTimeout(5000000000);
+    Pool.Shutdown;
+    Rt.Free;
+    Sess.Free;
+    P.Free;
+    SegmentScopeMarker := 0;
+  end;
+end;
+
+procedure TestSegmentScopeAsync;
+begin
+  RunSegmentScopeAsync(False);
+end;
+
+procedure TestSegmentScopeImmediateDone;
+begin
+  RunSegmentScopeAsync(True);
+end;
+
 begin
   T := TTestSuite.Create('steer');
   T.Test('box fifo order', @TestBoxOrder);
@@ -1039,10 +1746,16 @@ begin
   T.Test('stNext queues', @TestNextQueues);
   T.Test('mid-turn redirect re-infers', @TestMidTurnRedirect);
   T.Test('cancel preserves steer', @TestCancelPreserves);
+  T.Test('R-B82 cancel keeps partial output', @TestCancelKeepsPartialOutput);
+  T.Test('MC3 activity live snapshot', @TestActivityLiveSnapshot);
   T.Test('K2 host small interfaces', @TestK2HostSmallInterfaces);
   T.Test('K2.3 bounded parity', @TestK23BoundedParity);
   T.Test('narrow surface ports (8+5)', @TestNarrowSurfacePorts);
   T.Test('turn allowed gate surface (H-E)', @TestTurnAllowedGate);
+  T.Test('segment scope sync (MC1.0)', @TestSegmentScopeSync);
+  T.Test('segment scope sync failure (MC1.0)', @TestSegmentScopeSyncFailure);
+  T.Test('segment scope async reuse (MC1.0)', @TestSegmentScopeAsync);
+  T.Test('segment scope immediate done (MC1.0)', @TestSegmentScopeImmediateDone);
   T.Test('L6 BuildExecCtx overlays limits', @TestBuildExecCtxOverlaysLimits);
   T.Test('E sandbox default opportunistic', @TestSandboxDefaultOpportunistic);
   T.Test('E engine oom protection once', @TestEngineOomProtectionOnce);

@@ -6,6 +6,28 @@
 > fresh-until: 2026-10-30（R877 E5 编辑器智能层收口；快照收录至 `10687391`）。
 
 
+## 2026-11-20 — 活动会话重连附着（MC1.3 本地切片，整体未完成）
+
+- `65f43781` 修复普通 `session/load` 对已有 owner 等待运行中 turn 的问题：新控制连接可先取得 lease，再查看与显式取消；冷加载和 fork 保留原串行门。
+- 真实 TCP 断开发起端后，分别验证自然完成和新端取消；两组负控准确红、恢复摘要一致。应用相关回归 agent 159/0、owner 20/0、daemon 87/0；该范围不等于本轮应用全量验收。
+- 同一 WS 首 delta 后控制门保留为可见红门，当前仍因 state 回复超时失败。core 的 accepted evented 接缝候选 `f3d9b97859` 已本地提交、9条专项和相关扩大门／landing-check通过，尚未进入 origin/main、未被app消费。
+- MC1.3 的 WS 接线、接纳/终态回包预算，以及后续幂等、恢复和 App 交付仍待完成；日志与责任边界见 `progress.md` R-B85-MC1.3。
+
+## 2026-11-20 — daemon 共享会话所有权（MC1.2）
+
+- 新增 `server.sessions` registry/owner/payload/operation；agent 连接表只持 lease，HTTP 独立请求和 daemon 各传输复用同一会话 runtime。provider、配置、工具与审批/断点上下文从 daemon canonical 装配取得，连接授权和回包仍隔离。
+- 创建槽唯一装配、失败唤醒、异 root/磁盘身份歧义拒绝、stage 后短交换 reload；实际执行 operation 独占不受 FIFO patrol 强制放行影响。异步执行段持强 context 并恢复 TLS，取消广播改用锁外强接口快照。
+- 持久事件由 payload 稳定观察者镜像一次；自身追加与事件窗口截断不再引发重复 reload。新增 HTTP 跨请求门和 owner 并发/生命周期门，验证记录见 `progress.md` R-B85-MC1.2。
+- 全量发现通知可挤掉健康连接终态回复：在原单队列总容量内为 response 保留一槽，显式区分 reply 入队；不增加容量、线程或阻塞重试，入站/旧默认模式保持不变。并发请求的完整回包接纳预算仍待 MC1.3。
+- 本切片保持 HTTP/WS 同步回包兼容；WS 生成中控制、跨重连操作幂等、完整恢复和 App 仍未完成，顺序继续按主规划 §6e.5。
+- 验收：固定 core `100a94635417`，完整静态 RC=0；应用全量 88 套件 3859/0/6、server 424/0/6，均 RC=0。源码摘要与 core HEAD 前后未变、core 干净；6 个跳过为既有外部环境门，不是这些能力已完成。
+
+## 2026-11-19 — runtime 执行段作用域接缝（MC1.0）
+
+- 新增可选 `SetTurnSegmentScope`：宿主返回引用计数 guard，在同步、异步首段和续跑段的原线程释放；退出路径不再从完成回调已撤销的 runner 配置或已释放 turn data 取 leave 回调。旧 `SetTurnSegment` 保持兼容，新功能需显式装配。
+- 新增同步成功/异常、异步 worker 复用、首段即时完成四条真实 runtime 门，并做撤 factory 与提前释放负控。此提交是共享会话 owner 的前置，不代表 HTTP 会话作用域、WS 流中取消或手机 App 已完成。
+- HTTP 跨请求作用域红门已取证并保留，下一切片恢复后继续修复；执行顺序见 [主计划](docs/plans/codeServer888.md) §6e.5，公开边界见 [runtime 契约](docs/runtime/CONTRACT.md) §3.12。
+
 ## 2026-11-19 — 手机协同规划纠偏（R-B85-P0，docs-only）
 
 - 修正 t3code 直连/共享客户端、Codex 多连接能力的失实对照；撤回 HTTP 永久只读、任意丢 delta、后台保活与未经校准的性能承诺，保留历史更正记录。

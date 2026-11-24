@@ -53,9 +53,13 @@ type
     登记/注销与 turn 窗口同生共死（try..finally；异步路转交终态回调）；
     广播为快照锁外调用（被调过程须短平快，禁长 IO）。 }
   TGateCancelProc = procedure(AData: Pointer);
+  IGateCancelTarget = interface
+    procedure RequestCancel;
+  end;
   TGateCancelHook = record
     Proc: TGateCancelProc;
     Data: Pointer;
+    Target: IGateCancelTarget;
   end;
 
   { 每 session 排号门闩表：跨连接共享；条目懒建、有序保存、二分查找。
@@ -77,11 +81,15 @@ type
         { L3/T3：取消归因（cancel 置位记 By；新 turn 起跑清零）。 }
         Cancelled: Boolean;
         CancelBy: string;
+        { K4：取消代际计数（FLock 域单源；MarkCancelled 单 choke point Inc；
+          ClearCancelled 只抹旗标不清 seq——pre-start 窗唯一存活信号）。 }
+        CancelSeq: Int64;
         { L3/T3：跨端打断登记（运行中 turn 的取消过程；随 turn 窗口增删）。 }
         Hooks: array of TGateCancelHook;
       end;
+      TItems = array of TItem;
     var
-      FItems: array of TItem;
+      FItems: TItems;
       FLock: ISpinLock;  { 保护 items/计数/时间戳（短临界：查/建/淘汰） }
       FMaxEntries: Integer;
       FExpireMs: QWord;
@@ -143,11 +151,19 @@ type
     procedure MarkCancelled(const AId, ABy: string);
     function IsCancelled(const AId: string; out ABy: string): Boolean;
     procedure ClearCancelled(const AId: string);
+    { K4：取消代际读（FLock 短临界；缺席=0 不建条目；ClearCancelled 不清）。 }
+    function CancelSeq(const AId: string): Int64;
     { L3/T3：跨端打断（运行方登记/注销，取消方广播；返回命中登记数）。 }
     procedure RegisterCancel(const AId: string; AProc: TGateCancelProc;
       AData: Pointer);
     procedure UnregisterCancel(const AId: string; AProc: TGateCancelProc;
       AData: Pointer);
+    { 强登记与旧 (Proc,Data) 登记并存；按接口身份去重。广播锁内捕获强引用，
+      锁外调用/释放；注销不撤回已捕获的广播，目标保活到该快照完成。 }
+    procedure RegisterCancelTarget(const AId: string;
+      const ATarget: IGateCancelTarget);
+    procedure UnregisterCancelTarget(const AId: string;
+      const ATarget: IGateCancelTarget);
     function BroadcastCancel(const AId: string): Integer;
     function BroadcastCount: Int64;
     { L3/T5：回退计数（非 rm id 回退重跑记数；调用方 fail-open 不吞请求）。 }
@@ -176,19 +192,22 @@ end;
 destructor TSessionGateTable.Destroy;
 var
   I: Integer;
+  Retired: TItems;
 begin
   if FLock <> nil then
     FLock.Acquire;
   try
-    for I := 0 to High(FItems) do
-      if FItems[I].G <> nil then
-        Dispose(FItems[I].G);
-    SetLength(FItems, 0);
+    { 整表移交锁外释放；Target 最后一次 Release 可执行用户析构并重入门表。 }
+    Retired := FItems;
+    FItems := nil;
   finally
     if FLock <> nil then
       FLock.Release;
   end;
-  FItems := nil;
+  for I := 0 to High(Retired) do
+    if Retired[I].G <> nil then
+      Dispose(Retired[I].G);
+  Retired := nil;
   FLock := nil;
   inherited Destroy;
 end;
@@ -229,6 +248,7 @@ begin
   for I := 0 to High(FItems) do
   begin
     Drop := (FItems[I].UseCount = 0) and (FItems[I].G <> nil) and
+      (Length(FItems[I].Hooks) = 0) and
       (FItems[I].G^.Next = FItems[I].G^.Grant) and
       (ANow - FItems[I].LastMs >= FExpireMs);
     if Drop then
@@ -260,6 +280,9 @@ begin
   for I := 0 to High(FItems) do
   begin
     if FItems[I].UseCount <> 0 then
+      Continue;
+    { 已登记窗口仍在使用此会合点；不能淘汰或在锁内释放其用户目标。 }
+    if Length(FItems[I].Hooks) <> 0 then
       Continue;
     if FItems[I].G = nil then
       Continue;
@@ -879,6 +902,7 @@ begin
     begin
       FItems[Idx].Cancelled := True;
       FItems[Idx].CancelBy := ABy;
+      Inc(FItems[Idx].CancelSeq);
       FItems[Idx].LastMs := QWord(GetTickCount64);
     end;
   finally
@@ -903,6 +927,22 @@ begin
         Result := True;
         ABy := FItems[Idx].CancelBy;
       end;
+  finally
+    FLock.Release;
+  end;
+end;
+
+function TSessionGateTable.CancelSeq(const AId: string): Int64;
+var
+  Idx: Integer;
+begin
+  Result := 0;
+  if AId = '' then
+    Exit;
+  FLock.Acquire;
+  try
+    if FindIndexLocked(AId, Idx) then
+      Result := FItems[Idx].CancelSeq;
   finally
     FLock.Release;
   end;
@@ -952,6 +992,7 @@ begin
       SetLength(FItems[Idx].Hooks, Length(FItems[Idx].Hooks) + 1);
       FItems[Idx].Hooks[High(FItems[Idx].Hooks)].Proc := AProc;
       FItems[Idx].Hooks[High(FItems[Idx].Hooks)].Data := AData;
+      FItems[Idx].Hooks[High(FItems[Idx].Hooks)].Target := nil;
       FItems[Idx].LastMs := QWord(GetTickCount64);
     end;
   finally
@@ -988,6 +1029,64 @@ begin
   end;
 end;
 
+procedure TSessionGateTable.RegisterCancelTarget(const AId: string;
+  const ATarget: IGateCancelTarget);
+var
+  Idx, I, N: Integer;
+begin
+  if (AId = '') or (ATarget = nil) then
+    Exit;
+  FLock.Acquire;
+  try
+    if not FindIndexLocked(AId, Idx) then
+      Exit;
+    if FItems[Idx].G = nil then
+      Exit;
+    for I := 0 to High(FItems[Idx].Hooks) do
+      if FItems[Idx].Hooks[I].Target = ATarget then
+        Exit;
+    N := Length(FItems[Idx].Hooks);
+    SetLength(FItems[Idx].Hooks, N + 1);
+    FItems[Idx].Hooks[N].Proc := nil;
+    FItems[Idx].Hooks[N].Data := nil;
+    FItems[Idx].Hooks[N].Target := ATarget;
+    FItems[Idx].LastMs := QWord(GetTickCount64);
+  finally
+    FLock.Release;
+  end;
+end;
+
+procedure TSessionGateTable.UnregisterCancelTarget(const AId: string;
+  const ATarget: IGateCancelTarget);
+var
+  Idx, I, J: Integer;
+  Retired: IGateCancelTarget;
+begin
+  if (AId = '') or (ATarget = nil) then
+    Exit;
+  Retired := nil;
+  FLock.Acquire;
+  try
+    if not FindIndexLocked(AId, Idx) then
+      Exit;
+    for I := 0 to High(FItems[Idx].Hooks) do
+      if FItems[Idx].Hooks[I].Target = ATarget then
+      begin
+        { 压缩会覆盖被删槽、缩短会 Finalize 尾槽；先保活被删目标，
+          防止最后一次 Release 在 FLock 内执行用户析构。幸存槽均有前移副本。 }
+        Retired := FItems[Idx].Hooks[I].Target;
+        for J := I to High(FItems[Idx].Hooks) - 1 do
+          FItems[Idx].Hooks[J] := FItems[Idx].Hooks[J + 1];
+        SetLength(FItems[Idx].Hooks, Length(FItems[Idx].Hooks) - 1);
+        Break;
+      end;
+  finally
+    FLock.Release;
+  end;
+  if Retired <> nil then
+    Retired := nil;
+end;
+
 function TSessionGateTable.BroadcastCancel(const AId: string): Integer;
 var
   Idx, I: Integer;
@@ -1014,7 +1113,12 @@ begin
   end;
   for I := 0 to High(Snap) do
     try
-      if Assigned(Snap[I].Proc) then
+      if Snap[I].Target <> nil then
+      begin
+        Snap[I].Target.RequestCancel;
+        Inc(Result);
+      end
+      else if Assigned(Snap[I].Proc) then
       begin
         Snap[I].Proc(Snap[I].Data);
         Inc(Result);

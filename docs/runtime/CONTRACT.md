@@ -350,9 +350,50 @@ function GetState: SessionSnapshot;
   （`__cancel__` / `cancel current turn`，批准=停）——无通道时
   fail-closed=停。成员/team/jobs 经既有 `CancelPendingNow` 轮询感知
   宿主取消（传播矩阵：stop  fan-out 中止，continue 全员无感）。
+- **取消保留部分输出（R-B82 MC2b，2026-11-22；已实现）**：取消收尾时请求
+  机器把已累积 deltas 走 `FoldStreamDeltasPartial` 折成安全前缀（只保留
+  text/thinking、按流顺序、工具调用一律不入历史、空白/空前缀不落），
+  `TakeResult` 仍返 False（compact/subagent 同步契约不变）；turn 机器在
+  `TakeResult=False + CancelPending` 时把带 `Cancelled=True` 的消息
+  `RecordMessage` 落会话。空前缀不补造空回答，`session_state
+  {state:Cancelled,reason:user_cancel}` 仍是持久轮次终态。**模型输入保留**
+  该消息（五仓共识，用户 2026-11-22 裁决；原「过滤」撤销），已提交工具
+  结果不重发、不伪造悬空结果。门测 `test_runtime` 24/0/0（推送流半截 +
+  RequestCancel + 事件 payload `cancelled:true` + 下一轮 provider 请求含文本
+  与标记）；NC 撤折叠/撤落消息各自精确红。
 - 门测：`tests/runtime/test_interject.lpr` **7 用例**（批中/批首抢占/
   空拒收 + ask 拒绝放行/批准停止/continue 无视/显式 stop）；
   protocol 稳定集 +1。
+
+### 3.4.1 活动视图（MC3，2026-11-23）
+
+> 目标契约见 server CONTRACT §9.44；本段是 runtime 模块已实现面（第一切片）。
+
+- **纯状态机** `code888.runtime.activity`：零 IO/零锁/零线程。`TActivityState`
+  维护当前 turn 的有界内容：`TurnId`（每 turn 由 `Session.NextId('turn')` 生成）、
+  `Attempt`（外层请求重试序号）、`Seq`（本 turn live 版本，仅用于缺口/重复检测，
+  不与持久 event seq 比较）、`State`/`Closed`/`Cancelled`/`Truncated`。
+- **块身份**：`a<attempt>b<n>`（text/thinking，按流顺序、kind 切换即新块）与
+  `a<attempt>t<n>`（tool）；同 attempt 内稳定，**不与持久 message/block 身份混用**。
+- **有界**：单块 64KiB、整轮 256KiB、最多 128 块；超限用 `UTF8SafeTruncate`
+  （UTF-8 边界安全）并置 `Truncated=True`（显式，不冒充全文）。活动视图不是
+  持久事实；最终内容仍以消息/事件为准。
+- **事件**：`aekBegin/aekAttempt/aekBlockBegin/aekBlockAppend/aekBlockEnd/aekEnd`；
+  每个事件带 `TurnId/Attempt/Seq/BlockId/BlockKind`；`aekAttempt` 表示新 attempt
+  已开始（客户端据此重置该 turn 的 live 块）；`aekEnd` 带 `State/Cancelled/Truncated`。
+- **接线**（`runtime.ops`）：`TOpsShared` 持活动状态与锁；`TRequestOpsPart.Observe`
+  对每条 delta 先更新活动视图（**无 raw observer 也维护**，供快照读取），再调
+  raw delta observer。`TRuntime.ActivitySnapshot` 返回深拷贝；`SetActivityObserver`
+  接收批量事件（锁外派发，**观察者不得阻塞/回卷已提交事实**）。turn 开始
+  （`DoPrepare`）、attempt 变化（`RequestMachine.DoBuild`，可选 `IActivityHost` QI）、
+  终态（`TTurnMachine.StopNow` 单点，含异常路径）自动维护；换绑会话清空。
+- **R-B82 关系**：活动视图中的半截内容**不自动持久化**；只有取消路径按 R-B82
+  落带 `Cancelled` 标记的 assistant 消息，活动快照随即关闭。
+- **门测**：`test_activity` 5/0/0（块/版本、attempt 重置、终态后迟到 delta 拒绝、
+  UTF-8 上限安全、快照独立）；`test_runtime` 24→**25/0/0**（推送流中途
+  `ActivitySnapshot` 立即看到 `half answer`、终态 Closed/Idle、observer begin/end
+  各一次；R-B82 取消路径同时断言活动视图 Cancelled）。**未做**：server 投影/
+  订阅/出站与预算门属后续切片，不据 runtime 快照门声称端到端活动推送完成。
 
 ### 3.5 预算化压缩（Wave 3 刀 9，D34）
 
@@ -957,5 +998,16 @@ function GetState: SessionSnapshot;
 - **门测**：`test_phase1` 219/0/0（复跑 219/0/0 零 flake）。
 
 ---
+
+### 3.12 执行段宿主作用域（MC1.0；2026-11-19）
+
+> 手机协同 owner 提取的通用前置。此切片已通过四个 focused 门、两组负控及固定 core/隔离应用环境的全量验证；server 尚未消费新接缝，不因此宣称 HTTP 会话或 WS 中断已修复。验证命令与条件见 `progress.md` R-B85-MC1.1。
+
+- 新增 `TProcSegmentScope = function(AOwner, AData: Pointer): IInterface`，由 `TRuntime.SetTurnSegmentScope` 经 cluster 到 runner。factory 返回宿主自己的引用计数 guard；runtime 不解释 TLS、不 `uses server`、不另起线程。
+- 同步 turn、异步首段及每个续跑段取得自己的 guard；guard 在原执行线程、该段机器执行票归还后释放。factory/owner/data 在机器建立时快照，不在完成后从可已释放或改装的 runner 再取 leave 回调，也不在退出时解引裸 turn data。
+- factory 必须自身异常安全；返回 guard 后其析构必须不抛异常，并可强持有宿主 owner/operation。运行体异常或首段立即完成仍须还执行票并释放该段 guard。完成回调可撤销后续 factory 或释放原 turn data，不能使当前 guard 的退出失效。
+- 旧 `SetTurnSegment` 保持 enter-only 的旧行为及签名；设置新 scope factory 与旧回调互斥，nil 表示不启用。新功能必须显式装配，不静默改变所有旧消费者的作用域行为。
+- 验收：`tests/runtime/test_steer.lpr` 的 MC1.0 四门覆盖同步成功/异常、真实泵续跑及单 worker 复用、首段异常即时完成并撤 setter/释放 turn data。HTTP 作用域红门单独保留，恢复后仍需 server 模块修复。
+- 对照：五仓来源沿用 `codeServer888.md` §6e.2。借鉴 Codex 共享执行所有权与按连接发送边界、opencode/dsh 的明确资源生存期、t3code 平台/连接运行层分离；grok 的连接内序号不用于宿主身份。具体 guard 是 Pascal 引用计数接缝，不照搬对照仓接口或引入编译依赖。
 
 本文件作为 runtime 层稳定契约。

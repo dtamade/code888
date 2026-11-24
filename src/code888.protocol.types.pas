@@ -199,6 +199,11 @@ type
     Parts: array of TPart;
     Budget: TBudget;
     Phase: TMessagePhase;
+    { R-B82 MC2b：取消半截标记（用户取消/中断时保留的公开前缀消息）。
+      additive：旧 payload 缺键按 False 解析；true 才写出（正常消息 wire
+      逐字节不变）。标记跟消息走——跨轮次/重启都在，UI 从此读消息标记
+      而非瞬态 State。 }
+    Cancelled: Boolean;
   end;
 
   TTokenUsage = record

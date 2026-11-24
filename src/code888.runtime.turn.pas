@@ -35,6 +35,7 @@ uses
   code888.runtime.confirmctx,
   code888.runtime.breakpoint,
   code888.runtime.state,
+  code888.runtime.activity,
   code888.runtime.sched,
   code888.runtime.pool,
   code888.runtime.subagent,
@@ -160,6 +161,9 @@ type
     **另一个池线程**上——不装的话，续跑段里的 tool hook 会路由到错误的连接
     （或 nil，事件直接丢）。方法而非普通过程，宿主自解、无需下转转换。 }
   TProcSegment = procedure(AOwner, AData: Pointer);
+  { MC1.0：宿主返回一个引用计数 guard；段执行结束后在同一线程释放。
+    guard 可持有 owner/operation，避免完成回调释放 turn data 后再取 leave。 }
+  TProcSegmentScope = function(AOwner, AData: Pointer): IInterface;
 
   { K74 异步 turn 编排的相与推理站点。 }
   TTurnPhase = (tmPrepare, tmInfer, tmAfterInfer, tmTools, tmDone);
@@ -230,6 +234,7 @@ type
     { K74：续跑段包裹（宿主装线程侧路由，见 TProcSegment）。runner 长于任一
       turn，机器从 runner 读，故只需装配一次。nil = 不包裹（宿主无此需求）。}
     FSegment: TProcSegment;
+    FSegmentScope: TProcSegmentScope;
     FSegmentOwner: Pointer;
     FSegmentData: Pointer;
     { H-E 反哺候选落位：关停期泵提交许可谓词（见 TTurnAllowedFn）。
@@ -306,6 +311,7 @@ type
       AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
     { K74：装续跑段包裹（续跑跑在别的池线程上，宿主用它装线程侧路由） }
     procedure SetSegment(AProc: TProcSegment; AOwner, AData: Pointer);
+    procedure SetSegmentScope(AFactory: TProcSegmentScope; AOwner, AData: Pointer);
     { H-E 反哺候选落位：装关停期许可谓词（nil = 永许，默认；见
       TTurnAllowedFn）。装配一次，机器从 runner 读。 }
     procedure SetAllowed(AFn: TTurnAllowedFn);
@@ -332,6 +338,11 @@ type
   TTurnMachine = class
   private
     FRunner: TTurnRunner;          { 非 own：runner 生命周期长于任一 turn }
+    { 每台机器快照宿主接缝。完成回调可撤销 runner 装配/释放 turn data，
+      因此退出段只释放栈上的 guard，绝不再向 runner 取 leave。 }
+    FSegment: TProcSegment;
+    FSegmentScope: TProcSegmentScope;
+    FSegmentOwner, FSegmentData: Pointer;
     FUserMsg: TMessage;
     FTurnPool: IThreadPool;        { 续跑与工具执行回此池（续跑段短，工具段长） }
     FPump: ILLMPumpSubmit;         { nil = 同步驱动（Run）；非 nil = 可挂起 }
@@ -371,6 +382,9 @@ type
     FLedgerBatchActive: Boolean;
     procedure StepBody;
     procedure DoPrepare;
+    { MC3：可选 IActivityHost 探测（缺席零开销）。 }
+    procedure ActivityBeginObserved(const ATurnId: string);
+    procedure ActivityEndObserved(ACancelled: Boolean);
     { R914：工具批的 intent / commit 台账接线。返回 False 表示 intent
       fsync 失败——调用方必须**不 dispatch**（fail-closed）。 }
     function LedgerIntentBatch(const ACalls: TToolCallArray): Boolean;
@@ -378,6 +392,9 @@ type
     { 相内一律用 AFlow 回话（同 TRequestMachine 的纪律，见那边的注释）：
       本相在流上挂起时**必须**回 sfSuspend，理由见实现处。 }
     procedure DoInfer(var AFlow: TStepFlow);
+    { R-B82：取消时把请求机器折出的半截公开前缀落会话（Cancelled=True）。
+      无公开前缀即不落（不补造空回答）。 }
+    procedure RecordCancelledPartial;
     procedure DoAfterInfer;
     procedure DoTools;
     procedure DoFinish;
@@ -389,9 +406,8 @@ type
       收尾钩子**照常触发**——钩子是「gate 归还 + 在飞占位释放 + 响应」的
       唯一出口，漏一次就是连接永不释放（实测 Server.Destroy 无限等）。 }
     procedure StopNow(const AErr: string = '');
-    { 续跑段包裹：装/卸宿主侧的线程侧路由。宿主未装包裹时都是 no-op。 }
-    procedure EnterSegment;
-    procedure LeaveSegment;
+    { 新 scope 包住所有执行段；旧 enter-only 仅在续跑段调用，保持兼容。 }
+    function EnterSegment(AResume: Boolean): IInterface;
   public
     constructor Create(ARunner: TTurnRunner; const AUserMsg: TMessage;
       const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool);
@@ -1641,28 +1657,27 @@ end;
 procedure TurnMachineTask(AData: Pointer);
 var
   M: TTurnMachine;
+  Scope: IInterface;
 begin
   M := TTurnMachine(AData);
   try
     { 续跑跑在**别的池线程**上，宿主侧的线程路由（hook 事件回连）必须重装，
       否则续跑段里的 tool hook 会路由到别的连接或直接丢。}
-    M.EnterSegment;
+    { K74 活性契约也覆盖 scope factory/旧 enter 回调抛错，不能漏终态。
+      guard 是本段局部变量，不能存机器字段（段可能在不同线程上续跑）。 }
     try
-      { K74 活性契约：相里 raise 出来时**必须**仍走终态收尾。让异常裸奔到
-        core 池的代价是收尾钩子永不触发 ⇒ gate 不归还、在飞占位不释放 ⇒
-        Server.Destroy 在等归零处无限等（实测整个门测套件挂死到超时）。
-        故这里兜住、交给 StopNow 照常触发钩子，异常文本留在 LastError。 }
-      try
-        M.Drive;
-      except
-        on E: TObject do
-          M.StopNow(CurrentExceptionMessage);
-      end;
-    finally
-      M.LeaveSegment;
+      Scope := M.EnterSegment(True);
+      M.Drive;
+    except
+      on E: TObject do
+        M.StopNow(CurrentExceptionMessage);
     end;
   finally
-    M.ReleaseOne;   { 归还提交那一票 }
+    try
+      M.ReleaseOne;   { 先归还执行票，guard 仍可强持有宿主/runner }
+    finally
+      Scope := nil;  { 原线程恢复上下文，不再解引 M/runner/turn data }
+    end;
   end;
 end;
 
@@ -1672,6 +1687,10 @@ constructor TTurnMachine.Create(ARunner: TTurnRunner;
 begin
   inherited Create;
   FRunner := ARunner;
+  FSegment := ARunner.FSegment;
+  FSegmentScope := ARunner.FSegmentScope;
+  FSegmentOwner := ARunner.FSegmentOwner;
+  FSegmentData := ARunner.FSegmentData;
   FUserMsg := AUserMsg;
   FTurnPool := ATurnPool;
   FPump := APump;
@@ -1782,15 +1801,13 @@ begin
   end;
 end;
 
-procedure TTurnMachine.EnterSegment;
+function TTurnMachine.EnterSegment(AResume: Boolean): IInterface;
 begin
-  if FRunner.FSegment <> nil then
-    FRunner.FSegment(FRunner.FSegmentOwner, FRunner.FSegmentData);
-end;
-
-procedure TTurnMachine.LeaveSegment;
-begin
-  { 宿主包裹是「装上」语义（进程级路由由下一次装载覆盖），故卸是 no-op。}
+  Result := nil;
+  if FSegmentScope <> nil then
+    Result := FSegmentScope(FSegmentOwner, FSegmentData)
+  else if AResume and (FSegment <> nil) then
+    FSegment(FSegmentOwner, FSegmentData);
 end;
 
 function TTurnMachine.IsFinished: Boolean;
@@ -1819,6 +1836,8 @@ begin
   end;
   if not First then
     Exit;                        { 已终态：钩子与 owner 票都已发过 }
+  { MC3：活动视图终态单点（含异常路径）；迟到 delta 由 Closed 拒绝。 }
+  ActivityEndObserved(FRunner.FCtx.CancelPending);
   if AErr <> '' then
     FErr := AErr;
   { T-32：终态先入 journal（幂等；StopNow 的 First 守卫保证只落一次）。
@@ -1884,9 +1903,28 @@ begin
   until Flow <> sfContinue;
 end;
 
+procedure TTurnMachine.ActivityBeginObserved(const ATurnId: string);
+var
+  H: IActivityHost;
+begin
+  if (FRunner.FCtx <> nil) and
+    (FRunner.FCtx.QueryInterface(IActivityHost, H) = 0) then
+    H.ActivityBegin(ATurnId);
+end;
+
+procedure TTurnMachine.ActivityEndObserved(ACancelled: Boolean);
+var
+  H: IActivityHost;
+begin
+  if (FRunner.FCtx <> nil) and
+    (FRunner.FCtx.QueryInterface(IActivityHost, H) = 0) then
+    H.ActivityEnd(ACancelled);
+end;
+
 procedure TTurnMachine.DoPrepare;
 begin
   FRunner.FCtx.StateMgr.NewTurnCancel;
+  ActivityBeginObserved(FRunner.FCtx.Session.NextId('turn'));
   FRunner.FCtx.SetStateByEnum(1); // asPreparing
   FRunner.FBudget.BudgetMgr.ResetTurn;
   FRunner.FCtx.Session.RecordMessage(FUserMsg, 'runtime');
@@ -1899,6 +1937,13 @@ begin
   FRunner.BuildVisibleTools(FTools);
   FSite := isFirst;
   FPhase := tmInfer;
+end;
+
+procedure TTurnMachine.RecordCancelledPartial;
+begin
+  if (not FAsst.Cancelled) or (Length(FAsst.Parts) = 0) then
+    Exit;
+  FRunner.FCtx.Session.RecordMessage(FAsst, 'runtime');
 end;
 
 procedure TTurnMachine.DoInfer(var AFlow: TStepFlow);
@@ -1919,7 +1964,10 @@ begin
         FDeltas, FThinkMsList) then
       begin
         if FRunner.FCtx.CancelPending then
+        begin
+          RecordCancelledPartial;
           FRunner.FCtx.SetStateByEnum(8) // asCancelled
+        end
         else
           FRunner.FCtx.SetStateByEnum(9); // asFailed
         FEarlyStop := True;
@@ -1950,7 +1998,10 @@ begin
   if not FInfer.TakeResult(FAsst, FDeltas, FThinkMsList) then
   begin
     if FRunner.FCtx.CancelPending then
-      FRunner.FCtx.SetStateByEnum(8)
+    begin
+      RecordCancelledPartial;
+      FRunner.FCtx.SetStateByEnum(8);
+    end
     else
       FRunner.FCtx.SetStateByEnum(9);
     FEarlyStop := True;
@@ -2275,6 +2326,7 @@ end;
 procedure TTurnRunner.Run(const AUserMessage: TMessage);
 var
   M: TTurnMachine;
+  Scope: IInterface;
 begin
   M := TTurnMachine.Create(Self, AUserMessage, nil, nil);
   M.SetJournalTurn(BeginJournal(AUserMessage));
@@ -2284,6 +2336,7 @@ begin
       但**先**触发一次终态收尾——不然后面那条异常会把 owner 票永久悬着，
       机器泄漏。 }
     try
+      Scope := M.EnterSegment(False);
       M.Drive;
     except
       on E: TObject do
@@ -2293,7 +2346,11 @@ begin
       end;
     end;
   finally
-    M.ReleaseOne;  { 归还执行票（owner 票已由收尾钩子归还） }
+    try
+      M.ReleaseOne;  { 归还执行票（owner 票已由收尾钩子归还） }
+    finally
+      Scope := nil;
+    end;
   end;
 end;
 
@@ -2302,6 +2359,8 @@ end;
 function TTurnRunner.RunMachine(const AUserMessage: TMessage;
   const APump: ILLMPumpSubmit; const ATurnPool: IThreadPool;
   AOnDone: TProcDone; AOnDoneCtx: Pointer): TTurnMachine;
+var
+  Scope: IInterface;
 begin
   if APump = nil then
     Exit(nil);
@@ -2321,17 +2380,35 @@ begin
     响应，与钩子那条撞成双响应。改为就地收场——钩子照常触发，机器照常终态。
     错误文本留在 LastError。}
   try
-    Result.Drive;
-  except
-    on E: TObject do
-      Result.StopNow(CurrentExceptionMessage);
+    try
+      Scope := Result.EnterSegment(False);
+      Result.Drive;
+    except
+      on E: TObject do
+        Result.StopNow(CurrentExceptionMessage);
+    end;
+  finally
+    try
+      Result.ReleaseOne;
+    finally
+      Scope := nil;
+    end;
   end;
-  Result.ReleaseOne;
 end;
 
 procedure TTurnRunner.SetSegment(AProc: TProcSegment; AOwner, AData: Pointer);
 begin
   FSegment := AProc;
+  FSegmentScope := nil;
+  FSegmentOwner := AOwner;
+  FSegmentData := AData;
+end;
+
+procedure TTurnRunner.SetSegmentScope(AFactory: TProcSegmentScope;
+  AOwner, AData: Pointer);
+begin
+  FSegmentScope := AFactory;
+  FSegment := nil;
   FSegmentOwner := AOwner;
   FSegmentData := AData;
 end;

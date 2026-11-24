@@ -25,7 +25,7 @@ const
 { Frozen method count (WriteMethod table length, hello included).
   Hello result echoes this; golden test_loopback_freeze pins table length. }
 const
-  kServerMethodCount = 33;
+  kServerMethodCount = 35;
 
 { 返回服务器 JSON-RPC 面 schema 文本（JsonBuilder 构造）。 }
 function BuildServerSchema: string;
@@ -136,10 +136,14 @@ begin
   WriteMethod(B, 'code888/session/export',
     [SF('sessionId', 'string', True), SF('sanitize', 'boolean', False),
      SF('destination', 'string', False)], 'ExportDoc');
+  { MC1.4 K1/K2：operationId = 客户端铸幂等键（optional；缺席=不去重，向后兼容）。
+    去重键 (sessionId, operationId)，K2 经事件日志推导（accepted/done）+ owner
+    在飞 admitted 单条目附着落地；K2a+K2b 行为门绿后 caps operationIdempotency=true。 }
   WriteMethod(B, 'code888/turn/run',
     [SF('sessionId', 'string', True), SF('text', 'string', False),
      SF('files', 'array', False), SF('profile', 'string', False),
-     SF('sandbox', 'string', False)], 'TurnResult');
+     SF('sandbox', 'string', False), SF('operationId', 'string', False)],
+    'TurnResult');
   { Wave 4 刀 17：取消 signal 语义冻结——幂等 + 可并发（不过 gate）+
     结果恒 null；未知会话在 scope 门 -32602（S6/S14 行为，SDK 可依赖） }
   WriteMethod(B, 'code888/turn/cancel',
@@ -150,10 +154,13 @@ begin
     [SF('sessionId', 'string', False)], 'StateSnapshot|SessionsList');
   { S2 双端审批仲裁（先到为准，后到 -32602 + data.code=approval-superseded；
     跟随端可决；key=MakeApprovalKey(tool,input)，session 域隔离；
-    位置钉死：state/get 之后、documents 之前）。 }
+    位置钉死：state/get 之后、documents 之前）。
+    MC1.4 K3：generation=turn 代际（optional；在场失配→-32602 approval-stale
+    先于 Claim 不录痕；缺席=盖当前代际，向后兼容）。 }
   WriteMethod(B, 'code888/approval/decide',
     [SF('sessionId', 'string', True), SF('key', 'string', True),
-     SF('approved', 'boolean', True)], 'ApprovalRace');
+     SF('approved', 'boolean', True), SF('generation', 'integer', False)],
+    'ApprovalRace');
   { P3-bpui1 断点管理三方法（key 服务端 BreakpointServerKeyOf 单源生成
     （P2-18：input 缺席即 tool-name-only 名键）；set/clear
     忙态 -32602 breakpoint-busy；单会话 64 封顶 -32002 breakpoint-shed；
@@ -204,10 +211,18 @@ begin
   WriteMethod(B, 'code888/event/unsubscribe',
     [SF('kinds', 'array', False)], 'Null');
   { P2-161 W4：事件流长连接读面（append-only 新方法；旧客户端忽略）。
-    cursor 缺省 0=首帧快照；max 缺省 64、上限 256。 }
+    cursor 缺省 0=首帧快照；max 缺省 64、上限 256；MC2 epoch=hub 代际，
+    旧 epoch 必 reset（daemon 重启同值 cursor 判别）。 }
   WriteMethod(B, 'code888/event/stream',
     [SF('sessionId', 'string', True), SF('cursor', 'integer', False),
-     SF('max', 'integer', False)], 'EventStreamReply');
+     SF('max', 'integer', False), SF('epoch', 'string', False)],
+    'EventStreamReply');
+  { MC3：活动视图拉取面（内存生成内容；非持久事实）。 }
+  WriteMethod(B, 'code888/activity/get',
+    [SF('sessionId', 'string', True)], 'ActivitySnapshot');
+  WriteMethod(B, 'code888/activity/stream',
+    [SF('sessionId', 'string', True), SF('cursor', 'integer', False),
+     SF('max', 'integer', False)], 'ActivityStreamReply');
   { 控制面 }
   WriteMethod(B, 'code888/control/ping', [], 'Pong');
   WriteMethod(B, 'code888/control/status', [], 'StatusInfo');

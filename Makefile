@@ -245,8 +245,9 @@ $(BIN_DIR)/test_k8: $(call CLOSURE,test_k8)
 	sh scripts/compile-pas.sh test_k8 $(BIN_DIR)/test_k8 $(TOOLS_TEST_DIR)/test_k8.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_k8)
 
 # Wave 2 刀 5 runtime steer 门测（stCurrent 重定向 / stNext 排队 / 取消保留）
-test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN_DIR)/test_jobs $(BIN_DIR)/test_interject $(BIN_DIR)/test_compact $(BIN_DIR)/test_checkpoint_wire $(BIN_DIR)/test_plan $(BIN_DIR)/test_retry $(BIN_DIR)/test_sched $(BIN_DIR)/test_workflow $(BIN_DIR)/test_coord $(BIN_DIR)/test_parallel $(BIN_DIR)/test_context_prompt $(BIN_DIR)/test_journal
+test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_activity $(BIN_DIR)/test_team $(BIN_DIR)/test_jobs $(BIN_DIR)/test_interject $(BIN_DIR)/test_compact $(BIN_DIR)/test_checkpoint_wire $(BIN_DIR)/test_plan $(BIN_DIR)/test_retry $(BIN_DIR)/test_sched $(BIN_DIR)/test_workflow $(BIN_DIR)/test_coord $(BIN_DIR)/test_parallel $(BIN_DIR)/test_context_prompt $(BIN_DIR)/test_journal
 	timeout 600 $(BIN_DIR)/test_runtime
+	timeout 600 $(BIN_DIR)/test_activity
 	timeout 600 $(BIN_DIR)/test_team
 	timeout 600 $(BIN_DIR)/test_jobs
 	timeout 600 $(BIN_DIR)/test_interject
@@ -262,6 +263,8 @@ test-runtime: dirs check-core $(BIN_DIR)/test_runtime $(BIN_DIR)/test_team $(BIN
 	timeout 600 $(BIN_DIR)/test_journal
 $(BIN_DIR)/test_runtime: $(call CLOSURE,test_runtime)
 	sh scripts/compile-pas.sh test_runtime $(BIN_DIR)/test_runtime $(RUNTIME_TEST_DIR)/test_steer.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_runtime)
+$(BIN_DIR)/test_activity: $(call CLOSURE,test_activity)
+	sh scripts/compile-pas.sh test_activity $(BIN_DIR)/test_activity $(RUNTIME_TEST_DIR)/test_activity.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_activity)
 $(BIN_DIR)/test_team: $(call CLOSURE,test_team)
 	sh scripts/compile-pas.sh test_team $(BIN_DIR)/test_team $(RUNTIME_TEST_DIR)/test_team.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_team)
 $(BIN_DIR)/test_jobs: $(call CLOSURE,test_jobs)
@@ -640,7 +643,7 @@ $(BIN_DIR)/test_dirty: $(call CLOSURE,test_dirty)
 # 另 CODE888_TEST_SLOW=1 放宽停机静默窗（慢机档）。环境继承自动透传，此处显式 export 备查。
 export CODE888_TEST_HUB_URL CODE888_TEST_CROSS_HOST CODE888_TEST_QUIC_FACADE CODE888_TEST_CHAOS CODE888_TEST_TENANT_SCALE CODE888_TEST_AUDIT_DB CODE888_TEST_SLOW CODE888_TEST_LAN_IP CODE888_TEST_CROSS_HOST_TOKEN
 
-test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN_DIR)/test_agent $(BIN_DIR)/test_daemon $(BIN_DIR)/test_diag_profile $(BIN_DIR)/test_superset $(BIN_DIR)/test_http $(BIN_DIR)/test_loopback_freeze
+test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN_DIR)/test_agent $(BIN_DIR)/test_daemon $(BIN_DIR)/test_diag_profile $(BIN_DIR)/test_superset $(BIN_DIR)/test_http $(BIN_DIR)/test_loopback_freeze $(BIN_DIR)/test_server_sessions $(BIN_DIR)/test_notify
 	timeout 600 $(BIN_DIR)/test_rpc
 	timeout 600 $(BIN_DIR)/test_transport
 	timeout 600 $(BIN_DIR)/test_agent
@@ -649,6 +652,12 @@ test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN
 	timeout 600 $(BIN_DIR)/test_superset
 	timeout 600 $(BIN_DIR)/test_http
 	timeout 600 $(BIN_DIR)/test_loopback_freeze
+	timeout 600 $(BIN_DIR)/test_server_sessions
+	timeout 600 $(BIN_DIR)/test_notify
+$(BIN_DIR)/test_server_sessions: $(call CLOSURE,test_server_sessions)
+$(BIN_DIR)/test_notify: $(call CLOSURE,test_notify)
+	sh scripts/compile-pas.sh test_notify $(BIN_DIR)/test_notify $(SERVER_TEST_DIR)/test_notify.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_notify)
+	sh scripts/compile-pas.sh test_server_sessions $(BIN_DIR)/test_server_sessions $(SERVER_TEST_DIR)/test_sessions.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_server_sessions)
 $(BIN_DIR)/test_rpc: $(call CLOSURE,test_rpc)
 	sh scripts/compile-pas.sh test_rpc $(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_rpc)
 $(BIN_DIR)/test_transport: $(call CLOSURE,test_transport)
@@ -847,6 +856,21 @@ bench-reactor-bin: dirs check-core
 bench-reactor: bench-reactor-bin
 	@sh scripts/full-guard.sh bench bench-reactor
 	$(BIN_DIR)/bench_reactor $(or $(REACTOR_CONNS),256) $(or $(REACTOR_REQS),4) $(or $(REACTOR_WORKERS),8)
+
+# MC3 活动视图纯基准（无 daemon/连接；连接面另刀）
+bench-activity-bin: dirs check-core
+	sh scripts/compile-pas.sh bench_activity $(BIN_DIR)/bench_activity $(CURDIR)/benchmarks/activity/bench_activity.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -- $(call CLOSURE,bench_activity)
+bench-activity: bench-activity-bin
+	@sh scripts/full-guard.sh bench bench-activity
+	$(BIN_DIR)/bench_activity
+
+# MC3 连接面预算基准（1/2/8/32 连接；真 socket + 生产 daemon 装配；
+# 与 bench_turn 同夹具 -Fu$(SERVER_TEST_DIR) 取 test_daemon_fixture）
+bench-activity-conn-bin: dirs check-core
+	sh scripts/compile-pas.sh bench_activity_conn $(BIN_DIR)/bench_activity_conn $(CURDIR)/benchmarks/activity/bench_activity_conn.lpr $(FPC_MODE) -FU$(BENCH_LIB_DIR) -FE$(BIN_DIR) -Fu$(SRC_DIR) -Fu$(CORE_SRC) -Fi$(CORE_SRC) -Fu$(SERVER_TEST_DIR) -- $(call CLOSURE,bench_activity_conn)
+bench-activity-conn: bench-activity-conn-bin
+	@sh scripts/full-guard.sh bench bench-activity-conn
+	$(BIN_DIR)/bench_activity_conn
 
 # E-EDITOR3 T4 编辑页 bench 夹具（确定性生成器；产物 build/fixtures/ gitignored
 # 不入仓）：已存在且 --check 通过即复用，不重生成；缺失/漂移才重生成。

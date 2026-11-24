@@ -48,6 +48,7 @@ uses
   code888.runtime.turn,       { K74：TTurnMachine（异步 turn 的机器） }
   code888.runtime.breakpoint, { P3-bp-wire：SetBreakpoints 值形 }
   code888.runtime.request,    { K74：TProcDone（机器收尾钩子签名） }
+  code888.runtime.activity,   { MC3：活动视图快照/观察者 }
   code888.runtime.ports;
 
 type
@@ -165,10 +166,16 @@ type
       AOnDone: TProcDone; AOnDoneCtx: Pointer): Boolean;
     { K74：装续跑段包裹（hook 事件等线程侧路由在续跑段要被装回来） }
     procedure SetTurnSegment(AProc: TProcSegment; AOwner, AData: Pointer);
+    procedure SetTurnSegmentScope(AFactory: TProcSegmentScope; AOwner, AData: Pointer);
     { H-E 反哺候选落位：装关停期许可谓词（nil = 永许，默认；TTurnAllowedFn
       定义在 code888.runtime.turn，经簇直达 runner，阈值与 server 泵门
       同源）。server 由 agent 侧装回调，runtime 仍零 `uses server`。 }
     procedure SetTurnAllowed(AFn: TTurnAllowedFn);
+    { MC3：活动视图只读快照/观察者（生成中内容、live 版本；见 activity 单元）。 }
+    function ActivitySnapshot: TActivitySnapshot;
+    procedure SetActivityObserver(ACb: TActivityObserver);
+    function AddActivitySink(const ASink: IActivitySink): Int64;
+    procedure RemoveActivitySink(AId: Int64);
     { P3-bp-wire：装断点 registry（全量替换；默认空；经簇直达 runner）。 }
     procedure SetBreakpoints(const R: TBreakpointRegistry);
     procedure RunTurnMessage(const UserMessage: TMessage);
@@ -556,6 +563,13 @@ begin
     FCluster.SetTurnAllowed(AFn);
 end;
 
+procedure TRuntime.SetTurnSegmentScope(AFactory: TProcSegmentScope;
+  AOwner, AData: Pointer);
+begin
+  if FCluster <> nil then
+    FCluster.SetTurnSegmentScope(AFactory, AOwner, AData);
+end;
+
 procedure TRuntime.SetBreakpoints(const R: TBreakpointRegistry);
 begin
   if FCluster <> nil then
@@ -671,6 +685,26 @@ begin
 end;
 
 { CancelPending 已下沉 state/compact（副作用单源簇内 CancelPending） }
+function TRuntime.ActivitySnapshot: TActivitySnapshot;
+begin
+  Result := FCluster.ActivitySnapshot;
+end;
+
+procedure TRuntime.SetActivityObserver(ACb: TActivityObserver);
+begin
+  FCluster.SetActivityObserver(ACb);
+end;
+
+function TRuntime.AddActivitySink(const ASink: IActivitySink): Int64;
+begin
+  Result := FCluster.AddActivitySink(ASink);
+end;
+
+procedure TRuntime.RemoveActivitySink(AId: Int64);
+begin
+  FCluster.RemoveActivitySink(AId);
+end;
+
 function TRuntime.GetState: TSessionSnapshot;
 var
   LNote: string;

@@ -29,6 +29,7 @@ uses
   code888.provider,
   code888.runtime.retry,
   code888.runtime.state,
+  code888.runtime.activity,
   code888.runtime.subagent;
 
 type
@@ -192,6 +193,12 @@ type
     FDriveMut: INativeMutex;
     procedure StepBody;
     procedure Finish(AResult: Boolean);
+    { R-B82：取消时折半截公开前缀进 FAsst（Cancelled=True）；无公开前缀
+      不补造。FResult 仍为 False——同步调用方（compact/subagent）契约不变，
+      turn 机器在取消分支自行决定是否落消息。 }
+    procedure TryFoldPartialOnCancel;
+    { MC3：新 attempt 通知（可选 IActivityHost）。 }
+    procedure DeclareActivityAttempt;
     { 每相一个方法，各自只管「本相做什么 + 下一步去哪」。
       **不用 Exit 表达「继续下一轮」**：Pascal 的 Exit 退出的是整个方法，
       而 overflow 重建那条腿恰恰要在 try/except **内**跳回本相重试——用
@@ -442,6 +449,20 @@ begin
   FPhase := rqEnd;
 end;
 
+{ R-B82：取消半截折叠（安全前缀；工具不入、空白拒绝）。失败/无前缀时
+  保持 FAsst 为空，调用方按原取消路径处理。 }
+procedure TRequestMachine.TryFoldPartialOnCancel;
+var
+  M: TMessage;
+  Err: string;
+begin
+  if FHost.Session = nil then
+    Exit;
+  if FoldStreamDeltasPartial(FAcc.Deltas, FHost.Session.NextId('msg'), M, Err)
+  then
+    FAsst := M;
+end;
+
 procedure TRequestMachine.StepBody;
 var
   Flow: TStepFlow;
@@ -472,9 +493,19 @@ begin
   AFlow := sfContinue;
 end;
 
+procedure TRequestMachine.DeclareActivityAttempt;
+var
+  H: IActivityHost;
+begin
+  if (FHost <> nil) and (FHost.QueryInterface(IActivityHost, H) = 0) then
+    H.ActivityAttempt(FAttemptOut + 1);
+end;
+
 procedure TRequestMachine.DoBuild(var AFlow: TStepFlow);
 begin
   AFlow := sfContinue;
+  { MC3：活动视图的新 attempt（可选能力面 QI；缺席零影响）。 }
+  DeclareActivityAttempt;
   { 一次尝试 ↔ 一个 completion ↔ 一份干净的累积。内层重试（provider 在
     rqStream 之前报错 → rqInnerWait → 回本相）也走这里；若只在外层轮首
     (DoOuter) 清一次，上一轮的 FEnded 会留在 True，下一轮 rqStream 直接
@@ -508,6 +539,7 @@ begin
           if FHost.StateMgr.CancelPending then
           begin
             Finish(False);
+            TryFoldPartialOnCancel;
             AFlow := sfHalt;
             Exit;
           end;
@@ -560,6 +592,7 @@ begin
     if FAcc.Aborted or FHost.StateMgr.CancelPending then
     begin
       Finish(False);
+      TryFoldPartialOnCancel;
       AFlow := sfHalt;
       Exit;
     end;
@@ -607,6 +640,7 @@ begin
   if FHost.StateMgr.CancelPending then
   begin
     Finish(False);
+    TryFoldPartialOnCancel;
     AFlow := sfHalt;
     Exit;
   end;
@@ -639,6 +673,7 @@ begin
     AsyncTurnCancel(FHost.StateMgr.TurnCancel), FDelayMs) then
   begin
     Finish(False);
+    TryFoldPartialOnCancel;
     AFlow := sfHalt;
     Exit;
   end;
@@ -656,6 +691,7 @@ begin
     FHost.StateMgr.TurnCancel.Token.IsCancelled then
   begin
     Finish(False);
+    TryFoldPartialOnCancel;
     AFlow := sfHalt;
     Exit;
   end;
@@ -665,6 +701,7 @@ begin
     AsyncTurnCancel(FHost.StateMgr.TurnCancel), FDelayMs) then
   begin
     Finish(False);
+    TryFoldPartialOnCancel;
     AFlow := sfHalt;
     Exit;
   end;

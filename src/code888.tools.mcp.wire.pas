@@ -62,10 +62,12 @@ function McpWireIsConnected(const AServer: string): Boolean;
 implementation
 
 uses
+  nextpas.core.exception,
   nextpas.core.sync,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.agent.base,
+  nextpas.core.agent.errors,
   nextpas.core.agent.tools.mcp.transport,
   nextpas.core.process,
   code888.version;
@@ -161,6 +163,34 @@ end;
 function Cancelled(ACancel: ICancellationToken): Boolean;
 begin
   Result := (ACancel <> nil) and ACancel.IsCancelled;
+end;
+
+{ T-24b：MCP wire 异常 → 可区分错误文本单源。
+  形如 `mcp wire: <op> failed [<类别>]: <原因>`：
+  - 前缀稳定：既有消费者与日志按前缀分类，加细不漂移；
+  - 类别走 core 单源 AgentErrorCodeName（transport/timeout/protocol/config…），
+    非 EAgentError 记 `unhandled`（防御位：本单元内不应出现，出现即真 bug）；
+  - 原因透传异常 Message；整体受 kMcpWireMaxErrorText 约束（与工具错误回喂
+    同一预算，异常 server 不能放大回合）。
+  动机：改造前三处 `except` 都把异常压成同一句通用文本，「子进程死」与
+  「对端协议违约」在用户/模型可见面完全同形——既不可归因，也无法据此
+  选择重试还是改配置。 }
+function McpWireExceptText(const AOp: string; E: Exception): string;
+var
+  LKind, LMsg: string;
+begin
+  if E is EAgentError then
+    LKind := AgentErrorCodeName(EAgentError(E).ErrorCode)
+  else
+    LKind := 'unhandled';
+  LMsg := '';
+  if E <> nil then
+    LMsg := E.Message;
+  if LMsg = '' then
+    LMsg := 'no message';
+  Result := 'mcp wire: ' + AOp + ' failed [' + LKind + ']: ' + LMsg;
+  if Length(Result) > kMcpWireMaxErrorText then
+    Result := System.Copy(Result, 1, kMcpWireMaxErrorText) + '...';
 end;
 
 procedure SplitCommand(const ACommand: string; out APath: string;
@@ -308,9 +338,12 @@ begin
   try
     Cl.Initialize;
   except
-    AErr := 'mcp wire: initialize failed';
-    Cl.Free;
-    Exit(False);
+    on E: Exception do
+    begin
+      AErr := McpWireExceptText('initialize', E);
+      Cl.Free;
+      Exit(False);
+    end;
   end;
   GMu.Acquire;
   try
@@ -396,8 +429,11 @@ begin
   try
     LDefs := Cl.ListTools;
   except
-    AErr := 'mcp wire: list failed';
-    Exit(False);
+    on E: Exception do
+    begin
+      AErr := McpWireExceptText('list', E);
+      Exit(False);
+    end;
   end;
   SetLength(ADefs, 0);
   for I := 0 to High(LDefs) do
@@ -555,8 +591,11 @@ begin
   try
     R := Cl.CallTool(ATool, AArgsJson);
   except
-    AErr := 'mcp wire: call failed';
-    Exit(False);
+    on E: Exception do
+    begin
+      AErr := McpWireExceptText('call', E);
+      Exit(False);
+    end;
   end;
   AResultJson := R.ContentJson;
   if R.IsError then

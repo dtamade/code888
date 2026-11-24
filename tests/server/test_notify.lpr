@@ -1,0 +1,394 @@
+program test_notify;
+
+{**
+ * MC5 离场通知接口层纯门（server 模块）。
+ *
+ * 本套件只验证**引擎侧决策与失败语义**，不验证任何真机/公网送达：
+ *   N1 通知不承重（跳过后 turn 结果/状态不变；纯函数无副作用）
+ *   N2 只三类终态/待批准；incremental 不进模型（门以「非三类」的调用方契约
+ *      断言 = 请求构造只有三类，且 invalid 请求一律跳过）
+ *   N3 去重键 = (session, turnId, kind)
+ *   N4 同会话同类在 CoalesceMs 窗口内合并
+ *   N5 失败归类 + 注册态迁移 + 退避封顶（429 Retry-After 作下限）
+ * 另含词表稳定名、文本单行归一、null 通道不伪造成功。
+ *}
+
+{$I nextpas.core.settings.inc}
+
+uses
+  nextpas.core.base,
+  nextpas.core.test,
+  code888.server.notify;
+
+var
+  T: TTestSuite;
+
+function Params(ACoalesceMs: Int64): TNotifyParams;
+begin
+  Result.Enabled := True;
+  Result.CoalesceMs := ACoalesceMs;
+end;
+
+function Req(AKind: TNotifyKind; const ASession, ATurnId: string;
+  AAtMs: Int64): TNotifyRequest;
+begin
+  Result.Kind := AKind;
+  Result.Session := ASession;
+  Result.TurnId := ATurnId;
+  Result.AtMs := AAtMs;
+end;
+
+{ ── N2/N3/N4 决策纯面 ─────────────────────────────────────────────── }
+
+procedure TestNotifyDecideBasic;
+var
+  L: TNotifyLedger;
+  D: TNotifyDecision;
+begin
+  L := Default(TNotifyLedger);
+  CheckTrue(NotifyLedgerEmpty(L), 'fresh ledger empty');
+
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't1', 1000), Params(60000),
+    nstRegistered);
+  CheckTrue(D.Skip = nsSend, 'registered + complete → send');
+
+  NotifyNoteSent(L, Req(nkTurnDone, 's1', 't1', 1000));
+  CheckEqual(1, L.SentCount, 'sent counted');
+  CheckEqual(0, L.SuppressedCount, 'no suppression yet');
+
+  { N3：同 turn 同 kind 重放 → 去重（重连/重放不重复打扰）。 }
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't1', 1500), Params(60000),
+    nstRegistered);
+  CheckTrue(D.Skip = nsDuplicate, 'same turn+kind duplicate');
+
+  { 同 turn 不同 kind（完成 → 之后失败重试同一 turn id 不可能，但纯面须区分）。 }
+  D := NotifyDecide(L, Req(nkTurnFailed, 's1', 't1', 1500), Params(60000),
+    nstRegistered);
+  CheckTrue(D.Skip = nsSend, 'different kind same turn → send');
+end;
+
+procedure TestNotifyCoalesce;
+var
+  L: TNotifyLedger;
+  D: TNotifyDecision;
+begin
+  L := Default(TNotifyLedger);
+  NotifyNoteSent(L, Req(nkTurnDone, 's1', 't1', 1000));
+
+  { N4：窗口内不同 turn 同类 → 合并。 }
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't2', 1000 + 59999),
+    Params(60000), nstRegistered);
+  CheckTrue(D.Skip = nsCoalesced, 'inside window coalesced');
+
+  { 窗口边界（恰好等于窗口）→ 放行：`<` 而非 `<=` 的单源边界。 }
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't2', 1000 + 60000),
+    Params(60000), nstRegistered);
+  CheckTrue(D.Skip = nsSend, 'window boundary sends');
+
+  { 不同 kind 不受合并影响。 }
+  D := NotifyDecide(L, Req(nkTurnFailed, 's1', 't2', 1000 + 1),
+    Params(60000), nstRegistered);
+  CheckTrue(D.Skip = nsSend, 'different kind not coalesced');
+
+  { CoalesceMs<=0 取缺省（60s）：1s 差仍合并。 }
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't9', 1000 + 1000),
+    Params(0), nstRegistered);
+  CheckTrue(D.Skip = nsCoalesced, 'default window used when <=0');
+
+  { 不同会话各自独立（台账 per-session 单条，换了就重置计数）。 }
+  D := NotifyDecide(L, Req(nkTurnDone, 's2', 't1', 1000 + 1),
+    Params(60000), nstRegistered);
+  CheckTrue(D.Skip = nsSend, 'other session independent');
+  NotifyNoteSent(L, Req(nkTurnDone, 's2', 't1', 1001));
+  CheckEqual('s2', L.Session, 'ledger switched session');
+  CheckEqual(1, L.SentCount, 'per-session counter reset');
+end;
+
+procedure TestNotifyStateGates;
+var
+  L: TNotifyLedger;
+  D: TNotifyDecision;
+  P: TNotifyParams;
+begin
+  L := Default(TNotifyLedger);
+  P := Params(60000);
+
+  P.Enabled := False;
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't1', 1), P, nstRegistered);
+  CheckTrue(D.Skip = nsDisabled, 'disabled gate');
+  P.Enabled := True;
+
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't1', 1), P, nstUnknown);
+  CheckTrue(D.Skip = nsUnregistered, 'unknown state not sendable');
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't1', 1), P, nstTokenInvalid);
+  CheckTrue(D.Skip = nsUnregistered, 'invalid token not sendable');
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't1', 1), P, nstDenied);
+  CheckTrue(D.Skip = nsDenied, 'denied is distinct from unregistered');
+
+  { 缺字段 = 调用方 bug：跳过而不发（不是"发个空通知"）。 }
+  D := NotifyDecide(L, Req(nkTurnDone, '', 't1', 1), P, nstRegistered);
+  CheckTrue(D.Skip = nsInvalid, 'empty session invalid');
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', '', 1), P, nstRegistered);
+  CheckTrue(D.Skip = nsInvalid, 'empty turn id invalid');
+end;
+
+procedure TestNotifySkippedAccounting;
+var
+  L: TNotifyLedger;
+begin
+  L := Default(TNotifyLedger);
+  NotifyNoteSkipped(L, Req(nkTurnDone, 's1', 't1', 10), nsCoalesced);
+  CheckEqual(1, L.SuppressedCount, 'suppression counted');
+  CheckEqual(0, L.SentCount, 'skip does not count as sent');
+  CheckEqual('', L.LastTurnId, 'skip does not consume dedup slot');
+
+  { nsSend 记账是 no-op（防止误用把"应发"记成"已发"）。 }
+  NotifyNoteSkipped(L, Req(nkTurnDone, 's1', 't1', 10), nsSend);
+  CheckEqual(1, L.SuppressedCount, 'nsSend no-op');
+end;
+
+{ ── N5 失败归类 / 注册态 / 退避 ─────────────────────────────────── }
+
+procedure TestNotifyClassifyApns;
+var
+  R: TNotifyResult;
+begin
+  R := NotifyClassify(nckApns, 200, '');
+  CheckTrue(R.Failure = nfDelivered, 'apns 200 delivered');
+  R := NotifyClassify(nckApns, 410, 'Unregistered');
+  CheckTrue(R.Failure = nfTokenInvalid, 'apns 410 unregistered');
+  R := NotifyClassify(nckApns, 400, 'BadDeviceToken');
+  CheckTrue(R.Failure = nfTokenInvalid, 'apns 400 BadDeviceToken');
+  R := NotifyClassify(nckApns, 400, 'BadCollapseId');
+  CheckTrue(R.Failure = nfPermanent, 'apns 400 other code permanent');
+  R := NotifyClassify(nckApns, 403, '');
+  CheckTrue(R.Failure = nfPermissionDenied, 'apns 403 denied');
+  R := NotifyClassify(nckApns, 429, 'TooManyRequests');
+  CheckTrue(R.Failure = nfThrottled, 'apns 429 throttled');
+  R := NotifyClassify(nckApns, 503, '');
+  CheckTrue(R.Failure = nfRetryable, 'apns 503 retryable');
+  R := NotifyClassify(nckApns, 0, '');
+  CheckTrue(R.Failure = nfRetryable, 'apns connection failure retryable');
+end;
+
+procedure TestNotifyClassifyFcmWebPush;
+var
+  R: TNotifyResult;
+begin
+  R := NotifyClassify(nckFcm, 404, 'UNREGISTERED');
+  CheckTrue(R.Failure = nfTokenInvalid, 'fcm 404 unregistered');
+  R := NotifyClassify(nckFcm, 400, 'UNREGISTERED');
+  CheckTrue(R.Failure = nfTokenInvalid, 'fcm 400 UNREGISTERED');
+  R := NotifyClassify(nckFcm, 400, 'SOMETHING_ELSE');
+  CheckTrue(R.Failure = nfPermanent, 'fcm 400 other permanent');
+  R := NotifyClassify(nckFcm, 401, '');
+  CheckTrue(R.Failure = nfPermissionDenied, 'fcm 401 denied');
+  R := NotifyClassify(nckFcm, 500, '');
+  CheckTrue(R.Failure = nfRetryable, 'fcm 500 retryable');
+
+  R := NotifyClassify(nckWebPush, 201, '');
+  CheckTrue(R.Failure = nfDelivered, 'webpush 201 delivered');
+  R := NotifyClassify(nckWebPush, 404, '');
+  CheckTrue(R.Failure = nfTokenInvalid, 'webpush 404 gone');
+  R := NotifyClassify(nckWebPush, 410, '');
+  CheckTrue(R.Failure = nfTokenInvalid, 'webpush 410 gone');
+  R := NotifyClassify(nckWebPush, 413, '');
+  CheckTrue(R.Failure = nfPermanent, 'webpush 413 permanent');
+  R := NotifyClassify(nckWebPush, 425, '');
+  CheckTrue(R.Failure = nfRetryable, 'webpush 425 retryable');
+end;
+
+procedure TestNotifyStateTransition;
+var
+  R: TNotifyResult;
+  Next: TNotifyState;
+begin
+  R.Failure := nfDelivered;
+  R.RetryAfterMs := 0;
+  CheckFalse(NotifyApplyOutcome(R, nstRegistered, Next), 'delivered no change');
+  CheckTrue(Next = nstRegistered, 'stays registered');
+
+  R.Failure := nfTokenInvalid;
+  CheckTrue(NotifyApplyOutcome(R, nstRegistered, Next), 'token invalid changes');
+  CheckTrue(Next = nstTokenInvalid, '→ token invalid');
+
+  R.Failure := nfPermissionDenied;
+  CheckTrue(NotifyApplyOutcome(R, nstRegistered, Next), 'denied changes');
+  CheckTrue(Next = nstDenied, '→ denied');
+
+  { 可重试失败不得改注册态（否则临时抖动会把设备永久摘除）。 }
+  R.Failure := nfRetryable;
+  CheckFalse(NotifyApplyOutcome(R, nstRegistered, Next),
+    'retryable keeps registration');
+  CheckTrue(Next = nstRegistered, 'retryable stays');
+  R.Failure := nfThrottled;
+  CheckFalse(NotifyApplyOutcome(R, nstRegistered, Next),
+    'throttled keeps registration');
+  R.Failure := nfChannelError;
+  CheckFalse(NotifyApplyOutcome(R, nstRegistered, Next),
+    'channel error keeps registration');
+end;
+
+procedure TestNotifyBackoff;
+var
+  R: TNotifyResult;
+begin
+  R.Failure := nfRetryable;
+  R.RetryAfterMs := 0;
+  CheckEqual(Int64(1000), NotifyRetryDelayMs(R, 0), 'attempt 0 = base');
+  CheckEqual(Int64(2000), NotifyRetryDelayMs(R, 1), 'doubles');
+  CheckEqual(Int64(4000), NotifyRetryDelayMs(R, 2), 'doubles again');
+  CheckEqual(Int64(32000), NotifyRetryDelayMs(R, 5), '32s');
+  CheckEqual(Int64(60000), NotifyRetryDelayMs(R, 6), 'capped at 60s');
+  CheckEqual(Int64(60000), NotifyRetryDelayMs(R, 64), 'cap stays at cap');
+  CheckEqual(Int64(1000), NotifyRetryDelayMs(R, -5), 'negative attempt clamps');
+
+  { 429 的 Retry-After 是下限：退避不得早于渠道明示。 }
+  R.Failure := nfThrottled;
+  R.RetryAfterMs := 120000;
+  CheckEqual(Int64(120000), NotifyRetryDelayMs(R, 0),
+    'retry-after wins as floor');
+  R.RetryAfterMs := 500;
+  CheckEqual(Int64(1000), NotifyRetryDelayMs(R, 0),
+    'backoff floor when retry-after smaller');
+end;
+
+{ ── 词表 / 文本 / null 通道 ───────────────────────────────────── }
+
+procedure TestNotifyNames;
+begin
+  CheckEqual('turn-done', NotifyKindName(nkTurnDone), 'done name');
+  CheckEqual('turn-failed', NotifyKindName(nkTurnFailed), 'failed name');
+  CheckEqual('approval-pending', NotifyKindName(nkApprovalPending),
+    'approval name');
+  CheckEqual('send', NotifySkipName(nsSend), 'send skip');
+  CheckEqual('coalesced', NotifySkipName(nsCoalesced), 'coalesced skip');
+  CheckEqual('no-channel', NotifySkipName(nsNoChannel), 'no-channel skip');
+  CheckEqual('delivered', NotifyFailureName(nfDelivered), 'delivered');
+  CheckEqual('token-invalid', NotifyFailureName(nfTokenInvalid), 'token');
+  CheckEqual('apns', NotifyChannelName(nckApns), 'apns name');
+  CheckEqual('fcm', NotifyChannelName(nckFcm), 'fcm name');
+  CheckEqual('webpush', NotifyChannelName(nckWebPush), 'webpush name');
+end;
+
+procedure TestNotifyTextLine;
+begin
+  CheckEqual('plain text', NotifyTextLine('plain text', 240), 'unchanged');
+  CheckEqual('a b', NotifyTextLine('a' + #10 + 'b', 240), 'newline folded');
+  CheckEqual('a b', NotifyTextLine('a' + #13#10 + 'b', 240),
+    'crlf folded to one space');
+  CheckEqual('a b', NotifyTextLine('a' + #9 + 'b', 240), 'tab folded');
+  CheckEqual('a b', NotifyTextLine('a   b', 240), 'runs collapsed');
+  CheckEqual('ab', NotifyTextLine('a' + #7 + 'b', 240), 'control dropped');
+  CheckEqual('abc...', NotifyTextLine('abcdef', 3), 'truncated with ellipsis');
+  CheckEqual('abcd', NotifyTextLine('abcd', 4), 'exact length no ellipsis');
+  CheckEqual('', NotifyTextLine('', 240), 'empty stays empty');
+end;
+
+procedure TestNullChannelNeverFakesSuccess;
+var
+  Ch: IServerNotifyChannel;
+  R: TNotifyResult;
+begin
+  Ch := TServerNotifyNullChannel.Create;
+  R := Ch.Send(Req(nkTurnDone, 's1', 't1', 1));
+  CheckTrue(R.Failure = nfPermanent, 'null channel is a hard failure');
+  CheckFalse(R.Failure = nfDelivered, 'never claims delivered');
+  CheckEqual(0, R.RetryAfterMs, 'no retry hint');
+end;
+
+{ ── 每会话台账表（有界 + LRU） ─────────────────────────────── }
+
+procedure TestNotifyLedgerTable;
+var
+  Tab: TNotifyLedgerTable;
+  I, Idx: Integer;
+  Name: string;
+begin
+  Tab := Default(TNotifyLedgerTable);
+  CheckEqual(0, Tab.Count, 'fresh table empty');
+  CheckEqual(-1, NotifyTableFind(Tab, 's1'), 'absent is -1');
+
+  Idx := NotifyTableEnsure(Tab, 's1', 100);
+  CheckEqual(0, Idx, 'first slot');
+  CheckEqual(1, Tab.Count, 'count grows');
+  CheckEqual(0, NotifyTableEnsure(Tab, 's1', 200), 'same session reuses slot');
+  CheckEqual(1, Tab.Count, 'no duplicate entry');
+  CheckEqual(Int64(200), Tab.Entries[0].LastTouchMs, 'touch refreshed');
+
+  { 会话隔离：一个会话的发送不得重置另一会话的去重窗口。 }
+  NotifyNoteSent(Tab.Entries[0].Ledger, Req(nkTurnDone, 's1', 't1', 200));
+  Idx := NotifyTableEnsure(Tab, 's2', 210);
+  CheckEqual(1, Idx, 'second session separate slot');
+  CheckEqual('s2', Tab.Entries[Idx].Ledger.Session, 'new entry owns its session');
+  CheckEqual(Int64(0), Tab.Entries[Idx].Ledger.SentCount, 'other session clean');
+  CheckEqual(Int64(0), Tab.Entries[Idx].Ledger.SuppressedCount,
+    'other session no suppression');
+  CheckEqual(1, Tab.Entries[0].Ledger.SentCount, 'first session untouched');
+
+  { 容量：填满 kNotifyLedgerCap 后仍不增长，且开始淘汰。 }
+  Tab := Default(TNotifyLedgerTable);
+  for I := 0 to kNotifyLedgerCap - 1 do
+  begin
+    Name := 'cap-' + IntToStr(I);
+    NotifyTableEnsure(Tab, Name, 1000 + I);
+  end;
+  CheckEqual(kNotifyLedgerCap, Tab.Count, 'table at cap');
+  CheckEqual(Int64(0), Tab.Evictions, 'no eviction before cap');
+
+  { LRU：淘汰最久未触达者（cap-0 是戳最早），不是最新。 }
+  Idx := NotifyTableEnsure(Tab, 'cap-overflow', 9999);
+  CheckEqual(kNotifyLedgerCap, Tab.Count, 'count stays capped');
+  CheckEqual(Int64(1), Tab.Evictions, 'eviction counted');
+  CheckEqual('cap-overflow', Tab.Entries[Idx].Ledger.Session, 'newcomer in slot');
+  CheckEqual(-1, NotifyTableFind(Tab, 'cap-0'), 'oldest evicted');
+  CheckTrue(NotifyTableFind(Tab, 'cap-1') >= 0, 'second oldest survives');
+
+  { 触达后不再是 LRU 受害者。 }
+  Tab := Default(TNotifyLedgerTable);
+  for I := 0 to kNotifyLedgerCap - 1 do
+    NotifyTableEnsure(Tab, 'x-' + IntToStr(I), 1000 + I);
+  NotifyTableEnsure(Tab, 'x-0', 5000);   { 触达 x-0 }
+  NotifyTableEnsure(Tab, 'x-new', 5001);
+  CheckTrue(NotifyTableFind(Tab, 'x-0') >= 0, 'touched entry survives');
+  CheckEqual(-1, NotifyTableFind(Tab, 'x-1'), 'next oldest evicted instead');
+end;
+
+{ N1：决策是纯函数——同一入参两次调用结果相同，且不改台账。 }
+procedure TestNotifyDecideIsPure;
+var
+  L, L0: TNotifyLedger;
+  D1, D2: TNotifyDecision;
+  R: TNotifyRequest;
+begin
+  L := Default(TNotifyLedger);
+  NotifyNoteSent(L, Req(nkTurnDone, 's1', 't1', 1000));
+  L0 := L;
+  R := Req(nkTurnFailed, 's1', 't2', 2000);
+  D1 := NotifyDecide(L, R, Params(60000), nstRegistered);
+  D2 := NotifyDecide(L, R, Params(60000), nstRegistered);
+  CheckTrue(D1.Skip = D2.Skip, 'deterministic');
+  CheckEqual(L0.SentCount, L.SentCount, 'ledger untouched by decide');
+  CheckEqual(L0.LastTurnId, L.LastTurnId, 'last turn untouched');
+end;
+
+begin
+  T := TTestSuite.Create('server/notify (MC5)');
+
+  T.Test('N1 notify ledger table bounded LRU', @TestNotifyLedgerTable);
+  T.Test('N1 notify decide is pure (never load-bearing)', @TestNotifyDecideIsPure);
+  T.Test('N2/N3 notify decide basic dedup', @TestNotifyDecideBasic);
+  T.Test('N4 notify coalesce window', @TestNotifyCoalesce);
+  T.Test('N5 notify state gates', @TestNotifyStateGates);
+  T.Test('N5 notify skipped accounting', @TestNotifySkippedAccounting);
+  T.Test('N5 apns classify', @TestNotifyClassifyApns);
+  T.Test('N5 fcm and webpush classify', @TestNotifyClassifyFcmWebPush);
+  T.Test('N5 state transition', @TestNotifyStateTransition);
+  T.Test('N5 backoff cap and retry-after floor', @TestNotifyBackoff);
+  T.Test('names single-source', @TestNotifyNames);
+  T.Test('text line normalization', @TestNotifyTextLine);
+  T.Test('null channel never fakes success', @TestNullChannelNeverFakesSuccess);
+
+  if not T.Run then
+    Halt(1);
+end.

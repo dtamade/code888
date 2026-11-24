@@ -516,6 +516,13 @@ begin
     end;
     System.SetLength(Result.Nodes, System.Length(Result.Nodes) + 1);
     Result.Nodes[System.Length(Result.Nodes) - 1] := LNode;
+
+    { R-B82 MC2b：中断标记来自**持久消息**（assistant.Cancelled），归属=该
+      消息所在的当前根；跨下一轮/重启都在，且不会错标其他轮。旧 R-B81 的
+      瞬态 State 判据保留在下方作 legacy 档回退。 }
+    if ((LNode.Kind = rkCommentary) or (LNode.Kind = rkFinal)) and
+      ASnap.Messages[LI].Cancelled and (LCur >= 0) then
+      Result.Nodes[LCur].TurnCancelled := True;
   end;
 
   { R-B81：取消留痕。快照 State='Cancelled' 只表示「最后那一轮被取消」

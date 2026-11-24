@@ -50,6 +50,8 @@
 
 ## 2. 核心不变量
 
+**MC1.2（2026-11-20）**：`code888.server.sessions` 登记在上述 `server` 模块内，负责 daemon 作用域 registry/owner/payload/operation；连接 lease、授权与回包仍在 `server.agent`。同步原语只经既有 `nextpas.core.sync` facade，未增加 core 能力或 RTL 旁路。`test_server_sessions` 已纳入 `make test-server`；生命周期与兼容边界单源见 [server CONTRACT §9.45](server/CONTRACT.md)。
+
 1. `nextpas.core` **不得** depends `code888.*`  
 2. code888 **不得**再实现第二套 http/git/tui/toml  
 3. 通用缺口 → **反哺 core**（bridge §5–§6）  

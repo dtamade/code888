@@ -11,7 +11,8 @@ interface
 
 uses
   code888.protocol.types,
-  code888.protocol.validate;
+  code888.protocol.validate,
+  nextpas.core.text;
 
 type
   { 累加器：只经 Init/Apply/Finish 操作，不直写字段。 }
@@ -56,6 +57,13 @@ function FoldStreamDeltas(const Deltas: array of TStreamDelta;
 function FoldStreamDeltas(const Deltas: array of TStreamDelta;
   const AId: string; out M: TMessage; out Err: string;
   const AThinkMsList: TInt64Array): Boolean; overload;
+{ R-B82 MC2b：取消半截折叠（安全前缀）。只保留 text/thinking 公开前缀；
+  工具调用一律不入历史（避免伪造结果，deepseek interruptedBlocks 同规）；
+  空/空白前缀返 False 不补造空回答。成功消息 M.Cancelled=True、
+  Phase=mpCommentary；无 message_end 也能折叠（与 FoldStreamDeltas 的
+  严格终态判定互不影响）。 }
+function FoldStreamDeltasPartial(const Deltas: array of TStreamDelta;
+  const AId: string; out M: TMessage; out Err: string): Boolean;
 { K71：头后流中断判定——deltas 含 transport_error 类 sdkError 即判
   中断（K69 双泵 SynthError 收束的下游指纹）。runtime 整轮重试以此
   为唯一判定源：确定性错误（protocol_malformed 等）绝不重试。
@@ -627,6 +635,67 @@ begin
     if (ADeltas[I].Kind = sdkError) and
        (ADeltas[I].ErrorCode = 'transport_error') then
       Exit(True);
+end;
+
+{ R-B82：取消半截折叠。只喂 text/thinking（工具/终止/错误 delta 全部跳过），
+  收尾冲刷累积段。空白文本与空白 thinking 都不算公开内容；一个 part 都没有
+  即 False（调用方不落空回答）。 }
+function FoldStreamDeltasPartial(const Deltas: array of TStreamDelta;
+  const AId: string; out M: TMessage; out Err: string): Boolean;
+var
+  B: TAssistantBuild;
+  I, N: Integer;
+  Parts: array of TPart;
+  HasPublic: Boolean;
+begin
+  M := Default(TMessage);
+  Err := '';
+  if AId = '' then
+  begin
+    Err := 'FoldStreamDeltasPartial: empty id';
+    Exit(False);
+  end;
+  B := InitAssistantBuild;
+  for I := 0 to High(Deltas) do
+    case Deltas[I].Kind of
+      sdkTextDelta, sdkThinkingDelta:
+        if not ApplyStreamDelta(B, Deltas[I], Err) then
+          Exit(False);
+    end;
+  { 收尾：尾部仍在累积的段进 parts（与 message_end 时的 FlushAccums 同形，
+    但无终态/工具校验）。 }
+  FlushAccums(B);
+  N := 0;
+  SetLength(Parts, B.ToolPartCount);
+  HasPublic := False;
+  for I := 0 to B.ToolPartCount - 1 do
+  begin
+    case B.ToolParts[I].Kind of
+      pkText:
+        if Trim(B.ToolParts[I].Text) <> '' then
+          HasPublic := True;
+      pkThinking:
+        if Trim(B.ToolParts[I].Text) <> '' then
+          HasPublic := True;
+    else
+      Continue;   { 防御：partial 路径不应产生非 text/thinking part }
+    end;
+    Parts[N] := B.ToolParts[I];
+    Inc(N);
+  end;
+  if (not HasPublic) or (N = 0) then
+  begin
+    Err := 'FoldStreamDeltasPartial: no public prefix';
+    Exit(False);
+  end;
+  SetLength(Parts, N);
+  M.Id := AId;
+  M.Role := mrAssistant;
+  M.Parts := Parts;
+  M.Budget := EmptyBudget;
+  M.Phase := mpCommentary;
+  M.Cancelled := True;
+  Result := ValidateMessage(M, Err);
 end;
 
 end.

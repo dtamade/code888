@@ -28,6 +28,41 @@ MODE=${1:-}
 GATES=$(mktemp) || { echo "bench-check: mktemp failed" >&2; exit 2; }
 trap 'rm -f "$GATES"' EXIT INT TERM HUP
 cat > "$GATES" <<'GATES_EOF'
+# ── MC3 连接面预算（benchmarks/activity/bench_activity_conn.lpr）──
+# 校准：2026-11-24，本机 44 核，host loadavg 21.9-30.9（共享机）；
+# 每档 n=5 轮中位，生产口径 100k delta/连接、stream_steps=16、ctrl=10；
+# 原始日志 build/logs/mc3-bench/cal-{clean,r6..r9}.log。
+# 判读：R=实测×2.0 回归门（增量可见/控制往返/下一帧）；T=显式目标
+# （空转 CPU、空转唤醒、出站余量峰值、10 万 delta 后保留堆）。
+activity.conn.N1.ctrl.p95-us|max|1989.6|R|2.0|994.8|5|1|986.1|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N1.heap.retained-bytes|max|262144|T|-|768.0|5|1|768.0|T 10万 delta 后保留 ≤256KiB（=activity 总帽）
+activity.conn.N1.idle.cpu-us-per-s|max|2000|T|-|554.2|5|1|554.2|T 空转预算 ≤2000µs CPU/s（N=1 连接）
+activity.conn.N1.idle.ctxt-per-s|max|2|T|-|0.7|5|1|0.7|T 空转唤醒 ≤2 次/s
+activity.conn.N1.next.p95-us|max|6268.5|R|2.0|3134.3|5|1|3134.3|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N1.queue.peak-bytes|max|8192|T|-|0.0|5|1|0.0|T 出站余量峰值 ≤8KiB（慢端才许积压）
+activity.conn.N1.stream.p95-us|max|471.9|R|2.0|236.0|5|1|324.8|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N2.ctrl.p95-us|max|2415.5|R|2.0|1207.7|5|1|1247.0|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N2.heap.retained-bytes|max|262144|T|-|-129192.0|5|1|-129192.0|T 10万 delta 后保留 ≤256KiB（=activity 总帽）
+activity.conn.N2.idle.cpu-us-per-s|max|3000|T|-|925.9|5|1|925.9|T 空转预算 ≤3000µs CPU/s（N=2 连接）
+activity.conn.N2.idle.ctxt-per-s|max|2|T|-|0.7|5|1|0.7|T 空转唤醒 ≤2 次/s
+activity.conn.N2.next.p95-us|max|6427.2|R|2.0|3213.6|5|1|2953.6|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N2.queue.peak-bytes|max|8192|T|-|0.0|5|1|0.0|T 出站余量峰值 ≤8KiB（慢端才许积压）
+activity.conn.N2.stream.p95-us|max|491.7|R|2.0|245.8|5|1|369.5|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N32.ctrl.p95-us|max|15826.3|R|2.0|7913.1|5|1|7128.3|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N32.heap.retained-bytes|max|262144|T|-|-1697349.0|5|1|-1697349.0|T 10万 delta 后保留 ≤256KiB（=activity 总帽）
+activity.conn.N32.idle.cpu-us-per-s|max|16000|T|-|7894.5|5|1|7894.5|T 空转预算 ≤16000µs CPU/s（N=32 连接）
+activity.conn.N32.idle.ctxt-per-s|max|2|T|-|0.7|5|1|0.7|T 空转唤醒 ≤2 次/s
+activity.conn.N32.next.p95-us|max|16634.7|R|2.0|8317.3|5|1|8695.1|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N32.queue.peak-bytes|max|8192|T|-|0.0|5|1|0.0|T 出站余量峰值 ≤8KiB（慢端才许积压）
+activity.conn.N32.stream.p95-us|max|920.2|R|2.0|460.1|5|1|2685.5|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N8.ctrl.p95-us|max|4339.9|R|2.0|2169.9|5|1|2076.6|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N8.heap.retained-bytes|max|262144|T|-|-447004.0|5|1|-447004.0|T 10万 delta 后保留 ≤256KiB（=activity 总帽）
+activity.conn.N8.idle.cpu-us-per-s|max|6000|T|-|2322.5|5|1|2322.5|T 空转预算 ≤6000µs CPU/s（N=8 连接）
+activity.conn.N8.idle.ctxt-per-s|max|2|T|-|0.7|5|1|0.7|T 空转唤醒 ≤2 次/s
+activity.conn.N8.next.p95-us|max|7745.5|R|2.0|3872.7|5|1|3758.7|R×2.0（MC3 连接面；100k delta/连接）
+activity.conn.N8.queue.peak-bytes|max|8192|T|-|0.0|5|1|0.0|T 出站余量峰值 ≤8KiB（慢端才许积压）
+activity.conn.N8.stream.p95-us|max|509.5|R|2.0|254.8|5|1|468.7|R×2.0（MC3 连接面；100k delta/连接）
+GATES_EOF'
 CAL_DATE=2026-10-28
 CAL_MACHINE=Linux 6.12.113+deb13-amd64 x86_64 nproc=44 fpc=3.3.1
 CAL_LOAD=loadavg 21.9-36.3 (shared host)
@@ -131,6 +166,10 @@ tui.LoadGate.12.echo-in-load|max|16000|T|-|4801|5|1|4806|加载期键入回显�
 tui.LoadGate.63k.first-frame|max|90000|T|-|26422|5|1|25234|首帧目标门 ≤90ms（§G6.1）
 tui.LoadGate.63k.load|max|100000|S|-|66986|5|1|64634|加载完成 S2 ≤100ms
 tui.LoadGate.63k.echo-in-load|max|16000|T|-|4109|5|1|4586|加载期键入回显目标门 ≤16ms（帧预算）
+activity.conn.N1.ctrl-flood.p95-us|max|1027|R|2.0|513.5|5|1|513.5|R×2.0（洪流中控制往返，不许被文本队列饿死）
+activity.conn.N2.ctrl-flood.p95-us|max|942|R|2.0|471.0|5|1|471.0|R×2.0（洪流中控制往返）
+activity.conn.N8.ctrl-flood.p95-us|max|2244.6|R|2.0|1122.3|5|1|1122.3|R×2.0（洪流中控制往返）
+activity.conn.N32.ctrl-flood.p95-us|max|12194.2|R|2.0|6097.1|5|1|6097.1|R×2.0（洪流中控制往返；N=32 为调度+泵排队上界）
 GATES_EOF
 if [ "$MODE" = "--dump-gates" ]; then
   cat "$GATES"

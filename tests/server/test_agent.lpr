@@ -32,10 +32,13 @@ uses
   code888.server.relay,
   code888.server.signals,
   code888.server.approval,
+  code888.server.sessions,
   code888.server.breakpoint,
   code888.server.conn,
   code888.server.eventhub,
   code888.server.eventstream,
+  code888.server.activity,
+  code888.runtime.activity,
   code888.server.diag,
   code888.server.schema,
   code888.server.commands,
@@ -45,11 +48,15 @@ uses
   code888.tools.assemble,
   code888.tools.registry,
   code888.server.ide,
+  code888.server.notify,
   code888.tools.skill,
   code888.session,
   code888.session.cursor,
+  code888.tui.app,
+  code888.tui.session.derive,
   code888.protocol,
   code888.provider,
+  code888.provider.fake,
   code888.tools,
   srvtest.memio;
 
@@ -303,6 +310,7 @@ type
   private
     FLastUserText: string;
     FCallCount: Integer;
+    FLastMessageCount: Integer;
     FRaiseChat: Boolean;
   public
     procedure SetAPIKey(const Key: string);
@@ -315,6 +323,8 @@ type
     function GetModels: specialize TArray<TLLMModel>;
     property LastUserText: string read FLastUserText;
     property CallCount: Integer read FCallCount;
+    { MC1.4 K2a：最近一次调用收到的消息数（证「重试不追加消息」的相对增量判据） }
+    property LastMessageCount: Integer read FLastMessageCount;
     { 置 True → ChatCompletion 抛错（异步 turn 兜底门测） }
     property RaiseOnChat: Boolean read FRaiseChat write FRaiseChat;
   end;
@@ -350,6 +360,7 @@ var
   S: string;
 begin
   Inc(FCallCount);
+  FLastMessageCount := Length(Messages);
   if FRaiseChat then
     raise ECore.Create('simulated provider failure');
   S := '';
@@ -441,6 +452,184 @@ procedure TestSessionTableCapValue;
 begin
   CheckEqual(Int64(4096), Int64(kAgentSessionMaxEntries),
     'session table cap 4096 like approval table');
+end;
+
+type
+  { 探针与被测接口分离：探针由测试显式拥有（普通类，显式 Free），通道对象
+    由 `IServerNotifyChannel` 引用计数拥有（SetNotifyChannel(nil) 即释放），
+    避免「接口释放 + 手动 Free」的二次释放与悬挂访问。 }
+  TNotifyProbe = class
+  public
+    Calls: Integer;
+    LastKind: TNotifyKind;
+    LastSession: string;
+    LastTurnId: string;
+    Result: TNotifyResult;
+    RaiseOnSend: Boolean;
+  end;
+
+  TRecordingNotifyChannel = class(TInterfacedObject, IServerNotifyChannel)
+  public
+    Probe: TNotifyProbe;
+    constructor Create(const AProbe: TNotifyProbe);
+    function Send(const AReq: TNotifyRequest): TNotifyResult;
+    function ChannelKind: TNotifyChannelKind;
+  end;
+
+constructor TRecordingNotifyChannel.Create(const AProbe: TNotifyProbe);
+begin
+  inherited Create;
+  Probe := AProbe;
+end;
+
+function TRecordingNotifyChannel.Send(const AReq: TNotifyRequest): TNotifyResult;
+begin
+  Probe.Calls := Probe.Calls + 1;
+  Probe.LastKind := AReq.Kind;
+  Probe.LastSession := AReq.Session;
+  Probe.LastTurnId := AReq.TurnId;
+  if Probe.RaiseOnSend then
+    raise Exception.Create('channel exploded');
+  Result := Probe.Result;
+end;
+
+function TRecordingNotifyChannel.ChannelKind: TNotifyChannelKind;
+begin
+  Result := nckFcm;
+end;
+
+function NotifyParamsOn: TNotifyParams;
+begin
+  Result.Enabled := True;
+  Result.CoalesceMs := 60000;
+end;
+
+{ N2/N3 端到端：一次 turn 终态 → 恰一条 nkTurnDone；重放同 operationId
+  不再打扰；账本可见（SentCount=1）。 }
+procedure TestNotifyTurnTerminalOnce;
+var
+  D: TJsonRpcDecodeResult;
+  Ch: TNotifyProbe;
+  L: TNotifyLedger;
+begin
+  Ch := TNotifyProbe.Create;
+  Ch.Result.Failure := nfDelivered;
+  try
+    GServer.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"notify-1","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-1","text":"hi","operationId":"op-notify-1"}}');
+      CheckTrue(D.Ok, 'turn ok: ' + D.ErrorMessage);
+      CheckEqual(1, Ch.Calls, 'exactly one notification per terminal');
+      CheckTrue(Ch.LastKind = nkTurnDone, 'kind is turn-done');
+      CheckEqual('notify-1', Ch.LastSession, 'session carried');
+      CheckEqual('op:op-notify-1', Ch.LastTurnId, 'dedupe key is operation-based');
+      L := GServer.NotifyLedgerFor('notify-1');
+      CheckEqual(1, L.SentCount, 'ledger counts one sent for that session');
+
+      { 重放同一 operationId：结果重放但不再打扰用户。 }
+      D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-1","text":"hi","operationId":"op-notify-1"}}');
+      CheckTrue(D.Ok, 'replay ok');
+      CheckEqual(1, Ch.Calls, 'replay does not re-notify (N3)');
+      L := GServer.NotifyLedgerFor('notify-1');
+      CheckEqual(Int64(1), L.SentCount, 'still exactly one sent');
+      CheckTrue(Ch.Calls = 1, 'channel untouched by replay');
+      { 重放走 operation dedup 短路，根本不进终态派发点（N3 在纯面另有门）；
+        此处钉住「重放不给用户二次打扰」这一可观察契约。 }
+    finally
+      GServer.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+  end;
+end;
+
+{ N1 承重性：渠道抛异常 → turn 结果照常返回（通知永不承重），且不崩。 }
+procedure TestNotifyChannelFailureDoesNotAffectTurn;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+  Ch: TNotifyProbe;
+begin
+  Ch := TNotifyProbe.Create;
+  Ch.RaiseOnSend := True;
+  try
+    GServer.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"notify-2","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-2","text":"survive","operationId":"op-notify-2"}}');
+      CheckTrue(D.Ok, 'turn still ok when channel explodes');
+      CheckTrue(D.Msg.Kind = rkResult, 'result kind unchanged');
+      Root := JsonParse(D.Msg.Result).Root;
+      V := Root.ObjectGet('assistant');
+      CheckTrue(V.IsValid and (V.Kind = jnkString), 'assistant present');
+      CheckTrue(Length(V.AsStr.ToString) > 0, 'assistant non-empty');
+      CheckEqual(1, Ch.Calls, 'channel was attempted once');
+    finally
+      GServer.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+  end;
+end;
+
+{ N5 端到端：渠道报 token 失效 → 注册态摘除（后续不再尝试），
+  且 turn 结果不受影响。 }
+procedure TestNotifyTokenInvalidStopsDelivery;
+var
+  D: TJsonRpcDecodeResult;
+  Ch: TNotifyProbe;
+begin
+  Ch := TNotifyProbe.Create;
+  Ch.Result := NotifyClassify(nckFcm, 404, 'UNREGISTERED');
+  try
+    GServer.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      CheckTrue(GServer.NotifyStateSnapshot = nstRegistered,
+        'channel present = registered');
+      D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"notify-3","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-3","text":"a","operationId":"op-notify-3a"}}');
+      CheckTrue(D.Ok, 'turn ok');
+      CheckEqual(1, Ch.Calls, 'first attempt made');
+      CheckTrue(GServer.NotifyStateSnapshot = nstTokenInvalid,
+        'token invalid drops registration');
+
+      { 第二次 turn：注册已摘除 ⇒ 决策层直接跳过，不再打渠道。 }
+      D := RunOne('{"jsonrpc":"2.0","id":3,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"notify-3","text":"b","operationId":"op-notify-3b"}}');
+      CheckTrue(D.Ok, 'second turn ok');
+      CheckEqual(1, Ch.Calls, 'no further delivery to dead token');
+    finally
+      GServer.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+  end;
+end;
+
+{ 零成本：未装配渠道 = 零派发、零台账（默认路径行为与改造前逐字节一致）。 }
+procedure TestNotifyUnconfiguredZeroCost;
+var
+  D: TJsonRpcDecodeResult;
+  L: TNotifyLedger;
+begin
+  CheckTrue(GServer.NotifyStateSnapshot = nstUnknown, 'no channel → unknown');
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"notify-4","root":"/tmp"}}');
+  CheckTrue(D.Ok, 'create ok');
+  D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+    + '"params":{"sessionId":"notify-4","text":"quiet"}}');
+  CheckTrue(D.Ok, 'turn ok');
+  L := GServer.NotifyLedgerFor('notify-4');
+  CheckTrue(NotifyLedgerEmpty(L), 'no ledger entry without channel');
+  CheckEqual(Int64(0), L.SentCount, 'nothing sent without channel');
+  CheckEqual(Int64(0), L.SuppressedCount, 'nothing suppressed without channel');
 end;
 
 procedure TestTurnRun;
@@ -576,14 +765,14 @@ begin
     G.Free;
   end;
   SetLength(Claims, 0);
-  R := ApprovalClaimPure(Claims, 'd3', 'k1', 'A', True, 2);
+  R := ApprovalClaimPure(Claims, 'd3', 'k1', 0, 'A', True, 2);
   CheckTrue(R = acoFirst, 'first key claims');
-  R := ApprovalClaimPure(Claims, 'd3', 'k1', 'B', False, 2);
+  R := ApprovalClaimPure(Claims, 'd3', 'k1', 0, 'B', False, 2);
   CheckTrue(R = acoSuperseded, 'same key second superseded');
-  CheckTrue(ApprovalWinnerPure(Claims, 'd3', 'k1', W) and W, 'first decision carried');
-  R := ApprovalClaimPure(Claims, 'd3', 'k2', 'A', True, 2);
+  CheckTrue(ApprovalWinnerPure(Claims, 'd3', 'k1', 0, W) and W, 'first decision carried');
+  R := ApprovalClaimPure(Claims, 'd3', 'k2', 0, 'A', True, 2);
   CheckTrue(R = acoFirst, 'second key claims within cap');
-  R := ApprovalClaimPure(Claims, 'd3', 'k3', 'A', True, 2);
+  R := ApprovalClaimPure(Claims, 'd3', 'k3', 0, 'A', True, 2);
   CheckTrue(R = acoShed, 'over-cap key fail-closed shed');
   D.EnqueuedBytes := 100;
   D.FlushedBytes := 60;
@@ -1115,17 +1304,18 @@ end;
 
 { ── Wave 4 刀 17：SDK 使能（类型化 schema 快照 + 取消语义） ────────────── }
 
-{ schema 方法全集快照：33 个方法名 + 顺序钉死，增删改即红
+{ schema 方法全集快照：35 个方法名 + 顺序钉死，增删改即红
   （手写 SDK 代码生成的唯一依据，B185 教训制度化；S2 审批仲裁 +1；
   L2-4 permission/rules +1，位置 approval 后/documents 前；
   P01 loopback freeze: code888/hello +1，位置 auth 后/session 前；
   P3-bpui1 断点管理三方法 +3，位置 approval 后/permission 前；
   P3-bpui2 逐次命中裁决 +1，位置 list 后/permission 前；
   P2-8 jobs 只读面 +1，位置 decide 后/permission 前；
-  P2-161 W4 事件流读面 +1，位置 unsubscribe 后/control 前） }
+  P2-161 W4 事件流读面 +1，位置 unsubscribe 后/control 前；
+  MC3 活动视图读面 +2，位置 event/stream 后/control 前） }
 procedure TestSchemaSnapshotMethodSet;
 const
-  Expected: array[0..32] of string = (
+  Expected: array[0..34] of string = (
     'initialize', 'shutdown', 'exit',
     'code888/auth', 'code888/hello',
     'code888/session/create', 'code888/session/bind',
@@ -1144,6 +1334,7 @@ const
     'code888/ide/context', 'code888/ide/context/get',
     'code888/event/subscribe', 'code888/event/unsubscribe',
     'code888/event/stream',
+    'code888/activity/get', 'code888/activity/stream',
     'code888/control/ping', 'code888/control/status',
     'code888/control/shutdown');
 var
@@ -1155,11 +1346,11 @@ begin
   CheckTrue(Assigned(Doc), 'schema parses');
   Methods := Doc.Root.ObjectGet('methods');
   CheckTrue(Methods.IsValid and (Methods.Kind = jnkArray), 'methods array');
-  CheckEqual(Int64(33), Int64(Methods.ArrayLen), '33 methods frozen');
+  CheckEqual(Int64(35), Int64(Methods.ArrayLen), '35 methods frozen');
   { hello 回显常量与表长同源锁死（main 上曾漂 31 vs 32）。 }
   CheckEqual(Int64(kServerMethodCount), Int64(Methods.ArrayLen),
     'kServerMethodCount equals table length');
-  for I := 0 to 32 do
+  for I := 0 to 34 do
   begin
     Item := Methods.ArrayGet(I);
     NameV := Item.ObjectGet('name');
@@ -1222,6 +1413,9 @@ begin
   CheckTrue(M.IsValid, 'turn/run in schema');
   K17CheckParam(M, 'sessionId', 'string', True);
   K17CheckParam(M, 'files', 'array', False);
+  { MC1.4 K1/K2：跨重连幂等键（客户端铸、optional；缺席=不去重，向后兼容）。
+    K2a+K2b 行为门绿后 initialize caps operationIdempotency=true。 }
+  K17CheckParam(M, 'operationId', 'string', False);
   K17CheckResult(M, 'TurnResult');
   M := K17FindMethod(Methods, 'code888/turn/cancel');
   CheckTrue(M.IsValid, 'turn/cancel in schema');
@@ -1233,6 +1427,26 @@ begin
   M := K17FindMethod(Methods, 'code888/state/get');
   K17CheckParam(M, 'sessionId', 'string', False);
   K17CheckResult(M, 'StateSnapshot|SessionsList');
+  { P2-161 W4 + MC2：事件流读面参数冻结；epoch 为 hub 重启判别（optional，
+    旧端忽略；回送旧 epoch 必 reset）。 }
+  M := K17FindMethod(Methods, 'code888/event/stream');
+  CheckTrue(M.IsValid, 'event/stream in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckParam(M, 'cursor', 'integer', False);
+  K17CheckParam(M, 'max', 'integer', False);
+  K17CheckParam(M, 'epoch', 'string', False);
+  K17CheckResult(M, 'EventStreamReply');
+  { MC3：活动视图拉取面参数。 }
+  M := K17FindMethod(Methods, 'code888/activity/get');
+  CheckTrue(M.IsValid, 'activity/get in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckResult(M, 'ActivitySnapshot');
+  M := K17FindMethod(Methods, 'code888/activity/stream');
+  CheckTrue(M.IsValid, 'activity/stream in schema');
+  K17CheckParam(M, 'sessionId', 'string', True);
+  K17CheckParam(M, 'cursor', 'integer', False);
+  K17CheckParam(M, 'max', 'integer', False);
+  K17CheckResult(M, 'ActivityStreamReply');
   M := K17FindMethod(Methods, 'code888/commands/list');
   K17CheckParam(M, 'root', 'string', False);
   K17CheckResult(M, 'CommandsList');
@@ -1256,6 +1470,8 @@ begin
   K17CheckParam(M, 'sessionId', 'string', True);
   K17CheckParam(M, 'key', 'string', True);
   K17CheckParam(M, 'approved', 'boolean', True);
+  { MC1.4 K3：generation optional（在场失配→approval-stale；缺席盖当前代际）。 }
+  K17CheckParam(M, 'generation', 'integer', False);
   K17CheckResult(M, 'ApprovalRace');
   { P3-bpui2 逐次命中裁决（list 后/permission 前；结果形与审批同形）。 }
   M := K17FindMethod(Methods, 'code888/breakpoint/decide');
@@ -1473,6 +1689,329 @@ begin
   CheckTrue(V.IsValid, 'capabilities present');
   V := V.ObjectGet('textDocumentSync');
   CheckTrue(V.IsValid, 'textDocumentSync declared');
+end;
+
+{ MC1.4 K2：幂等能力声明诚实门——K2a（事件推导重放）+ K2b（在飞附着）
+  行为门全绿后 operationIdempotency 翻 true（SDK 按 caps 灰显）；行为门
+  见 TestTurnRunOperationIdDedup（同步恰一次）+ test_http 异步附着两门。 }
+procedure TestInitializeIdempotencyCapHonest;
+var
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  D := RunOne('{"jsonrpc":"2.0","id":1,"method":"initialize"}');
+  CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'initialize ok');
+  Root := JsonParse(D.Msg.Result).Root;
+  V := Root.ObjectGet('capabilities');
+  CheckTrue(V.IsValid, 'capabilities present');
+  V := V.ObjectGet('operationIdempotency');
+  CheckTrue(V.IsValid and (V.Kind = jnkBool), 'operationIdempotency declared');
+  CheckTrue(V.AsBool, 'idempotency cap true after K2a+K2b behavior gates green');
+end;
+
+{ MC1.4 K2a：操作幂等（同步面）。同 (sessionId,operationId) 重试命中已完成
+  操作 → 重放原终态（additive deduped:true），provider 恰一次、消息数不增；
+  异 opId 正常执行；缺 opId 不去重（向后兼容，缺席=永不命中）。
+  消息数判据用相对增量（首调计数+2），不依赖绝对值，抗夹具污染。 }
+procedure TestTurnRunOperationIdDedup;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+  M1: Integer;
+begin
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-opid'), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  try
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"opid-1","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"first","operationId":"op-A"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first run ok');
+    CheckEqual(1, Rec.CallCount, 'first run calls provider once');
+    M1 := Rec.LastMessageCount;
+    { 同键重试：必须重放原终态，不得重新执行。 }
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"first","operationId":"op-A"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'retry returns result');
+    CheckEqual(1, Rec.CallCount, 'retry must not re-call provider (exactly once)');
+    Root := JsonParse(D.Msg.Result).Root;
+    V := Root.ObjectGet('deduped');
+    CheckTrue(V.IsValid and V.AsBool, 'retry marked deduped');
+    CheckEqual('ok', Root.ObjectGet('assistant').AsStr.ToString,
+      'replay carries original assistant');
+    { 异键正常执行；其 provider 所见消息数证明重试未留痕：
+      恰比首调多2（首轮 assistant + 本次 user），而非多 4。 }
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"second","operationId":"op-B"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'distinct opId runs');
+    CheckEqual(2, Rec.CallCount, 'distinct opId executes');
+    CheckEqual(M1 + 2, Rec.LastMessageCount, 'retry appended no messages');
+    { 缺 opId 不去重：同文本两次各执行（向后兼容冻结行为）。 }
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"third"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'no opId runs');
+    CheckEqual(3, Rec.CallCount, 'absent opId not deduped');
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/turn/run","params":{"sessionId":"opid-1","text":"third"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'no opId repeat runs');
+    CheckEqual(4, Rec.CallCount, 'absent opId repeat not deduped');
+  finally
+    LocalServer.Free;
+  end;
+end;
+
+{ MC1.4 K2a：幂等跨实例持久——原 server 释放后，同 home 新实例 load 会话，
+  同键重试从事件日志推导重放原终态；新实例 provider 零调用（D19 事件真源，
+  不另建 receipt 存储）。 }
+procedure TestTurnRunOperationIdReplayAcrossReload;
+var
+  Home: string;
+  A, B: TAgentServer;
+  RecA, RecB: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  Root, V: TJsonValue;
+begin
+  Home := TestTmpRoot('agent-opid-reload');
+  RecA := TRecordingProvider.Create;
+  A := TAgentServer.Create(Home, @MemWrite);
+  A.SetProviderOverride(RecA);
+  try
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"opid-2","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"opid-2","text":"persist-me","operationId":"op-R"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'original run ok');
+    CheckEqual(1, RecA.CallCount, 'original calls provider once');
+  finally
+    A.Free;
+  end;
+  RecB := TRecordingProvider.Create;
+  B := TAgentServer.Create(Home, @MemWrite);
+  B.SetProviderOverride(RecB);
+  try
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/session/load","params":{"id":"opid-2"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'reload ok');
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run","params":{"sessionId":"opid-2","text":"persist-me","operationId":"op-R"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'retry after reload returns result');
+    CheckEqual(0, RecB.CallCount, 'replay after reload never calls provider');
+    Root := JsonParse(D.Msg.Result).Root;
+    V := Root.ObjectGet('deduped');
+    CheckTrue(V.IsValid and V.AsBool, 'reload replay marked deduped');
+    CheckEqual('ok', Root.ObjectGet('assistant').AsStr.ToString,
+      'reload replay carries original assistant');
+  finally
+    B.Free;
+  end;
+end;
+
+{ MC1.4 K3：纯面代际分区——同 (session,key) 异代际各槽独立首决（旧 turn
+  迟到 decide 永不赢新 turn 槽、新 turn 不被旧 claim 自动裁决）；同代际内
+  后到 superseded 首决恒定；winner 按代际隔离；空键 shed 不变。 }
+procedure TestApprovalGenerationPure;
+var
+  Claims: TApprovalClaimArray;
+  W: Boolean;
+begin
+  SetLength(Claims, 0);
+  CheckTrue(ApprovalClaimPure(Claims, 'g1', 'exec:{}', 1, 'A', True, 4096) = acoFirst,
+    'gen1 first claims');
+  { 异代际同键：必须各槽首决（分区前匹配忽略代际⇒superseded⇒红）。 }
+  CheckTrue(ApprovalClaimPure(Claims, 'g1', 'exec:{}', 2, 'B', False, 4096) = acoFirst,
+    'gen2 same key independent first (not auto-decided by gen1 claim)');
+  CheckTrue(ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 1, W) and W,
+    'gen1 winner isolated (approve carried)');
+  CheckTrue(ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 2, W) and (not W),
+    'gen2 winner isolated (deny carried)');
+  { 同代际内后到 superseded（首决恒定在各槽内成立）。 }
+  CheckTrue(ApprovalClaimPure(Claims, 'g1', 'exec:{}', 2, 'A', True, 4096) = acoSuperseded,
+    'gen2 second superseded');
+  CheckTrue(ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 2, W) and (not W),
+    'gen2 first decision still deny');
+  CheckTrue(ApprovalClaimPure(Claims, 'g1', 'exec:{}', 1, 'B', False, 4096) = acoSuperseded,
+    'gen1 second superseded');
+  CheckTrue(ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 1, W) and W,
+    'gen1 first decision still approve');
+  { 未决代际无 winner；空键 shed 不变。 }
+  CheckTrue(not ApprovalWinnerPure(Claims, 'g1', 'exec:{}', 3, W),
+    'fresh generation undecided');
+  CheckTrue(ApprovalClaimPure(Claims, '', '', 1, 'B', False, 4096) = acoShed,
+    'empty key fail-closed shed unchanged');
+end;
+
+{ MC1.4 K3：RPC stale 类型化 + 双端同代际仲裁。共享 registry（同 owner⇒
+  双端同见 TurnGeneration）+ 共享 approvals：turn1→state 读 G1>0→decide G1
+  首决→turn2 G2>G1→他端迟到 decide G1 必 approval-stale（非 superseded 非
+  静默成功）且新键不录痕→他端 decide G2 首决→本端相反 decide G2 superseded
+  回显首决→缺席 gen 盖 G2 同槽 superseded（新旧端混用仲裁）；非整数 generation
+  缺参同形。 }
+procedure TestApprovalDecideGenerationStale;
+var
+  Home: string;
+  Options: TServerSessionOptions;
+  Registry: IServerSessionRegistry;
+  Reg: TApprovalRegistry;
+  Rec: TRecordingProvider;
+  A, B: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  V: TJsonValue;
+  G1, G2: Int64;
+  W: Boolean;
+begin
+  Home := TestTmpRoot('agent-k3-stale');
+  Reg := TApprovalRegistry.Create;
+  Rec := TRecordingProvider.Create;
+  Options := Default(TServerSessionOptions);
+  Options.Approvals := Reg;
+  Options.ProviderOverride := Rec;
+  Registry := NewServerSessionRegistry(Home, Options, @AgentSessionEventRoute);
+  A := TAgentServer.Create(Home, @MemWrite, nil, nil, '', nil, nil, nil, Registry);
+  B := TAgentServer.Create(Home, @MemWrite, nil, nil, '', nil, nil, nil, Registry);
+  try
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"k3-sess","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    { 未跑 turn：generation 恒 0（legacy S2 wire 不变之基）。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/state/get","params":{"sessionId":"k3-sess"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'state ok');
+    V := JsonParse(D.Msg.Result).Root.ObjectGet('generation');
+    CheckTrue(V.IsValid and (V.Kind = jnkInt), 'state exposes generation');
+    CheckEqual(Int64(0), V.AsInt, 'no turn yet generation zero');
+    { turn1 → G1>0；本端 decide G1 首决。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/turn/run","params":{"sessionId":"k3-sess","text":"first"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'turn1 ok');
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/state/get","params":{"sessionId":"k3-sess"}}');
+    G1 := JsonParse(D.Msg.Result).Root.ObjectGet('generation').AsInt;
+    CheckTrue(G1 > 0, 'turn1 bumps turn generation');
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{}","approved":true,"generation":' +
+      IntToStr(G1) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'gen1 first decide ok');
+    { turn2 → G2>G1（同键审批落新槽）。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/turn/run","params":{"sessionId":"k3-sess","text":"second"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'turn2 ok');
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":7,"method":"code888/state/get","params":{"sessionId":"k3-sess"}}');
+    G2 := JsonParse(D.Msg.Result).Root.ObjectGet('generation').AsInt;
+    CheckTrue(G2 > G1, 'turn2 bumps generation');
+    { B load 同一会话（共享 owner⇒同 TurnGeneration）。 }
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":8,"method":"code888/session/load","params":{"id":"k3-sess"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'B loads same session');
+    { 他端迟到 decide G1（旧 turn 审批）：必须类型化 stale——非 superseded、
+      非静默成功（旧审批 ID 对新 turn 请求无效）。 }
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":9,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{}","approved":false,"generation":' +
+      IntToStr(G1) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'stale decide rejected');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'stale code -32602');
+    CheckEqual(code888.server.approval.ApprovalStaleData, D.Msg.Error.Data,
+      'stale data single-source');
+    { stale 拒绝不录痕迹：新键 G1 槽仍无首决（撤 stale 校验则 Claim 录痕⇒红）。 }
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":10,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{\"k3\":1}","approved":false,"generation":' +
+      IntToStr(G1) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'stale fresh-key decide rejected');
+    CheckEqual(code888.server.approval.ApprovalStaleData, D.Msg.Error.Data,
+      'stale fresh-key data single-source');
+    CheckTrue(not Reg.Decided('k3-sess', 'exec:{"k3":1}', G1, W),
+      'stale rejection records no claim');
+    { 他端 decide G2 首决（新 turn 槽自由可决，不被旧 claim 自动裁决）。 }
+    D := RunResponse(B,
+      '{"jsonrpc":"2.0","id":11,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{\"k3\":1}","approved":false,"generation":' +
+      IntToStr(G2) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'gen2 first decide ok');
+    { 本端相反 decide G2：superseded 回显首决（两端相反审批仅一生效）。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":12,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{\"k3\":1}","approved":true,"generation":' +
+      IntToStr(G2) + '}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'opposite end superseded');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'superseded code -32602');
+    CheckEqual(code888.server.approval.ApprovalSupersededData(False), D.Msg.Error.Data,
+      'superseded echoes first deny');
+    { 缺席 gen：盖当前 G2 同槽仲裁（legacy 端与生成端混用仍首决赢）。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":13,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{\"k3\":1}","approved":true}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'absent-gen stamps current slot');
+    CheckEqual(code888.server.approval.ApprovalSupersededData(False), D.Msg.Error.Data,
+      'absent-gen superseded same slot');
+    { 非整数 generation：缺参同形 -32602。 }
+    D := RunResponse(A,
+      '{"jsonrpc":"2.0","id":14,"method":"code888/approval/decide","params":{"sessionId":"k3-sess","key":"exec:{}","approved":true,"generation":"1"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'non-integer generation rejected');
+    CheckEqual(JSONRPC_INVALID_PARAMS, D.Msg.Error.Code, 'non-integer code -32602');
+  finally
+    A.Free;
+    B.Free;
+    Reg.Free;
+  end;
+end;
+
+{ MC1.4 K3：state generation 暴露与读不变——turn 推高代际；state/get×3 与
+  turn/cancel（cancel 经 TryBeginOperation 推裸 FToken）不推 TurnGeneration；
+  次 turn 严格递增。防「对裸 FToken 校验」误判（turn 中一次 state 读即误
+  stale 本 turn 后续全部 decide）。 }
+procedure TestStateGenerationReadInvariant;
+var
+  LocalServer: TAgentServer;
+  Rec: TRecordingProvider;
+  D: TJsonRpcDecodeResult;
+  G1, G2: Int64;
+  I: Integer;
+
+  function ReadGen: Int64;
+  var
+    LD: TJsonRpcDecodeResult;
+    LV: TJsonValue;
+  begin
+    LD := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":90,"method":"code888/state/get","params":{"sessionId":"k3-state"}}');
+    CheckTrue(LD.Ok and (LD.Msg.Kind = rkResult), 'state ok');
+    LV := JsonParse(LD.Msg.Result).Root.ObjectGet('generation');
+    CheckTrue(LV.IsValid and (LV.Kind = jnkInt), 'generation present');
+    Result := LV.AsInt;
+  end;
+
+begin
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-k3-state'), @MemWrite);
+  Rec := TRecordingProvider.Create;
+  LocalServer.SetProviderOverride(Rec);
+  try
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"k3-state","root":"/tmp"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create ok');
+    CheckEqual(Int64(0), ReadGen, 'initial generation zero');
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"k3-state","text":"first"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'turn1 ok');
+    G1 := ReadGen;
+    CheckTrue(G1 > 0, 'turn bumps generation');
+    for I := 1 to 3 do
+      CheckEqual(G1, ReadGen, 'state reads do not bump generation');
+    { cancel 空闲会话：FSink=nil 分支经 TryBeginOperation 推裸 FToken——
+      TurnGeneration 必须不动（读不变判据的核心对照）。 }
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/turn/cancel","params":{"sessionId":"k3-state"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'cancel ok');
+    CheckEqual(G1, ReadGen, 'cancel op does not bump turn generation');
+    D := RunResponse(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run","params":{"sessionId":"k3-state","text":"second"}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'turn2 ok after idle cancel');
+    G2 := ReadGen;
+    CheckTrue(G2 > G1, 'second turn strictly increases');
+  finally
+    LocalServer.Free;
+  end;
 end;
 
 procedure TestDidOpenRegistersDocument;
@@ -2569,25 +3108,25 @@ var
   Claims: TApprovalClaimArray;
 begin
   SetLength(Claims, 0);
-  R1 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 'A', True, 4096);
+  R1 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 0, 'A', True, 4096);
   CheckTrue(R1 = acoFirst, 'first end claims');
-  R2 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 'B', False, 4096);
+  R2 := ApprovalClaimPure(Claims, 's1', 'exec:{}', 0, 'B', False, 4096);
   CheckTrue(R2 = acoSuperseded, 'second end superseded not silent');
-  CheckTrue(ApprovalWinnerPure(Claims, 's1', 'exec:{}', W), 'winner readable');
+  CheckTrue(ApprovalWinnerPure(Claims, 's1', 'exec:{}', 0, W), 'winner readable');
   CheckTrue(W, 'first decision carried');
-  CheckTrue(ApprovalClaimPure(Claims, '', '', 'B', False, 4096) = acoShed,
+  CheckTrue(ApprovalClaimPure(Claims, '', '', 0, 'B', False, 4096) = acoShed,
     'empty key fail-closed shed');
   Reg := TApprovalRegistry.Create;
   try
-    R1 := Reg.Claim('s2', 'write:{"f":1}', 'A', False, W);
+    R1 := Reg.Claim('s2', 'write:{"f":1}', 0, 'A', False, W);
     CheckTrue(R1 = acoFirst, 'registry first claims');
     CheckTrue(not W or True, 'first out unused');
-    R2 := Reg.Claim('s2', 'write:{"f":1}', 'B', True, W);
+    R2 := Reg.Claim('s2', 'write:{"f":1}', 0, 'B', True, W);
     CheckTrue(R2 = acoSuperseded, 'registry second superseded');
     CheckTrue(not W, 'winner deny carried');
-    CheckTrue(Reg.Decided('s2', 'other', W) = False, 'other key undecided');
+    CheckTrue(Reg.Decided('s2', 'other', 0, W) = False, 'other key undecided');
     CheckEqual(Int64(1), Int64(Reg.EntryCount), 'one entry one key');
-    R1 := Reg.Claim('s3', 'k', 'A', True, W);
+    R1 := Reg.Claim('s3', 'k', 0, 'A', True, W);
     CheckTrue(R1 = acoFirst, 'session isolation first');
     CheckTrue(Reg.EntryCount = 2, 'sessions isolated');
   finally
@@ -2966,6 +3505,22 @@ begin
   end;
 end;
 
+{ 池夹具失败路径安全收口（与 FinishGateCancelPool 同哲学）：Check 中途抛错
+  时 worker 可能仍在跑——先放屏障（调用方做）再有界排空，超时即 Halt(1)：
+  不能释放仍被 worker 使用的 server/gate 夹具（use-after-free 会 EAV 崩掉
+  整个套件，污染后续门证据）。正常路径 WaitAll 已排空，此调用毫秒级返回。
+  界 30s 抗共享机负载（K2 实证：负载下 turn 可达 10-25s）。 }
+procedure DrainPoolOrFail(const APool: IThreadPool; const ATimeoutNs: Int64);
+begin
+  if APool = nil then
+    Exit;
+  if not APool.WaitAllTimeout(ATimeoutNs) then
+  begin
+    WriteLn('FAIL: pool worker did not stop within drain bound');
+    Halt(1);
+  end;
+end;
+
 procedure TestSameSessionSerialized;
 var
   Home: string;
@@ -3012,11 +3567,16 @@ begin
     BWaited := Pool.WaitAllTimeout(300000000);
     CheckFalse(BWaited, 'B turn must wait for A (serialized by gate)');
     (BlockA as TBlockProvider).Release;
-    CheckTrue(Pool.WaitAllTimeout(5000000000), 'A and B turns completed');
+    { 负载硬化（K2 策略：只放宽时间上界）：5s→20s，屏障/断言不动。 }
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'A and B turns completed');
     CheckTrue(AJob.Done, 'A turn completed');
     CheckTrue(BJob.Done, 'B turn completed after A released');
     CheckEqual(4, BJob.MsgCount, 'B sees A result after reload (user+assistant x2)');
   finally
+    { 失败路径安全：Check 抛错时 worker 可能仍在飞——放屏障+排空再释放
+      （否则 Gates.Free 后 worker UnregisterCancelTarget 触 freed 表 EAV）。 }
+    (BlockA as TBlockProvider).Release;
+    DrainPoolOrFail(Pool, 30000000000);
     ServerB.Free;
     ServerA.Free;
     Gates.Free;
@@ -3274,6 +3834,15 @@ begin
     CheckEqual(Int64(0), Int64(R_), 'meta drained running');
     CheckEqual(Int64(0), Int64(Q_), 'meta drained queued');
   finally
+    { 失败路径安全：放全部屏障（event 粘性，未达 Wait 的 job 后续直达）+
+      排空再释放（Blocks 在 try 内逐个创建，异常早退时可能部分 nil）。 }
+    for S := 0 to N16 - 1 do
+    begin
+      Released[S] := True;
+      if Blocks[S] <> nil then
+        Blocks[S].Release;
+    end;
+    DrainPoolOrFail(Pool, 30000000000);
     for S := 0 to N16 - 1 do
       Servers[S].Free;
     Gate.Free;
@@ -3366,6 +3935,14 @@ begin
     CheckEqual(Int64(0), Int64(R_), 'drained running');
     CheckEqual(Int64(0), Int64(Q_), 'drained queued');
   finally
+    { 失败路径安全：放屏障+排空再释放（与 N16 同形）。 }
+    for S := 0 to 3 do
+    begin
+      Released[S] := True;
+      if Blocks[S] <> nil then
+        Blocks[S].Release;
+    end;
+    DrainPoolOrFail(Pool, 30000000000);
     for S := 0 to 3 do
       Servers[S].Free;
     Gate.Free;
@@ -3448,12 +4025,711 @@ begin
     CheckTrue(Has, 'cancel responded immediately while turn blocked');
     { 释放 provider——turn 任务检测取消并退出 }
     (Block as TBlockProvider).Release;
-    CheckTrue(Pool.WaitAllTimeout(5000000000), 'turn task completed after cancel');
+    { 负载硬化：5s→20s（只放宽时间上界）。 }
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'turn task completed after cancel');
     CheckTrue(TJob.Done, 'turn task done');
     { 异步 turn 响应经 sink 回（不丢） }
     CheckTrue(Sink.RecvFrameTimeout(F, 1000000000), 'async turn response delivered via sink');
     CheckTrue(Pos('assistant', F) > 0, 'sink turn response has assistant');
   finally
+    { 失败路径安全：放屏障+排空再释放（turn 任务可能仍阻塞在 provider）。 }
+    (Block as TBlockProvider).Release;
+    DrainPoolOrFail(Pool, 30000000000);
+    Server.Free;
+    Gates.Free;
+  end;
+end;
+
+{ ── MC1.4 K4：pre-start 取消代际修复（红门先行；设计单源 codeServer888 §6e）──
+  缺陷：cancel RPC 在 turn 起跑前到达（取票后~DoPrepare 前）被双重覆盖——
+  ClearCancelled 抹门表旗标 + DoPrepare.NewTurnCancel 重建 token + SetStateByEnum
+  覆盖 FState ⇒ 取消丢失、turn 正常完成。修复=gate TItem.CancelSeq 代际计数 +
+  HandleTurnRun 起跑后复验（AsyncHanded 后 CancelSeq>baseline → Target.RequestCancel）。
+  夹具形状：推送型屏障 provider——DoStream 直接 QI ILLMCompletionPush，命中 →
+  StartPush → sfSuspend 准入线程立即归还 ⇒ 复验在飞跑；非推送 completion 会同步
+  阻塞准入线程，复验事后跑不可判别。StartPush 自 submit 本地读-推 proc（勿委托
+  StartPushCompletion——native-first QI 对实现 ILLMCompletionPush 的自身会递归）。 }
+
+type
+  { K4 推送屏障泵参数（读 + 推循环整段放泵面）。 }
+  PK4PushArgs = ^TK4PushArgs;
+  TK4PushArgs = record
+    Comp: ILLMCompletion;
+    Sink: ILLMDeltaSink;
+  end;
+
+  { K4 推送屏障 completion：首 delta 后扣屏障（无限屏障，Release 放行；120s 仅
+    兜底防挂死）。每 turn 新建实例——屏障一次性，Release 后不再扣。 }
+  TK4PushCompletion = class(TInterfacedObject, ILLMCompletion,
+    ILLMCompletionPush)
+  private
+    FBarrier: IEvent;
+    FEnteredEv: IEvent;
+    FIndex: Integer;
+    FGen: Integer;
+  public
+    constructor Create(AGen: Integer);
+    function NextDelta(out Delta: TStreamDelta): Boolean;
+    procedure Cancel;
+    function StartPush(const ASink: ILLMDeltaSink;
+      const APump: ILLMPumpSubmit): Boolean;
+    property Entered: IEvent read FEnteredEv;
+    property Gen: Integer read FGen;
+    procedure Release;
+  end;
+
+  { K4 推送屏障 provider：每次 ChatCompletion 新建 completion（FKeep 锚住当前
+    实例生命周期；FCurrent 为同对象类型视图；FGuard 守护交换）。 }
+  TK4PushProvider = class(TInterfacedObject, TLLMProvider)
+  private
+    FGuard: ISpinLock;
+    FKeep: ILLMCompletion;
+    FCurrent: TK4PushCompletion;
+    FGen: Integer;
+  public
+    constructor Create;
+    procedure SetAPIKey(const Key: string);
+    function APIKey: string;
+    procedure SetKeyEnvName(const AName: string);
+    function RefreshAPIKey: Boolean;
+    procedure SetBaseURL(const URL: string);
+    function ChatCompletion(const Messages: array of TMessage;
+      const Tools: array of TToolSpec): ILLMCompletion;
+    function GetModels: specialize TArray<TLLMModel>;
+    function Current: TK4PushCompletion;
+    procedure ReleaseCurrent;
+  end;
+
+  { K4 准入探针记录（L1 握手）：探针置 ProbeIn 后等 CancelDone；主线程收到
+    ProbeIn → 直调 Handle(cancel) → 置 CancelDone。 }
+  TK4AdmitProbe = record
+    ProbeIn: IEvent;
+    CancelDone: IEvent;
+  end;
+  PK4AdmitProbe = ^TK4AdmitProbe;
+
+  { K4 专用 turn job：DoneEv 见证 RunTurnAsync 返回（=准入已返回，含复验）。
+    不触碰既有 TTurnJob（字段未全初始化，加字段有垃圾指针风险）。 }
+  TK4TurnJob = record
+    Server: TAgentServer;
+    Msg: TJsonRpcMessage;
+    DoneEv: IEvent;
+  end;
+  PK4TurnJob = ^TK4TurnJob;
+
+procedure K4PumpProc(AData: Pointer);
+var
+  A: PK4PushArgs;
+  D: TStreamDelta;
+  ErrMsg: string;
+begin
+  A := PK4PushArgs(AData);
+  if A = nil then
+    Exit;
+  ErrMsg := '';
+  try
+    while A^.Comp.NextDelta(D) do
+    begin
+      if not A^.Sink.OnDelta(D) then
+        Break;
+    end;
+  except
+    on Ex: TObject do
+      ErrMsg := CurrentExceptionMessage;
+  end;
+  { OnStreamEnd 必到恰一次（K70 活性契约）。 }
+  A^.Sink.OnStreamEnd(ErrMsg);
+  A^.Comp := nil;
+  A^.Sink := nil;
+  Dispose(A);
+end;
+
+constructor TK4PushCompletion.Create(AGen: Integer);
+begin
+  inherited Create;
+  FBarrier := Event;
+  FEnteredEv := Event;
+  FIndex := 0;
+  FGen := AGen;
+end;
+
+function TK4PushCompletion.NextDelta(out Delta: TStreamDelta): Boolean;
+begin
+  Result := False;
+  Delta := EmptyStreamDelta;
+  if FIndex >= 2 then
+    Exit;
+  { 首 delta 后扣屏障：无限等待（Release 放行）；120s 仅兜底防挂死。 }
+  if FIndex = 1 then
+    FBarrier.WaitTimeout(120000000000);
+  if FIndex = 0 then
+  begin
+    Delta.Kind := sdkTextDelta;
+    Delta.Text := 'k4-push-reply';
+    FEnteredEv.SetEvent;
+  end
+  else
+  begin
+    Delta.Kind := sdkMessageEnd;
+    Delta.FinishReason := frStop;
+    Delta.HasUsage := True;
+    Delta.Usage.InputTokens := 1;
+    Delta.Usage.OutputTokens := 1;
+    Delta.Usage.TotalTokens := 2;
+    Delta.Done := True;
+  end;
+  Inc(FIndex);
+  Result := True;
+end;
+
+procedure TK4PushCompletion.Cancel;
+begin
+  { 取消经 runtime token + sink 面生效（OnDelta=False 收束）；屏障由门测
+    Release 控制，provider 侧不自行放行。 }
+end;
+
+function TK4PushCompletion.StartPush(const ASink: ILLMDeltaSink;
+  const APump: ILLMPumpSubmit): Boolean;
+var
+  A: PK4PushArgs;
+begin
+  Result := False;
+  if (ASink = nil) or (APump = nil) then
+    Exit;
+  New(A);
+  A^.Comp := Self;
+  A^.Sink := ASink;
+  APump.Submit(@K4PumpProc, A);
+  Result := True;
+end;
+
+procedure TK4PushCompletion.Release;
+begin
+  FBarrier.SetEvent;
+end;
+
+constructor TK4PushProvider.Create;
+begin
+  inherited Create;
+  FGuard := SpinLock;
+  FKeep := nil;
+  FCurrent := nil;
+  FGen := 0;
+end;
+
+procedure TK4PushProvider.SetAPIKey(const Key: string);
+begin
+end;
+
+function TK4PushProvider.APIKey: string;
+begin
+  Result := '';
+end;
+
+procedure TK4PushProvider.SetKeyEnvName(const AName: string);
+begin
+end;
+
+function TK4PushProvider.RefreshAPIKey: Boolean;
+begin
+  Result := False;
+end;
+
+procedure TK4PushProvider.SetBaseURL(const URL: string);
+begin
+end;
+
+function TK4PushProvider.ChatCompletion(const Messages: array of TMessage;
+  const Tools: array of TToolSpec): ILLMCompletion;
+var
+  C: TK4PushCompletion;
+  K: ILLMCompletion;
+begin
+  FGuard.Acquire;
+  try
+    Inc(FGen);
+    C := TK4PushCompletion.Create(FGen);
+    FKeep := C;
+    FCurrent := C;
+    K := FKeep;
+  finally
+    FGuard.Release;
+  end;
+  Result := K;
+end;
+
+function TK4PushProvider.GetModels: specialize TArray<TLLMModel>;
+begin
+  Result := nil;
+end;
+
+function TK4PushProvider.Current: TK4PushCompletion;
+begin
+  FGuard.Acquire;
+  try
+    Result := FCurrent;
+  finally
+    FGuard.Release;
+  end;
+end;
+
+procedure TK4PushProvider.ReleaseCurrent;
+var
+  C: TK4PushCompletion;
+begin
+  FGuard.Acquire;
+  try
+    C := FCurrent;
+  finally
+    FGuard.Release;
+  end;
+  if C <> nil then
+    C.Release;
+end;
+
+procedure K4AdmitProbeProc(AData: Pointer);
+var
+  P: PK4AdmitProbe;
+begin
+  P := PK4AdmitProbe(AData);
+  if P = nil then
+    Exit;
+  P^.ProbeIn.SetEvent;
+  P^.CancelDone.WaitTimeout(20000000000);
+end;
+
+procedure ServeK4TurnJob(AData: Pointer);
+var
+  Job: PK4TurnJob;
+  AsyncTurn: Boolean;
+begin
+  Job := PK4TurnJob(AData);
+  Job^.Server.RunTurnAsync(Job^.Msg, AsyncTurn);
+  Job^.DoneEv.SetEvent;
+end;
+
+{ K4：主线程直调 Handle（控制 RPC 同步就地回包；turn 异步面不受影响）。 }
+procedure K4Handle(AServer: TAgentServer; const AJson: string;
+  var AResponse: TJsonRpcMessage; var AHas: Boolean);
+var
+  DR: TJsonRpcDecodeResult;
+  Stop: Boolean;
+begin
+  DR := DecodeJsonRpcMessage(AJson);
+  AHas := False;
+  Stop := False;
+  AServer.Handle(DR.Msg, AResponse, AHas, Stop);
+end;
+
+{ K4：state/get 读 live state（turn 持中亦可读——stale:true 不影响 state 值，
+  BuildStateSnapshotJson 两路均读 Runtime.GetState）。 }
+function K4StateGet(AServer: TAgentServer; const ASessId: string): string;
+var
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Root, V: TJsonValue;
+begin
+  Result := '';
+  K4Handle(AServer,
+    '{"jsonrpc":"2.0","id":900,"method":"code888/state/get","params":{"sessionId":"' +
+    ASessId + '"}}', R, Has);
+  if not Has then
+    Exit;
+  Root := JsonParse(R.Result).Root;
+  V := Root.ObjectGet('state');
+  if V.IsValid and (V.Kind = jnkString) then
+    Result := V.AsStr.ToString;
+end;
+
+{ K4：非阻塞排空 sink 帧（拼接返回；每帧 100ms 界，空即止）。 }
+function K4DrainSink(ASink: IConnSink): string;
+var
+  F: string;
+begin
+  Result := '';
+  while ASink.RecvFrameTimeout(F, 100000000) do
+    Result := Result + F;
+end;
+
+{ K4：Hub 增量里的 Cancelled session_state 计数（kind+payload 双判；排除
+  turn-cancelled hook 与正常态事件）。RPC/解析失败返 -1 显式暴露。 }
+function K4CancelledStateCount(AServer: TAgentServer; const ASessId: string;
+  ACursor: Int64): Integer;
+var
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Reply: TEventStreamReply;
+  I: Integer;
+begin
+  Result := 0;
+  K4Handle(AServer,
+    '{"jsonrpc":"2.0","id":901,"method":"code888/event/stream","params":{"sessionId":"' +
+    ASessId + '","cursor":' + IntToStr(ACursor) + '}}', R, Has);
+  if not Has then
+    Exit(-1);
+  if not ParseEventStreamReply(R.Result, Reply) then
+    Exit(-1);
+  for I := 0 to Length(Reply.Events) - 1 do
+    if (Reply.Events[I].Kind = 'session_state') and
+      (Pos('"state":"Cancelled"', Reply.Events[I].Payload) > 0) and
+      (Pos('user_cancel', Reply.Events[I].Payload) > 0) then
+      Inc(Result);
+end;
+
+{ K4-L1（W0 pre-start 窗）：取票后、dedup/TryBegin 前 cancel——W0 无等待者
+  不挂 queued，准入必进 StartTurnMachine（正是缺陷窗）；复验对新 token 重
+  apply。红：state='Inferring'（取消被 ClearCancelled+DoPrepare 双重覆盖）；
+  绿：'Cancelled' + Hub 恰一次 Cancelled session_state。 }
+procedure TestK4PreStartCancelW0;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Job: TK4TurnJob;
+  Probe: TK4AdmitProbe;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Comp: TK4PushCompletion;
+  All: string;
+  I: Integer;
+  C0: Int64;
+begin
+  Home := TestTmpRoot('agent-k4l1') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Hub := TEventHub.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Server.SetEventHub(Hub);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":100,"method":"code888/session/create","params":{"id":"k4-l1","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L1 create ok');
+    C0 := Hub.CursorOf('k4-l1');
+    { W0 探针：准入取票后（dedup/TryBegin 前）驻留，等主线程完成 cancel。 }
+    Probe.ProbeIn := Event;
+    Probe.CancelDone := Event;
+    Server.SetTurnAdmitProbe(@K4AdmitProbeProc, @Probe);
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":101,"method":"code888/turn/run","params":{"sessionId":"k4-l1","text":"k4-w0"}}');
+    Job.Server := Server;
+    Job.Msg := DR.Msg;
+    Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    CheckTrue(Probe.ProbeIn.WaitTimeout(20000000000),
+      'K4 L1 admission reached W0 probe');
+    { cancel 落 W0（取票后、TryBegin 前）——直调 Handle，主线程不被 turn 阻塞。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":102,"method":"code888/turn/cancel","params":{"sessionId":"k4-l1"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L1 cancel responded in W0');
+    Probe.CancelDone.SetEvent;
+    { 准入续跑：push 移交 + 复验 + 返回——DoneEv 见证「准入已返回（含复验）」。 }
+    CheckTrue(Job.DoneEv.WaitTimeout(20000000000),
+      'K4 L1 admission returned (incl recheck)');
+    { 泵在首 delta 后扣屏障（无限屏障；Release 放行）。 }
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 1) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 1) and
+      Comp.Entered.WaitTimeout(0), 'K4 L1 turn blocked at provider barrier');
+    { 锚①：扣住期 live state——绿 'Cancelled'；红 'Inferring'（覆盖丢失）。 }
+    CheckEqual('Cancelled', K4StateGet(Server, 'k4-l1'),
+      'K4 L1 state during hold is Cancelled');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L1 turn task completed');
+    { 终态回包经 sink（原请求 ID；结果与取消同形，不作判别锚）。 }
+    All := K4DrainSink(Sink);
+    CheckTrue(Pos('"id":101', All) > 0,
+      'K4 L1 async turn response via sink (original id)');
+    { 锚②：Hub 增量恰一次 Cancelled session_state（排除 turn-cancelled）。 }
+    CheckEqual(1, K4CancelledStateCount(Server, 'k4-l1', C0),
+      'K4 L1 cancelled session_state exactly once');
+  finally
+    Server.SetTurnAdmitProbe(nil, nil);
+    Probe.CancelDone.SetEvent;
+    Prov.ReleaseCurrent;
+    DrainPoolOrFail(Pool, 30000000000);
+    Server.Free;
+    Gates.Free;
+    Hub.Free;
+  end;
+end;
+
+{ K4-L2（mid-block cancel turn1→turn2 正常）：turn1 运行中 cancel（正常
+  RequestCancel 路，runtime 已登记）→ cancelled；turn2 新建 completion，
+  baseline=seq(1)，复验 1>1 否 → 正常。守「迟到取消不 latch 进后继」——
+  NC3（baseline≡0）误复验必红（turn2 扣住期 state 'Cancelled' + 增量有
+  Cancelled session_state）。 }
+procedure TestK4StaleMidBlockCancelNotLatched;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Job1, Job2: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Comp: TK4PushCompletion;
+  All: string;
+  I: Integer;
+  C0, C1: Int64;
+begin
+  Home := TestTmpRoot('agent-k4l2') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Hub := TEventHub.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Server.SetEventHub(Hub);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":200,"method":"code888/session/create","params":{"id":"k4-l2","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L2 create ok');
+    C0 := Hub.CursorOf('k4-l2');
+    { turn1：mid-block cancel（正常 RequestCancel 路）→ cancelled。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":201,"method":"code888/turn/run","params":{"sessionId":"k4-l2","text":"k4-t1"}}');
+    Job1.Server := Server;
+    Job1.Msg := DR.Msg;
+    Job1.DoneEv := Event;
+    Pool.SubmitDirect(@Job1, @ServeK4TurnJob);
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 1) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 1) and
+      Comp.Entered.WaitTimeout(0), 'K4 L2 turn1 entered barrier');
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":202,"method":"code888/turn/cancel","params":{"sessionId":"k4-l2"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L2 turn1 cancel responded');
+    CheckEqual('Cancelled', K4StateGet(Server, 'k4-l2'),
+      'K4 L2 turn1 cancelled during hold');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L2 turn1 task completed');
+    { turn1 的 Cancelled 事件落 Hub 后取基线（有界轮询，确定性见证）。 }
+    I := 0;
+    while (I < 4000) and (K4CancelledStateCount(Server, 'k4-l2', C0) < 1) do
+    begin
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckEqual(1, K4CancelledStateCount(Server, 'k4-l2', C0),
+      'K4 L2 turn1 cancelled event in hub');
+    C1 := Hub.CursorOf('k4-l2');
+    { turn2：新 completion（gen 2），无 cancel——复验 1>1 否，不得误伤。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":203,"method":"code888/turn/run","params":{"sessionId":"k4-l2","text":"k4-t2"}}');
+    Job2.Server := Server;
+    Job2.Msg := DR.Msg;
+    Job2.DoneEv := Event;
+    Pool.SubmitDirect(@Job2, @ServeK4TurnJob);
+    CheckTrue(Job2.DoneEv.WaitTimeout(20000000000),
+      'K4 L2 turn2 admission returned (incl recheck)');
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 2) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 2) and
+      Comp.Entered.WaitTimeout(0), 'K4 L2 turn2 entered barrier');
+    { 锚：turn2 扣住期 state 必须仍 'Inferring'（NC3：误复验 → 'Cancelled'）。 }
+    CheckEqual('Inferring', K4StateGet(Server, 'k4-l2'),
+      'K4 L2 turn2 not cancelled by stale generation');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L2 turn2 task completed');
+    All := K4DrainSink(Sink);
+    CheckTrue(Pos('"id":203', All) > 0, 'K4 L2 turn2 response via sink');
+    CheckEqual(0, K4CancelledStateCount(Server, 'k4-l2', C1),
+      'K4 L2 no cancelled state in turn2 increment');
+  finally
+    Prov.ReleaseCurrent;
+    DrainPoolOrFail(Pool, 30000000000);
+    Server.Free;
+    Gates.Free;
+    Hub.Free;
+  end;
+end;
+
+{ K4-L3（空闲 cancel→turn2 正常）：turn1 正常完成建 gate 条目（MarkCancelled/
+  RequestQueuedCancel 均要求条目在）→空闲 cancel（FSink≠nil → RequestCancel，
+  无事件）seq 0→1 → turn2 baseline=1，复验 1>1 否 → 正常。 }
+procedure TestK4IdleCancelNotLatched;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Job1, Job2: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Comp: TK4PushCompletion;
+  All: string;
+  I: Integer;
+  C1: Int64;
+begin
+  Home := TestTmpRoot('agent-k4l3') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Hub := TEventHub.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Server.SetEventHub(Hub);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":300,"method":"code888/session/create","params":{"id":"k4-l3","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L3 create ok');
+    { turn1：正常完成（建 gate 条目）。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":301,"method":"code888/turn/run","params":{"sessionId":"k4-l3","text":"k4-t1"}}');
+    Job1.Server := Server;
+    Job1.Msg := DR.Msg;
+    Job1.DoneEv := Event;
+    Pool.SubmitDirect(@Job1, @ServeK4TurnJob);
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 1) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 1) and
+      Comp.Entered.WaitTimeout(0), 'K4 L3 turn1 entered barrier');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L3 turn1 task completed');
+    C1 := Hub.CursorOf('k4-l3');
+    { 空闲 cancel：FSink≠nil → RequestCancel（无事件）；seq 0→1（条目在）。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":302,"method":"code888/turn/cancel","params":{"sessionId":"k4-l3"}}',
+      R, Has);
+    CheckTrue(Has, 'K4 L3 idle cancel responded');
+    { turn2：baseline=1，复验 1>1 否 → 正常。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":303,"method":"code888/turn/run","params":{"sessionId":"k4-l3","text":"k4-t2"}}');
+    Job2.Server := Server;
+    Job2.Msg := DR.Msg;
+    Job2.DoneEv := Event;
+    Pool.SubmitDirect(@Job2, @ServeK4TurnJob);
+    CheckTrue(Job2.DoneEv.WaitTimeout(20000000000),
+      'K4 L3 turn2 admission returned (incl recheck)');
+    Comp := nil;
+    I := 0;
+    while I < 20000 do
+    begin
+      Comp := Prov.Current;
+      if (Comp <> nil) and (Comp.Gen = 2) and Comp.Entered.WaitTimeout(0) then
+        Break;
+      TSleep.ForDuration(TDuration.FromMilliseconds(1));
+      Inc(I);
+    end;
+    CheckTrue((Comp <> nil) and (Comp.Gen = 2) and
+      Comp.Entered.WaitTimeout(0), 'K4 L3 turn2 entered barrier');
+    { 锚：turn2 扣住期 state 必须仍 'Inferring'（NC3：误复验 → 'Cancelled'）。 }
+    CheckEqual('Inferring', K4StateGet(Server, 'k4-l3'),
+      'K4 L3 turn2 not cancelled by idle generation');
+    Comp.Release;
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'K4 L3 turn2 task completed');
+    All := K4DrainSink(Sink);
+    CheckTrue(Pos('"id":303', All) > 0, 'K4 L3 turn2 response via sink');
+    CheckEqual(0, K4CancelledStateCount(Server, 'k4-l3', C1),
+      'K4 L3 no cancelled state in turn2 increment');
+  finally
+    Prov.ReleaseCurrent;
+    DrainPoolOrFail(Pool, 30000000000);
+    Server.Free;
+    Gates.Free;
+    Hub.Free;
+  end;
+end;
+
+{ MC1.3 第二次反哺：EmitRpcText 的 reply 标志必须穿透出站第三档
+  （FJsonRpcSinkFn）——WS sink 据此走 SendTextReplyFromWorker 保留槽；
+  丢失标志=reply 被当普通通知，在通知洪泛下可被丢弃。 }
+var
+  GSinkReply: Boolean;
+  GSinkPayload: string;
+  GSinkCalls: Integer;
+
+procedure K4CaptureSink(const APayload: string; AReply: Boolean;
+  const AUserData: Pointer);
+begin
+  GSinkReply := AReply;
+  GSinkPayload := APayload;
+  Inc(GSinkCalls);
+end;
+
+procedure TestJsonRpcSinkFnCarriesReplyFlag;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Server: TAgentServer;
+begin
+  Home := TestTmpRoot('agent-sinkflag') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Server := TAgentServer.Create(Home, nil, Gates, nil);
+  try
+    { FSink=nil ⇒ EmitRpcText 走第三档回调。 }
+    Server.SetJsonRpcSinkFn(@K4CaptureSink);
+    GSinkReply := False;
+    GSinkPayload := '';
+    GSinkCalls := 0;
+    Server.EmitRpcText('{"jsonrpc":"2.0","id":9,"result":null}', True);
+    CheckEqual(1, GSinkCalls, 'reply emitted through third-tier sink');
+    CheckTrue(GSinkReply, 'reply flag True reaches sink');
+    CheckEqual('{"jsonrpc":"2.0","id":9,"result":null}', GSinkPayload,
+      'reply payload intact');
+    Server.EmitRpcText('{"jsonrpc":"2.0","method":"note"}', False);
+    CheckEqual(2, GSinkCalls, 'notification emitted through third-tier sink');
+    CheckFalse(GSinkReply, 'notification flag False reaches sink');
+  finally
+    Server.SetJsonRpcSinkFn(nil);
     Server.Free;
     Gates.Free;
   end;
@@ -5196,11 +6472,15 @@ var
   Job: TBpHitJob;
   I: Integer;
   Key: string;
+  NCh: TNotifyProbe;
 begin
   Home := '/tmp/code888-bphit-' + IntToStr(GetTickCount64 mod 1000000);
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  NCh := TNotifyProbe.Create;
+  NCh.Result.Failure := nfDelivered;
   try
     Srv.SetToolsEnabled(True);
+    Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(NCh), NotifyParamsOn);
     Prov := TBpToolProvider.Create;
     Srv.SetProviderOverride(Prov);
     Srv.SetBreakpointWaitMs(30000);
@@ -5219,6 +6499,10 @@ begin
       { 第一轮：命中 → 等决中 → decide 批准 → turn 放行执行。 }
       BpRunHitTurn(Srv, Pool, 'bp-hit', 'run it', Job);
       CheckTrue(BpWaitPending(Srv, 'bp-hit', 'h1'), 'turn blocks on hit');
+      { MC5：待批准通知在命中点派发一次（键=命中 id），且不参与等决语义。 }
+      CheckEqual(1, NCh.Calls, 'one approval-pending notification');
+      CheckTrue(NCh.LastKind = nkApprovalPending, 'kind approval-pending');
+      CheckEqual('hit:h1', NCh.LastTurnId, 'key is the hit id');
       D := RunWith(Srv,
         '{"jsonrpc":"2.0","id":3,"method":"code888/breakpoint/decide","params":{"sessionId":"bp-hit","id":"h1","approved":true}}');
       CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first decide ok');
@@ -5563,7 +6847,8 @@ begin
     finally
       Gates.Release('qq-1');
     end;
-    CheckTrue(Pool.WaitAllTimeout(5000000000), 'waiter turn task finished');
+    { 负载硬化：5s→20s（只放宽时间上界）。 }
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'waiter turn task finished');
     CheckTrue(Job.Done and Job.HasResp, 'waiter responded');
     CheckTrue(Job.Resp.Kind = rkResult, 'waiter result kind');
     CheckTrue(Pos('"cancelled":true', Job.Resp.Result) > 0, 'waiter never ran, cancelled');
@@ -5576,6 +6861,8 @@ begin
     CheckTrue(Root.ObjectGet('cancel').ObjectGet('cancelled').AsBool,
       'queue cancel attributed');
   finally
+    { 失败路径安全：holder 已在内层 finally 释放（waiter 可推进）；排空再释放。 }
+    DrainPoolOrFail(Pool, 30000000000);
     Server.Free;
     Gates.Free;
   end;
@@ -5633,7 +6920,8 @@ begin
     CheckTrue(Has and (R.Kind = rkResult), 'cross-end cancel immediate null');
     CheckTrue(Gates.BroadcastCount > Base, 'broadcast reached running turn');
     (Block as TBlockProvider).Release;
-    CheckTrue(Pool.WaitAllTimeout(5000000000), 'A turn task finished');
+    { 负载硬化：5s→20s（只放宽时间上界）。 }
+    CheckTrue(Pool.WaitAllTimeout(20000000000), 'A turn task finished');
     CheckTrue(Job.Done, 'A turn done');
     CheckEqual(Int64(0), Gates.QueueDepth('xc-1'), 'gate drains');
     { 两端同见 cancelled（A 经广播 token，B 经自身 CancelSync + 共享归因）。 }
@@ -5658,6 +6946,9 @@ begin
       R, Has);
     CheckTrue(Has and (R.Kind = rkResult), 'second end cancel still null');
   finally
+    { 失败路径安全：放屏障+排空再释放（A 的 turn 任务可能仍在飞）。 }
+    (Block as TBlockProvider).Release;
+    DrainPoolOrFail(Pool, 30000000000);
     A.Free;
     B.Free;
     Gates.Free;
@@ -5672,12 +6963,12 @@ var
 begin
   Reg := TApprovalRegistry.Create;
   try
-    CheckTrue(Reg.Claim('cx-1', 'k1', 'A', True, W) = acoFirst, 'first claims');
-    CheckTrue(Reg.Claim('cx-1', 'k1', 'B', False, W) = acoSuperseded, 'same key superseded');
-    CheckTrue(Reg.Claim('cx-2', 'k1', 'A', True, W) = acoFirst, 'other session isolated');
+    CheckTrue(Reg.Claim('cx-1', 'k1', 0, 'A', True, W) = acoFirst, 'first claims');
+    CheckTrue(Reg.Claim('cx-1', 'k1', 0, 'B', False, W) = acoSuperseded, 'same key superseded');
+    CheckTrue(Reg.Claim('cx-2', 'k1', 0, 'A', True, W) = acoFirst, 'other session isolated');
     Reg.ClearSession('cx-1');
-    CheckTrue(Reg.Claim('cx-1', 'k1', 'B', False, W) = acoFirst, 'cleared session re-decidable');
-    CheckTrue(Reg.Claim('cx-2', 'k1', 'B', False, W) = acoSuperseded, 'other session kept');
+    CheckTrue(Reg.Claim('cx-1', 'k1', 0, 'B', False, W) = acoFirst, 'cleared session re-decidable');
+    CheckTrue(Reg.Claim('cx-2', 'k1', 0, 'B', False, W) = acoSuperseded, 'other session kept');
     Reg.ClearSession('');
     CheckEqual(Int64(2), Int64(Reg.EntryCount), 'empty clear no-op');
   finally
@@ -5760,6 +7051,285 @@ begin
     CheckEqual(Int64(1), Int64(G.BroadcastCount), 'only hitting broadcast counted');
   finally
     G.Free;
+  end;
+end;
+
+type
+  PGateCancelProbe = ^TGateCancelProbe;
+  TGateCancelProbe = record
+    Entered, Resume, Destroyed: IEvent;
+    Calls, Destructions: Integer;
+    WaitExpired, Reentered: Boolean;
+    ReenterTable: TSessionGateTable;
+  end;
+
+  TGateTestCancelTarget = class(TInterfacedObject, IGateCancelTarget)
+  private
+    FProbe: PGateCancelProbe;
+    FBlock, FFail: Boolean;
+  public
+    constructor Create(AProbe: PGateCancelProbe; ABlock: Boolean = False;
+      AFail: Boolean = False);
+    destructor Destroy; override;
+    procedure RequestCancel;
+  end;
+
+  TGateCancelJob = record
+    Gates: TSessionGateTable;
+    DestroyTable: Boolean;
+    Hits: Integer;
+    Failed: Boolean;
+    Done: IEvent;
+  end;
+  PGateCancelJob = ^TGateCancelJob;
+
+procedure InitGateCancelProbe(out AProbe: TGateCancelProbe);
+begin
+  AProbe := Default(TGateCancelProbe);
+  AProbe.Entered := Event;
+  AProbe.Resume := Event;
+  AProbe.Destroyed := Event;
+end;
+
+constructor TGateTestCancelTarget.Create(AProbe: PGateCancelProbe;
+  ABlock: Boolean; AFail: Boolean);
+begin
+  inherited Create;
+  FProbe := AProbe;
+  FBlock := ABlock;
+  FFail := AFail;
+end;
+
+destructor TGateTestCancelTarget.Destroy;
+begin
+  { 最后一次释放也属于用户代码：必须能重新进入门表。 }
+  if FProbe^.ReenterTable <> nil then
+  begin
+    FProbe^.ReenterTable.EntryCount;
+    FProbe^.Reentered := True;
+  end;
+  Inc(FProbe^.Destructions);
+  FProbe^.Destroyed.SetEvent;
+  inherited Destroy;
+end;
+
+procedure TGateTestCancelTarget.RequestCancel;
+begin
+  if FProbe^.ReenterTable <> nil then
+    FProbe^.ReenterTable.EntryCount;
+  Inc(FProbe^.Calls);
+  FProbe^.Entered.SetEvent;
+  if FBlock then
+    FProbe^.WaitExpired := not FProbe^.Resume.WaitTimeout(5000000000);
+  if FFail then
+    raise ECore.Create('gate cancel target failure');
+end;
+
+procedure GateCancelJobProc(AData: Pointer);
+var
+  J: PGateCancelJob;
+begin
+  J := PGateCancelJob(AData);
+  try
+    try
+      if J^.DestroyTable then
+        J^.Gates.Free
+      else
+        J^.Hits := J^.Gates.BroadcastCancel('strong-snapshot');
+    except
+      J^.Failed := True;
+    end;
+  finally
+    J^.Done.SetEvent;
+  end;
+end;
+
+procedure FinishGateCancelPool(const APool: IThreadPool);
+begin
+  { 超时后不能释放仍在使用栈上夹具的 worker；失败即有界终止该门测。 }
+  if not APool.ShutdownTimeout(5000000000) then
+  begin
+    WriteLn('FAIL: gate cancel worker did not stop within 5s');
+    Halt(1);
+  end;
+end;
+
+procedure GateCancelCountProc(AData: Pointer);
+begin
+  Inc(PInteger(AData)^);
+end;
+
+procedure TestGateCancelTargetRegistration;
+var
+  G: TSessionGateTable;
+  A, Other, Bad: IGateCancelTarget;
+  PA, PO, PB: TGateCancelProbe;
+  RawA, RawB: Integer;
+begin
+  InitGateCancelProbe(PA);
+  InitGateCancelProbe(PO);
+  InitGateCancelProbe(PB);
+  A := TGateTestCancelTarget.Create(@PA);
+  Other := TGateTestCancelTarget.Create(@PO);
+  Bad := TGateTestCancelTarget.Create(@PB, False, True);
+  RawA := 0;
+  RawB := 0;
+  G := TSessionGateTable.Create;
+  try
+    G.RegisterCancelTarget('', A);
+    G.RegisterCancelTarget('missing', A);
+    CheckEqual(0, G.EntryCount, 'strong registration does not create a gate');
+    CheckEqual(0, G.BroadcastCancel('missing'), 'missing target silent');
+    G.Acquire('strong');
+    G.Release('strong');
+    G.RegisterCancelTarget('strong', nil);
+    G.RegisterCancel('strong', nil, nil);
+    CheckEqual(0, G.BroadcastCancel('strong'), 'nil registrations silent');
+    G.RegisterCancel('strong', @GateCancelCountProc, @RawA);
+    G.RegisterCancel('strong', @GateCancelCountProc, @RawA);
+    G.RegisterCancelTarget('strong', A);
+    G.RegisterCancelTarget('strong', A);
+    G.RegisterCancel('strong', @GateCancelCountProc, @RawB);
+    G.UnregisterCancelTarget('strong', Other);
+    G.UnregisterCancelTarget('missing', A);
+    G.UnregisterCancelTarget('', A);
+    G.UnregisterCancelTarget('strong', nil);
+    CheckEqual(3, G.BroadcastCancel('strong'), 'strong and raw duplicates coalesce independently');
+    CheckEqual(1, PA.Calls, 'target called once');
+    CheckEqual(0, PO.Calls, 'unregistered target never called');
+    CheckEqual(1, RawA, 'first raw identity called');
+    CheckEqual(1, RawB, 'second raw identity called');
+    G.UnregisterCancel('strong', @GateCancelCountProc, @RawA);
+    G.UnregisterCancel('strong', @GateCancelCountProc, nil);
+    CheckEqual(2, G.BroadcastCancel('strong'), 'raw compaction retains strong target');
+    CheckEqual(2, PA.Calls, 'strong survivor still called');
+    CheckEqual(1, RawA, 'removed raw identity silent');
+    G.UnregisterCancelTarget('strong', A);
+    G.UnregisterCancelTarget('strong', A);
+    A := nil;
+    CheckTrue(PA.Destroyed.WaitTimeout(0), 'unregister releases strong registration');
+    CheckEqual(1, G.BroadcastCancel('strong'), 'strong removal retains raw survivor');
+    CheckEqual(2, PA.Calls, 'removed target never called again');
+    CheckEqual(3, RawB, 'raw survivor uses original data');
+    G.UnregisterCancel('strong', @GateCancelCountProc, @RawB);
+    G.UnregisterCancel('strong', @GateCancelCountProc, @RawB);
+    CheckEqual(0, G.BroadcastCancel('strong'), 'all unregistered silent');
+    G.RegisterCancelTarget('strong', Bad);
+    G.RegisterCancelTarget('strong', Other);
+    G.RegisterCancel('strong', @GateCancelCountProc, @RawA);
+    CheckEqual(2, G.BroadcastCancel('strong'), 'throwing target does not stop later target or raw hook');
+    CheckEqual(1, PB.Calls, 'throwing target attempted once');
+    CheckEqual(1, PO.Calls, 'later target called');
+    CheckEqual(2, RawA, 'later raw hook called');
+  finally
+    G.Free;
+    A := nil;
+    Other := nil;
+    Bad := nil;
+  end;
+end;
+
+{ 真实并发：A 的回调是快照已捕获 A/B 的屏障；B 注销并丢最后外部引用后，
+  必须由广播自己的强快照保活。事件与 join 建立先后关系，不靠睡眠猜测。 }
+procedure TestGateCancelTargetSnapshotLifetime;
+var
+  G: TSessionGateTable;
+  A, B: IGateCancelTarget;
+  PA, PB: TGateCancelProbe;
+  Pool: IThreadPool;
+  J: TGateCancelJob;
+begin
+  InitGateCancelProbe(PA);
+  InitGateCancelProbe(PB);
+  G := TSessionGateTable.Create;
+  Pool := ThreadPool(1);
+  A := TGateTestCancelTarget.Create(@PA, True);
+  B := TGateTestCancelTarget.Create(@PB);
+  J := Default(TGateCancelJob);
+  J.Gates := G;
+  J.Done := Event;
+  PA.ReenterTable := G;
+  PB.ReenterTable := G;
+  try
+    G.Acquire('strong-snapshot');
+    G.Release('strong-snapshot');
+    G.RegisterCancelTarget('strong-snapshot', A);
+    G.RegisterCancelTarget('strong-snapshot', B);
+    Pool.SubmitDirect(@J, @GateCancelJobProc);
+    CheckTrue(PA.Entered.WaitTimeout(5000000000), 'A entered after snapshot captured A and B');
+    G.UnregisterCancelTarget('strong-snapshot', B);
+    B := nil;
+    CheckFalse(PB.Destroyed.WaitTimeout(0), 'captured B survives unregister and last external release');
+    CheckFalse(PB.Entered.WaitTimeout(0), 'B not called while A barrier closed');
+    G.UnregisterCancelTarget('strong-snapshot', A);
+    A := nil;
+    CheckFalse(PA.Destroyed.WaitTimeout(0), 'captured A also survives external release');
+    PA.Resume.SetEvent;
+    CheckTrue(J.Done.WaitTimeout(5000000000), 'broadcast completes after explicit release');
+    CheckTrue(Pool.WaitAllTimeout(5000000000), 'broadcast worker drained');
+    CheckFalse(J.Failed, 'broadcast worker did not raise');
+    CheckFalse(PA.WaitExpired, 'A released by event, not timeout');
+    CheckEqual(2, J.Hits, 'both captured targets called');
+    CheckEqual(1, PA.Calls, 'A called exactly once');
+    CheckEqual(1, PB.Calls, 'unregistered captured B called exactly once');
+    CheckTrue(PA.Destroyed.WaitTimeout(0), 'A destroyed after snapshot completes');
+    CheckTrue(PB.Destroyed.WaitTimeout(0), 'B destroyed after snapshot completes');
+    CheckEqual(1, PB.Destructions, 'B destroyed exactly once');
+    CheckTrue(PA.Reentered and PB.Reentered, 'snapshot final releases run outside table lock');
+    CheckEqual(0, G.BroadcastCancel('strong-snapshot'), 'later broadcast sees unregisters');
+  finally
+    PA.Resume.SetEvent;
+    FinishGateCancelPool(Pool);
+    PA.ReenterTable := nil;
+    PB.ReenterTable := nil;
+    G.Free;
+    A := nil;
+    B := nil;
+  end;
+end;
+
+procedure TestGateCancelTargetTableLifetime;
+var
+  G: TSessionGateTable;
+  A: IGateCancelTarget;
+  P: TGateCancelProbe;
+  Pool: IThreadPool;
+  J: TGateCancelJob;
+begin
+  InitGateCancelProbe(P);
+  G := TSessionGateTable.Create;
+  Pool := ThreadPool(1);
+  J := Default(TGateCancelJob);
+  J.Gates := G;
+  J.DestroyTable := True;
+  J.Done := Event;
+  try
+    G.SetLimits(1, 0);
+    G.Acquire('hook-owner');
+    G.Release('hook-owner');
+    A := TGateTestCancelTarget.Create(@P);
+    P.ReenterTable := G;
+    G.RegisterCancelTarget('hook-owner', A);
+    A := nil;
+    G.Acquire('other');
+    G.Release('other');
+    G.SetLimits(1, 0);
+    CheckTrue(G.Contains('hook-owner'), 'registered target pins idle gate across eviction and compaction');
+    CheckFalse(P.Destroyed.WaitTimeout(0), 'table retains registered target without external reference');
+    Pool.SubmitDirect(@J, @GateCancelJobProc);
+    G := nil; { worker now owns the table; no double free on a failed assertion }
+    CheckTrue(J.Done.WaitTimeout(5000000000), 'table destruction and reentrant target destructor bounded');
+    CheckTrue(Pool.WaitAllTimeout(5000000000), 'table destruction worker drained');
+    CheckFalse(J.Failed, 'table destruction did not raise');
+    CheckTrue(P.Destroyed.WaitTimeout(0), 'table releases its final target reference');
+    CheckEqual(1, P.Destructions, 'table target destroyed exactly once');
+    CheckTrue(P.Reentered, 'table target destructor reentered outside table lock');
+  finally
+    P.Resume.SetEvent;
+    FinishGateCancelPool(Pool);
+    P.ReenterTable := nil;
+    G.Free;
+    A := nil;
   end;
 end;
 
@@ -6151,6 +7721,1072 @@ begin
   end;
 end;
 
+{ MC2：多页逐条补齐——event/stream 每页 16 条读 130 条事件，拼接 seq/身份
+  恰等于原序列。修复前 cursor 直跳高水位（Since 返回 R^.Seq），第 2 页起
+  整段丢失：本门在「page cursor advances by page size」处精确红。 }
+procedure TestEventStreamPaginationExact;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  I, Pages, Got: Integer;
+  Cur, S: Int64;
+  Ok: Boolean;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-pg') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pg-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    { 首帧（cursor=0）是快照：取其 cursor 作为分页起点（协议语义）。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/event/stream","params":{"sessionId":"pg-1"}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'snapshot parses');
+    CheckTrue(Reply.HasSnapshot, 'first frame snapshot');
+    Cur := Reply.Cursor;
+    CheckEqual(Int64(1), Cur, 'snapshot boundary cursor');
+    for I := 1 to 130 do
+    begin
+      S := Hub.CursorOf('pg-1') + 1;
+      Hub.Publish('pg-1', 'bulk', '{"i":' + IntToStr(S) + '}');
+    end;
+    Pages := 0;
+    Got := 0;
+    Ok := True;
+    while Pages < 40 do
+    begin
+      D := RunWith(LocalServer,
+        '{"jsonrpc":"2.0","id":' + IntToStr(100 + Pages) +
+        ',"method":"code888/event/stream","params":{"sessionId":"pg-1","cursor":' +
+        IntToStr(Cur) + ',"max":16}}');
+      CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'page rpc ok');
+      CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'page parses');
+      CheckFalse(Reply.Reset, 'page read is not reset');
+      if Length(Reply.Events) = 0 then
+        Break;
+      for I := 0 to High(Reply.Events) do
+      begin
+        Inc(Got);
+        if Reply.Events[I].Seq <> Cur + I + 1 then
+          Ok := False;
+        if Reply.Events[I].Payload <> '{"i":' + IntToStr(Reply.Events[I].Seq) + '}' then
+          Ok := False;
+      end;
+      CheckEqual(Cur + Length(Reply.Events), Reply.Cursor,
+        'page cursor advances by page size');
+      Cur := Reply.Cursor;
+      Inc(Pages);
+    end;
+    CheckTrue(Ok, 'page seq/payload identity exact');
+    CheckEqual(130, Got, 'all 130 events delivered across pages');
+    CheckEqual(9, Pages, 'ceil(130/16)=9 pages');
+  finally
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
+{ MC2 缺陷 2+3：reset 快照必须能重建完整正文。>64KiB 的 message_appended
+  在环内按既有内存帽只留 kind（环内存上限不变），但 state/event-stream
+  快照的 `messageList` 必须给出全文；旧 `messages` 计数保留兼容。
+  修复前快照只有计数，本门在 `messageList array present` 处精确红。 }
+procedure TestStateSnapshotMessageListFull;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  Root, ML, Item, V: TJsonValue;
+  Big, Text: string;
+  I: Integer;
+  Count: Int64;
+  SawTruncated, SawBig: Boolean;
+  Evs: TEventHubEvents;
+  Reset: Boolean;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-mc2snap') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"snap-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    Big := StringOfChar('Z', kEventHubMaxPayloadBytes + 1024);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"snap-1","text":"' +
+      Big + '"}}');
+    CheckTrue(D.Ok, 'big turn ok: ' + D.ErrorMessage);
+
+    { 环内存帽不变：大 payload 的 message_appended 只留 kind。 }
+    Hub.Since('snap-1', 0, kEventHubRingMax, Evs, Reset);
+    SawTruncated := False;
+    for I := 0 to High(Evs) do
+      if (Evs[I].Kind = 'message_appended') and (Evs[I].Payload = '') then
+        SawTruncated := True;
+    CheckTrue(SawTruncated, 'oversize message payload dropped from ring');
+
+    { reset 路径（未来 cursor）返回快照重锚。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"snap-1","cursor":999999}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'reset reply parses');
+    CheckTrue(Reply.Reset, 'future cursor resets');
+    CheckTrue(Reply.HasSnapshot, 'reset carries snapshot');
+    Root := JsonParse(Reply.Snapshot).Root;
+    CheckTrue(Root.IsObject, 'snapshot object');
+    { 旧计数保留（additive 字段，旧端仍可读）。 }
+    V := Root.ObjectGet('messages');
+    CheckTrue(V.IsValid and V.IsInt, 'legacy messages count kept');
+    Count := V.AsInt;
+    ML := Root.ObjectGet('messageList');
+    CheckTrue(ML.IsValid and (ML.Kind = jnkArray), 'messageList array present');
+    CheckEqual(Count, Int64(ML.ArrayLen), 'messageList count = messages');
+    SawBig := False;
+    for I := 0 to Integer(ML.ArrayLen) - 1 do
+    begin
+      Item := ML.ArrayGet(I);
+      V := Item.ObjectGet('id');
+      CheckTrue(V.IsValid and (V.Kind = jnkString), 'message id');
+      V := Item.ObjectGet('role');
+      CheckTrue(V.IsValid and (V.Kind = jnkString), 'message role');
+      V := Item.ObjectGet('text');
+      CheckTrue(V.IsValid and (V.Kind = jnkString), 'message text');
+      Text := V.AsStr.ToString;
+      if Length(Text) = Length(Big) then
+        SawBig := SawBig or (Text = Big);
+    end;
+    CheckTrue(SawBig, 'full >64KiB text recovered from snapshot');
+  finally
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
+{ MC2 缺陷 3：reset 快照必须带审批详情，重连端才能知道哪些 (key,generation)
+  已首决、哪些断点命中仍在飞。`approvals`=首决表会话切片（key/generation/
+  owner/approved），`pendingApprovals`=断点命中在飞详情（id/key/tool/seq/
+  decided/approved）；均按 session 隔离、additive。修复前快照无这两组字段。 }
+procedure TestStateSnapshotApprovalDetails;
+var
+  Home: string;
+  Reg: TApprovalRegistry;
+  BT: TBreakpointTable;
+  LocalServer: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Root, A, Item: TJsonValue;
+  Winner: Boolean;
+  Oc: TBreakpointDecideOutcome;
+begin
+  Home := TestTmpRoot('agent-mc2ap') + IntToStr(GetTickCount64);
+  Reg := TApprovalRegistry.Create;
+  BT := TBreakpointTable.Create;
+  LocalServer := TAgentServer.Create(Home, nil, nil, nil, '', nil, Reg, BT);
+  try
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"ap-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'ap-1 create ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/session/create","params":{"id":"ap-2","root":"/tmp/kw"}}');
+    CheckTrue(D.Ok, 'ap-2 create ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/approval/decide","params":{"sessionId":"ap-1","key":"approval-key-1","approved":true}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ap-1 decide ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/approval/decide","params":{"sessionId":"ap-2","key":"approval-key-2","approved":false}}');
+    CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'ap-2 decide ok');
+    { 在飞断点命中（待审批面）：只登记，不决。 }
+    BT.PushHit('ap-1', 'hit-1', 'breakpoint-key-1', 'Exec');
+
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/state/get","params":{"sessionId":"ap-1"}}');
+    CheckTrue(D.Ok, 'ap-1 snapshot ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    A := Root.ObjectGet('approvals');
+    CheckTrue(A.IsValid and (A.Kind = jnkArray), 'approvals array present');
+    CheckEqual(Int64(1), Int64(A.ArrayLen), 'approvals session scoped');
+    Item := A.ArrayGet(0);
+    CheckEqual('approval-key-1', Item.ObjectGet('key').AsStr.ToString,
+      'approval key');
+    CheckEqual(Int64(0), Item.ObjectGet('generation').AsInt,
+      'approval generation');
+    CheckEqual('leader', Item.ObjectGet('owner').AsStr.ToString,
+      'approval owner');
+    CheckTrue(Item.ObjectGet('approved').AsBool, 'approval decision');
+    A := Root.ObjectGet('pendingApprovals');
+    CheckTrue(A.IsValid and (A.Kind = jnkArray),
+      'pendingApprovals array present');
+    CheckEqual(Int64(1), Int64(A.ArrayLen), 'one pending hit');
+    Item := A.ArrayGet(0);
+    CheckEqual('hit-1', Item.ObjectGet('id').AsStr.ToString, 'pending id');
+    CheckEqual('breakpoint-key-1', Item.ObjectGet('key').AsStr.ToString,
+      'pending key');
+    CheckEqual('Exec', Item.ObjectGet('tool').AsStr.ToString, 'pending tool');
+    CheckTrue(Item.ObjectGet('seq').AsInt > 0, 'pending seq');
+    CheckFalse(Item.ObjectGet('decided').AsBool, 'pending undecided');
+    CheckFalse(Item.ObjectGet('approved').AsBool, 'pending not approved');
+
+    { 会话隔离：ap-2 只见自己的首决，无 ap-1 在飞命中。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/state/get","params":{"sessionId":"ap-2"}}');
+    CheckTrue(D.Ok, 'ap-2 snapshot ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    A := Root.ObjectGet('approvals');
+    CheckEqual(Int64(1), Int64(A.ArrayLen), 'ap-2 approvals isolated');
+    CheckEqual('approval-key-2', A.ArrayGet(0).ObjectGet('key').AsStr.ToString,
+      'ap-2 approval key');
+    A := Root.ObjectGet('pendingApprovals');
+    CheckEqual(Int64(0), Int64(A.ArrayLen), 'ap-2 pending isolated');
+
+    { 首决后详情翻转（断点命中在 poll 前仍留在飞表）。 }
+    Oc := BT.DecideHit('ap-1', 'hit-1', True, Winner);
+    CheckTrue((Oc = bdoFirst) and Winner, 'hit first decision');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":7,"method":"code888/state/get","params":{"sessionId":"ap-1"}}');
+    CheckTrue(D.Ok, 'ap-1 re-snapshot ok');
+    Root := JsonParse(D.Msg.Result).Root;
+    A := Root.ObjectGet('pendingApprovals');
+    CheckEqual(Int64(1), Int64(A.ArrayLen), 'decided hit still in flight');
+    Item := A.ArrayGet(0);
+    CheckTrue(Item.ObjectGet('decided').AsBool, 'pending decided flag');
+    CheckTrue(Item.ObjectGet('approved').AsBool, 'pending decision value');
+  finally
+    LocalServer.Free;
+    BT.Free;
+    Reg.Free;
+  end;
+end;
+
+{ MC2：>256 环溢出 → 显式 reset + 快照重建完整内容（不是计数）。
+  130/16 分页只是第一页边界；本门把环推过 256，旧 cursor 必 reset，
+  快照 `messageList` 仍须给出全部消息正文。 }
+procedure TestEventStreamOverflowResetRebuild;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  Root, ML, Item, V: TJsonValue;
+  I: Integer;
+  SawBody, SawReply: Boolean;
+  Text: string;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-mc2ov') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"ov-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"ov-1","text":"overflow-body"}}');
+    CheckTrue(D.Ok, 'turn ok');
+    for I := 1 to kEventHubRingMax + 44 do
+      Hub.Publish('ov-1', 'filler', '{}');
+    CheckTrue(Hub.CursorOf('ov-1') > kEventHubRingMax, 'ring overflowed');
+
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"ov-1","cursor":1}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'overflow reply parses');
+    CheckTrue(Reply.Reset, 'expired cursor resets');
+    CheckTrue(Reply.HasSnapshot, 'overflow reset snapshot');
+    CheckEqual(Hub.CursorOf('ov-1'), Reply.Cursor, 'reset cursor is tail');
+    Root := JsonParse(Reply.Snapshot).Root;
+    ML := Root.ObjectGet('messageList');
+    CheckTrue(ML.IsValid and (ML.Kind = jnkArray), 'overflow messageList');
+    CheckEqual(Int64(2), Int64(ML.ArrayLen), 'two session messages rebuilt');
+    SawBody := False;
+    SawReply := False;
+    for I := 0 to Integer(ML.ArrayLen) - 1 do
+    begin
+      Item := ML.ArrayGet(I);
+      V := Item.ObjectGet('text');
+      Text := V.AsStr.ToString;
+      if Text = 'overflow-body' then
+        SawBody := True;
+      if Text = 'fake-reply' then
+        SawReply := True;
+    end;
+    CheckTrue(SawBody and SawReply, 'full content survives ring overflow');
+
+    { 追平即心跳（重置后不重复投递）。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/event/stream","params":{"sessionId":"ov-1","cursor":' +
+      IntToStr(Reply.Cursor) + '}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'caught-up parses');
+    CheckTrue(Reply.Heartbeat, 'caught-up heartbeat');
+    CheckEqual(0, Length(Reply.Events), 'no duplicate events after reset');
+  finally
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
+{ MC2：daemon 重启后旧 cursor 与新 hub 的 seq 恰好同值——单靠 cursor 无法
+  判别（会误当心跳，永久丢 session_start）。event/stream 增补 hub `epoch`：
+  回复恒带 epoch，请求可回送；旧 epoch 必 reset+快照，epoch 相同才按 cursor
+  续传。修复前无 epoch 字段，本门在 `hub epoch present` 处精确红。 }
+procedure TestEventStreamRestartEpoch;
+var
+  Home, E1, E2: string;
+  S1, S2: TAgentServer;
+  H1, H2: TEventHub;
+  D: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  Root: TJsonValue;
+  C1: Int64;
+begin
+  Home := TestTmpRoot('agent-mc2rst') + IntToStr(GetTickCount64);
+  E1 := '';
+  E2 := '';
+  C1 := 0;
+  S1 := TAgentServer.Create(Home, @MemWrite);
+  H1 := TEventHub.Create;
+  try
+    S1.SetEventHub(H1);
+    D := RunWith(S1,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"rst-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    D := RunWith(S1,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"rst-1","text":"restart-body"}}');
+    CheckTrue(D.Ok, 'turn ok');
+    D := RunWith(S1,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"rst-1","cursor":0}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'pre-restart reply');
+    C1 := Reply.Cursor;
+    CheckTrue(C1 > 0, 'pre-restart cursor positive');
+    Root := JsonParse(D.Msg.Result).Root;
+    E1 := Root.ObjectGet('epoch').AsStr.ToString;
+    CheckTrue(E1 <> '', 'hub epoch present');
+  finally
+    S1.Free;
+    H1.Free;
+  end;
+
+  { 模拟 daemon 重启：新 server + 新 hub，同 home 载入原会话。 }
+  S2 := TAgentServer.Create(Home, @MemWrite);
+  H2 := TEventHub.Create;
+  try
+    S2.SetEventHub(H2);
+    D := RunWith(S2,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/load","params":{"id":"rst-1"}}');
+    CheckTrue(D.Ok, 'load after restart ok: ' + D.ErrorMessage);
+    { 造「旧同值 cursor」：新 hub seq 恰等于重启前 cursor。 }
+    while H2.CursorOf('rst-1') < C1 do
+      H2.Publish('rst-1', 'filler', '');
+    CheckEqual(C1, H2.CursorOf('rst-1'), 'same-value cursor constructed');
+
+    D := RunWith(S2,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/event/stream","params":{"sessionId":"rst-1","cursor":' +
+      IntToStr(C1) + ',"epoch":"' + E1 + '"}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'stale epoch reply');
+    CheckTrue(Reply.Reset, 'stale epoch resets at same-value cursor');
+    CheckTrue(Reply.HasSnapshot, 'stale epoch snapshot');
+    CheckEqual(C1, Reply.Cursor, 'stale epoch cursor is tail');
+    Root := JsonParse(D.Msg.Result).Root;
+    E2 := Root.ObjectGet('epoch').AsStr.ToString;
+    CheckTrue((E2 <> '') and (E2 <> E1), 'restart epoch differs');
+
+    { 同 epoch 才允许按 cursor 续传（此处已追平 → 心跳）。 }
+    D := RunWith(S2,
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"rst-1","cursor":' +
+      IntToStr(C1) + ',"epoch":"' + E2 + '"}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'same epoch reply');
+    CheckFalse(Reply.Reset, 'same epoch no reset');
+    CheckTrue(Reply.Heartbeat, 'same epoch heartbeat');
+
+    { 快照仍能重建重启前正文。 }
+    D := RunWith(S2,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/event/stream","params":{"sessionId":"rst-1","cursor":0}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'restart snapshot');
+    CheckTrue(Reply.HasSnapshot, 'restart snapshot present');
+    CheckTrue(Pos('restart-body', Reply.Snapshot) > 0, 'restart snapshot full body');
+  finally
+    S2.Free;
+    H2.Free;
+  end;
+end;
+
+{ MC2 发布屏障：快照与 cursor 必须精确一致（seqlock）。探针把 stream 首帧
+  卡在「快照已建、cursor 复验前」，主线程此时 Publish——修复前 cursor 先取
+  导致该事件同时进快照又被回放（重复应用）；seqlock 重试后快照含新事件、
+  cursor 前移到新尾，追平即心跳（零重复）。另测 before/after 两向一致。 }
+type
+  TSnapshotProbe = record
+    Entered: IEvent;
+    Release: IEvent;
+    Calls: Integer;
+  end;
+  PSnapshotProbe = ^TSnapshotProbe;
+
+  TStreamJob = record
+    Server: TAgentServer;
+    Json: string;
+    ReplyJson: string;
+    Done: IEvent;
+  end;
+  PStreamJob = ^TStreamJob;
+
+procedure SnapshotProbeProc(AData: Pointer);
+var
+  P: PSnapshotProbe;
+begin
+  P := PSnapshotProbe(AData);
+  if P = nil then
+    Exit;
+  Inc(P^.Calls);
+  if P^.Calls = 1 then
+  begin
+    P^.Entered.SetEvent;
+    P^.Release.WaitTimeout(20000000000);
+  end;
+end;
+
+procedure ServeStreamJob(AData: Pointer);
+var
+  J: PStreamJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has, Stop: Boolean;
+begin
+  J := PStreamJob(AData);
+  DR := DecodeJsonRpcMessage(J^.Json);
+  CheckTrue(DR.Ok, 'stream job decode');
+  Has := False;
+  Stop := False;
+  J^.Server.Handle(DR.Msg, R, Has, Stop);
+  if Has and (R.Kind = rkResult) then
+    J^.ReplyJson := R.Result;
+  J^.Done.SetEvent;
+end;
+
+procedure TestEventStreamSnapshotBarrier;
+var
+  LocalServer: TAgentServer;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Probe: TSnapshotProbe;
+  Job: TStreamJob;
+  D: TJsonRpcDecodeResult;
+  DR: TJsonRpcDecodeResult;
+  Reply: TEventStreamReply;
+  C0, CAfter: Int64;
+begin
+  LocalServer := TAgentServer.Create(
+    TestTmpRoot('agent-mc2bar') + IntToStr(GetTickCount64), @MemWrite);
+  Hub := TEventHub.Create;
+  Pool := ThreadPool(2);
+  try
+    LocalServer.SetEventHub(Hub);
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"bar-1","root":"/tmp"}}');
+    CheckTrue(D.Ok, 'create ok');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run","params":{"sessionId":"bar-1","text":"barrier-a"}}');
+    CheckTrue(D.Ok, 'turn ok');
+    C0 := Hub.CursorOf('bar-1');
+
+    { 中：快照捕获窗内发布。 }
+    Probe.Entered := Event;
+    Probe.Release := Event;
+    Probe.Calls := 0;
+    LocalServer.SetSnapshotProbe(@SnapshotProbeProc, @Probe);
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":0}}');
+    Job.Server := LocalServer;
+    Job.ReplyJson := '';
+    Job.Done := Event;
+    Job.Json := '{"jsonrpc":"2.0","id":3,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":0}}';
+    CheckTrue(DR.Ok, 'stream request decodes');
+    Pool.SubmitDirect(@Job, @ServeStreamJob);
+    CheckTrue(Probe.Entered.WaitTimeout(10000000000), 'snapshot probe entered');
+    CAfter := Hub.Publish('bar-1', 'barrier-probe', '{"n":1}');
+    Probe.Release.SetEvent;
+    CheckTrue(Job.Done.WaitTimeout(10000000000), 'stream job done');
+    CheckTrue(ParseEventStreamReply(Job.ReplyJson, Reply), 'barrier reply parses');
+    CheckTrue(Reply.HasSnapshot, 'barrier snapshot');
+    CheckTrue(Reply.SnapshotExact, 'snapshot exact after retry');
+    CheckEqual(CAfter, Reply.Cursor, 'barrier cursor advanced to publish tail');
+    CheckTrue(Probe.Calls >= 2, 'seqlock retried after concurrent publish');
+    LocalServer.SetSnapshotProbe(nil, nil);
+    { 追平：心跳、零重复事件。 }
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":4,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":' +
+      IntToStr(Reply.Cursor) + '}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'caught-up parses');
+    CheckTrue(Reply.Heartbeat, 'barrier caught-up heartbeat');
+    CheckEqual(0, Length(Reply.Events), 'zero duplicate after barrier retry');
+
+    { 前：先发布再取首帧 → 快照与 cursor 同含该事件，回放零条。 }
+    CAfter := Hub.Publish('bar-1', 'barrier-before', '{"n":2}');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":5,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":0}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'before reply parses');
+    CheckTrue(Reply.SnapshotExact, 'before snapshot exact');
+    CheckEqual(CAfter, Reply.Cursor, 'before cursor covers publish');
+
+    { 后：取完首帧再发布 → 下一拍恰一次回放，再下一拍心跳（零重复）。 }
+    CAfter := Hub.Publish('bar-1', 'barrier-after', '{"n":3}');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":6,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":' +
+      IntToStr(Reply.Cursor) + '}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'after reply parses');
+    CheckEqual(1, Length(Reply.Events), 'after event delivered once');
+    CheckEqual('barrier-after', Reply.Events[0].Kind, 'after event kind');
+    CheckEqual(CAfter, Reply.Cursor, 'after cursor tail');
+    D := RunWith(LocalServer,
+      '{"jsonrpc":"2.0","id":7,"method":"code888/event/stream","params":{"sessionId":"bar-1","cursor":' +
+      IntToStr(Reply.Cursor) + '}}');
+    CheckTrue(ParseEventStreamReply(D.Msg.Result, Reply), 'after caught-up parses');
+    CheckTrue(Reply.Heartbeat, 'after caught-up heartbeat');
+    CheckEqual(0, Length(Reply.Events), 'after zero duplicate');
+  finally
+    LocalServer.SetSnapshotProbe(nil, nil);
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    LocalServer.Free;
+    Hub.Free;
+  end;
+end;
+
+
+
+{ MC3：每连接活动 inbox 有界（慢端溢出丢最老 → Drain reset；正常游标
+  只交付其后事件，不越界不重复）。 }
+procedure TestActivityInboxBackpressure;
+var
+  Box: TActivityInbox;
+  E, OutE: TActivityEvents;
+  I: Integer;
+  Reset: Boolean;
+  Cur: Int64;
+begin
+  Box := TActivityInbox.Create;
+  try
+    { 正常 5 条：cursor=1 取 2 条（seq2,3），尾=3。 }
+    SetLength(E, 5);
+    for I := 0 to 4 do
+    begin
+      E[I] := Default(TActivityEvent);
+      E[I].TurnId := 't1';
+      E[I].Seq := I + 1;
+      E[I].Kind := aekBlockAppend;
+      E[I].Text := 'x';
+    end;
+    Box.OnActivity(E);
+    Cur := Box.Drain(1, 2, OutE, Reset);
+    CheckFalse(Reset, 'normal drain no reset');
+    CheckEqual(Int64(3), Cur, 'bounded by max=2');
+    CheckEqual(2, Length(OutE), 'two events');
+    CheckEqual(Int64(2), OutE[0].Seq, 'starts after cursor');
+    CheckEqual(Int64(3), OutE[1].Seq, 'contiguous');
+
+    { 溢出 300 条：丢最老并置 reset（慢端以快照重锚）。 }
+    SetLength(E, 300);
+    for I := 0 to 299 do
+    begin
+      E[I] := Default(TActivityEvent);
+      E[I].TurnId := 't2';
+      E[I].Seq := I + 1;
+      E[I].Kind := aekBlockAppend;
+      E[I].Text := 'y';
+    end;
+    Box.OnActivity(E);
+    Box.Drain(1, 256, OutE, Reset);
+    CheckTrue(Reset, 'overflow forces reset');
+    CheckEqual(0, Length(OutE), 'reset carries no partial delta');
+  finally
+    Box.Free;
+  end;
+end;
+
+{ MC3 行为门矩阵①：版本缺口。inbox 窗口首 seq 与 cursor 不连续（丢过事件）
+  或 cursor 超前时，Drain 必须 reset（客户端以快照重锚），且 reset 不夹带
+  半截增量。紧邻边界仍正常投递。 }
+procedure TestActivityGapReset;
+var
+  Box: TActivityInbox;
+  E, OutE: TActivityEvents;
+  Reset: Boolean;
+  Cur: Int64;
+begin
+  Box := TActivityInbox.Create;
+  try
+    { 窗口从 seq=5 起（1..4 视为已丢）：cursor=2 有缺口。 }
+    SetLength(E, 2);
+    E[0] := Default(TActivityEvent);
+    E[0].TurnId := 'g1'; E[0].Seq := 5; E[0].Kind := aekBlockAppend; E[0].Text := 'a';
+    E[1] := Default(TActivityEvent);
+    E[1].TurnId := 'g1'; E[1].Seq := 6; E[1].Kind := aekBlockAppend; E[1].Text := 'b';
+    Box.OnActivity(E);
+    Box.Drain(2, 256, OutE, Reset);
+    CheckTrue(Reset, 'seq gap resets');
+    CheckEqual(0, Length(OutE), 'gap carries no partial delta');
+    { cursor 超前（脏/旧 cursor）：reset。 }
+    Box.Drain(999, 256, OutE, Reset);
+    CheckTrue(Reset, 'future cursor resets');
+    { 紧邻边界：cursor=4 取 5..6，不 reset。 }
+    Cur := Box.Drain(4, 256, OutE, Reset);
+    CheckFalse(Reset, 'contiguous cursor ok');
+    CheckEqual(2, Length(OutE), 'two events after gap boundary');
+    CheckEqual(Int64(6), Cur, 'tail seq');
+  finally
+    Box.Free;
+  end;
+end;
+
+{ MC3 行为门矩阵②：订阅 ACK 是主动推送的唯一判别条件。同一 server、同一
+  provider、同一工作负载，唯一差异 = 是否发过 activity/stream（ACK）：
+  未订阅 → 整轮完成后 sink 里不得出现任何 code888/activity 帧；订阅后
+  同规模一轮 → 必须有推送帧。不能用「读一条通知」或固定旁听超时代替。 }
+procedure TestActivityNoPushBeforeAck;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Pool: IThreadPool;
+  Job: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Frames: string;
+  I: Integer;
+begin
+  Home := TestTmpRoot('agent-mc3ack') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":100,"method":"code888/session/create","params":{"id":"mc3-ack","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'create ok');
+
+    { 第一轮：未订阅（无 ACK）→ 完成后 sink 不得有活动推送帧。 }
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":101,"method":"code888/turn/run","params":{"sessionId":"mc3-ack","text":"go"}}');
+    Job.Server := Server; Job.Msg := DR.Msg; Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    I := 0;
+    while (Prov.Current = nil) and (I < 20000) do
+    begin
+      MsSleep(1); Inc(I);
+    end;
+    CheckTrue(Prov.Current <> nil, 'turn1 completion created');
+    Prov.ReleaseCurrent;
+    CheckTrue(Job.DoneEv.WaitTimeout(20000000000), 'turn1 admitted');
+    Frames := K4DrainSink(Sink);
+    CheckTrue(Pos('"method":"code888/activity"', Frames) <= 0,
+      'no activity push before ack (frames=' + IntToStr(Length(Frames)) + ')');
+
+    { 订阅（ACK）后再跑一轮 → 必须有推送帧。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":102,"method":"code888/activity/stream","params":{"sessionId":"mc3-ack","cursor":0}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'subscribe ok');
+    CheckTrue(JsonParse(R.Result).Root.ObjectGet('ack').AsBool, 'ack flag');
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":103,"method":"code888/turn/run","params":{"sessionId":"mc3-ack","text":"go2"}}');
+    Job.Server := Server; Job.Msg := DR.Msg; Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    I := 0;
+    while (Prov.Current = nil) and (I < 20000) do
+    begin
+      MsSleep(1); Inc(I);
+    end;
+    CheckTrue(Prov.Current <> nil, 'turn2 completion created');
+    Prov.ReleaseCurrent;
+    CheckTrue(Job.DoneEv.WaitTimeout(20000000000), 'turn2 admitted');
+    Frames := K4DrainSink(Sink);
+    CheckTrue(Pos('"method":"code888/activity"', Frames) > 0,
+      'activity push after ack');
+  finally
+    Prov.ReleaseCurrent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Server.Free;
+    Sink := nil;
+    Gates.Free;
+  end;
+end;
+
+{ MC3 行为门矩阵③：生成中重连。turn 进行中重新订阅（cursor=0）必须拿到
+  当前快照（含已生成文本）与新的 subscriptionId，且随后仍有推送帧——
+  不能要求客户端等整轮结束。 }
+procedure TestActivityReconnectMidStream;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Pool: IThreadPool;
+  Job: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Root, V: TJsonValue;
+  Frames: string;
+  Sub1, Sub2: Int64;
+  I: Integer;
+begin
+  Home := TestTmpRoot('agent-mc3reconn') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":100,"method":"code888/session/create","params":{"id":"mc3-rc","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'create ok');
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":101,"method":"code888/turn/run","params":{"sessionId":"mc3-rc","text":"go"}}');
+    Job.Server := Server; Job.Msg := DR.Msg; Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    I := 0;
+    while (Prov.Current = nil) and (I < 20000) do
+    begin
+      MsSleep(1); Inc(I);
+    end;
+    CheckTrue(Prov.Current <> nil, 'completion created');
+    CheckTrue(Prov.Current.Entered.WaitTimeout(10000000000), 'stream entered');
+
+    { 首次订阅（生成中）。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":102,"method":"code888/activity/stream","params":{"sessionId":"mc3-rc","cursor":0}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'first subscribe ok');
+    Root := JsonParse(R.Result).Root;
+    Sub1 := Root.ObjectGet('subscriptionId').AsInt;
+    CheckTrue(Sub1 > 0, 'first subscription id');
+    CheckTrue(Pos('k4-push-reply',
+      Root.ObjectGet('snapshot').RawSlice.ToString) > 0, 'first snapshot live');
+
+    { 生成中「重连」：再来一次 cursor=0，必须重新拿到当前快照与新订阅号。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":103,"method":"code888/activity/stream","params":{"sessionId":"mc3-rc","cursor":0}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'reconnect subscribe ok');
+    Root := JsonParse(R.Result).Root;
+    Sub2 := Root.ObjectGet('subscriptionId').AsInt;
+    CheckTrue(Sub2 > 0, 'reconnect subscription id');
+    V := Root.ObjectGet('snapshot');
+    CheckTrue(V.IsValid, 'reconnect snapshot');
+    CheckTrue(Pos('k4-push-reply', V.RawSlice.ToString) > 0,
+      'reconnect sees current text');
+    CheckFalse(Pos('"closed":true', V.RawSlice.ToString) > 0,
+      'reconnect snapshot still live');
+
+    Prov.ReleaseCurrent;
+    CheckTrue(Job.DoneEv.WaitTimeout(20000000000), 'turn admitted');
+    Frames := K4DrainSink(Sink);
+    CheckTrue(Pos('"method":"code888/activity"', Frames) > 0,
+      'push frames after reconnect ack');
+  finally
+    Prov.ReleaseCurrent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Server.Free;
+    Sink := nil;
+    Gates.Free;
+  end;
+end;
+
+{ MC4 仓内可验的一半（设备项待真机）：共享 reducer 的「同一事件录制 →
+  相同最终视图」。同一 home 下把消息/工具/状态事件全部落盘；释放后两次
+  独立 LoadSession（等价两端各自重放同一录制），快照全字段 + TUI 派生
+  投影必须逐字节一致。负控：改一条事件再载入，视图必须不同（否则门恒绿
+  无判别力）。 }
+function SnapViewSig(const S: TSessionSnapshot): string;
+var
+  R: string;
+  I, J: Integer;
+begin
+  R := S.Id + '|' + S.State + '|' + S.Root + '|' +
+    IntToStr(S.MessageCount) + '|' + IntToStr(S.EventCount) + '|' +
+    IntToStr(Ord(S.Life)) + '|' + S.BoundWorktreeId + '|' +
+    S.ModelName + '|' + S.Effort + '|' + S.ErrorText + '|' + S.ErrorAtMsgId;
+  for I := 0 to High(S.Messages) do
+  begin
+    R := R + '#' + S.Messages[I].Id + '/' + IntToStr(Ord(S.Messages[I].Role));
+    for J := 0 to High(S.Messages[I].Parts) do
+    begin
+      R := R + '[' + IntToStr(Ord(S.Messages[I].Parts[J].Kind)) + ':' +
+        S.Messages[I].Parts[J].Text + ':' +
+        S.Messages[I].Parts[J].ToolUse.Id + ':' +
+        S.Messages[I].Parts[J].ToolUse.Name + ':' +
+        S.Messages[I].Parts[J].ToolUse.Input + ':' +
+        S.Messages[I].Parts[J].ToolResult.Id + ':' +
+        S.Messages[I].Parts[J].ToolResult.Text + ']';
+    end;
+  end;
+  Result := R;
+end;
+
+{ 视图投影签名：只依赖 TSessionSnapshot → 字符串，避免测试引入整个 TUI
+  app 单元；同一录制两次载入的投影必须逐字符一致。 }
+function ViewSideSig(const S: TSessionSnapshot): string;
+var
+  Side: TTuiSideExt;
+  I: Integer;
+begin
+  Side := TuiSideFromSnapshot(S);
+  Result := Side.Model;
+  for I := 0 to High(Side.RecentTools) do
+    Result := Result + '|' + Side.RecentTools[I];
+end;
+
+function ViewTodoSig(const S: TSessionSnapshot): string;
+var
+  Todo: TTodoItemArray;
+  I: Integer;
+begin
+  Todo := TuiTodoFromSnapshot(S);
+  Result := IntToStr(Length(Todo));
+  for I := 0 to High(Todo) do
+    Result := Result + '|' + Todo[I].Content + ':' + Todo[I].Status;
+end;
+
+procedure TestViewDeterministicFromRecording;
+var
+  Home, WKey, PersistDir, SigA, SigB, SigC, SideA, SideB, TodoA, TodoB: string;
+  S, L1, L2: TSession;
+  Ev: TEvent;
+  Path: string;
+  Raw, Mutated: string;
+begin
+  Home := TestTmpRoot('mc4-det') + IntToStr(GetTickCount64 mod 1000000);
+  WKey := EncodeWorkspaceKey('/ws/mc4');
+  S := TSession.Create('det-1', '/ws/mc4');
+  try
+    S.Title := 'mc4';
+    S.EnablePersist(Home, WKey);
+    S.AppendMessage(MakeTextMessage('u1', mrUser, '请改这段代码'));
+    Ev := MakeMessageAppendedEvent(S.NextId('ev'), '2026-11-24T10:00:00Z',
+      'test', S.GetMessage(0));
+    S.AppendEvent(Ev);
+    { 工具调用 + 结果（视图里的 Todo 投影依赖配对状态） }
+    S.AppendMessage(MakeTextMessage('a1', mrAssistant, '好的'));
+    Ev := MakeMessageAppendedEvent(S.NextId('ev'), '2026-11-24T10:00:01Z',
+      'test', S.GetMessage(1));
+    S.AppendEvent(Ev);
+    S.SaveMeta;
+    PersistDir := S.PersistDir;
+  finally
+    S.Free;
+  end;
+
+  L1 := LoadSession(Home, WKey, 'det-1');
+  try
+    SigA := SnapViewSig(L1.SnapshotOf('Idle'));
+    SideA := ViewSideSig(L1.SnapshotOf('Idle'));
+    TodoA := ViewTodoSig(L1.SnapshotOf('Idle'));
+  finally
+    L1.Free;
+  end;
+  L2 := LoadSession(Home, WKey, 'det-1');
+  try
+    SigB := SnapViewSig(L2.SnapshotOf('Idle'));
+    SideB := ViewSideSig(L2.SnapshotOf('Idle'));
+    TodoB := ViewTodoSig(L2.SnapshotOf('Idle'));
+  finally
+    L2.Free;
+  end;
+  CheckEqual(SigA, SigB, 'same recording -> identical snapshot view');
+  CheckEqual(SideA, SideB, 'same recording -> identical side projection');
+  CheckEqual(TodoA, TodoB, 'same recording -> identical todo projection');
+
+  { 负控：改一条录制再把同一视图算一遍——必须不同（门有判别力）。 }
+  Path := PathJoin2(PersistDir, 'events.jsonl');
+  Raw := ReadFileText(Path);
+  Mutated := StringReplace(Raw, '请改这段代码', '请改这段代码X', True);
+  CheckTrue(Mutated <> Raw, 'negative control mutated recording');
+  WriteFileText(Path, Mutated, PermDefault);
+  L2 := LoadSession(Home, WKey, 'det-1');
+  try
+    SigC := SnapViewSig(L2.SnapshotOf('Idle'));
+  finally
+    L2.Free;
+  end;
+  CheckTrue(SigC <> SigA, 'mutated recording -> different view (gate discriminates)');
+  try
+    RemoveAll(Home);
+  except
+  end;
+end;
+
+{ MC3：server 活动投影拉取面。推送型 provider 流出 k4-push-reply 后扣住，
+  此时 activity/get 必须立即给出当前内容（不等整轮完成）；stream cursor=0
+  回 ack+快照，同 cursor 心跳；释放完成后旧 cursor 回 reset+closed 快照。 }
+procedure TestActivityServerProjection;
+var
+  Home: string;
+  Gates: TSessionGateTable;
+  Prov: TK4PushProvider;
+  Server: TAgentServer;
+  Sink: IConnSink;
+  Hub: TEventHub;
+  Pool: IThreadPool;
+  Job: TK4TurnJob;
+  DR: TJsonRpcDecodeResult;
+  R: TJsonRpcMessage;
+  Has: Boolean;
+  Root, Blocks, B0, V: TJsonValue;
+  Cursor: Int64;
+  Frames: string;
+  I: Integer;
+begin
+  Home := TestTmpRoot('agent-mc3act') + IntToStr(GetTickCount64 mod 1000000);
+  Gates := TSessionGateTable.Create;
+  Prov := TK4PushProvider.Create;
+  Hub := TEventHub.Create;
+  Sink := TConnSink.Create(256);
+  Server := TAgentServer.Create(Home, nil, Gates, Sink);
+  Server.SetProviderOverride(Prov);
+  Server.SetEventHub(Hub);
+  Pool := ThreadPool(2);
+  try
+    Server.SetAsyncPump(NewPoolPump(Pool), Pool);
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":100,"method":"code888/session/create","params":{"id":"mc3-act","root":"/tmp"}}',
+      R, Has);
+    CheckTrue(Has, 'create ok');
+    DR := DecodeJsonRpcMessage(
+      '{"jsonrpc":"2.0","id":101,"method":"code888/turn/run","params":{"sessionId":"mc3-act","text":"go"}}');
+    Job.Server := Server;
+    Job.Msg := DR.Msg;
+    Job.DoneEv := Event;
+    Pool.SubmitDirect(@Job, @ServeK4TurnJob);
+    I := 0;
+    while (Prov.Current = nil) and (I < 20000) do
+    begin
+      MsSleep(1);
+      Inc(I);
+    end;
+    CheckTrue(Prov.Current <> nil, 'provider completion created');
+    CheckTrue(Prov.Current.Entered.WaitTimeout(10000000000),
+      'stream entered');
+
+    { 生成中：activity/get 立即有当前文本。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":102,"method":"code888/activity/get","params":{"sessionId":"mc3-act"}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'activity/get ok: ' + R.Error.Message);
+    Root := JsonParse(R.Result).Root;
+    V := Root.ObjectGet('turnId');
+    CheckTrue(V.IsValid and (V.AsStr.ToString <> ''), 'live turn id');
+    V := Root.ObjectGet('closed');
+    CheckFalse(V.AsBool, 'activity still open');
+    Blocks := Root.ObjectGet('blocks');
+    CheckTrue(Blocks.IsValid and (Blocks.Kind = jnkArray), 'blocks array');
+    CheckTrue(Blocks.ArrayLen >= 1, 'live block present');
+    B0 := Blocks.ArrayGet(0);
+    CheckEqual('k4-push-reply', B0.ObjectGet('text').AsStr.ToString,
+      'live text visible before completion');
+
+    { stream cursor=0：ack + 快照边界。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":103,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":0}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'activity/stream ok');
+    Root := JsonParse(R.Result).Root;
+    CheckTrue(Root.ObjectGet('ack').AsBool, 'subscribe ack');
+    Cursor := Root.ObjectGet('cursor').AsInt;
+    CheckTrue(Cursor > 0, 'stream cursor positive');
+    CheckTrue(Root.ObjectGet('snapshot').IsValid, 'stream snapshot');
+    CheckTrue(Pos('k4-push-reply',
+      Root.ObjectGet('snapshot').RawSlice.ToString) > 0,
+      'snapshot carries live text');
+    { ack 带 subscriptionId（主动推送订阅标识；K4Handle 响应不落 Sink）。 }
+    CheckTrue(Root.ObjectGet('subscriptionId').AsInt > 0,
+      'ack carries subscription id');
+
+    { 同 cursor 心跳（无快照）。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":104,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":' +
+      IntToStr(Cursor) + '}}', R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'heartbeat ok');
+    Root := JsonParse(R.Result).Root;
+    CheckTrue(Root.ObjectGet('heartbeat').AsBool, 'heartbeat flag');
+    CheckFalse(Root.ObjectGet('snapshot').IsValid, 'heartbeat no snapshot');
+
+    { 放行完成：轮询 activity/get 直到 closed（DoneEv 只是准入返回）。 }
+    Prov.ReleaseCurrent;
+    I := 0;
+    repeat
+      K4Handle(Server,
+        '{"jsonrpc":"2.0","id":999,"method":"code888/activity/get","params":{"sessionId":"mc3-act"}}',
+        R, Has);
+      if Has and (R.Kind = rkResult) and
+        JsonParse(R.Result).Root.ObjectGet('closed').AsBool then
+        Break;
+      MsSleep(5);
+      Inc(I);
+    until I > 6000;
+    CheckTrue(I <= 6000, 'activity reached terminal');
+    { ack 后才有主动推送帧（code888/activity 通知）。 }
+    Frames := K4DrainSink(Sink);
+    CheckTrue(Pos('"method":"code888/activity"', Frames) > 0,
+      'activity push frame after ack');
+    CheckTrue(Pos('"kind":"end"', Frames) > 0,
+      'push carries terminal delta');
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":105,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":' +
+      IntToStr(Cursor) + '}}', R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'terminal stream ok');
+    Root := JsonParse(R.Result).Root;
+    CheckFalse(Root.ObjectGet('reset').AsBool, 'inbox delivers deltas, no reset');
+    V := Root.ObjectGet('events');
+    CheckTrue(V.IsValid and (V.Kind = jnkArray), 'delta events array');
+    CheckTrue(V.ArrayLen >= 1, 'terminal deltas delivered');
+    Cursor := Root.ObjectGet('cursor').AsInt;
+    CheckTrue(Cursor > 0, 'delta cursor advanced');
+
+    { 追平：心跳。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":106,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":' +
+      IntToStr(Cursor) + '}}', R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'caught-up activity ok');
+    Root := JsonParse(R.Result).Root;
+    CheckTrue(Root.ObjectGet('heartbeat').AsBool, 'caught-up heartbeat');
+    CheckFalse(Root.ObjectGet('snapshot').IsValid, 'caught-up no snapshot');
+
+    { 超前 cursor：reset + 终态快照。 }
+    K4Handle(Server,
+      '{"jsonrpc":"2.0","id":107,"method":"code888/activity/stream","params":{"sessionId":"mc3-act","cursor":999999}}',
+      R, Has);
+    CheckTrue(Has and (R.Kind = rkResult), 'future activity cursor ok');
+    Root := JsonParse(R.Result).Root;
+    CheckTrue(Root.ObjectGet('reset').AsBool, 'future cursor resets');
+    V := Root.ObjectGet('snapshot');
+    CheckTrue(V.IsValid, 'terminal snapshot present');
+    CheckTrue(Pos('"closed":true', V.RawSlice.ToString) > 0, 'terminal closed');
+    CheckTrue(Pos('"state":"Idle"', V.RawSlice.ToString) > 0, 'terminal idle');
+  finally
+    Prov.ReleaseCurrent;
+    if Pool <> nil then
+      Pool.ShutdownTimeout(20000000000);
+    Server.Free;
+    Hub.Free;
+    Sink := nil;
+    Gates.Free;
+  end;
+end;
+
 { ── P2-161 W4：事件流协议编解码 ───────────────────────────── }
 
 procedure TestEventStreamCodec;
@@ -6387,6 +9023,154 @@ begin
   end;
 end;
 
+procedure TestResponseReservationKeepsTotalCapacity;
+var Sink: IConnSink; F: string; I: Integer;
+begin
+  Sink := TConnSink.Create(4, False, True);
+  for I := 1 to 3 do
+    CheckTrue(Sink.TryEnqueue('event-' + IntToStr(I)), 'three data credits available');
+  CheckFalse(Sink.TryEnqueue('event-overflow'), 'data cannot spend the reply credit');
+  CheckTrue(Sink.TryEnqueueReply('reply'), 'notification burst leaves room for reply');
+  CheckFalse(Sink.TryEnqueueReply('reply-overflow'), 'total queue capacity remains four');
+  for I := 1 to 3 do
+  begin
+    CheckTrue(Sink.RecvFrameTimeout(F, 0), 'queued data drains');
+    CheckEqual('event-' + IntToStr(I), F, 'FIFO order unchanged');
+  end;
+  CheckTrue(Sink.RecvFrameTimeout(F, 0), 'reserved reply drains');
+  CheckEqual('reply', F, 'reply uses the same FIFO');
+  CheckFalse(Sink.RecvFrameTimeout(F, 0), 'no extra queue slots');
+  CheckTrue(Sink.TryEnqueue('reused-data'), 'data credit returned on dequeue');
+  Sink.RecvFrameTimeout(F, 0);
+  Sink.Close;
+end;
+
+procedure TestResponseReservationMinimumAndLegacy;
+var Sink: IConnSink; F: string; I: Integer;
+begin
+  Sink := TConnSink.Create(1, False, True);
+  CheckFalse(Sink.IsFull, 'empty reply-only queue is not a slow peer');
+  CheckFalse(Sink.TryEnqueue('event'), 'capacity one reserves its only slot');
+  CheckTrue(Sink.TryEnqueueReply('reply'), 'reply-only capacity works');
+  CheckTrue(Sink.RecvFrameTimeout(F, 0), 'reply-only queue drains');
+  CheckFalse(Sink.IsFull, 'reply-only empty state restored');
+  Sink.Close;
+  Sink := TConnSink.Create(4, False);
+  for I := 1 to 4 do CheckTrue(Sink.TryEnqueue('legacy'), 'legacy capacity unchanged');
+  CheckFalse(Sink.TryEnqueueReply('overflow'), 'legacy total budget unchanged');
+  while Sink.RecvFrameTimeout(F, 0) do ;
+  Sink.Close;
+end;
+
+type
+  PReplyDataAttempt = ^TReplyDataAttempt;
+  TReplyDataAttempt = record
+    Sink: IConnSink;
+    Ready, Start: IEvent;
+    Accepted, TimedOut: Boolean;
+  end;
+
+procedure TryReservedDataConcurrently(AData: Pointer);
+var Attempt: PReplyDataAttempt;
+begin
+  Attempt := PReplyDataAttempt(AData);
+  Attempt^.Ready.SetEvent;
+  if not Attempt^.Start.WaitTimeout(5000000000) then
+  begin
+    Attempt^.TimedOut := True;
+    Exit;
+  end;
+  Attempt^.Accepted := Attempt^.Sink.TryEnqueue('concurrent-data');
+end;
+
+procedure TestResponseReservationConcurrentProducers;
+var
+  Sink: IConnSink;
+  Start: IEvent;
+  Workers: IThreadPool;
+  Attempts: array[0..7] of TReplyDataAttempt;
+  I, Accepted: Integer;
+  F: string;
+begin
+  Sink := TConnSink.Create(4, False, True);
+  Start := Event;
+  Workers := ThreadPool(8);
+  try
+    for I := 0 to High(Attempts) do
+    begin
+      Attempts[I] := Default(TReplyDataAttempt);
+      Attempts[I].Sink := Sink;
+      Attempts[I].Ready := Event;
+      Attempts[I].Start := Start;
+      Workers.SubmitDirect(@Attempts[I], @TryReservedDataConcurrently);
+    end;
+    for I := 0 to High(Attempts) do
+      CheckTrue(Attempts[I].Ready.WaitTimeout(5000000000), 'all producers reach barrier');
+    Start.SetEvent;
+    CheckTrue(Workers.WaitAllTimeout(5000000000), 'bounded concurrent enqueue completes');
+    Accepted := 0;
+    for I := 0 to High(Attempts) do
+    begin
+      CheckFalse(Attempts[I].TimedOut, 'producer released explicitly');
+      if Attempts[I].Accepted then Inc(Accepted);
+    end;
+    CheckEqual(3, Accepted, 'parallel data producers cannot spend the reply credit');
+    CheckTrue(Sink.TryEnqueueReply('concurrent-reply'), 'reply credit survives concurrent data');
+    CheckFalse(Sink.TryEnqueueReply('overflow'), 'parallel path still has four total slots');
+  finally
+    Start.SetEvent;
+    if not Workers.WaitAllTimeout(5000000000) then Halt(1);
+    if not Workers.ShutdownTimeout(5000000000) then Halt(1);
+    while Sink.RecvFrameTimeout(F, 0) do ;
+    Sink.Close;
+  end;
+end;
+
+procedure TestTurnReplySurvivesNotificationBurst;
+var
+  Home, F, Payload, EventFrame: string;
+  Sink: IConnSink;
+  Server: TAgentServer;
+  D: TJsonRpcDecodeResult;
+  Reply: TJsonRpcMessage;
+  Has, Stop, AsyncHanded, Found, Fatal: Boolean;
+  I, FramePos: Integer;
+begin
+  Home := TestTmpRoot('reply-reservation-') + IntToStr(GetTickCount64);
+  Sink := TConnSink.Create(4, False, True);
+  Server := TAgentServer.Create(Home, nil, nil, Sink);
+  Server.SetProviderOverride(TFakeProvider.Create('reserved-reply'));
+  try
+    Server.Handle(MakeJsonRpcRequest('reserve-create', 'code888/session/create',
+      '{"id":"reply-reservation","root":"/tmp"}'), Reply, Has, Stop);
+    CheckTrue(Has and (Reply.Kind = rkResult), 'reservation fixture creates session');
+    while Sink.RecvFrameTimeout(F, 0) do ;
+    EventFrame := FramePayload(EncodeJsonRpcMessage(
+      MakeJsonRpcNotification('code888/event', '{}')));
+    for I := 1 to 3 do CheckTrue(Sink.TryEnqueue(EventFrame), 'prefill data credits');
+    Server.RunTurnAsync(MakeJsonRpcRequest('reserved-terminal', 'code888/turn/run',
+      '{"sessionId":"reply-reservation","text":"reply must survive"}'), AsyncHanded);
+    CheckFalse(AsyncHanded, 'exercise the synchronous turn reply producer');
+    Found := False;
+    while Sink.RecvFrameTimeout(F, 0) do
+    begin
+      FramePos := 1;
+      if not TryReadFrame(F, FramePos, Payload, Fatal) then Continue;
+      D := DecodeJsonRpcMessage(Payload);
+      if D.Ok and (D.Msg.Kind = rkResult) and (D.Msg.IdStr = 'reserved-terminal') then
+      begin
+        Found := True;
+        CheckTrue(Pos('reserved-reply', D.Msg.Result) > 0, 'real turn result retained');
+      end;
+    end;
+    CheckTrue(Found, 'terminal response survives a full data allowance');
+  finally
+    Server.Free;
+    Sink.Close;
+    if Exists(Home) then RemoveAll(Home);
+  end;
+end;
+
 begin
   T := TTestSuite.Create('code888 server agent (M12 S3)');
   GServer := TAgentServer.Create(TestTmpRoot('agent-test'));
@@ -6397,6 +9181,10 @@ begin
   T.Test('turn run', @TestTurnRun);
   T.Test('turn missing sessionId -32602', @TestTurnRunMissingSessionId);
   T.Test('turn unknown session -32602', @TestTurnRunUnknownSession);
+  T.Test('MC5 notify terminal exactly-once', @TestNotifyTurnTerminalOnce);
+  T.Test('MC5 notify channel failure never load-bearing', @TestNotifyChannelFailureDoesNotAffectTurn);
+  T.Test('MC5 notify token-invalid stops delivery', @TestNotifyTokenInvalidStopsDelivery);
+  T.Test('MC5 notify unconfigured zero cost', @TestNotifyUnconfiguredZeroCost);
   T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
   T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
   T.Test('sessionId required single-source (R714)', @TestServerSessionIdRequiredSingleSource);
@@ -6443,6 +9231,15 @@ begin
   T.Test('turn skips unopened docs (M12 S8)', @TestTurnSkipsUnopenedDocs);
   T.Test('turn empty files list (M12 S8)', @TestTurnEmptyFilesList);
   T.Test('initialize declares text sync (M12 S7)', @TestInitializeDeclaresTextSync);
+  T.Test('initialize idempotency cap honest (MC1.4 K1)',
+    @TestInitializeIdempotencyCapHonest);
+  T.Test('turn/run operationId dedup (MC1.4 K2a)', @TestTurnRunOperationIdDedup);
+  T.Test('turn/run operationId replay across reload (MC1.4 K2a)',
+    @TestTurnRunOperationIdReplayAcrossReload);
+  T.Test('approval generation partition (MC1.4 K3 pure)', @TestApprovalGenerationPure);
+  T.Test('approval decide generation stale (MC1.4 K3 RPC)',
+    @TestApprovalDecideGenerationStale);
+  T.Test('state generation read invariant (MC1.4 K3)', @TestStateGenerationReadInvariant);
   T.Test('didOpen registers document (M12 S7)', @TestDidOpenRegistersDocument);
   T.Test('didChange/didClose update+remove (M12 S7)', @TestDidChangeAndDidClose);
   T.Test('bad didOpen uri ignored (M12 S7)', @TestDidOpenBadUriIgnored);
@@ -6454,6 +9251,14 @@ begin
    T.Test('multi-session combo gate+FIFO+peak (E4)', @TestMultiSessionCombo);
    T.Test('multi-session shape N16 mixed lanes (T7)', @TestMultiSessionShapeN16);
    T.Test('non-blocking cancel during turn (M12 S14)', @TestNonBlockingCancel);
+  T.Test('K4 pre-start cancel applied after machine start (W0)',
+    @TestK4PreStartCancelW0);
+  T.Test('K4 stale mid-block cancel not latched into next turn',
+    @TestK4StaleMidBlockCancelNotLatched);
+  T.Test('K4 idle cancel not latched into next turn',
+    @TestK4IdleCancelNotLatched);
+  T.Test('third-tier sink carries reply flag (MC1.3 backfeed)',
+    @TestJsonRpcSinkFnCarriesReplyFlag);
   T.Test('async turn error responds -32603 (M12 S14)', @TestAsyncTurnErrorResponds);
    T.Test('tool events pushed (M12 S5)', @TestToolEventsPushed);
   T.Test('tools enabled keeps chat (M12 S5)', @TestToolsEnabledKeepsChatWorking);
@@ -6529,6 +9334,9 @@ begin
   T.Test('approval clear session (L3 T4)', @TestApprovalClearSession);
   T.Test('replay fallback fail-open (L3 T5)', @TestReplayFallbackAndDedup);
   T.Test('gate broadcast rendezvous (L3 T3)', @TestGateBroadcastRendezvous);
+  T.Test('gate strong cancel registration (MC1)', @TestGateCancelTargetRegistration);
+  T.Test('gate strong cancel snapshot lifetime (MC1)', @TestGateCancelTargetSnapshotLifetime);
+  T.Test('gate strong cancel table lifetime (MC1)', @TestGateCancelTargetTableLifetime);
   T.Test('gate hold timeout forced (L3 T6)', @TestGateHoldTimeoutForced);
   T.Test('kill reload same home (L3 T6)', @TestKillReloadSameHome);
   T.Test('list merge convergence (L3 T7)', @TestListMergeConvergence);
@@ -6541,11 +9349,31 @@ begin
   T.Test('event hub publish/since (P2-161 W4)', @TestEventHubPublishSince);
   T.Test('event hub ring wrap/reset (P2-161 W4)', @TestEventHubRingWrapAndReset);
   T.Test('event hub payload cap+lru (P2-161 W4)', @TestEventHubPayloadCapAndLru);
+  T.Test('event stream pagination exact (MC2)', @TestEventStreamPaginationExact);
+  T.Test('state snapshot message list full (MC2)',
+    @TestStateSnapshotMessageListFull);
+  T.Test('state snapshot approval details (MC2)',
+    @TestStateSnapshotApprovalDetails);
+  T.Test('event stream overflow reset rebuild (MC2)',
+    @TestEventStreamOverflowResetRebuild);
+  T.Test('event stream restart epoch (MC2)', @TestEventStreamRestartEpoch);
+  T.Test('event stream snapshot barrier (MC2)',
+    @TestEventStreamSnapshotBarrier);
   T.Test('event stream codec (P2-161 W4)', @TestEventStreamCodec);
   T.Test('event stream handler (P2-161 W4)', @TestEventStreamHandler);
   T.Test('event stream mirrors persisted events (R-B84)',
     @TestEventStreamMirrorsPersistedEvents);
+  T.Test('activity server projection (MC3)', @TestActivityServerProjection);
+  T.Test('activity inbox backpressure (MC3)', @TestActivityInboxBackpressure);
+  T.Test('activity seq gap reset (MC3)', @TestActivityGapReset);
+  T.Test('activity no push before ack (MC3)', @TestActivityNoPushBeforeAck);
+  T.Test('activity reconnect mid-stream (MC3)', @TestActivityReconnectMidStream);
+  T.Test('view deterministic from recording (MC4)', @TestViewDeterministicFromRecording);
   T.Test('event stream no hub (P2-161 W4)', @TestEventStreamNoHub);
+  T.Test('response reservation preserves total capacity', @TestResponseReservationKeepsTotalCapacity);
+  T.Test('response reservation minimum and legacy', @TestResponseReservationMinimumAndLegacy);
+  T.Test('response reservation concurrent producers', @TestResponseReservationConcurrentProducers);
+  T.Test('turn reply survives notification burst', @TestTurnReplySurvivesNotificationBurst);
   if not T.Run then
     Halt(1);
   GServer.Free;

@@ -49,22 +49,31 @@ type
 
   TEventStreamEvents = array of TEventStreamEvent;
 
+  { MC2：hub 代际（daemon 重启判别；旧端忽略，新端请求回送）。 }
   TEventStreamReply = record
     Cursor: Int64;
     Reset: Boolean;
     Heartbeat: Boolean;
     TsMs: Int64;
+    Epoch: string;
     HasSnapshot: Boolean;
+    { MC2：快照与边界 cursor 是否精确一致（发布屏障 seqlock 收敛）。 }
+    SnapshotExact: Boolean;
     Snapshot: string;
     Events: TEventStreamEvents;
   end;
 
-{ 请求 params 构造（cursor 恒送；max<=0 不送，服务端取默认）。 }
+{ 请求 params 构造（cursor 恒送；max<=0 不送，服务端取默认）。
+  Ex 版带 hub epoch（空=旧客户端语义，服务端不做代际判别）。 }
+function EventStreamParamsJsonEx(const ASessionId: string; ACursor: Int64;
+  AMax: Integer; const AEpoch: string): string;
 function EventStreamParamsJson(const ASessionId: string; ACursor: Int64;
   AMax: Integer): string;
 
 { 请求 params 解析：sessionId 必需；cursor 缺省 0；max 缺省/越界收敛到
-  [1, kEventStreamMaxMax]。坏 JSON/根非对象/缺 sessionId → False。 }
+  [1, kEventStreamMaxMax]；epoch 缺省空。坏 JSON/根非对象/缺 sessionId → False。 }
+function ParseEventStreamParamsEx(const AJson: string; out ASessionId: string;
+  out ACursor: Int64; out AMax: Integer; out AEpoch: string): Boolean;
 function ParseEventStreamParams(const AJson: string; out ASessionId: string;
   out ACursor: Int64; out AMax: Integer): Boolean;
 
@@ -76,8 +85,8 @@ function ParseEventStreamReply(const AJson: string; out AReply: TEventStreamRepl
 
 implementation
 
-function EventStreamParamsJson(const ASessionId: string; ACursor: Int64;
-  AMax: Integer): string;
+function EventStreamParamsJsonEx(const ASessionId: string; ACursor: Int64;
+  AMax: Integer; const AEpoch: string): string;
 var
   B: IJsonBuilder;
 begin
@@ -92,12 +101,23 @@ begin
     B.Key('max');
     B.Int(AMax);
   end;
+  if AEpoch <> '' then
+  begin
+    B.Key('epoch');
+    B.Str(AEpoch);
+  end;
   B.EndObject;
   Result := B.ToString;
 end;
 
-function ParseEventStreamParams(const AJson: string; out ASessionId: string;
-  out ACursor: Int64; out AMax: Integer): Boolean;
+function EventStreamParamsJson(const ASessionId: string; ACursor: Int64;
+  AMax: Integer): string;
+begin
+  Result := EventStreamParamsJsonEx(ASessionId, ACursor, AMax, '');
+end;
+
+function ParseEventStreamParamsEx(const AJson: string; out ASessionId: string;
+  out ACursor: Int64; out AMax: Integer; out AEpoch: string): Boolean;
 var
   Doc: IJsonDocument;
   Root, V: TJsonValue;
@@ -106,6 +126,7 @@ begin
   ASessionId := '';
   ACursor := 0;
   AMax := kEventStreamDefaultMax;
+  AEpoch := '';
   Result := False;
   if Trim(AJson) = '' then
     Exit;
@@ -135,7 +156,18 @@ begin
     else
       AMax := Integer(LMax);
   end;
+  V := Root.ObjectGet('epoch');
+  if V.IsValid and (V.Kind = jnkString) then
+    AEpoch := V.AsStr.ToString;
   Result := True;
+end;
+
+function ParseEventStreamParams(const AJson: string; out ASessionId: string;
+  out ACursor: Int64; out AMax: Integer): Boolean;
+var
+  LEpoch: string;
+begin
+  Result := ParseEventStreamParamsEx(AJson, ASessionId, ACursor, AMax, LEpoch);
 end;
 
 function EncodeEventStreamReply(const AReply: TEventStreamReply): string;
@@ -153,10 +185,17 @@ begin
   B.Bool(AReply.Heartbeat);
   B.Key('tsMs');
   B.Int(AReply.TsMs);
+  if AReply.Epoch <> '' then
+  begin
+    B.Key('epoch');
+    B.Str(AReply.Epoch);
+  end;
   if AReply.HasSnapshot then
   begin
     B.Key('snapshot');
     B.RawJson(AReply.Snapshot);
+    B.Key('snapshotExact');
+    B.Bool(AReply.SnapshotExact);
   end;
   B.Key('events');
   B.BeginArray;
@@ -212,6 +251,12 @@ begin
   V := Root.ObjectGet('tsMs');
   if V.IsValid and V.IsInt then
     AReply.TsMs := V.AsInt;
+  V := Root.ObjectGet('epoch');
+  if V.IsValid and (V.Kind = jnkString) then
+    AReply.Epoch := V.AsStr.ToString;
+  V := Root.ObjectGet('snapshotExact');
+  if V.IsValid and V.IsBool then
+    AReply.SnapshotExact := V.AsBool;
   V := Root.ObjectGet('snapshot');
   if V.IsValid then
   begin

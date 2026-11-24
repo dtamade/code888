@@ -17488,3 +17488,265 @@
 - 范围核对：只改 10 个文档/入口/日志文件；产品 `src/`、`tests/`、Makefile、core 与 benchmark 阈值零改动。没有新增测试条目或依赖边，没有重跑全量产品测试，也没有宣称 MC1–MC5 已实现。
 - 结论：MC0 规划纠偏与执行安排完成；显式提交为 `docs(server): 修订手机协同规划与验收顺序`，提交号以 git 历史为准。本轮只读证据任务均完成，未修改其他仓。
 - 下一步：MC1.1 先在 `tests/server/test_http.lpr` 建立跨请求会话门，再扩展真实 WS 流中控制与 daemon 断线接续门；取得实际基线后才实施共享 owner/lease，不先写 App 界面。
+
+## R-B85-MC1.1 — 服务端会话作用域与控制面失败优先（2026-11-19）
+
+- 时间：2026-11-19 21:26 CST 开始。
+- 目标：按主规划 §6e.5 写真实 HTTP 跨请求会话门，记录红态后推进最小所有权修复；慢流控制以显式屏障验证，不将快 fake turn 通过报成完整 MC1 或 App 完成。
+- 基线：code888 `76e5c04f`，主树干净；使用原生工具创建隔离 worktree `/home/dtamade/.local/share/opencode/worktree/70e852/mc1-session-ownership-20261119`，主树未改。
+- 依赖：`make check-core` 初检 RC=0，但共享 core 有他人未提交的 `http.middleware.auth` 修改。后续构建通过 `NEXTPAS_CORE` 指向已有干净检出 `/home/dtamade/projects/nextPas/.worktrees/async-io-capacity-baseline-20261119/core`，其 HEAD 与共享 main 同为 `d7cf92ccb8a8`；只读复用，不改、不删他人 worktree。
+- 计划：①编译并跑未修改的 HTTP/auth 窄基线；②新增作用域门并确认真实红因；③收敛请求/连接与会话 owner、保持授权隔离；④负控与受影响 server 门；⑤文档/依赖同步与阶段收口。当前只启动 server 模块。
+- 开工时状态：尚未新增产品测试或修改产品代码；core 依赖检查不等于产品验证通过。后续实现/红绿记录如下。
+- 构建准备纠正：首次直接构建绝对二进制目标因新 worktree 缺 `build/lib` 失败（RC=2，尚非行为红门）；检查目录后运行既有 `make dirs`，同一干净 core 下重编 RC=0。后续首建命令先含 `dirs`，不改 Makefile 掩盖环境准备步骤。
+- 已跑基线与红门：原 bearer 三例 **3/0/0，RC=0**；新增 `http rpc session survives requests (MC1.1)` 编译 RC=0，实跑 **0/1/0，RC=1**，准确报 `unknown session: mc1-scope`。包含新门的 HTTP 全套 **90/1/6，RC=1**，唯一失败是新门，产品代码仍未改。日志 `build/logs/mc1/{baseline-bearer,scope-red,http-red-suite}.log`。
+- 红门设计约束：scope 用例还要求跨请求 cancel→state 保留原 runtime 的 Cancelled 状态，防止每请求自动 load 从磁盘重建为 Idle 的伪修复；该后半段在原缺陷上尚不可达，修复时必须单独验证。
+- 顺序修正（源码与只读复核一致）：`TTurnMachine.LeaveSegment` 当前 no-op，段内 done 还可能释放宿主回调数据；因此先加 MC1.0 runtime scope factory 前置并独立验收，再回 server owner。原 HTTP 红门只暂存于本刀 stash `0b2babec62023aa9e17125235095a3c6fbcf5a0a`，另有 `build/logs/mc1/http-scope-red.patch`；不是修复，也不计为通过。不消费新 runtime API 前先使其自身测试、契约与提交闭环。
+- MC1.0 红绿：先新增 runtime 测试，初次把 `IEvent.Reset` 误写为 `ResetEvent` 的夹具编译错误已纠正，不计行为红；随后仅缺 `SetTurnSegmentScope` 的 API 编译门红。最小 API 装配可编译但尚未驱动 scope 时，四条行为门准确 **0/4/0、RC=1**；实现后 **4/0/0、RC=0**。
+- MC1.0 修法：scope factory 返回 `IInterface` guard；机器构造时快照配置，同步/首段/续跑各自持本线程局部 guard，在机器执行票归还后释放；不从完成后可能改装/释放的 runner 或 turn data 再读 leave。旧 `SetTurnSegment` 的 enter-only 续跑行为保留，两个 setter 互斥，无新增线程/IO/底层依赖。
+- 负控：撤 factory 调用→**0/4/0、RC=1**；恢复并故意在同步 body 前释放 guard→**0/2/0、RC=1**（精确报 provider 不在 scope）；已还原并重编。日志 `segment-{behavior-red,green,negative,early-release}.log`。
+- 扩大回归：`make test-runtime test-server` **RC=0**，runtime 14 套件与 server 8 套件均通过，server 原有 6 条外部重入用例仍跳过。独立只读审查未发现本切片阻塞问题，另核对既有二进制释放顺序；未把 factory 自身抛错或 guard 持宿主最后强引用的析构场景声称为实跑覆盖。
+- 后续：公共 runtime 接口变更，进入全量/静态门验证后先独立提交 MC1.0；HTTP 红门保持未解决，恢复它后再做 owner/lease，不在同次提交夹带 server 半成品。
+- 验证隔离纠正：借用的 core baseline 工作树在运行期间从 `d7cf92ccb8a8` 前进到 `100a94635417`，本轮未核实其 HEAD 变更来源，干净并不等于不可变；停止借用，最终改为本任务独占 `/home/dtamade/.cache/gotmp/opencode/mc1-core-verify-100a94-20261119/core`，固定 `100a94635417fd07ebfd8039ad47bd3fdd919b36` 并在全量前后验证 HEAD/工作树不变。未改 core 源码，也未覆盖共享 main 的 auth WIP。
+- 初次全量失败保留：继承应用环境时 `FULL=1 make test` RC=2（报告 82 块、3756 通过/4 失败/6 跳过），失败是 4 条 CLI 用例。未改基线 `76e5c04f` 在同 CWD/继承环境也复现 small-provider 失败；隔离应用 HOME/临时目录/模型凭据后，基线和修改版 phase1 均 **243/0/0、RC=0**。不把其他三条初始失败逐项归因为已证明的产品原因，不改 CLI 源码或断言。
+- 工具与资源前置：隔离 HOME 最初导致 FPC 找不到 system unit，按原编译器配置做只读副本后解决；私有 Git 夹具配置提供测试身份，未改用户 git config。软链接 TMPDIR 使 Git canonical path 用例失败，改为真实 `/home/dtamade/.cache/gotmp/opencode/m1v`。`/tmp` 一度满盘，新增依赖检出失败，BUF 门出现 2/6 返回；后续可用空间恢复时同 BUF 门独立通过。原 RPC 错误正文未捕获，不能把该次 BUF 失败断言为已定位的产品缺陷。
+- 保留异常事实：本任务原 `/tmp/opencode/mc1-core-verify-d7cf92-20261119` 后续发现路径已不存在，git 仍列为 prunable；尝试搬移前的存在性断言失败，未执行 move/remove/prune，删除来源未核实。对照编译曾出现 FPC VFS 零值符号归属错误，重新按固定提交、独立编译产物和既有 HTTP 编译顺序后完成；不把它算作本 runtime 修改的修复。
+- 最终静态验证：固定 core `100a94635417` 下 `FULL=1 make check` **RC=0**（含 modules/duplication/docs/web-ui），源代码随后未变。最终全量以私有应用 HOME/XDG、真实 TMPDIR、去除模型凭据环境、保留 FPC 配置与 Git 夹具身份运行 `FULL=1 make test`，**RC=0：87 块、3831 通过、0 失败、6 跳过，988.4s**；`/tmp` 全程最小可用 698118144 字节，core 前后 HEAD 相同且干净。完整条件与各次退出码在 `build/logs/mc1/final-verification.json`，原失败日志未覆盖。
+- 热路径补验：既有 `FULL=1 make bench-turn`（N=64、delay=300ms、pool=8）**RC=0，64/64 完成**，预算/阈值未改。它不覆盖手机端或新 scope opt-in 的端到端性能，不据此声称 MC3 性能达标。
+- 收口范围：只完成 MC1.0 runtime 前置，待文档检查后显式提交；HTTP 新红门仍保留在 stash，不在这次全量的注册项中，不能据全量绿声称 HTTP 作用域已修。下一刀恢复原文、重编复现，再做 server owner/lease。
+- 最终文档收尾：`make docs-check` / `make check-duplication` / `git diff --check` 均 **RC=0**，GEN=4008。23:51 CST 完成此切片验证与文档收口；提交时间与提交号以 git 历史为准。
+- 集成边界：MC1.0 在 `task/mc1-session-ownership-20261119` 独立提交，继续保留隔离工作树；本次不把未完成的 MC1 当作已集成到主树。原主工作树检查仍干净，未执行 merge、worktree remove 或 branch 删除。下一刀从本提交继续恢复 server 红门并实现 owner/lease。
+
+## R-B85-MC1.2 — 共享 owner 生产接线（2026-11-20，已验收，独立分支）
+
+- 时间：开始 2026-11-20 02:03；结束 2026-11-20 06:37 CST（最终产品门已结束，随后文档核对与本地提交）。
+- 目标：恢复 HTTP 红门并完成 server registry/owner/operation → agent/HTTP/daemon 接线；不把本切片当作完整 MC1、恢复协议或 App 完成。
+- 基线：工作分支 `task/mc1-session-ownership-20261119` / HEAD `f4d09df4`；原有未提交 Makefile、gate、agent/http 测试与新增 sessions 单元/组件测试继续保留。其它两个 code888 worktree 只读检查干净，未改动或合并。
+- 已实跑红：`build/bin/test_http --filter 'http rpc session survives requests'` RC=1，0/1/0，准确返回 `unknown session: mc1-scope`。
+- 实现进行中：连接 `FEntries` 改持 registry owner lease；creating 槽在 builder 前认领，创建/加载/重载经共享入口；daemon 各传输共用 canonical config/provider/tools/审批/断点/hub/stop。payload 观察者属于 owner，连接只处理过滤与回包。异步 context/执行段通过强引用保活 operation，并保存恢复 TLS。
+- 静态审查发现并修正：operation 原持有原生读锁，最后取消快照/异步线程可能异线程释放；现改为 payload 强引用与执行阶段标记，execution 后 reload 拒绝，原生 pin 只留在调用线程。此项尚待新增行为门验收，不能只凭源码称已闭环。
+- 第一轮验证：固定 core `/home/dtamade/.cache/gotmp/opencode/mc1-core-verify-100a94-20261119/core` 编译接线成功；HTTP focused 1/0/0。agent 首跑 152/3/0，三处回归为复用误计 contention、门占用 stale 标记和额外 sink 事件改变响应顺序；修正后 agent 全套 **155/0/0**。daemon 首跑 **85/0/0**；HTTP 全套首次 42s 预算用尽（RC=124），没有计绿，改用有界 180s 等待并保留日志。
+- 日志：`build/logs/mc1-owner/` 中 `http-wiring-first.log`、`agent-wiring-first.log`、`agent-wiring-green.log`、`daemon-wiring-first.log`、`http-wiring-suite.log`；首轮失败不覆盖。
+- 下一步：完成 owner/agent 并发与释放审查、新增集成门及负控，修复剩余问题，同步契约/登记后执行静态与扩大回归。WS 生成期间控制、重试幂等、完整恢复仍在后续 MC 切片；当前没有该链路通过的声明。
+- 第二阶段验收：新增门由主线程在固定 core `100a94635417` 重编并实跑 **19/0/0**，含并发 creating/失败唤醒、owner 跨连接/磁盘归属、2305 条截窗水位、hub 单次发布、异线程取消引用、真实 runtime done 屏障/异常，以及 queued unbind/reload 锁序。该结果取自 `owner-integration-first.log`，没有将子代理默认 core 的联调结果混入本轮固定基座证据。
+- 审查修复：将 bind/unbind 分派移到统一 `PinRead` 之前，消除“读 pin 等 gate / reload 持 gate 等写 pin”的循环等待；context 终态清理分层 `finally`，尾帧/统计异常不能跳过 operation 与在飞释放。移除构造器持久写入 threadvar 的旧装配，改由明确 Handle/执行段作用域设置恢复。
+- 负控四组均实跑红后还原：HTTP 改回每请求私有 registry→`unknown session`；撤 execution 阶段拒绝→替换异常门红；hub 双 publish→期望 1 实际 2；把读 pin 放回 unbind 等 gate 之前→5s 有界锁序门红，夹具仍完成清理。日志分别为 `negative-private-owner.log`、`negative-stage.log`、`negative-double-publish.log`、`negative-bind-pin.log`。还原后已核对 HTTP 两处共享 registry、单 publish、execution 拒绝和 gate-before-pin 源码，下一阶段统一重编复绿。
+- 夹具隔离：HTTP 全套首轮 90/1/6 的唯一失败为前序 peer 测试注册 `peer-slow` 污染新门的默认文本预期；新门现在局部保存/恢复 fake registry，并分默认 router/canonical provider 两种装配断言。修正夹具首次 focused 又暴露 fake 尚未注册的异常，已按 `ProviderRegistered` 分支修正；不把这两次当产品链路失败或掩去日志。后续 focused 1/0，agent 最新 155/0。
+- 扩大验证开始：`FULL=1 make check` 在私有 HOME/XDG/Git 夹具身份、真实磁盘 TMPDIR 与固定 core 上后台运行（shell `sh_1f5313f67001dNx2StL5lw7Xe0`）；环境清单 `verification-environment.json`、结果 `final-check.{log,json}`。当前 `/tmp` 仅约 188MiB 可用，故不把临时根放在 `/tmp`，没有删除任何其它会话数据。最终结果待完成，不提前计绿。
+- 静态扩大门结果：上述 `FULL=1 make check` **RC=0，348.2s**；包括模块/allowlist、重复实现、文档、core 门与真实 daemon 同端口 PWA 路由。生产/测试源码随后冻结，文档收口后再做文档核对。
+- 全量验收调度自纠：主代理误重复启动两份 `make test`，共用日志和夹具；两次均精确停止本次任务进程组（1381342/1382394，RC=143），日志重命名为 `invalid-duplicate-full-test.log`，**整轮无效、不采用通过数**，没有影响用户/其它会话进程。重新创建私有验证 HOME/TMPDIR，加入非阻塞文件锁防止重复启动；唯一有效运行 shell 为 `sh_1f53926d5001Skc6wD4UMYFfH0`，结果只认 `final-full-test-single.{log,json}`，环境 `verification-environment-final.json`。源码 SHA256 前后比对写入结果，等待完成。
+- 最终传输审查新增 P2：公开入口重复的 `AEventHub=nil` 会在 `SetEventHub` 清空连接视图，尽管共享 registry 已有 canonical hub；生产 accept 链显式传同 hub 不触发，但合法复用入口会退化 cursor=0。独立 probe `probes/mc12_canonical_hub.lpr` 动态准确红 **0/1/0**（期望 cursor 1，实际 0）；私有编译副本仅增加 shared+nil 早退后 **1/0/0**。日志 `hub-probe-{red,green}{,-build}.log`。为保持在跑全量源码不变，尚未把这一行修正落入工作树；全量结束后须将门迁入 `test_sessions`、落修正、移除临时 probe，并补跑 server 与相关静态门，不能把副本复绿当作主树已修。
+- 首轮完整回归未通过：`final-full-test-single.json` RC=2 / 944.3s / source_unchanged=true。已结束套件汇总 76 块、3314 passed，但 daemon 套件没有汇总就因错误 124 超时，原始日志还明确有 W4 断言失败；因此不能引用 JSON 的 failed=0 声称无失败。该轮并未执行余下套件，保留原日志而不覆盖。
+- W4 根因实证与修复：先给旧 wire 夹具补整个场景的 `finally` shutdown、私有 TempDir 和失败原文，错误从 600s 超时变为约 68ms 有界返回。捕获的两帧分别为 `session_state: Cancelled` 与 `turn-cancelled`，证明是本轮把 sink 路 idle cancel 也切成同步 `Cancel` 的兼容回归。恢复“sink 路 RequestCancel；直回且 idle 才 Cancel”，原一事件断言不放宽，门恢复 **1/0/0**。日志 `w4-bounded-red.log` / `w4-final.log`。
+- 最终寿命审查新增 P2：metrics done hook 抛异常时，context/registry/在飞虽归零，异常仍会越过 runtime `StopNow` 的机器 owner 票归还。新增 pump 实际析构信号后旧实现准确红（`machine-release-red.log`），不再把计数归零当析构证据。server 完成回调现在在 `finally` 清理后隔离外抛异常，保证正常返回 runtime；未改 runtime 模块。canonical hub 缺省门已迁入 `test_sessions`，临时 hub probe 已移除。
+- 新主工作树专项门：固定 core 重编后 owner **20/0/0**（含实际 pump 析构与 nil hub）、agent **155/0/0**、W4 **1/0/0**，均 RC=0，记录在 `owner-final.log`、`agent-final.log`、`w4-final.log`。此前私有副本结果与主工作树结果严格分开。
+- 资源/工具链自纠：共享 `/tmp` 已满，shell heredoc 在执行前即失败；没有清理其它会话目录。改用仅当前验证进程可见的 bwrap bind，将私有真实磁盘目录映射为 `/tmp`，保留 uid=1000；首个构建暴露 `/dev/null` 权限问题，显式 `--dev-bind /dev /dev` 后解决。后续构建发现私有 FPC 配置读取异常，检查/重新复制原配置后复绿，不推断删除来源。最终 runner 将编译器 HOME 与可变测试 HOME 分离，Git 夹具配置亦独立保存，避免验证资源被夹具污染。
+- 最后阶段 runner `probes/mc12_verify.py` 带非阻塞锁、真实私有 TMPDIR/进程级 `/tmp` 映射、固定 core 前后 HEAD 与完整 server/test 源码 SHA256 校验，先运行 `test-server`（shell `sh_1f55a9663001Ts6crVMxAJlPJa`）。结果待返回；后续只认 `final-v2-*.{log,json}`，不会把上述失败轮拼成一次完整通过。
+- 私有 `/tmp` 下首轮模块回归 RC=2 / 72.3s：4 个 summary 块、277 passed、1 failed，唯一失败为旧 F9 夹具的 PumpLost>0。失败日志与元数据另存 `module-first-f9-*`。专项复现显示关闭前 Enqueued=Flushed=259953、PumpLost=DetachLost=0，证明所有字节已经送达，“先等 turn 再关闭”仍未强制造成测试所需的写失败，不能把 PumpLost=0 认定为记账 bug。
+- F9 改为可证伪边界：通过与已有 RunConnWriter 同类的零行为直驱缝 `ReactorPumpQueueForTest` 调用原生产泵，不注册连接或 poller；真实已关闭 TCP 端 + 一个私有队列帧，精确断言出队、PumpLost=83、Flushed/DetachLost=0。门先绿；临时去掉生产泵失败/closed 两臂的计数后准确红（期望 83、实际 0），还原 SHA256 逐字节一致。记录 `f9-controlled-green.log`、`f9-negative-counter.log`、`f9-restoration.sha256`。未改生产计数或降低 C9/F10 等负载预算；fixture 施工中的字段/计数开关错误不算产品行为红。
+- 当前重新执行完整 `test-server`（shell `sh_1f57759b3001I2iD085yuLZhvo`）；通过后继续静态与全量，尚未提交或标 MC1.2 验收完成。
+- 该轮模块已通过 daemon 等前 6 个套件（299 passed、无失败行），但 HTTP 在 peer matrix 中被 600s 截断，RC=2 / 683.9s；归档为 `module-http-timeout*`。不能将已结束套件的 failed=0 当作整个模块通过。
+- HTTP 进一步定位：实际下一用例为 TCP peer matrix，并非 healthz/UDS。补上 PeerRpc/PeerDrain 的真实 socket 读截止时间、load 总预算，以及断言失败时走既有内部 control dispatcher 停当前 fixture daemon 的 finally；原场景遂在约 9.86s 报出真正失败：S4 shed=0。源码静态核读同时确认固定 core 的 `FillUnixSockAddr` 已在 107 字节以上明确拒绝并保留 NUL，未给生产 daemon 增加路径别名或 healthcheck/provider 配置依赖。
+- S4 根因是串行“auth/create/turn”把磁盘准备开销混入 offered load；真实磁盘上旧发送速率不足以形成洪泛。现先准备所有独立连接/会话，再取计数基线、集中发 turn 并保持连接至终态；N、调度帽、非零且不超上限的 shed、终态总数守恒断言均未降低。focused **1/0/0、约 10.14s**，日志 `peer-bounded-repro.log` / `peer-burst-green.log`。这不替代 MC1.3 的建流后断开发起端门。
+- 现冻结上述源码重跑完整 `test-server`（shell `sh_1f5973da7001aTwfrJsrbZoF10`）；后续步骤仍为 `python3 probes/mc12_verify.py check test`，完成后更新契约/路线图验收状态并提交当前分支，不合 main、不删 worktree。
+- **模块最终通过**：该次 `FULL=1 make test-server` **RC=0，143.7s，9 个套件、420 passed / 0 failed / 6 skipped，failure_lines=0**。server/test 源码摘要前后相同，core 前后均 `100a94635417` 且工作树干净。6 个跳过沿用 HTTP 公网/跨主机等环境门，不视为这些能力通过。结果 `final-v2-test-server.{log,json}`，配套元数据已留存为 `module-final-{environment,source}.json`。
+- 已启动最终 `python3 probes/mc12_verify.py check test`（shell `sh_1f59da74b001ebE7ozCWvcmcZY`），在同一冻结源码、相同固定 core 与隔离约束下串行运行完整静态和应用全量。此时仍未提交、未标 MC1.2 DONE；只在该轮结果返回并核对后收口，避免把模块通过当作应用全量通过。
+- 该轮 **最终静态 RC=0 / 353.2s**，源码摘要相同、core 100a94635417 前后干净。应用全量随后停在 Git：RC=2 / 292.7s / 6 块、780 passed / 2 failed；失败为两个空仓 Log 门。server 及 Git adapter、Git 测试源未变，Git 目标闭包只含 protocol/workspace.git，不依赖 server；相同环境的命名空间内外均复现，未归因为 bwrap 路径。
+- Git 失败的配置对照：最终 runner 为隔离身份只设置独立 `GIT_CONFIG_GLOBAL`，没有同时提供 `$HOME/.gitconfig`；复制同一份夹具配置到 HOME 后两个空仓门立刻通过，移走 HOME 副本又准确复现，再恢复后 Git 全套 **42/0/0**，且两份配置字节一致。记录 `git-empty-{native,private-tmp}.log`、`git-home-config-{empty,large}.log`、`git-missing-home-negative.log`、`git-suite-home-config.log`。修 runner 同时提供 HOME 副本，未改 Git 产品模块；失败轮另存 `full-git-fixture-*`，不覆盖。
+- 保留最终静态的有效通过结果（产品/测试源码未变），以修正后的完整隔离配置单独重跑 `python3 probes/mc12_verify.py test`（shell `sh_1f5aedce5001kGU3L3xWarrhxz`）。仍待全量结果，不把 Git focused 或 server 模块绿色替代全量绿色。
+- 该轮应用全量 RC=2 / 418.1s / 77 块、3398 passed / 1 failed，core 干净且源码未变；Git 已通过，唯一失败为原 F10 健康连接收不到 turn 回复。数据为 completed=49/running=0、无错误响应，不能据此直接称“池阻塞”。失败轮已归档 `full-f10-queue-*`。
+- F10 定位到真实产品缺口：临时仅跟踪健康 `tb` 回复入队，复现 `bytes=716906 closed=FALSE full=TRUE`；三次原配置复现退出码为 0/0/1（`f10-trace-repeat-*.log`），失败时已经完成全部执行而终态被通知占位挤掉。临时跟踪代码在修复前已删除并以 SHA256 核对逐字节还原，未靠调高队列或延长 30s 读取门糊绿。
+- 必要修复限定 server 模块：原一个 core IChannel、总容量 N、FIFO 均不变；daemon 两处出站构造显式启用响应保留额度，普通通知最多占 N−1，reply 可用所有余量；旧构造器/入站 inbox 默认不启用。新增 `TryEnqueueReply` 并接同步/异步/错误/控制/shed 回包，普通入队/出队额度与字节记账以实例 mutex 配对。不增加线程/通道/阻塞重试，不声称任意多个并发 reply 都不满；MC1.3 的接纳/关联预算仍未完成。五仓核读与选择理由已补入主规划 §6e.5，契约在 server §9.45。
+- 红绿证据：缺 API 编译日志同时出现夹具 TFake 导入错误，后者纠正后不计为产品行为红；随后组件配额门绿而真实同步回包门 **0/1/0**、两条实际异步 done 预填门 **0/2/0**。接入显式 reply 入口后组件 **3/0**、同步 **1/0**、实际异步 **2/0**。新增总容量/FIFO、容量1/旧模式、并发数据生产者、真实同步回包四条注册门；既有异步门也改为 4 槽通知预填。GEN=4036。
+- 修复后主线程实跑 agent **159/0/0**、owner **20/0/0**，F10 原场景连续三次 **1/0/0**（约 2.18/2.38/2.51s）。另逐字节确认 F10 fixture 主体与 HEAD 相同，runtime.sched 限额文件未改，`f10-fixture-unchanged.sha256` 留证。新增队列锁序/Closed 分桶/预算/FIFO 的独立只读审查未报告新增 P0/P1/P2；这是静态结果，不替代动态门。
+- 新源码现重跑完整 server（shell `sh_1f5da64e0001n7BxBywNTNjWcJ`），通过后重新跑静态与应用全量；先前 420/0/6 和静态绿色均早于本次必要修复，不再作为新源码的最终验收。仍未提交、未标 MC1.2 DONE。
+- **响应保留后的模块完整验收通过**：该轮 `FULL=1 make test-server` **RC=0 / 168.0s / 9 套件、424 passed / 0 failed / 6 skipped**，failure_lines=0；server/test 源码摘要前后一致，core 仍为 100a94635417 且前后工作树干净。元数据另存 `module-response-reserved-{environment,source}.json`，不覆盖旧 420 门对应的历史环境。
+- 已启动响应保留版最终 `python3 probes/mc12_verify.py check test`（shell `sh_1f5e00a2a001n20Ks0CWuBCiZL`），Git 配置同时提供独立 global 路径与 HOME 副本、FPC HOME 单独冻结，私有进程级 `/tmp` 与固定 core 均沿用。此轮尚未返回，不把 424 模块绿色当作应用全量绿色；等待完成后才更新 DONE 与提交。
+- **最终验收完成**：上述同一冻结版本完整静态 **RC=0 / 341.8s**；应用全量 **RC=0 / 800.5s / 88 套件、3859 passed / 0 failed / 6 skipped**，failure_lines=0。源码摘要前后一致；core 前后均 `100a94635417fd07ebfd8039ad47bd3fdd919b36` 且工作树干净。没有将失败轮的局部结果拼接成全量通过；完整成功轮见 `final-v2-{check,test}.{log,json}`，模块成功轮为 `final-v2-test-server.{log,json}`。
+- 六项跳过严格对应既有 gated 1–6：public hub、cross-host、QUIC facade、chaos link、tenant scale、audit DB 的 opt-in 环境未配置；不将这些门当作通过。全量与模块、静态的成功记录已聚合到 `build/logs/mc1-owner/acceptance.json`，收口时再次将当前产品/测试源码逐项对照其 SHA256，全部相同。
+- 临时验证 runner 已归档为 `build/logs/mc1-owner/verification-runner.py`，仓内临时 `probes/mc12_verify.py` 已移除；验证环境/失败日志保留，不提交生成物。应用改动只在当前 server 模块及相关测试、Makefile/登记/契约，没有修改 Git 产品代码、runtime 源码或 core；没有合 main、删除分支/worktree、清理其它会话 `/tmp` 数据。
+- 收口边界：MC1.2 owner/lease、统一 canonical 装配、强取消快照、实际执行段寿命、事件单次镜像与原总容量内的响应保留均已验收；本轮文档将 MC1.2 勾选完成。MC1.1 的 WS/断线门、MC1.3–MC1.5、完整恢复、R-B82 与 App 仍按主规划未完成，不据本次全量绿色作扩大完成声明。
+- 下一步唯一：MC1.3 先以真实建流后屏障验证同 WS 控制与原连接断开存活，再实现异步读帧/执行分离、单写出口、接纳/回包关联预算；当前工作分支保留，提交号与提交时刻以 git 历史为准。
+- 最终文档复核 `make docs-check` **RC=0**（GEN=4036、相对链接与登记一致），`git diff --check` 干净；收口时再次核对产品/测试源码摘要一致。按项目提交纪律仅在当前工作分支做本地提交，main 与 baseline 工作树保持未改，后续合并/清理未获本轮授权也未执行。
+
+## R-B85-MC1.3 — 恢复异步控制主线（2026-11-20，进行中）
+
+- 时间：开始 2026-11-20（精确命令时刻随本轮日志）；本地切片结束 2026-11-20 22:30 CST。MC1.3整体尚未完成，进入core主线集成依赖等待。
+- 目标：同 WS 真实首 delta 后控制、发起端断开存活、单一 I/O owner 与回包预算；范围遵循 `codeServer888.md` §6e.5。
+- 基线：`29436b88`；恢复时工作树干净。上一轮实验补丁曾被撤除，本轮不将其当实现；保留已有红门日志，重新建设正确屏障夹具。
+- 当前：先并行核查 core 已提交公开接缝和五仓方案；主线恢复行为红门。未经当前源码验证不声称完成。
+- 恢复状态存 `task_plan.md`，新结论暂存 `findings.md`，收口后合并回权威主源。
+- 第一门已恢复并实红：新增共享 `tests/server/test_stream_fixture.pas`，首 delta 已交付后才进入独立结束屏障；WS 按 ID 收集回复，取消不自动释放屏障。固定 core 重编成功后 focused **0/1/0、RC=1、1.29s**，准确失败为流未释放前 state 回复读截止。日志 `build/logs/mc13/ws-red-1.log`；失败清理已完成，未挂起、未修改生产代码。
+- core 依赖在独立 `landing/mc13-accepted-http-20261120`（`/home/dtamade/projects/nextPas/.worktrees/mc13-accepted-http-20261120`）施工，未碰主树。新真实 accepted-prefix/WS迁移门先 **0/2/0**，最小复用 readiness 接缝后 **2/0/0、HEAPTRC OK、hygiene pass**。此时尚未扩大验证或提交，app 尚未消费。
+- 集成事实：core main `1083174943` 有他人未提交文件且领先 origin/main `f34e9c0318` 8个提交。core AGENTS 限只备 landing 候选；不会自行清理主树或 push main。先完成可审核候选，不能把局部两门绿色当 MC1.3 完成。
+- 断线新门固定旧 core 实红 **0/1/0、1.61s**，准确卡 B 的 `session/load`；断线前后未取消、任务仍在飞与provider恰1均已通过。修正普通 load 对已发布 owner 只取连接 lease（冷加载/fork仍取gate），同门 **1/0/0、71ms、RC=0**。该修正不消费新 core，日志 `disconnect-{red-1,first-fix}.log`；仍需负控与现有server回归。
+- 本轮应用双腿最终为自然完成／显式B取消各1门。gate恢复与断线RequestCancel负控均准确红，定点恢复后SHA256一致；冻结源码回归 agent **159/0/0**、owner **20/0/0**、daemon **87/0/0**，三套RC=0、源码摘要一致。独立只读审查未发现此窄修P0/P1/P2，日志 `build/logs/mc13/app-regression.json`。
+- core候选审查后的寿命红门 **2/3/0** 暴露最后worker丢wake、ownership提前取值和draining未复位；逐项修正后 **5/0/0**。真实worker升级第6门又暴露H1迁移前旧wake重复提交和worker完成提前关闭迁移延期窗口。gdb断点/栈证据留在core候选 `build/logs/mc13/accepted-worker-*`；两处真实问题修复后 **6/0/0、HEAPTRC OK**。
+- 冻结上述core源码后扩大门：net **65/0**、WS upgrade **10/0**、HTTP server **158/0**、prepend **5/0**，均RC=0、HEAPTRC OK；HTTP source-contract脚本RC=0，各focused前后hygiene pass，源码摘要一致。不是全core verify，更不是app WS已绿；本轮app仍未消费候选API。
+- core后续复查补出两处P2：旧有限watchdog跨轮关新socket、非poll session抛异常漏gate/close。先动态 **6/2/0**，再按运行隔离watchdog gate、异常仍走原结算后 **8/0/0**。watchdog用真实peer提前EOF判据，弃用会假绿的“owner未Done”判据。
+- 服务重启后从落盘状态继续，未重跑应用门。修正后core扩大门 `core-v2-regression.json`：net **65/0**、HTTP server **158/0**、WS upgrade **10/0**、WS session **10/0**，均RC=0、HEAPTRC OK，源码摘要一致。最后补普通HTTP真实worker deferred正文/ACK恰一次/keep-alive兼容门，新套件 **9/0/0、HEAPTRC OK、hygiene pass**；之后生产源码未变，不再重复该扩大回归。
+- 应用相关静态目标：docs-check（GEN4039）、check-modules、check-duplication、check-test-tempdir均已有通过证据。两次组合外层预算到期分别保留为RC=124，仅续跑未完成目标；没有拼成一次完整`make check`通过，也没有本轮应用全量通过声明。
+- core候选已本地提交 **`f3d9b978590c929c6fc4beb5a5c15b5f3a65a9cc`**，工作树干净。提交后 `make landing-check BASE_REF=main FOCUS=core/tests/nextpas.core.http/test_http_accepted ALLOW_PATHS=<15个实际变更路径>` **RC=0**，包含9/0、heaptrc0、hygiene及候选路径/clean检查；日志为core候选的`build/logs/mc13/landing-check.{log,json}`。没有push、合main或删除worktree。
+- 应用修复独立提交 **`65f437814ba62bd290658935348c8578e6d02789`**，只含活动owner附着修复、断线双腿与共享completion夹具／契约。后续WS红门和本轮状态另作测试/文档提交，避免把未解决的WS控制当成已通过的fix。
+- 在当前应用源码重新编译并运行尚未解决的WS门，**0/1/0、RC=1、1.31s**，仍准确失败在首delta后state回复读截止；日志`ws-current-red.log`。应用源码与已通过159/20/87回归摘要相同；core候选源码与其扩大门摘要相同，均再次核对。
+- 下一步与阻塞：按code888 AGENTS §7／§8及core AGENTS §2，core主树有他人未提交文件、main领先origin8提交，不能自行处理其改动或推main。须先由core主线负责人完成候选landing到origin/main，再登记能力并消费，继续同WS异步控制和有界接纳/回包预算。当前没有技术选型待用户重复决定；需要确认的是主线集成责任。MC1.4/MC2/R-B82/客户端/App仍未开始或未完成，不据本切片扩大完成声明。
+
+### 2026-11-21 — core 候选重放与交接
+
+- 时间为 02:10–02:22 CST。目标是在已提交的 core main 上重新形成可集成候选。主线从上次候选基线前进了 11 个提交，本地 `a7113fe257` 比远端已确认的 `5556622d20` 多一条 bigint 文档提交。
+- `git cherry-pick -x f3d9b97859` 在独立 `landing/mc13-accepted-http-20261121` 生成 `c90a7183c4`。位置为 `/home/dtamade/projects/nextPas/.worktrees/mc13-accepted-http-20261121`。15 个路径的 `git diff --binary` 逐字节一致，相对本地 main 领先 1、落后 0。原候选及应用源码均保留。
+- `make landing-check BASE_REF=main FOCUS=core/tests/nextpas.core.http/test_http_accepted ALLOW_PATHS=<候选的15条原有路径>` 通过，专项 9/0/0。五条 `make focused` 分别为 HTTP 158/0/0、TCP 65/0/0、WS 升级 10/0/0、WS 会话 10/0/0、H1 prepend 5/0/0。六套共 **257/0/0**，全部 heaptrc 零未释放。HTTP 源码契约门与 `bash scripts/backfeed-contract-check.sh --base main` 也通过。结果存候选的 `build/logs/mc13-replay/results.json`，验证前后候选源码、HEAD 与主线引用一致，工作树干净。
+- 固定应用 core `100a94635417` 的 `make check-core` 通过，191 项能力全部存在。core 主工作树仍有他人的在途改动，`origin/main` 仍为 `5556622d20`。交 core 主线负责人集成 `c90a7183c4`。应用在能力落地并登记后继续同 WS 流中控制和回包额度接线。
+- 本轮应用改动限于路线图与交接记录。`make docs-check` 通过，测试登记为 4039。候选的验证汇总保存在独立 core worktree。
+
+### 2026-11-21 — 安全发布独立 core 候选，保留并行改动
+
+- 时间：02:34 CST 开始，合入等待托管 CI 恢复。用户指定本会话负责当前 MC1.3 集成，范围仅本候选。
+- 只读核对各工作树，定位 `async-io-read-permit-20261119` 有七个候选同文件改动，已向相应线程说明独立重放与合入次序。共享 core `main` 保留 `a7113fe257` 和原有两处已跟踪改动、三条未跟踪状态；发布候选前后已跟踪 diff 和索引摘要一致，未读取其他任务未跟踪内容。
+- 实际远端已前进到 cookie auth `3d8254adf9`，与原 15 路径无重叠。新 worktree `/home/dtamade/projects/nextPas/.worktrees/mc13-accepted-http-origin-20261121` 从该远端提交原样重放，只含一个 MC1.3 提交 `452d7ff2d1`，未带本地未发布的 bigint 文档。
+- `make landing-check`（`BASE_REF=3d8254adf9`，`FOCUS=core/tests/nextpas.core.http/test_http_accepted`，15 路径 allowlist）9/0/0。六条 `make focused` 分别为 HTTP 158/0/0、TCP 65/0/0、WS 升级 10/0/0、WS 会话 10/0/0、H1 prepend 5/0/0、cookie auth 25/0/0。合计 **282/0/0**、七套 heaptrc 零未释放。HTTP 源码契约、backfeed-contract 退出 0。现有应用只用旧接口在隔离构建下验证兼容 **6/0/0**。命令、日志与候选前后摘要见该 worktree `build/logs/mc13-origin/results.json`。
+- 用普通非强制 push 仅发布 `landing/mc13-accepted-http-origin-20261121` 并创建 [PR #29](https://github.com/dtamade/nextPas/pull/29)。远端 PR 回读确认 base `3d8254adf9`、head `452d7ff2d1`、1 提交、15 文件，未更新远端 main。
+- 阻塞：托管 CI jobs 未执行任何 step；候选 Linux/Windows 与已发布基线注释均为账户计费或支出限额，见 [PR 证据评论](https://github.com/dtamade/nextPas/pull/29#issuecomment-7047944187)。未宣布在线 CI 绿，未强推、未改计费或 CI 设置、未把候选设为正式应用依赖。恢复执行后复核精确基线、单提交范围与重叠分支，再决定合入；应用依旧等 `origin/main` 落地。
+
+### 2026-11-21 — PR #29 合入与同 WS 控制接线（红门转绿）
+
+- 时间：约 19:00–20:10 CST（命令时刻随日志）。目标：core 能力落地后完成应用侧事件驱动 WS 接线，让 `TestHttpWsCancelDuringOpenStream` 由红转绿并保住既有语义。
+- core 合入：远端 main 在候选期间又前进到 TLS handshake policy `6615a5cb26`；以该已发布提交为基线隔离重放单提交 `215cb3280d`（15 路径二进制 diff 与原候选逐字节一致），合入前本地 **16 套 361/0/0**（accepted 9、HTTP 158、TCP 65、WS upgrade/session/frame 10/10/15、prepend 5、HPACK 33、net TLS 25、cookie auth 25，heaptrc 全零）+ HTTP 源码契约/backfeed-contract RC=0 + 应用兼容 **6/0/0**。GitHub merge commit `3ebba70302`（parents `6615a5cb26`+`215cb3280d`），证据评论 https://github.com/dtamade/nextPas/pull/29#issuecomment-7059758358 。托管 CI 仍被计费阻断，未声称在线 CI 绿。专用消费检出 `/home/dtamade/projects/nextPas/.worktrees/code888-core-main`（分支 `task/code888-core-main-20261121`）@ `3ebba70302` 干净；`make check-core` **193 能力 missing 0**。core 共享主树他人未提交改动与本地未发布 bigint 文档提交均未触碰。
+- 改动（应用 worktree，未提交→本轮收口提交）：`scripts/core-required-symbols.txt` 登记 `unit nextpas.core.net.server;`/`unit nextpas.core.http.server;`（rev 3ebba70302，advisory）；`src/code888.server.http.pas` 新增 `TWsRpcDispatch` 回调类型与 `SetWsRpcDispatch`（避免 http→daemon 循环 uses）、`TWsAgentSink`（IWebSocketFrameSink：Create 时 RetainInFlight 连接占位，Closed 时 SetRpcSinkCtx(nil)→FreeDeferred→ReleaseInFlight）、`/ws` 在 dispatch 注入时走 `UpgradeWebSocketHandoff` 交 core 帧会话；`src/code888.server.agent.pas` 出站三档单源 `EmitRpcText`（FSink 补 LSP 帧头+reply 保留槽/通知记账 → FJsonRpcSinkFn 裸 JSON 经 RpcSinkCtx 取帧会话 SendTextFromWorker → FWriteFn 补帧头直写），5 处写回点统一传裸 JSON，EmitEvent 守卫扩展只影响 WS 档；`src/code888.server.daemon.pas` 注入 `WsRpcDaemonDispatch`（复用 AgentHandlerDaemon 单源语义）+ `WsDaemonSinkFn`，shed 帧 Sink 优先旧语义逐字保留、仅 WS 等位者经第三档回投，收尾 `SetWsRpcDispatch(nil)`；`tests/server/test_http.lpr` 红门重写为真 daemon 装配（共享 `test_daemon_fixture` 的 PAcceptCfg/ServeAcceptTask/PoolClientOpen + controlled provider 'fake'，WS 连同端口 sniff→evented→handoff；收尾先解闩、WS.Abort、独立控制连接 shutdown、有界 drain）；`scripts/module-allowlist.txt` body 再生成（+6 边：daemon→ws.session/sysutils，http→transport/net.server/net.server.ws/ws.session）。
+- 验证（红→绿→负控→恢复→回归）：focused门 **1/0/0、68ms、RC=0**（`ws-gate-v2.log`）。负控：撤 dispatch 注入（`if False and ...`）重编后门 **0/1/0、1.30s**，准确红在原失败点「same WS state replies before stream release: EHttpError: read deadline exceeded」（`ws-gate-negctl.log`）；恢复后 daemon SHA256 `512e433a…` 与负控前逐字节一致，门复绿 **1/0/0、69ms**（`ws-gate-v3.log`）。四套回归首轮 agent **156/3**：shed 三门红（H-B/F12/H-H）——根因是我把 shed 全改经 server 出站，破坏 S1 槽位切换后「shed 归入队时捕获的原 Sink」语义；定点恢复 Sink 优先+WS 兜底双语义后四套 **358/0/6**（agent 159、owner 20、daemon 87、http 92+6 已知 opt-in 跳过），源码摘要前后一致（`ws-wiring-regression-v2.json`）。daemon 首轮崩溃归因为沙箱 TMPDIR 宿主长路径超 UDS sun_path 108 字节，改沙箱内短路径 `/tmp` 后 87/0，非代码缺陷。`make test-server` 9 套 **427/0/6、RC=0、failure_lines=0**（`server-full-v2.{log,json}`），core `3ebba70302` 前后干净、app HEAD `df35266c`。
+- 结论：同 WS 流中控制（state/cancel 即时回复、turn 异步、终态按原 ID 恰一次回投）端到端接通并有负控守卫；LSP/cli既有语义逐字保留。**MC1.3 不勾完成**：WS 终态回包保留槽预算未收口（core 帧会话 worker-push 目前只有字节上限+溢出断开，无 reply 保留槽；需第二次 core 反哺，不静默扩大容量/另建队列）。已知未修窄窗归 MC1.4：pre-start cancel 被 `DoPrepare.NewTurnCancel` reset 覆盖。
+- 收尾扩大验证（隔离 HOME/XDG/TMPDIR、bwrap /tmp 映射、成对 Git 配置、FPC HOME 冻结、固定 core `3ebba70302`；runner 归档 `build/logs/mc13/verification-runner.py`）：**`FULL=1 make check` RC=0 / 369.7s**（docs-check GEN=4039、check-core-negatives fail-closed 全过、web ui gate green）；**`FULL=1 make test` RC=0 / 929.7s / 88 套件 3862 passed / 0 failed / 6 skipped**，failure_lines=0。两步源码摘要前后一致、core 前后干净、app HEAD `df35266c` 未变。6 跳过沿用 gated 1–6 opt-in 环境门，不计通过。较 MC1.2 终版 3859 净增 3（断线双腿+同 WS 门）。证据 `final-ws-{check,test}.{log,json}`、`final-ws-summary.json`，聚合 `acceptance-ws.json`。
+- 收口：能力登记+接线+门+allowlist+文档同批提交当前工作分支 **`c84d5c0f`**（工作树干净）；MC1.3 checkbox 保持未勾（WS reply 保留槽预算待第二次 core 反哺）。临时 runner 归档 `build/logs/mc13/verification-runner.py`、probes 临时文件已移除。不合 main、不删 worktree。
+
+## R-B85-MC1.4 — 重试与审批安全门（2026-11-21，入口/定位阶段）
+
+- 时间：2026-11-21 约 20:30 CST 起（MC1.3 收口后）。目标：server 模块内跨重连 turn 操作幂等 + 审批/取消代际绑定 + pre-start cancel 窄窗修复；范围遵循 codeServer888 §6e MC1.4。
+- 基线：`c84d5c0f`（MC1.3 接线收口）。本轮先定位与设计，不赶半套实现。
+- 已完成：pre-start cancel 窄窗精确根因定位（ClearCancelled@agent3935 + NewTurnCancel@turn1899/state239 + SetStateByEnum 覆盖；runtime infer 只查 token 不查门表标记）；既有审批竞态/relay 去重/排队取消基础梳理；三候选修复（server 起跑后复检 / 代际绑定 NewTurnCancel / pre-start pending 跳过 DoPrepare）记录在 findings。
+- 并行：五仓对照 explore 子代理 ses_e01e1e804ffe836d8mJr56tE7C（只读，三问：操作幂等键/代际绑定/pre-start 保留），返回后定②③方案与①修复位置。
+- 五仓对照已返回（explore 子代理 ses_e01e1e804ffe836d8mJr56tE7C，只读，逐条 file:line + 机制矩阵 + 借鉴/拒绝）。据此定案并写入设计单源 codeServer888 §6e MC1.4 子 bullet：②事件日志推导幂等（deepseek 路线+t3code 双态重放语义，拒 codex 无去重）；③operation generation 计数器代际绑定（grok/opencode/t3code/deepseek 借鉴，拒 codex 静默丢弃，stale→approval-stale）；①pre-start 代际绑定+server 起跑后复验、明文不 latch（五仓一致）。
+- 执行序定案：K1 schema/能力门（operationId optional+caps+快照 golden，K2 前置）→ K2 操作幂等（事件推导+registry，重试 provider 恰一次/跨重连）→ K3 审批代际（旧 ID 无效/相反审批仅一生效）→ K4 pre-start 取消代际修复（确定性屏障）。每子项红→绿→负控。
+- 下一步：K1 起步——读 schema/caps 机制（WriteMethod/SF/InitCaps）与 test_agent 快照门，补 operationId optional 参数 + 幂等 caps 标志 + 同步 golden，红门先行。未实现 K2-K4 门前不得标 MC1 完成。
+- **K1 闭环（同轮）**：caps无全串 golden（字段级断言），冻结门=typed-params 快照。红门（typed-params 加 operationId 断言 + 新门 TestInitializeIdempotencyCapHonest 断言 declared&&false）**158/2/0** 精确红→实现（schema.pas SF('operationId','string',False) + agent.pas caps 扩 operationIdempotency:false + CONTRACT InitCaps/方法映射同步）→**160/0/0**。双负控：撤参 159/1（仅参数门红）/翻 true 159/1（精确红在值断言），SHA256 恢复一致复绿。扩大 make test-server **428/0/6 RC=0**；check-modules PASS（edges=3327 无新边）；docs-check GEN 计数 4039→4040（testing.md 手工粘 --emit 块）后 PASS。证据 build/logs/mc14/k1-{red,green,neg,neg2,regreen,server-regression,static-3}.log + 两份 sha256。ROADMAP 头部四行同步（当前轮 MC1.4 K1、工作台 core 3ebba70302、最近5刀 c84d5c0f、下一刀 K2）。教训：Makefile ROOT abspath 致相对路径目标静默不重编，须绝对路径调用。
+- 下一步：K2 操作幂等（事件推导+registry，红门=重试 provider 恰一次/跨重连同操作回原终态）→K3 审批代际→K4 pre-start 修复。K1 增量随本批提交。
+
+## R-B85-MC1.4-K2 — 操作幂等闭环（2026-11-22）
+
+- 时间：2026-11-21 晚续至 2026-11-22 00:30 CST（命令时刻随日志）。目标：MC1.4 K2 跨重连 turn 操作幂等（K2a 事件推导重放 + K2b 在飞附着/gate 后复检）红→绿→负控闭环，caps 诚实翻 true，全套件确定性绿。
+- 基线：HEAD `73ef91fa`（K1）。改动（应用 worktree）：`src/code888.server.opid.pas`（新纯单元：payload 构造+行扫描+ReplayTurnResult）；`src/code888.server.sessions.pas`（IServerOperationAttachment+TryAttach/Admit/Resolve 三法+admitted 单槽+EndOperation 安全网）；`src/code888.server.agent.pas`（TOperationAttachment、入口/oshAccepted 双检/gate 后复检判定序、GOperationAttached threadvar 席位记账、accepted/done 时序、caps翻 true）；`src/code888.server.schema.pas`（注释同步）；`tests/server/test_agent.lpr`（K2a 两门+诚实门改断言 true）；`tests/server/test_http.lpr`（K2b 三门：同连接附着/跨连接附着/排队复检；既有 HttpRoundTrip/MC1.3 deadline 硬化；临时诊断产物清除）；`scripts/module-allowlist.txt`（regen +agent→opid、opid→protocol/json 族）；docs（CONTRACT turn/run+TurnResult+InitCaps、testing.md GEN 4045、codeServer888 §6e、ROADMAP §0、findings/progress）。
+- 验证（红→绿→负控→恢复→回归）：K2a 红 160/2→绿 **162/0/0**→负控撤推导精确红 160/2→SHA256 `d288d31c…` 恢复复绿。K2b 三门隔离绿；负控①撤入口 TryAttach→附着门红；②撤 gate 后复检→**仅排队复检门红**（附着两门仍绿证各守单源）→SHA256 `4e602f02…` 恢复一致复绿（连跑两次 3/0/0）。caps 翻 true 后 test_agent **162/0/0**（诚实门断言 true 过）。test_http 全套件负载 ~11 **连跑两次 95/0/6 RC=0**。`make test-server` 9 套 **433/0/6 RC=0**、check-core 193/0。静态门：check-modules PASS（edges=3333 body fresh）、docs-check PASS、gen --check RC=0（4045）。证据 build/logs/mc14/k2a-*、k2b-*、k2b-recheck-*、k2b-robust2-full-{,2}、k2-final-server-regression、k2-final-{docs-check,check-modules}。
+- 根因诊断（全套件游移失败）：先排除顺序依赖——GShutdownPhase 进程全局虽被 shutdown 单调推进，但 ServeAcceptLoop 入口复位 psRunning（daemon.pas:2432），K2b 原位不毒化先跑的 relay-tap/http-rpc；subset/diag 红是临时前移 K2b 的人为排序产物。再归因负载——共享机并发编译（load 10–18）CPU 饥饿：http-rpc 隔离 11–24s（常态 <1s）、MC1.3 隔离 1/3 红。修复=deadline 型门时间上界硬化（断言/屏障不动），非靠运气绿；硬化后中等负载连跑两次全绿。
+- 结论：K2a+K2b 行为门全绿、三负控精确红、SHA256 恢复一致，caps `operationIdempotency` 诚实翻 true；保留窗语义（修剪/压实后落回正常执行）已入 CONTRACT。全套件确定性绿（中等负载），极端负载（>14）饥饿属环境范畴已记录。MC1.4 K2 闭环，已提交 **`df4d094a`**（13 文件 +1571/−34，含 opid 新单元；提交后工作树干净）。
+- 收尾扩大验证：`FULL=1 make test` 首轮 RC=2，死于第 2 目标 test-session `timeout 600`（Makefile:197，错误 124=超时）；test_session 隔离 `timeout 1200` 复跑仍 RC=124（load 14.36），256 测完成 60、零断言失败，单测 T-11 fold window beyond msg cap 负载下耗 1132.75s 吃尽预算。属环境饥饿（`code888.session` 存储模块，与 K2 server 改动零交集；MC1.3 低负载曾 FULL 绿 3862/0/6），非 K2 回归。K2 收口门按 plan = make test-server 433/0/6 RC=0 + 静态门全绿（已满足）；FULL 绿待低负载窗复确认（后继）。证据 build/logs/mc14/k2-full-make-test.log、k2-session-isolation.log。
+- 下一步：K2 增量同批提交→K3 审批代际（owner.FToken 绑 Operation/审批请求，旧 ID stale→-32602 approval-stale，两端相反审批仅一生效）→K4 pre-start 取消代际修复（确定性屏障复现窄窗→起跑后按 generation 复验对新 token 重 apply）。MC1.3 遗留 WS reply 保留槽预算第二次 core 反哺（独立 worktree），落地验收后才勾 MC1.3。
+
+## R-B85-MC1.4-K3 — 审批代际闭环 + 全套件确定性根因硬化（2026-11-22）
+
+- 时间：2026-11-22 约 01:00–03:21 CST（命令时刻随日志）。目标：MC1.4 K3 审批代际（旧审批 ID 对新 turn 无效→类型化 approval-stale；两端相反审批仅一生效按代际分区；state 快照暴露 generation）红→绿→三负控→SHA 恢复闭环；顺带根因修复全套件在 load 20 下的游移失败（UAF 崩套件 + 诊断被吞），达成确定性绿。
+- 基线：HEAD `cdd58669`（K2 提交+SHA pin docs）。改动（应用 worktree，10 文件）：`src/code888.server.approval.pas`（Generation 分区+ApprovalStaleData 单源）；`src/code888.server.sessions.pas`（FTurnGeneration+NoteTurnGeneration/TurnGeneration 入 IServerSessionOwner）；`src/code888.server.agent.pas`（decide 代际校验/缺席盖章+快照 additive generation+turn 真接受点 Note 锚）；`src/code888.server.schema.pas`（approval/decide optional generation+K17CheckParam）；`tests/server/test_agent.lpr`（K3 三门+注册+schema 断言+既有纯面调用点补 gen 0+uses sessions+**DrainPoolOrFail 单源助手+6 门失败路径硬化+4 处完成界 5→20s**）；`tests/server/test_http.lpr`（**CheckRead 两段式助手×4 门+12 处读断言收敛+8 处终态断言补 error 详情+HttpRoundTrip 读错误可见标记**+WS 读 5→15s×6+HttpRoundTrip 10→30s）；docs（CONTRACT 审批代际 K3 条、codeServer888 §6e K3 闭环+硬化+FToken 修正、ROADMAP §0 当前轮/下一刀、testing.md GEN 4048）。allowlist 无改动（无新 src 边）。
+- 关键修正：K2 期预设「owner.FToken 直接复用作审批代际」被机制核读推翻——FToken 对每个排他操作（state/bind/cancel）递增，裸值校验会误判本 turn 后续 decide 全 stale。改用 turn-only FTurnGeneration 高水位，仅 turn 真接受点 Note（K2 accepted 同锚）。设计单源 §6e 已同步修正句。
+- 验证（红→绿→三负控→恢复→回归→静态门）：红 **162/3**（三门各精确首红：①gen2 同键独立首决、②turn1 bumps turn generation、③turn bumps generation）→绿 **165/0/0**。NC1 撤分区匹配 **164/1**（仅①红）；NC2 撤 NoteTurnGeneration **163/2**（②③红①绿）；NC3 撤 stale 校验 **164/1**（仅②红在 stale data single-source，收 superseded 回显证「类型化非静默」守卫）。`sha256sum -c` approval `59dbc56d…`/agent `30592736…` 双成功恢复后复绿 165/0/0。test_http **95/0/6**（load ~20）。`make test-server` 9 套 **436/0/6 RC=0**。check-core **193/0**、check-modules PASS（edges=3333 body fresh 无新边）、gen --check RC=0（4048）、docs-check PASS。证据 build/logs/mc14/k3-{red,green,nc1,nc1b,nc2,nc3,final,hardening,http-run,http2-*,http3-*,test-server,check-core,check-modules,gen-check,docs-check}.log + k3-src.sha256。
+- 根因诊断两条（本刀最大教训，详见 findings K3 节）：①**test_agent 池夹具失败路径 UAF**——NC1 首跑 load 20 下 serialized 门 5s WaitAll 超时→Check 抛错→finally 释放仍被 worker 使用的 gates→UnregisterCancelTarget EAV RC=217 崩套件污染后续证据；修=DrainPoolOrFail（放屏障+排空 30s 超时 Halt(1)，绝不释放活夹具）入 6 门+完成界 5→20s；load 17-18 复跑 serialized 4.30s 逼近旧界＝根因实证。②**test_http 空 ReadError 矛盾定案**——非异常未捕获，而是 FPC 先求值拼接实参再调 ReadOne（最小 probe 实证），`CheckTrue(ReadOne,'…'+ReadError)` 恒报旧值空串；K2 期历史空尾同因。修=CheckRead 两段式+终态断言补 error 详情+HttpRoundTrip 吞异常改可见标记。时间上界延续 K2 策略只放宽（WS 5→15s、HttpRoundTrip 10→30s，load 20+ 实证 MC1.1 39s 超旧界）。
+- 诚实注：k3-http2 一轮（load 21）same-conn 门曾红在 original terminal is result（orig 终态 error，旧诊断吞细节）；硬化后两轮全套件未复现，诊断已就位复现即有详情——不声称该单次瞬态已根因定案。FULL=1 make test 全绿仍待低负载窗（test-session T-11 环境饥饿，与 K3 零交集）。
+- 结论：K3 行为门全绿、三负控各精确红、SHA256 恢复一致；全套件确定性根因硬化（UAF+诊断吞失）后 load ~20 连绿。MC1.4 K3 闭环，已提交 **`e453a3b2`**（12 文件 +541/−79；提交后工作树干净）。MC1.3/MC1.4 checkbox 均未勾（MC1.3 待 WS reply 保留槽第二次 core 反哺；MC1.4 待 K4）。
+- 下一步：K3 增量同批提交→K4 pre-start 取消代际修复（确定性屏障复现窄窗：pre-start cancel 落 ClearCancelled 之后、DoPrepare.NewTurnCancel 之前被双重覆盖丢失→起跑后按 generation 复验对新 token 重 apply RequestCancel，代际锚复用 FTurnGeneration，五仓一致不 latch；红门先行→实现→负控）。
+
+## R-B85-MC1.4-K4 — pre-start 取消代际修复（2026-11-22，红门阶段）
+
+- 时间：2026-11-22 约 06:00 CST 起。目标：MC1.4 最后子项 K4——pre-start cancel 窄窗（取票后~DoPrepare 前被 ClearCancelled+NewTurnCancel 双重覆盖丢失）代际修复；红门先行（确定性屏障复现）。
+- 基线：HEAD `32f347d5`（K3 提交+docs pin）。改动（进行中）：docs §6e 去重合并（删 Block B 重复块；B 独有红线——快 provider 禁用/StartPush 自 submit 递归警告/W0 Depth=1 说明——并入 Block A 单源）；agent.pas 缝 SetTurnAdmitProbe（红阶段仅缝：GateHeld 后 W0 探针，nil 零开销；baseline 捕获与 AsyncHanded 后复验待绿阶段）；test_agent.lpr 内联推送屏障夹具（ILLMCompletionPush 自 submit 本地读-推 proc）+K4 job（DoneEv:IEvent 见证准入返回，另立不改 TTurnJob）+L1/L2/L3 三门。
+- 验证（红→绿→三负控→恢复→回归→静态门）：红 **167/1**（L1 精确红 `state during hold is Cancelled: expected "Cancelled", actual "Inferring"`——取消被 ClearCancelled+DoPrepare 双重覆盖丢失；L2/L3 绿=设计矩阵 NC1 等价面）→绿 **168/0/0**（锚①扣住期 Cancelled + 锚② Hub 增量恰一次 Cancelled session_state）。NC1 撤复验 **167/1 仅 L1 红**；NC2 撤 `Inc(CancelSeq)` **167/1 仅 L1 红**；NC3 baseline≡0 **166/2**（L1 绿；L2/L3 红在 `turn2 not cancelled`——误复验按 stale seq 取消 turn2）。SHA256 恢复复绿 168/0/0（三文件 `sha256sum -c` 成功）。`make test-server` 9 套 **439/0/6 RC=0**（agent 165→168，余套不变）；check-core 193/0；check-modules PASS（edges=3333 无新边）；GEN 4048→**4051**（testing.md 粘 --emit 块）；docs-check PASS。证据 build/logs/mc14/k4-{red,green,nc1,nc2,nc3,regreen,test-server,check-core,check-modules,docs-check}.log + k4-src.sha256。
+- 诚实注（sha 基线竞态，已修复流程）：`k4-src.sha256` 首版与 NC1 编辑同消息并行取证，agent.pas 基线（`ed3db5f4…`）实际捕获到 NC1 突变态（gate/test 未变故匹配；`sha256sum -c` 半红暴露）。按 `git diff` 核对恢复内容恰为预期 K4 增量（无 NC 残留）后复绿 168/0/0 并重建基线（`118da9e1…`）。教训：SHA256 基线必须独立消息取证，禁止与写操作并行。
+- 结论：K4 闭环——pre-start 取消（W0/W1/W2 三窗）经 gate TItem.CancelSeq 代际 + 起跑后复验对新 token 重 apply，确定性屏障三门+三负控全谱精确；零 sessions/runtime/turn 改动、wire 零变化。MC1.4 全部子项（K1/K2/K3/K4）闭环，已提交 **`6f824d64`**（9 文件）。
+- 下一步：K4 feat+docs pin 提交 → 勾 MC1.4 → MC1.3 收口（WS reply 保留槽预算第二次 core 反哺，独立 worktree）→ MC1.5 运行负控与扩大验证。
+
+## R-B85-MC1.3 收口 — WS reply 保留槽第二次 core 反哺（2026-11-22，已闭环）
+
+- 时间：2026-11-22 白天。基线：HEAD `64079797`（K4 docs pin）；core 消费基线 `3ebba70302`。目标：MC1.3 预算边界——WS 帧会话 worker-push 队列无 reply 保留槽，通知洪泛可挤掉终态回包；不扩容量、不另建队列。
+- core 改动（独立 worktree `nextPas/.worktrees/mc13-ws-reply-reserve-20261122`，基 `a51f52f845`）：`ReplyReserveBytes`+`WithReplyReserveBytes`、纯函数 `NetWsEnqueueDecision`、`EnqueueWire(AProtected)`+`NotificationDropCount`、`SendTextReply`/`SendTextReplyFromWorker`、`SubmitSendTextReply`/`fpSendTextReply`。门测 +4（配额边界 12 断言/确定性保留槽/24MiB 洪泛/无保留槽 fail-close），**14/0/0**；结构负控 reply-as-notification 精确红 13/1 后回退 14/0；net.server 全家族 **104/0/0**、http **102/0/0**。**PR [#34](https://github.com/dtamade/nextPas/pull/34) 已合入 origin/main（merge `0569429ddd`）**。
+- 应用改动：`TJsonRpcSinkFn` 增 `AReply`（真穿透第三档）、`EmitRpcText` 透传、`WsDaemonSinkFn` reply→`SendTextReplyFromWorker`、WS 升级 16KiB 保留槽、reactor 回包/错误帧改 `SendTextReply`；test_agent +1 门（reply 标志穿透）→**169/0/0**。
+- 验证：`make test-server` 9 套 **440/0/6 RC=0**（rpc25/transport13/agent169/daemon87/diag7/superset14/http95+6/loopback10/sessions20）；`test_http` **95/0/6**；check-core **193/0**（消费检出重建到 `0569429ddd`，src dirty 0）；check-modules PASS edges=3333；GEN 4051→**4052**；docs-check PASS。证据 build/logs/mc13-ws-reply-*.log。
+- 运维注：原 `code888-core-main` worktree 元数据丢失 → `git worktree add .worktrees/code888-core-main 0569429ddd` 重建（旧目录留 `.broken-20261122`）。服务重启后 fpc 需手动入 PATH。
+- 结论：MC1.3 预算边界收口并勾选；已提交 **`b9643a4f`**（8 文件）。下一步 MC1.5 运行负控与扩大验证。
+
+## R-B85-MC1.5 — 运行负控与扩大验证（2026-11-22，四组负控精确红）
+
+- 时间：2026-11-22。隔离 worktree `../mc15-neg-20261122`（基 `cfe3cfde`），四组运行负控逐个「改→重编→红→恢复→核 diff→复绿」，主工作树零触碰。
+- ①退回每请求 owner（daemon 两处 `ASessions`→nil）→ test_daemon **85/2**（`turn survives origin disconnect` + `cancel after origin disconnect` 精确红）。②撤异步移交（`SetAsyncPump→(nil,nil)`）→ **84/3**（`turn not starve dispatch` + `turn threads bounded by pool` + `abandoned pools reaped bounded`）。③连接关闭取消在飞（reactor detach 调临时 `CancelAllOwnedForTest`）→ **85/2**（同两断线门红在 `B sees ... Inferring`，实际 Cancelled）。④撤操作去重（命中不短路）→ test_agent **167/2**（`operationId dedup` + `replay across reload`）。
+- 恢复：每组后 `git status`/`git diff --stat` 双空；重编 test_agent **169/0/0**、test_daemon **87/0/0**；隔离树 `make test-server` 9 套 **440/0/6 RC=0**（扩大验证）。证据 `mc15-neg-20261122/build/logs/mc15-nc*.log` + `mc15-test-server.log`。
+- 结论：MC1.5 闭环（四负控各命中对应门、无跨门连带、无崩溃污染），MC1 系列契约闭环。已提交（docs）。下一步 MC2（分页 cursor 越页 / >65536 payload 清空 / reset 快照缺正文与待审批详情）。
+
+## R-B85-MC2 — 同步恢复闭环（2026-11-22）
+
+- **时间**：2026-11-22（交接恢复 → 缺陷 1 恢复 → 缺陷 2/3 → epoch/屏障 → 负控 → 回归 → 提交）。
+- **目标**：按 §6e MC2 验收补齐分页逐条、溢出/重启显式 reset、完整历史与大 payload 可补取、快照/发布竞态一致、零重复应用；缺陷红门先行。
+- **改动**（15 文件，提交 `5fdfe50e`）：`server.eventhub`（分页 cursor 落页尾 + `Epoch` UUID v7）、`server.eventstream`（params/reply epoch + snapshotExact）、`server.agent`（`messageList`/`approvals`/`pendingApprovals`、epoch 判别、`CaptureSnapshotWithCursor` seqlock、快照探针）、`server.approval`/`server.breakpoint`（会话切片纯函数+锁包装）、`server.schema`（event/stream epoch 参数）、`server.udsrpc`（OpenEx/epoch 续传）、`tui.udssnap`（OpenEx 默认退化+驱动代际续传）、`tests/server/test_agent.lpr`（+5 门）、`tests/tui/test_loop.lpr`（epoch 回送断言）、`scripts/core-required-symbols.txt`（id.uuid）、`scripts/module-allowlist.txt`（edges 3334）、CONTRACT §9.40 MC2 增量、codeServer888 §6e MC2 勾选、testing GEN 4058。
+- **验证**：缺陷 1 红 169/1→绿；缺陷 2/3 红 172/2→绿 **175/0/0**；`test-server` 9 套 **446/0/6 RC=0**；`test_loop` **151/0/0**；check-core **194/0**；check-modules PASS（edges=3334）；check-duplication PASS；GEN 4058 `--check` PASS；docs-check PASS。负控 NC1–NC7 在隔离 `mc2-neg-20261122` 各自精确红，恢复后 diff 全等、重编 175/0+151/0。证据 `build/logs/mc2/`（nc0–nc7、test-server、final-agent/loop、green1-src.sha256）。
+- **结论**：MC2 三缺陷 + 重启同值 cursor + 发布屏障闭环；MC2 checkbox 已勾。诚实边界：UI 正文投影留 MC3/MC4；FULL 全量绿待低负载窗；托管 CI 计费阻断。
+- **下一步**：MC2b 取消部分输出（R-B82 方案 A，protocol→runtime→TUI 三切片，策略先立约）；之后 MC3。
+
+## R-B85-MC2b — 取消部分输出闭环（2026-11-22）
+
+- **时间**：2026-11-22。目标：R-B82 方案 A 三模块切片（protocol→runtime→TUI），策略先立约。
+- **策略裁决**：五仓源码核对（explore 子代理逐条 file:line）一致「保留部分文本进下一轮上下文」；用户裁决跟共识，撤销 §132 原「过滤」。本仓 safe-prefix：只保留 text/thinking、工具不入。
+- **改动**：protocol `3cfa30cb`（TMessage.Cancelled + FoldStreamDeltasPartial）；runtime `20f516e1`（request 6 处取消收尾折半截、turn 落消息、CloneMessage 补拷）；tui `ac3e45ee`（标记读消息、State 回退）；契约 §132/协议/运行时同步；GEN 4063。
+- **验证**：test_protocol **91/0/0**（88→91）、test_runtime **24/0/0**（23→24）、test_tui_session **271/0/0**（270→271）。负控：S2 撤折叠/撤落消息各精确红；S3 撤消息标记精确红；均逐字节恢复后复绿。证据 `build/logs/mc2b/`。
+- **结论**：MC2b 勾选。诚实边界：真 tmux Ctrl+C 未重跑（R-B81 已有真机证据）；FULL 待低负载窗。
+- **下一步**：MC3 活动视图、推送与预算（runtime 观察者先行）。
+
+## R-B85-MC3 — 活动视图第一切片（runtime 观察者，2026-11-23）
+
+- **时间**：2026-11-23。目标：MC3 第一切片（runtime 观察者先单独提交），目标契约 server CONTRACT §9.44。
+- **实现**（提交 `7814bc38`）：新纯单元 `code888.runtime.activity`（身份/版本/有界/迟到拒绝/事件）+ `TOpsShared` 活动状态与锁外派发（异常兜底）+ `TRuntime.ActivitySnapshot/SetActivityObserver` + turn/attempt/终态接线（可选 `IActivityHost` QI）+ 换绑清空；Makefile 新 `test_activity`。
+- **验证**：`test_activity` **5/0/0**；`test_runtime` **25/0/0**（24→25）；`make test-server` 9 套 **446/0/6 RC=0**；`test_phase1` **243/0/0**（隔离 HOME；直接跑 4 个 CLI 门失败=用户 config 污染，非代码）；check-modules PASS（edges=3344）、docs-check PASS、GEN 4069。
+- **负控**：隔离 `mc3-neg-20261123`；NC1 撤活动更新→两活动门 23/2（live block 0）；NC2 撤终态→两终态门 23/2（closed 断言）；逐字节恢复后 25/0。
+- **下一步**：MC3 第二切片 server 活动投影/订阅/出站（订阅 ACK、独立有界 inbox、delta 合批、慢端隔离），再做预算校准。
+
+## R-B85-MC3 — server 活动投影拉取面（2026-11-23）
+
+- **时间**：2026-11-23。目标：MC3 第二切片（server 活动投影），复用 runtime 活动快照。
+- **实现**（提交 `f7e5b050`）：新 `code888.server.activity`（ActivitySnapshot JSON / stream params / reply 编码）+ agent `activity/get`/`activity/stream`（ack、心跳、reset+完整快照；无增量环）+ schema 33→35 方法 + 测试。
+- **验证**：`test_agent` **176/0/0**（175→176）；`make test-server` 9 套 **447/0/6 RC=0**；check-modules PASS（edges=3353）；docs-check PASS；GEN **4070**。
+- **边界**：仅拉取面；推送订阅/订阅 ACK/独立有界 inbox/delta 合批/慢端隔离/预算未做，MC3 未完成。
+- **下一步**：MC3 第三切片（活动推送订阅与背压），随后 benchmarks 预算校准。
+
+## R-B85-MC3 — 每连接活动 inbox 与慢端隔离（2026-11-23）
+
+- **实现**：runtime 多订阅者 `IActivitySink`（Add/Remove；单观察者兼容）；`TActivityInbox`（256 事件/64KiB，溢出丢最老+reset，ResetTo 基线）；`activity/stream` 首帧订阅 ack、后续增量、尾部心跳、缺口/超前 reset；agent 订阅生命周期退订修复（接口引用持有，避免双重释放）。
+- **验证**：test_agent **177/0/0**（176→177）、test_runtime 25/0/0、GEN 4071；check-modules PASS（edges=3355）；docs-check 待跑。
+- **边界**：无服务端主动推送帧/唯一判别通知/合批/预算；MC3 未完成。
+
+## R-B85-MC3 — 主动推送帧（2026-11-23）
+
+- 实现：`activity/stream` ack 后启用 push；`PushActivity` 发 `code888/activity` 通知（subscriptionId+events）；慢端走 `IConnSink` 有界队列，inbox 保留 cursor 可补。
+- 验证：test_agent **177/0/0**、test-server **448/0/6 RC=0**、GEN 4071；docs-check 待跑。
+- 边界：delta 合批/唯一判别通知独立门/预算未做。
+
+## R-B85-MC3 — 预算校准第一段（纯 activity 基线）
+
+- 新增 `benchmarks/activity/bench_activity.lpr` + Makefile `bench-activity-bin/bench-activity`；本机 load≈5.7 基线：apply-text 2.58ms/2000、apply-100k 184ms、Inbox.10k 3.25ms、Snapshot.copy 227µs。
+- 修 `TActivityInbox.OnActivity` O(n²)：10k 批 3.225s→3.25ms（一次扩容+一次裁剪）。
+- 门：test_agent 177/0；连接面与门限冻结未做。
+
+## R-B86 — T-24b MCP wire 失败文本可区分（2026-11-24）
+
+- **时间**：2026-11-24。目标：解除 ROADMAP §0 外部阻塞 ③（`McpWireListToolDefs` 把 `ListTools` 异常压成通用文本），提交 `a028c6d5`。
+- **缺陷面**：`list` / `initialize` / `call` 三处 `except` 一律写死通用句；「子进程死」（aecTransport）与「对端协议违约」（aecProtocol）在用户/模型可见面完全同形——不可归因，也无法据此选择重试还是改配置。
+- **改法**：单源助手 `McpWireExceptText(AOp, E)` → `mcp wire: <op> failed [<类别>]: <原因>`；类别取 core 单源 `AgentErrorCodeName`（非 `EAgentError` 记 `unhandled`），原因透传 `Message`，整体仍受 `kMcpWireMaxErrorText=2048`。前缀稳定、**行为不变**（关连接/退避仍只由 `McpStartServer`→`NoteStartFailure` 与 `McpWireCallTool` 传输分支决定）。
+- **红门**：fixture 新模式 `bad-list`（`tools/list` 的 `result.tools` 非数组）+ `TestMcpWireFailureTextObservable`（前缀/类别/原因 + 两类文本必须不同 + initialize 单源腿）。红 `test_tools` **395 passed / 1 failed** RC=1（`transport class token: mcp wire: list failed`）→ 绿 **396/0/0** RC=0。
+- **负控**（两次，均先红后逐字节恢复，`sha256 -c` 成功）：① 三处退回通用句 → 395/1（同失败点）；② 保留类别标记、丢弃原因 → 395/1（失败点转为 `transport cause carried`）。
+- **真实面证据**：`build/logs/mcp-obs/cli-probe.log` — 真 CLI + 三个 fake server（crash-list/bad-list/crash-now）输出三行互不相同的错误文本（含 `[transport]`/`[protocol]` 与原因）。日志：`red-gate.log`、`green-gate.log`、`negctl.log`、`negctl2.log`、`restore-green.log`、`test-server.log`、`test-full.log`、`docs-check.log`、`check-modules.log`、`check-core.log`。
+- **验证**：test_tools 396/0/0、test_agent 181/0、test-server 9 套 **452/0/6** RC=0、`FULL=1 make test` 89 套 **3899 passed / 0 failed / 6 skipped** RC=0、docs-check PASS、check-modules PASS（edges=3357）、check-core PASS（195 能力 = units 110 + symbols 85，missing 0）、GEN 4075→**4076**。
+- **能力登记**：`scripts/core-required-symbols.txt` 增 `AgentErrorCodeName`；allowlist 由 `module-allowlist-regen.sh` 重建（新增 `nextpas.core.agent.errors`、`nextpas.core.exception` 两条边）。
+- **诚实边界**：`unhandled` 类别（非 `EAgentError`）为防御位，仓内无确定性构造路径，故门未覆盖；如需覆盖须先有注入点，不在本轮伪造。
+- **下一步**：MC4 栈选择门 / 设备轮（真机内存、输入延迟、丢帧、输入法/键盘遮挡、滚动、分享、杀进程恢复）；MC5 接口层与失败语义。
+
+## R-B87 — MC5 离场通知接口层与失败语义（引擎侧，2026-11-24）
+
+- **时间**：2026-11-24。目标：MC5「客户端通知适配」中**仓内可验的一半**——引擎侧决策、渠道窄口与失败语义；真机/公网送达仍不验（§6e.6 纪律）。
+- **实现**：新纯面单元 `code888.server.notify`（零 IO/线程，仅 `core.base`）：类别 `TNotifyKind`（完成/失败/待批准）、决策 `NotifyDecide`（跳过原因 8 值单源）、每会话台账 + **有界台账表**（`kNotifyLedgerCap=64` + LRU + `Evictions`）、三渠道失败归类 `NotifyClassify`、注册态迁移 `NotifyApplyOutcome`、退避 `NotifyRetryDelayMs`（1s 翻倍/封顶 60s/429 Retry-After 作下限）、词表与文本单行归一、`TServerNotifyNullChannel`（显式永久失败，不伪造成功）。接入 `TAgentServer.SetNotifyChannel` + `NotifyStateSnapshot`/`NotifyLedgerFor`/`NotifyLedgerCount`/`NotifyLedgerEvictions`；派发点三处：turn 同步终态、异步终态 tramp、断点待批准命中。
+- **设计缺陷由门抓出**：首版台账是单条全局记录 → 多会话会互踩去重窗口（测试 4 `nothing suppressed without channel` 红暴露）；改为每会话有界 LRU 表并补表门（容量/LRU/触达存活/跨会话隔离）。
+- **红→绿**：先写 13 门纯面（实现缺席），再以「朴素第一版」（恒发/只分成败/不迁移/恒基值退避）取真红 **4 passed / 8 failed**（RC=1）→ 实现后 **13/0/0**；过程中修自身边界 bug（文本恰好等于上限仍补省略号）。
+- **负控四组**（各先红后逐字节恢复，`sha256sum -c` 四文件全成功）：① 撤 N3 去重 → 12/1（`same turn+kind duplicate`）；② 反 LRU（淘汰最新）→ 11/2；③ 撤 N5 注册态迁移 → 12/1（`token invalid changes`）；④ 撤 N1 吞异常（`except raise`）→ test_agent 184/1（`channel failure never load-bearing`）。
+- **验证**：`test_notify` **13/0/0**；`test_agent` **185/0/0**（+4 门：终态恰一次/渠道异常不承重/令牌失效停投/未装配零成本，另在断点 per-hit 门内加待批准恰一次断言）；`make test-server` 10 套 **469/0/6** RC=0；docs-check PASS；check-modules PASS（edges=3359）；GEN 4076→**4093**（binaries 110→111）。
+- **证据**：`build/logs/mc5/`（`red-naive.log`、`green*.log`、`nc-{n1,n3,n5,lru}.log`、`agent-gates*.log`、`test-server.log`、`sha-pre-nc.txt`）。
+- **诚实边界**：`nfChannelError` 与 `unhandled` 类别无确定性触发路径（须先有渠道注入点），本轮只作防御位、门未覆盖；真机送达/权限弹窗/token 轮换/APNs 环境待 MC5 设备与 hub 联调。

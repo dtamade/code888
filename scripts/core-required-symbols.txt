@@ -114,6 +114,7 @@ unit nextpas.core.thread.cancel;	-	取消传播
 unit nextpas.core.thread.channel;	-	通道
 unit nextpas.core.sync;	-	同步原语
 unit nextpas.core.sync.intf;	-	同步接口
+unit nextpas.core.id.uuid;	0569429ddd	MC2 hub epoch（UUID v7 代际标识；eventhub 消费）
 unit nextpas.core.atomic;	-	原子操作
 unit nextpas.core.os.env;	-	环境变量
 unit nextpas.core.platform.env;	-	平台环境
@@ -135,6 +136,7 @@ unit nextpas.core.process.sandbox;	-	沙箱
 unit nextpas.core.agent;	-	agent facade
 unit nextpas.core.agent.base;	-	agent 基座（消息/部件/工具类型）
 unit nextpas.core.agent.errors;	-	agent 错误分类
+AgentErrorCodeName	-	错误码稳定名（T-24b MCP wire 失败文本类别标记单源）
 unit nextpas.core.http;	-	HTTP facade
 unit nextpas.core.http.client;	-	HTTP 客户端
 unit nextpas.core.http.headers;	-	HTTP 头
@@ -142,6 +144,8 @@ unit nextpas.core.http.intf;	-	HTTP 接口
 unit nextpas.core.http.message;	-	HTTP 报文
 unit nextpas.core.net;	-	网络 facade
 unit nextpas.core.net.intf;	-	网络接口
+unit nextpas.core.net.server;	3ebba70302	TCP server facade（ITcpServerAcceptedConnection：MC1.3 accepted 连接事件驱动宿主）
+unit nextpas.core.http.server;	3ebba70302	HTTP server facade（THttpServer.ServeAccepted / ServeAcceptedHttpConn evented accepted）
 unit nextpas.core.git;	-	git facade
 
 ## 5. TUI 面
