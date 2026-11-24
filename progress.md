@@ -17788,3 +17788,14 @@
 - **负控三组（均精确红，逐字节恢复 `sha256 -c` 通过）**：A 退回错桶 → RPC 门 `throttled delivery counted as failure` 红（186/1）；B 异常不记账 → 同门 `channel exception is visible` 红（186/1）；C 撤失败入桶 → 纯面 `failed counted` 红（15/1）。
 - **文档**：server CONTRACT 观测面节补 `failed`/`failures` 与「失败≠跳过」口径、新增失败归属段；GEN 4097→4099。
 - **未验**：真机/公网送达、权限弹窗、token 轮换仍待设备与 hub。
+
+## R-B91 — MC5 有界重试：失败不再被静默丢弃（2026-11-25）
+
+- **动机（本刀根因）**：`NotifyRetryDelayMs` 与 `NotifyTextLine` 在产品代码**零调用方**（死面）；更实质的是：可重试失败（503/429/渠道异常）只计数**从不重试**，通知静默消失——违反本单元 N5 已文档化的「可重试类走指数退避且封顶」。二选一：补实现（兑现契约）或删 API（缩契约）。选补实现。
+- **实现**：`code888.server.notify` 加有界 pending 队列（`kNotifyPendingCap=32`，满丢最旧并计 `pending_dropped`）；同请求幂等复用同一条目（Attempts 递增），至 `kNotifyRetryMaxAttempts=5` 移除并计 `retry_exhausted`（显式计数）；不可重试类（token-invalid/denied/permanent）不入队；退避基数经 `TNotifyParams.RetryBaseMs` 注入（<=0 取 1s；测试注入 1ms 消除真实等待，**非假时钟**）；`NotifyRetryDelayMs` 参数化基数并由此获得产品调用方。server：派发入口先**泵**到期条目（take 语义 ≤32 条）逐条投递并回流记账，泵内单条异常记 `channel-error` 并回流重试计划；`control/status.notify` 增 `pending/pending_dropped/retry_exhausted`。
+- **门**：纯面 `TestNotifyRetrySchedule`（调度/退避/Retry-After 下限/不可重试不入队）+ `TestNotifyRetryBounds`（幂等单条目/耗尽计数/容量上限）→ test_notify **18/0/0**（16→18）；RPC `TestNotifyRetryDeliversOnNextDispatch`（a 会话 503 → b 会话派发泵重投成功 + b 照发：Calls=3、sent=2、failed=1、pending=0）→ test_agent **188/0/0**（187→188）。
+- **红→绿**：门先写，`NotifyPendingTake`/`PendingCount`/`FailRes` 编译红 → 实现后绿。
+- **负控两组（逐字节恢复，sha256 -c 通过）**：A 撤派发泵 → RPC 门 187/1（`pump delivered the retry plus new send`）；B 撤尝试上限 → 纯面 17/1（`entry removed at exhaustion`）。
+- **门自身两次纠错（语义对齐，非放宽）**：① 首次重试退避按 attempt 0 = base（1s），门原写 2s；② 同请求失败幂等复用条目（PendingCount 恒 1），门原假设每失败新增。另发现并消除一个**假绿**：`pending` 键缺失时 `ObjectGet().AsInt` 默认 0 → 补字段 + 键存在性断言。
+- **文档**：server CONTRACT 增有界重试节（含「死面→活面」说明）；GEN 4099→4102。
+- **未验**：真机/公网送达、权限弹窗、token 轮换仍待设备与 hub；进程崩溃时 pending 在内存即丢（有界尽力，与「通知只是提示」的定位一致）。
