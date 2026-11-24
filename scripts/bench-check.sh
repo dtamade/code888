@@ -166,6 +166,10 @@ tui.LoadGate.12.echo-in-load|max|16000|T|-|4801|5|1|4806|加载期键入回显�
 tui.LoadGate.63k.first-frame|max|90000|T|-|26422|5|1|25234|首帧目标门 ≤90ms（§G6.1）
 tui.LoadGate.63k.load|max|100000|S|-|66986|5|1|64634|加载完成 S2 ≤100ms
 tui.LoadGate.63k.echo-in-load|max|16000|T|-|4109|5|1|4586|加载期键入回显目标门 ≤16ms（帧预算）
+activity.conn.N1.ctrl-flood.p95-us|max|1027|R|2.0|513.5|5|1|513.5|R×2.0（洪流中控制往返，不许被文本队列饿死）
+activity.conn.N2.ctrl-flood.p95-us|max|942|R|2.0|471.0|5|1|471.0|R×2.0（洪流中控制往返）
+activity.conn.N8.ctrl-flood.p95-us|max|2244.6|R|2.0|1122.3|5|1|1122.3|R×2.0（洪流中控制往返）
+activity.conn.N32.ctrl-flood.p95-us|max|12194.2|R|2.0|6097.1|5|1|6097.1|R×2.0（洪流中控制往返；N=32 为调度+泵排队上界）
 GATES_EOF
 if [ "$MODE" = "--dump-gates" ]; then
   cat "$GATES"

@@ -434,6 +434,7 @@ const
   kTurnP3IdBase = 3000;
   kTurnP4IdBase = 4000;
   kNextIdBase = 20000;
+  kFloodIdBase = 21000;
   kSessIdBase = 1000;
   kSubIdBase = 2000;
   kMaxWireId = 24000;
@@ -727,7 +728,7 @@ var
   CPU0, CPU1, WallS: Double;
   Ctx0, Ctx1, Thr1, Rss1: Int64;
   T0, T1: Int64;
-  CtrlLat, VisLat, NextLat: array of Int64;
+  CtrlLat, VisLat, NextLat, FloodLat: array of Int64;
   D0, D1: TConnDelivery;
   PeakQueued, Queued: Int64;
   Shut: TClient;
@@ -742,6 +743,11 @@ begin
   DeltasN := EnvInt('BENCH_DELTAS', 100000);
   if StepsN > kMaxSteps then
     StepsN := kMaxSteps;
+  { 出站容量注入：验证「控制响应不被文本洪流饿死」必须能真打满队列，
+    默认 256 容量在合批后打不满（负控无差异实测）。>0 时按注入值装配，
+    口径写进 ENV 行；0=生产默认。 }
+  if EnvInt('BENCH_OUT_CAP', 0) > 0 then
+    SetConnMaxOutCap(Integer(EnvInt('BENCH_OUT_CAP', 0)));
   { turn 池下限=连接数：否则 32 档只有 8 个 turn 能跑，其余连接在等待窗
     空耗（量到的是准入排队，不是连接面预算）。bench_turn 同做法。 }
   SetConnMaxTurnWorkers(AN);
@@ -818,6 +824,7 @@ begin
     ' ctrl_per_conn=', CtrlN,
     ' p4_deltas=', DeltasN,
     ' turn_workers=', AN,
+    ' out_cap=', EnvInt('BENCH_OUT_CAP', 0),
     ' memtrack=', MemOk);
 
   { ── P1 idle：无 turn、无控制；CPU/ctxt/线程/RSS ── }
@@ -978,12 +985,40 @@ begin
       ',"method":"code888/turn/run","params":{"sessionId":"ac' + IntToStr(I) +
       '","text":"long #bk:' + IntToStr(I) + '#"}}');
   Emitted := 0;
+  { 洪流中段插控制探针：此时 turn 仍在消费积压 delta、出站仍在刷文本帧，
+    state/get 走 reply 保留槽——量「控制响应不被文本洪流饿死」。 }
   for K := 0 to DeltasN - 1 do
+  begin
     for I := 0 to AN - 1 do
     begin
       GCtls[I].Emit('d');
       Inc(Emitted);
     end;
+    if K = DeltasN div 2 then
+    begin
+      for I := 0 to AN - 1 do
+      begin
+        Id := kFloodIdBase + I;
+        GSendNs[Id] := NowMonoNs;
+        SendAsync(GConns[I].C, '{"jsonrpc":"2.0","id":' + IntToStr(Id) +
+          ',"method":"code888/state/get","params":{"sessionId":"ac' +
+          IntToStr(I) + '"}}');
+      end;
+    end;
+  end;
+  SetLength(FloodLat, AN);
+  K := 0;
+  for I := 0 to AN - 1 do
+  begin
+    Id := kFloodIdBase + I;
+    if WaitReply(Id, 60000) then
+      FloodLat[K] := GReplyNs[Id] - GSendNs[Id]
+    else
+      FloodLat[K] := 60000 * 1000000;
+    Inc(K);
+  end;
+  SetLength(FloodLat, K);
+  SortI64(FloodLat);
   for I := 0 to AN - 1 do
     GCtls[I].Finish;
   Delivered := 0;
@@ -1041,6 +1076,11 @@ begin
     ' next_p95_us=', PctSorted(NextLat, 0.95) / 1000.0:0:2,
     ' slow_drop=', D1.SlowDropBytes - D0.SlowDropBytes, 'B',
     ' drop_closed=', D1.DropClosed - D0.DropClosed);
+  WriteLn('  ctrl-under-flood: n=', Length(FloodLat),
+    ' p50_us=', MedianSorted(FloodLat) / 1000.0:0:2,
+    ' p95_us=', PctSorted(FloodLat, 0.95) / 1000.0:0:2,
+    ' max_us=', PctSorted(FloodLat, 1.0) / 1000.0:0:2);
+  EmitDist('activity.conn.N' + IntToStr(AN) + '.ctrl-flood.p95-us', FloodLat);
   EmitScalar('activity.conn.N' + IntToStr(AN) + '.heap.retained-bytes',
     Retained);
   EmitDist('activity.conn.N' + IntToStr(AN) + '.next.p95-us', NextLat);
