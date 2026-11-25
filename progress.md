@@ -17854,3 +17854,12 @@
   1. 一度把门写成「同 operationId 重放不再通知」——实测该路径走 **operation dedup 短路**，根本不进通知层 ⇒ 该门**不承重**（stateless 负控下仍绿），已改断言口径为「hub 侧计数可见性」。
   2. **跨连接窗口合并未覆盖**：让 B 连接在 A 的窗口内跑第二个 turn 时，实测第二 turn 未进通知层（`coalesced=0`），成因待查 → 已把该门**收敛为可证明的可见性断言**，并在 CONTRACT 显式标注「未覆盖，移交后续刀」，不以假绿充数。
 - **未完成（本计划 B/C/D 待续）**：tick 泵（无新通知也能重投）、doctor daemon 行、多会话矩阵门。
+
+## R-B95 / B 刀 — 到期重试由 tick 驱动（2026-11-25）
+
+- **缺陷**：泵只在 `NotifyDispatch` 入口跑。用户离场后不再有新 turn ⇒ 待重试**永不投出**，「有界重试」（R-B91）实际形同虚设。
+- **实现**：泵下沉为 `TServerNotifyHub.PumpDue(ANowMs, AMaxBatch)`（单源；Dispatch 顺手泵一次 + daemon tick 驱动）。daemon 在 poller 路空闲切片（200ms，与 `ReactorFlushActivityPending` 同点）与回退路 50ms 节拍各驱一次 `NotifyTickFromReactor`；`GDaemonNotifyHub=nil` 或 `PendingCount=0` 时**零开销**（不取锁不分配）；投递在锁外、单条异常记 channel-error 回流、**绝不外抛**（跑在 accept 循环里）；未装配渠道时保留 pending 而非丢弃。agent 侧公开 `NotifyTick`（单测直驱）。
+- **门**：`TestNotifyTickDrainsWithoutNewTurn`（503 一次 → **不发新 turn**，仅 `NotifyTick(now+退避)` → 渠道第 2 次调用、`sent=1 failed=1 pending=0`；空 tick 返回 0 且计数不变）→ test_agent **191/0/0**（190→191）、test-server 11 套 **488/0/6** RC=0、check-modules PASS、GEN 4113。
+- **负控三组**：① 撤空闲早退（恒入泵）→ **不红**（行为等价，判定为无效负控并按纪律弃用）；② `PumpDue` 空转（只挂 tick 未接泵）→ tick 门 + `retry delivers on next dispatch` **双精确红**（189/2）→ 逐字节恢复（sha256 -c 通过）→ 复绿；③ 护栏：空 tick 返回 0 且计数不变（防「tick 空转也算投递」）。
+- **顺带修掉的测试卫生问题**：进程级 hub 使待重试**跨门存活**，`TestNotifyChannelFailureDoesNotAffectTurn` 把残留 pending 带进后续门（token-invalid 门 `first attempt made` 1→2 假红）；该门改为独立 server+hub（断言原样，不是放宽）。
+- **未验**：daemon 真装配下的 tick 端到端（需注入渠道的 daemon 装配缝，当前渠道仅测试侧可注入）；跨连接窗口合并（A 刀遗留）仍未覆盖。C/D 两刀待续。

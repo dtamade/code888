@@ -1105,6 +1105,26 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 `TestNotifyTableAggregates`。负控两组：干净移除整段 → 仅本门红（185/1）；
 撤全局已发自增 → 纯面 14/1 且 RPC 门 185/1（数值承重）。
 
+**到期重试由 tick 驱动（R-B95/B 刀，2026-11-25）**：泵原先只在
+`NotifyDispatch` 入口执行——用户离场后不再有新 turn，**待重试永不投出**，
+「有界重试」形同虚设。现泵下沉为 `TServerNotifyHub.PumpDue(ANowMs, AMaxBatch)`
+（单源实现；Dispatch 在投递新通知前顺手泵一次，daemon 由 tick 驱动）：
+- daemon 在 poller 路**空闲切片**（`ACCEPT_WAIT_SLICE_MS=200`，既有
+  `ReactorFlushActivityPending` 同点）与回退路 50ms 节拍各驱一次
+  `NotifyTickFromReactor`（`GDaemonNotifyHub` 为 nil 或 `PendingCount=0` 时
+  **零开销**：不取锁、不分配）；
+- 泵内投递在锁外（渠道可慢），逐条回流记账；单条异常记 `channel-error` 并
+  回流重试计划，**绝不外抛**（跑在 accept 循环里，抛了会打断 accept）；
+- 未装配渠道时保留 pending（待装配再投，不是丢弃）。
+门：`TestNotifyTickDrainsWithoutNewTurn`（503 一次 → **不发任何新 turn**，
+只 `NotifyTick(now+退避)` → 渠道第 2 次调用、`sent=1 failed=1 pending=0`；
+再次空 tick 返回 0 且计数不变）。负控：让 `PumpDue` 空转 → 同门与
+`retry delivers on next dispatch` 双红。
+**顺带修掉的测试卫生问题**：进程级 hub 让待重试跨门存活，
+`TestNotifyChannelFailureDoesNotAffectTurn` 曾把残留 pending 带进后续门
+（token-invalid 门 `first attempt made` 1→2 假红）；该门已改为独立
+server+hub（语义不变）。
+
 **进程级 hub 与 daemon 装配（R-B95/A 刀，2026-11-25）**：台账/重试队列/
 注册态此前挂在**每连接** `TAgentServer` 上——连接断开即丢，导致「跨重连不
 重复打扰」「待重试不丢」不成立，且 `control/status.notify` 只能反映单连接。

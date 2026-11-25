@@ -561,18 +561,29 @@ end;
 { N1 承重性：渠道抛异常 → turn 结果照常返回（通知永不承重），且不崩。 }
 procedure TestNotifyChannelFailureDoesNotAffectTurn;
 var
+  Srv: TAgentServer;
+  Hub: TServerNotifyHub;
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
   Ch: TNotifyProbe;
+  Home: string;
 begin
+  { 用独立 server+hub：渠道异常会**排入进程级待重试**，若继续用共享 GServer
+    会把残留 pending 带到后续门（进程级 hub 让它们跨门存活）——曾致
+    token-invalid 门 `first attempt made` 1→2 假红。隔离后本门语义不变。 }
+  Home := '/tmp/code888-notifyfailturn-' + IntToStr(GetTickCount64 mod 1000000);
+  Hub := TServerNotifyHub.Create;
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   Ch := TNotifyProbe.Create;
   Ch.RaiseOnSend := True;
   try
-    GServer.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    Srv.SetNotifyHub(Hub);
+    Hub.Configure(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
     try
-      D := RunOne('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"notify-2","root":"/tmp"}}');
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",'
+        + '"params":{"id":"notify-2","root":"/tmp"}}');
       CheckTrue(D.Ok, 'create ok');
-      D := RunOne('{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
         + '"params":{"sessionId":"notify-2","text":"survive","operationId":"op-notify-2"}}');
       CheckTrue(D.Ok, 'turn still ok when channel explodes');
       CheckTrue(D.Msg.Kind = rkResult, 'result kind unchanged');
@@ -582,10 +593,12 @@ begin
       CheckTrue(Length(V.AsStr.ToString) > 0, 'assistant non-empty');
       CheckEqual(1, Ch.Calls, 'channel was attempted once');
     finally
-      GServer.SetNotifyChannel(nil, Default(TNotifyParams));
+      Hub.Configure(nil, Default(TNotifyParams));
     end;
   finally
     Ch.Free;
+    Srv.Free;
+    Hub.Free;
   end;
 end;
 
@@ -954,6 +967,69 @@ begin
     Ch.Free;
     SrvA.Free;
     SrvB.Free;
+    Hub.Free;
+  end;
+end;
+
+{ MC5 B 刀：到期重试必须由 **tick** 驱动，不能只在「有新通知」时才泵。
+  旧实现泵只在 NotifyDispatch 入口：一次投递失败后若再无新 turn（用户离场
+  正是这种情形），待重试永不投出——「有界重试」形同虚设。
+  本门：制造一次 503 失败 → **不发任何新 turn**，只推进时间调 NotifyTick →
+  必须完成重投（渠道第 2 次调用、sent=1/failed=1/pending=0）。 }
+procedure TestNotifyTickDrainsWithoutNewTurn;
+var
+  Srv: TAgentServer;
+  Hub: TServerNotifyHub;
+  Ch: TNotifyProbe;
+  D: TJsonRpcDecodeResult;
+  P: TNotifyParams;
+  Stats: TNotifyStats;
+  Home: string;
+begin
+  Home := '/tmp/code888-notifytick-' + IntToStr(GetTickCount64 mod 1000000);
+  Hub := TServerNotifyHub.Create;
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  Ch := TNotifyProbe.Create;
+  Ch.FailFirst := 1;   { 首次 503（可重试），之后成功 }
+  Ch.Result := NotifyFailResult(nfDelivered, 0);
+  P := NotifyParamsOn;
+  P.RetryBaseMs := 1;  { 1ms 退避：下一次 tick 即到期（测试注入，非假时钟） }
+  try
+    Srv.SetNotifyHub(Hub);
+    Hub.Configure(TRecordingNotifyChannel.Create(Ch), P);
+    try
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",'
+        + '"params":{"id":"ntick-1","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"ntick-1","text":"a","operationId":"tick-a"}}');
+      CheckTrue(D.Ok, 'turn ok');
+      CheckEqual(1, Ch.Calls, 'first delivery attempted');
+      Stats := Hub.Snapshot.Stats;
+      CheckEqual(Int64(1), Stats.FailedTotal, 'failure recorded');
+      CheckEqual(1, Stats.PendingCount, 'retry queued');
+
+      { 关键：不发任何新 turn，只推进时间 + tick。 }
+      CheckEqual(1, Srv.NotifyTick(Int64(GetTickCount64) + 10),
+        'tick reports one retry delivered');
+      CheckEqual(2, Ch.Calls, 'tick drove the retry without a new turn');
+      Stats := Hub.Snapshot.Stats;
+      CheckEqual(Int64(1), Stats.SentTotal, 'retry delivered (sent=1)');
+      CheckEqual(0, Stats.PendingCount, 'queue drained');
+      CheckEqual(Int64(1), Stats.FailedTotal, 'original failure still counted');
+
+      { 空闲 tick 零副作用：无待重试时返回 0 且不改任何计数。 }
+      CheckEqual(0, Srv.NotifyTick(Int64(GetTickCount64) + 100),
+        'idle tick is a no-op');
+      Stats := Hub.Snapshot.Stats;
+      CheckEqual(Int64(1), Stats.SentTotal, 'idle tick does not resend');
+      CheckEqual(Int64(1), Stats.FailedTotal, 'idle tick does not refail');
+    finally
+      Hub.Configure(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+    Srv.Free;
     Hub.Free;
   end;
 end;
@@ -9533,6 +9609,7 @@ begin
   T.Test('MC5 notify retry delivers on next dispatch', @TestNotifyRetryDeliversOnNextDispatch);
   T.Test('MC5 notify payload reaches channel', @TestNotifyPayloadReachesChannel);
   T.Test('MC5 notify hub shared across servers', @TestNotifyHubSharedAcrossServers);
+  T.Test('MC5 notify tick drains without new turn', @TestNotifyTickDrainsWithoutNewTurn);
   T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
   T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
   T.Test('sessionId required single-source (R714)', @TestServerSessionIdRequiredSingleSource);

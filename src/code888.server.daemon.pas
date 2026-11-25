@@ -477,6 +477,20 @@ var
     段收尾置 nil 并释放）。nil 时各连接 server 自建私有 hub（旧语义）。 }
   GDaemonNotifyHub: TServerNotifyHub = nil;
 
+{ MC5 B 刀：到期重试泵的 tick（由 accept 循环空闲切片驱动）。
+  为什么必须在 daemon 侧驱动：用户离场后不再有新 turn，若泵只挂在派发点，
+  「有界重试」永不执行。无 hub/无待重试时**零开销**（PumpDue 内部先判）。 }
+procedure NotifyTickFromReactor;
+begin
+  if GDaemonNotifyHub = nil then
+    Exit;
+  try
+    GDaemonNotifyHub.PumpDue(Int64(GetTickCount64), 0);
+  except
+    { 泵异常绝不能打断 accept 循环。 }
+  end;
+end;
+
 { C2：唤醒阻塞于 poller_wait 的 Accept 循环（shutdown 即时性；eventfd
   水平语义——wake 早于 wait 不丢失，wait 立即返回；返回值忽略）。 }
 procedure WakeAcceptPoller;
@@ -2305,6 +2319,8 @@ begin
         begin
           { MC3：本切片无事件（200ms 有界等待超时）→ 刷攒批兜底。 }
           ReactorFlushActivityPending;
+          { MC5 B 刀：同一空闲切片驱一次通知重试泵（无待重试即零开销）。 }
+          NotifyTickFromReactor;
         end;
         if LNeedSweep then
         begin
@@ -2350,6 +2366,8 @@ begin
       { 无连接：等到 50ms 节拍或 shutdown 置位（立即返回）}
       if StopEv.WaitTimeout(POLL_INTERVAL_NS) then
         Break;
+      { MC5 B 刀：回退路同点驱通知重试泵（与 poller 路零漂移）。 }
+      NotifyTickFromReactor;
     end;
   end;
 end;
