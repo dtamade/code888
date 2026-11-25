@@ -38,6 +38,27 @@ begin
   Result.AtMs := AAtMs;
 end;
 
+type
+  { 纯面用的最小渠道：记录调用次数，结果由测试指定（引用计数归 hub 所有）。 }
+  TProbeChannel = class(TInterfacedObject, IServerNotifyChannel)
+  public
+    Calls: Integer;
+    Result: TNotifyResult;
+    function Send(const AReq: TNotifyRequest): TNotifyResult;
+    function ChannelKind: TNotifyChannelKind;
+  end;
+
+function TProbeChannel.Send(const AReq: TNotifyRequest): TNotifyResult;
+begin
+  Inc(Calls);
+  Result := Self.Result;
+end;
+
+function TProbeChannel.ChannelKind: TNotifyChannelKind;
+begin
+  Result := nckFcm;
+end;
+
 function FailRes(AFailure: TNotifyFailure; ARetryAfterMs: Int64): TNotifyResult;
 begin
   Result.Failure := AFailure;
@@ -301,6 +322,82 @@ begin
   CheckTrue(R.Failure = nfPermanent, 'null channel is a hard failure');
   CheckFalse(R.Failure = nfDelivered, 'never claims delivered');
   CheckEqual(0, R.RetryAfterMs, 'no retry hint');
+end;
+
+{ ── 进程级 hub：只做加锁封装，判定/记账必须与纯函数**逐字段等价** ──
+  防「hub 里悄悄长出第二套判据」：同一入参经 hub 与经纯函数的决策/统计
+  必须完全一致。 }
+
+procedure TestNotifyHubMatchesPureFunctions;
+var
+  Hub: TServerNotifyHub;
+  Ch, LCh: TProbeChannel;
+  Req1: TNotifyRequest;
+  Snap: TNotifyHubSnapshot;
+  Pure: TNotifyStats;
+  Tab: TNotifyLedgerTable;
+  L: TNotifyLedger;
+begin
+  Hub := TServerNotifyHub.Create;
+  Ch := TProbeChannel.Create;
+  Ch.Result := NotifyFailResult(nfDelivered, 0);
+  try
+    { 未装配：state=unknown、零台账（与「未装配零成本」同义）。 }
+    Snap := Hub.Snapshot;
+    CheckTrue(Snap.State = nstUnknown, 'hub starts unknown');
+    CheckEqual(0, Snap.Stats.Sessions, 'no sessions before config');
+    CheckEqual(Int64(0), Snap.Stats.SentTotal, 'no sent before config');
+
+    LCh := TProbeChannel.Create;
+    LCh.Result := NotifyFailResult(nfDelivered, 0);
+    Hub.Configure(LCh, Params(60000));
+    Snap := Hub.Snapshot;
+    CheckTrue(Snap.State = nstRegistered, 'channel present → registered');
+
+    Req1 := Req(nkTurnDone, 's1', 't1', 1000);
+    Hub.NoteSent(Req1);
+    Snap := Hub.Snapshot;
+    CheckEqual(Int64(1), Snap.Stats.SentTotal, 'hub counted one sent');
+
+    { 等价性：同一记账序列在裸表上跑一遍，统计必须逐字段相同。 }
+    Tab := Default(TNotifyLedgerTable);
+    NotifyTableRecordSent(Tab, 's1', 1000, Req1);
+    Pure := NotifyStatsOf(Tab);
+    CheckEqual(Pure.SentTotal, Snap.Stats.SentTotal, 'sent total equal');
+    CheckEqual(Pure.SuppressedTotal, Snap.Stats.SuppressedTotal,
+      'suppressed total equal');
+    CheckEqual(Pure.Sessions, Snap.Stats.Sessions, 'sessions equal');
+    CheckEqual(Pure.Evictions, Snap.Stats.Evictions, 'evictions equal');
+
+    { 跳过与失败也走同一单源。 }
+    Hub.NoteSkip(Req(nkTurnDone, 's1', 't2', 2000), nsCoalesced);
+    NotifyTableRecordSkip(Tab, 's1', 2000, Req(nkTurnDone, 's1', 't2', 2000),
+      nsCoalesced);
+    Hub.NoteFailure(Req(nkTurnFailed, 's1', 't3', 3000),
+      NotifyFailResult(nfTokenInvalid, 0), 1000);
+    NotifyTableRecordFailure(Tab, 's1', 3000, Req(nkTurnFailed, 's1', 't3', 3000),
+      NotifyFailResult(nfTokenInvalid, 0), 1000);
+    Snap := Hub.Snapshot;
+    Pure := NotifyStatsOf(Tab);
+    CheckEqual(Pure.SuppressedTotal, Snap.Stats.SuppressedTotal,
+      'skip parity');
+    CheckEqual(Pure.FailedTotal, Snap.Stats.FailedTotal, 'failure parity');
+    CheckEqual(Pure.Skips[nsCoalesced], Snap.Stats.Skips[nsCoalesced],
+      'skip bucket parity');
+    CheckEqual(Pure.Failures[nfTokenInvalid], Snap.Stats.Failures[nfTokenInvalid],
+      'failure bucket parity');
+
+    { N5：tokenInvalid 经 hub 记账后状态迁移（不可重试、摘注册）。 }
+    CheckTrue(Snap.State = nstTokenInvalid, 'hub applies N5 transition');
+    CheckTrue(Hub.LedgerFor('s1').SentCount = 1, 'ledger readable per session');
+
+    { 卸载渠道：状态复位 unknown（不假装 registered）。 }
+    Hub.Configure(nil, Default(TNotifyParams));
+    CheckTrue(Hub.Snapshot.State = nstUnknown, 'unconfigure resets unknown');
+  finally
+    Ch.Free;
+    Hub.Free;
+  end;
 end;
 
 { ── 每会话台账表（有界 + LRU） ─────────────────────────────── }
@@ -666,6 +763,7 @@ begin
   T.Test('N2/N3 notify decide basic dedup', @TestNotifyDecideBasic);
   T.Test('N4 notify coalesce window', @TestNotifyCoalesce);
   T.Test('N4 notify coalesce per kind', @TestNotifyCoalescePerKind);
+  T.Test('hub parity with pure functions', @TestNotifyHubMatchesPureFunctions);
   T.Test('N5 notify state gates', @TestNotifyStateGates);
   T.Test('N5 notify skipped accounting', @TestNotifySkippedAccounting);
   T.Test('N5 apns classify', @TestNotifyClassifyApns);

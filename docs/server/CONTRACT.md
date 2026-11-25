@@ -1105,6 +1105,22 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 `TestNotifyTableAggregates`。负控两组：干净移除整段 → 仅本门红（185/1）；
 撤全局已发自增 → 纯面 14/1 且 RPC 门 185/1（数值承重）。
 
+**进程级 hub 与 daemon 装配（R-B95/A 刀，2026-11-25）**：台账/重试队列/
+注册态此前挂在**每连接** `TAgentServer` 上——连接断开即丢，导致「跨重连不
+重复打扰」「待重试不丢」不成立，且 `control/status.notify` 只能反映单连接。
+现增 `TServerNotifyHub`（进程级，daemon 作用域，与 Gates/Approvals/
+Breakpoints 同族）：hub **只做加锁封装**，判定/记账全部委派既有纯函数
+（单源不复制；有等价性门钉住逐字段一致）。daemon 在段入口创建一次
+（`GDaemonNotifyHub`）并注入两条连接路径（writer 路与 reactor 路各一处
+`SetNotifyHub`），段收尾同 `Gates` 释放；测试与未注入路径仍自建私有 hub，
+行为不变。`SetNotifyChannel` 保留为测试缝（写入所属 hub）。
+门：`TestNotifyHubSharedAcrossServers`（两 server 注入同一 hub：A 的记账
+B 读得到、两快照逐字段相同；未注入时私有 hub 必红）+ 纯面
+`TestNotifyHubMatchesPureFunctions`（决策/跳过/失败/迁移与裸表逐字段等价）。
+负控：撤共享注入 → 跨实例门精确红（`first connection notifies once`）。
+**诚实边界**：`跨连接窗口合并`（B 的第二个 turn 被 A 的 N4 窗口合并）本轮
+**未覆盖**——实测第二 turn 未进通知层，成因待查，移交后续 tick/接线刀。
+
 **按类别合并窗口（R-B94，2026-11-25）**：N4 原实现只存「最后类别」一条记录，
 A→B→A 交替时同类别窗口被 B 冲掉——多设备常见「完成→待批准→完成」会重复
 打扰。现台账按类别各记 `KindSentMs[]`/`KindTurnId[]`：N3 去重（同回合同

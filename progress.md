@@ -17836,3 +17836,21 @@
 - **门自身一次纠错**：末条断言原写「同回合远滞后应 `nsCoalesced`」，实为 `nsDuplicate`（N3 优先于时间）——修正测量而非放宽实现。
 - **顺带修掉一个真结构缺陷**：`Makefile` 里 `test_server_sessions`/`test_notify`/`test_daemon_status` 三个 target 的 recipe 被我上一刀挤进同一块（空行被吃掉），导致 `make <bin>` 永远「无需做任何事」、`test_notify` 二进制根本不生成。已拆回各自独立 recipe（`make <bin>` 现正常 Linking）。**这是上一刀遗留、只有直接 `make <单个二进制>` 才暴露的问题**。
 - **文档**：server CONTRACT 增按类别窗口节；GEN 4109→4110。
+
+## R-B95 / A 刀 — 通知 hub 进程级化 + daemon 装配（2026-11-25）
+
+- **为什么这刀最重要**：核对发现 `SetNotifyChannel` 的**产品调用方为零**（只有测试），且台账挂在**每连接** `TAgentServer`——即 MC5 整层在真实 daemon 里从未运行，且断连即丢台账/重试队列。目标：让它在产品路径真实生效且跨连接存活。
+- **实现**：
+  - `code888.server.notify` 新增 `TServerNotifyHub`（进程级，daemon 域）：`Configure/BeginSend/NoteSent/NoteSkip/NoteFailure/TakeDue/Snapshot/LedgerFor/HasPending/SnapshotChannelParams`；**只做加锁封装**，判定与记账全部委派既有纯函数（单源不复制）。模块依赖加 `nextpas.core.sync`（仅 hub 用，纯函数层仍零依赖）。
+  - `code888.server.agent`：字段 `FNotifyChannel/FNotifyParams/FNotifyState/FNotifyLedgers/FNotifyMu` → `FNotifyHub + FOwnNotifyHub`；默认自建私有 hub（单测/旧路径行为不变），daemon 经新增 `SetNotifyHub` 注入；8 个观测/派发访问器全部改读 hub（签名不变，既有门无需改）。
+  - `code888.server.daemon`：段入口建 `GDaemonNotifyHub`（与 `Gates/Approvals/Breakpoints` 同族），writer 路与 reactor 路各一处 `SetNotifyHub` 注入，段收尾同 `Gates` 释放。
+- **过程中我自己踩的三个坑（都已修，且都由门暴露）**：
+  1. `NotifyApplyOutcome(AResult, FState, FState)` —— **同一变量既作 in 又作 out**（FPC 的 out 会先清空）→ 别名 bug；改局部变量中转。
+  2. `BeginSend` 先 `NotifyTableEnsure` 后判渠道 → 未装配时仍建台账，破坏「未装配零成本」→ 改为**先判渠道**（无渠道直接返回且不记账，`state=unknown` 已足够表达）。
+  3. 我给「跳过」分支加了 `NotifyPumpOnce` → 让**上一个门残留的待重试**在下一个门被投出（token-invalid 门 Calls 1→2）。改为跳过不泵（泵的职责归 tick，B 刀）。
+- **门**：纯面 `TestNotifyHubMatchesPureFunctions`（hub 决策/跳过/失败/迁移与裸表**逐字段等价**）；集成 `TestNotifyHubSharedAcrossServers`（两 server 注入同一 hub：A 的记账 B 读得到、两快照逐字段一致）。test_notify **21/0/0**（20→21）、test_agent **190/0/0**（189→190）、test-server 11 套 **487/0/6** RC=0。
+- **负控（精确红后逐字节恢复）**：撤共享注入（两 server 各自私有 hub）→ 跨实例门精确红（`first connection notifies once` 0≠1）。
+- **两处诚实记录（避免假绿）**：
+  1. 一度把门写成「同 operationId 重放不再通知」——实测该路径走 **operation dedup 短路**，根本不进通知层 ⇒ 该门**不承重**（stateless 负控下仍绿），已改断言口径为「hub 侧计数可见性」。
+  2. **跨连接窗口合并未覆盖**：让 B 连接在 A 的窗口内跑第二个 turn 时，实测第二 turn 未进通知层（`coalesced=0`），成因待查 → 已把该门**收敛为可证明的可见性断言**，并在 CONTRACT 显式标注「未覆盖，移交后续刀」，不以假绿充数。
+- **未完成（本计划 B/C/D 待续）**：tick 泵（无新通知也能重投）、doctor daemon 行、多会话矩阵门。

@@ -254,11 +254,10 @@ type
       未装配即 null ⇒ 决策一律 nsNoChannel 跳过，零成本零行为变化。
       FNotifyState/FNotifyLedgers 由 FNotifyMu 守护（turn 池线程与断点确认
       线程都会到达）；N1 纪律：派发在终态之后、异常全吞，绝不承重。 }
-    FNotifyChannel: IServerNotifyChannel;
-    FNotifyParams: TNotifyParams;
-    FNotifyState: TNotifyState;
-    FNotifyLedgers: TNotifyLedgerTable;
-    FNotifyMu: INativeMutex;
+    FNotifyHub: TServerNotifyHub;
+    { True=本 server 自建（单测/旧路径）；False=daemon 注入的进程级 hub
+      （不 owns，生命周期归 daemon 段）。 }
+    FOwnNotifyHub: Boolean;
     { 订阅表专用递归锁：事件过滤在池线程（turn hook）执行，subscribe/
       unsubscribe 在连接线程执行；hook 回调本身可发生在 FTableMut 持锁
       上下文（BindEntry/ReloadEntry 锁内 BindSession），故不能共用表锁
@@ -612,6 +611,9 @@ type
       「已注册设备」（注册生命周期在仓外通道侧）；参数 Enabled 为总闸。 }
     procedure SetNotifyChannel(AChannel: IServerNotifyChannel;
       const AParams: TNotifyParams);
+    { MC5 A 刀：注入进程级 hub（daemon 作用域，跨连接共享台账/重试队列）。
+      不 owns；nil 忽略。未注入时 server 自建私有 hub（单测/旧路径不变）。 }
+    procedure SetNotifyHub(AHub: TServerNotifyHub);
     { 只读观测面（门测/状态面用；快照拷贝，不暴露内部锁）。 }
     function NotifyStateSnapshot: TNotifyState;
     function NotifyLedgerFor(const ASession: string): TNotifyLedger;
@@ -626,6 +628,8 @@ type
       turnId 为空即视为非法请求（决策层跳过），不构造兜底文本。 }
     procedure NotifyDispatch(AKind: TNotifyKind;
       const ASessId, ATurnId, AText: string);
+    { 到期重试泵（单源；Dispatch 与 tick 共用）。 }
+    procedure NotifyPumpOnce(AHub: TServerNotifyHub; ANowMs: Int64);
     function BreakpointHitPending(const ASessId, AId: string): Boolean;
     { M13×D-Deep7 刀 9: 生效档位（config 提取；nil → ppUnspecified；坏值 →
       ppReadOnly fail-closed——诊断/门测锚点，装配点同源单点提取） }
@@ -1195,12 +1199,10 @@ begin
     FBreakpoints := ABreakpointTable;
   { P3-bpui2：逐次命中等待上限缺省 30s（超时暂停 fail-closed）。 }
   FBreakpointWaitMs := kBreakpointWaitDefaultMs;
-  FNotifyChannel := nil;
-  FNotifyParams := Default(TNotifyParams);
-  FNotifyParams.Enabled := False;
-  FNotifyState := nstUnknown;
-  FNotifyLedgers := Default(TNotifyLedgerTable);
-  FNotifyMu := RecursiveMutex;
+  { 默认自建私有 hub：单测与「未注入」路径行为与旧版一致；daemon 装配
+    经 SetNotifyHub 注入进程级 hub（跨连接共享台账）。 }
+  FNotifyHub := TServerNotifyHub.Create;
+  FOwnNotifyHub := True;
   FSessions := ASessions;
   FSharedSessions := ASessions <> nil;
   if FSessions <> nil then
@@ -1438,114 +1440,79 @@ procedure TAgentServer.NotifyDispatch(AKind: TNotifyKind;
 var
   LReq: TNotifyRequest;
   LDecision: TNotifyDecision;
-  LResult: TNotifyResult;
   LCh: IServerNotifyChannel;
   LParams: TNotifyParams;
-  LIdx: Integer;
-  LNowMs: Int64;
-  LPendReq: TNotifyRequest;
-  LPendAttempts, LLoop: Integer;
-  LPendResult: TNotifyResult;
-  LDue: Boolean;
+  LResult: TNotifyResult;
   LPayload: TNotifyPayload;
+  LHub: TServerNotifyHub;
 begin
   { 请求先构造（异常路径也要用同一键/时间戳记账），再进承重隔离 try。 }
   LReq.Kind := AKind;
   LReq.Session := ASessId;
   LReq.TurnId := ATurnId;
   LReq.AtMs := Int64(GetTickCount64);
-  LNowMs := LReq.AtMs;
-  { 渠道可显示内容（标题/正文单源构建；空文本有会话回退，永不出空通知）。 }
   LPayload := NotifyBuildPayload(AKind, ASessId, AText);
   LReq.Title := LPayload.Title;
   LReq.Body := LPayload.Body;
   try
-    if (FNotifyChannel = nil) or (ASessId = '') then
+    LHub := FNotifyHub;
+    if (LHub = nil) or (ASessId = '') then
       Exit;
-    FNotifyMu.Acquire;
+    if not LHub.BeginSend(LReq, LDecision, LCh, LParams) then
+      { 跳过/未装配：不泵。到期重试由 tick 泵负责（B 刀），此处泵会让
+        「跳过」意外投递他人残留的待重试（曾致 token-invalid 门 Calls 1→2）。 }
+      Exit;
+    { 泵先于新请求：把到期重试投出去（有界；逐条记账回流）。 }
+    NotifyPumpOnce(LHub, LReq.AtMs);
+    { 投递在锁外：渠道实现可慢，绝不占锁、绝不阻塞已完成的 turn。 }
     try
-      LParams := FNotifyParams;
-      LIdx := NotifyTableEnsure(FNotifyLedgers, ASessId, LReq.AtMs);
-      LDecision := NotifyDecide(FNotifyLedgers.Entries[LIdx].Ledger, LReq,
-        LParams, FNotifyState);
-      if LDecision.Skip <> nsSend then
-      begin
-        NotifyTableRecordSkip(FNotifyLedgers, ASessId, LReq.AtMs, LReq,
-          LDecision.Skip);
-        Exit;
-      end;
-      LCh := FNotifyChannel;
-    finally
-      FNotifyMu.Release;
-    end;
-    { 投递在锁外：渠道实现可慢，绝不占用台账锁，也绝不阻塞已完成的 turn。
-      泵先于新请求：把到期重试投出去（有界 ≤32 条；逐条记账回流）。 }
-    for LLoop := 1 to kNotifyPendingCap do
-    begin
-      FNotifyMu.Acquire;
-      try
-        LDue := NotifyPendingTake(FNotifyLedgers, LReq.AtMs, LPendReq,
-          LPendAttempts);
-      finally
-        FNotifyMu.Release;
-      end;
-      if not LDue then
-        Break;
-      try
-        LPendResult := LCh.Send(LPendReq);
-        FNotifyMu.Acquire;
-        try
-          if LPendResult.Failure = nfDelivered then
-            NotifyTableRecordSent(FNotifyLedgers, LPendReq.Session,
-              LReq.AtMs, LPendReq)
-          else
-            NotifyTableRecordFailure(FNotifyLedgers, LPendReq.Session,
-              LReq.AtMs, LPendReq, LPendResult, LParams.RetryBaseMs);
-        finally
-          FNotifyMu.Release;
-        end;
-      except
-        { 泵内单条异常不拖垮本派发；记 channel-error 并回流重试计划。 }
-        try
-          FNotifyMu.Acquire;
-          try
-            NotifyTableRecordFailure(FNotifyLedgers, LPendReq.Session,
-              LReq.AtMs, LPendReq, NotifyFailResult(nfChannelError, 0),
-              LParams.RetryBaseMs);
-          finally
-            FNotifyMu.Release;
-          end;
-        except
-        end;
-      end;
-    end;
-    LResult := LCh.Send(LReq);
-    FNotifyMu.Acquire;
-    try
+      LResult := LCh.Send(LReq);
       if LResult.Failure = nfDelivered then
-        NotifyTableRecordSent(FNotifyLedgers, ASessId, LReq.AtMs, LReq)
+        LHub.NoteSent(LReq)
       else
-        { 失败 ≠ 跳过：按真实 TNotifyFailure 入桶（旧实现一律记
-          nsUnregistered，让 500/429/令牌失效在观测面同形）。 }
-        NotifyTableRecordFailure(FNotifyLedgers, ASessId, LReq.AtMs, LReq,
-          LResult, LParams.RetryBaseMs);
-      NotifyApplyOutcome(LResult, FNotifyState, FNotifyState);
-    finally
-      FNotifyMu.Release;
+        LHub.NoteFailure(LReq, LResult, LParams.RetryBaseMs);
+    except
+      { N1：异常吞掉但必须可见（记 channel-error 并回流重试计划）。 }
+      try
+        LHub.NoteFailure(LReq, NotifyFailResult(nfChannelError, 0),
+          LParams.RetryBaseMs);
+      except
+      end;
     end;
   except
-    { N1：通知永不承重——异常在此吞掉；但**必须可见**：记 nfChannelError
-      （旧实现完全无计数，渠道缺陷在观测面是隐形的）。记账自身异常也吞，
-      因为「记账失败」不能反过来打穿 turn。 }
+    { N1：通知永不承重。 }
+  end;
+end;
+
+{ 到期重试泵（单源）：Dispatch 与 tick 都走这里。有界 ≤ kNotifyPendingCap；
+  逐条投递并回流记账；单条异常不拖垮整批。 }
+procedure TAgentServer.NotifyPumpOnce(AHub: TServerNotifyHub; ANowMs: Int64);
+var
+  LReq: TNotifyRequest;
+  LAttempts, LLoop: Integer;
+  LResult: TNotifyResult;
+  LCh: IServerNotifyChannel;
+  LParams: TNotifyParams;
+begin
+  if (AHub = nil) or (not AHub.HasPending) then
+    Exit;   { 空闲零开销：无待重试不取锁、不分配 }
+  AHub.SnapshotChannelParams(LCh, LParams);
+  for LLoop := 1 to kNotifyPendingCap do
+  begin
+    if not AHub.TakeDue(ANowMs, LReq, LAttempts) then
+      Break;
     try
-      FNotifyMu.Acquire;
-      try
-        NotifyTableRecordFailure(FNotifyLedgers, ASessId, LNowMs, LReq,
-          NotifyFailResult(nfChannelError, 0), LParams.RetryBaseMs);
-      finally
-        FNotifyMu.Release;
-      end;
+      LResult := LCh.Send(LReq);
+      if LResult.Failure = nfDelivered then
+        AHub.NoteSent(LReq)
+      else
+        AHub.NoteFailure(LReq, LResult, LParams.RetryBaseMs);
     except
+      try
+        AHub.NoteFailure(LReq, NotifyFailResult(nfChannelError, 0),
+          LParams.RetryBaseMs);
+      except
+      end;
     end;
   end;
 end;
@@ -1553,83 +1520,81 @@ end;
 procedure TAgentServer.SetNotifyChannel(AChannel: IServerNotifyChannel;
   const AParams: TNotifyParams);
 begin
-  FNotifyChannel := AChannel;
-  FNotifyParams := AParams;
-  if AChannel = nil then
-  begin
-    FNotifyState := nstUnknown;
+  { 测试缝：写入所属 hub（daemon 装配走 SetNotifyHub）。渠道在场即视为设备
+    已注册；失效由失败归类回退（见 NotifyApplyOutcome）。 }
+  if FNotifyHub = nil then
     Exit;
-  end;
-  { 渠道在场即视为设备已注册（注册/token 生命周期由仓外通道侧拥有；
-    失效由失败归类回退到 nstTokenInvalid，见 NotifyApplyOutcome）。 }
-  if FNotifyState = nstUnknown then
-    FNotifyState := nstRegistered;
+  FNotifyHub.Configure(AChannel, AParams);
+end;
+
+{ MC5 A 刀：注入**进程级** hub（daemon 作用域）。不 owns——生命周期归 daemon
+  段，与 Gates/Approvals/Breakpoints 同族；断开连接不销毁台账，故跨重连去重
+  与待重试不丢成立。 }
+procedure TAgentServer.SetNotifyHub(AHub: TServerNotifyHub);
+begin
+  if AHub = nil then
+    Exit;
+  if FOwnNotifyHub and (FNotifyHub <> nil) then
+    FNotifyHub.Free;
+  FNotifyHub := AHub;
+  FOwnNotifyHub := False;
 end;
 
 function TAgentServer.NotifyStateSnapshot: TNotifyState;
+var
+  LSnap: TNotifyHubSnapshot;
 begin
-  FNotifyMu.Acquire;
-  try
-    Result := FNotifyState;
-  finally
-    FNotifyMu.Release;
+  if FNotifyHub = nil then
+    Exit(nstUnknown);
+  LSnap := FNotifyHub.Snapshot;
+  Result := LSnap.State;
+end;
+
+function TAgentServer.NotifyStateSnapshotNamed: string;
+var
+  LSnap: TNotifyHubSnapshot;
+begin
+  if FNotifyHub = nil then
+    Exit('unknown');
+  LSnap := FNotifyHub.Snapshot;
+  Result := NotifyStateName(LSnap.State);
+end;
+
+function TAgentServer.NotifyStatsSnapshot: TNotifyStats;
+var
+  LSnap: TNotifyHubSnapshot;
+begin
+  if FNotifyHub = nil then
+  begin
+    Result := Default(TNotifyStats);
+    Exit;
   end;
+  LSnap := FNotifyHub.Snapshot;
+  Result := LSnap.Stats;
 end;
 
 function TAgentServer.NotifyLedgerFor(const ASession: string): TNotifyLedger;
-var
-  Idx: Integer;
 begin
-  FNotifyMu.Acquire;
-  try
-    Idx := NotifyTableFind(FNotifyLedgers, ASession);
-    if Idx < 0 then
-      Result := Default(TNotifyLedger)
-    else
-      Result := FNotifyLedgers.Entries[Idx].Ledger;
-  finally
-    FNotifyMu.Release;
+  if FNotifyHub = nil then
+  begin
+    Result := Default(TNotifyLedger);
+    Exit;
   end;
+  Result := FNotifyHub.LedgerFor(ASession);
 end;
 
 function TAgentServer.NotifyLedgerCount: Integer;
 begin
-  FNotifyMu.Acquire;
-  try
-    Result := FNotifyLedgers.Count;
-  finally
-    FNotifyMu.Release;
-  end;
-end;
-
-function TAgentServer.NotifyStatsSnapshot: TNotifyStats;
-begin
-  FNotifyMu.Acquire;
-  try
-    Result := NotifyStatsOf(FNotifyLedgers);
-  finally
-    FNotifyMu.Release;
-  end;
-end;
-
-function TAgentServer.NotifyStateSnapshotNamed: string;
-begin
-  FNotifyMu.Acquire;
-  try
-    Result := NotifyStateName(FNotifyState);
-  finally
-    FNotifyMu.Release;
-  end;
+  if FNotifyHub = nil then
+    Exit(0);
+  Result := FNotifyHub.Snapshot.Stats.Sessions;
 end;
 
 function TAgentServer.NotifyLedgerEvictions: Int64;
 begin
-  FNotifyMu.Acquire;
-  try
-    Result := FNotifyLedgers.Evictions;
-  finally
-    FNotifyMu.Release;
-  end;
+  if FNotifyHub = nil then
+    Exit(0);
+  Result := FNotifyHub.Snapshot.Stats.Evictions;
 end;
 
 procedure TAgentServer.SetBreakpointWaitMs(AMs: Int64);
@@ -1768,6 +1733,7 @@ begin
 end;
 
 destructor TAgentServer.Destroy;
+  { 注意：自建 hub 在原有清理段之后释放（见下方 finally 尾部注释）。 }
 begin
   { M12 S14: 等所有在飞异步 turn 结束再释放（turn 任务可能仍在用 FEntries/Rt） }
   FInFlightMut.Acquire;
