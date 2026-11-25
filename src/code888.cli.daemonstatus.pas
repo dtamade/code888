@@ -64,6 +64,17 @@ function DaemonStatusNotifyInt(const AResultJson, AField: string): Int64;
 { 从 notify 子对象取 state 字符串（缺席 → ''）。 }
 function DaemonStatusNotifyState(const AResultJson: string): string;
 
+{ doctor 行投影（纯）：把一次探测结果折成诊断行三元组。
+  **Severe 恒 False**：daemon 是可选件（本地路径可独立工作），不可达不得
+  把 `doctor` 退出码抬成 4——只报不拦，与既有 doctor 行一致。 }
+type
+  TDaemonDoctorRow = record
+    Ok: Boolean;
+    Detail: string;
+  end;
+
+function DoctorRowFromProbe(const AProbe: TDaemonStatusProbe): TDaemonDoctorRow;
+
 { 人类可读摘要行（plain 第二行起；不可达/错误给下一步动作提示）。 }
 function DaemonStatusDetailLines(const AProbe: TDaemonStatusProbe): TStringArray;
 
@@ -200,6 +211,25 @@ begin
     B.Null;
   B.EndObject;
   Result := B.ToString;
+end;
+
+function DoctorRowFromProbe(const AProbe: TDaemonStatusProbe): TDaemonDoctorRow;
+var
+  LNotify: string;
+begin
+  Result.Ok := AProbe.State = kDaemonStatusReachable;
+  if AProbe.State = kDaemonStatusReachable then
+  begin
+    LNotify := DaemonStatusNotifyState(AProbe.ResultJson);
+    Result.Detail := 'running at ' + AProbe.Target;
+    if LNotify <> '' then
+      Result.Detail := Result.Detail + ' (notify state=' + LNotify + ')';
+  end
+  else if AProbe.State = kDaemonStatusUnreachable then
+    Result.Detail := 'not running at ' + AProbe.Target +
+      ' (optional; start with `code888 server daemon`)'
+  else
+    Result.Detail := 'answered but rejected the call: ' + AProbe.Failure;
 end;
 
 function DaemonStatusDetailLines(const AProbe: TDaemonStatusProbe): TStringArray;

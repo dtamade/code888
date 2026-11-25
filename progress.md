@@ -17863,3 +17863,12 @@
 - **负控三组**：① 撤空闲早退（恒入泵）→ **不红**（行为等价，判定为无效负控并按纪律弃用）；② `PumpDue` 空转（只挂 tick 未接泵）→ tick 门 + `retry delivers on next dispatch` **双精确红**（189/2）→ 逐字节恢复（sha256 -c 通过）→ 复绿；③ 护栏：空 tick 返回 0 且计数不变（防「tick 空转也算投递」）。
 - **顺带修掉的测试卫生问题**：进程级 hub 使待重试**跨门存活**，`TestNotifyChannelFailureDoesNotAffectTurn` 把残留 pending 带进后续门（token-invalid 门 `first attempt made` 1→2 假红）；该门改为独立 server+hub（断言原样，不是放宽）。
 - **未验**：daemon 真装配下的 tick 端到端（需注入渠道的 daemon 装配缝，当前渠道仅测试侧可注入）；跨连接窗口合并（A 刀遗留）仍未覆盖。C/D 两刀待续。
+
+## R-B95 / C 刀 — `doctor` 增 daemon 行（2026-11-25）
+
+- **实现**：`doctor` 从 8 行 → **9 行**，新增 `daemon status`。投影单源 `DoctorRowFromProbe`（`cli.daemonstatus`，纯函数，**Severe 恒 False**）；探测与 `code888 daemon status` 同一条路径（Discover + `UdsLocalToken` + `UdsControlStatus`），**不新增网络代码**。可达时 Detail 为 `running at <target>`（有 notify 段则附 `notify state=…`，同一快照不二次拨号）；不可达给 `optional; start with code888 server daemon`；远端拒绝给原因。
+- **门**：`test_daemon_status` +1（`TestDaemonDoctorRow`，三态投影+文案）→ **6/0/0**；`test_phase1` 的 B64 行装配门 8→9 行并新增三条断言（行名/非 Severe/有 Detail），原 8 行断言逐条保留 → **243/0/0**。
+- **负控**：把该行标成 `Severe=True` → B64 门精确红（`daemon row never severe`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 243/0。
+- **实测**：`code888 doctor` 末行 `warn: daemon status — not running at … (optional; …)`，**RC=0**（不抬退出码）；`--format json` 含 `"daemon status"`。
+- **文档**：`docs/cli/CONTRACT.md` 新增该节；GEN 4113→4114。
+- **未验**：daemon 真装配下 doctor 行的可达态端到端（需起真 daemon；已有 `daemon status` 命令覆盖同路径可达态）。

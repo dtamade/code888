@@ -190,6 +190,38 @@ begin
   CheckTrue(Pos('rejected', L[0]) > 0, 'error hint explains');
 end;
 
+{ ── C 刀：doctor 行投影（纯）── }
+procedure TestDaemonDoctorRow;
+var
+  Row: TDaemonDoctorRow;
+begin
+  Row := DoctorRowFromProbe(Probe(kDaemonStatusReachable, '/tmp/d.sock', '{}',
+    '', 0, 1));
+  CheckTrue(Row.Ok, 'reachable → Ok');
+  CheckTrue(Pos('running at /tmp/d.sock', Row.Detail) = 1, 'detail names target');
+
+  { 可达且有 notify 段：顺手带一行摘要（同一快照，不额外拨号）。 }
+  Row := DoctorRowFromProbe(Probe(kDaemonStatusReachable, '/tmp/d.sock',
+    StatusJson(1, 'registered', 5, 3, 1, 0, 0, 0), '', 0, 1));
+  CheckTrue(Row.Ok, 'reachable with notify → Ok');
+  CheckTrue(Pos('notify state=registered', Row.Detail) > 0,
+    'notify state carried: ' + Row.Detail);
+
+  { 不可达：不 Ok，但 Detail 必须给出「下一步动作」，doctor 据此只 warn。 }
+  Row := DoctorRowFromProbe(Probe(kDaemonStatusUnreachable, '/tmp/d.sock', '',
+    'no daemon socket', 0, 1));
+  CheckFalse(Row.Ok, 'unreachable → not Ok');
+  CheckTrue(Pos('optional', Row.Detail) > 0, 'unreachable marked optional');
+  CheckTrue(Pos('code888 server daemon', Row.Detail) > 0,
+    'hint names the command');
+
+  { 错误（鉴权拒绝）：不 Ok，Detail 说明被拒。 }
+  Row := DoctorRowFromProbe(Probe(kDaemonStatusError, '/tmp/d.sock', '',
+    'invalid token', -32001, 1));
+  CheckFalse(Row.Ok, 'error → not Ok');
+  CheckTrue(Pos('rejected', Row.Detail) > 0, 'error explains rejection');
+end;
+
 begin
   T := TTestSuite.Create('server/daemon.status (cli daemon status)');
   T.Test('daemon status line states', @TestDaemonStatusLineStates);
@@ -197,6 +229,7 @@ begin
   T.Test('daemon status sessions count', @TestDaemonStatusSessionsCount);
   T.Test('daemon status notify fields', @TestDaemonStatusNotifyFields);
   T.Test('daemon status detail lines', @TestDaemonStatusDetailLines);
+  T.Test('daemon doctor row projector', @TestDaemonDoctorRow);
   if not T.Run then
     Halt(1);
 end.

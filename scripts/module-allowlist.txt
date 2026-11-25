@@ -194,13 +194,16 @@ code888.cli.sessionops	nextpas.core.process	baseline	-
 code888.cli.sessionops	nextpas.core.process.base	baseline	-
 code888.cli.sessionops	nextpas.core.text.utf8	baseline	-
 code888.cli.support	code888.cli.base	baseline	-
+code888.cli.support	code888.cli.daemonstatus	baseline	-
 code888.cli.support	code888.cli.format	baseline	-
 code888.cli.support	code888.cli.parse	baseline	-
 code888.cli.support	code888.config	baseline	-
 code888.cli.support	code888.provider.assemble	R-B3 config→装配注入（ApplyProviderConfig 调 SetOpenAIProviderConfig）	-
 code888.cli.support	code888.runtime	baseline	-
 code888.cli.support	code888.runtime.env	baseline	-
+code888.cli.support	code888.server.discover	baseline	-
 code888.cli.support	code888.server.facade	baseline	-
+code888.cli.support	code888.server.udsrpc	baseline	-
 code888.cli.support	code888.session	baseline	-
 code888.cli.support	code888.tools.k8	baseline	-
 code888.cli.support	code888.version	baseline	-

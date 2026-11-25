@@ -480,6 +480,26 @@ keeps meta (R901)`：Load+Free 后 meta **逐字节不变**；坏 WAL 抛
 
 ---
 
+## `doctor` 的 daemon 行（C 刀，2026-11-25；只增不改旧节）
+
+`code888 doctor` 现为 **9 行**（原 8 行）：新增 `daemon status`，投影单源
+`DoctorRowFromProbe`（`code888.cli.daemonstatus`，纯函数）——探测与
+`code888 daemon status` **同一路径**（`DiscoverDefaultSockPath` +
+`UdsLocalToken` + `UdsControlStatus`），不新增网络代码。
+
+- 语义：**只报不拦**（`Severe=False`）——daemon 是可选件，CLI 本地路径可
+  独立工作，故不可达**不把 doctor 退出码抬成 4**；
+- 三态 Detail：可达 → `running at <target>`（有 notify 段时附
+  `(notify state=…)`，同一快照不额外拨号）；不可达 → `not running at <target>
+  (optional; start with `code888 server daemon`)`；远端拒绝 →
+  `answered but rejected the call: <reason>`；
+- `--format json` 自动含该行（既有 `DoctorDiagToJSON` 通用）。
+
+门：`test_daemon_status` 的 `TestDaemonDoctorRow`（三态投影 + 提示文案）+
+`test_phase1` 的 B64 行装配门（行数 8→9，新增 `daemon status`/非 Severe/
+有 Detail 三条断言，原 8 行断言逐条保留）。负控：把该行标成 `Severe=True`
+→ B64 门精确红（`daemon row never severe`）。
+
 ## `daemon status`（MC5 可观测面的用户入口，2026-11-25；只增不改旧节）
 
 **目的**：把引擎侧 `code888/control/status`（含 MC5 `notify` 段）变成**用户与
