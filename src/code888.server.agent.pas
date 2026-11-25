@@ -625,7 +625,7 @@ type
     { MC5 离场通知派发（终态/待批准后调用；永不抛、永不承重）。
       turnId 为空即视为非法请求（决策层跳过），不构造兜底文本。 }
     procedure NotifyDispatch(AKind: TNotifyKind;
-      const ASessId, ATurnId: string);
+      const ASessId, ATurnId, AText: string);
     function BreakpointHitPending(const ASessId, AId: string): Boolean;
     { M13×D-Deep7 刀 9: 生效档位（config 提取；nil → ppUnspecified；坏值 →
       ppReadOnly fail-closed——诊断/门测锚点，装配点同源单点提取） }
@@ -1434,7 +1434,7 @@ end;
 { MC5 通知派发单源（N1/N2/N3/N4）：终态之后调用；一切异常与跳过都在
   本过程内收敛，调用点无需 try、返回值也不参与任何裁决。 }
 procedure TAgentServer.NotifyDispatch(AKind: TNotifyKind;
-  const ASessId, ATurnId: string);
+  const ASessId, ATurnId, AText: string);
 var
   LReq: TNotifyRequest;
   LDecision: TNotifyDecision;
@@ -1447,6 +1447,7 @@ var
   LPendAttempts, LLoop: Integer;
   LPendResult: TNotifyResult;
   LDue: Boolean;
+  LPayload: TNotifyPayload;
 begin
   { 请求先构造（异常路径也要用同一键/时间戳记账），再进承重隔离 try。 }
   LReq.Kind := AKind;
@@ -1454,6 +1455,10 @@ begin
   LReq.TurnId := ATurnId;
   LReq.AtMs := Int64(GetTickCount64);
   LNowMs := LReq.AtMs;
+  { 渠道可显示内容（标题/正文单源构建；空文本有会话回退，永不出空通知）。 }
+  LPayload := NotifyBuildPayload(AKind, ASessId, AText);
+  LReq.Title := LPayload.Title;
+  LReq.Body := LPayload.Body;
   try
     if (FNotifyChannel = nil) or (ASessId = '') then
       Exit;
@@ -4347,9 +4352,11 @@ begin
     else
       FrameId := C.Msg.IdStr;
     if HasResp and (Response.Kind = rkResult) then
-      Srv.NotifyDispatch(nkTurnDone, C.SessId, NotifyTurnKey(C.OperationId, FrameId))
+      Srv.NotifyDispatch(nkTurnDone, C.SessId,
+        NotifyTurnKey(C.OperationId, FrameId), Text)
     else
-      Srv.NotifyDispatch(nkTurnFailed, C.SessId, NotifyTurnKey(C.OperationId, FrameId));
+      Srv.NotifyDispatch(nkTurnFailed, C.SessId,
+        NotifyTurnKey(C.OperationId, FrameId), ErrMsg);
   finally
     try
       if Srv.FGates <> nil then
@@ -4758,7 +4765,8 @@ begin
           end;
           RespondError(AMsg, JSONRPC_INTERNAL_ERROR,
             'turn failed: ' + E.Message, AResponse, AHasResponse);
-          NotifyDispatch(nkTurnFailed, SessId, NotifyTurnKey(OperationId, ''));
+          NotifyDispatch(nkTurnFailed, SessId, NotifyTurnKey(OperationId, ''),
+            E.Message);
           Exit;
         end;
       end;
@@ -4828,7 +4836,8 @@ begin
   end;
   RespondResult(AMsg, LPayload, AResponse, AHasResponse);
   { MC5：同步终态通知（LFrameText 上文已算好，无第二次求值）。 }
-  NotifyDispatch(nkTurnDone, SessId, NotifyTurnKey(OperationId, LFrameText));
+  NotifyDispatch(nkTurnDone, SessId, NotifyTurnKey(OperationId, LFrameText),
+    Text);
   finally
     if AsyncHanded then
     begin
@@ -5938,8 +5947,12 @@ begin
   B.Str(HitId);
   B.EndObject;
   Srv.EmitEvent(SessId, kBreakpointHitEventKind, B.ToString);
-  { MC5：待批准通知（键 = 命中 id，逐次唯一）。 }
-  Srv.NotifyDispatch(nkApprovalPending, SessId, 'hit:' + HitId);
+  { MC5：待批准通知（键 = 命中 id，逐次唯一；正文优先用命中原因，
+    缺失时退回工具名——渠道必须拿到可显示内容）。 }
+  if AReason <> '' then
+    Srv.NotifyDispatch(nkApprovalPending, SessId, 'hit:' + HitId, AReason)
+  else
+    Srv.NotifyDispatch(nkApprovalPending, SessId, 'hit:' + HitId, AToolName);
   { 切片等决（10ms 起 Slice 单源；poll 取决 consume 一次性；取消即停）。 }
   WaitMs := Srv.FBreakpointWaitMs;
   if WaitMs <= 0 then

@@ -467,6 +467,8 @@ type
     Result: TNotifyResult;
     RaiseOnSend: Boolean;
     FailFirst: Integer;   { 前 N 次调用返回 503 可重试（重试端到端用） }
+    LastTitle: string;    { 渠道实际收到的可显示内容 }
+    LastBody: string;
   end;
 
   TRecordingNotifyChannel = class(TInterfacedObject, IServerNotifyChannel)
@@ -489,6 +491,8 @@ begin
   Probe.LastKind := AReq.Kind;
   Probe.LastSession := AReq.Session;
   Probe.LastTurnId := AReq.TurnId;
+  Probe.LastTitle := AReq.Title;
+  Probe.LastBody := AReq.Body;
   if Probe.RaiseOnSend then
     raise Exception.Create('channel exploded');
   if Probe.FailFirst > 0 then
@@ -824,6 +828,51 @@ begin
         'no silent drops');
       CheckEqual(Int64(0), NotifyObj.ObjectGet('retry_exhausted').AsInt,
         'no exhaustion');
+    finally
+      Srv.SetNotifyChannel(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+    Srv.Free;
+  end;
+end;
+
+{ MC5 载荷端到端：窄口必须交给渠道**可显示内容**（标题+正文），
+  而不是只有 id——否则仓外适配器无法渲染用户可见通知。
+  正文取真 turn 文本（单行归一/上限），失败与待批准各用其真实原因。 }
+procedure TestNotifyPayloadReachesChannel;
+var
+  Srv: TAgentServer;
+  Ch: TNotifyProbe;
+  D: TJsonRpcDecodeResult;
+  Root: TJsonValue;
+  Assistant: string;
+  Home: string;
+begin
+  Home := '/tmp/code888-notifypayload-' + IntToStr(GetTickCount64 mod 1000000);
+  Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  Ch := TNotifyProbe.Create;
+  Ch.Result := NotifyFailResult(nfDelivered, 0);
+  try
+    Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",'
+        + '"params":{"id":"npayload-1","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunWith(Srv, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"npayload-1","text":"say hi","operationId":"p-a"}}');
+      CheckTrue(D.Ok, 'turn ok');
+      CheckEqual('code888: turn finished', Ch.LastTitle, 'done title at channel');
+      CheckTrue(Ch.LastBody <> '', 'body never empty at channel');
+      { 正文必须就是本 turn 的 assistant 文本（经单行归一/上限）。
+        provider 是 fake（文本固定），故按响应里的 assistant 字段等值断言，
+        不臆造内容。 }
+      Root := JsonParse(D.Msg.Result).Root;
+      Assistant := Root.ObjectGet('assistant').AsStr.ToString;
+      CheckTrue(Assistant <> '', 'turn produced assistant text');
+      CheckEqual(Assistant, Ch.LastBody,
+        'body equals assistant text at channel');
+      CheckTrue(System.Length(Ch.LastBody) <= kNotifyBodyMax + 3, 'body bounded');
     finally
       Srv.SetNotifyChannel(nil, Default(TNotifyParams));
     end;
@@ -9406,6 +9455,7 @@ begin
   T.Test('MC5 notify control/status observability', @TestNotifyControlStatusObservability);
   T.Test('MC5 notify failure buckets visible', @TestNotifyFailureBucketsVisible);
   T.Test('MC5 notify retry delivers on next dispatch', @TestNotifyRetryDeliversOnNextDispatch);
+  T.Test('MC5 notify payload reaches channel', @TestNotifyPayloadReachesChannel);
   T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
   T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
   T.Test('sessionId required single-source (R714)', @TestServerSessionIdRequiredSingleSource);
