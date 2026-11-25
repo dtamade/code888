@@ -37,6 +37,9 @@ const
   kNotifyLedgerCap = 64;
   { 有界重试：可重试失败进 pending（退避后由派发泵取走重投）；上限防无界。 }
   kNotifyRetryMaxAttempts = 5;
+  { 载荷上限：标题固定短句（单源常量），正文按渠道可见长度截断。 }
+  kNotifyTitleMax = 80;
+  kNotifyBodyMax = 240;
   kNotifyPendingCap = 32;
 
 type
@@ -58,11 +61,21 @@ type
     nsNoChannel        { 未装配渠道（null 通道）：显式跳过，零成本 }
   );
 
+  { 渠道可显示载荷（标题/正文）；构建规则单源 `NotifyBuildPayload`。 }
+  TNotifyPayload = record
+    Title: string;
+    Body: string;
+  end;
+
   TNotifyRequest = record
     Kind: TNotifyKind;
     Session: string;
     TurnId: string;    { 稳定去重标识（operation/turn id；重放不生成新值） }
     AtMs: Int64;
+    { 渠道侧真正要显示的内容：窄口若只有 id，仓外适配器无法渲染用户可见
+      通知。空标题/空正文不得出网（构建函数保证非空回退）。 }
+    Title: string;
+    Body: string;
   end;
 
   TNotifyDecision = record
@@ -194,6 +207,12 @@ function NotifyApplyOutcome(const AResult: TNotifyResult;
   429 携带的 Retry-After 作为下限。 }
 function NotifyRetryDelayMs(const AResult: TNotifyResult;
   AAttempt: Integer; ABaseMs: Int64): Int64;
+
+{ 载荷构建单源：标题按类别固定短句，正文经 `NotifyTextLine` 单行归一 +
+  上限截断；空/纯空白正文回退到会话标识（渠道永远收不到空通知）。 }
+function NotifyBuildPayload(AKind: TNotifyKind; const ASession,
+  AText: string): TNotifyPayload;
+function NotifyTitleFor(AKind: TNotifyKind): string;
 
 { 词表稳定名（日志/状态面；panic-free）。 }
 function NotifyKindName(AKind: TNotifyKind): string;
@@ -563,6 +582,37 @@ begin
     Inc(I);
   end;
   Result := LOut;
+end;
+
+function NotifyTitleFor(AKind: TNotifyKind): string;
+begin
+  if AKind = nkTurnDone then
+    Result := 'code888: turn finished'
+  else if AKind = nkTurnFailed then
+    Result := 'code888: turn failed'
+  else if AKind = nkApprovalPending then
+    Result := 'code888: approval needed'
+  else
+    Result := 'code888: notice';
+  Result := NotifyTextLine(Result, kNotifyTitleMax);
+end;
+
+function NotifyBuildPayload(AKind: TNotifyKind; const ASession,
+  AText: string): TNotifyPayload;
+var
+  LBody: string;
+begin
+  Result.Title := NotifyTitleFor(AKind);
+  LBody := NotifyTextLine(AText, kNotifyBodyMax);
+  if LBody = '' then
+  begin
+    { 空/纯空白：回退到会话标识，绝不发空通知。 }
+    if ASession <> '' then
+      LBody := 'session ' + ASession
+    else
+      LBody := 'code888 notice';
+  end;
+  Result.Body := LBody;
 end;
 
 function NotifyLedgerEmpty(const ALedger: TNotifyLedger): Boolean;

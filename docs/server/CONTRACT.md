@@ -1105,6 +1105,22 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 `TestNotifyTableAggregates`。负控两组：干净移除整段 → 仅本门红（185/1）；
 撤全局已发自增 → 纯面 14/1 且 RPC 门 185/1（数值承重）。
 
+**载荷（R-B92，2026-11-25）**：`TNotifyRequest` 增 `Title`/`Body`——此前窄口
+只有 kind/session/turnId，仓外适配器**无法渲染用户可见通知**（接口不可用）。
+构建规则单源 `NotifyBuildPayload(AKind, ASession, AText)`：标题按类别固定
+短句（`NotifyTitleFor`：`code888: turn finished` / `turn failed` /
+`approval needed`，受 `kNotifyTitleMax` 上限）；正文经 `NotifyTextLine` 做
+**单行归一（换行/制表折叠、控制字符丢弃、连续空白折叠）+ `kNotifyBodyMax`
+截断**，空/纯空白正文回退为 `session <id>`——渠道**永不出空通知**。派发点
+按语义给文本：turn 完成 = assistant 文本，同步失败 = 异常消息，异步失败 =
+错误消息，待批准 = 命中原因（缺失退回工具名）。`NotifyTextLine` 由此从
+「仅门测可见」转为产品可见（不再死面）；重试队列存整条请求，重投时载荷
+原样保留。门测 `TestNotifyBuildPayload`（三类别标题、单行归一、上限截断、
+空文本回退、标题恒非空）+ `TestNotifyPayloadReachesChannel`（真 turn →
+渠道收到标题与 assistant 正文等值、长度受限）。负控两组：不填载荷 → RPC
+门红（`done title at channel`）；撤单行归一 → 纯面门红
+（`body normalized to one line`）。
+
 **有界重试（R-B91，2026-11-25）**：可重试失败（`retryable`/`throttled`/
 `channel-error`）进**有界 pending 队列**（`kNotifyPendingCap=32`，满则丢最旧
 并计 `pending_dropped`，不无界增长）；退避基数由 `TNotifyParams.RetryBaseMs`

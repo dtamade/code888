@@ -17799,3 +17799,14 @@
 - **门自身两次纠错（语义对齐，非放宽）**：① 首次重试退避按 attempt 0 = base（1s），门原写 2s；② 同请求失败幂等复用条目（PendingCount 恒 1），门原假设每失败新增。另发现并消除一个**假绿**：`pending` 键缺失时 `ObjectGet().AsInt` 默认 0 → 补字段 + 键存在性断言。
 - **文档**：server CONTRACT 增有界重试节（含「死面→活面」说明）；GEN 4099→4102。
 - **未验**：真机/公网送达、权限弹窗、token 轮换仍待设备与 hub；进程崩溃时 pending 在内存即丢（有界尽力，与「通知只是提示」的定位一致）。
+
+## R-B92 — MC5 通知载荷：窄口从「只有 id」到「可显示内容」（2026-11-25）
+
+- **动机（接口不可用）**：`TNotifyRequest` 只有 Kind/Session/TurnId/AtMs——仓外渠道适配器**无法渲染用户可见通知**；同时 `NotifyTextLine` 仍是死面（仅门测可见）。
+- **实现**：`TNotifyRequest` 增 `Title`/`Body`；构建规则单源 `NotifyBuildPayload(AKind, ASession, AText)`——标题按类别固定短句（`NotifyTitleFor`，受 `kNotifyTitleMax` 上限），正文经 `NotifyTextLine` 单行归一（换行/制表折叠、控制字符丢弃、连续空白折叠）+ `kNotifyBodyMax=240` 截断，空/纯空白回退 `session <id>`（渠道永不出空通知）。派发点按语义给文本：turn 完成 = assistant 文本、同步失败 = 异常消息、异步失败 = 错误消息、待批准 = 命中原因（缺失退回工具名）。重试队列存整条请求 → 重投载荷原样保留。
+- **门**：纯面 `TestNotifyBuildPayload`（三类别标题/单行归一/上限截断/空文本回退/标题恒非空）→ test_notify **19/0/0**（18→19）；RPC `TestNotifyPayloadReachesChannel`（真 turn → 渠道收到标题 + 与 assistant 文本等值的正文，长度受限）→ test_agent **189/0/0**（188→189）。
+- **红→绿**：门先写（`TNotifyPayload`/`NotifyBuildPayload` 编译红）→ 实现后绿。
+- **负控两组（逐字节恢复，sha256 -c 通过）**：A 不填载荷 → RPC 门 188/1（`done title at channel`）；B 撤单行归一 → 纯面 18/1（`body normalized to one line`）。
+- **门自身一次纠错**：初版断言「正文含用户输入 'hi'」，但 fake provider 回固定文本 `fake-reply`；改为与响应 `assistant` 字段**等值**断言（不臆造内容）。
+- **文档**：server CONTRACT 增载荷节（并注记 `NotifyTextLine` 死面转产品可见）；GEN 4102→4104。
+- **未验**：真机/公网送达、平台通知样式与本地化仍待设备与 hub；载荷长度上限按通用可见长度设定，未按各平台实测校准（不声称已按 APNs/FCM 限额校准）。

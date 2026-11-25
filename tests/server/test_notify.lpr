@@ -543,6 +543,52 @@ begin
     'dropped request never surfaces');
 end;
 
+{ ── 载荷构建：渠道必须拿得到可显示文案（窄口原先只有 id，不可用） ──
+  同时让 `NotifyTextLine` 从死面转为产品可见（单行归一 + 上限截断）。 }
+
+procedure TestNotifyBuildPayload;
+var
+  P: TNotifyPayload;
+begin
+  P := NotifyBuildPayload(nkTurnDone, 's1', 'Fixed the failing tests.');
+  CheckEqual('code888: turn finished', P.Title, 'done title single-source');
+  CheckEqual('Fixed the failing tests.', P.Body, 'short body unchanged');
+
+  P := NotifyBuildPayload(nkTurnFailed, 's1', 'provider returned 500');
+  CheckEqual('code888: turn failed', P.Title, 'failed title');
+  CheckEqual('provider returned 500', P.Body, 'failure body');
+
+  P := NotifyBuildPayload(nkApprovalPending, 's1', 'Exec rm -rf /tmp/x');
+  CheckEqual('code888: approval needed', P.Title, 'approval title');
+  CheckEqual('Exec rm -rf /tmp/x', P.Body, 'approval body');
+
+  { 多行/控制字符归一为单行（复用 NotifyTextLine 单源）。 }
+  P := NotifyBuildPayload(nkTurnDone, 's1', 'line1' + #10 + 'line2' + #9 + 'x' + #7);
+  CheckEqual('line1 line2 x', P.Body, 'body normalized to one line');
+
+  { 超长截断（上限单源 kNotifyBodyMax，末尾省略号）。 }
+  P := NotifyBuildPayload(nkTurnDone, 's1',
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    + 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+    + 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc'
+    + 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'
+    + 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee');
+  CheckTrue(System.Length(P.Body) <= kNotifyBodyMax + 3, 'body bounded');
+  CheckTrue(Pos('...', P.Body) > 0, 'truncation marked');
+
+  { 空文本：不得发空通知——回退到会话标识（渠道永远有可显示内容）。 }
+  P := NotifyBuildPayload(nkTurnDone, 'sess-42', '');
+  CheckTrue(P.Body <> '', 'empty text gets fallback body');
+  CheckTrue(Pos('sess-42', P.Body) > 0, 'fallback names the session');
+  P := NotifyBuildPayload(nkTurnDone, 'sess-42', '   ' + #10 + '  ');
+  CheckTrue(P.Body <> '', 'whitespace-only text gets fallback');
+
+  { 标题永远非空且带上限（渠道不能收到空标题）。 }
+  CheckTrue(P.Title <> '', 'title never empty');
+  CheckTrue(System.Length(NotifyBuildPayload(nkTurnFailed, 's', 'x').Title)
+    <= kNotifyTitleMax, 'title bounded');
+end;
+
 { N1：决策是纯函数——同一入参两次调用结果相同，且不改台账。 }
 procedure TestNotifyDecideIsPure;
 var
@@ -580,6 +626,7 @@ begin
   T.Test('N5 state transition', @TestNotifyStateTransition);
   T.Test('N5 backoff cap and retry-after floor', @TestNotifyBackoff);
   T.Test('names single-source', @TestNotifyNames);
+  T.Test('payload build single-source', @TestNotifyBuildPayload);
   T.Test('text line normalization', @TestNotifyTextLine);
   T.Test('null channel never fakes success', @TestNullChannelNeverFakesSuccess);
 
