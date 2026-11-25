@@ -108,6 +108,12 @@ procedure RunAgentDaemonUds(const AHome, AUdsPath: string;
   const AAuthToken: string = ''; const ACfg: TConfig = nil;
   const AToolsEnabled: Boolean = False; const ATenant: string = '');
 
+{ **仅测试可见**的通知 hub 注入缝：把进程级 hub 换成调用方提供的实例
+  （门测用它注入记录型渠道，端到端验证 daemon 域的装配与 tick）。
+  生产路径从不调用 → 行为零变化；`nil` 即还原为「段入口自建 hub」。
+  不 owns：生命周期归调用方（门测在 daemon 退出后自行释放）。 }
+procedure SetDaemonNotifyHubForTest(AHub: TServerNotifyHub);
+
 { C1：连接层 Accept 主循环（TCP/UDS 共用；公开供门测直驱完整循环）。
   非阻塞 TryAccept + 50ms 事件节拍；每连接一个池任务（上限经
   GConnMaxWorkers 固定，默认 0 自适应）；优雅关停等存量结束。 }
@@ -476,10 +482,21 @@ var
   { MC5 A 刀：daemon 域通知 hub（台账/重试队列跨连接存活；每段入口建、
     段收尾置 nil 并释放）。nil 时各连接 server 自建私有 hub（旧语义）。 }
   GDaemonNotifyHub: TServerNotifyHub = nil;
+  { 门测注入缝：非 nil 时段入口**复用**该 hub 而非自建（不 owns）。
+    借用标记必须独立于 override 本身：调用方可能在段收尾前就把 override
+    置回 nil（门测正是如此），若靠比较指针判断就会误 free 调用方实例
+    ——曾因此 double free 崩在门里。 }
+  GTestNotifyHubOverride: TServerNotifyHub = nil;
+  GDaemonNotifyHubBorrowed: Boolean = False;
 
 { MC5 B 刀：到期重试泵的 tick（由 accept 循环空闲切片驱动）。
   为什么必须在 daemon 侧驱动：用户离场后不再有新 turn，若泵只挂在派发点，
   「有界重试」永不执行。无 hub/无待重试时**零开销**（PumpDue 内部先判）。 }
+procedure SetDaemonNotifyHubForTest(AHub: TServerNotifyHub);
+begin
+  GTestNotifyHubOverride := AHub;
+end;
+
 procedure NotifyTickFromReactor;
 begin
   if GDaemonNotifyHub = nil then
@@ -2441,10 +2458,15 @@ begin
   Gates := TSessionGateTable.Create;
   Approvals := TApprovalRegistry.Create;
   Breakpoints := TBreakpointTable.Create;
-  { MC5 A 刀：通知 hub 建一次（跨连接共享），关停时随本段释放。 }
+  { MC5 A 刀：通知 hub 建一次（跨连接共享），关停时随本段释放。
+    门测注入缝：有 override 时复用调用方实例（不释放）。 }
   if GDaemonNotifyHub <> nil then
     GDaemonNotifyHub.Free;
-  GDaemonNotifyHub := TServerNotifyHub.Create;
+  GDaemonNotifyHubBorrowed := GTestNotifyHubOverride <> nil;
+  if GDaemonNotifyHubBorrowed then
+    GDaemonNotifyHub := GTestNotifyHubOverride
+  else
+    GDaemonNotifyHub := TServerNotifyHub.Create;
   EventHub := TEventHub.Create;
   StopEv := Event;
   { MC1.2：在任何传输创建 owner 之前冻结 daemon canonical 上下文。
@@ -2604,12 +2626,12 @@ begin
     { P2-161 W4：全部池已 join、连接已摘除，事件环最后释放。 }
     EventHub.Free;
     EventHub := nil;
-    { MC5 A 刀：hub 与 Gates 同段释放（连接 server 先于此处拆除）。 }
-    if GDaemonNotifyHub <> nil then
-    begin
+    { MC5 A 刀：hub 与 Gates 同段释放（连接 server 先于此处拆除）。
+      门测注入的实例不在此释放（归调用方）。 }
+    if (GDaemonNotifyHub <> nil) and (not GDaemonNotifyHubBorrowed) then
       GDaemonNotifyHub.Free;
-      GDaemonNotifyHub := nil;
-    end;
+    GDaemonNotifyHub := nil;
+    GDaemonNotifyHubBorrowed := False;
     Gates.Free;
     Approvals.Free;
     Breakpoints.Free;
