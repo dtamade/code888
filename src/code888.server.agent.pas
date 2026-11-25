@@ -619,6 +619,9 @@ type
     function NotifyLedgerFor(const ASession: string): TNotifyLedger;
     function NotifyLedgerCount: Integer;
     function NotifyLedgerEvictions: Int64;
+    { MC5 B 刀：到期重试泵的 **tick 入口**（daemon 200ms 切片驱动；单测直驱）。
+      返回本轮成功投出条数。无待重试时零开销；永不抛（N1）。 }
+    function NotifyTick(ANowMs: Int64): Integer;
     { 观测快照（`code888/control/status` 的 notify 段单源）。 }
     function NotifyStatsSnapshot: TNotifyStats;
     function NotifyStateSnapshotNamed: string;
@@ -1484,36 +1487,15 @@ begin
   end;
 end;
 
-{ 到期重试泵（单源）：Dispatch 与 tick 都走这里。有界 ≤ kNotifyPendingCap；
-  逐条投递并回流记账；单条异常不拖垮整批。 }
+{ 到期重试泵（单源实现已下沉到 hub.PumpDue）：Dispatch 在投递新通知前顺手
+  泵一次，daemon 由 200ms tick 驱动——两处同一实现，不复制判定/记账。 }
 procedure TAgentServer.NotifyPumpOnce(AHub: TServerNotifyHub; ANowMs: Int64);
-var
-  LReq: TNotifyRequest;
-  LAttempts, LLoop: Integer;
-  LResult: TNotifyResult;
-  LCh: IServerNotifyChannel;
-  LParams: TNotifyParams;
 begin
-  if (AHub = nil) or (not AHub.HasPending) then
-    Exit;   { 空闲零开销：无待重试不取锁、不分配 }
-  AHub.SnapshotChannelParams(LCh, LParams);
-  for LLoop := 1 to kNotifyPendingCap do
-  begin
-    if not AHub.TakeDue(ANowMs, LReq, LAttempts) then
-      Break;
-    try
-      LResult := LCh.Send(LReq);
-      if LResult.Failure = nfDelivered then
-        AHub.NoteSent(LReq)
-      else
-        AHub.NoteFailure(LReq, LResult, LParams.RetryBaseMs);
-    except
-      try
-        AHub.NoteFailure(LReq, NotifyFailResult(nfChannelError, 0),
-          LParams.RetryBaseMs);
-      except
-      end;
-    end;
+  if AHub = nil then
+    Exit;
+  try
+    AHub.PumpDue(ANowMs, 0);
+  except
   end;
 end;
 
@@ -1558,6 +1540,19 @@ begin
     Exit('unknown');
   LSnap := FNotifyHub.Snapshot;
   Result := NotifyStateName(LSnap.State);
+end;
+
+function TAgentServer.NotifyTick(ANowMs: Int64): Integer;
+begin
+  Result := 0;
+  if FNotifyHub = nil then
+    Exit;
+  try
+    Result := FNotifyHub.PumpDue(ANowMs, 0);
+  except
+    { N1：tick 绝不外抛（它跑在 daemon accept 循环里，抛了会打断 accept）。 }
+    Result := 0;
+  end;
 end;
 
 function TAgentServer.NotifyStatsSnapshot: TNotifyStats;

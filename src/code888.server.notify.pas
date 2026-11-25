@@ -220,6 +220,11 @@ type
     procedure NoteSkip(const AReq: TNotifyRequest; ASkip: TNotifySkip);
     procedure NoteFailure(const AReq: TNotifyRequest;
       const AResult: TNotifyResult; ARetryBaseMs: Int64);
+    { 到期重试泵（**tick 入口**）：无新通知也能重投；返回本轮成功投出条数。
+      AMaxBatch<=0 取 kNotifyPendingCap。投递在锁外（渠道可慢），逐条回流记账；
+      单条异常记 channel-error 并回流重试计划，绝不抛出。 }
+    function PumpDue(ANowMs: Int64; AMaxBatch: Integer): Integer;
+
     { 取走到期重试（take 语义）。 }
     function TakeDue(ANowMs: Int64; out AReq: TNotifyRequest;
       out AAttempts: Integer): Boolean;
@@ -993,6 +998,47 @@ begin
     FState := LNext;
   finally
     FMu.Release;
+  end;
+end;
+
+function TServerNotifyHub.PumpDue(ANowMs: Int64; AMaxBatch: Integer): Integer;
+var
+  LReq: TNotifyRequest;
+  LAttempts, LLoop, LMax: Integer;
+  LResult: TNotifyResult;
+  LCh: IServerNotifyChannel;
+  LParams: TNotifyParams;
+begin
+  Result := 0;
+  if not HasPending then
+    Exit;   { 空闲零开销：不取锁、不分配（accept 循环每 200ms 调它） }
+  LMax := AMaxBatch;
+  if LMax <= 0 then
+    LMax := kNotifyPendingCap;
+  SnapshotChannelParams(LCh, LParams);
+  if LCh = nil then
+    Exit;   { 未装配渠道：保留 pending，待装配后再投（不是丢弃） }
+  for LLoop := 1 to LMax do
+  begin
+    if not TakeDue(ANowMs, LReq, LAttempts) then
+      Break;
+    try
+      LResult := LCh.Send(LReq);
+      if LResult.Failure = nfDelivered then
+      begin
+        NoteSent(LReq);
+        Inc(Result);
+      end
+      else
+        NoteFailure(LReq, LResult, LParams.RetryBaseMs);
+    except
+      { 单条异常不拖垮整批；记 channel-error 并回流重试计划。 }
+      try
+        NoteFailure(LReq, NotifyFailResult(nfChannelError, 0),
+          LParams.RetryBaseMs);
+      except
+      end;
+    end;
   end;
 end;
 
