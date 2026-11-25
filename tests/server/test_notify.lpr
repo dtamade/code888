@@ -400,6 +400,104 @@ begin
   end;
 end;
 
+{ ── 多会话 × 多类别矩阵（D 刀）：hub 级台账必须按 (session, kind) 独立 ──
+  单会话门无法证明「A 的窗口不影响 B」「A 的类别不影响 A 的另一类别」——
+  多设备/多会话并发正是真实负载。 }
+
+procedure TestNotifyMatrixMultiSession;
+var
+  Hub: TServerNotifyHub;
+  LCh: TProbeChannel;
+  Snap: TNotifyHubSnapshot;
+  Dec: TNotifyDecision;
+  Ch: IServerNotifyChannel;
+  P: TNotifyParams;
+begin
+  Hub := TServerNotifyHub.Create;
+  LCh := TProbeChannel.Create;
+  LCh.Result := NotifyFailResult(nfDelivered, 0);
+  try
+    Hub.Configure(LCh, Params(60000));
+
+    { 全部走 **BeginSend 真实决策**（不是直接记账）——否则门对窗口/去重逻辑
+      不敏感，负控下仍绿（实测过一次，属假绿）。BeginSend 为 True 时由调用方
+      投递并 NoteSent，与生产 Dispatch 同形。 }
+    CheckTrue(Hub.BeginSend(Req(nkTurnDone, 'A', 'a1', 1000), Dec, Ch, P),
+      'A done sends');
+    Hub.NoteSent(Req(nkTurnDone, 'A', 'a1', 1000));
+    CheckTrue(Hub.BeginSend(Req(nkTurnDone, 'B', 'b1', 1100), Dec, Ch, P),
+      'B done sends independently');
+    Hub.NoteSent(Req(nkTurnDone, 'B', 'b1', 1100));
+    CheckTrue(Hub.BeginSend(Req(nkApprovalPending, 'A', 'h1', 1200), Dec, Ch, P),
+      'A approval sends (other kind, same session)');
+    Hub.NoteSent(Req(nkApprovalPending, 'A', 'h1', 1200));
+
+    Snap := Hub.Snapshot;
+    CheckEqual(Int64(3), Snap.Stats.SentTotal, 'three sends');
+    CheckEqual(2, Snap.Stats.Sessions, 'two ledger entries');
+
+    { A done @2000（距自己同类 1s）→ 合并；B done @2100 → 也合并。
+      若台账是「全局单条最后类别」，A 的窗口会被 A 的 approval 冲掉 ⇒ 此处会
+      真发（负控下精确红）。 }
+    CheckFalse(Hub.BeginSend(Req(nkTurnDone, 'A', 'a2', 2000), Dec, Ch, P),
+      'A done coalesces in its own window');
+    CheckTrue(Dec.Skip = nsCoalesced, 'A skip reason coalesced');
+    CheckFalse(Hub.BeginSend(Req(nkTurnDone, 'B', 'b2', 2100), Dec, Ch, P),
+      'B done coalesces in its own window');
+    CheckTrue(Dec.Skip = nsCoalesced, 'B skip reason coalesced');
+
+    Snap := Hub.Snapshot;
+    CheckEqual(Int64(2), Snap.Stats.Skips[nsCoalesced],
+      'each session coalesced once');
+    CheckEqual(Int64(3), Snap.Stats.SentTotal, 'no extra send');
+    CheckEqual(Int64(2), Snap.Stats.SuppressedTotal,
+      'suppression total = both windows only');
+
+    { 逐会话台账独立。 }
+    CheckTrue(Hub.LedgerFor('A').LastKind = nkApprovalPending,
+      'A last kind independent');
+    CheckTrue(Hub.LedgerFor('B').LastKind = nkTurnDone, 'B last kind');
+    CheckEqual(Int64(2), Hub.LedgerFor('A').SentCount, 'A sent 2');
+    CheckEqual(Int64(1), Hub.LedgerFor('B').SentCount, 'B sent 1');
+    CheckEqual(Int64(1), Hub.LedgerFor('A').SuppressedCount, 'A one suppression');
+    CheckEqual(Int64(1), Hub.LedgerFor('B').SuppressedCount, 'B one suppression');
+  finally
+    Hub.Free;
+  end;
+end;
+
+{ 拒绝后停发（N5 端到端）：permissionDenied → state=denied →
+  后续决策 nsDenied，渠道零新增调用。 }
+procedure TestNotifyDeniedStopsFutureSends;
+var
+  Hub: TServerNotifyHub;
+  LCh: TProbeChannel;
+  Dec: TNotifyDecision;
+  Ch: IServerNotifyChannel;
+  P: TNotifyParams;
+  Snap: TNotifyHubSnapshot;
+begin
+  Hub := TServerNotifyHub.Create;
+  LCh := TProbeChannel.Create;
+  LCh.Result := NotifyClassify(nckApns, 403, '');
+  try
+    Hub.Configure(LCh, Params(60000));
+    Hub.NoteFailure(Req(nkTurnDone, 'A', 'a1', 1000),
+      NotifyClassify(nckApns, 403, ''), 1000);
+    Snap := Hub.Snapshot;
+    CheckTrue(Snap.State = nstDenied, 'permission denied stops sending');
+
+    { 后续请求在决策层即被拒（不进渠道）。 }
+    CheckFalse(Hub.BeginSend(Req(nkTurnDone, 'A', 'a2', 90000), Dec, Ch, P),
+      'denied state refuses to send');
+    CheckTrue(Dec.Skip = nsDenied, 'skip reason is denied');
+    CheckEqual(Int64(1), Hub.Snapshot.Stats.FailedTotal,
+      'no new delivery attempt after denial');
+  finally
+    Hub.Free;
+  end;
+end;
+
 { ── 每会话台账表（有界 + LRU） ─────────────────────────────── }
 
 procedure TestNotifyLedgerTable;
@@ -764,6 +862,8 @@ begin
   T.Test('N4 notify coalesce window', @TestNotifyCoalesce);
   T.Test('N4 notify coalesce per kind', @TestNotifyCoalescePerKind);
   T.Test('hub parity with pure functions', @TestNotifyHubMatchesPureFunctions);
+  T.Test('notify matrix multi-session', @TestNotifyMatrixMultiSession);
+  T.Test('notify denied stops future sends', @TestNotifyDeniedStopsFutureSends);
   T.Test('N5 notify state gates', @TestNotifyStateGates);
   T.Test('N5 notify skipped accounting', @TestNotifySkippedAccounting);
   T.Test('N5 apns classify', @TestNotifyClassifyApns);

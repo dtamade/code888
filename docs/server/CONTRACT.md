@@ -1105,6 +1105,20 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 `TestNotifyTableAggregates`。负控两组：干净移除整段 → 仅本门红（185/1）；
 撤全局已发自增 → 纯面 14/1 且 RPC 门 185/1（数值承重）。
 
+**多会话 × 多类别矩阵（R-B95/D 刀，2026-11-25；只加门不改产品逻辑）**：
+单会话门无法证明「A 的窗口不影响 B」「A 的一个类别不影响 A 的另一类别」，
+而多设备并发正是真实负载。新增两门（均走 `BeginSend` **真实决策**，不是
+直接记账——直接记账会让门对窗口/去重逻辑不敏感，实测过一次属假绿）：
+- `TestNotifyMatrixMultiSession`：A done@1000、B done@1100、A approval@1200
+  各发一次；随后 A done@2000 / B done@2100 必须**各自按自己窗口**合并
+  （`coalesced=2`、`sent` 不增、`suppressed=2`）；逐会话台账 `LastKind`/
+  `SentCount`/`SuppressedCount` 互不干扰。
+- `TestNotifyDeniedStopsFutureSends`：`permissionDenied` → `state=denied` →
+  后续 `BeginSend` 返回 False 且 `Skip=nsDenied`，`FailedTotal` 不增
+  （拒绝后不再尝试投递）。
+负控：把决策退回「全局单条最后类别」（N3 与 N4 都退）→ 本门与既有
+`coalesce per kind` 等 4 门同红（19/4）→ 逐字节恢复 → 复绿 23/0。
+
 **到期重试由 tick 驱动（R-B95/B 刀，2026-11-25）**：泵原先只在
 `NotifyDispatch` 入口执行——用户离场后不再有新 turn，**待重试永不投出**，
 「有界重试」形同虚设。现泵下沉为 `TServerNotifyHub.PumpDue(ANowMs, AMaxBatch)`

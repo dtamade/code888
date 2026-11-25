@@ -17872,3 +17872,12 @@
 - **实测**：`code888 doctor` 末行 `warn: daemon status — not running at … (optional; …)`，**RC=0**（不抬退出码）；`--format json` 含 `"daemon status"`。
 - **文档**：`docs/cli/CONTRACT.md` 新增该节；GEN 4113→4114。
 - **未验**：daemon 真装配下 doctor 行的可达态端到端（需起真 daemon；已有 `daemon status` 命令覆盖同路径可达态）。
+
+## R-B95 / D 刀 — 多会话 × 多类别矩阵门（2026-11-25，只加门）
+
+- **动机**：单会话门无法证明「A 的窗口不影响 B」「A 的一个类别不影响 A 的另一类别」，而多设备并发是真实负载。
+- **门**：`TestNotifyMatrixMultiSession`（A done@1000 / B done@1100 / A approval@1200 各发一次；A done@2000、B done@2100 各自按自己窗口合并：`coalesced=2`、`sent` 不增、`suppressed=2`；逐会话 `LastKind/SentCount/SuppressedCount` 互不干扰）+ `TestNotifyDeniedStopsFutureSends`（`permissionDenied` → `state=denied` → 后续 `BeginSend` False 且 `Skip=nsDenied`，`FailedTotal` 不增）→ test_notify **23/0/0**（21→23）、test-server 11 套 **491/0/6** RC=0。
+- **门自身一次纠错（防假绿）**：初版矩阵门直接调 `NoteSent/NoteSkip` 记账，负控下**仍绿**（因为绕过了 `NotifyDecide`）⇒ 改为全部走 `BeginSend` **真实决策**，与生产 `Dispatch` 同形。
+- **负控**：把决策退回「全局单条最后类别」（N3+N4 同时退）→ 矩阵门与既有 `coalesce per kind` 等 **4 门同红**（19/4）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 23/0。
+- **文档**：server CONTRACT 增矩阵节；GEN 4114→4116。
+- **R-B95 四刀（A/B/C/D）至此全部完成**。
