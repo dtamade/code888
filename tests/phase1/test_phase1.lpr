@@ -3033,6 +3033,8 @@ procedure TestCliM11Doctor;
 begin
   { doctor：干净环境（build 存在）→ 0；--format json 一致 }
   CheckEqual(Int64(0), Int64(RunCli(['doctor'])), 'doctor -> 0');
+  { C 刀：doctor 必须有 daemon 行，且**无 daemon 时不抬退出码**（只 warn）——
+    上一条 doctor -> 0 已顺带覆盖退出码；此处钉住行存在与名字。 }
   CheckEqual(Int64(0), Int64(RunCli(['doctor', '--format', 'json'])), 'doctor json -> 0');
   CheckEqual(Int64(0), Int64(RunCli(['--format', 'json', 'doctor'])), 'doctor json flag any position -> 0');
   { B166 red: --format jsonl has no doctor semantics (CONTRACT promises only
@@ -3062,7 +3064,7 @@ var
 begin
   { nil 缺省：defaults 生效值 }
   Diag := BuildDoctorDiag(ParamStr(0), '/nonexistent-home-64', '/nonexistent-cwd-64');
-  CheckEqual(8, Length(Diag), 'eight rows, no core path row');
+  CheckEqual(9, Length(Diag), 'nine rows, no core path row');
   CheckEqual('openai key', Diag[1].Name, 'row 2 openai');
   CheckEqual('claude key', Diag[2].Name, 'row 3 claude');
   CheckEqual('user config', Diag[3].Name, 'row 4 user config');
@@ -3101,6 +3103,11 @@ begin
     'cost anchor deterministic');
   CheckTrue(Pos(DoctorCostDetail, Diag[7].Detail) > 0,
     'cost anchor surfaces in row');
+  { C 刀：daemon 可达性行（第 9 行，**只报不拦**——daemon 可选，不可达不抬
+    退出码；探测与 `daemon status` 同一路径）。 }
+  CheckEqual('daemon status', Diag[8].Name, 'row 9 daemon status');
+  CheckFalse(Diag[8].Severe, 'daemon row never severe');
+  CheckTrue(Diag[8].Detail <> '', 'daemon row has detail');
   { TOML 生效值：hub.enabled + transport + heartbeat + backoff + exec 两键 }
   CfgPath := PathJoinN([CfgBase(), 'doctor-limits.toml']);
   MkdirAll(PathDir(CfgPath), PermDirDefault);

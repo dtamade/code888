@@ -81,7 +81,11 @@ uses
   code888.workspace.restore,
   code888.provider.assemble,
   code888.cli.format,
-  code888.cli.parse;
+  code888.cli.parse,
+  { C 刀：doctor 的 daemon 行——探测与投影单源复用既有纯层/拨号层。 }
+  code888.cli.daemonstatus,
+  code888.server.discover,
+  code888.server.udsrpc;
 
 function CliSessionNotFoundText(const AMsg: string): string;
 begin
@@ -410,6 +414,43 @@ begin
   Result := FileExists(AExePath);
 end;
 
+{ C 刀：daemon 探测（与 `code888 daemon status` 同语义同路径；doctor 只
+  关心「在不在」，故只填 state/target/结果原文，不做渲染）。 }
+function DoctorProbeDaemon(const AHome: string): TDaemonStatusProbe;
+var
+  Sock, Tok: string;
+  Res: TUdsRpcResult;
+begin
+  Result := Default(TDaemonStatusProbe);
+  Result.ElapsedMs := -1;
+  Sock := DiscoverDefaultSockPath(AHome);
+  if Sock = '' then
+  begin
+    Result.Target := '(no socket)';
+    Result.State := kDaemonStatusUnreachable;
+    Result.Failure := 'no daemon socket';
+    Exit;
+  end;
+  Result.Target := Sock;
+  Tok := UdsLocalToken(AHome);
+  Res := UdsControlStatus(Sock, Tok);
+  if not Res.Reached then
+  begin
+    Result.State := kDaemonStatusUnreachable;
+    Result.Failure := 'not reachable';
+    Exit;
+  end;
+  if not Res.Ok then
+  begin
+    Result.State := kDaemonStatusError;
+    Result.Failure := Res.ErrorMessage;
+    Result.ErrorCode := Res.ErrorCode;
+    Exit;
+  end;
+  Result.State := kDaemonStatusReachable;
+  Result.ResultJson := Res.ResultJson;
+end;
+
 function BuildDoctorDiag(const AExePath, AHome, ACwd: string): TDiagItemArray; overload;
 begin
   Result := BuildDoctorDiag(AExePath, AHome, ACwd, nil);
@@ -594,6 +635,8 @@ function BuildDoctorDiag(const AExePath, AHome, ACwd: string;
   ACfg: TConfig): TDiagItemArray; overload;
 var
   LXHost, LXLan: string;
+  LProbe: TDaemonStatusProbe;
+  LRow: TDaemonDoctorRow;
 begin
   Result := nil;
   SetLength(Result, 6);
@@ -659,6 +702,16 @@ begin
   Result[7].Ok := True;
   Result[7].Severe := False;
   Result[7].Detail := CODE888_COST_CAPS_NOTE + '; ' + DoctorCostDetail;
+  { C 刀：daemon 可达性行（**只报不拦**：daemon 可选项，本地路径可独立
+    工作，故 Severe=False；不可达不抬 doctor 退出码 4）。探测与投影复用
+    `code888 daemon status` 同一条路径，不新增网络代码。 }
+  SetLength(Result, 9);
+  Result[8].Name := 'daemon status';
+  Result[8].Severe := False;
+  LProbe := DoctorProbeDaemon(AHome);
+  LRow := DoctorRowFromProbe(LProbe);
+  Result[8].Ok := LRow.Ok;
+  Result[8].Detail := LRow.Detail;
 end;
 
 { P2-12 本地估算锚点纯面（cli 单模块：示例腿 1k in/1k out/0 cache 经
