@@ -60,6 +60,7 @@ type
     ccJobsList,        // code888 jobs list --session（P2-9：id state beat recorded 逐行）
     ccTurnCancel,      // code888 turn cancel --session（P2-40：幂等取消，打印 cancelled）
     ccMcpList,         // code888 mcp list [--config FILE] [--json]（T-24：配置装配后逐工具 server__tool）
+    ccDaemonStatus,    // code888 daemon status [--uds | --addr/--port] [--format plain|json]（MC5：control/status 用户入口，含 notify 计数）
     ccMcpStatus,       // code888 mcp status [--config FILE] [--json]（T-24：server 状态/连接/工具数）
     ccWorkflowList,    // code888 workflow list [--format plain|json]（T-31：.code888/workflows 规格列）
     ccWorkflowRun,     // code888 workflow run <name> [--file][--session][--provider]（T-31：顺序 phase turn）
@@ -94,7 +95,8 @@ function RunCli(args: array of string): int;
 9c. 匹配 `breakpoint set|clear|list|decide` → 返回 `ccBreakpointSet`/`ccBreakpointClear`/`ccBreakpointList`/`ccBreakpointDecide`（P3-bpcli：旗标细解析下沉 `ParseBreakpointOptions`；裸词/坏子式 → 1；全局 `--deny` 与 decide 开关同形由 `ArgsHaveBreakpointCommand` 预判消解）
 9d. 匹配 `jobs list` → 返回 `ccJobsList`（P2-9：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；无 `--deny/--approve` 开关，不需预判）
 9e. 匹配 `turn cancel` → 返回 `ccTurnCancel`（P2-40：旗标集复用 `ParseBreakpointOptions('list')`；裸词/坏子式 → 1；幂等广播，在飞打断 + 排队挂起）
-9f. 匹配 `mcp list|status` → 返回 `ccMcpList`/`ccMcpStatus`（T-24：无位置参数；`--format plain|json` 由全局格式层解析；配置非法 → 3；单 server 失败仅 stderr，退出 0）
+9f. 匹配 `daemon status` → `ccDaemonStatus`（null 子式/未知子式 → 1；`--uds` 与 `--addr/--port` 互斥，透传 Rest 由命令层解析；退出码 0/2/1）
+9g. 匹配 `mcp list|status` → 返回 `ccMcpList`/`ccMcpStatus`（T-24：无位置参数；`--format plain|json` 由全局格式层解析；配置非法 → 3；单 server 失败仅 stderr，退出 0）
 9g. 匹配 `workflow list|run|status` → 返回 `ccWorkflowList`/`ccWorkflowRun`/`ccWorkflowStatus`（T-31：规格在 `<repo>/.code888/workflows/<name>.json`；list 按 name 升序、坏文件 `!` 行仍 0；run 默认会话 `workflow-<name>`，`--file` 逃生口，`--provider` 可指定，`workflow.enabled=false` → 具名 1 且零副作用；status 只读、缺会话不建；三式仅 `--format plain|json`，jsonl → 1）
 9h. 匹配 `session rewind` → 返回 `ccSessionRewind`（T-32：`--session <id>` + `--to <n>` 必需；`--to` = 保留前 n 个 user turn，`0` 全丢；回滚复用 `TCheckpointManager.RollbackTurns`，只追加 `checkpoint_rolled_back` 与 pre-rollback 点；生产层无 checkpoint host → `fs_restored=false/git_restored=false`；退出 0/1/2，jsonl → 1）
 9i. 匹配 `session recover` → 返回 `ccSessionRecover`（T-32：缺省列出 journal 中未收尾 turn；`--retry <turn>` 仅限末条 intent，先落 `turn_resumed` + 折叠残留消息，再以独立子进程 `--local -r` 重跑并回传退出码；`--abandon` 幂等；两旗互斥，jsonl → 1）

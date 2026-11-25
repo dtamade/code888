@@ -303,6 +303,7 @@ begin
   WriteLn('  jobs list --session <id>  List background jobs (id, state, beat, recorded)');
   WriteLn('  turn cancel --session <id>  Cancel the running turn + queued waiters (idempotent, daemon broadcast)');
   WriteLn('  mcp list         List configured MCP tools (server__tool; --format plain|json)');
+  WriteLn('  daemon status    Show running daemon status incl. notify counters (--addr/--port for LAN; --format plain|json)');
   WriteLn('  mcp status       Show configured MCP servers (state/ready/connected/tools; --format plain|json)');
   WriteLn('  workflow list    List workflow specs under .code888/workflows (--format plain|json)');
   WriteLn('  workflow status [<name>] [--session <id>]  Show the latest workflow run state');

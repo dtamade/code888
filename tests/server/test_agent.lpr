@@ -718,6 +718,7 @@ var
   Ch: TNotifyProbe;
   D: TJsonRpcDecodeResult;
   Root, NotifyObj, Failures: TJsonValue;
+  P: TNotifyParams;
   Home: string;
 begin
   Home := '/tmp/code888-notifyfail-' + IntToStr(GetTickCount64 mod 1000000);
@@ -725,8 +726,13 @@ begin
   Ch := TNotifyProbe.Create;
   { 第一次投递：429 → throttled（旧实现会错记成 unregistered 跳过）。 }
   Ch.Result := NotifyClassify(nckFcm, 429, '');
+  { 本门只验证「失败归类可观察」，不验证重试泵：把退避基数设到 10 分钟，
+    使 pending 在本门生命周期内绝不到期——否则宿主慢时第二 turn 的泵会重投
+    首条 pending，channel-error 计数翻倍（曾因此在全量门里假红，单跑却绿）。 }
+  P := NotifyParamsOn;
+  P.RetryBaseMs := 600000;
   try
-    Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(Ch), P);
     try
       D := RunWith(Srv, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",'
         + '"params":{"id":"nfail-1","root":"/tmp"}}');
@@ -767,6 +773,10 @@ begin
       CheckEqual(Int64(2),
         Root.ObjectGet('notify').ObjectGet('failed').AsInt,
         'both failures counted');
+      { 两条都可重试 → 各排一条重试（未到期，故未被泵消费）。 }
+      CheckEqual(Int64(2),
+        Root.ObjectGet('notify').ObjectGet('pending').AsInt,
+        'both retryable failures queued for retry');
     finally
       Srv.SetNotifyChannel(nil, Default(TNotifyParams));
     end;

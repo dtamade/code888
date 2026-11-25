@@ -60,6 +60,7 @@ const
   ccTurnCancel = code888.cli.base.ccTurnCancel;
   ccMcpList = code888.cli.base.ccMcpList;
   ccMcpStatus = code888.cli.base.ccMcpStatus;
+  ccDaemonStatus = code888.cli.base.ccDaemonStatus;
   ccWorkflowList = code888.cli.base.ccWorkflowList;
   ccWorkflowRun = code888.cli.base.ccWorkflowRun;
   ccWorkflowStatus = code888.cli.base.ccWorkflowStatus;
@@ -126,6 +127,7 @@ uses
   code888.cli.analyze,
   code888.cli.sessionops,
   code888.cli.mcp,
+  code888.cli.daemon,
   { P2-164：doctor --json 的终端面（env→caps 单源 + 纯 JSON 编解码）。 }
   code888.tui.terminal,
   code888.tui.terminal.runtime,
@@ -902,6 +904,8 @@ begin
       Exit(CliMcpList(Rest, Fmt, Cfg));
     ccMcpStatus:
       Exit(CliMcpStatus(Rest, Fmt, Cfg));
+    ccDaemonStatus:
+      Exit(CliDaemonStatus(Rest, Fmt));
     ccWorkflowList:
       Exit(CliWorkflowList(Rest, Fmt));
     ccWorkflowStatus:

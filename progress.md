@@ -17810,3 +17810,19 @@
 - **门自身一次纠错**：初版断言「正文含用户输入 'hi'」，但 fake provider 回固定文本 `fake-reply`；改为与响应 `assistant` 字段**等值**断言（不臆造内容）。
 - **文档**：server CONTRACT 增载荷节（并注记 `NotifyTextLine` 死面转产品可见）；GEN 4102→4104。
 - **未验**：真机/公网送达、平台通知样式与本地化仍待设备与 hub；载荷长度上限按通用可见长度设定，未按各平台实测校准（不声称已按 APNs/FCM 限额校准）。
+
+## R-B93 — MC5 可观测面的用户入口：`code888 daemon status`（2026-11-25）
+
+- **动机（此前不可达）**：`code888/control/status`（含 MC5 `notify` 段）只有 typed client 与 `udsrpc`/`tcprpc` 包装，**无任何 CLI/TUI 命令消费**——引擎侧观测面用户根本读不到。本刀补上真实用户面，并让两个「已存在但无产品调用方」的 RPC 包装变活。
+- **模块化切分**：纯渲染层 `code888.cli.daemonstatus`（零 IO/零锁，5 门可单测）+ 接线层 `code888.cli.daemon`（发现目标→拨号→填 probe→渲染→退出码）。表面层归属 `code888.cli*`（layer 4），不新造模块行。
+- **两式同语义**：缺省走 `DiscoverDefaultSockPath(Code888Home)` + `UdsControlStatus`；`--uds` 显式 socket（与 `server daemon --uds`/`tui --uds` 对称）；`--addr/--port` 走 `server.tcprpc`；端点解析**复用 `ParseTuiOptions`**（`--uds` 与 TCP 臂互斥 fail-closed），不造第二套旗标语义。token 与 socket 同源同一 home（跨 home 混用得 -32001 invalid token，是真实鉴权结果）。
+- **退出码**：0 可达；2 不可达/远端错误（含鉴权拒绝）；1 用法错。
+- **plain/json 同源**：plain 五行为 `daemon:`/`sessions:`/`notify:`×3；json 为 `{state,target,elapsedMs,failure,errorCode,sessionsCount,status}`，`status` 原文内嵌（不重编），不可达时 `null`。**未知不编造**：耗时未知不出 `elapsed_ms`，缺 notify 显式 `n/a`/`unavailable`，`sessions` 非数组 → `-1`（与零会话区分）。
+- **实测端到端（真 daemon）**：`server daemon --uds`（目录 0700）→ `daemon status --uds` **RC=0**、plain 五行、`sessions: 0 known`、notify 全字段；json `sessionsCount: 0`。无 daemon：RC=2 + `hint: start it with code888 server daemon`。缺旗成对：RC=1。`code888 daemon`（缺子式）RC=1。
+- **门**：`tests/server/test_daemon_status.lpr` **5/0/0**（三态行文/JSON 同源/sessionsCount/notify 字段/明细与提示，含未知不编造反例）+ `test_phase1` 的 CLI 解析门（`daemon status` + `--uds` 透传 + 缺/未知子式 → 1）→ **243/0/0**；`make test-server` 11 套 **484/0/6** RC=0。
+- **负控**：① 命令面错指（`daemon status`→`ccMcpStatus`）→ 解析门精确红 `parse daemon status cmd`（242/1）；② 缺子式放行 → 触发崩溃而非干净断言，判定为**不干净负控**并弃用（如实记录）。
+- **全量门抓到的真实回归（重要）**：`TestNotifyFailureBucketsVisible` 在慢宿主下假红（`channel-error expected 1 actual 2`）——R-B91 的重试泵在第二 turn 若首条 pending 已到期会先重投（渠道此时已置 RaiseOnSend → 再记一次 channel-error）。单跑快时 pending 未到期故绿，**这是时序性假门**，不是产品缺陷。修法：该门显式 `RetryBaseMs=600000`（本门只验归类，不验泵），并新增「两条均可重试 → pending=2」断言把新语义纳入覆盖；3 连跑稳定 189/0。
+- **门禁协同抓到的两件事**：① 新单元未登记 registry/layer → `check-modules` 红（改归 `code888.cli*` 表面层解决，不新造模块）；② 新命令未进 `docs/cli/README.md` 枚举块 → `docs-check` ENUM-DRIFT 红（已同步并补解析规则 9f）。
+- **其余过程自纠**：`TJsonValue` 借用视图跨函数返回导致 AV（core 内存纪律）→ 内联解析；`head -c` 管道下 `EInOutError: Disk Full` 实为**宿主机根分区 99% 满**（我清理了自己产生的临时目录 4 个；`gotmp/opencode` 33G 属他方，未动）。
+- **文档**：`docs/cli/CONTRACT.md` 新增 `daemon status` 节（用法/退出码/输出/五仓对照/门与负控/诚实边界）；README 枚举与规则同步；GEN 4104→4109（binaries 111→112）。
+- **未验**：引擎侧可观测面 ≠ 真机推送送达；MC5 APNs/FCM/Web Push 送达、权限弹窗、token 轮换仍待设备与 hub。

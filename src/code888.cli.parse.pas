@@ -1001,6 +1001,23 @@ begin
       Rest[I - 1] := Positional[I];
     Exit;
   end;
+  if A = 'daemon' then
+  begin
+    { MC5 可观测面的用户入口：`daemon status`（UDS 默认，--addr/--port 远端）。
+      无子式/未知子式即 1；`--format` 由 RunCli 全局抽取。 }
+    if (PCount >= 2) and (Positional[1] = 'status') then
+    begin
+      Cmd := ccDaemonStatus;
+      N := PCount - 2;
+      SetLength(Rest, N);
+      for I := 2 to PCount - 1 do
+        Rest[I - 2] := Positional[I];
+      Exit;
+    end;
+    Cmd := ccUnknown;
+    Result := 1;
+    Exit;
+  end;
   if A = 'server' then
   begin
     if (PCount >= 2) and (Positional[1] = 'lsp') then
