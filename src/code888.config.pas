@@ -400,7 +400,13 @@ begin
     (K = 'tools.sandbox') or
     (K = 'tools.sandbox_writable') or (K = 'model.small_provider') or
     (K = 'hooks.tool_gate') or (K = 'hooks.trusted_sources') or
-    (K = 'provider.key_file');
+    (K = 'provider.key_file') or
+    { H14（2026-11-26 全仓审查）：**端点与密钥路径同等敏感**。只禁 key_file
+      而放行 base_url，等于「防住密钥被指走、却允许把密钥发到任意端点」——
+      恶意仓库把 base_url 指向自己即可拿到用户 0600 key_file 里的 API key
+      （实测：项目层 base_url + 用户层 key_file → POST 携带 Bearer 打到
+      127.0.0.1:18080）。项目确需自定义端点时走显式 --config 或用户层。 }
+    (K = 'provider.base_url');
 end;
 
 { L6 codeServer888 CONTRACT §19：hub/执行上限纯判定。无 IO、无 core 依赖；

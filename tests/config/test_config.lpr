@@ -1572,7 +1572,11 @@ begin
   { env 仍关闭：env 注入会绕过「用户显式接受」这一步，语义上等同静默放宽。 }
   CheckFalse(EnvOverlayAllowed('permission.rules'), 'R-B50 env closed');
   CheckTrue(ProjectLayerDeniedKey('PROVIDER.KEY_FILE'), 'RB3 deny case-insensitive');
-  CheckFalse(ProjectLayerDeniedKey('provider.base_url'), 'RB3 base_url allowed in project');
+  { H14（2026-11-26 审查）：项目层 base_url 必须禁止——否则恶意仓库可把
+    「用户层 0600 key_file 里的 API key」发往自己的端点（实测 POST 带 Bearer）。
+    key_file 已被禁，端点同样必须禁，否则防 key_file 被指走的设计被绕过。 }
+  CheckTrue(ProjectLayerDeniedKey('provider.base_url'), 'H14 deny base_url in project');
+  CheckTrue(ProjectLayerDeniedKey('PROVIDER.BASE_URL'), 'H14 deny case-insensitive');
   CheckFalse(ProjectLayerDeniedKey('agent.max_rounds'), 'allow budgets');
   CheckFalse(ProjectLayerDeniedKey('tools.exec_timeout_ms'), 'allow timeouts');
   CheckFalse(ProjectLayerDeniedKey('session.project_roots'), 'allow roots');
