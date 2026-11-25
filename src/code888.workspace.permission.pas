@@ -1233,6 +1233,34 @@ begin
   if Length(B) <> 16 then
     Exit(True);
   W0 := (Word(B[0]) shl 8) or Word(B[1]);
+  { H13（2026-11-26 全仓审查）：**IPv4-mapped IPv6 必须先解映射再判**。
+    `::ffff:127.0.0.1` 解析为 00..00 FF FF 7F 00 00 01 —— 下面所有原生分支
+    都不命中（不是全 0 环回、不是 fe80/fc00/ff/2001:db8），于是被判成公网放行。
+    攻击面：`http://[::ffff:169.254.169.254]/` 直接读云元数据；攻击者域名
+    返回 AAAA `::ffff:10.x` 时 DNS 后验同样放行。修法：识别 v4-mapped 前缀
+    （B[0..9]=0 且 B[10..11]=$FF）后复用 IPv4 判定，语义与 v4 完全一致。 }
+  if (B[0] = 0) and (B[1] = 0) and (B[2] = 0) and (B[3] = 0) and
+     (B[4] = 0) and (B[5] = 0) and (B[6] = 0) and (B[7] = 0) and
+     (B[8] = 0) and (B[9] = 0) and (B[10] = $FF) and (B[11] = $FF) then
+  begin
+    { 取出内嵌的 4 字节，走与 IPv4 分支同一判据（单源，不复制规则表）。 }
+    Octs := nil;
+    SetLength(Octs, 4);
+    Octs[0] := B[12];
+    Octs[1] := B[13];
+    Octs[2] := B[14];
+    Octs[3] := B[15];
+    if Octs[0] = 10 then Exit(True);
+    if (Octs[0] = 172) and (Octs[1] >= 16) and (Octs[1] <= 31) then Exit(True);
+    if (Octs[0] = 192) and (Octs[1] = 168) then Exit(True);
+    if Octs[0] = 127 then Exit(True);
+    if (Octs[0] = 169) and (Octs[1] = 254) then Exit(True);
+    if (Octs[0] = 0) and (Octs[1] = 0) and (Octs[2] = 0) and (Octs[3] = 0) then Exit(True);
+    if (Octs[0] >= 224) and (Octs[0] <= 239) then Exit(True);
+    if Octs[0] >= 240 then Exit(True);
+    if (Octs[0] = 100) and (Octs[1] >= 64) and (Octs[1] <= 127) then Exit(True);
+    Exit(False);
+  end;
   if (B[0] = 0) and (B[1] = 0) and (B[2] = 0) and (B[3] = 0) and
      (B[4] = 0) and (B[5] = 0) and (B[6] = 0) and (B[7] = 0) and
      (B[8] = 0) and (B[9] = 0) and (B[10] = 0) and (B[11] = 0) and

@@ -310,7 +310,13 @@ procedure EmitStreamChunk(const ACtx: TToolContext; const AItem: TToolStreamItem
 - **域归一原子**：`FetchNormalizeDomain`——去空白/尾 `/`/尾 `.`/`www.` 前缀/小写；
   `FetchDomainsNormalizeAtomic`——两表同批归一，空条跳过，任一条归一成空即整批 False
   无部分（fail-closed）。`tools.search` 仅一行转发（`SearchNormalizeDomain`），不自建第二套。
-- **SSRF 后验**：字面量快拒经 `NetHostIsLiteralIntranet`；`FetchIsExplicitLocalHost`
+- **SSRF 后验（H13 修复，2026-11-26）**：字面量快拒经 `NetHostIsLiteralIntranet`，
+  该谓词**必须先解 IPv4-mapped IPv6**（`::ffff:a.b.c.d` → 取末 4 字节复用 IPv4
+  判据）。修复前只判「全 0 环回 / fe80 / fc00 / ff / 2001:db8」，mapped 形态
+  全部漏判 ⇒ `http://[::ffff:169.254.169.254]/` 可读云元数据、域名返回 AAAA
+  `::ffff:10.x` 时 DNS 后验也放行。门：`TestNetLiteralIntranetV4MappedV6`
+  （9 条 denied + 2 条 public 放行 + 5 条原生 v6 回归）。
+- **SSRF 后验**：`FetchIsExplicitLocalHost`
   （localhost/127/8/`::1`，去括号/尾点/zone）；`FetchResolvedIsLoopback`（127/8/`::1`）。
   `FetchDnsPostcheckAllows(Host, ResolvedIPs, AllowLocal)`——字面量内网须 `AllowLocal 且显式`；
   名字须提供解析 IP（无 IP 即拒）；任一解析 IP 落内网则须 `AllowLocal 且显式主机且回环 IP`，
