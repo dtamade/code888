@@ -917,15 +917,22 @@ var
   D: TJsonRpcDecodeResult;
   SnapA: TNotifyHubSnapshot;
   Home: string;
+  Options: TServerSessionOptions;
+  Registry: IServerSessionRegistry;
 begin
-  Home := '/tmp/code888-notifyhub-' + IntToStr(GetTickCount64 mod 1000000);
+  { 真实 daemon 形状：**共享 session registry + 共享 hub**，两个 server 实例
+    各代表一个连接。只共享 hub 而不共享 registry 时，第二个连接连
+    `session/load` 都会 `unknown session`（曾因此误判「跨连接合并未覆盖」，
+    实为我门写错——不是产品缺陷）。 }
+  Home := TestTmpRoot('notify-hub-shared');
   Hub := TServerNotifyHub.Create;
-  SrvA := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
-  SrvB := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  Options := Default(TServerSessionOptions);
+  Registry := NewServerSessionRegistry(Home, Options, @AgentSessionEventRoute);
+  SrvA := TAgentServer.Create(Home, @MemWrite, nil, nil, '', nil, nil, nil, Registry);
+  SrvB := TAgentServer.Create(Home, @MemWrite, nil, nil, '', nil, nil, nil, Registry);
   Ch := TNotifyProbe.Create;
   Ch.Result := NotifyFailResult(nfDelivered, 0);
   try
-    { 两个连接各注入同一 hub（真实 daemon 即此形状）。 }
     SrvA.SetNotifyHub(Hub);
     SrvB.SetNotifyHub(Hub);
     Hub.Configure(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
@@ -938,28 +945,28 @@ begin
       CheckTrue(D.Ok, 'turn ok');
       CheckEqual(1, Ch.Calls, 'first connection notifies once');
 
-      { 承重断言（本刀口径）：**跨实例可见性**——A 连接产生的记账，B 连接
-        读得到同一份（共享 hub），且两份快照逐字段相同。未注入共享 hub 时
-        B 读自己的私有 hub（全零）⇒ 必红（已负控验证）。
-        诚实边界：`跨连接窗口合并`（B 的第二个 turn 在 A 的窗口内被 N4 合并）
-        本刀**未覆盖**——实测该路径下第二 turn 未进通知层（coalesced=0），
-        成因待查，移交 B 刀（tick/接线完成后重验），不以假绿充数。 }
+      { 跨连接窗口合并：B 连接（模拟重连）在同一会话上跑第二个 turn，
+        距 A 的同类通知仅 ~1s，N4 窗口内 ⇒ 必须被合并、不重复打扰。
+        台账若每连接私有（旧实现）B 看不到 A 的记录 ⇒ 会再发一次。 }
+      D := RunWith(SrvB, '{"jsonrpc":"2.0","id":3,"method":"code888/session/load",'
+        + '"params":{"sessionId":"nhub-1","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'load on new connection ok');
+      D := RunWith(SrvB, '{"jsonrpc":"2.0","id":4,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"nhub-1","text":"b","operationId":"hub-b"}}');
+      CheckTrue(D.Ok, 'second turn on new connection ok');
+      CheckEqual(1, Ch.Calls,
+        'cross-connection window coalesced (no duplicate ring)');
+
       SnapA := Hub.Snapshot;
       CheckEqual(Int64(1), SnapA.Stats.SentTotal,
-        'shared hub saw the delivery from connection A');
+        'shared hub saw exactly one delivery across both connections');
+      CheckEqual(Int64(1), SnapA.Stats.Skips[nsCoalesced],
+        'second connection coalesced by the shared ledger');
       CheckEqual(Int64(1), SrvA.NotifyStatsSnapshot.SentTotal,
         'connection A reads shared stats');
       CheckEqual(Int64(1), SrvB.NotifyStatsSnapshot.SentTotal,
         'connection B reads the SAME shared stats');
-      CheckEqual(SrvA.NotifyStatsSnapshot.Sessions,
-        SrvB.NotifyStatsSnapshot.Sessions, 'both see same session count');
       CheckEqual(1, Ch.Calls, 'channel rung once');
-
-      { 统计也在进程级：任一连接读到的都是同一份累计。 }
-      CheckEqual(Int64(1), SrvB.NotifyStatsSnapshot.SentTotal,
-        'stats visible from the other connection');
-      CheckEqual(Int64(1), SrvA.NotifyStatsSnapshot.SentTotal,
-        'stats identical on both');
     finally
       Hub.Configure(nil, Default(TNotifyParams));
     end;
