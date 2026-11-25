@@ -620,6 +620,15 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 3. Exec = 受控例外，不是主模型
 4. 改前读本 CONTRACT
 5. 路径安全：`IsPathSafe` 用归一化 + 精确前缀边界（S1 修复前缀匹配 bug）
+   + **canonical 校验覆盖「父目录不存在」路径（H2 修复，2026-11-26）**：旧实现
+   只在 `Exists(DirPart)` 时做 realpath，攻击者先放 `root/link -> /tmp/outside`
+   再写 `root/link/a/b/x.txt`（a/b 不存在）即可沿符号链接在根外建目录落盘
+   （实测写出根外）。现从目标目录向上找**最近的存在（或符号链接）祖先**做
+   realpath，再把未存在尾段拼回判 `PathWithinRoot`；尾段不含 `..`（词法检查
+   已过）故拼接不逃逸。门：`TestIsPathSafeSymlinkEscapeMissingParent`
+   （越界必拒 + 根内正控 + `ToolWriteFile` 端到端不落盘）。
+   注：写门测时 `Outside` 必须是逻辑根的**真兄弟目录**——放成 `root/outside`
+   仍在根内（越界不成立），而 `MakeTmpDir` 同毫秒两次调用会返回同一路径。
 6. 每个工具可在 `RegisterToolCap` 指定能力声明（S8）
 7. 审批缓存键 = `<tool_name>:<raw_input_json>`（S10）；不哈希、不归一化
 

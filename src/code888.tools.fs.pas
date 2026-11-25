@@ -84,6 +84,7 @@ function IsPathSafe(const ALogicalRoot, APath: string): Boolean;
 var
   Root, P: string;
   RealRoot, RealP, DirPart: string;
+  LProbe, LTail: string;
 begin
   if (ALogicalRoot = '') or (APath = '') then Exit(False);
   { 词法拼写：与 CheckPath 同一原语（PathWithinRoot：Normalize+ToSlash 后
@@ -103,13 +104,34 @@ begin
     end
     else
     begin
-      DirPart := PathDir(P);
-      if DirPart = '' then DirPart := Root;
-      if Exists(DirPart) or IsSymlink(DirPart) then
+      { H2（2026-11-26 全仓审查）：**父目录不存在时也必须判 canonical**。
+        旧实现在 Exists(DirPart)=False 时整段跳过 —— 只要先放一个
+        `root/link -> /tmp/outside`（链接本身存在），再写 `root/link/a/b/x.txt`
+        （a/b 不存在），词法前缀看似在根内，MkdirAll 却沿链接在根外建目录并
+        落盘（实测写出根外）。修法：从 P 的目录开始向上找**最近的存在（或
+        符号链接）祖先**，对祖先做 realpath，再把已积累的未存在尾段拼回去
+        判 PathWithinRoot；尾段不含 `..`（词法检查已过）故拼接不逃逸。 }
+      LProbe := PathDir(P);
+      if LProbe = '' then
+        LProbe := Root;
+      LTail := '';
+      while LProbe <> '' do
       begin
-        RealP := PathNormalize(PathJoin(PathRealPath(DirPart), PathBase(P)));
-        if not PathWithinRoot(RealRoot, RealP) then Exit(False);
+        if Exists(LProbe) or IsSymlink(LProbe) then
+          Break;
+        LTail := PathJoin2(PathBase(LProbe), LTail);
+        LProbe := PathDir(LProbe);
       end;
+      if LProbe <> '' then
+        RealP := PathNormalize(PathJoinN([PathRealPath(LProbe), LTail,
+          PathBase(P)]))
+      else
+        RealP := '';
+      if RealP <> '' then
+        if not PathWithinRoot(RealRoot, RealP) then
+        begin
+              Exit(False);
+        end;
     end;
   except
     on E: ECore do
