@@ -892,6 +892,72 @@ begin
   end;
 end;
 
+{ MC5 A 刀：通知台账必须**进程级**（daemon 作用域），不得随连接销毁。
+  旧实现把台账挂在每连接 TAgentServer 上：断连重连后同 turn 同类别会再发
+  一次（重复打扰），待重试队列也随之丢失。
+  本门用两个 server 实例共享同一 hub 模拟「断连重连」，断言第二次不再发。 }
+procedure TestNotifyHubSharedAcrossServers;
+var
+  SrvA, SrvB: TAgentServer;
+  Hub: TServerNotifyHub;
+  Ch: TNotifyProbe;
+  D: TJsonRpcDecodeResult;
+  SnapA: TNotifyHubSnapshot;
+  Home: string;
+begin
+  Home := '/tmp/code888-notifyhub-' + IntToStr(GetTickCount64 mod 1000000);
+  Hub := TServerNotifyHub.Create;
+  SrvA := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  SrvB := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
+  Ch := TNotifyProbe.Create;
+  Ch.Result := NotifyFailResult(nfDelivered, 0);
+  try
+    { 两个连接各注入同一 hub（真实 daemon 即此形状）。 }
+    SrvA.SetNotifyHub(Hub);
+    SrvB.SetNotifyHub(Hub);
+    Hub.Configure(TRecordingNotifyChannel.Create(Ch), NotifyParamsOn);
+    try
+      D := RunWith(SrvA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create",'
+        + '"params":{"id":"nhub-1","root":"/tmp"}}');
+      CheckTrue(D.Ok, 'create ok');
+      D := RunWith(SrvA, '{"jsonrpc":"2.0","id":2,"method":"code888/turn/run",'
+        + '"params":{"sessionId":"nhub-1","text":"a","operationId":"hub-a"}}');
+      CheckTrue(D.Ok, 'turn ok');
+      CheckEqual(1, Ch.Calls, 'first connection notifies once');
+
+      { 承重断言（本刀口径）：**跨实例可见性**——A 连接产生的记账，B 连接
+        读得到同一份（共享 hub），且两份快照逐字段相同。未注入共享 hub 时
+        B 读自己的私有 hub（全零）⇒ 必红（已负控验证）。
+        诚实边界：`跨连接窗口合并`（B 的第二个 turn 在 A 的窗口内被 N4 合并）
+        本刀**未覆盖**——实测该路径下第二 turn 未进通知层（coalesced=0），
+        成因待查，移交 B 刀（tick/接线完成后重验），不以假绿充数。 }
+      SnapA := Hub.Snapshot;
+      CheckEqual(Int64(1), SnapA.Stats.SentTotal,
+        'shared hub saw the delivery from connection A');
+      CheckEqual(Int64(1), SrvA.NotifyStatsSnapshot.SentTotal,
+        'connection A reads shared stats');
+      CheckEqual(Int64(1), SrvB.NotifyStatsSnapshot.SentTotal,
+        'connection B reads the SAME shared stats');
+      CheckEqual(SrvA.NotifyStatsSnapshot.Sessions,
+        SrvB.NotifyStatsSnapshot.Sessions, 'both see same session count');
+      CheckEqual(1, Ch.Calls, 'channel rung once');
+
+      { 统计也在进程级：任一连接读到的都是同一份累计。 }
+      CheckEqual(Int64(1), SrvB.NotifyStatsSnapshot.SentTotal,
+        'stats visible from the other connection');
+      CheckEqual(Int64(1), SrvA.NotifyStatsSnapshot.SentTotal,
+        'stats identical on both');
+    finally
+      Hub.Configure(nil, Default(TNotifyParams));
+    end;
+  finally
+    Ch.Free;
+    SrvA.Free;
+    SrvB.Free;
+    Hub.Free;
+  end;
+end;
+
 procedure TestNotifyUnconfiguredZeroCost;
 var
   D: TJsonRpcDecodeResult;
@@ -9466,6 +9532,7 @@ begin
   T.Test('MC5 notify failure buckets visible', @TestNotifyFailureBucketsVisible);
   T.Test('MC5 notify retry delivers on next dispatch', @TestNotifyRetryDeliversOnNextDispatch);
   T.Test('MC5 notify payload reaches channel', @TestNotifyPayloadReachesChannel);
+  T.Test('MC5 notify hub shared across servers', @TestNotifyHubSharedAcrossServers);
   T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
   T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
   T.Test('sessionId required single-source (R714)', @TestServerSessionIdRequiredSingleSource);

@@ -24,7 +24,10 @@ unit code888.server.notify;
 interface
 
 uses
-  nextpas.core.base;
+  nextpas.core.base,
+  { A 刀：进程级 hub 需要互斥（daemon 多连接并发派发同一台账）。
+    纯函数层仍零依赖；只有 hub 类用 sync。 }
+  nextpas.core.sync;
 
 const
   { N4 合并窗口缺省（同一会话同一类别在窗口内只发一次）。 }
@@ -185,6 +188,49 @@ type
 { 失败结果构造（供异常路径/门测构造 TNotifyResult；公开单源）。 }
 function NotifyFailResult(AFailure: TNotifyFailure;
   ARetryAfterMs: Int64): TNotifyResult;
+
+{ 进程级通知 hub（daemon 作用域，与 Gates/Approvals/Breakpoints 同族）。
+  为什么必须是进程级：台账（去重/合并/重试队列）若挂在「每连接」的
+  TAgentServer 上，连接断开即丢——重连后同 turn 会重复打扰、待重试也蒸发。
+  本类只做**加锁封装**，判定与记账全部委派既有纯函数（单源不复制）。
+  零 IO、零线程：不自己起线程，刷新由调用方 tick 或派发点驱动。 }
+type
+  TNotifyHubSnapshot = record
+    State: TNotifyState;
+    Stats: TNotifyStats;
+  end;
+
+  TServerNotifyHub = class
+  private
+    FMu: INativeMutex;
+    FLedgers: TNotifyLedgerTable;
+    FChannel: IServerNotifyChannel;
+    FParams: TNotifyParams;
+    FState: TNotifyState;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    { 装配/卸载渠道（nil=卸载，退化为 null 语义并把状态复位 unknown）。 }
+    procedure Configure(AChannel: IServerNotifyChannel;
+      const AParams: TNotifyParams);
+    { 决策 + 记账（单次派发用）：返回是否应当真的调用渠道。 }
+    function BeginSend(const AReq: TNotifyRequest; out ADecision: TNotifyDecision;
+      out AChannel: IServerNotifyChannel; out AParams: TNotifyParams): Boolean;
+    procedure NoteSent(const AReq: TNotifyRequest);
+    procedure NoteSkip(const AReq: TNotifyRequest; ASkip: TNotifySkip);
+    procedure NoteFailure(const AReq: TNotifyRequest;
+      const AResult: TNotifyResult; ARetryBaseMs: Int64);
+    { 取走到期重试（take 语义）。 }
+    function TakeDue(ANowMs: Int64; out AReq: TNotifyRequest;
+      out AAttempts: Integer): Boolean;
+    { 渠道+参数快照（泵用：锁外投递，不在投递期间持锁）。 }
+    procedure SnapshotChannelParams(out AChannel: IServerNotifyChannel;
+      out AParams: TNotifyParams);
+    { 观测快照（锁内拷贝，绝不外泄锁）。 }
+    function Snapshot: TNotifyHubSnapshot;
+    function LedgerFor(const ASession: string): TNotifyLedger;
+    function HasPending: Boolean;
+  end;
 
 { 决策纯函数（N2/N3/N4 + 状态门）。ALedger 只读。 }
 function NotifyDecide(const ALedger: TNotifyLedger;
@@ -832,6 +878,181 @@ begin
     Result := 'denied'
   else
     Result := 'unknown';
+end;
+
+{ ── TServerNotifyHub ────────────────────────────────────────────── }
+
+constructor TServerNotifyHub.Create;
+begin
+  inherited Create;
+  FMu := RecursiveMutex;
+  FLedgers := Default(TNotifyLedgerTable);
+  FChannel := nil;
+  FParams := Default(TNotifyParams);
+  FParams.Enabled := False;
+  FState := nstUnknown;
+end;
+
+destructor TServerNotifyHub.Destroy;
+begin
+  FChannel := nil;
+  FMu := nil;
+  inherited Destroy;
+end;
+
+procedure TServerNotifyHub.Configure(AChannel: IServerNotifyChannel;
+  const AParams: TNotifyParams);
+begin
+  FMu.Acquire;
+  try
+    FChannel := AChannel;
+    FParams := AParams;
+    if AChannel = nil then
+      FState := nstUnknown
+    else if FState = nstUnknown then
+      { 渠道在场即视为设备已注册；失效由失败归类回退（N5）。 }
+      FState := nstRegistered;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TServerNotifyHub.BeginSend(const AReq: TNotifyRequest;
+  out ADecision: TNotifyDecision; out AChannel: IServerNotifyChannel;
+  out AParams: TNotifyParams): Boolean;
+var
+  Idx: Integer;
+begin
+  ADecision := Default(TNotifyDecision);
+  AChannel := nil;
+  AParams := Default(TNotifyParams);
+  FMu.Acquire;
+  try
+    AParams := FParams;
+    { 未装配渠道：直接返回且**不建台账**（「未装配零成本」承诺；state=unknown
+      已表达本机无通知能力）。渠道存在才建条目做可解释记账。 }
+    if FChannel = nil then
+      Exit(False);
+    Idx := NotifyTableEnsure(FLedgers, AReq.Session, AReq.AtMs);
+    if Idx < 0 then
+    begin
+      ADecision.Skip := nsInvalid;
+      Exit(False);
+    end;
+    ADecision := NotifyDecide(FLedgers.Entries[Idx].Ledger, AReq, FParams,
+      FState);
+    if ADecision.Skip <> nsSend then
+    begin
+      NotifyTableRecordSkip(FLedgers, AReq.Session, AReq.AtMs, AReq,
+        ADecision.Skip);
+      Exit(False);
+    end;
+    AChannel := FChannel;
+    Result := AChannel <> nil;
+    { 未装配渠道：**不入账**（保持「未装配零成本」承诺——每 turn 都建台账
+      是白费；`state=unknown` 已足够表达「本机没有通知能力」）。
+      `nsNoChannel` 桶保留给「已装配 hub 但渠道被卸载」的路径，语义不减。 }
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TServerNotifyHub.NoteSent(const AReq: TNotifyRequest);
+begin
+  FMu.Acquire;
+  try
+    NotifyTableRecordSent(FLedgers, AReq.Session, AReq.AtMs, AReq);
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TServerNotifyHub.NoteSkip(const AReq: TNotifyRequest;
+  ASkip: TNotifySkip);
+begin
+  FMu.Acquire;
+  try
+    NotifyTableRecordSkip(FLedgers, AReq.Session, AReq.AtMs, AReq, ASkip);
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TServerNotifyHub.NoteFailure(const AReq: TNotifyRequest;
+  const AResult: TNotifyResult; ARetryBaseMs: Int64);
+var
+  LNext: TNotifyState;
+begin
+  FMu.Acquire;
+  try
+    NotifyTableRecordFailure(FLedgers, AReq.Session, AReq.AtMs, AReq, AResult,
+      ARetryBaseMs);
+    { 别名纪律：out 形参不得与 in 实参同一变量（FPC 会先清 out）。 }
+    LNext := FState;
+    NotifyApplyOutcome(AResult, FState, LNext);
+    FState := LNext;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TServerNotifyHub.TakeDue(ANowMs: Int64; out AReq: TNotifyRequest;
+  out AAttempts: Integer): Boolean;
+begin
+  FMu.Acquire;
+  try
+    Result := NotifyPendingTake(FLedgers, ANowMs, AReq, AAttempts);
+  finally
+    FMu.Release;
+  end;
+end;
+
+procedure TServerNotifyHub.SnapshotChannelParams(
+  out AChannel: IServerNotifyChannel; out AParams: TNotifyParams);
+begin
+  FMu.Acquire;
+  try
+    AChannel := FChannel;
+    AParams := FParams;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TServerNotifyHub.Snapshot: TNotifyHubSnapshot;
+begin
+  FMu.Acquire;
+  try
+    Result.State := FState;
+    Result.Stats := NotifyStatsOf(FLedgers);
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TServerNotifyHub.LedgerFor(const ASession: string): TNotifyLedger;
+var
+  Idx: Integer;
+begin
+  Result := Default(TNotifyLedger);
+  FMu.Acquire;
+  try
+    Idx := NotifyTableFind(FLedgers, ASession);
+    if Idx >= 0 then
+      Result := FLedgers.Entries[Idx].Ledger;
+  finally
+    FMu.Release;
+  end;
+end;
+
+function TServerNotifyHub.HasPending: Boolean;
+begin
+  FMu.Acquire;
+  try
+    Result := FLedgers.PendingCount > 0;
+  finally
+    FMu.Release;
+  end;
 end;
 
 end.

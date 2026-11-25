@@ -29,6 +29,7 @@ uses
   code888.server.sessions,
   code888.server.approval,
   code888.server.breakpoint,
+  code888.server.notify,   { MC5 A 刀：daemon 域通知 hub }
   code888.server.conn,
   code888.server.eventhub, { P2-161 W4：进程级会话事件环（daemon 段共享） }
   code888.server.transport,
@@ -472,6 +473,9 @@ var
     调 platform_poller_remove 会在已释放 poller 上崩（LinuxFindPollEntry
     访问违规）——摘除据此跳过 remove（fd 随 poller 关闭一并消失）。 }
   GReactorPollerOpen: Boolean = False;
+  { MC5 A 刀：daemon 域通知 hub（台账/重试队列跨连接存活；每段入口建、
+    段收尾置 nil 并释放）。nil 时各连接 server 自建私有 hub（旧语义）。 }
+  GDaemonNotifyHub: TServerNotifyHub = nil;
 
 { C2：唤醒阻塞于 poller_wait 的 Accept 循环（shutdown 即时性；eventfd
   水平语义——wake 早于 wait 不丢失，wait 立即返回；返回值忽略）。 }
@@ -1741,6 +1745,8 @@ begin
     AApprovals, ABreakpoints, ASessions);
   { P2-161 W4：进程级事件环（本 daemon 段共享；nil = 事件流仅快照）。 }
   Server.SetEventHub(AEventHub);
+  { MC5 A 刀：writer 路连接 server 共享 daemon 域 hub。 }
+  Server.SetNotifyHub(GDaemonNotifyHub);
   { M14-L5-⑤：连接统计租户随 daemon 段（空即本地聚合键，行为不变）。 }
   Server.SetStatTenant(GDaemonStatTenant);
   { R-A5：--provider <name> 名字注入（空 = 退回 fake，旧行为零变）。 }
@@ -2417,6 +2423,10 @@ begin
   Gates := TSessionGateTable.Create;
   Approvals := TApprovalRegistry.Create;
   Breakpoints := TBreakpointTable.Create;
+  { MC5 A 刀：通知 hub 建一次（跨连接共享），关停时随本段释放。 }
+  if GDaemonNotifyHub <> nil then
+    GDaemonNotifyHub.Free;
+  GDaemonNotifyHub := TServerNotifyHub.Create;
   EventHub := TEventHub.Create;
   StopEv := Event;
   { MC1.2：在任何传输创建 owner 之前冻结 daemon canonical 上下文。
@@ -2576,6 +2586,12 @@ begin
     { P2-161 W4：全部池已 join、连接已摘除，事件环最后释放。 }
     EventHub.Free;
     EventHub := nil;
+    { MC5 A 刀：hub 与 Gates 同段释放（连接 server 先于此处拆除）。 }
+    if GDaemonNotifyHub <> nil then
+    begin
+      GDaemonNotifyHub.Free;
+      GDaemonNotifyHub := nil;
+    end;
     Gates.Free;
     Approvals.Free;
     Breakpoints.Free;
@@ -2698,6 +2714,9 @@ begin
     AAuthToken, ACfg, AApprovals, Ctx^.Breakpoints, ASessions);
   { P2-161 W4：进程级事件环（本 daemon 段共享；nil = 事件流仅快照）。 }
   Ctx^.Server.SetEventHub(AEventHub);
+  { MC5 A 刀：reactor 路连接 server 共享同一 daemon 域 hub（两处 Create 点
+    零漂移；台账因此跨连接存活）。 }
+  Ctx^.Server.SetNotifyHub(GDaemonNotifyHub);
   { M14-L5-⑤：连接统计租户随 daemon 段（空即本地聚合键，行为不变）。 }
   Ctx^.Server.SetStatTenant(GDaemonStatTenant);
   { R-A5：reactor 路径同形注入（两处 Create 点零漂移）。 }
