@@ -17881,3 +17881,13 @@
 - **负控**：把决策退回「全局单条最后类别」（N3+N4 同时退）→ 矩阵门与既有 `coalesce per kind` 等 **4 门同红**（19/4）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 23/0。
 - **文档**：server CONTRACT 增矩阵节；GEN 4114→4116。
 - **R-B95 四刀（A/B/C/D）至此全部完成**。
+
+## R-B96 — 补验 A 刀「跨连接窗口合并」：门写错，非产品缺陷（2026-11-25）
+
+- **背景**：R-B95/A 刀曾把该项标为「未覆盖，实测第二 turn 未进通知层，成因待查」。本轮用探针门查清：
+- **真相**：探针打印 `PROBE2 kind=3 err=-32602 msg=unknown session: nhub-1` —— 两个 `TAgentServer` 只共享了 hub、**没共享 `IServerSessionRegistry`**，第二个连接的 `session/load` 直接失败，turn 根本没跑；因此所有 skip/failure 桶都是 0（`suppressed=0 coalesced=0 failed=0 calls=1`）。**是门写错，不是产品缺陷。**
+- **修法**：门改为真实 daemon 形状——`NewServerSessionRegistry` + `Options` 注入两个 server，再各自 `SetNotifyHub(同一 hub)`。结果：B 连接在 A 窗口内跑第二 turn → **`Calls=1`、`coalesced=1`、`sent=1`**，两端统计一致；跨连接合并**一次通过**。
+- **负控**：让 hub 决策用空台账（模拟每连接私有）→ 跨连接门与 control/status 门**双精确红**（189/2）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 **191/0**。
+- **同时清掉**：诊断探针 `WriteLn('PROBE…')` 已删除（不留在产品/门里）。
+- **文档**：server CONTRACT 的「诚实边界」段改写为该补验结论（保留「曾记为未覆盖」的追溯）。
+- **R-B95 已知未覆盖项至此收敛为 1 项**：daemon 真装配下 tick 与 doctor 可达态端到端（需渠道注入缝）。

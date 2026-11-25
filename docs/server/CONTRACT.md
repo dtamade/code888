@@ -1152,8 +1152,15 @@ Breakpoints 同族）：hub **只做加锁封装**，判定/记账全部委派�
 B 读得到、两快照逐字段相同；未注入时私有 hub 必红）+ 纯面
 `TestNotifyHubMatchesPureFunctions`（决策/跳过/失败/迁移与裸表逐字段等价）。
 负控：撤共享注入 → 跨实例门精确红（`first connection notifies once`）。
-**诚实边界**：`跨连接窗口合并`（B 的第二个 turn 被 A 的 N4 窗口合并）本轮
-**未覆盖**——实测第二 turn 未进通知层，成因待查，移交后续 tick/接线刀。
+**跨连接窗口合并（R-B96，2026-11-25 补验）**：A 刀曾把该项记为「未覆盖、成因
+待查」——**实为门写错，不是产品缺陷**：当时两个 `TAgentServer` 只共享 hub 而
+未共享 `IServerSessionRegistry`，第二个连接的 `session/load` 直接
+`unknown session`，turn 根本没跑（探针实测 `PROBE2 msg=unknown session`，
+所有 skip/failure 桶均为 0）。修正门为**真实 daemon 形状**（共享 registry +
+共享 hub）后，跨连接合并一次通过：B 连接在 A 的窗口内跑第二 turn →
+`Calls=1`、`coalesced=1`、`sent=1`，两端读到的统计一致。
+负控：让 hub 决策用空台账（模拟每连接私有）→ 本门与 control/status 门
+**双红**（189/2）→ 逐字节恢复 → 复绿 191/0。
 
 **按类别合并窗口（R-B94，2026-11-25）**：N4 原实现只存「最后类别」一条记录，
 A→B→A 交替时同类别窗口被 B 冲掉——多设备常见「完成→待批准→完成」会重复
