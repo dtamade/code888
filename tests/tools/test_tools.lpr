@@ -8092,6 +8092,37 @@ begin
 end;
 
 { R818：fetch 回环字面量单源（显式主机门 + 解析后验门两腿同词；SSRF 双门防漂移） }
+{ H13（2026-11-26 全仓审查）：SSRF 字面量门漏 IPv4-mapped IPv6。
+  `::ffff:127.0.0.1` 解析为 00..00 FF FF 7F 00 00 01，原实现只判「全 0 环回」
+  与 fe80/fc00/ff/2001:db8，全部不命中 ⇒ 判为公网放行。攻击者用
+  `http://[::ffff:169.254.169.254]/` 即可读云元数据。本门钉住 mapped 形态。 }
+procedure TestNetLiteralIntranetV4MappedV6;
+begin
+  { 环回：mapped 形态必须与 IPv4 同判。 }
+  CheckTrue(NetHostIsLiteralIntranet('::ffff:127.0.0.1'), 'mapped loopback denied');
+  CheckTrue(NetHostIsLiteralIntranet('::ffff:127.1.2.3'), 'mapped 127/8 denied');
+  { 云元数据链路本地。 }
+  CheckTrue(NetHostIsLiteralIntranet('::ffff:169.254.169.254'),
+    'mapped link-local metadata denied');
+  { RFC1918 私网三种。 }
+  CheckTrue(NetHostIsLiteralIntranet('::ffff:10.0.0.1'), 'mapped 10/8 denied');
+  CheckTrue(NetHostIsLiteralIntranet('::ffff:172.16.0.1'), 'mapped 172.16/12 denied');
+  CheckTrue(NetHostIsLiteralIntranet('::ffff:192.168.1.1'), 'mapped 192.168/16 denied');
+  { 未指定 / 组播 / CGNAT。 }
+  CheckTrue(NetHostIsLiteralIntranet('::ffff:0.0.0.0'), 'mapped unspecified denied');
+  CheckTrue(NetHostIsLiteralIntranet('::ffff:224.0.0.1'), 'mapped multicast denied');
+  CheckTrue(NetHostIsLiteralIntranet('::ffff:100.64.0.1'), 'mapped CGNAT denied');
+  { 公网 mapped 仍须放行（不得过度拒绝）。 }
+  CheckFalse(NetHostIsLiteralIntranet('::ffff:8.8.8.8'), 'mapped public allowed');
+  CheckFalse(NetHostIsLiteralIntranet('::ffff:1.1.1.1'), 'mapped public allowed 2');
+  { 原生 IPv6 回归：既有判定不得被改坏。 }
+  CheckTrue(NetHostIsLiteralIntranet('::1'), 'native loopback still denied');
+  CheckTrue(NetHostIsLiteralIntranet('::'), 'native unspecified still denied');
+  CheckTrue(NetHostIsLiteralIntranet('fe80::1'), 'native link-local still denied');
+  CheckTrue(NetHostIsLiteralIntranet('fc00::1'), 'native ULA still denied');
+  CheckFalse(NetHostIsLiteralIntranet('2606:4700:4700::1111'), 'native public allowed');
+end;
+
 procedure TestFetchLoopbackLiteralSingleSource;
 begin
   CheckEqual('127.', kFetchLoopbackV4Prefix, 'const single-source');
@@ -10366,6 +10397,7 @@ begin
   T.Test('R816 fs missing-field single-source', @TestFsMissingFieldSingleSource);
   T.Test('R817 flock reason-texts single-source', @TestFlockReasonTextsSingleSource);
   T.Test('R818 fetch loopback-literal single-source', @TestFetchLoopbackLiteralSingleSource);
+  T.Test('H13 literal intranet v4-mapped v6', @TestNetLiteralIntranetV4MappedV6);
   T.Test('R931 fetch dns postcheck blocks private', @TestR931FetchDnsPostcheckBlocksPrivate);
   T.Test('R931 fetch redirect same-host only', @TestR931FetchRedirectSameHostOnly);
   T.Test('R931 fetch redirect dns recheck', @TestR931FetchRedirectDnsRecheck);

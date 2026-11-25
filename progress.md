@@ -17911,3 +17911,12 @@
 - **端到端实测（真实攻击场景）**：`HOME=/tmp/h14-home` + 项目层 `base_url` → `code888 analyze` **真实退出码 3**、`error: config: provider.base_url: denied in project layer`（fail-closed，请求未发出）。
 - **负控**：把 denylist 该行改成无效键 → 同门精确红（71/1）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 72/0。
 - **文档**：`docs/config/CONTRACT.md` 项目层禁键「七键→八键」并新增 H14 说明与 `provider.base_url` schema 行。
+
+## 修复 H13 — SSRF 门漏 IPv4-mapped IPv6（2026-11-26）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H13（P0，可读云元数据）。
+- **根因**：`NetHostIsLiteralIntranet` 的 IPv6 分支只判「全 0 环回 / fe80::/10 / fc00::/7 / ff00::/8 / 2001:db8::/32」。`::ffff:127.0.0.1` 解析为 `00..00 FF FF 7F 00 00 01`，**所有分支都不命中** ⇒ 判为公网放行。`tools.fetch` 的两道门（显式主机门 `:248`、解析后验门 `:697`）都只凭本函数拒内网 ⇒ `http://[::ffff:169.254.169.254]/` 可读云元数据；攻击者域名返回 AAAA `::ffff:10.x` 时 DNS 后验同样放行。
+- **修法**：IPv6 分支先识别 v4-mapped 前缀（`B[0..9]=0` 且 `B[10..11]=$FF`），取出末 4 字节走**与 IPv4 分支相同的判据**（单源，不复制规则表），再落回原生 v6 分支。
+- **门**：`TestNetLiteralIntranetV4MappedV6` —— 9 条 mapped 内网必拒（环回/127.8/元数据/10-8/172.16/192.168/未指定/组播/CGNAT）+ 2 条 mapped 公网必放（防过度拒绝）+ 5 条原生 v6 回归（::1/::/fe80/fc00 拒、公网放）→ `test_tools` **398/0/0**（397→398）。
+- **负控**：把映射前缀改成 `$FE $FE`（等同撤掉映射识别）→ 同门精确红（397/1，`mapped loopback denied`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 398/0。
+- **文档**：`docs/tools/CONTRACT.md` SSRF 节增 H13 说明；GEN 4117→4118。
