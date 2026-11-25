@@ -17920,3 +17920,16 @@
 - **门**：`TestNetLiteralIntranetV4MappedV6` —— 9 条 mapped 内网必拒（环回/127.8/元数据/10-8/172.16/192.168/未指定/组播/CGNAT）+ 2 条 mapped 公网必放（防过度拒绝）+ 5 条原生 v6 回归（::1/::/fe80/fc00 拒、公网放）→ `test_tools` **398/0/0**（397→398）。
 - **负控**：把映射前缀改成 `$FE $FE`（等同撤掉映射识别）→ 同门精确红（397/1，`mapped loopback denied`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 398/0。
 - **文档**：`docs/tools/CONTRACT.md` SSRF 节增 H13 说明；GEN 4117→4118。
+
+## 修复 H2 — 符号链接目录越根写入（2026-11-26）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H2（P0，数据安全）。
+- **根因**：`IsPathSafe` 的 canonical 校验只在 `Exists(DirPart) or IsSymlink(DirPart)` 时执行；父目录**不存在**时整段跳过。攻击者先放 `root/link -> /tmp/outside`（链接本身存在），再写 `root/link/a/b/evil.txt`（a/b 不存在）→ 词法前缀看似在根内，`MkdirAll` 沿链接在根外建目录并落盘。
+- **修法**：从目标目录向上找**最近的存在（或符号链接）祖先**做 realpath，再把已积累的未存在尾段拼回去判 `PathWithinRoot`；尾段不含 `..`（词法检查已过）故拼接不逃逸；一路到根都不存在则退化为词法判定（已通过）。
+- **门**：`TestIsPathSafeSymlinkEscapeMissingParent`（越界必拒 + 根内正控 + `ToolWriteFile` 端到端「根外无文件」）→ `test_tools` **399/0/0**（398→399）。
+- **负控**：把「向上找祖先」的循环改成 `while False`（等同回到旧行为）→ 同门精确红（398/1）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 399/0。
+- **门自身踩的两个坑（都是我的测试错，不是产品错）**：
+  1. `MakeTmpDir` 用 `GetTickCount64`，**同毫秒两次调用返回同一路径** → `Outside` 建成 `TmpRoot` 自己，链接指向自身，攻击根本没建立；
+  2. 把 `Outside` 放成 `TmpRoot/outside` —— 那仍在根内，`within=TRUE` 是**正确**判定，我却当成修复失效。
+  最终改为 `TmpRoot + '-outside'` 的**兄弟目录**，门才真正承重。这两点已写进 CONTRACT 供后续写同类门时避坑。
+- **文档**：`docs/tools/CONTRACT.md` 路径安全节增 H2 说明；GEN 4118→4119。

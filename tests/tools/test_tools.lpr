@@ -796,6 +796,54 @@ end;
 
 { ── IsPathSafe 回归测试（前缀边界 bug） ─────────────────────────────────── }
 
+{ H2（2026-11-26 全仓审查）：父目录不存在时 IsPathSafe 跳过 canonical 校验，
+  符号链接目录可越根写入。攻击：root/link -> /tmp/outside，随后写
+  root/link/a/b/evil.txt —— 词法前缀看起来在 root 内，MkdirAll 却沿符号链接
+  在根外建目录并落盘。本门钉住「父目录不存在」这条漏判路径。 }
+procedure TestIsPathSafeSymlinkEscapeMissingParent;
+var
+  TmpRoot, Outside, LinkPath, Deep: string;
+  Ctx: TToolContext;
+  Input: TJsonValue;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  Ok: Boolean;
+begin
+  { 关键：Outside 必须**真的在 TmpRoot 之外**。踩过两次坑：
+    ① MakeTmpDir 用 GetTickCount64，同毫秒两次调用返回同一路径（Outside
+       建成 TmpRoot 自己，链接指向自身）；
+    ② 把 Outside 放成 TmpRoot/outside —— 那仍在根内，越界根本不成立。
+    这里用 TmpRoot 的**兄弟目录**（显式加后缀），保证确实分离。 }
+  TmpRoot := MakeTmpDir;
+  Outside := TmpRoot + '-outside';
+  MkdirAll(Outside, PermDirDefault);
+  try
+    LinkPath := PathJoin2(TmpRoot, 'link');
+    Symlink(Outside, LinkPath);
+    { 关键：a/b 不存在 ⇒ 原实现在 Exists(DirPart)=False 时整段跳过 canonical。 }
+    Deep := PathJoin2(PathJoin2(PathJoin2(LinkPath, 'a'), 'b'), 'evil.txt');
+    CheckFalse(IsPathSafe(TmpRoot, Deep),
+      'symlink dir escape via missing parent must be denied');
+    { 正控：根内真实子目录仍须放行（防过度拒绝）。 }
+    MkdirAll(PathJoin2(TmpRoot, 'inside'), PermDirDefault);
+    CheckTrue(IsPathSafe(TmpRoot, PathJoin2(PathJoin2(TmpRoot, 'inside'), 'ok.txt')),
+      'plain in-root path still allowed');
+    { 端到端：ToolWriteFile 不得在根外落盘。 }
+    Ctx.LogicalRoot := TmpRoot;
+    TryJsonParse('{"path":"link/a/b/evil.txt","content":"pwned"}', Doc);
+    CheckTrue(Assigned(Doc), 'parse ok');
+    Input := Doc.Root;
+    Ok := ToolWriteFile(Ctx, Input, Res);
+    CheckFalse(Ok, 'write through symlinked dir rejected');
+    CheckFalse(Res.Ok, 'result not ok');
+    CheckFalse(Exists(PathJoinN([Outside, 'a', 'b', 'evil.txt'])),
+      'nothing written into the symlink target');
+  finally
+    CleanupTmpDir(TmpRoot);
+    CleanupTmpDir(Outside);
+  end;
+end;
+
 procedure TestReadFilePrefixBoundary;
 var
   Ctx: TToolContext;
@@ -10033,6 +10081,7 @@ begin
   T.Test('readfile page crlf (B16)', @TestReadFilePageCrlf);
   T.Test('readfile schema paging (B16)', @TestReadFileSchemaPaging);
   T.Test('readfile prefix boundary', @TestReadFilePrefixBoundary);
+  T.Test('H2 symlink escape via missing parent', @TestIsPathSafeSymlinkEscapeMissingParent);
   T.Test('readfile traversal escape', @TestReadFileTraversalEscape);
   T.Test('ispathsafe degenerate roots (r2-task1)', @TestIsPathSafeDegenerateRoots);
 
