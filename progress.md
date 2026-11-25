@@ -17901,3 +17901,13 @@
 - **负控**：撤 poller 路 tick 注入 → 该门精确红（`daemon tick drained the queued retry without a new request`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 88/0。
 - **文档**：server CONTRACT 增该节（含 double free 的教训）；GEN 4116→4117。
 - **R-B95 已知未覆盖项至此全部收敛**（跨连接合并 R-B96、daemon 端到端 R-B97）。
+
+## 修复 H14 — 项目层 base_url 劫持凭据（2026-11-26）
+
+- **缺陷来源**：全仓审查 `docs/plans/AUDIT-20261126.md` H14（凭据外泄，P0 最高优先）。
+- **根因**：项目层 denylist 只禁 `provider.key_file`（防密钥路径被指走），却放行 `provider.base_url` —— 等于「防住密钥被指走、却允许把密钥发往任意端点」。实测：项目 `.code888/config.toml` 设 `base_url=http://127.0.0.1:18080/v1`、用户层 0600 `key_file` → `analyze` 真的 `POST` 并带 `Authorization: Bearer <key>`；换成 `127.0.0.1:1` 即连接失败，确认端点由项目层驱动。
+- **修法**：`ProjectLayerDeniedKey` 增 `provider.base_url`（与 `key_file` 同等对待）；项目确需自定义端点走显式 `--config` 或用户层。
+- **红→绿**：`test_config` 的 RB3 断言原为「base_url 允许项目层」→ 改为「必须禁止」；红 **71/1**（`H14 deny base_url in project`）→ 实现后 **72/0/0**。
+- **端到端实测（真实攻击场景）**：`HOME=/tmp/h14-home` + 项目层 `base_url` → `code888 analyze` **真实退出码 3**、`error: config: provider.base_url: denied in project layer`（fail-closed，请求未发出）。
+- **负控**：把 denylist 该行改成无效键 → 同门精确红（71/1）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 72/0。
+- **文档**：`docs/config/CONTRACT.md` 项目层禁键「七键→八键」并新增 H14 说明与 `provider.base_url` schema 行。

@@ -151,7 +151,8 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 
 ## 15.1 项目层 denylist 与安全门双视图（D4：已落地）
 
-- 项目层禁键（R-B50 后精确七键，大小写不敏感）：`permission.profile`（信任档位）/ `tools.sandbox + tools.sandbox_writable`（隔离逃逸）/ `model.small_provider`（路由身份）/ `hooks.tool_gate + hooks.trusted_sources`（信任根）/ `provider.key_file`（凭据路径）。借 codex denylist 原则，不抄其层链。
+- 项目层禁键（R-B50 后精确**八**键，大小写不敏感）：`permission.profile`（信任档位）/ `tools.sandbox + tools.sandbox_writable`（隔离逃逸）/ `model.small_provider`（路由身份）/ `hooks.tool_gate + hooks.trusted_sources`（信任根）/ `provider.key_file`（凭据路径）/ **`provider.base_url`（出站端点）**。借 codex denylist 原则，不抄其层链。
+  - **H14（2026-11-26 全仓审查，凭据外泄）**：此前只禁 `key_file` 而放行 `base_url`，等于「防住密钥被指走、却允许把密钥发到任意端点」。实测：项目层 `base_url=http://127.0.0.1:18080/v1` + 用户层 0600 `key_file` → `analyze` 真的向该地址 `POST` 并带 `Authorization: Bearer <key>`。现两者同等禁止；项目确需自定义端点时走显式 `--config` 或用户层配置。
   **R-B50**：`permission.rules` 移出本表。此前整键禁入命中即 exit 3，导致带团队约定的仓库在他人机器上完全不可用（工具起不来），而 `deny`/`confirm` 本身是安全的收紧。放宽语义改由裁决层分级：`workspace.permission.ClassifyProjectRules` 把项目层规则分成「收紧（无条件生效）」与「放宽 `allow`（须出现在用户已接受清单里）」，装配点 `BuildDefaultPermissionContext(..., AAcceptedProjectAllows)` 据此重建有效表。env overlay 仍关闭（env 注入会绕过「用户显式接受」这一步）。项目层路径由 `workspace.permission.SetProjectConfigPath` 登记（不放 config：D6 冻结单元不扩顶层函数，且「哪层是项目层」属权限语义）。
 - 联动：`ProjectLayerDeniedKey` 纯谓词 + `ValidateProjectLayerKeys(项目层键表)`（命中逐条 `denied in project layer`）；cli 自动发现链中项目层命中即 `error: config:` + 退出码 3；显式 `--config` 与用户层放行。迁移：禁键改放用户层或显式层。
 - 双视图：`GetStrWithoutEnv(key)` 只读文件层（自顶向下，不触发 IO）；安全判定走此视图——`ApplyRuntimeConfig` 隔离档位 + `PermissionProfileFromConfig` 信任档位；展示（`GetOrigin`）仍 env 置顶不变。迁移：安全键须落文件层，env 仅进合并视图供展示。
@@ -211,6 +212,7 @@ type TConfigChangeEvent = procedure(ASender: TObject);  // 全局过程类型
 | `provider.effort` | str | `""` | `""\|low\|medium\|high` | `CODE888_PROVIDER__EFFORT` |
 | `provider.base_url` | str | `""` | OpenAI 兼容端点 base URL（R-B3） | `CODE888_PROVIDER__BASE_URL` |
 | `provider.key_file` | str | `""` | key 文件路径（只存路径、0600、禁项目层） | `CODE888_PROVIDER__KEY_FILE` |
+| `provider.base_url` | str | `""` | 出站端点（**禁项目层**：H14 防凭据被引到攻击者端点） | `CODE888_PROVIDER__BASE_URL` |
 | `provider.stream` | str | `""` | `""\|0\|1` 活流出站（R-B3） | `CODE888_PROVIDER__STREAM` |
 | `context.project_instructions` | bool | `true` | — | `CODE888_CONTEXT__PROJECT_INSTRUCTIONS` |
 | `context.max_bytes` | int | `65536` | 0..1048576 | `CODE888_CONTEXT__MAX_BYTES` |
