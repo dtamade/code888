@@ -589,6 +589,52 @@ begin
     <= kNotifyTitleMax, 'title bounded');
 end;
 
+{ ── N4 合并窗口必须**按类别独立**（交替类别不得互相冲掉窗口） ──────
+  旧台账只有单条「最后类别」记录：A→B→A 时第二次 A 与首次 A 之间的同类
+  窗口已被 B 覆盖，于是重复打扰用户。多设备/多会话常见「完成→待批准→完成」
+  交替，本门钉住按类别窗口。 }
+
+procedure TestNotifyCoalescePerKind;
+var
+  L: TNotifyLedger;
+  D: TNotifyDecision;
+  P: TNotifyParams;
+begin
+  L := Default(TNotifyLedger);
+  P := Params(60000);
+
+  { 完成@1000 发送。 }
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't1', 1000), P, nstRegistered);
+  CheckTrue(D.Skip = nsSend, 'done 1 sends');
+  NotifyNoteSent(L, Req(nkTurnDone, 's1', 't1', 1000));
+
+  { 待批准@2000 发送（不同类别不合并）。 }
+  D := NotifyDecide(L, Req(nkApprovalPending, 's1', 'h1', 2000), P, nstRegistered);
+  CheckTrue(D.Skip = nsSend, 'approval sends');
+  NotifyNoteSent(L, Req(nkApprovalPending, 's1', 'h1', 2000));
+
+  { 完成@3000：距上次**同类**（1000）仅 2s，必须合并。旧实现此处会发。 }
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't2', 3000), P, nstRegistered);
+  CheckTrue(D.Skip = nsCoalesced,
+    'done within window of previous done (not clobbered by approval)');
+
+  { 待批准@4000：距上次同类（2000）2s，同样必须合并。 }
+  D := NotifyDecide(L, Req(nkApprovalPending, 's1', 'h2', 4000), P, nstRegistered);
+  CheckTrue(D.Skip = nsCoalesced, 'approval coalesced by its own window');
+
+  { 各自越过窗口后放行。 }
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't3', 1000 + 60000), P, nstRegistered);
+  CheckTrue(D.Skip = nsSend, 'done past its window sends');
+  D := NotifyDecide(L, Req(nkApprovalPending, 's1', 'h3', 2000 + 60000), P, nstRegistered);
+  CheckTrue(D.Skip = nsSend, 'approval past its window sends');
+
+  { 去重（N3）优先于窗口：同回合同类即便过了窗口仍是 duplicate——
+    「重放不重复打扰」不依赖时间。 }
+  D := NotifyDecide(L, Req(nkTurnDone, 's1', 't1', 1000 + 90000), P, nstRegistered);
+  CheckTrue(D.Skip = nsDuplicate,
+    'same turn+kind far later is duplicate (N3 beats window)');
+end;
+
 { N1：决策是纯函数——同一入参两次调用结果相同，且不改台账。 }
 procedure TestNotifyDecideIsPure;
 var
@@ -619,6 +665,7 @@ begin
   T.Test('N1 notify decide is pure (never load-bearing)', @TestNotifyDecideIsPure);
   T.Test('N2/N3 notify decide basic dedup', @TestNotifyDecideBasic);
   T.Test('N4 notify coalesce window', @TestNotifyCoalesce);
+  T.Test('N4 notify coalesce per kind', @TestNotifyCoalescePerKind);
   T.Test('N5 notify state gates', @TestNotifyStateGates);
   T.Test('N5 notify skipped accounting', @TestNotifySkippedAccounting);
   T.Test('N5 apns classify', @TestNotifyClassifyApns);

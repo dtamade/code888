@@ -656,11 +656,11 @@ test-server: dirs check-core $(BIN_DIR)/test_rpc $(BIN_DIR)/test_transport $(BIN
 	timeout 600 $(BIN_DIR)/test_notify
 	timeout 600 $(BIN_DIR)/test_daemon_status
 $(BIN_DIR)/test_server_sessions: $(call CLOSURE,test_server_sessions)
+	sh scripts/compile-pas.sh test_server_sessions $(BIN_DIR)/test_server_sessions $(SERVER_TEST_DIR)/test_sessions.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_server_sessions)
 $(BIN_DIR)/test_notify: $(call CLOSURE,test_notify)
+	sh scripts/compile-pas.sh test_notify $(BIN_DIR)/test_notify $(SERVER_TEST_DIR)/test_notify.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_notify)
 $(BIN_DIR)/test_daemon_status: $(call CLOSURE,test_daemon_status)
 	sh scripts/compile-pas.sh test_daemon_status $(BIN_DIR)/test_daemon_status $(SERVER_TEST_DIR)/test_daemon_status.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_daemon_status)
-	sh scripts/compile-pas.sh test_notify $(BIN_DIR)/test_notify $(SERVER_TEST_DIR)/test_notify.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_notify)
-	sh scripts/compile-pas.sh test_server_sessions $(BIN_DIR)/test_server_sessions $(SERVER_TEST_DIR)/test_sessions.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_server_sessions)
 $(BIN_DIR)/test_rpc: $(call CLOSURE,test_rpc)
 	sh scripts/compile-pas.sh test_rpc $(BIN_DIR)/test_rpc $(SERVER_TEST_DIR)/test_rpc.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_rpc)
 $(BIN_DIR)/test_transport: $(call CLOSURE,test_transport)

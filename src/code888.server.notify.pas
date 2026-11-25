@@ -107,6 +107,10 @@ type
     LastSentMs: Int64;
     SentCount: Int64;
     SuppressedCount: Int64;
+    { N4 必须**按类别独立**：单条「最后类别」在 A→B→A 交替时会被 B 冲掉，
+      同类窗口失效、重复打扰用户。三类别各自记最后发送时刻与回合。 }
+    KindSentMs: array[TNotifyKind] of Int64;
+    KindTurnId: array[TNotifyKind] of string;
   end;
 
   { 重试队列条目（Attempts=已尝试次数；NextAtMs=最早可重投时刻）。 }
@@ -318,20 +322,18 @@ begin
     Exit;
   end;
   if (ALedger.Session = AReq.Session)
-    and (ALedger.LastTurnId = AReq.TurnId)
-    and (ALedger.LastKind = AReq.Kind) then
+    and (ALedger.KindTurnId[AReq.Kind] = AReq.TurnId) then
   begin
-    Result.Skip := nsDuplicate;   { N3 }
+    Result.Skip := nsDuplicate;   { N3：同回合同类别 }
     Exit;
   end;
   LWindow := CoalesceMsOf(AParams);
   if (ALedger.Session = AReq.Session)
-    and (ALedger.LastKind = AReq.Kind)
-    and (ALedger.LastTurnId <> '')
-    and (AReq.AtMs >= ALedger.LastSentMs)
-    and ((AReq.AtMs - ALedger.LastSentMs) < LWindow) then
+    and (ALedger.KindTurnId[AReq.Kind] <> '')
+    and (AReq.AtMs >= ALedger.KindSentMs[AReq.Kind])
+    and ((AReq.AtMs - ALedger.KindSentMs[AReq.Kind]) < LWindow) then
   begin
-    Result.Skip := nsCoalesced;   { N4：窗口边界取严格小于 }
+    Result.Skip := nsCoalesced;   { N4：窗口按类别独立，边界取严格小于 }
     Exit;
   end;
   Result.Skip := nsSend;
@@ -349,6 +351,8 @@ begin
   ALedger.LastKind := AReq.Kind;
   ALedger.LastTurnId := AReq.TurnId;
   ALedger.LastSentMs := AReq.AtMs;
+  ALedger.KindSentMs[AReq.Kind] := AReq.AtMs;
+  ALedger.KindTurnId[AReq.Kind] := AReq.TurnId;
   Inc(ALedger.SentCount);
 end;
 
