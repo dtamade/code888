@@ -479,3 +479,58 @@ keeps meta (R901)`：Load+Free 后 meta **逐字节不变**；坏 WAL 抛
 本节语义只约束**本地直读**路径（daemon 缺席回退面）。
 
 ---
+
+## `daemon status`（MC5 可观测面的用户入口，2026-11-25；只增不改旧节）
+
+**目的**：把引擎侧 `code888/control/status`（含 MC5 `notify` 段）变成**用户与
+脚本都能读**的面——此前该 RPC 只有 typed client 与 udsrpc/tcprpc 包装，
+无任何 CLI/TUI 命令消费，等于不可达。
+
+**用法**：
+```
+code888 daemon status [--uds <path> | --addr <h> --port <p>] [--format plain|json]
+```
+- 缺省：`DiscoverDefaultSockPath(Code888Home)` + `UdsControlStatus`（UDS 本机）；
+- `--uds`：显式 socket（与 `server daemon --uds`、`tui --uds` 对称）；
+- `--addr/--port`：LAN 远端，走 `server.tcprpc`（两旗须成对，与
+  `ParseTuiOptions` 同 strict 族；**`--uds` 与 TCP 臂互斥 fail-closed**）。
+  token 与 socket **同源同一 home**（`UdsLocalToken(Code888Home)`），
+  跨 home 混用会得到 `invalid token`（-32001）——这是真实鉴权结果，不静默降级。
+
+**退出码**：`0` 可达且拿到 status；`2` 不可达 / 远端错误（含鉴权拒绝）；
+`1` 用法错误（未知旗标、`--format` 非 plain|json）。
+
+**输出（plain，单源 `code888.cli.daemonstatus`）**：
+```
+daemon: state=reachable target=/path/to.sock elapsed_ms=10
+sessions: 64 known
+notify: state=registered
+notify: sent=5 suppressed=3 failed=1
+notify: pending=2 dropped=0 exhausted=0
+```
+不可达时给 `hint: start it with `code888 server daemon`, or check `code888 doctor``；
+远端错误给 `hint: the daemon answered but rejected the call`。**未知值不编造**：
+耗时未知不出 `elapsed_ms`，缺 notify 段显式 `n/a`/`unavailable`，
+`sessions` 非数组 → `-1`（与「零会话」区分）。
+
+**输出（json）**：`{state,target,elapsedMs,failure,errorCode,sessionsCount,status}`
+——`status` 为 daemon `control/status` **原文内嵌**（不重编字段，避免两套形状），
+不可达/错误时为 `null`；`sessionsCount` 让脚本免解析大数组（实测 64 会话时
+原文 12KB，plain 只报条数）。
+
+**五仓对照**（关键设计）：t3code `connection/diagnosis.ts` 的「具名原因 +
+facts 键值」→ 借（`reason`/`code` 具名，拒其多跳拓扑）；opencode
+`service-probe.ts` 的 ready/failed/waiting 与「404=协议不兼容而非旧版本」→
+借状态词表与「超时≠不可达」，拒其网络探测细节；deepseek-harness
+`mcp-client/status.ts` 的「状态与清理结果分离」→ 借，拒其 Fiber 模型；
+codex / grok-build 无对应面（N/A）。
+
+**门测**：`tests/server/test_daemon_status.lpr` 5 门（三态行文/JSON 同源/
+`sessionsCount`/notify 字段/明细行与提示，含「未知不编造」反例）+
+`tests/phase1/test_phase1.lpr` 的 CLI 解析门（`daemon status` 及其 `--uds`
+透传、缺子式/未知子式 → 1）。负控：命令面错指 → 解析门精确红
+（`parse daemon status cmd`）；缺子式放行 → 用法门红（该负控会连带崩溃，
+已判定不干净并改用前者）。
+
+**诚实边界**：这是引擎侧可观测面，**不证明**真机推送送达；MC5 的
+APNs/FCM/Web Push 送达、权限与 token 轮换仍须设备与 hub 证据。

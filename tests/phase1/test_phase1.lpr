@@ -5138,6 +5138,20 @@ begin
   CheckEqual('abc', Sid, 'resume id');
   Rc := ParseCliCommand(['-c', '-r', 'x'], Cmd, Rest, Mode, Sid);
   CheckEqual(Int64(1), Int64(Rc), 'mutex flags fail');
+
+  { MC5 可观测面入口：`daemon status` 命令面（与 mcp/workflow 同族解析）。 }
+  Rc := ParseCliCommand(['daemon', 'status'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Int64(0), Int64(Rc), 'parse daemon status rc');
+  CheckEqual(Ord(ccDaemonStatus), Ord(Cmd), 'parse daemon status cmd');
+  CheckEqual(Int64(0), Int64(Length(Rest)), 'daemon status no rest');
+  Rc := ParseCliCommand(['daemon', 'status', '--uds', '/tmp/x'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Int64(0), Int64(Rc), 'parse daemon status with uds rc');
+  CheckEqual(Int64(2), Int64(Length(Rest)), 'flags passed through to Rest');
+  { 缺子式 / 未知子式：用法错（1），不得静默当成别的命令。 }
+  Rc := ParseCliCommand(['daemon'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Int64(1), Int64(Rc), 'daemon without sub → usage error');
+  Rc := ParseCliCommand(['daemon', 'bogus'], Cmd, Rest, Mode, Sid);
+  CheckEqual(Int64(1), Int64(Rc), 'daemon unknown sub → usage error');
 end;
 
 procedure TestCliResumeMissing;

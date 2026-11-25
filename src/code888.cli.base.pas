@@ -19,6 +19,7 @@ type
     ccServerLsp,
     ccServerDaemon,
     ccServerSchema,
+    ccDaemonStatus,
     ccResume,
     ccContinue,
     ccSessionId,
