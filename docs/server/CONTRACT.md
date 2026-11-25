@@ -1105,6 +1105,14 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 `TestNotifyTableAggregates`。负控两组：干净移除整段 → 仅本门红（185/1）；
 撤全局已发自增 → 纯面 14/1 且 RPC 门 185/1（数值承重）。
 
+**按类别合并窗口（R-B94，2026-11-25）**：N4 原实现只存「最后类别」一条记录，
+A→B→A 交替时同类别窗口被 B 冲掉——多设备常见「完成→待批准→完成」会重复
+打扰。现台账按类别各记 `KindSentMs[]`/`KindTurnId[]`：N3 去重（同回合同
+类别）与 N4 窗口（同类间隔 < `CoalesceMs`）**均按类别独立判定**，且 N3 优先
+于窗口（重放不重复打扰与时间无关）。门测 `TestNotifyCoalescePerKind`
+（A@1s→B@2s→A@3s 必须合并、各自过窗放行、同回合同类远滞后仍 duplicate）。
+负控：退回单条 `LastKind` → 该门精确红（`done within window of previous done`）。
+
 **载荷（R-B92，2026-11-25）**：`TNotifyRequest` 增 `Title`/`Body`——此前窄口
 只有 kind/session/turnId，仓外适配器**无法渲染用户可见通知**（接口不可用）。
 构建规则单源 `NotifyBuildPayload(AKind, ASession, AText)`：标题按类别固定

@@ -17826,3 +17826,13 @@
 - **其余过程自纠**：`TJsonValue` 借用视图跨函数返回导致 AV（core 内存纪律）→ 内联解析；`head -c` 管道下 `EInOutError: Disk Full` 实为**宿主机根分区 99% 满**（我清理了自己产生的临时目录 4 个；`gotmp/opencode` 33G 属他方，未动）。
 - **文档**：`docs/cli/CONTRACT.md` 新增 `daemon status` 节（用法/退出码/输出/五仓对照/门与负控/诚实边界）；README 枚举与规则同步；GEN 4104→4109（binaries 111→112）。
 - **未验**：引擎侧可观测面 ≠ 真机推送送达；MC5 APNs/FCM/Web Push 送达、权限弹窗、token 轮换仍待设备与 hub。
+
+## R-B94 — N4 合并窗口按类别独立 + Makefile 规则结构修复（2026-11-25）
+
+- **真缺陷**：`TNotifyLedger` 只有单条 `LastKind/LastTurnId/LastSentMs`。A→B→A 交替（多设备「完成→待批准→完成」是常态）时，第二次 A 的同类窗口已被 B 覆盖 → N4 失效、重复打扰。红门先写：`TestNotifyCoalescePerKind`（A@1000 发、B@2000 发、A@3000 应合并）在旧实现下精确红（`done within window of previous done (not clobbered by approval)`）。
+- **修法**：台账增 `KindSentMs[TNotifyKind]`/`KindTurnId[TNotifyKind]`；`NotifyDecide` 的 N3（同回合同类别）与 N4（同类窗口，边界仍 `<`）一律按类别独立判定；N3 优先于窗口。`NotifyNoteSent` 同步写这两张表。
+- **门**：`TestNotifyCoalescePerKind`（交替三事件、各自过窗放行、同回合同类远滞后仍 `nsDuplicate`）→ test_notify **20/0/0**（19→20）；`test_agent` **189/0/0** 不回归。
+- **负控**：退回单条 `LastKind` 判定 → 该门精确红（19/1）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 20/0。
+- **门自身一次纠错**：末条断言原写「同回合远滞后应 `nsCoalesced`」，实为 `nsDuplicate`（N3 优先于时间）——修正测量而非放宽实现。
+- **顺带修掉一个真结构缺陷**：`Makefile` 里 `test_server_sessions`/`test_notify`/`test_daemon_status` 三个 target 的 recipe 被我上一刀挤进同一块（空行被吃掉），导致 `make <bin>` 永远「无需做任何事」、`test_notify` 二进制根本不生成。已拆回各自独立 recipe（`make <bin>` 现正常 Linking）。**这是上一刀遗留、只有直接 `make <单个二进制>` 才暴露的问题**。
+- **文档**：server CONTRACT 增按类别窗口节；GEN 4109→4110。
