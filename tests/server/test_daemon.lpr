@@ -64,7 +64,50 @@ uses
     / GListener / GHome / GTestGates）已提取到共享单元，供 test_daemon 与
     benchmarks/turn/bench_turn 共用，避免第二套。 }
   test_daemon_fixture,
-  test_stream_fixture;
+  test_stream_fixture,
+  code888.server.notify;
+
+type
+  { 记录型通知渠道（本门用；引用计数归 hub 所有）。 }
+  TNotifyProbe = class
+  public
+    Calls: Integer;
+    LastTurnId: string;
+    Result: TNotifyResult;
+    FailFirst: Integer;
+  end;
+
+  TRecordingNotifyChannel = class(TInterfacedObject, IServerNotifyChannel)
+  public
+    Probe: TNotifyProbe;
+    constructor Create(const AProbe: TNotifyProbe);
+    function Send(const AReq: TNotifyRequest): TNotifyResult;
+    function ChannelKind: TNotifyChannelKind;
+  end;
+
+constructor TRecordingNotifyChannel.Create(const AProbe: TNotifyProbe);
+begin
+  inherited Create;
+  Probe := AProbe;
+end;
+
+function TRecordingNotifyChannel.Send(const AReq: TNotifyRequest): TNotifyResult;
+begin
+  Probe.Calls := Probe.Calls + 1;
+  Probe.LastTurnId := AReq.TurnId;
+  if Probe.FailFirst > 0 then
+  begin
+    Dec(Probe.FailFirst);
+    Result := NotifyClassify(nckFcm, 503, '');
+  end
+  else
+    Result := Probe.Result;
+end;
+
+function TRecordingNotifyChannel.ChannelKind: TNotifyChannelKind;
+begin
+  Result := nckFcm;
+end;
 
 { L1 codeServer888 §3b：发现落盘纯面（缺省路径/pid/0700/僵尸清理/就绪门）。 }
 procedure TestDiscoverPaths;
@@ -2016,6 +2059,129 @@ begin
   ClientClose(C);
   CheckTrue(Ctl.WaitAllTimeout(10000000000), 'tcp wrong-token loop drained');
   Ctl := nil;
+end;
+
+{ MC5 E2E：daemon **真装配**下的通知链路（本刀新增的测试注入缝）。
+  此前所有通知门都直连 TAgentServer；daemon 里 hub 是否真被建、真被注入
+  两条连接路径、tick 是否真在跑，从未被端到端证明。
+  本门起真 daemon（UDS），注入记录型渠道，然后：
+    ① 一次 turn 终态 → 渠道被调用（证明 daemon 域 hub 已装配并注入连接）；
+    ② 制造一次可重试失败 → **不发新请求**，等 tick 切片 → 重投成功
+       （证明 tick 在真 daemon 循环里工作）；
+    ③ control/status 的 notify 段反映该进程级记账。 }
+procedure UdsDaemonTask; forward;
+
+procedure TestDaemonNotifyEndToEnd;
+const
+  NE_TOKEN = 'sekret-token';
+var
+  C: TClient;
+  I: Integer;
+  Raw: string;
+  D: TJsonRpcDecodeResult;
+  Root, NotifyObj: TJsonValue;
+  Ch: TNotifyProbe;
+  Hub: TServerNotifyHub;
+  P: TNotifyParams;
+  Ok: Boolean;
+begin
+  GUdsPath := '/tmp/code888-ne-' + IntToStr(GetTickCount64) + '.sock';
+  GHome := '/tmp/code888-ne-home-' + IntToStr(GetTickCount64);
+  if Exists(GHome) then
+    RemoveAll(GHome);
+  MkdirAll(GHome);
+  { 注入记录型渠道 + 1ms 退避（下一次 tick 切片即到期，无需真实等待）。 }
+  Ch := TNotifyProbe.Create;
+  Ch.FailFirst := 1;   { 首次 503（可重试），之后成功 }
+  Ch.Result := NotifyFailResult(nfDelivered, 0);
+  P := Default(TNotifyParams);
+  P.Enabled := True;
+  P.CoalesceMs := 60000;
+  P.RetryBaseMs := 1;
+  Hub := TServerNotifyHub.Create;
+  Hub.Configure(TRecordingNotifyChannel.Create(Ch), P);
+  GUdsDone := Event;
+  SetDaemonNotifyHubForTest(Hub);
+  Pool.Submit(@UdsDaemonTask);
+  C.Conn := nil;
+  for I := 1 to 100 do
+  begin
+    try
+      C.Conn := UnixConnect(GUdsPath);
+      Break;
+    except
+      on E: ENetworkError do
+        TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    end;
+  end;
+  CheckTrue(C.Conn <> nil, 'ne uds connect retried until ready');
+  if C.Conn = nil then
+  begin
+    SetDaemonNotifyHubForTest(nil);
+    Hub.Free;
+    Ch.Free;
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(5)), 'ne daemon exited');
+    Exit;
+  end;
+  C.Buf := '';
+  C.Pos := 1;
+  try
+    Raw := ClientSend(C, '{"jsonrpc":"2.0","id":90,"method":"code888/auth","params":{"token":"' + NE_TOKEN + '"}}');
+    CheckTrue(Raw <> '', 'auth ok');
+    Raw := ClientSend(C, '{"jsonrpc":"2.0","id":91,"method":"code888/session/create","params":{"id":"ne-1","root":"/tmp"}}');
+    CheckTrue(Raw <> '', 'create ok');
+    Raw := ClientSend(C, '{"jsonrpc":"2.0","id":92,"method":"code888/turn/run","params":{"sessionId":"ne-1","text":"a","operationId":"ne-a"}}');
+    CheckTrue(Raw <> '', 'turn ok');
+
+    { ① 首投（503）→ 渠道被调用一次：证明 daemon 域 hub 已装配并注入连接。 }
+    Ok := False;
+    for I := 1 to 300 do
+    begin
+      if Ch.Calls >= 1 then
+      begin
+        Ok := True;
+        Break;
+      end;
+      TSleep.ForDuration(TDuration.FromMilliseconds(10));
+    end;
+    CheckTrue(Ok, 'daemon delivered a notification for the turn terminal');
+
+    { ② 不发新请求：等 daemon 的 tick 切片把待重试投出去。 }
+    Ok := False;
+    for I := 1 to 500 do
+    begin
+      if Ch.Calls >= 2 then
+      begin
+        Ok := True;
+        Break;
+      end;
+      TSleep.ForDuration(TDuration.FromMilliseconds(10));
+    end;
+    CheckTrue(Ok, 'daemon tick drained the queued retry without a new request');
+
+    { ③ 进程级记账可见。 }
+    Raw := ClientSend(C, '{"jsonrpc":"2.0","id":93,"method":"code888/control/status","params":{}}');
+    CheckTrue(Raw <> '', 'status ok');
+    D := DecodeJsonRpcMessage(Raw);
+    CheckTrue(D.Ok, 'status decodes');
+    Root := JsonParse(D.Msg.Result).Root;
+    NotifyObj := Root.ObjectGet('notify');
+    CheckTrue(NotifyObj.IsValid and NotifyObj.IsObject, 'status has notify');
+    CheckEqual(Int64(1), NotifyObj.ObjectGet('sent').AsInt,
+      'daemon hub counted the retried delivery');
+    CheckEqual(Int64(1), NotifyObj.ObjectGet('failed').AsInt,
+      'original failure recorded');
+    CheckEqual(Int64(0), NotifyObj.ObjectGet('pending').AsInt,
+      'queue drained by daemon tick');
+  finally
+    ClientSend(C, '{"jsonrpc":"2.0","id":98,"method":"code888/control/shutdown"}');
+    ClientClose(C);
+    SetDaemonNotifyHubForTest(nil);
+    CheckTrue(GUdsDone.WaitTimeout(TDuration.FromSeconds(10)),
+      'ne daemon loop exited after shutdown');
+    Hub.Free;
+    Ch.Free;
+  end;
 end;
 
 { 完整 UDS daemon：RunAgentDaemonUds 阻塞于 Accept 循环，shutdown 后退出 }
@@ -5954,6 +6120,7 @@ begin
   T.Test('L2-4 uds channel permission rules (codeServer888 L2)', @TestL24UdsChannelPermissionRules);
   T.Test('L2 uds channel absent falls back (codeServer888 L2)', @TestL2UdsChannelAbsent);
   T.Test('d uds wired pollfollow (D-UDS-L1 daemon-backed)', @TestDUDSWiredPollFollow);
+  T.Test('MC5 notify daemon end-to-end', @TestDaemonNotifyEndToEnd);
   T.Test('uds event stream wire (P2-161 W4)', @TestUdsEventStreamWire);
   T.Test('L2 daemon list render edges (codeServer888 L2)', @TestL2DaemonListRenderEdges);
   T.Test('discover paths (L1 codeServer888 §3b)', @TestDiscoverPaths);

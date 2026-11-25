@@ -1105,6 +1105,20 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 `TestNotifyTableAggregates`。负控两组：干净移除整段 → 仅本门红（185/1）；
 撤全局已发自增 → 纯面 14/1 且 RPC 门 185/1（数值承重）。
 
+**daemon 真装配端到端 + 测试注入缝（R-B97，2026-11-25）**：此前所有通知门
+都直连 `TAgentServer`，**daemon 里 hub 是否真被建、真被注入两条连接路径、
+tick 是否真在跑，从未被端到端证明**。新增**仅测试可见**的注入缝
+`SetDaemonNotifyHubForTest(AHub)`：非 nil 时段入口**借用**该实例而非自建
+（生产从不调用 → 行为零变化；nil 即还原）。借用标记 `GDaemonNotifyHubBorrowed`
+**独立于 override 指针**——调用方可能在段收尾前把 override 置回 nil，靠比较
+指针会误 free 调用方实例（本轮实测 double free 崩在门里，已修）。
+门 `TestDaemonNotifyEndToEnd`（真 daemon over UDS + 注入记录型渠道）：
+① 一次 turn 终态 → 渠道被调用（证明 daemon 域 hub 已装配并注入连接）；
+② 制造可重试失败后**不发任何新请求**，等 tick 切片 → 重投成功（证明 tick 在
+真 daemon 循环里工作）；③ `control/status.notify` 反映进程级记账
+（`sent=1 failed=1 pending=0`）。负控：撤 poller 路 tick 注入 → 该门精确红
+（`daemon tick drained the queued retry without a new request`）。
+
 **多会话 × 多类别矩阵（R-B95/D 刀，2026-11-25；只加门不改产品逻辑）**：
 单会话门无法证明「A 的窗口不影响 B」「A 的一个类别不影响 A 的另一类别」，
 而多设备并发正是真实负载。新增两门（均走 `BeginSend` **真实决策**，不是

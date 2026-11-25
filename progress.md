@@ -17891,3 +17891,13 @@
 - **同时清掉**：诊断探针 `WriteLn('PROBE…')` 已删除（不留在产品/门里）。
 - **文档**：server CONTRACT 的「诚实边界」段改写为该补验结论（保留「曾记为未覆盖」的追溯）。
 - **R-B95 已知未覆盖项至此收敛为 1 项**：daemon 真装配下 tick 与 doctor 可达态端到端（需渠道注入缝）。
+
+## R-B97 — daemon 真装配端到端 + 测试注入缝（2026-11-25）
+
+- **补的缺口**：此前所有通知门都直连 `TAgentServer`，**daemon 里 hub 是否真建、真注入两条连接路径、tick 是否真在跑，从未被端到端证明**（R-B95 最后一项未覆盖）。
+- **实现**：新增**仅测试可见**的 `SetDaemonNotifyHubForTest(AHub)`——非 nil 时段入口**借用**该实例而非自建；生产从不调用 ⇒ 行为零变化，nil 即还原。借用标记 `GDaemonNotifyHubBorrowed` **独立于 override 指针**。
+- **踩到并修掉的真 bug**：初版用「`GDaemonNotifyHub <> GTestNotifyHubOverride`」判断是否 free；而门在段收尾前就把 override 置回 nil ⇒ 判断失效 ⇒ **free 了调用方的 hub** ⇒ 门里 double free 崩（EAccessViolation）。改为显式借用标记后消失。这是「用可变全局做所有权判据」的经典错误。
+- **门**：`TestDaemonNotifyEndToEnd`（真 daemon over UDS + 注入记录型渠道）：① turn 终态 → 渠道被调用（daemon 域 hub 已装配注入）；② 失败后**不发新请求**，等 tick 切片 → 重投成功；③ `control/status.notify` = `sent=1 failed=1 pending=0`。test_daemon **88/0/0**、test_notify 23/0、test_agent 191/0。
+- **负控**：撤 poller 路 tick 注入 → 该门精确红（`daemon tick drained the queued retry without a new request`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 88/0。
+- **文档**：server CONTRACT 增该节（含 double free 的教训）；GEN 4116→4117。
+- **R-B95 已知未覆盖项至此全部收敛**（跨连接合并 R-B96、daemon 端到端 R-B97）。
