@@ -1105,6 +1105,18 @@ App/Web 共享协议与 reducer；App 随包资源与平台适配允许不同。
 `TestNotifyTableAggregates`。负控两组：干净移除整段 → 仅本门红（185/1）；
 撤全局已发自增 → 纯面 14/1 且 RPC 门 185/1（数值承重）。
 
+**自建 hub 的释放（H6 修复，2026-11-26）**：`TAgentServer.Create` 总是自建
+私有 `TServerNotifyHub`（`FOwnNotifyHub=True`），但 `Destroy` 原先只释放
+FDocStore/FApprovals/FBreakpoints —— 全文唯一 `FNotifyHub.Free` 在
+`SetNotifyHub`（仅 daemon 注入共享 hub 时）。而 HTTP `/rpc` **每请求** new 一个
+`TAgentServer` 且从不 `SetNotifyHub` ⇒ **每请求泄漏一个 hub**（内嵌 64 台账 +
+32 pending 定长表，估算 ~12KB；1000 req/s ≈ 12MB/s 直至 OOM）。
+修法：`Destroy` 里 `if FOwnNotifyHub then FNotifyHub.Free`（注入的共享 hub 归
+daemon 段，不在此释放）。新增 hub 生命周期计数 `NotifyHubCreatedCount`/
+`NotifyHubFreedCount`（生产零成本，两个 Int64 递增），门
+`TestNotifyHubNotLeakedByDestroy`（创建/释放 8 个 server 断言计数平衡；
+**红门实测 created=8 freed=0**）。负控撤掉释放语句即精确红。
+
 **daemon 真装配端到端 + 测试注入缝（R-B97，2026-11-25）**：此前所有通知门
 都直连 `TAgentServer`，**daemon 里 hub 是否真被建、真被注入两条连接路径、
 tick 是否真在跑，从未被端到端证明**。新增**仅测试可见**的注入缝

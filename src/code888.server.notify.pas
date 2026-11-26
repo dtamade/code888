@@ -237,6 +237,12 @@ type
     function HasPending: Boolean;
   end;
 
+{ H6（2026-11-26 全仓审查）：hub 生命周期可观测性——创建/释放计数。
+  仅用于门测（生产零成本：两个 Int64 递增）。TAgentServer 自建私有 hub 时
+  必须在 Destroy 里释放，否则 HTTP `/rpc` 每请求泄漏一个（~12KB）。 }
+function NotifyHubCreatedCount: Int64;
+function NotifyHubFreedCount: Int64;
+
 { 决策纯函数（N2/N3/N4 + 状态门）。ALedger 只读。 }
 function NotifyDecide(const ALedger: TNotifyLedger;
   const AReq: TNotifyRequest; const AParams: TNotifyParams;
@@ -887,9 +893,24 @@ end;
 
 { ── TServerNotifyHub ────────────────────────────────────────────── }
 
+var
+  GNotifyHubCreated: Int64 = 0;
+  GNotifyHubFreed: Int64 = 0;
+
+function NotifyHubCreatedCount: Int64;
+begin
+  Result := GNotifyHubCreated;
+end;
+
+function NotifyHubFreedCount: Int64;
+begin
+  Result := GNotifyHubFreed;
+end;
+
 constructor TServerNotifyHub.Create;
 begin
   inherited Create;
+  Inc(GNotifyHubCreated);
   FMu := RecursiveMutex;
   FLedgers := Default(TNotifyLedgerTable);
   FChannel := nil;
@@ -900,6 +921,7 @@ end;
 
 destructor TServerNotifyHub.Destroy;
 begin
+  Inc(GNotifyHubFreed);
   FChannel := nil;
   FMu := nil;
   inherited Destroy;

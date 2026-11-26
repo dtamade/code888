@@ -909,6 +909,33 @@ end;
   旧实现把台账挂在每连接 TAgentServer 上：断连重连后同 turn 同类别会再发
   一次（重复打扰），待重试队列也随之丢失。
   本门用两个 server 实例共享同一 hub 模拟「断连重连」，断言第二次不再发。 }
+{ H6（2026-11-26 全仓审查）：**自建 hub 从不释放** ⇒ HTTP `/rpc` 每请求
+  泄漏一个 TServerNotifyHub（内嵌 64 台账 + 32 pending 定长表，~12KB/实例）。
+  根因：TAgentServer.Create 里 `FNotifyHub := TServerNotifyHub.Create`，
+  而 Destroy 只释放 FDocStore/FApprovals/FBreakpoints —— 全文唯一
+  `FNotifyHub.Free` 在 SetNotifyHub（仅 daemon 注入共享 hub 时）。
+  本门：创建并释放 N 个 server，断言 hub 创建/释放计数平衡。 }
+procedure TestNotifyHubNotLeakedByDestroy;
+var
+  Home: string;
+  I: Integer;
+  Created0, Freed0: Int64;
+begin
+  Home := '/tmp/code888-hub6-' + IntToStr(GetTickCount64 mod 1000000);
+  Created0 := NotifyHubCreatedCount;
+  Freed0 := NotifyHubFreedCount;
+  for I := 1 to 8 do
+  begin
+    { 每个 server 自建私有 hub（HTTP /rpc 每请求即此形状）。 }
+    with TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil) do
+      Free;
+  end;
+  CheckEqual(Int64(8), NotifyHubCreatedCount - Created0,
+    '8 servers created 8 hubs');
+  CheckEqual(Int64(8), NotifyHubFreedCount - Freed0,
+    'H6: every self-built hub must be freed by Destroy (leak = 0)');
+end;
+
 procedure TestNotifyHubSharedAcrossServers;
 var
   SrvA, SrvB: TAgentServer;
@@ -9616,6 +9643,7 @@ begin
   T.Test('MC5 notify retry delivers on next dispatch', @TestNotifyRetryDeliversOnNextDispatch);
   T.Test('MC5 notify payload reaches channel', @TestNotifyPayloadReachesChannel);
   T.Test('MC5 notify hub shared across servers', @TestNotifyHubSharedAcrossServers);
+  T.Test('H6 notify hub not leaked by destroy', @TestNotifyHubNotLeakedByDestroy);
   T.Test('MC5 notify tick drains without new turn', @TestNotifyTickDrainsWithoutNewTurn);
   T.Test('unknown session text single-source (R710)', @TestServerUnknownSessionSingleSource);
   T.Test('session table full single-source (R713)', @TestServerSessionTableFullSingleSource);
