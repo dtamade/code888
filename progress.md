@@ -18010,3 +18010,16 @@
 - **门**：`TestLandlockSpecArgsLayout` —— 三组布局（nw=0/nr=0 → 6 槽、nw=2/nr=1 → 9 槽、nw=0/nr=3 → 9 槽），逐槽断言（含 `nr` 在 `5+nw`、最后一个 RoBind 在 `6+nw+nr-1`，与子侧 `ParamStr(6+nw)`/`ParamStr(7+nw+J)` 对齐）→ `test_tools` **401/0/0**（400→401）。
 - **负控**：长度改回 `5+nw+nr` → **RC=217 堆破坏崩溃**，崩溃栈精确落在 `TestLandlockSpecArgsLayout`（line 8243）——证明越界写真实存在，而不仅是断言不符 → 逐字节恢复（`sha256 -c` 通过）→ 复绿 401/0。
 - **文档**：`docs/tools/CONTRACT.md` 沙箱节增 H3 说明；GEN 4124→4125。
+
+## 修复 H9 — GC 自死锁（flock 同进程不可重入，2026-11-27）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H9（P1，永久挂死）。
+- **根因**：`CollectGarbage` 先 `AcquireLock(LockFile)` 拿跨进程 flock，再对每个过期条目调 `RemoveWorktree` —— 后者**再次** `AcquireLock` 同一把 flock。`flock(LOCK_EX)` 对同进程的第二次 open 是**阻塞**的 ⇒ 只要存在过期条目，GC 就在第二次 flock 永久阻塞，`.lock` 永不释放，之后 Create/Remove/Apply 全部挂死（S7 取消令牌也检查不到，因为它只在拿到锁后检查）。
+- **修法**：抽 `RemoveWorktreeLocked`（不取锁实现体），公开 `Remove` 取锁后转发，GC 直接调 Locked（两处 GCEx/GC 调用点都改）。
+- **红门**：`TestGCExpiredEntryNoSelfDeadlock` —— **旧实现 60s 超时 RC=124**（死锁真实复现）。
+- **绿**：`test_worktree` **58/0/0**（57→58），H9 从死锁变成 113ms。
+- **负控**：GC 调用改回 `RemoveWorktree` → **RC=124 再次死锁** → 逐字节恢复（`sha256 -c` 通过）→ 复绿 58/0。
+- **门自身两次纠错（都是门假绿风险）**：
+  1. 条目时间戳设成 `1` 会被「tick 旧档祖父化」跳过（要求 `>= WORKTREE_WALL_CLOCK_CUTOFF_MS`），GC 根本不走到删除步 ⇒ 门恒绿；改 `WorktreeNowMs - 60000` 才复现死锁；
+  2. 我的替换把注释插进了 `if {...}` 中间，语法错误导致改动未落盘；按 `if FOwner.X(...) then` 原文修正。
+- **文档**：`docs/workspace/CONTRACT.md` 增 H9 说明（含门测踩坑）；GEN 4125→4126。
