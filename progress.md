@@ -17954,3 +17954,15 @@
 - **绿**：`test_session` **257/0/0**（256→257），20 个名字全收、首尾断言通过。
 - **负控**：`LCap := Sess.MessageCount` 且撤掉守卫（等同回到旧行为）→ **RC=217 重新崩溃** → 逐字节恢复（`sha256 -c` 通过）→ 复绿 257/0。
 - **文档**：`docs/session/CONTRACT.md` 的 `SessionToolNames` 行增 H12 说明（容量口径 + 门名）；GEN 4119→4120。
+
+## 修复 H11 — 截断索引下回滚删除既有未跟踪文件（2026-11-26）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H11（P0，静默数据丢失）。
+- **根因**：`CreateCheckpoint` 的文件索引上限 `CHECKPOINT_FILES_MAX=1024`，超限只置 `FilesTruncated=True`（fail-open 索引诚实）。回滚第 2 步（删除「检查点后新建的未跟踪文件」）**从不检查该标志**，只判「dirty 且未 tracked 且不在 `CP.Files`」⇒ 第 1025 个起、**检查点之前就存在**的未跟踪文件被当「后建」删除，且无快照可恢复。
+- **修法**：`CP.FilesTruncated=True` 时整体跳过该删除步（截断时无法区分「后建」与「既有」⇒ 宁可留下后建文件，不可删既有文件）。
+- **门**：`TestCkptRollbackTruncatedKeepsPreexistingUntracked` —— 1030 个真实脏文件（索引封顶 1024，断言 `FilesTruncated=True`、`Length(CP.Files)=1024`）+ 检查点后一条消息（否则 `RollbackTo` 以 nothing-to-drop 提前返回）+ 既有未跟踪文件必须存活且内容不变 → `test_session` **258/0/0**（257→258）。
+- **负控**：撤掉 `FilesTruncated` 守卫 → 同门精确红（257/1，`pre-existing untracked file must survive truncated rollback`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 258/0。
+- **门自身两次纠错（都靠探针查清，没靠猜）**：
+  1. 初版只改本地 `CP` 变量（`CP.Files := nil; CP.FilesTruncated := True`），但 `RollbackTo` 内部**从磁盘重载**检查点，改动被覆盖 ⇒ 门恒绿不承重；探针 `PROBEC cpFiles=1 truncated=FALSE` 暴露真相；
+  2. 初版没在检查点后追加消息 ⇒ `RollbackTo` 以 `checkpoint: nothing to drop` 提前返回，根本走不到删除步；探针打印 `err=[checkpoint: nothing to drop]` 后修正。
+- **文档**：`docs/session/CONTRACT.md` 回滚节增 H11 说明；GEN 4120→4121。

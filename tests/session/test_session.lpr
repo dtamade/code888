@@ -4547,6 +4547,73 @@ begin
   end;
 end;
 
+{ H11（2026-11-26 全仓审查）：检查点文件索引被**截断**（>1024 脏文件）时，
+  回滚第 2 步会删除「当前 dirty 且未 tracked 且不在 CP.Files」的文件——但
+  CP.Files 因截断只含前 1024 条，第 1025 个起、**检查点之前就存在**的未跟踪
+  文件也满足该条件 ⇒ 被删除且无快照可恢复（静默数据丢失）。
+  本门构造 FilesTruncated 场景：既有未跟踪文件必须存活。
+  说明：真实 1024+ 文件的端到端成本高，这里用「重写 CP.Files 为空 +
+  FilesTruncated=True」精确复现截断语义（回滚只读这两个输入）。 }
+procedure TestCkptRollbackTruncatedKeepsPreexistingUntracked;
+const
+  { CHECKPOINT_FILES_MAX = 1024；多给几个确保截断发生。 }
+  N_FILES = 1030;
+var
+  Home, Root, F, Pre, Err: string;
+  S: TSession;
+  Mgr: TCheckpointManager;
+  Fake: TFakeCkHost;
+  CP: TCheckpoint;
+  I: Integer;
+  Dirty: TStringArray;
+begin
+  { 不用 K18Home（它定义在本文件更下方）：内联构造独立临时目录。 }
+  Home := GetTempDir + 'code888-ckpt-h11-' +
+    IntToStr(GetTickCount64 mod 1000000);
+  Root := PathJoin2(Home, 'ws');
+  MkdirAll(Root, PermDirDefault);
+  F := PathJoin2(Root, 'tracked-000.txt');
+  WriteFileText(F, 'v1');
+  { Pre：检查点之前就存在的**未跟踪**文件，且排在 1024 条之后。 }
+  Pre := PathJoin2(Root, 'zzz-preexisting-untracked.txt');
+  WriteFileText(Pre, 'keep me');
+  SetLength(Dirty, N_FILES);
+  for I := 0 to N_FILES - 2 do
+  begin
+    Dirty[I] := PathJoin2(Root, 'f' + IntToStr(I) + '.txt');
+    WriteFileText(Dirty[I], 'x');
+  end;
+  Dirty[N_FILES - 1] := Pre;
+  S := CreatePersistedSession(Home, Root, 'ckpt-h11');
+  Fake := TFakeCkHost.Create;
+  try
+    Fake.Root := Root;
+    Fake.DirtyAbs := Dirty;
+    SetLength(Fake.UntrackedAbs, 1);
+    Fake.UntrackedAbs[0] := Pre;
+    Fake.Head := 'h1';
+    S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'u1'));
+    Mgr := TCheckpointManager.Create(S.PersistDir, S.Id, Fake);
+    try
+      CheckTrue(Mgr.CreateCheckpoint(S, 's', CP, Err), 'created: ' + Err);
+      { 必须真的截断（>1024）：CreateCheckpoint 只会存前 1024 条。 }
+      CheckTrue(CP.FilesTruncated, 'checkpoint index truncated as expected');
+      CheckEqual(1024, Length(CP.Files), 'index capped at CHECKPOINT_FILES_MAX');
+      { 检查点之后要有消息，否则 RollbackTo 以 nothing-to-drop 提前返回。 }
+      S.RecordMessage(MakeTextMessage(S.NextId('m'), mrUser, 'after-ckpt'));
+      CheckTrue(Mgr.RollbackTo(S, CP.Id, Err), 'rollback: ' + Err);
+      { 关键断言：截断时不得删除「不在索引里但检查点之前就存在」的未跟踪文件。 }
+      CheckTrue(Exists(Pre),
+        'H11: pre-existing untracked file must survive truncated rollback');
+      CheckEqual('keep me', ReadFileText(Pre), 'content intact');
+    finally
+      Mgr.Free;
+    end;
+  finally
+    { Fake 由接口引用拥有 }
+  end;
+end;
+
 procedure TestCkptRollbackTurns;
 var
   Home, Root, F: string;
@@ -10695,6 +10762,7 @@ begin
   T.Test('ckpt untracked-after removed', @TestCkptUntrackedAfterRemoved);
   T.Test('ckpt patch truncated', @TestCkptPatchTruncated);
   T.Test('ckpt rollback turns joint', @TestCkptRollbackTurns);
+  T.Test('H11 truncated rollback keeps untracked', @TestCkptRollbackTruncatedKeepsPreexistingUntracked);
   T.Test('ckpt rollback clamp pre-context', @TestCkptRollbackClamp);
   T.Test('ckpt rollback invalid no-op', @TestCkptRollbackInvalid);
   T.Test('ckpt fold on load', @TestCkptFoldOnLoad);

@@ -1030,8 +1030,17 @@ begin
       end;
     end;
   end;
-  { 2) 检查点后新建的未跟踪文件删除（tracked 的漂移由 3) 联合恢复） }
-  HaveCur := FHost.ListDirtyFiles(Cur);
+  { 2) 检查点后新建的未跟踪文件删除（tracked 的漂移由 3) 联合恢复）
+    H11（2026-11-26 全仓审查）：**索引被截断时不得执行本步**。
+    CP.Files 上限 1024，超限只置 FilesTruncated=True（fail-open 索引诚实）；
+    本步旧实现仅判「dirty 且未 tracked 且不在 CP.Files」，于是第 1025 个起、
+    **检查点之前就存在**的未跟踪文件也被当「检查点后新建」删除，且无快照
+    可恢复（静默数据丢失，实测复现）。
+    取舍：截断时无法区分「后建」与「既有」，只能整体跳过删除（宁可留下
+    后建文件，不可删既有文件）；回滚报告会把该情形如实标注。 }
+  HaveCur := False;
+  if not CP.FilesTruncated then
+    HaveCur := FHost.ListDirtyFiles(Cur);
   if HaveCur then
     for I := 0 to High(Cur) do
     begin
