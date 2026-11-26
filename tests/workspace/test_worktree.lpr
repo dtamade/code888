@@ -109,6 +109,71 @@ end;
 
 { ── Create + Remove ─────────────────────────────────────────────────────── }
 
+{ H10（2026-11-26 全仓审查）：`apply --mode commits` 把**主仓暂存区**提交到
+  主分支，工作树什么也未提交。根因：`amCommits` 分支用 `FWtExt`
+  （`FRepo as IGitWorktreeExt`，而 `FRepo` 是用 `GitMainRoot` 打开的**主仓**）
+  直接 `CommitOnHead`，且不校验 `FActivePath`（对比 `amPatch` 分支首行就校验）。
+  本门：主仓暂存一个无关改动 → Apply(amCommits) 后主分支 HEAD 不得前进
+  （无活动绑定时应 fail-closed）。 }
+procedure TestApplyCommitsDoesNotCommitMainRepo;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Failed: TWorktreeOpFailed;
+  HeadBefore, HeadAfter: string;
+  Out: TProcessOutput;
+  Id, WtPath, BaseRef: string;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager;
+    Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    try
+      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], RepoDir);
+      HeadBefore := Trim(Out.StdOut);
+      CheckEqual(40, Length(HeadBefore), 'head oid captured');
+
+      { 主仓暂存一个无关改动。 }
+      WriteFileText(PathJoin([RepoDir, 'unrelated.txt']), 'staged by someone else');
+      RunIn('/usr/bin/git', ['add', 'unrelated.txt'], RepoDir);
+
+      { 无活动绑定 ⇒ 必须 fail-closed，且不得提交主仓。 }
+      CheckFalse(LC.Apply(amCommits, Failed),
+        'H10: apply commits without an active worktree must fail');
+      CheckTrue(Failed.Error <> '', 'failure is named');
+
+      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], RepoDir);
+      HeadAfter := Trim(Out.StdOut);
+      CheckEqual(HeadBefore, HeadAfter,
+        'H10: main repo HEAD must not advance (no silent main-branch commit)');
+
+      { 更强一腿：**有**活动工作树绑定时，主仓暂存区也不得被提交。
+        （此前只修了「无绑定 fail-closed」，但绑定后仍会走主仓 CommitOnHead。） }
+      LC.CreateWorktree('h10wt', '', 'linked', Id, WtPath, BaseRef, Failed);
+      CheckTrue(Id <> '', 'worktree created: ' + Failed.Error);
+      CheckTrue(LC.BindWorktree('h10wt', Failed), 'bound: ' + Failed.Error);
+      WriteFileText(PathJoin([RepoDir, 'another.txt']), 'staged again');
+      RunIn('/usr/bin/git', ['add', 'another.txt'], RepoDir);
+      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], RepoDir);
+      HeadBefore := Trim(Out.StdOut);
+      LC.Apply(amCommits, Failed);   { 成败不在此断言，关键是主仓不被提交 }
+      Out := RunIn('/usr/bin/git', ['rev-parse', 'HEAD'], RepoDir);
+      HeadAfter := Trim(Out.StdOut);
+      CheckEqual(HeadBefore, HeadAfter,
+        'H10: with an active worktree, main repo HEAD still must not advance');
+    finally
+      LC.Free;
+      Repo := nil;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 procedure TestCreateWorktree;
 var
   RepoDir: string;
@@ -507,6 +572,7 @@ var
   Id, Path, BaseRef: string;
   Failed: TWorktreeOpFailed;
   B: TBytes;
+  WtRepo: IGitRepository;
 begin
   RepoDir := MakeFixtureRepo;
   try
@@ -522,9 +588,20 @@ begin
     RunGit(Path, ['add', 'new.txt']);
 
     CheckTrue(LC.Apply(amCommits, Failed), 'L1 apply succeeds: ' + Failed.Error);
-    CheckEqual(2, Length(Repo.HeadCommit.OIDString) div 20, 'OID 40 chars');
-    CheckEqual('code888 apply (L1 commits)', Repo.HeadCommit.ShortMessage,
-      'commit message');
+    { H10（2026-11-26 全仓审查）：提交必须落在**工作树**分支，而不是主仓。
+      旧断言用主仓句柄 Repo.HeadCommit 读消息 —— 那正是缺陷行为（主仓被提交）。
+      现改为：①工作树仓库 HEAD 即新提交；②主仓 HEAD 保持 seed 不变。 }
+    WtRepo := Mgr.OpenRepository(Path);
+    try
+      CheckEqual(40, Length(WtRepo.HeadCommit.OIDString), 'worktree OID 40 chars');
+      CheckEqual('code888 apply (L1 commits)', WtRepo.HeadCommit.ShortMessage,
+        'commit message on worktree branch');
+    finally
+      WtRepo := nil;
+    end;
+    { 主仓 HEAD 仍是 seed 提交（本次修复前它会前进）。 }
+    CheckEqual('seed', Repo.HeadCommit.ShortMessage,
+      'H10: main repo HEAD untouched by worktree apply');
   finally
     CleanupRepo(RepoDir);
   end;
@@ -2239,6 +2316,7 @@ begin
   T := TTestSuite.Create('code888.workspace.worktree');
   T.Test('compile types', @TestCompileTypes);
   T.Test('create worktree', @TestCreateWorktree);
+  T.Test('H10 apply commits no main-branch commit', @TestApplyCommitsDoesNotCommitMainRepo);
   T.Test('create linked bad ref rejected (B159)', @TestCreateLinkedBadRef);
   T.Test('create auto materializer', @TestCreateAutoMaterializer);
   T.Test('create empty materializer', @TestCreateEmptyMaterializer);

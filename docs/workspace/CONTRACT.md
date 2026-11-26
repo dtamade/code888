@@ -51,6 +51,19 @@ command := WorkspaceCommand{
 2. Workspace 拥有 cwd；Agent 不直接 chdir
 3. Subagent 默认 isolation = none（D12 / D26）
 4. Apply = L1 commits 为主；L2 patch 次；L3 dirty 默认关
+   **H10（2026-11-26 全仓审查，主分支静默污染）**：L1 commits **必须提交到
+   工作树自己的分支**。旧实现用 `FWtExt`（`FRepo as IGitWorktreeExt`，而
+   `FRepo` 是 `GitMainRoot` 打开的**主仓**）直接 `CommitOnHead`，且与 L2 不同
+   **不校验 `FActivePath`** ⇒ 无活动绑定时把主工作树里所有已 staged 的无关
+   改动提交到主仓当前分支（生成 `code888 apply (L1 commits)`），工作树零提交。
+   修法：① 无活动绑定即 fail-closed（`recAttachFirst`）；② 提交改走
+   `git -C <FActivePath> commit`（CLI 语义正确：工作树提交不动主仓 HEAD）。
+   **实测边界**：即便在**工作树路径**另开 core 仓库句柄，其 `CommitOnHead`
+   仍会让主仓 HEAD 前进（libgit2 侧 worktree index/HEAD 解析，属 core 域）——
+   故本层不用该 API，改用 CLI，并已把该发现记录为待反哺 core 项。
+   门：`TestApplyCommitsDoesNotCommitMainRepo`（无绑定 fail-closed + 有绑定
+   时主仓 HEAD 不前移）与改写后的 `TestApplyL1Commits`（提交消息落在工作树
+   分支、主仓仍是 seed）。
 5. **L1 + L2 同为 Phase4 必达**（D26）；细节见 `workspace/worktree` CONTRACT
 6. 托管 worktree 于项目内 `.code888/worktrees/<id>/`（D14 / D26）
 7. **worktree trust 沿主仓根继承**（2026-08-14 对照登记）：绑定 worktree 时 trust 从主仓（`.git` 指针文件 `gitdir: ` 行回解主仓，**零 git 调用**）继承——不在 worktree 内重建信任源；**拒绝** folder_trust 自研（codex 主仓信任继承语义，code888 以「读 .git 指针文件」纯文本解析实现，维护 core-only 纪律）
