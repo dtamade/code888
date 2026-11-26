@@ -17933,3 +17933,14 @@
   2. 把 `Outside` 放成 `TmpRoot/outside` —— 那仍在根内，`within=TRUE` 是**正确**判定，我却当成修复失效。
   最终改为 `TmpRoot + '-outside'` 的**兄弟目录**，门才真正承重。这两点已写进 CONTRACT 供后续写同类门时避坑。
 - **文档**：`docs/tools/CONTRACT.md` 路径安全节增 H2 说明；GEN 4118→4119。
+
+## 修复 H5 — 高风险复核可被引号绕过（2026-11-26）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H5（P0，安全门失效）。
+- **根因**：`IsHighRiskCommand` 是纯小写子串匹配，而执行侧用 `TokenizeCommandLine` 得到的 argv 去跑。`r''m -rf /` 里 `rm` 被引号拆开 ⇒ 子串匹配不到 `rm -rf`，tokenize 后却得到 `[rm][-rf][/]` ⇒ 实际执行 `rm -rf /`：D35 第二模型复核被完全绕过（`HasCommandChain` 同样失效）。
+- **修法**：判定改为**先按 argv 结构判、再子串兜底**。argv 判定：引号感知 tokenize（允许 `sudo`/`env`/`VAR=x` 前缀）→ 按 argv[0] 程序名与其参数形态判（`rm` 递归且（强制或根目标）、`mkfs*`、`dd` + `of=`、`shutdown`/`poweroff`/`reboot`/`halt`/`init`、Windows `del|erase|rd` + `/s`、`format`、`remove-item`、`invoke-expression`/`iex`）。
+- **分层纪律**：`TokenizeCommandLine` 在 `tools.exec`，而依赖方向是 `exec → permission`，反向会打穿分层。故在 permission 内加**私有** `H5Tokenize`（与 exec 同形语义），并在注释里写明「两处必须同形、由门测钉住」。
+- **门**：`CheckTrue(IsHighRiskCommand('r''''m -rf /'))`、`'r""m -rf /tmp/x'`、`'mk''''fs.ext4 /dev/sda'` → `test_tools` **399/0/0**。
+- **负控**：`Toks := nil`（等同回到纯子串）→ 门精确红（398/1，`H5 quoted rm -rf detected`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 399/0。
+- **一次诚实纠错**：我最初断言 `echo "rm -rf"` 应「仍然良性」，跑出来是 True（高危）。查证后确认这是**修复前既有**的子串兜底行为、方向 fail-closed，不是本刀引入；断言改为钉住现状并注明「精确区分需 shell 语法树，超出本刀范围」，没有为了好看去改实现。
+- **文档**：`docs/tools/CONTRACT.md` Exec 行增 H5 说明与取舍；GEN 保持 4119（本刀新增断言并入既有门，未新增门）。

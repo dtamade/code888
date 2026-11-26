@@ -9123,6 +9123,20 @@ begin
   CheckTrue(IsHighRiskCommand('del /f C:\temp'), 'windows del-f risk');
   CheckTrue(IsHighRiskCommand('rd /s C:\temp'), 'windows rd risk');
   CheckFalse(IsHighRiskCommand('echo hello'), 'benign kept');
+  { H5（2026-11-26 全仓审查）：**引号拼接可绕过子串匹配**。
+    `IsHighRiskCommand` 是小写子串匹配，而执行侧用 TokenizeCommandLine 得到的
+    argv 去跑。`r''m -rf /` 里 `rm` 被引号拆开 ⇒ 子串匹配不到 `rm -rf`，
+    但 tokenize 后得到 [rm][-rf][/] ⇒ 实际执行 `rm -rf /`。
+    修复：判风险前先把命令行归一化（tokenize 后再 join），任一形态命中即算命中。 }
+  CheckTrue(IsHighRiskCommand('r''''m -rf /'), 'H5 quoted rm -rf detected');
+  CheckTrue(IsHighRiskCommand('r""m -rf /tmp/x'), 'H5 double-quoted rm detected');
+  CheckTrue(IsHighRiskCommand('mk''''fs.ext4 /dev/sda'), 'H5 quoted mkfs detected');
+  { 已知取舍（非本次引入）：子串兜底会让 `echo "rm -rf"` 这种「只是回显高危
+    字样」的命令也被判高危。这是**修复前既有**的行为，且方向是 fail-closed
+    （多复核一次，不放过真高危）；要精确区分需引入 shell 语法树，超出本刀范围。
+    此处钉住现状，避免有人误以为它已被「精确化」。 }
+  CheckTrue(IsHighRiskCommand('echo "rm -rf"'),
+    'H5 echo of risk phrase still flagged (known fail-closed overreach)');
 end;
 
 { T6：URI 单源 + 后缀查找。 }
