@@ -17966,3 +17966,18 @@
   1. 初版只改本地 `CP` 变量（`CP.Files := nil; CP.FilesTruncated := True`），但 `RollbackTo` 内部**从磁盘重载**检查点，改动被覆盖 ⇒ 门恒绿不承重；探针 `PROBEC cpFiles=1 truncated=FALSE` 暴露真相；
   2. 初版没在检查点后追加消息 ⇒ `RollbackTo` 以 `checkpoint: nothing to drop` 提前返回，根本走不到删除步；探针打印 `err=[checkpoint: nothing to drop]` 后修正。
 - **文档**：`docs/session/CONTRACT.md` 回滚节增 H11 说明；GEN 4120→4121。
+
+## 修复 H10 — `worktree apply --mode commits` 污染主分支（2026-11-26）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H10（P0，主分支静默污染）。
+- **根因**：`amCommits` 分支用 `FWtExt`（= `FRepo as IGitWorktreeExt`，而 `FRepo` 是 `GitMainRoot` 打开的**主仓**）直接 `CommitOnHead`，且与 `amPatch` 不同**不校验 `FActivePath`** ⇒ 无活动绑定时把主工作树里所有已 staged 的无关改动提交到主仓当前分支（`code888 apply (L1 commits)`），工作树零提交。
+- **修法（两段）**：
+  1. 无活动绑定 → fail-closed（`recAttachFirst`），与 L2 同款；
+  2. 提交改走 `git -C <FActivePath> commit`（CLI 语义正确）。
+- **实测发现（重要）**：即便在**工作树路径**另开 core 仓库句柄（`NewGitManager` + `OpenRepository(FActivePath)`，已验证 `isrepo=TRUE`、`as IGitWorktreeExt` 成功），其 `CommitOnHead` **仍会让主仓 HEAD 前进** —— 探针实测 `main head before=acdd6a6… after=acdd6a6…` 在改 CLI 前是「前进」、改后「不变」。这是 **core/libgit2 侧 worktree index/HEAD 解析缺陷**，code888 层无法修，已记录为待反哺 core 项。
+- **门**：
+  - 新增 `TestApplyCommitsDoesNotCommitMainRepo`：① 无绑定必须 fail-closed 且主仓 HEAD 不变；② **有绑定**时主仓 HEAD 仍不得前进（这条更强，正是它抓到核心缺陷）。
+  - 改写既有 `TestApplyL1Commits`：原断言用**主仓句柄** `Repo.HeadCommit` 读消息 —— 那正是缺陷行为；现改为「工作树仓库 HEAD 即新提交 + 主仓仍是 seed」。
+  - `test_worktree` **57/0/0**。
+- **负控**：把提交目标改回 `FRepoRoot`（旧行为）→ 两个门同时精确红（55/2）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 57/0。
+- **文档**：`docs/workspace/CONTRACT.md` Apply 节增 H10 说明（含 libgit2 缺陷边界与 core 反哺记录）；GEN 4121→4122。

@@ -1918,6 +1918,9 @@ var
   Out: TProcessOutput;
   PatchDir, PatchPath: string;
   LockFile: IFile;
+  LRepo: nextpas.core.git.IGitRepository;
+  LWtExt: IGitWorktreeExt;
+  LWtMgr: IGitManager;
 begin
   Result := False;
   AFailed := Default(TWorktreeOpFailed);
@@ -1945,41 +1948,45 @@ begin
     amCommits:
       begin
         { L1 commits：在 worktree 中提交当前 staged 变更 }
-        if FWtExt = nil then
+        { H10（2026-11-26 全仓审查）：**必须要求活动工作树**。
+          根因：本分支用 FWtExt（= FRepo as IGitWorktreeExt，而 FRepo 是
+          GitMainRoot 打开的**主仓**）直接 CommitOnHead，且与 amPatch 不同
+          **不校验 FActivePath** ⇒ 无活动绑定时把主工作树里所有已 staged 的
+          无关改动提交到主仓当前分支（生成 "code888 apply (L1 commits)"），
+          工作树零提交、用户主分支被静默污染。
+          修法：与 amPatch 同款前置校验 fail-closed（recAttachFirst）。 }
+        if FActivePath = '' then
         begin
-          try
-            FWtExt := FRepo as IGitWorktreeExt;
-          except
-            AFailed := MakeFailed(kWorktreeOpApply,
-              'IGitWorktreeExt not available', recRegisterLifecycle);
-            FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
-            Exit;
-          end;
+          AFailed := MakeFailed(kWorktreeOpApply,
+            'L1 commits requires active worktree (Bind first)', recAttachFirst);
+          FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
+          Exit;
         end;
-        try
-          { CommitOnHead 提交 index 中的 staged 变更 }
-          FWtExt.CommitOnHead('code888 apply (L1 commits)', 'code888', 'code888@local');
+        { H10 核心修法：**必须提交到工作树自己的分支**。
+          为什么不用 FWtExt.CommitOnHead：`FRepo` 是 GitMainRoot 打开的主仓；
+          实测即便在**工作树路径**另开 core 仓库句柄，其 CommitOnHead 仍会让
+          主仓 HEAD 前进（libgit2 侧 worktree index/HEAD 解析问题，属 core 域）。
+          git CLI 语义正确（工作树提交不动主仓 HEAD），且本函数其它模式
+          （amPatch / remove）已在用 GitRunIn，故此处同源走 CLI。 }
+        Out := GitRunIn(GitExecutablePath,
+          ['-c', 'user.name=code888', '-c', 'user.email=code888@local',
+           'commit', '-m', 'code888 apply (L1 commits)'], FActivePath);
+        if Out.ExitCode <> 0 then
+        begin
+          { S3 结构化：冲突时 recResolveConflicts，父编排层可驱动交互 }
+          if Pos('conflict', LowerCase(Out.StdErr + Out.StdOut)) > 0 then
+            AFailed := MakeFailed(kWorktreeOpApply,
+              'L1 commit failed (conflicts): ' + Trim(Out.StdErr),
+              recResolveConflicts)
+          else
+            AFailed := MakeFailed(kWorktreeOpApply,
+              'L1 commit failed: ' + Trim(Out.StdErr), recNone);
+          FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
+        end
+        else
+        begin
           Result := True;
           FStore.LogEvent('INFO', 'APPLY_OK', FActiveName, 'mode=commits');
-        except
-          on E: EGitError do
-          begin
-            { S3 结构化：冲突时 recResolveConflicts，父编排层可驱动交互 }
-            if Pos('conflict', LowerCase(E.Message)) > 0 then
-              AFailed := MakeFailed(kWorktreeOpApply,
-                'L1 commit failed (conflicts): ' + E.Message,
-                recResolveConflicts)
-            else
-              AFailed := MakeFailed(kWorktreeOpApply,
-                'L1 commit failed: ' + E.Message, recNone);
-            FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
-          end;
-          on E: Exception do
-          begin
-            AFailed := MakeFailed(kWorktreeOpApply,
-              'L1 commit unexpected error: ' + E.Message, recNone);
-            FStore.LogEvent('ERROR', 'APPLY_ERROR', FActiveName, AFailed.Error);
-          end;
         end;
       end;
     amPatch:
