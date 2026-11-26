@@ -8228,6 +8228,58 @@ begin
   CheckFalse(FetchResolvedIsLoopback('10.0.0.1'), 'resolved private not loopback');
 end;
 
+{ H3（2026-11-26 全仓审查）：Landlock 子进程 argv **布局**。
+  旧实现只分配 5+nw+nr 个槽位，却按 6+nw+nr 写入 ⇒ 末尾越界写（release 无
+  {$R+} 静默覆盖相邻堆），且最后一个 RoBind 从未传给子进程 ⇒ 子侧
+  `ParamCount < 6+nw+nr` 恒真、exit 125：Landlock 第二道防线等于不存在。
+  本门直接钉住布局与父子索引一致性（nw=0/nr=0、nw=2/nr=1、nw=0/nr=3）。 }
+procedure TestLandlockSpecArgsLayout;
+var
+  Spec: TSandboxSpec;
+  A: TStringArray;
+begin
+  Spec := Default(TSandboxSpec);
+  Spec.ReadOnlyRoot := True;
+  A := BuildLandlockSpecArgs('/root', Spec);
+  CheckEqual(6, Length(A), 'H3 nw=0 nr=0: exactly 6 slots');
+  CheckEqual('--landlock-confine-child', A[0], 'slot0 flag');
+  CheckEqual('', A[1], 'slot1 exe placeholder');
+  CheckEqual('/root', A[2], 'slot2 logical root');
+  CheckEqual('1', A[3], 'slot3 roro on');
+  CheckEqual('0', A[4], 'slot4 nw=0');
+  CheckEqual('0', A[5], 'slot5 nr=0');
+
+  Spec := Default(TSandboxSpec);
+  Spec.ReadOnlyRoot := False;
+  SetLength(Spec.Writable, 2);
+  Spec.Writable[0] := '/w0';
+  Spec.Writable[1] := '/w1';
+  SetLength(Spec.RoBinds, 1);
+  Spec.RoBinds[0] := '/r0';
+  A := BuildLandlockSpecArgs('/root', Spec);
+  CheckEqual(9, Length(A), 'H3 nw=2 nr=1: 9 slots');
+  CheckEqual('0', A[3], 'slot3 roro off');
+  CheckEqual('2', A[4], 'slot4 nw=2');
+  CheckEqual('/w0', A[5], 'slot5 w0');
+  CheckEqual('/w1', A[6], 'slot6 w1');
+  CheckEqual('1', A[7], 'slot7 nr=1 (child reads ParamStr(6+nw))');
+  CheckEqual('/r0', A[8], 'slot8 r0 (child reads ParamStr(7+nw))');
+
+  Spec := Default(TSandboxSpec);
+  Spec.ReadOnlyRoot := True;
+  SetLength(Spec.RoBinds, 3);
+  Spec.RoBinds[0] := '/a';
+  Spec.RoBinds[1] := '/b';
+  Spec.RoBinds[2] := '/c';
+  A := BuildLandlockSpecArgs('/root', Spec);
+  CheckEqual(9, Length(A), 'H3 nw=0 nr=3: 9 slots');
+  CheckEqual('0', A[4], 'slot4 nw=0');
+  CheckEqual('3', A[5], 'slot5 nr=3');
+  CheckEqual('/a', A[6], 'slot6 r0');
+  CheckEqual('/b', A[7], 'slot7 r1');
+  CheckEqual('/c', A[8], 'slot8 r2 - last RoBind must reach the child');
+end;
+
 procedure TestExecSandboxUnavailableSingleSource;
 begin
   CheckEqual('sandboxed: bwrap unavailable, landlock confine failed', kExecSandboxConfineFailed, 'const single-source');
@@ -10491,6 +10543,7 @@ begin
   T.Test('R806 exec limit-default single-source', @TestExecLimitDefaultSingleSource);
   T.Test('R807 exec limit-tail single-source', @TestExecLimitTailSingleSource);
   T.Test('R808 exec sandbox-unavailable single-source', @TestExecSandboxUnavailableSingleSource);
+  T.Test('H3 landlock spec args layout', @TestLandlockSpecArgsLayout);
   T.Test('R809 exec offloaded-hint single-source', @TestExecOffloadedHintSingleSource);
   T.Test('R810 exec landlock-flag single-source', @TestExecLandlockFlagSingleSource);
   T.Test('R811 exec landlock-ro single-source', @TestExecLandlockRoSingleSource);

@@ -1285,6 +1285,15 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 ## R810 exec landlock-flag 单叶单源（2026-10-16；只增不改旧节）
 
+> **H3（2026-11-26 全仓审查，防线恒失效）**：Landlock 子进程 argv 槽位数曾少算 1
+> （分配 `5+nw+nr`，实际按 `6+nw+nr` 写入）⇒ 末尾一次**越界写**（release 无
+> `{$R+}`，静默覆盖相邻堆）+ 最后一个 RoBind 从未传给子进程 ⇒ 子侧
+> `ParamCount < 6+nw+nr` 恒真、`exit 125`：**Landlock 第二道防线等于不存在**。
+> 修法：抽纯函数 `BuildLandlockSpecArgs`（父子索引单源可测），长度改
+> `6+nw+nr`。门：`TestLandlockSpecArgsLayout`（nw=0/nr=0 → 6 槽、nw=2/nr=1 →
+> 9 槽、nw=0/nr=3 → 9 槽，逐槽断言含 `nr` 与最后一个 RoBind 的位置）。
+> **负控改回旧长度即 RC=217 堆破坏崩溃**（崩溃栈精确落在该门）——越界写是真实的。
+>
 > 范围：`tools.exec` Landlock 自重入规格首位 flag 一腿手写（`LSpecArgs[0] := '--landlock-confine-child'`）。收敛：立本单元 `kExecLandlockConfineFlag` 单叶常量唯一文本环，同词消费 + 门测 tools 直测一腿（单常量全串钉住；failing-first 红转绿）；wire 零变 + 钉住腿；回归即门。
 
 - 落点：tools 单模块（src 单文件 exec + tests 单文件 test_tools + CONTRACT R810 + focused-gate R810 注记；server/runtime/cli/tui/protocol/session 零改动；core 零改动）。
