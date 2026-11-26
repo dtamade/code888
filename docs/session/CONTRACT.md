@@ -265,7 +265,7 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   index 精确重放）+ `checkpoint_created` 审计事件。
 - **回滚**：`RollbackTurns(N)` 按 user 消息数定界（codex 语义：超量 clamp
   留预上下文；`N<=0`/无 user turn fail-closed）+ 先落 `pre-rollback` 点
-  （可恢复性；失败则不动轨迹）；`RollbackTo(id)` 回到指定点。 **H11（2026-11-26 全仓审查，静默数据丢失）**：文件索引**截断**（>1024 脏文件时 `FilesTruncated=True`，索引仍 fail-open 诚实）时，回滚第 2 步「删除检查点后新建的未跟踪文件」必须**整体跳过**——旧实现仅判「dirty 且未 tracked 且不在 `CP.Files`」，于是第 1025 个起、**检查点之前就存在**的未跟踪文件也被当「后建」删除，且无快照可恢复（已端到端复现）。截断时无法区分「后建」与「既有」，故抉择为「宁可留下后建，不可删既有」。门：`TestCkptRollbackTruncatedKeepsPreexistingUntracked`（1030 个真实脏文件、索引封顶 1024、既有未跟踪文件必须存活）。
+  （可恢复性；失败则不动轨迹）；`RollbackTo(id)` 回到指定点。 **H11（2026-11-26 全仓审查，静默数据丢失）**：文件索引**截断**（>1024 脏文件时 `FilesTruncated=True`，索引仍 fail-open 诚实）时，回滚第 2 步「删除检查点后新建的未跟踪文件」必须**整体跳过**——旧实现仅判「dirty 且未 tracked 且不在 `CP.Files`」，于是第 1025 个起、**检查点之前就存在**的未跟踪文件也被当「后建」删除，且无快照可恢复（已端到端复现）。截断时无法区分「后建」与「既有」，故抉择为「宁可留下后建，不可删既有」。门：`TestCkptRollbackTruncatedKeepsPreexistingUntracked`（1030 个真实脏文件、索引封顶 1024、既有未跟踪文件必须存活）。 **M32（2026-11-26 全仓审查，路径穿越）**：检查点 meta 的 `rel` 必须校验——绝对路径或含 `..` 段时，回滚会用它拼 `ResolvePath` / `CheckpointDir` 路径 ⇒ `Existed=true` 从仓库外拷入（任意写）、`Existed=false` 删除任意文件。现反序列化即 fail-closed 拒绝（整份 meta 作废，不静默跳过单条）；`TryCheckpointFromJSON` 已从 implementation 段提升到 interface 供门测直驱。门：`TestCkptRejectsUnsafeRelPath`（正控相对路径 + 绝对/`..`/中间 `..` 三反控）。
   FS 恢复 = 快照回写 + 检查点后新建未跟踪删除 + `CheckoutPaths(HEAD)`
   联合（tracked 工作区+暂存区同归；checkout 后重放快照使检查点脏内容终态胜出）。
 - **不改写历史**：回滚 = 追加 `checkpoint_rolled_back` marker（含

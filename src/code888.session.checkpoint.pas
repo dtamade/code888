@@ -204,6 +204,10 @@ const
   kCkptPrefix = 'checkpoint: ';
 function CkptText(const AWhat: string): string;
 function CkptFailText(const AWhat, ADetail: string): string;
+{ M32：检查点 meta 反序列化（纯函数，门测直驱）。**拒绝不安全 rel 路径**：
+  绝对路径与含 `..` 段的 rel 一律整体拒绝（fail-closed），否则回滚会用它
+  拼 ResolvePath / CheckpointDir 路径 → 任意写/删。 }
+function TryCheckpointFromJSON(const S: string; out CP: TCheckpoint): Boolean;
 
 implementation
 
@@ -339,6 +343,7 @@ var
   Doc: IJsonDocument;
   R, F, Item: TJsonValue;
   N, K: UInt32;
+  LRel: string;
 begin
   Result := False;
   CP := EmptyCheckpoint;
@@ -386,9 +391,17 @@ begin
         Item := F.ArrayGet(K - 1);
         if not Item.IsObject or not Item.ObjectHas('rel') then
           Continue;
+        LRel := ViewToStrLocal(Item.ObjectGet('rel'));
+        { M32（2026-11-26 全仓审查）：rel 必须是安全相对路径。绝对路径或含
+          `..` 段会在回滚时被拼成仓库外路径（Existed=true 写穿、false 删除），
+          故整份 meta fail-closed 拒绝（不静默跳过单条，避免半可信索引）。 }
+        if (LRel = '') or PathIsAbsolute(LRel) or PathHasDotDotSegment(LRel) then
+        begin
+          CP := EmptyCheckpoint;
+          Exit;
+        end;
         SetLength(CP.Files, Length(CP.Files) + 1);
-        CP.Files[High(CP.Files)].RelPath :=
-          ViewToStrLocal(Item.ObjectGet('rel'));
+        CP.Files[High(CP.Files)].RelPath := LRel;
         CP.Files[High(CP.Files)].Existed := False;
         CP.Files[High(CP.Files)].Size := 0;
         if Item.ObjectHas('existed') then
