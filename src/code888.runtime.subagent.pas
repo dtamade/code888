@@ -483,6 +483,9 @@ uses
   code888.tools.planmode,
   code888.tools.registry;
 
+{ H7：assistant 回合回填（实现见文件末尾）。 }
+procedure AppendAssistantTurn(var AMsgs: TMessageArray; const AAsst: TMessage); forward;
+
 function SubagentExecSlice(const ACtx: TToolContext): TExecCtx;
 begin
   Result := ExecCtxFromToolCtx(ACtx);
@@ -1229,6 +1232,8 @@ begin
   end;
 
   { 子代理工具循环（串行；预算/轮次上限与主 turn 一致防失控） }
+  { H7：assistant 回合先入子上下文（否则 tool 消息无配对）。 }
+  AppendAssistantTurn(SubMsgs, SubAsst);
   SubCalls := CollectToolUses(SubAsst);
   SubRound := 0;
   while (Length(SubCalls) > 0) and (SubRound < EffMaxRounds) do
@@ -1276,6 +1281,8 @@ begin
             Exit(True);
           end;
       end;
+      { H7：assistant 回合先入子上下文（否则 tool 消息无配对）。 }
+      AppendAssistantTurn(SubMsgs, SubAsst);
       SubCalls := CollectToolUses(SubAsst);
       Continue;
     end;
@@ -1487,6 +1494,8 @@ begin
           Exit(True);
         end;
     end;
+    { H7：assistant 回合先入子上下文（否则 tool 消息无配对）。 }
+    AppendAssistantTurn(SubMsgs, SubAsst);
     SubCalls := CollectToolUses(SubAsst);
   end;
 
@@ -2167,6 +2176,28 @@ begin
   { 登记簿自加锁；锁外调用防交叉持有 }
   if (AIndex >= 0) and (AIndex <= High(FCtxs)) then
     FReg.RegisterEnd(FCtxs[AIndex]^.RegIdx, AOut, AOk, Cancelled);
+end;
+
+
+{ H7（2026-11-26 全仓审查）：**把 assistant 回合写回子上下文**。
+  根因：工具循环只把 mrTool 消息追加进 SubMsgs，**从不追加产生 tool_use 的
+  assistant 回合**（全文 `Role := mrAssistant` 出现 0 次）。于是第二轮请求里
+  只有「带 tool_call_id 的 tool 消息」而没有与之配对的 assistant tool_calls
+  —— [OI]/Anthropic 兼容接口会直接 400（tool id 无前置 tool_use）。fake 宿主
+  不校验配对，故既有门测掩盖了它。
+  幂等：同一消息 Id 已在 SubMsgs 末尾时不重复追加（mailbox 重推理轮会复用
+  同一个 SubAsst）。 }
+procedure AppendAssistantTurn(var AMsgs: TMessageArray; const AAsst: TMessage);
+var
+  N: Integer;
+begin
+  if (Length(AAsst.Parts) = 0) or (AAsst.Role <> mrAssistant) then
+    Exit;
+  N := Length(AMsgs);
+  if (N > 0) and (AMsgs[N - 1].Id = AAsst.Id) then
+    Exit;
+  SetLength(AMsgs, N + 1);
+  AMsgs[N] := AAsst;
 end;
 
 end.

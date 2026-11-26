@@ -18033,3 +18033,13 @@
 - **红门**：`TestNotifyHubNotLeakedByDestroy` —— 创建/释放 8 个 server → **实测 created=8, freed=0**（泄漏确认）→ 修复后 8/8 平衡 → `test_agent` **192/0/0**（191→192）。
 - **负控**：撤掉 `FNotifyHub.Free` → 同门精确红（191/1，freed=0）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 192/0。
 - **文档**：`docs/server/CONTRACT.md` 增 H6 说明；GEN 4126→4127。
+
+## 修复 H7 — 子代理第二轮消息缺 assistant 回合（2026-11-27）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H7（P1，真实 provider 必失败）。
+- **根因**：子代理工具循环只把 `mrTool` 消息追加进 `SubMsgs`，**从不追加产生 `tool_use` 的 assistant 回合**（全文 `Role := mrAssistant` 出现 **0 次**）。于是第二轮请求里只有「带 `tool_call_id` 的 tool 消息」而没有与之配对的 assistant `tool_calls` —— [OI]/Anthropic 兼容接口直接 **400**。fake 宿主不校验消息配对，故既有门测完全掩盖了它。
+- **修法**：新增 `AppendAssistantTurn`（幂等：同一消息 Id 已在末尾则跳过，覆盖 mailbox 重推理轮），在三处 `CollectToolUses(SubAsst)` 之前统一调用。
+- **门**：`TestSubagentSecondRoundHasAssistantTurn` —— 给 fake 宿主加消息捕获（`LastMsgs`/`SawAssistantWithToolUse`），`fmAlwaysTool` 跑两轮，断言第 3 次推理收到的序列里**存在带 tool_use 的 assistant 消息，且它位于 tool 消息之前** → `test_team` **41/0/0**（40→41）。
+- **负控**：把 helper 改成 `Exit`（不回填）→ 同门精确红（40/1）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 41/0。
+- **实现踩坑（值得记录）**：implementation 段内的过程**前置声明必须显式写 `forward`**；否则 FPC 会在后续 class 方法处报「constructors, destructors and class operators must be methods」这种**指向完全无关位置**的误导错误，我为此排查了 5 轮。
+- **文档**：`docs/runtime/CONTRACT.md` 增 H7 说明（含 forward 踩坑）；GEN 4127→4128。

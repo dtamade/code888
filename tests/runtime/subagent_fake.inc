@@ -143,6 +143,10 @@ type
     MsgSeq: Integer;
     TokUsed: Int64;
     TokLimit: Int64;
+    { H7：捕获最近一次 ChatComplete 收到的完整消息序列（门测断言用）。 }
+    LastMsgs: TMessageArray;
+    LastMsgCount: Integer;
+    SawAssistantWithToolUse: Boolean;
     { T2 usage 注入：EmitUsage 开时 ChatComplete 给尾段 message_end 盖用量
       （与 provider 真实 usage 口径同形），供子代理推理计费门测；
       缺省关闭，旧脚本零行为差。 }
@@ -237,12 +241,21 @@ var
   M: TFakeMode;
   EU: Boolean;
   EI, EO: Int64;
+  K: Integer;
 begin
   FMu.Acquire;
   try
     Inc(CallCount);
     N := CallCount;
     M := Mode;
+    { H7：记录本轮消息序列 + 是否含「带 tool_use 的 assistant 回合」。 }
+    LastMsgs := Copy(AMessages, 0, Length(AMessages));
+    LastMsgCount := Length(AMessages);
+    SawAssistantWithToolUse := False;
+    for K := 0 to High(AMessages) do
+      if (AMessages[K].Role = mrAssistant) and
+         (Length(CollectToolUses(AMessages[K])) > 0) then
+        SawAssistantWithToolUse := True;
     EU := EmitUsage;
     EI := UsageInTokens;
     EO := UsageOutTokens;

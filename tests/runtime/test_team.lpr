@@ -540,6 +540,55 @@ begin
   end;
 end;
 
+{ H7（2026-11-26 全仓审查）：子代理工具循环**从不把 assistant 回合写回**
+  SubMsgs（全文 `Role := mrAssistant` 出现 0 次）：首轮 assistant 的 tool_use
+  从未进入子上下文，下一轮发出的是「带 tool_call_id 却无对应 assistant
+  tool_calls」的 tool 消息 —— OpenAI/Anthropic 兼容接口会 400。
+  fake 宿主不校验消息配对，故既有门测掩盖了它。 }
+procedure TestSubagentSecondRoundHasAssistantTurn;
+var
+  H: TFakeSubHost;
+  HostRef: ISubagentHost;
+  G: TTeamIdGen;
+  R: TSubagentRegistry;
+  O: TSubagentRunOpts;
+  OutTxt: string;
+  Ok: Boolean;
+  I, AssistantIdx, ToolIdx: Integer;
+begin
+  H := MakeHost(fmAlwaysTool);
+  HostRef := H;
+  G := nil;
+  R := MakeReg(G);
+  try
+    O := DefaultSubagentRunOpts;
+    CheckTrue(RunSubagentOpts(H, '{"prompt":"loop","max_rounds":2}', O,
+      OutTxt, Ok), 'run ok');
+    CheckEqual(Int64(3), Int64(H.CallCount), 'three infers');
+    CheckTrue(H.LastMsgCount >= 3,
+      'H7: later rounds must carry prior turns (got ' +
+      IntToStr(H.LastMsgCount) + ' msgs)');
+    AssistantIdx := -1;
+    ToolIdx := -1;
+    for I := 0 to High(H.LastMsgs) do
+    begin
+      if (AssistantIdx < 0) and (H.LastMsgs[I].Role = mrAssistant) and
+         (Length(CollectToolUses(H.LastMsgs[I])) > 0) then
+        AssistantIdx := I;
+      if (ToolIdx < 0) and (H.LastMsgs[I].Role = mrTool) then
+        ToolIdx := I;
+    end;
+    CheckTrue(AssistantIdx >= 0,
+      'H7: assistant turn with tool_use must be present in sub context');
+    CheckTrue((ToolIdx >= 0) and (AssistantIdx < ToolIdx),
+      'H7: assistant turn must precede its tool results');
+  finally
+    R.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
 procedure TestRunMailbox;
 var
   H: TFakeSubHost;
@@ -2406,6 +2455,7 @@ begin
   T.Test('default opts', @TestDefaultOpts);
   T.Test('run fork recent honored', @TestRunForkRecent);
   T.Test('run max_rounds caps', @TestRunMaxRounds);
+  T.Test('H7 subagent second round has assistant turn', @TestSubagentSecondRoundHasAssistantTurn);
   T.Test('run mailbox redirect', @TestRunMailbox);
   T.Test('run member cancel', @TestRunMemberCancel);
   T.Test('run confirm fail-closed', @TestRunConfirmFailClosed);
