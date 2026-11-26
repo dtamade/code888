@@ -17981,3 +17981,13 @@
   - `test_worktree` **57/0/0**。
 - **负控**：把提交目标改回 `FRepoRoot`（旧行为）→ 两个门同时精确红（55/2）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 57/0。
 - **文档**：`docs/workspace/CONTRACT.md` Apply 节增 H10 说明（含 libgit2 缺陷边界与 core 反哺记录）；GEN 4121→4122。
+
+## 修复 M32 — 检查点 meta 的 rel 路径穿越（2026-11-26）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` M32（P0，任意写/删）。
+- **根因**：`TryCheckpointFromJSON` 只做 `ViewToStrLocal(rel)` 取值，无任何校验。回滚用该值拼 `ResolvePath(rel)` 与 `CheckpointDir(id)/files/rel`：被篡改/损坏的 meta 里 `rel` 为绝对路径或含 `..` 时，`Existed=true` 会从仓库外拷贝内容**写穿**到目标，`Existed=false` 会 `DeleteFile` **删除任意文件**，`MkdirAll` 还会在仓库外建目录。
+- **修法**：反序列化即 fail-closed 拒绝（`LRel=''` / `PathIsAbsolute` / `PathHasDotDotSegment` 任一命中即整份 meta 作废，**不静默跳过单条**，避免半可信索引）。同时把 `TryCheckpointFromJSON` 从 implementation 段提升到 interface（纯函数，供门测直驱）。
+- **门**：`TestCkptRejectsUnsafeRelPath` —— 正控（`src/a.pas` 必须接受）+ 三反控（绝对 `/etc/passwd`、`../../.ssh/id_rsa`、中间 `a/../../b`）→ `test_session` **259/0/0**（258→259）。
+- **负控**：校验条件改 `if False` → 同门精确红（258/1，`M32: absolute rel rejected`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 259/0。
+- **门自身一次纠错**：初版用 `"id":"cp1"`，而 `IsValidCheckpointId` 要求 `c-` 前缀（长度≥4 且首两字符 `c-`）⇒ 正控也失败；探针定位后改 `c-cp1`。**这类「正控先红」是好事**——它证明门不是在空转。
+- **文档**：`docs/session/CONTRACT.md` 检查点节增 M32 说明；GEN 4122→4123。

@@ -5590,6 +5590,53 @@ end;
   tool_use_end 追加一个），N 可 > MessageCount ⇒ 越界写。工程同 flags（-O1 -gl，
   无 -Cr）下实测 Runtime error 216（堆破坏/进程崩溃）。
   本门：单条消息塞 20 个 tool_use、MessageCount 很小，必须不崩且名字全收。 }
+{ M32（2026-11-26 全仓审查）：检查点 meta 的 `rel` 路径**未校验**。
+  `TryCheckpointFromJSON` 只做 `ViewToStrLocal(rel)` 取值，随后回滚用它
+  拼 `ResolvePath(rel)` 与 `CheckpointDir(id)/files/rel`：
+  被篡改/损坏的 meta（rel 为绝对路径或含 `..`）在 RollbackTo 时会：
+    - Existed=true  → 从仓库外拷贝内容**写穿**到目标（任意写）
+    - Existed=false → DeleteFile(绝对值) **删除任意文件**
+  本门钉住反序列化必须拒绝非相对/含 `..` 的 rel。 }
+procedure TestCkptRejectsUnsafeRelPath;
+var
+  CP: TCheckpoint;
+  Ok: Boolean;
+begin
+  { 正控：正常相对路径必须接受。 }
+  Ok := TryCheckpointFromJSON(
+    '{"id":"c-cp1","session_id":"s1","ts":"t","label":"l","seq":1,' +
+    '"message_count":1,"head_oid":"","index_digest":"","patch":"",' +
+    '"patch_truncated":false,"files_truncated":false,' +
+    '"files":[{"rel":"src/a.pas","existed":true,"size":3}]}', CP);
+  CheckTrue(Ok, 'well-formed relative rel accepted');
+  CheckEqual(1, Length(CP.Files), 'one file entry');
+  CheckEqual('src/a.pas', CP.Files[0].RelPath, 'rel preserved');
+
+  { 绝对路径：必须拒绝（否则可删/写任意文件）。 }
+  Ok := TryCheckpointFromJSON(
+    '{"id":"c-cp1","session_id":"s1","ts":"t","label":"l","seq":1,' +
+    '"message_count":1,"head_oid":"","index_digest":"","patch":"",' +
+    '"patch_truncated":false,"files_truncated":false,' +
+    '"files":[{"rel":"/etc/passwd","existed":false,"size":0}]}', CP);
+  CheckFalse(Ok, 'M32: absolute rel rejected');
+
+  { .. 逃逸：必须拒绝。 }
+  Ok := TryCheckpointFromJSON(
+    '{"id":"c-cp1","session_id":"s1","ts":"t","label":"l","seq":1,' +
+    '"message_count":1,"head_oid":"","index_digest":"","patch":"",' +
+    '"patch_truncated":false,"files_truncated":false,' +
+    '"files":[{"rel":"../../.ssh/id_rsa","existed":true,"size":10}]}', CP);
+  CheckFalse(Ok, 'M32: dot-dot rel rejected');
+
+  { 中间段 .. 同样拒绝。 }
+  Ok := TryCheckpointFromJSON(
+    '{"id":"c-cp1","session_id":"s1","ts":"t","label":"l","seq":1,' +
+    '"message_count":1,"head_oid":"","index_digest":"","patch":"",' +
+    '"patch_truncated":false,"files_truncated":false,' +
+    '"files":[{"rel":"a/../../b","existed":true,"size":1}]}', CP);
+  CheckFalse(Ok, 'M32: embedded dot-dot rejected');
+end;
+
 procedure TestSessionToolNamesMultiToolPerMessage;
 var
   Home, Err: string;
@@ -10793,6 +10840,7 @@ begin
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
   T.Test('P2-151 export error triple single-source', @TestExportErrorTripleSingleSource);
   T.Test('H12 tool names multi-tool per message', @TestSessionToolNamesMultiToolPerMessage);
+  T.Test('M32 checkpoint rel path validation', @TestCkptRejectsUnsafeRelPath);
   T.Test('R723 capture-notgit single-source', @TestCaptureNotGitSingleSource);
   T.Test('R733 capture-toolarge single-source', @TestCaptureTooLargeKindSingleSource);
   T.Test('R734 apply-kinds single-source', @TestApplyKindsSingleSource);
