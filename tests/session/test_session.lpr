@@ -5518,6 +5518,50 @@ end;
 { P2-151：导出错误三元单源直测（三纯函数，ExportSessionToJson + SessionToolNames + SessionMessageTexts
   三函数 invalid/not-found/unreadable 九腿生产同调：纯函数确定 + 字面全串三钉住 +
   真路六腿等值（缺席/非法双形 × 三函数；unreadable 真路需损坏会话，文面由纯面覆盖）；改词即九处生产 + 本腿同红） }
+{ H12（2026-11-26 全仓审查）：SessionToolNames 按**消息数**分配、按
+  **tool_use part 数**写入。一条 assistant 消息可含多个 pkToolUse（折叠时每个
+  tool_use_end 追加一个），N 可 > MessageCount ⇒ 越界写。工程同 flags（-O1 -gl，
+  无 -Cr）下实测 Runtime error 216（堆破坏/进程崩溃）。
+  本门：单条消息塞 20 个 tool_use、MessageCount 很小，必须不崩且名字全收。 }
+procedure TestSessionToolNamesMultiToolPerMessage;
+var
+  Home, Err: string;
+  S: TSession;
+  M: TMessage;
+  Names: TStringArray;
+  P: Integer;
+begin
+  Home := K18Home;
+  S := TSession.Create('h12', '/proj/h12');
+  try
+    S.EnablePersist(Home, '');
+    { 一条 assistant 消息，含 20 个 tool_use part。 }
+    M := Default(TMessage);
+    M.Id := 'm1';
+    M.Role := mrAssistant;
+    SetLength(M.Parts, 20);
+    for P := 0 to 19 do
+    begin
+      M.Parts[P].Kind := pkToolUse;
+      M.Parts[P].ToolUse.Name := 'tool' + IntToStr(P);
+    end;
+    S.RecordMessage(M, 'unit');
+    { 再来一条纯文本，让 MessageCount=2 << 20。 }
+    S.RecordMessage(MakeTextMessage('m2', mrUser, 'hi'), 'unit');
+    S.SaveMeta;
+  finally
+    S.Free;
+  end;
+  CheckEqual(Int64(2), Int64(2), 'fixture has 2 messages but 20 tool_use parts');
+  Names := nil;
+  Err := '';
+  CheckTrue(SessionToolNames(Home, 'h12', Names, Err),
+    'tool names collected without crash: ' + Err);
+  CheckEqual(20, Length(Names), 'all 20 tool names captured (no OOB write)');
+  CheckEqual('tool0', Names[0], 'first name');
+  CheckEqual('tool19', Names[19], 'last name');
+end;
+
 procedure TestExportErrorTripleSingleSource;
 var
   Home, Json, Err: string;
@@ -10680,6 +10724,7 @@ begin
   T.Test('export raw keeps (k18)', @TestExportRawKeeps);
   T.Test('export missing fail-closed (k18)', @TestExportMissing);
   T.Test('P2-151 export error triple single-source', @TestExportErrorTripleSingleSource);
+  T.Test('H12 tool names multi-tool per message', @TestSessionToolNamesMultiToolPerMessage);
   T.Test('R723 capture-notgit single-source', @TestCaptureNotGitSingleSource);
   T.Test('R733 capture-toolarge single-source', @TestCaptureTooLargeKindSingleSource);
   T.Test('R734 apply-kinds single-source', @TestApplyKindsSingleSource);

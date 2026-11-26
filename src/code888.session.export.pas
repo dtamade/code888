@@ -818,7 +818,7 @@ function SessionToolNames(const AHome, ASessId: string;
   out ANames: TStringArray; out AErr: string): Boolean;
 var
   Sess: TSession;
-  I, P, N: Integer;
+  I, P, N, LCap: Integer;
   Msg: TMessage;
 begin
   Result := False;
@@ -849,14 +849,27 @@ begin
   end;
   try
     try
+      { H12（2026-11-26 全仓审查）：**容量按 part 数算，不按消息数**。
+        旧实现 SetLength(ANames, MessageCount) 却按 pkToolUse part 递增写入；
+        一条 assistant 消息可含多个 tool_use（折叠时每个 tool_use_end 追加一个），
+        于是 N 可 > MessageCount ⇒ 越界写（工程 flags 下实测 Runtime error 216
+        堆破坏/崩溃）。修法：先扫一遍 part 总数定容量（上界精确、无摊销），
+        再写入；末尾仍收缩到实际 N（调用方契约不变）。 }
+      LCap := 0;
+      for I := 0 to Sess.MessageCount - 1 do
+        Inc(LCap, System.Length(Sess.GetMessage(I).Parts));
       N := 0;
-      SetLength(ANames, Sess.MessageCount);
+      SetLength(ANames, LCap);
       for I := 0 to Sess.MessageCount - 1 do
       begin
         Msg := Sess.GetMessage(I);
         for P := 0 to High(Msg.Parts) do
           if (Msg.Parts[P].Kind = pkToolUse) and (Msg.Parts[P].ToolUse.Name <> '') then
           begin
+            { 防御：容量按 part 总数已足够，此处再加一道边界断言式守卫，
+              防未来有人改动上方扫描逻辑时再次静默越界。 }
+            if N >= LCap then
+              Break;
             ANames[N] := Msg.Parts[P].ToolUse.Name;
             Inc(N);
           end;
