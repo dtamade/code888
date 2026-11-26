@@ -142,6 +142,19 @@ function GetState: SessionSnapshot;
 > 账户记账）；拒跨会话 mailbox（成员只归属本 team，`SendMessage` 越界/
 > 空文本/已结束一律 False）。
 
+- **H7（2026-11-26 全仓审查，真实 provider 必失败）**：子代理工具循环必须把
+  **assistant 回合写回子上下文**。旧实现只追加 `mrTool` 消息，从不追加产生
+  `tool_use` 的 assistant 回合（全文 `Role := mrAssistant` 出现 0 次）⇒ 第二轮
+  请求里只有「带 `tool_call_id` 的 tool 消息」而无与之配对的 assistant
+  `tool_calls`，[OI]/Anthropic 兼容接口直接 400。fake 宿主不校验消息配对，
+  故既有门测掩盖了它。修法：`AppendAssistantTurn` 幂等回填（同一消息 Id 已在
+  末尾则跳过，覆盖 mailbox 重推理轮），三处 `CollectToolUses` 前统一调用。
+  门：`TestSubagentSecondRoundHasAssistantTurn`（`fmAlwaysTool` 跑两轮，断言
+  第 3 次推理收到的序列里**存在带 tool_use 的 assistant 消息且位于 tool 消息
+  之前**；红门实测该断言失败）。负控把 helper 改 no-op 即精确红。
+  > 实现踩坑：implementation 段内的过程前置声明必须显式写 `forward`，
+  > 否则 FPC 在后续 class 方法处报「constructors must be methods」的误导错误。
+
 - **输入键**（`run_agent` JSON，validator 只校验已知键、附加键直通，故
   schema 文面暂不声明——tools 模块触碰留待刀 15 一并补齐）：
   `fork_turns`（`none` 默认/非法回落 | `all` | `recent:N`，N 上限
