@@ -860,11 +860,144 @@ end;
 
 { ---- D35 高风险命令（单源；tools.exec 薄转发，TUI/runtime 共用） ---- }
 
+{ H5（2026-11-26 全仓审查）：**先按 argv 判，再做子串兜底**。
+  根因：本函数是纯子串匹配，而执行侧用 TokenizeCommandLine 得到的 argv 去跑。
+  `r''m -rf /` 里 `rm` 被引号拆开 ⇒ 子串匹配不到 `rm -rf`，但 tokenize 后
+  得到 [rm][-rf][/] ⇒ 实际执行 `rm -rf /`：第二模型复核被完全绕过。
+  设计取舍：不能简单「tokenize 后 join 再跑子串」——那会把
+  `echo "rm -rf"` 误判为高危（argv=[echo][rm -rf]，join 后命中）。故改为
+  **按 argv 结构判**：只看 argv[0] 的程序名与其参数形态（rm + -rf/-fr/--recursive
+  或目标为根、mkfs*、dd + of=、shutdown/poweroff/reboot、Windows 高风险命令）。
+  子串兜底保留（覆盖 shell 复合串等 tokenizer 不展开的形态）。 }
+{ H5 私有：引号感知的最小 tokenizer（**只在判风险用**，不参与执行）。
+  为什么不复用 tools.exec.TokenizeCommandLine：依赖方向是 exec → permission，
+  反向会把分层打穿。两处语义必须一致（都按 ' 与 " 去引号、空白切分、
+  未闭合引号则整体作废），故此处保持与 exec 同形的实现，并由门测钉住
+  两边对同一攻击样本给出同一切分。 }
+function H5Tokenize(const S: string): TStringArray;
+var
+  I, N: Integer;
+  C: Char;
+  InS, InD: Boolean;
+  Cur: string;
+  HasToken: Boolean;
+  procedure Push;
+  begin
+    if not HasToken then Exit;
+    SetLength(Result, N + 1);
+    Result[N] := Cur;
+    Inc(N);
+    Cur := '';
+    HasToken := False;
+  end;
+begin
+  Result := nil; N := 0; InS := False; InD := False; Cur := ''; HasToken := False;
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if InS then
+    begin
+      if C = '''' then InS := False else begin Cur := Cur + C; HasToken := True; end;
+      if not InS then HasToken := True;
+    end
+    else if InD then
+    begin
+      if C = '"' then InD := False else begin Cur := Cur + C; HasToken := True; end;
+      if not InD then HasToken := True;
+    end
+    else
+      case C of
+        ' ', #9, #10, #13: Push;
+        '''': begin InS := True; HasToken := True; end;
+        '"': begin InD := True; HasToken := True; end;
+      else begin Cur := Cur + C; HasToken := True; end;
+      end;
+  end;
+  if InS or InD then begin Result := nil; Exit; end;
+  Push;
+end;
+
 function IsHighRiskCommand(const ACmd: string): Boolean;
 var
   L: string;
+  Toks: TStringArray;
+  P0: string;
+  I: Integer;
+  HasRecursive, HasForce, HasRootTarget, HasOf: Boolean;
 begin
   L := LowerCase(Trim(ACmd));
+  { 第一步：argv 结构判定（引号/转义拆分不影响程序名与参数识别）。 }
+  Toks := H5Tokenize(ACmd);
+  if Length(Toks) > 0 then
+  begin
+    P0 := LowerCase(Trim(Toks[0]));
+    { 允许 `sudo`/`env` 等前缀：找到第一个非赋值、非 sudo 的 token 作为程序名。 }
+    I := 0;
+    while (I < Length(Toks)) and
+      ((Toks[I] = '') or (Pos('=', Toks[I]) > 0) or
+       (LowerCase(Toks[I]) = 'sudo') or (LowerCase(Toks[I]) = 'env')) do
+      Inc(I);
+    if I < Length(Toks) then
+      P0 := LowerCase(Trim(Toks[I]));
+    if P0 = 'rm' then
+    begin
+      HasRecursive := False;
+      HasForce := False;
+      HasRootTarget := False;
+      for I := 1 to High(Toks) do
+      begin
+        if (Toks[I] = '-rf') or (Toks[I] = '-fr') or (Toks[I] = '-Rf') or
+           (Toks[I] = '-rF') then
+        begin
+          HasRecursive := True;
+          HasForce := True;
+        end
+        else if (Toks[I] = '--recursive') or (Toks[I] = '-r') or (Toks[I] = '-R') then
+          HasRecursive := True
+        else if (Toks[I] = '--force') or (Toks[I] = '-f') then
+          HasForce := True
+        else if (Toks[I] = '/') or (Toks[I] = '/*') then
+          HasRootTarget := True;
+        { 组合短旗标 -rfx 之类：含 r 与 f 即视作递归+强制。 }
+        if (Length(Toks[I]) > 1) and (Toks[I][1] = '-') and (Toks[I][2] <> '-') then
+        begin
+          if (Pos('r', Toks[I]) > 0) or (Pos('R', Toks[I]) > 0) then HasRecursive := True;
+          if Pos('f', Toks[I]) > 0 then HasForce := True;
+        end;
+      end;
+      if HasRecursive and (HasForce or HasRootTarget) then
+        Exit(True);
+    end;
+    if (P0 = 'mkfs') or (Pos('mkfs.', P0) = 1) then
+      Exit(True);
+    if (P0 = 'dd') or (P0 = '/bin/dd') then
+    begin
+      HasOf := False;
+      for I := 1 to High(Toks) do
+        if Pos('of=', LowerCase(Toks[I])) = 1 then
+          HasOf := True;
+      if HasOf then
+        Exit(True);
+    end;
+    if (P0 = 'shutdown') or (P0 = 'poweroff') or (P0 = 'reboot') or
+       (P0 = 'halt') or (P0 = 'init') then
+      Exit(True);
+    if (P0 = 'del') or (P0 = 'erase') then
+    begin
+      for I := 1 to High(Toks) do
+        if Pos('/s', LowerCase(Toks[I])) = 1 then
+          Exit(True);
+    end;
+    if P0 = 'rd' then
+    begin
+      for I := 1 to High(Toks) do
+        if Pos('/s', LowerCase(Toks[I])) = 1 then
+          Exit(True);
+    end;
+    if (P0 = 'format') or (P0 = 'remove-item') or (P0 = 'invoke-expression') or
+       (P0 = 'iex') then
+      Exit(True);
+  end;
   Result :=
     (Pos(kExecRiskRmRf, L) > 0) or (Pos(kExecRiskRmFr, L) > 0) or
     (Pos(kExecRiskRmRoot, L) > 0) or (Pos(kExecRiskRmRecursive, L) > 0) or
