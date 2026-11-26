@@ -170,6 +170,9 @@ type
       out APath, ABaseRef: string;
       out AFailed: TWorktreeOpFailed): Boolean;
     function RemoveWithLibgit2(const AId: string): Boolean;
+    { H9：不取锁的删除体（GC 已持锁，二次 flock 会自死锁）。 }
+    function RemoveWorktreeLocked(const AId: string;
+      out AFailed: TWorktreeOpFailed): Boolean;
     function RemoveWithForceRm(const APath: string): Boolean;
     function RemoveWithGitForce(const AId: string): Boolean;
   public
@@ -378,7 +381,8 @@ begin
     SetLength(ACollected, Length(Expired));
     J := 0;
     for I := 0 to High(Expired) do
-      if FOwner.RemoveWorktree(Expired[I].Id, Failed) then
+      { H9：GC 已持锁 ⇒ 走不取锁实现体（旧调用二次 flock 自死锁）。 }
+      if FOwner.RemoveWorktreeLocked(Expired[I].Id, Failed) then
       begin ACollected[J] := Expired[I]; Inc(J); end;
     SetLength(ACollected, J);
     Result := True;
@@ -455,7 +459,8 @@ begin
     SetLength(ACollected, Length(Expired));
     J := 0;
     for I := 0 to High(Expired) do
-      if FOwner.RemoveWorktree(Expired[I].Id, Failed) then
+      { H9：GC 已持锁 ⇒ 走不取锁实现体（旧调用二次 flock 自死锁）。 }
+      if FOwner.RemoveWorktreeLocked(Expired[I].Id, Failed) then
       begin ACollected[J] := Expired[I]; Inc(J); end;
     SetLength(ACollected, J);
     Result := True;
@@ -1786,8 +1791,34 @@ end;
 function TWorktreeLifecycle.RemoveWorktree(const AId: string;
   out AFailed: TWorktreeOpFailed): Boolean;
 var
-  WtPath: string;
   LockFile: IFile;
+begin
+  Result := False;
+  AFailed := Default(TWorktreeOpFailed);
+  if AId = '' then
+  begin
+    AFailed := MakeFailed(kWorktreeOpRemoveWorktree, 'worktree id required', recNone);
+    Exit;
+  end;
+  { H9：公开入口取锁后转发给**不取锁**的实现体；GC 已持锁，直接调 Locked。 }
+  if not AcquireLock(LockFile) then
+  begin
+    AFailed := MakeFailed(kWorktreeOpRemoveWorktree,
+      'failed to acquire worktree lock', recRetryWithForce);
+    FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
+    Exit;
+  end;
+  try
+    Result := RemoveWorktreeLocked(AId, AFailed);
+  finally
+    LockFile := nil;
+  end;
+end;
+
+function TWorktreeLifecycle.RemoveWorktreeLocked(const AId: string;
+  out AFailed: TWorktreeOpFailed): Boolean;
+var
+  WtPath: string;
 begin
   Result := False;
   AFailed := Default(TWorktreeOpFailed);
@@ -1811,15 +1842,8 @@ begin
     end;
   end;
 
-  { S2 跨进程锁：序列化 RemoveWorktree }
-  if not AcquireLock(LockFile) then
+  { 锁由调用方持有（公开 Remove 或 GC）。 }
   begin
-    AFailed := MakeFailed(kWorktreeOpRemoveWorktree,
-      'failed to acquire worktree lock', recRetryWithForce);
-    FStore.LogEvent('ERROR', 'REMOVE_ERROR', AId, AFailed.Error);
-    Exit;
-  end;
-  try
     { S7 CancelToken：删除前检查 }
     if CheckCancelled(kWorktreeOpRemoveWorktree, AFailed) then
     begin
@@ -1884,8 +1908,6 @@ begin
 
     Result := True;
     FStore.LogEvent('INFO', 'REMOVE_OK', AId, '');
-  finally
-    LockFile := nil;
   end;
 end;
 

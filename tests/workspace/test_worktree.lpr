@@ -1524,6 +1524,57 @@ begin
   end;
 end;
 
+{ H9（2026-11-26 全仓审查）：**GC 自死锁**。
+  CollectGarbage 先 AcquireLock(LockFile) 拿跨进程 flock，再对每个过期条目调
+  RemoveWorktree —— 而 RemoveWorktree 内部**再次** AcquireLock 同一把 flock。
+  flock(LOCK_EX) 对同进程的第二次 open 是阻塞的 ⇒ 只要存在过期条目，GC 就在
+  第二次 flock 永久阻塞，`.lock` 永不释放，之后 Create/Remove/Apply 全部挂死。
+  本门：制造「creator 已死」的过期条目让 GC 真的走到 RemoveWorktree。
+  **死锁会挂住测试进程**，故外层用 job 超时判定（见 progress 记录）。 }
+procedure TestGCExpiredEntryNoSelfDeadlock;
+var
+  RepoDir: string;
+  Mgr: IGitManager;
+  Repo: IGitRepository;
+  LC: TWorktreeLifecycle;
+  Store: TWorktreeStore;
+  E: TWorktreeEntry;
+  Id, Path_, BaseRef: string;
+  Failed: TWorktreeOpFailed;
+  Collected: TWorktreeEntryArray;
+begin
+  RepoDir := MakeFixtureRepo;
+  try
+    Mgr := NewGitManager; Mgr.Initialize;
+    Repo := Mgr.OpenRepository(RepoDir);
+    LC := TWorktreeLifecycle.Create(Repo, RepoDir);
+    Store := TWorktreeStore.Create(RepoDir);
+    try
+      CheckTrue(LC.CreateWorktree('h9wt', '', 'linked', Id, Path_, BaseRef, Failed),
+        'create: ' + Failed.Error);
+      { 把它改成「过期 + creator 已死」⇒ GC 会真的调 RemoveWorktree。 }
+      CheckTrue(LC.FindWorktree('h9wt', E), 'find');
+      E.CreatorPid := 999999;
+      { 必须是 **wall-clock** 戳且早于 cutoff 之上一分钟：GC 对
+        `LastAccessedAt < WORKTREE_WALL_CLOCK_CUTOFF_MS` 的条目按「tick 旧档
+        祖父化」跳过（D1 补刀），设成 1 会永远不被回收。 }
+      E.LastAccessedAt := code888.workspace.worktree.store.WorktreeNowMs - 60000;
+      E.CreatedAt := E.LastAccessedAt;
+      Store.Upsert(E);
+
+      { 关键：这行在旧实现会永久阻塞（自死锁）。 }
+      CheckTrue(LC.CollectGarbage(1, [], Collected),
+        'H9: GC with an expired entry must return (no self-deadlock)');
+      CheckEqual(1, Length(Collected), 'expired entry collected');
+    finally
+      Store.Free;
+      LC.Free;
+    end;
+  finally
+    CleanupRepo(RepoDir);
+  end;
+end;
+
 procedure TestGCDeadPidReclaim;
 var
   RepoDir: string;
@@ -2340,6 +2391,7 @@ begin
   T.Test('subagent GC by kind (S13)', @TestSubagentGCKind);
   T.Test('GC liveness guard (S14)', @TestGCLivenessGuard);
   T.Test('GC dead pid reclaim (S14)', @TestGCDeadPidReclaim);
+  T.Test('H9 GC expired no self-deadlock', @TestGCExpiredEntryNoSelfDeadlock);
   T.Test('auto_gc throttle (S15)', @TestAutoGcThrottle);
   T.Test('per-kind TTL (S16)', @TestPerKindTTL);
   T.Test('per-kind TTL ex (S16)', @TestPerKindTTLEx);

@@ -51,6 +51,18 @@ command := WorkspaceCommand{
 2. Workspace 拥有 cwd；Agent 不直接 chdir
 3. Subagent 默认 isolation = none（D12 / D26）
 4. Apply = L1 commits 为主；L2 patch 次；L3 dirty 默认关
+   **H9（2026-11-26 全仓审查，GC 自死锁）**：`CollectGarbage` 先
+   `AcquireLock(LockFile)` 拿跨进程 flock，再对每个过期条目调 `RemoveWorktree`
+   —— 而后者**再次** `AcquireLock` 同一把 flock。`flock(LOCK_EX)` 对同进程的
+   第二次 open 是**阻塞**的 ⇒ 只要存在过期条目，GC 就在第二次 flock 永久阻塞，
+   `.lock` 永不释放，之后 Create/Remove/Apply 全部挂死（S7 取消令牌也检查不到，
+   因为它只在拿到锁后检查）。修法：抽 `RemoveWorktreeLocked`（不取锁实现体），
+   公开 `Remove` 取锁后转发，GC 直接调 Locked。
+   门：`TestGCExpiredEntryNoSelfDeadlock`（过期 + creator 已死 ⇒ GC 必须返回；
+   **旧实现该门 60s 超时 RC=124**，负控同样 RC=124 重现）。
+   > 门测踩坑：条目时间戳必须是 **wall-clock** 且早于
+   > `WORKTREE_WALL_CLOCK_CUTOFF_MS` 一分钟以上——设成 `1` 会被「tick 旧档
+   > 祖父化」跳过，GC 根本不走到删除步（门假绿）。
    **H10（2026-11-26 全仓审查，主分支静默污染）**：L1 commits **必须提交到
    工作树自己的分支**。旧实现用 `FWtExt`（`FRepo as IGitWorktreeExt`，而
    `FRepo` 是 `GitMainRoot` 打开的**主仓**）直接 `CommitOnHead`，且与 L2 不同
