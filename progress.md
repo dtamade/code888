@@ -17944,3 +17944,13 @@
 - **负控**：`Toks := nil`（等同回到纯子串）→ 门精确红（398/1，`H5 quoted rm -rf detected`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 399/0。
 - **一次诚实纠错**：我最初断言 `echo "rm -rf"` 应「仍然良性」，跑出来是 True（高危）。查证后确认这是**修复前既有**的子串兜底行为、方向 fail-closed，不是本刀引入；断言改为钉住现状并注明「精确区分需 shell 语法树，超出本刀范围」，没有为了好看去改实现。
 - **文档**：`docs/tools/CONTRACT.md` Exec 行增 H5 说明与取舍；GEN 保持 4119（本刀新增断言并入既有门，未新增门）。
+
+## 修复 H12 — SessionToolNames 越界写崩溃（2026-11-26）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H12（P0，进程崩溃）。
+- **根因**：`SetLength(ANames, Sess.MessageCount)` 按**消息数**分配，却按 **pkToolUse part 数**递增写入。一条 assistant 消息可含多个 tool_use（折叠时每个 `tool_use_end` 追加一个），故 N 可 > MessageCount ⇒ 越界写。工程同 flags（`-O1 -gl`，无 `-Cr`）下实测 **Runtime error 216**。
+- **红门**：`TestSessionToolNamesMultiToolPerMessage`（一条消息 20 个 tool_use、MessageCount=2）→ 门跑出 **RC=217**，崩溃栈精确指向本门（`line 5558`），**复现了进程崩溃**。
+- **修法**：两遍扫描——先累加各部分总数定容量（上界精确、无摊销），再写入；末尾仍收缩到实际 N（调用方契约不变）；并加 `if N >= LCap then Break` 守卫，防未来改动上方扫描逻辑时再次静默越界。
+- **绿**：`test_session` **257/0/0**（256→257），20 个名字全收、首尾断言通过。
+- **负控**：`LCap := Sess.MessageCount` 且撤掉守卫（等同回到旧行为）→ **RC=217 重新崩溃** → 逐字节恢复（`sha256 -c` 通过）→ 复绿 257/0。
+- **文档**：`docs/session/CONTRACT.md` 的 `SessionToolNames` 行增 H12 说明（容量口径 + 门名）；GEN 4119→4120。

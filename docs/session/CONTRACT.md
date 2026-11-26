@@ -229,6 +229,12 @@ function  SessionEventCursorFind(const AHome, AWorkspaceKey, ASessionId, AMessag
   ```pascal
   function SessionDiffStrings(const ALeft, ARight: array of string; out AStats: TSessionCompareStats): TSessionCompareItems; // 公共前后缀剥离 + 中缀 DP，n·m>1e6 降级左删+右增；与 tui.tree.TuiDiffSubtree 同形域不同故各一实现（阈值互链见 FH-F）
   function SessionToolNames(const AHome, ASessId: string; out ANames: TStringArray; out AErr: string): Boolean; // 空名跳过；fail-closed
+  // H12（2026-11-26 全仓审查，越界写崩溃）：容量**按 part 总数**分配，不按消息数。
+  // 一条 assistant 消息可含多个 pkToolUse（折叠时每个 tool_use_end 追加一个），
+  // 旧实现 SetLength(ANames, MessageCount) 却按 part 递增写 ⇒ N > MessageCount 时
+  // 越界写（-O1 -gl 无 -Cr 下实测 Runtime error 216 堆破坏/进程崩溃）。
+  // 现两遍扫描（先算 part 总数定容量、再写入），并加 `if N >= LCap then Break` 守卫。
+  // 门：TestSessionToolNamesMultiToolPerMessage（单消息 20 个 tool_use，MessageCount=2）
   function SessionMessageTexts(const AHome, ASessId: string; out ATexts: TStringArray; out AErr: string): Boolean; // 一消息一条（多 pkText 以 #10 拼接）；消息轨内存窗口径
   function SessionCompareSessions(const AHome, AIdA, AIdB: string; out AToolStats, ATextStats: TSessionCompareStats; out AToolItems: TSessionCompareItems; out ATextItems: TSessionCompareItems; out AErr: string): Boolean; // 双面独立提取 + 独立 LCS；任一失败即 False + Err，无半输出
   function SessionCompareSessionsByTexts(const AHome: string; const ATextsA: array of string; const AOtherId: string; out AToolStats, ATextStats: TSessionCompareStats; out AToolItems: TSessionCompareItems; out ATextItems: TSessionCompareItems; out AErr: string): Boolean; // 本树文本 vs 他会话文本（跨会话 diff 数据源；TSessionCompareOp=scoKeep/scoDrop/scoAdd，TSessionCompareStats{Total,Kept,Dropped,Added}）
