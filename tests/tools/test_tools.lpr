@@ -1941,6 +1941,46 @@ begin
     Result := Default(TJsonValue);
 end;
 
+{ H1（2026-11-26 全仓审查）：**UInt32 循环上界下溢**。
+  `ArrayLen`/`ObjectLen` 返回 UInt32；为 0 时 `0 - 1` 得 4294967295，而循环
+  变量也是 UInt32（不回绕）⇒ 跑满 2^32 次纯 CPU 忙等。实测空 properties 的
+  真实 schema（TOOL_GITSTATUS / TOOL_PLAN_EXIT）单次调用 **68,698 ms**。
+  本门用「耗时 < 1s」把 69 秒级空转钉成红。 }
+procedure TestValidateEmptyCollectionsFast;
+var
+  Spec: TToolSpec;
+  Doc: IJsonDocument;
+  Val: TJsonValue;
+  T0: QWord;
+  ElapsedMs: QWord;
+begin
+  { 空 properties + 空 required：两者都命中下溢路径。 }
+  Spec := MakeSchemaSpec('{"type":"object","properties":{},"required":[]}');
+  Val := ParseInputValue('{}', Doc);
+  T0 := GetTickCount64;
+  CheckEqual('', ValidateToolInput(Spec, Val), 'empty schema accepts empty input');
+  ElapsedMs := GetTickCount64 - T0;
+  CheckTrue(ElapsedMs < 1000,
+    'H1: empty properties/required must not spin (took ' +
+    IntToStr(ElapsedMs) + ' ms; old impl ~69000 ms)');
+
+  { 只有空 required。 }
+  Spec := MakeSchemaSpec('{"type":"object","required":[]}');
+  Val := ParseInputValue('{}', Doc);
+  T0 := GetTickCount64;
+  CheckEqual('', ValidateToolInput(Spec, Val), 'empty required accepts');
+  ElapsedMs := GetTickCount64 - T0;
+  CheckTrue(ElapsedMs < 1000, 'H1: empty required fast');
+
+  { 只有空 properties。 }
+  Spec := MakeSchemaSpec('{"type":"object","properties":{}}');
+  Val := ParseInputValue('{}', Doc);
+  T0 := GetTickCount64;
+  CheckEqual('', ValidateToolInput(Spec, Val), 'empty properties accepts');
+  ElapsedMs := GetTickCount64 - T0;
+  CheckTrue(ElapsedMs < 1000, 'H1: empty properties fast');
+end;
+
 procedure TestValidateInputOk;
 var
   Spec: TToolSpec;
@@ -10190,6 +10230,7 @@ begin
 
   { S11: 调用侧输入 schema 校验 }
   T.Test('validate input ok', @TestValidateInputOk);
+  T.Test('H1 validate empty collections fast', @TestValidateEmptyCollectionsFast);
   T.Test('validate input missing required', @TestValidateInputMissingRequired);
   T.Test('validate input type mismatch', @TestValidateInputTypeMismatch);
   T.Test('validate input unknown field allowed', @TestValidateInputUnknownField);

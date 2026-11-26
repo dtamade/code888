@@ -38,7 +38,13 @@ function ValidateToolInput(const ASpec: TToolSpec; const AInput: TJsonValue): st
 var
   SchemaDoc: IJsonDocument;
   Root, Props, Req, FieldVal, PropVal: TJsonValue;
-  I: UInt32;
+  { H1（2026-11-26 全仓审查）：循环变量必须是**有符号**类型。
+    ArrayLen/ObjectLen 返回 UInt32；为 0 时 `0 - 1` 在 UInt32 上得
+    4294967295，而 UInt32 循环变量不会回绕 ⇒ 跑满 2^32 次纯 CPU 忙等
+    （实测空 properties 的真实 schema 单次调用 69–121 秒）。
+    改 Int64 后 `0 - 1 = -1`，`for 0 to -1` 不执行（FPC 有符号语义）。 }
+  I: Int64;
+  NItems: Int64;
   FieldName, TypeName: string;
   Matched: Boolean;
 begin
@@ -61,16 +67,25 @@ begin
     Exit('tool_input_invalid: input must be an object [tool=' + ASpec.Name + ']');
   Req := Root.ObjectGet('required');
   if Req.IsValid and Req.IsArray then
-    for I := 0 to Req.ArrayLen - 1 do
+  begin
+    { 显式取计数再判 >0：双保险（即使将来有人改回 UInt32 也不会下溢）。 }
+    NItems := Req.ArrayLen;
+    if NItems > 0 then
     begin
-      FieldName := Req.ArrayGet(I).AsStr.ToString;
-      if FieldName = '' then Continue;
-      if not AInput.ObjectHas(FieldName) then
-        Exit('tool_input_invalid: missing required "' + FieldName + '" [tool=' + ASpec.Name + ']');
+      for I := 0 to NItems - 1 do
+      begin
+        FieldName := Req.ArrayGet(I).AsStr.ToString;
+        if FieldName = '' then Continue;
+        if not AInput.ObjectHas(FieldName) then
+          Exit('tool_input_invalid: missing required "' + FieldName + '" [tool=' + ASpec.Name + ']');
+      end;
     end;
+  end;
   Props := Root.ObjectGet('properties');
   if not (Props.IsValid and Props.IsObject) then Exit;
-  for I := 0 to Props.ObjectLen - 1 do
+  NItems := Props.ObjectLen;
+  if NItems <= 0 then Exit;
+  for I := 0 to NItems - 1 do
   begin
     FieldName := Props.ObjectKeyAt(I).ToString;
     PropVal := Props.ObjectValueAt(I);

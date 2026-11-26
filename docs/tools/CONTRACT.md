@@ -635,6 +635,13 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 ### 10.1 调用侧输入 schema 校验（S11，2026-08-15 落地）
 
 - `ValidateToolInput(spec, input): string`——按注册 schema 校验**调用侧**输入，返回错误描述，空=通过
+  - **H1（2026-11-26 全仓审查，可用性）**：循环变量必须**有符号**。`ArrayLen`/
+    `ObjectLen` 返回 `UInt32`；为 0 时 `0 - 1` 在 UInt32 上得 4294967295，而
+    UInt32 循环变量不回绕 ⇒ 跑满 2^32 次纯 CPU 忙等。实测空 `properties` 的
+    真实 schema（`TOOL_GITSTATUS` / `TOOL_PLAN_EXIT`）单次调用 **69–121 秒**；
+    任意 MCP schema 带 `"required":[]` 同样命中。现改 `Int64` 并显式
+    `if NItems > 0` 双保险。门：`TestValidateEmptyCollectionsFast`（空
+    required / 空 properties / 两者皆空，各断言耗时 < 1s；红门实测 121472ms）。
 - 支持子集：顶层 `type=object`、`properties{field:type}`、`required[]`；未知字段放行（对既有调用宽松）；`null` 放行；`integer` 拒小数、`number` 接受整数（R704）
 - 纯 core.json 解析（无 IO）；对照 opencode `Tool.make` decode——**非法 → ToolFailure 不入 Invoke**
 - runtime 接线：Decide/审批通过后、Invoke 前（主 + subagent 两分支），错误落 `esExecuting`，消息前缀 `tool_input_invalid`
