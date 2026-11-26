@@ -41,6 +41,17 @@ function ToolExec(const ACtx: TToolContext; const AInput: TJsonValue; out AResul
 function ExecShellStartArgs(const AShell: string; const ACmd: string): TStringArray;
 function IsHighRiskCommand(const ACmd: string): Boolean;
 
+{ H3（2026-11-26 全仓审查）：Landlock 子进程 argv **布局纯构造**。
+  内协议（父 programs/code888.lpr 子侧同源）：
+    [0]=flag [1]=exe [2]=root [3]=roro [4]=nw [5..5+nw-1]=w
+    [5+nw]=nr [6+nw..6+nw+nr-1]=r
+  共需 **6+nw+nr** 个槽位。旧实现只分配 5+nw+nr ⇒ 末尾一次写越界（release
+  无 {$R+} 静默覆盖相邻堆），且最后一个 RoBind 从未传给子进程 ⇒ 子侧
+  `ParamCount < 6+nw+nr` 恒真、exit 125，Landlock 第二道防线等于不存在。
+  抽成纯函数以便门测直接钉住布局（含父子索引一致性）。 }
+function BuildLandlockSpecArgs(const ALogicalRoot: string;
+  const ASpec: TSandboxSpec): TStringArray;
+
 { D35 复核 verdict 解析（纯函数；保守：去空白转大写后以 APPROVE 开头
   才算通过，其余一律拒绝，空串拒绝）。 }
 function ParseReviewVerdict(const AText: string): Boolean;
@@ -635,21 +646,7 @@ begin
       flag exe root roro nw w1..wn nr r1..rn [target-args...]
     计数十进制定宽，剩余 argv 即目标参数原样（路径可含任意非 NUL 字节，
     不做分隔符转义）。roro=ReadOnlyRoot（恒 '1'，见 DefaultSandboxSpec）。 }
-  SetLength(LSpecArgs, 5 + Length(LSpec.Writable) + Length(LSpec.RoBinds));
-  LSpecArgs[0] := kExecLandlockConfineFlag;
-  LSpecArgs[1] := ''; { 占位：探针/实跑各填真目标 }
-  LSpecArgs[2] := ACtx.LogicalRoot;
-  if LSpec.ReadOnlyRoot then
-    LSpecArgs[3] := kExecLandlockRoOn
-  else
-    LSpecArgs[3] := kExecLandlockRoOff;
-  LSpecArgs[4] := IntToStr(Length(LSpec.Writable));
-  for I := 0 to High(LSpec.Writable) do
-    LSpecArgs[5 + I] := LSpec.Writable[I];
-  LSpecArgs[5 + Length(LSpec.Writable)] :=
-    IntToStr(Length(LSpec.RoBinds));
-  for I := 0 to High(LSpec.RoBinds) do
-    LSpecArgs[6 + Length(LSpec.Writable) + I] := LSpec.RoBinds[I];
+  LSpecArgs := BuildLandlockSpecArgs(ACtx.LogicalRoot, LSpec);
   { F-D 确定性探针（K4 级联根因）：LSelf 必须实现 confine 协议才可信。
     仅真实 code888 宿主实现 --landlock-confine-child（programs/code888.lpr
     RunLandlockConfineChild）；其余宿主（门测二进制、嵌入方）会重执行自身
@@ -1636,6 +1633,28 @@ begin
   if not Ok then
     Exit(0);
   Result := Eff * 1024 * 1024;
+end;
+
+function BuildLandlockSpecArgs(const ALogicalRoot: string;
+  const ASpec: TSandboxSpec): TStringArray;
+var
+  I: Integer;
+begin
+  { H3：槽位数必须是 6+nw+nr（flag/exe/root/roro/nw + w.. + nr + r..）。 }
+  SetLength(Result, 6 + Length(ASpec.Writable) + Length(ASpec.RoBinds));
+  Result[0] := kExecLandlockConfineFlag;
+  Result[1] := '';   { 占位：探针/实跑各填真目标 }
+  Result[2] := ALogicalRoot;
+  if ASpec.ReadOnlyRoot then
+    Result[3] := kExecLandlockRoOn
+  else
+    Result[3] := kExecLandlockRoOff;
+  Result[4] := IntToStr(Length(ASpec.Writable));
+  for I := 0 to High(ASpec.Writable) do
+    Result[5 + I] := ASpec.Writable[I];
+  Result[5 + Length(ASpec.Writable)] := IntToStr(Length(ASpec.RoBinds));
+  for I := 0 to High(ASpec.RoBinds) do
+    Result[6 + Length(ASpec.Writable) + I] := ASpec.RoBinds[I];
 end;
 
 function TokenizeCommandLine(const S: string): TStringArray;

@@ -18001,3 +18001,12 @@
 - **绿**：`test_tools` **400/0/0**（399→400），H1 从 121 秒降到即时（<1s 断言通过）。
 - **负控**：循环变量改回 `UInt32` 且撤 `>0` 守卫 → **精确红，实测 55709 ms 空转重现** → 逐字节恢复（`sha256 -c` 通过）→ 复绿 400/0。
 - **文档**：`docs/tools/CONTRACT.md` `ValidateToolInput` 行增 H1 说明；GEN 4123→4124。
+
+## 修复 H3 — Landlock argv 少分配一格（第二道防线恒失效，2026-11-26）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H3（P0，安全防线失效）。
+- **根因**：内协议布局为 `flag exe root roro nw w.. nr r..`，共需 **6+nw+nr** 槽；旧实现 `SetLength(..., 5+nw+nr)` ⇒ ① 末尾一次**越界写**（release 无 `{$R+}`，静默覆盖相邻堆）；② 最后一个 RoBind 从未传给子进程 ⇒ 子侧 `ParamCount < 6+nw+nr` 恒真、**exit 125** ⇒ 无 bwrap 的 Linux 上「沙箱非空 + Landlock 可用」时 Exec 永久拒绝，第二道防线等于不存在。
+- **修法**：把 argv 构建抽成 **interface 纯函数** `BuildLandlockSpecArgs(ALogicalRoot, ASpec)`（父子索引单源、可门测直驱），长度改 `6+nw+nr`；调用点改为一行调用。
+- **门**：`TestLandlockSpecArgsLayout` —— 三组布局（nw=0/nr=0 → 6 槽、nw=2/nr=1 → 9 槽、nw=0/nr=3 → 9 槽），逐槽断言（含 `nr` 在 `5+nw`、最后一个 RoBind 在 `6+nw+nr-1`，与子侧 `ParamStr(6+nw)`/`ParamStr(7+nw+J)` 对齐）→ `test_tools` **401/0/0**（400→401）。
+- **负控**：长度改回 `5+nw+nr` → **RC=217 堆破坏崩溃**，崩溃栈精确落在 `TestLandlockSpecArgsLayout`（line 8243）——证明越界写真实存在，而不仅是断言不符 → 逐字节恢复（`sha256 -c` 通过）→ 复绿 401/0。
+- **文档**：`docs/tools/CONTRACT.md` 沙箱节增 H3 说明；GEN 4124→4125。
