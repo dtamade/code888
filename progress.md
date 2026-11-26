@@ -17991,3 +17991,13 @@
 - **负控**：校验条件改 `if False` → 同门精确红（258/1，`M32: absolute rel rejected`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 259/0。
 - **门自身一次纠错**：初版用 `"id":"cp1"`，而 `IsValidCheckpointId` 要求 `c-` 前缀（长度≥4 且首两字符 `c-`）⇒ 正控也失败；探针定位后改 `c-cp1`。**这类「正控先红」是好事**——它证明门不是在空转。
 - **文档**：`docs/session/CONTRACT.md` 检查点节增 M32 说明；GEN 4122→4123。
+
+## 修复 H1 — 空 schema 单次调用空转 69–121 秒（2026-11-26）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H1（P0，可用性/假死）。
+- **根因**：`ArrayLen`/`ObjectLen` 返回 `UInt32`，为 0 时 `0 - 1` 得 4294967295，而循环变量也是 `UInt32`（不回绕）⇒ 跑满 2^32 次纯 CPU 忙等。空 `properties` 的真实 schema（`TOOL_GITSTATUS` / `TOOL_PLAN_EXIT`）每次调用都命中。
+- **红门**：`TestValidateEmptyCollectionsFast` —— **实测 121472 ms**（比审查报告的 68,698ms 更久，因当时机器负载更高），证明这不是理论问题。
+- **修法**：循环变量改 `Int64`（`0 - 1 = -1`，`for 0 to -1` 不执行），并显式 `if NItems > 0` 双保险（即使将来有人改回 UInt32 也不会下溢）。
+- **绿**：`test_tools` **400/0/0**（399→400），H1 从 121 秒降到即时（<1s 断言通过）。
+- **负控**：循环变量改回 `UInt32` 且撤 `>0` 守卫 → **精确红，实测 55709 ms 空转重现** → 逐字节恢复（`sha256 -c` 通过）→ 复绿 400/0。
+- **文档**：`docs/tools/CONTRACT.md` `ValidateToolInput` 行增 H1 说明；GEN 4123→4124。
