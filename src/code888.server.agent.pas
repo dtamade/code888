@@ -1758,6 +1758,16 @@ begin
   if FOwnBreakpoints then
     FBreakpoints.Free;
   FBreakpoints := nil;
+  { H6（2026-11-26 全仓审查）：**自建 hub 必须释放**。
+    根因：Create 里 `FNotifyHub := TServerNotifyHub.Create`（FOwnNotifyHub=True），
+    而本析构只释放 FDocStore/FApprovals/FBreakpoints —— 全文唯一
+    `FNotifyHub.Free` 在 SetNotifyHub（仅 daemon 注入共享 hub 时）。HTTP `/rpc`
+    每请求 new 一个 TAgentServer 且从不 SetNotifyHub ⇒ 每请求泄漏一个 hub
+    （内嵌 64 台账 + 32 pending 定长表，~12KB）。按 1000 req/s 计 ≈ 12MB/s。
+    注入的共享 hub（FOwnNotifyHub=False）不在此释放（归 daemon 段）。 }
+  if FOwnNotifyHub then
+    FNotifyHub.Free;
+  FNotifyHub := nil;
   if GAgentServerFreedMut = nil then
     GAgentServerFreedMut := Mutex;
   GAgentServerFreedMut.Acquire;

@@ -18023,3 +18023,13 @@
   1. 条目时间戳设成 `1` 会被「tick 旧档祖父化」跳过（要求 `>= WORKTREE_WALL_CLOCK_CUTOFF_MS`），GC 根本不走到删除步 ⇒ 门恒绿；改 `WorktreeNowMs - 60000` 才复现死锁；
   2. 我的替换把注释插进了 `if {...}` 中间，语法错误导致改动未落盘；按 `if FOwner.X(...) then` 原文修正。
 - **文档**：`docs/workspace/CONTRACT.md` 增 H9 说明（含门测踩坑）；GEN 4125→4126。
+
+## 修复 H6 — 自建通知 hub 从不释放（每请求泄漏 ~12KB，2026-11-27）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H6（P1，OOM 面）——**这是我自己在 R-B95/A 刀引入的回归**。
+- **根因**：`TAgentServer.Create` 总是自建私有 `TServerNotifyHub`（`FOwnNotifyHub=True`），但 `Destroy` 原先只释放 FDocStore/FApprovals/FBreakpoints；全文唯一 `FNotifyHub.Free` 在 `SetNotifyHub`（仅 daemon 注入共享 hub 时）。HTTP `/rpc` **每请求** new 一个 `TAgentServer` 且从不 `SetNotifyHub` ⇒ 每请求泄漏一个 hub（内嵌 64 台账 + 32 pending 定长表，估算 ~12KB；1000 req/s ≈ 12MB/s）。
+- **修法**：`Destroy` 里 `if FOwnNotifyHub then FNotifyHub.Free`（注入的共享 hub 归 daemon 段，不在此释放）。
+- **可观测性**：给 hub 加 `NotifyHubCreatedCount`/`NotifyHubFreedCount`（生产零成本，两个 Int64 递增），使泄漏可被门测直接断言，而不是靠内存猜测。
+- **红门**：`TestNotifyHubNotLeakedByDestroy` —— 创建/释放 8 个 server → **实测 created=8, freed=0**（泄漏确认）→ 修复后 8/8 平衡 → `test_agent` **192/0/0**（191→192）。
+- **负控**：撤掉 `FNotifyHub.Free` → 同门精确红（191/1，freed=0）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 192/0。
+- **文档**：`docs/server/CONTRACT.md` 增 H6 说明；GEN 4126→4127。
