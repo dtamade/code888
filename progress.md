@@ -18072,3 +18072,16 @@
 - **门**：`TestTransportExceptionRetryable` —— 注入抛 `ECore` 的 core transport，断言 ① `Status >= 500`、② 映射为 `lecTransport`、③ `TRuntimeRetry.ErrorRetryable` 为真 → `test_provider` **250/0/0**（249→250）。**红门实测 `got 0`**。
 - **负控**：第一条腿改回 `Status := 0` → 同门精确红（249/1，`got 0`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 250/0。
 - **文档**：`docs/provider/CONTRACT.md` 增 M1 说明（并指出**原文档描述与实现不符**这一事实）；GEN 4130→4131。
+
+## 加固 M2 — LSP 写可打断 + JoinWorker 有界（2026-11-27）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` M2（P1，UI 挂死风险）。
+- **改动**：
+  1. `TLspStdioTransport.Stop` 经 core `IWriteCloser` + `nextpas.core.base.utils.Supports` **真正关闭写端**（原先只 `FStdin := nil` 减引用，不关 fd）。**注意**：RTL `Supports` 在本仓禁用，必须用 core 版本（照 `process.child.CloseWriterBestEffort` 的模式）。
+  2. `TLspClient.JoinWorker` 超时后**不再回落无界 `WaitFor`**，改为 detach 并登记到**有界 orphan 表**（上限 8），导出 `OrphanWorkerCount` 供观测。
+- **门**：`TestTransportStopInterruptsBlockedWrite`（fake server 新增 `stuck` 模式：answer 首帧后停止读 stdin；客户端在**独立线程**灌 8MiB 大帧使管道写满；断言 Stop 及时返回且写线程解除阻塞）→ `test_lsp_client` **48/0/0**。
+- **门自身踩的两个坑（都已修）**：
+  1. 初版在**主线程**调 `SendFrame` 灌大帧 —— `SendFrame` 是同步阻塞的，门测自己先卡住，永远走不到 `Stop`（表现为 RC=124）。改为 `BeginThread` 在独立线程写。
+  2. `as IPipeWriter` / `QueryInterface(IPipeWriter)` 都不成立：`TakeStdin` 返回的是 `process.pipe.TPipeWriter`（实现 `IWriteCloser`），不是 `io.pipe.IPipeWriter`。改用 `IWriteCloser` 后正确。
+- **诚实边界（重要，实测得出）**：该门**不能独立证明**两条修复承重——`Stop` 里紧跟的 `KillTree` 会让子进程死亡、写自然失败，worker 通常 5s 内退出。单独撤 `Close` 或单独撤 detach 时门**仍绿**；只有「`Close` + `KillTree` 同时撤」的完全回退才精确变红（实测 5.75s 报 `blocked writer must unblock after Stop`）。故该门定位为**回归保护**，加固价值在于消除「无界等待」的结构性风险。已写入 CONTRACT。
+- **文档**：`docs/tui/CONTRACT.md` 增 M2 节（含上述诚实边界）；GEN 4131→4132。

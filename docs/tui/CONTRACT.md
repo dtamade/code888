@@ -5521,6 +5521,27 @@ byte（代价 ≤3 字节），诊断日志不为半个码位开天窗。`PollSt
 
 | 面 | 契约 |
 |---|---|
+**M2（2026-11-26 全仓审查，UI 挂死风险）——纵深加固，非当前可复现挂死**：
+
+- `TLspStdioTransport.Stop` 原先只 `FStdin := nil`（减引用计数）**不关闭管道**。
+  worker 若阻塞在 `FStdin.Write`（服务端停止读 stdin、管道 64KiB 写满），那条写
+  不会因置空引用而返回。现改为经 core 的 `IWriteCloser` + `nextpas.core.base.utils.Supports`
+  真正 `Close` 写端（与 core `process.child.CloseWriterBestEffort` 同一模式；
+  **禁用 RTL `Supports`**）。
+- `TLspClient.JoinWorker` 原先在 `WaitForTimeout(5000)` 失败后**回落无界 `WaitFor`**，
+  会把调用线程（TUI 主线程）永久挂住且无超时可救。现改为超时即 **detach** 并登记
+  到**有界 orphan 表**（上限 8，满则丢最老），导出 `OrphanWorkerCount` 供观测。
+  取舍：宁可短暂泄漏一个 worker（它会在 transport 读超时 20ms 后自行看到停止旗标退出），
+  也不让 UI 线程永久挂死。
+
+**诚实边界（实测得出，必须记录）**：门 `TestTransportStopInterruptsBlockedWrite`
+**不能独立证明**上述两条修复承重——`Stop` 里紧跟的 `KillTree` 会让子进程死亡、
+写自然失败，worker 通常在 5s 内退出，因此单独撤掉 `Close` 或单独撤掉 detach
+时该门**仍绿**。能使其精确变红的是「`Close` 与 `KillTree` 同时撤掉」的完全回退
+（实测该门在 5.75s 报 `blocked writer must unblock after Stop`）。故该门的定位是
+**回归保护**，不是这两条加固的独立证明；本项加固的价值在于消除「无界等待」这一
+结构性风险，而非修复一个当前可复现的挂死。
+
 | `TLspClient` | `Create(IFactory, RequestTimeoutMs)`；`Start(out Err)` 只负责 spawn + 起 worker（握手异步）；`Stop` 请求异步停止；`WaitReady/WaitStopped` 轮询；`Request/Cancel/Notify/NotifyVersioned`；`TryTakeResponse/TryTakeNotification`；`State/InitResultJson/LastError` + 丢弃/未知/坏帧/重启计数 |
 | `TLspClientState` | `lcsStopped → lcsStarting → lcsHandshake → lcsReady → lcsStopping`，异常终态 `lcsFailed`（可再次 `Start`） |
 | `TLspClientResponse` | `Id/ResultJson/ErrorCode/ErrorMessage`；超时 `-32001`、取消 `-32800`、服务器退出/停止 `-32002`、JSON-RPC 错误码原样 |

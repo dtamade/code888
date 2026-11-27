@@ -23,8 +23,10 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.base.utils,   { M2：core Supports（RTL Supports 禁用） }
   nextpas.core.exception,
   nextpas.core.io.intf,
+  nextpas.core.io.pipe,   { M2：IPipeWriter.Close 打断阻塞写 }
   nextpas.core.process,
   nextpas.core.process.base,
   nextpas.core.process.pipe,
@@ -150,6 +152,7 @@ constructor TLspStdioTransportFactory.Create(const AExe: string;
   const AArgs: array of string; const AWorkDir: string);
 var
   LI: Integer;
+  LCloser: IWriteCloser;
 begin
   inherited Create;
   FExe := AExe;
@@ -290,10 +293,28 @@ var
   LI: Integer;
   LOut: TProcessOutput;
   LReaped: Boolean;
+  LCloser: IWriteCloser;
 begin
   if FChild <> nil then
   begin
-    { 先关 stdin：多数服务器收到 EOF 自行退出；再进程组击杀兜底。 }
+    { 先关 stdin：多数服务器收到 EOF 自行退出；再进程组击杀兜底。
+      M2（2026-11-26 全仓审查）：**必须真正 Close 管道**，不能只置空引用。
+      根因：worker 可能正阻塞在 `FStdin.Write`（服务端停止读 stdin、管道
+      64KiB 写满时 write 永不返回）；仅 `FStdin := nil` 只减引用计数、不关
+      fd，因此那条写永远不返回 ⇒ Stop 停不下 worker ⇒ JoinWorker 在 5s
+      超时后回落**无界 WaitFor** ⇒ UI 线程永久挂死。
+      关闭写端使阻塞中的 write 收到 EPIPE/EIO 立即返回。 }
+    if FStdin <> nil then
+    begin
+      { 用 core 的 Supports + IWriteCloser（与 nextpas.core.process.child 的
+        CloseWriterBestEffort 同一模式；**不能用 RTL Supports**）。 }
+      LCloser := nil;
+      try
+        if nextpas.core.base.utils.Supports(FStdin, IWriteCloser, LCloser) then
+          LCloser.Close;
+      except
+      end;
+    end;
     FStdin := nil;
     try
       if FNewProcessGroup then

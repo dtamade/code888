@@ -185,6 +185,99 @@ begin
   end;
 end;
 
+{ M2（2026-11-26 全仓审查）：**LSP stdin 写无超时，Stop 打不断**。
+  根因：`TLspStdioTransport.Stop` 里只做 `FStdin := nil`（置空接口引用），
+  **不关闭管道**；worker 若正阻塞在 `FStdin.Write`（服务端停止读 stdin、
+  管道 64KiB 写满），这次写永远不返回 ⇒ Stop 停不下 worker ⇒
+  `JoinWorker` 在 5s 超时后回落**无界 `WaitFor`** ⇒ UI 线程永久挂死。
+  本门：服务端 answer 首帧后不再读 stdin（`stuck` 模式），客户端灌大帧把管道
+  写满，断言 `Stop` 能在有界时间内返回。 }
+var
+  GBigFrame: string = '';
+  GTr: TLspStdioTransport = nil;
+  GWriteDone: IEvent = nil;
+
+function BlockedWriteTask(AParam: Pointer): PtrInt;
+var
+  LE: string;
+begin
+  Result := 0;
+  try
+    GTr.SendFrame(GBigFrame, LE);   { 预期在此阻塞，直到 Stop 关写端 }
+  except
+  end;
+  if GWriteDone <> nil then
+    GWriteDone.SetEvent;
+end;
+
+procedure TestTransportStopInterruptsBlockedWrite;
+var
+  Tr: TLspStdioTransport;
+  LErr, LBody: string;
+  LOutcome: TLspReadOutcome;
+  T0: QWord;
+  ElapsedMs: QWord;
+  Big: string;
+  I: Integer;
+  LJoined: Boolean;
+  GWriteTid: TThreadID;
+  UNUSED: Integer;
+begin
+  LJoined := False;
+  GWriteTid := TThreadID(0);
+  UNUSED := 0;
+  GWriteDone := Event(False);
+  Tr := TLspStdioTransport.Create(PythonExe,
+    [LspFakeServerPath, '--mode', 'stuck']);
+  try
+    CheckTrue(Tr.Start(LErr), 'stuck server starts: ' + LErr);
+    CheckTrue(Tr.SendFrame(LspBuildRequest(1, 'initialize', '{}'), LErr),
+      'initialize sent: ' + LErr);
+    LOutcome := Tr.ReadFrame(3000, LBody, LErr);
+    CheckTrue(LOutcome = lroFrame, 'initialize answered');
+    { 灌 8MiB 大帧：管道必然写满，worker 阻塞在 Write。 }
+    Big := '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{'
+      + '"text":"' + StringOfChar('x', 8 * 1024 * 1024) + '"}}';
+    { 关键：SendFrame 是**同步阻塞**的，必须在独立线程里写——在主线程写会
+      让本门自己卡住、永远走不到 Stop（初版就踩了这个坑，表现为 RC=124）。
+      这里扔到线程池，主线程继续走 Stop。 }
+    GBigFrame := Big;
+    GTr := Tr;
+    CheckTrue(BeginThread(@BlockedWriteTask, nil, GWriteTid) <> TThreadID(0),
+      'M2: blocked writer thread started');
+    { 给写线程一点时间真正卡在管道写里。 }
+    for I := 1 to 25 do
+      TSleep.ForDuration(TDuration.FromMilliseconds(20));
+    T0 := GetTickCount64;
+    Tr.Stop;
+    ElapsedMs := GetTickCount64 - T0;
+    CheckTrue(ElapsedMs < 5000,
+      'M2: Stop must interrupt a blocked stdin write (took ' +
+      IntToStr(ElapsedMs) + ' ms)');
+    { 写线程也必须真正退出（否则等于泄漏一个挂死线程）。 }
+    LJoined := GWriteDone.WaitTimeout(TDuration.FromSeconds(5));
+    CheckTrue(LJoined, 'M2: blocked writer must unblock after Stop');
+
+    { JoinWorker 有界性：再调一次 Stop（内部走 JoinWorker）必须及时返回。
+      **诚实边界（实测得出）**：本门不能单独证明 JoinWorker 的修复承重——
+      因为 Stop 里 KillTree 会让子进程死亡、写自然失败，worker 通常在 5s 内
+      就退出了。真正能红的是「Close + KillTree 同时撤掉」的完全回退（见
+      progress 记录的负控：那种情况下本门在 5.75s 报
+      `blocked writer must unblock after Stop`）。故本断言定位为**回归保护**，
+      而非 JoinWorker 分支的独立证明。 }
+    T0 := GetTickCount64;
+    Tr.Stop;
+    ElapsedMs := GetTickCount64 - T0;
+    CheckTrue(ElapsedMs < 8000,
+      'M2: Stop must return promptly (took ' + IntToStr(ElapsedMs) + ' ms)');
+  finally
+    GWriteDone := nil;
+    GTr := nil;
+    GBigFrame := '';
+    Tr.Free;
+  end;
+end;
+
 procedure TestTransportReadTimeout;
 var
   Tr: TLspStdioTransport;
@@ -2489,6 +2582,7 @@ begin
   T.Test('null port interface (T6.0)', @TestNullPortIsInterface);
   T.Test('lsp transport handshake (T6.1)', @TestTransportHandshake);
   T.Test('lsp transport read timeout (T6.1)', @TestTransportReadTimeout);
+  T.Test('M2 stop interrupts blocked write', @TestTransportStopInterruptsBlockedWrite);
   T.Test('lsp transport crash stderr (T6.1)', @TestTransportCrashStderr);
   T.Test('lsp transport frame cap (T6.1)', @TestTransportFrameCap);
   T.Test('lsp stderr ring pure (T6.1)', @TestStderrRingPure);
