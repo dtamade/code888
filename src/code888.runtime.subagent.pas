@@ -362,6 +362,8 @@ type
     function Spawn(const AInputs: array of string;
       const AParent: array of TMessage; const ANowTs: string): Boolean;
     function MemberCount: Integer;
+    { H8：本 team 的池名（按实例唯一；门测断言「不共享」用）。 }
+    function PoolName: string;
     { 等待全部结束；ATimeoutMs<0=无限（与串行语义一致；新代码一律用
       TeamWaitBounded 有界等待，无限分支保留仅为后向兼容）；True=全部结束 }
     function WaitAll(ATimeoutMs: Int64): Boolean;
@@ -1876,7 +1878,14 @@ begin
     默认经表建池；直建仅建表失败兜底（fail-closed 注记：RegisterPool 抛错
     即直建，保证 team 可用性不因注册表失败而崩）。 }
   LReg := TeamPoolRegistry;
-  FPoolName := 'team:default';
+  { H8（2026-11-26 全仓审查）：池名必须**按实例唯一**。
+    类型注释（T3）写的是 `RegisterPool('team:<id>' 或调用方命名)`，实现却
+    硬编码 'team:default' ⇒ 所有并发 team 共享一个池：
+      - A 的 WaitAll 会等 B 的任务（池级语义）；
+      - A 结束 Shutdown 关掉共享池 ⇒ B 成员永不执行（team member missing）；
+      - ReleasePool 会删掉另一活 team 的注册条目。
+    用实例地址派生唯一名（与 turn 的 `turn:wave:` 同形，零全局状态）。 }
+  FPoolName := 'team:' + IntToStr(Int64(PtrUInt(Self)));
   FPoolFromRegistry := LReg <> nil;
   if FPoolFromRegistry then
   begin
@@ -1993,6 +2002,11 @@ begin
   end;
   FSpawned := True;
   Result := True;
+end;
+
+function TSubagentTeam.PoolName: string;
+begin
+  Result := FPoolName;
 end;
 
 function TSubagentTeam.MemberCount: Integer;
