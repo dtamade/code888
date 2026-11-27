@@ -18111,3 +18111,11 @@
 - **负控（两组）**：① 撤 Path 校验 → 精确红（`H4: out-of-root path refused`）；② 撤沙箱包装（直接跑原始目标）→ **4 门同红**，含真机 `H4: sandbox must block writes outside the logical root`。
 - **诚实边界**：内存/CPU 帽在 PTY 面**未布防**（core `TPtyProcess.Spawn` 无对应参数），已记录为待反哺 core 项，**不假装布防**；本刀做到的是沙箱约束 + 路径校验 + fail-closed。
 - **文档**：`docs/tools/CONTRACT.md` 增 H4 节（含诚实边界）；GEN 4133→4135。
+
+## 反哺 core 两项（2026-11-28）
+
+- **来源**：本轮审查中两项缺陷的根因在 core 层，code888 无法在本仓修复。
+- **C1 PTY 资源帽缺失**：`TPtyProcess.Spawn` 无内存/CPU 帽参数（管道面 `TChild` 已有完整 `RLIMIT_AS` + OOM 判定链）；`platform.pty.pas` 子进程 `execve` 前只做 `dup2`+`chdir`，无 `setrlimit`。**评估后未直接改**：需动 5 处平台定义 + 28 处引用的签名，且要跑 core 跨平台全量；code888 的 H4 沙箱目标已由 bwrap/Landlock 达成，缺的仅内存帽，风险收益比不适合同轮。已在 core 登记建议修法（含插入点行号与建议门）。
+- **C2 worktree `CommitOnHead`**：在 worktree 路径上提交会落到**主仓当前分支**（`git_repository_index` / `git_commit_create('HEAD')` 作用于仓库句柄；worktree 视角需 `git_repository_open_from_worktree`，**绑定已存在**于 `bindings.repo.pas:10`）。code888 侧 workaround 已落地（`git -C <worktree> commit` + 门，提交 `d0d44cc0`）。
+- **纪律执行**：core 改动**开独立 worktree**（`core-feedback-20261128`），未触碰 core main（已验证 main 的 M/?? 是他人改动）。提案文档：`core/docs/plans/2026-11-28-feedback-pty-caps-and-worktree-commit.md`，提交 `74e0129f5b` 于分支 `task/pty-sandbox-and-worktree-commit-20261128`。
+- **推送失败**：`git push` 报 `Recv failure: 连接被对方重置`（网络问题）。按纪律**保留 worktree 与分支**，待网络恢复后推送；未删除任何东西。
