@@ -7351,12 +7351,14 @@ end;
 type
   TFakeFetchTransport = class(TInterfacedObject, IFetchTransport)
   public
+    { M9：记录调用方要求的上限（门测断言上限确实下推到传输层）。 }
+    LastMaxBytes: Int64;
     Body: string;
     FailErr: string;
     Calls: Integer;
     LastUrl: string;
     LastTimeoutMs: Int64;
-    function Get(const AUrl: string; ATimeoutMs: Int64;
+    function Get(const AUrl: string; ATimeoutMs: Int64; AMaxBytes: Int64;
       out ABody: string; out Err: string): Boolean;
   end;
 
@@ -7365,11 +7367,12 @@ var
   GFetchFakeObj: TFakeFetchTransport = nil;
 
 function TFakeFetchTransport.Get(const AUrl: string; ATimeoutMs: Int64;
-  out ABody: string; out Err: string): Boolean;
+  AMaxBytes: Int64; out ABody: string; out Err: string): Boolean;
 begin
   Inc(Calls);
   LastUrl := AUrl;
   LastTimeoutMs := ATimeoutMs;
+  LastMaxBytes := AMaxBytes;
   if FailErr <> '' then
   begin
     ABody := '';
@@ -8307,6 +8310,41 @@ begin
   CheckTrue(NetHostIsLiteralIntranet('fe80::1'), 'native link-local still denied');
   CheckTrue(NetHostIsLiteralIntranet('fc00::1'), 'native ULA still denied');
   CheckFalse(NetHostIsLiteralIntranet('2606:4700:4700::1111'), 'native public allowed');
+end;
+
+{ M9（2026-11-26 全仓审查）：fetch 响应体无上限缓冲 —— 上限必须下推到传输层。 }
+procedure TestFetchMaxBytesPushedToTransport;
+var
+  Ctx: TToolContext;
+  Doc: IJsonDocument;
+  Input: TJsonValue;
+  Res: TToolResult;
+  Hold: IFetchTransport;
+begin
+  K3FetchCtx(Ctx);
+  GFetchFakeObj := TFakeFetchTransport.Create;
+  GFetchFake := GFetchFakeObj;
+  Hold := GFetchFakeObj;
+  try
+    SetLength(GFetchFakeObj.Body, 500);
+    FillChar(GFetchFakeObj.Body[1], 500, Ord('x'));
+    SetFetchTransportFactory(@K3FetchFactory);
+    try
+      TryJsonParse('{"url":"https://example.com/doc","max_bytes":32}', Doc);
+      Input := Doc.Root;
+      CheckTrue(ToolFetchUrl(Ctx, Input, Res), 'fake ok');
+      CheckTrue(Res.Ok, 'ok');
+      CheckEqual(Int64(32), GFetchFakeObj.LastMaxBytes,
+        'M9: max_bytes must be pushed into the transport (old impl passed 0 = unbounded)');
+      CheckTrue(Pos('...[truncated: max_bytes reached]', string(Res.Text)) > 0,
+        'truncation marker still applied');
+    finally
+      SetFetchTransportFactory(nil);
+    end;
+  finally
+    GFetchFake := nil;
+    GFetchFakeObj := nil;
+  end;
 end;
 
 procedure TestFetchLoopbackLiteralSingleSource;
@@ -10654,6 +10692,7 @@ begin
   T.Test('R816 fs missing-field single-source', @TestFsMissingFieldSingleSource);
   T.Test('R817 flock reason-texts single-source', @TestFlockReasonTextsSingleSource);
   T.Test('R818 fetch loopback-literal single-source', @TestFetchLoopbackLiteralSingleSource);
+  T.Test('M9 fetch max_bytes pushed to transport', @TestFetchMaxBytesPushedToTransport);
   T.Test('H13 literal intranet v4-mapped v6', @TestNetLiteralIntranetV4MappedV6);
   T.Test('R931 fetch dns postcheck blocks private', @TestR931FetchDnsPostcheckBlocksPrivate);
   T.Test('R931 fetch redirect same-host only', @TestR931FetchRedirectSameHostOnly);

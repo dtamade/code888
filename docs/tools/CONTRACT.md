@@ -595,6 +595,18 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **花费上报纯面（P2-3a）**：`UsageToBilling`（`TTokenUsage`→`TToolBilling` 腿 verbatim 桥：in/out 原样，cache=读+写饱和加，calls=0，负腿钳 0）+ `BuildCostReport`（billing 回显 + `BillingToMicroCents` 单源金额标量）。对照：借 opencode 每消息 cost 标量 + grok saturating 累加，拒 codex 无上报构造 + grok total 派生重算（Total 腿不动，不造第二真相）+ 服务端计费（只上报显示）。
 
+> **M9（2026-11-26 全仓审查，内存无界）**：`fetch` 的 `max_bytes` 原先**只在
+> 传输层之后裁剪** —— `TCoreHttpFetchTransport.Get` 用 `HttpGetString`（内部
+> `Max=0` 即**不限读**），整包先进内存，之后才 `SetLength(Body, MaxB)`。
+> `kFetchMaxBytesCap = 1MiB` 的注释写「防内存风暴」，实际对内存零约束：恶意/
+> 误配 URL 返回数 GB 即整段驻留。
+> 修法：`IFetchTransport.Get` 增加 `AMaxBytes` 参数，上限**下推到传输层**
+> （改用 `Send` + `HttpReadResponseBodyStringMax(MaxB+1)`，逐条复刻
+> `HttpGetString` 的 GET / `HttpEnsureSuccess` / 异常释放语义）；调用方仍按
+> `MaxB` 裁剪并落 marker（对外语义不变）。
+> 门：`TestFetchMaxBytesPushedToTransport`（fake 记录 `LastMaxBytes`，断言等于
+> 有效 `max_bytes`；**负控下推 0 时精确红** `expected: 32 actual: 0`）。
+
 > **H4（2026-11-26 全仓审查，沙箱完全绕过）**：Terminal 工具**必须真正施加沙箱**。
 > 旧实现只判「沙箱规格非空」（`IsEmptySandboxSpec`）就放行，随后 `FPty.Spawn`
 > 直接跑目标 —— `path` 可 `/bin/bash`、`cwd` 可 `/`，**从不套 bwrap/Landlock**，

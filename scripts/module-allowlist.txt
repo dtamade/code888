@@ -1572,6 +1572,10 @@ code888.tools.fetch	nextpas.core.base	baseline	-
 code888.tools.fetch	nextpas.core.exception	baseline	-
 code888.tools.fetch	nextpas.core.http	baseline	-
 code888.tools.fetch	nextpas.core.http.base	baseline	-
+code888.tools.fetch	nextpas.core.http.client.helpers	baseline	-
+code888.tools.fetch	nextpas.core.http.headers	baseline	-
+code888.tools.fetch	nextpas.core.http.intf	baseline	-
+code888.tools.fetch	nextpas.core.http.message	baseline	-
 code888.tools.fetch	nextpas.core.json	baseline	-
 code888.tools.fetch	nextpas.core.json.types	baseline	-
 code888.tools.fetch	nextpas.core.json.value	baseline	-
