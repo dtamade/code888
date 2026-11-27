@@ -385,6 +385,18 @@ begin
   WriteFileText(PathJoinN([CfgBase(), 'disc_bad.toml']), 'k = [unclosed' + #10, PermDefault);
   Found := DiscoverConfigLayers([PathJoinN([CfgBase(), 'disc_bad.toml'])]);
   CheckEqual(1, Length(Found), 'bad file still listed');
+
+  { H15（2026-11-26 全仓审查）：**同路径候选必须去重**。
+    根因：cwd=$HOME 时 UserCfg 与 ProjCfg 是同一路径
+    （`$HOME/config.toml` vs `$HOME/.code888/config.toml` 不同，但当
+    Code888Home=$HOME 时二者可重合），发现层只按 Exists 追加、不去重 ⇒
+    同一份用户配置被登记两次，`LayerIndexOf` 返回首个（用户层）索引，cli 据此
+    把它当**项目层**校验：含 permission.profile 等禁键即 exit 3；
+    不含禁键时用户 permission.rules 的 allow 也被当「未接受的项目放宽」剔除。 }
+  Found := DiscoverConfigLayers([A, A, B]);
+  CheckEqual(2, Length(Found), 'H15 duplicate candidate deduped');
+  CheckEqual(A, Found[0], 'H15 first kept');
+  CheckEqual(B, Found[1], 'H15 second kept');
 end;
 
 { M9 S4: 构建一个典型 schema（agent/compaction/retry/log 键） }

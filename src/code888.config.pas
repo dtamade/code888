@@ -311,7 +311,8 @@ function OverrideStripKey(const AKey: string): Boolean; forward;
 
 function DiscoverConfigLayers(const ACandidates: array of string): TStringArray;
 var
-  I, N: Integer;
+  I, N, J: Integer;
+  LDup: Boolean;
 begin
   Result := nil;
   N := 0;
@@ -320,6 +321,22 @@ begin
     if ACandidates[I] = '' then
       Continue;
     if not Exists(ACandidates[I]) then
+      Continue;
+    { H15（2026-11-26 全仓审查）：**同路径候选去重**。
+      根因：调用方把「用户层」与「项目层」两个候选传进来，而二者在
+      cwd 恰好等于用户主目录时可能指向同一文件；本函数原先只按 Exists 追加，
+      于是同一份配置被登记两次，`LayerIndexOf` 返回首个索引，cli 据此把它
+      当**项目层**校验 ⇒ 用户配置含 permission.profile 等禁键时所有命令
+      exit 3；不含禁键时用户 permission.rules 的 allow 也会被当「未接受的
+      项目放宽」静默剔除。去重后同一文件只登记一次（首次出现的层位胜出）。 }
+    LDup := False;
+    for J := 0 to N - 1 do
+      if Result[J] = ACandidates[I] then
+      begin
+        LDup := True;
+        Break;
+      end;
+    if LDup then
       Continue;
     SetLength(Result, N + 1);
     Result[N] := ACandidates[I];
