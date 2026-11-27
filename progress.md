@@ -18119,3 +18119,13 @@
 - **C2 worktree `CommitOnHead`**：在 worktree 路径上提交会落到**主仓当前分支**（`git_repository_index` / `git_commit_create('HEAD')` 作用于仓库句柄；worktree 视角需 `git_repository_open_from_worktree`，**绑定已存在**于 `bindings.repo.pas:10`）。code888 侧 workaround 已落地（`git -C <worktree> commit` + 门，提交 `d0d44cc0`）。
 - **纪律执行**：core 改动**开独立 worktree**（`core-feedback-20261128`），未触碰 core main（已验证 main 的 M/?? 是他人改动）。提案文档：`core/docs/plans/2026-11-28-feedback-pty-caps-and-worktree-commit.md`，提交 `74e0129f5b` 于分支 `task/pty-sandbox-and-worktree-commit-20261128`。
 - **推送失败**：`git push` 报 `Recv failure: 连接被对方重置`（网络问题）。按纪律**保留 worktree 与分支**，待网络恢复后推送；未删除任何东西。
+
+## 修复 M9 — fetch 响应体无上限缓冲（2026-11-28）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` M9（P1，内存无界）。
+- **根因**：`TCoreHttpFetchTransport.Get` 用 `HttpGetString`（内部 `Max=0` 即**不限读**），整包先进内存，之后才 `if Length(Body) > MaxB then SetLength(Body, MaxB)` —— 只是事后裁剪。`kFetchMaxBytesCap = 1MiB` 的注释写「防内存风暴」，实际对内存零约束。
+- **修法**：`IFetchTransport.Get` 增加 `AMaxBytes` 参数，上限**下推到传输层**：改用 `Client.Send` + `HttpReadResponseBodyStringMax(MaxB + 1)`，逐条复刻 `HttpGetString` 的语义（GET、`HttpEnsureSuccess`、异常路径 `HttpReleaseResponseBody`）；调用方仍按 `MaxB` 裁剪并落 marker（对外语义不变）。
+- **门**：`TestFetchMaxBytesPushedToTransport` —— fake 记录 `LastMaxBytes`，断言等于有效 `max_bytes`（32），且 marker 仍在 → `test_tools` **404/0/0**（403→404）。
+- **负控**：把下推值改成 `0`（等同旧行为）→ 精确红（`expected: 32 actual: 0`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 404/0。
+- **接口变更的连带影响**：测试 fake `TFakeFetchTransport.Get` 同步加参数（这是接口变更的必然，不是放宽）。
+- **文档**：`docs/tools/CONTRACT.md` 增 M9 说明；GEN 4135→4136。

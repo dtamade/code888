@@ -28,6 +28,10 @@ uses
   nextpas.core.json.types,
   nextpas.core.http,
   nextpas.core.http.base,
+  nextpas.core.http.intf,      { M9：IHttpRequest/IHttpResponse（有界读） }
+  nextpas.core.http.message,   { M9：THttpRequest }
+  nextpas.core.http.headers,   { M9：NewHttpHeaders }
+  nextpas.core.http.client.helpers, { M9：HttpReadResponseBodyStringMax }
   nextpas.core.net,
   code888.protocol,
   code888.tools.base,
@@ -76,7 +80,13 @@ type
   { 传输端口（实传=core.http；测试=fake）。Send 语义：GET url 取全文。 }
   IFetchTransport = interface
     ['{F37C2E10-6E88-4A2B-9C31-888F37C20001}']
-    function Get(const AUrl: string; ATimeoutMs: Int64;
+    { M9（2026-11-26 全仓审查）：**上限必须下推到传输层**。
+      旧签名只有 (Url, Timeout)，实现 `HttpGetString` 内部按 `Max=0` 不限读
+      ⇒ 恶意/误配 URL 返回数 GB 会**整段驻留内存**，事后 `Length(Body) > MaxB`
+      只是裁剪、对内存零约束（`kFetchMaxBytesCap` 注释称「防内存风暴」并不成立）。
+      现加 AMaxBytes：传输层有界读，超限即截断（返回 <= AMaxBytes 字节）。
+      AMaxBytes<=0 表示不限（仅门测/兼容用；生产恒传正值）。 }
+    function Get(const AUrl: string; ATimeoutMs: Int64; AMaxBytes: Int64;
       out ABody: string; out Err: string): Boolean;
   end;
 
@@ -185,7 +195,7 @@ uses
 type
   TCoreHttpFetchTransport = class(TInterfacedObject, IFetchTransport)
   public
-    function Get(const AUrl: string; ATimeoutMs: Int64;
+    function Get(const AUrl: string; ATimeoutMs: Int64; AMaxBytes: Int64;
       out ABody: string; out Err: string): Boolean;
   end;
 
@@ -338,9 +348,11 @@ begin
 end;
 
 function TCoreHttpFetchTransport.Get(const AUrl: string; ATimeoutMs: Int64;
-  out ABody: string; out Err: string): Boolean;
+  AMaxBytes: Int64; out ABody: string; out Err: string): Boolean;
 var
   Client: IHttpClient;
+  LResp: IHttpResponse;
+  LReq: IHttpRequest;
 begin
   ABody := '';
   Err := '';
@@ -351,7 +363,23 @@ begin
     Client := NewHttpClient.WithTimeout(ATimeoutMs)
       .WithMaxRedirects(kFetchRedirectMax)
       .WithRedirectPolicy(@FetchRedirectPolicy);
-    ABody := HttpGetString(Client, AUrl);
+    { M9：**有界读**。此前用 HttpGetString（内部 Max=0 不限），恶意/误配 URL
+      返回数 GB 会整段驻留内存；现改为 Send + HttpReadResponseBodyStringMax，
+      上限 +1 以便调用方判断是否被截断。HttpGetString 的其余语义（GET、
+      HttpEnsureSuccess、异常释放响应体）在此逐条复刻。 }
+    LReq := THttpRequest.Create(hmGet, TUrl.Parse(AUrl), hvHttp11,
+      NewHttpHeaders, nil, 0);
+    LResp := Client.Send(LReq);
+    try
+      HttpEnsureSuccess(LResp, 'GET', AUrl);
+      if AMaxBytes > 0 then
+        ABody := HttpReadResponseBodyStringMax(LResp, AMaxBytes + 1)
+      else
+        ABody := HttpReadResponseBodyString(LResp);
+    except
+      HttpReleaseResponseBody(LResp);
+      raise;
+    end;
     Result := True;
   except
     on E: EHttpError do
@@ -532,7 +560,9 @@ begin
     Exit(False);
   end;
   Transport := ActiveTransport;
-  if not Transport.Get(Url, Timeout, Body, Err) then
+  { M9：上限下推到传输层（MaxB 是已钳制的有效值；传输层返回 <= MaxB+1，
+    下方仍按 MaxB 裁剪并落 marker——两道一起保证内存有界且语义不变）。 }
+  if not Transport.Get(Url, Timeout, MaxB, Body, Err) then
   begin
     AResult := MakeErrResultCtx(TOOL_FETCHURL, ACtx.LogicalRoot, AInput,
       'fetch failed: ' + Err);
