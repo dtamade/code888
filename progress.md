@@ -18053,3 +18053,13 @@
 - **契约变更（不是放宽）**：既有 Q-T2 门与 destroy-releases 门原先断言 `FindPool('team:default')`，那正是缺陷行为；已改为按 `Team.PoolName` 断言（保留「注册表生效」「析构释放条目」的原意，只换名）。
 - **负控**：改回 `'team:default'` → **H8 门与 Q-T2 门同时精确红**（40/2）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 42/0。
 - **文档**：`docs/runtime/CONTRACT.md` 增 H8 说明；GEN 4128→4129。
+
+## 修复 H15 — cwd 与用户配置目录重合时 exit 3（2026-11-27）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H15（P1，常见路径不可用）。
+- **根因**：`DiscoverConfigLayers` 只按 `Exists` 追加、**不去重**。cwd 在用户配置目录内时（`cd ~/.code888`，或 `CODE888_HOME` 指向 cwd 下 `.code888`），`$CODE888_HOME/config.toml` 与 `$CWD/.code888/config.toml` 是同一文件 ⇒ 登记两次 ⇒ `LayerIndexOf` 返回首个（用户层）索引 ⇒ cli 把它当**项目层**校验 ⇒ 用户配置含 `permission.profile` 等禁键时所有命令 **exit 3**；不含禁键时用户 `permission.rules` 的 allow 也被当「未接受的项目放宽」静默剔除。
+- **修法（两处，双保险）**：① `DiscoverConfigLayers` 同路径去重（首次出现的层位胜出）；② cli 发现侧 `ProjCfg = UserCfg` 时清空项目层候选。
+- **门**：`test_config` 去重断言（`[A, A, B]` → 2 条，**红门实测 3 条**）+ `test_phase1` **端到端**（cwd=用户配置父目录 + 用户层写 `permission.profile` ⇒ 断言 `exit 0`）→ `test_phase1` **244/0/0**（243→244）。
+- **真实 CLI 实测**：修复前 `code888 version` 在该场景 **REAL_EXIT=3**；修复后 **REAL_EXIT=0**、正常输出 `code888 0.1.0 (phase6)`。
+- **负控**：撤掉 cli 侧重合判定 → 端到端门精确红（243/1，实测打印 `permission.profile: denied in project layer`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 244/0。
+- **文档**：`docs/config/CONTRACT.md` 增 H15 说明；GEN 4129→4130。

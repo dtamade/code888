@@ -3809,6 +3809,40 @@ end;
 { B168 red: session-open IO 失败必须 fail-closed 干净退出 2，而不是未处理
   异常 backtrace（B165 同类；崩溃面仅 OpenOrCreate 写路径 analyze/-s，
   读路径 -r/-c 早已 fail-closed 不动） }
+{ H15（2026-11-26 全仓审查）：**用户层与项目层候选重合时不得按项目层拒绝**。
+  场景：cwd 就在用户配置目录内（`cd ~/.code888` 之类），此时
+  `$CODE888_HOME/config.toml` 与 `$CWD/.code888/config.toml` 是同一文件。
+  旧行为：该文件被登记两次，`LayerIndexOf` 返回首个（用户层）索引，cli 据此
+  把它当项目层校验 ⇒ 用户配置含 permission.profile 等禁键时所有命令 exit 3。
+  本门：cwd = 用户配置目录的父目录，让两个候选重合，断言 exit 0。 }
+procedure TestCliUserConfigNotTreatedAsProject;
+var
+  Home, PrevCwd, CfgDir: string;
+  NameAnsi, HomeAnsi: AnsiString;
+begin
+  Home := PathJoinN([CfgBase(), 'h15-' + IntToStr(GetTickCount64 mod 1000000)]);
+  CfgDir := PathJoinN([Home, '.code888']);
+  MkdirAll(CfgDir, PermDirDefault);
+  WriteFileText(PathJoinN([CfgDir, 'config.toml']),
+    'permission.profile = "workspace"' + #10, PermDefault);
+  HomeAnsi := AnsiString(CfgDir);
+  NameAnsi := 'CODE888_HOME';
+  platform_env_set(PAnsiChar(NameAnsi), PAnsiChar(HomeAnsi));
+  PrevCwd := GetCurrentDir;
+  try
+    SetCurrentDir(Home);
+    CheckEqual(Int64(0), Int64(RunCli(['version'])),
+      'H15: user config at cwd must not be judged as project layer');
+  finally
+    SetCurrentDir(PrevCwd);
+    platform_env_unset(PAnsiChar(NameAnsi));
+    try
+      RemoveAll(Home);
+    except
+    end;
+  end;
+end;
+
 procedure TestCliSessionBadHome;
 var
   Dir: string;
@@ -14821,6 +14855,7 @@ begin
   T.Test('R913 verify repair options', @TestParseVerifyOptions);
   T.Test('cli completion (M11)', @TestCliM11Completion);
   T.Test('cli auto-discover config (M9 S3)', @TestCliAutoDiscoverConfig);
+  T.Test('H15 user config not project layer', @TestCliUserConfigNotTreatedAsProject);
   T.Test('env allowlist schema consistency (D3)', @TestEnvAllowlistSchemaConsistency);
   T.Test('hub exec schema keys (L6)', @TestHubExecSchemaKeys);
   T.Test('cli session bad home fail-closed (B168)', @TestCliSessionBadHome);

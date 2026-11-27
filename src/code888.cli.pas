@@ -562,6 +562,15 @@ begin
   begin
     UserCfg := PathJoinN([Code888Home, 'config.toml']);
     ProjCfg := PathJoinN([GetCwd, '.code888', 'config.toml']);
+    { H15（2026-11-26 全仓审查）：**项目层候选与用户层重合时视为无项目层**。
+      场景：cwd 恰在用户配置目录内（如 `cd ~/.code888` 或 Code888Home 指向
+      cwd）⇒ 两个候选是同一文件。此时若仍按项目层校验，用户自己的配置会被
+      当「恶意项目配置」拒绝（含 permission.profile 等禁键即 exit 3），且其
+      permission.rules 的 allow 会被当「未接受的项目放宽」静默剔除。
+      修法：同一路径即清空项目层候选（用户层已覆盖该文件，语义上不存在
+      独立的项目层）。发现层自身也做了去重（双保险）。 }
+    if (ProjCfg <> '') and (ProjCfg = UserCfg) then
+      ProjCfg := '';
     Discovered := DiscoverConfigLayers([UserCfg, ProjCfg]);
     if Length(Discovered) > 0 then
     begin
