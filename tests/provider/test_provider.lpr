@@ -9184,6 +9184,73 @@ end;
 { K3.2：背压上限可测——大 body 活流（canned 整包经 FallbackCopy 进桥）在途高水位有界
   （≤ 管道 4KiB + 单块 4KiB + 头余量 8KiB = 16KiB 上限）；错误体封顶 1MiB 由
   kSSEErrBodyCap 既有路径覆盖。读侧 pump 排空推进，峰值经 ISSEBridge 探测面观测 }
+{ M4（2026-11-26 全仓审查）：**pending 计数跨线程漏算**。
+  `ChunkSink` 先 Write 后 Inc(FPending)，读侧按实际读量扣减并钳 0 ⇒ 可扣到
+  「尚未 Inc」的字节，之后写侧再 Inc ⇒ pending **永久高估** ⇒ `HasPendingData`
+  恒真 ⇒ 读侧进阻塞读、不再回到 `FireIdleIfExpired` ⇒ **idle 超时静默失效**。 }
+procedure TestSSEBridgePendingReturnsToZero;
+var
+  CoreT: TCannedCoreHttpTransport;
+  HttpT: THttpLLMTransport;
+  ST: ILLMStreamTransport;
+  Rd: IReader;
+  Q: ISSEBridge;
+  Req: TLLMHttpRequest;
+  Er: string;
+  Status: Integer;
+  Buf: array[0..8191] of Byte;
+  N: Integer;
+  Total: Int64;
+  Round: Integer;
+begin
+  { M4：**本门是计数不变式门，不是缺陷复现门**（诚实边界）。
+    断言：开流并读尽后 `PendingBytes = 0` 且 `HasPendingData = False`——
+    这是 pending 计数必须始终成立的不变式。
+    与负控的关系（实测）：把源码改回「先 Write 后 Inc」后，**本门仍然通过**
+    （40 轮 canned 流 + 写读交错都试过）。原因是 canned transport 一次性交付、
+    写侧不会长时间阻塞在管道上，那个理论窗口（Write 返回 → Inc 之间）太窄，
+    且读侧 `NoteBytesRead` 的钳 0 会自愈。故本门不能证明 M4 加固承重，
+    它的价值是守住「pending 终态必须归零」这一不变式，防未来改动引入泄漏。 }
+  for Round := 1 to 40 do
+  begin
+    CoreT := TCannedCoreHttpTransport.Create(THttpStatus(HTTP_STATUS_OK),
+      'data: ' + StringOfChar('y', 40000) + #10#10);
+    HttpT := THttpLLMTransport.Create(CoreT as IHttpTransport);
+    ST := HttpT as ILLMStreamTransport;
+    Req := EmptyLLMRequest;
+    Req.Method := 'POST';
+    Req.URL := 'https://mock.local/v1/chat/completions';
+    Req.Body := '{}';
+    Req.IdleTimeoutMs := 30000;
+    Rd := nil;
+    CheckTrue(ST.OpenSSE(Req, Status, Rd, Er), 'opensse ok: ' + Er);
+    Q := nil;
+    if (Rd <> nil) and (Rd.QueryInterface(ISSEBridge, Q) = 0) then
+    begin
+      { 先让写侧跑起来并阻塞在管道上（不读）。 }
+      TSleep.ForDuration(TDuration.FromMilliseconds(30));
+      Total := 0;
+      repeat
+        N := Rd.Read(Buf[0], SizeOf(Buf));
+        if N = 0 then
+          Break;
+        Inc(Total, N);
+      until Total > 40000;
+      CheckTrue(Total > 0, 'pumped bytes');
+      { 读尽后再等写侧收尾，然后断言归零。 }
+      TSleep.ForDuration(TDuration.FromMilliseconds(30));
+      CheckEqual(Int64(0), Int64(Q.PendingBytes),
+        'M4: pending must return to zero after full drain (round ' +
+        IntToStr(Round) + ', pending=' + IntToStr(Int64(Q.PendingBytes)) + ')');
+      CheckFalse(Q.HasPendingData, 'M4: no phantom pending data');
+    end
+    else
+      CheckTrue(False, 'bridge observable via reader QI');
+    Rd := nil;
+    Q := nil;
+  end;
+end;
+
 procedure TestK32BridgeBackpressureBounded;
 var
   CoreT: TCannedCoreHttpTransport;
@@ -10463,6 +10530,7 @@ begin
   T.Test('K3.1 fourth protocol mapper only', @TestK31FourthProtocolMapperOnly);
   T.Test('K3.1 assembly parity', @TestK31AssemblyParity);
   T.Test('K3.2 bridge backpressure bounded', @TestK32BridgeBackpressureBounded);
+  T.Test('M4 sse pending returns to zero', @TestSSEBridgePendingReturnsToZero);
   T.Test('K5.3 bridge concurrent drain', @TestK53BridgeConcurrentDrain);
   T.Test('LastRequestConcurrent shared hammer', @TestLastRequestConcurrentHammer);
   T.Test('K3.3 sampling policy', @TestK33SamplingPolicy);

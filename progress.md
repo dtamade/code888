@@ -18085,3 +18085,13 @@
   2. `as IPipeWriter` / `QueryInterface(IPipeWriter)` 都不成立：`TakeStdin` 返回的是 `process.pipe.TPipeWriter`（实现 `IWriteCloser`），不是 `io.pipe.IPipeWriter`。改用 `IWriteCloser` 后正确。
 - **诚实边界（重要，实测得出）**：该门**不能独立证明**两条修复承重——`Stop` 里紧跟的 `KillTree` 会让子进程死亡、写自然失败，worker 通常 5s 内退出。单独撤 `Close` 或单独撤 detach 时门**仍绿**；只有「`Close` + `KillTree` 同时撤」的完全回退才精确变红（实测 5.75s 报 `blocked writer must unblock after Stop`）。故该门定位为**回归保护**，加固价值在于消除「无界等待」的结构性风险。已写入 CONTRACT。
 - **文档**：`docs/tui/CONTRACT.md` 增 M2 节（含上述诚实边界）；GEN 4131→4132。
+
+## 加固 M4 — SSE pending 计数改为上界（2026-11-27，**未能复现缺陷**）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` M4（P1，idle 超时静默失效）。
+- **理论缺陷**：`ChunkSink` 先 `Write`（可能阻塞、读侧同时消费）后 `Inc(FPending)`；读侧 `NoteBytesRead` 按实际读量扣减并钳 0 ⇒ 可扣到「尚未 Inc」的字节，之后写侧再 `Inc` ⇒ pending 永久高估 ⇒ `HasPendingData` 恒真 ⇒ 读侧跳过 `FireIdleIfExpired` 进阻塞读 ⇒ idle 超时失效（`IsSettledEmpty = FDone and (FPending = 0)` 亦永假）。
+- **改动**：**写前预占、写失败回滚** ⇒ pending 恒为真实在途字节的上界；`PeakPendingBytes` 语义变为「预占峰值」。
+- **门**：`TestSSEBridgePendingReturnsToZero`（40 轮 canned 流 + 写读交错，断言读尽后 `PendingBytes = 0` 且无 phantom pending）→ `test_provider` **251/0/0**。
+- **⚠️ 诚实结论：缺陷未能复现**。我把源码改回「先 Write 后 Inc」做负控，**门仍绿**（40 轮都试过）。原因：canned transport 一次性交付，写侧不会长时间阻塞在管道上，`Write 返回 → Inc` 的窗口太窄，且读侧钳 0 会自愈。
+- **因此**：该门定位为**计数不变式门**（守住「pending 终态必须归零」），**不是**本加固的承重证明；加固价值在于把「pending 是上界」变成结构保证，而非修复一个当前可复现的缺陷。此边界已写入 CONTRACT 与提交说明，**没有包装成"已修复缺陷"**。
+- **文档**：`docs/provider/CONTRACT.md` 增 M4 节（含诚实边界）；GEN 4132→4133。

@@ -430,6 +430,20 @@ end;
   三腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住，
   改词即红；wire 零变。
 
+- **M4（2026-11-26 全仓审查）——结构性加固，**未能复现缺陷**（必须如实记录）**：
+  `TSSEBridge.ChunkSink` 原先**先 `Write` 后 `Inc(FPending)`**，而读侧
+  `NoteBytesRead` 按实际读量扣减并钳 0。理论上读侧可扣到「尚未 Inc」的字节，
+  之后写侧再 `Inc` ⇒ pending 永久高估 ⇒ `HasPendingData` 恒真 ⇒ 读侧跳过
+  `FireIdleIfExpired` 进阻塞读 ⇒ **idle 超时静默失效**（`IsSettledEmpty =
+  FDone and (FPending = 0)` 也会永假）。
+  现改为**写前预占、写失败回滚**：pending 恒为真实在途字节的**上界**，
+  `PeakPendingBytes` 语义随之变为「预占峰值」。
+  **诚实边界**：门 `TestSSEBridgePendingReturnsToZero`（40 轮 canned 流 + 写读
+  交错）在**改回旧顺序后仍然通过** —— canned transport 一次性交付、写侧不会
+  长时间阻塞在管道上，该窗口太窄，且钳 0 会自愈。故该门定位为**计数不变式
+  门**（守住 pending 终态必须归零），不是本加固的承重证明。加固价值在于让
+  「pending 是上界」成为结构保证，而非修复一个当前可复现的缺陷。
+
 - **M1（2026-11-26 全仓审查，瞬态失败永不重试）**：**整包传输异常必须产可重试码**。
   `THttpLLMTransport.RoundTrip` 的 `FCore.RoundTrip` 抛错（`ECore` / `ENextPasError`）
   与 `HttpResp = nil` 三条腿原先把 `Status` 置 **0**；而 `MapHttpStatusToLLMError`

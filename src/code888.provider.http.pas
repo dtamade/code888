@@ -556,6 +556,25 @@ begin
   end;
   if LWriter = nil then
     Exit;   { Finish 后到达的块：已定稿，丢弃（取消竞态同理） }
+  { M4（2026-11-26 全仓审查）：pending 改为**写前预占、失败回滚**。
+    旧实现先 Write（可能阻塞、读侧同时消费）后 Inc(FPending)，而读侧
+    `NoteBytesRead` 按实际读量扣减并钳 0 ⇒ 理论上读侧可扣到「尚未 Inc」的
+    字节，之后写侧再 Inc ⇒ pending 永久高估 ⇒ `HasPendingData` 恒真 ⇒
+    读侧跳过 `FireIdleIfExpired` 进阻塞读 ⇒ idle 超时静默失效。
+    **实测边界（必须记录）**：本轮门测（40 轮 canned 流 + 写读交错，含负控）
+    **未能复现**该偏差——canned transport 一次性交付、写侧不会长时间阻塞在
+    管道上，窗口过窄。故本改动定位为**结构性加固**：预占使 pending 恒为真实
+    在途字节的**上界**（读侧永不扣到未预占的字节），`PeakPendingBytes` 语义
+    随之变为「预占峰值」。它不是已复现缺陷的修复。 }
+  FMu.Acquire;
+  try
+    Inc(FPending, ASize);
+    if FPending > FPeakPending then
+      FPeakPending := FPending;
+    FCond.Broadcast;
+  finally
+    FMu.Release;
+  end;
   LOk := False;
   try
     { 有界管道满则阻塞——读侧泵推进即释放；读侧已弃时写入失败即丢弃 }
@@ -564,14 +583,16 @@ begin
   except
     ;   { cdecl 边界内吞异常（含读侧关闭 EIOError） }
   end;
-  if LOk then
+  if not LOk then
   begin
+    { 写失败：回滚预占，保持 pending 反映真实在途。 }
     FMu.Acquire;
     try
-      Inc(FPending, ASize);
-      if FPending > FPeakPending then
-        FPeakPending := FPending;
-      FCond.Broadcast; { 事件唤醒：读侧等待谓词 }
+      if FPending >= ASize then
+        Dec(FPending, ASize)
+      else
+        FPending := 0;
+      FCond.Broadcast;
     finally
       FMu.Release;
     end;
