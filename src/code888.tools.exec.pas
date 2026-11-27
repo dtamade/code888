@@ -413,11 +413,31 @@ uses
   code888.tools.errors;
 
 var
+  { M13（2026-11-26 全仓审查）：**全局终端会话表必须有锁**。
+    该表是进程级动态数组，而 daemon 的 turn 是**池任务并发执行**：create 追加
+    （SetLength +1）与 kill 挪移缩容（SetLength -1）会同时重分配数组 ⇒
+    丢条目、越界、乃至遍历到已释放数组。旧实现函数名带 `Locked` 却**没有任何
+    锁**（名不副实），并发门测实测 **EAccessViolation 崩在 M13Worker**。
+    锁纪律：所有 GTermSessions 访问都在 GTermTableMut 内；持锁期间**只做
+    数组操作**，不调用会话方法（PTY 读写可能阻塞）。 }
   GTermSessions: array of TTerminalSession;
+  GTermTableMut: IMutex = nil;
+
+procedure TerminalTableEnsureLock;
+begin
+  if GTermTableMut = nil then
+    GTermTableMut := Mutex;
+end;
 
 function TerminalSessionCount: Integer;
 begin
-  Result := Length(GTermSessions);
+  TerminalTableEnsureLock;
+  GTermTableMut.Acquire;
+  try
+    Result := Length(GTermSessions);
+  finally
+    GTermTableMut.Release;
+  end;
 end;
 
 function ExecCancelledText: string;
@@ -1123,24 +1143,37 @@ function TerminalFindLocked(const AId: string): TTerminalSession;
 var
   I: Integer;
 begin
-  Result := nil;
-  for I := 0 to High(GTermSessions) do
-    if (GTermSessions[I] <> nil) and (GTermSessions[I].SessionId = AId) then
-      Exit(GTermSessions[I]);
+  { M13：名字里的 Locked 现在名副其实。 }
+  TerminalTableEnsureLock;
+  GTermTableMut.Acquire;
+  try
+    Result := nil;
+    for I := 0 to High(GTermSessions) do
+      if (GTermSessions[I] <> nil) and (GTermSessions[I].SessionId = AId) then
+        Exit(GTermSessions[I]);
+  finally
+    GTermTableMut.Release;
+  end;
 end;
 
 procedure TerminalDrop(S: TTerminalSession);
 var
   I, J: Integer;
 begin
-  for I := 0 to High(GTermSessions) do
-    if GTermSessions[I] = S then
-    begin
-      for J := I to High(GTermSessions) - 1 do
-        GTermSessions[J] := GTermSessions[J + 1];
-      SetLength(GTermSessions, Length(GTermSessions) - 1);
-      Exit;
-    end;
+  TerminalTableEnsureLock;
+  GTermTableMut.Acquire;
+  try
+    for I := 0 to High(GTermSessions) do
+      if GTermSessions[I] = S then
+      begin
+        for J := I to High(GTermSessions) - 1 do
+          GTermSessions[J] := GTermSessions[J + 1];
+        SetLength(GTermSessions, Length(GTermSessions) - 1);
+        Exit;
+      end;
+  finally
+    GTermTableMut.Release;
+  end;
 end;
 
 function TerminalStateName(AState: TTerminalState): string;
@@ -1174,6 +1207,8 @@ var
   { H4：沙箱包装（bwrap / Landlock 双臂；与 Exec 臂同一套纯函数）。 }
   LBwrapPath, LWrapPath, LSelf, LSelfExe: string;
   LWrapArgs: TStringArray;
+  { M13：表容量检查结果（锁内算出，锁外判）。 }
+  LTableFull: Boolean;
 begin
   Result := False;
   AResult := Default(TToolResult);
@@ -1199,7 +1234,14 @@ begin
         TerminalSessionExistsText(Id));
       Exit(False);
     end;
-    if Length(GTermSessions) >= kTermMaxSessions then
+    TerminalTableEnsureLock;
+    GTermTableMut.Acquire;
+    try
+      LTableFull := Length(GTermSessions) >= kTermMaxSessions;
+    finally
+      GTermTableMut.Release;
+    end;
+    if LTableFull then
     begin
       AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
         TerminalTableFullText());
@@ -1299,8 +1341,14 @@ begin
         Exit(False);
       end;
     end;
-    SetLength(GTermSessions, Length(GTermSessions) + 1);
-    GTermSessions[High(GTermSessions)] := S;
+    TerminalTableEnsureLock;
+    GTermTableMut.Acquire;
+    try
+      SetLength(GTermSessions, Length(GTermSessions) + 1);
+      GTermSessions[High(GTermSessions)] := S;
+    finally
+      GTermTableMut.Release;
+    end;
     B := JsonBuilder(128);
     B.BeginObject;
     B.Key(kTermKeyId);

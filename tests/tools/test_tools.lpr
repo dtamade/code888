@@ -7,6 +7,7 @@ uses
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.fs,
+  nextpas.core.sync,   { M13：并发门测的互斥 }
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.builder,
@@ -1669,6 +1670,90 @@ end;
   本门两条：
     ① 越根 Path / Cwd 必须具名拒绝（此前直传）；
     ② 沙箱两臂都不可用时 fail-closed 拒绝（不假装布防）。 }
+{ M13（2026-11-26 全仓审查）：**全局终端会话表无锁**。
+  `GTermSessions` 是进程级动态数组，`TerminalFindLocked` 名字带 Locked 但体内
+  **没有任何锁**；create 追加（`SetLength` +1）与 kill 挪移缩容
+  （`SetLength` -1）在并发 turn 下会同时重分配数组 ⇒ 丢条目、越界、
+  乃至遍历到已释放数组。daemon 的 turn 是池任务并发执行，属真实场景。
+  本门：N 线程并发 create/kill 不同 id，结束后断言表归零、无崩溃/泄漏。 }
+var
+  GM13Root: string = '';
+  GM13Errs: Integer = 0;
+  GM13Done: Integer = 0;
+  GM13Mut: IMutex = nil;
+
+function M13Worker(AParam: Pointer): PtrInt;
+var
+  Ctx: TExecCtx;
+  Doc: IJsonDocument;
+  Res: TToolResult;
+  Idx: Integer;
+  LId: string;
+begin
+  Result := 0;
+  Idx := PtrInt(AParam);
+  Ctx := Default(TExecCtx);
+  Ctx.LogicalRoot := GM13Root;
+  Ctx.Sandbox := DefaultSandboxSpec;
+  SetLength(Ctx.Sandbox.Writable, 1);
+  Ctx.Sandbox.Writable[0] := GM13Root;
+  LId := 'm13-' + IntToStr(Idx);
+  { create }
+  if TryJsonParse('{"op":"create","id":"' + LId + '","path":"' + GM13Root +
+    '/echo-marker.sh"}', Doc) then
+    ToolTerminal(Ctx, Doc.Root, Res);
+  { kill（可能因并发已被他人摘除 → 正常失败） }
+  if TryJsonParse('{"op":"kill","id":"' + LId + '"}', Doc) then
+    ToolTerminal(Ctx, Doc.Root, Res);
+  GM13Mut.Acquire;
+  try
+    Inc(GM13Done);
+  finally
+    GM13Mut.Release;
+  end;
+end;
+
+procedure TestTerminalTableConcurrentAccess;
+const
+  N_THREADS = 8;
+var
+  Tids: array[0..N_THREADS - 1] of TThreadID;
+  I: Integer;
+  LLeft: Integer;
+begin
+  GM13Root := TerminalTestRoot;
+  GM13Mut := Mutex;
+  GM13Done := 0;
+  GM13Errs := 0;
+  { 先清干净（前序门应已归零）。 }
+  LLeft := TerminalSessionCount;
+  CheckEqual(Int64(0), Int64(LLeft), 'precondition: table empty');
+  for I := 0 to N_THREADS - 1 do
+    Tids[I] := BeginThread(@M13Worker, Pointer(PtrInt(I)), Tids[I]);
+  { 等全部结束（有界 15s）。 }
+  for I := 1 to 300 do
+  begin
+    GM13Mut.Acquire;
+    try
+      if GM13Done >= N_THREADS then
+        Break;
+    finally
+      GM13Mut.Release;
+    end;
+    MsSleep(50);
+  end;
+  GM13Mut.Acquire;
+  try
+    CheckEqual(Int64(N_THREADS), Int64(GM13Done),
+      'M13: all concurrent workers finished (no deadlock/crash)');
+  finally
+    GM13Mut.Release;
+  end;
+  { 每个 worker 都 kill 了自己的 id ⇒ 表必须归零（丢条目 = 泄漏）。 }
+  CheckEqual(Int64(0), Int64(TerminalSessionCount),
+    'M13: table must drain to zero after concurrent create+kill');
+end;
+
 procedure TestTerminalEnforcesSandbox;
 var
   Text: string;
@@ -10362,6 +10447,7 @@ begin
   T.Test('P2-3b-tool refuses no sandbox', @TestTerminalToolRefusesNoSandbox);
   T.Test('P2-3b-tool create read kill', @TestTerminalToolCreateReadKill);
   T.Test('H4 terminal enforces sandbox', @TestTerminalEnforcesSandbox);
+  T.Test('M13 terminal table concurrent access', @TestTerminalTableConcurrentAccess);
   T.Test('H4 sandbox blocks outside write', @TestTerminalSandboxBlocksOutsideWrite);
   T.Test('P2-3b-tool bad ops', @TestTerminalToolBadOps);
 

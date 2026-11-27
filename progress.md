@@ -18129,3 +18129,13 @@
 - **负控**：把下推值改成 `0`（等同旧行为）→ 精确红（`expected: 32 actual: 0`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 404/0。
 - **接口变更的连带影响**：测试 fake `TFakeFetchTransport.Get` 同步加参数（这是接口变更的必然，不是放宽）。
 - **文档**：`docs/tools/CONTRACT.md` 增 M9 说明；GEN 4135→4136。
+
+## 修复 M13 — 全局终端会话表无锁（2026-11-28）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` M13（P1，并发数据竞争）。
+- **根因**：`GTermSessions` 是进程级动态数组，而 daemon 的 turn 是**池任务并发执行**：`create` 追加（`SetLength` +1）与 `kill` 挪移缩容（`SetLength` -1）会同时重分配数组 ⇒ 丢条目、越界、乃至遍历到已释放数组。`TerminalFindLocked` **名字带 Locked 却没有任何锁**（名不副实）。
+- **修法**：新增 `GTermTableMut`（惰性 `Mutex`，`TerminalTableEnsureLock`），五处访问（count / find / drop / 容量检查 / 追加）全部入锁；**持锁期间只做数组操作**，不调用会话方法（PTY 读写可能阻塞）。
+- **红门**：`TestTerminalTableConcurrentAccess`（8 线程并发 create+kill）→ **修复前实测 `EAccessViolation` 崩在 `M13Worker`（RC=217）**，缺陷真实复现。
+- **绿**：`test_tools` **405/0/0**（404→405），并发门从崩溃变为 50ms 干净通过。
+- **负控**：撤掉追加/缩容的锁 → **段错误 RC=139 + EAccessViolation 重现** → 逐字节恢复（`sha256 -c` 通过）→ 复绿 405/0。
+- **文档**：`docs/tools/CONTRACT.md` 增 M13 说明；GEN 4136→4137。

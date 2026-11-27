@@ -595,6 +595,18 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **花费上报纯面（P2-3a）**：`UsageToBilling`（`TTokenUsage`→`TToolBilling` 腿 verbatim 桥：in/out 原样，cache=读+写饱和加，calls=0，负腿钳 0）+ `BuildCostReport`（billing 回显 + `BillingToMicroCents` 单源金额标量）。对照：借 opencode 每消息 cost 标量 + grok saturating 累加，拒 codex 无上报构造 + grok total 派生重算（Total 腿不动，不造第二真相）+ 服务端计费（只上报显示）。
 
+> **M13（2026-11-26 全仓审查，并发数据竞争）**：全局终端会话表 `GTermSessions`
+> 必须**全程持锁**。它是进程级动态数组，而 daemon 的 turn 是**池任务并发执行**：
+> `create` 追加（`SetLength` +1）与 `kill` 挪移缩容（`SetLength` -1）会同时
+> 重分配数组 ⇒ 丢条目、越界、乃至遍历到已释放数组。旧实现 `TerminalFindLocked`
+> **名字带 Locked 却没有任何锁**（名不副实）。
+> 修法：新增 `GTermTableMut`（惰性 `Mutex`），五处访问（count / find / drop /
+> 容量检查 / 追加）全部入锁；**持锁期间只做数组操作**，不调用会话方法（PTY
+> 读写可能阻塞）。
+> 门：`TestTerminalTableConcurrentAccess`（8 线程并发 create+kill，断言全部
+> 完成且表归零；**修复前实测 EAccessViolation 崩在 worker**）。
+> 负控：撤掉追加/缩容的锁 → **段错误 RC=139 + EAccessViolation** 重现。
+
 > **M9（2026-11-26 全仓审查，内存无界）**：`fetch` 的 `max_bytes` 原先**只在
 > 传输层之后裁剪** —— `TCoreHttpFetchTransport.Get` 用 `HttpGetString`（内部
 > `Max=0` 即**不限读**），整包先进内存，之后才 `SetLength(Body, MaxB)`。
