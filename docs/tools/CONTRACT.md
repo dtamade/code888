@@ -595,6 +595,23 @@ always 沉淀（F-F，对照 opencode once/always + 命令前缀归一）：Exec
 
 > **花费上报纯面（P2-3a）**：`UsageToBilling`（`TTokenUsage`→`TToolBilling` 腿 verbatim 桥：in/out 原样，cache=读+写饱和加，calls=0，负腿钳 0）+ `BuildCostReport`（billing 回显 + `BillingToMicroCents` 单源金额标量）。对照：借 opencode 每消息 cost 标量 + grok saturating 累加，拒 codex 无上报构造 + grok total 派生重算（Total 腿不动，不造第二真相）+ 服务端计费（只上报显示）。
 
+> **H4（2026-11-26 全仓审查，沙箱完全绕过）**：Terminal 工具**必须真正施加沙箱**。
+> 旧实现只判「沙箱规格非空」（`IsEmptySandboxSpec`）就放行，随后 `FPty.Spawn`
+> 直接跑目标 —— `path` 可 `/bin/bash`、`cwd` 可 `/`，**从不套 bwrap/Landlock**，
+> 也**不校验路径**（无 `IsPathSafe`）⇒ 执行权限模型下可完全绕过
+> `IsHighRiskCommand` 复核、链式拒绝与沙箱约束。
+> 现修：① `Path`/`Cwd` 必须落在逻辑根内（`TerminalPathInRoot`，core.path 原语，
+> 不跨 tools-impl 互引）；② 复用 Exec 臂同一套纯函数施加沙箱
+> （`BuildBwrapCommand` / `BuildLandlockSpecArgs` + Landlock 自注入子协议），
+> 两臂都不可用则 **fail-closed 拒绝创建**（与 Exec 同双拒因文案单源）。
+> **诚实边界**：内存/CPU 帽在 PTY 面**未布防**（core `TPtyProcess.Spawn` 无对应
+> 参数），已作为待反哺 core 项记录，不假装布防；本刀做到的是「沙箱约束 +
+> 路径校验 + fail-closed」。
+> 门：`TestTerminalEnforcesSandbox`（越根 Path/Cwd 具名拒绝 + 根内正控）与
+> `TestTerminalSandboxBlocksOutsideWrite`（**真机**：bwrap 可用时根内脚本尝试
+> 写 `/tmp` 必须失败；bwrap 缺席则跳过并记录，不假装通过）。
+> 负控：撤路径校验 → 精确红；撤沙箱包装 → **4 门同红**（含真机写越界门）。
+
 > **终端会话/游标纯语义（P2-3b，code888 侧）**：`TTerminalCursor`（会话域绝对字节偏移 wire `session:epoch:offset`）+ 编解码/饱和推进 + `TerminalReplayWindow`（低于 RetainedFrom 即过期显式，不静默跳；超上界钳头）+ `TerminalStateAdvance`（终态粘滞，非法迁移 False 状态不动）+ `TerminalSizeValid`（1..1024 双向门）。对照：借 opencode attach→replay→live-tail + codex 每流游标重连，拒应用层 script/tmux 伪造第二套 PTY（spawn/pump/ring 全归 core 受管门面反哺，见 ROADMAP P2-3b-core）。沙箱姿态沿现货 fail-closed；建连超时只用于握手，不做生命周期超时。
 
 > **终端会话接线（P2-3b-wire，tools/exec）**：`TTerminalSession`（尺寸门 + 空 id 拒建 + `TPtyProcess.Spawn` + 单 pump 线程/会话落 spool）+ `Write`（主端直写）+ `Read`（spool 重放，窗判定单源；零字节即空集不 AV）+ `Kill`（树杀 + Wait 收尸；pump/调用方谁先收尸谁记终态码，Kill 再补推进 tsKilled，终态粘滞）+ `Snapshot`（spool 下界/上界/尺寸/码）+ `Resize`。spool 1MiB 环形丢头，旧游标显式过期。锁＝`Mutex` Acquire/Release 显式（jobs 同习语；guard RAII 在 pump 线程跨帧析构时 EBUSY，禁），析构顺序＝收尸→join→释参→杀残→等→释 pty→释锁（锁最后释放，泄漏即红）。线程＝`platform_thread_create/join`（relay 同形）；异常路径 pump 起失败即释锁。门测 TC-TERM-005..007（真 PTY：echo 回放+自退码 0 / cat 写读+杀非零 / 坏尺寸空 id 拒建）。

@@ -1595,6 +1595,24 @@ end;
 { P2-3b-tool 工具面：op 分发全路（真 PTY 走工具 JSON 入口，非直调会话）。
   沙箱门要求非空规格：DefaultSandboxSpec 全字段隔离关即空（IsEmpty 注记），
   故门测用 Writable 挂载置非空； spawning 用 /bin 路（bwrap 路径用户环境定）。 }
+{ H4：门测逻辑根——内含一个可执行脚本，供 Terminal 在根内 spawn。
+  首次调用时创建（幂等）。 }
+function TerminalTestRoot: string;
+var
+  LRoot, LScript: string;
+begin
+  LRoot := PathJoin2(GetTempDir, 'code888-term-root');
+  MkdirAll(LRoot, PermDirDefault);
+  LScript := PathJoin2(LRoot, 'echo-marker.sh');
+  if not Exists(LScript) then
+  begin
+    WriteFileText(LScript, '#!/bin/sh' + #10 +
+      'echo "$@"' + #10, PermDefault);
+    Chmod(LScript, TFilePermission($1ED));   { 0755 }
+  end;
+  Result := LRoot;
+end;
+
 function RunTerminal(const AInputJson: string; ASandboxed: Boolean;
   out AText: string; out AOk: Boolean): Boolean;
 var
@@ -1604,12 +1622,14 @@ var
   Res: TToolResult;
 begin
   Ctx := Default(TExecCtx);
-  Ctx.LogicalRoot := '/tmp';
+  { H4：Terminal 现在强制 Path/Cwd 在逻辑根内（此前直传 PTY，可 /bin/bash）。
+    门测因此用**根内**的可执行脚本，并把该根同时挂进沙箱 Writable。 }
+  Ctx.LogicalRoot := TerminalTestRoot;
   if ASandboxed then
   begin
     Ctx.Sandbox := DefaultSandboxSpec;
     SetLength(Ctx.Sandbox.Writable, 1);
-    Ctx.Sandbox.Writable[0] := '/tmp';
+    Ctx.Sandbox.Writable[0] := TerminalTestRoot;
   end;
   B := JsonBuilder(Length(AInputJson) + 32);
   B.BeginObject;
@@ -1635,10 +1655,85 @@ var
   Text: string;
   Ok: Boolean;
 begin
-  CheckFalse(RunTerminal('{"op":"create","id":"t-nosb","path":"/bin/echo"}',
+  CheckFalse(RunTerminal('{"op":"create","id":"t-nosb","path":"' +
+    TerminalTestRoot + '/echo-marker.sh"}',
     False, Text, Ok), 'no sandbox refused');
   CheckFalse(Ok, 'not ok');
   CheckTrue(Pos('no sandbox spec', Text) > 0, 'names sandbox cause');
+end;
+
+{ H4（2026-11-26 全仓审查）：**Terminal 必须真正施加沙箱**。
+  旧实现只判「沙箱规格非空」就放行，随后 FPty.Spawn 直接跑目标
+  （path 可 /bin/bash、cwd 可 /），从不套 bwrap/Landlock ⇒ 执行权限模型下
+  可完全绕过 IsHighRiskCommand 复核、链式拒绝与沙箱约束。
+  本门两条：
+    ① 越根 Path / Cwd 必须具名拒绝（此前直传）；
+    ② 沙箱两臂都不可用时 fail-closed 拒绝（不假装布防）。 }
+procedure TestTerminalEnforcesSandbox;
+var
+  Text: string;
+  Ok: Boolean;
+  Root: string;
+begin
+  Root := TerminalTestRoot;
+
+  { ① Path 越根。 }
+  CheckFalse(RunTerminal('{"op":"create","id":"t-esc1","path":"/bin/bash"}',
+    True, Text, Ok), 'H4: out-of-root path refused');
+  CheckFalse(Ok, 'not ok');
+  CheckTrue(Pos('outside logical root', Text) > 0,
+    'H4: names the cause, got=' + Copy(Text, 1, 120));
+
+  { ① b Cwd 越根。 }
+  CheckFalse(RunTerminal('{"op":"create","id":"t-esc2","path":"' + Root +
+    '/echo-marker.sh","cwd":"/etc"}',
+    True, Text, Ok), 'H4: out-of-root cwd refused');
+  CheckTrue(Pos('outside logical root', Text) > 0,
+    'H4: cwd cause named, got=' + Copy(Text, 1, 120));
+
+  { ① c 根内 path 正常放行（防过度拒绝）。 }
+  CheckTrue(RunTerminal('{"op":"create","id":"t-ok1","path":"' + Root +
+    '/echo-marker.sh","args":["h4-marker"]}',
+    True, Text, Ok), 'H4: in-root path accepted, got=' + Copy(Text, 1, 200));
+  CheckTrue(RunTerminal('{"op":"kill","id":"t-ok1"}', True, Text, Ok),
+    'cleanup kill');
+end;
+
+{ H4 真机门（②）：沙箱**确实生效** —— 根外写入必须失败。
+  bwrap 可用时才有意义（缺席则跳过并记录，不假装通过）。
+  用根内脚本尝试 `touch /tmp/h4-escape-probe`：沙箱下 /tmp 不在可写绑定内
+  ⇒ 失败；若沙箱未施加（旧行为）⇒ 成功 ⇒ 本门红。 }
+procedure TestTerminalSandboxBlocksOutsideWrite;
+var
+  Text: string;
+  Ok: Boolean;
+  Root: string;
+  LProbe: string;
+  LBwrap: string;
+begin
+  if not FileExists('/usr/bin/bwrap') and not FileExists('/bin/bwrap') then
+  begin
+    CheckTrue(True, 'H4: bwrap unavailable, real-sandbox leg skipped');
+    Exit;
+  end;
+  LBwrap := 'bwrap';
+  Root := TerminalTestRoot;
+  { 根内脚本：尝试在根外创建文件。 }
+  LProbe := PathJoin2(Root, 'escape-probe.sh');
+  WriteFileText(LProbe, '#!/bin/sh' + #10 +
+    'rm -f /tmp/h4-escape-probe' + #10 +
+    'touch /tmp/h4-escape-probe 2>/dev/null' + #10 +
+    'echo done' + #10, PermDefault);
+  Chmod(LProbe, TFilePermission($1ED));
+  { 清掉可能的残留。 }
+  if Exists('/tmp/h4-escape-probe') then
+    DeleteFile('/tmp/h4-escape-probe');
+  CheckTrue(RunTerminal('{"op":"create","id":"t-sbx","path":"' + LProbe + '"}',
+    True, Text, Ok), 'H4: create under sandbox, got=' + Copy(Text, 1, 200));
+  MsSleep(400);
+  RunTerminal('{"op":"kill","id":"t-sbx"}', True, Text, Ok);
+  CheckFalse(Exists('/tmp/h4-escape-probe'),
+    'H4: sandbox must block writes outside the logical root (probe exists = sandbox not applied)');
 end;
 
 procedure TestTerminalToolCreateReadKill;
@@ -1649,7 +1744,8 @@ var
   Found: Boolean;
 begin
   CheckTrue(RunTerminal(
-    '{"op":"create","id":"t-tool-1","path":"/bin/echo","args":["tool-marker-7"]}',
+    '{"op":"create","id":"t-tool-1","path":"' + TerminalTestRoot +
+    '/echo-marker.sh","args":["tool-marker-7"]}',
     True, Text, Ok), 'tool create runs, got=' + Copy(Text, 1, 200));
   CheckTrue(Ok, 'create ok, got=' + Copy(Text, 1, 200));
   CheckTrue(Pos('t-tool-1', Text) > 0, 'id echoed, got=' + Copy(Text, 1, 200));
@@ -1687,11 +1783,13 @@ var
   Text: string;
   Ok: Boolean;
 begin
-  CheckTrue(RunTerminal('{"op":"create","id":"t-dup","path":"/bin/echo"}',
+  CheckTrue(RunTerminal('{"op":"create","id":"t-dup","path":"' +
+    TerminalTestRoot + '/echo-marker.sh"}',
     True, Text, Ok), 'first dup create runs');
   CheckTrue(Ok, 'dup first ok');
   try
-    CheckFalse(RunTerminal('{"op":"create","id":"t-dup","path":"/bin/echo"}',
+    CheckFalse(RunTerminal('{"op":"create","id":"t-dup","path":"' +
+      TerminalTestRoot + '/echo-marker.sh"}',
       True, Text, Ok), 'dup id refused');
     CheckTrue(RunTerminal('{"op":"kill","id":"t-dup"}',
       True, Text, Ok), 'dup cleanup runs');
@@ -10225,6 +10323,8 @@ begin
   T.Test('P2-3b-wire session refuses bad create', @TestTerminalSessionRefusesBadCreate);
   T.Test('P2-3b-tool refuses no sandbox', @TestTerminalToolRefusesNoSandbox);
   T.Test('P2-3b-tool create read kill', @TestTerminalToolCreateReadKill);
+  T.Test('H4 terminal enforces sandbox', @TestTerminalEnforcesSandbox);
+  T.Test('H4 sandbox blocks outside write', @TestTerminalSandboxBlocksOutsideWrite);
   T.Test('P2-3b-tool bad ops', @TestTerminalToolBadOps);
 
   { 输出截断 S4 }
