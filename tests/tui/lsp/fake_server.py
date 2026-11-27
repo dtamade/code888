@@ -56,7 +56,7 @@ import sys
 import time
 
 LIFECYCLE_MODES = ("ok", "timeout", "crash", "bad-json", "slow", "huge",
-                   "bad-header")
+                   "bad-header", "stuck")
 
 #: 能力矩阵模式（G3F 每行至少一格；`make check-editor-lsp-functional`
 #: 逐格断言，缺格即红）。
@@ -355,6 +355,19 @@ def serve(mode, delay_ms, log_path):
             while True:
                 if not stdin.read(4096):
                     return 0
+        if mode == "stuck":
+            # M2 gate: answer initialize once, then STOP reading stdin.
+            # The client's pipe fills up and its blocking write never returns
+            # unless Stop() closes the write end. Sleep long enough for the
+            # gate to observe the hang, then exit (killed by the client).
+            first = read_message(stdin)
+            if first is None:
+                return 0
+            stdout.write(frame_bytes({"jsonrpc": "2.0", "id": first.get("id"),
+                                      "result": {"capabilities": {}}}))
+            stdout.flush()
+            time.sleep(120)
+            return 0
         while True:
             msg = read_message(stdin)
             if msg is None:

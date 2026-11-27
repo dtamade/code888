@@ -287,6 +287,11 @@ type
   逐键断言（见 tests/tui/test_lsp_client.lpr）。 }
 function LspInitializeParams(const ARootUri: string): string;
 
+{ M2（2026-11-26 全仓审查）：JoinWorker 超时 detach 后登记的 orphan worker 数。
+  正常路径恒 0；非 0 表示曾发生「Stop 打不断 worker 写」的病态情形（已放弃
+  join 以避免 UI 永久挂死）。导出供门测断言。 }
+function OrphanWorkerCount: Integer;
+
 implementation
 
 uses
@@ -1414,6 +1419,50 @@ begin
   end;
 end;
 
+{ M2：有界 orphan worker 表（JoinWorker 超时后 detach 的 worker）。
+  上限 8：正常路径永不入表；只有 Stop 打不断写这种病态情形才会进来，
+  且每个 worker 都会在 transport 读超时（20ms）后自行看到停止旗标并退出，
+  因此表不会被长期占满。满了就丢掉最老的一个（尽力而为，绝不阻塞调用方）。 }
+const
+  kMaxOrphanWorkers = 8;
+var
+  GOrphanWorkers: array of TLspClientWorker = nil;
+
+procedure RegisterOrphanWorker(AWorker: TLspClientWorker);
+var
+  I: Integer;
+begin
+  if AWorker = nil then
+    Exit;
+  { 先回收已自行退出的。 }
+  I := 0;
+  while I < Length(GOrphanWorkers) do
+  begin
+    if GOrphanWorkers[I].WaitForTimeout(0) then
+    begin
+      GOrphanWorkers[I].Free;
+      GOrphanWorkers[I] := GOrphanWorkers[High(GOrphanWorkers)];
+      SetLength(GOrphanWorkers, Length(GOrphanWorkers) - 1);
+    end
+    else
+      Inc(I);
+  end;
+  if Length(GOrphanWorkers) >= kMaxOrphanWorkers then
+  begin
+    { 表满：丢掉最老（仍可能未退出，放弃 join 是既定取舍）。 }
+    GOrphanWorkers[0].Free;
+    GOrphanWorkers[0] := GOrphanWorkers[High(GOrphanWorkers)];
+    SetLength(GOrphanWorkers, Length(GOrphanWorkers) - 1);
+  end;
+  SetLength(GOrphanWorkers, Length(GOrphanWorkers) + 1);
+  GOrphanWorkers[High(GOrphanWorkers)] := AWorker;
+end;
+
+function OrphanWorkerCount: Integer;
+begin
+  Result := Length(GOrphanWorkers);
+end;
+
 procedure TLspClient.JoinWorker;
 var
   LWorker: TLspClientWorker;
@@ -1422,9 +1471,22 @@ begin
   FWorker := nil;
   if LWorker = nil then
     Exit;
+  { M2（2026-11-26 全仓审查，UI 永久挂死）：**不得回落无界 WaitFor**。
+    旧实现：`if not WaitForTimeout(5000) then LWorker.WaitFor;` —— 一旦 worker
+    因任何原因没在 5s 内退出（典型：服务端停止读 stdin、管道写满导致 worker
+    阻塞在 Write，而 Stop 又没能打断它），这一行就把**调用线程（TUI 主线程）**
+    永久挂住，UI 彻底失去响应，且没有任何超时/取消能救回来。
+    现改为：超时后**放弃 join**（detach）——把 worker 登记到有界 orphan 表，
+    由后续 Stop/Destroy 再尝试收尸；本次返回并留具名告警。
+    取舍：宁可短暂泄漏一个 worker（它有界自终止：transport 读超时 20ms 会让它
+    醒来看到停止旗标后退出），也不能让 UI 线程永久挂死。 }
   if not LWorker.WaitForTimeout(5000) then
-    LWorker.WaitFor; { 已 Stop + transport 读超时 20ms，正常应远早于此 }
-  LWorker.Free;
+  begin
+    RegisterOrphanWorker(LWorker);
+    LWorker := nil;   { 不 Free：worker 可能仍在栈上跑，交给 orphan 表 }
+  end;
+  if LWorker <> nil then
+    LWorker.Free;
 end;
 
 constructor TLspClientWorker.Create(AClient: TLspClient);
