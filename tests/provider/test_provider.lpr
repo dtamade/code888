@@ -1570,6 +1570,60 @@ procedure TestBudgetTotalAttempts; forward;
   request 侧贯通记后继 Q-T5b）。 }
 procedure TestRateHeadersToPairs; forward;
 
+{ M1（2026-11-26 全仓审查）：**传输异常必须可重试**。
+  provider.http 的两条 except 腿把整包传输异常映射为 `Status := 0`，而
+  `MapHttpStatusToLLMError` 对 0 走末位 else → `lecOther`（终态），
+  `TRuntimeRetry.ErrorRetryable` 只认 `lecRateLimited/lecTransport`
+  ⇒ 连接超时/DNS/TLS/对端重置这类**瞬态失败一次不重试**。
+  本门：注入抛异常的 core transport，断言映射结果是 lecTransport 且可重试。 }
+type
+  TRaisingTransport = class(TInterfacedObject, IHttpTransport)
+  public
+    function RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+  end;
+
+function TRaisingTransport.RoundTrip(const AReq: IHttpRequest): IHttpResponse;
+begin
+  raise ECore.Create('connection reset by peer');
+end;
+
+procedure TestTransportExceptionRetryable;
+var
+  T: THttpLLMTransport;
+  Req: TLLMHttpRequest;
+  Resp: TLLMHttpResponse;
+  E: ELLMError;
+  R: TRuntimeRetry;
+begin
+  T := THttpLLMTransport.Create(TRaisingTransport.Create);
+  try
+    Req := Default(TLLMHttpRequest);
+    Req.Method := 'POST';
+    Req.URL := 'http://127.0.0.1:1/v1/chat/completions';
+    Req.Body := '{}';
+    Resp := T.RoundTrip(Req);
+    CheckTrue(Resp.Status >= 500,
+      'M1: transport exception must map to a retryable 5xx, got ' +
+      IntToStr(Resp.Status));
+    E := MapHttpStatusToLLMError(Resp.Status, Resp.Body, -1);
+    try
+      CheckEqual(Ord(lecTransport), Ord(E.Code),
+        'M1: mapped error must be lecTransport');
+      R := TRuntimeRetry.Create;
+      try
+        CheckTrue(R.ErrorRetryable(E),
+          'M1: transport failure must be retryable (lecOther => never retried)');
+      finally
+        R.Free;
+      end;
+    finally
+      E.Free;
+    end;
+  finally
+    T.Free;
+  end;
+end;
+
 procedure TestClassificationTable;
 var
   E: ELLMError;
@@ -10251,6 +10305,7 @@ begin
   T.Test('R production hedge fired event', @TestProductionHedgeFiredEvent);
   T.Test('R production chain live wrapper', @TestProductionChainLiveWrapper);
   T.Test('R classification table', @TestClassificationTable);
+  T.Test('M1 transport exception retryable', @TestTransportExceptionRetryable);
   T.Test('R gateway classify', @TestGatewayClassify);
   T.Test('R gateway headers', @TestGatewayHeaders);
   T.Test('Q gateway verdict closes loop', @TestGatewayVerdictClosesLoop);

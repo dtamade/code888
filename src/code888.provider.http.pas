@@ -1405,14 +1405,19 @@ begin
   except
     on E: ECore do
     begin
-      Result.Status := 0;
+      { M1（2026-11-26 全仓审查）：**必须给合法可重试码**。
+        旧实现置 0，而 MapHttpStatusToLLMError 对 0 走末位 else → lecOther
+        （终态），TRuntimeRetry.ErrorRetryable 只认 lecRateLimited/lecTransport
+        ⇒ 连接超时/DNS/TLS/对端重置这类瞬态失败**一次不重试**。
+        同文件读体腿已特意置 500 以产 lecTransport，此处对齐同源语义。 }
+      Result.Status := 500;
       Result.Body := HttpTransportErrorText(E.Message);
       Result.ContentType := 'text/plain';
       Exit;
     end;
     on E: ENextPasError do
     begin
-      Result.Status := 0;
+      Result.Status := 500;
       Result.Body := HttpTransportErrorText(E.Message);
       Result.ContentType := 'text/plain';
       Exit;
@@ -1420,7 +1425,8 @@ begin
   end;
   if HttpResp = nil then
   begin
-    Result.Status := 0;
+    { M1 同腿：nil 响应同样是传输层失败，置 500 保持可重试。 }
+    Result.Status := 500;
     Result.Body := HttpNilResponseText;
     Result.ContentType := 'text/plain';
     Exit;

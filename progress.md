@@ -18063,3 +18063,12 @@
 - **真实 CLI 实测**：修复前 `code888 version` 在该场景 **REAL_EXIT=3**；修复后 **REAL_EXIT=0**、正常输出 `code888 0.1.0 (phase6)`。
 - **负控**：撤掉 cli 侧重合判定 → 端到端门精确红（243/1，实测打印 `permission.profile: denied in project layer`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 244/0。
 - **文档**：`docs/config/CONTRACT.md` 增 H15 说明；GEN 4129→4130。
+
+## 修复 M1 — 传输异常映射为终态、瞬态失败永不重试（2026-11-27）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` M1（P1，真实功能异常）。
+- **根因**：`THttpLLMTransport.RoundTrip` 的 `FCore.RoundTrip` 抛错（`ECore`/`ENextPasError`）与 `HttpResp = nil` 三条腿把 `Status` 置 **0**；`MapHttpStatusToLLMError` 对 0 走末位 `else → lecOther`（终态），而 `TRuntimeRetry.ErrorRetryable` 只认 `lecRateLimited/lecTransport` ⇒ 连接超时/DNS/TLS/对端重置**一次不重试**。同文件读体腿（R919）已特意置 500 产 `lecTransport`，语义分裂；CONTRACT 里还写着「三腿统一 500…既有惯例一致」，**文档与实现不符**。
+- **修法**：三条腿统一置 **500**（与 R919 同源），错误文本不变。
+- **门**：`TestTransportExceptionRetryable` —— 注入抛 `ECore` 的 core transport，断言 ① `Status >= 500`、② 映射为 `lecTransport`、③ `TRuntimeRetry.ErrorRetryable` 为真 → `test_provider` **250/0/0**（249→250）。**红门实测 `got 0`**。
+- **负控**：第一条腿改回 `Status := 0` → 同门精确红（249/1，`got 0`）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 250/0。
+- **文档**：`docs/provider/CONTRACT.md` 增 M1 说明（并指出**原文档描述与实现不符**这一事实）；GEN 4130→4131。

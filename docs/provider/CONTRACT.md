@@ -430,6 +430,18 @@ end;
   三腿同词消费（同单元内，零新依赖边），门测 provider 纯面直测一腿钉住，
   改词即红；wire 零变。
 
+- **M1（2026-11-26 全仓审查，瞬态失败永不重试）**：**整包传输异常必须产可重试码**。
+  `THttpLLMTransport.RoundTrip` 的 `FCore.RoundTrip` 抛错（`ECore` / `ENextPasError`）
+  与 `HttpResp = nil` 三条腿原先把 `Status` 置 **0**；而 `MapHttpStatusToLLMError`
+  对 0 走末位 `else → lecOther`（终态），`TRuntimeRetry.ErrorRetryable` 只认
+  `lecRateLimited/lecTransport` ⇒ 连接超时/DNS/TLS/对端重置**一次不重试**。
+  这与下方 R919（读体腿特意置 500 产 `lecTransport`）语义分裂，也与本节
+  「三腿统一 `Status := 500`…与 `FCore` 抛异常 / nil core 既有惯例一致」的描述
+  不符（实现此前并非如此）。现三腿统一置 **500**，与 R919 同源。
+  门：`TestTransportExceptionRetryable`（注入抛 `ECore` 的 core transport ⇒
+  断言 `Status >= 500`、映射为 `lecTransport`、`ErrorRetryable` 为真；
+  **红门实测 `got 0`**）。负控改回 0 即精确红。
+
 - **R919 非流式 `RoundTrip` 体读中断（K69 口径扩写到整包路径）**：`THttpLLMTransport.RoundTrip` 的 `ReadAllBody` 异常一律是**传输层中断**，不再以 bare `except Result.Body := ''` 静默成「200 + 空 body」（旧行为让下游 `Parse*NonStream('')` 谎报 `lecProtocolMalformed` 且丢瞬态重试）。三腿（ECore / ENextPasError / TObject 异类）统一 `Status := 500`（transport-class，与 `FCore` 抛异常 / nil core 既有惯例一致）+ `HttpFallbackCopyText`/`HttpFallbackCopyForeignText` 文面单源 + `text/plain`；下游 `RaiseStatusError(500,…)` → `MapHttpStatusToLLMError` 归 `lecTransport`（可重试）。正常干净 EOF 空 body 仍为 200，不与读失败混淆；解析阶段失败维持 `lecProtocolMalformed` 不变。三仓对照见 `reference-codebases.md §3.37`。
 
 - **通用传输错误单源（P2-133）**：
