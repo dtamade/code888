@@ -589,6 +589,53 @@ begin
   end;
 end;
 
+{ H8（2026-11-26 全仓审查）：所有 team 共用固定池名 `'team:default'`。
+  类型注释写的是 `RegisterPool('team:<id>' 或调用方命名)`，实现却是硬编码名。
+  后果：两个并发 team 共享同一池 —— A 的 WaitAll 会等 B 的任务；A 结束
+  Shutdown 关掉共享池 ⇒ B 成员永不执行（team member missing）；
+  ReleasePool 还会删掉另一活 team 的注册条目。
+  本门：同时存活两个 team，断言注册表里**有两个池**（共享则只有一个）。 }
+procedure TestTeamsDoNotShareOnePool;
+var
+  H1, H2: TFakeSubHost;
+  R1, R2: ISubagentHost;
+  G: TTeamIdGen;
+  Reg: TSubagentRegistry;
+  T1, T2: TSubagentTeam;
+  LReg: TPoolRegistry;
+  Before, After: Integer;
+begin
+  H1 := MakeHost(fmToolThenText);
+  H2 := MakeHost(fmToolThenText);
+  R1 := H1;
+  R2 := H2;
+  G := nil;
+  Reg := MakeReg(G);
+  LReg := TeamPoolRegistry;
+  try
+    Before := 0;
+    if LReg <> nil then
+      Before := LReg.PoolCount;
+    T1 := TSubagentTeam.Create(H1, Reg, 2);
+    T2 := TSubagentTeam.Create(H2, Reg, 2);
+    try
+      if LReg <> nil then
+      begin
+        After := LReg.PoolCount;
+        CheckEqual(Before + 2, After,
+          'H8: two concurrent teams must own two distinct pools');
+      end;
+    finally
+      T1.Free;
+      T2.Free;
+    end;
+  finally
+    Reg.Free;
+    G.Free;
+    ClearTools;
+  end;
+end;
+
 procedure TestRunMailbox;
 var
   H: TFakeSubHost;
@@ -1194,6 +1241,7 @@ var
   R: TSubagentRegistry;
   Team: TSubagentTeam;
   PReg: TPoolRegistry;
+  PName: string;
 begin
   PReg := TPoolRegistry.Create;
   try
@@ -1202,10 +1250,14 @@ begin
       Team := MakeTeam(H, G, R, fmToolThenText, 2);
       HostRef := H; { interface guard: refcount owns H }
       try
-        CheckTrue(PReg.FindPool('team:default') <> nil, 'team pool registered');
+        { H8：池名按实例唯一，用实际名断言注册/释放（此前硬编码 team:default）。 }
+        PName := Team.PoolName;
+        CheckTrue(PReg.FindPool(PName) <> nil,
+          'team pool registered as ' + PName);
         Team.Free;
         Team := nil;
-        CheckTrue(PReg.FindPool('team:default') = nil, 'destroy releases entry');
+        CheckTrue(PReg.FindPool(PName) = nil,
+          'destroy releases entry ' + PName);
       finally
         Team.Free;
         R.Free;
@@ -1245,7 +1297,13 @@ begin
   HostRef := H;
   try
     CheckTrue(TeamPoolRegistry <> nil, 'default singleton live');
-    CheckTrue(TeamPoolRegistry.FindPool('team:default') <> nil, 'default team via registry');
+    { H8：池名按实例唯一（此前硬编码 'team:default'，并发 team 互杀）。 }
+    CheckTrue(Pos('team:', Team.PoolName) = 1,
+      'H8 pool name has team: prefix, got ' + Team.PoolName);
+    CheckTrue(Team.PoolName <> 'team:default',
+      'H8 pool name is instance-unique, not the shared default');
+    CheckTrue(TeamPoolRegistry.FindPool(Team.PoolName) <> nil,
+      'team pool registered under its own name');
   finally
     Team.Free;
     R.Free;
@@ -1261,7 +1319,9 @@ begin
       Team := MakeTeam(H2, G2, R2, fmToolThenText, 2);
       HostRef2 := H2;
       try
-        CheckTrue(PReg.FindPool('team:default') <> nil, 'override team via override');
+        { H8：按实例唯一名断言（覆盖注册表生效即可）。 }
+        CheckTrue(PReg.FindPool(Team.PoolName) <> nil,
+          'override team via override (' + Team.PoolName + ')');
       finally
         Team.Free;
         R2.Free;
@@ -2455,6 +2515,7 @@ begin
   T.Test('default opts', @TestDefaultOpts);
   T.Test('run fork recent honored', @TestRunForkRecent);
   T.Test('run max_rounds caps', @TestRunMaxRounds);
+  T.Test('H8 teams do not share one pool', @TestTeamsDoNotShareOnePool);
   T.Test('H7 subagent second round has assistant turn', @TestSubagentSecondRoundHasAssistantTurn);
   T.Test('run mailbox redirect', @TestRunMailbox);
   T.Test('run member cancel', @TestRunMemberCancel);

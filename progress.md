@@ -18043,3 +18043,13 @@
 - **负控**：把 helper 改成 `Exit`（不回填）→ 同门精确红（40/1）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 41/0。
 - **实现踩坑（值得记录）**：implementation 段内的过程**前置声明必须显式写 `forward`**；否则 FPC 会在后续 class 方法处报「constructors, destructors and class operators must be methods」这种**指向完全无关位置**的误导错误，我为此排查了 5 轮。
 - **文档**：`docs/runtime/CONTRACT.md` 增 H7 说明（含 forward 踩坑）；GEN 4127→4128。
+
+## 修复 H8 — 所有 team 共享固定池名（并发互杀，2026-11-27）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H8（P1）。
+- **根因**：`FPoolName := 'team:default'` 硬编码，而类型注释（T3）写的是 `RegisterPool('team:<id>' 或调用方命名)`。后果：两个并发 team 共享同一池 —— A 的 `WaitAll` 会等 B 的任务（池级语义）；A 结束 `Shutdown` 关掉共享池 ⇒ B 成员永不执行（`team member missing`）；`ReleasePool` 还会删掉另一活 team 的注册条目。
+- **修法**：`FPoolName := 'team:' + IntToStr(Int64(PtrUInt(Self)))`（与 turn 的 `turn:wave:` 同形，零全局状态），并新增只读 `PoolName` 供门测断言。
+- **门**：`TestTeamsDoNotShareOnePool` —— 同时存活两个 team，断言注册表池数 **+2**（**红门实测 +1**，共享确认）→ `test_team` **42/0/0**（41→42）。
+- **契约变更（不是放宽）**：既有 Q-T2 门与 destroy-releases 门原先断言 `FindPool('team:default')`，那正是缺陷行为；已改为按 `Team.PoolName` 断言（保留「注册表生效」「析构释放条目」的原意，只换名）。
+- **负控**：改回 `'team:default'` → **H8 门与 Q-T2 门同时精确红**（40/2）→ 逐字节恢复（`sha256 -c` 通过）→ 复绿 42/0。
+- **文档**：`docs/runtime/CONTRACT.md` 增 H8 说明；GEN 4128→4129。

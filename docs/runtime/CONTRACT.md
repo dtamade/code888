@@ -142,6 +142,16 @@ function GetState: SessionSnapshot;
 > 账户记账）；拒跨会话 mailbox（成员只归属本 team，`SendMessage` 越界/
 > 空文本/已结束一律 False）。
 
+- **H8（2026-11-26 全仓审查，并发互杀）**：team 池名必须**按实例唯一**。
+  类型注释（T3）写的是 `RegisterPool('team:<id>' 或调用方命名)`，实现却硬编码
+  `'team:default'` ⇒ 所有并发 team 共享一个池：A 的 `WaitAll` 会等 B 的任务
+  （池级语义）；A 结束 `Shutdown` 关掉共享池 ⇒ B 成员永不执行（team member
+  missing）；`ReleasePool` 还会删掉另一活 team 的注册条目。现改为
+  `'team:' + PtrUInt(Self)`（与 turn 的 `turn:wave:` 同形，零全局状态），并新增
+  只读 `PoolName` 供门测断言。门：`TestTeamsDoNotShareOnePool`（两并发 team ⇒
+  注册表池数 +2；**红门实测 +1**）；既有 Q-T2 与 destroy-releases 两门原断言
+  硬编码名，已改为按 `Team.PoolName` 断言（契约变更，非放宽）。
+
 - **H7（2026-11-26 全仓审查，真实 provider 必失败）**：子代理工具循环必须把
   **assistant 回合写回子上下文**。旧实现只追加 `mrTool` 消息，从不追加产生
   `tool_use` 的 assistant 回合（全文 `Role := mrAssistant` 出现 0 次）⇒ 第二轮
