@@ -18095,3 +18095,19 @@
 - **⚠️ 诚实结论：缺陷未能复现**。我把源码改回「先 Write 后 Inc」做负控，**门仍绿**（40 轮都试过）。原因：canned transport 一次性交付，写侧不会长时间阻塞在管道上，`Write 返回 → Inc` 的窗口太窄，且读侧钳 0 会自愈。
 - **因此**：该门定位为**计数不变式门**（守住「pending 终态必须归零」），**不是**本加固的承重证明；加固价值在于把「pending 是上界」变成结构保证，而非修复一个当前可复现的缺陷。此边界已写入 CONTRACT 与提交说明，**没有包装成"已修复缺陷"**。
 - **文档**：`docs/provider/CONTRACT.md` 增 M4 节（含诚实边界）；GEN 4132→4133。
+
+## 修复 H4 — Terminal 从不施加沙箱（最后一个 P0，2026-11-28）
+
+- **来源**：`docs/plans/AUDIT-20261126.md` H4（P0，安全模型失效）。
+- **根因**：`tools.exec.pas` 的 Terminal create 分支只判 `IsEmptySandboxSpec` 就放行，随后 `FPty.Spawn(Path, Args, Cwd, ...)` **直接跑目标**：`path` 可 `/bin/bash`、`cwd` 可 `/`，从不套 bwrap/Landlock，也不校验路径（无 `IsPathSafe`）⇒ 执行权限模型下可完全绕过 `IsHighRiskCommand` 复核、链式拒绝与沙箱约束。
+- **修法（零 core 改动）**：
+  1. `Path`/`Cwd` 必须落在逻辑根内 —— 新增 `TerminalPathInRoot`（core.path `PathNormalize` + `PathWithinRoot`，与 fs.IsPathSafe 同原语；**不跨 tools-impl 互引**，见 check-modules 纪律）；
+  2. **复用 Exec 臂同一套纯函数**施加沙箱：`TryLookPath('bwrap')` 命中 → `BuildBwrapCommand`；否则 `SandboxLandlockAvailable` → `BuildLandlockSpecArgs`（Landlock 自注入子协议，H3 刀刚抽好的纯函数）；两臂都不可用 → **fail-closed 拒绝创建**（复用 `kExecSandboxUnavailable`/`kExecSandboxConfineFailed` 单源文案）。
+- **门**：
+  - `TestTerminalEnforcesSandbox`：越根 Path 拒绝 + 越根 Cwd 拒绝 + 根内正控（防过度拒绝）。
+  - `TestTerminalSandboxBlocksOutsideWrite`：**真机门**——本机 `/usr/bin/bwrap` 可用，根内脚本尝试 `touch /tmp/h4-escape-probe` 必须失败（沙箱生效）；bwrap 缺席则跳过并记录，**不假装通过**。
+  - 既有 4 个 Terminal 门因路径契约变更改用**根内可执行脚本**（`TerminalTestRoot`），这是契约变更不是放宽。
+  - `test_tools` **403/0/0**（401→403）。
+- **负控（两组）**：① 撤 Path 校验 → 精确红（`H4: out-of-root path refused`）；② 撤沙箱包装（直接跑原始目标）→ **4 门同红**，含真机 `H4: sandbox must block writes outside the logical root`。
+- **诚实边界**：内存/CPU 帽在 PTY 面**未布防**（core `TPtyProcess.Spawn` 无对应参数），已记录为待反哺 core 项，**不假装布防**；本刀做到的是沙箱约束 + 路径校验 + fail-closed。
+- **文档**：`docs/tools/CONTRACT.md` 增 H4 节（含诚实边界）；GEN 4133→4135。

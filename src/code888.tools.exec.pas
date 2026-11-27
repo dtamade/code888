@@ -52,6 +52,9 @@ function IsHighRiskCommand(const ACmd: string): Boolean;
 function BuildLandlockSpecArgs(const ALogicalRoot: string;
   const ASpec: TSandboxSpec): TStringArray;
 
+{ H4：Terminal 的 Path/Cwd 越根判定（core.path 原语；不跨 tools-impl 互引）。 }
+function TerminalPathInRoot(const ALogicalRoot, APath: string): Boolean;
+
 { D35 复核 verdict 解析（纯函数；保守：去空白转大写后以 APPROVE 开头
   才算通过，其余一律拒绝，空串拒绝）。 }
 function ParseReviewVerdict(const AText: string): Boolean;
@@ -189,6 +192,8 @@ const
   kExecOverflowSuffix = '.txt';
   kExecProbeTrue = 'true';
   kExecProbeBwrap = 'bwrap';
+  { H4：Terminal 越根文案（与 fs 的 path outside 同义；本单元独立常量避免互引）。 }
+  kTermPathOutsidePrefix = 'path outside logical root: ';
   kExecVerdictApprove = 'APPROVE';
   { D35 风险模式：值单源在 workspace.permission，此处仅兼容别名。 }
   kExecRiskRmRf = code888.workspace.permission.kExecRiskRmRf;
@@ -1166,6 +1171,9 @@ var
   Exp: Boolean;
   B: IJsonBuilder;
   K: Integer;
+  { H4：沙箱包装（bwrap / Landlock 双臂；与 Exec 臂同一套纯函数）。 }
+  LBwrapPath, LWrapPath, LSelf, LSelfExe: string;
+  LWrapArgs: TStringArray;
 begin
   Result := False;
   AResult := Default(TToolResult);
@@ -1210,7 +1218,22 @@ begin
         TerminalCreateRefusedText());
       Exit(False);
     end;
+    { H4（2026-11-26 全仓审查）：**路径必须校验**。
+      旧实现 Path/Cwd 直传 PTY（无 IsPathSafe）⇒ 执行权限模型下可
+      `path=/bin/bash`、`cwd=/`，绕过逻辑根约束。 }
+    if not TerminalPathInRoot(ACtx.LogicalRoot, Path) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+        kTermPathOutsidePrefix + Path);
+      Exit(False);
+    end;
     Cwd := JsonScalarStr(AInput, kTermInKeyCwd, ACtx.LogicalRoot);
+    if not TerminalPathInRoot(ACtx.LogicalRoot, Cwd) then
+    begin
+      AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+        kTermPathOutsidePrefix + Cwd);
+      Exit(False);
+    end;
     Cols := Integer(JsonScalarInt(AInput, kTermInKeyCols, 80));
     Rows := Integer(JsonScalarInt(AInput, kTermInKeyRows, 24));
     Args := nil;
@@ -1227,8 +1250,47 @@ begin
           Args[I] := '';
       end;
     end;
+    { H4 核心（2026-11-26 全仓审查）：**必须真正施加沙箱**。
+      旧实现只判「沙箱规格非空」就放行，随后 `FPty.Spawn` 直接跑目标
+      （path 可 /bin/bash、cwd 可 /），从不套 bwrap/Landlock ⇒ 执行权限模型
+      下可完全绕过 IsHighRiskCommand 复核、链式拒绝与沙箱约束。
+      现复用 Exec 臂的同一套纯函数（BuildBwrapCommand / BuildLandlockSpecArgs），
+      双臂都不可用则 **fail-closed 拒绝创建**（与 Exec 同双拒因文案）。 }
+    if TryLookPath(kExecProbeBwrap, LBwrapPath) then
+    begin
+      LWrapArgs := BuildBwrapCommand(ACtx.Sandbox, Path, Args);
+      LWrapPath := LBwrapPath;
+    end
+    else if SandboxLandlockAvailable then
+    begin
+      { Landlock 臂：以宿主自身为 exe、走自注入子协议（与 Exec 臂同源）。 }
+      LSelf := nextpas.core.fs.ParamStr(0);
+      if not TryLookPath(LSelf, LSelfExe) then
+      begin
+        AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+          kExecSandboxConfineFailed);
+        Exit(False);
+      end;
+      LWrapArgs := BuildLandlockSpecArgs(ACtx.LogicalRoot, ACtx.Sandbox);
+      LWrapArgs[1] := Path;   { 占位槽：真目标 }
+      SetLength(LWrapArgs, Length(LWrapArgs) + Length(Args));
+      for I := 0 to High(Args) do
+        LWrapArgs[Length(LWrapArgs) - Length(Args) + I] := Args[I];
+      LWrapPath := LSelfExe;
+    end
+    else
+    begin
+      { 双拒因 fail-closed（与 Exec 同文案单源）。 }
+      if SandboxLandlockAvailable then
+        AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+          kExecSandboxConfineFailed)
+      else
+        AResult := MakeErrResultCtx(TOOL_TERMINAL, ACtx.LogicalRoot, AInput,
+          kExecSandboxUnavailable);
+      Exit(False);
+    end;
     try
-      S := TerminalSessionCreate(Id, Path, Args, Cwd, Cols, Rows);
+      S := TerminalSessionCreate(Id, LWrapPath, LWrapArgs, Cwd, Cols, Rows);
     except
       on E: Exception do
       begin
@@ -1633,6 +1695,22 @@ begin
   if not Ok then
     Exit(0);
   Result := Eff * 1024 * 1024;
+end;
+
+{ H4：Terminal 的 Path/Cwd 越根判定（core.path 原语，与 fs.IsPathSafe 同源；
+  不跨 tools-impl 互引——impl→impl 禁止，见 check-modules.sh）。 }
+function TerminalPathInRoot(const ALogicalRoot, APath: string): Boolean;
+var
+  Root, P: string;
+begin
+  if (ALogicalRoot = '') or (APath = '') then
+    Exit(False);
+  Root := PathNormalize(ALogicalRoot);
+  if PathIsAbsolute(APath) then
+    P := PathNormalize(APath)
+  else
+    P := PathNormalize(PathJoinN([ALogicalRoot, APath]));
+  Result := PathWithinRoot(Root, P);
 end;
 
 function BuildLandlockSpecArgs(const ALogicalRoot: string;
