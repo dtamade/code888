@@ -172,7 +172,7 @@ var
   LTotal, LSelRow: Integer;
   LGroups: array of Integer;
   LG: TModalGeom;
-  LContentN, LPrevN: Integer;
+  LContentN, LPrevN, LVisible: Integer;
 begin
   if not ARecent.Open then
     Exit;
@@ -184,6 +184,7 @@ begin
   { 外壳走 modal：标题/[x] + 内容 + 动作 + 内右 │/█；内容 = 列表窗 + 预览块。
     滚动数学走 TuiPickerClampTop（语义：跟随选中），拇指数学走 modal Track。 }
   LPrevN := System.Length(AData.PreviewLines);
+  LVisible := kVisRows;
   if LPrevN > 0 then
     LContentN := kVisRows + 1 + LPrevN
   else
@@ -191,9 +192,23 @@ begin
   LG := ModalGeom(ALayout.Scrollback.X, ALayout.Scrollback.Width,
     ALayout.Scrollback.Bottom, ALayout.Scrollback.Y, 64, kVisRows + 8,
     LContentN);
-  LTop := TuiPickerClampTop(AData.ScrollTop, LTotal, kVisRows);
+  { 审查批次1 medium（2026-11-28）：**可见行数必须跟随 ModalGeom 的 ViewH**。
+    旧实现固定用常量 kVisRows（10 行），而 ModalGeom 会把 ViewH 压到可用高
+    （80×20 时 ViewH=8，footer 画在 LG.Y+3+LG.ViewH）⇒ 列表最后两行落在
+    分隔/动作行并被 footer 覆盖；TuiPickerClampTop 仍按 10 行窗，选中第 9/10
+    行时高亮被 footer 盖掉；80×16 时列表更画到盒外。
+    现按 ViewH 计算可见行（有预览时预留 1 + LPrevN 给预览区）。 }
+  if LPrevN > 0 then
+    LVisible := LG.ViewH - 1 - LPrevN
+  else
+    LVisible := LG.ViewH;
+  if LVisible < 1 then
+    LVisible := 1;
+  if LVisible > kVisRows then
+    LVisible := kVisRows;
+  LTop := TuiPickerClampTop(AData.ScrollTop, LTotal, LVisible);
   AData.ScrollTop := LTop;
-  LBottom := LTop + kVisRows - 1;
+  LBottom := LTop + LVisible - 1;
   ModalRenderBox(ABuf, LG,
     SessionPickerTitleRow(AData.Metas,
       AData.Filtered, ARenameMode, ARenameTarget, ARenameFailHint,
@@ -203,7 +218,7 @@ begin
       AData.DeleteArmSel, AData.DeleteFailHint, ARecent.Filter,
       ARecent.Sel), ATheme);
   LRow := LG.Y + 3;
-  LRow := SessionViewPickerListRows(ABuf, LG.X, LRow, LG.Y + 3 + kVisRows,
+  LRow := SessionViewPickerListRows(ABuf, LG.X, LRow, LG.Y + 3 + LVisible,
     LG.ContentW + 2, LTop, LBottom, ARecent.Sel,
     AData.Metas, AData.Filtered, LGroups, ATheme);
   if LPrevN > 0 then

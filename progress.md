@@ -18226,3 +18226,12 @@
   **决定：本条保留为已知 medium，不修**——修复需要先理清 `TEditorLspRequests` 的析构副作用与端口重入路径，属独立一刀，不宜在本批硬塞。**这不影响功能（仅内存泄漏），且强改风险高于收益。**
 - **门的形式（诚实）**：lsp 与 completion 两条都用**源码不变量门**——行为门分别需要两个语言各自可用的服务器 exe（环境依赖）与「pending 置位态下调用 SetFileNames」（`FBox` 私有 + `FEditor=nil` 时 Compute 崩）。不变量门不能替代行为门，但删关键行即精确红，已在门注释与本记录中写明。
 - **踩坑**：① `test_lsp_assembly` 加 `nextpas.core.fs` 时必须放在 `nextpas.core.thread.init` **之后**，否则 `Runtime error 211`（cthreads 未初始化）。② worktree 的 `build/logs/*` 在 `rm -rf build` 后需 `git checkout` 恢复。
+
+## Phase 1 medium 批C — tui.session 修 4 条（2026-11-28）
+
+- **`tree.pas:559`（+439/515）** —— `TTreeCtl.KeyOp` / `SearchKeyOp` / `NavKeyOp` 在 pass-through 路径（树不可见/未聚焦/无项目）**走到末尾而不写 Result**（FPC 不清零）⇒ 公开接口返回栈垃圾。本方法返回值是 **effect 条数**（loop 按 N 逐条发），垃圾值会让 loop 发从未写进 `AEffects` 的记录（函数注释本身已警告「回 1 会让 loop 去发栈垃圾」）。修法：三处入口 `Result := 0`；`LProj < 0` 改 `Exit(0)`。
+- **`view.picker.pas:196`** —— 列表可见窗用常量 `kVisRows`（10 行），忽略 `ModalGeom` 压过的 `ViewH`（80×20 时 ViewH=8，footer 画在 `LG.Y+3+LG.ViewH`）⇒ 列表最后两行落在分隔/动作行被 footer 覆盖；`TuiPickerClampTop` 仍按 10 行窗，选中第 9/10 行时高亮被盖掉；80×16 时画到盒外。修法：按 `ViewH` 算 `LVisible`（有预览时预留 1+LPrevN），列表行范围与 clamp 同用该值。
+- **`confirm.prompt.pas:268`** —— 200 行截断标记 `'…'` **永远落不下**：`AddLine` 在满 200 行时自身丢弃，而调用点正是在 LCount 达 200 时才 AddLine ⇒ write_file/patch 正文超 200 行时只给前 200 行且**无任何截断提示**，用户以为看到全文。修法：正文预算留最后一行给标记（阈值改 `kConfirmBodyMaxLines - 1`）。
+- **门**：`TestTreeAndPromptInvariants`（两组源码不变量）→ `test_tui_session` **278/0/0**。
+- **负控（两组，均精确红）**：① 撤 `SearchKeyOp` 的 `Result := 0` → 红；② 截断阈值改回 `kConfirmBodyMaxLines` → 红。均逐字节恢复（`sha256 -c` 通过）。
+- **踩坑**：`Pos` 窗口长度反复不够（tree 400→1500/2000，confirm 4000→8000；实测 `kConfirmBodyMaxLines - 1` 偏移 6980）。**教训：源码不变量门的窗口要按实测偏移给，不能拍脑袋**。

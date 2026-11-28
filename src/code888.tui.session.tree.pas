@@ -440,6 +440,12 @@ function TTreeCtl.SearchKeyOp(ASlashMenu, ACompletionOpen: Boolean;
   const AEv: TKeyEvent; out AEffects: array of TTuiEffect;
   out AHandled: Boolean): Integer;
 begin
+  { 审查批次1 medium（2026-11-28）：**Result 必须初始化**。
+    `SessionTreeSearchKeyOp` 在树不可见/未聚焦时返回 `tsoPass`，而本 case
+    没有该分支 ⇒ 走到函数末尾而 Result 是栈垃圾。本方法返回值是
+    **effect 条数**（loop 按 N 逐条发），垃圾值会让 loop 发从未写进 AEffects
+    的记录（同函数注释已警告「回 1 会让 loop 去发栈垃圾」）。 }
+  Result := 0;
   AHandled := False;
   case SessionTreeSearchKeyOp(FTreeSearch, (Visible or FDrawerOpen) and
     (not ASlashMenu) and (not ACompletionOpen), FState^.Tree.Filter, AEv) of
@@ -518,6 +524,8 @@ function TTreeCtl.NavKeyOp(ASlashMenu, ACompletionOpen: Boolean;
 var
   LProj: Integer;
 begin
+  { 同上：`SessionTreeKeyOp` 在非树域返回 `troPass`，本 case 无该分支。 }
+  Result := 0;
   AHandled := False;
   case SessionTreeKeyOp((Visible or FDrawerOpen) and (FState^.Composer.Input.Text = '') and
     (not ASlashMenu) and (not ACompletionOpen), AEv,
@@ -557,7 +565,7 @@ begin
       begin
         LProj := CursorProject;
         if LProj < 0 then
-          Exit;
+          Exit(0);   { 无项目：不吞键、零 effect }
         if FTreeProjects[LProj].Collapsed then
         begin
           { 折叠态：← 无操作、→ 展开（翻转即展开） }
@@ -603,6 +611,10 @@ var
   end;
 
 begin
+  { 审查批次1 medium（2026-11-28）：**Result 必须初始化**（同 SearchKeyOp/
+    NavKeyOp 的理由：本方法是公开接口，声称返回 effect 条数，而
+    pass-through 路径会走到末尾不写 Result）。 }
+  Result := 0;
   { L4 抽屉键路（Tree rect 为空时才有意义；宽屏 Ctrl+B 落后续键路，
     不吞编辑器 readline 键）。开时：搜索段先行（聚焦中 Esc 先退聚焦），
     随后 Esc 关 / Tab 环内吞 / Ctrl+B 关，其余走树搜索/导航（强制 active，
