@@ -275,7 +275,13 @@ begin
       AddLine(Result, System.Copy(L, LPos + 1, LSeg));
       Inc(LPos, LSeg);
       Inc(LCount);
-      if LCount >= kConfirmBodyMaxLines then
+      { 审查批次1 medium（2026-11-28）：**标记必须留得下**。
+        旧实现在 LCount 已达 kConfirmBodyMaxLines 时才 AddLine('…')，而
+        此时 Result 已有 200 行、AddLine 自身 `if N >= kConfirmBodyMaxLines
+        then Exit` 直接丢弃 ⇒ write_file/patch 正文超 200 行时**只给前 200 行
+        且无任何截断提示**，用户以为看到的是全文。
+        修法：正文预算留最后一行给标记（阈值 -1 时提前落 '…'）。 }
+      if LCount >= kConfirmBodyMaxLines - 1 then
       begin
         AddLine(Result, '…');
         Exit;

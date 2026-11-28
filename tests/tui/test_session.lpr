@@ -3199,6 +3199,60 @@ end;
   ② SessionModalSearchBackspace 按码点退格（旧按字节 ⇒ 中文被撕成非法 UTF-8）
   ③ SessionConfirmBoxBackspace 同上
   ④ SessionConfirmDenyNormalize 截断不劈开码点 + 追加守卫按字节预算 }
+{ Phase1 medium 批C（2026-11-28）：2 组不变量门。
+  ① TTreeCtl.KeyOp/SearchKeyOp/NavKeyOp 的 Result 必须初始化
+     （旧实现 pass-through 路径返回栈垃圾 ⇒ loop 按 N 发从未写入的 effect）
+  ② WrapPromptBody 的 200 行截断标记必须落得下（旧实现 AddLine 丢弃它） }
+procedure TestTreeAndPromptInvariants;
+var
+  Src, Body: string;
+  LPos, LEnd: Integer;
+begin
+  { ① tree KeyOp 三个入口都要有 Result := 0 }
+  Src := '';
+  if FileExists('src/code888.tui.session.tree.pas') then
+    Src := ReadFileText('src/code888.tui.session.tree.pas')
+  else if FileExists('../../src/code888.tui.session.tree.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.tree.pas');
+  if Src <> '' then
+  begin
+    LPos := Pos('function TTreeCtl.SearchKeyOp(', Src);
+    CheckTrue(LPos > 0, 'SearchKeyOp found');
+    Body := Copy(Src, LPos, 1500);
+    CheckTrue(Pos('Result := 0;', Body) > 0,
+      'SearchKeyOp must initialize Result (pass-through would return stack garbage)');
+    LPos := Pos('function TTreeCtl.NavKeyOp(', Src);
+    CheckTrue(LPos > 0, 'NavKeyOp found');
+    Body := Copy(Src, LPos, 1500);
+    CheckTrue(Pos('Result := 0;', Body) > 0, 'NavKeyOp must initialize Result');
+    LPos := Pos('function TTreeCtl.KeyOp(', Src);
+    CheckTrue(LPos > 0, 'KeyOp found');
+    Body := Copy(Src, LPos, 2000);
+    CheckTrue(Pos('Result := 0;', Body) > 0, 'KeyOp must initialize Result');
+  end
+  else
+    CheckTrue(True, 'tree source not reachable; skipped');
+
+  { ② 截断标记预算：阈值必须是 kConfirmBodyMaxLines - 1 }
+  Src := '';
+  if FileExists('src/code888.tui.session.confirm.prompt.pas') then
+    Src := ReadFileText('src/code888.tui.session.confirm.prompt.pas')
+  else if FileExists('../../src/code888.tui.session.confirm.prompt.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.confirm.prompt.pas');
+  if Src <> '' then
+  begin
+    LPos := Pos('function WrapPromptBody(', Src);
+    CheckTrue(LPos > 0, 'WrapPromptBody found');
+    Body := Copy(Src, LPos, 8000);
+    LEnd := Pos('kConfirmBodyMaxLines - 1', Body);
+    CheckTrue(LEnd > 0,
+      'truncation marker needs the reserved line (kConfirmBodyMaxLines - 1) ' +
+      'else AddLine drops the marker and the body is silently cut');
+  end
+  else
+    CheckTrue(True, 'prompt source not reachable; skipped');
+end;
+
 procedure TestSessionMediumBatchA;
 var
   M: TTuiModalState;
@@ -13543,6 +13597,7 @@ begin
   T.Test('side cap keeps subagents (b1)', @TestSideRecentToolsCapKeepsSubagents);
   T.Test('review session-accept ordering (b4)', @TestReviewSessionAcceptOrderingInvariant);
   T.Test('session medium batch A (m)', @TestSessionMediumBatchA);
+  T.Test('tree and prompt invariants (m)', @TestTreeAndPromptInvariants);
   T.Test('confirm wrap body count stable (b1)', @TestConfirmWrapBodyCountStable);
   T.Test('pointer drag hit reset invariant (b2)', @TestPointerDragHitResetInvariant);
   T.Test('overlay aggregates all panels (b2)', @TestOverlayActiveAggregatesAllExclusivePanels);
