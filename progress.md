@@ -18182,3 +18182,24 @@
 - **门的形式（诚实标注）**：两条的完整行为门分别需构造 `TPointerCtl`（14 依赖）/`TKeyRouteCtl`（20 依赖）且全非 nil，成本与脆弱度不成比例。故改用**源码不变量门**（断言复位点/聚合项存在）——不能替代行为门，但删掉关键行即精确红。已写进 CONTRACT 与门注释，不假装是行为门。
 - **负控**：① 撤 `DragHit := shNone` → 精确红；② 撤 `Doctor.Open`/`PermReview.Open` 两行 → 精确红。均逐字节恢复（`sha256 -c` 通过）。
 - `test_tui_session` **275/0/0**；GEN 4139→4141。
+
+## Phase 1 批次4 — 修 high：review session-accept 先落账（2026-11-28）
+
+- **缺陷 `tui.session.view.review.pas:301`** —— `SessionViewReviewNoteSession` 在
+  restore **之前**执行，而 restore 失败分支只置 `Decision := rdNone`、**不回滚
+  `ASessionAccept`** ⇒ 用户按 s（本会话免问）后若 restore 失败（bridge 不可用/
+  抛错），本会话之后每次 `/review` 都被 `SessionViewReviewDiscover` 判「已接受」
+  而**静默跳过复核**（fail-open，变更不再复核）。
+- **修法**：先只记意向 `LAcceptIntent := (Decision = rdSessionAccept)`，restore
+  全部成功后才 `SessionViewReviewNoteSession(ASessionAccept, rdSessionAccept)`。
+- **门**：`TestReviewSessionAcceptOrderingInvariant` —— 源码顺序不变量（断言
+  `NoteSession` 的延迟形式出现在 `AOnRestore(Patch);` **之后**）。
+  **门的形式（诚实）**：行为门需 `of object` 回调，FPC 下 `@Obj.Method` /
+  `TMethod` 转换 / 直接赋同类型变量三种写法实测均丢 Self 或报类型错，脆弱度
+  不成比例，故用顺序不变量门。挪回旧位置即红。
+- **负控**：删掉延迟落账 → 精确红（`must be recorded via the deferred form`）
+  → 逐字节恢复（`sha256 -c` 通过）→ 复绿 **276/0**。
+- **踩坑**：`Pos` 窗口 4000 字节不够（实测 `AOnRestore` 偏移 ~6187），改 12000。
+- **环境事故（非代码问题）**：磁盘写满期间旧 worktree 的 `.ppu` 损坏，导致
+  `test_tui_session` 在**基线也崩溃**（RC=217）。已重建 worktree 干净编译，
+  基线 275/0、我的版本 276/0 均通过。**这类崩溃不可归因于代码，必须先重建再判**。
