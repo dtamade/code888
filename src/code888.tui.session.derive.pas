@@ -69,10 +69,14 @@ var
   LSeen: Integer;
   LFound: Boolean;
   LI: Integer;
+  LCapReached: Boolean;
 begin
   Result := Default(TTuiSideExt);
+  LCapReached := False;
   for LM := System.Length(ASnap.Messages) - 1 downto 0 do
   begin
+    if LCapReached then
+      Break;
     for LP := System.Length(ASnap.Messages[LM].Parts) - 1 downto 0 do
       if ASnap.Messages[LM].Parts[LP].Kind = pkToolUse then
       begin
@@ -91,8 +95,17 @@ begin
           LSeen := System.Length(Result.RecentTools);
           System.SetLength(Result.RecentTools, LSeen + 1);
           Result.RecentTools[LSeen] := LName;
+          { 审查批次1 high-1（2026-11-28）：**封顶不得退出整个函数**。
+            旧实现此处 `Exit`，而下方 `Result.Subagents := ...`（子代理归并）
+            在两层循环之后 ⇒ 会话里出现第 8 个不同工具名（bash/read/edit/
+            write/grep/glob/todo/plan 常规配置即可）后，Subagents 永远为 nil，
+            右栏 subagents 面板与 svSubagents 子视图从此恒空且无提示。
+            改为置标志并跳出两层循环，让归并恒执行。 }
           if System.Length(Result.RecentTools) >= kMaxRecentTools then
-            Exit;
+          begin
+            LCapReached := True;
+            Break;
+          end;
         end;
       end;
   end;

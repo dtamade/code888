@@ -242,6 +242,12 @@ var
   L: string;
 begin
   Result := nil;
+  { 审查批次1 high-2（2026-11-28）：**LCount 必须初始化**。
+    FPC 不初始化局部整型（未开 -Ct/-Sa）⇒ LCount 为栈垃圾。一旦该槽位残留
+    ≥ kConfirmBodyMaxLines（200），权限确认卡正文在**第一个换行段**后就截断
+    并显示 '…'：用户只看到一条长命令/补丁的头一小段，却按「允许一次」批准
+    整条命令（默认选中项就是允许一次）。既非确定，又直接落在安全审阅面上。 }
+  LCount := 0;
   if AWidth < 1 then
     AWidth := 1;
   for I := 0 to System.Length(ALines) - 1 do

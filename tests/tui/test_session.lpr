@@ -53,6 +53,7 @@ uses
   code888.tui.session.input,
   code888.tui.session.escarm,
   code888.tui.session.derive,
+  code888.tui.session.confirm.prompt,
   code888.runtime.breakpoint,
   code888.tui.session.state,
   code888.tui.session.export,
@@ -3053,6 +3054,93 @@ begin
 end;
 
 { S26 右栏 Context：从快照派生 RecentTools（去重、从后往前、限 8 个） }
+{ 审查批次1 high-1：**RecentTools 封顶不得跳过子代理归并**。
+  根因：封顶处用 `Exit` 直接返回整个函数，而 `Result.Subagents := ...` 在两层
+  循环之后（derive.pas:102）⇒ 会话里出现第 8 个不同工具名后，Subagents 永远为
+  nil，右栏 subagents 面板与 svSubagents 子视图从此恒空且无提示。
+  常规配置（bash/read/edit/write/grep/glob/todo/plan）就能触发。
+  既有门测只用 2 个工具，抓不到。 }
+{ 审查批次1 high-2：**WrapPromptBody 的行计数必须初始化**。
+  FPC 不初始化局部整型 ⇒ 旧实现 LCount 为栈垃圾值；一旦残留 ≥200，确认卡正文
+  在第一个换行段后就截断并显示 '…'，用户只看到长命令的头一小段却按「允许一次」
+  批准整条命令（默认选中项）。本门：同一输入反复调用 200 次，结果必须恒等
+  且不被意外截断（脏栈值会让结果随调用次序漂移）。 }
+procedure DirtyStack(ADepth: Integer);
+var
+  LFrame: array[0..63] of Integer;
+  I: Integer;
+begin
+  for I := 0 to 63 do
+    LFrame[I] := 200 + ADepth;   { 刻意写 200+：模拟 LCount 读到脏值 }
+  if ADepth > 0 then
+    DirtyStack(ADepth - 1);
+  { 让 LFrame 活到返回后，防止被优化掉 }
+  if LFrame[0] = 0 then
+    WriteLn(StdErr, 'dirty-stack never');
+end;
+
+procedure TestConfirmWrapBodyCountStable;
+var
+  Lines: TStringArray;
+  R: TStringArray;
+  I: Integer;
+  FirstLen: Integer;
+begin
+  { 先把栈「弄脏」：递归 12 层、每层占一个含大整型数组的帧并写入 200+，
+    再调用 WrapPromptBody。未初始化 LCount 会读到底层残留值（≥200）而在第一段
+    后就截断——这是能稳定复现该缺陷的方式（单纯重复调用不脏栈时不会触发）。 }
+  DirtyStack(12);
+  { 50 行正文（远小于 200 行帽）：任何一次调用都必须完整保留。 }
+  System.SetLength(Lines, 50);
+  for I := 0 to 49 do
+    Lines[I] := 'line-' + IntToStr(I);
+  R := code888.tui.session.confirm.prompt.WrapPromptBody(Lines, 40);
+  FirstLen := System.Length(R);
+  CheckEqual(Int64(50), Int64(FirstLen),
+    'short body must not be truncated (dirty LCount would truncate early)');
+  { 反复调用：结果必须稳定（脏栈值会随栈内容漂移）。 }
+  for I := 1 to 200 do
+  begin
+    R := code888.tui.session.confirm.prompt.WrapPromptBody(Lines, 40);
+    if System.Length(R) <> FirstLen then
+      Break;
+  end;
+  CheckEqual(Int64(FirstLen), Int64(System.Length(R)),
+    'wrap result must be stable across repeated calls');
+end;
+
+procedure TestSideRecentToolsCapKeepsSubagents;
+var
+  Snap: TSessionSnapshot;
+  Side: TTuiSideExt;
+  I: Integer;
+  Names: array[0..8] of string;
+begin
+  Snap := MakeSnap('cap-sub');
+  { 8 个不同工具（触发封顶）+ 1 个 run_agent（子代理来源）。 }
+  Names[0] := 'bash'; Names[1] := 'read'; Names[2] := 'edit';
+  Names[3] := 'write'; Names[4] := 'grep'; Names[5] := 'glob';
+  Names[6] := 'todo'; Names[7] := 'plan'; Names[8] := TOOL_RUN_AGENT;
+  System.SetLength(Snap.Messages, 9);
+  for I := 0 to 8 do
+  begin
+    System.SetLength(Snap.Messages[I].Parts, 1);
+    Snap.Messages[I].Parts[0].Kind := pkToolUse;
+    if Names[I] = TOOL_RUN_AGENT then
+      Snap.Messages[I].Parts[0].ToolUse := MakeToolCall('cap-sub-1',
+        TOOL_RUN_AGENT, '{"prompt":"cap probe"}', tsPending)
+    else
+      Snap.Messages[I].Parts[0].ToolUse := MakeToolCall('cap-' + IntToStr(I),
+        Names[I], '{}', tsCompleted);
+  end;
+  Side := code888.tui.session.derive.TuiSideFromSnapshot(Snap);
+  CheckEqual(Int64(CODE888_TUI_MAX_RECENT_TOOLS),
+    Int64(System.Length(Side.RecentTools)), 'recent tools capped');
+  CheckTrue(System.Length(Side.Subagents) >= 1,
+    'cap must NOT skip subagent merge (got ' +
+    IntToStr(System.Length(Side.Subagents)) + ' subagents)');
+end;
+
 procedure TestSideFromSnapshot;
 var
   Snap: TSessionSnapshot;
@@ -13289,6 +13377,8 @@ begin
   T.Test('editor home/end word-move (S38+3)', @TestEditorHomeEndWordMove);
   T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
+  T.Test('side cap keeps subagents (b1)', @TestSideRecentToolsCapKeepsSubagents);
+  T.Test('confirm wrap body count stable (b1)', @TestConfirmWrapBodyCountStable);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
   T.Test('todo explicit snapshot (k22)', @TestTodoExplicitSnapshot);
   T.Test('todo priority snapshot (b2)', @TestTodoPrioritySnapshot);

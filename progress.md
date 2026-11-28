@@ -18146,3 +18146,31 @@
 - **纠错 1（磁盘不是阻塞项）**：此前两次「全量跑批空日志 / RC=2」被我归因为磁盘不足，实际是**我自己的 `tail`/`head` 管道提前关闭 + 瞬时 IO 抖动**。证据：最近 4 次全量（3958/3959/3960 通过）在 **6.5–12G 空闲**下**全部 RC=0**；我的产物只占 `build/` **300M**，宿主 119G 占用属**另一会话**（proxy888 活跃编译，`ppcx64` 实测在跑）。⇒ **全量跑批照常执行，不降标准**；此前提出的「跳过全量只跑模块门」是降标准，已收回。
 - **纠错 2（「P0 清零」表述过宽）**：准确说法是「**已审 44 单元内**的 P0 全部清零」。全仓 **344 单元，深度审查仅 44 = 13%**；未覆盖 **300 单元 = 87%**，其中 `tui` **163 单元 / 100,627 行**是最大面。13% 挖出 15 个 high ⇒ 剩余 87% 大概率仍有 high，当前**不能**读成「全仓零 high」。
 - **落盘**：`docs/plans/AUDIT-20261126.md` 顶部新增「⚠️ 覆盖率与结论边界」段（含未覆盖模块按行数排序表 + 两条纠错），使任何人读清单时不会误判完成度。
+
+## Phase 1 批次1 — tui.session 审查 + 修两处 high（2026-11-28）
+
+- **审查方式**：4 路并行子代理逐文件读完 `tui.session` 全部 58 单元（34,631 行），
+  我逐条 `grep -n` 复核 high。**共 43 条（6 high / 24 medium / 13 low）**。
+- **本刀修 2 条 high**：
+  1. **`tui.session.derive.pas:95`** —— `RecentTools` 封顶处用 `Exit` 退出**整个函数**，
+     而 `Result.Subagents := ...`（子代理归并）在两层循环之后 ⇒ 会话出现第 8 个不同
+     工具名（bash/read/edit/write/grep/glob/todo/plan 常规配置即可）后，`Subagents`
+     永远 nil，右栏 subagents 面板与 `svSubagents` 子视图**从此恒空且无提示**。
+     既有门测只用 2 个工具，抓不到。修法：置 `LCapReached` 标志 + 跳出两层循环。
+  2. **`tui.session.confirm.prompt.pas:241`** —— `WrapPromptBody` 的 `LCount` 声明后
+     **从未初始化**（FPC 不清零局部整型）⇒ 栈垃圾 ≥200 时，权限确认卡正文在
+     **第一个换行段**后就截断显示 '…'，用户只看到长命令的头一小段，却按
+     「允许一次」批准整条命令（默认选中项）。**这是安全审阅面的 fail-open**。
+     修法：入口 `LCount := 0;`。
+- **门**：`TestSideRecentToolsCapKeepsSubagents`（8 工具 + run_agent ⇒ 断言封顶后
+  Subagents 仍 ≥1）+ `TestConfirmWrapBodyCountStable`（**先 `DirtyStack(12)` 弄脏栈**
+  再断言 50 行正文完整且 200 次重复调用稳定）→ `test_tui_session` **273/0/0**。
+- **负控（两处都精确红）**：
+  1. 恢复 `Exit` → `cap must NOT skip subagent merge (got 0 subagents)`；
+  2. 撤 `LCount := 0` → **仅当栈被弄脏时**才红（`expected: 50 actual: 2`）。
+     **重要经验**：单纯重复调用**不**脏栈，负控不会红——必须显式弄脏栈才能稳定
+     复现未初始化缺陷。这也解释了这类缺陷为何长期逃过门测。
+- **踩到的坑（已修）**：① 我一直在改 `tests/tui/test_session.lpr`，却跑
+  `make test_session`——那是 **`tests/session/test_session.lpr`**（259 门，另一个套件）；
+  tui 的正确目标是 **`test_tui_session`**（273 门）。② `TTuiSessionSide` 应为
+  `TTuiSideExt`；`tsDone` 应为 `tsCompleted`。
