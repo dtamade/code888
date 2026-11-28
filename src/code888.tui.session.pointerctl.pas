@@ -733,7 +733,9 @@ begin
     (FSelection.Anchor.Y = FSelection.Head.Y) then
   begin
     SessionViewSelClear(FSelection);
-    ModalActionAtRow(FClick.DownPos.X, FClick.DownViewY);
+    { 用按下时的原始 buffer 列（DownPos.X 是块内逻辑列，SessionViewLocatePos
+      还会再减左树宽度 ⇒ 减两次：左树可见时变负、命中失败）。 }
+    ModalActionAtRow(FClick.DownBufX, FClick.DownViewY);
   end;
   if FSelection.Active then
     CopyToClipboard(SelectedText);
@@ -741,7 +743,10 @@ end;
 
 procedure TPointerCtl.MouseDownCb(AX, AY: Integer; ANowMs: Int64);
 begin
+  { 审查批次1 medium（2026-11-28）：记下按下时的**原始 buffer 列**，
+    供 MouseUpCb 的单击根块路径使用（DownPos.X 是逻辑列，不能复用）。 }
   MouseDown(AX, AY, ANowMs);
+  FClick.DownBufX := AX;
 end;
 
 procedure TPointerCtl.MouseDragCb(AX, AY: Integer);

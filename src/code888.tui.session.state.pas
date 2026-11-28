@@ -22,6 +22,7 @@ uses
   nextpas.core.tui.base,
   nextpas.core.tui.buffer,
   nextpas.core.text.builder,
+  nextpas.core.text.utf8,   { 退格按码点（UTF8TrimLastChar 单源） }
   code888.session.core,
   code888.protocol,
   code888.runtime.retry,
@@ -181,6 +182,12 @@ TSessionClick = record
   Count: Integer;
   LastMs: Int64;
   DownPos: TPosition;
+  { 审查批次1 medium（2026-11-28）：**按下时的原始 buffer 列**。
+    DownPos.X 是块内逻辑列（MouseToLogical 已减去主列偏移），而
+    ModalActionAtRow 的 AX 契约是 buffer 列（SessionViewLocatePos 还会再减
+    左树宽度）⇒ 复用 DownPos.X 会把列减两次：左树可见时变负、命中失败，
+    单击用户根块既不开模态也不展开折叠摘要。此处独立保存原始列。 }
+  DownBufX: Integer;
   DownViewY: Integer;
   SelActive: Boolean;
 end;
@@ -892,9 +899,12 @@ end;
 
 procedure SessionModalSearchBackspace(var AModal: TTuiModalState);
 begin
-  if AModal.Search <> '' then
-    AModal.Search := System.Copy(AModal.Search, 1,
-      System.Length(AModal.Search) - 1);
+  { 审查批次1 medium（2026-11-28）：**按码点退格**。
+    旧实现 `Copy(..., Length-1)` 按字节删尾，而追加侧用 `UTF8EncodeToStr(AEv.Ch)`
+    ⇒ 输入中文/emoji 后一次退格只剩半个码点：过滤行画出非法 UTF-8（乱码/宽度
+    算错），`SessionExportSearchHits` 的 Pos 匹配永久失配（0 命中且用户无法理解）。
+    改用 core `UTF8TrimLastChar`（与 tui.memo 同一单源）。 }
+  AModal.Search := UTF8TrimLastChar(AModal.Search);
   AModal.SearchSel := 0;
 end;
 
@@ -1197,9 +1207,30 @@ end;
 
 function SessionConfirmDenyNormalize(const AFeedback: string;
   ACapBytes: Integer): string;
+var
+  LCut: Integer;
 begin
-  Result := nextpas.core.text.conv.Trim(
-    Copy(AFeedback, 1, ACapBytes));
+  { 审查批次1 medium（2026-11-28）：**按码点边界截断**。
+    旧实现 `Copy(AFeedback, 1, ACapBytes)` 按字节切，而追加守卫只比「追加前
+    长度 < 200」⇒ 199 字节时再追加 3 字节汉字得 202，Copy(…,200) 正好切在
+    汉字中间：拒因以非法 UTF-8 进 deny payload（`'deny'#10+Feedback` 原样
+    下行），下游日志/JSON/回显出现替换符或被编码器拒绝。
+    修法：截到 ACapBytes 后回退到最近的码点边界（最多回退 3 字节）。 }
+  LCut := ACapBytes;
+  if (LCut <= 0) or (LCut > System.Length(AFeedback)) then
+    LCut := System.Length(AFeedback)
+  else if (Byte(AFeedback[LCut]) and $C0) = $80 then
+  begin
+    { **只在切点落在多字节序列中间时回退**（纯 ASCII 时不动，保持既有
+      「截到帽值」语义）。从 LCut 向前跳过续字节，再跳过一个起始字节。
+      例：198 ASCII + 3 字节汉字（总 201），帽 200 ⇒ 第 200 字节是汉字第 2
+      字节（续字节）→ 回退到 199（起始字节）→ 再回退到 198（汉字之前）。 }
+    while (LCut > 0) and ((Byte(AFeedback[LCut]) and $C0) = $80) do
+      Dec(LCut);
+    if LCut > 0 then
+      Dec(LCut);
+  end;
+  Result := nextpas.core.text.conv.Trim(Copy(AFeedback, 1, LCut));
 end;
 
 procedure SessionConfirmBoxInit(var ABox: TSessionConfirmBox);
@@ -1318,9 +1349,8 @@ end;
 
 procedure SessionConfirmBoxBackspace(var ABox: TSessionConfirmBox);
 begin
-  if ABox.Feedback <> '' then
-    ABox.Feedback := System.Copy(ABox.Feedback, 1,
-      System.Length(ABox.Feedback) - 1);
+  { 同上：按码点退格，避免拒因串被撕成非法 UTF-8 后进 deny payload。 }
+  ABox.Feedback := UTF8TrimLastChar(ABox.Feedback);
 end;
 
 procedure SessionConfirmBoxClearFeedback(var ABox: TSessionConfirmBox);
