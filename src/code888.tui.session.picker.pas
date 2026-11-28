@@ -11,6 +11,7 @@ interface
 
 uses
   nextpas.core.base,
+  nextpas.core.text.utf8,   { 退格按码点 }
   code888.session.core,
   code888.tui.app;
 
@@ -518,7 +519,10 @@ end;
 procedure SessionPickerFilterBackspace(var AFilter: string);
 begin
   if AFilter <> '' then
-    AFilter := System.Copy(AFilter, 1, System.Length(AFilter) - 1);
+    { 审查批次1 medium：按码点退格（追加侧是 UTF8 原样）——
+    旧实现按字节删尾，输入中文后过滤串非法 UTF-8：标题行显示坏字节，
+    `TuiPickerRowMatches` 的 Pos 永远不中（表现为「无匹配」，只能 Esc 清空）。 }
+  AFilter := UTF8TrimLastChar(AFilter);
 end;
 
 procedure SessionPickerHome(var ARecent: TTuiRecentState;

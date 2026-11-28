@@ -55,6 +55,7 @@ uses
   code888.tui.session.derive,
   code888.tui.session.keyroute,
   code888.tui.session.confirm.prompt,
+  code888.tui.session.confirm.types,
   code888.runtime.breakpoint,
   code888.tui.session.state,
   code888.tui.session.export,
@@ -3193,6 +3194,56 @@ end;
   TMethod 转换 / 直接赋同类型变量三种写法都会丢 Self 或报类型错（实测多轮），
   脆弱度不成比例。故用**顺序不变量门**：断言 NoteSession 的延迟形式出现在
   AOnRestore 调用之后。挪回旧位置即红。 }
+{ Phase1 medium 批A（2026-11-28）：4 条修复的门测。
+  ① ToolRisk 未知工具必须 crSensitive（旧实现末行 crSafe ⇒ 权限面 fail-open）
+  ② SessionModalSearchBackspace 按码点退格（旧按字节 ⇒ 中文被撕成非法 UTF-8）
+  ③ SessionConfirmBoxBackspace 同上
+  ④ SessionConfirmDenyNormalize 截断不劈开码点 + 追加守卫按字节预算 }
+procedure TestSessionMediumBatchA;
+var
+  M: TTuiModalState;
+  Box: TSessionConfirmBox;
+  R: string;
+  LFeedback: string;
+begin
+  { ① 未知工具（MCP/子代理）无桥理由 ⇒ 必须敏感。 }
+  CheckEqual(Ord(crSensitive),
+    Ord(ToolRisk('mcp__some_server__tool', '{}', '')),
+    'unknown tool must be crSensitive (fail-closed)');
+  { 白名单读类仍安全（防过度收紧）。 }
+  CheckEqual(Ord(crSafe),
+    Ord(ToolRisk('ReadFile', '{}', '')),
+    'read-only tool stays crSafe');
+
+  { ② modal 搜索退格：中文 3 字节，一次退格应删整个码点。 }
+  M := Default(TTuiModalState);
+  M.Search := 'ab' + UTF8EncodeToStr(LongWord($4E2D));   { 'ab中' }
+  code888.tui.session.state.SessionModalSearchBackspace(M);
+  CheckEqual('ab', M.Search,
+    'modal search backspace must delete a whole code point (got len ' +
+    IntToStr(System.Length(M.Search)) + ')');
+
+  { ③ confirm 拒因退格：同上。 }
+  Box := Default(TSessionConfirmBox);
+  Box.Feedback := 'x' + UTF8EncodeToStr(LongWord($6587));   { 'x文' }
+  code888.tui.session.state.SessionConfirmBoxBackspace(Box);
+  CheckEqual('x', Box.Feedback, 'confirm feedback backspace deletes a code point');
+
+  { ④ deny 理由按字节帽截断，但不得劈开码点。 }
+  { 构造：198 个 ASCII + 一个 3 字节汉字 = 201 字节。帽 200 ⇒ 字节切会正好
+    落在汉字第 2 字节（孤立续字节），码点边界切则回退到 198。 }
+  LFeedback := StringOfChar('a', 198) + UTF8EncodeToStr(LongWord($4E2D));
+  R := code888.tui.session.state.SessionConfirmDenyNormalize(LFeedback, 200);
+  CheckTrue(System.Length(R) <= 200,
+    'deny reason must respect the byte cap (got ' + IntToStr(System.Length(R)) + ')');
+  CheckEqual(Int64(198), Int64(System.Length(R)),
+    'deny reason falls back to the last code point boundary (198 ASCII bytes)');
+  { 结果必须是合法 UTF-8：尾部不得是孤立的续字节。 }
+  if R <> '' then
+    CheckTrue((Byte(R[System.Length(R)]) and $C0) <> $80,
+      'truncated deny reason must end on a code point boundary');
+end;
+
 procedure TestReviewSessionAcceptOrderingInvariant;
 var
   Src, Body: string;
@@ -13491,6 +13542,7 @@ begin
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('side cap keeps subagents (b1)', @TestSideRecentToolsCapKeepsSubagents);
   T.Test('review session-accept ordering (b4)', @TestReviewSessionAcceptOrderingInvariant);
+  T.Test('session medium batch A (m)', @TestSessionMediumBatchA);
   T.Test('confirm wrap body count stable (b1)', @TestConfirmWrapBodyCountStable);
   T.Test('pointer drag hit reset invariant (b2)', @TestPointerDragHitResetInvariant);
   T.Test('overlay aggregates all panels (b2)', @TestOverlayActiveAggregatesAllExclusivePanels);

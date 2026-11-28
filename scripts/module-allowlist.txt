@@ -2785,6 +2785,7 @@ code888.tui.session.input	code888.tui.session.confirm.types	baseline	-
 code888.tui.session.input	code888.tui.session.state	baseline	-
 code888.tui.session.input	code888.tui.sessiontree	baseline	-
 code888.tui.session.input	code888.tui.slash	baseline	-
+code888.tui.session.input	nextpas.core.text.utf8	baseline	-
 code888.tui.session.input	nextpas.core.tui.event	baseline	-
 code888.tui.session.input	nextpas.core.tui.widget.input_editor	baseline	-
 code888.tui.session.keyroute	code888.tui.app	baseline	-
@@ -2901,6 +2902,7 @@ code888.tui.session.picker	code888.tui.app	baseline	-
 code888.tui.session.picker	nextpas.core.base	baseline	-
 code888.tui.session.picker	nextpas.core.fs.path	baseline	-
 code888.tui.session.picker	nextpas.core.text.conv	baseline	-
+code888.tui.session.picker	nextpas.core.text.utf8	baseline	-
 code888.tui.session.pickerctl	code888.protocol.types	baseline	-
 code888.tui.session.pickerctl	code888.session	baseline	-
 code888.tui.session.pickerctl	code888.tui.app	baseline	-
@@ -2968,6 +2970,7 @@ code888.tui.session.state	code888.tui.tree.nav	baseline	-
 code888.tui.session.state	nextpas.core.base	baseline	-
 code888.tui.session.state	nextpas.core.text.builder	baseline	-
 code888.tui.session.state	nextpas.core.text.conv	baseline	-
+code888.tui.session.state	nextpas.core.text.utf8	baseline	-
 code888.tui.session.state	nextpas.core.tui.base	baseline	-
 code888.tui.session.state	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.statusbar	code888.tui.app	baseline	-

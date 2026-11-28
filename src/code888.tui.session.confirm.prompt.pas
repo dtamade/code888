@@ -31,6 +31,10 @@ function WrapPromptBody(const ALines: TStringArray;
 
 function ConfirmRiskText(ARisk: TConfirmRisk): string;
 
+{ 工具风险分级（纯函数；未知工具 fail-closed 判 crSensitive）。
+  导出供门测直驱——权限面判定必须可测。 }
+function ToolRisk(const ATool, AInput, AReason: string): TConfirmRisk;
+
 const
   kConfirmBodyMaxLines = 200;
 
@@ -139,13 +143,15 @@ begin
   if (ATool = TOOL_WRITEFILE) or (ATool = TOOL_APPLYPATCH) or
     (ATool = TOOL_FETCHURL) then
     Exit(crSensitive);
-  { tool 名可能是子代理/内部工具；默认敏感，读/列目录安全。 }
+  { 审查批次1 medium（2026-11-28）：**未知工具必须默认敏感**（fail-closed）。
+    注释本就写「默认敏感」，但旧实现最后一行是 `Result := crSafe` ⇒ MCP/子代理
+    等未登记工具在**无桥理由**时被判安全：确认卡不显示「敏感」徽标、
+    ConfirmStageActions 不走危险档（仍给「始终允许」按钮），默认选中「允许一次」。
+    属权限面 fail-open。现改为：白名单读类工具才 crSafe，其余一律 crSensitive。 }
   if (ATool = TOOL_READFILE) or (ATool = TOOL_LISTDIR) or
     (ATool = TOOL_GLOB) or (ATool = TOOL_GREP) then
     Exit(crSafe);
-  if AReason <> '' then
-    Exit(crSensitive);
-  Result := crSafe;
+  Result := crSensitive;
 end;
 
 function BuildConfirmPromptRoot(const ATool, AReason, AInputJson,

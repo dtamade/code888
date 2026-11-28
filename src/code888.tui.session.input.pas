@@ -18,6 +18,7 @@ interface
 
 uses
   nextpas.core.tui.event,
+  nextpas.core.text.utf8,   { 追加守卫按字节预算 }
   nextpas.core.tui.widget.input_editor,
   code888.protocol,
   code888.tui.app,
@@ -504,8 +505,12 @@ begin
   begin
     case AEv.Code of
       kcChar:
+        { 审查批次1 medium：按「现有字节 + 本字符字节 ≤ 帽」判定（旧实现只比
+          「追加前长度 < 帽」，199 字节 + 3 字节汉字 = 202 超帽，随后截断劈开
+          码点）。UTF8EncodeToStr 给出实际字节数。 }
         if (AEv.Ch >= 32) and
-          (System.Length(ABox.Feedback) < ACapBytes) then
+          (System.Length(ABox.Feedback) +
+           System.Length(UTF8EncodeToStr(AEv.Ch)) <= ACapBytes) then
           Exit(ckoAppendChar)
         else
           Exit(ckoIgnore);

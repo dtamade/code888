@@ -18203,3 +18203,15 @@
 - **环境事故（非代码问题）**：磁盘写满期间旧 worktree 的 `.ppu` 损坏，导致
   `test_tui_session` 在**基线也崩溃**（RC=217）。已重建 worktree 干净编译，
   基线 275/0、我的版本 276/0 均通过。**这类崩溃不可归因于代码，必须先重建再判**。
+
+## Phase 1 medium 批A — tui.session 修 5 条（2026-11-28）
+
+- **M-1 `confirm.prompt.pas:148`** —— `ToolRisk` 未知工具兜底是 `crSafe`（注释却写「默认敏感」）⇒ MCP/子代理等未登记工具在无桥理由时被判安全：确认卡不显示「敏感」徽标、不走危险档、默认选中「允许一次」（**权限面 fail-open**）。修法：白名单读类才 `crSafe`，其余 `crSensitive`。
+- **M-2 `state.pas:896`** —— modal 搜索退格按字节删尾 ⇒ 中文/emoji 被撕成半个码点：过滤行非法 UTF-8、`SessionExportSearchHits` 的 Pos 永久失配。修法：core `UTF8TrimLastChar`（与 tui.memo 同一单源）。
+- **M-3 `state.pas:1319`** —— confirm 拒因退格同病（坏字节进 deny payload）。同修。
+- **M-4 `picker.pas:521`** —— picker/命令面板过滤串退格同病（`/resume`、`Ctrl+P` 输入中文后「无匹配」）。同修。
+- **M-5 `state.pas:1202` + `session.input.pas:507`** —— deny 理由按字节截断会劈开码点；追加守卫只比「追加前长度 < 帽」允许超帽 1-2 字节。修法：截断回退到码点边界（**仅在切点落在多字节序列中间时回退**，纯 ASCII 保持「截到帽值」的既有语义）；追加守卫改「现有字节 + 本字符字节 ≤ 帽」。
+- **M-6 `pointerctl.pas:736`** —— 单击根块把「块内逻辑列」当「buffer 列」传 `ModalActionAtRow`，列被二次减左树宽度 ⇒ 左树可见时点击失效。修法：新增 `TSessionClick.DownBufX` 记录按下时原始列。
+- **门**：`TestSessionMediumBatchA`（4 组断言）→ `test_tui_session` **277/0/0**。
+- **负控（4 组，全部精确红）**：① 未知工具改回 `crSafe` → `expected 1 actual 0`；② 退格改回字节 → `got len 4`；③ 截断改回纯字节 → `expected 198 actual 200`；④ 码点回退条件写错（无条件回退）→ 既有 B82 门红（`expected 200 actual 199`）——**这条抓到我的 off-by-one，说明既有门测在保护契约**。
+- **重要契约确认**：既有 `B82` 门钉住「纯 ASCII 截到恰好 200 字节」，我的修复必须**同时**满足它与「不劈开汉字」——最终实现用「仅当切点在多字节序列中间才回退」做到两者兼容。
