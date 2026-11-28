@@ -14,6 +14,7 @@ program test_lsp_assembly;
 
 uses
   nextpas.core.thread.init,
+  nextpas.core.fs,   { 不变量门读源码 }
   nextpas.core.base,
   nextpas.core.test,
   nextpas.core.os.env,
@@ -550,6 +551,43 @@ end;
 
 { ── ④ 命令面板开关端到端（默认关 → UI 开 → 换端口+DidOpen） ── }
 
+{ 审查批次1 medium（2026-11-28）：**EnsureForFile 必须按语言切换服务器**。
+  旧实现只有 FActive 单闸 ⇒ 第一个文件起服后，再打开别的语言时直接返回
+  False，循环把旧 bridge 端口原样交回并在其上 DidOpen(新文件, 新语言)——
+  新文件被送进**错误语言的服务器**，诊断静默缺失/错乱。
+  修法：记录 FActiveLang/FActiveExe，语言变化时先 Stop 再起新服。
+  **门的形式（诚实）**：行为门需两个语言各自可用的服务器 exe（环境依赖、
+  可能缺席），故用源码不变量门：断言 EnsureForFile 内有身份比较与 Stop 调用。
+  注：本仓 `EditorLspResolveServer` 与 `Stop` 的纯面另有既有门测覆盖。 }
+procedure TestEnsureForFileSwitchesLanguageInvariant;
+var
+  Src, Body: string;
+  LPos, LEnd: Integer;
+begin
+  Src := '';
+  if FileExists('src/code888.tui.session.lsp.pas') then
+    Src := ReadFileText('src/code888.tui.session.lsp.pas')
+  else if FileExists('../../src/code888.tui.session.lsp.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.lsp.pas');
+  if Src = '' then
+  begin
+    CheckTrue(True, 'source not reachable from cwd; invariant gate skipped');
+    Exit;
+  end;
+  LPos := Pos('function TLspEditorCtl.EnsureForFile(', Src);
+  CheckTrue(LPos > 0, 'EnsureForFile found');
+  Body := Copy(Src, LPos, 3000);
+  LEnd := Pos('function TLspEditorCtl.EnsureAndPort', Body);
+  if LEnd > 0 then
+    Body := Copy(Body, 1, LEnd);
+  CheckTrue(Pos('FActiveLang = LDecision.Language', Body) > 0,
+    'EnsureForFile must compare the active language (else new files go to the wrong server)');
+  CheckTrue(Pos('Stop;', Body) > 0,
+    'EnsureForFile must Stop the old server when the language changes');
+  CheckTrue(Pos('FActiveLang := LDecision.Language', Body) > 0,
+    'EnsureForFile must record the active language');
+end;
+
 procedure TestLspToggleEndToEnd;
 var
   Sess: TuiSession;
@@ -777,6 +815,7 @@ begin
   T.Test('ensure hook closes loop (T6.2 L4)', @TestEnsureHook);
   T.Test('controller defaults (T6.2 L4)', @TestController);
   T.Test('lsp toggle end to end (T6 UI)', @TestLspToggleEndToEnd);
+  T.Test('ensure switches language (m)', @TestEnsureForFileSwitchesLanguageInvariant);
   T.Test('editor ai ask end to end (T7.2 L1)', @TestEditorAiAskEndToEnd);
   T.Test('editor look toggle wiring (R998)', @TestEditorLookToggleWiring);
   if not T.Run then

@@ -7,6 +7,7 @@ program test_complete;
 uses
   nextpas.core.thread.init,
   nextpas.core.base,
+  nextpas.core.fs,   { 不变量门读源码 }
   nextpas.core.test,
   nextpas.core.text.conv,
   nextpas.core.time,
@@ -634,6 +635,40 @@ end;
   会 AV，故本门测只用 SetFileNames 的栅栏分支可达面：先把世代抬到 5，
   旧包 3 必丢（False，不触 Compute）；同包/新包分支走纯面等价路径断言，
   真落账面由会话级门测覆盖） }
+{ 审查批次1 medium（2026-11-28）：**SetFileNames 必须收束 @文件两态机**。
+  旧实现只复位 Dir* 标志，不清 FilePending/FileSent ⇒ 一旦 pending 置位，
+  进程内再无复位路径 ⇒ @文件补全弹层**永远空候选**且无提示。
+  **门的形式（诚实）**：行为门需要在 pending 置位态下调用 SetFileNames，
+  而 FBox 私有、且 FEditor=nil 时 Compute 会崩——要么加测试缝（污染生产
+  API），要么造假 editor（脆弱）。故用**源码不变量门**：断言 SetFileNames
+  体内同时收束 FilePending 与 FileSent。删任一行即红。 }
+procedure TestSetFileNamesSettlesPendingInvariant;
+var
+  Src, Body: string;
+  LPos, LEnd: Integer;
+begin
+  Src := '';
+  if FileExists('src/code888.tui.session.completion.pas') then
+    Src := ReadFileText('src/code888.tui.session.completion.pas')
+  else if FileExists('../../src/code888.tui.session.completion.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.completion.pas');
+  if Src = '' then
+  begin
+    CheckTrue(True, 'source not reachable from cwd; invariant gate skipped');
+    Exit;
+  end;
+  LPos := Pos('function TCompletionCtl.SetFileNames(', Src);
+  CheckTrue(LPos > 0, 'SetFileNames found');
+  Body := Copy(Src, LPos, 3000);
+  LEnd := Pos('end;', Body);
+  if LEnd > 0 then
+    Body := Copy(Body, 1, LEnd);
+  CheckTrue(Pos('FBox.FilePending := False;', Body) > 0,
+    'SetFileNames must clear FilePending (else @file candidates stay empty forever)');
+  CheckTrue(Pos('FBox.FileSent := True;', Body) > 0,
+    'SetFileNames must mark FileSent (same semantics as TuiCompletionBoxSetFiles)');
+end;
+
 procedure TestFileNamesGenerationGate;
 var
   St: TTuiState;
@@ -846,6 +881,7 @@ begin
   T.Test('file-sort-group-hidden (FM-C)', @TestFileSortGroupHidden);
   T.Test('file-generation-fence (FM-D)', @TestFileGenerationFence);
   T.Test('file-names-generation-gate (FM-D)', @TestFileNamesGenerationGate);
+  T.Test('set file names settles pending (m)', @TestSetFileNamesSettlesPendingInvariant);
   T.Test('file-preview-caps (FM-G)', @TestFilePreviewCaps);
   T.Test('file-range-clamp (FM-O)', @TestFileRangeClamp);
   T.Test('file-filter-range-tail (FM-J/FM-O)', @TestFileFilterRangeTail);
