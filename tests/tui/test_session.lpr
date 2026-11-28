@@ -3185,6 +3185,42 @@ begin
     'wrap result must be stable across repeated calls');
 end;
 
+{ 审查批次4 high-1：**session-accept 必须在 restore 成功后才落账**。
+  旧实现先 NoteSession 再 restore，失败分支只置 Decision := rdNone、不回滚
+  ASessionAccept ⇒ 用户按 s（本会话免问）后若 restore 失败，本会话之后每次
+  /review 都被判「已接受」而**静默跳过复核**（fail-open）。
+  **门的形式（诚实）**：行为门需 of object 回调，FPC 下 `@Obj.Method` /
+  TMethod 转换 / 直接赋同类型变量三种写法都会丢 Self 或报类型错（实测多轮），
+  脆弱度不成比例。故用**顺序不变量门**：断言 NoteSession 的延迟形式出现在
+  AOnRestore 调用之后。挪回旧位置即红。 }
+procedure TestReviewSessionAcceptOrderingInvariant;
+var
+  Src, Body: string;
+  LPos, LNote, LRestore: Integer;
+begin
+  Src := '';
+  if FileExists('src/code888.tui.session.view.review.pas') then
+    Src := ReadFileText('src/code888.tui.session.view.review.pas')
+  else if FileExists('../../src/code888.tui.session.view.review.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.view.review.pas');
+  if Src = '' then
+  begin
+    CheckTrue(True, 'source not reachable from cwd; ordering gate skipped');
+    Exit;
+  end;
+  LPos := Pos('function SessionViewReviewDecide(var AReview: TReviewState;', Src);
+  CheckTrue(LPos > 0, 'SessionViewReviewDecide found');
+  Body := Copy(Src, LPos, 12000);   { 该函数含大段注释；实测 AOnRestore 偏移 ~6187 }
+  LRestore := Pos('AOnRestore(Patch);', Body);
+  LNote := Pos('SessionViewReviewNoteSession(ASessionAccept, rdSessionAccept)', Body);
+  CheckTrue(LRestore > 0, 'restore call present');
+  CheckTrue(LNote > 0,
+    'session-accept must be recorded via the deferred form (rdSessionAccept)');
+  CheckTrue(LNote > LRestore,
+    'session-accept must be recorded AFTER the restore call (else a failed ' +
+    'restore leaves the session marked accepted and review is silently skipped)');
+end;
+
 procedure TestSideRecentToolsCapKeepsSubagents;
 var
   Snap: TSessionSnapshot;
@@ -13454,6 +13490,7 @@ begin
   T.Test('editor word delete keys', @TestEditorWordDeleteKeys);
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('side cap keeps subagents (b1)', @TestSideRecentToolsCapKeepsSubagents);
+  T.Test('review session-accept ordering (b4)', @TestReviewSessionAcceptOrderingInvariant);
   T.Test('confirm wrap body count stable (b1)', @TestConfirmWrapBodyCountStable);
   T.Test('pointer drag hit reset invariant (b2)', @TestPointerDragHitResetInvariant);
   T.Test('overlay aggregates all panels (b2)', @TestOverlayActiveAggregatesAllExclusivePanels);

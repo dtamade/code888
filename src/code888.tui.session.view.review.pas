@@ -293,12 +293,19 @@ function SessionViewReviewDecide(var AReview: TReviewState;
   out AEffects: array of TTuiEffect): Integer;
 var
   Patch, RErr: string;
+  LAcceptIntent: Boolean;
 begin
   Result := 0;
+  LAcceptIntent := False;
   case AReview.Decision of
     rdAccept, rdSessionAccept, rdReject:
     begin
-      SessionViewReviewNoteSession(ASessionAccept, AReview.Decision);
+      { 审查批次4 high-1（2026-11-28）：**session-accept 必须在 restore 成功后才落账**。
+        旧实现先 NoteSession 再 restore，失败分支只置 Decision := rdNone、
+        **不回滚 ASessionAccept** ⇒ 用户按 s（本会话免问）后若 restore 失败
+        （bridge 不可用/抛错），本会话之后每次 /review 都被
+        SessionViewReviewDiscover 判「已接受」而**静默跳过复核**（fail-open）。 }
+      LAcceptIntent := (AReview.Decision = rdSessionAccept);
       Patch := SessionViewReviewReversePatch(AReview);
       if Patch <> '' then
       begin
@@ -322,6 +329,9 @@ begin
           Exit(0);
         end;
       end;
+      { restore 已成功（或无需 restore）：此时才记录 session-accept。 }
+      if LAcceptIntent then
+        SessionViewReviewNoteSession(ASessionAccept, rdSessionAccept);
       AOnClose;
     end;
     rdAbort:
