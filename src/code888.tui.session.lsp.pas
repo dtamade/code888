@@ -143,6 +143,14 @@ type
     FErr: string;
     FRoot: string;
     FServersJson: string;
+    { 审查批次1 medium（2026-11-28）：**当前服务器的身份**。
+      旧实现只有 FActive 单闸 ⇒ 第一个文件（如 .pas）起服后，再打开
+      .ts/.py 时 EnsureForFile 直接返回 False，循环把旧 bridge 端口原样交回
+      并在其上 DidOpen(新文件, 'typescript')——新文件被送进**错误语言的
+      服务器**，诊断静默缺失或错乱，LastError 仍为空。
+      现记录决议出的 Language/Exe，语言变化时先 Stop 再按新决议启动。 }
+    FActiveLang: string;
+    FActiveExe: string;
   public
     constructor Create(const ARoot: string;
       AEnabled: Boolean; const AServersJson: string);
@@ -563,12 +571,24 @@ var
   LErr: string;
 begin
   Result := False;
-  if (not FEnabled) or FActive or (APath = '') then
+  if (not FEnabled) or (APath = '') then
     Exit;
   if not EditorLspResolveServer(APath, FServersJson, LDecision) then
   begin
     FErr := LDecision.Err;
     Exit;                              { 不支持/缺服务器：空端口，不拉进程 }
+  end;
+  { 审查批次1 medium：**按语言 lazy 起服**（类注释本就如此声称）。
+    已起服的服务器若与本次决议的 Language/Exe 不同，先 Stop 再按新决议启动；
+    相同则直接复用（保持「同一语言只起一次」）。 }
+  if FActive then
+  begin
+    if (FActiveLang = LDecision.Language) and (FActiveExe = LDecision.Exe) then
+    begin
+      Result := True;                  { 同语言：复用现有服务器 }
+      Exit;
+    end;
+    Stop;                              { 语言变了：撤旧服再起新服 }
   end;
   LFactory := TLspStdioTransportFactory.Create(LDecision.Exe,
     LDecision.Args, FRoot);
@@ -583,6 +603,8 @@ begin
   FClient := LClient;
   FPort := LspEditorBridgeCreate(FClient);
   FActive := True;
+  FActiveLang := LDecision.Language;
+  FActiveExe := LDecision.Exe;
   FErr := '';
   Result := True;
 end;
@@ -612,6 +634,8 @@ begin
   end;
   FPort := TEditorLspNullPort.Create as IEditorLspPort;
   FActive := False;
+  FActiveLang := '';
+  FActiveExe := '';
 end;
 
 end.

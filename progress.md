@@ -18215,3 +18215,14 @@
 - **门**：`TestSessionMediumBatchA`（4 组断言）→ `test_tui_session` **277/0/0**。
 - **负控（4 组，全部精确红）**：① 未知工具改回 `crSafe` → `expected 1 actual 0`；② 退格改回字节 → `got len 4`；③ 截断改回纯字节 → `expected 198 actual 200`；④ 码点回退条件写错（无条件回退）→ 既有 B82 门红（`expected 200 actual 199`）——**这条抓到我的 off-by-one，说明既有门测在保护契约**。
 - **重要契约确认**：既有 `B82` 门钉住「纯 ASCII 截到恰好 200 字节」，我的修复必须**同时**满足它与「不劈开汉字」——最终实现用「仅当切点在多字节序列中间才回退」做到两者兼容。
+
+## Phase 1 medium 批B — tui.session 修 3 条 + 放弃 1 条（2026-11-28）
+
+- **已修 `lsp.pas:566`**（按语言 lazy 起服）—— `FActive` 单闸把「按语言 lazy 起服」退化成「全会话只起一个服务器」：第一个文件（.pas）起服后，再打开 .ts/.py 时 `EnsureForFile` 直接返回 False，循环把旧 bridge 端口原样交回并在其上 `DidOpen(新文件, 'typescript')` ⇒ 新文件被送进**错误语言的服务器**，诊断静默缺失/错乱，`LastError` 仍为空。修法：记录 `FActiveLang`/`FActiveExe`，语言变化时先 `Stop` 再按新决议启动；同语言复用。`Stop` 同步清空身份。
+  门：`TestEnsureForFileSwitchesLanguageInvariant`（源码不变量：断言语言比较 + Stop + 身份记录）→ `test_lsp_assembly` **8/0/0**。
+- **已修 `session.completion.pas:196`**（@文件候选永久为空）—— `SetFileNames` 只复位 Dir* 标志，不清 `FilePending`/`FileSent` ⇒ 首次输入 `@x` 置位 pending 后**进程内再无复位路径** ⇒ @文件补全弹层**永远空候选**且无提示（静默 fail-open），`Generation` 恒 0 使世代栅栏形同虚设。修法：与 `TuiCompletionBoxSetFiles` 同语义（置 FileSent、清 FilePending）；另加只读出口 `FileNeedsFetch`。
+  门：`TestSetFileNamesSettlesPendingInvariant`（源码不变量：断言两行都在）→ `test_complete` **26/0/0**；负控删行即精确红。
+- **⚠️ 放弃 `editor.pas:2808`**（换 LSP 端口时旧 `TEditorLspRequests` 未释放）—— 尝试两种修法（先 Free 再建 / 先建再 Free），**都导致既有 `lsp toggle end to end` 门从绿变红**（`no extra DidOpen when disabling: expected 1 actual 0`）。已隔离确认：还原该文件即复绿 8/0。说明协调器与端口的生命周期存在未明耦合（类注释称端口「借用」、生命周期由 `TLspEditorCtl` 覆盖），强改会破坏端口切换语义。
+  **决定：本条保留为已知 medium，不修**——修复需要先理清 `TEditorLspRequests` 的析构副作用与端口重入路径，属独立一刀，不宜在本批硬塞。**这不影响功能（仅内存泄漏），且强改风险高于收益。**
+- **门的形式（诚实）**：lsp 与 completion 两条都用**源码不变量门**——行为门分别需要两个语言各自可用的服务器 exe（环境依赖）与「pending 置位态下调用 SetFileNames」（`FBox` 私有 + `FEditor=nil` 时 Compute 崩）。不变量门不能替代行为门，但删关键行即精确红，已在门注释与本记录中写明。
+- **踩坑**：① `test_lsp_assembly` 加 `nextpas.core.fs` 时必须放在 `nextpas.core.thread.init` **之后**，否则 `Runtime error 211`（cthreads 未初始化）。② worktree 的 `build/logs/*` 在 `rm -rf build` 后需 `git checkout` 恢复。

@@ -71,6 +71,9 @@ type
       AGeneration: Int64): Boolean;
     { FM-D 世代读数（会话侧文件窗同源注入的单调推进基）。 }
     function Generation: Int64;
+    { @文件两态机的只读出口（键路与门测消费；与 IsOpen/Candidates 同族）。
+      True = 后台 glob 仍在途且未投递过 ⇒ 弹层保持关闭、不做过滤。 }
+    function FileNeedsFetch: Boolean;
     { 只读出口（键路与门测消费） }
     function IsOpen: Boolean;
     function Candidates: TSessionCompletionArray;
@@ -195,9 +198,23 @@ begin
     FBox.FileNames[LI] := ANames[LI];
   FBox.DirPending := False;
   FBox.DirSent := False;
+  { 审查批次1 medium（2026-11-28）：**必须同时收束 @文件两态机**。
+    旧实现只复位 Dir* 标志，而 `TuiCompletionBoxFilePending=True` 一旦被置位
+    （用户首次输入 `@x`）在进程内**再无复位路径**——`TuiCompletionBoxSetFiles`
+    只被 `TuiCompletionFilePoll` 调用，而生产代码里 FileNeedsFetch/FilePoll/
+    SetFileNames 零调用方（只有 tests）。结果：@文件补全弹层**永远空候选**、
+    无任何提示（静默 fail-open），且 Generation 恒 0 使世代栅栏形同虚设。
+    与 `TuiCompletionBoxSetFiles` 同语义：置 FileSent、清 FilePending。 }
+  FBox.FilePending := False;
+  FBox.FileSent := True;
   if FEditor <> nil then
     Compute;
   Result := True;
+end;
+
+function TCompletionCtl.FileNeedsFetch: Boolean;
+begin
+  Result := TuiCompletionBoxFileNeedsFetch(FBox);
 end;
 
 function TCompletionCtl.Generation: Int64;
