@@ -764,8 +764,18 @@ begin
   FSelAuto.Dir := 0;
   FSelAuto.Speed := 0;
   FScroll.Drag := False;
+  { 审查批次2 high-1（2026-11-28）：**DragHit 必须在消费后复位**。
+    旧实现只在 `ApplyScrollBarHit` 的 mkDown 分支赋值（:821），全单元再无
+    `:= shNone` ⇒ 点一次滚动条后 DragHit 永远非 shNone，此后**每次鼠标释放**
+    都在这里早退，`MouseUp` 永不执行：双击/三击选词、拖选自动复制、单击用户
+    根块开模态全部**永久失效**，直到重建会话。
+    对照左树同类实现（session.tree.pas:692/697）——它在 mkUp 与带内非轨道
+    mkDown 都复位；主列漏了。 }
   if FScroll.DragHit <> shNone then
+  begin
+    FScroll.DragHit := shNone;
     Exit;
+  end;
   MouseUp(ANowMs);
 end;
 
