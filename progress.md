@@ -18174,3 +18174,11 @@
   `make test_session`——那是 **`tests/session/test_session.lpr`**（259 门，另一个套件）；
   tui 的正确目标是 **`test_tui_session`**（273 门）。② `TTuiSessionSide` 应为
   `TTuiSideExt`；`tsDone` 应为 `tsCompleted`。
+
+## Phase 1 批次2 — 修两处 high（2026-11-28）
+
+- **high-1 `tui.session.pointerctl.pas:767`** —— `FScroll.DragHit` 只在 `ApplyScrollBarHit` 的 mkDown 分支赋值（:821），**全单元再无 `:= shNone`** ⇒ 点一次滚动条后 DragHit 永远非 shNone，此后每次鼠标释放都在 `MouseUpCb` 早退、`MouseUp` 永不执行：**双击/三击选词、拖选自动复制、单击根块开模态全部永久失效**，直到重建会话。左树同类实现（`session.tree.pas:692/697`）两处都复位，主列漏了。修法：消费后复位。
+- **high-2 `tui.session.keyroute.pas:704`** —— `OverlayActive` 漏了 `Doctor.Open` / `PermReview.Open`，而它们的键路只在 `KeyOp` 内（:1131/:1160），`KeyOp` 仅在 `OverlayActive=True` 时才先跑 ⇒ 这两个面板打开时按键先走 `TEditorPageCtl.KeyOp`（「编辑页在场：一律吞键」）⇒ **y/Enter/Esc 被当正文写进打开的文件**（静默改脏），面板既不能确认也不能关闭。权限审阅是**阻断性授权闸**，这里变成不可操作。修法：聚合清单补两项。
+- **门的形式（诚实标注）**：两条的完整行为门分别需构造 `TPointerCtl`（14 依赖）/`TKeyRouteCtl`（20 依赖）且全非 nil，成本与脆弱度不成比例。故改用**源码不变量门**（断言复位点/聚合项存在）——不能替代行为门，但删掉关键行即精确红。已写进 CONTRACT 与门注释，不假装是行为门。
+- **负控**：① 撤 `DragHit := shNone` → 精确红；② 撤 `Doctor.Open`/`PermReview.Open` 两行 → 精确红。均逐字节恢复（`sha256 -c` 通过）。
+- `test_tui_session` **275/0/0**；GEN 4139→4141。

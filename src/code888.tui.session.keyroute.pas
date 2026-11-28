@@ -713,6 +713,15 @@ begin
     or FSessionTree.SearchActive
     or (FState^.Mode = tmSlashMenu)
     or FNodeModal.SettingsIsOpen
+    { 审查批次2 high-2（2026-11-28）：**Doctor / PermReview 也是独占面板**。
+      它们的键路只在 KeyOp 内（本单元 :1131 / :1160），而 KeyOp 仅在
+      OverlayActive=True 时才先跑。旧实现漏列这两个 ⇒ `/doctor` 或
+      `/permissions` 审阅面板打开时（可经 Ctrl+P 在编辑页在场时打开），
+      OverlayActive=False → 先走 TEditorPageCtl.KeyOp，该入口「编辑页在场：
+      一律吞键」⇒ y/Enter/Esc 被当正文写进打开的文件（静默改脏），面板既不能
+      确认也不能关闭。权限审阅是阻断性授权闸，这里变成不可操作。 }
+    or FState^.Doctor.Open
+    or FState^.PermReview.Open
     or (FNodeModal.GlobalSearchState.Phase <> gsEmpty);
 end;
 

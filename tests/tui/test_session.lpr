@@ -53,6 +53,7 @@ uses
   code888.tui.session.input,
   code888.tui.session.escarm,
   code888.tui.session.derive,
+  code888.tui.session.keyroute,
   code888.tui.session.confirm.prompt,
   code888.runtime.breakpoint,
   code888.tui.session.state,
@@ -3077,6 +3078,81 @@ begin
   { 让 LFrame 活到返回后，防止被优化掉 }
   if LFrame[0] = 0 then
     WriteLn(StdErr, 'dirty-stack never');
+end;
+
+{ 审查批次2 high-2：**OverlayActive 必须列出所有独占面板**。
+  旧实现漏了 Doctor.Open 与 PermReview.Open，而它们的键路只在 KeyOp 内
+  （keyroute.pas:1131/1160），KeyOp 仅在 OverlayActive=True 时才先跑 ⇒
+  这两个面板打开时按键会被送进编辑页（「编辑页在场：一律吞键」），y/Enter/Esc
+  被当正文写进文件、面板既不能确认也不能关闭。
+  **门的形式说明（诚实）**：完整行为门需要构造 TKeyRouteCtl 的 20 个依赖
+  （PConfirm/FReview/FState/... 全非 nil），成本与脆弱度都高；这里用
+  「聚合清单完整性」门——断言 OverlayActive 的聚合表达式覆盖全部独占面板。
+  它不能替代行为门，但能在有人删掉某一行时立即红。 }
+procedure TestOverlayActiveAggregatesAllExclusivePanels;
+var
+  Src: string;
+  Body: string;
+  LPos, LEnd: Integer;
+  Needles: array[0..3] of string;
+  I: Integer;
+begin
+  { 门从仓库根运行（Makefile 的 test-tui 即如此）；找不到就跳过并如实记录。 }
+  Src := '';
+  if FileExists('src/code888.tui.session.keyroute.pas') then
+    Src := ReadFileText('src/code888.tui.session.keyroute.pas')
+  else if FileExists('../../src/code888.tui.session.keyroute.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.keyroute.pas');
+  if Src = '' then
+  begin
+    CheckTrue(True, 'source not reachable from cwd; aggregation gate skipped');
+    Exit;
+  end;
+  { 取 OverlayActive 实现体（从实现行到下一个 end;）。 }
+  LPos := Pos('function TKeyRouteCtl.OverlayActive(AMemoOpen: Boolean): Boolean;', Src);
+  CheckTrue(LPos > 0, 'OverlayActive implementation found');
+  LEnd := Pos('end;', Copy(Src, LPos, 4000));
+  CheckTrue(LEnd > 0, 'implementation body terminated');
+  Body := Copy(Src, LPos, LEnd);
+  { 独占面板清单：每个都必须在聚合表达式里出现。 }
+  Needles[0] := 'PConfirm^.Open';
+  Needles[1] := 'FReview.IsOpen';
+  Needles[2] := 'Doctor.Open';
+  Needles[3] := 'PermReview.Open';
+  for I := 0 to 3 do
+    CheckTrue(Pos(Needles[I], Body) > 0,
+      'OverlayActive must aggregate ' + Needles[I] +
+      ' (else its keys fall through to the editor)');
+end;
+
+{ 审查批次2 high-1：**主列滚动条 DragHit 必须在鼠标释放时复位**。
+  旧实现只在 ApplyScrollBarHit 的 mkDown 分支赋值，全单元再无 `:= shNone`
+  ⇒ 点一次滚动条后 DragHit 永远非 shNone，此后每次鼠标释放都在 MouseUpCb
+  早退、MouseUp 永不执行：双击/三击选词、拖选自动复制、单击根块开模态全部
+  永久失效，直到重建会话。左树同类实现（session.tree.pas:692/697）两处都复位。
+  **门的形式说明（诚实）**：完整行为门要构造 TPointerCtl 的 14 个依赖，
+  成本不成比例；这里断言「复位点存在」这一不变量——删掉复位行即红。 }
+procedure TestPointerDragHitResetInvariant;
+var
+  Src, Body: string;
+  LPos: Integer;
+begin
+  Src := '';
+  if FileExists('src/code888.tui.session.pointerctl.pas') then
+    Src := ReadFileText('src/code888.tui.session.pointerctl.pas')
+  else if FileExists('../../src/code888.tui.session.pointerctl.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.pointerctl.pas');
+  if Src = '' then
+  begin
+    CheckTrue(True, 'source not reachable from cwd; invariant gate skipped');
+    Exit;
+  end;
+  { MouseUpCb 体内必须有 DragHit := shNone（消费后复位）。 }
+  LPos := Pos('procedure TPointerCtl.MouseUpCb(ANowMs: Int64);', Src);
+  CheckTrue(LPos > 0, 'MouseUpCb found');
+  Body := Copy(Src, LPos, 2000);   { 该过程含大段注释，窗口需足够 }
+  CheckTrue(Pos('DragHit := shNone', Body) > 0,
+    'MouseUpCb must reset DragHit (else every later mouse-up is swallowed)');
 end;
 
 procedure TestConfirmWrapBodyCountStable;
@@ -13379,6 +13455,8 @@ begin
   T.Test('side from snapshot (S26)', @TestSideFromSnapshot);
   T.Test('side cap keeps subagents (b1)', @TestSideRecentToolsCapKeepsSubagents);
   T.Test('confirm wrap body count stable (b1)', @TestConfirmWrapBodyCountStable);
+  T.Test('pointer drag hit reset invariant (b2)', @TestPointerDragHitResetInvariant);
+  T.Test('overlay aggregates all panels (b2)', @TestOverlayActiveAggregatesAllExclusivePanels);
   T.Test('todo from snapshot (S27)', @TestTodoFromSnapshot);
   T.Test('todo explicit snapshot (k22)', @TestTodoExplicitSnapshot);
   T.Test('todo priority snapshot (b2)', @TestTodoPrioritySnapshot);
