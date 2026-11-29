@@ -18277,3 +18277,23 @@
 | 21 条 | 已修（批 A–F + 本条） |
 | `editor.pas:2808` LSP 协调器泄漏 | **判定不修**（两种修法都导致既有 toggle 门回归，仅内存泄漏） |
 | `lsp.pas:609` LSP 关闭 UI 线程同步等 5 秒 | **待修**（需把 `TLspEditorCtl.Stop` 异步化，改动面涉及 `TLspClientBase.WaitStopped` 生命周期；上一批已在 LSP 生命周期上出过回归，须单独一刀并充分验证） |
+
+## Phase 1 批次：tui.editor 审查（41 单元 / 18,113 行）—— 39 条，4 high（2026-11-30）
+
+- **方式**：4 路并行子代理逐文件读完，我逐条 `grep -n` 复核 high。结果 **4 high / 15 medium / 20 low**，已全部入 `docs/plans/AUDIT-20261126.md`（提交 `a0ad806a`）。
+- **4 条 high（证据链均已复核）**：
+  1. **双 LSP 协调器**（`loop.pas:1862` / `session.editor.pas:989,2836`）：loop 自建一份并**独占 `Poll`**（`TryTakeResponse` 是破坏性取出），页控另建一份**从不 Poll 但发请求**；且 `efFileOpen` 只赋 `FLspPort` 不换页控端口（`SetEditorLspPort` 全仓仅 toggle 路径调用）⇒ 生产路径下补全/定义/引用/重命名/格式化/codeAction/语义 token/inlay **全部失效**。既有门测直接 `Ctl.HoverApply(R)` 注入结果、绕过端口，所以从未抓到。
+  2. **`insertText` 静默丢弃**（`editor.lsp.complete.pas:302`）：存进 `Body`，但非片段接受路径用 `Text`(label) ⇒ 服务器给的插入文本被丢。
+  3. **增量命中集混用坐标系**（`editor.find.pas:502-506`）：用新文 `LRescanEnd` 比旧文 `AOldHits[].Start`，合并时又按 `+LDelta` 平移 ⇒ 多字节插入后命中永久丢弃 ⇒ `ReplaceAllOccurrences` **静默漏改却报「已替换 N 处」**。既有门 `TestFindSpanNewHitFromInsert` 只试单字节（N=1 时缺陷恰好不可见）。
+  4. **AI patch 版本闸不校验文档身份**（`editor.ai.patch.pas:202`）：`Path` 只赋值从不读取、`FDocVersion` 每次开面归零 ⇒ 在文件 A 审阅补丁、切到 B 按 y 会用 **A 的内容整篇覆盖 B**。
+- **进度**：已审 **143 / 344 单元（42%）**；累计已修 **15 high + 24 medium**。
+
+### 进行中：high-1（双协调器）修复 —— worktree 已就绪
+
+- worktree `fix-editor-lspowner-20261130` / 分支 `task/fix-editor-lspowner-20261130` / 基于 `8846f72a`
+- **3 个文件已改且编译通过（0 错误）**：
+  - `session.editor.pas`：加 `FCompLspOwned`；`CompLspSetPort(APort, AExternalCoord = nil)` 支持**借用**外部协调器；新增 `CompLspDetach`；析构只释放自己拥有的实例
+  - `session.pas`：`EditorCompLspSetPort` 转发新参数；新增 `EditorCompLspDetach`
+  - `loop.pas`：`SetEditorLspPort` 先 detach 再 Free 旧实例，然后注入**同一实例**给页控；析构先 detach；`efFileOpen` 的 ensure 成功分支改走 `SetEditorLspPort`（加 `LPortSwapped` 标志，并保证 init json 在换端口**之后**重新取）
+- **踩过的坑（已修）**：注释用 `{` 开头却用 `*/` 结尾 ⇒ 注释永不闭合，吞掉后续全部代码，报 `Fatal: Unexpected end of file`。**教训：Pascal 注释必须 `{ ... }` 配对，不能混用 C 风格 `*/`。**
+- **下一步**：写红门（断言页控与 loop 共用同一实例、`efFileOpen` 后页控端口非 null）→ 绿 → 负控精确红 → `sha256 -c` 逐字节恢复 → `FULL=1 make test` → 提交 → `--no-ff` 合并 → 清理 worktree+branch
