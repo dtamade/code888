@@ -13,6 +13,7 @@ unit code888.tui.session.view.panel;
 interface
 
 uses
+  code888.shared.textfit,   { 按显示列裁剪（CJK 安全） }
   code888.runtime.breakpoint,
   code888.tui.app,
   code888.tui.app.status,
@@ -248,15 +249,16 @@ begin
   Result := S;
   if Result = '' then
     Result := AFallback;
-  if System.Length(Result) > AWidth then
-    Result := System.Copy(Result, 1, AWidth);
+  { 审查批次1 medium（2026-11-28）：**按显示列裁剪，不按字节**。
+    旧实现用 System.Length（字节）与 Copy（字节）⇒ CJK 会被切在多字节字符
+    中间，向 buffer 写非法 UTF-8 尾字节（乱码/replacement），且 CJK 行显示列
+    与预算不一致（提前截短）。统一走 TuiEllipsize（按显示列 + 字素边界）。 }
+  Result := TuiEllipsize(Result, AWidth);
 end;
 
 function SessionViewToolRowText(const ATool: string; AWidth: Integer): string;
 begin
-  Result := '▸ ' + ATool;
-  if System.Length(Result) > AWidth then
-    Result := System.Copy(Result, 1, AWidth);
+  Result := TuiEllipsize('▸ ' + ATool, AWidth);
 end;
 
 function SessionViewSidePanelFits(ARow, ABottom: Integer): Boolean;
@@ -398,8 +400,7 @@ function SessionViewBreakpointRowText(const AId: string; AEnabled: Boolean;
   AWidth: Integer): string;
 begin
   Result := AId + ' ' + BreakpointEnabledStateText(AEnabled);
-  if System.Length(Result) > AWidth then
-    Result := System.Copy(Result, 1, AWidth);
+  Result := TuiEllipsize(Result, AWidth);
 end;
 
 function SessionViewSideBreakpointsRender(ABuf: TBuffer; LX, LRow, ABottom,

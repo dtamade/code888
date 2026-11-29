@@ -3141,6 +3141,7 @@ code888.tui.session.view.modal	nextpas.core.tui.base	baseline	-
 code888.tui.session.view.modal	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.view.modal	nextpas.core.tui.style	baseline	-
 code888.tui.session.view.panel	code888.runtime.breakpoint	baseline	-
+code888.tui.session.view.panel	code888.shared.textfit	baseline	-
 code888.tui.session.view.panel	code888.tui.app	baseline	-
 code888.tui.session.view.panel	code888.tui.app.status	baseline	-
 code888.tui.session.view.panel	code888.tui.complete	baseline	-

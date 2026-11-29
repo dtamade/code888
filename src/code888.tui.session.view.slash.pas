@@ -94,6 +94,11 @@ begin
   for LI := 0 to System.Length(AHits) - 1 do
   begin
     LByte := AHits[LI];
+    { 审查批次1 medium：0 = 无更多命中（调用方已清零填充）。
+      必须在此终止，否则 0 < LPrev 只会被 Continue 跳过，
+      后续项仍是垃圾。 }
+    if LByte = 0 then
+      Break;
     if LByte < LPrev then
       Continue;
     if LByte > LPrev then
@@ -127,6 +132,8 @@ var
   LHits: array[0..7] of Integer;
   LI, LK, LCol, LRowNo, LSelRow, LSkip, LVisible: Integer;
   LText, LName, LDesc: string;
+  LHitOk: Boolean;
+  LMatchName: string;
   LStyle: TStyle;
   LGroup: TuiSlashGroup;
 
@@ -197,11 +204,28 @@ begin
         LCol := LCol + 2;
         ABuf.SetString(AX + LCol, Result, AMatched[LK].Icon + ' ', LStyle);
         LCol := LCol + System.Length(AMatched[LK].Icon) + 1;
+        { 审查批次1 medium（2026-11-28）：**命中数组必须先清零**。
+          旧实现 LHits 是未初始化的栈数组，而 `SessionViewWriteSlashName`
+          无条件遍历 Length(AHits)（=8）项整段消费；`TuiSlashMatch` 只写前 N 项
+          （空 filter 时甚至直接返回 True 不写）⇒ 剩余项是**栈垃圾**：随机
+          字符被反色、分段列数错误、命令名/描述错位，且结果依赖栈内容无法
+          稳定钉住。现每次匹配前清零，writer 见 0 即终止。 }
+        FillChar(LHits, SizeOf(LHits), 0);
+        LHitOk := TuiSlashMatch(AFilter, LName, LHits);
+        { 审查批次1 medium（2026-11-28）：**命中下标与写入串必须同一坐标系**。
+          `TuiSlashMatch` 先 `Delete(LName,1,1)` 去掉前导 `/` 再记下标（`/` 本身
+          不算命中），而这里把**含 `/` 的** LName 交给 writer ⇒ 高亮整体左移一位
+          （`/status` 输入 `st` 时反色落在 `/s` 而非 `st`）。现把去掉 `/` 后的
+          名字交给 writer，保证 hit 与写入串同坐标空间。 }
+        if (System.Length(LName) > 0) and (LName[1] = '/') then
+          LMatchName := System.Copy(LName, 2, System.Length(LName) - 1)
+        else
+          LMatchName := LName;
         if LK = ASelIdx then
           ABuf.SetString(AX + LCol, Result, LName, LStyle)
-        else if TuiSlashMatch(AFilter, LName, LHits) then
+        else if LHitOk then
           LCol := LCol + SessionViewWriteSlashName(ABuf, Result, AX + LCol,
-            LName, LHits, ATheme)
+            LMatchName, LHits, ATheme)
         else
           ABuf.SetString(AX + LCol, Result, LName, LStyle);
         LCol := LCol + System.Length(LName);
