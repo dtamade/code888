@@ -18254,3 +18254,11 @@
 - **门**：`TestSessionMediumBatchEInvariants`（3 组源码不变量）→ `test_tui_session` **280/0/0**。
 - **负控（逐组精确红）**：① 撤 slash 清零 → 红（`hit array must be zeroed`）；② 撤 panel 显示列裁剪 → 红（`byte-wise clipping must be gone`）。均逐字节恢复（`sha256 -c` 通过）。
 - **踩坑**：改 `if LK = ASelIdx then ABuf.SetString(...) else ...` 时插入语句打断了 `if-then-else` 结构，编译报 `";" expected but "BEGIN"/"FILLCHAR" found`。**教训：在 `if-then-else` 的 then 分支前后插代码，必须先看清整个 if 链，不能盲插。**
+
+## Phase 1 medium 批F — tui.session 修 3 条（2026-11-28）
+
+- **`view.image.pas:54`（链接扫描固定 64 容量）** —— `TuiScanLinks` 的契约是「容量 ≥ **行数 × 2**」，而旧实现固定 `SetLength(AOverlay, 64)`（只够 32 行）⇒ 高终端（50 行需 100 span）或每行多链接时第 65 个以后**静默丢弃**（写入处只有 `if Result < Length(ALinks)` 无 else/计数）：core 仍给这些 cell 加链接样式，但 `PointerCtl`/`FLinkSpans`/`TLoopLinkOverlay` 拿不到 span ⇒「看起来是链接但悬停/点击/OSC8 全失效」且无告警。修法：按 `ABuf.Area.Height * 2` 预分配（下限 64）。
+- **`view.picker.pas:80`（预览行无宽度裁剪）** —— header 无 `Result < ABottom` 检查、行文本直接 `SetString` 不裁剪 ⇒ 预览行来自 transcript 首行（`MsgFirstLine` 只按 72 字节截断，加 `agent: ` 可达 79 显示列），而 picker `ContentW ≤ 61` ⇒ **最多约 18 列画到盒外**（覆盖右侧留白/滚动轨）；很矮窗口里 header 写到 ABottom 之下。修法：加 `AWidth` 参数 + `ClipToWidth`，header 先判底。
+- **`view.subview.pas:240`（todo 子视图不跟随选中）** —— 固定从 `LI := 0` 渲染并按 ABottom 截断，`ASel` 只决定是否画 `❯` ⇒ 子视图最多约 4 行（`CODE888_LAYOUT_SUBVIEW_MAX_H`），而键路 `SessionTodoSelMove` 可在全表（上限 12）移动 ⇒ **选到第 5 项以后 `❯` 永远画不出来**（被 `… +N more` 或 ABottom 截掉），todo 键盘导航在长清单上失效。修法：按 `ASel` 算可见首行（与 modal 列表同形）并从该行渲染。
+- **门**：`TestSessionMediumBatchFInvariants`（3 组源码不变量）→ `test_tui_session` **281/0/0**。
+- **负控（逐组精确红）**：① 容量改回 64 → 红；② todo 改回不跟随 → 红。均逐字节恢复（`sha256 -c` 通过）。

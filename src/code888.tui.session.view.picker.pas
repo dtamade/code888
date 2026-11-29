@@ -30,7 +30,8 @@ uses
 procedure SessionViewPickerEntryLayout(const ATitle, AMeta: string;
   ABoxW, AX: Integer; out ALeft: string; out AXMeta: Integer);
 
-function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom: Integer;
+function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom,
+  AWidth: Integer;
   const ALines: array of string; const ATheme: TTuiTheme): Integer;
 
 function SessionViewPickerListRows(ABuf: TBuffer; LX, LRow, ABottomEdge, LBoxW,
@@ -64,20 +65,28 @@ begin
   ALeft := ClipToWidth(ATitle, LBudget);
 end;
 
-function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom: Integer;
-  const ALines: array of string; const ATheme: TTuiTheme): Integer;
+function SessionViewPickerPreviewRows(ABuf: TBuffer; AX, ARow, ABottom,
+  AWidth: Integer; const ALines: array of string;
+  const ATheme: TTuiTheme): Integer;
 var
   LI: Integer;
 begin
+  { 审查批次1 medium（2026-11-28）：**预览行必须裁剪到盒内，header 也要判底**。
+    旧实现 header 无 `Result < ABottom` 检查、行文本直接 SetString 不裁剪
+    ⇒ 预览行来自 transcript 首行（MsgFirstLine 只按 72 字节截断，加 `agent: `
+    可达 79 显示列），而 picker ContentW ≤61 ⇒ **最多约 18 列画到盒外**
+    （覆盖右侧留白/滚动轨）；很矮窗口里 header 还会写到 ABottom 之下。 }
   Result := ARow;
-  ABuf.SetString(AX + 2, Result, '--- preview ---',
-    ThemeStylePopupTitle(ATheme));
+  if Result >= ABottom then
+    Exit;
+  ABuf.SetString(AX + 2, Result,
+    ClipToWidth('--- preview ---', AWidth), ThemeStylePopupTitle(ATheme));
   Inc(Result);
   for LI := 0 to System.Length(ALines) - 1 do
   begin
     if Result >= ABottom then
       Break;
-    ABuf.SetString(AX + 2, Result, ALines[LI],
+    ABuf.SetString(AX + 2, Result, ClipToWidth(ALines[LI], AWidth),
       ThemeStylePopupScrollbar(ATheme));
     Inc(Result);
   end;
@@ -223,7 +232,7 @@ begin
     AData.Metas, AData.Filtered, LGroups, ATheme);
   if LPrevN > 0 then
     SessionViewPickerPreviewRows(ABuf, LG.X, LRow, LG.Y + 3 + LG.ViewH,
-      AData.PreviewLines, ATheme);
+      LG.ContentW, AData.PreviewLines, ATheme);
   ModalRenderTrack(ABuf, LG, LTotal, AData.ScrollTop, ATheme);
   ModalRenderFooter(ABuf, LG, ' Enter=恢复  Esc=关闭  d=删除 ', True, ATheme);
 end;
@@ -280,7 +289,7 @@ begin
       AData.Metas, AData.Filtered, LGroups, ATheme, AData.CurrentId);
   if (LPrevN > 0) and (ARecent.Hint = '') then
     SessionViewPickerPreviewRows(ABuf, LG.X, LRow, LG.Y + 3 + LG.ViewH,
-      Copy(AData.PreviewLines, 0, LPrevN), ATheme);
+      LG.ContentW, Copy(AData.PreviewLines, 0, LPrevN), ATheme);
   ModalRenderTrack(ABuf, LG, LTotal, AData.ScrollTop, ATheme);
   if ARecent.Filter <> '' then
     LFooter := ' Enter=恢复  Esc=清过滤 '

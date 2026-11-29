@@ -3213,6 +3213,71 @@ end;
   ① slash 命中数组先清零 + writer 见 0 终止（旧实现消费栈垃圾）
   ② slash 命中下标与写入串同坐标系（旧实现高亮左移一位）
   ③ 侧栏行按显示列裁剪（旧实现按字节切 CJK 出非法 UTF-8） }
+{ Phase1 medium 批F（2026-11-28）：3 组不变量门。
+  ① view.image 链接扫描容量按行数给（旧实现固定 64 ⇒ 高终端静默丢 span）
+  ② view.picker 预览行裁剪到盒宽 + header 判底（旧实现画到盒外）
+  ③ view.subview todo 跟随选中滚动（旧实现选第 5 项后 ❯ 画不出） }
+procedure TestSessionMediumBatchFInvariants;
+var
+  Src, Body: string;
+  LPos: Integer;
+begin
+  { ① image 链接容量 }
+  Src := '';
+  if FileExists('src/code888.tui.session.view.image.pas') then
+    Src := ReadFileText('src/code888.tui.session.view.image.pas')
+  else if FileExists('../../src/code888.tui.session.view.image.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.view.image.pas');
+  if Src <> '' then
+  begin
+    CheckTrue(Pos('ABuf.Area.Height * 2', Src) > 0,
+      'link overlay capacity must scale with buffer height ' +
+      '(fixed 64 silently drops spans on tall terminals)');
+    CheckFalse(Pos('SetLength(AOverlay, 64);', Src) > 0,
+      'the fixed-64 allocation must be gone');
+  end
+  else
+    CheckTrue(True, 'image source not reachable; skipped');
+
+  { ② picker 预览裁剪 }
+  Src := '';
+  if FileExists('src/code888.tui.session.view.picker.pas') then
+    Src := ReadFileText('src/code888.tui.session.view.picker.pas')
+  else if FileExists('../../src/code888.tui.session.view.picker.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.view.picker.pas');
+  if Src <> '' then
+  begin
+    LPos := Pos('function SessionViewPickerPreviewRows(', Src);
+    CheckTrue(LPos > 0, 'preview rows found');
+    LPos := Pos('function SessionViewPickerPreviewRows(', Copy(Src, LPos + 1, MaxInt));
+    LPos := Pos('function SessionViewPickerPreviewRows(', Src) + LPos;
+    Body := Copy(Src, LPos, 1500);
+    CheckTrue(Pos('ClipToWidth(ALines[LI], AWidth)', Body) > 0,
+      'preview rows must be clipped to the box width');
+    CheckTrue(Pos('if Result >= ABottom then' + #10 + '    Exit;', Body) > 0,
+      'preview header must stop at ABottom');
+  end
+  else
+    CheckTrue(True, 'picker source not reachable; skipped');
+
+  { ③ subview todo 跟随 }
+  Src := '';
+  if FileExists('src/code888.tui.session.view.subview.pas') then
+    Src := ReadFileText('src/code888.tui.session.view.subview.pas')
+  else if FileExists('../../src/code888.tui.session.view.subview.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.view.subview.pas');
+  if Src <> '' then
+  begin
+    CheckTrue(Pos('LFirst := ASel - LVisible + 1;', Src) > 0,
+      'todo subview must scroll to keep the selection visible ' +
+      '(else the marker never renders past the visible window)');
+    CheckTrue(Pos('for LI := LFirst to System.Length(ATodo) - 1 do', Src) > 0,
+      'render loop must start at the computed first row');
+  end
+  else
+    CheckTrue(True, 'subview source not reachable; skipped');
+end;
+
 procedure TestSessionMediumBatchEInvariants;
 var
   Src, Body: string;
@@ -13733,6 +13798,7 @@ begin
   T.Test('tree and prompt invariants (m)', @TestTreeAndPromptInvariants);
   T.Test('session medium batch D invariants (m)', @TestSessionMediumBatchDInvariants);
   T.Test('session medium batch E invariants (m)', @TestSessionMediumBatchEInvariants);
+  T.Test('session medium batch F invariants (m)', @TestSessionMediumBatchFInvariants);
   T.Test('confirm wrap body count stable (b1)', @TestConfirmWrapBodyCountStable);
   T.Test('pointer drag hit reset invariant (b2)', @TestPointerDragHitResetInvariant);
   T.Test('overlay aggregates all panels (b2)', @TestOverlayActiveAggregatesAllExclusivePanels);

@@ -50,8 +50,21 @@ implementation
 function SessionViewScanLinks(var ABuf: TBuffer; const ATheme: TTuiTheme;
   const ARoot, AHome: string; AHoverRow, AHoverCol: Integer;
   out AOverlay: TTuiLinkOverlay): Integer;
+var
+  LCap: Integer;
 begin
-  SetLength(AOverlay, 64);
+  { 审查批次1 medium（2026-11-28）：**容量必须按行数给，不能固定 64**。
+    `TuiScanLinks` 的契约是「调用方保证容量 ≥ 行数 × 2」，而旧实现固定
+    SetLength(AOverlay, 64)（只够 32 行）⇒ 高终端（如 50 行需 100 span）或
+    每行多链接时，第 65 个以后**静默丢弃**（写入处只有
+    `if Result < Length(ALinks)` 而没有 else/计数）：core 仍给这些 cell 加
+    链接样式，但 PointerCtl/FLinkSpans 与 TLoopLinkOverlay 拿不到 span ⇒
+    「看起来是链接但悬停/点击/OSC8 全失效」，且无任何告警。
+    现按 buffer 面积高 × 2 预分配（下限保留 64）。 }
+  LCap := ABuf.Area.Height * 2;
+  if LCap < 64 then
+    LCap := 64;
+  SetLength(AOverlay, LCap);
   Result := TuiScanLinksHover(ABuf, ATheme, ARoot, AHome,
     AHoverRow, AHoverCol, AOverlay);
   SetLength(AOverlay, Result);
