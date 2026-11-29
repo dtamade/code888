@@ -18320,3 +18320,12 @@
 - **门**：`TestFindSpanMultiByteInsertMatchesFull`（**多字节插入 × 每个插入位置** 对拍全量 `FindBegin`，载荷 `'abc'`(N=3) 与 `'0123456789'`(N=10)）→ `test_editor` **121/0/0**。
 - **负控**：把条件写回 `LRescanEndOld := LRescanEnd` → 精确红（`actual: 21` 个不一致）→ 逐字节恢复（`sha256 -c` 通过）。
 - **调试教训（重要）**：我先后试了 4 种判据（`+LDelta` / `-LDelta` 无条件 / 合并两条件 / 按符号条件），前 3 种都破坏了既有的 delete 门测。**必须先用探测（`WriteLn(StdErr,'PROBE…')`）打出真实数值**（delete 场景 `edit=6 rem=3 ins=0 delta=-3 rescanEnd=9 oldN=3`），才发现 delete 与 insert 需要**相反**的调整方向。**不先测数值就改判据，等于在猜。**
+
+## A2 — LSP insertText 被静默丢弃（2026-11-30）
+
+- **缺陷 `editor.lsp.complete.pas:302`（editor 批次2 high）** —— LSP 的 `insertText`/`textEdit.newText` 被存进 `Body`（该处注释明写「非片段：Body 即插入体」），但 `EditorCompletionApply` 的**非片段分支**只读 `AEntry.Text`（label）⇒ 服务器给的插入文本被**静默丢弃**。
+- **影响**：LSP 里 label 与 insertText 不同的情形很常见（`label='WriteLn'`、`insertText='WriteLn()'`，或 `textEdit.newText` 为全限定名）⇒ 接受候选插入的是 label，写进 buffer 的是**错误代码**。`ItemToEntry` 只把 kind 14/15 映射成 keyword/snippet，其余全走 `eckBuffer`，所以**绝大多数 LSP 候选都命中这个缺陷**。
+- **修法**：非片段分支改为 `if AEntry.Body <> '' then LIns := AEntry.Body else LIns := AEntry.Text` —— Body 非空优先用，为空（本地词表条目）回落 Text，**本地行为不变**。
+- **门**：`TestCompletionNonSnippetUsesBody`（① Body≠Text 时插 Body；② Body='' 时回落 Text）→ `test_editor` **122/0/0**。
+- **负控**：改回只读 `Text` → 精确红（`expected: "abc WriteLn()" actual: "abc WriteLn"`）→ 逐字节恢复（`sha256 -c` 通过）。
+- **既有门测盲区**：既有 `EditorCompletionApply` 门测只设 `Text`、从不设 `Body`，所以这条 high 一直没被发现。

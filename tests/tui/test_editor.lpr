@@ -8240,6 +8240,39 @@ begin
   CheckEqual(Int64(0), Int64(LBad), 'all insert positions match full scan');
 end;
 
+{ 审查（2026-11-30，editor 批次2 high）：**非片段条目必须用 Body 作插入体**。
+  缺陷：`editor.lsp.complete.pas:302` 把 LSP 的 `insertText`/`textEdit.newText`
+  存进 `Body`（注释明写「非片段：Body 即插入体」），但 `EditorCompletionApply`
+  的非片段分支用的是 `AEntry.Text`（label）⇒ 服务器给的插入文本被**静默丢弃**。
+  LSP 里 label 与 insertText 不同的情形很常见（如 label='WriteLn'、
+  insertText='WriteLn()'，或 textEdit.newText 为全限定名），此时接受候选
+  插入的是 label，写进 buffer 的是**错误代码**。
+  本门钉住：Body 非空时非片段条目也必须插 Body。 }
+procedure TestCompletionNonSnippetUsesBody;
+var
+  S, OutS: string;
+  TK: TEditorCompletionToken;
+  LEntry: TEditorCompletionEntry;
+  I: Integer;
+begin
+  { ① Body 与 Text 不同：必须插 Body（LSP insertText 语义）。 }
+  S := 'abc pro';
+  TK := EditorCompletionTokenAt(S, System.Length(S));
+  LEntry := Default(TEditorCompletionEntry);
+  LEntry.Text := 'WriteLn';           { label：展示用 }
+  LEntry.Body := 'WriteLn()';         { insertText：真正插入体 }
+  LEntry.Kind := eckBuffer;           { 非片段 }
+  CheckTrue(EditorCompletionApply(S, TK, LEntry, OutS, I),
+    'apply accepts non-snippet entry with Body');
+  CheckEqual('abc WriteLn()', OutS,
+    'non-snippet entry must insert Body (LSP insertText), not the label');
+
+  { ② Body 为空：回落到 Text（本地词表条目，行为不变）。 }
+  LEntry.Body := '';
+  CheckTrue(EditorCompletionApply(S, TK, LEntry, OutS, I), 'apply accepts local entry');
+  CheckEqual('abc WriteLn', OutS, 'empty Body falls back to Text');
+end;
+
 procedure TestCompletionIndexPure;
 var
   Index: TCompletionIndex;
@@ -9125,6 +9158,7 @@ begin
   T.Test('disk merge safe loop (T7.4 L3b)', @TestLoopDiskMergeSafeT74);
   T.Test('disk diff stale (T7.4 L3c)', @TestLoopDiskDiffStaleT74);
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
+  T.Test('completion non-snippet uses body (e)', @TestCompletionNonSnippetUsesBody);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find span new hit from insert (audit L2#22)', @TestFindSpanNewHitFromInsert);
   T.Test('find span multi-byte insert (e)', @TestFindSpanMultiByteInsertMatchesFull);
