@@ -3209,6 +3209,55 @@ end;
   ② view.frame 的滚动总高必须计入 ChromeRows 且在 SetWrapWidth 之后取
   ③ view.coord 的滚轮锚点必须走 SessionFollowRowMax（与 Row0 同口径）
   ④ tree.Render 抽屉开时不得清搜索焦点 }
+{ Phase1 medium 批E（2026-11-28）：3 组不变量门。
+  ① slash 命中数组先清零 + writer 见 0 终止（旧实现消费栈垃圾）
+  ② slash 命中下标与写入串同坐标系（旧实现高亮左移一位）
+  ③ 侧栏行按显示列裁剪（旧实现按字节切 CJK 出非法 UTF-8） }
+procedure TestSessionMediumBatchEInvariants;
+var
+  Src, Body: string;
+  LPos: Integer;
+begin
+  { ① + ② slash }
+  Src := '';
+  if FileExists('src/code888.tui.session.view.slash.pas') then
+    Src := ReadFileText('src/code888.tui.session.view.slash.pas')
+  else if FileExists('../../src/code888.tui.session.view.slash.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.view.slash.pas');
+  if Src <> '' then
+  begin
+    CheckTrue(Pos('FillChar(LHits, SizeOf(LHits), 0);', Src) > 0,
+      'slash hit array must be zeroed before matching (else the writer ' +
+      'consumes stack garbage)');
+    CheckTrue(Pos('if LByte = 0 then', Src) > 0,
+      'slash writer must stop at the first zero hit');
+    CheckTrue(Pos('LMatchName := System.Copy(LName, 2, System.Length(LName) - 1)', Src) > 0,
+      'hit indices must share the coordinate space of the written name ' +
+      '(TuiSlashMatch strips the leading slash)');
+    CheckTrue(Pos('LMatchName, LHits, ATheme', Src) > 0,
+      'writer must receive the slash-stripped name');
+  end
+  else
+    CheckTrue(True, 'slash source not reachable; skipped');
+
+  { ③ panel 按显示列裁剪 }
+  Src := '';
+  if FileExists('src/code888.tui.session.view.panel.pas') then
+    Src := ReadFileText('src/code888.tui.session.view.panel.pas')
+  else if FileExists('../../src/code888.tui.session.view.panel.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.view.panel.pas');
+  if Src <> '' then
+  begin
+    CheckTrue(Pos('TuiEllipsize(Result, AWidth)', Src) > 0,
+      'side panel rows must clip by display columns (byte Copy splits CJK)');
+    CheckFalse(Pos('if System.Length(Result) > AWidth then' + #10 +
+      '    Result := System.Copy(Result, 1, AWidth);', Src) > 0,
+      'byte-wise clipping must be gone');
+  end
+  else
+    CheckTrue(True, 'panel source not reachable; skipped');
+end;
+
 procedure TestSessionMediumBatchDInvariants;
 var
   Src, Body: string;
@@ -13683,6 +13732,7 @@ begin
   T.Test('session medium batch A (m)', @TestSessionMediumBatchA);
   T.Test('tree and prompt invariants (m)', @TestTreeAndPromptInvariants);
   T.Test('session medium batch D invariants (m)', @TestSessionMediumBatchDInvariants);
+  T.Test('session medium batch E invariants (m)', @TestSessionMediumBatchEInvariants);
   T.Test('confirm wrap body count stable (b1)', @TestConfirmWrapBodyCountStable);
   T.Test('pointer drag hit reset invariant (b2)', @TestPointerDragHitResetInvariant);
   T.Test('overlay aggregates all panels (b2)', @TestOverlayActiveAggregatesAllExclusivePanels);

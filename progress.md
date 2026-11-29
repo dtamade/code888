@@ -18245,3 +18245,12 @@
 - **门**：`TestSessionMediumBatchDInvariants`（4 组源码不变量）→ `test_tui_session` **279/0/0**。
 - **负控（4 组，逐组精确红）**：① 撤 references 分支 → 红；② frame 总高改回不含 chrome → 红；③ 锚点改回 `ATotal - AH` → 红；④ tree 改回无条件清 → 红。四处均逐字节恢复（`sha256 -c` 通过）。
 - **门自身踩的两个坑（都已修）**：① `TEditorPageCtl.KeyOp` 是 **function** 不是 procedure；② `Pos('procedure SessionViewWheelAnchor(')` 先命中 **interface 声明**，必须取第二次出现（实现）；③ 注释里也出现 `SessionFollowRowMax` 字样，门必须认**赋值形式** `AView.Offset := SessionFollowRowMax(` 才不误判。
+
+## Phase 1 medium 批E — tui.session 修 3 条（2026-11-28）
+
+- **`view.slash.pas:127`（命中数组未初始化）** —— `LHits: array[0..7] of Integer` 未清零，而 `SessionViewWriteSlashName` **无条件遍历全部 8 项**，`TuiSlashMatch` 只写前 N 项（空 filter 时直接返回 True **一项都不写**）⇒ 剩余项是**栈垃圾**：随机字符被反色、分段列数错误、命令名/描述错位，且结果依赖栈内容无法稳定钉住。修法：每次匹配前 `FillChar` 清零 + writer 见 `0` 即 `Break`。
+- **`view.slash.pas:202`（fuzzy 下标坐标系错位）** —— `TuiSlashMatch` 先 `Delete(LName,1,1)` 去掉前导 `/` 再记下标，而调用方把**含 `/` 的**名字交给 writer ⇒ **高亮整体左移一位**（`/status` 输入 `st` 时反色落在 `/s` 而非 `st`），所有 slash 行 fuzzy 反馈错误。修法：把去掉 `/` 后的 `LMatchName` 交给 writer，保证 hit 与写入串同坐标空间。
+- **`view.panel.pas:251/258/401`（侧栏按字节截断）** —— 三处都用 `System.Length`（字节）与 `System.Copy`（字节）⇒ CJK 被切在多字节字符中间：向 buffer 写**非法 UTF-8 尾字节**（乱码/replacement），且 CJK 行显示列与预算不一致（提前截短）。修法：统一走 `code888.shared.textfit.TuiEllipsize`（按显示列 + 字素边界）。
+- **门**：`TestSessionMediumBatchEInvariants`（3 组源码不变量）→ `test_tui_session` **280/0/0**。
+- **负控（逐组精确红）**：① 撤 slash 清零 → 红（`hit array must be zeroed`）；② 撤 panel 显示列裁剪 → 红（`byte-wise clipping must be gone`）。均逐字节恢复（`sha256 -c` 通过）。
+- **踩坑**：改 `if LK = ASelIdx then ABuf.SetString(...) else ...` 时插入语句打断了 `if-then-else` 结构，编译报 `";" expected but "BEGIN"/"FILLCHAR" found`。**教训：在 `if-then-else` 的 then 分支前后插代码，必须先看清整个 if 链，不能盲插。**
