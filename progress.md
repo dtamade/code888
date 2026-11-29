@@ -18297,3 +18297,16 @@
   - `loop.pas`：`SetEditorLspPort` 先 detach 再 Free 旧实例，然后注入**同一实例**给页控；析构先 detach；`efFileOpen` 的 ensure 成功分支改走 `SetEditorLspPort`（加 `LPortSwapped` 标志，并保证 init json 在换端口**之后**重新取）
 - **踩过的坑（已修）**：注释用 `{` 开头却用 `*/` 结尾 ⇒ 注释永不闭合，吞掉后续全部代码，报 `Fatal: Unexpected end of file`。**教训：Pascal 注释必须 `{ ... }` 配对，不能混用 C 风格 `*/`。**
 - **下一步**：写红门（断言页控与 loop 共用同一实例、`efFileOpen` 后页控端口非 null）→ 绿 → 负控精确红 → `sha256 -c` 逐字节恢复 → `FULL=1 make test` → 提交 → `--no-ff` 合并 → 清理 worktree+branch
+
+### A1（双 LSP 协调器）—— **尝试失败，需重新设计**（2026-11-30）
+
+**尝试过的方案**（全部导致既有 `lsp toggle end to end` 门从绿变红）：
+1. 在 `CompLspSetPort` 里加 `FCompLsp.Free` → 红。探测发现**同一指针被反复 Free 后又被分配器复用**（前 5 次调用的 old 指针完全相同），即 use-after-free。
+2. 改成「只 CancelAll 不 Free」+ loop 侧 detach/free/create/inject → 红。
+3. 完整序列 detach→free→create→inject → 红。
+
+**根因判断**：`SetEditorLspPort` 在 **toggle 路径**（`ApplyLspToggle`）也会被调用，而该路径的语义是「换到一个新端口并重发 DidOpen」。页控借用 loop 实例后，loop 每次 `SetEditorLspPort` 都 free+重建，页控的借用关系在**每次重建**时都需重新建立，而 `ApplyLspToggle` 的 `DidOpen` 发生在 `SetEditorLspPort` **之后**，此时页控已绑新实例——理论上没问题，但门测仍红，说明还有未查明的耦合。
+
+**结论**：这不是「改几行」能解决的，涉及 **loop / 页控 / 端口三方生命周期重构**。按纪律，**不硬塞**——已清理 worktree，保留为已知 P0，需单独设计（建议：让 loop **只创建一次**协调器并永不重建，端口切换通过协调器的 `RebindPort` 方法完成；或把 Poll 责任移到页控，loop 只消费页控回调）。
+
+**这意味着 high-1 仍未修复**，生产路径下 LSP 特性依然全部失效。这是当前**最高优先级的未完成项**。
