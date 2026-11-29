@@ -10,6 +10,8 @@ unit code888.tui.session.view.slash;
 interface
 
 uses
+  nextpas.core.text.width,   { StringDisplayWidth }
+  code888.tui.session.view.geom, { ClipToWidth }
   code888.tui.layout,
   code888.tui.render.row,
   code888.tui.scroll,
@@ -296,14 +298,23 @@ procedure SessionViewSlashMenuTail(ABuf: TBuffer; const AFilter, ASuffix: string
   const ATheme: TTuiTheme);
 var
   LText: string;
+  LUsed: Integer;
 begin
-  LText := TuiSlashFilterText(AFilter);
+  { 审查批次1 medium（2026-11-30）：**filter 行必须按宽度裁剪**。
+    旧实现直接 SetString 不裁剪 ⇒ 用户输入很长的 `/` 过滤串时，过滤行
+    **画穿工作台右边框/右栏**（overlay 直接画到主列外），破坏其它面板；
+    这是用户可控的无界写入。现按 ASubW 裁剪（suffix 按剩余宽裁剪）。 }
+  LText := ClipToWidth(TuiSlashFilterText(AFilter), ASubW);
   if AShortBar then
-    LText := LText + '  · Esc 关闭';
+    LText := ClipToWidth(LText + '  · Esc 关闭', ASubW);
   ABuf.SetString(ASubX, ATopRow, LText, ThemeStyleText(ATheme));
   if ASuffix <> '' then
-    ABuf.SetString(ASubX + System.Length(LText), ATopRow, ASuffix,
-      ThemeStyleSoft(ATheme));
+  begin
+    LUsed := Integer(StringDisplayWidth(LText));
+    if LUsed < ASubW then
+      ABuf.SetString(ASubX + System.Length(LText), ATopRow,
+        ClipToWidth(ASuffix, ASubW - LUsed), ThemeStyleSoft(ATheme));
+  end;
   if ARowBase < AHintRow then
     ABuf.ClearRect(TRect.Make(ASubX, ARowBase, ASubW, AHintRow - ARowBase));
 end;

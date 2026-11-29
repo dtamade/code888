@@ -3221,9 +3221,11 @@ code888.tui.session.view.slash	code888.tui.layout	baseline	-
 code888.tui.session.view.slash	code888.tui.render.row	baseline	-
 code888.tui.session.view.slash	code888.tui.scroll	baseline	-
 code888.tui.session.view.slash	code888.tui.session.input	baseline	-
+code888.tui.session.view.slash	code888.tui.session.view.geom	baseline	-
 code888.tui.session.view.slash	code888.tui.session.view.panel	baseline	-
 code888.tui.session.view.slash	code888.tui.slash	baseline	-
 code888.tui.session.view.slash	code888.tui.theme	baseline	-
+code888.tui.session.view.slash	nextpas.core.text.width	baseline	-
 code888.tui.session.view.slash	nextpas.core.tui.base	baseline	-
 code888.tui.session.view.slash	nextpas.core.tui.buffer	baseline	-
 code888.tui.session.view.slash	nextpas.core.tui.style	baseline	-
