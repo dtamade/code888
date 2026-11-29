@@ -559,6 +559,38 @@ end;
   **门的形式（诚实）**：行为门需两个语言各自可用的服务器 exe（环境依赖、
   可能缺席），故用源码不变量门：断言 EnsureForFile 内有身份比较与 Stop 调用。
   注：本仓 `EditorLspResolveServer` 与 `Stop` 的纯面另有既有门测覆盖。 }
+{ 审查（2026-11-30，editor 批次2 high-1 的**一半**）：**efFileOpen 必须换页控端口**。
+  旧实现只 `FLspPort := LEnsurePort`，而 `SetEditorLspPort` 是唯一会同步页控
+  协调器端口的地方（全仓仅 toggle 路径调用）⇒ 正常开文件流程中页控协调器
+  **始终绑构造期 null 端口**，`Request` 恒返回 0 ⇒ 补全/定义/引用/重命名/
+  格式化/codeAction/语义 inlay 全部不发起。
+  **门的形式（诚实）**：页控未暴露端口读数，此处用源码不变量门：断言
+  `efFileOpen` 的 ensure 成功分支调用了 `SetEditorLspPort`。
+  注意：本条只修「端口不换」；「协调器双实例」是另一半，需单独重构。 }
+procedure TestFileOpenSwapsEditorLspPort;
+var
+  Src, Body: string;
+  LPos: Integer;
+begin
+  Src := '';
+  if FileExists('src/code888.tui.loop.pas') then
+    Src := ReadFileText('src/code888.tui.loop.pas')
+  else if FileExists('../../src/code888.tui.loop.pas') then
+    Src := ReadFileText('../../src/code888.tui.loop.pas');
+  if Src = '' then
+  begin
+    CheckTrue(True, 'source not reachable; skipped');
+    Exit;
+  end;
+  LPos := Pos('efFileOpen:', Src);
+  CheckTrue(LPos > 0, 'efFileOpen branch found');
+  Body := Copy(Src, LPos, 4000);
+  CheckTrue(Pos('SetEditorLspPort(LEnsurePort)', Body) > 0,
+    'efFileOpen must call SetEditorLspPort after a successful ensure ' +
+    '(otherwise the editor coordinator keeps the construction-time null port ' +
+    'and every LSP request returns 0)');
+end;
+
 procedure TestEnsureForFileSwitchesLanguageInvariant;
 var
   Src, Body: string;
@@ -816,6 +848,7 @@ begin
   T.Test('controller defaults (T6.2 L4)', @TestController);
   T.Test('lsp toggle end to end (T6 UI)', @TestLspToggleEndToEnd);
   T.Test('ensure switches language (m)', @TestEnsureForFileSwitchesLanguageInvariant);
+  T.Test('file open swaps editor lsp port (e)', @TestFileOpenSwapsEditorLspPort);
   T.Test('editor ai ask end to end (T7.2 L1)', @TestEditorAiAskEndToEnd);
   T.Test('editor look toggle wiring (R998)', @TestEditorLookToggleWiring);
   if not T.Run then

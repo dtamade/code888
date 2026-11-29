@@ -3536,7 +3536,15 @@ begin
           begin
             LEnsurePort := FOnEditorLspEnsure(E.Payload);
             if LEnsurePort <> nil then
-              FLspPort := LEnsurePort;
+            begin
+              { 审查（2026-11-30，批次2 high-1 的**一半**）：旧实现只赋
+                FLspPort，而 `SetEditorLspPort` 是唯一会同步页控协调器端口
+                的地方（全仓仅 toggle 路径调用）⇒ 正常开文件流程中页控协调器
+                始终绑构造期 **null 端口**，`Request` 恒返回 0，补全/定义/
+                引用/重命名/格式化/codeAction/语义 inlay **全部不发起**。
+                此处补上调用（协调器共享是另一半，需单独重构）。 }
+              SetEditorLspPort(LEnsurePort);
+            end;
           end;
           { T6.4 L2：端口就绪后取 initialize 原文，喂给页控能力门（legend /
             triggerCharacters / documentSymbolProvider 都由它解析）。此前恒传 ''
