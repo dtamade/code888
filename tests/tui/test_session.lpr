@@ -3217,6 +3217,32 @@ end;
   ① view.image 链接扫描容量按行数给（旧实现固定 64 ⇒ 高终端静默丢 span）
   ② view.picker 预览行裁剪到盒宽 + header 判底（旧实现画到盒外）
   ③ view.subview todo 跟随选中滚动（旧实现选第 5 项后 ❯ 画不出） }
+{ Phase1 medium 收尾（2026-11-30）：slash filter 行必须按宽度裁剪。
+  旧实现直接 SetString 不裁剪 ⇒ 用户输入很长的 `/` 过滤串时，过滤行画穿
+  工作台右边框/右栏（overlay 直接画到主列外），破坏其它面板；用户可控无界写入。 }
+procedure TestSlashFilterRowClipped;
+var
+  Src, Body: string;
+  LPos: Integer;
+begin
+  Src := '';
+  if FileExists('src/code888.tui.session.view.slash.pas') then
+    Src := ReadFileText('src/code888.tui.session.view.slash.pas')
+  else if FileExists('../../src/code888.tui.session.view.slash.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.view.slash.pas');
+  if Src = '' then
+  begin
+    CheckTrue(True, 'source not reachable; skipped');
+    Exit;
+  end;
+  LPos := Pos('LText := ClipToWidth(TuiSlashFilterText(AFilter), ASubW);', Src);
+  CheckTrue(LPos > 0,
+    'slash filter row must be clipped to ASubW (else a long filter string ' +
+    'draws past the workbench border)');
+  CheckTrue(Pos('ClipToWidth(ASuffix, ASubW - LUsed)', Src) > 0,
+    'suffix must be clipped by the remaining width');
+end;
+
 procedure TestSessionMediumBatchFInvariants;
 var
   Src, Body: string;
@@ -13799,6 +13825,7 @@ begin
   T.Test('session medium batch D invariants (m)', @TestSessionMediumBatchDInvariants);
   T.Test('session medium batch E invariants (m)', @TestSessionMediumBatchEInvariants);
   T.Test('session medium batch F invariants (m)', @TestSessionMediumBatchFInvariants);
+  T.Test('slash filter row clipped (m)', @TestSlashFilterRowClipped);
   T.Test('confirm wrap body count stable (b1)', @TestConfirmWrapBodyCountStable);
   T.Test('pointer drag hit reset invariant (b2)', @TestPointerDragHitResetInvariant);
   T.Test('overlay aggregates all panels (b2)', @TestOverlayActiveAggregatesAllExclusivePanels);

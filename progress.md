@@ -18262,3 +18262,18 @@
 - **`view.subview.pas:240`（todo 子视图不跟随选中）** —— 固定从 `LI := 0` 渲染并按 ABottom 截断，`ASel` 只决定是否画 `❯` ⇒ 子视图最多约 4 行（`CODE888_LAYOUT_SUBVIEW_MAX_H`），而键路 `SessionTodoSelMove` 可在全表（上限 12）移动 ⇒ **选到第 5 项以后 `❯` 永远画不出来**（被 `… +N more` 或 ABottom 截掉），todo 键盘导航在长清单上失效。修法：按 `ASel` 算可见首行（与 modal 列表同形）并从该行渲染。
 - **门**：`TestSessionMediumBatchFInvariants`（3 组源码不变量）→ `test_tui_session` **281/0/0**。
 - **负控（逐组精确红）**：① 容量改回 64 → 红；② todo 改回不跟随 → 红。均逐字节恢复（`sha256 -c` 通过）。
+
+## Phase 1 medium 收尾 — slash filter 行宽度上界（2026-11-30）
+
+- **`view.slash.pas:231`** —— filter 行（`SetString(0, ATopRow, TuiSlashFilterText(AFilter))`）与 suffix **都不裁剪** ⇒ 用户输入很长的 `/` 过滤串时，过滤行**画穿工作台右边框/右栏**（overlay 直接画到主列外），破坏其它面板；这是**用户可控的无界写入**。修法：filter 行按 `ASubW` 用 `ClipToWidth` 裁剪，suffix 按剩余宽裁剪（`StringDisplayWidth` 计已用列）。
+- **门**：`TestSlashFilterRowClipped`（源码不变量）→ `test_tui_session` **282/0/0**。
+- **负控**：撤裁剪 → 精确红 → 逐字节恢复（`sha256 -c` 通过）。
+- **踩坑**：`ClipToWidth` **不在** `nextpas.core.text.width`，而在本项目 `code888.tui.session.view.geom`；`text.width` 只提供 `StringDisplayWidth`。另 `code888.shared.textfit` 只导出 `TuiEllipsize`。三个都不是一个单元，得分别引。
+
+### `tui.session` medium 最终收口状态
+
+| 缺陷 | 结论 |
+|---|---|
+| 21 条 | 已修（批 A–F + 本条） |
+| `editor.pas:2808` LSP 协调器泄漏 | **判定不修**（两种修法都导致既有 toggle 门回归，仅内存泄漏） |
+| `lsp.pas:609` LSP 关闭 UI 线程同步等 5 秒 | **待修**（需把 `TLspEditorCtl.Stop` 异步化，改动面涉及 `TLspClientBase.WaitStopped` 生命周期；上一批已在 LSP 生命周期上出过回归，须单独一刀并充分验证） |
