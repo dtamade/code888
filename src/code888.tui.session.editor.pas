@@ -2215,6 +2215,34 @@ begin
       Exit;
     end;
   end;
+  { 审查批次1 medium（2026-11-28）：**references 列表必须有自己的键路**。
+    旧实现只绘制面板（FRefState 的 Rows/Selected 传给 Problems 渲染），
+    页脚却承诺「Enter 跳转 ↑↓ 选择 1-4 筛选 Esc 关闭」，而 KeyOp 全程没有
+    FRefState 分支 —— 于是 Esc 落到 FEd.KeyOp → ekoClose，**干净面直接关页、
+    脏面先 arm「丢弃」再按一次即丢改动**；↑↓/Enter 也可能被编辑器吃掉。
+    属典型「有 UI 承诺、无输入路由」。现按 Outline 同形补齐。 }
+  if FRefState.Active then
+  begin
+    if (AEv.Code = kcEsc) then
+    begin
+      ReferencesClose;
+      Exit;
+    end;
+    if (AEv.Code = kcUp) or (AEv.Code = kcDown) then
+    begin
+      if AEv.Code = kcUp then
+        ReferenceMove(-1)
+      else
+        ReferenceMove(1);
+      Exit;
+    end;
+    if (AEv.Code = kcEnter) or (AEv.Code = kcChar) and (AEv.Ch = 13) then
+    begin
+      if ReferenceJump(ReferenceSelected, AEffects) then
+        Result := 1;
+      Exit;
+    end;
+  end;
   { T4.6 导航键路：必须在 FEd.KeyOp 之前（Alt 前缀由页控层消费）。 }
   LNavEffects := NavKey(AEv, AEffects);
   if LNavEffects >= 0 then
