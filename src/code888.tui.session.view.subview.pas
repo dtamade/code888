@@ -217,7 +217,7 @@ end;
 procedure SessionViewTodoRowsRender(ABuf: TBuffer; AX, ATop, ABottom, AWidth,
   ASel: Integer; const ATodo: TTodoItemArray; const ATheme: TTuiTheme);
 var
-  LI, LRow, LOpen, LMore: Integer;
+  LI, LRow, LOpen, LMore, LVisible, LFirst: Integer;
   LText: string;
   LStyle: TStyle;
 begin
@@ -237,7 +237,24 @@ begin
       ThemeStyleDim(ATheme));
     Exit;
   end;
-  for LI := 0 to System.Length(ATodo) - 1 do
+  { 审查批次1 medium（2026-11-28）：**必须跟随选中项滚动**。
+    旧实现固定从 LI := 0 开始按 ABottom 截断，ASel 只决定「是否画 ❯」⇒
+    子视图最多约 4 行（CODE888_LAYOUT_SUBVIEW_MAX_H），而键路
+    SessionTodoSelMove 可在全表（上限 12）上移动 ⇒ 选到第 5 项以后 ❯
+    **永远画不出来**（被 '… +N more' 或 ABottom 截掉），用户看不到当前
+    选中项，todo 键盘导航在长清单上失效。
+    修法：按 ASel 计算可见首行（与 modal 列表同形），从该行开始渲染。 }
+  LVisible := ABottom - ATop;
+  if LVisible < 1 then
+    LVisible := 1;
+  LFirst := 0;
+  if ASel >= LVisible then
+    LFirst := ASel - LVisible + 1;
+  if LFirst > System.Length(ATodo) - 1 then
+    LFirst := System.Length(ATodo) - 1;
+  if LFirst < 0 then
+    LFirst := 0;
+  for LI := LFirst to System.Length(ATodo) - 1 do
   begin
     if LRow >= ABottom then
       Break;
