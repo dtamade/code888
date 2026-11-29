@@ -926,7 +926,18 @@ begin
   end
   else
   begin
-    LIns := AEntry.Text;
+    { 审查（2026-11-30，editor 批次2 high）：**非片段也必须优先用 Body**。
+      缺陷：LSP 的 `insertText`/`textEdit.newText` 被存进 `Body`
+      （editor.lsp.complete.pas:302 注释明写「非片段：Body 即插入体」），
+      而这里只读 `Text`（label）⇒ 服务器给的插入文本被**静默丢弃**。
+      LSP 里 label 与 insertText 不同的情形很常见（label='WriteLn'、
+      insertText='WriteLn()'，或 textEdit.newText 为全限定名），此时接受
+      候选插入的是 label，写进 buffer 的是**错误代码**。
+      修法：Body 非空时优先用它；为空（本地词表条目）回落 Text，行为不变。 }
+    if AEntry.Body <> '' then
+      LIns := AEntry.Body
+    else
+      LIns := AEntry.Text;
     LOff := System.Length(LIns);
   end;
   ANewText := System.Copy(AText, 1, AToken.Start) + LIns +
