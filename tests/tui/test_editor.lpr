@@ -8127,6 +8127,70 @@ begin
   end;
 end;
 
+{ 审查（2026-11-30，editor 批次1 high）：**多字节插入时增量命中集丢命中**。
+  根因：`EditorFindApplySpan` 的裁剪判据混用坐标系 —— `LRescanEnd` 是**新文**
+  坐标（`LEditEnd + LQueryLen`），却拿它比**旧文**坐标 `AOldHits[].Start`；
+  而合并时同一批命中又按 `+LDelta` 平移。插入 N 字节时，旧起点落在
+  `[AEditStart, AEditStart+N+Q)` 的命中被误判为「窗口内」丢弃，但平移后
+  实际在 `[AEditStart+N, AEditStart+2N+Q)`，而调用方窗口只到
+  `LStart + LInserted + 2*Q + 1` ⇒ **再也补不回来**。
+  后果：高亮少一条、F3 跳过；`ReplaceAllOccurrences` 按这份命中集成文并
+  返回 `Length(FFindHits)` 当「已替换 N 处」⇒ **批量替换静默漏改**。
+  既有门 `TestFindSpanNewHitFromInsert` 只插单字节 `'a'`（N=1 时缺陷恰好
+  不可见），本门补多字节（N=3 / N=10）。 }
+procedure TestFindSpanMultiByteInsertMatchesFull;
+var
+  LEd: TEditorFile;
+  LInc, LFull: TEditorFindHits;
+  LP: PEditorFindHit;
+  LIncN, LFullN, LI, LPos, LBad, LN: Integer;
+  LPayload: string;
+const
+  kText = 'ab xx ab yy abab zz ab';
+  kPayloads: array[0..1] of string = ('abc', '0123456789');
+begin
+  LBad := 0;
+  for LN := 0 to 1 do
+  begin
+    LPayload := kPayloads[LN];
+    for LPos := 0 to System.Length(kText) do
+    begin
+      LEd := TEditorFile.Create;
+      try
+        CheckTrue(LEd.Open('find-span-multi.txt', kText, lgNone),
+          'multi-byte fixture opens');
+        LEd.FindBegin('ab', False);
+        LEd.Editor.MoveTo(LPos);
+        LEd.PasteAtCaret(LPayload);      { 走 decor 的增量 FindApplySpan }
+        LIncN := LEd.FindHitCount;
+        LP := LEd.FindHitPtr;
+        System.SetLength(LInc, LIncN);
+        for LI := 0 to LIncN - 1 do
+          LInc[LI] := LP[LI];
+        LFullN := LEd.FindBegin('ab', False);   { 全量 = 权威 }
+        LP := LEd.FindHitPtr;
+        System.SetLength(LFull, LFullN);
+        for LI := 0 to LFullN - 1 do
+          LFull[LI] := LP[LI];
+        if LIncN <> LFullN then
+          Inc(LBad)
+        else
+          for LI := 0 to LFullN - 1 do
+            if (LInc[LI].Start <> LFull[LI].Start) or
+              (LInc[LI].Len <> LFull[LI].Len) then
+            begin
+              Inc(LBad);
+              Break;
+            end;
+      finally
+        LEd.Free;
+      end;
+    end;
+  end;
+  CheckEqual(Int64(0), Int64(LBad),
+    'multi-byte insert: incremental hits must match full scan at every position');
+end;
+
 procedure TestFindSpanNewHitFromInsert;
 var
   LEd: TEditorFile;
@@ -9063,6 +9127,7 @@ begin
   T.Test('completion index (T2.6)', @TestCompletionIndexPure);
   T.Test('find span incremental (T2.6)', @TestFindSpanIncremental);
   T.Test('find span new hit from insert (audit L2#22)', @TestFindSpanNewHitFromInsert);
+  T.Test('find span multi-byte insert (e)', @TestFindSpanMultiByteInsertMatchesFull);
   T.Test('find decor flags fallback (T4.1)', @TestFindDecorFlagsT41);
   T.Test('find preview increment (T4.1)', @TestFindPreviewIncrementT41);
   T.Test('clipboard routing pure (T4.3)', @TestEditorClipboardRoutingPure);

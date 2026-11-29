@@ -18310,3 +18310,13 @@
 **结论**：这不是「改几行」能解决的，涉及 **loop / 页控 / 端口三方生命周期重构**。按纪律，**不硬塞**——已清理 worktree，保留为已知 P0，需单独设计（建议：让 loop **只创建一次**协调器并永不重建，端口切换通过协调器的 `RebindPort` 方法完成；或把 Poll 责任移到页控，loop 只消费页控回调）。
 
 **这意味着 high-1 仍未修复**，生产路径下 LSP 特性依然全部失效。这是当前**最高优先级的未完成项**。
+
+## A3 — 增量命中集坐标系混用（2026-11-30）
+
+- **缺陷 `editor.find.pas:502-506`（editor 批次1 high）** —— `EditorFindApplySpan` 的裁剪判据把**新文**坐标右界 `LRescanEnd`（= `LEditEnd + Q`）直接与**旧文**坐标 `AOldHits[].Start` 比较。这在 `LDelta <= 0`（删除/等长替换）时恰好安全，但**插入 N>1 字节时高估右界 N**：旧起点落在 `[AEditStart+ARemoved, AEditStart+ARemoved+N+Q)` 的命中被误判为「仍在窗内」而丢弃，它们平移后实际在 `[AEditStart+N, AEditStart+2N+Q)`，而调用方窗口只到 `LStart + LInserted + 2*Q + 1`（decor.pas:510）⇒ **再也补不回来**。
+- **后果**：高亮少一条、F3 跳过；更严重的是 `ReplaceAllOccurrences` 按这份命中集成文并返回 `Length(FFindHits)` 当「已替换 N 处」⇒ **批量替换静默漏改**。
+- **既有门测的盲区**：`TestFindSpanNewHitFromInsert` 只插单字节 `'a'`，`LDelta=1` 时偏差恰好为 0，缺陷**不可见**。
+- **修法**：按 `LDelta` 符号选择旧坐标窗右界 —— `LDelta > 0` 时用 `LRescanEnd - LDelta`（扣掉插入量），否则保持 `LRescanEnd`（delete 语义不变）。
+- **门**：`TestFindSpanMultiByteInsertMatchesFull`（**多字节插入 × 每个插入位置** 对拍全量 `FindBegin`，载荷 `'abc'`(N=3) 与 `'0123456789'`(N=10)）→ `test_editor` **121/0/0**。
+- **负控**：把条件写回 `LRescanEndOld := LRescanEnd` → 精确红（`actual: 21` 个不一致）→ 逐字节恢复（`sha256 -c` 通过）。
+- **调试教训（重要）**：我先后试了 4 种判据（`+LDelta` / `-LDelta` 无条件 / 合并两条件 / 按符号条件），前 3 种都破坏了既有的 delete 门测。**必须先用探测（`WriteLn(StdErr,'PROBE…')`）打出真实数值**（delete 场景 `edit=6 rem=3 ins=0 delta=-3 rescanEnd=9 oldN=3`），才发现 delete 与 insert 需要**相反**的调整方向。**不先测数值就改判据，等于在猜。**

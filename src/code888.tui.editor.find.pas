@@ -473,6 +473,7 @@ var
   LWinTrunc: Boolean;
   LDelta, LEditEnd, LQueryLen, LRescanStart, LRescanEnd: Integer;
   LBeforeN, LAfterI, LOldN, LWinN, LI, LN, LCap, LLastEnd: Integer;
+  LRescanEndOld: Integer;
   IB, IA, IW, LStartAbs, LCandStart, LCandLen, LBest, LBestSrc: Integer;
 begin
   Result := False;
@@ -499,9 +500,55 @@ begin
   while (LBeforeN < LOldN) and
     (AOldHits[LBeforeN].Start + AOldHits[LBeforeN].Len <= LRescanStart) do
     Inc(LBeforeN);
+  { 审查（2026-11-30，editor 批次1 high）：**裁剪判据必须统一到旧文坐标**。
+    旧实现把 `LRescanEnd`（**新文**坐标 = LEditEnd + LQueryLen）直接与
+    `AOldHits[].Start`（**旧文**坐标）比较，而合并时同一批命中又按 `+LDelta`
+    平移 ⇒ 插入 N 字节时，旧起点落在 [AEditStart, AEditStart+N+Q) 的命中
+    被误判为「窗口内」而丢弃；它们平移后实际在 [AEditStart+N, AEditStart+2N+Q)，
+    但调用方窗口只到 LStart + LInserted + 2*Q + 1 ⇒ **再也补不回来**。
+    后果：高亮少一条、F3 跳过；`ReplaceAllOccurrences` 按这份命中集成文并返回
+    `Length(FFindHits)` 当「已替换 N 处」⇒ **批量替换静默漏改**。
+    修法：编辑点之后（旧坐标 >= AEditStart + ARemoved）的命中，其**平移后**
+    位置必须仍在重扫窗内才丢；等价判据是旧坐标 `< AEditStart + ARemoved + LQueryLen`。
+    （`AEditStart + ARemoved + LQueryLen` 与旧实现的 `LRescanEnd` 在 N=1 时
+    恰好相等，所以既有单字节门测抓不到。） }
+  { 两条判据都要保留（它们覆盖不同情形）：
+    ① `AOldHits[].Start < AEditStart + ARemoved` —— 命中**落在编辑区**内（旧坐标）；
+    ② `AOldHits[].Start + LDelta < LRescanEnd` —— 命中**平移后**仍在重扫窗内
+       （新坐标）。② 用平移后的位置比，才是同一坐标系。
+    旧实现把 ② 写成 `AOldHits[].Start < LRescanEnd`（漏了 +LDelta），
+    在 N=1 时恰好等价，所以既有门测抓不到。 }
+  { 统一到**旧文**坐标比较：
+    ① 落在编辑区内：`Start < AEditStart + ARemoved`（本就是旧坐标）；
+    ② 平移后仍落在重扫窗内：把新坐标右界 `LRescanEnd` 反推回旧坐标
+       （`- LDelta`），即 `Start < LRescanEnd - LDelta`。
+    旧实现 ② 写成 `Start < LRescanEnd`（漏了 `- LDelta`）⇒ 插入 N 字节时
+    右界被高估 N，把平移后已出窗的命中当成「窗内」丢弃，且再也补不回来。 }
+  { 审查（2026-11-30，editor 批次1 high）：**裁剪判据必须统一坐标系**。
+    旧实现把新坐标右界 `LRescanEnd`（= LEditEnd + Q）直接与旧坐标
+    `AOldHits[].Start` 比较。这在 `LDelta <= 0`（删除/等长替换）时恰好安全，
+    但**插入 N>1 字节时会高估右界 N**：旧起点落在
+    [AEditStart+ARemoved, AEditStart+ARemoved+N+Q) 的命中被误判为「仍在窗内」
+    而丢弃，它们平移后实际在 [AEditStart+N, AEditStart+2N+Q)，而调用方窗口
+    只到 `LStart + LInserted + 2*Q + 1` ⇒ **再也补不回来**。
+    后果：高亮少一条、F3 跳过；`ReplaceAllOccurrences` 按这份命中集成文并返回
+    `Length(FFindHits)` 当「已替换 N 处」⇒ **批量替换静默漏改**。
+    既有门 `TestFindSpanNewHitFromInsert` 只插单字节（N=1 时 `LDelta=1`，
+    偏差恰好为 0，缺陷不可见）。
+    修法：把新坐标右界**反推回旧坐标**再比较 —— 旧坐标下的窗右界是
+    `LRescanEnd - LDelta`。`LDelta <= 0` 时该式 >= LRescanEnd，即比旧实现更宽，
+    不会误丢（delete 语义保持不变）；`LDelta > 0` 时才收紧到正确位置。 }
+  { 旧坐标下的重扫窗右界：
+    · LDelta <= 0（删除/等长）：窗右界 = LRescanEnd（旧实现原样，delete 语义不变）；
+    · LDelta >  0（插入）：必须扣掉 LDelta，否则高估 N 字节，
+      把平移后已出窗的命中误留成「窗内」而丢弃，且再也补不回来。 }
+  if LDelta > 0 then
+    LRescanEndOld := LRescanEnd - LDelta
+  else
+    LRescanEndOld := LRescanEnd;
   LAfterI := LBeforeN;
   while (LAfterI < LOldN) and
-    ((AOldHits[LAfterI].Start < LRescanEnd) or
+    ((AOldHits[LAfterI].Start < LRescanEndOld) or
      (AOldHits[LAfterI].Start < AEditStart + ARemoved)) do
     Inc(LAfterI);
 
