@@ -18235,3 +18235,13 @@
 - **门**：`TestTreeAndPromptInvariants`（两组源码不变量）→ `test_tui_session` **278/0/0**。
 - **负控（两组，均精确红）**：① 撤 `SearchKeyOp` 的 `Result := 0` → 红；② 截断阈值改回 `kConfirmBodyMaxLines` → 红。均逐字节恢复（`sha256 -c` 通过）。
 - **踩坑**：`Pos` 窗口长度反复不够（tree 400→1500/2000，confirm 4000→8000；实测 `kConfirmBodyMaxLines - 1` 偏移 6980）。**教训：源码不变量门的窗口要按实测偏移给，不能拍脑袋**。
+
+## Phase 1 medium 批D — tui.session 修 4 条（2026-11-28）
+
+- **`editor.pas:6016`（references 无键路）** —— 面板只绘制、页脚承诺「Enter 跳转 ↑↓ 选择 Esc 关闭」，而 `KeyOp` 全程没有 `FRefState` 分支 ⇒ **Esc 落到 `FEd.KeyOp → ekoClose`**：干净面直接关页、脏面先 arm「丢弃」再按一次即丢改动；↑↓/Enter 也可能被编辑器吃掉。属「有 UI 承诺、无输入路由」。修法：按 Outline 同形补 `FRefState.Active` 分支（Esc→`ReferencesClose`、↑↓→`ReferenceMove`、Enter→`ReferenceJump`）。
+- **`view.frame.pas:349`（折叠 chrome 未计入滚动总高）** —— 三处不一致：① `LTotal` 在 `SetWrapWidth` **之前**取值（改宽后那一帧用旧总行数）；② `AScroll.Active` 用不含 chrome 的 `LTotal`，而 `SessionViewRow0` 用含 `AFollow.ChromeRows` 的参数 ⇒ `TotalRows <= Height` 但 `TotalRows + ChromeRows > Height` 时 **Active=false（没有滚动条）却仍按 chrome 隐藏顶部内容**——顶部消息被藏、滚轮分支因 `AScrollActive=false` 完全失效；③ `ScrollRegion` 的 Total 少算 chrome ⇒ 拖拽/滚轮到不了底部。修法：`SetWrapWidth` 之后再取总高，并用 `TotalRows + ChromeRows` 同时驱动 Active 与 ScrollRegion。
+- **`view.coord.pas:79`（滚轮锚点口径不一致）** —— `SessionViewWheelAnchor` 用裸 `ATotal - AH`，而 `SessionViewRow0` 的真实跟随位置是 `SessionFollowRowMax(ATotalRows, AChromeRows, ASlack, AHeight)` ⇒ 20 个展开根时 ChromeRows=40，**第一次滚轮跳约 40 行**、用户丢失位置；Slack 非 0 时方向还可能反。修法：加 `AChromeRows`/`ASlack` 可选参数（默认 0，既有调用零改动），实现改走 `SessionFollowRowMax`。
+- **`tree.pas:794`（窄屏抽屉清掉搜索焦点）** —— 注释写「抽屉开时不退场」，代码却**无条件** `FTreeSearch := False`。抽屉打开时树宽必然为 0 ⇒ Ctrl+F 设的 `FTreeSearch=True` 在**下一帧 Render 就被清掉**，抽屉里搜索框永远进不了聚焦态、键入继续落 composer，用户**无法在窄屏抽屉里过滤会话**。修法：仅非抽屉时清搜索态（hover 仍无条件清）。
+- **门**：`TestSessionMediumBatchDInvariants`（4 组源码不变量）→ `test_tui_session` **279/0/0**。
+- **负控（4 组，逐组精确红）**：① 撤 references 分支 → 红；② frame 总高改回不含 chrome → 红；③ 锚点改回 `ATotal - AH` → 红；④ tree 改回无条件清 → 红。四处均逐字节恢复（`sha256 -c` 通过）。
+- **门自身踩的两个坑（都已修）**：① `TEditorPageCtl.KeyOp` 是 **function** 不是 procedure；② `Pos('procedure SessionViewWheelAnchor(')` 先命中 **interface 声明**，必须取第二次出现（实现）；③ 注释里也出现 `SessionFollowRowMax` 字样，门必须认**赋值形式** `AView.Offset := SessionFollowRowMax(` 才不误判。

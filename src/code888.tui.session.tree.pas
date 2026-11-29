@@ -801,9 +801,15 @@ begin
   if ALayout.Tree.Width = 0 then
   begin
     { 树退场（缩窄终端）清 hover + 退搜索焦点，避免下一帧宽屏时残留高亮、
-      或树不在场却仍吞键盘。抽屉开时不退场（覆盖层自带键盘域）。 }
+      或树不在场却仍吞键盘。
+      审查批次1 medium（2026-11-28）：**抽屉开时不得退搜索焦点**——注释本就
+      这么写，但旧代码无条件 `FTreeSearch := False`。而抽屉打开时树宽必然为 0
+      ⇒ Ctrl+F 设的 FTreeSearch=True 在**下一帧 Render 就被清掉**，抽屉里的
+      搜索框永远进不了聚焦态、键入继续落 composer，用户在窄屏抽屉里**无法
+      过滤会话**。现仅在非抽屉时清搜索态（hover 仍无条件清）。 }
     FTreeHit := Default(TTreeHit);
-    FTreeSearch := False;
+    if not FDrawerOpen then
+      FTreeSearch := False;
     Exit;
   end;
   { 宽屏回内联：抽屉自动关（覆盖层只在窄屏有意义；状态不进 reducer，

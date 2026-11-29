@@ -3203,6 +3203,90 @@ end;
   ① TTreeCtl.KeyOp/SearchKeyOp/NavKeyOp 的 Result 必须初始化
      （旧实现 pass-through 路径返回栈垃圾 ⇒ loop 按 N 发从未写入的 effect）
   ② WrapPromptBody 的 200 行截断标记必须落得下（旧实现 AddLine 丢弃它） }
+{ Phase1 medium 批D（2026-11-28）：4 组不变量门。
+  ① editor KeyOp 必须有 FRefState 键路（旧实现有 UI 承诺无输入路由，
+     Esc 会关掉编辑页）
+  ② view.frame 的滚动总高必须计入 ChromeRows 且在 SetWrapWidth 之后取
+  ③ view.coord 的滚轮锚点必须走 SessionFollowRowMax（与 Row0 同口径）
+  ④ tree.Render 抽屉开时不得清搜索焦点 }
+procedure TestSessionMediumBatchDInvariants;
+var
+  Src, Body: string;
+  LPos: Integer;
+begin
+  { ① references 键路 }
+  Src := '';
+  if FileExists('src/code888.tui.session.editor.pas') then
+    Src := ReadFileText('src/code888.tui.session.editor.pas')
+  else if FileExists('../../src/code888.tui.session.editor.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.editor.pas');
+  if Src <> '' then
+  begin
+    LPos := Pos('function TEditorPageCtl.KeyOp(', Src);
+    CheckTrue(LPos > 0, 'editor KeyOp found');
+    Body := Copy(Src, LPos, 12000);
+    CheckTrue(Pos('if FRefState.Active then', Body) > 0,
+      'editor KeyOp must route keys to the references panel ' +
+      '(else Esc closes the page and the footer promises dead keys)');
+    CheckTrue(Pos('ReferenceMove(', Body) > 0, 'references up/down routed');
+    CheckTrue(Pos('ReferenceJump(', Body) > 0, 'references enter routed');
+  end
+  else
+    CheckTrue(True, 'editor source not reachable; skipped');
+
+  { ② frame chrome 计入总高 }
+  Src := '';
+  if FileExists('src/code888.tui.session.view.frame.pas') then
+    Src := ReadFileText('src/code888.tui.session.view.frame.pas')
+  else if FileExists('../../src/code888.tui.session.view.frame.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.view.frame.pas');
+  if Src <> '' then
+  begin
+    CheckTrue(Pos('AModel.TotalRows + AFollow.ChromeRows', Src) > 0,
+      'frame scroll total must include ChromeRows (else top content is hidden ' +
+      'without a scrollbar and the wheel branch dies)');
+  end
+  else
+    CheckTrue(True, 'frame source not reachable; skipped');
+
+  { ③ 滚轮锚点同口径 }
+  Src := '';
+  if FileExists('src/code888.tui.session.view.coord.pas') then
+    Src := ReadFileText('src/code888.tui.session.view.coord.pas')
+  else if FileExists('../../src/code888.tui.session.view.coord.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.view.coord.pas');
+  if Src <> '' then
+  begin
+    { 取**实现**（interface 声明在前，实现是第二次出现）。 }
+    LPos := Pos('procedure SessionViewWheelAnchor(', Src);
+    CheckTrue(LPos > 0, 'WheelAnchor declaration found');
+    LPos := Pos('procedure SessionViewWheelAnchor(', Copy(Src, LPos + 1, MaxInt));
+    CheckTrue(LPos > 0, 'WheelAnchor implementation found');
+    LPos := Pos('procedure SessionViewWheelAnchor(', Src) + LPos;
+    Body := Copy(Src, LPos, 1500);
+    { 只认**赋值语句里的**调用（注释里也出现该名，不能误判）。 }
+    CheckTrue(Pos('AView.Offset := SessionFollowRowMax(', Body) > 0,
+      'wheel anchor must use SessionFollowRowMax (bare ATotal-AH jumps by ChromeRows)');
+  end
+  else
+    CheckTrue(True, 'coord source not reachable; skipped');
+
+  { ④ 抽屉不清搜索焦点 }
+  Src := '';
+  if FileExists('src/code888.tui.session.tree.pas') then
+    Src := ReadFileText('src/code888.tui.session.tree.pas')
+  else if FileExists('../../src/code888.tui.session.tree.pas') then
+    Src := ReadFileText('../../src/code888.tui.session.tree.pas');
+  if Src <> '' then
+  begin
+    CheckTrue(Pos('if not FDrawerOpen then' + #10 + '      FTreeSearch := False;', Src) > 0,
+      'tree Render must keep search focus while the drawer is open ' +
+      '(else Ctrl+F never focuses in narrow layout)');
+  end
+  else
+    CheckTrue(True, 'tree source not reachable; skipped');
+end;
+
 procedure TestTreeAndPromptInvariants;
 var
   Src, Body: string;
@@ -13598,6 +13682,7 @@ begin
   T.Test('review session-accept ordering (b4)', @TestReviewSessionAcceptOrderingInvariant);
   T.Test('session medium batch A (m)', @TestSessionMediumBatchA);
   T.Test('tree and prompt invariants (m)', @TestTreeAndPromptInvariants);
+  T.Test('session medium batch D invariants (m)', @TestSessionMediumBatchDInvariants);
   T.Test('confirm wrap body count stable (b1)', @TestConfirmWrapBodyCountStable);
   T.Test('pointer drag hit reset invariant (b2)', @TestPointerDragHitResetInvariant);
   T.Test('overlay aggregates all panels (b2)', @TestOverlayActiveAggregatesAllExclusivePanels);

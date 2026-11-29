@@ -44,7 +44,13 @@ procedure SessionViewSetFollow(var AView: TTuiViewState);
 procedure SessionViewSetFixed(var AView: TTuiViewState);
 
 procedure SessionViewWheelAnchor(var AView: TTuiViewState;
-  ATotal: Int64; AH: Integer);
+  ATotal: Int64; AH: Integer;
+  { 审查批次1 medium（2026-11-28）：**跟随锚点必须与 Row0 同口径**。
+    旧实现用裸 `ATotal - AH`，而 `SessionViewRow0` 的真实跟随位置是
+    `SessionFollowRowMax(ATotalRows, AChromeRows, ASlack, AHeight)` ⇒
+    20 个展开根时 ChromeRows=40，第一次滚轮可**跳约 40 行**，用户丢失位置；
+    Slack 非 0 时方向还可能反。默认值保持既有调用方零改动。 }
+  AChromeRows: Int64 = 0; ASlack: Int64 = 0);
 
 { 视口首行（跟随/钉底按视图行锚定；与 ViewRow0 旧内联一致）。 }
 function SessionViewRow0(ATotalRows, AChromeRows, ASlack: Int64;
@@ -73,10 +79,12 @@ begin
 end;
 
 procedure SessionViewWheelAnchor(var AView: TTuiViewState;
-  ATotal: Int64; AH: Integer);
+  ATotal: Int64; AH: Integer; AChromeRows: Int64; ASlack: Int64);
 begin
+  { 与 SessionViewRow0 同一口径：跟随态锚到 SessionFollowRowMax，
+    而不是裸 ATotal - AH（后者漏掉折叠 chrome 行与 follow slack）。 }
   if SessionViewIsFollow(AView) then
-    AView.Offset := ATotal - AH;
+    AView.Offset := SessionFollowRowMax(ATotal, AChromeRows, ASlack, AH);
 end;
 
 function SessionViewRow0(ATotalRows, AChromeRows, ASlack: Int64;

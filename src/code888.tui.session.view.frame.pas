@@ -346,9 +346,24 @@ begin
   L := TuiLayoutTree(AWidth, AHeight, APanelsVisible, ATreeWanted,
     AEditorLines, ASubviewActive, AConfirmLines);
   SessionViewportSet(AViewport, L.Scrollback.Height, L.Scrollback.Y);
-  LTotal := AModel.TotalRows;
+  { 审查批次1 medium（2026-11-28）：**先设换行宽再取总高，且总高计入折叠
+    chrome 行**。
+    旧实现三处不一致：
+      ① `LTotal := TotalRows` 在 `SetWrapWidth` **之前**取值 ⇒ 终端改宽后的
+         那一帧仍用旧总行数；
+      ② `AScroll.Active` 用**不含 chrome** 的 LTotal，而 `SessionViewRow0`
+         用含 `AFollow.ChromeRows` 的参数 ⇒ 当 TotalRows <= Height 但
+         TotalRows + ChromeRows > Height 时，Active=false（**没有滚动条**）
+         却仍按 chrome 行隐藏顶部内容——顶部消息被藏、滚轮分支因
+         AScrollActive=false 而完全失效；
+      ③ `SessionViewScrollRegion` 的 Total 少算 chrome ⇒ 拖拽/滚轮到不了
+         真正底部。
+    修法：SetWrapWidth 之后再取总高，并用 TotalRows + ChromeRows 同时驱动
+    Active 与 ScrollRegion（与该函数内 Row0 的口径一致）。 }
+  AModel.SetWrapWidth(SessionViewWrapWidth(L.Scrollback.Width,
+    SessionViewScrollActive(AModel.TotalRows, L.Scrollback.Height)));
+  LTotal := AModel.TotalRows + AFollow.ChromeRows;
   AScroll.Active := SessionViewScrollActive(LTotal, L.Scrollback.Height);
-  AModel.SetWrapWidth(SessionViewWrapWidth(L.Scrollback.Width, AScroll.Active));
   if AScroll.Active then
     SessionViewScrollTrack(L.Scrollback, LTrack, AScroll.Track)
   else
