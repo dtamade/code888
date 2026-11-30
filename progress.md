@@ -18402,3 +18402,11 @@
 - **门**：`TestNavRegisterTruncationKeepsUtf8`（30000 个 `中` = 90000 字节 ⇒ 截断后必须 `UTF8ValidString`）→ `test_editor` **125/0/0**；既有 `reg cap truncation`（纯 ASCII 65546 → 期望恰好 65536）**同时保持绿**。
 - **负控**：整段替换为纯字节截断 → 精确红 → 恢复（功能字节一致；注释文本有细微差异，`sha256` 不匹配但无负控残留、125/0 复绿）。
 - **踩的两个坑（都在门测里）**：① 我第一版断言「尾部字节不是续字节」是**错的**——完整 3 字节汉字的**末字节本身就是续字节**。正确判据是 `UTF8ValidString`。② 第一版修法无条件 `Dec(LLen)`，把纯 ASCII 的 65536 变成 65535，破坏既有契约；必须**只在切在序列中间时**回退。
+
+## Phase C-6 — AContext < 0 未落成默认 3（2026-11-30）
+
+- **缺陷 `editor.diskdiff.pas:75`（editor 批次4 medium）** —— 接口注释承诺「`AContext < 0` 用 core 默认 3 行上下文」，但实现原样透传，而 **core 只把负数钳成 0**（`diff.unified.pas:137-138`）⇒ 调用方按文档传 -1 拿到的是 **0 上下文**补丁；再叠加 core 对空旧侧强制 `OldStart := 0`（同文件 :128-129），文件中间的纯插入被写成 `@@ -0,0 +N,M @@`，而应用侧（`tools.patch.ApplyPatchToLines`）把 0 钳成 1 ⇒ **中段插入被应用成「插到文件最前」**，与面板显示的行号完全不符（静默错位，保存即落盘）。
+- **修法**：入口 `if AContext < 0 then AContext := kEditorDiskDiffDefaultContext;`（新增常量 = 3）。
+- **门**：`TestDiskDiffNegativeContextUsesDefault` —— 中段纯插入（base 5 行、disk 在第 3 行前插 2 行），断言 ① `-1` 与 `3` 产出**完全相同**的补丁；② 补丁里**不得出现 `@@ -0,0`**；③ 插入行确实在 hunk 内 → `test_editor` **126/0/0**。
+- **负控**：撤掉默认值落账 → 精确红（`AContext = -1 must behave exactly like 3`）→ 逐字节恢复（`sha256 -c` 通过）。
+- **注**：这条的「静默错位」属性意味着用户按 y 采用磁盘时，**中段插入会落到文件开头**——面板显示的行号与实际写入位置完全不符。
