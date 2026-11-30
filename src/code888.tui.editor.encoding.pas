@@ -370,7 +370,42 @@ begin
   end;
 end;
 
+{ UTF-16 码元流是否「不像二进制」——审查（2026-11-30，editor 批次3 medium）。
+  判据：零码元（U+0000）占比 <= 10%。真文本里 NUL 字符几乎不出现，而
+  「FF FE 起头的任意二进制」剥掉 BOM 后往往是一大片零码元。
+  这是 code-point 合法性之外的第二道闸——`00 00 78 00 00 00` 是合法
+  UTF-16（3 个 NUL 字符），光靠 UTF16IsValid 放不过去。 }
+function NotMostlyZeroWords(const ABytes: TBytes; ASwap: Boolean): Boolean;
+var
+  LI, LN, LWords, LZero: Integer;
+  LB0, LB1: Byte;
+begin
+  LN := System.Length(ABytes);
+  if (LN = 0) or ((LN and 1) <> 0) then
+    Exit(False);
+  LWords := LN div 2;
+  LZero := 0;
+  LI := 0;
+  while LI < LN do
+  begin
+    LB0 := ABytes[LI];
+    LB1 := ABytes[LI + 1];
+    if ASwap then
+    begin
+      if (LB0 = 0) and (LB1 = 0) then
+        Inc(LZero);
+    end
+    else if (LB1 = 0) and (LB0 = 0) then
+      Inc(LZero);
+    Inc(LI, 2);
+  end;
+  Result := LZero * 10 <= LWords;
+end;
+
 procedure FileReadFacts(const ARaw: string; out AHasNul, AValidUtf8: Boolean);
+var
+  LBytes: TBytes;
+  LSwap, LValid16: Boolean;
 begin
   { 五种检测编码全部可解码（Latin-1 兜底覆盖任意字节），故读面不再有
     「坏编码」——AValidUtf8 恒 True，eovBadEncoding 对桥读面不再触发。
@@ -379,7 +414,34 @@ begin
     FileShapeDecode 的单源职责），避免打开热路径重复整篇扫描。 }
   AValidUtf8 := True;
   if HasUtf16BomLE(ARaw) or HasUtf16BomBE(ARaw) then
-    AHasNul := False                     { UTF-16 的 0x00 是合法码元，非二进制 }
+  begin
+    { 审查（2026-11-30，editor 批次3 medium）：**BOM 前缀不能豁免二进制门**。
+      旧实现见 BOM 就 `AHasNul := False`，而二进制门唯一判据就是「含 NUL」
+      ⇒ UTF-32LE 的 BOM 正是 `FF FE 00 00`、UTF-32BE 是 `00 00 FE FF`，任何
+      以 FF FE / FE FF 起头的二进制都被判「非二进制」放行；保存时按 UTF-16
+      整篇重写（加 BOM + 码元），**原文件不可恢复**。
+      修法：BOM 之后做两道校验 —— ① UTF-32 BOM 显式识别；② 码元合法性
+      （core `UTF16IsValid`/`UTF16BEIsValid`）+ 零码元密度（真文本里 U+0000
+      几乎不出现）。任一不过即按普通字节流走 NUL 检查（二进制 → 拒开）。 }
+    if (System.Copy(ARaw, 1, 4) = #$FF#$FE#$00#$00) or
+      (System.Copy(ARaw, 1, 4) = #$00#$00#$FE#$FF) then
+      LValid16 := False
+    else
+    begin
+      LBytes := StringToBytes(System.Copy(ARaw, 3, MaxInt));
+      LSwap := HasUtf16BomBE(ARaw);
+      if LSwap then
+        LValid16 := UTF16BEIsValid(LBytes)
+      else
+        LValid16 := UTF16IsValid(LBytes);
+      if LValid16 then
+        LValid16 := NotMostlyZeroWords(LBytes, LSwap);
+    end;
+    if LValid16 then
+      AHasNul := False
+    else
+      AHasNul := System.Pos(#0, ARaw) > 0;
+  end
   else
     AHasNul := System.Pos(#0, ARaw) > 0;
 end;

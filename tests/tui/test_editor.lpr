@@ -5696,6 +5696,39 @@ begin
 end;
 
 
+{ 审查（2026-11-30，editor 批次3 medium）：**UTF-16 BOM 不能豁免二进制门**。
+  旧实现见 `FF FE` / `FE FF` 前缀就 `AHasNul := False`，而二进制门唯一判据
+  就是「含 NUL」⇒ UTF-32LE 的 BOM 正是 `FF FE 00 00`、UTF-32BE 是
+  `00 00 FE FF`，任何以 FF FE / FE FF 起头的二进制都被放行；保存时按 UTF-16
+  整篇重写，**原文件不可恢复**。本门钉住：假 BOM 的二进制必须判 AHasNul。 }
+procedure TestUtf16BomDoesNotBypassBinaryGate;
+var
+  LHasNul, LValid: Boolean;
+  LRaw: string;
+begin
+  { ① UTF-32LE BOM + 后续 NUL：不是合法 UTF-16，必须判二进制。 }
+  LRaw := #$FF#$FE#$00#$00'x'#0#0#0;
+  FileReadFacts(LRaw, LHasNul, LValid);
+  CheckTrue(LHasNul,
+    'UTF-32LE BOM must NOT bypass the binary gate (it is not valid UTF-16)');
+
+  { ② 任意以 FF FE 起头的二进制（含 NUL）：同样必须判二进制。 }
+  LRaw := #$FF#$FE#$00#$00#$00#$00#$01#$02;
+  FileReadFacts(LRaw, LHasNul, LValid);
+  CheckTrue(LHasNul, 'FF FE prefix with NULs must be binary');
+
+  { ③ 正控：真 UTF-16LE 文本（BOM + 合法码元 + 无多余 NUL）必须放行。 }
+  LRaw := #$FF#$FE + #$41#$00 + #$42#$00;   { BOM + 'A' + 'B' }
+  FileReadFacts(LRaw, LHasNul, LValid);
+  CheckFalse(LHasNul,
+    'genuine UTF-16LE text must still pass the binary gate');
+
+  { ④ 正控：真 UTF-16BE 文本必须放行。 }
+  LRaw := #$FE#$FF + #$00#$41 + #$00#$42;
+  FileReadFacts(LRaw, LHasNul, LValid);
+  CheckFalse(LHasNul, 'genuine UTF-16BE text must still pass the binary gate');
+end;
+
 { 审查（2026-11-30，editor 批次3 high）：**GBK 前置判定不得吞掉 Latin-1**。
   GBK 尾字节区间 $40..$FE 覆盖 ASCII 字母数字 ⇒ 任意「高字节 + 后续 ASCII」
   都能凑成合法双字节，旧实现「能整体解码即判 GBK」于是把西欧文本整篇误判：
@@ -9229,6 +9262,7 @@ begin
   T.Test('editor auto pair (E6-A)', @TestFilestateAutoPair);
   T.Test('file encoding pure (T4.7)', @TestFileEncodingPure);
   T.Test('encoding latin1 not gbk (e)', @TestEncodingLatin1NotMisdetectedAsGbk);
+  T.Test('utf16 bom not bypass binary gate (e)', @TestUtf16BomDoesNotBypassBinaryGate);
   T.Test('file encoding assembly (T4.7)', @TestFileEncodingAssembly);
   T.Test('file encoding 1MiB (T4.7)', @TestFileEncoding1MiB);
   T.Test('editor nav state pure (T4.6)', @TestEditorNavStatePure);
