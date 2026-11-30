@@ -160,14 +160,44 @@ function EditorNavRegPut(var AState: TEditorNavState; ACh: AnsiChar;
 var
   LSlot: Integer;
   LText: string;
+  LLen: Integer;
 begin
   Result := False;
   LSlot := EditorNavSlotOf(ACh);
   if LSlot < 0 then
     Exit;
   LText := AText;
+  { 审查（2026-11-30，editor 批次3 medium）：**按码点边界截断**，不能按字节。
+    旧实现直接 `SetLength(LText, TUI_NAV_REG_MAX_BYTES)`（字节帽），截断点
+    落在第 65536 字节时可能正好是 3 字节汉字的第 1/2 个字节 ⇒ 产生的**非法
+    UTF-8** 会被 (a) `EditorNavStateToJson` 原样写进 `editor-nav.json`，
+    (b) 粘贴路径直接塞进编辑缓冲区（session.editor:2584 PasteText）。缓冲区
+    一旦含非法序列，行/列换算与 LSP UTF-16 位置全部错位；保存时 feUtf8 分支
+    是纯透传（encoding.pas:236-240），非法字节会落盘，之后又落到 GBK/Latin-1
+    误判链。中文文档一次 yank 超 64 KiB 就必然触发（截断点落在多字节码位
+    中间的概率约 3/4）。
+    修法：截断后回退到码点起始字节。 }
   if System.Length(LText) > TUI_NAV_REG_MAX_BYTES then
-    System.SetLength(LText, TUI_NAV_REG_MAX_BYTES);
+  begin
+    LLen := TUI_NAV_REG_MAX_BYTES;
+    { **只在截断点落在多字节序列中间时才回退**（纯 ASCII 不改，保持既有
+      「截到恰好帽值」的契约——`:6093` 的既有门测用纯 ASCII 钉住它）。
+      判据：从 LLen 起的字节属于**一个不完整的多字节序列**，有两种形态：
+        ① 第 LLen 字节是**续字节**（$80..$BF）⇒ 序列起点在它之前；
+        ② 第 LLen 字节是**多字节起始字节**（$C0..$FF）⇒ 该字符只保留了首字节，
+           也不完整（UTF8ByteLength 会告诉你它需要几字节，这里直接用 < LLen 判断）。
+      两种都回退到该序列起点之前。 }
+    if (Byte(LText[LLen]) and $C0) = $80 then
+    begin
+      while (LLen > 0) and ((Byte(LText[LLen]) and $C0) = $80) do
+        Dec(LLen);                    { 跳过续字节，停在起始字节上 }
+      if LLen > 0 then
+        Dec(LLen);                      { 起始字节的字符不完整，整体丢弃 }
+    end
+    else if Byte(LText[LLen]) >= $C0 then
+      Dec(LLen);
+    System.SetLength(LText, LLen);
+  end;
   AState.Registers[LSlot] := LText;
   Result := True;
 end;

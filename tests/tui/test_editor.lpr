@@ -18,6 +18,7 @@ program test_editor;
 
 uses
   nextpas.core.thread.init,
+  nextpas.core.text.utf8,   { 门测：UTF-8 合法性 }
   nextpas.core.test,
   nextpas.core.bench.memtrack,
   nextpas.core.fs,
@@ -6028,6 +6029,39 @@ begin
   WriteLn('[T4.7] 1MiB gbk encode+decode = ', LUs, ' us');
 end;
 
+{ 审查（2026-11-30，editor 批次3 medium）：**寄存器截断不得切断码点**。
+  旧实现按字节 `SetLength(LText, TUI_NAV_REG_MAX_BYTES)`，截断点落在 3 字节
+  汉字的第 1/2 字节时产生**非法 UTF-8**：会被 (a) 原样写进 editor-nav.json、
+  (b) 直接塞进编辑缓冲区（PasteText）。缓冲区含非法序列后行/列换算与 LSP
+  UTF-16 位置全错位；保存时 feUtf8 是纯透传，非法字节落盘，之后又落进
+  GBK/Latin-1 误判链。中文文档一次 yank 超 64 KiB 必然触发。
+  本门钉住：截断后的结果必须是**合法 UTF-8**（尾部不是孤立续字节）。 }
+procedure TestNavRegisterTruncationKeepsUtf8;
+var
+  S: TEditorNavState;
+  LBig, LGot: string;
+  I: Integer;
+begin
+  S := Default(TEditorNavState);
+  { 构造超帽内容：用 3 字节汉字填满，使截断点必然落在多字节序列内部。 }
+  LBig := '';
+  for I := 1 to 30000 do
+    LBig := LBig + UTF8EncodeToStr(LongWord($4E2D));   { '中' = 3 字节 }
+  CheckTrue(System.Length(LBig) > TUI_NAV_REG_MAX_BYTES,
+    'fixture exceeds the register cap');
+  CheckTrue(EditorNavRegPut(S, 'a', LBig), 'put oversized yank');
+  LGot := EditorNavRegGet(S, 'a');
+  CheckTrue(System.Length(LGot) <= TUI_NAV_REG_MAX_BYTES,
+    'register respects the byte cap (got ' + IntToStr(System.Length(LGot)) + ')');
+  CheckTrue(LGot <> '', 'register keeps a prefix');
+  { 合法性：整串必须能通过严格 UTF-8 校验。 }
+  CheckTrue(UTF8ValidString(LGot),
+    'truncated register must stay valid UTF-8 (a byte cut would leave a ' +
+    'dangling continuation byte and corrupt the buffer on paste)');
+  { 注：不能用「尾部字节不是续字节」判据——一个完整 3 字节汉字的**末字节
+    本身就是续字节**（$80-$BF）。`UTF8ValidString` 才是正确判据。 }
+end;
+
 { T4.6 — 导航态纯数据层：寄存器 / mark / jumplist / JSON round-trip。 }
 procedure TestEditorNavStatePure;
 var
@@ -9266,6 +9300,7 @@ begin
   T.Test('file encoding assembly (T4.7)', @TestFileEncodingAssembly);
   T.Test('file encoding 1MiB (T4.7)', @TestFileEncoding1MiB);
   T.Test('editor nav state pure (T4.6)', @TestEditorNavStatePure);
+  T.Test('nav register truncation keeps utf8 (e)', @TestNavRegisterTruncationKeepsUtf8);
   T.Test('editor nav wired (T4.6)', @TestEditorNavWired);
   T.Test('editor nav key pure (T4.6)', @TestEditorNavKeyPure);
   T.Test('comment toggle pure (T4.4)', @TestCommentTogglePure);
