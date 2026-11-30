@@ -21,6 +21,8 @@ uses
   nextpas.core.base;
 
 const
+  { 默认上下文行数（git 标准 3）。接口文档承诺「AContext < 0 用它」。 }
+  kEditorDiskDiffDefaultContext = 3;
   { 命令面板入口（session.commands 与 loop 分派共用单源）。 }
   kEditorCmdDiskDiff = '/editor.diffDisk';
   { T7.4 L3b：安全合并（无重叠自动采用磁盘，冲突留给用户）。 }
@@ -70,6 +72,16 @@ var
   LHunks, LBase: string;
 begin
   Result := '';
+  { 审查（2026-11-30，editor 批次4 medium）：**负值必须先落成默认 3**。
+    接口注释承诺「AContext < 0 用 core 默认 3 行上下文」，但旧实现原样透传，
+    而 core 只把负数钳成 **0**（nextpas.core.diff.unified.pas:137-138）⇒ 调用方
+    按文档传 -1 拿到的是 **0 上下文**补丁；再叠加 core 对空旧侧强制
+    `OldStart := 0`（同文件 :128-129），文件中间的纯插入被写成
+    `@@ -0,0 +N,M @@`，而应用侧（tools.patch `ApplyPatchToLines`）把 0 钳成 1
+    ⇒ **中段插入被应用成「插到文件最前」**，与面板显示的行号完全不符（静默
+    错位，保存即落盘）。 }
+  if AContext < 0 then
+    AContext := kEditorDiskDiffDefaultContext;
   LOld := DiffSplitLines(ABufferText);
   LNew := DiffSplitLines(ADiskText);
   LHunks := EmitUnified(LOld, LNew, AContext);

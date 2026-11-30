@@ -2897,6 +2897,31 @@ begin
   end;
 end;
 
+{ 审查（2026-11-30，editor 批次4 medium）：**AContext < 0 必须落成 3**。
+  接口注释承诺「AContext < 0 用 core 默认 3 行上下文」，但旧实现原样透传，
+  而 core 只把负数钳成 **0** ⇒ 调用方按文档传 -1 拿到 **0 上下文**补丁；再叠加
+  core 对空旧侧强制 `OldStart := 0`，文件中间的纯插入被写成 `@@ -0,0 +N,M @@`，
+  应用侧把 0 钳成 1 ⇒ **中段插入被应用成「插到文件最前」**（静默错位，保存即落盘）。
+  本门钉住：传 -1 必须与传 3 产出**完全相同**的补丁。 }
+procedure TestDiskDiffNegativeContextUsesDefault;
+var
+  LBase, LDisk, LNeg, LThree: string;
+begin
+  { 中段纯插入：base 5 行，disk 在第 3 行前插入 2 行。 }
+  LBase := 'l1'#10'l2'#10'l3'#10'l4'#10'l5'#10;
+  LDisk := 'l1'#10'l2'#10'NEW-A'#10'NEW-B'#10'l3'#10'l4'#10'l5'#10;
+  LNeg := EditorDiskDiffPatch('f.pas', LBase, LDisk, -1);
+  LThree := EditorDiskDiffPatch('f.pas', LBase, LDisk, 3);
+  CheckTrue(LNeg <> '', 'diff is non-empty');
+  CheckEqual(LThree, LNeg,
+    'AContext = -1 must behave exactly like 3 (the documented default)');
+
+  { 关键：补丁里绝不能出现 `@@ -0,0` 这种「插到文件最前」的形态。 }
+  CheckFalse(Pos('@@ -0,0', LNeg) > 0,
+    'mid-file insertion must not be encoded as @@ -0,0 (that applies at line 1)');
+  CheckTrue(Pos('+NEW-A', LNeg) > 0, 'inserted line present in hunk');
+end;
+
 { T7.4 L3：磁盘 vs 缓冲区统一 diff 纯矩阵 + 命令闭环（逐 hunk 采用磁盘）。 }
 procedure TestDiskDiffPatchT74;
 var
@@ -9274,6 +9299,7 @@ begin
   T.Test('blame format + job (T7.4 L2)', @TestBlameFormatAndJobT74);
   T.Test('blame command loop (T7.4 L2)', @TestLoopBlameCommandT74);
   T.Test('disk diff patch (T7.4 L3)', @TestDiskDiffPatchT74);
+  T.Test('diskdiff negative context default (e)', @TestDiskDiffNegativeContextUsesDefault);
   T.Test('disk diff command loop (T7.4 L3)', @TestLoopDiskDiffConflictT74);
   T.Test('disk merge ranges (T7.4 L3b)', @TestDiskMergeRangesT74);
   T.Test('disk merge safe loop (T7.4 L3b)', @TestLoopDiskMergeSafeT74);
