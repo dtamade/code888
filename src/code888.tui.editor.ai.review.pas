@@ -140,6 +140,7 @@ function TEditorAiReviewCtl.Open(const AAgentText, ABaseText: string;
   ABaseVersion: Int64; const AOpenPath: string): Boolean;
 var
   LPatch, LErr: string;
+  LHidden: Integer;
 begin
   Close;
   FOutcome := earIdle;
@@ -158,6 +159,23 @@ begin
   end;
   { 默认全部选中：Enter/接受即整单应用；用户可逐 hunk 反选。 }
   ReviewOpen(FState, FProposal.Hunks, True);
+  { 审查（2026-11-30，editor 批次4 medium）：**放不进渲染预算就拒绝打开**。
+    `ReviewRenderRows` 在 kReviewMaxRows（400 行）处静默截断，超帽的 hunk
+    既不渲染、光标也到不了（`ReviewCursorRow` 返回 -1 被钳成 0），但它们
+    **仍保持 accepted** ⇒ 用户看完前 ~100 个 hunk 按 y，`Key` 会用全量
+    `FState.Accepted` 把**从未看过的 hunk 一并写进 buffer**——静默应用未审阅的
+    AI 改动。
+    修法：fail-closed 拒绝打开 + 具名原因（让调用方提示用户拆分补丁），
+    而不是部分应用或静默丢 hunk。 }
+  if ReviewHiddenHunkCount(FState) > 0 then
+  begin
+    LHidden := ReviewHiddenHunkCount(FState);
+    Close;
+    FReason := '补丁过大（' + IntToStr(LHidden) + ' 个 hunk 超出审阅面板 ' +
+      IntToStr(kReviewMaxRows) + ' 行渲染预算，无法逐条审阅），' +
+      '请让 agent 拆分后重新提交';
+    Exit;
+  end;
   FOutcome := earOpen;
   Result := True;
 end;

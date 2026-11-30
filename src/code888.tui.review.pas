@@ -101,6 +101,11 @@ function ReviewKey(var S: TReviewState; AKey: TReviewKey): Boolean;
 function ReviewReversePatch(const S: TReviewState): string;
 { overlay 行（unified 渲染 + 光标/选择标记；截帽 marker） }
 function ReviewRenderRows(const S: TReviewState): TStringArray;
+{ **整条 hunk** 被行帽吃掉的个数 —— 审查（2026-11-30，editor 批次4 medium）。
+  `ReviewRenderRows` 在 kReviewMaxRows 处静默截断；单条 hunk 被截只是正文看不全
+  （用户知道它存在），而整条 hunk 被截则用户**不知道它存在**却仍保持 accepted
+  ⇒ 按 y 会一并应用从未看过的 AI 改动。调用方据此 fail-closed。 }
+function ReviewHiddenHunkCount(const S: TReviewState): Integer;
 { 光标 hunk 在展平行数组里的下标（纯函数，与 ReviewRenderRows 逐行同构，
   含 kReviewMaxRows 行帽）。**这是两个索引空间之间的唯一换算**：
   `S.Cursor` 是 **hunk 下标**，而 overlay 画的是**展平行下标**（一个 hunk = 1 行
@@ -244,6 +249,31 @@ begin
       Break;
     Result := Result + Part;
   end;
+end;
+
+function ReviewHiddenHunkCount(const S: TReviewState): Integer;
+var
+  I, LTotal, LShown: Integer;
+begin
+  { 审查（2026-11-30，editor 批次4 medium）：**只数「整条 hunk 被行帽吃掉」
+    的个数**，而不是「总行数超帽」。
+    区别很重要：单条 hunk 带 1000 行正文时，行帽只截它的**正文**——用户看得到
+    这条 hunk 的头与 [x] 标记，知道它是一个整体（既有 `1000-line patch render
+    cap` 门测钉的正是这个场景，必须继续通过）。
+    而多条 hunk 累计超帽时，被截掉的是**整条 hunk**：它既不渲染、光标也到不了
+    （`ReviewCursorRow` 返回 -1），用户**根本不知道它存在**，却因为默认全选而
+    在按 y 时被一并写进 buffer。 }
+  LTotal := 0;
+  LShown := 0;
+  for I := 0 to High(S.Hunks) do
+  begin
+    if LTotal >= kReviewMaxRows then
+      Break;
+    Inc(LShown);
+    Inc(LTotal);                                  { hunk 头 1 行 }
+    Inc(LTotal, System.Length(S.Hunks[I].Lines)); { 差异正文 }
+  end;
+  Result := System.Length(S.Hunks) - LShown;
 end;
 
 function ReviewRenderRows(const S: TReviewState): TStringArray;

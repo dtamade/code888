@@ -18375,3 +18375,14 @@
 - **负控**：整段回退为 `AHasNul := False` → 精确红 → 逐字节恢复（`sha256 -c` 通过）。
 - **踩坑**：第一次负控写成「在 begin 后加一行 `AHasNul := False`」，被后续逻辑覆盖，门测**仍绿**——负控写法本身错了。必须整段替换成旧行为才算真负控。
 - **教训**：「合法性校验」不等于「不是二进制」。合法但全是 NUL 的内容仍是二进制，需要密度判据补位。
+
+## Phase C-3 — 未审 hunk 被一并应用（2026-11-30）
+
+- **缺陷 `editor.ai.review.pas:147`（editor 批次4 medium）** —— `ReviewRenderRows` 在 `kReviewMaxRows`（400 行）处**静默截断**；hunk 上限是 256，每 hunk 至少「1 行头 + N 行正文」⇒ 必然溢出。超帽的 hunk 既不渲染、光标也到不了（`ReviewCursorRow` 返回 -1 被钳成 0），但它们**仍保持 accepted**（默认全选）⇒ 用户看完前 ~100 个 hunk 按 y，`Key` 用全量 `FState.Accepted` 把**从未看过的 hunk 一并写进 buffer**。
+- **第一次尝试失败**：按「总行数超帽」fail-closed ⇒ 既有 `1000-line patch render cap` 门测**变红**。该门测钉的是「单条 hunk 带 1000 行正文」，此时行帽只截**正文**——用户看得到 hunk 头与 `[x]` 标记，知道它是一个整体，这是**可接受**的截断。
+- **最终修法（只数整条被吃掉的 hunk）**：新增 `ReviewHiddenHunkCount`——遍历 hunk 累计行数，超过 `kReviewMaxRows` 后**剩余 hunk 个数**即「用户完全不知道其存在」的条数。`Open` 在该值 > 0 时 fail-closed 拒绝 + 具名原因（提示拆分补丁）。
+  - 单 hunk 长正文：`HiddenHunkCount = 0` ⇒ 正常打开（既有门测继续绿）。
+  - 多 hunk 超帽：`HiddenHunkCount > 0` ⇒ 拒绝打开（本门转绿）。
+- **门**：`TestHugePatchRefusedAtOpen`（200 hunk × 5 行 ⇒ 必须 `Open=False` + 原因含「超出审阅面板」）→ `test_editor_ai_review` **11/0/0**；既有 `1000-line patch render cap` 同时保持绿。
+- **负控**：`if False` 撤检查 → 精确红 → 逐字节恢复（`sha256 -c` 通过）。
+- **教训**：「总行数超帽」与「整条条目被吃掉」是**两种不同的危害**。前者用户知情，后者用户不知情。判据必须对准「用户不知道什么」，不是「数字超了多少」。

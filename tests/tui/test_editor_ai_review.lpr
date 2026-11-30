@@ -34,6 +34,40 @@ const
   补丁审阅、切到文件 B（版本同样 0）按 y：闸以 0=0 通过，用 A 的 BaseText
   算出「A 内容 + 补丁」整篇写进 **B** 的 buffer ⇒ 静默用 A 的内容覆盖 B。
   本门钉住：路径不一致时 `Key` 必须判 stale、不应用。 }
+{ 审查（2026-11-30，editor 批次4 medium）：**放不进渲染预算必须拒绝打开**。
+  `ReviewRenderRows` 在 kReviewMaxRows（400 行）处静默截断，超帽 hunk 既不
+  渲染、光标也到不了，但它们**仍保持 accepted** ⇒ 用户看完前 ~100 个 hunk
+  按 y 会把**从未看过的 hunk 一并写进 buffer**（静默应用未审阅的 AI 改动）。
+  本门钉住：超大补丁必须 Open=False + 具名原因。 }
+procedure TestHugePatchRefusedAtOpen;
+var
+  C: TEditorAiReviewCtl;
+  LAgent, LBase: string;
+  I: Integer;
+begin
+  { 构造 200 个 hunk、每个 5 行正文 ⇒ 远超 400 行预算。 }
+  LBase := '';
+  for I := 1 to 200 do
+    LBase := LBase + 'line' + IntToStr(I) + #10;
+  LAgent := '```diff'#10'--- a/big.txt'#10'+++ b/big.txt'#10;
+  for I := 1 to 200 do
+    LAgent := LAgent + '@@ -' + IntToStr(I) + ',1 +' + IntToStr(I) + ',1 @@'#10 +
+      '-old' + IntToStr(I) + #10 + '+new' + IntToStr(I) + #10 +
+      ' ctx' + IntToStr(I) + #10 + ' ctx2' + IntToStr(I) + #10;
+  LAgent := LAgent + '```'#10;
+
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckFalse(C.Open(LAgent, LBase, 0, 'big.txt'),
+      'oversized patch must be refused (else unseen hunks get applied)');
+    CheckFalse(C.IsOpen, 'panel stays closed');
+    CheckTrue(Pos('超出审阅面板', C.Reason) > 0,
+      'reason names the render budget: ' + C.Reason);
+  finally
+    C.Free;
+  end;
+end;
+
 procedure TestOpenPathIdentityGate;
 var
   C: TEditorAiReviewCtl;
@@ -366,6 +400,7 @@ begin
   T := TTestSuite.Create('tui.editor.ai.review');
   T.Test('open and defaults (T7.1 L2)', @TestOpenAndDefaults);
   T.Test('open path identity gate (e)', @TestOpenPathIdentityGate);
+  T.Test('huge patch refused at open (e)', @TestHugePatchRefusedAtOpen);
   T.Test('apply all (T7.1 L2)', @TestApplyAll);
   T.Test('toggle / reject all (T7.1 L2)', @TestToggleAndReject);
   T.Test('reject / abort / stale (T7.1 L2)', @TestRejectAbortAndStale);
