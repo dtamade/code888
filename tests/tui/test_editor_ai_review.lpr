@@ -29,6 +29,41 @@ const
     '@@ -3,1 +3,1 @@'#10'-ccc'#10'+CCC'#10 +
     '```'#10'完成。';
 
+{ 审查（2026-11-30，editor 批次4 high）：**文档身份闸**。
+  旧实现只比 `BaseVersion`，而该版本在每次开面/关面都归零 ⇒ 在文件 A 打开
+  补丁审阅、切到文件 B（版本同样 0）按 y：闸以 0=0 通过，用 A 的 BaseText
+  算出「A 内容 + 补丁」整篇写进 **B** 的 buffer ⇒ 静默用 A 的内容覆盖 B。
+  本门钉住：路径不一致时 `Key` 必须判 stale、不应用。 }
+procedure TestOpenPathIdentityGate;
+var
+  C: TEditorAiReviewCtl;
+  Decided: Boolean;
+begin
+  C := TEditorAiReviewCtl.Create;
+  try
+    { 在 aaa.txt 上打开（版本 0）。 }
+    CheckTrue(C.Open(kAgent, kBase, 0, 'aaa.txt'),
+      'open with path: ' + C.Reason);
+    { 切到别的文件（Version 同样为 0）按 y：必须判 stale，绝不应用。 }
+    CheckTrue(C.Key(rkAccept, 0, Decided, 'bbb.txt'), 'key consumed');
+    CheckTrue(Decided, 'identity mismatch is a decided key');
+    CheckEqual(Int64(Ord(earStale)), Int64(Ord(C.Outcome)),
+      'cross-file apply must be rejected as stale');
+    CheckFalse(C.IsOpen, 'panel closed after stale');
+    CheckTrue(Pos('文档已切换', C.Reason) > 0,
+      'reason names the cause: ' + C.Reason);
+
+    { 正控：同一路径、同版本 ⇒ 正常应用。 }
+    CheckTrue(C.Open(kAgent, kBase, 0, 'aaa.txt'), 'reopen same path');
+    CheckTrue(C.Key(rkAccept, 0, Decided, 'aaa.txt'), 'key consumed on same path');
+    CheckTrue(Decided, 'decided');
+    CheckEqual(Int64(Ord(earApplied)), Int64(Ord(C.Outcome)),
+      'same-file apply proceeds');
+  finally
+    C.Free;
+  end;
+end;
+
 procedure TestOpenAndDefaults;
 var
   C: TEditorAiReviewCtl;
@@ -330,6 +365,7 @@ var
 begin
   T := TTestSuite.Create('tui.editor.ai.review');
   T.Test('open and defaults (T7.1 L2)', @TestOpenAndDefaults);
+  T.Test('open path identity gate (e)', @TestOpenPathIdentityGate);
   T.Test('apply all (T7.1 L2)', @TestApplyAll);
   T.Test('toggle / reject all (T7.1 L2)', @TestToggleAndReject);
   T.Test('reject / abort / stale (T7.1 L2)', @TestRejectAbortAndStale);

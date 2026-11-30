@@ -1459,7 +1459,7 @@ begin
   if FAiReview = nil then
     FAiReview := TEditorAiReviewCtl.Create;
   if not FAiReview.Open(EditorDiskDiffFenced(LPatch), FDiskDiffBuffer,
-    FDiskDiffVersion) then
+    FDiskDiffVersion, FSession.EditorPathText) then
   begin
     FSession.SetCopyHint('冲突 diff 未打开 · ' + FAiReview.Reason);
     Exit;
@@ -2230,7 +2230,7 @@ begin
   if FAiReview = nil then
     FAiReview := TEditorAiReviewCtl.Create;
   if not FAiReview.Open(LText, LEd.EditorContent,
-    FSession.EditorDocVersion) then
+    FSession.EditorDocVersion, FSession.EditorPathText) then
   begin
     FSession.SetCopyHint('补丁审阅未打开 · ' + FAiReview.Reason);
     Exit;
@@ -2300,7 +2300,8 @@ begin
     Exit;                              { 面板不认的键交回正常键路 }
   { 开态：识别即吞键（含空格/方向），绝不落进正文。 }
   Result := True;
-  FAiReview.Key(LKey, FSession.EditorDocVersion, LDecided);
+  FAiReview.Key(LKey, FSession.EditorDocVersion, LDecided,
+    FSession.EditorPathText);
   if not LDecided then
     Exit;
   case FAiReview.Outcome of

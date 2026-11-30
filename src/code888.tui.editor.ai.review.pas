@@ -51,6 +51,11 @@ type
     FNewText: string;
     FReason: string;
     FApplied: Integer;
+    { 审查（2026-11-30，editor 批次4 high）：**提案的文档身份**。
+      旧实现只比 `BaseVersion`，而版本在每次开面/关面都归零 ⇒ 在文件 A
+      打开审阅、切到文件 B（版本同样 0）按 y 会通过闸，用 A 的 BaseText
+      算出「A 内容 + 补丁」整篇写进 B ⇒ **静默用 A 的内容覆盖 B**。 }
+    FOpenPath: string;
   public
     constructor Create;
     destructor Destroy; override;
@@ -58,8 +63,12 @@ type
     { 从 agent 回复原文建提案（内部走 ExtractPatch → ProposalParse）。
       失败（无 fenced patch / 畸形 / 多文件 / 版本为负等）→ False + FReason，
       面板保持关闭，调用方把 FReason 落页脚提示。 }
+    { AOpenPath = 打开提案时**当前编辑器文件**的路径（身份的一部分）。
+      审查（2026-11-30，editor 批次4 high）：旧签名不收路径，而提案里的
+      `Path` 字段全仓只赋值从不读取 ⇒ 在文件 A 打开审阅、切到文件 B
+      （版本同样归零）按 y 会用 A 的内容整篇覆盖 B。 }
     function Open(const AAgentText, ABaseText: string;
-      ABaseVersion: Int64): Boolean;
+      ABaseVersion: Int64; const AOpenPath: string = ''): Boolean;
 
     procedure Close;
 
@@ -67,8 +76,10 @@ type
       快照），版本闸据此判「审阅期间用户又编辑过」。AKey 由
       EditorAiReviewKeyOf 从 TKeyEvent 映射。ADecided=True 表示本次键产出
       了关闭性决策，调用方应读 Outcome/NewText。 }
+    { ACurrentPath = 调用方当前编辑器文件路径。与打开时的 AOpenPath 不一致
+      ⇒ 直接判 stale（不做任何应用）。 }
     function Key(AKey: TReviewKey; ACurrentVersion: Int64;
-      out ADecided: Boolean): Boolean;
+      out ADecided: Boolean; const ACurrentPath: string = ''): Boolean;
 
     function IsOpen: Boolean;
     function Outcome: TEditorAiReviewOutcome;
@@ -116,6 +127,7 @@ end;
 
 procedure TEditorAiReviewCtl.Close;
 begin
+  FOpenPath := '';
   ReviewClose(FState);
   FProposal.Hunks := nil;
   FProposal.Count := 0;
@@ -125,12 +137,13 @@ begin
 end;
 
 function TEditorAiReviewCtl.Open(const AAgentText, ABaseText: string;
-  ABaseVersion: Int64): Boolean;
+  ABaseVersion: Int64; const AOpenPath: string): Boolean;
 var
   LPatch, LErr: string;
 begin
   Close;
   FOutcome := earIdle;
+  FOpenPath := AOpenPath;
   Result := False;
   if not EditorAiExtractPatch(AAgentText, LPatch) then
   begin
@@ -150,10 +163,11 @@ begin
 end;
 
 function TEditorAiReviewCtl.Key(AKey: TReviewKey; ACurrentVersion: Int64;
-  out ADecided: Boolean): Boolean;
+  out ADecided: Boolean; const ACurrentPath: string): Boolean;
 var
   LAccepted: TEditorAiAcceptArray;
   LChanged, LOk: Boolean;
+  LOldPath: string;
   LRows: Integer;
   LI: Integer;
 begin
@@ -164,6 +178,22 @@ begin
   { 只要开态且键被识别就吞键：ReviewKey 的返回仅表示「产出关闭性决策」，
     非决策键（rkToggle/rkUp/rkDown）返回 False 但已被面板消费，绝不能
     交回正常键路（否则空格会在正文里插字）。 }
+  { 审查（2026-11-30，editor 批次4 high）：**文档身份闸先于一切**。
+    提案是在某个文件上生成的；若当前编辑器已换到别的文件（或关面重开），
+    即使版本号恰好相同（每次开面都归零）也绝不能应用——否则会用提案里
+    `BaseText`（文件 A 的全文）算出「A + 补丁」整篇写进文件 B。
+    路径不一致 ⇒ 直接判 stale，不做任何应用。 }
+  if (FOpenPath <> '') and (ACurrentPath <> '') and
+    (FOpenPath <> ACurrentPath) then
+  begin
+    LOldPath := FOpenPath;
+    Close;                       { Close 会清 FReason，故先存后写 }
+    FOutcome := earStale;
+    FReason := '文档已切换（提案针对 ' + LOldPath + '），请重新生成补丁';
+    ADecided := True;
+    Result := True;      { 键已被面板消费，绝不回落到正常键路 }
+    Exit;
+  end;
   Result := True;
   ReviewKey(FState, AKey);
   if FState.Decision = rdNone then
