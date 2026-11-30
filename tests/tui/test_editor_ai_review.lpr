@@ -39,6 +39,53 @@ const
   渲染、光标也到不了，但它们**仍保持 accepted** ⇒ 用户看完前 ~100 个 hunk
   按 y 会把**从未看过的 hunk 一并写进 buffer**（静默应用未审阅的 AI 改动）。
   本门钉住：超大补丁必须 Open=False + 具名原因。 }
+{ 审查（2026-11-30，editor 批次4 medium）：**审阅面板必须排除修饰键**。
+  旧实现不判 Modifiers，而字符映射含 's'/'y' ⇒ 面板开态按 Ctrl+S（编辑器里
+  是保存）会命中 Ord('s') 变 rkSessionAccept，直接把补丁写进 buffer——保存
+  意图丢失且静默改文件；Ctrl+Y（重做）同样变 rkAccept。
+  另补 kcTab：注释与页脚都承诺「空格/Tab 切换」，而多数终端把 Tab 报成
+  kcTab，旧实现只有 Ord(#9) 走 kcChar ⇒ Tab 漏进正文并推高文档版本。
+  本门钉住：带修饰键的 s/y/n/j/k 一律 rkNone；kcTab -> rkToggle。 }
+procedure TestReviewKeyMapRejectsModifiers;
+var
+  Ev: TKeyEvent;
+  K: TReviewKey;
+begin
+  Ev := Default(TKeyEvent);
+  Ev.Code := kcChar;
+  Ev.Ch := Ord('s');
+  Ev.Modifiers := [kmCtrl];
+  K := EditorAiReviewKeyOf(Ev);
+  CheckTrue(K = rkNone,
+    'Ctrl+S must not map to session-accept (it is the editor save key)');
+
+  Ev.Ch := Ord('y');
+  Ev.Modifiers := [kmCtrl];
+  K := EditorAiReviewKeyOf(Ev);
+  CheckTrue(K = rkNone, 'Ctrl+Y must not map to accept');
+
+  Ev.Ch := Ord('n');
+  Ev.Modifiers := [kmCtrl];
+  K := EditorAiReviewKeyOf(Ev);
+  CheckTrue(K = rkNone, 'Ctrl+N must not map to reject');
+
+  Ev.Ch := Ord('y');
+  Ev.Modifiers := [kmAlt];
+  K := EditorAiReviewKeyOf(Ev);
+  CheckTrue(K = rkNone, 'Alt+Y must not map to accept');
+
+  Ev.Ch := Ord('y');
+  Ev.Modifiers := [];
+  K := EditorAiReviewKeyOf(Ev);
+  CheckTrue(K = rkAccept, 'plain y still accepts');
+
+  Ev := Default(TKeyEvent);
+  Ev.Code := kcTab;
+  Ev.Modifiers := [];
+  K := EditorAiReviewKeyOf(Ev);
+  CheckTrue(K = rkToggle, 'Tab must toggle (terminals report kcTab, not kcChar)');
+end;
+
 procedure TestHugePatchRefusedAtOpen;
 var
   C: TEditorAiReviewCtl;
@@ -401,6 +448,7 @@ begin
   T.Test('open and defaults (T7.1 L2)', @TestOpenAndDefaults);
   T.Test('open path identity gate (e)', @TestOpenPathIdentityGate);
   T.Test('huge patch refused at open (e)', @TestHugePatchRefusedAtOpen);
+  T.Test('review key map rejects modifiers (e)', @TestReviewKeyMapRejectsModifiers);
   T.Test('apply all (T7.1 L2)', @TestApplyAll);
   T.Test('toggle / reject all (T7.1 L2)', @TestToggleAndReject);
   T.Test('reject / abort / stale (T7.1 L2)', @TestRejectAbortAndStale);

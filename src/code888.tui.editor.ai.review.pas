@@ -333,11 +333,22 @@ end;
 function EditorAiReviewKeyOf(const AEv: TKeyEvent): TReviewKey;
 begin
   Result := rkNone;
+  { 审查（2026-11-30，editor 批次4 medium）：**修饰键必须先排除**。
+    旧实现不判 Modifiers，而字符映射含 's'/'y' ⇒ 面板开态按 **Ctrl+S**
+    （编辑器里是保存）会命中 `Ord('s')` 变 rkSessionAccept，直接把补丁写进
+    buffer——**保存意图丢失、且静默改了文件**；Ctrl+Y（重做）同样变 rkAccept，
+    Ctrl+N 变 rkReject。带修饰键的键一律不吞（交回正常键路）。
+    另补 kcTab：本单元注释与页脚都承诺「空格/Tab 切换」，而旧实现只有
+    Ord(#9) 走 kcChar 分支——多数终端把 Tab 报成 kcTab，于是 Tab 漏进正文
+    并推高 FDocVersion，手中提案立刻变 stale。 }
+  if AEv.Modifiers <> [] then
+    Exit;
   case AEv.Code of
     kcUp:    Result := rkUp;
     kcDown:  Result := rkDown;
     kcEsc:   Result := rkAbort;
     kcEnter: Result := rkAccept;
+    kcTab:   Result := rkToggle;
     kcChar:
       { TKeyEvent.Ch 是 UCS-4 码点（nextpas.core.tui.event 注释明确），与框架内
         findbar/navkey/editor 一致用精确码点比较。禁止 Chr(AEv.Ch and $FF)：

@@ -18386,3 +18386,11 @@
 - **门**：`TestHugePatchRefusedAtOpen`（200 hunk × 5 行 ⇒ 必须 `Open=False` + 原因含「超出审阅面板」）→ `test_editor_ai_review` **11/0/0**；既有 `1000-line patch render cap` 同时保持绿。
 - **负控**：`if False` 撤检查 → 精确红 → 逐字节恢复（`sha256 -c` 通过）。
 - **教训**：「总行数超帽」与「整条条目被吃掉」是**两种不同的危害**。前者用户知情，后者用户不知情。判据必须对准「用户不知道什么」，不是「数字超了多少」。
+
+## Phase C-4 — 审阅面板键映射不判修饰键（2026-11-30）
+
+- **缺陷 `editor.ai.review.pas:293`（editor 批次4 medium）** —— `EditorAiReviewKeyOf` 不判 `AEv.Modifiers`，而字符映射含 `'s'`/`'y'`/`'n'` ⇒ 面板开态按 **Ctrl+S**（编辑器里是保存）命中 `Ord('s')` 变 `rkSessionAccept`，**直接把补丁写进 buffer——保存意图丢失且静默改文件**；`Ctrl+Y`（重做）变 `rkAccept`，`Ctrl+N` 变 `rkReject`。另缺 `kcTab` 分支：注释与页脚都承诺「空格/Tab 切换」，而多数终端把 Tab 报成 `kcTab`，旧实现只有 `Ord(#9)` 走 `kcChar` ⇒ Tab 漏进正文并推高 `FDocVersion`，手中提案立刻 stale。
+- **修法**：`if AEv.Modifiers <> [] then Exit;`（带修饰键一律不吞，交回正常键路）+ 补 `kcTab: Result := rkToggle;`。
+- **门**：`TestReviewKeyMapRejectsModifiers` —— Ctrl+S / Ctrl+Y / Ctrl+N / Alt+Y 必须 `rkNone`；裸 `y` 仍 `rkAccept`（防过度收紧）；`kcTab` 必须 `rkToggle` → `test_editor_ai_review` **12/0/0**。
+- **负控**：撤掉 Modifiers 判断 → 精确红（`Ctrl+S must not map to session-accept`）→ 逐字节恢复（`sha256 -c` 通过）。
+- **危害等级说明**：这条虽是 medium，但实际危害接近 high——「保存」变成「应用 AI 补丁」是**误操作破坏**，且用户不会预期。
