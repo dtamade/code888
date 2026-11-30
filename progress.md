@@ -18329,3 +18329,15 @@
 - **门**：`TestCompletionNonSnippetUsesBody`（① Body≠Text 时插 Body；② Body='' 时回落 Text）→ `test_editor` **122/0/0**。
 - **负控**：改回只读 `Text` → 精确红（`expected: "abc WriteLn()" actual: "abc WriteLn"`）→ 逐字节恢复（`sha256 -c` 通过）。
 - **既有门测盲区**：既有 `EditorCompletionApply` 门测只设 `Text`、从不设 `Body`，所以这条 high 一直没被发现。
+
+## A4 — AI patch 版本闸不校验文档身份（2026-11-30）
+
+- **缺陷 `editor.ai.patch.pas:202`（editor 批次4 high）** —— 版本闸只比 `ACurrentVersion <> AProposal.BaseVersion`，而 `Path` 字段全仓**只赋值从不读取**；`FDocVersion` 每次开面/关面都**归零** ⇒ 在文件 A 打开补丁审阅、切到文件 B（版本同样 0）按 y：闸以 `0=0` 通过，用 A 的 `BaseText` 算出「A 内容 + 补丁」整篇写进 **B** 的 buffer ⇒ **静默用 A 的内容覆盖 B**（B 与磁盘差异全丢）。
+- **附带缺陷**：面板不随换面关闭（`FAiReview.Close` 全仓无调用）。
+- **修法**：
+  1. `TEditorAiReviewCtl.Open(..., const AOpenPath: string = '')` 记住打开时的文件路径；
+  2. `Key(..., const ACurrentPath: string = '')` 在**一切之前**比对身份，不一致即 `earStale` + 具名 Reason + `Close`；
+  3. `Close` 清空 `FOpenPath`；loop 三处调用点传 `FSession.EditorPathText`。
+- **门**：`TestOpenPathIdentityGate`（① 在 aaa.txt 打开、切到 bbb.txt 按 y ⇒ `earStale` 且不应用；② 正控同路径同版本 ⇒ 正常 `earApplied`）→ `test_editor_ai_review` **10/0/0**。
+- **负控**：`if False` 撤掉身份闸 → 精确红（`expected: 5 (earStale) actual: 2 (earApplied)`，**跨文件应用真的发生了**）→ 逐字节恢复（`sha256 -c` 通过）。
+- **踩的两个坑**：① stale 分支先 `Exit` 忘了 `Result := True` ⇒ 门测报「键未被消费」（会让同一按键继续流到正常键路）；② `Close` 会清 `FReason`，必须先存路径字符串再 `Close` 再写 Reason。
