@@ -106,6 +106,51 @@ begin
   Result := System.Copy(ARaw, ACount + 1, System.Length(ARaw) - ACount);
 end;
 
+{ 高位字节序列是否「像 GB2312 中文」——审查（2026-11-30，editor 批次3 high）。
+  **精确判据（字节级，不需要先解码）**：
+    · GB2312 双字节的**尾字节范围是 `$A1..$FE`**；
+    · 而 Latin-1/CP1252 的变音字母（`$C0..$FF`）后跟 ASCII 字母时，尾字节落在
+      `$41..$7A` —— **远小于 `$A1`**，只有 GBK 扩展区才允许这个范围。
+  所以：统计所有「首字节 `$81..$FE`」的双字节对，若其中**多数**尾字节 >= `$A1`，
+  才是真中文；否则判为 Latin-1。
+  这条规则同时保住「GBK 源码夹少量中文注释」的情形（中文用 GB2312，尾字节 >= $A1），
+  而精确排除「西欧文本被误判」（尾字节是 ASCII 字母）。
+  `$80` 单字节出现即非法 GBK，直接返回 False。 }
+function GbkLooksLikeGb2312(const ABytes: TBytes): Boolean;
+var
+  LI, LN, LPairs, LGb2312: Integer;
+  LB: Byte;
+begin
+  Result := False;
+  LN := System.Length(ABytes);
+  LI := 0;
+  LPairs := 0;
+  LGb2312 := 0;
+  while LI < LN do
+  begin
+    LB := ABytes[LI];
+    if LB < $80 then
+    begin
+      Inc(LI);                        { ASCII 单字节 }
+      Continue;
+    end;
+    if LB = $80 then
+      Exit(False);                    { $80 不是合法 GBK 首字节 }
+    if LI + 1 >= LN then
+    begin
+      Inc(LI);                        { 末尾孤立高位字节：交给调用方兜底 }
+      Continue;
+    end;
+    Inc(LPairs);
+    if ABytes[LI + 1] >= $A1 then
+      Inc(LGb2312);
+    Inc(LI, 2);
+  end;
+  if LPairs = 0 then
+    Exit(False);
+  Result := LGb2312 * 10 >= LPairs * 6;   { 多数双字节落在 GB2312 尾字节区 }
+end;
+
 function FileDetectEncoding(const ARaw: string;
   out AHasBom: Boolean): TFileEncoding;
 var
@@ -133,9 +178,18 @@ begin
   { ③ 合法 UTF-8（含纯 ASCII） }
   if UTF8ValidString(ARaw) then
     Exit(feUtf8);
-  { ④ GBK 可整体解码（非空输入解后非空 = 成功） }
+  { ④ GBK 可整体解码 **且解码结果像中文** 才判 GBK。
+    审查（2026-11-30，editor 批次3 high）：旧实现只判「能整体解码」，而 GBK
+    尾字节区间 `$40..$FE` 覆盖 ASCII 字母数字 ⇒ 任意「高字节 + 后续 ASCII」
+    都能凑成合法双字节，于是西欧 Latin-1/CP1252 文本被整篇误判成 GBK：
+      Ueber-alles 类、Gruesse 类、senor 类、naive 类、Angstroem 类、francais 类
+    （都在注释里举过具体乱码形态）。后果：界面全是乱码，页脚还提示
+    「编码 gbk · 保存按原编码写回」；用户一旦在乱码行输入 GBK 不能映射的
+    字符（emoji/西里尔），FileShapeEncodeChecked fail-soft 回落整篇 UTF-8
+    （doc.pas:319-329）⇒ **原 Latin-1 字节被永久改写**。
+    修法：对解码结果打分（见 GbkDecodeLooksLikeCjk），不像中文就落 feLatin1。 }
   LBytes := StringToBytes(ARaw);
-  if System.Length(GbkBytesToUtf8Bytes(LBytes)) > 0 then
+  if GbkLooksLikeGb2312(LBytes) then
     Exit(feGbk);
   { ⑤ Latin-1 兜底：任何字节序列都可解释，永不拒 }
   Result := feLatin1;

@@ -5696,6 +5696,60 @@ begin
 end;
 
 
+{ 审查（2026-11-30，editor 批次3 high）：**GBK 前置判定不得吞掉 Latin-1**。
+  GBK 尾字节区间 $40..$FE 覆盖 ASCII 字母数字 ⇒ 任意「高字节 + 后续 ASCII」
+  都能凑成合法双字节，旧实现「能整体解码即判 GBK」于是把西欧文本整篇误判：
+  "Über alles"→"燮er alles"、"Grüße"→"Gr点e"、"señor"→"se鹁r"、
+  "naïve"→"na钋e"。界面乱码 + 页脚却提示「保存按原编码写回」；用户若在乱码行
+  输入 GBK 不能映射的字符，fail-soft 会回落整篇 UTF-8 ⇒ **原 Latin-1 字节被
+  永久改写**。本门钉住：Latin-1 语料必须判 feLatin1，真 GBK 仍判 feGbk。 }
+procedure TestEncodingLatin1NotMisdetectedAsGbk;
+var
+  LEnc: TFileEncoding;
+  LHasBom: Boolean;
+  LRaw: string;
+begin
+  { ① Latin-1/CP1252 语料：变音字母紧跟 ASCII（最典型的误判形态）。 }
+  { 'Über alles'：U-umlaut = $DC }
+  LRaw := #$DC'ber alles';
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  CheckTrue(LEnc = feLatin1,
+    'Latin-1 "U-umlaut ber alles" must not be GBK (got ' +
+    FileEncodingName(LEnc) + ')');
+
+  { 'señor'：ñ = $F1 }
+  LRaw := 'se'#$F1'or';
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  CheckTrue(LEnc = feLatin1,
+    'Latin-1 "senor with tilde" must not be GBK (got ' +
+    FileEncodingName(LEnc) + ')');
+
+  { 'naïve'：ï = $EF }
+  LRaw := 'na'#$EF've';
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  CheckTrue(LEnc = feLatin1,
+    'Latin-1 "naive with diaeresis" must not be GBK (got ' +
+    FileEncodingName(LEnc) + ')');
+
+  { 'Ångström'：Å=$C5, ö=$F6 }
+  LRaw := #$C5'ngstr'#$F6'm';
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  CheckTrue(LEnc = feLatin1,
+    'Latin-1 "Angstrom" must not be GBK (got ' + FileEncodingName(LEnc) + ')');
+
+  { ② 正控：真 GBK 中文仍必须判 feGbk（防过度收紧）。 }
+  LRaw := #$D6#$D0#$CE#$C4;      { '中文' 的 GBK 字节 }
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  CheckTrue(LEnc = feGbk,
+    'genuine GBK Chinese must still be GBK (got ' + FileEncodingName(LEnc) + ')');
+
+  { ③ 正控：更长的真 GBK 文本也要判 GBK。 }
+  LRaw := #$D6#$D0#$CE#$C4#$B2#$E2#$CA#$D4;   { '中文测试' }
+  LEnc := FileDetectEncoding(LRaw, LHasBom);
+  CheckTrue(LEnc = feGbk,
+    'longer GBK text must still be GBK (got ' + FileEncodingName(LEnc) + ')');
+end;
+
 { T4.7 — 编码检测 / 转码纯层：检测矩阵 + 双向 round-trip + fail-soft。
   字节容器用 string；UTF-16 样本由 core text.utf16 codec 现造（不重实现）。 }
 procedure TestFileEncodingPure;
@@ -9174,6 +9228,7 @@ begin
   T.Test('lex single source (T3.3)', @TestLexSingleSource);
   T.Test('editor auto pair (E6-A)', @TestFilestateAutoPair);
   T.Test('file encoding pure (T4.7)', @TestFileEncodingPure);
+  T.Test('encoding latin1 not gbk (e)', @TestEncodingLatin1NotMisdetectedAsGbk);
   T.Test('file encoding assembly (T4.7)', @TestFileEncodingAssembly);
   T.Test('file encoding 1MiB (T4.7)', @TestFileEncoding1MiB);
   T.Test('editor nav state pure (T4.6)', @TestEditorNavStatePure);
