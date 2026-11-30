@@ -567,6 +567,38 @@ end;
   **门的形式（诚实）**：页控未暴露端口读数，此处用源码不变量门：断言
   `efFileOpen` 的 ensure 成功分支调用了 `SetEditorLspPort`。
   注意：本条只修「端口不换」；「协调器双实例」是另一半，需单独重构。 }
+{ 审查（2026-11-30，editor 批次2 high-1 的**另一半**）：**响应轮询必须走
+  发请求的那个协调器**。
+  旧实现：loop 自建 `FCompLspReq` 并独占 `Poll`，页控另建一份**从不 Poll**
+  但发请求；`TryTakeResponse` 是**破坏性取出** ⇒ 页控发出的每条响应都被
+  loop 实例当「未知 id」丢弃 ⇒ 补全/定义/引用/重命名/格式化/codeAction/
+  语义 token/inlay **全部失效**（即使端口已正确）。
+  修法：删掉 loop 的实例，`Poll`/`IsEnabled` 全部委派给页控。
+  **门的形式（诚实）**：无法在门测里直接观测「哪个实例消费了响应」，故用
+  源码不变量门：断言 loop 不再持有协调器字段、`Poll` 走 session 委派。 }
+procedure TestLspPollDelegatedToEditor;
+var
+  Src: string;
+begin
+  Src := '';
+  if FileExists('src/code888.tui.loop.pas') then
+    Src := ReadFileText('src/code888.tui.loop.pas')
+  else if FileExists('../../src/code888.tui.loop.pas') then
+    Src := ReadFileText('../../src/code888.tui.loop.pas');
+  if Src = '' then
+  begin
+    CheckTrue(True, 'source not reachable; skipped');
+    Exit;
+  end;
+  CheckFalse(Pos('FCompLspReq', Src) > 0,
+    'loop must not own a second coordinator (dual instances both drain the ' +
+    'same destructive response queue)');
+  CheckTrue(Pos('FSession.EditorCompLspPoll(', Src) > 0,
+    'loop must poll through the session/editor coordinator');
+  CheckTrue(Pos('FSession.EditorCompLspIsEnabled(', Src) > 0,
+    'capability gates must read the same coordinator that sends requests');
+end;
+
 procedure TestFileOpenSwapsEditorLspPort;
 var
   Src, Body: string;
@@ -849,6 +881,7 @@ begin
   T.Test('lsp toggle end to end (T6 UI)', @TestLspToggleEndToEnd);
   T.Test('ensure switches language (m)', @TestEnsureForFileSwitchesLanguageInvariant);
   T.Test('file open swaps editor lsp port (e)', @TestFileOpenSwapsEditorLspPort);
+  T.Test('lsp poll delegated to editor (e)', @TestLspPollDelegatedToEditor);
   T.Test('editor ai ask end to end (T7.2 L1)', @TestEditorAiAskEndToEnd);
   T.Test('editor look toggle wiring (R998)', @TestEditorLookToggleWiring);
   if not T.Run then

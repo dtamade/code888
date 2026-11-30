@@ -117,7 +117,11 @@ type
     FAiReview: TEditorAiReviewCtl;
     { T6.3 L2b：特性请求协调器（会话级单点；与通知泵并列的响应泵用）。
       页控持有自己的补偿器实例做「弹层态」判断，loop 这一份负责 id→页转发。 }
-    FCompLspReq: TEditorLspRequests;
+    { 审查（2026-11-30）：**不再自持协调器**——页控是发请求方，loop 通过
+      `FSession.EditorCompLspPoll/IsEnabled` 委派。此前 loop 自建一份并独占
+      `Poll`（破坏性取出），页控那份发的请求响应永远落到 loop 实例被当
+      「未知 id」丢弃 ⇒ 补全/定义/引用/重命名/格式化/codeAction/语义 inlay
+      全部失效。删除字段后双实例问题从根上消失。 }
     FLspInitJson: string;          { 当前连接 initialize 结果（能力/触发字符单源） }
     { T6.3 L3b：hover 驻留计时（光标静止 N 毫秒后请求一次；移动即取消/重置）。
       时钟由 tick 的 ANowMs 注入，本层不 Sleep、不持线程。 }
@@ -563,8 +567,6 @@ begin
   FRecoveryPending := False;
   FRecoveryPendingPath := '';
   FHoverDwellMs := HoverDwellMsFromEnv;
-  { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
-  FCompLspReq := TEditorLspRequests.Create(FLspPort);
   FLspInitJson := '';
   { T6.3 L3b：hover 驻留态重置（-1 = 未开始）。 }
   FHoverCaretByte := -1;
@@ -695,8 +697,6 @@ begin
   FRecoveryPending := False;
   FRecoveryPendingPath := '';
   FHoverDwellMs := HoverDwellMsFromEnv;
-  { T6.3 L2b：协调器随端口创建（null 端口 = 能力门全关、零请求）。 }
-  FCompLspReq := TEditorLspRequests.Create(FLspPort);
   FLspInitJson := '';
   { T6.3 L3b：hover 驻留态重置（-1 = 未开始）。 }
   FHoverCaretByte := -1;
@@ -871,11 +871,6 @@ begin
   if FSaveJob <> nil then
     PumpEditorSave(True);
   EditorLspClosed(FLspOpenPath);         { T6.2 L4：析构发 didClose }
-  if FCompLspReq <> nil then
-  begin
-    FCompLspReq.CancelAll;               { T6.3 L2b：不留悬挂请求 }
-    FCompLspReq.Free;
-  end;
   WatchRelease;                          { E3-T7：注销观察（幂等；窄口仍在） }
   FPump.Free;
   FFold.Free;
@@ -1601,9 +1596,6 @@ begin
     FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   { T6.3 L2b：协调器跟随端口重建（旧 pending 全部取消），页控同步换端口。
     能力门要等 initialize 结果到达才开（未就绪 = 全关 = 零请求）。 }
-  if FCompLspReq <> nil then
-    FCompLspReq.Free;
-  FCompLspReq := TEditorLspRequests.Create(FLspPort);
   FLspInitJson := '';
   { T6.3 L3b：hover 驻留态重置（-1 = 未开始）。 }
   FHoverCaretByte := -1;
@@ -1788,13 +1780,13 @@ begin
     Exit;                              { 该位置已发过，不重复 }
   if (ANowMs - FHoverDwellStart) < FHoverDwellMs then
     Exit;                              { 还没驻留够 }
-  if FCompLspReq = nil then
+  if FSession = nil then
     Exit;
   { hover 与 signature 共用同一次驻留：同一 caret、同一参数构造单源，
     但各自独立的能力门与协调层槽（signature 另有「在 '(' 内」的上下文闸，
     由页控在 SignatureLspStart 内部判——只有它拿得到 caret 窗口）。 }
-  LWantHover := FCompLspReq.IsEnabled(elfHover);
-  LWantSig := FCompLspReq.IsEnabled(elfSignature);
+  LWantHover := FSession.EditorCompLspIsEnabled(elfHover);
+  LWantSig := FSession.EditorCompLspIsEnabled(elfSignature);
   if not (LWantHover or LWantSig) then
     Exit;
   { 两者的 params 完全相同（同 uri / 同 position / 都无 context），只构造一次。
@@ -1816,12 +1808,12 @@ begin
   { T6.4 L1：语义 token / inlay hints 是**文档级**结果，与 hover 共用同一次
     驻留触发（不在逐键热路径）。两者各自有独立能力门与协调器槽；页控内部
     再按 env 默认关开关早退。参数只需 textDocument.uri，复用同一份 LParams。 }
-  if FCompLspReq.IsEnabled(elfSemanticTokens) then
+  if FSession.EditorCompLspIsEnabled(elfSemanticTokens) then
   begin
     FSession.EditorSemanticStart(LParams);
     Result := True;
   end;
-  if FCompLspReq.IsEnabled(elfInlayHint) then
+  if FSession.EditorCompLspIsEnabled(elfInlayHint) then
   begin
     FSession.EditorInlayStart(LParams);
     Result := True;
@@ -1855,11 +1847,11 @@ var
   LI: Integer;
 begin
   Result := False;
-  if (FCompLspReq = nil) or (FSession = nil) then
+  if FSession = nil then
     Exit;
   { AValidateStale=False：pos/version 二次校验由页控按自己的弹层态做
     （协调器不知道弹层开关），这里只按 id/gen 丢弃。 }
-  if FCompLspReq.Poll(0, 0, False, LResults) = 0 then
+  if FSession.EditorCompLspPoll(0, 0, False, LResults) = 0 then
     Exit;
   LDefEffects[0] := Default(TTuiEffect);
   for LI := 0 to System.Length(LResults) - 1 do

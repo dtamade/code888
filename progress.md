@@ -18341,3 +18341,16 @@
 - **门**：`TestOpenPathIdentityGate`（① 在 aaa.txt 打开、切到 bbb.txt 按 y ⇒ `earStale` 且不应用；② 正控同路径同版本 ⇒ 正常 `earApplied`）→ `test_editor_ai_review` **10/0/0**。
 - **负控**：`if False` 撤掉身份闸 → 精确红（`expected: 5 (earStale) actual: 2 (earApplied)`，**跨文件应用真的发生了**）→ 逐字节恢复（`sha256 -c` 通过）。
 - **踩的两个坑**：① stale 分支先 `Exit` 忘了 `Result := True` ⇒ 门测报「键未被消费」（会让同一按键继续流到正常键路）；② `Close` 会清 `FReason`，必须先存路径字符串再 `Close` 再写 Reason。
+
+## A1 另一半 — 响应轮询委派给发请求方（2026-11-30，P0 收口）
+
+- **缺陷**（editor 批次2 high-1 的后半）：loop 自建 `FCompLspReq` 并**独占** `Poll`，页控另建一份 `FCompLsp` **从不 Poll** 但发请求；`TEditorLspRequests.TryTakeResponse` 是**破坏性取出** ⇒ 页控发出的每条响应都被 loop 实例当「未知 id」丢弃 ⇒ **补全/定义/引用/重命名/格式化/codeAction/语义 token/inlay 全部失效**。
+- **前 3 次尝试（全部失败，已记录）**：① `CompLspSetPort` 里 `FCompLsp.Free` → use-after-free（探测到同一指针被反复 Free 后又被分配器复用）；② 只 `CancelAll` + loop detach→free→create→inject → toggle 门红；③ 完整 detach→free→create→inject → 仍红。
+- **第 4 次（成功）换个方向**：问题本质不是「有两个实例」，而是「发请求的和收响应的不是同一个」。所以**不动所有权**，改为让 loop **完全委派**给页控：
+  1. `TEditorPageCtl` 新增 `CompLspPoll` / `CompLspIsEnabled`（都转发到自己的 `FCompLsp`）；
+  2. `TuiSession` 新增 `EditorCompLspPoll` / `EditorCompLspIsEnabled` 转发；
+  3. loop **删除 `FCompLspReq` 字段**（两处创建 + 重建 + 析构释放全删），`Poll` 与 4 处 `IsEnabled` 改走 session 委派。
+- **结果**：`FCompLspReq` 在 loop 中**零引用**，双实例问题从根上消失，且**零所有权变更、零 free 顺序问题**。
+- **门**：`TestLspPollDelegatedToEditor`（断言 loop 不再持有协调器字段 + `Poll`/`IsEnabled` 走 session 委派）→ `test_lsp_assembly` **10/0/0**；`test_editor` 122/0。
+- **负控**：恢复 `FCompLspReq` 字段 → 精确红。
+- **教训（重要）**：前 3 次失败是因为我一直想「消除第二个实例」（要动所有权）；正确做法是**对准根因症状**（发/收不是同一个）而不是结构表象（有两个）。**换方向比硬推便宜得多。**

@@ -691,6 +691,12 @@ type
     function LastAssistantText: string;
     { T6.3 L2b：补全 LSP 接线（loop 注入端口/能力/params，响应泵回灌结果）。 }
     procedure EditorCompLspSetPort(const APort: IEditorLspPort);
+    { 审查（2026-11-30）：响应轮询委派给页控（发请求方）——同一实例才能
+      正确消费破坏性取出。返回结果条数；AE 结果由调用方逐条分派。 }
+    function EditorCompLspPoll(ACurrentPos, ACurrentDocVersion: Int64;
+      AValidateStale: Boolean;
+      out AResults: TEditorLspResultArray): Integer;
+    function EditorCompLspIsEnabled(AFeature: TEditorLspFeature): Boolean;
     procedure EditorCompLspSetCapabilities(
       const ACaps: TEditorLspCapabilities; const AInitResultJson: string);
     procedure EditorCompLspSetParamsHook(AHook: TEditorCompLspParamsFn);
@@ -3500,6 +3506,21 @@ procedure TuiSession.EditorCompLspSetPort(const APort: IEditorLspPort);
 begin
   if FEditorCtl <> nil then
     FEditorCtl.CompLspSetPort(APort);
+end;
+
+function TuiSession.EditorCompLspPoll(ACurrentPos, ACurrentDocVersion: Int64;
+  AValidateStale: Boolean; out AResults: TEditorLspResultArray): Integer;
+begin
+  AResults := nil;
+  if FEditorCtl = nil then
+    Exit(0);
+  Result := FEditorCtl.CompLspPoll(ACurrentPos, ACurrentDocVersion,
+    AValidateStale, AResults);
+end;
+
+function TuiSession.EditorCompLspIsEnabled(AFeature: TEditorLspFeature): Boolean;
+begin
+  Result := (FEditorCtl <> nil) and FEditorCtl.CompLspIsEnabled(AFeature);
 end;
 
 procedure TuiSession.EditorCompLspSetCapabilities(

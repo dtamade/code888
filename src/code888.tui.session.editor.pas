@@ -524,6 +524,15 @@ type
       UTF-16 position 与能力解析都在 loop 层做（loop 合法 uses lsp.bridge，
       session 层不拉 L4 语义桥），本页只收「已构造好的能力集 / params」。 }
     procedure CompLspSetPort(const APort: IEditorLspPort);
+    { 审查（2026-11-30，editor 批次2 high-1 的另一半）：**响应轮询必须走
+      发请求的那个协调器**。`TEditorLspRequests.TryTakeResponse` 是**破坏性
+      取出**，同一端口上两个实例同时消费会让其中一个永远拿不到响应。
+      页控是发请求方，故 loop 必须委派到这里，而不是自己持有另一个实例。 }
+    function CompLspPoll(ACurrentPos, ACurrentDocVersion: Int64;
+      AValidateStale: Boolean;
+      out AResults: TEditorLspResultArray): Integer;
+    { 能力门读数（同一实例，故与真实发请求的那个门一致）。 }
+    function CompLspIsEnabled(AFeature: TEditorLspFeature): Boolean;
     procedure CompLspSetCapabilities(const ACaps: TEditorLspCapabilities;
       const AInitResultJson: string);
     procedure CompLspSetParamsHook(AHook: TEditorCompLspParamsFn);
@@ -2837,6 +2846,21 @@ begin
   FCompLspRequested := False;
   FCompLspWanted := False;
   FCompLspTriggerOk := False;
+end;
+
+function TEditorPageCtl.CompLspPoll(ACurrentPos, ACurrentDocVersion: Int64;
+  AValidateStale: Boolean; out AResults: TEditorLspResultArray): Integer;
+begin
+  AResults := nil;
+  if FCompLsp = nil then
+    Exit(0);
+  Result := FCompLsp.Poll(ACurrentPos, ACurrentDocVersion, AValidateStale,
+    AResults);
+end;
+
+function TEditorPageCtl.CompLspIsEnabled(AFeature: TEditorLspFeature): Boolean;
+begin
+  Result := (FCompLsp <> nil) and FCompLsp.IsEnabled(AFeature);
 end;
 
 procedure TEditorPageCtl.CompLspSetCapabilities(
