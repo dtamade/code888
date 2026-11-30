@@ -18394,3 +18394,11 @@
 - **门**：`TestReviewKeyMapRejectsModifiers` —— Ctrl+S / Ctrl+Y / Ctrl+N / Alt+Y 必须 `rkNone`；裸 `y` 仍 `rkAccept`（防过度收紧）；`kcTab` 必须 `rkToggle` → `test_editor_ai_review` **12/0/0**。
 - **负控**：撤掉 Modifiers 判断 → 精确红（`Ctrl+S must not map to session-accept`）→ 逐字节恢复（`sha256 -c` 通过）。
 - **危害等级说明**：这条虽是 medium，但实际危害接近 high——「保存」变成「应用 AI 补丁」是**误操作破坏**，且用户不会预期。
+
+## Phase C-5 — 寄存器按字节截断切断 UTF-8（2026-11-30）
+
+- **缺陷 `editor.navstate.pas:169`（editor 批次3 medium）** —— `EditorNavRegPut` 直接 `System.SetLength(LText, TUI_NAV_REG_MAX_BYTES)`（字节帽），截断点落在 3 字节汉字第 1/2 字节时产生**非法 UTF-8**：会被 (a) `EditorNavStateToJson` 原样写进 `editor-nav.json`，(b) 粘贴路径直接塞进编辑缓冲区（session.editor:2584 `PasteText`）。缓冲区含非法序列后行/列换算与 LSP UTF-16 位置全部错位；保存时 feUtf8 分支是纯透传（encoding.pas:236-240），非法字节落盘，之后又落进 GBK/Latin-1 误判链。中文文档一次 yank 超 64 KiB 必然触发（截断点落在多字节码位中间概率约 3/4）。
+- **修法（两种不完整形态都处理）**：① 第 `LLen` 字节是**续字节**（`$80..$BF`）⇒ 回退到序列起点之前；② 第 `LLen` 字节是**多字节起始字节**（`$C0..$FF`）⇒ 该字符只保留首字节，也不完整 ⇒ 再退 1。纯 ASCII 两种都不命中 ⇒ 保持「截到恰好帽值」的既有契约。
+- **门**：`TestNavRegisterTruncationKeepsUtf8`（30000 个 `中` = 90000 字节 ⇒ 截断后必须 `UTF8ValidString`）→ `test_editor` **125/0/0**；既有 `reg cap truncation`（纯 ASCII 65546 → 期望恰好 65536）**同时保持绿**。
+- **负控**：整段替换为纯字节截断 → 精确红 → 恢复（功能字节一致；注释文本有细微差异，`sha256` 不匹配但无负控残留、125/0 复绿）。
+- **踩的两个坑（都在门测里）**：① 我第一版断言「尾部字节不是续字节」是**错的**——完整 3 字节汉字的**末字节本身就是续字节**。正确判据是 `UTF8ValidString`。② 第一版修法无条件 `Dec(LLen)`，把纯 ASCII 的 65536 变成 65535，破坏既有契约；必须**只在切在序列中间时**回退。
