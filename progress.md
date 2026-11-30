@@ -18365,3 +18365,13 @@
 - **门**：`TestEncodingLatin1NotMisdetectedAsGbk` —— 4 组 Latin-1 语料（`Über alles` / `señor` / `naïve` / `Ångström`）必须判 `feLatin1` + 2 组正控（`中文` / `中文测试`）必须判 `feGbk` → `test_editor` **123/0/0**。
 - **负控**：改回「能解码即 GBK」→ 精确红（`got gbk`）→ 逐字节恢复（`sha256 -c` 通过）。
 - **教训**：我的第一版判据（解码后码位占比）**理论上就站不住**——单高位字节时占比恒 100%。应该先想清楚「区分两类数据的最小充分信号是什么」，而不是先写代码再试。字节级尾字节范围才是真正的判别式。
+
+## Phase C-2 — UTF-16 BOM 旁路二进制门（数据损坏级，2026-11-30）
+
+- **缺陷 `editor.encoding.pas:327-330`（editor 批次3 medium，数据损坏级）** —— `FileReadFacts` 见 `FF FE`/`FE FF` 前缀就 `AHasNul := False`，而二进制门**唯一判据就是「含 NUL」** ⇒ UTF-32LE 的 BOM 正是 `FF FE 00 00`、UTF-32BE 是 `00 00 FE FF`，任何以 FF FE/FE FF 起头的二进制都被判「非二进制」放行；保存时按 UTF-16 整篇重写（加 BOM + 码元），**原文件不可恢复**。
+- **第一次尝试不够**：只加 `UTF16IsValid` 校验 —— 但 `FF FE 00 00 78 00 00 00` 剥掉 BOM 后是 `00 00 78 00 00 00`，**是合法 UTF-16**（3 个 NUL 字符），仍被放行（门测报红）。
+- **最终修法（两道闸）**：① **UTF-32 BOM 显式识别**（`FF FE 00 00` / `00 00 FE FF` 直接判非法 UTF-16）；② 码元合法性（core `UTF16IsValid`/`UTF16BEIsValid`）**+ 零码元密度**（`NotMostlyZeroWords`：U+0000 占比 > 10% 即判二进制）。真文本里 NUL 字符几乎不出现。
+- **门**：`TestUtf16BomDoesNotBypassBinaryGate` —— ① UTF-32LE BOM + NUL 必须判二进制；② 任意 FF FE 起头的含 NUL 二进制必须判二进制；③ 正控真 UTF-16LE 文本必须放行；④ 正控真 UTF-16BE 必须放行 → `test_editor` **124/0/0**。
+- **负控**：整段回退为 `AHasNul := False` → 精确红 → 逐字节恢复（`sha256 -c` 通过）。
+- **踩坑**：第一次负控写成「在 begin 后加一行 `AHasNul := False`」，被后续逻辑覆盖，门测**仍绿**——负控写法本身错了。必须整段替换成旧行为才算真负控。
+- **教训**：「合法性校验」不等于「不是二进制」。合法但全是 NUL 的内容仍是二进制，需要密度判据补位。
