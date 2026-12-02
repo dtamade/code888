@@ -18453,3 +18453,22 @@
 - **负控（整段关回收）** —— `TestTempCleanup` 首行 `Exit;` → 两套件仍 **88/0 + 192/0**，但 `/tmp` 新增 **134 条 / 122MB** 残留；逐条核对全部落在 `/tmp/code888-*` 后精确删除，`sha256 -c` 恢复通过，重建后 1403→1403 复绿。
 - **工具链坑（值得记住）** —— 第一次负控**完全无效**：`make build/bin/test_xxx` 说「无需做任何事」而夹具 `.pas` 已改，因为 `build/closures.mk` 的依赖闭包不含该夹具单元 ⇒ 跑的是旧二进制，得出「负控无效」的假结论。**改共享夹具后必须 `rm -f` 二进制再编**，否则负控与门测都在骗自己。
 - **未覆盖（下一刀候选）** —— session 侧 `code888-ckpt-*`（356 条）、`code888-ckw/ckwire-*`；`tests/phase1`/`tests/runtime` 的 `GetTickCount64 mod` 子目录（67 处，R942 已登记）。另建议把「改 `tests/server/*.pas` 夹具必须重编」补进闭包生成器，避免下一个人再踩同一个假绿。
+
+## Phase T-3 — uses-graph 漏本地 helper 单元（假绿源头，2026-12-02）
+
+- **怎么发现的** —— T-2 第一次负控**完全无效**：改了 `test_daemon_fixture.pas`，`make build/bin/test_xxx` 却答「无需做任何事」，负控因此跑的是旧二进制，得出「负控无效」的假结论。当时只记成「工具链坑，记得 `rm -f`」；本轮追根因。
+- **根因（单源级）** —— `scripts/uses-graph.sh` 的 `grep_tokens` 正则只有三条分支：`code888.*` / `nextpas.core.*` / RTL 名单（`Classes|SysUtils|Math|StrUtils|DateUtils|Process`）。**裸单元名根本不匹配任何分支** ⇒ `deps` 从来不会输出 `test_daemon_fixture` 这类同目录 helper ⇒ `dep-closure` 的闭包不含它们 ⇒ 改 helper 不触发重编。实测：`CLOSURE_test_daemon` 里只有 `tests/server/test_daemon.lpr`，一个 helper 都没有。
+- **影响面（实测枚举，不是估计）** —— `tests/`+`benchmarks/` 共 **10 个 helper 单元**、**约 27 个 lpr 使用点**：`test_daemon_fixture`(7)、`test_stream_fixture`(2)、`srvtest.memio`(2)、`bench_mockllm`(1)、`tuitest.fakeport`(5)、`tuitest.pngheader`(4)、`tuitest.rowasstring`(6)、`wstest.attach`(2)。`grep -c` 全部为 0——**没有任何一个 helper 被任何闭包跟踪**。
+- **为什么这条最危险** —— 它不是「某套件少跑一次」，而是**所有改测试夹具的工作，验证结论都不可信**。本项目反复强调「负控必须真的红、证据必须真跑」，而这条让负控连跑都没跑。T-2 那次假负控就是活证据。
+- **修法（唯一提取源内修，不写第二套解析）** —— 在 `deps_of_file` 内加一路「同目录同类 `.pas` 名精确判等」：注释剥离一次、两路共用同一 `body`（避免注释里提到的单元名变假依赖），结果并入同一 `canon_filter | sort -u`。与 `dep-closure.sh` 的 `local_helper_of` 同语义。
+- **两个自己踩的坑（都写进注释随代码走）** ——
+  ① **正则拆词吞掉带点单元名**：首版用 `split($0, a, /[^A-Za-z0-9_]+/)` 判等，`tuitest.fakeport` 被切成 `tuitest`+`fakeport` 于是**恒不命中**——`test_session` 的三个 helper 一个都没检出（其余四类却「通过」，很容易误判修好了）。改为按完整标识符（字符类含 `.`）判等。
+  ② **SIGPIPE 噪声**：首版写 `printf | grep -qwF`，grep 命中提前退出给上游写端 SIGPIPE，stderr 刷 `printf: I/O error`——判据其实是对的，但会污染门禁日志。改为 awk 单遍判断，不建管道。
+- **验证** ——
+  - **决定性判据**（就是当初暴露 bug 的同一个探针）：改 `test_daemon_fixture.pas` 后 `make -q build/bin/test_agent` 由 **rc=0 → rc=1**；`test_tui_session`（touch `tuitest.rowasstring.pas`）与 `test_transport`（touch `srvtest.memio.pas`）同样 rc=1。
+  - **闭包重生成**：10 个 helper 全部进入 `build/closures.mk`（`test_daemon_fixture` 4 个 target、`tuitest.rowasstring` 6 个等）。
+  - **不污染边图**：`check-modules` 仍 PASS、**edges=3395 一条未变**、rows 3390；`src/*.pas` 的 deps 里裸 helper 名 **0 条**（注释剥离后同目录才判，src 无同类 .pas 故天然不触发）。
+  - **RTL 门未被削弱**：`deps` 的另一消费方是 `check-modules` 的 RTL 扫描——构造 `uses Classes,SysUtils` 探针仍两路命中，clean 探针 0 命中。
+  - **排序/去重不变量**：首版我漏掉了 `sort -u`，输出「NOT SORTED」——已恢复，`sort -u | diff` 零差异。
+  - **重建真跑**：`make test-server` **RC=0、11 套 493/0/6**、`/tmp` 1403→1403；另重建重跑 `test_transport` 13/0、`test_tui_session` 282/0；静态门 docs-check / check-modules / check-duplication / check-test-tempdir / `git diff --check` 全绿。
+- **教训（比修法更重要）** —— 假绿有两层：**测试能过但泄漏**（T-1/T-2）与**测试根本没重跑**（本条）。后者更隐蔽，因为它伪装成「我已经验证过」。以后凡是「改了却不用改编译」的结论，先跑一次 `make -q` 确认它真的认为该文件是依赖——**「make 说无需做任何事」本身就是一条需要验证的断言**。
