@@ -229,16 +229,40 @@ begin
     end;
     feUtf16LE:
     begin
-      { core codec 的 ERROR_MODEL L0：孤立代理项/截断尾一律映射 U+FFFD，
-        不抛异常。此处不再预置 UTF16IsValid 门——那会把「可展示但非严格
-        合法」的文件误判为坏编码并丢内容；宽容解码与 core 全文本解码器同形。 }
+      { 审查（2026-11-30，editor 批次3 medium）：**严格校验后才能 AOk**。
+        旧实现恒 `AOk := True`，而 core 的 ERROR_MODEL L0 会把孤立代理项/截断
+        尾映射成 U+FFFD ⇒ 一个 5 字节的 UTF-16LE 文件（BOM+2 字节字符+1 个残
+        字节）解码为 "A"+U+FFFD，**AOk 仍为 True 且无任何提示**；保存时 U+FFFD
+        被编码成 FF FD，**文件长度和内容都变了**——这正是「失败必须具名」被
+        吞掉的场景。
+        修法：把「宽容展示」与「可安全回写」分开 —— core `UTF16IsValid` 严格
+        校验不合法即 `AOk := False`（`doc.pas:280` 据此 fail-soft 保留原稿、
+        不把替换字符写回盘），合法才解码。
+        空文视为合法（与 feGbk 分支同形）。 }
       LBytes := StringToBytes(LBody);
+      if System.Length(LBytes) = 0 then
+      begin
+        AText := '';
+        AOk := True;
+        Exit;
+      end;
+      if not UTF16IsValid(LBytes) then
+        Exit;                              { AOk 保持 False，调用方 fail-soft }
       AText := UTF16BytesToUTF8(LBytes);
       AOk := True;
     end;
     feUtf16BE:
     begin
+      { 同上：严格校验后才 AOk。 }
       LBytes := StringToBytes(LBody);
+      if System.Length(LBytes) = 0 then
+      begin
+        AText := '';
+        AOk := True;
+        Exit;
+      end;
+      if not UTF16BEIsValid(LBytes) then
+        Exit;
       AText := UTF16BEBytesToUTF8(LBytes);
       AOk := True;
     end;

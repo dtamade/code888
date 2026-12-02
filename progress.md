@@ -18419,3 +18419,12 @@
 - **门**：`TestNavJumpTruncateKeepsCursorHistory`（A,B,C → back×2 → push D → back 必须落到 **A**；forward 必须回到 **D**）→ `test_editor` **127/0/0**。
 - **负控**：不回退 Head → 精确红（`expected: 1 (A) actual: 3 (C)`），**与探测脚本的预测完全一致** → 逐字节恢复（`sha256 -c` 通过）。
 - **方法论**：这条我先写 Python 模拟脚本复现了数值（而不是直接改代码试），一次就修对。**环形缓冲/下标换算类缺陷必须先算清楚再改**——此前 C-1/C-5 都是「先写再试」导致返工。
+
+## Phase C-8 — UTF-16 解码恒成功（数据损坏级，2026-11-30）
+
+- **缺陷 `editor.encoding.pas:181`（editor 批次3 medium，实为数据损坏级）** —— `FileDecodeToUtf8` 的 `feUtf16LE`/`feUtf16BE` 分支**恒 `AOk := True`**，而 core 的 ERROR_MODEL L0 会把孤立代理项/截断尾映射成 U+FFFD ⇒ 5 字节的 UTF-16LE 文件（BOM+2 字节字符+1 个残字节）解码为 `"A"+U+FFFD`，**AOk 仍为 True 且无任何提示**；保存时 U+FFFD 被编码成 `FF FD`，**文件长度和内容都变了**。
+- **为什么安全**：`doc.pas:280` 在 `AOk=False` 时 fail-soft —— 保留原稿（`AText := ARawText`）、不把替换字符下沉，所以严格校验不会丢内容，只会「拒绝伪装成功」。
+- **修法**：把「宽容展示」与「可安全回写」分开 —— 先 `UTF16IsValid`/`UTF16BEIsValid` 严格校验，不合法即 `AOk := False`；空文视为合法（与 `feGbk` 分支同形）。
+- **门**：`TestUtf16DecodeReportsTruncation` —— ① UTF-16LE 截断（BOM+2 字节+1 残字节）；② 孤立高位代理项；③ UTF-16BE 截断；三条必须 `AOk=False`。④⑤ 正控合法 LE/BE 必须成功且内容为 `AB`；⑥ 正控空 UTF-16 合法 → `test_editor` **128/0/0**。
+- **负控**：LE 分支恢复宽容 → 精确红（`truncated UTF-16LE must report failure`）→ 逐字节恢复（`sha256 -c` 通过）。
+- **注**：这条与 C-2（BOM 旁路二进制门）同族——都是「解码层伪装成功」导致**保存即损坏**。C-2 堵的是入口（别让二进制进来），本条堵的是出口（别把坏内容当好的写回去）。

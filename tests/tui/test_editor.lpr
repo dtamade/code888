@@ -5727,6 +5727,55 @@ end;
   就是「含 NUL」⇒ UTF-32LE 的 BOM 正是 `FF FE 00 00`、UTF-32BE 是
   `00 00 FE FF`，任何以 FF FE / FE FF 起头的二进制都被放行；保存时按 UTF-16
   整篇重写，**原文件不可恢复**。本门钉住：假 BOM 的二进制必须判 AHasNul。 }
+{ 审查（2026-11-30，editor 批次3 medium）：**UTF-16 解码失败必须具名**。
+  旧实现恒 AOk := True，而 core 的 ERROR_MODEL L0 把孤立代理项/截断尾映射成
+  U+FFFD ⇒ 5 字节的 UTF-16LE 文件（BOM+2 字节字符+1 个残字节）解码为
+  "A"+U+FFFD，**AOk 仍 True 且无提示**；保存时 U+FFFD 被编码成 FF FD，
+  **文件长度和内容都变了**。
+  本门钉住：截断的 UTF-16 必须 AOk=False（doc.pas 据此 fail-soft 保留原稿，
+  不把替换字符写回盘）；合法 UTF-16 仍必须 AOk=True。 }
+procedure TestUtf16DecodeReportsTruncation;
+var
+  LText: string;
+  LOk: Boolean;
+  LRaw: string;
+begin
+  { ① UTF-16LE：BOM + 2 字节字符 + 1 个残字节 ⇒ 不合法，必须 AOk=False。 }
+  LRaw := #$FF#$FE + #$41#$00 + #$42;
+  FileDecodeToUtf8(LRaw, feUtf16LE, True, LText, LOk);
+  CheckFalse(LOk,
+    'truncated UTF-16LE must report failure (else U+FFFD gets written back and ' +
+    'the file changes on save)');
+
+  { ② UTF-16LE：孤立高位代理项（D800 后无低位）⇒ 不合法。 }
+  LRaw := #$FF#$FE + #$00#$D8 + #$41#$00;
+  FileDecodeToUtf8(LRaw, feUtf16LE, True, LText, LOk);
+  CheckFalse(LOk, 'lone high surrogate must report failure');
+
+  { ③ UTF-16BE 截断同理。 }
+  LRaw := #$FE#$FF + #$00#$41 + #$42;
+  FileDecodeToUtf8(LRaw, feUtf16BE, True, LText, LOk);
+  CheckFalse(LOk, 'truncated UTF-16BE must report failure');
+
+  { ④ 正控：合法 UTF-16LE 必须成功。 }
+  LRaw := #$FF#$FE + #$41#$00 + #$42#$00;
+  FileDecodeToUtf8(LRaw, feUtf16LE, True, LText, LOk);
+  CheckTrue(LOk, 'valid UTF-16LE still decodes');
+  CheckEqual('AB', LText, 'valid UTF-16LE content');
+
+  { ⑤ 正控：合法 UTF-16BE 必须成功。 }
+  LRaw := #$FE#$FF + #$00#$41 + #$00#$42;
+  FileDecodeToUtf8(LRaw, feUtf16BE, True, LText, LOk);
+  CheckTrue(LOk, 'valid UTF-16BE still decodes');
+  CheckEqual('AB', LText, 'valid UTF-16BE content');
+
+  { ⑥ 正控：空 UTF-16（只有 BOM）必须成功且为空。 }
+  LRaw := #$FF#$FE;
+  FileDecodeToUtf8(LRaw, feUtf16LE, True, LText, LOk);
+  CheckTrue(LOk, 'empty UTF-16 is legal');
+  CheckEqual('', LText, 'empty content');
+end;
+
 procedure TestUtf16BomDoesNotBypassBinaryGate;
 var
   LHasNul, LValid: Boolean;
@@ -9355,6 +9404,7 @@ begin
   T.Test('file encoding pure (T4.7)', @TestFileEncodingPure);
   T.Test('encoding latin1 not gbk (e)', @TestEncodingLatin1NotMisdetectedAsGbk);
   T.Test('utf16 bom not bypass binary gate (e)', @TestUtf16BomDoesNotBypassBinaryGate);
+  T.Test('utf16 decode reports truncation (e)', @TestUtf16DecodeReportsTruncation);
   T.Test('file encoding assembly (T4.7)', @TestFileEncodingAssembly);
   T.Test('file encoding 1MiB (T4.7)', @TestFileEncoding1MiB);
   T.Test('editor nav state pure (T4.6)', @TestEditorNavStatePure);
