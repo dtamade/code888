@@ -18428,3 +18428,13 @@
 - **门**：`TestUtf16DecodeReportsTruncation` —— ① UTF-16LE 截断（BOM+2 字节+1 残字节）；② 孤立高位代理项；③ UTF-16BE 截断；三条必须 `AOk=False`。④⑤ 正控合法 LE/BE 必须成功且内容为 `AB`；⑥ 正控空 UTF-16 合法 → `test_editor` **128/0/0**。
 - **负控**：LE 分支恢复宽容 → 精确红（`truncated UTF-16LE must report failure`）→ 逐字节恢复（`sha256 -c` 通过）。
 - **注**：这条与 C-2（BOM 旁路二进制门）同族——都是「解码层伪装成功」导致**保存即损坏**。C-2 堵的是入口（别让二进制进来），本条堵的是出口（别把坏内容当好的写回去）。
+
+## Phase T-1 — test_daemon 临时 Home 从不清理（测试基础设施，2026-12-02）
+
+- **缺陷** —— `tests/server/test_daemon.lpr` 的每个用例都自建 `/tmp/code888-daemon-<tag>-<tick>`（slowread 单次约 **101MB**、bufwatch 约 13MB），进程结束**从不删除**。实测本机 `/tmp`（tmpfs 16G）已有 **1293** 个 `code888-*` 条目、**402MB**，其中 `code888-daemon-slowread-*` 两份 101MB 加 `bufwatch` 四份 13MB 就占 **254MB**（63%）。整套门测永远全绿——**泄漏对门测完全不可见**。
+- **修法（单点登记）** —— `TrackTempPath(APath)` 把任意临时路径（Home 目录或 UDS socket）登记进进程级 `GTestHomes`；`NewTestHome(ATag)` 生成 Home 并登记；收尾 `CleanupTestHomes` 逐个 `RemoveAll`（失败吞掉，不改门测结论）。**只清本进程登记过的路径**，绝不按通配删 `/tmp/code888-*`——并行跑多个测试实例时不会误伤别人的目录。主入口两条退出路径（`T.Run` 失败 `Halt(1)`／正常结束）都调用。
+- **顺带修掉一处真实同名源** —— 旧命名只用 `GetTickCount64`（毫秒精度），而本套件有**连续两次** `NewTestHome('')` 的用例（多连接门、跨连接合并门），同毫秒内两次取值相同 ⇒ 两条连接共用同一个 Home。新增进程内序号后缀 `-<seq>` 使路径在进程内唯一；tick 保留以便跨运行辨认。
+- **证据（真跑，非声明）** —— 跑前 1293 条目 → 跑后 **1293**（零增长），suite **88/0/0**、37.2s。
+- **负控（整段关闭）** —— `CleanupTestHomes` 首行插入 `Exit;`（等价修复前行为）→ 同一 suite 仍 **88/0/0**，但 `/tmp` 新增 **58** 条路径、**120MB** 残留 → 逐条核对全部落在 `/tmp/code888-*` 后精确删除，恢复源码 `sha256 -c` 通过，重建重跑 **1293 → 1293、88/0/0**。
+- **教训** —— 「清理代码被调用」不等于「没有残留」：两者之间隔着异常、线程未退、路径算错。这类修复的判据只能是**外部测量**（条目数与字节数），而且负控必须真的把清理关掉——「suite 绿」与「同时泄漏」正是本条的原始状态，绿色的门测本身不可能证明它。
+- **未覆盖（下一刀）** —— `test_agent`（204 条）、`test_loopback_freeze`、`test_http` 同样从不清理；`code888-ckpt-*`（356 条）在 session 套件侧。拟把登记表下沉到共享夹具 `tests/server/test_daemon_fixture.pas`（已有 `finalization` 段）让 `Halt` 与正常退出都自动清理，并加静态门钉住「`tests/server/*.lpr` 里出现 `/tmp/code888-` 字面量必须当场登记」。
