@@ -18438,3 +18438,18 @@
 - **负控（整段关闭）** —— `CleanupTestHomes` 首行插入 `Exit;`（等价修复前行为）→ 同一 suite 仍 **88/0/0**，但 `/tmp` 新增 **58** 条路径、**120MB** 残留 → 逐条核对全部落在 `/tmp/code888-*` 后精确删除，恢复源码 `sha256 -c` 通过，重建重跑 **1293 → 1293、88/0/0**。
 - **教训** —— 「清理代码被调用」不等于「没有残留」：两者之间隔着异常、线程未退、路径算错。这类修复的判据只能是**外部测量**（条目数与字节数），而且负控必须真的把清理关掉——「suite 绿」与「同时泄漏」正是本条的原始状态，绿色的门测本身不可能证明它。
 - **未覆盖（下一刀）** —— `test_agent`（204 条）、`test_loopback_freeze`、`test_http` 同样从不清理；`code888-ckpt-*`（356 条）在 session 套件侧。拟把登记表下沉到共享夹具 `tests/server/test_daemon_fixture.pas`（已有 `finalization` 段）让 `Halt` 与正常退出都自动清理，并加静态门钉住「`tests/server/*.lpr` 里出现 `/tmp/code888-` 字面量必须当场登记」。
+
+## Phase T-2 — 回收下沉共享夹具（tests/server 四套件，2026-12-02）
+
+- **范围** —— T-1 只修了 `test_daemon` 自己那套；本轮把登记表下沉进共享夹具 `tests/server/test_daemon_fixture.pas`（`TestTempPath`/`TestTempHome`/`TestTempSocket`/`TestTempRelease`/`TestTempCleanup` + `finalization` 兜底），并接上 `test_daemon` / `test_agent` / `test_http` / `test_loopback_freeze`。实测漏点：`test_agent` 单跑 **75 条 / 2.1MB**、`test_http` **13 条**、`test_daemon` 重构后曾回归 **14 条 `.sock`**。
+- **三个真缺陷（都是「以为登记了，其实没有」）** ——
+  ① **`TestTmpRoot` 是真正的构造点**：我把 19 处字面量改完后仍漏 75 条，因为 `test_agent` 的路径统一由 `TestTmpRoot(AName)` 生成（80 个调用方），字面量扫描根本没看到它——**只改字面量不改构造点等于没改**。
+  ② **先取根再拼后缀**：63 处写的是 `TestTmpRoot('x') + IntToStr(GetTickCount64)`，登记的是**根**、创建的是**根+后缀**，后缀那层永远逃过清理（残留名单里 `-983629552-87983629552` 这种双 tick 就是指纹）。
+  ③ **socket 后缀在登记之后追加**：`TestTempHome('x') + '.sock'` 登记的是不带 `.sock` 的 Home，14 个 UDS socket 文件全部残留；补 `TestTempSocket` 单独登记。
+- **一个顺序缺陷** —— `test_agent` 收尾先 `TestTempCleanup` 再 `GServer.Free`，而析构会 flush 会话状态、重建 Home 目录 ⇒ 恒残留 1 条 `agent-test`。清理必须在释放**之后**。
+- **一个被本轮暴露的既有竞态（产品测试缝，非本刀引入）** —— `P3-bpui2 breakpoint per-hit confirm` 在满负载下 1/6 概率失败（`expected 1 actual 0`，单用例 30.28s = 断点超时）。根因：`src/code888.server.agent.pas:5913` 先 `PushHit`（**pending 立刻可见**）、:5924 才 `NotifyDispatch`，两步之间没有同步；门测 `BpWaitPending` 一看见 pending 就断言 `NCh.Calls = 1`，而渠道调用还在 turn 线程里没发生。**判据错了，不是产品错了**：门测该等「通知到达」而不是「pending 可见」。补 `BpWaitNotifyCalls`（上界 5s 轮询，不猜固定 sleep）。
+  - **确定性证明（关键）**：纯负载下该窗口只有微秒级，10 次空跑 0 命中、连 44 核打满也只 0/6，**无法靠负载当负控**。改为给探针加 `SendDelayMs`（`CODE888_TEST_NOTIFY_DELAY_MS`，默认 0、生产零开销）拉大窗口：修复版 `delay=200ms` **3/3 绿（448ms）**；撤回等待的旧写法 **3/3 红（30.7s 超时）**。这才是「判据被真正咬住」的证据。
+- **门** —— `make test-server` **RC=0，11 套 493 passed / 0 failed / 6 skipped**（25+13+192+88+7+14+95+10+20+23+6），**跑前跑后 `/tmp` 条目 1403→1403**；`test_agent` 连跑 6 次全 192/0；静态门 `check-test-tempdir` / `check-modules` / `docs-check` / `git diff --check` 全绿。
+- **负控（整段关回收）** —— `TestTempCleanup` 首行 `Exit;` → 两套件仍 **88/0 + 192/0**，但 `/tmp` 新增 **134 条 / 122MB** 残留；逐条核对全部落在 `/tmp/code888-*` 后精确删除，`sha256 -c` 恢复通过，重建后 1403→1403 复绿。
+- **工具链坑（值得记住）** —— 第一次负控**完全无效**：`make build/bin/test_xxx` 说「无需做任何事」而夹具 `.pas` 已改，因为 `build/closures.mk` 的依赖闭包不含该夹具单元 ⇒ 跑的是旧二进制，得出「负控无效」的假结论。**改共享夹具后必须 `rm -f` 二进制再编**，否则负控与门测都在骗自己。
+- **未覆盖（下一刀候选）** —— session 侧 `code888-ckpt-*`（356 条）、`code888-ckw/ckwire-*`；`tests/phase1`/`tests/runtime` 的 `GetTickCount64 mod` 子目录（67 处，R942 已登记）。另建议把「改 `tests/server/*.pas` 夹具必须重编」补进闭包生成器，避免下一个人再踩同一个假绿。
