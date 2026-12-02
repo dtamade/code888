@@ -146,6 +146,51 @@ begin
     ServeAgentConnection(C, GHome, GTestGates, 'sekret-token');
 end;
 
+{ 测试 Home 登记：每个用例独占 /tmp/code888-daemon-<tag>-<tick>，进程结束前
+  统一递归删除。此前这些目录从不清理，slowread 单次约 100MB，长期累积会撑满
+  /tmp（tmpfs）；只清本进程登记的路径，避免误删并行测试实例的目录。 }
+var
+  GTestHomes: array of string;
+  { 同名保护：tick 只有毫秒精度，而本套件有连续两次 NewTestHome('') 的用例
+    （多连接/合并门）——同毫秒内两次取值相同会让两条连接共用同一 Home。全局
+    变量由 FPC 零初始化，无需显式赋值。 }
+  GTestHomeSeq: Integer;
+
+{ 登记任意临时路径（目录或 UDS socket），进程结束统一删除。 }
+function TrackTempPath(const APath: string): string;
+begin
+  SetLength(GTestHomes, Length(GTestHomes) + 1);
+  GTestHomes[High(GTestHomes)] := APath;
+  Result := APath;
+end;
+
+{ 序号后缀让每条路径在进程内唯一（同毫秒可分辨），tick 保留以便跨运行辨认。 }
+function NewTestHome(const ATag: string): string;
+var
+  LPrefix: string;
+begin
+  Inc(GTestHomeSeq);
+  if ATag = '' then
+    LPrefix := ''
+  else
+    LPrefix := ATag + '-';
+  Result := TrackTempPath('/tmp/code888-daemon-' + LPrefix +
+    IntToStr(GetTickCount64) + '-' + IntToStr(GTestHomeSeq));
+end;
+
+procedure CleanupTestHomes;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GTestHomes) do
+    try
+      RemoveAll(GTestHomes[I]);
+    except
+      { 清理失败不改变门测结论；残留路径已在本进程登记，可人工复查 }
+    end;
+  SetLength(GTestHomes, 0);
+end;
+
 var
   Pool: IThreadPool;
 
@@ -157,7 +202,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C, NewTestHome(''));
   R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"d-1","root":"/tmp"}}');
   D := DecodeJsonRpcMessage(R);
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'create result over tcp');
@@ -177,7 +222,7 @@ var
   R: string;
   Home: string;
 begin
-  Home := '/tmp/code888-daemon-gate-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := NewTestHome('gate');
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
   { 连接 1：create + turn }
@@ -448,7 +493,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C, NewTestHome(''));
   F := FramePayload(
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"d-2","root":"/tmp"}}');
   C.Conn.Write(F[1], Length(F));
@@ -475,8 +520,8 @@ begin
   try
     Pool.Submit(@ServeConnTask);
     Pool.Submit(@ServeConnTask);
-    ClientOpen(CA, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
-    ClientOpen(CB, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+    ClientOpen(CA, NewTestHome(''));
+    ClientOpen(CB, NewTestHome(''));
     R := ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-a","root":"/tmp"}}');
     D := DecodeJsonRpcMessage(R);
     CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'connA create ok');
@@ -510,7 +555,7 @@ begin
   SetConnMaxWorkers(8);
   try
     CheckEqual(Int64(8), Int64(ConnMaxWorkers), 'pool cap injected');
-    Home := '/tmp/code888-daemon-pool-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('pool');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -573,7 +618,7 @@ begin
   SetConnMaxWorkers(8);
   SetConnMaxConns(0);
   try
-    Home := '/tmp/code888-daemon-shed-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('shed');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -633,7 +678,7 @@ begin
   SetConnMaxConns(3);
   try
     CheckEqual(Int64(3), Int64(ConnMaxConns), 'maxconns injected');
-    Home := '/tmp/code888-daemon-maxc-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('maxc');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -708,7 +753,7 @@ var
 begin
   SetConnMaxWorkers(32);
   try
-    Home := '/tmp/code888-daemon-burst-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('burst');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -762,7 +807,7 @@ begin
   SetConnMaxWorkers(8);
   SetConnMaxConns(0);
   try
-    Home := '/tmp/code888-daemon-reactor-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('reactor');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -829,7 +874,7 @@ begin
   Rescue.Conn := nil;
   Stopped := False;
   try
-    Home := '/tmp/code888-daemon-fireclose-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('fireclose');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -916,7 +961,7 @@ begin
   SetConnMaxWorkers(8);
   SetConnMaxConns(0);
   try
-    Home := '/tmp/code888-daemon-order-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('order');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -1011,8 +1056,8 @@ begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(CA, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
-  ClientOpen(CB, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(CA, NewTestHome(''));
+  ClientOpen(CB, NewTestHome(''));
   R := ClientSend(CA, '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"mc-a","root":"/tmp"}}');
   { A 发请求但不读（占住服务端写，模拟慢客户端）}
   CA.Conn.Write(FramePayload(
@@ -1274,7 +1319,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C1, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C1, NewTestHome(''));
   D := DecodeJsonRpcMessage(ClientSend(C1,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pr-1","root":"/tmp"}}'));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first conn create ok');
@@ -1282,7 +1327,7 @@ begin
   Pool.WaitAll;
   TSleep.ForDuration(TDuration.FromMilliseconds(100));
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C2, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C2, NewTestHome(''));
   D := DecodeJsonRpcMessage(ClientSend(C2,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"pr-2","root":"/tmp"}}'));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'second conn create ok after pool reuse');
@@ -1299,7 +1344,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTask);
-  ClientOpen(C1, '/tmp/code888-daemon-' + IntToStr(GetTickCount64));
+  ClientOpen(C1, NewTestHome(''));
   D := DecodeJsonRpcMessage(ClientSend(C1,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"d-3","root":"/tmp"}}'));
   CheckTrue(D.Ok and (D.Msg.Kind = rkResult), 'first connection ok');
@@ -1326,7 +1371,7 @@ var
 begin
   GListener := TcpListen('127.0.0.1', 0);
   Pool.Submit(@ServeConnTaskAuth);
-  ClientOpen(C, '/tmp/code888-daemon-auth-' + IntToStr(GetTickCount64));
+  ClientOpen(C, NewTestHome('auth'));
   R := ClientSend(C, '{"jsonrpc":"2.0","id":1,"method":"initialize"}');
   D := DecodeJsonRpcMessage(R);
   CheckTrue(D.Ok and (D.Msg.Kind = rkError), 'unauth rejected over tcp');
@@ -1362,7 +1407,7 @@ var
   R, Home: string;
   L: ITcpListener;
 begin
-  Home := '/tmp/code888-lanbind-lo-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-lanbind-lo-' + IntToStr(GetTickCount64));
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1394,7 +1439,7 @@ var
   R, Home, DialHost: string;
   L: ITcpListener;
 begin
-  Home := '/tmp/code888-lanbind-wc-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-lanbind-wc-' + IntToStr(GetTickCount64));
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1429,7 +1474,7 @@ var
   R, Home: string;
   L: ITcpListener;
 begin
-  Home := '/tmp/code888-lanbind-ag-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-lanbind-ag-' + IntToStr(GetTickCount64));
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1461,7 +1506,7 @@ var
   L: ITcpListener;
   I, SkipN: Integer;
 begin
-  Home := '/tmp/code888-lanbind-q-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-lanbind-q-' + IntToStr(GetTickCount64));
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1530,7 +1575,7 @@ var
   R, Home, Root: string;
   L: ITcpListener;
 begin
-  Home := '/tmp/code888-lanbind-ap-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-lanbind-ap-' + IntToStr(GetTickCount64));
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1575,7 +1620,7 @@ var
   R, Home, Cur: string;
   L: ITcpListener;
 begin
-  Home := '/tmp/code888-lanbind-rs-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-lanbind-rs-' + IntToStr(GetTickCount64));
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1631,7 +1676,7 @@ var
   Home: string;
   Res: TUdsRpcResult;
 begin
-  Home := '/tmp/code888-tcpchan-li-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-tcpchan-li-' + IntToStr(GetTickCount64));
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1673,7 +1718,7 @@ var
   Home, R: string;
   Res: TUdsRpcResult;
 begin
-  Home := '/tmp/code888-tcpchan-sn-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-tcpchan-sn-' + IntToStr(GetTickCount64));
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1728,7 +1773,7 @@ begin
   CheckEqual(SESSION_ID_REQUIRED_TEXT, Res.ErrorMessage, 'tcp empty id text');
   L.Close;
   { UDS：真 socket listener 同形两失败模式（通道对称）。 }
-  UdsPath := '/tmp/code888-prime-sid-' + IntToStr(GetTickCount64) + '.sock';
+  UdsPath := TrackTempPath('/tmp/code888-prime-sid-' + IntToStr(GetTickCount64) + '.sock');
   LUds := UnixListen(UdsPath);
   Res := UdsSessionPrimeAndCall(UdsPath, '', 'code888/session/load', 'not-json');
   CheckTrue(Res.Reached, 'uds prime bad json reaches listener');
@@ -1864,7 +1909,7 @@ begin
   L.Close;
   Dispose(Cfg);
   { UDS：'SASAS' = rpc / 预取 load / 预取主请求 / analyze 一阶段 / 二阶段。 }
-  UdsPath := '/tmp/code888-r829-' + IntToStr(GetTickCount64) + '.sock';
+  UdsPath := TrackTempPath('/tmp/code888-r829-' + IntToStr(GetTickCount64) + '.sock');
   LUds := UnixListen(UdsPath);
   New(Cfg);
   Cfg^.L := LUds;
@@ -1925,7 +1970,7 @@ var
   Rt: TUdsSnapRoute;
   Res: TUdsRpcResult;
 begin
-  Home := '/tmp/code888-tcptui-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-tcptui-' + IntToStr(GetTickCount64));
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -2040,7 +2085,7 @@ var
   Home: string;
   Res: TUdsRpcResult;
 begin
-  Home := '/tmp/code888-tcpchan-wt-' + IntToStr(GetTickCount64);
+  Home := TrackTempPath('/tmp/code888-tcpchan-wt-' + IntToStr(GetTickCount64));
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -2085,8 +2130,8 @@ var
   P: TNotifyParams;
   Ok: Boolean;
 begin
-  GUdsPath := '/tmp/code888-ne-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-ne-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-ne-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-ne-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2207,8 +2252,8 @@ var
   LOn: Boolean;
   Res: TUdsRpcResult;
 begin
-  GUdsPath := '/tmp/code888-udstui-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-udstui-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-udstui-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-udstui-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2392,8 +2437,8 @@ var
   Sessions: TJsonValue;
   Txt, Err, DirectList: string;
 begin
-  GUdsPath := '/tmp/code888-l2-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-l2-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-l2-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-l2-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2491,8 +2536,8 @@ var
   Sess: TuiSession;
   Pump: TLoopStatePump;
 begin
-  GUdsPath := '/tmp/code888-dw-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-dw-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-dw-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-dw-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2823,8 +2868,8 @@ var
   Res: TUdsRpcResult;
   D: TJsonRpcDecodeResult;
 begin
-  GUdsPath := '/tmp/code888-l22-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-l22-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-l22-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-l22-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2918,8 +2963,8 @@ begin
   CheckFalse(Res.Ok, 'l2a absent socket not ok');
   CheckEqual('', Res.ResultJson, 'l2a absent socket no result');
 
-  GUdsPath := '/tmp/code888-l2a-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-l2a-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-l2a-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-l2a-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3016,12 +3061,12 @@ var
   Entries: TDirEntryArray;
   Copied: Integer;
 begin
-  GHome := '/tmp/code888-l2a-dmn-' + IntToStr(GetTickCount64);
+  GHome := TrackTempPath('/tmp/code888-l2a-dmn-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
   GUdsPath := GHome + '/codeServer888.sock';
-  CliHome := '/tmp/code888-l2a-cli-' + IntToStr(GetTickCount64);
+  CliHome := TrackTempPath('/tmp/code888-l2a-cli-' + IntToStr(GetTickCount64));
   if Exists(CliHome) then
     RemoveAll(CliHome);
   MkdirAll(CliHome);
@@ -3164,7 +3209,7 @@ var
   FellBack: Boolean;
   OldHome, OldPw: string;
 begin
-  GHome := '/tmp/code888-l2a-hard-' + IntToStr(GetTickCount64);
+  GHome := TrackTempPath('/tmp/code888-l2a-hard-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3235,8 +3280,8 @@ var
   Root: TJsonValue;
   Txt, Err: string;
 begin
-  GUdsPath := '/tmp/code888-l23-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-l23-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-l23-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-l23-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3311,8 +3356,8 @@ var
   D: TJsonRpcDecodeResult;
   Root, OkV, FirstV, ApprV: TJsonValue;
 begin
-  GUdsPath := '/tmp/code888-l3d-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-l3d-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-l3d-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-l3d-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3436,8 +3481,8 @@ var
   D: TJsonRpcDecodeResult;
   Root, Msgs: TJsonValue;
 begin
-  GUdsPath := '/tmp/code888-l3q-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-l3q-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-l3q-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-l3q-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3577,8 +3622,8 @@ var
   R: string;
   D: TJsonRpcDecodeResult;
 begin
-  GUdsPath := '/tmp/code888-l3c-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-l3c-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-l3c-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-l3c-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3725,8 +3770,8 @@ var
   Root, Rules: TJsonValue;
   Txt, Err: string;
 begin
-  GUdsPath := '/tmp/code888-l24-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-l24-home-' + IntToStr(GetTickCount64);
+  GUdsPath := TrackTempPath('/tmp/code888-l24-' + IntToStr(GetTickCount64) + '.sock');
+  GHome := TrackTempPath('/tmp/code888-l24-home-' + IntToStr(GetTickCount64));
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3822,7 +3867,7 @@ var
   R: string;
   I: Integer;
 begin
-  GUdsPath := '/tmp/code888-daemon-' + IntToStr(GetTickCount64) + '.sock';
+  GUdsPath := TrackTempPath('/tmp/code888-daemon-' + IntToStr(GetTickCount64) + '.sock');
   GUdsDone := Event;
   Pool.Submit(@UdsDaemonTask);
   C.Buf := '';
@@ -3880,7 +3925,7 @@ var
   Raised: Boolean;
 begin
   OldPw := GetEnv('CODE888_SERVER_PASSWORD');
-  Home := '/tmp/code888-test-server-auth';
+  Home := TrackTempPath('/tmp/code888-test-server-auth');
   if Exists(Home) then
     RemoveAll(Home);
   MkdirAll(Home);
@@ -3963,7 +4008,7 @@ var
   R: TJsonRpcMessage;
   Has, Stop: Boolean;
 begin
-  Srv := TAgentServer.Create('/tmp/code888-daemon-narrow-' + IntToStr(GetTickCount64), nil, nil);
+  Srv := TAgentServer.Create(NewTestHome('narrow'), nil, nil);
   try
     CheckEqual(Int64(0), Int64(Srv.CreateSlowPaths), 'initial slow 0');
     CheckEqual(Int64(0), Int64(Srv.ReloadCount), 'initial reload 0');
@@ -4139,7 +4184,7 @@ procedure TestK66DumpWrite;
 var
   Base, P, Back: string;
 begin
-  Base := '/tmp/code888-k66-' + IntToStr(GetTickCount64);
+  Base := TrackTempPath('/tmp/code888-k66-' + IntToStr(GetTickCount64));
   try
     CheckTrue(CrashDumpWrite(Base, 'serve-1',
       CrashDumpText('ECore', 'fake crash drill', 't')), 'write ok');
@@ -4358,7 +4403,7 @@ begin
     SlowP.SetDelayMs(SLOW_MS);
     RegisterProvider('fake', SlowP);
 
-    Home := '/tmp/code888-daemon-turn-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('turn');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -4664,7 +4709,7 @@ begin
     SlowP.SetDelayMs(DELAY_MS);
     RegisterProvider('fake', SlowP);
 
-    Home := '/tmp/code888-daemon-turnbound-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('turnbound');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -4900,8 +4945,7 @@ begin
     Base := TurnStats;
     BaseD11 := ConnDeliveryStats;
 
-    Home := '/tmp/code888-daemon-turnshed-' + IntToStr(GetTickCount64) +
-      '-b' + IntToStr(LanBatch);
+    Home := NewTestHome('turnshed');
     L := TcpListen(LanBind, 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -5151,7 +5195,7 @@ begin
     SlowP.SetDelayMs(DELAY_MS);
     RegisterProvider('fake', SlowP);
 
-    Home := '/tmp/code888-daemon-waitshed-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('waitshed');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -5305,7 +5349,7 @@ begin
     SlowP.SetDelayMs(DELAY_MS);
     RegisterProvider('fake', SlowP);
 
-    Home := '/tmp/code888-daemon-noerr-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('noerr');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -5425,7 +5469,7 @@ begin
   Stopped := False;
   ShutSent := False;
   try
-    Home := '/tmp/code888-daemon-shutphase-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('shutphase');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -5506,7 +5550,7 @@ begin
     BigP := TFakeProvider.Create(BigText);
     RegisterProvider('fake', BigP);
 
-    Home := '/tmp/code888-daemon-bufwatch-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('bufwatch');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -5634,7 +5678,7 @@ begin
   ShutSent := False;
   try
     B0 := ReactorBenchStats;
-    Home := '/tmp/code888-daemon-decodefail-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('decodefail');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -5867,7 +5911,7 @@ begin
     BigP := TFakeProvider.Create(BigText);
     RegisterProvider('fake', BigP);
 
-    Home := '/tmp/code888-daemon-slowread-' + IntToStr(GetTickCount64);
+    Home := NewTestHome('slowread');
     L := TcpListen('127.0.0.1', 0);
     New(Cfg);
     Cfg^.Listener := L;
@@ -6152,6 +6196,10 @@ begin
   T.Test('outbound tenant exits 3 (P0-2)', @TestOutboundExit3OnTenant);
   T.Test('outbound parse chain frozen (P0-2)', @TestRelayOutboundParseChainFrozen);
   if not T.Run then
+  begin
+    CleanupTestHomes;
     Halt(1);
+  end;
+  CleanupTestHomes;
   GTestGates.Free;
 end.
