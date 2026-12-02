@@ -6061,6 +6061,38 @@ end;
   UTF-16 位置全错位；保存时 feUtf8 是纯透传，非法字节落盘，之后又落进
   GBK/Latin-1 误判链。中文文档一次 yank 超 64 KiB 必然触发。
   本门钉住：截断后的结果必须是**合法 UTF-8**（尾部不是孤立续字节）。 }
+{ 审查（2026-11-30，editor 批次3 medium）：**jumplist 截断必须同步回退 Head**。
+  逻辑下标 `JumpIndex = (JumpHead - JumpCount + ALog + CAP*2) mod CAP`；只缩小
+  JumpCount 不动 JumpHead，等价于把窗口起点前移 ⇒ 保留的是「最新若干条」而不是
+  「游标之前的条目」。实测(CAP=8)：push A,B,C → back 两次（停在 A）→ push D，
+  逻辑历史变成 **[C, D]** 而不是 [A, D]；Ctrl+O 落到 **C**（用户早已离开的
+  位置），A 丢失。
+  本门钉住：上述序列之后 back 必须回到 **A**。 }
+procedure TestNavJumpTruncateKeepsCursorHistory;
+var
+  S: TEditorNavState;
+  P: string;
+  B, I: Integer;
+begin
+  S := Default(TEditorNavState);
+  EditorNavJumpPush(S, 'f.pas', 1);    { A }
+  EditorNavJumpPush(S, 'f.pas', 2);    { B }
+  EditorNavJumpPush(S, 'f.pas', 3);    { C }
+  CheckTrue(EditorNavJumpBack(S, P, B), 'back 1');
+  CheckEqual(Int64(2), Int64(B), 'back lands on B');
+  CheckTrue(EditorNavJumpBack(S, P, B), 'back 2');
+  CheckEqual(Int64(1), Int64(B), 'back lands on A');
+  { 现在游标停在 A，push D 应丢弃 C（游标之后的历史），保留 [A, D]。 }
+  EditorNavJumpPush(S, 'f.pas', 4);    { D }
+  CheckTrue(EditorNavJumpBack(S, P, B), 'back after truncate');
+  CheckEqual(Int64(1), Int64(B),
+    'after truncate, back must land on A (the cursor position), not on the ' +
+    'discarded C');
+  { 正控：forward 能回到 D。 }
+  CheckTrue(EditorNavJumpForward(S, P, B), 'forward returns to D');
+  CheckEqual(Int64(4), Int64(B), 'forward lands on D');
+end;
+
 procedure TestNavRegisterTruncationKeepsUtf8;
 var
   S: TEditorNavState;
@@ -9327,6 +9359,7 @@ begin
   T.Test('file encoding 1MiB (T4.7)', @TestFileEncoding1MiB);
   T.Test('editor nav state pure (T4.6)', @TestEditorNavStatePure);
   T.Test('nav register truncation keeps utf8 (e)', @TestNavRegisterTruncationKeepsUtf8);
+  T.Test('nav jump truncate keeps history (e)', @TestNavJumpTruncateKeepsCursorHistory);
   T.Test('editor nav wired (T4.6)', @TestEditorNavWired);
   T.Test('editor nav key pure (T4.6)', @TestEditorNavKeyPure);
   T.Test('comment toggle pure (T4.4)', @TestCommentTogglePure);
