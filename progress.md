@@ -18410,3 +18410,12 @@
 - **门**：`TestDiskDiffNegativeContextUsesDefault` —— 中段纯插入（base 5 行、disk 在第 3 行前插 2 行），断言 ① `-1` 与 `3` 产出**完全相同**的补丁；② 补丁里**不得出现 `@@ -0,0`**；③ 插入行确实在 hunk 内 → `test_editor` **126/0/0**。
 - **负控**：撤掉默认值落账 → 精确红（`AContext = -1 must behave exactly like 3`）→ 逐字节恢复（`sha256 -c` 通过）。
 - **注**：这条的「静默错位」属性意味着用户按 y 采用磁盘时，**中段插入会落到文件开头**——面板显示的行号与实际写入位置完全不符。
+
+## Phase C-7 — jumplist 截断不回退 Head（2026-11-30）
+
+- **缺陷 `editor.navstate.pas:254`（editor 批次3 medium）** —— 逻辑下标 `JumpIndex = (JumpHead - JumpCount + ALog + CAP*2) mod CAP`；只缩小 `JumpCount` 而不动 `JumpHead`，等价于把环形窗口起点从 `(Head-OldCount)` 前移到 `(Head-NewCount)` ⇒ 保留的是「最新若干条」而不是「游标之前的条目」。
+- **数值探测证实**（CAP=8，先写 Python 脚本模拟再改代码）：push A,B,C（head=3,count=3,cursor=2）→ back 两次（cursor=0，停在 A）→ push D：逻辑历史变成 **[C, D]** 而非 [A, D]，`Ctrl+O` 落到 **C**（用户早已离开的位置），**A 丢失**。更糟的是此后 `Head != Count`，等 count 再涨到 CAP 时走「整体左移」分支（该分支假定物理顺序==逻辑顺序，即 Head=0）会把顺序进一步搅乱。
+- **修法**：按删掉的条数回退 Head —— `LRemove := JumpCount - (JumpCursor+1); JumpCount := JumpCursor+1; JumpHead := (JumpHead - LRemove + CAP) mod CAP;`，恢复 `Head == Count` 不变量。
+- **门**：`TestNavJumpTruncateKeepsCursorHistory`（A,B,C → back×2 → push D → back 必须落到 **A**；forward 必须回到 **D**）→ `test_editor` **127/0/0**。
+- **负控**：不回退 Head → 精确红（`expected: 1 (A) actual: 3 (C)`），**与探测脚本的预测完全一致** → 逐字节恢复（`sha256 -c` 通过）。
+- **方法论**：这条我先写 Python 模拟脚本复现了数值（而不是直接改代码试），一次就修对。**环形缓冲/下标换算类缺陷必须先算清楚再改**——此前 C-1/C-5 都是「先写再试」导致返工。

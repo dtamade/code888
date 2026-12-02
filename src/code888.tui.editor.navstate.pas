@@ -268,7 +268,7 @@ end;
 procedure EditorNavJumpPush(var AState: TEditorNavState;
   const APath: string; AByte: Integer);
 var
-  LIdx, LLast: Integer;
+  LIdx, LLast, LRemove: Integer;
 begin
   if (APath = '') or (AByte < 0) then
     Exit;
@@ -280,9 +280,25 @@ begin
       (AState.Jump[LLast].Byte = AByte) then
       Exit;
   end;
-  { 新分支：丢掉游标之后的前进历史 }
+  { 新分支：丢掉游标之后的前进历史。
+    审查（2026-11-30，editor 批次3 medium）：**缩小 JumpCount 必须同步回退
+    JumpHead**，否则环形窗口整体前移。
+    逻辑下标是 `JumpIndex = (JumpHead - JumpCount + ALog + CAP*2) mod CAP`；
+    只缩 JumpCount 不动 Head，等价于把窗口起点从 `(Head-OldCount)` 挪到
+    `(Head-NewCount)` ⇒ 保留下来的是「最新的若干条」而不是「游标之前的条目」。
+    实测（CAP=8）：push A,B,C（head=3,count=3,cursor=2）→ back 两次（cursor=0，
+    停在 A）→ push D：逻辑历史变成 **[C, D]** 而不是 [A, D]；此时 Ctrl+O 落到
+    **C**（用户早已离开的位置），A 丢失。
+    更糟的是此后 `Head != Count`，等 count 再涨到 CAP 时走下方「整体左移」分支
+    （该分支假定物理顺序==逻辑顺序，即 Head=0）会把顺序进一步搅乱。
+    修法：按删掉的条数回退 Head，恢复 `Head == Count` 不变量（未满环时成立）。 }
   if AState.JumpCursor + 1 < AState.JumpCount then
+  begin
+    LRemove := AState.JumpCount - (AState.JumpCursor + 1);
     AState.JumpCount := AState.JumpCursor + 1;
+    AState.JumpHead := (AState.JumpHead - LRemove + TUI_NAV_JUMP_CAP)
+      mod TUI_NAV_JUMP_CAP;
+  end;
   if AState.JumpCount = TUI_NAV_JUMP_CAP then
   begin
     { 满环：整体左移一格（等价于覆盖最旧，O(cap) 仅此一次/满后每插） }
