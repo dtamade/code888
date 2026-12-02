@@ -161,7 +161,35 @@ edges_of_root() {
 
 deps_of_file() {
   root="$1"; file="$2"
-  scan_files "$file" | grep_tokens | tag_unit | cut -f2 | canon_filter "$root" | LC_ALL=C sort -u
+  dir=${file%/*}
+  [ "$dir" = "$file" ] && dir=.
+  self=${file##*/}; self=${self%.pas}; self=${self%.lpr}
+  # 注释剥离一次，两路提取共用（同目录 helper 判定必须与 grep_tokens 同口径，
+  # 否则注释里提到的单元名会变成假依赖）。
+  body=$(scan_files "$file" | grep -v '^@@' || true)
+  helpers=""
+  # 同目录本地 helper 单元（tests/<dir>/*.pas 等）：grep_tokens 只认命名空间前缀
+  # （code888.* / nextpas.core.* / RTL 名单），裸单元名 test_daemon_fixture 这一类
+  # 从来不会被提取 ⇒ dep-closure 的闭包漏掉他们 ⇒ 改 helper 后 make 仍报「无需做任何事」，
+  # 门测/负控跑的都是旧二进制（T-3 实测：改 test_daemon_fixture 后 make -q rc=0）。
+  # 这里按本文件所在目录精确取同类 .pas 名，与 dep-closure local_helper_of 同语义。
+  # 用 awk 单遍判断而非 for+printf|grep：后者在 grep 提前退出时给上游写端 SIGPIPE，
+  # 表现为 `printf: I/O error`（判据仍对，但 stderr 噪声会污染门禁日志）。
+  for p in "$dir"/*.pas; do
+    [ -e "$p" ] || continue
+    b=${p##*/}; b=${b%.pas}
+    [ "$b" = "$self" ] && continue
+    # 单元名可含点（tuitest.fakeport）：按「完整标识符」判等，不能按非字母数字拆词
+    # ——拆词会把 tuitest.fakeport 切成 tuitest + fakeport，恒不命中（T-3 首版实测漏检）。
+    if awk -v w="$b" 'BEGIN{f=0} index($0,w){n=split($0,a,/[^A-Za-z0-9_.]+/); for(i=1;i<=n;i++) if(a[i]==w){f=1; exit}} END{exit(f?0:1)}' <<EOF
+$body
+EOF
+    then helpers="$helpers $b"; fi
+  done
+  {
+    printf '%s\n' "$body" | grep_tokens
+    [ -n "$helpers" ] && for h in $helpers; do printf '%s\n' "$h"; done
+  } | canon_filter "$root" | LC_ALL=C sort -u
 }
 
 # 传递闭包：优先用 USES_GRAPH_EDGES 复用已提取边文件
