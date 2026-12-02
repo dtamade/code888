@@ -51,6 +51,32 @@ procedure ClientClose(var C: TClient);
 procedure PoolClientOpen(var C: TClient; const L: ITcpListener);
 procedure PoolClientOpenAt(var C: TClient; const L: ITcpListener;
   const AHost: string);
+
+{ 测试临时路径登记（T-1/T-2：临时 Home 必须在进程结束前回收）。
+
+  缺陷形状：每个用例自建 /tmp/code888-* 却从不删除，slowread 单次约 101MB，
+  实测 /tmp 攒到 1293 条 / 402MB，而套件永远全绿——泄漏对门测不可见。
+
+  两条硬约束：
+  1. 只清本进程登记过的路径，绝不按通配删 /tmp/code888-*——并行跑多个测试
+     实例时不能误伤别人的目录；
+  2. 清理必须在 Halt 与正常退出两条路径上都发生（见 finalization 兜底）。
+
+  命名用 tick + 进程内序号：tick 只有毫秒精度，连续两次调用会撞名（曾让两条
+  连接共用同一个 Home）；序号让路径在进程内唯一，tick 保留以便跨运行辨认。 }
+function TestTempPath(const APath: string): string;
+{ ABaseDir 缺省 /tmp；传 GetTempDir 可让共享 /tmp 满时仍落到 TMPDIR（
+  test_agent 的既有约定），命名与登记语义不变。 }
+function TestTempHome(const ATag: string; const ABaseDir: string = '/tmp'): string;
+{ 登记一条 UDS socket 路径（.sock 后缀在登记**之后**追加，故必须单独登记：
+  只登记去掉后缀的 Home 会让 socket 文件逃过清理——实测 14 条 .sock 残留）。 }
+function TestTempSocket(const ATag: string): string;
+{ 立即删除并注销单条登记路径（用例内提前收尾用；未登记路径为 no-op）。 }
+procedure TestTempRelease(const APath: string);
+{ 注销全部登记并删除；套件主入口在 Halt 前显式调用，finalization 另兜底。 }
+procedure TestTempCleanup;
+{ 当前登记条数（门测断言「登记确实发生」用；纯读数）。 }
+function TestTempRegistered: Integer;
 { M14-L5-②：显式 host 拨号注记（PoolClientOpen 原体按 host 参数化；空 host
   回环回，与 LanDialHost 通配/空分支同值，本处只做传参）。 }
 procedure ServeAcceptTask(AData: Pointer);
@@ -85,10 +111,83 @@ implementation
 uses
   nextpas.core.base,
   nextpas.core.errors,
+  nextpas.core.fs,
   nextpas.core.text.conv,
   code888.server.rpc,
   code888.server.agent,
   code888.server.daemon;
+
+var
+  GTestTempPaths: array of string;
+  { 进程内序号：见 interface 注释（同毫秒撞名是真实缺陷，不是理论风险）。 }
+  GTestTempSeq: Integer;
+
+function TestTempPath(const APath: string): string;
+begin
+  SetLength(GTestTempPaths, Length(GTestTempPaths) + 1);
+  GTestTempPaths[High(GTestTempPaths)] := APath;
+  Result := APath;
+end;
+
+function TestTempHome(const ATag: string; const ABaseDir: string): string;
+var
+  LPrefix, LBase: string;
+begin
+  Inc(GTestTempSeq);
+  if ATag = '' then
+    LPrefix := ''
+  else
+    LPrefix := ATag + '-';
+  LBase := ABaseDir;
+  if (LBase = '') or (LBase[Length(LBase)] <> '/') then
+    LBase := LBase + '/';
+  Result := TestTempPath(LBase + 'code888-' + LPrefix +
+    IntToStr(GetTickCount64) + '-' + IntToStr(GTestTempSeq));
+end;
+
+function TestTempSocket(const ATag: string): string;
+begin
+  Result := TestTempPath(TestTempHome(ATag) + '.sock');
+end;
+
+procedure TestTempRelease(const APath: string);
+var
+  I, J: Integer;
+begin
+  try
+    RemoveAll(APath);
+  except
+    { 清理失败不改变门测结论：路径仍在本进程登记表里，可人工复查 }
+  end;
+  for I := 0 to High(GTestTempPaths) do
+    if GTestTempPaths[I] = APath then
+    begin
+      for J := I to High(GTestTempPaths) - 1 do
+        GTestTempPaths[J] := GTestTempPaths[J + 1];
+      SetLength(GTestTempPaths, Length(GTestTempPaths) - 1);
+      Exit;
+    end;
+end;
+
+procedure TestTempCleanup;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GTestTempPaths) do
+  begin
+    try
+      RemoveAll(GTestTempPaths[I]);
+    except
+      { 同 TestTempRelease：失败不改门测结论 }
+    end;
+  end;
+  SetLength(GTestTempPaths, 0);
+end;
+
+function TestTempRegistered: Integer;
+begin
+  Result := Length(GTestTempPaths);
+end;
 
 procedure ClientOpen(var C: TClient; const AHome: string);
 var
@@ -328,6 +427,10 @@ end;
   无界 join 挂死。在此先有界回收 + 卡死停放（永不无界 join）；有动作即记
   FATAL（退出码由崩溃/主入口 Halt 决定，此处只保证不挂死、不篡改退出码）。 }
 finalization
+  { T-1/T-2 兜底：主入口在 Halt 前已显式 TestTempCleanup，这里覆盖「用例中途
+    崩溃/硬停」路径——Halt 会跑 unit finalization，残留临时 Home 同样要删掉。
+    已清空的登记表是 no-op，重复调用安全。 }
+  TestTempCleanup;
   if Length(GAbandonedPools) > 0 then
   begin
     if AbandonedPoolsReap(kPoolReleaseJoinBudgetNs) <> 0 then

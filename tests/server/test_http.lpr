@@ -74,7 +74,7 @@ var
 begin
   LGates := TSessionGateTable.Create;
   try
-    LServer := TAgentServer.Create('/tmp/code888-http-test', nil, LGates, nil, '', nil);
+    LServer := TAgentServer.Create(TestTempHome('http-test'), nil, LGates, nil, '', nil);
     try
       LResp := THttpAgentBridge.HandleRpcJson(
         EncodeJsonRpcMessage(MakeJsonRpcRequest('1', 'code888/control/ping', '{}')), LServer);
@@ -98,7 +98,7 @@ var
 begin
   LGates := TSessionGateTable.Create;
   try
-    LServer := TAgentServer.Create('/tmp/code888-http-test', nil, LGates, nil, '', nil);
+    LServer := TAgentServer.Create(TestTempHome('http-test'), nil, LGates, nil, '', nil);
     try
       LResp := THttpAgentBridge.HandleRpcJson('{not json', LServer);
       LDec := DecodeJsonRpcMessage(LResp);
@@ -122,7 +122,7 @@ var
 begin
   LGates := TSessionGateTable.Create;
   try
-    LServer := TAgentServer.Create('/tmp/code888-http-test', nil, LGates, nil, 'secret', nil);
+    LServer := TAgentServer.Create(TestTempHome('http-test'), nil, LGates, nil, 'secret', nil);
     try
       LResp := THttpAgentBridge.HandleRpcJson(
         EncodeJsonRpcMessage(MakeJsonRpcRequest('2', 'code888/control/ping', '{}')), LServer);
@@ -145,7 +145,7 @@ var
 begin
   LGates := TSessionGateTable.Create;
   try
-    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, 'secret');
+    LRouter := NewServerHttpRouter(TestTempHome('http-test'), LGates, 'secret');
     CheckTrue(LRouter <> nil, 'router assembled');
   finally
     LGates.Free;
@@ -165,7 +165,7 @@ begin
   { L3 codeServer888 §6：跟随者排队可写——读放行，turn 写进同一门排队
     （不再只读拒）；仅 bind/unbind 仍拒。未知会话走正常缺席码（absent，
     非 readonly），存在会话的 cancel/turn 按正常路径执行。 }
-  LHome := GetTempDir + 'code888-follow-l3-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('follow-l3');
   LGates := TSessionGateTable.Create;
   try
     LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
@@ -235,7 +235,7 @@ var
   LHome: string;
   LSess: TSession;
 begin
-  LHome := GetTempDir + 'code888-resume-l1b-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('resume-l1b');
   LGates := TSessionGateTable.Create;
   try
     LSess := TSession.Create('rsess', '/proj/a');
@@ -297,7 +297,7 @@ var
   LDedupBase: Int64;
 begin
   LShedBase := RelayStatsSnapshot('wss', 'd3-local').ShedDropped;
-  LHome := GetTempDir + 'code888-reconnect-l3-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('reconnect-l3');
   LSess := TSession.Create('rsess3', '/proj/a');
   LSess.EnablePersist(LHome, '');
   LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
@@ -388,7 +388,7 @@ var
 begin
   RelayStatsReset;
   RelayAuditReset;
-  LHome := GetTempDir + 'code888-dedup-tn-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('dedup-tn');
   LSess := TSession.Create('tnsess', '/proj/a');
   LSess.EnablePersist(LHome, '');
   LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
@@ -468,7 +468,7 @@ var
   LBase: Int64;
 begin
   RelayStatsReset;
-  LHome := GetTempDir + 'code888-dedup-empty-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('dedup-empty');
   LSess := TSession.Create('emptysess', '/proj/a');
   LSess.EnablePersist(LHome, '');
   LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
@@ -1393,7 +1393,7 @@ begin
   else
     LRestartBudget := 200;
   { 写三条：本地真相先落三消息，记 rm3 行位 cursor。 }
-  LHome := GetTempDir + 'code888-stitch-l5-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('stitch-l5');
   LSess := TSession.Create('stitch1', '/proj/a');
   LSess.EnablePersist(LHome, '');
   LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
@@ -2147,7 +2147,7 @@ begin
   RelayAuditReset;
   while RelayLinkDrain(LId, LPay) do
     ;
-  LHome := GetTempDir + 'code888-envelope-tap-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('envelope-tap');
   LGates := TSessionGateTable.Create;
   try
     LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
@@ -2201,7 +2201,7 @@ begin
   RelayAuditReset;
   while RelayLinkDrain(LId, LPay) do
     ;
-  LHome := GetTempDir + 'code888-tap-async-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('tap-async');
   LGates := TSessionGateTable.Create;
   LPool := ThreadPool(2);
   try
@@ -2261,7 +2261,7 @@ begin
   RelayAuditReset;
   while RelayLinkDrain(LId, LPay) do
     ;
-  LHome := GetTempDir + 'code888-tap-approval-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('tap-approval');
   LGates := TSessionGateTable.Create;
   try
     LServer := TAgentServer.Create(LHome, nil, LGates, nil, '', nil);
@@ -2330,7 +2330,7 @@ var
   LHome, WKey: string;
   K: Integer;
 begin
-  LHome := GetTempDir + 'code888-synth-cursor-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('synth-cursor');
   LSess := TSession.Create('synth1', '/proj/a');
   LSess.EnablePersist(LHome, '');
   LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
@@ -2359,7 +2359,7 @@ begin
   RelayLinkStop;
   while RelayLinkDrain(LId, LPay) do
     ;
-  LHome := GetTempDir + 'code888-synth-stitch-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('synth-stitch');
   LSess := TSession.Create('synth2', '/proj/a');
   LSess.EnablePersist(LHome, '');
   LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
@@ -2868,7 +2868,7 @@ var
 begin
   LGates := TSessionGateTable.Create;
   try
-    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, '');
+    LRouter := NewServerHttpRouter(TestTempHome('http-test'), LGates, '');
     LListener := TcpListen('127.0.0.1', 0);
     try
       LServer := nil;
@@ -3078,7 +3078,7 @@ var
 begin
   LGates := TSessionGateTable.Create;
   try
-    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, 'secret');
+    LRouter := NewServerHttpRouter(TestTempHome('http-test'), LGates, 'secret');
     LReq := 'POST /rpc HTTP/1.1'#13#10'Host: 127.0.0.1'#13#10 +
       'Authorization: Bearer secret'#13#10 +
       'Content-Type: application/json'#13#10 +
@@ -3147,7 +3147,8 @@ begin
   try
   for Mode := 0 to 1 do
   begin
-  LHome := GetTempDir + 'code888-mc1-http-' + NewSessionId;
+  { mc1 用会话 id（十六进制）作唯一后缀：交给夹具统一登记，id 本身即唯一源。 }
+  LHome := TestTempHome('mc1-http-' + NewSessionId);
   LGates := TSessionGateTable.Create;
   try
     if Mode = 0 then
@@ -3223,7 +3224,7 @@ var
 begin
   LGates := TSessionGateTable.Create;
   try
-    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, 'secret');
+    LRouter := NewServerHttpRouter(TestTempHome('http-test'), LGates, 'secret');
     LResp := HttpRoundTrip(LRouter, WS_REQ);
     CheckTrue(Pos(' 401 ', LResp) > 0, 'ws without token 401, got: ' + Copy(LResp, 1, 64));
 
@@ -3254,7 +3255,7 @@ var
 begin
   LGates := TSessionGateTable.Create;
   try
-    LRouter := NewServerHttpRouter('/tmp/code888-http-test', LGates, 'secret');
+    LRouter := NewServerHttpRouter(TestTempHome('http-test'), LGates, 'secret');
     LListener := TcpListen('127.0.0.1', 0);
     try
       New(LTask);
@@ -3405,7 +3406,7 @@ begin
   try
     RegisterProvider('fake', TControlledStreamProvider.Create(Probe));
     SetDaemonProviderName('fake');
-    Home := GetTempDir + 'code888-mc13-ws-' + IntToStr(GetTickCount64);
+    Home := TestTempHome('mc13-ws');
     Root := Home + '/workspace';
     MkdirAll(Root);
     L := TcpListen('127.0.0.1', 0);
@@ -3617,7 +3618,7 @@ begin
     RegisterProvider('fake', TControlledStreamProvider.Create(Probe));
     SetDaemonProviderName('fake');
     SetConnMaxTurnWorkers(2);
-    Home := GetTempDir + 'code888-mc14-k2b-' + IntToStr(GetTickCount64);
+    Home := TestTempHome('mc14-k2b');
     Root := Home + '/workspace';
     MkdirAll(Root);
     L := TcpListen('127.0.0.1', 0);
@@ -3877,7 +3878,7 @@ begin
     RegisterProvider('fake', TControlledStreamProvider.Create(Probe));
     SetDaemonProviderName('fake');
     SetConnMaxTurnWorkers(2);
-    Home := GetTempDir + 'code888-mc14-k2bx-' + IntToStr(GetTickCount64);
+    Home := TestTempHome('mc14-k2bx');
     Root := Home + '/workspace';
     MkdirAll(Root);
     L := TcpListen('127.0.0.1', 0);
@@ -4154,7 +4155,7 @@ begin
     RegisterProvider('fake', TControlledStreamProvider.Create(Probe));
     SetDaemonProviderName('fake');
     SetConnMaxTurnWorkers(3);
-    Home := GetTempDir + 'code888-mc14-k2q-' + IntToStr(GetTickCount64);
+    Home := TestTempHome('mc14-k2q');
     Root := Home + '/workspace';
     MkdirAll(Root);
     L := TcpListen('127.0.0.1', 0);
@@ -4494,7 +4495,7 @@ begin
   RelayAuditReset;
   LGates := TSessionGateTable.Create;
   try
-    LServer := TAgentServer.Create(GetTempDir + 'code888-shed-tn-' + IntToStr(GetTickCount64),
+    LServer := TAgentServer.Create(TestTempHome('shed-tn'),
       nil, LGates, nil, '', nil);
     try
       LServer.SetStatTenant('n-t4b-tenant');
@@ -4547,7 +4548,7 @@ begin
   RelayAuditReset;
   LGates := TSessionGateTable.Create;
   try
-    LServer := TAgentServer.Create(GetTempDir + 'code888-shed-full-' + IntToStr(GetTickCount64),
+    LServer := TAgentServer.Create(TestTempHome('shed-full'),
       nil, LGates, nil, '', nil);
     try
       LServer.SetStatTenant('n-t4c-tenant');
@@ -5066,7 +5067,7 @@ begin
   LPS2 := 'gx-peer-s2-r' + LTag;
   LPS3 := 'gx-peer-s3-r' + LTag;
   LPFx := 'gx-peer-f' + LTag + '-';
-  Home := '/tmp/code888-peer-' + IntToStr(GetTickCount64);
+  Home := TestTempHome('peer');
   L := TcpListen('0.0.0.0', 0);
   Port := L.LocalAddr.Port;
   DialHost := LanDialHost('0.0.0.0');
@@ -5888,7 +5889,7 @@ begin
   { T-A 端到端段：双租户同 cursor 各自 dedup（真 Handle 路径，非直锤 Record）。
     M14-L5-⑤ A-F5：hammer 已在同键记分租户 contention，故 e2e 前对两键取基线，
     断言增量为 1（总量精确 + 分租户可加同立）。 }
-  LHome := GetTempDir + 'code888-scale-e2e-' + IntToStr(GetTickCount64);
+  LHome := TestTempHome('scale-e2e');
   LSess := TSession.Create('scalesess', '/proj/a');
   LSess.EnablePersist(LHome, '');
   LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
@@ -6673,5 +6674,9 @@ begin
   T.Test('ws operationId queued retry recheck (MC1.4 K2b)', @TestHttpWsOperationIdQueuedRecheck);
   T.Test('daemon never dials (P0-2)', @TestDaemonNeverDials);
   if not T.Run then
+  begin
+    TestTempCleanup;
     Halt(1);
+  end;
+  TestTempCleanup;
 end.

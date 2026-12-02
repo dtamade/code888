@@ -146,49 +146,20 @@ begin
     ServeAgentConnection(C, GHome, GTestGates, 'sekret-token');
 end;
 
-{ 测试 Home 登记：每个用例独占 /tmp/code888-daemon-<tag>-<tick>，进程结束前
-  统一递归删除。此前这些目录从不清理，slowread 单次约 100MB，长期累积会撑满
-  /tmp（tmpfs）；只清本进程登记的路径，避免误删并行测试实例的目录。 }
-var
-  GTestHomes: array of string;
-  { 同名保护：tick 只有毫秒精度，而本套件有连续两次 NewTestHome('') 的用例
-    （多连接/合并门）——同毫秒内两次取值相同会让两条连接共用同一 Home。全局
-    变量由 FPC 零初始化，无需显式赋值。 }
-  GTestHomeSeq: Integer;
-
-{ 登记任意临时路径（目录或 UDS socket），进程结束统一删除。 }
-function TrackTempPath(const APath: string): string;
-begin
-  SetLength(GTestHomes, Length(GTestHomes) + 1);
-  GTestHomes[High(GTestHomes)] := APath;
-  Result := APath;
-end;
-
-{ 序号后缀让每条路径在进程内唯一（同毫秒可分辨），tick 保留以便跨运行辨认。 }
+{ 测试临时路径：登记/命名/回收单源在共享夹具 test_daemon_fixture（T-1/T-2），
+  本套件只保留薄包装以固定 `/tmp/code888-daemon-` 前缀（跨运行辨识用）。
+  此前这些目录从不清理，slowread 单次约 100MB，长期累积会撑满 /tmp（tmpfs）。 }
 function NewTestHome(const ATag: string): string;
-var
-  LPrefix: string;
 begin
-  Inc(GTestHomeSeq);
   if ATag = '' then
-    LPrefix := ''
+    Result := TestTempHome('daemon')
   else
-    LPrefix := ATag + '-';
-  Result := TrackTempPath('/tmp/code888-daemon-' + LPrefix +
-    IntToStr(GetTickCount64) + '-' + IntToStr(GTestHomeSeq));
+    Result := TestTempHome('daemon-' + ATag);
 end;
 
 procedure CleanupTestHomes;
-var
-  I: Integer;
 begin
-  for I := 0 to High(GTestHomes) do
-    try
-      RemoveAll(GTestHomes[I]);
-    except
-      { 清理失败不改变门测结论；残留路径已在本进程登记，可人工复查 }
-    end;
-  SetLength(GTestHomes, 0);
+  TestTempCleanup;
 end;
 
 var
@@ -1407,7 +1378,7 @@ var
   R, Home: string;
   L: ITcpListener;
 begin
-  Home := TrackTempPath('/tmp/code888-lanbind-lo-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('lanbind-lo');
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1439,7 +1410,7 @@ var
   R, Home, DialHost: string;
   L: ITcpListener;
 begin
-  Home := TrackTempPath('/tmp/code888-lanbind-wc-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('lanbind-wc');
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1474,7 +1445,7 @@ var
   R, Home: string;
   L: ITcpListener;
 begin
-  Home := TrackTempPath('/tmp/code888-lanbind-ag-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('lanbind-ag');
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1506,7 +1477,7 @@ var
   L: ITcpListener;
   I, SkipN: Integer;
 begin
-  Home := TrackTempPath('/tmp/code888-lanbind-q-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('lanbind-q');
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1575,7 +1546,7 @@ var
   R, Home, Root: string;
   L: ITcpListener;
 begin
-  Home := TrackTempPath('/tmp/code888-lanbind-ap-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('lanbind-ap');
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1620,7 +1591,7 @@ var
   R, Home, Cur: string;
   L: ITcpListener;
 begin
-  Home := TrackTempPath('/tmp/code888-lanbind-rs-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('lanbind-rs');
   L := TcpListen('0.0.0.0', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1676,7 +1647,7 @@ var
   Home: string;
   Res: TUdsRpcResult;
 begin
-  Home := TrackTempPath('/tmp/code888-tcpchan-li-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('tcpchan-li');
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1718,7 +1689,7 @@ var
   Home, R: string;
   Res: TUdsRpcResult;
 begin
-  Home := TrackTempPath('/tmp/code888-tcpchan-sn-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('tcpchan-sn');
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -1773,7 +1744,7 @@ begin
   CheckEqual(SESSION_ID_REQUIRED_TEXT, Res.ErrorMessage, 'tcp empty id text');
   L.Close;
   { UDS：真 socket listener 同形两失败模式（通道对称）。 }
-  UdsPath := TrackTempPath('/tmp/code888-prime-sid-' + IntToStr(GetTickCount64) + '.sock');
+  UdsPath := TestTempSocket('prime-sid');
   LUds := UnixListen(UdsPath);
   Res := UdsSessionPrimeAndCall(UdsPath, '', 'code888/session/load', 'not-json');
   CheckTrue(Res.Reached, 'uds prime bad json reaches listener');
@@ -1909,7 +1880,7 @@ begin
   L.Close;
   Dispose(Cfg);
   { UDS：'SASAS' = rpc / 预取 load / 预取主请求 / analyze 一阶段 / 二阶段。 }
-  UdsPath := TrackTempPath('/tmp/code888-r829-' + IntToStr(GetTickCount64) + '.sock');
+  UdsPath := TestTempSocket('r829');
   LUds := UnixListen(UdsPath);
   New(Cfg);
   Cfg^.L := LUds;
@@ -1970,7 +1941,7 @@ var
   Rt: TUdsSnapRoute;
   Res: TUdsRpcResult;
 begin
-  Home := TrackTempPath('/tmp/code888-tcptui-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('tcptui');
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -2085,7 +2056,7 @@ var
   Home: string;
   Res: TUdsRpcResult;
 begin
-  Home := TrackTempPath('/tmp/code888-tcpchan-wt-' + IntToStr(GetTickCount64));
+  Home := TestTempHome('tcpchan-wt');
   L := TcpListen('127.0.0.1', 0);
   New(Cfg);
   Cfg^.Listener := L;
@@ -2130,8 +2101,8 @@ var
   P: TNotifyParams;
   Ok: Boolean;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-ne-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-ne-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('ne');
+  GHome := TestTempHome('ne-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2252,8 +2223,8 @@ var
   LOn: Boolean;
   Res: TUdsRpcResult;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-udstui-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-udstui-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('udstui');
+  GHome := TestTempHome('udstui-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2437,8 +2408,8 @@ var
   Sessions: TJsonValue;
   Txt, Err, DirectList: string;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-l2-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-l2-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('l2');
+  GHome := TestTempHome('l2-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2536,8 +2507,8 @@ var
   Sess: TuiSession;
   Pump: TLoopStatePump;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-dw-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-dw-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('dw');
+  GHome := TestTempHome('dw-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2868,8 +2839,8 @@ var
   Res: TUdsRpcResult;
   D: TJsonRpcDecodeResult;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-l22-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-l22-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('l22');
+  GHome := TestTempHome('l22-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -2963,8 +2934,8 @@ begin
   CheckFalse(Res.Ok, 'l2a absent socket not ok');
   CheckEqual('', Res.ResultJson, 'l2a absent socket no result');
 
-  GUdsPath := TrackTempPath('/tmp/code888-l2a-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-l2a-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('l2a');
+  GHome := TestTempHome('l2a-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3061,12 +3032,12 @@ var
   Entries: TDirEntryArray;
   Copied: Integer;
 begin
-  GHome := TrackTempPath('/tmp/code888-l2a-dmn-' + IntToStr(GetTickCount64));
+  GHome := TestTempHome('l2a-dmn');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
   GUdsPath := GHome + '/codeServer888.sock';
-  CliHome := TrackTempPath('/tmp/code888-l2a-cli-' + IntToStr(GetTickCount64));
+  CliHome := TestTempHome('l2a-cli');
   if Exists(CliHome) then
     RemoveAll(CliHome);
   MkdirAll(CliHome);
@@ -3209,7 +3180,7 @@ var
   FellBack: Boolean;
   OldHome, OldPw: string;
 begin
-  GHome := TrackTempPath('/tmp/code888-l2a-hard-' + IntToStr(GetTickCount64));
+  GHome := TestTempHome('l2a-hard');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3280,8 +3251,8 @@ var
   Root: TJsonValue;
   Txt, Err: string;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-l23-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-l23-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('l23');
+  GHome := TestTempHome('l23-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3356,8 +3327,8 @@ var
   D: TJsonRpcDecodeResult;
   Root, OkV, FirstV, ApprV: TJsonValue;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-l3d-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-l3d-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('l3d');
+  GHome := TestTempHome('l3d-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3481,8 +3452,8 @@ var
   D: TJsonRpcDecodeResult;
   Root, Msgs: TJsonValue;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-l3q-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-l3q-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('l3q');
+  GHome := TestTempHome('l3q-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3622,8 +3593,8 @@ var
   R: string;
   D: TJsonRpcDecodeResult;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-l3c-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-l3c-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('l3c');
+  GHome := TestTempHome('l3c-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3770,8 +3741,8 @@ var
   Root, Rules: TJsonValue;
   Txt, Err: string;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-l24-' + IntToStr(GetTickCount64) + '.sock');
-  GHome := TrackTempPath('/tmp/code888-l24-home-' + IntToStr(GetTickCount64));
+  GUdsPath := TestTempSocket('l24');
+  GHome := TestTempHome('l24-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -3867,7 +3838,7 @@ var
   R: string;
   I: Integer;
 begin
-  GUdsPath := TrackTempPath('/tmp/code888-daemon-' + IntToStr(GetTickCount64) + '.sock');
+  GUdsPath := TestTempSocket('daemon');
   GUdsDone := Event;
   Pool.Submit(@UdsDaemonTask);
   C.Buf := '';
@@ -3925,7 +3896,7 @@ var
   Raised: Boolean;
 begin
   OldPw := GetEnv('CODE888_SERVER_PASSWORD');
-  Home := TrackTempPath('/tmp/code888-test-server-auth');
+  Home := TestTempHome('test-server-auth');
   if Exists(Home) then
     RemoveAll(Home);
   MkdirAll(Home);
@@ -4184,7 +4155,7 @@ procedure TestK66DumpWrite;
 var
   Base, P, Back: string;
 begin
-  Base := TrackTempPath('/tmp/code888-k66-' + IntToStr(GetTickCount64));
+  Base := TestTempHome('k66');
   try
     CheckTrue(CrashDumpWrite(Base, 'serve-1',
       CrashDumpText('ECore', 'fake crash drill', 't')), 'write ok');

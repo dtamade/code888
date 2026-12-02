@@ -7,6 +7,7 @@ uses
   nextpas.core.base,
   nextpas.core.exception,
   nextpas.core.fs,
+  nextpas.core.os.env,
   nextpas.core.json,
   nextpas.core.json.value,
   nextpas.core.json.builder,
@@ -58,7 +59,8 @@ uses
   code888.provider,
   code888.provider.fake,
   code888.tools,
-  srvtest.memio;
+  srvtest.memio,
+  test_daemon_fixture;
 
 var
   T: TTestSuite;
@@ -70,10 +72,12 @@ var
 
 { 内存传输夹具见 srvtest.memio（与 test_transport 共用）。 }
 
-{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
+{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。
+  经共享夹具的 TestTempHome 生成并登记——本套件 80 个调用点共用一处，
+  漏登记就是 /tmp 无限增长（实测单次 75 条 / 2.1MB）。 }
 function TestTmpRoot(const AName: string): string;
 begin
-  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+  Result := TestTempHome(AName, GetTempDir);
 end;
 
 function TakeResponse: TJsonRpcDecodeResult;
@@ -469,6 +473,11 @@ type
     FailFirst: Integer;   { 前 N 次调用返回 503 可重试（重试端到端用） }
     LastTitle: string;    { 渠道实际收到的可显示内容 }
     LastBody: string;
+    { 负控/竞态探针：渠道入口先睡 N 毫秒再记账。turn 线程里 PushHit 与
+      NotifyDispatch 之间没有同步，把渠道拖慢就能确定性地拉大窗口——
+      这是证明「看见 pending 不等于通知已派发」的唯一稳定手段（纯负载下
+      该窗口只有微秒级，10 次空跑无一命中）。绿跑恒 0。 }
+    SendDelayMs: Integer;
   end;
 
   TRecordingNotifyChannel = class(TInterfacedObject, IServerNotifyChannel)
@@ -487,6 +496,8 @@ end;
 
 function TRecordingNotifyChannel.Send(const AReq: TNotifyRequest): TNotifyResult;
 begin
+  if Probe.SendDelayMs > 0 then
+    TSleep.ForDuration(TDuration.FromMilliseconds(Probe.SendDelayMs));
   Probe.Calls := Probe.Calls + 1;
   Probe.LastKind := AReq.Kind;
   Probe.LastSession := AReq.Session;
@@ -571,7 +582,7 @@ begin
   { 用独立 server+hub：渠道异常会**排入进程级待重试**，若继续用共享 GServer
     会把残留 pending 带到后续门（进程级 hub 让它们跨门存活）——曾致
     token-invalid 门 `first attempt made` 1→2 假红。隔离后本门语义不变。 }
-  Home := '/tmp/code888-notifyfailturn-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('notifyfailturn');
   Hub := TServerNotifyHub.Create;
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   Ch := TNotifyProbe.Create;
@@ -651,7 +662,7 @@ var
   L: TNotifyLedger;
   Home: string;
 begin
-  Home := '/tmp/code888-notifyobs-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('notifyobs');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   Ch := TNotifyProbe.Create;
   Ch.Result.Failure := nfDelivered;
@@ -734,7 +745,7 @@ var
   P: TNotifyParams;
   Home: string;
 begin
-  Home := '/tmp/code888-notifyfail-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('notifyfail');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   Ch := TNotifyProbe.Create;
   { 第一次投递：429 → throttled（旧实现会错记成 unregistered 跳过）。 }
@@ -810,7 +821,7 @@ var
   Root, NotifyObj, V: TJsonValue;
   Home: string;
 begin
-  Home := '/tmp/code888-notifyretry-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('notifyretry');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   Ch := TNotifyProbe.Create;
   { 前 1 次调用 503（可重试），此后投递成功。 }
@@ -872,7 +883,7 @@ var
   Assistant: string;
   Home: string;
 begin
-  Home := '/tmp/code888-notifypayload-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('notifypayload');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   Ch := TNotifyProbe.Create;
   Ch.Result := NotifyFailResult(nfDelivered, 0);
@@ -921,7 +932,7 @@ var
   I: Integer;
   Created0, Freed0: Int64;
 begin
-  Home := '/tmp/code888-hub6-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('hub6');
   Created0 := NotifyHubCreatedCount;
   Freed0 := NotifyHubFreedCount;
   for I := 1 to 8 do
@@ -1020,7 +1031,7 @@ var
   Stats: TNotifyStats;
   Home: string;
 begin
-  Home := '/tmp/code888-notifytick-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('notifytick');
   Hub := TServerNotifyHub.Create;
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   Ch := TNotifyProbe.Create;
@@ -1547,7 +1558,7 @@ var
   J: string;
   I, LA: Integer;
 begin
-  Home := TestTmpRoot('k610') + IntToStr(GetTickCount64);
+  Home := TestTmpRoot('k610');
   WKey := EncodeWorkspaceKey('/ws/demo');
   S := TSession.Create('alpha', '/ws/demo');
   try
@@ -1629,8 +1640,9 @@ var
 function K16TmpRoot: string;
 begin
   Inc(K16Seq);
-  Result := TestTmpRoot('k16') + IntToStr(GetTickCount64) +
-    '-' + IntToStr(K16Seq);
+  { k16 需要自己的子目录：登记根已由 TestTmpRoot 登记，子目录在根内、
+    随根一起递归删除，故此处只需建目录不重复登记。 }
+  Result := TestTmpRoot('k16') + '-' + IntToStr(K16Seq);
   MkdirAll(Result, PermDirDefault);
 end;
 
@@ -2001,7 +2013,7 @@ var
   Root, OkV, FirstV, ApprV: TJsonValue;
   Home: string;
 begin
-  Home := '/tmp/code888-approval-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('approval');
   Reg := TApprovalRegistry.Create;
   try
     A := TAgentServer.Create(Home, nil, nil, nil, '', nil, Reg);
@@ -2579,7 +2591,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2613,7 +2625,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2641,7 +2653,7 @@ var
   Rec: TRecordingProvider;
   D: TJsonRpcDecodeResult;
 begin
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2668,11 +2680,11 @@ var
   TmpDir, FilePath: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9');
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'notes.txt']);
   WriteFileText(FilePath, 'disk content 42', PermDefault);
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2712,7 +2724,7 @@ begin
   EvilPath := PathJoinN([SiblingDir, 'pwn.txt']);
   WriteFileText(OkPath, 'ok content 44', PermDefault);
   WriteFileText(EvilPath, 'evil content 45', PermDefault);
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2746,9 +2758,9 @@ var
   TmpDir: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9');
   MkdirAll(TmpDir, PermDirDefault);
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2781,11 +2793,11 @@ var
   TmpDir, FilePath: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9');
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'q"uote.txt']);
   WriteFileText(FilePath, 'quoted name 43', PermDefault);
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2818,7 +2830,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2852,7 +2864,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2886,11 +2898,11 @@ var
   TmpDir, FilePath: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9');
   MkdirAll(TmpDir, PermDirDefault);
   FilePath := PathJoinN([TmpDir, 'slash.txt']);
   WriteFileText(FilePath, 'trail\' + #255#254#253, PermDefault);
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2921,9 +2933,9 @@ var
   TmpDir: string;
   Root, V: TJsonValue;
 begin
-  TmpDir := TestTmpRoot('s9') + IntToStr(GetTickCount64);
+  TmpDir := TestTmpRoot('s9');
   MkdirAll(TmpDir, PermDirDefault);
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2959,7 +2971,7 @@ begin
   Big := '';
   for I := 1 to 40960 do
     Big := Big + 'x';
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -2997,7 +3009,7 @@ begin
   Big := '';
   for I := 1 to 81920 do
     Big := Big + 'y';
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   Rec := TRecordingProvider.Create;
   LocalServer.SetProviderOverride(Rec);
   ResetMemIo(
@@ -3068,7 +3080,7 @@ var
   Root, V: TJsonValue;
   SawToolUse, SawToolResult: Boolean;
 begin
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   TwoStep := TTwoStepToolProvider.Create;
   LocalServer.SetToolsEnabled(True);
   LocalServer.SetProviderOverride(TwoStep);
@@ -3118,8 +3130,7 @@ begin
   P := PathJoin2(GetTempDir, 'code888-scfg.toml');
   WriteFileText(P, '[agent]' + #10 + 'max_rounds = 1' + #10, PermDefault);
   Cfg := TConfig.Create(P);
-  LocalServer := TAgentServer.Create(TestTmpRoot('scfg') +
-    IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
+  LocalServer := TAgentServer.Create(TestTmpRoot('scfg'), @MemWrite, nil, nil, '', Cfg);
   Prov := TRepeatToolProvider.Create;
   { Prov 经接口引用计数持有（对齐 TwoStep 模式），不显式 Free }
   try
@@ -3162,7 +3173,7 @@ var
   LocalServer: TAgentServer;
 begin
   { 事件服务器独立实例（带写端；测试内自建，排除全局串扰）}
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   ResetMemIo(FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"evt-1","root":"/tmp"}}'));
   RunJsonRpcLoop(MakeJsonRpcIo(@MemRead, @MemWrite), @AgentHandler, LocalServer);
   { 首帧应为 code888/event 通知（session_start），在 create 响应之前 }
@@ -3191,7 +3202,7 @@ var
   D: TJsonRpcDecodeResult;
   Root, V: TJsonValue;
 begin
-  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('agent-test'), @MemWrite);
   LocalServer.SetToolsEnabled(True);
   ResetMemIo(
     FramePayload('{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"chat-1","root":"/tmp"}}') +
@@ -3225,15 +3236,14 @@ var
   P: string;
   D: TJsonRpcDecodeResult;
 begin
-  LocalServer := TAgentServer.Create(TestTmpRoot('sprof') + IntToStr(GetTickCount64), @MemWrite);
+  LocalServer := TAgentServer.Create(TestTmpRoot('sprof'), @MemWrite);
   CheckEqual(Ord(ppUnspecified), Ord(LocalServer.PermissionProfile),
     'nil cfg unspecified');
   LocalServer.Free;
   P := PathJoin2(GetTempDir, 'code888-sprof.toml');
   WriteFileText(P, 'permission.profile = "workspace"' + #10, PermDefault);
   Cfg := TConfig.Create(P);
-  LocalServer := TAgentServer.Create(TestTmpRoot('sprof') +
-    IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
+  LocalServer := TAgentServer.Create(TestTmpRoot('sprof'), @MemWrite, nil, nil, '', Cfg);
   CheckEqual(Ord(ppWorkspace), Ord(LocalServer.PermissionProfile),
     'workspace profile from cfg');
   LocalServer.SetToolsEnabled(True);
@@ -3253,8 +3263,7 @@ begin
   Cfg.Free;
   WriteFileText(P, 'permission.profile = "bogus"' + #10, PermDefault);
   Cfg := TConfig.Create(P);
-  LocalServer := TAgentServer.Create(TestTmpRoot('sprof') +
-    IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
+  LocalServer := TAgentServer.Create(TestTmpRoot('sprof'), @MemWrite, nil, nil, '', Cfg);
   CheckEqual(Ord(ppReadOnly), Ord(LocalServer.PermissionProfile),
     'bad profile fails closed to read-only');
   LocalServer.Free;
@@ -3272,7 +3281,7 @@ var
   D: TJsonRpcDecodeResult;
   Home: string;
 begin
-  Home := TestTmpRoot('sload') + IntToStr(GetTickCount64);
+  Home := TestTmpRoot('sload');
   { 场景 1:同实例幂等——create 后 load（池内复用）}
   LocalServer := TAgentServer.Create(Home, @MemWrite);
   D := RunWith(LocalServer,
@@ -3331,7 +3340,7 @@ var
   Doc: IJsonDocument;
   Root, V: TJsonValue;
 begin
-  Home := TestTmpRoot('fk') + IntToStr(GetTickCount64);
+  Home := TestTmpRoot('fk');
   LocalServer := TAgentServer.Create(Home, @MemWrite);
   D := RunWith(LocalServer,
     '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"fk-1","root":"/tmp"}}');
@@ -3986,7 +3995,7 @@ var
   I: Integer;
   BWaited: Boolean;
 begin
-  Home := TestTmpRoot('agent-gate') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-gate');
   Gates := TSessionGateTable.Create;
   BlockA := TBlockProvider.Create;
   ServerA := TAgentServer.Create(Home, nil, Gates);
@@ -4173,7 +4182,7 @@ var
   LaneOf: array[0..N16 - 1] of string;
   SecondCount, DoneCount: Integer;
 begin
-  Home := '/tmp/code888-agent-n16-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('agent-n16');
   Gates := TSessionGateTable.Create;
   Gate := TSchedGate.Create(DefaultSchedLimits);
   try
@@ -4319,7 +4328,7 @@ var
   AfterR: array[0..3] of Boolean;
   Released: array[0..3] of Boolean;
 begin
-  Home := '/tmp/code888-agent-ms-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('agent-ms');
   Gates := TSessionGateTable.Create;
   Gate := TSchedGate.Create(DefaultSchedLimits);
   try
@@ -4438,7 +4447,7 @@ var
   I: Integer;
   F: string;
 begin
-  Home := TestTmpRoot('agent-nbc') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-nbc');
   Gates := TSessionGateTable.Create;
   Block := TBlockProvider.Create;
   Sink := TConnSink.Create(256);
@@ -4852,7 +4861,7 @@ var
   I: Integer;
   C0: Int64;
 begin
-  Home := TestTmpRoot('agent-k4l1') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-k4l1');
   Gates := TSessionGateTable.Create;
   Prov := TK4PushProvider.Create;
   Hub := TEventHub.Create;
@@ -4948,7 +4957,7 @@ var
   I: Integer;
   C0, C1: Int64;
 begin
-  Home := TestTmpRoot('agent-k4l2') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-k4l2');
   Gates := TSessionGateTable.Create;
   Prov := TK4PushProvider.Create;
   Hub := TEventHub.Create;
@@ -5061,7 +5070,7 @@ var
   I: Integer;
   C1: Int64;
 begin
-  Home := TestTmpRoot('agent-k4l3') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-k4l3');
   Gates := TSessionGateTable.Create;
   Prov := TK4PushProvider.Create;
   Hub := TEventHub.Create;
@@ -5164,7 +5173,7 @@ var
   Gates: TSessionGateTable;
   Server: TAgentServer;
 begin
-  Home := TestTmpRoot('agent-sinkflag') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-sinkflag');
   Gates := TSessionGateTable.Create;
   Server := TAgentServer.Create(Home, nil, Gates, nil);
   try
@@ -5207,7 +5216,7 @@ var
   D: TJsonRpcDecodeResult;
   I: Integer;
 begin
-  Home := TestTmpRoot('agent-asyncerr') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-asyncerr');
   Gates := TSessionGateTable.Create;
   Rec := TRecordingProvider.Create;
   Rec.RaiseOnChat := True;
@@ -5483,8 +5492,7 @@ begin
   P := PathJoin2(GetTempDir, 'code888-siderec.toml');
   WriteFileText(P, 'permission.profile = "workspace"' + #10, PermDefault);
   Cfg := TConfig.Create(P);
-  LocalServer := TAgentServer.Create(TestTmpRoot('siderec') +
-    IntToStr(GetTickCount64), @MemWrite, nil, nil, '', Cfg);
+  LocalServer := TAgentServer.Create(TestTmpRoot('siderec'), @MemWrite, nil, nil, '', Cfg);
   try
     D := RunWith(LocalServer,
       '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"siderec-1","root":"/tmp"}}');
@@ -5521,7 +5529,7 @@ var
   Srv: TAgentServer;
   D: TJsonRpcDecodeResult;
 begin
-  Srv := TAgentServer.Create(TestTmpRoot('narrow') + IntToStr(GetTickCount64), nil, nil);
+  Srv := TAgentServer.Create(TestTmpRoot('narrow'), nil, nil);
   try
     CheckEqual(Int64(0), Int64(Srv.CreateSlowPaths), 'initial slow 0');
     CheckEqual(Int64(0), Int64(Srv.CreateContentionHits), 'initial contention 0');
@@ -5589,7 +5597,7 @@ var
   end;
 
 begin
-  Home := TestTmpRoot('narrow-r') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('narrow-r');
   Gates := TSessionGateTable.Create;
   RecA := TRecordingProvider.Create;
   ProvA := RecA as TLLMProvider;
@@ -5673,7 +5681,7 @@ var
   S: TAgentServer;
   Freed0: Int64;
 begin
-  S := TAgentServer.Create(TestTmpRoot('agent-deferfree') + IntToStr(GetTickCount64));
+  S := TAgentServer.Create(TestTmpRoot('agent-deferfree'));
   Freed0 := AgentServerFreedCount;
   S.RetainInFlight;              { 模拟在飞任务（drain/turn）持有 }
   S.FreeDeferred;                 { 非阻塞：立即返回，不释放（在飞非零） }
@@ -5729,7 +5737,7 @@ var
   Root, L, Item, IdV, EnV, KeyV: TJsonValue;
   Home: string;
 begin
-  Home := '/tmp/code888-bp-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('bp');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   try
     D := RunWith(Srv,
@@ -5806,7 +5814,7 @@ var
   Home: string;
   I: Integer;
 begin
-  Home := '/tmp/code888-bpsh-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('bpsh');
   Tab := TBreakpointTable.Create;
   Gates := TSessionGateTable.Create;
   try
@@ -5883,7 +5891,7 @@ var
   Root, L: TJsonValue;
   Home: string;
 begin
-  Home := '/tmp/code888-bpnk-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('bpnk');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   try
     D := RunWith(Srv,
@@ -5934,7 +5942,7 @@ var
   Root, L: TJsonValue;
   Home: string;
 begin
-  Home := '/tmp/code888-bpnkxc-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('bpnkxc');
   Tab := TBreakpointTable.Create;
   try
     A := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, Tab);
@@ -5984,7 +5992,7 @@ var
   Root, L: TJsonValue;
   Home: string;
 begin
-  Home := '/tmp/code888-jobs-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('jobs');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   try
     D := RunWith(Srv,
@@ -6014,7 +6022,7 @@ var
   Root, L: TJsonValue;
   Home: string;
 begin
-  Home := '/tmp/code888-palways-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('palways');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   try
     D := RunWith(Srv,
@@ -6694,7 +6702,7 @@ var
   Has: Boolean;
   Root, Sessions: TJsonValue;
 begin
-  Home := TestTmpRoot('agent-l2merge') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-l2merge');
   LSess := TSession.Create('l2-disk-1', '/tmp/l2-ws');
   LSess.EnablePersist(Home, EncodeWorkspaceKey('/tmp/l2-ws'));
   LSess.RecordMessage(MakeTextMessage('lm1', mrUser, 'disk-row-text'), 'unit');
@@ -6898,6 +6906,47 @@ begin
   APool.SubmitDirect(@Job, @ServeBpHitJob);
 end;
 
+{ 显式探针开关：CODE888_TEST_NOTIFY_DELAY_MS>0 才给渠道注入延迟（默认 0，
+  常规门测与生产零开销）。坏值按 0 处理——探针开关绝不因手误改变门测语义。 }
+function ProbeDelayMs: Integer;
+var
+  LText: string;
+  LVal, I: Integer;
+begin
+  Result := 0;
+  LText := Trim(GetEnv('CODE888_TEST_NOTIFY_DELAY_MS'));
+  if LText = '' then
+    Exit;
+  LVal := 0;
+  for I := 1 to Length(LText) do
+  begin
+    if (LText[I] < '0') or (LText[I] > '9') then
+      Exit;
+    LVal := LVal * 10 + (Ord(LText[I]) - Ord('0'));
+  end;
+  if LVal > 5000 then
+    LVal := 5000;
+  Result := LVal;
+end;
+
+{ 等通知到达：命中点先 PushHit（可见 pending）再 NotifyDispatch，两者之间
+  没有同步——「看见 pending」不等于「通知已派发」。此处按上界等，不是 Sleep
+  猜时间：渠道调用发生在 turn 线程，异步窗口随负载变化（实测 1/6 命中该窗口，
+  表现为 expected 1 actual 0 且单用例耗时 30s = 断点超时）。 }
+function BpWaitNotifyCalls(const AProbe: TNotifyProbe; AWant: Integer;
+  ATimeoutMs: Integer = 5000): Boolean;
+var
+  Elapsed: Integer;
+begin
+  Elapsed := 0;
+  while (AProbe.Calls < AWant) and (Elapsed < ATimeoutMs) do
+  begin
+    TSleep.ForDuration(TDuration.FromMilliseconds(1));
+    Inc(Elapsed);
+  end;
+  Result := AProbe.Calls >= AWant;
+end;
+
 function BpWaitPending(const AServer: TAgentServer; const ASessId,
   AId: string): Boolean;
 var
@@ -6927,13 +6976,17 @@ var
   Key: string;
   NCh: TNotifyProbe;
 begin
-  Home := '/tmp/code888-bphit-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('bphit');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   NCh := TNotifyProbe.Create;
   NCh.Result.Failure := nfDelivered;
   try
     Srv.SetToolsEnabled(True);
     Srv.SetNotifyChannel(TRecordingNotifyChannel.Create(NCh), NotifyParamsOn);
+    { CODE888_TEST_NOTIFY_DELAY_MS>0 时给渠道注入延迟：仅在显式探针下开启，
+      默认 0（生产/常规门测零开销）。用于确定性地复现「pending 可见早于派发」
+      的窗口（见 TNotifyProbe.SendDelayMs 注）。 }
+    NCh.SendDelayMs := ProbeDelayMs;
     Prov := TBpToolProvider.Create;
     Srv.SetProviderOverride(Prov);
     Srv.SetBreakpointWaitMs(30000);
@@ -6952,7 +7005,10 @@ begin
       { 第一轮：命中 → 等决中 → decide 批准 → turn 放行执行。 }
       BpRunHitTurn(Srv, Pool, 'bp-hit', 'run it', Job);
       CheckTrue(BpWaitPending(Srv, 'bp-hit', 'h1'), 'turn blocks on hit');
-      { MC5：待批准通知在命中点派发一次（键=命中 id），且不参与等决语义。 }
+      { MC5：待批准通知在命中点派发一次（键=命中 id），且不参与等决语义。
+        先等调用真的发生（pending 可见早于派发，见 BpWaitNotifyCalls 注），
+        再断言张数——否则断言读的是一个尚未写入的计数。 }
+      CheckTrue(BpWaitNotifyCalls(NCh, 1), 'approval-pending delivered');
       CheckEqual(1, NCh.Calls, 'one approval-pending notification');
       CheckTrue(NCh.LastKind = nkApprovalPending, 'kind approval-pending');
       CheckEqual('hit:h1', NCh.LastTurnId, 'key is the hit id');
@@ -7038,7 +7094,7 @@ var
 begin
   Tab := TBreakpointTable.Create;
   Gates := TSessionGateTable.Create;
-  Home := '/tmp/code888-bpgate-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('bpgate');
   try
     A := TAgentServer.Create(Home,
       nil, Gates, nil, '', nil, nil, Tab);
@@ -7120,7 +7176,7 @@ var
   Job: TBpHitJob;
   I: Integer;
 begin
-  Home := '/tmp/code888-bptimeout-' + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTempHome('bptimeout');
   Srv := TAgentServer.Create(Home, nil, nil, nil, '', nil, nil, nil);
   try
     Srv.SetToolsEnabled(True);
@@ -7210,7 +7266,7 @@ var
   Has: Boolean;
   Root, Q, C: TJsonValue;
 begin
-  Home := TestTmpRoot('agent-qf') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-qf');
   Gates := TSessionGateTable.Create;
   Server := TAgentServer.Create(Home, nil, Gates, nil);
   try
@@ -7252,7 +7308,7 @@ var
   I: Integer;
   ExpectWait: Int64;
 begin
-  Home := TestTmpRoot('agent-qq') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-qq');
   Gates := TSessionGateTable.Create;
   Server := TAgentServer.Create(Home, nil, Gates, nil);
   try
@@ -7337,7 +7393,7 @@ var
   I: Integer;
   Base: Int64;
 begin
-  Home := TestTmpRoot('agent-xc') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-xc');
   Gates := TSessionGateTable.Create;
   Block := TBlockProvider.Create;
   A := TAgentServer.Create(Home, nil, Gates, nil);
@@ -7439,7 +7495,7 @@ var
   Has: Boolean;
   Root: TJsonValue;
 begin
-  Home := TestTmpRoot('agent-rf') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-rf');
   Gates := TSessionGateTable.Create;
   Server := TAgentServer.Create(Home, nil, Gates, nil);
   try
@@ -7827,7 +7883,7 @@ var
   Root: TJsonValue;
   Before: Int64;
 begin
-  Home := TestTmpRoot('agent-kill') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-kill');
   LSess := TSession.Create('kill-1', '/tmp/kw');
   LSess.EnablePersist(Home, '');
   LSess.RecordMessage(MakeTextMessage('rm1', mrUser, 'first'), 'unit');
@@ -7923,7 +7979,7 @@ var
   Has: Boolean;
   Root: TJsonValue;
 begin
-  Home := TestTmpRoot('agent-stale') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-stale');
   Gates := TSessionGateTable.Create;
   Block := TBlockProvider.Create;
   Server := TAgentServer.Create(Home, nil, Gates, nil);
@@ -7981,7 +8037,7 @@ var
   Has: Boolean;
   T0: Int64;
 begin
-  Home := TestTmpRoot('agent-tail') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-tail');
   Gates := TSessionGateTable.Create;
   ResetMemIo('');
   Server := TAgentServer.Create(Home, @MemWrite, Gates, nil);
@@ -8037,7 +8093,7 @@ var
   I: Integer;
   SawDisk, SawMem: Boolean;
 begin
-  Home := TestTmpRoot('agent-lm') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-lm');
   LSess := TSession.Create('lm-disk-1', '/tmp/kw');
   LSess.EnablePersist(Home, '');
   LSess.RecordMessage(MakeTextMessage('lmrm1', mrUser, 'disk-hello-text'), 'unit');
@@ -8188,7 +8244,7 @@ var
   Ok: Boolean;
 begin
   LocalServer := TAgentServer.Create(
-    TestTmpRoot('agent-pg') + IntToStr(GetTickCount64), @MemWrite);
+    TestTmpRoot('agent-pg'), @MemWrite);
   Hub := TEventHub.Create;
   try
     LocalServer.SetEventHub(Hub);
@@ -8262,7 +8318,7 @@ var
   Reset: Boolean;
 begin
   LocalServer := TAgentServer.Create(
-    TestTmpRoot('agent-mc2snap') + IntToStr(GetTickCount64), @MemWrite);
+    TestTmpRoot('agent-mc2snap'), @MemWrite);
   Hub := TEventHub.Create;
   try
     LocalServer.SetEventHub(Hub);
@@ -8334,7 +8390,7 @@ var
   Winner: Boolean;
   Oc: TBreakpointDecideOutcome;
 begin
-  Home := TestTmpRoot('agent-mc2ap') + IntToStr(GetTickCount64);
+  Home := TestTmpRoot('agent-mc2ap');
   Reg := TApprovalRegistry.Create;
   BT := TBreakpointTable.Create;
   LocalServer := TAgentServer.Create(Home, nil, nil, nil, '', nil, Reg, BT);
@@ -8428,7 +8484,7 @@ var
   Text: string;
 begin
   LocalServer := TAgentServer.Create(
-    TestTmpRoot('agent-mc2ov') + IntToStr(GetTickCount64), @MemWrite);
+    TestTmpRoot('agent-mc2ov'), @MemWrite);
   Hub := TEventHub.Create;
   try
     LocalServer.SetEventHub(Hub);
@@ -8493,7 +8549,7 @@ var
   Root: TJsonValue;
   C1: Int64;
 begin
-  Home := TestTmpRoot('agent-mc2rst') + IntToStr(GetTickCount64);
+  Home := TestTmpRoot('agent-mc2rst');
   E1 := '';
   E2 := '';
   C1 := 0;
@@ -8630,7 +8686,7 @@ var
   C0, CAfter: Int64;
 begin
   LocalServer := TAgentServer.Create(
-    TestTmpRoot('agent-mc2bar') + IntToStr(GetTickCount64), @MemWrite);
+    TestTmpRoot('agent-mc2bar'), @MemWrite);
   Hub := TEventHub.Create;
   Pool := ThreadPool(2);
   try
@@ -8811,7 +8867,7 @@ var
   Frames: string;
   I: Integer;
 begin
-  Home := TestTmpRoot('agent-mc3ack') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-mc3ack');
   Gates := TSessionGateTable.Create;
   Prov := TK4PushProvider.Create;
   Sink := TConnSink.Create(256);
@@ -8893,7 +8949,7 @@ var
   Sub1, Sub2: Int64;
   I: Integer;
 begin
-  Home := TestTmpRoot('agent-mc3reconn') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-mc3reconn');
   Gates := TSessionGateTable.Create;
   Prov := TK4PushProvider.Create;
   Sink := TConnSink.Create(256);
@@ -9022,7 +9078,7 @@ var
   Path: string;
   Raw, Mutated: string;
 begin
-  Home := TestTmpRoot('mc4-det') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('mc4-det');
   WKey := EncodeWorkspaceKey('/ws/mc4');
   S := TSession.Create('det-1', '/ws/mc4');
   try
@@ -9103,7 +9159,7 @@ var
   Frames: string;
   I: Integer;
 begin
-  Home := TestTmpRoot('agent-mc3act') + IntToStr(GetTickCount64 mod 1000000);
+  Home := TestTmpRoot('agent-mc3act');
   Gates := TSessionGateTable.Create;
   Prov := TK4PushProvider.Create;
   Hub := TEventHub.Create;
@@ -9305,7 +9361,7 @@ var
   SawCancel: Boolean;
 begin
   LocalServer := TAgentServer.Create(
-    TestTmpRoot('agent-stream') + IntToStr(GetTickCount64), @MemWrite);
+    TestTmpRoot('agent-stream'), @MemWrite);
   Hub := TEventHub.Create;
   try
     LocalServer.SetEventHub(Hub);
@@ -9395,7 +9451,7 @@ var
   SeenUserQ, SeenMsg, SeenState, SeenAssistant: Boolean;
 begin
   LocalServer := TAgentServer.Create(
-    TestTmpRoot('agent-mirror') + IntToStr(GetTickCount64), @MemWrite);
+    TestTmpRoot('agent-mirror'), @MemWrite);
   Hub := TEventHub.Create;
   try
     LocalServer.SetEventHub(Hub);
@@ -9459,7 +9515,7 @@ var
   Reply: TEventStreamReply;
 begin
   LocalServer := TAgentServer.Create(
-    TestTmpRoot('agent-nohub') + IntToStr(GetTickCount64), @MemWrite);
+    TestTmpRoot('agent-nohub'), @MemWrite);
   try
     D := RunWith(LocalServer,
       '{"jsonrpc":"2.0","id":1,"method":"code888/session/create","params":{"id":"w4-nh","root":"/tmp"}}');
@@ -9589,7 +9645,7 @@ var
   Has, Stop, AsyncHanded, Found, Fatal: Boolean;
   I, FramePos: Integer;
 begin
-  Home := TestTmpRoot('reply-reservation-') + IntToStr(GetTickCount64);
+  Home := TestTmpRoot('reply-reservation-');
   Sink := TConnSink.Create(4, False, True);
   Server := TAgentServer.Create(Home, nil, nil, Sink);
   Server.SetProviderOverride(TFakeProvider.Create('reserved-reply'));
@@ -9835,7 +9891,13 @@ begin
   T.Test('response reservation concurrent producers', @TestResponseReservationConcurrentProducers);
   T.Test('turn reply survives notification burst', @TestTurnReplySurvivesNotificationBurst);
   if not T.Run then
+  begin
+    TestTempCleanup;
     Halt(1);
+  end;
+  { 顺序要紧：GServer.Free 的析构会 flush 会话状态、可能重建 Home 目录，
+    清理必须在释放之后（实测先清后释会残留一条 agent-test 目录）。 }
   GServer.Free;
   GEventServer.Free;
+  TestTempCleanup;
 end.

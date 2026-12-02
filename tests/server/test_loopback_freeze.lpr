@@ -89,7 +89,7 @@ var
 begin
   G := TSessionGateTable.Create;
   try
-    S := TAgentServer.Create('/tmp/code888-freeze-hello-' + IntToStr(GetTickCount64),
+    S := TAgentServer.Create(TestTempHome('freeze-hello'),
       nil, G, nil, '', nil);
     try
       CheckTrue(HandleOnce(S, ReqJson('h1', 'code888/hello',
@@ -112,7 +112,7 @@ var
 begin
   G := TSessionGateTable.Create;
   try
-    S := TAgentServer.Create('/tmp/code888-freeze-hello-tok-' + IntToStr(GetTickCount64),
+    S := TAgentServer.Create(TestTempHome('freeze-hello-tok'),
       nil, G, nil, 'secret', nil);
     try
       CheckTrue(HandleOnce(S, ReqJson('h1', 'code888/hello',
@@ -137,7 +137,7 @@ var
 begin
   G := TSessionGateTable.Create;
   try
-    S := TAgentServer.Create('/tmp/code888-freeze-mismatch-' + IntToStr(GetTickCount64),
+    S := TAgentServer.Create(TestTempHome('freeze-mismatch'),
       nil, G, nil, 'secret', nil);
     try
       CheckTrue(HandleOnce(S, ReqJson('h9', 'code888/hello',
@@ -195,7 +195,7 @@ var
 begin
   G := TSessionGateTable.Create;
   try
-    S := TAgentServer.Create('/tmp/code888-freeze-gate-' + IntToStr(GetTickCount64),
+    S := TAgentServer.Create(TestTempHome('freeze-gate'),
       nil, G, nil, 'secret', nil);
     try
       CheckTrue(HandleOnce(S, ReqJson('a0', 'code888/control/status', ''), R), 'status responds');
@@ -230,7 +230,7 @@ begin
   Sid := 'frz-' + IntToStr(GetTickCount64);
   G := TSessionGateTable.Create;
   try
-    S := TAgentServer.Create('/tmp/code888-freeze-wire-' + IntToStr(GetTickCount64),
+    S := TAgentServer.Create(TestTempHome('freeze-wire'),
       nil, G, nil, '', nil);
     try
       CheckTrue(HandleOnce(S, ReqJson('c1', 'code888/session/create',
@@ -287,7 +287,7 @@ begin
   Pool := CreateThreadPool(2);
   try
     Pool.Submit(@FreezeServeAuth);
-    ClientOpen(C, '/tmp/code888-freeze-tcp-' + IntToStr(GetTickCount64));
+    ClientOpen(C, TestTempHome('freeze-tcp'));
     Rq := '{"jsonrpc":"2.0","id":"h1","method":"code888/hello","params":{"protocolVersion":1}}';
     Rs := ClientSend(C, Rq);
     D := DecodeJsonRpcMessage(Rs);
@@ -345,8 +345,8 @@ var
   Pool: IThreadPool;
 begin
   Sid := 'uds-' + IntToStr(GetTickCount64);
-  GUdsPathF := '/tmp/code888-freeze-' + IntToStr(GetTickCount64) + '.sock';
-  GHome := '/tmp/code888-freeze-uds-home-' + IntToStr(GetTickCount64);
+  GUdsPathF := TestTempSocket('freeze');
+  GHome := TestTempHome('freeze-uds-home');
   if Exists(GHome) then
     RemoveAll(GHome);
   MkdirAll(GHome);
@@ -409,7 +409,7 @@ var
 begin
   G := TSessionGateTable.Create;
   try
-    S := TAgentServer.Create('/tmp/code888-freeze-http', nil, G, nil, 'secret', nil);
+    S := TAgentServer.Create(TestTempHome('freeze-http'), nil, G, nil, 'secret', nil);
     try
       Resp := THttpAgentBridge.HandleRpcJson(
         '{"jsonrpc":"2.0","id":"h1","method":"code888/hello","params":{"protocolVersion":1}}', S);
@@ -479,7 +479,7 @@ var
 begin
   G := TSessionGateTable.Create;
   try
-    Router := NewServerHttpRouter('/tmp/code888-freeze-http', G, 'secret');
+    Router := NewServerHttpRouter(TestTempHome('freeze-http'), G, 'secret');
     L := TcpListen('127.0.0.1', 0);
     try
       Body := '{"jsonrpc":"2.0","id":"h1","method":"code888/hello","params":{"protocolVersion":1}}';
@@ -548,5 +548,9 @@ begin
   T.Test('http rpc hello pre-auth', @TestHttpRpcHelloPreAuth);
   T.Test('http rpc transport bypass', @TestHttpRpcTransportBypass);
   if not T.Run then
+  begin
+    TestTempCleanup;
     Halt(1);
+  end;
+  TestTempCleanup;
 end.
