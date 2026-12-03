@@ -18507,3 +18507,13 @@
 - **证据（真跑）** —— `test_phase1` **244/0/0**、`test_runtime` 25/0、`test_jobs` 37/0、`test_checkpoint_wire` 7/0；`make test-runtime` **RC=0、15 套全绿**、跑前跑后 `/tmp/code888-*` **0 → 0**；静态门 `check-test-tempdir` / `check-modules` / `docs-check` / `git diff --check` 全绿。
 - **负控（两套件同时关回收）** —— `test_phase1` + `test_runtime` 的 `CleanupTempPaths` 首行 `Exit;` → 仍 **244/0 + 25/0**，但新增 **8 条**残留，并与我修的 8 处**一一对应**（cfg / k6-home / m10_bh / m10_deny / restore-home / sandbox-default.toml / sandbox-explicit.toml / schema-test.json）；逐条核对后精确删除，`sha256 -c` 恢复复绿。
 - **仍未覆盖** —— `benchmarks/**` 的 `TempDir('', 'code888_bench_*')`（bench 不是门测，优先级最低）。门测侧到本轮为止：tests/server 六套件、tests/session 主套件、tests/phase1、tests/runtime 全部收敛。
+
+## Phase T-6 — bench_tui 编译破损修复 + bench 临时目录核实（2026-12-04）
+
+- **起点** —— 原计划收 benchmarks 的 11 处临时目录。取证后结论是**大部分本来就会清理**：`bench_session_index`（自清）、`bench_phase1`（5 处 TempDir 全部配 RemoveAll，实跑零残留）、`bench_tui`（三目录 finalize 清理，实跑零残留）、probes 的 `mkdtemp` 也自清（`tui_load_gate.py:740` rmtree）。**没有为了凑工作量去改本来正确的代码。**
+- **但发现一个真破损（必须修）** —— `benchmarks/tui/bench_tui.lpr:266` 调用 `GBackend.DrawPatchesN(...)`，而 core 自 T2.4 起已把它收敛为 `DrawPatches(APatches, ACount)`（`nextpas.core.tui.backend.intf.pas:49`，签名与语义一致，只去掉 N 后缀）。这是**仓内唯一调用点**，core 改名后未同步 ⇒ `bench-tui-bin` 编译失败 ⇒ **`bench-check` 整条门禁自 2026-11-09 起不可运行**（Makefile:975 把 `bench-tui-bin` 列为 `bench-check` 的前置）。
+- **修法** —— 一处改名 + 注释说明来历。负控：改回 `DrawPatchesN` ⇒ 编译立即红（`Identifier idents no member "DrawPatchesN"`），证明修复必要且无法用旧代码做对比（旧代码在这份 core 上根本编不出来）。
+- **验证** —— `bench_tui` 重建后正常跑完，`t18b-gate` 三项全 PASS、临时目录零残留；`bench-check` 从「编译即失败」恢复到**能跑完全部门禁**（此前连跑都跑不起来）。
+- **顺带发现一个既有性能问题（未修，按纪律记录）** —— `tui.LoadGate.*.echo-in-load` 稳定超标：实测 p50 **23.5–29.8ms** vs 门限 16ms（三个尺寸几乎同值 ⇒ 像固定开销，不是负载噪声），而 `first-frame` 12ms/90ms 正常 PASS。**与本次改动无关**：该门由 `probes/tui_load_gate.py` 驱动 `build/bin/code888`，完全不经 `bench_tui`；我的改动只碰 `tui.AnsiBackend.DrawPatches.full` 一项。另外 `build/bin/code888` 当时是 12-02 的旧二进制（落后 HEAD 两天），已 `rm -f` 重建后复测，结论不变。
+  - **为什么只记不修**：门限标定值（2565/4801/4109µs）是 2026-11-09 在旧 core 上测的，而 bench_tui 自那以后**从未成功编译过**，等于标定从未被复验。当前超标是「core 演进 + 标定过期」还是真退化，需要先分离变量（换回旧 core 对比），属独立一刀，不在本刀硬塞。**不擅自放宽门限**——那会把真退化掩盖成绿。
+- **工具链观察（第二次遇到）** —— `make code888` 报成功但二进制时间戳不变（增量判定认为无需重编），必须 `rm -f` 后再 make。与 T-3 的「make 说无需做任何事」同源：**构建系统的『已完成』结论本身需要验证**。
