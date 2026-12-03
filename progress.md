@@ -18472,3 +18472,20 @@
   - **排序/去重不变量**：首版我漏掉了 `sort -u`，输出「NOT SORTED」——已恢复，`sort -u | diff` 零差异。
   - **重建真跑**：`make test-server` **RC=0、11 套 493/0/6**、`/tmp` 1403→1403；另重建重跑 `test_transport` 13/0、`test_tui_session` 282/0；静态门 docs-check / check-modules / check-duplication / check-test-tempdir / `git diff --check` 全绿。
 - **教训（比修法更重要）** —— 假绿有两层：**测试能过但泄漏**（T-1/T-2）与**测试根本没重跑**（本条）。后者更隐蔽，因为它伪装成「我已经验证过」。以后凡是「改了却不用改编译」的结论，先跑一次 `make -q` 确认它真的认为该文件是依赖——**「make 说无需做任何事」本身就是一条需要验证的断言**。
+
+## Phase T-4 — test_session 临时 HOME 从不回收（测试基础设施，2026-12-03）
+
+- **缺陷** —— `tests/session/test_session.lpr`（10952 行）的 `TempHomeSuffix` 经 R934/938 已保证**唯一**（PID+tick+序号），但**从不删除**：单跑实测 **42 条 / 13MB**，其中 `code888-ckpt-h11-*` 一条就 13MB（1030 个文件）。套件永远 259/0 全绿——**泄漏对门测不可见**。
+- **五种构造形态（逐一收敛才算完）** ——
+  ① `PathJoin2(GetTempDir, 'code888-…' + TempHomeSuffix())` **123 处**；
+  ② 同形但跨行的 **5 处**；
+  ③ 无后缀的固定字面路径 **4 处**（`code888-r901-readonly` 等，这类更危险：**不带唯一后缀 ⇒ 跨运行复用同一目录**）；
+  ④ `GetTempDir + 'code888-…'` 字符串拼接 **7 处**（完全绕过 PathJoin2）；
+  ⑤ core `TempDir('', 'code888-flightrec-…')` **1 处**——它自带唯一性与 O_EXCL 原子创建，但**只建不删**，不登记就是一条永久残留（实测 `flightrec-absent` 一次一条）。
+  合计 **140 处**，收敛到单点 `TempHome(AName)` → `TrackTempHome(PathJoin2(GetTempDir, AName))`。
+- **修法** —— 进程级 `GTestTempPaths` 登记 + 收尾 `CleanupTempHomes`（两条退出路径：`Halt(1)` 与正常结束）；只清本进程登记过的路径，绝不按通配删 `/tmp/code888-*`，并行测试实例互不误伤。
+- **一个自踩的坑** —— 批量替换用的正则把 `+` 卷进了括号：`TempHome('x-' +)` 后面接续行，破坏两处多行拼接的语法。编译前必须先看生成形态，别假设单行。**批量改写后一定要读回被改写的那几处多行样本。**
+- **证据（真跑）** —— 修前 42 条 / 13MB → 修后 **1403→1403 零增长**，`test_session` **259/0/0**；`make test-session`（含 13 分片复检）**RC=0、SESSION-SHARD ran=13 fail=0**、`/tmp` 1403→1403。
+- **负控（整段关回收）** —— `CleanupTempHomes` 首行 `Exit;` → 套件仍 **259/0/0**，但新增 **43 条 / 13MB** 残留；逐条核对全部落在 `/tmp/code888-*` 后精确删除，`sha256 -c` 恢复通过，重建重跑 1403→1403 复绿。
+- **静态门** —— `docs-check` / `check-test-tempdir` / `check-modules` / `git diff --check` 全绿。
+- **未覆盖（下一刀）** —— `benchmarks/**` 的 `TempDir('', 'code888_bench_*')`（bench 不是门测，优先级低）；`tests/phase1`、`tests/runtime` 的 67 处 `GetTickCount64 mod` 子目录（R942 已登记，形态是固定基目录下的子目录，与「临时 HOME 根」不同族）。
