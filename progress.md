@@ -18489,3 +18489,11 @@
 - **负控（整段关回收）** —— `CleanupTempHomes` 首行 `Exit;` → 套件仍 **259/0/0**，但新增 **43 条 / 13MB** 残留；逐条核对全部落在 `/tmp/code888-*` 后精确删除，`sha256 -c` 恢复通过，重建重跑 1403→1403 复绿。
 - **静态门** —— `docs-check` / `check-test-tempdir` / `check-modules` / `git diff --check` 全绿。
 - **未覆盖（下一刀）** —— `benchmarks/**` 的 `TempDir('', 'code888_bench_*')`（bench 不是门测，优先级低）；`tests/phase1`、`tests/runtime` 的 67 处 `GetTickCount64 mod` 子目录（R942 已登记，形态是固定基目录下的子目录，与「临时 HOME 根」不同族）。
+
+## Phase T-4b — test_superset 接入（收尾补刀，2026-12-03）
+
+- **怎么漏的** —— T-4 收尾时从**干净起点**跑 `make test-server` + `make test-session` 全量复核，跑完发现仍有 **2 条**：`code888-superset-child-test`、`code888-superset-l23`。`test_superset` 不在 T-2 接的那四套件里，也不是 T-4 的 session 侧。
+- **形态与 `test_agent` 完全相同** —— 第 31 行一个 `TestTmpRoot(AName)` 是真正的构造点，另有 3 处 `GetTempDir + 'code888-superset-*'` **固定字面量**（无唯一后缀 ⇒ 跨运行复用同一目录，比泄漏更糟）。按 T-2 既定修法接入共享夹具：`uses test_daemon_fixture`、`TestTmpRoot → TestTempHome(AName, GetTempDir)`、3 处固定名 → `TestTempHome('<tag>')`、两条退出路径加 `TestTempCleanup`。
+- **证据** —— `test_superset` **14/0/0**、跑前跑后 2→2 零增长；`make test-server` **RC=0、11 套全绿**、`/tmp` 零增长、`x` 行 0。
+- **顺带核实一处自身误读** —— 我一度以为用例数 12→14 被自己改了，实际 `test_superset` 一直是 14（日志里 `> code888.server.superset (14 tests)`），12 是我从别的套件那行看串了。**核数字要先定位它是哪个套件的。**
+- **本轮最终态** —— 清理本会话修复前遗留的全部 **1403 条 / 405MB** 历史残留后，从零起点跑完整 server + session 门禁，`/tmp/code888-*` **归零**。四刀（T-1..T-4b）覆盖 tests/server 六套件 + tests/session 主套件，临时 HOME 全部收敛到「登记 + 回收」。

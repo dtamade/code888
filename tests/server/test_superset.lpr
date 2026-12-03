@@ -20,15 +20,17 @@ uses
   code888.shared.shell,
   code888.server.superset,
   code888.server.presence,
-  code888.tui.tree;
+  code888.tui.tree,
+  test_daemon_fixture;
 
 var
   T: TTestSuite;
 
-{ 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。 }
+{ 测试暂存根：经共享夹具登记（T-4 同族）。本套件此前用 GetTempDir + 固定名，
+  既不回收、也给跨运行复用留了门——现在统一走 TestTempHome。 }
 function TestTmpRoot(const AName: string): string;
 begin
-  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+  Result := TestTempHome(AName, GetTempDir);
 end;
 
 procedure TestTruncates80_NotSplitUTF8;
@@ -144,7 +146,7 @@ var
   Msg: TMessage;
   Res: TToolResult;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-superset-child-test');
+  Home := TestTempHome('superset-child-test');
   if Exists(Home) then
     RemoveAll(Home);
   MkdirAll(Home);
@@ -188,7 +190,7 @@ var
   Msg: TMessage;
   J, Txt: string;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-superset-l23');
+  Home := TestTempHome('superset-l23');
   if Exists(Home) then
     RemoveAll(Home);
   MkdirAll(Home);
@@ -231,7 +233,7 @@ var
   S: TSession;
   Msg: TMessage;
 begin
-  Home := PathJoin2(GetTempDir, 'code888-superset-meta-rebuild');
+  Home := TestTempHome('superset-meta-rebuild');
   if Exists(Home) then
     RemoveAll(Home);
   MkdirAll(Home);
@@ -476,5 +478,9 @@ begin
   T.Test('shared text pure (D5)', @TestSharedTextPure);
   T.Test('shared shell pure (D5)', @TestSharedShellPure);
   if not T.Run then
+  begin
+    TestTempCleanup;
     Halt(1);
+  end;
+  TestTempCleanup;
 end.
