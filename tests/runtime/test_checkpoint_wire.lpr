@@ -41,6 +41,33 @@ uses
 var
   T: TTestSuite;
 
+{ T-5：临时目录登记（同 T-1..T-4 单源纪律）。本套件用 core TempDir 建目录
+  （自带唯一名与 O_EXCL 原子创建），但只建不删——实测单跑残留 8 条。
+  只清本进程登记过的路径。 }
+var
+  GTestTempPaths: array of string;
+
+function TrackTempPath(const APath: string): string;
+begin
+  SetLength(GTestTempPaths, Length(GTestTempPaths) + 1);
+  GTestTempPaths[High(GTestTempPaths)] := APath;
+  Result := APath;
+end;
+
+procedure CleanupTempPaths;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GTestTempPaths) do
+  begin
+    try
+      RemoveAll(GTestTempPaths[I]);
+    except
+    end;
+  end;
+  SetLength(GTestTempPaths, 0);
+end;
+
 type
   TWFakeHost = class(TInterfacedObject, ICheckpointHost)
   public
@@ -141,7 +168,7 @@ end;
 
 function WireHome(const ATag: string): string;
 begin
-  Result := TempDir('', 'code888-ckwire-' + ATag + '-');
+  Result := TrackTempPath(TempDir('', 'code888-ckwire-' + ATag + '-'));
 end;
 
 function WireCkDir(S: TSession): string;
@@ -277,7 +304,7 @@ var
   Err: string;
 begin
   Home := WireHome('joint');
-  Root := TempDir('', 'code888-ckwroot-');
+  Root := TrackTempPath(TempDir('', 'code888-ckwroot-'));
   MkdirAll(Root);
   F := PathJoin2(Root, 'w.txt');
   WriteFileText(F, 'v1');
@@ -327,7 +354,7 @@ var
   I: Integer;
   Found: Boolean;
 begin
-  Dir := TempDir('', 'code888-ckreal-');
+  Dir := TrackTempPath(TempDir('', 'code888-ckreal-'));
   MkdirAll(Dir);
   F := PathJoin2(Dir, 'u.txt');
   WriteFileText(F, 'hello');
@@ -363,7 +390,7 @@ var
   AbsPaths: TStringArray;
   Oid, Digest, Patch, Err: string;
 begin
-  Dir := TempDir('', 'code888-ckplain-');
+  Dir := TrackTempPath(TempDir('', 'code888-ckplain-'));
   MkdirAll(Dir);
   Host := TRuntimeCheckpointHost.Create(Dir);
   CheckFalse(Host.ListDirtyFiles(AbsPaths), 'no repo');
@@ -386,5 +413,9 @@ begin
   T.Test('real host untracked', @TestWireRealHostUntracked);
   T.Test('real host non-git', @TestWireRealHostNonGit);
   if not T.Run then
+  begin
+    CleanupTempPaths;
     Halt(1);
+  end;
+  CleanupTempPaths;
 end.

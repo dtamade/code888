@@ -84,6 +84,32 @@ end;
 
 { ── 脚本 provider（首轮返 probe tool_use；次轮收尾文本） ────────────────── }
 
+{ T-5：临时文件登记（同 T-1..T-4 单源纪律）。本套件写的 .toml 夹具此前从不
+  删除——实测单跑残留 2 个；只清本进程登记过的路径。 }
+var
+  GTestTempPaths: array of string;
+
+function TrackTempPath(const APath: string): string;
+begin
+  SetLength(GTestTempPaths, Length(GTestTempPaths) + 1);
+  GTestTempPaths[High(GTestTempPaths)] := APath;
+  Result := APath;
+end;
+
+procedure CleanupTempPaths;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GTestTempPaths) do
+  begin
+    try
+      RemoveAll(GTestTempPaths[I]);
+    except
+    end;
+  end;
+  SetLength(GTestTempPaths, 0);
+end;
+
 type
   TSteerScriptProvider = class(TInterfacedObject, TLLMProvider)
   public
@@ -1324,8 +1350,8 @@ begin
   Retry := TRuntimeRetry.Create;
   Env := TRuntimeEnv.Create;
   try
-    P := PathJoinN([GetTempDir, 'code888-sandbox-default-' +
-      IntToStr(GetTickCount64 mod 1000000) + '.toml']);
+    P := TrackTempPath(PathJoinN([GetTempDir, 'code888-sandbox-default-' +
+      IntToStr(GetTickCount64 mod 1000000) + '.toml']));
     WriteFileText(P, 'x = 1' + #10);
     Cfg := TConfig.Create(P);
     try
@@ -1336,8 +1362,8 @@ begin
     finally
       Cfg.Free;
     end;
-    P := PathJoinN([GetTempDir, 'code888-sandbox-explicit-' +
-      IntToStr(GetTickCount64 mod 1000000) + '.toml']);
+    P := TrackTempPath(PathJoinN([GetTempDir, 'code888-sandbox-explicit-' +
+      IntToStr(GetTickCount64 mod 1000000) + '.toml']));
     WriteFileText(P, '[tools]' + #10 + 'sandbox = "strict"' + #10);
     Cfg := TConfig.Create(P);
     try
@@ -1763,5 +1789,9 @@ begin
   T.Test('budget deduct nil fails closed (R-G10)', @TestBudgetDeductNilFails);
   T.Test('R-B20 needs-confirm gate', @TestSubagentNeedsConfirmGate);
   if not T.Run then
+  begin
+    CleanupTempPaths;
     Halt(1);
+  end;
+  CleanupTempPaths;
 end.

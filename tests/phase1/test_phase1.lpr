@@ -371,14 +371,50 @@ end;
 
 { 测试暂存根：TMPDIR 优先（共享 /tmp 满时门测仍可跑；缺省回 GetTempDir）。
   CfgBase 锚定配置夹具目录；TmpRoot 锚定各用例隔离目录。 }
-function CfgBase: string;
+{ T-5：临时路径登记（同 T-1..T-4 单源纪律）。本套件此前每次都新建
+  /tmp/code888-<tag>-<tick> 却从不删除——实测单跑残留 6 条。只清本进程
+  登记过的路径，绝不按通配删 /tmp/code888-*；CfgBase 是共享夹具目录
+  （配置样本），单独登记一次、整目录回收。 }
+var
+  GTestTempPaths: array of string;
+  GTestTempSeq: Integer;
+
+function TrackTempPath(const APath: string): string;
 begin
-  Result := PathJoinN([GetTempDir, 'code888-cfg']);
+  SetLength(GTestTempPaths, Length(GTestTempPaths) + 1);
+  GTestTempPaths[High(GTestTempPaths)] := APath;
+  Result := APath;
 end;
 
+procedure CleanupTempPaths;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GTestTempPaths) do
+  begin
+    try
+      RemoveAll(GTestTempPaths[I]);
+    except
+    end;
+  end;
+  SetLength(GTestTempPaths, 0);
+end;
+
+{ 配置夹具目录：固定名（47 处引用同一目录），登记一次即可整目录回收。
+  注意登记本身是幂等的：同一路径被登记多次也只会多删几次（无害）。 }
+function CfgBase: string;
+begin
+  Result := TrackTempPath(PathJoinN([GetTempDir, 'code888-cfg']));
+end;
+
+{ tick 只有毫秒精度：同毫秒两次调用会撞名（连续用例的既有多处「再拼 tick」
+  写法尤其容易），补进程内序号保证唯一。 }
 function TmpRoot(const AName: string): string;
 begin
-  Result := PathJoin2(GetTempDir, 'code888-' + AName + '-' + IntToStr(GetTickCount64));
+  Inc(GTestTempSeq);
+  Result := TrackTempPath(PathJoin2(GetTempDir,
+    'code888-' + AName + '-' + IntToStr(GetTickCount64) + '-' +
+    IntToStr(GTestTempSeq)));
 end;
 
 procedure TestCliExits;
@@ -396,7 +432,8 @@ begin
     case 尾部 Result := 1 兜底曾覆盖 schema/daemon 的 Result := 0） }
   CheckEqual(Int64(0), Int64(RunCli(['server', 'schema'])), 'server schema -> 0');
   CheckEqual(Int64(0), Int64(RunCli(['server', 'schema', '--out',
-    PathJoin2(GetTempDir, 'code888-schema-test.json')])), 'server schema --out -> 0');
+    TrackTempPath(PathJoin2(GetTempDir,
+      'code888-schema-test.json'))])), 'server schema --out -> 0');
   CheckEqual(Int64(1), Int64(RunCli(['server', 'schema', '--bad'])), 'server schema unknown option -> 1');
   { B163 red: duplicate / explicit-empty --out must be strict usage errors
     (B161/B162 precedent); last-wins / empty-as-stdout silently is the bug }
@@ -1361,7 +1398,7 @@ begin
   CheckTrue(LC.CreateWorktree('restore-wt', 'HEAD', 'linked',
     WtId, WtPath, WtBase, WtFailed), 'create worktree: ' + WtFailed.Format);
   { 持久化会话，写 bind 事件（D19 真路径：LoadSession → ApplyBindFromEvents） }
-  Home := PathJoinN([GetTempDir, 'code888-restore-home-' + IntToStr(Seq)]);
+  Home := TrackTempPath(PathJoinN([GetTempDir, 'code888-restore-home-' + IntToStr(Seq)]));
   WKey := EncodeWorkspaceKey(RepoPath);
   Ts := '2026-08-16T00:00:00Z';
   Sess := TSession.Create('s-bound', RepoPath);
@@ -9897,7 +9934,7 @@ begin
   ClearHookLog;
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
-  TmpDir := TmpRoot('m10_bh') + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m10_bh');
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'budget', PermDefault);
 
@@ -10215,7 +10252,7 @@ begin
   ClearHookLog;
   ClearTools;
   CheckTrue(RegisterPhase3Tools, 'register phase 3');
-  TmpDir := TmpRoot('m10_deny') + IntToStr(GetTickCount64);
+  TmpDir := TmpRoot('m10_deny');
   MkdirAll(TmpDir, PermDirDefault);
   WriteFileText(PathJoinN([TmpDir, 'a.txt']), 'secret', PermDefault);
 
@@ -10622,7 +10659,8 @@ begin
       'canonical root = realpath(link)');
 
     Rt.Assembly.EnableSessionPersist(
-      PathJoinN([GetTempDir, 'code888-k6-home-' + IntToStr(GetTickCount64 mod 1000000)]),
+      TrackTempPath(PathJoinN([GetTempDir, 'code888-k6-home-' +
+        IntToStr(GetTickCount64 mod 1000000)])),
       EncodeWorkspaceKey('/ws/k6'));
     Rt.RunTurnText('read marker via link');
 
@@ -15017,6 +15055,7 @@ begin
     RemoveAll(HomeTmp);
   except
   end;
+  CleanupTempPaths;
   if not RanOk then
     Halt(1);
 end.

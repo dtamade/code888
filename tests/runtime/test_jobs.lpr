@@ -547,6 +547,32 @@ end;
   复用 HasToolRole/JobsConfirmHandler/ForceDirectories 既有单源）。 }
 procedure TestTurnFileLaneRead; forward;
 
+{ T-5：临时目录登记（同 T-1..T-4 单源纪律）。file-lane 夹具目录此前从不删除
+  ——实测单跑残留 1 个；只清本进程登记过的路径。 }
+var
+  GTestTempPaths: array of string;
+
+function TrackTempPath(const APath: string): string;
+begin
+  SetLength(GTestTempPaths, Length(GTestTempPaths) + 1);
+  GTestTempPaths[High(GTestTempPaths)] := APath;
+  Result := APath;
+end;
+
+procedure CleanupTempPaths;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GTestTempPaths) do
+  begin
+    try
+      RemoveAll(GTestTempPaths[I]);
+    except
+    end;
+  end;
+  SetLength(GTestTempPaths, 0);
+end;
+
 type
   TFileLaneProvider = class(TInterfacedObject, TLLMProvider)
   public
@@ -964,7 +990,8 @@ var
   TRs: TToolResultArray;
   R_, Q_, P_: Integer;
 begin
-  Root := '/tmp/code888-filelane-' + IntToStr(GetTickCount64 mod 1000000);
+  Root := TrackTempPath('/tmp/code888-filelane-' +
+    IntToStr(GetTickCount64 mod 1000000) + '-' + IntToStr(GetTickCount64));
   ForceDirectories(Root);
   Sess := TSession.Create('file-lane');
   Rt := TRuntime.Create;
@@ -1728,5 +1755,9 @@ begin
   T.Test('P3-bptui breakpoint list note+snapshot', @TestBreakpointListNoteSnapshot);
   T.Test('P3-bp-wire breakpoint turn wiring', @TestBreakpointTurnWiring);
   if not T.Run then
+  begin
+    CleanupTempPaths;
     Halt(1);
+  end;
+  CleanupTempPaths;
 end.
