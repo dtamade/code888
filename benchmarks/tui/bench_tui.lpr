@@ -263,7 +263,10 @@ var
   N: Integer;
 begin
   N := GAFrame.DiffInto(GBBuffer, GPatches);
-  GBackend.DrawPatchesN(GPatches, N);
+  { core 自 T2.4 起把 DrawPatchesN 收敛为 DrawPatches(APatches, ACount)（签名与
+    语义一致，只是去掉了 N 后缀）；本处是仓内唯一调用点，core 重命名后未同步
+    ⇒ bench-tui-bin 编译失败 ⇒ bench-check 整条门禁不可运行。 }
+  GBackend.DrawPatches(GPatches, N);
   GBackend.Flush;
   BenchBlackBoxInt64(GBackend.PendingLength);
   GBackend.DiscardPending;
