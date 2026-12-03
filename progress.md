@@ -18497,3 +18497,13 @@
 - **证据** —— `test_superset` **14/0/0**、跑前跑后 2→2 零增长；`make test-server` **RC=0、11 套全绿**、`/tmp` 零增长、`x` 行 0。
 - **顺带核实一处自身误读** —— 我一度以为用例数 12→14 被自己改了，实际 `test_superset` 一直是 14（日志里 `> code888.server.superset (14 tests)`），12 是我从别的套件那行看串了。**核数字要先定位它是哪个套件的。**
 - **本轮最终态** —— 清理本会话修复前遗留的全部 **1403 条 / 405MB** 历史残留后，从零起点跑完整 server + session 门禁，`/tmp/code888-*` **归零**。四刀（T-1..T-4b）覆盖 tests/server 六套件 + tests/session 主套件，临时 HOME 全部收敛到「登记 + 回收」。
+
+## Phase T-5 — phase1 / runtime 临时目录回收（测试基础设施，2026-12-03）
+
+- **范围** —— 承接 T-1..T-4b 未覆盖的两处：`tests/phase1`（48 处 tick 取模）与 `tests/runtime`（3 处）。实测单跑：`test_phase1` **6 条**、`test_runtime` **2 个 .toml**、`test_jobs` **1 个目录**、`test_checkpoint_wire` **8 条**（全 runtime 跑完暴露）。
+- **`test_phase1`（244 用例）** —— 与 T-2 的 `test_agent` 同族：`TmpRoot(AName)` 是真构造点（39 处调用），另有 4 处「先取根再拼 tick」的第二层目录、1 处固定名 `restore-home` + `Seq`、1 个 `schema-test.json`。全部收敛到 `TrackTempPath`；`CfgBase`（固定名 `code888-cfg`、47 处引用）也登记整目录回收。**声明顺序有坑**：`CfgBase` 在登记表之前定义 → `Identifier not found`，必须把登记表提到 `CfgBase` 之前。
+- **`tests/runtime`** —— `test_steer` 两个 `.toml`（文件不是目录）、`test_jobs` 一个 `file-lane` 目录、`test_checkpoint_wire` 四处 core `TempDir`（只建不删，与 T-4 第五种形态同族）。各自加 `TrackTempPath`/`CleanupTempPaths` 并在两条退出路径调用。
+- **一个命名坑** —— `tests/runtime/test_steer.lpr` 的产物名是 `test_runtime`（不是 `test_steer`），第一次 `make build/bin/test_steer` 直接报「无规则可制作目标」。**产物名与 lpr 名不同时要以 Makefile 为准。**
+- **证据（真跑）** —— `test_phase1` **244/0/0**、`test_runtime` 25/0、`test_jobs` 37/0、`test_checkpoint_wire` 7/0；`make test-runtime` **RC=0、15 套全绿**、跑前跑后 `/tmp/code888-*` **0 → 0**；静态门 `check-test-tempdir` / `check-modules` / `docs-check` / `git diff --check` 全绿。
+- **负控（两套件同时关回收）** —— `test_phase1` + `test_runtime` 的 `CleanupTempPaths` 首行 `Exit;` → 仍 **244/0 + 25/0**，但新增 **8 条**残留，并与我修的 8 处**一一对应**（cfg / k6-home / m10_bh / m10_deny / restore-home / sandbox-default.toml / sandbox-explicit.toml / schema-test.json）；逐条核对后精确删除，`sha256 -c` 恢复复绿。
+- **仍未覆盖** —— `benchmarks/**` 的 `TempDir('', 'code888_bench_*')`（bench 不是门测，优先级最低）。门测侧到本轮为止：tests/server 六套件、tests/session 主套件、tests/phase1、tests/runtime 全部收敛。
