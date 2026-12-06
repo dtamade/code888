@@ -18578,16 +18578,16 @@
 
 ## Phase T5.2 — 折叠与 sticky scroll（2026-12-06）
 
-- 时间：开始 2026-12-06 13:05，结束 2026-12-06 15:20（+0800）
+- 时间：开始 2026-12-06 13:05，结束 2026-12-06 19:50（+0800）
 - 目标：按 `docs/tui/remediation.md` T5.2 卡落地 core 折叠行区间、app 缩进/标记折叠、视口投影、sticky 头、Alt+B 折叠键与 path+hash 持久化；默认不折叠，未折叠文件行为与布局零变。
 - 关键设计对照（五仓固定 + 卡内 Vim/VS Code 语义）：
   - codex / opencode / grok-build / deepseek-harness / t3code：均无编辑器代码折叠或 sticky scroll 实现（grep 为零；opencode/deepseek 的 fold 只出现在文件树/表格/话题壳）→ **N/A**；不把文件树折叠当编辑器折叠。
   - Vim `za/zc/zo/zR` / VS Code sticky：借「缩进块 + marker、头部可见、内层最近头 sticky、一次折叠态持久化」；本仓非模态，裸 `z` 保持正文输入、Alt+Z 保持软换行，折叠命令改用 **Alt+B 前缀**（Alt+B a/c/o/R），在 CONTRACT §134 明确偏离理由。
 - 改动：
-  - **core**（worktree `nextPas/.worktrees/code888-t52-fold-20261206`，分支 `task/code888-core-fold-20261206`，commit `1a79fbf3b2`，**待合 main**）：
+  - **core**（worktree `nextPas/.worktrees/code888-t52-fold-20261206`，分支 `task/code888-core-fold-20261206`，commit `1a79fbf3b2`；**rebase 到当时 core main 后 FF 合入 main**）：
     - 新 L1 单元 `nextpas.core.text.fold`：`TFoldRange` 半开行区间 + `TFoldSet`（append/Normalize 去重、嵌套、`FoldUnder`、`HiddenAt`、`Next/PrevVisibleRow`、`VisibleRowCount`、`ProjectionRowOf/RowAtProjection` O(log n)、`StickyHeader`、`Adjust(Row,RemovedLines,InsertedLines)`、`CollapsedStartRows`）。容量增长 + 升序快路径；10k add/normalize 实测 1ms（10ms 门限）。
     - 注册 `core/docs/core-module-registry.md`；门测 `test_text_fold` 5/5（add/normalize、hidden/projection、nested/sticky、adjust、10k 1ms；heap 0）。
-  - **app**（worktree `.worktrees/wt-t52-fold-20261206`，分支 `task/t52-fold-20261206`，**待提交/待合 main**）：
+  - **app**（worktree `.worktrees/wt-t52-fold-20261206`，分支 `task/t52-fold-20261206`，commit `b4618c2f`；**已合 main（merge `26ee37f3`）**）：
     - 新 `code888.tui.editor.fold`（缩进/tab 宽 + `{$region`/`// region`/`#region` 标记生成；尾随空行不隐藏、空体不生成；manual；按 `TEditorEditSpan` 调整）与 `code888.tui.editor.foldkeys`（Alt+B 前缀 a/c/o/R；非命令键清前缀放行；折叠态上下移动按可见行）。
     - `editor.wrap/view`：`LayoutViewport`/`StepVisual`/`RowAtVisual`/`ByteAtPoint`/`ClampTop`/`ScrollPage` 跳过隐藏行；`TopRow` 语义保持文档行。
     - `session.editor`：sticky 覆盖层（顶部首行落在折叠体内时画最近头，不改视口容量/鼠标映射）；gutter 仅在存在已折叠范围时增 1 列显示 `▸`/`▾`（未折叠文件零布局变化）；打开/保存/关闭时写回折叠头行集。
@@ -18599,5 +18599,7 @@
   - `test_text_fold` **5/0/0**（10k add/normalize 1ms）；`test_editor_fold` **9/0/0**；`test_editor` **139/0/0**。
   - `make test-tui`（显式 core worktree）：**48 套 1462/0/0，RC=0**。
   - `FULL=1 make check`：**RC=0**（structure 16 严格+4 冻结、check-modules edges=3424、check-core 212/0、docs/duplication/test-tempdir/release-filter/core-negatives/turn-phase/web-ui 全绿；GEN 4174→4183）。
-- 结论：T5.2 功能闭环（core 行区间/投影/sticky + app 生成/键/视口/sticky/persist），未折叠文件与既有 TUI 套件零回归；core/app 两支留在独立 worktree，等待合并。
-- 下一步：合 core 支（复核 main 干净）→ 合 app 支 → main 全量复验 → 清理两个 worktree；随后 T5.3。
+  - **合 main 后复验**：`FULL=1 make test` **92 套 4003/0/6 RC=0**；`FULL=1 make check` **RC=0**；`make check-core` **212/0**（core `1a79fbf3b2`）；`make core-record` 刷新 `NEXTPAS_CORE.rev` 到 `1a79fbf3b2`。
+  - **清理**：app/core 任务 worktree 与分支各一已删除（合并后、主树验证通过）；core 仅保留其他会话自身的 worktree，未触碰。
+- 结论：T5.2 功能闭环（core 行区间/投影/sticky + app 生成/键/视口/sticky/persist），未折叠文件与既有 TUI 套件零回归；core/app 两支已分别合入各自 main（core `1a79fbf3b2`、app merge `26ee37f3`），合后全量与静态门全绿。
+- 下一步：两个任务 worktree/分支已清理（改动均已合并、主树验证通过），进入 T5.3。
