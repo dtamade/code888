@@ -18634,7 +18634,7 @@
 
 ## Phase T7.1 — 多文件补丁审阅/队列（2026-12-07）
 
-- 时间：开始 2026-12-07 00:05，结束 2026-12-07 01:30（+0800，任务支）
+- 时间：开始 2026-12-07 00:05，结束 2026-12-07 02:05（+0800）
 - 目标：按 `docs/tui/remediation.md` T7.1 卡补齐多文件 patch 审阅、逐 hunk 接受/拒绝、`SourceSessionId`、同文件串行/异文件并行、`BaseVersion` rebase 提示；单文件路径与既有 durable 行为零回归。
 - 关键设计对照（五仓固定 + 卡内语义）：
   - codex：`apply_patch` 流式工具 + 编辑审批，无多文件 hunk 审阅 UI → 借结构化 patch 输入，拒自动落盘。
@@ -18659,5 +18659,6 @@
   - `make test-tui`：**55 套 1517/0/0 RC=0**（AI 5 套已纳入嵌套回归）。
   - `FULL=1 make test`：**99 套 4058/0/6 RC=0**；`FULL=1 make check`：**RC=0**（structure/modules/allowlist/docs/duplication/core-negatives/web-ui 全绿）。
   - `check-editor-structure`（6878/257 冻结）、`check-modules`（edges=3430）、`tui-suites-check`（73）、`gen-test-count` 4208。
-- 结论：T7.1 多文件/队列/身份/rebase/逐文件 undo 闭环；单文件与既有编辑器路径零回归。待全量门与合并回填。
-- 下一步：`FULL=1 make test/check` → 合并 app main → 回填 main 哈希/全量 → 清理任务 worktree/分支。
+- 结论：T7.1 多文件/队列/身份/rebase/逐文件 undo 闭环；单文件与既有编辑器路径零回归。
+- 合后复验（2026-12-07 01:35–02:05）：app `9e090cc3` FF 入 main；`FULL=1 make test` **99 套 4058/0/6 RC=0**；`FULL=1 make check` **RC=0**；`test_editor_ai_patch` 12/12、`ai_queue` 2/2、`ai_review` 14/14、`ai_multifile` 5/5；`check-editor-ai-patch-ui` 真 PTY 全 True；`make check-core` 212/0（core `1a79fbf3b2`）。
+- 下一步：清理任务 worktree/分支；后续 T7.4 剩余（语义 diff/冲突、多 agent 同时提交面）或 T3.2 纯逻辑候选。
