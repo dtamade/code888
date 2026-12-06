@@ -8283,3 +8283,27 @@ cancelled / stop_reason），不能从瞬态状态推导。
 - core：`test_text_selection` 8/8（normalize/overlap/primary/替换/删除/跨行/clamp/cap/100 carets + heap 0）；`test_tui_widget_input_editor` 73/73（+4 批量/回滚/tag/嵌套）。
 - app：`test_editor` 139/139（+11 T5.1：basic/delete/select-next/cross-line/line-caret/collapse/copy-cut/render/key/mouse/100 carets；100 caret insert 实测 0ms，门限 2ms）。
 - 明确不做（本版）：多光标独立剪贴板/逐光标自动缩进/正则子选择/插件化；多集合 redo 恢复、跨多文件队列留 T5.3/T7.4。
+
+## 134. T5.2 折叠与 sticky scroll（2026-12-06 落地）
+
+> 状态：core + app 落地；默认不折叠，未开折叠的文件行为不变。设计单源：本节的区间/投影/键/持久化口径；实现单源：`nextpas.core.text.fold`（行区间）、`code888.tui.editor.fold`（生成/状态）、`code888.tui.editor.foldkeys`（键语义）、`editor.wrap/view`（视口投影）、`session.editor`（sticky/gutter/持久化接线）。
+
+### 134.1 core 行区间模型
+
+- `TFoldRange = (StartRow, EndRow, Collapsed, Kind)`，半开 `[StartRow, EndRow)`：头部行可见，折叠时隐藏 `StartRow+1 .. EndRow-1`；`EndRow <= StartRow+1` 不构成范围。范围可嵌套，任一折叠范围覆盖即隐藏。
+- `TFoldSet`：append + `Normalize`（排序、同区间去重、collapsed OR）；`FoldUnder`（头部优先、否则最内层包含）；`HiddenAt`；`NextVisibleRow/PrevVisibleRow`；`VisibleRowCount`；`ProjectionRowOf` / `RowAtProjection`（隐藏区间合并 + 前缀，O(log n) 查询）；`StickyHeader(ATopRow)` 取 `StartRow < top < EndRow` 的最近头部（开源范围也参与，覆盖 sticky 语义）；`Adjust(Row, RemovedLines, InsertedLines)` 按编辑行增量平移/截断/删除；`CollapsedStartRows` 供持久化。10k 范围 add+normalize 实测 1ms（10ms 门限）。
+- core 不依赖 buffer/marks：`IInputEditor` 不暴露私有 `TTextBuffer`，行增量是编辑面能共享的唯一事实；marks 仍用于持有 buffer 的字节锚点消费者，本卡不复制第二套锚点。
+
+### 134.2 app 生成与键
+
+- `editor.fold.TEditorFold`：从 `IInputEditor` 扫描行缩进（tab 按运行时 tab 宽）与标记（`{$region` / `// region` / `#region` 及对应 end）生成 `fkIndent` / `fkMarker` 范围；缩进块止于最后一个非空行，尾随空行不隐藏、空体不生成范围。`za` 语义在无范围时按当前缩进块生成 `fkManual`。
+- 键：**Alt+B 前缀** + `a`（切换）/`c`（折叠）/`o`（展开）/`R`（全展开）。本仓非 Vim 模态，裸 `z` 保持正文输入、Alt+Z 保持软换行切换，因此不采用裸 `za`；Alt+B 已被测试与文档钉住。
+- 折叠态上下移动按可见行走（跳过隐藏体）；`Esc`/普通导航/命令键不改变折叠集。`Alt+B` 前缀下单非命令键清前缀后照常处理。
+- 渲染：`editor.wrap/view` 的 `LayoutViewport`/`RowAtVisual`/`ByteAtPoint`/`ScrollPage`/`StepVisual` 全部跳过隐藏行；`session.editor` 在顶部首行落在折叠体内时覆盖绘制最近的 sticky 头（不改变视口容量/鼠标行映射）；gutter 仅在存在折叠范围时增加 1 列显示 `▸`/`▾`（未折叠文件零布局变化）。
+- 编辑调整：普通编辑把 `TEditorEditSpan` 的 `(Row, RemovedLines, InsertedLines)` 交给 `TFoldSet.Adjust`；整篇跨度（undo/redo/替换）重新生成并保留已折叠头行。尾随空行/空体规则保证无折叠文本（如普通无缩进文件）不产生范围。
+
+### 134.3 持久化与边界
+
+- 复用 `editor.navstate` 的会话 JSON：新增可选 `fold:[{p:path,h:contentHash,r:[startRow...]}]`，上限 64 文件 × 512 行；`EditorNavFoldPut/Get` 按 path 替换、hash 不符丢弃。页面在 Open 后按 path+hash 恢复折叠头行；Close/SaveFinished 刷新当前文件条目；nav JSON 由既有 loop 指纹 diff 落盘。
+- 明确边界：持久化是**会话级**（nav 桶），跨会话恢复不在本版；折叠只按缩进/标记/manual 生成，不做语法树/多行字符串/注释内部折叠；sticky 为单条覆盖层，不做多层 sticky；多缓冲切换保留折叠留 T5.3。
+- 门测：core `test_text_fold` 5/5（含 10k 1ms、heap 0）；app `test_editor_fold` 9/9（indent/marker/projection/sticky/render/key/persistence/page-persistence/adjust）；`test_editor` 139/139 与 `test-tui` 48 套全绿。

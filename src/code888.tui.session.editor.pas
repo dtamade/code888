@@ -38,6 +38,7 @@ uses
   nextpas.core.text.width,
   nextpas.core.text.ascii,
   nextpas.core.text.selection,
+  nextpas.core.checksum.fnv64,
   nextpas.core.json.builder,          { T6.3 L2b：completion params JSON }
   code888.version,
   code888.tui.app,
@@ -438,7 +439,8 @@ type
     { gutter：底色铺满（当前行 tint 贯穿）+ 右对齐行号（暗色；当前行主色）
       + E3-T8 变更标记（末列）。无分配十进制（栈缓冲）。 }
     procedure PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
-      const ABase: TStyle; AIsCursorRow, AChanged: Boolean);
+      const ABase: TStyle; AIsCursorRow, AChanged: Boolean;
+      AFoldMark: TFoldMark);
     { E3-T8 命中/括号 run 构建（行视图整段单位）：命中按半开字节区间与本
       视觉段求交 → 绝对显示列区间（裁剪到可见列窗），当前命中给出 run 下标；
       括号匹配只画本行的配对端（各 1 列）。 }
@@ -793,6 +795,9 @@ type
     { E3-T5 鼠标面（编辑页在场时右栏整块归本页）：左键按下落 caret 并记
       拖拽锚、左键拖动 = 锚→点选区、滚轮 = 页滚 kEditorWheelRows 行；
       头/脚行只吞不落点。带外返回 False（调用方照旧）。 }
+    function FoldHash: string;
+    procedure FoldRestore;
+    procedure FoldPersist;
     function ApplyMouse(AKind: TMouseEventKind; AButton: TMouseButton;
       AX, AY: Integer): Boolean; overload;
     { T4.2：ANowMs 显式透传版（TuiSession.ApplyMouse/Effect 从 loop 的
@@ -1306,6 +1311,7 @@ begin
     Exit;
   end;
   FEd.SetWrap(FOpts.Wrap);               { 启动期恒缺省 True = 旧行为 }
+  FoldRestore;                           { T5.2：path+hash 命中才恢复折叠 }
   FGitMarks.Clear;                       { T7.4 L1：新面由装配点重新推入 }
   { T4.6：跨文件跳转重入后恢复目标位置（OpenShape 会把新面 caret 置 0）。
     T6.3 L4b：行列优先（LSP 跨文件跳转只知道 line/character，目标文件打开后
@@ -1359,6 +1365,7 @@ end;
 
 procedure TEditorPageCtl.Close;
 begin
+  FoldPersist;                           { T5.2：关面前把折叠头行集写回 nav }
   FEd.Close;
   { T6.2 L2：关面即清诊断绑定与内容（跨文件不残留旧 URI 的 sign）。 }
   FDiag.ClearAll;
@@ -1855,6 +1862,32 @@ begin
   Result := LKind <> rkEmpty;
   { rkInternal（系统不可用/空）返回 False：调用方据此让 core 内建 Paste
     兜底，而不是把空串写进 buffer。 }
+end;
+
+function TEditorPageCtl.FoldHash: string;
+begin
+  if FEd.IsOpen then
+    Result := Fnv1a64HexStr(FEd.EditorContent)
+  else
+    Result := '';
+end;
+
+procedure TEditorPageCtl.FoldRestore;
+var
+  LRows: TNavFoldRows;
+begin
+  if (not FEd.IsOpen) or (FEd.Fold.Count = 0) then
+    Exit;
+  if EditorNavFoldGet(FNav, FEd.PathText, FoldHash, LRows) then
+    FEd.Fold.RestoreCollapsed(LRows);
+end;
+
+procedure TEditorPageCtl.FoldPersist;
+begin
+  if not FEd.IsOpen then
+    Exit;
+  EditorNavFoldPut(FNav, FEd.PathText, FoldHash,
+    FEd.Fold.CollapsedStartRows);
 end;
 
 function TEditorPageCtl.ApplyMouse(AKind: TMouseEventKind;
@@ -2446,7 +2479,10 @@ var
   LErr: string;
 begin
   if EditorNavStateFromJson(AJson, LNew, LErr) then
+  begin
     FNav := LNew;                      { 坏输入 fail-soft：原态不动 }
+    FoldRestore;                       { T5.2：恢复当前已开文件的折叠 }
+  end;
 end;
 
 function TEditorPageCtl.NavPending: TEditorNavPending;
@@ -5325,6 +5361,7 @@ begin
   FEd.SaveFinished(AOk, ANote);
   if AOk then
   begin
+    FoldPersist;                         { T5.2：保存后内容 hash 变了，刷新 }
     FExternalChanged := False;           { 自写覆盖盘面：外部变更提示解除 }
     { 保存成功行文（如备份说明）绑当前内容世代：下一次编辑即失效，页脚回到
       撤销/空闲变体（行文不跨内容残留）。 }
@@ -5369,10 +5406,14 @@ begin
 end;
 
 procedure TEditorPageCtl.PaintGutter(ABuf: TBuffer; ARow, AX, AGutW, ALine: Integer;
-  const ABase: TStyle; AIsCursorRow, AChanged: Boolean);
+  const ABase: TStyle; AIsCursorRow, AChanged: Boolean;
+  AFoldMark: TFoldMark);
 const
   { 变更标记：左细竖条（U+258E，1 显示列）。 }
   kChangeMark: array[0..2] of AnsiChar = #$E2#$96#$8E;
+  { T5.2 折叠标记（U+25B8 ▸ / U+25BE ▾，3 字节 1 显示列）。 }
+  kFoldCollapsed: array[0..2] of AnsiChar = #$E2#$96#$B8;
+  kFoldOpen: array[0..2] of AnsiChar = #$E2#$96#$BE;
 var
   LDigits: array[0..11] of AnsiChar;
   LN, LX, LNumW, LRight: Integer;
@@ -5393,16 +5434,30 @@ begin
   LRight := FOpts.GutterPad;
   if FOpts.SignColumn and (LRight < 1) then
     LRight := 1;
+  if AFoldMark <> fmNone then
+  begin
+    if AFoldMark = fmCollapsed then
+      ABuf.SetStringP(AX, ARow, @kFoldCollapsed[0], 3, 1,
+        FGutterStyle)
+    else
+      ABuf.SetStringP(AX, ARow, @kFoldOpen[0], 3, 1,
+        FGutterStyle);
+  end;
   if FOpts.LineNumbers then
   begin
     LNumW := AGutW - LRight;
+    if AFoldMark <> fmNone then
+      Dec(LNumW);
     if LNumW < 1 then
       LNumW := 1;
     LN := EditorDecToChars(ALine + 1, @LDigits[0]);
     { 右对齐到行号区末列（防御：位数超出槽宽时截高位，不越进 pad/正文）。 }
     if LN > LNumW then
       LN := LNumW;
-    LX := AX + LNumW - LN;
+    LX := AX;
+    if AFoldMark <> fmNone then
+      Inc(LX);
+    Inc(LX, LNumW - LN);
     if LX < AX then
       LX := AX;
     if AIsCursorRow and FOpts.CursorLine then
@@ -5643,8 +5698,12 @@ begin
   if AGutW > 0 then
   begin
     if AView.FirstSeg then
-      PaintGutter(ABuf, ARow, AX, AGutW, ALine, LBase, AIsCursorRow,
-        FEd.Changed(ALine))
+      if FEd.Fold.HasCollapsed then
+        PaintGutter(ABuf, ARow, AX, AGutW, ALine, LBase, AIsCursorRow,
+          FEd.Changed(ALine), FEd.Fold.HeaderMark(ALine))
+      else
+        PaintGutter(ABuf, ARow, AX, AGutW, ALine, LBase, AIsCursorRow,
+          FEd.Changed(ALine), fmNone)
     else if AIsCursorRow and FOpts.CursorLine then
       ABuf.FillRect(TRect.Make(AX, ARow, AGutW, 1), ' ',
         FCurrentRowStyle)
@@ -5955,6 +6014,8 @@ var
   LHead, LNote, LPath, LExtNote: string;
   FOutlineCrumbNow: string;   { T6.3 L7b：本帧 breadcrumb（页头缓存键） }
   LView: TEditorVisualRow;
+  LStickyView: TEditorVisualRow;
+  LStickyRow: Integer;
   LMulti: TTextSelectionSet;
   LP: PAnsiChar;
   LLen: Integer;
@@ -6003,6 +6064,8 @@ begin
     E3-T5 起本函数即鼠标列寻址的减项口径（单源）。E3-T6 起正文宽也是 wrap
     断行与水平跟随的基准。E4：行号/符号列/pad 由解析终值决定（缺省同 E3）。 }
   LGutW := EditorGutterWidthFor(LWidth, LLineCount, FOpts);
+  if FEd.Fold.HasCollapsed then
+    Inc(LGutW);
   FGutW := LGutW;
   LBodyW := LWidth - LGutW;
   if LBodyW < 1 then
@@ -6048,6 +6111,9 @@ begin
   if System.Length(FViewRows) < LRows then
     System.SetLength(FViewRows, LRows);
   LViewCount := FEd.LayoutViewport(LWrapCols, LRows, FViewRows);
+  LStickyRow := -1;
+  if FEd.Fold.Count > 0 then
+    LStickyRow := FEd.Fold.StickyHeader(FEd.TopRow);
   { 视口末行以下：文件不足一屏（或 wrap 段数收缩）时整段保持正文底（无行号、
     无旧字）。这是整块铺底之外唯一需要按帧清底的正文区域。 }
   if LViewCount < LRows then
@@ -6179,6 +6245,21 @@ begin
     PaintLine(ABuf, Integer(ALayout.Side.Y) + 1 + LI, Integer(ALayout.Side.X),
       LWidth, LGutW, LView.Row, LView.RowStart,
       LCursorByte, LColOff, LView, LView.Row = LCursorRow);
+  end;
+  { T5.2 sticky 头：视口顶部落在已折叠区间体内时，用最近的 fold 头覆盖
+    首条正文行（渲染覆盖，不改视口容量/鼠标行映射）。 }
+  if LStickyRow >= 0 then
+  begin
+    LStickyView := Default(TEditorVisualRow);
+    LStickyView.Row := LStickyRow;
+    LStickyView.RowStart := Integer(FEd.Editor.LineStart(LStickyRow));
+    FEd.LineView(LStickyRow, LP, LLen);
+    LStickyView.ByteTo := LLen;
+    LStickyView.FirstSeg := True;
+    LStickyView.LastSeg := True;
+    PaintLine(ABuf, Integer(ALayout.Side.Y) + 1, Integer(ALayout.Side.X),
+      LWidth, LGutW, LStickyRow, LStickyView.RowStart, -1, 0, LStickyView,
+      False);
   end;
   { E5 补全弹层：正文之后、页脚之前（不越页脚行）。 }
   CompRender(ABuf, ALayout, LRows, LGutW);

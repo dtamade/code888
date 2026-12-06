@@ -109,6 +109,7 @@ begin
     FTopRow := LMax;
   if FTopRow < 0 then
     FTopRow := 0;
+  if FFold.Count > 0 then FTopRow := FFold.ClampVisibleRow(FTopRow, LineCount);
 end;
 
 function TEditorViewBase.ScrollMargin(AVisibleRows: Integer): Integer;
@@ -126,6 +127,7 @@ procedure TEditorViewBase.FollowCursor(AVisibleRows, ACursorRow: Integer);
 var
   LMargin: Integer;
 begin
+  if (FFold.Count > 0) and FFold.HiddenAt(ACursorRow) then ACursorRow := FFold.PrevVisibleRow(ACursorRow);
   if not FPagePinned then
   begin
     FTopRow := EditorPageTop(ACursorRow, FTopRow, AVisibleRows);
@@ -160,7 +162,22 @@ begin
   if not FWrap then
   begin
     LBeforeRow := FTopRow;
-    Inc(FTopRow, ADelta);
+    LRow := FTopRow;
+    if ADelta > 0 then
+      for LI := 1 to ADelta do
+      begin
+        if LRow > LineCount - 1 then
+          Break;
+        LRow := FFold.NextVisible(LRow);
+      end
+    else if ADelta < 0 then
+      for LI := 1 to -ADelta do
+      begin
+        if LRow <= 0 then
+          Break;
+        LRow := FFold.PrevVisible(LRow);
+      end;
+    FTopRow := LRow;
     ClampTop(AVisibleRows);
     Exit(FTopRow <> LBeforeRow);
   end;
@@ -280,6 +297,7 @@ begin
     Exit;
   ClampTopVisual(ACols);
   LRow := FTopRow;
+  if FFold.HiddenAt(LRow) then LRow := FFold.NextVisible(LRow);
   LSeg := FTopSeg;
   while (Result < ACapacity) and (LRow <= LineCount - 1) do
   begin
@@ -329,7 +347,7 @@ begin
       Inc(Result);
       Inc(LSeg);
     end;
-    Inc(LRow);
+    LRow := FFold.NextVisible(LRow);
     LSeg := 0;
   end;
   { wrap 关：横向偏移随内容缩短回钳（只在已滚动时付一次可见行扫描）。 }
@@ -362,14 +380,15 @@ begin
     ACols := 1;
   if not FWrap then
   begin
-    if AVisual > LineCount - 1 then
+    if AVisual >= FFold.VisibleRowCount(LineCount) then
       Exit;
-    ARow := AVisual;
+    ARow := FFold.RowAtProjection(AVisual, LineCount);
     Exit(True);
   end;
   ARow := 0;
   while ARow < LineCount do
   begin
+    if FFold.HiddenAt(ARow) then begin ARow := FFold.NextVisible(ARow); Continue; end;
     LCount := WrapPrefixOf(ARow, ACols, AVisual + 1, LBreaks, LCols,
       LComplete);
     if not LComplete then
@@ -380,7 +399,7 @@ begin
       Exit(True);
     end;
     Dec(AVisual, LCount);
-    Inc(ARow);
+    ARow := FFold.NextVisible(ARow);
   end;
 end;
 
@@ -599,7 +618,8 @@ begin
     Result := LineStartByte(LRow) + LSegStart + LRel;
     Exit;
   end;
-  LRow := FTopRow + AY;
+  LRow := FFold.RowAtProjection(FFold.ProjectionRowOf(FTopRow) + AY,
+    LineCount);
   if LRow < 0 then
     LRow := 0
   else if LRow > LineCount - 1 then
