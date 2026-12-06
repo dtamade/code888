@@ -77,10 +77,14 @@ UNITS = [
 # caret/scroll/fold 仍由 TEditorFile+decor 持有；页控只做组合与键路。
 # 基线同步到 6821L/252M，之后继续只许减。此前 T5.2 复核（6363/237）保留
 # 为历史。
+# 2026-12-07 T7.1 复核：session.editor +57 行 / +5 方法（多文件补丁接线：
+# 每文件 DocVersion 随缓冲保存/恢复、BufferPath/Content/DocVersion/ReadOnly
+# 与 FindBuffer 读面；多文件解析/队列/审阅/应用在 ai.patch/ai.queue/ai.review，
+# 页控只做缓冲读写与切换）。基线同步到 6878L/257M，之后继续只许减。
 FROZEN = {
     "src/code888.tui.session.editor.pas": {
-        "max_lines": 6821,
-        "max_methods": 252,
+        "max_lines": 6878,
+        "max_methods": 257,
     },
     # 审计 R999 L0#2：两个 >800 行的纯内核单元此前完全未被结构门覆盖。
     # 它们各自是单一职责决策单源（补全+参数提示 / 查找匹配），拆开会把

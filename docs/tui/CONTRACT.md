@@ -8346,3 +8346,50 @@ cancelled / stop_reason），不能从瞬态状态推导。
 - 页控：`test_editor_buffers_page` 5/5（10 文件内容/undo/caret/scroll/fold/dirty 隔离与 100 次切换 p95=0ms；tab 标签/活动/dirty/键/脏关闭二次确认/干净关闭；LRU 淘汰与全脏拒绝；页级恢复 round-trip + 缺失/内容变更 note；真实 `TuiSession` 的 nav JSON 出口/回灌 round-trip）。`test_editor` 139/139。
 - 真 PTY：`tests/tui/pty/editor-buffers.yaml` 驱动 `build/bin/editor_probe <a> --buffers <b>`，断言 `tabs=2`、活动/下一个/回退路径、两个标签与活动 `[label ●]`、内容隔离；`make check-tui-pty-fast` 两次均 PASS（4 场景/轮）。
 - 结构门：`editor.buffers` 进严格 800L/40M 档；`session.editor` 经 **复核 re-freeze** 至 6821L/252M（多缓冲接线 +458L/+15M），纯状态已下沉注册表，后续继续只许减。
+
+## 136. T7.1 多文件补丁审阅、队列与逐文件应用（2026-12-07 落地）
+
+> 状态：app-only 落地（零 core 改动）；单文件审阅路径保持。设计单源：本节的提案/队列/预检/应用口径；实现单源：`editor.ai.patch`（提案集/解析/应用）、`editor.ai.queue`（同路径串行/异路径并行）、`editor.ai.review`（多文件审阅状态机）、`session.editor`（每文件 DocVersion + 缓冲读面）、`tui.loop`（开审阅/读基线/逐文件落 buffer）。
+
+### 136.1 提案模型与身份
+
+- `TEditorAiProposal`（单文件）新增 `ProposalId: Int64`、`SourceSessionId: string`；保留 `Path/BaseVersion/BaseText/Hunks/Count/IsCreate/IsDelete`。
+- 多文件：`TEditorAiBaseFile{Path, ResolvedPath, Text, Version}` 由调用方按 patch 目标提供；`TEditorAiFileProposal` 每文件一条，`Path` 为 patch 路径（展示/匹配），`ResolvedPath` 为实际打开/读盘路径，`SourceSessionId` 逐文件落账；`TEditorAiProposalSet{ProposalId, SourceSessionId, Files[], Count}`。
+- 帽：单次审阅 ≤ **16 文件**、≤ **256 hunk**（工具层自身 32 文件帽）；单文件解析仍只接受 1 文件（旧 API 的多文件明确拒绝，引导到多文件入口）。
+- 解析 fail-soft：空 patch/畸形/无 hunk/路径缺席/超帽 → False + 具名原因；每个 patch 目标必须在基线表中精确命中，缺基线点名目标路径，绝不静默丢文件。
+
+### 136.2 队列与并发语义
+
+- `editor.ai.queue.TEditorAiProposalQueue` 纯状态：条目 `(ProposalId, Path, SourceSessionId, State)`；`Ready(i)` = pending 且同 `Path` 之前无 pending。
+- **同路径串行**：前一条未 `Resolve` 时后一条不 ready；**异路径并行**：彼此无前序依赖，均 ready。`Resolve(i, applied/rejected)` 推进一次；拒绝也推进（不丢条目）。
+- 应用侧 `EditorAiProposalSetApply` 用该队列迭代 ready 条目：同路径前序成功条目会把「当前正文 + 版本 +1」传给后一条；跨路径独立预检。多 agent 提交面（UI 同时排队多个来源）留 T7.4，本卡落纯队列与应用调度。
+
+### 136.3 审阅面与键
+
+- `TEditorAiReviewCtl.OpenMulti(patchText, bases, proposalId, sourceSessionId)`：解析集 → 按文件顺序展平 hunk → 复用 `tui.review.TReviewState`（默认全选、空格/Tab 切换、j/k 上下、y 应用、n 拒绝、Esc 中止）；行帽 400 仍 fail-closed（超帽拒绝打开，避免未审阅 hunk 被应用）。
+- `Title`：多文件 `补丁审阅 · N 文件 · M hunk`；单文件保持 `补丁审阅 · M hunk`。行仍逐 hunk 显示 `FileNew`，用户可分辨文件。
+- `AcceptedForFile(i)` 按文件 hunk 计数切分全局 accepted 位；`Key` 在集合模式只产出 `earApplySet`（接受）或 `earRejected/earAborted`，实际落 buffer 由 loop 统一执行。
+- 身份闸：`SourceSessionId` 与当前会话 id 均非空且不等 → `earStale` + `会话已切换（提案来自 …）`，零应用；单文件路径闸保持（多文件跳过路径闸，由逐文件 BaseText/BaseVersion 预检兜底）。
+- 页脚键位单源 `kEditorAiReviewFooter` 不变。
+
+### 136.4 逐文件应用
+
+- 基线收集（loop）：每个 patch 目标先找页内缓冲（精确路径或唯一后缀匹配），命中则用**缓冲正文 + 每文件 `DocVersion`**（T5.3 起切换不丢版本）；未命中则经 `IWorkspacePort.ReadFileText` 读盘并按开面同源 `FileShapeDecode` 归一；新建文件缺失 = 空基线；只读目标/读失败具名拒绝。
+- 应用预检：`EditorAiProposalSetApply` 对每个 accepted 文件要求 `当前正文 = BaseText` ∧ `当前版本 = BaseVersion`；不匹配 → `文件内容已变更/版本已变更（path），请 rebase 后重新生成补丁`。异文件独立预检；同路径队列串行推进。
+- 提交：只有全部 accepted 文件预检 Ok 才整体提交（all-or-nothing）；逐文件确保缓冲存在（未开则经 `EditorOpen` 建面）→ `SwitchBuffer` → `ApplyText`（core `ReplaceContent`，**每文件单撤销步**）→ 恢复原活动缓冲。任一步失败回 `部分应用失败 · 原因`，已落文件保留各自 undo。
+- 新建/删除：新建缺失文件按空基线建 buffer 后写入；删除补丁把 buffer 写成空文本（**不 unlink 磁盘**，保存仍由用户 Ctrl+S 决定）。多文件应用不是跨文件全局单撤销步。
+
+### 136.5 五仓对照（2026-12-07）
+
+- `codex`：`apply_patch` 流式工具 + 编辑审批，但无「多文件 hunk 审阅/逐 hunk 接受」UI → 借其结构化 patch 输入；拒其自动落盘。`opencode`：工具面 patch/审批为主，无同形 hunk 审阅 → N/A。`deepseek-harness`：无编辑器 patch 审阅 → N/A。
+- `grok-build`：pager 有 `DiffHunk`/`SetHunkTrackerMode` 逐 hunk 跟踪与设置；借「hunk 级身份/跟踪」语义，拒其设置项默认全 dirty 的自动应用。`t3code`：ACP schema 有 `applyPatch` 方法与 patch review 相关设置/源控 hunk 解析；借结构化 applyPatch 与 review 入口，拒其 web 远端架构。
+- 本仓选择：提案集 + 纯队列 + 逐文件 base 闸 + buffer 事务；不引入第二套 patch 算法（`tools.patch` 单源）或第二套审阅状态机（`tui.review` 单源）。
+
+### 136.6 门测与边界
+
+- `test_editor_ai_patch` 12/12：单文件旧矩阵 + 多文件解析/应用、混合接受、版本/内容 rebase、同路径串行、缺基线、全拒绝、1000 行两文件应用 ≤50ms（实测 1ms）。
+- `test_editor_ai_queue` 2/2：同路径串行/异路径并行、拒绝推进、边界 fail-soft、身份保留。
+- `test_editor_ai_review` 14/14：旧矩阵 + 多文件标题/行/默认全选/`AcceptedForFile` 切分/会话闸/缺基线。
+- `test_editor_ai_multifile` 5/5：真实 `TuiSession` + `TuiAppLoop` 开审阅/真实 `y` 键路 → 两文件应用与各自单撤销步、版本漂移 rebase 且零文件改动、会话切换 stale、未打开目标经工作区窄口读盘后自动开 buffer、单文件走集合路径。
+- `test_editor_buffers_page` 5/5（每文件 DocVersion 切换不丢）；`test_editor` 139/139；`test_loop` 151/151；`test_editor_commands` 7/7（内置 27 项）；`check-editor-ai-patch-ui` 真 PTY PASS；`make test-tui` 55 套 1517/0/0；`FULL=1 make test` 99 套 4058/0/6、`FULL=1 make check` RC=0。
+- 明确边界：多文件提交不是跨文件单撤销步；删除补丁不 unlink 磁盘；TUI 同一时刻只开一个审阅面（多 agent 同时排队提交面归 T7.4）；语义三方 diff/冲突合并仍归 T7.4。

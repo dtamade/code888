@@ -341,6 +341,8 @@ type
       loop 泵经 `EditorFile` 直取态机（HighlightActive/QueuePtr/JobRec/
       AcceptJob/Frontier/AcceptAdvance），本类只留转发 + effect 出口。 }
     FEditorCtl: TEditorPageCtl;
+    { T7.1：当前快照会话 id（SourceSessionId 闸的当前值）。 }
+    FSessionId: string;
     { R998：外观开关的当前解析终值（launch 注入时写，命令切换时读改写；
       页控冻结基线「只许减」，故状态放会话层，零页控改动）。 }
     FEditorOpts: TTuiEditorOptions;
@@ -809,6 +811,17 @@ type
     procedure EditorSetKeyTable(ATable: TEditorKeyTable);
     { T5.3：缓冲恢复读钩子（loop 注入 IWorkspacePort.ReadFileText 包装）。 }
     procedure EditorSetBufferReadHook(AHook: TEditorBufferReadFn);
+    { T7.1 多文件补丁：按缓冲读路径/正文/每文件版本 / 切换前台。 }
+    function EditorBufferCount: Integer;
+    function EditorBufferPathAt(AIndex: Integer): string;
+    function EditorBufferContentAt(AIndex: Integer): string;
+    function EditorBufferDocVersionAt(AIndex: Integer): Int64;
+    function EditorBufferReadOnlyAt(AIndex: Integer): Boolean;
+    function EditorFindBuffer(const APath: string): Integer;
+    function EditorSwitchBuffer(AIndex: Integer): Boolean;
+    function EditorActiveBufferIndex: Integer;
+    { 当前快照会话 id（无快照 = ''；T7.1 SourceSessionId 闸的当前值）。 }
+    function SessionId: string;
     function EditorKeyTable: TEditorKeyTable;
     function EditorDirtyKind: Integer;
     { T4.6 编辑器导航态会话出口：JSON 快照 / 回灌（纯转存到 FEditorCtl，
@@ -1479,6 +1492,7 @@ end;
 
 procedure TuiSession.SetSnapshot(const ASnap: TSessionSnapshot);
 begin
+  FSessionId := ASnap.Id;
   { P3-bptui：快照消息留存（断点调用选择器候选派生源；引用换出整代；
     快跳路径亦换装——候选须与屏上同代，否则 picker 指旧调用）。 }
   FMsgs := Copy(ASnap.Messages, 0, Length(ASnap.Messages));
@@ -4172,6 +4186,67 @@ procedure TuiSession.EditorSetBufferReadHook(AHook: TEditorBufferReadFn);
 begin
   if FEditorCtl <> nil then
     FEditorCtl.SetBufferReadHook(AHook);
+end;
+
+function TuiSession.EditorBufferCount: Integer;
+begin
+  if FEditorCtl = nil then
+    Exit(0);
+  Result := FEditorCtl.BufferCount;
+end;
+
+function TuiSession.EditorBufferPathAt(AIndex: Integer): string;
+begin
+  if FEditorCtl = nil then
+    Exit('');
+  Result := FEditorCtl.BufferPathAt(AIndex);
+end;
+
+function TuiSession.EditorBufferContentAt(AIndex: Integer): string;
+begin
+  if FEditorCtl = nil then
+    Exit('');
+  Result := FEditorCtl.BufferContentAt(AIndex);
+end;
+
+function TuiSession.EditorBufferDocVersionAt(AIndex: Integer): Int64;
+begin
+  if FEditorCtl = nil then
+    Exit(0);
+  Result := FEditorCtl.BufferDocVersionAt(AIndex);
+end;
+
+function TuiSession.EditorBufferReadOnlyAt(AIndex: Integer): Boolean;
+begin
+  if FEditorCtl = nil then
+    Exit(True);
+  Result := FEditorCtl.BufferReadOnlyAt(AIndex);
+end;
+
+function TuiSession.EditorFindBuffer(const APath: string): Integer;
+begin
+  if FEditorCtl = nil then
+    Exit(-1);
+  Result := FEditorCtl.FindBuffer(APath);
+end;
+
+function TuiSession.EditorSwitchBuffer(AIndex: Integer): Boolean;
+begin
+  if FEditorCtl = nil then
+    Exit(False);
+  Result := FEditorCtl.SwitchBuffer(AIndex);
+end;
+
+function TuiSession.EditorActiveBufferIndex: Integer;
+begin
+  if FEditorCtl = nil then
+    Exit(-1);
+  Result := FEditorCtl.ActiveBufferIndex;
+end;
+
+function TuiSession.SessionId: string;
+begin
+  Result := FSessionId;
 end;
 
 function TuiSession.EditorKeyTable: TEditorKeyTable;

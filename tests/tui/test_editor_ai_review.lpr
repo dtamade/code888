@@ -441,6 +441,102 @@ begin
   end;
 end;
 
+procedure TestMultiFileOpenAndAcceptedMapping;
+const
+  kMulti =
+    '--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+A'#10 +
+    '--- a/y'#10'+++ b/y'#10'@@ -1,1 +1,1 @@'#10'-c'#10'+C'#10;
+var
+  Bases: TEditorAiBaseFileArray;
+  C: TEditorAiReviewCtl;
+  D: Boolean;
+  R: TStringArray;
+  A0, A1: TEditorAiAcceptArray;
+begin
+  SetLength(Bases, 2);
+  Bases[0].Path := 'x'; Bases[0].ResolvedPath := 'w/x.pas';
+  Bases[0].Text := 'a'#10; Bases[0].Version := 3;
+  Bases[1].Path := 'y'; Bases[1].ResolvedPath := 'w/y.pas';
+  Bases[1].Text := 'c'#10; Bases[1].Version := 4;
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckTrue(C.OpenMulti(kMulti, Bases, 77, 'sess-a'),
+      'multi-file review opens: ' + C.Reason);
+    CheckTrue(C.IsOpen, 'panel open');
+    CheckTrue(C.IsMultiFile, 'multi-file mode');
+    CheckEqual(Int64(2), Int64(C.FileCount), 'two files');
+    CheckEqual(Int64(2), Int64(C.HunkCount), 'two hunks');
+    CheckTrue(C.SourceSessionId() = 'sess-a', 'source session kept');
+    CheckTrue(Pos('2 文件', C.Title) > 0, 'title names files: ' + C.Title);
+    R := C.Rows;
+    CheckTrue(Pos('x', R[0]) > 0, 'row0 names file x');
+    CheckTrue(C.FileAt(1).Path = 'y', 'file1 path y');
+    A0 := C.AcceptedForFile(0);
+    A1 := C.AcceptedForFile(1);
+    CheckTrue(A0[0] and A1[0], 'default all accepted per file');
+
+    { 光标移到第二个文件，反选；接受只发 earApplySet，由 loop 逐文件落。 }
+    C.Key(rkDown, 0, D, '', 'sess-a');
+    C.Key(rkToggle, 0, D, '', 'sess-a');
+    CheckFalse(D, 'toggle is not a decision');
+    CheckTrue(C.Key(rkAccept, 0, D, '', 'sess-a'), 'accept consumed');
+    CheckTrue(D, 'accept decided');
+    CheckEqual(Int64(Ord(earApplySet)), Int64(Ord(C.Outcome)),
+      'multi accept requests set apply');
+    CheckTrue(C.LastDecision() = rdAccept, 'last decision accept');
+    CheckFalse(C.IsOpen, 'panel closed after decision');
+    A0 := C.AcceptedForFile(0);
+    A1 := C.AcceptedForFile(1);
+    CheckTrue(A0[0], 'file0 hunk accepted');
+    CheckFalse(A1[0], 'file1 hunk rejected');
+  finally
+    C.Free;
+  end;
+end;
+
+procedure TestMultiFileSessionGateAndFailSoft;
+const
+  kMulti =
+    '--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+A'#10 +
+    '--- a/y'#10'+++ b/y'#10'@@ -1,1 +1,1 @@'#10'-c'#10'+C'#10;
+var
+  Bases: TEditorAiBaseFileArray;
+  C: TEditorAiReviewCtl;
+  D: Boolean;
+begin
+  SetLength(Bases, 2);
+  Bases[0].Path := 'x'; Bases[0].ResolvedPath := 'w/x.pas';
+  Bases[0].Text := 'a'#10; Bases[0].Version := 0;
+  Bases[1].Path := 'y'; Bases[1].ResolvedPath := 'w/y.pas';
+  Bases[1].Text := 'c'#10; Bases[1].Version := 0;
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckTrue(C.OpenMulti(kMulti, Bases, 1, 'sess-a'), 'open: ' + C.Reason);
+    CheckTrue(C.Key(rkAccept, 0, D, '', 'sess-b'), 'key consumed');
+    CheckTrue(D, 'session mismatch decides');
+    CheckEqual(Int64(Ord(earStale)), Int64(Ord(C.Outcome)),
+      'cross-session proposal stale');
+    CheckTrue(Pos('会话已切换', C.Reason) > 0, 'reason names session: ' + C.Reason);
+    CheckFalse(C.IsOpen, 'panel closed after stale');
+  finally
+    C.Free;
+  end;
+
+  { 缺少基线必须具名拒绝，不能静默少文件。 }
+  SetLength(Bases, 1);
+  Bases[0].Path := 'x'; Bases[0].ResolvedPath := 'w/x.pas';
+  Bases[0].Text := 'a'#10; Bases[0].Version := 0;
+  C := TEditorAiReviewCtl.Create;
+  try
+    CheckFalse(C.OpenMulti(kMulti, Bases, 2, 'sess-a'),
+      'missing base refused');
+    CheckTrue(Pos('缺少基线', C.Reason) > 0, 'reason names base: ' + C.Reason);
+    CheckFalse(C.IsOpen, 'stays closed');
+  finally
+    C.Free;
+  end;
+end;
+
 var
   T: TTestSuite;
 begin
@@ -456,6 +552,8 @@ begin
   T.Test('apply to real buffer + single undo (T7.1 L2)', @TestApplyToRealBuffer);
   T.Test('auto source from session assistant (T7.1 L3)', @TestAutoSourceFromSession);
   T.Test('multi-file fail-closed (T7.1 boundary)', @TestMultiFileFailClosedOnAutoSource);
+  T.Test('multi-file accepted mapping (T7.1)', @TestMultiFileOpenAndAcceptedMapping);
+  T.Test('multi-file session gate/fail-soft (T7.1)', @TestMultiFileSessionGateAndFailSoft);
   T.Test('1000-line patch render cap (T7.1 perf)', @TestThousandLinePerformance);
   if not T.Run then
     Halt(1);

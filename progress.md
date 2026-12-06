@@ -18631,3 +18631,33 @@
 - 结论：T5.3 功能闭环，单文件/tab 键路之外既有行为零回归；app 任务支 `774dada7` 已 FF 合入 main，合后全量与静态门全绿。
 - 合后复验（2026-12-06 23:20–23:55）：`FULL=1 make test` **94 套 4014/0/6 RC=0**；`FULL=1 make check` **RC=0**；`make check-tui-pty-fast` **4/4 PASS**（含 `editor-buffers` 与 3 个单文件场景）；`test_editor` **139/0/0**；`make check-core` **212/0**（core `1a79fbf3b2`）。
 - 下一步：清理任务 worktree/分支（改动已合并、main 验证通过）；后续进入 T7.1 多文件队列或 T3.2 纯逻辑候选。
+
+## Phase T7.1 — 多文件补丁审阅/队列（2026-12-07）
+
+- 时间：开始 2026-12-07 00:05，结束 2026-12-07 01:30（+0800，任务支）
+- 目标：按 `docs/tui/remediation.md` T7.1 卡补齐多文件 patch 审阅、逐 hunk 接受/拒绝、`SourceSessionId`、同文件串行/异文件并行、`BaseVersion` rebase 提示；单文件路径与既有 durable 行为零回归。
+- 关键设计对照（五仓固定 + 卡内语义）：
+  - codex：`apply_patch` 流式工具 + 编辑审批，无多文件 hunk 审阅 UI → 借结构化 patch 输入，拒自动落盘。
+  - opencode / deepseek-harness：工具面 patch/审批为主，无同形 hunk 审阅 → N/A。
+  - grok-build：pager `DiffHunk`/`SetHunkTrackerMode` 逐 hunk 跟踪 → 借 hunk 身份/跟踪，拒默认全 dirty 自动应用。
+  - t3code：ACP `applyPatch` schema + patch review 设置/源控 hunk 解析 → 借结构化 applyPatch/review 入口，拒 web 远端架构。
+  - 本仓：提案集 + 纯队列 + 每文件 base 闸 + buffer 事务；复用 `tools.patch` 与 `tui.review` 单源，不造第二套。
+- 改动（worktree `.worktrees/wt-t71-multifile-20261207`，分支 `task/t71-multifile-20261207`，基线 main `64ff4cfb`）：
+  - 新 `src/code888.tui.editor.ai.queue.pas`：纯队列（同路径前序 pending 阻塞、异路径并行、Resolve applied/rejected、身份保留）。
+  - `editor.ai.patch`：`ProposalId`/`SourceSessionId`；`TEditorAiBaseFile`/`TEditorAiFileProposal`/`TEditorAiProposalSet`；16 文件/256 hunk 帽；多文件解析缺基线点名；`EditorAiProposalSetApply` 逐文件正文+版本闸、同路径串行推进、per-file 结果（rebase 文案）。
+  - `editor.ai.review`：`OpenMulti` 展平多文件 hunk；`IsSetMode/ProposalSet/AcceptedForFile/FileAt/LastDecision/SourceSessionId`；多文件标题；集合接受发 `earApplySet`；会话身份闸。
+  - `session.editor`：`TEditorBufferEntry.DocVersion` 随缓冲保存/切换恢复；`BufferPathAt/ContentAt/DocVersionAt/ReadOnlyAt/FindBuffer` 读面；`OnEdEdit` 同步版本。
+  - `session`：`SessionId`、`EditorBuffer*`、`EditorSwitchBuffer`、`EditorActiveBufferIndex` 转发。
+  - `tui.loop`：`EditorAiResolveTarget`（缓冲优先/读盘解码/create 空基线/只读拒）+ `EditorAiCollectBases` + `EditorAiApplySet`（全量预检→逐文件 Open/Switch/ApplyText→恢复原前台→partial/成功 hint）+ `EditorAiPatchOpen` 走多文件入口 + 真实键路 `earApplySet` 分派；门测探针 `EditorAiPatchOpenForTest`。
+  - 测试：`test_editor_ai_patch` +4（多文件/独立性/队列串行/1000 行 1ms），`test_editor_ai_review` +2（多文件映射/会话闸+缺基线），新 `test_editor_ai_queue` 2/2、新 `test_editor_ai_multifile` 5/5（真实 session+loop）；`test_editor_commands` 内置命令计数 26→27（补 T-31 `/workflow` 漏更，gate 恢复绿）。
+  - 结构/模块：`session.editor` 复核 re-freeze 6821→6878L/252→257M（每文件 DocVersion+缓冲读面，多文件逻辑在纯叶）；allowlist 重建 edges=3430/rows=3425；suites 73；GEN 4208。
+  - 文档：CONTRACT §136、STATUS T7.1 DONE、remediation T7.1 落地、module-registry tui 行、ROADMAP 当前轮/工作台/下一刀、testing 计数。
+- 验证（预合并）：
+  - `test_editor_ai_patch` **12/0/0**；`test_editor_ai_queue` **2/0/0**；`test_editor_ai_review` **14/0/0**；`test_editor_ai_multifile` **5/0/0**。
+  - `test_editor_buffers` **6/0/0**；`test_editor_buffers_page` **5/0/0**；`test_editor` **139/0/0**；`test_loop` **151/0/0**；`test_editor_commands` **7/0/0**；`test_modal` **16/0/0**。
+  - `check-editor-ai-patch-ui` 真 PTY：`AI_PATCH_ITEM_VISIBLE/AI_PATCH_DISPATCHED/PTY_EXIT_CLEAN/AI_PATCH_UI_REACHABLE` 全 True。
+  - `make test-tui`：**55 套 1517/0/0 RC=0**（AI 5 套已纳入嵌套回归）。
+  - `FULL=1 make test`：**99 套 4058/0/6 RC=0**；`FULL=1 make check`：**RC=0**（structure/modules/allowlist/docs/duplication/core-negatives/web-ui 全绿）。
+  - `check-editor-structure`（6878/257 冻结）、`check-modules`（edges=3430）、`tui-suites-check`（73）、`gen-test-count` 4208。
+- 结论：T7.1 多文件/队列/身份/rebase/逐文件 undo 闭环；单文件与既有编辑器路径零回归。待全量门与合并回填。
+- 下一步：`FULL=1 make test/check` → 合并 app main → 回填 main 哈希/全量 → 清理任务 worktree/分支。

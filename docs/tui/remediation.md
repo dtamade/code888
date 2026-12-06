@@ -2474,6 +2474,7 @@ end;
 - **性能要求**：1000 行 patch 渲染 ≤ 2 帧；应用 ≤ 50ms。
 - **兼容/迁移**：无 patch 时零开销。
 - **完成标准**：patch 矩阵绿；与 agent 流程端到端。
+- **落地（2026-12-07）**：app-only。`editor.ai.patch` 多文件提案集（`ProposalId`/`SourceSessionId`/每文件 `BaseText`+`BaseVersion`/≤16 文件/≤256 hunk，复用 `tools.patch` 与 `tui.review`）+ `editor.ai.queue`（同路径串行、异路径并行、拒绝也推进）+ `editor.ai.review.OpenMulti`（展平 hunk/多文件标题/`AcceptedForFile`/会话闸/`earApplySet`）+ `session.editor` 每文件 `DocVersion` 与 BufferPath/Content/DocVersion/ReadOnly/FindBuffer 读面 + `tui.loop` 逐目标收基线（打开缓冲优先；未开经 `ReadFileText` 形状解码；create 缺失=空基线）→ 全量预检（正文+版本，失败提示 rebase）→ 逐文件 `ApplyText`（各单撤销步）→ 恢复原前台。删除补丁不 unlink 磁盘；多文件非跨文件全局单撤销。证据：`test_editor_ai_patch` 12/12（1000 行两文件 1ms）、`test_editor_ai_queue` 2/2、`test_editor_ai_review` 14/14、`test_editor_ai_multifile` 5/5（真实 session+loop 键路/两文件 undo/rebase/会话 stale/未打开目标）、`test_editor_buffers_page` 5/5、`test_editor` 139/139、`test_loop` 151/151、`check-editor-ai-patch-ui` PTY PASS。设计单源 = CONTRACT §136。
 
 #### T7.2 选区 ask-agent / inline assistant（3d）
 

@@ -163,6 +163,7 @@ var
   LPath, LText, LFail: string;
   LContents, LPaths: array[0..N - 1] of string;
   LCarets, LTopRows: array[0..N - 1] of Integer;
+  LVers: array[0..N - 1] of Int64;
   LSamples: array[0..99] of Int64;
   LSwap: Int64;
   LBegin: UInt64;
@@ -206,6 +207,12 @@ begin
       LPaths[LI] := LPath;
       LCarets[LI] := Ctl.Ed.Editor.CaretByte;
       LTopRows[LI] := Ctl.Ed.TopRow;
+      LVers[LI] := Ctl.BufferDocVersionAt(LI);
+      CheckEqual(Int64(1), LVers[LI], 'per-buffer doc version');
+      CheckEqual(Int64(LI), Int64(Ctl.FindBuffer(LPath)), 'find buffer');
+      CheckEqual(LPaths[LI], Ctl.BufferPathAt(LI), 'buffer path');
+      CheckEqual(LContents[LI], Ctl.BufferContentAt(LI), 'buffer content');
+      CheckFalse(Ctl.BufferReadOnlyAt(LI), 'writable buffer');
       CheckEqual(Int64(LI + 1), Int64(Ctl.BufferCount), 'buffer count');
     end;
     CheckEqual(Int64(N), Int64(Ctl.BufferCount), 'ten buffers');
@@ -219,6 +226,7 @@ begin
       CheckEqual(LContents[LI], Ctl.Ed.EditorContent, 'content survives');
       CheckEqual(Int64(LCarets[LI]), Int64(Ctl.Ed.Editor.CaretByte),
         'caret survives');
+      CheckEqual(LVers[LI], Ctl.DocVersion, 'doc version survives switch');
       CheckEqual(Int64(LTopRows[LI]), Int64(Ctl.Ed.TopRow), 'scroll survives');
       CheckTrue(Ctl.Ed.Fold.HeaderMark(1) = fmCollapsed, 'fold survives');
       CheckTrue(Ctl.Ed.DirtyFlag <> fdsClean, 'dirty survives');

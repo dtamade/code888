@@ -10,8 +10,8 @@ program test_editor_commands;
  *   ④ 注册集成：经 SlashRegister 注入既有 TSlashRegistry → TuiCommandSet
  *      **同一目录**包含 3 项（零第二套注册表）；
  *   ⑤ 过滤：TuiCommandFiltered 能按 'editor' 命中且保持目录顺序；
- *   ⑥ 不污染 slash 单元：TuiSlashCommands 仍是 26 项（R-B37 加 /permissions；
- *      未改内置表结构，只加一行）。
+ *   ⑥ 不污染 slash 单元：TuiSlashCommands 仍是 27 项（R-B37 加 /permissions，
+ *      T-31 加 /workflow；未改内置表结构，只加一行）。
  *
  * 失败即 Halt(1)。
  *}
@@ -149,7 +149,7 @@ begin
   E := TuiEditorLspCommands;
   { 重复注册必须被 SlashRegister 拒绝（守门，不产生重复目录项）。 }
   CheckFalse(SlashRegister(R, E[0]), 'duplicate registration refused');
-  CheckEqual(26 + 20, System.Length(C), 'catalogue = 26 builtin + 20 editor');
+  CheckEqual(27 + 20, System.Length(C), 'catalogue = 27 builtin + 20 editor');
   LFound := 0;
   for LI := 0 to System.Length(C) - 1 do
     if TuiIsEditorLspCommand(C[LI].Name) then
@@ -259,7 +259,7 @@ var
   LFound: Boolean;
 begin
   C := TuiSlashCommands;             { 直接取内置表，不经 registry }
-  CheckEqual(26, System.Length(C), 'builtin catalogue still 26');
+  CheckEqual(27, System.Length(C), 'builtin catalogue still 27');
   LFound := False;
   for LI := 0 to System.Length(C) - 1 do
     if TuiIsEditorLspCommand(C[LI].Name) then

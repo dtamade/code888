@@ -115,6 +115,8 @@ type
       不进 session.editor（FROZEN 只许减），由 loop 在 Render 之后叠画、
       ApplyEvent 之前拦键。 }
     FAiReview: TEditorAiReviewCtl;
+    { T7.1：多文件补丁提案 id 单调序列（同 loop 生命周期唯一）。 }
+    FAiPatchSeq: Int64;
     { T6.3 L2b：特性请求协调器（会话级单点；与通知泵并列的响应泵用）。
       页控持有自己的补偿器实例做「弹层态」判断，loop 这一份负责 id→页转发。 }
     { 审查（2026-11-30）：**不再自持协调器**——页控是发请求方，loop 通过
@@ -307,6 +309,16 @@ type
     procedure EditorAiDiag(AFix: Boolean);
     { T7.1 L2：开态拦键；返回 True 表示本键已被审阅面板消费（不进 session）。 }
     function EditorAiPatchKey(const AEv: TKeyEvent): Boolean;
+    { T7.1 多文件：按 patch 目标收集基线（打开缓冲优先，否则读盘解码）。 }
+    function EditorAiResolveTarget(const APatchPath: string;
+      AIsCreate: Boolean; out AOpenIndex: Integer; out AResolvedPath, AText,
+      ARaw: string; out AVersion: Int64; out AStatus: TuiFileReadStatus;
+      out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
+      out ANote, AReason: string): Boolean;
+    function EditorAiCollectBases(const APatchText: string;
+      out ABases: TEditorAiBaseFileArray; out AReason: string): Boolean;
+    { T7.1 多文件：预检通过后逐文件落 buffer（每文件单撤销步）。 }
+    procedure EditorAiApplySet;
     { T7.1 L2：审阅 overlay 叠画（FSession.Render 之后）。 }
     procedure EditorAiPatchRender(var ABuf: TBuffer);
     { R998：外观运行时开关（单一写点 ApplyEditorOptions）。 }
@@ -388,6 +400,8 @@ type
       观察路径 / stat 次数 / 泵本体。 }
     function EditorWatchPathForTest: string;
     function EditorStatCountForTest: Int64;
+    { T7.1 门测：直驱 shipped 多文件开审阅（与命令分派同一实现）。 }
+    procedure EditorAiPatchOpenForTest;
     function PumpEditorWatchForTest(ANowMs: Double): Boolean;
     { U3 启动窗只读探针（OnInit 锚定的 ElapsedMs；单测算窗用）。 }
     function StartupMsForTest: QWord;
@@ -463,6 +477,7 @@ uses
   nextpas.core.time,             { T8.2 L2：GetTickCount64 时钟 }
   code888.tui.editor.recovery,   { T8.2 L2：swap 原子存取 }
   code888.tui.editor.ai.context, { T7.2 L1：选区上下文打包 }
+  code888.tools.patch,           { T7.1：多文件 patch 目标枚举 }
   code888.tui.editor.options,    { R998：外观选项 + 开关字面量 }
   code888.tui.syntax,            { T7.2 L1：LangName / DetectLanguageByTool }
   nextpas.core.text.strings,
@@ -2211,10 +2226,317 @@ begin
     EditorAiActionTitle(LAction));
 end;
 
+function LoopAiPathStrip(const APath: string): string;
+begin
+  Result := APath;
+  while (System.Length(Result) > 2) and (Result[1] = '.') and
+    (Result[2] = '/') do
+    Delete(Result, 1, 2);
+end;
+
+{ patch 路径与页内缓冲路径的匹配：精确优先，其次唯一后缀（相对/绝对差异）。
+  两侧都去前导 './'；不做大小写折叠（POSIX）。 }
+function LoopAiPathMatches(const ABufferPath, APatchPath: string): Boolean;
+var
+  LB, LP: string;
+begin
+  Result := False;
+  LB := LoopAiPathStrip(ABufferPath);
+  LP := LoopAiPathStrip(APatchPath);
+  if (LB = '') or (LP = '') then
+    Exit;
+  if LB = LP then
+    Exit(True);
+  if (System.Length(LB) > System.Length(LP)) and
+    (System.Copy(LB, System.Length(LB) - System.Length(LP),
+      System.Length(LP) + 1) = '/' + LP) then
+    Exit(True);
+  if (System.Length(LP) > System.Length(LB)) and
+    (System.Copy(LP, System.Length(LP) - System.Length(LB),
+      System.Length(LB) + 1) = '/' + LB) then
+    Exit(True);
+end;
+
+{ 一个补丁目标当前正文/版本与打开源：已开缓冲优先（含未保存正文），否则
+  经工作区窄口语义同源读盘（形状解码到 UTF-8/LF）。新建文件缺失 = 空基线。 }
+function TuiAppLoop.EditorAiResolveTarget(const APatchPath: string;
+  AIsCreate: Boolean; out AOpenIndex: Integer; out AResolvedPath, AText,
+  ARaw: string; out AVersion: Int64; out AStatus: TuiFileReadStatus;
+  out AByteLen: Int64; out AHasNul, AValidUtf8: Boolean;
+  out ANote, AReason: string): Boolean;
+var
+  LI, LCount: Integer;
+  LDecodeOk: Boolean;
+  LShape: TFileShape;
+begin
+  Result := False;
+  AOpenIndex := -1;
+  AResolvedPath := APatchPath;
+  AText := '';
+  ARaw := '';
+  AVersion := 0;
+  AStatus := tfrIoError;
+  AByteLen := 0;
+  AHasNul := False;
+  AValidUtf8 := False;
+  ANote := '';
+  AReason := '';
+  if FSession <> nil then
+  begin
+    AOpenIndex := FSession.EditorFindBuffer(APatchPath);
+    if AOpenIndex < 0 then
+    begin
+      LCount := FSession.EditorBufferCount;
+      for LI := 0 to LCount - 1 do
+        if LoopAiPathMatches(FSession.EditorBufferPathAt(LI), APatchPath) then
+        begin
+          AOpenIndex := LI;
+          Break;
+        end;
+    end;
+  end;
+  if AOpenIndex >= 0 then
+  begin
+    if FSession.EditorBufferReadOnlyAt(AOpenIndex) then
+    begin
+      AReason := '只读文件不能应用补丁（' + APatchPath + '）';
+      Exit;
+    end;
+    AResolvedPath := FSession.EditorBufferPathAt(AOpenIndex);
+    AText := FSession.EditorBufferContentAt(AOpenIndex);
+    AVersion := FSession.EditorBufferDocVersionAt(AOpenIndex);
+    AStatus := tfrOk;
+    AValidUtf8 := True;
+    Result := True;
+    Exit;
+  end;
+  if FWork = nil then
+  begin
+    AReason := '补丁审阅不可用（无工作区窄口）';
+    Exit;
+  end;
+  AStatus := FWork.ReadFileText(APatchPath,
+    CODE888_TUI_FILE_READONLY_MAX_BYTES, ARaw, AByteLen, AHasNul,
+    AValidUtf8, ANote);
+  if AStatus = tfrOk then
+  begin
+    LShape := Default(TFileShape);
+    FileShapeDecode(ARaw, LShape, AText, LDecodeOk);
+    if not LDecodeOk then
+    begin
+      AReason := '读取文本解码失败（' + APatchPath + '）';
+      Exit;
+    end;
+    Result := True;
+    Exit;
+  end;
+  if AIsCreate and (AStatus = tfrNotFound) then
+  begin
+    AText := '';
+    ARaw := '';
+    AByteLen := 0;
+    AStatus := tfrOk;
+    AValidUtf8 := True;
+    Result := True;
+    Exit;
+  end;
+  if ANote = '' then
+    ANote := '读取失败';
+  AReason := '读取 ' + APatchPath + ' 失败（' + ANote + '）';
+end;
+
+function TuiAppLoop.EditorAiCollectBases(const APatchText: string;
+  out ABases: TEditorAiBaseFileArray; out AReason: string): Boolean;
+var
+  LFiles: TPatchFileArray;
+  LErr, LPath, LText, LRaw, LNote, LReason: string;
+  LI, LOpen: Integer;
+  LVersion: Int64;
+  LStatus: TuiFileReadStatus;
+  LByteLen: Int64;
+  LHasNul, LValidUtf8: Boolean;
+begin
+  ABases := nil;
+  AReason := '';
+  Result := False;
+  if FSession = nil then
+  begin
+    AReason := '会话未装配';
+    Exit;
+  end;
+  if not ParseUnifiedPatch(APatchText, LFiles, LErr) then
+  begin
+    AReason := LErr;
+    Exit;
+  end;
+  if System.Length(LFiles) = 0 then
+  begin
+    AReason := '补丁无文件头';
+    Exit;
+  end;
+  System.SetLength(ABases, System.Length(LFiles));
+  for LI := 0 to System.High(LFiles) do
+  begin
+    if LFiles[LI].IsDelete then
+      LPath := LFiles[LI].OldPath
+    else
+      LPath := LFiles[LI].NewPath;
+    if LPath = '' then
+    begin
+      AReason := '补丁缺少目标路径';
+      ABases := nil;
+      Exit;
+    end;
+    if not EditorAiResolveTarget(LPath, LFiles[LI].IsCreate, LOpen,
+      ABases[LI].ResolvedPath, ABases[LI].Text, LRaw, LVersion, LStatus,
+      LByteLen, LHasNul, LValidUtf8, LNote, LReason) then
+    begin
+      AReason := LReason;
+      ABases := nil;
+      Exit;
+    end;
+    ABases[LI].Path := LPath;
+    ABases[LI].Version := LVersion;
+  end;
+  Result := True;
+end;
+
+procedure TuiAppLoop.EditorAiApplySet;
+var
+  LSet: TEditorAiProposalSet;
+  LTexts: TStringArray;
+  LVers: array of Int64;
+  LRaws, LNotes: TStringArray;
+  LStatuses: array of TuiFileReadStatus;
+  LByteLens: array of Int64;
+  LHazNul, LValids: array of Boolean;
+  LAccepted, LFileAcc: TEditorAiAcceptArray;
+  LResults: TEditorAiFileApplyArray;
+  LReason, LFirstFail, LDummy, LText, LRaw, LNote: string;
+  LN, LI, LJ, LOffset, LIdx, LOrig, LFilesApplied, LHunksApplied, LCaret:
+    Integer;
+  LVersion: Int64;
+  LStatus: TuiFileReadStatus;
+  LByteLen: Int64;
+  LHasNul, LValidUtf8: Boolean;
+  LEd: TEditorFile;
+begin
+  if (FAiReview = nil) or (not FAiReview.IsSetMode()) or (FSession = nil) then
+    Exit;
+  LSet := FAiReview.ProposalSet();
+  LN := LSet.Count;
+  if LN <= 0 then
+    Exit;
+  System.SetLength(LTexts, LN);
+  System.SetLength(LVers, LN);
+  System.SetLength(LRaws, LN);
+  System.SetLength(LNotes, LN);
+  System.SetLength(LStatuses, LN);
+  System.SetLength(LByteLens, LN);
+  System.SetLength(LHazNul, LN);
+  System.SetLength(LValids, LN);
+  for LI := 0 to LN - 1 do
+  begin
+    if not EditorAiResolveTarget(LSet.Files[LI].Path, LSet.Files[LI].IsCreate,
+      LIdx, LDummy, LText, LRaw, LVersion, LStatus, LByteLen, LHasNul,
+      LValidUtf8, LNote, LReason) then
+    begin
+      FSession.SetCopyHint('补丁未应用 · ' + LReason);
+      Exit;
+    end;
+    LTexts[LI] := LText;
+    LVers[LI] := LVersion;
+    LRaws[LI] := LRaw;
+    LNotes[LI] := LNote;
+    LStatuses[LI] := LStatus;
+    LByteLens[LI] := LByteLen;
+    LHazNul[LI] := LHasNul;
+    LValids[LI] := LValidUtf8;
+  end;
+  System.SetLength(LAccepted, FAiReview.HunkCount());
+  LOffset := 0;
+  for LI := 0 to LN - 1 do
+  begin
+    LFileAcc := FAiReview.AcceptedForFile(LI);
+    for LJ := 0 to System.High(LFileAcc) do
+      LAccepted[LOffset + LJ] := LFileAcc[LJ];
+    Inc(LOffset, System.Length(LFileAcc));
+  end;
+  if not EditorAiProposalSetApply(LSet, LAccepted, LTexts, LVers, LResults,
+    LReason) then
+  begin
+    FSession.SetCopyHint('补丁未应用 · ' + LReason);
+    Exit;
+  end;
+  LOrig := FSession.EditorActiveBufferIndex();
+  LFilesApplied := 0;
+  LHunksApplied := 0;
+  LFirstFail := '';
+  for LI := 0 to System.High(LResults) do
+  begin
+    if not LResults[LI].Ok then
+    begin
+      if LFirstFail = '' then
+        LFirstFail := LResults[LI].Reason;
+      Continue;
+    end;
+    if not LResults[LI].Changed then
+      Continue;
+    LIdx := FSession.EditorFindBuffer(LResults[LI].ResolvedPath);
+    if LIdx < 0 then
+    begin
+      if not FSession.EditorOpen(LResults[LI].ResolvedPath, LRaws[LI],
+        LStatuses[LI], LByteLens[LI], LHazNul[LI], LValids[LI],
+        LNotes[LI]) then
+      begin
+        if LFirstFail = '' then
+          LFirstFail := '打开 ' + LResults[LI].ResolvedPath + ' 失败';
+        Continue;
+      end;
+      LIdx := FSession.EditorActiveBufferIndex();
+    end;
+    if (LIdx < 0) or (not FSession.EditorSwitchBuffer(LIdx)) then
+    begin
+      if LFirstFail = '' then
+        LFirstFail := '切换到 ' + LResults[LI].ResolvedPath + ' 失败';
+      Continue;
+    end;
+    LEd := FSession.EditorFile;
+    if (LEd = nil) or (not LEd.IsOpen) then
+    begin
+      if LFirstFail = '' then
+        LFirstFail := '目标缓冲不可用（' + LResults[LI].ResolvedPath + '）';
+      Continue;
+    end;
+    LCaret := LEd.CaretByte;
+    if LCaret > System.Length(LResults[LI].NewText) then
+      LCaret := System.Length(LResults[LI].NewText);
+    if LCaret < 0 then
+      LCaret := 0;
+    if not LEd.ApplyText(LResults[LI].NewText, LCaret) then
+    begin
+      if LFirstFail = '' then
+        LFirstFail := '写入缓冲被拒绝（' + LResults[LI].ResolvedPath + '）';
+      Continue;
+    end;
+    Inc(LFilesApplied);
+    Inc(LHunksApplied, LResults[LI].Applied);
+  end;
+  if LOrig >= 0 then
+    FSession.EditorSwitchBuffer(LOrig);
+  if LFirstFail <> '' then
+    FSession.SetCopyHint('部分应用失败 · ' + LFirstFail)
+  else if LHunksApplied = 0 then
+    FSession.SetCopyHint('已拒绝补丁，原文保持不变')
+  else
+    FSession.SetCopyHint('已应用 ' + IntToStr(LFilesApplied) + ' 文件 / ' +
+      IntToStr(LHunksApplied) + ' hunk（每文件单撤销步，Ctrl+Z 可回退）');
+end;
+
 procedure TuiAppLoop.EditorAiPatchOpen;
 var
-  LEd: TEditorFile;
-  LText: string;
+  LText, LPatch, LReason: string;
+  LBases: TEditorAiBaseFileArray;
 begin
   if FSession = nil then
     Exit;
@@ -2223,10 +2545,9 @@ begin
     FSession.SetCopyHint('补丁审阅已打开（y 应用 / 空格切换 / n 拒绝 / Esc 中止）');
     Exit;
   end;
-  LEd := FSession.EditorFile;
-  if (LEd = nil) or (not LEd.IsOpen) or LEd.ReadOnly then
+  if not FSession.EditorActive then
   begin
-    FSession.SetCopyHint('请先打开一个可编辑的文件');
+    FSession.SetCopyHint('请先打开一个文件');
     Exit;
   end;
   { patch 来源优先级：① 本会话最后一条 assistant 消息（agent 刚回的补丁，
@@ -2240,18 +2561,33 @@ begin
     FSession.SetCopyHint('没有可审阅的补丁：先问 agent 生成 diff，或复制补丁到剪贴板');
     Exit;
   end;
-  { 从回复/剪贴板文本里抽 fenced diff 由控制器的 Open 内部完成
-    （EditorAiExtractPatch 单源）；无代码块时给出具名原因。 }
-  if FAiReview = nil then
-    FAiReview := TEditorAiReviewCtl.Create;
-  if not FAiReview.Open(LText, LEd.EditorContent,
-    FSession.EditorDocVersion, FSession.EditorPathText) then
+  if not EditorAiExtractPatch(LText, LPatch) then
   begin
-    FSession.SetCopyHint('补丁审阅未打开 · ' + FAiReview.Reason);
+    FSession.SetCopyHint('补丁审阅未打开 · agent 回复里没有可审阅的补丁代码块');
     Exit;
   end;
-  FSession.SetCopyHint('补丁审阅已打开 · ' + IntToStr(FAiReview.HunkCount) +
+  if not EditorAiCollectBases(LPatch, LBases, LReason) then
+  begin
+    FSession.SetCopyHint('补丁审阅未打开 · ' + LReason);
+    Exit;
+  end;
+  if FAiReview = nil then
+    FAiReview := TEditorAiReviewCtl.Create;
+  Inc(FAiPatchSeq);
+  if not FAiReview.OpenMulti(LPatch, LBases, FAiPatchSeq,
+    FSession.SessionId()) then
+  begin
+    FSession.SetCopyHint('补丁审阅未打开 · ' + FAiReview.Reason());
+    Exit;
+  end;
+  FSession.SetCopyHint('补丁审阅已打开 · ' + IntToStr(FAiReview.FileCount()) +
+    ' 文件 / ' + IntToStr(FAiReview.HunkCount()) +
     ' hunk（空格切换 / y 应用 / n 拒绝 / Esc 中止）');
+end;
+
+procedure TuiAppLoop.EditorAiPatchOpenForTest;
+begin
+  EditorAiPatchOpen;
 end;
 
 procedure TuiAppLoop.EditorAiDiag(AFix: Boolean);
@@ -2316,10 +2652,12 @@ begin
   { 开态：识别即吞键（含空格/方向），绝不落进正文。 }
   Result := True;
   FAiReview.Key(LKey, FSession.EditorDocVersion, LDecided,
-    FSession.EditorPathText);
+    FSession.EditorPathText, FSession.SessionId());
   if not LDecided then
     Exit;
   case FAiReview.Outcome of
+    earApplySet:
+      EditorAiApplySet;
     earApplied:
       begin
         LEd := FSession.EditorFile;

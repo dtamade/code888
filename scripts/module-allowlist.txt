@@ -1871,9 +1871,11 @@ code888.tui.editor.ai.context	nextpas.core.base	baseline	-
 code888.tui.editor.ai.context	nextpas.core.text.conv	baseline	-
 code888.tui.editor.ai.context	nextpas.core.text.replace	baseline	-
 code888.tui.editor.ai.patch	code888.tools.patch	baseline	-
+code888.tui.editor.ai.patch	code888.tui.editor.ai.queue	baseline	-
 code888.tui.editor.ai.patch	code888.tui.review	baseline	-
 code888.tui.editor.ai.patch	nextpas.core.base	baseline	-
 code888.tui.editor.ai.patch	nextpas.core.text.conv	baseline	-
+code888.tui.editor.ai.queue	nextpas.core.base	baseline	-
 code888.tui.editor.ai.review	code888.tui.editor.ai.context	baseline	-
 code888.tui.editor.ai.review	code888.tui.editor.ai.patch	baseline	-
 code888.tui.editor.ai.review	code888.tui.review	baseline	-
@@ -2174,6 +2176,7 @@ code888.tui.link	nextpas.core.tui.style	baseline	-
 code888.tui.loop	code888.diag.profile	baseline	-
 code888.tui.loop	code888.session	baseline	-
 code888.tui.loop	code888.tools.lsp.codec	baseline	-
+code888.tui.loop	code888.tools.patch	baseline	-
 code888.tui.loop	code888.tui.app	baseline	-
 code888.tui.loop	code888.tui.app.status	baseline	-
 code888.tui.loop	code888.tui.cliptext	baseline	-

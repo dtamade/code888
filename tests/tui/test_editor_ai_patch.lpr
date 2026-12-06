@@ -10,6 +10,8 @@ program test_editor_ai_patch;
 uses
   nextpas.core.base,
   nextpas.core.test,
+  nextpas.core.time.base,
+  nextpas.core.time,
   code888.tools.patch,
   code888.tui.review,
   code888.tui.editor.ai.context,
@@ -240,6 +242,238 @@ begin
   CheckFalse(Ch, 'reject all no change');
 end;
 
+procedure TestMultiFileSetParseAndApply;
+const
+  kMulti =
+    '--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+A'#10 +
+    '--- a/y'#10'+++ b/y'#10'@@ -1,1 +1,1 @@'#10'-c'#10'+C'#10;
+var
+  Bases: TEditorAiBaseFileArray;
+  S: TEditorAiProposalSet;
+  A: TEditorAiAcceptArray;
+  R: TEditorAiFileApplyArray;
+  Reason: string;
+  Ok: Boolean;
+  I: Integer;
+  LTexts: array[0..1] of string;
+  LVers: array[0..1] of Int64;
+begin
+  SetLength(Bases, 2);
+  Bases[0].Path := 'x';
+  Bases[0].ResolvedPath := 'w/x.pas';
+  Bases[0].Text := 'a'#10;
+  Bases[0].Version := 3;
+  Bases[1].Path := 'y';
+  Bases[1].ResolvedPath := 'w/y.pas';
+  Bases[1].Text := 'c'#10;
+  Bases[1].Version := 4;
+  Ok := EditorAiProposalSetParse(kMulti, Bases, 42, 'sess-a', S, Reason);
+  CheckTrue(Ok, 'multi-file parsed: ' + Reason);
+  CheckEqual(Int64(2), Int64(EditorAiSetFileCount(S)), 'two files');
+  CheckEqual(Int64(2), Int64(EditorAiSetHunkCount(S)), 'two hunks');
+  CheckEqual(Int64(42), S.ProposalId, 'set proposal id');
+  CheckEqual('sess-a', S.SourceSessionId, 'set source session');
+  CheckEqual('x', S.Files[0].Path, 'file0 patch path');
+  CheckEqual('w/x.pas', S.Files[0].ResolvedPath, 'file0 resolved path');
+  CheckEqual(Int64(3), S.Files[0].BaseVersion, 'file0 base version');
+  CheckEqual('sess-a', S.Files[0].SourceSessionId, 'file0 session id');
+
+  A := EditorAiSetAcceptAll(S);
+  CheckEqual(Int64(2), Int64(Length(A)), 'accept-all length');
+  LTexts[0] := 'a'#10; LTexts[1] := 'c'#10;
+  LVers[0] := 3; LVers[1] := 4;
+  Ok := EditorAiProposalSetApply(S, A, LTexts, LVers, R, Reason);
+  CheckTrue(Ok, 'multi-file apply all: ' + Reason);
+  CheckEqual(Int64(2), Int64(Length(R)), 'one result per file');
+  CheckTrue(R[0].Ok and R[1].Ok, 'both files ok');
+  CheckEqual('A'#10, R[0].NewText, 'file0 new text');
+  CheckEqual('C'#10, R[1].NewText, 'file1 new text');
+  CheckEqual(Int64(1), Int64(R[0].Applied), 'file0 hunk applied');
+  CheckEqual(Int64(1), Int64(R[1].Applied), 'file1 hunk applied');
+
+  { 混合：只接受 file0；file1 零 accepted = 原文且 Ok。 }
+  SetLength(A, 2);
+  A[0] := True;
+  A[1] := False;
+  Ok := EditorAiProposalSetApply(S, A, LTexts, LVers, R, Reason);
+  CheckTrue(Ok, 'mixed set apply: ' + Reason);
+  CheckTrue(R[0].Changed, 'file0 changed');
+  CheckFalse(R[1].Changed, 'file1 untouched');
+  CheckEqual('c'#10, R[1].NewText, 'file1 keeps current text');
+  for I := 0 to 1 do
+    CheckTrue(R[I].Path <> '', 'result path populated');
+end;
+
+procedure TestMultiFileRebaseAndIndependence;
+const
+  kMulti =
+    '--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+A'#10 +
+    '--- a/y'#10'+++ b/y'#10'@@ -1,1 +1,1 @@'#10'-c'#10'+C'#10;
+var
+  Bases: TEditorAiBaseFileArray;
+  S: TEditorAiProposalSet;
+  A: TEditorAiAcceptArray;
+  R: TEditorAiFileApplyArray;
+  Reason: string;
+  LTexts: array[0..1] of string;
+  LVers: array[0..1] of Int64;
+begin
+  SetLength(Bases, 2);
+  Bases[0].Path := 'x'; Bases[0].ResolvedPath := 'w/x.pas';
+  Bases[0].Text := 'a'#10; Bases[0].Version := 3;
+  Bases[1].Path := 'y'; Bases[1].ResolvedPath := 'w/y.pas';
+  Bases[1].Text := 'c'#10; Bases[1].Version := 4;
+  CheckTrue(EditorAiProposalSetParse(kMulti, Bases, 1, 's', S, Reason),
+    'parse: ' + Reason);
+  A := EditorAiSetAcceptAll(S);
+
+  { 异文件独立：file1 版本已变，file0 仍可预检成功。 }
+  LTexts[0] := 'a'#10; LTexts[1] := 'c'#10;
+  LVers[0] := 3; LVers[1] := 5;
+  CheckFalse(EditorAiProposalSetApply(S, A, LTexts, LVers, R, Reason),
+    'stale file fails set');
+  CheckTrue(R[0].Ok, 'independent file still applies');
+  CheckFalse(R[1].Ok, 'stale file refused');
+  CheckTrue(Pos('版本已变更', R[1].Reason) > 0, 'version reason');
+  CheckTrue(Pos('rebase', R[1].Reason) > 0, 'rebase hint: ' + R[1].Reason);
+
+  { 内容变化同样拒绝并提示 rebase。 }
+  LTexts[0] := 'a'#10; LTexts[1] := 'X'#10;
+  LVers[0] := 3; LVers[1] := 4;
+  CheckFalse(EditorAiProposalSetApply(S, A, LTexts, LVers, R, Reason),
+    'content drift fails set');
+  CheckTrue(R[0].Ok, 'file0 independent');
+  CheckFalse(R[1].Ok, 'file1 content drift refused');
+  CheckTrue(Pos('内容已变更', R[1].Reason) > 0, 'content reason');
+  CheckTrue(Pos('rebase', R[1].Reason) > 0, 'rebase hint');
+end;
+
+procedure TestMultiFileQueueSerialAndCaps;
+const
+  kDup =
+    '--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+A'#10 +
+    '--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+B'#10;
+  kMulti =
+    '--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+A'#10 +
+    '--- a/y'#10'+++ b/y'#10'@@ -1,1 +1,1 @@'#10'-c'#10'+C'#10;
+var
+  Bases: TEditorAiBaseFileArray;
+  S: TEditorAiProposalSet;
+  A: TEditorAiAcceptArray;
+  R: TEditorAiFileApplyArray;
+  Reason: string;
+  LTexts: array[0..1] of string;
+  LVers: array[0..1] of Int64;
+begin
+  SetLength(Bases, 1);
+  Bases[0].Path := 'x'; Bases[0].ResolvedPath := 'w/x.pas';
+  Bases[0].Text := 'a'#10; Bases[0].Version := 0;
+  CheckTrue(EditorAiProposalSetParse(kDup, Bases, 7, 's', S, Reason),
+    'duplicate path parses: ' + Reason);
+  A := EditorAiSetAcceptAll(S);
+  LTexts[0] := 'a'#10; LTexts[1] := 'a'#10;
+  LVers[0] := 0; LVers[1] := 0;
+  CheckFalse(EditorAiProposalSetApply(S, A, LTexts, LVers, R, Reason),
+    'same-path second proposal serialized then refused');
+  CheckTrue(R[0].Ok and R[0].Changed, 'first same-path applies');
+  CheckFalse(R[1].Ok, 'second same-path sees post-apply text');
+  CheckTrue(Pos('内容已变更', R[1].Reason) > 0, 'second reason');
+
+  { 缺基线：多文件解析必须点名路径，不静默丢文件。 }
+  SetLength(Bases, 1);
+  Bases[0].Path := 'x'; Bases[0].ResolvedPath := 'w/x.pas';
+  Bases[0].Text := 'a'#10; Bases[0].Version := 0;
+  CheckFalse(EditorAiProposalSetParse(kMulti, Bases, 8, 's', S, Reason),
+    'missing base refused');
+  CheckTrue(Pos('缺少基线', Reason) > 0, 'missing base reason: ' + Reason);
+  CheckTrue(Pos('y', Reason) > 0, 'reason names the target');
+end;
+
+procedure TestMultiFileAcceptNoneKeepsText;
+const
+  kMulti =
+    '--- a/x'#10'+++ b/x'#10'@@ -1,1 +1,1 @@'#10'-a'#10'+A'#10 +
+    '--- a/y'#10'+++ b/y'#10'@@ -1,1 +1,1 @@'#10'-c'#10'+C'#10;
+var
+  Bases: TEditorAiBaseFileArray;
+  S: TEditorAiProposalSet;
+  A: TEditorAiAcceptArray;
+  R: TEditorAiFileApplyArray;
+  Reason: string;
+  LTexts: array[0..1] of string;
+  LVers: array[0..1] of Int64;
+begin
+  SetLength(Bases, 2);
+  Bases[0].Path := 'x'; Bases[0].ResolvedPath := 'w/x.pas';
+  Bases[0].Text := 'a'#10; Bases[0].Version := 0;
+  Bases[1].Path := 'y'; Bases[1].ResolvedPath := 'w/y.pas';
+  Bases[1].Text := 'c'#10; Bases[1].Version := 0;
+  CheckTrue(EditorAiProposalSetParse(kMulti, Bases, 9, 's', S, Reason),
+    'parse: ' + Reason);
+  SetLength(A, 2);
+  A[0] := False;
+  A[1] := False;
+  LTexts[0] := 'a'#10; LTexts[1] := 'c'#10;
+  LVers[0] := 0; LVers[1] := 0;
+  CheckTrue(EditorAiProposalSetApply(S, A, LTexts, LVers, R, Reason),
+    'all rejected is a successful no-op');
+  CheckFalse(R[0].Changed or R[1].Changed, 'no file changed');
+  CheckEqual('a'#10, R[0].NewText, 'file0 original');
+  CheckEqual('c'#10, R[1].NewText, 'file1 original');
+end;
+
+procedure TestMultiFileThousandLinePerf;
+const
+  N = 500;
+var
+  Bases: TEditorAiBaseFileArray;
+  S: TEditorAiProposalSet;
+  A: TEditorAiAcceptArray;
+  R: TEditorAiFileApplyArray;
+  Patch, BaseA, BaseB, Reason: string;
+  LTexts: array[0..1] of string;
+  LVers: array[0..1] of Int64;
+  I, LStart: Int64;
+  Ok: Boolean;
+begin
+  BaseA := '';
+  BaseB := '';
+  Patch := '';
+  for I := 1 to N do
+  begin
+    BaseA := BaseA + 'line ' + IntToStr(I) + #10;
+    BaseB := BaseB + 'other ' + IntToStr(I) + #10;
+  end;
+  Patch := '--- a/x'#10'+++ b/x'#10'@@ -1,' + IntToStr(N) + ' +1,' +
+    IntToStr(N) + ' @@'#10;
+  for I := 1 to N do
+    Patch := Patch + '-line ' + IntToStr(I) + #10 +
+      '+LINE ' + IntToStr(I) + #10;
+  Patch := Patch + '--- a/y'#10'+++ b/y'#10'@@ -1,' + IntToStr(N) +
+    ' +1,' + IntToStr(N) + ' @@'#10;
+  for I := 1 to N do
+    Patch := Patch + '-other ' + IntToStr(I) + #10 +
+      '+OTHER ' + IntToStr(I) + #10;
+  SetLength(Bases, 2);
+  Bases[0].Path := 'x'; Bases[0].ResolvedPath := 'w/x.pas';
+  Bases[0].Text := BaseA; Bases[0].Version := 0;
+  Bases[1].Path := 'y'; Bases[1].ResolvedPath := 'w/y.pas';
+  Bases[1].Text := BaseB; Bases[1].Version := 0;
+  CheckTrue(EditorAiProposalSetParse(Patch, Bases, 1, 's', S, Reason),
+    '1000-line two-file parse: ' + Reason);
+  A := EditorAiSetAcceptAll(S);
+  LTexts[0] := BaseA; LTexts[1] := BaseB;
+  LVers[0] := 0; LVers[1] := 0;
+  LStart := Int64(GetTickCount64);
+  Ok := EditorAiProposalSetApply(S, A, LTexts, LVers, R, Reason);
+  LStart := Int64(GetTickCount64) - LStart;
+  CheckTrue(Ok, '1000-line two-file apply: ' + Reason);
+  CheckTrue(LStart <= 50, '1000-line apply <=50ms (ms=' +
+    IntToStr(LStart) + ')');
+  CheckTrue(Pos('LINE 500', R[0].NewText) > 0, 'file x last line');
+  CheckTrue(Pos('OTHER 500', R[1].NewText) > 0, 'file y last line');
+end;
+
 var
   T: TTestSuite;
 begin
@@ -251,6 +485,11 @@ begin
   T.Test('fail-soft matrix (T7.1 L1)', @TestFailSoft);
   T.Test('CRLF fidelity (T7.1 L1)', @TestCrLfFidelity);
   T.Test('agent reply end-to-end (T7.1 L1)', @TestAgentReplyEndToEnd);
+  T.Test('multi-file set parse/apply (T7.1)', @TestMultiFileSetParseAndApply);
+  T.Test('multi-file rebase/independence (T7.1)', @TestMultiFileRebaseAndIndependence);
+  T.Test('multi-file queue serial/caps (T7.1)', @TestMultiFileQueueSerialAndCaps);
+  T.Test('multi-file accept-none (T7.1)', @TestMultiFileAcceptNoneKeepsText);
+  T.Test('multi-file 1000-line perf (T7.1)', @TestMultiFileThousandLinePerf);
   if not T.Run then
     Halt(1);
 end.

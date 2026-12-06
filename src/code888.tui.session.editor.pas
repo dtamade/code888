@@ -808,6 +808,12 @@ type
     function SwitchNextBuffer: Boolean;
     function SwitchPrevBuffer: Boolean;
     function CloseActiveBuffer(AForce: Boolean): Boolean;
+    { T7.1 多文件补丁：按页内缓冲读路径/正文/每文件版本；不改前台。 }
+    function BufferPathAt(AIndex: Integer): string;
+    function BufferContentAt(AIndex: Integer): string;
+    function BufferDocVersionAt(AIndex: Integer): Int64;
+    function BufferReadOnlyAt(AIndex: Integer): Boolean;
+    function FindBuffer(const APath: string): Integer;
     { E3-T7 外部变更提示（loop 指纹泵命中时置位）：页头尾注 `外部已变更
       F5 安全合并`；成功开面/保存完成即清（本页只持状态，检测在 loop）。 }
     procedure NoteExternalChange(AChanged: Boolean);
@@ -1389,6 +1395,7 @@ begin
   if (FBuffers.ActiveIndex >= 0) and (FEd <> nil) and FEd.IsOpen then
   begin
     FBuffers.SetView(FBuffers.ActiveIndex, FEd.CaptureViewState);
+    FBuffers.SetDocVersion(FBuffers.ActiveIndex, FDocVersion);
     SyncBufferDirty;
   end;
   LPrevEd := FEd;
@@ -1634,6 +1641,8 @@ var
 begin
   { T8.2：版本必须每次真实编辑递增（不依赖 LSP hook），否则无 LSP 时 FDocVersion 恒 0，T7.1 补丁版本闸失效。 }
   Inc(FDocVersion);
+  if FBuffers.ActiveIndex >= 0 then
+    FBuffers.SetDocVersion(FBuffers.ActiveIndex, FDocVersion);
   if (FLspEditHook = nil) or (FEd.Editor = nil) or (not FEd.IsOpen) then
     Exit;
   LChange := EditorLspChangeMake(Int64(ASpan.Offset),
@@ -1941,6 +1950,49 @@ begin
   Result := FBuffers.ActiveIndex;
 end;
 
+function TEditorPageCtl.BufferPathAt(AIndex: Integer): string;
+begin
+  if (AIndex >= 0) and (AIndex < FBuffers.Count) and
+    (AIndex <= System.High(FBufferFiles)) and (FBufferFiles[AIndex] <> nil) then
+    Result := FBufferFiles[AIndex].PathText
+  else
+    Result := '';
+end;
+
+function TEditorPageCtl.BufferContentAt(AIndex: Integer): string;
+begin
+  if (AIndex >= 0) and (AIndex < FBuffers.Count) and
+    (AIndex <= System.High(FBufferFiles)) and (FBufferFiles[AIndex] <> nil) then
+    Result := FBufferFiles[AIndex].EditorContent
+  else
+    Result := '';
+end;
+
+function TEditorPageCtl.BufferDocVersionAt(AIndex: Integer): Int64;
+begin
+  if (AIndex >= 0) and (AIndex < FBuffers.Count) then
+    Result := FBuffers.EntryAt(AIndex).DocVersion
+  else
+    Result := 0;
+end;
+
+function TEditorPageCtl.BufferReadOnlyAt(AIndex: Integer): Boolean;
+begin
+  Result := (AIndex < 0) or (AIndex >= FBuffers.Count) or
+    (AIndex > System.High(FBufferFiles)) or (FBufferFiles[AIndex] = nil) or
+    FBufferFiles[AIndex].ReadOnly;
+end;
+
+function TEditorPageCtl.FindBuffer(const APath: string): Integer;
+begin
+  if APath = '' then
+    Exit(-1);
+  Result := FBuffers.Find(APath);
+  if (Result < 0) or (Result > System.High(FBufferFiles)) or
+    (FBufferFiles[Result] = nil) then
+    Result := -1;
+end;
+
 procedure TEditorPageCtl.SyncBufferDirty;
 var
   LI: Integer;
@@ -2020,6 +2072,7 @@ begin
   if (FBuffers.ActiveIndex >= 0) and (FEd <> nil) and FEd.IsOpen then
   begin
     FBuffers.SetView(FBuffers.ActiveIndex, FEd.CaptureViewState);
+    FBuffers.SetDocVersion(FBuffers.ActiveIndex, FDocVersion);
     SyncBufferDirty;
   end;
   ResetBufferTransients;
@@ -2029,6 +2082,7 @@ begin
   FEd.SetHighlightMaxLines(FOpts.HighlightMaxLines);
   FEd.SetKeyTable(FPageKeyTable);
   FBuffers.SwitchTo(AIndex, BufferClock);
+  FDocVersion := FBuffers.EntryAt(AIndex).DocVersion;
   FEd.ApplyViewState(FBuffers.EntryAt(AIndex).View);
   FBlockDirty := True;
   FRowService.InvalidateAll;
@@ -2086,6 +2140,7 @@ begin
   if LNext < 0 then
     LNext := 0;
   FEd := FBufferFiles[LNext];
+  FDocVersion := FBuffers.EntryAt(LNext).DocVersion;
   LFile.Free;
   FEd.SetEditNotify(@OnEdEdit);
   FEd.SetKeyTable(FPageKeyTable);
@@ -4952,6 +5007,8 @@ end;
 procedure TEditorPageCtl.BumpDocVersionProbe;
 begin
   Inc(FDocVersion);
+  if FBuffers.ActiveIndex >= 0 then
+    FBuffers.SetDocVersion(FBuffers.ActiveIndex, FDocVersion);
 end;
 
 function TEditorPageCtl.PendingNavLine: Integer;

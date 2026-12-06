@@ -41,12 +41,16 @@ const
 type
   { 审阅结果：调用方据此决定是否落 buffer。 }
   TEditorAiReviewOutcome = (earIdle, earOpen, earApplied, earRejected,
-    earAborted, earStale);
+    earAborted, earStale, earApplySet);
 
   TEditorAiReviewCtl = class
   private
     FProposal: TEditorAiProposal;
+    FSet: TEditorAiProposalSet;
+    FIsSet: Boolean;
     FState: TReviewState;
+    FLastDecision: TReviewDecision;
+    FSourceSessionId: string;
     FOutcome: TEditorAiReviewOutcome;
     FNewText: string;
     FReason: string;
@@ -70,6 +74,12 @@ type
     function Open(const AAgentText, ABaseText: string;
       ABaseVersion: Int64; const AOpenPath: string = ''): Boolean;
 
+    { T7.1 多文件：APatchText 为已抽出的 unified diff；ABases 按 patch 目标
+      路径提供基线（正文+版本+实际打开路径）。失败 fail-soft，面板保持关闭。 }
+    function OpenMulti(const APatchText: string;
+      const ABases: array of TEditorAiBaseFile; AProposalId: Int64;
+      const ASourceSessionId: string): Boolean;
+
     procedure Close;
 
     { 开态键路。ACurrentVersion = 调用方当前 `FDocVersion`（不是提案里的
@@ -79,9 +89,18 @@ type
     { ACurrentPath = 调用方当前编辑器文件路径。与打开时的 AOpenPath 不一致
       ⇒ 直接判 stale（不做任何应用）。 }
     function Key(AKey: TReviewKey; ACurrentVersion: Int64;
-      out ADecided: Boolean; const ACurrentPath: string = ''): Boolean;
+      out ADecided: Boolean; const ACurrentPath: string = '';
+      const ACurrentSessionId: string = ''): Boolean;
 
     function IsOpen: Boolean;
+    function IsMultiFile: Boolean;
+    function IsSetMode: Boolean;
+    function ProposalSet: TEditorAiProposalSet;
+    function FileCount: Integer;
+    function FileAt(AIndex: Integer): TEditorAiFileProposal;
+    function AcceptedForFile(AIndex: Integer): TEditorAiAcceptArray;
+    function LastDecision: TReviewDecision;
+    function SourceSessionId: string;
     function Outcome: TEditorAiReviewOutcome;
     function Reason: string;
     function NewText: string;
@@ -117,6 +136,9 @@ begin
   FNewText := '';
   FReason := '';
   FApplied := 0;
+  FIsSet := False;
+  FLastDecision := rdNone;
+  FSourceSessionId := '';
 end;
 
 destructor TEditorAiReviewCtl.Destroy;
@@ -128,6 +150,11 @@ end;
 procedure TEditorAiReviewCtl.Close;
 begin
   FOpenPath := '';
+  FSourceSessionId := '';
+  FIsSet := False;
+  FSet.Files := nil;
+  FSet.Count := 0;
+  FLastDecision := rdNone;
   ReviewClose(FState);
   FProposal.Hunks := nil;
   FProposal.Count := 0;
@@ -145,6 +172,7 @@ begin
   Close;
   FOutcome := earIdle;
   FOpenPath := AOpenPath;
+  FIsSet := False;
   Result := False;
   if not EditorAiExtractPatch(AAgentText, LPatch) then
   begin
@@ -180,8 +208,51 @@ begin
   Result := True;
 end;
 
+function TEditorAiReviewCtl.OpenMulti(const APatchText: string;
+  const ABases: array of TEditorAiBaseFile; AProposalId: Int64;
+  const ASourceSessionId: string): Boolean;
+var
+  LFlat: TReviewHunkArray;
+  LErr: string;
+  LI, LJ, LTotal, LOff, LHidden: Integer;
+begin
+  Close;
+  FOutcome := earIdle;
+  FIsSet := True;
+  Result := False;
+  if not EditorAiProposalSetParse(APatchText, ABases, AProposalId,
+    ASourceSessionId, FSet, LErr) then
+  begin
+    FReason := LErr;
+    Exit;
+  end;
+  LTotal := EditorAiSetHunkCount(FSet);
+  System.SetLength(LFlat, LTotal);
+  LOff := 0;
+  for LI := 0 to FSet.Count - 1 do
+    for LJ := 0 to FSet.Files[LI].Count - 1 do
+    begin
+      LFlat[LOff] := FSet.Files[LI].Hunks[LJ];
+      Inc(LOff);
+    end;
+  ReviewOpen(FState, LFlat, True);
+  if ReviewHiddenHunkCount(FState) > 0 then
+  begin
+    LHidden := ReviewHiddenHunkCount(FState);
+    Close;
+    FReason := '补丁过大（' + IntToStr(LHidden) + ' 个 hunk 超出审阅面板 ' +
+      IntToStr(kReviewMaxRows) + ' 行渲染预算，无法逐条审阅），' +
+      '请让 agent 拆分后重新提交';
+    Exit;
+  end;
+  FSourceSessionId := ASourceSessionId;
+  FOutcome := earOpen;
+  Result := True;
+end;
+
 function TEditorAiReviewCtl.Key(AKey: TReviewKey; ACurrentVersion: Int64;
-  out ADecided: Boolean; const ACurrentPath: string): Boolean;
+  out ADecided: Boolean; const ACurrentPath: string;
+  const ACurrentSessionId: string): Boolean;
 var
   LAccepted: TEditorAiAcceptArray;
   LChanged, LOk: Boolean;
@@ -193,6 +264,18 @@ begin
   Result := False;
   if (not FState.Open) or (AKey = rkNone) then
     Exit;
+  { 多 agent 安全：提案来源会话与当前会话不一致 ⇒ stale，绝不跨会话应用。 }
+  if (FSourceSessionId <> '') and (ACurrentSessionId <> '') and
+    (FSourceSessionId <> ACurrentSessionId) then
+  begin
+    LOldPath := FSourceSessionId;
+    Close;
+    FOutcome := earStale;
+    FReason := '会话已切换（提案来自 ' + LOldPath + '），请重新生成补丁';
+    ADecided := True;
+    Result := True;
+    Exit;
+  end;
   { 只要开态且键被识别就吞键：ReviewKey 的返回仅表示「产出关闭性决策」，
     非决策键（rkToggle/rkUp/rkDown）返回 False 但已被面板消费，绝不能
     交回正常键路（否则空格会在正文里插字）。 }
@@ -200,8 +283,9 @@ begin
     提案是在某个文件上生成的；若当前编辑器已换到别的文件（或关面重开），
     即使版本号恰好相同（每次开面都归零）也绝不能应用——否则会用提案里
     `BaseText`（文件 A 的全文）算出「A + 补丁」整篇写进文件 B。
-    路径不一致 ⇒ 直接判 stale，不做任何应用。 }
-  if (FOpenPath <> '') and (ACurrentPath <> '') and
+    路径不一致 ⇒ 直接判 stale，不做任何应用。多文件审阅跨文件，跳过此闸，
+    由逐文件 BaseText/BaseVersion 预检兜底。 }
+  if (not FIsSet) and (FOpenPath <> '') and (ACurrentPath <> '') and
     (FOpenPath <> ACurrentPath) then
   begin
     LOldPath := FOpenPath;
@@ -217,6 +301,31 @@ begin
   if FState.Decision = rdNone then
     Exit;
   ADecided := True;
+  FLastDecision := FState.Decision;
+  if FIsSet then
+  begin
+    { 多文件：接受只发 earApplySet，由 loop 按逐文件当前正文/版本预检并
+      经各 buffer 的 ApplyText 落盘（每文件单撤销步）；拒绝/中止零改动。 }
+    case FState.Decision of
+      rdAccept, rdSessionAccept:
+        FOutcome := earApplySet;
+      rdReject:
+        begin
+          FOutcome := earRejected;
+          FReason := '已拒绝补丁，原文保持不变';
+        end;
+      rdAbort:
+        begin
+          FOutcome := earAborted;
+          FReason := '已中止审阅';
+        end;
+    else
+      FOutcome := earRejected;
+      FReason := '未知审阅决策，已按拒绝处理';
+    end;
+    ReviewClose(FState);
+    Exit;
+  end;
   { 非应用路径也必须把原文交回：调用方统一用 NewText 落 buffer，
     空串会被误当成「清空文档」。 }
   FNewText := FProposal.BaseText;
@@ -265,6 +374,74 @@ begin
   Result := FState.Open;
 end;
 
+function TEditorAiReviewCtl.IsMultiFile: Boolean;
+begin
+  Result := FIsSet and (FSet.Count > 1);
+end;
+
+function TEditorAiReviewCtl.IsSetMode: Boolean;
+begin
+  Result := FIsSet;
+end;
+
+function TEditorAiReviewCtl.ProposalSet: TEditorAiProposalSet;
+begin
+  Result := FSet;
+end;
+
+function TEditorAiReviewCtl.FileCount: Integer;
+begin
+  if FIsSet then
+    Result := FSet.Count
+  else if FProposal.Count > 0 then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+function TEditorAiReviewCtl.FileAt(AIndex: Integer): TEditorAiFileProposal;
+begin
+  if FIsSet and (AIndex >= 0) and (AIndex < FSet.Count) then
+    Exit(FSet.Files[AIndex]);
+  Result.ProposalId := 0;
+  Result.SourceSessionId := '';
+  Result.Path := '';
+  Result.ResolvedPath := '';
+  Result.BaseVersion := 0;
+  Result.BaseText := '';
+  Result.Hunks := nil;
+  Result.Count := 0;
+  Result.IsCreate := False;
+  Result.IsDelete := False;
+end;
+
+function TEditorAiReviewCtl.AcceptedForFile(
+  AIndex: Integer): TEditorAiAcceptArray;
+var
+  LOffset, LI, LHunk: Integer;
+begin
+  Result := nil;
+  if (not FIsSet) or (AIndex < 0) or (AIndex >= FSet.Count) then
+    Exit;
+  LOffset := 0;
+  for LI := 0 to AIndex - 1 do
+    Inc(LOffset, FSet.Files[LI].Count);
+  System.SetLength(Result, FSet.Files[AIndex].Count);
+  for LHunk := 0 to FSet.Files[AIndex].Count - 1 do
+    Result[LHunk] := ((LOffset + LHunk) < System.Length(FState.Accepted)) and
+      FState.Accepted[LOffset + LHunk];
+end;
+
+function TEditorAiReviewCtl.LastDecision: TReviewDecision;
+begin
+  Result := FLastDecision;
+end;
+
+function TEditorAiReviewCtl.SourceSessionId: string;
+begin
+  Result := FSourceSessionId;
+end;
+
 function TEditorAiReviewCtl.Outcome: TEditorAiReviewOutcome;
 begin
   Result := FOutcome;
@@ -287,7 +464,10 @@ end;
 
 function TEditorAiReviewCtl.HunkCount: Integer;
 begin
-  Result := FProposal.Count;
+  if FIsSet then
+    Result := EditorAiSetHunkCount(FSet)
+  else
+    Result := FProposal.Count;
 end;
 
 function TEditorAiReviewCtl.HunkOldStart(AIndex: Integer): Integer;
@@ -327,7 +507,11 @@ function TEditorAiReviewCtl.Title: string;
 begin
   { R3：短主题（56 列盒内不被裁）；键位提示由 loop 经 ModalRenderFooter
     单源画在页脚，与命令面板/审批面板同一口径。 }
-  Result := ' 补丁审阅 · ' + IntToStr(FProposal.Count) + ' hunk';
+  if FIsSet and (FSet.Count > 1) then
+    Result := ' 补丁审阅 · ' + IntToStr(FSet.Count) + ' 文件 · ' +
+      IntToStr(EditorAiSetHunkCount(FSet)) + ' hunk'
+  else
+    Result := ' 补丁审阅 · ' + IntToStr(HunkCount) + ' hunk';
 end;
 
 function EditorAiReviewKeyOf(const AEv: TKeyEvent): TReviewKey;

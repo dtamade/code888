@@ -36,6 +36,7 @@ type
     ContentHash: string;
     Dirty: Boolean;
     LastUse: Int64;
+    DocVersion: Int64;                   { 每文件编辑版本（切换不丢） }
     View: TEditorBufferViewState;
   end;
 
@@ -68,6 +69,7 @@ type
     procedure SetDirty(AIndex: Integer; AValue: Boolean);
     procedure SetView(AIndex: Integer; const AView: TEditorBufferViewState);
     procedure SetHash(AIndex: Integer; const AContentHash: string);
+    procedure SetDocVersion(AIndex: Integer; AValue: Int64);
 
     { 全部脏且满 → False；否则 True + AEvictIndex（-1 = 无需淘汰）。 }
     function CanAdd(out AEvictIndex: Integer): Boolean;
@@ -130,6 +132,7 @@ begin
     Result.ContentHash := '';
     Result.Dirty := False;
     Result.LastUse := 0;
+    Result.DocVersion := 0;
     Result.View.CaretByte := 0;
     Result.View.AnchorByte := -1;
     Result.View.TopRow := 0;
@@ -214,6 +217,7 @@ begin
   LNew.ContentHash := AContentHash;
   LNew.Dirty := False;
   LNew.LastUse := ANow;
+  LNew.DocVersion := 0;
   LNew.View.CaretByte := 0;
   LNew.View.AnchorByte := -1;
   LNew.View.TopRow := 0;
@@ -302,6 +306,12 @@ procedure TEditorBufferList.SetHash(AIndex: Integer;
 begin
   if (AIndex >= 0) and (AIndex < System.Length(FItems)) then
     FItems[AIndex].ContentHash := AContentHash;
+end;
+
+procedure TEditorBufferList.SetDocVersion(AIndex: Integer; AValue: Int64);
+begin
+  if (AIndex >= 0) and (AIndex < System.Length(FItems)) then
+    FItems[AIndex].DocVersion := AValue;
 end;
 
 end.

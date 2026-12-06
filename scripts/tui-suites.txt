@@ -76,6 +76,8 @@ test_lsp_edits
 test_lsp_symbols
 test_editor_recovery
 test_editor_ai_context
+test_editor_ai_queue
 test_editor_ai_patch
 test_editor_ai_review
+test_editor_ai_multifile
 test_editor_fuzz
