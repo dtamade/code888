@@ -13,7 +13,7 @@
 > **本表不重复设计细节**：卡片正文在 [`remediation.md`](remediation.md)，
 > API/不变量在 [`CONTRACT.md`](CONTRACT.md)，逐轮证据在仓库根 `progress.md`。
 >
-> **读数日期**：2026-11-08 · **main HEAD**：`1816e80e`（R987 已合入）
+> **读数日期**：2026-12-06 · **main HEAD**：`774dada7`（T5.3 已合入）
 > **当前开发分支**：`feat/tui-editor-t32-20261108`（**短命、基于 main、每刀即合**）
 > **合并历史**：完整编辑器整改弧 R986 一次合入；R987 起改为短命分支节奏，
 > 见 §3。
@@ -125,7 +125,7 @@
 |---|---|---|
 | T5.1 多光标/多选区（6d） | **DONE（2026-12-06）** | core `text.selection`（有序不重叠半开字节区间 + 主选区 + 替换/删除计划）+ `IInputEditor` 批量事务/撤销标签；app `editor.multi`（纯状态/计划）+ `editor.multictl`（批量写回）+ `session.editor` 多选区投影/多光标块。手势 Ctrl+D / Alt+Click / Ctrl+Alt+↑↓、Esc 收拢、一次 Undo 全量回退；单光标路径零变。证据：core `test_text_selection` 8/8、`test_tui_widget_input_editor` 73/73；app `test_editor` 139/139（+11），100 caret 插入实测 0ms（门限 2ms）。边界见 CONTRACT §133.4 |
 | T5.2 折叠与 sticky scroll（6d） | **DONE（2026-12-06）** | core `text.fold` 行区间/投影/sticky/adjust；app `editor.fold`（indent/marker/manual）+ `editor.foldkeys`（Alt+B a/c/o/R）+ `editor.wrap/view` 视口投影 + `session.editor` sticky/gutter + nav `fold` 持久化。证据：core `test_text_fold` 5/5（10k 1ms）、app `test_editor_fold` 9/9、`test_editor` 139/139、`test-tui` 48 套全绿 |
-| T5.3 多缓冲/tab/会话恢复（5d） | **DONE（2026-12-06）** | app-only：`editor.buffers`（10 帽注册表 + LRU + 每文件视图态）+ `session.editor`（页控多面/ tab 条/`Ctrl+Tab`/`Ctrl+Shift+Tab`/`Ctrl+Shift+W`/脏二次确认/恢复）+ `editor.navstate`（`buffers`/`ab`，path+content hash）+ `editor.decor`（视图态捕获/回灌）+ `tui.loop` 注入 `IWorkspacePort.ReadFileText` 读钩子。证据：`test_editor_buffers` 6/6（10 项/帽/全脏拒绝/100 切换 0ms）、`test_editor_buffers_page` 5/5（10 文件状态隔离/100 切换 p95=0ms/tab/关闭/LRU/页级+会话级恢复）、`test_editor` 139/139、PTY `editor-buffers` 两次 PASS、`check-modules` + 结构门（`editor.buffers` 严格档，`session.editor` 复核 re-freeze 6821L/252M）绿。边界见 CONTRACT §135 |
+| T5.3 多缓冲/tab/会话恢复（5d） | **DONE（2026-12-06，已合 main `774dada7`）** | app-only：`editor.buffers`（10 帽注册表 + LRU + 每文件视图态）+ `session.editor`（页控多面/ tab 条/`Ctrl+Tab`/`Ctrl+Shift+Tab`/`Ctrl+Shift+W`/脏二次确认/恢复）+ `editor.navstate`（`buffers`/`ab`，path+content hash）+ `editor.decor`（视图态捕获/回灌）+ `tui.loop` 注入 `IWorkspacePort.ReadFileText` 读钩子。证据：`test_editor_buffers` 6/6（10 项/帽/全脏拒绝/100 切换 0ms）、`test_editor_buffers_page` 5/5（10 文件状态隔离/100 切换 p95=0ms/tab/关闭/LRU/页级+会话级恢复）、`test_editor` 139/139、PTY `editor-buffers` 两次+合后 4/4 PASS、main `FULL=1 make test` 94 套 4014/0/6、`FULL=1 make check` RC=0、结构门（`editor.buffers` 严格档，`session.editor` 复核 re-freeze 6821L/252M）绿。边界见 CONTRACT §135 |
 
 > T5.1/T5.2 的 core 阻塞均已解除（独立 worktree 完成）。T5.3 只依赖 T5.2，无 core 前置；任何 core 反哺仍按 AGENTS#7 走独立 worktree。历次 core `main` 脏项举例：
 > `core/src/nextpas.core.mem.*.pas` (M)、`compiler/.../hir.model.pas` (M)、

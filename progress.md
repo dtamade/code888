@@ -18606,7 +18606,7 @@
 
 ## Phase T5.3 — 多缓冲 / tab / 会话恢复（2026-12-06）
 
-- 时间：开始 2026-12-06 19:55，结束 2026-12-06 23:05（+0800，任务支；合并回填见下一轮/本节更新）
+- 时间：开始 2026-12-06 19:55，结束 2026-12-06 23:55（+0800）
 - 目标：按 `docs/tui/remediation.md` T5.3 卡落地 10 缓冲、tab 条、切换保状态、脏关闭确认、LRU 淘汰、会话恢复与单文件零回归；纯 app，零 core 改动。
 - 关键设计对照（五仓固定 + 卡内 VS Code/Zed 语义）：
   - codex / grok-build / deepseek-harness：无文件编辑 tab/buffer 模型（codex 只有外部编辑器草稿；grok-build `buffer` 是 interjection 队列）→ **N/A**，不把会话/消息缓冲当编辑器缓冲。
@@ -18628,5 +18628,6 @@
   - `make check-tui-pty-fast` 两次：`editor-buffers`/`editor-find`/`editor-open-first-paint`/`editor-type` **4/4 PASS**，`run=4`。
   - `FULL=1 make test`（预合并）：**94 套 4014/0/6 RC=0**；`FULL=1 make check`：**RC=0**（structure 17 严格+4 冻结、modules edges=3427、docs/duplication/test-tempdir/release-filter/core-negatives/turn-phase/web-ui 全绿）。
   - 证据：`{SCRATCH}/t53-state.log`、`t53-pty.log`、`t53-restore.log`、`t53-memory.log`、`t53-tab.txt`、`t53-full-pre.log`、`t53-check-pre.log`。
-- 结论：T5.3 功能闭环，单文件/tab 键路之外既有行为零回归；合并后回填 main 哈希、main 全量与 worktree 清理。
-- 下一步：提交任务支 → 安全合 app main → main 复跑 `FULL=1 make test/check` → 回填 ROADMAP/STATUS/progress → 清理任务 worktree/分支。
+- 结论：T5.3 功能闭环，单文件/tab 键路之外既有行为零回归；app 任务支 `774dada7` 已 FF 合入 main，合后全量与静态门全绿。
+- 合后复验（2026-12-06 23:20–23:55）：`FULL=1 make test` **94 套 4014/0/6 RC=0**；`FULL=1 make check` **RC=0**；`make check-tui-pty-fast` **4/4 PASS**（含 `editor-buffers` 与 3 个单文件场景）；`test_editor` **139/0/0**；`make check-core` **212/0**（core `1a79fbf3b2`）。
+- 下一步：清理任务 worktree/分支（改动已合并、main 验证通过）；后续进入 T7.1 多文件队列或 T3.2 纯逻辑候选。
