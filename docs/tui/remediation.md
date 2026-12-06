@@ -2205,6 +2205,7 @@ end;
 - **性能要求**：折叠 10k 范围 ≤ 10ms；视口投影 O(log n)。
 - **兼容/迁移**：默认不折叠；文件不变。
 - **完成标准**：折叠矩阵绿；sticky 渲染稳定；持久化 round-trip；未引用左栏折叠测试。
+- **落地（2026-12-06）**：core `nextpas.core.text.fold`（行区间、隐藏区间索引、O(log n) 投影、sticky、编辑增量调整）+ app `editor.fold`（缩进/标记生成、manual、按 span 调整）+ `editor.foldkeys`（Alt+B a/c/o/R；本仓非模态，裸 z 不占用）+ `editor.wrap/view` 视口投影 + `session.editor` sticky 覆盖层/gutter 标记 + nav `fold`（path+content hash）持久化。证据：core `test_text_fold` 5/5（10k 1ms）；app `test_editor_fold` 9/9、`test_editor` 139/139、`test-tui` 48 套。设计单源 = CONTRACT §134。
 
 #### T5.3 多缓冲、tab 与会话恢复（5d）
 

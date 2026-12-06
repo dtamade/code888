@@ -39,6 +39,9 @@ const
   TUI_NAV_ROOT_NOT_OBJECT = 'editor nav root not object';
   TUI_NAV_BAD_VERSION = 'editor nav bad version';
   TUI_NAV_TOO_LARGE = 'editor nav json too large';
+  { T5.2 折叠持久化：每文件一条，按 path + content hash 校验。 }
+  TUI_NAV_FOLD_FILES = 64;
+  TUI_NAV_FOLD_ROWS = 512;
 
 type
   { 位置键：文件 + 字节偏移（同一坐标口径 = `TEditorFile.PathText` +
@@ -46,6 +49,13 @@ type
   TEditorNavPos = record
     Path: string;
     Byte: Integer;
+  end;
+
+  TNavFoldRows = array of Integer;
+  TEditorFoldEntry = record
+    Path: string;
+    ContentHash: string;
+    StartRows: TNavFoldRows;
   end;
 
   { 导航态（值语义；调用方整体持有）。 }
@@ -57,6 +67,7 @@ type
     JumpCount: Integer;          { 有效条数 ≤ TUI_NAV_JUMP_CAP }
     JumpHead: Integer;           { 下一条写入位置（环形） }
     JumpCursor: Integer;         { 当前游标：0..JumpCount-1，-1 = 无历史 }
+    Folds: array of TEditorFoldEntry;  { T5.2：按 path+hash 的折叠头行集 }
   end;
 
 { 槽位解析：'a'..'z' → 0..25；其余 → -1。 }
@@ -90,6 +101,14 @@ function EditorNavJumpBack(var AState: TEditorNavState;
 function EditorNavJumpForward(var AState: TEditorNavState;
   out APath: string; out AByte: Integer): Boolean;
 function EditorNavJumpCount(const AState: TEditorNavState): Integer; inline;
+
+{ T5.2 折叠：按 path 替换/追加一条（hash + 折叠头行）。空行集删除条目。
+  路径空/超文件帽 → False；行集去重升序、截断到 TUI_NAV_FOLD_ROWS。 }
+function EditorNavFoldPut(var AState: TEditorNavState;
+  const APath, AContentHash: string;
+  const AStartRows: array of Integer): Boolean;
+function EditorNavFoldGet(const AState: TEditorNavState;
+  const APath, AContentHash: string; out AStartRows: TNavFoldRows): Boolean;
 
 { 序列化：`{"v":1,"reg":{...},"marks":{...},"jump":[...],"jc":N}`。
   只写已写的寄存器与已置的 mark；jump 按环形逻辑顺序输出。 }
@@ -145,6 +164,7 @@ begin
     AState.Marks[LI].Byte := 0;
     AState.MarkSet[LI] := False;
   end;
+  SetLength(AState.Folds, 0);
   for LI := 0 to TUI_NAV_JUMP_CAP - 1 do
   begin
     AState.Jump[LI].Path := '';
@@ -362,6 +382,106 @@ begin
   Result := AnsiChar(Ord('a') + ASlot);
 end;
 
+function NavFoldRowsNormalize(const ARows: array of Integer): TNavFoldRows;
+var
+  LI, LJ, LN, LTmp: Integer;
+  LSeen: Boolean;
+begin
+  Result := nil;
+  LN := 0;
+  for LI := 0 to System.High(ARows) do
+  begin
+    if LN >= TUI_NAV_FOLD_ROWS then
+      Break;
+    if ARows[LI] < 0 then
+      Continue;
+    LSeen := False;
+    for LJ := 0 to LN - 1 do
+      if Result[LJ] = ARows[LI] then
+      begin
+        LSeen := True;
+        Break;
+      end;
+    if LSeen then
+      Continue;
+    SetLength(Result, LN + 1);
+    Result[LN] := ARows[LI];
+    Inc(LN);
+  end;
+  { Insertion sort (small per-file set). }
+  for LI := 1 to LN - 1 do
+  begin
+    LTmp := Result[LI];
+    LJ := LI - 1;
+    while (LJ >= 0) and (Result[LJ] > LTmp) do
+    begin
+      Result[LJ + 1] := Result[LJ];
+      Dec(LJ);
+    end;
+    Result[LJ + 1] := LTmp;
+  end;
+end;
+
+function NavFoldIndex(const AState: TEditorNavState; const APath: string): Integer;
+var
+  LI: Integer;
+begin
+  for LI := 0 to System.High(AState.Folds) do
+    if AState.Folds[LI].Path = APath then
+      Exit(LI);
+  Result := -1;
+end;
+
+function EditorNavFoldPut(var AState: TEditorNavState;
+  const APath, AContentHash: string;
+  const AStartRows: array of Integer): Boolean;
+var
+  LIndex: Integer;
+  LRows: TNavFoldRows;
+begin
+  Result := False;
+  if APath = '' then
+    Exit;
+  LRows := NavFoldRowsNormalize(AStartRows);
+  LIndex := NavFoldIndex(AState, APath);
+  if System.Length(LRows) = 0 then
+  begin
+    if LIndex >= 0 then
+    begin
+      for LIndex := LIndex to System.High(AState.Folds) - 1 do
+        AState.Folds[LIndex] := AState.Folds[LIndex + 1];
+      SetLength(AState.Folds, System.Length(AState.Folds) - 1);
+    end;
+    Exit(True);
+  end;
+  if LIndex < 0 then
+  begin
+    if System.Length(AState.Folds) >= TUI_NAV_FOLD_FILES then
+      Exit;
+    LIndex := System.Length(AState.Folds);
+    System.SetLength(AState.Folds, LIndex + 1);
+  end;
+  AState.Folds[LIndex].Path := APath;
+  AState.Folds[LIndex].ContentHash := AContentHash;
+  AState.Folds[LIndex].StartRows := LRows;
+  Result := True;
+end;
+
+function EditorNavFoldGet(const AState: TEditorNavState;
+  const APath, AContentHash: string; out AStartRows: TNavFoldRows): Boolean;
+var
+  LIndex, LI: Integer;
+begin
+  AStartRows := nil;
+  LIndex := NavFoldIndex(AState, APath);
+  if (LIndex < 0) or (AState.Folds[LIndex].ContentHash <> AContentHash) then
+    Exit(False);
+  SetLength(AStartRows, System.Length(AState.Folds[LIndex].StartRows));
+  for LI := 0 to System.High(AStartRows) do
+    AStartRows[LI] := AState.Folds[LIndex].StartRows[LI];
+  Result := True;
+end;
+
 function EditorNavStateToJson(const AState: TEditorNavState): string;
 var
   B: IJsonBuilder;
@@ -409,6 +529,26 @@ begin
   B.EndArray;
   B.Key('jc');
   B.Int(AState.JumpCursor);
+  if System.Length(AState.Folds) > 0 then
+  begin
+    B.Key('fold');
+    B.BeginArray;
+    for LI := 0 to System.High(AState.Folds) do
+    begin
+      B.BeginObject;
+      B.Key('p');
+      B.Str(AState.Folds[LI].Path);
+      B.Key('h');
+      B.Str(AState.Folds[LI].ContentHash);
+      B.Key('r');
+      B.BeginArray;
+      for LIdx := 0 to System.High(AState.Folds[LI].StartRows) do
+        B.Int(AState.Folds[LI].StartRows[LIdx]);
+      B.EndArray;
+      B.EndObject;
+    end;
+    B.EndArray;
+  end;
   B.EndObject;
   Result := B.ToString;
 end;
@@ -417,10 +557,11 @@ function EditorNavStateFromJson(const AJson: string;
   out AState: TEditorNavState; out AErr: string): Boolean;
 var
   Doc: IJsonDocument;
-  Root, VVers, Reg, Marks, Jump, Elem, VPath, VByte: TJsonValue;
-  LSlot, LI, LCount, LCursor: Integer;
+  Root, VVers, Reg, Marks, Jump, Fold, Elem, VPath, VByte, VRows, VRow: TJsonValue;
+  LSlot, LI, LJ, LCount, LCursor: Integer;
   LPath: string;
   LByte: Integer;
+  LFoldRows: TNavFoldRows;
 begin
   EditorNavStateInit(AState);
   AErr := '';
@@ -484,6 +625,35 @@ begin
         if (LPath <> '') and (LByte >= 0) then
           EditorNavMarkPut(AState, AnsiChar(Ord('a') + LSlot), LPath, LByte);
       end;
+  end;
+  { T5.2 折叠：可选 fold 数组；坏对象/坏行跳过，行集归一后按 path 替换。 }
+  if Root.ObjectHas('fold') and Root.ObjectGet('fold').IsArray then
+  begin
+    Fold := Root.ObjectGet('fold');
+    for LI := 0 to Integer(Fold.ArrayLen) - 1 do
+    begin
+      Elem := Fold.ArrayGet(LI);
+      if (not Elem.IsObject) or (not Elem.ObjectHas('p')) or
+        (not Elem.ObjectHas('h')) or (not Elem.ObjectHas('r')) then
+        Continue;
+      VPath := Elem.ObjectGet('p');
+      VByte := Elem.ObjectGet('h');
+      VRows := Elem.ObjectGet('r');
+      if (not VPath.IsStr) or (not VByte.IsStr) or (not VRows.IsArray) then
+        Continue;
+      SetLength(LFoldRows, 0);
+      for LJ := 0 to Integer(VRows.ArrayLen) - 1 do
+      begin
+        VRow := VRows.ArrayGet(LJ);
+        if VRow.IsInt then
+        begin
+          SetLength(LFoldRows, System.Length(LFoldRows) + 1);
+          LFoldRows[System.High(LFoldRows)] := SaturateInt(VRow);
+        end;
+      end;
+      EditorNavFoldPut(AState, VPath.AsStr.ToString, VByte.AsStr.ToString,
+        LFoldRows);
+    end;
   end;
   { jumplist：数组，按逻辑顺序重建（环形下标从 0 起） }
   if Root.ObjectHas('jump') and Root.ObjectGet('jump').IsArray then

@@ -50,16 +50,19 @@ UNITS = [
     "src/code888.tui.editor.lsp.reference.state.pas",  # T3.2 L3：引用模型
     "src/code888.tui.editor.multi.pas",                  # T5.1：多光标纯状态/计划
     "src/code888.tui.editor.multictl.pas",               # T5.1：批量写回控制器
+    "src/code888.tui.editor.fold.pas",                   # T5.2：折叠模型
+    "src/code888.tui.editor.foldkeys.pas",               # T5.2：折叠键语义
 ]
 
 # T3.2 L0/L1/L2：遗留页面组合层的冻结基线（只许减）。
 # L0 = 6397L/229M；L1 搬 hover → 6338；L2 骨架+signature → 6288；L3 搬 references → 6217。
 # 新增子系统单元一律进 UNITS 走 800/40 严格档，不要往这里加。
 #
-# 2026-12-06 T5.1 复核：session.editor 增 131 行（多选区投影/多光标块/
-# PaintCaretAt 抽取），方法 +1（PaintCaretAt）。这是 T5.1 的渲染装配面；
-# 纯状态/计划已下沉 editor.multi（428L）、批量写回下沉 editor.multictl
-# （395L），门面只留薄转发。基线同步到 6274L/234M，之后继续只许减。
+# 2026-12-06 T5.2 复核：session.editor +89 行 / +3 方法（折叠持久化
+# FoldHash/FoldRestore/FoldPersist、sticky 覆盖层、gutter 折叠标记列）。
+# 纯折叠模型在 editor.fold，键语义在 editor.foldkeys；页控只做接线。
+# 基线同步到 6363L/237M，之后继续只许减。此前的 T5.1 复核（6274/234）保留
+# 为历史。
 #
 # 2026-12-06 复核：三个冻结单元自上次定基线后，经 08d46f72（LSP 轮询委派，
 # +2 方法）、28959d17（references 键路）、18935304/a8c0d5ed（F5 安全合并）、
@@ -68,8 +71,8 @@ UNITS = [
 # 冻结语义不变：从本次实测值起继续只许减，任何上调必须在这里记录理由。
 FROZEN = {
     "src/code888.tui.session.editor.pas": {
-        "max_lines": 6274,
-        "max_methods": 234,
+        "max_lines": 6363,
+        "max_methods": 237,
     },
     # 审计 R999 L0#2：两个 >800 行的纯内核单元此前完全未被结构门覆盖。
     # 它们各自是单一职责决策单源（补全+参数提示 / 查找匹配），拆开会把

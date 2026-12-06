@@ -18,6 +18,7 @@ uses
   code888.tui.port,
   code888.tui.selection,
   code888.tui.editor.document,
+  code888.tui.editor.fold,
   nextpas.core.text.width,
   nextpas.core.tui.event,
   nextpas.core.tui.widget.input_editor;
@@ -65,6 +66,7 @@ type
     FWrapCols: Integer;
     FColOff: Integer;
     FVisRows: Integer;
+    FFold: TEditorFold;                    { T5.2：折叠范围/投影（视图层唯一） }
     FWrapCache: array[0..CODE888_TUI_EDITOR_WRAP_CACHE_LINES - 1] of
       TEditorWrapEntry;
     FWrapScratch: TTuiWrapBreaks;
@@ -73,7 +75,9 @@ type
     FWrapPrefixNext: Integer;
     FWrapHits, FWrapMiss: Int64;         { 缓存命中/未命中计数（门测/诊断） }
 
+    procedure AfterOpen; override;
     procedure AfterClose; override;
+    procedure AfterEdit(const ASpan: TEditorEditSpan); override;
     procedure AddMemoryBytes(var ABytes: Int64); override;
     procedure WrapCacheClear;
     function WrapBreaksOf(ARow, ACols: Integer;
@@ -95,8 +99,10 @@ type
     function MaxVisibleWidth(ALimit: Integer = 0): Integer;
   public
     constructor Create; override;
+    destructor Destroy; override;
     function LineCount: Integer;
     procedure WrapCacheStats(out AHits, AMiss: Int64);
+    property Fold: TEditorFold read FFold;
   end;
 
 implementation
@@ -115,10 +121,23 @@ begin
   FWrapCols := kDefaultWrapCols;
   FColOff := 0;
   FVisRows := 1;
+  FFold := TEditorFold.Create;
   FWrapScratch := nil;
   FWrapScratchCols := nil;
   FWrapPrefixNext := 0;
   WrapCacheClear;
+end;
+
+destructor TEditorWrapBase.Destroy;
+begin
+  FFold.Free;
+  inherited Destroy;
+end;
+
+procedure TEditorWrapBase.AfterOpen;
+begin
+  inherited AfterOpen;
+  FFold.Attach(FEditor);
 end;
 
 procedure TEditorWrapBase.AfterClose;
@@ -131,7 +150,14 @@ begin
   FColOff := 0;
   FVisRows := 1;
   FWrapPrefixNext := 0;
+  FFold.Clear;
   WrapCacheClear;
+end;
+
+procedure TEditorWrapBase.AfterEdit(const ASpan: TEditorEditSpan);
+begin
+  inherited AfterEdit(ASpan);
+  FFold.Adjust(ASpan);
 end;
 
 procedure TEditorWrapBase.AddMemoryBytes(var ABytes: Int64);
@@ -365,7 +391,9 @@ begin
   end;
   if ARow + 1 <= LineCount - 1 then
   begin
-    Inc(ARow);
+    ARow := FFold.NextVisible(ARow);
+    if ARow > LineCount - 1 then
+      Exit(False);
     ASeg := 0;
     Exit(True);
   end;
@@ -383,7 +411,9 @@ begin
   end;
   if ARow > 0 then
   begin
-    Dec(ARow);
+    ARow := FFold.PrevVisible(ARow);
+    if ARow < 0 then
+      Exit(False);
     ASeg := SegCountOfRow(ARow, ACols) - 1;
     if ASeg < 0 then
       ASeg := 0;
@@ -409,6 +439,15 @@ begin
     FTopRow := 0
   else if FTopRow > LineCount - 1 then
     FTopRow := LineCount - 1;
+  if FFold.Count > 0 then
+  begin
+    LCount := FFold.ClampVisibleRow(FTopRow, LineCount);
+    if LCount <> FTopRow then
+    begin
+      FTopRow := LCount;
+      FTopSeg := 0;
+    end;
+  end;
   if not FWrap then
   begin
     FTopSeg := 0;

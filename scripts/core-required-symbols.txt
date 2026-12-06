@@ -47,6 +47,11 @@ SnapEdit	52f6cee669	编辑归一化（undo 快照共用单源）
 SliceText	52f6cee669	字节精确切片（undo 捕获被删文本）
 unit nextpas.core.text.marks;	82edf75721	字节锚点 marks（T2.3；诊断/断点/提示/折叠）
 unit nextpas.core.text.selection;	0646bad407	多选区集合与批量替换计划（T5.1）
+unit nextpas.core.text.fold;	1a79fbf3b2	行区间折叠/投影/sticky（T5.2）
+TFoldSet	-	折叠范围集合（T5.2）
+TFoldRange	-	折叠行区间（T5.2）
+TFoldKind	-	折叠来源枚举（T5.2）
+TIntArray	-	折叠头行集（T5.2 持久化）
 TTextSelectionSet	-	有序不重叠选区集合（T5.1）
 TTextSelectionRange	-	半开字节选区范围（T5.1）
 TTextEdit	-	批量编辑项（T5.1）

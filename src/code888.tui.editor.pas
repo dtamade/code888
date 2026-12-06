@@ -33,6 +33,9 @@ uses
   code888.tui.editor.decor,
   code888.tui.editor.lsp,
   code888.tui.editor.multictl,
+  code888.tui.editor.fold,
+  code888.tui.editor.foldkeys,
+  code888.tui.selection,
   nextpas.core.text.selection,
   nextpas.core.text.utf8,
   nextpas.core.tui.event,
@@ -46,6 +49,10 @@ const
     使 `uses code888.tui.editor` 的门测/调用方可写 ektFallback/ektExtended。 }
   ektFallback = code888.tui.editor.doc.ektFallback;
   ektExtended = code888.tui.editor.doc.ektExtended;
+  { T5.2：折叠标记取值（唯一声明 editor.fold，const 转发）。 }
+  fmNone = code888.tui.editor.fold.fmNone;
+  fmOpen = code888.tui.editor.fold.fmOpen;
+  fmCollapsed = code888.tui.editor.fold.fmCollapsed;
 
   { 续行标记（单源 = editor.wrap）。 }
   EditorWrapMarker = code888.tui.editor.wrap.EditorWrapMarker;
@@ -103,6 +110,8 @@ type
   TEditorEditNotify = procedure(const ASpan: TEditorEditSpan) of object;
   { T5.1：多光标应用控制器单源在 editor.multictl（本层只别名导出）。 }
   TEditorMulti = code888.tui.editor.multictl.TEditorMultiCtl;
+  { T5.2：折叠标记枚举（单源 = editor.fold）。 }
+  TFoldMark = code888.tui.editor.fold.TFoldMark;
 
   { 打开的文件（继承链门面；公共 API 与 T3.1 前逐字一致）。 }
   TEditorFile = class(TEditorDecorBase)
@@ -110,6 +119,7 @@ type
     FKeyTable: TEditorKeyTable;          { T4.8：终端能力锁存（缺省回退） }
     FOnEdit: TEditorEditNotify;          { T6.2 L4：nil = 未装配，零开销 }
     FMultiCtl: TEditorMultiCtl;          { T5.1：多光标/多选区应用控制器 }
+    FZPrefix: Boolean;                   { T5.2：z 前缀（za/zc/zo/zR） }
     procedure AfterEdit(const ASpan: TEditorEditSpan); override;
     function MultiHooks: TEditorMultiHooks;
     procedure MultiClearCloseArmed;
@@ -135,6 +145,7 @@ type
     function MultiSelectedText: string;
     function MultiUndo: Boolean;
     function MultiRedo: Boolean;
+    { T5.2 折叠键（KeyOp 的 z 前缀走同一入口）。 }
     { T6.2 L4：编辑钩子注入（装配点一次；nil 即关）。 }
     procedure SetEditNotify(AHook: TEditorEditNotify);
     function EditNotify: TEditorEditNotify;
@@ -185,6 +196,7 @@ begin
   FKeyTable := ektFallback;            { 安全缺省：legacy/tmux 全套回退键可达 }
   FOnEdit := nil;                      { T6.2 L4：未装配即零开销 }
   FMultiCtl := TEditorMultiCtl.Create;
+  FZPrefix := False;
 end;
 
 destructor TEditorFile.Destroy;
@@ -380,11 +392,27 @@ end;
 function TEditorFile.KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
 var
   LPage: Integer;
-  LCaret, LLineStart: Integer;
+  LCaret, LLineStart, LByte, LCol: Integer;
 begin
   if not FOpen then
     Exit(ekoPass);                       { 无编辑面在场：不吞键，会话自决 }
-  { T5.1 多光标层：Esc 先收拢；Ctrl+D / Ctrl+Alt+↑↓ 两种状态都可用；
+  { T5.2 z 前缀（za/zc/zo/zR）与折叠态上下移动；键语义单源在
+    editor.foldkeys，本层只落光标/视图缓存。 }
+  if EditorFoldKey(AEv, Fold, FEditor, FZPrefix) then
+    Exit(ekoConsumed);
+  if (Fold.Count > 0) and (FEditor <> nil) and
+    (Fold.VisibleRowCount(FEditor.LineCount) < FEditor.LineCount) and
+    ((AEv.Code = kcUp) or (AEv.Code = kcDown)) and
+    (AEv.Modifiers = []) then
+    if EditorFoldMoveVert(Fold, FEditor, AEv.Code = kcUp, LByte, LCol) then
+    begin
+      FEditor.MoveTo(LByte);
+      FPagePinned := False;
+      FWantCol := LCol;
+      FWantCaret := -1;
+      Exit(ekoConsumed);
+    end;
+{ T5.1 多光标层：Esc 先收拢；Ctrl+D / Ctrl+Alt+↑↓ 两种状态都可用；
     编辑键按选区集合批量执行；导航/命令键先收拢再走既有单光标路径。 }
   if MultiActive then
     if AEv.Code = kcEsc then
