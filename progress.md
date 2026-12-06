@@ -18517,3 +18517,27 @@
 - **顺带发现一个既有性能问题（未修，按纪律记录）** —— `tui.LoadGate.*.echo-in-load` 稳定超标：实测 p50 **23.5–29.8ms** vs 门限 16ms（三个尺寸几乎同值 ⇒ 像固定开销，不是负载噪声），而 `first-frame` 12ms/90ms 正常 PASS。**与本次改动无关**：该门由 `probes/tui_load_gate.py` 驱动 `build/bin/code888`，完全不经 `bench_tui`；我的改动只碰 `tui.AnsiBackend.DrawPatches.full` 一项。另外 `build/bin/code888` 当时是 12-02 的旧二进制（落后 HEAD 两天），已 `rm -f` 重建后复测，结论不变。
   - **为什么只记不修**：门限标定值（2565/4801/4109µs）是 2026-11-09 在旧 core 上测的，而 bench_tui 自那以后**从未成功编译过**，等于标定从未被复验。当前超标是「core 演进 + 标定过期」还是真退化，需要先分离变量（换回旧 core 对比），属独立一刀，不在本刀硬塞。**不擅自放宽门限**——那会把真退化掩盖成绿。
 - **工具链观察（第二次遇到）** —— `make code888` 报成功但二进制时间戳不变（增量判定认为无需重编），必须 `rm -f` 后再 make。与 T-3 的「make 说无需做任何事」同源：**构建系统的『已完成』结论本身需要验证**。
+
+## Phase H-1 — worktree / branch / stash 收口与结构门复核（2026-12-06）
+
+- 时间：开始 2026-12-06 11:40，结束 2026-12-06 12:45（+0800）
+- 目标：新开发方向前，把 code888 的 worktree、分支、stash 收口到 main；删除无未合并工作的残留，保留唯一可说明基线；顺带修复收口验证中暴露的预存结构门红。
+- 勘查（只读）：
+  - `git worktree list`：main（`1fa2c8cc`，clean）+ 1 个 detached 树 `~/.grok/worktrees/projects-code888/2026-12-06-0d57913c`（HEAD=`1fa2c8cc`，`git diff main` 空、未跟踪 0、无进程占用）。
+  - 分支：仅 `main`；无 remote；无未合并提交。标签 `v0.1.0` / `backup/*` / `archive/*` 为有意快照，保留。
+  - `stash@{0}`：`task/mc1-session-ownership-20261119` 的 MC1.1 早期红门（`tests/server/test_http.lpr` +79 行）。main 已有更完整版本（两种 router 装配 + provider 隔离 + create/未知拒绝/turn/cancel/state 全链），stash 为其子集；分支已合 `da574172`。
+  - `refs/t3/orchestration-v2/checkpoints/*`：4 个 2026-11-19 checkpoint ref（非分支），内容为旧文档状态，main 已远超；无独有代码，保留待定。
+  - 主树开工前 clean；`make check-core` PASS（core `d9223d1d4c`，195 能力 missing 0）。
+- 改动：
+  - 删除 detached 快照 worktree（`git worktree remove` + `prune`）；本仓现仅主树。
+  - 丢弃已被 main 取代的 stash（先导出补丁核对为 main 子集；`git stash list` 空）。
+  - 修复预存红门 `check-editor-structure`：`find.pas` 四段重复坐标解释合并为一段；三个 FROZEN 基线按 2026-11-30/12-02 已审修复的实测同步——`session.editor` 6091→6143 行 / 231→233 方法（08d46f72 LSP 轮询委派、28959d17 references 键路、18935304/a8c0d5ed F5 安全合并），`complete` 1345→1356（04cb93f9 非片段插入体），`find` 895→909（b377d9a7/cc4118aa 旧文坐标裁剪 + 解释去重）。脚本注释、`docs/tui/STATUS.md`、`docs/tui/AUDIT-PROGRESS.md` 记录复核理由；之后继续只许减。
+- 验证：
+  - `FULL=1 make test`：**91 套 3983/0/6，RC=0**（core `d9223d1d4c`；check-core 195 能力 missing 0）。聚合门 check-modules/check-duplication/check-test-tempdir/check-core-resolve-single/check-release-filter/docs-check/check-core-negatives/gen-test-count 全绿。验证后并行会话把 core main 前移到 `c362095d64`（本地 ahead 1、dirty 0）；复跑 `make check-core` 仍 PASS（195/0），不据此声称全量已在新 core 上重跑。
+  - `FULL=1 make check`：**RC=0**（含修复后的 check-editor-structure 与 check-web-ui；原红 4 条全消）。
+  - `scripts/check-editor-structure.py --self-test`：PASS，5 组负控（801 行/41 方法、冻结 +1 行/+1 方法、字段多所有者）全红。
+  - `test_editor`：**128/0/0**（删二进制重建，确认注释合并未改行为）。
+  - `make test-tui`：**47 套 1442/0/0，RC=0**。
+  - `git worktree list` 仅主树；`git branch` 仅 `main`；`git stash list` 空；`git status` 只剩本轮文档/门禁改动（`find.pas` 注释、结构门脚本、STATUS/AUDIT-PROGRESS/ROADMAP/progress）。
+- 结论：worktree/分支已收口到单一 main；无未合并工作丢失；stash 与残留树已清；结构门从预存红恢复到绿，并记录了基线复核理由。
+- 下一步：同步 ROADMAP 工作台行并提交本轮文档/门禁改动；之后按 ROADMAP §0「下一刀」/用户新方向开新模块。

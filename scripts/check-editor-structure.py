@@ -53,20 +53,26 @@ UNITS = [
 # T3.2 L0/L1/L2：遗留页面组合层的冻结基线（只许减）。
 # L0 = 6397L/229M；L1 搬 hover → 6338；L2 骨架+signature → 6288；L3 搬 references → 6217。
 # 新增子系统单元一律进 UNITS 走 800/40 严格档，不要往这里加。
+#
+# 2026-12-06 复核：三个冻结单元自上次定基线后，经 08d46f72（LSP 轮询委派，
+# +2 方法）、28959d17（references 键路）、18935304/a8c0d5ed（F5 安全合并）、
+# 04cb93f9（非片段插入体）、b377d9a7/cc4118aa（find 旧文坐标裁剪）等已审修复
+# 新增必要代码与解释注释。find 的重复解释已合并；其余按实测同步基线。
+# 冻结语义不变：从本次实测值起继续只许减，任何上调必须在这里记录理由。
 FROZEN = {
     "src/code888.tui.session.editor.pas": {
-        "max_lines": 6091,
-        "max_methods": 231,
+        "max_lines": 6143,
+        "max_methods": 233,
     },
     # 审计 R999 L0#2：两个 >800 行的纯内核单元此前完全未被结构门覆盖。
     # 它们各自是单一职责决策单源（补全+参数提示 / 查找匹配），拆开会把
     # 一个契约拆两处，故不机械重构，改为纳入冻结档「只许减」止住膨胀。
     "src/code888.tui.editor.complete.pas": {
-        "max_lines": 1345,
+        "max_lines": 1356,
         "max_methods": 6,
     },
     "src/code888.tui.editor.find.pas": {
-        "max_lines": 895,
+        "max_lines": 909,
         "max_methods": 0,
     },
     # 审计 R999 L2#26：最后一个 >800 行却完全未被结构门覆盖的编辑器单元。
