@@ -106,6 +106,9 @@ type
                              光标块由页面在行写后叠加（E3-T8），但该字节进
                              行键：光标离开旧段时旧段必须失效重绘。调用方只在
                              真正画块的段置非负值，故每次移动只失效 1–2 行。 }
+    CaretHash: QWord;      { T5.1 多光标：本视觉段内全部光标字节的哈希；0 =
+                             单光标/无副光标。与 CaretByte 一起进行键：副光标
+                             移动时受影响行失效，未受影响行保持缓存。 }
     ByteFrom: Integer;     { 视觉段起（行内字节；整行 = 0） }
     ByteTo: Integer;       { 视觉段止（不包含；缺省 0 = 整行 = Len） }
     ColFrom: Integer;      { 视觉段起点的行内绝对显示列（整行 = 0） }
@@ -1528,6 +1531,7 @@ begin
     但旧段/旧行必须失效重绘；非光标段恒 -1，光标移动只失效受影响 1–2 行，
     「上下移动 1 行 miss ≤3」不破。 }
   LKey := MixI(LKey, ALine.CaretByte);
+  LKey := MixQ(LKey, ALine.CaretHash);
   LKey := MixQ(LKey, QWord(Ord(ALine.Source)));
   LKey := MixQ(LKey, QWord(ALine.SourceTag));
   LKey := MixQ(LKey, QWord(Ord(ALine.Lang)));

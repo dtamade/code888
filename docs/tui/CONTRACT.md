@@ -8247,3 +8247,39 @@ cancelled / stop_reason），不能从瞬态状态推导。
 - 未覆盖：真 tmux 流中 Ctrl+C 复验未在本轮重跑（R-B81 已有同路径真机证据；
   本轮以确定性门+负控为准）；FULL=1 make test 全绿仍待低负载窗。
 ---
+
+## 133. T5.1 多光标/多选区（2026-12-06 落地）
+
+> 状态：core + app 落地；单光标路径零变。设计单源：本节的坐标/合并/批量/撤销口径；实现单源：`nextpas.core.text.selection`（纯模型）、`code888.tui.editor.multi`（纯状态/计划）、`code888.tui.editor.multictl`（批量写回）、`code888.tui.session.editor`（投影/光标块）。
+
+### 133.1 数据模型（core）
+
+- `TTextSelectionRange` 为 UTF-8 字节半开区间 `[StartByte, EndByte)`；`StartByte = EndByte` 是 caret。
+- `TTextSelectionSet` 持有有序、不重叠的 `Ranges` 与 `Primary`（-1 = 空）。`TextSelectionSetNormalize` 负责排序、重叠合并、同位置 caret 去重、caret 触碰区间边界时吸收；相邻非空区间保持独立。主选区在合并后按其原 ordinal 重映射。
+- `TextSelectionSetPlanReplace(Set, TextLen, Insert, After, Edits)` 是唯一替换计划：每个选区一条原始坐标 edit（`[Start, End)` 替换为 `Insert`），`Edits` 升序；`After` 是编辑后每选区末端 caret（同位置去重、主 caret 保留）。删除是 `Insert=''` 的特例；应用方按**降序**写回，保证原始坐标不漂移。
+- 上限 `TEXT_SELECTION_MAX_RANGES = 10000`；纯模型零 IO、零 buffer 依赖。
+
+### 133.2 批量事务（core `IInputEditor`）
+
+- additive：`BeginBatch(AName)` / `EndBatch` / `RollbackBatch` / `InBatch`；批次内所有 `Edit` 共享一个 `TTextUndo` 事务，一次 Undo 全量回退。
+- additive：`SetLastTag(ATag)` / `LastUndoTag`。负 tag 保留给 app 的选区快照；core `Undo` 遇到负 tag 不回放 packed caret/anchor，只把当前光标夹到新文长，由 app 恢复集合后显式落主光标。
+- `RollbackBatch` 发布整篇跨度（row 0 / removed=旧全文 / inserted=新全文），宿主按既有 `NoteEdited` 重建高亮/行状态；调用方仍需恢复自己的选区。
+- 兼容：单光标 `Edit/Undo/Redo/ReplaceContent` 语义逐字节不变；批外 `BeginBatch` 嵌套/关闭为 fail-soft no-op。
+
+### 133.3 app 语义与手势
+
+- `TEditorFile.Multi`（`TEditorMultiCtl`）是唯一状态入口；`editor.multi` 只做集合/计划，`editor.multictl` 只做事务写回/快照/落账，`editor` 门面只做薄转发。
+- `Ctrl+D`：无选区时先选当前词，再找下一处精确同文（大小写敏感，不环绕）；有选区时用选区文本。新命中成为主选区；无命中保留单选区并写 note。
+- `Alt+Click`：把点击字节加入集合（首个副光标时把当前单选区/光标一并纳入）；普通左键先 `Esc` 式收拢再走既有命中/拖选。
+- `Ctrl+Alt+↑/↓`：以主光标所在行列向相邻行加 caret（重复按键逐行扩展）。
+- 打印字符/Enter/Tab/Backspace/Delete/Paste 按集合批量执行；Enter 插 `#10`、Tab 插 `#9`（本版不做逐光标自动缩进）；Ctrl+Z/Y 走批量事务撤销/重做，Ctrl+C/X 复制/裁剪全部非空选区（换行连接）。
+- `Esc` 先收拢到主 caret（有主选区时落其末端）；再按才进入既有关页/丢弃臂。导航键/命令键先收拢再走单光标路径；`Ctrl+S/E` 保持原命令且不清多光标。
+- 撤销：批量写回前存 `Before`/`After` 快照并给 core 事务打 `-Id` 标签；Undo 按标签恢复 `Before` 集合与主 caret。Redo 恢复内容后按 core 光标重置为单选区（多集合 redo 恢复留后继）。
+- 渲染：`session.editor` 每帧取集合快照，`PaintLine` 为每个选区生成一条 `SelRun`（行内可多条），`PaintCaretAt` 为每个 caret 画块；`TTuiRowView.CaretHash` 只混入本视觉段内的 caret 字节，副光标移动只失效受影响行。页头显示 `N 光标`。
+- 单光标路径保持：`MultiActive = Count > 1`；集合只有一条时由 core 的单选区/光标负责显示与编辑。
+
+### 133.4 门测与边界
+
+- core：`test_text_selection` 8/8（normalize/overlap/primary/替换/删除/跨行/clamp/cap/100 carets + heap 0）；`test_tui_widget_input_editor` 73/73（+4 批量/回滚/tag/嵌套）。
+- app：`test_editor` 139/139（+11 T5.1：basic/delete/select-next/cross-line/line-caret/collapse/copy-cut/render/key/mouse/100 carets；100 caret insert 实测 0ms，门限 2ms）。
+- 明确不做（本版）：多光标独立剪贴板/逐光标自动缩进/正则子选择/插件化；多集合 redo 恢复、跨多文件队列留 T5.3/T7.4。

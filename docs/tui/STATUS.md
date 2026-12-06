@@ -119,17 +119,17 @@
 
 > W3 3B 链 `T4.1→T4.3→T4.2`、3C 链 `T4.5→T4.8` 全部完成。
 
-### T5 多光标/折叠/多缓冲 · 0/3 DONE，3 BLOCKED
+### T5 多光标/折叠/多缓冲 · 1/3 DONE，2 BLOCKED
 
 | 卡 | 状态 | 阻塞物 / 解除条件 |
 |---|---|---|
-| T5.1 多光标/多选区（6d） | **BLOCKED** | core-first：需 core `text.selection` 新单元。按 AGENTS#7，core `main` 工作树有并行写者未提交改动时不能反哺/合并。**解除条件** = core `main` 干净且可安全开 worktree |
-| T5.2 折叠与 sticky scroll（6d） | **BLOCKED** | 同上（core 行模型先行） |
-| T5.3 多缓冲/tab/会话恢复（5d） | **BLOCKED** | 顺延（依赖 T5.1/T5.2 的 core 前置） |
+| T5.1 多光标/多选区（6d） | **DONE（2026-12-06）** | core `text.selection`（有序不重叠半开字节区间 + 主选区 + 替换/删除计划）+ `IInputEditor` 批量事务/撤销标签；app `editor.multi`（纯状态/计划）+ `editor.multictl`（批量写回）+ `session.editor` 多选区投影/多光标块。手势 Ctrl+D / Alt+Click / Ctrl+Alt+↑↓、Esc 收拢、一次 Undo 全量回退；单光标路径零变。证据：core `test_text_selection` 8/8、`test_tui_widget_input_editor` 73/73；app `test_editor` 139/139（+11），100 caret 插入实测 0ms（门限 2ms）。边界见 CONTRACT §133.4 |
+| T5.2 折叠与 sticky scroll（6d） | **BLOCKED** | core 折叠范围/行模型先行（不是本卡顺延） |
+| T5.3 多缓冲/tab/会话恢复（5d） | **BLOCKED** | 依赖 T5.2（T5.1 已完成） |
 
-> 阻塞自 2026-11-06 起，历次实测 core `main` 脏项举例：
+> T5.1 的 core 阻塞已解除（`core main` 干净、独立 worktree 完成）。T5.2/T5.3 的 core 前置仍按 AGENTS#7 走独立 worktree；历次 core `main` 脏项举例：
 > `core/src/nextpas.core.mem.*.pas` (M)、`compiler/.../hir.model.pas` (M)、
-> `core/src/nextpas.core.hash.keccak.pas` (??)。**不是排期靠后，是硬阻塞。**
+> `core/src/nextpas.core.hash.keccak.pas` (??)。
 
 ### T6 LSP 全弧 · 6/6 DONE（R992 已产品化 · 开箱可达）
 
