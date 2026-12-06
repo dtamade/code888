@@ -41,6 +41,8 @@ test_terminal
 test_dirty
 test_editor
 test_editor_fold
+test_editor_buffers
+test_editor_buffers_page
 test_rowrender
 test_lsp_client
 test_diagnostics

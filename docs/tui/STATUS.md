@@ -24,8 +24,8 @@
 
 | 状态 | 卡数 | 占比 | 一句话 |
 |---|---:|---:|---|
-| **DONE** | **56** | 88.9% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T6 LSP 全弧 → T7.3/T8.1/T8.3/T8.4/T8.5/T8.6/T8.7 |
-| **BLOCKED** | **3** | 4.8% | T5.1/T5.2/T5.3，全部卡在 core `main` 工作树脏 |
+| **DONE** | **59** | 93.7% | P0 止血 → P1 度量 → P2 底座(core 反哺) → T4 编辑功能 → T5 多光标/折叠/多缓冲 → T6 LSP 全弧 → T7.3/T8.1/T8.3/T8.4/T8.5/T8.6/T8.7 |
+| **BLOCKED** | **0** | 0% | 无（T5.1/T5.2/T5.3 已收口，core 阻塞均解除） |
 | **WIP** | **3** | 4.8% | T3.2 组合层拆分 / T7.1 补丁审阅多文件族 / T7.4 剩余（L1 git gutter 已 DONE） |
 | **TODO** | **1** | 1.6% | T7.5 编辑预测（可选卡） |
 | 合计 | **63** | 100% | |
@@ -54,7 +54,7 @@
 
 **干净态总验（main 上一次性重跑，全绿）**：`accept-0.1.0` 18/18；`test-tui` 65 套件；`check-editor-1m` 12/12（p50≈420µs / p99≈550µs）；G3F 9/9、异常 8/8；SIGKILL 恢复 20/20；4 个真 PTY 用户路径门；性能门 `gate_us=0 / old_us≈38000`；空闲 CPU ≤0.1%；四静态门、结构门（6217L/229M）、docs/diff 全绿。注：`accept-0.1.0` 的 case 13（worktree list）需要 `.git`，`git archive` 裸目录必然失败、真实仓库环境 18/18 PASS —— 不是产品缺陷。
 
-**仍未做完（如实）**：3 张 WIP（T3.2 组合层拆分 / T7.1 补丁审阅多文件族 / T7.4 剩余：多文件队列卡 T5.3、语义 diff/冲突、blame）、3 张 BLOCKED（T5.1/5.2/5.3 卡在 core 并行写者）、1 张 TODO（T7.5 可选）。T7.2 选区 ask-agent、T8.2 异步 worker 已收口 DONE（R4 前）。**下一刀若继续**：T7.1 多文件队列（等 core 工作树干净）或 T3.2 下一个数据驱动纯逻辑候选；T5.x 须等 core `main` 干净。不继续也已经是完整可用的 0.1.0。
+**仍未做完（如实）**：3 张 WIP（T3.2 组合层拆分 / T7.1 补丁审阅多文件族 / T7.4 剩余：语义 diff/冲突、blame 已完成，多文件队列前置 T5.3 已解除）、0 张 BLOCKED（T5.1/5.2/5.3 全部 DONE）、1 张 TODO（T7.5 可选）。**下一刀若继续**：T7.1 多文件队列（T5.3 多缓冲已就绪）或 T3.2 下一个数据驱动纯逻辑候选；不继续也已经是完整可用的 0.1.0。
 
 ---
 
@@ -119,13 +119,13 @@
 
 > W3 3B 链 `T4.1→T4.3→T4.2`、3C 链 `T4.5→T4.8` 全部完成。
 
-### T5 多光标/折叠/多缓冲 · 2/3 DONE，1 未开始
+### T5 多光标/折叠/多缓冲 · 3/3 DONE
 
 | 卡 | 状态 | 阻塞物 / 解除条件 |
 |---|---|---|
 | T5.1 多光标/多选区（6d） | **DONE（2026-12-06）** | core `text.selection`（有序不重叠半开字节区间 + 主选区 + 替换/删除计划）+ `IInputEditor` 批量事务/撤销标签；app `editor.multi`（纯状态/计划）+ `editor.multictl`（批量写回）+ `session.editor` 多选区投影/多光标块。手势 Ctrl+D / Alt+Click / Ctrl+Alt+↑↓、Esc 收拢、一次 Undo 全量回退；单光标路径零变。证据：core `test_text_selection` 8/8、`test_tui_widget_input_editor` 73/73；app `test_editor` 139/139（+11），100 caret 插入实测 0ms（门限 2ms）。边界见 CONTRACT §133.4 |
 | T5.2 折叠与 sticky scroll（6d） | **DONE（2026-12-06）** | core `text.fold` 行区间/投影/sticky/adjust；app `editor.fold`（indent/marker/manual）+ `editor.foldkeys`（Alt+B a/c/o/R）+ `editor.wrap/view` 视口投影 + `session.editor` sticky/gutter + nav `fold` 持久化。证据：core `test_text_fold` 5/5（10k 1ms）、app `test_editor_fold` 9/9、`test_editor` 139/139、`test-tui` 48 套全绿 |
-| T5.3 多缓冲/tab/会话恢复（5d） | **未开始** | 前置 T5.2 已完成，可排期 |
+| T5.3 多缓冲/tab/会话恢复（5d） | **DONE（2026-12-06）** | app-only：`editor.buffers`（10 帽注册表 + LRU + 每文件视图态）+ `session.editor`（页控多面/ tab 条/`Ctrl+Tab`/`Ctrl+Shift+Tab`/`Ctrl+Shift+W`/脏二次确认/恢复）+ `editor.navstate`（`buffers`/`ab`，path+content hash）+ `editor.decor`（视图态捕获/回灌）+ `tui.loop` 注入 `IWorkspacePort.ReadFileText` 读钩子。证据：`test_editor_buffers` 6/6（10 项/帽/全脏拒绝/100 切换 0ms）、`test_editor_buffers_page` 5/5（10 文件状态隔离/100 切换 p95=0ms/tab/关闭/LRU/页级+会话级恢复）、`test_editor` 139/139、PTY `editor-buffers` 两次 PASS、`check-modules` + 结构门（`editor.buffers` 严格档，`session.editor` 复核 re-freeze 6821L/252M）绿。边界见 CONTRACT §135 |
 
 > T5.1/T5.2 的 core 阻塞均已解除（独立 worktree 完成）。T5.3 只依赖 T5.2，无 core 前置；任何 core 反哺仍按 AGENTS#7 走独立 worktree。历次 core `main` 脏项举例：
 > `core/src/nextpas.core.mem.*.pas` (M)、`compiler/.../hir.model.pas` (M)、

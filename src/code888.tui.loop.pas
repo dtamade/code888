@@ -288,6 +288,10 @@ type
     { T6 UI 可开：LSP 切换后重建端口/协调器并对当前文档重发 DidOpen。
       不重走 efFileOpen（避免重复读盘覆盖未保存编辑）。 }
     procedure ApplyLspToggle(AEnabled: Boolean);
+    { T5.3：缓冲恢复读文件（与 efFileOpen 同帽；状态原样回给页控）。 }
+    function EditorBufferRead(const APath: string; out AText: string;
+      out AStatus: TuiFileReadStatus; out AByteLen: Int64;
+      out AHasNul, AValidUtf8: Boolean; out ANote: string): Boolean;
     { T8.2 L2：崩溃恢复运行时闭环。 }
     procedure EditorRecoveryInit(const AHome: string);
     procedure EditorRecoveryTick(const AHome: string);
@@ -555,6 +559,8 @@ begin
   FFoldPort := AFold;
   FWork := AWork;
   FTreeFold := ATreeFold;
+  if FSession <> nil then
+    FSession.EditorSetBufferReadHook(@EditorBufferRead);
   FLspPort := TEditorLspNullPort.Create as IEditorLspPort;
   FLspOpenPath := '';
   FOnEditorLspEnsure := nil;
@@ -1613,6 +1619,23 @@ begin
 
     FSession.EditorCompLspSetParamsHook(@CompLspParamsOf);
   end;
+end;
+
+function TuiAppLoop.EditorBufferRead(const APath: string; out AText: string;
+  out AStatus: TuiFileReadStatus; out AByteLen: Int64;
+  out AHasNul, AValidUtf8: Boolean; out ANote: string): Boolean;
+begin
+  AText := '';
+  AByteLen := 0;
+  AHasNul := False;
+  AValidUtf8 := False;
+  ANote := '';
+  AStatus := tfrIoError;
+  if (FWork = nil) or (APath = '') then
+    Exit(False);
+  AStatus := FWork.ReadFileText(APath, CODE888_TUI_FILE_READONLY_MAX_BYTES,
+    AText, AByteLen, AHasNul, AValidUtf8, ANote);
+  Result := True;
 end;
 
 procedure TuiAppLoop.SetEditorLspEnsure(AHook: TEditorLspEnsureFn);

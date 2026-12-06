@@ -1,0 +1,24 @@
+# T5.3：多缓冲 tab 面——shipped TEditorPageCtl 开两个真实文件，真键路
+# Ctrl+Tab / Ctrl+Shift+Tab 切换；断言两 tab 标签、活动 tab 标记、dirty 点、
+# 切换后活动路径与内容隔离（B 的 BBB 不进 A，A 的 AAA 不进 B）。
+# 探针内部任一状态不成立 → verdict=fail + rc=4，本场景随之红。
+name: editor-buffers
+backend: tmux
+source: T5.3 editor_probe --buffers 真二进制（shipped 编辑页真 tab 条/切换键路）
+size: {cols: 200, rows: 40}
+command: 'build/bin/editor_probe tests/tui/fixtures/editor-sample.pas --buffers tests/tui/fixtures/editor-buffer-b.pas'
+exit_code: 0
+timeout_ms: 15000
+assert:
+  - contains: "probe=mode=buffers"
+  - contains: "verdict=ok"
+  - contains: "tabs=2"
+  - contains: "isolate=1"
+  - contains: "buffers active0=editor-buffer-b.pas"
+  - contains: "buffers next=editor-sample.pas"
+  - contains: "buffers back=editor-sample.pas"
+  - contains: "buffers header0="
+  - contains: "[editor-buffer-b.pas ●]"
+  - contains: "[editor-sample.pas ●]"
+  - contains: "editor-sample.pas"
+  - contains: "editor-buffer-b.pas ●"

@@ -2221,6 +2221,7 @@ end;
 - **性能要求**：切换 ≤ 1 帧；内存按打开文件计。
 - **兼容/迁移**：单文件行为保持；tab 可关闭。
 - **完成标准**：多缓冲矩阵绿；恢复 round-trip。
+- **落地（2026-12-06）**：app-only（零 core 改动）。`editor.buffers` 纯注册表（10 帽、dirty/LRU/每文件 `View`）+ `editor.decor` `CaptureViewState/ApplyViewState`（caret/anchor/top/seg/wrap/coloff/folds 单源）+ `session.editor`（单 `FEd` 前台指针 + 并行 `FBufferFiles`；tab 条复用页头、`[label]`/`●`；`Ctrl+Tab`/`Ctrl+Shift+Tab`/`Ctrl+Shift+W`；脏 tab 二次 arm 丢弃；切前台清页内瞬态）+ `editor.navstate`（可选 `buffers`/`ab`，path+content hash）+ `tui.loop` 注入 `IWorkspacePort.ReadFileText` 恢复读钩子；缺失/IO 丢条、hash 不符 safe defaults + note，不持久化未保存正文。证据：`test_editor_buffers` 6/6、`test_editor_buffers_page` 5/5（10 文件状态隔离、100 切换 p95=0ms、LRU 全脏拒绝、页级+真实 `TuiSession` 恢复 round-trip）、`test_editor` 139/139、PTY `editor-buffers` 两次 PASS、结构/模块门绿。设计单源 = CONTRACT §135。
 
 ### 8.7 P6 LSP（异步服务 + 编辑器集成）
 

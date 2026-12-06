@@ -44,6 +44,7 @@ uses
   code888.tui.syntax,
   code888.tui.session,
   code888.tui.session.editor,
+  code888.tui.editor.buffers,
   code888.tui.editor.doc,
   code888.tui.editor,
   nextpas.core.hash,              { T8.2/R997：WyHashStr 性能对照 }
@@ -77,7 +78,7 @@ const
     '  modes: --open (default with --json) / --type / --undo / --redo /'#10 +
     '         --scroll N / --wrap / --find PAT [--word] [--regex] [--case] /'#10 +
     '         --replace FROM TO / --save PATH / --mem / --complete /'#10 +
-    '         --theme-cycle N'#10 +
+    '         --theme-cycle N / --buffers PATH2 (T5.3 multi-buffer tabs)'#10 +
     '         --swap DIR / --recover DIR / --discard DIR  (T8.2 recovery)'#10 +
     '  options: --json --rounds N --keys N --regex --case --help'#10 +
     '  exit: 0 pass, 2 usage, 3 open rejected, 4 assertion fail';
@@ -85,7 +86,7 @@ const
 type
   TProbeMode = (pmLegacy, pmOpen, pmType, pmUndo, pmRedo, pmScroll, pmWrap,
     pmFind, pmReplace, pmSave, pmMem, pmComplete, pmThemeCycle,
-    pmSwap, pmRecover, pmDiscard, pmRecoveryGateBench);
+    pmBuffers, pmSwap, pmRecover, pmDiscard, pmRecoveryGateBench);
 
   TProbeOptions = record
     Mode: TProbeMode;
@@ -100,6 +101,7 @@ type
     ReplaceFrom: string;
     ReplaceTo: string;
     SavePath: string;
+    BufferPath: string;                 { T5.3：--buffers 的第二个文件 }
     SwapDir: string;                    { T8.2：--swap/--recover/--discard 目录 }
     SwapHold: Boolean;                  { --hold：写完 swap 不退出，等 SIGKILL }
     WholeWord: Boolean;
@@ -396,6 +398,17 @@ begin
         Fail('--theme-cycle needs a positive integer')
       else
         SetMode(pmThemeCycle, '--theme-cycle');
+    end
+    else if LArg = '--buffers' then
+    begin
+      Inc(LIndex);
+      if (LIndex > ParamCount) or (ParamStr(LIndex) = '') then
+        Fail('--buffers needs a PATH2')
+      else
+      begin
+        O.BufferPath := ParamStr(LIndex);
+        SetMode(pmBuffers, '--buffers');
+      end;
     end
     else if LArg = '--find' then
     begin
@@ -1289,6 +1302,112 @@ begin
   end;
 end;
 
+function RunProbeBuffers(const O: TProbeOptions;
+  const AText: string): TProbeResult;
+var
+  LPage: TEditorPageCtl;
+  LBuf: TBuffer;
+  LLay: TTuiLayout;
+  LFail, LTextB, LHead, LHead0, LContent: string;
+  LEffects: array[0..1] of TTuiEffect;
+  LHandled: Boolean;
+  LLabelA, LLabelB, LActiveOpen, LActiveNext, LActiveBack: string;
+  LStateOk: Boolean;
+
+  procedure SwitchNext;
+  begin
+    LPage.KeyOp(KeyCodeEvent(kcTab, [kmCtrl]).Key, LEffects, LHandled);
+  end;
+
+  procedure SwitchPrev;
+  begin
+    LPage.KeyOp(KeyCodeEvent(kcTab, [kmCtrl, kmShift]).Key,
+      LEffects, LHandled);
+  end;
+
+begin
+  ProbeInitResult(Result, 'buffers', EditorBufferLabel(O.Path),
+    System.Length(AText));
+  Result.Ok := False;
+  LTextB := '';
+  try
+    LTextB := ReadFileTextVerbatim(O.BufferPath);
+  except
+    Result.Detail := 'second read failed: ' + O.BufferPath;
+    Exit;
+  end;
+  if not ProbeOpenPage(O, AText, LPage, LBuf, LLay, LFail) then
+  begin
+    Result.Detail := 'open failed: ' + LFail;
+    Exit;
+  end;
+  try
+    if not LPage.Open(O.BufferPath, LTextB, tfrOk, System.Length(LTextB),
+      FileHasNul(LTextB), UTF8ValidString(LTextB), '', LFail) then
+    begin
+      Result.Detail := 'second open failed: ' + LFail;
+      Exit;
+    end;
+    LStateOk := True;
+    LLabelA := EditorBufferLabel(O.Path);
+    LLabelB := EditorBufferLabel(O.BufferPath);
+    LActiveOpen := EditorBufferLabel(LPage.Ed.PathText);
+    if (LPage.BufferCount <> 2) or (LActiveOpen <> LLabelB) then
+      LStateOk := False;
+    { B 先键入 BBB：内容隔离与 dirty 标记都要在可见 tab 面上成立。 }
+    ProbeSendText(LPage, 'BBB');
+    LPage.Render(LBuf, LLay);
+    LHead0 := ProbeSlice(LBuf, 0, 0, 64);
+    LHead := LHead0;
+    if (System.Copy(LPage.Ed.Editor.Content, 1, 3) <> 'BBB') or
+      (Pos(LLabelA, LHead) <= 0) or
+      (Pos('[' + LLabelB + ' ●]', LHead) <= 0) then
+      LStateOk := False;
+    { Ctrl+Tab 切到 A：内容立刻换成 A 的，BBB 不泄漏。 }
+    SwitchNext;
+    LActiveNext := EditorBufferLabel(LPage.Ed.PathText);
+    LContent := LPage.Ed.Editor.Content;
+    if (LActiveNext <> LLabelA) or (System.Copy(LContent, 1, 3) = 'BBB') then
+      LStateOk := False;
+    ProbeSendText(LPage, 'AAA');
+    { 再切回 B：B 自己的 BBB 仍在，A 的 AAA 未泄漏。 }
+    SwitchNext;
+    LContent := LPage.Ed.Editor.Content;
+    if System.Copy(LContent, 1, 3) <> 'BBB' then
+      LStateOk := False;
+    SwitchPrev;
+    LActiveBack := EditorBufferLabel(LPage.Ed.PathText);
+    LContent := LPage.Ed.Editor.Content;
+    if (LActiveBack <> LLabelA) or (System.Copy(LContent, 1, 3) <> 'AAA') then
+      LStateOk := False;
+    LPage.Render(LBuf, LLay);
+    LHead := ProbeSlice(LBuf, 0, 0, 64);
+    if Pos('[' + LLabelA + ' ●]', LHead) <= 0 then
+      LStateOk := False;
+    Result.N := LPage.BufferCount;
+    Result.Ok := LStateOk and (Result.N = 2);
+    Result.RssKb := ProbeRssKb;
+    { PTY 断言面：逐行输出（每行 < 终端宽，避免长 detail 在 200 列处折断）；
+      --json 仍只输出单行 JSON。 }
+    if not O.Json then
+    begin
+      WriteLn('buffers tabs=', Result.N);
+      WriteLn('buffers isolate=', BoolStr(LStateOk));
+      WriteLn('buffers active0=', LActiveOpen);
+      WriteLn('buffers next=', LActiveNext);
+      WriteLn('buffers back=', LActiveBack);
+      WriteLn('buffers header0=', LHead0);
+      WriteLn('buffers header=', LHead);
+    end;
+    Result.Detail := 'tabs=' + IntToStr(Result.N) +
+      ' isolate=' + BoolStr(LStateOk) +
+      ' next=' + LActiveNext + ' back=' + LActiveBack +
+      ' active_at_open=' + LActiveOpen;
+  finally
+    ProbeFreePage(LPage, LBuf);
+  end;
+end;
+
 function RunProbeMode(const O: TProbeOptions; const AText: string;
   AVerdict: TEditorOpenVerdict): TProbeResult;
 begin
@@ -1313,6 +1432,7 @@ begin
     pmMem: Result := RunProbeMem(O, AText);
     pmComplete: Result := RunProbeComplete(O, AText);
     pmThemeCycle: Result := RunProbeThemeCycle(O, AText);
+    pmBuffers: Result := RunProbeBuffers(O, AText);
     pmSwap, pmRecover, pmDiscard: Result := RunProbeRecovery(O, AText);
     pmRecoveryGateBench: Result := RunProbeRecoveryGateBench(O, AText);
   else

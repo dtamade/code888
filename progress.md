@@ -18603,3 +18603,30 @@
   - **清理**：app/core 任务 worktree 与分支各一已删除（合并后、主树验证通过）；core 仅保留其他会话自身的 worktree，未触碰。
 - 结论：T5.2 功能闭环（core 行区间/投影/sticky + app 生成/键/视口/sticky/persist），未折叠文件与既有 TUI 套件零回归；core/app 两支已分别合入各自 main（core `1a79fbf3b2`、app merge `26ee37f3`），合后全量与静态门全绿。
 - 下一步：两个任务 worktree/分支已清理（改动均已合并、主树验证通过），进入 T5.3。
+
+## Phase T5.3 — 多缓冲 / tab / 会话恢复（2026-12-06）
+
+- 时间：开始 2026-12-06 19:55，结束 2026-12-06 23:05（+0800，任务支；合并回填见下一轮/本节更新）
+- 目标：按 `docs/tui/remediation.md` T5.3 卡落地 10 缓冲、tab 条、切换保状态、脏关闭确认、LRU 淘汰、会话恢复与单文件零回归；纯 app，零 core 改动。
+- 关键设计对照（五仓固定 + 卡内 VS Code/Zed 语义）：
+  - codex / grok-build / deepseek-harness：无文件编辑 tab/buffer 模型（codex 只有外部编辑器草稿；grok-build `buffer` 是 interjection 队列）→ **N/A**，不把会话/消息缓冲当编辑器缓冲。
+  - opencode：桌面壳 session tab 栈 + `restoreTab`/settings route 恢复（`packages/app/src/shell/tabs`、`home/projects/start.ts`）→ 借「恢复活动 tab + 隐藏 tab 保留」；其 tab 是会话面，拒绝照搬。
+  - t3code：ACP schema 的「file becomes the active editor tab」通知 + 预览 tab 失败关闭后恢复 → 借「活动 tab 变更」语义；不搬其 web 编辑器架构。
+  - VS Code/Zed：basename 标签/脏点/关闭确认/LRU；本仓约束是单 `TEditorFile` 状态 ownership，因此只加薄注册表 + 视图态搬运，不复制编辑状态。
+- 改动（worktree `.worktrees/wt-t53-buffers-20261206`，分支 `task/t53-buffers-20261206`，基线 app main `9fc21726`）：
+  - 新 `src/code888.tui.editor.buffers.pas`：`TEditorBufferList`（10 帽；path/content hash/dirty/LastUse/`TEditorBufferViewState`；重复路径激活；LRU 只淘汰干净非活动项；全脏拒绝）+ `EditorBufferLabel`。
+  - `editor.decor`：`CaptureViewState` / `ApplyViewState`（caret/anchor/top/seg/wrap/coloff/folds 单源；apply 走 MoveTo/SelectToByte/Fold.RestoreCollapsed/ClampTopVisual）。
+  - `session.editor`：单 `FEd` 前台 + 并行 `FBufferFiles`；Open 对脏路径只切换、干净路径重开；tab 条复用页头（`[label]`/`●`，>1 才显示）；`Ctrl+Tab`/`Ctrl+Shift+Tab`/`Ctrl+Shift+W`（脏首次 arm、二次丢弃）；切换前捕获视图态、切换后清页内瞬态；Close 关当前 tab/最后关页；恢复读钩子 + 逐条真实 Open + path/hash 闸；缺失/变更 note。
+  - `editor.navstate`：可选 `buffers:[{p,h,c,an,t,s,w,co,r[]}]` + `ab`（16 条帽；fail-soft/saturate）；`session` 暴露 `EditorSetBufferReadHook`；`tui.loop` 注入 `IWorkspacePort.ReadFileText` 包装。
+  - 测试/门：`tests/tui/test_editor_buffers.lpr` 6/6、`test_editor_buffers_page.lpr` 5/5（10 文件状态/100 切换 p95=0ms、tab/关闭、LRU 全脏拒绝、页级+真实 `TuiSession` 恢复）；`test_editor` 139/139（双缓冲 Esc 语义按新 tab 行为更新）；新 PTY `tests/tui/pty/editor-buffers.yaml` + `editor_probe --buffers`，加入 `check-tui-pty-fast`。
+  - 结构/模块：`editor.buffers` 进严格 800L/40M；`session.editor` 复核 re-freeze 6363→6821L/237→252M（+458/+15 为多缓冲接线，纯状态已下沉）；模块 allowlist 重建 edges=3427/rows=3422。
+  - 文档：CONTRACT §135（含五仓对照）、键表 Ctrl+Tab/Ctrl+Shift+Tab/Ctrl+Shift+W、STATUS T5、remediation T5.3、module-registry tui 行、ROADMAP §0、docs/testing GEN 4194。
+- 验证：
+  - `make check-core`：**212 能力 / missing 0 PASS**（core `1a79fbf3b2`，src dirty 0）。
+  - `test_editor_buffers` **6/0/0**（`switch100_total_ms=0`）；`test_editor_buffers_page` **5/0/0**（`switch100_p95_ms=0 total_ms=5`；10 缓冲 RSS 12952→17112KB）；`test_editor` **139/0/0**。
+  - `make test-tui`：**RC=0**（50 个汇总 **1473/0/0**）。
+  - `make check-tui-pty-fast` 两次：`editor-buffers`/`editor-find`/`editor-open-first-paint`/`editor-type` **4/4 PASS**，`run=4`。
+  - `FULL=1 make test`（预合并）：**94 套 4014/0/6 RC=0**；`FULL=1 make check`：**RC=0**（structure 17 严格+4 冻结、modules edges=3427、docs/duplication/test-tempdir/release-filter/core-negatives/turn-phase/web-ui 全绿）。
+  - 证据：`{SCRATCH}/t53-state.log`、`t53-pty.log`、`t53-restore.log`、`t53-memory.log`、`t53-tab.txt`、`t53-full-pre.log`、`t53-check-pre.log`。
+- 结论：T5.3 功能闭环，单文件/tab 键路之外既有行为零回归；合并后回填 main 哈希、main 全量与 worktree 清理。
+- 下一步：提交任务支 → 安全合 app main → main 复跑 `FULL=1 make test/check` → 回填 ROADMAP/STATUS/progress → 清理任务 worktree/分支。

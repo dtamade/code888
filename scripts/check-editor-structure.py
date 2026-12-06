@@ -52,6 +52,7 @@ UNITS = [
     "src/code888.tui.editor.multictl.pas",               # T5.1：批量写回控制器
     "src/code888.tui.editor.fold.pas",                   # T5.2：折叠模型
     "src/code888.tui.editor.foldkeys.pas",               # T5.2：折叠键语义
+    "src/code888.tui.editor.buffers.pas",                # T5.3：多缓冲注册/LRU
 ]
 
 # T3.2 L0/L1/L2：遗留页面组合层的冻结基线（只许减）。
@@ -69,10 +70,17 @@ UNITS = [
 # 04cb93f9（非片段插入体）、b377d9a7/cc4118aa（find 旧文坐标裁剪）等已审修复
 # 新增必要代码与解释注释。find 的重复解释已合并；其余按实测同步基线。
 # 冻结语义不变：从本次实测值起继续只许减，任何上调必须在这里记录理由。
+# 2026-12-06 T5.3 复核：session.editor +458 行 / +15 方法（多缓冲接线：
+# Open/Close 走注册表、tab 条渲染、Ctrl+Tab/Shift+Tab/Ctrl+Shift+W 键路、
+# 脏 tab 二次确认、nav 持久化 buffers/ab、恢复读钩子与逐文件视图态回灌）。
+# 纯注册/LRU/视图态在 editor.buffers（严格 800/40 档），逐文件内容/undo/
+# caret/scroll/fold 仍由 TEditorFile+decor 持有；页控只做组合与键路。
+# 基线同步到 6821L/252M，之后继续只许减。此前 T5.2 复核（6363/237）保留
+# 为历史。
 FROZEN = {
     "src/code888.tui.session.editor.pas": {
-        "max_lines": 6363,
-        "max_methods": 237,
+        "max_lines": 6821,
+        "max_methods": 252,
     },
     # 审计 R999 L0#2：两个 >800 行的纯内核单元此前完全未被结构门覆盖。
     # 它们各自是单一职责决策单源（补全+参数提示 / 查找匹配），拆开会把

@@ -19,6 +19,7 @@ uses
   code888.tui.editor.find,
   code888.tui.editor.command,
   code888.tui.editor.pair,
+  code888.tui.editor.buffers,
   nextpas.core.text.buffer,
   nextpas.core.tui.widget.input_editor;
 
@@ -55,6 +56,9 @@ type
     procedure FindRefresh(APreferOffset: Integer);
     procedure FindApplySpan(const ASpan: TEditorEditSpan);
   public
+    { T5.3：每文件视图态（caret/anchor/top/seg/wrap/coloff/folds）搬入注册表。 }
+    function CaptureViewState: TEditorBufferViewState;
+    procedure ApplyViewState(const AState: TEditorBufferViewState);
     function Changed(ARow: Integer): Boolean;
     function BracketMatchAtCaret(out AOpenRow, AOpenOfs, ACloseRow,
       ACloseOfs: Integer): Boolean;
@@ -81,6 +85,41 @@ type
   end;
 
 implementation
+
+function TEditorDecorBase.CaptureViewState: TEditorBufferViewState;
+var
+  LStart, LEnd: Integer;
+begin
+  Result := Default(TEditorBufferViewState);
+  Result.CaretByte := FEditor.CaretByte;
+  FEditor.SelectionSpan(LStart, LEnd);
+  if LEnd > LStart then
+    Result.AnchorByte := LStart
+  else
+    Result.AnchorByte := -1;
+  Result.TopRow := FTopRow;
+  Result.TopSeg := FTopSeg;
+  Result.Wrap := FWrap;
+  Result.ColOff := FColOff;
+  Result.FoldRows := Fold.CollapsedStartRows;
+end;
+
+procedure TEditorDecorBase.ApplyViewState(const AState: TEditorBufferViewState);
+begin
+  if FWrap <> AState.Wrap then
+    SetWrap(AState.Wrap);
+  FColOff := AState.ColOff;
+  FTopRow := AState.TopRow;
+  FTopSeg := AState.TopSeg;
+  FPagePinned := False;
+  FWantCol := -1;
+  FWantCaret := -1;
+  FEditor.MoveTo(AState.CaretByte);
+  if AState.AnchorByte >= 0 then
+    SelectToByte(AState.AnchorByte, AState.CaretByte);
+  Fold.RestoreCollapsed(AState.FoldRows);
+  ClampTopVisual(FWrapCols);
+end;
 
 const
   { E3-T8 括号配对扫描上限（字节距离）：异常不配对的大文件不把渲染拖进

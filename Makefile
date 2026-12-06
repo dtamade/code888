@@ -568,12 +568,16 @@ $(BIN_DIR)/test_editor: $(call CLOSURE,test_editor)
 	sh scripts/compile-pas.sh test_editor $(BIN_DIR)/test_editor tests/tui/test_editor.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_editor)
 $(BIN_DIR)/test_editor_fold: $(call CLOSURE,test_editor_fold)
 	sh scripts/compile-pas.sh test_editor_fold $(BIN_DIR)/test_editor_fold tests/tui/test_editor_fold.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_editor_fold)
+$(BIN_DIR)/test_editor_buffers: $(call CLOSURE,test_editor_buffers)
+	sh scripts/compile-pas.sh test_editor_buffers $(BIN_DIR)/test_editor_buffers tests/tui/test_editor_buffers.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_editor_buffers)
+$(BIN_DIR)/test_editor_buffers_page: $(call CLOSURE,test_editor_buffers_page)
+	sh scripts/compile-pas.sh test_editor_buffers_page $(BIN_DIR)/test_editor_buffers_page tests/tui/test_editor_buffers_page.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_editor_buffers_page)
 $(BIN_DIR)/test_rowrender: $(call CLOSURE,test_rowrender)
 	sh scripts/compile-pas.sh test_rowrender $(BIN_DIR)/test_rowrender tests/tui/test_rowrender.lpr $(FPC_FLAGS) -- $(call CLOSURE,test_rowrender)
 
 # R884 的 test_mermaid_worker 用真子进程自重入 build/bin/code888 --mermaid-render-child；
 # 干净树若不先建 code888，该套件会等超时假红（R882 P1 收口实测）。
-test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_editor_fold $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client $(BIN_DIR)/test_diagnostics $(BIN_DIR)/test_problems $(BIN_DIR)/test_lsp_session $(BIN_DIR)/test_lsp_assembly $(BIN_DIR)/test_lsp_requests $(BIN_DIR)/test_lsp_complete $(BIN_DIR)/test_lsp_hover $(BIN_DIR)/test_lsp_info $(BIN_DIR)/test_lsp_wiring $(BIN_DIR)/test_lsp_locations $(BIN_DIR)/test_lsp_edits $(BIN_DIR)/test_lsp_symbols $(BIN_DIR)/test_lsp_hover_wiring $(BIN_DIR)/test_lsp_hover_state $(BIN_DIR)/test_lsp_overlay_state $(BIN_DIR)/test_lsp_reference_state $(BIN_DIR)/test_lsp_signature_wiring $(BIN_DIR)/test_lsp_nav_wiring $(BIN_DIR)/test_lsp_complete_candidates $(BIN_DIR)/test_lsp_audit $(BIN_DIR)/test_lsp_outline_wiring $(BIN_DIR)/test_lsp_rename_wiring $(BIN_DIR)/test_lsp_actions $(BIN_DIR)/test_lsp_actions_wiring $(BIN_DIR)/test_lsp_functional $(BIN_DIR)/test_editor_commands $(BIN_DIR)/test_lsp_stability $(BIN_DIR)/test_lsp_semantics $(BIN_DIR)/test_lsp_semantics_wiring $(BIN_DIR)/test_editor_recovery $(BIN_DIR)/test_editor_ai_context $(BIN_DIR)/test_editor_ai_patch $(BIN_DIR)/test_editor_ai_review $(BIN_DIR)/test_editor_fuzz
+test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_img $(BIN_DIR)/test_scroll $(BIN_DIR)/test_modal $(BIN_DIR)/test_sessiontree $(BIN_DIR)/test_selection $(BIN_DIR)/test_tree $(BIN_DIR)/test_tui_session $(BIN_DIR)/test_tui_sel_session $(BIN_DIR)/test_tui_blockrender $(BIN_DIR)/test_tui_mermaid $(BIN_DIR)/test_mermaid_worker $(BIN_DIR)/test_tui_motion $(BIN_DIR)/test_tui_syntax $(BIN_DIR)/test_tui_slash $(BIN_DIR)/test_tui_review $(BIN_DIR)/test_complete $(BIN_DIR)/test_promptlib $(BIN_DIR)/test_app $(BIN_DIR)/test_foldpersist $(BIN_DIR)/test_memo $(BIN_DIR)/test_loop $(BIN_DIR)/test_statusproc $(BIN_DIR)/test_input $(BIN_DIR)/test_runner $(BIN_DIR)/test_terminal $(BIN_DIR)/test_dirty $(BIN_DIR)/test_editor $(BIN_DIR)/test_editor_fold $(BIN_DIR)/test_editor_buffers $(BIN_DIR)/test_editor_buffers_page $(BIN_DIR)/test_rowrender $(BIN_DIR)/test_lsp_client $(BIN_DIR)/test_diagnostics $(BIN_DIR)/test_problems $(BIN_DIR)/test_lsp_session $(BIN_DIR)/test_lsp_assembly $(BIN_DIR)/test_lsp_requests $(BIN_DIR)/test_lsp_complete $(BIN_DIR)/test_lsp_hover $(BIN_DIR)/test_lsp_info $(BIN_DIR)/test_lsp_wiring $(BIN_DIR)/test_lsp_locations $(BIN_DIR)/test_lsp_edits $(BIN_DIR)/test_lsp_symbols $(BIN_DIR)/test_lsp_hover_wiring $(BIN_DIR)/test_lsp_hover_state $(BIN_DIR)/test_lsp_overlay_state $(BIN_DIR)/test_lsp_reference_state $(BIN_DIR)/test_lsp_signature_wiring $(BIN_DIR)/test_lsp_nav_wiring $(BIN_DIR)/test_lsp_complete_candidates $(BIN_DIR)/test_lsp_audit $(BIN_DIR)/test_lsp_outline_wiring $(BIN_DIR)/test_lsp_rename_wiring $(BIN_DIR)/test_lsp_actions $(BIN_DIR)/test_lsp_actions_wiring $(BIN_DIR)/test_lsp_functional $(BIN_DIR)/test_editor_commands $(BIN_DIR)/test_lsp_stability $(BIN_DIR)/test_lsp_semantics $(BIN_DIR)/test_lsp_semantics_wiring $(BIN_DIR)/test_editor_recovery $(BIN_DIR)/test_editor_ai_context $(BIN_DIR)/test_editor_ai_patch $(BIN_DIR)/test_editor_ai_review $(BIN_DIR)/test_editor_fuzz
 	timeout 600 $(BIN_DIR)/test_link
 	timeout 600 $(BIN_DIR)/test_img
 	timeout 600 $(BIN_DIR)/test_scroll
@@ -603,6 +607,8 @@ test-tui-nested: dirs check-core code888 $(BIN_DIR)/test_link $(BIN_DIR)/test_im
 	timeout 600 $(BIN_DIR)/test_dirty
 	timeout 600 $(BIN_DIR)/test_editor
 	timeout 600 $(BIN_DIR)/test_editor_fold
+	timeout 600 $(BIN_DIR)/test_editor_buffers
+	timeout 600 $(BIN_DIR)/test_editor_buffers_page
 	timeout 600 $(BIN_DIR)/test_rowrender
 	timeout 600 $(BIN_DIR)/test_lsp_client
 	timeout 600 $(BIN_DIR)/test_diagnostics
@@ -1148,9 +1154,9 @@ check-tui-resize:
 check-tui-pty: layout-rect-probe fork-picker-probe editor-probe roster-probe
 	sh scripts/run-pty-scenes.sh
 
-# R882 T1.5：PTY 快速子集（3 个编辑器场景；≤30s，接入 test-full）
+# R882 T1.5：PTY 快速子集（4 个编辑器场景；≤30s，接入 test-full）
 check-tui-pty-fast: editor-probe editor-fixtures
-	@PTY_ONLY="editor-open-first-paint editor-find editor-type" sh scripts/run-pty-scenes.sh
+	@PTY_ONLY="editor-open-first-paint editor-find editor-type editor-buffers" sh scripts/run-pty-scenes.sh
 
 # T4.8 终端键位兼容矩阵（**可选门**，不接 test-full/check 日常链）：
 # tmux 内 xterm-256color/screen-256color 两必测 TERM 真 PTY + kitty/wezterm

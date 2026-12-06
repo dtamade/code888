@@ -42,6 +42,8 @@ const
   { T5.2 折叠持久化：每文件一条，按 path + content hash 校验。 }
   TUI_NAV_FOLD_FILES = 64;
   TUI_NAV_FOLD_ROWS = 512;
+  { T5.3 多缓冲态：打开列表 + 活跃索引 + 每文件视图态（path+hash 身份）。 }
+  TUI_NAV_BUFFERS = 16;
 
 type
   { 位置键：文件 + 字节偏移（同一坐标口径 = `TEditorFile.PathText` +
@@ -52,6 +54,19 @@ type
   end;
 
   TNavFoldRows = array of Integer;
+
+  TEditorBufferPersist = record
+    Path: string;
+    ContentHash: string;
+    CaretByte: Integer;
+    AnchorByte: Integer;
+    TopRow: Integer;
+    TopSeg: Integer;
+    ColOff: Integer;
+    Wrap: Boolean;
+    FoldRows: TNavFoldRows;
+  end;
+
   TEditorFoldEntry = record
     Path: string;
     ContentHash: string;
@@ -68,6 +83,8 @@ type
     JumpHead: Integer;           { 下一条写入位置（环形） }
     JumpCursor: Integer;         { 当前游标：0..JumpCount-1，-1 = 无历史 }
     Folds: array of TEditorFoldEntry;  { T5.2：按 path+hash 的折叠头行集 }
+    Buffers: array of TEditorBufferPersist;  { T5.3：打开列表/视图态 }
+    ActiveBuffer: Integer;             { 0..High(Buffers)，-1 = 无 }
   end;
 
 { 槽位解析：'a'..'z' → 0..25；其余 → -1。 }
@@ -165,6 +182,8 @@ begin
     AState.MarkSet[LI] := False;
   end;
   SetLength(AState.Folds, 0);
+  SetLength(AState.Buffers, 0);
+  AState.ActiveBuffer := -1;
   for LI := 0 to TUI_NAV_JUMP_CAP - 1 do
   begin
     AState.Jump[LI].Path := '';
@@ -549,6 +568,40 @@ begin
     end;
     B.EndArray;
   end;
+  if System.Length(AState.Buffers) > 0 then
+  begin
+    B.Key('buffers');
+    B.BeginArray;
+    for LI := 0 to System.High(AState.Buffers) do
+    begin
+      B.BeginObject;
+      B.Key('p');
+      B.Str(AState.Buffers[LI].Path);
+      B.Key('h');
+      B.Str(AState.Buffers[LI].ContentHash);
+      B.Key('c');
+      B.Int(AState.Buffers[LI].CaretByte);
+      B.Key('an');
+      B.Int(AState.Buffers[LI].AnchorByte);
+      B.Key('t');
+      B.Int(AState.Buffers[LI].TopRow);
+      B.Key('s');
+      B.Int(AState.Buffers[LI].TopSeg);
+      B.Key('w');
+      B.Bool(AState.Buffers[LI].Wrap);
+      B.Key('co');
+      B.Int(AState.Buffers[LI].ColOff);
+      B.Key('r');
+      B.BeginArray;
+      for LIdx := 0 to System.High(AState.Buffers[LI].FoldRows) do
+        B.Int(AState.Buffers[LI].FoldRows[LIdx]);
+      B.EndArray;
+      B.EndObject;
+    end;
+    B.EndArray;
+    B.Key('ab');
+    B.Int(AState.ActiveBuffer);
+  end;
   B.EndObject;
   Result := B.ToString;
 end;
@@ -655,6 +708,79 @@ begin
         LFoldRows);
     end;
   end;
+  { T5.3 多缓冲：可选 buffers 数组；坏对象跳过，行/标量按 int 饱和。 }
+  if Root.ObjectHas('buffers') and Root.ObjectGet('buffers').IsArray then
+  begin
+    Fold := Root.ObjectGet('buffers');
+    LCount := 0;
+    for LI := 0 to Integer(Fold.ArrayLen) - 1 do
+    begin
+      if LCount >= TUI_NAV_BUFFERS then
+        Break;
+      Elem := Fold.ArrayGet(LI);
+      if (not Elem.IsObject) or (not Elem.ObjectHas('p')) then
+        Continue;
+      VPath := Elem.ObjectGet('p');
+      if not VPath.IsStr then
+        Continue;
+      SetLength(AState.Buffers, LCount + 1);
+      AState.Buffers[LCount].Path := VPath.AsStr.ToString;
+      AState.Buffers[LCount].ContentHash := '';
+      if Elem.ObjectHas('h') and Elem.ObjectGet('h').IsStr then
+        AState.Buffers[LCount].ContentHash := Elem.ObjectGet('h').AsStr.ToString;
+      if Elem.ObjectHas('c') and Elem.ObjectGet('c').IsInt then
+        AState.Buffers[LCount].CaretByte := SaturateInt(Elem.ObjectGet('c'))
+      else
+        AState.Buffers[LCount].CaretByte := 0;
+      if Elem.ObjectHas('an') and Elem.ObjectGet('an').IsInt then
+        AState.Buffers[LCount].AnchorByte := SaturateInt(Elem.ObjectGet('an'))
+      else
+        AState.Buffers[LCount].AnchorByte := -1;
+      if Elem.ObjectHas('t') and Elem.ObjectGet('t').IsInt then
+        AState.Buffers[LCount].TopRow := SaturateInt(Elem.ObjectGet('t'))
+      else
+        AState.Buffers[LCount].TopRow := 0;
+      if Elem.ObjectHas('s') and Elem.ObjectGet('s').IsInt then
+        AState.Buffers[LCount].TopSeg := SaturateInt(Elem.ObjectGet('s'))
+      else
+        AState.Buffers[LCount].TopSeg := 0;
+      AState.Buffers[LCount].Wrap := True;
+      if Elem.ObjectHas('w') and Elem.ObjectGet('w').IsBool then
+        AState.Buffers[LCount].Wrap := Elem.ObjectGet('w').AsBool;
+      if Elem.ObjectHas('co') and Elem.ObjectGet('co').IsInt then
+        AState.Buffers[LCount].ColOff := SaturateInt(Elem.ObjectGet('co'))
+      else
+        AState.Buffers[LCount].ColOff := 0;
+      AState.Buffers[LCount].FoldRows := nil;
+      if Elem.ObjectHas('r') and Elem.ObjectGet('r').IsArray then
+      begin
+        VRows := Elem.ObjectGet('r');
+        for LJ := 0 to Integer(VRows.ArrayLen) - 1 do
+        begin
+          VRow := VRows.ArrayGet(LJ);
+          if VRow.IsInt then
+          begin
+            SetLength(AState.Buffers[LCount].FoldRows,
+              System.Length(AState.Buffers[LCount].FoldRows) + 1);
+            AState.Buffers[LCount].FoldRows[System.High(
+              AState.Buffers[LCount].FoldRows)] := SaturateInt(VRow);
+          end;
+        end;
+      end;
+      Inc(LCount);
+    end;
+  end;
+  AState.ActiveBuffer := -1;
+  if Root.ObjectHas('ab') and Root.ObjectGet('ab').IsInt then
+  begin
+    AState.ActiveBuffer := SaturateInt(Root.ObjectGet('ab'));
+    if AState.ActiveBuffer > System.High(AState.Buffers) then
+      AState.ActiveBuffer := System.High(AState.Buffers);
+    if (System.Length(AState.Buffers) = 0) then
+      AState.ActiveBuffer := -1;
+  end
+  else if System.Length(AState.Buffers) > 0 then
+    AState.ActiveBuffer := 0;
   { jumplist：数组，按逻辑顺序重建（环形下标从 0 起） }
   if Root.ObjectHas('jump') and Root.ObjectGet('jump').IsArray then
   begin

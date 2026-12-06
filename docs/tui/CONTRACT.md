@@ -2338,6 +2338,8 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 | `Alt+Shift+Down` / `Ctrl+Shift+D`（kitty） | 编辑页 | `ekoConsumed`（`DuplicateLine`） | 零 effect | 复制当前行到其下（末行无行尾 LF 亦成立），光标随副本同偏移；单撤销步 |
 | `Ctrl+K` | 编辑页 | `ekoConsumed`（`DeleteToLineEnd`） | 零 effect | 删光标→行体尾（不含 LF）；已在行尾则删换行 = 与下一行接合；单撤销步 |
 | `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` | 编辑页 | `ekoConsumed` | 零 effect | 撤销 / 重做 / 重做；Shift 参与判定（R882 T0.5）。legacy 终端把 Ctrl+Shift+Z 压成 Ctrl+Z 时仍按 core 原义撤销——终端限制，见已知边界 |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 编辑页 | `ekoConsumed` | 零 effect | T5.3 多缓冲：下一个 / 上一个 tab（环绕）；切换只搬视图态（caret/anchor/top/seg/wrap/coloff/folds）并清页内瞬态，不读盘、不重放 undo；单缓冲 no-op |
+| `Ctrl+Shift+W` | 编辑页 | `ekoConsumed` | 零 effect | T5.3 关闭活动 tab：干净直接移除（最后一个则关页）；脏首次只 arm + `未保存改动 · 再次 Ctrl+Shift+W 丢弃`，第二次按既有丢弃策略关闭；其它键清 arm |
 | `Ctrl+W` | 编辑页 | `ekoConsumed`（`DeleteWordBackward`） | 零 effect | 删光标前一词（core `PrevWordBoundary` 同源），单撤销步（R882 T0.5） |
 | `Ctrl+U` | 编辑页 | `ekoConsumed`（`EditRange` 行首→caret） | 零 effect | 删到行首；已在行首 no-op；单撤销步（R882 T0.5） |
 | `Alt+K` / `Ctrl+Shift+K`（kitty） | 编辑页 | `ekoConsumed`（`DeleteLine`） | 零 effect | 删当前行含其行尾 LF（末行则连带前一行 LF），光标落补位行首；单撤销步 |
@@ -2363,8 +2365,8 @@ function TuiEditorLineTokens(AH: TEditorHighlight; ALine, AFrontier: Integer;
 
 - 会话侧新增面（`code888.tui.session`）：`EditorFile: TEditorFile`（loop 泵直取）、
   `EditorOpen` / `EditorSaveBegin` / `EditorSaveFinished` / `EditorExternalSeed` /
-  `EditorExternalResult`、`EditorActive`，以及门测探针 `EditorPathText` /
-  `EditorContentText` / `EditorDirtyKind`。
+  `EditorExternalResult`、`EditorActive`、`EditorSetBufferReadHook`（T5.3 恢复读面），
+  以及门测探针 `EditorPathText` / `EditorContentText` / `EditorDirtyKind`。
 - 编辑页面（新单元 `code888.tui.session.editor`，类 `TEditorPageCtl`）：持有
   `TEditorFile` + 主题，负责键路 `KeyOp`（session `ApplyEvent` 在**无遮挡层**
   时先问它，命中即吞；有遮挡层时先走全局键路，未命中再回落编辑页——R882
@@ -8307,3 +8309,40 @@ cancelled / stop_reason），不能从瞬态状态推导。
 - 复用 `editor.navstate` 的会话 JSON：新增可选 `fold:[{p:path,h:contentHash,r:[startRow...]}]`，上限 64 文件 × 512 行；`EditorNavFoldPut/Get` 按 path 替换、hash 不符丢弃。页面在 Open 后按 path+hash 恢复折叠头行；Close/SaveFinished 刷新当前文件条目；nav JSON 由既有 loop 指纹 diff 落盘。
 - 明确边界：持久化是**会话级**（nav 桶），跨会话恢复不在本版；折叠只按缩进/标记/manual 生成，不做语法树/多行字符串/注释内部折叠；sticky 为单条覆盖层，不做多层 sticky；多缓冲切换保留折叠留 T5.3。
 - 门测：core `test_text_fold` 5/5（含 10k 1ms、heap 0）；app `test_editor_fold` 9/9（indent/marker/projection/sticky/render/key/persistence/page-persistence/adjust）；`test_editor` 139/139 与 `test-tui` 48 套全绿。
+
+## 135. T5.3 多缓冲 / tab / 会话恢复（2026-12-06 落地）
+
+> 状态：app-only 落地（零 core 改动）；默认单文件行为不变。设计单源：本节的注册表/键路/持久化口径；实现单源：`code888.tui.editor.buffers`（纯注册/LRU/视图态）、`editor.decor`（每文件视图态捕获/回灌）、`editor.navstate`（`buffers`/`ab` JSON）、`session.editor`（页控接线）、`session` + `tui.loop`（读钩子注入）。
+>
+> 五仓对照结论（2026-12-06）：`codex` TUI 无文件编辑 tab（只有外部编辑器草稿）；`grok-build` 无编辑器 buffer/tab（`buffer` 仅指 interjection 队列）；`deepseek-harness` 无编辑器 tab/buffer 模型 → 三家 **N/A**。`opencode` 桌面壳有 session tab 栈与 `restoreTab`/settings route 恢复（`packages/app/src/shell/tabs`、`home/projects/start.ts`），借「恢复活动 tab + 保留隐藏 tab 栈」；其 tab 是会话面不是文件缓冲，拒绝照搬。`t3code` ACP schema 有「file becomes the active editor tab」通知与预览 tab 失败关闭后恢复（`apps/web/src/previewStateStore.test.ts`），借「活动 tab 变更」语义。VS Code/Zed 的编辑器语义（basename 标签、脏点、关闭确认、LRU 清理）作为卡内参照；本仓以单 `TEditorFile` 状态 ownership 为约束，只新增薄注册表，不引入第二套编辑状态。
+
+### 135.1 注册表与 LRU
+
+- `TEditorBufferList` 是纯数据（零 IO/零渲染）：每条 `(Path, ContentHash, Dirty, LastUse, View)`；`View = (CaretByte, AnchorByte, TopRow, TopSeg, Wrap, ColOff, FoldRows[])`。
+- 容量 `kEditorBufferCap = 10`。`Add` 对已存在路径只激活并 touch；新路径满帽时淘汰 `LastUse` 最小且 `Dirty=False` 的 **非活动** 缓冲；全脏/仅剩活动干净项时返回 `-1`，页控以具名 note 拒绝新开（`打开缓冲已达上限且全部有未保存改动`），绝不静默丢编辑。
+- `SwitchNext/SwitchPrev` 环绕；`SwitchTo` 也 touch，切换本身不读盘。`RemoveAt` 保持活动索引落在相邻项（末项删除则回退到新末项）。
+- 真正的文件内容/undo/caret/scroll/fold/dirty 仍由每文件一个 `TEditorFile` 持有；注册表只决定前台、淘汰与状态搬运。`editor.decor.CaptureViewState/ApplyViewState` 是状态搬运单源（wrap → coloff → top → caret/selection → folds → clamp）。
+
+### 135.2 页控接线、tab 条与键
+
+- `TEditorPageCtl` 保留单个 `FEd` 作为 **活动前台指针**，并行 `FBufferFiles[]` 与注册表一一对应；`Open` 新建或复用 `TEditorFile`，成功后 `Add` 并以 **归一后内容** 的 FNV-1a64 hex 登记 hash。
+- `Open` 已存在路径：脏 → 只切前台（不重读、不覆盖未保存内容）；干净 → 丢弃旧面并按调用方注入的盘上文本重开（F5/重开必须清旧标记与外部提示）。开面失败会恢复前一 fore 指针并释放新建面；跨文件待决跳转目标一次性消费/失败作废。
+- 切换：先 `CaptureViewState` + 同步脏标，再 `ResetBufferTransients`（查找栏、补全、hover/signature/references/outline/rename/actions、诊断/问题面板、git 标记、拖拽/自滚、外部变更提示），再应用目标视图态；页内瞬态不跨文件复活。
+- tab 条复用页头行，仅在 `BufferCount > 1` 时启用，不新增布局行：标签取 basename，dirty 追加 ` ●`，活动项用 `[label]`；超宽按页宽硬截断（不引入第二套省略算法）。
+- 键：`Ctrl+Tab` 下一个、`Ctrl+Shift+Tab` 上一个、`Ctrl+Shift+W` 关闭活动 tab（脏首次只 arm + `未保存改动 · 再次 Ctrl+Shift+W 丢弃`，第二次按既有丢弃策略关闭；其它键清 arm）。最后一个 tab 关闭即关页；`Esc` 关页仍走 `TEditorFile` 既有脏确认（首次 arm、二次丢弃）。
+- 单文件：注册表只有 1 项时 tab 条不出现、键路除 `Ctrl+Shift+W`（等价关页）外零变化，页头/页脚/内容布局与 T5.2 一致。
+
+### 135.3 会话恢复
+
+- `editor.navstate` 新增可选 `buffers:[{p,h,c,an,t,s,w,co,r[]}]` + `ab`（活动下标），上限 `TUI_NAV_BUFFERS=16`；缺字段按安全默认（caret 0、anchor -1、wrap true、fold 空），坏元素跳过，整数饱和，整体仍受 nav JSON 字节帽约束。
+- 生产读面：`tui.loop` 构造时把 `IWorkspacePort.ReadFileText` 薄包装注入 `session.EditorSetBufferReadHook`；页控自身不读盘。恢复逐条经真实 `Open` 重建，再按 `path + contentHash` 判定：hash 命中才 `ApplyViewState`；不命中以 safe defaults 打开并计入「内容已变」；缺失/IO/拒开计入「缺失/读取失败」并丢条。
+- 恢复完成 note：`恢复：N 个缓冲 · 缺失/读取失败 X · 内容已变 Y`（仅 X/Y>0 时显示）；无读钩子时 note `无文件读取端口，未恢复多缓冲` 并保持空页。
+- 只持久化打开列表与视图元数据，**不持久化未保存正文**；崩溃后未保存内容不恢复（脏关闭仍用确认）。恢复前清空旧注册表/文件面；不同会话的 nav JSON 独立回灌，状态不跨会话泄漏。
+- 明确边界：不做分屏/多窗口、每 tab 主题/键位、远程缓冲、文件树变更、语法树折叠；tab 条不做鼠标命中（切换动作以文档化键路为准）。
+
+### 135.4 门测与证据
+
+- 纯注册表：`test_editor_buffers` 6/6（10 项/帽、touch LRU、全脏拒绝、切换/删除、重复路径+视图态、100 次切换总耗时 ≤16ms，实测 `switch100_total_ms=0`）。
+- 页控：`test_editor_buffers_page` 5/5（10 文件内容/undo/caret/scroll/fold/dirty 隔离与 100 次切换 p95=0ms；tab 标签/活动/dirty/键/脏关闭二次确认/干净关闭；LRU 淘汰与全脏拒绝；页级恢复 round-trip + 缺失/内容变更 note；真实 `TuiSession` 的 nav JSON 出口/回灌 round-trip）。`test_editor` 139/139。
+- 真 PTY：`tests/tui/pty/editor-buffers.yaml` 驱动 `build/bin/editor_probe <a> --buffers <b>`，断言 `tabs=2`、活动/下一个/回退路径、两个标签与活动 `[label ●]`、内容隔离；`make check-tui-pty-fast` 两次均 PASS（4 场景/轮）。
+- 结构门：`editor.buffers` 进严格 800L/40M 档；`session.editor` 经 **复核 re-freeze** 至 6821L/252M（多缓冲接线 +458L/+15M），纯状态已下沉注册表，后续继续只许减。

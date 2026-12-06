@@ -7520,7 +7520,9 @@ begin
     CheckEqual('w2.txt', Fake.WatchAddCalls[1], 'new watch path');
     { 关页：下一拍注销观察并清基线（零 IO 早退） }
     Lp.FireEvent(KeyCodeEvent(kcEsc, []));
-    CheckFalse(Sess.EditorActive, 'esc closes the page');
+    CheckTrue(Sess.EditorActive, 'esc closes active tab, page stays');
+    Lp.FireEvent(KeyCodeEvent(kcEsc, []));
+    CheckFalse(Sess.EditorActive, 'second esc closes the page');
     CheckFalse(Lp.PumpEditorWatchForTest(7000), 'closed tick: no change');
     CheckEqual('', Lp.EditorWatchPathForTest, 'watch released');
     CheckEqual('w2.txt',

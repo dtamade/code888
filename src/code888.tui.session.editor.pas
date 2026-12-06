@@ -54,6 +54,7 @@ uses
   code888.tui.editor.findbar,
   code888.tui.editor,
   code888.tui.editor.options,
+  code888.tui.editor.buffers,
   code888.tui.editor.gutter,        { T3.2：gutter 几何/行号纯函数（自本单元下沉） }
   code888.tui.editor.gitmark,       { T7.4 L1：git 工作区 diff → gutter 标记 }
   code888.tui.editor.complete,
@@ -178,6 +179,12 @@ type
     无文本 → 回退 core 内建 FClipboard。 }
   TEditorPasteReadFn = function: string of object;
 
+  { T5.3：会话/loop 注入的缓冲恢复读钩子（生产 = IWorkspacePort.ReadFileText；
+    门测 = 假盘）。返回 False 表示无读面，状态/备注按 out 值。 }
+  TEditorBufferReadFn = function(const APath: string; out AText: string;
+    out AStatus: TuiFileReadStatus; out AByteLen: Int64;
+    out AHasNul, AValidUtf8: Boolean; out ANote: string): Boolean of object;
+
   { T4.1：栏型唯一声明下沉 `code888.tui.editor.findbar`（纯模型层），
     本单元类型别名导出保持既有公共 API；枚举字面量以 const 转发（T3.5
     同形），使门测/调用方 `uses session.editor` 即可判 `= ebkFind` 等。
@@ -192,6 +199,16 @@ type
   private
     FTheme: TSessionTheme;
     FEd: TEditorFile;
+    { T5.3 多缓冲：纯注册表 + 与条目平行的真实 TEditorFile。FEd 始终指向
+      活跃文件，既有页面逻辑零改；切换只换指针并搬每文件视图态。 }
+    FBuffers: TEditorBufferList;
+    FBufferFiles: array of TEditorFile;
+    FBufferReadHook: TEditorBufferReadFn;
+    FPageKeyTable: TEditorKeyTable;
+    FBufferClock: Int64;
+    FTabCloseArmed: Boolean;
+    FTabClosePath: string;
+    FRestoringBuffers: Boolean;
     FRect: TRect;
     { 右栏整块铺底判据（E3-T6 起缓存回读依赖行格跨帧保留）：整块只在面板
       换手/开面/尺寸变化时铺一次；稳态帧只铺头行、脚行与视口末行以下。
@@ -422,6 +439,14 @@ type
       FDocVersion 随每次真实编辑单调 +1；Open/Close 归零。 }
     FLspEditHook: TEditorLspEditFn;
     FDocVersion: Int64;
+    function BufferClock: Int64;
+    procedure ConfigureBuffer(AEd: TEditorFile);
+    procedure SyncBufferDirty;
+    procedure ResetBufferTransients;
+    function DetachBufferFile(AIndex: Integer; AFree: Boolean): Boolean;
+    function TabStripText(AWidth: Integer): string;
+    procedure SyncBufferStates;
+    procedure RestoreBuffersFromNav;
     procedure OnEdEdit(const ASpan: TEditorEditSpan);
     { 单行绘制：行服务 RenderLine（底色铺满 + token 分色 + 选区反色 +
       E3-T8 行装饰）+ gutter + 光标块。R27：AStartByte = 行体绝对起始字节
@@ -774,6 +799,15 @@ type
     { T4.8：终端能力键位表（loop.OnInit 启动注入一次；转发到 FEd） }
     procedure SetKeyTable(ATable: TEditorKeyTable);
     function KeyTable: TEditorKeyTable;
+
+    { T5.3 多缓冲公共面（页测/会话直驱）。 }
+    procedure SetBufferReadHook(AHook: TEditorBufferReadFn);
+    function BufferCount: Integer;
+    function ActiveBufferIndex: Integer;
+    function SwitchBuffer(AIndex: Integer): Boolean;
+    function SwitchNextBuffer: Boolean;
+    function SwitchPrevBuffer: Boolean;
+    function CloseActiveBuffer(AForce: Boolean): Boolean;
     { E3-T7 外部变更提示（loop 指纹泵命中时置位）：页头尾注 `外部已变更
       F5 安全合并`；成功开面/保存完成即清（本页只持状态，检测在 loop）。 }
     procedure NoteExternalChange(AChanged: Boolean);
@@ -1103,6 +1137,12 @@ begin
   FFrameHitCount := 0;
   FFrameHitCur := -1;
   FOpts := EditorOptionsDefault;
+  FBuffers := TEditorBufferList.Create;
+  FPageKeyTable := ektFallback;
+  FBufferClock := 0;
+  FTabCloseArmed := False;
+  FRestoringBuffers := False;
+  ConfigureBuffer(FEd);
   ApplyOptionStyles;
   FHitRuns := nil;
   FMatchRuns := nil;
@@ -1241,6 +1281,19 @@ begin
   end;
   FCompIndex.Free;
   FRowService.Free;
+  if FBuffers <> nil then
+  begin
+    while FBuffers.Count > 0 do
+    begin
+      if (FBuffers.Count - 1 <= System.High(FBufferFiles)) and
+        (FBufferFiles[FBuffers.Count - 1] <> nil) and
+        (FBufferFiles[FBuffers.Count - 1] <> FEd) then
+        FBufferFiles[FBuffers.Count - 1].Free;
+      FBuffers.RemoveAt(FBuffers.Count - 1);
+      System.SetLength(FBufferFiles, System.Length(FBufferFiles) - 1);
+    end;
+    FBuffers.Free;
+  end;
   FEd.Free;
   inherited Destroy;
 end;
@@ -1254,6 +1307,10 @@ var
   LNormalized, LDecodeOk: Boolean;
   LLang: TLangId;
   LShape: TFileShape;
+  LExisting, LEvict, LIndex: Integer;
+  LPrevEd, LNewEd, LFile: TEditorFile;
+  LCreated: Boolean;
+  LEvictedPath: string;
 begin
   AFailNote := '';
   Result := False;
@@ -1261,6 +1318,30 @@ begin
   begin
     AFailNote := kEditorIoNote;
     Exit;
+  end;
+  { T5.3：已打开路径只切前台，不重读/不覆盖未保存内容。 }
+  LExisting := FBuffers.Find(APath);
+  if LExisting >= 0 then
+  begin
+    { 脏缓冲：保留未保存内容，只切前台；干净缓冲：按盘上新内容重开
+      （F5/再次打开必须清旧标记与外部提示，不能把旧视图当新盘面）。 }
+    if FBufferFiles[LExisting].DirtyFlag <> fdsClean then
+    begin
+      Result := SwitchBuffer(LExisting);
+      if not Result then
+        AFailNote := kEditorIoNote;
+      Exit;
+    end;
+    if LExisting = FBuffers.ActiveIndex then
+    begin
+      LFile := FBufferFiles[LExisting];
+      FEd := TEditorFile.Create;
+      ConfigureBuffer(FEd);
+      DetachBufferFile(LExisting, False);
+      LFile.Free;
+    end
+    else
+      DetachBufferFile(LExisting, True);
   end;
   LVerdict := EditorOpenVerdictOf(AStatus, AByteLen,
     CODE888_TUI_FILE_MAX_BYTES, AHasNul, AValidUtf8);
@@ -1289,6 +1370,37 @@ begin
     AFailNote := kEditorBadEncNote;
     Exit;
   end;
+  { T5.3：先腾出 LRU 干净槽；全脏拒绝新开而不是丢编辑。 }
+  if FBuffers.Count >= kEditorBufferCap then
+  begin
+    SyncBufferDirty;
+    if (not FBuffers.CanAdd(LEvict)) or (LEvict < 0) then
+    begin
+      AFailNote := '打开缓冲已达上限且全部有未保存改动';
+      Exit;
+    end;
+    if not DetachBufferFile(LEvict, True) then
+    begin
+      AFailNote := kEditorIoNote;
+      Exit;
+    end;
+  end;
+  { 切到新 buffer 前先保存当前 buffer 的视图态/脏标（open 不经过 Switch）。 }
+  if (FBuffers.ActiveIndex >= 0) and (FEd <> nil) and FEd.IsOpen then
+  begin
+    FBuffers.SetView(FBuffers.ActiveIndex, FEd.CaptureViewState);
+    SyncBufferDirty;
+  end;
+  LPrevEd := FEd;
+  LCreated := FEd.IsOpen;
+  if LCreated then
+  begin
+    LNewEd := TEditorFile.Create;
+    ConfigureBuffer(LNewEd);
+    FEd := LNewEd;
+  end
+  else
+    LNewEd := FEd;
   { 语言：复用 syntax 的扩展名单源（AToolName='read' = 按文件名判据支，
     不另写第二套扩展名表）。lgNone 即留首屏行级。 }
   LLang := code888.tui.syntax.DetectLanguageByTool('read', APath);
@@ -1304,6 +1416,11 @@ begin
   begin
     { 打开失败：待决跳转目标必须作废——否则下次用户手动打开任意文件会被
       这个残留目标莫名跳走（跨文件跳转的 FNavigate* 是「一次性意图」）。 }
+    if LCreated then
+    begin
+      FEd := LPrevEd;
+      LNewEd.Free;
+    end;
     FNavigateByte := -1;
     FNavigateLine := -1;
     FNavigateChar := -1;
@@ -1356,6 +1473,23 @@ begin
   FAutoDir := 0;
   FAutoSpeed := 0;
   FAutoX := 0;
+  { T5.3：成功开面后登记注册表；新建 buffer 的 hash 以归一后内容为准。 }
+  LIndex := FBuffers.Add(APath, Fnv1a64HexStr(FEd.EditorContent),
+    BufferClock, LEvictedPath);
+  if LIndex < 0 then
+  begin
+    if LCreated then
+    begin
+      FEd := LPrevEd;
+      LNewEd.Free;
+    end;
+    AFailNote := '打开缓冲已达上限';
+    Exit;
+  end;
+  System.SetLength(FBufferFiles, FBuffers.Count);
+  FBufferFiles[LIndex] := FEd;
+  FBuffers.SetDirty(LIndex, FEd.DirtyFlag <> fdsClean);
+  FBuffers.SetView(LIndex, FEd.CaptureViewState);
   { 非 UTF-8 打开优先展示编码提示（保存按原编码回写）；其余沿用行尾归一提示。 }
   if LShape.Encoding <> feUtf8 then
     FEd.SetNote(FileShapeEncodingNote(LShape))
@@ -1365,48 +1499,8 @@ end;
 
 procedure TEditorPageCtl.Close;
 begin
-  FoldPersist;                           { T5.2：关面前把折叠头行集写回 nav }
-  FEd.Close;
-  { T6.2 L2：关面即清诊断绑定与内容（跨文件不残留旧 URI 的 sign）。 }
-  FDiag.ClearAll;
-  FDiagUri := '';
-  FDocVersion := 0;                     { T6.2 L4：关面 = 版本基线归零 }
-  { T6.2 L3：关面同时收面板，快照失效。 }
-  FProblems.Invalidate;
-  FProbOpen := False;
-  FProbSel := 0;
-  CompClose;
-  { T6.3：关面即清所有 LSP 浮层/列表/待决跳转——它们都绑定当前文档位置，
-    跨文档无意义（这是「关面不残留」的完整闭环，此前只清了补全）。 }
-  HoverClose;
-  SignatureLspClose;
-  ReferencesClose;
-  OutlineClose;
-  RenameClose;
-  ActionClose;
-  SemanticClose;
-  FNavigateByte := -1;
-  FNavigateLine := -1;
-  FNavigateChar := -1;
-  FCompSuppress := '';
-  FSigRev := -1;
-  FSigParamsRev := -1;
-  FExternalChanged := False;
-  FGitMarks.Clear;                       { T7.4 L1：关面不残留旧文件标记 }
-  FSaveHint := '';
-  FBarKind := ebkNone;
-  FBarField := 0;
-  FBarNote := '';
-  FRect := TRect.Make(0, 0, 0, 0);
-  FBlockDirty := True;                   { 关面后右栏可能换手：下次开面重铺 }
-  FDragging := False;
-  FLeftDown := False;
-  FDragAnchor := 0;
-  SessionClickInit(FClick);
-  FAutoDir := 0;
-  FAutoSpeed := 0;
-  FAutoX := 0;
-  FGutW := 0;
+  FoldPersist;                           { T5.2：折叠兼容条目 }
+  CloseActiveBuffer(True);               { T5.3：关当前 tab；还有则留在页内 }
 end;
 
 function TEditorPageCtl.Active: Boolean;
@@ -1808,12 +1902,353 @@ end;
 
 procedure TEditorPageCtl.SetKeyTable(ATable: TEditorKeyTable);
 begin
+  FPageKeyTable := ATable;
   FEd.SetKeyTable(ATable);
 end;
 
 function TEditorPageCtl.KeyTable: TEditorKeyTable;
 begin
   Result := FEd.KeyTable;
+end;
+
+function TEditorPageCtl.BufferClock: Int64;
+begin
+  Inc(FBufferClock);
+  Result := FBufferClock;
+end;
+
+procedure TEditorPageCtl.ConfigureBuffer(AEd: TEditorFile);
+begin
+  AEd.SetEditNotify(@OnEdEdit);
+  AEd.SetKeyTable(FPageKeyTable);
+  AEd.SetScrollOff(FOpts.ScrollOff);
+  AEd.SetHighlightMaxLines(FOpts.HighlightMaxLines);
+  AEd.SetWrap(FOpts.Wrap);
+end;
+
+procedure TEditorPageCtl.SetBufferReadHook(AHook: TEditorBufferReadFn);
+begin
+  FBufferReadHook := AHook;
+end;
+
+function TEditorPageCtl.BufferCount: Integer;
+begin
+  Result := FBuffers.Count;
+end;
+
+function TEditorPageCtl.ActiveBufferIndex: Integer;
+begin
+  Result := FBuffers.ActiveIndex;
+end;
+
+procedure TEditorPageCtl.SyncBufferDirty;
+var
+  LI: Integer;
+begin
+  for LI := 0 to FBuffers.Count - 1 do
+    if (LI <= System.High(FBufferFiles)) and (FBufferFiles[LI] <> nil) then
+      FBuffers.SetDirty(LI, FBufferFiles[LI].DirtyFlag <> fdsClean);
+end;
+
+function TEditorPageCtl.DetachBufferFile(AIndex: Integer;
+  AFree: Boolean): Boolean;
+var
+  LI: Integer;
+  LFile: TEditorFile;
+begin
+  if (AIndex < 0) or (AIndex >= FBuffers.Count) or
+    (AIndex > System.High(FBufferFiles)) then
+    Exit(False);
+  LFile := FBufferFiles[AIndex];
+  FBuffers.RemoveAt(AIndex);
+  for LI := AIndex to System.High(FBufferFiles) - 1 do
+    FBufferFiles[LI] := FBufferFiles[LI + 1];
+  System.SetLength(FBufferFiles, System.Length(FBufferFiles) - 1);
+  if AFree then
+    LFile.Free;
+  Result := True;
+end;
+
+procedure TEditorPageCtl.ResetBufferTransients;
+begin
+  FDiag.ClearAll;
+  FDiagUri := '';
+  FDocVersion := 0;
+  FProblems.Invalidate;
+  FProbOpen := False;
+  FProbSel := 0;
+  CompClose;
+  HoverClose;
+  SignatureLspClose;
+  ReferencesClose;
+  OutlineClose;
+  RenameClose;
+  ActionClose;
+  SemanticClose;
+  FNavigateByte := -1;
+  FNavigateLine := -1;
+  FNavigateChar := -1;
+  FCompSuppress := '';
+  FSigRev := -1;
+  FSigParamsRev := -1;
+  FExternalChanged := False;
+  FGitMarks.Clear;
+  FSaveHint := '';
+  FBarKind := ebkNone;
+  FBarField := 0;
+  FBarNote := '';
+  FBlockDirty := True;
+  FRowService.InvalidateAll;
+  FDragging := False;
+  FLeftDown := False;
+  FDragAnchor := 0;
+  SessionClickInit(FClick);
+  FAutoDir := 0;
+  FAutoSpeed := 0;
+  FAutoX := 0;
+  FTabCloseArmed := False;
+end;
+
+function TEditorPageCtl.SwitchBuffer(AIndex: Integer): Boolean;
+begin
+  Result := False;
+  if (AIndex < 0) or (AIndex >= FBuffers.Count) or
+    (AIndex > System.High(FBufferFiles)) then
+    Exit;
+  if (AIndex = FBuffers.ActiveIndex) and (FEd = FBufferFiles[AIndex]) then
+    Exit(True);
+  if (FBuffers.ActiveIndex >= 0) and (FEd <> nil) and FEd.IsOpen then
+  begin
+    FBuffers.SetView(FBuffers.ActiveIndex, FEd.CaptureViewState);
+    SyncBufferDirty;
+  end;
+  ResetBufferTransients;
+  FEd := FBufferFiles[AIndex];
+  FEd.SetEditNotify(@OnEdEdit);
+  FEd.SetScrollOff(FOpts.ScrollOff);
+  FEd.SetHighlightMaxLines(FOpts.HighlightMaxLines);
+  FEd.SetKeyTable(FPageKeyTable);
+  FBuffers.SwitchTo(AIndex, BufferClock);
+  FEd.ApplyViewState(FBuffers.EntryAt(AIndex).View);
+  FBlockDirty := True;
+  FRowService.InvalidateAll;
+  FEd.SetNote('');
+  Result := True;
+end;
+
+function TEditorPageCtl.SwitchNextBuffer: Boolean;
+begin
+  if FBuffers.Count <= 1 then
+    Exit(False);
+  Result := SwitchBuffer((FBuffers.ActiveIndex + 1) mod FBuffers.Count);
+end;
+
+function TEditorPageCtl.SwitchPrevBuffer: Boolean;
+begin
+  if FBuffers.Count <= 1 then
+    Exit(False);
+  Result := SwitchBuffer((FBuffers.ActiveIndex - 1 + FBuffers.Count) mod
+    FBuffers.Count);
+end;
+
+function TEditorPageCtl.CloseActiveBuffer(AForce: Boolean): Boolean;
+var
+  LIndex, LNext: Integer;
+  LFile: TEditorFile;
+begin
+  Result := False;
+  LIndex := FBuffers.ActiveIndex;
+  if LIndex < 0 then
+    Exit(True);
+  if (not AForce) and (FEd <> nil) and (FEd.DirtyFlag <> fdsClean) then
+  begin
+    FTabCloseArmed := True;
+    FTabClosePath := FEd.PathText;
+    FEd.SetNote('未保存改动 · 再次 Ctrl+Shift+W 丢弃');
+    Exit;
+  end;
+  FTabCloseArmed := False;
+  if FBuffers.Count = 1 then
+  begin
+    if FEd <> nil then
+      FEd.Close;
+    FBuffers.RemoveAt(0);
+    System.SetLength(FBufferFiles, 0);
+    ResetBufferTransients;
+    FRect := TRect.Make(0, 0, 0, 0);
+    FGutW := 0;
+    Exit(True);
+  end;
+  LFile := FBufferFiles[LIndex];
+  if not DetachBufferFile(LIndex, False) then
+    Exit;
+  LNext := FBuffers.ActiveIndex;
+  if LNext < 0 then
+    LNext := 0;
+  FEd := FBufferFiles[LNext];
+  LFile.Free;
+  FEd.SetEditNotify(@OnEdEdit);
+  FEd.SetKeyTable(FPageKeyTable);
+  FEd.SetScrollOff(FOpts.ScrollOff);
+  FEd.SetHighlightMaxLines(FOpts.HighlightMaxLines);
+  FEd.ApplyViewState(FBuffers.EntryAt(LNext).View);
+  ResetBufferTransients;
+  FBlockDirty := True;
+  FRowService.InvalidateAll;
+  FEd.SetNote('');
+  Result := True;
+end;
+
+function TEditorPageCtl.TabStripText(AWidth: Integer): string;
+var
+  LI: Integer;
+  LLabel: string;
+begin
+  Result := '';
+  for LI := 0 to FBuffers.Count - 1 do
+  begin
+    LLabel := EditorBufferLabel(FBufferFiles[LI].PathText);
+    if FBufferFiles[LI].DirtyFlag <> fdsClean then
+      LLabel := LLabel + ' ●';
+    if LI = FBuffers.ActiveIndex then
+      LLabel := '[' + LLabel + ']'
+    else
+      LLabel := ' ' + LLabel + ' ';
+    if Result <> '' then
+      Result := Result + ' ';
+    Result := Result + LLabel;
+    if System.Length(Result) >= AWidth then
+      Break;
+  end;
+  if (AWidth > 0) and (System.Length(Result) > AWidth) then
+    System.SetLength(Result, AWidth);
+end;
+
+procedure TEditorPageCtl.SyncBufferStates;
+var
+  LI: Integer;
+  LEntry: TEditorBufferEntry;
+begin
+  System.SetLength(FNav.Buffers, 0);
+  FNav.ActiveBuffer := FBuffers.ActiveIndex;
+  if FBuffers.Count = 0 then
+    Exit;
+  System.SetLength(FNav.Buffers, FBuffers.Count);
+  for LI := 0 to FBuffers.Count - 1 do
+  begin
+    LEntry := FBuffers.EntryAt(LI);
+    if (LI <= System.High(FBufferFiles)) and (FBufferFiles[LI] <> nil) then
+    begin
+      LEntry.View := FBufferFiles[LI].CaptureViewState;
+      LEntry.Dirty := FBufferFiles[LI].DirtyFlag <> fdsClean;
+      if LEntry.ContentHash = '' then
+        LEntry.ContentHash := Fnv1a64HexStr(FBufferFiles[LI].EditorContent);
+    end;
+    FNav.Buffers[LI].Path := LEntry.Path;
+    FNav.Buffers[LI].ContentHash := LEntry.ContentHash;
+    FNav.Buffers[LI].CaretByte := LEntry.View.CaretByte;
+    FNav.Buffers[LI].AnchorByte := LEntry.View.AnchorByte;
+    FNav.Buffers[LI].TopRow := LEntry.View.TopRow;
+    FNav.Buffers[LI].TopSeg := LEntry.View.TopSeg;
+    FNav.Buffers[LI].ColOff := LEntry.View.ColOff;
+    FNav.Buffers[LI].Wrap := LEntry.View.Wrap;
+    FNav.Buffers[LI].FoldRows := LEntry.View.FoldRows;
+  end;
+end;
+
+procedure TEditorPageCtl.RestoreBuffersFromNav;
+var
+  LI, LIndex, LActive, LDropped, LChanged: Integer;
+  LText, LNote, LFail: string;
+  LStatus: TuiFileReadStatus;
+  LByteLen: Int64;
+  LHasNul, LValidUtf8: Boolean;
+  LFile: TEditorFile;
+  LEntry: TEditorBufferPersist;
+  LView: TEditorBufferViewState;
+begin
+  LDropped := 0;
+  LChanged := 0;
+  if System.Length(FNav.Buffers) = 0 then
+  begin
+    FoldRestore;
+    Exit;
+  end;
+  FRestoringBuffers := True;
+  try
+    if FBuffers.Count = 0 then
+      FEd.Free
+    else
+    begin
+      FEd := nil;
+      while FBuffers.Count > 0 do
+      begin
+        LFile := FBufferFiles[FBuffers.Count - 1];
+        FBuffers.RemoveAt(FBuffers.Count - 1);
+        System.SetLength(FBufferFiles, System.Length(FBufferFiles) - 1);
+        LFile.Free;
+      end;
+    end;
+    FEd := TEditorFile.Create;
+    ConfigureBuffer(FEd);
+    if FBufferReadHook = nil then
+    begin
+      FEd.SetNote('无文件读取端口，未恢复多缓冲');
+      Exit;
+    end;
+    LActive := FNav.ActiveBuffer;
+    for LI := 0 to System.High(FNav.Buffers) do
+    begin
+      if FBuffers.Count >= kEditorBufferCap then
+        Break;
+      LEntry := FNav.Buffers[LI];
+      LText := '';
+      LStatus := tfrIoError;
+      LByteLen := 0;
+      LHasNul := False;
+      LValidUtf8 := False;
+      LNote := '';
+      if (not FBufferReadHook(LEntry.Path, LText, LStatus, LByteLen,
+        LHasNul, LValidUtf8, LNote)) or (LStatus = tfrNotFound) or
+        (LStatus = tfrIoError) then
+      begin
+        Inc(LDropped);
+        Continue;
+      end;
+      if not Open(LEntry.Path, LText, LStatus, LByteLen, LHasNul, LValidUtf8,
+        LNote, LFail) then
+      begin
+        Inc(LDropped);
+        Continue;
+      end;
+      LIndex := FBuffers.Find(LEntry.Path);
+      if LIndex < 0 then
+        Continue;
+      if Fnv1a64HexStr(FBufferFiles[LIndex].EditorContent) = LEntry.ContentHash then
+      begin
+        LView := Default(TEditorBufferViewState);
+        LView.CaretByte := LEntry.CaretByte;
+        LView.AnchorByte := LEntry.AnchorByte;
+        LView.TopRow := LEntry.TopRow;
+        LView.TopSeg := LEntry.TopSeg;
+        LView.Wrap := LEntry.Wrap;
+        LView.ColOff := LEntry.ColOff;
+        LView.FoldRows := LEntry.FoldRows;
+        FBufferFiles[LIndex].ApplyViewState(LView);
+        FBuffers.SetView(LIndex, LView);
+      end
+      else
+        Inc(LChanged);
+    end;
+    if (LActive >= 0) and (LActive < FBuffers.Count) then
+      SwitchBuffer(LActive);
+    if (LDropped > 0) or (LChanged > 0) then
+      FEd.SetNote('恢复：' + IntToStr(FBuffers.Count) + ' 个缓冲' +
+        ' · 缺失/读取失败 ' + IntToStr(LDropped) +
+        ' · 内容已变 ' + IntToStr(LChanged));
+  finally
+    FRestoringBuffers := False;
+  end;
 end;
 
 procedure TEditorPageCtl.NoteExternalChange(AChanged: Boolean);
@@ -1876,6 +2311,8 @@ procedure TEditorPageCtl.FoldRestore;
 var
   LRows: TNavFoldRows;
 begin
+  if FRestoringBuffers then
+    Exit;
   if (not FEd.IsOpen) or (FEd.Fold.Count = 0) then
     Exit;
   if EditorNavFoldGet(FNav, FEd.PathText, FoldHash, LRows) then
@@ -2197,6 +2634,28 @@ begin
   if not FEd.IsOpen then
     Exit;                                { 无编辑面：会话自决，不吞键 }
   AHandled := True;                      { 编辑页在场：一律吞键（§E1.5 末行） }
+  { T5.3 多缓冲键：Ctrl+Tab / Ctrl+Shift+Tab 切换；Ctrl+Shift+W 关闭当前 tab
+    （脏则第一次仅 arm，第二次丢弃）。任何其它键清掉 close arm。 }
+  if (AEv.Code = kcTab) and (kmCtrl in AEv.Modifiers) then
+  begin
+    if kmShift in AEv.Modifiers then
+      SwitchPrevBuffer
+    else
+      SwitchNextBuffer;
+    Exit;
+  end;
+  if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+    (kmShift in AEv.Modifiers) and
+    ((AEv.Ch = Ord('w')) or (AEv.Ch = Ord('W'))) then
+  begin
+    if FTabCloseArmed and (FTabClosePath = FEd.PathText) then
+      CloseActiveBuffer(True)
+    else
+      CloseActiveBuffer(False);
+    Exit;
+  end;
+  if FTabCloseArmed then
+    FTabCloseArmed := False;
   { T6.2 L3 问题面板是模态：开时 ↑↓/PgUp/PgDn/Home/End/Enter/Esc/1-4/a 全归
     面板，其余键也吞（不把可打印字符写进正文）。 }
   if FProbOpen then
@@ -2470,6 +2929,7 @@ end;
 
 function TEditorPageCtl.NavStateJson: string;
 begin
+  SyncBufferStates;
   Result := EditorNavStateToJson(FNav);
 end;
 
@@ -2481,7 +2941,10 @@ begin
   if EditorNavStateFromJson(AJson, LNew, LErr) then
   begin
     FNav := LNew;                      { 坏输入 fail-soft：原态不动 }
-    FoldRestore;                       { T5.2：恢复当前已开文件的折叠 }
+    if System.Length(FNav.Buffers) > 0 then
+      RestoreBuffersFromNav           { T5.3：多缓冲全量恢复 }
+    else
+      FoldRestore;                     { T5.2：单文件折叠兼容 }
   end;
 end;
 
@@ -6165,7 +6628,7 @@ begin
     (FHeadReadOnly <> FEd.ReadOnly) or
     (FHeadMulti <> FEd.MultiCount) or (FHeadWrap <> FEd.WrapOn) or
     (FHeadScroll <> LHScroll) or (FHeadColOff <> FEd.ColOff) or
-    (FHeadCrumb <> FOutlineCrumbNow) then
+    (FHeadCrumb <> FOutlineCrumbNow) or (FBuffers.Count > 1) then
   begin
     FHeadPath := LPath;
     FHeadDirty := FEd.DirtyFlag;
@@ -6179,8 +6642,11 @@ begin
     FHeadScroll := LHScroll;
     FHeadColOff := FEd.ColOff;
     FHeadCrumb := FOutlineCrumbNow;
-    FHeadCache := EditorHeaderText(LPath, FEd.DirtyMark, LCursorRow,
-      LLineCount, LWidth, LExtNote, LColFrom, LColTo) + FHeadCrumb;
+    if FBuffers.Count > 1 then
+      FHeadCache := TabStripText(LWidth)
+    else
+      FHeadCache := EditorHeaderText(LPath, FEd.DirtyMark, LCursorRow,
+        LLineCount, LWidth, LExtNote, LColFrom, LColTo) + FHeadCrumb;
   end;
   LHead := FHeadCache;
   case FEd.DirtyFlag of

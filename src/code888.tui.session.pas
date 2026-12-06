@@ -807,6 +807,8 @@ type
     procedure EditorRowStats(out AHits, AMisses: Int64);
     { T4.8：终端能力键位表（loop.OnInit 注入一次，转发到编辑页 FEd） }
     procedure EditorSetKeyTable(ATable: TEditorKeyTable);
+    { T5.3：缓冲恢复读钩子（loop 注入 IWorkspacePort.ReadFileText 包装）。 }
+    procedure EditorSetBufferReadHook(AHook: TEditorBufferReadFn);
     function EditorKeyTable: TEditorKeyTable;
     function EditorDirtyKind: Integer;
     { T4.6 编辑器导航态会话出口：JSON 快照 / 回灌（纯转存到 FEditorCtl，
@@ -4164,6 +4166,12 @@ procedure TuiSession.EditorSetKeyTable(ATable: TEditorKeyTable);
 begin
   if FEditorCtl <> nil then
     FEditorCtl.SetKeyTable(ATable);
+end;
+
+procedure TuiSession.EditorSetBufferReadHook(AHook: TEditorBufferReadFn);
+begin
+  if FEditorCtl <> nil then
+    FEditorCtl.SetBufferReadHook(AHook);
 end;
 
 function TuiSession.EditorKeyTable: TEditorKeyTable;
