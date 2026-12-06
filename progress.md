@@ -18544,7 +18544,7 @@
 
 ## Phase T5.1 — 多光标/多选区（2026-12-06）
 
-- 时间：开始 2026-12-06 12:50，结束 2026-12-06 13:45（+0800）
+- 时间：开始 2026-12-06 12:50，结束 2026-12-06 14:25（+0800）
 - 目标：按 `docs/tui/remediation.md` T5.1 卡落地 core 选区集合 + 批量编辑 + app 多光标手势/渲染/撤销；单光标路径零变。
 - 关键设计对照（五仓固定 + 卡内 Helix/Kakoune/Micro）：
   - codex：无编辑器多光标（TUI 只有 transcript/pager）→ **N/A**；只借「终态/光标身份必须稳定」的通用原则。
@@ -18554,11 +18554,11 @@
   - t3code：没有编辑器多光标 → **N/A**。
   - Helix/Kakoune/Micro（卡 G7–G9）：借「选择优先、主选区、Ctrl+D 下一个同词、Alt+Click 加光标、Ctrl+Alt+↑↓ 加行光标、Esc 收拢」；不做正则子选择/shell 过滤/插件化（卡 §6.4 已明确不做）。
 - 改动：
-  - **core**（worktree `nextPas/.worktrees/code888-t51-selection-20261206`，分支 `task/code888-core-selection-20261206`，commit `0646bad407`，**待合 main**）：
+  - **core**（worktree `nextPas/.worktrees/code888-t51-selection-20261206`，分支 `task/code888-core-selection-20261206`，commit `0646bad407`；**rebase 到当时 core main 后 FF 合入 main**）：
     - 新 L1 单元 `nextpas.core.text.selection`：半开字节区间、有序不重叠、主选区、重叠/同位置 caret/边界 caret 合并、`TextSelectionSetPlanReplace`（替换/删除共用，输出升序原始坐标 edits + 编辑后 caret 集）、纯 `TextEditApply`、10000 上限。
     - `IInputEditor` additive：`BeginBatch/EndBatch/RollbackBatch/InBatch`（批次共享一个 `TTextUndo` 事务）、`SetLastTag/LastUndoTag`（负 tag 保留给 app 选区快照；Undo 对负 tag 不复用 packed caret）；`RollbackBatch` 发布整篇跨度。
     - 注册 `core/docs/core-module-registry.md`；门测 `test_text_selection` 8/8（含 100 caret 6ms 计划、heap 0）、`test_tui_widget_input_editor` 73/73（+4 批量/回滚/tag/嵌套）、`test_text_undo` 8/8。
-  - **app**（worktree `.worktrees/wt-t51-multicursor-20261206`，分支 `task/t51-multicursor-20261206`，**待提交/待合 main**）：
+  - **app**（worktree `.worktrees/wt-t51-multicursor-20261206`，分支 `task/t51-multicursor-20261206`，commit `e7e42088`；**已合 main（merge `d83d59b1`）**）：
     - 新 `code888.tui.editor.multi`（428L，纯状态/计划：Ctrl+D 下一个同词、行光标、插入/删除计划、快照环）与 `code888.tui.editor.multictl`（395L，批量事务写回、逐笔 `NoteEdited`、撤销快照/标签、主光标落位）。
     - `code888.tui.editor` 薄转发（738L，主 API 与键路）：Ctrl+D、Ctrl+Alt+↑↓、Esc 收拢、编辑键/Enter/Tab/Backspace/Delete、Ctrl+Z/Y、Ctrl+C/X；导航/命令键先收拢再走单光标路径。
     - `code888.tui.session.editor`：多选区 SelRun（一行可多段）、`PaintCaretAt` 多光标块、页头 `N 光标`、Alt+Click 加光标/普通点击收拢、Ctrl+V 多光标粘贴；`TTuiRowView.CaretHash` 只混入本段 caret 字节，副光标移动只失效受影响行。
@@ -18571,5 +18571,7 @@
   - `test_text_selection` 8/8、`test_tui_widget_input_editor` 73/73、`test_text_undo` 8/8。
   - `FULL=1 make test`（显式 core worktree）：**91 套 3994/0/6，RC=0**（上轮基线 3983 + 11 条 T5.1）。
   - `FULL=1 make check`：**RC=0**（docs-check / check-core **207/0** / check-modules edges=3411 / structure 14 严格+4 冻结 / duplication / test-tempdir / release-filter / core-negatives / turn-phase / editor-structure / web-ui 全绿；`gen-test-count` 4163→4174，docs/testing 已同步）。
-- 结论：T5.1 功能闭环（core 模型 + 批量事务 + app 手势/渲染/撤销），单光标路径与既有 TUI 套件零回归；core/app 两支均留在独立 worktree，等待按 AGENTS#7/工作树规则合并（core main 本轮期间被并行会话前移，合并前复核干净）。
-- 下一步：合并 core 支 → 复核 core main 干净 → 合 app 支 → `FULL=1 make test` 全量复验 → 清理两个 worktree；之后 T5.2。
+  - **合 main 后复验**：`FULL=1 make test` **91 套 3994/0/6 RC=0**；`FULL=1 make check` **RC=0**；`make check-core` **207/0**（core `0646bad407`）；`make core-record` 刷新 `NEXTPAS_CORE.rev` 到 `0646bad407`（date 2026-12-06）。
+  - **清理**：app/core 任务 worktree 与分支各一，均已合并；`git worktree list` 只剩各自 main（core 另有其他会话的 worktree，未触碰）。
+- 结论：T5.1 功能闭环（core 模型 + 批量事务 + app 手势/渲染/撤销），单光标路径与既有 TUI 套件零回归；core/app 两支已分别合入各自 main（core `0646bad407`、app merge `d83d59b1`），合后全量与静态门全绿。
+- 下一步：两个任务 worktree/分支已清理（改动均已合并、主树验证通过），进入 T5.2。
