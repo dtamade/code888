@@ -37,6 +37,7 @@ uses
   nextpas.core.text.utf8,
   nextpas.core.text.width,
   nextpas.core.text.ascii,
+  nextpas.core.text.selection,
   nextpas.core.json.builder,          { T6.3 L2b：completion params JSON }
   code888.version,
   code888.tui.app,
@@ -202,6 +203,11 @@ type
     FTabFill: AnsiString;                   { tab 光标块填充（宽 = version 单源） }
     FFrameHasSel: Boolean;                  { 帧内选区状态（Render 一次取） }
     FFrameSelStart, FFrameSelEnd: Integer;
+    { T5.1 多光标帧快照：选区/光标一次取，行内只做区间裁剪；稳态零分配
+      （数组只扩不缩）。 }
+    FFrameMultiActive: Boolean;
+    FFrameMultiSels: array of TTextSelectionRange;
+    FFrameMultiCarets: array of Int64;
     { 分词上下文：RenderLine 前逐行设置，provider 同步取用（行服务接口
       不含行号——升级面按行号取词，故由调用方在调用边界提供）。 }
     FTokLine, FTokFrontier: Integer;
@@ -211,6 +217,7 @@ type
     FHeadDirty: TFileDirtyFlag;
     FHeadExt: Boolean;                     { 上帧页头是否带外部变更尾注 }
     FHeadReadOnly: Boolean;                { 上帧页头是否带只读尾注（E3-T6） }
+    FHeadMulti: Integer;                   { 上帧页头输入：多光标数（T5.1） }
     FHeadWrap: Boolean;                    { 上帧页头输入：wrap 态 }
     FHeadScroll: Boolean;                  { 上帧页头输入：列区间在场 }
     FHeadColOff: Integer;                  { 上帧页头输入：水平偏移 }
@@ -422,6 +429,9 @@ type
     procedure PaintLine(ABuf: TBuffer; ARow, AX, AWidth, AGutW, ALine,
       AStartByte, ACursorByte, AColOff: Integer;
       const AView: TEditorVisualRow; AIsCursorRow: Boolean);
+    procedure PaintCaretAt(ABuf: TBuffer; ARow, LBodyX, LBodyW, LLen,
+      AColOff, ACursorByte: Integer; LP: PAnsiChar;
+      AByteFrom, AByteTo, AMapCol: Integer; ALastSeg: Boolean);
     { T6.4 L2：inlay 虚拟文本叠加（行尾提示列，不移位正文）。 }
     procedure PaintInlayOverlay(ABuf: TBuffer; ARow, ABodyX, ABodyW,
       ALine: Integer; const AView: TEditorVisualRow);
@@ -1967,7 +1977,12 @@ begin
   if (AKind = mkDown) and EditorGestureMiddle(AButton, LSrc) then
   begin
     if ReadPasteText(LPasteText) then
-      PasteText(LPasteText)
+    begin
+      if FEd.MultiActive then
+        FEd.MultiPaste(LPasteText)
+      else
+        PasteText(LPasteText);
+    end
     else
       FEd.SetNote(kEditorBarNoClipText);
     Exit;
@@ -1987,6 +2002,16 @@ begin
           FLeftDown := True;             { 正文左键按下：up 单点收口的依据 }
           LX := AX - (Integer(FRect.X) + FGutW);
           LByte := FEd.ByteAtPoint(LX, LY);
+          { T5.1：Alt+Click 加光标；普通左键先收拢多光标，再走既有单选区
+            命中/拖选路径。 }
+          if kmAlt in AModifiers then
+          begin
+            FEd.MultiAddCaretAtByte(LByte);
+            FLeftDown := False;
+            Exit;
+          end;
+          if FEd.MultiActive then
+            FEd.MultiCollapse;
           { T4.2：连击计时复用既有 SessionClickDown（同位 500ms 累加），
             纯层只接连击数；TPosition 用 (LX, LY) 作为同位判据。 }
           LPos.X := LX;
@@ -2293,6 +2318,8 @@ begin
     直接驱动页面的 fail-soft（保存前重载会丢改动，不静默）。}
   if (AEv.Code = kcF) and (AEv.F = 5) then
   begin
+    if FEd.MultiActive then
+      FEd.MultiCollapse;
     if FEd.DirtyFlag <> fdsClean then
     begin
       FEd.SetNote(kEditorDirtyReloadNote);
@@ -2308,16 +2335,31 @@ begin
   end;
   { E3-T5 剪贴板单源：Ctrl+C/X 有选区 → 先经本页唯一系统复制出口（会话
     注入）发射；随后照旧委派 core（其内建剪贴板同步，X 的裁剪单撤销步不
-    旁路）。无选区不拦——core 吞键语义不变。 }
-  if (FCopy <> nil) and FEd.HasSelection and (AEv.Code = kcChar) and
-    (kmCtrl in AEv.Modifiers) and (not (kmAlt in AEv.Modifiers)) then
-    if (AEv.Ch = Ord('c')) or (AEv.Ch = Ord('C')) or
-      (AEv.Ch = Ord('x')) or (AEv.Ch = Ord('X')) then
+    旁路）。无选区不拦——core 吞键语义不变。T5.1：多光标时复制集合并按
+    选区集合裁剪（一次批量撤销）。 }
+  if (FCopy <> nil) and (AEv.Code = kcChar) and
+    (kmCtrl in AEv.Modifiers) and (not (kmAlt in AEv.Modifiers)) and
+    ((AEv.Ch = Ord('c')) or (AEv.Ch = Ord('C')) or
+     (AEv.Ch = Ord('x')) or (AEv.Ch = Ord('X'))) then
+  begin
+    if FEd.MultiActive then
+    begin
+      LPasteText := FEd.MultiSelectedText;
+      if LPasteText <> '' then
+        FCopy(LPasteText);
+      if (AEv.Ch = Ord('x')) or (AEv.Ch = Ord('X')) then
+        FEd.MultiCut;
+      Exit;
+    end;
+    if FEd.HasSelection then
       FCopy(FEd.SelectedText);
+  end;
   { 查找态（E3-T2）：F3/Shift+F3 与 Ctrl+N/Ctrl+P 循环命中（环绕）；
     Esc 首按只清查找装饰，再按才进 core 的关页/丢弃臂。 }
   if (AEv.Code = kcF) and (AEv.F = 3) then
   begin
+    if FEd.MultiActive then
+      FEd.MultiCollapse;
     if not FEd.FindActive then
       BarOpen(ebkFind)
     else if kmShift in AEv.Modifiers then
@@ -2358,7 +2400,10 @@ begin
   begin
     if ReadPasteText(LPasteText) then
     begin
-      PasteText(LPasteText);
+      if FEd.MultiActive then
+        FEd.MultiPaste(LPasteText)
+      else
+        PasteText(LPasteText);
       Exit;
     end;
     { rkEmpty/rkInternal：落到 core Paste，不写空串、不静默 }
@@ -5582,6 +5627,7 @@ var
   LBase: TStyle;
   LRow: TTuiRowView;
   LHasSel: Boolean;
+  LRunN, LI, LSelStart, LSelEnd, LFrom, LTo, LCaretLocal: Integer;
   LGR: TGraphemeResult;
   LSkip: Integer;
 begin
@@ -5657,6 +5703,16 @@ begin
     LRow.CaretByte := ACursorByte
   else
     LRow.CaretByte := -1;
+  LRow.CaretHash := 0;
+  if FFrameMultiActive then
+    for LI := 0 to High(FFrameMultiCarets) do
+    begin
+      LCaretLocal := Integer(FFrameMultiCarets[LI] - AStartByte);
+      if (LCaretLocal >= LRow.ByteFrom) and (LCaretLocal <= LRow.ByteTo) and
+        ((LCaretLocal <> LRow.ByteTo) or AView.LastSeg) then
+        LRow.CaretHash := (LRow.CaretHash * 16777619) xor
+          QWord(Cardinal(LCaretLocal));
+    end;
   { 行 token：单源行服务经 RowTokensInto 取（前沿内 = 升级面真分词，
     前沿外 = 首屏行级；渲染永不触发同步分词）。上下文在调用边界设置。 }
   FTokLine := ALine;
@@ -5671,31 +5727,61 @@ begin
     展开一致）。行尾换行符不算行体：选过行尾只染到行体末列。
     E3-T6：run 仍按行内绝对显示列，行服务按视觉段自行裁剪/偏移。 }
   LHasSel := False;
-  if FFrameHasSel and (FFrameSelStart < AStartByte + LLen) and
+  LRunN := 0;
+  if FFrameMultiActive then
+  begin
+    for LI := 0 to High(FFrameMultiSels) do
+    begin
+      LSelStart := Integer(FFrameMultiSels[LI].StartByte);
+      LSelEnd := Integer(FFrameMultiSels[LI].EndByte);
+      if (LSelEnd <= LSelStart) or (LSelStart >= AStartByte + LLen) or
+        (LSelEnd <= AStartByte) then
+        Continue;
+      LFrom := LSelStart - AStartByte;
+      LTo := LSelEnd - AStartByte;
+      if LFrom < 0 then
+        LFrom := 0;
+      if LTo > LLen then
+        LTo := LLen;
+      if LTo <= LFrom then
+        Continue;
+      if System.Length(FSelRuns) < LRunN + 1 then
+        System.SetLength(FSelRuns, LRunN + 1);
+      { T2.7：选区列从视觉段起算，深 wrap 段不再从行首扫。 }
+      FSelRuns[LRunN].ColFrom := RowDisplayColInSpanP(LP, LLen, LRow.ByteFrom,
+        LRow.ByteTo, LRow.MapCol, LFrom);
+      FSelRuns[LRunN].ColTo := RowDisplayColInSpanP(LP, LLen, LRow.ByteFrom,
+        LRow.ByteTo, LRow.MapCol, LTo);
+      if FSelRuns[LRunN].ColTo > FSelRuns[LRunN].ColFrom then
+        Inc(LRunN);
+    end;
+  end
+  else if FFrameHasSel and (FFrameSelStart < AStartByte + LLen) and
     (FFrameSelEnd > AStartByte) then
   begin
-    LByteFrom := FFrameSelStart - AStartByte;
-    LByteTo := FFrameSelEnd - AStartByte;
-    if LByteFrom < 0 then
-      LByteFrom := 0;
-    if LByteTo > LLen then
-      LByteTo := LLen;
-    if LByteTo > LByteFrom then
+    LFrom := FFrameSelStart - AStartByte;
+    LTo := FFrameSelEnd - AStartByte;
+    if LFrom < 0 then
+      LFrom := 0;
+    if LTo > LLen then
+      LTo := LLen;
+    if LTo > LFrom then
     begin
       if System.Length(FSelRuns) < 1 then
         System.SetLength(FSelRuns, 1);
-      { T2.7：选区列从视觉段起算，深 wrap 段不再从行首扫。 }
       FSelRuns[0].ColFrom := RowDisplayColInSpanP(LP, LLen, LRow.ByteFrom,
-        LRow.ByteTo, LRow.MapCol, LByteFrom);
+        LRow.ByteTo, LRow.MapCol, LFrom);
       FSelRuns[0].ColTo := RowDisplayColInSpanP(LP, LLen, LRow.ByteFrom,
-        LRow.ByteTo, LRow.MapCol, LByteTo);
+        LRow.ByteTo, LRow.MapCol, LTo);
       if FSelRuns[0].ColTo > FSelRuns[0].ColFrom then
-      begin
-        LRow.SelRuns := @FSelRuns[0];
-        LRow.SelCount := 1;
-        LHasSel := True;
-      end;
+        LRunN := 1;
     end;
+  end;
+  if LRunN > 0 then
+  begin
+    LRow.SelRuns := @FSelRuns[0];
+    LRow.SelCount := LRunN;
+    LHasSel := True;
   end;
   if LHasSel then
     LRow.SelHash := TuiSelRunsHash(LRow.SelRuns, LRow.SelCount)
@@ -5793,19 +5879,40 @@ begin
           FEolStyle);
     end;
   end;
+  { T5.1：多光标时每个光标都在自己的视觉段画块（不再只画主光标行）；
+    单光标路径保持既有 AIsCursorRow 早退与同一块画法。 }
+  if FFrameMultiActive then
+  begin
+    for LI := 0 to High(FFrameMultiCarets) do
+    begin
+      LCaretLocal := Integer(FFrameMultiCarets[LI] - AStartByte);
+      PaintCaretAt(ABuf, ARow, LBodyX, LBodyW, LLen, AColOff, LCaretLocal,
+        LP, LRow.ByteFrom, LRow.ByteTo, LRow.MapCol, AView.LastSeg);
+    end;
+    Exit;
+  end;
   if not AIsCursorRow then
     Exit;
-  { R27 光标块：列 = 离屏字节经 RowDisplayColP（宽度模型单源）；块面 =
-    该字素整显示宽（tab → 运行时 tab 宽空格；行尾 → 1 空格）。
-    E3-T6：光标只画在所在视觉段（段止字节仅末段含行尾位置）。 }
+  if ACursorByte >= 0 then
+    PaintCaretAt(ABuf, ARow, LBodyX, LBodyW, LLen, AColOff, ACursorByte,
+      LP, LRow.ByteFrom, LRow.ByteTo, LRow.MapCol, AView.LastSeg);
+end;
+
+procedure TEditorPageCtl.PaintCaretAt(ABuf: TBuffer; ARow, LBodyX, LBodyW, LLen,
+  AColOff, ACursorByte: Integer; LP: PAnsiChar; AByteFrom, AByteTo, AMapCol: Integer;
+  ALastSeg: Boolean);
+var
+  LCol, LCursorW, LTabN: Integer;
+  LGR: TGraphemeResult;
+begin
   if ACursorByte < 0 then
     Exit;
-  if (ACursorByte < LRow.ByteFrom) or (ACursorByte > LRow.ByteTo) then
+  if (ACursorByte < AByteFrom) or (ACursorByte > AByteTo) then
     Exit;
-  if (ACursorByte = LRow.ByteTo) and (not AView.LastSeg) then
+  if (ACursorByte = AByteTo) and (not ALastSeg) then
     Exit;
-  LCol := RowDisplayColInSpanP(LP, LLen, LRow.ByteFrom, LRow.ByteTo,
-    LRow.MapCol, ACursorByte) - AColOff;
+  LCol := RowDisplayColInSpanP(LP, LLen, AByteFrom, AByteTo, AMapCol,
+    ACursorByte) - AColOff;
   if (LCol < 0) or (LCol >= LBodyW) then
     Exit;
   if ACursorByte >= LLen then
@@ -5815,8 +5922,6 @@ begin
   end;
   if LP[ACursorByte] = #9 then
   begin
-    { T2.7：块宽 = 该 tab 到下一停位的空格数（1..TabWidth），绝对列
-      = AColOff + LCol；光标块与行写、列映射同一 tab 停位口径。 }
     LTabN := TuiTabWidthGet;
     if LTabN < 1 then
       LTabN := 1;
@@ -5824,19 +5929,17 @@ begin
     if LTabN > System.Length(FTabFill) then
       LTabN := System.Length(FTabFill);
     if LTabN > 0 then
-      ABuf.SetStringN(LBodyX + LCol, ARow, FTabFill, LTabN,
-        FCaretBlockStyle);
+      ABuf.SetStringN(LBodyX + LCol, ARow, FTabFill, LTabN, FCaretBlockStyle);
     Exit;
   end;
   LGR := GraphemeNext(PByte(LP) + ACursorByte, SizeUInt(LLen - ACursorByte));
-  LCursorW := LGR.Width;                   { 整字素显示宽（宽 2；宽 0 组合面兜 1） }
+  LCursorW := LGR.Width;
   if LCursorW < 1 then
     LCursorW := 1;
   if LCol + LCursorW > LBodyW then
-    LCursorW := LBodyW - LCol;             { 防御：段尾宽字素不越正文右缘 }
+    LCursorW := LBodyW - LCol;
   if LCursorW < 1 then
     Exit;
-  { 零拷贝写整字素（不再 System.Copy 临时串：稳态每帧零分配）。 }
   ABuf.SetStringP(LBodyX + LCol, ARow, LP + ACursorByte, LGR.ByteLen, LCursorW,
     FCaretBlockStyle);
 end;
@@ -5852,6 +5955,7 @@ var
   LHead, LNote, LPath, LExtNote: string;
   FOutlineCrumbNow: string;   { T6.3 L7b：本帧 breadcrumb（页头缓存键） }
   LView: TEditorVisualRow;
+  LMulti: TTextSelectionSet;
   LP: PAnsiChar;
   LLen: Integer;
 begin
@@ -5914,6 +6018,25 @@ begin
     FFrameHasSel := FFrameSelEnd > FFrameSelStart;
     LCaretByte := FEd.Editor.CaretByte;
   end;
+  { T5.1：多光标帧快照。主光标由页控按集合落位，页头/视口跟随同一主光标；
+    行内选区/光标块在 PaintLine 按集合裁剪，不再只认单选区。 }
+  FFrameMultiActive := FEd.MultiActive;
+  SetLength(FFrameMultiSels, 0);
+  SetLength(FFrameMultiCarets, 0);
+  if FFrameMultiActive then
+  begin
+    LMulti := FEd.MultiSelections;
+    SetLength(FFrameMultiSels, System.Length(LMulti.Ranges));
+    SetLength(FFrameMultiCarets, System.Length(LMulti.Ranges));
+    for LI := 0 to High(LMulti.Ranges) do
+    begin
+      FFrameMultiSels[LI] := LMulti.Ranges[LI];
+      FFrameMultiCarets[LI] := LMulti.Ranges[LI].EndByte;
+    end;
+    LCaretByte := Integer(FEd.Multi.PrimaryCaret);
+    if FEd.Editor <> nil then
+      LCursorRow := FEd.Editor.LineOfByte(LCaretByte);
+  end;
   { E3-T6 视觉行视口（渲染/鼠标/页头列区间单源）：wrap 开按正文宽断行，末列
     预留给续行标记（内容宽 = 正文宽 − 1）；wrap 关单行一段 + 水平偏移。
     页顶跟随与视口映射同一入口（FollowCursorVisual → LayoutViewport），页高
@@ -5961,13 +6084,20 @@ begin
       LExtNote := LExtNote + ' · ';
     LExtNote := LExtNote + kEditorExternalNote;
   end;
+  if FFrameMultiActive then
+  begin
+    if LExtNote <> '' then
+      LExtNote := LExtNote + ' · ';
+    LExtNote := LExtNote + IntToStr(FEd.MultiCount) + ' 光标';
+  end;
   { T6.3 L7b：breadcrumb 由当前符号树与 caret 位置派生，进页头缓存键
     （光标移动到别的符号内时页头必须重算，即使行列/宽高都没变）。 }
   FOutlineCrumbNow := BreadcrumbText;
   if (FHeadPath <> LPath) or (FHeadDirty <> FEd.DirtyFlag) or
     (FHeadCursorRow <> LCursorRow) or (FHeadLineCount <> LLineCount) or
     (FHeadWidth <> LWidth) or (FHeadExt <> FExternalChanged) or
-    (FHeadReadOnly <> FEd.ReadOnly) or (FHeadWrap <> FEd.WrapOn) or
+    (FHeadReadOnly <> FEd.ReadOnly) or
+    (FHeadMulti <> FEd.MultiCount) or (FHeadWrap <> FEd.WrapOn) or
     (FHeadScroll <> LHScroll) or (FHeadColOff <> FEd.ColOff) or
     (FHeadCrumb <> FOutlineCrumbNow) then
   begin
@@ -5978,6 +6108,7 @@ begin
     FHeadWidth := LWidth;
     FHeadExt := FExternalChanged;
     FHeadReadOnly := FEd.ReadOnly;
+    FHeadMulti := FEd.MultiCount;
     FHeadWrap := FEd.WrapOn;
     FHeadScroll := LHScroll;
     FHeadColOff := FEd.ColOff;

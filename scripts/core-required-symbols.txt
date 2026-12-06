@@ -46,6 +46,18 @@ TEXT_BUFFER_REBUILD_BYTES	52f6cee669	编辑重打包窗口
 SnapEdit	52f6cee669	编辑归一化（undo 快照共用单源）
 SliceText	52f6cee669	字节精确切片（undo 捕获被删文本）
 unit nextpas.core.text.marks;	82edf75721	字节锚点 marks（T2.3；诊断/断点/提示/折叠）
+unit nextpas.core.text.selection;	0646bad407	多选区集合与批量替换计划（T5.1）
+TTextSelectionSet	-	有序不重叠选区集合（T5.1）
+TTextSelectionRange	-	半开字节选区范围（T5.1）
+TTextEdit	-	批量编辑项（T5.1）
+TTextEditArray	-	批量编辑数组（T5.1）
+TextSelectionSetPlanReplace	-	选区集合到替换计划（T5.1）
+BeginBatch	0646bad407	批量编辑事务开始（T5.1）
+EndBatch	-	批量编辑事务提交（T5.1）
+RollbackBatch	-	批量编辑事务回滚（T5.1）
+InBatch	-	批量事务状态（T5.1）
+SetLastTag	-	撤销步标签（T5.1 选区快照）
+LastUndoTag	-	撤销步标签读取（T5.1 选区快照）
 TTextMarks	82edf75721	锚点集合（bias/kind/命名空间/payload）
 TBufferMark	82edf75721	mark 记录（Id/Offset/Bias/Kind/Namespace/Payload）
 TMarkBias	82edf75721	插入点左/右 bias

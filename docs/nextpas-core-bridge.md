@@ -1117,8 +1117,8 @@ Move(FAcc.Deltas[0], ADeltas[0], Length(ADeltas) * SizeOf(TStreamDelta));
 | 能力名 | `IInputEditor` 多光标（multi-caret）与代码折叠（fold）内核面（F12 core 子项 / DQ4） |
 | core 现状 | **缺口（零命中）**。命令：`grep -n 'MultiCaret\|AddCaret\|MultiCursor\|FoldRange\|Folded\|FoldToggle' src/nextpas.core.tui.widget.input_editor.pas` → **零命中（命令 + 空输出）**。正向形状（单点）：`FCurByte: Integer`（`:145`，单 caret）、`SetCaret(AOffset: Integer)`（`:209`）、`SelectionRange(out SelStart, SelEnd)`（`:192`）、`CollapseSelectionToStart/End`（`:193-194`，选区收缩，**非**代码折叠）；无多插入点、无折叠区间/可见行映射面 |
 | 立项判据 | 门测名 = `tests/nextpas.core.tui/test_tui_widget_input_editor/test_tui_widget_input_editor.lpr` 新增 `TestEditorMultiCaretEdit`（两 caret 同步插入 + 单撤销步）与 `TestEditorFoldToggle`（折叠区间求值 + 展开还原 + 可见行映射；落定名以 core 侧为准）。**pin 三要素**：① `make core-record` 刷新 rev/date；② core 落定门测绿 + `scripts/core-required-symbols.txt` 追加新公开符号（如 `AddCaret`，落定名以 core 侧为准）；③ 本仓 `TestE3ReentryMultiCaret` 在 `CODE888_TEST_CORE_MULTICARET` 在场放行 |
-| 消费面 | **2026-11-01 起由 `docs/tui/remediation.md` T5.1/T5.2 承接**；旧「登记不落码」SUPERSEDED。到达后由 `tui.editor` 升级面消费，app 禁第二套引擎（DQ4） |
-| 反哺优先级 | P2（排队位：DQ1 → DQ2/DQ3 → 本项；三仓对照后立项） |
+| 消费面 | **2026-11-01 起由 `docs/tui/remediation.md` T5.1/T5.2 承接**；旧「登记不落码」SUPERSEDED。到达后由 `tui.editor` 升级面消费，app 禁第二套引擎（DQ4）。**2026-12-06 T5.1 落地**：core `text.selection`（有序不重叠半开字节区间 + 主选区 + 替换/删除计划）+ `IInputEditor` `BeginBatch/EndBatch/RollbackBatch/InBatch`、`SetLastTag/LastUndoTag` 已落；`IInputEditor` 仍单 caret 渲染，多光标集合由 app `editor.multi`/`editor.multictl` 管理，不在 core 复制第二套渲染 |
+| 反哺优先级 | P2（排队位：DQ1 → DQ2/DQ3 → 本项；三仓对照后立项）。T5.2 fold 仍缺 |
 
 #### 6.12.3 附表：F14②（markdown 围栏内嵌语言委托）四要素补齐
 

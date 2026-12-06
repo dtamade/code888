@@ -2189,6 +2189,7 @@ end;
 - **性能要求**：100 光标编辑 ≤ 2ms；渲染 ≤ 2 帧。
 - **兼容/迁移**：单光标行为不变。
 - **完成标准**：多光标矩阵绿；无数据错位。
+- **落地（2026-12-06）**：core `nextpas.core.text.selection`（有序不重叠半开字节区间 + 主选区 + 替换/删除计划）+ `IInputEditor` `BeginBatch/EndBatch/RollbackBatch/InBatch` 与 `SetLastTag/LastUndoTag`（负 tag 留给 app 选区快照）；app `editor.multi`（纯状态/计划）+ `editor.multictl`（批量事务回写/快照）+ `editor` 薄转发 + `session.editor` 多选区 SelRun/多光标块（`CaretHash` 只失效受影响行）。Ctrl+D/Alt+Click/Ctrl+Alt+↑↓/Esc 收拢、一次 Undo 全量回退；单光标路径零变。证据：core `test_text_selection` 8/8、`test_tui_widget_input_editor` 73/73；app `test_editor` 139/139（+11）；100 caret 插入实测 0ms（门限 2ms）。边界：Enter 不逐光标自动缩进；多集合 redo 恢复与多文件队列留 T5.3/T7.4。设计单源 = CONTRACT §133。
 
 #### T5.2 折叠与 sticky scroll（6d）
 

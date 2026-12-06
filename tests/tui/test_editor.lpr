@@ -39,6 +39,7 @@ uses
   nextpas.core.tui.event,
   nextpas.core.tui.widget.syntax,
   nextpas.core.text.grapheme,
+  nextpas.core.text.selection,
   code888.version,
   code888.tui.syntax,
   code888.tui.port,
@@ -9282,6 +9283,303 @@ begin
   end;
 end;
 
+procedure TestEditorMultiKeyRouting;
+var
+  Th: TSessionTheme;
+  Ctl: TEditorPageCtl;
+  L: TTuiLayout;
+  LStatus: TuiFileReadStatus;
+  LFail: string;
+  LEffects: array[0..7] of TTuiEffect;
+  LHandled: Boolean;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 8);
+  try
+    LStatus := tfrOk;
+    LFail := '';
+    CheckTrue(Ctl.Open('multi-key.txt', 'foo bar foo'#10'second line', LStatus,
+      System.Length('foo bar foo'#10'second line'), False, True, '', LFail),
+      'key routing opens');
+    Ctl.Ed.Editor.MoveTo(1);
+    Ctl.KeyOp(KeyCharEvent(Ord('d'), [kmCtrl]).Key, LEffects, LHandled);
+    CheckTrue(LHandled, 'ctrl+d handled');
+    CheckTrue(Ctl.Ed.MultiActive, 'ctrl+d activates multi');
+    CheckEqual(Int64(2), Int64(Ctl.Ed.MultiCount), 'ctrl+d two occurrences');
+    Ctl.KeyOp(KeyCharEvent(Ord('X'), []).Key, LEffects, LHandled);
+    CheckEqual('X bar X'#10'second line', Ctl.Ed.EditorContent,
+      'typing applies to all');
+    Ctl.KeyOp(KeyCodeEvent(kcEsc, []).Key, LEffects, LHandled);
+    CheckFalse(Ctl.Ed.MultiActive, 'esc collapses multi');
+    Ctl.Ed.Editor.MoveTo(0);
+    Ctl.KeyOp(KeyCodeEvent(kcDown, [kmCtrl, kmAlt]).Key, LEffects, LHandled);
+    CheckTrue(LHandled, 'ctrl+alt+down handled');
+    CheckTrue(Ctl.Ed.MultiActive, 'ctrl+alt+down activates multi');
+    CheckEqual(Int64(2), Int64(Ctl.Ed.MultiCount), 'ctrl+alt+down line caret');
+  finally
+    Ctl.Free;
+  end;
+end;
+
+procedure TestEditorMultiMouse;
+var
+  Th: TSessionTheme;
+  Ctl: TEditorPageCtl;
+  LB: TBuffer;
+  L: TTuiLayout;
+  LStatus: TuiFileReadStatus;
+  LFail: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 8);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 8), TCell(CELL_EMPTY));
+  try
+    LStatus := tfrOk;
+    LFail := '';
+    CheckTrue(Ctl.Open('multi-mouse.txt', 'foo bar', LStatus, 7,
+      False, True, '', LFail), 'mouse opens');
+    Ctl.Render(LB, L);
+    Ctl.Ed.Editor.MoveTo(0);
+    CheckTrue(Ctl.ApplyMouse(mkDown, mbLeft, 7, 1, 0, [kmAlt]),
+      'alt click accepted');
+    CheckTrue(Ctl.Ed.MultiActive, 'alt click activates multi');
+    CheckEqual(Int64(2), Int64(Ctl.Ed.MultiCount), 'alt click two carets');
+    CheckTrue(Ctl.ApplyMouse(mkDown, mbLeft, 4, 1, 1, []),
+      'plain click accepted');
+    CheckFalse(Ctl.Ed.MultiActive, 'plain click collapses multi');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
+procedure TestEditorMultiRender;
+var
+  Th: TSessionTheme;
+  Ctl: TEditorPageCtl;
+  LB: TBuffer;
+  L: TTuiLayout;
+  LStatus: TuiFileReadStatus;
+  LFail: string;
+begin
+  Th := TuiThemeBuild(ttGrokNight);
+  Ctl := TEditorPageCtl.Create(Th);
+  L := Default(TTuiLayout);
+  L.Side := TRect.Make(0, 0, 60, 8);
+  LB := TBuffer.CreateFilled(TRect.Make(0, 0, 60, 8), TCell(CELL_EMPTY));
+  try
+    LStatus := tfrOk;
+    LFail := '';
+    CheckTrue(Ctl.Open('multi-render.txt', 'foo bar foo', LStatus, 11,
+      False, True, '', LFail), 'render opens');
+    Ctl.Ed.Editor.MoveTo(1);
+    CheckTrue(Ctl.Ed.MultiSelectNext, 'render adds occurrence');
+    Ctl.Render(LB, L);
+    CheckTrue(Pos('2 光标', LB.RowAsString(0)) > 0,
+      'header shows multi count');
+    CheckFalse(ColorEquals(LB.CellAt(3, 1)^.Bg, LB.CellAt(9, 1)^.Bg),
+      'first selection tinted');
+    CheckFalse(ColorEquals(LB.CellAt(11, 1)^.Bg, LB.CellAt(9, 1)^.Bg),
+      'second selection tinted');
+    CheckFalse(ColorEquals(LB.CellAt(6, 1)^.Bg, LB.CellAt(9, 1)^.Bg),
+      'first caret block');
+    CheckFalse(ColorEquals(LB.CellAt(14, 1)^.Bg, LB.CellAt(9, 1)^.Bg),
+      'second caret block');
+  finally
+    LB.Free;
+    Ctl.Free;
+  end;
+end;
+
+procedure TestEditorMultiBasic;
+var
+  LEd: TEditorFile;
+  LSet: TTextSelectionSet;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('multi-basic.txt', 'abcdef', lgNone), 'multi opens');
+    LEd.Editor.MoveTo(1);
+    CheckFalse(LEd.MultiActive, 'single caret is not multi');
+    CheckTrue(LEd.MultiAddCaretAtByte(4), 'second caret added');
+    CheckTrue(LEd.MultiActive, 'multi active');
+    CheckEqual(Int64(2), Int64(LEd.MultiCount), 'two carets');
+    CheckTrue(LEd.MultiInsert('X'), 'multi insert');
+    CheckEqual('aXbcdXef', LEd.EditorContent, 'multi insert content');
+    CheckEqual(Int64(2), Int64(LEd.MultiCount), 'still two carets');
+    LSet := LEd.MultiSelections;
+    CheckEqual(Int64(2), LSet.Ranges[0].StartByte, 'caret 0 after');
+    CheckEqual(Int64(6), LSet.Ranges[1].StartByte, 'caret 1 after');
+    CheckTrue(LEd.MultiUndo, 'multi undo');
+    CheckEqual('abcdef', LEd.EditorContent, 'undo restores content');
+    CheckEqual(Int64(2), Int64(LEd.MultiCount), 'undo restores caret set');
+    LSet := LEd.MultiSelections;
+    CheckEqual(Int64(1), LSet.Ranges[0].StartByte, 'restored caret 0');
+    CheckEqual(Int64(4), LSet.Ranges[1].StartByte, 'restored caret 1');
+    CheckTrue(LEd.MultiRedo, 'multi redo');
+    CheckEqual('aXbcdXef', LEd.EditorContent, 'redo re-applies content');
+  finally
+    LEd.Free;
+  end;
+end;
+
+procedure TestEditorMultiDelete;
+var
+  LEd: TEditorFile;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('multi-del.txt', 'abcdef', lgNone), 'delete opens');
+    LEd.Editor.MoveTo(1);
+    CheckTrue(LEd.MultiAddCaretAtByte(4), 'delete second caret');
+    CheckTrue(LEd.MultiDelete(False), 'multi backspace');
+    CheckEqual('bcef', LEd.EditorContent, 'multi backspace content');
+    CheckEqual(Int64(2), Int64(LEd.MultiCount), 'two carets after delete');
+    CheckTrue(LEd.MultiUndo, 'delete undo');
+    CheckEqual('abcdef', LEd.EditorContent, 'delete undo content');
+  finally
+    LEd.Free;
+  end;
+end;
+
+procedure TestEditorMultiSelectNext;
+var
+  LEd: TEditorFile;
+  LSet: TTextSelectionSet;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('multi-next.txt', 'foo bar foo baz foo', lgNone),
+      'select next opens');
+    LEd.Editor.MoveTo(1);
+    CheckTrue(LEd.MultiSelectNext, 'ctrl+d selects and adds next');
+    CheckTrue(LEd.MultiActive, 'select next is multi');
+    CheckEqual(Int64(2), Int64(LEd.MultiCount), 'two occurrences');
+    LSet := LEd.MultiSelections;
+    CheckEqual(Int64(0), LSet.Ranges[0].StartByte, 'first occurrence start');
+    CheckEqual(Int64(3), LSet.Ranges[0].EndByte, 'first occurrence end');
+    CheckEqual(Int64(8), LSet.Ranges[1].StartByte, 'second occurrence start');
+    CheckTrue(LEd.MultiSelectNext, 'third occurrence');
+    CheckEqual(Int64(3), Int64(LEd.MultiCount), 'three occurrences');
+    CheckTrue(LEd.MultiInsert('X'), 'replace occurrences');
+    CheckEqual('X bar X baz X', LEd.EditorContent, 'replace content');
+  finally
+    LEd.Free;
+  end;
+end;
+
+procedure TestEditorMultiCrossLine;
+var
+  LEd: TEditorFile;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('multi-cross.txt', 'ab'#10'cd'#10'ef', lgNone),
+      'cross opens');
+    LEd.Editor.MoveTo(2);
+    CheckTrue(LEd.MultiAddCaretAtByte(4), 'cross second caret');
+    CheckTrue(LEd.MultiInsert('X'), 'cross insert');
+    CheckEqual('abX'#10'cXd'#10'ef', LEd.EditorContent, 'cross content');
+    CheckEqual(Int64(2), Int64(LEd.MultiCount), 'cross carets');
+  finally
+    LEd.Free;
+  end;
+end;
+
+procedure TestEditorMultiLineCaret;
+var
+  LEd: TEditorFile;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('multi-line.txt', 'a'#10'b'#10'c', lgNone),
+      'line caret opens');
+    LEd.Editor.MoveTo(0);
+    CheckTrue(LEd.MultiAddLineCaret(1), 'line caret down');
+    CheckEqual(Int64(2), Int64(LEd.MultiCount), 'line caret count');
+    CheckTrue(LEd.MultiInsert('X'), 'line caret insert');
+    CheckEqual('Xa'#10'Xb'#10'c', LEd.EditorContent, 'line caret content');
+  finally
+    LEd.Free;
+  end;
+end;
+
+procedure TestEditorMultiCollapse;
+var
+  LEd: TEditorFile;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('multi-collapse.txt', 'abcdef', lgNone), 'collapse opens');
+    LEd.Editor.MoveTo(1);
+    CheckTrue(LEd.MultiAddCaretAtByte(4), 'collapse second caret');
+    CheckTrue(LEd.MultiCollapse, 'collapse');
+    CheckFalse(LEd.MultiActive, 'collapse disables multi');
+    CheckEqual(Int64(4), Int64(LEd.Editor.CaretByte), 'collapse leaves primary caret');
+  finally
+    LEd.Free;
+  end;
+end;
+
+procedure TestEditorMultiCopyCut;
+var
+  LEd: TEditorFile;
+  LText: string;
+begin
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('multi-cut.txt', 'foo bar foo', lgNone), 'cut opens');
+    LEd.Editor.MoveTo(1);
+    CheckTrue(LEd.MultiSelectNext, 'cut select next');
+    LText := LEd.MultiSelectedText;
+    CheckEqual('foo'#10'foo', LText, 'multi selected text');
+    CheckTrue(LEd.MultiCut, 'multi cut');
+    CheckEqual(' bar ', LEd.EditorContent, 'multi cut content');
+  finally
+    LEd.Free;
+  end;
+end;
+
+procedure TestEditorMultiHundred;
+const
+  N = 100;
+  BASE = 1000;
+var
+  LEd: TEditorFile;
+  LText: string;
+  LI: Integer;
+  LStart: UInt64;
+  LElapsed: UInt64;
+begin
+  SetLength(LText, BASE);
+  for LI := 1 to BASE do
+    LText[LI] := 'a';
+  LEd := TEditorFile.Create;
+  try
+    CheckTrue(LEd.Open('multi-100.txt', LText, lgNone), '100 opens');
+    LEd.Editor.MoveTo(0);
+    for LI := 1 to N - 1 do
+      CheckTrue(LEd.MultiAddCaretAtByte(Int64(LI * 10)), '100 add caret');
+    CheckEqual(Int64(N), Int64(LEd.MultiCount), '100 carets');
+    LStart := GetTickCount64;
+    CheckTrue(LEd.MultiInsert('x'), '100 insert');
+    LElapsed := GetTickCount64 - LStart;
+    WriteLn('multi100 insert ms=', LElapsed);
+    CheckEqual(Int64(BASE + N), Int64(System.Length(LEd.EditorContent)),
+      '100 insert length');
+    CheckTrue(LElapsed <= 2, '100 caret edit budget (ms=' +
+      IntToStr(LElapsed) + ')');
+    CheckTrue(LEd.MultiUndo, '100 undo');
+    CheckEqual(BASE, System.Length(LEd.EditorContent), '100 undo length');
+  finally
+    LEd.Free;
+  end;
+end;
+
 begin
   T := TTestSuite.Create('tui editor (E-EDITOR)');
   T.Test('file open gate', @TestFileOpenGate);
@@ -9420,6 +9718,17 @@ begin
   T.Test('find bar wired (T4.1)', @TestFindBarWiredT41);
   T.Test('editor page diagnostics (T6.2)', @TestEditorPageDiagnostics);
   T.Test('editor page problems (T6.2)', @TestEditorPageProblems);
+  T.Test('multi cursor basic (T5.1)', @TestEditorMultiBasic);
+  T.Test('multi cursor render (T5.1)', @TestEditorMultiRender);
+  T.Test('multi cursor key routing (T5.1)', @TestEditorMultiKeyRouting);
+  T.Test('multi cursor mouse (T5.1)', @TestEditorMultiMouse);
+  T.Test('multi cursor delete (T5.1)', @TestEditorMultiDelete);
+  T.Test('multi cursor select next (T5.1)', @TestEditorMultiSelectNext);
+  T.Test('multi cursor cross line (T5.1)', @TestEditorMultiCrossLine);
+  T.Test('multi cursor line caret (T5.1)', @TestEditorMultiLineCaret);
+  T.Test('multi cursor collapse (T5.1)', @TestEditorMultiCollapse);
+  T.Test('multi cursor copy/cut (T5.1)', @TestEditorMultiCopyCut);
+  T.Test('multi cursor 100 carets (T5.1)', @TestEditorMultiHundred);
 
   if not T.Run then
     Halt(1);

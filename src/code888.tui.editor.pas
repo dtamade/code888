@@ -32,6 +32,9 @@ uses
   code888.tui.editor.pair,
   code888.tui.editor.decor,
   code888.tui.editor.lsp,
+  code888.tui.editor.multictl,
+  nextpas.core.text.selection,
+  nextpas.core.text.utf8,
   nextpas.core.tui.event,
   nextpas.core.tui.widget.input_editor;
 
@@ -98,16 +101,40 @@ type
   { T6.2 L4：core 编辑跨度经门面别名导出（session/loop 不新增 core 依赖边）。 }
   TEditorEditSpan = nextpas.core.tui.widget.input_editor.TEditorEditSpan;
   TEditorEditNotify = procedure(const ASpan: TEditorEditSpan) of object;
+  { T5.1：多光标应用控制器单源在 editor.multictl（本层只别名导出）。 }
+  TEditorMulti = code888.tui.editor.multictl.TEditorMultiCtl;
 
   { 打开的文件（继承链门面；公共 API 与 T3.1 前逐字一致）。 }
   TEditorFile = class(TEditorDecorBase)
   private
     FKeyTable: TEditorKeyTable;          { T4.8：终端能力锁存（缺省回退） }
     FOnEdit: TEditorEditNotify;          { T6.2 L4：nil = 未装配，零开销 }
+    FMultiCtl: TEditorMultiCtl;          { T5.1：多光标/多选区应用控制器 }
     procedure AfterEdit(const ASpan: TEditorEditSpan); override;
+    function MultiHooks: TEditorMultiHooks;
+    procedure MultiClearCloseArmed;
+    function MultiEditKey(const AEv: TKeyEvent): Boolean;
+    function MultiNavKey(const AEv: TKeyEvent): Boolean;
   public
     constructor Create; override;
+    destructor Destroy; override;
     function KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
+    { T5.1：多光标面（薄包装；计划/状态在 editor.multi）。 }
+    property Multi: TEditorMulti read FMultiCtl;
+    function MultiActive: Boolean;
+    function MultiCount: Integer;
+    function MultiSelections: TTextSelectionSet;
+    function MultiSelectNext: Boolean;
+    function MultiAddCaretAtByte(AByte: Int64): Boolean;
+    function MultiAddLineCaret(ADelta: Integer): Boolean;
+    function MultiCollapse: Boolean;
+    function MultiInsert(const AText: string): Boolean;
+    function MultiDelete(AForward: Boolean): Boolean;
+    function MultiPaste(const AText: string): Boolean;
+    function MultiCut: Boolean;
+    function MultiSelectedText: string;
+    function MultiUndo: Boolean;
+    function MultiRedo: Boolean;
     { T6.2 L4：编辑钩子注入（装配点一次；nil 即关）。 }
     procedure SetEditNotify(AHook: TEditorEditNotify);
     function EditNotify: TEditorEditNotify;
@@ -157,6 +184,13 @@ begin
   inherited Create;
   FKeyTable := ektFallback;            { 安全缺省：legacy/tmux 全套回退键可达 }
   FOnEdit := nil;                      { T6.2 L4：未装配即零开销 }
+  FMultiCtl := TEditorMultiCtl.Create;
+end;
+
+destructor TEditorFile.Destroy;
+begin
+  FMultiCtl.Free;
+  inherited Destroy;
 end;
 
 procedure TEditorFile.AfterEdit(const ASpan: TEditorEditSpan);
@@ -176,6 +210,173 @@ begin
   Result := FOnEdit;
 end;
 
+function TEditorFile.MultiHooks: TEditorMultiHooks;
+begin
+  Result.Editor := FEditor;
+  Result.NoteEdited := @NoteEdited;
+  Result.SetNote := @SetNote;
+  Result.CloseArmedClear := @MultiClearCloseArmed;
+  Result.SelectToByte := @SelectToByte;
+  Result.ReadOnly := FReadOnly;
+  Result.IsOpen := FOpen;
+end;
+
+procedure TEditorFile.MultiClearCloseArmed;
+begin
+  FCloseArmed := False;
+end;
+
+function TEditorFile.MultiActive: Boolean;
+begin
+  Result := FMultiCtl.Active;
+end;
+
+function TEditorFile.MultiCount: Integer;
+begin
+  Result := FMultiCtl.Count;
+end;
+
+function TEditorFile.MultiSelections: TTextSelectionSet;
+begin
+  Result := FMultiCtl.AsSet;
+end;
+
+function TEditorFile.MultiSelectNext: Boolean;
+begin
+  Result := FMultiCtl.SelectNext(MultiHooks);
+end;
+
+function TEditorFile.MultiAddCaretAtByte(AByte: Int64): Boolean;
+begin
+  Result := FMultiCtl.AddCaretAtByte(MultiHooks, AByte);
+end;
+
+function TEditorFile.MultiAddLineCaret(ADelta: Integer): Boolean;
+begin
+  Result := FMultiCtl.AddLineCaret(MultiHooks, ADelta);
+end;
+
+function TEditorFile.MultiCollapse: Boolean;
+begin
+  Result := FMultiCtl.Collapse(MultiHooks);
+end;
+
+function TEditorFile.MultiInsert(const AText: string): Boolean;
+begin
+  Result := FMultiCtl.Insert(MultiHooks, AText);
+end;
+
+function TEditorFile.MultiDelete(AForward: Boolean): Boolean;
+begin
+  Result := FMultiCtl.Delete(MultiHooks, AForward);
+end;
+
+function TEditorFile.MultiPaste(const AText: string): Boolean;
+begin
+  Result := FMultiCtl.Paste(MultiHooks, AText);
+end;
+
+function TEditorFile.MultiCut: Boolean;
+begin
+  Result := FMultiCtl.Cut(MultiHooks);
+end;
+
+function TEditorFile.MultiSelectedText: string;
+begin
+  Result := FMultiCtl.SelectedText(MultiHooks);
+end;
+
+function TEditorFile.MultiUndo: Boolean;
+begin
+  Result := FMultiCtl.Undo(MultiHooks);
+end;
+
+function TEditorFile.MultiRedo: Boolean;
+begin
+  Result := FMultiCtl.Redo(MultiHooks);
+end;
+
+function TEditorFile.MultiEditKey(const AEv: TKeyEvent): Boolean;
+var
+  LText: string;
+begin
+  Result := True;
+  case AEv.Code of
+    kcBackspace:
+      begin
+        MultiDelete(False);
+        Exit;
+      end;
+    kcDelete:
+      begin
+        MultiDelete(True);
+        Exit;
+      end;
+    kcEnter:
+      begin
+        MultiInsert(#10);
+        Exit;
+      end;
+    kcTab:
+      begin
+        if (kmCtrl in AEv.Modifiers) or (kmAlt in AEv.Modifiers) then
+          Exit(False);
+        MultiInsert(#9);
+        Exit;
+      end;
+  end;
+  if AEv.Code <> kcChar then
+    Exit(False);
+  if kmAlt in AEv.Modifiers then
+    Exit(False);
+  if kmCtrl in AEv.Modifiers then
+  begin
+    if kmShift in AEv.Modifiers then
+    begin
+      if CtrlLetterIs(AEv.Ch, 'z') then
+      begin
+        MultiRedo;
+        Exit;
+      end;
+      Exit(False);
+    end;
+    if CtrlLetterIs(AEv.Ch, 'z') then
+    begin
+      MultiUndo;
+      Exit;
+    end;
+    if CtrlLetterIs(AEv.Ch, 'y') then
+    begin
+      MultiRedo;
+      Exit;
+    end;
+    if CtrlLetterIs(AEv.Ch, 'x') then
+    begin
+      MultiCut;
+      Exit;
+    end;
+    Exit(False);
+  end;
+  LText := UTF8EncodeToStr(AEv.Ch);
+  if LText = '' then
+    Exit(False);
+  MultiInsert(LText);
+end;
+
+function TEditorFile.MultiNavKey(const AEv: TKeyEvent): Boolean;
+begin
+  case AEv.Code of
+    kcLeft, kcRight, kcUp, kcDown, kcHome, kcEnd, kcPageUp, kcPageDown,
+    kcInsert:
+      Exit(True);
+  end;
+  if AEv.Code = kcChar then
+    if (kmCtrl in AEv.Modifiers) or (kmAlt in AEv.Modifiers) then
+      Exit(not ((not (kmShift in AEv.Modifiers)) and
+        (CtrlLetterIs(AEv.Ch, 's') or CtrlLetterIs(AEv.Ch, 'e'))));
+  Result := False;
+end;
+
 function TEditorFile.KeyOp(const AEv: TKeyEvent): TEditorKeyOp;
 var
   LPage: Integer;
@@ -183,6 +384,37 @@ var
 begin
   if not FOpen then
     Exit(ekoPass);                       { 无编辑面在场：不吞键，会话自决 }
+  { T5.1 多光标层：Esc 先收拢；Ctrl+D / Ctrl+Alt+↑↓ 两种状态都可用；
+    编辑键按选区集合批量执行；导航/命令键先收拢再走既有单光标路径。 }
+  if MultiActive then
+    if AEv.Code = kcEsc then
+    begin
+      MultiCollapse;
+      Exit(ekoConsumed);
+    end;
+  if (AEv.Code = kcChar) and (kmCtrl in AEv.Modifiers) and
+    (not (kmAlt in AEv.Modifiers)) and (not (kmShift in AEv.Modifiers)) and
+    CtrlLetterIs(AEv.Ch, 'd') then
+  begin
+    MultiSelectNext;
+    Exit(ekoConsumed);
+  end;
+  if ((AEv.Code = kcUp) or (AEv.Code = kcDown)) and
+    (kmCtrl in AEv.Modifiers) and (kmAlt in AEv.Modifiers) then
+  begin
+    if AEv.Code = kcUp then
+      MultiAddLineCaret(-1)
+    else
+      MultiAddLineCaret(1);
+    Exit(ekoConsumed);
+  end;
+  if MultiActive then
+  begin
+    if MultiEditKey(AEv) then
+      Exit(ekoConsumed);
+    if MultiNavKey(AEv) then
+      MultiCollapse;
+  end;
   if AEv.Code = kcEsc then
   begin
     if Unsaved and not FCloseArmed then
