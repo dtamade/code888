@@ -43,7 +43,7 @@
 | LR-02 CHANGELOG/发布说明 | DONE | `docs/releases/0.2.0.md`、`CHANGELOG.md`、`gen-release-notes.sh`。 |
 | LR-03 文档真值/漂移门 | DONE | `make docs-check`、`check-docs-truth`、`check-plan-id-graph`。 |
 | LR-04 审计结论收敛 | DONE | `AUDIT-STATUS.md` 单页 + 历史 banner；`check-audit-residual`。 |
-| LR-05 工具链/core 发布模式 | DONE | `install-fpc-3.3.1.sh`、`check-toolchain`、`CORE_PIN=1`、`NEXTPAS_CORE.rev` 15d824cb。 |
+| LR-05 工具链/core 发布模式 | DONE | `install-fpc-3.3.1.sh`、`check-toolchain`、`CORE_PIN=1`、`NEXTPAS_CORE.rev` 610fae49（15d824 的 docs-only 后继）。 |
 | LR-06 安全策略/隐私 | DONE | `SECURITY.md`、`docs/privacy.md`、CONTRIBUTING/模板。 |
 | LR-10 干净重建/dist | DONE | `make dist`、`scripts/check-dist.sh`；无构建机路径。 |
 | LR-11 core provenance | DONE | `NEXTPAS_CORE.rev` = 构建 core rev；`check-core`。 |
