@@ -18787,3 +18787,12 @@
 - 验证：`main` 已推到 `dtamade/code888`；nextPas `code888-core-0c1b961b` 标签可 shallow clone；FPC 3.3.1 资产 99MB `sha256=46e4889b...` 解包后 hello 编译通过；workflow YAML 静态检查。
 - 结论：远端发布链路已具备；`v0.2.0` tag/build/Release 见下一步。
 - 下一步：提交 → 打 `v0.2.0` → stable dist/package → push tag → GitHub Release 验收。
+
+## Phase GH-0.2.0-R — v0.2.0 GitHub Release 发布（2026-12-08）
+
+- 时间：开始 2026-12-08 03:06，结束 2026-12-08 03:15（+0800）
+- 目标：把 stable 0.2.0 制品发布到 GitHub Release，并按真实用户路径验收。
+- 改动：`README.md`（release 链接 / 私有仓下载说明）；本日志。
+- 验证：`gh release download v0.2.0` 全部资产；`sha256sum -c`、`minisign -Vm`、包内 `SHA256SUMS.pkg`、`install.sh` 安装、`version --format json` 均通过；release 为 latest，commit `8b2af42faf29` / core `0c1b961b6b3c` / stable / dirty=false。
+- 结论：GitHub Release `v0.2.0` 已发布并验收。GitHub-hosted runner 未分配（job 无 runner），release workflow 失败后由同一 pinned 输入的本地构建手动发布；CI/release workflow 保留，runner 可用后可复跑。
+- 下一步：配置 self-hosted/付费 runner 后复跑 CI/release workflow；仓库可见性由 owner 决定。

@@ -2,6 +2,8 @@
 
 **Pascal 界旗舰级 AI coding agent 运行时** — 长在 [nextpas.core](../nextPas/core) 上。
 
+**最新发布**：[code888 0.2.0 — Local GA (Linux x86_64)](https://github.com/dtamade/code888/releases/tag/v0.2.0)
+
 ```text
 code888.*     = agent 语义 + 自写 LLM 协议（旗舰产品）
      ↓ 只 uses facade
@@ -31,6 +33,9 @@ minisign -Vm "code888-$VER.tar.gz" -p code888.pub
 FRESH=$(mktemp -d) && tar -xzf "code888-$VER.tar.gz" -C "$FRESH"
 "$FRESH/install.sh" --from "$FRESH" --prefix "$HOME/.local"
 ```
+
+> 仓库当前为 private：无 `gh` 凭据时用 `gh release download v0.2.0 -R dtamade/code888`
+> 获取资产；owner 将仓库设为 public 后上述 `curl` 可直接使用。
 
 **源码构建**：
 
