@@ -150,5 +150,5 @@ origin=https://github.com/dtamade/nextPas.git
 # 全量验证在该检出上重跑绿：test-tui 33 二进制全绿（test_syntax 17/0、test_editor 85/0）、
 # check-editor-1m 12/12 PASS、check-modules edges=2940 全登记、check-duplication/docs-check/
 # check-editor-structure/check-core（capabilities 175 missing 0）全绿。
-rev=610fae497717adb2dec989e5ad68e7ec3194dc29
-date=2026-12-07
+rev=0c1b961b6b3c020115ba990450b4ec2b3b60f66d
+date=2026-12-08

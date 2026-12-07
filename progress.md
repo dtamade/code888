@@ -18767,3 +18767,14 @@
   - `FULL=1 make test`：101 套 4073/0/6；`FULL=1 make check`：rc=0；`accept-0.2.0` PASS；`check-tui-pty-fast` 4/4；phase1 bench 32 pass/1 warn/0 fail；bench_tui round2 单例 3.33s vs 3.20s（load≈11–18）。
   - `docs-check`/`check-docs-truth`/`check-plan-id-graph`/`check-scc`（0 cycles）/`check-config-docs`（87 键）/`check-protocol-schema`（35 方法）/`check-error-catalog`（22 码）/`check-daemon-lifecycle` 全 PASS。
 - 下一步：远端发布环境就绪后重跑 `make release-verify`（预期 exit 0）；bench_tui 在空闲专用 runner 复跑。
+
+## Phase LR-EXEC-2 — core 检出跟进 0c1b961b 与发布物重建（2026-12-08）
+
+- 时间：开始 2026-12-08 00:20，结束 2026-12-08 01:40（+0800）
+- 目标：Local GA 最终验收后 nextPas main 前进到 `0c1b961b`（compiler/sema + tests/docs；`core/src` 相对 `610fae` 逐字节零差异），把 core 记录与发布身份重新对齐到当前检出。
+- 改动：`NEXTPAS_CORE.rev` 刷新为 `0c1b961b` / `2026-12-08`；`docs/remediation.md` LR-05 同步；本日志。
+- 验证：
+  - `TMPDIR=/dev/shm/code888-core0c1b FULL=1 make test`：101 套 4073 passed / 0 failed / 6 skipped，rc=0（776s）。
+  - `TMPDIR=/dev/shm/code888-core0c1b FULL=1 make check`：rc=0（475s）；`check-config-docs` 87 键、`check-protocol-schema` 35 方法、`check-error-catalog` 22 码、`check-daemon-lifecycle` PASS。
+- 结论：core 记录已刷新，且全量测试/检查在该检出上通过；发布物按本提交重建，聚合发布链复跑证据归档在 goal scratch。
+- 下一步：以干净树重建发布物并跑 `FULL=1 make release-verify`（预期 LOCAL PASS；远端发布仍 `BLOCKED (external release)`）。
